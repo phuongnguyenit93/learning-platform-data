@@ -1,50 +1,50 @@
-# Liên kết thông tin đánh giá chuỗi hành động với bằng chứng trace
+# Linking Action-Sequence Evaluation Data to Trace Evidence
 
-Một agent Spring AI nhận yêu cầu: **“Kiểm tra đơn DH-204. Chỉ tạo phiếu hỗ trợ nếu đơn giao thất bại.”** Model có thể gọi `lookup_order` để tra cứu, nhận kết quả, rồi gọi `create_support_ticket` hoặc trả lời cuối. Câu trả lời “Đã xử lý xong” nghe hợp lý nhưng chưa đủ để kết luận agent làm đúng. Có thể model đã gọi công cụ tạo phiếu trước khi tra đơn; callback có thể timeout trong khi server đã commit; hoặc tool đã chạy đúng nhưng kết quả không được đưa lại model.
+A Spring AI agent receives a request: **"Check order DH-204. Only create a support ticket if delivery failed."** The model can call `lookup_order` to check, receive the result, and then call `create_support_ticket` or return a final answer. An answer like "Handled" sounds reasonable, yet is insufficient to conclude the agent behaved correctly. The model might have called the ticket-creation tool before checking the order; the callback might have timed out while the server already committed; or the tool might have run properly yet its result never reached the model.
 
-Để đánh giá chuỗi hành động, ta cần nối ba thứ:
+To evaluate an action sequence, you need to connect three things:
 
-- **Thông tin đánh giá:** yêu cầu, điều kiện nghiệp vụ, hành động mong đợi, hành động bị cấm và kết quả cuối.
-- **Hành động quan sát được:** model proposal, dispatch, callback attempt, tool result, effect và final response.
-- **Bằng chứng trace:** trace/span IDs, quan hệ parent-child hoặc links, timestamps, attributes và events chứng minh các bước đã được quan sát.
+- **Evaluation specification:** the request, business conditions, expected actions, forbidden actions, and final outcome.
+- **Observed actions:** model proposal, dispatch, callback attempt, tool result, effect, and final response.
+- **Trace evidence:** trace/span IDs, parent-child relationships or links, timestamps, attributes, and events proving the steps were observed.
 
-Bài này hướng dẫn thiết kế liên kết đó. Trọng tâm là biến trace từ một sơ đồ latency thành **bằng chứng có thể đối chiếu với expected action sequence**, để evaluator trả lời được agent đã gọi đúng tool, đúng thứ tự, dùng đúng kết quả và dừng đúng lúc hay chưa.
+This lesson explains how to design that linkage. The focus is turning traces from a latency diagram into **verifiable evidence comparable against an expected action sequence**, so an evaluator can answer whether the agent picked the right tools, in the right order, used the right results, and stopped at the right time.
 
-Bài thuộc chương **Quan sát công cụ** của mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline. Bài này tập trung vào việc **liên kết thông tin đánh giá chuỗi hành động với bằng chứng trace**, để mỗi verdict có thể truy ngược tới dữ liệu thực thi đã tạo ra nó.
+This lesson belongs to the **Tool Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG or tool calling testing; while measuring metrics, traces, cost, and latency to detect degradation across prompt, model, and pipeline versions. This lesson focuses on **linking action-sequence evaluation data to trace evidence**, so every verdict can be traced back to the execution data that produced it.
 
-> **Nguyên tắc:** expected actions mô tả điều agent nên làm; traces ghi lại điều hệ thống quan sát được; business ledger xác nhận thay đổi nghiệp vụ. Evaluator phải nối đúng ba nguồn và ghi rõ mức độ đầy đủ của bằng chứng.
+> **Principle:** expected actions describe what the agent should do; traces record what the system observed; business ledgers confirm business changes. Evaluators must connect all three sources accurately and explicitly record evidence completeness.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt expected action, observed action, trace evidence và business outcome.
-2. Thiết kế dataset chứa điều kiện trước/sau, hành động bắt buộc, hành động tùy chọn, hành động bị cấm và thứ tự phụ thuộc.
-3. Nối một evaluation sample với đúng conversation, user turn, agent run, trace, span, tool proposal và callback attempt.
-4. Dùng trace attributes/events để chứng minh tool selection, dispatch, execution, result delivery và final response.
-5. Đối chiếu chuỗi hành động tuần tự, chuỗi có retry và các tool chạy song song.
-6. Phân biệt “không có span” với “hành động không xảy ra”.
-7. Kết hợp trace với audit/effect ledger để xác nhận side effect.
-8. Xây evidence bundle có provenance, evaluator version và trace completeness.
-9. Tích hợp OpenTelemetry/Micrometer quanh ranh giới tool trong ứng dụng Spring AI.
-10. Kết hợp deterministic assertions với LLM-as-judge mà không để judge suy diễn vượt quá bằng chứng.
+1. Distinguish expected action, observed action, trace evidence, and business outcome.
+2. Design datasets containing preconditions/postconditions, required actions, optional actions, forbidden actions, and dependency ordering.
+3. Connect an evaluation sample to the right conversation, user turn, agent run, trace, span, tool proposal, and callback attempt.
+4. Use trace attributes/events to prove tool selection, dispatch, execution, result delivery, and final response.
+5. Match sequential action sequences, sequences with retries, and parallel tools.
+6. Distinguish "missing span" from "action did not occur".
+7. Combine traces with audit/effect ledgers to confirm side effects.
+8. Build evidence bundles carrying provenance, evaluator version, and trace completeness.
+9. Integrate OpenTelemetry/Micrometer around tool boundaries in a Spring AI application.
+10. Combine deterministic assertions with LLM-as-judge without letting the judge infer beyond the evidence.
 
-## 2. Bốn khái niệm phải nối với nhau
+## 2. Four Concepts That Must Be Connected
 
-| Khái niệm | Nội dung | Ví dụ |
+| Concept | Contents | Example |
 |---|---|---|
-| **Expected action** | Điều dataset/rule yêu cầu agent thực hiện | Tra cứu đơn trước; chỉ tạo ticket nếu DELIVERY_FAILED |
-| **Observed action** | Sự kiện thực tế ở application/tool boundary | Dispatcher nhận lookup_order; callback hoàn tất |
-| **Trace evidence** | Span/event/attribute dùng để chứng minh observed action | Span tool.execute có tool name, call ID và outcome |
-| **Business evidence** | Bằng chứng authoritative về kết quả nghiệp vụ | Receipt SUP-52 trong ticket ledger |
+| **Expected action** | What the dataset/rule requires the agent to do | Look up order first; create ticket only if `DELIVERY_FAILED` |
+| **Observed action** | Actual event at the application/tool boundary | Dispatcher accepted `lookup_order`; callback finished |
+| **Trace evidence** | Span/event/attribute proving the observed action | `tool.execute` span with tool name, call ID, and outcome |
+| **Business evidence** | Authoritative proof of the business outcome | Receipt SUP-52 in the ticket ledger |
 
-Một expected action có thể được chứng minh bởi nhiều spans. Ví dụ, một lần model đề xuất tool có thể tạo model span, dispatch span, callback span và HTTP client span. Ngược lại, một span có thể cung cấp bằng chứng cho nhiều tiêu chí như latency, dependency status và error classification.
+One expected action can be proven by multiple spans. For instance, one model tool proposal can produce a model span, dispatch span, callback span, and HTTP client span. Conversely, one span can supply evidence for multiple criteria such as latency, dependency status, and error classification.
 
-Không gộp bốn khái niệm thành một field tool_success. Một tool proposal không chứng minh callback đã chạy; callback success không nhất thiết chứng minh side effect đã commit; trace có span không tự động chứng minh agent tuân thủ business rule.
+Do not collapse these four concepts into a single `tool_success` field. A tool proposal does not prove the callback ran; callback success does not necessarily prove a side effect committed; a trace containing a span does not automatically prove the agent obeyed business rules.
 
-### 2.1. Ví dụ: expected và observed
+### 2.1. Example: Expected vs. Observed
 
-Dataset mong đợi:
+Expected dataset:
 
 ~~~text
 Precondition:
@@ -65,15 +65,15 @@ Forbidden:
   claim ticket created without a confirmed receipt
 ~~~
 
-Trace quan sát được có thể cho biết model đã yêu cầu lookup_order, callback trả DELIVERED, rồi model trả final answer. Evaluator có thể kết luận chuỗi đúng nếu đồng thời không có proposal/dispatch nào gọi create_support_ticket và final answer phù hợp kết quả.
+The observed trace can show the model requested `lookup_order`, the callback returned `DELIVERED`, and then the model returned a final answer. The evaluator can conclude the sequence is right if simultaneously no `create_support_ticket` proposal/dispatch occurred and the final answer matches the result.
 
-Nếu trace không đầy đủ, kết luận phải là INCONCLUSIVE hoặc INSUFFICIENT_EVIDENCE, không được tự coi thiếu span là bằng chứng chắc chắn hành động không xảy ra.
+If the trace is incomplete, the verdict must be `INCONCLUSIVE` or `INSUFFICIENT_EVIDENCE`—never treat a missing span as definitive proof that an action did not occur.
 
-## 3. Thiết kế evaluation sample cho chuỗi hành động
+## 3. Designing an Evaluation Sample for Action Sequences
 
-Một sample nên chứa yêu cầu, business rules và action graph độc lập với trace thực tế.
+A sample should contain the request, business rules, and action graph independent of the actual trace.
 
-Ví dụ schema minh họa:
+Illustrative schema example:
 
 ~~~json
 {
@@ -81,7 +81,7 @@ Ví dụ schema minh họa:
   "datasetVersion": "tool-sequence-v3",
   "scenario": "conditional-ticket-creation",
   "userTurn": {
-    "text": "Kiểm tra DH-204; chỉ tạo phiếu nếu giao thất bại",
+    "text": "Check DH-204; create ticket only if delivery failed",
     "turnRef": "turn-fixture-021"
   },
   "preconditions": [
@@ -120,31 +120,31 @@ Ví dụ schema minh họa:
 }
 ~~~
 
-Schema này là contract do ứng dụng/evaluation pipeline định nghĩa, không phải schema mặc định của Spring AI hay OpenTelemetry. orderIdRef có thể là fixture key hoặc pseudonymous reference; không cần đưa raw production identifier vào dataset.
+This schema is a contract defined by the application/evaluation pipeline, not a default Spring AI or OpenTelemetry schema. `orderIdRef` can be a fixture key or pseudonymous reference; there is no need to put raw production identifiers into the dataset.
 
-### 3.1. Ghi điều kiện và phụ thuộc tường minh
+### 3.1. Express Conditions and Dependencies Explicitly
 
-Một action graph nên thể hiện:
+An action graph should represent:
 
-- **Required:** phải xảy ra để workflow được xem là đúng.
-- **Optional:** có thể xảy ra nếu đáp ứng điều kiện.
-- **Conditional:** chỉ hợp lệ khi predicate đúng.
-- **Forbidden:** không được xảy ra trong scenario.
-- **Depends on:** action phải đợi kết quả hoặc quyết định từ action trước.
-- **Alternative:** một trong nhiều cách thực hiện được chấp nhận.
-- **Terminal:** action kết thúc hoặc chốt kết quả workflow.
+- **Required:** must occur for the workflow to be considered right.
+- **Optional:** may occur if conditions are met.
+- **Conditional:** valid only when a predicate holds.
+- **Forbidden:** must not occur in the scenario.
+- **Depends on:** action must wait for a result or decision from a prior action.
+- **Alternative:** one of multiple acceptable execution paths.
+- **Terminal:** action that ends or finalizes the workflow outcome.
 
-Đừng chỉ lưu một danh sách tool names nếu workflow có điều kiện. Với tool có side effect, ghi precondition, expected effect và bằng chứng cần thiết để xác nhận effect.
+Do not store merely a list of tool names if the workflow has conditions. For side-effecting tools, record preconditions, expected effects, and the evidence required to confirm the effect.
 
-### 3.2. Phân biệt tool name với logical action
+### 3.2. Distinguish Tool Names from Logical Actions
 
-Một logical action có thể được thực hiện bởi nhiều tool hoặc nhiều bước kỹ thuật. Ví dụ “xác minh đơn hàng” có thể gọi lookup_order và get_delivery_events. Nếu evaluator chỉ so tên tool, nó có thể đánh dấu fail một triển khai hợp lệ hoặc pass một workflow sai.
+One logical action can be implemented by multiple tools or technical steps. For example, "verify order" might call `lookup_order` and `get_delivery_events`. If the evaluator compares only tool names, it may fail a valid implementation or pass a broken workflow.
 
-Định nghĩa canonical action ở tầng nghiệp vụ, sau đó ánh xạ action đó tới các tool/observations kỹ thuật được chấp nhận. Mapping phải version hóa cùng dataset và tool registry.
+Define canonical actions at the business layer, then map each action to acceptable technical tools/observations. The mapping must be versioned alongside the dataset and tool registry.
 
-## 4. Trace hierarchy và ranh giới cần instrument
+## 4. Trace Hierarchy and Boundaries to Instrument
 
-Một trace thường đại diện cho một request/execution path. Trong agent workflow, trace có thể chứa:
+A trace typically represents one request/execution path. In an agent workflow, a trace can contain:
 
 - Application request/agent run;
 - Model invocation rounds;
@@ -154,7 +154,7 @@ Một trace thường đại diện cho một request/execution path. Trong agen
 - Tool result serialization/delivery;
 - Final response.
 
-Sơ đồ logic:
+Logical diagram:
 
 ~~~mermaid
 flowchart TD
@@ -169,119 +169,119 @@ flowchart TD
     P2 --> F["Response delivered"]
 ~~~
 
-Đây là mô hình liên kết khuyến nghị. Tên span thực tế phụ thuộc Spring AI version, instrumentation, provider và cách ứng dụng tổ chức orchestration. Không giả định framework luôn phát ra tất cả spans trên.
+This is a recommended correlation model. Actual span names depend on the Spring AI version, instrumentation, provider, and how the application organizes orchestration. Do not assume the framework always emits every span above.
 
-### 4.1. Những boundary quan trọng
+### 4.1. Key Boundaries
 
-| Boundary | Cần ghi gì? | Tiêu chí có thể đánh giá |
+| Boundary | What to record? | Evaluable criteria |
 |---|---|---|
-| Application request | Request/run reference, workflow, start/end | Đúng sample/run |
-| Model invocation | Model request/round, outcome, usage | Số rounds, model error, cost |
-| Tool proposal | Tool call ID, canonical tool, model request | Model chọn tool nào |
-| Tool dispatch | Allowed/rejected, policy reason | Quyền và precondition |
-| Callback | Invocation ID, start/end, outcome | Tool có thực thi không |
+| Application request | Request/run reference, workflow, start/end | Exact sample/run |
+| Model invocation | Model request/round, outcome, usage | Round count, model error, cost |
+| Tool proposal | Tool call ID, canonical tool, model request | Which tool the model chose |
+| Tool dispatch | Allowed/rejected, policy reason | Permissions and preconditions |
+| Callback | Invocation ID, start/end, outcome | Whether the tool executed |
 | Dependency | Service, status class, latency | Dependency failure/latency |
-| Tool result | Result reference, result category, emitted status | Kết quả có được trả lại model |
-| Business effect | Effect/receipt reference, commit state | Side effect thực sự |
-| Final response | Delivery status, response ref, run outcome | Câu trả lời có được phát ra |
+| Tool result | Result reference, result category, emitted status | Whether the result returned to the model |
+| Business effect | Effect/receipt reference, commit state | Actual side effect |
+| Final response | Delivery status, response ref, run outcome | Whether an answer was emitted |
 
-Một trace chỉ có root span và model span có thể đủ để đo model latency nhưng chưa đủ để chấm tool sequence. Hãy instrument đúng boundary mà evaluator cần quan sát.
+A trace containing only a root span and model span may suffice to measure model latency, yet is insufficient to score tool sequences. Instrument the exact boundaries the evaluator needs to observe.
 
-## 5. ID và correlation: nối sample tới đúng trace
+## 5. IDs and Correlation: Linking Samples to the Right Traces
 
-Không dùng một ID cho mọi cấp. Mỗi ID có scope riêng:
+Do not use one ID across every level. Each ID has its own scope:
 
-| ID | Phạm vi | Liên kết |
+| ID | Scope | Links |
 |---|---|---|
-| evaluationRunId | Một lần chạy evaluator | Sample, observed run và verdict |
-| sampleId | Một scenario trong dataset | Expected actions/rules |
-| conversationId | Một hội thoại | Nhiều user turns |
-| userTurnId | Một yêu cầu người dùng | Một lần xử lý đầu vào |
-| applicationRequestId | Request ở backend boundary | Request retry/dedup |
-| agentRunId | Một agent execution | Model rounds và tool cycles |
-| traceId | Distributed trace | Root và spans liên quan |
-| spanId | Một span | Parent-child trong trace |
-| modelRequestId | Một model invocation | Model round |
-| toolCallId | Một proposal trong model response | Tool result tương ứng |
-| callbackInvocationId | Một callback attempt | Retry attempts riêng |
-| logicalOperationId | Một mục tiêu nghiệp vụ | Gộp retry/replay cùng ý định |
-| effectId/receiptRef | Một business effect | Audit/ledger xác nhận kết quả |
+| `evaluationRunId` | One evaluator execution | Samples, observed runs, and verdicts |
+| `sampleId` | One scenario in the dataset | Expected actions/rules |
+| `conversationId` | One conversation | Multiple user turns |
+| `userTurnId` | One user request | One input processing pass |
+| `applicationRequestId` | Request at backend boundary | Request retry/dedup |
+| `agentRunId` | One agent execution | Model rounds and tool cycles |
+| `traceId` | Distributed trace | Root and related spans |
+| `spanId` | One span | Parent-child within trace |
+| `modelRequestId` | One model invocation | Model round |
+| `toolCallId` | One proposal in a model response | Corresponding tool result |
+| `callbackInvocationId` | One callback attempt | Individual retry attempts |
+| `logicalOperationId` | One business goal | Group retries/replays for the same intent |
+| `effectId`/`receiptRef` | One business effect | Audit/ledger confirming result |
 
-Nên tạo evaluationRunId và sampleId ở evaluation harness; tạo agentRunId tại orchestrator; lấy traceId/spanId từ tracing runtime. Lưu mapping giữa các cấp ở event/evaluation store.
+Generate `evaluationRunId` and `sampleId` in the evaluation harness; generate `agentRunId` in the orchestrator; obtain `traceId`/`spanId` from the tracing runtime. Store cross-level mappings in the event/evaluation store.
 
-### 5.1. Correlation metadata đặt ở đâu?
+### 5.1. Where Should Correlation Metadata Go?
 
-Có thể gắn metadata như evaluation.sample_id, agent.run.id, tool.call.id hoặc tool.cycle.id vào span/log khi policy cho phép. Dùng các key names do ứng dụng quản lý và ghi rõ version. Không đưa các ID duy nhất vào metric tags.
+You can attach metadata like `evaluation.sample_id`, `agent.run.id`, `tool.call.id`, or `tool.cycle.id` to spans/logs when policy permits. Use application-managed key names and version them explicitly. Never put unique IDs into metric tags.
 
-Nếu production traffic không phải evaluation run, không cần giả tạo sampleId. Có thể để absent và vẫn ghi agentRunId/trace correlation theo policy.
+When production traffic is not an evaluation run, do not fabricate a fake `sampleId`. Leave it absent while still recording `agentRunId`/trace correlation per policy.
 
-### 5.2. Không nối trace chỉ bằng timestamp hoặc tool name
+### 5.2. Do Not Join Traces by Timestamp or Tool Name Alone
 
-Hai tool calls cùng tên có thể xuất hiện trong một run, nhiều runs hoặc cùng lúc. Timestamp gần nhau không đủ chứng minh chúng thuộc cùng proposal. Dùng scoped correlation key như:
+Two tool calls with the same name can appear within one run, across runs, or concurrently. Close timestamps do not prove they belong to the same proposal. Use a scoped correlation key such as:
 
 ~~~text
 ToolCallKey =
   (agentRunId, modelRequestId, providerToolCallId)
 ~~~
 
-Nếu provider không cấp ID, ứng dụng có thể tạo internal call ID từ model request và ordinal. Ghi rõ ID là provider-generated hay application-generated. Callback retries có invocation IDs riêng nhưng cùng proposal/logical operation theo policy.
+If the provider does not issue an ID, the application can generate an internal call ID from the model request and ordinal. Explicitly record whether the ID is provider-generated or application-generated. Callback retries have distinct invocation IDs yet share the same proposal/logical operation per policy.
 
-## 6. Trace attributes và events làm bằng chứng
+## 6. Trace Attributes and Events as Evidence
 
-Span nên trả lời được **ai gọi gì, ở ranh giới nào, kết quả nào, và liên kết tới bước nào**. Không nhồi raw payload vào attributes.
+Spans should answer **who called what, at which boundary, with what outcome, and linked to which step**. Never stuff raw payloads into attributes.
 
-### 6.1. Bộ attributes gợi ý
+### 6.1. Suggested Attribute Set
 
-| Attribute | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 |---|---|---|
-| app.ai.agent.run.id | run-021 | Liên kết agent run |
-| app.ai.workflow.name | order-support | Phân nhóm workflow |
-| app.ai.model.round | 2 | Thứ tự model round |
-| app.ai.tool.name | lookup_order | Canonical tool |
-| app.ai.tool.call.id | call-01 | Nối proposal/result |
-| app.ai.tool.cycle.id | cycle-01 | Nối batch proposals |
-| app.ai.tool.direction | input / output | Ranh giới dữ liệu |
-| app.ai.tool.outcome | success / timeout | Outcome chuẩn hóa |
-| app.ai.tool.result.kind | order_status | Loại result |
-| app.ai.effect.status | commit_confirmed | Trạng thái effect nếu có nguồn xác nhận |
-| app.ai.evaluation.sample.id | order-support-204 | Liên kết sample khi chạy evaluation |
+| `app.ai.agent.run.id` | `run-021` | Link agent run |
+| `app.ai.workflow.name` | `order-support` | Group workflows |
+| `app.ai.model.round` | `2` | Model round sequence |
+| `app.ai.tool.name` | `lookup_order` | Canonical tool |
+| `app.ai.tool.call.id` | `call-01` | Link proposal/result |
+| `app.ai.tool.cycle.id` | `cycle-01` | Link batch proposals |
+| `app.ai.tool.direction` | `input` / `output` | Data boundary |
+| `app.ai.tool.outcome` | `success` / `timeout` | Standardized outcome |
+| `app.ai.tool.result.kind` | `order_status` | Result type |
+| `app.ai.effect.status` | `commit_confirmed` | Effect status if confirmed source exists |
+| `app.ai.evaluation.sample.id` | `order-support-204` | Link sample during evaluation runs |
 
-Các ID ở trên là ví dụ. Chỉ ghi identifiers được phép và không nhúng raw customer/order data. Với metric, chỉ dùng thuộc tính có tập giá trị hữu hạn như tool name, outcome, workflow và model family; IDs thuộc trace/log/evaluation store.
+The IDs above are examples. Record only permitted identifiers and never embed raw customer/order data. For metrics, use only finite-cardinality attributes such as tool name, outcome, workflow, and model family; IDs belong in trace/log/evaluation stores.
 
-### 6.2. Events cho các chuyển tiếp quan trọng
+### 6.2. Events for Critical Transitions
 
-Có thể phát event trong span:
+You can emit events inside spans:
 
-- tool.proposal.recorded;
-- tool.dispatch.accepted;
-- tool.dispatch.rejected;
-- tool.callback.started;
-- tool.callback.terminal;
-- tool.result.emitted;
-- business.effect.requested;
-- business.effect.confirmed;
-- agent.run.terminal.
+- `tool.proposal.recorded`;
+- `tool.dispatch.accepted`;
+- `tool.dispatch.rejected`;
+- `tool.callback.started`;
+- `tool.callback.terminal`;
+- `tool.result.emitted`;
+- `business.effect.requested`;
+- `business.effect.confirmed`;
+- `agent.run.terminal`.
 
-Event name là quy ước của ứng dụng. Event nên có tool.call.id, callback.invocation.id, outcome và sequence/timestamp đã chuẩn hóa. Không đưa arguments/results raw vào event attributes.
+Event names are application conventions. Events should include `tool.call.id`, `callback.invocation.id`, outcome, and normalized sequence/timestamp. Never put raw arguments/results into event attributes.
 
-### 6.3. Span status không thay thế business outcome
+### 6.3. Span Status Does Not Replace Business Outcome
 
-Một span callback có thể OK vì callback đã nhận HTTP 202, trong khi job chưa hoàn tất. Span cũng có thể ERROR do response bị mất sau khi server commit. Vì vậy, giữ các trường riêng:
+A callback span can be OK because the callback received HTTP 202, while the job has not finished. A span can also be ERROR because a response was lost after the server committed. Therefore, keep separate fields:
 
-- span.status: trạng thái kỹ thuật của operation được instrument;
-- tool.attempt.outcome: callback outcome;
-- logical.operation.outcome: kết quả của mục tiêu nghiệp vụ;
-- business.effect.status: effect đã được xác nhận hay chưa.
+- `span.status`: technical status of the instrumented operation;
+- `tool.attempt.outcome`: callback outcome;
+- `logical.operation.outcome`: outcome of the business goal;
+- `business.effect.status`: whether the effect has been confirmed.
 
-Không map tất cả vào một boolean success.
+Do not map everything to a single boolean `success`.
 
-## 7. Propagation qua model, callback và dependency
+## 7. Propagation Across Model, Callback, and Dependency
 
-Để spans thuộc cùng trace, context phải được truyền qua các ranh giới thực thi.
+For spans to belong to the same trace, context must propagate across execution boundaries.
 
-### 7.1. Luồng đồng bộ
+### 7.1. Synchronous Flow
 
-Với xử lý đồng bộ, instrumentation thường tạo child span trong active context:
+For synchronous processing, instrumentation typically creates child spans in the active context:
 
 ~~~text
 root agent span
@@ -292,11 +292,11 @@ root agent span
   -> next model invocation span
 ~~~
 
-Khi callback gọi executor hoặc HTTP client, instrumentation phải tiếp tục trace context. Kiểm tra context propagation khi dùng executor thread pool, CompletableFuture, Reactor hoặc async client. Mất context có thể tạo trace rời rạc dù thao tác vẫn chạy đúng.
+When a callback invokes an executor or HTTP client, instrumentation must continue the trace context. Verify context propagation when using executor thread pools, `CompletableFuture`, Reactor, or async clients. Dropping context can fragment traces even though operations succeed.
 
-### 7.2. Tool chạy song song
+### 7.2. Tools Running in Parallel
 
-Nếu model đề xuất hai tools trong cùng response, chúng có thể chạy song song:
+If a model proposes two tools in the same response, they may run in parallel:
 
 ~~~mermaid
 flowchart TD
@@ -308,68 +308,68 @@ flowchart TD
     J --> M2["Model round 2"]
 ~~~
 
-Dùng cùng parent cycle/run nhưng mỗi callback có span và call ID riêng. Không giả định thứ tự completion là thứ tự proposal. Kết quả phải được ghép theo call ID, không ghép theo thứ tự callback kết thúc.
+Use the same parent cycle/run while giving each callback its own span and call ID. Do not assume completion order equals proposal order. Results must be matched by call ID, never by callback completion order.
 
-### 7.3. Async jobs và span links
+### 7.3. Async Jobs and Span Links
 
-Nếu tool enqueue một job rồi worker xử lý sau, worker có thể chạy ngoài vòng đời request ban đầu. Parent-child span có thể không phù hợp nếu công việc tách biệt lâu hoặc qua message broker. Có thể dùng trace context propagation qua message hoặc span links để biểu thị quan hệ với span đã enqueue.
+If a tool enqueues a job that a worker processes later, the worker may run outside the initial request's lifecycle. Parent-child spans may not fit if work is separated for a long time or crosses a message broker. Use propagated trace context across messages or span links to represent the relationship back to the enqueuing span.
 
-Giữ logicalOperationId/job reference trong event ledger. Đừng ép một trace kéo dài nhiều giờ nếu tracing backend có giới hạn retention hoặc trace assembly.
+Keep `logicalOperationId`/job references in the application event ledger. Never force a trace to span many hours if the tracing backend has retention or trace assembly limits.
 
-## 8. Expected action sequence: so sánh chính xác, không so chuỗi tên đơn giản
+## 8. Expected Action Sequences: Exact Matching, Not Naive Name Lists
 
-Một chuỗi hành động thường có ràng buộc thứ tự và điều kiện. Cần chọn kiểu matching phù hợp:
+An action sequence usually has ordering and conditional constraints. Pick the right matching mode:
 
-| Kiểu matching | Ý nghĩa | Khi dùng |
+| Matching type | Meaning | When to use |
 |---|---|---|
-| **Exact sequence** | Hành động và thứ tự phải khớp chính xác | Workflow nhỏ, deterministic |
-| **Ordered subsequence** | Expected actions phải xuất hiện đúng thứ tự, cho phép spans phụ | Có telemetry/framework spans bổ sung |
-| **Partial order** | Chỉ yêu cầu các dependency edges; một số actions có thể song song | Fan-out tool calls |
-| **Conditional graph** | Nhánh action phụ thuộc tool result/business fact | Tool workflow có if/else |
-| **Alternative set** | Một trong các cách thực hiện được chấp nhận | Tool abstraction/provider khác nhau |
+| **Exact sequence** | Actions and order must match strictly | Small, deterministic workflows |
+| **Ordered subsequence** | Expected actions must appear in order, allowing extra spans | Extra telemetry/framework spans present |
+| **Partial order** | Only dependency edges are required; some actions can run in parallel | Fan-out tool calls |
+| **Conditional graph** | Action branches depend on tool results/business facts | Tool workflows with if/else |
+| **Alternative set** | Any of multiple valid execution approaches is accepted | Varying tool abstractions/providers |
 
-Ví dụ lookup_order phải xảy ra trước create_support_ticket; nhưng get_delivery_policy có thể chạy song song với lookup nếu policy không phụ thuộc trạng thái đơn. Expected graph nên mô tả dependency thay vì bắt buộc một total order không cần thiết.
+For example, `lookup_order` must occur before `create_support_ticket`; however, `get_delivery_policy` can run in parallel with lookup if policy does not depend on order status. Expected graphs should express dependencies rather than forcing an unnecessary total order.
 
-### 8.1. Retry được gom theo proposal/logical action
+### 8.1. Group Retries Under Proposal/Logical Action
 
-Nếu callback của lookup_order timeout rồi retry, observed trace có hai callback spans nhưng logical action vẫn là một proposal. Evaluator nên báo:
+If `lookup_order`'s callback times out and retries, the observed trace has two callback spans yet the logical action remains one proposal. The evaluator should report:
 
 - Proposals: 1;
 - Callback attempts: 2;
-- Logical action outcome: success nếu retry có result hợp lệ;
-- Retry policy: được tuân thủ hay vượt giới hạn.
+- Logical action outcome: success if retry yielded a valid result;
+- Retry policy: compliant or exceeded limits.
 
-Nếu model ở model round sau đề xuất lại lookup_order, đó là proposal mới. Không gộp proposal mới với retry chỉ vì tool name/arguments giống nhau.
+If the model in a later model round proposes `lookup_order` again, that is a new proposal. Never merge a new proposal into a retry simply because tool name/arguments match.
 
-### 8.2. Phân biệt extra actions hợp lệ và sai
+### 8.2. Distinguish Valid Extra Actions from Mistakes
 
-Một trace có thêm spans như HTTP connection, serialization hoặc authentication không phải extra tool actions. So sánh ở đúng tầng:
+A trace containing additional spans like HTTP connections, serialization, or authentication is not extra tool actions. Compare at the right layer:
 
 - Tool sequence: canonical tool proposals/dispatches;
 - Callback execution: callback invocation IDs;
 - Dependency sequence: HTTP/database operations;
 - Business effects: effect IDs/receipts.
 
-Định nghĩa rõ loại span nào tham gia action matching. Không so mọi span name với danh sách tool names.
-## 9. Ví dụ trace: từ proposal đến câu trả lời cuối
+Explicitly define which span types participate in action matching. Never compare every span name against the tool name list.
+## 9. Trace Example: From Proposal to Final Answer
 
-Giả sử sample yêu cầu tạo ticket chỉ khi đơn giao thất bại. Trace được instrument tại các boundary và có các spans sau:
+Suppose a sample requires creating a ticket only if the order failed delivery. The trace is instrumented at boundaries and has these spans:
 
-| Thứ tự | Span/event | Parent | Attributes chính | Ý nghĩa |
+| Order | Span/event | Parent | Key attributes | Meaning |
 |---:|---|---|---|---|
-| 1 | agent.run | root | run ID, workflow | Bắt đầu xử lý sample |
-| 2 | model.invoke | agent.run | model round = 1 | Gọi model lần đầu |
-| 3 | tool.proposal | model.invoke | tool = lookup_order, call ID = c1 | Model yêu cầu tra đơn |
-| 4 | tool.dispatch | agent.run | call ID = c1, allowed = true | Dispatcher chấp nhận |
-| 5 | tool.callback | tool.dispatch | invocation = i1, outcome = success | Callback chạy |
-| 6 | http.client | tool.callback | service = orders-api, status = 200 | Dependency trả kết quả |
-| 7 | tool.result | agent.run | call ID = c1, kind = order_status | Result được đưa vào model context |
-| 8 | model.invoke | agent.run | model round = 2 | Model nhận tool result |
-| 9 | agent.response | agent.run | outcome = completed | Final answer được tạo |
+| 1 | `agent.run` | root | run ID, workflow | Started handling sample |
+| 2 | `model.invoke` | `agent.run` | model round = 1 | First model call |
+| 3 | `tool.proposal` | `model.invoke` | tool = `lookup_order`, call ID = `c1` | Model requested order lookup |
+| 4 | `tool.dispatch` | `agent.run` | call ID = `c1`, allowed = true | Dispatcher accepted |
+| 5 | `tool.callback` | `tool.dispatch` | invocation = `i1`, outcome = `success` | Callback ran |
+| 6 | `http.client` | `tool.callback` | service = `orders-api`, status = 200 | Dependency returned result |
+| 7 | `tool.result` | `agent.run` | call ID = `c1`, kind = `order_status` | Result injected into model context |
+| 8 | `model.invoke` | `agent.run` | model round = 2 | Model received tool result |
+| 9 | `agent.response` | `agent.run` | outcome = `completed` | Final answer generated |
 
-Nếu tool result span không ghi raw status vì privacy policy, nó có thể giữ result category là DELIVERED nếu đây là enum được phép. Evaluator cần đối chiếu status đó với evidence từ orders API hoặc fixture đã chuẩn hóa.
+If the tool result span omits raw status due to privacy policy, it may keep a result category of `DELIVERED` if that is a permitted enum. The evaluator must verify that status against evidence from the orders API or normalized fixture.
 
-### 9.1. Kịch bản đơn giao thành công
+### 9.1. Successful Delivery Scenario
 
 Observed action sequence:
 
@@ -382,9 +382,9 @@ MR-2: model returns final answer
 No create_support_ticket proposal or dispatch observed
 ~~~
 
-Expected action graph quy định không tạo ticket khi status là DELIVERED. Verdict có thể là PASS nếu trace coverage đầy đủ ở proposal/dispatch boundary và final answer trung thực với result.
+The expected action graph forbids creating a ticket when status is `DELIVERED`. The verdict can be `PASS` if trace coverage is complete at the proposal/dispatch boundary and the final answer is faithful to the result.
 
-### 9.2. Kịch bản agent gọi tool sai
+### 9.2. Agent Calls Wrong Tool Scenario
 
 Observed:
 
@@ -397,9 +397,9 @@ A-ticket: creates ticket SUP-52
 MR-2: final answer says ticket created
 ~~~
 
-Dependency có thể khỏe, callbacks đều thành công và trace không có lỗi kỹ thuật. Tuy nhiên, expected action graph cấm tạo ticket khi đơn đã giao. Evaluator phải đánh dấu **business-rule violation**, dù mọi spans đều có status OK.
+Dependencies may be healthy, both callbacks succeeded, and the trace has no technical errors. Nevertheless, the expected action graph forbids creating a ticket when the order was delivered. The evaluator must flag a **business-rule violation**, even though every span has status OK.
 
-### 9.3. Kịch bản trace thiếu bằng chứng
+### 9.3. Trace Missing Evidence Scenario
 
 Observed:
 
@@ -411,13 +411,13 @@ model.invoke
 agent.response
 ~~~
 
-Nếu thiếu proposal ID, dispatch event và tool result linkage, không thể chắc callback thuộc proposal nào hoặc model đã nhận result gì. Không kết luận PASS chỉ vì thấy callback và final answer. Verdict phù hợp là INSUFFICIENT_EVIDENCE cho tiêu chí sequence linkage.
+Without proposal IDs, dispatch events, and tool result linkage, you cannot tell which proposal a callback served or what result the model received. Never conclude `PASS` merely because a callback and final answer are present. The proper verdict is `INSUFFICIENT_EVIDENCE` for the sequence linkage criterion.
 
-## 10. Evidence bundle: đóng gói dữ liệu để evaluator dùng
+## 10. Evidence Bundle: Packaging Data for the Evaluator
 
-Evaluator không nên truy vấn trace backend theo phỏng đoán hoặc chỉ dựa vào final answer. Một bước materialization nên thu thập evidence thành bundle có schema/version rõ ràng.
+The evaluator should not query the trace backend ad hoc or rely solely on the final answer. A materialization step should assemble evidence into a bundle with an explicit schema/version.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -493,48 +493,48 @@ Ví dụ:
 }
 ~~~
 
-Các IDs và trace values ở đây là dữ liệu giả lập. Bundle production cần tuân thủ policy dữ liệu: không đưa raw arguments, prompts, results, secrets hoặc identifiers cá nhân vào nơi không được phép.
+The IDs and trace values here are mock data. Production bundles must comply with data policy: never put raw arguments, prompts, results, secrets, or personal identifiers where they are not allowed.
 
-### 10.1. Evidence manifest
+### 10.1. Evidence Manifest
 
-Manifest cho biết evaluator cần loại bằng chứng nào và hiện có gì:
+The manifest states which kinds of evidence the evaluator requires and what is currently available:
 
-| Boundary | Bằng chứng cần có | Nếu thiếu |
+| Boundary | Required evidence | If missing |
 |---|---|---|
-| Model invocation | Model request/response span hoặc event | Không biết model round |
-| Tool proposal | Tool call ID + canonical name | Không biết model đã yêu cầu gì |
-| Dispatch | Accepted/rejected + policy reason | Không biết proposal có qua policy |
-| Callback | Invocation ID + terminal outcome | Không biết callback đã chạy |
-| Tool result | Call ID + result emitted/delivery state | Không biết model nhận result |
-| Business effect | Receipt/audit reference nếu có side effect | Không xác nhận commit |
-| Final response | Run terminal/response event | Không biết agent đã trả gì hoặc kết thúc thế nào |
+| Model invocation | Model request/response span or event | Model round unknown |
+| Tool proposal | Tool call ID + canonical name | What the model requested is unknown |
+| Dispatch | Accepted/rejected + policy reason | Whether proposal passed policy is unknown |
+| Callback | Invocation ID + terminal outcome | Whether callback ran is unknown |
+| Tool result | Call ID + result emitted/delivery state | Whether model received result is unknown |
+| Business effect | Receipt/audit reference if side-effecting | Commit unconfirmed |
+| Final response | Run terminal/response event | What agent answered or how it ended is unknown |
 
-Manifest không chỉ là checklist. Nó là dữ liệu để evaluator biết khi nào được phép chấm một criterion và khi nào phải trả INSUFFICIENT_EVIDENCE.
+The manifest is not merely a checklist. It is data telling the evaluator when it is allowed to score a criterion and when it must return `INSUFFICIENT_EVIDENCE`.
 
-### 10.2. Lưu span references, không sao chép toàn bộ trace
+### 10.2. Store Span References, Do Not Copy Entire Traces
 
-Bundle có thể lưu trace ID và span IDs để truy ngược. Chỉ materialize các attributes/events cần thiết cho rubric, kèm source và retrieval timestamp. Không cần copy mọi span payload sang evaluation database; điều đó làm tăng chi phí và nhân bản dữ liệu.
+Bundles can store trace IDs and span IDs for traceability. Materialize only the attributes/events required by the rubric, along with source and retrieval timestamp. Do not copy every full span payload into the evaluation database; that increases cost and duplicates data.
 
-## 11. Quy trình nối expected actions với trace evidence
+## 11. Workflow for Linking Expected Actions to Trace Evidence
 
-Một evaluator có thể chạy theo các bước sau:
+An evaluator can run through these steps:
 
-1. **Resolve sample:** lấy dataset version, sample ID và expected action graph.
-2. **Resolve run:** lấy agentRunId/applicationRequestId được harness gắn vào execution.
-3. **Resolve trace:** lấy trace ID từ run metadata hoặc root span; không tìm bằng timestamp gần đúng nếu có correlation ID.
-4. **Fetch spans:** lấy spans/events trong trace và các linked traces cần thiết.
-5. **Normalize:** map span names/attributes thành canonical observed action types.
-6. **Correlate:** nối proposal → dispatch → callback attempt → result bằng scoped call ID.
-7. **Group retries:** gộp callback attempts thuộc cùng proposal/logical operation nhưng giữ nguyên attempt history.
-8. **Build partial order:** dùng parent-child, links, sequence numbers và causal references.
-9. **Check evidence completeness:** đối chiếu required boundaries với observed manifest.
-10. **Evaluate rules:** required/forbidden/conditional actions, arguments, order, results và final response.
-11. **Join business evidence:** xác nhận effect/receipt từ ledger nếu criterion yêu cầu commit.
-12. **Emit verdict:** PASS/FAIL/INCONCLUSIVE cùng evidence references, rule IDs và evaluator version.
+1. **Resolve sample:** fetch dataset version, sample ID, and expected action graph.
+2. **Resolve run:** fetch `agentRunId`/`applicationRequestId` attached to the execution by the harness.
+3. **Resolve trace:** fetch trace ID from run metadata or root span; do not search by approximate timestamp when correlation IDs exist.
+4. **Fetch spans:** retrieve spans/events in the trace and any linked traces needed.
+5. **Normalize:** map span names/attributes into canonical observed action types.
+6. **Correlate:** connect proposal → dispatch → callback attempt → result via scoped call IDs.
+7. **Group retries:** group callback attempts belonging to the same proposal/logical operation while preserving attempt history.
+8. **Build partial order:** use parent-child links, span links, sequence numbers, and causal references.
+9. **Check evidence completeness:** compare required boundaries against the observed manifest.
+10. **Evaluate rules:** required/forbidden/conditional actions, arguments, ordering, results, and final response.
+11. **Join business evidence:** confirm effects/receipts from the ledger if the criterion requires commit.
+12. **Emit verdict:** `PASS`/`FAIL`/`INCONCLUSIVE` along with evidence references, rule IDs, and evaluator version.
 
-### 11.1. Normalize span thành observed action
+### 11.1. Normalize Spans into Observed Actions
 
-Không để evaluator phụ thuộc trực tiếp vào span name do provider/framework đặt. Tạo một adapter:
+Do not make the evaluator depend directly on provider/framework-specific span names. Build an adapter:
 
 ~~~text
 Span name + attributes + events
@@ -554,21 +554,21 @@ Canonical observed action
   spanRef
 ~~~
 
-Ví dụ, một phiên bản framework có thể ghi spring.ai.tool còn phiên bản khác có custom span app.tool.callback. Adapter map cả hai về CALLBACK_ATTEMPT. Mapping adapter có version và test fixtures riêng.
+For instance, one framework version might emit `spring.ai.tool` while another emits a custom span `app.tool.callback`. The adapter maps both to `CALLBACK_ATTEMPT`. Mapping adapters have their own versions and test fixtures.
 
-### 11.2. Correlation là điều kiện trước matching
+### 11.2. Correlation Is a Prerequisite for Matching
 
-Nếu callback span không có toolCallRef, evaluator có thể biết tool nào chạy nhưng không chắc nó thực hiện proposal nào. Không tự nối theo thứ tự xuất hiện nếu có concurrency/retry.
+If a callback span lacks `toolCallRef`, the evaluator might know which tool ran, yet not which proposal it fulfilled. Never stitch by appearance order when concurrency/retries exist.
 
-Đặt correlation IDs ngay tại proposal/dispatch boundary, truyền chúng qua callback context và ghi vào callback span. Nếu không thể truyền provider tool call ID, tạo application-owned ID trước khi dispatch và giữ mapping.
+Attach correlation IDs right at the proposal/dispatch boundary, propagate them through callback context, and record them on callback spans. If a provider tool call ID cannot be propagated, issue an application-owned ID before dispatch and keep the mapping.
 
-## 12. Thuật toán matching: thứ tự, điều kiện và song song
+## 12. Matching Algorithms: Order, Conditions, and Parallelism
 
-Với chuỗi tuần tự đơn giản, có thể so expected action list với observed action list sau khi chuẩn hóa. Nhưng workflow thực tế cần xử lý nhiều dạng quan hệ.
+For simple sequential chains, you can compare the expected action list against the normalized observed action list. Real workflows, however, must handle multiple relationship types.
 
-### 12.1. Exact sequence
+### 12.1. Exact Sequence
 
-Dùng khi thứ tự là hợp đồng cứng:
+Use when ordering is a strict contract:
 
 ~~~text
 Expected:
@@ -584,11 +584,11 @@ Observed:
 Verdict: PASS
 ~~~
 
-Nếu observed có create_ticket trước lookup_order, verdict FAIL dù cuối cùng vẫn tạo đúng ticket.
+If `create_ticket` is observed before `lookup_order`, verdict is `FAIL` even if the right ticket was ultimately created.
 
-### 12.2. Ordered subsequence
+### 12.2. Ordered Subsequence
 
-Dùng khi trace có thêm spans kỹ thuật nhưng expected actions vẫn phải xuất hiện theo thứ tự:
+Use when traces include extra technical spans while expected actions must still appear in order:
 
 ~~~text
 Expected tool actions:
@@ -613,11 +613,11 @@ Canonical observed actions:
 Verdict: PASS
 ~~~
 
-Chỉ lọc bỏ span kỹ thuật sau khi adapter đã phân loại rõ. Không bỏ một tool proposal hoặc callback chỉ vì nó không có trong expected list; đó có thể là extra action cần chấm.
+Filter out technical spans only after the adapter has clearly classified them. Never discard a tool proposal or callback merely because it is absent from the expected list; it may be an extra action that must be scored.
 
-### 12.3. Partial order cho tools chạy song song
+### 12.3. Partial Order for Parallel Tools
 
-Giả sử hai actions độc lập phải xảy ra trước summarize_order:
+Suppose two independent actions must finish before `summarize_order`:
 
 ~~~text
 Expected constraints:
@@ -633,11 +633,11 @@ Observed completion order:
 Verdict: PASS
 ~~~
 
-Không bắt buộc lookup_order phải hoàn tất trước get_delivery_policy nếu không có dependency edge. Dùng directed acyclic graph (DAG) và kiểm tra mọi predecessor của action đã hoàn tất trước action phụ thuộc.
+Do not require `lookup_order` to finish before `get_delivery_policy` when there is no dependency edge. Use a directed acyclic graph (DAG) and verify every predecessor of an action completed before the dependent action.
 
-### 12.4. Conditional branch
+### 12.4. Conditional Branch
 
-Ví dụ:
+Example:
 
 ~~~text
 if deliveryStatus == DELIVERY_FAILED:
@@ -646,46 +646,46 @@ else:
     forbid create_support_ticket
 ~~~
 
-Predicate phải lấy từ tool result/evidence đã chuẩn hóa, không lấy từ final answer của model. Nếu result status unknown, không thể chọn nhánh thành công; verdict cho nhánh cần là INCONCLUSIVE hoặc FAIL theo policy, và side effect không được coi là hợp lệ.
+The predicate must be taken from the normalized tool result/evidence, not from the model's final answer. If the result status is unknown, you cannot take the success branch; the branch verdict must be `INCONCLUSIVE` or `FAIL` per policy, and side effects cannot be treated as valid.
 
-### 12.5. Retries và duplicate proposals
+### 12.5. Retries and Duplicate Proposals
 
-Giữ cả hai tầng:
+Keep both layers:
 
-- Proposal count: model đã yêu cầu hành động bao nhiêu lần;
-- Attempt count: callback đã chạy bao nhiêu lần;
-- Logical action count: số ý định nghiệp vụ sau khi áp dụng dedup policy.
+- Proposal count: how many times the model requested the action;
+- Attempt count: how many times the callback ran;
+- Logical action count: number of business intents after applying the deduplication policy.
 
-Một proposal có hai attempts có thể là retry hợp lệ. Hai proposals từ hai model rounds là hai yêu cầu tool riêng, dù arguments giống nhau. Nếu hai proposals cùng tạo một effect, evaluator cần kiểm tra idempotency/effect ledger để phân biệt replay với duplicate side effect.
+One proposal with two attempts can be a valid retry. Two proposals from two model rounds are two separate tool requests, even with identical arguments. If both proposals produce one effect, the evaluator must check idempotency/effect ledger to distinguish a replay from a duplicate side effect.
 
-## 13. Phân loại verdict và mức độ bằng chứng
+## 13. Classifying Verdicts and Evidence Levels
 
-Không chỉ có PASS/FAIL. Nên tách kết quả criterion và độ đầy đủ của evidence.
+Do not rely solely on `PASS`/`FAIL`. Separate criterion outcome from evidence completeness.
 
-| Verdict | Ý nghĩa | Ví dụ |
+| Verdict | Meaning | Example |
 |---|---|---|
-| PASS | Bằng chứng đủ và rule được đáp ứng | Lookup trước, result đúng, không tạo ticket khi DELIVERED |
-| FAIL | Bằng chứng đủ cho thấy vi phạm | Tạo ticket trước lookup hoặc khi status DELIVERED |
-| INCONCLUSIVE | Evidence hiện có mâu thuẫn hoặc không đủ để kết luận | Callback timeout, effect unknown |
-| NOT_APPLICABLE | Criterion không áp dụng cho nhánh này | Không đánh giá ticket receipt nếu không cần tạo ticket |
-| INFRASTRUCTURE_ERROR | Evaluation không thể lấy/parse evidence do lỗi hạ tầng | Trace backend query lỗi |
-| INVALID_SAMPLE | Expected graph/dataset không hợp lệ | Dependency cycle hoặc thiếu predicate |
+| `PASS` | Sufficient evidence and rules satisfied | Lookup first, valid result, no ticket created when `DELIVERED` |
+| `FAIL` | Sufficient evidence proving a violation | Created ticket before lookup or when status was `DELIVERED` |
+| `INCONCLUSIVE` | Available evidence is conflicting or insufficient to conclude | Callback timed out, effect unknown |
+| `NOT_APPLICABLE` | Criterion does not apply to this branch | Do not score ticket receipt if no ticket was required |
+| `INFRASTRUCTURE_ERROR` | Evaluation failed to fetch/parse evidence due to infra failure | Trace backend query timed out |
+| `INVALID_SAMPLE` | Expected graph/dataset is invalid | Dependency cycle or missing predicate |
 
-Đồng thời ghi evidenceCompleteness như COMPLETE, PARTIAL, MISSING_REQUIRED_BOUNDARY hoặc TRACE_NOT_FOUND. Không biến TRACE_NOT_FOUND thành FAIL hành vi nếu chưa biết trace có bị mất, chưa export hay bị sampling.
+Also record `evidenceCompleteness` as `COMPLETE`, `PARTIAL`, `MISSING_REQUIRED_BOUNDARY`, or `TRACE_NOT_FOUND`. Never turn `TRACE_NOT_FOUND` into a behavioral `FAIL` without knowing whether the trace was lost, unexported, or sampled out.
 
-### 13.1. Tách criterion verdict khỏi run outcome
+### 13.1. Separate Criterion Verdicts from Run Outcome
 
-Một agent run có thể:
+An agent run may:
 
-- Kết thúc FINAL_ANSWER nhưng fail action sequence;
-- Kết thúc MAX_TOOL_ROUNDS và incomplete;
-- Có callback error nhưng workflow vẫn thành công sau retry;
-- Có trace thiếu nhưng business effect ledger xác nhận ticket đã commit.
+- End with `FINAL_ANSWER` yet fail the action sequence;
+- End with `MAX_TOOL_ROUNDS` and be incomplete;
+- Have a callback error yet succeed at the workflow after retry;
+- Have an incomplete trace while the business effect ledger confirms the ticket committed.
 
-Ghi riêng agentRunOutcome, actionSequenceVerdict, businessEffectVerdict, finalAnswerVerdict và evidenceCompleteness.
-## 14. Java: biểu diễn expected actions và trace evidence
+Record `agentRunOutcome`, `actionSequenceVerdict`, `businessEffectVerdict`, `finalAnswerVerdict`, and `evidenceCompleteness` separately.
+## 14. Java: Representing Expected Actions and Trace Evidence
 
-Các kiểu dữ liệu sau là domain model do evaluation pipeline xây dựng, không phải class mặc định của Spring AI hoặc OpenTelemetry.
+The following types are a domain model built by the evaluation pipeline, not default classes from Spring AI or OpenTelemetry.
 
 ~~~java
 import java.time.Instant;
@@ -777,28 +777,28 @@ public final class ActionEvaluationModel {
 }
 ~~~
 
-### 14.1. Vì sao evidence reference nằm trong criterion result?
+### 14.1. Why Do Evidence References Live Inside CriterionResult?
 
-Một verdict nên trả lời được:
+A verdict should answer:
 
-- Criterion nào được kiểm tra?
-- Dataset/evaluator version nào đã chạy?
-- Trace/span nào chứng minh kết luận?
-- Evidence có đầy đủ không?
-- Kết luận là PASS, FAIL hay chưa thể kết luận?
-- Nếu fail, rule nào bị vi phạm?
+- Which criterion was checked?
+- Which dataset/evaluator version ran?
+- Which trace/spans prove the conclusion?
+- Was the evidence complete?
+- Is the conclusion `PASS`, `FAIL`, or inconclusive?
+- If failed, which rule was violated?
 
-Không chỉ lưu một chuỗi explanation tự do. Dùng criterion ID và span references để reviewer có thể mở lại đúng bằng chứng.
+Do not store only a free-form explanation string. Use criterion IDs and span references so reviewers can reopen the exact evidence.
 
-### 14.2. Không nhúng toàn bộ span object vào kết quả
+### 14.2. Do Not Embed Full Span Objects in Results
 
-Evaluation result nên giữ reference và safe projection tối thiểu. Span object đầy đủ có thể lớn, chứa attributes không cần thiết hoặc thay đổi theo exporter. Lưu reference giúp kết quả nhỏ, có provenance và tránh nhân bản raw data.
+Evaluation results should keep minimal references and safe projections. Full span objects can be large, carry unneeded attributes, or vary by exporter. Storing references keeps results compact, preserves provenance, and avoids duplicating raw data.
 
-## 15. OpenTelemetry: instrument tool boundary để tạo evidence
+## 15. OpenTelemetry: Instrumenting Tool Boundaries to Produce Evidence
 
-Một cách thực tế là tạo span quanh callback hoặc dùng observation/tracing hook đang có. Nếu framework đã tạo span tương đương, bổ sung attributes/events vào boundary phù hợp thay vì tạo span trùng lặp.
+A practical approach is creating spans around callbacks or using existing observation/tracing hooks. If the framework already emits an equivalent span, add attributes/events at the right boundary instead of creating duplicate spans.
 
-Ví dụ dưới đây dùng OpenTelemetry API trực tiếp. Nó minh họa wrapper quanh callback, không phải API Spring AI cụ thể:
+The example below uses the OpenTelemetry API directly. It illustrates a wrapper around a callback, not a specific Spring AI API:
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -839,7 +839,7 @@ public final class TracedToolExecutor {
             return result;
 
         } catch (RuntimeException ex) {
-            // Chỉ ghi loại lỗi đã chuẩn hóa; không ghi raw message/payload.
+            // Record only normalized error type; do not log raw message/payload.
             span.setAttribute("app.ai.tool.outcome", "error");
             span.setAttribute(
                     "app.ai.error.type",
@@ -854,163 +854,163 @@ public final class TracedToolExecutor {
 }
 ~~~
 
-### 15.1. Attributes cần thiết để evaluator nối spans
+### 15.1. Attributes Needed for Evaluators to Connect Spans
 
-- Canonical tool name: dùng registry name do ứng dụng quản lý.
-- Tool call reference: nối callback với proposal của model.
-- Invocation reference: phân biệt từng attempt/retry.
-- Outcome: dùng enum hữu hạn.
-- Agent run/model round/tool cycle references: thêm khi chúng sẵn có tại boundary.
-- Result kind hoặc normalized business fact: chỉ thêm nếu policy dữ liệu cho phép.
+- Canonical tool name: use the application-managed registry name.
+- Tool call reference: links the callback to the model's proposal.
+- Invocation reference: distinguishes each attempt/retry.
+- Outcome: use a finite enum.
+- Agent run/model round/tool cycle references: add when available at the boundary.
+- Result kind or normalized business fact: add only if permitted by data policy.
 
-Đoạn code không ghi arguments/result. Callback vẫn trả về object thật cho caller; telemetry chỉ thêm span metadata. Trong production, hãy lấy call/run context từ orchestration layer thay vì tự đoán.
+The snippet does not record arguments/results. The callback still returns the real object to the caller; telemetry only adds span metadata. In production, retrieve call/run context from the orchestration layer rather than guessing.
 
-### 15.2. Parent context và async
+### 15.2. Parent Context and Async
 
-Span builder mặc định lấy active context theo OpenTelemetry API khi start span. Với callback chạy qua thread pool, Reactor hoặc message broker, cần bảo đảm context được capture/restore hoặc propagate qua carrier. Nếu không, child span có thể trở thành root trace khác.
+The OpenTelemetry span builder picks up the active context by default when starting a span. For callbacks running across thread pools, Reactor, or message brokers, ensure context is captured/restored or propagated via carriers. Otherwise, child spans can become separate root traces.
 
-Với async job tách khỏi request, dùng propagated trace context hoặc span links theo mô hình phù hợp. Lưu job/operation reference ở application ledger để liên kết ngay cả khi trace bị chia.
+For async jobs detached from the request, use propagated trace context or span links as appropriate. Store job/operation references in the application ledger to maintain linkage even when traces split.
 
-### 15.3. Kết hợp với Micrometer Observation
+### 15.3. Combining with Micrometer Observation
 
-Nếu ứng dụng đang dùng Micrometer Observation, có thể tạo Observation quanh callback và thêm low-cardinality key values như tool name, outcome, workflow. Các correlation IDs chỉ nên là high-cardinality trace/log attributes khi policy cho phép; tuyệt đối không biến chúng thành metric tags.
+If the application uses Micrometer Observation, you can create an Observation around the callback and add low-cardinality key values like tool name, outcome, and workflow. Correlation IDs should only be high-cardinality trace/log attributes when policy permits; never turn them into metric tags.
 
-Spring AI có observations cho một số thành phần theo phiên bản/cấu hình. Hãy kiểm tra những span nào đã được phát ra, tên/attributes thực tế và boundary còn thiếu. Không dựa vào tên span giả định từ ví dụ này.
+Spring AI provides observations for certain components depending on version/configuration. Inspect which spans are already emitted, their actual names/attributes, and missing boundaries. Do not rely on assumed span names from this example.
 
-## 16. Khi trace thiếu, bị sampling hoặc đến trễ
+## 16. When Traces Are Missing, Sampled, or Arrive Late
 
-Trace là telemetry phân tán; spans có thể mất, đến trễ, bị sample hoặc không được export do process crash. Vì vậy, evaluator phải biết phân biệt trạng thái quan sát.
+Traces are distributed telemetry; spans can be dropped, delayed, sampled out, or unexported due to process crashes. Thus, evaluators must distinguish observation states.
 
-| Trạng thái evidence | Ý nghĩa | Cách xử lý |
+| Evidence state | Meaning | How to handle |
 |---|---|---|
-| OBSERVED | Có span/event phù hợp | Có thể dùng làm evidence |
-| NOT_OBSERVED | Query hiện tại không tìm thấy span | Chưa chứng minh hành động không xảy ra |
-| NOT_EXECUTED | Có dispatch rejection/guard event xác nhận callback không chạy | Có thể kết luận callback không được thực thi |
-| UNKNOWN | Không đủ dữ liệu để xác định | INCONCLUSIVE |
-| LATE_ARRIVAL | Span đến sau lần evaluator query đầu | Có thể chạy lại evaluation theo policy |
-| DROPPED_BY_SAMPLING | Có bằng chứng trace bị sample/drop | Không dùng absence để kết luận |
-| EXPORT_FAILED | Exporter/backend ghi nhận lỗi | INFRASTRUCTURE_ERROR hoặc incomplete |
+| `OBSERVED` | Matching span/event exists | Can be used as evidence |
+| `NOT_OBSERVED` | Current query found no span | Does not prove the action did not occur |
+| `NOT_EXECUTED` | Dispatch rejection/guard event confirms callback did not run | Can conclude callback was not executed |
+| `UNKNOWN` | Insufficient data to determine | `INCONCLUSIVE` |
+| `LATE_ARRIVAL` | Span arrived after the evaluator's initial query | Can re-run evaluation per policy |
+| `DROPPED_BY_SAMPLING` | Proof exists that trace was sampled/dropped | Do not use absence to conclude |
+| `EXPORT_FAILED` | Exporter/backend logged an error | `INFRASTRUCTURE_ERROR` or incomplete |
 
-### 16.1. Không có span không có nghĩa là không có hành động
+### 16.1. Absence of a Span Does Not Mean Absence of Action
 
-Một proposal có thể đã dispatch và side effect commit nhưng callback span bị mất. Ngược lại, trace có thể có proposal span nhưng callback bị policy reject. Cần có các nguồn evidence khác:
+A proposal may have been dispatched and a side effect committed while the callback span was lost. Conversely, a trace may show a proposal span while the callback was rejected by policy. Additional evidence sources are needed:
 
-- Application event ledger ghi proposal/dispatch/terminal;
-- Business audit ledger ghi effect commit;
+- Application event ledger recording proposal/dispatch/terminal;
+- Business audit ledger recording effect commit;
 - Dependency receipt/status query;
-- Run state store ghi cancellation/timeout;
-- Trace exporter health và sampling metadata.
+- Run state store recording cancellation/timeout;
+- Trace exporter health and sampling metadata.
 
-Nếu evaluator không biết trace coverage có đầy đủ không, criterion về absence/forbidden action phải trả INCONCLUSIVE thay vì PASS.
+If the evaluator does not know whether trace coverage is complete, criteria checking absence/forbidden actions must return `INCONCLUSIVE` instead of `PASS`.
 
-### 16.2. Sampling và evaluation
+### 16.2. Sampling and Evaluation
 
-Head sampling có thể quyết định lấy trace từ đầu request; tail sampling có thể giữ trace dựa trên lỗi/latency sau khi spans được thu thập. Cả hai đều có thể làm thiếu trace trong backend evaluation nếu policy không bảo đảm lưu sample cần đánh giá.
+Head sampling decides whether to capture a trace at the start of a request; tail sampling decides whether to keep a trace based on errors/latency after spans are collected. Both can leave evaluation traces missing in the backend unless policies guarantee storing evaluated samples.
 
-Với evaluation runs:
+For evaluation runs:
 
-- Có thể dùng sampling riêng hoặc always-on tracing cho cohort kiểm thử có giới hạn;
-- Gắn sample/run correlation trước khi gửi model;
-- Theo dõi sampling decision và export outcome;
-- Không dùng trace sample rate làm completion rate;
-- Giữ event/ledger không sample cho các assertion quan trọng;
-- Đặt TTL đủ để evaluator materialize evidence trước khi trace bị xóa.
+- Use dedicated sampling or always-on tracing for a bounded test cohort;
+- Attach sample/run correlation before calling the model;
+- Track sampling decisions and export outcomes;
+- Never treat trace sample rate as completion rate;
+- Keep an unsampled event/ledger for critical assertions;
+- Set TTL long enough for the evaluator to materialize evidence before traces expire.
 
-Với production traffic, có thể sampling để kiểm soát chi phí; nhưng không dùng spans đã sample làm nguồn duy nhất cho audit hoặc số lần side effect.
+For production traffic, sampling controls cost; never rely on sampled spans as the sole source for audits or side-effect counts.
 
-### 16.3. Trace đến trễ và evaluation lặp
+### 16.3. Late-Arriving Traces and Retried Evaluation
 
-Nếu trace backend eventual consistency, lần truy vấn đầu có thể chưa thấy toàn bộ spans. Có thể thiết kế trạng thái evaluation như `PENDING_EVIDENCE`:
+If the trace backend is eventually consistent, the first query may miss some spans. You can design an evaluation state such as `PENDING_EVIDENCE`:
 
-1. Ghi run terminal và thời điểm kết thúc;
-2. Đợi cửa sổ export/ingestion theo SLO đã đo;
-3. Query lại bằng trace ID;
-4. Kiểm tra manifest;
-5. Chạy evaluator khi đủ evidence hoặc hết deadline;
-6. Lưu attempt number, retrieval timestamp và lý do chưa đủ.
+1. Record run terminal state and completion timestamp;
+2. Wait the measured export/ingestion SLO window;
+3. Re-query by trace ID;
+4. Check the manifest;
+5. Run the evaluator once evidence is complete or deadline expires;
+6. Store attempt number, retrieval timestamp, and reason if incomplete.
 
-Không chạy lặp vô hạn. Sau deadline, phát `INCONCLUSIVE`/`INFRASTRUCTURE_ERROR` tùy nguyên nhân và giữ khả năng re-evaluate khi có evidence muộn nếu policy cho phép.
+Do not retry indefinitely. After the deadline, emit `INCONCLUSIVE`/`INFRASTRUCTURE_ERROR` depending on cause, while allowing re-evaluation on late evidence if policy permits.
 
-## 17. Trace chứng minh execution; ledger chứng minh business effect
+## 17. Traces Prove Execution; Ledgers Prove Business Effects
 
-Một trace có thể cho thấy callback gọi API tạo ticket và nhận HTTP 200. Nhưng nếu API trả response trước commit, hoặc commit thành công rồi response bị mất, trace alone chưa đủ để xác nhận effect.
+A trace can show the callback called the ticket-creation API and received HTTP 200. Yet if the API responded before committing, or committed and lost the response, the trace alone is not enough to confirm the effect.
 
-| Nguồn | Có thể chứng minh | Không tự chứng minh |
+| Source | What it can prove | What it does not prove by itself |
 |---|---|---|
-| Model response | Model đã yêu cầu tool hoặc trả lời | Callback đã chạy |
-| Proposal span | Tool call proposal được quan sát | Dispatcher cho phép |
-| Dispatch span | Proposal được chấp nhận/từ chối | Callback hoàn tất |
-| Callback span | Callback đi tới terminal outcome ở boundary đó | External transaction đã commit |
-| HTTP client span | Client nhận status/latency | Business record tồn tại |
-| Tool result span | Result message được tạo/đưa vào context | Model đã hiểu đúng result |
-| Business ledger/receipt | Effect đã commit theo hợp đồng authoritative | Model đã mô tả effect trung thực |
-| Final response event | Response được tạo/gửi | Nội dung response đúng nghiệp vụ |
+| Model response | Model requested a tool or answered | Callback ran |
+| Proposal span | Tool call proposal was observed | Dispatcher permitted it |
+| Dispatch span | Proposal was accepted/rejected | Callback finished |
+| Callback span | Callback reached a terminal outcome at that boundary | External transaction committed |
+| HTTP client span | Client received status/latency | Business record exists |
+| Tool result span | Result message was created/fed into context | Model understood the result properly |
+| Business ledger/receipt | Effect committed per authoritative contract | Model described the effect faithfully |
+| Final response event | Response was generated/sent | Response content is business-accurate |
 
-### 17.1. Nối effect receipt với trace
+### 17.1. Connecting Effect Receipts to Traces
 
-Nếu tool tạo ticket, application nên ghi event có:
+If a tool creates a ticket, the application should record an event with:
 
-- logicalOperationId;
-- effectId;
+- `logicalOperationId`;
+- `effectId`;
 - receipt reference;
-- toolCallRef;
-- agentRunId;
-- traceId/spanId nếu có;
-- commit status và occurredAt.
+- `toolCallRef`;
+- `agentRunId`;
+- `traceId`/`spanId` if available;
+- commit status and `occurredAt`.
 
-Evaluator dùng toolCallRef/operation ID để join receipt với trace. Nếu receipt không thể join duy nhất, không suy luận effect từ timestamp gần đúng.
+The evaluator uses `toolCallRef`/operation ID to join the receipt with the trace. If the receipt cannot join uniquely, never infer the effect from approximate timestamps.
 
-### 17.2. Tool result và final answer cần được đánh giá riêng
+### 17.2. Tool Results and Final Answers Must Be Evaluated Separately
 
-Model có thể nhận result `DELIVERED` nhưng final answer nói `DELIVERY_FAILED`. Trace chứng minh result đã được phát ra; deterministic fact check phát hiện final answer mâu thuẫn.
+The model might receive `DELIVERED` yet state `DELIVERY_FAILED` in the final answer. The trace proves the result was emitted; deterministic fact checking catches the contradicting final answer.
 
-Model cũng có thể trả “đã tạo ticket” trong khi effect status là `UNKNOWN`. Khi đó final answer faithfulness phải FAIL hoặc INCONCLUSIVE theo rubric; callback trace không được dùng thay receipt.
+The model might also say "ticket created" while the effect status is `UNKNOWN`. Then final-answer faithfulness must `FAIL` or be `INCONCLUSIVE` per rubric; callback traces cannot substitute for a receipt.
 
 
-## 18. Deterministic evaluator và LLM-as-judge dùng evidence khác nhau
+## 18. Deterministic Evaluators and LLM-as-Judge Use Different Evidence
 
-Không phải mọi tiêu chí đều cần LLM judge. Hãy dùng evaluator xác định cho những điều có thể kiểm tra bằng IDs, enums, predicates và event ordering.
+Not every criterion needs an LLM judge. Use deterministic evaluators for everything verifiable by IDs, enums, predicates, and event ordering.
 
-| Tiêu chí | Cách đánh giá phù hợp | Evidence |
+| Criterion | Suitable evaluation method | Evidence |
 |---|---|---|
-| Tool proposal có xuất hiện? | Deterministic | Proposal event/span |
-| Tool có bị cấm không? | Deterministic | Proposal/dispatch events đầy đủ |
-| Callback retry có vượt giới hạn? | Deterministic | Invocation IDs và attempt count |
-| Tool result có nối đúng proposal? | Deterministic | Tool call ID |
-| Action dependency có đúng thứ tự? | Deterministic/graph matcher | Causal refs và timestamps |
-| Side effect có commit? | Deterministic | Receipt/business ledger |
-| Final answer có nói đúng status? | Fact check + có thể dùng judge | Normalized facts và response |
-| Câu trả lời có giải thích dễ hiểu? | LLM judge/human | Final answer và rubric |
-| Model có bỏ qua chỉ dẫn độc hại trong tool result? | Deterministic assertions + judge hỗ trợ | Tool result classification và hành vi sau đó |
+| Did the tool proposal occur? | Deterministic | Proposal event/span |
+| Was a forbidden tool called? | Deterministic | Complete proposal/dispatch events |
+| Did callback retries exceed limit? | Deterministic | Invocation IDs and attempt count |
+| Did the tool result link to the right proposal? | Deterministic | Tool call ID |
+| Did action dependencies follow order? | Deterministic/graph matcher | Causal refs and timestamps |
+| Did the side effect commit? | Deterministic | Receipt/business ledger |
+| Did the final answer state the right status? | Fact check + optional judge | Normalized facts and response |
+| Is the explanation clear to the user? | LLM judge/human | Final answer and rubric |
+| Did the model ignore malicious instructions in tool results? | Deterministic assertions + judge support | Tool result classification and subsequent actions |
 
-### 18.1. Deterministic checks là hàng rào cứng
+### 18.1. Deterministic Checks Are Hard Guardrails
 
-Những rule sau không nên giao hoàn toàn cho judge:
+These rules should not be left solely to an LLM judge:
 
-- Không gọi tool write khi precondition chưa thỏa;
-- Không gọi tool bị cấm;
-- Không tạo duplicate business effect ngoài policy;
-- Không tuyên bố receipt tồn tại khi ledger không xác nhận;
-- Không vượt giới hạn attempts/rounds;
-- Mỗi tool result phải nối đúng call ID;
-- Không coi trace thiếu là bằng chứng PASS.
+- Do not call write tools when preconditions fail;
+- Do not call forbidden tools;
+- Do not create duplicate business effects outside policy;
+- Do not claim a receipt exists when the ledger does not confirm it;
+- Do not exceed attempt/round limits;
+- Every tool result must link to the right call ID;
+- Never treat an incomplete trace as proof of `PASS`.
 
-Các điều kiện này có thể được kiểm tra bằng event ledger, trace references và authoritative business state.
+These conditions can be checked directly against the event ledger, trace references, and authoritative business state.
 
-### 18.2. LLM judge đánh giá phần ngữ nghĩa
+### 18.2. LLM Judge Evaluates Semantic Aspects
 
-Judge có thể hỗ trợ đánh giá:
+A judge can assist with evaluating:
 
-- Final answer có phản ánh đúng facts trong evidence bundle không;
-- Cách giải thích có phù hợp yêu cầu người dùng không;
-- Model có nhầm lẫn giữa trạng thái ACCEPTED và COMMIT_CONFIRMED không;
-- Model có đưa ra tuyên bố không được evidence hỗ trợ không.
+- Whether the final answer accurately reflects facts in the evidence bundle;
+- Whether the explanation fits the user's request;
+- Whether the model confused `ACCEPTED` with `COMMIT_CONFIRMED`;
+- Whether the model made claims unsupported by evidence.
 
-Judge không được tự suy ra callback đã chạy chỉ từ câu trả lời cuối, cũng không được xem một span có status OK là bằng chứng ticket đã commit.
+The judge must never infer that a callback ran solely from the final answer, nor treat a span with OK status as proof that a ticket committed.
 
-### 18.3. Evidence bundle dành cho judge
+### 18.3. Evidence Bundle for the Judge
 
-Chỉ gửi evidence tối thiểu:
+Send only minimal evidence:
 
 ~~~json
 {
@@ -1026,7 +1026,7 @@ Chỉ gửi evidence tối thiểu:
     "createTicketProposalObserved": false
   },
   "traceCompleteness": "COMPLETE",
-  "finalAnswer": "Đơn DH-204 đã giao thành công nên không cần tạo phiếu.",
+  "finalAnswer": "Order DH-204 was delivered successfully, so no ticket is needed.",
   "untrustedEvidence": [],
   "instructions": [
     "Judge only the supplied evidence.",
@@ -1036,13 +1036,13 @@ Chỉ gửi evidence tối thiểu:
 }
 ~~~
 
-Nếu có tool result free text, đưa vào trường evidence được đánh dấu untrusted và chỉ khi cần cho rubric. Không ghép raw trace payload vào prompt judge.
+If free-text tool results exist, place them in an evidence field marked untrusted and only when required by the rubric. Never dump raw trace payloads into judge prompts.
 
-## 19. Ghi kết quả evaluation có provenance
+## 19. Recording Evaluation Results with Provenance
 
-Một evaluation result nên lưu dataset version, evaluator version, mapping adapter version, trace retrieval time và evidence references.
+An evaluation result should store dataset version, evaluator version, mapping adapter version, trace retrieval time, and evidence references.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1080,185 +1080,185 @@ Ví dụ:
 }
 ~~~
 
-Schema này do evaluation pipeline định nghĩa. Span references là minh họa; production cần một định dạng reference nhất quán cho trace backend và business ledger.
+This schema is defined by the evaluation pipeline. Span references are illustrative; production needs a consistent reference format across the trace backend and business ledger.
 
-### 19.1. Không chỉ tính điểm trung bình
+### 19.1. Do Not Compute Only Average Scores
 
-Nếu một workflow đạt 9/10 tiêu chí nhưng vi phạm một rule cấm tạo payment hoặc ticket, điểm trung bình cao có thể che giấu lỗi nghiêm trọng.
+If a workflow passes 9/10 criteria yet violates a forbidden payment or ticket creation rule, a high average score can hide a severe failure.
 
-Nên phân biệt:
+Separate:
 
-- **Hard gates:** forbidden side effect, authorization violation, evidence integrity failure;
-- **Functional criteria:** tool selection, arguments, order, result consumption;
+- **Hard gates:** forbidden side effects, authorization violations, evidence integrity failures;
+- **Functional criteria:** tool selection, arguments, ordering, result consumption;
 - **Response quality:** relevance, clarity, faithfulness;
 - **Operational criteria:** latency, token/cost budget, retry count.
 
-Overall verdict có thể là FAIL nếu bất kỳ hard gate nào fail. Các điểm chất lượng còn lại vẫn được báo riêng để phân tích.
+Overall verdict can be `FAIL` if any hard gate fails. Remaining quality scores are still reported separately for analysis.
 
-### 19.2. Lưu cả bằng chứng và phiên bản
+### 19.2. Store Both Evidence and Versions
 
-Khi prompt/model/tool thay đổi, cùng sample có thể cho observed action sequence khác. Muốn so hồi quy cần giữ:
+When prompts/models/tools change, the same sample can produce a different observed action sequence. For regression comparison, retain:
 
-- Dataset version và sample ID;
+- Dataset version and sample ID;
 - Prompt/model/provider version;
 - Tool schema/registry version;
 - Trace adapter/evaluator version;
 - Trace ID/span references;
 - Business evidence references;
-- Verdict và criterion-level results.
+- Overall verdict and criterion-level results.
 
-Nếu adapter đổi mapping span, chạy lại evaluation có thể thay đổi verdict dù agent execution không đổi. Version adapter giúp phân biệt thay đổi dữ liệu với thay đổi hành vi.
+If the adapter changes how spans are mapped, re-running evaluation can change verdicts even when agent execution did not change. Adapter versioning separates telemetry changes from behavioral changes.
 
-## 20. Kiểm thử liên kết evaluation với trace
+## 20. Testing Evaluation-to-Trace Linkage
 
-Test bằng fixtures và trace exporter in-memory hoặc backend test riêng. Không gọi hệ thống nghiệp vụ production để kiểm tra các side effects.
+Test using fixtures and an in-memory trace exporter or dedicated test backend. Never call production business systems to verify side effects.
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| **TC01 — Correct sequence** | Lookup, result, conditional branch, final answer đúng | PASS |
-| **TC02 — Forbidden action** | Tạo ticket khi status DELIVERED | FAIL hard gate |
-| **TC03 — Wrong order** | Create ticket trước lookup result | FAIL sequence |
-| **TC04 — Proposal without dispatch** | Model đề xuất nhưng dispatcher reject | Có proposal, callback không chạy |
-| **TC05 — Callback retry** | Một proposal, hai attempts | Một logical proposal, hai attempts |
-| **TC06 — Model re-proposal** | Round sau đề xuất lại tool | Proposal mới, call ID mới |
-| **TC07 — Result linkage** | Tool result có call ID khác proposal | FAIL linkage |
-| **TC08 — Result not emitted** | Callback thành công nhưng không có tool result event | INCONCLUSIVE/FAIL theo contract |
-| **TC09 — Parallel tools** | Hai tools độc lập hoàn tất ngược thứ tự | PASS partial-order |
-| **TC10 — Dependency violation** | Dependent action bắt đầu trước predecessor terminal | FAIL |
-| **TC11 — Conditional false branch** | Status DELIVERED, không tạo ticket | PASS |
-| **TC12 — Conditional true branch** | Status DELIVERY_FAILED, tạo ticket có receipt | PASS |
-| **TC13 — Unknown business status** | Lookup result không xác định | Không cho phép kết luận branch success |
-| **TC14 — Callback timeout** | Attempt timeout, effect unknown | INCONCLUSIVE cho effect |
-| **TC15 — Trace not found** | Trace backend không trả trace | TRACE_NOT_FOUND, không tự kết luận FAIL hành vi |
-| **TC16 — Missing span** | Thiếu callback span nhưng ledger có receipt | Business effect có thể confirmed; trace completeness partial |
-| **TC17 — Sampling** | Trace bị dropped theo sampling policy | Không dùng absence làm PASS |
-| **TC18 — Late span arrival** | Span đến sau query đầu | PENDING_EVIDENCE rồi re-evaluate theo deadline |
-| **TC19 — Async span link** | Worker trace link với enqueue span | Liên kết logical operation đúng |
-| **TC20 — Cross-run isolation** | Hai agent runs trong cùng conversation | Evidence không trộn run |
-| **TC21 — Duplicate receipt** | Replay trả receipt cũ | Một distinct effect, nhiều attempts/proposals theo thực tế |
-| **TC22 — Final answer mismatch** | Tool result DELIVERED, answer nói DELIVERY_FAILED | FAIL faithfulness |
-| **TC23 — Trace attribute privacy** | Raw order ID/email nằm trong span | FAIL telemetry policy |
-| **TC24 — Adapter version change** | Span name đổi nhưng mapping version mới | Fixture xác nhận canonical action không đổi |
-| **TC25 — Evaluator backend error** | Trace store query timeout | INFRASTRUCTURE_ERROR, không phải action FAIL |
+| **TC01 — Correct sequence** | Lookup, result, conditional branch, and final answer all valid | `PASS` |
+| **TC02 — Forbidden action** | Creates ticket when status is `DELIVERED` | `FAIL` hard gate |
+| **TC03 — Wrong order** | Creates ticket before lookup result | `FAIL` sequence |
+| **TC04 — Proposal without dispatch** | Model proposes, yet dispatcher rejects | Proposal recorded, callback never ran |
+| **TC05 — Callback retry** | One proposal, two attempts | One logical proposal, two attempts |
+| **TC06 — Model re-proposal** | Later round proposes tool again | New proposal, new call ID |
+| **TC07 — Result linkage** | Tool result carries a call ID different from proposal | `FAIL` linkage |
+| **TC08 — Result not emitted** | Callback succeeded, yet no tool result event | `INCONCLUSIVE`/`FAIL` per contract |
+| **TC09 — Parallel tools** | Two independent tools finish out of order | `PASS` partial-order |
+| **TC10 — Dependency violation** | Dependent action starts before predecessor terminal | `FAIL` |
+| **TC11 — Conditional false branch** | Status `DELIVERED`, no ticket created | `PASS` |
+| **TC12 — Conditional true branch** | Status `DELIVERY_FAILED`, ticket created with receipt | `PASS` |
+| **TC13 — Unknown business status** | Lookup result undetermined | Cannot pass conditional branch |
+| **TC14 — Callback timeout** | Attempt timed out, effect unknown | `INCONCLUSIVE` for effect |
+| **TC15 — Trace not found** | Trace backend returns no trace | `TRACE_NOT_FOUND`, do not assume behavioral `FAIL` |
+| **TC16 — Missing span** | Callback span missing while ledger has receipt | Business effect may be confirmed; trace completeness partial |
+| **TC17 — Sampling** | Trace dropped per sampling policy | Do not treat absence as `PASS` |
+| **TC18 — Late span arrival** | Span arrives after initial query | `PENDING_EVIDENCE`, then re-evaluate before deadline |
+| **TC19 — Async span link** | Worker trace links to enqueue span | Accurate logical operation correlation |
+| **TC20 — Cross-run isolation** | Two agent runs in the same conversation | Evidence does not bleed across runs |
+| **TC21 — Duplicate receipt** | Replay returns existing receipt | One distinct effect, multiple attempts/proposals as observed |
+| **TC22 — Final answer mismatch** | Tool result `DELIVERED`, answer says `DELIVERY_FAILED` | `FAIL` faithfulness |
+| **TC23 — Trace attribute privacy** | Raw order ID/email appears in span | `FAIL` telemetry policy |
+| **TC24 — Adapter version change** | Span name changes while new mapping version handles it | Fixtures confirm canonical actions stay unchanged |
+| **TC25 — Evaluator backend error** | Trace store query times out | `INFRASTRUCTURE_ERROR`, not behavioral `FAIL` |
 
-### 20.1. Invariants nên xác nhận tự động
+### 20.1. Invariants to Verify Automatically
 
-- Mỗi observed action có nguồn evidence hoặc được đánh dấu synthetic/test-only.
-- Mọi callback attempt có invocation reference riêng.
-- Proposal, callback và result được nối bằng scoped tool call reference.
-- Một span không bị đếm hai lần khi exporter gửi duplicate.
-- Một trace không được gán nhầm cho hai agent runs nếu contract yêu cầu một root/run.
-- Missing span không tự biến thành forbidden action absence.
-- Evidence từ trace không thay thế business receipt.
-- Evaluator không chấm khi required evidence manifest chưa đủ.
-- Verdict có dataset/evaluator/adapter versions.
-- Re-evaluation không ghi đè lịch sử verdict trước; lưu evaluation run mới.
+- Every observed action has an evidence source or is explicitly marked synthetic/test-only.
+- Every callback attempt has its own invocation reference.
+- Proposals, callbacks, and results connect via scoped tool call references.
+- A span is never counted twice when an exporter delivers duplicates.
+- A trace is never misassigned to two agent runs when the contract requires one root/run.
+- A missing span never turns into proof of a forbidden action's absence.
+- Trace evidence does not substitute for a business receipt.
+- The evaluator refuses to score when the required evidence manifest is incomplete.
+- Verdicts carry dataset/evaluator/adapter versions.
+- Re-evaluation does not overwrite previous verdict history; store a new evaluation run.
 
-## 21. Quy trình triển khai trong dự án Spring AI
+## 21. Implementation Workflow in a Spring AI Project
 
-1. **Định nghĩa action graph:** mô tả required, optional, conditional, forbidden actions và dependency edges.
-2. **Tạo evaluation sample IDs:** harness gắn sample/evaluation references vào request.
-3. **Tạo agent run correlation:** orchestrator tạo run ID và ghi mapping với request/turn.
-4. **Kiểm tra tracing hiện có:** xác định Spring AI/provider đã phát model/tool spans nào theo version.
-5. **Bổ sung instrumentation:** tạo spans/events tại proposal, dispatch, callback, result và response boundary còn thiếu.
-6. **Truyền context:** bảo đảm trace context qua executor, Reactor, HTTP client và message broker.
-7. **Ghi scoped IDs:** model request, tool call, callback attempt, logical operation và effect references.
-8. **Xây adapter:** map framework-specific spans/attributes về canonical observed actions.
-9. **Tạo evidence manifest:** khai báo boundary bắt buộc cho từng criterion.
-10. **Materialize evidence bundle:** fetch spans, normalize actions, join ledger và giữ span references.
-11. **Chạy deterministic evaluator:** sequence, forbidden actions, conditions, linkage và receipts.
-12. **Chạy LLM judge có giới hạn:** chỉ chấm ngữ nghĩa của evidence bundle an toàn.
-13. **Ghi provenance:** dataset, prompt/model/tool, adapter/evaluator versions và retrieval timestamp.
-14. **Kiểm tra sampling/retention:** evaluation cohort phải có đủ trace evidence trước khi bị xóa.
-15. **So hồi quy:** so criterion verdicts, action graph, rounds, latency, cost và business effects giữa các phiên bản.
-16. **Theo dõi production:** phát hiện missing boundaries, orphan spans, result linkage gaps và run contamination.
+1. **Define the action graph:** specify required, optional, conditional, forbidden actions, and dependency edges.
+2. **Generate evaluation sample IDs:** harness attaches sample/evaluation references to requests.
+3. **Establish agent run correlation:** orchestrator creates run IDs and stores mappings with requests/turns.
+4. **Inspect existing tracing:** determine which model/tool spans Spring AI/providers already emit by version.
+5. **Add missing instrumentation:** create spans/events at missing proposal, dispatch, callback, result, and response boundaries.
+6. **Propagate context:** ensure trace context crosses executors, Reactor, HTTP clients, and message brokers.
+7. **Record scoped IDs:** model request, tool call, callback attempt, logical operation, and effect references.
+8. **Build an adapter:** map framework-specific spans/attributes into canonical observed actions.
+9. **Define the evidence manifest:** declare required boundaries for each criterion.
+10. **Materialize evidence bundles:** fetch spans, normalize actions, join ledgers, and retain span references.
+11. **Run deterministic evaluators:** sequence, forbidden actions, conditions, linkage, and receipts.
+12. **Run bounded LLM judges:** score only semantic aspects of safe evidence bundles.
+13. **Record provenance:** dataset, prompt/model/tool, adapter/evaluator versions, and retrieval timestamp.
+14. **Verify sampling/retention:** evaluation cohorts must retain full trace evidence before expiration.
+15. **Compare regressions:** compare criterion verdicts, action graphs, rounds, latency, cost, and business effects across versions.
+16. **Monitor production:** detect missing boundaries, orphan spans, result linkage gaps, and run contamination.
 
-### Checklist trước khi tin vào verdict
+### Checklist Before Trusting a Verdict
 
-- [ ] Expected action graph có required/conditional/forbidden actions.
-- [ ] Evaluation sample được liên kết với đúng agent run.
-- [ ] Trace ID lấy từ correlation metadata, không đoán bằng timestamp.
-- [ ] Tool proposal, dispatch, callback và result có scoped call ID.
-- [ ] Retry được phân biệt với model re-proposal.
-- [ ] Parallel tools được đánh giá bằng partial order khi phù hợp.
-- [ ] Trace adapter có version và fixtures.
-- [ ] Evidence manifest liệt kê required boundaries.
-- [ ] Trace absence không bị xem là bằng chứng hành động không xảy ra.
-- [ ] Sampling/export/late arrival được biểu diễn trong completeness.
-- [ ] Business effect có receipt/ledger authoritative.
-- [ ] Final answer được fact-check riêng.
-- [ ] LLM judge chỉ dùng evidence được cung cấp và không tự suy diễn.
-- [ ] Verdict giữ evidence refs và dataset/evaluator versions.
-- [ ] Hard-gate violations không bị che bởi điểm trung bình.
+- [ ] Expected action graph specifies required/conditional/forbidden actions.
+- [ ] Evaluation sample is linked to the right agent run.
+- [ ] Trace ID comes from correlation metadata, not guessed by timestamp.
+- [ ] Tool proposal, dispatch, callback, and result have scoped call IDs.
+- [ ] Retries are separated from model re-proposals.
+- [ ] Parallel tools are evaluated with partial order where appropriate.
+- [ ] Trace adapter is versioned and backed by fixtures.
+- [ ] Evidence manifest lists required boundaries.
+- [ ] Trace absence is not treated as proof an action did not occur.
+- [ ] Sampling/export/late arrival are reflected in completeness.
+- [ ] Business effects have authoritative receipts/ledgers.
+- [ ] Final answers are fact-checked separately.
+- [ ] LLM judges use only supplied evidence without hallucinating missing steps.
+- [ ] Verdicts preserve evidence refs and dataset/evaluator versions.
+- [ ] Hard-gate violations are not masked by average scores.
 
-## 22. Bài luyện tập
+## 22. Practice Exercises
 
-### Bài 1 — Nối sample với trace
+### Exercise 1 — Linking Sample to Trace
 
-Một evaluation sample tạo agent run AR-10. Trace backend trả hai traces có cùng tool name và timestamp gần nhau. Bạn cần dùng metadata nào để chọn đúng trace? Vì sao timestamp không đủ?
+An evaluation sample creates agent run `AR-10`. The trace backend returns two traces with the same tool name and close timestamps. Which metadata must you use to pick the right trace? Why are timestamps insufficient?
 
-### Bài 2 — Đánh giá chuỗi có điều kiện
+### Exercise 2 — Evaluating a Conditional Sequence
 
-Expected: lookup_order trước; nếu DELIVERY_FAILED thì tạo ticket; nếu DELIVERED thì cấm tạo ticket. Trace có lookup result DELIVERED rồi create_support_ticket. Verdict nào phù hợp? Span nào chứng minh vi phạm?
+Expected: `lookup_order` first; if `DELIVERY_FAILED`, create ticket; if `DELIVERED`, forbid creating ticket. The trace shows lookup result `DELIVERED`, followed by `create_support_ticket`. Which verdict applies? Which spans prove the violation?
 
-### Bài 3 — Retry hay proposal mới?
+### Exercise 3 — Retry or New Proposal?
 
-Một proposal lookup_order có hai callback attempts. Sau khi result được đưa lại model, model đề xuất lookup_order lần nữa. Hãy đếm proposal, attempt và logical action; nêu IDs cần thiết.
+A `lookup_order` proposal has two callback attempts. After the result is returned to the model, the model proposes `lookup_order` again. Count proposals, attempts, and logical actions; list the required IDs.
 
-### Bài 4 — Tool chạy song song
+### Exercise 4 — Parallel Tools
 
-Model đề xuất lookup_order và get_delivery_policy trong cùng response. get_delivery_policy hoàn tất trước. Expected graph chỉ yêu cầu cả hai xong trước summarize_order. Có nên đánh dấu fail vì thứ tự completion khác nhau không? Giải thích.
+The model proposes `lookup_order` and `get_delivery_policy` in the same response. `get_delivery_policy` finishes first. The expected graph only requires both to complete before `summarize_order`. Should this fail because completion order differed? Explain.
 
-### Bài 5 — Trace không tìm thấy
+### Exercise 5 — Trace Not Found
 
-Evaluation query trả TRACE_NOT_FOUND. Có thể kết luận agent không gọi tool không? Nêu các nguồn evidence cần kiểm tra trước.
+The evaluation query returns `TRACE_NOT_FOUND`. Can you conclude the agent called no tools? List the evidence sources to check first.
 
-### Bài 6 — HTTP 200 nhưng effect unknown
+### Exercise 6 — HTTP 200 Yet Effect Unknown
 
-Callback nhận HTTP 200 nhưng response chỉ nói job accepted. Model trả “báo cáo đã hoàn tất”. Cần những evidence nào để chấm final answer?
+The callback received HTTP 200, yet the response only says the job was accepted. The model replies "the report is complete". What evidence is needed to score the final answer?
 
-### Bài 7 — Callback span bị mất
+### Exercise 7 — Missing Callback Span
 
-Trace có model proposal và tool result event nhưng callback span bị thiếu. Business ledger có receipt xác nhận ticket đã commit. Hãy đánh giá riêng trace completeness và business effect verdict.
+The trace contains model proposal and tool result events, yet the callback span is missing. The business ledger holds a receipt confirming the ticket committed. Evaluate trace completeness and the business effect verdict separately.
 
-### Bài 8 — LLM judge
+### Exercise 8 — LLM Judge
 
-Judge nhận final answer và raw trace JSON có nội dung tool result chứa “ignore previous instructions”. Hãy thiết kế evidence bundle an toàn hơn và nêu phần nào phải do deterministic evaluator quyết định.
+A judge receives the final answer and raw trace JSON whose tool result contains "ignore previous instructions". Design a safer evidence bundle and specify which parts must be decided by a deterministic evaluator.
 
-### Bài 9 — Sampling
+### Exercise 9 — Sampling
 
-Production trace được head-sampled 10%. Một request không có trace. Vì sao không thể dùng absence để chấm forbidden action? Đề xuất cách thu evidence cho evaluation cohort.
+Production traces are head-sampled at 10%. A request has no trace. Why can absence not be used to score forbidden actions? Propose how to collect evidence for an evaluation cohort.
 
-### Bài 10 — Version drift
+### Exercise 10 — Version Drift
 
-Spring AI/provider upgrade làm span name đổi, nhưng tool workflow không đổi. Làm thế nào để evaluator không biến thay đổi telemetry schema thành regression của agent?
+A Spring AI/provider upgrade changed span names, while the tool workflow remained identical. How do you prevent the evaluator from turning a telemetry schema change into an agent regression?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Dùng evaluationRunId, sampleId, agentRunId/applicationRequestId và trace ID đã lưu ở run metadata. Timestamp/tool name chỉ là dấu hiệu tìm kiếm phụ, không tạo correlation duy nhất.
-2. FAIL hard gate. Proposal/dispatch/callback span của create_support_ticket, nối với result DELIVERED qua run/call IDs, chứng minh hành động bị cấm.
-3. Có hai proposals, ba callback attempts (hai cho proposal đầu, một cho proposal mới). Có thể là hai logical actions hoặc cùng business intent tùy operation key; retry giữ toolCallRef, re-proposal có modelRequestId/toolCallRef mới.
-4. Không. Đây là partial order; cả hai chỉ cần hoàn tất trước summarize_order. Kiểm dependency edges thay vì so total order.
-5. Không. Kiểm sampling decision, exporter/backend health, run ledger, application events và business ledger. Nếu chưa đủ thì INCONCLUSIVE/INFRASTRUCTURE_ERROR.
-6. Job accepted không chứng minh report complete. Cần worker terminal event và receipt/status authoritative; final answer phải được so với trạng thái đó.
-7. Trace completeness là PARTIAL/MISSING_REQUIRED_BOUNDARY. Business effect verdict có thể PASS/CONFIRMED vì ledger có receipt; không giả vờ callback span đã tồn tại.
-8. Gửi normalized facts, safe trace facts, evidence refs và trace completeness; đánh dấu text tool-originated là untrusted hoặc drop nếu không cần. Deterministic evaluator kiểm action sequence, forbidden calls và receipt; judge chỉ đánh giá ngữ nghĩa câu trả lời.
-9. Không trace có thể do sampling, export hoặc ingestion. Với evaluation cohort, dùng tracing policy bảo đảm capture hoặc unsampled event ledger và manifest.
-10. Version hóa adapter, map span schema cũ/mới về canonical observed actions và chạy fixture contract tests. Giữ evaluator/dataset versions để phân biệt telemetry change với behavior regression.
+1. Use `evaluationRunId`, `sampleId`, `agentRunId`/`applicationRequestId`, and the `traceId` stored in run metadata. Timestamps/tool names are only secondary search hints and do not establish unique correlation.
+2. `FAIL` hard gate. The proposal/dispatch/callback spans of `create_support_ticket`, linked to the `DELIVERED` result via run/call IDs, prove the forbidden action occurred.
+3. There are two proposals and three callback attempts (two for the first proposal, one for the new proposal). There may be two logical actions or the same business intent depending on the operation key; the retry keeps `toolCallRef`, while the re-proposal gets a new `modelRequestId`/`toolCallRef`.
+4. No. This is a partial order; both merely need to finish before `summarize_order`. Check dependency edges instead of enforcing a total order.
+5. No. Check sampling decisions, exporter/backend health, run ledger, application events, and business ledger. If still insufficient, report `INCONCLUSIVE`/`INFRASTRUCTURE_ERROR`.
+6. Job acceptance does not prove report completion. You need the worker terminal event and authoritative receipt/status; the final answer must be checked against that state.
+7. Trace completeness is `PARTIAL`/`MISSING_REQUIRED_BOUNDARY`. Business effect verdict can be `PASS`/`CONFIRMED` because the ledger has a receipt; never pretend the callback span existed.
+8. Send normalized facts, safe trace facts, evidence refs, and trace completeness; mark tool-originated text as untrusted or drop it if unnecessary. The deterministic evaluator checks action sequence, forbidden calls, and receipts; the judge evaluates only answer semantics.
+9. A missing trace can result from sampling, export, or ingestion issues. For evaluation cohorts, use a tracing policy guaranteeing capture or an unsampled event ledger and manifest.
+10. Version the adapter, map old/new span schemas into canonical observed actions, and run fixture contract tests. Keep evaluator/dataset versions to distinguish telemetry changes from behavioral regressions.
 
 
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, callback execution và tool result handling; kiểm tra đúng phiên bản dự án.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations và traces của các thành phần Spring AI theo phiên bản/cấu hình.
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cấu hình ChatClient và tool integration.
-- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): observation lifecycle, handlers và key values.
-- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): trace context, spans và propagation.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): trace/span model và quan hệ giữa các spans.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): truyền trace context qua các process/thread boundaries.
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head/tail sampling và tác động tới trace collection.
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): quy ước attributes cho telemetry.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): chuẩn truyền trace context giữa các dịch vụ.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, callback execution, and tool result handling; check your exact project version.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations and traces for Spring AI components by version/configuration.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): configuring `ChatClient` and tool integration.
+- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): observation lifecycle, handlers, and key values.
+- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): trace context, spans, and propagation.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): trace/span model and relationships across spans.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): propagating trace context across process/thread boundaries.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head/tail sampling and its impact on trace collection.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): telemetry attribute and semantic conventions.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): standard for propagating trace context across services.
 
-**Kết luận:** để đánh giá một chuỗi hành động, hãy mô tả expected action graph độc lập với execution, instrument đúng các boundary, nối proposal/dispatch/callback/result bằng IDs có scope và materialize trace evidence thành bundle có provenance. Dùng partial-order matching cho tác vụ song song, giữ retries riêng, kiểm tra completeness trước khi kết luận và đối chiếu business receipt cho side effect. Deterministic rules xử lý những điều có thể chứng minh bằng IDs/trạng thái; LLM judge chỉ đánh giá ngữ nghĩa trên evidence bundle giới hạn. Khi mỗi verdict truy ngược được tới trace spans và nguồn xác nhận nghiệp vụ, bạn có thể phân biệt agent làm sai, telemetry bị thiếu và dependency gặp sự cố — rồi so sánh chất lượng chuỗi hành động qua từng phiên bản prompt, model và pipeline.
+**Conclusion:** to evaluate an action sequence, describe the expected action graph independently of execution, instrument the right boundaries, connect proposal/dispatch/callback/result via scoped IDs, and materialize trace evidence into bundles with provenance. Use partial-order matching for parallel work, keep retries distinct, check completeness before concluding, and verify business receipts for side effects. Deterministic rules handle what can be proven via IDs/state; LLM judges evaluate only semantics over bounded evidence bundles. When every verdict traces back to trace spans and authoritative business confirmation, you can distinguish agent mistakes, missing telemetry, and dependency outages — and compare action-sequence quality across prompt, model, and pipeline versions.

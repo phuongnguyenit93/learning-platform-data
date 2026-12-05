@@ -1,19 +1,19 @@
-# Controller tạo quá nhiều link trong Spring HATEOAS
+# Controller creating too many links in Spring HATEOAS
 
-Khi một controller vừa tải dữ liệu, kiểm tra trạng thái nghiệp vụ, kiểm tra quyền, vừa tạo hàng loạt link, nó nhanh chóng trở thành nơi tập trung mọi quyết định của API. Mỗi endpoint lặp lại các lời gọi `linkTo(methodOn(...))`, danh sách relation ngày càng dài và việc thay đổi route buộc phải sửa nhiều controller.
+When a controller loads data, checks business state, checks permissions, and builds a whole list of links all at once, it quickly becomes the bottleneck holding every API decision. Every endpoint repeats `linkTo(methodOn(...))` calls, the list of relations grows ever longer, and changing a route forces edits across multiple controllers.
 
-Đây là anti-pattern **controller tạo quá nhiều link**. Vấn đề không phải là một representation có nhiều link theo một con số cố định. Vấn đề xuất hiện khi controller sở hữu toàn bộ logic hypermedia, link bị lặp giữa nhiều endpoint, hoặc response công bố mọi route bất kể client có thể sử dụng chúng hay không.
+This is the **controller creating too many links** anti-pattern. The problem is not a fixed numeric threshold on how many links a representation has. The problem arises when the controller owns all hypermedia logic, links are duplicated across endpoints, or responses advertise every route regardless of whether the client can actually use them.
 
-Spring HATEOAS cung cấp `RepresentationModelAssembler`, `RepresentationModelProcessor` và `WebMvcLinkBuilder` để tổ chức việc tạo link theo trách nhiệm của từng representation. Bài này sử dụng Orders API để nhận diện dấu hiệu, tách link khỏi controller, chọn nơi đặt điều kiện action và kiểm thử hợp đồng HAL sau khi refactor.
+Spring HATEOAS provides `RepresentationModelAssembler`, `RepresentationModelProcessor`, and `WebMvcLinkBuilder` to organize link creation around each representation's responsibilities. This lesson uses an Orders API to spot the warning signs, extract link creation out of controllers, choose where action conditions live, and test the HAL contract after refactoring.
 
-## 1. Link là một phần của hợp đồng API
+## 1. Links are part of the API contract
 
-Trong HATEOAS, link cho client biết có thể đi tới tài nguyên nào và quan hệ giữa tài nguyên hiện tại với đích của link là gì. Một link có ít nhất hai thành phần quan trọng:
+In HATEOAS, links tell clients which resources they can navigate to and what relationship exists between the current resource and the link target. A link has at least two essential parts:
 
-- `href`: URI hoặc URI template của tài nguyên đích.
-- `rel`: ngữ nghĩa của quan hệ giữa tài nguyên hiện tại và đích.
+- `href`: the URI or URI template of the target resource.
+- `rel`: the semantics of the relationship between the current resource and the target.
 
-Ví dụ một đơn hàng:
+Example of an order:
 
 ~~~json
 {
@@ -34,15 +34,15 @@ Ví dụ một đơn hàng:
 }
 ~~~
 
-Client không cần tự ghép `/orders/{id}/payment` từ một quy ước URL. Nó đọc relation `payment` và sử dụng `href` được server công bố.
+The client does not need to assemble `/orders/{id}/payment` from a URL convention. It reads the `payment` relation and uses the `href` published by the server.
 
-Các tên `orders` và `payment` trong JSON trên được rút gọn để dễ đọc. Với relation do API tự định nghĩa, contract thực tế nên dùng extension relation URI hoặc CURIE được công bố rõ ràng.
+The names `orders` and `payment` in the JSON above are shortened for readability. For API-defined relations, a real contract should use extension relation URIs or clearly published CURIEs.
 
-Vì link là một phần của hợp đồng, mỗi relation cần có ý nghĩa rõ ràng và ổn định. Một response có nhiều link nhưng relation mơ hồ sẽ làm client khó hiểu hơn. Một response có ít link nhưng không đủ để client điều hướng tới bước tiếp theo cũng không đáp ứng tốt mục tiêu hypermedia.
+Because links are part of the contract, every relation needs clear, stable meaning. A response with many links but vague relations makes the API harder for clients to understand. A response with few links that fails to guide clients to the next step also falls short of hypermedia goals.
 
-## 2. Dấu hiệu controller đang ôm quá nhiều logic link
+## 2. Signs the controller is holding too much link logic
 
-Một controller bắt đầu phình to khi mỗi method endpoint tự tạo toàn bộ link:
+A controller begins to bloat when every endpoint method manually constructs all links:
 
 ~~~java
 @RestController
@@ -87,60 +87,60 @@ class OrderController {
 }
 ~~~
 
-Đoạn code có thể hoạt động, nhưng controller đang làm nhiều việc cùng lúc:
+This code may work, yet the controller is doing too many things at once:
 
-1. Tải đơn hàng.
-2. Chọn payload trả về.
-3. Quyết định link nào được hiển thị.
-4. Biết route của nhiều controller khác.
-5. Đặt tên relation.
-6. Tạo từng link và gắn chúng vào model.
+1. Loading the order.
+2. Selecting the response payload.
+3. Deciding which links are exposed.
+4. Knowing the routes of many other controllers.
+5. Naming relations.
+6. Building each link and attaching it to the model.
 
-Khi endpoint `all()`, `one()` và `search()` cùng trả về đơn hàng, các link chung thường bị sao chép. Khi route của invoice thay đổi, mọi chỗ tạo link tới invoice đều có thể phải sửa. Khi chính sách hủy đơn thay đổi, điều kiện hiển thị link `cancel` có thể bị triển khai khác nhau ở từng controller.
+When `all()`, `one()`, and `search()` endpoints all return orders, shared links often get copy-pasted. When an invoice route changes, every place building an invoice link may need updating. When cancellation policy changes, conditions for showing the `cancel` link can diverge across controllers.
 
-Một controller cũng dễ trở thành nơi thêm link theo kiểu tích lũy: endpoint mới xuất hiện thì thêm một lời gọi `model.add(...)`, dù link đó không phù hợp với mọi trạng thái hoặc mọi representation.
+A controller also easily turns into an append-only link list: whenever a new endpoint appears, someone adds another `model.add(...)` call even if that link does not fit every state or every representation.
 
-## 3. Không phải cứ nhiều link là sai
+## 3. Having many links is not automatically wrong
 
-Một đơn hàng đang được xử lý có thể có nhiều quan hệ hữu ích: khách hàng, thanh toán, vận chuyển, hóa đơn, lịch sử và collection cha. Số link phụ thuộc vào nghiệp vụ và nhu cầu điều hướng của client.
+An order in progress can legitimately have several useful relationships: customer, payment, shipment, invoice, history, and parent collection. Link count depends on the domain and the client's navigation needs.
 
-Hãy đánh giá link theo các câu hỏi sau:
+Evaluate links with these questions:
 
-- Client có cần quan hệ này để tiếp tục workflow không?
-- Relation có mô tả đúng mục đích của đích link không?
-- Link có hợp lệ với trạng thái hiện tại của tài nguyên không?
-- Link có được thêm ở một nơi nhất quán không?
-- Link có làm lộ thông tin về tài nguyên hoặc action mà client không cần biết không?
-- Có link nào trùng relation và trùng đích mà không bổ sung ngữ nghĩa không?
+- Does the client need this relationship to continue its workflow?
+- Does the relation accurately describe the purpose of the link target?
+- Is the link valid for the resource's current state?
+- Is the link added in one consistent place?
+- Does the link expose information about resources or actions the client should not know about?
+- Are there duplicate links with the same relation and target that add no new semantics?
 
-Không đặt một giới hạn cứng như “mỗi resource chỉ được có năm link”. Hãy giảm link dư thừa và relation không rõ nghĩa. Nếu một tài nguyên thực sự có nhiều quan hệ quan trọng, representation có thể công bố chúng một cách có tổ chức.
+Do not enforce a rigid limit such as "each resource may have at most five links." Reduce redundant links and unclear relations. If a resource genuinely has several important relationships, the representation can publish them in an organized way.
 
-Cũng cần phân biệt chi phí. Tạo một `Link` bằng `WebMvcLinkBuilder` không tự động chạy truy vấn database. Tuy nhiên, mỗi link được serialize đều làm payload lớn hơn và tăng số relation mà client phải hiểu. Nếu logic tạo link gọi service hoặc repository cho từng item, chi phí truy vấn mới là vấn đề cần xử lý riêng.
+It is also important to distinguish costs. Creating a `Link` with `WebMvcLinkBuilder` does not automatically execute a database query. However, every serialized link enlarges the payload and increases the number of relations clients must understand. If link-creation logic calls services or repositories per item, query overhead is a separate issue that must be addressed.
 
-## 4. Phân biệt ba loại link
+## 4. Distinguish three categories of links
 
-Trước khi tổ chức code, hãy phân loại link mà representation cần cung cấp.
+Before structuring code, classify the links a representation needs to provide.
 
-| Loại link | Mục đích | Ví dụ |
+| Link category | Purpose | Example |
 |---|---|---|
-| Điều hướng | Đi tới tài nguyên có liên quan | `self`, `orders`, `customer`, `invoice` |
-| Action | Bắt đầu một thao tác nghiệp vụ | `cancel`, `pay`, `submit`, `approve` |
-| Khám phá | Tìm entry point hoặc tài liệu | `search`, `profile`, `describedby` |
+| Navigation | Move to a related resource | `self`, `orders`, `customer`, `invoice` |
+| Action | Initiate a business operation | `cancel`, `pay`, `submit`, `approve` |
+| Discovery | Find entry points or documentation | `search`, `profile`, `describedby` |
 
-Link điều hướng thường gắn với cấu trúc tài nguyên. Link action phụ thuộc trạng thái và quyền thực hiện. Link khám phá giúp client tìm điểm bắt đầu hoặc hiểu contract.
+Navigation links are usually tied to resource structure. Action links depend on state and execution permissions. Discovery links help clients locate starting points or understand the contract.
 
-Không đưa tất cả endpoint của controller vào mọi representation chỉ vì chúng tồn tại. Hãy chọn các quan hệ có ý nghĩa trong ngữ cảnh hiện tại.
+Do not include every controller endpoint in every representation merely because it exists. Choose relationships that are meaningful in the current context.
 
-## 5. Controller nên điều phối request và response
+## 5. Controllers should coordinate requests and responses
 
-Controller nên tập trung vào ranh giới HTTP:
+A controller should stay focused on the HTTP boundary:
 
-- Nhận path variable, query parameter và request body.
-- Gọi application service để thực hiện use case.
-- Chọn HTTP status và header phù hợp.
-- Trả representation được assembler xây dựng.
+- Accept path variables, query parameters, and request bodies.
+- Call application services to execute use cases.
+- Select appropriate HTTP status codes and headers.
+- Return the representation built by an assembler.
 
-Ví dụ sau khi tách link:
+Example after extracting link logic:
 
 ~~~java
 @RestController
@@ -178,15 +178,15 @@ class OrderController {
 }
 ~~~
 
-Controller không cần biết đơn hàng có link invoice, shipment hay payment. Nó chỉ cần biết use case nào cần thực hiện và representation nào cần trả về.
+The controller does not need to know whether an order has invoice, shipment, or payment links. It only needs to know which use case to run and which representation to return.
 
-Đừng chuyển logic nghiệp vụ sang assembler chỉ để làm controller ngắn hơn. Điều kiện cho phép hủy đơn thuộc domain/application policy. Assembler sử dụng kết quả chính sách đó để quyết định có công bố action link hay không.
+Do not push business logic into the assembler just to make the controller shorter. Cancellation eligibility belongs to a domain/application policy. The assembler uses that policy outcome to decide whether to publish the action link.
 
-## 6. Dùng RepresentationModelAssembler cho một loại representation
+## 6. Use RepresentationModelAssembler per representation type
 
-Spring HATEOAS cung cấp `RepresentationModelAssembler<T, D>` để chuyển một domain object hoặc read model thành `RepresentationModel`. Interface có `toModel()` và phương thức mặc định `toCollectionModel()` để chuyển một tập phần tử thành `CollectionModel`.
+Spring HATEOAS provides `RepresentationModelAssembler<T, D>` to convert a domain object or read model into a `RepresentationModel`. The interface defines `toModel()` and a default `toCollectionModel()` method to convert an iterable of items into a `CollectionModel`.
 
-Đối với Orders API, tạo một view model chỉ chứa dữ liệu cần trả về:
+For the Orders API, create a view model holding only the data to return:
 
 ~~~java
 public record OrderView(
@@ -198,7 +198,7 @@ public record OrderView(
 ) {}
 ~~~
 
-Assembler chịu trách nhiệm tạo model và link:
+The assembler takes responsibility for building the model and links:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -270,24 +270,24 @@ class OrderModelAssembler
 }
 ~~~
 
-Ở đây, assembler có một phạm vi rõ ràng: tạo representation cho Order. Nó chịu trách nhiệm cho `self`, link về collection và các action hoặc quan hệ trực tiếp của Order.
+Here, the assembler has a clear scope: building the Order representation. It owns `self`, the link back to the collection, and direct actions or relationships of an Order.
 
-`toCollectionModel()` tái sử dụng `toModel()` cho từng phần tử rồi thêm link cho collection. Khi endpoint danh sách và endpoint chi tiết cùng cần cách biểu diễn một đơn hàng, chúng dùng chung assembler thay vì chép lại link list.
+`toCollectionModel()` reuses `toModel()` for each element and then adds the collection link. When both list and detail endpoints need the same representation of an order, they share one assembler rather than duplicating link lists.
 
-Nếu ứng dụng dùng `RepresentationModelAssemblerSupport`, có thể tận dụng helper tạo model và self link. Tuy nhiên, không cần kế thừa lớp support chỉ để giảm vài dòng code. Interface `RepresentationModelAssembler` thường đủ cho một assembler thông thường.
+If an application uses `RepresentationModelAssemblerSupport`, it can leverage helpers for creating models and self links. However, you do not need to extend the support class just to save a few lines of code. Implementing the `RepresentationModelAssembler` interface is usually sufficient for a typical assembler.
 
-## 7. Dùng methodOn và linkTo thay cho URL hard-code
+## 7. Use methodOn and linkTo instead of hard-coded URLs
 
-Không nên tạo link bằng chuỗi URL rải rác:
+Do not build links with scattered URL strings:
 
 ~~~java
 model.add(Link.of("/orders/" + id).withSelfRel());
 model.add(Link.of("/orders/" + id + "/cancel").withRel("cancel"));
 ~~~
 
-Khi mapping thay đổi, các chuỗi này có thể bị bỏ sót. Cách xây dựng URI cũng dễ bỏ qua context path hoặc host hiện tại.
+When mappings change, these strings are easy to miss. Manual URI construction also tends to drop the current context path or host.
 
-Với Spring MVC, `WebMvcLinkBuilder` cung cấp `linkTo(...)` và `methodOn(...)`:
+With Spring MVC, `WebMvcLinkBuilder` provides `linkTo(...)` and `methodOn(...)`:
 
 ~~~java
 Link self = linkTo(
@@ -299,17 +299,17 @@ Link cancel = linkTo(
 ).withRel(CANCEL_REL);
 ~~~
 
-`methodOn(...)` tạo controller proxy để ghi nhận method mapping cần tham chiếu. Nó không gọi method controller thật và không thực thi use case hủy đơn. `linkTo(...)` dùng mapping của controller và method để tạo URI.
+`methodOn(...)` creates a controller proxy to record the method mapping being referenced. It does not invoke the real controller method and does not execute the cancellation use case. `linkTo(...)` uses the controller and method mappings to construct the URI.
 
-Điều này giúp link đi theo mapping đã khai báo bằng `@RequestMapping`, `@GetMapping`, `@PostMapping` và `@PathVariable`. Khi route thay đổi, code tham chiếu method có thể tiếp tục tạo đúng URI sau khi ứng dụng được cập nhật.
+This keeps links aligned with mappings declared via `@RequestMapping`, `@GetMapping`, `@PostMapping`, and `@PathVariable`. When a route changes, method-referenced link building continues producing the right URI after the application updates.
 
-`methodOn(...)` ghi nhận lời gọi trên proxy; nó không chạy method controller. Các tham số chỉ tham gia URI theo mapping và annotation tương ứng, đặc biệt là `@PathVariable`. Với query parameter hoặc URI template phức tạp, hãy khai báo rõ `@RequestParam` và kiểm tra URI được tạo. `WebMvcLinkBuilder` dành cho Spring MVC; ứng dụng WebFlux dùng API link builder reactive tương ứng.
+`methodOn(...)` records an invocation on a proxy; it does not run the controller method. Arguments participate in the URI only according to mappings and annotations, especially `@PathVariable`. For complex query parameters or URI templates, declare `@RequestParam` explicitly and test the generated URI. `WebMvcLinkBuilder` is for Spring MVC; WebFlux applications use the corresponding reactive link builder API.
 
-Không nên gọi trực tiếp method controller như một Java method thông thường để lấy dữ liệu rồi dùng kết quả làm link. Hãy sử dụng proxy của `methodOn(...)` theo đúng mục đích xây URI.
+Do not call controller methods directly as ordinary Java methods to fetch data and build links from the return value. Use the `methodOn(...)` proxy strictly for its intended purpose of URI construction.
 
-## 8. Tách điều kiện action khỏi thao tác tạo link
+## 8. Separate action conditions from link construction
 
-Một lỗi phổ biến là viết điều kiện nghiệp vụ trực tiếp vào nhiều controller:
+A common mistake is writing business conditions directly inside multiple controllers:
 
 ~~~java
 if (order.getState() == OrderState.NEW
@@ -318,9 +318,9 @@ if (order.getState() == OrderState.NEW
 }
 ~~~
 
-Nếu cùng một quy tắc xuất hiện ở nhiều endpoint, các bản sao có thể lệch nhau khi workflow thay đổi.
+If the same rule appears in multiple endpoints, copies can drift apart when workflows evolve.
 
-Hãy đưa quyết định action vào policy dùng chung:
+Move action eligibility into a shared policy:
 
 ~~~java
 @Component
@@ -343,7 +343,7 @@ class OrderActionPolicy {
 }
 ~~~
 
-Assembler chỉ hỏi policy:
+The assembler simply asks the policy:
 
 ~~~java
 if (actionPolicy.canCancel(order)) {
@@ -353,36 +353,36 @@ if (actionPolicy.canCancel(order)) {
 }
 ~~~
 
-Policy cần dựa trên trạng thái nghiệp vụ và thông tin quyền của actor hiện tại. Nếu kiểm tra quyền phải truy cập database hoặc dịch vụ từ xa, tránh gọi một lần cho từng model trong collection. Hãy tải hoặc tính quyền theo tập ID, hoặc tạo một capability map cho cả trang trước khi chạy assembler.
+The policy should rely on business state and the current actor's permissions. If permission checks require database or remote service calls, avoid calling them once per model inside a collection. Preload or compute permissions by a batch of IDs, or build a capability map for the whole page before running the assembler.
 
-Việc ẩn link không thay thế authorization. Endpoint `POST /orders/{id}/cancel` vẫn phải kiểm tra quyền và trạng thái ngay khi nhận request. Client có thể lưu một link cũ hoặc tự tạo request, nên server luôn phải xác thực action ở phía xử lý lệnh.
+Hiding a link does not replace authorization. The `POST /orders/{id}/cancel` endpoint must still validate permissions and state when a request arrives. Clients can store old links or craft requests directly, so the server must always enforce action rules on the command path.
 
-## 9. Không công bố tất cả action trong mọi trạng thái
+## 9. Do not publish all actions in every state
 
-Một controller có thể khai báo các endpoint `cancel`, `pay`, `ship`, `deliver`, `refund` và `close`. Điều đó không có nghĩa mọi đơn hàng đều nên chứa tất cả link này.
+A controller may declare `cancel`, `pay`, `ship`, `deliver`, `refund`, and `close` endpoints. That does not mean every order should contain all of those links.
 
-Ví dụ:
+Example:
 
-| Trạng thái đơn hàng | Action phù hợp |
+| Order state | Appropriate actions |
 |---|---|
 | `NEW` | `submit`, `cancel` |
-| `AWAITING_PAYMENT` | `pay`, `cancel` nếu chính sách cho phép |
-| `PAID` | `ship`, `cancel` nếu chưa xử lý giao hàng |
+| `AWAITING_PAYMENT` | `pay`, `cancel` if policy permits |
+| `PAID` | `ship`, `cancel` if fulfillment has not started |
 | `SHIPPED` | `track`, `confirm-delivery` |
 | `DELIVERED` | `request-return`, `download-invoice` |
-| `CANCELLED` | Có thể chỉ còn `self`, `orders`, `history` |
+| `CANCELLED` | Likely only `self`, `orders`, `history` |
 
-Bảng chỉ minh họa workflow. Quy tắc thực tế phụ thuộc domain và quyền của người gọi.
+This table only illustrates a workflow. Actual rules depend on the domain and the caller's permissions.
 
-Một representation có action link theo trạng thái giúp client biết bước tiếp theo hợp lệ. Client không cần tự mã hóa toàn bộ state machine bằng cách suy luận từ tên enum. Tuy nhiên, trạng thái trong body vẫn có ích cho hiển thị, báo cáo và logic riêng của giao diện.
+A representation with state-aware action links tells the client which next steps are valid. The client does not need to hard-code the entire state machine by inferring from enum names. Still, the state field in the body remains useful for display, reporting, and UI-specific logic.
 
-Đừng thêm action link chỉ để “phòng khi cần”. Nếu thao tác chưa khả dụng, không công bố link action đó. Nếu thao tác chỉ khả dụng cho một vai trò, chính sách link nên tính đến actor hiện tại.
+Do not add action links "just in case." If an operation is not currently available, omit its action link. If an operation is available only to certain roles, the link policy should account for the current actor.
 
-## 10. Chọn relation có ngữ nghĩa ổn định
+## 10. Choose relations with stable semantics
 
-Các relation như `self`, `next`, `prev`, `edit` có semantics đã được đăng ký trong IANA Link Relation Registry. Nếu một relation chuẩn mô tả đúng quan hệ, hãy ưu tiên dùng nó.
+Relations such as `self`, `next`, `prev`, and `edit` have registered semantics in the IANA Link Relation Registry. When a standard relation accurately describes the relationship, prefer it.
 
-Đối với quan hệ riêng của ứng dụng như hủy đơn hoặc hóa đơn đơn hàng, nên định nghĩa extension relation bằng URI ổn định:
+For application-specific relationships such as cancelling an order or accessing an order invoice, define extension relations with stable URIs:
 
 ~~~java
 private static final LinkRelation CANCEL_REL =
@@ -392,22 +392,22 @@ private static final LinkRelation INVOICE_REL =
     LinkRelation.of("https://api.example.com/rels/order-invoice");
 ~~~
 
-Tránh những relation mơ hồ như `link1`, `action`, `data`, `related2` hoặc `button`. Client cần hiểu quan hệ và mục đích của link mà không phải dựa vào vị trí của nó trong JSON.
+Avoid vague relations such as `link1`, `action`, `data`, `related2`, or `button`. Clients need to understand the relationship and purpose of a link without relying on its position in JSON.
 
-Tài liệu relation nên giải thích:
+Relation documentation should explain:
 
-- Relation trỏ tới loại tài nguyên hoặc action nào.
-- Khi nào server công bố relation.
-- Method và media type liên quan nếu đây là action.
-- Dữ liệu đầu vào cần thiết.
-- Kết quả và lỗi có thể xảy ra.
-- Quy tắc authorization và trạng thái nghiệp vụ.
+- What kind of resource or action the relation points to.
+- When the server advertises the relation.
+- The associated HTTP method and media type if it represents an action.
+- Required input data.
+- Expected outcomes and possible errors.
+- Authorization rules and business state preconditions.
 
-Nếu muốn biểu diễn extension relation ngắn trong HAL, có thể cấu hình CURIE để client tra cứu URI relation. Dù dùng tên ngắn hay URI đầy đủ, semantics phải ổn định qua các lần đổi route.
+If you want compact extension relation names in HAL, configure CURIEs so clients can resolve the relation URI. Whether using short names or full URIs, semantics must remain stable across route changes.
 
-## 11. Tách link dùng chung thành component khi thật sự có tái sử dụng
+## 11. Extract shared links into a component when genuinely reused
 
-Có những link xuất hiện trên nhiều loại representation, ví dụ link tới trang hỗ trợ, tài liệu API hoặc collection gốc. Nếu nhiều assembler cùng xây một link theo cùng quy tắc, có thể tạo một collaborator nhỏ:
+Some links appear across multiple representation types, such as links to a support page, API documentation, or root collections. If several assemblers build the same link using the same rule, you can extract a small collaborator:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -436,22 +436,22 @@ class ApiNavigationLinks {
 }
 ~~~
 
-Assembler có thể dùng component này:
+Assemblers can use this component:
 
 ~~~java
 model.add(apiNavigationLinks.orders());
 model.add(apiNavigationLinks.documentation());
 ~~~
 
-Chỉ tách khi có nhiều nơi thực sự dùng chung một quy tắc. Nếu một link chỉ xuất hiện trong một assembler, giữ nó ở assembler đó thường dễ hiểu hơn.
+Extract only when multiple places genuinely share one rule. If a link appears in only one assembler, keeping it inside that assembler is usually easier to read.
 
-Không tạo một `LinkFactory` tổng quát với hàng chục method cho từng link nhỏ nếu các method chỉ chuyển tiếp một dòng `linkTo(...)`. Abstraction nên gom một quy tắc có ý nghĩa, chẳng hạn link entry point, relation catalog hoặc policy tạo link theo loại resource.
+Do not create a catch-all `LinkFactory` with dozens of tiny methods that merely forward one-line `linkTo(...)` calls. Abstractions should capture meaningful rules, such as entry point links, a relation catalog, or resource-type link policies.
 
-## 12. Dùng RepresentationModelProcessor cho link thuộc module khác
+## 12. Use RepresentationModelProcessor for links owned by another module
 
-Đôi khi Order representation cần một link do module khác sở hữu. Ví dụ Payment module muốn thêm link thanh toán vào Order khi trạng thái đang chờ thanh toán. Nếu thêm chi tiết `PaymentController` vào mọi Order controller và assembler, module Order sẽ bị phụ thuộc vào cấu trúc route của Payment.
+Sometimes an Order representation needs a link owned by a different module. For example, the Payment module wants to add a payment link to an Order while it is awaiting payment. Importing `PaymentController` details into every Order controller and assembler couples the Order module to Payment's route structure.
 
-`RepresentationModelProcessor` có thể bổ sung link sau khi representation đã được assembler tạo:
+`RepresentationModelProcessor` can add links after the assembler has built the representation:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -487,26 +487,26 @@ class PaymentLinkProcessor
 }
 ~~~
 
-Processor phù hợp khi một thành phần độc lập cần bổ sung một nhóm link theo kiểu representation. Nó giúp tránh đưa mọi controller liên quan vào assembler của resource gốc.
+A processor fits well when an independent component needs to enrich a specific representation type with its own links. It prevents dragging every related controller into the core resource's assembler.
 
-Hãy chỉ định một nơi sở hữu mỗi relation. Nếu assembler đã thêm payment relation, processor không nên thêm lại cùng relation và href.
+Assign a single owner for each relation. If the assembler already adds the payment relation, the processor should not add the same relation and href again.
 
-Không dùng processor như nơi gom tất cả link của toàn hệ thống. Nếu mỗi processor thêm nhiều relation không liên quan, model sẽ lại trở nên khó dự đoán. Mỗi processor nên có một phạm vi rõ ràng, chẳng hạn payment links hoặc support links.
+Do not use processors as a global bucket for every link in the system. If each processor attaches unrelated relations, models become unpredictable again. Each processor should have a clear scope, such as payment links or support links.
 
-Processor nên xử lý dữ liệu đã có trên model và tạo URI. Không gọi repository cho từng model trong `process()`, vì processor có thể được áp dụng trên nhiều response và làm phát sinh N+1.
+A processor should inspect data already on the model and build URIs. Do not call repositories per model inside `process()`, because processors may run across many responses and cause N+1 queries.
 
-Với `CollectionModel` rỗng, Spring HATEOAS không phải lúc nào cũng suy ra được payload type do Java type erasure. Nếu processor cần chạy trên collection rỗng, hãy khai báo fallback payload type bằng `withFallbackType(...)` hoặc tạo collection với type tường minh.
+With an empty `CollectionModel`, Spring HATEOAS cannot always infer the payload type due to Java type erasure. If a processor must run on empty collections, declare a fallback payload type via `withFallbackType(...)` or construct the collection with an explicit type.
 
-## 13. Chia assembler khi representation có nhiều vùng trách nhiệm
+## 13. Split assemblers when a representation spans multiple responsibility areas
 
-Nếu một Order representation thực sự cần nhiều nhóm link, hãy phân chia theo quan hệ nghiệp vụ:
+If an Order representation genuinely needs several distinct groups of links, split them along business relationships:
 
-- `OrderModelAssembler`: self, collection, action của đơn hàng.
-- `ShipmentModelAssembler` hoặc shipment link contributor: quan hệ vận chuyển.
-- `PaymentLinkProcessor`: quan hệ thanh toán thuộc module Payment.
-- `InvoiceLinkContributor`: quan hệ hóa đơn nếu có quy tắc riêng.
+- `OrderModelAssembler`: self, collection, and order actions.
+- `ShipmentModelAssembler` or a shipment link contributor: shipping relationships.
+- `PaymentLinkProcessor`: payment relationships owned by the Payment module.
+- `InvoiceLinkContributor`: invoice relationships if they have dedicated rules.
 
-Có thể tạo collaborator nhận model và dữ liệu cần thiết:
+You can create a collaborator accepting the model and required data:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -532,7 +532,7 @@ class OrderShipmentLinks {
 }
 ~~~
 
-Assembler điều phối các contributor:
+The assembler coordinates the contributors:
 
 ~~~java
 @Component
@@ -573,15 +573,15 @@ class OrderModelAssembler
 }
 ~~~
 
-Đây là lựa chọn khi các nhóm link có logic riêng hoặc được tái sử dụng. Nếu chỉ có một vài link đơn giản, giữ code trong assembler sẽ dễ đọc hơn. Không cần chia nhỏ chỉ vì assembler dài thêm vài dòng.
+This is a good option when link groups carry separate logic or are reused. If there are only a few simple links, keeping the code inside the assembler is easier to follow. Do not split things up merely because the assembler grew by a few lines.
 
-## 14. Dùng affordance khi link cần mô tả cách thực hiện action
+## 14. Use affordances when links must describe how to perform an action
 
-Một HAL link thông thường cho biết relation và URI đích. Nó không tự mô tả đầy đủ HTTP method, request body hay input schema.
+A standard HAL link communicates a relation and a target URI. It does not by itself fully describe the HTTP method, request body, or input schema.
 
-Nếu client cần biết một action sử dụng `POST`, `PUT` hay `PATCH`, hoặc cần biết cấu trúc payload, hãy cân nhắc affordance và media type hỗ trợ metadata như HAL-FORMS.
+If the client needs to know whether an action uses `POST`, `PUT`, or `PATCH`, or needs to know the payload structure, consider affordances and a metadata-supporting media type such as HAL-FORMS.
 
-Ví dụ gắn affordance vào self link:
+Example attaching an affordance to the self link:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -596,30 +596,30 @@ Link self = linkTo(
 ));
 ~~~
 
-Controller method `cancel` cần khai báo mapping HTTP tương ứng và kiểu input/output phù hợp. Spring HATEOAS phân tích controller method để tạo metadata affordance cho media type hỗ trợ.
+The controller method `cancel` must declare the corresponding HTTP mapping and appropriate input/output types. Spring HATEOAS inspects the controller method to generate affordance metadata for supporting media types.
 
-Không thêm nhiều action link rồi mong client tự đoán method và body từ relation. Hãy dùng affordance khi contract cần mô tả tương tác, đồng thời giữ relation có ngữ nghĩa ổn định.
+Do not add numerous action links and expect clients to guess HTTP methods and bodies from relations alone. Use affordances when the contract needs to describe interactions, while keeping relations semantically stable.
 
-## 15. Không dùng link ẩn để thay thế kiểm soát truy cập
+## 15. Do not use hidden links as a substitute for access control
 
-Một lỗi thiết kế là nghĩ rằng không trả link `cancel` thì client không thể hủy đơn. Client có thể giữ link cũ, gọi trực tiếp URI đã biết hoặc gửi request thủ công.
+A design mistake is assuming that omitting a `cancel` link prevents the client from cancelling an order. Clients can keep old links, call known URIs directly, or craft manual requests.
 
-Vì vậy:
+Therefore:
 
-- Assembler chỉ quyết định action nào nên được khám phá trong representation hiện tại.
-- Application service và security layer kiểm tra quyền khi request thực sự tới.
-- Domain layer kiểm tra trạng thái có cho phép chuyển tiếp hay không.
-- Endpoint trả lỗi phù hợp nếu action không còn hợp lệ.
+- The assembler only decides which actions should be discoverable in the current representation.
+- The application service and security layer check permissions when a request actually arrives.
+- The domain layer checks whether state permits the transition.
+- The endpoint returns an appropriate error if the action is no longer valid.
 
-Link visibility cải thiện trải nghiệm điều hướng và giúp client tránh đưa ra thao tác không phù hợp. Nó không phải cơ chế authorization.
+Link visibility improves navigation experience and helps clients avoid presenting invalid operations. It is not an authorization mechanism.
 
-Cũng tránh đưa link tới tài nguyên nhạy cảm chỉ vì người dùng có thể nhìn thấy Order. Mỗi relation cần được xem xét theo quyền đọc và quyền thực hiện action.
+Also avoid exposing links to sensitive resources simply because a user can view an Order. Each relation should be evaluated against both read permissions and action execution permissions.
 
-## 16. Tránh link generation gây truy vấn theo từng phần tử
+## 16. Avoid link generation that triggers per-item queries
 
-Một assembler có thể tạo nhiều link mà không phát sinh SQL nếu chỉ dựa trên ID và controller mapping. Nhưng nếu nó gọi repository để kiểm tra mỗi quan hệ, query count sẽ tăng theo số phần tử.
+An assembler can produce many links without generating SQL if it relies only on IDs and controller mappings. However, if it calls repositories to check each relationship, query counts grow linearly with the number of items.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ~~~java
 for (OrderView order : orders) {
@@ -632,9 +632,9 @@ for (OrderView order : orders) {
 }
 ~~~
 
-Với 50 đơn hàng, đoạn code có thể tạo 50 truy vấn kiểm tra shipment.
+With 50 orders, this code can issue 50 queries just to check shipments.
 
-Hãy tải thông tin cần thiết theo tập ID:
+Load the required information in batch by ID set:
 
 ~~~java
 Set<Long> orderIds = orders.stream()
@@ -645,7 +645,7 @@ Set<Long> ordersWithShipment =
     shipmentQueryService.findOrderIdsWithShipment(orderIds);
 ~~~
 
-Sau đó assembler hoặc link contributor dùng tập ID đã có:
+Then the assembler or link contributor uses that preloaded ID set:
 
 ~~~java
 if (ordersWithShipment.contains(order.id())) {
@@ -653,13 +653,13 @@ if (ordersWithShipment.contains(order.id())) {
 }
 ~~~
 
-Cùng nguyên tắc này áp dụng cho permission, invoice availability và payment status. Tạo link không nên là lý do để chạy thêm một truy vấn cho từng item.
+The same principle applies to permissions, invoice availability, and payment status. Link construction should never be a reason to issue an extra query per item.
 
-## 17. Kiểm thử relation thay vì đếm số dòng code tạo link
+## 17. Test relations rather than counting lines of link-building code
 
-Một refactor có thể làm controller ngắn hơn nhưng vô tình làm mất relation hoặc thêm link sai trạng thái. Kiểm thử nên tập trung vào hợp đồng representation.
+Refactoring can make a controller shorter while accidentally dropping a relation or exposing a link in the wrong state. Tests should focus on the representation contract.
 
-### Unit test cho assembler
+### Unit testing the assembler
 
 ~~~java
 @Test
@@ -684,7 +684,7 @@ void exposesCancellationOnlyWhenPolicyAllowsIt() {
 }
 ~~~
 
-Một test khác kiểm tra trạng thái không cho hủy:
+Another test verifies a state where cancellation is disallowed:
 
 ~~~java
 @Test
@@ -709,11 +709,11 @@ void hidesCancellationForDeliveredOrder() {
 }
 ~~~
 
-Các test này kiểm tra quan hệ và điều kiện nghiệp vụ. Chúng không phụ thuộc vào số dòng `model.add(...)` trong implementation.
+These tests verify relationships and business conditions. They do not depend on how many `model.add(...)` lines appear in the implementation.
 
-### MockMvc contract test
+### MockMvc contract tests
 
-Kiểm tra response HAL ở cấp HTTP để bảo đảm serialization giữ đúng relation:
+Verify HAL responses at the HTTP level to ensure serialization preserves the expected relations:
 
 ~~~java
 mockMvc.perform(
@@ -730,7 +730,7 @@ mockMvc.perform(
     ).exists());
 ~~~
 
-Với đơn hàng đã giao, xác nhận relation hủy đơn không xuất hiện:
+For a delivered order, assert that the cancellation relation does not appear:
 
 ~~~java
 mockMvc.perform(
@@ -744,49 +744,49 @@ mockMvc.perform(
     ).doesNotExist());
 ~~~
 
-Trong test thực tế, hãy chuẩn bị fixture có trạng thái và actor phù hợp. Nếu custom relation được rút gọn bằng CURIE, JSONPath cần dùng đúng tên relation mà serializer tạo ra.
+In real tests, prepare fixtures with the appropriate state and actor. If custom relations are shortened with CURIEs, JSONPath assertions must match the exact relation name produced by the serializer.
 
-### Kiểm tra link thực sự điều hướng được
+### Verifying links are actually navigable
 
-Ngoài việc kiểm tra `href`, có thể đọc link từ response rồi gọi URI đó trong integration test. Điều này phát hiện trường hợp assembler tạo đúng chuỗi URI nhưng route không tồn tại hoặc mapping đã đổi.
+Beyond checking `href`, you can read the link from the response and invoke that URI in an integration test. This catches cases where an assembler produces a well-formed URI string whose route does not exist or whose mapping changed.
 
-Không nên kiểm tra bằng cách ghép URL thủ công trong test. Hãy lấy `href` từ relation trong representation rồi gọi theo đúng URI mà server công bố.
+Do not test by manually concatenating URLs in tests. Read the `href` from the relation in the representation and call the exact URI published by the server.
 
-## 18. Các anti-pattern liên quan
+## 18. Related anti-patterns
 
-| Anti-pattern | Hệ quả | Cách xử lý |
+| Anti-pattern | Consequence | Resolution |
 |---|---|---|
-| Mỗi controller tự tạo toàn bộ link | Logic trùng lặp, khó đổi route | Dùng assembler theo representation |
-| Một assembler khổng lồ cho mọi resource | Khó kiểm thử và khó phân chia trách nhiệm | Tách theo resource hoặc nhóm quan hệ |
-| Tạo link cho mọi endpoint | Payload và contract nhiễu | Chọn relation hữu ích trong ngữ cảnh |
-| Luôn công bố action bất kể trạng thái | Client thử thao tác không hợp lệ | Dùng action policy |
-| Dùng relation `action`, `link1` | Client không hiểu semantics | Dùng IANA relation hoặc extension URI |
-| Hard-code URL trong controller | Mapping và URL dễ lệch nhau | Dùng `WebMvcLinkBuilder` |
-| Gọi repository trong assembler/processor | N+1 khi dựng collection | Tải dữ liệu theo tập ID |
-| Dùng link visibility như authorization | Request cũ hoặc giả mạo vẫn có thể gọi endpoint | Kiểm tra quyền tại endpoint |
-| Processor thêm link không có phạm vi | Relation bị lặp hoặc xuất hiện sai model | Giới hạn theo kiểu representation và trách nhiệm |
-| Dùng HAL link để mô tả request body | Client phải tự đoán input | Dùng affordance hoặc HAL-FORMS |
+| Each controller builds all links itself | Duplicated logic, hard to change routes | Use per-representation assemblers |
+| One giant assembler for all resources | Hard to test and hard to split responsibilities | Split by resource or relationship group |
+| Creating links for every endpoint | Noisy payloads and contracts | Choose relations useful in the current context |
+| Always publishing actions regardless of state | Clients attempt invalid operations | Use an action policy |
+| Using vague relations like `action`, `link1` | Clients cannot infer semantics | Use IANA relations or extension URIs |
+| Hard-coding URLs inside controllers | Mappings and URLs easily drift | Use `WebMvcLinkBuilder` |
+| Calling repositories inside assemblers/processors | N+1 queries when building collections | Batch-load data by ID set |
+| Treating link visibility as authorization | Stale or crafted requests can still hit endpoints | Enforce permissions at the endpoint |
+| Unscoped processors adding links | Duplicate relations or links on wrong models | Scope by representation type and ownership |
+| Using plain HAL links to describe request bodies | Clients must guess inputs | Use affordances or HAL-FORMS |
 
-## 19. Quy trình refactor controller tạo quá nhiều link
+## 19. Roadmap for refactoring a controller with too many links
 
-Khi gặp controller có nhiều lời gọi `model.add(...)`, hãy thực hiện theo thứ tự:
+When encountering a controller crowded with `model.add(...)` calls, proceed in order:
 
-1. Liệt kê relation hiện tại và phân loại thành navigation, action hoặc discovery.
-2. Xác định relation nào thực sự cần cho từng representation.
-3. Kiểm tra relation trùng lặp, tên mơ hồ và link không hợp lệ theo trạng thái.
-4. Đưa mapping entity/read model sang `RepresentationModelAssembler`.
-5. Đưa điều kiện action vào domain/application policy.
-6. Dùng `WebMvcLinkBuilder` và `methodOn` để tham chiếu mapping controller.
-7. Tạo collaborator nhỏ khi một nhóm link có quy tắc dùng chung.
-8. Dùng `RepresentationModelProcessor` cho link cross-cutting thuộc module khác.
-9. Tải trước dữ liệu và quyền theo tập ID nếu cần để tránh query per item.
-10. Giữ controller tập trung vào request, use case và HTTP response.
-11. Kiểm thử relation, href, điều kiện hiển thị và khả năng theo link.
-12. Tài liệu hóa extension relation để client có thể sử dụng lâu dài.
+1. List existing relations and classify them as navigation, action, or discovery.
+2. Determine which relations each representation genuinely needs.
+3. Audit for duplicate relations, vague names, and state-invalid links.
+4. Move entity/read-model mapping into a `RepresentationModelAssembler`.
+5. Move action preconditions into a domain/application policy.
+6. Use `WebMvcLinkBuilder` and `methodOn` to reference controller mappings.
+7. Extract small collaborators when a link group shares common rules.
+8. Use `RepresentationModelProcessor` for cross-cutting links owned by other modules.
+9. Preload data and permissions by ID set when needed to avoid per-item queries.
+10. Keep the controller focused on requests, use cases, and HTTP responses.
+11. Test relations, hrefs, visibility conditions, and link traversal.
+12. Document extension relations so clients can rely on them long term.
 
-Controller tạo quá nhiều link là dấu hiệu trách nhiệm hypermedia đang đặt sai chỗ hoặc representation đang công bố quá nhiều quan hệ thiếu ngữ nghĩa. Hãy để controller điều phối HTTP, assembler tạo representation theo resource, policy quyết định action có sẵn và processor bổ sung các quan hệ cross-cutting có phạm vi rõ ràng. Khi relation được chọn theo nhu cầu điều hướng, link được xây từ mapping và contract được kiểm thử, API dễ tiến hóa hơn mà client vẫn khám phá được các bước tiếp theo.
+A controller creating too many links is a sign that hypermedia responsibilities are misplaced or that representations are exposing too many semantically weak relationships. Let controllers coordinate HTTP, assemblers build resource representations, policies decide action availability, and processors add clearly scoped cross-cutting relationships. When relations are chosen for navigation needs, links are built from mappings, and contracts are tested, the API evolves more smoothly while clients continue discovering next steps reliably.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — Building links in Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder)
 - [Spring HATEOAS Reference — Representation model assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-assembler)

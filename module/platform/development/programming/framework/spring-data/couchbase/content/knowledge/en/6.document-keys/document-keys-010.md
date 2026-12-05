@@ -1,8 +1,8 @@
-# Idempotency key và xử lý yêu cầu tạo dữ liệu lặp trong Spring Data Couchbase
+# Idempotency Keys and Handling Duplicate Creation Requests in Spring Data Couchbase
 
-## 1. Vấn đề: một yêu cầu có thể được thực thi nhiều lần
+## 1. The Problem: A Single Request May Be Executed Multiple Times
 
-Một ứng dụng Spring Boot nhận yêu cầu tạo đơn hàng:
+A Spring Boot application receives a create-order request:
 
 ```http
 POST /api/orders
@@ -12,48 +12,48 @@ Content-Type: application/json
 {"customerId":"c-17","sku":"JAVA-101","quantity":1}
 ```
 
-Server ghi đơn vào Couchbase, nhưng kết nối mạng bị ngắt trước khi client nhận phản hồi. Client không biết đơn đã được tạo hay chưa nên gửi lại **cùng yêu cầu**. Nếu server sinh một UUID mới rồi tạo đơn lần nữa, hệ thống có thể lưu hai đơn, gửi hai thông báo, thậm chí thu tiền hai lần.
+The server writes the order to Couchbase, but the network connection drops before the client receives the response. Not knowing whether the order was created, the client resends **the exact same request**. If the server generates a new UUID and creates the order again, the system may store two orders, send two notifications, or even charge payment twice.
 
 ```text
-Lần 1: POST -> order::acme::uuid-A -> đã ghi thành công -> mất phản hồi
-Lần 2: POST -> order::acme::uuid-B -> lại ghi thành công -> trùng nghiệp vụ
+Attempt 1: POST -> order::acme::uuid-A -> written successfully -> response lost
+Attempt 2: POST -> order::acme::uuid-B -> written again -> business duplicate
 ```
 
-Đây là bài toán **idempotency**: thực thi lại cùng một yêu cầu tạo dữ liệu phải cho ra **một kết quả nghiệp vụ tương ứng**, thay vì nhân đôi tác dụng.
+This is the **idempotency** problem: re-executing the same creation request must yield **one corresponding business outcome** rather than duplicating effects.
 
-Trong Spring Data Couchbase, cần phân biệt ba thứ:
+In Spring Data Couchbase, distinguish three items:
 
-1. **Document ID**: khóa của một document nghiệp vụ, chẳng hạn `order::acme::<orderUuid>`, được ánh xạ qua `@Id`.
-2. **Idempotency key**: token đại diện **một ý định/yêu cầu cụ thể** mà client hoặc hệ thống điều phối phải giữ ổn định qua retry.
-3. **Khóa tra cứu record chống lặp**: document ID mà server tự xây dựng từ tenant, thao tác và idempotency key, dùng để lưu trạng thái xử lý yêu cầu.
+1. **Document ID**: the key of a business document, such as `order::acme::<orderUuid>`, mapped via `@Id`.
+2. **Idempotency key**: a token representing **one specific intent/request** that the client or orchestration system must keep unchanged across retries.
+3. **Deduplication record lookup key**: a document ID constructed by the server from tenant, operation, and idempotency key to store request processing state.
 
-Idempotency key không mặc nhiên là document ID của Order. Hai giá trị có thể liên hệ với nhau nhưng phục vụ **hai mục tiêu khác nhau**: một cái nhận diện yêu cầu, cái còn lại nhận diện thực thể.
+An idempotency key is not by default the Order's document ID. The two values may relate to one another, but they serve **two distinct purposes**: one identifies the request, while the other identifies the entity.
 
-> **Mục tiêu:** thiết kế xử lý tạo dữ liệu lặp bằng Couchbase KV và Spring Data, hiểu tính nguyên tử của `insert-if-absent`, lưu dấu yêu cầu, tái sử dụng business ID, xử lý timeout/CAS/TTL và phân biệt chống lặp trong database với xử lý side effect bên ngoài.
+> **Goal:** design duplicate-creation handling with Couchbase KV and Spring Data, understand the atomicity of `insert-if-absent`, persist request markers, reuse business IDs, handle timeouts/CAS/TTL, and distinguish database deduplication from external side-effect handling.
 
-## 2. Idempotent có nghĩa gì — và không có nghĩa gì?
+## 2. What Does Idempotent Mean—and What Does It Not Mean?
 
-Với một API tạo mới, hợp đồng idempotent thường là: nếu cùng principal/tenant, cùng loại thao tác, cùng idempotency key và cùng nội dung có ý nghĩa nghiệp vụ được gửi nhiều lần trong cửa sổ hiệu lực, hệ thống xử lý như **một yêu cầu logic**. Các lần gọi sau nhận lại kết quả đã có hoặc trạng thái đang xử lý, không tạo thêm thực thể.
+For a creation API, the idempotency contract typically states: if the same principal/tenant, same operation type, same idempotency key, and same semantically meaningful payload are sent repeatedly within the validity window, the system treats them as **one logical request**. Subsequent calls receive the existing outcome or an in-progress status without creating extra entities.
 
-Ví dụ:
+Example:
 
 ```text
-K1 + payload A  -> tạo order O1 -> trả O1
-K1 + payload A  -> phát lại kết quả O1
-K1 + payload B  -> báo xung đột: token đã dùng cho payload khác
-K2 + payload A  -> yêu cầu logic mới; có thể tạo O2 nếu nghiệp vụ cho phép
+K1 + payload A  -> creates order O1 -> returns O1
+K1 + payload A  -> replays result O1
+K1 + payload B  -> reports conflict: token already used for different payload
+K2 + payload A  -> new logical request; may create O2 if business rules allow
 ```
 
-**Giới hạn quan trọng:**
+**Important boundaries:**
 
-- Idempotency **không** ngăn hai yêu cầu có **token khác nhau** tạo cùng một thực thể theo quy tắc nghiệp vụ. Nếu SKU, email hoặc externalOrderId phải duy nhất, cần thêm ràng buộc duy nhất riêng.
-- Idempotency không bảo đảm “chỉ một lần thực thi vật lý” của mọi đoạn code. Với retry và lỗi phân tán, một bước có thể bị thử lại; điều cần bảo đảm là **không lặp tác dụng nghiệp vụ ngoài dự kiến**.
-- Không thể hứa “exactly once” cho thanh toán, email, Kafka hoặc dịch vụ ngoài chỉ nhờ một document Couchbase. Các side effect phải có cơ chế idempotency hoặc giao dịch/outbox tương ứng.
-- Khi record chống lặp hết TTL hoặc bị xóa, hệ thống có thể không còn nhớ token cũ. Phạm vi bảo đảm vì thế phụ thuộc **thời gian lưu dấu** và kiến trúc lưu trữ.
+- Idempotency does **not** stop two requests with **different tokens** from creating the same entity under business rules. If SKU, email, or `externalOrderId` must be unique, enforce a separate uniqueness constraint.
+- Idempotency does not guarantee "only one physical execution" of every line of code. Under retries and distributed failures, a step may run again; what must be guaranteed is **no unintended duplication of business effects**.
+- You cannot promise "exactly once" for payments, emails, Kafka, or external services solely from a single Couchbase document. Side effects need their own idempotency mechanisms or transactional outbox patterns.
+- Once a deduplication record expires via TTL or is deleted, the system may no longer remember the old token. The guarantee window therefore depends on **retention duration** and storage architecture.
 
-## 3. Phân biệt ba lớp khóa
+## 3. Distinguishing the Three Key Layers
 
-Giả sử đơn O1 thuộc tenant `acme` và được tạo từ request token `K1`:
+Suppose order O1 belongs to tenant `acme` and was created from request token `K1`:
 
 ```text
 Client token:  K1 = 9c2e8f27-1d59-495b-b8b5-3f38a679fc19
@@ -65,31 +65,31 @@ KV business document:
 order::acme::a8f0fc49-0c60-4c07-83f4-ab73a64dfed3
 ```
 
-Có thể bố trí hai loại document ở hai collection riêng:
+You can place the two document types in two separate collections:
 
 ```mermaid
 flowchart TD
-    R["POST /orders + Idempotency-Key K1"] --> A["Xác thực tenant và chuẩn hóa request"]
-    A --> K["Tạo key chống lặp idem::acme::create-order::K1"]
+    R["POST /orders + Idempotency-Key K1"] --> A["Authenticate tenant and normalize request"]
+    A --> K["Build deduplication key idem::acme::create-order::K1"]
     K --> I["Collection idempotency_records"]
-    I -->|Mới| C["Claim lưu requestFingerprint + orderId ổn định"]
-    I -->|Đã có| V["So fingerprint, đọc trạng thái PENDING/COMPLETED"]
+    I -->|New| C["Claim storing requestFingerprint + stable orderId"]
+    I -->|Exists| V["Compare fingerprint, read PENDING/COMPLETED state"]
     C --> O["Collection orders: order::acme::orderId"]
-    O --> D["Cập nhật kết quả trên record chống lặp"]
+    O --> D["Update outcome on deduplication record"]
     V --> D
 ```
 
-Cấu trúc trên là **một lựa chọn kiến trúc**, không phải yêu cầu Couchbase bắt buộc phải có hai collection. Điều bắt buộc là tính duy nhất của document ID được đánh giá **theo collection**, cùng với khả năng xử lý race khi nhiều request đến đồng thời.
+This layout is **an architectural choice**, not a Couchbase requirement to use two collections. What is mandatory is that document ID uniqueness is evaluated **per collection**, combined with race handling when multiple requests arrive concurrently.
 
-### 3.1. Phạm vi của idempotency key
+### 3.1. Scope of an Idempotency Key
 
-Không nên dùng trực tiếp token `K1` như khóa toàn cục nếu hai tenant có thể tự phát sinh cùng token. Một mẫu thực tế:
+Do not use client token `K1` directly as a global key if two tenants could happen to generate the same token. A practical pattern:
 
 ```text
 idem::<tenant-id>::<operation>::<opaque-client-token>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 idem::acme::create-order::K1
@@ -97,19 +97,19 @@ idem::globex::create-order::K1
 idem::acme::refund-order::K1
 ```
 
-Trong hệ thống có nhiều chủ thể thao tác dưới cùng tenant, đôi khi còn phải đưa `authorizedClientId` hoặc phạm vi ứng dụng vào namespace, tùy hợp đồng API. Không được lấy tenant/principal từ header không tin cậy rồi cho phép tra cứu kết quả của người khác.
+In systems where multiple principals act under the same tenant, you may also need `authorizedClientId` or an application scope in the namespace depending on the API contract. Never take tenant/principal from an untrusted header and let a caller read someone else's outcome.
 
-### 3.2. Token phải ổn định nhưng không nên chứa thông tin nhạy cảm
+### 3.2. Tokens Must Be Stable Yet Free of Sensitive Data
 
-Client có thể sinh UUID ngẫu nhiên và **dùng lại chính UUID ấy khi retry**. Không nên dùng email, số thẻ, password hay toàn bộ payload làm idempotency key. Token có thể xuất hiện trong log, URL nội bộ hoặc công cụ theo dõi.
+Clients can generate a random UUID and **reuse that exact UUID on retries**. Do not use email addresses, card numbers, passwords, or entire payloads as idempotency keys. Tokens may appear in logs, internal URLs, or tracing tools.
 
-Idempotency key phải được kiểm tra giới hạn độ dài và bộ ký tự. Với Couchbase, document ID có giới hạn **250 byte UTF-8**; khi ghép token với `idem::tenant::operation::`, phải kiểm tra **độ dài toàn bộ ID**, không chỉ token.
+Idempotency keys must be checked for length limits and character sets. In Couchbase, document IDs have a **250-byte UTF-8** limit; when combining the token with `idem::tenant::operation::`, check the **length of the entire ID**, not just the token.
 
-Khó đoán token giúp giảm nguy cơ đoán thử, nhưng **không thay thế xác thực và phân quyền**. Không phản hồi nội dung order của tenant khác chỉ vì client cung cấp đúng token.
+Hard-to-guess tokens reduce guessing risk, but **do not replace authentication and authorization**. Never return another tenant's order contents merely because a client supplied a matching token.
 
-## 4. Thiết kế record chống lặp
+## 4. Designing the Deduplication Record
 
-Một record minh họa cho yêu cầu tạo đơn hàng:
+An illustrative record for a create-order request:
 
 ```json
 {
@@ -124,7 +124,7 @@ Một record minh họa cho yêu cầu tạo đơn hàng:
 }
 ```
 
-Khi hoàn tất:
+When completed:
 
 ```json
 {
@@ -140,34 +140,34 @@ Khi hoàn tất:
 }
 ```
 
-Các trường có vai trò:
+Each field's role:
 
-| Trường | Vai trò | Lưu ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| `state` | Trạng thái xử lý: `PENDING`, `COMPLETED` hoặc thất bại theo hợp đồng | Không coi lỗi tạm thời là kết quả cuối vĩnh viễn |
-| `requestFingerprint` | So sánh yêu cầu hiện tại với yêu cầu dùng cùng token trước đó | Canonicalization phải ổn định |
-| `orderId` | ID nghiệp vụ được cấp **một lần** khi claim | Retry dùng lại ID này |
-| `httpStatus`/response | Hỗ trợ trả lại kết quả nhất quán | Không lưu dữ liệu nhạy cảm không cần thiết |
-| `schemaVersion` | Cho phép triển khai thay đổi định dạng record | Không trộn với CAS của Couchbase |
-| `createdAt`/`updatedAt` | Quan sát và xử lý record lâu không hoàn tất | Thời gian do server tạo, thống nhất UTC |
+| `state` | Processing state: `PENDING`, `COMPLETED`, or failed per contract | Do not treat transient errors as permanent final outcomes |
+| `requestFingerprint` | Compares the current request with the earlier one using the same token | Canonicalization must be deterministic |
+| `orderId` | Business ID issued **once** when claiming | Retries reuse this ID |
+| `httpStatus` / response | Supports returning a consistent outcome | Do not store unnecessary sensitive data |
+| `schemaVersion` | Allows evolving the record format | Do not confuse with Couchbase CAS |
+| `createdAt` / `updatedAt` | Observability and handling stuck records | Server-generated timestamps in UTC |
 
-Nếu API cần tái phát đầy đủ phản hồi gốc, có thể lưu status và một phần body phản hồi đã được loại bỏ bí mật. Nếu có thể tái tạo từ `orderId` và contract không yêu cầu response byte-for-byte giống hệt, có thể đọc business document để dựng response; **phải định nghĩa rõ API sẽ replay kết quả thế nào**.
+If the API must replay the exact original response, you can store the status and a sanitized response summary. If the response can be reconstructed from `orderId` and the contract does not require a byte-for-byte identical payload, you can read the business document to build the response; **define clearly how the API replays outcomes**.
 
-**Tránh lưu raw request body** không cần thiết trong record vì rủi ro PII và kích thước. Một fingerprint có mục đích phát hiện “cùng token nhưng payload khác” thường phù hợp hơn.
+**Avoid storing raw request bodies** unnecessarily in the record due to PII and size concerns. A fingerprint designed to detect "same token, different payload" is usually a better fit.
 
-## 5. Fingerprint: chống dùng lại một token cho hai yêu cầu khác nhau
+## 5. Fingerprints: Preventing Token Reuse Across Different Requests
 
-Giả sử lần đầu gửi:
+Suppose the first call sends:
 
 ```json
 {"customerId":"c-17","sku":"JAVA-101","quantity":1}
 ```
 
-Lần sau dùng cùng idempotency key nhưng `quantity = 5`. Nếu server chỉ thấy token đã có rồi phát lại order cũ mà không kiểm tra payload, client có thể không biết yêu cầu thứ hai bị bỏ qua. Vì vậy, server cần **fingerprint của ý nghĩa nghiệp vụ**.
+The next call uses the same idempotency key, but with `quantity = 5`. If the server merely sees the token exists and replays the old order without checking the payload, the client may never realize its second request was ignored. Hence, the server needs a **fingerprint of business meaning**.
 
-### 5.1. Không hash JSON thô một cách tùy tiện
+### 5.1. Do Not Hash Raw JSON Arbitrarily
 
-Hai JSON sau có thể mang cùng ý nghĩa:
+The following two JSON payloads can mean the exact same thing:
 
 ```json
 {"sku":"JAVA-101","quantity":1}
@@ -177,21 +177,21 @@ Hai JSON sau có thể mang cùng ý nghĩa:
 {"quantity":1,"sku":"JAVA-101"}
 ```
 
-Hash thẳng byte của JSON sẽ khác nhau do thứ tự field. Các biến thể khoảng trắng, số dạng `1`/`1.0` hoặc default field bị lược cũng có thể dẫn đến kết quả khác.
+Hashing raw JSON bytes directly differs due to field ordering. Whitespace variations, numeric formats like `1`/`1.0`, or omitted default fields can also produce different hashes.
 
-Cách làm đúng phụ thuộc hợp đồng API:
+The right approach depends on the API contract:
 
-1. Parse request thành DTO đã kiểm tra.
-2. Chuẩn hóa những giá trị **được nghiệp vụ quy định tương đương**, không tự xóa dấu/lower-case một cách tùy tiện.
-3. Chọn toàn bộ field có ảnh hưởng đến kết quả: tenant, operation, customer, SKU, quantity, currency, giá đã chốt hoặc những đầu vào khác.
-4. Encode thành biểu diễn **không nhập nhằng và versioned**.
-5. Hash biểu diễn đó bằng thuật toán phù hợp, chẳng hạn SHA-256.
+1. Parse the request into a validated DTO.
+2. Normalize values **defined as equivalent by business rules**, without arbitrarily stripping accents or lowercasing.
+3. Include every field that affects the outcome: tenant, operation, customer, SKU, quantity, currency, finalized price, or other inputs.
+4. Encode into an **unambiguous, versioned** representation.
+5. Hash that representation using a suitable algorithm such as SHA-256.
 
-Nếu thứ tự các item trong đơn hàng có ý nghĩa, fingerprint phải giữ thứ tự; nếu không, định nghĩa sắp xếp canonical trước khi hash. Không chọn logic chuẩn hóa dựa trên vẻ ngoài của JSON mà không có hợp đồng nghiệp vụ.
+If item order in an order matters, the fingerprint must preserve order; otherwise define a canonical sort before hashing. Never choose normalization logic based on JSON appearance without a business contract.
 
-### 5.2. Ví dụ Java tạo fingerprint xác định
+### 5.2. Deterministic Java Fingerprint Example
 
-Ví dụ dùng Java 17+ và một DTO đơn giản gồm ba trường. Đầu vào đã được validate và canonicalize ở tầng API.
+Example using Java 17+ and a simple three-field DTO. Inputs are already validated and canonicalized at the API layer.
 
 ```java
 import java.nio.ByteBuffer;
@@ -208,7 +208,7 @@ public final class RequestFingerprints {
                                      String sku,
                                      int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải dương");
+            throw new IllegalArgumentException("quantity must be positive");
         }
         try {
             MessageDigest sha = MessageDigest.getInstance("SHA-256");
@@ -219,13 +219,13 @@ public final class RequestFingerprints {
             addPart(sha, Integer.toString(quantity));
             return HexFormat.of().formatHex(sha.digest());
         } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 không khả dụng", ex);
+            throw new IllegalStateException("SHA-256 unavailable", ex);
         }
     }
 
     private static void addPart(MessageDigest digest, String part) {
         if (part == null) {
-            throw new IllegalArgumentException("Fingerprint part không được null");
+            throw new IllegalArgumentException("Fingerprint part must not be null");
         }
         byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
         digest.update(ByteBuffer.allocate(4).putInt(bytes.length).array());
@@ -234,13 +234,13 @@ public final class RequestFingerprints {
 }
 ```
 
-Mỗi phần được ghi kèm **độ dài** nên không gặp va chạm kiểu `("ab","c")` và `("a","bc")` khi nối chuỗi. Chuỗi `create-order:v1` phân biệt phiên bản hợp đồng; nếu đổi canonicalization, cần kế hoạch tương thích với idempotency record chưa hết hiệu lực.
+Each segment is written with its **length**, avoiding concatenation collisions like `("ab","c")` vs. `("a","bc")`. The string `create-order:v1` distinguishes contract versions; if canonicalization changes, plan compatibility for unexpired idempotency records.
 
-**Giới hạn ví dụ:** hàm chưa thể hiện mọi field của một đơn hàng thực tế như giá, chiết khấu, currency hoặc item list. Trong production phải tính đủ những input quyết định tác dụng nghiệp vụ. Fingerprint SHA-256 chỉ để **so yêu cầu**, không phải ràng buộc unique toàn cục và không nên coi là cơ chế bảo vệ bí mật cho dữ liệu dễ đoán.
+**Example limitation:** this method omits many fields of a real order such as price, discounts, currency, or line items. In production, include every input that determines the business effect. A SHA-256 fingerprint is solely for **comparing requests**, not a global uniqueness constraint, and should not be treated as secrecy protection for guessable data.
 
-## 6. Tạo khóa chống lặp an toàn trong Java
+## 6. Safe Deduplication Key Construction in Java
 
-Một factory tập trung giúp mọi instance xử lý cùng token giống nhau:
+A centralized factory ensures every instance handles the same token identically:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -262,53 +262,53 @@ public final class IdempotencyKeys {
         Objects.requireNonNull(clientToken, "clientToken");
 
         if (!TENANT.matcher(authorizedTenantId).matches()) {
-            throw new IllegalArgumentException("tenantId không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenantId");
         }
         if (!TOKEN.matcher(clientToken).matches()) {
             throw new IllegalArgumentException(
-                "Idempotency-Key phải gồm 16-128 ký tự an toàn");
+                "Idempotency-Key must contain 16-128 safe characters");
         }
 
         String id = "idem::" + authorizedTenantId
                   + "::create-order::" + clientToken;
 
         if (id.getBytes(StandardCharsets.UTF_8).length > 250) {
-            throw new IllegalArgumentException("Document ID quá 250 byte");
+            throw new IllegalArgumentException("Document ID exceeds 250 bytes");
         }
         return id;
     }
 }
 ```
 
-Mẫu này dành cho token ASCII ngắn, đủ ngẫu nhiên và không chứa thông tin nhạy cảm. Nếu hệ thống chấp nhận token Unicode hoặc định dạng khác, phải có chính sách mã hóa/escape không nhập nhằng và kiểm tra byte sau khi ghép.
+This pattern targets short, sufficiently random ASCII tokens containing no sensitive data. If the system accepts Unicode tokens or other formats, enforce unambiguous encoding/escaping and check byte length after assembly.
 
-Tầng HTTP nhận header `Idempotency-Key`, xác thực tenant rồi gọi factory. Không nên chấp nhận một token khác trong header cho mỗi lần retry nếu client muốn giữ cùng ý định.
+The HTTP layer extracts the `Idempotency-Key` header, authenticates the tenant, and calls the factory. Do not accept a different token in the header on each retry if the client intends the same logical action.
 
-## 7. Dùng KV `insert-if-absent` để nhận quyền xử lý đầu tiên
+## 7. Using KV `insert-if-absent` to Claim First-Writer Ownership
 
-Trong một collection, Couchbase KV `Collection.insert(documentId, content)` chỉ tạo document khi ID **chưa tồn tại**. Nếu hai request đồng thời gọi `insert` cho cùng key, chỉ một request có thể tạo thành công document đó; request còn lại thấy `DocumentExistsException`.
+Within a collection, Couchbase KV `Collection.insert(documentId, content)` creates a document only if the ID **does not yet exist**. If two concurrent requests call `insert` for the same key, only one can successfully create that document; the other receives `DocumentExistsException`.
 
-Đây là nền tảng để thực hiện **claim idempotency**:
+This is the foundation for an **idempotency claim**:
 
 ```mermaid
 flowchart TD
-    A["Request K + fingerprint F"] --> B["KV insert idempotency record PENDING"]
-    B -->|Thành công| C["Nhận claim và orderId ổn định"]
-    B -->|DocumentExists| D["KV get record đã có"]
-    D --> E{"Fingerprint có khớp?"}
-    E -->|Không| X["409 Conflict: token dùng cho payload khác"]
-    E -->|Có| S{"State?"}
-    S -->|COMPLETED| R["Trả kết quả đã có"]
-    S -->|PENDING| P["202/409 đang xử lý hoặc recovery theo hợp đồng"]
-    C --> O["Tạo order bằng đúng orderId của claim"]
-    O --> M["Đánh dấu COMPLETED và lưu kết quả"]
+    A["Request K + fingerprint F"] --> B["KV insert PENDING idempotency record"]
+    B -->|Succeeds| C["Obtain claim and stable orderId"]
+    B -->|DocumentExists| D["KV get existing record"]
+    D --> E{"Does fingerprint match?"}
+    E -->|No| X["409 Conflict: token used for different payload"]
+    E -->|Yes| S{"State?"}
+    S -->|COMPLETED| R["Return stored outcome"]
+    S -->|PENDING| P["202/409 in progress or recover per contract"]
+    C --> O["Create order using the claim's exact orderId"]
+    O --> M["Mark COMPLETED and store outcome"]
 ```
 
-**Điểm mấu chốt:** claim không được chỉ lưu một cờ `locked=true` rồi bỏ qua kết quả. Cần lưu **định danh business document ổn định** (ví dụ `orderId`) để sau timeout/crash có thể tiếp tục thực hiện cùng công việc mà không tạo đơn mới.
+**Key insight:** the claim must not store only a `locked=true` flag while discarding the outcome target. It must store the **stable business document identifier** (for example, `orderId`) so after a timeout or crash, recovery can resume the exact same work without creating a new order.
 
-### 7.1. Ví dụ claim bằng Couchbase Java SDK
+### 7.1. Claim Example with the Couchbase Java SDK
 
-Ví dụ dưới đây chọn TTL 24 giờ để minh họa; đây **không phải** giá trị mặc định hay một khuyến nghị chung. Chính sách retention phải dựa trên retry window và quy tắc nghiệp vụ.
+The example below uses a 24-hour TTL for illustration; this is **not** a default value or universal recommendation. Retention policy must reflect your retry window and business rules.
 
 ```java
 import java.time.Duration;
@@ -332,7 +332,7 @@ public final class IdempotencyClaims {
             String authorizedTenantId,
             String fingerprint) {
 
-        // UUID sinh cho lần thử claim; chỉ ID của claim THẮNG mới được dùng.
+        // UUID generated for this claim attempt; only the WINNING claim's ID is used.
         String proposedOrderId = UUID.randomUUID().toString();
         String now = Instant.now().toString();
 
@@ -359,11 +359,11 @@ public final class IdempotencyClaims {
             JsonObject previous = found.contentAsObject();
 
             if (!authorizedTenantId.equals(previous.getString("tenantId"))) {
-                throw new IllegalStateException("Sai phạm vi tenant");
+                throw new IllegalStateException("Invalid tenant scope");
             }
             if (!fingerprint.equals(previous.getString("requestFingerprint"))) {
                 throw new IllegalArgumentException(
-                    "Idempotency-Key đã dùng cho payload khác");
+                    "Idempotency-Key already used for a different payload");
             }
 
             return new ClaimResult(
@@ -375,24 +375,24 @@ public final class IdempotencyClaims {
 }
 ```
 
-Ví dụ chủ ý chỉ trình bày **claim hoặc đọc record đã có**. Nó chưa bao gồm authorization HTTP, ghi order, recovery, xử lý lỗi mạng không xác định và completion. Khi một request thua cuộc `insert`, UUID mới nó vừa đề xuất phải được **bỏ đi**; chỉ `orderId` đang nằm trong record đã được tạo thành công mới có hiệu lực.
+This example intentionally shows only **claiming or reading an existing record**. It omits HTTP authorization, writing the order, recovery, ambiguous network errors, and completion. When a request loses the `insert` race, the new UUID it proposed must be **discarded**; only the `orderId` persisted inside the winning record is valid.
 
-Trong thực tế, giữa `DocumentExistsException` và `get`, record có thể hết hạn hoặc bị xóa. Handler phải phân biệt `DocumentNotFoundException`, lỗi tạm thời và thời gian giữ dấu, rồi thử lại theo một chính sách an toàn thay vì kết luận đơn chắc chắn chưa từng được tạo.
+In practice, between `DocumentExistsException` and `get`, the record could expire or be deleted. Handlers must distinguish `DocumentNotFoundException`, transient errors, and retention boundaries, retrying under a safe policy rather than concluding the order was definitely never created.
 
-**Không dùng `get(key)` → thấy rỗng → `upsert(record)` để claim.** Hai request song song có thể cùng thấy rỗng, và `upsert` có thể ghi đè claim của request kia. Đặc tính atomic của `insert-if-absent` tại **một document ID** mới phù hợp cho thao tác tranh chấp này.
+**Do not use `get(key)` → if missing → `upsert(record)` to claim.** Two parallel requests can both see missing, and `upsert` can overwrite the other request's claim. The atomicity of `insert-if-absent` on **a single document ID** is what makes this contention safe.
 
-## 8. Tạo Order bằng ID đã được claim và hoàn tất record
+## 8. Creating the Order with the Claimed ID and Completing the Record
 
-Sau khi claim thành công, service lấy **đúng** `orderId` trong idempotency record:
+After a successful claim, the service takes the **exact** `orderId` from the idempotency record:
 
 ```java
 String orderKey = "order::" + authorizedTenantId
                 + "::" + claimResult.orderId();
 ```
 
-Nếu request đầu tiên đã tạo order nhưng chết trước khi cập nhật idempotency record, lần retry đọc `PENDING`, lấy lại `orderId` và tiếp tục dựa trên **cùng orderKey**. Khi đó một lần `insert` order nữa không thể tạo đơn thứ hai dưới ID khác.
+If the first request created the order but crashed before updating the idempotency record, a retry reads `PENDING`, retrieves the same `orderId`, and proceeds against **the exact same `orderKey`**. Another order `insert` therefore cannot create a second order under a different ID.
 
-Ví dụ thao tác KV độc lập:
+Standalone KV operation example:
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -421,21 +421,21 @@ public void insertOrderUsingClaim(
     try {
         ordersCollection.insert(orderKey, order);
     } catch (DocumentExistsException alreadyCreated) {
-        // Đây có thể là retry hoặc collision thật.
-        // PHẢI đọc lại và kiểm tra tenantId, orderId,
-        // idempotencyRecordId và dữ liệu/identity có liên quan.
+        // This could be a retry or a real collision.
+        // MUST read back and verify tenantId, orderId,
+        // idempotencyRecordId, and related data/identity.
         throw alreadyCreated;
     }
 }
 ```
 
-Nhánh `DocumentExistsException` **cố ý không tự coi là thành công**: production code phải đọc document đã lưu, đối chiếu marker/identity và xác định đây có phải đơn của **cùng yêu cầu** không. Mã trên chỉ minh họa đường ghi có điều kiện tồn tại, không phải service hoàn chỉnh.
+The `DocumentExistsException` branch **deliberately does not assume success automatically**: production code must read the stored document, compare markers/identity, and confirm it belongs to **the same request**. The snippet above illustrates only the existence-checked write path, not a complete service.
 
-### 8.1. Đánh dấu `COMPLETED` bằng CAS
+### 8.1. Marking `COMPLETED` with CAS
 
-Sau khi chắc chắn order được tạo (hoặc đã tồn tại đúng cho retry), idempotency record có thể được chuyển sang `COMPLETED`.
+Once the order is confirmed created (or verified to exist for a retry), the idempotency record can transition to `COMPLETED`.
 
-Couchbase dùng **CAS (Compare-and-Swap)** để tránh lost update khi hai worker cùng sửa một document. Với SDK, có thể đọc record cùng CAS rồi `replace` có điều kiện:
+Couchbase uses **CAS (Compare-and-Swap)** to prevent lost updates when two workers modify the same document. With the SDK, read the record with its CAS and conditionally `replace`:
 
 ```java
 import java.time.Instant;
@@ -454,21 +454,21 @@ public void completeIdempotencyRecord(
     JsonObject record = found.contentAsObject();
 
     if (!expectedOrderId.equals(record.getString("orderId"))) {
-        throw new IllegalStateException("Claim đã đổi identity");
+        throw new IllegalStateException("Claim identity changed");
     }
     if ("COMPLETED".equals(record.getString("state"))) {
-        return; // Thực tế còn phải kiểm tra kết quả đã lưu.
+        return; // In practice, also verify the stored outcome.
     }
     if (!"PENDING".equals(record.getString("state"))) {
-        throw new IllegalStateException("State không hợp lệ");
+        throw new IllegalStateException("Invalid state");
     }
 
     record.put("state", "COMPLETED")
           .put("httpStatus", 201)
           .put("updatedAt", Instant.now().toString());
 
-    // CAS ngăn worker này ghi đè một cập nhật đồng thời.
-    // preserveExpiry tránh vô tình xóa/đặt lại TTL khi replace.
+    // CAS prevents this worker from overwriting a concurrent update.
+    // preserveExpiry avoids accidentally clearing/resetting TTL on replace.
     idempotencyCollection.replace(
         recordKey,
         record,
@@ -476,130 +476,130 @@ public void completeIdempotencyRecord(
 }
 ```
 
-Nếu CAS không khớp, xử lý lỗi, đọc lại record và xác minh outcome trước khi retry. Không dùng vòng retry vô hạn; cần backoff và giới hạn. Cũng phải kiểm tra phiên bản SDK hỗ trợ các tùy chọn expiry đúng như mong muốn.
+If CAS mismatches, handle the error, re-read the record, and verify the outcome before retrying. Never use an infinite retry loop; enforce backoff and bounded attempts. Also verify that your SDK version supports the expiry options as expected.
 
-Đối với API cần phát lại nguyên kết quả gốc, có thể lưu thêm một response summary đã được kiểm soát dữ liệu nhạy cảm. Đảm bảo lưu trạng thái `COMPLETED` **chỉ khi** tác dụng nghiệp vụ được xác nhận thành công.
+For APIs that must replay the exact original outcome, you can also store a response summary stripped of sensitive fields. Ensure `COMPLETED` is saved **only after** the business effect is confirmed successful.
 
-### 8.2. Vì sao chỉ có `PENDING` vẫn chưa đủ?
+### 8.2. Why Is `PENDING` Alone Still Not Enough?
 
-Nếu worker chết ngay sau khi tạo `PENDING`, các request sau có thể nhìn thấy trạng thái này mãi mãi cho tới khi TTL hết. Cần một **chính sách recovery**:
+If a worker crashes right after creating `PENDING`, subsequent requests may see that state until TTL expires. You need a **recovery policy**:
 
-- Xác định record đang được xử lý bởi worker nào, có lease/deadline hoặc cách phát hiện công việc quá lâu.
-- Khi recovery, luôn dùng lại **orderId đã cấp trong record**.
-- Nếu order đã tồn tại, xác minh identity rồi hoàn tất record; nếu chưa có và điều kiện an toàn, tạo lại đúng orderKey ấy.
-- Nếu có nhiều recovery worker, cần claim quyền xử lý qua CAS/lease hoặc thiết kế mọi bước ghi có điều kiện để không lặp side effect.
-- Khi kết quả **không xác định** (mạng mất trước khi biết server đã commit), kiểm tra trạng thái bền vững trước khi thử tạo mới.
+- Track which worker owns the record, with a lease/deadline or a way to detect stalled work.
+- During recovery, always reuse **the `orderId` already issued in the record**.
+- If the order already exists, verify its identity and complete the record; if absent and conditions are safe, create it using that exact `orderKey`.
+- If multiple recovery workers exist, claim ownership via CAS/lease or make every write step conditional so side effects are not repeated.
+- When an outcome is **unknown** (network lost before knowing whether the server committed), inspect durable state before attempting a new write.
 
-Nếu công việc tạo đơn kéo theo thanh toán/email, một lease hết hạn không đủ bảo đảm worker cũ đã ngừng chạy. Cần fencing hoặc thao tác downstream idempotent để chống side effect trùng.
+If order creation triggers payments or emails, an expired lease alone does not prove the old worker stopped running. You need fencing or idempotent downstream operations to prevent duplicate side effects.
 
-## 9. Chọn transaction hay state machine?
+## 9. Transaction or State Machine?
 
-Trong ví dụ không transaction, có thể xảy ra chuỗi:
-
-```text
-T1: insert idempotency PENDING       -> thành công
-T2: insert order                     -> thành công
-T3: mất kết nối trước mark COMPLETED -> không biết kết quả T3
-T4: client retry K1                  -> đọc PENDING
-T5: kiểm tra orderKey cố định        -> đã tồn tại đúng order
-T6: mark COMPLETED và replay O1
-```
-
-Đây là lý do giữ `orderId` **ngay từ claim** giúp recovery.
-
-Nếu tạo Order và ghi nhận idempotency record phải nguyên tử, có thể cân nhắc **Couchbase distributed transactions** với các thao tác/collection được hỗ trợ, theo API của phiên bản SDK/Spring Data đang dùng. Trong một transaction thích hợp, bước đọc/ghi record chống lặp và tạo order có thể được phối hợp cùng ranh giới commit, giảm trạng thái nửa chừng.
-
-Nhưng transaction có giới hạn:
-
-1. Chỉ các thao tác **thực sự tham gia transaction** được bảo vệ bởi transaction đó.
-2. Không tự bảo vệ email, payment gateway, message broker hoặc dịch vụ ngoài Couchbase.
-3. Transaction có thể retry callback do xung đột: callback không được sinh side effect ngoài transaction một cách không-idempotent.
-4. Khi response bị mất sau commit, client vẫn cần cơ chế tra cứu lại kết quả theo cùng idempotency key.
-5. Cần kiểm tra thời hạn transaction, quyền truy cập, consistency và hỗ trợ tính năng theo phiên bản đang chạy.
-
-Với quy trình gồm nhiều bước và side effect ngoài database, **state machine + outbox + downstream idempotency** thường phù hợp hơn giả định có một giao dịch bao trùm mọi hệ thống.
-
-### 9.1. Atomic trong một key không có nghĩa atomic giữa nhiều key
-
-`Collection.insert(idempotencyKey, pending)` là atomic về việc **tạo một document**. Nó không đồng thời tạo `orderKey`. Các trạng thái trung gian là thật, cần được thiết kế và giám sát.
-
-Đây là điểm phân biệt giữa:
-
-- **Dedup claim:** có một document idempotency duy nhất cho cùng token.
-- **Business effect:** order, payment và các thay đổi khác được thực hiện nhất quán.
-- **Result replay:** client nhận lại outcome của cùng yêu cầu.
-
-Một hệ thống cần cả ba nếu muốn API tạo mới hoạt động đáng tin cậy khi có retry.
-
-## 10. Hợp đồng HTTP nên trả gì?
-
-Một API có idempotency nên công bố rõ phản hồi cho từng tình huống thay vì chỉ phụ thuộc HTTP framework.
-
-| Tình huống | Cách phản hồi khả dĩ | Ý nghĩa |
-| --- | --- | --- |
-| Token mới, tạo thành công | `201 Created` và ID/Location | Đã tạo một order |
-| Token cũ, fingerprint trùng, đã hoàn tất | Trả lại status/body đã quy định (có thể replay `201`) | Không tạo order khác |
-| Token cũ, fingerprint trùng, đang xử lý | `202 Accepted` hoặc `409 Conflict` với hướng dẫn retry | Không tự động tạo luồng độc lập |
-| Token cũ nhưng fingerprint khác | `409 Conflict` | Không dùng một token cho hai ý định |
-| Token sai định dạng | `400 Bad Request` | Không tạo record |
-| Chưa xác thực/không có quyền tenant | `401/403` theo chính sách API | Không tiết lộ outcome của tenant khác |
-| Lỗi hệ thống không xác định commit | Trả lỗi tạm thời và cho phép tra cứu/retry an toàn | Không đoán “chưa tạo” |
-
-Đây là **ví dụ hợp đồng** chứ không phải danh sách status code duy nhất bắt buộc. Cần quy định cách client giữ token, thời hạn hiệu lực, thời điểm nên retry, có dùng header `Retry-After` hay API tra cứu trạng thái hay không.
-
-Đối với một token đang xử lý, có thể trả một `operationId`/URL trạng thái để client theo dõi. Không cấp UUID order mới ở mỗi lần kiểm tra tiến độ.
-
-### 10.1. Phân biệt retry cùng request và thao tác “tạo thêm”
-
-Hai lần mua cùng SKU với cùng số lượng **có thể là hai đơn hoàn toàn hợp lệ**. Client phải dùng hai idempotency key khác nhau nếu đó là hai lần đặt đơn độc lập. Ngược lại, khi timeout rồi gửi lại cùng một lần đặt hàng, phải giữ nguyên key.
-
-Do đó, không được lấy `hash(payload)` làm **toàn bộ idempotency key** cho mọi lần tạo đơn: hai đơn hợp lệ có cùng payload sẽ bị gộp sai. Fingerprint là công cụ **so payload của cùng token**, không phải token thay thế.
-
-## 11. TTL và thời gian lưu dấu: tránh “quên” quá sớm
-
-Couchbase cho phép document có **expiration/TTL**. Với idempotency record, TTL giúp giới hạn dung lượng lưu trữ, nhưng cũng tạo một ranh giới bảo đảm.
-
-Giả sử lưu record 24 giờ:
+In the non-transactional flow, the following sequence can occur:
 
 ```text
-10:00 ngày D:  K1 tạo O1
-10:05 ngày D:  retry K1 -> replay O1
-10:00 ngày D+1: record K1 hết hạn
-10:01 ngày D+1: retry K1 -> có thể được coi là token mới
+T1: insert idempotency PENDING       -> succeeds
+T2: insert order                     -> succeeds
+T3: connection lost before COMPLETED -> T3 outcome unknown
+T4: client retries K1                -> reads PENDING
+T5: check fixed orderKey             -> matching order already exists
+T6: mark COMPLETED and replay O1
 ```
 
-Nếu business order còn tồn tại nhưng record K1 đã biến mất, một lần replay sau TTL có thể cấp UUID khác và tạo O2. Vì vậy:
+This is why persisting `orderId` **right at claim time** enables recovery.
 
-- Chọn TTL dài hơn cửa sổ retry và xử lý bất đồng bộ thực tế.
-- Không cho record đang `PENDING` hết hạn khi công việc có thể vẫn đang chạy mà không có quy trình recovery rõ ràng.
-- Khi yêu cầu “không bao giờ tạo trùng theo externalOrderId”, cần một **ràng buộc nghiệp vụ bền vững hơn TTL**, ví dụ document reservation khóa theo externalOrderId đã chuẩn hóa.
-- Cân nhắc lưu mapping request → order lâu dài nếu dữ liệu có rủi ro tài chính hoặc audit cao.
-- Xác định chính sách khi nhận lại một token sau thời hạn: báo lỗi quá hạn, coi là yêu cầu mới, hoặc tra cứu theo business ID. Không để hành vi này phát sinh tình cờ.
+If creating the Order and recording the idempotency record must be atomic, consider **Couchbase distributed transactions** across supported operations and collections using the API of your SDK/Spring Data version. Within a suitable transaction, reading/writing the deduplication record and creating the order share a single commit boundary, reducing intermediate states.
 
-**Expiry không phải một lời hứa về chính xác thời điểm xóa vật lý.** Quyết định idempotency không nên dựa vào giả định document sẽ biến mất đúng một mili-giây dự kiến.
+Yet transactions have limits:
 
-### 11.1. CAS, `@Version` và TTL giải quyết các việc khác nhau
+1. Only operations **actually participating in the transaction** are protected by it.
+2. It does not automatically protect emails, payment gateways, message brokers, or services outside Couchbase.
+3. Transactions may retry callbacks on conflict: callbacks must not trigger non-idempotent external side effects.
+4. When a response is lost after commit, the client still needs a lookup mechanism under the same idempotency key.
+5. Verify transaction timeouts, permissions, consistency, and feature support on your running version.
 
-| Cơ chế | Bảo vệ điều gì? | Không tự bảo vệ điều gì? |
+For multi-step workflows with external side effects, **state machine + outbox + downstream idempotency** is usually more realistic than assuming one transaction spans every system.
+
+### 9.1. Atomic on One Key Does Not Mean Atomic Across Keys
+
+`Collection.insert(idempotencyKey, pending)` is atomic for **creating one document**. It does not simultaneously create `orderKey`. Intermediate states are real and must be designed for and monitored.
+
+This distinguishes:
+
+- **Dedup claim:** a single idempotency document exists for the same token.
+- **Business effect:** the order, payment, and related changes are applied consistently.
+- **Result replay:** the client receives the outcome of the same request.
+
+A system needs all three for a creation API to behave reliably under retries.
+
+## 10. What Should the HTTP Contract Return?
+
+An idempotent API should explicitly publish responses for each scenario rather than leaving them to HTTP framework defaults.
+
+| Scenario | Possible response | Meaning |
 | --- | --- | --- |
-| KV `insert` | Không ghi đè document có cùng key đang tồn tại | Không ràng buộc giữa hai key khác nhau |
-| CAS hoặc Spring Data `@Version` | Không ghi đè thay đổi mới hơn khi cập nhật một document | Không ngăn lặp side effect ngoài DB |
-| TTL | Giới hạn thời gian lưu document | Không bảo đảm idempotency sau khi record mất |
-| Transaction | Atomic cho các thao tác hỗ trợ tham gia | Không bao trùm dịch vụ ngoài Couchbase |
-| Fingerprint | Phát hiện reuse cùng token với payload khác | Không tự tạo unique theo email/order code |
-| Authorization | Ngăn truy cập sai tenant/user | Không thay thế claim chống lặp |
+| New token, created successfully | `201 Created` and ID/Location | One order was created |
+| Existing token, matching fingerprint, completed | Return defined status/body (can replay `201`) | No extra order created |
+| Existing token, matching fingerprint, in progress | `202 Accepted` or `409 Conflict` with retry guidance | Does not start a separate independent flow |
+| Existing token, different fingerprint | `409 Conflict` | Cannot reuse one token for two intents |
+| Malformed token | `400 Bad Request` | No record created |
+| Unauthenticated / unauthorized for tenant | `401/403` per API policy | Does not leak another tenant's outcome |
+| System error with unknown commit outcome | Return transient error and allow safe lookup/retry | Do not assume "not created" |
 
-## 12. Spring Data Couchbase: đặt idempotency ở tầng nào?
+This is an **example contract**, not a single mandatory list of status codes. Specify how clients retain tokens, validity windows, when to retry, and whether `Retry-After` headers or status-lookup endpoints are used.
 
-Trong module Spring Data Couchbase, nên phân định trách nhiệm:
+For an in-progress token, you can return an `operationId`/status URL for polling. Never issue a new order UUID on status checks.
 
-- **Controller/API layer:** lấy `Idempotency-Key`, xác thực người dùng và chọn tenant hợp lệ.
-- **Application service:** chuẩn hóa request, tạo fingerprint, quản lý trạng thái yêu cầu và kết quả replay.
-- **Idempotency store:** dùng KV `insert-if-absent`, `get`, `replace` với CAS trên collection record.
-- **Order repository/`CouchbaseTemplate`:** đọc/ghi business document theo ID ổn định.
-- **Outbox/worker nếu có:** gửi event hoặc thực hiện side effect ngoài Couchbase với cơ chế lặp an toàn.
+### 10.1. Distinguishing Request Retries from "Create Another"
 
-Mô hình entity nghiệp vụ Spring Data:
+Two purchases of the same SKU with the same quantity **can be two completely valid orders**. The client must send two different idempotency keys when placing two independent orders. Conversely, after a timeout when resending the same order placement, it must keep the same key.
+
+Therefore, never use `hash(payload)` as **the entire idempotency key** for order creation: two valid orders with identical payloads would wrongly collapse into one. Fingerprints exist to **compare payloads under the same token**, not to replace the token.
+
+## 11. TTL and Retention Windows: Avoid "Forgetting" Too Early
+
+Couchbase supports document **expiration/TTL**. For idempotency records, TTL bounds storage growth, yet it also defines a guarantee boundary.
+
+Suppose records are retained for 24 hours:
+
+```text
+10:00 Day D:   K1 creates O1
+10:05 Day D:   retry K1 -> replays O1
+10:00 Day D+1: record K1 expires
+10:01 Day D+1: retry K1 -> may be treated as a new token
+```
+
+If the business order still exists while record K1 has vanished, a replay after TTL could issue another UUID and create O2. Therefore:
+
+- Choose a TTL longer than your real retry and asynchronous processing window.
+- Never let a `PENDING` record expire while work might still be running without a clear recovery process.
+- When the requirement is "never create duplicates for the same `externalOrderId`," use a **business constraint more durable than TTL**, such as a reservation document keyed by normalized `externalOrderId`.
+- Consider long-term retention of `request -> order` mappings for high-financial-risk or audited flows.
+- Define explicit policy when receiving an expired token again: return an expired error, treat as a new request, or look up by business ID. Never leave this behavior to chance.
+
+**Expiry is not a promise of exact physical deletion timing.** Idempotency logic must not rely on a document disappearing at an exact millisecond.
+
+### 11.1. CAS, `@Version`, and TTL Solve Different Problems
+
+| Mechanism | What it protects | What it does not protect on its own |
+| --- | --- | --- |
+| KV `insert` | Prevents overwriting an existing document with the same key | Does not constrain two different keys |
+| CAS or Spring Data `@Version` | Prevents overwriting newer edits when updating one document | Does not prevent repeating external side effects |
+| TTL | Limits document retention duration | Does not guarantee idempotency after record loss |
+| Transaction | Atomicity for participating supported operations | Does not cover services outside Couchbase |
+| Fingerprint | Detects token reuse with a different payload | Does not enforce email/order code uniqueness |
+| Authorization | Blocks cross-tenant/unauthorized access | Does not replace the deduplication claim |
+
+## 12. Spring Data Couchbase: Where Does Idempotency Belong?
+
+In a Spring Data Couchbase module, separate responsibilities cleanly:
+
+- **Controller / API layer:** extract `Idempotency-Key`, authenticate the user, and resolve the authorized tenant.
+- **Application service:** normalize requests, compute fingerprints, manage request state, and replay outcomes.
+- **Idempotency store:** use KV `insert-if-absent`, `get`, and CAS-guarded `replace` on the record collection.
+- **Order repository / `CouchbaseTemplate`:** read/write business documents by stable ID.
+- **Outbox / worker (if any):** emit events or execute external side effects with retry-safe semantics.
+
+Spring Data business entity model:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -647,14 +647,14 @@ public interface OrderRepository
 }
 ```
 
-**Lưu ý khi trộn SDK trực tiếp với Spring Data:** những ví dụ SDK ghi JSON tối giản phía trên minh họa ngữ nghĩa KV, không phải bằng chứng repository sẽ ánh xạ chúng thành `OrderDocument` trong mọi cấu hình. Metadata loại entity, converter và collection phải tương thích. Trong production, chọn một cách ghi nhất quán hoặc đảm bảo body do SDK tạo đáp ứng đúng mapping của Spring Data.
+**Note on mixing direct SDK calls with Spring Data:** the minimal JSON SDK snippets above illustrate KV semantics, not proof that repositories will map them into `OrderDocument` under every configuration. Entity type metadata, converters, and collections must match. In production, choose one consistent write path or ensure SDK-created bodies satisfy Spring Data's mapping.
 
-### 12.1. Vì sao `repository.save(...)` chưa phải một giải pháp idempotency hoàn chỉnh?
+### 12.1. Why Isn't `repository.save(...)` Alone a Complete Idempotency Solution?
 
-Một số sai lầm thường gặp:
+Common mistake:
 
 ```java
-// Sai về mặt ý tưởng nếu mong chống lặp cùng yêu cầu.
+// Conceptually flawed if trying to deduplicate retries of the same request.
 String orderId = UUID.randomUUID().toString();
 OrderDocument order = new OrderDocument(
     "order::acme::" + orderId,
@@ -663,85 +663,85 @@ OrderDocument order = new OrderDocument(
 orderRepository.save(order);
 ```
 
-Nếu phương thức này được chạy lại vì retry, nó sinh `orderId` mới. Và `save` không cung cấp sẵn hợp đồng HTTP “cùng token → cùng kết quả”.
+If this method re-runs on a retry, it generates a new `orderId`. Nor does `save` provide the HTTP contract "same token → same outcome."
 
-Tương tự, `existsById(key)` rồi `save(order)` có race giữa hai request. Để đạt idempotency cần **claim record bằng thao tác ghi có điều kiện**, lưu order ID ổn định, bảo vệ cập nhật bằng CAS/transaction khi cần và lưu/replay kết quả.
+Likewise, `existsById(key)` followed by `save(order)` has a race between two requests. Achieving idempotency requires **claiming the record via a conditional write**, persisting a stable order ID, protecting updates with CAS/transactions where needed, and storing/replaying outcomes.
 
-### 12.2. Reactive API: tránh tạo UUID mỗi lần resubscribe
+### 12.2. Reactive APIs: Avoid Generating UUIDs on Every Resubscription
 
-Trong Reactor, một publisher có thể được subscribe lại hoặc retry. Nếu mã sinh UUID nằm trong phần được thực thi lại, một yêu cầu logic có thể có nhiều ID.
+In Reactor, a publisher can be resubscribed or retried. If UUID generation sits inside the re-executed segment, one logical request can receive multiple IDs.
 
 ```java
-// Minh họa ý tưởng rủi ro: mỗi subscription lại cấp UUID.
+// Illustrates the risk: each subscription issues a new UUID.
 Mono.defer(() -> {
     String orderId = UUID.randomUUID().toString();
     return writeOrder(orderId);
 });
 ```
 
-Mã trên chỉ minh họa rủi ro, không phải một service đầy đủ: `writeOrder` đại diện cho thao tác trả về publisher.
+This snippet illustrates the hazard, not a complete service: `writeOrder` represents an operation returning a publisher.
 
-Cách tư duy an toàn là xác lập idempotency key từ request, claim/recover **orderId đã được lưu bền vững**, rồi truyền cùng orderId xuống toàn bộ chuỗi reactive. `retryWhen(...)` không phải cơ chế chống trùng; nó có thể làm lại publisher, vì thế mọi side effect phải an toàn khi retry.
+The safe mental model is to establish the idempotency key from the request, claim/recover **a durably persisted `orderId`**, and pass that same `orderId` down the entire reactive chain. `retryWhen(...)` is not a deduplication mechanism; it re-runs the publisher, so every side effect must be retry-safe.
 
-**Blocking hay reactive không thay đổi hợp đồng định danh và transaction.** Chỉ thay cách biểu diễn luồng xử lý.
+**Blocking vs. reactive does not change the identity or transaction contract.** Only the execution flow style changes.
 
-## 13. Idempotency với hệ thống bên ngoài: payment và event
+## 13. Idempotency with External Systems: Payments and Events
 
-Giả sử sau khi lưu order, service gọi payment gateway:
+Suppose after saving the order, the service calls a payment gateway:
 
 ```text
-Claim K1 -> Tạo Order O1 -> Charge 100.000đ -> timeout khi nhận response
+Claim K1 -> Create Order O1 -> Charge 100,000 VND -> timeout waiting for response
 ```
 
-Lúc này Couchbase có thể biết O1 đã tồn tại, nhưng **không biết chắc** payment gateway đã charge hay chưa. Nếu gọi charge lần nữa mà không có idempotency riêng ở gateway, khách hàng có thể bị thu tiền hai lần.
+At this point Couchbase knows O1 exists, yet **cannot know for sure** whether the payment gateway charged the customer. Calling charge again without gateway-level idempotency risks charging twice.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-1. Nếu provider hỗ trợ idempotency key, truyền **một khóa ổn định** cho cùng payment operation, không sinh token mới khi retry.
-2. Dùng business payment ID/transaction ID bất biến để tra cứu kết quả.
-3. Với event bất đồng bộ, dùng **transactional outbox** trong phạm vi lưu trữ được hỗ trợ hoặc cơ chế phát sự kiện có retry an toàn; consumer cũng cần idempotency.
-4. Không thực hiện gửi email, charge hoặc publish một lần không-thể-thu-hồi bên trong callback transaction có khả năng bị thực thi lại.
-5. Thiết kế trạng thái `UNKNOWN`/`RECONCILING` khi không thể xác minh outcome ngay, thay vì tùy tiện retry thao tác không idempotent.
+1. If the provider supports an idempotency key, pass **one stable key** for the same payment operation—never generate a new token on retries.
+2. Use an immutable business payment ID / transaction ID to query the outcome.
+3. For asynchronous events, use a **transactional outbox** within supported storage boundaries or retry-safe event publishing; consumers also need idempotency.
+4. Never send irreversible emails, charges, or one-shot publishes inside a transaction callback that can be re-executed.
+5. Model `UNKNOWN`/`RECONCILING` states when outcomes cannot be verified immediately rather than blindly retrying non-idempotent actions.
 
-Không có một KV `insert` đơn lẻ nào đảm bảo nguyên tử giữa Couchbase và hệ thống thanh toán ngoài. Cần hợp đồng giao tiếp riêng cho từng side effect.
+No single KV `insert` makes Couchbase and an external payment system atomic together. Each side effect needs its own integration contract.
 
-## 14. Kịch bản lỗi và cách phản ứng
+## 14. Failure Scenarios and Safe Responses
 
-| Kịch bản | Trạng thái quan sát | Xử lý an toàn |
+| Scenario | Observed state | Safe handling |
 | --- | --- | --- |
-| Hai request K1 đến đồng thời | Cùng tranh `idem::...::K1` | KV `insert` cho một claim thành công; bên còn lại đọc state |
-| K1 gửi lại với payload khác | Fingerprint khác | Từ chối theo hợp đồng, ví dụ 409 |
-| Mất response sau claim | Record `PENDING`, chưa chắc đã tạo Order | Đọc claim, dùng lại orderId, phục hồi |
-| Mất response sau tạo Order | Claim `PENDING`, orderKey có thể tồn tại | Kiểm tra orderKey/identity rồi hoàn tất |
-| Hai worker cùng cố complete | CAS của record có thể đổi | Đọc lại, kiểm tra outcome, chỉ retry an toàn |
-| Record hết hạn trước lúc request cũ chạy xong | Claim có thể được tạo lại với ID mới | TTL/recovery/fencing phải ngăn tình huống này |
-| Token khác nhưng cùng externalOrderId | Hai record idem khác nhau | Ràng buộc unique nghiệp vụ riêng |
-| Timeout của payment provider | Outcome bên ngoài không xác định | Dùng provider idempotency hoặc reconciliation |
-| Key chứa PII hoặc quá dài | Log nhạy cảm, lỗi Couchbase | Validate token; dùng opaque token an toàn |
-| Sai collection cho idempotency store | Không thấy claim cũ | Cấu hình thống nhất bucket/scope/collection |
-| Hệ thống chạy hai cluster độc lập | Mỗi cluster có thể chấp nhận claim | Cần điều phối/routing hoặc cơ chế duy nhất xuyên cluster phù hợp |
-| Service mới đổi quy tắc key/fingerprint | Claim cũ không được nhận ra | Versioning, tương thích và migration |
+| Two K1 requests arrive concurrently | Both contend on `idem::...::K1` | KV `insert` grants one claim; the other reads state |
+| K1 resent with different payload | Different fingerprint | Reject per contract, e.g., 409 |
+| Response lost after claim | Record `PENDING`, Order creation uncertain | Read claim, reuse `orderId`, recover |
+| Response lost after creating Order | Claim `PENDING`, `orderKey` may exist | Verify `orderKey`/identity then complete |
+| Two workers attempt to complete | Record CAS may change | Re-read, verify outcome, retry safely only |
+| Record expires before old request finishes | Claim could be recreated with new ID | TTL/recovery/fencing must prevent this |
+| Different tokens with same `externalOrderId` | Two different idem records | Separate business uniqueness constraint |
+| Payment provider timeout | External outcome unknown | Use provider idempotency or reconciliation |
+| Key contains PII or is too long | Sensitive logs, Couchbase error | Validate token; use safe opaque tokens |
+| Wrong collection for idempotency store | Misses old claims | Consistent bucket/scope/collection configuration |
+| System runs two independent clusters | Each cluster could accept a claim | Coordination/routing or cross-cluster uniqueness mechanism |
+| New service changes key/fingerprint rules | Old claims unrecognized | Versioning, compatibility, and migration |
 
-### 14.1. Tránh ghi log dữ liệu nhạy cảm
+### 14.1. Avoid Logging Sensitive Data
 
-Có thể log `requestId`, tenant đã được cho phép, operation, trạng thái, thời gian xử lý, mã lỗi và một token đã được băm/HMAC hoặc rút gọn theo chính sách. Không log raw payment payload, secret hoặc idempotency key có dữ liệu cá nhân. Tracing cần phân biệt một **lần gửi HTTP** với **một yêu cầu logic** để nhìn được retry của cùng key.
+You may log `requestId`, authorized tenant, operation, state, latency, error codes, and a hashed/HMAC-derived or redacted token per policy. Never log raw payment payloads, secrets, or idempotency keys containing personal data. Tracing should distinguish **one HTTP attempt** from **one logical request** so retries of the same key can be correlated.
 
-## 15. Quan sát và vận hành
+## 15. Observability and Operations
 
-Một giải pháp idempotency đáng tin cậy cần đo lường:
+A reliable idempotency solution should measure:
 
-- Số claim mới và tỷ lệ request trùng token.
-- Số lần dùng lại token với fingerprint khác.
-- Số record `PENDING` vượt ngưỡng xử lý dự kiến.
-- Số lần recovery thành công và số lần phát hiện order đã được tạo nhưng claim chưa `COMPLETED`.
-- CAS conflict và lỗi KV timeout/temporary failure.
-- Số record hết TTL khi vẫn còn công việc hoặc retry trong hàng đợi.
-- Số lỗi khác tenant/permission và sai collection.
-- Tỷ lệ side effect ngoài DB bị thử lại, từ chối hoặc cần reconciliation.
+- New claim count and duplicate-token request rate.
+- Token reuse attempts with mismatched fingerprints.
+- `PENDING` records exceeding expected processing thresholds.
+- Successful recoveries and cases where an order already existed before the claim reached `COMPLETED`.
+- CAS conflicts and KV timeout/temporary failure errors.
+- Records expiring via TTL while work or retries remain queued.
+- Tenant/permission mismatches and wrong-collection errors.
+- Rate of external side effects retried, rejected, or requiring reconciliation.
 
-Chỉ số **“DocumentExistsException tăng”** không nhất thiết là sự cố: đó có thể là tín hiệu nhiều retry hợp lệ. Cần phân loại duplicate hợp lệ, payload conflict và collision dữ liệu.
+A **"rising `DocumentExistsException`" metric is not necessarily an outage**: it can simply reflect valid retries. Classify valid duplicates, payload conflicts, and data collisions separately.
 
-Về hiệu năng, đường xử lý một idempotency key đã biết nên dùng **KV lookup chính xác**, tránh SQL++ không cần thiết. Nếu muốn lập dashboard các claim treo theo `tenantId`, `state` và `createdAt`, có thể lưu các trường ấy trong body và tạo chỉ mục SQL++ riêng:
+For performance, the hot path for a known idempotency key should use an **exact KV lookup**, avoiding unnecessary SQL++. If you want an operational dashboard of stuck claims by `tenantId`, `state`, and `createdAt`, store those fields in the body and create a dedicated SQL++ index:
 
 ```sql
 CREATE INDEX ix_idem_state_created
@@ -758,52 +758,52 @@ WHERE r.state = "PENDING"
   AND r.createdAt < $cutoff;
 ```
 
-Query vận hành phụ thuộc trạng thái index và mức consistency; không dùng một query index có thể trễ làm cơ chế khóa cạnh tranh chính. **Claim bằng KV `insert`**, còn SQL++ phục vụ quan sát hoặc tìm kiếm hàng loạt.
+Operational queries depend on index state and consistency level; never use an eventually consistent index query as the primary concurrency lock. **Claim with KV `insert`**, while SQL++ handles monitoring or batch lookups.
 
-## 16. Bài tập: webhook tạo subscription
+## 16. Exercise: Subscription-Creation Webhook
 
-Một SaaS nhận webhook từ hai đối tác `partner-a` và `partner-b`. Mỗi đối tác phát `eventId` duy nhất trong phạm vi của mình; họ có thể gửi lại một event sau timeout. Khi nhận event, hệ thống tạo Subscription trong Couchbase, gửi email xác nhận và cập nhật một hệ thống thanh toán khác.
+A SaaS product receives webhooks from two partners, `partner-a` and `partner-b`. Each partner issues an `eventId` unique within its own scope; they may resend an event after a timeout. On receiving an event, the system creates a Subscription in Couchbase, sends a confirmation email, and updates another billing system.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Thiết kế idempotency document key để hai đối tác dùng cùng `eventId` vẫn không đụng nhau.
-2. Chọn những trường đưa vào fingerprint và cách xử lý cùng eventId nhưng payload khác.
-3. Mô tả trạng thái xử lý khi Subscription đã tạo nhưng tiến trình chết trước khi cập nhật claim.
-4. Nêu vì sao TTL 1 giờ có thể chưa đủ nếu đối tác retry trong 7 ngày.
-5. Giải thích tại sao không thể đảm bảo email/thanh toán đúng một lần chỉ bằng `insert` Couchbase.
+1. Design the idempotency document key so both partners using the same `eventId` never collide.
+2. Choose which fields go into the fingerprint and how to handle the same `eventId` with a different payload.
+3. Describe the recovery flow when the Subscription was created but the process crashed before updating the claim.
+4. Explain why a 1-hour TTL may be insufficient if partners retry over 7 days.
+5. Explain why email/billing cannot be guaranteed exactly once solely by a Couchbase `insert`.
 
-**Gợi ý lời giải:** dùng `idem::<tenant>::subscription-webhook::<partnerId>::<eventId>` với encoding thành phần không nhập nhằng; tenant xác định từ kết nối/ủy quyền, không chỉ từ nội dung webhook. Fingerprint chứa phiên bản operation và các trường ảnh hưởng thực sự đến subscription. Claim lưu `subscriptionId` bất biến để recovery. Khi đã tạo Subscription mà record vẫn `PENDING`, đọc theo subscriptionId, xác minh identity, rồi complete. Giữ record ít nhất theo chính sách retry của đối tác hoặc duy trì mapping nghiệp vụ lâu dài. Email/payment phải có idempotency riêng, outbox/consumer dedup hoặc reconciliation.
+**Solution hint:** use `idem::<tenant>::subscription-webhook::<partnerId>::<eventId>` with unambiguous component encoding; derive tenant from the authenticated/authorized connection, not solely from the webhook body. Include the operation version and all fields materially affecting the subscription in the fingerprint. The claim stores an immutable `subscriptionId` for recovery. When Subscription exists while the record is still `PENDING`, read by `subscriptionId`, verify identity, and complete. Retain records at least as long as the partner's retry policy or maintain long-term business mappings. Email and billing need their own idempotency, outbox/consumer deduplication, or reconciliation.
 
-## 17. Checklist triển khai API tạo mới idempotent
+## 17. Checklist for Implementing Idempotent Creation APIs
 
-1. **Phạm vi key** có tenant, operation và principal/client khi nghiệp vụ yêu cầu?
-2. Header/token có giới hạn định dạng, độ dài và không chứa PII?
-3. Document ID của record idempotency được kiểm tra giới hạn **250 byte UTF-8**?
-4. Client giữ **cùng token qua retry của cùng ý định** và dùng token mới cho ý định độc lập?
-5. Fingerprint xây từ input đã validate, canonicalization versioned, đủ field có ý nghĩa?
-6. Cùng token/payload khác được xử lý như conflict, không âm thầm phát lại kết quả sai?
-7. Claim sử dụng thao tác KV `insert-if-absent` thay vì `get` → `upsert`?
-8. Record claim lưu **business ID ổn định** để phục hồi sau crash/timeout?
-9. Mọi retry tạo business document dùng đúng ID đã claim, không tự sinh UUID mới?
-10. Có xử lý `PENDING` treo, owner/lease và cạnh tranh recovery; không lặp side effect?
-11. Completion bảo vệ bằng CAS hoặc transaction phù hợp?
-12. Có đối chiếu document đã tồn tại trước khi coi lỗi `DocumentExistsException` là retry hợp lệ?
-13. Có kế hoạch cho lỗi không biết commit, record hết TTL và các request đến muộn?
-14. Có ràng buộc nghiệp vụ riêng nếu hai token khác nhau vẫn có thể tạo trùng email/externalOrderId?
-15. Replay HTTP status/response đã được định nghĩa và kiểm soát thông tin nhạy cảm?
-16. Spring Data `@Id`, repository, `CouchbaseTemplate` và SDK dùng đúng collection, cùng mapping?
-17. Reactive retry không sinh ID mới và callback transaction không phát side effect không-idempotent?
-18. Payment, email, event ngoài DB có downstream idempotency/outbox/reconciliation riêng?
-19. Có test hai request song song, mất kết nối sau commit, CAS conflict, timeout, TTL và restart?
-20. Có dashboard record `PENDING` lâu, tỷ lệ duplicate/conflict và cảnh báo sự cố?
+1. Does the **key scope** include tenant, operation, and principal/client where business rules require?
+2. Do headers/tokens enforce format and length bounds without containing PII?
+3. Is the idempotency record's document ID checked against the **250-byte UTF-8** limit?
+4. Do clients reuse **the same token across retries of the same intent** and use a fresh token for independent intents?
+5. Are fingerprints built from validated inputs with versioned canonicalization and all meaningful fields?
+6. Is same-token/different-payload rejected as a conflict rather than silently replaying the wrong outcome?
+7. Do claims use KV `insert-if-absent` instead of `get` → `upsert`?
+8. Do claim records store a **stable business ID** to recover after crashes/timeouts?
+9. Do all retries creating the business document use the exact claimed ID rather than generating a new UUID?
+10. Are stuck `PENDING` records, ownership/leases, and concurrent recovery handled without repeating side effects?
+11. Is completion protected by CAS or an appropriate transaction?
+12. Do you verify an existing document's identity before treating `DocumentExistsException` as a valid retry?
+13. Is there a plan for ambiguous commit errors, expired TTL records, and late-arriving requests?
+14. Are separate business uniqueness constraints enforced if two distinct tokens could duplicate an email or `externalOrderId`?
+15. Are replay HTTP statuses/responses specified and sanitized of sensitive data?
+16. Do Spring Data `@Id`, repositories, `CouchbaseTemplate`, and SDK calls target the exact same collection and mapping?
+17. Do reactive retries avoid generating new IDs and do transaction callbacks avoid non-idempotent side effects?
+18. Do payments, emails, and external events have dedicated downstream idempotency/outbox/reconciliation?
+19. Are there tests for parallel requests, post-commit disconnects, CAS conflicts, timeouts, TTL, and restarts?
+20. Are there dashboards and alerts for long-lived `PENDING` records and duplicate/conflict rates?
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): thao tác `insert`, `get`, `replace`, expiry và CAS.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): mô hình transaction đa document trong Couchbase SDK.
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): ánh xạ document, `@Id`, repository, template và thao tác dữ liệu.
-- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): truy vấn và chỉ mục phục vụ điều tra, báo cáo các record chống lặp.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`, `get`, `replace`, expiry, and CAS operations.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): multi-document transaction model in the Couchbase SDK.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, `@Id`, repositories, templates, and data operations.
+- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): queries and indexes for investigating and reporting deduplication records.
 
-## Kết luận
+## Conclusion
 
-**Idempotency key nhận diện một yêu cầu logic, không nhất thiết là document ID của thực thể nghiệp vụ.** Trong Spring Data Couchbase, cách tiếp cận thực tế là xây dựng một document ID chống lặp theo tenant/operation/token, dùng Couchbase KV `insert-if-absent` để claim, lưu fingerprint và business ID **bất biến**, rồi hoàn tất kết quả với kiểm soát CAS hoặc transaction phù hợp. Khi retry xảy ra, ứng dụng phải đọc lại trạng thái đã lưu thay vì sinh UUID và tạo dữ liệu mới. TTL, chính sách replay, xử lý record treo, kiểm tra quyền, ràng buộc unique nghiệp vụ và idempotency cho hệ thống ngoài Couchbase là các phần không thể thiếu nếu muốn API tạo dữ liệu hoạt động nhất quán dưới timeout, cạnh tranh và lỗi phân tán.
+**An idempotency key identifies a logical request, not necessarily the business entity's document ID.** In Spring Data Couchbase, the practical approach is to build a deduplication document ID scoped by tenant/operation/token, use Couchbase KV `insert-if-absent` to claim it, store a fingerprint and an **immutable** business ID, and complete the outcome with CAS control or an appropriate transaction. When a retry occurs, the application must read back the stored state instead of generating a new UUID and creating duplicate data. TTL, replay policy, stuck-record recovery, authorization checks, business uniqueness constraints, and idempotency for systems outside Couchbase are all indispensable for keeping creation APIs consistent under timeouts, contention, and distributed failures.

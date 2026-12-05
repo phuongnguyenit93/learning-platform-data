@@ -1,20 +1,20 @@
-# Optimistic locking bằng @Version trên entity
+# Optimistic Locking with @Version on an Entity
 
-Trong ứng dụng Spring Data Neo4j, nhiều request có thể cùng đọc một node rồi cập nhật nó gần như đồng thời. Ví dụ, hai nhân viên cùng mở thông tin một sản phẩm; cả hai đều thấy còn 10 đơn vị hàng. Người thứ nhất đặt trước 4 đơn vị và lưu thành công. Nếu người thứ hai vẫn lưu bản dữ liệu cũ mà không phát hiện thay đổi trước đó, số lượng mới có thể ghi đè kết quả của người thứ nhất.
+In a Spring Data Neo4j application, multiple requests can read the same node and update it almost simultaneously. For example, two staff members open the details of a product; both see 10 units available. The first person reserves 4 units and saves successfully. If the second person still saves the stale data without detecting the earlier change, the new quantity can overwrite the first person's result.
 
-**Optimistic locking** giải quyết tình huống này bằng cách gắn một số phiên bản vào entity. Mỗi lần cập nhật thành công, Spring Data Neo4j tăng phiên bản. Khi một entity cũ được lưu với phiên bản không còn khớp database, thao tác bị từ chối và phát sinh `OptimisticLockingFailureException`. Ứng dụng có thể tải dữ liệu mới, tính lại nghiệp vụ và yêu cầu người dùng thử lại khi phù hợp.
+**Optimistic locking** solves this scenario by attaching a version number to the entity. On each successful update, Spring Data Neo4j increments the version. When a stale entity is saved with a version that no longer matches the database, the operation is rejected and an `OptimisticLockingFailureException` is thrown. The application can reload the fresh data, recompute the business logic, and ask the user to retry when appropriate.
 
-## 1. Optimistic locking hoạt động như thế nào?
+## 1. How Does Optimistic Locking Work?
 
-Optimistic locking giả định xung đột không xảy ra thường xuyên. Nhiều transaction có thể đọc cùng một phiên bản mà không phải giữ khóa trong suốt thời gian người dùng xử lý. Xung đột chỉ được kiểm tra khi ghi.
+Optimistic locking assumes conflicts do not happen frequently. Multiple transactions can read the same version without holding locks throughout the time the user is processing. Conflicts are checked only at write time.
 
-Giả sử node `InventoryItem` có `version = 5`:
+Suppose node `InventoryItem` has `version = 5`:
 
-1. Transaction A đọc sản phẩm và nhận phiên bản `5`.
-2. Transaction B cũng đọc sản phẩm và nhận phiên bản `5`.
-3. A cập nhật số lượng và lưu thành công. Phiên bản trong database tăng thành `6`.
-4. B cố lưu entity vẫn mang phiên bản `5`.
-5. Spring Data Neo4j phát hiện phiên bản B không còn hiện hành và ném `OptimisticLockingFailureException`.
+1. Transaction A reads the product and receives version `5`.
+2. Transaction B also reads the product and receives version `5`.
+3. A updates the quantity and saves successfully. The version in the database increases to `6`.
+4. B attempts to save the entity still carrying version `5`.
+5. Spring Data Neo4j detects that B's version is no longer current and throws `OptimisticLockingFailureException`.
 
 ```text
 Database: version = 5
@@ -30,11 +30,11 @@ success                 conflict
 database version = 6   OptimisticLockingFailureException
 ```
 
-Nhờ vậy, thay đổi của A không bị B ghi đè âm thầm. B phải đọc lại trạng thái hiện tại trước khi quyết định có thể tiếp tục nghiệp vụ hay không.
+As a result, A's change is not silently overwritten by B. B must re-read the current state before deciding whether the business operation can proceed.
 
-## 2. Khai báo @Version trên entity
+## 2. Declaring @Version on an Entity
 
-Spring Data Neo4j sử dụng annotation `@Version` của Spring Data Commons:
+Spring Data Neo4j uses the `@Version` annotation from Spring Data Commons:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -74,29 +74,29 @@ public class InventoryItem {
 
     public void reserve(long quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
         if (available < quantity) {
-            throw new IllegalStateException("Không đủ hàng trong kho");
+            throw new IllegalStateException("Insufficient stock in inventory");
         }
         available -= quantity;
     }
 }
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `@Version` được import từ `org.springframework.data.annotation.Version`.
-- Trong Spring Data Neo4j, field version phải có kiểu `Long`.
-- SDN quản lý giá trị version; không tự tăng, giảm hoặc gán lại version trong service.
-- Phiên bản khởi đầu là `0` và được tăng tự động sau mỗi lần cập nhật thành công.
-- Một entity chỉ nên có một field version được quản lý.
+- `@Version` is imported from `org.springframework.data.annotation.Version`.
+- In Spring Data Neo4j, the version field must have type `Long`.
+- SDN manages the version value; do not manually increment, decrement, or reassign the version in services.
+- The initial version is `0` and is automatically incremented after each successful update.
+- An entity should have only one managed version field.
 
-Ở ví dụ trên, `sku` là business ID do ứng dụng cấp. Với entity dùng business ID, `@Version` còn giúp SDN phân biệt entity mới với entity đã tồn tại. Để version ở trạng thái chưa có giá trị trước lần lưu đầu; SDN sẽ khởi tạo version khi persist. Không tự gán `0L` cho entity mới hoặc sao chép version từ một object khác.
+In the example above, `sku` is an application-assigned business ID. For entities using a business ID, `@Version` also helps SDN distinguish a new entity from an existing entity. Leave the version unset before the first save; SDN initializes the version when persisting. Do not manually assign `0L` to a new entity or copy the version from another object.
 
-## 3. Dùng repository để cập nhật entity có version
+## 3. Using a Repository to Update a Versioned Entity
 
-Repository không cần khai báo phương thức đặc biệt cho optimistic locking:
+The repository does not need any special method declaration for optimistic locking:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -106,7 +106,7 @@ public interface InventoryItemRepository
 }
 ```
 
-Service đọc entity, áp dụng thay đổi nghiệp vụ rồi lưu:
+The service reads the entity, applies the business change, and saves:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -124,7 +124,7 @@ public class InventoryService {
     @Transactional
     public InventoryItem reserve(String sku, long quantity) {
         InventoryItem item = repository.findById(sku)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy sản phẩm"));
+            .orElseThrow(() -> new IllegalArgumentException("Product not found"));
 
         item.reserve(quantity);
 
@@ -133,47 +133,47 @@ public class InventoryService {
 }
 ```
 
-Khi `save(item)` cập nhật entity có `@Version`, SDN kiểm tra phiên bản mà entity đang mang. Nếu phiên bản vẫn khớp, cập nhật được ghi và version tăng. Nếu phiên bản đã thay đổi do transaction khác, thao tác thất bại bằng `OptimisticLockingFailureException`.
+When `save(item)` updates an entity with `@Version`, SDN checks the version carried by the entity. If the version still matches, the update is written and the version increments. If the version has changed due to another transaction, the operation fails with `OptimisticLockingFailureException`.
 
-Transaction ở service giúp các thao tác đọc, kiểm tra và ghi thuộc cùng một đơn vị nghiệp vụ. Tuy nhiên, optimistic locking vẫn cần thiết: transaction không có nghĩa là hai request đọc cùng dữ liệu sẽ tự động biết request còn lại đã cập nhật.
+The transaction in the service keeps the read, validation, and write within the same business unit of work. However, optimistic locking is still necessary: a transaction does not mean that two requests reading the same data automatically know the other request has updated it.
 
-## 4. Vòng đời của version
+## 4. Version Lifecycle
 
-Với một entity mới dùng business ID, version ban đầu chưa có giá trị. Sau lần lưu đầu, SDN khởi tạo version trong database là `0`. Mỗi lần cập nhật thành công tiếp theo, version tăng thêm một đơn vị.
+For a new entity using a business ID, the initial version has no value yet. After the first save, SDN initializes the version in the database to `0`. On each subsequent successful update, the version increases by one.
 
-| Thời điểm | Version trong entity/database |
-|---|---:|
-| Entity mới trước khi lưu | `null` trong object mới |
-| Sau lần lưu đầu | `0` |
-| Sau lần cập nhật thứ nhất | `1` |
-| Sau lần cập nhật thứ hai | `2` |
-| Một entity cũ được đọc ở version `1` nhưng database đã là `2` | Lưu bị từ chối |
+| Point in Time | Version in Entity/Database |
+|---|---|
+| New entity before saving | `null` in the new object |
+| After the first save | `0` |
+| After the first update | `1` |
+| After the second update | `2` |
+| A stale entity read at version `1` while database is already `2` | Save is rejected |
 
-Không dùng version làm số lần người dùng chỉnh sửa, mã sự kiện hoặc timestamp. Đây là metadata kỹ thuật để phát hiện cập nhật cạnh tranh. Nếu cần lịch sử thay đổi, hãy lưu audit event hoặc các trường auditing riêng.
+Do not use the version as a user edit count, event sequence, or timestamp. It is technical metadata for detecting concurrent updates. If you need a change history, store audit events or dedicated auditing fields.
 
-## 5. Điều gì xảy ra khi hai request cùng cập nhật?
+## 5. What Happens When Two Requests Update Concurrently?
 
-Giả sử số lượng ban đầu là 10 và version là 3. Hai request cùng đọc entity:
+Suppose the initial quantity is 10 and the version is 3. Two requests read the entity concurrently:
 
-| Bước | Request A | Request B | Database |
+| Step | Request A | Request B | Database |
 |---|---|---|---|
-| 1 | Đọc `available=10`, `version=3` | | `10`, version `3` |
-| 2 | | Đọc `available=10`, `version=3` | `10`, version `3` |
-| 3 | Đặt trước 4, lưu thành công | | `6`, version `4` |
-| 4 | | Đặt trước 7 trên object cũ | `6`, version `4` |
-| 5 | | Lưu với version `3`, bị từ chối | `6`, version `4` |
+| 1 | Read `available=10`, `version=3` | | `10`, version `3` |
+| 2 | | Read `available=10`, `version=3` | `10`, version `3` |
+| 3 | Reserve 4, save succeeds | | `6`, version `4` |
+| 4 | | Reserve 7 on stale object | `6`, version `4` |
+| 5 | | Save with version `3`, rejected | `6`, version `4` |
 
-Request B không được phép ghi số lượng `3` dựa trên bản đọc cũ. Sau khi nhận conflict, ứng dụng phải tải lại sản phẩm. Lúc này số lượng chỉ còn 6, nên yêu cầu đặt trước 7 sẽ bị từ chối vì không đủ hàng.
+Request B is not allowed to write quantity `3` based on the stale read. After receiving the conflict, the application must reload the product. At this point only 6 units remain, so the request to reserve 7 will be rejected due to insufficient stock.
 
-Optimistic locking vì thế bảo vệ cả tính nhất quán dữ liệu lẫn cơ hội kiểm tra lại quy tắc nghiệp vụ trên trạng thái mới nhất.
+Optimistic locking therefore protects both data consistency and the opportunity to re-validate business rules against the latest state.
 
-## 6. Xử lý OptimisticLockingFailureException
+## 6. Handling OptimisticLockingFailureException
 
-`OptimisticLockingFailureException` thuộc hệ thống exception của Spring DAO. Đây là xung đột cập nhật, không phải lỗi cú pháp Cypher hay lỗi kết nối database.
+`OptimisticLockingFailureException` belongs to Spring's DAO exception hierarchy. It represents an update conflict, not a Cypher syntax error or a database connection error.
 
-Thông thường, service nên để exception thoát khỏi transaction hiện tại để transaction rollback. Tầng API có thể chuyển xung đột thành phản hồi phù hợp, thường là HTTP `409 Conflict`, để client biết dữ liệu đã được người khác thay đổi.
+Typically, the service should let the exception escape the current transaction so the transaction rolls back. The API layer can translate the conflict into an appropriate response, usually HTTP `409 Conflict`, to inform the client that the data was changed by someone else.
 
-Ví dụ xử lý ở tầng web:
+Example handling at the web layer:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -189,52 +189,52 @@ public class ApiExceptionHandler {
     public ResponseEntity<String> handleOptimisticLockingFailure(
             OptimisticLockingFailureException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
-            .body("Dữ liệu đã được cập nhật bởi một thao tác khác. Hãy tải lại và thử lại.");
+            .body("Data was updated by another operation. Please reload and try again.");
     }
 }
 ```
 
-Không trả stack trace hoặc chi tiết nội bộ database cho client.
+Do not return stack traces or internal database details to the client.
 
-Không nên bắt exception trong service rồi tiếp tục dùng chính entity cũ. Object đó đã mang version lỗi thời. Nếu muốn thử lại tự động, cần:
+Do not catch the exception inside the service and continue reusing the same old entity. That object already carries a stale version. If you want automatic retries, you need to:
 
-1. Kết thúc transaction đã thất bại.
-2. Mở transaction mới.
-3. Đọc lại entity để nhận version hiện hành.
-4. Áp dụng lại command nghiệp vụ trên dữ liệu mới.
-5. Kiểm tra lại các điều kiện như số lượng, trạng thái hoặc giới hạn.
-6. Chỉ thử lại với số lần giới hạn và khi thao tác có thể thực hiện an toàn.
+1. End the failed transaction.
+2. Open a new transaction.
+3. Re-read the entity to obtain the current version.
+4. Reapply the business command on the fresh data.
+5. Re-check conditions such as quantity, status, or limits.
+6. Only retry a bounded number of times and when the operation can be executed safely.
 
-Retry không có nghĩa là gửi lại nguyên object cũ. Phải đọc lại và tính lại thay đổi; nếu quy tắc nghiệp vụ không còn thỏa mãn thì trả conflict cho người gọi.
+Retrying does not mean resending the exact same old object. You must re-read and recompute the change; if business rules are no longer satisfied, return a conflict to the caller.
 
-## 7. Vì sao không nên tự sửa version?
+## 7. Why Should You Not Manually Modify Version?
 
-Field version thuộc quyền quản lý của Spring Data Neo4j. Nếu service tự tăng version trước khi gọi `save`, giá trị được gửi có thể không còn tương ứng với phiên bản đã đọc từ database. Không nên nhận version từ request rồi gán trực tiếp vào entity. Nếu client gửi version để bảo vệ thao tác cập nhật, hãy dùng nó như một điều kiện nghiệp vụ ở tầng API/service, so sánh với version hiện tại hoặc thiết kế DTO cập nhật riêng. SDN vẫn phải là thành phần quản lý version field trong entity.
+The version field is owned and managed by Spring Data Neo4j. If the service manually increments the version before calling `save`, the submitted value may no longer match the version read from the database. Do not accept a version from a request and assign it directly onto the entity. If a client sends a version to guard an update operation, use it as a business precondition in the API/service layer, compare it against the current version, or design a dedicated update DTO. SDN must remain the component that manages the version field on the entity.
 
-Tương tự, không dùng cùng một field version cho mục đích khác như số thứ tự nghiệp vụ, revision của tài liệu hoặc timestamp. Những khái niệm đó cần property riêng.
+Similarly, do not reuse the same version field for other purposes such as a business sequence number, document revision, or timestamp. Those concepts need separate properties.
 
-## 8. Business ID và vai trò của @Version
+## 8. Business IDs and the Role of @Version
 
-Khi dùng ID do ứng dụng cấp, ví dụ `sku`, `customerId` hoặc `orderNumber`, ID đã có giá trị ngay khi tạo object. Chỉ nhìn ID thì SDN không thể biết object đó mới hay đã được lưu trước đó.
+When using an application-assigned ID, such as `sku`, `customerId`, or `orderNumber`, the ID already has a value as soon as the object is created. Looking at the ID alone, SDN cannot tell whether the object is new or has already been saved before.
 
-`@Version` cung cấp thông tin cần thiết để phân biệt trạng thái này. Do đó, với entity sử dụng business ID, version field là bắt buộc theo hướng dẫn của Spring Data Neo4j. Hãy khai báo `Long` nullable và để SDN quản lý giá trị của nó.
+`@Version` provides the information needed to distinguish this state. Therefore, for entities using a business ID, a version field is required according to Spring Data Neo4j guidelines. Declare a nullable `Long` and let SDN manage its value.
 
-Nếu dùng ID sinh tự động bằng `@GeneratedValue`, SDN có thể nhận diện entity mới thông qua ID chưa được cấp. Dù vậy, vẫn có thể thêm `@Version` để bảo vệ các lần cập nhật đồng thời.
+If using an auto-generated ID with `@GeneratedValue`, SDN can recognize a new entity by its unassigned ID. Even so, you can still add `@Version` to protect concurrent updates.
 
-## 9. Phạm vi bảo vệ của @Version
+## 9. Protection Scope of @Version
 
-Optimistic locking gắn với entity có field `@Version` và các thao tác ghi được thực hiện qua cơ chế mapping của Spring Data Neo4j. Không nên hiểu rằng chỉ cần đặt version trên một node là mọi thay đổi ở bất kỳ node hoặc relationship nào trong toàn bộ graph đều được bảo vệ tự động.
+Optimistic locking is tied to the entity having the `@Version` field and write operations performed through Spring Data Neo4j's mapping mechanism. Do not assume that placing a version on one node automatically protects changes on every node or relationship across the entire graph.
 
-Khi thiết kế aggregate:
+When designing aggregates:
 
-- Xác định entity nào là điểm cập nhật chính và mang version.
-- Đảm bảo các luồng ghi nghiệp vụ đều đi qua cơ chế SDN có kiểm tra version.
-- Nếu nhiều aggregate có thể được cập nhật độc lập, xác định version/concurrency policy riêng cho từng aggregate.
-- Kiểm thử rõ hành vi khi lưu entity có relationship properties, nhất là khi nhiều request thay đổi cùng một relationship.
+- Identify which entity is the primary update point and carries the version.
+- Ensure all business write flows go through the SDN mechanism that checks the version.
+- If multiple aggregates can be updated independently, define a separate version/concurrency policy for each aggregate.
+- Explicitly test the behavior when saving entities with relationship properties, especially when multiple requests modify the same relationship.
 
-`@Version` cũng không tự áp dụng cho mọi câu Cypher tùy chỉnh. Một câu `@Query`, `Neo4jClient` hoặc thao tác trực tiếp bằng Neo4j Driver có thể cập nhật property mà không kiểm tra version nếu truy vấn không tự đưa điều kiện version vào.
+`@Version` also does not automatically apply to arbitrary custom Cypher queries. A `@Query`, `Neo4jClient`, or direct Neo4j Driver operation can update properties without checking the version unless the query explicitly includes a version condition.
 
-Nếu cần optimistic locking trong Cypher trực tiếp, phải tự thực hiện compare-and-set trong cùng câu lệnh. Ví dụ:
+If optimistic locking is needed in direct Cypher, you must implement compare-and-set yourself in the same statement. For example:
 
 ```cypher
 MATCH (item:InventoryItem {sku: $sku})
@@ -247,67 +247,67 @@ RETURN item.sku AS sku,
        item.version AS version
 ```
 
-Nếu truy vấn không trả dòng nào, có thể do sản phẩm không tồn tại, version không còn khớp hoặc số lượng không đủ. Ứng dụng cần phân biệt các trường hợp này bằng truy vấn/kiểm tra phù hợp. Khi dùng Cypher trực tiếp, chính ứng dụng chịu trách nhiệm tăng version và xử lý conflict; SDN không tự chèn cơ chế `@Version` vào câu lệnh đó.
+If the query returns no rows, it may be because the product does not exist, the version no longer matches, or the quantity is insufficient. The application needs to distinguish these cases with appropriate queries/checks. When using direct Cypher, the application itself is responsible for incrementing the version and handling conflicts; SDN does not automatically inject the `@Version` mechanism into that statement.
 
-## 10. Optimistic locking khác gì pessimistic locking?
+## 10. How Does Optimistic Locking Differ from Pessimistic Locking?
 
-| Tiêu chí | Optimistic locking | Pessimistic locking |
+| Criterion | Optimistic Locking | Pessimistic Locking |
 |---|---|---|
-| Cách tiếp cận | Cho phép nhiều transaction đọc; kiểm tra version khi ghi | Cố gắng khóa tài nguyên trước khi thay đổi |
-| Xung đột | Phát hiện lúc cập nhật và từ chối writer dùng version cũ | Writer khác có thể phải chờ hoặc không lấy được khóa |
-| Chi phí | Thấp khi xung đột ít | Có thể tốn chi phí giữ khóa và chờ |
-| Phù hợp | Dữ liệu đọc nhiều, cập nhật cạnh tranh không thường xuyên | Tình huống cần điều phối truy cập chặt chẽ và có chiến lược khóa phù hợp |
-| Cơ chế trong bài | `@Version` trên entity | Cơ chế khóa/điều phối riêng của database và ứng dụng |
+| Approach | Allows multiple transactions to read; checks version on write | Attempts to lock the resource before modifying |
+| Conflict | Detected at update time and rejects writers with stale versions | Other writers may have to wait or fail to acquire the lock |
+| Cost | Low when conflicts are rare | Can incur lock-holding and waiting overhead |
+| Best suited for | Read-heavy data, infrequent concurrent updates | Scenarios requiring strict access coordination with an appropriate locking strategy |
+| Mechanism in this lesson | `@Version` on the entity | Database- and application-specific locking/coordination mechanisms |
 
-`@Version` không khóa node trong suốt thời gian người dùng mở màn hình. Nó chỉ phát hiện rằng trạng thái đã thay đổi trước khi cập nhật được ghi. Vì vậy, nó phù hợp với nhiều ứng dụng có nhiều lượt đọc và số lần ghi cạnh tranh thấp hoặc vừa phải.
+`@Version` does not lock the node for the entire time the user has the screen open. It only detects that the state changed before the update was written. Therefore, it suits many applications with high read volume and low to moderate write contention.
 
-## 11. Kiểm thử optimistic locking
+## 11. Testing Optimistic Locking
 
-Integration test nên mô phỏng hai bản entity được đọc từ cùng một version. Kịch bản cơ bản:
+Integration tests should simulate two entity instances read from the same version. Basic scenario:
 
-1. Tạo và lưu một `InventoryItem`; xác nhận version khởi tạo là `0`.
-2. Đọc cùng sản phẩm thành hai object độc lập, `firstCopy` và `secondCopy`.
-3. Thay đổi `firstCopy`, lưu thành công và xác nhận version tăng thành `1`.
-4. Thay đổi `secondCopy` mà không đọc lại database.
-5. Gọi `save(secondCopy)` và xác nhận phát sinh `OptimisticLockingFailureException`.
-6. Đọc lại sản phẩm trong transaction mới và xác nhận giá trị của lần cập nhật thứ nhất vẫn còn.
-7. Thực hiện một lần cập nhật mới dựa trên entity vừa đọc và xác nhận lưu thành công.
+1. Create and save an `InventoryItem`; verify the initial version is `0`.
+2. Read the same product into two independent objects, `firstCopy` and `secondCopy`.
+3. Modify `firstCopy`, save successfully, and verify the version increments to `1`.
+4. Modify `secondCopy` without re-reading from the database.
+5. Call `save(secondCopy)` and verify `OptimisticLockingFailureException` is thrown.
+6. Re-read the product in a new transaction and verify the value from the first update remains intact.
+7. Perform a new update based on the freshly read entity and verify saving succeeds.
 
-Để kiểm thử race condition thật sự giữa hai transaction, chạy hai luồng độc lập và điều phối để cả hai đọc cùng version trước khi một luồng ghi. Không dùng chung một transaction hoặc một object Java cho cả hai luồng, vì điều đó không mô phỏng hai writer độc lập.
+To test a real race condition between two transactions, run two independent threads and coordinate so that both read the same version before either writes. Do not share a single transaction or a single Java object across both threads, as that does not simulate two independent writers.
 
-Test cần xác nhận cả exception và trạng thái cuối trong database. Chỉ kiểm tra version trong object không đủ để chứng minh thay đổi đã được commit hoặc rollback đúng.
+Tests should verify both the exception and the final state in the database. Checking only the version on the in-memory object is not enough to prove changes were properly committed or rolled back.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Entity business ID luôn bị xem như mới | Thiếu field `@Version` để SDN nhận diện trạng thái persist | Thêm `@Version` kiểu `Long` cho entity dùng business ID. |
-| Lưu entity cũ phát sinh conflict | Một transaction khác đã tăng version | Đọc lại entity và tính lại nghiệp vụ trên trạng thái mới. |
-| Version tăng sai hoặc save thất bại | Service tự gán hoặc tăng field version | Để SDN quản lý version, không sửa trong domain/service. |
-| Dùng primitive cho version | Primitive không biểu diễn được trạng thái chưa có version | Dùng `Long` theo yêu cầu của SDN. |
-| Custom Cypher ghi đè dữ liệu mà không có conflict | Câu Cypher trực tiếp không tự áp dụng `@Version` | Thêm điều kiện version và tăng version trong cùng câu lệnh, hoặc dùng luồng save được SDN quản lý. |
-| Retry liên tục vẫn thất bại | Retry lại entity cũ hoặc không giới hạn số lần thử | Mỗi lần thử phải đọc lại, kiểm tra lại nghiệp vụ và giới hạn retry. |
-| Nghĩ version của node gốc bảo vệ mọi node liên quan | Phạm vi version bị hiểu rộng hơn entity được quản lý | Xác định aggregate boundary và concurrency policy cho từng phần dữ liệu. |
+| Business-ID entity is always treated as new | Missing `@Version` field for SDN to recognize persisted state | Add a `Long` `@Version` field for entities using business IDs. |
+| Saving a stale entity causes a conflict | Another transaction already incremented the version | Re-read the entity and recompute business logic on the new state. |
+| Version increments incorrectly or save fails | Service manually sets or increments the version field | Let SDN manage the version; do not modify it in domain/service code. |
+| Using a primitive type for version | Primitives cannot represent the unversioned state | Use `Long` as required by SDN. |
+| Custom Cypher overwrites data without conflict | Direct Cypher queries do not automatically apply `@Version` | Add a version condition and increment the version in the same statement, or use the SDN-managed save flow. |
+| Continuous retries still fail | Retrying with the stale entity or unlimited retry attempts | Each attempt must re-read, re-check business rules, and bound retries. |
+| Assuming root node version protects all related nodes | Version scope is assumed broader than the managed entity | Define aggregate boundaries and concurrency policies for each piece of data. |
 
-## 13. Quy trình áp dụng @Version
+## 13. Workflow for Applying @Version
 
-1. Xác định entity nào có thể được nhiều request cập nhật đồng thời.
-2. Thêm field `@Version` kiểu `Long` và import annotation từ Spring Data Commons.
-3. Với business ID, giữ version null trên entity mới để SDN nhận diện trạng thái chưa persist.
-4. Không sửa version thủ công trong service, controller hoặc request DTO.
-5. Thực hiện đọc, kiểm tra nghiệp vụ và lưu trong service transaction.
-6. Bắt hoặc chuyển `OptimisticLockingFailureException` ở ranh giới phù hợp; thường trả HTTP `409 Conflict`.
-7. Nếu retry, mở transaction mới, đọc entity mới và áp dụng lại command thay vì lưu object cũ.
-8. Rà soát các đường ghi bằng custom Cypher/Driver vì chúng không tự động được bảo vệ bởi annotation.
-9. Viết integration test với hai bản entity cùng version và xác nhận writer thứ hai bị từ chối.
+1. Identify which entities may be updated concurrently by multiple requests.
+2. Add a `Long` `@Version` field and import the annotation from Spring Data Commons.
+3. For business IDs, keep the version null on new entities so SDN recognizes the unpersisted state.
+4. Do not manually modify the version in services, controllers, or request DTOs.
+5. Perform reading, business validation, and saving within a service transaction.
+6. Catch or translate `OptimisticLockingFailureException` at the appropriate boundary; typically return HTTP `409 Conflict`.
+7. If retrying, open a new transaction, read the fresh entity, and reapply the command instead of saving the old object.
+8. Audit write paths using custom Cypher/Driver because they are not automatically protected by the annotation.
+9. Write integration tests with two entity instances at the same version and verify the second writer is rejected.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-`@Version` cho phép Spring Data Neo4j phát hiện cập nhật cạnh tranh khi lưu entity. Field version có kiểu `Long`, được khởi tạo ở `0` và tăng tự động sau mỗi lần cập nhật thành công. Nếu hai transaction cùng đọc version `x`, writer đầu tiên có thể lưu và tăng version thành `x + 1`; writer còn lại dùng version cũ sẽ nhận `OptimisticLockingFailureException`.
+`@Version` enables Spring Data Neo4j to detect concurrent updates when saving an entity. The version field has type `Long`, is initialized at `0`, and increments automatically after each successful update. If two transactions both read version `x`, the first writer can save and increment the version to `x + 1`; the other writer using the stale version will receive `OptimisticLockingFailureException`.
 
-Không tự sửa version. Khi có conflict, hãy rollback transaction hiện tại, đọc lại entity trong transaction mới và đánh giá lại nghiệp vụ trước khi thử tiếp. Với business ID, `@Version` còn giúp SDN nhận biết entity mới hay đã tồn tại. Các câu Cypher trực tiếp cần tự thực hiện kiểm tra và tăng version nếu muốn có cùng hành vi. Hãy xác định đúng phạm vi entity được bảo vệ và kiểm thử bằng hai bản entity độc lập để tránh ghi đè dữ liệu khi nhiều request cùng cập nhật.
+Do not modify the version manually. When a conflict occurs, roll back the current transaction, re-read the entity in a new transaction, and re-evaluate business logic before proceeding. With business IDs, `@Version` also helps SDN tell whether an entity is new or existing. Direct Cypher statements must manually check and increment the version if the same behavior is desired. Properly define the scope of protected entities and test with two independent entity copies to avoid overwriting data when multiple requests update concurrently.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Metadata-based Mapping: Optimistic locking with @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html#mapping-ids)
 - [Spring Data Neo4j – Handling and provisioning of unique IDs](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/mapping-ids.html)

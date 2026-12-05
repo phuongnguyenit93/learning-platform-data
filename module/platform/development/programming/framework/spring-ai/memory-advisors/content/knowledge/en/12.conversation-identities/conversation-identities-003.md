@@ -1,50 +1,50 @@
-# Phân vùng theo tổ chức, người dùng và cuộc hội thoại
+# Partitioning by Organization, User, and Conversation
 
-Một ChatClient trong ứng dụng Spring AI có thể đồng thời phục vụ nhiều tổ chức, nhiều người dùng và nhiều cuộc trò chuyện. Nếu tất cả dùng chung một khóa ChatMemory, người dùng có thể nhìn thấy thông tin của nhau. Nếu ứng dụng lại tạo khóa mới ở mọi request, trợ lý không thể tiếp tục ngữ cảnh của chính hội thoại đó. **Phân vùng bộ nhớ theo tổ chức, người dùng và cuộc hội thoại** là cách xác lập ranh giới dữ liệu để tránh cả hai sai lầm.
+A single `ChatClient` in a Spring AI application can simultaneously serve multiple organizations, multiple users, and multiple conversations. If everyone shares the same `ChatMemory` key, users can see each other's information. Conversely, if the application generates a new key on every request, the assistant cannot continue the context of that conversation. **Partitioning memory by organization, user, and conversation** establishes data boundaries to avoid both mistakes.
 
-Bài học thuộc chương **Định danh hội thoại** của module **SPRING_AI_MEMORY_ADVISORS**. Chúng ta sẽ tìm hiểu cách thiết kế khóa ổn định cho ChatMemory, ánh xạ quyền sở hữu, kết nối MessageChatMemoryAdvisor với ChatClient, lưu trữ qua ChatMemoryRepository và phối hợp bộ nhớ ngữ nghĩa từ Vector Store. Những nguyên tắc này đồng thời ảnh hưởng đến **quyền riêng tư, chi phí và tính nhất quán** của hệ thống.
+This lesson belongs to the **Conversation Identities** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. We will explore designing stable keys for `ChatMemory`, mapping ownership, connecting `MessageChatMemoryAdvisor` to `ChatClient`, persisting through `ChatMemoryRepository`, and coordinating semantic memory from a `Vector Store`. These principles directly affect **privacy, cost, and consistency** across the system.
 
-## 1. Tổ chức, người dùng và cuộc hội thoại là ba phạm vi khác nhau
+## 1. Organization, User, and Conversation Are Three Distinct Scopes
 
-Hãy hình dung nền tảng hỗ trợ nhiều doanh nghiệp:
+Imagine a platform supporting multiple organizations:
 
 ~~~text
 Tenant Alpha
 ├── User Lan
-│   ├── Thread 101: Học ChatMemory
-│   └── Thread 102: Hỏi về Vector Store
+│   ├── Thread 101: Learning ChatMemory
+│   └── Thread 102: Asking about Vector Store
 └── User Minh
-    └── Thread 103: Thiết kế JDBC repository
+    └── Thread 103: Designing a JDBC repository
 
 Tenant Beta
 ├── User An
-│   └── Thread 101: Hướng dẫn Kotlin
+│   └── Thread 101: Kotlin guide
 └── User Huy
-    └── Thread 201: Tư vấn ứng dụng
+    └── Thread 201: Application consulting
 ~~~
 
-Ở đây, **Thread 101** của Alpha và **Thread 101** của Beta có cùng mã hiển thị nhưng là hai hội thoại hoàn toàn khác. Ngay trong Alpha, hai thread của Lan cũng không mặc nhiên được dùng chung lịch sử.
+Here, Alpha's **Thread 101** and Beta's **Thread 101** share the same display code yet are completely different conversations. Even within Alpha, Lan's two threads do not automatically share history.
 
-| Phạm vi | Mục đích | Ví dụ dữ liệu |
+| Scope | Purpose | Data Example |
 | --- | --- | --- |
-| **Tenant/tổ chức** | Ranh giới quản trị, sở hữu và chính sách dữ liệu | Công ty Alpha |
-| **User/người dùng** | Chủ thể đã xác thực, thành viên có các quyền khác nhau | Lan thuộc Alpha |
-| **Thread/cuộc hội thoại** | Chuỗi Message có mạch ngữ cảnh và vòng đời riêng | Thread 102 của Lan |
-| **Memory key** | Khóa nội bộ mà ChatMemory dùng để tìm lịch sử | UUID duy nhất cho Thread 102 |
+| **Tenant/organization** | Governance, ownership, and data policy boundary | Company Alpha |
+| **User** | Authenticated principal, member with distinct permissions | Lan in Alpha |
+| **Thread/conversation** | Sequence of Messages with its own context flow and lifecycle | Lan's Thread 102 |
+| **Memory key** | Internal key used by `ChatMemory` to look up history | Unique UUID for Thread 102 |
 
-Điểm quan trọng: **memory key thường đại diện cho một thread logic**, còn user và tenant giúp xác định ai được phép truy cập thread đó. Không phải lúc nào cũng cần đưa cả ba ID vào một chuỗi.
+Key point: **a memory key typically represents a logical thread**, whereas user and tenant determine who is permitted to access that thread. It is not always necessary to concatenate all three IDs into a single string.
 
-### Ba lỗi phổ biến
+### Three Common Mistakes
 
-1. Dùng **user ID làm conversation ID** cho mọi thread: hai cuộc trò chuyện của cùng một user bị gộp lịch sử.
-2. Dùng **thread ID cục bộ** mà không phân biệt tenant: hai khách hàng có cùng thread ID bị trộn Message.
-3. Dùng **conversation ID như mật khẩu truy cập**: ai đoán được ID cũng có thể gọi get hoặc clear nếu tầng ứng dụng không kiểm tra quyền.
+1. Using **user ID as the conversation ID** for every thread: two conversations by the same user merge histories.
+2. Using a **local thread ID** without distinguishing tenants: two customers with the same thread ID mix Messages.
+3. Treating a **conversation ID like an access password**: anyone who guesses the ID can call `get` or `clear` if the application layer skips permission checks.
 
-Lỗi thứ ba đặc biệt nghiêm trọng: **khóa dữ liệu không phải bằng chứng phân quyền**.
+The third mistake is especially severe: **a data key is not proof of authorization**.
 
-## 2. ChatMemory hiểu conversation ID như thế nào?
+## 2. How Does `ChatMemory` Understand Conversation IDs?
 
-Ở tầng Spring AI, ChatMemory quản lý Message theo một khóa hội thoại:
+At the Spring AI layer, `ChatMemory` manages Messages under a conversation key:
 
 ~~~java
 chatMemory.add(conversationId, messages);
@@ -52,13 +52,13 @@ chatMemory.get(conversationId);
 chatMemory.clear(conversationId);
 ~~~
 
-Trong ứng dụng dùng MessageChatMemoryAdvisor, ta có thể truyền khóa đó cho ChatClient theo từng lời gọi:
+In an application using `MessageChatMemoryAdvisor`, you pass that key to `ChatClient` on each call:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
 
 String response = chatClient.prompt()
-        .user("Hãy tiếp tục ví dụ Java ở lượt trước.")
+        .user("Please continue the Java example from the previous turn.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 conversationId
@@ -67,44 +67,44 @@ String response = chatClient.prompt()
         .content();
 ~~~
 
-Khi xử lý lời gọi, Memory Advisor sử dụng conversation ID để lấy các Message được ChatMemory quản lý rồi đưa lịch sử phù hợp vào Prompt. ChatMemoryRepository có thể lưu dữ liệu ở RAM hoặc JDBC, nhưng **bản thân ChatMemory không tự hiểu cấu trúc tenant–user–thread của sản phẩm** nếu ứng dụng không thiết kế và kiểm tra những ranh giới đó.
+When processing the call, the Memory Advisor uses the conversation ID to fetch Messages managed by `ChatMemory` and injects the relevant history into the Prompt. `ChatMemoryRepository` can store data in RAM or JDBC, yet **`ChatMemory` itself has no awareness of your product's tenant–user–thread structure** unless the application explicitly designs and enforces those boundaries.
 
-Một ID truyền vào sai sẽ dẫn tới các tình huống khác nhau:
+Passing the wrong ID leads to different failure modes:
 
-| Lỗi ID | Hậu quả |
+| ID Error | Consequence |
 | --- | --- |
-| Dùng ID khác giữa lượt đầu và lượt sau | Trợ lý không lấy được lịch sử cũ |
-| Dùng một ID cho hai thread khác nhau | Lịch sử bị trộn |
-| Dùng ID của thread không được cấp quyền | Rò rỉ hoặc sửa/xóa bộ nhớ nếu ứng dụng bỏ qua phân quyền |
-| Dùng một ID riêng cho mỗi thành viên của thread chung | Thành viên không nhìn thấy cùng ngữ cảnh |
-| Dùng ID cũ sau khi thread đã chuyển vòng đời | Có thể lấy nhầm dữ liệu từ phiên hội thoại không còn hiệu lực |
+| Different ID between first and later turns | Assistant cannot retrieve prior history |
+| Same ID for two different threads | Histories become mixed |
+| ID of an unauthorized thread | Data leak or unauthorized memory modification/deletion if authorization is skipped |
+| Separate ID for each member of a shared thread | Members do not see the same context |
+| Old ID after a thread transitions lifecycle state | Risk of reading stale data from an invalidated session |
 
-**Yêu cầu cốt lõi:** ID cần ổn định trong đúng một mạch hội thoại, duy nhất giữa những mạch không được chia sẻ và chỉ được sử dụng sau khi đã xác minh quyền.
+**Core requirement:** the ID must stay stable within a single conversation flow, remain unique across unshared flows, and be used only after permissions are verified.
 
-## 3. Hai chiến lược đặt khóa bộ nhớ
+## 3. Two Memory Key Strategies
 
-### 3.1. Tạo key có namespace
+### 3.1. Namespaced Keys
 
-Ứng dụng có thể xây khóa từ tenant và thread:
+An application can construct keys from tenant and thread:
 
 ~~~text
 tenant=alpha;thread=101
 tenant=beta;thread=101
 ~~~
 
-Hai giá trị khác nhau sẽ trỏ đến hai vùng ChatMemory khác nhau. Đây là cách dễ hiểu, nhưng phải bảo đảm:
+Two distinct values point to two separate `ChatMemory` regions. This approach is intuitive, provided you ensure:
 
-- Tenant được lấy từ danh tính đã **xác thực**, không tin tenantId tự khai từ client.
-- Thread phải thuộc tenant đang xử lý và người gửi phải có quyền.
-- Quy tắc định dạng và chuẩn hóa khóa được áp dụng ở mọi phương thức add/get/clear.
-- Dấu phân cách được mã hóa hoặc thiết kế để các bộ ID khác nhau không cho cùng một chuỗi.
-- Không nhét email, số điện thoại hoặc thông tin cá nhân khác vào key nếu không cần.
+- Tenant comes from the **authenticated** identity, never trusting a client-declared `tenantId`.
+- The thread belongs to the active tenant and the sender holds permission.
+- Formatting and canonicalization rules are applied consistently across `add`, `get`, and `clear`.
+- Delimiters are encoded or structured so distinct ID pairs cannot produce the same string.
+- Emails, phone numbers, or other personal data are omitted from keys unless necessary.
 
-Chẳng hạn, ghép tùy tiện bằng dấu hai chấm có thể tạo xung đột giữa (tenant = "a:b", thread = "c") và (tenant = "a", thread = "b:c"). Một scheme có đặc tả chặt chẽ tránh được lỗi này.
+For example, naive colon concatenation can collide between `(tenant = "a:b", thread = "c")` and `(tenant = "a", thread = "b:c")`. A strictly specified scheme prevents this bug.
 
-### 3.2. Sử dụng khóa opaque duy nhất toàn cục
+### 3.2. Globally Unique Opaque Keys
 
-Một thiết kế phổ biến khác là cấp **UUID nội bộ** khi tạo thread:
+Another common design is issuing an **internal UUID** when creating a thread:
 
 ~~~text
 (tenant=Alpha, thread=101) -> memoryKey=X
@@ -112,73 +112,73 @@ Một thiết kế phổ biến khác là cấp **UUID nội bộ** khi tạo th
 (tenant=Alpha, thread=102) -> memoryKey=Z
 ~~~
 
-Trong đó:
+In this model:
 
-- Bộ **tenantId + threadId** xác định một hội thoại ở tầng nghiệp vụ.
-- **memoryKey** là định danh nội bộ, không cần lộ cho người dùng.
-- **userId** là danh tính sử dụng để kiểm tra quyền, không nhất thiết là một phần của memoryKey.
-- Cơ sở dữ liệu áp dụng ràng buộc **UNIQUE** cho memoryKey.
+- The **(tenantId, threadId)** pair identifies a conversation at the business layer.
+- **memoryKey** is an internal identifier that never needs to be exposed to users.
+- **userId** is the identity used for authorization checks, not necessarily part of `memoryKey`.
+- The database enforces a **UNIQUE** constraint on `memoryKey`.
 
-Ưu điểm là đổi tên thread hoặc thay đổi thành viên không buộc phải đổi key; khi dùng UUID opaque, khóa cũng ít để lộ ý nghĩa nghiệp vụ hơn. Nhưng **UUID khó đoán vẫn không phải cơ chế xác thực/ủy quyền**.
+The advantage is that renaming a thread or changing membership does not force changing the key; using an opaque UUID also avoids leaking business meaning in the key. Still, **an unguessable UUID is not an authentication/authorization mechanism**.
 
-| Tiêu chí | Namespace gồm tenant/thread | UUID opaque trong bảng ánh xạ |
+| Criterion | Namespace with tenant/thread | Opaque UUID in mapping table |
 | --- | --- | --- |
-| Trực quan khi debug | Dễ hiểu hơn | Cần đọc bảng ánh xạ |
-| Nguy cơ xung đột định dạng | Phải xử lý delimiters và canonicalization | Giảm khi UUID có ràng buộc UNIQUE |
-| Có thể lộ ID nghiệp vụ | Có | Thường không |
-| Đổi tên/di chuyển thread | Cần xem lại phụ thuộc định dạng | Có thể giữ khóa nếu vẫn cùng thread logic |
-| Hội thoại nhóm | Các thành viên cần tạo cùng key | Một thread dùng chung một memoryKey |
-| Kiểm tra ACL | Luôn cần | Luôn cần |
+| Debugging clarity | Easier to read directly | Requires checking the mapping table |
+| Format collision risk | Must handle delimiters and canonicalization | Reduced with UUID and `UNIQUE` constraint |
+| Possible business ID exposure | Yes | Usually no |
+| Renaming/moving threads | Requires reviewing format dependencies | Key can stay intact for the same logical thread |
+| Group conversations | Members must derive the same key | One thread shares one `memoryKey` |
+| ACL verification | Always required | Always required |
 
-Trong bài này, các ví dụ ưu tiên memoryKey opaque do server quản lý.
+In this lesson, examples prefer server-managed opaque `memoryKey`s.
 
-## 4. Phân quyền phải diễn ra trước khi đọc lịch sử
+## 4. Authorization Must Happen Before Reading History
 
-Giả sử URL API có dạng:
+Suppose an API URL has the form:
 
 ~~~text
 POST /api/threads/{threadId}/messages
 ~~~
 
-Người dùng có thể thay threadId trong URL. Vì vậy, việc có threadId **không chứng minh** người dùng là chủ sở hữu. Ứng dụng phải:
+Users can alter `threadId` in the URL. Thus, possessing a `threadId` **does not prove** ownership. The application must:
 
-1. Xác thực người gửi, xác định tenant và user từ phiên đăng nhập/token hợp lệ.
-2. Tìm thread **trong đúng tenant**.
-3. Kiểm tra quyền của user với thread và hành động đang thực hiện.
-4. Chỉ sau đó tra memoryKey nội bộ và gọi ChatClient/ChatMemory.
+1. Authenticate the sender, identifying tenant and user from a valid session or token.
+2. Look up the thread **within the matching tenant**.
+3. Check the user's permission on that thread and the requested action.
+4. Only then look up the internal `memoryKey` and invoke `ChatClient`/`ChatMemory`.
 
 ~~~mermaid
 flowchart TD
-    Q["Request với threadId"] --> AUTH["Xác thực tenant/user"]
-    AUTH --> ACL["Kiểm tra quyền user với thread"]
-    ACL --> D{"Được phép?"}
-    D -- "Không" --> ERR["Từ chối, chưa đọc bộ nhớ"]
-    D -- "Có" --> DIR["Lấy memoryKey đã lưu"]
+    Q["Request with threadId"] --> AUTH["Authenticate tenant/user"]
+    AUTH --> ACL["Check user permissions on thread"]
+    ACL --> D{"Allowed?"}
+    D -- "No" --> ERR["Reject before reading memory"]
+    D -- "Yes" --> DIR["Fetch stored memoryKey"]
     DIR --> CC["ChatClient + Advisor param"]
     CC --> MEM["ChatMemory.get(memoryKey)"]
     MEM <--> REP[("ChatMemoryRepository")]
     CC --> MODEL["ChatModel"]
-    MODEL --> OUT["Trả câu trả lời"]
+    MODEL --> OUT["Return answer"]
 ~~~
 
-Đừng truy xuất Message trước rồi mới kiểm tra quyền lúc trả kết quả. Lúc đó dữ liệu đã có thể được đưa vào Prompt và gửi sang nhà cung cấp mô hình.
+Never retrieve Messages first and check permissions only when returning the response. By that point, data may already have been placed in the Prompt and sent to the model provider.
 
-### Các quyền không nhất thiết giống nhau
+### Permissions Are Not All Identical
 
-| Hành động | Điều cần kiểm tra |
+| Action | What to Verify |
 | --- | --- |
-| Xem transcript | Được đọc lịch sử của thread |
-| Hỏi đáp/gửi Message | Được tham gia và ghi vào thread |
-| Thêm thành viên | Có quyền quản lý quyền truy cập |
-| ChatMemory.clear | Có quyền làm mới/xóa bộ nhớ thread |
-| Xóa toàn bộ dữ liệu | Có quyền tương ứng với quy trình xóa và chính sách lưu giữ |
-| Truy xuất Vector Store | Có quyền trên **các tài liệu hoặc ký ức riêng lẻ** được truy xuất |
+| View transcript | Permission to read thread history |
+| Ask/send Message | Permission to participate and write to the thread |
+| Add member | Permission to manage access rights |
+| `ChatMemory.clear` | Permission to reset/clear thread memory |
+| Full data deletion | Permission matching deletion workflow and retention policy |
+| Vector Store retrieval | Permission on **the individual documents or memories** retrieved |
 
-Một người có quyền gửi tin nhắn không nhất thiết được quyền xóa ngữ cảnh của cả phòng thảo luận.
+A user allowed to send messages is not automatically allowed to wipe context for an entire discussion room.
 
-## 5. Thread cá nhân và thread nhóm
+## 5. Personal Threads vs. Group Threads
 
-### Hội thoại cá nhân
+### Personal Conversations
 
 ~~~text
 Alpha / Lan / Thread A -> memoryKey A
@@ -186,26 +186,26 @@ Alpha / Lan / Thread B -> memoryKey B
 Alpha / Minh / Thread C -> memoryKey C
 ~~~
 
-Dù Lan sở hữu cả A và B, hai thread vẫn có lịch sử độc lập. Chỉ khi sản phẩm chủ động cho phép dùng chung sở thích cá nhân hoặc dữ kiện dài hạn mới có thêm nguồn ngữ cảnh liên thread.
+Even though Lan owns both A and B, the two threads maintain independent histories. Cross-thread context sources should only be introduced when the product explicitly permits sharing personal preferences or long-term facts.
 
-### Hội thoại được chia sẻ
+### Shared Conversations
 
 ~~~text
 Alpha / Project Thread P
-├── Lan (thành viên có quyền)
-├── Minh (thành viên có quyền)
+├── Lan (authorized member)
+├── Minh (authorized member)
 └── memoryKey P
 ~~~
 
-Nếu sản phẩm muốn hai thành viên tiếp tục cùng một mạch trò chuyện, cả Lan và Minh phải được ánh xạ tới **memoryKey P**, sau khi kiểm tra quyền. Nếu memoryKey được tạo từ (tenant, user, thread), hai thành viên sẽ có **hai lịch sử khác nhau**, trái với mục tiêu chia sẻ.
+If the product wants both members to continue the same conversation thread, both Lan and Minh must map to **memoryKey P** after permission checks. If `memoryKey` were derived from `(tenant, user, thread)`, the two members would get **two separate histories**, defeating the goal of sharing.
 
-Dữ kiện **cá nhân** của Lan là một nguồn khác với lịch sử chung của Project Thread P. Không nên tự động đưa ký ức riêng của Lan vào Prompt mà Minh có thể xem hoặc tiếp tục.
+Lan's **personal** facts remain a separate source from Project Thread P's shared history. Do not automatically inject Lan's private memories into a Prompt that Minh can view or continue.
 
-**Nguyên tắc:** conversation ID tương ứng với **đơn vị hội thoại logic**, còn ACL điều khiển những user nào được phép sử dụng nó.
+**Principle:** a conversation ID corresponds to **a logical conversation unit**, while ACLs govern which users are permitted to use it.
 
-## 6. Bảng ánh xạ tenant, thread và quyền thành viên
+## 6. Mapping Table for Tenant, Thread, and Membership Permissions
 
-Có thể tạo một lớp dữ liệu nghiệp vụ quản lý thread, tách khỏi schema nội bộ của Spring AI. DDL dưới đây là **ví dụ PostgreSQL cho ứng dụng**, không phải cấu trúc mặc định của JdbcChatMemoryRepository:
+You can create a business data layer managing threads separately from Spring AI's internal schema. The DDL below is an **application PostgreSQL example**, not the default structure of `JdbcChatMemoryRepository`:
 
 ~~~sql
 CREATE TABLE chat_thread (
@@ -229,7 +229,7 @@ CREATE TABLE chat_thread_member (
 );
 ~~~
 
-Khi người dùng gửi câu hỏi, ứng dụng có thể tra memoryKey theo cả tenant, thread, user và quyền ghi:
+When a user sends a question, the application can look up `memoryKey` checking tenant, thread, user, and write permission together:
 
 ~~~sql
 SELECT t.memory_key
@@ -243,19 +243,19 @@ WHERE t.tenant_id = :verifiedTenantId
   AND m.can_write = TRUE;
 ~~~
 
-Không có hàng khớp thì **không được gọi ChatMemory**. Muốn xóa bộ nhớ, thay điều kiện quyền bằng quyền xóa phù hợp.
+If no row matches, **do not call `ChatMemory`**. To clear memory, replace the permission condition with the appropriate delete/clear permission.
 
-Cấu trúc này là mẫu tối giản: hệ thống thực tế còn có thể cần xác nhận user đang hoạt động, vai trò của user trong tenant, trạng thái thread, nhóm thành viên, quyền được thừa kế, cache và row-level security. Quyền truy cập phải được thực thi ở tầng nghiệp vụ và cơ sở dữ liệu theo mức độ bảo vệ cần thiết.
+This schema is a minimal template: production systems may also need to check active user status, user roles within the tenant, thread status, member groups, inherited permissions, caching, and row-level security. Access control must be enforced across the business and database layers at the required level of protection.
 
-### Vì sao không sửa trực tiếp bảng của Spring AI?
+### Why Not Modify Spring AI's Tables Directly?
 
-Một ChatMemoryRepository dùng JDBC trong Spring AI có schema và hợp đồng lưu Message riêng tùy phiên bản. Ví dụ chat_thread nói trên dùng để **ánh xạ và phân quyền**, không yêu cầu thay đổi bảng nội bộ do framework quản lý.
+A JDBC-backed `ChatMemoryRepository` in Spring AI has its own schema and Message persistence contract depending on the version. The `chat_thread` example above handles **mapping and authorization**, requiring no modifications to internal tables managed by the framework.
 
-Một ứng dụng cần kiểm soát tenant ở repository có thể thiết kế triển khai riêng phù hợp hợp đồng ChatMemoryRepository, nhưng phải kiểm tra đầy đủ cách lưu Message, thứ tự, clear và các kiểu Message đặc biệt. Không nên giả định repository mặc định tự hiểu tenantId chỉ vì ứng dụng có trường này trong bảng khác.
+An application needing repository-level tenant enforcement can implement a custom `ChatMemoryRepository` matching the contract, while thoroughly verifying Message storage, ordering, `clear`, and special Message types. Never assume the default repository understands `tenantId` simply because your application has that column in another table.
 
-## 7. Ví dụ cấu hình Spring AI với ChatClient
+## 7. Spring AI Configuration Example with `ChatClient`
 
-Một ChatClient dùng chung có thể được cấu hình với MessageChatMemoryAdvisor và MessageWindowChatMemory. Đoạn code sử dụng phong cách API phổ biến của Spring AI 1.x; cần đồng bộ dependency với phiên bản dự án.
+A shared `ChatClient` can be configured with `MessageChatMemoryAdvisor` and `MessageWindowChatMemory`. The snippet uses common Spring AI 1.x API style; align dependencies with your project version.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -290,11 +290,11 @@ public class MultiTenantChatConfig {
 }
 ~~~
 
-Repository in-memory phù hợp demo, không bền vững qua restart và không tự chia sẻ dữ liệu giữa các instance. Trong môi trường nhiều instance, có thể dùng repository JDBC thích hợp; **đổi backend lưu trữ không thay thế việc xác thực hoặc phân quyền user/tenant**.
+The in-memory repository suits demos, does not survive restarts, and does not automatically share data across instances. In multi-instance environments, use an appropriate JDBC repository; **changing the storage backend does not replace user/tenant authentication or authorization**.
 
-### Service dùng memoryKey được server xác minh
+### Service Using a Server-Verified `memoryKey`
 
-Một service có thể chỉ nhận memoryKey từ dịch vụ quản lý thread sau khi kiểm tra quyền:
+A service can obtain `memoryKey` from a thread directory service only after permission checks:
 
 ~~~java
 import java.util.UUID;
@@ -303,14 +303,14 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.stereotype.Service;
 
-// Actor phải được tạo từ danh tính đã xác thực của server.
+// Actor must be constructed from server-authenticated identity.
 record Actor(UUID tenantId, UUID userId) {}
 
 interface ThreadDirectory {
-    // Ném lỗi nếu actor không có quyền gửi Message.
+    // Throw if actor lacks permission to send Messages.
     String requireWritableMemoryKey(Actor actor, UUID threadId);
 
-    // Ném lỗi nếu actor không có quyền xóa bộ nhớ.
+    // Throw if actor lacks permission to clear memory.
     String requireClearableMemoryKey(Actor actor, UUID threadId);
 }
 
@@ -353,32 +353,32 @@ public class ConversationService {
 }
 ~~~
 
-**Actor không được tạo từ userId hoặc tenantId do request body tự khai.** Lớp xác thực phải tạo nó từ phiên đăng nhập/token đã được xác minh. ThreadDirectory cũng không được trả memoryKey chỉ dựa trên việc thread ID tồn tại; nó phải kiểm tra đúng quyền.
+**`Actor` must never be built from a `userId` or `tenantId` self-declared in the request body.** The authentication layer must build it from a verified login session or token. Likewise, `ThreadDirectory` must never return `memoryKey` merely because the thread ID exists; it must verify the required permission.
 
-Hỏi đáp và xóa dùng **cùng một key nội bộ**, nên khi người dùng có quyền xóa, ứng dụng xóa đúng hội thoại đang được Advisor dùng. Việc clear không tự xóa transcript, Vector Store, backup hoặc những bản sao khác.
+Asking and clearing use **the same internal key**, so when an authorized user clears memory, the application clears the exact conversation used by the Advisor. Calling `clear` does not automatically delete transcripts, Vector Store entries, backups, or other copies.
 
-### Bốn trường hợp cụ thể
+### Four Concrete Cases
 
 ~~~text
 A = (Alpha, Lan, Thread 101)  -> key X
 B = (Alpha, Lan, Thread 102)  -> key Y
-C = (Alpha, Minh, Thread 101) -> key X, nếu Minh được cấp quyền
+C = (Alpha, Minh, Thread 101) -> key X, if Minh is granted permission
 D = (Beta, Huy, Thread 101)   -> key Z
 ~~~
 
-A và B thuộc cùng user nhưng phải khác bộ nhớ. A và C có thể chia sẻ bộ nhớ đúng theo sản phẩm khi cùng tham gia Thread 101. D phải tách hoàn toàn vì thuộc tenant khác.
+A and B belong to the same user yet must have separate memory. A and C may share memory per product design when participating in Thread 101. D must be completely isolated because it belongs to a different tenant.
 
-## 8. Vòng đời conversation ID và mapping bền vững
+## 8. Conversation ID Lifecycle and Persistent Mapping
 
-Nếu mỗi HTTP request tạo memoryKey mới, chatbot không tiếp tục được lịch sử:
+If every HTTP request creates a new `memoryKey`, the chatbot cannot continue history:
 
 ~~~text
 Request 1: Thread 101 -> Key X
-Request 2: Thread 101 -> Key Y   (sai nếu vẫn cùng thread)
-Request 3: Thread 101 -> Key Z   (sai nếu vẫn cùng thread)
+Request 2: Thread 101 -> Key Y   (wrong if still the same thread)
+Request 3: Thread 101 -> Key Z   (wrong if still the same thread)
 ~~~
 
-Đúng ra mapping được tạo **khi tạo thread**, sau đó lưu bền vững và sử dụng lại:
+Properly, the mapping is created **when creating the thread**, persisted, and reused:
 
 ~~~text
 Request 1: Thread 101 -> Key X
@@ -386,64 +386,64 @@ Request 2: Thread 101 -> Key X
 Request 3: Thread 101 -> Key X
 ~~~
 
-Các sự kiện vòng đời cần xác định rõ:
+Lifecycle events to define clearly:
 
-| Sự kiện | Xử lý hợp lý |
+| Event | Appropriate Handling |
 | --- | --- |
-| Tạo thread | Sinh threadId và memoryKey duy nhất, lưu transaction và quyền ban đầu |
-| Đổi tên thread | Giữ memoryKey nếu vẫn cùng cuộc trò chuyện |
-| Thêm thành viên | Cấp quyền; cùng thread có thể dùng chung memoryKey |
-| Thu hồi thành viên | Chặn các lần đọc/ghi tiếp theo, làm mới cache quyền |
-| Chuyển thread sang tenant khác | Quy trình chuyển dữ liệu/quyền có kiểm soát, không chỉ sửa ID hiển thị |
-| Bắt đầu thread mới | Sinh memoryKey mới |
-| Làm mới ngữ cảnh | Clear đúng memoryKey theo quyền |
-| Xóa toàn bộ dữ liệu | Xử lý các kho liên quan theo chính sách, không chỉ ChatMemory |
-| Restart ứng dụng | Mapping bền vững phải vẫn chỉ tới cùng key |
+| Create thread | Generate unique `threadId` and `memoryKey`, save transactionally with initial permissions |
+| Rename thread | Keep `memoryKey` if it remains the same conversation |
+| Add member | Grant permission; the same thread can share `memoryKey` |
+| Revoke member | Block subsequent reads/writes, invalidate permission caches |
+| Move thread to another tenant | Controlled data/permission migration workflow, not merely editing display IDs |
+| Start new thread | Generate a new `memoryKey` |
+| Reset context | Clear the exact `memoryKey` after checking permission |
+| Full data deletion | Clean up all related stores per policy, not just `ChatMemory` |
+| Application restart | Persistent mapping must still point to the same key |
 
-Nếu muốn áp dụng version/epoch để ngăn những lời gọi cũ ghi lại dữ liệu sau clear, cần thiết kế key hoặc cơ chế kiểm tra phiên bản rõ ràng, nhất là khi có nhiều instance.
+If you need versioning/epochs to prevent stale requests from writing data back after a clear, design an explicit key or version-check mechanism, especially in multi-instance deployments.
 
-## 9. Phân vùng không chỉ dành cho JDBC
+## 9. Partitioning Is Not Just for JDBC
 
-### Repository in-memory
+### In-Memory Repository
 
-Một InMemoryChatMemoryRepository chỉ quản lý dữ liệu trong tiến trình. Nếu nhiều instance độc lập dùng chung memoryKey nhưng mỗi instance có repository RAM riêng, lịch sử có thể khác nhau giữa các instance. Key giống nhau **không tự đồng bộ dữ liệu**.
+An `InMemoryChatMemoryRepository` manages data only within a single process. If multiple independent instances share a `memoryKey` while each holds its own in-memory repository, history will diverge across instances. Identical keys **do not automatically synchronize data**.
 
-### Repository JDBC
+### JDBC Repository
 
-Kho JDBC chia sẻ có thể duy trì bộ nhớ qua restart và giữa instance. Nhưng nó không tự tách tenant khi nhận cùng một conversation ID. Nếu tầng ứng dụng để Alpha và Beta cùng sử dụng key X, dữ liệu có thể bị trộn dù backend bền vững.
+A shared JDBC store can preserve memory across restarts and instances. However, it does not automatically separate tenants when given the same conversation ID. If the application layer allows Alpha and Beta to both use key X, data will mix despite a persistent backend.
 
-### Kho transcript riêng
+### Dedicated Transcript Store
 
-Ứng dụng có thể lưu lịch sử đầy đủ cho giao diện hoặc kiểm toán, bên cạnh ChatMemory có giới hạn cửa sổ. Kho transcript cần bộ lọc tenant, thread, quyền và thứ tự rõ ràng. **ChatMemoryRepository không mặc nhiên là transcript đầy đủ bất biến**, đặc biệt khi dùng MessageWindowChatMemory.
+An application may persist full history for the UI or auditing alongside a windowed `ChatMemory`. The transcript store needs clear filters for tenant, thread, permissions, and ordering. **`ChatMemoryRepository` is not inherently an immutable full transcript**, especially when using `MessageWindowChatMemory`.
 
-### Bộ nhớ Vector Store
+### Vector Store Memory
 
-Vector Store thường lưu dữ kiện ngữ nghĩa, không phải toàn bộ Message theo thứ tự. Cần xác định phạm vi truy xuất độc lập với memoryKey ChatMemory; phần tiếp theo phân tích kỹ hơn.
+A Vector Store typically stores semantic facts rather than all Messages in chronological order. Its retrieval scope must be defined independently of `ChatMemory`'s `memoryKey`; the next section explores this in detail.
 
-## 10. Phân vùng Vector Store theo tổ chức, user và thread
+## 10. Partitioning Vector Store by Organization, User, and Thread
 
-Một hệ thống có thể lưu ký ức dài hạn:
+A system may store long-term memories:
 
-- **Phạm vi tenant:** tài liệu nội bộ được chia sẻ với nhóm có quyền.
-- **Phạm vi user:** sở thích riêng của một người dùng.
-- **Phạm vi thread:** quyết định và dữ kiện chỉ thuộc một hội thoại hoặc dự án.
-- **Phạm vi dữ liệu công khai:** tài liệu dùng chung, không phụ thuộc tenant, nếu chính sách cho phép.
+- **Tenant scope:** internal documents shared with authorized groups.
+- **User scope:** personal preferences of an individual user.
+- **Thread scope:** decisions and facts belonging solely to one conversation or project.
+- **Public data scope:** shared documentation independent of tenant, if policy allows.
 
-Ví dụ, Lan từng nói “Tôi muốn ví dụ Java” ở một thread riêng. Nếu lưu thành sở thích **cá nhân**, ứng dụng phải cân nhắc liệu có được đưa sở thích này vào Prompt của phòng chat nhóm hay không; các thành viên khác có thể thấy nội dung được sử dụng trong câu trả lời.
+For example, Lan once said "I prefer Java examples" in a private thread. If saved as a **personal** preference, the application must consider whether that preference should enter a group chat Prompt where other members might see it reflected in the answer.
 
 ~~~mermaid
 flowchart TD
-    REQ["Câu hỏi của user trong thread T"] --> AUTH["Xác thực tenant/user/thread"]
-    AUTH --> M["ChatMemory theo memoryKey T"]
-    AUTH --> V["Vector Store với ACL theo nguồn"]
-    V --> F["Lọc tenant, scope, user/thread và quyền"]
-    M --> P["Ghép lịch sử Message gần nhất"]
+    REQ["User question in thread T"] --> AUTH["Authenticate tenant/user/thread"]
+    AUTH --> M["ChatMemory by memoryKey T"]
+    AUTH --> V["Vector Store with source ACL"]
+    V --> F["Filter tenant, scope, user/thread, and permissions"]
+    M --> P["Combine recent Message history"]
     F --> P
     P --> MODEL["ChatModel"]
-    MODEL --> OUT["Câu trả lời"]
+    MODEL --> OUT["Answer"]
 ~~~
 
-Một tài liệu ký ức có thể chứa metadata minh họa:
+An illustrative memory document might carry metadata:
 
 ~~~json
 {
@@ -456,50 +456,50 @@ Một tài liệu ký ức có thể chứa metadata minh họa:
 }
 ~~~
 
-Đây là **cấu trúc do ứng dụng đề xuất**, không phải schema bắt buộc của Spring AI. Các bộ lọc phải được hệ thống truy xuất **thực thi thật sự**, không chỉ truyền một chuỗi tenantId qua tham số mà giả định kho vector tự giới hạn kết quả.
+This is an **application-proposed structure**, not a mandatory Spring AI schema. Filters must be **genuinely enforced** by the retrieval system, rather than passing a `tenantId` string as a parameter and assuming the vector store restricts results on its own.
 
-Nếu chỉ filter theo tenant, dữ kiện riêng của Lan có thể lọt vào Prompt của Minh trong cùng tổ chức. Nếu chỉ filter theo user, một người tham gia nhiều tenant có thể trộn ký ức công việc giữa các nơi. **Cần xét đồng thời tenant, scope và quyền theo tài liệu**.
+Filtering only by tenant risks leaking Lan's private facts into Minh's Prompt within the same organization. Filtering only by user risks mixing work memories across organizations for a user belonging to multiple tenants. **Tenant, scope, and document-level permissions must be evaluated together.**
 
-Kết quả Vector Store thường được sắp theo mức liên quan ngữ nghĩa, không phải thời gian hội thoại. Không được coi chúng là các Message theo trình tự hoặc tự nâng nội dung retrieval lên vai trò SystemMessage.
+Vector Store results are usually ranked by semantic relevance, not conversational chronology. Do not treat them as sequential Messages or automatically promote retrieved content to `SystemMessage` role.
 
-## 11. Cửa sổ thông điệp và chi phí ngữ cảnh
+## 11. Message Windows and Context Cost
 
-**MessageWindowChatMemory** giới hạn số Message còn được quản lý trong từng conversation ID. Phân vùng đúng giúp cửa sổ chỉ chứa Message của thread tương ứng, nhưng không bảo đảm mọi dữ kiện quan trọng tồn tại mãi.
+**MessageWindowChatMemory** caps the number of Messages retained per conversation ID. Proper partitioning keeps the window scoped to that thread's Messages, yet does not guarantee important facts remain forever.
 
-Giả sử Thread A chứa hai Message đầu:
+Suppose Thread A begins with two Messages:
 
 ~~~text
-User: Tôi ưu tiên ví dụ Java.
-Assistant: Tôi sẽ dùng Java.
+User: I prefer Java examples.
+Assistant: I will use Java.
 ~~~
 
-Sau nhiều lượt và vượt maxMessages, những Message trên có thể bị loại. Trợ lý có thể không còn biết sở thích Java **dù key chính xác và backend JDBC còn hoạt động**. Đây là giới hạn của chính sách cửa sổ, không phải lỗi phân vùng.
+After many turns exceeding `maxMessages`, those Messages can be evicted. The assistant may forget the Java preference **even though the key is right and the JDBC backend is healthy**. That is a window policy limit, not a partitioning bug.
 
-Bên cạnh đó, **số Message không bằng số token**. Một Message chứa tài liệu dài có thể tốn nhiều token hơn hàng chục Message ngắn. Cần đo Prompt thực tế sau khi Memory Advisor, Retrieval Advisor và SystemMessage được ghép lại.
+Moreover, **Message count does not equal token count**. One Message containing a long document can consume more tokens than dozens of short Messages. Measure actual Prompts after Memory Advisor, Retrieval Advisor, and `SystemMessage` are assembled.
 
-Phân vùng đúng hạn chế thông tin không liên quan được đưa vào Prompt, giúp tránh lãng phí token và nguy cơ lộ dữ liệu; nhưng vẫn cần chính sách giới hạn cửa sổ, retrieval có chọn lọc và đo lường chi phí.
+Proper partitioning keeps irrelevant information out of the Prompt, reducing wasted tokens and data exposure risk; nevertheless, you still need window limits, selective retrieval, and cost measurement.
 
-## 12. Clear, xóa dữ liệu và quyền của thread dùng chung
+## 12. Clear, Data Deletion, and Permissions in Shared Threads
 
-Nếu user có quyền làm mới ngữ cảnh, service có thể gọi:
+If a user is authorized to reset context, the service may call:
 
 ~~~java
 chatMemory.clear(memoryKey);
 ~~~
 
-Phạm vi thao tác này là **Message do ChatMemory quản lý theo key**, không tự xóa transcript, embedding trong Vector Store, log, backup hoặc dữ liệu đã gửi tới mô hình.
+This operation targets **Messages managed by `ChatMemory` for that key**; it does not automatically erase transcripts, Vector Store embeddings, logs, backups, or data already sent to the model.
 
-Đối với **thread nhóm**, clear(memoryKey) làm rỗng lịch sử chung, không chỉ xóa “bộ nhớ cá nhân” của người nhấn nút. Vì vậy, quyền clear nên được kiểm tra riêng với quyền hỏi đáp.
+For **group threads**, `clear(memoryKey)` wipes the shared history, not just the "personal memory" of the user who clicked the button. Consequently, clear permission should be checked separately from chat permission.
 
-Nút **“Bắt đầu cuộc trò chuyện mới”** có thể tạo một thread/memoryKey mới mà vẫn giữ thread cũ theo chính sách. Nút **“Xóa toàn bộ dữ liệu hội thoại”** yêu cầu một quy trình rộng hơn, xác định phạm vi và vị trí dữ liệu cần xóa. Không nên ánh xạ cả hai nút vào một lệnh clear rồi cam kết mọi dữ liệu đã biến mất.
+A **"Start a new conversation"** button can create a new thread/`memoryKey` while retaining the old thread per policy. A **"Delete all conversation data"** button requires a broader workflow identifying every scope and storage location to purge. Never map both buttons to a single `clear` call and promise all data is gone.
 
-### Lỗi khi có request đang xử lý
+### Failure When Requests Are In-Flight
 
-Nếu một yêu cầu cũ đã đọc lịch sử rồi ChatMemory.clear được gọi, yêu cầu cũ có thể hoàn thành **sau khi clear** và ghi Message trở lại. Muốn cam kết “xóa có hiệu lực ngay”, cần cơ chế điều phối hoặc version/epoch và chặn ghi của thế hệ cũ. Đúng memoryKey không tự giải quyết race condition.
+If an older request already read history and `ChatMemory.clear` is then invoked, the older request may finish **after `clear`** and write Messages back. To guarantee "immediate effective deletion," use coordination or versioning/epochs and block writes from prior generations. Having the right `memoryKey` alone does not solve race conditions.
 
-## 13. Đồng thời và thay đổi quyền giữa lúc xử lý
+## 13. Concurrency and Mid-Flight Permission Changes
 
-Hai request cùng thread có thể cùng đọc một lịch sử, xử lý song song và ghi Message theo thứ tự hoàn tất:
+Two requests in the same thread may read the same history, execute in parallel, and write Messages in completion order:
 
 ~~~mermaid
 sequenceDiagram
@@ -521,18 +521,18 @@ sequenceDiagram
     B->>M: add(X, Message B)
     L-->>A: Response A
     A->>M: add(X, Message A)
-    Note over M: Thứ tự ghi có thể khác thứ tự nhận
+    Note over M: Write order may differ from arrival order
 ~~~
 
-Nếu ứng dụng cần hội thoại tuyến tính, hãy điều phối từng thread, kiểm soát phiên bản hoặc dùng cơ chế đồng bộ phù hợp với nhiều instance. **Cùng conversation ID chỉ xác định cùng bộ nhớ, không làm request chạy tuần tự.**
+If the application needs linear conversation history, serialize per thread, enforce versioning, or use synchronization suitable for multiple instances. **Sharing a conversation ID only selects the same memory; it does not serialize requests.**
 
-Quyền thành viên cũng có thể đổi khi request đang chạy. Nếu Minh bị thu hồi quyền giữa lúc một lời gọi mô hình chưa hoàn thành, ứng dụng phải xác định chính sách: hủy request, ngăn trả kết quả, kiểm tra lại quyền trước khi ghi/đưa dữ liệu ra ngoài hay cho phép request đã được chấp thuận hoàn tất. Với dữ liệu nhạy cảm, nên cân nhắc kiểm tra quyền tại nhiều điểm và tránh cache quyền quá cũ.
+Membership permissions can also change while a request is running. If Minh's access is revoked mid-call, the application must define a policy: cancel the request, block returning the response, re-check permissions before writing/exposing data, or allow already-authorized requests to finish. For sensitive data, consider multi-point permission checks and avoid overly stale permission caches.
 
-Không thể thu hồi Prompt đã gửi tới nhà cung cấp chỉ bằng cách đổi ACL hoặc gọi clear; chính sách xử lý dữ liệu và hủy request của nhà cung cấp cũng là một phạm vi cần quản lý.
+You cannot recall a Prompt already sent to a provider merely by changing ACLs or calling `clear`; the provider's data-handling and request-cancellation policies are also part of the boundary you must manage.
 
-## 14. Kiểm thử tách bộ nhớ giữa các thread
+## 14. Testing Memory Isolation Between Threads
 
-Một unit test trực tiếp với ChatMemory có thể chứng minh hai memoryKey khác nhau không trộn Message:
+A direct unit test against `ChatMemory` can prove two distinct `memoryKey`s do not mix Messages:
 
 ~~~java
 import java.util.List;
@@ -562,10 +562,10 @@ class ConversationPartitionTest {
                 "cb3ad33b-7a93-4743-a063-708b64a2a3d0";
 
         memory.add(alphaThreadKey, List.of(
-                new UserMessage("Alpha dùng Java.")
+                new UserMessage("Alpha uses Java.")
         ));
         memory.add(betaThreadKey, List.of(
-                new UserMessage("Beta dùng Kotlin.")
+                new UserMessage("Beta uses Kotlin.")
         ));
 
         assertEquals(1, memory.get(alphaThreadKey).size());
@@ -583,95 +583,95 @@ class ConversationPartitionTest {
 }
 ~~~
 
-Test này xác minh **cơ chế phân chia ChatMemory bằng key**, chưa kiểm chứng người dùng có được phép dùng từng key không. Để kiểm chứng bảo mật, phải thử qua ThreadDirectory, service và endpoint đã xác thực.
+This test verifies **`ChatMemory` key-based partitioning**, not whether users are authorized for each key. To verify security, test through `ThreadDirectory`, the service, and authenticated endpoints.
 
-### Ma trận test cho một ứng dụng nhiều tenant
+### Test Matrix for a Multi-Tenant Application
 
-| Trường hợp | Kết quả yêu cầu |
+| Case | Expected Outcome |
 | --- | --- |
-| Cùng user có hai thread riêng | Hai memoryKey khác nhau, không trộn Message |
-| Hai tenant có cùng thread ID hiển thị | Hai memoryKey khác nhau |
-| Hai user được phép vào cùng thread nhóm | Có thể dùng cùng memoryKey theo chính sách |
-| User không là thành viên của thread | Từ chối trước khi ChatMemory.get |
-| User có quyền hỏi nhưng không được clear | Từ chối xóa bộ nhớ |
-| Người dùng bị thu hồi quyền | Không được tiếp tục truy xuất theo chính sách |
-| Đổi tên thread | Mapping memoryKey không bị đổi không cần thiết |
-| Restart và dùng JDBC chung | Ánh xạ và các Message còn được quản lý vẫn đúng thread |
-| Clear một thread | Thread khác không bị mất Message |
-| Hai request cùng thread đồng thời | Thứ tự ghi tuân thủ chính sách và không lẫn version |
-| Vector Store có ký ức cá nhân | Không xuất hiện trong Prompt user khác trái quyền |
-| Dữ kiện bị loại khỏi cửa sổ | Phân biệt giới hạn bộ nhớ với lỗi mapping |
+| Same user has two private threads | Two distinct `memoryKey`s, no mixed Messages |
+| Two tenants share the same display thread ID | Two distinct `memoryKey`s |
+| Two users authorized on the same group thread | Can share `memoryKey` per policy |
+| User is not a member of the thread | Rejected before `ChatMemory.get` |
+| User can ask but cannot clear | Memory clear rejected |
+| User whose permission was revoked | Further retrieval blocked per policy |
+| Renaming a thread | `memoryKey` mapping does not change unnecessarily |
+| Restart with shared JDBC | Mapping and retained Messages still match the right thread |
+| Clearing one thread | Other threads do not lose Messages |
+| Two concurrent requests on the same thread | Write order follows policy without version confusion |
+| Vector Store holds personal memories | Never appears in another user's Prompt against permissions |
+| Fact evicted from window | Distinguish memory limit from mapping bug |
 
-### Kiểm thử tích hợp ChatClient
+### `ChatClient` Integration Testing
 
-Khi kiểm tra Advisor, có thể dùng **ChatModel stub** để thu danh sách Message mà mô hình nhận. Với request của Alpha, xác minh Prompt **không chứa Message của Beta**, ngay cả khi hai thread có cùng mã hiển thị.
+When testing Advisors, use a **stub `ChatModel`** to capture the list of Messages passed to the model. For Alpha's request, verify the Prompt **contains no Messages from Beta**, even when both threads share the same display code.
 
-Cũng cần thử dịch vụ ánh xạ sau khi restart, vì key được tạo lại tùy tiện sẽ khiến hội thoại mất lịch sử dù đã lưu bằng JDBC.
+Also test the mapping service across restarts, since regenerating keys arbitrarily causes conversations to lose history even when persisted with JDBC.
 
-## 15. Quyền riêng tư, chi phí và vận hành
+## 15. Privacy, Cost, and Operations
 
-Phân vùng dữ liệu phải nhất quán ở mọi lớp, không chỉ trong một hàm tạo conversation ID:
+Data partitioning must remain consistent across every layer, not only inside a conversation ID generator:
 
-| Chủ đề | Nguyên tắc |
+| Topic | Principle |
 | --- | --- |
-| **Định danh** | Dùng ID ổn định do server quản lý; tránh dựa trên tên người dùng hoặc nhãn thread |
-| **Phân quyền** | Xác thực tenant/user, kiểm tra quyền trước khi đọc/ghi/xóa |
-| **Lưu trữ** | Repository có thể chung DB nhưng không được dùng chung key sai phạm vi |
-| **Vector Store** | Filter theo tenant, scope, user/thread và ACL nguồn |
-| **Quyền riêng tư** | Không ghi nguyên văn Prompt, Message nhạy cảm hoặc token bí mật vào log tùy tiện |
-| **Lưu giữ dữ liệu** | Có chính sách thời hạn lưu và xóa cho ChatMemory, transcript, Vector Store, backup |
-| **Chi phí** | Đo token, số Message, kích thước retrieval và độ trễ theo thread/tenant |
-| **Tính nhất quán** | Một mapping bền vững dùng chung cho REST, websocket, streaming, batch và clear |
+| **Identity** | Use server-managed stable IDs; avoid relying on usernames or thread labels |
+| **Authorization** | Authenticate tenant/user and check permissions before read/write/delete |
+| **Storage** | Repositories may share a DB, but must never share out-of-scope keys |
+| **Vector Store** | Filter by tenant, scope, user/thread, and source ACL |
+| **Privacy** | Do not log raw Prompts, sensitive Messages, or secret tokens |
+| **Data retention** | Define retention and deletion policies for `ChatMemory`, transcripts, Vector Store, and backups |
+| **Cost** | Measure tokens, Message counts, retrieval size, and latency per thread/tenant |
+| **Consistency** | One persistent mapping shared across REST, WebSocket, streaming, batch, and clear |
 
-Đặc biệt, dữ kiện vừa được thêm lại vào Prompt có thể được chuyển cho nhà cung cấp ChatModel. Việc ứng dụng lưu được dữ liệu không đồng nghĩa nó được phép dùng lại dữ liệu ấy cho bất cứ người dùng hoặc mục đích nào.
+In particular, facts re-injected into a Prompt may be transmitted to the `ChatModel` provider. Just because an application stored data does not mean it is permitted to reuse that data for any user or purpose.
 
-Không nên dùng cùng một HashMap mutable ở service singleton để đặt conversation ID cho mọi request; hãy truyền key bằng tham số **theo từng lời gọi ChatClient** để tránh request này ghi đè ngữ cảnh request khác.
+Do not use a shared mutable `HashMap` in a singleton service to hold conversation IDs across requests; pass the key as a **per-call `ChatClient` parameter** so one request never overwrites another request's context.
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Hands-On Exercise
 
-Hãy xây dựng chatbot Spring AI có nhiều tenant, ChatClient dùng chung và Memory Advisor.
+Build a Spring AI chatbot supporting multiple tenants, a shared `ChatClient`, and Memory Advisor.
 
-**Giai đoạn A — Thiết kế định danh**
+**Phase A — Identity Design**
 
-1. Tạo tenant Alpha, Beta; mỗi tenant có hai người dùng và hai thread.
-2. Chọn chiến lược key: namespace chuẩn hóa hoặc opaque UUID duy nhất.
-3. Thiết kế mapping tenant/thread → memoryKey lưu trong database.
-4. Tạo quyền đọc, ghi, xóa cho mỗi user; thêm ít nhất một thread nhóm.
+1. Create tenants Alpha and Beta; give each tenant two users and two threads.
+2. Choose a key strategy: normalized namespace or unique opaque UUID.
+3. Design a tenant/thread → `memoryKey` mapping persisted in a database.
+4. Define read, write, and delete permissions per user; include at least one group thread.
 
-**Giai đoạn B — Kết nối ChatClient**
+**Phase B — Connecting `ChatClient`**
 
-1. Cấu hình MessageChatMemoryAdvisor với ChatMemory và repository.
-2. Viết ThreadDirectory kiểm tra quyền trước khi trả memoryKey.
-3. Gửi hai lượt cùng thread và xác minh lịch sử được tiếp tục.
-4. Chuyển sang thread khác cùng user, xác minh không trộn dữ liệu.
-5. Gửi request từ thành viên thứ hai của thread nhóm, xác minh cùng ngữ cảnh khi được cấp quyền.
+1. Configure `MessageChatMemoryAdvisor` with `ChatMemory` and a repository.
+2. Implement `ThreadDirectory` checking permissions before returning `memoryKey`.
+3. Send two turns on the same thread and verify history continues.
+4. Switch to another thread of the same user and verify no data mixes.
+5. Send a request from a second member of the group thread and verify shared context when authorized.
 
-**Giai đoạn C — Kiểm tra bảo mật**
+**Phase C — Security Verification**
 
-1. Gửi request của tenant Alpha tới thread của Beta và xác minh bị từ chối.
-2. Thử dùng user có quyền hỏi để xóa bộ nhớ khi không có quyền clear.
-3. Kiểm tra tài liệu Vector Store chỉ truy xuất trong phạm vi phù hợp.
-4. Thử một sở thích cá nhân và xác minh nó không bị tiết lộ cho thành viên khác trong thread nhóm.
-5. Xóa bộ nhớ một thread và kiểm tra thread khác vẫn giữ dữ liệu.
+1. Send a request from tenant Alpha to Beta's thread and verify rejection.
+2. Have a user with ask permission attempt to clear memory without clear permission.
+3. Verify Vector Store documents are retrieved only within the authorized scope.
+4. Test a personal preference and verify it is not disclosed to another member of a group thread.
+5. Clear one thread's memory and verify other threads retain their data.
 
-**Giai đoạn D — Tính nhất quán và chi phí**
+**Phase D — Consistency and Cost**
 
-1. Chuyển sang JDBC repository, restart ứng dụng và so sánh mapping memoryKey.
-2. Mô phỏng hai request cùng thread đồng thời, xác định quy tắc xử lý thứ tự.
-3. Mô phỏng thu hồi quyền hoặc clear khi request cũ vẫn chạy.
-4. Đo token Prompt, số Message lịch sử và độ trễ với nhiều mức cửa sổ khác nhau.
+1. Switch to a JDBC repository, restart the application, and verify the `memoryKey` mapping.
+2. Simulate two concurrent requests on the same thread and define the ordering policy.
+3. Simulate revoking permission or calling `clear` while an older request is still running.
+4. Measure Prompt tokens, history Message counts, and latency across different window sizes.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao user ID không nên là conversation ID dùng chung cho mọi thread của người đó?
-2. Vì sao hai tenant có cùng thread ID vẫn phải có hai memoryKey khác nhau?
-3. UUID khó đoán có thay thế được phân quyền không?
-4. Trong thread nhóm, key có chứa user ID có thể gây vấn đề gì?
-5. Cần kiểm tra những quyền nào trước khi gọi ChatMemory.get, add và clear?
-6. Vì sao memoryKey phải được lưu bền vững giữa các request và lần restart?
-7. Vì sao JDBC repository không tự bảo đảm cách ly tenant nếu key bị dùng sai?
-8. Làm thế nào phân biệt ký ức cá nhân với lịch sử thread nhóm khi dùng Vector Store?
-9. Tại sao cùng memoryKey không đồng nghĩa các request được xử lý tuần tự?
-10. ChatMemory.clear có xóa luôn transcript, Vector Store và backup không?
+1. Why should a user ID not serve as a shared conversation ID for all of that user's threads?
+2. Why must two tenants with the same thread ID still have two distinct `memoryKey`s?
+3. Can an unguessable UUID replace authorization checks?
+4. In a group thread, what problem can arise if the key embeds a user ID?
+5. Which permissions must be checked before calling `ChatMemory.get`, `add`, and `clear`?
+6. Why must `memoryKey` be persisted across requests and restarts?
+7. Why does a JDBC repository not automatically guarantee tenant isolation if keys are misused?
+8. How do you distinguish personal memories from group thread history when using a Vector Store?
+9. Why does sharing a `memoryKey` not automatically serialize concurrent requests?
+10. Does `ChatMemory.clear` also wipe transcripts, Vector Store entries, and backups?
 
-**Ghi nhớ:** hãy coi conversation ID là **địa chỉ bộ nhớ của một hội thoại logic**, còn tenant và user là **thông tin để quyết định quyền sử dụng địa chỉ ấy**. Trong Spring AI, ứng dụng nên ánh xạ tenant/thread sang memoryKey ổn định, duy nhất, do server quản lý; kiểm tra quyền trước khi cho Memory Advisor đọc hoặc ghi; và phân biệt lịch sử chung của thread, sở thích cá nhân và ký ức ngữ nghĩa trong Vector Store. Đó là nền tảng để chatbot nhớ đúng người, đúng hội thoại và đúng phạm vi dữ liệu được phép sử dụng.
+**Remember:** treat a conversation ID as **the memory address of a logical conversation**, while tenant and user are **the credentials used to determine who is permitted to access that address**. In Spring AI, the application should map tenant/thread to a stable, unique, server-managed `memoryKey`; verify permissions before letting Memory Advisor read or write; and separate shared thread history, personal preferences, and Vector Store semantic memories. That is the foundation for a chatbot that remembers the right person, the right conversation, and the right authorized data scope.

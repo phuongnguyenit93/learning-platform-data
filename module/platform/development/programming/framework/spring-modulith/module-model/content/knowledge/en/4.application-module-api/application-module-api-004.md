@@ -1,14 +1,14 @@
-# Đọc direct dependencies và all dependencies
+# Reading Direct Dependencies and All Dependencies
 
-Khi thiết kế modular monolith, một module thường cần sử dụng API của một số module khác. Để hiểu mức độ liên kết giữa các phần của ứng dụng, cần biết module đang phụ thuộc trực tiếp vào đâu và còn phụ thuộc gián tiếp vào những module nào thông qua các module trung gian. Spring Modulith cung cấp hai góc nhìn này qua `getDirectDependencies()` và `getAllDependencies()` trên `ApplicationModule`.
+When designing a modular monolith, a module often needs to use the APIs of several other modules. To understand the level of coupling between parts of the application, you need to know which modules a given module depends on directly and which additional modules it depends on indirectly through intermediate modules. Spring Modulith provides these two views via `getDirectDependencies()` and `getAllDependencies()` on `ApplicationModule`.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, việc đọc các quan hệ phụ thuộc giúp xác định ranh giới nghiệp vụ, API công khai và tác động lan truyền khi một module thay đổi. Bài học này tập trung vào cách đọc hai tập phụ thuộc, hiểu chúng trên đồ thị module và sử dụng kết quả khi rà soát kiến trúc.
+Within `SPRING_MODULITH_MODULE_MODEL`, reading dependency relationships helps identify business boundaries, public APIs, and cascading impact when a module changes. This lesson focuses on how to read these two dependency sets, understand them on the module graph, and apply the results during architecture reviews.
 
-## 1. Phụ thuộc giữa các application module
+## 1. Dependencies Between Application Modules
 
-Một module phụ thuộc vào module khác khi mã của nó sử dụng một thành phần được module kia công bố, chẳng hạn một interface, lớp hoặc hợp đồng sự kiện. Ví dụ, `order` sử dụng API của `inventory` để kiểm tra tồn kho trước khi tạo đơn hàng. Khi đó, ta có quan hệ phụ thuộc trực tiếp từ `order` đến `inventory`.
+A module depends on another module when its code uses a component exposed by that other module, such as an interface, class, or event contract. For example, `order` uses the API of `inventory` to check stock availability before creating an order. In that case, there is a direct dependency from `order` to `inventory`.
 
-Hãy hình dung các module như những đỉnh của một đồ thị có hướng. Mũi tên từ module A đến module B có nghĩa là A phụ thuộc vào B:
+Picture the modules as vertices of a directed graph. An arrow from module A to module B means A depends on B:
 
 ```mermaid
 flowchart LR
@@ -18,18 +18,18 @@ flowchart LR
     Payment --> Fraud["fraud"]
 ```
 
-Trong đồ thị này, `order` sử dụng trực tiếp `inventory` và `payment`. Bản thân `inventory` lại sử dụng `catalog`, còn `payment` sử dụng `fraud`. Vì vậy, từ góc nhìn của `order`, có hai module phụ thuộc trực tiếp và bốn module có thể đi tới theo các đường phụ thuộc, tính cả hai module trực tiếp.
+In this graph, `order` directly uses `inventory` and `payment`. `inventory` itself uses `catalog`, and `payment` uses `fraud`. Therefore, from the perspective of `order`, there are two directly depended-on modules and four modules reachable along dependency paths, including the two direct ones.
 
-Đồ thị giúp phân biệt hai câu hỏi:
+The graph helps distinguish two questions:
 
-- **Direct dependencies:** Module này có quan hệ phụ thuộc trực tiếp với những module nào?
-- **All dependencies:** Nếu lần theo các quan hệ phụ thuộc từ module này qua những module trung gian, có thể đi tới những module nào?
+- **Direct dependencies:** Which modules does this module have a direct dependency relationship with?
+- **All dependencies:** If we follow dependency relationships from this module through intermediate modules, which modules can be reached?
 
-## 2. Direct dependencies là gì?
+## 2. What Are Direct Dependencies?
 
-Direct dependencies là các phụ thuộc xuất phát trực tiếp từ module đang xét. Một quan hệ được xem là trực tiếp khi mã hoặc cấu trúc của module hiện tại tham chiếu đến thành phần thuộc một module khác và tạo ra một cạnh giữa hai module trong mô hình Spring Modulith.
+Direct dependencies are the dependencies originating directly from the module under inspection. A relationship is considered direct when the current module's code or structure references a component belonging to another module and creates an edge between the two modules in the Spring Modulith model.
 
-Với đồ thị ở phần trước:
+Using the graph from the previous section:
 
 ```mermaid
 flowchart LR
@@ -37,31 +37,31 @@ flowchart LR
     Order --> Payment["payment"]
 ```
 
-Các direct dependencies của `order` là `inventory` và `payment`. `catalog` không phải phụ thuộc trực tiếp của `order`, bởi trong ví dụ `order` không tham chiếu API của `catalog`; quan hệ được đi qua `inventory`. Tương tự, `fraud` được tiếp cận thông qua `payment`.
+The direct dependencies of `order` are `inventory` and `payment`. `catalog` is not a direct dependency of `order`, because in this example `order` does not reference the API of `catalog`; the relationship passes through `inventory`. Similarly, `fraud` is reached through `payment`.
 
-Direct dependencies rất hữu ích khi đánh giá mức độ kết nối trực tiếp của một module. Nếu `order` phụ thuộc trực tiếp vào quá nhiều module, nó có thể đang đảm nhiệm quá nhiều trách nhiệm hoặc đang biết quá nhiều chi tiết từ các phần khác của hệ thống.
+Direct dependencies are very useful when evaluating a module's direct coupling. If `order` depends directly on too many modules, it may be taking on too many responsibilities or knowing too many details from other parts of the system.
 
-## 3. All dependencies là gì?
+## 3. What Are All Dependencies?
 
-All dependencies bao gồm các phụ thuộc trực tiếp và các phụ thuộc gián tiếp có thể tiếp cận bằng cách lần theo các module trung gian. Đây là góc nhìn về toàn bộ phạm vi phụ thuộc có thể đi tới từ module đang xét.
+All dependencies include both direct dependencies and indirect dependencies reachable by following intermediate modules. This gives a view of the entire dependency scope reachable from the module under inspection.
 
-Trong đồ thị ví dụ:
+In the example graph:
 
-- `order` phụ thuộc trực tiếp vào `inventory` và `payment`.
-- `inventory` phụ thuộc vào `catalog`, nên `catalog` là phụ thuộc gián tiếp của `order`.
-- `payment` phụ thuộc vào `fraud`, nên `fraud` cũng là phụ thuộc gián tiếp của `order`.
+- `order` depends directly on `inventory` and `payment`.
+- `inventory` depends on `catalog`, so `catalog` is an indirect dependency of `order`.
+- `payment` depends on `fraud`, so `fraud` is also an indirect dependency of `order`.
 
-Do đó, tập all dependencies của `order` bao gồm `inventory`, `payment`, `catalog` và `fraud`. Tập này bao gồm các module trực tiếp cũng như các module nằm ở những bước tiếp theo của đồ thị.
+Consequently, the all dependencies set of `order` includes `inventory`, `payment`, `catalog`, and `fraud`. This set includes direct modules as well as modules further down the graph.
 
-All dependencies giúp hiểu phạm vi ảnh hưởng tiềm tàng. Ví dụ, nếu `catalog` thay đổi một hợp đồng mà `inventory` sử dụng, thay đổi đó có thể ảnh hưởng tới hoạt động của `order` thông qua `inventory`, dù `order` không gọi `catalog` trực tiếp.
+All dependencies help reveal the potential blast radius. For instance, if `catalog` changes a contract used by `inventory`, that change could affect the behavior of `order` through `inventory`, even though `order` does not call `catalog` directly.
 
-Điều này không có nghĩa `order` được phép import API của `catalog`. Việc một module xuất hiện trong all dependencies chỉ cho biết có đường phụ thuộc gián tiếp tới nó. Quyền truy cập API vẫn phải tuân thủ ranh giới công khai và quy tắc phụ thuộc của Spring Modulith.
+This does not mean `order` is allowed to import the API of `catalog`. A module appearing in all dependencies only indicates that an indirect dependency path reaches it. API access rights must still adhere to public boundaries and Spring Modulith dependency rules.
 
-## 4. Đọc direct dependencies và all dependencies bằng API
+## 4. Reading Direct Dependencies and All Dependencies via the API
 
-Spring Modulith mô hình hóa một module bằng `ApplicationModule`. Bạn có thể lấy module từ `ApplicationModules`, sau đó gọi hai phương thức để đọc hai góc nhìn phụ thuộc.
+Spring Modulith models a module using `ApplicationModule`. You can retrieve a module from `ApplicationModules`, then call the two methods to inspect both dependency perspectives.
 
-Ví dụ, giả sử package gốc ứng dụng có lớp `ShopApplication` và module cần kiểm tra có tên `order`:
+For example, suppose the application root package contains the `ShopApplication` class and the module to inspect is named `order`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -84,16 +84,16 @@ class ModuleDependencyReport {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` xây dựng mô hình module từ package của ứng dụng. `getModuleByName("order")` tìm module theo tên. Sau đó:
+`ApplicationModules.of(ShopApplication.class)` builds the module model from the application's packages. `getModuleByName("order")` finds the module by name. Then:
 
-- `getDirectDependencies()` trả về các quan hệ phụ thuộc trực tiếp của module `order`.
-- `getAllDependencies()` trả về các quan hệ phụ thuộc trực tiếp và gián tiếp có thể đi tới từ `order`.
+- `getDirectDependencies()` returns the direct dependency relationships of the `order` module.
+- `getAllDependencies()` returns the direct and indirect dependency relationships reachable from `order`.
 
-Hai phương thức trả về mô hình phụ thuộc của Spring Modulith, không phải danh sách chuỗi tên được tự suy ra từ tên package. Có thể duyệt các phần tử để quan sát thông tin quan hệ mà mô hình ghi nhận. Ví dụ trên dùng `System.out::println` để minh họa cách duyệt; trong ứng dụng thực tế, bạn có thể chuyển kết quả sang định dạng báo cáo phù hợp.
+Both methods return Spring Modulith dependency model objects, not a list of name strings guessed from package names. You can iterate over the elements to inspect the relationship information recorded by the model. The example above uses `System.out::println` to illustrate iteration; in a real application, you can transform the results into an appropriate report format.
 
-### Đọc phụ thuộc của nhiều module
+### Reading Dependencies of Multiple Modules
 
-Bạn có thể áp dụng cùng cách đọc cho các module khác để so sánh mức độ liên kết:
+You can apply the same reading approach to other modules to compare coupling levels:
 
 ```java
 ApplicationModule inventory = modules.getModuleByName("inventory")
@@ -106,23 +106,23 @@ System.out.println("All dependencies of inventory:");
 inventory.getAllDependencies().forEach(System.out::println);
 ```
 
-Trong ví dụ đồ thị trước, `inventory` có `catalog` là phụ thuộc trực tiếp. Nếu `catalog` không phụ thuộc module nào khác trong mô hình, all dependencies của `inventory` cũng chỉ chứa quan hệ tới `catalog`.
+In the earlier graph example, `inventory` has `catalog` as a direct dependency. If `catalog` does not depend on any other modules in the model, the all dependencies of `inventory` also contain only the relationship to `catalog`.
 
-## 5. So sánh hai góc nhìn
+## 5. Comparing the Two Views
 
-| Tiêu chí | Direct dependencies | All dependencies |
+| Criterion | Direct dependencies | All dependencies |
 |---|---|---|
-| Phạm vi | Các quan hệ đi trực tiếp từ module hiện tại | Các quan hệ trực tiếp và gián tiếp có thể đi tới |
-| Câu hỏi trả lời | Module này đang gọi hoặc tham chiếu module nào? | Từ module này có thể lần theo phụ thuộc tới những module nào? |
-| Đồ thị | Các cạnh xuất phát từ đỉnh đang xét | Phần đồ thị có thể tiếp cận từ đỉnh đang xét |
-| Mục đích | Đánh giá coupling trực tiếp và quy tắc phụ thuộc | Hiểu phạm vi ảnh hưởng và chuỗi phụ thuộc |
-| Rủi ro khi đọc sai | Bỏ sót phụ thuộc gián tiếp trong đánh giá tác động | Nhầm module gián tiếp thành API mà module hiện tại được phép sử dụng |
+| Scope | Relationships going directly out from the current module | Reachable direct and indirect relationships |
+| Question answered | Which modules is this module calling or referencing? | Which modules can be reached by tracing dependencies from this module? |
+| Graph view | Outgoing edges from the vertex under inspection | Subgraph reachable from the vertex under inspection |
+| Purpose | Evaluating direct coupling and dependency rules | Understanding blast radius and dependency chains |
+| Risk when misread | Missing indirect dependencies during impact analysis | Mistaking an indirect module for an API the current module is allowed to use |
 
-Một cách nhớ đơn giản: direct dependencies trả lời “tôi phụ thuộc trực tiếp vào ai?”, còn all dependencies trả lời “nếu đi tiếp qua các module tôi phụ thuộc, tôi có thể chạm tới những module nào?”.
+A simple rule of thumb: direct dependencies answer "who do I depend on directly?", while all dependencies answer "if I keep walking through the modules I depend on, which modules can I reach?".
 
-## 6. Ví dụ phân tích một thay đổi
+## 6. Example Impact Analysis of a Change
 
-Giả sử hệ thống có các quan hệ sau:
+Suppose a system has the following relationships:
 
 ```mermaid
 flowchart TD
@@ -133,53 +133,53 @@ flowchart TD
     Catalog --> Product["product"]
 ```
 
-Từ góc nhìn `order`:
+From the perspective of `order`:
 
-| Loại quan hệ | Module | Lý do |
+| Relationship Type | Module | Reason |
 |---|---|---|
-| Trực tiếp | `inventory` | `order` sử dụng API tồn kho |
-| Trực tiếp | `payment` | `order` sử dụng API thanh toán |
-| Gián tiếp | `catalog` | `order` đi tới `catalog` qua `inventory` |
-| Gián tiếp | `fraud` | `order` đi tới `fraud` qua `payment` |
-| Gián tiếp | `product` | `order` đi tới `product` qua `inventory` rồi `catalog` |
+| Direct | `inventory` | `order` uses the inventory API |
+| Direct | `payment` | `order` uses the payment API |
+| Indirect | `catalog` | `order` reaches `catalog` via `inventory` |
+| Indirect | `fraud` | `order` reaches `fraud` via `payment` |
+| Indirect | `product` | `order` reaches `product` via `inventory` and then `catalog` |
 
-Nếu `product` thay đổi, `order` có thể chịu ảnh hưởng qua chuỗi `order → inventory → catalog → product`. Đây là thông tin hữu ích khi đánh giá tác động của thay đổi, lập kế hoạch kiểm thử tích hợp hoặc tìm nguyên nhân của một lỗi xuất hiện ở luồng nghiệp vụ đầu cuối.
+If `product` changes, `order` may be affected through the chain `order → inventory → catalog → product`. This information is useful when assessing change impact, planning integration tests, or tracking down the root cause of a bug appearing in an end-to-end business flow.
 
-Tuy nhiên, `order` nên tiếp tục giao tiếp qua API của `inventory` và `payment`. Không nên tạo import trực tiếp từ `order` tới `catalog` hoặc `product` chỉ vì hai module đó xuất hiện trong all dependencies. Nếu `order` thực sự cần một khả năng thuộc `catalog`, hãy xem xét lại quyền sở hữu trách nhiệm và thiết kế một hợp đồng phụ thuộc trực tiếp có chủ đích.
+However, `order` should continue communicating through the APIs of `inventory` and `payment`. You should not introduce a direct import from `order` to `catalog` or `product` just because those two modules appear in all dependencies. If `order` genuinely needs a capability belonging to `catalog`, re-examine responsibility ownership and design an intentional direct dependency contract.
 
-## 7. Ứng dụng kết quả khi thiết kế kiến trúc
+## 7. Applying the Results in Architecture Design
 
-### Kiểm soát coupling trực tiếp
+### Controlling Direct Coupling
 
-Đọc direct dependencies để xem một module có quá nhiều cạnh đi ra hay không. Một module phụ thuộc trực tiếp vào nhiều module khác có thể đang điều phối quá nhiều nghiệp vụ, hoặc API của các module khác chưa được thiết kế theo nhu cầu hợp lý.
+Inspect direct dependencies to see whether a module has too many outgoing edges. A module depending directly on many other modules may be orchestrating too much business logic, or the APIs of other modules may not be shaped around reasonable needs.
 
-Số lượng phụ thuộc không tự động chứng minh thiết kế sai. Một module điều phối quy trình nghiệp vụ có thể cần nhiều cộng tác viên. Hãy xem xét ý nghĩa của từng phụ thuộc, mức ổn định của hợp đồng và liệu quan hệ đó có đúng với trách nhiệm nghiệp vụ hay không.
+A high dependency count does not automatically prove a bad design. A module orchestrating a business workflow may require several collaborators. Examine the meaning of each dependency, contract stability, and whether the relationship aligns with business responsibilities.
 
-### Đánh giá phạm vi ảnh hưởng
+### Assessing Impact Scope
 
-Đọc all dependencies để xác định những module có thể bị ảnh hưởng qua nhiều bước phụ thuộc. Khi một module nền tảng thay đổi, thông tin này giúp nhóm phát triển nhận diện các luồng cần xem xét và các vùng cần kiểm thử.
+Inspect all dependencies to identify modules that could be impacted across multiple dependency hops. When a foundational module changes, this information helps the development team identify flows to review and areas to test.
 
-All dependencies là một góc nhìn về khả năng tiếp cận trong đồ thị, không phải kết luận rằng mọi module trong tập đều chắc chắn bị ảnh hưởng bởi mọi thay đổi. Mức độ ảnh hưởng thực tế còn phụ thuộc vào hợp đồng nào thay đổi và đường phụ thuộc có sử dụng hợp đồng đó hay không.
+All dependencies provide a view of graph reachability, not a guarantee that every module in the set is definitely affected by every change. Actual impact depends on which contract changed and whether the dependency path uses that contract.
 
-### Phát hiện chuỗi phụ thuộc quá sâu
+### Detecting Overly Deep Dependency Chains
 
-Một chuỗi như `order → inventory → catalog → product` có thể hợp lý nếu phản ánh các ranh giới nghiệp vụ ổn định. Nhưng nếu module điều phối phải đi qua nhiều tầng để lấy dữ liệu hoặc gọi chức năng không thuộc trách nhiệm của nó, cần xem lại cách phân chia trách nhiệm và API.
+A chain like `order → inventory → catalog → product` can be reasonable if it reflects stable business boundaries. However, if an orchestrating module has to traverse many layers to fetch data or invoke functionality outside its responsibility, you should revisit how responsibilities and APIs are split.
 
-### Giữ phụ thuộc có hướng rõ ràng
+### Keeping Dependencies Clearly Directed
 
-Direct dependencies giúp nhận ra cạnh nào được khai báo trực tiếp giữa hai module. All dependencies giúp nhìn thấy các đường đi dài hơn. Khi kết hợp hai góc nhìn, nhóm phát triển có thể phát hiện các quan hệ vòng, các tầng phụ thuộc khó hiểu và những module đang trở thành điểm tập trung của quá nhiều luồng.
+Direct dependencies help reveal which edges are declared directly between two modules. All dependencies help reveal longer paths. Combining both perspectives allows the team to spot cyclic relationships, confusing dependency layers, and modules that are becoming hubs for too many flows.
 
-## 8. Những điều cần lưu ý
+## 8. Important Caveats
 
-- **All dependencies không phải toàn bộ module của ứng dụng.** Nó chỉ bao gồm những module có thể đi tới từ module đang xét theo các quan hệ phụ thuộc trong mô hình.
-- **Phụ thuộc gián tiếp không tự tạo quyền truy cập.** Module A phụ thuộc B, B phụ thuộc C không có nghĩa A được phép sử dụng trực tiếp API của C.
-- **Hai tập phụ thuộc phục vụ các câu hỏi khác nhau.** Dùng direct dependencies để đọc coupling trực tiếp; dùng all dependencies để xem phạm vi tiếp cận và tác động tiềm tàng.
-- **Kết quả phụ thuộc vào mô hình được Spring Modulith phát hiện.** Các quan hệ phải được thể hiện trong mã và cấu trúc package để công cụ nhận diện; một sơ đồ kiến trúc tự viết không tự động trở thành dependency trong mô hình.
-- **Không đánh giá chất lượng module chỉ bằng số lượng.** Cần kết hợp số lượng quan hệ với trách nhiệm nghiệp vụ, mức độ ổn định của API và hướng phụ thuộc.
+- **All dependencies are not every module in the application.** They only include modules reachable from the inspected module via dependency relationships in the model.
+- **Indirect dependencies do not automatically grant access rights.** Module A depending on B and B depending on C does not mean A is allowed to use C's API directly.
+- **The two dependency sets answer different questions.** Use direct dependencies to inspect direct coupling; use all dependencies to view reachability and potential impact.
+- **Results depend on the model discovered by Spring Modulith.** Relationships must be expressed in code and package structure for the tool to detect them; a hand-drawn architecture diagram does not automatically become a dependency in the model.
+- **Do not judge module quality by count alone.** Combine relationship counts with business responsibilities, API stability, and dependency direction.
 
-## 9. Kiểm chứng mô hình module
+## 9. Verifying the Module Model
 
-Sau khi đọc các quan hệ, hãy kiểm tra mô hình kiến trúc bằng `ApplicationModules.verify()`:
+After inspecting the relationships, verify the architecture model with `ApplicationModules.verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -194,23 +194,23 @@ class ModularityTests {
 }
 ```
 
-Phương thức `verify()` kiểm tra các quy tắc module mà Spring Modulith hỗ trợ, bao gồm việc truy cập package nội bộ và các phụ thuộc không hợp lệ theo cấu hình. Việc đọc direct và all dependencies giúp hiểu mô hình; `verify()` giúp thực thi các quy tắc kiến trúc đã đặt ra.
+The `verify()` method checks the module rules supported by Spring Modulith, including accessing internal packages and invalid dependencies according to configuration. Reading direct and all dependencies helps you understand the model; `verify()` enforces the defined architectural rules.
 
-Khi có lỗi, hãy xác định module nguồn, module đích và hợp đồng được tham chiếu. Sau đó quyết định nên công bố một API phù hợp, điều chỉnh hướng phụ thuộc hay thay đổi trách nhiệm nghiệp vụ. Tránh thêm phụ thuộc trực tiếp chỉ để vượt qua một lỗi kiểm tra mà chưa hiểu nguyên nhân.
+When a failure occurs, identify the source module, target module, and referenced contract. Then decide whether to expose an appropriate API, adjust the dependency direction, or shift business responsibilities. Avoid adding a direct dependency merely to make a check pass without understanding the underlying cause.
 
-## 10. Checklist đọc dependency
+## 10. Dependency Reading Checklist
 
-- [ ] Xác định đúng module cần phân tích bằng tên module.
-- [ ] Đọc `getDirectDependencies()` để biết các module mà nó phụ thuộc trực tiếp.
-- [ ] Đọc `getAllDependencies()` để thấy các module có thể đi tới qua nhiều bước.
-- [ ] Phân biệt rõ cạnh trực tiếp với đường phụ thuộc gián tiếp.
-- [ ] Không xem sự hiện diện trong all dependencies là quyền import API.
-- [ ] Dùng direct dependencies để rà soát coupling và quy tắc phụ thuộc.
-- [ ] Dùng all dependencies để xem xét phạm vi ảnh hưởng khi thay đổi.
-- [ ] Chạy `ApplicationModules.verify()` để kiểm tra các quy tắc kiến trúc.
+- [ ] Identify the exact module to analyze by module name.
+- [ ] Read `getDirectDependencies()` to see the modules it depends on directly.
+- [ ] Read `getAllDependencies()` to see the modules reachable across multiple hops.
+- [ ] Clearly distinguish direct edges from indirect dependency paths.
+- [ ] Do not treat presence in all dependencies as permission to import an API.
+- [ ] Use direct dependencies to review coupling and dependency rules.
+- [ ] Use all dependencies to assess the impact scope of changes.
+- [ ] Run `ApplicationModules.verify()` to check architectural rules.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`getDirectDependencies()` cho biết các quan hệ phụ thuộc trực tiếp của một `ApplicationModule`. `getAllDependencies()` mở rộng góc nhìn tới các phụ thuộc gián tiếp có thể đi tới qua những module trung gian. Hai phương thức giúp nhìn cùng một mô hình ở hai mức: các cạnh ngay cạnh module hiện tại và toàn bộ phạm vi phụ thuộc có thể tiếp cận.
+`getDirectDependencies()` shows the direct dependency relationships of an `ApplicationModule`. `getAllDependencies()` broadens the view to indirect dependencies reachable through intermediate modules. These two methods let you view the same model at two levels: the edges immediately adjacent to the current module and the entire reachable dependency scope.
 
-Khi sử dụng đúng hai góc nhìn, nhóm phát triển có thể đánh giá coupling trực tiếp, hiểu chuỗi phụ thuộc và ước lượng phạm vi ảnh hưởng của thay đổi. Kết quả cần được đọc cùng ranh giới API công khai và kiểm chứng bằng `ApplicationModules.verify()` để duy trì kiến trúc modular monolith rõ ràng.
+When used properly, both perspectives help the team evaluate direct coupling, understand dependency chains, and estimate the blast radius of changes. The results should be read alongside public API boundaries and verified with `ApplicationModules.verify()` to maintain a clean modular monolith architecture.

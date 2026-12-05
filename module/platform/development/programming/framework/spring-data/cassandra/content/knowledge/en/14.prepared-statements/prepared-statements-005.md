@@ -1,42 +1,42 @@
-# Phân biệt giá trị null với tham số UNSET
+# Distinguishing null Values from UNSET Parameters
 
-Trong **Apache Cassandra**, hai thao tác có vẻ giống nhau ở tầng Java lại mang ý nghĩa rất khác nhau khi ghi dữ liệu: **bind `null`** và **để tham số ở trạng thái `UNSET`**. Với prepared statement, lựa chọn này quyết định một cột bị **xóa giá trị** hay **được giữ nguyên**.
+In **Apache Cassandra**, two operations that look similar at the Java layer carry very different meanings when writing data: **binding `null`** and **leaving a parameter `UNSET`**. With prepared statements, this choice determines whether a column's value is **deleted** or **left untouched**.
 
-Điểm khác biệt đặc biệt quan trọng khi ứng dụng **Spring Data Cassandra** triển khai API cập nhật một phần (`PATCH`), dùng `CqlSession` với prepared statement, hoặc kết hợp repository/`CassandraTemplate` với các thao tác CQL tùy chỉnh. Một lỗi nhỏ trong cách bind có thể khiến cột đang chứa dữ liệu bị xóa ngoài ý muốn, tạo tombstone hoặc khiến yêu cầu cập nhật không thực hiện đúng ý định.
+This distinction becomes especially critical when a **Spring Data Cassandra** application implements partial update (`PATCH`) APIs, uses `CqlSession` with prepared statements, or combines repositories/`CassandraTemplate` with custom CQL operations. A minor mistake in binding can unexpectedly wipe out existing column data, generate tombstones, or fail to apply the intended update.
 
-Bài thuộc chương **Prepared statement**. Chúng ta sẽ phân biệt ba trạng thái *có giá trị, null và UNSET*; giải thích tác động của chúng trong `INSERT`/`UPDATE`; minh họa API Cassandra Java Driver 4; thiết kế request PATCH; và kiểm tra hành vi thực tế trên bảng Cassandra.
+This lesson belongs to the **Prepared statement** chapter. We will distinguish the three states (*concrete value, null, and UNSET*), explain their impact in `INSERT`/`UPDATE`, demonstrate the Cassandra Java Driver 4 API, design a `PATCH` request contract, and verify actual behavior on a Cassandra table.
 
-> **Thông điệp chính:** Đối với một cột dữ liệu thông thường trong mutation Cassandra, **giá trị cụ thể** nghĩa là ghi giá trị đó, **`null`** thường nghĩa là xóa giá trị bằng tombstone, còn **`UNSET`** nghĩa là *không áp dụng phép ghi lên cột ấy*. `UNSET` không phải một giá trị được lưu trong database.
+> **Key message:** For a regular data column in a Cassandra mutation, a **concrete value** writes that value, **`null`** typically deletes the value using a tombstone, and **`UNSET`** means *do not apply any write to that column*. `UNSET` is not a value stored in the database.
 
-## 1. Tại sao phải phân biệt ba trạng thái?
+## 1. Why distinguish all three states?
 
-Giả sử bảng chi tiết đơn hàng đang có dữ liệu:
+Suppose an order details table currently holds:
 
 | tenant_id | order_id | status | delivery_note |
 | --- | --- | --- | --- |
-| `t1` | `o1` | `PENDING` | `Giao sau 18:00` |
+| `t1` | `o1` | `PENDING` | `Deliver after 18:00` |
 
-Service nhận request “chỉ cập nhật trạng thái thành `PAID`”. Có ba cách diễn giải cho cột `delivery_note`:
+The service receives a request to "only update status to `PAID`." There are three possible interpretations for `delivery_note`:
 
-1. **Giữ nguyên:** client không cung cấp `delivery_note`, nên sau cập nhật vẫn là `Giao sau 18:00`.
-2. **Xóa:** client chủ động gửi `delivery_note: null` với ý nghĩa bỏ ghi chú.
-3. **Đổi giá trị:** client gửi `delivery_note: "Giao trước 20:00"`.
+1. **Preserve:** the client did not provide `delivery_note`, so after the update it remains `Deliver after 18:00`.
+2. **Clear:** the client explicitly sent `delivery_note: null` intending to remove the note.
+3. **Replace value:** the client sent `delivery_note: "Deliver before 20:00"`.
 
-Nếu code không phân biệt *field vắng mặt* với *field xuất hiện có giá trị null*, cả hai trường hợp đầu có thể bị gộp thành một biến Java `null`. Khi bind `null` vào prepared statement của Cassandra, ứng dụng có thể **xóa ghi chú ngay cả khi client chỉ muốn cập nhật status**.
+If the code does not distinguish an *absent field* from a *present field with value null*, both of the first two cases collapse into a Java `null`. Binding `null` into a Cassandra prepared statement would **delete the note even when the client only meant to update the status**.
 
-### Bảng ý nghĩa cần thuộc
+### Semantics table to remember
 
-| Trạng thái bound value | Tác động lên regular column đang có | Ví dụ |
+| Bound value state | Effect on an existing regular column | Example |
 | --- | --- | --- |
-| **Giá trị cụ thể** | Ghi/ghi đè theo semantics Cassandra | `"PAID"`, `125000.00` |
-| **`null`** | Xóa giá trị của cột tại write timestamp, thường sinh tombstone | Xóa `delivery_note` |
-| **`UNSET`** | Bỏ qua cột trong mutation; không thay giá trị hiện hữu | Giữ nguyên `delivery_note` |
+| **Concrete value** | Writes/overwrites per Cassandra semantics | `"PAID"`, `125000.00` |
+| **`null`** | Deletes the column's value at the write timestamp, typically creating a tombstone | Clear `delivery_note` |
+| **`UNSET`** | Omits the column from the mutation; leaves the existing value intact | Preserve `delivery_note` |
 
-Bảng này mô tả **tham số ghi của prepared statement** trong trường hợp thông thường. `NULL` trong truy vấn đọc, trường khóa chính, điều kiện LWT, collection hoặc các tham số đặc biệt có ràng buộc riêng. Không được suy rằng `UNSET` có thể được dùng ở mọi vị trí của CQL.
+This table describes **write parameters of prepared statements** in standard cases. `NULL` in read queries, primary key fields, LWT conditions, collections, or special parameters has its own constraints. Never assume `UNSET` can be used in every CQL position.
 
-## 2. CQL schema mẫu và dữ liệu ban đầu
+## 2. Sample CQL schema and initial data
 
-Ta dùng một bảng được thiết kế để đọc/ghi theo định danh đơn hàng:
+We will use a table designed to read and write by order identifier:
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_ks.orders_by_id (
@@ -50,14 +50,14 @@ CREATE TABLE IF NOT EXISTS orders_ks.orders_by_id (
 );
 ```
 
-Trong bảng này:
+In this table:
 
-- `(tenant_id, order_id)` là **composite partition key**; cả hai giá trị phải có khi ghi hoặc truy vấn một đơn.
-- `status`, `delivery_note`, `total_amount`, `updated_at` là **regular columns**.
-- Bảng chỉ minh họa thao tác; `orders_ks` phải tồn tại trước và có replication strategy/RF phù hợp môi trường.
-- Các câu `UPDATE` theo key bên dưới không quét nhiều partition; việc chọn key đúng là điều kiện riêng với việc bind `null` hoặc `UNSET`.
+- `(tenant_id, order_id)` is the **composite partition key**; both values must be provided when writing or querying an order.
+- `status`, `delivery_note`, `total_amount`, and `updated_at` are **regular columns**.
+- This table is for illustration only; `orders_ks` must already exist with a replication strategy and RF suitable for your environment.
+- The key-based `UPDATE` statements below do not scan multiple partitions; picking the right key is a separate concern from binding `null` or `UNSET`.
 
-Tạo dữ liệu thử nghiệm trong một keyspace dành riêng cho học tập:
+Create test data in a dedicated learning keyspace:
 
 ```sql
 INSERT INTO orders_ks.orders_by_id (
@@ -71,13 +71,13 @@ INSERT INTO orders_ks.orders_by_id (
     11111111-1111-1111-1111-111111111111,
     22222222-2222-2222-2222-222222222222,
     'PENDING',
-    'Giao sau 18:00',
+    'Deliver after 18:00',
     125000.00,
     '2026-11-25T03:00:00Z'
 );
 ```
 
-Đọc lại:
+Read it back:
 
 ```sql
 SELECT status, delivery_note, total_amount, updated_at
@@ -86,11 +86,11 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Trong các phần tiếp theo, giả sử giá trị ban đầu của `delivery_note` là `Giao sau 18:00`. Đây là tiền đề quan trọng: khi thử `UNSET`, ta cần một giá trị có sẵn để chứng minh nó **không bị thay đổi**.
+In the following sections, assume the initial `delivery_note` is `Deliver after 18:00`. This prerequisite matters: when testing `UNSET`, we need a pre-existing value to prove it **remains unchanged**.
 
-## 3. Prepared statement và bound statement nằm ở đâu?
+## 3. Where do prepared statements and bound statements fit?
 
-Prepared statement là một **mẫu truy vấn có bind markers**. Ví dụ:
+A prepared statement is a **query template with bind markers**. For example:
 
 ```sql
 UPDATE orders_ks.orders_by_id
@@ -98,36 +98,36 @@ SET status = ?, delivery_note = ?
 WHERE tenant_id = ? AND order_id = ?;
 ```
 
-Quá trình sử dụng có hai bước:
+Usage follows two steps:
 
-1. **Prepare:** driver gửi/đăng ký mẫu CQL và nhận metadata của các bind variables.
-2. **Bind + execute:** mỗi lần chạy, ứng dụng cung cấp giá trị hoặc tín hiệu UNSET cho những vị trí hợp lệ, rồi thực thi một bound statement.
+1. **Prepare:** the driver sends/registers the CQL template and receives metadata for the bind variables.
+2. **Bind + execute:** on each execution, the application supplies values or an `UNSET` signal for valid positions, then executes a bound statement.
 
 ```mermaid
 flowchart TD
-    A["CQL với dấu ?"] --> B["CqlSession.prepare(...)"]
-    B --> C["PreparedStatement tái sử dụng"]
+    A["CQL with ? placeholders"] --> B["CqlSession.prepare(...)"]
+    B --> C["Reusable PreparedStatement"]
     C --> D["BoundStatementBuilder"]
-    D --> E{"Giá trị của regular column?"}
-    E -->|"Có dữ liệu"| F["setString / setBigDecimal / ..."]
-    E -->|"Xóa"| G["setToNull(index)"]
-    E -->|"Không thay đổi"| H["unset(index)"]
+    D --> E{"Value for regular column?"}
+    E -->|"Has data"| F["setString / setBigDecimal / ..."]
+    E -->|"Clear"| G["setToNull(index)"]
+    E -->|"Unchanged"| H["unset(index)"]
     F --> I["BoundStatement"]
     G --> I
     H --> I
     I --> J["session.execute(...)"]
-    J --> K["Cassandra xử lý mutation"]
+    J --> K["Cassandra applies mutation"]
 ```
 
-**`null` và `UNSET` không được phân biệt bằng tên biến Java**. Chúng là hai **trạng thái binding** mà driver có thể biểu diễn cho một parameter của prepared statement. Ví dụ dưới đây dùng API **DataStax/Apache Cassandra Java Driver 4** thường được dùng cùng Spring Boot 3.x/Spring Data Cassandra hiện đại.
+**`null` and `UNSET` are not distinguished by Java variable names**. They are two **binding states** that the driver can represent for a prepared statement parameter. The examples below use the **DataStax/Apache Cassandra Java Driver 4** API commonly paired with Spring Boot 3.x / modern Spring Data Cassandra.
 
-### Bind markers là dữ liệu, không phải cấu trúc CQL
+### Bind markers are data, not CQL structure
 
-Prepared statement an toàn hơn nối chuỗi dữ liệu người dùng trực tiếp vào câu CQL. Tuy nhiên bind marker chủ yếu dành cho **giá trị**: không nên mong `?` thay tên bảng, tên cột hoặc một đoạn `ORDER BY` tùy ý. Những lựa chọn cấu trúc phải được xác nhận từ danh sách hợp lệ trong code.
+Prepared statements are safer than concatenating user data directly into CQL strings. However, bind markers are intended primarily for **values**: do not expect `?` to replace a table name, column name, or arbitrary `ORDER BY` clause. Structural choices must be validated against an approved list in code.
 
-## 4. Java Driver 4: bind giá trị, null và UNSET
+## 4. Java Driver 4: binding values, null, and UNSET
 
-Đoạn code dưới đây thể hiện đủ ba hành vi trên cùng một statement:
+The code below demonstrates all three behaviors on the exact same statement:
 
 ```java
 import java.util.UUID;
@@ -160,10 +160,10 @@ public final class OrderPatchWriter {
 
         BoundStatementBuilder b = update.boundStatementBuilder();
 
-        b.setString(0, newStatus); // Ghi giá trị mới cho status.
-        b.unset(1);                // Giữ nguyên delivery_note.
-        b.setUuid(2, tenantId);    // Partition key: bắt buộc.
-        b.setUuid(3, orderId);     // Partition key: bắt buộc.
+        b.setString(0, newStatus); // Write new value for status.
+        b.unset(1);                // Preserve delivery_note.
+        b.setUuid(2, tenantId);    // Partition key: required.
+        b.setUuid(3, orderId);     // Partition key: required.
 
         BoundStatement statement = b.build();
         session.execute(statement);
@@ -177,7 +177,7 @@ public final class OrderPatchWriter {
         BoundStatementBuilder b = update.boundStatementBuilder();
 
         b.setString(0, newStatus);
-        b.setToNull(1);            // Xóa delivery_note.
+        b.setToNull(1);            // Clear delivery_note.
         b.setUuid(2, tenantId);
         b.setUuid(3, orderId);
 
@@ -193,7 +193,7 @@ public final class OrderPatchWriter {
         BoundStatementBuilder b = update.boundStatementBuilder();
 
         b.setString(0, newStatus);
-        b.setString(1, newNote);   // Ghi giá trị mới.
+        b.setString(1, newNote);   // Write new value.
         b.setUuid(2, tenantId);
         b.setUuid(3, orderId);
 
@@ -202,38 +202,38 @@ public final class OrderPatchWriter {
 }
 ```
 
-**Thứ tự các vị trí bắt đầu từ 0**, theo thứ tự xuất hiện của bind markers `?` trong câu CQL:
+**Positions are 0-indexed**, matching the order of `?` bind markers in the CQL statement:
 
-| Index | Cột/vị trí | Khi bind |
+| Index | Column/position | When binding |
 | --- | --- | --- |
-| `0` | `status = ?` | Giá trị trạng thái mới |
-| `1` | `delivery_note = ?` | `setString`, `setToNull` hoặc `unset` |
-| `2` | `tenant_id = ?` | UUID khóa bắt buộc |
-| `3` | `order_id = ?` | UUID khóa bắt buộc |
+| `0` | `status = ?` | New status value |
+| `1` | `delivery_note = ?` | `setString`, `setToNull`, or `unset` |
+| `2` | `tenant_id = ?` | Required key UUID |
+| `3` | `order_id = ?` | Required key UUID |
 
-Trong code thực tế, nên dùng tên bind marker hoặc một abstraction rõ ràng để giảm sai thứ tự ở statement dài, đồng thời kiểm tra metadata của prepared statement. Không nên thay đổi thứ tự `?` trong CQL mà quên cập nhật code bind.
+In real code, prefer named bind markers or a clean abstraction to reduce ordering mistakes in long statements, while verifying prepared statement metadata. Never reorder `?` in CQL without updating the binding code.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-Giả sử dữ liệu ban đầu là `PENDING / Giao sau 18:00`:
+Assuming initial data is `PENDING / Deliver after 18:00`:
 
-| Phương thức gọi | `status` sau ghi | `delivery_note` sau ghi |
+| Method called | `status` after write | `delivery_note` after write |
 | --- | --- | --- |
-| `changeStatusWithoutTouchingNote(..., "PAID")` | `PAID` | **Giữ `Giao sau 18:00`** |
-| `changeStatusAndClearNote(..., "PAID")` | `PAID` | **Không còn giá trị** |
-| `changeStatusAndSetNote(..., "PAID", "Giao trước 20:00")` | `PAID` | **`Giao trước 20:00`** |
+| `changeStatusWithoutTouchingNote(..., "PAID")` | `PAID` | **Keeps `Deliver after 18:00`** |
+| `changeStatusAndClearNote(..., "PAID")` | `PAID` | **No longer has a value** |
+| `changeStatusAndSetNote(..., "PAID", "Deliver before 20:00")` | `PAID` | **`Deliver before 20:00`** |
 
-Mỗi hàng của bảng là một **kịch bản độc lập bắt đầu từ dữ liệu ban đầu**. Nếu chạy liên tiếp cả ba lệnh, kết quả cuối phải được hiểu theo thứ tự mutation và timestamp, không phải ba trạng thái tồn tại đồng thời.
+Each row in the table represents an **independent scenario starting from the initial data**. If you run all three commands sequentially, the final state depends on mutation order and timestamps, not three states coexisting simultaneously.
 
-### Vì sao tái sử dụng PreparedStatement?
+### Why reuse PreparedStatement?
 
-Một đối tượng `PreparedStatement` có thể được tái sử dụng để tạo nhiều bound statements. Không cần gọi `session.prepare(UPDATE_CQL)` cho mọi đơn hàng. Driver thường có cache prepared statements và tự xử lý một số tình huống reprepare theo cơ chế của nó, nhưng **application code vẫn nên tập trung quản lý các mẫu truy vấn ổn định**.
+One `PreparedStatement` can be reused to build many bound statements. There is no need to call `session.prepare(UPDATE_CQL)` for every order. The driver typically caches prepared statements and handles certain re-prepare scenarios internally, yet **application code should still centralize management of stable query templates**.
 
-Mỗi lần gọi phải tạo/bind trạng thái mới đúng ý định. Tránh chia sẻ một `BoundStatementBuilder` mutable giữa nhiều luồng, vì logic bind của request này có thể ảnh hưởng request khác nếu dùng chung builder.
+Each call must build and bind fresh state as intended. Avoid sharing a mutable `BoundStatementBuilder` across threads, as one request's binding logic would corrupt another's.
 
-## 5. `null` có ý nghĩa gì khi ghi cột trong Cassandra?
+## 5. What does `null` mean when writing a column in Cassandra?
 
-Trong một mutation thông thường, cập nhật cột bằng `null` tương ứng **xóa giá trị của cột**, với metadata xóa được Cassandra theo dõi. Ví dụ CQL trực tiếp:
+In a standard mutation, updating a column with `null` corresponds to **deleting the column's value**, with deletion metadata tracked by Cassandra. Direct CQL example:
 
 ```sql
 UPDATE orders_ks.orders_by_id
@@ -242,52 +242,52 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Hành vi tương ứng khi câu CQL sử dụng bind marker là `setToNull(index)`.
+The equivalent when using a bind marker in CQL is `setToNull(index)`.
 
-### Tombstone là gì?
+### What is a tombstone?
 
-Cassandra sao chép dữ liệu trên nhiều replica. Khi một cột bị xóa, chỉ xóa bytes ngay tại một replica là không đủ: replica đang offline có thể vẫn giữ giá trị cũ, rồi làm giá trị ấy xuất hiện trở lại trong quá trình đồng bộ.
+Cassandra replicates data across multiple replicas. When a column is deleted, merely erasing bytes locally on one replica is insufficient: an offline replica might still hold the old value and cause it to resurrect during synchronization.
 
-Vì vậy Cassandra sử dụng **tombstone** — thông tin đánh dấu xóa theo mô hình phân tán. Tombstone tham gia vào quá trình hòa giải dữ liệu giữa replica, đọc và compaction; việc loại bỏ nó khỏi storage phụ thuộc chính sách và điều kiện an toàn của hệ thống.
+Therefore, Cassandra uses **tombstones**—distributed deletion markers. Tombstones participate in replica reconciliation, reads, and compaction; when they are purged from storage depends on system policies and safety conditions.
 
 ```text
-Trước mutation:
-  delivery_note = "Giao sau 18:00"
+Before mutation:
+  delivery_note = "Deliver after 18:00"
 
 Bind null:
   delivery_note -> deletion marker / tombstone
 
-Đọc ứng dụng:
-  delivery_note -> không còn giá trị (thường thấy null)
+Application read:
+  delivery_note -> no value (typically reads as null)
 
 Storage:
-  tombstone có thể còn tồn tại cho tới khi đủ điều kiện dọn dẹp
+  tombstone may persist until cleanup conditions are satisfied
 ```
 
-Các hệ quả:
+Implications:
 
-- Xóa cột không phải là “cập nhật chuỗi thành rỗng”.
-- Việc `SELECT` trả `null` không chứng minh không có tombstone vật lý.
-- Tạo quá nhiều tombstone, đặc biệt khi liên tục ghi null vào cột không cần thiết, có thể ảnh hưởng đọc và compaction.
-- Tombstone cũ và dữ liệu từ replica chậm hội tụ có các ràng buộc vận hành riêng; không tự ý giảm thời gian lưu tombstone hoặc thay repair policy mà không đánh giá cluster.
+- Deleting a column is not "updating the string to empty."
+- `SELECT` returning `null` does not prove no physical tombstone exists.
+- Generating excessive tombstones—especially by repeatedly writing `null` to columns unnecessarily—can degrade reads and compaction.
+- Stale tombstones and converging slow replicas carry specific operational constraints; never blindly shorten tombstone grace periods or alter repair policies without evaluating the cluster.
 
-### Null khác chuỗi rỗng và collection rỗng
+### Null is different from empty strings and empty collections
 
-| Giá trị Java/ý định | Ý nghĩa mong muốn | Không nên đánh đồng |
+| Java value / intent | Desired meaning | Do not equate with |
 | --- | --- | --- |
-| `""` | Ghi chuỗi rỗng, nếu kiểu CQL hỗ trợ | Không phải xóa cột |
-| `"Giao trước 20:00"` | Ghi giá trị mới | Không phải giữ nguyên |
-| `null` bound vào `delivery_note` | Xóa cột | Không phải UNSET |
-| `UNSET` bound vào `delivery_note` | Không cập nhật cột | Không phải chuỗi rỗng |
-| `Set.of()` | Giá trị collection rỗng, nếu operation/schema cho phép | Không mặc nhiên giống xóa hay UNSET |
+| `""` | Write an empty string, if the CQL type supports it | Not deleting the column |
+| `"Deliver before 20:00"` | Write a new value | Not preserving the old value |
+| `null` bound to `delivery_note` | Delete the column | Not UNSET |
+| `UNSET` bound to `delivery_note` | Do not update the column | Not an empty string |
+| `Set.of()` | Empty collection value, if operation/schema permits | Not automatically the same as delete or UNSET |
 
-Với collection, UDT, counter hoặc các cấu trúc đặc biệt, semantics cụ thể còn phụ thuộc loại statement và cách bind. Hãy kiểm tra với schema thực thay vì suy từ một ví dụ cột `text`.
+With collections, UDTs, counters, or special types, exact semantics also depend on statement kind and binding style. Test against your actual schema rather than generalizing from a `text` column example.
 
-## 6. UNSET thật sự có nghĩa là gì?
+## 6. What does UNSET actually mean?
 
-`UNSET` là trạng thái của **bound variable** dùng để biểu thị rằng ứng dụng **không cung cấp giá trị cập nhật** cho parameter đó. Trong mutation phù hợp, Cassandra bỏ qua assignment tương ứng.
+`UNSET` is a **bound variable** state indicating that the application **is not supplying an update value** for that parameter. In a supported mutation, Cassandra skips that assignment.
 
-Trở lại lệnh:
+Returning to the statement:
 
 ```sql
 UPDATE orders_ks.orders_by_id
@@ -295,7 +295,7 @@ SET status = ?, delivery_note = ?
 WHERE tenant_id = ? AND order_id = ?;
 ```
 
-Nếu bind:
+If we bind:
 
 ```text
 ?0 = "PAID"
@@ -304,25 +304,25 @@ Nếu bind:
 ?3 = order UUID
 ```
 
-thì hiệu ứng mong muốn tương tự **chỉ cập nhật status**, không thay `delivery_note`.
+then the intended effect is equivalent to **updating only status**, without touching `delivery_note`.
 
-**Đây là biểu diễn giả lập của bound values, không phải cú pháp CQL hợp lệ để copy vào `cqlsh`.** `UNSET` là một trạng thái bind do driver cung cấp; không nên viết `SET delivery_note = UNSET` trong câu CQL thông thường rồi coi đó là literal được lưu trữ.
+**This is a conceptual representation of bound values, not valid CQL syntax to paste into `cqlsh`.** `UNSET` is a driver-supplied bind state; you should not write `SET delivery_note = UNSET` in regular CQL thinking it is a stored literal.
 
-### UNSET không tạo dữ liệu mới cho cột đó
+### UNSET creates no new data for that column
 
-- Nếu cột trước đó có giá trị, `UNSET` **giữ nguyên** giá trị.
-- Nếu cột trước đó không có giá trị, `UNSET` **không tự tạo giá trị**.
-- Nếu cột trước đó có TTL, `UNSET` không phải là hành động làm mới TTL của cột ấy.
-- Nếu cột trước đó có tombstone, `UNSET` không “phục hồi” giá trị cũ.
-- Với các mutation khác trong cùng statement, những cột đã bind giá trị vẫn được xử lý theo CQL.
+- If the column previously had a value, `UNSET` **preserves** that value.
+- If the column previously had no value, `UNSET` **does not create a value**.
+- If the column previously had a TTL, `UNSET` does **not** refresh that column's TTL.
+- If the column previously had a tombstone, `UNSET` does **not** "restore" the old value.
+- Other columns in the same statement that do have bound values are processed normally per CQL.
 
-Đây không phải một phép “đọc trước rồi ghi lại giá trị cũ”: Cassandra đơn giản **không ghi mutation cho cột đã UNSET**. Do đó không cần đọc `delivery_note` chỉ để đưa lại cùng chuỗi vào `UPDATE` khi client không muốn đổi nó.
+This is not a "read first and rewrite the old value" operation: Cassandra simply **skips writing a mutation for the UNSET column**. Thus, there is no need to read `delivery_note` just to feed the same string back into `UPDATE` when the client did not change it.
 
-## 7. Ba trạng thái trong PATCH API: absent, null, value
+## 7. Three states in a PATCH API: absent, null, value
 
-Một request JSON thường có ba dạng:
+A JSON request typically takes three forms:
 
-**Không truyền trường:**
+**Field omitted:**
 
 ```json
 {
@@ -330,7 +330,7 @@ Một request JSON thường có ba dạng:
 }
 ```
 
-**Truyền null một cách tường minh:**
+**Explicitly passing null:**
 
 ```json
 {
@@ -339,28 +339,28 @@ Một request JSON thường có ba dạng:
 }
 ```
 
-**Truyền giá trị:**
+**Passing a value:**
 
 ```json
 {
   "status": "PAID",
-  "deliveryNote": "Giao trước 20:00"
+  "deliveryNote": "Deliver before 20:00"
 }
 ```
 
-Cùng một field `deliveryNote` nhưng ý nghĩa theo hợp đồng PATCH được định nghĩa trong bài là:
+For the same `deliveryNote` field, the PATCH contract defined in this lesson maps as follows:
 
-| JSON | Trạng thái domain | Driver bind |
+| JSON | Domain state | Driver bind |
 | --- | --- | --- |
-| Không có `deliveryNote` | Không đụng tới ghi chú | `unset(1)` |
-| Có `"deliveryNote": null` | Xóa ghi chú | `setToNull(1)` |
-| Có `"deliveryNote": "..."` | Thay ghi chú | `setString(1, "...")` |
+| `deliveryNote` omitted | Do not touch note | `unset(1)` |
+| `"deliveryNote": null` present | Clear note | `setToNull(1)` |
+| `"deliveryNote": "..."` present | Replace note | `setString(1, "...")` |
 
-**Quan trọng:** Đây là **hợp đồng PATCH do ứng dụng chọn**, không phải tất cả HTTP PATCH đều có semantics này. Cần tài liệu hóa hợp đồng API; JSON Merge Patch là một hướng tham khảo, còn JSON Patch có biểu diễn thao tác khác.
+**Important:** This is an **application-chosen PATCH contract**; not all HTTP PATCH endpoints share these semantics. Document your API contract clearly; JSON Merge Patch is one reference model, whereas JSON Patch represents operations differently.
 
-### Vì sao một DTO String thông thường dễ gây lỗi?
+### Why a plain String DTO causes bugs
 
-Ví dụ:
+Example:
 
 ```java
 public record UpdateOrderRequest(
@@ -369,9 +369,9 @@ public record UpdateOrderRequest(
 ) {}
 ```
 
-Nếu bộ giải mã JSON gán `deliveryNote == null` cho cả khi field **vắng mặt** và khi field **có giá trị null**, service **không còn đủ thông tin** để quyết định `unset(1)` hay `setToNull(1)`.
+If the JSON deserializer assigns `deliveryNote == null` both when the field is **absent** and when the field is **explicitly null**, the service **loses the information needed** to choose between `unset(1)` and `setToNull(1)`.
 
-Không thể sửa lỗi này bằng cách viết:
+You cannot fix this bug by writing:
 
 ```java
 if (request.deliveryNote() == null) {
@@ -379,13 +379,13 @@ if (request.deliveryNote() == null) {
 }
 ```
 
-Vì code trên vô tình diễn giải *không gửi ghi chú* thành *hãy xóa ghi chú*.
+Because that code accidentally interprets *did not send a note* as *delete the note*.
 
-Hãy giữ **presence flag** hoặc thiết kế một kiểu đại diện ba trạng thái ngay từ tầng request parsing.
+Retain a **presence flag** or design a three-state representation right at the request parsing layer.
 
-## 8. Mẫu triển khai PATCH ba trạng thái bằng Java
+## 8. Three-state PATCH implementation pattern in Java
 
-Một cấu trúc đơn giản cho service Java 17:
+A simple structure for a Java 17 service:
 
 ```java
 public record PatchField<T>(
@@ -402,17 +402,17 @@ public record PatchField<T>(
 }
 ```
 
-Ở đây:
+Here:
 
-- `PatchField.absent()` tương ứng **không có field trong request**.
-- `PatchField.present(null)` tương ứng **field tồn tại nhưng client gửi null**.
-- `PatchField.present("...")` tương ứng **field tồn tại và có giá trị**.
+- `PatchField.absent()` corresponds to **field omitted from the request**.
+- `PatchField.present(null)` corresponds to **field present with explicit null**.
+- `PatchField.present("...")` corresponds to **field present with a value**.
 
-Không dùng `Optional<String>` đơn thuần để đại diện cả ba trạng thái nếu serializer/parser biến absent và explicit-null thành cùng `Optional.empty()`.
+Do not use a plain `Optional<String>` to represent all three states if your serializer/parser collapses both absent and explicit null into `Optional.empty()`.
 
-### Parser JSON giữ thông tin field presence
+### JSON parser preserving field presence
 
-Ví dụ dùng Jackson `JsonNode` (phần service phải kiểm tra xác thực/ủy quyền và kiểu JSON):
+Example using Jackson `JsonNode` (authentication/authorization and JSON type checks must still be enforced by the service):
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -438,11 +438,11 @@ public PatchField<String> readDeliveryNote(JsonNode body) {
 }
 ```
 
-Cần phân biệt các trường hợp **không có field**, **field null**, **field có giá trị**, và **field sai kiểu**. Đừng tự động `asText()` mọi kiểu dữ liệu (số, boolean, object) thành chuỗi nếu hợp đồng API yêu cầu string.
+Distinguish **missing field**, **null field**, **valued field**, and **wrong-type field**. Never automatically coerce arbitrary types (numbers, booleans, objects) with `asText()` into strings if the API contract requires a string.
 
-### Bind PATCH bằng prepared statement
+### Binding PATCH with a prepared statement
 
-Giả sử status là trường bắt buộc, còn delivery note được update một phần:
+Suppose `status` is required while `deliveryNote` is partially updated:
 
 ```java
 public void patchOrder(
@@ -477,17 +477,17 @@ public void patchOrder(
 }
 ```
 
-Đây là **phương thức minh họa bên trong `OrderPatchWriter`** ở phần trước, nơi `update` và `session` đã được khai báo. Với code thực, cần xử lý authorization, validation, timeout, kết quả thực thi và lỗi phù hợp.
+This is an **illustrative method inside `OrderPatchWriter`** from the earlier section, where `update` and `session` are already declared. In production code, add proper authorization, validation, timeouts, execution-result checks, and error handling.
 
-### Nếu mọi field tùy chọn đều vắng mặt?
+### What if every optional field is absent?
 
-Một request không thay đổi cột nào nên được xử lý rõ ở tầng API. Có thể trả `204 No Content`/kết quả no-op theo hợp đồng hoặc từ chối request rỗng. Không nên mặc định tạo `UPDATE` mà mọi giá trị regular column đều `UNSET`, vì có thể dẫn tới truy vấn vô nghĩa, hành vi khác theo phiên bản hoặc chi phí không cần thiết.
+A request that modifies no columns should be handled explicitly at the API layer. You can return `204 No Content` / a no-op response per contract, or reject empty requests. Avoid blindly executing an `UPDATE` where every regular column is `UNSET`, as that can produce pointless queries, version-dependent behavior, or unnecessary overhead.
 
-## 9. UNSET và null trong INSERT
+## 9. UNSET and null in INSERT
 
-Với Cassandra, `INSERT` thường có tính **upsert** theo primary key. Do đó trạng thái parameter không chỉ quan trọng khi `UPDATE` mà còn khi `INSERT` vào khóa đã tồn tại.
+In Cassandra, `INSERT` generally acts as an **upsert** by primary key. Hence parameter states matter not only in `UPDATE` but also when `INSERT`ing into an existing key.
 
-Ví dụ prepared CQL:
+Prepared CQL example:
 
 ```sql
 INSERT INTO orders_ks.orders_by_id (
@@ -495,37 +495,37 @@ INSERT INTO orders_ks.orders_by_id (
 ) VALUES (?, ?, ?, ?);
 ```
 
-Giả sử key đã có `status = 'PENDING'` và `delivery_note = 'Giao sau 18:00'`:
+Suppose the key already has `status = 'PENDING'` and `delivery_note = 'Deliver after 18:00'`:
 
-| Bind status | Bind note | Hiệu ứng mong muốn |
+| Bind status | Bind note | Expected effect |
 | --- | --- | --- |
-| `"PAID"` | `UNSET` | Ghi status mới, **giữ note cũ** |
-| `"PAID"` | `null` | Ghi status mới, **xóa note** |
-| `"PAID"` | `"Giao trước 20:00"` | Ghi cả hai giá trị mới |
+| `"PAID"` | `UNSET` | Writes new status, **preserves old note** |
+| `"PAID"` | `null` | Writes new status, **clears note** |
+| `"PAID"` | `"Deliver before 20:00"` | Writes both new values |
 
-Nếu key **chưa tồn tại**, trường `UNSET` không được ghi thành cell; khi đọc, cột ấy thường không có giá trị. Nếu bind `null`, Cassandra xử lý như một phép xóa tương ứng theo write timestamp, có thể tạo tombstone; điều này khác việc không ghi cell.
+If the key **does not yet exist**, an `UNSET` field is not written as a cell; on read, that column has no value. Binding `null` causes Cassandra to record a deletion at the write timestamp, potentially creating a tombstone—which differs from writing no cell at all.
 
-**Không dùng INSERT upsert như cách mặc định để bảo đảm “đơn hàng phải chưa tồn tại”.** Nếu cần tạo chỉ khi chưa có, đánh giá `IF NOT EXISTS` và LWT theo yêu cầu nghiệp vụ.
+**Do not rely on default INSERT upsert semantics to enforce "order must not already exist."** If you require insert-only-if-absent, evaluate `IF NOT EXISTS` and LWT per business requirements.
 
-## 10. Những vị trí không thể dùng UNSET để “bỏ qua”
+## 10. Positions where UNSET cannot be used to "skip"
 
-`UNSET` hữu ích cho **tham số giá trị trong mutation**, nhưng không phải cơ chế làm mọi điều kiện trở nên tùy chọn.
+`UNSET` is useful for **value parameters in mutations**, not as a trick to make arbitrary query conditions optional.
 
-| Vị trí parameter | Có nên UNSET? | Lý do |
+| Parameter position | Can it be UNSET? | Reason |
 | --- | --- | --- |
-| Regular column trong `UPDATE SET col = ?` | **Có thể**, để không cập nhật cột | Hành vi chính của bài |
-| Regular column trong `INSERT (...col...) VALUES (...?...)` | **Có thể**, để bỏ qua giá trị cột | Không ghi cell cho cột đó |
-| `tenant_id = ?` trong `WHERE` của update | **Không** | Partition key bắt buộc để định vị hàng |
-| `order_id = ?` là thành phần partition key | **Không** | Primary key không được null/unset |
-| Điều kiện lọc `SELECT ... WHERE status = ?` | **Không dùng UNSET để biến điều kiện thành tùy chọn** | Phải tạo query phù hợp hoặc chọn read model khác |
-| Điều kiện `IF ... = ?` của LWT | **Không dùng để “bỏ qua” điều kiện** | Conditional mutation cần biểu diễn ràng buộc hợp lệ |
-| Bind marker tên bảng/cột | **Không áp dụng** | Tên bảng/cột là cấu trúc CQL, không phải dữ liệu bind thông thường |
+| Regular column in `UPDATE SET col = ?` | **Yes**, to skip updating the column | Main behavior covered in this lesson |
+| Regular column in `INSERT (...col...) VALUES (...?...)` | **Yes**, to omit the column value | Writes no cell for that column |
+| `tenant_id = ?` in update `WHERE` | **No** | Required partition key to locate the row |
+| `order_id = ?` as partition key component | **No** | Primary key cannot be null/unset |
+| Filter condition `SELECT ... WHERE status = ?` | **Do not use UNSET to make filters optional** | Design an appropriate query or separate read model |
+| LWT condition `IF ... = ?` | **Do not use to "skip" condition** | Conditional mutations must express valid constraints |
+| Table/column name placeholder | **Not applicable** | Table/column names are CQL structure, not bindable data |
 
-Tương tự, **`null` và `UNSET` đều không được sử dụng để tạo primary key rỗng** trong mutation Cassandra. Lỗi như “invalid null/unset value for primary key” không thể được sửa bằng cách tăng timeout.
+Likewise, **neither `null` nor `UNSET` may be used to produce a null primary key** in a Cassandra mutation. Errors like "invalid null/unset value for primary key" cannot be solved by increasing timeouts.
 
-### Không dùng UNSET để thay thiết kế bảng theo truy vấn
+### Do not use UNSET to bypass query-driven table design
 
-Một API cho phép bỏ trống `customer_id` không đồng nghĩa ta có thể dùng:
+An API allowing `customer_id` to be omitted does not mean you can write:
 
 ```sql
 SELECT *
@@ -535,19 +535,19 @@ WHERE tenant_id = ?
   AND bucket_month = ?;
 ```
 
-rồi bind `UNSET` cho `customer_id`. Truy vấn Cassandra cần đường truy cập phù hợp với partition key và các quy tắc CQL. Nếu bộ lọc khác nhau dẫn đến mẫu đọc khác, hãy thiết kế read model hoặc tạo **câu query hợp lệ riêng** cho mỗi mẫu đọc.
+and bind `UNSET` for `customer_id`. Cassandra queries require an access path matching the partition key and CQL rules. If different filters correspond to different read patterns, design dedicated read models or **separate valid queries** for each access pattern.
 
-## 11. Tác động tới TTL và write timestamp
+## 11. Impact on TTL and write timestamps
 
-Một phép ghi Cassandra có timestamp, và có thể có TTL áp dụng cho các giá trị được ghi. `null` và `UNSET` không có cùng tác động tới dữ liệu hiện hữu.
+A Cassandra write carries a timestamp and may apply a TTL to written values. `null` and `UNSET` do not have the same impact on existing data.
 
-Giả sử `delivery_note` được ghi trước đó với TTL là 24 giờ:
+Suppose `delivery_note` was previously written with a 24-hour TTL:
 
-- Bind **`UNSET`** cho `delivery_note` trong `UPDATE` khác không làm mới TTL hoặc timestamp của cột ghi chú.
-- Bind **giá trị mới** tạo mutation mới cho cột; TTL áp dụng theo statement/write options tương ứng.
-- Bind **`null`** biểu thị xóa cột; đây không phải “để TTL cũ tiếp tục đếm” theo cùng nghĩa như UNSET.
+- Binding **`UNSET`** for `delivery_note` in another `UPDATE` does not refresh the note column's TTL or timestamp.
+- Binding a **new value** creates a new mutation for the column; TTL applies according to the statement/write options.
+- Binding **`null`** deletes the column; this is not "letting the old TTL keep counting down" in the way `UNSET` does.
 
-Ví dụ CQL dùng TTL:
+CQL example with TTL:
 
 ```sql
 UPDATE orders_ks.orders_by_id
@@ -556,32 +556,32 @@ SET status = ?, delivery_note = ?
 WHERE tenant_id = ? AND order_id = ?;
 ```
 
-Khi bind `delivery_note = UNSET`, cột ghi chú không được làm mới chỉ vì có TTL trong statement. `status` nếu được ghi sẽ chịu TTL theo cú pháp và quy tắc của request tương ứng.
+When `delivery_note = UNSET` is bound, the note column is not refreshed just because the statement carries a TTL. `status`, being written, receives the TTL according to the request's syntax and rules.
 
-**Lưu ý:** TTL, timestamp, batch, counter và các loại collection có các hạn chế/chi tiết riêng theo phiên bản Cassandra. Đừng suy từ ví dụ cột `text` rằng mọi kiểu dữ liệu có hành vi giống nhau. Tránh dùng explicit write timestamp tùy tiện nếu không hiểu quy tắc giải quyết xung đột theo timestamp.
+**Note:** TTL, timestamps, batches, counters, and collection types each have version-specific nuances in Cassandra. Do not assume from a `text` column example that all types behave identically. Avoid setting explicit write timestamps arbitrarily without understanding timestamp-based conflict resolution.
 
-### Tại sao không nên “đọc rồi ghi lại” một cột không thay đổi?
+### Why shouldn't you "read and rewrite" an unchanged column?
 
-Một cách cài đặt PATCH thiếu hiệu quả là:
+An inefficient way to implement `PATCH` is:
 
-1. Đọc `delivery_note` hiện tại.
-2. Nếu client không gửi ghi chú, copy giá trị đọc được vào `UPDATE`.
-3. Ghi lại cả `status` và `delivery_note`.
+1. Read the current `delivery_note`.
+2. If the client omitted the note, copy the read value into `UPDATE`.
+3. Write both `status` and `delivery_note`.
 
-Cách này có vấn đề:
+This approach has several flaws:
 
-- Tạo thêm một lần đọc không cần thiết.
-- Có thể tăng write amplification.
-- Có thể vô tình **làm mới TTL** của cột ghi chú nếu statement có TTL mới.
-- Có thể ghi đè thay đổi vừa được request khác thực hiện giữa bước đọc và ghi.
+- Adds an unnecessary read round-trip.
+- Increases write amplification.
+- Can accidentally **refresh the TTL** of the note column if the statement uses a new TTL.
+- Can overwrite a concurrent update made by another request between the read and the write.
 
-Dùng `UNSET` cho cột không thay đổi tránh phần mutation trên cột ấy. Tuy nhiên nó không giải quyết mọi xung đột khi **hai request cùng sửa một cột**.
+Using `UNSET` for unchanged columns avoids mutating that column. However, it does not resolve conflicts when **two requests modify the same column concurrently**.
 
-## 12. Những vấn đề khi dùng Spring Data Cassandra repository và CassandraTemplate
+## 12. Issues when using Spring Data Cassandra repositories and CassandraTemplate
 
-Cơ chế `UNSET` vừa trình bày là **tín hiệu ở tầng Java Driver bound statement**. Các API `repository.save(...)`, `CassandraTemplate.insert(...)` và `CassandraTemplate.update(...)` lại có lớp mapping và xây statement riêng.
+The `UNSET` mechanism described above is a **Java Driver bound-statement signal**. APIs like `repository.save(...)`, `CassandraTemplate.insert(...)`, and `CassandraTemplate.update(...)` have their own mapping and statement-building layers.
 
-Ví dụ Java entity:
+Java entity example:
 
 ```java
 @Table("orders_by_id")
@@ -596,58 +596,58 @@ public class OrderById {
     @Column("delivery_note")
     private String deliveryNote;
 
-    // Constructor và accessor tương ứng.
+    // Constructors and accessors omitted.
 }
 ```
 
-Nếu service tạo một object mới chỉ chứa `status` rồi gọi:
+If a service constructs a new object setting only `status` and calls:
 
 ```java
 repository.save(partialEntity);
 ```
 
-**Không được mặc định các property `null` trong entity sẽ tương đương UNSET**. Hành vi thực tế phụ thuộc loại thao tác, metadata, phiên bản Spring Data Cassandra, cấu hình ghi null và cách statement được sinh ra.
+**Do not assume `null` properties on the entity automatically behave like `UNSET`**. Actual behavior depends on the operation type, metadata, Spring Data Cassandra version, null-writing settings, and how the statement is generated.
 
-Có các trường hợp khác nhau cần phân biệt:
+Different cases to distinguish:
 
-- Framework có thể **bỏ qua một property null** trong một số đường ghi/cấu hình.
-- Framework có thể tạo bound value **null** ở một số đường ghi, làm xóa cột.
-- Một entity partial thiếu dữ liệu còn có nguy cơ khiến thuộc tính khác bị xử lý ngoài ý định.
-- Repository `save` không phải API PATCH ba trạng thái được định nghĩa tự động.
+- The framework might **ignore a null property** in certain write paths or configurations.
+- The framework might bind **null** in other write paths, deleting the column.
+- A partial entity missing fields also risks unintended handling of other properties.
+- Repository `save` is not an out-of-the-box three-state PATCH API.
 
-Do đó, để triển khai PATCH có yêu cầu rõ “absent = giữ nguyên, null = xóa”, hãy **xác minh CQL/bind thực tế** hoặc sử dụng prepared statement/operation có khả năng biểu đạt đúng ba trạng thái. Không nên tự tin rằng chuyển từ repository sang `CassandraTemplate` sẽ thay đổi semantics null theo ý muốn.
+Therefore, to implement a PATCH endpoint with strict "absent = preserve, null = delete" semantics, **verify the actual CQL/bindings generated** or use a prepared statement/operation capable of expressing all three states. Never blindly assume switching from a repository to `CassandraTemplate` gives you the null semantics you expect.
 
-### CassandraTemplate và cập nhật chọn cột
+### CassandraTemplate and selective column updates
 
-`CassandraTemplate` cung cấp các API query/update ở mức cao hơn so với raw driver. Khi muốn cập nhật có chọn lọc, service có thể xây một `Update` gồm **chỉ những cột thực sự cần thay đổi**, thay vì tạo entity partial và lưu toàn bộ.
+`CassandraTemplate` provides higher-level query/update APIs than the raw driver. For selective updates, a service can construct an `Update` containing **only the columns that actually changed**, instead of creating a partial entity and saving the whole object.
 
-Ý tưởng:
+Idea:
 
 ```text
-Request thiếu deliveryNote:
-  Xây update chỉ với SET status = ...
+Request omits deliveryNote:
+  Build update with only SET status = ...
 
-Request có deliveryNote = null:
-  Xây update có thao tác xóa ghi chú theo API/CQL được hỗ trợ
+Request has deliveryNote = null:
+  Build update with note deletion per supported API/CQL
 
-Request có deliveryNote = "abc":
-  Xây update với SET delivery_note = "abc"
+Request has deliveryNote = "abc":
+  Build update with SET delivery_note = "abc"
 ```
 
-Cần kiểm tra **semantics cập nhật null** trong API `Update` cụ thể của phiên bản Spring Data Cassandra; một lời gọi `set("delivery_note", null)` không nên được giả định thay cho mọi trường hợp mà không test.
+Verify the **null-update semantics** of `Update` in your specific Spring Data Cassandra version; never assume `set("delivery_note", null)` covers every case without testing.
 
-Nếu cần kiểm soát hoàn toàn bytecode/driver binding, truy cập `CqlSession` và prepared statement có thể dễ diễn giải hơn. Nhưng vẫn phải duy trì cùng cách quản lý session, timeouts, CL, auth và monitoring với ứng dụng Spring.
+When you need full control over driver binding, using `CqlSession` and prepared statements directly can be easier to reason about. Still, keep consistent session, timeout, consistency level, auth, and monitoring management with the rest of your Spring application.
 
-## 13. UNSET, LWT/CAS và cập nhật cạnh tranh
+## 13. UNSET, LWT/CAS, and concurrent updates
 
-Giả sử hai request cùng sửa cùng một đơn:
+Suppose two requests modify the same order concurrently:
 
 - Request A: `status = PAID`, `delivery_note = UNSET`.
 - Request B: `status = CANCELLED`, `delivery_note = UNSET`.
 
-Cả hai chỉ ghi cột `status`. `UNSET` giúp **không đụng tới ghi chú**, nhưng nó **không giải quyết tranh chấp trên status**. Cassandra xử lý mutation theo timestamp và quy tắc hòa giải của nó; thứ tự thực thi trên client không mặc định tạo transaction nghiệp vụ.
+Both only write the `status` column. `UNSET` ensures **the note stays untouched**, yet it **does not resolve contention on `status`**. Cassandra resolves mutations using timestamps and conflict resolution rules; client execution order does not imply a business transaction.
 
-Nếu yêu cầu “chỉ chuyển từ PENDING sang PAID khi hiện vẫn PENDING”, cân nhắc conditional update:
+If the requirement is "transition from PENDING to PAID only if currently PENDING," consider a conditional update:
 
 ```sql
 UPDATE orders_ks.orders_by_id
@@ -656,36 +656,36 @@ WHERE tenant_id = ? AND order_id = ?
 IF status = 'PENDING';
 ```
 
-Đây là ví dụ **LWT/CAS**: kết quả phải được kiểm tra trạng thái applied; thao tác điều kiện có chi phí và ràng buộc riêng. `UNSET` không thay thế `IF status = ...`.
+This is an **LWT/CAS** example: the `[applied]` result must be checked, and conditional operations carry their own latency costs and constraints. `UNSET` does not replace `IF status = ...`.
 
-### Khi nào cần LWT?
+### When do you need LWT?
 
-| Yêu cầu | Hướng xử lý |
+| Requirement | Approach |
 | --- | --- |
-| Thêm ghi chú mới, không muốn ảnh hưởng status | `UNSET` status, ghi note |
-| Xóa ghi chú, giữ status | `setToNull` note, `UNSET` status |
-| Đổi status khi giá trị cũ đúng điều kiện | Conditional update/LWT |
-| Nhiều request cùng sửa status | Thiết kế conflict policy, CAS hoặc mô hình sự kiện phù hợp |
-| Cập nhật nhiều read model cùng nghiệp vụ | Đối soát/idempotency; không mặc định một transaction SQL |
-| Không ghi khi client không gửi field | Mô hình PATCH giữ presence và dùng UNSET/bỏ assignment |
+| Add a new note without touching status | `UNSET` status, write note |
+| Clear note while preserving status | `setToNull` note, `UNSET` status |
+| Change status only if old value matches a condition | Conditional update / LWT |
+| Multiple requests concurrently updating status | Design conflict policy, CAS, or event-sourced model |
+| Update multiple read models for one business event | Reconciliation / idempotency; do not assume SQL transactions |
+| Skip writing when client omits a field | PATCH model tracking presence + `UNSET` / omitted assignment |
 
-LWT có thể cho một điều kiện mạnh hơn đối với mutation phù hợp, nhưng không làm các thao tác trên nhiều partition hoặc nhiều bảng tự có rollback và snapshot isolation như giao dịch quan hệ.
+LWT can enforce stronger preconditions on eligible mutations, but it does not give multi-partition or multi-table operations relational rollback and snapshot isolation.
 
-## 14. UNSET và NULL trong CQL BATCH
+## 14. UNSET and NULL inside a CQL BATCH
 
-Một CQL batch có thể chứa nhiều statement đã bind. Với một mutation được đưa vào batch:
+A CQL batch can hold multiple bound statements. For a mutation inside a batch:
 
-- Bound regular column `UNSET` vẫn mang ý nghĩa bỏ qua cột đó.
-- Bound `null` vẫn có thể tạo phép xóa tương ứng.
-- Loại batch (logged/unlogged) không biến hai trạng thái này thành đồng nghĩa.
+- A regular column bound as `UNSET` still means skipping that column.
+- Binding `null` still produces the corresponding deletion.
+- Batch type (logged vs. unlogged) does not make these two states synonymous.
 
-Nhưng **batch không phải cách chữa mọi vấn đề nguyên tử/hiệu năng**. Logged batch có cơ chế batchlog và bảo đảm riêng về việc áp dụng các mutation; batch không cung cấp isolation của transaction SQL nhiều partition. Unlogged batch trên nhiều partition có rủi ro và chi phí khác.
+However, **batches are not a universal fix for atomicity or performance**. Logged batches use a batchlog with specific guarantees around applying mutations; batches do not provide multi-partition SQL transaction isolation. Unlogged batches spanning multiple partitions carry different risks and costs.
 
-Khi muốn ghi nhiều entity, đừng tạo một batch khổng lồ chỉ để “gom nhiều trường PATCH”. Hãy xét partition key, số partition, mục tiêu consistency, kích thước payload và cơ chế retry/idempotency.
+When writing multiple entities, never build a giant batch just to "bundle PATCH fields." Evaluate partition keys, partition count, consistency targets, payload size, and retry/idempotency strategies.
 
-## 15. Quan sát dữ liệu sau update: vì sao SELECT null chưa nói hết?
+## 15. Observing data after an update: why SELECT returning null isn't the whole story
 
-Giả sử sau lệnh bind `null` ta chạy:
+Suppose after binding `null` we run:
 
 ```sql
 SELECT delivery_note
@@ -694,48 +694,48 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Kết quả đọc thường thấy **`null`/không có giá trị**. Nhưng cùng kết quả đọc cũng có thể xảy ra nếu cột chưa bao giờ được ghi hoặc đã hết TTL.
+The read typically shows **`null` / no value**. Yet the same read output can occur if the column was never written or its TTL expired.
 
-Vì vậy:
+Therefore:
 
-- `SELECT delivery_note` **không đủ** để chứng minh có tombstone vật lý.
-- Để chứng minh `UNSET` giữ nguyên cột, phải **seed giá trị ban đầu**, thực hiện update, rồi đọc lại và so sánh.
-- Để quan sát tác động tới TTL/write time của một cột còn sống, có thể tham khảo `TTL(delivery_note)` và `WRITETIME(delivery_note)` khi câu truy vấn/kiểu cột cho phép. Chúng không phải công cụ đáng tin để phân biệt mọi tình trạng absent/tombstone trong mọi phiên bản.
-- Muốn đánh giá tombstone ở mức vận hành, cần metric, tracing và các công cụ quản trị phù hợp. Đừng diễn dịch việc không thấy giá trị là “storage đã giải phóng ngay”.
+- `SELECT delivery_note` **alone is not enough** to prove a physical tombstone exists.
+- To prove `UNSET` preserves a column, **seed an initial value**, execute the update, read back, and compare.
+- To inspect effects on TTL/write time of a live column, you can inspect `TTL(delivery_note)` and `WRITETIME(delivery_note)` where query and column type allow. They are not a universal tool to distinguish every absent/tombstone state across all versions.
+- To evaluate tombstones operationally, rely on metrics, tracing, and administrative tooling. Never interpret an absent read value as "storage was immediately freed."
 
-Một kế hoạch kiểm thử đúng phải kiểm tra **hiệu ứng trước/sau**, không chỉ gọi `execute` thành công.
+A proper test plan verifies **before/after effects**, not merely that `execute` completed without error.
 
-## 16. Kiểm thử tích hợp: ba kịch bản không thể bỏ qua
+## 16. Integration testing: three scenarios you cannot skip
 
-Các thử nghiệm sau cần chạy trên **keyspace test riêng** với bảng `orders_by_id` và dữ liệu rõ ràng. Không thực hiện thử xóa dữ liệu ghi chú trên đơn hàng production.
+Run the following tests on a **dedicated test keyspace** with the `orders_by_id` table and explicit test data. Never test note deletion against production orders.
 
-### Test A — UNSET giữ giá trị cũ
+### Test A — UNSET preserves the old value
 
-1. Seed row: `status=PENDING`, `delivery_note=Giao sau 18:00`.
-2. Prepare statement cập nhật `status`, `delivery_note`.
+1. Seed row: `status=PENDING`, `delivery_note=Deliver after 18:00`.
+2. Prepare statement updating `status` and `delivery_note`.
 3. Bind `status=PAID`, `delivery_note=UNSET`.
-4. Bind đầy đủ `tenant_id`, `order_id`; execute.
-5. Đọc lại với CL đã thiết kế cho test.
+4. Bind full `tenant_id`, `order_id`; execute.
+5. Read back using the CL configured for the test.
 
-**Kỳ vọng:** `status=PAID`; `delivery_note=Giao sau 18:00`.
+**Expected:** `status=PAID`; `delivery_note=Deliver after 18:00`.
 
-### Test B — null xóa giá trị
+### Test B — null deletes the value
 
-1. Seed lại row với note ban đầu.
-2. Bind `status=PAID`, `delivery_note=null` bằng `setToNull(1)`.
-3. Execute rồi đọc lại.
+1. Re-seed row with initial note.
+2. Bind `status=PAID`, `delivery_note=null` via `setToNull(1)`.
+3. Execute and read back.
 
-**Kỳ vọng:** `status=PAID`; `delivery_note` không còn giá trị khi đọc. Không kiểm tra “tombstone đã biến mất khỏi disk”, bởi điều đó không đúng về vòng đời xóa của Cassandra.
+**Expected:** `status=PAID`; `delivery_note` has no value on read. Do not assert "the tombstone vanished from disk," as that misrepresents Cassandra's deletion lifecycle.
 
-### Test C — giá trị mới ghi đè
+### Test C — a new value overwrites
 
-1. Seed lại row với note ban đầu.
-2. Bind `status=PAID`, `delivery_note="Giao trước 20:00"` bằng `setString(1, ...)`.
-3. Execute rồi đọc lại.
+1. Re-seed row with initial note.
+2. Bind `status=PAID`, `delivery_note="Deliver before 20:00"` via `setString(1, ...)`.
+3. Execute and read back.
 
-**Kỳ vọng:** cả hai cột phản ánh giá trị mới.
+**Expected:** both columns reflect the new values.
 
-### Ví dụ test Java rút gọn
+### Abbreviated Java test example
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -746,14 +746,14 @@ import org.junit.jupiter.api.Test;
 
 class OrderPatchWriterIntegrationTest {
 
-    // Giả định đã có session, writer, helper seed/read và keyspace test.
+    // Assumes session, writer, seed/read helpers, and test keyspace exist.
 
     @Test
     void unsetShouldPreserveExistingNote() {
         UUID tenantId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
 
-        seedOrder(tenantId, orderId, "PENDING", "Giao sau 18:00");
+        seedOrder(tenantId, orderId, "PENDING", "Deliver after 18:00");
 
         writer.changeStatusWithoutTouchingNote(
             tenantId, orderId, "PAID"
@@ -762,114 +762,114 @@ class OrderPatchWriterIntegrationTest {
         OrderSnapshot after = readOrder(tenantId, orderId);
 
         assertEquals("PAID", after.status());
-        assertEquals("Giao sau 18:00", after.deliveryNote());
+        assertEquals("Deliver after 18:00", after.deliveryNote());
     }
 }
 ```
 
-`seedOrder`, `readOrder`, `OrderSnapshot` và các field fixture chỉ là phần trợ giúp **do test project định nghĩa**; đây không phải class JUnit chạy độc lập nếu chưa bổ sung setup. Trong thử nghiệm production-like, dùng CL phù hợp RF và chú ý các request liên tiếp, timestamp, TTL và replica hội tụ để tránh kết luận nhầm từ một bài test yếu.
+`seedOrder`, `readOrder`, `OrderSnapshot`, and fixture fields are helpers **defined by the test project**; this is not a standalone runnable JUnit class without setup. In production-like tests, use a CL matching your RF and account for sequential requests, timestamps, TTLs, and replica convergence to avoid false conclusions from weak tests.
 
-### Một bảng test matrix hữu ích
+### A useful test matrix
 
-| Dữ liệu ban đầu | Bind status | Bind note | Sau ghi: status | Sau ghi: note |
+| Initial data | Bind status | Bind note | After write: status | After write: note |
 | --- | --- | --- | --- | --- |
 | `PENDING / "A"` | `PAID` | `UNSET` | `PAID` | `"A"` |
-| `PENDING / "A"` | `PAID` | `null` | `PAID` | Không có giá trị |
+| `PENDING / "A"` | `PAID` | `null` | `PAID` | No value |
 | `PENDING / "A"` | `PAID` | `"B"` | `PAID` | `"B"` |
-| `PENDING / null` | `PAID` | `UNSET` | `PAID` | Vẫn không có giá trị |
+| `PENDING / null` | `PAID` | `UNSET` | `PAID` | Still no value |
 | `PENDING / "A"` | `UNSET` | `"B"` | `PENDING` | `"B"` |
-| `PENDING / "A"` | `UNSET` | `UNSET` | Không nên gửi no-op | Không nên gửi no-op |
+| `PENDING / "A"` | `UNSET` | `UNSET` | Should not send no-op | Should not send no-op |
 
-Các hàng độc lập, được seed lại trước khi chạy. Trường hợp all-UNSET được ghi như **cảnh báo thiết kế API**, không khẳng định mọi phiên bản Cassandra xử lý một câu update hoàn toàn UNSET giống nhau.
+Rows are independent and re-seeded before each run. The all-UNSET case is noted as an **API design warning**, not an assertion that every Cassandra version handles an all-UNSET update identically.
 
-## 17. Kiểm thử trạng thái bị thiếu trong JSON
+## 17. Testing missing states in JSON
 
-Không chỉ test driver, còn phải test request decoding:
+Test not only the driver, but also request decoding:
 
-| JSON request | `body.has("deliveryNote")` | Giá trị domain | Hành động |
+| JSON request | `body.has("deliveryNote")` | Domain value | Action |
 | --- | --- | --- | --- |
 | `{"status":"PAID"}` | `false` | `PatchField.absent()` | UNSET |
 | `{"status":"PAID","deliveryNote":null}` | `true` | `PatchField.present(null)` | setToNull |
 | `{"status":"PAID","deliveryNote":"B"}` | `true` | `PatchField.present("B")` | setString |
-| `{"status":"PAID","deliveryNote":12}` | `true` | Không hợp lệ | Từ chối trước khi gửi CQL |
+| `{"status":"PAID","deliveryNote":12}` | `true` | Invalid | Reject before sending CQL |
 
-Nếu bỏ qua kiểm thử này, code repository/driver có thể hoàn toàn đúng mà API vẫn xóa dữ liệu sai vì DTO đã làm mất thông tin field presence.
+Without these tests, your repository/driver code could be completely correct while the API still deletes data erroneously because the DTO discarded field-presence information.
 
-## 18. Lỗi thường gặp và cách chẩn đoán
+## 18. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Cập nhật `status` làm `delivery_note` biến mất | Bind `null` cho field vắng mặt | Giữ presence và dùng `unset` |
-| Cập nhật ghi chú nhưng giá trị không đổi | Bind nhầm `UNSET` thay vì giá trị | Kiểm tra index/marker và nhánh PATCH |
-| Driver báo lỗi null/unset primary key | Key marker chưa được set | Validate và bind đủ thành phần primary key |
-| Query `SELECT` báo lỗi khi một filter không có giá trị | Dùng UNSET trong `WHERE` | Chọn query khác phù hợp schema và mẫu đọc |
-| Dữ liệu có vẻ không mất sau bind null | Đọc ở replica/DC chưa hội tụ hoặc timestamp cạnh tranh | Kiểm tra CL, timestamp và trạng thái cluster |
-| Tombstone tăng nhanh | Ghi null vào cột thường xuyên, kể cả khi không có ý định xóa | Chỉ xóa khi explicit; dùng UNSET cho absent |
-| Một cột bị reset TTL | Ghi lại giá trị cũ thay vì UNSET | Tránh ghi cột không thay đổi |
-| `repository.save` làm thay đổi cột ngoài ý định | Entity partial/null semantics không rõ | Kiểm tra mapping và generated statement; dùng update chọn cột/driver |
-| Update cạnh tranh làm mất trạng thái mới | UNSET không giải quyết tranh chấp trên cùng cột | Chính sách concurrency, conditional update/LWT |
-| Thứ tự bind sai sau chỉnh CQL | Vị trí `?` bị thay đổi | Dùng binding theo tên/metadata, test mọi nhánh |
-| Test chỉ SELECT thấy null nên kết luận “không có tombstone” | Nhầm giá trị trả về với trạng thái storage | Seed và kiểm tra trước/sau; dùng metric đúng mục đích |
-| Tăng timeout vẫn lỗi CQL | Schema/key không hợp lệ hoặc bind sai kiểu | Sửa query/binding, không chữa bằng timeout |
+| Updating `status` wipes out `delivery_note` | Binding `null` for an omitted field | Track field presence and use `unset` |
+| Updating note leaves old value unchanged | Accidentally binding `UNSET` instead of the value | Check marker index and PATCH branch |
+| Driver throws null/unset primary key error | Key marker was never set | Validate and bind all primary key components |
+| `SELECT` fails when a filter has no value | Using `UNSET` in `WHERE` | Choose a different query matching schema and read pattern |
+| Data still appears after binding `null` | Reading from unconverged replica/DC or timestamp tie/race | Check CL, timestamps, and cluster health |
+| Tombstones grow rapidly | Writing `null` to columns routinely even when deletion wasn't intended | Delete only when explicit; use `UNSET` for absent fields |
+| A column's TTL keeps resetting | Rewriting the old value instead of `UNSET` | Avoid writing unchanged columns |
+| `repository.save` mutates unexpected columns | Unclear partial/null entity semantics | Inspect mapping and generated statements; use selective updates/driver |
+| Concurrent updates lose newer state | `UNSET` does not resolve contention on the same column | Concurrency policy, conditional update / LWT |
+| Wrong bind order after editing CQL | `?` positions shifted | Use named binding/metadata and test every branch |
+| Test runs `SELECT`, sees null, and concludes "no tombstone" | Confusing return value with storage state | Seed and verify before/after; use proper metrics |
+| Increasing timeout still fails CQL | Invalid schema/key or mismatched bind type | Fix query/binding rather than masking with timeouts |
 
-### Lưu ý về logging
+### Logging notes
 
-Không log toàn bộ prepared statement parameters nếu chúng chứa dữ liệu nhạy cảm, ID khách hàng hoặc ghi chú giao hàng. Để debug có thể log **tên operation, tên bảng, trạng thái branch** (`VALUE`/`NULL`/`UNSET`), kết quả và latency; tránh lộ giá trị thật. Thử nghiệm với dữ liệu giả và logging có giới hạn.
+Do not log full prepared statement parameters if they contain sensitive data, customer IDs, or delivery notes. For debugging, log **operation name, table name, branch state** (`VALUE`/`NULL`/`UNSET`), outcome, and latency; avoid exposing raw values. Test with synthetic data and bounded logging.
 
-## 19. Phạm vi bảo đảm và performance
+## 19. Scope of guarantees and performance
 
-| Quyết định | Giải quyết vấn đề gì? | Không giải quyết vấn đề gì? |
+| Choice | What problem does it solve? | What does it NOT solve? |
 | --- | --- | --- |
-| Prepared statement | Tái dùng cấu trúc CQL, bind dữ liệu an toàn và ổn định | Không sửa thiết kế partition key |
-| `UNSET` | Không thay đổi cột khi client không muốn cập nhật | Không chống ghi đè cạnh tranh trên cột khác |
-| Bind `null` | Xóa giá trị cột có chủ đích | Không xóa vật lý tức thời khỏi mọi replica |
-| Consistency level | Điều kiện xác nhận theo replica/DC | Không biến cập nhật nhiều hàng thành transaction |
-| LWT/CAS | Điều kiện cập nhật trong phạm vi được hỗ trợ | Không thay thế toàn bộ transaction SQL |
-| `CassandraTemplate` | API xây truy vấn và mapping entity | Không tự giải thích absent/null của mọi PATCH DTO |
-| Partition/clustering key đúng | Đọc/ghi đúng partition, sắp xếp trong partition | Không tự xử lý nghiệp vụ PATCH |
-| Paging | Đọc dữ liệu từng phần | Không thay đổi hành vi null/UNSET |
+| Prepared statement | Reuses CQL structure, binds data safely and consistently | Does not fix partition key design |
+| `UNSET` | Leaves columns untouched when client does not update them | Does not prevent concurrent overwrites on other columns |
+| Binding `null` | Intentionally deletes a column value | Does not immediately purge data physically from all replicas |
+| Consistency level | Replica/DC acknowledgment requirements | Does not turn multi-row updates into transactions |
+| LWT/CAS | Conditional updates within supported scope | Does not replace full SQL transactions |
+| `CassandraTemplate` | Query building and entity mapping API | Does not infer absent vs. null for arbitrary PATCH DTOs |
+| Proper partition/clustering keys | Targets the right partition and ordering within it | Does not handle PATCH business rules automatically |
+| Paging | Reads data incrementally | Does not alter null/UNSET behavior |
 
-Với request PATCH, dùng `UNSET` đúng cách còn giúp giảm mutation không cần thiết: không ghi lại những cột không đổi, tránh làm mới TTL sai và hạn chế tạo tombstone do bind null ngoài ý muốn. Nhưng một bảng có partition key gây hot spot vẫn phải giải quyết từ thiết kế truy vấn; tối ưu cách bind không thay đổi phân phối dữ liệu.
+In PATCH requests, proper use of `UNSET` also avoids unnecessary mutations: skipping unchanged columns, preventing unintended TTL refreshes, and curbing tombstones caused by accidental `null` writes. Still, a table whose partition key creates a hot spot must be fixed at the query-design level; optimizing binding does not change data distribution.
 
-## 20. Bài tập áp dụng
+## 20. Applied exercises
 
-### Bài 1 — giữ lại ghi chú
+### Exercise 1 — preserving the note
 
-Bảng có `status = 'PENDING'` và `delivery_note = 'A'`. Client gửi:
+The table has `status = 'PENDING'` and `delivery_note = 'A'`. The client sends:
 
 ```json
 {"status":"PAID"}
 ```
 
-**Câu hỏi:** Bind gì cho hai marker trong `SET status = ?, delivery_note = ?`?
+**Question:** What should be bound for the two markers in `SET status = ?, delivery_note = ?`?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Bind `status = "PAID"`, `delivery_note = UNSET`. Không dùng `null` vì client không yêu cầu xóa ghi chú. Các marker partition key vẫn phải được bind đầy đủ.
+Bind `status = "PAID"` and `delivery_note = UNSET`. Do not use `null` because the client did not ask to remove the note. All partition key markers must still be bound completely.
 
 </details>
 
-### Bài 2 — chủ động xóa ghi chú
+### Exercise 2 — explicitly deleting the note
 
-Client gửi:
+The client sends:
 
 ```json
 {"status":"PAID","deliveryNote":null}
 ```
 
-**Câu hỏi:** Bind `null` và `UNSET` có cùng kết quả không?
+**Question:** Do binding `null` and `UNSET` produce the same result?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Khi bind `setToNull` cho `delivery_note`, mutation mang ý nghĩa xóa cột. Nếu bind `UNSET`, giá trị cũ được giữ nguyên. Với hợp đồng PATCH của bài, explicit JSON null phải ánh xạ tới xóa.
+No. Binding `setToNull` for `delivery_note` performs a column deletion mutation. Binding `UNSET` preserves the existing value. Under the lesson's PATCH contract, explicit JSON `null` must map to deletion.
 
 </details>
 
-### Bài 3 — khóa chính thiếu
+### Exercise 3 — missing primary key
 
-Code tạo prepared statement:
+Code prepares the statement:
 
 ```sql
 UPDATE orders_ks.orders_by_id
@@ -877,76 +877,76 @@ SET status = ?
 WHERE tenant_id = ? AND order_id = ?;
 ```
 
-Sau đó bind `status = "PAID"`, `tenant_id` đầy đủ, nhưng `order_id = UNSET`.
+Then it binds `status = "PAID"`, full `tenant_id`, and `order_id = UNSET`.
 
-**Câu hỏi:** Có thể hiểu là “cập nhật mọi đơn thuộc tenant” không?
+**Question:** Can this be interpreted as "update all orders belonging to the tenant"?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. `order_id` là thành phần partition key bắt buộc; UNSET không làm điều kiện `WHERE` biến mất. Statement không hợp lệ cho mục đích đó. Nếu cần cập nhật nhiều đơn trong tenant, phải thiết kế truy vấn/luồng công việc phù hợp, không dùng UNSET để tạo phép cập nhật hàng loạt không có khóa.
+No. `order_id` is a required partition key component; `UNSET` does not make a `WHERE` predicate disappear. The statement is invalid for that purpose. To update multiple orders for a tenant, design an appropriate query/workflow instead of trying to use `UNSET` for keyless bulk updates.
 
 </details>
 
-### Bài 4 — dùng repository lưu entity partial
+### Exercise 4 — using repository.save with a partial entity
 
-Service tạo entity có `status="PAID"` và `deliveryNote=null` rồi gọi `repository.save(...)`. Developer nói “null Java sẽ luôn có nghĩa UNSET”.
+A service creates an entity with `status="PAID"` and `deliveryNote=null` and calls `repository.save(...)`. A developer claims "Java null will always mean UNSET."
 
-**Câu hỏi:** Câu khẳng định có an toàn không?
+**Question:** Is that claim safe?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Hành vi phụ thuộc phiên bản Spring Data Cassandra, API write, mapping và cách tạo statement. Cần kiểm tra CQL/bound values thực tế hoặc dùng cơ chế PATCH thể hiện rõ ba trạng thái. Không nên lấy object partial làm nguồn dữ liệu update toàn phần mà không xác minh null-handling.
+No. Behavior depends on the Spring Data Cassandra version, write API, mapping, and statement generation. Verify the actual CQL and bound values or use a PATCH mechanism that explicitly models all three states. Never rely on partial entities as full update payloads without verifying null-handling.
 
 </details>
 
-### Bài 5 — TTL có cần đổi không?
+### Exercise 5 — should TTL change?
 
-`delivery_note` được ghi với TTL và chưa hết hạn. Client chỉ muốn đổi `status`.
+`delivery_note` was written with a TTL and has not expired. The client only wants to change `status`.
 
-**Câu hỏi:** Vì sao đọc `delivery_note` rồi ghi lại có thể không tối ưu?
+**Question:** Why might reading `delivery_note` and writing it back be suboptimal?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Việc đọc rồi ghi lại gây thêm I/O, có thể ghi đè giá trị mới của request khác và nếu statement có TTL mới có thể làm thay đổi thời điểm hết hạn của note. Dùng `UNSET` giúp không tạo mutation mới cho `delivery_note` khi không có ý định thay đổi.
+Reading and rewriting adds extra I/O, risks overwriting a newer value written by a concurrent request, and—if the statement carries a TTL—can alter the note's expiration time. Using `UNSET` avoids creating any mutation on `delivery_note` when no change is intended.
 
 </details>
 
-### Bài 6 — UNSET có giải quyết được race condition không?
+### Exercise 6 — does UNSET prevent race conditions?
 
-Hai request cùng đổi `status` của một đơn, còn cả hai đều UNSET `delivery_note`.
+Two requests concurrently update `status` on the same order while both leave `delivery_note` as `UNSET`.
 
-**Câu hỏi:** Ghi chú được giữ, nhưng trạng thái đơn có chắc chắn tuân theo thứ tự nghiệp vụ không?
+**Question:** The note is preserved, but is the order status guaranteed to follow business transition order?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. UNSET chỉ tránh thay đổi cột ghi chú. Hai ghi `status` vẫn cạnh tranh theo cơ chế timestamp và conflict resolution của Cassandra. Nếu cần “chỉ chuyển từ trạng thái hiện tại X”, hãy đánh giá conditional update/LWT và kiểm tra kết quả áp dụng.
+No. `UNSET` only avoids modifying the note column. Both `status` writes still race under Cassandra's timestamp and conflict-resolution rules. If you need "transition only from current state X," evaluate conditional updates/LWT and inspect the applied result.
 
 </details>
 
-## 21. Checklist khi bind null và UNSET trong production
+## 21. Checklist for binding null and UNSET in production
 
-- [ ] Phân biệt rõ ba trạng thái **VALUE**, **NULL** và **UNSET** ở tầng nghiệp vụ.
-- [ ] Hợp đồng PATCH nói rõ field **absent** khác field **explicit null**.
-- [ ] DTO/parser giữ được thông tin field presence; không chỉ dùng nullable String.
-- [ ] Prepared statement tái sử dụng được, nhưng mỗi execution bind lại tham số đúng.
-- [ ] Đã xác minh thứ tự bind markers hoặc dùng tên marker phù hợp.
-- [ ] Các thành phần primary key không null, không UNSET và luôn được validate.
-- [ ] UNSET chỉ được dùng ở những vị trí mutation hợp lệ, không để “bỏ” điều kiện query.
-- [ ] Không bind null cho cột mà client không hề muốn xóa.
-- [ ] Đã hiểu null mutation có thể sinh tombstone và ảnh hưởng compaction/repair.
-- [ ] Không ghi lại giá trị cột không thay đổi chỉ để lấp bind marker.
-- [ ] Đã thử sự khác biệt giữa UNSET và null khi bản ghi **đã tồn tại**.
-- [ ] Đã thử trường hợp key chưa có, insert/upsert và request no-op.
-- [ ] Đã kiểm tra TTL/write timestamp và điều kiện ghi đồng thời nếu quan trọng.
-- [ ] Với `repository.save`/`CassandraTemplate.update`, đã xác minh null-handling thực tế trên phiên bản dự án.
-- [ ] Không hiểu UNSET như cơ chế optimistic locking; cân nhắc LWT khi cần điều kiện trạng thái.
-- [ ] Chọn CL/timeout và xử lý retry phù hợp với RF, DC và yêu cầu nghiệp vụ.
-- [ ] Có integration tests cho JSON absent/null/value, sai kiểu, thiếu key và kết quả trước/sau.
-- [ ] Có monitoring tombstone, timeout và error nhưng không ghi log dữ liệu nhạy cảm.
-- [ ] Không chạy thao tác thử xóa dữ liệu trên bản ghi production.
+- [ ] Clearly distinguish **VALUE**, **NULL**, and **UNSET** at the business layer.
+- [ ] Document in the PATCH contract that **absent** differs from **explicit null**.
+- [ ] Preserve field-presence info in DTOs/parsers; do not rely solely on nullable Strings.
+- [ ] Reuse prepared statements, while rebinding parameters properly on every execution.
+- [ ] Verify bind marker order or use appropriate named markers.
+- [ ] Ensure primary key components are never null, never UNSET, and always validated.
+- [ ] Use UNSET only in valid mutation positions, never to "omit" query predicates.
+- [ ] Never bind null to columns the client did not intend to clear.
+- [ ] Understand that null mutations can create tombstones and affect compaction/repair.
+- [ ] Never rewrite unchanged column values just to fill bind markers.
+- [ ] Test the difference between UNSET and null when the record **already exists**.
+- [ ] Test missing-key inserts/upserts and no-op requests.
+- [ ] Verify TTL/write timestamps and concurrent write conditions if relevant.
+- [ ] For `repository.save`/`CassandraTemplate.update`, verify actual null-handling on your project's version.
+- [ ] Do not treat UNSET as optimistic locking; consider LWT when state preconditions are required.
+- [ ] Choose CL/timeouts and retries suited to RF, DC layout, and business needs.
+- [ ] Write integration tests for JSON absent/null/value, invalid types, missing keys, and before/after state.
+- [ ] Monitor tombstones, timeouts, and errors without logging sensitive data.
+- [ ] Never run deletion tests against production records.
 
-**Kết luận:** **`null` là yêu cầu xóa giá trị cột**, còn **`UNSET` là yêu cầu không ghi gì lên cột đó** trong những mutation có hỗ trợ. Khác biệt này không chỉ là một chi tiết API của Cassandra Java Driver: nó quyết định tính đúng đắn của PATCH, cách xử lý TTL/tombstone, và khả năng bảo toàn những trường mà client không sửa. Khi kết hợp Spring Data Cassandra, hãy thiết kế hợp đồng ba trạng thái từ request tới prepared statement, kiểm tra đường ghi thực tế của repository hoặc `CassandraTemplate`, và xác minh bằng dữ liệu thật trên môi trường thử nghiệm trước khi triển khai.
+**Conclusion:** **`null` requests deleting the column's value**, whereas **`UNSET` requests writing nothing to that column** in supported mutations. This distinction is more than a Cassandra Java Driver API detail: it determines PATCH correctness, TTL/tombstone behavior, and your ability to preserve fields a client did not touch. With Spring Data Cassandra, design a three-state contract from request to prepared statement, verify the actual write path of repositories or `CassandraTemplate`, and validate with real data in a test environment before deploying.

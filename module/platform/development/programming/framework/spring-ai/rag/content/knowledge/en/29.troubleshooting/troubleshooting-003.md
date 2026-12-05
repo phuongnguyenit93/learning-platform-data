@@ -1,143 +1,143 @@
-# Chia đoạn làm mất quan hệ giữa tiêu đề và nội dung
+# Chunking Loses the Relationship Between Headings and Content
 
-Một lỗi thường gặp trong Retrieval-Augmented Generation (RAG) là retriever tìm đúng đoạn văn nhưng câu trả lời vẫn thiếu ngữ cảnh của đoạn đó. Người đọc tài liệu gốc thấy rõ một đoạn thuộc tiêu đề “Thu hồi quyền khi nhân viên nghỉ việc”, nhưng chunk được đưa vào vector store chỉ còn câu “Thực hiện trong vòng 4 giờ làm việc”. Khi truy xuất, hệ thống có thể không biết thời hạn này áp dụng cho thao tác nào, đối tượng nào hoặc ngoại lệ nào.
+A common issue in Retrieval-Augmented Generation (RAG) is that the retriever finds the right passage, yet the answer still lacks that passage's context. A reader of the original document clearly sees that a paragraph belongs under the heading "Revoking Access When an Employee Leaves", whereas the chunk stored in the vector store only contains the sentence "Complete within 4 business hours". At retrieval time, the system may not know which action, subject, or exceptions this deadline applies to.
 
-Nguyên nhân thường nằm ở cách trích xuất và chia đoạn. Pipeline chuyển toàn bộ tài liệu thành một chuỗi phẳng rồi chia theo token hoặc ký tự. Tiêu đề có thể nằm ở chunk trước, trong khi nội dung thuộc tiêu đề nằm ở chunk sau. Một splitter có thể giữ metadata của `Document` gốc, nhưng điều đó không tự động bảo đảm tiêu đề đang nằm trong text của mọi chunk hoặc metadata đã được đưa vào nội dung embedding.
+The root cause usually lies in how extraction and chunking work. The pipeline flattens the entire document into a plain string and then splits it by tokens or characters. The heading may end up in the previous chunk while its body lands in the next chunk. A splitter may preserve the original `Document` metadata, but that does not automatically guarantee the heading appears in every chunk's text or that metadata is included in the embedding input.
 
-Để khắc phục, cần giữ cấu trúc tài liệu trước khi chia đoạn, gắn đường dẫn heading vào từng chunk, kiểm tra nội dung thực sự được embed và lựa chọn chiến lược truy xuất phù hợp. Bài học này hướng dẫn chẩn đoán từ reader đến prompt, xây dựng section-aware chunking với Spring AI, và kiểm thử để phát hiện quan hệ tiêu đề–nội dung bị mất.
+To fix this, you need to preserve document structure before chunking, attach the heading path to each chunk, inspect what content is actually embedded, and choose an appropriate retrieval strategy. This lesson guides you through diagnosing from reader to prompt, building section-aware chunking with Spring AI, and testing to catch lost heading–body relationships.
 
-## 1. Dấu hiệu nhận biết lỗi mất quan hệ heading–body
+## 1. Symptoms of Lost Heading–Body Relationships
 
-Lỗi thường xuất hiện dưới những dạng sau:
+The issue typically manifests in the following ways:
 
-- Câu trả lời lấy đúng một con số hoặc quy định nhưng gắn nhầm đối tượng áp dụng.
-- Retriever tìm thấy đoạn có từ khóa đúng, nhưng chunk không cho biết đoạn thuộc mục nào.
-- Hai mục có nội dung tương tự bị trộn, ví dụ thời hạn khóa tài khoản và thời hạn lưu audit log.
-- Chunk bắt đầu bằng đại từ hoặc câu nối như “trường hợp này”, “nội dung trên” mà tham chiếu nằm ở chunk trước.
-- Cùng một câu trong hai chương có ý nghĩa khác nhau nhưng embedding và metadata gần như giống nhau.
-- Câu trả lời trích dẫn đúng trang hoặc file nhưng không chỉ ra đúng section/heading.
-- Khi thay đổi `chunkSize`, kết quả retrieval thay đổi mạnh vì heading rơi sang chunk khác.
+- An answer pulls the right number or rule but attaches it to the wrong subject.
+- The retriever finds a passage with the right keywords, yet the chunk does not state which section it belongs to.
+- Two sections with similar content get mixed up, such as the account-lock deadline and the audit-log retention period.
+- A chunk starts with a pronoun or linking phrase such as "in this case" or "the above content" whose referent sits in the previous chunk.
+- Identical sentences in two chapters mean different things, yet their embeddings and metadata look nearly identical.
+- The answer cites the right page or file but fails to identify the right section/heading.
+- Changing `chunkSize` causes retrieval results to swing sharply because headings fall into different chunks.
 
-Ví dụ tài liệu nguồn:
+Example source document:
 
 ```markdown
-# Quản lý vòng đời tài khoản
+# Account Lifecycle Management
 
-## Thu hồi quyền khi nhân viên nghỉ việc
+## Revoking Access When an Employee Leaves
 
-Quản trị viên phải vô hiệu hóa tài khoản trong vòng 4 giờ làm việc kể từ thời điểm HR xác nhận ngày nghỉ việc.
+Administrators must disable the account within 4 business hours from the time HR confirms the termination date.
 
-## Lưu trữ nhật ký kiểm toán
+## Audit Log Retention
 
-Nhật ký kiểm toán phải được lưu tối thiểu 12 tháng sau khi tài khoản bị vô hiệu hóa.
+Audit logs must be retained for at least 12 months after the account is disabled.
 ```
 
-Nếu pipeline làm phẳng rồi chia đoạn, kết quả có thể là:
+If the pipeline flattens and then splits, the result may look like:
 
 ```text
 Chunk 1:
-# Quản lý vòng đời tài khoản
-## Thu hồi quyền khi nhân viên nghỉ việc
+# Account Lifecycle Management
+## Revoking Access When an Employee Leaves
 
-Quản trị viên phải vô hiệu hóa tài khoản trong vòng
+Administrators must disable the account within
 
 Chunk 2:
-4 giờ làm việc kể từ thời điểm HR xác nhận ngày nghỉ việc.
-## Lưu trữ nhật ký kiểm toán
-Nhật ký kiểm toán phải được lưu tối thiểu 12 tháng...
+4 business hours from the time HR confirms the termination date.
+## Audit Log Retention
+Audit logs must be retained for at least 12 months...
 ```
 
-Chunk 2 có thể chứa cả nội dung của hai mục hoặc mất tiêu đề của mục đầu. Query “Thời hạn là bao lâu?” có thể retrieve chunk 2 nhưng thiếu thông tin để biết thời hạn 4 giờ thuộc thao tác thu hồi quyền.
+Chunk 2 may contain content from both sections or lose the first section's heading. The query "What is the deadline?" may retrieve Chunk 2 without enough information to know that the 4-hour deadline belongs to access revocation.
 
-## 2. Vì sao chia đoạn làm mất cấu trúc?
+## 2. Why Does Chunking Lose Structure?
 
-### 2.1. Làm phẳng tài liệu quá sớm
+### 2.1. Flattening the Document Too Early
 
-Một số reader trích xuất text liên tục từ PDF, DOCX hoặc HTML. Khi heading, paragraph, table và caption bị nối thành một chuỗi, ranh giới cấu trúc có thể không còn rõ. Sau đó `TokenTextSplitter` chỉ nhìn chuỗi token và các dấu phân cách; nó không biết heading cấp 2 đang tạo một phạm vi nội dung mới.
+Some readers extract continuous text from PDF, DOCX, or HTML. When headings, paragraphs, tables, and captions are concatenated into one string, structural boundaries can become blurred. Afterward, `TokenTextSplitter` sees only a sequence of tokens and delimiters; it does not know that a level-2 heading opens a new content scope.
 
-### 2.2. Heading nằm ở chunk trước
+### 2.2. The Heading Ends Up in the Previous Chunk
 
-Splitter chia theo token count. Nếu heading ở gần cuối chunk, phần mô tả có thể bắt đầu ở chunk kế tiếp. Overlap có thể sao chép một số token cuối, nhưng không bảo đảm heading luôn xuất hiện trong tất cả chunk con của một section dài.
+The splitter divides by token count. If a heading sits near the end of a chunk, its description may begin in the next chunk. Overlap may copy some trailing tokens, but it does not guarantee that the heading appears in every child chunk of a long section.
 
-### 2.3. Heading chỉ được lưu ở metadata
+### 2.3. The Heading Is Stored Only in Metadata
 
-Một reader có thể trích heading thành metadata. Splitter giữ metadata gốc và sao chép sang các chunk con, nhưng nếu bước embedding chỉ dùng text content thì heading trong metadata chưa chắc được đưa vào vector. Khi truy xuất, metadata có thể giúp lọc hoặc hiển thị, nhưng embedding vẫn chỉ phản ánh phần body.
+A reader may extract headings into metadata. The splitter preserves the original metadata and copies it onto child chunks, but if the embedding step uses only text content, the heading in metadata is not necessarily included in the vector. At retrieval time, metadata can help filter or display, yet the embedding still reflects only the body.
 
-### 2.4. Metadata bị mất ở transformer kế tiếp
+### 2.4. Metadata Is Dropped in a Subsequent Transformer
 
-Một custom transformer tạo `new Document(text)` mà không sao chép metadata sẽ làm mất `sourceId`, heading path, page number hoặc section ID. Khi chunk đã được ghi vào vector store, việc khôi phục cấu trúc nguồn trở nên khó khăn.
+A custom transformer that creates `new Document(text)` without copying metadata drops `sourceId`, heading path, page number, or section ID. Once chunks are written to the vector store, recovering the source structure becomes difficult.
 
-### 2.5. Heading và body được lưu thành hai Document độc lập
+### 2.5. Heading and Body Are Stored as Two Separate Documents
 
-Nếu reader tạo một `Document` chỉ chứa heading và một `Document` khác chỉ chứa body, retrieval có thể chỉ trả body. Quan hệ giữa hai document cần được biểu diễn bằng `parentId`, `sectionId` hoặc `headingPath`, sau đó được dùng trong retrieval/context assembly.
+If a reader produces one `Document` containing only the heading and another `Document` containing only the body, retrieval may return only the body. The link between the two documents must be represented via `parentId`, `sectionId`, or `headingPath`, and then used during retrieval/context assembly.
 
-## 3. Kiểm tra pipeline theo từng ranh giới
+## 3. Inspecting the Pipeline at Every Boundary
 
-Không nên bắt đầu bằng cách tăng `chunkSize` hoặc `chunkOverlap` ngay lập tức. Hãy xác định bước nào làm mất quan hệ:
+Do not start by immediately increasing `chunkSize` or `chunkOverlap`. Identify which step loses the relationship:
 
 ```mermaid
 flowchart TD
-    A[File gốc] --> B[Reader output]
-    B --> C{Heading và body còn cùng section?}
-    C -->|Không| D[Sửa parser / reader]
-    C -->|Có| E[Splitter output]
-    E --> F{Mỗi chunk có heading context?}
-    F -->|Không| G[Section-aware split / enrich metadata]
-    F -->|Có| H[Embedding input]
-    H --> I{Heading được embed hoặc có thể lọc?}
-    I -->|Không| J[Thêm heading vào text hoặc content formatter]
-    I -->|Có| K[Vector index]
+    A[Original file] --> B[Reader output]
+    B --> C{Are heading and body still in the same section?}
+    C -->|No| D[Fix parser / reader]
+    C -->|Yes| E[Splitter output]
+    E --> F{Does each chunk have heading context?}
+    F -->|No| G[Section-aware split / enrich metadata]
+    F -->|Yes| H[Embedding input]
+    H --> I{Is the heading embedded or filterable?}
+    I -->|No| J[Add heading to text or content formatter]
+    I -->|Yes| K[Vector index]
     K --> L[Retrieved Documents]
-    L --> M{Context prompt giữ heading path?}
-    M -->|Không| N[Context assembly / parent lookup]
-    M -->|Có| O[Đánh giá câu trả lời và citation]
+    L --> M{Does context prompt keep heading path?}
+    M -->|No| N[Context assembly / parent lookup]
+    M -->|Yes| O[Evaluate answer and citations]
 ```
 
-Thu thập snapshot ở bốn điểm:
+Collect snapshots at four points:
 
-1. Reader output: cấu trúc section, heading và body sau khi trích xuất.
-2. Splitter output: text, metadata, source locator và thứ tự từng chunk.
-3. Embedding/index input: chính xác text nào được embed và metadata nào được lưu.
-4. Retrieved context: những chunk nào thực sự đi vào prompt, kèm heading và locator nào.
+1. Reader output: section structure, headings, and body after extraction.
+2. Splitter output: text, metadata, source locator, and order of each chunk.
+3. Embedding/index input: exactly which text is embedded and which metadata is stored.
+4. Retrieved context: which chunks actually enter the prompt, along with which headings and locators.
 
-Nếu reader output đã mất heading, sửa splitter sẽ không khôi phục được cấu trúc ban đầu. Nếu reader giữ heading nhưng splitter làm rơi heading khỏi chunk, sửa chunking. Nếu chunk metadata có heading nhưng prompt không hiển thị nó, sửa context assembly.
+If the reader output already lost the heading, fixing the splitter will not restore the original structure. If the reader preserved the heading but the splitter dropped it from chunks, fix chunking. If chunk metadata contains the heading yet the prompt does not surface it, fix context assembly.
 
-## 4. Đơn vị chia đoạn nên là section trước, token sau
+## 4. The Splitting Unit Should Be Section First, Tokens Second
 
-Một chiến lược an toàn là chia tài liệu thành các section có ý nghĩa trước, sau đó mới chia section dài thành chunk theo token:
+A safe strategy is to split the document into meaningful sections first, and only then split long sections into chunks by tokens:
 
-1. Parse heading hierarchy và xác định phạm vi body của từng heading.
-2. Gắn `sourceId`, `sourceVersion`, `sectionId`, `headingPath` và locator vào section.
-3. Giữ heading context trong nội dung hoặc metadata của section.
-4. Chỉ chia body bên trong phạm vi section đó.
-5. Sao chép metadata section sang mọi chunk con.
-6. Kiểm tra chunk text và embedding input có đủ ngữ cảnh để hiểu độc lập.
+1. Parse the heading hierarchy and determine the body scope of each heading.
+2. Attach `sourceId`, `sourceVersion`, `sectionId`, `headingPath`, and locator to the section.
+3. Keep heading context in the section's content or metadata.
+4. Split only the body within that section's scope.
+5. Copy section metadata onto every child chunk.
+6. Verify that chunk text and embedding input have enough context to stand on their own.
 
-Ví dụ, một section:
+For example, a section:
 
 ```text
-headingPath = "Quản lý vòng đời tài khoản > Thu hồi quyền khi nhân viên nghỉ việc"
-body = "Quản trị viên phải vô hiệu hóa tài khoản trong vòng 4 giờ làm việc..."
+headingPath = "Account Lifecycle Management > Revoking Access When an Employee Leaves"
+body = "Administrators must disable the account within 4 business hours..."
 ```
 
-Khi section được chia thành ba chunk, cả ba chunk đều mang `headingPath` và `sectionId` giống nhau. Nếu mỗi chunk được embed độc lập, nên đưa heading path vào text embedding hoặc dùng content formatter có metadata để embedding nhận được phần ngữ cảnh này.
+When the section is split into three chunks, all three chunks carry the same `headingPath` and `sectionId`. If each chunk is embedded independently, include the heading path in the embedding text or use a metadata-aware content formatter so the embedding captures that context.
 
-## 5. Chọn reader giữ cấu trúc nguồn
+## 5. Choosing a Reader That Preserves Source Structure
 
-Không phải loại file nào cũng có cùng cấu trúc:
+Not all file types share the same structure:
 
-| Nguồn | Cấu trúc cần giữ | Hướng đọc phù hợp |
+| Source | Structure to Preserve | Suitable Reading Approach |
 |---|---|---|
-| Markdown | Heading hierarchy, paragraph, list, code block, table | `MarkdownDocumentReader` hoặc parser Markdown có AST |
-| HTML | DOM heading, article section, table, anchor | `JsoupDocumentReader` với selector/grouping phù hợp hoặc parser DOM tùy chỉnh |
-| PDF có text layer | Page, heading, paragraph, table, caption | PDF reader; bổ sung layout/heading parser nếu cần |
-| DOCX | Heading styles, paragraph, table, list | Tika hoặc parser DOCX có thể giữ style/outline |
-| JSON | Record boundary, nested object, field path | `JsonReader` với keys/JSON Pointer và metadata generator |
-| Code repository | File, class, method, symbol, line range | Parser theo ngôn ngữ hoặc AST/symbol index |
+| Markdown | Heading hierarchy, paragraphs, lists, code blocks, tables | `MarkdownDocumentReader` or an AST-based Markdown parser |
+| HTML | DOM headings, article sections, tables, anchors | `JsoupDocumentReader` with suitable selectors/grouping or a custom DOM parser |
+| PDF with text layer | Pages, headings, paragraphs, tables, captions | PDF reader; add a layout/heading parser if needed |
+| DOCX | Heading styles, paragraphs, tables, lists | Tika or a DOCX parser capable of preserving styles/outline |
+| JSON | Record boundaries, nested objects, field paths | `JsonReader` with keys/JSON Pointer and a metadata generator |
+| Code repository | Files, classes, methods, symbols, line ranges | Language-specific parser or AST/symbol index |
 
-Spring AI ETL sử dụng `DocumentReader`, `DocumentTransformer` và `DocumentWriter`. `MarkdownDocumentReader` có thể tạo `Document` theo paragraph và đưa heading vào metadata; `JsoupDocumentReader` có cấu hình selector và `groupByElement`; `TokenTextSplitter` là transformer chia text theo token. Hãy kiểm tra chính xác metadata mà reader tạo ra trong phiên bản đang dùng, rồi chuẩn hóa nó thành schema nội bộ như `headingPath` thay vì phụ thuộc vào tên key không được ứng dụng kiểm soát.
+Spring AI ETL uses `DocumentReader`, `DocumentTransformer`, and `DocumentWriter`. `MarkdownDocumentReader` can create `Document` instances per paragraph and place headings in metadata; `JsoupDocumentReader` supports selector configuration and `groupByElement`; `TokenTextSplitter` is a transformer that splits text by tokens. Inspect the exact metadata produced by the reader in the version you use, then normalize it into an internal schema such as `headingPath` rather than relying on key names outside your application's control.
 
-Ví dụ với Markdown:
+Example with Markdown:
 
 ```java
 import java.util.List;
@@ -158,28 +158,28 @@ MarkdownDocumentReader reader = new MarkdownDocumentReader(resource, config);
 List<Document> extracted = reader.read();
 ```
 
-Đoạn code minh họa cấu hình reader; tùy release, các class cấu hình nằm trong package reader Markdown tương ứng. Sau khi đọc, hãy kiểm tra metadata thực tế để ánh xạ heading thành `headingPath`. Nếu reader tạo document theo paragraph, cần gom các paragraph liên tiếp cùng heading vào một section trước khi token splitting.
+This snippet illustrates reader configuration; depending on the release, configuration classes live in the corresponding Markdown reader package. After reading, inspect actual metadata to map headings into `headingPath`. If the reader creates documents per paragraph, group consecutive paragraphs sharing the same heading into a single section before token splitting.
 
-## 6. Chuẩn hóa heading metadata
+## 6. Standardizing Heading Metadata
 
-Định nghĩa schema metadata ổn định cho mọi chunk:
+Define a stable metadata schema for all chunks:
 
-| Key | Ý nghĩa | Ví dụ |
+| Key | Meaning | Example |
 |---|---|---|
-| `sourceId` | Định danh nguồn ổn định | `account-lifecycle-handbook` |
-| `sourceVersion` | Phiên bản nội dung nguồn | `2026-10` |
-| `documentTitle` | Tiêu đề tài liệu | `Quản lý vòng đời tài khoản` |
-| `headingPath` | Đường dẫn heading đầy đủ | `Quản lý vòng đời tài khoản > Thu hồi quyền...` |
-| `headingLevel` | Cấp heading cuối | `2` |
-| `sectionId` | ID section ổn định trong version | `sec-offboarding-revoke` |
-| `parentSectionId` | Section cha nếu có | `sec-account-lifecycle` |
-| `chunkIndex` | Thứ tự chunk trong section | `1` |
-| `pageStart`, `pageEnd` | Vị trí trang trong nguồn | `12`, `13` |
-| `lineStart`, `lineEnd` | Vị trí dòng nếu là text/code | `80`, `117` |
+| `sourceId` | Stable source identifier | `account-lifecycle-handbook` |
+| `sourceVersion` | Source content version | `2026-10` |
+| `documentTitle` | Document title | `Account Lifecycle Management` |
+| `headingPath` | Full heading path | `Account Lifecycle Management > Revoking Access...` |
+| `headingLevel` | Level of the leaf heading | `2` |
+| `sectionId` | Stable section ID within version | `sec-offboarding-revoke` |
+| `parentSectionId` | Parent section if any | `sec-account-lifecycle` |
+| `chunkIndex` | Chunk order within section | `1` |
+| `pageStart`, `pageEnd` | Page range in source | `12`, `13` |
+| `lineStart`, `lineEnd` | Line range if text/code | `80`, `117` |
 
-Không dùng `headingPath` làm ID duy nhất. Hai tài liệu có thể có cùng tiêu đề; một tài liệu có thể đổi heading giữa các phiên bản. Dùng `sourceId + sourceVersion + sectionId + chunkIndex` hoặc ID sinh có quy tắc để định danh chunk.
+Do not use `headingPath` as a unique ID. Two documents can share the same title; a single document can rename headings across versions. Use `sourceId + sourceVersion + sectionId + chunkIndex` or a deterministic generated ID to identify chunks.
 
-Ví dụ model nội bộ:
+Example internal model:
 
 ```java
 import java.util.List;
@@ -198,11 +198,11 @@ public record Section(
 ) {}
 ```
 
-`Section` là model của ứng dụng, không phải kiểu Spring AI. `headingPath` giữ toàn bộ hierarchy, ví dụ `Chính sách > Tài khoản > Thu hồi quyền`. Chỉ lưu heading cuối có thể không đủ nếu nhiều chương có mục con tên giống nhau như “Ngoại lệ” hoặc “Trách nhiệm”.
+`Section` is an application model, not a Spring AI type. `headingPath` keeps the full hierarchy, e.g., `Policy > Accounts > Revoking Access`. Storing only the leaf heading may be insufficient if multiple chapters have identically named subsections such as "Exceptions" or "Responsibilities".
 
-## 7. Xây dựng Document theo section trước khi token split
+## 7. Building Documents per Section Before Token Splitting
 
-Tạo `Document` cho từng section với heading path trong metadata và có thể thêm một prefix vào text. Prefix giúp embedding nắm quan hệ; metadata giúp filter, citation và context assembly giữ locator.
+Create a `Document` for each section with the heading path in metadata and optionally add a prefix to the text. The prefix helps embeddings capture the relationship; metadata helps filters, citations, and context assembly preserve locators.
 
 ```java
 import java.util.HashMap;
@@ -235,7 +235,7 @@ static Document toSectionDocument(Section section) {
 }
 ```
 
-Sau đó dùng `TokenTextSplitter` trên danh sách section documents:
+Then apply `TokenTextSplitter` to the list of section documents:
 
 ```java
 import java.util.List;
@@ -259,11 +259,11 @@ List<Document> sectionDocuments = sections.stream()
 List<Document> chunks = splitter.apply(sectionDocuments);
 ```
 
-Spring AI `TokenTextSplitter` giữ metadata từ `Document` gốc và sao chép sang các chunk được tạo ra. Vì vậy, khi input đã là một section, mọi chunk con giữ `headingPath` và `sectionId`. `chunkOverlap` giúp giữ câu gần ranh giới, nhưng không thay thế metadata section.
+Spring AI `TokenTextSplitter` preserves metadata from the source `Document` and copies it to the generated chunks. Thus, when the input is already a section, every child chunk retains `headingPath` and `sectionId`. `chunkOverlap` helps preserve sentences near boundaries, but does not replace section metadata.
 
-Nếu một section dài tới mức chunk thứ hai không còn phần prefix heading trong text, metadata vẫn giữ quan hệ. Nếu embedding model chỉ nhận `Document` text, hãy cân nhắc bước enrichment sau split để thêm heading prefix vào text của từng chunk hoặc cấu hình content formatter để đưa metadata cần thiết vào embedding input.
+If a section is long enough that the second chunk no longer contains the heading prefix in its text, metadata still maintains the link. If the embedding model only reads `Document` text, consider a post-split enrichment step to prepend the heading prefix to each chunk's text, or configure a content formatter to include required metadata in the embedding input.
 
-`TokenTextSplitter` không tự sinh `chunkIndex` theo schema ứng dụng. Có thể đánh số chunk sau khi split, theo từng section, bằng `Document.mutate()` để giữ ID và các thuộc tính còn lại:
+`TokenTextSplitter` does not automatically generate `chunkIndex` per application schema. You can number chunks after splitting, per section, using `Document.mutate()` to preserve IDs and remaining attributes:
 
 ```java
 import java.util.ArrayList;
@@ -294,9 +294,9 @@ for (Document chunk : chunks) {
 }
 ```
 
-Đoạn code dùng khóa tổng hợp để không trộn thứ tự giữa các section trùng ID ở những nguồn hoặc version khác nhau.
+This snippet uses a composite key so numbering does not collide between sections with identical IDs across different sources or versions.
 
-Nếu cần heading xuất hiện trong text của mọi chunk embedding, có thể bổ sung prefix sau khi split. Hãy dành trước token budget cho prefix và kiểm tra lại giới hạn chunk bằng cùng tokenizer:
+If headings must appear in the text of every embedded chunk, you can add the prefix after splitting. Reserve token budget for the prefix beforehand and re-check chunk limits with the same tokenizer:
 
 ```java
 import java.util.function.ToIntFunction;
@@ -327,164 +327,164 @@ static Document ensureHeadingPrefix(
 }
 ```
 
-`ToIntFunction<String>` là interface của JDK; `tokenCounter` cần dùng đúng encoding/tokenizer đã chọn cho `TokenTextSplitter`. Có thể bỏ prefix khỏi `toSectionDocument` nếu luôn dùng bước enrichment sau split. Không dùng hai bước cùng nối prefix mà không kiểm tra trùng lặp.
+`ToIntFunction<String>` is a JDK interface; `tokenCounter` must use the same encoding/tokenizer chosen for `TokenTextSplitter`. You can omit the prefix in `toSectionDocument` if you always run post-split enrichment. Do not prepend the prefix in both steps without checking for duplication.
 
-## 8. Phân biệt metadata giữ được với nội dung thực sự được embed
+## 8. Distinguishing Retained Metadata from Actually Embedded Content
 
-Đây là điểm cần kiểm tra kỹ. `Document` có text và metadata. Một splitter có thể sao chép metadata sang chunk, nhưng embedding model thường nhận phần content đã được định dạng theo cách pipeline cấu hình. Không nên suy luận rằng metadata luôn tự động được nối vào text embedding.
+This is a point requiring close inspection. A `Document` has text and metadata. A splitter may copy metadata onto chunks, but the embedding model typically receives content formatted according to pipeline configuration. Never assume metadata is always automatically concatenated into embedding text.
 
-Ví dụ chunk sau có metadata tốt:
+For example, the following chunk has good metadata:
 
 ```json
 {
-  "text": "Quản trị viên phải vô hiệu hóa tài khoản trong vòng 4 giờ làm việc.",
+  "text": "Administrators must disable the account within 4 business hours.",
   "metadata": {
-    "headingPath": "Quản lý vòng đời tài khoản > Thu hồi quyền khi nhân viên nghỉ việc",
+    "headingPath": "Account Lifecycle Management > Revoking Access When an Employee Leaves",
     "sourceId": "account-lifecycle-handbook",
     "sectionId": "sec-offboarding-revoke"
   }
 }
 ```
 
-Nếu embedding chỉ dùng `text`, vector không nhất thiết phản ánh heading path. Có hai lựa chọn:
+If embedding uses only `text`, the vector does not necessarily reflect the heading path. There are two options:
 
-1. **Heading trong text:** đưa heading prefix vào content trước khi embed. Cách này làm heading tham gia semantic representation và dễ debug.
-2. **Heading trong metadata:** giữ metadata để filter, display và context assembly; nếu cần embedding dùng metadata, cấu hình content formatter hoặc tạo text embedding riêng.
+1. **Heading in text:** prepend the heading prefix to content before embedding. This lets the heading participate in the semantic representation and makes debugging easy.
+2. **Heading in metadata:** retain metadata for filtering, display, and context assembly; if embeddings need metadata, configure a content formatter or build a dedicated embedding text.
 
-Trong nhiều hệ thống, kết hợp cả hai phù hợp hơn: text chứa heading ngắn, metadata chứa hierarchy và locator đầy đủ. Tránh lặp toàn bộ tài liệu hoặc nhiều tầng heading dài vào mỗi chunk vì sẽ tăng token, chi phí embedding và nhiễu.
+In many systems, combining both works best: text carries a concise heading, while metadata carries the full hierarchy and locators. Avoid repeating the entire document or overly long multi-level headings in every chunk, as that increases tokens, embedding cost, and noise.
 
-## 9. Không chia cắt qua ranh giới section
+## 9. Never Split Across Section Boundaries
 
-Token splitter chỉ nên nhận từng section riêng biệt. Nếu đưa toàn bộ tài liệu phẳng vào một `Document`, chunk có thể đi qua ranh giới giữa hai heading. Một chunk như vậy có thể trộn nội dung của hai chính sách.
+The token splitter should receive each section separately. Feeding an entire flattened document as one `Document` allows chunks to cross the boundary between two headings. Such a chunk can mix the contents of two policies.
 
-Hãy áp dụng các quy tắc:
+Apply these rules:
 
-- Không ghép body của hai section khác nhau chỉ để lấp đủ `chunkSize`.
-- Một section ngắn có thể tạo một chunk nhỏ; không cần ghép với section khác nếu làm thay đổi nghĩa.
-- Nếu section quá dài, chia thành chunk con nhưng giữ cùng `sectionId` và `headingPath`.
-- Nếu một bảng thuộc section, gắn heading path của section vào metadata và nội dung bảng.
-- Nếu code block hoặc bảng vượt giới hạn, chia theo hàng/khối logic và giữ lại caption/heading liên quan.
-- Nếu heading không có body, giữ nó như cấu trúc hoặc bỏ theo policy; không tạo chunk rỗng để embedding.
+- Do not merge bodies of two different sections just to fill `chunkSize`.
+- A short section can form a small chunk; do not merge it with another section if doing so alters meaning.
+- If a section is too long, split it into child chunks while keeping the same `sectionId` and `headingPath`.
+- If a table belongs to a section, attach the section's heading path to the table's metadata and content.
+- If a code block or table exceeds the limit, split by logical rows/blocks and keep the associated caption/heading.
+- If a heading has no body, retain it structurally or skip it per policy; do not create empty chunks for embedding.
 
-Ví dụ grouping section trước khi split:
+Example of grouping sections before splitting:
 
 ```text
-Section A: Chính sách cấp quyền
+Section A: Access Grant Policy
   - paragraph 1
   - paragraph 2
   - table 1
 
-Section B: Chính sách thu hồi quyền
+Section B: Access Revocation Policy
   - paragraph 1
   - paragraph 2
 
-Section C: Lưu trữ audit log
+Section C: Audit Log Retention
   - paragraph 1
 ```
 
-Mỗi section được split độc lập. Điều này giữ ranh giới logic và giúp `sectionId` trở thành khóa liên kết từ chunk về parent section.
+Each section is split independently. This preserves logical boundaries and turns `sectionId` into a link key from child chunks back to the parent section.
 
-## 10. Dùng parent-child chunking khi cần giữ ngữ cảnh rộng
+## 10. Using Parent-Child Chunking When Broad Context Is Needed
 
-Với tài liệu có cấu trúc sâu hoặc section dài, có thể lưu hai cấp:
+For deeply structured documents or long sections, you can store two levels:
 
-- **Parent:** toàn bộ section hoặc một nhóm paragraph đủ ngữ cảnh.
-- **Child:** chunk nhỏ được embed và truy xuất chính xác.
+- **Parent:** the entire section or a paragraph group with sufficient context.
+- **Child:** smaller chunks embedded and retrieved accurately.
 
-Khi query retrieve một child, application lấy parent hoặc một cửa sổ lân cận để bổ sung ngữ cảnh trước khi gọi LLM.
+When a query retrieves a child, the application fetches the parent or a neighboring window to add context before calling the LLM.
 
 ```mermaid
 flowchart TD
     A[Source document] --> B[Parse heading hierarchy]
     B --> C[Parent sections]
     C --> D[Child chunks]
-    D --> E[Embedding và vector index]
+    D --> E[Embedding and vector index]
     F[User query] --> E
     E --> G[Top child chunks]
     G --> H[Resolve parentSectionId]
     H --> I[Load parent / sibling context]
-    I --> J[Deduplicate và giới hạn token]
+    I --> J[Deduplicate and enforce token limit]
     J --> K[LLM context]
 ```
 
-Ví dụ metadata child:
+Example child metadata:
 
 ```json
 {
   "chunkId": "sec-offboarding-revoke-c02",
   "parentSectionId": "sec-offboarding-revoke",
-  "headingPath": "Quản lý vòng đời tài khoản > Thu hồi quyền khi nhân viên nghỉ việc",
+  "headingPath": "Account Lifecycle Management > Revoking Access When an Employee Leaves",
   "chunkIndex": 2,
   "sourceId": "account-lifecycle-handbook",
   "sourceVersion": "2026-10"
 }
 ```
 
-Parent-child retrieval giúp tìm chính xác bằng child rồi mở rộng ngữ cảnh từ parent. Không nên luôn đưa toàn bộ parent vào prompt nếu section dài hàng chục trang. Có thể lấy parent summary, các child lân cận hoặc một cửa sổ paragraph quanh chunk match, rồi giới hạn theo token budget.
+Parent-child retrieval allows precise lookup via children and context expansion via parents. You should not always put the entire parent into the prompt if a section spans dozens of pages. You can fetch a parent summary, neighboring child chunks, or a paragraph window around the matched chunk, capped by the token budget.
 
-## 11. Overlap không sửa được mọi lỗi heading
+## 11. Overlap Does Not Fix Every Heading Issue
 
-Overlap sao chép một số token từ cuối chunk trước vào đầu chunk sau. Nó hữu ích khi câu hoặc ý bị cắt ngang ranh giới. Tuy nhiên:
+Overlap copies a number of tokens from the end of one chunk to the start of the next. It helps when a sentence or idea is cut across a boundary. However:
 
-- Nếu heading nằm xa phần body trong section dài, overlap có thể không đủ để mang heading tới các chunk sau.
-- Overlap không biết đâu là heading cấp 1, 2 hay 3.
-- Overlap có thể sao chép heading không liên quan khi chunk đã vượt qua ranh giới section.
-- Overlap làm tăng số token được lưu và embed lặp lại.
+- If the heading is far from the body in a long section, overlap may not carry the heading into later chunks.
+- Overlap cannot distinguish level-1, level-2, or level-3 headings.
+- Overlap can copy an unrelated heading if chunks already crossed a section boundary.
+- Overlap increases the number of tokens stored and embedded repeatedly.
 
-Hãy dùng overlap như kỹ thuật xử lý boundary, còn heading path cần được giữ bằng cấu trúc và metadata. Tăng overlap lớn để chữa mất heading thường làm tăng chi phí mà không bảo đảm đúng ngữ nghĩa.
+Use overlap as a boundary-smoothing technique, while preserving heading paths via structure and metadata. Increasing overlap heavily to compensate for lost headings usually increases cost without guaranteeing correct semantics.
 
-## 12. Metadata và content formatter khi tạo embedding
+## 12. Metadata and Content Formatters During Embedding
 
-Nếu muốn metadata tham gia vào text embedding, hãy xác định rõ content formatter của `Document`. Spring AI hỗ trợ metadata/content formatting để chọn metadata được đưa vào nội dung theo mode. Không nên đưa toàn bộ metadata vào embedding một cách mặc định: `sourceId`, ACL, tenant ID, timestamp hoặc locator kỹ thuật thường không giúp semantic similarity và có thể gây nhiễu.
+If you want metadata to participate in embedding text, explicitly configure the `Document` content formatter. Spring AI supports metadata/content formatting to select which metadata is included in content by mode. Do not include all metadata in embeddings by default: `sourceId`, ACLs, tenant IDs, timestamps, or technical locators rarely help semantic similarity and can add noise.
 
-Một template embedding có thể là:
+An embedding template might look like:
 
 ```text
-Tài liệu: {documentTitle}
-Mục: {headingPath}
-Nội dung:
+Document: {documentTitle}
+Section: {headingPath}
+Content:
 {body}
 ```
 
-Trong đó:
+Where:
 
-- `documentTitle` và `headingPath` có thể đưa vào embedding.
-- `body` là nội dung section/chunk.
-- `tenantId`, `ownerId`, `aclGroupId` phải được dùng cho authorization/filter, không nhất thiết đưa vào embedding.
-- `sourceId`, `sourceVersion`, `pageStart` và `sectionId` chủ yếu phục vụ locator, dedup và citation.
+- `documentTitle` and `headingPath` can be included in the embedding.
+- `body` is the section/chunk content.
+- `tenantId`, `ownerId`, and `aclGroupId` must be used for authorization/filtering, not necessarily included in embeddings.
+- `sourceId`, `sourceVersion`, `pageStart`, and `sectionId` mainly serve locators, deduplication, and citations.
 
-Giữ tách biệt semantic content và security metadata. Không để việc đưa metadata vào embedding làm lộ tenant identifier hoặc thông tin nội bộ không cần thiết.
+Keep semantic content separate from security metadata. Do not let metadata inclusion in embeddings leak tenant identifiers or unnecessary internal details.
 
-## 13. Bảo toàn quan hệ với bảng, hình và code block
+## 13. Preserving Relationships with Tables, Figures, and Code Blocks
 
-Heading thường mô tả phạm vi của nhiều loại block, không chỉ paragraph. Các lỗi phổ biến:
+Headings often scope multiple block types, not just paragraphs. Common issues:
 
-### Bảng bị tách khỏi caption hoặc heading
+### Tables Separated from Captions or Headings
 
-Nếu bảng có các cột “Role”, “Permission”, “Approval” nhưng caption nằm ở chunk trước, kết quả có thể không biết bảng nói về quyền production hay quyền staging. Hãy gắn heading path và caption vào metadata/text của mỗi chunk bảng. Nếu chia bảng, lặp lại header row trong từng chunk con.
+If a table has columns "Role", "Permission", and "Approval" while its caption sits in the previous chunk, results may not reveal whether the table describes production or staging permissions. Attach the heading path and caption to the metadata/text of each table chunk. If splitting a table, repeat the header row in each child chunk.
 
-### Hình bị tách khỏi chú thích
+### Figures Separated from Captions
 
-Giữ `figureId`, caption, section ID và locator trang. Nếu image caption chứa ý nghĩa chính, đưa caption vào text chunk được embed. Nếu dùng multimodal embedding, giữ reference tới image asset và policy truy cập tương ứng.
+Keep `figureId`, caption, section ID, and page locator. If the image caption carries the primary meaning, include the caption in the embedded text chunk. If using multimodal embeddings, retain the reference to the image asset and its corresponding access policy.
 
-### Code block bị tách khỏi mô tả
+### Code Blocks Separated from Descriptions
 
-Đoạn code có thể không có ý nghĩa nếu thiếu tiêu đề “Cấu hình timeout cho Redis”. Gắn heading path, caption và ngôn ngữ code vào metadata; có thể thêm prefix như `Section: ... | Language: Java` vào embedding text. Không chia giữa token/line theo cách làm hỏng cú pháp nếu có thể chia theo method, class hoặc block logic.
+A code snippet can lose its meaning without the title "Redis Timeout Configuration". Attach heading path, caption, and programming language to metadata; you can add a prefix like `Section: ... | Language: Java` to the embedding text. Do not split mid-token/mid-line in a way that breaks syntax if you can split by method, class, or logical block.
 
-## 14. Kiểm tra chunk trước khi ghi vector store
+## 14. Validating Chunks Before Writing to the Vector Store
 
-Thêm validation sau split, trước embedding/indexing. Một validator có thể kiểm tra:
+Add validation after splitting, before embedding/indexing. A validator can check:
 
-- Mỗi chunk có `sourceId`, `sourceVersion`, `sectionId` và `headingPath` nếu nguồn có heading.
-- `headingPath` không rỗng và không phải giá trị placeholder như `null` hoặc `unknown`.
-- `chunkIndex` duy nhất trong một section version.
-- `pageStart/pageEnd` hoặc `lineStart/lineEnd` hợp lệ nếu nguồn hỗ trợ locator.
-- Chunk không chứa nội dung của section kế tiếp ngoài policy cho phép.
-- Chunk text có prefix heading hoặc formatter sẽ bổ sung heading trước embedding.
-- Metadata bảo mật được sao chép sang mọi child chunk.
-- Không có chunk rỗng hoặc quá ngắn sau trimming.
+- Every chunk has `sourceId`, `sourceVersion`, `sectionId`, and `headingPath` when the source has headings.
+- `headingPath` is non-empty and not a placeholder value like `null` or `unknown`.
+- `chunkIndex` is unique within a section version.
+- `pageStart/pageEnd` or `lineStart/lineEnd` are valid if the source supports locators.
+- The chunk does not contain content from the next section outside policy.
+- Chunk text has a heading prefix or the formatter will add the heading before embedding.
+- Security metadata is copied to every child chunk.
+- No chunks are empty or too short after trimming.
 
-Ví dụ validator đơn giản:
+Example simple validator:
 
 ```java
 import java.util.Map;
@@ -517,29 +517,29 @@ private static void requireText(Map<String, Object> metadata, String key) {
 }
 ```
 
-Đây là validator ứng dụng minh họa. Với tài liệu không có heading như email hoặc log, hãy dùng schema khác hoặc đánh dấu `structureType=FLAT_TEXT`; không tự gán heading giả để vượt validator.
+This is an illustrative application validator. For documents without headings such as emails or logs, use a different schema or mark `structureType=FLAT_TEXT`; do not invent fake headings just to pass the validator.
 
-## 15. Kiểm thử heading context bằng fixture
+## 15. Testing Heading Context with Fixtures
 
-Tạo fixture nhỏ có các heading dễ phân biệt và body chứa marker riêng:
+Create a small fixture with distinct headings and bodies containing unique markers:
 
 ```markdown
-# Quản lý vòng đời tài khoản
+# Account Lifecycle Management
 
-## Thu hồi quyền khi nhân viên nghỉ việc
+## Revoking Access When an Employee Leaves
 
-OFFBOARDING_MARKER: Vô hiệu hóa tài khoản trong vòng 4 giờ.
+OFFBOARDING_MARKER: Disable the account within 4 hours.
 
-## Lưu trữ nhật ký kiểm toán
+## Audit Log Retention
 
-AUDIT_MARKER: Lưu nhật ký tối thiểu 12 tháng.
+AUDIT_MARKER: Retain logs for at least 12 months.
 
-## Khôi phục tài khoản
+## Account Recovery
 
-RESTORE_MARKER: Chỉ khôi phục sau khi có phê duyệt của quản lý.
+RESTORE_MARKER: Restore only after manager approval.
 ```
 
-Sau khi parse và split, kiểm tra mọi chunk có marker tương ứng đều giữ đúng `headingPath`:
+After parsing and splitting, verify that every chunk with a corresponding marker retains the right `headingPath`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -559,8 +559,8 @@ void everyChunkRetainsItsSectionHeading() {
         .orElseThrow();
 
     assertThat(offboarding.getMetadata().get("headingPath"))
-        .isEqualTo("Quản lý vòng đời tài khoản > Thu hồi quyền khi nhân viên nghỉ việc");
-    assertThat(offboarding.getText()).contains("4 giờ");
+        .isEqualTo("Account Lifecycle Management > Revoking Access When an Employee Leaves");
+    assertThat(offboarding.getText()).contains("4 hours");
 
     Document audit = chunks.stream()
         .filter(doc -> doc.getText().contains("AUDIT_MARKER"))
@@ -568,15 +568,15 @@ void everyChunkRetainsItsSectionHeading() {
         .orElseThrow();
 
     assertThat(audit.getMetadata().get("headingPath"))
-        .isEqualTo("Quản lý vòng đời tài khoản > Lưu trữ nhật ký kiểm toán");
+        .isEqualTo("Account Lifecycle Management > Audit Log Retention");
 }
 ```
 
-Test cần mở rộng cho section dài tạo nhiều chunk. Không chỉ kiểm tra chunk đầu tiên; hãy xác nhận chunk thứ hai, thứ ba vẫn giữ cùng `sectionId` và `headingPath`, kể cả khi heading prefix không còn xuất hiện trong text sau khi token split.
+Extend tests to long sections that produce multiple chunks. Do not inspect only the first chunk; confirm the second and third chunks still retain the same `sectionId` and `headingPath`, even when the heading prefix no longer appears in the text after token splitting.
 
-## 16. Kiểm thử nội dung embedding thực tế
+## 16. Testing Actual Embedding Input
 
-Một lỗi tinh vi là metadata đúng nhưng embedding input thiếu heading. Có thể bọc `EmbeddingModel` trong test bằng spy/fake để ghi nhận text được gửi đi:
+A subtle bug is having valid metadata while the embedding input omits the heading. You can wrap `EmbeddingModel` in tests with a spy/fake to capture the text actually sent:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -590,113 +590,113 @@ void embeddingInputContainsHeadingContext() {
 
     assertThat(recordingModel.inputs())
         .anySatisfy(text -> {
-            assertThat(text).contains("Thu hồi quyền khi nhân viên nghỉ việc");
+            assertThat(text).contains("Revoking Access When an Employee Leaves");
             assertThat(text).contains("OFFBOARDING_MARKER");
         });
 }
 ```
 
-`RecordingEmbeddingModel` là fake do test tạo. Test này cần quan sát đúng formatter/embedding path mà production sử dụng. Nếu metadata được chuyển thành prefix ở một bước riêng, hãy test output sau formatter thay vì chỉ kiểm tra `Document.getMetadata()`.
+`RecordingEmbeddingModel` is a test fake. This test must observe the exact formatter/embedding path used in production. If metadata is turned into a prefix in a separate step, test the post-formatter output rather than checking only `Document.getMetadata()`.
 
-## 17. Đánh giá retrieval theo heading và section
+## 17. Evaluating Retrieval by Heading and Section
 
-Sau khi sửa chunking, chạy lại query set có câu hỏi phụ thuộc heading:
+After fixing chunking, rerun a query set containing heading-dependent questions:
 
-| Query | Section mong đợi | Lỗi cần phát hiện |
+| Query | Expected Section | Error to Catch |
 |---|---|---|
-| “Thời hạn vô hiệu hóa tài khoản sau khi nghỉ việc?” | Thu hồi quyền khi nhân viên nghỉ việc | Lấy nhầm thời hạn lưu audit log |
-| “Nhật ký cần được giữ trong bao lâu?” | Lưu trữ nhật ký kiểm toán | Lấy nhầm thời hạn xử lý offboarding |
-| “Ai được phép khôi phục tài khoản?” | Khôi phục tài khoản | Lấy đoạn thu hồi quyền do có từ khóa tài khoản |
-| “Ngoại lệ cho quyền production nằm ở mục nào?” | Mục ngoại lệ của quyền production | Lấy section “Ngoại lệ” thuộc một hệ thống khác |
+| "What is the deadline to disable an account after leaving?" | Revoking Access When an Employee Leaves | Pulling the audit log retention period instead |
+| "How long must logs be retained?" | Audit Log Retention | Pulling the offboarding processing deadline instead |
+| "Who is allowed to recover an account?" | Account Recovery | Pulling the revocation passage due to the keyword "account" |
+| "Where are exceptions for production access?" | Exceptions section under production access | Pulling an "Exceptions" section from a different system |
 
-Đo các chỉ số:
+Measure these metrics:
 
-- Heading/section metadata coverage: tỷ lệ chunk có heading path đúng.
-- Heading-context coverage in embedding input: tỷ lệ chunk embedding có heading context theo policy.
-- Cross-section contamination rate: tỷ lệ chunk chứa nội dung từ nhiều section không liên quan.
-- Section retrieval accuracy: tỷ lệ query retrieve đúng section trong top K.
-- Parent resolution success: tỷ lệ child chunk tìm được parent hợp lệ.
-- Citation locator accuracy: citations trỏ về đúng section/trang/đoạn.
+- Heading/section metadata coverage: proportion of chunks with a valid heading path.
+- Heading-context coverage in embedding input: proportion of embedded chunks containing heading context per policy.
+- Cross-section contamination rate: proportion of chunks containing content from multiple unrelated sections.
+- Section retrieval accuracy: proportion of queries retrieving the right section in top K.
+- Parent resolution success: proportion of child chunks resolving to a valid parent.
+- Citation locator accuracy: citations pointing to the exact section/page/passage.
 
-So sánh P@K/Recall@K trước và sau thay đổi chunking trên cùng query set và qrels. Nếu chunk IDs thay đổi do tái chia đoạn, hãy ánh xạ qrels sang section/document ổn định hoặc gán nhãn lại chunk mới; không so sánh trực tiếp ID cũ với ID mới.
+Compare P@K/Recall@K before and after chunking changes on the same query set and qrels. If chunk IDs change due to re-chunking, map qrels to stable section/document identifiers or re-label the new chunks; do not compare old IDs directly against new IDs.
 
-## 18. Khi nào nên dùng heading path, parent summary hoặc sibling context?
+## 18. When to Use Heading Paths, Parent Summaries, or Sibling Context
 
-| Cách bổ sung | Khi phù hợp | Chi phí/đánh đổi |
+| Enrichment Option | When Appropriate | Cost/Trade-off |
 |---|---|---|
-| Heading path trong text | Section ngắn hoặc cần semantic embedding nhận biết chủ đề | Tăng một ít token ở mỗi chunk |
-| Heading path trong metadata | Cần filter, hiển thị, grouping và citations | Không tự tham gia embedding nếu formatter không dùng |
-| Parent summary | Section dài, nội dung có quan hệ xuyên nhiều chunk | Cần tạo và cập nhật summary; có thể mất chi tiết |
-| Parent section retrieval | Câu hỏi cần nhiều đoạn trong cùng mục | Có thể tăng context token đáng kể |
-| Sibling chunk expansion | Câu trả lời cần câu trước/sau hoặc bảng bị chia | Cần dedup, giới hạn cửa sổ và tránh kéo nội dung không liên quan |
+| Heading path in text | Short sections or when semantic embeddings need topic awareness | Adds a small number of tokens per chunk |
+| Heading path in metadata | Needed for filtering, display, grouping, and citations | Not automatically embedded unless formatter uses it |
+| Parent summary | Long sections where context spans multiple chunks | Requires generating/updating summaries; may lose detail |
+| Parent section retrieval | Questions requiring multiple paragraphs in the same section | Can significantly increase context tokens |
+| Sibling chunk expansion | Answers needing preceding/following sentences or split tables | Requires dedup, window limits, and avoiding irrelevant content |
 
-Có thể kết hợp: retrieve child chunk chính xác, lấy heading path và một hoặc hai sibling chunk, rồi thêm parent summary. Chọn số lượng theo token budget và loại query. Không mặc định đưa toàn bộ parent document vào prompt.
+You can combine them: retrieve precise child chunks, take the heading path and one or two sibling chunks, and add a parent summary. Choose quantities based on token budget and query type. Do not put the entire parent document into the prompt by default.
 
-## 19. Cập nhật tài liệu và đồng bộ chunk hierarchy
+## 19. Document Updates and Synchronizing Chunk Hierarchies
 
-Khi tài liệu thay đổi, heading path, section ID và chunk boundaries có thể thay đổi. Cần quản lý version:
+When a document changes, heading paths, section IDs, and chunk boundaries may change. Manage versions carefully:
 
-1. Mỗi nguồn có `sourceVersion` hoặc content hash.
-2. Chunk ID gắn với source version và section identity.
-3. Khi section đổi nội dung, tái tạo child chunks và embedding của section đó.
-4. Khi heading đổi nhưng body giữ nguyên, cập nhật heading metadata và embedding prefix nếu heading tham gia embedding.
-5. Xóa hoặc đánh dấu inactive chunk/parent của version cũ theo quy trình index update.
-6. Không để child chunk của version mới trỏ về parent version cũ.
-7. Giữ mapping source locator để citations không trỏ sai heading sau khi tài liệu được sửa.
+1. Each source has a `sourceVersion` or content hash.
+2. Chunk IDs are tied to source version and section identity.
+3. When a section's content changes, regenerate child chunks and embeddings for that section.
+4. When a heading changes while the body stays the same, update heading metadata and the embedding prefix if headings are embedded.
+5. Delete or mark inactive chunks/parents of the old version according to the index update workflow.
+6. Never let a child chunk of the new version point to a parent from the old version.
+7. Maintain source locator mappings so citations do not point to the wrong heading after document edits.
 
-Nếu dùng stable section ID từ parser/authoring system, có thể giữ identity qua thay đổi nhỏ. Nếu không, dùng ID theo content/heading fingerprint và chấp nhận tạo section mới khi cấu trúc thay đổi đáng kể. Không chỉ dùng heading text làm ID vì tiêu đề có thể trùng.
+If you have stable section IDs from a parser/authoring system, you can preserve identity across minor edits. Otherwise, derive IDs from content/heading fingerprints and accept creating new sections when structure changes substantially. Never use heading text alone as an ID because headings can collide.
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common Issues and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Chunk body không có tiêu đề | Làm phẳng rồi token split | Parse heading hierarchy trước khi split |
-| Metadata có heading nhưng search vẫn nhầm | Heading không nằm trong embedding input | Thêm heading prefix hoặc formatter có chọn lọc |
-| Chunk thứ hai trở đi mất heading trong text | Prefix chỉ nằm ở đầu section, overlap không đủ | Giữ headingPath metadata cho mọi chunk và bổ sung prefix sau split nếu cần |
-| Metadata biến mất sau transformer | Tạo Document mới không copy metadata | Sao chép metadata hoặc dùng `mutate()`/adapter đúng API |
-| Chunk trộn hai mục | Split toàn tài liệu thay vì từng section | Không split qua section boundary |
-| Bảng không rõ ý nghĩa | Caption/header row tách khỏi bảng | Gắn caption/heading, lặp header row khi chia bảng |
-| Retrieval đúng từ khóa nhưng sai mục | Hai section có từ ngữ giống nhau | Heading-aware embedding, section filter và reranker |
-| Citation trỏ sai heading | Chỉ giữ source file, mất section locator | Lưu sectionId, headingPath, page/line locator |
-| Parent-child lookup lấy sai phiên bản | Parent ID không gắn sourceVersion | Version hóa parent và child cùng nhau |
-| Chunk quá dài khi thêm heading | Prefix được nối sau khi split mà không kiểm tra token | Tính token budget cho heading và body, revalidate chunk size |
-| Overlap lớn làm index phình | Dùng overlap để bù thiếu cấu trúc | Giữ cấu trúc; chọn overlap nhỏ theo boundary và đo chi phí |
+| Chunk body lacks heading | Flattened before token splitting | Parse heading hierarchy before splitting |
+| Metadata has heading, search still confuses sections | Heading absent from embedding input | Add heading prefix or selective formatter |
+| Second chunk onward loses heading in text | Prefix only at section start; overlap insufficient | Keep `headingPath` metadata on all chunks and prepend prefix post-split if needed |
+| Metadata disappears after transformer | New `Document` created without copying metadata | Copy metadata or use `mutate()`/proper adapter API |
+| Chunk mixes two sections | Split whole document instead of per section | Never split across section boundaries |
+| Table loses meaning | Caption/header row split from table | Attach caption/heading and repeat header row when splitting tables |
+| Retrieval matches keywords but wrong section | Two sections share similar wording | Heading-aware embeddings, section filters, and reranker |
+| Citation points to wrong heading | Kept only source file, lost section locator | Store `sectionId`, `headingPath`, and page/line locators |
+| Parent-child lookup fetches wrong version | Parent ID lacks `sourceVersion` | Version parents and children together |
+| Chunk exceeds limit after adding heading | Prefix appended post-split without token check | Budget tokens for heading + body and revalidate chunk size |
+| Large overlap bloats index | Used overlap to compensate for missing structure | Preserve structure; pick small boundary overlap and measure cost |
 
-## 21. Quy trình xử lý sự cố
+## 21. Troubleshooting Workflow
 
-1. Chọn một query gây nhầm lẫn và xác định section đúng trong file gốc.
-2. Đọc output của reader; kiểm tra heading, paragraph, table và locator còn đúng không.
-3. Kiểm tra section grouping trước khi token splitting.
-4. In ra text và metadata của mọi chunk trong section liên quan, theo thứ tự.
-5. Kiểm tra chunk nào mang heading path và chunk nào chỉ có body.
-6. Ghi nhận chính xác text gửi vào `EmbeddingModel` hoặc formatter tương ứng.
-7. Kiểm tra vector store có lưu đủ `headingPath`, `sectionId`, `sourceVersion` và ACL metadata không.
-8. Chạy query trực tiếp trên retriever, xem top K và group kết quả theo section.
-9. Kiểm tra context cuối cùng gửi LLM; xác nhận heading/parent/sibling context còn nguyên.
-10. Sửa đúng bước gây mất cấu trúc, rồi re-index các section bị ảnh hưởng.
-11. Chạy regression tests và retrieval evaluation trên cùng query set.
-12. Theo dõi heading coverage, section accuracy, locator accuracy và token cost sau triển khai.
+1. Pick a confusing query and locate the right section in the source file.
+2. Inspect the reader output; verify headings, paragraphs, tables, and locators are intact.
+3. Check section grouping prior to token splitting.
+4. Print the text and metadata of all chunks in the relevant section, in order.
+5. Check which chunks carry the heading path and which contain only body text.
+6. Capture the exact text sent into `EmbeddingModel` or its formatter.
+7. Verify the vector store persists `headingPath`, `sectionId`, `sourceVersion`, and ACL metadata.
+8. Run the query directly against the retriever, inspect top K, and group results by section.
+9. Inspect the final context sent to the LLM; confirm heading/parent/sibling context is intact.
+10. Fix the exact step that dropped structure, then re-index affected sections.
+11. Run regression tests and retrieval evaluations on the same query set.
+12. Monitor heading coverage, section accuracy, locator accuracy, and token cost post-deployment.
 
-## 22. Checklist phòng ngừa
+## 22. Prevention Checklist
 
-- [ ] Reader giữ heading hierarchy hoặc có bước parser tạo section rõ ràng.
-- [ ] Không làm phẳng cấu trúc trước khi xác định section boundary.
-- [ ] Mỗi section có `sectionId` và `headingPath` ổn định trong source version.
-- [ ] Token splitting diễn ra độc lập bên trong từng section.
-- [ ] Mọi chunk con giữ `sourceId`, `sourceVersion`, `sectionId` và heading metadata.
-- [ ] Heading path được đưa vào embedding text hoặc formatter nếu semantic search cần nó.
-- [ ] Metadata bảo mật và source locator được sao chép qua mọi transformer.
-- [ ] Bảng, hình, caption và code block giữ quan hệ với heading.
-- [ ] Parent-child mapping dùng cùng source version và có test lookup.
-- [ ] Chunk validation phát hiện thiếu heading/section metadata.
-- [ ] Test xác nhận embedding input thực sự có heading context.
-- [ ] Query set có câu hỏi dễ nhầm giữa các section tương tự.
-- [ ] Qrels được cập nhật khi chunk IDs thay đổi.
-- [ ] Re-index và invalidation xử lý cả parent lẫn child của version cũ.
+- [ ] Reader preserves heading hierarchy or a parser step builds explicit sections.
+- [ ] Structure is never flattened before establishing section boundaries.
+- [ ] Each section has a stable `sectionId` and `headingPath` within its source version.
+- [ ] Token splitting runs independently within each section.
+- [ ] All child chunks retain `sourceId`, `sourceVersion`, `sectionId`, and heading metadata.
+- [ ] Heading path is included in embedding text or formatter when semantic search relies on it.
+- [ ] Security metadata and source locators are copied through every transformer.
+- [ ] Tables, figures, captions, and code blocks retain their association with headings.
+- [ ] Parent-child mappings share the same source version and have lookup tests.
+- [ ] Chunk validation catches missing heading/section metadata.
+- [ ] Tests confirm embedding inputs actually include heading context.
+- [ ] Query set includes confusing questions across similar sections.
+- [ ] Qrels are updated whenever chunk IDs change.
+- [ ] Re-indexing and invalidation handle both parents and children of old versions.
 
-Chia đoạn làm mất quan hệ giữa tiêu đề và nội dung thường do cấu trúc tài liệu bị làm phẳng trước khi splitter hoạt động. `TokenTextSplitter` tối ưu kích thước chunk theo token và có thể giữ metadata của `Document` đầu vào, nhưng nó không thay thế parser hiểu heading hierarchy. Hãy tạo section trước, gắn `headingPath`/`sectionId` vào từng section, chia token trong phạm vi section và xác minh heading có mặt trong embedding input hoặc metadata dùng khi dựng context. Khi cần ngữ cảnh rộng, parent-child retrieval và sibling expansion có thể bổ sung thông tin mà vẫn giữ giới hạn token. Kiểm thử reader, splitter, embedding input, retrieval và citations theo cùng một fixture sẽ giúp phát hiện lỗi ngay tại bước làm mất quan hệ.
+Chunking that loses the relationship between headings and content usually stems from flattening document structure before the splitter runs. `TokenTextSplitter` optimizes chunk sizes by tokens and can preserve input `Document` metadata, yet it does not replace a parser that understands heading hierarchy. Build sections first, attach `headingPath`/`sectionId` to each section, split tokens within section boundaries, and verify that headings appear in either embedding inputs or metadata used during context assembly. When broader context is needed, parent-child retrieval and sibling expansion can supply surrounding information while respecting token limits. Testing reader, splitter, embedding input, retrieval, and citations against the same fixture catches errors at the exact step where the relationship is lost.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — ETL Pipeline and Document Transformers](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring AI 2.1.0 — Markdown Document Reader](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html#_markdown)

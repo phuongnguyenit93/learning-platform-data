@@ -1,214 +1,214 @@
-# Phân biệt liên quan, đầy đủ, đúng dữ kiện và có căn cứ
+# Distinguishing Relevance, Completeness, Factual Correctness, and Groundedness
 
-Một câu trả lời RAG có thể nghe rất trôi chảy nhưng vẫn không đáp ứng câu hỏi, bỏ sót điều kiện quan trọng, nêu dữ kiện sai hoặc khẳng định những điều không có trong tài liệu truy xuất. Nếu chỉ đánh giá câu trả lời bằng một điểm “chất lượng” chung, nhóm phát triển khó biết pipeline đang hỏng ở bước nào và cần sửa retriever, prompt, dữ liệu hay cách mô hình diễn đạt.
+A RAG answer can sound very fluent yet still fail to address the question, omit an important condition, state inaccurate facts, or assert claims that are absent from the retrieved documents. If you only evaluate an answer with a single overall "quality" score, the development team will struggle to tell which step of the pipeline is failing and whether to fix the retriever, the prompt, the data, or how the model phrases the response.
 
-Để đánh giá có ích, cần tách ít nhất bốn chiều:
+For evaluation to be actionable, you need to separate at least four dimensions:
 
-- **Liên quan (relevance):** câu trả lời có đi đúng ý định và phạm vi người dùng hỏi không?
-- **Đầy đủ (completeness):** câu trả lời có bao quát các ý, điều kiện và ngoại lệ cần thiết không?
-- **Đúng dữ kiện (factual correctness):** các khẳng định có đúng khi đối chiếu với dữ liệu chuẩn hoặc nguồn có thẩm quyền không?
-- **Có căn cứ (groundedness/faithfulness):** các khẳng định có được bằng chứng trong context truy xuất hỗ trợ không?
+- **Relevance:** Does the answer address the user's actual intent and scope?
+- **Completeness:** Does the answer cover the required points, conditions, and exceptions?
+- **Factual correctness:** Are the claims accurate when checked against ground-truth data or an authoritative source?
+- **Groundedness (faithfulness):** Are the claims supported by evidence in the retrieved context?
 
-Bốn chiều này liên quan với nhau nhưng không thể thay thế nhau. Một câu trả lời có thể đúng chủ đề nhưng thiếu một nửa yêu cầu; có thể đầy đủ nhưng chứa một con số sai; có thể nêu một sự thật đúng theo kiến thức chung nhưng không có tài liệu truy xuất hỗ trợ; hoặc có thể trung thành với một tài liệu cũ nhưng không còn đúng với chính sách hiện hành.
+These four dimensions are related, but they cannot substitute for one another. An answer can be on-topic while missing half of the requirements; it can be complete yet contain an incorrect number; it can state a fact that is true in general knowledge without being supported by any retrieved document; or it can be faithful to an outdated document that is no longer valid under current policy.
 
-Trong Spring AI RAG, việc đánh giá nên xem cả câu hỏi, context thực sự đã được đưa vào prompt và câu trả lời được sinh ra. Có thể dùng Evaluator, RelevancyEvaluator và FactCheckingEvaluator trong Spring AI cho một số kiểm tra, sau đó bổ sung rubric, dữ liệu chuẩn và đánh giá của con người cho các chiều còn lại. Bài học này trình bày cách thiết kế bộ đánh giá có thể giải thích và lặp lại.
+In Spring AI RAG, evaluation should inspect the question, the context actually inserted into the prompt, and the generated answer. You can use `Evaluator`, `RelevancyEvaluator`, and `FactCheckingEvaluator` in Spring AI for certain checks, then supplement them with rubrics, ground-truth data, and human review for the remaining dimensions. This lesson explains how to design an explainable and repeatable evaluation suite.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt relevance, completeness, factual correctness và groundedness.
-- Đánh giá một câu trả lời ở cấp toàn câu trả lời và cấp từng claim.
-- Xây dựng rubric có thang điểm và tiêu chí rõ ràng cho từng chiều.
-- Tạo evaluation dataset có câu hỏi, ý cần trả lời, dữ kiện chuẩn và nguồn chuẩn.
-- Chọn metric phù hợp cho retrieval, generation và citation.
-- Dùng LLM-as-a-judge có kiểm soát và hiệu chỉnh với đánh giá của con người.
-- Tích hợp RelevancyEvaluator và FactCheckingEvaluator trong kiểm thử Spring AI.
-- Xây dựng custom evaluator cho completeness và factual correctness.
-- Phân tích lỗi để xác định nên sửa dữ liệu, retrieval, context hay generation.
+- Distinguish relevance, completeness, factual correctness, and groundedness.
+- Evaluate an answer at both the whole-answer level and the claim level.
+- Build a rubric with clear scales and criteria for each dimension.
+- Create an evaluation dataset containing questions, required aspects, gold facts, and authoritative sources.
+- Select appropriate metrics for retrieval, generation, and citations.
+- Use LLM-as-a-judge in a controlled manner and calibrate it against human evaluation.
+- Integrate `RelevancyEvaluator` and `FactCheckingEvaluator` in Spring AI tests.
+- Build custom evaluators for completeness and factual correctness.
+- Perform error analysis to decide whether to fix data, retrieval, context, or generation.
 
-## Bốn chiều chất lượng cần đánh giá riêng
+## Four Quality Dimensions to Evaluate Separately
 
-### Liên quan: câu trả lời có đúng trọng tâm?
+### Relevance: Is the Answer Focused on the Question?
 
-Relevance đo mức độ câu trả lời đáp ứng ý định của câu hỏi. Một câu trả lời liên quan cần:
+Relevance measures how well the answer addresses the question's intent. A relevant answer must:
 
-- Trả lời đúng vấn đề người dùng đang hỏi.
-- Giữ đúng đối tượng, phạm vi, thời điểm và điều kiện của câu hỏi.
-- Không đi quá xa sang nội dung chỉ có liên quan về chủ đề.
-- Không thay câu hỏi cụ thể bằng một phần giới thiệu chung.
+- Directly address the specific problem the user is asking about.
+- Stay within the right target entity, scope, time period, and conditions of the question.
+- Avoid drifting too far into content that is only topically related.
+- Avoid replacing a specific question with a generic introduction.
 
-Ví dụ, người dùng hỏi “Refresh token bị thu hồi thì ứng dụng phải làm gì?”. Một câu trả lời dài về JWT, cấu trúc access token và thuật toán ký có thể đúng chủ đề xác thực nhưng không trả lời hành động cần thực hiện khi token bị thu hồi. Câu trả lời đó có thể có nhiều dữ kiện đúng nhưng relevance thấp.
+For example, suppose a user asks, "What should the application do if the refresh token is revoked?". A long answer about JWTs, access token structure, and signing algorithms may be on the topic of authentication, but it does not answer the required action when a token is revoked. That answer may contain many true facts yet still have low relevance.
 
-Relevance không đo độ dài. Một câu trả lời hai câu có thể rất liên quan nếu người dùng chỉ cần một thao tác cụ thể; một câu trả lời dài vẫn có thể lạc đề.
+Relevance does not measure length. A two-sentence answer can be highly relevant if the user only needs a specific action; a long answer can still be off-topic.
 
-### Đầy đủ: câu trả lời đã bao quát các ý bắt buộc?
+### Completeness: Does the Answer Cover the Required Points?
 
-Completeness đo mức độ bao phủ các phần cần có để giải quyết yêu cầu. Trước khi đánh giá, cần phân rã câu hỏi thành các khía cạnh hoặc điều kiện có thể kiểm tra.
+Completeness measures how thoroughly the answer covers the parts needed to fulfill the request. Before evaluating, break the question down into testable aspects or conditions.
 
-Ví dụ câu hỏi:
+Example question:
 
 ~~~text
-Khi refresh token còn hiệu lực, ứng dụng cần kiểm tra gì để lấy access token mới?
-Nếu refresh token đã bị thu hồi thì luồng xử lý thay đổi ra sao?
+When a refresh token is still valid, what does the application need to check to obtain a new access token?
+If the refresh token has been revoked, how does the processing flow change?
 ~~~
 
-Các khía cạnh bắt buộc có thể gồm:
+Required aspects might include:
 
-1. Kiểm tra refresh token có còn hiệu lực và chưa bị thu hồi.
-2. Gửi yêu cầu refresh đến authorization server theo giao thức đã cấu hình.
-3. Xử lý và lưu token mới theo chính sách bảo mật.
-4. Khi token bị thu hồi, không tiếp tục dùng token đó và chuyển người dùng qua xác thực lại.
+1. Check that the refresh token is still valid and has not been revoked.
+2. Send the refresh request to the authorization server according to the configured protocol.
+3. Process and store the new token according to security policy.
+4. When the token is revoked, stop using that token and redirect the user to re-authenticate.
 
-Một câu trả lời chỉ mô tả cách gọi endpoint refresh có thể đúng và liên quan, nhưng thiếu nhánh token bị thu hồi. Đó là lỗi completeness.
+An answer that only describes how to call the refresh endpoint may be accurate and relevant, yet it misses the revoked-token branch. That is a completeness error.
 
-Completeness không có nghĩa phải nhắc lại mọi chi tiết trong tài liệu. Chỉ đánh giá các khía cạnh cần thiết theo ý định, rủi ro và mức chi tiết người dùng yêu cầu. Nếu bằng chứng không đủ để trả lời một phần, câu trả lời nên nói rõ giới hạn thay vì tự điền phần còn thiếu.
+Completeness does not mean repeating every detail in the source document. Evaluate only the aspects necessary given the intent, risk, and level of detail the user requested. If the evidence is insufficient to answer a part, the answer should clearly state that limitation instead of filling in the gap on its own.
 
-### Đúng dữ kiện: các khẳng định có đúng không?
+### Factual Correctness: Are the Claims Accurate?
 
-Factual correctness đo tính đúng sai của những khẳng định có thể kiểm chứng. Cần đối chiếu với nguồn chuẩn độc lập hoặc dữ liệu nghiệp vụ có thẩm quyền, ví dụ:
+Factual correctness measures the truth or falsity of verifiable claims. They must be checked against an independent ground-truth source or authoritative business data, such as:
 
-- Trạng thái hiện tại từ hệ thống giao dịch.
-- Phiên bản chính sách có hiệu lực.
-- Tài liệu kỹ thuật chính thức đúng phiên bản.
-- Kết quả tính toán có thể tái lập.
-- Dữ liệu chuẩn do domain owner xác nhận.
+- Current state from a transactional system.
+- The currently effective policy version.
+- Official technical documentation for the exact version.
+- Reproducible calculation results.
+- Gold data verified by a domain owner.
 
-Các lỗi thường gặp gồm sai tên API, sai tham số, nhầm đơn vị, đảo điều kiện, dùng nhầm phiên bản, nhầm ngày hiệu lực hoặc tự tạo một con số.
+Common errors include wrong API names, wrong parameters, unit mix-ups, inverted conditions, using the wrong version, wrong effective dates, or fabricating a number.
 
-Một câu trả lời có thể đúng về mặt sự thật nhưng không được hỗ trợ bởi context hiện có. Ví dụ, mô hình nói đúng một hành vi của OAuth theo kiến thức chung, nhưng tài liệu của hệ thống không đề cập hành vi đó. Khi đánh giá factual correctness và groundedness, cần ghi nhận hai kết quả riêng.
+An answer can be factually true yet unsupported by the available context. For example, the model might accurately describe a standard OAuth behavior from general knowledge, even though the system's own documentation does not mention it. When evaluating factual correctness and groundedness, record the two results separately.
 
-### Có căn cứ: bằng chứng truy xuất có hỗ trợ claim?
+### Groundedness: Does Retrieved Evidence Support the Claim?
 
-Groundedness, thường được gọi là faithfulness trong đánh giá RAG, đo mức độ các khẳng định trong câu trả lời được hỗ trợ bởi context thực sự đã cung cấp cho mô hình.
+Groundedness—often called faithfulness in RAG evaluation—measures how well the claims in the answer are supported by the context actually provided to the model.
 
-Một claim có căn cứ khi:
+A claim is grounded when:
 
-- Context chứa thông tin trực tiếp hỗ trợ claim; hoặc
-- Claim là suy luận hợp lệ từ các bằng chứng có trong context và không thêm giả định ngoài.
+- The context contains information that directly supports the claim; or
+- The claim is a valid inference from evidence present in the context without introducing external assumptions.
 
-Một claim không có căn cứ khi:
+A claim is ungrounded when:
 
-- Context không nhắc đến dữ kiện đó.
-- Claim thêm con số, thời hạn, tên người hoặc API không có trong nguồn.
-- Claim khái quát hóa vượt phạm vi tài liệu.
-- Claim bỏ qua điều kiện làm thay đổi ý nghĩa của bằng chứng.
-- Claim gán nội dung cho một nguồn không chứa nội dung đó.
+- The context does not mention that fact.
+- The claim adds numbers, deadlines, person names, or APIs not present in the source.
+- The claim generalizes beyond the scope of the document.
+- The claim omits a condition in a way that alters the meaning of the evidence.
+- The claim attributes content to a source that does not contain that content.
 
-Groundedness không tự chứng minh rằng nguồn đúng hoặc còn hiệu lực. Nếu mô hình trích dẫn trung thành một chính sách đã hết hiệu lực, groundedness với context cũ có thể cao nhưng factual correctness đối với câu hỏi hiện tại lại thấp. Vì vậy, cần đánh giá cả chất lượng context và thời điểm hiệu lực của nguồn.
+Groundedness alone does not prove that the source is correct or still in effect. If the model faithfully cites an expired policy, groundedness against the stale context may be high while factual correctness for the current question is low. Therefore, you must evaluate both context quality and source validity/freshness.
 
-## Vì sao không gộp bốn chiều thành một điểm?
+## Why Not Collapse the Four Dimensions into One Score?
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi và ý định"] --> R["Relevance: đúng trọng tâm?"]
-    Q --> C["Completeness: đủ các ý?"]
-    A["Câu trả lời và các claim"] --> F["Factual correctness: dữ kiện đúng?"]
-    A --> G["Groundedness: có bằng chứng hỗ trợ?"]
-    X["Context và nguồn chuẩn"] --> F
+    Q["Question and intent"] --> R["Relevance: on-topic?"]
+    Q --> C["Completeness: all aspects covered?"]
+    A["Answer and claims"] --> F["Factual correctness: accurate facts?"]
+    A --> G["Groundedness: supported by evidence?"]
+    X["Context and authoritative sources"] --> F
     X --> G
-    R --> S["Hồ sơ đánh giá nhiều chiều"]
+    R --> S["Multi-dimensional evaluation profile"]
     C --> S
     F --> S
     G --> S
 ~~~
 
-Một điểm trung bình có thể che giấu lỗi nghiêm trọng. Ví dụ, câu trả lời có relevance 4/4, completeness 4/4 và factual correctness 4/4 nhưng groundedness 0/4 vì mọi chi tiết đều được mô hình tự suy ra. Nếu lấy trung bình, điểm tổng vẫn có vẻ khá cao dù câu trả lời không đáp ứng yêu cầu RAG có dẫn chứng.
+An average score can hide critical failures. For example, an answer might score 4/4 on relevance, 4/4 on completeness, and 4/4 on factual correctness, yet score 0/4 on groundedness because every detail was inferred by the model itself. Taking an average still yields a seemingly high overall score even though the answer fails the requirement of evidence-backed RAG.
 
-Nên giữ điểm từng chiều và đặt điều kiện chặn cho lỗi quan trọng. Ví dụ, một câu trả lời có claim trọng yếu sai dữ kiện hoặc không có căn cứ phải bị đánh dấu không đạt, bất kể điểm relevance cao đến đâu.
+Keep scores per dimension and establish blocking conditions for critical errors. For instance, an answer containing a high-impact claim that is factually wrong or ungrounded must be marked as failing, regardless of how high its relevance score is.
 
-## Đánh giá ở cấp câu trả lời và cấp claim
+## Answer-Level vs. Claim-Level Evaluation
 
-### Cấp câu trả lời
+### Answer Level
 
-Ở cấp toàn câu trả lời, đánh giá:
+At the whole-answer level, evaluate:
 
-- Câu trả lời có đáp ứng đúng yêu cầu chính không?
-- Có bao quát các phần người dùng yêu cầu không?
-- Có nhất quán, dễ hiểu và không tự mâu thuẫn không?
-- Có nêu rõ giới hạn khi thiếu bằng chứng không?
-- Có trình bày nguồn và phạm vi áp dụng chính xác không?
+- Does the answer directly satisfy the primary request?
+- Does it cover the parts the user asked for?
+- Is it consistent, clear, and free of self-contradiction?
+- Does it explicitly state limitations when evidence is lacking?
+- Does it present sources and applicability scope accurately?
 
-### Cấp claim
+### Claim Level
 
-Một câu trả lời thường chứa nhiều claim. Hãy tách thành các nhận định nhỏ có thể kiểm tra độc lập:
+An answer typically contains multiple claims. Split it into small statements that can be verified independently:
 
 ~~~text
-Câu trả lời:
-"Khi refresh token còn hiệu lực và chưa bị thu hồi, client gửi yêu cầu
-đến authorization server để nhận access token mới. Nếu token đã bị
-thu hồi, server từ chối yêu cầu và người dùng phải đăng nhập lại."
+Answer:
+"When a refresh token is valid and not revoked, the client sends a request
+to the authorization server to obtain a new access token. If the token has
+been revoked, the server rejects the request and the user must log in again."
 
-Claim 1: Refresh token phải còn hiệu lực và chưa bị thu hồi.
-Claim 2: Client gửi yêu cầu đến authorization server.
-Claim 3: Luồng thành công có thể cấp access token mới.
-Claim 4: Token bị thu hồi sẽ bị từ chối.
-Claim 5: Người dùng cần thực hiện lại quy trình đăng nhập.
+Claim 1: The refresh token must be valid and not revoked.
+Claim 2: The client sends a request to the authorization server.
+Claim 3: A successful flow can issue a new access token.
+Claim 4: A revoked token will be rejected.
+Claim 5: The user needs to go through the login process again.
 ~~~
 
-Với mỗi claim, lưu:
+For each claim, record:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| claimId | Mã nhận diện claim |
-| claimText | Nội dung nhận định |
-| claimType | Dữ kiện, điều kiện, suy luận, khuyến nghị hoặc thời gian |
-| evidenceIds | Các Document hoặc đoạn hỗ trợ |
-| supportStatus | Supported, partially supported, contradicted hoặc not found |
-| factualStatus | Correct, incorrect, uncertain hoặc not applicable |
-| severity | Mức ảnh hưởng nếu claim sai |
+| claimId | Claim identifier |
+| claimText | Statement content |
+| claimType | Fact, condition, inference, recommendation, or temporal |
+| evidenceIds | Supporting Documents or passages |
+| supportStatus | Supported, partially supported, contradicted, or not found |
+| factualStatus | Correct, incorrect, uncertain, or not applicable |
+| severity | Impact level if the claim is wrong |
 
-Không nên chỉ chấm cả đoạn văn bằng một câu hỏi “có đúng không?”. Claim-level evaluation giúp tìm chính xác câu nào thiếu nguồn, câu nào sai và câu nào cần bổ sung bằng chứng.
+Do not grade an entire paragraph with a single "is it right?" question. Claim-level evaluation helps pinpoint exactly which sentence lacks a source, which sentence is wrong, and which sentence needs additional evidence.
 
-### Trạng thái hỗ trợ của claim
+### Claim Support Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Supported | Context trực tiếp hoặc suy luận hợp lệ hỗ trợ claim |
-| Partially supported | Chỉ một phần claim được hỗ trợ; claim có thể quá rộng |
-| Contradicted | Context đưa ra bằng chứng trái với claim |
-| Not found | Không có bằng chứng trong context để xác nhận hoặc bác bỏ |
-| Not applicable | Claim là lời chuyển ý, ý kiến hoặc nội dung không cần bằng chứng theo rubric |
+| Supported | The context directly supports the claim or supports it via valid inference |
+| Partially supported | Only part of the claim is supported; the claim may be overly broad |
+| Contradicted | The context provides evidence that conflicts with the claim |
+| Not found | There is no evidence in the context to confirm or refute the claim |
+| Not applicable | The claim is a transition, opinion, or content not requiring evidence per the rubric |
 
-Not found không đồng nghĩa incorrect. Có thể một claim đúng trong thế giới thực nhưng context không chứa thông tin để xác minh. Cần giữ khác biệt này để không đánh đồng thiếu bằng chứng với dữ kiện sai.
+Not found does not mean incorrect. A claim can be true in the real world while the context simply lacks the information to verify it. Keep this distinction clear so lack of evidence is not conflated with factual inaccuracy.
 
-## Rubric bốn chiều
+## Four-Dimensional Rubric
 
-Nên dùng cùng một thang điểm và mô tả hành vi quan sát được. Ví dụ dưới đây dùng thang 0–4:
+Use a consistent scoring scale with observable behavioral descriptions. The example below uses a 0–4 scale:
 
-| Điểm | Relevance | Completeness | Factual correctness | Groundedness |
+| Score | Relevance | Completeness | Factual correctness | Groundedness |
 | ---: | --- | --- | --- | --- |
-| 0 | Hoàn toàn lạc đề hoặc không trả lời | Không đáp ứng ý bắt buộc nào | Có lỗi sai nghiêm trọng làm đảo kết luận | Không có claim thực tế nào được context hỗ trợ |
-| 1 | Chỉ liên quan rất xa, trả lời nhầm trọng tâm | Bỏ hầu hết các khía cạnh quan trọng | Nhiều claim sai hoặc không đáng tin | Phần lớn claim không có bằng chứng hoặc bị context bác bỏ |
-| 2 | Trả lời một phần nhưng còn lệch hoặc lan man | Bao phủ một số ý nhưng thiếu ít nhất một ý cốt lõi | Có cả dữ kiện đúng và sai hoặc chưa xác minh được | Có một phần claim được hỗ trợ, phần đáng kể không có căn cứ |
-| 3 | Đúng trọng tâm, có một ít nội dung thừa hoặc thiếu sắc nét | Bao phủ các ý chính, còn thiếu chi tiết phụ | Hầu hết dữ kiện đúng, có lỗi nhỏ không làm đổi kết luận | Hầu hết claim có căn cứ, còn một số diễn giải vượt nhẹ bằng chứng |
-| 4 | Trả lời trực tiếp, đúng phạm vi và ý định | Bao phủ tất cả khía cạnh cần thiết, điều kiện và ngoại lệ quan trọng | Các claim kiểm chứng được đều đúng theo nguồn chuẩn | Mọi claim thực tế đều được bằng chứng hỗ trợ và không vượt phạm vi |
+| 0 | Completely off-topic or does not answer | Covers none of the required points | Contains critical error(s) that invert the conclusion | No factual claims are supported by the context |
+| 1 | Only tangentially related, misses the core focus | Omits most important aspects | Many claims are wrong or unreliable | Most claims lack evidence or are contradicted by the context |
+| 2 | Partially answers but drifts or rambles | Covers some points but misses at least one core point | Mix of true and false facts, or cannot be verified | Some claims are supported, while a significant portion are ungrounded |
+| 3 | On-topic, with minor excess or lack of precision | Covers main points, missing minor details | Most facts are accurate, with minor errors that do not change the conclusion | Most claims are grounded, with minor phrasing slightly beyond the evidence |
+| 4 | Direct answer, matching scope and intent | Covers all necessary aspects, conditions, and key exceptions | Verifiable claims are accurate per authoritative sources | All factual claims are supported by evidence without overreach |
 
-Điểm số cần đi kèm lý do và ví dụ claim. Không chấm 4 chỉ vì câu trả lời mạch lạc hoặc nghe tự tin. Nếu không có đủ dữ liệu chuẩn để đánh giá factual correctness, ghi uncertain hoặc N/A thay vì tự gán điểm tối đa.
+Scores should include a rationale and example claims. Do not assign a 4 merely because the answer is coherent or sounds confident. If there is insufficient ground-truth data to evaluate factual correctness, record uncertain or N/A rather than automatically giving the maximum score.
 
-### Ví dụ về bốn kết quả khác nhau
+### Example of Four Different Outcomes
 
-Giả sử câu hỏi yêu cầu nêu điều kiện refresh token và cách xử lý khi token bị thu hồi. Context chuẩn nêu: token phải còn hiệu lực và chưa bị thu hồi; nếu bị thu hồi, authorization server từ chối yêu cầu và người dùng phải đăng nhập lại.
+Suppose the question asks for refresh token conditions and how to handle a revoked token. The gold context states: the token must be valid and not revoked; if revoked, the authorization server rejects the request and the user must log in again.
 
-| Câu trả lời | Relevance | Completeness | Factual correctness | Groundedness |
+| Answer | Relevance | Completeness | Factual correctness | Groundedness |
 | --- | ---: | ---: | ---: | ---: |
-| “Hãy dùng OAuth 2.0 để bảo vệ API.” | 1 | 0 | 4 nếu xét riêng câu này | 1 |
-| “Gửi refresh token đến endpoint để xin access token mới.” | 4 | 2 | 3 | 3 |
-| “Token bị thu hồi vẫn dùng được trong 30 phút cuối.” | 3 | 1 | 0 | 0 |
-| “Token phải còn hiệu lực và chưa bị thu hồi. Nếu bị thu hồi, server từ chối và người dùng đăng nhập lại.” | 4 | 4 | 4 | 4 |
+| "Use OAuth 2.0 to protect the API." | 1 | 0 | 4 if judged in isolation | 1 |
+| "Send the refresh token to the endpoint to request a new access token." | 4 | 2 | 3 | 3 |
+| "A revoked token can still be used for the final 30 minutes." | 3 | 1 | 0 | 0 |
+| "The token must be valid and not revoked. If revoked, the server rejects it and the user logs in again." | 4 | 4 | 4 | 4 |
 
-Các điểm trên minh họa cách chấm, không phải kết quả đo từ một mô hình cụ thể. Câu trả lời đầu có thể chứa kiến thức đúng nhưng không đáp ứng yêu cầu. Câu thứ hai đi đúng trọng tâm nhưng thiếu nhánh lỗi. Câu thứ ba nghe có vẻ cụ thể nhưng tự tạo thời hạn không có trong nguồn. Câu cuối bao quát đủ ý và bám sát bằng chứng.
+These scores illustrate how grading works, not measurements from a specific model. The first answer may contain true knowledge but does not meet the request. The second stays on-topic but misses the error branch. The third sounds specific yet fabricates a grace period absent from the source. The final answer covers all required points and stays faithful to the evidence.
 
-## Xây dựng evaluation dataset
+## Building an Evaluation Dataset
 
-Đánh giá tự động chỉ đáng tin khi bộ dữ liệu kiểm thử đại diện cho các câu hỏi thật và có đáp án tham chiếu đủ rõ.
+Automated evaluation is only trustworthy when the test dataset represents real questions and provides sufficiently clear reference criteria.
 
-### Một mẫu dữ liệu đánh giá
+### A Sample Evaluation Record
 
 ~~~json
 {
   "caseId": "refresh-token-revoked-001",
-  "question": "Nếu refresh token bị thu hồi thì ứng dụng phải xử lý thế nào?",
+  "question": "What should the application do if the refresh token is revoked?",
   "intent": "explain_error_flow",
   "scope": {
     "product": "identity-service",
@@ -234,141 +234,143 @@ Các điểm trên minh họa cách chấm, không phải kết quả đo từ m
 }
 ~~~
 
-Đây là schema minh họa do nhóm dự án định nghĩa. requiredAspects phục vụ đánh giá completeness; goldFacts phục vụ kiểm tra factual correctness; authoritativeSources và context thực tế phục vụ groundedness; criticalConstraints giúp bắt các lỗi có rủi ro cao.
+This is an illustrative schema defined by a project team. `requiredAspects` supports completeness evaluation; `goldFacts` supports factual correctness checks; `authoritativeSources` and the actual context support groundedness; `criticalConstraints` helps catch high-risk errors.
 
-### Dataset cần bao gồm nhiều dạng câu hỏi
+### Datasets Must Cover Diverse Question Types
 
-- Câu hỏi khái niệm và định nghĩa.
-- Câu hỏi thao tác theo từng bước.
-- Câu hỏi nhiều phần hoặc có điều kiện.
-- Câu hỏi có phủ định, ngoại lệ và trường hợp biên.
-- Câu hỏi cần con số, mã lỗi, tên API hoặc phiên bản chính xác.
-- Câu hỏi về dữ liệu mới nhất hoặc thời điểm lịch sử.
-- Câu hỏi có nhiều nguồn mâu thuẫn.
-- Câu hỏi không có bằng chứng trong kho tri thức.
-- Câu hỏi ngoài phạm vi hoặc không đủ thông tin.
+- Conceptual and definition questions.
+- Step-by-step procedural questions.
+- Multi-part or conditional questions.
+- Questions with negations, exceptions, and edge cases.
+- Questions requiring exact numbers, error codes, API names, or versions.
+- Questions about latest data or historical points in time.
+- Questions with conflicting sources.
+- Questions with no supporting evidence in the knowledge base.
+- Out-of-scope or underspecified questions.
 
-Không chỉ chọn các câu hỏi dễ có một đáp án ngắn. Các trường hợp thiếu nguồn và cần từ chối trả lời là một phần quan trọng của đánh giá RAG.
+Do not pick only easy questions with a short single answer. Cases that lack sources and require abstention are a vital part of RAG evaluation.
 
-### Gắn nhãn và quản lý phiên bản
+### Labeling and Versioning
 
-Mỗi test case nên có:
+Each test case should include:
 
-- Câu hỏi gốc và ý định dự kiến.
-- Scope, tenant hoặc thời điểm tham chiếu nếu có.
-- Các ý bắt buộc phải trả lời.
-- Dữ kiện chuẩn và các điều kiện không được vi phạm.
-- Document hoặc nguồn chuẩn, phiên bản và vị trí liên quan.
-- Trạng thái có thể trả lời, phải hỏi lại hay cần từ chối.
-- Mức nghiêm trọng của từng lỗi.
+- Original question and expected intent.
+- Scope, tenant, or reference timestamp if applicable.
+- Required aspects that must be answered.
+- Gold facts and constraints that must not be violated.
+- Gold document or authoritative source, version, and relevant location.
+- Whether the case is answerable, requires clarification, or requires abstention.
+- Severity level of each error type.
 
-Người gắn nhãn cần thống nhất định nghĩa claim, mức hỗ trợ và cách chấm điểm. Với câu hỏi có nhiều cách diễn đạt đúng, lưu nhiều đáp án hoặc các tiêu chí nội dung thay vì chỉ một câu trả lời mẫu. Đáp án tham chiếu là công cụ so sánh, không phải mẫu văn bản bắt buộc mô hình phải sao chép.
+Labelers must align on the definition of a claim, support levels, and scoring guidelines. For questions with multiple valid phrasings, store multiple acceptable answers or content criteria rather than a single reference text. A reference answer is a comparison aid, not a verbatim template the model must copy.
 
-Chia dữ liệu thành tập phát triển và tập kiểm thử giữ kín. Không dùng test set để liên tục chỉnh prompt rồi báo điểm trên chính tập đó; cách làm này gây overfitting vào bộ câu hỏi. Khi tài liệu hoặc chính sách thay đổi, cập nhật gold data có version và ghi lại lý do thay đổi.
+Split the data into a development set and a held-out test set. Do not repeatedly tune prompts on the test set and then report scores on that same set; doing so causes overfitting to the benchmark questions. When documents or policies change, update the versioned gold data and record the reason for the change.
 
-## Metric cho từng chiều
+## Metrics for Each Dimension
 
-Không có một metric duy nhất đo được toàn bộ chất lượng câu trả lời. Nên dùng tập metric bổ trợ nhau.
+No single metric captures overall answer quality. Use a complementary suite of metrics.
 
 ### Relevance
 
-Có thể dùng thang đánh giá 0–4, nhãn relevant/not relevant hoặc pairwise preference. Với tập dữ liệu có nhiều khía cạnh, cần kiểm tra câu trả lời có giữ đúng đối tượng và điều kiện trong câu hỏi.
+You can use a 0–4 rating scale, relevant/not relevant labels, or pairwise preference. For multi-faceted datasets, verify that the answer preserves the exact entity and conditions in the question.
 
-Không nên dùng độ giống từ vựng giữa câu hỏi và câu trả lời làm thước đo duy nhất. Một câu trả lời diễn đạt khác từ ngữ vẫn có thể đúng trọng tâm; ngược lại, lặp lại nhiều từ trong câu hỏi vẫn có thể không trả lời.
+Do not use lexical similarity between the question and answer as the sole metric. An answer phrased with different wording can still be on-topic; conversely, repeating many words from the question can still fail to answer it.
 
 ### Completeness
 
-Một cách định lượng đơn giản là coverage có trọng số:
+A straightforward quantitative measure is weighted coverage:
 
 \[
 Coverage = \frac{\sum_{i=1}^{n} w_i \cdot answered_i}
 {\sum_{i=1}^{n} w_i}
 \]
 
-Trong đó:
+Where:
 
-- \(n\) là số khía cạnh bắt buộc.
-- \(w_i\) là trọng số của khía cạnh i.
-- \(answered_i\) bằng 1 nếu được trả lời đầy đủ, 0 nếu thiếu; có thể dùng giá trị trung gian nếu rubric cho phép một phần.
+- \(n\) is the number of required aspects.
+- \(w_i\) is the weight of aspect i.
+- \(answered_i\) equals 1 if fully answered, 0 if missing; an intermediate value may be used if the rubric allows partial credit.
 
-Ví dụ có ba khía cạnh với trọng số 2, 2 và 1. Nếu câu trả lời chỉ bao phủ hai khía cạnh đầu, coverage là 4/5 = 0,8. Tuy nhiên, nếu khía cạnh bị thiếu là điều kiện an toàn bắt buộc, cần đánh dấu fail theo critical constraint dù coverage tổng vẫn cao.
+For example, suppose there are three aspects with weights 2, 2, and 1. If the answer covers only the first two aspects, coverage is 4/5 = 0.8. However, if the missing aspect is a mandatory safety condition, mark it as failed under critical constraints even when overall coverage remains high.
 
-### Factual correctness
+### Factual Correctness
 
-Với tập claim đã được xác minh, có thể tính:
+For a set of verified claims, you can compute:
 
 \[
-FactAccuracy = \frac{\text{Số claim đúng}}
-{\text{Số claim có thể kiểm chứng}}
+FactAccuracy = \frac{\text{Number of correct claims}}
+{\text{Number of verifiable claims}}
 \]
 
-Nên báo riêng số claim sai, chưa xác minh và không áp dụng. Với dữ liệu có cấu trúc, ưu tiên so sánh trực tiếp với hệ thống chuẩn hoặc chạy quy tắc tính toán thay vì yêu cầu LLM phán đoán.
+Report counts of incorrect, unverified, and not-applicable claims separately. For structured data, prefer direct comparison against the source-of-truth system or running deterministic calculation rules instead of asking an LLM to guess.
 
-Các giá trị quan trọng như số tiền, ngày, ID, version, trạng thái và đơn vị đo cần được kiểm tra chính xác. Một sai lệch nhỏ về dấu thập phân hoặc timezone có thể làm thay đổi quyết định nghiệp vụ.
+Critical values such as monetary amounts, dates, IDs, versions, statuses, and measurement units must be checked for exact accuracy. A small discrepancy in decimal places or timezone can alter a business decision.
 
 ### Groundedness
 
-Ở cấp claim:
+At the claim level:
 
 \[
-Groundedness = \frac{\text{Claim được context hỗ trợ}}
-{\text{Tổng claim thực tế cần bằng chứng}}
+Groundedness = \frac{\text{Claims supported by context}}
+{\text{Total factual claims requiring evidence}}
 \]
 
-Có thể báo thêm tỷ lệ claim bị context bác bỏ và tỷ lệ claim không tìm thấy bằng chứng. Nếu một claim có nhiều vế, hãy tách claim hoặc chấm partially supported để tránh xem một phần hỗ trợ là đủ cho toàn bộ nhận định.
+You can also report the rate of claims contradicted by the context and the rate of claims with no evidence found. If a claim has multiple clauses, split it or score it as partially supported to avoid treating partial support as sufficient for the whole statement.
 
-### Citation quality
+### Citation Quality
 
-Nếu câu trả lời có dẫn nguồn, đánh giá thêm:
+If the answer includes citations, also evaluate:
 
-- Citation precision: tỷ lệ citation thực sự hỗ trợ claim được gắn.
-- Citation recall: tỷ lệ claim cần dẫn nguồn có ít nhất một citation phù hợp.
-- Citation validity: ID nguồn, URL, phiên bản và vị trí có tồn tại, hợp lệ và truy cập được không?
-- Attribution accuracy: citation có trỏ đúng đoạn, trang hoặc tài liệu đã cung cấp bằng chứng không?
+- Citation precision: proportion of attached citations that actually support the claim.
+- Citation recall: proportion of claims requiring citation that have at least one appropriate citation.
+- Citation validity: whether source IDs, URLs, versions, and locations exist, are valid, and are accessible.
+- Attribution accuracy: whether the citation points to the exact passage, page, or document that provided the evidence.
 
-Citation hợp lệ về cú pháp không đồng nghĩa claim được nguồn hỗ trợ. Citation correctness cần được đánh giá riêng với groundedness và factual correctness.
+Syntactically valid citations do not imply that the claim is supported by the source. Citation correctness must be evaluated separately from groundedness and factual correctness.
 
-## Đánh giá retrieval riêng với đánh giá câu trả lời
+## Evaluating Retrieval Separately from Answer Evaluation
 
-Một câu trả lời sai có thể do retriever không lấy được tài liệu cần thiết hoặc do Chat Model dùng sai context. Nếu chỉ chấm câu trả lời cuối, nhóm phát triển không biết lỗi xuất hiện ở đâu.
+A wrong answer can result from the retriever failing to fetch the needed document or from the Chat Model misusing the context. If you only grade the final answer, the team cannot tell where the failure occurred.
 
-Nên có hai tầng đánh giá:
+Use two evaluation layers:
 
-| Tầng | Câu hỏi | Metric gợi ý |
+| Layer | Question | Suggested metrics |
 | --- | --- | --- |
-| Retrieval | Bằng chứng cần thiết có xuất hiện trong top-k không? | Recall@k, Precision@k, MRR, nDCG@k |
-| Generation | Câu trả lời có liên quan, đầy đủ, đúng và có căn cứ không? | Relevance, aspect coverage, fact accuracy, groundedness, citation quality |
+| Retrieval | Does the necessary evidence appear in top-k? | Recall@k, Precision@k, MRR, nDCG@k |
+| Generation | Is the answer relevant, complete, accurate, and grounded? | Relevance, aspect coverage, fact accuracy, groundedness, citation quality |
 
-Một số tình huống chẩn đoán:
+Diagnostic scenarios:
 
-- Gold document không có trong top-k: kiểm tra chunking, embedding, query transformation, filter và top-k.
-- Gold document có trong top-k nhưng bị post-process loại: kiểm tra reranking, threshold, dedup và context budget.
-- Context có bằng chứng nhưng câu trả lời bỏ sót: kiểm tra prompt, context ordering, token budget và khả năng tổng hợp.
-- Context không có bằng chứng nhưng mô hình vẫn khẳng định: kiểm tra hướng dẫn abstention và output validation.
-- Context chứa tài liệu cũ: kiểm tra metadata version, thời gian hiệu lực và filter.
-- Câu trả lời đúng nhưng citation sai: kiểm tra mapping claim-evidence và citation renderer.
+- Gold document is not in top-k: check chunking, embeddings, query transformation, filters, and top-k.
+- Gold document is in top-k but dropped by post-processing: check reranking, thresholds, deduplication, and context budget.
+- Context contains the evidence but the answer omits it: check the prompt, context ordering, token budget, and synthesis capability.
+- Context lacks evidence yet the model still asserts it: check abstention instructions and output validation.
+- Context contains outdated documents: check metadata versioning, effective dates, and filters.
+- Answer is correct but citations are wrong: check claim-evidence mapping and the citation renderer.
 
-## LLM-as-a-judge
+Do not immediately change the prompt when scores drop. First determine whether the error originates in retrieval, data, context assembly, or generation.
 
-LLM-as-a-judge dùng một mô hình đánh giá câu trả lời theo rubric đã định nghĩa. Có hai cách phổ biến:
+## LLM-as-a-Judge
 
-- **Point-wise:** chấm từng câu trả lời theo các tiêu chí.
-- **Pairwise:** so sánh hai câu trả lời và chọn câu tốt hơn theo cùng tiêu chí.
+LLM-as-a-judge uses a model to evaluate answers according to a defined rubric. Two common approaches are:
 
-Judge cần nhận đủ dữ liệu để đánh giá đúng chiều:
+- **Point-wise:** score each answer individually against criteria.
+- **Pairwise:** compare two answers and pick the better one under the same criteria.
 
-| Chiều | Dữ liệu judge cần |
+The judge needs the right inputs to evaluate each dimension properly:
+
+| Dimension | Inputs needed by the judge |
 | --- | --- |
-| Relevance | Câu hỏi gốc, ý định và câu trả lời |
-| Completeness | Câu hỏi, danh sách khía cạnh bắt buộc và câu trả lời |
-| Factual correctness | Claim, dữ kiện chuẩn hoặc nguồn có thẩm quyền |
-| Groundedness | Claim, context thật đã gửi cho model và citation mapping |
+| Relevance | Original question, intent, and answer |
+| Completeness | Question, list of required aspects, and answer |
+| Factual correctness | Claims, gold facts, or authoritative sources |
+| Groundedness | Claims, actual context sent to the model, and citation mapping |
 
-Nếu judge chỉ nhận câu hỏi và câu trả lời, nó không thể xác định groundedness. Nếu judge chỉ nhận context, nó không thể biết câu trả lời đã bao phủ đủ ý người dùng yêu cầu hay chưa.
+If the judge only receives the question and answer, it cannot determine groundedness. If the judge only receives the context, it cannot tell whether the answer covered everything the user asked for.
 
-### Rubric cho judge
+### Rubric for the Judge
 
-Yêu cầu judge trả về cấu trúc có thể xử lý:
+Require the judge to return a parseable structure:
 
 ~~~json
 {
@@ -379,71 +381,71 @@ Yêu cầu judge trả về cấu trúc có thể xử lý:
     "groundedness": 2
   },
   "missingAspects": [
-    "Không nêu cách xử lý khi refresh token bị thu hồi."
+    "Does not state how to handle when the refresh token is revoked."
   ],
   "unsupportedClaims": [
     {
-      "claim": "Token hết hạn sau 30 ngày.",
-      "reason": "Không có dữ kiện này trong context."
+      "claim": "The token expires after 30 days.",
+      "reason": "This fact is not present in the context."
     }
   ],
   "incorrectClaims": [],
-  "rationale": "Câu trả lời đúng trọng tâm nhưng thiếu nhánh xử lý lỗi và có một claim không có căn cứ."
+  "rationale": "The answer is on-topic but misses the error-handling branch and has an unsupported claim."
 }
 ~~~
 
-Đây là schema ví dụ do ứng dụng định nghĩa. Judge phải trích dẫn đoạn context hoặc gold fact làm căn cứ cho từng kết luận; không nên chỉ trả một điểm số không có giải thích.
+This is an example schema defined by an application. The judge should quote context passages or gold facts as justification for each conclusion; it should not return bare numbers without explanations.
 
-### Giảm thiên lệch của judge
+### Reducing Judge Bias
 
-LLM judge có thể ưu tiên câu trả lời dài, văn phong tự tin hoặc vị trí xuất hiện đầu tiên. Nó cũng có thể đồng tình với một claim sai nếu claim được diễn đạt thuyết phục.
+An LLM judge may favor longer answers, confident tone, or the first position shown. It can also agree with an incorrect claim if the claim is phrased persuasively.
 
-Để giảm thiên lệch:
+To reduce bias:
 
-- Dùng rubric cố định và yêu cầu giải thích theo bằng chứng.
-- Tách bốn chiều thành các câu hỏi đánh giá độc lập.
-- Với pairwise, hoán đổi thứ tự A/B và kiểm tra độ ổn định.
-- Ẩn tên model hoặc thông tin không cần thiết của câu trả lời.
-- Dùng nhiều mẫu đánh giá cho trường hợp rủi ro cao.
-- Đối chiếu một phần kết quả với người đánh giá chuyên môn.
-- Đo mức đồng thuận giữa judge và nhãn người.
-- Không dùng chính model sinh câu trả lời làm judge duy nhất cho mọi test.
+- Use a fixed rubric and require evidence-based explanations.
+- Separate the four dimensions into independent evaluation questions.
+- For pairwise comparisons, swap A/B order and check consistency.
+- Hide model names or unnecessary metadata about the answer.
+- Run multiple evaluation samples for high-risk cases.
+- Cross-check a sample of results with domain-expert human reviewers.
+- Measure agreement between the judge and human labels.
+- Do not rely on the same model that generates answers as the sole judge for every test.
 
-LLM judge là công cụ mở rộng quy mô đánh giá, không phải nguồn chân lý. Các lỗi liên quan quyền lợi, tài chính, an toàn hoặc chính sách cần có kiểm tra bằng dữ liệu chuẩn và con người.
+An LLM judge is a tool to scale evaluation, not a source of truth. Errors involving entitlements, finance, safety, or policy require verification with gold data and human review.
 
-## Đánh giá bằng con người
+## Human Evaluation
 
-Con người cần tham gia ở các giai đoạn:
+Humans should be involved at key stages:
 
-- Xây dựng rubric và gắn nhãn gold dataset ban đầu.
-- Kiểm tra các trường hợp judge không chắc chắn hoặc có bất đồng.
-- Xem xét claim có mức độ nghiêm trọng cao.
-- Đánh giá câu trả lời có cách diễn đạt đúng với người dùng và quy trình nghiệp vụ không.
-- Duyệt thay đổi prompt, model hoặc retriever khi kết quả benchmark biến động.
+- Building the rubric and labeling the initial gold dataset.
+- Reviewing cases where the judge is uncertain or shows disagreement.
+- Inspecting high-severity claims.
+- Evaluating whether phrasing fits real users and business workflows.
+- Approving prompt, model, or retriever changes when benchmark results shift.
 
-Để tăng tính nhất quán, nên có hướng dẫn gắn nhãn với ví dụ điểm 0, 1, 2, 3 và 4. Với một phần dữ liệu, nên có ít nhất hai người đánh giá độc lập, sau đó giải quyết bất đồng bằng người có thẩm quyền chuyên môn. Không chỉ lấy trung bình nếu bất đồng đến từ việc hiểu khác nhau về quy định.
+To improve consistency, provide labeling guidelines with concrete examples for scores 0, 1, 2, 3, and 4. For a subset of data, have at least two independent raters, then resolve disagreements through a domain authority. Do not merely average scores if disagreement stems from different interpretations of a policy rule.
 
-## Tích hợp đánh giá trong Spring AI
+## Integrating Evaluation in Spring AI
 
-Spring AI cung cấp Evaluator để đánh giá response. EvaluationRequest chứa câu hỏi gốc (userText), dữ liệu ngữ cảnh (dataList) và nội dung câu trả lời (responseContent). Tài liệu Spring AI hiện có RelevancyEvaluator và FactCheckingEvaluator làm các chiến lược dựng sẵn. https://docs.spring.io/spring-ai/reference/api/testing.html
+Spring AI provides `Evaluator` to assess responses. `EvaluationRequest` contains the original question (`userText`), context data (`dataList`), and answer content (`responseContent`). Spring AI documentation currently provides `RelevancyEvaluator` and `FactCheckingEvaluator` as built-in strategies. https://docs.spring.io/spring-ai/reference/api/testing.html
 
 ### RelevancyEvaluator
 
-RelevancyEvaluator xem xét câu hỏi, câu trả lời và context để đánh giá response có phù hợp với query trong bối cảnh được cung cấp hay không. Evaluator mặc định trả verdict YES hoặc NO; có thể tùy chỉnh prompt template.
+`RelevancyEvaluator` examines the question, answer, and context to evaluate whether the response is relevant to the query given the provided context. The default evaluator returns a `YES` or `NO` verdict; its prompt template can be customized.
 
 ### FactCheckingEvaluator
 
-FactCheckingEvaluator kiểm tra một claim có được document/context hỗ trợ về mặt logic hay không. Đây là kiểm tra groundedness đối với context cung cấp. Nó không tự xác minh độc lập rằng tài liệu nguồn là mới nhất, đúng pháp lý hoặc có thẩm quyền.
+`FactCheckingEvaluator` checks whether a claim is logically supported by the provided document/context. This is a groundedness check against the supplied context. It does not independently verify that the source document is the latest, legally valid, or authoritative.
 
-### Ví dụ kiểm thử RAG bằng Evaluator
+### Example RAG Test Using Evaluator
 
-Ví dụ dưới đây theo luồng kiểm thử được tài liệu Spring AI hướng dẫn:
+The example below follows the testing flow guided by Spring AI documentation:
 
 ~~~java
 @Test
 void evaluatesRagResponseRelevancy() {
     String question =
-        "Nếu refresh token bị thu hồi thì ứng dụng phải xử lý thế nào?";
+        "What should the application do if the refresh token is revoked?";
 
     RetrievalAugmentationAdvisor ragAdvisor =
         RetrievalAugmentationAdvisor.builder()
@@ -478,11 +480,11 @@ void evaluatesRagResponseRelevancy() {
 }
 ~~~
 
-vectorStore, chatModel và evaluatorModel là bean kiểm thử do ứng dụng cấu hình. Nên cân nhắc dùng model riêng cho evaluator để giảm thiên lệch tự đánh giá. Ví dụ kiểm thử này đánh giá relevance theo context; nó không tự chấm completeness theo danh sách khía cạnh bắt buộc.
+`vectorStore`, `chatModel`, and `evaluatorModel` are test beans configured by the application. Consider using a separate model for the evaluator to reduce self-evaluation bias. This test example evaluates relevance against the context; it does not automatically score completeness against a list of required aspects.
 
-### Fact checking ở cấp claim
+### Claim-Level Fact Checking
 
-Với FactCheckingEvaluator, có thể tạo một EvaluationRequest cho từng claim cần kiểm tra:
+With `FactCheckingEvaluator`, you can create an `EvaluationRequest` for each claim to verify:
 
 ~~~java
 EvaluationRequest claimRequest = new EvaluationRequest(
@@ -497,124 +499,124 @@ FactCheckingEvaluator factChecker =
 EvaluationResponse result = factChecker.evaluate(claimRequest);
 ~~~
 
-Trong trường hợp này, userText được dùng để truyền context theo ví dụ evaluator; responseContent là claim cần kiểm tra. Cần xác nhận cách dùng này theo phiên bản Spring AI đang cài và cung cấp đúng document/context cho claim. Với nhiều claim, nên kiểm tra riêng từng claim thay vì đưa cả đoạn trả lời dài vào một phép đánh giá duy nhất.
+In this case, `userText` is used to pass the context per the evaluator example; `responseContent` is the claim under test. Verify this usage against your installed Spring AI version and supply the proper document/context for the claim. When there are multiple claims, check each claim individually rather than passing a long answer paragraph into a single evaluation call.
 
-### Custom evaluator cho completeness và factual correctness
+### Custom Evaluators for Completeness and Factual Correctness
 
-RelevancyEvaluator không thay thế việc kiểm tra các khía cạnh bắt buộc. Ứng dụng có thể tạo custom evaluator hoặc một service đánh giá riêng nhận:
+`RelevancyEvaluator` does not replace checking required aspects. An application can create a custom evaluator or dedicated evaluation service that takes:
 
-- Câu hỏi và intent.
-- requiredAspects từ evaluation dataset.
-- Câu trả lời.
-- goldFacts hoặc kết quả truy vấn từ hệ thống chuẩn.
-- Context và source IDs thực sự đã dùng.
+- Question and intent.
+- `requiredAspects` from the evaluation dataset.
+- The generated answer.
+- `goldFacts` or query results from an authoritative system.
+- Actual context and source IDs used.
 
-Với completeness, kiểm tra từng required aspect đã được trả lời hay chưa. Với factual correctness, so sánh claim với gold fact hoặc chạy rule/domain validator. Với dữ liệu trạng thái, số tiền và ngày tháng, ưu tiên đối chiếu trực tiếp với API hoặc database chuẩn.
+For completeness, verify whether each required aspect has been addressed. For factual correctness, compare claims against gold facts or run rule/domain validators. For status values, monetary amounts, and dates, prefer cross-checking directly with an authoritative API or database.
 
-Không nên giả định một evaluator dựa trên LLM có thể thay thế việc truy vấn nguồn dữ liệu có thẩm quyền.
+Do not assume an LLM-based evaluator can replace querying an authoritative data source.
 
-## Quy trình đánh giá end-to-end
+## End-to-End Evaluation Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Evaluation dataset"] --> B["Chạy pipeline RAG"]
-    B --> C["Lưu query, context, answer, citations"]
-    C --> D["Đánh giá retrieval"]
-    C --> E["Tách claim"]
+    A["Evaluation dataset"] --> B["Run RAG pipeline"]
+    B --> C["Save query, context, answer, citations"]
+    C --> D["Evaluate retrieval"]
+    C --> E["Extract claims"]
     E --> F["Relevance rubric"]
     E --> G["Completeness coverage"]
     E --> H["Factual validation"]
-    E --> I["Groundedness và citation check"]
-    D --> J["Tổng hợp theo dimension"]
+    E --> I["Groundedness and citation check"]
+    D --> J["Aggregate by dimension"]
     F --> J
     G --> J
     H --> J
     I --> J
-    J --> K["Phân tích lỗi và quyết định cải tiến"]
+    J --> K["Error analysis and improvement decision"]
 ~~~
 
-Một vòng đánh giá có thể thực hiện theo trình tự:
+An evaluation cycle can follow these steps:
 
-1. Chọn evaluation dataset đã gắn nhãn và phiên bản nguồn rõ ràng.
-2. Chạy RAG với cấu hình model, prompt, retriever và vector index đã ghi nhận.
-3. Lưu câu hỏi, context thực tế, danh sách Document, metadata và câu trả lời.
-4. Đánh giá retrieval trước khi đánh giá generation.
-5. Chấm relevance và completeness ở cấp câu trả lời.
-6. Tách claim và kiểm tra factual correctness, groundedness cùng citation.
-7. Chạy LLM judge và lấy mẫu người đánh giá để hiệu chỉnh.
-8. Tổng hợp kết quả theo từng dimension, loại query, nguồn và phiên bản.
-9. Phân loại lỗi và thay đổi một nhóm thành phần có giả thuyết rõ.
-10. Chạy lại tập regression trước khi phát hành cấu hình mới.
+1. Select a clearly labeled and versioned evaluation dataset and source baseline.
+2. Run RAG with the recorded model, prompt, retriever, and vector index configuration.
+3. Save the question, actual context, `Document` list, metadata, and answer.
+4. Evaluate retrieval before evaluating generation.
+5. Score relevance and completeness at the answer level.
+6. Split claims and check factual correctness, groundedness, and citations.
+7. Run the LLM judge and sample human reviewers for calibration.
+8. Aggregate results by dimension, query type, source, and version.
+9. Categorize errors and modify one component group with a clear hypothesis.
+10. Re-run the regression suite before releasing the new configuration.
 
-## Chẩn đoán lỗi theo bốn chiều
+## Diagnosing Errors Across the Four Dimensions
 
-| Kết quả đánh giá | Nguyên nhân có thể | Hướng cải thiện |
+| Evaluation result | Possible cause | Improvement direction |
 | --- | --- | --- |
-| Relevance thấp, retrieval recall thấp | Query không diễn đạt đúng ý định hoặc retriever bỏ lỡ tài liệu | Query transformation, hybrid search, embedding hoặc filter |
-| Relevance thấp, retrieval tốt | Mô hình không hiểu yêu cầu hoặc context bị dùng sai | Prompt, câu hỏi gốc, thứ tự context và output format |
-| Completeness thấp | Thiếu sub-question, điều kiện hoặc nhánh ngoại lệ | Intent decomposition, required aspects, context budget |
-| Factual correctness thấp | Nguồn cũ, dữ liệu sai, model suy đoán hoặc phép tính sai | Source of truth, version filter, rule validation |
-| Groundedness thấp | Model thêm thông tin ngoài context hoặc context không hỗ trợ claim | Prompt grounding, abstention, claim validation |
-| Groundedness cao nhưng factual correctness thấp | Context sai, cũ hoặc không có thẩm quyền | Ingestion, versioning, authority và freshness |
-| Citation precision thấp | Gắn nhầm nguồn cho claim | Claim-evidence mapping và citation validation |
-| Citation recall thấp | Claim có căn cứ nhưng thiếu citation hiển thị | Citation generation và renderer |
+| Low relevance, low retrieval recall | Query does not express intent or retriever misses documents | Query transformation, hybrid search, embeddings, or filters |
+| Low relevance, good retrieval | Model misunderstands request or misuses context | Prompt, original question, context ordering, and output format |
+| Low completeness | Missing sub-questions, conditions, or exception branches | Intent decomposition, required aspects, context budget |
+| Low factual correctness | Outdated source, bad data, model guessing, or calculation error | Source of truth, version filters, rule validation |
+| Low groundedness | Model adds outside info or context does not support claim | Prompt grounding, abstention, claim validation |
+| High groundedness but low factual correctness | Context is wrong, stale, or non-authoritative | Ingestion, versioning, authority, and freshness |
+| Low citation precision | Wrong source attached to claim | Claim-evidence mapping and citation validation |
+| Low citation recall | Grounded claim lacks visible citation | Citation generation and renderer |
 
-Không nên thay prompt ngay khi thấy điểm thấp. Trước tiên cần xác định lỗi bắt nguồn từ retrieval, dữ liệu, context assembly hay generation.
+Do not immediately tweak the prompt when you see low scores. First diagnose whether the fault lies in retrieval, data, context assembly, or generation.
 
-## Theo dõi chất lượng sau khi triển khai
+## Monitoring Quality After Deployment
 
-Evaluation dataset cố định giúp so sánh phiên bản, còn dữ liệu production giúp phát hiện thay đổi thực tế. Có thể theo dõi:
+Fixed evaluation datasets help compare versions, while production data reveals real-world shifts. You can monitor:
 
-- Relevance, completeness, factual correctness và groundedness theo mẫu đánh giá.
-- Tỷ lệ câu trả lời từ chối đúng khi không có bằng chứng.
-- Tỷ lệ claim không có căn cứ hoặc bị nguồn bác bỏ.
-- Citation validity, citation support và citation coverage.
-- Tỷ lệ retrieval không có kết quả hoặc lấy nhầm phiên bản.
-- Latency, token usage và cost theo từng giai đoạn.
-- Phân bố lỗi theo intent, ngôn ngữ, tenant, loại nguồn và phiên bản pipeline.
+- Relevance, completeness, factual correctness, and groundedness on evaluation samples.
+- Rate of appropriate abstentions when evidence is missing.
+- Rate of ungrounded or source-contradicted claims.
+- Citation validity, citation support, and citation coverage.
+- Rate of empty retrieval results or wrong-version retrieval.
+- Latency, token usage, and cost per stage.
+- Error distribution by intent, language, tenant, source type, and pipeline version.
 
-Không ghi toàn bộ nội dung nhạy cảm của câu hỏi và Document vào metric label. Dùng request ID hoặc trace ID để liên kết log có kiểm soát truy cập. Khi đánh giá production, phải tôn trọng quyền riêng tư và chính sách lưu trữ dữ liệu.
+Do not log full sensitive content from questions and `Document`s in metric labels. Use request IDs or trace IDs to link to access-controlled logs. When evaluating production traffic, respect privacy and data retention policies.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ chấm một điểm tổng | Không biết lỗi là thiếu ý, sai dữ kiện hay thiếu nguồn | Báo bốn dimension riêng |
-| Đồng nhất relevance với completeness | Câu trả lời đúng chủ đề nhưng bỏ sót ý vẫn được chấm cao | Tạo danh sách required aspects |
-| Đồng nhất factual correctness với groundedness | Claim đúng nhưng không có nguồn bị chấm như có căn cứ | Đối chiếu riêng với gold facts và context |
-| Dùng context làm nguồn chân lý duy nhất | Tài liệu cũ hoặc sai vẫn được xem là đúng | Xác định authoritative source và version |
-| Chỉ đánh giá ở cấp toàn câu trả lời | Một claim sai bị che bởi nhiều câu đúng | Tách và chấm claim-level |
-| Dùng BLEU/ROUGE làm thước đo duy nhất | Bỏ qua ý nghĩa và tính đúng | Kết hợp rubric, factual checks và human review |
-| Tin hoàn toàn vào LLM judge | Điểm có thể thiên lệch hoặc không ổn định | Hiệu chỉnh bằng người và test đối chứng |
-| Dùng một tập test để chỉnh prompt liên tục | Overfit vào benchmark | Giữ test set độc lập và version hóa dataset |
-| Không lưu context thực tế | Không thể kiểm tra claim có được nguồn hỗ trợ không | Lưu snapshot context và metadata theo request |
-| Chỉ kiểm tra câu trả lời có citation | Citation có thể không hỗ trợ claim | Đánh giá citation support và attribution |
+| Scoring only a single total | Cannot tell if the error is missing points, wrong facts, or missing sources | Report all four dimensions separately |
+| Equating relevance with completeness | On-topic answers that omit key points still score high | Maintain a list of required aspects |
+| Equating factual correctness with groundedness | True but unsourced claims are marked as grounded | Check separately against gold facts and context |
+| Treating context as the sole source of truth | Outdated or wrong documents are treated as correct | Identify authoritative sources and versions |
+| Evaluating only at the whole-answer level | One wrong claim is masked by many correct sentences | Split and score at the claim level |
+| Using BLEU/ROUGE as the only metric | Ignores semantics and truthfulness | Combine rubrics, factual checks, and human review |
+| Blindly trusting an LLM judge | Scores can be biased or unstable | Calibrate with human raters and control tests |
+| Tuning prompts repeatedly on one test set | Overfitting to the benchmark | Keep a held-out test set and version the dataset |
+| Failing to save actual context | Cannot verify whether claims were supported by sources | Log context snapshots and metadata per request |
+| Checking only for citation presence | Citations may not actually support the claim | Evaluate citation support and attribution |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Relevance, completeness, factual correctness và groundedness có rubric riêng.
-- [ ] Câu hỏi nhiều phần được phân rã thành required aspects.
-- [ ] Claim có thể kiểm chứng được tách riêng để đánh giá.
-- [ ] Có gold facts và nguồn chuẩn cho dữ kiện quan trọng.
-- [ ] Lưu context thực tế đã được đưa vào prompt.
-- [ ] Phân biệt supported, partially supported, contradicted và not found.
-- [ ] Đánh giá retrieval tách khỏi generation.
-- [ ] Metric completeness có xét trọng số và critical constraints.
-- [ ] Citation validity và citation support được kiểm tra riêng.
-- [ ] LLM judge nhận đúng dữ liệu cần cho từng dimension.
-- [ ] Có hiệu chỉnh judge bằng đánh giá của con người.
-- [ ] Dataset và nguồn tham chiếu được version hóa.
-- [ ] Có regression test cho câu hỏi không có bằng chứng và câu hỏi nhiều điều kiện.
-- [ ] Kết quả được phân tích theo intent, nguồn và phiên bản pipeline.
-- [ ] Dữ liệu đánh giá production tuân thủ quyền truy cập và chính sách riêng tư.
+- [ ] Relevance, completeness, factual correctness, and groundedness have separate rubrics.
+- [ ] Multi-part questions are decomposed into required aspects.
+- [ ] Verifiable claims are extracted separately for evaluation.
+- [ ] Gold facts and authoritative sources exist for critical facts.
+- [ ] The actual context passed into the prompt is persisted.
+- [ ] Supported, partially supported, contradicted, and not found are distinguished.
+- [ ] Retrieval evaluation is separated from generation evaluation.
+- [ ] Completeness metrics account for weights and critical constraints.
+- [ ] Citation validity and citation support are verified separately.
+- [ ] The LLM judge receives the exact inputs needed for each dimension.
+- [ ] The judge is calibrated against human evaluation.
+- [ ] Datasets and reference sources are versioned.
+- [ ] Regression tests cover unanswerable and multi-condition questions.
+- [ ] Results are broken down by intent, source, and pipeline version.
+- [ ] Production evaluation data complies with access controls and privacy policies.
 
-## Ghi nhớ
+## Key Takeaways
 
-Một câu trả lời RAG tốt cần đồng thời đúng trọng tâm, đủ các ý cần thiết, đúng dữ kiện và có bằng chứng hỗ trợ. Relevance trả lời câu hỏi “có đúng điều người dùng hỏi không?”; completeness hỏi “đã bao quát đủ chưa?”; factual correctness hỏi “claim có đúng theo nguồn chuẩn không?”; groundedness hỏi “context truy xuất có hỗ trợ claim không?”. Giữ bốn điểm riêng giúp phát hiện lỗi mà một điểm tổng không thể giải thích.
+A good RAG answer must simultaneously be on-topic, cover all necessary points, state accurate facts, and be backed by evidence. Relevance asks "did it answer what the user asked?"; completeness asks "did it cover enough?"; factual correctness asks "are the claims true per authoritative sources?"; groundedness asks "does the retrieved context support the claims?". Keeping these four scores separate surfaces failures that a single aggregate score cannot explain.
 
-Trong Spring AI, có thể dùng RelevancyEvaluator và FactCheckingEvaluator làm một phần của evaluation test. Hãy bổ sung custom check cho completeness, dữ liệu chuẩn và citation; đánh giá ở cả cấp claim lẫn toàn câu trả lời. Lưu context thực tế, version hóa evaluation dataset và hiệu chỉnh LLM judge bằng người đánh giá để mỗi thay đổi trong RAG có thể được so sánh và kiểm chứng.
+In Spring AI, you can use `RelevancyEvaluator` and `FactCheckingEvaluator` as part of your evaluation tests. Add custom checks for completeness, gold data, and citations; evaluate at both the claim level and the whole-answer level. Persist the actual context, version your evaluation dataset, and calibrate the LLM judge with human raters so every change in RAG can be compared and verified.
 
-## Tài liệu tham khảo
+## References
 
 - Spring AI Reference: Evaluation Testing — https://docs.spring.io/spring-ai/reference/api/testing.html
 - Spring AI Reference: AI Concepts — https://docs.spring.io/spring-ai/reference/concepts.html

@@ -1,62 +1,62 @@
-# Giữ khóa API và thông tin xác thực ngoài log hoặc span
+# Keeping API Keys and Credentials Out of Logs or Spans
 
-Một ứng dụng Spring AI gọi model provider bằng API key, truy cập vector store bằng credential riêng và thực thi tool qua các dịch vụ nội bộ. Khi có lỗi, nhóm phát triển cần trace để biết request đi qua ChatClient, ChatModel, HTTP client và tool callback như thế nào. Nhưng nếu instrumentation ghi toàn bộ HTTP headers, exception message hoặc object cấu hình, API key có thể xuất hiện trong log, span, baggage, metric label, crash dump hoặc dashboard.
+A Spring AI application calls a model provider using an API key, accesses a vector store with separate credentials, and executes tools via internal services. When an error occurs, the development team needs traces to see how a request flows through ChatClient, ChatModel, the HTTP client, and tool callbacks. However, if instrumentation logs full HTTP headers, exception messages, or configuration objects, the API key can end up in logs, spans, baggage, metric labels, crash dumps, or dashboards.
 
-**Credential phải được giữ ở tầng xác thực và cấu hình bí mật; telemetry chỉ ghi trạng thái vận hành an toàn.** Một trace cần cho biết provider nào được gọi, operation mất bao lâu, kết quả là timeout hay rate limit và model family nào được dùng. Trace không cần giá trị API key, bearer token, password hay private key để trả lời những câu hỏi đó.
+**Credentials must remain in the authentication layer and secret configuration; telemetry should only record safe operational status.** A trace needs to show which provider was called, how long the operation took, whether the result was a timeout or rate limit, and which model family was used. A trace does not need the value of an API key, bearer token, password, or private key to answer those questions.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Bài tập trung vào quản lý vòng đời credentials và ngăn chúng đi vào logs, spans, metrics, baggage hoặc các hệ thống quan sát.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches how to evaluate Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to identify causes of regressions across prompt, model, and pipeline versions. This lesson focuses on managing credential lifecycles and preventing them from entering logs, spans, metrics, baggage, or observability systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện API keys, passwords, bearer/refresh tokens, cookies, private keys và các thông tin xác thực khác trong hệ thống Spring AI.
-2. Tìm các đường rò rỉ từ cấu hình, HTTP client, SDK, exception, logging, Micrometer, OpenTelemetry và collector.
-3. Quản lý credentials bằng secret manager hoặc cơ chế cấp phát phù hợp với môi trường chạy.
-4. Phân biệt credential với metadata an toàn có thể ghi vào telemetry.
-5. Thiết kế logs, metrics và spans không chứa secret, kể cả khi xảy ra lỗi.
-6. Kiểm soát auto-instrumentation, header capture, body capture, baggage và MDC.
-7. Thực hiện rotation, revocation và xử lý sự cố khi credential bị lộ.
-8. Viết kiểm thử xác nhận secret marker không xuất hiện trong log, span, metric label hay payload export.
-9. Duy trì khả năng điều tra provider/model/tool failures mà không cần sao chép credential vào telemetry.
+1. Identify API keys, passwords, bearer/refresh tokens, cookies, private keys, and other credentials in a Spring AI system.
+2. Find leakage paths from configuration, HTTP clients, SDKs, exceptions, logging, Micrometer, OpenTelemetry, and collectors.
+3. Manage credentials using a secret manager or an allocation mechanism appropriate for the runtime environment.
+4. Distinguish credentials from safe metadata that can be recorded in telemetry.
+5. Design logs, metrics, and spans that contain no secrets, even when errors occur.
+6. Control auto-instrumentation, header capture, body capture, baggage, and MDC.
+7. Execute rotation, revocation, and incident response when credentials are exposed.
+8. Write tests confirming that secret markers do not appear in logs, spans, metric labels, or export payloads.
+9. Maintain investigation capabilities for provider/model/tool failures without copying credentials into telemetry.
 
-## 2. Credential là gì và thường nằm ở đâu?
+## 2. What Are Credentials and Where Do They Usually Live?
 
-Credential là dữ liệu được dùng để xác thực hoặc cấp quyền truy cập. Trong một ứng dụng AI, credential không chỉ là API key của model provider.
+Credentials are data used to authenticate or grant access. In an AI application, credentials are not limited to the model provider's API key.
 
-| Loại | Ví dụ | Rủi ro khi bị lộ |
+| Type | Examples | Risk when exposed |
 |---|---|---|
-| **API key** | Key gọi model provider, embedding API hoặc dịch vụ reranker. | Người khác sử dụng quota/tài khoản và phát sinh chi phí. |
-| **Bearer/access token** | OAuth access token gửi trong HTTP Authorization header. | Người giữ token có thể truy cập API trong phạm vi quyền của token. |
-| **Refresh token** | Token đổi access token mới. | Có thể duy trì quyền truy cập lâu hơn access token. |
-| **Password** | Database, vector store, service account hoặc tài khoản quản trị. | Truy cập trái phép vào hệ thống. |
-| **Private key** | Khóa ký JWT, client certificate hoặc SSH. | Giả mạo danh tính hoặc giải mã/ký dữ liệu tùy mục đích khóa. |
-| **Client secret** | OAuth client secret, webhook signing secret. | Giả mạo client hoặc chữ ký. |
-| **Cookie/session token** | Session cookie, CSRF/session credentials. | Chiếm phiên nếu token còn hiệu lực và dùng được. |
-| **Cloud credential** | Static access key, service account key. | Truy cập cloud resources theo quyền được cấp. |
-| **Database credential** | Username/password, connection string có password. | Đọc, sửa hoặc xóa dữ liệu. |
-| **Signed URL/token** | URL truy cập object có chữ ký và thời hạn. | Truy cập tài nguyên cho tới khi token hết hiệu lực hoặc bị thu hồi. |
+| **API key** | Key for calling a model provider, embedding API, or reranker service. | Others consume quota/account and incur costs. |
+| **Bearer/access token** | OAuth access token sent in the HTTP Authorization header. | Anyone holding the token can access APIs within the token's scope. |
+| **Refresh token** | Token exchanged for a new access token. | Can maintain access longer than an access token. |
+| **Password** | Database, vector store, service account, or admin account. | Unauthorized system access. |
+| **Private key** | JWT signing key, client certificate, or SSH key. | Identity spoofing or decrypting/signing data depending on key purpose. |
+| **Client secret** | OAuth client secret, webhook signing secret. | Client or signature spoofing. |
+| **Cookie/session token** | Session cookie, CSRF/session credentials. | Session hijacking if the token is still valid and usable. |
+| **Cloud credential** | Static access key, service account key. | Access to cloud resources per granted permissions. |
+| **Database credential** | Username/password, connection string containing a password. | Reading, modifying, or deleting data. |
+| **Signed URL/token** | URL for accessing an object with a signature and expiration. | Accessing the resource until the token expires or is revoked. |
 
-### 2.1. Không phải mọi metadata đều là credential
+### 2.1. Not All Metadata Is a Credential
 
-Các giá trị sau thường hữu ích cho điều tra và không tự động là credential:
+The following values are typically useful for investigation and are not automatically credentials:
 
-- Tên provider hoặc model family.
-- Prompt template ID và pipeline version.
-- HTTP status code và error category.
-- Finish reason, token counts và latency.
-- Tên tool và business outcome đã chuẩn hóa.
-- Trace ID và provider request reference, nếu policy cho phép.
+- Provider name or model family.
+- Prompt template ID and pipeline version.
+- HTTP status code and error category.
+- Finish reason, token counts, and latency.
+- Tool name and standardized business outcome.
+- Trace ID and provider request reference, if policy permits.
 
-Tuy nhiên, một ID có thể nhạy cảm khi nó cho phép tra cứu hồ sơ hoặc truy vấn backend. Phân loại theo **khả năng sử dụng và khả năng liên kết**, không chỉ theo tên field.
+However, an ID can be sensitive if it allows looking up records or querying a backend. Classify by **usability and linkability**, not merely by field name.
 
-### 2.2. Secret có thể nằm trong nhiều dạng dữ liệu
+### 2.2. Secrets Can Reside in Many Data Forms
 
-Một connection string có thể chứa password. Một URL có thể có signed query token. Một exception có thể chứa request header. Một object cấu hình có thể in credential trong phương thức toString. Một SDK debug log có thể dump request. Không chỉ tìm chuỗi tên apiKey; cần rà soát mọi object và đường truyền có thể mang giá trị xác thực.
+A connection string can contain a password. A URL can have a signed query token. An exception can contain request headers. A configuration object can print credentials in its `toString` method. An SDK debug log can dump the request. Do not just search for strings named `apiKey`; review every object and transmission path that could carry authentication values.
 
-## 3. Sơ đồ đường đi của credential và telemetry
+## 3. Data Flow Diagram of Credentials and Telemetry
 
-Credential thường được đọc lúc khởi động hoặc lúc tạo client, sau đó được gắn vào request HTTP ở tầng provider SDK. Telemetry có thể được tạo ở tầng model và HTTP client, trong khi log có thể được ghi ở bất kỳ tầng nào.
+Credentials are usually read at startup or when creating a client, then attached to HTTP requests at the provider SDK layer. Telemetry may be generated at the model and HTTP client layers, while logs can be written at any layer.
 
 ```mermaid
 flowchart TD
@@ -75,69 +75,69 @@ flowchart TD
     COL --> TRACE["Trace / metrics backend"]
 ```
 
-Sơ đồ có hai luồng khác nhau:
+The diagram has two distinct flows:
 
-- **Luồng xác thực:** secret manager hoặc workload identity cấp credential cho client để gọi provider/backend.
-- **Luồng quan sát:** instrumentation ghi operation, duration, status và các thuộc tính được phép.
+- **Authentication flow:** the secret manager or workload identity provides credentials to the client to call providers/backends.
+- **Observability flow:** instrumentation records operation, duration, status, and permitted attributes.
 
-Hai luồng có thể đi qua cùng một process, nhưng credential không cần được sao chép sang luồng quan sát. HTTP client vẫn phải gửi Authorization header cho provider; instrumentation phải được cấu hình để không capture hoặc export giá trị header đó.
+Both flows may pass through the same process, but credentials do not need to be copied into the observability flow. The HTTP client must still send the Authorization header to the provider; instrumentation must be configured not to capture or export that header's value.
 
-### 3.1. Các điểm cần kiểm tra
+### 3.1. Checkpoints to Inspect
 
-1. Nơi secret được lưu trước khi ứng dụng khởi động.
-2. Cách secret được đưa vào process/container.
-3. Configuration binding và object toString.
-4. Provider SDK, HTTP client và interceptors.
-5. Exception handlers và retry logging.
-6. MDC, baggage, Observation key-values và span attributes.
-7. Auto-instrumentation agent và header/body capture.
-8. Collector processors, exporters và backend access.
-9. Build logs, CI artifacts, heap dumps và crash reports.
+1. Where secrets are stored before the application starts.
+2. How secrets are injected into the process/container.
+3. Configuration binding and object `toString`.
+4. Provider SDK, HTTP client, and interceptors.
+5. Exception handlers and retry logging.
+6. MDC, baggage, Observation key-values, and span attributes.
+7. Auto-instrumentation agent and header/body capture.
+8. Collector processors, exporters, and backend access.
+9. Build logs, CI artifacts, heap dumps, and crash reports.
 
-## 4. Nguyên tắc: secret không phải telemetry attribute
+## 4. Principle: Secrets Are Not Telemetry Attributes
 
-Telemetry cần mô tả **hoạt động**, không cần tiết lộ **bằng chứng xác thực**.
+Telemetry needs to describe **operations**, not reveal **authentication proof**.
 
-| Không ghi | Có thể ghi thay thế |
+| Do not record | Can record instead |
 |---|---|
-| API key | provider=provider-a, credential.source=secret-manager. |
-| Authorization header | auth.mode=bearer, auth.result=accepted nếu cần. |
-| Password | dependency=vector-store, connection.outcome=success. |
-| Refresh token | token.exchange.outcome=success, token.expires_in_bucket. |
-| Private key | client.auth.mode=mtls, tls.handshake.outcome=success. |
-| Signed URL | object.operation=download, object.store=private-bucket. |
-| Full connection string | db.system=postgresql, db.pool.name=vector-store. |
-| Raw exception có secret | error.type=authentication_failed, error.category=provider_auth. |
+| API key | `provider=provider-a`, `credential.source=secret-manager`. |
+| Authorization header | `auth.mode=bearer`, `auth.result=accepted` if needed. |
+| Password | `dependency=vector-store`, `connection.outcome=success`. |
+| Refresh token | `token.exchange.outcome=success`, `token.expires_in_bucket`. |
+| Private key | `client.auth.mode=mtls`, `tls.handshake.outcome=success`. |
+| Signed URL | `object.operation=download`, `object.store=private-bucket`. |
+| Full connection string | `db.system=postgresql`, `db.pool.name=vector-store`. |
+| Raw exception with secret | `error.type=authentication_failed`, `error.category=provider_auth`. |
 
-Các tên thuộc tính trong bảng là ví dụ nội bộ; nếu dùng OpenTelemetry semantic conventions, hãy đối chiếu key/semantics theo version đang áp dụng. Không tạo thuộc tính credential.value ở high-cardinality chỉ vì nghĩ high-cardinality được phép chứa dữ liệu nhạy cảm.
+Attribute names in the table are internal examples; if using OpenTelemetry semantic conventions, cross-check keys/semantics with the version in use. Do not create a `credential.value` attribute at high-cardinality thinking high-cardinality is allowed to hold sensitive data.
 
-### 4.1. Low-cardinality và high-cardinality đều phải an toàn
+### 4.1. Both Low-Cardinality and High-Cardinality Must Be Safe
 
-Micrometer phân biệt low/high-cardinality key-values vì chúng được dùng ở những handlers khác nhau. High-cardinality có thể phù hợp cho span attributes, nhưng **không có nghĩa được phép ghi API key, password, token hoặc raw request**. Mọi giá trị trước khi thêm vào Observation/span đều phải qua phân loại và allowlist.
+Micrometer distinguishes low/high-cardinality key-values because they are used in different handlers. High-cardinality may be suitable for span attributes, but **it does not mean API keys, passwords, tokens, or raw requests are allowed**. Every value must go through classification and an allowlist before being added to an Observation/span.
 
-### 4.2. Không ghi secret dạng đã che một phần để thay thế
+### 4.2. Do Not Record Partially Masked Secrets as a Substitute
 
-Ghi sk-****abcd vẫn tiết lộ prefix/suffix và có thể giúp phân biệt hoặc liên kết key. Với credential, mặc định tốt nhất là **không ghi giá trị nào của secret**. Nếu cần biết secret nào đang được dùng, ghi một logical secret reference/version do secret manager quản lý, miễn là reference đó không cho phép truy cập secret.
+Recording `sk-****abcd` still reveals the prefix/suffix and can help distinguish or link keys. For credentials, the best default is **to record none of the secret's value**. If you need to know which secret is in use, record a logical secret reference/version managed by the secret manager, provided that reference does not grant access to the secret.
 
-## 5. Quản lý credential ngoài source code
+## 5. Managing Credentials Outside Source Code
 
-Không hardcode API keys trong Java, application.yml, Dockerfile, manifest đã commit, script hoặc test fixture. Dùng secret manager, workload identity hoặc cơ chế secret injection được tổ chức phê duyệt.
+Do not hardcode API keys in Java, `application.yml`, `Dockerfile`, committed manifests, scripts, or test fixtures. Use a secret manager, workload identity, or an organization-approved secret injection mechanism.
 
-### 5.1. Thứ tự ưu tiên theo môi trường
+### 5.1. Priority Order by Environment
 
-| Môi trường | Hướng phù hợp |
+| Environment | Appropriate approach |
 |---|---|
-| **Local development** | Secret store cá nhân hoặc biến môi trường cục bộ không commit; dùng key riêng, scope và quota thấp. |
-| **CI/CD** | Secret store của pipeline với quyền tối thiểu, masking output và thời hạn phù hợp. |
-| **Kubernetes/container** | Workload identity hoặc secret manager integration; tránh ghi secret vào image/layer. |
-| **Cloud runtime** | Managed identity/service account ngắn hạn khi provider hỗ trợ. |
-| **Production** | Secret manager/KMS, IAM theo workload, rotation và audit. |
+| **Local development** | Personal secret store or uncommitted local environment variables; use dedicated keys with low scope and quota. |
+| **CI/CD** | Pipeline secret store with least privilege, output masking, and appropriate expiration. |
+| **Kubernetes/container** | Workload identity or secret manager integration; avoid writing secrets into images/layers. |
+| **Cloud runtime** | Short-lived managed identity/service account when supported by the provider. |
+| **Production** | Secret manager/KMS, workload-scoped IAM, rotation, and auditing. |
 
-Static environment variables có thể là bước cải thiện so với hardcode, nhưng không tự động là kho bí mật an toàn: chúng có thể xuất hiện trong process inspection, crash dump, diagnostics hoặc cấu hình triển khai. Ưu tiên cấp phát credential ngắn hạn qua identity khi hệ thống hỗ trợ.
+Static environment variables can be an improvement over hardcoding, but they are not automatically a secure secret store: they can appear in process inspection, crash dumps, diagnostics, or deployment configurations. Prefer short-lived credential issuance via identity when supported by the system.
 
-### 5.2. Spring Boot externalized configuration
+### 5.2. Spring Boot Externalized Configuration
 
-Spring Boot hỗ trợ nhiều nguồn cấu hình bên ngoài. Có thể tham chiếu một biến môi trường thay vì đặt giá trị key trực tiếp trong repository. Ví dụ minh họa cho starter/provider tương ứng:
+Spring Boot supports multiple external configuration sources. You can reference an environment variable instead of placing the key value directly in the repository. Illustrative example for the corresponding starter/provider:
 
 ```yaml
 spring:
@@ -146,11 +146,11 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Tên property phụ thuộc provider starter và version Spring AI. Đây là ví dụ cấu hình tham chiếu; biến môi trường phải được cấp từ môi trường bí mật đã được kiểm soát. Không commit file .env, không bật debug dump environment và không in giá trị khi kiểm tra cấu hình.
+The property name depends on the provider starter and Spring AI version. This is an example reference configuration; the environment variable must be supplied from a controlled secret environment. Do not commit `.env` files, do not enable debug environment dumps, and do not print values when inspecting configuration.
 
-### 5.3. Chỉ lưu secret reference trong cấu hình ứng dụng
+### 5.3. Store Only Secret References in Application Configuration
 
-Một kiến trúc tốt hơn có thể lưu tên secret hoặc resource reference trong cấu hình thường:
+A better architecture can store the secret name or resource reference in regular configuration:
 
 ```yaml
 app:
@@ -158,23 +158,23 @@ app:
     credential-secret-name: production/support-ai/provider-key
 ```
 
-Ứng dụng dùng workload identity để đọc secret từ secret manager lúc khởi tạo hoặc theo cơ chế refresh. Giá trị thật không nằm trong Git, image hay manifest. Tên reference vẫn cần được phân loại, nhưng thường ít rủi ro hơn credential thực và không được phép dùng thay authorization.
+The application uses workload identity to read the secret from the secret manager at startup or via a refresh mechanism. The actual value does not reside in Git, images, or manifests. Reference names still need classification, but they are generally lower risk than actual credentials and must not be used in place of authorization.
 
-### 5.4. Không truyền secret qua command-line arguments
+### 5.4. Do Not Pass Secrets via Command-Line Arguments
 
-Tránh chạy:
+Avoid running:
 
 ```text
 java -jar app.jar --provider.api-key=REAL_SECRET
 ```
 
-Command-line arguments có thể bị hiển thị trong process listing, shell history, deployment logs hoặc diagnostic output. Dùng secret manager/injection mechanism phù hợp và bảo đảm process diagnostics không dump secret.
+Command-line arguments can be visible in process listings, shell history, deployment logs, or diagnostic output. Use an appropriate secret manager/injection mechanism and ensure process diagnostics do not dump secrets.
 
-## 6. Secret manager và workload identity
+## 6. Secret Manager and Workload Identity
 
-Secret manager giúp tập trung lưu trữ, phân quyền, audit và rotation. Workload identity cho phép ứng dụng chứng minh danh tính với cloud/platform để lấy quyền cần thiết mà không nhúng static cloud key trong source.
+A secret manager centralizes storage, authorization, auditing, and rotation. Workload identity allows an application to prove its identity to the cloud/platform to obtain necessary permissions without embedding static cloud keys in source code.
 
-### 6.1. Luồng lấy secret
+### 6.1. Secret Retrieval Flow
 
 ```mermaid
 sequenceDiagram
@@ -192,42 +192,42 @@ sequenceDiagram
     AI-->>SDK: Response
 ```
 
-Credential vẫn cần được giữ an toàn sau khi đọc vào memory. Secret manager không tự ngăn application logs hoặc HTTP instrumentation ghi header. Phải kiểm soát cả nguồn cấp và mọi consumer.
+Credentials still need to be kept safe after being read into memory. A secret manager does not automatically prevent application logs or HTTP instrumentation from recording headers. You must control both the source and every consumer.
 
-### 6.2. Least privilege
+### 6.2. Least Privilege
 
-- Một workload chỉ đọc secret của chính nó.
-- Dùng identity riêng cho từng service/environment.
-- Hạn chế quyền đọc/ghi/rotate secret theo vai trò.
-- Tách quyền đọc secret khỏi quyền quản trị secret manager.
-- Không dùng chung production key giữa local, CI và staging.
-- Không cấp quyền rộng chỉ để khắc phục lỗi permission.
+- A workload reads only its own secrets.
+- Use separate identities per service/environment.
+- Restrict read/write/rotate secret permissions by role.
+- Separate secret-reading permissions from secret-manager administration permissions.
+- Do not share production keys across local, CI, and staging.
+- Do not grant broad permissions just to work around permission errors.
 
-### 6.3. Short-lived credentials
+### 6.3. Short-Lived Credentials
 
-Nếu provider hoặc gateway hỗ trợ token ngắn hạn, ưu tiên token có expiry và scope nhỏ. Ứng dụng cần xử lý refresh/renewal, đồng bộ clock và lỗi cấp phát. Không log token mới/cũ khi debug rotation; chỉ ghi trạng thái refresh và thời gian còn lại theo bucket an toàn.
+If a provider or gateway supports short-lived tokens, prefer tokens with expiration and narrow scope. The application must handle refresh/renewal, clock synchronization, and issuance failures. Do not log new/old tokens when debugging rotation; record only refresh status and remaining time in a safe bucket.
 
-### 6.4. Không giữ secret trong nhiều bản sao
+### 6.4. Do Not Keep Secrets in Multiple Copies
 
-Tránh sao chép cùng một key vào repository, .env files, CI variables và pipeline artifacts, container image layers, Kubernetes manifests/ConfigMaps/debug output, local developer notes và log/telemetry. Mỗi bản sao bổ sung làm tăng phạm vi phải xoay vòng khi key bị lộ.
+Avoid copying the same key into repositories, `.env` files, CI variables and pipeline artifacts, container image layers, Kubernetes manifests/ConfigMaps/debug output, local developer notes, and logs/telemetry. Every additional copy expands the scope that must be rotated if the key is exposed.
 
-## 7. Bảo vệ cấu hình và object Java
+## 7. Protecting Configuration and Java Objects
 
-Một rủi ro thường gặp là object cấu hình tự sinh toString và in tất cả fields. Nếu class có apiKey, password hoặc clientSecret, việc log object để debug có thể làm lộ secret.
+A common risk is configuration objects auto-generating `toString` and printing all fields. If a class has `apiKey`, `password`, or `clientSecret`, logging the object for debugging can expose secrets.
 
-### 7.1. Không log toàn bộ configuration properties
+### 7.1. Do Not Log Entire Configuration Properties
 
-Tránh:
+Avoid:
 
 ```java
 log.info("AI provider configuration: {}", providerProperties);
 ```
 
-Không biết toString của class, nested objects hoặc thư viện sẽ hiển thị những field nào. Không dump environment variables, system properties hoặc bean configuration chứa credential.
+You do not know which fields the `toString` of the class, nested objects, or libraries will display. Do not dump environment variables, system properties, or bean configurations containing credentials.
 
-### 7.2. Log trạng thái cấu hình đã chuẩn hóa
+### 7.2. Log Standardized Configuration Status
 
-Có thể ghi:
+You can log:
 
 ```java
 log.info(
@@ -238,25 +238,25 @@ log.info(
 );
 ```
 
-Không log giá trị key, secret name nhạy cảm hoặc endpoint có query chứa token. Nếu cần xác nhận key đã được nạp, chỉ ghi boolean credential.present=true hoặc trạng thái kiểm tra kết nối; không ghi key, prefix/suffix hay hash của nó.
+Do not log key values, sensitive secret names, or endpoints with queries containing tokens. If you need to confirm a key was loaded, log only a boolean `credential.present=true` or connectivity check status; do not log the key, its prefix/suffix, or its hash.
 
-### 7.3. Secret không nên nằm trong record có toString mặc định
+### 7.3. Secrets Should Not Live in Records with Default toString
 
-Java record tự sinh toString chứa các component. Nếu record có field apiKey, log record có thể in secret. Với cấu hình chứa credential:
+Java records auto-generate a `toString` containing all components. If a record has an `apiKey` field, logging the record can print the secret. For configuration holding credentials:
 
-- Không log object.
-- Không tạo toString hiển thị credential.
-- Dùng lớp bao bọc secret với phương thức hiển thị đã che hoặc không hiển thị.
-- Hạn chế scope và lifetime của object giữ secret.
-- Kiểm tra serialization/debugger/actuator exposure.
+- Do not log the object.
+- Do not generate a `toString` that displays credentials.
+- Use a secret wrapper class with a masked or non-displaying representation method.
+- Limit the scope and lifetime of objects holding secrets.
+- Check serialization/debugger/actuator exposure.
 
-Che trong toString là biện pháp phòng vệ phụ; cách tốt hơn là không truyền object credential vào logging APIs.
+Masking in `toString` is a secondary defense; the better approach is not passing credential objects into logging APIs at all.
 
-## 8. Bảo vệ HTTP headers và provider SDK
+## 8. Protecting HTTP Headers and Provider SDKs
 
-API key thường được gửi trong HTTP Authorization header hoặc header riêng của provider. HTTP client instrumentation có thể ghi method, URL, status và duration; một số agent/integration có tùy chọn capture headers hoặc body. Cần kiểm tra cấu hình thực tế thay vì giả định mọi header đều tự động bị loại bỏ.
+API keys are often sent in the HTTP Authorization header or a provider-specific header. HTTP client instrumentation may record method, URL, status, and duration; some agents/integrations have options to capture headers or bodies. Inspect actual configuration instead of assuming all headers are automatically stripped.
 
-### 8.1. Header nhạy cảm thường gặp
+### 8.1. Common Sensitive Headers
 
 ```text
 Authorization
@@ -268,36 +268,36 @@ api-key
 client-secret
 ```
 
-Danh sách này chỉ là điểm khởi đầu. Provider, gateway hoặc service nội bộ có thể dùng header tên khác. Cần lập allowlist cho headers được phép capture và denylist bổ sung cho secrets phổ biến.
+This list is only a starting point. Providers, gateways, or internal services may use different header names. Establish an allowlist for permitted capture headers and an additional denylist for common secrets.
 
-### 8.2. Tắt capture headers nhạy cảm
+### 8.2. Disable Sensitive Header Capture
 
-Khi dùng OTel Java agent, HTTP client instrumentation hoặc APM agent:
+When using an OTel Java agent, HTTP client instrumentation, or APM agent:
 
-1. Xác định chính xác agent/library và version.
-2. Kiểm tra cấu hình capture request/response headers.
-3. Chỉ cho phép các header cần thiết, ví dụ content type hoặc correlation metadata đã duyệt.
-4. Không capture Authorization, Cookie, API key hoặc custom secret headers.
-5. Kiểm tra cả client và server instrumentation.
-6. Test payload export thực tế để xác nhận header không xuất hiện.
+1. Identify the exact agent/library and version.
+2. Check request/response header capture settings.
+3. Allow only necessary headers, such as content type or approved correlation metadata.
+4. Do not capture Authorization, Cookie, API key, or custom secret headers.
+5. Check both client and server instrumentation.
+6. Test actual export payloads to confirm headers do not appear.
 
-Tên property để capture/ignore headers khác nhau giữa agent và version. Không sao chép một property name từ ví dụ cũ mà không đối chiếu tài liệu của agent đang triển khai.
+Property names for capturing/ignoring headers differ across agents and versions. Do not copy a property name from an old example without checking the documentation for the deployed agent.
 
-### 8.3. Tắt body capture nếu không có mục đích đã duyệt
+### 8.3. Disable Body Capture Without an Approved Purpose
 
-Request body của ChatModel có thể chứa prompt, conversation history, retrieved chunks, tool schemas và dữ liệu cá nhân. Response body có thể chứa câu trả lời hoặc dữ liệu provider. Không bật body capture mặc định chỉ để debug. Nếu có use case điều tra đặc biệt, phải có phê duyệt, scope, thời hạn, redaction và quyền truy cập cụ thể.
+A ChatModel request body can contain prompts, conversation history, retrieved chunks, tool schemas, and personal data. A response body can contain answers or provider data. Do not enable body capture by default just for debugging. If there is a special investigation use case, it must have approval, scope, expiration, redaction, and specific access permissions.
 
-### 8.4. SDK debug logging
+### 8.4. SDK Debug Logging
 
-Một số SDK có chế độ verbose/debug để in request/response. Chế độ này có thể in Authorization headers, URL và query parameters, request body/prompt, response body, retry metadata và exception payload. Production không nên bật verbose HTTP wire logging mặc định. Nếu cần chẩn đoán, ưu tiên error category, request reference, status, latency và retry count. Nếu buộc phải bật debug trong một môi trường có kiểm soát, dùng key giả, dữ liệu synthetic, thời gian ngắn và xác minh output trước khi chia sẻ.
+Some SDKs have a verbose/debug mode that prints requests/responses. This mode can print Authorization headers, URLs and query parameters, request bodies/prompts, response bodies, retry metadata, and exception payloads. Production should not enable verbose HTTP wire logging by default. For diagnostics, prefer error category, request reference, status, latency, and retry count. If debug must be enabled in a controlled environment, use fake keys, synthetic data, a short duration, and verify the output before sharing.
 
-## 9. Bảo vệ logs, MDC và exception handling
+## 9. Protecting Logs, MDC, and Exception Handling
 
-Credential có thể bị ghi ngoài spans qua application logs. Log framework thường serialize arguments, exception causes và MDC fields; cần xem xét toàn bộ đường ghi.
+Credentials can be recorded outside spans via application logs. Logging frameworks often serialize arguments, exception causes, and MDC fields; the entire write path must be reviewed.
 
-### 9.1. Không log request/response/configuration objects
+### 9.1. Do Not Log Request/Response/Configuration Objects
 
-Tránh các pattern:
+Avoid patterns like:
 
 ```java
 log.debug("Request: {}", request);
@@ -306,9 +306,9 @@ log.error("Provider call failed: {}", exception.getMessage());
 log.info("Environment: {}", System.getenv());
 ```
 
-Các object có thể chứa token hoặc raw payload; exception message có thể chứa URL/header/body; environment dump có thể lộ nhiều secret cùng lúc.
+Objects can contain tokens or raw payloads; exception messages can contain URLs/headers/bodies; environment dumps can expose many secrets at once.
 
-### 9.2. Log error category và status
+### 9.2. Log Error Category and Status
 
 ```java
 try {
@@ -323,23 +323,23 @@ try {
 }
 ```
 
-Đây là ví dụ minh họa; loại exception tùy SDK. Mục tiêu là ghi thông tin đủ để phân loại lỗi mà không in exception message chứa request details. Nếu cần stack trace, chỉ ghi ở nơi được phép và phải xác minh exception/cause chain không chứa secret.
+This is an illustrative example; exception types depend on the SDK. The goal is to log enough information to classify the error without printing exception messages containing request details. If a stack trace is needed, record it only where permitted and verify that the exception/cause chain contains no secrets.
 
-### 9.3. MDC chỉ chứa metadata an toàn
+### 9.3. MDC Should Contain Only Safe Metadata
 
-MDC có thể tự động được đưa vào logs và một số tracing integrations. Không đưa API key, bearer token, password, cookie, raw prompt, response, tool arguments, Authorization header, full connection string hoặc secret manager response vào MDC. MDC phù hợp hơn với service, feature, operation, request outcome và correlation reference đã được kiểm soát.
+MDC can be automatically included in logs and some tracing integrations. Do not put API keys, bearer tokens, passwords, cookies, raw prompts, responses, tool arguments, Authorization headers, full connection strings, or secret manager responses into MDC. MDC is better suited for service, feature, operation, request outcome, and controlled correlation references.
 
-### 9.4. Không dùng exception message làm metric label
+### 9.4. Do Not Use Exception Messages as Metric Labels
 
-Exception message có thể chứa secret, URL, user data và vô hạn giá trị khác nhau. Dùng error type/category allowlist như provider_timeout, provider_rate_limited, provider_auth_failed, tool_validation_failed. Điều này vừa giảm cardinality vừa tránh ghi dữ liệu nhạy cảm.
+Exception messages can contain secrets, URLs, user data, and an unbounded number of distinct values. Use an allowlisted error type/category such as `provider_timeout`, `provider_rate_limited`, `provider_auth_failed`, `tool_validation_failed`. This both reduces cardinality and avoids recording sensitive data.
 
-## 10. Bảo vệ Spring AI Observation và OpenTelemetry spans
+## 10. Protecting Spring AI Observations and OpenTelemetry Spans
 
-Spring AI dùng observability integrations dựa trên Spring/Micrometer ở các thành phần được hỗ trợ theo phiên bản. Ứng dụng cũng có thể có custom Observations và OTel auto-instrumentation. Tất cả các nguồn này cần cùng một chính sách secret.
+Spring AI uses observability integrations based on Spring/Micrometer in components supported per version. Applications may also have custom Observations and OTel auto-instrumentation. All of these sources must follow the same secret policy.
 
-### 10.1. Không thêm credential vào Observation key-values
+### 10.1. Do Not Add Credentials to Observation Key-Values
 
-Tránh:
+Avoid:
 
 ```java
 Observation.createNotStarted("app.ai.model.call", registry)
@@ -347,9 +347,9 @@ Observation.createNotStarted("app.ai.model.call", registry)
     .observe(() -> callModel());
 ```
 
-High-cardinality không phải nơi lưu bí mật. Không thêm credential vào low-cardinality tags, high-cardinality tags, span attributes, span events, exception events, resource attributes hoặc instrumentation scope metadata.
+High-cardinality is not a place to store secrets. Do not add credentials to low-cardinality tags, high-cardinality tags, span attributes, span events, exception events, resource attributes, or instrumentation scope metadata.
 
-### 10.2. Dùng metadata an toàn
+### 10.2. Use Safe Metadata
 
 ```java
 Observation.createNotStarted("app.ai.model.call", registry)
@@ -360,25 +360,25 @@ Observation.createNotStarted("app.ai.model.call", registry)
     .observe(() -> callModel());
 ```
 
-Ví dụ này ghi nguồn credential và loại model, không ghi secret reference cụ thể hoặc giá trị key. Chỉ thêm tags nếu chúng có tập giá trị hữu hạn và phục vụ dashboard/alert.
+This example records the credential source and model type, not a specific secret reference or key value. Add tags only if they have a finite value set and serve dashboards/alerts.
 
-### 10.3. Không đặt credential vào resource attributes
+### 10.3. Do Not Put Credentials in Resource Attributes
 
-Resource attributes mô tả service/process/deployment. Không gắn API key, service account token, secret path nhạy cảm hoặc private key metadata vào Resource. Giá trị resource có thể được sao chép vào mọi span/metric do process phát ra.
+Resource attributes describe the service/process/deployment. Do not attach API keys, service account tokens, sensitive secret paths, or private key metadata to a Resource. Resource values can be copied onto every span/metric emitted by the process.
 
-### 10.4. Baggage có thể lan truyền qua nhiều service
+### 10.4. Baggage Can Propagate Across Multiple Services
 
-Không đưa secrets vào W3C baggage hoặc custom trace context. Baggage có thể được inject vào outbound requests và tiếp tục lan truyền tới các dịch vụ khác. Một credential bị đưa vào baggage có thể bị sao chép rộng hơn dự kiến.
+Do not put secrets into W3C baggage or custom trace context. Baggage can be injected into outbound requests and continue propagating to other services. A credential placed in baggage can be replicated far more widely than intended.
 
-### 10.5. Trace ID không phải credential
+### 10.5. Trace IDs Are Not Credentials
 
-Trace ID dùng liên kết spans và không thay thế API key hay quyền truy cập. Tuy nhiên, nếu backend cho phép tìm trace bằng ID và trace chứa dữ liệu nhạy cảm, cần bảo vệ quyền truy cập backend. Không dùng trace ID như access token hoặc bí mật xác thực.
+A Trace ID correlates spans and does not replace an API key or access permissions. However, if the backend allows looking up traces by ID and traces contain sensitive data, backend access must be protected. Do not use Trace IDs as access tokens or authentication secrets.
 
-## 11. Bảo vệ metrics và labels
+## 11. Protecting Metrics and Labels
 
-Metrics thường được scrape hoặc export với thời gian lưu dài và quyền truy cập rộng. Không có lý do vận hành hợp lý để đưa credential vào label.
+Metrics are typically scraped or exported with long retention and broad access permissions. There is no valid operational reason to put credentials into labels.
 
-### 11.1. Labels an toàn
+### 11.1. Safe Labels
 
 ```text
 provider = provider-a
@@ -389,9 +389,9 @@ auth.result = accepted | rejected | unavailable
 outcome = success | error | timeout
 ```
 
-Giá trị cần được chuẩn hóa và kiểm soát. credential.source chỉ nên mô tả loại nguồn, không phải path/secret name có thể tiết lộ cấu trúc nội bộ.
+Values must be standardized and controlled. `credential.source` should describe only the source type, not a path/secret name that could reveal internal structure.
 
-### 11.2. Labels tuyệt đối không dùng
+### 11.2. Labels That Must Never Be Used
 
 ```text
 api.key
@@ -406,13 +406,13 @@ exception.message
 raw.url
 ```
 
-Không hash secret rồi dùng làm label. Hash vẫn tạo giá trị phân biệt, vẫn có thể hỗ trợ liên kết và không làm giảm cardinality. Nếu cần theo dõi rotation, dùng một version ID không bí mật và có danh mục hữu hạn, không dùng fingerprint của secret nếu không có yêu cầu được phê duyệt.
+Do not hash a secret and use it as a label. Hashing still creates distinct values, can still aid correlation, and does not reduce cardinality. If rotation tracking is needed, use a non-secret version ID from a finite catalog, not a secret fingerprint unless there is an approved requirement.
 
-## 12. Cấu hình Spring Boot và secret injection
+## 12. Spring Boot Configuration and Secret Injection
 
-### 12.1. Ví dụ tham chiếu biến môi trường
+### 12.1. Environment Variable Reference Example
 
-Với starter/provider hỗ trợ property tương ứng, có thể dùng placeholder:
+For a starter/provider supporting the corresponding property, a placeholder can be used:
 
 ```yaml
 spring:
@@ -421,11 +421,11 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Biến môi trường phải được cấp bởi secret injection mechanism. Không commit giá trị thật vào file YAML, không thêm .env vào repository, không in cấu hình sau khi bind và không bật endpoint/config dump công khai.
+The environment variable must be provided by a secret injection mechanism. Do not commit real values into YAML files, do not add `.env` to the repository, do not print configuration after binding, and do not expose public configuration dump endpoints.
 
-### 12.2. Ví dụ secret reference từ ứng dụng
+### 12.2. Secret Reference Example from the Application
 
-Một abstraction nội bộ có thể đọc secret từ manager:
+An internal abstraction can read secrets from a manager:
 
 ```java
 public interface SecretProvider {
@@ -433,7 +433,7 @@ public interface SecretProvider {
 }
 ```
 
-Bean cấu hình client (API dưới đây là pseudo-code vì builder phụ thuộc provider SDK):
+Client configuration bean (the API below is pseudo-code because the builder depends on the provider SDK):
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -451,8 +451,8 @@ public class AiProviderConfiguration {
         String credential =
             secretProvider.getRequiredSecret(secretName);
 
-        // ProviderClient là placeholder cho SDK/client thực tế.
-        // Không log credential, builder hoặc object cấu hình.
+        // ProviderClient is a placeholder for the actual SDK/client.
+        // Do not log credentials, builders, or configuration objects.
         return ProviderClient.builder()
             .apiKey(credential)
             .build();
@@ -460,42 +460,42 @@ public class AiProviderConfiguration {
 }
 ```
 
-ProviderClient ở đây là kiểu minh họa, không phải class Spring AI. Trong ứng dụng thật, thay bằng builder của provider adapter đang dùng. Secret được đọc vào memory để tạo client; cần xem SDK có giữ credential trong object lâu dài hay không và không đưa object đó vào logs/metrics.
+`ProviderClient` here is an illustrative type, not a standard Spring AI class. In real code, replace it with the builder of the provider adapter in use. The secret is read into memory to construct the client; check whether the SDK retains the credential inside the object long-term and never pass that object to logs/metrics.
 
-### 12.3. Tránh secret trong Actuator/configuration endpoints
+### 12.3. Avoid Secrets in Actuator/Configuration Endpoints
 
-Không expose endpoint cấu hình/env/beans ra mạng công khai. Nếu cần Actuator cho vận hành, chỉ expose endpoints cần thiết, áp dụng authentication/authorization và xác minh response đã mask các giá trị nhạy cảm. Không dựa vào masking mặc định mà chưa test với đúng Spring Boot version và cấu hình.
+Do not expose config/env/beans endpoints to public networks. If Actuator is required for operations, expose only necessary endpoints, apply authentication/authorization, and verify responses mask sensitive values. Do not rely on default masking without testing against the exact Spring Boot version and configuration.
 
-### 12.4. Không để CI build log in secret
+### 12.4. Do Not Let CI Build Logs Print Secrets
 
-Trong pipeline:
+In pipelines:
 
-- Không bật shell tracing khi command có secret.
-- Không echo biến môi trường.
-- Không đưa key vào Maven/Gradle command-line arguments.
-- Không lưu secret trong build artifacts hoặc test reports.
-- Masking của CI là lớp bổ sung; không thay việc tránh in secret.
-- Dùng credential riêng, scope nhỏ và rotation cho pipeline.
+- Do not enable shell tracing when commands handle secrets.
+- Do not echo environment variables.
+- Do not pass keys in Maven/Gradle command-line arguments.
+- Do not store secrets in build artifacts or test reports.
+- CI masking is an extra layer; it does not replace avoiding printing secrets.
+- Use dedicated, narrow-scoped, rotated credentials for pipelines.
 
-## 13. Rotation, expiry và revocation
+## 13. Rotation, Expiry, and Revocation
 
-Secret an toàn cần vòng đời được quản lý. Tạo key một lần rồi dùng vô thời hạn làm tăng thiệt hại khi key bị lộ.
+Secure secrets require a managed lifecycle. Creating a key once and using it indefinitely increases damage if the key is exposed.
 
-### 13.1. Rotation là gì?
+### 13.1. What Is Rotation?
 
-Rotation là thay credential hiện tại bằng credential mới theo quy trình có kiểm soát. Một chu kỳ thường gồm:
+Rotation is replacing a current credential with a new one through a controlled process. A cycle typically consists of:
 
-1. Tạo credential mới với scope tối thiểu.
-2. Cấp quyền cho workload sử dụng credential mới.
-3. Cập nhật secret manager/version reference.
-4. Cho application refresh/reload hoặc rollout theo kế hoạch.
-5. Kiểm tra kết nối và lỗi xác thực.
-6. Thu hồi credential cũ sau khi xác nhận không còn consumer.
-7. Ghi audit event và cập nhật inventory.
+1. Creating a new credential with minimal scope.
+2. Granting the workload permission to use the new credential.
+3. Updating the secret manager/version reference.
+4. Letting the application refresh/reload or roll out according to plan.
+5. Verifying connectivity and authentication errors.
+6. Revoking the old credential after confirming no consumers remain.
+7. Recording an audit event and updating inventory.
 
-### 13.2. Tránh downtime khi rotate
+### 13.2. Avoiding Downtime During Rotation
 
-Nếu provider cho phép nhiều keys hoạt động song song, có thể triển khai overlap ngắn:
+If the provider allows multiple active keys in parallel, a brief overlap can be deployed:
 
 ```mermaid
 flowchart TD
@@ -506,9 +506,9 @@ flowchart TD
     REVOKE --> DONE["Only B remains active"]
 ```
 
-Nếu provider không hỗ trợ overlap hoặc token ngắn hạn, cần quy trình phù hợp với API đó. Không giả định mọi provider cho phép hai keys đồng thời.
+If the provider does not support overlap or short-lived tokens, a procedure tailored to that API is needed. Do not assume every provider allows two simultaneous keys.
 
-### 13.3. Theo dõi rotation bằng metadata an toàn
+### 13.3. Tracking Rotation with Safe Metadata
 
 ```text
 credential.source = secret-manager
@@ -517,40 +517,40 @@ credential.refresh.outcome = success
 credential.age_bucket = 0-24h
 ```
 
-Chỉ dùng version ID không bí mật do secret manager cung cấp và không có quyền đọc secret. Không ghi fingerprint/hash của key nếu không cần thiết. Tránh label theo từng secret instance nếu số lượng không được kiểm soát.
+Use only non-secret version IDs provided by the secret manager that grant no permission to read the secret. Do not record key fingerprints/hashes unless necessary. Avoid per-secret-instance labels if counts are unbounded.
 
 ### 13.4. Revocation
 
-Revocation là thu hồi quyền sử dụng credential. Khi nghi ngờ lộ, thu hồi hoặc disable key/token ở provider/identity system; tạo credential thay thế nếu service cần tiếp tục hoạt động; kiểm tra logs/audit về hoạt động bất thường; rà soát các bản sao và xác minh workload cũ không còn dùng credential bị thu hồi.
+Revocation withdraws permission to use a credential. When exposure is suspected, revoke or disable the key/token at the provider/identity system; create a replacement credential if the service must remain operational; inspect logs/audits for unusual activity; review copies and verify old workloads are no longer using the revoked credential.
 
-Chỉ xóa secret khỏi file hiện tại không thu hồi credential ở provider.
+Simply deleting the secret from current files does not revoke the credential at the provider.
 
-## 14. Xử lý sự cố khi credential xuất hiện trong log hoặc span
+## 14. Incident Response When Credentials Appear in Logs or Spans
 
-Nếu phát hiện secret đã được export, coi đó là sự cố credential/data exposure. Không chỉ xóa dòng log rồi tiếp tục dùng key cũ.
+If a secret has been exported, treat it as a credential/data exposure incident. Do not merely delete the log line and keep using the old key.
 
-### 14.1. Trình tự xử lý
+### 14.1. Response Sequence
 
-1. **Ngăn ghi tiếp:** tắt header/body capture hoặc logging gây lộ; áp dụng filter ở nguồn.
-2. **Xác định loại credential:** provider key, OAuth token, database password, private key hay signed URL.
-3. **Thu hồi/rotate:** xử lý ở hệ thống cấp credential; ưu tiên giảm thời gian credential còn hiệu lực.
-4. **Khoanh vùng:** xác định service, môi trường, khoảng thời gian, backend, exporter, vendor và bản sao.
-5. **Kiểm tra truy cập:** xem audit logs, truy vấn trace/log, export/download và quyền người dùng.
-6. **Xóa/hạn chế dữ liệu:** theo khả năng backend, backup lifecycle và quy trình tổ chức.
-7. **Tìm nguyên nhân gốc:** exception logging, debug SDK, HTTP header capture, MDC, agent config hoặc collector.
-8. **Kiểm thử lại:** chạy secret marker tests trên toàn pipeline trước khi bật lại telemetry.
+1. **Stop further recording:** disable the leaking header/body capture or logging; apply source filtering.
+2. **Identify credential type:** provider key, OAuth token, database password, private key, or signed URL.
+3. **Revoke/rotate:** act at the credential-issuing system; prioritize minimizing the time the credential remains valid.
+4. **Contain scope:** identify services, environments, time ranges, backends, exporters, vendors, and copies.
+5. **Audit access:** check audit logs, trace/log queries, exports/downloads, and user permissions.
+6. **Delete/restrict data:** according to backend capabilities, backup lifecycles, and organizational procedures.
+7. **Find root cause:** exception logging, SDK debug mode, HTTP header capture, MDC, agent config, or collector.
+8. **Retest:** run secret marker tests across the entire pipeline before re-enabling telemetry.
 
-### 14.2. Phân biệt credential leak và metadata exposure
+### 14.2. Distinguish Credential Leaks from Metadata Exposure
 
-Một provider request ID có thể là metadata hỗ trợ điều tra, còn API key có khả năng xác thực. Cả hai cần phân loại nhưng phản ứng khác nhau. Nếu không chắc một trường có thể dùng để truy cập hay không, tra contract/provider docs và xử lý thận trọng cho tới khi xác minh.
+A provider request ID can be investigative metadata, whereas an API key enables authentication. Both need classification, but responses differ. If unsure whether a field can be used for access, check contract/provider docs and handle cautiously until verified.
 
-### 14.3. Đừng đưa secret vào ticket/incident report
+### 14.3. Do Not Put Secrets in Tickets/Incident Reports
 
-Khi mô tả sự cố, ghi loại secret và nơi lộ, không dán giá trị; dùng reference/ID của secret manager nếu an toàn; dùng marker đã redacted trong log snippets; hạn chế người nhận và tệp đính kèm; xác nhận screenshot/export không chứa credential.
+When describing an incident, state the secret type and leak location, do not paste the value; use secret manager references/IDs if safe; use redacted markers in log snippets; restrict recipients and attachments; verify screenshots/exports contain no credentials.
 
-## 15. Ví dụ Java: telemetry an toàn cho lời gọi model
+## 15. Java Example: Safe Telemetry for Model Calls
 
-Ví dụ sau tạo observation cho operation và ghi error category. Nó không đưa API key hoặc request body vào attributes.
+The following example creates an observation for the operation and records the error category. It does not put the API key or request body into attributes.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -587,7 +587,7 @@ public final class ObservedModelGateway {
                 "error.type", "authentication"
             ).increment();
 
-            // Không ghi exception message, headers hoặc request.
+            // Do not record exception messages, headers, or requests.
             throw new AiDependencyException(
                 "AI provider authentication failed");
         }
@@ -595,11 +595,11 @@ public final class ObservedModelGateway {
 }
 ```
 
-ProviderClient, ProviderAuthenticationException và AiDependencyException là kiểu placeholder của ứng dụng/SDK, không phải class Spring AI chuẩn. Trong code thật, cần map exception types theo provider. Observation không chứa prompt; tuy nhiên HTTP client instrumentation có thể vẫn thấy body nếu bật capture. Vì vậy phải cấu hình và kiểm thử agent/client độc lập.
+`ProviderClient`, `ProviderAuthenticationException`, and `AiDependencyException` are application/SDK placeholder types, not standard Spring AI classes. In real code, map exception types per provider. The Observation does not contain the prompt; however, HTTP client instrumentation may still see the body if capture is enabled. Therefore, configure and test the agent/client independently.
 
-## 16. Ví dụ Java: không log object chứa credential
+## 16. Java Example: Do Not Log Objects Containing Credentials
 
-Một cách tổ chức là tách secret reference khỏi metadata vận hành:
+One way to organize this is separating secret references from operational metadata:
 
 ```java
 public record ProviderRuntimeInfo(
@@ -610,7 +610,7 @@ public record ProviderRuntimeInfo(
 ) {}
 ```
 
-Record này không chứa giá trị credential và có thể được log theo policy:
+This record contains no credential values and can be logged per policy:
 
 ```java
 log.info(
@@ -622,15 +622,15 @@ log.info(
 );
 ```
 
-Không thêm apiKey, password hoặc token vào record trên. Nếu class cấu hình bắt buộc phải giữ secret, không log toàn object và không serialize object đó vào actuator, event hoặc trace.
+Do not add `apiKey`, `password`, or `token` to the record above. If a configuration class must hold a secret, do not log the full object and do not serialize it to actuator, events, or traces.
 
-## 17. Kiểm thử không rò rỉ credential
+## 17. Testing for Zero Credential Leakage
 
-Unit test cho một helper redaction là chưa đủ. Credential có thể xuất hiện từ SDK, HTTP instrumentation agent, exception handler, MDC hoặc collector processor. Cần test ở nhiều tầng.
+Unit testing a redaction helper is not enough. Credentials can surface from SDKs, HTTP instrumentation agents, exception handlers, MDC, or collector processors. Testing must span multiple layers.
 
-### 17.1. Secret marker test
+### 17.1. Secret Marker Tests
 
-Dùng giá trị giả dễ tìm, không dùng key thật:
+Use easy-to-search fake values, never real keys:
 
 ```text
 TEST_API_KEY_DO_NOT_EXPORT_6A91
@@ -638,56 +638,56 @@ TEST_BEARER_TOKEN_DO_NOT_EXPORT_7B42
 TEST_DB_PASSWORD_DO_NOT_EXPORT_8C53
 ```
 
-Chạy workflow fixture qua model client giả lập và tool service test. Thu thập application logs, captured spans và span events, metric names/label values, HTTP client/server instrumentation output, MDC/baggage nếu ứng dụng sử dụng, collector/exporter payload trong integration test.
+Run a fixture workflow through a mocked model client and test tool service. Collect application logs, captured spans and span events, metric names/label values, HTTP client/server instrumentation output, MDC/baggage if used by the application, and collector/exporter payloads in integration tests.
 
-Assertions xác nhận các marker không xuất hiện trong bất kỳ telemetry output nào.
+Assertions confirm the markers do not appear in any telemetry output.
 
-### 17.2. Ma trận test tối thiểu
+### 17.2. Minimum Test Matrix
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **SEC01 — Startup config** | Secret được nạp từ secret provider. | Không in secret khi startup/configuration log. |
-| **SEC02 — HTTP request** | Client gửi Authorization header. | Header không xuất hiện trong client span/log. |
-| **SEC03 — Provider error** | SDK exception chứa header/request details. | Chỉ error category an toàn được ghi. |
-| **SEC04 — Observation** | Tạo model/tool Observation. | Không có secret trong low/high-cardinality values. |
-| **SEC05 — Baggage/MDC** | Request có metadata caller gửi. | Không propagate credential hoặc PII vào context/log. |
-| **SEC06 — Metrics** | Nhiều API keys/requests trong test. | Không tạo label theo key/token. |
-| **SEC07 — Auto-agent** | Chạy với đúng OTel/APM agent production. | Không capture secret headers hoặc body. |
-| **SEC08 — Collector** | Export telemetry qua processor pipeline. | Secret marker bị loại trước backend. |
-| **SEC09 — Rotation** | Chuyển version secret A sang B. | Không log giá trị A/B; client dùng B sau rollout. |
-| **SEC10 — Revocation** | Credential bị disable. | Lỗi được phân loại, không log token hoặc request header. |
-| **SEC11 — Serialization** | Log/config object có metadata credential. | toString/JSON không hiển thị secret. |
-| **SEC12 — CI logs** | Build/test chạy với secret injection. | Không echo secret vào job output/artifacts. |
+| **SEC01 — Startup config** | Secret loaded from secret provider. | Secret not printed in startup/configuration logs. |
+| **SEC02 — HTTP request** | Client sends Authorization header. | Header does not appear in client spans/logs. |
+| **SEC03 — Provider error** | SDK exception contains header/request details. | Only safe error category is recorded. |
+| **SEC04 — Observation** | Model/tool Observation created. | No secret in low/high-cardinality values. |
+| **SEC05 — Baggage/MDC** | Request carries caller-sent metadata. | Does not propagate credentials or PII into context/logs. |
+| **SEC06 — Metrics** | Multiple API keys/requests in test. | Does not create labels per key/token. |
+| **SEC07 — Auto-agent** | Run with exact production OTel/APM agent. | Does not capture secret headers or bodies. |
+| **SEC08 — Collector** | Export telemetry through processor pipeline. | Secret marker stripped before backend. |
+| **SEC09 — Rotation** | Switch secret version A to B. | Does not log A/B values; client uses B after rollout. |
+| **SEC10 — Revocation** | Credential disabled. | Error classified; token or request header not logged. |
+| **SEC11 — Serialization** | Log/config object with credential metadata. | `toString`/JSON does not display secrets. |
+| **SEC12 — CI logs** | Build/test runs with secret injection. | Does not echo secrets into job output/artifacts. |
 
-### 17.3. Test HTTP instrumentation thực tế
+### 17.3. Testing Real HTTP Instrumentation
 
-Một test cần dùng đúng HTTP client, agent flags và exporter cấu hình trong production. Gửi request đến mock server với Authorization marker, sau đó kiểm tra span được export. Test này mới xác nhận header capture đã tắt hoặc bị lọc; unit test Observation không bao phủ auto-instrumentation.
+A test must use the exact HTTP client, agent flags, and exporter configured in production. Send a request to a mock server with an Authorization marker, then inspect exported spans. Only this test confirms header capture is disabled or filtered; Observation unit tests do not cover auto-instrumentation.
 
-### 17.4. Test log exception
+### 17.4. Testing Exception Logging
 
-Tạo exception giả có message chứa marker. Gọi error handler và kiểm tra appender output. Kết quả cần có error category và operation name; marker không được xuất hiện. Nếu stack trace được ghi, kiểm tra cả cause chain và suppressed exceptions.
+Create a fake exception whose message contains the marker. Invoke the error handler and inspect appender output. Output should include the error category and operation name; the marker must not appear. If stack traces are logged, verify both the cause chain and suppressed exceptions.
 
-## 18. Checklist triển khai trong Spring AI
+## 18. Implementation Checklist in Spring AI
 
-1. **Inventory:** liệt kê mọi credential dùng cho ChatModel, EmbeddingModel, vector store, reranker, tool và database.
-2. **Source:** đưa secret ra khỏi source code, image, manifest và test fixture.
-3. **Delivery:** dùng secret manager/workload identity hoặc secret injection đã được phê duyệt.
-4. **Scope:** cấp quyền tối thiểu, credential riêng theo service/environment.
-5. **Configuration:** không log configuration objects, environment variables hoặc secret references nhạy cảm.
-6. **HTTP:** không capture Authorization, cookies, API-key headers hoặc raw request/response bodies.
-7. **SDK:** tắt verbose wire logging trong production; không dump provider requests.
-8. **Logs:** chuẩn hóa error category; kiểm tra exception messages, stack traces và MDC.
-9. **Observations:** chỉ thêm provider/model/operation/outcome đã chuẩn hóa; tuyệt đối không thêm secret.
-10. **Metrics:** không dùng secret, token, request ID hoặc exception message làm labels.
-11. **Context:** không truyền credentials qua baggage hoặc trace headers.
-12. **Collector:** allowlist/filter thêm như defense in depth; xác minh mọi exporter.
-13. **Rotation:** có quy trình thay mới, kiểm chứng và thu hồi credential cũ.
-14. **Incident:** có quy trình revoke, audit, khoanh vùng và xử lý bản sao nếu lộ.
-15. **Tests:** chạy secret marker tests với đúng agent/client/exporter production.
+1. **Inventory:** list all credentials used for ChatModel, EmbeddingModel, vector stores, rerankers, tools, and databases.
+2. **Source:** remove secrets from source code, images, manifests, and test fixtures.
+3. **Delivery:** use a secret manager/workload identity or approved secret injection.
+4. **Scope:** grant least privilege, with separate credentials per service/environment.
+5. **Configuration:** do not log configuration objects, environment variables, or sensitive secret references.
+6. **HTTP:** do not capture Authorization, cookies, API-key headers, or raw request/response bodies.
+7. **SDK:** disable verbose wire logging in production; do not dump provider requests.
+8. **Logs:** standardize error categories; inspect exception messages, stack traces, and MDC.
+9. **Observations:** add only standardized provider/model/operation/outcome; never add secrets.
+10. **Metrics:** do not use secrets, tokens, request IDs, or exception messages as labels.
+11. **Context:** do not pass credentials through baggage or trace headers.
+12. **Collector:** add allowlists/filters as defense in depth; verify every exporter.
+13. **Rotation:** establish procedures for issuing new credentials, verifying, and revoking old ones.
+14. **Incident:** establish procedures for revoking, auditing, containing, and handling copies if exposed.
+15. **Tests:** run secret marker tests with the exact production agent/client/exporter.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercise
 
-Một ứng dụng Spring AI có cấu hình và telemetry như sau:
+A Spring AI application has the following configuration and telemetry:
 
 ```yaml
 spring:
@@ -700,7 +700,7 @@ logging:
     org.springframework.web.client: DEBUG
 ```
 
-Một span được export:
+An exported span:
 
 ```json
 {
@@ -723,54 +723,54 @@ Một span được export:
 }
 ```
 
-### Câu hỏi
+### Questions
 
-1. Xác định tất cả vị trí credential bị lộ.
-2. Vì sao chỉ xóa app.ai.api_key ở collector chưa đủ?
-3. Cần thay đổi cấu hình secret như thế nào?
-4. Vì sao DEBUG logging của HTTP client có thể làm lộ thêm dữ liệu?
-5. Những span attributes nào có thể giữ lại?
-6. Nên ghi lỗi 401 bằng fields nào?
-7. Thiết kế 4 secret marker tests cho app logs, HTTP spans, exception events và metrics.
-8. Nếu key đã được export, các bước xử lý bắt buộc là gì?
-9. Cách theo dõi key rotation mà không ghi key/fingerprint?
-10. Vì sao high-cardinality Observation key không phải nơi chứa API key?
+1. Identify all locations where credentials are exposed.
+2. Why is deleting `app.ai.api_key` at the collector alone insufficient?
+3. How should the secret configuration be changed?
+4. Why can HTTP client DEBUG logging expose additional data?
+5. Which span attributes can be retained?
+6. Which fields should be used to record the 401 error?
+7. Design 4 secret marker tests for app logs, HTTP spans, exception events, and metrics.
+8. If the key has already been exported, what mandatory steps must be taken?
+9. How do you track key rotation without recording keys/fingerprints?
+10. Why is a high-cardinality Observation key not a place for API keys?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Secret nằm trong application configuration, Authorization header, custom span attribute và exception message. DEBUG logging có thể còn in request headers/body ở application logs.
+**1.** Secrets are in application configuration, the Authorization header, a custom span attribute, and the exception message. DEBUG logging may also print request headers/bodies in application logs.
 
-**2.** Secret đã có thể tồn tại trong app logs, HTTP agent output, collector queues hoặc backend khác trước khi collector filter được áp dụng. Phải ngăn capture tại nguồn và rà soát mọi bản sao.
+**2.** The secret may already exist in app logs, HTTP agent output, collector queues, or other backends before the collector filter runs. Capture must be prevented at the source, and all copies must be reviewed.
 
-**3.** Bỏ literal key khỏi YAML/repository; tham chiếu secret manager hoặc biến môi trường được inject an toàn; tách secret theo environment và cấp quyền tối thiểu.
+**3.** Remove the literal key from YAML/repository; reference a secret manager or securely injected environment variable; separate secrets by environment and grant least privilege.
 
-**4.** Wire logging/interceptors có thể in headers, URL, request body và response body; request model chứa prompt và Authorization header chứa credential.
+**4.** Wire logging/interceptors can print headers, URLs, request bodies, and response bodies; the model request contains prompts, and the Authorization header contains credentials.
 
-**5.** Có thể giữ provider name, model family/request model, prompt version, operation, duration, status/error category nếu policy cho phép. Không giữ Authorization, API key hoặc exception message chứa key.
+**5.** Provider name, model family/request model, prompt version, operation, duration, and status/error category can be retained if policy permits. Do not keep Authorization, API keys, or exception messages containing keys.
 
-**6.** Ví dụ: provider=provider-a, error.type=authentication, outcome=error; không ghi raw header, key hoặc SDK message chưa redaction.
+**6.** For example: `provider=provider-a`, `error.type=authentication`, `outcome=error`; do not record raw headers, keys, or unredacted SDK messages.
 
-**7.** Gửi marker trong config, Authorization header, exception cause và test metric tags; kiểm tra appender, exported spans/events, HTTP instrumentation payload và metric labels.
+**7.** Send markers in config, Authorization header, exception cause, and test metric tags; inspect appenders, exported spans/events, HTTP instrumentation payloads, and metric labels.
 
-**8.** Ngăn ghi tiếp, revoke/rotate key ở provider, khoanh vùng backend/bản sao/người truy cập, kiểm tra audit, xóa/hạn chế dữ liệu theo khả năng và sửa nguyên nhân gốc.
+**8.** Stop further recording, revoke/rotate the key at the provider, scope backends/copies/accessors, inspect audits, delete/restrict data as supported, and fix the root cause.
 
-**9.** Ghi secret source, version ID không bí mật, refresh outcome và age bucket. Không ghi key, prefix/suffix hoặc hash/fingerprint.
+**9.** Record secret source, non-secret version ID, refresh outcome, and age bucket. Do not record keys, prefixes/suffixes, or hashes/fingerprints.
 
-**10.** High-cardinality chỉ mô tả nơi lưu attribute trong tracing handler; nó không phải phân loại bảo mật. Secret vẫn là secret và không được ghi vào bất kỳ attribute nào.
+**10.** High-cardinality only describes where an attribute is stored in tracing handlers; it is not a security classification. A secret is still a secret and must never be recorded in any attribute.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-API keys, passwords, bearer/refresh tokens, cookies, private keys và signed credentials phải ở trong secret manager hoặc cơ chế cấp phát được kiểm soát, không nằm trong source code, prompt, logs hay telemetry. Trong Spring AI, cần rà soát cả provider SDK, HTTP client headers/body capture, Spring AI/Micrometer Observations, OTel agent, exception handlers, MDC, baggage, collector và backend. Ghi metadata an toàn như provider, model family, operation, error category, duration và credential source; không ghi secret kể cả ở high-cardinality attributes hoặc dạng hash/mask. Có rotation/revocation, quy trình incident và secret marker tests trên đúng đường export production. Nhờ vậy, trace vẫn giải thích được lỗi xác thực, latency và provider behavior mà không trở thành nơi lưu credential.
+API keys, passwords, bearer/refresh tokens, cookies, private keys, and signed credentials belong in a secret manager or controlled allocation mechanism, not in source code, prompts, logs, or telemetry. In Spring AI, review the provider SDK, HTTP client header/body capture, Spring AI/Micrometer Observations, OTel agent, exception handlers, MDC, baggage, collectors, and backends. Record safe metadata such as provider, model family, operation, error category, duration, and credential source; never record secrets even as high-cardinality attributes or in hashed/masked forms. Maintain rotation/revocation, incident procedures, and secret marker tests across the exact production export path. That way, traces still explain authentication failures, latency, and provider behavior without becoming a credential store.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): nguồn cấu hình bên ngoài và property resolution.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): metrics, traces và Observation integration.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát các thành phần Spring AI theo phiên bản.
-- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): kiểm soát dữ liệu nhạy cảm trong telemetry.
-- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): các cân nhắc bảo mật cho instrumentation và export.
-- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): cấu hình receivers, processors và exporters.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): lifecycle và handlers của Observation.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lưu trữ, cấp phát, rotation và quản lý secrets.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi và bảo vệ logs.
-- [OWASP — Secrets Management Maturity Model](https://owasp.org/www-project-secrets-management/): thực hành quản lý secrets theo vòng đời.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): external configuration sources and property resolution.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): metrics, traces, and Observation integration.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations of Spring AI components by version.
+- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): controlling sensitive data in telemetry.
+- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): security considerations for instrumentation and export.
+- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): configuring receivers, processors, and exporters.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle and handlers.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): storing, provisioning, rotating, and managing secrets.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data not to log and protecting logs.
+- [OWASP — Secrets Management Maturity Model](https://owasp.org/www-project-secrets-management/): lifecycle-based secrets management practices.

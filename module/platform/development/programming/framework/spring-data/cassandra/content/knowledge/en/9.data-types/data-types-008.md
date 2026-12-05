@@ -1,55 +1,55 @@
-# Frozen và non-frozen trong UDT hoặc collection
+# Frozen vs. Non-Frozen in UDTs and Collections
 
-Trong **Apache Cassandra**, từ khóa CQL `frozen` thay đổi cách một giá trị phức hợp được lưu và cập nhật. Cùng một kiểu **user-defined type (UDT)**, `set`, `list` hoặc `map` có thể có hành vi khác nhau khi được khai báo **frozen** hoặc **non-frozen**. Khi dùng **Spring Data Cassandra**, khác biệt này ảnh hưởng trực tiếp tới entity mapping, lệnh CQL phát sinh từ repository hoặc `CassandraTemplate`, các cập nhật từng phần, TTL và chi phí vận hành.
+In **Apache Cassandra**, the CQL keyword `frozen` changes how a composite value is stored and updated. The exact same **user-defined type (UDT)**, `set`, `list`, or `map` behaves differently depending on whether it is declared **frozen** or **non-frozen**. When using **Spring Data Cassandra**, this difference directly affects entity mapping, CQL statements issued by repositories or `CassandraTemplate`, partial updates, TTLs, and operational costs.
 
-Bài thuộc chương **Kiểu dữ liệu** của module **SPRING_DATA_CASSANDRA**. Mục tiêu là hiểu ý nghĩa lưu trữ của hai chế độ, viết đúng DDL/CQL, chọn kiểu theo truy vấn thực tế và không nhầm `frozen` với tính bất biến của đối tượng Java hoặc với cơ chế transaction.
+This lesson belongs to the **Data Types** chapter of the **SPRING_DATA_CASSANDRA** module. Its goal is to explain the storage semantics of both modes, write valid DDL/CQL, choose types based on real queries, and avoid confusing `frozen` with Java object immutability or transactions.
 
-## 1. Vì sao Cassandra cần phân biệt frozen và non-frozen?
+## 1. Why Does Cassandra Distinguish Frozen from Non-Frozen?
 
-Các kiểu đơn như `text`, `uuid` và `int` thường lưu một giá trị logic tại một cột của hàng. UDT và collection thì chứa nhiều thành phần:
+Scalar types such as `text`, `uuid`, and `int` normally store a single logical value in a row's column. UDTs and collections contain multiple components:
 
-- **UDT:** đối tượng có những field định danh trước, ví dụ `address` gồm `street`, `city`, `postal_code`.
-- **Set:** tập hợp phần tử không trùng nhau, ví dụ nhãn `{'new', 'vip'}`.
-- **Map:** tập các cặp khóa/giá trị, ví dụ `{'email': 1, 'sms': 0}`.
-- **List:** dãy phần tử có thứ tự, có thể chứa phần tử trùng.
+- **UDT:** an object with predefined named fields, e.g., `address` with `street`, `city`, and `postal_code`.
+- **Set:** a collection of unique elements, e.g., tags `{'new', 'vip'}`.
+- **Map:** a collection of key/value pairs, e.g., `{'email': 1, 'sms': 0}`.
+- **List:** an ordered sequence of elements that may contain duplicates.
 
-Cassandra có thể quản lý các thành phần trong UDT/collection như các **cell riêng** (non-frozen), hoặc đóng gói **toàn bộ giá trị phức hợp vào một cell** (frozen).
+Cassandra can manage components inside a UDT/collection as **separate cells** (non-frozen), or serialize the **entire composite value into a single cell** (frozen).
 
 ~~~text
 non-frozen UDT/collection                 frozen UDT/collection
 ┌──────────────────────────┐            ┌──────────────────────────┐
-│ address.street : cell    │            │ address : một cell       │
+│ address.street : cell    │            │ address : one cell       │
 │ address.city   : cell    │            │  ├─ street               │
 │ address.zip    : cell    │            │  ├─ city                 │
 │                          │            │  └─ zip                  │
-│ có thể cập nhật thành phần│            │ thay thế cả giá trị      │
+│ components updatable     │            │ replace entire value     │
 └──────────────────────────┘            └──────────────────────────┘
 ~~~
 
-Đây là sơ đồ **khái niệm** về cách Cassandra xử lý một giá trị phức hợp, không phải mô tả byte layout của SSTable. Thao tác ghi thực tế vẫn tuân theo timestamp, tombstone, consistency level và cơ chế phân tán của Cassandra.
+This is a **conceptual diagram** of how Cassandra handles a composite value, not a byte-level SSTable layout specification. Actual writes remain governed by timestamps, tombstones, consistency levels, and Cassandra's distributed engine.
 
-## 2. So sánh nhanh hai cách khai báo
+## 2. Quick Comparison of Both Declarations
 
-| Tiêu chí | Non-frozen | Frozen |
+| Criterion | Non-Frozen | Frozen |
 | --- | --- | --- |
 | DDL | `address`, `set<text>`, `map<text, int>` | `frozen<address>`, `frozen<set<text>>`, `frozen<map<text, int>>` |
-| Đơn vị lưu trữ logic | Nhiều thành phần/cell | Cả giá trị là một cell |
-| Cập nhật một field UDT | Có thể khi kiểu/cấu trúc cho phép | Không; thay cả UDT |
-| Cập nhật phần tử collection | Có các phép CQL theo phần tử/tập con | Phải ghi lại cả collection |
-| Xóa một thành phần | Có thao tác theo field/element tương ứng | Không xóa riêng thành phần bằng phép collection/UDT thông thường |
-| Cạnh tranh ghi | Các thành phần có thể có timestamp riêng | Ghi thay thế cạnh tranh trên cả giá trị |
-| TTL/tombstone | Có thể tác động tới nhiều cell/thành phần | Tác động tới cell chứa toàn giá trị |
-| Trường hợp thích hợp | Giá trị cần sửa từng phần | Giá trị nhỏ, thường được thay như một đơn vị |
+| Logical storage unit | Multiple components/cells | Entire value in one cell |
+| Updating a single UDT field | Possible when type/structure permits | No; must replace the entire UDT |
+| Updating a collection element | CQL operations per element/subset available | Must rewrite the entire collection |
+| Deleting a single component | Field/element-level delete operations available | Cannot delete an individual component via normal collection/UDT ops |
+| Write contention | Components can carry separate timestamps | Concurrent writes replace the entire value |
+| TTL/tombstones | Can affect individual cells/components | Affects the cell holding the whole value |
+| Best suited for | Values requiring partial edits | Small values typically replaced as one unit |
 
-**Không nên hiểu `frozen` là “không thể sửa dữ liệu”.** Một cột frozen vẫn có thể được `UPDATE` hoặc `INSERT` ghi đè; chỉ có điều **không cập nhật riêng thành phần bên trong bằng cú pháp cập nhật phần tử**.
+**Do not interpret `frozen` as "immutable data."** A frozen column can still be overwritten via `UPDATE` or `INSERT`; it simply **cannot have individual inner components updated via element-update syntax**.
 
-Tương tự, **non-frozen không có nghĩa tự động hiệu quả hơn**. Nó chỉ cung cấp lựa chọn thao tác chi tiết hơn, kèm chi phí lưu trữ và tombstone phụ thuộc workload.
+Likewise, **non-frozen does not automatically mean more efficient**. It simply offers finer-grained operations, with storage and tombstone costs depending on the workload.
 
-## 3. Tạo UDT và dùng cùng một kiểu ở hai chế độ
+## 3. Creating a UDT and Using the Same Type in Both Modes
 
-Giả sử ứng dụng quản lý hồ sơ khách hàng. Thông tin địa chỉ thanh toán `billing_address` ít thay đổi và thường thay **nguyên địa chỉ**. Địa chỉ giao hàng `shipping_address` có thể được chỉnh từng trường, ví dụ chỉ đổi thành phố.
+Suppose an application manages customer profiles. The billing address `billing_address` changes rarely and is typically replaced **as a whole address**. The shipping address `shipping_address` may be edited field by field, such as changing only the city.
 
-Ví dụ tạo keyspace cho môi trường học tập, với datacenter thực sự được đặt tên `dc1`:
+Example creating a keyspace for a learning environment, assuming a real datacenter named `dc1`:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS customer_ks
@@ -75,22 +75,22 @@ CREATE TABLE IF NOT EXISTS customer_profiles (
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `billing_address frozen<address>` là một **UDT frozen**; muốn thay thành phố, cần ghi lại giá trị UDT tương ứng.
-- `shipping_address address` là **UDT non-frozen**; có thể cập nhật riêng field `city`.
-- `labels set<text>` là **set non-frozen**; có thể thêm/xóa một phần tử bằng toán tử CQL.
-- `label_snapshot frozen<set<text>>` được coi là một giá trị trọn vẹn, thích hợp khi đọc/ghi cả tập nhãn như một snapshot.
+- `billing_address frozen<address>` is a **frozen UDT**; to change the city, you rewrite the full UDT value.
+- `shipping_address address` is a **non-frozen UDT**; the `city` field can be updated individually.
+- `labels set<text>` is a **non-frozen set**; elements can be added or removed via CQL operators.
+- `label_snapshot frozen<set<text>>` is treated as a single whole value, suitable for reading/writing the entire tag set as a snapshot.
 
-`customer_id` là partition key của bảng ví dụ; mỗi khách hàng có một hàng. Các cột địa chỉ và nhãn **không tham gia phân phối partition**. Tên datacenter và RF = 1 ở trên phục vụ minh họa; ở production cần thiết kế replication phù hợp topology và yêu cầu chịu lỗi.
+`customer_id` is the example table's partition key; each customer has one row. The address and label columns **do not participate in partition routing**. The datacenter name and RF = 1 above are illustrative; in production, configure replication to match your topology and fault-tolerance requirements.
 
-**Lưu ý phiên bản:** khả năng dùng UDT non-frozen và những tổ hợp kiểu lồng nhau có khác biệt giữa các thế hệ Cassandra. Ví dụ ở đây hướng tới Cassandra hiện đại có hỗ trợ non-frozen UDT; luôn kiểm tra DDL trên **đúng phiên bản cluster** trước khi triển khai.
+**Version note:** support for non-frozen UDTs and nested type combinations varies across Cassandra generations. These examples target modern Cassandra versions supporting non-frozen UDTs; always validate DDL on your **exact cluster version** before deploying.
 
-## 4. Cập nhật UDT frozen và non-frozen
+## 4. Updating Frozen and Non-Frozen UDTs
 
-Giả sử `customer_id` của khách hàng là UUID hợp lệ `550e8400-e29b-41d4-a716-446655440000`.
+Assume the customer's `customer_id` is the valid UUID `550e8400-e29b-41d4-a716-446655440000`.
 
-### 4.1. UDT frozen: thay cả giá trị
+### 4.1. Frozen UDT: Replacing the Entire Value
 
 ~~~sql
 UPDATE customer_ks.customer_profiles
@@ -102,20 +102,20 @@ SET billing_address = {
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Trong CQL, đây là một **UDT literal** gồm những field của kiểu `address`. Khi thay giá trị UDT frozen, hãy cung cấp đầy đủ những thành phần muốn giữ; đừng giả định trường bị bỏ qua sẽ được tự động bảo toàn như một thao tác patch.
+In CQL, this is a **UDT literal** containing the fields of `address`. When replacing a frozen UDT value, supply all components you want to keep; never assume omitted fields are automatically preserved like a patch operation.
 
-Ví dụ ý định chỉ đổi field bên trong UDT frozen:
+Attempt to update only an inner field of a frozen UDT:
 
 ~~~sql
--- Không dùng cách này với cột frozen<address>.
+-- Do not use this on a frozen<address> column.
 UPDATE customer_ks.customer_profiles
 SET billing_address.city = 'Da Nang'
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Thao tác cập nhật field riêng như trên không áp dụng cho UDT frozen. Muốn đổi thành phố thì đọc/chuẩn bị giá trị địa chỉ đầy đủ, sửa ở ứng dụng, rồi ghi lại **toàn bộ** `billing_address`.
+Such per-field updates are invalid on frozen UDTs. To change the city, read or assemble the complete address value, update it in the application, and write back the **entire** `billing_address`.
 
-### 4.2. UDT non-frozen: có thể cập nhật một field
+### 4.2. Non-Frozen UDT: Updating a Single Field
 
 ~~~sql
 UPDATE customer_ks.customer_profiles
@@ -123,9 +123,9 @@ SET shipping_address.city = 'Da Nang'
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Với UDT non-frozen, Cassandra có thể xử lý `city` như thành phần riêng mà không cần ứng dụng gửi lại `street` hoặc `postal_code`.
+With a non-frozen UDT, Cassandra can update `city` independently without requiring the application to resend `street` or `postal_code`.
 
-Nếu nghiệp vụ muốn thay cả địa chỉ giao hàng, vẫn có thể gán toàn bộ giá trị UDT:
+If business logic wants to replace the entire shipping address, assigning the full UDT value still works:
 
 ~~~sql
 UPDATE customer_ks.customer_profiles
@@ -137,36 +137,36 @@ SET shipping_address = {
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-**Điểm cần phân biệt:** “non-frozen hỗ trợ cập nhật field riêng” không đồng nghĩa mọi API repository `save(entity)` đều tự sinh câu `SET shipping_address.city = ...`. Khi ghi một entity, converter/template có thể ghi **toàn bộ property UDT** theo cách API đó hỗ trợ. Muốn kiểm soát chính xác một field, dùng thao tác update/CQL được thiết kế rõ ràng và kiểm tra statement thực tế.
+**Important distinction:** "non-frozen supports per-field updates" does not mean every repository `save(entity)` call automatically emits `SET shipping_address.city = ...`. When saving an entity, the converter/template may write the **entire UDT property** depending on API behavior. To target a single field reliably, use explicit update/CQL operations and inspect the generated statements.
 
-## 5. Cập nhật collection non-frozen và frozen
+## 5. Updating Non-Frozen and Frozen Collections
 
-Với `set<text>` non-frozen:
+With non-frozen `set<text>`:
 
 ~~~sql
--- Thêm phần tử mới.
+-- Add a new element.
 UPDATE customer_ks.customer_profiles
 SET labels = labels + {'vip'}
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 
--- Bỏ phần tử đã có.
+-- Remove an existing element.
 UPDATE customer_ks.customer_profiles
 SET labels = labels - {'trial'}
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Với `frozen<set<text>>`:
+With `frozen<set<text>>`:
 
 ~~~sql
--- Ghi lại toàn bộ tập nhãn của snapshot.
+-- Rewrite the entire snapshot tag set.
 UPDATE customer_ks.customer_profiles
 SET label_snapshot = {'vip', 'newsletter'}
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Không áp dụng phép thêm/xóa phần tử theo kiểu non-frozen cho cột `label_snapshot`. Giá trị frozen được thay như **một đơn vị**.
+Do not apply non-frozen element add/remove operators to `label_snapshot`. A frozen value is replaced as **one atomic unit**.
 
-Hai collection khác thường gặp:
+Two other common collections:
 
 ~~~sql
 CREATE TABLE customer_ks.preferences_by_customer (
@@ -177,7 +177,7 @@ CREATE TABLE customer_ks.preferences_by_customer (
 );
 ~~~
 
-Với `map` non-frozen có thể cập nhật một entry:
+With a non-frozen `map`, you can update a single entry:
 
 ~~~sql
 UPDATE customer_ks.preferences_by_customer
@@ -185,24 +185,24 @@ SET channel_settings['email'] = 1
 WHERE customer_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Với `list` non-frozen có cú pháp thêm phần tử, nhưng **list không nên được dùng như một lịch sử sự kiện không giới hạn**: thao tác theo vị trí và cập nhật/xóa có chi phí và rủi ro cạnh tranh ghi khác với một bảng nhiều hàng. Nếu cần lịch sử phân trang theo thời gian, thường thiết kế hàng và clustering key theo truy vấn thay vì dồn toàn bộ dữ liệu vào một list.
+With a non-frozen `list`, element-append syntax exists, yet **a `list` should never serve as an unbounded event history**: positional operations and updates/deletes carry very different costs and write-contention risks from a multi-row table. If you need paginated chronological history, design rows and clustering keys around the query rather than packing everything into a `list`.
 
-### Cẩn thận với ghi đồng thời
+### Beware of Concurrent Writes
 
-Giả sử hai request cùng đọc `label_snapshot = {'new'}` rồi lần lượt tạo:
+Suppose two requests concurrently read `label_snapshot = {'new'}` and produce:
 
 ~~~text
-Request A -> ghi {'new', 'vip'}
-Request B -> ghi {'new', 'newsletter'}
+Request A -> writes {'new', 'vip'}
+Request B -> writes {'new', 'newsletter'}
 ~~~
 
-Với frozen set, hai thao tác đều **ghi lại cả giá trị**; kết quả có thể chỉ còn một tập theo cơ chế phân giải ghi của Cassandra, khiến thay đổi của một request bị mất. Với non-frozen set, các phép thêm phần tử riêng có ngữ nghĩa khác và tránh được **một số** tình huống ghi đè cả collection, nhưng vẫn cần hiểu timestamp, xóa/ghi đồng thời và tính nhất quán của Cassandra. Không suy ra rằng collection non-frozen cung cấp transaction đa thao tác.
+With a frozen set, both operations **rewrite the entire value**; only one set may survive under Cassandra's conflict resolution, losing the other request's change. With a non-frozen set, individual element additions carry different semantics and avoid **some** full-collection overwrite scenarios, yet you must still account for timestamps, concurrent deletes/writes, and Cassandra consistency. Never assume non-frozen collections provide multi-operation transactions.
 
-## 6. Frozen trong kiểu lồng nhau
+## 6. Frozen in Nested Types
 
-CQL còn cho phép những cấu trúc lồng nhau, nhưng phải phân biệt **frozen ở lớp nào**.
+CQL also permits nested structures, but you must track **which layer is frozen**.
 
-Ví dụ cú pháp điển hình:
+Typical syntax example:
 
 ~~~sql
 CREATE TABLE customer_ks.address_books (
@@ -213,38 +213,38 @@ CREATE TABLE customer_ks.address_books (
 );
 ~~~
 
-Giải thích:
+Explanation:
 
-| Cột | Lớp ngoài | Lớp trong | Hành vi cần nhớ |
+| Column | Outer Layer | Inner Layer | Behavior to Remember |
 | --- | --- | --- | --- |
-| `address_list` | `list` non-frozen | Mỗi phần tử UDT là frozen | Có các thao tác collection phù hợp trên list, nhưng không cập nhật trực tiếp một field bên trong phần tử UDT |
-| `address_book` | `map` non-frozen | Giá trị UDT của từng entry là frozen | Có thể thay một entry theo key; muốn sửa field của entry phải thay cả UDT tại entry đó |
-| `address_book_copy` | Toàn bộ map frozen | UDT bên trong frozen | Muốn sửa một entry phải thay toàn bộ map |
+| `address_list` | Non-frozen `list` | Each UDT element is frozen | Supports list collection ops, but cannot update a field inside a UDT element directly |
+| `address_book` | Non-frozen `map` | Each entry's UDT value is frozen | Can replace an entry by key; editing a field requires replacing that entry's UDT |
+| `address_book_copy` | Entire map is frozen | Inner UDT is frozen | Editing any entry requires replacing the entire map |
 
-Trong nhiều phiên bản Cassandra, các UDT dùng làm phần tử của collection cần khai báo `frozen<address>`. Tương tự, những collection lồng nhau thường phải dùng frozen cho lớp trong; hãy xác minh ràng buộc CQL của phiên bản cluster thay vì suy đoán từ cú pháp Java generics.
+In many Cassandra versions, UDTs used as collection elements must be declared as `frozen<address>`. Similarly, nested collections typically require freezing the inner layer; verify your cluster version's CQL constraints rather than guessing from Java generics syntax.
 
-**Ví dụ thực tế:** danh bạ có vài địa chỉ được thay cả entry có thể dùng `map<text, frozen<address>>`. Nếu một khách hàng có hàng chục nghìn địa chỉ hoặc cần tìm địa chỉ theo thành phố xuyên nhiều khách hàng, đưa tất cả vào một map thường không phải thiết kế phù hợp. Hãy nghĩ tới bảng riêng có partition key và clustering columns dựa trên truy vấn.
+**Practical example:** an address book with a few addresses replaced per entry can use `map<text, frozen<address>>`. If a customer has tens of thousands of addresses or you need to find addresses by city across customers, packing everything into a map is usually the wrong design. Reach for a separate table with partition keys and clustering columns aligned with queries.
 
-## 7. Hệ quả đối với TTL, tombstone và lưu trữ
+## 7. Consequences for TTL, Tombstones, and Storage
 
-Trong Cassandra, xóa dữ liệu hoặc TTL hết hạn tạo ra các dấu mốc xóa (**tombstone**) mà hệ thống xử lý trong quá trình đọc/compaction, tùy điều kiện và phiên bản.
+In Cassandra, deletions and expired TTLs create deletion markers (**tombstones**) that the engine processes during reads and compaction, depending on conditions and versions.
 
-Với collection hoặc UDT **non-frozen**, các thành phần được lưu ở nhiều cell nên cập nhật, xóa hay TTL có thể ảnh hưởng tới từng thành phần. Với kiểu **frozen**, toàn bộ giá trị được quản lý như một cell; ghi thay thế có thể tạo ra vòng đời/timestamp mới của **cả giá trị**.
+With **non-frozen** collections or UDTs, components reside in multiple cells, so updates, deletes, or TTLs can affect individual components. With **frozen** types, the entire value is managed as one cell; replacing it gives the **whole value** a fresh lifecycle/timestamp.
 
-Ví dụ ý nghĩa nghiệp vụ:
+Business-level illustrations:
 
-- `labels` non-frozen: ứng dụng có thể thêm/xóa phần tử riêng lẻ; tần suất sửa liên tục vẫn cần theo dõi tombstone và số cell.
-- `label_snapshot` frozen: mỗi lần tạo snapshot mới, ghi toàn bộ tập, khiến lượng dữ liệu truyền và xử lý có thể lớn hơn so với ghi một phần tử nhỏ.
-- `shipping_address` non-frozen: thay `city` không bắt buộc gửi lại những field địa chỉ khác.
-- `billing_address` frozen: cập nhật địa chỉ là cập nhật một cell chứa cả địa chỉ.
+- Non-frozen `labels`: the application can add/remove individual elements; continuous churn still requires monitoring tombstones and cell counts.
+- Frozen `label_snapshot`: every new snapshot rewrites the entire set, so network transfer and processing can exceed a tiny single-element mutation.
+- Non-frozen `shipping_address`: changing `city` does not force resending other address fields.
+- Frozen `billing_address`: updating the address updates one cell holding the entire address.
 
-**Không có kết luận “frozen luôn ít tombstone hơn”.** Chi phí phụ thuộc kiểu thao tác, TTL, xóa, compaction, số lần thay toàn bộ, kích thước giá trị và Cassandra version. Phải đo với workload thật.
+**There is no universal rule that "frozen always produces fewer tombstones."** Cost depends on operation mix, TTLs, deletes, compaction, full-replacement frequency, payload size, and Cassandra version. Always measure under real workloads.
 
-Lưu ý thêm: TTL theo cell và thao tác gán nguyên giá trị có thể làm **thời hạn tồn tại của các thành phần** khác nhau giữa hai mô hình. Nếu nghiệp vụ cần xóa đồng loạt một bộ giá trị, frozen có thể dễ suy luận hơn; nếu mỗi thành phần có vòng đời riêng, non-frozen có thể linh hoạt hơn. Trước khi phụ thuộc vào TTL cụ thể của phần tử, kiểm tra cú pháp CQL và cách driver/ORM thực thi ở phiên bản đang dùng.
+Additional note: per-cell TTLs versus whole-value assignments can give **components different lifetimes** between the two models. If business logic requires expiring an entire group of values together, `frozen` is easier to reason about; if each component has its own lifecycle, non-frozen offers more flexibility. Before relying on element-level TTLs, test exact CQL syntax and driver/ORM execution on your version.
 
-## 8. Mapping bằng Spring Data Cassandra
+## 8. Mapping with Spring Data Cassandra
 
-Spring Data Cassandra dùng entity mapping để chuyển giữa CQL và các object Java. Ví dụ Java rút gọn, phù hợp với bảng `customer_profiles`:
+Spring Data Cassandra uses entity mapping to translate between CQL and Java objects. Abbreviated Java example matching `customer_profiles`:
 
 ~~~java
 import java.util.Set;
@@ -265,7 +265,7 @@ public class Address {
     @Column("postal_code")
     private String postalCode;
 
-    // Constructor và getter/setter phù hợp với converter.
+    // Constructor and getters/setters compatible with the converter.
 }
 
 @Table("customer_profiles")
@@ -288,22 +288,22 @@ public class CustomerProfile {
     @Column("label_snapshot")
     private Set<String> labelSnapshot;
 
-    // Constructor và getter/setter phù hợp với converter.
+    // Constructor and getters/setters compatible with the converter.
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. `@UserDefinedType("address")` khai báo type Java dùng cho CQL UDT `address`.
-2. `@Frozen` trên `billingAddress` thể hiện ý định mapping cột `frozen<address>`.
-3. `shippingAddress` được ánh xạ tới UDT non-frozen theo DDL của ví dụ.
-4. `Set<String>` có thể đại diện cả `set<text>` và `frozen<set<text>>`; điều phân biệt nằm ở **CQL schema và mapping metadata**, không phải ở tên generic type.
+1. `@UserDefinedType("address")` declares the Java type corresponding to CQL UDT `address`.
+2. `@Frozen` on `billingAddress` expresses the intent to map to `frozen<address>`.
+3. `shippingAddress` maps to the non-frozen UDT in the example DDL.
+4. `Set<String>` can represent both `set<text>` and `frozen<set<text>>`; the distinction lives in the **CQL schema and mapping metadata**, not in the Java generic type name.
 
-Các annotation và chi tiết type resolution có thể thay đổi theo phiên bản Spring Data Cassandra. Mã trên là **minh họa mapping**, cần bổ sung constructor/accessor/kiểm thử round-trip theo phiên bản thư viện thực tế. Đừng cho rằng annotation Java có thể sửa một cột đã tồn tại từ non-frozen thành frozen lúc ứng dụng khởi động.
+Annotations and type-resolution details can vary across Spring Data Cassandra versions. The code above is a **mapping illustration**; add constructors, accessors, and round-trip tests matching your library version. Never assume a Java annotation converts an existing non-frozen column to frozen on application startup.
 
-### Repository và CassandraTemplate có tự chuyển cập nhật thành phần không?
+### Do Repositories and `CassandraTemplate` Automatically Emit Component Updates?
 
-Một repository đồng bộ có thể được khai báo:
+A synchronous repository can be declared as:
 
 ~~~java
 public interface CustomerProfileRepository
@@ -311,9 +311,9 @@ public interface CustomerProfileRepository
 }
 ~~~
 
-Lệnh `save(profile)` làm việc với entity được map theo schema. Nó **không phải** một “partial patch” có khả năng tự nhận biết field bên trong collection/UDT nào đã đổi rồi chỉ cập nhật thành phần đó.
+Calling `save(profile)` operates on the mapped entity according to the schema. It is **not** a "partial patch" that detects which inner field of a collection/UDT changed and updates only that component.
 
-Nếu ứng dụng cần cập nhật **chính xác** một field của UDT non-frozen hoặc một phần tử map/set, có thể dùng câu CQL rõ ràng qua Java Driver hay API phù hợp của `CassandraTemplate`:
+When the application needs to update **precisely** one field of a non-frozen UDT or one element of a map/set, issue explicit CQL via the Java Driver or an appropriate `CassandraTemplate` API:
 
 ~~~sql
 UPDATE customer_ks.customer_profiles
@@ -321,15 +321,15 @@ SET shipping_address.city = ?
 WHERE customer_id = ?;
 ~~~
 
-Sử dụng **prepared statements và bind variables** cho dữ liệu từ người dùng, tránh nối chuỗi tùy ý vào CQL. Sau khi chạy, đọc lại dữ liệu qua repository hoặc template để xác minh converter đọc được dạng UDT đã ghi.
+Use **prepared statements and bind variables** for user-supplied values; avoid concatenating strings into CQL. Afterward, read back via the repository or template to confirm converters decode the written UDT shape cleanly.
 
-Trong cách truy cập reactive, `ReactiveCassandraRepository` hoặc `ReactiveCassandraTemplate` trả `Mono`/`Flux` tương ứng, nhưng **không thay đổi** tính frozen của cột hoặc khả năng cập nhật từng thành phần theo CQL.
+In reactive code, `ReactiveCassandraRepository` or `ReactiveCassandraTemplate` returns `Mono`/`Flux` respectively, yet **does not change** whether a column is frozen or whether CQL supports component updates.
 
-## 9. Frozen có thay đổi partition key, consistency và paging không?
+## 9. Does `frozen` Affect Partition Keys, Consistency, or Paging?
 
-**Không trực tiếp.** Frozen quy định cách biểu diễn/cập nhật **giá trị phức hợp**. Cassandra vẫn định tuyến dữ liệu dựa trên **partition key**, sắp xếp hàng bên trong partition theo **clustering columns**, và phục vụ truy vấn theo replication/consistency level được yêu cầu.
+**Not directly.** `frozen` governs how a **composite value** is represented and updated. Cassandra still routes data by **partition key**, orders rows inside each partition by **clustering columns**, and serves queries under the requested replication and consistency level.
 
-Ví dụ bảng sự kiện:
+Example event table:
 
 ~~~sql
 CREATE TABLE customer_ks.events_by_customer_day (
@@ -343,7 +343,7 @@ CREATE TABLE customer_ks.events_by_customer_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id DESC);
 ~~~
 
-Truy vấn theo khách hàng/ngày:
+Querying by customer/day:
 
 ~~~sql
 SELECT event_time, event_id, attributes, snapshot
@@ -352,49 +352,49 @@ WHERE customer_id = ? AND event_day = ?
 LIMIT 50;
 ~~~
 
-`attributes` và `snapshot` chỉ là **cột dữ liệu** của hàng; không làm thay đổi partition key tổng hợp `(customer_id, event_day)` hoặc thứ tự clustering. Trong bảng này, chỉ vì `snapshot` là frozen không có nghĩa có thể tìm nhanh mọi hàng có một key/value bất kỳ trong map.
+`attributes` and `snapshot` are merely **row data columns**; they do not alter the composite partition key `(customer_id, event_day)` or the clustering order. Making `snapshot` frozen does not enable fast searches for rows containing an arbitrary key/value inside the map.
 
-Khi cần lọc theo thuộc tính trên toàn hệ thống, hãy đánh giá **bảng thiết kế theo truy vấn**, index tương thích phiên bản hoặc hệ thống tìm kiếm/phân tích thích hợp. Không mặc định `ALLOW FILTERING` hoặc dùng collection lớn để thay thế một data model đúng.
+When filtering by attributes cluster-wide is needed, evaluate **query-driven tables**, version-compatible indexes, or an appropriate search/analytics system. Never default to `ALLOW FILTERING` or oversized collections in place of a sound data model.
 
-Paging bằng Cassandra driver/Spring Data giúp đọc dữ liệu thành nhiều đợt; nó **không giảm kích thước giá trị frozen** mà mỗi hàng cần truyền khi cột đó được chọn. Nếu payload frozen lớn và màn hình chỉ cần thông tin nhỏ, chọn cột/projection hợp lý hoặc thiết kế dữ liệu thành các hàng riêng để giảm I/O.
+Paging via the Cassandra driver or Spring Data reads rows in chunks; it **does not shrink the size of a frozen value** transmitted for each row when that column is selected. If a frozen payload is large and a screen only needs small fields, select explicit columns/projections or split items into separate rows to reduce I/O.
 
-## 10. Chọn frozen hay non-frozen theo access pattern
+## 10. Choosing Frozen vs. Non-Frozen by Access Pattern
 
-Hãy bắt đầu bằng **truy vấn và thao tác ghi thực tế**:
+Start from **actual read queries and write operations**:
 
-| Nhu cầu | Lựa chọn thường hợp lý | Lý do |
+| Need | Typically Reasonable Choice | Why |
 | --- | --- | --- |
-| Địa chỉ ít thay đổi, ghi/đọc như một đơn vị | `frozen<address>` | Thao tác trên cả địa chỉ, mô hình cập nhật đơn giản |
-| Địa chỉ cần đổi riêng city/postal code | UDT non-frozen `address` | CQL có thể cập nhật field riêng |
-| Tập nhãn nhỏ, cần thêm/xóa từng nhãn | Non-frozen `set<text>` | Có toán tử cập nhật phần tử |
-| Tập nhãn là ảnh chụp có kích thước giới hạn | `frozen<set<text>>` | Thay toàn bộ snapshot có chủ đích |
-| Map nhỏ, thường thay từng entry | Non-frozen `map<text, int>` | Có cú pháp cập nhật entry |
-| Map nhỏ, cần thay tất cả theo một phiên bản cấu hình | `frozen<map<text, int>>` | Toàn giá trị là một đơn vị |
-| Lịch sử gồm hàng trăm nghìn sự kiện và cần paging | **Bảng nhiều hàng** với partition/clustering key | Tránh collection không giới hạn trong một hàng |
+| Rarely changing address read/written as one unit | `frozen<address>` | Operates on the whole address; simpler update model |
+| Address needing independent city/postal-code edits | Non-frozen UDT `address` | CQL can update individual fields |
+| Small tag set with per-tag add/remove | Non-frozen `set<text>` | Element update operators are available |
+| Tag set treated as a size-bounded snapshot | `frozen<set<text>>` | Intentionally replaces the whole snapshot |
+| Small map frequently updated per entry | Non-frozen `map<text, int>` | Supports per-entry update syntax |
+| Small map replaced wholesale per config version | `frozen<map<text, int>>` | Entire value treated as a single unit |
+| History of hundreds of thousands of events needing paging | **Multi-row table** with partition/clustering keys | Avoids unbounded collections in a single row |
 
-Hai câu hỏi nên đặt ra trước khi chọn kiểu:
+Ask two questions before choosing:
 
-1. **Ứng dụng ghi dữ liệu theo phần tử hay ghi lại cả nhóm?** Nếu nghiệp vụ thường sửa một field, non-frozen có thể hữu ích; nếu thường thay snapshot, frozen có thể rõ nghĩa hơn.
-2. **Giá trị phức hợp có giới hạn kích thước và tần suất ghi không?** Một map/list/set tăng không giới hạn có thể gây độ trễ, kích thước cell/partition lớn và tốn bộ nhớ khi giải mã, dù frozen hay non-frozen.
+1. **Does the application write per element or replace the whole group?** If business logic often edits a single field, non-frozen can help; if it replaces snapshots, `frozen` expresses that intent cleanly.
+2. **Are composite size and write rate bounded?** An unbounded map/list/set causes latency spikes, bloated cells/partitions, and heavy deserialization memory usage whether frozen or non-frozen.
 
-Tránh suy luận rằng chỉ một lựa chọn là “nhanh hơn” trong mọi trường hợp. Benchmark với kích thước dữ liệu, tỷ lệ read/write, cập nhật đồng thời và topology cluster thực tế.
+Avoid assuming one choice is universally "faster." Benchmark with realistic payload sizes, read/write ratios, concurrent updates, and cluster topology.
 
-## 11. Những sai lầm khi triển khai và migration
+## 11. Implementation and Migration Pitfalls
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Pitfall | Problem | Resolution |
 | --- | --- | --- |
-| Tưởng `frozen` là dữ liệu bất biến | Có thể `UPDATE` lại **cả giá trị** | Phân biệt bất biến ở API/Java với đơn vị ghi CQL |
-| Ghi `billing_address.city = ...` trên UDT frozen | CQL không hỗ trợ cập nhật field riêng | Thay toàn UDT hoặc dùng UDT non-frozen |
-| Dùng `labels = labels + {...}` cho frozen set | Phép cập nhật phần tử không áp dụng | Ghi lại toàn bộ frozen set |
-| Đổi `@Frozen` trong entity và nghĩ cột trên cluster đổi kiểu | Annotation không phải migration của bảng đã tồn tại | Tạo migration/tables mới theo ràng buộc của Cassandra |
-| Cho phép map/list/set tăng vô hạn | Một hàng/partition có thể nặng, đọc/ghi khó dự đoán | Thiết kế bảng theo truy vấn với nhiều hàng, phân vùng hợp lý |
-| Tưởng cập nhật một map entry là transaction toàn cluster | Không có giao dịch tổng quát chỉ nhờ non-frozen | Thiết kế tính nhất quán và concurrency rõ ràng |
-| Bọc mọi UDT trong `frozen<>` vì dễ compile | Có thể làm mất khả năng sửa field riêng | Chọn theo access pattern và kiểm thử CQL |
-| Quên frozen ở tầng type lồng nhau | DDL có thể không hợp lệ với phiên bản Cassandra | Kiểm tra cú pháp UDT/collection và driver codec |
+| Thinking `frozen` means immutable data | The **entire value** can still be overwritten with `UPDATE` | Distinguish API/Java immutability from CQL write unit |
+| Writing `billing_address.city = ...` on a frozen UDT | CQL rejects per-field updates | Replace the whole UDT or use a non-frozen UDT |
+| Running `labels = labels + {...}` on a frozen set | Element-level operators do not apply | Rewrite the entire frozen set |
+| Adding `@Frozen` to an entity expecting the cluster column to change | Annotations do not migrate existing tables | Create new columns/tables via migrations within Cassandra constraints |
+| Allowing maps/lists/sets to grow unboundedly | Heavy rows/partitions and unpredictable latency | Design multi-row query-driven tables with proper partitioning |
+| Thinking a single map-entry update is a cluster-wide transaction | Non-frozen does not provide general transactions | Design explicit consistency and concurrency handling |
+| Wrapping every UDT in `frozen<>` just to compile easily | Loses per-field editing capability | Choose by access pattern and test CQL |
+| Forgetting `frozen` on nested type layers | DDL may be rejected by your Cassandra version | Verify UDT/collection syntax and driver codecs |
 
-### Thay đổi frozen/non-frozen trên cột đã có dữ liệu
+### Switching Frozen/Non-Frozen on a Populated Column
 
-Một thay đổi như:
+A change such as:
 
 ~~~text
 shipping_address address
@@ -402,38 +402,38 @@ shipping_address address
 shipping_address frozen<address>
 ~~~
 
-**Không nên được xem là việc thay đổi annotation Java.** CQL có ràng buộc đối với việc sửa type của cột đã lưu; các tổ hợp có thể không được phép `ALTER` trực tiếp hoặc cần migration dữ liệu. Cách an toàn thường là:
+**Must not be treated as just changing a Java annotation.** CQL restricts altering the type of an already-populated column; certain combinations cannot be `ALTER`ed in place and require data migration. A safe approach is typically:
 
-1. Xem schema thực tế và xác định các readers/writers đang dùng cột.
-2. Tạo cột mới hoặc bảng mới với kiểu đích được Cassandra version hỗ trợ.
-3. Backfill dữ liệu theo partition có giới hạn và kiểm tra giá trị tương ứng.
-4. Chuyển code đọc/ghi, theo dõi latency, consistency và lỗi mapping.
-5. Chỉ dọn cột/bảng cũ khi đã xác minh không còn consumer.
+1. Inspect the live schema and identify all readers/writers using the column.
+2. Create a new column or table with the target type supported by your Cassandra version.
+3. Backfill data in bounded partition batches and verify value equivalence.
+4. Switch read/write code while monitoring latency, consistency, and mapping errors.
+5. Drop the legacy column/table only after verifying zero active consumers.
 
-Spring Boot `schema-action: create_if_not_exists` không tự đồng bộ thay đổi frozen/non-frozen trên bảng đã tồn tại; `recreate` cũng không phải phương án migration an toàn cho production vì có nguy cơ mất dữ liệu.
+Spring Boot's `schema-action: create_if_not_exists` does not synchronize frozen/non-frozen changes on existing tables; `recreate` is also unsafe for production migrations because it risks data loss.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Có kiểu `address` gồm ba field. Ứng dụng muốn chỉnh mỗi `city` mà không gửi lại `street`. Nên chọn kiểu cột nào?
+**Question 1.** An `address` type has three fields. The application wants to update only `city` without resending `street`. Which column type should you choose?
 
-**Đáp án:** UDT non-frozen `address` nếu phiên bản Cassandra hỗ trợ, rồi cập nhật bằng cú pháp field-level.
+**Answer:** Non-frozen UDT `address` if supported by your Cassandra version, updated using field-level syntax.
 
-**Câu 2.** Cột `frozen<set<text>>` hiện là `{'a', 'b'}`. Có thể chỉ chạy `SET tags = tags + {'c'}` không?
+**Question 2.** A `frozen<set<text>>` column currently holds `{'a', 'b'}`. Can you simply run `SET tags = tags + {'c'}`?
 
-**Đáp án:** Không theo kiểu cập nhật phần tử non-frozen. Cần ghi lại giá trị frozen mới, ví dụ `{'a', 'b', 'c'}`, và cân nhắc concurrent writes.
+**Answer:** Not using non-frozen element-update semantics. You must rewrite the new frozen value, e.g., `{'a', 'b', 'c'}`, and account for concurrent writes.
 
-**Câu 3.** Vì sao `map<text, frozen<address>>` và `frozen<map<text, frozen<address>>>` khác nhau?
+**Question 3.** Why do `map<text, frozen<address>>` and `frozen<map<text, frozen<address>>>` behave differently?
 
-**Đáp án:** Kiểu thứ nhất có map ngoài non-frozen nên có thể thay entry riêng; kiểu thứ hai đóng băng **cả map**, do đó thay cả giá trị map.
+**Answer:** The first has a non-frozen outer map so individual entries can be replaced; the second freezes **the entire map**, requiring the whole map value to be replaced.
 
-**Câu 4.** Có thể dùng `@Frozen` để bảo đảm bảng Cassandra đã tồn tại tự đổi schema khi khởi động không?
+**Question 4.** Can `@Frozen` make an existing Cassandra table automatically alter its schema at startup?
 
-**Đáp án:** Không. Annotation thể hiện ý định mapping, còn schema thực phải được quản lý bằng DDL/migration phù hợp.
+**Answer:** No. Annotations express mapping intent; the physical schema must be managed with proper DDL and migrations.
 
-**Câu 5.** Một thiết bị sinh một triệu sự kiện mỗi ngày. Có nên lưu tất cả vào `frozen<list<event>>` trong một hàng rồi dùng paging để đọc không?
+**Question 5.** A device generates one million events per day. Should you store them all in `frozen<list<event>>` in one row and read with paging?
 
-**Đáp án:** Không nên. Giá trị frozen sẽ rất lớn, khó cập nhật từng phần và vẫn phải xử lý toàn bộ giá trị khi đọc cột đó. Hãy thiết kế bảng sự kiện theo partition key và clustering columns, có chia bucket thời gian nếu cần.
+**Answer:** No. The frozen value becomes huge, cannot be updated element-by-element, and must still be loaded in full whenever that column is read. Design an event table with partition keys and clustering columns, adding time buckets if needed.
 
 ---
 
-**Ghi nhớ:** **non-frozen** cho phép Cassandra xử lý các thành phần UDT/collection riêng hơn và hỗ trợ một số thao tác cập nhật từng phần; **frozen** coi cả giá trị phức hợp là một cell, thường được **thay nguyên giá trị**. Trong Spring Data Cassandra, CQL schema, Java mapping, repository và template phải thống nhất; lựa chọn frozen dựa trên **mẫu đọc/ghi, kích thước dữ liệu, concurrency và khả năng vận hành**, không chỉ dựa trên cú pháp Java.
+**Key takeaway:** **non-frozen** lets Cassandra manage UDT/collection components individually and supports certain partial updates; **frozen** treats the composite value as a single cell typically **replaced as a whole**. In Spring Data Cassandra, the CQL schema, Java mapping, repositories, and templates must agree; choose `frozen` based on **read/write patterns, payload size, concurrency, and operational impact**, not merely Java syntax.

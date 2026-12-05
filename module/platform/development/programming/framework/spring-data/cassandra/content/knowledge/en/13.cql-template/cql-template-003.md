@@ -1,29 +1,29 @@
-# Điều kiện partition key và khoảng clustering hợp lệ trong CQL và CqlTemplate
+# Valid Partition Key and Clustering Range Conditions in CQL and CqlTemplate
 
-## 1. Vì sao cần hiểu điều kiện WHERE của Cassandra?
+## 1. Why Understanding Cassandra's WHERE Conditions Matters
 
-Trong **Apache Cassandra**, truy vấn hiệu quả thường bắt đầu từ **partition key** và tiếp tục bằng các **clustering columns**. Khác với suy nghĩ quen thuộc khi dùng cơ sở dữ liệu quan hệ, không phải cứ có bảng và thêm một biểu thức vào `WHERE` là Cassandra có thể tìm nhanh các hàng phù hợp.
+In **Apache Cassandra**, efficient queries typically start from the **partition key** and continue with the **clustering columns**. Unlike familiar assumptions from relational databases, simply having a table and adding an expression to `WHERE` does not mean Cassandra can quickly find matching rows.
 
-Với **Spring Data Cassandra**, ứng dụng có thể gọi repository, `CassandraTemplate` hoặc `CqlTemplate` để thực thi CQL. Dù dùng API nào, **quy tắc truy vấn của Cassandra không thay đổi**. Nếu điều kiện bỏ thiếu một phần khóa phân vùng, lọc sai thứ tự clustering hoặc yêu cầu sắp xếp ngoài khả năng của schema, kết quả có thể là lỗi CQL hoặc một truy vấn phải lọc rất nhiều dữ liệu.
+With **Spring Data Cassandra**, an application can call repositories, `CassandraTemplate`, or `CqlTemplate` to execute CQL. Regardless of which API is used, **Cassandra's query rules do not change**. If a condition omits part of the partition key, filters out of clustering order, or requests sorting beyond what the schema supports, the result can be a CQL error or a query that must filter huge amounts of data.
 
-Bài học thuộc chương **CQL và CqlTemplate**, tập trung vào:
+This lesson belongs to the **CQL and CqlTemplate** chapter, focusing on:
 
-1. Điều kiện **bằng** trên đầy đủ partition key, kể cả khóa phân vùng tổng hợp.
-2. Điều kiện **tiền tố clustering**: các cột đầu so sánh bằng, rồi có thể dùng khoảng trên cột tiếp theo.
-3. Cách diễn đạt **khoảng thời gian nửa mở**, `LIMIT`, `ORDER BY` và tham số bind.
-4. Trường hợp không phù hợp như bỏ thiếu partition key, lọc theo cột thường hoặc dùng `ALLOW FILTERING` để che thiết kế sai.
-5. Cách triển khai cùng quy tắc bằng `CqlTemplate`, xử lý kết quả rỗng, paging và các lỗi ứng dụng.
+1. **Equality** conditions on the full partition key, including composite partition keys.
+2. **Clustering prefix** conditions: leading columns compared with equality, followed optionally by a range on the next column.
+3. Expressing **half-open time intervals**, `LIMIT`, `ORDER BY`, and bound parameters.
+4. Invalid/unsuitable cases such as omitting part of the partition key, filtering on regular columns, or using `ALLOW FILTERING` to mask bad design.
+5. Implementing the same rules with `CqlTemplate`, handling empty results, paging, and application-level errors.
 
-Kết quả mong muốn không chỉ là viết được một câu CQL hợp lệ, mà còn **giải thích vì sao câu truy vấn chỉ phải đọc một tập dữ liệu được định vị trước**, không trở thành quét toàn cluster.
+The goal is not just writing valid CQL, but also **explaining why the query only needs to read a pre-located subset of data** rather than turning into a cluster-wide scan.
 
-## 2. Bảng minh họa: sự kiện theo tenant và ngày
+## 2. Example Table: Events by Tenant and Day
 
-Giả sử API có hai access pattern:
+Suppose an API has two access patterns:
 
-- Đọc **50 sự kiện mới nhất** của một tenant trong một ngày.
-- Đọc sự kiện **trong một khoảng thời gian** của cùng tenant/ngày, có thể phân trang.
+- Read the **50 newest events** for a tenant on a given day.
+- Read events **within a time range** for that same tenant/day, with optional pagination.
 
-Một bảng thiết kế theo truy vấn:
+A query-driven table design:
 
 ~~~sql
 CREATE TABLE events_by_tenant_day (
@@ -37,32 +37,32 @@ CREATE TABLE events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-| Cột | Vai trò | Hệ quả đối với truy vấn |
+| Column | Role | Query Implications |
 | --- | --- | --- |
-| `tenant_id` | Thành phần 1 của partition key | Khi lookup một partition, phải biết tenant |
-| `event_day` | Thành phần 2 của partition key | Khi lookup một partition, phải biết ngày chính xác |
-| `occurred_at` | Clustering column thứ nhất | Có thể giới hạn theo thời điểm **sau khi đã xác định partition** |
-| `event_id` | Clustering column thứ hai | Phân biệt các sự kiện trùng thời điểm; có thể ràng buộc khi cột clustering đứng trước được ràng buộc phù hợp |
-| `category`, `payload` | Cột thông thường | Không tự tạo đường truy cập để lọc tùy ý bằng `WHERE` |
+| `tenant_id` | Partition key component 1 | When looking up a partition, the tenant must be known |
+| `event_day` | Partition key component 2 | When looking up a partition, the exact day must be known |
+| `occurred_at` | First clustering column | Can be bounded by time **after the partition is identified** |
+| `event_id` | Second clustering column | Disambiguates events at the same timestamp; can be constrained when the preceding clustering column is suitably constrained |
+| `category`, `payload` | Regular columns | Do not automatically create an access path for arbitrary `WHERE` filtering |
 
-Cụm `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)` có hai cặp ngoặc: cặp bên trong xác định **partition key tổng hợp**. Cassandra tính token từ **toàn bộ cặp `tenant_id + event_day`**, sau đó các hàng của cùng partition được tổ chức theo khóa clustering.
+The clause `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)` has two pairs of parentheses: the inner pair defines the **composite partition key**. Cassandra computes the token from the **entire `(tenant_id, event_day)` pair**, and then rows within the same partition are organized by the clustering key.
 
 ~~~mermaid
 flowchart TD
-    A[WHERE tenant_id = T AND event_day = D] --> B[Định vị một partition bằng toàn bộ partition key]
-    B --> C[Những hàng cùng tenant và ngày]
+    A[WHERE tenant_id = T AND event_day = D] --> B[Locate one partition using the full partition key]
+    B --> C[Rows sharing tenant and day]
     C --> D[Clustering: occurred_at DESC]
     D --> E[Tie-break: event_id ASC]
-    E --> F[Áp dụng khoảng thời gian và LIMIT]
+    E --> F[Apply time range and LIMIT]
 ~~~
 
-Với một tenant rất lớn, chia theo ngày vẫn có thể sinh partition lớn hoặc nóng; ứng dụng cần đo kích thước partition và tải ghi thực tế. Bảng trên là **ví dụ để học quy tắc**, không phải cam kết phù hợp với mọi hệ thống.
+For a very large tenant, partitioning by day can still produce large or hot partitions; the application must measure actual partition sizes and write loads. The table above is an **illustrative example for learning the rules**, not a guarantee of fitness for every system.
 
-## 3. Quy tắc thứ nhất: xác định đầy đủ partition key
+## 3. First Rule: Specify the Full Partition Key
 
-### 3.1. Truy vấn đúng một partition
+### 3.1. Querying Exactly One Partition
 
-Trong bảng minh họa, điều kiện chuẩn là:
+In the example table, the standard condition is:
 
 ~~~sql
 SELECT event_id, occurred_at, category
@@ -71,9 +71,9 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 50;
 ~~~
 
-Hai dấu `?` là **bind markers**. Khi tham số có giá trị hợp lệ, Cassandra xác định được partition cần đọc, rồi lấy tối đa 50 hàng theo thứ tự clustering mặc định của bảng. Không cần thêm `ALLOW FILTERING`.
+The two `?` symbols are **bind markers**. When valid parameter values are bound, Cassandra identifies the partition to read and fetches up to 50 rows in the table's default clustering order. No `ALLOW FILTERING` is needed.
 
-Tương đương về ý nghĩa, với giá trị cụ thể của một ngày:
+Semantically equivalent, with concrete values for a given day:
 
 ~~~sql
 SELECT event_id, occurred_at, category
@@ -83,54 +83,54 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Ví dụ literal chỉ để minh họa. Trong ứng dụng hãy **bind tham số**, không nối trực tiếp chuỗi ngày/UUID nhận từ HTTP request vào CQL.
+The literal example is for illustration only. In an application, always **bind parameters**, never concatenate date/UUID strings from HTTP requests directly into CQL.
 
-### 3.2. Thiếu một phần partition key là vấn đề gì?
+### 3.2. What Is the Problem with Missing Part of the Partition Key?
 
-Những ý tưởng sau **không phải truy vấn định vị partition hợp lệ theo đường đọc thông thường của bảng này**:
+The following ideas are **not valid partition-locating queries along this table's normal read path**:
 
 ~~~sql
--- Thiếu event_day: chỉ biết một phần của composite partition key.
+-- Missing event_day: only part of the composite partition key is known.
 SELECT * FROM events_by_tenant_day
 WHERE tenant_id = ?;
 
--- Thiếu tenant_id: không thể định vị partition từ mỗi ngày.
+-- Missing tenant_id: cannot locate a partition from the day alone.
 SELECT * FROM events_by_tenant_day
 WHERE event_day = ?;
 
--- Clustering column không giúp thay thế partition key.
+-- A clustering column cannot substitute for the partition key.
 SELECT * FROM events_by_tenant_day
 WHERE occurred_at >= ?;
 ~~~
 
-Không có index/đường truy cập đặc biệt, Cassandra thường **từ chối** các truy vấn trên vì không thể xác định partition theo primary key; một số dạng có thể được chấp nhận khi buộc `ALLOW FILTERING` nhưng phải quét và lọc, không có nghĩa truy vấn đã hiệu quả.
+Without an index or special access path, Cassandra typically **rejects** these queries because it cannot locate the partition from the primary key; some forms might be accepted if `ALLOW FILTERING` is forced, but they must scan and filter, which does not make the query efficient.
 
-**Khóa phân vùng tổng hợp không phải một index ghép có thể dùng tiền tố theo cách tùy ý.** `tenant_id` tự nó không xác định đúng một partition vì cùng tenant có thể có rất nhiều `event_day`.
+**A composite partition key is not a composite index whose prefix can be used arbitrarily.** `tenant_id` by itself does not identify a single partition because the same tenant can have many `event_day` values.
 
-### 3.3. Có được dùng IN với partition key?
+### 3.3. Can IN Be Used with the Partition Key?
 
-CQL hỗ trợ một số dạng điều kiện `IN` trên thành phần khóa theo quy tắc của phiên bản Cassandra và dạng primary key. Tuy nhiên, dùng `IN` thường tương đương yêu cầu đọc **nhiều partition/giá trị khóa**, có thể sinh nhiều truy cập replica. Không xem `IN` là giải pháp mặc định cho “tìm tất cả sự kiện của tenant trong cả năm”.
+CQL supports some forms of `IN` conditions on key components depending on the Cassandra version and primary key structure. However, using `IN` typically equates to requesting **multiple partitions/key values**, which can generate multiple replica reads. Do not treat `IN` as a default solution for “find all events of a tenant across the entire year.”
 
-Nếu màn hình cần một khoảng **nhiều ngày**, có ba hướng cần đánh giá:
+If a UI screen needs a **multi-day** range, there are three approaches to evaluate:
 
-1. Thực hiện một số **truy vấn partition theo từng ngày đã biết** rồi ghép kết quả ở ứng dụng, với giới hạn số ngày và đồng thời.
-2. Thiết kế thêm bảng phục vụ đúng truy vấn liên ngày, có partition key/bucket được tính toán cho tần suất và kích thước dữ liệu.
-3. Dùng hệ tìm kiếm/phân tích dữ liệu riêng nếu yêu cầu quét linh hoạt trên tập lớn.
+1. Execute a bounded set of **per-day partition queries** for known days and merge results in the application, bounding day count and concurrency.
+2. Design an additional table serving the exact multi-day query, with a partition key/bucket sized for query frequency and data volume.
+3. Use a dedicated search/analytics engine if flexible scanning across large datasets is required.
 
-Việc một API Java trả `List<Event>` không tạo ra đường truy cập xuyên nhiều partition một cách tự động.
+Returning `List<Event>` from a Java API does not automatically create an efficient cross-partition access path.
 
-## 4. Quy tắc thứ hai: clustering columns tạo thành tiền tố có thứ tự
+## 4. Second Rule: Clustering Columns Form an Ordered Prefix
 
-Với khóa clustering theo thứ tự:
+With the clustering key ordered as:
 
 ~~~text
 occurred_at  ->  event_id
      C1             C2
 ~~~
 
-Khi **partition key đã được xác định**, truy vấn có thể sử dụng phần đầu của khóa clustering.
+Once the **partition key is specified**, queries can use a leading prefix of the clustering key.
 
-### 4.1. Điều kiện bằng trên cột clustering đầu tiên
+### 4.1. Equality Condition on the First Clustering Column
 
 ~~~sql
 SELECT event_id, category
@@ -139,7 +139,7 @@ WHERE tenant_id = ? AND event_day = ?
   AND occurred_at = ?;
 ~~~
 
-Truy vấn có thể trả **nhiều sự kiện tại cùng thời điểm** nếu `event_id` khác nhau. Nếu muốn đúng một hàng, thêm `event_id`:
+This query can return **multiple events at the same timestamp** if `event_id` differs. If you want strictly one row, include `event_id`:
 
 ~~~sql
 SELECT category, payload
@@ -148,11 +148,11 @@ WHERE tenant_id = ? AND event_day = ?
   AND occurred_at = ? AND event_id = ?;
 ~~~
 
-Đây là lookup theo **toàn bộ primary key**: tối đa một hàng. Không nên bỏ qua việc dùng `event_id` chỉ vì thời gian thường khác nhau; nhiều sự kiện vẫn có thể cùng timestamp đến mili giây.
+This is a lookup by the **full primary key**: at most one row. Do not skip `event_id` just because timestamps usually differ; multiple events can still share the exact same millisecond timestamp.
 
-### 4.2. Điều kiện khoảng trên cột clustering đầu tiên
+### 4.2. Range Condition on the First Clustering Column
 
-Giả sử cần tất cả sự kiện trong khoảng **từ 09:00 đến trước 10:00** UTC:
+Suppose you need all events **from 09:00 up to before 10:00** UTC:
 
 ~~~sql
 SELECT event_id, occurred_at, category
@@ -163,19 +163,19 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 50;
 ~~~
 
-Điều kiện này chỉ quét **một khoảng trong một partition đã biết**. Hai phép so sánh đều áp dụng trên **cùng cột clustering đầu tiên** `occurred_at`, nên không cần quét các ngày/tenant khác.
+This condition only scans **a range within a known partition**. Both comparisons apply to the **same first clustering column** `occurred_at`, so no other days or tenants need to be scanned.
 
-Nên ưu tiên **khoảng nửa mở**:
+Prefer **half-open intervals**:
 
 \[
 [fromInclusive,\;toExclusive)
 \]
 
-Ví dụ: `2026-11-25T09:00:00Z` ≤ `occurred_at` và `occurred_at` < `2026-11-25T10:00:00Z`. Khi tách các cửa sổ liên tiếp, sự kiện ở đúng 10:00 thuộc cửa sổ tiếp theo chứ không bị đếm hai lần.
+For example: `2026-11-25T09:00:00Z` ≤ `occurred_at` and `occurred_at` < `2026-11-25T10:00:00Z`. When splitting consecutive windows, an event at exactly 10:00 belongs to the next window rather than being counted twice.
 
-### 4.3. Điều kiện khoảng trên clustering column thứ hai
+### 4.3. Range Condition on the Second Clustering Column
 
-Nếu cột clustering đầu tiên được ràng buộc **bằng** một thời điểm:
+If the first clustering column is constrained with **equality** to a single timestamp:
 
 ~~~sql
 SELECT event_id, category
@@ -185,63 +185,63 @@ WHERE tenant_id = ? AND event_day = ?
   AND event_id > ?;
 ~~~
 
-Lúc này `occurred_at` xác định nhóm có cùng timestamp, còn khoảng của `event_id` được áp dụng trên clustering column tiếp theo. Đây là một cách minh họa **equality prefix rồi range**.
+Here `occurred_at` pins the group sharing that timestamp, and the range on `event_id` applies to the next clustering column. This illustrates an **equality prefix followed by a range**.
 
-Ngược lại, khi `occurred_at` đã có **khoảng nhiều giá trị**, không nên ràng buộc thêm `event_id = ?` như thể Cassandra có thể dùng mọi cột clustering độc lập:
+Conversely, when `occurred_at` already has a **multi-value range**, do not additionally constrain `event_id = ?` as if Cassandra can use every clustering column independently:
 
 ~~~sql
--- Không phải dạng truy vấn tuần tự theo clustering key thông thường:
+-- Not a standard sequential clustering-key query pattern:
 SELECT * FROM events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
   AND occurred_at >= ?
   AND event_id = ?;
 ~~~
 
-Trong thiết kế query-first, trường hợp này thường đòi hỏi lọc bổ sung hoặc một access pattern khác. Đừng dùng `ALLOW FILTERING` chỉ để làm truy vấn được chấp nhận: việc ràng buộc một cột clustering phía sau **mà cột phía trước đang là khoảng** không còn định vị một dải liên tục đơn giản theo thứ tự khóa.
+In query-first design, this case typically requires extra filtering or a different access pattern. Do not use `ALLOW FILTERING` just to make the query accepted: constraining a later clustering column **while an earlier column is a range** no longer defines a simple contiguous slice in key order.
 
-### 4.4. Bảng các dạng điều kiện thường gặp
+### 4.4. Table of Common Condition Patterns
 
-| Điều kiện sau khi đã đủ partition key | Đánh giá | Lý do |
+| Condition After Full Partition Key | Assessment | Reason |
 | --- | --- | --- |
-| Không ràng buộc clustering | **Phù hợp** | Duyệt từ đầu partition theo thứ tự clustering |
-| `occurred_at = ?` | **Phù hợp** | Equality trên cột clustering đầu |
-| `occurred_at >= ? AND occurred_at < ?` | **Phù hợp** | Một khoảng trên cột clustering đầu |
-| `occurred_at = ? AND event_id = ?` | **Phù hợp** | Lookup đủ primary key |
-| `occurred_at = ? AND event_id > ?` | **Phù hợp** | Equality prefix trước range ở cột sau |
-| Chỉ `event_id = ?` | **Không phù hợp với đường truy cập khóa này** | Bỏ qua cột clustering đứng trước |
-| `occurred_at > ? AND event_id = ?` | **Không phải mẫu truy vấn khóa chuẩn** | Đòi ràng buộc cột sau khi cột trước đã dùng range |
-| `category = ?` | **Không thể định vị qua primary key** | `category` là cột thường |
+| No clustering constraint | **Valid** | Scans from the start of the partition in clustering order |
+| `occurred_at = ?` | **Valid** | Equality on the first clustering column |
+| `occurred_at >= ? AND occurred_at < ?` | **Valid** | Single range on the first clustering column |
+| `occurred_at = ? AND event_id = ?` | **Valid** | Full primary key lookup |
+| `occurred_at = ? AND event_id > ?` | **Valid** | Equality prefix before a range on the next column |
+| Only `event_id = ?` | **Not suitable for this key access path** | Skips the preceding clustering column |
+| `occurred_at > ? AND event_id = ?` | **Not a standard key query pattern** | Constrains a later column after a range on an earlier column |
+| `category = ?` | **Cannot locate via primary key** | `category` is a regular column |
 
-Một số phiên bản Cassandra/cơ chế index hỗ trợ các dạng truy vấn khác; bảng trên nói về **truy vấn trực tiếp theo primary key, không cần filtering/index bổ sung**. Khi triển khai, cần xác minh trên đúng phiên bản CQL server và schema đã chọn.
+Some Cassandra versions or indexing mechanisms support additional query forms; the table above covers **direct primary-key queries without extra filtering or indexes**. When implementing, verify against the exact CQL server version and chosen schema.
 
-## 5. Ba nguyên tắc thực hành với khoảng clustering
+## 5. Three Practical Principles for Clustering Ranges
 
-### 5.1. Dùng đủ partition key trước khi thêm range
+### 5.1. Provide the Full Partition Key Before Adding a Range
 
-Nếu `event_day` không xuất hiện trong điều kiện, thêm `occurred_at >= ?` không bù được việc thiếu thành phần partition key. Câu query:
+If `event_day` is absent from the condition, adding `occurred_at >= ?` does not compensate for the missing partition key component. The query:
 
 ~~~sql
--- Thiếu event_day; thêm range không giải quyết đường truy cập.
+-- Missing event_day; adding a range does not fix the access path.
 SELECT * FROM events_by_tenant_day
 WHERE tenant_id = ? AND occurred_at >= ?;
 ~~~
 
-Không tương đương truy vấn một partition có khoảng. Cách sửa là biết thêm `event_day` hoặc thay đổi mô hình bảng theo access pattern.
+is not equivalent to querying a single partition with a range. The fix is to know and supply `event_day` or redesign the table around the access pattern.
 
-### 5.2. Giới hạn khoảng và giới hạn số hàng là hai việc riêng
+### 5.2. Bounding the Range and Bounding Row Count Are Two Separate Things
 
-Khoảng thời gian ngắn có thể chứa **rất nhiều sự kiện** khi tải cao. Ngược lại, khoảng dài nhưng chỉ có vài sự kiện có thể ít dữ liệu. Vì vậy nên đồng thời:
+A short time range can contain **very many events** under heavy load. Conversely, a long range with few events may return little data. Therefore, do both:
 
-- Giới hạn thời gian yêu cầu, chẳng hạn một ngày hoặc vài giờ tùy lưu lượng.
-- Dùng `LIMIT` hoặc paging để kiểm soát lượng hàng xử lý trong một request.
-- Chọn projection chỉ gồm những cột cần thiết, thay vì `SELECT *` theo thói quen.
-- Đo kích thước partition, độ trễ truy vấn, khối lượng row và tombstone thực tế.
+- Bound the requested time window, such as one day or a few hours depending on traffic.
+- Use `LIMIT` or paging to control the number of rows processed per request.
+- Select a projection containing only needed columns rather than habitually writing `SELECT *`.
+- Measure partition size, query latency, actual row count, and tombstones.
 
-`LIMIT 50` chỉ hạn chế số hàng trả về của **truy vấn đó**; không có nghĩa partition sẽ nhỏ hoặc truy vấn lúc nào cũng nhanh, đặc biệt khi nhiều tombstone hoặc partition bị nóng.
+`LIMIT 50` only caps the number of rows returned by **that query**; it does not mean the partition is small or that the query will always be fast, especially when many tombstones exist or the partition is hot.
 
-### 5.3. Thời gian và độ chính xác
+### 5.3. Time and Precision
 
-Kiểu CQL `timestamp` biểu diễn một thời điểm với độ chính xác **mili giây**. Phía Java nên dùng `Instant` cho mốc thời gian tuyệt đối và chuẩn hóa đơn vị khi cần:
+The CQL `timestamp` type represents an instant with **millisecond** precision. On the Java side, use `Instant` for absolute timestamps and normalize units when needed:
 
 ~~~java
 import java.time.Instant;
@@ -255,21 +255,21 @@ if (!fromInclusive.isBefore(toExclusive)) {
 }
 ~~~
 
-Đoạn code giả định `requestFrom` và `requestTo` là `Instant` đã được validate không null. Nếu giá trị có nano giây, **việc truncate có thể làm thay đổi ranh giới dự kiến**; một API yêu cầu chính xác cao cần quy tắc làm tròn xuống/lên nhất quán, đặc biệt ở ngưỡng `toExclusive`.
+This snippet assumes `requestFrom` and `requestTo` are non-null validated `Instant` values. If inputs contain nanoseconds, **truncation can shift expected boundaries**; a high-precision API needs consistent floor/ceiling rounding rules, especially at the `toExclusive` boundary.
 
-**`event_day` phải tương ứng với quy ước xác định ngày**. Ví dụ một ngày UTC từ 00:00 đến trước 00:00 ngày tiếp theo; nếu phân vùng theo ngày địa phương, ứng dụng phải dùng **cùng timezone nghiệp vụ** khi tạo partition key và tính các khoảng truy vấn. Không tự lấy ngày theo timezone máy chủ nếu thời điểm ghi được chuẩn hóa theo quy tắc khác.
+**`event_day` must match the day-determination convention.** For instance, a UTC day runs from 00:00 up to before 00:00 the next day; if partitioning by local date, the application must use the **same business timezone** when computing the partition key and query windows. Do not derive the date from the host machine's timezone if write timestamps are normalized by a different rule.
 
-## 6. ORDER BY: sắp xếp theo khóa clustering, không theo mọi cột
+## 6. ORDER BY: Sorting by Clustering Key, Not Arbitrary Columns
 
-Bảng mẫu có:
+The sample table defines:
 
 ~~~sql
 WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)
 ~~~
 
-Điều đó định nghĩa thứ tự lưu/duyệt logic **bên trong cùng một partition**: thời điểm mới nhất trước; nếu trùng thời điểm thì `event_id` tăng dần.
+This defines the logical storage/traversal order **within a single partition**: newest timestamp first; on equal timestamps, `event_id` ascending.
 
-Truy vấn danh sách phù hợp:
+A matching list query:
 
 ~~~sql
 SELECT event_id, occurred_at, category
@@ -279,43 +279,43 @@ ORDER BY occurred_at DESC, event_id ASC
 LIMIT 50;
 ~~~
 
-Trong trường hợp này, `ORDER BY` làm rõ thứ tự phù hợp với clustering order đã định nghĩa. Không cần nó nếu chỉ muốn thứ tự mặc định. Những lưu ý quan trọng:
+In this case, `ORDER BY` makes explicit the order matching the defined clustering order. It is unnecessary if you simply want the default order. Important notes:
 
-1. Cassandra chỉ cho phép `ORDER BY` trong những điều kiện khóa phù hợp, theo **clustering columns**; không thể tùy ý dùng `ORDER BY category` trên cột thường của bảng.
-2. `ORDER BY` phục vụ thứ tự **bên trong partition**. Nhiều partition được truy vấn/gộp lại không mặc nhiên có **thứ tự toàn cục**.
-3. Có thể có dạng đọc đảo chiều clustering order theo quy tắc CQL của phiên bản, nhưng không được đảo một cột bất kỳ rồi giả định mọi tổ hợp `ASC/DESC` đều hợp lệ.
-4. Trả các hàng mới nhất dựa trên `occurred_at` không đảm bảo “mới ghi vào Cassandra nhất”. Timestamp nghiệp vụ và thời điểm ghi vật lý là hai khái niệm khác nhau.
-5. Dữ liệu đang được cập nhật đồng thời có thể làm kết quả trang kế tiếp thay đổi. Sắp xếp hợp lệ không phải snapshot toàn hệ thống.
+1. Cassandra only allows `ORDER BY` under valid key conditions, along **clustering columns**; you cannot arbitrarily write `ORDER BY category` on a regular column.
+2. `ORDER BY` applies to ordering **within a partition**. Querying and merging multiple partitions does not automatically produce a **global order**.
+3. Reversing clustering order may be supported per the CQL rules of your version, but you cannot invert an arbitrary column and assume every `ASC/DESC` combination is valid.
+4. Returning the newest rows by `occurred_at` does not guarantee “most recently written to Cassandra.” Business timestamps and physical write timestamps are distinct concepts.
+5. Concurrent data updates can change subsequent pages. Valid ordering is not a cluster-wide snapshot.
 
-## 7. ALLOW FILTERING không sửa được khóa được thiết kế sai
+## 7. ALLOW FILTERING Cannot Fix a Poorly Designed Key
 
-Một yêu cầu thường gặp: “Lấy tất cả sự kiện có `category = 'PAYMENT'`” mà **không biết tenant hoặc ngày**. Truy vấn đơn giản:
+A common requirement: “Fetch all events with `category = 'PAYMENT'`” **without knowing the tenant or day**. The naive query:
 
 ~~~sql
--- Không có đường truy cập theo primary key.
+-- No access path via primary key.
 SELECT * FROM events_by_tenant_day
 WHERE category = 'PAYMENT';
 ~~~
 
-Có thể bị Cassandra từ chối. Một người học có thể thử thêm:
+will typically be rejected by Cassandra. A learner might try adding:
 
 ~~~sql
--- Cú pháp có thể cho phép quét/lọc trong một số trường hợp,
--- KHÔNG biến nó thành truy vấn partition-key hiệu quả.
+-- Syntax may allow scanning/filtering in some cases,
+-- but DOES NOT make it an efficient partition-key query.
 SELECT * FROM events_by_tenant_day
 WHERE category = 'PAYMENT'
 ALLOW FILTERING;
 ~~~
 
-**Rủi ro:** server phải đọc tập dữ liệu rộng rồi lọc hàng, lượng dữ liệu/quét và độ trễ có thể tăng rất mạnh theo quy mô; kết quả có thể không ổn định dưới tải. `ALLOW FILTERING` là cảnh báo để **đánh giá lại mô hình dữ liệu**, không phải mẹo tối ưu.
+**Risk:** the server must read a broad dataset and then filter rows; scan volume and latency can grow dramatically with scale, and results may become unstable under load. `ALLOW FILTERING` is a warning sign to **re-evaluate the data model**, not an optimization trick.
 
-Nếu tìm theo category là access pattern quan trọng, xem xét:
+If filtering by category is an important access pattern, consider:
 
-- Bảng riêng, ví dụ `events_by_tenant_day_category` với partition key phù hợp `(tenant_id, event_day, category)` và clustering `(occurred_at, event_id)`.
-- Tính toán fan-out/gộp dữ liệu khi một sự kiện được lưu theo nhiều đường đọc.
-- Index/search capability được Cassandra phiên bản đang chạy hỗ trợ (nếu chọn), dựa trên đo đạc và giới hạn vận hành cụ thể.
+- A dedicated table, such as `events_by_tenant_day_category` with a suitable partition key `(tenant_id, event_day, category)` and clustering `(occurred_at, event_id)`.
+- Accounting for fan-out/merging when a single event is written to multiple read paths.
+- Index/search capabilities supported by your Cassandra version (if chosen), based on benchmarks and concrete operational limits.
 
-Ví dụ bảng thứ hai:
+Example of a second table:
 
 ~~~sql
 CREATE TABLE events_by_tenant_day_category (
@@ -329,22 +329,22 @@ CREATE TABLE events_by_tenant_day_category (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-Bây giờ khi biết **tenant, ngày, category**, truy vấn đọc một partition có thể áp dụng range trên `occurred_at`. Nhưng nếu yêu cầu “mọi category trên toàn tenant”, vấn đề access pattern vẫn phải được thiết kế; không có một primary key tối ưu cho tất cả kiểu lọc.
+Now, given **tenant, day, and category**, a single-partition query can apply a range on `occurred_at`. Still, if the requirement is “all categories across the entire tenant,” the access pattern must be explicitly designed; no single primary key is optimal for every filter shape.
 
-## 8. Truy vấn giới hạn và khoảng bằng CqlTemplate
+## 8. Bounded and Range Queries with CqlTemplate
 
-`CqlTemplate` là API Spring Data Cassandra ở mức **CQL**, thường dùng qua `CqlOperations` khi cần trực tiếp kiểm soát câu CQL nhưng vẫn muốn dùng hạ tầng Spring. Nó khác với `CassandraTemplate`, vốn cung cấp các thao tác mapping/entity ở mức cao hơn.
+`CqlTemplate` is Spring Data Cassandra's **CQL-level** API, commonly used via `CqlOperations` when you want direct control over CQL statements while still leveraging Spring infrastructure. It differs from `CassandraTemplate`, which provides higher-level entity/mapping operations.
 
-| Thành phần | Khi nên dùng | Điều vẫn phải tự đảm bảo |
+| Component | When to Use | What You Must Still Ensure |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD theo khóa, repository query rõ ràng | Truy vấn phù hợp primary key và số hàng dự kiến |
-| `CassandraTemplate` | Thao tác entity/criteria, ánh xạ Java object | Điều kiện CQL hợp lệ, giới hạn/paging và cấu hình mapping |
-| `CqlTemplate` / `CqlOperations` | CQL tường minh, ánh xạ `Row` sang DTO | Câu CQL, bind parameter, null/empty, lỗi và giới hạn kết quả |
-| `CqlSession` (driver) | Phải kiểm soát prepared statement, paging state, execution options chi tiết | Vòng đời session, bind/codec, consistency và mọi lỗi tầng thấp |
+| `CassandraRepository` | Key-based CRUD, clear repository queries | Queries align with primary key and expected row counts |
+| `CassandraTemplate` | Entity/criteria operations, Java object mapping | Valid CQL conditions, limits/paging, and mapping config |
+| `CqlTemplate` / `CqlOperations` | Explicit CQL, mapping `Row` to DTOs | CQL statement, bound parameters, null/empty handling, errors, and result bounds |
+| `CqlSession` (driver) | Need control over prepared statements, paging state, detailed execution options | Session lifecycle, bind/codec handling, consistency, and all low-level errors |
 
-### 8.1. Ví dụ CqlTemplate với bind markers
+### 8.1. CqlTemplate Example with Bind Markers
 
-Giả sử `CqlTemplate` đã được Spring cấu hình và inject vào service. Ta đọc tối đa 50 sự kiện trong một ngày và khoảng thời gian cho trước:
+Assume `CqlTemplate` is already configured by Spring and injected into the service. We read up to 50 events for a given day and time range:
 
 ~~~java
 import java.time.Instant;
@@ -393,21 +393,21 @@ public class EventReadService {
 }
 ~~~
 
-`EventView` là DTO tự định nghĩa trong ứng dụng, chẳng hạn chứa `UUID eventId`, `Instant occurredAt`, `String category`. Ví dụ minh họa một overload dạng `query(cql, RowMapper, args...)` thường có ở những dòng Spring Data Cassandra tương ứng; **cần xác minh chữ ký API chính xác với phiên bản thư viện đang sử dụng** trước khi đưa nguyên mẫu vào code production.
+`EventView` is an application-defined DTO, for example containing `UUID eventId`, `Instant occurredAt`, and `String category`. The example illustrates an overload like `query(cql, RowMapper, args...)` typically found in corresponding Spring Data Cassandra releases; **verify the exact API signature against the library version you are using** before moving prototypes into production code.
 
-**Ưu điểm của ví dụ:**
+**Strengths of the example:**
 
-- Toàn bộ partition key có ràng buộc `=`.
-- Khoảng `>=` và `<` chỉ áp dụng cho clustering column đầu tiên.
-- `LIMIT 50` giới hạn số hàng được yêu cầu trả về.
-- Giá trị từ client đi qua **bind markers**, không nội suy vào câu CQL.
-- RowMapper chỉ đọc những cột đã select, giảm chuyển đổi không cần thiết.
+- The full partition key has `=` constraints.
+- The `>=` and `<` range applies only to the first clustering column.
+- `LIMIT 50` caps the number of rows requested back.
+- Client inputs pass through **bind markers**, not string interpolation into CQL.
+- RowMapper only reads selected columns, avoiding unnecessary conversions.
 
-Giả sử kết quả không có hàng, `query(...)` cho danh sách thường trả một collection **rỗng**, không nên tạo một event giả. Lỗi timeout/kết nối/CQL sai là **ngoại lệ**, không được nuốt thành danh sách rỗng.
+When a query yields no rows, list-returning `query(...)` typically returns an **empty** collection and should not fabricate a dummy event. Timeouts, connection errors, or invalid CQL are **exceptions** and must not be swallowed into an empty list.
 
-### 8.2. Chuẩn bị CqlTemplate trong Spring Boot
+### 8.2. Preparing CqlTemplate in Spring Boot
 
-Trong các cấu hình Spring Boot/Spring Data Cassandra có hỗ trợ bean phù hợp, hạ tầng kết nối thường bắt đầu từ một `CqlSession`:
+In Spring Boot / Spring Data Cassandra configurations providing the corresponding bean support, the connection infrastructure typically starts from a `CqlSession`:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -425,11 +425,11 @@ public class EventCqlConfig {
 }
 ~~~
 
-**Không khai báo trùng bean** nếu auto-configuration của phiên bản ứng dụng đã tạo `CqlTemplate`/`CqlOperations` tương ứng. Nếu có nhiều session, phải dùng `@Qualifier` để chọn đúng session/keyspace. Bảng ví dụ `events_by_tenant_day` phải tồn tại trong **keyspace mặc định của session** hoặc phải dùng tên đầy đủ `keyspace.table` trong CQL.
+**Do not declare duplicate beans** if your application version's auto-configuration already creates the corresponding `CqlTemplate`/`CqlOperations`. If multiple sessions exist, use `@Qualifier` to select the right session/keyspace. The example table `events_by_tenant_day` must exist in the **session's default keyspace** or be referenced with its qualified `keyspace.table` name in CQL.
 
-### 8.3. Nếu dùng Java driver trực tiếp
+### 8.3. Using the Java Driver Directly
 
-Khi cần điều khiển paging/timeout/consistency ở mức statement cụ thể, có thể làm việc với `CqlSession`:
+When statement-level paging/timeout/consistency control is needed, you can work with `CqlSession`:
 
 ~~~java
 PreparedStatement ps = session.prepare(
@@ -445,79 +445,79 @@ BoundStatement statement = ps.bind(
 
 ResultSet result = session.execute(statement);
 for (Row row : result) {
-    // Chuyển mỗi Row thành DTO theo nhu cầu nghiệp vụ.
+    // Convert each Row to a DTO according to business needs.
 }
 ~~~
 
-Ví dụ dùng các kiểu `PreparedStatement`, `BoundStatement`, `ResultSet`, `Row` của **Java driver 4.x**; cần import tương ứng và dùng một session được tái sử dụng. Câu CQL vẫn chịu chính các quy tắc partition/clustering đã giải thích.
+This example uses **Java driver 4.x** types (`PreparedStatement`, `BoundStatement`, `ResultSet`, `Row`); add the corresponding imports and reuse a shared session. The CQL statement remains subject to the exact same partition/clustering rules explained above.
 
-## 9. Những ngoại lệ và lỗi CQL thường gặp
+## 9. Common CQL Exceptions and Errors
 
-| Yêu cầu | Vấn đề thực tế | Hướng sửa |
+| Requirement | Actual Problem | Fix Direction |
 | --- | --- | --- |
-| Chỉ truyền `tenant_id` | Thiếu `event_day` của composite partition key | Xác định ngày hoặc tạo access pattern khác |
-| Chỉ lọc `event_id` | Thiếu partition và clustering prefix | Truy vấn bằng khóa đủ, hoặc lập bảng tra cứu theo ID nếu cần |
-| Có partition nhưng lọc `category` | Cột thường không thuộc primary key/index hiện có | Tạo bảng theo category hoặc cơ chế index phù hợp |
-| Điều kiện `event_id` khi bỏ `occurred_at` | Bỏ cột clustering trước | Thêm tiền tố bằng hoặc thiết kế lại bảng |
-| Range trên `occurred_at` rồi lọc thêm `event_id` | Không phải một dải clustering tuần tự đơn giản | Đổi cách truy vấn/paging, cân nhắc cấu trúc khóa |
-| `ORDER BY category` | Không phải clustering order | Thêm đường đọc/sắp xếp phù hợp trong schema hoặc giới hạn dữ liệu trước khi xử lý ứng dụng |
-| Dùng `LIMIT 50` và nghĩ có đủ mọi sự kiện | Cố ý chỉ lấy một phần | Cần hợp đồng rõ “top 50” hoặc paging thực sự |
-| Dùng `ALLOW FILTERING` vì thiếu partition | Có thể quét rộng và tốn tài nguyên | Thiết kế bảng theo truy vấn, không dùng làm mặc định |
-| Range thời gian bị đảo, hoặc khác ngày partition | Không đúng hợp đồng truy vấn | Validate đầu vào và quy ước timezone/ngày |
-| `CqlTemplate` query không có hàng | Kết quả thành công nhưng rỗng | Trả danh sách rỗng, không ném lỗi 404 vô điều kiện |
-| `ReadTimeout` / `Unavailable` | Không đủ phản hồi hoặc truy vấn thất bại | Xử lý ngoại lệ theo chính sách, không báo “không có dữ liệu” |
+| Passing only `tenant_id` | Missing `event_day` from composite partition key | Supply the day or build another access pattern |
+| Filtering only by `event_id` | Missing partition and clustering prefix | Query with the full key, or create an ID lookup table if needed |
+| Partition present, filtering by `category` | Regular column is not part of primary key/existing index | Create a category-keyed table or appropriate index mechanism |
+| `event_id` condition while omitting `occurred_at` | Skipped preceding clustering column | Add equality prefix or redesign table |
+| Range on `occurred_at` then filtering on `event_id` | Not a simple sequential clustering slice | Change query/paging approach, reconsider key structure |
+| `ORDER BY category` | Not the clustering order | Add an appropriate read/sort path in schema or bound data before application processing |
+| Using `LIMIT 50` thinking it covers all events | Deliberately fetches only a subset | Clarify contract as “top 50” or implement real paging |
+| Using `ALLOW FILTERING` due to missing partition | Can scan broadly and waste resources | Design tables per query, do not use as default |
+| Reversed time range, or mismatched partition day | Violates query contract | Validate inputs and timezone/day conventions |
+| `CqlTemplate` query returns zero rows | Valid successful empty result | Return an empty list, do not unconditionally throw 404 |
+| `ReadTimeout` / `Unavailable` | Insufficient replica responses or failed query | Handle exception per policy, do not report “no data” |
 
-Thông điệp lỗi cụ thể của Cassandra có thể thay đổi theo phiên bản và có thể nhắc đến `ALLOW FILTERING` hoặc không. Không viết logic ứng dụng dựa trên **chuỗi lỗi** để quyết định tự thêm `ALLOW FILTERING`; thay vào đó kiểm soát câu CQL theo loại truy vấn được hỗ trợ.
+Specific Cassandra error messages can vary by version and may or may not mention `ALLOW FILTERING`. Do not write application logic inspecting **error strings** to automatically append `ALLOW FILTERING`; instead, control CQL queries by supported query shapes.
 
-## 10. Paging, LIMIT và keyset: ba khái niệm khác nhau
+## 10. Paging, LIMIT, and Keyset: Three Distinct Concepts
 
-Cassandra hỗ trợ đọc kết quả theo **page** thông qua driver/paging state. Khi truy vấn có thể trả nhiều hàng, cần phân biệt:
+Cassandra supports reading results by **page** via driver/paging state. When a query can return many rows, distinguish:
 
-- **`LIMIT n`:** giới hạn **tổng số hàng của truy vấn**.
-- **Page size:** điều khiển số hàng driver yêu cầu xử lý/chuyển trong từng lượt fetch của một truy vấn.
-- **Paging state:** trạng thái tiếp tục từ trang trước; phải gắn với **cùng CQL và tham số**, và được quản lý an toàn khi đưa ra API.
+- **`LIMIT n`:** limits the **total number of rows for the query**.
+- **Page size:** controls how many rows the driver requests/transfers per fetch round-trip of a query.
+- **Paging state:** continuation state from the previous page; must stay paired with the **same CQL and parameters**, and be handled safely if exposed in an API.
 
-Ví dụ `LIMIT 50` không có nghĩa “mỗi trang 50 và còn trang 2 của mọi dữ liệu”; nếu muốn đọc nhiều hơn 50, cần tổ chức lại **hợp đồng truy vấn** và cách paging.
+For instance, `LIMIT 50` does not mean “50 rows per page with a page 2 for all data”; if you need more than 50 rows, reorganize the **query contract** and paging mechanism.
 
-### 10.1. Khoảng theo thời gian có thay cho paging state không?
+### 10.1. Can Time Ranges Replace Paging State?
 
-Không hoàn toàn. Một API có thể tiếp tục bằng **khóa cuối của trang trước** (keyset pagination) trong một số bảng, nhưng cần xử lý cặp clustering `(occurred_at, event_id)` một cách đúng đắn:
+Not completely. An API can continue using the **last key of the previous page** (keyset pagination) in some tables, but must handle the clustering pair `(occurred_at, event_id)` properly:
 
-1. Hai sự kiện có thể cùng `occurred_at`.
-2. Bảng có mixed clustering order `DESC` cho thời gian và `ASC` cho event ID.
-3. Một điều kiện đơn `occurred_at < lastTimestamp` **bỏ sót** các sự kiện trùng timestamp chưa trả.
-4. Điều kiện tuple hoặc kết hợp range cần tuân theo khả năng CQL và thứ tự clustering thực tế; không tự suy diễn từ toán học rằng mọi tổ hợp đều được server hỗ trợ.
+1. Two events can share the same `occurred_at`.
+2. The table has mixed clustering order: `DESC` for time and `ASC` for event ID.
+3. A single condition `occurred_at < lastTimestamp` **drops** unreturned events at the same timestamp.
+4. Tuple conditions or combined ranges must obey CQL capabilities and actual clustering order; do not assume mathematically that every combination is server-supported.
 
-Vì vậy, khi chỉ cần tiếp tục kết quả của cùng một truy vấn, thường **ưu tiên paging state của driver**. Nếu sản phẩm cần token bền vững, điều hướng ngẫu nhiên hoặc chống trùng giữa các phiên khi dữ liệu thay đổi, phải thiết kế cursor/API riêng với ràng buộc phù hợp, không chỉ truyền timestamp.
+Therefore, when simply continuing results of the same query, **prefer the driver's paging state**. If the product needs durable tokens, random navigation, or deduplication across sessions as data mutates, design a dedicated cursor/API with proper constraints instead of merely passing a timestamp.
 
-### 10.2. Khi nào danh sách rỗng là kết quả bình thường?
+### 10.2. When Is an Empty List a Normal Result?
 
-Với partition xác định, nếu không có sự kiện trong khoảng thời gian, CqlTemplate có thể trả `List<EventView>` rỗng. Đây không phải dấu hiệu Cassandra bị lỗi. Ngược lại, nếu query bị từ chối, timeout hoặc mapping `Row` thất bại, ứng dụng phải phân loại ngoại lệ đúng, không trả `[]` như thể truy vấn đã thành công.
+Given a valid partition, if there are no events in the time window, `CqlTemplate` can return an empty `List<EventView>`. This is not a sign that Cassandra failed. Conversely, if the query is rejected, times out, or `Row` mapping fails, the application must classify the exception properly rather than returning `[]` as though the query succeeded.
 
-## 11. Consistency và tác động của cluster tới kết quả khoảng
+## 11. Consistency and Cluster Effects on Range Results
 
-Một truy vấn CQL hợp lệ không bảo đảm mọi request luôn thành công hoặc mọi node luôn có dữ liệu giống hệt:
+A valid CQL query does not guarantee that every request always succeeds or that every node always holds identical data:
 
-- **Replication factor** xác định các replica của partition theo keyspace/topology.
-- **Consistency level** xác định yêu cầu phản hồi của các replica cho từng thao tác đọc/ghi.
-- Node lỗi, mạng chậm, tombstone và compaction có thể tác động độ trễ ngay cả khi `WHERE` hợp lệ.
-- Một lần đọc không thấy row chỉ là kết quả theo trạng thái và consistency của thời điểm đọc, không chứng minh row chưa từng tồn tại.
-- `WriteTimeout` của lần ghi trước có thể khiến kết quả thực tế chưa rõ; retry nghiệp vụ cần idempotency và cơ chế đối soát.
+- **Replication factor** determines partition replicas based on keyspace/topology.
+- **Consistency level** determines replica response requirements for each read/write operation.
+- Failed nodes, slow networks, tombstones, and compaction can affect latency even when `WHERE` is valid.
+- A read returning no row only reflects the state and consistency at read time; it does not prove a row never existed.
+- A `WriteTimeout` from a prior write can leave the actual state uncertain; business retries need idempotency and reconciliation mechanisms.
 
-Ví dụ với replication factor 3 tại một datacenter, `LOCAL_QUORUM` thường yêu cầu 2 replica đáp ứng theo quy tắc local quorum. Đây là lựa chọn consistency, **không sửa được** truy vấn thiếu partition key hoặc điều kiện clustering sai.
+For example, with replication factor 3 in a single datacenter, `LOCAL_QUORUM` typically requires 2 replicas to respond under local quorum rules. This is a consistency choice and **cannot fix** a query missing a partition key or having invalid clustering conditions.
 
-Khi đo hiệu năng, hãy xem độ trễ phân vị, số hàng/tombstone được đọc, kích thước partition, tải từng node và cách chọn coordinator, không chỉ nhìn vào việc CQL có trả về đủ 50 hàng hay không.
+When measuring performance, inspect percentile latencies, rows/tombstones read, partition sizes, per-node load, and coordinator selection—not just whether CQL returned 50 rows.
 
-## 12. Bài thực hành: phân loại truy vấn hợp lệ và không phù hợp
+## 12. Practice: Classifying Valid and Unsuitable Queries
 
-Chuẩn bị trên cluster thử nghiệm:
+Prepare on a test cluster:
 
-1. Tạo keyspace với replication phù hợp số node và định nghĩa `events_by_tenant_day` như phần 2.
-2. Sinh dữ liệu cho hai tenant trong hai ngày; trong một partition đặt nhiều sự kiện cùng `occurred_at` nhưng khác `event_id`.
-3. Ghi lại **partition key**, hai **clustering columns** và thứ tự sắp xếp đã định nghĩa.
-4. Dự đoán hiệu lực của từng truy vấn dưới đây trước khi chạy thử.
+1. Create a keyspace with replication suited to the node count and define `events_by_tenant_day` as in Section 2.
+2. Generate data for two tenants across two days; in one partition, insert multiple events with the same `occurred_at` but different `event_id` values.
+3. Write down the **partition key**, the two **clustering columns**, and the defined sort order.
+4. Predict the validity of each query below before executing it.
 
-### Truy vấn A — Một partition, giới hạn
+### Query A — Single Partition, Bounded
 
 ~~~sql
 SELECT event_id, occurred_at
@@ -526,9 +526,9 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 10;
 ~~~
 
-**Kỳ vọng:** hợp lệ theo đường đọc khóa; tối đa 10 hàng từ một partition.
+**Expected:** valid along the key read path; at most 10 rows from one partition.
 
-### Truy vấn B — Khoảng trong một partition
+### Query B — Range Within One Partition
 
 ~~~sql
 SELECT event_id, occurred_at
@@ -539,9 +539,9 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 50;
 ~~~
 
-**Kỳ vọng:** hợp lệ theo đường đọc khóa; chỉ xét một khoảng trên cột clustering đầu.
+**Expected:** valid along the key read path; evaluates a single range on the first clustering column.
 
-### Truy vấn C — Bỏ thiếu event_day
+### Query C — Missing event_day
 
 ~~~sql
 SELECT event_id
@@ -549,9 +549,9 @@ FROM events_by_tenant_day
 WHERE tenant_id = ? AND occurred_at >= ?;
 ~~~
 
-**Kỳ vọng:** không định vị partition theo composite key, không phải truy vấn phù hợp với bảng này. Giải thích vì sao không nên chỉ thêm `ALLOW FILTERING`.
+**Expected:** does not locate a partition by composite key; unsuitable for this table. Explain why you should not simply add `ALLOW FILTERING`.
 
-### Truy vấn D — Chỉ lọc cột thường
+### Query D — Filtering Only on a Regular Column
 
 ~~~sql
 SELECT event_id
@@ -559,9 +559,9 @@ FROM events_by_tenant_day
 WHERE category = ?;
 ~~~
 
-**Kỳ vọng:** không có đường đọc từ primary key; cần schema/index khác nếu đây là yêu cầu quan trọng.
+**Expected:** no primary-key read path; requires another schema/index if this is an important requirement.
 
-### Truy vấn E — Lọc clustering không theo tiền tố
+### Query E — Filtering Clustering Without Prefix
 
 ~~~sql
 SELECT event_id
@@ -570,9 +570,9 @@ WHERE tenant_id = ? AND event_day = ?
   AND event_id = ?;
 ~~~
 
-**Kỳ vọng:** không phải dạng truy vấn hiệu quả dựa trên clustering key của bảng, vì thiếu `occurred_at` đứng trước.
+**Expected:** not an efficient query based on the table's clustering key because `occurred_at` before it is missing.
 
-### Truy vấn F — Equality prefix rồi range
+### Query F — Equality Prefix Then Range
 
 ~~~sql
 SELECT event_id
@@ -582,9 +582,9 @@ WHERE tenant_id = ? AND event_day = ?
   AND event_id > ?;
 ~~~
 
-**Kỳ vọng:** hợp lệ theo khóa; cố định cột clustering thứ nhất rồi dùng range ở cột thứ hai.
+**Expected:** valid by key; fixes the first clustering column and applies a range to the second.
 
-### Truy vấn G — ORDER BY không theo clustering
+### Query G — ORDER BY Not Following Clustering
 
 ~~~sql
 SELECT event_id, category
@@ -593,60 +593,60 @@ WHERE tenant_id = ? AND event_day = ?
 ORDER BY category ASC;
 ~~~
 
-**Kỳ vọng:** không được phép sắp xếp tùy ý theo cột thường. Cần thiết kế lại bảng/đường đọc.
+**Expected:** arbitrary sorting by a regular column is not allowed. Requires redesigning the table/read path.
 
-**Sau khi thử**, ghi lại với mỗi câu: có định vị partition không; clustering prefix có đúng không; dữ liệu tối đa có thể trả là bao nhiêu; server trả kết quả hay lỗi; có cách thiết kế bảng khác tốt hơn không.
+**After testing**, record for each query: whether it locates a partition; whether the clustering prefix is valid; the maximum rows that could be returned; whether the server returns results or an error; and whether a better table design exists.
 
-## 13. Bài thực hành CqlTemplate và kiểm thử tích hợp
+## 13. CqlTemplate and Integration Testing Practice
 
-**Yêu cầu:** viết một service trả tối đa 50 sự kiện trong khoảng thời gian được chọn của một tenant/ngày, sử dụng `CqlTemplate`.
+**Requirement:** write a service returning at most 50 events within a selected time range for a tenant/day, using `CqlTemplate`.
 
-Các bước:
+Steps:
 
-1. Định nghĩa DTO `EventView` và lớp `EventReadService` như ở phần 8.
-2. Cấu hình `CqlSession` đến Cassandra thử nghiệm và chọn đúng keyspace/local datacenter.
-3. Truyền tham số `UUID`, `LocalDate`, `Instant` qua bind markers. Không tự nối giá trị vào chuỗi CQL.
-4. Ghi 3 sự kiện nằm trong khoảng, 2 sự kiện ngoài khoảng nhưng cùng partition, 1 sự kiện ở ngày khác.
-5. Kiểm tra service trả đúng 3 sự kiện trong khoảng; thử khoảng không có dữ liệu và xác nhận danh sách rỗng.
-6. Thử các giá trị ở đúng ranh giới: sự kiện ở `fromInclusive` được lấy, sự kiện ở `toExclusive` bị loại.
-7. Tạo hai sự kiện trùng thời điểm, quan sát tie-break bằng `event_id` theo thứ tự bảng.
-8. Gửi khoảng đảo đầu/cuối, xác nhận validation từ chối trước khi phát truy vấn.
-9. Thử CQL thiếu `event_day`; ghi lại lỗi server và giải thích tại sao lỗi không nằm ở RowMapper.
-10. Quan sát độ trễ với partition lớn hơn; kiểm tra khả năng giới hạn số hàng, data size và paging thay vì thêm `ALLOW FILTERING`.
+1. Define the `EventView` DTO and `EventReadService` class as in Section 8.
+2. Configure `CqlSession` pointing to the test Cassandra cluster and select the proper keyspace/local datacenter.
+3. Pass `UUID`, `LocalDate`, and `Instant` parameters through bind markers. Do not concatenate values into CQL strings.
+4. Write 3 events inside the range, 2 events outside the range in the same partition, and 1 event on a different day.
+5. Verify the service returns the exact 3 events in range; test an empty range and confirm an empty list is returned.
+6. Test boundary values: an event at `fromInclusive` is included, an event at `toExclusive` is excluded.
+7. Create two events at the exact same timestamp and observe tie-breaking by `event_id` in table order.
+8. Pass an inverted start/end range and confirm validation rejects it before issuing a query.
+9. Try CQL omitting `event_day`; record the server error and explain why the error is not in `RowMapper`.
+10. Observe latency with a larger partition; examine bounding row counts, data size, and paging instead of adding `ALLOW FILTERING`.
 
-**Khi dùng test tích hợp**, cần xác minh trên đúng phiên bản Cassandra/Spring Data: API `CqlTemplate`, kiểu codec cho `LocalDate`/`Instant`, cách ánh xạ `Row`, và việc schema đã được chuẩn bị. Không chạy bài thử gây tải lớn trên cluster đang phục vụ người dùng.
+**When running integration tests**, verify against your exact Cassandra/Spring Data versions: `CqlTemplate` APIs, codecs for `LocalDate`/`Instant`, `Row` mapping, and schema preparation. Do not run heavy load tests against a production cluster serving live users.
 
-## 14. Các hiểu nhầm cần tránh
+## 14. Misconceptions to Avoid
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Chỉ cần tenant_id là đã đủ partition key tổng hợp.” | Phải biết cả `tenant_id` và `event_day` để định vị một partition của bảng mẫu |
-| “Clustering columns có thể lọc độc lập như mọi cột SQL.” | Truy vấn khóa chuẩn sử dụng tiền tố theo thứ tự clustering đã khai báo |
-| “Khoảng thời gian không cần partition key.” | Range trên clustering chỉ hữu ích sau khi đã định vị partition |
-| “Thêm ALLOW FILTERING là đã tối ưu.” | Có thể phải quét/lọc diện rộng và chi phí tăng theo dữ liệu |
-| “LIMIT 50 đồng nghĩa phân trang 50 hàng cho đến hết.” | LIMIT giới hạn tổng kết quả; paging state và page size là khái niệm khác |
-| “Có ORDER BY thì sắp xếp toàn cluster.” | ORDER BY dựa trên clustering, không tạo global sort tùy ý trên mọi partition |
-| “CqlTemplate tự sửa CQL không hợp lệ.” | Template truyền câu CQL tới Cassandra và ánh xạ kết quả; quy tắc khóa vẫn giữ nguyên |
-| “RowMapper rỗng nghĩa là timeout.” | Không có hàng là kết quả hợp lệ; timeout là lỗi |
-| “Khóa timestamp đủ cho cursor trong mọi bảng.” | Nhiều hàng có thể trùng timestamp, cần xét toàn bộ clustering key |
-| “Consistency level mạnh biến truy vấn scan thành lookup nhanh.” | Consistency và cấu trúc truy vấn là hai vấn đề khác nhau |
+| “`tenant_id` alone suffices for the composite partition key.” | Both `tenant_id` and `event_day` are required to locate a partition in the sample table |
+| “Clustering columns can be filtered independently like any SQL column.” | Standard key queries use a prefix in declared clustering order |
+| “Time ranges do not need a partition key.” | Clustering ranges are only useful after locating the partition |
+| “Adding ALLOW FILTERING optimizes the query.” | It can scan/filter broadly with cost growing alongside data volume |
+| “LIMIT 50 means paginating 50 rows until the end.” | LIMIT caps total results; paging state and page size are separate concepts |
+| “Having ORDER BY sorts across the entire cluster.” | ORDER BY relies on clustering, not arbitrary global sorting across partitions |
+| “CqlTemplate automatically fixes invalid CQL.” | The template forwards CQL to Cassandra and maps results; key rules remain unchanged |
+| “An empty RowMapper result means a timeout.” | Zero rows is a valid result; timeout is an error |
+| “A timestamp key works as a cursor in every table.” | Multiple rows can share a timestamp; the entire clustering key must be considered |
+| “Strong consistency turns a scan query into a fast lookup.” | Consistency and query structure are separate concerns |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao `WHERE tenant_id = ?` không đủ để định vị partition của `events_by_tenant_day`?
-2. Khác biệt giữa partition key và clustering key trong việc định vị/ràng buộc dữ liệu là gì?
-3. Với `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, cách dùng hợp lệ của `occurred_at` và `event_id` trong `WHERE` là gì?
-4. Vì sao `occurred_at >= ? AND occurred_at < ?` thường dễ chia cửa sổ hơn dùng hai đầu mút đóng?
-5. Tại sao điều kiện `event_id = ?` một mình không phải access pattern phù hợp với bảng sự kiện?
-6. Điều kiện nào phải có trước khi dùng range trên clustering column thứ hai?
-7. Tại sao `ORDER BY category` không tương đương sắp xếp theo clustering?
-8. Khi nào truy vấn nhiều ngày đòi hỏi một bảng/đường đọc khác thay vì chỉ bổ sung `IN`?
-9. `ALLOW FILTERING` giải quyết cú pháp hay đảm bảo hiệu năng? Vì sao?
-10. Vai trò của `CqlTemplate` khác `CassandraTemplate` và `CqlSession` như thế nào?
-11. Vì sao phải dùng bind parameters với UUID, ngày và timestamp?
-12. `LIMIT`, page size và paging state khác nhau ở đâu?
-13. Vì sao dùng `occurred_at < lastTimestamp` để lấy trang tiếp có thể bỏ sót sự kiện?
-14. Một truy vấn hợp lệ trả 0 hàng có ý nghĩa gì, và khác lỗi `ReadTimeout` thế nào?
-15. Khi kiểm thử truy vấn, vì sao cần đối chiếu đúng partition key, DDL, clustering order, consistency level và kích thước dữ liệu?
+1. Why is `WHERE tenant_id = ?` insufficient to locate a partition in `events_by_tenant_day`?
+2. What is the difference between the partition key and clustering key in locating/constraining data?
+3. Given `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, what are the valid uses of `occurred_at` and `event_id` in `WHERE`?
+4. Why is `occurred_at >= ? AND occurred_at < ?` usually easier for splitting windows than closed endpoints?
+5. Why is `event_id = ?` alone not a suitable access pattern for the events table?
+6. What condition must hold before applying a range on the second clustering column?
+7. Why is `ORDER BY category` not equivalent to sorting by clustering?
+8. When does a multi-day query require another table/read path rather than simply adding `IN`?
+9. Does `ALLOW FILTERING` address syntax or guarantee performance? Why?
+10. How does `CqlTemplate`'s role differ from `CassandraTemplate` and `CqlSession`?
+11. Why must bind parameters be used for UUIDs, dates, and timestamps?
+12. How do `LIMIT`, page size, and paging state differ?
+13. Why can using `occurred_at < lastTimestamp` to fetch the next page miss events?
+14. What does a valid query returning 0 rows mean, and how does it differ from a `ReadTimeout` error?
+15. When testing queries, why must you verify the exact partition key, DDL, clustering order, consistency level, and data size?
 
-**Ghi nhớ:** khi truy vấn trực tiếp theo primary key của Cassandra, hãy **xác định đủ các thành phần partition key bằng điều kiện phù hợp**, sau đó áp dụng **tiền tố clustering theo thứ tự**, dùng equality trước range và giới hạn kết quả. `CqlTemplate` giúp viết CQL rõ ràng và bind tham số, nhưng không thay đổi cách Cassandra phân bố dữ liệu. Thiết kế truy vấn đúng khóa, kiểm chứng trên schema thật và lựa chọn paging/consistency phù hợp là nền tảng cho ứng dụng Spring Data Cassandra có thể mở rộng.
+**Remember:** When querying directly by Cassandra's primary key, **specify all partition key components with valid conditions**, then apply a **clustering prefix in order**, using equality before ranges and bounding results. `CqlTemplate` helps write clean CQL and bind parameters, but does not alter how Cassandra distributes data. Designing queries with proper keys, verifying against real schemas, and choosing suitable paging/consistency are the foundation for scalable Spring Data Cassandra applications.

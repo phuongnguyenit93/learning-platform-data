@@ -1,119 +1,119 @@
-# Đọc thông điệp bằng findByConversationId
+# Reading Messages with findByConversationId
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong một trợ lý AI có bộ nhớ, người dùng có thể hỏi liên tiếp: "Tôi đang học Spring Boot" rồi "Hãy gợi ý phần tiếp theo". Ứng dụng cần biết các thông điệp trước đó thuộc cuộc trò chuyện nào và lấy chúng từ nơi lưu trữ.
+In a memory-enabled AI assistant, a user may ask sequentially: "I am learning Spring Boot" and then "Suggest the next step". The application needs to know which conversation the previous messages belong to and retrieve them from storage.
 
-Ở Spring AI, **ChatMemoryRepository** đảm nhiệm việc lưu và truy xuất thông điệp theo **conversation ID**. Phương thức trọng tâm của bài này là:
+In Spring AI, **ChatMemoryRepository** is responsible for storing and retrieving messages by **conversation ID**. The focal method of this lesson is:
 
 ~~~java
 List<Message> findByConversationId(String conversationId);
 ~~~
 
-Sau khi học, bạn sẽ:
+After completing this lesson, you will be able to:
 
-- Phân biệt **ChatMemoryRepository** (tầng lưu trữ) với **ChatMemory** (chính sách quản lý bộ nhớ) và **Advisor** (đưa lịch sử vào yêu cầu ChatClient).
-- Dùng đúng phương thức **findByConversationId** để đọc danh sách **Message** của một cuộc trò chuyện.
-- Tự tạo dữ liệu, đọc lại, kiểm tra thứ tự và so sánh với cuộc trò chuyện có ID khác.
-- Hiểu quan hệ giữa **saveAll**, **findByConversationId**, **deleteByConversationId** và **findConversationIds**.
-- Nhận biết vì sao dữ liệu được đọc từ repository có thể khác toàn bộ lịch sử người dùng từng nhìn thấy.
-- Thiết kế thao tác đọc an toàn trong ứng dụng nhiều người dùng, chú ý quyền riêng tư, chi phí và tính nhất quán.
+- Distinguish **ChatMemoryRepository** (the storage layer) from **ChatMemory** (the memory management policy) and the **Advisor** (which injects history into `ChatClient` requests).
+- Correctly use **findByConversationId** to read the list of **Message** objects for a conversation.
+- Create data, read it back, verify ordering, and compare against a conversation with a different ID.
+- Understand the relationship between **saveAll**, **findByConversationId**, **deleteByConversationId**, and **findConversationIds**.
+- Recognize why data read from the repository may differ from the full history the user has ever seen.
+- Design safe read operations in a multi-user application, paying attention to privacy, cost, and consistency.
 
-Bài thuộc chương **Kho lưu trữ** của module **SPRING_AI_MEMORY_ADVISORS**. Phạm vi chính là khả năng đọc dữ liệu đã được lưu; kết nối bộ nhớ với ChatClient và Vector Store được giới thiệu để thấy dữ liệu sẽ được dùng ở đâu.
+This lesson belongs to the **Persistence** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. Its main scope is reading persisted data; connecting memory to `ChatClient` and `Vector Store` is shown so you can see where the data will be used.
 
-> **Lưu ý phiên bản:** Các ví dụ dùng hệ API **ChatMemory/ChatMemoryRepository** của Spring AI 1.x, trong đó `findByConversationId` được định nghĩa rõ ràng. Theo tài liệu Spring AI hiện hành, hệ API này được đánh dấu deprecated từ **2.1.0** và đang được thay thế bằng **Session Memory**. Khi triển khai dự án mới trên phiên bản mới, cần đối chiếu hướng dẫn migration thay vì mặc định hai API có cùng hợp đồng.
+> **Version note:** The examples use Spring AI 1.x's **ChatMemory/ChatMemoryRepository** API, where `findByConversationId` is explicitly defined. According to current Spring AI documentation, this API is marked deprecated starting in **2.1.0** and is being replaced by **Session Memory**. When starting a new project on a newer version, consult the migration guide rather than assuming both APIs share the exact same contract.
 
-## 2. ChatMemoryRepository nằm ở đâu trong luồng hội thoại?
+## 2. Where Does ChatMemoryRepository Sit in the Conversation Flow?
 
-Một luồng phổ biến gồm ba lớp trách nhiệm:
+A typical flow consists of three layers of responsibility:
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng<br/>Gửi câu hỏi + conversation ID"] --> C["ChatClient"]
+    U["User<br/>Sends question + conversation ID"] --> C["ChatClient"]
     C --> A["MessageChatMemoryAdvisor"]
-    A --> M["ChatMemory<br/>Quản lý cửa sổ/chiến lược bộ nhớ"]
-    M --> R["ChatMemoryRepository<br/>Lưu và đọc danh sách Message"]
-    R <--> DB[("In-memory / JDBC / kho lưu trữ khác")]
+    A --> M["ChatMemory<br/>Manages window/memory strategy"]
+    M --> R["ChatMemoryRepository<br/>Saves and reads Message list"]
+    R <--> DB[("In-memory / JDBC / other storage")]
     M --> A
-    A --> L["Chat Model<br/>Nhận ngữ cảnh và tạo trả lời"]
+    A --> L["Chat Model<br/>Receives context and generates response"]
     L --> A
     A --> C
     C --> U
 ~~~
 
-**ChatMemoryRepository** cung cấp thao tác đọc và ghi vào kho dữ liệu. Nó không tự quyết định lịch sử nào nên xuất hiện trong prompt và không tự gọi mô hình.
+**ChatMemoryRepository** provides read and write operations to the data store. It does not decide which history should appear in the prompt and does not call the model itself.
 
-**ChatMemory**, ví dụ `MessageWindowChatMemory`, triển khai chiến lược bộ nhớ. Nó có thể giới hạn số thông điệp được giữ, đồng thời dùng repository để lưu kết quả.
+**ChatMemory**, such as `MessageWindowChatMemory`, implements the memory strategy. It can limit the number of retained messages while using the repository to store the result.
 
-**MessageChatMemoryAdvisor** tích hợp ChatMemory vào luồng gọi **ChatClient**. Khi gọi chat ở cùng một conversation ID, Advisor có thể đọc lịch sử và bổ sung vào ngữ cảnh mô hình. Việc gọi riêng `repository.findByConversationId(id)` chỉ **trả dữ liệu cho code Java**; bản thân thao tác đọc này không làm cho mô hình nhớ điều gì.
+**MessageChatMemoryAdvisor** integrates `ChatMemory` into the **ChatClient** call flow. When chatting under the same conversation ID, the Advisor can read history and add it to the model context. Calling `repository.findByConversationId(id)` on its own only **returns data to Java code**; that read operation itself does not make the model remember anything.
 
-### Các phương thức cơ bản của ChatMemoryRepository
+### Basic Methods of ChatMemoryRepository
 
-Ở API Spring AI 1.x, interface có các thao tác sau:
+In the Spring AI 1.x API, the interface provides the following operations:
 
-| Phương thức | Trả về | Ý nghĩa |
+| Method | Return | Meaning |
 |---|---|---|
-| `findByConversationId(id)` | `List<Message>` | Đọc thông điệp thuộc conversation ID được chỉ định |
-| `saveAll(id, messages)` | `void` | **Thay thế** toàn bộ danh sách thông điệp hiện có của ID bằng danh sách cung cấp |
-| `deleteByConversationId(id)` | `void` | Xóa các thông điệp của conversation ID |
-| `findConversationIds()` | `List<String>` | Liệt kê các conversation ID mà repository quản lý |
+| `findByConversationId(id)` | `List<Message>` | Reads messages belonging to the specified conversation ID |
+| `saveAll(id, messages)` | `void` | **Replaces** the entire existing message list for the ID with the supplied list |
+| `deleteByConversationId(id)` | `void` | Deletes the messages of the conversation ID |
+| `findConversationIds()` | `List<String>` | Lists the conversation IDs managed by the repository |
 
-**Điểm quan trọng:** `saveAll` không có nghĩa "append thêm một message". Trong hợp đồng API, nó **thay thế** những thông điệp hiện có của cuộc trò chuyện. Nếu tự gọi với danh sách chỉ chứa message mới, bạn có thể làm mất lịch sử cũ trong repository.
+**Important point:** `saveAll` does not mean "append one new message." In the API contract, it **replaces** the existing messages of the conversation. If you call it yourself with a list containing only the new message, you can lose older history in the repository.
 
-## 3. Hợp đồng của findByConversationId
+## 3. The Contract of findByConversationId
 
-Chữ ký:
+Signature:
 
 ~~~java
 List<Message> messages = repository.findByConversationId(conversationId);
 ~~~
 
-Trong đó:
+Where:
 
-- **repository**: một đối tượng triển khai `ChatMemoryRepository`.
-- **conversationId**: `String` dùng để xác định chính xác cuộc trò chuyện muốn đọc.
-- **messages**: danh sách các đối tượng thuộc giao diện `org.springframework.ai.chat.messages.Message`. Ví dụ phổ biến là `UserMessage`, `AssistantMessage`, `SystemMessage`.
+- **repository**: an object implementing `ChatMemoryRepository`.
+- **conversationId**: a `String` identifying the exact conversation to read.
+- **messages**: a list of objects implementing `org.springframework.ai.chat.messages.Message`. Common examples are `UserMessage`, `AssistantMessage`, and `SystemMessage`.
 
-Đây là thao tác **đọc**: nó không tạo câu trả lời từ mô hình, không tự thêm thông điệp và không tự tóm tắt lịch sử.
+This is a **read** operation: it does not generate a model reply, does not append messages, and does not summarize history.
 
-### Conversation ID là ranh giới truy xuất
+### Conversation ID as the Retrieval Boundary
 
 ~~~text
 Repository
 ├─ conversation-id = "java-001"
-│  ├─ UserMessage("Tôi học Spring Boot")
-│  └─ AssistantMessage("Ta bắt đầu từ dependency injection")
+│  ├─ UserMessage("I am learning Spring Boot")
+│  └─ AssistantMessage("Let's start with dependency injection")
 └─ conversation-id = "java-002"
-   ├─ UserMessage("Tôi học PostgreSQL")
-   └─ AssistantMessage("Ta bắt đầu từ SQL cơ bản")
+   ├─ UserMessage("I am learning PostgreSQL")
+   └─ AssistantMessage("Let's start with basic SQL")
 ~~~
 
-Nếu gọi:
+If you call:
 
 ~~~java
 repository.findByConversationId("java-001");
 ~~~
 
-thì mục tiêu là đọc các thông điệp được lưu dưới khóa `java-001`, không phải thông điệp của `java-002`.
+then the goal is to read the messages stored under key `java-001`, not the messages of `java-002`.
 
-Trong ứng dụng thật, ID phải được gắn với chủ sở hữu ở phía máy chủ; API repository **không tự xác thực người gọi**. Nếu một người biết ID của cuộc trò chuyện khác, việc ứng dụng cho phép họ truyền ID đó trực tiếp vào repository có thể làm lộ dữ liệu.
+In a real application, IDs must be bound to an owner on the server side; the repository API **does not authenticate the caller**. If someone knows another conversation's ID, allowing them to pass that ID directly into the repository can leak data.
 
-### Nếu chưa có thông điệp thì sao?
+### What If There Are No Messages Yet?
 
-Với triển khai `InMemoryChatMemoryRepository`, một ID chưa được lưu sẽ cho kết quả danh sách rỗng. Ở tầng nghiệp vụ, hãy kiểm tra `isEmpty()` trước khi hiển thị.
+With `InMemoryChatMemoryRepository`, an unsaved ID returns an empty list. At the business layer, check `isEmpty()` before rendering.
 
 ~~~java
-List<Message> messages = repository.findByConversationId("chua-co-du-lieu");
+List<Message> messages = repository.findByConversationId("no-data-yet");
 if (messages.isEmpty()) {
-    System.out.println("Chưa có thông điệp được lưu cho cuộc trò chuyện này.");
+    System.out.println("No messages saved for this conversation yet.");
 }
 ~~~
 
-**Danh sách rỗng không chứng minh ID hợp lệ hoặc người gọi có quyền truy cập**; nó chỉ cho biết lần đọc không trả về thông điệp.
+**An empty list does not prove the ID is valid or that the caller is authorized**; it only indicates that the read returned no messages.
 
-## 4. Thực hành 1: ghi dữ liệu mẫu rồi đọc bằng findByConversationId
+## 4. Hands-On 1: Writing Sample Data and Reading with findByConversationId
 
-Để tách việc truy xuất dữ liệu khỏi hành vi của mô hình AI, ví dụ đầu tiên chỉ dùng repository trong bộ nhớ tiến trình. Không cần API key, model hay mạng.
+To isolate data retrieval from AI model behavior, the first example uses only an in-process repository. No API key, model, or network is needed.
 
 ~~~java
 import java.util.List;
@@ -132,23 +132,23 @@ public class RepositoryReadDemo {
         String javaConversation = "java-learning-001";
         String sqlConversation = "sql-learning-002";
 
-        // saveAll thay thế toàn bộ danh sách thông điệp của mỗi ID.
+        // saveAll replaces the entire message list for each ID.
         repository.saveAll(javaConversation, List.of(
-            new UserMessage("Tôi đang học Spring Boot."),
-            new AssistantMessage("Hãy tìm hiểu dependency injection trước."),
-            new UserMessage("Tôi học 30 phút mỗi ngày.")
+            new UserMessage("I am learning Spring Boot."),
+            new AssistantMessage("Start by understanding dependency injection."),
+            new UserMessage("I study 30 minutes every day.")
         ));
 
         repository.saveAll(sqlConversation, List.of(
-            new UserMessage("Tôi đang học PostgreSQL."),
-            new AssistantMessage("Ta có thể bắt đầu với SELECT.")
+            new UserMessage("I am learning PostgreSQL."),
+            new AssistantMessage("We can begin with SELECT.")
         ));
 
-        // Chỉ đọc các thông điệp của cuộc trò chuyện Java.
+        // Read only the Java conversation's messages.
         List<Message> javaMessages =
             repository.findByConversationId(javaConversation);
 
-        System.out.println("Số thông điệp Java: " + javaMessages.size());
+        System.out.println("Java message count: " + javaMessages.size());
         for (Message message : javaMessages) {
             System.out.println(message.getMessageType()
                 + ": " + message.getText());
@@ -157,40 +157,40 @@ public class RepositoryReadDemo {
         List<Message> sqlMessages =
             repository.findByConversationId(sqlConversation);
 
-        System.out.println("Số thông điệp SQL: " + sqlMessages.size());
+        System.out.println("SQL message count: " + sqlMessages.size());
     }
 }
 ~~~
 
-**Kết quả kỳ vọng** khi dùng `InMemoryChatMemoryRepository` với dữ liệu trên:
+**Expected output** when using `InMemoryChatMemoryRepository` with the data above:
 
 ~~~text
-Số thông điệp Java: 3
-USER: Tôi đang học Spring Boot.
-ASSISTANT: Hãy tìm hiểu dependency injection trước.
-USER: Tôi học 30 phút mỗi ngày.
-Số thông điệp SQL: 2
+Java message count: 3
+USER: I am learning Spring Boot.
+ASSISTANT: Start by understanding dependency injection.
+USER: I study 30 minutes every day.
+SQL message count: 2
 ~~~
 
-Điều cần quan sát:
+What to observe:
 
-1. `findByConversationId(javaConversation)` trả về **ba** thông điệp đã lưu cho ID Java.
-2. Danh sách giữ thông tin về **loại thông điệp** qua `getMessageType()` và nội dung văn bản qua `getText()`.
-3. Lời gọi đọc ID SQL trả về hai thông điệp khác; việc dùng chung một repository không làm trộn hai cuộc trò chuyện.
-4. Ở ví dụ này, danh sách Java chưa tạo thành hai lượt hỏi đáp hoàn chỉnh vì thông điệp cuối là `UserMessage`. Repository lưu **message**, không bắt buộc mỗi lượt phải có đủ cặp User/Assistant.
+1. `findByConversationId(javaConversation)` returns **three** messages saved for the Java ID.
+2. The list preserves each **message type** via `getMessageType()` and text content via `getText()`.
+3. Reading the SQL ID returns two different messages; sharing one repository does not mix the two conversations.
+4. In this example, the Java list does not yet form two complete Q&A turns because the last message is a `UserMessage`. The repository stores **messages**, without requiring every turn to have a full User/Assistant pair.
 
-**Cẩn trọng khi ghi log:** việc in toàn bộ `getText()` chỉ phù hợp với dữ liệu giả lập hoặc môi trường học tập; trong dịch vụ thật, nội dung có thể chứa thông tin nhạy cảm.
+**Logging caution:** printing full `getText()` values is only appropriate for mock data or learning environments; in real services, content may contain sensitive information.
 
-## 5. Thực hành 2: phân biệt đọc, ghi thay thế và xóa
+## 5. Hands-On 2: Distinguishing Read, Replace-Write, and Delete
 
-Một lỗi phổ biến là gọi `saveAll` với đúng một thông điệp mới rồi tưởng repository sẽ nối vào lịch sử cũ.
+A common mistake is calling `saveAll` with just one new message and assuming the repository will append it to the old history.
 
-Giả sử repository đang có ba thông điệp của `java-learning-001`, tiếp tục thao tác:
+Suppose the repository currently holds three messages for `java-learning-001`; continue with:
 
 ~~~java
-// Ví dụ nối tiếp Thực hành 1, dùng cùng repository và javaConversation.
+// Continuing Hands-On 1, using the same repository and javaConversation.
 repository.saveAll(javaConversation, List.of(
-    new UserMessage("Tôi sẽ chuyển sang học Java Streams.")
+    new UserMessage("I will switch to learning Java Streams.")
 ));
 
 List<Message> afterReplace =
@@ -198,12 +198,12 @@ List<Message> afterReplace =
 
 System.out.println(afterReplace.size()); // 1
 System.out.println(afterReplace.get(0).getText());
-// Tôi sẽ chuyển sang học Java Streams.
+// I will switch to learning Java Streams.
 ~~~
 
-**Vì sao chỉ còn một message?** Vì `saveAll` **thay thế** danh sách cũ bằng danh sách mới. Nếu cần thao tác thêm thông điệp theo chính sách bộ nhớ, hãy làm việc qua **ChatMemory.add(...)** thay vì tự giả định `saveAll` là append.
+**Why is only one message left?** Because `saveAll` **replaces** the old list with the new list. If you need to append messages under a memory policy, work through **ChatMemory.add(...)** rather than assuming `saveAll` appends.
 
-Thao tác xóa:
+Delete operation:
 
 ~~~java
 repository.deleteByConversationId(javaConversation);
@@ -211,18 +211,18 @@ repository.deleteByConversationId(javaConversation);
 List<Message> afterDelete =
     repository.findByConversationId(javaConversation);
 
-System.out.println(afterDelete.isEmpty()); // true với InMemoryChatMemoryRepository
+System.out.println(afterDelete.isEmpty()); // true with InMemoryChatMemoryRepository
 ~~~
 
-Một số lưu ý:
+Some notes:
 
-- `findConversationIds()` dùng để tìm danh sách ID, nhưng không đồng nghĩa đó là danh sách **được phép hiển thị cho bất kỳ người dùng nào**.
-- Đọc danh sách thông điệp không đảm bảo có một **bản sao lịch sử đầy đủ vĩnh viễn**. Nếu ChatMemory đã cắt bớt khi lưu, repository chỉ còn dữ liệu mà chiến lược bộ nhớ quyết định lưu.
-- Gọi `saveAll` từ nhiều luồng xử lý đồng thời có thể gây xung đột theo kiểu ghi thay thế. Ứng dụng cần chính sách đồng bộ hoặc kiểm soát phiên bản khi cho phép cập nhật đồng thời cùng ID.
+- `findConversationIds()` is used to retrieve the list of IDs, which does not mean it is a list **safe to show to any user**.
+- Reading the message list does not guarantee a **permanent full copy of history**. If `ChatMemory` trimmed messages on save, the repository only holds the data the memory strategy decided to keep.
+- Calling `saveAll` from multiple concurrent threads can cause overwrite conflicts due to replacement semantics. The application needs synchronization or version control if concurrent updates to the same ID are allowed.
 
-## 6. Thực hành 3: đọc dữ liệu do ChatMemory quản lý
+## 6. Hands-On 3: Reading Data Managed by ChatMemory
 
-Trong ứng dụng Spring AI, thông điệp thường được ghi qua `ChatMemory` chứ không thao tác trực tiếp với repository. Ví dụ sau dùng chung một repository cho cả **MessageWindowChatMemory** và thao tác kiểm tra dữ liệu đã lưu.
+In a Spring AI application, messages are typically written through `ChatMemory` rather than manipulating the repository directly. The following example shares one repository between **MessageWindowChatMemory** and inspecting persisted data.
 
 ~~~java
 import java.util.List;
@@ -245,48 +245,48 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 String conversationId = "learning-plan-001";
 
 memory.add(conversationId, List.of(
-    new UserMessage("Tôi có 45 phút học Java mỗi tối."),
-    new AssistantMessage("Tôi sẽ gợi ý kế hoạch phù hợp.")
+    new UserMessage("I have 45 minutes to study Java every evening."),
+    new AssistantMessage("I will suggest an appropriate plan.")
 ));
 
-// Đọc qua giao diện quản lý bộ nhớ.
+// Read through the memory management interface.
 List<Message> viaMemory = memory.get(conversationId);
 
-// Đọc trực tiếp thông điệp đã lưu trong repository.
+// Read messages stored in the repository directly.
 List<Message> viaRepository =
     repository.findByConversationId(conversationId);
 
-System.out.println("Qua ChatMemory: " + viaMemory.size());
-System.out.println("Qua repository: " + viaRepository.size());
+System.out.println("Via ChatMemory: " + viaMemory.size());
+System.out.println("Via repository: " + viaRepository.size());
 ~~~
 
-Trong ví dụ đơn giản này, cả hai lần đọc đều có thể trả về hai thông điệp. Hai API vẫn có **ý nghĩa khác nhau**:
+In this simple example, both reads return two messages. Still, the two APIs have **different meanings**:
 
-| API | Trách nhiệm | Dùng khi nào? |
+| API | Responsibility | When to Use? |
 |---|---|---|
-| `memory.get(conversationId)` | Đọc thông điệp dưới góc nhìn của **chiến lược bộ nhớ** | Khi xây dựng ngữ cảnh cho mô hình hoặc logic dựa trên bộ nhớ |
-| `repository.findByConversationId(conversationId)` | Đọc trực tiếp danh sách **đã được lưu ở repository** | Khi kiểm tra kho lưu trữ hoặc xây tính năng đọc dữ liệu có kiểm soát |
+| `memory.get(conversationId)` | Reads messages from the perspective of the **memory strategy** | When building model context or memory-driven logic |
+| `repository.findByConversationId(conversationId)` | Directly reads the list **stored in the repository** | When inspecting the store or building controlled data-read features |
 
-Nếu dùng `MessageWindowChatMemory`, các message cũ có thể đã bị loại trong lúc cập nhật bộ nhớ. Đọc trực tiếp repository **không có nghĩa vượt qua được chính sách cắt cửa sổ để lấy lại lịch sử đã bị xóa khỏi kho**.
+When using `MessageWindowChatMemory`, older messages may already have been evicted during memory updates. Reading the repository directly **does not bypass the window eviction policy to recover history already deleted from the store**.
 
-Ví dụ: một trợ lý lưu thông điệp với `maxMessages(10)`, sau đó trò chuyện hàng trăm lượt. Danh sách trả về có thể chỉ là phần lịch sử đang được duy trì, không phải hàng trăm lượt đầy đủ.
+For example, an assistant stores messages with `maxMessages(10)` and then chats for hundreds of turns. The returned list may only be the currently retained portion of history, not all hundreds of turns.
 
-## 7. Đọc repository sau khi dùng ChatClient và Advisor
+## 7. Reading the Repository After Using ChatClient and Advisor
 
-Ở trường hợp ChatClient được cấu hình `MessageChatMemoryAdvisor`, Advisor lấy và cập nhật thông điệp qua `ChatMemory` tương ứng. Repository vẫn có thể được đọc sau lời gọi để kiểm tra nội dung đã ghi.
+When `ChatClient` is configured with `MessageChatMemoryAdvisor`, the Advisor retrieves and updates messages via the corresponding `ChatMemory`. The repository can still be read after the call to verify what was written.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 
-// Giả sử chatModel đã được cấu hình và memory dùng chung repository ở mục 6.
+// Assume chatModel is configured and memory shares the repository from Section 6.
 ChatClient client = ChatClient.builder(chatModel)
     .defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())
     .build();
 
 String answer = client.prompt()
-    .user("Tôi có bao nhiêu phút học Java mỗi tối?")
+    .user("How many minutes do I study Java each evening?")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
@@ -294,133 +294,132 @@ String answer = client.prompt()
 List<Message> saved =
     repository.findByConversationId(conversationId);
 
-System.out.println("Số message đang lưu: " + saved.size());
+System.out.println("Saved message count: " + saved.size());
 ~~~
 
-Ở đây:
+Here:
 
-- `ChatClient` gửi câu hỏi mới đến mô hình.
-- `MessageChatMemoryAdvisor` dùng **conversation ID** để liên hệ với `ChatMemory`.
-- `ChatMemory` sử dụng repository đã cấu hình để quản lý dữ liệu.
-- `findByConversationId` chỉ **kiểm tra dữ liệu sau thao tác**; nó không tự gọi lại mô hình.
+- `ChatClient` sends the new question to the model.
+- `MessageChatMemoryAdvisor` uses the **conversation ID** to interact with `ChatMemory`.
+- `ChatMemory` uses the configured repository to manage the data.
+- `findByConversationId` only **inspects data after the operation**; it does not call the model again.
 
-**Cần dùng cùng repository và đúng conversation ID.** Nếu bạn tạo một `new InMemoryChatMemoryRepository()` độc lập để đọc sau lời gọi, đối tượng mới không chia sẻ dữ liệu đang ở repository cũ.
+**Use the same repository and the right conversation ID.** If you instantiate a separate `new InMemoryChatMemoryRepository()` to read after the call, the new instance will not share data with the old repository.
 
-Bộ nhớ hội thoại cho mô hình không đồng nghĩa với hồ sơ lịch sử dùng để hiển thị UI, audit hoặc thống kê. Nếu cần bản ghi đầy đủ, nên thiết kế một **kho lưu lịch sử riêng** thay vì phụ thuộc vào repository có chính sách loại bớt message.
+Conversational memory for the model is not the same as a history log used for UI display, auditing, or analytics. If a full record is needed, design a **separate history store** rather than relying on a repository subject to message eviction policies.
 
-## 8. Đọc từ bộ nhớ tiến trình và từ kho lưu bền vững
+## 8. Reading from Process Memory vs. a Persistent Store
 
-Phương thức `findByConversationId` là một phần của interface chung. Triển khai repository quyết định dữ liệu đến từ đâu.
+The `findByConversationId` method is part of a shared interface. The repository implementation determines where the data comes from.
 
-| Kiểu lưu trữ | Đặc điểm đọc | Trường hợp phù hợp |
+| Storage Type | Read Characteristics | Suitable Use Case |
 |---|---|---|
-| `InMemoryChatMemoryRepository` | Đọc từ dữ liệu trong RAM của tiến trình hiện tại | Demo, bài tập, thử nghiệm đơn giản |
-| `JdbcChatMemoryRepository` | Đọc dữ liệu từ cơ sở dữ liệu quan hệ qua JDBC | Ứng dụng cần lưu bền vững và chia sẻ qua nhiều lần khởi động |
-| Repository dùng MongoDB, Cassandra hoặc Neo4j | Đọc từ kho tương ứng, tùy module và phiên bản Spring AI | Khi ứng dụng đã chọn công nghệ dữ liệu đó |
+| `InMemoryChatMemoryRepository` | Reads from RAM of the current process | Demos, exercises, simple experiments |
+| `JdbcChatMemoryRepository` | Reads data from a relational database via JDBC | Apps needing durable storage and sharing across restarts |
+| Repository using MongoDB, Cassandra, or Neo4j | Reads from the respective store, depending on Spring AI module and version | When the application has already chosen that data technology |
 
-Ở repository trong RAM, việc tạo một đối tượng mới hoặc khởi động lại ứng dụng thường không khôi phục được hội thoại cũ. Với cơ sở dữ liệu bền vững, khả năng khôi phục còn phụ thuộc kết nối, schema, giao dịch, chính sách lưu dữ liệu và chiến lược ChatMemory.
+In a RAM repository, creating a new object or restarting the application generally does not restore old conversations. With a persistent database, recovery also depends on connectivity, schema, transactions, data retention policies, and the `ChatMemory` strategy.
 
-**Thứ tự thông điệp quan trọng.** LLM cần đọc lịch sử theo thứ tự từ cũ đến mới. Với `JdbcChatMemoryRepository` trong tài liệu hiện hành, thông điệp được truy xuất theo thứ tự tăng dần của thứ tự lưu; tuy nhiên khi đổi triển khai hoặc dùng repository tự viết, hãy kiểm tra và duy trì rõ quy tắc sắp xếp.
+**Message ordering matters.** LLMs need to read history in oldest-to-newest order. With `JdbcChatMemoryRepository` in current documentation, messages are retrieved in ascending storage order; however, when switching implementations or writing a custom repository, explicitly verify and maintain the sorting rule.
 
-Ngoài ra, khả năng lưu **tool call** và các loại message chuyên biệt có thể khác nhau giữa repository và phiên bản. Không nên kết luận "đã lưu" chỉ từ việc Advisor xử lý thành công. Hãy kiểm tra danh sách thực sự nhận được từ `findByConversationId` trong kịch bản ứng dụng.
+Additionally, support for storing **tool calls** and specialized message types can vary across repositories and versions. Never conclude "it was saved" solely because the Advisor ran without error. Verify the actual list returned by `findByConversationId` in your application scenario.
 
-## 9. Quyền riêng tư, phân quyền và tính nhất quán khi đọc lịch sử
+## 9. Privacy, Authorization, and Consistency When Reading History
 
-Đọc lịch sử hội thoại có vẻ chỉ là thao tác truy vấn, nhưng dữ liệu có thể gồm email, số điện thoại, nội dung tài liệu nội bộ, hoặc chỉ dẫn dành riêng cho người dùng. Vì vậy, API đọc lịch sử phải có ranh giới bảo mật rõ ràng.
+Reading conversation history may look like a simple query operation, yet the data can include emails, phone numbers, internal document excerpts, or user-specific instructions. Therefore, history-reading APIs must enforce strict security boundaries.
 
-### 9.1. Xác thực và kiểm tra quyền sở hữu trước khi đọc
+### 9.1. Authenticate and Check Ownership Before Reading
 
-Giả sử client gửi request:
+Suppose a client sends a request:
 
 ~~~http
 GET /api/conversations/learning-plan-001/messages
 Authorization: Bearer <access-token>
 ~~~
 
-Luồng xử lý hợp lý ở phía server là:
+A sound server-side flow is:
 
-1. Xác thực người gọi.
-2. Kiểm tra conversation ID thuộc người dùng hoặc người dùng có quyền truy cập.
-3. Chỉ khi được phép, gọi `repository.findByConversationId(conversationId)`.
-4. Chuyển dữ liệu sang DTO cần hiển thị; không gửi bừa metadata hoặc nội dung nhạy cảm.
-5. Áp dụng giới hạn số kết quả, hạn chế log nội dung và chính sách lưu/xóa.
+1. Authenticate the caller.
+2. Verify that the conversation ID belongs to the user or that the user has access permission.
+3. Only when permitted, call `repository.findByConversationId(conversationId)`.
+4. Map the data into a display DTO; do not blindly return internal metadata or sensitive content.
+5. Enforce result size limits, restrict content logging, and apply retention/deletion policies.
 
 ~~~text
-Request + người dùng đã xác thực
+Request + authenticated user
     │
     ▼
-Kiểm tra quyền trên conversation ID
-    ├── Không được phép → Từ chối truy cập
-    └── Được phép
+Check permission on conversation ID
+    ├── Unauthorized → Deny access
+    └── Authorized
           │
           ▼
 repository.findByConversationId(id)
           │
           ▼
-Lọc trường + trả dữ liệu được phép hiển thị
+Filter fields + return permitted display data
 ~~~
 
-**Không dùng conversation ID làm token truy cập bí mật.** Việc sinh ID khó đoán giúp giảm nguy cơ dò quét, nhưng không thay cho kiểm tra quyền.
+**Do not treat a conversation ID as a secret access token.** Generating hard-to-guess IDs reduces enumeration risk, but never replaces authorization checks.
 
-### 9.2. Tránh trộn dữ liệu giữa người dùng
+### 9.2. Prevent Cross-User Data Mixing
 
-Một lỗi nguy hiểm là dùng chung ID cố định như `"default"` cho toàn bộ khách hàng. Khi đó các cuộc trò chuyện có thể đọc hoặc ghi vào cùng một luồng. Hãy tạo ID riêng cho từng cuộc trò chuyện, ràng buộc nó với danh tính/phiên ở server và xác minh phân quyền ở mọi thao tác.
+A dangerous bug is sharing a hardcoded ID such as `"default"` across all customers. Different conversations could then read from or write to the same stream. Generate a dedicated ID per conversation, bind it to the server-side identity/session, and verify authorization on every operation.
 
-### 9.3. Quan sát dữ liệu mà không làm lộ nội dung
+### 9.3. Observe Data Without Exposing Content
 
-Khi debug, ưu tiên log các trường như số message, loại message, ID truy vết đã được che hoặc băm phù hợp, thời gian truy vấn và trạng thái lỗi. Tránh in toàn văn `Message.getText()` của người dùng lên log tập trung.
+When debugging, prefer logging fields such as message count, message types, properly masked or hashed trace IDs, query duration, and error status. Avoid printing users' full verbatim `Message.getText()` to centralized logs.
 
-Nếu ứng dụng lưu nội dung hội thoại vào cả ChatMemoryRepository và Vector Store, thao tác xóa lịch sử có thể cần xử lý thêm các bản nhúng, bản tóm tắt, cache hoặc bản ghi bổ trợ. Xóa một nơi lưu không tự động xóa dữ liệu ở các hệ thống khác.
+If the application stores conversation content in both `ChatMemoryRepository` and a `Vector Store`, clearing history may require also handling embeddings, summaries, caches, or auxiliary records. Deleting from one store does not automatically delete data in other systems.
 
-### 9.4. Đọc dữ liệu trong môi trường nhiều request đồng thời
+### 9.4. Reading Data Under Concurrent Requests
 
-Hai request cùng thao tác `saveAll` cho một ID có thể khiến lần ghi cuối thay thế kết quả của lần trước. Các thao tác đọc và ghi đồng thời cần chính sách đồng bộ phù hợp, nhất là với tác vụ streaming hoặc nhiều worker cập nhật cùng một cuộc trò chuyện.
+Two requests calling `saveAll` on the same ID can cause the later write to overwrite the earlier one's result. Concurrent reads and writes need an appropriate synchronization strategy, especially with streaming tasks or multiple workers updating the same conversation.
 
-Đừng giả định hai lần đọc liên tiếp luôn trả về nội dung giống nhau khi có request đang ghi hoặc cơ chế hết hạn dữ liệu.
+Do not assume two consecutive reads always return identical contents while writes or data expiration mechanisms are active.
 
-## 10. Lỗi thường gặp và cách kiểm tra
+## 10. Common Errors and How to Verify
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `findByConversationId` trả về danh sách rỗng | Sai ID, chưa ghi dữ liệu, lịch sử bị xóa, đang đọc repository khác | So khớp ID và đối tượng repository; kiểm tra đường ghi |
-| Đọc được ít message hơn kỳ vọng | `MessageWindowChatMemory` đã loại thông điệp cũ; `saveAll` đã ghi thay thế | Kiểm tra maxMessages, các lần ghi và dữ liệu còn lại |
-| Lịch sử của người dùng A xuất hiện ở B | Dùng trùng ID hoặc thiếu kiểm tra quyền | Sinh ID theo conversation, gắn owner và kiểm tra phân quyền |
-| Đọc sau restart không còn dữ liệu | Dùng repository trong RAM | Chuyển sang repository lưu bền vững nếu nghiệp vụ cần |
-| Trình tự hiển thị sai | Repository tùy biến không duy trì thứ tự, hoặc UI sắp xếp không đúng | Kiểm tra thứ tự từ cũ đến mới và quy tắc timestamp/sequence |
-| Mô hình không nhớ dù repository có dữ liệu | ChatClient không dùng đúng Advisor/ChatMemory/conversation ID | Kiểm tra cấu hình Advisor và dữ liệu thực được đưa vào prompt |
+| `findByConversationId` returns an empty list | Wrong ID, no data written yet, history deleted, reading a different repository | Match IDs and repository instances; inspect the write path |
+| Fewer messages read than expected | `MessageWindowChatMemory` evicted older messages; `saveAll` overwrote history | Inspect `maxMessages`, write calls, and remaining stored data |
+| User A's history appears in User B's view | Shared ID or missing authorization check | Generate per-conversation IDs, bind owners, and enforce authorization |
+| No data left after restart | Using an in-memory repository | Switch to a persistent repository if required by the business case |
+| Incorrect display order | Custom repository does not preserve order, or UI sorts incorrectly | Check oldest-to-newest ordering and timestamp/sequence rules |
+| Model forgets despite repository having data | `ChatClient` lacks the right Advisor/ChatMemory/conversation ID | Inspect Advisor configuration and actual prompt payload |
 
-Lưu ý: Một API trả về `List<Message>` không mặc nhiên cung cấp phân trang, bộ lọc theo ngày hay truy vấn trên nội dung. Khi số lượng dữ liệu lớn, có thể cần xây repository mở rộng hoặc hệ lưu lịch sử chuyên biệt để đáp ứng nghiệp vụ.
+Note: An API returning `List<Message>` does not inherently provide pagination, date filtering, or content search. At large data volumes, you may need an extended repository or a specialized history store to meet business requirements.
 
-## 11. Bài tập ứng dụng
+## 11. Practice Exercise
 
-Xây dựng một dịch vụ nhỏ ghi và đọc lịch sử học tập cho hai người dùng khác nhau. Không cần gọi mô hình ở bước đầu.
+Build a small service that writes and reads study history for two different users. No model call is required in the initial steps.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo một `ChatMemoryRepository` dùng RAM và hai conversation ID riêng.
-2. Dùng `saveAll` để lưu ba message cho cuộc trò chuyện A và hai message cho B.
-3. Gọi `findByConversationId(A)` và `findByConversationId(B)` để xác nhận số lượng, vai trò và nội dung không bị trộn.
-4. Tạo danh sách mới gồm một message, gọi `saveAll(A, newMessages)` rồi quan sát danh sách A thay đổi từ ba xuống một message.
-5. Gọi `deleteByConversationId(B)` rồi kiểm tra kết quả đọc B.
-6. Kết nối `MessageWindowChatMemory` với repository, đặt `maxMessages` nhỏ và thêm nhiều message để so sánh những gì `memory.get` và `repository.findByConversationId` đọc được.
-7. Giả lập tình huống người dùng A yêu cầu đọc ID của B: bổ sung kiểm tra quyền trước khi gọi repository.
+1. Create an in-memory `ChatMemoryRepository` and two distinct conversation IDs.
+2. Use `saveAll` to store three messages for conversation A and two messages for B.
+3. Call `findByConversationId(A)` and `findByConversationId(B)` to verify counts, roles, and that contents are not mixed.
+4. Create a new list with one message, call `saveAll(A, newMessages)`, and observe list A change from three down to one message.
+5. Call `deleteByConversationId(B)` and check the result of reading B.
+6. Connect `MessageWindowChatMemory` to the repository, set a small `maxMessages`, and add multiple messages to compare what `memory.get` and `repository.findByConversationId` read.
+7. Simulate User A requesting to read B's ID: add an authorization check before calling the repository.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-- `findByConversationId` trả về đối tượng gì? Phương thức đó có tự gọi ChatClient không?
-- Vì sao `saveAll(id, List.of(newMessage))` có thể làm mất các message cũ?
-- Vì sao `ChatMemoryRepository` không nên được coi là nguồn bảo đảm lưu **toàn bộ** transcript khi ứng dụng dùng cửa sổ thông điệp?
-- Làm thế nào để kiểm tra một API đọc lịch sử không làm lộ dữ liệu giữa hai người dùng?
-- Trong ứng dụng cần nhớ dữ kiện lâu dài bằng Vector Store, việc đọc message từ ChatMemoryRepository có tự động thực hiện truy vấn vector không?
+- What object does `findByConversationId` return? Does that method call `ChatClient` on its own?
+- Why can `saveAll(id, List.of(newMessage))` lose older messages?
+- Why should `ChatMemoryRepository` not be treated as a guaranteed store of the **entire** transcript when the application uses a message window?
+- How can you test that a history-reading API does not leak data between two users?
+- In an application that remembers long-term facts with a Vector Store, does reading messages from `ChatMemoryRepository` automatically run a vector query?
 
-## 12. Tổng kết
+## 12. Summary
 
-**`ChatMemoryRepository.findByConversationId(conversationId)` là thao tác đọc `List<Message>` đã được lưu cho một conversation ID cụ thể.** Nó giúp kiểm tra và truy xuất dữ liệu hội thoại, nhưng không tự quản lý prompt hoặc cung cấp ký ức cho mô hình.
+**`ChatMemoryRepository.findByConversationId(conversationId)` is a read operation returning the `List<Message>` stored for a specific conversation ID.** It helps inspect and retrieve conversation data, but does not manage prompts or supply memory to the model by itself.
 
-Trong Spring AI, **ChatMemory** đảm nhiệm chiến lược giữ thông điệp, **ChatMemoryRepository** phụ trách lưu/truy xuất và **MessageChatMemoryAdvisor** giúp ChatClient sử dụng bộ nhớ đúng lúc. `saveAll` thay thế danh sách hiện có; chính sách cửa sổ có thể làm mất phần lịch sử cũ trong repository. Khi đưa chức năng đọc lịch sử vào sản phẩm, cần kiểm soát conversation ID, quyền truy cập, lựa chọn kho lưu bền vững, tính nhất quán dữ liệu, chi phí và chính sách xóa.
+In Spring AI, **ChatMemory** handles the message retention strategy, **ChatMemoryRepository** handles storage/retrieval, and **MessageChatMemoryAdvisor** helps `ChatClient` use memory at the right time. `saveAll` replaces the existing list; a window policy can drop older history from the repository. When bringing history-reading features to production, control conversation IDs, access permissions, persistent storage choices, data consistency, cost, and deletion policies.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI 1.1.4 API — ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/1.1.4/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): chữ ký và hợp đồng của bốn phương thức repository.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): cơ chế ChatMemory, repository, Advisor, cấu hình lưu trữ và hướng dẫn chuyển sang Session Memory trên các phiên bản mới.
-
+- [Spring AI 1.1.4 API — ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/1.1.4/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): signatures and contracts of the four repository methods.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): ChatMemory mechanics, repository, Advisor, storage configuration, and migration guidance to Session Memory in newer versions.

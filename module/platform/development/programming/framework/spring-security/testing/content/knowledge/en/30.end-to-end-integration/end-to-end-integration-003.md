@@ -1,57 +1,57 @@
-# Đăng nhập, nhận phiên hoặc token rồi truy cập tài nguyên
+# Logging In, Receiving a Session or Token, and Accessing Resources
 
-Một bài kiểm thử chỉ gọi `GET /api/me` với `@WithMockUser` hoặc `with(jwt())` rồi nhận HTTP 200 chứng minh **phân quyền với một danh tính đã được giả lập**. Nó chưa chứng minh rằng ứng dụng có thể nhận credentials, đăng nhập, trả phiên hoặc token cho client và dùng bằng chứng xác thực đó ở **request tiếp theo**.
+A test that merely calls `GET /api/me` with `@WithMockUser` or `with(jwt())` and receives HTTP 200 proves **authorization with an already-mocked identity**. It does not prove that the application can accept credentials, authenticate a user, return a session or token to the client, and use that authentication proof on the **next request**.
 
-Đó chính là mục tiêu của chương **Tích hợp đầu cuối** trong module `SPRING_SECURITY_TESTING`: kết nối nhiều request thành một **hành trình xác thực và truy cập tài nguyên**. Trên Servlet ta có thể dùng `MockMvc` để chạy filter chain và controller trong bộ nhớ, hoặc dùng `WebTestClient.bindToServer()` để gửi HTTP qua mạng. Với ứng dụng WebFlux, `WebTestClient` cũng là công cụ trung tâm, nhưng phải phân biệt mock-server và live-server.
+That is the goal of the **End-to-End Integration** chapter in the `SPRING_SECURITY_TESTING` module: chaining multiple requests into an **authentication and resource-access journey**. On Servlet applications, we can use `MockMvc` to run the filter chain and controller in memory, or `WebTestClient.bindToServer()` to send HTTP over the network. For WebFlux applications, `WebTestClient` is also the central tool, though mock-server and live-server modes must be distinguished.
 
-Bài học tập trung vào hai dạng bằng chứng đăng nhập phổ biến:
+This lesson focuses on two common forms of login proof:
 
-- **Session cookie:** Client gửi username/password đến endpoint đăng nhập; server xác thực, lưu ngữ cảnh trong phiên và cấp cookie. Những request sau gửi lại cookie để truy cập tài nguyên được bảo vệ.
-- **Bearer access token:** Client lấy token qua cơ chế phát hành phù hợp; ở những request sau, client gửi `Authorization: Bearer ...`. Resource server xác minh token hoặc introspection rồi quyết định quyền.
+- **Session cookie:** The client sends username/password to the login endpoint; the server authenticates, stores the context in a session, and issues a cookie. Subsequent requests send the cookie back to access protected resources.
+- **Bearer access token:** The client obtains a token via the appropriate issuance mechanism; on subsequent requests, the client sends `Authorization: Bearer ...`. The resource server verifies or introspects the token before making authorization decisions.
 
-Cần test cả **hành vi thành công** và **những chỗ phải bị từ chối**: chưa đăng nhập, sai credentials, thiếu CSRF, cookie không hợp lệ, token sai/hết hạn, đủ xác thực nhưng thiếu authority và logout/thu hồi.
+Both **success behavior** and **cases that must be rejected** need to be tested: unauthenticated access, wrong credentials, missing CSRF, invalid cookies, invalid/expired tokens, authenticated users lacking authority, and logout/revocation.
 
-> **Điểm mấu chốt:** Một hành trình tích hợp không được giả định request thứ hai đã xác thực chỉ vì request thứ nhất trả 200 hay 302. Phải chứng minh **cookie hoặc token được lấy từ phản hồi phù hợp, được gửi lại ở request mới, và được filter chain chấp nhận**.
+> **Key point:** An integration journey must never assume the second request is authenticated simply because the first request returned 200 or 302. You must prove that **the cookie or token was extracted from the appropriate response, sent back in a new request, and accepted by the filter chain**.
 
-## 1. Xác định “đầu cuối” đến đâu trước khi viết test
+## 1. Define How Far "End-to-End" Goes Before Writing Tests
 
-Từ “end-to-end” thường được dùng cho nhiều phạm vi. Hãy ghi rõ **ranh giới thực thi** trong tên và mô tả test.
+The term "end-to-end" is used for many scopes. Explicitly state the **execution boundary** in test names and descriptions.
 
-| Tầng kiểm thử | Cách thực thi | Thành phần được kiểm tra | Điều chưa chứng minh |
+| Test layer | How it executes | Components tested | What is not proven |
 | --- | --- | --- | --- |
-| Authorization test bằng helper | `MockMvc.with(user())`, `with(jwt())` hoặc `WebTestClient.mutateWith(mockUser())` | Controller, method security, URL rules với principal giả | Credentials, session issuance, token validation |
-| Servlet integration trong bộ nhớ | `@SpringBootTest + @AutoConfigureMockMvc` | Spring MVC, Servlet filters, authentication provider, session logic | Kết nối socket, TLS, reverse proxy, browser cookie policy |
-| WebFlux integration trong bộ nhớ | `bindToApplicationContext(...).apply(springSecurity())` | WebFilter chain, handler và Reactive security | Kết nối HTTP thật |
-| Live HTTP integration | `@SpringBootTest(RANDOM_PORT)` + `bindToServer()` | Server đang chạy, HTTP headers, cookies, filters, controllers | Hạ tầng production chưa được đưa vào môi trường test |
-| Browser/IdP end-to-end | Browser automation + IdP test hoặc môi trường kiểm thử | Redirect, cookies, OAuth2/OIDC callback, frontend và hạ tầng nằm trong tuyến | Chính sách ở production nếu dùng môi trường khác |
+| Helper-based authorization test | `MockMvc.with(user())`, `with(jwt())`, or `WebTestClient.mutateWith(mockUser())` | Controller, method security, URL rules with a mock principal | Credentials, session issuance, token validation |
+| In-memory Servlet integration | `@SpringBootTest + @AutoConfigureMockMvc` | Spring MVC, Servlet filters, authentication provider, session logic | Socket connection, TLS, reverse proxy, browser cookie policy |
+| In-memory WebFlux integration | `bindToApplicationContext(...).apply(springSecurity())` | WebFilter chain, handlers, and Reactive security | Real HTTP connection |
+| Live HTTP integration | `@SpringBootTest(RANDOM_PORT)` + `bindToServer()` | Running server, HTTP headers, cookies, filters, controllers | Production infrastructure excluded from the test environment |
+| Browser/IdP end-to-end | Browser automation + test IdP or staging environment | Redirects, cookies, OAuth2/OIDC callbacks, frontend, and inline infrastructure | Production policies if using a different environment |
 
-Một bài `MockMvc` chạy đầy đủ filter chain là **integration test hợp lệ**, dù không có TCP. Nhưng không nên ghi “đã kiểm thử cookie qua trình duyệt và TLS” nếu chỉ gọi `.session(mockSession)`. Ngược lại, một HTTP test kết nối tới embedded server không tự xác minh hành vi `SameSite` của browser thật, vì test client có thể chủ động gửi mọi cookie.
+A `MockMvc` test running the full filter chain is a **valid integration test**, even without TCP. However, you should not claim "tested cookies through browser and TLS" if you only called `.session(mockSession)`. Conversely, an HTTP test connecting to an embedded server does not automatically verify a real browser's `SameSite` behavior, because the test client can explicitly send any cookie.
 
-### 1.1. Định nghĩa bằng chứng thành công
+### 1.1. Defining proof of success
 
-Với **session**, cần có quan hệ:
+For **sessions**, the causal chain requires:
 
-1. Bắt đầu chưa xác thực → tài nguyên được bảo vệ từ chối hoặc chuyển đến login.
-2. Lấy CSRF token và session ban đầu nếu server yêu cầu.
-3. Gửi credentials hợp lệ qua login endpoint.
-4. Nhận kết quả thành công và session/cookie tương ứng.
-5. Gửi **request mới** với session/cookie đã cấp → đọc tài nguyên được bảo vệ dưới đúng người dùng.
-6. Người dùng đó truy cập tài nguyên vượt quyền → bị từ chối.
-7. Sau logout, session cũ không còn được coi là phiên đã đăng nhập.
+1. Start unauthenticated → the protected resource rejects or redirects to login.
+2. Fetch CSRF token and initial session if required by the server.
+3. Submit valid credentials to the login endpoint.
+4. Receive a success result and corresponding session/cookie.
+5. Send a **new request** with the issued session/cookie → read the protected resource as the right user.
+6. That same user accesses an over-privileged resource → rejected.
+7. After logout, the old session is no longer treated as logged in.
 
-Với **token**, cần có quan hệ:
+For **tokens**, the causal chain requires:
 
-1. Gửi credentials hoặc hoàn thành flow cấp token theo thiết kế.
-2. Nhận token từ response, không tự dựng authentication trực tiếp trong request.
-3. Gửi `Authorization: Bearer <token>` ở request mới.
-4. Resource server xác minh token và tạo principal/authorities.
-5. Token thiếu/sai/bị sửa/hết hạn → bị từ chối; token hợp lệ nhưng thiếu scope → bị từ chối vì không đủ quyền.
+1. Submit credentials or complete the token-issuance flow by design.
+2. Receive the token from the response, rather than injecting authentication directly into the request.
+3. Send `Authorization: Bearer <token>` on a new request.
+4. The resource server verifies the token and builds the principal/authorities.
+5. Missing/invalid/tampered/expired token → rejected; valid token lacking scope → rejected for insufficient authority.
 
-Các quan hệ giữa request là trọng tâm, không phải chỉ đếm số assertion HTTP 200.
+The causal relationship between requests is the core focus, not merely counting HTTP 200 assertions.
 
-## 2. Hai hành trình xác thực khác nhau
+## 2. Two Different Authentication Journeys
 
-### 2.1. Form login và session
+### 2.1. Form login and session
 
 ```mermaid
 sequenceDiagram
@@ -60,25 +60,25 @@ sequenceDiagram
     participant M as AuthenticationManager
     participant S as HttpSession / SecurityContext
     participant A as Controller
-    C->>F: GET /api/me (không cookie)
-    F-->>C: 302 /login (hoặc 401 theo entry point)
+    C->>F: GET /api/me (no cookie)
+    F-->>C: 302 /login (or 401 per entry point)
     C->>F: GET /csrf
-    F->>S: Tạo session và CSRF token (khi cần)
+    F->>S: Create session and CSRF token (when needed)
     F-->>C: CSRF token + Set-Cookie session
     C->>F: POST /login + credentials + CSRF + session cookie
     F->>M: authenticate(username, password)
-    M-->>F: Principal đã xác thực
-    F->>S: Lưu SecurityContext, xử lý session fixation
-    F-->>C: Redirect thành công + Set-Cookie nếu đổi ID
-    C->>F: GET /api/me + cookie phiên sau login
-    F->>S: Nạp SecurityContext
-    F->>A: Request của Alice
+    M-->>F: Authenticated principal
+    F->>S: Save SecurityContext, handle session fixation
+    F-->>C: Success redirect + Set-Cookie if ID changed
+    C->>F: GET /api/me + post-login session cookie
+    F->>S: Load SecurityContext
+    F->>A: Request as Alice
     A-->>C: 200 {"name":"alice"}
 ```
 
-Tại đây cookie thường chỉ mang **session identifier**; authentication nằm ở server-side session hoặc nơi lưu session được cấu hình. Cookie không phải một mật khẩu hay bản sao trực tiếp của `Authentication`.
+Here, the cookie typically only carries a **session identifier**; the authentication lives in the server-side session or configured session store. A cookie is neither a password nor a direct copy of `Authentication`.
 
-### 2.2. Phát hành và dùng Bearer token
+### 2.2. Issuing and using a Bearer token
 
 ```mermaid
 sequenceDiagram
@@ -87,25 +87,25 @@ sequenceDiagram
     participant R as Resource Server
     participant D as JwtDecoder / Introspector
     participant A as API Controller
-    C->>I: Gửi credentials hoặc OAuth2 authorization flow
-    I->>I: Xác thực và quyết định claims/scope
+    C->>I: Send credentials or OAuth2 authorization flow
+    I->>I: Authenticate and determine claims/scope
     I-->>C: access_token + token_type=Bearer
     C->>R: GET /api/me, Authorization: Bearer token
-    R->>D: Xác minh JWT hoặc introspect opaque token
-    D-->>R: Principal và authorities hợp lệ
-    R->>A: Request đã xác thực
+    R->>D: Verify JWT or introspect opaque token
+    D-->>R: Valid principal and authorities
+    R->>A: Authenticated request
     A-->>C: 200 {"name":"alice"}
-    C->>R: GET /api/admin với token thiếu scope
+    C->>R: GET /api/admin with token missing scope
     R-->>C: 403 Forbidden
 ```
 
-Ở dạng Bearer token, **request thứ hai không cần session login** nếu API được cấu hình stateless. Điều quan trọng là token được **kiểm tra lại ở resource server**. Nếu chỉ dùng `with(jwt())` hoặc `mockJwt()`, bước decoder có thể bị bỏ qua theo chủ đích của helper.
+With Bearer tokens, **the second request does not need a login session** if the API is configured as stateless. What matters is that the token is **re-verified at the resource server**. Using only `with(jwt())` or `mockJwt()` intentionally bypasses the decoder step.
 
-## 3. Ứng dụng Servlet minh họa form login có session
+## 3. Servlet Sample App Demonstrating Session-Based Form Login
 
-Phần này là một ứng dụng Spring Boot Servlet **độc lập**. Phần JWT ở phía sau là một ứng dụng demo khác để tránh trộn cấu hình session/form login với stateless Bearer resource server trong cùng một `SecurityFilterChain`.
+This section is an **independent** Spring Boot Servlet application. The JWT section later is a separate demo app to avoid mixing session/form login configuration with a stateless Bearer resource server inside a single `SecurityFilterChain`.
 
-Với Spring Boot 3.x/Spring Security 6.x, các dependency cơ bản:
+With Spring Boot 3.x/Spring Security 6.x, basic dependencies:
 
 ```groovy
 dependencies {
@@ -115,14 +115,14 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.security:spring-security-test'
 
-    // Chỉ cần cho bài test HTTP live dùng WebTestClient trên MVC app:
+    // Only needed for live HTTP tests using WebTestClient on an MVC app:
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux'
 }
 ```
 
-Khi `spring-boot-starter-web` và WebFlux cùng có mặt, Spring Boot thường chọn MVC nếu không đặt web application type khác. Nếu cần bảo đảm một bài test đang dùng Servlet, hãy kiểm tra cấu hình dự án thay vì suy ra chỉ từ sự hiện diện của `WebTestClient`.
+When both `spring-boot-starter-web` and WebFlux are present, Spring Boot typically chooses MVC unless another web application type is specified. If you need to ensure a test uses Servlet, check the project configuration rather than inferring it solely from the presence of `WebTestClient`.
 
-### 3.1. Cấu hình bảo mật và user fixture
+### 3.1. Security configuration and user fixtures
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -178,11 +178,11 @@ class SessionDemoSecurityConfig {
 }
 ```
 
-Các password trong ví dụ chỉ là fixture. Cấu hình giữ nguyên **CSRF protection mặc định** cho form login. `/api/admin` yêu cầu role `ADMIN`, còn `/api/me` yêu cầu authentication. Một Alice đăng nhập thành công vẫn phải bị 403 khi vào `/api/admin`.
+Passwords in the example are fixtures only. The configuration preserves **default CSRF protection** for form login. `/api/admin` requires role `ADMIN`, while `/api/me` requires authentication. An authenticated Alice must still receive 403 when accessing `/api/admin`.
 
-Không tắt CSRF cho toàn ứng dụng chỉ để tiện test form login. Client browser cần gửi token CSRF và cookie thuộc **cùng session** nếu repository đang gắn token với session.
+Do not disable CSRF application-wide just for convenience in form login tests. The browser client must send the CSRF token and cookie belonging to the **same session** if the repository binds the token to the session.
 
-### 3.2. Controller kiểm tra danh tính và cung cấp CSRF token cho test
+### 3.2. Controller verifying identity and providing a CSRF token for tests
 
 ```java
 import java.util.Map;
@@ -211,7 +211,7 @@ class SessionDemoController {
         return "admin-only";
     }
 
-    // Chỉ dùng làm fixture cho ví dụ HTTP login trong môi trường test.
+    // Only used as a fixture for the HTTP login example in the test environment.
     @GetMapping("/csrf")
     Map<String, String> csrf(HttpServletRequest request) {
         CsrfToken token = (CsrfToken) request.getAttribute(
@@ -225,13 +225,13 @@ class SessionDemoController {
 }
 ```
 
-Điểm đáng chú ý ở `/csrf`: đọc `token.getToken()` buộc token được hiện thực hóa khi ứng dụng sử dụng cơ chế deferred CSRF token. Trong Spring Security 6, giá trị trả tới client có thể là token đã được mã hóa che (masked token) theo `CsrfTokenRequestHandler`; browser có thể gửi nó dưới dạng **form parameter** do token cung cấp. Không tự so sánh chuỗi đó với raw token được lưu trong session.
+Notable point in `/csrf`: reading `token.getToken()` forces realization of the token when the application uses deferred CSRF tokens. In Spring Security 6, the value returned to the client may be a masked token per `CsrfTokenRequestHandler`; the browser can submit it via the **form parameter** provided by the token. Do not compare that string directly against the raw token stored in the session.
 
-Endpoint `/csrf` ở đây là **fixture học tập**. Trong ứng dụng thật, việc phát CSRF token cho SPA hay HTML page cần theo contract của frontend, response caching và cấu hình cookie/request handler. Không đưa access token hoặc session ID vào JSON trả về.
+The `/csrf` endpoint here is a **pedagogical fixture**. In a real application, issuing CSRF tokens to an SPA or HTML page must follow the frontend contract, response caching rules, and cookie/request handler configuration. Never expose access tokens or session IDs in JSON responses.
 
-## 4. MockMvc: login thật qua filter rồi dùng lại HttpSession
+## 4. MockMvc: Real Login Through Filters Then Reusing HttpSession
 
-Đầu tiên, kiểm tra hành trình Servlet mà không mở cổng mạng. Sử dụng `MockMvc` với **Spring Security filters được bật**.
+First, verify the Servlet journey without opening a network port. Use `MockMvc` with **Spring Security filters enabled**.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -275,12 +275,12 @@ class FormLoginSessionJourneyTest {
     void loginCreatesSessionForFollowingProtectedRequests()
             throws Exception {
 
-        // 1. Không có phiên đăng nhập: bị chuyển đến login.
+        // 1. No logged-in session: redirected to login.
         mvc.perform(get("/api/me"))
             .andExpect(status().is3xxRedirection())
             .andExpect(redirectedUrlPattern("**/login"));
 
-        // 2. Gửi HTTP POST login qua chính security filters.
+        // 2. Send HTTP POST login through the actual security filters.
         MvcResult login = mvc.perform(post("/login")
                 .with(csrf())
                 .param("username", "alice")
@@ -290,32 +290,32 @@ class FormLoginSessionJourneyTest {
             .andExpect(authenticated().withUsername("alice"))
             .andReturn();
 
-        // 3. Lấy session do quá trình login tạo/cập nhật.
+        // 3. Retrieve the session created/updated by the login process.
         MockHttpSession session =
             (MockHttpSession) login.getRequest().getSession(false);
         assertThat(session).isNotNull();
 
-        // 4. Request mới KHÔNG dùng with(user()).
+        // 4. New request WITHOUT with(user()).
         mvc.perform(get("/api/me").session(session))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.name").value("alice"));
 
-        // 5. Alice đã xác thực nhưng thiếu ROLE_ADMIN.
+        // 5. Alice is authenticated but lacks ROLE_ADMIN.
         mvc.perform(get("/api/admin").session(session))
             .andExpect(status().isForbidden());
     }
 }
 ```
 
-**Vì sao đây là integration test tốt?** POST `/login` đi qua `UsernamePasswordAuthenticationFilter`, `AuthenticationManager`, `UserDetailsService` và `PasswordEncoder`, sau đó lưu authentication theo cấu hình session. Request GET tiếp theo dùng **session nhận từ login**, không được gắn sẵn `@WithMockUser`.
+**Why is this a good integration test?** POST `/login` runs through `UsernamePasswordAuthenticationFilter`, `AuthenticationManager`, `UserDetailsService`, and `PasswordEncoder`, then saves authentication according to session configuration. The subsequent GET request uses the **session obtained from login**, without `@WithMockUser` attached.
 
-**Vì sao chưa phải browser test?** `.with(csrf())` là helper của Spring Security Test chèn CSRF token hợp lệ ở mức request MockMvc. Nó không chứng minh browser đã lấy CSRF token từ HTML/endpoint rồi gửi cookie qua mạng. Tương tự, `.session(session)` cung cấp mock session trực tiếp, không chứng minh header `Cookie` đã đi qua socket.
+**Why is it not yet a browser test?** `.with(csrf())` is a Spring Security Test helper injecting a valid CSRF token at the MockMvc request level. It does not prove a browser fetched the CSRF token from HTML/an endpoint and sent cookies over the network. Similarly, `.session(session)` supplies the mock session directly, without proving a `Cookie` header crossed a socket.
 
-Có thể dùng `formLogin()` từ Spring Security Test để viết gọn ca POST login, nhưng khi mục tiêu là luồng đầu cuối, viết rõ request và giữ session giúp người đọc thấy được quan hệ giữa các bước.
+You could use `formLogin()` from Spring Security Test to write the POST login concisely, but when the goal is an end-to-end flow, writing explicit requests and carrying the session helps readers see the relationship between steps.
 
-### 4.1. Các ca thất bại không được bỏ qua
+### 4.1. Failure cases must not be skipped
 
-Bổ sung trong cùng test class:
+Add to the same test class:
 
 ```java
 @Test
@@ -328,7 +328,7 @@ void incorrectPasswordCannotCreateLoggedInSession()
         .andExpect(status().is3xxRedirection())
         .andExpect(redirectedUrl("/login?error"));
 
-    // Không được kế thừa authentication từ request vừa thất bại.
+    // Must not inherit authentication from the failed request.
     mvc.perform(get("/api/me"))
         .andExpect(status().is3xxRedirection());
 }
@@ -359,11 +359,11 @@ void adminSessionCanReadAdminResource() throws Exception {
 }
 ```
 
-Ba tình huống khác nhau: password sai khiến **authentication failure** (form login mặc định thường redirect `/login?error`); thiếu CSRF thường trả **403 trước khi xử lý credentials**; admin hợp lệ có đủ quyền. Không dùng cùng một assertion 302 để kết luận success/failure, vì cả hai nhánh form login đều có thể trả redirect.
+Three distinct situations: wrong password causes **authentication failure** (default form login typically redirects to `/login?error`); missing CSRF typically returns **403 before processing credentials**; valid admin has sufficient authority. Do not rely on the same 302 assertion to conclude success/failure, since both branches of form login can return redirects.
 
-### 4.2. Logout và ngăn tái sử dụng phiên
+### 4.2. Logout and preventing session reuse
 
-Spring Security form login mặc định cung cấp POST `/logout` khi CSRF bật. Sau logout thành công, SecurityContext phải bị xóa và session thường bị invalidate theo `LogoutConfigurer`/handlers mặc định.
+Spring Security form login provides POST `/logout` by default when CSRF is enabled. After a successful logout, the SecurityContext must be cleared and the session is typically invalidated by the default `LogoutConfigurer`/handlers.
 
 ```java
 @Test
@@ -390,13 +390,13 @@ void logoutInvalidatesAuthenticatedSession() throws Exception {
 }
 ```
 
-Nếu ứng dụng dùng logout URL/handler khác, phải đổi assertions theo contract đó. Khi mock session đã bị invalidate, không nhất thiết nên đưa đối tượng session invalid trở lại một request MockMvc: hãy kiểm tra trạng thái invalid hoặc dùng live HTTP test gửi **cookie cũ** tới server và xác minh nó không còn xác thực được.
+If the application uses a different logout URL/handler, adjust assertions to match that contract. Once a mock session has been invalidated, you don't necessarily pass the invalid session object back into a MockMvc request: inspect its invalidated state or use a live HTTP test sending the **old cookie** to the server and verifying it no longer authenticates.
 
-## 5. WebTestClient live HTTP: thực sự nhận và gửi lại JSESSIONID
+## 5. Live HTTP WebTestClient: Actually Receiving and Resending JSESSIONID
 
-Để kiểm tra **header/cookie qua mạng**, cần server thật tại một cổng và HTTP client kết nối tới cổng đó. Với MVC app ở phần 3, có thể dùng `WebTestClient.bindToServer()` nhờ test dependency WebFlux.
+To verify **headers/cookies over the network**, you need a real server on a port and an HTTP client connecting to that port. With the MVC app in section 3, you can use `WebTestClient.bindToServer()` thanks to the WebFlux test dependency.
 
-### 5.1. Thiết lập kết nối tới random port
+### 5.1. Setting up the connection to the random port
 
 ```java
 import java.time.Duration;
@@ -426,11 +426,11 @@ class FormLoginLiveHttpJourneyTest {
 }
 ```
 
-Bây giờ test request sẽ đi từ HTTP client qua embedded server vào Spring Security Servlet filters, thay vì mô phỏng MVC request trong bộ nhớ. `localhost` và HTTP đủ cho một fixture cục bộ; chưa kiểm tra TLS, reverse proxy, load balancer hoặc browser cookie policy.
+Now test requests travel from the HTTP client through the embedded server into Spring Security's Servlet filters, instead of simulating MVC requests in memory. `localhost` and HTTP are sufficient for a local fixture; TLS, reverse proxies, load balancers, and browser cookie policies are not yet tested.
 
-### 5.2. Một journey đầy đủ với CSRF và session fixation
+### 5.2. A full journey with CSRF and session fixation
 
-Sau đây là phương thức test đặt trong class ở trên. Spring Security mặc định có thể **đổi session ID khi login thành công** để giảm nguy cơ session fixation. Vì vậy, hãy ưu tiên cookie mới nếu response login cấp lại cookie.
+Below is a test method placed inside the class above. By default, Spring Security may **rotate the session ID on successful login** to mitigate session fixation risks. Therefore, prefer the new cookie if the login response re-issues one.
 
 ```java
 import java.util.Map;
@@ -445,13 +445,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @Test
 void clientLogsInThenReusesServerSessionCookie() {
-    // 1. Chưa login thì /api/me chưa được phép.
+    // 1. Before logging in, /api/me is not permitted.
     client.get()
         .uri("/api/me")
         .exchange()
         .expectStatus().is3xxRedirection();
 
-    // 2. HTTP GET lấy CSRF token + session cookie thật.
+    // 2. HTTP GET to obtain real CSRF token + session cookie.
     EntityExchangeResult<Map> csrfResponse = client.get()
         .uri("/csrf")
         .exchange()
@@ -472,7 +472,7 @@ void clientLogsInThenReusesServerSessionCookie() {
         csrfResponse.getResponseCookies().getFirst("JSESSIONID");
     assertThat(initialSession).isNotNull();
 
-    // 3. HTTP POST login với đúng cookie/session và CSRF form param.
+    // 3. HTTP POST login with matching cookie/session and CSRF form param.
     EntityExchangeResult<byte[]> loggedIn = client.post()
         .uri("/login")
         .cookie(initialSession.getName(), initialSession.getValue())
@@ -486,14 +486,14 @@ void clientLogsInThenReusesServerSessionCookie() {
         .expectBody()
         .returnResult();
 
-    // 4. Ưu tiên session mới do server cấp sau login.
+    // 4. Prefer the renewed session issued by the server after login.
     ResponseCookie renewedSession =
         loggedIn.getResponseCookies().getFirst("JSESSIONID");
 
     ResponseCookie activeSession =
         renewedSession != null ? renewedSession : initialSession;
 
-    // 5. Request mới: chỉ gửi cookie, KHÔNG gắn mock principal.
+    // 5. New request: send cookie only, WITHOUT attaching a mock principal.
     client.get()
         .uri("/api/me")
         .cookie(activeSession.getName(), activeSession.getValue())
@@ -503,14 +503,14 @@ void clientLogsInThenReusesServerSessionCookie() {
         .expectBody()
         .jsonPath("$.name").isEqualTo("alice");
 
-    // 6. Có session Alice vẫn thiếu ROLE_ADMIN.
+    // 6. With Alice's session, ROLE_ADMIN is still missing.
     client.get()
         .uri("/api/admin")
         .cookie(activeSession.getName(), activeSession.getValue())
         .exchange()
         .expectStatus().isForbidden();
 
-    // 7. Bỏ cookie, request lại trở thành anonymous.
+    // 7. Without the cookie, the request becomes anonymous again.
     client.get()
         .uri("/api/me")
         .exchange()
@@ -518,47 +518,47 @@ void clientLogsInThenReusesServerSessionCookie() {
 }
 ```
 
-**Điều được kiểm chứng:**
+**What is verified:**
 
-- Server đã trả `Set-Cookie` chứa session identifier phù hợp.
-- HTTP client đã gửi `Cookie: JSESSIONID=...` tới server ở những request tiếp theo.
-- CSRF token phát ra từ request trước đã được gửi kèm **cùng session** khi đăng nhập.
-- Server đã lưu/phục hồi authentication Alice và bảo vệ tài nguyên đúng role.
-- Một request không có cookie không tự có quyền truy cập.
+- The server returned `Set-Cookie` containing an appropriate session identifier.
+- The HTTP client sent `Cookie: JSESSIONID=...` to the server on subsequent requests.
+- The CSRF token issued by the prior request was submitted with the **same session** during login.
+- The server stored/restored Alice's authentication and enforced role-based access control.
+- A request without the cookie does not automatically gain access.
 
-**Điều chưa được kiểm chứng:** Việc browser tự áp dụng `SameSite`, `Secure`, `HttpOnly`, gửi cookie theo Domain/Path hoặc theo redirect cross-origin. `WebTestClient.cookie(...)` chủ động gửi cookie, kể cả khi một browser thực tế có thể không gửi nó do policy. Muốn chứng minh browser behavior, cần browser automation với scheme/origin tương ứng.
+**What is not verified:** Browser enforcement of `SameSite`, `Secure`, `HttpOnly`, Domain/Path cookie scoping, or cross-origin redirects. `WebTestClient.cookie(...)` explicitly sends cookies, even when a real browser might withhold them due to policy. Proving browser behavior requires browser automation against the corresponding scheme/origin.
 
-### 5.3. Test live HTTP cho logout
+### 5.3. Live HTTP test for logout
 
-Đối với logout, cần CSRF token hợp lệ của **session sau login**. Trong một số cấu hình Spring Security, CSRF token được đổi/xóa sau authentication thành công. Vì vậy đừng tự tái sử dụng vô điều kiện token từ trước login.
+For logout, you need a valid CSRF token for the **post-login session**. In some Spring Security configurations, the CSRF token is rotated/cleared after successful authentication. Therefore, never unconditionally reuse the pre-login token.
 
-Một kịch bản đúng là:
+A proper scenario is:
 
-1. Đăng nhập và giữ `activeSession` từ response login.
-2. Gọi `GET /csrf` với cookie `activeSession` để lấy token đang hợp lệ cho session hiện tại.
-3. Gửi `POST /logout` với cookie cùng session và CSRF token mới.
-4. Assert redirect/logout response theo contract của ứng dụng.
-5. Gửi `GET /api/me` bằng **cookie phiên cũ** và xác nhận không còn xác thực (thường redirect đến login).
+1. Log in and retain `activeSession` from the login response.
+2. Call `GET /csrf` with the `activeSession` cookie to obtain the token valid for the current session.
+3. Send `POST /logout` with the same session cookie and the new CSRF token.
+4. Assert the redirect/logout response per the application's contract.
+5. Send `GET /api/me` using the **old session cookie** and confirm it is no longer authenticated (typically redirects to login).
 
-Điểm số 5 đặc biệt quan trọng: nó chứng minh **session invalidation có hiệu lực khi client tái sử dụng cookie cũ**, chứ không chỉ chứng minh controller/logout handler có trả một HTTP 302.
+Step 5 is especially important: it proves **session invalidation takes effect when the client reuses the old cookie**, rather than merely proving the controller/logout handler returned an HTTP 302.
 
-### 5.4. Một số khác biệt cần điều chỉnh theo ứng dụng
+### 5.4. Variations to adjust per application
 
-- Trong Servlet session mặc định thường là `JSESSIONID`; trong WebFlux/WebSession thường là `SESSION`. Cookie name có thể thay đổi.
-- Cookie sau login có thể được phát lại hoặc không tùy session fixation strategy và HTTP session state; chỉ lấy cookie mới **nếu server trả nó**.
-- `XorCsrfTokenRequestAttributeHandler` và CSRF repository tùy biến quyết định cách token được gửi/đọc. Với token có dạng masked ở ví dụ, dùng form parameter do server trả. Nếu SPA dùng CSRF cookie + header, cần thực hiện đúng contract đó.
-- Nếu ứng dụng dùng Redis/distributed sessions, live integration test phải cấu hình session store tương ứng. Session mock trong JVM không kiểm tra Redis replication hay TTL.
-- Không log toàn bộ `JSESSIONID` hoặc credentials. Hạn chế in raw headers trong failure report CI.
+- In Servlet sessions, the default cookie is typically `JSESSIONID`; in WebFlux/WebSession, it is typically `SESSION`. Cookie names can be customized.
+- Post-login cookies may or may not be re-issued depending on the session fixation strategy and HTTP session state; only adopt a new cookie **if the server returns one**.
+- `XorCsrfTokenRequestAttributeHandler` and custom CSRF repositories determine how tokens are sent/read. With masked tokens as in the example, use the form parameter returned by the server. If an SPA uses a CSRF cookie + header, follow that exact contract.
+- If the application uses Redis/distributed sessions, live integration tests must configure the matching session store. In-JVM mock sessions do not test Redis replication or TTL.
+- Do not log full `JSESSIONID` values or credentials. Avoid printing raw headers in CI failure reports.
 
-## 6. Bearer token journey: lấy token rồi dùng trong request mới
+## 6. Bearer Token Journey: Obtain a Token Then Use It in a New Request
 
-Session login và Bearer token là **hai cơ chế khác nhau**. Với JWT Resource Server, không nên cố tạo một session đã đăng nhập rồi suy ra token cũng hợp lệ. Test cần chứng minh resource server thật sự giải mã/kiểm tra token.
+Session login and Bearer tokens are **two different mechanisms**. With a JWT Resource Server, you should not try to establish a logged-in session and assume a token would be accepted too. Tests must prove the resource server genuinely decodes/validates tokens.
 
-Phần này giới thiệu một **ứng dụng demo riêng** có endpoint `POST /auth/token` nhận username/password, xác thực bằng `AuthenticationManager` và phát hành JWT được ký bằng key test. Đây là *fixture học tập* để thể hiện journey **credential → token response → Bearer HTTP header → protected resource**.
+This section introduces a **separate demo application** with a `POST /auth/token` endpoint accepting username/password, authenticating via `AuthenticationManager`, and issuing a JWT signed with a test key. This is a *pedagogical fixture* demonstrating the **credentials → token response → Bearer HTTP header → protected resource** journey.
 
-> Endpoint `/auth/token` tự xây trong ví dụ **không phải một OAuth2 Authorization Server hoàn chỉnh**, không thay thế các cơ chế chuẩn như Authorization Code + PKCE, client authentication, refresh token, consent, revocation hoặc OIDC. Trong hệ thống thật, nên dùng Authorization Server thích hợp; test sẽ nhận access token qua giao thức thực của hệ thống đó.
+> The custom `/auth/token` endpoint in this example **is not a full OAuth2 Authorization Server** and does not replace standard mechanisms like Authorization Code + PKCE, client authentication, refresh tokens, consent, revocation, or OIDC. In real systems, use an appropriate Authorization Server; tests will obtain access tokens via that system's real protocol.
 
-### 6.1. Dependencies bổ sung cho JWT
+### 6.1. Additional dependencies for JWT
 
 ```groovy
 dependencies {
@@ -572,9 +572,9 @@ dependencies {
 }
 ```
 
-Phần mã dưới đây dùng `NimbusJwtEncoder`/`NimbusJwtDecoder` và key RSA **chỉ được tạo trong fixture demo**. Không tạo một key mới trong mỗi lần khởi động của hệ thống thật nếu token còn cần xác minh qua nhiều instance/restart; production phải có quản lý key, `kid`, rotation và trust configuration.
+The code below uses `NimbusJwtEncoder`/`NimbusJwtDecoder` and an RSA key **generated solely inside the demo fixture**. Do not generate a fresh key on every startup in a real system if tokens must remain verifiable across instances/restarts; production requires proper key management, `kid`, rotation, and trust configuration.
 
-### 6.2. Cấu hình stateless JWT Resource Server
+### 6.2. Stateless JWT Resource Server configuration
 
 ```java
 import java.security.KeyPair;
@@ -618,7 +618,7 @@ class JwtDemoSecurityConfig {
     SecurityFilterChain jwtApi(HttpSecurity http)
             throws Exception {
         return http
-            .csrf(csrf -> csrf.disable()) // Fixture stateless, không cookie auth
+            .csrf(csrf -> csrf.disable()) // Stateless fixture, no cookie auth
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
@@ -700,11 +700,11 @@ class JwtDemoSecurityConfig {
 }
 ```
 
-**Ranh giới bảo mật của ví dụ:** Tắt CSRF ở đây chỉ dành cho **API stateless không sử dụng cookie để xác thực**. Đây không phải hướng dẫn tắt CSRF cho form login/session app ở phần trước. JWT decoder dùng **public key thật trong fixture**, và validator kiểm tra issuer/thời hạn theo cấu hình. Key chỉ tồn tại trong application context test, không phải IdP production.
+**Security boundary of the example:** Disabling CSRF here applies only to **stateless APIs that do not use cookies for authentication**. This is not guidance to disable CSRF for the form-login/session app in the previous section. The JWT decoder uses a **real public key in the fixture**, and the validator checks issuer/expiration as configured. The key exists only in the test application context, not a production IdP.
 
-Tùy phiên bản Spring Security, constructor API của `DaoAuthenticationProvider` có thể được cập nhật. Với Spring Security mới hỗ trợ constructor nhận `UserDetailsService`, có thể dùng constructor đó; điều cần bảo toàn là manager thực sự xác thực password qua provider, không chấp nhận credentials trực tiếp ở controller.
+Depending on the Spring Security version, `DaoAuthenticationProvider` constructor APIs may be updated. With newer Spring Security versions offering a constructor taking `UserDetailsService`, you can use that constructor; what must be preserved is that the manager genuinely verifies passwords via the provider rather than accepting credentials directly in the controller.
 
-### 6.3. Token endpoint dùng AuthenticationManager
+### 6.3. Token endpoint using AuthenticationManager
 
 ```java
 import java.time.Instant;
@@ -770,11 +770,11 @@ class DemoTokenController {
 }
 ```
 
-Đây là logic phát token tối thiểu để dạy hành trình HTTP. Password được xác minh qua `AuthenticationManager`/`DaoAuthenticationProvider`, không phải so sánh chuỗi trong controller. Với credentials sai, Spring Security cần có **exception handling phù hợp** cho API token endpoint (ví dụ một `@RestControllerAdvice` ánh xạ `BadCredentialsException` thành 401), thay vì để exception chưa xử lý thành 500. Trong bài test thành công bên dưới, credentials được giả định là hợp lệ; bài test âm tính phải dựa trên hợp đồng lỗi thực của endpoint.
+This is minimal token-issuance logic to teach the HTTP journey. Passwords are verified via `AuthenticationManager`/`DaoAuthenticationProvider`, not string comparison in the controller. For invalid credentials, Spring Security requires **proper exception handling** on the token endpoint (such as a `@RestControllerAdvice` mapping `BadCredentialsException` to 401), rather than letting an unhandled exception turn into 500. In the happy-path test below, credentials are assumed valid; negative tests must follow the endpoint's real error contract.
 
-### 6.4. API đọc principal do JWT decoder tạo
+### 6.4. API reading the principal created by the JWT decoder
 
-Đặt controller sau vào **ứng dụng JWT demo**, hoặc dùng lại controller `/api/me` đã viết nếu không chạy đồng thời cả hai demo:
+Place the following controller in the **JWT demo application**, or reuse the `/api/me` controller already written if the two demos are not run simultaneously:
 
 ```java
 import java.util.Map;
@@ -798,11 +798,11 @@ class JwtResourceController {
 }
 ```
 
-Với JWT hợp lệ có `sub=alice`, Spring Security thường tạo `JwtAuthenticationToken` có `getName()` là subject. Claim `scope=profile` được mặc định ánh xạ thành authority `SCOPE_profile` trong Resource Server JWT. **Không** suy ra `ROLE_USER` của `UserDetailsService` tự chuyển thành JWT authority; các claims và mappings của resource server là nguồn authorization ở request Bearer.
+With a valid JWT having `sub=alice`, Spring Security typically builds a `JwtAuthenticationToken` whose `getName()` is the subject. The `scope=profile` claim is mapped by default to authority `SCOPE_profile` in a JWT Resource Server. **Do not** assume `ROLE_USER` from `UserDetailsService` automatically converts into a JWT authority; the resource server's claims and mappings are the source of authorization for Bearer requests.
 
-## 7. MockMvc JWT journey: dùng token thật, không dùng jwt() helper
+## 7. MockMvc JWT Journey: Use a Real Token, Not the jwt() Helper
 
-Ví dụ test sau gửi request đăng nhập, **đọc token value từ JSON response**, rồi gửi lại trong header Bearer của request mới.
+The following test sends a login request, **reads the token value from the JSON response**, and sends it back in the Bearer header of a new request.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -841,7 +841,7 @@ class JwtTokenJourneyTest {
     void tokenFromLoginAllowsNextRequestButNotAdmin()
             throws Exception {
 
-        // 1. Lấy access token từ HTTP response của endpoint phát token.
+        // 1. Obtain the access token from the token endpoint's HTTP response.
         MvcResult issued = mvc.perform(post("/auth/token")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -857,24 +857,24 @@ class JwtTokenJourneyTest {
         String token = payload.path("accessToken").asText();
         assertThat(token).isNotBlank();
 
-        // 2. Request mới gửi Bearer header thực qua MockMvc.
+        // 2. New request sends a real Bearer header via MockMvc.
         mvc.perform(get("/api/me")
                 .header(HttpHeaders.AUTHORIZATION,
                         "Bearer " + token))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.name").value("alice"));
 
-        // 3. Không có Bearer token thì không được kế thừa login.
+        // 3. Without a Bearer token, login is not inherited.
         mvc.perform(get("/api/me"))
             .andExpect(status().isUnauthorized());
 
-        // 4. Token sai thì decoder/resource server từ chối.
+        // 4. An invalid token is rejected by the decoder/resource server.
         mvc.perform(get("/api/me")
                 .header(HttpHeaders.AUTHORIZATION,
                         "Bearer not-a-jwt"))
             .andExpect(status().isUnauthorized());
 
-        // 5. Token hợp lệ chỉ có SCOPE_profile, không có SCOPE_admin.
+        // 5. Valid token only has SCOPE_profile, not SCOPE_admin.
         mvc.perform(get("/api/admin")
                 .header(HttpHeaders.AUTHORIZATION,
                         "Bearer " + token))
@@ -883,36 +883,36 @@ class JwtTokenJourneyTest {
 }
 ```
 
-**Điều được chứng minh:** login endpoint tạo token thật bằng signer test; request tiếp theo chứa Bearer token và được `BearerTokenAuthenticationFilter`/JWT authentication provider dùng `JwtDecoder` xác minh; URL rules đọc đúng scope; không có token hoặc token sai bị 401; token được xác thực nhưng không có scope admin bị 403.
+**What is proven:** the login endpoint produces a real token via the test signer; the subsequent request carries a Bearer token verified by `BearerTokenAuthenticationFilter`/JWT authentication provider using `JwtDecoder`; URL rules read the scope accurately; missing or invalid tokens get 401; an authenticated token lacking admin scope gets 403.
 
-**Điều chưa được chứng minh:** HTTP request thật tới IdP ngoài, OAuth2 Authorization Code Flow, PKCE, user consent hoặc JWK rotation production. Test này dùng endpoint phát JWT tự tạo **trong chính ứng dụng demo** và ký bằng key fixture. Nó là integration journey cấp token/tiêu thụ token qua filter chain **trong bộ nhớ**, không phải kiểm thử chuẩn OAuth2 authorization server.
+**What is not proven:** real HTTP requests to an external IdP, OAuth2 Authorization Code Flow, PKCE, user consent, or production JWK rotation. This test uses a custom JWT-issuing endpoint **inside the demo application itself** signed with a fixture key. It is an **in-memory** token-issuance/consumption integration journey through the filter chain, not a standard OAuth2 authorization server test.
 
-### 7.1. Không dùng with(jwt()) khi đang test decoder
+### 7.1. Do not use with(jwt()) when testing the decoder
 
-So sánh:
+Compare:
 
 ```java
-// Authorization test nhanh: tạo sẵn JwtAuthenticationToken.
+// Fast authorization test: pre-builds a JwtAuthenticationToken.
 mvc.perform(get("/api/me")
         .with(jwt().jwt(j -> j.subject("alice"))
             .authorities(
                 new SimpleGrantedAuthority("SCOPE_profile"))))
     .andExpect(status().isOk());
 
-// Token journey: gửi JWT thực trong HTTP Authorization header.
+// Token journey: sends a real JWT in the HTTP Authorization header.
 mvc.perform(get("/api/me")
         .header(HttpHeaders.AUTHORIZATION,
                 "Bearer " + issuedAccessToken))
     .andExpect(status().isOk());
 ```
 
-Snippet đầu dùng static import `SecurityMockMvcRequestPostProcessors.jwt` và `SimpleGrantedAuthority`. Nó có ích cho authorization rules, nhưng **bỏ qua xác minh chữ ký/issuer/expiration bằng decoder**. Snippet thứ hai mới thích hợp khi acceptance criterion là “token được resource server xác minh”.
+The first snippet uses static imports `SecurityMockMvcRequestPostProcessors.jwt` and `SimpleGrantedAuthority`. It is useful for testing authorization rules, but **bypasses signature/issuer/expiration verification by the decoder**. The second snippet is appropriate when the acceptance criterion is "tokens are verified by the resource server."
 
-### 7.2. Kiểm thử token bị sửa chữ ký và hết hạn
+### 7.2. Testing tampered signatures and expired tokens
 
-Một token signed JWT có thể bị từ chối do sai chữ ký, `iss`, `aud` theo validators được cấu hình hoặc `exp` đã qua. Hãy có test riêng cho từng nhánh.
+A signed JWT can be rejected due to an invalid signature, invalid `iss`/`aud` per configured validators, or an elapsed `exp`. Write separate tests for each branch.
 
-Ví dụ biến đổi một ký tự ở phần **signature** của token được cấp:
+For example, altering one character in the **signature** portion of an issued token:
 
 ```java
 String[] parts = token.split("\\.");
@@ -931,13 +931,13 @@ mvc.perform(get("/api/me")
     .andExpect(status().isUnauthorized());
 ```
 
-Đối với expiration, nên **phát hành token fixture có thời hạn đã qua** rồi gửi vào resource server thay vì `Thread.sleep(...)` nhiều phút. Cần tính đến **clock skew** mặc định của validator và dùng clock/validator test phù hợp; chỉ một JWT hết hạn vài giây chưa chắc bị từ chối nếu validator cho phép lệch đồng hồ.
+For expiration, **issue a fixture token with a past expiration time** and send it to the resource server instead of calling `Thread.sleep(...)` for minutes. Account for the validator's default **clock skew** and use an appropriate test clock/validator; a JWT expired by just a few seconds might not be rejected if the validator allows clock skew.
 
-Nếu ứng dụng cần kiểm tra `aud`, hãy cấu hình audience validator riêng và test token có audience sai. Không mặc định rằng mọi `NimbusJwtDecoder` tự kiểm tra audience đúng với mọi ứng dụng chỉ vì nó kiểm tra chữ ký.
+If the application needs to verify `aud`, configure a dedicated audience validator and test tokens with a wrong audience. Do not assume every `NimbusJwtDecoder` automatically checks audiences appropriately for every application just because it verifies signatures.
 
-### 7.3. Bổ sung API contract cho sai mật khẩu
+### 7.3. Adding an API contract for wrong passwords
 
-Endpoint phát token là bề mặt xác thực riêng, nên cần trả lỗi có kiểm soát. Một cách minh họa trong ứng dụng demo:
+The token-issuance endpoint is a separate authentication surface and needs controlled error responses. An illustrative approach in the demo application:
 
 ```java
 import java.util.Map;
@@ -958,7 +958,7 @@ class TokenLoginErrorHandler {
 }
 ```
 
-Khi đó, test có thể viết:
+Then the test can be written as:
 
 ```java
 mvc.perform(post("/auth/token")
@@ -971,192 +971,191 @@ mvc.perform(post("/auth/token")
         .value("invalid_credentials"));
 ```
 
-Với production, không tiết lộ chi tiết “username không tồn tại” hay “mật khẩu nào sai”; thêm rate limiting, lockout, audit, TLS, secret management và các yêu cầu bảo vệ credentials. Chỉ có một JWT issuer demo không phải cơ chế đăng nhập production hoàn chỉnh.
+In production, never disclose details like "username does not exist" or "which password was wrong"; add rate limiting, lockout, auditing, TLS, secret management, and credential protection requirements. Having only a demo JWT issuer is not a complete production login mechanism.
 
-## 8. Khi token đến từ Authorization Server ngoài ứng dụng
+## 8. When Tokens Come From an External Authorization Server
 
-Trong thực tế, token thường được phát hành bởi Authorization Server/IdP, còn API chỉ là Resource Server. Khi đó “đăng nhập, nhận token rồi truy cập tài nguyên” cần phân biệt **hai hệ thống**.
+In practice, tokens are usually issued by an Authorization Server/IdP, while the API acts only as a Resource Server. In that case, "log in, obtain a token, then access resources" involves distinguishing **two systems**.
 
-Với OAuth2/OIDC Authorization Code + PKCE, hành trình có thể là:
+With OAuth2/OIDC Authorization Code + PKCE, the journey looks like:
 
-1. Browser truy cập `/oauth2/authorization/idp` để ứng dụng OAuth2 Client sinh `state` và `code_challenge` rồi redirect tới IdP.
-2. Người dùng đăng nhập và chấp thuận tại IdP.
-3. Browser được chuyển về `/login/oauth2/code/idp?code=...&state=...`, kèm đúng session/cookie.
-4. Client kiểm tra `state`, gửi `POST /token` với authorization code, `redirect_uri` và `code_verifier` nếu PKCE áp dụng.
-5. Authorization Server phát hành access token, và OIDC có thể phát hành ID token; client xác minh ID token theo cấu hình nếu dùng OIDC Login.
-6. Ứng dụng dùng access token gọi API hoặc trả token theo một contract khác được thiết kế cẩn thận.
-7. Resource Server xác minh Bearer token trước khi cho truy cập tài nguyên.
+1. The browser visits `/oauth2/authorization/idp` so the OAuth2 Client app generates `state` and `code_challenge`, then redirects to the IdP.
+2. The user logs in and consents at the IdP.
+3. The browser is redirected back to `/login/oauth2/code/idp?code=...&state=...` along with the matching session/cookie.
+4. The client validates `state`, sends `POST /token` with the authorization code, `redirect_uri`, and `code_verifier` if PKCE applies.
+5. The Authorization Server issues an access token, and OIDC may issue an ID token; the client verifies the ID token per configuration when using OIDC Login.
+6. The application uses the access token to call APIs or issues tokens according to a carefully designed separate contract.
+7. The Resource Server verifies the Bearer token before granting access to resources.
 
-Khi làm integration test, có thể dùng **HTTP stub hoặc Authorization Server chạy cục bộ**:
+For integration tests, you can use an **HTTP stub or locally running Authorization Server**:
 
-- Kiểm tra redirect có đúng provider, client ID, `state` và PKCE challenge.
-- Giữ session/state rồi mô phỏng callback.
-- Quan sát HTTP POST `/token`; kiểm tra code, redirect URI, client authentication và verifier.
-- Nếu có ID token, dùng JWT đã ký bằng **test JWK** và validator thật để kiểm tra chữ ký/issuer/audience/expiration/nonce theo cấu hình.
-- Đưa access token có thể kiểm chứng được vào request mới tới resource server; kiểm tra 200/401/403.
+- Assert the redirect contains the right provider, client ID, `state`, and PKCE challenge.
+- Retain session/state and simulate the callback.
+- Observe the HTTP POST `/token`; verify code, redirect URI, client authentication, and verifier.
+- If an ID token is present, use a JWT signed with a **test JWK** and a real validator to verify signature/issuer/audience/expiration/nonce per configuration.
+- Pass the verifiable access token in a new request to the resource server; check 200/401/403.
 
-**Không dùng `oauth2Login()` hoặc `oidcLogin()` để tuyên bố đã kiểm chứng redirect, token exchange hoặc ID token validation.** Những helper đó tạo sẵn authentication để test downstream authorization.
+**Do not use `oauth2Login()` or `oidcLogin()` to claim you tested redirects, token exchange, or ID token validation.** Those helpers pre-populate authentication to test downstream authorization.
 
-### 8.1. Test fixture JWT có thể thay cho live IdP ở mức nào?
+### 8.1. To what extent can a test-fixture JWT replace a live IdP?
 
-Một JWT được ký bằng test private key và kiểm tra bằng `JwtDecoder` thật đủ để xác minh **Resource Server có đọc đúng Bearer token, xác thực chữ ký và thực thi claims/policy**. Nó không chứng minh một Authorization Server production đã kiểm tra user, cấp scope hay làm revocation.
+A JWT signed with a test private key and verified by a real `JwtDecoder` is sufficient to prove **the Resource Server reads Bearer tokens properly, validates signatures, and enforces claims/policies**. It does not prove that a production Authorization Server authenticates users, issues scopes, or handles revocation.
 
-Đối với **opaque access token**, cần `OpaqueTokenIntrospector` thực (với local HTTP stub nếu muốn kiểm tra giao tiếp introspection) để xác minh token. Việc `with(opaqueToken())` trả 200 chỉ chứng minh authorization với principal giả lập.
+For **opaque access tokens**, a real `OpaqueTokenIntrospector` (with a local HTTP stub if verifying introspection calls) is required to validate tokens. Returning 200 with `with(opaqueToken())` only proves authorization with a mocked principal.
 
-### 8.2. Không nhầm session OIDC login với Bearer token của API
+### 8.2. Do not confuse an OIDC login session with an API Bearer token
 
-Khi Spring Security OAuth2 Login hoàn thành, ứng dụng web thường tạo **browser session** và giữ `OAuth2AuthenticationToken`. Access token để gọi downstream API có thể được quản lý bởi `OAuth2AuthorizedClientRepository`, không nhất thiết được trả trực tiếp ra browser.
+When Spring Security OAuth2 Login completes, the web application typically establishes a **browser session** holding an `OAuth2AuthenticationToken`. The access token for calling downstream APIs may be managed by `OAuth2AuthorizedClientRepository`, rather than necessarily being returned directly to the browser.
 
-Vì vậy, có hai câu hỏi riêng:
+Therefore, there are two separate questions:
 
-- “Sau OIDC login, **browser session** có truy cập được `/ui/profile` không?” → kiểm tra callback, cookie và request kế tiếp.
-- “**Resource Server API** có chấp nhận một access token do IdP cấp không?” → kiểm tra `Authorization: Bearer ...` và decoder/introspector.
+- "After OIDC login, can the **browser session** access `/ui/profile`?" → verify callback, cookie, and subsequent request.
+- "Does the **Resource Server API** accept an access token issued by the IdP?" → verify `Authorization: Bearer ...` and the decoder/introspector.
 
-Đừng giả định ID token phải được đưa vào Bearer header của API. ID token phục vụ xác thực danh tính của client, còn access token thường phục vụ truy cập tài nguyên.
+Do not assume the ID token should be placed into the API's Bearer header. The ID token proves the user's identity to the client, whereas the access token is typically used for resource access.
 
-## 9. WebFlux và WebTestClient: giữ nguyên ý nghĩa, thay công cụ
+## 9. WebFlux and WebTestClient: Same Semantics, Different Tools
 
-Với Spring WebFlux, `WebTestClient` hỗ trợ test security trong bộ nhớ hoặc qua HTTP:
+With Spring WebFlux, `WebTestClient` supports testing security either in-memory or over HTTP:
 
 ```java
-// WebFlux integration trong bộ nhớ:
+// In-memory WebFlux integration:
 WebTestClient inMemory = WebTestClient
     .bindToApplicationContext(context)
     .apply(springSecurity())
     .configureClient()
     .build();
 
-// Live HTTP tới ứng dụng Spring Boot trên random port:
+// Live HTTP to a Spring Boot app on a random port:
 WebTestClient live = WebTestClient
     .bindToServer()
     .baseUrl("http://localhost:" + port)
     .build();
 ```
 
-`springSecurity()` ở snippet trên là `SecurityMockServerConfigurers.springSecurity()`. Với WebFlux session, cookie thường có tên `SESSION` thay cho `JSESSIONID`, và CSRF token có thể được lưu qua `WebSessionServerCsrfTokenRepository` hoặc cấu hình khác.
+`springSecurity()` in the snippet above is `SecurityMockServerConfigurers.springSecurity()`. With WebFlux sessions, the cookie is typically named `SESSION` instead of `JSESSIONID`, and CSRF tokens may be stored via `WebSessionServerCsrfTokenRepository` or another configuration.
 
-Đối với app Reactive:
+For Reactive apps:
 
-- Test session nên thực hiện login/callback qua đúng `SecurityWebFilterChain` và dùng lại cookie do server cấp.
-- Test token nên gửi header Bearer để chạy `AuthenticationWebFilter`/JWT decoder hoặc opaque token introspector.
-- `mockUser()`, `mockJwt()`, `mockOAuth2Login()`, `mockOidcLogin()` chỉ là dữ liệu giả lập phục vụ authorization/handler tests; không tự xác minh credentials, JWT signature, IdP callback hay token issuance.
-- Authentication Reactive được truyền qua **Reactor Context**, khác với ThreadLocal của Servlet; một request thành công không có nghĩa background task tùy ý kế thừa danh tính.
+- Session tests should execute login/callback through the actual `SecurityWebFilterChain` and reuse the server-issued cookie.
+- Token tests should send the Bearer header to exercise `AuthenticationWebFilter`/JWT decoder or opaque token introspector.
+- `mockUser()`, `mockJwt()`, `mockOAuth2Login()`, and `mockOidcLogin()` are mock data for authorization/handler tests; they do not verify credentials, JWT signatures, IdP callbacks, or token issuance.
+- Reactive authentication is propagated via **Reactor Context**, unlike Servlet ThreadLocal; a successful request does not mean arbitrary background tasks inherit the identity.
 
-Nếu môi trường có cả Servlet và WebFlux dependencies, phải xác nhận loại ứng dụng thật đang được test. Không dùng `SecurityMockServerConfigurers.mockUser()` để thay các post-processors chuyên cho Servlet MockMvc hoặc ngược lại.
+If both Servlet and WebFlux dependencies exist in the environment, confirm which actual application type is under test. Do not use `SecurityMockServerConfigurers.mockUser()` in place of Servlet MockMvc post-processors or vice versa.
 
-## 10. Ma trận âm tính: kiểm chứng điều gì bị chặn?
+## 10. Negative Matrix: Verifying What Gets Blocked
 
-Một hành trình hoàn chỉnh không chỉ ghi nhận “login thành công, GET trả 200”. Các ca thất bại làm rõ thành phần bảo vệ nào đang hoạt động.
+A complete journey does not only verify "login succeeds, GET returns 200." Failure cases clarify which protective component is actually working.
 
-| Hành trình | Input/điều kiện | Phản hồi điển hình | Thành phần cần chứng minh |
+| Journey | Input/condition | Typical response | Component proven |
 | --- | --- | --- | --- |
-| Session | Chưa đăng nhập, GET bảo vệ | Redirect login hoặc 401 | Authorization entry point |
-| Session | Sai password | Redirect `/login?error` hoặc error contract | AuthenticationManager/password provider |
-| Session | POST login không CSRF | 403 | CsrfFilter/WebFilter |
-| Session | Login đúng, cookie hợp lệ | 200 | Session persistence và SecurityContext |
-| Session | Login đúng, request mới không cookie | Redirect login hoặc 401 | Không tự kế thừa authentication |
-| Session | Alice vào URL admin | 403 | Authorization theo role |
-| Session | Admin vào URL admin | 200 | Role đủ |
-| Session | Cookie cũ sau logout | Redirect login hoặc 401 | Session invalidation |
-| JWT Bearer | Không header | 401 | Resource Server entry point |
-| JWT Bearer | Header token sai format | 401 | Bearer token parsing/decoder |
-| JWT Bearer | JWT sửa chữ ký hoặc issuer sai | 401 nếu validator kiểm tra | JWT verification |
-| JWT Bearer | JWT hợp lệ, thiếu scope admin | 403 | Authorization sau authentication |
-| Opaque Bearer | Token inactive/revoked | 401 | Introspector |
-| OAuth2/OIDC Client | Callback thiếu/sai state | Login failure | Authorization request repository |
-| OAuth2/OIDC Client | Code exchange thất bại | Login failure | Token response client |
-| OAuth2/OIDC Client | ID token sai chữ ký/claims | Login failure | ID token decoder/validator |
+| Session | Unauthenticated, protected GET | Login redirect or 401 | Authorization entry point |
+| Session | Wrong password | Redirect `/login?error` or error contract | AuthenticationManager/password provider |
+| Session | POST login without CSRF | 403 | CsrfFilter/WebFilter |
+| Session | Valid login, valid cookie | 200 | Session persistence and SecurityContext |
+| Session | Valid login, new request without cookie | Login redirect or 401 | No unintended authentication inheritance |
+| Session | Alice accesses admin URL | 403 | Role-based authorization |
+| Session | Admin accesses admin URL | 200 | Sufficient role |
+| Session | Old cookie after logout | Login redirect or 401 | Session invalidation |
+| JWT Bearer | No header | 401 | Resource Server entry point |
+| JWT Bearer | Malformed token header | 401 | Bearer token parsing/decoder |
+| JWT Bearer | Tampered signature or wrong issuer | 401 if validator checks | JWT verification |
+| JWT Bearer | Valid JWT, missing admin scope | 403 | Post-authentication authorization |
+| Opaque Bearer | Inactive/revoked token | 401 | Introspector |
+| OAuth2/OIDC Client | Callback missing/wrong state | Login failure | Authorization request repository |
+| OAuth2/OIDC Client | Code exchange fails | Login failure | Token response client |
+| OAuth2/OIDC Client | ID token invalid signature/claims | Login failure | ID token decoder/validator |
 
-HTTP status là **kết quả**, không phải lý do duy nhất. Để phân biệt 401 do thiếu Bearer token và 401 do decoder từ chối, cần kiểm tra decoder/introspector đã được gọi hay chưa. Để phân biệt 403 do CSRF và 403 do role, xem method/CSRF token và authentication state. Đối với form login, 302 có thể là cả thành công lẫn thất bại: cần assert `Location` cụ thể.
+HTTP status is the **outcome**, not the sole reason. To distinguish a 401 due to a missing Bearer token from a 401 due to decoder rejection, check whether the decoder/introspector was invoked. To distinguish a 403 due to CSRF from a 403 due to roles, inspect the HTTP method/CSRF token and authentication state. For form login, 302 can represent both success and failure: assert the exact `Location`.
 
-## 11. Sai lầm thường gặp khi viết end-to-end integration test
+## 11. Common Pitfalls When Writing End-to-End Integration Tests
 
-### 11.1. Dùng @WithMockUser cho request sau login
+### 11.1. Using @WithMockUser on the post-login request
 
-`@WithMockUser`, `with(user())` hoặc `mockUser()` trực tiếp tạo authentication kiểm thử. Nếu dùng lại trong GET sau login, test vẫn có thể xanh khi session persistence bị lỗi hoàn toàn. Hãy để request thứ hai **chỉ mang session/cookie vừa được cấp**, không gắn sẵn principal.
+`@WithMockUser`, `with(user())`, or `mockUser()` directly creates test authentication. If reused on the GET after login, the test can still pass even when session persistence is completely broken. Ensure the second request **carries only the newly issued session/cookie**, with no pre-set principal.
 
-### 11.2. Dùng jwt() rồi tuyên bố token đã được decoder xác minh
+### 11.2. Using jwt() and claiming the token was verified by the decoder
 
-`with(jwt())` và `mockJwt()` bỏ qua xác minh chữ ký/claims ở mức decoder. Muốn kiểm tra **token thực được chấp nhận**, gửi Bearer header với token được ký theo trust configuration của test.
+`with(jwt())` and `mockJwt()` skip decoder-level signature/claim verification. To test that **a real token is accepted**, send a Bearer header with a token signed according to the test's trust configuration.
 
-### 11.3. Dùng hai request mà không giữ đúng phiên
+### 11.3. Making two requests without preserving the right session
 
-Một HTTP client không mặc nhiên lưu cookie như browser. Nếu login POST và GET bảo vệ không dùng cùng session cookie, server có thể coi request sau là anonymous. Hãy kiểm tra `Set-Cookie`, session rotation và việc gửi lại `Cookie`.
+An HTTP client does not automatically store cookies like a browser. If the login POST and protected GET do not share the same session cookie, the server treats the follow-up request as anonymous. Check `Set-Cookie`, session rotation, and resending `Cookie`.
 
-### 11.4. Không giữ CSRF token cùng session
+### 11.4. Failing to keep the CSRF token with the same session
 
-Token CSRF lấy ở session A nhưng gửi với cookie session B sẽ có thể bị từ chối. Khi form login đổi session hoặc xoay CSRF token, cần lấy token mới cho những POST tiếp theo. Không tắt CSRF để tránh sửa fixture.
+A CSRF token obtained in session A but sent with session B's cookie can be rejected. When form login rotates the session or CSRF token, fetch the new token for subsequent POSTs. Do not disable CSRF just to avoid fixing test fixtures.
 
-### 11.5. Đánh đồng session cookie với access token
+### 11.5. Equating a session cookie with an access token
 
-Session cookie thường tham chiếu tới server-side state; JWT Bearer access token thường là credential được resource server xác minh ở mỗi request. Cách đăng xuất/thu hồi token và cách làm sạch state khác nhau. Gửi `JSESSIONID` không thay thế `Authorization: Bearer ...` nếu API chỉ hỗ trợ resource server stateless.
+A session cookie typically references server-side state; a JWT Bearer access token is typically a credential verified by the resource server on every request. Logout/revocation and state cleanup behave differently. Sending `JSESSIONID` does not substitute for `Authorization: Bearer ...` if the API only supports a stateless resource server.
 
-### 11.6. Chỉ test 200, không test request không có bằng chứng xác thực
+### 11.6. Testing only 200 without testing requests lacking credentials
 
-Nếu URL vô tình bị `permitAll()`, một test GET trả 200 không phát hiện được lỗi. Phải có negative case không session/không Bearer token để xác nhận tài nguyên thực sự được bảo vệ.
+If a URL is accidentally marked `permitAll()`, a GET test returning 200 will not catch the bug. Always include negative cases without a session/Bearer token to confirm the resource is actually protected.
 
-### 11.7. Không tách 401 và 403
+### 11.7. Failing to separate 401 and 403
 
-401 thường liên quan authentication thiếu hoặc không hợp lệ; 403 thường liên quan quyền không đủ **hoặc CSRF**. Đừng coi 403 là bằng chứng token bị từ chối khi một principal đã được xác thực; phải biết request đã qua authentication provider hay chưa.
+401 usually relates to missing or invalid authentication; 403 usually relates to insufficient authority **or CSRF**. Do not treat 403 as proof a token was rejected when an authenticated principal already exists; know whether the request passed the authentication provider.
 
-### 11.8. Kết nối trực tiếp localhost nhưng tuyên bố đã thử proxy/TLS
+### 11.8. Connecting directly to localhost while claiming proxy/TLS was tested
 
-Embedded server cục bộ không có nghĩa đã thử reverse proxy, load balancer, TLS termination, external session store, CDN hoặc policy cookie cross-origin. Khi yêu cầu bao gồm các thành phần đó, test phải đặt base URL qua tuyến hạ tầng tương ứng.
+A local embedded server does not test reverse proxies, load balancers, TLS termination, external session stores, CDNs, or cross-origin cookie policies. When requirements include those components, tests must target a base URL routed through the corresponding infrastructure.
 
-### 11.9. Reuse state giữa tests hoặc phụ thuộc thứ tự
+### 11.9. Reusing state across tests or depending on test order
 
-Một session/token fixture của test trước không nên là tiền điều kiện vô hình cho test sau. Hãy tạo hành trình độc lập cho mỗi test, dùng random port, cô lập DB/cache/session state và dọn dữ liệu sau mỗi ca. Khi dùng live HTTP, `@Transactional` trong test method không nhất thiết rollback transaction chạy ở thread của server.
+A session/token fixture from a previous test must not become a hidden precondition for the next test. Build an independent journey per test, use random ports, isolate DB/cache/session state, and clean up data after each case. With live HTTP, `@Transactional` on a test method does not necessarily roll back transactions executed on the server thread.
 
-### 11.10. Ghi bí mật ra logs
+### 11.10. Logging secrets
 
-Không log raw password, access token, refresh token, `Authorization` header đầy đủ, session ID hoặc private key. Assertion nên tập trung vào hiệu ứng bảo mật và các metadata cần thiết; nếu cần xem token tại local HTTP stub, hạn chế in nó vào báo cáo CI.
+Never log raw passwords, access tokens, refresh tokens, full `Authorization` headers, session IDs, or private keys. Assertions should focus on security effects and essential metadata; if inspecting tokens in a local HTTP stub, avoid printing them into CI reports.
 
-## 12. Chiến lược test cân bằng: nhanh, có bằng chứng, dễ bảo trì
+## 12. A Balanced Testing Strategy: Fast, Evidentiary, Maintainable
 
-Không cần biến mọi bài test thành browser test chạy qua IdP. Nên phân chia:
+Not every test needs to be a browser test running through an IdP. Partition your suite:
 
-1. **Nhiều authorization tests nhanh:** dùng `@WithMockUser`, `with(jwt())`, `mockOAuth2Login()` hoặc các helper tương ứng để kiểm tra role/scope và logic controller.
-2. **Một nhóm integration journeys qua filter chain:** dùng `MockMvc` hoặc WebFlux mock-server để xác nhận đăng nhập, lưu session, Bearer parsing, decoder/provider và các nhánh lỗi.
-3. **Một nhóm live HTTP tests có chọn lọc:** dùng `RANDOM_PORT` + HTTP client để kiểm tra cookie/headers/CSRF qua network boundary.
-4. **Một nhóm external protocol tests:** stub token endpoint/JWKS/introspection endpoint hoặc chạy IdP test khi cần kiểm tra OAuth2/OIDC, PKCE, signature và authorization server contracts.
-5. **Browser E2E khi có yêu cầu frontend:** xác minh redirect, cookie attributes và các chính sách browser theo origin/scheme thực.
+1. **Many fast authorization tests:** use `@WithMockUser`, `with(jwt())`, `mockOAuth2Login()`, or equivalent helpers to verify roles/scopes and controller logic.
+2. **Integration journeys through the filter chain:** use `MockMvc` or WebFlux mock-server to confirm login, session storage, Bearer parsing, decoder/provider behavior, and error branches.
+3. **Selective live HTTP tests:** use `RANDOM_PORT` + HTTP client to verify cookies/headers/CSRF across the network boundary.
+4. **External protocol tests:** stub token/JWKS/introspection endpoints or run a test IdP when verifying OAuth2/OIDC, PKCE, signatures, and authorization server contracts.
+5. **Browser E2E when frontend requirements apply:** verify redirects, cookie attributes, and browser policies under real origins/schemes.
 
-Không dùng helper để thay thế phần protocol mà helper được thiết kế để bỏ qua. Ngược lại, không nhất thiết chạy một full IdP/browser journey cho từng thay đổi nhỏ trong controller.
+Do not use a helper to substitute for the exact protocol step it was designed to bypass. Conversely, do not force a full IdP/browser journey for every minor controller change.
 
-## 13. Bài thực hành
+## 13. Hands-on Practice
 
-### Phần A — Session
+### Part A — Session
 
-Với ứng dụng Servlet ở mục 3, viết test theo chuỗi:
+With the Servlet application from section 3, write a chained test:
 
-1. `GET /api/me` không cookie bị từ chối hoặc redirect tới login.
-2. `POST /login` đúng credentials, kèm CSRF, được chuyển tới `/app/home`.
-3. Lấy `MockHttpSession` từ login trong `MockMvc` hoặc lấy `Set-Cookie: JSESSIONID=...` khi chạy live HTTP.
-4. `GET /api/me` với session/cookie đã cấp trả `{"name":"alice"}`.
-5. `GET /api/admin` cùng session trả 403.
-6. `POST /logout` với CSRF hợp lệ; cookie cũ không còn vào được tài nguyên.
-7. Thêm các ca sai mật khẩu, thiếu CSRF, bỏ cookie và admin đăng nhập đúng.
+1. `GET /api/me` without a cookie is rejected or redirected to login.
+2. `POST /login` with valid credentials and CSRF redirects to `/app/home`.
+3. Extract `MockHttpSession` from login in `MockMvc` or `Set-Cookie: JSESSIONID=...` when running live HTTP.
+4. `GET /api/me` with the issued session/cookie returns `{"name":"alice"}`.
+5. `GET /api/admin` with the same session returns 403.
+6. `POST /logout` with valid CSRF; the old cookie can no longer access the resource.
+7. Add cases for wrong password, missing CSRF, omitted cookie, and valid admin login.
 
-### Phần B — Bearer token
+### Part B — Bearer token
 
-Với ứng dụng JWT demo riêng:
+With the separate JWT demo application:
 
-1. `POST /auth/token` với credentials hợp lệ; lấy `accessToken` từ JSON.
-2. `GET /api/me` với `Authorization: Bearer <accessToken>` trả Alice.
-3. `GET /api/me` không header hoặc mang token lỗi trả 401.
-4. `GET /api/admin` với token có `SCOPE_profile` nhưng thiếu `SCOPE_admin` trả 403.
-5. Kiểm tra token bị sửa chữ ký và token đã hết hạn bị từ chối bởi decoder thật.
-6. Thêm ca password sai tại token endpoint, assert hợp đồng lỗi đúng (không cấp token).
+1. `POST /auth/token` with valid credentials; extract `accessToken` from JSON.
+2. `GET /api/me` with `Authorization: Bearer <accessToken>` returns Alice.
+3. `GET /api/me` without a header or with a malformed token returns 401.
+4. `GET /api/admin` with a token containing `SCOPE_profile` but lacking `SCOPE_admin` returns 403.
+5. Verify a token with a tampered signature and an expired token are rejected by the real decoder.
+6. Add a wrong-password case at the token endpoint, asserting the proper error contract (no token issued).
 
-### Phần C — Nâng mức độ tích hợp
+### Part C — Increasing the integration level
 
-Đổi test session `MockMvc` thành live `WebTestClient.bindToServer()`. So sánh bằng chứng:
+Convert the `MockMvc` session test to live `WebTestClient.bindToServer()`. Compare the evidence:
 
-- `MockMvc.session(...)` cho thấy session integration **trong JVM**.
-- `WebTestClient.cookie(...)` với giá trị từ `Set-Cookie` chứng minh HTTP request **qua mạng** đã dùng cookie thực.
-- Browser automation mới có thể kiểm tra browser tự áp dụng SameSite/Secure/HttpOnly trong ngữ cảnh thật.
+- `MockMvc.session(...)` demonstrates session integration **inside the JVM**.
+- `WebTestClient.cookie(...)` using the value from `Set-Cookie` proves an HTTP request **over the network** used a real cookie.
+- Only browser automation can verify browser enforcement of SameSite/Secure/HttpOnly in a real context.
 
-Cuối cùng, nếu hệ thống dùng OAuth2/OIDC bên ngoài, thay token endpoint demo bằng Authorization Server test: kiểm tra redirect/state/PKCE, callback, token exchange, ID token validation và request Bearer đến resource server. Ghi rõ server nào đã được stub và server nào chạy thật.
+Finally, if your system uses an external OAuth2/OIDC provider, replace the demo token endpoint with a test Authorization Server: verify redirect/state/PKCE, callback, token exchange, ID token validation, and Bearer requests to the resource server. Explicitly document which servers were stubbed and which ran for real.
 
-**Tiêu chí hoàn thành:** Bài test phải thể hiện một **chuỗi request có quan hệ nhân quả**: credentials được xác minh → server cấp session hoặc token → client giữ và gửi lại bằng chứng xác thực → server tái lập/kiểm tra authentication → authorization cho phép hoặc từ chối đúng. Đồng thời test phải chứng minh request **không có bằng chứng xác thực**, dùng **bằng chứng không hợp lệ** hoặc **thiếu quyền** không được truy cập tài nguyên ngoài policy.
-
+**Completion criteria:** The test must demonstrate a **causal chain of requests**: credentials verified → server issues session or token → client retains and resends authentication proof → server restores/verifies authentication → authorization permits or denies properly. At the same time, tests must prove that requests **without authentication proof**, with **invalid proof**, or **lacking authority** cannot access resources outside policy.

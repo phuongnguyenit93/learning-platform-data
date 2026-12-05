@@ -1,51 +1,51 @@
-# Áp dụng Sort vào Template, KeyValueQuery và repository
+# Applying Sort to Template, KeyValueQuery, and Repository
 
-Trong module **SPRING_DATA_KEY_VALUE**, Spring Data KeyValue cho phép sắp xếp và phân trang kết quả khi truy vấn entity. `Sort` mô tả thứ tự theo một hoặc nhiều thuộc tính; `Pageable` mô tả trang cần lấy, kích thước trang và có thể chứa cả `Sort`. Các lựa chọn này có thể được truyền vào `KeyValueTemplate` cùng `KeyValueQuery`, hoặc dùng trực tiếp qua repository.
+In the **SPRING_DATA_KEY_VALUE** module, Spring Data KeyValue allows sorting and paginating results when querying entities. `Sort` describes the ordering by one or more properties; `Pageable` describes the page to fetch, page size, and can also carry a `Sort`. These options can be passed into `KeyValueTemplate` together with `KeyValueQuery`, or used directly through a repository.
 
-Khi dùng Map adapter, cần nhớ rằng dữ liệu nằm trong bộ nhớ của tiến trình. Sắp xếp theo thuộc tính thường cần duyệt và so sánh các entity trong keyspace; phân trang có thể được thực hiện trên kết quả đã sắp xếp. Vì vậy, API hỗ trợ `Sort` và `Pageable` không đồng nghĩa backend có chỉ mục, phân trang vật lý hoặc hiệu năng ổn định với tập dữ liệu lớn.
+When using the Map adapter, keep in mind that data resides in process memory. Sorting by property typically requires scanning and comparing entities in the keyspace; pagination may be performed on the sorted result. Therefore, API support for `Sort` and `Pageable` does not mean the backend has indexes, physical pagination, or stable performance for large datasets.
 
-## 1. Phân biệt Sort, Pageable và Page
+## 1. Distinguishing Sort, Pageable, and Page
 
-Ba kiểu dữ liệu có vai trò khác nhau:
+The three types serve different roles:
 
-| Kiểu | Vai trò | Ví dụ |
+| Type | Role | Example |
 |---|---|---|
-| `Sort` | Mô tả thứ tự tăng dần hoặc giảm dần theo thuộc tính | `Sort.by("lastName")` |
-| `Pageable` | Mô tả số trang, kích thước trang và thứ tự | `PageRequest.of(0, 20, sort)` |
-| `Page<T>` | Chứa nội dung trang cùng metadata như tổng phần tử và tổng số trang | `Page<Customer>` |
+| `Sort` | Describes ascending or descending order by property | `Sort.by("lastName")` |
+| `Pageable` | Describes page number, page size, and ordering | `PageRequest.of(0, 20, sort)` |
+| `Page<T>` | Contains page content along with metadata such as total elements and total pages | `Page<Customer>` |
 
-`Sort` không tự giới hạn số kết quả. Nó chỉ xác định thứ tự. `Pageable` kết hợp vị trí trang và kích thước trang, đồng thời có thể mang một `Sort`. `Page<T>` là kết quả phân trang đã được thực thi.
+`Sort` does not limit the number of results by itself. It only determines order. `Pageable` combines page position and page size, and can carry a `Sort`. `Page<T>` is the executed pagination result.
 
-Có thể hình dung luồng xử lý:
+You can visualize the processing flow:
 
 ```mermaid
 flowchart LR
-    A[KeyValueQuery: điều kiện lọc] --> D[KeyValueTemplate hoặc Repository]
-    B[Sort: thứ tự] --> D
-    C[Pageable: trang + kích thước + Sort] --> D
+    A[KeyValueQuery: filter condition] --> D[KeyValueTemplate or Repository]
+    B[Sort: order] --> D
+    C[Pageable: page + size + Sort] --> D
     D --> E[KeyValueAdapter]
-    E --> F[Iterable hoặc Page<Entity>]
+    E --> F[Iterable or Page<Entity>]
 ```
 
-## 2. Tạo Sort với một thuộc tính
+## 2. Creating Sort with a Single Property
 
-`Sort` thuộc Spring Data Commons. Có thể tạo thứ tự tăng dần hoặc giảm dần theo tên thuộc tính entity:
+`Sort` belongs to Spring Data Commons. You can create ascending or descending order by entity property name:
 
 ```java
 Sort ascending = Sort.by("lastName").ascending();
 Sort descending = Sort.by("createdAt").descending();
 ```
 
-Cách viết tường minh bằng `Sort.Direction`:
+Explicit syntax using `Sort.Direction`:
 
 ```java
 Sort ascending = Sort.by(Sort.Direction.ASC, "lastName");
 Sort descending = Sort.by(Sort.Direction.DESC, "createdAt");
 ```
 
-Tên thuộc tính cần tương ứng với property được mapping trên entity. Nếu entity có `createdAt`, hãy dùng `createdAt`; không tùy tiện dùng tên cột SQL hoặc tên khóa vật lý của backend.
+The property name must correspond to the mapped property on the entity. If the entity has `createdAt`, use `createdAt`; do not arbitrarily use a SQL column name or the backend's physical key name.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 @KeySpace("customers")
@@ -58,15 +58,15 @@ public class Customer {
     private String lastName;
     private Instant createdAt;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ```
 
-Sort theo `lastName` sẽ so sánh thuộc tính `lastName` của các đối tượng `Customer`, nếu query engine/adapter hỗ trợ kiểu dữ liệu đó.
+Sorting by `lastName` compares the `lastName` property of `Customer` objects, if the query engine/adapter supports that data type.
 
-## 3. Sắp xếp theo nhiều thuộc tính
+## 3. Sorting by Multiple Properties
 
-Có thể kết hợp nhiều `Sort.Order`. Thứ tự khai báo quyết định độ ưu tiên: thuộc tính đầu tiên được so sánh trước; nếu hai bản ghi bằng nhau ở thuộc tính đó, hệ thống xét thuộc tính tiếp theo.
+Multiple `Sort.Order` instances can be combined. Declaration order determines priority: the first property is compared first; if two records are equal on that property, the system evaluates the next property.
 
 ```java
 Sort sort = Sort.by(
@@ -76,9 +76,9 @@ Sort sort = Sort.by(
 );
 ```
 
-Trong ví dụ này, dữ liệu được sắp xếp theo họ, sau đó theo tên, cuối cùng theo ID. ID được thêm làm tiêu chí phụ để tạo thứ tự ổn định hơn khi nhiều bản ghi có cùng họ và tên.
+In this example, data is sorted by last name, then first name, and finally by ID. ID is added as a secondary criterion to create a more stable order when multiple records share the same last and first name.
 
-Có thể kết hợp chiều tăng và giảm:
+Ascending and descending directions can be combined:
 
 ```java
 Sort sort = Sort.by(
@@ -87,13 +87,13 @@ Sort sort = Sort.by(
 );
 ```
 
-Kết quả được nhóm theo `status` tăng dần; trong mỗi nhóm, bản ghi mới hơn đứng trước theo `createdAt` giảm dần.
+Results are grouped by ascending `status`; within each group, newer records come first by descending `createdAt`.
 
-## 4. Áp dụng Sort vào KeyValueTemplate và KeyValueQuery
+## 4. Applying Sort to KeyValueTemplate and KeyValueQuery
 
-`KeyValueQuery` mô tả điều kiện lọc; `Sort` mô tả thứ tự của kết quả. Hai phần này có thể được truyền riêng khi gọi `KeyValueTemplate.find`.
+`KeyValueQuery` describes filter criteria; `Sort` describes result order. These two parts can be passed separately when calling `KeyValueTemplate.find`.
 
-Ví dụ tìm khách hàng đang hoạt động và sắp xếp theo họ, tên:
+Example finding active customers and sorting by last name, first name:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE");
@@ -109,24 +109,24 @@ Iterable<Customer> customers =
         keyValueTemplate.find(query, Customer.class, sort);
 ```
 
-Trong lời gọi trên:
+In the call above:
 
-1. `query` giới hạn kết quả ở những `Customer` có `status` bằng `ACTIVE`.
-2. `Customer.class` xác định entity đích và metadata keyspace.
-3. `sort` xác định thứ tự của những entity khớp điều kiện.
+1. `query` restricts results to `Customer` instances with `status` equal to `ACTIVE`.
+2. `Customer.class` identifies the target entity and keyspace metadata.
+3. `sort` determines the order of entities matching the criteria.
 
-Nếu cần đọc toàn bộ entity của một kiểu, có thể dùng một query không đặt điều kiện theo cách API của phiên bản đang dùng hỗ trợ, hoặc chọn repository `findAll(sort)` để diễn đạt rõ ý định đọc toàn bộ có sắp xếp.
+If you need to read all entities of a type, you can use a query with no criteria as supported by the API of the version in use, or choose the repository `findAll(sort)` to clearly express the intent to read all with sorting.
 
-## 5. Tạo Pageable bằng PageRequest
+## 5. Creating Pageable with PageRequest
 
-`PageRequest` là một implementation của `Pageable`. Số trang bắt đầu từ `0`; trang đầu tiên là `0`, trang kế tiếp là `1`.
+`PageRequest` is an implementation of `Pageable`. Page numbers start at `0`; the first page is `0`, and the next page is `1`.
 
 ```java
 Pageable firstPage = PageRequest.of(0, 20);
 Pageable secondPage = PageRequest.of(1, 20);
 ```
 
-Hai đối tượng trên lần lượt yêu cầu 20 phần tử đầu tiên và 20 phần tử tiếp theo. Có thể gắn `Sort` ngay trong `PageRequest`:
+The two objects above request the first 20 elements and the next 20 elements, respectively. You can attach a `Sort` directly in `PageRequest`:
 
 ```java
 Sort sort = Sort.by(
@@ -137,11 +137,11 @@ Sort sort = Sort.by(
 Pageable pageable = PageRequest.of(0, 20, sort);
 ```
 
-Khi dùng `Pageable`, không cần truyền một `Sort` riêng nếu thứ tự đã nằm trong pageable. Nếu có API overload nhận `Pageable`, chính đối tượng đó mang thông tin sort cùng trang và kích thước.
+When using `Pageable`, there is no need to pass a separate `Sort` if ordering is already inside the pageable. When an API overload accepts `Pageable`, that object carries sort information along with page number and size.
 
-## 6. Phân trang bằng KeyValueTemplate
+## 6. Paginating with KeyValueTemplate
 
-Template có thể nhận `KeyValueQuery`, entity class và `Pageable` để trả về `Page<T>`:
+The template can accept `KeyValueQuery`, the entity class, and `Pageable` to return `Page<T>`:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE");
@@ -157,7 +157,7 @@ Page<Customer> page =
         keyValueTemplate.find(query, Customer.class, pageable);
 ```
 
-Có thể đọc nội dung và metadata của trang:
+You can read the page content and metadata:
 
 ```java
 List<Customer> content = page.getContent();
@@ -167,11 +167,11 @@ boolean hasNext = page.hasNext();
 boolean hasPrevious = page.hasPrevious();
 ```
 
-`Page<T>` chứa danh sách phần tử của trang hiện tại cùng thông tin tổng số phần tử/trang. Để tính metadata này, hạ tầng có thể cần thực hiện thao tác đếm bổ sung. Chi phí thực tế phụ thuộc adapter và query engine.
+`Page<T>` contains the list of elements for the current page along with total element/page counts. To compute this metadata, the infrastructure may need to execute an additional count operation. Actual cost depends on the adapter and query engine.
 
-## 7. Áp dụng Sort và Pageable qua Repository
+## 7. Applying Sort and Pageable via Repository
 
-Repository Spring Data KeyValue hỗ trợ các thao tác sắp xếp và phân trang được kế thừa từ hạ tầng repository tương ứng. Với repository cụ thể:
+Spring Data KeyValue repositories support sorting and pagination operations inherited from the corresponding repository infrastructure. With a concrete repository:
 
 ```java
 public interface CustomerRepository
@@ -179,7 +179,7 @@ public interface CustomerRepository
 }
 ```
 
-Sắp xếp toàn bộ khách hàng:
+Sort all customers:
 
 ```java
 Sort sort = Sort.by(
@@ -191,7 +191,7 @@ Sort sort = Sort.by(
 Iterable<Customer> customers = customerRepository.findAll(sort);
 ```
 
-Phân trang toàn bộ khách hàng:
+Paginate all customers:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -203,11 +203,11 @@ Pageable pageable = PageRequest.of(
 Page<Customer> page = customerRepository.findAll(pageable);
 ```
 
-Repository phù hợp khi thao tác chỉ gắn với entity đã khai báo. Template hữu ích khi cần kết hợp điều kiện `KeyValueQuery` với sort hoặc pageable ở cấp truy vấn.
+Repositories are suitable when operations are tied solely to the declared entity. Template is useful when you need to combine `KeyValueQuery` criteria with sorting or paging at the query level.
 
-## 8. Kết hợp truy vấn, sắp xếp và phân trang trong Service
+## 8. Combining Querying, Sorting, and Pagination in a Service
 
-Service nên nhận các giá trị tìm kiếm, xác thực chúng, sau đó tạo query và pageable. Ví dụ:
+A service should accept search inputs, validate them, and then construct the query and pageable. For example:
 
 ```java
 @Service
@@ -238,13 +238,13 @@ public class CustomerSearchService {
 }
 ```
 
-Giới hạn `pageSize` giúp tránh việc client yêu cầu một trang quá lớn. Trong ứng dụng thực tế, cần xác định giới hạn phù hợp với dung lượng dữ liệu và ngân sách bộ nhớ.
+Limiting `pageSize` prevents clients from requesting an excessively large page. In production applications, choose a limit suited to data volume and memory budget.
 
-## 9. Thứ tự ổn định và tiêu chí phụ
+## 9. Stable Ordering and Secondary Criteria
 
-Nếu sort chỉ theo một thuộc tính không duy nhất, nhiều bản ghi có thể có cùng giá trị. Ví dụ, nhiều khách hàng cùng `lastName = "Nguyen"`. Khi đó, thứ tự giữa các bản ghi cùng họ không được xác định nếu không có tiêu chí phụ.
+If you sort only by a non-unique property, multiple records may share the same value. For instance, multiple customers have `lastName = "Nguyen"`. In that case, the order among records with the same last name is undefined without a secondary criterion.
 
-Nên bổ sung một thuộc tính ổn định và duy nhất, thường là ID:
+Add a stable and unique property, usually the ID:
 
 ```java
 Sort sort = Sort.by(
@@ -253,41 +253,41 @@ Sort sort = Sort.by(
 );
 ```
 
-Điều này đặc biệt quan trọng khi phân trang. Nếu các bản ghi có cùng giá trị sort và backend trả về theo thứ tự không xác định, một bản ghi có thể xuất hiện ở trang khác nhau giữa các lần gọi. Tiêu chí phụ duy nhất giúp thứ tự xác định hơn khi dữ liệu không thay đổi.
+This is especially important when paginating. If records have the same sort values and the backend returns them in a non-deterministic order, a record may appear on different pages across calls. A unique secondary criterion makes ordering deterministic when data does not change.
 
-Sort không tự bảo đảm snapshot nhất quán trong lúc có ghi đồng thời. Nếu một bản ghi được thêm, xóa hoặc thay đổi thuộc tính sort giữa hai lần đọc trang, offset pagination vẫn có thể làm bản ghi dịch chuyển giữa các trang. Với báo cáo cần snapshot chính xác, cần cơ chế chụp dữ liệu hoặc backend có transaction/snapshot phù hợp.
+Sort does not guarantee a consistent snapshot during concurrent writes. If a record is added, deleted, or has its sort property modified between two page reads, offset pagination can still cause records to shift between pages. For reports requiring an exact snapshot, you need a data snapshotting mechanism or a backend with appropriate transactions/snapshots.
 
-## 10. Chi phí Sort và Pageable với Map adapter
+## 10. Sort and Pageable Cost with the Map Adapter
 
-Map adapter lưu dữ liệu trong bộ nhớ và không mặc nhiên tạo index cho các thuộc tính được dùng trong `Sort`. Khi sắp xếp theo một field, adapter có thể phải lấy các entity trong keyspace, so sánh giá trị và tạo kết quả đã sắp xếp trong bộ nhớ.
+The Map adapter stores data in memory and does not automatically create indexes for properties used in `Sort`. When sorting by a field, the adapter may need to retrieve entities in the keyspace, compare values, and produce a sorted result in memory.
 
-Với (n) phần tử, một phép sort tổng quát thường có chi phí cỡ (O(n \log n)), ngoài chi phí đọc và ánh xạ dữ liệu. Phân trang theo offset có thể vẫn cần xử lý phần lớn hoặc toàn bộ tập kết quả trước khi chọn một trang, tùy implementation.
+With (n) elements, a general-purpose sort typically costs around (O(n \log n)), in addition to data reading and mapping costs. Offset-based pagination may still have to process most or all of the result set before selecting a page, depending on the implementation.
 
-Các hệ quả cần lưu ý:
+Notable consequences:
 
-- Sort theo thuộc tính không có index có thể chậm khi keyspace lớn.
-- Page metadata có thể yêu cầu đếm tổng số bản ghi.
-- Trang có offset lớn có thể tốn chi phí hơn trang đầu.
-- Tạo `Page` không có nghĩa dữ liệu được tải từ Map theo từng batch nhỏ.
-- Nhiều request phân trang đồng thời có thể cùng tiêu thụ CPU và heap để sort.
+- Sorting by an unindexed property can be slow when the keyspace is large.
+- Page metadata may require counting the total number of records.
+- Pages with large offsets can be more expensive than the first page.
+- Creating a `Page` does not mean data is loaded from the Map in small batches.
+- Multiple concurrent pagination requests can simultaneously consume CPU and heap for sorting.
 
-Với dữ liệu nhỏ và có giới hạn, cách này tiện lợi cho demo, công cụ nội bộ hoặc dữ liệu tạm. Với tập dữ liệu lớn, cần đo thực tế và cân nhắc backend hỗ trợ index, sort và phân trang hiệu quả.
+For small and bounded data, this approach is convenient for demos, internal tools, or temporary data. For large datasets, benchmark on real volumes and consider a backend supporting efficient indexing, sorting, and pagination.
 
-## 11. Thuộc tính sort và kiểu dữ liệu
+## 11. Sort Properties and Data Types
 
-Thuộc tính được sắp xếp cần có giá trị có thể so sánh theo quy tắc mà adapter hỗ trợ. Những kiểu thường gặp gồm số, chuỗi, boolean, enum hoặc thời gian, nhưng cách so sánh cụ thể phụ thuộc mapping và query engine.
+Sorted properties must have values comparable according to rules supported by the adapter. Common types include numbers, strings, booleans, enums, or dates/times, though exact comparison behavior depends on mapping and the query engine.
 
-Một số lưu ý:
+Some notes:
 
-- Chuỗi thường được so sánh theo thứ tự từ điển; đừng giả định tự động bỏ qua chữ hoa/thường hoặc áp dụng locale mong muốn.
-- Ngày giờ nên dùng một kiểu nhất quán và quy ước timezone rõ ràng.
-- Giá trị null có thể được đặt đầu/cuối hoặc xử lý khác nhau tùy adapter; không mặc định mọi backend tôn trọng mọi null-handling hint.
-- Tránh sort theo object tùy chỉnh nếu chưa có comparator hoặc quy tắc so sánh được hỗ trợ.
-- Dùng tên property của entity và xác minh nested property nếu muốn sort theo đường dẫn như `address.city`.
+- Strings are usually compared lexicographically; do not assume case is ignored automatically or a desired locale is applied.
+- Dates and times should use a consistent type and clear timezone convention.
+- Null values may be placed first/last or handled differently depending on the adapter; do not assume every backend respects every null-handling hint.
+- Avoid sorting by custom objects without a supported comparator or comparison rule.
+- Use entity property names and verify nested properties if sorting by a path like `address.city`.
 
-## 12. Kiểm soát đầu vào Sort từ API
+## 12. Validating Sort Input from APIs
 
-Không nên chuyển trực tiếp một chuỗi field do client gửi thành `Sort` mà không kiểm tra. Hãy dùng whitelist thuộc tính được phép sắp xếp:
+Do not convert a client-sent field string directly into `Sort` without validation. Use a whitelist of allowed sort properties:
 
 ```java
 private static final Set<String> ALLOWED_SORT_FIELDS =
@@ -306,33 +306,33 @@ Sort buildSort(String requestedField, boolean descending) {
 }
 ```
 
-Whitelist giúp API chỉ cho phép sort theo những thuộc tính đã được thiết kế và kiểm thử. Đồng thời, giới hạn kích thước trang và số lượng tiêu chí sort để tránh request làm tăng chi phí xử lý không cần thiết.
+A whitelist ensures the API only permits sorting on properties that have been designed and tested. At the same time, limit page size and the number of sort criteria to avoid requests causing unnecessary processing cost.
 
-Với dữ liệu nhiều tenant, phải áp dụng điều kiện tenant trong query trước khi sắp xếp và phân trang. Không lấy một trang toàn cục rồi lọc tenant ở phía client hoặc sau khi phân trang, vì cách đó có thể làm lộ dữ liệu và tạo trang thiếu phần tử.
+For multi-tenant data, tenant conditions must be applied in the query before sorting and pagination. Do not fetch a global page and then filter by tenant on the client or after pagination, as that can leak data and produce underfilled pages.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Sort không đúng thứ tự mong muốn | Dùng sai tên property hoặc kiểu dữ liệu không có quy tắc so sánh như kỳ vọng | Kiểm tra mapping và kiểu field |
-| Các bản ghi cùng giá trị sort đổi vị trí | Sort thiếu tiêu chí phụ duy nhất | Thêm ID làm tie-breaker |
-| Trang đầu đúng nhưng trang sau trùng/thiếu bản ghi | Dữ liệu thay đổi giữa các lần gọi hoặc thứ tự không ổn định | Dùng sort xác định; cần snapshot thì chọn cơ chế phù hợp |
-| Page chậm khi dữ liệu tăng | Sort/đếm/offset thực hiện trong bộ nhớ hoặc thiếu index | Đo chi phí và cân nhắc backend khác |
-| Client yêu cầu page size quá lớn | Không giới hạn tham số phân trang | Xác thực và áp dụng page-size tối đa |
-| Template không trả kết quả mong đợi | Query, entity class hoặc template/adapter không đúng | Kiểm tra cả điều kiện, keyspace và adapter |
-| Null hoặc chuỗi có thứ tự khác kỳ vọng | Ngữ nghĩa so sánh phụ thuộc adapter | Chuẩn hóa dữ liệu và kiểm thử với backend thật |
+| Sort order is not as expected | Wrong property name or data type lacks expected comparison rules | Check mapping and field type |
+| Records with identical sort values swap positions | Sort lacks a unique secondary criterion | Add ID as a tie-breaker |
+| First page is right, later pages duplicate/miss records | Data changed between calls or unstable order | Use deterministic sort; choose an appropriate mechanism if snapshots are needed |
+| Page slows down as data grows | Sorting/counting/offset runs in memory or lacks indexes | Measure cost and consider another backend |
+| Client requests an overly large page size | Pagination parameters are unbounded | Validate and enforce a maximum page size |
+| Template does not return expected results | Wrong query, entity class, or template/adapter | Check criteria, keyspace, and adapter |
+| Nulls or strings appear in unexpected order | Comparison semantics depend on adapter | Normalize data and test against the real backend |
 
-## 14. Quy trình lựa chọn và kiểm thử
+## 14. Selection and Testing Workflow
 
-Khi thêm sort hoặc pagination vào một luồng truy vấn, hãy thực hiện theo thứ tự:
+When adding sorting or pagination to a query flow, follow these steps:
 
-1. Xác định tập entity cần truy vấn và điều kiện lọc bằng `KeyValueQuery` hoặc repository method.
-2. Chọn các thuộc tính sort có ý nghĩa nghiệp vụ và được adapter hỗ trợ.
-3. Thêm tiêu chí phụ duy nhất để thứ tự ổn định.
-4. Chọn `Sort` nếu chỉ cần sắp xếp; chọn `Pageable` nếu cần cả trang và kích thước trang.
-5. Dùng `KeyValueTemplate.find(query, type, sort/pageable)` hoặc `repository.findAll(sort/pageable)` theo phạm vi thao tác.
-6. Xác thực số trang, page size và whitelist field sort ở tầng API/service.
-7. Kiểm thử thứ tự, ranh giới trang, trang rỗng, trang cuối, dữ liệu trùng sort key và kiểu dữ liệu đặc biệt.
-8. Đo hiệu năng với kích thước keyspace gần với môi trường sử dụng.
+1. Identify the entity set to query and filter criteria using `KeyValueQuery` or a repository method.
+2. Choose sort properties that have business meaning and are supported by the adapter.
+3. Add a unique secondary criterion for stable ordering.
+4. Choose `Sort` if only ordering is needed; choose `Pageable` if both page and page size are needed.
+5. Use `KeyValueTemplate.find(query, type, sort/pageable)` or `repository.findAll(sort/pageable)` depending on operation scope.
+6. Validate page number, page size, and the sort field whitelist at the API/service layer.
+7. Test ordering, page boundaries, empty pages, the last page, duplicate sort keys, and special data types.
+8. Measure performance with a keyspace size close to production.
 
-`Sort` xác định thứ tự, `Pageable` xác định phần dữ liệu cần lấy và `Page` cung cấp nội dung cùng metadata. Áp dụng chúng qua Template giúp kết hợp điều kiện `KeyValueQuery` với thứ tự và trang; áp dụng qua repository giúp mã nghiệp vụ gọn hơn khi chỉ thao tác trên một entity. Với Map adapter, hãy kiểm soát quy mô dữ liệu và chi phí sort trong bộ nhớ; khi yêu cầu tăng lên, chọn backend có khả năng sắp xếp và phân trang phù hợp.
+`Sort` defines the order, `Pageable` defines the slice of data to retrieve, and `Page` provides both content and metadata. Applying them via Template lets you combine `KeyValueQuery` criteria with ordering and paging; applying them via a repository keeps business code cleaner when operating on a single entity. With the Map adapter, keep data scale and in-memory sorting cost under control; as requirements grow, choose a backend with suitable sorting and pagination capabilities.

@@ -1,85 +1,85 @@
-# Biên giới tin cậy giữa event nội bộ và event tích hợp trong Spring Modulith
+# Trust Boundaries Between Internal Events and Integration Events in Spring Modulith
 
-Một ứng dụng Spring Boot có thể gồm nhiều module nghiệp vụ như `ordering` (đặt hàng), `notification` (thông báo), `shipping` (vận chuyển) và `billing` (hóa đơn). Các module có thể trao đổi với nhau qua Spring application events. Khi cần gửi thông tin cho hãng vận chuyển, hệ thống kế toán hoặc một microservice độc lập, event còn có thể được chuyển thành message gửi qua broker hoặc API tích hợp.
+A Spring Boot application may contain multiple business modules such as `ordering`, `notification`, `shipping`, and `billing`. Modules can communicate via Spring application events. When data must be sent to a shipping carrier, an accounting system, or a standalone microservice, events can also be translated into messages sent via a broker or integration API.
 
-Chính ở thời điểm **thông tin đi từ môi trường do ứng dụng kiểm soát sang một môi trường có quyền kiểm soát, danh tính và chính sách khác**, chúng ta phải nhận diện **biên giới tin cậy** (*trust boundary*). Nếu coi event nội bộ và event gửi ra ngoài có cùng mức tin cậy, hệ thống dễ vô tình tiết lộ dữ liệu, cho phép giả mạo tác nhân, xử lý payload không hợp lệ, áp dụng sai quyền truy cập hoặc thực hiện lại thao tác khi message bị gửi trùng.
+Right at the point where **information leaves an environment controlled by the application into an environment with different control, identity, and policies**, we must recognize a **trust boundary**. Treating internal events and outbound events as having the same trust level risks leaking data, allowing spoofed actors, processing invalid payloads, misapplying access controls, or re-executing operations when messages arrive twice.
 
-Trong chương **Event nội bộ và tích hợp** của module `SPRING_MODULITH_APPLICATION_EVENTS`, bài này giải thích cách thiết kế các biên giới tin cậy khi tổ chức giao tiếp giữa module Spring Modulith bằng application events. Bối cảnh xuyên suốt là giảm phụ thuộc, bảo vệ ranh giới nghiệp vụ, đồng thời bảo đảm việc publish, listener sau commit, event publication registry, retry, kiểm thử và quan sát được triển khai đúng trách nhiệm.
+Within the **Internal and Integration Events** chapter of the `SPRING_MODULITH_APPLICATION_EVENTS` module, this lesson explains how to design trust boundaries when organizing Spring Modulith communication via application events. The overarching context is reducing coupling, protecting business boundaries, and ensuring publishing, post-commit listeners, the Event Publication Registry, retries, testing, and observability are implemented with proper ownership.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **ranh giới module**, **ranh giới tiến trình** và **biên giới tin cậy**.
-- Xác định khi nào event chỉ là Java object trong cùng JVM và khi nào cần một hợp đồng integration message được kiểm soát.
-- Lập sơ đồ các bên phát/nhận, dữ liệu đi qua và quyết định bảo mật cần thực hiện tại từng biên giới.
-- Thiết kế adapter xuất event với **danh sách trường cho phép**, tránh rò rỉ JPA entity, thông tin cá nhân và dữ liệu nội bộ.
-- Giải thích vai trò của xác thực, phân quyền, TLS, định tuyến broker, kiểm tra schema, xác minh tính toàn vẹn và chống replay.
-- Phân biệt **độ tin cậy nghiệp vụ** (reliability) với **độ tin cậy về nguồn gốc và quyền xử lý** (security/trust).
-- Lập kế hoạch kiểm thử các tình huống giả mạo nguồn gửi, dữ liệu không hợp lệ, message trùng, consumer lỗi và ranh giới transaction.
+- Distinguish **module boundaries**, **process boundaries**, and **trust boundaries**.
+- Determine when an event is merely a Java object in the same JVM versus when a governed integration message contract is needed.
+- Map producers/consumers, data in transit, and security decisions required at each boundary.
+- Design outbound event adapters with an **allowlist of fields**, avoiding leaks of JPA entities, personal data, and internal state.
+- Explain the roles of authentication, authorization, TLS, broker routing, schema validation, integrity verification, and replay protection.
+- Distinguish **business reliability** from **source and authorization trust** (security/trust).
+- Plan tests covering spoofed senders, invalid data, duplicate messages, failing consumers, and transaction boundaries.
 
-## 2. Biên giới tin cậy là gì?
+## 2. What Is a Trust Boundary?
 
-**Biên giới tin cậy** là vị trí nơi dữ liệu, lệnh hoặc yêu cầu chuyển từ một miền kiểm soát sang miền khác, khiến giả định về **danh tính, quyền hạn, tính toàn vẹn và cách xử lý dữ liệu** cần được đánh giá lại.
+A **trust boundary** is a point where data, commands, or requests cross from one domain of control to another, requiring assumptions about **identity, permissions, integrity, and data handling** to be re-evaluated.
 
-Ví dụ: một event `OrderPlaced` được phát trong Spring ApplicationContext có thể được listener thuộc `analytics` nhận ngay trong cùng JVM. Khi event ấy được ánh xạ thành JSON và gửi sang message broker, payload đã đi qua một biên giới khác: producer, broker, consumer và người quản trị có thể thuộc các tài khoản, tiến trình hoặc tổ chức riêng.
+For example, an `OrderPlaced` event published in a Spring `ApplicationContext` can be received immediately by an `analytics` listener in the same JVM. When that event is mapped to JSON and sent to a message broker, the payload crosses another boundary: producers, brokers, consumers, and administrators may belong to separate accounts, processes, or organizations.
 
-| Ranh giới | Ý nghĩa | Có tự bảo đảm an toàn không? |
+| Boundary | Meaning | Does it automatically guarantee security? |
 | --- | --- | --- |
-| **Application module** | Quy định module nào được phụ thuộc API của module nào | Không. Đây chủ yếu là ranh giới kiến trúc và sở hữu nghiệp vụ |
-| **Cùng JVM / Spring ApplicationContext** | Các thành phần cùng chạy trong một tiến trình ứng dụng | Không. Cùng tiến trình không tạo vùng cách ly bảo mật giữa các bean |
-| **Tiến trình hoặc container khác** | Có địa chỉ mạng, cấu hình runtime và tài khoản riêng | Không mặc nhiên. Cần cấu hình xác thực, kết nối và quyền |
-| **Message broker** | Trung gian vận chuyển, có topic/queue, producer và consumer | Phụ thuộc TLS, identity, ACL, lưu trữ, quyền quản trị và cấu hình |
-| **Tổ chức/đối tác bên ngoài** | Miền quản trị, chính sách dữ liệu và phiên bản triển khai khác | Phải xác định hợp đồng, quyền được nhận dữ liệu và quy trình xử lý sự cố |
+| **Application module** | Governs which module may depend on which module's API | No. It is primarily an architectural and business-ownership boundary |
+| **Same JVM / Spring ApplicationContext** | Components run together inside one application process | No. Sharing a process does not isolate beans securely |
+| **Separate process or container** | Has distinct network addresses, runtime configs, and service accounts | Not by default. Requires configuring auth, connectivity, and permissions |
+| **Message broker** | Transport intermediary with topics/queues, producers, and consumers | Depends on TLS, identities, ACLs, storage, admin roles, and config |
+| **External organization/partner** | Separate governance domain, data policies, and deployment versions | Requires explicit contracts, data-sharing rights, and incident procedures |
 
-Điểm cốt lõi: **module boundary không đồng nghĩa với security boundary**. `@ApplicationModule(allowedDependencies = ...)` và `ApplicationModules.verify()` có thể ngăn phụ thuộc Java không mong muốn, nhưng không thay thế authorization ở nghiệp vụ hay authentication tại broker/API.
+Key takeaway: **a module boundary is not a security boundary**. `@ApplicationModule(allowedDependencies = ...)` and `ApplicationModules.verify()` prevent unwanted Java code dependencies, but they do not replace business-level authorization or broker/API authentication.
 
-### Phân biệt ba khái niệm “tin cậy”
+### Distinguishing Three Kinds of "Trust"
 
-| Khái niệm | Câu hỏi thực tế |
+| Concept | Practical question |
 | --- | --- |
-| **Tin cậy nguồn gửi** | Message này do thành phần nào gửi? Thành phần đó có quyền tuyên bố sự kiện này không? |
-| **Tin cậy dữ liệu** | Payload có bị sửa đổi, sai schema, chứa giá trị không hợp lệ hoặc vi phạm quyền truy cập dữ liệu không? |
-| **Tin cậy giao nhận** | Publication có thể mất, lặp, sai thứ tự hoặc tồn đọng khi có sự cố không? |
+| **Sender trust** | Which component sent this message? Is that component authorized to assert this event? |
+| **Data trust** | Has the payload been tampered with, does it violate the schema, hold invalid values, or breach data-access rules? |
+| **Delivery trust** | Can publications be lost, duplicated, reordered, or stalled during failures? |
 
-Một message có thể đến **đúng broker và đúng topic** nhưng vẫn chứa dữ liệu sai nghiệp vụ. Ngược lại, một event có payload hợp lệ vẫn có thể bị gửi bởi producer không được cấp quyền. Vì vậy, xác thực danh tính, kiểm tra hợp đồng và xử lý reliability là **những kiểm soát bổ sung nhau**.
+A message can arrive on **the right broker and topic** yet still carry business-invalid data. Conversely, an event with a valid payload might still be sent by an unauthorized producer. Therefore, identity authentication, contract validation, and reliability mechanisms are **complementary controls**.
 
-## 3. Một luồng nghiệp vụ đi qua nhiều biên giới
+## 3. A Business Flow Crossing Multiple Boundaries
 
-Giả sử hệ thống bán hàng phát `OrderReadyToShip` sau khi đơn được xác nhận đủ điều kiện giao. Module `notification` cần biết trạng thái này để gửi thông báo nội bộ, còn hãng vận chuyển là một hệ thống riêng cần nhận yêu cầu giao hàng.
+Suppose the storefront emits `OrderReadyToShip` once an order passes shipping eligibility checks. The `notification` module needs this status for internal notifications, while a shipping carrier is a separate system needing a shipment request.
 
 ~~~mermaid
 flowchart LR
-    subgraph JVM["Miền ứng dụng Spring Boot / một JVM"]
+    subgraph JVM["Spring Boot Application Domain / Single JVM"]
       ORD["ordering<br/>OrderReadyToShip"]
       EVT["Spring ApplicationEventPublisher"]
-      NOTI["notification<br/>Listener nội bộ"]
+      NOTI["notification<br/>Internal listener"]
       ADP["shipping integration<br/>Adapter + mapping"]
       ORD --> EVT
       EVT --> NOTI
       EVT --> ADP
     end
-    subgraph PLATFORM["Miền hạ tầng messaging"]
+    subgraph PLATFORM["Messaging Infrastructure Domain"]
       MQ[("Broker / queue / topic")]
     end
-    subgraph PARTNER["Miền đối tác"]
+    subgraph PARTNER["Partner Domain"]
       EXT["Shipping consumer"]
     end
-    ADP -->|"Biên giới A: xuất hợp đồng"| MQ
-    MQ -->|"Biên giới B: giao cho đối tác"| EXT
+    ADP -->|"Boundary A: export contract"| MQ
+    MQ -->|"Boundary B: deliver to partner"| EXT
 ~~~
 
-Các biên giới ở ví dụ gồm:
+The boundaries in this example include:
 
-1. **Trong ứng dụng:** `ordering` công bố event cho `notification` và adapter. Đây là ranh giới sở hữu module và API, trong cùng môi trường Spring.
-2. **Từ ứng dụng tới broker:** Java object được chọn lọc, chuyển thành hợp đồng truyền tải và gửi bằng identity của producer.
-3. **Từ broker tới consumer của đối tác:** message được cấp quyền đọc, xác thực nguồn theo mô hình tích hợp và kiểm tra lại dữ liệu trước khi thay đổi trạng thái.
+1. **Inside the application:** `ordering` publishes an event to `notification` and the adapter. This is a module-ownership and API boundary within the same Spring environment.
+2. **From application to broker:** the Java object is filtered, converted into a wire contract, and sent using the producer's identity.
+3. **From broker to partner consumer:** the message is authorized for reading, source-verified per the integration model, and re-validated before mutating state.
 
-Trong từng biên giới, cần đặt câu hỏi: *Ai có thể gửi? Ai được phép nhận? Dữ liệu nào được công bố? Ai được quyền thực hiện hành động khi nhận? Nếu message bị sửa, lặp hoặc chậm thì sao?*
+At each boundary, ask: *Who can send? Who is allowed to read? Which data is disclosed? Who is authorized to act upon receipt? What if a message is altered, duplicated, or delayed?*
 
-## 4. Event nội bộ có mức tin cậy thế nào?
+## 4. What Trust Level Do Internal Events Have?
 
-Spring application event thông thường là **Java object** được publish bằng `ApplicationEventPublisher`. Consumer trong cùng ứng dụng có thể lắng nghe bằng `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` theo cách triển khai và cấu hình phù hợp.
+A typical Spring application event is a **Java object** published via `ApplicationEventPublisher`. Consumers in the same application listen using `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` according to their implementation and configuration.
 
 ~~~java
 package com.example.shop.ordering.events;
@@ -95,7 +95,7 @@ public record OrderReadyToShip(
 ~~~
 
 ~~~java
-// Ví dụ trong module ordering.
+// Example in the ordering module.
 events.publishEvent(
         new OrderReadyToShip(
                 UUID.randomUUID(),
@@ -105,20 +105,20 @@ events.publishEvent(
 );
 ~~~
 
-Không yêu cầu `OrderReadyToShip` kế thừa `ApplicationEvent`. Event này có thể đi hoàn toàn qua Spring event infrastructure trong cùng JVM, không cần Kafka, RabbitMQ hay JSON.
+`OrderReadyToShip` does not need to extend `ApplicationEvent`. This event can travel entirely via Spring's event infrastructure inside the same JVM without Kafka, RabbitMQ, or JSON.
 
-### Vì sao không nên coi “nội bộ” là “đã an toàn”?
+### Why "Internal" Should Not Be Mistaken for "Already Safe"
 
-- **Đầu vào nghiệp vụ có thể đến từ bên ngoài.** Nếu HTTP request chứa `orderId`, `customerId` hoặc trạng thái do khách hàng tự khai, service phải kiểm tra quyền và điều kiện nghiệp vụ trước khi phát event.
-- **Mã chạy trong cùng JVM có đặc quyền lớn.** Application module là đơn vị tổ chức và ràng buộc phụ thuộc, không phải sandbox an toàn cách ly một thư viện độc hại hay bean bị xâm nhập.
-- **Payload nội bộ vẫn cần hợp đồng rõ.** Event mang JPA entity hoặc đối tượng có thể bị thay đổi khiến consumer đọc dữ liệu không nhất quán hoặc làm lộ thuộc tính không cần thiết.
-- **Listener có thể gây side effect nghiêm trọng.** Một listener sai có thể gửi dữ liệu cho nhầm người, cập nhật trạng thái sai hoặc gọi một dịch vụ bên ngoài dù event xuất phát từ nội bộ.
+- **Business inputs often arrive from outside.** If an HTTP request contains `orderId`, `customerId`, or user-supplied state, the service must verify permissions and business preconditions before emitting events.
+- **Code in the same JVM carries broad privileges.** An application module is an organizational and dependency-constraint unit, not a security sandbox isolating malicious libraries or compromised beans.
+- **Internal payloads still need clear contracts.** Events carrying JPA entities or mutable objects risk consumers reading inconsistent data or exposing unnecessary fields.
+- **Listeners can trigger severe side effects.** A buggy listener can send data to the wrong recipient, corrupt state, or invoke external services even when triggered internally.
 
-**Quy tắc:** kiểm tra quyền tại **điểm ra quyết định nghiệp vụ**, trước khi ghi trạng thái và publish sự kiện. Event không phải cách bỏ qua bước phân quyền; người phát phải bảo đảm một sự thật có quyền và có ý nghĩa thực sự đã xảy ra.
+**Rule:** enforce authorization at the **business decision point**, before persisting state and publishing the event. Events are never a way to bypass authorization; the publisher must guarantee that an authorized, meaningful fact actually occurred.
 
-## 5. Bảo vệ ranh giới module trước khi ra ngoài
+## 5. Protecting Module Boundaries Before Leaving the App
 
-Spring Modulith giúp đưa phụ thuộc về hợp đồng công khai. Với cách phát hiện module mặc định, package gốc `ordering` là API được công bố; package con chỉ thành API khi được khai báo hợp lệ, ví dụ:
+Spring Modulith routes dependencies through public contracts. With default module detection, the root `ordering` package is the public API; subpackages become APIs only when explicitly declared, e.g.:
 
 ~~~java
 // com/example/shop/ordering/events/package-info.java
@@ -126,7 +126,7 @@ Spring Modulith giúp đưa phụ thuộc về hợp đồng công khai. Với c
 package com.example.shop.ordering.events;
 ~~~
 
-Consumer `notification` có thể giới hạn phụ thuộc:
+Consumer `notification` can restrict its dependencies:
 
 ~~~java
 // com/example/shop/notification/package-info.java
@@ -136,7 +136,7 @@ Consumer `notification` có thể giới hạn phụ thuộc:
 package com.example.shop.notification;
 ~~~
 
-Như vậy, listener có thể dùng `ordering.events.OrderReadyToShip` mà không cần import `ordering.internal.OrderRepository`. Một test kiến trúc có thể xác minh ranh giới này:
+This lets the listener use `ordering.events.OrderReadyToShip` without importing `ordering.internal.OrderRepository`. An architecture test verifies this boundary:
 
 ~~~java
 package com.example.shop;
@@ -153,14 +153,14 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Kiểm tra trên đánh giá cấu trúc và phụ thuộc module, **không kiểm tra danh tính producer trên broker** và không chứng minh consumer ngoài hệ thống có quyền truy cập payload. Phân quyền ở nghiệp vụ và xác thực ở các biên giới tích hợp là trách nhiệm khác.
+This check evaluates module structure and code dependencies; it **does not check producer identity on a broker** and does not prove external consumers are authorized to access payloads. Business authorization and authentication at integration boundaries are separate responsibilities.
 
-## 6. Nguy cơ khi dùng nguyên event nội bộ làm message tích hợp
+## 6. Risks of Reusing Raw Internal Events as Integration Messages
 
-Giả sử một entity đơn hàng có dữ liệu sau:
+Suppose an order entity holds the following data:
 
 ~~~java
-// Ví dụ kiểu lưu trữ nội bộ, không phải hợp đồng tích hợp.
+// Example internal storage type, not an integration contract.
 class OrderEntity {
     UUID id;
     UUID customerId;
@@ -171,56 +171,56 @@ class OrderEntity {
 }
 ~~~
 
-Nếu đưa trực tiếp entity này vào event rồi serialize toàn bộ object sang JSON, đối tác có thể nhận cả email, ghi chú nhân viên, điểm rủi ro hoặc quan hệ JPA ngoài mục đích giao hàng. Hệ quả không chỉ là rò rỉ dữ liệu: consumer còn phụ thuộc vào persistence model của ứng dụng, và thay đổi entity có thể làm vỡ schema truyền tải.
+If you place this entity directly into an event and serialize the whole object to JSON, partners may receive emails, staff notes, fraud scores, or JPA relations unrelated to shipping. The consequence is not just a data leak: consumers become coupled to the application's persistence model, and entity refactors break the wire schema.
 
-### Hợp đồng nội bộ và hợp đồng tích hợp nên có trách nhiệm riêng
+### Internal and Integration Contracts Should Have Separate Responsibilities
 
-| Khía cạnh | Internal event | Integration event |
+| Aspect | Internal event | Integration event |
 | --- | --- | --- |
-| Đối tượng chính | Các application module trong cùng ứng dụng | Consumer ở tiến trình hoặc tổ chức khác |
-| Biểu diễn | Thường là Java record/object | JSON, Avro, Protobuf hoặc định dạng thống nhất qua hệ thống truyền tải |
-| Khả năng đổi schema | Thường nâng cấp cùng bản build | Có thể cần hỗ trợ đồng thời nhiều phiên bản consumer |
-| Dữ liệu | Dữ liệu vừa đủ cho nghiệp vụ trong ứng dụng | Chỉ các trường cần thiết và được phép vượt biên giới |
-| Danh tính bên nhận | Listener Java theo cấu hình Spring | Identity mạng/broker, ACL, quyền tiêu thụ |
-| Kiểm soát bắt buộc | Module API, quyền nghiệp vụ, transaction | Thêm authn/authz, TLS, schema, dữ liệu nhạy cảm, replay, rate limit |
+| Primary audience | Application modules in the same app | Consumers in other processes or organizations |
+| Representation | Typically Java records/objects | JSON, Avro, Protobuf, or agreed transport format |
+| Schema evolution | Usually upgraded in the same build | May need concurrent support for multiple consumer versions |
+| Data | Sufficient data for in-app business logic | Only fields required and permitted across the boundary |
+| Recipient identity | Java listeners per Spring config | Network/broker identities, ACLs, consumption rights |
+| Required controls | Module API, business permissions, transactions | Adds authn/authz, TLS, schemas, sensitive-data controls, replay, rate limits |
 
-Một sự thật nghiệp vụ có thể được mô tả bằng cả hai hợp đồng, nhưng **không nhất thiết dùng chung class và serializer**. Adapter là nơi chủ động ánh xạ giữa hai bên.
+One business fact can be expressed by both contracts without **having to share the same class and serializer**. The adapter actively maps between the two sides.
 
-## 7. Lập danh sách dữ liệu được phép vượt biên giới
+## 7. Defining an Allowlist of Data Permitted Across Boundaries
 
-**Data minimization** nghĩa là chỉ đưa dữ liệu cần thiết cho mục đích đã định qua biên giới. Không nên mặc định “có dữ liệu trong event nội bộ” đồng nghĩa “mọi consumer ngoài đều được nhận”.
+**Data minimization** means passing only the data required for the stated purpose across a boundary. Never assume "present in an internal event" means "every external consumer may receive it."
 
-Ví dụ với đối tác vận chuyển:
+Example with a shipping partner:
 
-| Trường | Internal event | Gửi cho đối tác? | Lý do |
+| Field | Internal event | Send to partner? | Reason |
 | --- | --- | --- | --- |
-| `eventId` | Có | Có | Hỗ trợ truy vết và idempotency |
-| `orderId` nội bộ | Có | Cân nhắc | Có thể lộ cấu trúc hệ thống; ưu tiên mã tham chiếu bên ngoài |
-| `externalShipmentRef` | Từ adapter | Có | Mã định danh nghiệp vụ hợp lệ cho đối tác |
-| `occurredAt` | Có | Có nếu cần | Hỗ trợ quy tắc thời gian và kiểm tra độ trễ |
-| `customerEmail` | Có thể có ở module khác | Không mặc định | Chỉ gửi khi thật sự cần, có cơ sở và quyền xử lý |
-| `shippingAddress` | Lưu trong nghiệp vụ | Chỉ qua kênh được kiểm soát nếu cần | Thông tin cá nhân; hạn chế phân phối rộng qua topic |
-| `internalFraudScore` | Chỉ nội bộ | Không | Không thuộc mục đích giao hàng |
-| `staffNote` | Chỉ nội bộ | Không | Có nguy cơ chứa thông tin nhạy cảm và không liên quan |
+| `eventId` | Yes | Yes | Supports tracing and idempotency |
+| Internal `orderId` | Yes | Evaluate carefully | May reveal internal system structure; prefer external reference codes |
+| `externalShipmentRef` | From adapter | Yes | Valid business identifier for the partner |
+| `occurredAt` | Yes | Yes if needed | Supports timing rules and latency checks |
+| `customerEmail` | Possibly in another module | Not by default | Send only if strictly required with lawful basis and access rights |
+| `shippingAddress` | Stored in domain | Only over controlled channels if needed | Personal data; avoid broad broadcast on shared topics |
+| `internalFraudScore` | Internal only | No | Outside shipping purpose |
+| `staffNote` | Internal only | No | Risks exposing sensitive and irrelevant remarks |
 
-Nếu đối tác cần địa chỉ giao hàng, có thể cung cấp bằng **API có xác thực và phân quyền riêng** sử dụng mã tham chiếu, hoặc đưa một tập trường được phép vào message trên kênh đã phân quyền chặt. Lựa chọn phụ thuộc mục đích, thời gian lưu trữ và chính sách dữ liệu của hệ thống.
+If the partner needs the shipping address, provide it via a **separate authenticated and authorized API** keyed by reference code, or include an approved field subset on a tightly permissioned channel. The choice depends on purpose, retention, and system data policies.
 
-Đặc biệt với hệ thống nhiều tenant, **tenant ID trong message không tự chứng minh quyền truy cập**. Consumer phải đối chiếu identity đã xác thực, quyền trên tài nguyên và mối quan hệ tenant trước khi hiển thị hoặc thay đổi dữ liệu. Không được tin một tenant ID chỉ vì nó có trong JSON.
+Especially in multi-tenant systems, **a `tenantId` inside a message does not prove access rights**. Consumers must cross-check the authenticated identity, resource permissions, and tenant relationship before displaying or mutating data. Never trust a `tenantId` merely because it appears in JSON.
 
-## 8. Adapter: nơi chuyển đổi hợp đồng và thực hiện kiểm soát
+## 8. The Adapter: Where Contracts Are Translated and Controls Applied
 
-Một kiến trúc có thể bố trí adapter xuất event trong module tích hợp riêng. Module `ordering` vẫn phát event nội bộ; adapter chịu trách nhiệm chọn lọc thông tin, ánh xạ sang hợp đồng ngoài và gọi thành phần gửi message.
+An architecture may place the outbound event adapter in a dedicated integration module. The `ordering` module still publishes internal events; the adapter filters fields, maps to the external contract, and invokes the message sender.
 
 ~~~text
 ordering.internal
     -> publish OrderReadyToShip (internal event)
     -> shippingintegration.internal.ShippingEventBridge
-    -> map sang ShipmentRequestedV1 (hợp đồng ngoài)
+    -> map to ShipmentRequestedV1 (external contract)
     -> ShippingMessageSender
-    -> broker/queue/topic của đối tác
+    -> partner broker/queue/topic
 ~~~
 
-### 8.1. Định nghĩa hợp đồng tích hợp riêng
+### 8.1. Defining a Dedicated Integration Contract
 
 ~~~java
 package com.example.shop.shippingintegration.contract;
@@ -251,9 +251,9 @@ public record ShipmentRequestedV1(
 }
 ~~~
 
-`ShipmentRequestedV1` là **hợp đồng minh họa do ứng dụng thiết kế**, không phải định dạng mặc định Spring Modulith tự tạo. `shipmentReference` là mã tham chiếu dành cho đối tác, tách biệt với ID database nội bộ. Không đưa trực tiếp địa chỉ, email hoặc ghi chú vào contract khi đối tác chưa có quyền và nhu cầu sử dụng những dữ liệu đó.
+`ShipmentRequestedV1` is an **illustrative application-designed contract**, not a default format generated by Spring Modulith. `shipmentReference` is a partner-facing reference code decoupled from internal database IDs. Never put addresses, emails, or notes directly into the contract unless the partner has authorization and need for them.
 
-### 8.2. Ánh xạ từ internal event sang contract ngoài
+### 8.2. Mapping from Internal Event to External Contract
 
 ~~~java
 package com.example.shop.shippingintegration.internal;
@@ -295,11 +295,11 @@ class ShippingEventBridge {
 }
 ~~~
 
-`ShipmentReferenceService` và `ShippingMessageSender` là **abstraction ví dụ phải được ứng dụng triển khai**. `requireAuthorizedReference(...)` cần dùng API hợp lệ, xác minh trạng thái được phép gửi đi và ánh xạ mã tham chiếu cho đúng đối tác; tên method không tự mang đến cơ chế bảo mật. `sender.send(...)` chịu trách nhiệm truyền message trên kết nối được cấu hình an toàn và báo lỗi đúng cách.
+`ShipmentReferenceService` and `ShippingMessageSender` are **example abstractions to be implemented by the application**. `requireAuthorizedReference(...)` must use valid APIs, verify shipment eligibility, and map the reference code for the right partner; a method name alone does not confer security. `sender.send(...)` handles sending over a securely configured connection and reporting errors properly.
 
-`@ApplicationModuleListener` cung cấp mô hình xử lý sau commit, bất đồng bộ và transaction riêng theo cơ chế/cấu hình Spring Modulith tương ứng. **Tách listener sau commit không đồng nghĩa việc gửi message và ghi nhận đã gửi là một thao tác nguyên tử**; cần xem xét failure window, registry và cơ chế retry riêng.
+`@ApplicationModuleListener` provides post-commit, asynchronous, separate-transaction processing per Spring Modulith's configuration. **Using a post-commit listener does not make sending the message and recording completion an atomic operation**; address failure windows, the registry, and retry mechanisms explicitly.
 
-### 8.3. Payload truyền đi sẽ trông như thế nào?
+### 8.3. What Will the Outbound Payload Look Like?
 
 ~~~json
 {
@@ -311,44 +311,44 @@ class ShippingEventBridge {
 }
 ~~~
 
-Đây là **JSON ví dụ do adapter serialize**. Trên thực tế có thể cần thêm key phân vùng, identity/issuer, correlation ID và metadata vận chuyển. Những trường đó phải được định nghĩa rõ ý nghĩa; **không coi header tự khai trong payload là bằng chứng xác thực**.
+This is an **example JSON serialized by the adapter**. In practice, you may also need partition keys, identity/issuer fields, correlation IDs, and transport metadata. Those fields must have clear semantics; **never treat self-declared payload headers as proof of authentication**.
 
-## 9. Xác thực và phân quyền ở biên giới broker
+## 9. Authentication and Authorization at the Broker Boundary
 
-Khi message rời JVM, hạ tầng tích hợp phải xác định được **ai được gửi, ai được đọc và ai được quản trị**. Các kiểm soát điển hình:
+Once a message leaves the JVM, integration infrastructure must enforce **who can publish, who can read, and who can administer**. Typical controls:
 
-| Kiểm soát | Mục đích | Sai lầm thường gặp |
+| Control | Purpose | Common mistake |
 | --- | --- | --- |
-| **TLS cho đường truyền** | Bảo vệ kết nối khỏi nghe lén và sửa đổi trên đường truyền, theo cấu hình xác thực endpoint | Dùng kết nối không mã hóa hoặc bỏ xác minh chứng chỉ |
-| **Xác thực producer/consumer** | Nhận diện ứng dụng kết nối bằng cơ chế broker hỗ trợ như SASL, mTLS, OAuth | Dùng chung một tài khoản cho mọi dịch vụ |
-| **ACL theo topic/queue** | Chỉ cho phép producer gửi và consumer đọc đúng tài nguyên | Cấp quyền wildcard cho toàn bộ broker |
-| **Tách identity môi trường** | Ngăn dev/staging/production hoặc các đối tác dùng nhầm quyền | Dùng chung credential và namespace giữa môi trường |
-| **Quản lý secrets** | Bảo vệ và luân chuyển khóa/chứng chỉ/token | Đưa credential vào code hoặc log |
-| **Kiểm soát dữ liệu lưu trong broker** | Giới hạn người có thể truy cập bản lưu, backup và DLQ | Chỉ bảo vệ kết nối mà bỏ qua dữ liệu lưu trữ |
-| **Audit thay đổi quyền** | Phát hiện quyền gửi/đọc bị mở rộng ngoài dự kiến | Không theo dõi cấp quyền và thao tác của tài khoản đặc quyền |
+| **TLS in transit** | Protects connections from eavesdropping and tampering per endpoint verification config | Using unencrypted connections or skipping certificate verification |
+| **Producer/consumer authentication** | Identifies connecting apps via broker mechanisms like SASL, mTLS, OAuth | Sharing one account across all services |
+| **Per-topic/queue ACLs** | Allows producers and consumers access only to their designated resources | Granting wildcard permissions across the entire broker |
+| **Environment identity isolation** | Prevents dev/staging/prod or partners from misusing credentials | Sharing credentials and namespaces across environments |
+| **Secrets management** | Protects and rotates keys, certificates, and tokens | Hardcoding credentials in code or printing them to logs |
+| **Broker storage controls** | Restricts who can read stored logs, backups, and DLQs | Securing only transport while ignoring stored messages |
+| **Permission change auditing** | Detects unintended expansion of read/write rights | Failing to audit privilege grants and admin actions |
 
-Các công nghệ có cách cấu hình khác nhau: Kafka, RabbitMQ hoặc một dịch vụ cloud queue không sử dụng cùng một cơ chế ACL và xác thực. Tên công nghệ không thay thế việc **chứng minh cấu hình quyền thực tế**.
+Technologies configure differently: Kafka, RabbitMQ, and cloud queues do not share identical ACL and auth models. Naming a technology is no substitute for **verifying actual permission configs**.
 
-### Xác thực broker chưa chắc là xác thực end-to-end
+### Broker Authentication Is Not Automatically End-to-End Authentication
 
-Broker có thể xác thực producer tại thời điểm nhận message, nhưng consumer đôi khi chỉ thấy **topic và payload**, không có chứng cứ mật mã end-to-end cho từng thông điệp. Nếu mô hình đe dọa bao gồm broker trung gian không đáng tin cậy, nhiều producer dùng chung topic hoặc yêu cầu chứng minh nguồn gửi cho đối tác, có thể cần **chữ ký thông điệp/MAC và quy tắc xác minh có quản lý khóa**, ngoài TLS.
+A broker may authenticate a producer at publish time, yet consumers often see only **the topic and payload** without per-message cryptographic proof. If your threat model includes untrusted intermediate brokers, multiple producers sharing a topic, or non-repudiation for partners, you may need **message signatures/MACs and key-managed verification rules** in addition to TLS.
 
-Không nên tùy tiện coi một header `producerName = "ordering"` là chứng cứ danh tính. Giá trị do sender tự khai có thể bị giả mạo nếu không được ràng buộc với credential hoặc cơ chế xác minh thực tế.
+Never casually treat a header `producerName = "ordering"` as proof of identity. Self-asserted sender values can be spoofed unless bound to verified credentials or cryptographic checks.
 
-## 10. Consumer ngoài phải kiểm tra lại dữ liệu nhận vào
+## 10. External Consumers Must Re-Validate Inbound Data
 
-Khi message đi vào một ứng dụng khác, consumer phải coi payload là **dữ liệu từ một nguồn bên ngoài tiến trình**, dù producer dự kiến là hệ thống nội bộ của công ty.
+When a message enters another application, the consumer must treat the payload as **data from outside its process**, even if the expected producer is an internal company service.
 
-Các bước xử lý nên có thứ tự:
+Processing steps should follow this order:
 
-1. **Xác minh kênh và danh tính:** kết nối/message đến qua nguồn đã được xác thực và được phép publish loại sự kiện này.
-2. **Giải mã có giới hạn:** giới hạn kích thước message, độ sâu cấu trúc và tài nguyên parser để tránh payload gây cạn kiệt tài nguyên.
-3. **Kiểm tra schema/version:** event type và version được hỗ trợ, các trường bắt buộc đúng kiểu và cấu trúc.
-4. **Kiểm tra ngữ nghĩa:** dữ liệu tham chiếu tồn tại, có quan hệ tenant/đối tác hợp lệ, trạng thái chuyển đổi được phép.
-5. **Kiểm tra trùng và thứ tự:** áp dụng khóa idempotency, phiên bản aggregate hoặc thứ tự theo nghiệp vụ khi cần.
-6. **Thực hiện side effect có transaction phù hợp:** chỉ đánh dấu hoàn tất sau khi nghiệp vụ xử lý thành công theo quy tắc vận hành.
+1. **Verify channel and identity:** the connection/message arrived via an authenticated source authorized to publish this event type.
+2. **Bounded decoding:** enforce max message size, nesting depth, and parser resource limits to prevent resource exhaustion.
+3. **Validate schema/version:** confirm supported event type and version, with required fields matching expected types and structure.
+4. **Validate semantics:** confirm referenced entities exist, tenant/partner relationships are valid, and the state transition is permitted.
+5. **Check duplicates and order:** apply idempotency keys, aggregate versions, or business ordering rules as needed.
+6. **Execute side effects in an appropriate transaction:** mark completed only after business processing succeeds per operational rules.
 
-Ví dụ hợp đồng nhận callback từ hãng vận chuyển:
+Example contract for receiving a carrier callback:
 
 ~~~java
 package com.example.shop.shippingintegration.contract;
@@ -374,10 +374,10 @@ public record ShipmentAcceptedV1(
 }
 ~~~
 
-Record constructor giúp bảo vệ một phần bất biến của dữ liệu, **không xác thực được ai đã gửi**. Đặc biệt, không xử lý trực tiếp `shipmentReference` như “quyền được sửa trạng thái”:
+The record constructor guards basic data invariants, **not who sent it**. In particular, never treat `shipmentReference` directly as "permission to mutate state":
 
 ~~~java
-// Pseudocode cho consumer biên giới, không phải API sẵn có của Spring Modulith.
+// Pseudocode for a boundary consumer, not a built-in Spring Modulith API.
 void handle(AuthenticatedPartner identity, ShipmentAcceptedV1 message) {
     authorization.requireCanUpdateShipment(
             identity,
@@ -394,63 +394,63 @@ void handle(AuthenticatedPartner identity, ShipmentAcceptedV1 message) {
 }
 ~~~
 
-`AuthenticatedPartner` phải xuất phát từ **cơ chế xác thực đáng tin cậy** của kết nối hoặc thông điệp, không dựng bằng một trường `partnerId` chưa được xác minh trong payload. Các interface trong pseudocode là trách nhiệm ứng dụng, cần triển khai cùng transaction và ràng buộc dữ liệu thích hợp.
+`AuthenticatedPartner` must come from a **trusted authentication mechanism** on the connection or message—never constructed from an unverified `partnerId` field inside the payload. The interfaces in this pseudocode are application responsibilities to be implemented with proper transactions and data constraints.
 
-## 11. Tính toàn vẹn, chống giả mạo và chống replay
+## 11. Integrity, Anti-Spoofing, and Anti-Replay
 
-Một message có cấu trúc JSON hợp lệ vẫn có thể nguy hiểm nếu người không có quyền có thể tạo nó, sửa giá trị hoặc gửi lại nhiều lần.
+A message with valid JSON structure can still be dangerous if an unauthorized actor can craft it, tamper with values, or replay it repeatedly.
 
-### 11.1. Nguồn gửi được xác thực
+### 11.1. Authenticated Sender
 
-- Chỉ cấp quyền publish loại event cho **service identity** thực sự sở hữu sự kiện.
-- Ghi lại identity producer đã được xác thực ở hạ tầng, không dựa vào `source` tự khai.
-- Với giao tiếp xuyên tổ chức có yêu cầu cao, cân nhắc chữ ký/MAC trên dạng message chuẩn hóa và chính sách luân chuyển khóa.
-- Tách quyền đọc, ghi và quản trị; không cấp quyền tiêu thụ dữ liệu khách hàng cho consumer không có nhu cầu.
+- Grant publish rights for an event type only to the **service identity** that truly owns the event.
+- Log the authenticated producer identity from infrastructure rather than relying on a self-reported `source` field.
+- For high-assurance cross-organization flows, consider signatures/MACs over canonicalized payloads with key rotation policies.
+- Separate read, write, and admin permissions; never grant customer-data consumption rights to consumers without need.
 
-### 11.2. Chống phát lại và xử lý trùng
+### 11.2. Anti-Replay and Duplicate Handling
 
-Ví dụ một message `ShipmentAcceptedV1(eventId=E-5)` bị gửi lại:
+Suppose `ShipmentAcceptedV1(eventId=E-5)` is redelivered:
 
 ~~~text
-Message E-5 -> consumer -> cập nhật trạng thái thành ACCEPTED
-Message E-5 -> consumer -> phát hiện đã xử lý -> không cập nhật lần nữa
+Message E-5 -> consumer -> updates status to ACCEPTED
+Message E-5 -> consumer -> detects already processed -> skips duplicate update
 ~~~
 
-Consumer có thể dùng khóa `(authenticatedProducer, eventId)` hoặc `(consumerName, eventId)` theo cách định danh nguồn của hệ thống. Kết hợp **unique constraint và transaction cập nhật nghiệp vụ** giúp hai consumer worker cạnh tranh không đồng thời áp dụng cùng event.
+Consumers can key by `(authenticatedProducer, eventId)` or `(consumerName, eventId)` depending on how sources are identified. Combining a **unique constraint and a business update transaction** prevents two competing consumer workers from applying the same event concurrently.
 
-Nếu một hành động được phép xảy ra nhiều lần ở các mốc khác nhau (ví dụ một shipment có nhiều cập nhật trạng thái hợp lệ), chỉ dedupe bằng `shipmentReference` sẽ sai: phải phân biệt **ID sự kiện**, **định danh đối tượng** và **phiên bản/trạng thái**.
+If an action may validly occur multiple times at distinct milestones (for instance, a shipment receiving multiple valid status updates), deduplicating purely by `shipmentReference` is wrong: distinguish **event ID**, **entity identifier**, and **version/state**.
 
-### 11.3. Chống replay không chỉ là “đã xử lý chưa?”
+### 11.3. Anti-Replay Is More Than "Already Processed?"
 
-Với message chứa hành động nhạy cảm, có thể cần kiểm tra **thời hạn chấp nhận, thời gian sự kiện, nonce hoặc version nghiệp vụ** cùng identity đã xác thực. Tuy nhiên:
+For messages triggering sensitive actions, you may also need to validate **acceptance windows, event timestamps, nonces, or business versions** alongside authenticated identity. However:
 
-- Timestamp đơn thuần không chứng minh message hợp lệ; đồng hồ các hệ thống có thể lệch.
-- Event cũ có thể cần được xử lý lại hợp pháp để khôi phục sau sự cố; chính sách chống replay không được vô tình chặn mọi retry hợp lệ.
-- Deduplication cần có chính sách lưu giữ đủ dài cho khoảng thời gian hệ thống có thể phát lại event.
+- Timestamps alone do not prove validity; system clocks can drift.
+- Older events may legitimately need reprocessing during incident recovery; anti-replay rules must not inadvertently block valid operational retries.
+- Deduplication storage needs a retention window long enough to cover the system's replay horizon.
 
-Quy tắc cần dựa trên loại sự kiện: một callback “thực hiện thanh toán” đòi hỏi cơ chế chặt hơn một event “đã thay đổi trạng thái” phục vụ báo cáo.
+Tailor rules to event type: a "execute payment" callback requires stricter controls than a "status changed" reporting event.
 
-## 12. Độ tin cậy giao nhận khác với độ tin cậy nguồn dữ liệu
+## 12. Delivery Reliability Differs from Data-Source Trust
 
-Spring Modulith có thể sử dụng **Event Publication Registry** để theo dõi việc publication đã được xử lý hay còn dang dở khi các dependency và storage thích hợp được cấu hình. Điều này phục vụ **reliability**, giúp phát hiện tình huống listener thất bại và hỗ trợ chiến lược xử lý lại.
+Spring Modulith can use the **Event Publication Registry** to track whether publications are completed or pending when compatible dependencies and storage are configured. This serves **reliability**, surfacing failed listener runs and supporting recovery strategies.
 
-Tuy nhiên, các vấn đề dưới đây khác nhau:
+However, the following problems require different controls:
 
-| Vấn đề | Kiểm soát chủ yếu |
+| Problem | Primary control |
 | --- | --- |
-| Listener không xử lý vì ứng dụng dừng | Lưu publication/khôi phục, retry theo chính sách |
-| Producer không có quyền gửi vào topic | Identity producer + ACL broker |
-| Payload chứa dữ liệu khách hàng không được chia sẻ | Adapter lọc trường + phân quyền dữ liệu |
-| Message bị sửa hoặc giả mạo | Kênh tin cậy, xác thực, kiểm tra integrity/chữ ký nếu cần |
-| Retry khiến gửi hai yêu cầu giao hàng | Idempotency ở adapter, broker/consumer và API đối tác |
-| Consumer xử lý event sai trạng thái nghiệp vụ | Validation, authorization và state machine |
-| Message lỗi định dạng liên tục bị retry | Phân loại lỗi, DLQ/quarantine, cảnh báo và quy trình xử lý |
+| Listener missed processing due to app shutdown | Publication persistence/recovery, policy-based retries |
+| Producer lacks permission to publish to topic | Producer identity + broker ACLs |
+| Payload contains unapproved customer data | Adapter field filtering + data authorization |
+| Message was tampered with or forged | Trusted channel, authentication, integrity checks/signatures as needed |
+| Retry sends two shipping requests | Idempotency in adapter, broker/consumer, and partner API |
+| Consumer applies event in invalid business state | Validation, authorization, and state machine checks |
+| Malformed message retries endlessly | Error classification, DLQ/quarantine, alerts, and triage workflow |
 
-`@Async` hoặc xử lý sau commit **không phải biên giới bảo mật** và cũng không tự bảo đảm message đã được lưu bền. Retry không tự giải quyết thông tin sai hoặc nguồn gửi chưa được xác thực; thậm chí có thể khuếch đại tác động của message độc hại nếu không giới hạn.
+`@Async` and post-commit processing **are not security boundaries** and do not automatically make messages durable. Retries do not fix bad data or unauthenticated senders; unbounded retries can even amplify the impact of malicious messages.
 
-### 12.1. Cửa sổ lỗi sau commit
+### 12.1. The Post-Commit Failure Window
 
-Xét trình tự:
+Consider this sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -458,115 +458,115 @@ sequenceDiagram
     participant DB as Local database
     participant B as Shipping adapter
     participant MQ as Broker
-    O->>DB: Ghi đơn hàng
+    O->>DB: Save order
     O->>O: Publish OrderReadyToShip
     O->>DB: Commit transaction
-    DB-->>B: Listener AFTER_COMMIT
-    B->>MQ: Gửi ShipmentRequestedV1
-    MQ-->>B: Xác nhận nhận
-    Note over B,MQ: Crash có thể xảy ra trước khi ghi completion
+    DB-->>B: AFTER_COMMIT listener
+    B->>MQ: Send ShipmentRequestedV1
+    MQ-->>B: Confirm receipt
+    Note over B,MQ: Crash may occur before marking completion
 ~~~
 
-Nếu broker đã nhận message nhưng adapter chưa kịp ghi publication hoàn tất, lần retry tiếp theo có thể gửi lại message. Nếu adapter không bao giờ gửi được, có thể cần cơ chế khôi phục publication. **Một transaction database local không tự động bao trùm commit của broker**.
+If the broker received the message but the adapter crashed before marking the publication complete, the next retry can send the message again. If the adapter never succeeds in sending, publication recovery is needed. **A local database transaction does not automatically span a broker commit**.
 
-Khi có yêu cầu tính bền vững cao, cần cân nhắc Event Publication Registry theo cấu hình phù hợp, transactional outbox hoặc cơ chế chuyên biệt cho broker, đồng thời thiết kế consumer idempotent. Không nên tuyên bố exactly-once chỉ vì có registry hoặc sau commit.
+When high durability is required, evaluate a properly configured Event Publication Registry, transactional outbox, or broker-specific mechanism, paired with idempotent consumers. Never claim exactly-once simply because a registry or post-commit listener exists.
 
-### 12.2. Phân loại retry theo nguyên nhân
+### 12.2. Classifying Retries by Root Cause
 
-| Nhóm lỗi | Ví dụ | Phương án thường phù hợp |
+| Error category | Example | Typically suitable action |
 | --- | --- | --- |
-| **Tạm thời** | Broker timeout, đối tác quá tải | Retry giới hạn, exponential backoff, jitter |
-| **Hợp đồng không tương thích** | `schemaVersion = 99` không được hỗ trợ | Không retry vô hạn; đưa vào quarantine/DLQ để điều tra |
-| **Không được cấp quyền** | Producer sai ACL, consumer thiếu quyền tài nguyên | Từ chối, ghi audit; sửa cấu hình/quyền sau xác minh |
-| **Sai nghiệp vụ** | Chuyển trạng thái từ DELIVERED về CREATED | Từ chối hoặc xử lý theo state machine, không áp dụng bừa |
-| **Message trùng** | `eventId` đã hoàn tất | Bỏ qua an toàn và xác nhận theo chính sách |
+| **Transient** | Broker timeout, partner overloaded | Bounded retries, exponential backoff, jitter |
+| **Incompatible contract** | Unsupported `schemaVersion = 99` | Do not retry indefinitely; route to quarantine/DLQ for investigation |
+| **Unauthorized** | Producer fails ACL, consumer lacks resource rights | Reject, audit; fix config/permissions after verification |
+| **Business invalid** | Transitioning from DELIVERED back to CREATED | Reject or handle via state machine; never apply blindly |
+| **Duplicate message** | `eventId` already completed | Ignore safely and acknowledge per policy |
 
-DLQ không phải nơi chứa dữ liệu miễn kiểm soát: cần giới hạn quyền đọc, chính sách lưu giữ, mã hóa và quy trình xem xét thủ công vì message lỗi có thể vẫn chứa dữ liệu nhạy cảm.
+A DLQ is not an uncontrolled dumping ground: restrict read access, enforce retention, encryption, and manual review workflows because failed messages may still contain sensitive data.
 
-## 13. Biên giới tin cậy và dữ liệu nhạy cảm
+## 13. Trust Boundaries and Sensitive Data
 
-Việc đưa event qua broker thường làm tăng **số bản sao dữ liệu**: log producer, bộ nhớ broker, bản lưu topic, DLQ, log consumer, trace và hệ thống giám sát. Mỗi bản sao là một vị trí phải xem xét quyền truy cập và thời gian lưu giữ.
+Routing events through a broker multiplies **data copies**: producer logs, broker memory, topic storage, DLQs, consumer logs, traces, and monitoring systems. Each copy is a surface requiring access and retention controls.
 
-### Hướng thiết kế thực tế
+### Practical Design Guidelines
 
-1. **Cho phép theo trường:** adapter tạo contract ngoài từ danh sách trường đã được duyệt, thay vì serialize object nội bộ rồi cố gắng xóa trường.
-2. **Tách dữ liệu định danh khỏi dữ liệu nghiệp vụ:** dùng mã tham chiếu cho đối tác nếu đủ, và cung cấp dữ liệu chi tiết qua API được bảo vệ khi thật sự cần.
-3. **Không đưa secret vào event:** password, API key, access token và private key không thuộc event payload. Nếu cần token cho một workflow, phải đánh giá riêng việc cấp phát, thời hạn, audience và bảo vệ nó.
-4. **Giới hạn log:** log ID an toàn, event type, mã lỗi và trạng thái xử lý; tránh log raw payload chứa thông tin cá nhân.
-5. **Bảo vệ bản lưu:** ACL, encryption at rest khi phù hợp, retention và quyền backup/DLQ phải nhất quán với phân loại dữ liệu.
-6. **Quy trình xóa/thu hồi:** đối tác và hạ tầng có thể giữ message lâu hơn ứng dụng; yêu cầu về retention và xóa dữ liệu cần được tính từ lúc thiết kế.
+1. **Field allowlisting:** build external contracts from an approved list of fields rather than serializing an internal object and trying to strip fields out.
+2. **Separate identifiers from business details:** pass partner reference codes when sufficient, and serve detailed data over protected APIs only when genuinely needed.
+3. **Never put secrets in events:** passwords, API keys, access tokens, and private keys do not belong in event payloads. If a workflow needs a token, evaluate issuance, expiration, audience, and protection separately.
+4. **Restrict logging:** log safe IDs, event types, error codes, and processing status; avoid logging raw payloads containing personal data.
+5. **Protect stored copies:** ACLs, encryption at rest where appropriate, retention, and backup/DLQ access must align with data classification.
+6. **Deletion/revocation procedures:** partners and infrastructure may retain messages longer than the application; factor retention and deletion obligations into design early.
 
-### Dữ liệu nhiều tenant
+### Multi-Tenant Data
 
-Nếu cùng một topic chứa message của nhiều tenant, một consumer được cấp quyền đọc topic có thể **nhìn thấy dữ liệu của mọi tenant trên topic đó**, trừ khi có cơ chế cô lập bổ sung. Kiểm tra `tenantId` ở code là cần thiết nhưng không thể bù lại một thiết kế quyền đọc rộng trong môi trường có yêu cầu tách biệt cao.
+If one topic carries messages for multiple tenants, any consumer granted read access to that topic can **see every tenant's data on that topic** unless additional isolation exists. Checking `tenantId` in application code is necessary, yet cannot compensate for overly broad topic read access when strict tenant isolation is required.
 
-Các lựa chọn có thể gồm topic/queue riêng theo trust domain, ACL chi tiết, mã hóa payload theo người nhận hoặc thay đổi cách phân phối dữ liệu. Cần quyết định dựa trên số lượng tenant, chi phí vận hành và yêu cầu cô lập thực tế.
+Options include per-trust-domain topics/queues, fine-grained ACLs, recipient-targeted payload encryption, or changing distribution topology. Choose based on tenant count, operational cost, and actual isolation requirements.
 
-## 14. Biên giới tích hợp đi vào hệ thống
+## 14. Inbound Integration Boundaries
 
-Không chỉ sự kiện **đi ra** cần bảo vệ. Khi hệ thống nhận event từ đơn vị vận chuyển, ngân hàng hoặc ứng dụng bên ngoài, đó là luồng **đi vào** từ một trust domain khác.
+It is not only **outbound** events that need protection. When your system receives events from a carrier, bank, or external app, that is an **inbound** flow from another trust domain.
 
-Một adapter nhận message nên đi theo các bước:
+An inbound message adapter should follow these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận message ngoài"] --> B["Xác thực nguồn / kênh"]
-    B --> C{"Có quyền gửi loại event?"}
-    C -->|Không| X["Từ chối + audit"]
-    C -->|Có| D["Parse có giới hạn + validate schema"]
-    D --> E{"Payload hợp lệ?"}
-    E -->|Không| Q["Quarantine / DLQ có kiểm soát"]
-    E -->|Có| F["Kiểm tra tenant, tài nguyên, trạng thái"]
-    F --> G{"Được phép chuyển trạng thái?"}
-    G -->|Không| X
-    G -->|Có| H["Dedupe và thực hiện nghiệp vụ"]
-    H --> I["Ghi kết quả / xác nhận xử lý"]
+    A["Receive external message"] --> B["Authenticate source / channel"]
+    B --> C{"Authorized to send event type?"}
+    C -->|No| X["Reject + audit"]
+    C -->|Yes| D["Bounded parse + validate schema"]
+    D --> E{"Payload valid?"}
+    E -->|No| Q["Controlled quarantine / DLQ"]
+    E -->|Yes| F["Check tenant, resource, state"]
+    F --> G{"State transition allowed?"}
+    G -->|No| X
+    G -->|Yes| H["Deduplicate and execute business logic"]
+    H --> I["Persist outcome / acknowledge"]
 ~~~
 
-Đặc biệt, **việc message đến đúng topic không đồng nghĩa consumer được phép ghi trực tiếp vào database của module nghiệp vụ**. Adapter nên chuyển dữ liệu đã kiểm tra thành lời gọi API/command hợp lệ của module sở hữu nghiệp vụ; module đích tiếp tục áp dụng invariant và authorization cần thiết.
+Crucially, **a message arriving on the right topic does not grant the consumer permission to write directly into a business module's database**. The adapter should translate validated data into valid API/command calls on the owning module; the target module continues enforcing invariants and authorization.
 
-Nếu nghiệp vụ nội bộ sau đó cần phát event như `ShipmentAccepted`, module sở hữu trạng thái nên publish sau khi xác nhận chuyển đổi hợp lệ. Không để callback ngoài tự giả mạo domain event đã được xác nhận.
+If internal business logic subsequently needs to emit an event such as `ShipmentAccepted`, the state-owning module publishes it after validating the transition. Never let an external callback forge a confirmed domain event directly.
 
-## 15. Event contract và khả năng tương thích khi vượt biên giới
+## 15. Event Contracts and Cross-Boundary Compatibility
 
-Event nội bộ thường được xây dựng và triển khai cùng phiên bản ứng dụng. Integration message có thể được consumer cũ đọc trong lúc producer đã nâng cấp.
+Internal events are typically built and deployed alongside the same application version. Integration messages may be read by older consumers while the producer has already upgraded.
 
-| Thay đổi | Trong một bản build Spring Modulith | Qua broker/đối tác độc lập |
+| Change | Inside one Spring Modulith build | Across broker / independent partner |
 | --- | --- | --- |
-| Thêm trường mới | Có thể cần cập nhật constructor và các caller | Cần quy tắc optional/default và khả năng đọc của consumer cũ |
-| Đổi tên trường | Có thể gây lỗi compile | Có thể làm consumer cũ không parse được |
-| Đổi ngữ nghĩa nhưng giữ kiểu | Có thể qua compile mà sai logic | Đặc biệt nguy hiểm vì lỗi âm thầm ở nhiều hệ thống |
-| Đổi tên event/topic | Cập nhật listener nội bộ | Cần migration, routing và thời gian hỗ trợ song song |
-| Đổi serializer | Trong JVM có thể không ảnh hưởng event | Có thể phá vỡ toàn bộ consumer tích hợp |
+| Adding a new field | May require updating constructors and callers | Needs optional/default rules and older-consumer tolerance |
+| Renaming a field | Can trigger compile errors | Can break older consumers' parsers |
+| Changing semantics while keeping type | May compile yet corrupt logic | Especially dangerous due to silent cross-system bugs |
+| Renaming an event/topic | Update internal listeners | Requires migration, routing, and parallel support window |
+| Changing serializer | In-JVM events may be unaffected | Can break all integrated consumers |
 
-Với integration events, nên định nghĩa **event type**, **schema version**, tập trường và các quy tắc tương thích. Có thể dùng schema registry hoặc hợp đồng dữ liệu tùy công nghệ, cùng các bài consumer contract test.
+For integration events, define **event type**, **schema version**, field sets, and compatibility rules. Use a schema registry or formal data contracts depending on your stack, backed by consumer contract tests.
 
-### Cảnh báo về dữ liệu mặc định
+### Warning About Default Values
 
-Không tự mặc định giá trị nhạy cảm hoặc mang ý nghĩa nghiệp vụ nghiêm trọng. Ví dụ, thiếu `customerConsent` không được tự coi là `true`; thiếu tenant ID không được mặc định một tenant chung. Với phiên bản cũ thiếu trường, consumer cần chính sách từ chối, fallback được nghiệp vụ chấp thuận hoặc chuyển đổi schema rõ ràng.
+Never supply silent defaults for sensitive or business-critical fields. For example, a missing `customerConsent` must never default to `true`; a missing tenant ID must never default to a shared tenant. For older versions lacking fields, consumers need explicit rejection rules, business-approved fallbacks, or schema upcasters.
 
-## 16. Ma trận đe dọa và kiểm soát
+## 16. Threat and Control Matrix
 
-| Tình huống | Hệ quả | Kiểm soát quan trọng |
+| Scenario | Consequence | Key control |
 | --- | --- | --- |
-| Service không liên quan publish `ShipmentAccepted` giả | Giao hàng bị đổi trạng thái không hợp lệ | Producer identity, ACL, authorization và kiểm tra state machine |
-| Adapter serialize nguyên `OrderEntity` | Lộ email, địa chỉ, ghi chú | DTO ngoài với allowlist; kiểm thử không rò rỉ trường |
-| Message bị sửa trên đường truyền | Consumer hành động theo dữ liệu giả | TLS có xác thực, integrity; chữ ký/MAC khi yêu cầu end-to-end |
-| Header tự khai `tenantId` sai | Rò rỉ hoặc sửa dữ liệu tenant khác | Ràng buộc tenant với danh tính đã xác thực và quyền tài nguyên |
-| Event được gửi lại sau crash | Tạo hai shipment/ghi nhận hai lần | Stable event ID, idempotency, unique constraint |
-| Message malformed hoặc oversized | Lỗi parser, cạn kiệt tài nguyên | Kích thước tối đa, validation schema, quarantine |
-| Retry liên tục message không thể xử lý | Backlog và làm nghẽn hệ thống | Phân loại lỗi, backoff, DLQ, cảnh báo |
-| Consumer cũ đọc message schema mới | Mất dữ liệu hoặc hiểu sai | Versioning, compatibility tests, triển khai chuyển tiếp |
-| Log raw payload ở production | Rò rỉ dữ liệu qua log/trace | Redaction, giới hạn trường và retention |
-| Broker/topic có quyền đọc quá rộng | Dữ liệu ngoài phạm vi bị sao chép | Least privilege, cô lập trust domain, kiểm tra ACL |
+| Unrelated service publishes fake `ShipmentAccepted` | Shipments transition illegitimately | Producer identity, ACLs, authorization, state-machine checks |
+| Adapter serializes raw `OrderEntity` | Leaks emails, addresses, notes | External DTO with allowlist; tests verifying no field leaks |
+| Message tampered with in transit | Consumer acts on forged data | Authenticated TLS, integrity checks; signatures/MACs when end-to-end required |
+| Forged self-declared `tenantId` header | Cross-tenant data leak or corruption | Bind tenant to authenticated identity and resource permissions |
+| Event resent after crash | Creates two shipments / double-records | Stable event ID, idempotency, unique constraints |
+| Malformed or oversized message | Parser crashes, resource exhaustion | Size limits, schema validation, quarantine |
+| Unprocessable message retried endlessly | Backlog and system saturation | Error classification, backoff, DLQ, alerts |
+| Old consumer reads new schema message | Data loss or misinterpretation | Versioning, compatibility tests, phased rollout |
+| Logging raw payloads in production | Data exposure via logs/traces | Redaction, field allowlists, retention |
+| Overly broad broker/topic read ACLs | Unauthorized data copying | Least privilege, trust-domain isolation, ACL audits |
 
-Ma trận này giúp thiết kế dựa trên **mối đe dọa cụ thể**, tránh giả định dùng một công nghệ sẽ tự giải quyết mọi vấn đề. Chẳng hạn TLS bảo vệ đường truyền nhưng không thay thế kiểm tra nghiệp vụ; registry giúp recovery nhưng không xác minh nguồn message.
+This matrix grounds design in **concrete threats** rather than assuming one technology solves everything. For example, TLS protects transport without replacing business checks; the registry supports recovery without authenticating message origins.
 
-## 17. Kiểm thử biên giới tin cậy
+## 17. Testing Trust Boundaries
 
-Nên chia bộ kiểm thử theo nơi đặt kiểm soát và loại bằng chứng cần thu thập.
+Organize test suites around where controls live and what evidence must be gathered.
 
-### 17.1. Test kiến trúc trong Spring Modulith
+### 17.1. Architecture Tests in Spring Modulith
 
 ~~~java
 package com.example.shop;
@@ -583,21 +583,21 @@ class ArchitectureTest {
 }
 ~~~
 
-Test này xác minh quan hệ phụ thuộc tĩnh, ví dụ `shippingintegration` không import class trong `ordering.internal` khi API đó chưa được công bố. Nó **không** xác minh TLS, broker ACL hay payload được mã hóa.
+This test verifies static dependencies—for example, confirming `shippingintegration` does not import classes from `ordering.internal` when unexposed. It **does not** verify TLS, broker ACLs, or payload encryption.
 
-### 17.2. Test mapping của adapter
+### 17.2. Adapter Mapping Tests
 
-Với `OrderReadyToShip` đầu vào, cần kiểm tra:
+Given an input `OrderReadyToShip`, verify:
 
-- `ShipmentRequestedV1` có đúng event ID, schema version và mã tham chiếu đối tác.
-- Contract ngoài **không có** `customerEmail`, `internalFraudScore` và `staffNote`.
-- Mapper từ chối đơn hàng không đủ điều kiện gửi hoặc mã tham chiếu không hợp lệ.
-- Một event được xử lý lại vẫn dùng cùng event ID; mã tham chiếu không đổi theo từng lần thử nếu nghiệp vụ yêu cầu.
+- `ShipmentRequestedV1` carries the expected event ID, schema version, and partner reference code.
+- The external contract **excludes** `customerEmail`, `internalFraudScore`, and `staffNote`.
+- The mapper rejects orders ineligible for shipping or lacking a valid reference.
+- Reprocessing an event preserves the same event ID; reference codes do not mutate per attempt if business rules forbid it.
 
-Ví dụ assertion bằng Jackson cho một thông điệp đã serialize:
+Example Jackson assertions on a serialized message:
 
 ~~~java
-// Minh họa assertion; "json" đến từ serializer tích hợp trong test.
+// Illustrative assertion; "json" comes from the integration serializer in the test.
 JsonNode payload = objectMapper.readTree(json);
 
 assertThat(payload.path("schemaVersion").asInt()).isEqualTo(1);
@@ -608,134 +608,134 @@ assertThat(payload.has("internalFraudScore")).isFalse();
 assertThat(payload.has("staffNote")).isFalse();
 ~~~
 
-Test này chỉ kiểm tra các trường được nêu. Trong dự án thật cần kết hợp schema test và danh sách trường cho phép, tránh một field nhạy cảm mới bị đưa vào payload mà test cũ không nhận biết.
+This test checks only the named fields. In real projects, combine schema validation and field allowlists so a newly added sensitive field cannot slip into payloads unnoticed by older tests.
 
-### 17.3. Test bảo mật tại broker/API
+### 17.3. Security Tests at the Broker/API Boundary
 
-Các kịch bản có giá trị:
+High-value scenarios:
 
-1. Credential của service **không được cấp quyền** không thể publish vào topic vận chuyển.
-2. Consumer không được phép không thể đọc topic hoặc gọi API chi tiết đơn hàng.
-3. Chứng chỉ/credential không hợp lệ bị từ chối; kết nối phải dùng cấu hình TLS mong muốn.
-4. Message sai schema hoặc mang giá trị không hợp lệ bị từ chối, không tạo side effect.
-5. Đối tác A không thể dùng tham chiếu của đối tác B để thay đổi shipment.
-6. Message cũ, message trùng và message sai thứ tự được xử lý theo chính sách đã công bố.
-7. DLQ và dashboard không cho tài khoản không liên quan đọc dữ liệu nhạy cảm.
+1. Credentials of an **unauthorized** service cannot publish to the shipping topic.
+2. Unauthorized consumers cannot read the topic or call the order-details API.
+3. Invalid certificates/credentials are rejected; connections enforce the expected TLS config.
+4. Schema-invalid or business-invalid messages are rejected with zero side effects.
+5. Partner A cannot use Partner B's reference code to alter a shipment.
+6. Stale, duplicate, and out-of-order messages follow published policies.
+7. DLQs and dashboards prevent unrelated accounts from reading sensitive data.
 
-### 17.4. Test giao nhận tin cậy
+### 17.4. Reliable Delivery Tests
 
-Giả lập producer commit đơn hàng nhưng adapter thất bại khi gửi broker; cần chứng minh publication được phát hiện và xử lý lại theo cơ chế đã cấu hình. Giả lập broker đã nhận nhưng adapter bị crash trước khi ghi completion; consumer phải tránh tạo shipment trùng.
+Simulate the producer committing an order while the adapter fails to reach the broker; prove the incomplete publication is detected and reprocessed per configured mechanics. Simulate the broker receiving the message while the adapter crashes before recording completion; prove the consumer avoids creating duplicate shipments.
 
-Với listener `AFTER_COMMIT`, kiểm tra cả trường hợp transaction nguồn rollback: event chưa có hiệu lực nghiệp vụ thì **không được xuất ra đối tác**. Một test tự gắn `@Transactional` rồi rollback ở cuối có thể không kích hoạt listener sau commit; khi cần test commit thực, phải chủ động thiết lập transaction boundary và cơ chế chờ async.
+For `AFTER_COMMIT` listeners, test source transaction rollback too: an event lacking business validity must **not be emitted to partners**. A test annotated with `@Transactional` that rolls back at the end may never trigger post-commit listeners; when testing real commits, explicitly manage transaction boundaries and async wait mechanisms.
 
-## 18. Quan sát, audit và xử lý sự cố theo biên giới
+## 18. Observability, Auditing, and Incident Handling Across Boundaries
 
-Một event đi qua ba hệ thống có thể thành công ở publisher nhưng thất bại tại broker hoặc consumer. Mỗi bước cần ghi nhận đủ dữ liệu để xác định **đã qua biên giới nào**, **do identity nào thực hiện** và **đang thất bại ở đâu**.
+An event crossing three systems may succeed at the publisher yet fail at the broker or consumer. Each hop must record enough metadata to answer **which boundary was crossed**, **under which identity**, and **where it failed**.
 
-| Vị trí | Thông tin quan sát hữu ích |
+| Hop | Useful observability data |
 | --- | --- |
-| Publisher | Event ID, loại sự kiện, aggregate ID, thời điểm nghiệp vụ, kết quả transaction |
-| Adapter | Phiên bản contract ngoài, event ID, route/target, kết quả mapping, thời gian thử |
-| Broker | Identity producer/consumer, topic/queue, lỗi authn/authz, độ trễ, retry, DLQ |
-| External consumer | Event ID, nguồn đã xác thực, trạng thái validation, idempotency, kết quả nghiệp vụ |
-| Registry/recovery | Publication đang chờ, đã hoàn tất, thất bại, số lần thử và thời gian tồn đọng |
+| Publisher | Event ID, event type, aggregate ID, business timestamp, transaction outcome |
+| Adapter | External contract version, event ID, route/target, mapping outcome, attempt timestamp |
+| Broker | Producer/consumer identity, topic/queue, authn/authz errors, latency, retries, DLQ |
+| External consumer | Event ID, authenticated source, validation status, idempotency, business outcome |
+| Registry/recovery | Pending, completed, failed publications, attempt count, backlog age |
 
-Một số chỉ số gợi ý: tỷ lệ message bị từ chối do xác thực, số payload sai schema, số message bị dedupe, số publication chưa hoàn tất, thời gian từ commit tới khi partner xác nhận và số sự kiện nằm trong DLQ.
+Suggested metrics: auth-rejected message rate, schema-validation failure count, deduplicated message count, incomplete publication count, commit-to-partner-ack latency, and DLQ depth.
 
-Tránh biến observability thành một kênh rò rỉ dữ liệu. Không log raw credential, chữ ký bí mật, địa chỉ đầy đủ hoặc payload không được làm sạch. Log correlation ID giúp liên kết sự cố; nó **không phải bằng chứng danh tính**.
+Avoid turning observability into a data leak channel. Never log raw credentials, secret keys, full addresses, or unsanitized payloads. Logging correlation IDs helps link incidents; it is **not proof of identity**.
 
-### Khi xảy ra sự cố
+### During an Incident
 
-Nếu phát hiện message không hợp lệ hoặc bị giả mạo:
+If an invalid or forged message is detected:
 
-1. Xác định identity và kênh thực sự đã gửi message từ log hạ tầng đáng tin cậy.
-2. Cô lập credential hoặc route có vấn đề theo quy trình vận hành.
-3. Xác định event nào đã được consumer áp dụng, event nào đang chờ hoặc ở DLQ.
-4. Chỉ phát lại message đã được xác minh hợp lệ; bảo vệ thao tác replay bằng quyền và audit.
-5. Khôi phục trạng thái nghiệp vụ qua quy trình được định nghĩa, không trực tiếp sửa dữ liệu từ một payload chưa được tin cậy.
+1. Identify the actual identity and channel that sent the message from trusted infrastructure logs.
+2. Isolate compromised credentials or routes per operational runbooks.
+3. Determine which events consumers already applied, which remain pending, and which sit in the DLQ.
+4. Replay only messages verified as valid; guard replay operations with authorization and audit trails.
+5. Restore business state via defined workflows rather than patching databases directly from untrusted payloads.
 
-## 19. Bài thực hành: đánh dấu và kiểm soát ba biên giới tin cậy
+## 19. Practice Exercise: Marking and Controlling Three Trust Boundaries
 
-**Bối cảnh:** Ứng dụng có `ordering`, `notification`, `shippingintegration`. Module `ordering` phát `OrderReadyToShip` khi đơn đủ điều kiện. Adapter chuyển thông tin tới broker để đối tác vận chuyển nhận và trả về `ShipmentAcceptedV1`.
+**Context:** An application contains `ordering`, `notification`, and `shippingintegration`. `ordering` emits `OrderReadyToShip` when an order qualifies. An adapter forwards details to a broker for a shipping partner to receive and reply with `ShipmentAcceptedV1`.
 
-### Phần A — Vẽ sơ đồ và xác định giả định
+### Part A — Diagram and Identify Assumptions
 
-Vẽ ba miền: JVM nội bộ, messaging platform và hệ thống đối tác. Ghi rõ ai sở hữu mỗi thành phần; identity nào publish/consume; dữ liệu nào đi qua biên giới; tổ chức nào quản lý credential và retention.
+Draw three domains: internal JVM, messaging platform, and partner system. Specify who owns each component; which identities publish/consume; what data crosses each boundary; and which organization manages credentials and retention.
 
-Đặt câu hỏi: liệu `@NamedInterface("events")` đã đủ bảo vệ topic broker hay chưa? Giải thích vì sao kiểm tra ranh giới kiến trúc và xác thực broker là hai trách nhiệm khác nhau.
+Ask: is `@NamedInterface("events")` sufficient to protect the broker topic? Explain why checking architectural boundaries and broker authentication are two separate responsibilities.
 
-### Phần B — Thiết kế hai contract
+### Part B — Design Two Contracts
 
-1. Viết `OrderReadyToShip(UUID eventId, UUID orderId, Instant occurredAt)` ở API sự kiện của `ordering`.
-2. Viết `ShipmentRequestedV1` có event ID, schema version, event type, mã shipment reference và thời gian.
-3. Thiết kế adapter chuyển đổi từ event nội bộ sang contract ngoài; không truy cập repository nội bộ của `ordering` từ module khác.
-4. Liệt kê những trường của `OrderEntity` **không được gửi** và lý do.
-5. Nếu đối tác cần địa chỉ, mô tả một API lấy dữ liệu có xác thực, phân quyền theo shipment reference và chính sách lưu giữ.
+1. Write `OrderReadyToShip(UUID eventId, UUID orderId, Instant occurredAt)` in `ordering`'s event API.
+2. Write `ShipmentRequestedV1` with event ID, schema version, event type, shipment reference code, and timestamp.
+3. Design an adapter translating the internal event into the external contract without accessing `ordering`'s internal repository from another module.
+4. List which fields of `OrderEntity` **must not be sent** and why.
+5. If the partner needs the address, describe an authenticated, shipment-reference-authorized retrieval API and retention policy.
 
-### Phần C — Tạo tình huống tấn công và lỗi
+### Part C — Create Attack and Failure Scenarios
 
-1. Dùng credential không có quyền để gửi vào topic vận chuyển; kỳ vọng broker từ chối.
-2. Thay `shipmentReference` bằng tham chiếu của một đối tác khác; consumer phải từ chối khi không có quyền.
-3. Gửi message có `schemaVersion = 99` hoặc thiếu event ID; consumer phải xử lý như lỗi hợp đồng.
-4. Gửi lại message hợp lệ cùng event ID hai lần; chỉ một thay đổi nghiệp vụ được áp dụng.
-5. Giả lập broker timeout sau commit và adapter retry; kiểm tra trạng thái publication và idempotency.
-6. Kiểm tra log/DLQ không chứa trường nhạy cảm ngoài chính sách đã chấp thuận.
+1. Use unauthorized credentials to publish to the shipping topic; expect broker rejection.
+2. Swap `shipmentReference` for another partner's reference; the consumer must reject unauthorized updates.
+3. Send a message with `schemaVersion = 99` or missing event ID; the consumer must treat it as a contract error.
+4. Resend a valid message with the same event ID twice; only one business change applies.
+5. Simulate broker timeout after commit followed by adapter retry; inspect publication status and idempotency.
+6. Verify logs/DLQs contain no sensitive fields outside approved policy.
 
-### Phần D — Tiêu chí nghiệm thu
+### Part D — Acceptance Criteria
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required evidence |
 | --- | --- |
-| Module không phụ thuộc implementation của nhau | `ApplicationModules.verify()` PASS |
-| Dữ liệu xuất được lọc theo hợp đồng | Schema/mapping test PASS, không lộ trường nhạy cảm |
-| Producer/consumer có quyền phù hợp | Negative authn/authz test PASS |
-| Payload từ ngoài được xác minh | Sai schema/tenant/trạng thái bị từ chối |
-| Giao nhận phục hồi được khi lỗi tạm thời | Publication/retry có trạng thái và kết quả quan sát được |
-| Xử lý trùng an toàn | Test cùng event ID không tạo side effect thứ hai |
-| Có thể điều tra mà không lộ dữ liệu | Audit/log theo định danh an toàn; kiểm soát retention/DLQ |
+| Modules do not depend on each other's internals | `ApplicationModules.verify()` PASS |
+| Outbound data is filtered per contract | Schema/mapping tests PASS, no sensitive field leaks |
+| Producers/consumers hold proper permissions | Negative authn/authz tests PASS |
+| Inbound payloads are validated | Invalid schema/tenant/state rejected |
+| Delivery recovers from transient errors | Publication/retry states and outcomes observable |
+| Duplicate handling is safe | Same event ID test produces no second side effect |
+| Incidents can be investigated without leaking data | Audits/logs use safe identifiers; retention/DLQ controlled |
 
-## 20. Những hiểu nhầm thường gặp
+## 20. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Hai module cùng JVM là hai miền bảo mật tách biệt.” | Module boundary chủ yếu là quy tắc kiến trúc; cùng JVM không tạo sandbox giữa các module |
-| “Đã có `allowedDependencies` thì không cần authorization.” | Quy định import không xác minh quyền người dùng hoặc quyền producer/consumer |
-| “Event nội bộ an toàn nên cứ serialize nguyên object gửi broker.” | Dữ liệu phải được phân loại, lọc và ánh xạ thành hợp đồng phù hợp với người nhận |
-| “Có TLS thì mọi message đều đáng tin.” | TLS bảo vệ kết nối; schema, quyền nghiệp vụ và idempotency vẫn cần được kiểm tra |
-| “Header `source` chứng minh ai gửi event.” | Header tự khai chỉ là dữ liệu; phải gắn với cơ chế xác thực thực tế |
-| “Event Publication Registry tự chống giả mạo.” | Registry phục vụ theo dõi publication/reliability; không thay authn/authz |
-| “`@Async` khiến event được giao bền vững.” | Async không mặc nhiên lưu bền hoặc retry sau crash |
-| “Consumer nhận message rồi có quyền sửa mọi shipment.” | Phải xác thực nguồn, phân quyền theo tài nguyên và kiểm tra trạng thái hợp lệ |
-| “Một lần xử lý thành công nghĩa là sẽ không bao giờ nhận lại.” | Retry và failure window có thể tạo message trùng; consumer cần idempotency |
-| “DLQ chỉ chứa dữ liệu lỗi nên không cần bảo vệ.” | DLQ vẫn có thể chứa dữ liệu nhạy cảm và payload độc hại |
+| "Two modules in the same JVM are separate security domains." | Module boundaries are architectural rules; sharing a JVM creates no sandbox between modules |
+| "`allowedDependencies` eliminates the need for authorization." | Import rules do not verify user permissions or producer/consumer rights |
+| "Internal events are safe, so serialize the whole object to the broker." | Data must be classified, filtered, and mapped into a recipient-appropriate contract |
+| "TLS makes every message trustworthy." | TLS protects transport; schemas, business permissions, and idempotency still require checks |
+| "A `source` header proves who sent the event." | Self-declared headers are just data; bind identity to real authentication |
+| "Event Publication Registry prevents spoofing." | The registry tracks publications/reliability; it does not replace authn/authz |
+| "`@Async` makes event delivery durable." | Async does not automatically persist events or retry after crashes |
+| "Once a consumer receives a message, it may update any shipment." | Authenticate the source, authorize per resource, and enforce valid state transitions |
+| "One successful run means a message will never arrive again." | Retries and failure windows cause duplicates; consumers need idempotency |
+| "DLQs only hold bad messages, so they need no protection." | DLQs can still hold sensitive data and malicious payloads |
 
-## 21. Tự kiểm tra kiến thức
+## 21. Knowledge Self-Check
 
-**Câu 1. Vì sao ranh giới module Spring Modulith không tương đương biên giới tin cậy?**
+**Q1. Why is a Spring Modulith module boundary not equivalent to a trust boundary?**
 
-Vì module boundary kiểm soát quan hệ phụ thuộc và quyền truy cập API ở mức kiến trúc; nó không cung cấp cách ly bảo mật trong cùng JVM, không xác thực người gửi qua mạng và không thay thế authorization tại nghiệp vụ.
+Because module boundaries govern architectural dependencies and API visibility; they provide no security isolation inside a shared JVM, do not authenticate network senders, and do not replace business authorization.
 
-**Câu 2. `ApplicationEventPublisher.publishEvent(...)` có tự gửi message ra Kafka/RabbitMQ không?**
+**Q2. Does `ApplicationEventPublisher.publishEvent(...)` automatically send messages to Kafka/RabbitMQ?**
 
-Không. Spring application event có thể được truyền hoàn toàn nội bộ trong ApplicationContext. Muốn gửi ra ngoài cần cơ chế externalization hoặc adapter/producer riêng cùng cấu hình transport phù hợp.
+No. Spring application events can remain completely inside the `ApplicationContext`. Sending externally requires externalization or a dedicated adapter/producer with transport configuration.
 
-**Câu 3. Tại sao không gửi nguyên JPA entity sang đối tác?**
+**Q3. Why shouldn't raw JPA entities be sent to partners?**
 
-Vì entity chứa chi tiết persistence và có thể chứa dữ liệu không được phép chia sẻ, khiến contract ngoài phụ thuộc quá chặt vào nội bộ. Nên tạo DTO tích hợp với tập trường được cho phép rõ ràng.
+Because entities contain persistence details and potentially unshareable fields, coupling external contracts tightly to internals. Create an integration DTO with an explicit allowlist of fields.
 
-**Câu 4. Có thể tin `tenantId` và `producerName` trong payload để cho phép cập nhật dữ liệu không?**
+**Q4. Can we trust `tenantId` and `producerName` inside a payload to authorize data updates?**
 
-Không. Những trường này có thể do sender tự khai. Cần danh tính đã xác thực và kiểm tra quyền trên tenant/tài nguyên trước khi thực hiện thay đổi.
+No. Those fields can be forged by senders. Rely on authenticated identities and verify permissions against the tenant/resource before mutating state.
 
-**Câu 5. Vì sao listener sau commit cùng registry vẫn có thể dẫn tới gửi message trùng?**
+**Q5. Why can a post-commit listener paired with the registry still result in sending duplicate messages?**
 
-Vì có thể xảy ra lỗi sau khi broker đã nhận message nhưng trước khi producer/registry ghi nhận hoàn tất. Khi khôi phục, message có thể được phát lại, nên cần idempotency và chính sách retry.
+Because a failure can occur after the broker accepts the message but before the producer/registry records completion. Upon recovery, the message may be replayed, requiring consumer idempotency and retry policies.
 
-**Câu 6. Một message sai schema có nên được retry vô hạn không?**
+**Q6. Should a schema-invalid message be retried indefinitely?**
 
-Không. Đây thường là lỗi không khắc phục được bằng retry tức thì. Nên phân loại, chuyển tới quarantine/DLQ có kiểm soát và xử lý theo quy trình.
+No. That is typically an error unresolvable by immediate retries. Classify it, route it to controlled quarantine/DLQ, and handle it operationally.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Biên giới tin cậy là nơi những giả định về danh tính, quyền hạn và dữ liệu phải được xác minh lại.** Trong Spring Modulith, event nội bộ giúp giảm phụ thuộc giữa application modules qua hợp đồng Java được công bố, nhưng module boundary không tự tạo biên giới bảo mật. Khi sự kiện được externalize qua broker hoặc nhận từ đối tác, phải bổ sung hợp đồng tích hợp, phân loại và giới hạn dữ liệu, xác thực/ủy quyền, bảo vệ đường truyền, validation, kiểm soát replay và audit.
+**A trust boundary is where assumptions about identity, permissions, and data must be re-verified.** In Spring Modulith, internal events reduce coupling among application modules via published Java contracts, yet module boundaries do not automatically create security boundaries. When events are externalized via a broker or received from partners, enforce integration contracts, data classification and minimization, authentication/authorization, transport security, validation, replay protection, and auditing.
 
-Một thiết kế đáng tin cậy kết hợp đúng **ngữ nghĩa sự kiện**, **ranh giới transaction sau commit**, **Event Publication Registry và cơ chế khôi phục khi cần**, **idempotency ở consumer**, cùng **kiểm thử và quan sát theo từng biên giới**. Những kiểm soát này giúp hệ thống tiếp tục mở rộng giao tiếp bằng application events mà vẫn bảo vệ ranh giới nghiệp vụ và dữ liệu khi thông tin rời khỏi miền kiểm soát ban đầu.
+A reliable design combines accurate **event semantics**, **post-commit transaction boundaries**, **Event Publication Registry and recovery where needed**, **consumer idempotency**, and **per-boundary testing and observability**. Together, these controls let your system scale communication with application events while safeguarding business and data boundaries once information leaves its original domain of control.

@@ -1,43 +1,43 @@
-# Nguyên tắc suy diễn truy vấn từ tên phương thức
+# Principles of Query Derivation from Method Names
 
-Spring Data có thể tạo truy vấn từ tên phương thức repository. Thay vì tự viết một câu query cho từng thao tác, ta khai báo phương thức như `findByCategoryAndActive` hoặc `findByPriceGreaterThan`; Spring Data phân tích tên, nhận diện property của entity, đọc các tham số và tạo điều kiện truy vấn tương ứng.
+Spring Data can generate queries from repository method names. Instead of writing a query manually for each operation, you declare methods such as `findByCategoryAndActive` or `findByPriceGreaterThan`; Spring Data parses the name, identifies the entity properties, reads the parameters, and builds the corresponding query condition.
 
-Với `SPRING_DATA_KEY_VALUE`, cơ chế này giúp repository diễn đạt việc tìm entity theo thuộc tính trong key-value store. Tên phương thức mô tả điều kiện cần tìm; adapter và query engine đang cấu hình chịu trách nhiệm thực thi điều kiện đó. Vì thế, cần hiểu cả quy tắc đặt tên lẫn giới hạn của adapter, đặc biệt khi dùng Map-backed storage.
+With `SPRING_DATA_KEY_VALUE`, this mechanism lets a repository express finding entities by attributes in a key-value store. The method name describes the search condition; the configured adapter and query engine are responsible for executing that condition. Therefore, you need to understand both the naming rules and the adapter's limitations, especially when using Map-backed storage.
 
-## 1. Cấu trúc cơ bản của tên phương thức
+## 1. Basic Structure of Method Names
 
-Một derived query thường có cấu trúc:
+A derived query typically has the structure:
 
 ```text
 <prefix><subject>By<predicate><OrderBy>
 ```
 
-- **Prefix** cho biết loại thao tác, ví dụ `find`, `read`, `get`, `query`, `count`, `exists` hoặc `delete`.
-- **Subject** là phần mô tả tùy chọn trước `By`. Phần này thường dùng để làm tên phương thức dễ đọc hơn.
-- **`By`** đánh dấu điểm bắt đầu của điều kiện lọc.
-- **Predicate** mô tả property và toán tử so sánh.
-- **`OrderBy`** (nếu có) mô tả thứ tự kết quả.
+- **Prefix** indicates the operation type, such as `find`, `read`, `get`, `query`, `count`, `exists`, or `delete`.
+- **Subject** is an optional descriptive part before `By`. This part is often used to make the method name more readable.
+- **`By`** marks the start of the filter condition.
+- **Predicate** describes the property and comparison operator.
+- **`OrderBy`** (if present) describes the result ordering.
 
-Ví dụ:
+Example:
 
 ```java
 List<Product> findByCategoryAndActive(String category, boolean active);
 ```
 
-Spring Data phân tích tên trên như sau:
+Spring Data parses the name above as follows:
 
-1. `find` là prefix tìm kiếm.
-2. `By` bắt đầu phần điều kiện.
-3. `Category` là property thứ nhất.
-4. `And` kết hợp điều kiện thứ hai.
-5. `Active` là property thứ hai.
-6. Hai tham số lần lượt được gắn với `category` và `active`.
+1. `find` is the search prefix.
+2. `By` starts the condition part.
+3. `Category` is the first property.
+4. `And` combines the second condition.
+5. `Active` is the second property.
+6. The two parameters are bound to `category` and `active`, respectively.
 
-Tên property trong phương thức phải khớp với mô hình entity theo quy tắc phân giải property của Spring Data. Tên property không phải tên keyspace và cũng không phải tên cột SQL.
+The property names in the method must match the entity model according to Spring Data's property resolution rules. A property name is neither a keyspace name nor an SQL column name.
 
-## 2. Ví dụ entity và repository
+## 2. Entity and Repository Examples
 
-Giả sử ứng dụng quản lý sản phẩm:
+Suppose an application manages products:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -102,7 +102,7 @@ public class Product {
 }
 ```
 
-Repository có thể khai báo nhiều truy vấn theo tên:
+The repository can declare multiple queries by name:
 
 ```java
 import java.util.List;
@@ -132,85 +132,85 @@ public interface ProductRepository
 }
 ```
 
-`findBySku` chỉ nên trả về `Optional<Product>` nếu `sku` được bảo đảm duy nhất theo quy tắc dữ liệu. Nếu điều kiện có thể khớp nhiều sản phẩm, hãy dùng `List<Product>` hoặc `Iterable<Product>` để thể hiện đúng số lượng kết quả có thể có.
+`findBySku` should only return `Optional<Product>` if `sku` is guaranteed to be unique by data rules. If the condition can match multiple products, use `List<Product>` or `Iterable<Product>` to accurately represent the possible number of results.
 
-Trong dự án thực tế, repository cần được kích hoạt với cấu hình adapter tương ứng, chẳng hạn `@EnableMapRepositories` khi dùng Map repositories. Cấu hình đó giúp Spring phát hiện interface; tên phương thức được phân tích để tạo query khi repository được khởi tạo.
+In a real project, the repository needs to be enabled with the corresponding adapter configuration, such as `@EnableMapRepositories` when using Map repositories. That configuration helps Spring discover the interface; method names are parsed to create queries when the repository is initialized.
 
-## 3. Prefix và phần mô tả trước By
+## 3. Prefixes and the Descriptive Part Before By
 
-Các prefix phổ biến gồm:
+Common prefixes include:
 
-| Prefix | Ý nghĩa thường dùng |
+| Prefix | Typical Meaning |
 |---|---|
-| `findBy` | Tìm một hoặc nhiều entity |
-| `readBy` | Đọc entity theo điều kiện |
-| `getBy` | Lấy entity theo điều kiện |
-| `queryBy` | Thực hiện truy vấn |
-| `countBy` | Đếm entity thỏa điều kiện |
-| `existsBy` | Kiểm tra có entity thỏa điều kiện |
-| `deleteBy` / `removeBy` | Xóa entity thỏa điều kiện |
+| `findBy` | Find one or more entities |
+| `readBy` | Read entities matching a condition |
+| `getBy` | Get entities matching a condition |
+| `queryBy` | Execute a query |
+| `countBy` | Count entities matching a condition |
+| `existsBy` | Check whether an entity matching a condition exists |
+| `deleteBy` / `removeBy` | Delete entities matching a condition |
 
-Các prefix tìm kiếm như `find`, `read`, `get` và `query` thường có cùng ý nghĩa về mặt lọc; kiểu trả về quyết định cách người gọi nhận kết quả. Các prefix `count`, `exists` và `delete` biểu đạt mục đích khác. Khả năng hỗ trợ từng loại truy vấn và kiểu trả về cần được xác nhận với phiên bản Spring Data KeyValue và adapter đang sử dụng.
+Search prefixes such as `find`, `read`, `get`, and `query` generally have the same filtering semantics; the return type determines how the caller receives the results. The `count`, `exists`, and `delete` prefixes express different intents. Support for each query type and return type must be verified against the Spring Data KeyValue version and adapter in use.
 
-Phần subject trước `By` có thể chứa từ mô tả, ví dụ:
+The subject part before `By` can contain descriptive words, for example:
 
 ```java
 List<Product> findProductsByCategory(String category);
 ```
 
-Trong ví dụ này, `Products` giúp tên phương thức dễ hiểu; điều kiện vẫn bắt đầu tại `ByCategory`. Các từ như `Distinct`, `First` hoặc `Top` có ý nghĩa đặc biệt trong quy ước Spring Data, nhưng việc áp dụng cụ thể cần tương thích với query method implementation của store module. Không thêm chúng chỉ để làm tên phương thức trông có vẻ rõ nghĩa.
+In this example, `Products` makes the method name easier to understand; the condition still starts at `ByCategory`. Words such as `Distinct`, `First`, or `Top` have special meanings in Spring Data conventions, but their actual applicability must be compatible with the store module's query method implementation. Do not add them merely to make the method name look clearer.
 
-## 4. Phân giải property từ tên phương thức
+## 4. Resolving Properties from Method Names
 
-Spring Data dùng metadata của entity để tìm property được nêu trong predicate. Ví dụ:
+Spring Data uses the entity's metadata to find the property specified in the predicate. For example:
 
 ```java
 List<Product> findByCategory(String category);
 ```
 
-`Category` được phân giải thành property `category` của `Product`. Nếu entity đổi tên property thành `productType`, phương thức cần đổi thành `findByProductType(...)`; nếu không, Spring Data không thể phân giải tên property.
+`Category` resolves to the `category` property of `Product`. If the entity renames the property to `productType`, the method must be changed to `findByProductType(...)`; otherwise, Spring Data cannot resolve the property name.
 
-Với property lồng nhau, có thể dùng đường dẫn property:
+For nested properties, a property path can be used:
 
 ```java
 List<Order> findByCustomerAddressZipCode(String zipCode);
 ```
 
-Ví dụ này yêu cầu entity `Order` có đường dẫn property `customer.address.zipCode`. Nếu tên property gây nhập nhằng, dấu gạch dưới có thể chỉ rõ ranh giới đường dẫn:
+This example requires the `Order` entity to have the property path `customer.address.zipCode`. If property names are ambiguous, an underscore can explicitly mark path boundaries:
 
 ```java
 List<Order> findByCustomer_Address_ZipCode(String zipCode);
 ```
 
-Trong quy ước phân giải property của Spring Data, dấu `_` dùng để phân tách đường dẫn lồng nhau. Vì vậy, nên tránh đặt tên property có dấu gạch dưới nếu muốn dùng derived query rõ ràng.
+In Spring Data's property resolution convention, `_` is used to separate nested path segments. Therefore, you should avoid naming properties with underscores if you want to use clear derived queries.
 
-Tên Java property mới là căn cứ phân giải. Nếu entity có `private String productCode;`, phương thức cần dùng `findByProductCode(...)`, kể cả khi adapter hoặc hệ thống bên ngoài lưu giá trị dưới tên khác.
+The Java property name is the basis for resolution. If the entity has `private String productCode;`, the method must use `findByProductCode(...)`, even if the adapter or an external system stores the value under a different name.
 
-## 5. Toán tử điều kiện thường gặp
+## 5. Common Condition Operators
 
-Khi không ghi toán tử ở cuối property, Spring Data thường hiểu điều kiện là so sánh bằng. Có thể thêm keyword để biểu đạt phép so sánh:
+When no operator is specified at the end of a property, Spring Data generally treats the condition as an equality comparison. You can append keywords to express comparison operators:
 
-| Keyword | Ví dụ | Ý nghĩa |
+| Keyword | Example | Meaning |
 |---|---|---|
-| `Is`, `Equals` | `findByCategoryIs(...)` | Bằng giá trị tham số |
-| `Not` | `findByCategoryNot(...)` | Khác giá trị tham số |
-| `GreaterThan` | `findByPriceGreaterThan(...)` | Lớn hơn |
-| `GreaterThanEqual` | `findByPriceGreaterThanEqual(...)` | Lớn hơn hoặc bằng |
-| `LessThan` | `findByPriceLessThan(...)` | Nhỏ hơn |
-| `LessThanEqual` | `findByPriceLessThanEqual(...)` | Nhỏ hơn hoặc bằng |
-| `Between` | `findByPriceBetween(...)` | Nằm trong khoảng hai giá trị |
-| `In` | `findByCategoryIn(...)` | Thuộc một tập giá trị |
-| `NotIn` | `findByCategoryNotIn(...)` | Không thuộc tập giá trị |
-| `Containing` | `findByNameContaining(...)` | Chứa chuỗi hoặc phần tử phù hợp |
-| `StartingWith` | `findByNameStartingWith(...)` | Bắt đầu bằng giá trị |
-| `EndingWith` | `findByNameEndingWith(...)` | Kết thúc bằng giá trị |
-| `IsNull` | `findByDescriptionIsNull()` | Property có giá trị null |
-| `IsNotNull` | `findByDescriptionIsNotNull()` | Property khác null |
-| `True`, `False` | `findByActiveTrue()` | Property boolean là true hoặc false |
+| `Is`, `Equals` | `findByCategoryIs(...)` | Equal to the parameter value |
+| `Not` | `findByCategoryNot(...)` | Not equal to the parameter value |
+| `GreaterThan` | `findByPriceGreaterThan(...)` | Greater than |
+| `GreaterThanEqual` | `findByPriceGreaterThanEqual(...)` | Greater than or equal to |
+| `LessThan` | `findByPriceLessThan(...)` | Less than |
+| `LessThanEqual` | `findByPriceLessThanEqual(...)` | Less than or equal to |
+| `Between` | `findByPriceBetween(...)` | Within a range between two values |
+| `In` | `findByCategoryIn(...)` | Contained in a set of values |
+| `NotIn` | `findByCategoryNotIn(...)` | Not contained in a set of values |
+| `Containing` | `findByNameContaining(...)` | Contains a matching string or element |
+| `StartingWith` | `findByNameStartingWith(...)` | Starts with the value |
+| `EndingWith` | `findByNameEndingWith(...)` | Ends with the value |
+| `IsNull` | `findByDescriptionIsNull()` | Property value is null |
+| `IsNotNull` | `findByDescriptionIsNotNull()` | Property value is not null |
+| `True`, `False` | `findByActiveTrue()` | Boolean property is true or false |
 
-Đây là các keyword phổ biến trong quy ước truy vấn Spring Data. Không phải mọi store module hoặc adapter đều triển khai đầy đủ mọi toán tử với cùng ngữ nghĩa. Đặc biệt, `Like`, so khớp không phân biệt hoa thường, toán tử trên collection và property lồng nhau cần được kiểm tra với query creator/adapter cụ thể trước khi dùng trong nghiệp vụ.
+These are common keywords in Spring Data query conventions. Not every store module or adapter implements all operators with the same semantics. In particular, `Like`, case-insensitive matching, collection operators, and nested properties must be verified with the specific query creator/adapter before being used in business logic.
 
-Ví dụ một số phương thức lọc:
+Examples of several filter methods:
 
 ```java
 import java.util.Collection;
@@ -224,11 +224,11 @@ List<Product> findByCategoryIn(Collection<String> categories);
 List<Product> findByActiveTrue();
 ```
 
-Tham số phương thức được ghép với điều kiện theo thứ tự xuất hiện. Số lượng và kiểu tham số cần phù hợp với property và toán tử. Với `Between`, có hai giá trị biên; với `In`, tham số thường là một collection hoặc mảng giá trị.
+Method parameters are bound to conditions in the order they appear. The number and types of parameters must match the property and operator. For `Between`, there are two boundary values; for `In`, the parameter is typically a collection or an array of values.
 
-## 6. Kết hợp điều kiện And và Or
+## 6. Combining Conditions with And and Or
 
-Có thể kết hợp nhiều điều kiện bằng `And` và `Or`:
+You can combine multiple conditions using `And` and `Or`:
 
 ```java
 List<Product> findByCategoryAndActive(String category, boolean active);
@@ -242,17 +242,17 @@ List<Product> findByCategoryAndActiveOrNameContaining(
 );
 ```
 
-Trong ví dụ cuối, cấu trúc predicate được chia thành các nhóm `Or`; mỗi nhóm có thể chứa nhiều phần `And`. Có thể đọc điều kiện theo dạng:
+In the last example, the predicate structure is split into `Or` groups; each group can contain multiple `And` parts. The condition can be read as:
 
 ```text
 (category = ? AND active = ?) OR (name contains ?)
 ```
 
-Vì vậy, khi biểu thức có nhiều nhánh, hãy đặt tên phương thức sao cho người đọc nhận ra các nhóm điều kiện. Nếu predicate quá dài hoặc khó xác định thứ tự kết hợp, nên cân nhắc dùng `KeyValueTemplate` cùng `Criteria` để biểu đạt điều kiện rõ hơn, nếu adapter hỗ trợ query đó.
+Therefore, when an expression has multiple branches, name the method so that readers can recognize the condition groups. If the predicate becomes too long or its grouping order is hard to determine, consider using `KeyValueTemplate` with `Criteria` to express the condition more clearly, if the adapter supports that query.
 
-## 7. Sắp xếp kết quả bằng OrderBy
+## 7. Sorting Results with OrderBy
 
-`OrderBy` cho phép khai báo thứ tự tĩnh ngay trong tên phương thức:
+`OrderBy` lets you declare static ordering directly in the method name:
 
 ```java
 List<Product> findByCategoryOrderByPriceAsc(String category);
@@ -260,72 +260,72 @@ List<Product> findByCategoryOrderByPriceAsc(String category);
 List<Product> findByCategoryOrderByPriceDescNameAsc(String category);
 ```
 
-- `Asc` sắp xếp tăng dần.
-- `Desc` sắp xếp giảm dần.
-- Có thể nối nhiều property để tạo tiêu chí phụ.
+- `Asc` sorts in ascending order.
+- `Desc` sorts in descending order.
+- Multiple properties can be chained to form secondary sort criteria.
 
-Ví dụ thứ hai sắp xếp giá giảm dần; nếu hai sản phẩm cùng giá thì sắp xếp tên tăng dần. Thứ tự kết quả chỉ được bảo đảm khi query method và adapter thực sự hỗ trợ phần sort đó. Với Map-backed storage, không được suy ra rằng Map tự giữ thứ tự theo tên hoặc giá. Hãy kiểm tra hành vi trên adapter đang cấu hình.
+The second example sorts by price descending; if two products have the same price, they are sorted by name ascending. Result ordering is only guaranteed when the query method and adapter actually support that sort clause. With Map-backed storage, you must not assume that the Map inherently preserves order by name or price. Check the behavior on the configured adapter.
 
-Nếu cần thứ tự linh hoạt do người gọi lựa chọn, có thể xem xét tham số `Sort` hoặc API sorting mà repository/store module hỗ trợ. Không mặc định mọi repository KeyValue đều cung cấp cùng khả năng phân trang và sắp xếp động.
+If you need flexible ordering chosen by the caller, consider a `Sort` parameter or the sorting API supported by the repository/store module. Do not assume all KeyValue repositories provide the same dynamic paging and sorting capabilities.
 
-## 8. Kiểu trả về phải phù hợp với số lượng kết quả
+## 8. Return Types Must Match the Result Cardinality
 
-Kiểu trả về là một phần của hợp đồng query method:
+The return type is part of the query method contract:
 
-| Kiểu trả về | Dùng khi |
+| Return Type | Use When |
 |---|---|
-| `List<Product>` / `Iterable<Product>` | Có thể có không, một hoặc nhiều entity |
-| `Optional<Product>` | Có tối đa một entity phù hợp |
-| `Product` | Ứng dụng chấp nhận quy tắc trả về đơn trị của query implementation |
-| `long` | Truy vấn đếm, nếu prefix/adapter hỗ trợ |
-| `boolean` | Truy vấn kiểm tra tồn tại, nếu prefix/adapter hỗ trợ |
+| `List<Product>` / `Iterable<Product>` | There may be zero, one, or many entities |
+| `Optional<Product>` | There is at most one matching entity |
+| `Product` | The application accepts the single-value return rules of the query implementation |
+| `long` | Count query, if supported by the prefix/adapter |
+| `boolean` | Existence check query, if supported by the prefix/adapter |
 
-Không dùng `Optional<Product>` cho điều kiện có thể khớp nhiều sản phẩm. Nếu truy vấn đơn trị gặp nhiều kết quả, Spring Data có thể báo lỗi kích thước kết quả không phù hợp. Với truy vấn danh sách không có kết quả, collection rỗng thường là kết quả hợp lệ.
+Do not use `Optional<Product>` for conditions that may match multiple products. If a single-result query encounters multiple results, Spring Data may throw an incorrect result size error. For a list query with no matches, an empty collection is normally a valid result.
 
-Các phương thức CRUD cơ sở như `findById`, `existsById` và `deleteById` có ý nghĩa dành riêng trong repository. `findById(ID)` là phương thức định danh của repository và truy cập property được đánh dấu `@Id`. Nếu entity có một property nghiệp vụ tên `id` nhưng property định danh lại mang tên khác, phương thức `findById` vẫn được dành cho khóa định danh. Để truy vấn property nghiệp vụ, dùng tên có phần mô tả trước `By`, chẳng hạn `findProductById(String id)`.
+Core CRUD methods such as `findById`, `existsById`, and `deleteById` have reserved meanings in a repository. `findById(ID)` is the repository's identifier method and accesses the property annotated with `@Id`. If an entity has a business property named `id` while the identifier property has a different name, `findById` is still reserved for the identifier key. To query the business property, use a name with a descriptive part before `By`, such as `findProductById(String id)`.
 
-## 9. Tên phương thức không phải cam kết về hiệu năng
+## 9. Method Names Are Not Performance Guarantees
 
-Derived query giúp mô tả điều kiện bằng tên phương thức; nó không tự tạo chỉ mục cho mọi property. Với Map adapter, tra cứu theo ID có thể dùng trực tiếp khóa Map, trong khi truy vấn theo `category`, `price` hoặc `name` thường phải kiểm tra các entity trong keyspace nếu adapter không có chỉ mục phụ.
+Derived queries describe conditions through method names; they do not automatically create indexes for every property. With the Map adapter, ID lookups can use the Map key directly, whereas queries by `category`, `price`, or `name` typically have to inspect entities in the keyspace if the adapter has no secondary index.
 
-Vì vậy:
+Therefore:
 
-1. Dùng `findById` khi đã biết ID.
-2. Dùng derived query cho điều kiện thuộc tính dễ đọc và được adapter hỗ trợ.
-3. Kiểm tra số lượng dữ liệu và chi phí lọc khi truy vấn được gọi thường xuyên.
-4. Nếu một property cần được tìm kiếm ở quy mô lớn, đánh giá chỉ mục phụ hoặc adapter có khả năng truy vấn phù hợp.
-5. Không suy luận rằng tên phương thức có `OrderBy` hoặc `Containing` sẽ tự động có hiệu năng tốt; hãy xác minh cách adapter thực thi.
+1. Use `findById` when the ID is already known.
+2. Use derived queries for readable property conditions that are supported by the adapter.
+3. Check the data volume and filtering cost when a query is called frequently.
+4. If a property needs to be searched at scale, evaluate secondary indexes or an adapter with appropriate query capabilities.
+5. Do not infer that a method name containing `OrderBy` or `Containing` will automatically perform well; verify how the adapter executes it.
 
-Với một predicate phức tạp, `KeyValueTemplate` và `Criteria` có thể làm rõ điều kiện hơn tên phương thức dài. Cả hai cách đều phụ thuộc khả năng thực thi query của adapter đang dùng.
+For a complex predicate, `KeyValueTemplate` and `Criteria` can make the condition clearer than a long method name. Both approaches depend on the query execution capabilities of the adapter in use.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-**Viết sai tên property.** `findByProductType` chỉ hợp lệ nếu entity có property `productType`. Kiểm tra tên property trong entity và cách phân giải property lồng nhau.
+**Misspelling property names.** `findByProductType` is only valid if the entity has a `productType` property. Verify property names in the entity and how nested properties are resolved.
 
-**Thiếu hoặc thừa tham số.** Mỗi phần điều kiện cần tham số tương ứng, trừ keyword tự mang giá trị như `True`, `False`, `IsNull` hoặc `IsNotNull`. So khớp số lượng và kiểu tham số với predicate.
+**Missing or extra parameters.** Each condition part requires a corresponding parameter, except self-valued keywords such as `True`, `False`, `IsNull`, or `IsNotNull`. Match the parameter count and types to the predicate.
 
-**Dùng `findById` để tìm một property nghiệp vụ tên id.** Đây là tên CRUD dành riêng cho property định danh. Dùng subject mô tả, ví dụ `findProductById`, để tránh xung đột.
+**Using `findById` to search a business property named `id`.** This is a reserved CRUD name for the identifier property. Use a descriptive subject, such as `findProductById`, to avoid conflicts.
 
-**Dùng kiểu trả về đơn trị cho điều kiện không duy nhất.** Nếu nhiều entity có thể khớp, hãy dùng `List` hoặc `Iterable`; chỉ dùng `Optional` khi quy tắc dữ liệu bảo đảm tối đa một kết quả.
+**Using a single-value return type for a non-unique condition.** If multiple entities can match, use `List` or `Iterable`; only use `Optional` when data rules guarantee at most one result.
 
-**Giả định mọi keyword đều được adapter hỗ trợ.** Khả năng toán tử và cách xử lý kiểu dữ liệu phụ thuộc query creator và adapter. Xác minh các keyword cần dùng bằng kiểm thử tích hợp với cấu hình thật.
+**Assuming every keyword is supported by the adapter.** Operator support and data type handling depend on the query creator and adapter. Verify the keywords you need with integration tests against the real configuration.
 
-**Tạo tên phương thức quá dài.** Nhiều nhánh `And`/`Or` khiến predicate khó đọc và dễ sai. Chuyển sang `Criteria`/`KeyValueTemplate` khi điều kiện cần diễn đạt phức tạp.
+**Creating overly long method names.** Multiple `And`/`Or` branches make predicates hard to read and error-prone. Switch to `Criteria`/`KeyValueTemplate` when the condition requires complex expression.
 
-**Cho rằng derived query luôn dùng index.** Tên phương thức không tạo chỉ mục. Đánh giá cách adapter thực thi và cân nhắc chỉ mục phụ nếu cần.
+**Assuming derived queries always use indexes.** Method names do not create indexes. Evaluate how the adapter executes the query and consider secondary indexes if needed.
 
-## 11. Quy trình thiết kế query method
+## 11. Query Method Design Process
 
-Khi cần thêm một truy vấn vào repository, hãy đi theo các bước sau:
+When adding a query to a repository, follow these steps:
 
-1. Xác định entity và property cần lọc.
-2. Chọn prefix phù hợp như `find`, `count` hoặc `exists`.
-3. Thêm `By` và viết predicate bằng tên property Java.
-4. Chọn toán tử cho từng property, ví dụ mặc định bằng, `GreaterThan`, `Between` hoặc `In`.
-5. Kết hợp điều kiện bằng `And`/`Or` và kiểm tra cách nhóm predicate.
-6. Thêm `OrderBy` nếu kết quả cần thứ tự cố định và adapter hỗ trợ.
-7. Chọn kiểu trả về theo số lượng kết quả có thể có.
-8. Kiểm tra phương thức với dữ liệu có kết quả, không có kết quả, nhiều kết quả và giá trị biên.
-9. Đánh giá chi phí truy vấn trên adapter thực tế; không mặc định có index cho property.
+1. Identify the entity and properties to filter by.
+2. Choose an appropriate prefix such as `find`, `count`, or `exists`.
+3. Add `By` and write the predicate using Java property names.
+4. Choose the operator for each property, such as default equality, `GreaterThan`, `Between`, or `In`.
+5. Combine conditions with `And`/`Or` and verify predicate grouping.
+6. Add `OrderBy` if results require a fixed order and the adapter supports it.
+7. Choose the return type based on the possible result cardinality.
+8. Test the method with data that yields matches, no matches, multiple matches, and boundary values.
+9. Evaluate query cost on the actual adapter; do not assume properties are indexed.
 
-Khi tên phương thức phản ánh đúng property, toán tử và số lượng kết quả, repository trở thành một API dễ đọc cho tầng nghiệp vụ. Khi điều kiện vượt quá khả năng diễn đạt rõ ràng bằng tên, hãy chuyển sang query API phù hợp của Spring Data KeyValue và xác minh adapter hỗ trợ cách truy vấn đó.
+When a method name accurately reflects the properties, operators, and result cardinality, the repository becomes a readable API for the business layer. When a condition exceeds what can be clearly expressed by name, switch to the appropriate Spring Data KeyValue query API and verify that the adapter supports that query approach.

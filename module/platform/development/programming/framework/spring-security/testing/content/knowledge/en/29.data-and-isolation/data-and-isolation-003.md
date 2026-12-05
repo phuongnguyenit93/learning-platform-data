@@ -1,89 +1,89 @@
-# Khóa, token, phiên và cookie riêng cho từng ca cần độc lập
+# Dedicated Keys, Tokens, Sessions, and Cookies for Each Independent Case
 
-## 1. Vì sao tính độc lập là yêu cầu bảo mật của bộ kiểm thử?
+## 1. Why Is Independence a Security Requirement for the Test Suite?
 
-Hãy tưởng tượng hai bài test cùng chạy trên một ứng dụng Spring Security:
+Imagine two tests running together against a Spring Security application:
 
-- Test A đăng nhập bằng tài khoản `alice`, nhận session cookie rồi kiểm tra `GET /api/me`.
-- Test B đăng nhập bằng tài khoản `bob`, kiểm tra rằng Bob **không** xem được tài nguyên chỉ thuộc Alice.
+- Test A logs in as `alice`, receives a session cookie, and checks `GET /api/me`.
+- Test B logs in as `bob` and verifies that Bob **cannot** view a resource belonging exclusively to Alice.
 
-Nếu test B vô tình sử dụng lại session cookie của A, cả hai test có thể vẫn trả 200 và làm nhóm phát triển hiểu sai cơ chế phân quyền. Lỗi tương tự xuất hiện khi các test dùng chung JWT ký bằng khóa tạm, refresh token, CSRF token, remember-me cookie, `OAuth2AuthorizedClientService` hay `SecurityContext` còn sót từ ca trước.
+If Test B accidentally reuses A's session cookie, both tests may still return 200 and mislead the development team about how authorization works. The same failure appears when tests share a JWT signed with a temporary key, refresh tokens, CSRF tokens, remember-me cookies, `OAuth2AuthorizedClientService`, or a leftover `SecurityContext` from a previous case.
 
-Trong module **SPRING_SECURITY_TESTING**, chúng ta sử dụng `spring-security-test` để kiểm chứng xác thực, phân quyền và HTTP security trên Servlet với MockMvc cũng như Reactive với WebTestClient. Mục tiêu của bài là **cô lập khóa, token, phiên và cookie đúng theo ranh giới từng ca**: test nào cần trạng thái thì tự tạo và tự sở hữu trạng thái ấy; các ca độc lập không phụ thuộc vào dữ liệu của nhau.
+In the **SPRING_SECURITY_TESTING** module, we use `spring-security-test` to verify authentication, authorization, and HTTP security on Servlet with MockMvc as well as Reactive with WebTestClient. The goal of this lesson is to **isolate keys, tokens, sessions, and cookies along each test case's boundary**: whichever test needs state creates and owns that state; independent cases do not depend on one another's data.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt fixture giả lập danh tính với credential thực sự được xác minh bởi Spring Security.
-2. Chọn phạm vi riêng cho signing key, JWT, token OAuth2, `HttpSession`, CSRF token và cookie.
-3. Dùng `MockMvc` để xác minh hai session không trộn Authentication; hiểu sự khác nhau giữa `with(user(...))` và login qua filter thật.
-4. Dùng `WebTestClient` với user/JWT giả đúng phạm vi, không vô tình tái sử dụng client đã mutate hoặc cookie của ca khác.
-5. Viết ca kiểm thử token thiếu, sai, hết hạn hoặc ký bằng khóa không được tin cậy mà không chạm tới bí mật production.
-6. Phát hiện test flake do Spring TestContext cache, fixture static, stateful bean, thứ tự test và thực thi song song.
+1. Distinguish identity-mocking fixtures from credentials actually verified by Spring Security.
+2. Choose dedicated scopes for signing keys, JWTs, OAuth2 tokens, `HttpSession`, CSRF tokens, and cookies.
+3. Use `MockMvc` to verify two sessions do not mix `Authentication`; understand the difference between `with(user(...))` and logging in through real filters.
+4. Use `WebTestClient` with properly scoped mock users/JWTs, without inadvertently reusing a mutated client or another case's cookies.
+5. Write tests for missing, invalid, expired, or untrusted-key-signed tokens without touching production secrets.
+6. Detect test flakiness caused by Spring TestContext caching, static fixtures, stateful beans, test ordering, and parallel execution.
 
-> Nguyên tắc: **Mỗi ca kiểm thử phải tự giải thích nguồn danh tính và credential mà nó sử dụng.** Một test chỉ được dùng dữ liệu từ ca khác khi đây là một kịch bản nhiều bước được thiết kế có chủ đích và diễn ra **trong chính test đó**.
+> Principle: **Every test case must account for the origin of the identity and credentials it uses.** A test may only use data from another step when it is an intentionally designed multi-step scenario occurring **within that same test**.
 
-## 2. Lập bản đồ trạng thái cần cô lập
+## 2. Mapping State That Needs Isolation
 
-Tính độc lập không có nghĩa mọi thứ bắt buộc tạo lại mỗi giây. Ta cần chọn ranh giới phù hợp với dữ liệu, mức độ nhạy cảm và mục tiêu kiểm thử.
+Independence does not mean everything must be recreated every second. We need to choose boundaries suited to the data, sensitivity level, and test objective.
 
-| Dữ liệu | Nơi có thể lưu | Rủi ro khi chia sẻ ngầm | Phạm vi fixture nên chọn |
+| Data | Where It May Be Stored | Risk When Implicitly Shared | Recommended Fixture Scope |
 | --- | --- | --- | --- |
-| Khóa ký JWT / khóa HMAC test | Bean decoder/encoder, file hoặc biến test | Token của ca A bất ngờ hợp lệ với bộ giải mã ca B | Theo test hoặc theo context **có chủ đích**, cùng vòng đời encoder/decoder |
-| JWT access token | Request header, object `Jwt` hoặc HTTP client | Claim/role/subject của ca trước lọt sang ca sau | Tạo theo từng test/request |
-| Refresh token | Authorized-client store, database hoặc cookie | Ca khác sử dụng lại quyền truy cập và state refresh | Per-test principal + store riêng, hoặc cleanup có kiểm chứng |
-| OAuth2 authorized client | `OAuth2AuthorizedClientService`/repository | Cache token bị chia sẻ giữa principal/client registration | Kho riêng mỗi test hoặc khóa principal riêng và cleanup |
-| Session | `HttpSession` / `WebSession` và session store | Identity Alice bị dùng cho Bob | Session mới cho mỗi người dùng và mỗi test |
-| Session cookie | Cookie `JSESSIONID` (Servlet) hoặc cookie resolver của WebFlux | HTTP client tiếp tục gửi session ID cũ | Cookie jar riêng từng test; không copy cookie tùy tiện |
-| Remember-me cookie | Trình duyệt, remember-me store | Tái đăng nhập ngoài ý muốn trong test khác | Lấy cookie mới từ flow login của **cùng ca** |
-| CSRF token | Session/cookie và HTTP request | Token của ca khác làm POST test sai kết quả | Tạo qua repository của đúng session hoặc mutator riêng từng request |
-| `SecurityContext` | Servlet request/session, Reactor Context, Spring Security Test | Authentication còn sót hoặc bị tái sử dụng | Gắn theo test/request/subscription và dọn sau mỗi test |
-| Clock / token expiry | Clock injected hoặc timestamp trong token | Test thất bại khi đồng hồ chạy qua thời điểm hết hạn | Clock cố định/điều khiển được trong phạm vi test |
+| JWT signing key / test HMAC key | Decoder/encoder bean, file, or test variable | Case A's token unexpectedly validates under Case B's decoder | Per test or **intentionally** per context, matching encoder/decoder lifecycle |
+| JWT access token | Request header, `Jwt` object, or HTTP client | Previous case's claims/roles/subject leak into the next case | Created per test/request |
+| Refresh token | Authorized-client store, database, or cookie | Another case reuses access permissions and refresh state | Per-test principal + isolated store, or verified cleanup |
+| OAuth2 authorized client | `OAuth2AuthorizedClientService`/repository | Token cache shared across principals/client registrations | Dedicated store per test or unique principal key with cleanup |
+| Session | `HttpSession` / `WebSession` and session store | Alice's identity is used for Bob | New session for each user and each test |
+| Session cookie | `JSESSIONID` cookie (Servlet) or WebFlux cookie resolver | HTTP client keeps sending old session ID | Separate cookie jar per test; never copy cookies arbitrarily |
+| Remember-me cookie | Browser, remember-me store | Unintended re-login in another test | Obtain a fresh cookie from the login flow of the **same case** |
+| CSRF token | Session/cookie and HTTP request | Another case's token causes POST test results to be wrong | Generated via the exact session's repository or per-request mutator |
+| `SecurityContext` | Servlet request/session, Reactor Context, Spring Security Test | Leftover or reused Authentication | Scoped per test/request/subscription and cleared after each test |
+| Clock / token expiry | Injected clock or timestamp in token | Tests fail once the clock passes expiration | Fixed/controllable clock scoped to the test |
 
-### 2.1. Ba mức độ độc lập
+### 2.1. Three Levels of Isolation
 
-**Theo request:** JWT/CSRF/header/cookie chỉ gắn vào request đang kiểm thử. Mức này phù hợp khi kiểm chứng authorization không cần lưu state.
+**Per request:** JWT/CSRF/headers/cookies are attached only to the single request under test. This level fits stateless authorization checks.
 
-**Theo test method:** Một phiên đăng nhập và chuỗi request liên tiếp được thực hiện trong cùng một `@Test`. Các request có thể cố ý dùng chung session trong nội bộ test; test tiếp theo tạo session khác.
+**Per test method:** One login session and a sequence of consecutive requests execute within the same `@Test`. Requests may intentionally share a session inside the test; the next test creates a new session.
 
-**Theo ApplicationContext:** Các bean như `JwtDecoder`, signing key fixture và authorization server giả có thể được dùng chung **nếu chúng bất biến hoặc được reset đúng cách**. Spring TestContext thường cache context giữa các test class; do đó bean không tự động là dữ liệu riêng của từng method.
+**Per ApplicationContext:** Beans such as `JwtDecoder`, signing key fixtures, and a mock authorization server can be shared **if they are immutable or properly reset**. Spring TestContext commonly caches contexts across test classes; therefore a bean is not automatically isolated per method.
 
 ```mermaid
 flowchart LR
-    C["Spring Test ApplicationContext<br/>có thể được cache"] --> T1["Test A"]
+    C["Spring Test ApplicationContext<br/>may be cached"] --> T1["Test A"]
     C --> T2["Test B"]
     T1 --> K1["Session A + Cookie A + JWT A"]
     T2 --> K2["Session B + Cookie B + JWT B"]
-    K1 -. "Không chia sẻ credential" .- K2
+    K1 -. "Do not share credentials" .- K2
 ```
 
-Nếu hai test có nhu cầu khác nhau về cấu hình khóa hoặc decoder, hoặc cùng sửa một bean singleton, cần **tách application context**, dùng thiết kế inject fixture theo test, hoặc reset có kiểm soát. Đừng coi việc đặt tên test khác nhau là đủ để tách state.
+If two tests have different requirements for key or decoder configuration, or both mutate a singleton bean, you must **split the application context**, use per-test fixture injection, or perform controlled resets. Never assume giving tests different names suffices to separate state.
 
-## 3. Mock Authentication không giống credential thật
+## 3. Mock Authentication Is Not the Same as Real Credentials
 
-`spring-security-test` cho phép đưa Authentication giả vào request hoặc Reactor Context để kiểm tra tầng **authorization** mà không cần login hay giải mã token:
+`spring-security-test` lets you inject a mock `Authentication` into a request or Reactor Context to test the **authorization** layer without logging in or decoding tokens:
 
-| Kỹ thuật | Điều giả lập | Điều **không** tự chứng minh |
+| Technique | What It Simulates | What It Does **Not** Automatically Prove |
 | --- | --- | --- |
-| `@WithMockUser` | User, roles/authorities trong test security context | Password, session login, cookie và token |
-| `with(user("alice"))` (MockMvc) | SecurityContext của một mock request | UserDetailsService/PasswordEncoder đã xác minh mật khẩu |
-| `with(jwt())` (MockMvc) | `JwtAuthenticationToken` đã được tạo | Chữ ký, issuer, audience, `exp` và JWK decoder |
-| `mockJwt()` (WebTestClient) | JWT Authentication cho mock Reactive request | Decoder/JWKS, token endpoint |
-| `oauth2Login()` / `oidcLogin()` | Principal đã login OAuth2/OIDC | Authorization code flow và ID Token verification |
-| `with(csrf())` / `mutateWith(csrf())` | CSRF token hợp lệ cho mock request | Toàn bộ browser cookie lifecycle |
+| `@WithMockUser` | User and roles/authorities in the test security context | Password, session login, cookies, and tokens |
+| `with(user("alice"))` (MockMvc) | `SecurityContext` for a mock request | That `UserDetailsService`/`PasswordEncoder` verified a password |
+| `with(jwt())` (MockMvc) | A pre-built `JwtAuthenticationToken` | Signature, issuer, audience, `exp`, and JWK decoder |
+| `mockJwt()` (WebTestClient) | JWT Authentication for a mock Reactive request | Decoder/JWKS, token endpoint |
+| `oauth2Login()` / `oidcLogin()` | OAuth2/OIDC logged-in principal | Authorization code flow and ID Token verification |
+| `with(csrf())` / `mutateWith(csrf())` | Valid CSRF token for a mock request | Full browser cookie lifecycle |
 
-Trong một test có `with(jwt())`, fixture có thể chứa claim `exp` đã qua hạn mà request vẫn được cho vào authorization; helper đang thiết lập Authentication giả, **không** bắt buộc decoder phải kiểm tra `exp`. Nếu cần khẳng định token thật bị từ chối, hãy gửi raw bearer token qua cấu hình resource server có decoder thực.
+In a test using `with(jwt())`, the fixture could contain an expired `exp` claim and the request would still reach authorization; the helper installs a mock `Authentication` and does **not** force a decoder to check `exp`. If you need to assert that a real token is rejected, send a raw bearer token through a resource server configuration backed by a real decoder.
 
-### 3.1. Chọn mục tiêu test trước khi tạo dữ liệu
+### 3.1. Pick the Test Goal Before Creating Data
 
-- **Kiểm tra 403 khi thiếu role:** dùng Authentication giả với tập authority rõ ràng, không cần ký JWT.
-- **Kiểm tra 401 khi JWT sai chữ ký:** phải dùng token dạng compact JWT và decoder thật, không dùng `with(jwt())`.
-- **Kiểm tra cookie nhớ đăng nhập:** cần cookie do remember-me filter/service tạo (hoặc fixture có định dạng hợp lệ theo cấu hình), không thay bằng `with(user())`.
-- **Kiểm tra session không trộn danh tính:** tạo hai session khác nhau, đảm bảo từng request mang đúng session.
-- **Kiểm tra CSRF theo session:** lấy CSRF token và cookie/session theo cùng chính sách repository, không ghép token bất kỳ từ ca khác.
+- **Testing 403 on missing role:** use a mock `Authentication` with an explicit authority set; no need to sign a JWT.
+- **Testing 401 on invalid JWT signature:** must use a compact JWT token and a real decoder, not `with(jwt())`.
+- **Testing remember-me cookie:** requires a cookie produced by the remember-me filter/service (or a fixture matching the configured format), not `with(user())`.
+- **Testing sessions do not mix identities:** create two distinct sessions and ensure each request carries the right one.
+- **Testing session-bound CSRF:** obtain the CSRF token and cookie/session using the same repository policy, never mixing an arbitrary token from another case.
 
-## 4. Tạo JWT fixture riêng cho từng request
+## 4. Creating Dedicated JWT Fixtures per Request
 
-Khi chỉ cần kiểm tra quyền của resource server trong MockMvc, hãy khai báo rõ subject, tenant, claim và authority ở chính request:
+When you only need to check resource server permissions in MockMvc, declare the subject, tenant, claims, and authorities right on the request:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -129,17 +129,17 @@ class TenantAuthorizationTest {
 }
 ```
 
-Đoạn test giả định ứng dụng đã có controller `GET /api/tenants/{tenant}/reports` và security policy thực kiểm tra authority cần thiết. **Quan trọng:** `tenant_id` ở token không tự bảo đảm quyền theo tenant. Muốn chứng minh tenant A không đọc được dữ liệu tenant B, phải có authorization rule/method security đối chiếu tenant trong path với tenant/permission của principal và viết ca negative riêng.
+This test assumes the application already has a `GET /api/tenants/{tenant}/reports` controller and a real security policy checking the required authority. **Important:** `tenant_id` on the token does not automatically enforce tenant-level permissions. To prove tenant A cannot read tenant B's data, there must be an authorization rule/method security check comparing the path tenant against the principal's tenant/permissions, accompanied by a dedicated negative test.
 
-### 4.1. Có cần một chuỗi token JWT hoàn toàn mới cho mỗi mock request?
+### 4.1. Do You Need a Brand-New JWT String for Every Mock Request?
 
-Với `with(jwt())`, điều quan trọng là **mỗi request nhận đối tượng Authentication và các claim/authority đúng kịch bản**. Helper không gửi compact bearer token qua `JwtDecoder`. Vì vậy mã token giả trùng nhau không phải bằng chứng bug cache nếu test đang dùng mock Authentication. Ngược lại, với test integration đi qua decoder/token store, hãy tạo `jti` và giá trị token riêng khi cần kiểm tra revocation, replay protection hoặc cache.
+With `with(jwt())`, what matters is that **each request receives an `Authentication` object with the claims and authorities matching its scenario**. The helper does not send a compact bearer token through `JwtDecoder`. Therefore, identical mock token values are not evidence of a caching bug if the test uses mock `Authentication`. Conversely, in integration tests going through a decoder/token store, generate distinct `jti` and token values when testing revocation, replay protection, or caching.
 
-Không nên đặt một object `JwtAuthenticationToken` mutable ở static field rồi thay authorities/claims của nó giữa các test. Hãy dùng factory tạo object mới hoặc DSL `jwt()` trực tiếp tại request.
+Do not place a mutable `JwtAuthenticationToken` in a static field and mutate its authorities/claims between tests. Use a factory that creates a fresh object or the `jwt()` DSL directly at the request site.
 
-## 5. Khi kiểm tra chữ ký: khóa và JWT phải thuộc cùng fixture
+## 5. When Verifying Signatures: Key and JWT Must Belong to the Same Fixture
 
-Kiểm tra JWT **thực sự được ký và giải mã** cần một cặp encoder/decoder tin cậy lẫn nhau. Có thể tạo RSA key pair ngẫu nhiên dùng riêng cho test:
+Testing a JWT that is **truly signed and decoded** requires a mutually trusting encoder/decoder pair. You can generate a random RSA key pair dedicated to the test:
 
 ```java
 import java.security.KeyPair;
@@ -208,11 +208,11 @@ final class SignedJwtFixture {
 }
 ```
 
-**Ý tưởng chính:** instance `SignedJwtFixture` sở hữu cả khóa ký và decoder. Không cần một private key production, không ghi file PEM có bí mật, và token tạo bằng fixture khác sẽ không hợp lệ nếu decoder không tin public key tương ứng.
+**Core idea:** each `SignedJwtFixture` instance owns both the signing key and the decoder. No production private key is needed, no secret PEM files are written to disk, and a token minted by another fixture will be invalid because the decoder does not trust its public key.
 
-Để ví dụ ngắn gọn, decoder trên kiểm tra các validation mặc định và issuer. `audience("reports-api")` **chưa tự được bảo đảm** trừ khi ứng dụng cấu hình thêm `OAuth2TokenValidator<Jwt>` kiểm tra `aud`. Nếu authorization policy đòi audience cụ thể, phải khai báo validator và test trường hợp audience sai. Tương tự, hệ thống hỗ trợ multiple issuers/JWK rotation cần integration setup riêng.
+To keep the example concise, the decoder above checks default validations and the issuer. `audience("reports-api")` **is not automatically enforced** unless the application also configures an `OAuth2TokenValidator<Jwt>` checking `aud`. If the authorization policy requires a specific audience, configure the validator and test the wrong-audience case. Similarly, systems supporting multiple issuers/JWK rotation require dedicated integration setups.
 
-Một test đơn giản để chứng minh khóa độc lập:
+A simple test proving key independence:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -241,7 +241,7 @@ class JwtKeyIsolationTest {
 }
 ```
 
-Test này kiểm chứng **đúng cặp khóa** ở tầng decoder. Để kiểm chứng HTTP 401 trên resource server, hãy cấu hình `JwtDecoder` của application context dùng public key của fixture tương ứng, rồi gửi:
+This test verifies **the exact key pair** at the decoder layer. To verify HTTP 401 on the resource server, configure the application context's `JwtDecoder` with the corresponding fixture's public key, then send:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -249,47 +249,47 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Khối này chỉ là một **bước** trong integration test: cần endpoint, security chain bật `oauth2ResourceServer().jwt()`, decoder được inject và authority converter phù hợp. Với request ký bằng key không được tin cậy hoặc hết hạn, mong đợi 401 theo Bearer entry point của cấu hình đó.
+This block is just one **step** in an integration test: it requires the endpoint, a security chain enabling `oauth2ResourceServer().jwt()`, an injected decoder, and an appropriate authority converter. For requests signed with an untrusted key or expired tokens, expect 401 per that configuration's Bearer entry point.
 
-### 5.1. Không tạo khóa mới mỗi request khi decoder vẫn giữ khóa cũ
+### 5.1. Do Not Generate a New Key per Request While the Decoder Keeps the Old Key
 
-Nếu ứng dụng dùng một singleton `JwtDecoder` trong cached `ApplicationContext`, mà test tạo signing key mới cho từng method, token của method tiếp theo đương nhiên không giải mã được. Đó là **lỗi fixture lifecycle**, không phải bug validation của Spring Security.
+If the application uses a singleton `JwtDecoder` in a cached `ApplicationContext` while tests generate a new signing key for each method, subsequent methods' tokens naturally fail to decode. That is a **fixture lifecycle bug**, not a Spring Security validation bug.
 
-Hai thiết kế hợp lý:
+Two sensible designs:
 
-- **Một key pair theo context**, immutable, test methods vẫn tạo token riêng với `sub`/`jti`/`exp` khác nhau; chỉ thay context nếu cần thay trust root.
-- **Một key pair theo test**, mỗi test dựng encoder và decoder đồng bộ, hoặc tạo context riêng để decoder tương ứng được inject.
+- **One immutable key pair per context**, while test methods still mint individual tokens with distinct `sub`/`jti`/`exp`; only split the context when changing the trust root.
+- **One key pair per test**, where each test constructs a synchronized encoder and decoder, or creates a dedicated context so the matching decoder is injected.
 
-Không dùng `@DirtiesContext` vô điều kiện chỉ vì muốn token ngẫu nhiên; đây là lựa chọn tốn thời gian. Dùng nó khi test có chủ đích sửa singleton config hoặc trạng thái context không thể reset an toàn.
+Do not apply `@DirtiesContext` indiscriminately just to get random keys; it is expensive. Use it when a test intentionally mutates singleton config or context state that cannot be safely reset.
 
-## 6. Phân biệt token mới, hết hạn, sai chữ ký và bị thu hồi
+## 6. Distinguishing Fresh, Expired, Bad-Signature, and Revoked Tokens
 
-Đừng gộp mọi token bị từ chối vào một fixture chung. Các lỗi có nguồn khác nhau:
+Do not lump every rejected token into one generic fixture. Failures stem from different sources:
 
-| Ca | Fixture đúng | Bằng chứng cần kiểm tra |
+| Case | Proper Fixture | Evidence to Verify |
 | --- | --- | --- |
-| Hợp lệ | Key được tin cậy, issuer/audience/scope đúng, `exp` còn hiệu lực | Decode thành công; HTTP được phép theo authority |
-| Hết hạn | Token thực có `exp` trước thời điểm kiểm tra | Decoder từ chối, thường HTTP 401 |
-| Chưa đến `nbf` | Token có not-before trong tương lai | Token validator từ chối nếu cấu hình xử lý |
-| Sai chữ ký | Ký bằng private key không tương ứng decoder | Decoder từ chối |
-| Sai issuer | `iss` không thuộc allowlist | Issuer validator từ chối |
-| Sai audience | `aud` khác resource server | Validator do app cấu hình từ chối |
-| Thiếu scope | Token hợp lệ nhưng không có authority cần thiết | Authenticated request thường HTTP 403 |
-| Bị revoke | JTI/opaque token có trạng thái revoked trong store | Cần app có cơ chế revocation/introspection và test state |
+| Valid | Trusted key, valid issuer/audience/scope, unexpired `exp` | Decodes cleanly; HTTP allowed per authority |
+| Expired | Real token with `exp` before evaluation time | Decoder rejects, typically HTTP 401 |
+| Before `nbf` | Token with not-before in the future | Token validator rejects if configured |
+| Invalid signature | Signed with private key not matching decoder | Decoder rejects |
+| Wrong issuer | `iss` not in allowlist | Issuer validator rejects |
+| Wrong audience | `aud` differs from resource server | App-configured validator rejects |
+| Missing scope | Valid token lacking required authority | Authenticated request typically returns HTTP 403 |
+| Revoked | JTI/opaque token marked revoked in store | Requires app revocation/introspection mechanism and test state |
 
-JWT ký hợp lệ **không tự biết đã bị revoke** nếu hệ thống không triển khai revocation list, introspection hoặc cơ chế tương ứng. Test JWT expired và revoked là hai hợp đồng khác nhau.
+A validly signed JWT **does not automatically know it was revoked** unless the system implements a revocation list, introspection, or an equivalent mechanism. Testing expired JWTs and revoked JWTs verify two different contracts.
 
-### 6.1. Thời gian trong fixture
+### 6.1. Time in Fixtures
 
-Dùng `Clock` inject được hoặc tạo token với `Instant.now()` ngay tại thời điểm test. Tránh timestamp cố định kiểu “ngày X ở tương lai” vì sau một thời gian, token mẫu sẽ hết hạn và test bắt đầu thất bại không liên quan code.
+Use an injectable `Clock` or generate tokens relative to `Instant.now()` at test time. Avoid hardcoded timestamps like "date X in the future" because eventually the sample token expires and tests start failing unrelated to code changes.
 
-Khi kiểm tra hạn token trong môi trường tích hợp, phải đối chiếu độ lệch đồng hồ (clock skew) mà `JwtTimestampValidator` hoặc decoder cấu hình chấp nhận. Đặt `exp` cách đủ xa thời điểm hiện tại hoặc kiểm soát đồng hồ validator nếu chính sách cho phép. Không dùng `Thread.sleep` dài để chờ token hết hạn trong unit test.
+When testing token expiration in an integration environment, account for the clock skew tolerated by `JwtTimestampValidator` or the configured decoder. Place `exp` far enough from the current time or control the validator's clock if policy permits. Do not use long `Thread.sleep` calls to wait for token expiration in unit tests.
 
-## 7. Servlet: mỗi test sở hữu một MockHttpSession
+## 7. Servlet: Each Test Owns Its Own `MockHttpSession`
 
-Trong Servlet, session nhận diện phía client bằng session ID, thường được truyền qua cookie `JSESSIONID`. Trong test MockMvc, `MockHttpSession` cho phép mô phỏng session theo request; khi test muốn kiểm chứng **session isolation**, hãy khởi tạo session khác nhau và không lưu chúng vào static field dùng chung.
+In Servlet applications, a session is identified on the client via a session ID, typically transmitted in the `JSESSIONID` cookie. In MockMvc tests, `MockHttpSession` lets you simulate a session per request; when testing **session isolation**, instantiate separate sessions and never store them in a shared static field.
 
-Ví dụ tạo hai SecurityContext khác nhau gắn vào hai session:
+Example creating two distinct `SecurityContext` instances attached to two sessions:
 
 ```java
 import java.util.List;
@@ -323,7 +323,7 @@ final class Sessions {
 }
 ```
 
-Một controller dùng để quan sát principal:
+A controller to observe the principal:
 
 ```java
 @RestController
@@ -335,7 +335,7 @@ class IdentityController {
 }
 ```
 
-Với `SecurityFilterChain` có `/api/me` yêu cầu authenticated và dùng security-context repository dựa trên `HttpSession`, kiểm thử:
+With a `SecurityFilterChain` requiring `/api/me` to be authenticated and using an `HttpSession`-backed security-context repository, test:
 
 ```java
 @Test
@@ -358,13 +358,13 @@ void sessionsKeepAliceAndBobSeparate() throws Exception {
 }
 ```
 
-Ví dụ này **tự đặt SecurityContext vào session**; nó không chứng minh password login hay session-fixation protection. Nó là phép thử rõ ràng rằng repository và application code không trộn người dùng khi nhận hai session khác nhau.
+This example **manually places `SecurityContext` into the session**; it does not prove password login or session-fixation protection. It is a clear check that the repository and application code do not mix users when receiving two different sessions.
 
-Nếu ứng dụng cấu hình `SessionCreationPolicy.STATELESS`, hoặc một `SecurityContextRepository` không lấy context từ session, không thể kỳ vọng code này xác thực người dùng qua session. Khi đó, dùng test request JWT/Basic phù hợp thay vì ép session fixture vào kiến trúc stateless.
+If the application configures `SessionCreationPolicy.STATELESS`, or a `SecurityContextRepository` that does not read context from the session, you cannot expect this code to authenticate users via session. In that case, use appropriate JWT/Basic test requests rather than forcing session fixtures onto a stateless architecture.
 
-## 8. Session được tạo bởi login thực: giữ cookie/session trong cùng test
+## 8. Sessions Created by Real Login: Keep Cookie/Session Within the Same Test
 
-Khi mục tiêu là kiểm tra form login, hãy để authentication filter tạo session rồi tái sử dụng session ấy trong **cùng ca**:
+When the goal is to test form login, let the authentication filter create the session and reuse that session within **the same case**:
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -391,29 +391,29 @@ void loginSessionIsUsedOnlyWithinThisScenario() throws Exception {
 }
 ```
 
-Điều kiện: ứng dụng đã cấu hình form login, user/password test hợp lệ và session-based security. `formLogin()` là request builder phục vụ Spring Security Test; tùy cách đăng ký CSRF/handler, test cần đáp ứng đúng điều kiện form submission. Trên Spring Security mặc định, builder `formLogin()` cung cấp tham số login thích hợp, nhưng đừng dùng nó để giả lập một flow OIDC khác.
+Prerequisites: the application has form login configured, valid test user/password, and session-based security. `formLogin()` is a request builder provided by Spring Security Test; depending on CSRF/handler configuration, the test must satisfy the form submission requirements. On default Spring Security, the `formLogin()` builder supplies appropriate login parameters, but do not use it to mimic a different OIDC flow.
 
-Test kế tiếp muốn login Bob phải **thực hiện login mới**, không dùng `MockHttpSession` lấy từ test Alice. Khi sử dụng một HTTP client thật có cookie jar tự động, hãy tạo client/cookie store riêng cho mỗi test hoặc xóa cookie jar giữa các ca.
+The next test wanting to log in Bob must **perform a fresh login**, not reuse the `MockHttpSession` obtained from Alice's test. When using a real HTTP client with an automatic cookie jar, create a separate client/cookie store per test or clear the cookie jar between cases.
 
-### 8.1. Session fixation và logout
+### 8.1. Session Fixation and Logout
 
-Để kiểm chứng session fixation protection, bắt đầu với một session trước login và so sánh ID trước/sau theo policy mà ứng dụng dùng (change session ID, migrate session hoặc tạo session mới). Không khẳng định mọi cấu hình giữ nguyên hoặc luôn thay ID. Khi kiểm tra logout, thực hiện logout trên session đã login, rồi thử dùng session/cookie cũ gọi endpoint bảo vệ và assert bị yêu cầu xác thực.
+To verify session fixation protection, start with a pre-login session and compare IDs before and after according to the policy the application uses (change session ID, migrate session, or create a new session). Do not claim every configuration preserves or always changes the ID. When testing logout, perform logout on the logged-in session, then attempt to call a protected endpoint with the old session/cookie and assert authentication is required.
 
-Test logout bằng `with(user("alice"))` ở từng request không thể chứng minh cookie/session bị vô hiệu hóa: request mới vẫn được helper gắn lại Authentication dù session cũ đã bị invalidate.
+Testing logout with `with(user("alice"))` on each request cannot prove the cookie/session was invalidated: the helper still attaches a fresh `Authentication` to the new request even if the old session was invalidated.
 
-## 9. Cookie riêng theo kịch bản: cookie thường, session và remember-me
+## 9. Scenario-Specific Cookies: Regular, Session, and Remember-Me Cookies
 
-Cookie là dữ liệu HTTP phía client. Không phải cookie nào cũng là credential, nhưng nếu cookie là session/remember-me token thì nó mang ý nghĩa bảo mật.
+Cookies are client-side HTTP data. Not every cookie is a credential, but if a cookie is a session/remember-me token, it carries security significance.
 
-| Cookie | Chức năng | Điều cần kiểm tra |
+| Cookie | Function | What to Verify |
 | --- | --- | --- |
-| `JSESSIONID` | Mang định danh session Servlet | Tái sử dụng chỉ trong kịch bản login/session được chủ ý |
-| Cookie session Reactive | ID của `WebSession` qua resolver | Không dùng nhầm cookie của user khác |
-| `remember-me` | Khôi phục Authentication khi session không còn | Chỉ chấp nhận cookie hợp lệ từ đúng cấu hình/khóa/store |
-| `XSRF-TOKEN` hoặc cookie CSRF được app cấu hình | Cung cấp CSRF token cho browser client | Token header/request khớp chính sách repository |
-| `tenant` / `locale` | Dữ liệu ứng dụng | Không tự coi giá trị cookie chưa xác minh là quyền truy cập |
+| `JSESSIONID` | Carries Servlet session identifier | Reuse only within an intentional login/session scenario |
+| Reactive session cookie | `WebSession` ID via resolver | Never accidentally reuse another user's cookie |
+| `remember-me` | Restores Authentication when session is gone | Accept only valid cookies from the exact config/key/store |
+| `XSRF-TOKEN` or app-configured CSRF cookie | Provides CSRF token to browser client | Header/request token matches repository policy |
+| `tenant` / `locale` | Application data | Never automatically treat unverified cookie values as access rights |
 
-MockMvc có thể gửi cookie cho **một request**:
+MockMvc can send a cookie for **a single request**:
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -423,13 +423,13 @@ mvc.perform(get("/api/preferences")
     .andExpect(status().isOk());
 ```
 
-Cookie `locale` không tạo Authentication. Không dùng `new Cookie("remember-me", "alice")` và giả định user đã được xác thực: remember-me cookie thực sự thường có chữ ký/token và quy tắc validation riêng. Muốn test luồng này, hãy đăng nhập với `remember-me` được bật, đọc `Set-Cookie` từ response, bỏ session cũ và thực hiện request có cookie được phát hành trong cùng kịch bản.
+The `locale` cookie does not create an `Authentication`. Do not pass `new Cookie("remember-me", "alice")` and assume the user is authenticated: real remember-me cookies typically have signatures/tokens and specific validation rules. To test this flow, log in with `remember-me` enabled, read `Set-Cookie` from the response, discard the old session, and make a request carrying the cookie issued in that same scenario.
 
-Đối với cookie `Secure`, `HttpOnly` và `SameSite`, hãy kiểm tra `Set-Cookie` từ response thật hoặc mock response tương thích cấu hình; đừng suy ra các cờ đó chỉ từ việc `Cookie#getValue()` đúng. `SameSite` không phải là thuộc tính có mặt nhất quán trong API `jakarta.servlet.http.Cookie` của mọi phiên bản; có thể cần assert chuỗi header.
+For `Secure`, `HttpOnly`, and `SameSite` flags, inspect `Set-Cookie` from a real response or a configuration-faithful mock response; do not infer those flags solely from `Cookie#getValue()` being correct. `SameSite` is not consistently present as a property in every version of the `jakarta.servlet.http.Cookie` API; you may need to assert on the header string.
 
-## 10. CSRF: token phải đi cùng session/cookie của đúng ca
+## 10. CSRF: Token Must Accompany the Matching Case's Session/Cookie
 
-CSRF token thường gắn với session hoặc một repository riêng. Một token của session A không nên tự động được coi là token hợp lệ của session B. Để kiểm tra **authorization** ở endpoint POST, `spring-security-test` cung cấp mutator tạo CSRF fixture hợp lệ cho request:
+A CSRF token is typically bound to a session or a dedicated repository. A token from session A should not automatically be accepted as a valid token for session B. To test **authorization** on a POST endpoint, `spring-security-test` offers a mutator creating a valid CSRF fixture for the request:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -456,22 +456,22 @@ void writerNeedsCsrfForPost() throws Exception {
 }
 ```
 
-Ví dụ yêu cầu `SecurityFilterChain` bật CSRF và endpoint `POST /api/notes` tồn tại, trả 200 khi request hợp lệ. `with(csrf())` phục vụ kiểm chứng security filters trong MockMvc và dùng repository phù hợp với request test, nhưng **không đủ để chứng minh browser nhận/lưu/trả CSRF cookie đúng**.
+This example requires `SecurityFilterChain` with CSRF enabled and an existing `POST /api/notes` endpoint returning 200 for valid requests. `with(csrf())` verifies security filters in MockMvc using the appropriate repository for the test request, but **is not enough to prove the browser receives/stores/returns the CSRF cookie properly**.
 
-Để test token theo **session thật**, thực hiện trong một test:
+To test tokens against **real sessions**, run within one test:
 
-1. Tạo session A và lấy CSRF token từ cơ chế phát token của ứng dụng cho A.
-2. Gửi POST với token và session A; expect allowed nếu Authentication và quyền cũng hợp lệ.
-3. Tạo session B khác; gửi token A kèm session B, expect từ chối **theo repository và cấu hình thực**.
-4. Lấy token B hợp lệ cho B và thử lại; expect allowed.
+1. Create session A and obtain a CSRF token from the application's token-issuing mechanism for A.
+2. Send POST with token and session A; expect allowed if Authentication and permissions are also valid.
+3. Create another session B; send token A along with session B, expecting rejection **per the actual repository and configuration**.
+4. Obtain a valid token B for B and retry; expect allowed.
 
-Chú ý: bước 3 không phải quy luật bất biến cho mọi CSRF repository. Ví dụ một số cấu hình `CookieCsrfTokenRepository` không ràng buộc token trực tiếp với server-side session theo cách `HttpSessionCsrfTokenRepository` làm. Khi kiểm thử ranh giới session-CSRF, hãy chọn repository có đặc tính đó và assert theo contract thật. Nếu token nằm trong cookie, phải kiểm tra cả cookie, header và cơ chế cookie/header binding thay vì chỉ một chuỗi token.
+Note: step 3 is not an invariant rule for every CSRF repository. For example, some `CookieCsrfTokenRepository` setups do not bind tokens directly to a server-side session the way `HttpSessionCsrfTokenRepository` does. When testing session-CSRF boundaries, pick a repository with that property and assert against the real contract. If the token lives in a cookie, check both the cookie, the header, and the cookie/header binding mechanism rather than just a raw token string.
 
-**Đừng tắt CSRF chỉ để làm POST test đỗ.** Nếu API thật stateless dùng Bearer token trong header và không dùng credential tự gửi từ browser, policy CSRF có thể khác; đó là quyết định theo threat model, không phải mẹo chỉnh test.
+**Never disable CSRF merely to make POST tests pass.** If a real API is stateless using Bearer tokens in headers and no browser-auto-sent credentials, the CSRF policy may differ; that is a threat-model decision, not a test-fixing shortcut.
 
-## 11. WebTestClient: cô lập Reactive SecurityContext và cookie
+## 11. WebTestClient: Isolating Reactive SecurityContext and Cookies
 
-Trong WebFlux, `ReactiveSecurityContextHolder` sử dụng **Reactor Context** chứ không dựa trên Servlet session hay ThreadLocal. `WebTestClient` với Spring Security Test có mutator đặt Authentication cho request mô phỏng:
+In WebFlux, `ReactiveSecurityContextHolder` uses **Reactor Context** rather than Servlet sessions or `ThreadLocal`. `WebTestClient` with Spring Security Test provides mutators to set `Authentication` for simulated requests:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -500,9 +500,9 @@ baseClient.mutateWith(mockUser("bob").roles("READER"))
     .expectBody(String.class).isEqualTo("bob");
 ```
 
-Đoạn này giả định WebFlux app có route `/api/whoami` đọc principal từ Reactor Context và `SecurityWebFilterChain` phù hợp. `mutateWith(...)` tạo WebTestClient tùy biến; ở đây từng request bắt đầu từ **baseClient không gắn user**, tránh giữ một client có user Alice làm biến dùng chung cho mọi test.
+This snippet assumes the WebFlux app has a `/api/whoami` route reading the principal from Reactor Context and an appropriate `SecurityWebFilterChain`. `mutateWith(...)` creates a customized `WebTestClient`; here each request starts from **a user-free `baseClient`**, avoiding keeping a client bound to Alice as a shared variable across tests.
 
-Ví dụ mock JWT:
+Mock JWT example:
 
 ```java
 baseClient.mutateWith(mockJwt()
@@ -515,14 +515,14 @@ baseClient.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-`mockJwt()` không phát bearer string thật để gửi đến một HTTP server ở tiến trình khác. Nó chỉ có tác dụng trong bộ hạ tầng mock Reactive phù hợp. Để test server thật, hãy gửi header `Authorization: Bearer <compact JWT>` được ký và cấu hình decoder kiểm tra token ấy.
+`mockJwt()` does not emit a real bearer string to send to an HTTP server in another process. It only works inside the appropriate Reactive mock infrastructure. To test a real server, send a signed `Authorization: Bearer <compact JWT>` header and configure the decoder to validate that token.
 
-### 11.1. Cookie session trong WebFlux
+### 11.1. Session Cookies in WebFlux
 
-Ở Reactive web application, cookie session được quản lý qua `WebSessionIdResolver`; tên cookie thông dụng có thể là `SESSION` nhưng **không nên hardcode nếu ứng dụng đã tùy chỉnh resolver**. Một kịch bản session hợp lệ:
+In Reactive web applications, session cookies are managed via `WebSessionIdResolver`; a common cookie name may be `SESSION`, but **do not hardcode it if the app customized the resolver**. A valid session scenario:
 
 ```java
-// Sau một request THỰC SỰ tạo WebSession trong app:
+// After a request that ACTUALLY creates a WebSession in the app:
 var issued = client.get().uri("/test/session-start")
     .exchange()
     .expectStatus().isOk()
@@ -538,21 +538,21 @@ client.get().uri("/api/me")
     .expectStatus().isOk();
 ```
 
-Ví dụ chỉ là **mẫu lifecycle**: cần route `/test/session-start` thực sự tạo/lưu WebSession và một security setup mà session đó gắn với Authentication phù hợp. Nếu chỉ tạo session rỗng, request thứ hai không tự được xác thực. Test khác phải tạo session riêng; không đặt `sessionCookie` làm static field. Nếu ứng dụng dùng stateless JWT, đừng chuyển test JWT thành test session vô nghĩa.
+This example is only a **lifecycle pattern**: it requires a `/test/session-start` route that genuinely creates/stores a `WebSession` and a security setup associating that session with a valid `Authentication`. Creating an empty session alone will not automatically authenticate the second request. Other tests must create their own sessions; do not store `sessionCookie` in a static field. If the app uses stateless JWTs, do not turn JWT tests into pointless session tests.
 
-## 12. OAuth2/OIDC: authorized client, access token và state cũng có vòng đời
+## 12. OAuth2/OIDC: Authorized Clients, Access Tokens, and State Also Have Lifecycles
 
-Trong OAuth2 Client, một `OAuth2AuthorizedClient` có thể chứa access token và refresh token, được lưu theo registration ID và principal name qua `OAuth2AuthorizedClientService` hoặc repository. Nếu dùng cùng instance `InMemoryOAuth2AuthorizedClientService` cho nhiều test và tái sử dụng cùng principal, trạng thái authorized client của ca trước có thể lọt sang ca sau.
+In OAuth2 Client, an `OAuth2AuthorizedClient` can hold an access token and refresh token, stored by registration ID and principal name via `OAuth2AuthorizedClientService` or a repository. If multiple tests share the same `InMemoryOAuth2AuthorizedClientService` instance and reuse the same principal, authorized-client state from a previous case can leak into the next.
 
-Để cô lập:
+To isolate:
 
-- Dùng `OAuth2AuthorizedClientManager` mock nếu mục tiêu chỉ là service lấy token và gọi API outbound; mỗi test trả một `OAuth2AuthorizedClient` mới.
-- Dùng `OAuth2AuthorizedClientService`/repository **riêng từng test** khi đang kiểm tra lưu trữ hoặc refresh.
-- Nếu dùng shared bean theo context, bảo đảm test có khóa client registration + principal riêng hoặc cleanup bằng `removeAuthorizedClient(registrationId, principalName)`.
-- Không lưu access/refresh token thật vào YAML test fixture, file log hoặc snapshot của CI.
-- Với OIDC login giả, dùng `oidcLogin()` hoặc `mockOidcLogin()` để đặt principal và claims riêng; chúng **không** kiểm chứng authorization code, nonce hay ID Token signature.
+- Use a mock `OAuth2AuthorizedClientManager` if the goal is only a service fetching a token and calling an outbound API; have each test return a fresh `OAuth2AuthorizedClient`.
+- Use an **isolated per-test** `OAuth2AuthorizedClientService`/repository when testing storage or refresh behavior.
+- If sharing a bean per context, ensure each test uses a unique client registration + principal key or cleans up with `removeAuthorizedClient(registrationId, principalName)`.
+- Never store real access/refresh tokens in YAML test fixtures, log files, or CI snapshots.
+- For mock OIDC logins, use `oidcLogin()` or `mockOidcLogin()` to set a dedicated principal and claims; they do **not** verify authorization codes, nonces, or ID Token signatures.
 
-Ví dụ fixture tên principal:
+Example principal name fixture:
 
 ```java
 String principalForThisTest =
@@ -563,66 +563,66 @@ OAuth2AuthorizeRequest authorizeRequest =
         .build();
 ```
 
-Tên principal ngẫu nhiên có thể phù hợp với test độc lập về cache, nhưng **không được thay bừa principal trong test nghiệp vụ vốn yêu cầu user ID thật hoặc principal từ Authentication**. Muốn kiểm tra cách manager cache token theo user, phải dùng cùng principal trong một ca để quan sát cache hit, rồi user khác để quan sát isolation.
+Random principal names can suit independent cache tests, but **must not arbitrarily replace the principal in business tests that expect a real user ID or `Authentication` principal**. To test how the manager caches tokens per user, use the same principal within one case to observe a cache hit, then a different user to observe isolation.
 
-### 12.1. Authorization Code và `state`
+### 12.1. Authorization Code and `state`
 
-Luồng OAuth2 authorization code lưu trạng thái request (chẳng hạn `state` và PKCE verifier) qua session/cookie/repository. Test hai lần bắt đầu authorization phải có state riêng và không được tráo state giữa hai callback. Một callback dùng `state` từ luồng A nhưng session B cần bị từ chối nếu ứng dụng dùng state repository gắn session.
+The OAuth2 authorization code flow stores request state (such as `state` and PKCE verifier) across a session/cookie/repository. Testing two initiated authorization flows must produce distinct states and never swap states across callbacks. A callback using `state` from flow A with session B must be rejected if the app uses a session-bound state repository.
 
-Không tạo một `state` cố định cho cả suite rồi kết luận CSRF của OAuth2 login được bảo vệ. Với test real flow, dùng authorization server giả, lấy redirect/`state` được phát hành trong **chính kịch bản** và thử cả callback đúng lẫn callback sai/mất state.
+Never hardcode one fixed `state` across the entire suite and conclude OAuth2 login CSRF protection works. For real-flow tests, use a mock authorization server, capture the redirect/`state` issued within **the same scenario**, and test both valid callbacks and mismatched/missing-state callbacks.
 
-## 13. Spring TestContext cache và trạng thái singleton
+## 13. Spring TestContext Caching and Singleton State
 
-Spring Test thường **tái sử dụng ApplicationContext** giữa các test có cấu hình tương đương để tiết kiệm thời gian. Vì vậy một bean được inject vào test không đồng nghĩa với một instance mới cho mỗi `@Test`.
+Spring Test commonly **reuses the `ApplicationContext`** across tests with equivalent configurations to save startup time. Thus an injected bean does not imply a fresh instance per `@Test`.
 
-Ví dụ các nguồn rò rỉ:
+Examples of state leakage sources:
 
 ```java
-// Những mẫu cần tránh nếu state được thay đổi giữa các test:
+// Patterns to avoid if state is mutated across tests:
 static MockHttpSession sharedSession;
 static String sharedAccessToken;
 static Map<String, OAuth2AuthorizedClient> sharedClients =
     new HashMap<>();
 ```
 
-Hoặc một singleton test bean ghi nhớ user/token cuối cùng và không reset trong `@AfterEach`. Khi JUnit chạy các test ở thứ tự khác hoặc song song, kết quả trở nên không xác định.
+Or a singleton test bean remembering the last user/token without resetting in `@AfterEach`. When JUnit runs tests in a different order or in parallel, outcomes become non-deterministic.
 
-**Giải pháp ưu tiên theo mức độ:**
+**Preferred solutions in order:**
 
-1. **Không dùng shared mutable fixture.** Khởi tạo token/cookie/session ở từng test hoặc bằng `@BeforeEach`.
-2. **Tách dữ liệu và khóa lưu trữ.** Dùng principal ID, session ID, JTI riêng khi behavior cần state.
-3. **Reset có kiểm chứng.** Xóa authorized client, session, Redis key, cookie jar hoặc dữ liệu test khi ca kết thúc.
-4. **Thay bean bằng mock per context** khi muốn cô lập phụ thuộc, reset mock theo cơ chế Spring Test/Mockito đang dùng.
-5. Dùng `@DirtiesContext` **chỉ khi cần**, chẳng hạn test có chủ đích thay đổi singleton configuration không thể khôi phục. Nó làm test chậm do phải tạo context mới.
+1. **Avoid shared mutable fixtures.** Create tokens/cookies/sessions per test or in `@BeforeEach`.
+2. **Separate data and storage keys.** Use distinct principal IDs, session IDs, and JTIs when behavior requires state.
+3. **Perform verified resets.** Remove authorized clients, sessions, Redis keys, cookie jars, or test data when the case finishes.
+4. **Replace beans with per-context mocks** when isolating dependencies, resetting mocks via the active Spring Test/Mockito mechanism.
+5. Use `@DirtiesContext` **only when necessary**, such as when a test intentionally alters singleton configuration that cannot be restored. It slows tests down by rebuilding the context.
 
-Với cơ sở dữ liệu, `@Transactional` có thể rollback giao dịch test, nhưng không bảo đảm rollback các thao tác đã commit ở thread/request khác, external HTTP service, Redis, message queue hoặc cache ngoài transaction. Đối với state bảo mật trong các hệ thống đó, cần key namespace riêng và cleanup theo từng test.
+For databases, `@Transactional` can roll back test transactions, but does not guarantee rolling back operations committed on other threads/requests, external HTTP services, Redis, message queues, or out-of-transaction caches. For security state in those systems, use dedicated key namespaces and per-test cleanup.
 
-### 13.1. Thứ tự test và chạy song song
+### 13.1. Test Ordering and Parallel Execution
 
-Một test độc lập phải chạy được khi:
+An independent test must pass when:
 
-- Chỉ chạy riêng mình.
-- Chạy cùng toàn bộ class ở thứ tự khác.
-- Chạy lại nhiều lần.
-- Chạy song song, **nếu** suite được cấu hình hỗ trợ concurrency và fixture không dùng chung mutable state.
+- Run entirely on its own.
+- Run with the entire class in a different order.
+- Re-run multiple times.
+- Run in parallel, **if** the suite is configured for concurrency and fixtures share no mutable state.
 
-Không dùng `@TestMethodOrder` để che giấu sự phụ thuộc giữa các ca. Nếu một kịch bản cần “login → gọi API → logout”, thực hiện ba bước trong **cùng method** thay vì chia làm ba `@Test` phụ thuộc thứ tự.
+Do not use `@TestMethodOrder` to mask dependencies between cases. If a scenario requires "login → call API → logout", run all three steps inside **the same method** instead of splitting them into three order-dependent `@Test` methods.
 
-## 14. SecurityContext: dọn đúng vị trí
+## 14. SecurityContext: Clean Up in the Right Place
 
-Với `@WithMockUser`, Spring Security Test listeners thường thiết lập và dọn test SecurityContext theo lifecycle, nên không cần tự tạo static holder:
+With `@WithMockUser`, Spring Security Test listeners normally set up and clear the test `SecurityContext` according to the lifecycle, so there is no need for a manual static holder:
 
 ```java
 @Test
 @WithMockUser(username = "alice", roles = "USER")
 void aliceCanRead() {
-    // SecurityContext được fixture của test này quản lý.
+    // SecurityContext is managed by this test's fixture.
 }
 ```
 
-Nếu test **tự** đặt `SecurityContextHolder.setContext(...)` hoặc custom `TestSecurityContextHolder`, cần cleanup thích hợp trong `@AfterEach`, tránh để principal tồn tại ở test sau. Cẩn thận: cleanup của Spring Test không có nghĩa nó tự xóa **HTTP session server-side**, token trong database hoặc cookie jar của client mà bạn tạo thủ công.
+If a test **manually** calls `SecurityContextHolder.setContext(...)` or uses a custom `TestSecurityContextHolder`, clean up properly in `@AfterEach` so the principal does not linger into the next test. Beware: Spring Test cleanup does not mean it automatically deletes **server-side HTTP sessions**, database tokens, or client cookie jars that you created manually.
 
-Với Reactive, Authentication đi theo **Reactor Context** của subscription. Dùng `contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))` ở publisher cần kiểm tra thay vì ghi user vào một biến static hoặc `ThreadLocal` rồi hy vọng scheduler nào cũng thấy:
+In Reactive code, `Authentication` travels in the subscription's **Reactor Context**. Use `contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))` on the publisher under test instead of storing the user in a static variable or `ThreadLocal` and hoping every scheduler sees it:
 
 ```java
 Mono<String> name =
@@ -636,30 +636,30 @@ StepVerifier.create(name)
     .verifyComplete();
 ```
 
-`auth` là fixture Authentication được tạo cho test. Với một publisher mới/ca mới, gắn một Authentication mới nếu đó là danh tính khác. Không dùng `subscribe()` thủ công để tách pipeline rồi bỏ quên context; ưu tiên `StepVerifier` để kiểm soát subscription và error signal.
+`auth` is the `Authentication` fixture created for the test. For a new publisher/case, attach a new `Authentication` if it represents a different identity. Never call `subscribe()` manually to detach a pipeline and lose the context; prefer `StepVerifier` to control subscriptions and error signals.
 
-## 15. Bộ kiểm thử phát hiện lộ trạng thái giữa hai user
+## 15. Test Suite to Catch Cross-User State Leakage
 
-Tối thiểu nên có một **ca negative cross-user** bên cạnh các ca thông thường.
+At a minimum, include a **cross-user negative case** alongside normal cases.
 
-| Tình huống | Dữ liệu riêng | Assertion bắt buộc |
+| Scenario | Dedicated Data | Required Assertion |
 | --- | --- | --- |
-| Alice / Bob trong Servlet | `MockHttpSession` A và B | `/api/me` trả đúng tên theo từng session |
-| Alice / Bob trong Reactive | `mockUser` riêng từng request | `/api/whoami` không tái sử dụng principal |
-| Reader / Admin | Authorities khác nhau | Reader bị 403, Admin được phép |
-| Token ký khóa A / decoder B | Hai key pair khác nhau | Decode bị từ chối |
-| JWT hết hạn | `exp` có chủ đích trước now | Decoder thực từ chối; mock JWT không dùng làm bằng chứng |
-| CSRF theo session | Session A/B và token đúng/sai | Token sai bị chặn theo repository thực |
-| Remember-me cookie giả | Cookie không hợp lệ | Không tái xác thực chỉ vì có tên cookie |
-| Logout | Session/cookie cũ sau logout | Không tái truy cập endpoint bảo vệ |
-| OAuth2 cache | Registration/principal khác nhau | Authorized clients không trộn token |
-| Đổi thứ tự chạy | Không có static mutable state | Kết quả giữ nguyên |
+| Alice / Bob in Servlet | `MockHttpSession` A and B | `/api/me` returns the exact name for each session |
+| Alice / Bob in Reactive | Separate `mockUser` per request | `/api/whoami` does not reuse principal |
+| Reader / Admin | Distinct authorities | Reader gets 403, Admin is allowed |
+| Token signed with key A / decoder B | Two distinct key pairs | Decoding is rejected |
+| Expired JWT | `exp` intentionally before now | Real decoder rejects; mock JWT is not valid proof |
+| Session-bound CSRF | Session A/B and valid/invalid tokens | Invalid token blocked per real repository |
+| Fake remember-me cookie | Invalid cookie | Does not re-authenticate merely because cookie name matches |
+| Logout | Old session/cookie after logout | Cannot re-access protected endpoint |
+| OAuth2 cache | Distinct registrations/principals | Authorized clients do not mix tokens |
+| Reordered execution | No static mutable state | Outcomes remain unchanged |
 
-### 15.1. Thử nghiệm đối chứng rất quan trọng
+### 15.1. Control Checks Are Essential
 
-Chỉ assert Alice nhận 200 và Bob nhận 200 không đủ để chứng minh cô lập. Hai request có thể đều bị phục vụ bằng cùng một Authentication. Cần assert **identity cụ thể** hoặc tài nguyên được trả về thuộc đúng user, đồng thời thử Bob truy cập tài nguyên Alice và mong bị từ chối.
+Asserting only that Alice receives 200 and Bob receives 200 is not enough to prove isolation. Both requests could have been served under the same `Authentication`. Assert the **specific identity** or that returned resources belong to the right user, and verify Bob attempting to access Alice's resource is denied.
 
-Ví dụ:
+Example:
 
 ```java
 mvc.perform(get("/api/users/alice/private")
@@ -667,69 +667,69 @@ mvc.perform(get("/api/users/alice/private")
     .andExpect(status().isForbidden());
 ```
 
-Đoạn này chỉ đúng khi ứng dụng có endpoint thật và **authorization rule kiểm tra chủ sở hữu**, không chỉ `authenticated()`. Test security cần phù hợp policy hiện có, không tự giả định Spring Security suy luận owner từ path.
+This snippet is only valid when the application has a real endpoint and an **authorization rule checking ownership**, not just `authenticated()`. Security tests must match the existing policy rather than assuming Spring Security infers ownership from the path.
 
-## 16. Những lỗi phổ biến khi cô lập fixture
+## 16. Common Pitfalls When Isolating Fixtures
 
-**1. Dùng chung JWT string trong mọi test.** Dễ làm test phụ thuộc `exp` cố định và che sự khác biệt của `sub`/scope. Tạo claims rõ theo test; nếu cần token thật, ký bằng fixture phù hợp decoder.
+**1. Sharing the same JWT string across all tests.** Easily ties tests to a fixed `exp` and hides differences in `sub`/scope. Build explicit claims per test; if real tokens are needed, sign with a fixture matching the decoder.
 
-**2. Tạo khóa mới mỗi test nhưng decoder vẫn thuộc cached context cũ.** Token bị từ chối ngoài ý muốn. Phối hợp vòng đời encoder/decoder; tạo context riêng khi thay trust root.
+**2. Generating a new key per test while the decoder still belongs to an old cached context.** Tokens get rejected unexpectedly. Align encoder/decoder lifecycles; isolate the context when changing the trust root.
 
-**3. Gắn `with(jwt())` rồi kết luận token hết hạn bị từ chối.** Helper bỏ qua decoder; phải gửi raw bearer JWT qua resource server thực.
+**3. Attaching `with(jwt())` and concluding expired tokens are rejected.** The helper bypasses the decoder; send a raw bearer JWT through a real resource server.
 
-**4. Dùng `MockHttpSession` static.** Người dùng của ca trước có thể tồn tại trong ca sau. Tạo session riêng và giữ trong local variable.
+**4. Using a static `MockHttpSession`.** The previous case's user can linger into the next case. Create separate sessions and store them in local variables.
 
-**5. Tái sử dụng session của login A trong test B.** Dẫn đến false positive hoặc false negative về Authentication. Mỗi test login lại, trừ khi đang viết một kịch bản multi-step duy nhất.
+**5. Reusing Login A's session in Test B.** Leads to false positives or false negatives for `Authentication`. Have each test log in separately unless writing a single multi-step scenario.
 
-**6. Tái sử dụng một WebTestClient đã mutate với Alice.** Request sau có thể vẫn sử dụng Authentication fixture của Alice. Luôn bắt đầu từ base client chưa gắn user và tạo biến cục bộ theo test.
+**6. Reusing a `WebTestClient` already mutated with Alice.** Later requests may still carry Alice's `Authentication` fixture. Always start from a user-free base client and bind local variables per test.
 
-**7. Chuyển cookie `remember-me` thành giá trị tùy ý.** Cookie được bảo vệ bởi định dạng và xác minh riêng; chỉ có tên đúng không làm nó hợp lệ.
+**7. Setting the `remember-me` cookie to an arbitrary value.** Cookies are protected by specific formats and validation rules; matching the name alone does not make it valid.
 
-**8. Dùng CSRF token của session khác rồi mặc định mọi repository phải trả 403.** Phụ thuộc loại `CsrfTokenRepository` và cách cookie/header gắn với request; xây test theo chính sách thật.
+**8. Using another session's CSRF token and assuming every repository must return 403.** Behavior depends on the `CsrfTokenRepository` type and how cookies/headers attach to the request; design tests around the real policy.
 
-**9. Tạo state OAuth2 cố định rồi chia sẻ cho callback khác.** Che lỗi chống CSRF trong authorization flow. Mỗi authorization request cần state và session/repository có chủ đích.
+**9. Hardcoding an OAuth2 `state` and sharing it across callbacks.** Masks CSRF protection bugs in the authorization flow. Each authorization request needs an intentional state and session/repository.
 
-**10. Chỉ reset Mockito nhưng quên database/cache.** `reset(mock)` không xóa token đã lưu trong `OAuth2AuthorizedClientService`, Redis hay session store.
+**10. Resetting only Mockito while forgetting the database/cache.** `reset(mock)` does not remove tokens saved in `OAuth2AuthorizedClientService`, Redis, or session stores.
 
-**11. Dùng `@DirtiesContext` ở mọi method.** Chậm và không dọn chắc chắn những hệ thống bên ngoài. Chọn test fixture per-method, namespace và cleanup trước.
+**11. Putting `@DirtiesContext` on every method.** Slow and does not reliably clean external systems. Prefer per-method test fixtures, namespaces, and explicit cleanup first.
 
-**12. Phụ thuộc thứ tự chạy.** Một test “prepare user” tạo dữ liệu cho test “assert access” là hai test không độc lập. Gộp chúng thành một kịch bản hoặc fixture setup idempotent.
+**12. Execution-order dependency.** A "prepare user" test creating data for an "assert access" test means the two tests are not independent. Merge them into one scenario or use idempotent fixture setup.
 
-**13. Log cả JWT/refresh token/secret để debug.** Dễ rò rỉ credential qua CI. Dùng dữ liệu giả, log ID/correlation đã làm sạch và che giá trị token.
+**13. Logging full JWTs/refresh tokens/secrets for debugging.** Risks leaking credentials through CI. Use dummy data, log sanitized IDs/correlation IDs, and mask token values.
 
-**14. Dùng cùng tên principal cho test OAuth2 cache nhiều người dùng.** Authorized client có thể được lấy theo principal name; phải mô phỏng chính xác ranh giới người dùng.
+**14. Using the same principal name when testing multi-user OAuth2 caches.** Authorized clients may be keyed by principal name; model user boundaries accurately.
 
-**15. Nhầm 401 và 403 vì cookie/CSRF.** Cookie session không hợp lệ có thể dẫn đến unauthenticated; thiếu role dẫn đến 403; thiếu CSRF cũng có thể 403. Tạo ca đối chứng để biết cơ chế gây từ chối.
+**15. Confusing 401 and 403 due to cookies/CSRF.** An invalid session cookie can lead to unauthenticated; missing role leads to 403; missing CSRF can also yield 403. Create control cases to pinpoint which mechanism caused the rejection.
 
-## 17. Bài thực hành
+## 17. Lab Exercises
 
-**Bài 1 — Session độc lập.** Tạo hai `MockHttpSession`, gắn context Alice/Bob và assert `GET /api/me` trả đúng người tương ứng. Viết thêm request Bob truy cập tài nguyên Alice và xác minh bị chặn bởi rule chủ sở hữu.
+**Exercise 1 — Independent Sessions.** Create two `MockHttpSession` instances, attach Alice/Bob contexts, and assert `GET /api/me` returns the corresponding user. Add a request where Bob accesses Alice's resource and verify it is blocked by an ownership rule.
 
-**Bài 2 — JWT mock per-request.** Với MockMvc và `with(jwt())`, kiểm tra role và tenant bằng hai principals độc lập. Giải thích vì sao helper không xác minh signature, expiry hoặc audience.
+**Exercise 2 — Per-Request Mock JWT.** With MockMvc and `with(jwt())`, test roles and tenants using two independent principals. Explain why the helper does not verify signature, expiry, or audience.
 
-**Bài 3 — JWT ký thật.** Tạo hai `SignedJwtFixture` RSA khác nhau. Ký token bằng A rồi giải mã qua decoder A/B; bổ sung token hết hạn và issuer sai. Nếu muốn assert HTTP 401, gắn decoder A vào resource-server context rồi gửi bearer token thật.
+**Exercise 3 — Real Signed JWT.** Create two distinct RSA `SignedJwtFixture` instances. Sign a token with A and decode it via decoders A/B; add expired and wrong-issuer tokens. To assert HTTP 401, wire decoder A into a resource-server context and send a real bearer token.
 
-**Bài 4 — CSRF/session.** Với repository dựa trên session, tạo session A/B, lấy token đúng từng session và thực hiện POST. Kiểm tra cùng user nhưng CSRF token sai bị từ chối, token đúng được phép.
+**Exercise 4 — CSRF/Session.** With a session-backed repository, create sessions A/B, retrieve each session's valid token, and perform POSTs. Verify the same user with a wrong CSRF token is denied, while a valid token is permitted.
 
-**Bài 5 — Remember-me.** Cho ứng dụng thật tạo remember-me cookie trong login flow. Xóa/bỏ session, gửi cookie của chính ca và thử cookie bị sửa. Ghi rõ kết quả được kiểm chứng từ remember-me filter/service, không phải `with(user())`.
+**Exercise 5 — Remember-Me.** Let a real app issue a remember-me cookie during the login flow. Discard the session, send the cookie from that same case, and try a tampered cookie. Document that the outcome is verified by the remember-me filter/service, not `with(user())`.
 
-**Bài 6 — WebTestClient.** Tạo base client bảo mật, dùng `mutateWith(mockUser("alice"))` và `mutateWith(mockUser("bob"))` cho hai request riêng. Assert Reactive SecurityContext và quyền truy cập phù hợp từng user; không lưu mutated client dạng static.
+**Exercise 6 — WebTestClient.** Create a secured base client, use `mutateWith(mockUser("alice"))` and `mutateWith(mockUser("bob"))` across two separate requests. Assert the Reactive `SecurityContext` and access rights per user; never store the mutated client in a static field.
 
-**Bài 7 — OAuth2 authorized client store.** Tạo store độc lập hoặc principal riêng cho mỗi test. Ghi/lấy token cho Alice rồi Bob, kiểm tra không bị trộn; xóa trạng thái sau test nếu dùng shared repository.
+**Exercise 7 — OAuth2 Authorized Client Store.** Create an isolated store or distinct principal per test. Save/retrieve tokens for Alice then Bob, verifying they never mix; clean up state after the test if using a shared repository.
 
-**Bài 8 — Chạy lại/ngẫu nhiên thứ tự.** Chạy từng test riêng, chạy cả class và khi bộ test hỗ trợ concurrency thì chạy song song. Gỡ các shared mutable fixtures và giữ kết quả không đổi.
+**Exercise 8 — Re-run / Randomize Order.** Run each test alone, run the whole class, and when the suite supports concurrency, run in parallel. Remove shared mutable fixtures and ensure results stay constant.
 
-**Tiêu chí đạt:** Một test mô tả chính xác nguồn key/token/session/cookie, độc lập với test trước/sau, có ít nhất một ca cross-user bị chặn và phân biệt được **authorization mock** với **credential/session validation thật**.
+**Acceptance criteria:** a test accurately documents the origin of its key/token/session/cookie, is independent of preceding/following tests, includes at least one blocked cross-user case, and distinguishes **authorization mocking** from **real credential/session validation**.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): tích hợp MockMvc với Spring Security.
-- [Spring Security — Testing HTTP Authorization](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authorization.html): `with(user(...))` và phân quyền HTTP.
-- [Spring Security — Testing JWT](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()` và OAuth2/OIDC giả lập trong Servlet.
-- [Spring Security — Testing WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` và `springSecurity()`.
-- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()` và mock OAuth2/OIDC.
-- [Spring Security — Testing with CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): tạo CSRF fixture bằng MockMvc.
-- [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): session, SecurityContext và lifecycle.
-- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): authorized client, repository và service.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): phạm vi cache của Spring Test ApplicationContext.
-- [Spring Security — JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác minh bearer JWT bằng decoder.
+- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): integrating MockMvc with Spring Security.
+- [Spring Security — Testing HTTP Authorization](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authorization.html): `with(user(...))` and HTTP authorization.
+- [Spring Security — Testing JWT](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()` and simulated OAuth2/OIDC in Servlet.
+- [Spring Security — Testing WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` and `springSecurity()`.
+- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()` and mock OAuth2/OIDC.
+- [Spring Security — Testing with CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): creating CSRF fixtures with MockMvc.
+- [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): sessions, SecurityContext, and lifecycle.
+- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): authorized clients, repositories, and services.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): Spring Test ApplicationContext caching scope.
+- [Spring Security — JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): verifying bearer JWTs with a decoder.

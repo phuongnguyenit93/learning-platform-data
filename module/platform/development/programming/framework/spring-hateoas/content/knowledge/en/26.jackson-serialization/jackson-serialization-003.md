@@ -1,36 +1,36 @@
-# JSON property của link
+# JSON properties of a link
 
-Trong Spring HATEOAS, `Link` là value object mô tả một liên kết bằng URI đích, relation và metadata. Khi một representation được trả về dưới dạng HAL JSON, Jackson không tuần tự hóa `Link` như một Java bean thông thường. Spring HATEOAS đăng ký cấu hình Jackson riêng cho HAL để đưa các thuộc tính của link vào đúng cấu trúc mà định dạng quy định.
+In Spring HATEOAS, `Link` is a value object describing a link via its target URI, relation, and metadata. When a representation is returned as HAL JSON, Jackson does not serialize `Link` like an ordinary Java bean. Spring HATEOAS registers HAL-specific Jackson configuration to place link properties into the exact structure defined by the format.
 
-Điểm quan trọng là relation không nằm bên trong link object. Trong HAL, relation trở thành tên property ở cấp `_links`; object bên trong chứa `href` và các metadata như `type`, `title`, `hreflang` hoặc `deprecation`. Vì vậy, `Link.getRel()` là thông tin cần thiết khi tổ chức `_links`, nhưng không xuất hiện thành property `rel` bên trong mỗi link object.
+The key point is that the relation does not live inside the link object. In HAL, the relation becomes a property name at the `_links` level; the inner object contains `href` and metadata such as `type`, `title`, `hreflang`, or `deprecation`. Therefore, `Link.getRel()` is needed when organizing `_links`, but does not appear as a `rel` property inside each link object.
 
-Bài học này thuộc chương **Jackson serialization** trong module **SPRING_HATEOAS**, tập trung vào ánh xạ giữa `Link` trong Java và JSON property, vai trò của HAL Jackson module/mixin, các thuộc tính được tuần tự hóa, cách cấu hình định dạng link và kiểm thử JSON thực tế.
+This lesson belongs to the **Jackson serialization** chapter in the **SPRING_HATEOAS** module, focusing on the mapping between `Link` in Java and JSON properties, the role of the HAL Jackson module/mixin, serialized properties, configuring link rendering, and testing actual JSON output.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt relation key trong `_links` với property bên trong link object.
-- Nhận biết các JSON property tiêu chuẩn như `href`, `templated`, `type`, `title`, `hreflang`, `deprecation`, `name` và `profile`.
-- Hiểu vì sao HAL cần Jackson module và `LinkMixin`.
-- Tạo link có metadata bằng API `Link` thay vì tự dựng JSON.
-- Cấu hình cách biểu diễn một relation có một link hoặc nhiều link.
-- Phân biệt property của link với property của content DTO.
-- Kiểm thử serialization qua MockMvc và JSONPath.
+- Distinguish relation keys in `_links` from properties inside a link object.
+- Recognize standard JSON properties such as `href`, `templated`, `type`, `title`, `hreflang`, `deprecation`, `name`, and `profile`.
+- Understand why HAL requires a Jackson module and `LinkMixin`.
+- Create links with metadata using the `Link` API instead of manually constructing JSON.
+- Configure how a relation with a single link or multiple links is rendered.
+- Distinguish link properties from content DTO properties.
+- Test serialization via MockMvc and JSONPath.
 
-## 1. Link trong Java và link trong JSON
+## 1. Link in Java and link in JSON
 
-Trong Java, một liên kết được biểu diễn bằng `org.springframework.hateoas.Link`. Một đối tượng `Link` có các thông tin như:
+In Java, a link is represented by `org.springframework.hateoas.Link`. A `Link` object carries information such as:
 
-- URI đích (`href`).
-- Quan hệ liên kết (`LinkRelation`).
-- Kiểu media của đích (`type`).
-- Tiêu đề (`title`).
-- Ngôn ngữ (`hreflang`).
-- Trạng thái deprecated (`deprecation`).
-- Tên phân biệt (`name`).
+- Target URI (`href`).
+- Link relation (`LinkRelation`).
+- Target media type (`type`).
+- Title (`title`).
+- Language (`hreflang`).
+- Deprecation status (`deprecation`).
+- Distinguishing name (`name`).
 - Profile (`profile`).
-- Thông tin URI template.
+- URI template information.
 
-Ví dụ tạo link:
+Example creating links:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -41,11 +41,11 @@ Link self = Link.of("https://api.example.com/orders/42")
 Link help = Link.of("https://docs.example.com/orders")
         .withRel("help")
         .withType("text/html")
-        .withTitle("Hướng dẫn đơn hàng")
+        .withTitle("Order guide")
         .withHreflang("vi");
 ```
 
-Khi các link này được gắn vào `EntityModel` và tuần tự hóa bằng HAL, chúng không trở thành một mảng Java bean với tất cả getter. HAL có cấu trúc riêng:
+When these links are attached to an `EntityModel` and serialized as HAL, they do not become a Java bean array with every getter. HAL has its own structure:
 
 ```json
 {
@@ -58,18 +58,18 @@ Khi các link này được gắn vào `EntityModel` và tuần tự hóa bằng
     "help": {
       "href": "https://docs.example.com/orders",
       "type": "text/html",
-      "title": "Hướng dẫn đơn hàng",
+      "title": "Order guide",
       "hreflang": "vi"
     }
   }
 }
 ```
 
-Ở đây `self` và `help` là relation key; `href`, `type`, `title`, `hreflang` là JSON property bên trong link object.
+Here `self` and `help` are relation keys; `href`, `type`, `title`, and `hreflang` are JSON properties inside the link object.
 
-## 2. Relation không phải JSON property bên trong link object
+## 2. Relation is not a JSON property inside the link object
 
-Một nhầm lẫn thường gặp là mong đợi JSON có cấu trúc:
+A common mistake is expecting JSON with this structure:
 
 ```json
 {
@@ -82,7 +82,7 @@ Một nhầm lẫn thường gặp là mong đợi JSON có cấu trúc:
 }
 ```
 
-Đây không phải cách HAL biểu diễn relation. Trong HAL, relation đã nằm ở tên property `self` bên dưới `_links`, do đó link object chỉ cần mô tả đích và metadata:
+This is not how HAL represents relations. In HAL, the relation is already the `self` property name under `_links`, so the link object only needs to describe the target and metadata:
 
 ```json
 {
@@ -94,45 +94,45 @@ Một nhầm lẫn thường gặp là mong đợi JSON có cấu trúc:
 }
 ```
 
-Spring HATEOAS sử dụng HAL-specific `LinkMixin` để tránh serialize thuộc tính `rel` như một property riêng. Khi thêm link bằng `model.add(link)`, framework lấy relation của link để nhóm link vào đúng key trong `_links`.
+Spring HATEOAS uses a HAL-specific `LinkMixin` to prevent serializing the `rel` attribute as a separate property. When adding a link with `model.add(link)`, the framework takes the link's relation to group the link under the right key in `_links`.
 
-Vì vậy, nếu cần đổi relation, hãy dùng `withRel(...)` hoặc `withSelfRel()` trên `Link`. Không thêm một field `rel` vào DTO chỉ để mong serializer HAL đổi relation của link.
+Therefore, if you need to change a relation, use `withRel(...)` or `withSelfRel()` on `Link`. Do not add a `rel` field to a DTO expecting the HAL serializer to change the link's relation.
 
-## 3. Các JSON property tiêu chuẩn của link
+## 3. Standard JSON properties of a link
 
-HAL link object hỗ trợ các thuộc tính sau:
+A HAL link object supports the following properties:
 
-| JSON property | Ý nghĩa | API tương ứng trong Spring HATEOAS |
+| JSON property | Meaning | Corresponding Spring HATEOAS API |
 |---|---|---|
-| `href` | URI reference của đích liên kết | `getHref()`, `Link.of(...)`, `withHref(...)` |
-| `templated` | `href` chứa URI template cần mở rộng | `isTemplated()`, `Link.of(UriTemplate, rel)` |
-| `type` | Gợi ý media type của resource đích | `getType()`, `withType(...)` |
-| `deprecation` | URI tài liệu mô tả link/relation deprecated | `getDeprecation()`, `withDeprecation(...)` |
-| `name` | Tên phụ để phân biệt link cùng relation | `getName()`, `withName(...)` |
-| `profile` | URI profile mô tả semantics của resource đích | `getProfile()`, `withProfile(...)` |
-| `title` | Tiêu đề dễ đọc cho link | `getTitle()`, `withTitle(...)` |
-| `hreflang` | Ngôn ngữ của resource đích | `getHreflang()`, `withHreflang(...)` |
+| `href` | URI reference of the link target | `getHref()`, `Link.of(...)`, `withHref(...)` |
+| `templated` | `href` contains a URI template that must be expanded | `isTemplated()`, `Link.of(UriTemplate, rel)` |
+| `type` | Hint for the media type of the target resource | `getType()`, `withType(...)` |
+| `deprecation` | URI of documentation describing the deprecated link/relation | `getDeprecation()`, `withDeprecation(...)` |
+| `name` | Secondary name to distinguish links sharing a relation | `getName()`, `withName(...)` |
+| `profile` | Profile URI describing the semantics of the target resource | `getProfile()`, `withProfile(...)` |
+| `title` | Human-readable title for the link | `getTitle()`, `withTitle(...)` |
+| `hreflang` | Language of the target resource | `getHreflang()`, `withHreflang(...)` |
 
-`href` là property cốt lõi của link object. Các property còn lại là metadata tùy chọn. Nếu metadata không có giá trị, HAL serializer thường không ghi property tương ứng vào JSON. `templated` được ghi khi link thực sự là URI template; link thông thường không cần mang `templated: false`.
+`href` is the core property of a link object. The remaining properties are optional metadata. If a piece of metadata has no value, the HAL serializer typically omits the corresponding property from JSON. `templated` is written when the link is actually a URI template; ordinary links do not need `templated: false`.
 
-Không nên tự thêm mọi property vào mọi link. Chỉ công bố metadata khi client có thể dùng nó để chọn resource, hiển thị nhãn, xác định ngôn ngữ hoặc hiểu vòng đời liên kết.
+Do not arbitrarily add every property to every link. Only expose metadata when clients can use it to select a resource, display a label, identify a language, or understand the link's lifecycle.
 
-## 4. `type` và `media` không phải cùng một khái niệm
+## 4. `type` and `media` are not the same concept
 
-Spring HATEOAS `Link` có API `withType(...)` và `withMedia(...)`, nhưng hai thuộc tính có ý nghĩa khác nhau trong mô hình link. `type` mô tả media type dự kiến của resource đích, ví dụ `application/pdf` hoặc `text/html`. `media` là một thuộc tính khác của mô hình Web Linking, thường liên quan tới điều kiện media mà link áp dụng.
+Spring HATEOAS `Link` has both `withType(...)` and `withMedia(...)` APIs, but the two attributes have different meanings in the link model. `type` describes the expected media type of the target resource, such as `application/pdf` or `text/html`. `media` is a different attribute in the Web Linking model, generally related to the media conditions to which the link applies.
 
-Với HAL link object, property tiêu chuẩn được công bố cho media type của resource đích là `type`. Không nên đổi `type` thành `media` hoặc tự tạo JSON property `mediaType` nếu hợp đồng HAL không định nghĩa nó. Nếu dùng một media type hypermedia khác, hãy xem serializer của media type đó để biết thuộc tính nào được biểu diễn.
+For a HAL link object, the standard property exposed for the target resource's media type is `type`. Do not rename `type` to `media` or invent a `mediaType` JSON property when the HAL contract does not define it. If using a different hypermedia media type, check that media type's serializer to see which attributes are rendered.
 
-Ví dụ:
+Example:
 
 ```java
 Link pdf = Link.of("/orders/42.pdf")
         .withRel("alternate")
         .withType("application/pdf")
-        .withTitle("Tải đơn hàng PDF");
+        .withTitle("Download order PDF");
 ```
 
-HAL output tương ứng:
+Corresponding HAL output:
 
 ```json
 {
@@ -140,15 +140,15 @@ HAL output tương ứng:
     "alternate": {
       "href": "/orders/42.pdf",
       "type": "application/pdf",
-      "title": "Tải đơn hàng PDF"
+      "title": "Download order PDF"
     }
   }
 }
 ```
 
-## 5. URI template và property `templated`
+## 5. URI templates and the `templated` property
 
-Khi `href` chứa biến URI template, HAL cần công bố `templated: true` để client biết phải mở rộng template trước khi gửi request.
+When `href` contains URI template variables, HAL needs to expose `templated: true` so clients know they must expand the template before sending a request.
 
 ```java
 import org.springframework.hateoas.Link;
@@ -156,7 +156,7 @@ import org.springframework.hateoas.Link;
 Link search = Link.of("/orders{?status,page}", "search");
 ```
 
-Biểu diễn HAL có dạng:
+The HAL representation looks like:
 
 ```json
 {
@@ -169,22 +169,22 @@ Biểu diễn HAL có dạng:
 }
 ```
 
-Client đọc `templated` để biết `href` cần được mở rộng theo URI Template trước khi sử dụng. Nếu link là URI cụ thể như `/orders/42`, không cần property `templated`.
+Clients inspect `templated` to know `href` must be expanded according to URI Template rules before use. If the link is a concrete URI such as `/orders/42`, the `templated` property is unnecessary.
 
-Trong Java, có thể kiểm tra `link.isTemplated()` hoặc lấy thông tin từ `link.getTemplate()`. Không nên tự kiểm tra chuỗi có dấu `{` để quyết định mọi trường hợp; dùng API của `Link` giúp tuân theo cách Spring HATEOAS phân tích URI template.
+In Java, you can check `link.isTemplated()` or retrieve details from `link.getTemplate()`. Do not manually check whether the string contains `{` to decide every case; using the `Link` API ensures compliance with how Spring HATEOAS parses URI templates.
 
-## 6. Cách Spring HATEOAS và Jackson tạo JSON property
+## 6. How Spring HATEOAS and Jackson produce JSON properties
 
-Spring HATEOAS tích hợp với Jackson thông qua module và mixin dành riêng cho từng hypermedia media type. Với HAL, `HalJacksonModule` đăng ký serializer/deserializer và `LinkMixin` tùy chỉnh cách Jackson nhìn thấy `Link`.
+Spring HATEOAS integrates with Jackson through modules and mixins dedicated to each hypermedia media type. For HAL, `HalJacksonModule` registers serializers/deserializers and `LinkMixin` customizes how Jackson sees `Link`.
 
-`LinkMixin` có vai trò quan trọng:
+`LinkMixin` plays an important role:
 
-- Không để `rel` xuất hiện bên trong link object, vì relation đã được dùng làm key của `_links`.
-- Công bố các getter metadata phù hợp với HAL như `getTitle()`, `getType()`, `getHreflang()`, `getName()`, `getProfile()` và `getDeprecation()`.
-- Công bố trạng thái URI template qua `isTemplated()`.
-- Giữ `href` làm URI đích của link.
+- Prevents `rel` from appearing inside the link object, since the relation is already used as the key in `_links`.
+- Exposes HAL-relevant metadata getters such as `getTitle()`, `getType()`, `getHreflang()`, `getName()`, `getProfile()`, and `getDeprecation()`.
+- Exposes URI template status via `isTemplated()`.
+- Keeps `href` as the target URI of the link.
 
-Trong ứng dụng Spring, bật hỗ trợ HAL để framework đăng ký cấu hình Jackson tương ứng:
+In a Spring application, enable HAL support so the framework registers the corresponding Jackson configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -197,13 +197,13 @@ class HypermediaConfiguration {
 }
 ```
 
-Trong Spring Boot, starter và auto-configuration có thể đã thiết lập hỗ trợ hypermedia theo cấu hình ứng dụng. Nếu đã có cấu hình đó, không cần đăng ký lặp module hoặc tạo thêm một `ObjectMapper` riêng cho response HAL.
+In Spring Boot, the starter and auto-configuration may already set up hypermedia support according to the application configuration. When that configuration is already in place, there is no need to register duplicate modules or create another separate `ObjectMapper` for HAL responses.
 
-Không nên tự serialize `Link` bằng một `ObjectMapper` trống rồi kỳ vọng kết quả giống HAL. Một mapper không có module HAL sẽ không tự biết cách nhóm relation vào `_links` hoặc áp dụng các quy tắc của media type. Hãy dùng mapper/converter được Spring cấu hình cho HAL.
+Do not serialize `Link` manually with an empty `ObjectMapper` expecting HAL-like output. A mapper without the HAL module will not know how to group relations into `_links` or apply the media type's rules. Use the mapper/converter configured by Spring for HAL.
 
-## 7. Vì sao không nên dùng `@JsonProperty` để đổi tên Link field?
+## 7. Why should you not use `@JsonProperty` to rename Link fields?
 
-`@JsonProperty` phù hợp để định nghĩa tên JSON của property thuộc DTO hoặc model do ứng dụng kiểm soát. Ví dụ:
+`@JsonProperty` is appropriate for defining the JSON name of properties belonging to DTOs or models controlled by the application. For example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -214,22 +214,22 @@ public record OrderResponse(
 ) {}
 ```
 
-Khi serialize content, trường `code` trở thành `order_code`. Annotation này tác động tới JSON property của content DTO.
+When serializing content, the `code` field becomes `order_code`. This annotation affects the JSON property of the content DTO.
 
-Đối với link, `href`, `title`, `type` và các property khác do HAL serializer/mixin quy định. Không nên cố thêm `@JsonProperty("url")` lên getter của `Link` hoặc tự tạo DTO bao quanh `Link` chỉ để đổi `href` thành `url`, vì kết quả sẽ không còn tuân theo cấu trúc HAL tiêu chuẩn.
+For links, `href`, `title`, `type`, and other properties are defined by the HAL serializer/mixin. Do not try to add `@JsonProperty("url")` onto a `Link` getter or wrap `Link` in a custom DTO just to rename `href` to `url`, because the output will no longer conform to the standard HAL structure.
 
-Nếu API cần một định dạng JSON khác HAL, hãy chọn media type phù hợp hoặc triển khai custom hypermedia media type với Jackson module riêng. Không sửa ngữ nghĩa của HAL chỉ để đáp ứng một quy ước tên field nội bộ.
+If the API needs a JSON format other than HAL, choose an appropriate media type or implement a custom hypermedia media type with its own Jackson module. Do not alter HAL semantics merely to satisfy an internal field naming convention.
 
-## 8. Tạo JSON property bằng API Link
+## 8. Building JSON properties with the Link API
 
-Các phương thức `with...` trên `Link` trả về một link mới với metadata tương ứng. Vì `Link` là immutable, hãy giữ kết quả trả về của từng lời gọi:
+The `with...` methods on `Link` return a new link with the corresponding metadata. Because `Link` is immutable, keep the returned result of each call:
 
 ```java
 import org.springframework.hateoas.Link;
 
 Link help = Link.of("https://docs.example.com/orders")
         .withRel("help")
-        .withTitle("Tài liệu đơn hàng")
+        .withTitle("Order documentation")
         .withType("text/html")
         .withHreflang("vi");
 
@@ -240,7 +240,7 @@ Link legacy = Link.of("/legacy/orders/42")
         .withProfile("https://api.example.com/profiles/order-v1");
 ```
 
-Thêm link vào representation:
+Add the links to the representation:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -249,25 +249,25 @@ EntityModel<OrderResponse> model = EntityModel.of(orderResponse);
 model.add(help, legacy);
 ```
 
-Serializer HAL sẽ đặt từng link dưới relation tương ứng. Các metadata không có giá trị sẽ không cần được gán thủ công thành chuỗi rỗng hoặc `null`.
+The HAL serializer places each link under its respective relation. Metadata without values does not need to be manually assigned empty strings or `null`.
 
-## 9. Relation key và nhiều link cùng relation
+## 9. Relation keys and multiple links sharing a relation
 
-Một relation có thể chứa một link hoặc nhiều link. Trong HAL, nhiều link cùng relation được biểu diễn thành mảng:
+A relation can contain a single link or multiple links. In HAL, multiple links sharing a relation are represented as an array:
 
 ```java
 Link html = Link.of("/orders/42", "alternate")
         .withType("application/hal+json")
-        .withTitle("Đơn hàng HAL");
+        .withTitle("HAL Order");
 
 Link pdf = Link.of("/orders/42.pdf", "alternate")
         .withType("application/pdf")
-        .withTitle("Đơn hàng PDF");
+        .withTitle("PDF Order");
 
 EntityModel<OrderResponse> model = EntityModel.of(orderResponse, html, pdf);
 ```
 
-Kết quả HAL:
+HAL result:
 
 ```json
 {
@@ -276,21 +276,21 @@ Kết quả HAL:
       {
         "href": "/orders/42",
         "type": "application/hal+json",
-        "title": "Đơn hàng HAL"
+        "title": "HAL Order"
       },
       {
         "href": "/orders/42.pdf",
         "type": "application/pdf",
-        "title": "Đơn hàng PDF"
+        "title": "PDF Order"
       }
     ]
   }
 }
 ```
 
-Với một link duy nhất, Spring HATEOAS mặc định dùng object thay vì mảng một phần tử. HAL cho phép cả hai hình thức khi chỉ có một link, nên client nên xử lý cả object và array.
+For a single link, Spring HATEOAS defaults to an object rather than a single-element array. HAL allows either form when there is only one link, so clients should handle both objects and arrays.
 
-Nếu muốn luôn serialize link đơn thành mảng, có thể cấu hình `HalConfiguration`:
+If you want a single link to always serialize as an array, you can configure `HalConfiguration`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -308,44 +308,44 @@ class HalLinkConfiguration {
 }
 ```
 
-Cũng có thể cấu hình theo từng relation bằng `withRenderSingleLinksFor(...)`. Chỉ thay đổi chính sách này khi client có hợp đồng rõ ràng về kiểu dữ liệu; hãy kiểm thử response trước khi phát hành vì thay đổi object thành array ảnh hưởng cách client đọc JSON.
+You can also configure this per relation using `withRenderSingleLinksFor(...)`. Only change this policy when clients have an explicit contract regarding the data type; test responses before releasing because changing an object to an array affects how clients parse JSON.
 
-## 10. Quốc tế hóa JSON property `title`
+## 10. Internationalizing the `title` JSON property
 
-HAL định nghĩa `title` để client có thể hiển thị nhãn link. Spring HATEOAS hỗ trợ lấy title từ resource bundle tên `rest-messages`.
+HAL defines `title` so clients can display a link label. Spring HATEOAS supports loading titles from a resource bundle named `rest-messages`.
 
-Ví dụ file `src/main/resources/rest-messages.properties`:
+Example `src/main/resources/rest-messages.properties`:
 
 ```properties
-_links.cancel.title=Hủy đơn hàng
-_links.payment.title=Tiến hành thanh toán
-_links.help.title=Xem hướng dẫn
+_links.cancel.title=Cancel order
+_links.payment.title=Proceed to payment
+_links.help.title=View guide
 ```
 
-Khi serializer HAL xử lý các relation tương ứng, title có thể được bổ sung vào link object:
+When the HAL serializer processes the corresponding relations, the title can be added to the link object:
 
 ```json
 {
   "_links": {
     "cancel": {
       "href": "/orders/42/cancellation",
-      "title": "Hủy đơn hàng"
+      "title": "Cancel order"
     },
     "payment": {
       "href": "/orders/42/payment",
-      "title": "Tiến hành thanh toán"
+      "title": "Proceed to payment"
     }
   }
 }
 ```
 
-Có thể đặt các resource bundle theo locale, ví dụ `rest-messages_vi.properties` và `rest-messages_en.properties`, để title hiển thị theo ngôn ngữ được ứng dụng chọn. `title` chỉ là nhãn cho người dùng; client vẫn phải dùng relation để nhận diện semantics của link.
+Locale-specific resource bundles can be provided, such as `rest-messages_vi.properties` and `rest-messages_en.properties`, so titles display in the language chosen by the application. `title` is purely a user-facing label; clients must still use the relation to identify link semantics.
 
-## 11. CURIE và tên relation trong JSON
+## 11. CURIEs and relation names in JSON
 
-Với extension relation được định danh bằng URI, Spring HATEOAS có thể dùng CURIE để rút gọn tên relation trong `_links`. Khi đó relation key có thể là `ex:cancel` thay vì URI đầy đủ.
+For extension relations identified by URIs, Spring HATEOAS can use CURIEs to shorten relation names in `_links`. Then the relation key can be `ex:cancel` instead of the full URI.
 
-Ví dụ HAL:
+HAL example:
 
 ```json
 {
@@ -357,19 +357,19 @@ Ví dụ HAL:
     },
     "ex:cancel": {
       "href": "/orders/42/cancellation",
-      "title": "Hủy đơn hàng"
+      "title": "Cancel order"
     }
   }
 }
 ```
 
-`ex:cancel` là relation key; `href` và `title` vẫn là các property bên trong link object. CURIE chỉ rút gọn relation URI, không đổi tên property của link object.
+`ex:cancel` is the relation key; `href` and `title` are still properties inside the link object. CURIEs only shorten the relation URI and do not change property names of the link object.
 
-## 12. Phân biệt HAL Link property với HAL-FORMS template property
+## 12. Distinguishing HAL Link properties from HAL-FORMS template properties
 
-HAL và HAL-FORMS có cấu trúc liên quan nhưng không giống nhau. HAL dùng `_links` để mô tả liên kết. HAL-FORMS mở rộng document bằng `_templates`, trong đó `method`, `target`, `contentType` và `properties` mô tả request form.
+HAL and HAL-FORMS have related structures but are not identical. HAL uses `_links` to describe links. HAL-FORMS extends the document with `_templates`, where `method`, `target`, `contentType`, and `properties` describe the request form.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -390,11 +390,11 @@ Ví dụ:
 }
 ```
 
-`href` thuộc link object trong `_links`; `method`, `target` và `properties` thuộc template trong `_templates`. Không đưa `method` vào link object rồi kỳ vọng HAL serializer biến nó thành affordance. Nếu cần mô tả thao tác, dùng affordance và media type có hỗ trợ như HAL-FORMS.
+`href` belongs to the link object in `_links`; `method`, `target`, and `properties` belong to the template in `_templates`. Do not put `method` into a link object expecting the HAL serializer to turn it into an affordance. When actions need to be described, use affordances and a media type that supports them, such as HAL-FORMS.
 
-## 13. Kiểm thử JSON property của Link
+## 13. Testing JSON properties of a Link
 
-Nên kiểm thử response HTTP với đúng media type thay vì chỉ gọi `ObjectMapper.writeValueAsString(link)` bằng mapper tùy ý. Ví dụ MockMvc:
+Test the HTTP response with the right media type instead of only calling `ObjectMapper.writeValueAsString(link)` with an arbitrary mapper. MockMvc example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -425,16 +425,16 @@ class LinkJsonPropertiesTest {
                 .andExpect(jsonPath("$._links.self.href",
                         containsString("/orders/42")))
                 .andExpect(jsonPath("$._links.help.type").value("text/html"))
-                .andExpect(jsonPath("$._links.help.title").value("Hướng dẫn đơn hàng"))
+                .andExpect(jsonPath("$._links.help.title").value("Order guide"))
                 .andExpect(jsonPath("$._links.help.hreflang").value("vi"))
                 .andExpect(jsonPath("$._links.self.rel").doesNotExist());
     }
 }
 ```
 
-Ví dụ giả định endpoint `/orders/42` trả `EntityModel<OrderResponse>` với link `help` được tạo bằng `withType`, `withTitle`, `withHreflang`. Assertion `self.rel` xác nhận relation không bị lặp bên trong link object.
+The example assumes endpoint `/orders/42` returns `EntityModel<OrderResponse>` with the `help` link created using `withType`, `withTitle`, and `withHreflang`. The `self.rel` assertion verifies that the relation is not duplicated inside the link object.
 
-Nếu API có nhiều link cùng relation, kiểm tra array:
+If the API has multiple links sharing a relation, assert the array:
 
 ```java
 mockMvc.perform(get("/orders/42").accept(MediaTypes.HAL_JSON))
@@ -443,54 +443,54 @@ mockMvc.perform(get("/orders/42").accept(MediaTypes.HAL_JSON))
         .andExpect(jsonPath("$._links.alternate[1].type").value("application/pdf"));
 ```
 
-Ngoài ra, nên kiểm thử URI template có `templated: true`, title theo locale, relation CURIE và chính sách render single link nếu ứng dụng có tùy chỉnh `HalConfiguration`.
+In addition, test URI templates having `templated: true`, localized titles, CURIE relations, and single-link rendering policies if the application customizes `HalConfiguration`.
 
-## 14. Khi cần tùy chỉnh Jackson sâu hơn
+## 14. When deeper Jackson customization is needed
 
-Với HAL tiêu chuẩn, nên dùng `Link` API và cấu hình có sẵn của Spring HATEOAS. Chỉ viết serializer hoặc thay đổi `ObjectMapper` khi ứng dụng thực sự triển khai một media type riêng hoặc cần một quy tắc tuần tự hóa ngoài chuẩn.
+For standard HAL, use the `Link` API and Spring HATEOAS's built-in configuration. Only write custom serializers or modify `ObjectMapper` when the application genuinely implements a custom media type or requires a non-standard serialization rule.
 
-Spring HATEOAS hỗ trợ tích hợp custom media type thông qua `HypermediaMappingInformation`. Implementation có thể cung cấp:
+Spring HATEOAS supports integrating custom media types through `HypermediaMappingInformation`. Implementations can provide:
 
-- Media type mà representation hỗ trợ.
-- Jackson module chứa serializer/deserializer cho `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel`.
-- `LinkDiscoverer` để client tìm link theo relation.
-- Cấu hình `ObjectMapper` bổ sung khi cần handler hoặc serializer đặc biệt.
+- Media types supported by the representation.
+- A Jackson module containing serializers/deserializers for `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel`.
+- A `LinkDiscoverer` for clients to find links by relation.
+- Additional `ObjectMapper` configuration when special handlers or serializers are needed.
 
-Không nên thay `LinkMixin` nội bộ của HAL để đổi `href` thành `url` hoặc xóa metadata tùy ý. Làm vậy có thể khiến response không còn tương thích với client HAL và các công cụ link discovery.
+Do not replace HAL's internal `LinkMixin` to rename `href` to `url` or strip metadata arbitrarily. Doing so can make responses incompatible with HAL clients and link discovery tools.
 
-Tên Jackson module cũng phụ thuộc phiên bản Spring HATEOAS/Jackson. Các bản dựa trên Jackson 2 sử dụng tên `Jackson2HalModule`; tài liệu mới hơn có `HalJacksonModule` gắn với Jackson 3. Hãy dùng module được phiên bản dự án hỗ trợ thay vì sao chép import từ một phiên bản khác.
+The Jackson module name also depends on the Spring HATEOAS/Jackson version. Versions based on Jackson 2 use `Jackson2HalModule`; newer documentation uses `HalJacksonModule` paired with Jackson 3. Use the module supported by the project's version instead of copying imports from another version.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Mong đợi `rel` bên trong link object | JSON không đúng cấu trúc HAL. | Relation là key trong `_links`. |
-| Dùng `@JsonProperty` để đổi `href` thành `url` | Link không còn tuân theo HAL. | Dùng property chuẩn hoặc một media type riêng. |
-| Tự tạo `ObjectMapper` trống | Mất cấu hình serializer hypermedia. | Dùng Jackson converter/mapper do Spring HATEOAS cấu hình. |
-| Cho rằng mọi getter của `Link` đều xuất hiện trong HAL | Dễ nhầm lẫn giữa mô hình Java và schema media type. | Kiểm tra HAL link object và serializer/mixin của phiên bản đang dùng. |
-| Nhầm `type` với `media` | Client nhận metadata sai ý nghĩa. | Dùng `type` cho media type của resource đích. |
-| Gửi link URI template nhưng không có `templated` | Client không biết phải mở rộng URI. | Tạo link bằng API URI template của Spring HATEOAS. |
-| Giả định một relation luôn là object | Client lỗi khi relation có nhiều link hoặc chính sách render array. | Hỗ trợ cả object và array. |
-| Dùng `method` trong HAL link object | Client không nhận được affordance theo chuẩn. | Dùng affordance và HAL-FORMS khi cần mô tả thao tác. |
-| Chỉ kiểm tra object Java mà không kiểm tra JSON | Không phát hiện sai serializer hoặc media type. | Kiểm thử HTTP bằng MockMvc với `application/hal+json`. |
+| Expecting `rel` inside the link object | JSON does not follow HAL structure. | The relation is the key in `_links`. |
+| Using `@JsonProperty` to rename `href` to `url` | Links no longer conform to HAL. | Use the standard property or a custom media type. |
+| Creating an empty `ObjectMapper` manually | Loses hypermedia serializer configuration. | Use the Jackson converter/mapper configured by Spring HATEOAS. |
+| Assuming every `Link` getter appears in HAL | Easy to confuse the Java model with the media type schema. | Check the HAL link object and the serializer/mixin for the version in use. |
+| Confusing `type` with `media` | Clients receive metadata with the wrong meaning. | Use `type` for the target resource's media type. |
+| Sending a URI template link without `templated` | Clients do not know they must expand the URI. | Create links using Spring HATEOAS's URI template API. |
+| Assuming a relation is always an object | Clients break when a relation has multiple links or array rendering policy. | Support both objects and arrays. |
+| Putting `method` in a HAL link object | Clients do not receive a standard affordance. | Use affordances and HAL-FORMS when actions need to be described. |
+| Only checking Java objects without checking JSON | Fails to catch wrong serializers or media types. | Test HTTP responses using MockMvc with `application/hal+json`. |
 
-## 16. Quy trình làm việc với JSON property của Link
+## 16. Workflow for working with Link JSON properties
 
-Khi cần công bố một liên kết trong HAL, hãy thực hiện theo trình tự:
+When exposing a link in HAL, follow this sequence:
 
-1. Chọn relation phù hợp với ngữ nghĩa của link.
-2. Tạo `Link` với `href` bằng `Link.of(...)` hoặc link builder của Spring HATEOAS.
-3. Thêm metadata cần thiết bằng `withType`, `withTitle`, `withHreflang`, `withName`, `withProfile` hoặc `withDeprecation`.
-4. Nếu URI có biến, tạo URI template để serializer công bố `templated`.
-5. Thêm link vào `RepresentationModel` hoặc `EntityModel`.
-6. Bảo đảm HAL Jackson support được cấu hình và response dùng media type HAL.
-7. Kiểm tra relation key và các property bên trong link object bằng JSONPath.
-8. Nếu có nhiều link cùng relation, kiểm thử array và chính sách render link đơn.
-9. Chỉ tùy chỉnh Jackson sâu hơn khi xây media type riêng hoặc có yêu cầu serialization ngoài HAL.
+1. Choose a relation matching the link's semantics.
+2. Create a `Link` with `href` using `Link.of(...)` or a Spring HATEOAS link builder.
+3. Add required metadata using `withType`, `withTitle`, `withHreflang`, `withName`, `withProfile`, or `withDeprecation`.
+4. If the URI has variables, create a URI template so the serializer emits `templated`.
+5. Add the link to `RepresentationModel` or `EntityModel`.
+6. Ensure HAL Jackson support is configured and responses use the HAL media type.
+7. Verify relation keys and properties inside the link object with JSONPath.
+8. If multiple links share a relation, test arrays and the single-link rendering policy.
+9. Only customize Jackson more deeply when building a custom media type or having serialization requirements outside HAL.
 
-JSON property của link được quyết định bởi hợp đồng media type và Jackson module của Spring HATEOAS. Khi relation được đặt ở đúng cấp `_links`, còn `href` và metadata được serialize theo cấu trúc HAL, client có thể nhận diện link ổn định mà không phụ thuộc vào cách Java lưu trữ value object `Link`.
+The JSON properties of a link are determined by the media type contract and Spring HATEOAS's Jackson module. When relations are placed at the right `_links` level, and `href` along with metadata are serialized according to the HAL structure, clients can identify links reliably without depending on how Java stores the `Link` value object.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Link API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html)
 - [Spring HATEOAS – LinkMixin API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/LinkMixin.html)

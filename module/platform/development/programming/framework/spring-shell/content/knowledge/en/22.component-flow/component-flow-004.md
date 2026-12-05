@@ -1,33 +1,33 @@
-# Thứ tự thực thi mặc định của các bước
+# Default Execution Order of Steps
 
-Một ComponentFlow thường thu thập nhiều thông tin theo một trình tự: hỏi tên workspace, nhận đường dẫn, chọn môi trường rồi xác nhận thao tác. Trong Spring Shell 3.x, thứ tự mặc định của các component chính là thứ tự bạn khai báo chúng bằng ComponentFlow.Builder. Khi gọi flow.run(), Spring Shell lần lượt chạy các bước theo trình tự đó.
+A ComponentFlow typically collects multiple pieces of information in sequence: asking for a workspace name, receiving a path, selecting an environment, and then confirming the operation. In Spring Shell 3.x, the default order of components is simply the order in which you declare them with ComponentFlow.Builder. When calling flow.run(), Spring Shell executes the steps in that sequence one by one.
 
-Nếu cần rẽ nhánh, có thể cấu hình next(...) cho từng bước để chọn ID của component tiếp theo. Cơ chế này thay đổi đường đi tại thời điểm chạy; nếu hàm trả về null hoặc ID không tồn tại, flow dừng tại bước đó. Ngoài ra, mỗi spec có order(int) để đặt thứ tự component tường minh. Hiểu rõ ba cơ chế này giúp flow dễ đọc, tránh chạy nhầm bước và dễ kiểm thử.
+If branching is needed, you can configure next(...) for individual steps to choose the ID of the next component. This mechanism alters the path at runtime; if the function returns null or a non-existent ID, the flow stops at that step. Additionally, each spec has order(int) to explicitly specify component ordering. Understanding these three mechanisms makes flows easy to read, avoids running unintended steps, and simplifies testing.
 
-## 1. Thứ tự mặc định đến từ đâu?
+## 1. Where does the default order come from?
 
-ComponentFlow.Builder nhận các bước theo thứ tự bạn gọi những phương thức như:
+ComponentFlow.Builder accepts steps in the order you call methods such as:
 
-- withStringInput(id) để hỏi một chuỗi.
-- withPathInput(id) để hỏi đường dẫn.
-- withConfirmationInput(id) để hỏi xác nhận.
-- withSingleItemSelector(id) để chọn một mục.
-- withMultiItemSelector(id) để chọn nhiều mục.
+- withStringInput(id) to ask for a string.
+- withPathInput(id) to ask for a path.
+- withConfirmationInput(id) to ask for confirmation.
+- withSingleItemSelector(id) to select one item.
+- withMultiItemSelector(id) to select multiple items.
 
-Khi không đặt điều hướng riêng, thứ tự thực thi bình thường giống thứ tự component được khai báo trong builder. Ví dụ, nếu builder thêm workspace, sau đó branch, rồi deploy, flow chạy theo đúng thứ tự đó.
+When no custom navigation is set, the normal execution order matches the declaration order of components in the builder. For example, if the builder adds workspace, then branch, then deploy, the flow executes in that exact order.
 
 ```mermaid
 flowchart TD
-    A["workspace<br/>Nhập tên workspace"] --> B["branch<br/>Nhập nhánh Git"]
-    B --> C["deploy<br/>Xác nhận triển khai"]
-    C --> D["Hoàn tất flow"]
+    A["workspace<br/>Enter workspace name"] --> B["branch<br/>Enter Git branch"]
+    B --> C["deploy<br/>Confirm deployment"]
+    C --> D["Complete flow"]
 ```
 
-Lưu ý: thứ tự này là thứ tự các component trong một flow. Nó không liên quan đến thứ tự command được đăng ký trong ứng dụng, thứ tự option trên dòng lệnh hoặc thứ tự các mục hiển thị bên trong một selector.
+Note: this order applies to components within a single flow. It is unrelated to the order in which commands are registered in the application, the order of options on the command line, or the display order of items inside a selector.
 
-## 2. Ví dụ flow chạy theo thứ tự khai báo
+## 2. Example of a flow running in declaration order
 
-Ví dụ sau yêu cầu người dùng nhập tên workspace, nhập nhánh Git, chọn thư mục nguồn và xác nhận có triển khai hay không:
+The following example prompts the user to enter a workspace name, enter a Git branch, choose a source directory, and confirm whether to deploy:
 
 ```java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -44,24 +44,24 @@ public class WorkspaceCommands {
         this.componentFlowBuilder = componentFlowBuilder;
     }
 
-    @ShellMethod(key = "workspace setup", value = "Thiết lập workspace theo từng bước.")
+    @ShellMethod(key = "workspace setup", value = "Set up a workspace step by step.")
     public String setup() {
         ComponentFlow flow = componentFlowBuilder.clone()
                 .reset()
                 .withStringInput("workspace")
-                    .name("Tên workspace")
+                    .name("Workspace name")
                     .defaultValue("demo")
                     .and()
                 .withStringInput("branch")
-                    .name("Nhánh Git")
+                    .name("Git branch")
                     .defaultValue("main")
                     .and()
                 .withPathInput("source")
-                    .name("Thư mục nguồn")
+                    .name("Source directory")
                     .defaultValue("./")
                     .and()
                 .withConfirmationInput("deploy")
-                    .name("Triển khai sau khi thiết lập?")
+                    .name("Deploy after setup?")
                     .defaultValue(false)
                     .and()
                 .build();
@@ -70,34 +70,34 @@ public class WorkspaceCommands {
         ComponentContext<?> context = result.getContext();
         String workspace = context.get("workspace", String.class);
         String branch = context.get("branch", String.class);
-        return "Đã thu thập workspace " + workspace + " trên nhánh " + branch;
+        return "Collected workspace " + workspace + " on branch " + branch;
     }
 }
 ```
 
-Khi chạy workspace setup, các prompt xuất hiện theo trình tự:
+When running workspace setup, prompts appear in sequence:
 
-| Bước | ID | Component | Dữ liệu cần nhập |
+| Step | ID | Component | Data to enter |
 | ---: | --- | --- | --- |
-| 1 | workspace | StringInput | Tên workspace |
-| 2 | branch | StringInput | Nhánh Git |
-| 3 | source | PathInput | Thư mục nguồn |
-| 4 | deploy | ConfirmationInput | Có triển khai hay không |
+| 1 | workspace | StringInput | Workspace name |
+| 2 | branch | StringInput | Git branch |
+| 3 | source | PathInput | Source directory |
+| 4 | deploy | ConfirmationInput | Whether to deploy |
 
-Trong ví dụ, and() đưa cấu hình trở lại ComponentFlow.Builder để khai báo component tiếp theo. Phương thức này chỉ nối chuỗi cấu hình; nó không chạy component ngay tại vị trí gọi. Toàn bộ flow chỉ được thực thi khi gọi flow.run().
+In the example, and() returns configuration control back to ComponentFlow.Builder to declare the next component. This method only chains configuration; it does not run the component at the call site. The entire flow executes only when flow.run() is called.
 
-clone().reset() tạo một builder riêng đã được làm sạch trước khi thêm các bước. Cách này hữu ích khi builder được inject từ Spring và một command có thể tạo nhiều flow khác nhau.
+clone().reset() creates a separate cleaned builder before adding steps. This is helpful when the builder is injected from Spring and one command can build different flows.
 
-## 3. ID của component dùng để làm gì?
+## 3. What is a component ID used for?
 
-Mỗi component được khai báo với một ID, ví dụ workspace, branch hoặc deploy. ID có hai vai trò:
+Each component is declared with an ID, such as workspace, branch, or deploy. The ID serves two roles:
 
-1. Nhận diện kết quả của component trong ComponentContext.
-2. Là đích điều hướng khi một component trả về ID tiếp theo qua next(...).
+1. Identifies the component's result inside ComponentContext.
+2. Acts as the navigation target when a component returns the next ID via next(...).
 
-Vì vậy, nên đặt ID ngắn, dễ hiểu, duy nhất trong cùng flow và giữ ổn định giữa lúc khai báo với lúc đọc kết quả. Không nên dùng tên hiển thị như Tên workspace làm ID; tên hiển thị có thể thay đổi hoặc được dịch, còn ID là định danh kỹ thuật.
+Therefore, choose short, clear IDs that are unique within the same flow and consistent between declaration and result reading. Do not use a display name like Workspace name as an ID; display names may change or be translated, whereas an ID is a technical identifier.
 
-Theo mặc định, spec lưu kết quả vào ComponentContext bằng ID đã khai báo. Sau khi flow chạy xong, có thể đọc kết quả từ context:
+By default, a spec stores its result in ComponentContext under the declared ID. Once the flow finishes, you can read results from the context:
 
 ```java
 import org.springframework.shell.component.context.ComponentContext;
@@ -111,47 +111,47 @@ String source = context.get("source", String.class);
 Boolean deploy = context.get("deploy", Boolean.class);
 ```
 
-Nếu gọi storeResult(false) trên một spec, kết quả của bước đó sẽ không được tự động lưu vào context theo ID. Hãy chỉ tắt cơ chế lưu khi bạn có cách nhận và sử dụng kết quả khác, chẳng hạn xử lý trong postHandler.
+If you call storeResult(false) on a spec, that step's result will not be automatically stored in the context by ID. Disable storage only when you have another way to capture and use the result, such as handling it in postHandler.
 
-## 4. Phân biệt thứ tự khai báo với order(int)
+## 4. Declaration order vs. order(int)
 
-Ngoài thứ tự mặc định theo builder, BaseInputSpec cung cấp phương thức order(int) để đặt thứ tự của component. Các spec như StringInputSpec, PathInputSpec, ConfirmationInputSpec và selector đều kế thừa khả năng này.
+In addition to the default builder order, BaseInputSpec provides order(int) to set a component's order. Specs such as StringInputSpec, PathInputSpec, ConfirmationInputSpec, and selectors inherit this capability.
 
-Ví dụ:
+Example:
 
 ```java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("workspace")
-            .name("Tên workspace")
+            .name("Workspace name")
             .order(10)
             .and()
         .withStringInput("branch")
-            .name("Nhánh Git")
+            .name("Git branch")
             .order(20)
             .and()
         .withConfirmationInput("deploy")
-            .name("Triển khai?")
+            .name("Deploy?")
             .order(30)
             .and()
         .build();
 ```
 
-Ở đây, thứ tự được đặt tường minh bằng các giá trị 10, 20 và 30. Khi không gọi order(...), hãy dựa vào thứ tự mặc định theo builder. Khi đã đặt order(...), hãy coi đó là một phần cấu hình thứ tự của flow và kiểm thử lại thứ tự thực tế.
+Here, the order is explicitly set using values 10, 20, and 30. When not calling order(...), rely on the builder's default order. Once you set order(...), treat it as part of the flow's ordering configuration and re-test the actual order.
 
-Nên dùng giá trị thứ tự riêng biệt, tăng dần và có khoảng cách, ví dụ 10, 20, 30. Cách này giúp chèn một bước mới vào giữa dễ hơn mà không phải đổi toàn bộ giá trị. Tránh đặt các giá trị trùng nhau nếu không có lý do rõ ràng, vì thứ tự mong muốn sẽ khó đọc và khó duy trì.
+Use distinct, ascending values with gaps, such as 10, 20, 30. This makes inserting a new step in between easier without renumbering all values. Avoid duplicate order values unless there is a clear reason, as the intended sequence becomes hard to read and maintain.
 
-Không nên đồng thời dựa vào thứ tự khai báo và các giá trị order(...) rời rạc mà không ghi lại quy ước. Người đọc code cần nhận ra ngay đâu là trình tự dự kiến.
+Avoid mixing reliance on declaration order and scattered order(...) values without documenting the convention. Readers of the code should immediately see the intended sequence.
 
-## 5. next(...) thay đổi đường đi khi chạy
+## 5. next(...) changes the runtime path
 
-Thứ tự mặc định là tuyến tính. Khi cần bỏ qua một bước hoặc chọn một nhánh tùy theo câu trả lời, hãy cấu hình next(...) trên component.
+The default order is linear. When you need to skip a step or choose a branch depending on the answer, configure next(...) on the component.
 
-Hàm next(...) nhận context của component vừa chạy và trả về ID của component tiếp theo. Ví dụ:
+The next(...) function receives the context of the component that just ran and returns the ID of the next component. Example:
 
 ```java
 .withStringInput("environment")
-    .name("Môi trường")
+    .name("Environment")
     .next(context -> {
         String value = context.getResultValue();
         if ("production".equalsIgnoreCase(value)) {
@@ -162,177 +162,177 @@ Hàm next(...) nhận context của component vừa chạy và trả về ID c�
     .and()
 ```
 
-Trong ví dụ, flow chọn bước xác nhận dựa trên môi trường được nhập. Các ID confirmProduction và confirmTest phải được khai báo trong cùng flow. Nếu trả về null hoặc ID không tồn tại, flow dừng tại bước hiện tại theo quy tắc của Spring Shell.
+In this example, the flow chooses the confirmation step based on the entered environment. The IDs confirmProduction and confirmTest must be declared in the same flow. If null or a non-existent ID is returned, the flow stops at the current step per Spring Shell rules.
 
-### Ví dụ rẽ nhánh bằng selector
+### Branching example using a selector
 
-Một cách phổ biến là dùng SingleItemSelector để hỏi người dùng muốn tạo workspace mới hay mở workspace có sẵn. Mỗi lựa chọn ánh xạ tới ID của một bước tiếp theo:
+A common pattern is using SingleItemSelector to ask whether the user wants to create a new workspace or open an existing one. Each choice maps to the ID of a subsequent step:
 
 ```java
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 Map<String, String> actions = new LinkedHashMap<>();
-actions.put("Tạo workspace mới", "workspaceName");
-actions.put("Mở workspace có sẵn", "workspacePath");
+actions.put("Create new workspace", "workspaceName");
+actions.put("Open existing workspace", "workspacePath");
 
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withSingleItemSelector("action")
-            .name("Bạn muốn làm gì?")
+            .name("What would you like to do?")
             .selectItems(actions)
             .next(context -> context.getResultItem()
                     .map(item -> item.getItem())
                     .orElse(null))
             .and()
         .withStringInput("workspaceName")
-            .name("Tên workspace mới")
+            .name("New workspace name")
             .next(context -> null)
             .and()
         .withPathInput("workspacePath")
-            .name("Đường dẫn workspace")
+            .name("Workspace path")
             .next(context -> null)
             .and()
         .build();
 ```
 
-Kết quả lựa chọn trả về ID của nhánh cần chạy:
+The selection result returns the ID of the branch to run:
 
 ```mermaid
 flowchart TD
-    A["action<br/>Chọn thao tác"] -->|Tạo mới| B["workspaceName<br/>Nhập tên"]
-    A -->|Mở có sẵn| C["workspacePath<br/>Nhập đường dẫn"]
-    B --> D["Dừng flow"]
+    A["action<br/>Choose action"] -->|Create new| B["workspaceName<br/>Enter name"]
+    A -->|Open existing| C["workspacePath<br/>Enter path"]
+    B --> D["Stop flow"]
     C --> D
 ```
 
-Hai nhánh đều khai báo next(context -> null) để kết thúc sau khi thu thập dữ liệu. Nếu bỏ next(...) ở cuối nhánh, flow sẽ áp dụng quy tắc tiếp theo của nó; khi đó có thể chạy tiếp component kế tiếp theo thứ tự mặc định và vô tình đi vào nhánh còn lại.
+Both branches declare next(context -> null) to finish after collecting data. If you omit next(...) at the end of a branch, the flow applies its next-step rule; it may then continue to the following component in default order and accidentally enter the other branch.
 
-## 6. next(...) và thứ tự mặc định phối hợp ra sao?
+## 6. How do next(...) and default order work together?
 
-Hãy xem next(...) là quyết định bước kế tiếp tại thời điểm chạy. Khi một component không khai báo hàm next, flow dùng thứ tự thông thường. Khi có hàm next, kết quả của hàm quyết định chuyển tới component nào hoặc dừng.
+Think of next(...) as deciding the next step at runtime. When a component does not declare a next function, the flow uses the normal order. When a next function is present, its return value decides which component to jump to or whether to stop.
 
-| Cấu hình tại component hiện tại | Hành vi |
+| Configuration on current component | Behavior |
 | --- | --- |
-| Không cấu hình next(...) | Tiếp tục theo thứ tự bình thường của flow |
-| next(...) trả về ID hợp lệ | Chuyển đến component có ID đó |
-| next(...) trả về null | Dừng flow tại bước hiện tại |
-| next(...) trả về ID không tồn tại | Dừng flow tại bước hiện tại |
+| No next(...) configured | Continues in the flow's normal order |
+| next(...) returns a valid ID | Jumps to the component with that ID |
+| next(...) returns null | Stops the flow at the current step |
+| next(...) returns a non-existent ID | Stops the flow at the current step |
 
-Với flow có nhánh, nên khai báo rõ next(...) ở điểm kết thúc của mỗi nhánh. Cách này ngăn flow đi tiếp vào các component không thuộc nhánh người dùng đã chọn.
+In branching flows, explicitly declare next(...) at the end of every branch. This prevents the flow from proceeding into components that do not belong to the branch the user chose.
 
-Không nên để hàm next(...) trả về ID dựa trên chuỗi hiển thị thiếu kiểm soát. Hãy dùng hằng số để tránh sai chính tả:
+Do not let next(...) return IDs based on unchecked display strings. Use constants to avoid typos:
 
 ```java
 private static final String STEP_WORKSPACE_NAME = "workspaceName";
 private static final String STEP_WORKSPACE_PATH = "workspacePath";
 ```
 
-Sau đó dùng các hằng số này trong cả phần khai báo component lẫn phần điều hướng.
+Then use these constants in both component declarations and navigation logic.
 
-## 7. Những thao tác không làm thay đổi thứ tự flow
+## 7. Operations that do not change flow order
 
-Một số phương thức cấu hình thường xuất hiện trong builder nhưng không tự thay đổi trình tự thực thi:
+Several configuration methods commonly appear in the builder but do not change the execution sequence on their own:
 
-| Phương thức | Tác dụng | Có tự thay đổi thứ tự không? |
+| Method | Effect | Changes order by itself? |
 | --- | --- | --- |
-| name(...) | Đặt tên hiển thị của component | Không |
-| defaultValue(...) | Đặt giá trị mặc định | Không |
-| selectItems(...) | Cung cấp danh sách lựa chọn | Không |
-| preHandler(...) | Đăng ký xử lý trước khi component chạy | Không |
-| postHandler(...) | Đăng ký xử lý sau khi component chạy | Không |
-| and() | Quay lại builder cha để khai báo bước tiếp | Không |
-| next(...) | Chọn ID của component tiếp theo tại runtime | Có, thay đổi đường đi |
-| order(...) | Đặt thứ tự component tường minh | Có, tham gia cấu hình thứ tự |
+| name(...) | Sets the component's display name | No |
+| defaultValue(...) | Sets the default value | No |
+| selectItems(...) | Provides the list of choices | No |
+| preHandler(...) | Registers logic before component runs | No |
+| postHandler(...) | Registers logic after component runs | No |
+| and() | Returns to parent builder to declare next step | No |
+| next(...) | Selects the next component ID at runtime | Yes, alters path |
+| order(...) | Explicitly sets component order | Yes, participates in ordering config |
 
-Giá trị mặc định không có nghĩa là bỏ qua component. Nó chỉ cung cấp giá trị khởi đầu cho bước nhập; người dùng vẫn đi qua component theo trình tự flow, trừ khi đường đi được thay đổi bởi cấu hình điều hướng.
+A default value does not mean skipping the component. It only provides an initial value for the input step; the user still passes through the component in flow order unless the path is changed by navigation configuration.
 
-preHandler và postHandler thích hợp để chuẩn bị context, kiểm tra hoặc xử lý kết quả của một bước. Không dùng chúng để giả lập điều hướng bằng side effect; hãy đặt quy tắc chuyển bước trong next(...) để luồng dễ đọc và kiểm thử.
+preHandler and postHandler are suitable for preparing context, validating, or processing a step's result. Do not use them to simulate navigation via side effects; keep step transition rules inside next(...) so the flow stays readable and testable.
 
-## 8. Cách thiết kế thứ tự cho flow dễ bảo trì
+## 8. Designing maintainable flow order
 
-Với flow tuyến tính, hãy khai báo component theo trình tự nghiệp vụ mà người dùng cần hoàn thành:
+For linear flows, declare components in the business sequence the user needs to complete:
 
-1. Thu thập thông tin cần thiết để nhận diện đối tượng.
-2. Thu thập các tham số phụ thuộc vào đối tượng đó.
-3. Hiển thị lựa chọn hoặc bước xác nhận.
-4. Trả kết quả về command để service thực hiện nghiệp vụ.
+1. Collect information needed to identify the target object.
+2. Collect parameters that depend on that object.
+3. Display options or a confirmation step.
+4. Return results to the command so the service executes business logic.
 
-Ví dụ flow triển khai:
+Deployment flow example:
 
 ```text
-project       Nhập mã dự án
-environment   Chọn môi trường
-version       Nhập phiên bản
-confirm       Xác nhận triển khai
+project       Enter project code
+environment   Select environment
+version       Enter version
+confirm       Confirm deployment
 ```
 
-Nếu một bước chỉ cần thiết trong một trường hợp, hãy tách thành nhánh thay vì thêm nhiều bước rồi yêu cầu người dùng nhập giá trị không dùng tới. Các nhánh nên có điểm kết thúc rõ ràng.
+If a step is needed only in a specific case, split it into a branch instead of adding many steps and asking users to enter unused values. Branches should have clear endpoints.
 
-Một số nguyên tắc giúp giảm lỗi:
+Several principles help reduce bugs:
 
-- Đặt ID phản ánh dữ liệu hoặc nhiệm vụ của bước, không dùng tên chung như step1, step2.
-- Giữ thứ tự builder từ trên xuống dưới theo trình tự mặc định dễ đọc.
-- Chỉ dùng order(...) khi cần kiểm soát thứ tự tường minh; ghi chú lý do nếu thứ tự khác vị trí khai báo.
-- Chỉ thêm next(...) ở nơi có điều kiện rẽ nhánh hoặc cần kết thúc sớm.
-- Bảo đảm mọi ID đích trong next(...) đều được khai báo trong cùng flow.
-- Đặt next(context -> null) ở cuối nhánh để tránh đi nhầm sang component kế tiếp.
-- Dùng hằng số cho ID khi flow có nhiều nhánh.
-- Không đặt logic nghiệp vụ dài trong lambda next; gọi service hoặc tính trước dữ liệu rồi chỉ trả ID đích.
+- Pick IDs that reflect the step's data or role rather than generic names like step1, step2.
+- Keep builder declarations ordered top-to-bottom for a readable default flow.
+- Use order(...) only when explicit component ordering is needed; document why if the order differs from declaration position.
+- Add next(...) only where conditional branching or early termination is required.
+- Ensure every target ID in next(...) is declared in the same flow.
+- Put next(context -> null) at the end of a branch to avoid falling through into the next component.
+- Use constants for IDs when a flow has many branches.
+- Avoid long business logic inside next lambdas; call a service or precompute data and return only the target ID.
 
-## 9. Kiểm thử thứ tự thực thi
+## 9. Testing execution order
 
-Kiểm thử flow cần xác nhận cả thứ tự mặc định lẫn các đường đi có điều kiện.
+Flow testing should verify both the default order and conditional paths.
 
-**Với flow tuyến tính:**
+**For linear flows:**
 
-- Xác nhận component đầu tiên xuất hiện đúng theo vị trí khai báo.
-- Xác nhận các component tiếp theo xuất hiện đúng thứ tự.
-- Xác nhận kết quả của mỗi bước được lưu theo ID tương ứng.
-- Xác nhận flow chỉ trả về kết quả sau khi các bước đã chạy xong.
+- Verify the first component appears according to its declaration position.
+- Verify subsequent components appear in the right order.
+- Verify each step's result is stored under its corresponding ID.
+- Verify the flow returns results only after all steps have completed.
 
-**Với flow có order(...):**
+**For flows with order(...):**
 
-- Kiểm tra thứ tự khi tất cả bước có giá trị order tường minh.
-- Kiểm tra việc thêm một bước mới không làm thay đổi thứ tự ngoài dự kiến.
-- Tránh các giá trị order trùng nếu không có quy tắc xử lý rõ ràng.
+- Verify ordering when all steps have explicit order values.
+- Verify adding a new step does not alter ordering unexpectedly.
+- Avoid duplicate order values unless there is an explicit handling rule.
 
-**Với flow có next(...):**
+**For flows with next(...):**
 
-- Kiểm tra từng nhánh lựa chọn.
-- Kiểm tra nhánh trả về ID hợp lệ.
-- Kiểm tra nhánh trả về null để dừng.
-- Kiểm tra ID không tồn tại để xác nhận flow không tiếp tục sang bước không mong muốn.
-- Kiểm tra component cuối nhánh không chạy sang nhánh kế tiếp.
+- Test every selection branch.
+- Test branches returning a valid ID.
+- Test branches returning null to stop.
+- Test non-existent IDs to verify the flow does not proceed to unintended steps.
+- Verify the last component of a branch does not fall through into the next branch.
 
-Có thể tách hàm quyết định ID tiếp theo thành hàm Java nhỏ để unit test mà không cần mở terminal. Sau đó dùng kiểm thử shell để xác nhận flow tích hợp hiển thị component theo đúng trình tự. Đối với luồng tương tác, hãy kiểm tra cả trường hợp người dùng chọn mặc định, thay đổi lựa chọn và hủy thao tác.
+You can extract the next-ID decision function into a small Java method for unit testing without opening a terminal. Then use shell testing to verify that the integrated flow presents components in the right sequence. For interactive flows, test accepting defaults, changing selections, and cancelling operations.
 
-## 10. Lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Component xuất hiện không đúng trình tự mong muốn | Thứ tự gọi with... không phản ánh thứ tự nghiệp vụ | Sắp xếp lại các bước trong builder |
-| Flow bỏ qua một component | next(...) trả về ID của bước khác | Kiểm tra giá trị ID được trả về |
-| Flow dừng ngay sau một lựa chọn | next(...) trả về null hoặc ID không tồn tại | Trả về ID đã khai báo nếu muốn tiếp tục |
-| Flow đi vào nhánh không được chọn | Bước cuối nhánh không có next(null) | Đặt điểm dừng rõ ràng cho nhánh |
-| Thêm component làm thay đổi thứ tự | Có cấu hình order(...) hoặc thứ tự builder bị thay đổi | Kiểm tra lại cấu hình order và vị trí khai báo |
-| Không đọc được kết quả sau khi flow kết thúc | ID dùng để đọc không khớp hoặc đã đặt storeResult(false) | Dùng đúng ID và kiểm tra cấu hình lưu kết quả |
-| Khó hiểu đường đi của flow | ID chung chung và nhiều lambda điều hướng lồng nhau | Dùng ID có nghĩa, hằng số và tách logic quyết định |
+| Component appears out of expected sequence | Order of with... calls does not reflect business order | Reorder steps in the builder |
+| Flow skips a component | next(...) returns another step's ID | Check the returned ID value |
+| Flow stops immediately after a choice | next(...) returns null or a non-existent ID | Return a declared ID if you want to continue |
+| Flow enters an unselected branch | End of branch lacks next(null) | Define a clear stopping point for the branch |
+| Adding a component changes order | order(...) is configured or builder order changed | Review order settings and declaration positions |
+| Cannot read result after flow ends | Reading ID mismatches or storeResult(false) was set | Use the exact ID and check result storage settings |
+| Flow path is hard to follow | Generic IDs and nested navigation lambdas | Use meaningful IDs, constants, and extract decision logic |
 
-## 11. Checklist trước khi hoàn thiện ComponentFlow
+## 11. Checklist before finalizing a ComponentFlow
 
-- Liệt kê các bước theo trình tự nghiệp vụ.
-- Khai báo component theo thứ tự đó để có luồng mặc định dễ đọc.
-- Đặt ID duy nhất và có ý nghĩa cho từng bước.
-- Dùng order(int) chỉ khi cần đặt thứ tự component tường minh.
-- Kiểm tra mọi next(...) trả về ID đã khai báo.
-- Trả null khi muốn kết thúc flow.
-- Đặt điểm dừng cho từng nhánh để tránh chạy sang bước ngoài nhánh.
-- Không nhầm and() với thao tác thực thi component.
-- Đọc kết quả qua ComponentFlowResult.getContext() bằng đúng ID.
-- Kiểm thử thứ tự mặc định, thứ tự tường minh và từng nhánh điều hướng.
+- List steps in business order.
+- Declare components in that order for a readable default flow.
+- Assign a unique, meaningful ID to each step.
+- Use order(int) only when explicit component ordering is needed.
+- Verify every next(...) returns a declared ID.
+- Return null when you want to end the flow.
+- Place stopping points on each branch to avoid running components outside the branch.
+- Do not confuse and() with component execution.
+- Read results via ComponentFlowResult.getContext() using the exact ID.
+- Test default order, explicit order, and every navigation branch.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Flow](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)
 - [Spring Shell 3.4.3 — ComponentFlow API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.html)

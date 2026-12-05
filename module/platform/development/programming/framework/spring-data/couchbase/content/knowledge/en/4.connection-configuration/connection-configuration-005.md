@@ -1,21 +1,21 @@
-# ClusterEnvironment, Cluster, Bucket và CouchbaseClientFactory
+# ClusterEnvironment, Cluster, Bucket, and CouchbaseClientFactory
 
-## 1. Bốn lớp đối tượng trong một kết nối Spring Data Couchbase
+## 1. The Four Object Layers in a Spring Data Couchbase Connection
 
-Khi xây dựng tầng truy cập Couchbase bằng **Spring Data Couchbase** (module **SPRING_DATA_COUCHBASE**), chúng ta không chỉ cần một URL và mật khẩu. Ở dưới repository, `CouchbaseTemplate` và document mapping là những đối tượng hạ tầng có phạm vi trách nhiệm khác nhau:
+When building a Couchbase access layer with **Spring Data Couchbase** (module **SPRING_DATA_COUCHBASE**), you need more than a URL and password. Beneath repositories, `CouchbaseTemplate`, and document mapping lie infrastructure objects with distinct scopes of responsibility:
 
-- **`ClusterEnvironment`** — các thiết lập và tài nguyên dùng chung cho Couchbase Java SDK.
-- **`Cluster`** — điểm truy cập tới một Couchbase cluster và các dịch vụ của nó.
-- **`Bucket`** — handle truy cập một bucket trong cluster; từ đây tới scope và collection.
-- **`CouchbaseClientFactory`** — lớp trừu tượng của **Spring Data Couchbase** để lấy client/handle phù hợp với cấu hình và cung cấp nền cho template, repository.
+- **`ClusterEnvironment`** — shared settings and background resources for the Couchbase Java SDK.
+- **`Cluster`** — entry point to a Couchbase cluster and its services.
+- **`Bucket`** — handle to access a bucket in the cluster; from here you reach scopes and collections.
+- **`CouchbaseClientFactory`** — the **Spring Data Couchbase** abstraction that provides configured client/bucket handles and underpins templates and repositories.
 
-Điểm cần nắm vững: `ClusterEnvironment`, `Cluster`, `Bucket` thuộc **Couchbase Java SDK**; `CouchbaseClientFactory` thuộc **Spring Data Couchbase**. Các đối tượng SDK không thay thế vai trò mapping entity, repository hoặc transaction support của Spring Data.
+Key point to grasp: `ClusterEnvironment`, `Cluster`, and `Bucket` belong to the **Couchbase Java SDK**; `CouchbaseClientFactory` belongs to **Spring Data Couchbase**. SDK objects do not replace Spring Data's entity mapping, repository abstraction, or transaction support.
 
-Bài học này giúp bạn trả lời: tạo mỗi loại đối tượng ở đâu, đối tượng nào nên được tái sử dụng, ai quản lý vòng đời, cách kết nối đúng bucket/scope/collection và khi nào nên dùng SDK trực tiếp thay vì repository/template.
+This lesson helps you answer: where each object type is created, which ones should be reused, who manages their lifecycle, how to reach the right bucket/scope/collection, and when to use the SDK directly instead of repositories/templates.
 
-Các ví dụ áp dụng cho kiến trúc phổ biến của **Spring Boot 3.x**, Spring Data Couchbase tương thích và **Couchbase Java SDK 3.x**. API cấu hình chi tiết có thể thay đổi giữa phiên bản; nếu mở rộng framework, hãy kiểm tra lại API của phiên bản thực tế.
+The examples apply to the common architecture of **Spring Boot 3.x**, compatible Spring Data Couchbase, and **Couchbase Java SDK 3.x**. Detailed configuration APIs can change across versions; if extending the framework, check the API of the exact version in use.
 
-## 2. Bức tranh kiến trúc
+## 2. Architectural Picture
 
 ~~~mermaid
 flowchart TD
@@ -34,29 +34,29 @@ flowchart TD
     R --> K
 ~~~
 
-Sơ đồ thể hiện **quan hệ trách nhiệm**, không phải sơ đồ khởi tạo theo thời gian. SDK có thể thiết lập một số kết nối khi thực sự cần; lấy handle `Bucket` không chứng minh bucket hay collection có thể truy cập được.
+The diagram shows **responsibility relationships**, not a chronological initialization sequence. The SDK may open some connections lazily when needed; obtaining a `Bucket` handle does not prove the bucket or collection is accessible.
 
-Hãy phân biệt hai hướng sử dụng cùng một SDK:
+Distinguish two ways of using the same SDK:
 
-| Hướng | Đường đi | Dùng khi |
+| Approach | Path | Use When |
 | --- | --- | --- |
-| SDK trực tiếp | `Cluster → Bucket → Scope → Collection` | Thao tác KV/Query cấp thấp, chức năng SDK chuyên biệt |
-| Spring Data | `CouchbaseClientFactory → Template/Repository → Mapping → Collection` | CRUD entity, mapping document, repository, truy vấn Spring Data |
+| Direct SDK | `Cluster → Bucket → Scope → Collection` | Low-level KV/Query operations, specialized SDK features |
+| Spring Data | `CouchbaseClientFactory → Template/Repository → Mapping → Collection` | Entity CRUD, document mapping, repositories, Spring Data queries |
 
-SDK trực tiếp trao quyền điều khiển thấp hơn. Spring Data bổ sung chuyển đổi object–document, mapping, optimistic locking qua `@Version` và tích hợp với ứng dụng Spring.
+The direct SDK gives lower-level control. Spring Data adds object–document conversion, mapping, optimistic locking via `@Version`, and integration with Spring applications.
 
-## 3. `ClusterEnvironment`: chính sách và tài nguyên dùng chung
+## 3. `ClusterEnvironment`: Shared Policies and Resources
 
-`com.couchbase.client.java.env.ClusterEnvironment` đại diện cho môi trường hoạt động của Couchbase Java SDK. Bạn có thể cấu hình những mối quan tâm như timeout, TLS, đặc tính kết nối/I/O và quan sát hệ thống theo API của bản SDK đang dùng.
+`com.couchbase.client.java.env.ClusterEnvironment` represents the runtime environment of the Couchbase Java SDK. You can configure concerns such as timeouts, TLS, connection/I/O behavior, and observability using the API of your SDK version.
 
-Một số điểm cần hiểu:
+Important points to understand:
 
-1. **Môi trường không đại diện cho bucket.** Không đặt tên bucket hoặc collection ở `ClusterEnvironment`.
-2. **Môi trường không phải tài khoản đăng nhập.** Credentials thường được truyền khi tạo `Cluster`; chính sách bảo mật ở môi trường có thể bao gồm TLS/trust.
-3. **Môi trường dùng chung có chi phí tài nguyên.** Nó quản lý hoặc tham gia quản lý các tài nguyên nền của SDK. Tránh tạo một môi trường mới cho mỗi request HTTP.
-4. **Vòng đời phải rõ ràng.** Nếu **ứng dụng tự tạo** environment, ứng dụng phải dọn dẹp sau khi ngừng sử dụng cluster. Nếu Spring Boot quản lý bean này, để Spring quản lý quá trình đóng.
+1. **The environment does not represent a bucket.** Do not place bucket or collection names in `ClusterEnvironment`.
+2. **The environment is not a login account.** Credentials are normally passed when creating `Cluster`; security policies in the environment can include TLS/trust configuration.
+3. **A shared environment carries resource overhead.** It manages or participates in managing SDK background resources. Avoid creating a new environment per HTTP request.
+4. **Ownership of the lifecycle must be clear.** If the **application creates** the environment itself, the application must shut it down after stopping cluster usage. If Spring Boot manages this bean, let Spring handle shutdown.
 
-Ví dụ cấu hình một timeout KV bằng SDK:
+Example configuring a KV timeout via the SDK:
 
 ~~~java
 import java.time.Duration;
@@ -68,9 +68,9 @@ ClusterEnvironment environment = ClusterEnvironment.builder()
         .build();
 ~~~
 
-`kvTimeout` chỉ đặt giới hạn cho một loại thao tác KV; các dịch vụ như Query có timeout riêng. Ngưỡng 3 giây chỉ để minh họa cú pháp. Khi vận hành, hãy đặt timeout dựa trên độ trễ mục tiêu, tải và dữ liệu quan sát, thay vì tăng ngưỡng để che lỗi mạng hoặc index.
+`kvTimeout` only sets a limit for one category of KV operations; services such as Query have separate timeouts. The 3-second threshold only illustrates syntax. In production, base timeouts on latency targets, load, and observed metrics rather than raising limits to hide network or index problems.
 
-**Với Spring Boot**, không nhất thiết phải tự xây dựng `ClusterEnvironment` trong một bean mới. Khi starter và auto-configuration đáp ứng nhu cầu, nên dùng các thuộc tính Boot được hỗ trợ trong đúng phiên bản, ví dụ:
+**With Spring Boot**, you do not necessarily have to construct a `ClusterEnvironment` in a new bean manually. When the starter and auto-configuration meet your needs, prefer Boot-supported properties for your version, for example:
 
 ~~~yaml
 spring:
@@ -82,13 +82,13 @@ spring:
         query: 20s
 ~~~
 
-Tên property nâng cao là hợp đồng của phiên bản Spring Boot; hãy kiểm tra metadata cấu hình nếu ứng dụng dùng dòng khác. Tránh tạo đồng thời một SDK environment riêng và một môi trường do Boot quản lý mà không xác định bean nào thật sự đang được Spring Data sử dụng.
+Advanced property names are part of your Spring Boot version's contract; check configuration metadata if using a different line. Avoid creating both a custom SDK environment and a Boot-managed environment without verifying which bean Spring Data actually uses.
 
-## 4. `Cluster`: cửa ngõ tới các dịch vụ Couchbase
+## 4. `Cluster`: Gateway to Couchbase Services
 
-`com.couchbase.client.java.Cluster` là đối tượng SDK đại diện cho một Couchbase cluster. Nó dùng connection string và credentials để bootstrap, xác thực và điều phối thao tác đến những dịch vụ thích hợp.
+`com.couchbase.client.java.Cluster` is the SDK object representing a Couchbase cluster. It uses the connection string and credentials to bootstrap, authenticate, and route operations to the appropriate services.
 
-Một ví dụ tạo cluster trực tiếp bằng SDK:
+An example creating a cluster directly via the SDK:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -101,19 +101,19 @@ Cluster cluster = Cluster.connect(
 );
 ~~~
 
-Trong đoạn code trên:
+In the code above:
 
-- `couchbase://127.0.0.1` là địa chỉ bootstrap của cluster nội bộ; với môi trường yêu cầu TLS dùng connection string `couchbases://...` phù hợp.
-- `inventory_app` là user trên Couchbase, còn `password` lấy từ nguồn secret ở runtime.
-- `environment` là instance đã tạo ở bước trước.
+- `couchbase://127.0.0.1` is the bootstrap address of a local cluster; for TLS-required environments, use an appropriate `couchbases://...` connection string.
+- `inventory_app` is the Couchbase user, and `password` comes from a runtime secret source.
+- `environment` is the instance created in the previous step.
 
-Không hardcode password thật trong code, testcase hoặc tài liệu cấu hình được commit. Chuỗi kết nối nên được cấp theo môi trường. Đối với Couchbase Capella, cần dùng endpoint, cấu hình mạng và chứng chỉ tin cậy của cluster được cấp.
+Do not hardcode real passwords in code, test cases, or committed config files. Connection strings should be supplied per environment. For Couchbase Capella, use the provided endpoint, network setup, and trusted certificates for the cluster.
 
-**Cluster là đối tượng dùng chung.** Tạo một `Cluster.connect(...)` ở mỗi lần truy vấn làm phát sinh kết nối và tài nguyên không cần thiết. Với Spring Boot, ưu tiên dùng `Cluster`/client factory được container quản lý, rồi inject vào các service phụ thuộc.
+**`Cluster` is a shared object.** Calling `Cluster.connect(...)` on every query creates unnecessary connections and resource churn. In Spring Boot, prefer the container-managed `Cluster`/client factory and inject it into dependent services.
 
-### Bootstrap và readiness không hoàn toàn giống nhau
+### Bootstrap and Readiness Are Not Identical
 
-Có những thao tác được khởi tạo theo nhu cầu. Việc đã có biến `cluster` không tự động chứng minh mọi dịch vụ hoặc bucket đều sẵn sàng. Khi viết ứng dụng SDK độc lập hoặc một probe có chủ đích, có thể chờ bucket sẵn sàng trước khi thực hiện KV:
+Some operations initialize on demand. Having a `cluster` variable does not automatically prove every service or bucket is ready. When writing a standalone SDK program or an explicit probe, you can wait for the bucket to become ready before performing KV operations:
 
 ~~~java
 import java.time.Duration;
@@ -123,17 +123,17 @@ Bucket bucket = cluster.bucket("inventory");
 bucket.waitUntilReady(Duration.ofSeconds(10));
 ~~~
 
-`waitUntilReady` giúp kiểm tra khả năng sẵn sàng trong thời hạn đã cho, nhưng không thay thế xác minh quyền trên scope/collection hay index của truy vấn SQL++.
+`waitUntilReady` helps verify readiness within a given deadline, but it does not replace verifying scope/collection permissions or SQL++ query indexes.
 
-## 5. `Bucket`: handle tới một bucket, không phải document
+## 5. `Bucket`: A Handle to a Bucket, Not a Document
 
-`com.couchbase.client.java.Bucket` là handle được lấy từ cluster:
+`com.couchbase.client.java.Bucket` is a handle obtained from the cluster:
 
 ~~~java
 Bucket bucket = cluster.bucket("inventory");
 ~~~
 
-Từ handle này, SDK cho phép truy cập scope và collection:
+From this handle, the SDK lets you access scopes and collections:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -143,7 +143,7 @@ Scope scope = bucket.scope("catalog");
 Collection products = scope.collection("products");
 ~~~
 
-Cấu trúc tương ứng trên Couchbase:
+Corresponding structure on Couchbase:
 
 ~~~text
 Cluster
@@ -154,13 +154,13 @@ Cluster
             └── product::SKU-002
 ~~~
 
-**Bucket, scope và collection là ba cấp khác nhau.** Nếu ứng dụng chỉ mở `bucket("inventory")`, SDK chưa chọn collection nghiệp vụ cụ thể cho từng thao tác. Với một số API, collection mặc định có thể được dùng khi gọi `bucket.defaultCollection()`; điều đó khác với `catalog.products`.
+**Bucket, scope, and collection are three distinct levels.** If an application only opens `bucket("inventory")`, the SDK has not yet selected a specific business collection for operations. With some APIs, the default collection may be used when calling `bucket.defaultCollection()`; that differs from `catalog.products`.
 
-Vì vậy, khi review một lỗi “không tìm thấy document”, cần kiểm tra **keyspace** (cluster, bucket, scope, collection) trước khi kết luận ID sai. Hai collection có thể chứa hai document cùng ID nhưng khác nội dung.
+Therefore, when reviewing a "document not found" error, check the **keyspace** (cluster, bucket, scope, collection) before concluding the ID is wrong. Two collections can hold documents with the same ID and different contents.
 
-### KV hoạt động như thế nào?
+### How Does KV Work?
 
-Ví dụ dùng SDK trực tiếp trên collection `catalog.products`:
+Example using the SDK directly on collection `catalog.products`:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -177,13 +177,13 @@ JsonObject saved = products.get("product::SKU-001")
 System.out.println(saved.getString("name"));
 ~~~
 
-`upsert` ghi theo document key, `get` đọc bằng key. Chúng là các thao tác **Key-Value** và thông thường không đòi hỏi secondary index SQL++.
+`upsert` writes by document key, and `get` reads by key. These are **Key-Value** operations and normally do not require a SQL++ secondary index.
 
-Đây là code SDK thuần, do đó đối tượng JSON không tự đi qua `MappingCouchbaseConverter` của Spring Data. Nếu hệ thống cần mapping entity, annotation, quản lý version bằng `@Version` hoặc repository abstraction, nên dùng template/repository cho phần logic đó.
+Because this is raw SDK code, the JSON object does not pass through Spring Data's `MappingCouchbaseConverter`. If your system needs entity mapping, annotations, `@Version` management, or repository abstractions, use templates/repositories for that logic.
 
-## 6. Ví dụ SDK đầy đủ và vòng đời tài nguyên
+## 6. Complete SDK Example and Resource Lifecycle
 
-Dưới đây là chương trình Java SDK độc lập minh họa rõ ai tạo và ai đóng môi trường, cluster:
+Below is a standalone Java SDK program clearly illustrating who creates and closes the environment and cluster:
 
 ~~~java
 import java.time.Duration;
@@ -249,34 +249,34 @@ public final class CouchbaseSdkExample {
 }
 ~~~
 
-Ví dụ giả định bucket/scope/collection tồn tại và user có quyền. Nó cũng **ghi đè** document có key `product::SKU-001` nếu đã tồn tại: chỉ chạy trên môi trường thực hành hoặc dùng key thử nghiệm riêng. Chương trình SDK độc lập không tạo Spring context hay Spring Data repository.
+The example assumes the bucket/scope/collection already exist and the user has permissions. It also **overwrites** any existing document with key `product::SKU-001`: run it only in a practice environment or use a dedicated test key. A standalone SDK program does not create a Spring context or Spring Data repositories.
 
-Vòng đời quan trọng:
+Key lifecycle rules:
 
-| Đối tượng | Ai tạo? | Khi nào kết thúc? |
+| Object | Who Creates It? | When Does It End? |
 | --- | --- | --- |
-| `ClusterEnvironment` | Chương trình tự tạo qua builder | Sau khi các cluster dùng environment đã dừng |
-| `Cluster` | Chương trình tự gọi `Cluster.connect(...)` | Khi không còn thao tác, gọi `disconnect()` |
-| `Bucket` | Lấy từ cluster | Handle thuộc tài nguyên cluster; không tạo cluster mới cho từng bucket |
-| `Collection` | Lấy từ bucket/scope | Handle truy cập keyspace; không tạo SDK environment mới |
+| `ClusterEnvironment` | Created by the program via builder | After all clusters using the environment have stopped |
+| `Cluster` | Created by the program via `Cluster.connect(...)` | When no more operations remain, call `disconnect()` |
+| `Bucket` | Obtained from the cluster | Handle owned by cluster resources; do not create a new cluster per bucket |
+| `Collection` | Obtained from bucket/scope | Handle to access a keyspace; do not create a new SDK environment |
 
-Nếu ứng dụng dùng **Spring Boot + Spring Data**, không sao chép nguyên đoạn khởi tạo và shutdown này vào mỗi service. Thay vào đó để container quản lý các bean; gọi `disconnect()` giữa vòng đời ứng dụng sẽ làm các repository khác mất kết nối.
+If an application uses **Spring Boot + Spring Data**, do not copy this initialization and shutdown block into each service. Let the container manage the beans instead; calling `disconnect()` mid-lifecycle will break connections for other repositories.
 
-## 7. `CouchbaseClientFactory`: cầu nối giữa SDK và Spring Data
+## 7. `CouchbaseClientFactory`: Bridge Between SDK and Spring Data
 
-`org.springframework.data.couchbase.core.CouchbaseClientFactory` là giao diện Spring Data cung cấp khả năng truy cập các đối tượng SDK mà tầng data cần, trong ngữ cảnh cấu hình của ứng dụng.
+`org.springframework.data.couchbase.core.CouchbaseClientFactory` is the Spring Data interface providing access to the SDK objects needed by the data layer, within the application's configuration context.
 
-Hãy hiểu sự khác biệt:
+Understand the distinction:
 
-- `Cluster` được SDK tạo dựa trên connection string/credentials và quản lý liên lạc với cluster.
-- `Bucket` là handle SDK tới một bucket.
-- `CouchbaseClientFactory` đặt **Cluster/Bucket trong ngữ cảnh Spring Data**, để converter, template và repository sử dụng cùng hạ tầng.
+- `Cluster` is created by the SDK from connection string/credentials and manages communication with the cluster.
+- `Bucket` is an SDK handle to a bucket.
+- `CouchbaseClientFactory` places **Cluster/Bucket inside the Spring Data context**, so converters, templates, and repositories share the same infrastructure.
 
-Một ứng dụng Spring Boot đã thêm starter Couchbase và có properties phù hợp thường được cung cấp client factory qua auto-configuration. Một cấu hình Java kế thừa `AbstractCouchbaseConfiguration` cũng có thể cung cấp hạ tầng Spring Data tương ứng. Bạn không cần tự `new` factory khi dùng thiết lập thông thường.
+A Spring Boot application with the Couchbase starter and suitable properties normally receives a client factory via auto-configuration. A Java config extending `AbstractCouchbaseConfiguration` can also provide the corresponding Spring Data infrastructure. You do not need to instantiate a factory with `new` in standard setups.
 
-### Các property đi vào factory như thế nào?
+### How Do Properties Flow into the Factory?
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -289,21 +289,21 @@ spring:
       bucket-name: "${COUCHBASE_BUCKET:inventory}"
 ~~~
 
-Bảng ranh giới:
+Boundary table:
 
-| Cấu hình | Đích logic | Ví dụ |
+| Setting | Logical Target | Example |
 | --- | --- | --- |
 | `spring.couchbase.connection-string` | SDK/Cluster | `couchbase://127.0.0.1` |
-| `spring.couchbase.username` / `password` | Xác thực SDK/Cluster | User ứng dụng và secret |
-| `spring.couchbase.env.*` | Môi trường SDK nếu Boot hỗ trợ property tương ứng | Timeout |
-| `spring.data.couchbase.bucket-name` | Bucket mặc định của hạ tầng Spring Data | `inventory` |
-| `@Scope`, `@Collection` | Mapping entity đến keyspace cụ thể | `catalog.products` |
+| `spring.couchbase.username` / `password` | SDK/Cluster authentication | Application user and secret |
+| `spring.couchbase.env.*` | SDK environment if Boot supports the corresponding property | Timeouts |
+| `spring.data.couchbase.bucket-name` | Default bucket of Spring Data infrastructure | `inventory` |
+| `@Scope`, `@Collection` | Entity mapping to a specific keyspace | `catalog.products` |
 
-Như vậy, không đưa bucket vào path của connection string và không dùng `spring.couchbase.bucket-name` để thay thế `spring.data.couchbase.bucket-name`.
+Thus, do not put the bucket in the connection string path and do not use `spring.couchbase.bucket-name` in place of `spring.data.couchbase.bucket-name`.
 
-### Inject client factory để dùng SDK có kiểm soát
+### Injecting Client Factory for Controlled SDK Usage
 
-Trong một service cần SDK thấp hơn cấp repository, có thể nhận factory đã do Spring quản lý:
+In a service that needs SDK access below the repository level, you can inject the Spring-managed factory:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -330,13 +330,13 @@ public class ProductSdkReader {
 }
 ~~~
 
-Điểm đáng chú ý: service **không gọi `Cluster.connect()`**, không tạo môi trường mới và không đóng cluster. Nó dùng bucket của Spring Data hiện tại. Phần đọc `JsonObject` bằng SDK trực tiếp không đi qua mapping entity của repository.
+Notable point: the service **does not call `Cluster.connect()`**, does not create a new environment, and does not close the cluster. It uses Spring Data's current bucket. Reading a `JsonObject` directly via the SDK bypasses repository entity mapping.
 
-Ví dụ này giả định chỉ có một `CouchbaseClientFactory` bean mặc định. Nếu ứng dụng có nhiều factory cho nhiều bucket, phải chỉ rõ đúng bean/qualifier; không chọn ngẫu nhiên một factory theo thứ tự khởi tạo.
+This example assumes a single default `CouchbaseClientFactory` bean. If the application defines multiple factories for multiple buckets, specify the exact bean/qualifier rather than picking one arbitrarily by initialization order.
 
-## 8. Repository và `CouchbaseTemplate` nằm ở đâu?
+## 8. Where Do Repositories and `CouchbaseTemplate` Fit?
 
-CouchbaseClientFactory là hạ tầng dưới các API Spring Data. Giả sử entity:
+`CouchbaseClientFactory` is the infrastructure beneath Spring Data APIs. Given an entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -366,7 +366,7 @@ public class ProductDocument {
         this.name = name;
     }
 
-    // Khai báo accessors phù hợp nếu dùng class này trực tiếp.
+    // Declare appropriate accessors if using this class directly.
 }
 ~~~
 
@@ -380,7 +380,7 @@ public interface ProductRepository
 }
 ~~~
 
-Service bằng template:
+Service using the template:
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -401,42 +401,42 @@ public class ProductTemplateReader {
 }
 ~~~
 
-Hai API này sử dụng mapping, converter và client factory đã cấu hình. Mức trừu tượng cao hơn giúp:
+These two APIs use the configured mapping, converter, and client factory. The higher abstraction level helps:
 
-1. Ánh xạ document JSON với class Java.
-2. Xác định scope/collection từ annotation.
-3. Dùng `@Version` cho optimistic locking dựa trên CAS ở những thao tác tương ứng.
-4. Giữ nhất quán cách truy cập dữ liệu qua nhiều service.
+1. Map JSON documents to Java classes.
+2. Determine scope/collection from annotations.
+3. Use `@Version` for CAS-based optimistic locking on applicable operations.
+4. Keep data access consistent across multiple services.
 
-Nếu trực tiếp dùng `clientFactory.getBucket().scope(...).collection(...)` rồi thay dữ liệu không qua Spring Data, các annotation mapping và cơ chế versioning của entity **không tự áp dụng**. Khi phối hợp SDK trực tiếp với repository trên cùng document, hãy cân nhắc CAS, TTL, schema và converter để tránh thay đổi ngoài ý muốn.
+If you directly use `clientFactory.getBucket().scope(...).collection(...)` and modify data outside Spring Data, entity mapping annotations and versioning mechanisms **do not apply automatically**. When mixing direct SDK calls with repositories on the same document, account for CAS, TTL, schema, and converters to prevent unintended mutations.
 
-## 9. Một cluster, nhiều bucket: đừng nhầm phạm vi sử dụng lại
+## 9. One Cluster, Multiple Buckets: Do Not Confuse Reuse Scope
 
-Một `Cluster` có thể mở nhiều `Bucket`:
+One `Cluster` can open multiple `Bucket` handles:
 
 ~~~java
 Bucket inventory = cluster.bucket("inventory");
 Bucket orders = cluster.bucket("orders");
 ~~~
 
-Điều này **không đồng nghĩa** mọi repository Spring Data tự chọn được bucket dựa trên tên entity. `CouchbaseClientFactory` mặc định thường gắn với cấu hình bucket tương ứng; khi có nhiều bucket, cần thiết kế rõ cách tạo factory/template và phân vùng repository, đúng với API của phiên bản Spring Data.
+This **does not mean** every Spring Data repository automatically picks a bucket from the entity name. The default `CouchbaseClientFactory` normally binds to the configured bucket; when working with multiple buckets, explicitly design factory/template creation and repository partitioning in accordance with your Spring Data version's API.
 
-| Nhu cầu | Thiết kế thường phù hợp |
+| Requirement | Typical Appropriate Design |
 | --- | --- |
-| Một ứng dụng, một bucket, nhiều collections | Một factory mặc định; phân biệt `@Scope` và `@Collection` |
-| Một cluster, nhiều buckets | Tách rõ factory/template theo bucket, lựa chọn đúng bean |
-| Nhiều clusters | Tách cấu hình cluster/environment và các factory, quản lý vòng đời riêng |
-| Nhiều repository dùng chung bucket | Dùng chung hạ tầng do Spring quản lý |
+| Single app, single bucket, multiple collections | One default factory; differentiate via `@Scope` and `@Collection` |
+| Single cluster, multiple buckets | Separate factories/templates per bucket, select the right bean |
+| Multiple clusters | Separate cluster/environment configs and factories, manage lifecycles independently |
+| Multiple repositories sharing a bucket | Share the Spring-managed infrastructure |
 
-**Sai lầm phổ biến:** đổi `@Collection("orders")` thành `@Collection("inventory")` với hy vọng chuyển từ bucket `orders` sang bucket `inventory`. Annotation collection chỉ đổi **collection** trong bucket đã chọn; bucket là cấp phía trên.
+**Common mistake:** changing `@Collection("orders")` to `@Collection("inventory")` hoping to switch from bucket `orders` to bucket `inventory`. The collection annotation only switches the **collection** inside the already selected bucket; the bucket sits one level above.
 
-Với nhiều client factories, các bean có thể thiếu hoặc nhập nhằng nếu không đặt tên/qualifier và cấu hình repository rõ ràng. Đừng đăng ký lại `CouchbaseClientFactory` mặc định khi chỉ cần thêm một repository cùng bucket.
+With multiple client factories, beans can be missing or ambiguous without clear naming/qualifiers and repository configuration. Do not re-register the default `CouchbaseClientFactory` when you only need to add another repository in the same bucket.
 
-## 10. Reactive có thay đổi bốn khái niệm này không?
+## 10. Does Reactive Change These Four Concepts?
 
-**Không đổi về bản chất.** Couchbase SDK hỗ trợ nhiều phong cách API; Spring Data cung cấp `ReactiveCouchbaseRepository` và `ReactiveCouchbaseTemplate` để làm việc với Reactor. Vẫn cần một môi trường SDK, cluster và bucket phù hợp cùng factory của Spring Data.
+**Not fundamentally.** The Couchbase SDK supports multiple API styles; Spring Data provides `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate` for working with Reactor. You still need a suitable SDK environment, cluster, bucket, and Spring Data factory.
 
-Ví dụ SDK reactive trực tiếp:
+Direct reactive SDK example:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -446,81 +446,81 @@ Mono<GetResult> resultMono =
         products.reactive().get("product::SKU-001");
 ~~~
 
-Việc khai báo `Mono` chỉ tạo pipeline phản ứng; thao tác được thực hiện khi có subscriber. Trong ứng dụng WebFlux, tránh gọi `block()` trên event-loop. Nếu hệ thống đã xây dựng với repository reactive, nên giữ chuỗi reactive xuyên suốt service và controller.
+Declaring a `Mono` only builds a reactive pipeline; the operation executes when subscribed to. In WebFlux applications, avoid calling `block()` on event-loop threads. If the system is built with reactive repositories, keep the reactive chain intact across services and controllers.
 
-Lưu ý: “reactive” không thay đổi bucket/collection, không bỏ qua RBAC, cũng không tự giải quyết vấn đề index SQL++. Cấu hình SDK timeout, áp lực tải và độ nhất quán vẫn cần đánh giá theo thao tác thực tế.
+Note: "reactive" does not alter buckets/collections, does not bypass RBAC, and does not solve SQL++ indexing issues by itself. SDK timeouts, backpressure/load, and consistency still need evaluation against actual operations.
 
-## 11. Truy vấn SQL++, TTL, CAS và giao dịch liên quan gì?
+## 11. How Do SQL++ Queries, TTL, CAS, and Transactions Relate?
 
-Bài học này nói về nền kết nối, nhưng thiết kế hạ tầng sẽ tác động tới các tính năng nâng cao:
+This lesson covers the connection foundation, yet infrastructure design affects advanced features:
 
-| Tính năng | Liên hệ với bốn đối tượng |
+| Feature | Relation to the Four Objects |
 | --- | --- |
-| SQL++ | `Cluster` cung cấp API Query; truy vấn theo thuộc tính cần Query service, quyền và index trên đúng keyspace |
-| Chỉ mục | Tạo trong Couchbase, không được sinh tự động chỉ bằng cách mở `Bucket` hoặc tạo factory |
-| TTL | Là thuộc tính hết hạn của document/operation hoặc quy tắc cấu hình thích hợp; không phải lifetime của `Bucket` handle |
-| CAS | SDK cung cấp CAS cho thao tác KV; Spring Data có thể tích hợp optimistic locking qua `@Version` |
-| Giao dịch | Có phạm vi thao tác/điều kiện riêng; không đồng nghĩa mọi `Cluster` hoặc `CouchbaseClientFactory` tự tạo transaction |
-| Scan consistency | Liên quan truy vấn SQL++ và khả năng nhìn thấy index update, khác đọc trực tiếp theo ID |
-| Bucket/scope/collection | Ảnh hưởng tới chính xác keyspace, quyền và index mà API thao tác |
+| SQL++ | `Cluster` exposes the Query API; attribute-based queries need the Query service, permissions, and indexes on the exact keyspace |
+| Indexes | Created in Couchbase, not generated automatically by opening a `Bucket` or creating a factory |
+| TTL | An expiration property on documents/operations or appropriate config rules; not the lifetime of a `Bucket` handle |
+| CAS | SDK provides CAS for KV operations; Spring Data can integrate optimistic locking via `@Version` |
+| Transactions | Have their own operation scope/requirements; not every `Cluster` or `CouchbaseClientFactory` creates transactions automatically |
+| Scan consistency | Relates to SQL++ queries and index update visibility, unlike direct reads by ID |
+| Bucket/scope/collection | Determines the exact keyspace, permissions, and indexes targeted by APIs |
 
-Ví dụ, `repository.findById("product::SKU-001")` thường đọc KV; một phương thức `findBySku("SKU-001")` thường được thực hiện dưới dạng SQL++ và cần index phù hợp:
+For example, `repository.findById("product::SKU-001")` typically performs a KV read; a method `findBySku("SKU-001")` usually runs as SQL++ and requires an appropriate index:
 
 ~~~sql
 CREATE INDEX ix_products_sku
 ON `inventory`.`catalog`.`products`(`sku`);
 ~~~
 
-Index phải nằm trên collection đúng và sẵn sàng trước khi chạy truy vấn. Lỗi thiếu index không được sửa bằng cách tạo một `ClusterEnvironment` mới, tăng connection timeout hoặc đổi tài khoản nếu nguyên nhân thực tế là index chưa có.
+The index must exist on the right collection and be ready before running the query. A missing-index error cannot be fixed by creating a new `ClusterEnvironment`, raising the connection timeout, or switching accounts if the real cause is that the index does not exist.
 
-## 12. Chẩn đoán lỗi theo từng tầng
+## 12. Layered Error Diagnosis
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng khởi động / thao tác I/O"] --> B{"Cấu hình & cluster bootstrap?"}
-    B -- "Không" --> C["Connection string, DNS, TLS,<br/>ClusterEnvironment, topology"]
-    B -- "Có" --> D{"Xác thực thành công?"}
-    D -- "Không" --> E["Credentials và RBAC"]
-    D -- "Có" --> F{"Mở bucket và đọc KV?"}
-    F -- "Không" --> G["Tên bucket, Data service,<br/>scope/collection, quyền"]
-    F -- "Có" --> H{"Mapping/repository đúng?"}
-    H -- "Không" --> I["Factory đang dùng, converter,<br/>annotations, package scanning"]
-    H -- "Có" --> J{"SQL++ query chạy được?"}
-    J -- "Không" --> K["Query service, secondary index,<br/>quyền và consistency"]
-    J -- "Có" --> L["Kiểm chứng hoàn tất"]
+    A["App startup / I/O operation"] --> B{"Config & cluster bootstrap?"}
+    B -- "No" --> C["Connection string, DNS, TLS,<br/>ClusterEnvironment, topology"]
+    B -- "Yes" --> D{"Authentication succeeded?"}
+    D -- "No" --> E["Credentials and RBAC"]
+    D -- "Yes" --> F{"Open bucket & KV read?"}
+    F -- "No" --> G["Bucket name, Data service,<br/>scope/collection, permissions"]
+    F -- "Yes" --> H{"Mapping/repository valid?"}
+    H -- "No" --> I["Active factory, converter,<br/>annotations, package scanning"]
+    H -- "Yes" --> J{"SQL++ query succeeds?"}
+    J -- "No" --> K["Query service, secondary index,<br/>permissions and consistency"]
+    J -- "Yes" --> L["Verification complete"]
 ~~~
 
-| Triệu chứng | Tầng cần kiểm tra | Câu hỏi đầu tiên |
+| Symptom | Layer to Check | First Question |
 | --- | --- | --- |
-| Bootstrap timeout | `ClusterEnvironment` / `Cluster` | Hostname, topology, các node/dịch vụ có reachable? |
-| TLS/certificate error | Môi trường SDK | Giao thức, chứng chỉ, hostname và trust chain có đúng? |
-| Authentication failure | `Cluster` / credentials | User/password được inject đúng, còn hiệu lực? |
-| Bucket not found | `Bucket` / factory | Bucket có tồn tại trên cluster đang kết nối? |
-| Access denied khi đọc document | Bucket/scope/collection và RBAC | User có quyền KV trên collection đích? |
-| Repository đọc sai collection | Mapping | `@Scope`, `@Collection` và factory đang chọn gì? |
-| Nhiều bean factory/template bị nhập nhằng | Spring Data context | Có hơn một factory/bean mà không có qualifier? |
-| `findById` chạy, `findBySku` lỗi | SQL++/Index | Query service và index đúng keyspace có sẵn? |
-| Lỗi sau khi đóng cluster | Vòng đời SDK | Có service tự gọi `disconnect()` trong khi bean vẫn được dùng? |
-| Độ trễ tăng khi tải lớn | SDK/Query và vận hành | Có tạo cluster mỗi request, query thiếu index hoặc timeout không phù hợp? |
+| Bootstrap timeout | `ClusterEnvironment` / `Cluster` | Are hostname, topology, and nodes/services reachable? |
+| TLS/certificate error | SDK environment | Are protocol, certificate, hostname, and trust chain valid? |
+| Authentication failure | `Cluster` / credentials | Are username/password injected accurately and still valid? |
+| Bucket not found | `Bucket` / factory | Does the bucket exist on the connected cluster? |
+| Access denied reading document | Bucket/scope/collection and RBAC | Does the user have KV permissions on the target collection? |
+| Repository reads wrong collection | Mapping | What are `@Scope`, `@Collection`, and the selected factory pointing to? |
+| Ambiguous factory/template beans | Spring Data context | Are there multiple factories/beans without a qualifier? |
+| `findById` works, `findBySku` fails | SQL++/Index | Are the Query service and an index on the right keyspace available? |
+| Error after closing cluster | SDK lifecycle | Did a service call `disconnect()` while beans are still in use? |
+| Latency spikes under load | SDK/Query and operations | Is a cluster created per request, are queries missing indexes, or are timeouts misconfigured? |
 
-**Tách readiness và data-path:** ứng dụng khởi động không lỗi bean chưa chắc đã đọc/ghi được. Hãy chạy một KV smoke test bằng `findById` trên entity đã mapping, rồi mới kiểm thử query theo thuộc tính; nhờ vậy dễ phân biệt lỗi kết nối với lỗi Query service và index.
+**Separate readiness from the data path:** an application starting without bean errors is not guaranteed to read/write successfully. Run a KV smoke test using `findById` on a mapped entity before testing attribute-based queries; that makes it easy to distinguish connection errors from Query service and index errors.
 
-## 13. Quy tắc thiết kế vòng đời trong ứng dụng Spring Boot
+## 13. Lifecycle Design Rules in Spring Boot Applications
 
-Một mô hình vận hành đơn giản nên tuân theo:
+A clean operational model should follow these rules:
 
-1. **Một nguồn cấu hình kết nối rõ ràng** cho connection string, credentials, TLS và timeout; secret nằm ngoài source code.
-2. **Dùng bean SDK/factory do Spring quản lý** khi đã chọn Spring Boot auto-configuration hoặc `AbstractCouchbaseConfiguration`. Không tự tạo thêm client chỉ để thực hiện một query.
-3. **Tái sử dụng cluster và environment** thay vì khởi tạo theo request hoặc theo từng repository.
-4. **Truy cập đúng keyspace** bằng bucket, scope, collection; mapping entity phải tương thích với thiết kế dữ liệu.
-5. **Đóng tài nguyên ở ranh giới vòng đời phù hợp**: chương trình SDK tự quản lý phải đóng cluster/environment; ứng dụng Spring-managed để container điều phối shutdown.
-6. **Quan sát thao tác thật**: kiểm tra KV, SQL++, độ trễ, timeout và lỗi permission theo dịch vụ; không coi tạo bean thành công là kiểm chứng đầy đủ.
+1. **One clear source of connection config** for connection string, credentials, TLS, and timeouts; secrets stay outside source code.
+2. **Use Spring-managed SDK/factory beans** once you choose Spring Boot auto-configuration or `AbstractCouchbaseConfiguration`. Do not create extra clients just to run a single query.
+3. **Reuse cluster and environment** instead of instantiating them per request or per repository.
+4. **Target the right keyspace** via bucket, scope, and collection; entity mapping must align with the data design.
+5. **Close resources at the proper lifecycle boundary**: standalone SDK programs must close cluster/environment; Spring-managed apps let the container coordinate shutdown.
+6. **Observe real operations**: verify KV, SQL++, latency, timeouts, and per-service permission errors; never treat successful bean creation as sufficient verification.
 
-Tránh dùng endpoint health tổng quát làm chứng cứ duy nhất. Health indicator có thể kiểm tra một mức khả dụng khác với luồng truy cập collection, index hoặc transaction của nghiệp vụ.
+Avoid using a generic health endpoint as sole proof. A health indicator may check a different availability level than your business flow's collection, index, or transaction access.
 
-## 14. Bài tập thực hành: truy vết một thao tác ghi sản phẩm
+## 14. Practice Exercise: Tracing a Product Write Operation
 
-Một nhóm xây dựng `inventory-service` bằng Spring Boot. Cấu hình:
+A team builds `inventory-service` with Spring Boot. Configuration:
 
 ~~~yaml
 spring:
@@ -533,24 +533,23 @@ spring:
       bucket-name: inventory
 ~~~
 
-Entity có `@Scope("catalog")` và `@Collection("products")`. Repository nhận `ProductDocument` với ID `product::SKU-123`.
+The entity has `@Scope("catalog")` and `@Collection("products")`. The repository receives a `ProductDocument` with ID `product::SKU-123`.
 
-**Các câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Cấu hình cluster được dùng để tạo và quản lý đối tượng SDK nào?
-2. Thành phần nào đóng vai trò cầu nối để Spring Data repository sử dụng cluster/bucket?
-3. Vì sao đổi `@Collection("products")` thành `@Collection("orders")` không thể chuyển document sang bucket khác?
-4. Nếu `repository.save(...)` hoạt động nhưng `findBySku(...)` báo thiếu index, nên xử lý ở tầng nào?
-5. Nếu service tự gọi `Cluster.connect(...)` mỗi request, rủi ro vận hành là gì?
-6. Ai phải đóng `ClusterEnvironment` nếu bạn tự xây dựng SDK client bên ngoài Spring?
+1. Which SDK objects are created and managed using the cluster configuration?
+2. Which component acts as the bridge enabling Spring Data repositories to use the cluster/bucket?
+3. Why can changing `@Collection("products")` to `@Collection("orders")` never move the document to a different bucket?
+4. If `repository.save(...)` works but `findBySku(...)` reports a missing index, which layer should you fix?
+5. If a service calls `Cluster.connect(...)` on every request, what are the operational risks?
+6. Who must shut down `ClusterEnvironment` if you build an SDK client manually outside Spring?
 
-**Hướng trả lời:** `ClusterEnvironment` mô tả môi trường client; `Cluster` đại diện cluster; `Bucket` là handle đến bucket; `CouchbaseClientFactory` đưa các handle vào Spring Data. Collection nằm trong bucket, Query cần index riêng, cluster/environment nên được tái sử dụng và tài nguyên SDK do người tạo quản lý vòng đời.
+**Guided answers:** `ClusterEnvironment` describes the client environment; `Cluster` represents the cluster; `Bucket` is a handle to a bucket; `CouchbaseClientFactory` exposes those handles to Spring Data. Collections live inside a bucket, Query needs its own index, cluster/environment should be reused, and SDK resource lifecycles are managed by whoever creates them.
 
-**Tiêu chí hoàn thành:** giải thích đúng quan hệ bốn đối tượng, chỉ ra được keyspace `inventory.catalog.products`, viết được một phép đọc KV bằng repository hoặc SDK, xác định đúng nguyên nhân khi KV chạy nhưng truy vấn SQL++ thất bại.
+**Completion criteria:** accurately explain the relationship among the four objects, identify the keyspace `inventory.catalog.products`, write a KV read via repository or SDK, and pinpoint the cause when KV succeeds but a SQL++ query fails.
 
-## 15. Tổng kết
+## 15. Summary
 
-`ClusterEnvironment` quản lý thiết lập/tài nguyên nền của SDK; `Cluster` cung cấp kết nối và API tới cluster; `Bucket` xác định một vùng dữ liệu trong cluster; còn `CouchbaseClientFactory` là cầu nối do Spring Data Couchbase dùng để cấp các handle SDK cho mapping, template và repository.
+`ClusterEnvironment` manages SDK background settings/resources; `Cluster` provides connections and APIs to the cluster; `Bucket` identifies a data region inside the cluster; and `CouchbaseClientFactory` is the bridge used by Spring Data Couchbase to supply SDK handles to mapping, templates, and repositories.
 
-Thiết kế đúng bốn lớp này giúp tránh tạo client trùng lặp, nhầm bucket với collection và đóng tài nguyên sai vòng đời. Từ nền đó, bạn có thể sử dụng `CouchbaseTemplate` hoặc repository để ánh xạ document, lập kế hoạch index SQL++, xử lý TTL/CAS, xây dựng giao dịch và lựa chọn API reactive theo yêu cầu về hiệu năng, nhất quán và vận hành.
-
+Designing these four layers properly avoids duplicate client creation, confusing buckets with collections, and shutting down resources at the wrong lifecycle point. From that foundation, you can use `CouchbaseTemplate` or repositories for document mapping, plan SQL++ indexes, handle TTL/CAS, build transactions, and select reactive APIs according to performance, consistency, and operational requirements.

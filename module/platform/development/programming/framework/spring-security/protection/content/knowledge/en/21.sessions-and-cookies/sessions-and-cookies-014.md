@@ -1,94 +1,94 @@
-# Thu hồi, xóa session và hiệu lực của dữ liệu client còn giữ
+# Revocation, session deletion, and validity of retained client data
 
-## 1. Vì sao xóa cookie không đồng nghĩa với kết thúc phiên?
+## 1. Why does deleting a cookie not equal ending a session?
 
-Trong ứng dụng Spring Security, người dùng thường coi việc bấm **Đăng xuất** là kết thúc hoàn toàn quyền truy cập. Trên thực tế, trạng thái xác thực có thể nằm ở **máy chủ**, **cookie của trình duyệt**, **token do máy chủ phát hành** và **bộ nhớ hoặc vùng lưu trữ phía client**. Muốn biết một phiên đã thực sự hết hiệu lực, cần xác định thành phần nào đang được máy chủ tin cậy khi xử lý yêu cầu tiếp theo.
+In a Spring Security application, users often think clicking **Log out** completely ends access. In reality, authentication state may reside on the **server**, in **browser cookies**, in **server-issued tokens**, and in **client-side memory or storage**. To know whether a session has truly lost validity, you must determine which component the server trusts when handling the next request.
 
-Xét ứng dụng quản trị tại `https://admin.example.com`:
+Consider an admin application at `https://admin.example.com`:
 
-1. Alice đăng nhập. Máy chủ tạo phiên `S123`, lưu `SecurityContext` và gửi cookie `JSESSIONID=S123`.
-2. Kẻ tấn công có được bản sao `JSESSIONID=S123`. Trình duyệt của Alice vẫn đang dùng cookie gốc.
-3. Alice nhấn đăng xuất. Nếu máy chủ **vô hiệu hóa S123**, cả cookie gốc lẫn bản sao bị đánh cắp đều không còn mở được phiên xác thực đó.
-4. Nếu ứng dụng **chỉ xóa cookie trên trình duyệt Alice** nhưng để `S123` còn hiệu lực ở máy chủ, bản sao cookie của kẻ tấn công vẫn có thể dùng được cho đến khi phiên hết hạn hoặc bị thu hồi.
-5. Dù S123 đã bị vô hiệu hóa, giao diện vẫn có thể hiện dữ liệu cũ trong DOM, bộ nhớ JavaScript, `localStorage` hay cache. Dữ liệu còn hiển thị không chứng minh rằng quyền gọi API vẫn còn.
+1. Alice logs in. The server creates session `S123`, stores `SecurityContext`, and sends cookie `JSESSIONID=S123`.
+2. An attacker obtains a copy of `JSESSIONID=S123`. Alice's browser still holds the original cookie.
+3. Alice clicks log out. If the server **invalidates S123**, neither the original cookie nor the stolen copy can reopen that authenticated session.
+4. If the application **only deletes the cookie in Alice's browser** while leaving `S123` valid on the server, the attacker's cookie copy remains usable until the session expires or is revoked.
+5. Even after S123 is invalidated, the UI may still display stale data in the DOM, JavaScript memory, `localStorage`, or cache. Remaining visible data does not prove API calling privileges still exist.
 
-**Quy tắc cốt lõi:** quyết định cho phép truy cập phải dựa trên trạng thái xác thực còn hiệu lực **tại nơi xử lý yêu cầu**. Dọn dữ liệu trình duyệt giúp giảm rò rỉ thông tin và tránh lỗi trải nghiệm, nhưng không thay thế thu hồi phiên hoặc token phía máy chủ.
+**Core rule:** access-control decisions must rely on valid authentication state **at the request-handling boundary**. Clearing browser data reduces information leakage and prevents UX bugs, but does not replace server-side session or token revocation.
 
-Trong phạm vi bảo vệ HTTP của Spring Security, vấn đề này liên hệ trực tiếp với logout, session management, CSRF, security headers, cache và ranh giới giữa Servlet và Reactive.
+Within Spring Security HTTP protection, this directly connects to logout, session management, CSRF, security headers, caching, and the boundary between Servlet and Reactive.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **thu hồi phiên**, **vô hiệu hóa session**, **xóa cookie** và **xóa dữ liệu client**.
-- Thiết kế logout an toàn cho Spring Security Servlet và WebFlux, hiểu trạng thái còn sót lại sau logout.
-- Thu hồi một phiên của thiết bị khác hoặc mọi phiên của tài khoản khi dùng cơ chế lưu session tập trung.
-- Phân tích sự khác nhau giữa session dựa trên cookie và access token kiểu stateless.
-- Kiểm thử việc truy cập lại bằng session ID cũ, dữ liệu lưu trình duyệt và những race condition thực tế.
+- Distinguish **session revocation**, **session invalidation**, **cookie deletion**, and **client data clearing**.
+- Design secure logout for Spring Security Servlet and WebFlux, understanding what state remains after logout.
+- Revoke a specific other device's session or all sessions for an account when using a centralized session store.
+- Analyze differences between cookie-based sessions and stateless-style access tokens.
+- Test replay access with old session IDs, browser-stored data, and practical race conditions.
 
-## 2. Bản đồ các loại trạng thái và phạm vi thu hồi
+## 2. Map of state types and revocation scopes
 
-| Loại trạng thái | Thường nằm ở đâu? | Cách làm mất hiệu lực | Nếu client vẫn giữ bản sao? |
+| State type | Where does it typically live? | How to invalidate | What if the client retains a copy? |
 | --- | --- | --- | --- |
-| `HttpSession` / `WebSession` | Bộ nhớ ứng dụng hoặc kho session chia sẻ (ví dụ Redis qua Spring Session) | `invalidate()` hoặc xóa session khỏi repository | Cookie ID cũ có thể vẫn được gửi, nhưng không nên xác thực được thành phiên cũ. |
-| `SecurityContext` | Context của request, repository gắn với session hoặc nguồn khác | `SecurityContextLogoutHandler` / `SecurityContextServerLogoutHandler` và vô hiệu hóa phiên khi cần | Dọn context hiện tại chưa chắc hủy các phiên của thiết bị khác. |
-| Cookie phiên `JSESSIONID` | Cookie jar của trình duyệt | Gửi `Set-Cookie` hết hạn đúng phạm vi hoặc dùng `Clear-Site-Data` | Xóa cookie làm trình duyệt ngừng gửi ID; session còn ở server vẫn cần được thu hồi. |
-| Cookie remember-me | Trình duyệt; có thể kèm token ở cơ sở dữ liệu | Logout handler của remember-me, xóa cookie và thu hồi token bền vững nếu dùng persistent-token | Nếu chưa thu hồi đúng, ứng dụng có thể xác thực lại tự động. |
-| CSRF token | Session, cookie hoặc bộ nhớ client tùy `CsrfTokenRepository` | `CsrfLogoutHandler` và chính sách cấp lại token | CSRF token cũ không phải là bằng chứng phiên còn xác thực; client cần lấy token mới khi đăng nhập lại. |
-| Access token JWT | Client hoặc cookie, có chữ ký và hạn dùng | Hết hạn, danh sách thu hồi / kiểm tra version / introspection nếu kiến trúc hỗ trợ | JWT bị đánh cắp có thể tiếp tục hợp lệ cho đến khi hết hạn nếu server không kiểm tra thu hồi. |
-| Refresh token | Client và thường có trạng thái quản lý tại Authorization Server | Thu hồi và vô hiệu hóa token family theo chính sách rotation | Xóa token ở client không đủ nếu bản sao đã bị đánh cắp. |
-| `localStorage`, `sessionStorage`, IndexedDB | Trình duyệt, theo origin | JS ứng dụng hoặc `Clear-Site-Data: "storage"` nếu được hỗ trợ | Dữ liệu cá nhân có thể vẫn nhìn thấy sau logout dù API trả 401/403. |
-| Cache HTTP, DOM, state của SPA, service worker | Trình duyệt và bộ nhớ đang chạy | `Cache-Control`, xử lý lifecycle/logout, `Clear-Site-Data` khi phù hợp | Nút Back hoặc tab cũ vẫn có thể hiện nội dung trước khi được xác minh lại. |
+| `HttpSession` / `WebSession` | Application memory or shared session store (e.g., Redis via Spring Session) | `invalidate()` or deleting the session from the repository | The old cookie ID may still be sent, but must not authenticate as the old session. |
+| `SecurityContext` | Request context, session-bound repository, or another source | `SecurityContextLogoutHandler` / `SecurityContextServerLogoutHandler` and session invalidation when needed | Clearing the current context does not necessarily cancel other devices' sessions. |
+| Session cookie `JSESSIONID` | Browser cookie jar | Send an expired `Set-Cookie` with matching scope or use `Clear-Site-Data` | Deleting the cookie stops the browser from sending the ID; any session still on the server still needs revocation. |
+| Remember-me cookie | Browser; possibly paired with a database token | Remember-me logout handler, deleting the cookie, and revoking persistent tokens if using persistent-token | If not revoked properly, the app may re-authenticate automatically. |
+| CSRF token | Session, cookie, or client memory depending on `CsrfTokenRepository` | `CsrfLogoutHandler` and token re-issuance policy | An old CSRF token is not proof of an authenticated session; the client must fetch a fresh token on next login. |
+| JWT access token | Client or cookie, signed with an expiration | Expiration, revocation list / version check / introspection if supported by architecture | A stolen JWT remains valid until expiry unless the server checks revocation. |
+| Refresh token | Client, typically paired with managed state at the Authorization Server | Revoke and invalidate the token family per rotation policy | Deleting the token on the client is insufficient if a copy was stolen. |
+| `localStorage`, `sessionStorage`, IndexedDB | Browser, per origin | Application JS or `Clear-Site-Data: "storage"` where supported | Personal data may remain visible after logout even when APIs return 401/403. |
+| HTTP cache, DOM, SPA state, service worker | Browser and running memory | `Cache-Control`, lifecycle/logout handling, `Clear-Site-Data` where appropriate | The Back button or an old tab may still render prior content before re-verification. |
 
-Khái niệm **session ID** và **session** cần phân biệt. Cookie `JSESSIONID` thường chỉ mang một mã tham chiếu. Dữ liệu xác thực thực sự ở phía máy chủ. Việc nhìn thấy cookie cũ trong DevTools sau logout **không đủ** để kết luận có lỗi xác thực; phép thử quan trọng là gửi lại ID cũ và quan sát máy chủ còn cho vào tài nguyên bảo vệ hay không.
+**Session ID** and **session** must be distinguished. The `JSESSIONID` cookie typically carries only a reference identifier; actual authentication state lives server-side. Seeing the old cookie in DevTools after logout is **insufficient** to conclude an authentication bug; the decisive test is replaying the old ID and observing whether the server still grants access to protected resources.
 
-### Ba câu hỏi phải trả lời trước khi thiết kế logout
+### Three questions to answer before designing logout
 
-1. **Ai quyết định request được xác thực?** Session repository, SecurityContextRepository, JWT validation hay hệ thống SSO bên ngoài?
-2. **Thu hồi có phạm vi nào?** Phiên hiện tại, một thiết bị khác, tất cả các thiết bị hay cả phiên với Identity Provider?
-3. **Dữ liệu nào client cần dọn?** Cookie, cache HTML/API, bộ nhớ UI, storage theo origin hay chỉ một cookie cụ thể?
+1. **Who decides a request is authenticated?** Session repository, `SecurityContextRepository`, JWT validation, or an external SSO system?
+2. **What is the revocation scope?** Current session, another specific device, all devices, or also the session at the Identity Provider?
+3. **Which client data needs clearing?** Cookies, HTML/API caches, UI state, origin storage, or only one specific cookie?
 
-Trả lời rõ ba câu này giúp tránh tình trạng giao diện báo “Đã đăng xuất” trong khi credential bị sao chép vẫn hoạt động.
+Answering these three questions clearly avoids situations where the UI displays "Logged out" while a copied credential still works.
 
-## 3. Vòng đời của một session trên Servlet stack
+## 3. Lifecycle of a session on the Servlet stack
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant F as Spring Security Servlet
     participant S as Session repository
-    B->>F: POST /login + thông tin xác thực
-    F->>S: Tạo/cập nhật session S123 và SecurityContext
+    B->>F: POST /login + credentials
+    F->>S: Create/update session S123 and SecurityContext
     F-->>B: Set-Cookie: JSESSIONID=S123
     B->>F: GET /account + Cookie S123
-    F->>S: Tìm S123 và context
-    S-->>F: Phiên hợp lệ
-    F-->>B: 200, nội dung được bảo vệ
+    F->>S: Look up S123 and context
+    S-->>F: Valid session
+    F-->>B: 200, protected content
     B->>F: POST /logout + CSRF token + Cookie S123
-    F->>S: Invalidate S123, xóa context
-    F-->>B: 302 /login?logout, có thể xóa cookie và site data
-    B->>F: GET /account + Cookie S123 cũ (nếu còn)
-    F->>S: Tìm S123
-    S-->>F: Không còn phiên hợp lệ
-    F-->>B: Không cho truy cập như phiên đã đăng nhập
+    F->>S: Invalidate S123, clear context
+    F-->>B: 302 /login?logout, may clear cookies and site data
+    B->>F: GET /account + old Cookie S123 (if remaining)
+    F->>S: Look up S123
+    S-->>F: No valid session remaining
+    F-->>B: Deny access as a logged-in session
 ```
 
-Trong cấu hình đăng nhập bằng session thông thường, logout mặc định của Spring Security Servlet sử dụng các `LogoutHandler` để vô hiệu hóa `HttpSession`, xóa `SecurityContextHolder`/repository, làm sạch remember-me và CSRF token nếu các thành phần này được cấu hình, sau đó gọi `LogoutSuccessHandler`.
+In a standard session-based login configuration, Spring Security Servlet's default logout executes `LogoutHandler` instances to invalidate `HttpSession`, clear `SecurityContextHolder`/repository, and clean up remember-me and CSRF tokens if configured, then invokes `LogoutSuccessHandler`.
 
-Phân biệt bốn sự kiện:
+Distinguish four events:
 
-| Sự kiện | Thời điểm và tác động |
+| Event | Timing and impact |
 | --- | --- |
-| **Logout chủ động** | Request khớp `LogoutFilter`, các logout handler chạy. Thường là `POST /logout` kèm CSRF token hợp lệ. |
-| **Session timeout** | Phiên không hoạt động quá thời gian cấu hình và bị hết hạn. Không nhất thiết có response nào gửi lệnh xóa dữ liệu đến trình duyệt. |
-| **Thu hồi từ quản trị / thiết bị khác** | Server đánh dấu hoặc xóa session đích. Trình duyệt của thiết bị đó có thể chỉ biết khi gửi request tiếp theo. |
-| **Đóng tab, xóa cookie hoặc đóng trình duyệt** | Không mặc định kích hoạt logout phía máy chủ. Session có thể tồn tại cho đến timeout hoặc thu hồi; cookie phiên thường biến mất theo chính sách trình duyệt, không nên coi đó là bằng chứng thu hồi. |
+| **Active logout** | Request matches `LogoutFilter`, logout handlers run. Usually `POST /logout` with a valid CSRF token. |
+| **Session timeout** | Session stays idle beyond configured duration and expires. No response necessarily tells the browser to clear data. |
+| **Revocation by admin / another device** | Server marks or deletes the target session. That device's browser may only learn about it on its next request. |
+| **Closing tab, deleting cookie, or closing browser** | Does not trigger server-side logout by default. The session may survive until timeout or revocation; session cookies usually vanish per browser policy, which must not be mistaken for proof of revocation. |
 
-Lưu ý: Timeout do không hoạt động (idle timeout) khác với **giới hạn thời gian sống tuyệt đối**. Nếu cần buộc đăng nhập lại sau một khoảng thời gian cố định kể từ lúc xác thực, phải thiết kế chính sách absolute lifetime riêng; chỉ cấu hình idle timeout có thể cho phép phiên được duy trì lâu nhờ hoạt động liên tục.
+Note: Idle timeout differs from an **absolute lifetime limit**. If you must force re-login after a fixed duration since authentication regardless of activity, design a separate absolute-lifetime policy; configuring idle timeout alone can allow a session to stay alive indefinitely through continuous activity.
 
-## 4. Cấu hình logout cho Spring Security Servlet
+## 4. Configuring logout for Spring Security Servlet
 
-Ví dụ sau áp dụng cho ứng dụng Spring Security 6.x/7.x dùng `HttpSecurity`, form login, session server-side và HTTPS:
+The following example applies to a Spring Security 6.x/7.x app using `HttpSecurity`, form login, server-side sessions, and HTTPS:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -119,29 +119,29 @@ public class SecurityConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `invalidateHttpSession(true)` yêu cầu vô hiệu hóa `HttpSession` gắn với logout; mặc định của Spring Security Servlet đã là `true`. Viết tường minh để làm rõ chính sách.
-- `clearAuthentication(true)` yêu cầu xóa thông tin xác thực khỏi security context hiện tại; mặc định cũng là `true`.
-- `deleteCookies("APP_PREFERENCE")` là ví dụ **cookie riêng của ứng dụng** cần xóa bổ sung. Không phải cấu hình bắt buộc; chỉ nên khai báo cookie thực sự tồn tại và thuộc ứng dụng.
-- `logoutSuccessUrl("/login?logout")` quy định điểm đến sau logout. Việc redirect không chứng minh logout thành công nếu không có các bước dọn dẹp phía server.
-- `LogoutFilter` phối hợp các handler mặc định; không cần tạo controller `@PostMapping("/logout")` chỉ để gọi `HttpSession.invalidate()`.
+- `invalidateHttpSession(true)` requests invalidating the `HttpSession` tied to logout; Spring Security Servlet defaults this to `true`, written explicitly here to clarify policy.
+- `clearAuthentication(true)` requests clearing authentication info from the current security context; this also defaults to `true`.
+- `deleteCookies("APP_PREFERENCE")` illustrates an **application-specific cookie** requiring extra deletion. It is optional; only declare cookies that actually exist and belong to the app.
+- `logoutSuccessUrl("/login?logout")` specifies the post-logout destination. Redirecting does not prove logout succeeded without the server-side cleanup steps.
+- `LogoutFilter` orchestrates default handlers; there is no need to create a `@PostMapping("/logout")` controller merely to call `HttpSession.invalidate()`.
 
-Ví dụ form trên trang server-rendered dùng Thymeleaf:
+Form example on a server-rendered Thymeleaf page:
 
 ```html
 <form th:action="@{/logout}" method="post">
-    <button type="submit">Đăng xuất</button>
+    <button type="submit">Log out</button>
 </form>
 ```
 
-Với Thymeleaf được tích hợp đúng cơ chế Spring MVC/Spring Security, CSRF token thường được thêm vào form POST. Cần xác nhận token được gửi trong request thực tế. Không tắt CSRF chỉ vì client muốn gọi logout bằng JavaScript; nếu dùng `fetch`, gửi token theo `CsrfTokenRepository` mà ứng dụng đang cấu hình.
+When Thymeleaf is properly integrated with Spring MVC/Spring Security, the CSRF token is automatically injected into POST forms. Verify the token is sent in real requests. Do not disable CSRF just because a client wants to call logout via JavaScript; if using `fetch`, send the token according to the configured `CsrfTokenRepository`.
 
-**Tại sao không nhất thiết phải `deleteCookies("JSESSIONID")`?** Spring Security xử lý vô hiệu hóa phiên phía server; việc dọn cookie phiên còn phụ thuộc servlet container và cách cookie được thiết lập. Có hệ thống thấy cookie phiên cũ vẫn tồn tại sau logout; điều này có thể gây thông báo “invalid session” khi truy cập lại. Nếu cần xóa cookie rõ ràng, kiểm tra khả năng cookie hết hạn được gửi với `Path`/`Domain` chính xác, hoặc cân nhắc `Clear-Site-Data` trên HTTPS. Dù cookie được xóa hay chưa, **điều bắt buộc là session ID cũ không được xác thực**.
+**Why isn't `deleteCookies("JSESSIONID")` strictly required?** Spring Security handles server-side session invalidation; clearing the session cookie also depends on the servlet container and how the cookie was set. Some systems observe the old session cookie lingering after logout, which can trigger an "invalid session" message on next visit. If explicit cookie deletion is needed, ensure an expired cookie is emitted with matching `Path`/`Domain`, or consider `Clear-Site-Data` over HTTPS. Regardless of whether the cookie is cleared, **the mandatory requirement is that the old session ID no longer authenticates**.
 
-### Cấu hình timeout và cookie
+### Timeout and cookie configuration
 
-Với Spring Boot dùng Servlet session, có thể đặt chính sách nền:
+For Spring Boot using Servlet sessions, establish baseline policy:
 
 ```properties
 server.servlet.session.timeout=30m
@@ -150,31 +150,31 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-- `timeout=30m` là thời gian session không hoạt động trước khi hết hạn theo cấu hình triển khai; không phải thời gian sống tuyệt đối.
-- `HttpOnly` ngăn JavaScript đọc cookie, nhưng không thay thế biện pháp chống CSRF.
-- `Secure` yêu cầu cookie chỉ được gửi qua kết nối an toàn theo hành vi trình duyệt; môi trường production cần chạy HTTPS.
-- `SameSite` giúp hạn chế một số luồng cookie cross-site; phải chọn theo yêu cầu SSO/embedded app và vẫn cân nhắc CSRF riêng.
+- `timeout=30m` is the idle time before expiration per deployment configuration; not an absolute lifetime.
+- `HttpOnly` prevents JavaScript from reading the cookie, but does not replace CSRF defenses.
+- `Secure` instructs browsers to send the cookie only over secure connections; production must run HTTPS.
+- `SameSite` helps restrict certain cross-site cookie flows; choose based on SSO/embedded-app needs and still maintain separate CSRF protection.
 
-Khi dùng Spring Session thay cho session container, cần kiểm tra cấu hình timeout/cookie của repository và cách reverse proxy xử lý HTTPS. Các thuộc tính trên là ví dụ định hướng cho Servlet ứng dụng Spring Boot, cần đối chiếu với stack và phiên bản thực tế.
+When using Spring Session instead of container sessions, inspect repository timeout/cookie settings and how reverse proxies handle HTTPS. The properties above are guiding examples for Spring Boot Servlet apps and must be checked against your actual stack and version.
 
-## 5. Thu hồi một phiên hoặc tất cả phiên trên các thiết bị
+## 5. Revoking one session or all sessions across devices
 
-### 5.1. Logout thông thường chỉ nhắm vào phiên hiện tại
+### 5.1. Regular logout targets only the current session
 
-Người dùng có thể đăng nhập từ laptop, điện thoại và trình duyệt ở nơi làm việc. `POST /logout` từ laptop thường hủy **session hiện tại của laptop**; không có cơ chế mặc định nào bảo đảm mọi session khác đều bị hủy.
+A user may be signed in on a laptop, a phone, and a work browser. `POST /logout` from the laptop normally terminates only **the laptop's current session**; no default mechanism guarantees every other session is terminated.
 
-Yêu cầu “Đăng xuất khỏi tất cả thiết bị” cần một cách **liệt kê và thu hồi các session liên quan tới tài khoản**. Cách triển khai tùy mô hình lưu session:
+A "Log out of all devices" feature requires a way to **enumerate and revoke sessions associated with the account**. Implementation depends on the session storage model:
 
-| Kiến trúc | Cách tiếp cận phù hợp | Điều kiện cần chú ý |
+| Architecture | Suitable approach | Conditions to watch |
 | --- | --- | --- |
-| Servlet session trong bộ nhớ một node | Theo dõi session bằng `SessionRegistry` và cơ chế session concurrency tương ứng. | Registry mặc định trong bộ nhớ không đại diện cho toàn cluster; thu hồi đánh dấu `expireNow()` có thể chỉ được thực thi ở request kế tiếp. |
-| Session dùng Spring Session với Redis/JDBC và repository hỗ trợ index theo principal | Tìm các session của người dùng, kiểm tra quyền sở hữu, gọi `deleteById(sessionId)`. | Phải dùng repository có hỗ trợ index principal và định danh session nhất quán trên mọi node. |
-| JWT stateless | Thu hồi token bằng thiết kế riêng hoặc giới hạn TTL; xử lý refresh token tại Authorization Server. | Không có bản ghi `HttpSession` để `invalidate()`; xóa cookie/localStorage không thu hồi JWT đã sao chép. |
-| Phiên SSO/OIDC | Kết hợp logout nội bộ với luồng đăng xuất của Identity Provider nếu mục tiêu yêu cầu. | Session của RP (ứng dụng) và session của IdP là hai thực thể khác nhau. |
+| Single-node in-memory Servlet sessions | Track sessions via `SessionRegistry` and corresponding session concurrency mechanisms. | Default in-memory registry does not represent the entire cluster; marking `expireNow()` may take effect only on the next request. |
+| Spring Session with Redis/JDBC and principal-indexed repository | Look up the user's sessions, verify ownership, and call `deleteById(sessionId)`. | Must use a repository supporting principal indexing and consistent session identity across all nodes. |
+| Stateless JWT | Revoke tokens via custom design or short TTLs; revoke refresh tokens at the Authorization Server. | No `HttpSession` record to `invalidate()`; clearing cookies/`localStorage` does not revoke a copied JWT. |
+| SSO/OIDC sessions | Combine local logout with the Identity Provider's logout flow if required by goals. | The RP (application) session and IdP session are two distinct entities. |
 
-### 5.2. Spring Session: xóa session của thiết bị đã chọn
+### 5.2. Spring Session: deleting a chosen device's session
 
-Khi sử dụng **Spring Session với repository có index principal** (ví dụ cấu hình Redis indexed session repository), API `FindByIndexNameSessionRepository` cho phép lấy các phiên của người dùng đã xác thực và xóa bản ghi session tương ứng:
+When using **Spring Session with a principal-indexed repository** (such as Redis indexed session repository), `FindByIndexNameSessionRepository` lets you fetch an authenticated user's sessions and delete the target record:
 
 ```java
 import java.util.Map;
@@ -213,30 +213,30 @@ public class SessionRevocationService {
 }
 ```
 
-Các phương thức trên là phần **service minh họa**, không phải endpoint sẵn có của Spring Security. `currentUsername` phải lấy từ `Authentication` đã được xác thực hoặc nguồn danh tính tin cậy, **không** được nhận tùy ý từ request để xóa session người khác. Nếu tạo REST endpoint chọn session theo ID, phải xác thực CSRF/ủy quyền theo kiểu credential đang dùng và kiểm tra session thuộc tài khoản hiện tại.
+These methods form an **illustrative service**, not a built-in Spring Security endpoint. `currentUsername` must come from a verified `Authentication` or trusted identity source—**never** accepted arbitrarily from a request to delete someone else's session. If building a REST endpoint targeting sessions by ID, enforce CSRF/authorization matching the credential type and verify the session belongs to the current account.
 
-Việc `deleteById` làm session biến mất khỏi kho lưu trữ chung; browser của thiết bị bị thu hồi chưa chắc biết ngay và có thể vẫn giữ `JSESSIONID` cũ cho đến khi request tiếp theo. Nếu index bị stale, cấu hình session repository chưa hỗ trợ principal index, hoặc có request đang chạy đồng thời, cần kiểm tra thêm cách phát hiện thu hồi trong ứng dụng thực tế.
+Calling `deleteById` removes the session from the shared store; the revoked device's browser may not know immediately and may still send its old `JSESSIONID` until its next request. If indexes become stale, the repository configuration lacks principal indexing, or concurrent requests are in flight, verify revocation detection in the real application.
 
-Với `SessionRegistry` thông thường, gọi:
+With a standard `SessionRegistry`, calling:
 
 ```java
 sessionRegistry.getAllSessions(principal, false)
     .forEach(session -> session.expireNow());
 ```
 
-thường có nghĩa **đánh dấu** phiên là đã hết hiệu lực để thành phần session concurrency xử lý ở lần truy cập kế tiếp; không đồng nghĩa đang xóa vật lý tất cả `HttpSession` ngay lập tức. Cách này cần hạ tầng giám sát phiên tương ứng (ví dụ `ConcurrentSessionFilter` và cấu hình concurrency); không nên coi `SessionRegistryImpl` trong bộ nhớ là cơ chế thu hồi xuyên cluster.
+typically means **marking** sessions expired so session-concurrency components enforce it on the next access; it does not physically delete every `HttpSession` immediately. This relies on the corresponding session-monitoring infrastructure (such as `ConcurrentSessionFilter` and concurrency config); do not treat an in-memory `SessionRegistryImpl` as a cluster-wide revocation mechanism.
 
-### 5.3. Giới hạn thu hồi “ngay lập tức”
+### 5.3. Limits of "immediate" revocation
 
-Nếu request A đã được xác thực và bắt đầu xử lý trước khi phiên bị thu hồi ở request B, A có thể vẫn hoàn thành. Việc xóa session không tự đảo ngược những thao tác đã được cho phép trước đó. Với giao dịch nhạy cảm như chuyển tiền, đổi mật khẩu hoặc cấp quyền, hệ thống có thể cần kiểm tra thêm trạng thái phiên/tài khoản ngay trước khi thực hiện hành động.
+If request A already authenticated and began processing before request B revoked the session, A may still complete. Deleting a session does not retroactively undo actions already authorized. For sensitive operations like funds transfers, password changes, or permission grants, the system may need to re-verify session/account status right before executing the action.
 
-Tương tự, sự kiện thu hồi từ thiết bị khác có thể chỉ đến browser sau khi browser polling, tải lại trang hoặc nhận notification. Giao diện hiển thị “còn đăng nhập” trong vài giây không nhất thiết có nghĩa backend còn chấp nhận phiên. Hai trạng thái phải được kiểm thử độc lập.
+Likewise, revocation triggered from another device may only reach a browser when it polls, reloads, or receives a push notification. A UI still showing "logged in" for a few seconds does not necessarily mean the backend still accepts the session. Both states must be tested independently.
 
-## 6. Reactive WebFlux: hủy WebSession cùng SecurityContext
+## 6. Reactive WebFlux: invalidating WebSession alongside SecurityContext
 
-Spring Security WebFlux có pipeline và kiểu handler riêng. Không dùng `SecurityContextLogoutHandler` của Servlet cho `WebSession`.
+Spring Security WebFlux has its own pipeline and handler types. Do not use Servlet's `SecurityContextLogoutHandler` for `WebSession`.
 
-Tài liệu Spring Security minh họa việc kết hợp `SecurityContextServerLogoutHandler` với `WebSessionServerLogoutHandler` để xử lý cả security context lẫn `WebSession`:
+Spring Security documentation illustrates combining `SecurityContextServerLogoutHandler` and `WebSessionServerLogoutHandler` to clear both the security context and `WebSession`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -266,36 +266,36 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Phản hồi logout, CSRF và điều hướng trong WebFlux cần kiểm tra theo cấu hình `ServerHttpSecurity` thực tế. Không lấy ví dụ trên làm cơ sở để kết luận WebFlux luôn tự vô hiệu hóa `WebSession` nếu chưa thêm handler phù hợp. Nếu session dùng kho chia sẻ, việc xóa session cũng cần được quan sát qua backend lưu trữ.
+Logout responses, CSRF, and redirects in WebFlux should be verified against your actual `ServerHttpSecurity` setup. Do not cite the snippet alone as proof that WebFlux always auto-invalidates `WebSession` unless the appropriate handlers are wired. If sessions use a shared store, verify deletion directly in the storage backend.
 
-## 7. Cookie, storage và cache có thể còn gì sau logout?
+## 7. What cookies, storage, and cache can remain after logout?
 
-### 7.1. Cookie cũ vẫn được gửi
+### 7.1. Old cookies still being sent
 
-Trình duyệt có thể tiếp tục gửi một cookie `JSESSIONID` hết hiệu lực vì cookie chưa bị xóa hoặc xóa sai `Domain`/`Path`. Máy chủ phải từ chối liên kết cookie đó với phiên xác thực cũ.
+A browser may keep sending an invalidated `JSESSIONID` cookie because it was not deleted or was expired with a mismatched `Domain`/`Path`. The server must refuse to associate that cookie with the prior authenticated session.
 
-Ví dụ diễn giải:
+Illustrative example:
 
 ```http
-# Trước khi logout
+# Before logout
 GET /account HTTP/1.1
 Host: admin.example.com
 Cookie: JSESSIONID=S123
 
-# Sau khi S123 bị vô hiệu hóa, cố gửi lại cùng cookie:
+# After S123 is invalidated, try resending the same cookie:
 GET /account HTTP/1.1
 Host: admin.example.com
 Cookie: JSESSIONID=S123
 
-# Kỳ vọng: không trả nội dung /account như người dùng đã xác thực;
-# có thể trả 302 /login hoặc 401 tùy chính sách ứng dụng.
+# Expected: do not return /account content as an authenticated user;
+# may return 302 /login or 401 depending on application policy.
 ```
 
-Nếu ứng dụng dùng `invalidSessionUrl(...)`, cookie cũ có thể khiến browser bị chuyển đến trang “session không hợp lệ” ngay cả sau khi logout bình thường. Giải quyết bằng cách dọn cookie đúng phạm vi hoặc điều chỉnh cách xử lý invalid session; không bỏ cơ chế vô hiệu hóa ở server.
+If the application sets `invalidSessionUrl(...)`, a leftover cookie can redirect the browser to an "invalid session" page even after a normal logout. Resolve this by deleting the cookie with exact scope or adjusting invalid-session handling—never by removing server-side invalidation.
 
-### 7.2. Xóa dữ liệu trình duyệt bằng Clear-Site-Data
+### 7.2. Clearing browser data with Clear-Site-Data
 
-Với Servlet, muốn trình duyệt hỗ trợ chủ động xóa cookie hoặc storage trên logout, có thể thêm `HeaderWriterLogoutHandler`:
+In Servlet, to instruct supporting browsers to proactively clear cookies or storage on logout, add `HeaderWriterLogoutHandler`:
 
 ```java
 import org.springframework.security.web.authentication.logout.HeaderWriterLogoutHandler;
@@ -309,21 +309,21 @@ HeaderWriterLogoutHandler clearBrowserData =
 http.logout(logout -> logout.addLogoutHandler(clearBrowserData));
 ```
 
-Đây là **đoạn cấu hình bổ sung minh họa** cho cùng `HttpSecurity`, không phải yêu cầu tạo thêm một `SecurityFilterChain`. Với request HTTPS được nhận diện là secure, response logout dự kiến có:
+This is an **illustrative additive snippet** on the same `HttpSecurity`, not a call to add a second `SecurityFilterChain`. On HTTPS requests recognized as secure, the logout response is expected to contain:
 
 ```http
 Clear-Site-Data: "cookies", "storage"
 ```
 
-`"cookies"` có phạm vi rộng: theo hành vi được MDN mô tả, việc xóa cookie có thể ảnh hưởng cả **registered domain và các subdomain**. Ví dụ `portal.example.com` và `sso.example.com` có thể cùng mất cookie, tác động đến SSO. `"storage"` xóa vùng lưu trữ của origin như `localStorage`, `sessionStorage`, IndexedDB và service worker registration theo khả năng hỗ trợ. Chỉ bật đúng directive đã được kiểm tra về ảnh hưởng tới dữ liệu của các ứng dụng liên quan.
+`"cookies"` has broad reach: as documented on MDN, clearing cookies can affect both the **registered domain and its subdomains**. For instance, `portal.example.com` and `sso.example.com` could both lose cookies, disrupting SSO. `"storage"` clears origin storage such as `localStorage`, `sessionStorage`, IndexedDB, and service worker registrations where supported. Only enable directives whose impact on related apps has been tested.
 
-Header này dùng **secure context/HTTPS** và phụ thuộc hỗ trợ của trình duyệt. Trường hợp reverse proxy kết thúc TLS khiến ứng dụng Java nhìn request là HTTP, cần kiểm tra cấu hình forwarded headers đáng tin cậy để writer nhận biết request secure. Ngay cả khi backend phát header thành công, vẫn cần kiểm thử việc trình duyệt thực sự xóa dữ liệu.
+This header requires a **secure context/HTTPS** and depends on browser support. If a reverse proxy terminates TLS so the Java app sees HTTP, verify trusted forwarded-header configuration so the writer detects the request as secure. Even when the backend emits the header, test that target browsers actually clear the data.
 
-Nếu chỉ cần xóa một cookie riêng, dùng `logout.deleteCookies("COOKIE_NAME")` hoặc cookie hết hạn có `Name`, `Path`, `Domain` chính xác thường kiểm soát phạm vi tốt hơn việc xóa mọi cookie của website.
+If you only need to delete a single cookie, `logout.deleteCookies("COOKIE_NAME")` or expiring a cookie with exact `Name`, `Path`, and `Domain` controls scope much more cleanly than wiping all cookies for the site.
 
-### 7.3. Cache và trang cũ khi nhấn Back
+### 7.3. Cache and stale pages on Back navigation
 
-Spring Security mặc định gửi nhóm header hạn chế cache cho nhiều phản hồi:
+Spring Security sends cache-restricting headers by default on many responses:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -331,52 +331,52 @@ Pragma: no-cache
 Expires: 0
 ```
 
-Điều này giúp giảm rủi ro nội dung được lưu lại trong HTTP cache. Tuy nhiên, ứng dụng có thể tự đặt cache header khác; SPA có state lưu trong bộ nhớ, service worker có chiến lược cache riêng, hoặc trình duyệt khôi phục giao diện qua lịch sử điều hướng. Vì thế, nút **Back** vẫn có thể làm hiện nội dung cũ mà không phát sinh request mới.
+This lowers the risk of sensitive content lingering in HTTP caches. However, an application may override cache headers, an SPA may hold state in memory, a service worker may use its own caching strategy, or the browser may restore UI via navigation history. Consequently, clicking **Back** may still display prior content without issuing a new network request.
 
-Đối với trang chứa dữ liệu nhạy cảm, cần phối hợp chính sách cache, dọn UI state khi logout và kiểm tra lại quyền truy cập lúc quay lại màn hình. Mọi API bảo vệ vẫn phải xác minh session/token trong request mới, bất kể client đã xóa cache hay chưa.
+For pages containing sensitive data, combine caching policy, clearing UI state on logout, and re-checking authorization when returning to a view. Every protected API must still verify the session/token on new requests, regardless of whether the client cleared caches.
 
-### 7.4. Nhiều tab và SPA
+### 7.4. Multiple tabs and SPAs
 
-Một tab có thể đã logout trong khi tab khác vẫn hiển thị dữ liệu trong bộ nhớ. Với ứng dụng SPA, khi logout thành công nên:
+One tab may log out while another tab continues rendering in-memory data. In SPAs, upon successful logout you should:
 
-- Xóa state chứa hồ sơ người dùng, dữ liệu tài khoản và bản sao response trong cache của client.
-- Bỏ dữ liệu nhạy cảm mà ứng dụng tự lưu trong storage; tránh mặc định xóa mọi cài đặt không liên quan.
-- Đồng bộ sự kiện logout qua các tab cùng origin (ví dụ `BroadcastChannel` hoặc `storage` event) và kiểm tra xác thực lại khi tab được kích hoạt.
-- Dùng điều hướng thay thế trang hiện tại khi phù hợp, nhưng không coi thao tác chuyển trang là một cơ chế bảo mật server-side.
+- Clear client state holding user profiles, account data, and cached API responses.
+- Remove sensitive app-stored items from storage; avoid blindly wiping unrelated preferences.
+- Synchronize logout events across same-origin tabs (for instance via `BroadcastChannel` or `storage` events) and re-check authentication when a tab regains focus.
+- Use history replacement navigation where appropriate, without treating client navigation as a server-side security mechanism.
 
-Nếu gọi logout qua JavaScript mà request thất bại hoặc trả 403 CSRF, client phải thể hiện **trạng thái chưa chắc đã thu hồi thành công**, đồng thời vẫn có thể ẩn ngay dữ liệu nhạy cảm đang hiển thị. Tránh báo “đã đăng xuất khỏi mọi thiết bị” khi backend mới chỉ xóa state local.
+If logout is invoked via JavaScript and fails or returns `403` CSRF, the client should indicate **uncertainty over whether revocation succeeded**, while still hiding currently displayed sensitive data immediately. Avoid claiming "logged out from all devices" when only local client state was cleared.
 
-## 8. Token stateless, remember-me và SSO: các trường hợp cần xử lý riêng
+## 8. Stateless tokens, remember-me, and SSO: cases needing special handling
 
-### JWT và refresh token
+### JWT and refresh tokens
 
-Nếu API xác thực bằng JWT bearer token mà không tra session, `HttpSession.invalidate()` không làm JWT đó mất hiệu lực. Nếu access token bị sao chép trước logout, bên giữ token có thể tiếp tục truy cập khi chữ ký và các claim còn hợp lệ.
+If an API authenticates using JWT bearer tokens without checking a session, `HttpSession.invalidate()` does not invalidate the JWT. If an access token was copied prior to logout, whoever holds it can keep calling endpoints while its signature and claims remain valid.
 
-Cần lựa chọn theo yêu cầu bảo mật:
+Choose mechanisms matching security requirements:
 
-| Cơ chế | Có tác động đến token bị đánh cắp không? | Đánh đổi |
+| Mechanism | Affects stolen tokens? | Trade-offs |
 | --- | --- | --- |
-| Access token sống ngắn | Giới hạn khoảng thời gian có thể dùng token cũ. | Không thu hồi tức thời; yêu cầu refresh nhiều hơn. |
-| Danh sách thu hồi theo `jti` / token hash | Có, nếu mọi request đều tra nguồn thu hồi. | Thêm lưu trữ, đồng bộ và chi phí kiểm tra; TTL của bản ghi thu hồi phải phù hợp hạn token. |
-| Version xác thực gắn với user/session | Có, nếu mỗi request đối chiếu version mới nhất. | Cần kiểm tra trạng thái tập trung, nhất là khi có cache. |
-| Opaque token + introspection | Có thể từ chối token đã thu hồi tại Authorization Server. | Phụ thuộc độ trễ/cache introspection và cấu hình hệ thống. |
-| Refresh token rotation + revoke token family | Ngăn phát thêm access token từ chuỗi refresh bị thu hồi. | Access token đã phát có thể còn hiệu lực đến hết hạn nếu không có kiểm tra bổ sung. |
+| Short-lived access tokens | Limits the time window an old token remains usable. | Not immediate revocation; increases refresh traffic. |
+| Revocation list by `jti` / token hash | Yes, if every request checks the revocation source. | Adds storage, sync, and lookup overhead; revocation record TTL must cover token lifetime. |
+| Auth version tied to user/session | Yes, if every request checks the latest version. | Requires centralized state lookups, especially when caches exist. |
+| Opaque tokens + introspection | Can reject revoked tokens at the Authorization Server. | Depends on introspection latency/caching and system setup. |
+| Refresh token rotation + token-family revocation | Prevents minting new access tokens from a revoked refresh chain. | Already-issued access tokens stay valid until expiry without extra checks. |
 
-Đặc biệt, **xóa JWT khỏi `localStorage` chỉ xóa một bản sao ở client hiện tại**. Không thể suy ra token đã phát hành trên server hoặc các thiết bị khác không còn sử dụng được. Hạn chế lưu bearer token trong `localStorage` nếu chưa đánh giá rủi ro XSS và chiến lược lưu trữ phù hợp.
+Specifically, **deleting a JWT from `localStorage` only removes the copy on the current client**. It cannot imply tokens issued on the server or held by other clients are unusable. Avoid storing bearer tokens in `localStorage` unless XSS risks and storage strategies have been thoroughly evaluated.
 
 ### Remember-me
 
-Với form login hỗ trợ remember-me, cookie remember-me có thể giúp đăng nhập lại sau khi session hết hạn. Logout do Spring Security quản lý thường kết hợp remember-me handler nếu được cấu hình. Với persistent remember-me token, phải xác nhận token tương ứng được dọn khỏi kho dữ liệu và cookie hết hạn, nhất là khi có yêu cầu thu hồi tất cả thiết bị.
+With form login supporting remember-me, a remember-me cookie can re-authenticate the user after the session expires. Spring Security-managed logout usually triggers the remember-me handler when configured. With persistent remember-me tokens, confirm the corresponding token is deleted from the database and the cookie is expired, especially for "revoke all devices" actions.
 
 ### OAuth 2.0 / OpenID Connect
 
-Một ứng dụng có thể hủy session riêng mà trình duyệt vẫn còn session đăng nhập tại Identity Provider. Khi vào lại luồng OAuth/OIDC, người dùng có thể được đăng nhập lại nhanh chóng. Đó là **hai vòng đời phiên khác nhau**; nhu cầu đăng xuất toàn hệ thống có thể cần RP-initiated logout hoặc các cơ chế logout mà IdP hỗ trợ. Header `Clear-Site-Data` của ứng dụng không tự xóa session trên domain khác do IdP sở hữu.
+An application can destroy its own local session while the browser still holds an active login session at the Identity Provider. Re-entering the OAuth/OIDC flow can log the user right back in smoothly. These are **two separate session lifecycles**; full ecosystem sign-out may require RP-initiated logout or other IdP-supported logout protocols. The application's `Clear-Site-Data` header does not automatically wipe sessions on another domain owned by the IdP.
 
-## 9. Kiểm thử hiệu lực thực tế, không chỉ kiểm tra thông báo logout
+## 9. Testing actual effectiveness, not just logout banners
 
-### 9.1. Kiểm thử phiên Servlet bị vô hiệu hóa
+### 9.1. Testing Servlet session invalidation
 
-Trong test có tích hợp `MockMvc` và `spring-security-test`, minh họa:
+In a test integrating `MockMvc` and `spring-security-test`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -389,7 +389,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpSession;
 
-// Trong lớp test có MockMvc mvc được tích hợp Spring Security:
+// Inside a test class with MockMvc mvc integrated with Spring Security:
 @Test
 void logoutInvalidatesCurrentHttpSession() throws Exception {
     MockHttpSession session = new MockHttpSession();
@@ -405,65 +405,65 @@ void logoutInvalidatesCurrentHttpSession() throws Exception {
 }
 ```
 
-Test này chứng minh session đã được invalidated trong mô hình MockMvc. Nó **chưa chứng minh** cookie trên trình duyệt bị xóa hay backend distributed session đã được cập nhật. Để kiểm tra tính bảo mật đầu cuối, cần gửi lại cookie ID đã lưu trước logout trên một phiên HTTP mới và xác nhận endpoint bảo vệ không chấp nhận quyền của người dùng cũ.
+This test proves the session is invalidated inside the `MockMvc` model. It **does not yet prove** the browser cookie was cleared or a distributed session backend was updated. For end-to-end security verification, replay the pre-logout cookie ID on a new HTTP client session and verify protected endpoints deny the previous user's privileges.
 
-### 9.2. Ma trận kiểm thử cần có
+### 9.2. Essential test matrix
 
-| Kịch bản | Hành động | Kết quả bảo mật mong đợi |
+| Scenario | Action | Expected security result |
 | --- | --- | --- |
-| Logout hợp lệ | `POST /logout` với session hợp lệ và CSRF token đúng | Session cũ bị thu hồi; phản hồi theo success handler; request tiếp theo không còn xác thực bằng session đó. |
-| Logout thiếu CSRF | `POST /logout` không có token khi CSRF bật | Thường trả 403; không có tác động logout thành công. |
-| Replay cookie cũ | Giữ `JSESSIONID` trước logout rồi gửi lại sau logout | Không thể đọc API/trang bảo vệ với danh tính cũ. |
-| Xóa cookie nhưng không logout | Xóa cookie thủ công ở browser, sau đó replay bản sao đã lưu ở client thử nghiệm | Cho thấy vì sao xóa cookie client không đồng nghĩa thu hồi session phía server. |
-| Thu hồi thiết bị khác | Xóa session của thiết bị B từ thiết bị A | B mất quyền tại request tiếp theo; B có thể còn UI cũ đến khi refresh. |
-| Timeout | Để session không hoạt động vượt timeout | Request với session cũ bị từ chối; storage của browser có thể vẫn còn. |
-| Hai tab | Đăng xuất tab A, tab B vẫn hiển thị trang cũ | Gọi API mới từ tab B không được chấp nhận; UI xóa state khi đồng bộ logout/refresh. |
-| Multi-node/Redis | Đăng nhập qua node A, thu hồi trên node B, yêu cầu lại qua A | Session bị thu hồi nhất quán trên các node, tùy cấu hình repository và cache. |
-| JWT stateless | Xóa token ở client rồi gửi bản sao token đã chụp trước đó | Kết quả phụ thuộc TTL và chính sách thu hồi thực tế; không được mặc định xem đã vô hiệu hóa. |
-| Browser data | Nhận `Clear-Site-Data` trên HTTPS | Kiểm tra từng loại dữ liệu bị xóa trên các trình duyệt mục tiêu và tác động tới SSO/subdomain. |
+| Valid logout | `POST /logout` with valid session and CSRF token | Old session revoked; response matches success handler; follow-up requests no longer authenticate with it. |
+| Logout missing CSRF | `POST /logout` without token when CSRF enabled | Typically returns 403; no logout side effect occurs. |
+| Old cookie replay | Save `JSESSIONID` before logout and resend after logout | Cannot read protected APIs/pages under the old identity. |
+| Cookie deleted without logout | Manually delete cookie in browser, then replay captured copy in test client | Demonstrates why client cookie removal is not server session revocation. |
+| Revoke another device | Delete device B's session from device A | B loses privilege on its next request; B may show stale UI until reload. |
+| Timeout | Leave session idle past timeout | Requests with old session are rejected; browser storage may still remain. |
+| Two tabs | Log out in tab A while tab B stays open on old page | New API calls from tab B fail; UI clears state on logout sync/reload. |
+| Multi-node/Redis | Log in via node A, revoke on node B, request again via A | Session is revoked consistently across nodes, subject to repository and cache config. |
+| Stateless JWT | Delete token on client, then replay captured token | Outcome depends on TTL and actual revocation policy; never assume invalidation by default. |
+| Browser data | Receive `Clear-Site-Data` over HTTPS | Verify each cleared data type across target browsers and impact on SSO/subdomains. |
 
-Khi kiểm tra qua reverse proxy/CDN, ghi nhận request thực tế, cookie `Set-Cookie`, header `Clear-Site-Data` và chính sách cache. Đừng chỉ assert `302` tới trang đăng nhập: một endpoint giả lập redirect cũng có thể trả `302` mà không thu hồi thứ gì.
+When testing behind reverse proxies/CDNs, inspect actual requests, `Set-Cookie`, `Clear-Site-Data`, and cache headers. Never assert only `302` to the login page: a stub redirect endpoint can return `302` without revoking anything.
 
-### 9.3. Các điều kiện đua và luồng biên
+### 9.3. Race conditions and edge flows
 
-- **Hai request chạy cùng lúc:** một request nhạy cảm có thể vượt qua bước xác thực trước khi logout thu hồi session. Cần đánh giá kiểm tra tại điểm thực hiện hành động quan trọng.
-- **Request mới vừa tạo session:** sau khi logout, browser có thể nhận session mới cho luồng anonymous hoặc trang login. Có cookie mới không nhất thiết là phiên cũ còn hợp lệ; so sánh session ID và kiểm tra danh tính.
-- **Cookie đã hết hạn nhưng remember-me còn:** người dùng được xác thực lại tự động; cần kiểm tra handler remember-me và chính sách token bền vững.
-- **Frontend giữ dữ liệu offline:** xóa session server không bắt buộc xóa bản sao offline hoặc log tải xuống; quy định lưu trữ và xóa dữ liệu phải được thiết kế riêng.
-- **Thiết bị ngắt mạng:** server vẫn có thể thu hồi session trung tâm; client offline chưa biết ngay và có thể hiện cache cũ. Khi kết nối lại phải kiểm tra auth trước khi gọi API.
+- **Two concurrent requests:** a sensitive request can pass authentication just before logout revokes the session. Evaluate re-checking status at critical action boundaries.
+- **Follow-up request creating a fresh session:** after logout, the browser may receive a new session for anonymous browsing or the login page. Having a new cookie does not mean the old session survived; compare session IDs and verify identity.
+- **Session cookie expired while remember-me survives:** the user is re-authenticated automatically; test remember-me handlers and persistent-token policies.
+- **Frontend holding offline data:** deleting the server session does not wipe offline copies or downloaded exports; data retention and deletion policies must be designed separately.
+- **Offline device:** the server can still revoke the session centrally; the offline client does not learn immediately and may display stale cache. Upon reconnect, verify auth before API calls.
 
-## 10. Chẩn đoán các vấn đề thường gặp
+## 10. Diagnosing common issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh và xử lý |
+| Symptom | Possible cause | How to verify and fix |
 | --- | --- | --- |
-| Sau logout vẫn truy cập được API bằng cookie cũ | Logout handler chưa chạy, custom endpoint bỏ qua `SecurityContextLogoutHandler`, hoặc session storage chưa thu hồi. | Xem `LogoutFilter`, CSRF, repository, rồi replay cookie cũ trên request mới. |
-| Cookie `JSESSIONID` vẫn thấy trong DevTools | Cookie chưa được xóa đúng scope; container vẫn để client giữ ID cũ. | Kiểm tra `Set-Cookie`/`Domain`/`Path`; nếu API đã từ chối ID cũ thì phần thu hồi server có thể đã đúng. |
-| Trang cá nhân còn hiện khi Back | DOM, cache, SPA state hay service worker còn dữ liệu. | Kiểm tra `Cache-Control` và state; thử request API mới để phân biệt dữ liệu hiển thị với quyền truy cập. |
-| Người dùng vừa logout lại tự đăng nhập | Remember-me còn hoạt động hoặc SSO tại IdP chưa đăng xuất. | Kiểm tra cookie remember-me, persistent token, OIDC session và luồng logout phối hợp. |
-| Thu hồi “mọi thiết bị” nhưng một node vẫn nhận session | Session/registry không chia sẻ, cache stale hoặc chỉ gọi `expireNow()` trên node khác. | Kiểm tra session repository tập trung, registry, routing và thời điểm kiểm tra trạng thái. |
-| Header `Clear-Site-Data` không xuất hiện | Request không secure theo nhận diện backend hoặc writer không gắn vào logout. | Kiểm tra HTTPS, proxy forwarding và response đúng từ `POST /logout`. |
-| Reactivate bằng JWT cũ | JWT chưa hết hạn và hệ thống không kiểm tra revocation. | Bổ sung chính sách token TTL, revoke/denylist/introspection hay thay đổi mô hình theo nhu cầu. |
-| `POST /logout` trả 403 | Thiếu hoặc sai CSRF token. | Xác minh token gửi từ client; giữ CSRF khi session cookie được dùng tự động. |
+| Old cookie still accesses API after logout | Logout handler did not run, custom endpoint bypassed `SecurityContextLogoutHandler`, or session store never revoked it. | Inspect `LogoutFilter`, CSRF, repository, then replay old cookie on a fresh request. |
+| `JSESSIONID` cookie still visible in DevTools | Cookie not cleared with matching scope; container lets client retain old ID. | Inspect `Set-Cookie`/`Domain`/`Path`; if APIs already reject the old ID, server revocation may already be sound. |
+| Account page still appears on Back | DOM, cache, SPA state, or service worker holds old data. | Check `Cache-Control` and client state; fire a fresh API call to distinguish cached view from active access. |
+| User logs right back in after logout | Remember-me still active or IdP SSO session never logged out. | Inspect remember-me cookie, persistent tokens, OIDC session, and coordinated logout flow. |
+| "Revoke all devices" leaves one node accepting session | Unshared session/registry, stale cache, or calling `expireNow()` only on another node. | Inspect centralized session repository, registry, routing, and state check timing. |
+| `Clear-Site-Data` header missing | Backend does not perceive request as secure, or writer not attached to logout. | Verify HTTPS, proxy forwarding headers, and actual response from `POST /logout`. |
+| Reactivated with old JWT | JWT not expired and system performs no revocation check. | Add token TTL policy, revoke/denylist/introspection, or switch model as needed. |
+| `POST /logout` returns 403 | Missing or invalid CSRF token. | Verify client submits token; keep CSRF enabled when session cookies are sent automatically. |
 
-## 11. Checklist triển khai trong hệ thống thực
+## 11. Implementation checklist for production systems
 
-Trước khi phát hành cơ chế logout hoặc “đăng xuất khỏi tất cả thiết bị”, xác minh:
+Before shipping logout or "log out of all devices," verify:
 
-1. **Nguồn xác thực:** phân định session server-side, JWT, remember-me và IdP; mỗi nguồn có cách thu hồi riêng.
-2. **Luồng logout:** sử dụng handler phù hợp của Spring Security; request logout được bảo vệ CSRF khi cần; không chỉ redirect.
-3. **Phạm vi thu hồi:** một session hiện tại, một session theo thiết bị, mọi session hay cả refresh token/SSO.
-4. **Lưu trữ session:** repository ở một node hay chia sẻ nhiều node; cách thu hồi có được các node quan sát nhất quán không?
-5. **Cookie:** kiểm tra `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` và hành vi cookie khi phiên mất hiệu lực.
-6. **Dữ liệu client:** dọn state nhạy cảm và cache thích hợp; đánh giá tác động `Clear-Site-Data` tới origin, subdomain, SSO.
-7. **Kiểm thử:** replay session ID/token cũ, đa tab, đa thiết bị, timeout, CSRF, reverse proxy và request đồng thời.
+1. **Authentication sources:** inventory server-side sessions, JWTs, remember-me, and IdPs; each requires its own revocation path.
+2. **Logout flow:** use proper Spring Security handlers; protect logout requests with CSRF where needed; do not merely redirect.
+3. **Revocation scope:** current session, single device session, all sessions, or also refresh tokens/SSO.
+4. **Session storage:** single-node or shared multi-node repository; are revocations observed consistently across all nodes?
+5. **Cookies:** check `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, and cookie behavior once the session becomes invalid.
+6. **Client data:** clear sensitive state and appropriate caches; evaluate `Clear-Site-Data` impact on origin, subdomains, and SSO.
+7. **Testing:** replay old session IDs/tokens, multi-tab, multi-device, timeout, CSRF, reverse proxies, and concurrent requests.
 
-Giới hạn cần nhớ: **thu hồi quyền truy cập trên server** có thể có hiệu lực ngay với các request tiếp theo, nhưng không thể làm nội dung đã tải trước đó tự biến mất khỏi mọi bộ nhớ, tab, ảnh chụp hay thiết bị offline. Cần quản lý cả hai phía để bảo vệ thông tin và bảo đảm người dùng hiểu đúng trạng thái đăng xuất.
+Key takeaway to remember: **server-side access revocation** can take effect immediately for subsequent requests, yet cannot magically erase already-loaded content from every memory buffer, tab, screenshot, or offline device. Manage both sides to protect information and give users an accurate view of their sign-out state.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Handling Logouts (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): logout handler mặc định, cookie cleanup và `Clear-Site-Data`.
-- [Spring Security — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): session invalidation, concurrency, timeout và `SessionRegistry`.
-- [Spring Security — Logout (Reactive)](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html): `SecurityContextServerLogoutHandler` và `WebSessionServerLogoutHandler`.
-- [Spring Session — Redis Configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html): indexed repository, tìm session theo principal và xóa session.
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): mặc định `Cache-Control` và các security headers.
-- [MDN — Clear-Site-Data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data): phạm vi cookie/storage và hỗ trợ theo trình duyệt.
+- [Spring Security — Handling Logouts (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): default logout handlers, cookie cleanup, and `Clear-Site-Data`.
+- [Spring Security — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): session invalidation, concurrency, timeout, and `SessionRegistry`.
+- [Spring Security — Logout (Reactive)](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html): `SecurityContextServerLogoutHandler` and `WebSessionServerLogoutHandler`.
+- [Spring Session — Redis Configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html): indexed repositories, finding sessions by principal, and deleting sessions.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): default `Cache-Control` and security headers.
+- [MDN — Clear-Site-Data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data): cookie/storage scopes and browser support.

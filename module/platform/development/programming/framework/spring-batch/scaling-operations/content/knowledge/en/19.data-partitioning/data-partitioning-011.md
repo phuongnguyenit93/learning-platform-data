@@ -1,37 +1,37 @@
-# Kiểm chứng coverage của partition trong Spring Batch
+# Verifying Partition Coverage in Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **coverage của miền khóa**, **coverage của từng bản ghi** và **tính đúng của output nghiệp vụ**.
-- Định nghĩa yêu cầu “mỗi record trong snapshot thuộc đúng một partition” bằng bất biến toán học.
-- Kiểm tra khoảng nửa mở `[startInclusive, endExclusive)` về biên đầu/cuối, gap, overlap và tính liên tục.
-- Viết SQL PostgreSQL phát hiện record không được giao hoặc được giao nhiều lần, thay vì chỉ so tổng `COUNT(*)`.
-- Xây dựng `Partitioner`, reader `@StepScope` và worker/manager Spring Batch **5.x, Java 17** dựa trên manifest đã chốt.
-- Phân tích ID thưa, hash bucket, khóa ghép, NULL, timestamp, dữ liệu đến muộn và restart.
-- Kiểm thử tính đầy đủ sau crash, retry, remote partitioning và xử lý lại dữ liệu, đồng thời đo bottleneck khi tăng concurrency.
+- Distinguish **key-domain coverage**, **per-record assignment coverage**, and **business output accuracy**.
+- Formulate the requirement "every record in the snapshot belongs to exactly one partition" as mathematical invariants.
+- Validate half-open intervals `[startInclusive, endExclusive)` for outer bounds, gaps, overlaps, and contiguity.
+- Write PostgreSQL queries that detect unassigned or multiply-assigned records instead of merely comparing `COUNT(*)` totals.
+- Build a `Partitioner`, `@StepScope` reader, and Spring Batch **5.x, Java 17** worker/manager setup backed by a frozen manifest.
+- Analyze sparse IDs, hash buckets, composite keys, NULLs, timestamps, late-arriving data, and restarts.
+- Test completeness after crashes, retries, remote partitioning, and reprocessing while measuring bottlenecks as concurrency scales.
 
-## 1. Bài toán: tất cả worker COMPLETED nhưng vẫn thiếu dữ liệu
+## 1. The Problem: Every Worker Is COMPLETED Yet Data Is Still Missing
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, một job nhập tám triệu đơn hàng được chia thành tám partition và chạy qua nhiều thread hoặc nhiều JVM. Cả tám worker đều báo `COMPLETED`, nhưng kiểm toán phát hiện thiếu đơn hàng tại ranh giới hai miền.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, a job importing eight million orders is split into eight partitions running across multiple threads or JVMs. All eight workers report `COMPLETED`, yet an audit discovers missing orders right at the boundary between two slices.
 
-Những lỗi có thể xảy ra:
+Possible causes:
 
-- Manager tạo `P0=[1,100)` và `P1=[101,200)`, nên ID 100 không thuộc worker nào.
-- Manager tạo đúng `[1,100)` và `[100,200)` nhưng worker thứ hai dùng `id > :start`, làm mất ID 100.
-- Hai partition cùng đọc ID 100 nhưng writer `ON CONFLICT DO NOTHING` che mất dấu hiệu đọc trùng.
-- Dữ liệu nguồn thay đổi sau khi manager đo `MAX(id)`, khiến input khi restart không còn giống trước.
-- Paging theo một timestamp không duy nhất khiến một số record bị skip.
-- Writer có skip/filter/retry hoặc transaction lỗi nên dữ liệu được giao đủ nhưng output không đủ.
+- Manager creates `P0=[1,100)` and `P1=[101,200)`, leaving ID 100 assigned to no worker.
+- Manager properly creates `[1,100)` and `[100,200)`, yet the second worker runs `id > :start`, dropping ID 100.
+- Both partitions read ID 100 while the writer's `ON CONFLICT DO NOTHING` masks the duplicate read.
+- Source data mutates after the manager measured `MAX(id)`, shifting inputs upon restart.
+- Paging over a non-unique timestamp skips certain records.
+- The writer hits skips, filters, retries, or transaction failures so inputs were assigned completely while outputs fall short.
 
-**Coverage là yêu cầu tính đúng, không phải hiệu năng.** Hệ thống không thực sự scale thành công khi chạy nhanh hơn nhưng bỏ sót hoặc nhân đôi tác dụng nghiệp vụ.
+**Coverage is a correctness requirement, not a performance feature.** A system has not truly scaled if it runs faster while dropping or duplicating business side effects.
 
 ~~~mermaid
 flowchart TD
-    S["Snapshot bất biến S"] --> M["Partition manifest"]
+    S["Immutable snapshot S"] --> M["Partition manifest"]
     M --> G1["Gate 1: range coverage"]
-    G1 --> G2["Gate 2: assignment đúng từng record"]
+    G1 --> G2["Gate 2: exact per-record assignment"]
     G2 --> W0["Worker 0"]
     G2 --> W1["Worker 1"]
     G2 --> WN["Worker N"]
@@ -39,49 +39,49 @@ flowchart TD
     W1 --> O
     WN --> O
     O --> G3["Gate 3: reconciliation"]
-    G3 --> X{"Đúng dữ liệu?"}
-    X -->|"Có"| OK["Publish kết quả"]
-    X -->|"Không"| FAIL["Chặn publish, điều tra/backfill"]
+    G3 --> X{"Data accurate?"}
+    X -->|"Yes"| OK["Publish results"]
+    X -->|"No"| FAIL["Block publish, investigate/backfill"]
 ~~~
 
-## 2. Ba lớp coverage và những điều mỗi lớp không chứng minh
+## 2. Three Coverage Layers and What Each Does Not Prove
 
-| Lớp | Câu hỏi | Oracle |
+| Layer | Question | Oracle |
 | --- | --- | --- |
-| **Range coverage** | Các khoảng phân vùng có bao phủ đúng miền khóa và không giao nhau? | Biên đầu/cuối, kiểm tra `LAG` và adjacency |
-| **Record assignment coverage** | Mỗi record trong snapshot thực sự thuộc đúng một predicate? | `LEFT JOIN` và `COUNT(partition_name)` theo khóa |
-| **Business output coverage** | Output có đủ các business key, đúng version/payload và side effect? | `EXCEPT`, so sánh version, audit/ledger |
+| **Range coverage** | Do partition intervals cover the exact key domain without intersecting? | Outer bounds, `LAG` check, and adjacency |
+| **Record assignment coverage** | Does every record in the snapshot satisfy strictly one predicate? | `LEFT JOIN` and `COUNT(partition_name)` per key |
+| **Business output coverage** | Does output contain all business keys, right versions/payloads, and side effects? | `EXCEPT`, version comparison, audits/ledgers |
 
-Range có thể đúng trong manifest nhưng SQL worker bị sửa sai. Assignment có thể đúng nhưng worker crash, filter nhầm hoặc writer chưa commit. Bảng đích có đủ key vẫn chưa chứng minh một email hoặc một khoản thanh toán không bị thực hiện hai lần.
+Ranges may look spotless in the manifest while a worker's SQL is coded wrong. Assignments may be exact while a worker crashes, over-filters, or fails to commit. Having all keys in the target table still does not prove an email or payment was not triggered twice.
 
-### Bất biến toán học
+### Mathematical Invariants
 
-Gọi `S` là tập bản ghi của **một snapshot cố định**, `K(r)` là partition key của record `r`, và `belongs(i,r)` là predicate của partition `i`.
-
-~~~text
-assignments(r) = số partition i có belongs(i,r) = true
-
-Coverage:        assignments(r) >= 1 với mọi r thuộc S
-Disjointness:    assignments(r) <= 1 với mọi r thuộc S
-Phân công chính xác: assignments(r) = 1 với mọi r thuộc S
-~~~
-
-Nếu hệ thống chủ động xử lý một record nhiều lần để redundancy, phải thay yêu cầu `assignments(r)=1` bằng **multiplicity contract** và triển khai dedup tương ứng. Với ETL partitioning thông thường, đúng một là bất biến rõ ràng nhất.
-
-### Tổng count bằng nhau vẫn có thể sai
-
-Một snapshot có 100 record. Một record được gán **0** partition, một record được gán **2** partition, 98 record còn lại gán đúng một:
+Let `S` be the record set of **one frozen snapshot**, `K(r)` the partition key of record `r`, and `belongs(i,r)` the predicate of partition `i`.
 
 ~~~text
-Tổng assignment = 1*0 + 1*2 + 98*1 = 100
-Tổng record trong snapshot = 100
+assignments(r) = number of partitions i where belongs(i,r) = true
+
+Coverage:         assignments(r) >= 1 for all r in S
+Disjointness:     assignments(r) <= 1 for all r in S
+Exact assignment: assignments(r) = 1 for all r in S
 ~~~
 
-Hai tổng bằng nhau nhưng vẫn có cả **missing** lẫn **overlap**. Vì vậy `SUM(readCount)` hay tổng các `COUNT(*)` không thể thay thế phép kiểm tra **trên từng business key**.
+If the system intentionally processes a record multiple times for redundancy, replace `assignments(r)=1` with an explicit **multiplicity contract** and corresponding deduplication. For standard ETL partitioning, "exactly one" is the clearest invariant.
 
-## 3. Quy tắc nửa mở và coverage của miền khóa
+### Matching Total Counts Can Still Be Wrong
 
-Chọn một quy ước chung: đầu bao gồm, cuối không bao gồm.
+A snapshot has 100 records. One record gets assigned to **0** partitions, one record gets assigned to **2** partitions, and the remaining 98 get assigned to exactly one:
+
+~~~text
+Total assignments = 1*0 + 1*2 + 98*1 = 100
+Total records in snapshot = 100
+~~~
+
+Both totals match yet both **omissions** and **overlaps** occurred. Hence `SUM(readCount)` or summed `COUNT(*)` values cannot replace **per-business-key** checks.
+
+## 3. Half-Open Interval Rule and Key-Domain Coverage
+
+Adopt one universal convention: inclusive start, exclusive end.
 
 ~~~text
 Global = [1, 1001)
@@ -95,64 +95,64 @@ P3 = [751,1001)
 |------- P0 -------|------ P1 ------|------ P2 ------|------ P3 -----|
 ~~~
 
-SQL của worker:
+Worker SQL:
 
 ~~~sql
 WHERE order_id >= :startInclusive
   AND order_id < :endExclusive;
 ~~~
 
-Gọi các khoảng đã sắp xếp theo đầu là `[s0,e0), ..., [sn,en)`. Điều kiện bao phủ chính xác global `[a,z)`, không gap và không overlap:
+Let start-sorted intervals be `[s0,e0), ..., [sn,en)`. Conditions for exact coverage of global `[a,z)` with no gaps and no overlaps:
 
 ~~~text
 partition_count > 0
 s0 == a
 en == z
-si < ei                   với mọi partition
-ei == s(i+1)              với mọi cặp liền kề
+si < ei                   for every partition
+ei == s(i+1)              for every adjacent pair
 ~~~
 
-Nếu `ei == s(i+1)`, giá trị đúng tại biên **không** nằm ở partition i vì không thỏa `x < ei`, nhưng **nằm** ở partition i+1 vì thỏa `x >= s(i+1)`.
+When `ei == s(i+1)`, the boundary value **is excluded** from partition `i` (fails `x < ei`) and **included** in partition `i+1` (satisfies `x >= s(i+1)`).
 
-| Khoảng của P0 và P1 | Predicate | Record ID 100 |
+| Ranges for P0 and P1 | Predicate | Record ID 100 |
 | --- | --- | --- |
-| `[1,100]` và `[100,200]` | `BETWEEN` hai đầu inclusive | Đọc trùng |
-| `[1,100)` và `[101,200)` | `>= start AND < end` | Bỏ sót |
-| `[1,100)` và `[100,201)` | `>= start AND < end` | Chỉ P1 |
-| `[1,101)` và `[101,201)` | `>= start AND < end` | Chỉ P0 |
+| `[1,100]` and `[100,200]` | `BETWEEN` both ends inclusive | Read twice |
+| `[1,100)` and `[101,200)` | `>= start AND < end` | Missed |
+| `[1,100)` and `[100,201)` | `>= start AND < end` | P1 only |
+| `[1,101)` and `[101,201)` | `>= start AND < end` | P0 only |
 
-Tránh dùng `BETWEEN :start AND :endExclusive` vì `BETWEEN` bao gồm cả hai đầu. Với timestamp, không trừ một mili-giây để giả lập cuối ngày; các DB có độ chính xác timestamp khác nhau.
+Avoid `BETWEEN :start AND :endExclusive` because `BETWEEN` includes both endpoints. For timestamps, never subtract one millisecond to fake an end-of-day bound; databases vary in timestamp precision.
 
-**ID thưa không phải gap của partition.** Nếu nguồn có ID `1,2,7,9,100,101` thì một interval `[10,50)` không chứa record vẫn có thể đúng về mặt coverage miền khóa.
+**Sparse IDs are not partition gaps.** If the source has IDs `1,2,7,9,100,101`, an interval `[10,50)` containing zero records is still valid key-domain coverage.
 
-## 4. Snapshot phải ổn định trước khi kiểm chứng
+## 4. The Snapshot Must Stabilize Before Verification
 
-Nếu bảng nguồn vẫn nhận insert/update/delete, việc “mỗi record được xử lý đúng một lần” chưa có nghĩa vì **tập record cần xử lý** chưa cố định.
+If the source table still accepts inserts, updates, or deletes, "each record processed once" is ill-defined because **the set of target records** is not frozen.
 
-Một contract snapshot cần có:
+A snapshot contract must specify:
 
-1. **Membership:** danh sách business key thuộc run.
-2. **Version/content:** giá trị record phải đọc ở phiên bản nào.
-3. **Identity:** `snapshotId` ổn định, dùng làm identifying `JobParameter`.
-4. **Ordering:** sort key duy nhất cho paging/checkpoint.
-5. **Availability:** worker mới ở JVM khác vẫn đọc được nguồn.
-6. **Retention:** snapshot còn tồn tại khi retry/restart và đối soát.
-7. **Immutability:** một snapshot `READY` không bị sửa để “bổ sung” record đến muộn.
+1. **Membership:** the set of business keys belonging to the run.
+2. **Version/content:** which version of record values must be read.
+3. **Identity:** a stable `snapshotId`, used as an identifying `JobParameter`.
+4. **Ordering:** a unique sort key for paging and checkpoints.
+5. **Availability:** replacement workers on other JVMs can still read the source.
+6. **Retention:** the snapshot stays alive through retries, restarts, and reconciliation.
+7. **Immutability:** a `READY` snapshot is never mutated to "slip in" late records.
 
-`MAX(id)` là high-watermark, không tự tạo một database point-in-time snapshot: transaction có ID nhỏ có thể commit muộn, record cũ có thể bị xóa hoặc update. Một transaction `REPEATABLE READ` ở manager cũng không mặc định được chia sẻ qua các connection/worker transaction khác.
+`MAX(id)` is a high-watermark, not a database point-in-time snapshot: lower-ID transactions can commit late, and older records can be deleted or updated. Nor does a `REPEATABLE READ` transaction on the manager automatically share across separate worker connections/transactions.
 
 ~~~mermaid
 flowchart LR
-    A["Source mutable"] --> B["Capture snapshot BUILDING"]
-    B --> C["Chốt membership, version và manifest"]
-    C --> V["Kiểm chứng coverage"]
-    V --> R["Công bố READY"]
-    R --> P["Manager phân công workers"]
+    A["Mutable source"] --> B["Capture snapshot BUILDING"]
+    B --> C["Freeze membership, versions, and manifest"]
+    C --> V["Verify coverage"]
+    V --> R["Publish READY"]
+    R --> P["Manager dispatches workers"]
 ~~~
 
-Nếu snapshot được materialize bằng nhiều transaction hoặc object storage, chỉ công bố READY **sau khi** dữ liệu và manifest được kiểm tra. Việc worker nhìn thấy snapshot đang BUILDING có thể dẫn tới job thành công giả.
+If a snapshot is materialized across multiple transactions or object storage, publish `READY` **only after** both data and manifest are verified. Allowing workers to read a `BUILDING` snapshot leads to silent false-success runs.
 
-## 5. PostgreSQL schema minh họa
+## 5. Illustrative PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE batch_input_snapshot (
@@ -198,15 +198,15 @@ CREATE TABLE batch_output_order (
 );
 ~~~
 
-`batch_input_order` là nguồn snapshot vật lý có key `(snapshot_id,order_id)`; `batch_partition_manifest` chứa ranh giới và expected count, còn `batch_output_order` lưu kết quả business. Không đưa toàn bộ item vào `ExecutionContext`: worker chỉ cần `snapshotId`, `startInclusive`, `endExclusive` và state checkpoint.
+`batch_input_order` is the materialized snapshot keyed by `(snapshot_id,order_id)`; `batch_partition_manifest` holds bounds and expected counts, while `batch_output_order` stores business results. Never dump full items into `ExecutionContext`: workers only need `snapshotId`, `startInclusive`, `endExclusive`, and checkpoint state.
 
-Schema chưa tự bảo đảm không overlap giữa **hai hàng khác nhau** của manifest. Constraint `CHECK(start < end)` chỉ xác nhận một range không rỗng. Cần thêm gate validation và immutability policy.
+The schema alone does not prevent overlaps across **two distinct rows** of the manifest. `CHECK(start < end)` only verifies a single range is non-empty. Add validation gates and immutability policies.
 
-### Ví dụ dữ liệu thưa
+### Sparse Data Example
 
 ~~~text
 snapshotId = snap-20261125
-ID: 1,2,3,4,7,9,10,11,15,19
+IDs: 1,2,3,4,7,9,10,11,15,19
 Global range = [1,20)
 
 P0 = [1,7)    -> 1,2,3,4       expectedCount = 4
@@ -216,11 +216,11 @@ P2 = [12,20)  -> 15,19         expectedCount = 2
 snapshot.expected_count = 10
 ~~~
 
-Độ rộng các range là 6, 5, 8 nhưng số record thực là 4, 4, 2. Không tính expected count bằng `end-start` khi ID thưa.
+Range widths are 6, 5, and 8 while actual record counts are 4, 4, and 2. Never compute `expectedCount` as `end - start` when IDs are sparse.
 
-## 6. Gate 1: kiểm tra gap, overlap và global extent bằng SQL
+## 6. Gate 1: Checking Gaps, Overlaps, and Global Extent in SQL
 
-### 6.1. Hai interval liên tiếp có nối đúng không?
+### 6.1. Do Consecutive Intervals Connect Cleanly?
 
 ~~~sql
 WITH ordered AS (
@@ -244,9 +244,9 @@ WHERE previous_end IS NOT NULL
   AND start_inclusive <> previous_end;
 ~~~
 
-Kỳ vọng **0 hàng**. Tuy nhiên, query này **chưa** kiểm tra biên đầu/cuối toàn miền.
+Expect **0 rows**. Note that this query does **not** verify the global leading/trailing bounds.
 
-### 6.2. Kiểm tra biên ngoài cùng
+### 6.2. Checking Outer Boundaries
 
 ~~~sql
 WITH extent AS (
@@ -268,7 +268,7 @@ CROSS JOIN extent e
 WHERE s.snapshot_id = :snapshotId;
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 actual_first == expected_first
@@ -276,13 +276,13 @@ actual_end   == expected_end
 partition_count > 0
 ~~~
 
-Phải kết hợp kiểm tra **adjacency + extent + nonempty range**. Hai khoảng `[2,10),[10,19)` nối nhau nhưng không bao phủ global `[1,20)`. Hai khoảng `[1,10),[11,20)` có biên ngoài khớp nhưng thiếu khoảng `[10,11)`.
+Always combine **adjacency + extent + non-empty range** checks. `[2,10),[10,19)` are contiguous yet fail to cover global `[1,20)`. `[1,10),[11,20)` match outer bounds yet miss `[10,11)`.
 
-Nếu snapshot thực sự rỗng, cần policy no-op hoặc nhánh step riêng được kiểm thử; không tự giả định mọi partition handler hoạt động như mong muốn khi partitioner trả map rỗng.
+If a snapshot is genuinely empty, use a tested no-op policy or dedicated step branch; never assume every partition handler behaves as desired when `Partitioner` returns an empty map.
 
-## 7. Gate 2: mỗi bản ghi có đúng một assignment
+## 7. Gate 2: Every Record Has Exactly One Assignment
 
-### 7.1. Đếm assignment trên từng business key
+### 7.1. Counting Assignments per Business Key
 
 ~~~sql
 WITH assigned AS (
@@ -305,11 +305,11 @@ SELECT
 FROM assigned;
 ~~~
 
-Kỳ vọng `missing=0`, `overlap=0` và `exactly_one=total_input`.
+Expect `missing=0`, `overlap=0`, and `exactly_one=total_input`.
 
-**Dùng LEFT JOIN là bắt buộc cho bài toán này:** `INNER JOIN` loại record không được gán partition **trước khi đếm**, khiến phần thiếu không xuất hiện.
+**`LEFT JOIN` is mandatory here:** an `INNER JOIN` drops unassigned records **before counting**, hiding missing records.
 
-### 7.2. Lấy tối đa 100 ID lỗi để điều tra
+### 7.2. Fetching Up to 100 Failing IDs for Investigation
 
 ~~~sql
 WITH assigned AS (
@@ -331,9 +331,9 @@ ORDER BY order_id
 LIMIT 100;
 ~~~
 
-Giới hạn 100 chỉ để tránh xuất quá nhiều dữ liệu điều tra, **không** phải phép chứng minh rằng số lỗi ≤100.
+The limit of 100 merely caps investigation output—it does **not** prove total defects are `≤ 100`.
 
-### 7.3. Đối chiếu expected count từng partition
+### 7.3. Reconciling `expected_count` per Partition
 
 ~~~sql
 SELECT
@@ -350,15 +350,15 @@ GROUP BY p.partition_name, p.expected_count
 HAVING COUNT(s.order_id) <> p.expected_count;
 ~~~
 
-Kỳ vọng **0 hàng**, nhưng count vẫn có thể được ghi sai từ đầu hoặc hai lỗi thiếu/trùng triệt tiêu nhau. Kết hợp với kiểm tra record-level để có bằng chứng tốt hơn.
+Expect **0 rows**, though counts could still have been recorded wrongly upfront or had omissions and overlaps cancel out. Pair with record-level checks for stronger proof.
 
-## 8. Gate 3: đối soát kết quả nghiệp vụ
+## 8. Gate 3: Reconciling Business Output
 
-Một partition có thể nhận đúng input nhưng reader/processor/writer vẫn gây thiếu output. Sau khi worker chạy xong và trước khi công bố kết quả, phải xác định tập output **mong đợi theo nghiệp vụ**.
+Partitions can receive exact inputs while a reader, processor, or writer still causes missing outputs. Once workers finish and before publishing results, verify against the **business-expected output set**.
 
-Với ví dụ **copy nguyên snapshot** sang bảng `batch_output_order`:
+For our **exact snapshot copy** into `batch_output_order`:
 
-### 8.1. Khóa bị thiếu ở đích
+### 8.1. Keys Missing at the Sink
 
 ~~~sql
 SELECT order_id
@@ -370,7 +370,7 @@ FROM batch_output_order
 WHERE snapshot_id = :snapshotId;
 ~~~
 
-### 8.2. Khóa thừa ở đích
+### 8.2. Extra Keys at the Sink
 
 ~~~sql
 SELECT order_id
@@ -382,7 +382,7 @@ FROM batch_input_order
 WHERE snapshot_id = :snapshotId;
 ~~~
 
-### 8.3. Đúng khóa nhưng sai version/payload
+### 8.3. Matching Key with Wrong Version/Payload
 
 ~~~sql
 SELECT s.order_id
@@ -397,37 +397,37 @@ WHERE s.snapshot_id = :snapshotId
   );
 ~~~
 
-Cả ba truy vấn phải trả **0 hàng** nếu job chỉ copy nguyên đầu vào. Nếu processor có filter hoặc transform hợp lệ, xác định **expected output set** theo business rule, không mặc định `outputCount=inputCount`.
+All three queries must return **0 rows** when the job performs an exact copy. If a valid processor filters or transforms records, define the **expected output set** per business rules instead of assuming `outputCount=inputCount`.
 
-### Đếm và checksum có giới hạn
+### Counts and Checksums Have Limits
 
-Một record bị thiếu và một record thừa có thể khiến tổng count vẫn bằng nhau. Một checksum cộng các giá trị ID cũng có thể trùng khi các sai sót triệt tiêu nhau; mọi checksum hữu hạn đều có xác suất collision. Checksum mạnh có ích cho khoanh vùng, nhưng không nên xem là bằng chứng tuyệt đối của các hiệu ứng nghiệp vụ.
+One missing record and one extra record leave total counts equal. Even summing ID values into a checksum can collide when errors cancel out; every finite checksum carries collision probability. Strong checksums help narrow down issues, yet should not be treated as absolute proof of business side effects.
 
-`EXCEPT` của SQL có semantics **tập hợp**. Nếu một business key được phép xuất hiện nhiều lần trong source và multiplicity quan trọng, cân nhắc `EXCEPT ALL`, nhóm theo `(businessKey, occurrenceId)` hoặc ledger sự kiện có định danh duy nhất. Schema ví dụ đã có primary key `(snapshot_id,order_id)` để tránh nhập nhằng.
+SQL's `EXCEPT` has **set** semantics. When a business key may appear multiple times in the source and multiplicity matters, consider `EXCEPT ALL`, grouping by `(businessKey, occurrenceId)`, or an event ledger with unique IDs. Our example schema enforces primary key `(snapshot_id,order_id)` to avoid ambiguity.
 
-### Cần kiểm tra cả side effect
+### Check Side Effects Too
 
-Một bảng đích có primary key không phát hiện được hai email đã gửi, hai lần cộng điểm hay hai lần gọi API thanh toán. Khi writer tạo side effect bên ngoài transaction, cần operation ledger, transactional outbox/inbox hoặc cơ chế idempotency/reconciliation riêng.
+A target table with a primary key will not detect two sent emails, double reward points, or duplicate payment API calls. When writers trigger side effects outside the DB transaction, use an operation ledger, transactional outbox/inbox, or dedicated idempotency and reconciliation checks.
 
-## 9. Không phải mọi partition đều là khoảng ID
+## 9. Not Every Partition Is an ID Range
 
-### 9.1. Hash bucket
+### 9.1. Hash Buckets
 
-Với hash partitioning, một bản ghi được gán theo hàm ổn định:
+With hash partitioning, records are assigned via a deterministic function:
 
 ~~~text
 bucket = floorMod(stableHash(businessKey), bucketCount)
 ~~~
 
-Bất biến cần chứng minh:
+Invariants to prove:
 
 1. `bucketCount > 0`.
-2. Với mỗi record, kết quả bucket luôn nằm trong `[0,bucketCount)`.
-3. Mỗi bucket được khai báo đúng một lần trong manifest.
-4. Java, database và worker dùng **cùng hash algorithm/encoding/seed**.
-5. `bucketCount` và mapping không thay đổi trong những lần restart của cùng `JobInstance`.
+2. For every record, the bucket always lies in `[0,bucketCount)`.
+3. Every bucket is declared exactly once in the manifest.
+4. Java, database, and workers share **the exact same hash algorithm, encoding, and seed**.
+5. `bucketCount` and mappings never change across restarts of the same `JobInstance`.
 
-Với ID số nguyên, ví dụ SQL PostgreSQL:
+For integer IDs, PostgreSQL SQL example:
 
 ~~~sql
 SELECT order_id
@@ -437,15 +437,15 @@ WHERE snapshot_id = :snapshotId
       = :bucketIndex;
 ~~~
 
-Biểu thức normalize kết quả cho ID âm khi `bucketCount > 0`. Nếu Java dùng `Math.floorMod(orderId, bucketCount)`, cần test đối chiếu kết quả với SQL cho các biên và kiểu dữ liệu. Không tự cho rằng `String.hashCode()` của Java bằng một hàm hash của PostgreSQL.
+This expression normalizes results for negative IDs when `bucketCount > 0`. If Java uses `Math.floorMod(orderId, bucketCount)`, test it against SQL across edge values and types. Never assume Java's `String.hashCode()` matches a PostgreSQL hash function.
 
-Hash coverage không thể kiểm tra bằng `LAG(endExclusive)`. Hãy tạo bảng bucket manifest và `LEFT JOIN` mỗi record với bucket tương ứng rồi đếm số match =0,1,>1 như mục 7.
+Hash coverage cannot be checked with `LAG(endExclusive)`. Create a bucket manifest table and `LEFT JOIN` every record to its matching bucket, counting `=0`, `=1`, and `>1` matches as in section 7.
 
-### 9.2. Khóa ghép
+### 9.2. Composite Keys
 
-Snapshot có khóa `(tenant_id,order_id)`, hai tenant A/B đều có order ID 42. Nếu nhóm coverage chỉ theo `order_id` sẽ gộp nhầm hai business record.
+A snapshot keyed by `(tenant_id,order_id)` has order ID 42 in both tenant A and tenant B. Grouping coverage checks solely by `order_id` conflates two distinct business records.
 
-Có thể phân vùng theo tuple trong PostgreSQL:
+You can range-partition by tuple in PostgreSQL:
 
 ~~~sql
 SELECT tenant_id, order_id, payload
@@ -456,31 +456,31 @@ WHERE snapshot_id = :snapshotId
 ORDER BY tenant_id, order_id;
 ~~~
 
-Mọi thành phần trong tuple phải có kiểu, collation và quy tắc NULL đồng nhất giữa manager, worker và validator. Tên tenant có thể phân biệt chữ hoa/thường theo collation; đổi collation hoặc Unicode normalization có thể đổi coverage dù code trông không thay đổi.
+All tuple components must share identical types, collations, and NULL rules across manager, workers, and validator. Tenant names can vary in case sensitivity by collation; changing collation or Unicode normalization shifts coverage even when Java code looks untouched.
 
-### 9.3. Partition key NULL
+### 9.3. NULL Partition Keys
 
-Predicate `key >= start AND key < end` không chọn hàng có `key IS NULL`. Nếu nguồn cho phép NULL, hãy chọn **một** chính sách:
+The predicate `key >= start AND key < end` excludes rows where `key IS NULL`. If the source permits NULLs, choose **one** explicit policy:
 
-- Reject record và báo lỗi dữ liệu trước READY.
-- Tạo partition riêng có predicate `key IS NULL`.
-- Chuẩn hóa sentinel không va chạm dữ liệu thật, với contract thống nhất trên mọi process.
+- Reject such records and fail data validation before `READY`.
+- Carve out a dedicated partition with predicate `key IS NULL`.
+- Normalize to a non-colliding sentinel value with a uniform contract across all processes.
 
-Không để Java fallback NULL thành 0 còn SQL validator giữ NULL, vì các record sẽ biến mất khỏi một trong hai góc nhìn.
+Never let Java coerce NULL to 0 while the SQL validator leaves it NULL—those records vanish from one of the two views.
 
-### 9.4. ID thưa, số âm và giới hạn long
+### 9.4. Sparse IDs, Negatives, and `long` Limits
 
-Miền `[-20,100)` hợp lệ nếu business key cho phép ID âm; không hardcode `id >= 0` vô cớ. Độ rộng range không tương đương số lượng record có mặt.
+`[-20,100)` is valid if business keys allow negative IDs; never hardcode `id >= 0` arbitrarily. Range width does not equal actual record count.
 
-Nếu ID bằng `Long.MAX_VALUE`, phép tính `endExclusive = maxId + 1` sẽ overflow. Có thể dùng kiểu `NUMERIC/BigInteger` cho boundary, một partition cuối có upper-inclusive được định nghĩa riêng hoặc một mô hình khác; không âm thầm dùng signed `long` để biểu diễn exclusive end không tồn tại.
+If an ID equals `Long.MAX_VALUE`, `endExclusive = maxId + 1` overflows. Use `NUMERIC`/`BigInteger` for bounds, an explicitly defined upper-inclusive final partition, or another model—never silently use signed `long` to represent a non-existent exclusive end.
 
-Đối với snapshot rỗng, có thể chọn nhánh no-op sau bước kiểm tra input hoặc một partition no-op với contract đã test. Đừng mặc định mọi partition handler xử lý map rỗng giống nhau.
+For empty snapshots, take a no-op branch after input checks or use a tested no-op partition contract. Never assume every partition handler handles an empty map identically.
 
-## 10. Thời gian: coverage theo cửa sổ chưa đủ nếu event đến muộn
+## 10. Time: Window Coverage Alone Is Not Enough When Events Arrive Late
 
-Với sự kiện theo ngày, dùng khoảng **đầu bao gồm, cuối không bao gồm**, cùng múi giờ business đã quy định.
+For daily events, use **lower-inclusive, upper-exclusive** bounds in the agreed business timezone.
 
-Ví dụ cửa sổ ngày **2026-11-25 tại Việt Nam**:
+Example window for **2026-11-25 in Vietnam**:
 
 ~~~text
 Local: [2026-11-25T00:00:00+07:00, 2026-11-26T00:00:00+07:00)
@@ -498,9 +498,9 @@ WHERE snapshot_id = :snapshotId
 ORDER BY event_at, event_id;
 ~~~
 
-Không dùng `BETWEEN` với mốc đầu ngày kế tiếp nếu hai cửa sổ liền kề; event tại đúng 00:00 có thể được đọc trùng. Không tự lấy `23:59:59.999` để giả lập cuối ngày: độ chính xác có thể là microsecond hoặc nanosecond.
+Never use `BETWEEN` with the start of the next day for adjacent windows; events at exact midnight would be read twice. Never hardcode `23:59:59.999` for end-of-day: precision may be microseconds or nanoseconds.
 
-Java 17 tính mốc theo `ZoneId`:
+Java 17 calculating bounds by `ZoneId`:
 
 ~~~java
 import java.time.Instant;
@@ -517,35 +517,35 @@ static TimeWindow businessDay(LocalDate day, ZoneId zone) {
 }
 ~~~
 
-Ở những múi giờ có DST, một ngày địa phương có thể không dài đúng 24 giờ. Tính `to` bằng đầu ngày kế tiếp tại `ZoneId` đó, không mặc định `from.plus(24h)`.
+In DST timezones, local days are not always 24 hours. Always compute `to` as the start of the next calendar day in that `ZoneId`, never `from.plus(24h)`.
 
-### Các event cùng timestamp và checkpoint
+### Events with Identical Timestamps and Checkpoints
 
-Nếu reader paging chỉ dùng:
+If a paging reader uses only:
 
 ~~~sql
 WHERE event_at > :lastEventAt
 ORDER BY event_at
 ~~~
 
-nó có thể bỏ sót những event khác có **cùng event_at** với item cuối trang trước. Dùng khóa sắp xếp duy nhất như `(event_at,event_id)`:
+it drops other events sharing the **same `event_at`** as the previous page's last item. Use a unique composite sort key such as `(event_at,event_id)`:
 
 ~~~sql
 WHERE (event_at,event_id) > (:lastEventAt,:lastEventId)
 ORDER BY event_at,event_id
 ~~~
 
-Watermark checkpoint phải tương ứng **item cuối đã commit**, không chỉ item vừa đọc trước khi transaction rollback.
+The watermark checkpoint must reflect **the last committed item**, not merely the last item read before a transaction rollback.
 
-### Event time khác ingest time
+### Event Time Differs from Ingest Time
 
-Một event xảy ra lúc 00:59:59 nhưng tới hệ thống lúc 01:02. Nếu snapshot của `[00:00,01:00)` đã chốt lúc 01:00, nó **không nằm trong snapshot**, dù range timestamp đúng.
+An event occurred at 00:59:59 but reached the system at 01:02. If the `[00:00,01:00)` snapshot sealed at 01:00, that event **is not in the snapshot**, even though its timestamp matches the range.
 
-Nghiệp vụ cần chọn allowed lateness/watermark, grace period, delta-backfill hoặc reprocess window. Không tự thêm event đến muộn vào snapshot `READY` có checkpoint đang được restart.
+Business rules must pick allowed lateness/watermarks, grace periods, delta backfills, or window recomputation. Never inject late events into a `READY` snapshot whose checkpoints are actively restarting.
 
-## 11. Java: Partitioner đọc immutable manifest và fail-fast
+## 11. Java: Partitioner Reading Immutable Manifests and Failing Fast
 
-Ví dụ sau dành cho **Spring Batch 5.x, Java 17**, dùng bảng mục 5. Nó kiểm tra trạng thái READY, biên đầu/cuối, adjacency, expected count và uniqueness của tên partition; chỉ tạo `ExecutionContext` chứa dữ liệu nhỏ cho từng worker.
+The following **Spring Batch 5.x, Java 17** example uses the schema from section 5. It verifies `READY` status, outer bounds, adjacency, expected counts, and partition name uniqueness, placing only small scalar values into each worker's `ExecutionContext`.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -661,15 +661,15 @@ public final class VerifiedManifestPartitioner implements Partitioner {
 }
 ~~~
 
-**Đã kiểm tra:** snapshot READY, tập range không rỗng, biên đầu đúng, các range nối tiếp, biên cuối đúng, expected count tổng khớp và partition name không trùng.
+**Verified:** snapshot `READY`, non-empty range list, valid leading bound, contiguous ranges, valid trailing bound, matching total expected count, and unique partition names.
 
-**Chưa kiểm tra:** expected count có lấy từ đúng input không; worker có SQL đúng không; snapshot có thật sự bất biến sau READY không; output có đầy đủ không. Vì vậy phải giữ SQL gate mục 6–8 và business reconciliation.
+**Not yet verified:** whether `expectedCount` matched real inputs, whether worker SQL uses exact predicates, whether the snapshot remained immutable after `READY`, or whether outputs are complete. Keep the SQL gates from sections 6–8 and business reconciliation.
 
-`gridSize` trong code chỉ được kiểm tra là số dương; **số partition lấy từ manifest** và không được tạo lại chỉ vì số worker thay đổi. Đây là lựa chọn có chủ đích để giữ mapping khi restart.
+`gridSize` is only checked to be positive; **partition count comes from the manifest** and is never regenerated simply because worker count changes. This intentionally preserves mappings across restarts.
 
-## 12. Java: reader @StepScope gắn đúng miền dữ liệu
+## 12. Java: @StepScope Reader Bound to the Exact Data Slice
 
-Mỗi worker partition có một `StepExecution` và `ExecutionContext` riêng. Bean reader được tạo trong `@StepScope` sẽ bind thông số được manager giao.
+Each worker partition gets its own `StepExecution` and `ExecutionContext`. A `@StepScope` reader bean binds the parameters assigned by the manager.
 
 ~~~java
 import javax.sql.DataSource;
@@ -733,17 +733,17 @@ class CoverageReaderConfiguration {
 }
 ~~~
 
-- `@StepScope` tạo reader theo `StepExecution`, không phải tự động theo mọi Java thread. Trong local/remote partitioning, mỗi partition có step execution riêng.
-- `ORDER BY order_id` là một thứ tự duy nhất vì PK `(snapshot_id,order_id)` của schema.
-- `.saveState(true)` cho phép `JdbcCursorItemReader` lưu tiến độ qua `ItemStream`, khi Step quản lý đúng lifecycle `open/update/close`.
-- Không tự tính lại `MAX(order_id)` trong reader, không đổi `startInclusive/endExclusive` để “căn chỉnh”.
-- Dùng bind parameters thay vì ghép boundary từ message vào SQL.
+- `@StepScope` scopes readers per `StepExecution`, not automatically per Java thread. In local/remote partitioning, each partition owns a separate step execution.
+- `ORDER BY order_id` defines a unique order via schema PK `(snapshot_id,order_id)`.
+- `.saveState(true)` enables `JdbcCursorItemReader` to persist progress via `ItemStream` when the Step manages `open/update/close` lifecycles properly.
+- Never recompute `MAX(order_id)` inside the reader or tweak `startInclusive/endExclusive` to "align" bounds.
+- Use bind parameters instead of concatenating message bounds into SQL.
 
-Nếu bạn tự triển khai multi-threaded step với nhiều thread trong **cùng `StepExecution`**, `@StepScope` không tự tạo nhiều cursor độc lập; cần phân tích thread safety riêng.
+If you configure a multi-threaded step running multiple threads inside **the same `StepExecution`**, `@StepScope` does not create separate independent cursors; analyze thread safety separately.
 
-## 13. Spring Batch worker, writer và manager step
+## 13. Spring Batch Worker, Writer, and Manager Step
 
-Wiring local partitioning minh họa Spring Batch 5.x:
+Illustrative Spring Batch 5.x local partitioning wiring:
 
 ~~~java
 import org.springframework.batch.core.Job;
@@ -855,56 +855,56 @@ class CoverageJobConfiguration {
 }
 ~~~
 
-Ví dụ dùng các class từ mục 11–12 và giả định ứng dụng đã cấu hình `JobRepository`, `JdbcTemplate`, `DataSource`, `PlatformTransactionManager`, cũng như identifying `JobParameter snapshotId` trỏ tới snapshot READY.
+This example uses the classes from sections 11–12 and assumes the application configures `JobRepository`, `JdbcTemplate`, `DataSource`, `PlatformTransactionManager`, and an identifying `JobParameter snapshotId` pointing to a `READY` snapshot.
 
-Writer dùng `UPSERT` để replay cùng record snapshot giữ **trạng thái cuối** nhất quán. Điều đó không tự bảo đảm email/API/event side effect là idempotent; cần ledger, idempotency key hoặc outbox nếu chúng tồn tại.
+The writer uses `UPSERT` so replaying the same snapshot record preserves consistent **final state**. That does not make email/API/event side effects automatically idempotent; use a ledger, idempotency keys, or an outbox if those exist.
 
-### gridSize khác số worker thực
+### `gridSize` Differs from Actual Worker Count
 
-`gridSize(4)` là hint đối với partitioner/handler; `ThreadPoolTaskExecutor` đang cho tối đa bốn worker threads. Nếu manifest có 20 range, code partitioner vẫn trả 20; executor có thể xử lý lần lượt nhiều wave. **Không tăng số partition chỉ để tăng thread**, và đừng tái tạo partition name/range khi restart chỉ vì thay số pod.
+`gridSize(4)` is a hint to the partitioner/handler; `ThreadPoolTaskExecutor` runs up to four worker threads. If the manifest holds 20 ranges, the partitioner still emits 20; the executor runs them across multiple waves. **Never add partitions just to match threads**, and never regenerate partition names or ranges on restart just because pod counts changed.
 
-## 14. Restart: coverage phải còn đúng sau nhiều attempt
+## 14. Restarts: Coverage Must Still Hold Across Multiple Attempts
 
-Một `JobInstance` có thể có nhiều `JobExecution` khi restart. Mỗi worker partition có `StepExecutionContext` và checkpoint riêng.
+One `JobInstance` can span multiple `JobExecution`s across restarts. Each worker partition owns its own `StepExecutionContext` and checkpoint.
 
 ~~~text
-Snapshot S: IDs 1..1000 (đã chốt)
+Snapshot S: IDs 1..1000 (frozen)
 P0 [1,251)     COMPLETED
-P1 [251,501)   FAILED sau nhiều chunk đã commit
+P1 [251,501)   FAILED after multiple committed chunks
 P2 [501,751)   COMPLETED
-P3 [751,1001)  worker chết giữa chunk
+P3 [751,1001)  worker died mid-chunk
 
-Restart cùng JobInstance:
-- P0/P2 thường được bỏ qua theo restart policy.
-- P1/P3 cần khôi phục từ state/checkpoint thích hợp.
-- Tên partition, snapshot và boundaries không đổi.
+Restarting the same JobInstance:
+- P0/P2 are normally skipped per restart policy.
+- P1/P3 recover from valid state/checkpoints.
+- Partition names, snapshot, and boundaries stay unchanged.
 ~~~
 
-### Các bất biến phục hồi
+### Recovery Invariants
 
-1. `snapshotId` vẫn trỏ đúng tập input đã chốt, không đổi version.
-2. Tên partition và `[startInclusive,endExclusive)` giữ nguyên.
-3. Reader `ItemStream` dùng sort key duy nhất và checkpoint đã persist.
-4. Chunk chưa commit có thể được đọc/ghi lại.
-5. Nếu business DB commit nhưng metadata `JobRepository` chưa cập nhật, writer phải **idempotent**.
-6. Không cho worker cũ tiếp tục ghi song song với worker mới sau timeout nếu business effect không an toàn.
-7. Nếu thay identifying `run.id` để tạo `JobInstance` mới, đó là **reprocess**, không phải restart dùng checkpoint cũ.
+1. `snapshotId` still points to the exact frozen input set without version drift.
+2. Partition names and `[startInclusive,endExclusive)` remain unchanged.
+3. `ItemStream` readers use a unique sort key and persisted checkpoints.
+4. Uncommitted chunks may be re-read and rewritten.
+5. If the business DB commits while `JobRepository` metadata has not updated yet, the writer must be **idempotent**.
+6. Never allow an old worker to keep writing alongside a replacement worker after timeout if business effects are unsafe.
+7. Changing an identifying `run.id` to launch a new `JobInstance` is a **reprocess**, not a checkpointed restart.
 
-### readCount và writeCount không phải oracle tuyệt đối
+### `readCount` and `writeCount` Are Not Absolute Oracles
 
-`readCount` có thể khác `writeCount` vì filter/skip/retry, và `writeCount` không phải số hàng cuối cùng bị đổi trong DB khi dùng upsert. Một partition `COMPLETED` vẫn có thể đã đọc sai predicate. Coverage cuối cùng cần dựa vào **immutable snapshot và business reconciliation**, không dựa duy nhất vào status của metadata.
+`readCount` can differ from `writeCount` due to filters, skips, or retries, and `writeCount` does not equal final affected DB rows when using upserts. A `COMPLETED` partition could still have read with a buggy predicate. Final coverage proof rests on **immutable snapshots and business reconciliation**, not solely metadata status.
 
-### Remote partitioning và remote chunking
+### Remote Partitioning and Remote Chunking
 
-Với remote partitioning, manager gửi yêu cầu gắn `StepExecution` qua middleware, worker ở JVM khác đọc partition và cập nhật state qua repository/protocol tương ứng. Message reply có thể thất lạc dù worker đã commit. Cần kiểm tra metadata, owner và writer idempotency, tránh giao lại gây side effect trùng.
+In remote partitioning, the manager dispatches `StepExecution` requests over middleware while workers in other JVMs read partitions and update state via the shared repository/protocol. Replies can be lost even after workers commit. Check metadata, ownership, and writer idempotency to avoid duplicate side effects on reassignment.
 
-Với remote chunking, manager thường sở hữu reader và gửi item chunks cho worker; không áp dụng nguyên xi giả định mỗi worker có reader theo partition. Tuy nhiên, **coverage của input snapshot**, checkpoint và business-output reconciliation vẫn cần thiết.
+In remote chunking, the manager typically owns the reader and ships item chunks to workers; the "each worker owns a partition reader" model does not apply directly. Still, **input snapshot coverage**, checkpoints, and business-output reconciliation remain mandatory.
 
-## 15. Kiểm thử tự động các bất biến của manifest
+## 15. Automated Testing of Manifest Invariants
 
-Một lỗi off-by-one có thể không xuất hiện trên dataset lớn vì thiếu đúng record ở biên; kiểm thử chỉ dùng dữ liệu ngẫu nhiên rất dễ bỏ qua nó. Nên có **fixture biên cố định** và test invariant cho nhiều miền khác nhau.
+An off-by-one bug can hide on huge random datasets if no record sits right on the boundary; purely random test data easily misses it. Always combine **fixed boundary fixtures** with invariant tests across diverse domains.
 
-Tốt nhất nên tách validator khỏi JDBC để kiểm thử như một pure function. Ví dụ:
+Isolate the validator from JDBC so it can be unit-tested as a pure function. Example:
 
 ~~~java
 import java.util.List;
@@ -926,7 +926,7 @@ final class CoverageInvariant {
 
         long nextStart = globalStart;
 
-        // Caller sắp xếp theo startInclusive.
+        // Caller sorts by startInclusive.
         for (Range range : sortedRanges) {
             if (range == null
                     || range.startInclusive() != nextStart
@@ -945,9 +945,9 @@ final class CoverageInvariant {
 }
 ~~~
 
-Đoạn này **chỉ kiểm tra các khoảng** đã sắp xếp, không biết các record nguồn thuộc khoảng nào. Nó cũng không xác thực bản ghi output, nên không thay thế SQL gate.
+This snippet **checks only the sorted intervals** without knowing which source records fall inside them, nor does it validate output records—so it never replaces the SQL gates.
 
-### JUnit 5 kiểm tra cả gap, overlap và thiếu biên
+### JUnit 5 Checking Gaps, Overlaps, and Missing Bounds
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1022,20 +1022,20 @@ class CoverageInvariantTest {
 }
 ~~~
 
-Các test dùng cả biên âm và miền không chia đều. Có thể mở rộng bằng jqwik hoặc QuickTheories để sinh nhiều bộ range hợp lệ rồi cố tình tạo mutation:
+These tests cover negative bounds and uneven domains. You can extend them with jqwik or QuickTheories to generate valid range lists and intentionally inject mutations:
 
-- Dịch một biên sang phải một đơn vị để tạo gap.
-- Dịch một biên sang trái để tạo overlap.
-- Xóa partition đầu/cuối, xáo trộn thứ tự.
-- Tạo range rỗng hoặc reversed.
-- Tạo `gridSize` lớn hơn độ rộng hoặc count thực.
-- Dùng `Long.MIN_VALUE`/`Long.MAX_VALUE` để phát hiện overflow trong **công đoạn sinh boundary**.
+- Shift one boundary right by 1 to inject a gap.
+- Shift one boundary left by 1 to inject an overlap.
+- Drop the first/last partition or shuffle order.
+- Inject empty or reversed ranges.
+- Pass `gridSize` larger than domain width or record count.
+- Use `Long.MIN_VALUE`/`Long.MAX_VALUE` to catch overflow during **boundary generation**.
 
-Không tự lấy `maxId+1` bằng `long` khi record thật có ID đúng `Long.MAX_VALUE`. Có thể chọn `BigInteger/NUMERIC` hoặc một mô hình upper-inclusive cho partition cuối với contract riêng.
+Never compute `maxId + 1` in `long` when real records carry `Long.MAX_VALUE`. Use `BigInteger`/`NUMERIC` or a dedicated upper-inclusive contract on the final partition.
 
-### Unit test không thay integration test
+### Unit Tests Do Not Replace Integration Tests
 
-Ngay cả khi pure validator PASS, worker có thể viết `order_id <= endExclusive`. Integration test phải tạo record ngay **startInclusive**, **endExclusive−1**, **endExclusive**, và assert mỗi record chỉ được reader tương ứng đọc.
+Even when the pure validator passes, a worker might still write `order_id <= endExclusive`. Integration tests must insert records right at **`startInclusive`**, **`endExclusive - 1`**, and **`endExclusive`**, asserting each record is read by strictly one matching reader.
 
 Fixture:
 
@@ -1048,151 +1048,151 @@ P1 [7,12)  -> 7,11
 P2 [12,20) -> 12,19
 ~~~
 
-Nếu `id=7` được hai worker đọc hoặc không worker nào đọc, test phải fail ngay.
+If `id=7` is read by two workers or zero workers, the test must fail immediately.
 
-## 16. Fault injection: coverage sau crash và phân phối lại
+## 16. Fault Injection: Coverage After Crashes and Redistribution
 
-Có thể kiểm chứng manifest đúng nhưng vẫn mất dữ liệu sau sự cố. Một bộ kiểm thử tích hợp cần đi qua vòng đời transaction và recovery:
+A manifest can pass validation while failures still cause data loss. Integration tests must exercise the full transaction and recovery lifecycle:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Snapshot còn `BUILDING` | Không dispatch worker |
-| Tên partition trùng hoặc range gap/overlap | Preflight fail trước khi có business write |
-| Snapshot có ID thưa | Không bỏ bản ghi dù một range ít/không có data |
-| Worker crash trước commit chunk | Chunk chưa commit được chạy lại đúng cách |
-| Business DB commit nhưng metadata chưa lưu | Replay không tạo output/side effect trùng |
-| Manager mất reply | Không suy luận timeout = chưa commit; xem metadata/reconciliation |
-| Worker cũ chưa chết sau timeout | Không có hai owner gây business effect sai |
-| Restart cùng `JobInstance` | Giữ đúng snapshot, partition names và boundaries |
-| Đổi `gridSize`/worker slots | Mapping manifest cũ không bị âm thầm thay |
-| Thay input source sau READY | Worker vẫn đọc đúng snapshot/version hoặc fail rõ |
-| Đổi tên key checkpoint giữa release | Backward compatibility hoặc migration đã kiểm thử |
-| Remote worker khác host | Đọc được cùng input, serializer và repository metadata tương thích |
-| Worker dùng SQL cũ end-inclusive | Boundary fixture phát hiện duplicate |
-| Số partition lớn/worker ít | Tất cả partition vẫn được dispatch và hoàn tất theo policy |
-| Filter/skip hợp lệ | Output reconciliation tính theo tập sau filter |
-| Retry DLQ/poison message | Không publish kết quả thiếu; có runbook xử lý |
+| Snapshot still `BUILDING` | No workers dispatched |
+| Duplicate partition names or gap/overlap ranges | Preflight fails before any business write |
+| Snapshot with sparse IDs | Zero dropped records even if a slice has few/zero rows |
+| Worker crash before chunk commit | Uncommitted chunk re-runs accurately |
+| Business DB commits before metadata saves | Replay creates zero duplicate outputs or side effects |
+| Manager loses reply | Timeout is never treated as uncommitted; check metadata/reconciliation |
+| Old worker still alive after timeout | No dual owners corrupting business effects |
+| Restart same `JobInstance` | Keeps exact snapshot, partition names, and bounds |
+| Change `gridSize`/worker slots | Old manifest mappings never silently shift |
+| Mutate source after `READY` | Workers still read exact snapshot/version or fail loudly |
+| Checkpoint key renamed across releases | Backward compatibility or migration tested |
+| Remote worker on another host | Reads exact same input; serializer and repository metadata compatible |
+| Worker using legacy end-inclusive SQL | Boundary fixture catches duplicate read |
+| Many partitions / few workers | All partitions still dispatch and complete per policy |
+| Valid filters/skips | Output reconciliation computes against post-filter expected set |
+| DLQ retries / poison messages | Incomplete results blocked from publishing; runbook exists |
 
-### Khi nào job thực sự hoàn tất?
+### When Is a Job Truly Complete?
 
-Tùy nghiệp vụ, một job có thể có Step `COMPLETED` nhưng các message bắt buộc còn trong DLQ hoặc side effect pending. Không nên công bố dữ liệu cuối chỉ dựa vào trạng thái Batch; cần gate business và đối soát.
+Depending on business rules, a job may show Step `COMPLETED` while critical messages sit in a DLQ or side effects remain pending. Never publish final outputs solely from Batch status; enforce business gates and reconciliation.
 
-### Idempotent không đồng nghĩa “không có duplicate assignment”
+### Idempotency Does Not Equal "No Duplicate Assignment"
 
-Writer upsert có thể khiến **bảng đích** không trùng, nhưng hai worker vẫn đọc và tính toán cùng record. Nếu processor gọi API hoặc tạo event, duplicate assignment có thể gây hậu quả. Phải sửa lỗi manifest/reader ở tầng phân công thay vì chỉ dựa vào unique constraint.
+A writer upsert can keep **the target table** deduplicated while two workers still read and process the same record. If processors call external APIs or emit events, duplicate assignments cause real harm. Fix manifest/reader assignment bugs at the source instead of leaning solely on unique constraints.
 
-### Reprocess khác restart
+### Reprocessing Is Not Restarting
 
-Restart giữ identifying `JobParameters` của `JobInstance` và dùng state đã lưu. Một lần chạy với identifying `run.id` mới thường tạo instance mới, có thể quét lại toàn bộ snapshot; phải có chính sách output dedup, side effect và reconciliation riêng. Đừng gọi đó là resume checkpoint cũ.
+Restarting preserves a `JobInstance`'s identifying `JobParameters` and resumes saved state. A run with a new identifying `run.id` creates a new instance that may re-scan the entire snapshot; it requires separate output deduplication, side-effect guards, and reconciliation. Never call that resuming old checkpoints.
 
-## 17. Hiệu năng của coverage validation và cách đặt gate đúng lifecycle
+## 17. Performance of Coverage Validation and Gate Placement
 
-Với 40 triệu record và 80 partition, record-level assignment join trên toàn snapshot có thể tiêu tốn I/O. Tuy nhiên bỏ hoàn toàn validation dễ làm mất dữ liệu chỉ được phát hiện sau nhiều ngày.
+With 40 million records and 80 partitions, a record-level assignment join across the entire snapshot costs notable I/O. Conversely, skipping validation altogether risks silent data loss discovered days later.
 
-Gợi ý chia tầng kiểm chứng:
+Recommended tiered validation gates:
 
-| Tầng | Thời điểm | Chi phí tương đối | Phát hiện |
+| Tier | Timing | Relative cost | Detects |
 | --- | --- | --- | --- |
-| Range sanity | Trước READY/dispatch | Thấp | Gap/overlap và biên manifest |
-| Per-partition count | Sau capture, trước READY | Thấp–trung bình tùy index | Count lệch từng range |
-| Record assignment audit | Trước READY hoặc audit theo block | Trung bình–cao | Record không được giao hoặc giao nhiều lần |
-| Worker metadata | Trong khi chạy | Thấp | Worker chậm/lỗi và tiến độ |
-| Business reconciliation | Sau các worker, trước publish | Tùy số bản ghi/index | Thiếu, thừa, sai version/payload |
-| Monitoring sampling | Liên tục | Thấp nếu sampling đúng | Cảnh báo sớm, **không phải chứng minh toàn bộ** |
+| Range sanity | Before `READY`/dispatch | Low | Gaps, overlaps, and manifest bounds |
+| Per-partition count | Post-capture, pre-`READY` | Low–medium depending on indexes | Count mismatch per range |
+| Record assignment audit | Pre-`READY` or block-level audit | Medium–high | Unassigned or multiply-assigned records |
+| Worker metadata | During execution | Low | Slow/failing workers and progress |
+| Business reconciliation | Post-workers, pre-publish | Depends on row count/indexes | Missing, extra, or version/payload mismatches |
+| Monitoring sampling | Continuous | Low if sampled properly | Early warning—**not full proof** |
 
-### Phép tính sizing minh họa
+### Illustrative Sizing Calculation
 
-Giả sử:
+Suppose:
 
 ~~~text
-Snapshot: 40.000.000 record
+Snapshot: 40,000,000 records
 Partitions: 80
-Số record trung bình: 500.000 / partition
+Average records: 500,000 / partition
 Worker slots: 8
-Mỗi partition tốn 120 giây (giả định cân bằng)
+Each partition takes 120 seconds (assuming balanced)
 
-Số wave lý tưởng: 80 / 8 = 10
-Thời gian processing lý tưởng:
-10 * 120 = 1.200 giây = 20 phút
+Ideal wave count: 80 / 8 = 10
+Ideal processing time:
+10 * 120 = 1,200 seconds = 20 minutes
 ~~~
 
-Đây là ước lượng **lý tưởng**, chưa tính skew, transaction, DB contention, checkpoint, dispatch và reconciliation. Nếu gate coverage mất 90 giây nhưng tránh một lần backfill hàng chục triệu record, chi phí đó có thể hợp lý.
+This is an **idealized** estimate ignoring skew, transactions, DB contention, checkpoints, dispatch, and reconciliation. If a coverage gate takes 90 seconds yet prevents a multi-million-record backfill, that cost is easily justified.
 
-Điều không hợp lý là để **mỗi worker quét lại toàn bộ snapshot ở mỗi chunk** để kiểm tra coverage; chi phí sẽ tăng theo số chunk và worker. Hãy đặt gate pre-dispatch một lần trên manifest, còn output reconciliation chạy khi dữ liệu đã sẵn sàng.
+What is unreasonable is having **every worker re-scan the whole snapshot on every chunk** to check coverage; cost would scale by chunks × workers. Place pre-dispatch gates once on the manifest, and run output reconciliation once outputs settle.
 
-### Resource limits khi scale
+### Resource Limits When Scaling
 
-- `gridSize` không đồng nghĩa số thread/pod.
-- `JdbcCursorItemReader` có thể giữ connection/cursor; nhiều worker tiêu thụ thêm pool DB.
-- `JobRepository` ghi metadata theo step/chunk; quá nhiều partition và commit rất nhỏ tăng overhead.
-- SQL join coverage cần index/planner hợp lý, tránh cạnh tranh IO cực mạnh với business workload giờ cao điểm.
-- Range được chia theo độ rộng ID có thể rất lệch record count. Đo `expectedCount`/byte và duration per partition.
-- Tăng worker khi writer DB đã đạt trần có thể làm lock wait, deadlock và retry tăng, không tăng throughput hữu ích.
+- `gridSize` does not equal thread/pod count.
+- `JdbcCursorItemReader` can hold connections/cursors; more workers consume more DB pool slots.
+- `JobRepository` writes metadata per step/chunk; excessive partitions and tiny commits inflate overhead.
+- Coverage SQL joins need proper indexes/plans to avoid competing heavily for I/O against peak business workloads.
+- Ranges split by ID width can have heavily skewed record counts. Measure `expectedCount`/bytes and duration per partition.
+- Adding workers once the writer DB hits its ceiling increases lock waits, deadlocks, and retries without boosting useful throughput.
 
-## 18. Observability: chỉ số và ngưỡng dừng publish
+## 18. Observability: Metrics and Publish-Stop Thresholds
 
-Một bộ chỉ số thực tế (tên metric là gợi ý, không mặc định có sẵn):
+A practical metric set (names are suggestions, not provided out of the box):
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `snapshot_expected_records` | Số record đầu vào thuộc snapshot |
-| `partition_manifest_total` | Số partition cần được dispatch |
-| `partition_gap_total` | Số gap tìm thấy ở manifest |
-| `partition_overlap_total` | Số overlap tìm thấy |
-| `unassigned_record_total` | Record có assignment = 0 |
-| `multiple_assignment_record_total` | Record có assignment > 1 |
-| `partition_failed_total` | Partition không hoàn tất theo policy |
-| `output_missing_key_total` | Business key bắt buộc bị thiếu |
-| `output_extra_key_total` | Key đích không có trong expected set |
-| `output_version_mismatch_total` | Sai source version/payload |
-| `reconciliation_duration_seconds` | Tác động của audit vào critical path |
-| `unique_business_items_committed_per_second` | Throughput hữu ích, không đếm retry như work mới |
+| `snapshot_expected_records` | Input records belonging to the snapshot |
+| `partition_manifest_total` | Partitions scheduled for dispatch |
+| `partition_gap_total` | Gaps detected in the manifest |
+| `partition_overlap_total` | Overlaps detected |
+| `unassigned_record_total` | Records with assignment = 0 |
+| `multiple_assignment_record_total` | Records with assignment > 1 |
+| `partition_failed_total` | Partitions failing policy criteria |
+| `output_missing_key_total` | Required business keys missing |
+| `output_extra_key_total` | Target keys absent from expected set |
+| `output_version_mismatch_total` | Source version/payload mismatches |
+| `reconciliation_duration_seconds` | Audit impact on the critical path |
+| `unique_business_items_committed_per_second` | Useful throughput, excluding retries as new work |
 
-Đừng dùng `orderId`, `customerId` hoặc input key cardinality cao làm nhãn metric time-series. Muốn điều tra key cụ thể, dùng log/audit có quyền và dữ liệu đã được làm sạch.
+Never place high-cardinality keys like `orderId` or `customerId` as time-series metric labels. Use access-controlled, sanitized logs/audits to investigate specific keys.
 
-**Gates nên có:**
+**Essential gates:**
 
-1. **Trước worker:** snapshot READY, range sanity PASS, expected counts/record assignment theo policy PASS.
-2. **Sau worker:** toàn bộ required partitions đã đạt trạng thái hợp lệ và các retry/DLQ quan trọng được xử lý.
-3. **Trước publish:** business output reconciliation PASS theo đúng filter/transform contract.
-4. **Sau sự cố:** giữ snapshot, manifest, execution metadata và đối soát để có thể tái lập.
+1. **Pre-worker:** snapshot `READY`, range sanity PASS, expected counts/record assignment policy PASS.
+2. **Post-worker:** all required partitions reached valid states and critical retries/DLQs are resolved.
+3. **Pre-publish:** business output reconciliation PASS per the filter/transform contract.
+4. **Post-incident:** preserve snapshots, manifests, execution metadata, and reconciliation logs for reproducibility.
 
-Một `JobExecution` có status `COMPLETED` nhưng `output_missing_key_total > 0` không nên tự động publish dữ liệu như thể đã đầy đủ.
+A `JobExecution` marked `COMPLETED` while `output_missing_key_total > 0` must never automatically publish incomplete data as complete.
 
-## 19. Runbook khi coverage không đạt
+## 19. Runbook When Coverage Fails
 
-Khi validator phát hiện gap/overlap hoặc output thiếu record:
+When validators flag gaps, overlaps, or missing output records:
 
-1. **Xác định `snapshotId`, `JobInstance`, `JobExecution`, step/partition name và version triển khai.**
-2. **Ngừng publish kết quả sai** và hạn chế dispatch thêm nếu manifest đã hỏng.
-3. **Giữ bằng chứng:** bản manifest, snapshot version, metadata `StepExecution`, query kết quả và log an toàn.
-4. **Phân loại lỗi theo ba lớp:** interval sai, predicate assignment sai hay writer/output sai.
-5. **Kiểm tra SQL thực tế:** `>= start`, `< end`, điều kiện tenant, timestamp precision, NULL và collation.
-6. **Kiểm tra nguồn:** snapshot READY có thật sự bất biến không? Có insert commit muộn hoặc source drift không?
-7. **Kiểm tra checkpoint/restart:** tên/range/sort key có bị đổi nghĩa so với attempt trước không?
-8. **Kiểm tra concurrency:** worker cũ còn sống, duplicate delivery/reply hay transaction chưa hoàn tất?
-9. **Đối soát business key, payload/version và side effect ngoài DB.**
-10. **Chọn cách phục hồi có chủ đích:** backfill tập key thiếu với writer idempotent hoặc reprocess snapshot/job plan mới.
-11. **Không xóa bảng `BATCH_*` hoặc sửa serialized checkpoint trực tiếp** để “reset” trạng thái.
-12. **Thử cách sửa trên staging** với chính snapshot, ID biên và failure window gây lỗi.
-13. **Bổ sung regression test**, rồi chạy lại pre-dispatch và business reconciliation gates.
-14. **Đóng sự cố** chỉ khi đã chứng minh input assignment và output đúng; giữ audit phù hợp.
+1. **Identify `snapshotId`, `JobInstance`, `JobExecution`, step/partition names, and deployed versions.**
+2. **Halt publishing bad outputs** and stop further dispatches if the manifest is broken.
+3. **Preserve evidence:** manifest copy, snapshot version, `StepExecution` metadata, query results, and sanitized logs.
+4. **Classify across the three layers:** bad intervals, wrong assignment predicates, or writer/output defects.
+5. **Inspect actual SQL:** `>= start`, `< end`, tenant predicates, timestamp precision, NULLs, and collation.
+6. **Inspect the source:** did the `READY` snapshot actually stay immutable? Any late commits or source drift?
+7. **Inspect checkpoints/restarts:** did names, ranges, or sort keys change meaning since the prior attempt?
+8. **Inspect concurrency:** zombie workers, duplicate deliveries/replies, or incomplete transactions?
+9. **Reconcile business keys, payloads/versions, and external non-DB side effects.**
+10. **Pick deliberate remediation:** targeted backfill of missing keys with an idempotent writer, or reprocessing a fresh snapshot/job plan.
+11. **Never delete `BATCH_*` tables or hand-edit serialized checkpoints** to "reset" state.
+12. **Validate the fix in staging** using the exact failing snapshot, boundary IDs, and failure window.
+13. **Add regression tests**, then re-run pre-dispatch and business reconciliation gates.
+14. **Close the incident** only once input assignments and outputs are proven accurate; retain proper audit trails.
 
-### Vì sao không sửa manifest đang chạy?
+### Why Not Edit an In-Flight Manifest?
 
-Nếu worker `partition0001` đã commit 80 chunk với `[251,501)` mà bạn đổi partition đó thành `[301,551)` trong cùng `JobInstance`, checkpoint của reader có thể nằm giữa tập dữ liệu cũ. Đổi mapping trực tiếp không giúp “tự động xử lý lại những record thiếu”; nó có thể tạo **lỗi mới** và duplicate.
+If worker `partition0001` already committed 80 chunks under `[251,501)` and you alter that partition to `[301,551)` inside the same `JobInstance`, the reader's checkpoint points into the middle of the old slice. Editing mappings mid-flight does not "automatically pick up missing records"—it causes **new bugs** and duplicates.
 
-Nếu cần sửa phân chia, thiết kế một **job plan mới** hoặc backfill nhắm đúng business keys với quyền và ledger rõ ràng. Phân biệt restart bằng checkpoint với reprocess toàn bộ dữ liệu.
+To change the split, design a **new job plan** or targeted key backfill with explicit authorization and ledgers. Never confuse checkpointed restarts with full reprocessing.
 
-## 20. Bài tập tình huống
+## 20. Scenario Exercise
 
-Snapshot có các ID:
+A snapshot contains IDs:
 
 ~~~text
 1, 2, 3, 5, 7, 8, 10, 11, 16, 18, 19
 ~~~
 
-Global range `[1,20)`. Manifest ban đầu:
+Global range `[1,20)`. Initial manifest:
 
 ~~~text
 partition0000 = [1,7)
@@ -1200,7 +1200,7 @@ partition0001 = [7,13)
 partition0002 = [13,20)
 ~~~
 
-Sau một lỗi deploy, manifest bị thay thành:
+After a bad deploy, the manifest is changed to:
 
 ~~~text
 partition0000 = [1,7)
@@ -1208,64 +1208,64 @@ partition0001 = [8,13)
 partition0002 = [12,20)
 ~~~
 
-Một phiên bản worker khác lại đổi SQL thành `order_id <= endExclusive`. Một partition đã `COMPLETED`, một partition đang cần restart.
+Meanwhile, another worker build alters SQL to `order_id <= endExclusive`. One partition is `COMPLETED`, and another needs a restart.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Theo manifest **đúng** và predicate `>= start AND < end`, mỗi worker nhận những ID nào?
-2. Với manifest **lỗi**, ID nào bị thiếu assignment?
-3. Manifest lỗi có overlap ở miền khóa không? Overlap đó có chứa record thật trong snapshot này không?
-4. Nếu worker dùng `<= endExclusive` trên manifest đúng, ID biên nào có thể bị đọc trùng?
-5. Vì sao tổng assignment count có thể vẫn bằng snapshot count dù có missing và overlap?
-6. Nếu `partition0001` `COMPLETED` nhưng output thiếu ID 10, phải điều tra những lớp nào?
-7. Nếu chunk chứa ID 10 commit thành công nhưng worker chết trước metadata update, restart phải bảo vệ điều gì?
-8. Nếu tăng worker slots từ 3 lên 12 mà không đổi manifest, tập input assignment có cần đổi không?
-9. Nếu ID 4 commit vào source **sau** snapshot READY, có mặc nhiên thuộc snapshot cũ không?
-10. Nếu processor lọc record `status=INVALID`, có nên yêu cầu `sourceCount=outputCount`?
+1. Under the **valid** manifest and `>= start AND < end`, which IDs does each worker receive?
+2. Under the **broken** manifest, which ID has no assignment?
+3. Does the broken manifest overlap in the key domain? Does any real snapshot record fall in that overlap?
+4. If workers run `<= endExclusive` on the valid manifest, which boundary IDs can be read twice?
+5. Why can total assignment count still equal snapshot count even with missing and overlapping records?
+6. If `partition0001` is `COMPLETED` yet ID 10 is missing from output, which layers must you investigate?
+7. If the chunk holding ID 10 committed successfully before the worker died ahead of metadata update, what must the restart protect?
+8. If worker slots scale from 3 to 12 without changing the manifest, must input assignments change?
+9. If ID 4 commits to the source **after** the snapshot is `READY`, does it belong to the old snapshot automatically?
+10. If the processor filters out `status=INVALID` records, should you require `sourceCount=outputCount`?
 
-### Gợi ý đáp án
+### Suggested Answers
 
 - **(1)** P0: `1,2,3,5`; P1: `7,8,10,11`; P2: `16,18,19`.
-- **(2)** ID `7` không thuộc P0 (đã end-exclusive) cũng không thuộc P1 (bắt đầu 8).
-- **(3)** Hai range P1 `[8,13)` và P2 `[12,20)` overlap miền `[12,13)`. Snapshot hiện không có ID 12 nên **range sai** nhưng không có duplicate assignment thực tại ID 12.
-- **(4)** ID `7` ở cuối P0/đầu P1 và có thể bị trùng khi P0 dùng `<=7`. ID 13 cũng là biên lý thuyết nhưng snapshot không có ID 13.
-- **(5)** Một record gán 0 lần và một record gán 2 lần khiến tổng không đổi.
-- **(6)** Range/assignment có thể đúng, nhưng reader, processor, writer, transaction, checkpoint hoặc filter đều có thể gây output thiếu. Cần so business key và version.
-- **(7)** Writer idempotent theo business key, checkpoint trong đúng snapshot/range, không tạo side effect lặp.
-- **(8)** Không. Số slot thực thi có thể thay đổi nhưng mapping các partition đã chốt phải ổn định khi restart.
-- **(9)** Không mặc định. Membership của snapshot cố định; late commit phải theo delta/reprocess policy.
-- **(10)** Không nếu filter là hợp lệ. Cần tính expected output sau filter rồi đối soát kết quả thật.
+- **(2)** ID `7` belongs neither to P0 (end-exclusive) nor to P1 (starts at 8).
+- **(3)** P1 `[8,13)` and P2 `[12,20)` overlap on `[12,13)`. Since the snapshot lacks ID 12, the **range is broken** even though no actual duplicate record assignment happened at ID 12.
+- **(4)** ID `7` sits at the end of P0 / start of P1 and is read twice when P0 uses `<=7`. ID `13` is also a theoretical boundary, though absent from this snapshot.
+- **(5)** One record assigned 0 times and one record assigned 2 times leave the sum unchanged.
+- **(6)** Ranges/assignments may be fine while the reader, processor, writer, transaction, checkpoint, or filter dropped it. Reconcile business keys and versions.
+- **(7)** Business-key writer idempotency, checkpointing within the exact snapshot/range, and zero duplicate side effects.
+- **(8)** No. Execution slots can vary while frozen partition mappings remain immutable on restart.
+- **(9)** Not by default. Snapshot membership is fixed; late commits follow delta/reprocess policies.
+- **(10)** No if filtering is valid. Compute expected post-filter outputs and reconcile actual results against that set.
 
-## Checklist trước production
+## Pre-Production Checklist
 
-- [ ] Input membership và content version được chốt theo `snapshotId`.
-- [ ] Manifest giữ tên, số lượng và ranh giới ổn định cho cùng `JobInstance`.
-- [ ] Kiểm tra global first/end, adjacency và độ rộng hợp lệ với range partition.
-- [ ] Record-level audit kiểm tra **assignment = 1**; không chỉ so tổng count.
-- [ ] Expected counts được tính từ snapshot thật, không từ độ rộng ID interval.
-- [ ] Với hash/composite/NULL/timestamp có oracle tương ứng và semantics thống nhất.
-- [ ] Reader `@StepScope` dùng đúng `StepExecutionContext` và predicate giống validator.
-- [ ] Paging/checkpoint có sort key duy nhất và phục hồi theo commit hợp lệ.
-- [ ] Writer chống replay theo business key; side effect ngoài DB có ledger/outbox khi cần.
-- [ ] Reconciliation kiểm tra missing/extra/wrong version theo đúng filter/transform contract.
-- [ ] Gates không cho publish kết quả thiếu dù worker `COMPLETED`.
-- [ ] Đã test crash trước/sau commit, redelivery, restart và thay số worker slots.
-- [ ] Có ngân sách CPU/DB/metadata, chỉ số coverage và runbook điều tra.
+- [ ] Input membership and content versions are locked by `snapshotId`.
+- [ ] Manifest keeps names, counts, and boundaries immutable for the same `JobInstance`.
+- [ ] Validated global first/end bounds, adjacency, and positive widths for range partitions.
+- [ ] Record-level audit verifies **assignments = 1**, not merely matching total counts.
+- [ ] Expected counts are computed from the actual snapshot, never from ID interval width.
+- [ ] Hash, composite, NULL, and timestamp keys have matching oracles and uniform semantics.
+- [ ] `@StepScope` reader uses `StepExecutionContext` and identical predicates to the validator.
+- [ ] Paging/checkpointing uses a unique sort key and recovers from valid commits.
+- [ ] Writer prevents duplicates by business key; external side effects use ledgers/outboxes where needed.
+- [ ] Reconciliation checks missing, extra, and mismatched versions per the filter/transform contract.
+- [ ] Gates block publishing incomplete results even when workers report `COMPLETED`.
+- [ ] Tested pre/post-commit crashes, redeliveries, restarts, and varying worker slot counts.
+- [ ] Budgeted CPU/DB/metadata resources, tracked coverage metrics, and prepared investigation runbooks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): `Partitioner`, local/remote partitioning, `StepExecution` và các giới hạn scaling.
-- [Spring Batch 5.2 – Scaling](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): API manager/worker trong dòng 5.x.
-- [Spring Batch Reference – Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, `StepExecution` và `ExecutionContext`.
-- [Spring Batch Reference – Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/index.html): `JdbcCursorItemReader`, `ItemStream` và checkpoint.
-- [Spring Batch Reference – Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` và worker parameters.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): `Partitioner`, local/remote partitioning, `StepExecution`, and scaling limits.
+- [Spring Batch 5.2 – Scaling](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): manager/worker APIs in 5.x.
+- [Spring Batch Reference – Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, `StepExecution`, and `ExecutionContext`.
+- [Spring Batch Reference – Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/index.html): `JdbcCursorItemReader`, `ItemStream`, and checkpoints.
+- [Spring Batch Reference – Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` and worker parameters.
 - [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote partitioning/chunking.
-- [PostgreSQL – Comparison Functions and Operators](https://www.postgresql.org/docs/current/functions-comparison.html): range predicates, `BETWEEN` và NULL semantics.
-- [PostgreSQL – Window Functions](https://www.postgresql.org/docs/current/functions-window.html): `LAG` và thứ tự các range.
-- [PostgreSQL – UNION, INTERSECT, EXCEPT](https://www.postgresql.org/docs/current/queries-union.html): đối soát tập key và multiplicity.
-- [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): consistency của source snapshots.
-- [Java SE 17 – Date and Time API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/package-summary.html): `Instant`, `LocalDate` và `ZoneId`.
+- [PostgreSQL – Comparison Functions and Operators](https://www.postgresql.org/docs/current/functions-comparison.html): range predicates, `BETWEEN`, and NULL semantics.
+- [PostgreSQL – Window Functions](https://www.postgresql.org/docs/current/functions-window.html): `LAG` and range ordering.
+- [PostgreSQL – UNION, INTERSECT, EXCEPT](https://www.postgresql.org/docs/current/queries-union.html): key-set reconciliation and multiplicity.
+- [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): consistency of source snapshots.
+- [Java SE 17 – Date and Time API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/package-summary.html): `Instant`, `LocalDate`, and `ZoneId`.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Kiểm chứng coverage của partition không chỉ là nhìn tổng số bản ghi các worker đã đọc.** Cần ba mức kiểm chứng: (1) các range bao phủ miền và không overlap; (2) từng record của immutable snapshot có **đúng một assignment**; (3) output nghiệp vụ đầy đủ, đúng version và không có side effect sai sau retry/restart. Giữ snapshot, tên partition, boundary và checkpoint ổn định trong cùng `JobInstance`. Tăng concurrency chỉ đáng giá khi các phép kiểm chứng trên vẫn đạt: **hệ thống phải nhanh hơn mà không bỏ sót, không nhân đôi hoặc làm sai kết quả nghiệp vụ**.
+**Verifying partition coverage means far more than looking at total records read by workers.** You need three verification tiers: (1) ranges cover the domain without overlapping; (2) every record in the immutable snapshot has **exactly one assignment**; (3) business outputs are complete, version-accurate, and free of duplicate side effects across retries and restarts. Keep snapshots, partition names, boundaries, and checkpoints stable within each `JobInstance`. Scaling concurrency only pays off when all three checks still pass: **the system must run faster without dropping, duplicating, or corrupting business results**.

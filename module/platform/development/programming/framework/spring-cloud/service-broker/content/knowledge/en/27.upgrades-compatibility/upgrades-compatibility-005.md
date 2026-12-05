@@ -1,28 +1,28 @@
-# Tiến hóa catalog, schema tham số và metadata mà không phá instance cũ
+# Evolving Catalogs, Parameter Schemas, and Metadata Without Breaking Existing Instances
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, catalog là hợp đồng mà platform dùng để khám phá service offering, plan, capability và cấu trúc parameters. Theo thời gian, broker có thể cần thêm field cấu hình, thay đổi mô tả plan, bổ sung metadata cho marketplace hoặc giới thiệu plan mới. Những thay đổi này ảnh hưởng tới platform đang cache catalog, automation đã tích hợp và service instance đã được provision từ nhiều tháng trước.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the catalog is the contract platforms use to discover service offerings, plans, capabilities, and parameter structures. Over time, a broker may need to add configuration fields, change plan descriptions, add marketplace metadata, or introduce new plans. These changes affect platforms caching the catalog, integrated automation, and service instances provisioned months earlier.
 
-Một thay đổi catalog có vẻ nhỏ vẫn có thể làm hỏng lifecycle. Ví dụ, thêm một parameter bắt buộc khiến platform cũ không gửi field đó; đổi ý nghĩa của plan ID khiến instance cũ bị diễn giải bằng cấu hình mới; xóa metadata key làm dashboard tích hợp không hiển thị đúng; hoặc thay schema update khiến request của instance cũ không còn hợp lệ.
+A seemingly minor catalog change can still break the lifecycle. For example, adding a required parameter causes older platforms not to send that field; changing the meaning of a plan ID causes existing instances to be interpreted under the new configuration; removing a metadata key breaks integrated dashboards; or changing an update schema renders requests for existing instances invalid.
 
-Mục tiêu của tiến hóa catalog là mở rộng khả năng broker trong khi giữ được hợp đồng mà client hiện tại đang sử dụng. Cần bảo toàn service ID và plan ID, giữ semantics của cấu hình đã provision, xử lý parameters thiếu/null/default có chủ đích, quản lý metadata theo quy ước, và triển khai thay đổi theo giai đoạn. Bài học này tập trung vào backward compatibility của catalog, schema parameters và metadata trong Open Service Broker API (OSB API), cùng cách tổ chức chúng trong Spring Cloud Service Broker.
+The goal of catalog evolution is to extend broker capabilities while preserving the contract current clients rely on. You must preserve service IDs and plan IDs, maintain semantics of already-provisioned configurations, handle missing/null/default parameters intentionally, manage metadata by convention, and roll out changes in phases. This lesson focuses on backward compatibility of catalogs, parameter schemas, and metadata in the Open Service Broker API (OSB API), and how to organize them in Spring Cloud Service Broker.
 
-## 1. Catalog là hợp đồng công khai giữa broker và platform
+## 1. The Catalog Is a Public Contract Between Broker and Platform
 
-OSB catalog mô tả các service offering và plan mà broker cung cấp. Platform đọc catalog để hiển thị dịch vụ, kiểm tra capability và xây dựng request provision, update hoặc binding.
+The OSB catalog describes the service offerings and plans provided by the broker. Platforms read the catalog to display services, inspect capabilities, and construct provision, update, or binding requests.
 
-Một service definition thường có các thuộc tính như:
+A service definition typically includes attributes such as:
 
-- ID và name của service.
+- Service ID and name.
 - Description.
-- Bindable và các capability liên quan.
-- Danh sách plans.
-- Tags, requires và metadata.
-- Schemas cho parameters theo operation nếu được công bố.
-- Các thuộc tính mở rộng được phiên bản OSB API và platform hỗ trợ.
+- Bindable and related capabilities.
+- List of plans.
+- Tags, requires, and metadata.
+- Parameter schemas per operation if published.
+- Extension attributes supported by the OSB API version and platform.
 
-Plan có ID, name, description, metadata và có thể có schema riêng. Những giá trị này không chỉ là dữ liệu hiển thị: service ID và plan ID được platform gửi lại trong request lifecycle. Vì vậy, catalog cần được quản lý như một API contract có consumer, compatibility policy và rollout plan.
+A plan has an ID, name, description, metadata, and optionally its own schemas. These values are not just display data: service IDs and plan IDs are sent back by the platform in lifecycle requests. Therefore, the catalog must be managed like an API contract with consumers, a compatibility policy, and a rollout plan.
 
-Một catalog đơn giản:
+A simple catalog:
 
 ~~~json
 {
@@ -37,7 +37,7 @@ Một catalog đơn giản:
         {
           "id": "plan-standard",
           "name": "standard",
-          "description": "Plan cho ứng dụng production"
+          "description": "Plan for production applications"
         }
       ]
     }
@@ -45,39 +45,39 @@ Một catalog đơn giản:
 }
 ~~~
 
-Platform có thể cache catalog. Vì vậy thay đổi ở broker không nhất thiết xuất hiện ngay ở mọi foundation hoặc mọi controller. Một thời gian có thể tồn tại đồng thời platform dùng catalog cũ và platform đã refresh catalog mới. Broker phải chấp nhận request hợp lệ theo cả hai trạng thái trong giai đoạn chuyển tiếp.
+Platforms may cache the catalog. Consequently, changes in the broker do not necessarily appear immediately across every foundation or controller. For a time, platforms using the old catalog and platforms that have refreshed the new catalog may coexist. The broker must accept valid requests from both states during the transition period.
 
-## 2. Phân biệt protocol version, catalog contract và resource configuration
+## 2. Distinguishing Protocol Version, Catalog Contract, and Resource Configuration
 
-Ba loại version thường bị trộn lẫn:
+Three version types are often mixed up:
 
-| Loại | Mô tả | Ví dụ |
+| Type | Description | Example |
 |---|---|---|
-| OSB API version | Phiên bản giao thức giữa platform và broker | X-Broker-API-Version |
-| Catalog/schema revision | Phiên bản nội bộ của định nghĩa service, plan và parameter schema | catalog revision 12 |
-| Resource configuration version | Phiên bản cấu hình đã áp dụng cho một instance cụ thể | config version 4 |
+| OSB API version | Protocol version between platform and broker | X-Broker-API-Version |
+| Catalog/schema revision | Internal version of service, plan, and parameter schema definitions | catalog revision 12 |
+| Resource configuration version | Configuration version applied to a specific instance | config version 4 |
 
-Header X-Broker-API-Version xác định phiên bản giao thức OSB mà request sử dụng. Nó không tự động version hóa schema parameters hoặc metadata của catalog.
+The X-Broker-API-Version header specifies the OSB protocol version used by the request. It does not automatically version catalog parameter schemas or metadata.
 
-Một instance được tạo theo schema cũ có thể vẫn tồn tại khi catalog đã tiến hóa. Broker cần biết instance đó được tạo với plan nào, parameters nào và quy tắc diễn giải nào. Không thể chỉ đọc catalog mới rồi giả định mọi instance cũ đã được chuyển sang semantics mới.
+An instance created under an old schema may still exist after the catalog evolves. The broker needs to know which plan, parameters, and interpretation rules that instance was created with. You cannot simply read the new catalog and assume every existing instance has transitioned to the new semantics.
 
-Nên lưu resource configuration version hoặc schema revision nội bộ cùng instance record. Version này giúp broker chọn đúng migration/defaulting/validation policy cho dữ liệu đã tồn tại.
+Store an internal resource configuration version or schema revision alongside the instance record. This version helps the broker select the right migration/defaulting/validation policy for existing data.
 
-## 3. Giữ ổn định service ID và plan ID
+## 3. Keeping Service IDs and Plan IDs Stable
 
-Service ID và plan ID là định danh được platform lưu và gửi lại trong các request. Khi thay đổi mô tả, pricing display hoặc schema, hãy giữ nguyên ID nếu semantics của offering/plan vẫn tương thích.
+Service IDs and plan IDs are identifiers stored by the platform and sent back in requests. When changing descriptions, pricing display, or schemas, keep the IDs unchanged if offering/plan semantics remain compatible.
 
-Không tái sử dụng một plan ID cho một loại tài nguyên có ý nghĩa khác. Ví dụ plan-standard trước đây cấp PostgreSQL 4 vCPU, 16 GB RAM; nếu cùng ID sau này đại diện cho engine khác hoặc giới hạn dữ liệu khác, instance cũ có thể bị hiểu sai khi update hoặc deprovision.
+Never reuse a plan ID for a resource type with a different meaning. For example, plan-standard previously provisioned PostgreSQL with 4 vCPU and 16 GB RAM; if the same ID later represents a different engine or different data limits, existing instances may be misinterpreted during update or deprovision.
 
-Quy tắc gợi ý:
+Recommended rules:
 
-- **Giữ service ID** khi offering vẫn là cùng một sản phẩm và contract lifecycle tương thích.
-- **Giữ plan ID** khi semantics, entitlement và cách quản lý tài nguyên vẫn tương thích.
-- **Tạo plan ID mới** khi thay đổi làm khác bản chất gói dịch vụ, resource model hoặc contract parameters.
-- **Không đổi ID để chỉ sửa tên hiển thị** nếu không cần thiết.
-- **Không xóa mapping ID cũ** khi vẫn còn instance/binding tham chiếu tới nó.
+- **Keep the service ID** when the offering remains the same product and lifecycle contracts are compatible.
+- **Keep the plan ID** when semantics, entitlements, and resource management remain compatible.
+- **Create a new plan ID** when changes alter the essence of the service tier, resource model, or contract parameters.
+- **Do not change IDs just to fix display names** unless necessary.
+- **Do not delete old ID mappings** while instances/bindings still reference them.
 
-Ví dụ khi bổ sung một plan:
+Example when adding a plan:
 
 ~~~json
 {
@@ -85,24 +85,24 @@ Ví dụ khi bổ sung một plan:
     {
       "id": "plan-standard",
       "name": "standard",
-      "description": "Plan hiện tại, tiếp tục hỗ trợ instance cũ"
+      "description": "Existing plan, continuing support for old instances"
     },
     {
       "id": "plan-premium",
       "name": "premium",
-      "description": "Plan mới với tài nguyên và SLA cao hơn"
+      "description": "New plan with higher resources and SLA"
     }
   ]
 }
 ~~~
 
-Thêm plan mới thường ít rủi ro hơn việc thay đổi ý nghĩa của plan đang được sử dụng. Tuy nhiên, cần kiểm tra khả năng provider, quota, billing và platform access trước khi công bố plan mới.
+Adding a new plan is usually less risky than changing the meaning of a plan already in use. Still, verify provider capacity, quotas, billing, and platform access before publishing the new plan.
 
-## 4. Thêm parameter mới theo hướng tương thích ngược
+## 4. Adding New Parameters in a Backward-Compatible Way
 
-Một thay đổi phổ biến là bổ sung cấu hình mới. Ví dụ service PostgreSQL ban đầu chỉ nhận storage_gb, sau đó broker muốn hỗ trợ backup_retention_days.
+A common change is adding new configuration options. For example, a PostgreSQL service initially accepts only storage_gb, and later the broker wants to support backup_retention_days.
 
-Schema ban đầu:
+Initial schema:
 
 ~~~json
 {
@@ -120,7 +120,7 @@ Schema ban đầu:
 }
 ~~~
 
-Schema mở rộng:
+Extended schema:
 
 ~~~json
 {
@@ -143,13 +143,13 @@ Schema mở rộng:
 }
 ~~~
 
-Field mới là optional nên client cũ vẫn gửi request hợp lệ. Broker có thể áp dụng default nội bộ, chẳng hạn 7 ngày, khi field vắng mặt. Không nên thêm field mới vào required ngay khi công bố vì platform đã cache schema cũ hoặc automation cũ có thể không gửi field đó.
+The new field is optional, so older clients continue sending valid requests. The broker can apply an internal default, such as 7 days, when the field is absent. Do not add a new field to required immediately upon publication because platforms caching the old schema or older automation may not send it.
 
-### 4.1. Default phải được thực thi ở broker
+### 4.1. Defaults Must Be Enforced by the Broker
 
-JSON Schema có thể mô tả default như một annotation, nhưng không nên giả định mọi validator hoặc platform tự động thêm giá trị đó vào request. Broker cần xác định default trong application layer.
+JSON Schema can describe a default as an annotation, but do not assume every validator or platform automatically injects that value into requests. The broker must determine defaults in the application layer.
 
-Ví dụ:
+Example:
 
 ~~~java
 public NormalizedParameters normalize(CreateParameters input) {
@@ -164,50 +164,50 @@ public NormalizedParameters normalize(CreateParameters input) {
 }
 ~~~
 
-Đây là pseudocode minh họa. Model request thực tế phụ thuộc phiên bản thư viện và cách broker parse parameters. Điều quan trọng là defaulting phải có quy tắc ổn định, được kiểm thử và lưu lại như cấu hình đã áp dụng.
+This is illustrative pseudocode. Actual request models depend on the library version and how the broker parses parameters. What matters is that defaulting follows stable rules, is tested, and is persisted as the applied configuration.
 
-Không dùng default động thay đổi theo thời gian nếu instance cũ cần tái tạo cùng cấu hình. Nếu default chuyển từ 7 lên 14 ngày, một request update cũ không gửi field có thể bị hiểu khác trước. Có thể cần lưu resolved value vào instance record để semantics của cấu hình không phụ thuộc default hiện tại.
+Do not use dynamic defaults that change over time if old instances need to be recreated with the same configuration. If the default shifts from 7 to 14 days, an old update request omitting the field might be interpreted differently than before. You may need to store the resolved value on the instance record so configuration semantics do not depend on today's default.
 
-## 5. Phân biệt field vắng mặt, null, rỗng và giá trị mặc định
+## 5. Distinguishing Absent, Null, Empty, and Default Values
 
-Đây là điểm dễ gây breaking change trong schema parameters.
+This is a frequent source of breaking changes in parameter schemas.
 
-| Dạng input | Ý nghĩa có thể có | Quy tắc cần định nghĩa |
+| Input form | Possible meaning | Rule to define |
 |---|---|---|
-| Field không xuất hiện | Client chưa biết field hoặc muốn giữ nguyên | Default khi create; giữ nguyên khi update nếu contract quy định |
-| Field có giá trị null | Client gửi giá trị rỗng rõ ràng | Từ chối hoặc xử lý theo schema |
-| Chuỗi rỗng/object rỗng | Giá trị có mặt nhưng không chứa dữ liệu | Không tự động coi là absent |
-| Giá trị cụ thể | Client chủ động cấu hình | Validate và áp dụng |
-| Default do broker chọn | Giá trị đã resolve từ policy | Persist để giữ semantics |
+| Field omitted | Client is unaware of the field or wants to keep current value | Default on create; keep unchanged on update if contract specifies |
+| Field set to null | Client explicitly sends an empty/null value | Reject or handle per schema |
+| Empty string/empty object | Value is present but contains no data | Do not automatically treat as absent |
+| Concrete value | Client explicitly configures it | Validate and apply |
+| Broker-chosen default | Value resolved from policy | Persist to preserve semantics |
 
-Create và update có thể cần semantics khác nhau. Với create, field vắng mặt thường có thể nhận default. Với update, field vắng mặt thường có nghĩa là không yêu cầu thay đổi field đó, trong khi null có thể có nghĩa xóa giá trị hoặc không hợp lệ. Broker cần tuân theo contract update và định nghĩa của từng parameter.
+Create and update may require different semantics. On create, an omitted field can usually take a default. On update, an omitted field typically means no change is requested for that field, whereas null may mean clearing the value or be invalid. The broker must follow the update contract and each parameter's definition.
 
-Không deserialize mọi request vào một DTO rồi để Java null đại diện cho cả absent và explicit null nếu hai trường hợp có ý nghĩa khác nhau. Khi cần phân biệt, dùng representation có presence flag, JSON tree hoặc patch model phù hợp.
+Do not deserialize every request into a single DTO where Java null represents both absent and explicit null if the two cases carry different meanings. When distinction is needed, use a representation with presence flags, a JSON tree, or an appropriate patch model.
 
-## 6. Thay đổi validation constraints có thể phá client cũ
+## 6. Validation Constraint Changes That Can Break Older Clients
 
-Không phải mọi thay đổi schema đều an toàn.
+Not every schema change is safe.
 
-| Thay đổi | Rủi ro tương thích | Nhận định |
+| Change | Compatibility risk | Assessment |
 |---|---|---|
-| Thêm optional property | Thường thấp | Client cũ có thể bỏ qua |
-| Thêm property vào required | Cao | Request cũ thiếu field sẽ bị từ chối |
-| Thu hẹp minimum/maximum | Cao | Giá trị trước đây hợp lệ có thể không còn hợp lệ |
-| Mở rộng enum | Thường thấp với request cũ | Client cũ có thể không hiểu giá trị mới trong response |
-| Xóa enum value | Cao | Automation đang gửi giá trị cũ bị lỗi |
-| Đổi type integer thành string | Rất cao | Payload và code client có thể không còn hợp lệ |
-| Đổi ý nghĩa của property | Rất cao | Cùng payload tạo resource khác |
-| Đổi default | Có thể cao | Request thiếu field có thể tạo cấu hình khác |
-| Xóa property | Cao | Client cũ vẫn gửi field đó |
-| Đổi tên property | Cao | Client cũ không gửi tên mới |
+| Adding an optional property | Usually low | Old clients can ignore it |
+| Adding a property to required | High | Old requests missing the field will be rejected |
+| Narrowing minimum/maximum | High | Previously valid values may become invalid |
+| Expanding an enum | Usually low for old requests | Old clients may not understand new values in responses |
+| Removing an enum value | High | Automation sending old values will fail |
+| Changing type integer to string | Very high | Client payloads and code may become invalid |
+| Changing a property's meaning | Very high | Same payload creates a different resource |
+| Changing a default | Potentially high | Requests omitting the field may yield a different config |
+| Removing a property | High | Old clients still send that field |
+| Renaming a property | High | Old clients do not send the new name |
 
-Khi muốn bỏ một giá trị cũ, có thể triển khai giai đoạn chuyển tiếp: tiếp tục chấp nhận giá trị cũ, phát cảnh báo hoặc metric, cập nhật client, rồi chỉ loại bỏ khi đã có bằng chứng không còn consumer. Nếu cần semantics mới, cân nhắc property mới hoặc plan ID mới thay vì tái sử dụng property cũ với ý nghĩa khác.
+When retiring an old value, roll out a transition phase: continue accepting the old value, emit warnings or metrics, update clients, and remove it only when evidence shows no consumers remain. If new semantics are needed, consider a new property or new plan ID instead of repurposing an existing property with a different meaning.
 
-## 7. Tách schema cho create, update và binding
+## 7. Separating Schemas for Create, Update, and Binding
 
-Parameters trong OSB có thể được sử dụng ở nhiều operation. Không nên dùng một schema chung cho mọi mục đích nếu field và semantics khác nhau.
+Parameters in OSB can be used across multiple operations. Do not share a single schema for all purposes if fields and semantics differ.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -263,15 +263,15 @@ Ví dụ:
 }
 ~~~
 
-Schema create có thể yêu cầu storage_gb. Schema update chỉ cho phép thay đổi backup_retention_days. Schema binding mô tả role của consumer. Nếu broker thay đổi một schema, cần xác định operation nào bị ảnh hưởng.
+The create schema may require storage_gb. The update schema may allow changing only backup_retention_days. The binding schema describes the consumer's role. Whenever the broker changes a schema, identify which operations are affected.
 
-Không mặc định parameters của binding là cấu hình instance. Binding có thể tạo credentials hoặc quyền truy cập riêng. Việc đổi schema binding không nên vô tình làm thay đổi permission profile của binding đã tồn tại.
+Do not treat binding parameters as instance configuration by default. Bindings may create dedicated credentials or access permissions. Changing a binding schema should not inadvertently alter the permission profile of existing bindings.
 
-## 8. Lưu cấu hình đã resolve cùng instance
+## 8. Storing the Resolved Configuration with the Instance
 
-Catalog schema mô tả request được chấp nhận ở thời điểm hiện tại. Instance record phải giữ cấu hình thực tế đã được áp dụng khi provision.
+The catalog schema describes requests accepted at the present time. The instance record must retain the actual configuration applied at provision time.
 
-Ví dụ request ban đầu:
+Example initial request:
 
 ~~~json
 {
@@ -279,7 +279,7 @@ Ví dụ request ban đầu:
 }
 ~~~
 
-Broker áp dụng default backup retention 7 ngày. Instance record nên lưu:
+The broker applies a default backup retention of 7 days. The instance record should store:
 
 ~~~json
 {
@@ -298,193 +298,193 @@ Broker áp dụng default backup retention 7 ngày. Instance record nên lưu:
 }
 ~~~
 
-Tùy chính sách bảo mật, không nhất thiết lưu cả raw request nếu có PII hoặc secret. Nhưng broker cần lưu resolved configuration và version đủ để quản lý resource về sau.
+Depending on security policy, you do not necessarily store the full raw request if it contains PII or secrets. However, the broker must store the resolved configuration and version sufficient to manage the resource later.
 
-Khi catalog revision mới đổi default retention lên 14 ngày, instance cũ vẫn giữ 7 ngày nếu không có update được chấp nhận. Không tái tính default của instance cũ mỗi lần worker restart hoặc reconciliation chạy.
+When a new catalog revision raises default retention to 14 days, old instances still keep 7 days unless an accepted update changes it. Never recompute defaults for old instances every time a worker restarts or reconciliation runs.
 
-### 8.1. Schema revision là dữ liệu nội bộ
+### 8.1. Schema Revision Is Internal Data
 
-OSB API không tự yêu cầu broker phải trả schema revision cho từng instance. Broker có thể lưu revision nội bộ để quản lý compatibility. Không thêm field tùy chỉnh vào OSB response nếu contract không cho phép hoặc platform không hỗ trợ.
+The OSB API does not require the broker to return a schema revision for each instance. The broker can store an internal revision to manage compatibility. Never add custom fields to OSB responses if the contract forbids them or the platform does not support them.
 
-Schema revision giúp application service chọn normalizer, validator hoặc migration function phù hợp. Nó không thay service ID, plan ID hoặc OSB API version.
+Schema revisions help application services select the right normalizer, validator, or migration function. They do not replace service ID, plan ID, or OSB API version.
 
-## 9. Tiến hóa metadata an toàn
+## 9. Evolving Metadata Safely
 
-Metadata thường được dùng để hiển thị tên thân thiện, mô tả dài, icon, tài liệu, support URL, bullets hoặc thông tin chi phí theo quy ước được hỗ trợ. Platform có thể chỉ hiểu một số key và bỏ qua key không biết.
+Metadata is commonly used to display friendly names, long descriptions, icons, documentation, support URLs, bullet points, or cost info following supported conventions. Platforms may understand only certain keys and ignore unknown ones.
 
-Ví dụ metadata:
+Metadata example:
 
 ~~~json
 {
   "displayName": "PostgreSQL Standard",
-  "longDescription": "Cơ sở dữ liệu quan hệ được quản lý cho workload production.",
+  "longDescription": "Managed relational database for production workloads.",
   "documentationUrl": "https://docs.example.invalid/postgresql",
   "supportUrl": "https://support.example.invalid",
   "bullets": [
-    "Tự động sao lưu",
-    "Mã hóa kết nối",
-    "Theo dõi hiệu năng"
+    "Automated backups",
+    "Encrypted connections",
+    "Performance monitoring"
   ]
 }
 ~~~
 
-Khi tiến hóa metadata:
+When evolving metadata:
 
-- Giữ key hiện có nếu platform hoặc marketplace đang sử dụng.
-- Thêm key mới theo cách additive và có namespace nếu là extension riêng.
-- Không đổi type của key đã công bố.
-- Không đổi semantics của key mà consumer đang dựa vào.
-- Không đặt secret, internal endpoint hoặc tenant-specific data trong metadata.
-- Không dùng metadata hiển thị làm nguồn quyết định authorization hoặc provider behavior.
-- Xác minh URL và dữ liệu hiển thị trước khi công bố.
+- Keep existing keys if platforms or marketplaces use them.
+- Add new keys additively and namespace custom extensions.
+- Do not change the type of a published key.
+- Do not change the semantics of a key consumers rely on.
+- Never put secrets, internal endpoints, or tenant-specific data into metadata.
+- Never use display metadata as the source for authorization or provider behavior decisions.
+- Validate URLs and display data before publishing.
 
-Nếu cần thay key, có thể hỗ trợ cả key cũ và key mới trong một giai đoạn. Theo dõi consumer còn sử dụng key cũ nếu platform cung cấp telemetry; sau đó mới bỏ key cũ trong một release có thông báo.
+If a key must be replaced, support both old and new keys during a transition period. Monitor whether consumers still use the old key if platform telemetry is available; only then remove the old key in an announced release.
 
-## 10. Metadata hiển thị không thay thế capability và schema
+## 10. Display Metadata Does Not Replace Capabilities and Schemas
 
-Một lỗi thiết kế là đưa behavior vào metadata riêng, ví dụ metadata.requiresBackup=true rồi để platform hoặc broker suy ra semantics. Nếu behavior là một phần contract OSB chuẩn, hãy dùng field chuẩn tương ứng; nếu là parameter, mô tả trong schema; nếu là capability, công bố capability theo đặc tả.
+A design mistake is encoding behavior inside custom metadata, such as metadata.requiresBackup=true, and letting the platform or broker infer semantics. If behavior is part of the standard OSB contract, use the corresponding standard field; if it is a user parameter, describe it in schemas; if it is a capability, advertise the capability per the spec.
 
-| Nhu cầu | Nơi nên biểu diễn |
+| Need | Where it should be represented |
 |---|---|
-| Tên thân thiện | Metadata displayName |
-| Tài liệu sản phẩm | Metadata documentation URL theo quy ước hỗ trợ |
-| Parameter người dùng nhập | Schemas |
-| Broker có hỗ trợ binding không | Capability field chuẩn |
-| Plan có cho phép update không | plan_updateable theo OSB |
-| Yêu cầu platform có capability gì | requires |
-| Quyền user được cấp | Domain policy và binding logic |
-| Secret hoặc provider credential | Secret store |
-| Cấu hình thực tế của instance | Instance registry |
+| Friendly name | Metadata displayName |
+| Product documentation | Metadata documentation URL per supported convention |
+| User-supplied parameters | Schemas |
+| Whether broker supports binding | Standard capability field |
+| Whether plan allows updates | `plan_updateable` per OSB |
+| Required platform capabilities | `requires` |
+| Granted user permissions | Domain policy and binding logic |
+| Secrets or provider credentials | Secret store |
+| Actual instance configuration | Instance registry |
 
-Metadata có thể bổ sung cách trình bày, nhưng không nên là điều kiện ẩn để provision, bind hoặc deprovision. Nếu platform bỏ qua metadata, lifecycle vẫn phải hoạt động đúng theo contract chuẩn.
+Metadata can enrich presentation, but should never act as a hidden precondition for provision, bind, or deprovision. If the platform ignores metadata, the lifecycle must still work accurately per the standard contract.
 
-## 11. Ngừng cung cấp plan mà vẫn hỗ trợ instance cũ
+## 11. Retiring a Plan While Still Supporting Old Instances
 
-Một plan có thể không còn phù hợp cho provision mới nhưng vẫn đang được nhiều instance sử dụng. Đây là bài toán deprecation.
+A plan may no longer be suitable for new provisions while still being used by many existing instances. This is a deprecation problem.
 
-Không có một cờ deprecation phổ quát trong mọi platform OSB mà broker có thể giả định. Cách ẩn hoặc khóa plan cho provision mới phụ thuộc platform và quy trình vận hành. Broker cần tách hai chính sách:
+There is no universal deprecation flag across every OSB platform that a broker can assume. How a plan is hidden or blocked from new provisions depends on the platform and operational procedures. The broker should separate two policies:
 
-- **Admission policy:** có chấp nhận provision mới theo plan này không?
-- **Lifecycle policy:** có tiếp tục cho phép update, retrieve, bind/unbind hoặc deprovision các instance hiện hữu không?
+- **Admission policy:** whether new provisions on this plan are accepted?
+- **Lifecycle policy:** whether updates, retrieval, bind/unbind, or deprovision remain allowed for existing instances?
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Xác định plan ID cũ và tất cả instance đang tham chiếu.
-2. Thông báo thay đổi và cung cấp plan thay thế nếu có.
-3. Dùng cơ chế service access/availability phù hợp của platform để hạn chế provision mới khi được hỗ trợ.
-4. Giữ mapping plan cũ trong broker để quản lý resource hiện hữu.
-5. Cho phép deprovision và các thao tác cần thiết cho instance cũ.
-6. Theo dõi số instance còn dùng plan cũ.
-7. Chỉ loại bỏ hoàn toàn khi không còn resource tham chiếu và contract platform cho phép.
+1. Identify the old plan ID and every instance referencing it.
+2. Announce the change and offer a replacement plan if available.
+3. Use the platform's appropriate service access/availability mechanism to restrict new provisions where supported.
+4. Keep the old plan mapping inside the broker to manage existing resources.
+5. Allow deprovision and necessary operations for old instances.
+6. Track the count of instances still on the old plan.
+7. Remove it completely only when no referencing resources remain and the platform contract allows it.
 
-Nếu broker từ chối provision mới cho plan cũ ở application layer, cần trả lỗi có thể hành động và bảo đảm không vô tình chặn deprovision. Không xóa plan khỏi catalog trước khi xác định platform còn cần plan metadata để xử lý instance cũ hay không.
+If the broker rejects new provisions for an old plan at the application layer, return an actionable error and ensure deprovision is never accidentally blocked. Do not delete the plan from the catalog before checking whether the platform still needs plan metadata to handle existing instances.
 
-## 12. Thay đổi plan và pricing mà không làm sai instance cũ
+## 12. Changing Plans and Pricing Without Breaking Old Instances
 
-Giá hoặc quota của plan có thể thay đổi theo thời gian. Broker cần phân biệt:
+Plan prices or quotas may change over time. The broker must distinguish:
 
-- Giá hiển thị hiện tại trong catalog.
-- Giá đã thỏa thuận với tenant hoặc subscription.
-- Resource configuration đã provision.
-- Giá áp dụng cho kỳ billing cụ thể.
-- Thời điểm policy mới có hiệu lực.
+- Current price displayed in the catalog.
+- Price agreed with a tenant or subscription.
+- Provisioned resource configuration.
+- Price effective for a given billing period.
+- Effective timestamp of a new policy.
 
-Không dùng catalog metadata hiện tại để tính lại hóa đơn quá khứ. Hệ thống billing cần price version và effective time riêng. Tương tự, không tự động đổi cấu hình instance cũ khi plan metadata hoặc mô tả được cập nhật.
+Never use current catalog metadata to recalculate past invoices. Billing systems need dedicated price versions and effective times. Similarly, never automatically alter existing instance configurations when plan metadata or descriptions are updated.
 
-Nếu plan thay đổi đáng kể về CPU, storage, SLA hoặc provider placement, tạo plan ID mới thường dễ quản lý hơn. Nếu chỉ thay display text hoặc URL tài liệu, giữ plan ID và cập nhật metadata thường phù hợp.
+If a plan changes significantly in CPU, storage, SLA, or provider placement, creating a new plan ID is usually easier to manage. If only display text or documentation URLs change, keeping the plan ID and updating metadata is usually appropriate.
 
-## 13. Update instance theo schema mới
+## 13. Updating Instances Under a New Schema
 
-Khi instance cũ gửi update request, broker phải validate request theo semantics của update và trạng thái instance, không áp dụng máy móc toàn bộ schema create hiện tại.
+When an existing instance sends an update request, the broker must validate the request according to update semantics and instance state rather than mechanically applying the entire current create schema.
 
-Ví dụ instance được provision khi schema revision 2, nhưng hiện catalog ở revision 4. Request update có thể chỉ chứa field được phép thay đổi. Broker nên:
+For example, an instance was provisioned under schema revision 2, while the catalog is now at revision 4. The update request may contain only fields permitted to change. The broker should:
 
-1. Tải instance record và schema/configuration revision đã lưu.
-2. Resolve plan và operation policy hiện hành.
-3. Parse update parameters theo schema update tương thích.
-4. Phân biệt field absent, null và explicit value.
-5. Merge với resolved configuration hiện tại theo update semantics.
-6. Validate cấu hình đích và quota/provider capability.
-7. Tạo operation nếu update bất đồng bộ.
-8. Chỉ ghi configuration version mới sau khi provider xác nhận thành công.
+1. Load the instance record and its stored schema/configuration revision.
+2. Resolve the plan and current operation policy.
+3. Parse update parameters against a compatible update schema.
+4. Distinguish absent, null, and explicit values.
+5. Merge with the current resolved configuration per update semantics.
+6. Validate the target configuration and quota/provider capabilities.
+7. Create an operation if the update is asynchronous.
+8. Record the new configuration version only after the provider confirms success.
 
-Không thay toàn bộ resolved configuration bằng payload update nếu payload chỉ chứa delta. Việc đó có thể làm mất các field đã được áp dụng từ trước nhưng không được gửi lại.
+Never replace the entire resolved configuration with the update payload if the payload contains only a delta. Doing so can wipe out previously applied fields that were not resent.
 
-### 13.1. Không tự động migrate mọi instance khi schema đổi
+### 13.1. Do Not Automatically Migrate Every Instance When a Schema Changes
 
-Catalog/schema revision mới không đồng nghĩa mọi instance phải thay cấu hình. Có thể có ba loại thay đổi:
+A new catalog/schema revision does not mean every instance must change configuration. Three types of changes exist:
 
-- **Presentation-only:** đổi metadata hiển thị; không cần thay instance.
-- **Compatible default/optional extension:** chỉ ảnh hưởng instance mới hoặc instance update có field liên quan.
-- **Resource migration:** cần thay đổi provider resource, có operation, quota và rollback riêng.
+- **Presentation-only:** display metadata changes; no instance changes needed.
+- **Compatible default/optional extension:** affects only new instances or updated instances specifying the relevant field.
+- **Resource migration:** requires changing provider resources, with dedicated operations, quotas, and rollbacks.
 
-Nếu cần migration tài nguyên, thực hiện qua workflow có version, trạng thái và audit. Không âm thầm thay cấu hình trong quá trình GET hoặc reconciliation.
+If a resource migration is needed, execute it through a versioned, stateful, audited workflow. Never silently alter configuration during a GET request or reconciliation pass.
 
-## 14. Rollout theo giai đoạn để tránh mixed-version behavior
+## 14. Phased Rollout to Avoid Mixed-Version Behavior
 
-Trong một hệ thống nhiều replica và nhiều foundation, catalog có thể được cache khác thời điểm. Broker mới cũng có thể chạy song song với phiên bản cũ trong quá trình deployment.
+In a multi-replica and multi-foundation system, catalogs may be cached at different times. New broker instances may also run alongside older versions during deployment.
 
-Một rollout an toàn:
+A safe rollout:
 
 ~~~mermaid
 flowchart TD
-    A["Thiết kế schema additive"] --> B["Triển khai broker chấp nhận cũ và mới"]
-    B --> C["Cập nhật catalog"]
-    C --> D["Platform refresh catalog"]
-    D --> E["Theo dõi request và parameter usage"]
-    E --> F["Cập nhật client/automation"]
-    F --> G["Đánh giá bỏ field hoặc plan cũ"]
-    G --> H["Gỡ hỗ trợ sau khi hết consumer"]
+    A["Design additive schema"] --> B["Deploy broker accepting old and new"]
+    B --> C["Update catalog"]
+    C --> D["Platform refreshes catalog"]
+    D --> E["Monitor requests and parameter usage"]
+    E --> F["Update clients/automation"]
+    F --> G["Evaluate removing old field or plan"]
+    G --> H["Drop support once no consumers remain"]
 ~~~
 
-Quy trình cụ thể:
+Concrete workflow:
 
-1. Triển khai broker có khả năng đọc cả payload cũ và mới.
-2. Giữ schema hiện tại cho đến khi tất cả replica hỗ trợ logic mới.
-3. Công bố field optional hoặc plan mới.
-4. Chờ platform refresh catalog theo cơ chế của nó.
-5. Theo dõi request để biết client đã gửi field mới hay còn dùng field cũ.
-6. Cập nhật automation và tài liệu consumer.
-7. Nếu cần bỏ field cũ, bắt đầu cảnh báo và giai đoạn chuyển tiếp.
-8. Chỉ loại bỏ sau khi có bằng chứng không còn consumer và instance lifecycle vẫn được hỗ trợ.
+1. Deploy a broker capable of reading both old and new payloads.
+2. Keep the current schema until all replicas support the new logic.
+3. Publish the optional field or new plan.
+4. Wait for the platform to refresh the catalog via its mechanism.
+5. Monitor requests to see whether clients send the new field or still use the old field.
+6. Update automation and consumer documentation.
+7. If an old field must be removed, start warnings and a transition period.
+8. Remove it only after proving no consumers remain and instance lifecycles remain supported.
 
-Không triển khai thay đổi schema phá vỡ trước khi broker có khả năng chấp nhận cả hai dạng request. Với rolling deployment, replica cũ và mới có thể cùng nhận request trong thời gian ngắn; schema và persistence changes cần tương thích trong giai đoạn đó.
+Do not deploy breaking schema changes before the broker can accept both request forms. During rolling deployments, old and new replicas may serve requests concurrently for a short window; schema and persistence changes must remain compatible during that window.
 
-## 15. Versioning nội bộ và migration dữ liệu
+## 15. Internal Versioning and Data Migration
 
-Broker nên version hóa schema/configuration nội bộ độc lập với OSB API version.
+The broker should version internal schemas/configurations independently of the OSB API version.
 
-Một bảng version mapping có thể gồm:
+A version mapping table may include:
 
-| Schema revision | Thay đổi | Cách đọc dữ liệu cũ |
+| Schema revision | Change | How to read old data |
 |---|---|---|
-| 1 | storage_gb | Đọc trực tiếp |
-| 2 | Thêm backup_retention_days optional | Thiếu field dùng giá trị đã lưu/default revision 2 |
-| 3 | Chuẩn hóa tên storage tier | Migration từ legacy tier |
-| 4 | Thêm backup_window | Optional, không đổi cấu hình cũ |
+| 1 | `storage_gb` | Read directly |
+| 2 | Added optional `backup_retention_days` | Missing field uses stored value/revision 2 default |
+| 3 | Standardized storage tier names | Migrate from legacy tier |
+| 4 | Added `backup_window` | Optional, leaves old config unchanged |
 
-Khi khởi động hoặc xử lý instance, broker cần biết record thuộc revision nào. Có thể dùng migration database để chuẩn hóa cấu trúc lưu trữ và application mapper để diễn giải giá trị lịch sử.
+At startup or when handling an instance, the broker must know which revision a record belongs to. Database migrations can normalize storage structures while application mappers interpret historical values.
 
-Không ghi đè dữ liệu gốc trước khi có thể phục hồi. Với migration lớn, lưu source snapshot hoặc audit record và có kế hoạch rollback. Nếu schema revision không xác định hoặc record không hợp lệ, đưa vào trạng thái review thay vì đoán cấu hình.
+Never overwrite original data before recoverability is ensured. For large migrations, retain a source snapshot or audit record and a rollback plan. If a schema revision is unknown or a record is invalid, move it to a review state instead of guessing configuration.
 
-## 16. Spring Cloud: tổ chức catalog và schema trong code
+## 16. Spring Cloud: Organizing Catalog and Schemas in Code
 
-Trong Spring Cloud Open Service Broker, catalog có thể được xây dựng từ service definition/plan model hoặc cấu hình theo cơ chế của phiên bản thư viện. Nên tách catalog definition khỏi lifecycle state và provider implementation.
+In Spring Cloud Open Service Broker, the catalog can be built from service definition/plan models or configured according to the library version's mechanisms. Separate catalog definitions from lifecycle state and provider implementations.
 
-Các thành phần gợi ý:
+Suggested components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| CatalogDefinitionProvider | Xây dựng service/plan definitions |
-| ParameterSchemaRegistry | Quản lý schema theo service, plan và operation |
-| SchemaNormalizer | Áp dụng default và chuẩn hóa payload |
-| InstanceConfigurationRepository | Lưu resolved configuration và revision |
-| PlanCompatibilityPolicy | Xác định plan cũ còn hỗ trợ lifecycle nào |
-| MetadataMapper | Map metadata chuẩn và extension |
-| LifecycleCoordinator | Provision/update/deprovision theo instance state |
-| CatalogContractTest | Xác minh catalog JSON và compatibility |
+| CatalogDefinitionProvider | Builds service/plan definitions |
+| ParameterSchemaRegistry | Manages schemas by service, plan, and operation |
+| SchemaNormalizer | Applies defaults and normalizes payloads |
+| InstanceConfigurationRepository | Persists resolved configuration and revision |
+| PlanCompatibilityPolicy | Determines which lifecycles old plans still support |
+| MetadataMapper | Maps standard and extension metadata |
+| LifecycleCoordinator | Runs provision/update/deprovision per instance state |
+| CatalogContractTest | Verifies catalog JSON and compatibility |
 
-Ví dụ schema revision:
+Schema revision example:
 
 ~~~java
 public record InstanceConfiguration(
@@ -496,7 +496,7 @@ public record InstanceConfiguration(
 ) {}
 ~~~
 
-Pseudocode normalizer:
+Normalizer pseudocode:
 
 ~~~java
 public NormalizedConfiguration normalizeCreate(
@@ -520,66 +520,66 @@ public NormalizedConfiguration normalizeCreate(
 }
 ~~~
 
-Đây là model minh họa, không phải API class cố định của Spring Cloud Open Service Broker. Hãy ánh xạ vào catalog/plan abstractions của phiên bản dependency đang dùng. Điều quan trọng là schema revision và defaulting policy phải được quản lý rõ, có thể kiểm thử và không bị trộn với protocol version.
+This is an illustrative model, not fixed API classes from Spring Cloud Open Service Broker. Map it onto the catalog/plan abstractions of your dependency version. What matters is that schema revisions and defaulting policies are managed explicitly, remain testable, and are not conflated with protocol versions.
 
-## 17. Kiểm thử compatibility cho catalog và parameters
+## 17. Compatibility Testing for Catalog and Parameters
 
-Test nên kiểm tra cả JSON catalog, request cũ, request mới và instance đã provision từ schema revision trước.
+Tests should cover catalog JSON, old requests, new requests, and instances provisioned under prior schema revisions.
 
-| Nhóm test | Trường hợp | Kết quả mong đợi |
+| Test group | Case | Expected outcome |
 |---|---|---|
-| Catalog contract | Service/plan IDs hiện tại | IDs và semantics ổn định |
-| Additive schema | Client cũ bỏ qua optional field mới | Request vẫn hợp lệ |
-| Required field | Thêm field bắt buộc | Compatibility test phát hiện breaking change |
-| Defaulting | Field vắng mặt khi create | Broker áp dụng default xác định và persist |
-| Update absent | Field không xuất hiện trong update | Giữ giá trị hiện tại theo contract |
-| Explicit null | Field gửi null | Xử lý theo schema, không nhầm với absent |
-| Enum evolution | Giá trị cũ còn được hỗ trợ | Instance/automation cũ tiếp tục hoạt động |
-| Metadata | Thêm key mới | Consumer cũ không bị ảnh hưởng |
-| Metadata removal | Bỏ key cũ | Chỉ sau khi consumer đã chuyển |
-| Legacy instance | Instance schema revision cũ | Read/update/deprovision vẫn đúng |
-| Legacy plan | Plan không còn cho provision mới | Lifecycle resource hiện hữu vẫn hoạt động |
-| Mixed replica | Broker phiên bản cũ/mới trong rollout | Không đọc/ghi dữ liệu sai schema |
-| Migration rerun | Chạy lại data migration | Không tạo duplicate hoặc đổi semantics |
-| Billing | Plan price thay đổi | Kỳ cũ giữ price version lịch sử |
+| Catalog contract | Existing service/plan IDs | IDs and semantics remain stable |
+| Additive schema | Old client omits new optional field | Request stays valid |
+| Required field | Adding a required field | Compatibility test catches the breaking change |
+| Defaulting | Field omitted on create | Broker applies deterministic default and persists it |
+| Update absent | Field omitted in update | Current value is kept per contract |
+| Explicit null | Field sent as null | Handled per schema, not confused with absent |
+| Enum evolution | Old values still supported | Old instances/automation continue working |
+| Metadata | Adding a new key | Old consumers are unaffected |
+| Metadata removal | Removing an old key | Only after consumers have migrated |
+| Legacy instance | Instance on old schema revision | Read/update/deprovision still work accurately |
+| Legacy plan | Plan closed to new provisions | Existing resource lifecycles still work |
+| Mixed replica | Old/new broker during rollout | No schema read/write corruption |
+| Migration rerun | Re-running data migration | No duplicates or semantic drift |
+| Billing | Plan price changes | Past periods retain historical price versions |
 
-Nên lưu fixture catalog và request từ các phiên bản trước để chạy contract regression. Một test hữu ích là provision instance theo schema cũ, triển khai catalog revision mới, rồi update/deprovision instance đó. Kết quả phải giữ cấu hình đã resolve và resource mapping đúng.
+Retain catalog and request fixtures from previous versions to run contract regressions. One high-value test is provisioning an instance under an old schema, deploying a new catalog revision, and updating/deprovisioning that instance. The outcome must preserve resolved configuration and accurate resource mappings.
 
-## 18. Các lỗi thường gặp khi tiến hóa catalog
+## 18. Common Mistakes When Evolving Catalogs
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Đổi ý nghĩa service/plan ID | Instance cũ bị diễn giải sai | Giữ ID hoặc tạo plan ID mới |
-| Thêm parameter mới vào required ngay | Client cũ không provision được | Thêm optional trước, migrate consumer sau |
-| Đổi default mà không lưu resolved value | Instance cũ thay cấu hình ngoài ý muốn | Persist resolved configuration |
-| Coi absent và null giống nhau | Update xóa/ghi đè cấu hình sai | Định nghĩa presence semantics |
-| Xóa enum cũ ngay | Automation cũ bị lỗi | Deprecation period và telemetry |
-| Đổi type property | Request cũ không validate | Additive field hoặc plan mới |
-| Dùng metadata để điều khiển lifecycle | Platform bỏ qua key làm behavior sai | Dùng capability/schema/domain policy chuẩn |
-| Xóa plan khỏi catalog quá sớm | Khó quản lý instance cũ | Giữ legacy mapping và lifecycle support |
-| Dùng catalog mới để tính lại instance cũ | Cấu hình/billing lịch sử sai | Lưu schema/config/price revision |
-| Deploy replica không tương thích schema | Lỗi ngẫu nhiên trong rolling update | Expand-and-contract migration |
-| Không test platform cache cũ | Request từ client cũ bị từ chối | Mixed-version contract tests |
+| Changing service/plan ID meaning | Old instances are misinterpreted | Keep IDs or create a new plan ID |
+| Marking a new parameter required immediately | Old clients cannot provision | Add as optional first, migrate consumers later |
+| Changing defaults without saving resolved values | Old instances silently change config | Persist resolved configuration |
+| Treating absent and null identically | Update clears/overwrites config wrongly | Define explicit presence semantics |
+| Removing old enum values immediately | Legacy automation breaks | Enforce deprecation period and telemetry |
+| Changing a property's type | Old requests fail validation | Use an additive field or new plan |
+| Using metadata to control lifecycle | Platform ignores keys, causing wrong behavior | Use standard capabilities/schemas/domain policies |
+| Removing a plan from catalog too early | Hard to manage old instances | Keep legacy mappings and lifecycle support |
+| Recomputing old instances using new catalog | Historical config/billing is wrong | Store schema/config/price revisions |
+| Deploying schema-incompatible replicas | Intermittent failures during rolling updates | Use expand-and-contract migrations |
+| Not testing against stale platform caches | Requests from older clients get rejected | Run mixed-version contract tests |
 
-## 19. Checklist phát hành catalog revision mới
+## 19. Checklist for Releasing a New Catalog Revision
 
-Trước khi thay đổi catalog, hãy xác nhận:
+Before changing the catalog, verify:
 
-- [ ] Service ID và plan ID không bị tái sử dụng với semantics khác.
-- [ ] Plan mới có ID riêng nếu resource model hoặc entitlement thay đổi đáng kể.
-- [ ] Parameter mới được thêm optional trước khi có consumer gửi field.
-- [ ] Default được áp dụng ở broker và resolved value được lưu.
-- [ ] Absent, null, empty và explicit value có semantics rõ.
-- [ ] Create, update và binding có schema riêng khi cần.
-- [ ] Validation constraints không vô tình loại bỏ request hợp lệ cũ.
-- [ ] Enum value cũ còn được hỗ trợ trong thời gian chuyển tiếp.
-- [ ] Metadata key được thêm/xóa theo compatibility policy.
-- [ ] Metadata không chứa secret hoặc điều khiển authorization/lifecycle.
-- [ ] Instance lưu schema/configuration revision và resolved configuration.
-- [ ] Instance cũ vẫn update, retrieve, bind/unbind và deprovision được theo policy.
-- [ ] Plan ngừng provision mới vẫn có lifecycle policy cho resource hiện hữu.
-- [ ] OSB API version được phân biệt với catalog/schema revision.
-- [ ] Rolling deployment hỗ trợ mixed-version request và database schema.
-- [ ] Có contract fixtures, regression tests và migration rollback plan.
+- [ ] Service IDs and plan IDs are not reused with different semantics.
+- [ ] New plans use distinct IDs if the resource model or entitlement changed substantially.
+- [ ] New parameters are added as optional before consumers send them.
+- [ ] Defaults are enforced in the broker and resolved values are persisted.
+- [ ] Absent, null, empty, and explicit values have clear semantics.
+- [ ] Create, update, and binding have separate schemas where needed.
+- [ ] Validation constraints do not accidentally reject valid legacy requests.
+- [ ] Legacy enum values remain supported during the transition period.
+- [ ] Metadata keys are added/removed per compatibility policy.
+- [ ] Metadata contains no secrets and does not drive authorization/lifecycle.
+- [ ] Instances store schema/configuration revisions and resolved configurations.
+- [ ] Existing instances can still be updated, retrieved, bound/unbound, and deprovisioned per policy.
+- [ ] Plans closed to new provisions still have a lifecycle policy for existing resources.
+- [ ] OSB API versions are kept distinct from catalog/schema revisions.
+- [ ] Rolling deployments support mixed-version requests and database schemas.
+- [ ] Contract fixtures, regression tests, and migration rollback plans are in place.
 
-Tiến hóa catalog an toàn đòi hỏi broker coi service ID, plan ID, parameter schema và metadata là hợp đồng dài hạn với platform. Thay đổi additive, default được lưu rõ ràng, schema revision nội bộ, plan deprecation có kiểm soát và kiểm thử với request cũ giúp instance đã provision tiếp tục hoạt động theo cấu hình ban đầu. Khi Spring Cloud Service Broker tách catalog definition khỏi resource state và lifecycle policy, broker có thể phát triển offering mới mà không làm mất khả năng quản lý những instance cũ.
+Safe catalog evolution requires the broker to treat service IDs, plan IDs, parameter schemas, and metadata as long-term contracts with the platform. Additive changes, persisted defaults, internal schema revisions, controlled plan deprecation, and testing with historical requests keep already-provisioned instances operating with their original configuration. When Spring Cloud Service Broker separates catalog definitions from resource state and lifecycle policies, the broker can evolve new offerings without losing the ability to manage existing instances.

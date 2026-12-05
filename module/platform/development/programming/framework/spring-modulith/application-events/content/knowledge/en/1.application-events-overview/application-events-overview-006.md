@@ -1,25 +1,25 @@
-# Event và message trong Spring Modulith
+# Events and Messages in Spring Modulith
 
-Khi chia một ứng dụng Spring Boot thành các **application module** bằng Spring Modulith, mỗi module nên sở hữu một phạm vi nghiệp vụ rõ ràng. Một thay đổi trong module này đôi khi cần kích hoạt công việc ở module khác: đơn hàng đã được tạo thì gửi email xác nhận, cập nhật chỉ số bán hàng hoặc bắt đầu quy trình giao hàng. Nếu module đặt hàng gọi trực tiếp mọi service còn lại, số lượng phụ thuộc sẽ tăng và việc thay đổi từng module trở nên khó khăn.
+When splitting a Spring Boot application into **application modules** with Spring Modulith, each module should own a clear business scope. A change in one module sometimes needs to trigger work in another: once an order is created, send a confirmation email, update sales metrics, or initiate fulfillment. If the ordering module directly calls every remaining service, dependencies grow and changing individual modules becomes difficult.
 
-**Event** và **message** giúp biểu diễn sự giao tiếp đó theo hai góc nhìn khác nhau: *điều gì đã xảy ra trong nghiệp vụ* và *thông tin ấy được chuyển đi như thế nào*. Trong Spring Modulith, sự phân biệt này đặc biệt quan trọng vì các module có thể giao tiếp bằng application events ngay **trong cùng một tiến trình Java**, sau đó mới cần cân nhắc việc chuyển sự kiện ra message broker.
+**Events** and **messages** represent that communication from two different perspectives: *what happened in the business* and *how that information is transported*. In Spring Modulith, this distinction is especially important because modules can communicate using application events **within the same Java process**, and only later consider forwarding events to a message broker.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **domain event**, **application event**, **integration event**, **message** và **command**.
-- Giải thích vì sao Spring Modulith thường dùng event để giảm phụ thuộc trực tiếp giữa các module.
-- Tạo một event bất biến, publish bằng `ApplicationEventPublisher` và nhận bằng listener thuộc module khác.
-- Phân biệt lúc phát sự kiện với lúc listener chạy, đặc biệt khi có transaction.
-- Nhận diện ranh giới giữa gửi event nội bộ, phát message ra broker và bảo đảm giao sự kiện đáng tin cậy.
-- Chọn cách giao tiếp thích hợp với nhu cầu nhất quán, xử lý lỗi và độ trễ của nghiệp vụ.
+- Distinguish between **domain event**, **application event**, **integration event**, **message**, and **command**.
+- Explain why Spring Modulith commonly uses events to reduce direct dependencies between modules.
+- Create an immutable event, publish it via `ApplicationEventPublisher`, and consume it with a listener in another module.
+- Distinguish between when an event is published and when a listener runs, especially with transactions.
+- Identify the boundary between in-process event dispatch, publishing messages to a broker, and guaranteeing reliable event delivery.
+- Choose a communication mechanism suited to business consistency, error handling, and latency requirements.
 
-## 2. Event: một sự thật đã xảy ra
+## 2. Event: A Fact That Has Happened
 
-**Event (sự kiện)** mô tả một sự việc đã xảy ra và có ý nghĩa với hệ thống. Event thường được đặt tên bằng động từ ở dạng quá khứ: `OrderPlaced` (đơn hàng đã được đặt), `PaymentCaptured` (đã thu tiền), `InventoryReserved` (đã giữ hàng).
+An **Event** describes something that has happened and matters to the system. Events are typically named using past-tense verbs: `OrderPlaced`, `PaymentCaptured`, `InventoryReserved`.
 
-Ví dụ, sau khi module `ordering` ghi nhận một đơn hàng hợp lệ, nó có thể công bố:
+For example, after the `ordering` module records a valid order, it can publish:
 
 ~~~java
 package com.example.shop.ordering;
@@ -33,38 +33,38 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-`OrderPlaced` là **một Java record thông thường**, không bắt buộc kế thừa `ApplicationEvent` hoặc triển khai interface riêng của Spring. Hai trường `orderId` và `occurredAt` truyền đạt *đơn hàng nào* và *thời điểm nghiệp vụ ghi nhận sự kiện*. Cách dùng record giúp dữ liệu sự kiện bất biến ở mức cấu trúc và biểu diễn rõ hợp đồng giữa các module.
+`OrderPlaced` is **a plain Java record**—it does not need to extend `ApplicationEvent` or implement any Spring-specific interface. The two fields `orderId` and `occurredAt` convey *which order* and *when the business recorded the event*. Using a record keeps event data structurally immutable and clearly expresses the contract between modules.
 
-Một event tốt có các đặc điểm:
+A good event has these traits:
 
-1. **Mô tả kết quả đã xảy ra**, thay vì ra lệnh cho bên nhận phải thực hiện một hành động.
-2. **Có ý nghĩa nghiệp vụ**: bên nhận hiểu sự kiện mà không cần biết luồng xử lý nội bộ của bên phát.
-3. **Có hợp đồng dữ liệu rõ ràng**: tên, kiểu dữ liệu, ý nghĩa trường và các thay đổi phiên bản được kiểm soát.
-4. **Không mang thực thể JPA đang được quản lý** hoặc phụ thuộc vào session/lazy loading của module phát; ưu tiên ID và dữ liệu đơn giản cần thiết.
+1. **Describes an outcome that has happened**, rather than ordering receivers to perform an action.
+2. **Carries business meaning:** receivers understand the event without knowing the publisher's internal workflow.
+3. **Has a clear data contract:** names, types, field semantics, and version changes are governed.
+4. **Does not carry managed JPA entities** or depend on the publisher's session/lazy loading; prefer IDs and minimal plain data needed.
 
-Chú ý: một event *được tạo trong mã nguồn* chưa đồng nghĩa với việc transaction nghiệp vụ *đã commit thành công*. Listener chạy lúc nào còn phụ thuộc vào cơ chế đăng ký lắng nghe, được giải thích ở phần sau.
+Note: an event *created in code* does not automatically mean the business transaction *has committed successfully*. When listeners run depends on the listener registration mechanism, explained next.
 
-### Domain event và application event
+### Domain event vs. application event
 
-Hai tên gọi này trả lời những câu hỏi khác nhau:
+These two terms answer different questions:
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 | --- | --- | --- |
-| **Domain event** | Sự kiện có nghĩa trong mô hình nghiệp vụ; phản ánh thay đổi trạng thái nghiệp vụ | `OrderPlaced`, `PaymentFailed` |
-| **Application event** | Cơ chế phát/nhận sự kiện trong ứng dụng Spring | Gọi `ApplicationEventPublisher.publishEvent(orderPlaced)` |
-| **Integration event** | Hợp đồng sự kiện dành cho hệ thống hoặc dịch vụ bên ngoài, có yêu cầu tương thích/phiên bản độc lập | `commerce.order-placed.v1` gửi tới hệ thống vận chuyển |
+| **Domain event** | Meaningful occurrence in the domain model; reflects a business state change | `OrderPlaced`, `PaymentFailed` |
+| **Application event** | Mechanism for publishing/receiving events inside a Spring application | Calling `ApplicationEventPublisher.publishEvent(orderPlaced)` |
+| **Integration event** | Event contract intended for external systems or services, with independent compatibility/versioning requirements | `commerce.order-placed.v1` sent to the shipping system |
 
-Một đối tượng như `OrderPlaced` có thể **vừa là domain event về mặt ý nghĩa, vừa là payload được Spring dùng làm application event**. Khi cần tích hợp bên ngoài, cùng một sự thật nghiệp vụ có thể được ánh xạ sang integration event với định dạng và chính sách công bố riêng. Không cần coi ba tên gọi này là ba kiểu class bắt buộc.
+An object such as `OrderPlaced` can **both be a domain event semantically and serve as the payload Spring dispatches as an application event**. When external integration is needed, the same business fact can be mapped to an integration event with its own format and publishing policy. There is no need to treat these three labels as three mandatory separate class hierarchies.
 
-## 3. Message: đơn vị thông tin được chuyển qua một kênh
+## 3. Message: A Unit of Data Transferred Over a Channel
 
-**Message (thông điệp)** là đơn vị dữ liệu được truyền giữa các thành phần hoặc hệ thống. Message thường bao gồm:
+A **Message** is a unit of data transferred between components or systems. A message typically consists of:
 
-- **Payload**: dữ liệu chính, chẳng hạn nội dung `OrderPlaced`.
-- **Metadata/headers**: mã định danh, loại sự kiện, phiên bản, correlation ID, thời gian tạo, thông tin định tuyến hoặc tracing tùy hạ tầng.
-- **Ngữ cảnh vận chuyển**: channel, queue, topic, protocol hoặc cơ chế nhận/xác nhận thông điệp.
+- **Payload:** the core data, such as the contents of `OrderPlaced`.
+- **Metadata/headers:** identifiers, event type, version, correlation ID, creation timestamp, routing or tracing info depending on infrastructure.
+- **Transport context:** channel, queue, topic, protocol, or acknowledgment mechanism.
 
-Ví dụ một thông điệp JSON *minh họa* được gửi sang hệ thống bên ngoài:
+An *illustrative* JSON message sent to an external system:
 
 ~~~json
 {
@@ -78,55 +78,55 @@ Ví dụ một thông điệp JSON *minh họa* được gửi sang hệ thống
 }
 ~~~
 
-Đây là **envelope minh họa do ứng dụng tự thiết kế**, không phải cấu trúc JSON mặc định mà Spring Modulith tự động tạo. Trường `eventId` nên giữ ổn định cho cùng một sự kiện khi phát lại để bên nhận có thể khử trùng lặp.
+This is an **illustrative application-defined envelope**, not a default JSON layout generated automatically by Spring Modulith. `eventId` should stay stable for the same occurrence on replays so receivers can deduplicate.
 
-Trong hệ sinh thái Spring, `org.springframework.messaging.Message<T>` là một abstraction gồm payload và headers. Tuy nhiên, **không phải mọi Spring application event đều là `Message<T>`**, và gọi `ApplicationEventPublisher.publishEvent(...)` **không tự động gửi message tới Kafka, RabbitMQ hay hệ thống bên ngoài**. Việc chuyển sang broker cần một cơ chế externalization hoặc adapter/producer được cấu hình riêng.
+In the Spring ecosystem, `org.springframework.messaging.Message<T>` is an abstraction comprising a payload and headers. However, **not every Spring application event is a `Message<T>`**, and calling `ApplicationEventPublisher.publishEvent(...)` **does not automatically send a message to Kafka, RabbitMQ, or an external system**. Forwarding to a broker requires an externalization mechanism or separately configured adapter/producer.
 
-### Event, message và command khác nhau thế nào?
+### How do event, message, and command differ?
 
-| Tiêu chí | Event | Message | Command |
+| Criterion | Event | Message | Command |
 | --- | --- | --- | --- |
-| Câu hỏi chính | Điều gì đã xảy ra? | Dữ liệu được truyền đi dưới dạng nào? | Cần thực hiện hành động gì? |
-| Ví dụ | `OrderPlaced` | Một message mang `OrderPlaced` và headers | `ReserveInventory` |
-| Ý nghĩa | Công bố sự thật trong quá khứ | Đóng gói/chuyển tải dữ liệu | Yêu cầu một bên xử lý |
-| Bên nhận | Thường có thể có nhiều bên quan tâm | Tùy kênh và mô hình định tuyến | Thường có bên chịu trách nhiệm cụ thể |
-| Kết quả mong đợi | Bên phát không cần chỉ định từng phản ứng | Phụ thuộc payload và protocol | Thành công, thất bại hoặc kết quả của yêu cầu |
+| Primary question | What happened? | In what form is data transported? | What action must be performed? |
+| Example | `OrderPlaced` | A message carrying `OrderPlaced` and headers | `ReserveInventory` |
+| Meaning | Announces a past fact | Packages/transports data | Requests a party to process |
+| Receiver | Usually multiple interested parties possible | Depends on channel and routing model | Usually a specific accountable party |
+| Expected outcome | Publisher need not specify each reaction | Depends on payload and protocol | Success, failure, or request result |
 
-**Event có thể là payload của message; message có thể mang event, command hoặc loại dữ liệu khác.** Vì vậy, hai khái niệm không đồng nghĩa. Chẳng hạn `OrderPlaced` là một event, còn thông điệp được publish lên topic `orders.events` là cách vận chuyển event ấy.
+**An event can be a message's payload; a message can carry an event, a command, or other data.** Therefore, the two terms are not synonymous. For instance, `OrderPlaced` is an event, whereas the message published onto the `orders.events` topic is the transport wrapper for that event.
 
-## 4. Vì sao Spring Modulith dùng application events giữa các module?
+## 4. Why Does Spring Modulith Use Application Events Between Modules?
 
-Giả sử một ứng dụng có các module `ordering` (đặt hàng), `notification` (thông báo) và `analytics` (phân tích). Nếu service đặt hàng gọi trực tiếp cả `NotificationService` và `AnalyticsService`, module `ordering` phải biết và phụ thuộc vào hai module còn lại.
+Suppose an application has `ordering`, `notification`, and `analytics` modules. If the ordering service calls both `NotificationService` and `AnalyticsService` directly, the `ordering` module must know about and depend on the other two modules.
 
-Với event, `ordering` chỉ cần công bố sự kiện theo hợp đồng chung. Mỗi module tiêu thụ tự quyết định có xử lý sự kiện đó hay không.
+With events, `ordering` only publishes the event per a shared contract. Each consuming module decides independently whether to handle it.
 
 ~~~mermaid
 flowchart LR
-    O["ordering<br/>Lưu đơn hàng"] --> P["ApplicationEventPublisher<br/>OrderPlaced"]
-    P --> N["notification<br/>Gửi email"]
-    P --> A["analytics<br/>Cập nhật thống kê"]
-    P --> F["fulfillment<br/>Khởi tạo giao hàng"]
+    O["ordering<br/>Save order"] --> P["ApplicationEventPublisher<br/>OrderPlaced"]
+    P --> N["notification<br/>Send email"]
+    P --> A["analytics<br/>Update stats"]
+    P --> F["fulfillment<br/>Start shipping"]
 ~~~
 
-Các mũi tên thể hiện **luồng thông tin theo sự kiện**, không hàm ý ba listener chạy đồng thời hay giao sự kiện đã được lưu bền vững. Cách chạy phụ thuộc loại listener và cấu hình runtime.
+The arrows represent **event-driven information flow**, not an implication that all three listeners run concurrently or that delivery is durably persisted. Actual execution depends on listener type and runtime configuration.
 
-Lợi ích chính:
+Key benefits:
 
-- **Giảm phụ thuộc ở phía publisher**: thêm một module nghe `OrderPlaced` mà không phải sửa logic đặt hàng.
-- **Giữ ranh giới trách nhiệm**: module `ordering` không cần biết chi tiết gửi email, tổng hợp báo cáo hay giao hàng.
-- **Hỗ trợ mở rộng hành vi theo phản ứng**: nhiều listener độc lập có thể quan tâm cùng một sự kiện.
-- **Phù hợp ứng dụng modular monolith**: các module tách biệt về kiến trúc nhưng vẫn hoạt động trong một ứng dụng Spring Boot.
+- **Reduced coupling on the publisher side:** add a module listening to `OrderPlaced` without modifying order-placement logic.
+- **Preserved responsibility boundaries:** `ordering` does not need to know how emails are sent, reports aggregated, or shipments initialized.
+- **Reactive extensibility:** multiple independent listeners can subscribe to the same event.
+- **Fits modular monolith applications:** modules remain architecturally separated while running inside one Spring Boot application.
 
-Tuy nhiên, event **không xóa toàn bộ phụ thuộc**. Module tiêu thụ vẫn phụ thuộc vào **hợp đồng event** do module phát công bố. Nếu thay tên hoặc ý nghĩa của trường một cách tùy tiện, các listener vẫn có thể bị ảnh hưởng. Event cũng không mặc nhiên tạo ra khả năng chịu lỗi hoặc tách tiến trình như message broker.
+However, events **do not erase all dependencies**. Consuming modules still depend on the **event contract** exposed by the publishing module. Changing field names or meanings arbitrarily can still break listeners. Nor do events inherently provide fault tolerance or process isolation like a message broker.
 
-## 5. Ví dụ: publish và consume sự kiện trong cùng ứng dụng
+## 5. Example: Publishing and Consuming Events Within One Application
 
-Giả sử tổ chức mã nguồn như sau:
+Suppose the source layout is structured as follows:
 
 ~~~text
 com.example.shop
 ├── ordering/
-│   ├── OrderPlaced.java             # Hợp đồng event công khai
+│   ├── OrderPlaced.java             # Public event contract
 │   └── internal/
 │       ├── OrderingService.java
 │       └── OrderRepository.java
@@ -136,9 +136,9 @@ com.example.shop
     └── OrderAnalyticsListener.java
 ~~~
 
-Trong cách bố trí module mặc định của Spring Modulith, **package gốc của một module là phần API được các module khác nhìn thấy**, còn `internal` dành cho hiện thực nội bộ. Việc công bố `OrderPlaced` ở `ordering` giúp module `notification` chỉ cần phụ thuộc vào hợp đồng event, không phải import `OrderingService` hay repository nội bộ.
+In Spring Modulith's default module layout, **a module's root package is the API visible to other modules**, while `internal` holds internal implementation. Exposing `OrderPlaced` in `ordering` lets `notification` depend only on the event contract instead of importing `OrderingService` or internal repositories.
 
-### Bước 1: Module nguồn công bố event
+### Step 1: Source module publishes the event
 
 ~~~java
 package com.example.shop.ordering.internal;
@@ -166,7 +166,7 @@ public class OrderingService {
 
     @Transactional
     public UUID placeOrder(OrderDraft draft) {
-        // Ví dụ giả định repository trả về ID đơn hàng vừa lưu.
+        // Illustrative example assuming the repository returns the newly saved order ID.
         UUID orderId = orders.save(draft);
 
         events.publishEvent(new OrderPlaced(orderId, Instant.now()));
@@ -176,11 +176,11 @@ public class OrderingService {
 }
 ~~~
 
-`OrderDraft` và `OrderRepository` là các kiểu nghiệp vụ giả định của module `ordering`; đoạn mã tập trung vào giao tiếp sự kiện. `ApplicationEventPublisher` nhận một object thường, không yêu cầu record `OrderPlaced` kế thừa class của Spring.
+`OrderDraft` and `OrderRepository` are assumed business types in `ordering`; this code focuses on event communication. `ApplicationEventPublisher` accepts a plain object and does not require `OrderPlaced` to extend any Spring class.
 
-Điểm cần hiểu: lệnh `publishEvent(...)` được gọi **trong transaction** của `placeOrder`. Với listener đồng bộ thông thường, phản ứng có thể bắt đầu *ngay khi publish*, trước khi transaction kết thúc. Vì vậy không thể suy từ tên `OrderPlaced` rằng mọi bên nhận đã quan sát một đơn hàng được commit.
+Key insight: `publishEvent(...)` is called **inside the `placeOrder` transaction**. With a plain synchronous listener, the reaction can start *right at publish time*, before the transaction ends. Thus, the name `OrderPlaced` alone does not guarantee every receiver sees a committed order.
 
-### Bước 2: Module khác lắng nghe sau commit
+### Step 2: Another module listens post-commit
 
 ~~~java
 package com.example.shop.notification;
@@ -205,13 +205,13 @@ class OrderNotificationListener {
 }
 ~~~
 
-`ConfirmationSender` là cổng gửi thông báo do module `notification` quản lý. Listener không gọi ngược vào `ordering.internal`.
+`ConfirmationSender` is a notification gateway managed by the `notification` module. The listener never calls back into `ordering.internal`.
 
-Trong Spring Modulith, `@ApplicationModuleListener` là annotation tiện ích kết hợp ngữ nghĩa **transactional event listener sau commit**, **xử lý bất đồng bộ** (khi hạ tầng `@Async` được kích hoạt) và **transaction mới với `REQUIRES_NEW`** cho phần xử lý listener. Vì thế nó phù hợp với tác vụ phản ứng sau khi trạng thái nghiệp vụ gốc đã được xác nhận, chẳng hạn ghi trạng thái gửi email hoặc tạo bản ghi nghiệp vụ ở module khác.
+In Spring Modulith, `@ApplicationModuleListener` is a convenience annotation combining **post-commit transactional event listener semantics**, **asynchronous execution** (when `@Async` infrastructure is enabled), and **a new transaction with `REQUIRES_NEW`** for listener execution. It is therefore suited for reactions that run after the source business state is confirmed, such as recording email dispatch or creating records in another module.
 
-Nếu dùng `@Async`, ứng dụng cần có cấu hình thực thi bất đồng bộ thích hợp (ví dụ `@EnableAsync` và executor phù hợp). Không nên dựa vào annotation để suy ra thứ tự, thời điểm hoàn thành hoặc khả năng retry mà chưa xác minh cấu hình thực tế.
+When using `@Async`, the application needs appropriate async execution configuration (such as `@EnableAsync` and an appropriate executor). Do not infer ordering, completion timing, or retry capability from the annotation alone without verifying your actual configuration.
 
-### Bước 3: Thêm một subscriber mà không sửa publisher
+### Step 3: Add another subscriber without editing the publisher
 
 ~~~java
 package com.example.shop.analytics;
@@ -236,147 +236,147 @@ class OrderAnalyticsListener {
 }
 ~~~
 
-`notification` và `analytics` đều tiêu thụ `OrderPlaced`. Module `ordering` không cần biết có bao nhiêu consumer, họ gửi email hay ghi thống kê, và họ triển khai bằng class/service nào.
+Both `notification` and `analytics` consume `OrderPlaced`. The `ordering` module does not need to know how many consumers exist, whether they send emails or record stats, or which classes/services implement them.
 
-## 6. Thời điểm listener chạy quyết định ý nghĩa thực tế của event
+## 6. Listener Timing Determines an Event's Practical Meaning
 
-**Phát sự kiện** và **hoàn thành xử lý sự kiện** là hai thao tác khác nhau. Cùng một đối tượng `OrderPlaced` có thể được xử lý theo các cơ chế sau:
+**Publishing an event** and **completing event handling** are two distinct operations. The same `OrderPlaced` object can be processed via different mechanisms:
 
-| Cơ chế | Khi nào thường chạy? | Tác động quan trọng |
+| Mechanism | When does it typically run? | Key implication |
 | --- | --- | --- |
-| `@EventListener` thông thường | Đồng bộ ngay lúc publish, trên luồng của publisher theo cấu hình mặc định | Listener có thể chạy trước commit; exception có thể lan về publisher và làm transaction thất bại |
-| `@TransactionalEventListener` với `AFTER_COMMIT` | Sau khi transaction phát event commit thành công | Tránh phản ứng đối với dữ liệu đã rollback; mặc định không tự tạo transaction ghi dữ liệu mới |
-| `@ApplicationModuleListener` | Listener giao dịch sau commit; có hỗ trợ bất đồng bộ và transaction độc lập theo annotation tổng hợp | Giảm phụ thuộc vào luồng giao dịch của publisher; cần quản lý lỗi và việc xử lý lặp |
-| Message broker / externalization | Khi adapter đã chuyển event sang kênh bên ngoài và consumer nhận được | Phụ thuộc cấu hình, cơ chế xác nhận, độ bền và retry của hệ thống tích hợp |
+| Plain `@EventListener` | Synchronously at publish time, on the publisher thread by default | Listener may run before commit; exceptions can propagate back and fail the transaction |
+| `@TransactionalEventListener` with `AFTER_COMMIT` | After the publishing transaction commits successfully | Prevents reacting to rolled-back data; does not automatically start a new transaction to write new data |
+| `@ApplicationModuleListener` | Post-commit transactional listener; supports async and an independent transaction via composed annotation | Decouples from publisher transaction flow; requires error handling and duplicate protection |
+| Message broker / externalization | Once an adapter forwards the event to an external channel and a consumer receives it | Depends on configuration, acknowledgment, durability, and integration retry policies |
 
-Đối với `@TransactionalEventListener`, phase mặc định là `AFTER_COMMIT`. Có thể ghi rõ để thể hiện chủ ý:
+For `@TransactionalEventListener`, the default phase is `AFTER_COMMIT`. You can specify it explicitly to show intent:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void on(OrderPlaced event) {
-    // Chỉ chạy sau khi transaction công bố event commit.
+    // Runs only after the event-publishing transaction commits.
 }
 ~~~
 
-Theo mặc định, `@TransactionalEventListener` cần có một transaction đang hoạt động lúc publish; khi không có transaction, listener sẽ không được gọi, trừ khi cấu hình `fallbackExecution = true`. Nếu handler cần ghi dữ liệu sau commit, hãy dùng transaction mới phù hợp, ví dụ `REQUIRES_NEW` hoặc `@ApplicationModuleListener`, thay vì mặc định cho rằng transaction đã commit vẫn có thể ghi thêm.
+By default, `@TransactionalEventListener` requires an active transaction at publish time; without one, the listener is not invoked unless `fallbackExecution = true` is configured. If the handler needs to write data post-commit, use a proper new transaction—such as `REQUIRES_NEW` or `@ApplicationModuleListener`—rather than assuming an already-committed transaction can still accept writes.
 
-Xét một luồng xảy ra lỗi:
+Consider a failure flow:
 
-1. `placeOrder` ghi đơn hàng và publish `OrderPlaced`.
-2. Sau đó có lỗi làm transaction `ordering` rollback.
-3. Listener `@EventListener` đồng bộ **có thể đã gửi email** trước rollback, tạo dữ liệu không nhất quán.
-4. Listener `@TransactionalEventListener(AFTER_COMMIT)` **không chạy** trong trường hợp transaction rollback.
+1. `placeOrder` writes the order and publishes `OrderPlaced`.
+2. A subsequent error rolls back the `ordering` transaction.
+3. A synchronous `@EventListener` **may already have sent the email** before rollback, causing inconsistent state.
+4. A `@TransactionalEventListener(AFTER_COMMIT)` **does not run** when the transaction rolls back.
 
-Vì vậy, các tác vụ có tác dụng phụ bên ngoài như gửi email, gọi API vận chuyển hoặc đẩy sự kiện đi thường cần cân nhắc ranh giới commit. Đối với nghiệp vụ bắt buộc thành công đồng thời và phải trả kết quả tức thì, đôi khi một lời gọi service rõ ràng với transaction thích hợp sẽ dễ kiểm soát hơn việc phát event.
+Therefore, tasks with external side effects—like sending emails, calling shipping APIs, or pushing events outward—usually need explicit commit boundaries. For operations that must succeed atomically together and return an immediate result, an explicit service call inside an appropriate transaction is often easier to control than emitting an event.
 
-## 7. Event nội bộ chưa phải message gửi ra ngoài
+## 7. Internal Events Are Not Outgoing Messages Yet
 
-Trong **modular monolith**, `ApplicationEventPublisher` cùng các listener có thể hoạt động hoàn toàn trong một JVM. Không có yêu cầu phải cài Kafka hoặc RabbitMQ chỉ để `notification` nhận `OrderPlaced` từ `ordering`.
+In a **modular monolith**, `ApplicationEventPublisher` and listeners can operate entirely within a single JVM. There is no requirement to deploy Kafka or RabbitMQ just for `notification` to receive `OrderPlaced` from `ordering`.
 
-Khi một hệ thống khác cần nhận thông tin, kiến trúc có thêm một ranh giới:
+When an external system needs to receive the information, the architecture introduces another boundary:
 
 ~~~mermaid
 flowchart LR
-    A["ordering<br/>OrderPlaced"] --> B["Application events<br/>nội bộ JVM"]
-    B --> C["Adapter/externalization<br/>Ánh xạ hợp đồng"]
+    A["ordering<br/>OrderPlaced"] --> B["In-JVM<br/>application events"]
+    B --> C["Adapter/externalization<br/>Map contract"]
     C --> D[("Broker / topic / queue")]
-    D --> E["Consumer<br/>hệ thống khác"]
+    D --> E["Consumer<br/>another system"]
 ~~~
 
-**Externalization** là việc chọn và chuyển các application events thích hợp ra hạ tầng messaging, thường qua phần hỗ trợ tích hợp của Spring Modulith hoặc adapter do ứng dụng xây dựng. Bước này có thể cần ánh xạ tên event, payload, định tuyến, serialization và bảo mật. Việc có class `OrderPlaced` hoặc gọi `publishEvent` **chưa đủ** để mặc định bảo đảm có message bên ngoài.
+**Externalization** is selecting and forwarding appropriate application events to messaging infrastructure, typically via Spring Modulith's integration support or an application-built adapter. This step may involve event name mapping, payload transformation, routing, serialization, and security. Having an `OrderPlaced` class or calling `publishEvent` **is not enough** to automatically guarantee an external message.
 
-Một số khác biệt cần nhớ:
+Key differences to remember:
 
-| Khía cạnh | Application event giữa các module | Message qua broker |
+| Aspect | Inter-module application event | Message via broker |
 | --- | --- | --- |
-| Không gian thực thi | Thường trong một ứng dụng/JVM | Có thể qua nhiều tiến trình/máy |
-| Kết nối | Spring event infrastructure và listener | Producer, broker/channel, consumer |
-| Dạng payload | Có thể là object Java trong bộ nhớ | Phải có dạng truyền tải/serialization phù hợp |
-| Độ trễ | Thường thấp, tùy listener đồng bộ/bất đồng bộ | Bao gồm mạng, broker và consumer |
-| Retry và lưu bền | Cần cơ chế và cấu hình riêng | Tùy chính sách broker, producer/consumer và ứng dụng |
-| Mức độ tương thích | Phụ thuộc hợp đồng Java giữa các module | Phải quản lý tương thích hợp đồng dữ liệu qua phiên bản triển khai |
+| Execution scope | Usually within one application/JVM | Can span multiple processes/machines |
+| Wiring | Spring event infrastructure and listeners | Producer, broker/channel, consumer |
+| Payload form | Plain in-memory Java objects | Must support wire format/serialization |
+| Latency | Typically low, depending on sync/async listeners | Includes network, broker, and consumer overhead |
+| Retries and durability | Needs dedicated mechanisms and configuration | Depends on broker, producer/consumer, and app policy |
+| Compatibility | Depends on Java contracts between modules | Must manage data contract compatibility across deployments |
 
-Đừng đồng nhất **async** với **durable messaging**: `@Async` chỉ chuyển công việc sang executor, không biến sự kiện thành message được lưu bền trên broker.
+Never equate **async** with **durable messaging**: `@Async` merely offloads work to an executor; it does not turn an event into a durably stored broker message.
 
-## 8. Điều gì xảy ra nếu listener thất bại?
+## 8. What Happens If a Listener Fails?
 
-Giả sử đơn hàng đã commit nhưng việc gửi email thất bại vì dịch vụ email tạm ngừng. Có ba vấn đề riêng:
+Suppose the order committed, but sending the email fails because the email service is temporarily down. Three separate concerns arise:
 
-1. **Tính nhất quán**: đơn hàng được lưu thành công có nên bị hủy vì email lỗi không? Thông thường là không; email là phản ứng sau commit.
-2. **Khả năng khôi phục**: nếu listener lỗi hoặc tiến trình ứng dụng dừng, có nơi nào ghi nhận sự kiện chưa xử lý để chạy lại không?
-3. **Tính idempotent**: nếu cùng một sự kiện được chạy lại, hệ thống có gửi trùng email hoặc ghi trùng thống kê không?
+1. **Consistency:** should a successfully saved order be cancelled because the email failed? Usually no; email is a post-commit reaction.
+2. **Recoverability:** if a listener fails or the application process stops, is there a record of unfinished events to replay?
+3. **Idempotency:** if the same event is re-executed, will the system send duplicate emails or double-count statistics?
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi việc công bố và hoàn thành xử lý sự kiện cho các listener được hỗ trợ, khi ứng dụng đã cấu hình thành phần persistence thích hợp. Registry có thể giúp phát hiện các publication chưa hoàn tất và tạo cơ sở cho chiến lược chạy lại. Đây là tính năng cần **bật và cấu hình** theo phiên bản/dependency sử dụng; không nên coi việc gọi `publishEvent` là đủ để có durable retry.
+Spring Modulith provides the **Event Publication Registry** to track event publications and completion for supported listeners when an appropriate persistence component is configured. The registry helps detect incomplete publications and forms the basis for a retry strategy. This feature must be **enabled and configured** for your Spring Modulith version and dependencies; never treat calling `publishEvent` as sufficient for durable retries.
 
-Khi thiết kế listener, giả định thực tế an toàn là **một event có thể được xử lý lại**:
+When designing listeners, the safe practical assumption is that **an event may be processed more than once**:
 
 ~~~text
 OrderPlaced(eventId=E-123, orderId=O-456)
                   |
                   v
-     Kiểm tra eventId đã xử lý chưa?
+     Check if eventId already processed?
              /             \
-           Có              Chưa
-           |                |
-      Bỏ qua an toàn    Thực hiện tác vụ
+           Yes             No
+            |               |
+      Safely skip      Perform task
                             |
-                   Lưu dấu đã xử lý
+                  Record processed marker
 ~~~
 
-Mẫu trên là nguyên tắc idempotency; triển khai thực tế cần transaction, unique constraint hoặc cơ chế ghi nhận thích hợp để tránh trường hợp hai worker xử lý cùng lúc. Với các thao tác bên ngoài như gửi email, tính idempotent đầu-cuối còn phụ thuộc API/đối tác nhận có hỗ trợ khóa chống trùng hay không.
+This pattern illustrates the idempotency principle; actual implementation requires transactions, unique constraints, or an appropriate recording mechanism to prevent race conditions when two workers process concurrently. For external operations like sending emails, end-to-end idempotency also depends on whether the receiving API/provider supports deduplication keys.
 
-**Registry không thay thế toàn bộ thiết kế delivery.** Chẳng hạn, khi event được externalize, cần xem xét thêm retry của adapter, lỗi broker, tình huống đã gửi thành công nhưng chưa ghi nhận thành công và khả năng consumer nhận trùng. Các nhu cầu chính xác về “ít nhất một lần”, thứ tự, atomicity hoặc outbox phụ thuộc cách triển khai.
+**The registry does not replace the full delivery design.** For instance, when events are externalized, you must also address adapter retries, broker failures, cases where delivery succeeded before acknowledgment was recorded, and duplicate consumer receipts. Exact requirements for at-least-once delivery, ordering, atomicity, or outbox patterns depend on your implementation.
 
-## 9. Thiết kế hợp đồng event để các module dễ phát triển độc lập
+## 9. Designing Event Contracts So Modules Evolve Independently
 
-**Đặt tên theo sự kiện đã xảy ra.** `OrderPlaced` nói về trạng thái nghiệp vụ; `SendConfirmationEmail` là command ngầm quyết định hành động của module khác. Nếu một event chỉ tồn tại để ra lệnh cho đúng một consumer, hãy cân nhắc đó thực chất là command hay lời gọi trực tiếp.
+**Name events after what happened.** `OrderPlaced` describes business state; `SendConfirmationEmail` is a disguised command dictating another module's action. If an event exists solely to command one specific consumer, consider whether it is actually a command or direct call.
 
-**Công bố hợp đồng ở bề mặt API module.** Đặt event public trong package API được phép truy cập, giữ service/repository nội bộ trong `internal`. Spring Modulith có cơ chế xác minh ranh giới module; đặt class trong package đúng cách vẫn cần bảo đảm listener không truy cập implementation của module nguồn.
+**Expose contracts on the module's public API surface.** Place public events in an accessible API package and keep internal services/repositories inside `internal`. Spring Modulith provides module boundary verification; even with proper package placement, verify listeners never reach into the source module's implementation.
 
-**Truyền đúng dữ liệu cần thiết.** ID cho phép consumer truy vấn dữ liệu khi thực sự cần, nhưng truy vấn xuyên module có thể tạo phụ thuộc ngầm hoặc race condition. Hãy chọn payload vừa đủ cho ngữ nghĩa sự kiện: ví dụ `orderId`, `occurredAt` và một số thuộc tính đã xác nhận; tránh chuyển nguyên entity, graph JPA, bí mật hoặc thông tin cá nhân không cần thiết.
+**Pass just the required data.** IDs let consumers query data when truly necessary, though cross-module queries can create hidden coupling or race conditions. Pick a payload sufficient for the event's semantics—such as `orderId`, `occurredAt`, and key confirmed attributes—while avoiding full entities, JPA graphs, secrets, or unnecessary personal data.
 
-**Phân biệt thời điểm phát với thời điểm hiệu lực.** Event phát trước commit không chứng minh trạng thái đã được lưu bền. Chọn listener sau commit khi bên nhận chỉ nên phản ứng với dữ liệu đã được xác nhận.
+**Distinguish publish time from effective time.** An event published before commit does not prove state is durably saved. Choose post-commit listeners when receivers should react only to confirmed data.
 
-**Thiết kế cho lặp, lỗi và thứ tự.** Đừng mặc định tất cả event đến đúng một lần hay đúng thứ tự. Nếu thứ tự có ý nghĩa, cân nhắc thêm `aggregateId`, số phiên bản theo aggregate, event ID, điều kiện chuyển trạng thái và cơ chế xử lý phù hợp.
+**Design for replays, failures, and ordering.** Never assume every event arrives strictly once or strictly in order. When ordering matters, consider adding `aggregateId`, per-aggregate version numbers, event IDs, state transition guards, and appropriate handling logic.
 
-**Quản lý thay đổi phiên bản.** Khi event trở thành hợp đồng nhiều consumer cùng dùng, đổi tên trường hoặc thay đổi ý nghĩa có thể phá vỡ listener. Đặc biệt với integration events, cân nhắc chiến lược thêm trường tương thích, version rõ ràng và triển khai chuyển tiếp.
+**Manage contract versions.** Once an event becomes a contract shared by multiple consumers, renaming fields or changing semantics can break listeners. Especially for integration events, plan backward-compatible field additions, explicit versioning, and rollout strategies.
 
-**Quan sát được vòng đời xử lý.** Log theo `eventId` và `correlationId`, theo dõi thời gian từ lúc publish đến lúc xử lý xong, số lần retry và các publication chưa hoàn tất. Đây là cơ sở để phát hiện lỗi giao sự kiện trong môi trường thật.
+**Make the lifecycle observable.** Log by `eventId` and `correlationId`, and monitor publish-to-completion latency, retry counts, and incomplete publications. This is essential for catching event delivery failures in real environments.
 
-## 10. Chọn event hay lời gọi trực tiếp?
+## 10. Event or Direct Call?
 
-Xét bốn nhu cầu trong luồng mua hàng:
+Consider four needs in a checkout flow:
 
-| Tình huống | Hướng tiếp cận thường phù hợp | Lý do |
+| Scenario | Typically suitable approach | Reason |
 | --- | --- | --- |
-| Tính tổng tiền ngay để xác định có chấp nhận đơn hàng hay không | Gọi service/query theo hợp đồng rõ ràng | Kết quả cần ngay để quyết định transaction hiện tại |
-| Sau khi đơn hàng commit, gửi email xác nhận | Application event + listener sau commit | Phản ứng phụ thuộc vào sự kiện đã xảy ra, có thể xử lý riêng |
-| Sau khi đơn hàng commit, cập nhật báo cáo bán hàng | Application event + listener | Nhiều consumer độc lập và có thể chấp nhận độ trễ |
-| Thông báo đơn hàng tới một dịch vụ giao vận chạy ở hệ thống khác | Integration event/message qua broker hoặc API tích hợp | Có ranh giới tiến trình và hợp đồng truyền tải độc lập |
+| Compute order total immediately to decide whether to accept the order | Call a service/query with an explicit contract | Result is needed immediately to decide the current transaction |
+| Send confirmation email after the order commits | Application event + post-commit listener | Reaction depends on an occurred event and can run separately |
+| Update sales reports after the order commits | Application event + listener | Multiple independent consumers and delay is acceptable |
+| Notify a shipping service running in another system | Integration event/message via broker or integration API | Cross-process boundary and independent transport contract |
 
-Một quy tắc thực dụng: **chọn event khi điều quan trọng là thông báo một sự thật và các module khác tự quyết định phản ứng; chọn lời gọi trực tiếp hoặc command khi nghiệp vụ yêu cầu một hành động/giá trị cụ thể trước khi tiếp tục**. Nếu toàn bộ quy trình phải hoàn thành tức thì trong cùng transaction, dùng event thiếu chủ đích có thể che khuất phụ thuộc và làm việc xử lý lỗi khó hiểu hơn.
+Pragmatic rule: **choose an event when the goal is announcing a fact and letting other modules decide their reactions; choose a direct call or command when the business flow needs a specific action or value before proceeding**. If the entire flow must complete immediately within one transaction, forcing events carelessly can obscure dependencies and make error handling harder to reason about.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Accurate understanding |
 | --- | --- |
-| “Event là message.” | Event là sự thật nghiệp vụ; message là đơn vị truyền tải có thể chứa event. |
-| “Đã gọi `publishEvent` nghĩa là mọi module đã nhận và xử lý xong.” | Publish và completion là những bước riêng, phụ thuộc listener/transaction/runtime. |
-| “Spring Modulith phải có Kafka để giao tiếp giữa module.” | Application events có thể chạy hoàn toàn trong ứng dụng Spring Boot. |
-| “`@EventListener` luôn chạy sau commit.” | Listener thông thường thường chạy ngay khi publish; muốn sau commit dùng transactional listener phù hợp. |
-| “`@Async` bảo đảm event sẽ không bao giờ mất.” | Async chỉ đổi cơ chế thực thi; durability cần cơ chế lưu và khôi phục riêng. |
-| “Đã có registry thì listener không cần idempotent.” | Các kịch bản retry, crash và acknowledgment vẫn có thể dẫn đến xử lý lặp. |
-| “Module dùng event là hoàn toàn độc lập.” | Consumer vẫn phụ thuộc vào event contract và các chính sách xử lý chung. |
+| "An event is a message." | An event is a business fact; a message is a transport envelope that may carry an event. |
+| "Calling `publishEvent` means all modules received and finished processing." | Publishing and completion are distinct steps depending on listeners, transactions, and runtime. |
+| "Spring Modulith requires Kafka for inter-module communication." | Application events can run completely inside a single Spring Boot application. |
+| "`@EventListener` always runs after commit." | Plain listeners normally run right at publish time; use an appropriate transactional listener for post-commit. |
+| "`@Async` guarantees events will never be lost." | Async only changes execution threading; durability requires dedicated storage and recovery. |
+| "Having the registry means listeners don't need idempotency." | Retries, crashes, and acknowledgment gaps can still cause duplicate processing. |
+| "Modules using events are completely independent." | Consumers still depend on event contracts and shared processing policies. |
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Exercise
 
-Giả sử module `ordering` vừa lưu thành công một đơn hàng; `notification` phải gửi email và `analytics` phải ghi nhận doanh số.
+Suppose the `ordering` module has just saved an order successfully; `notification` must send an email and `analytics` must record sales metrics.
 
-1. Tạo record `OrderPlaced` gồm `eventId`, `orderId`, `occurredAt`. Giải thích trường nào dùng định danh sự kiện, trường nào dùng định danh đơn hàng.
-2. Trong service đặt hàng có `@Transactional`, publish event sau khi lưu đơn hàng.
-3. Tạo hai `@ApplicationModuleListener` ở hai module khác nhau. Mỗi listener chỉ dùng hợp đồng event và API thuộc module của mình.
-4. Thử mô phỏng lỗi khiến transaction đặt hàng rollback: giải thích vì sao listener sau commit không được chạy.
-5. Mô phỏng listener gửi email lỗi sau commit: xác định đơn hàng có còn được lưu không, và cần gì để retry an toàn.
-6. Giả sử hệ thống giao vận là service độc lập: phác thảo adapter chuyển `OrderPlaced` sang integration message với event ID và phiên bản.
+1. Create an `OrderPlaced` record with `eventId`, `orderId`, and `occurredAt`. Explain which field identifies the event occurrence and which identifies the order.
+2. In an `@Transactional` ordering service, publish the event after saving the order.
+3. Create two `@ApplicationModuleListener` components in two separate modules. Each listener uses only the public event contract and its own module's APIs.
+4. Simulate an error causing the ordering transaction to roll back: explain why post-commit listeners do not run.
+5. Simulate the email listener failing after commit: determine whether the order remains saved and what is needed to retry safely.
+6. Suppose fulfillment is an independent service: sketch an adapter mapping `OrderPlaced` to an integration message with an event ID and version.
 
-Bạn đạt mục tiêu khi giải thích được **event là thông tin nghiệp vụ nào được công bố, listener được kích hoạt ở thời điểm nào, message được chuyển qua ranh giới nào và ai chịu trách nhiệm xử lý lỗi**. Đây là nền tảng để đi sâu vào publisher/listener, xử lý sau commit, event publication registry, retry, kiểm thử và quan sát application events trong Spring Modulith.
+You have met the goal when you can explain **which business fact an event announces, when listeners are triggered, which boundaries messages cross, and who owns error handling**. This builds the foundation for diving deeper into publishers/listeners, post-commit execution, the event publication registry, retries, testing, and observability in Spring Modulith.

@@ -1,32 +1,32 @@
-# date, time, timestamp, duration và kiểu thời gian Java
+# `date`, `time`, `timestamp`, `duration`, and Java Time Types
 
-Trong **Spring Data Cassandra**, dữ liệu thời gian là một trong những nơi dễ xuất hiện lỗi âm thầm: bản ghi vẫn được ghi thành công nhưng bị lệch ngày, mất độ chính xác, hoặc truy vấn không trả về kết quả như mong đợi. Nguyên nhân thường là dùng lẫn lộn bốn khái niệm **ngày lịch**, **giờ trong ngày**, **thời điểm tuyệt đối** và **khoảng thời gian**.
+In **Spring Data Cassandra**, temporal data is one of the easiest places for silent bugs to appear: records save successfully yet end up shifted by a day, lose precision, or cause queries to miss expected results. The root cause is usually conflating four distinct concepts: **calendar date**, **time of day**, **absolute instant**, and **duration**.
 
-Apache Cassandra có các kiểu CQL `date`, `time`, `timestamp` và `duration`. Java có `LocalDate`, `LocalTime`, `Instant`, `LocalDateTime`, `ZonedDateTime`, `Duration` và `Period`. Chúng không có quan hệ một-một trong mọi trường hợp. Chọn kiểu phù hợp là bước đầu tiên trước khi định nghĩa `@Table`, tạo `CassandraRepository`, viết truy vấn qua `CassandraTemplate` hoặc thực thi CQL trực tiếp.
+Apache Cassandra provides the CQL types `date`, `time`, `timestamp`, and `duration`. Java provides `LocalDate`, `LocalTime`, `Instant`, `LocalDateTime`, `ZonedDateTime`, `Duration`, and `Period`. They do not map one-to-one in every case. Selecting the right type is the first step before defining `@Table`, creating a `CassandraRepository`, writing queries with `CassandraTemplate`, or executing raw CQL.
 
-Bài học thuộc chương **Kiểu dữ liệu**, sử dụng API Java Time và Java Driver 4 (namespace `com.datastax.oss.driver.api`) làm cơ sở minh họa. Tên API và những chuyển đổi bổ sung cần được đối chiếu với phiên bản Spring Data Cassandra/driver thực tế của dự án.
+This lesson belongs to the **Data Types** chapter and uses the Java Time API and Java Driver 4 (namespace `com.datastax.oss.driver.api`) as its baseline. API names and any additional conversions should be verified against your project's actual Spring Data Cassandra and driver versions.
 
-## 1. Chọn kiểu dữ liệu từ ngữ nghĩa nghiệp vụ
+## 1. Choosing Data Types from Business Semantics
 
-| CQL | Lưu trữ ý nghĩa gì? | Kiểu Java phù hợp với Driver 4 | Có thông tin múi giờ? | Ví dụ nghiệp vụ |
+| CQL | What Meaning Does It Store? | Java Type for Driver 4 | Stores Time Zone Info? | Business Example |
 | --- | --- | --- | --- | --- |
-| `date` | Một ngày trên lịch, không có giờ | `java.time.LocalDate` | Không | Ngày sinh, ngày báo cáo, bucket theo ngày |
-| `time` | Thời gian trong ngày, không có ngày | `java.time.LocalTime` | Không | Khung giờ mở cửa, giờ hẹn theo lịch địa phương |
-| `timestamp` | Một thời điểm trên trục thời gian, lưu theo epoch millisecond | `java.time.Instant` | Không lưu zone hoặc offset ban đầu | Thời điểm sự kiện xảy ra, thời điểm cập nhật |
-| `duration` | Khoảng thời gian gồm tháng, ngày và nano-giây | `com.datastax.oss.driver.api.core.data.CqlDuration` | Không | Thời lượng theo quy tắc lịch, ví dụ 1 tháng 2 ngày |
+| `date` | A calendar date without time | `java.time.LocalDate` | No | Birth date, report date, daily bucket |
+| `time` | Time of day without date | `java.time.LocalTime` | No | Opening hours, local scheduled time |
+| `timestamp` | A point on the timeline, stored as epoch milliseconds | `java.time.Instant` | Does not store original zone or offset | Event occurrence time, update time |
+| `duration` | Duration consisting of months, days, and nanoseconds | `com.datastax.oss.driver.api.core.data.CqlDuration` | No | Calendar-based duration, e.g., 1 month 2 days |
 
-Một phép tự kiểm tra trước khi chọn kiểu:
+A quick self-check before choosing a type:
 
-- “Ngày 25/11/2026” không cần giờ hay vị trí địa lý → `date`/`LocalDate`.
-- “09:30 mỗi ngày theo giờ Việt Nam” → `time`/`LocalTime` **và** quy tắc múi giờ riêng nếu cần suy ra thời điểm thực.
-- “Hệ thống nhận sự kiện lúc 02:15 UTC ngày 25/11/2026” → `timestamp`/`Instant`.
-- “Gia hạn thêm một tháng theo lịch” → `duration` CQL hoặc `Period` trong mô hình miền nghiệp vụ; không mặc định là 30 × 24 giờ.
+- "November 25, 2026" needing neither time nor geographic location → `date`/`LocalDate`.
+- "09:30 every day in Vietnam time" → `time`/`LocalTime` **plus** a separate time-zone rule if actual instants must be derived.
+- "System received the event at 02:15 UTC on November 25, 2026" → `timestamp`/`Instant`.
+- "Renew for one calendar month" → CQL `duration` or `Period` in the domain model; do not assume 30 × 24 hours.
 
-Không có kiểu thời gian nào tự quyết định **partition key**, **clustering order** hay **consistency level**. Ví dụ, dùng `timestamp` để lưu thời điểm sự kiện không có nghĩa Cassandra tự biết cách truy vấn tất cả sự kiện của một ngày khi bảng không được thiết kế theo truy vấn đó.
+No temporal type automatically determines **partition key**, **clustering order**, or **consistency level**. For instance, storing event times as `timestamp` does not mean Cassandra knows how to query all events for a day unless the table is designed for that query.
 
-## 2. `date` ↔ `LocalDate`: ngày lịch không có múi giờ
+## 2. `date` ↔ `LocalDate`: Calendar Date Without Time Zone
 
-`date` chỉ biểu diễn một ngày, không chứa giờ/phút/giây và không gắn với time zone. Với Spring Data Cassandra dùng Java Driver 4, dạng Java thích hợp là `LocalDate`:
+`date` represents only a calendar day, with no hours/minutes/seconds and no time zone. In Spring Data Cassandra with Java Driver 4, the idiomatic Java type is `LocalDate`:
 
 ```java
 import java.time.LocalDate;
@@ -34,19 +34,19 @@ import java.time.LocalDate;
 LocalDate reportDay = LocalDate.of(2026, 11, 25);
 ```
 
-CQL có thể lưu ngày này bằng cú pháp:
+CQL stores this date using the syntax:
 
 ```sql
--- Ví dụ phần giá trị cho cột kiểu date.
+-- Example values for a date column.
 INSERT INTO daily_reports (tenant_id, report_day, title)
-VALUES ('tenant-a', '2026-11-25', 'Báo cáo ngày');
+VALUES ('tenant-a', '2026-11-25', 'Daily report');
 ```
 
-Câu INSERT trên giả định đã có bảng `daily_reports` với đúng các cột tương ứng; nó chỉ minh họa cách truyền literal `date`, không phải script tạo schema hoàn chỉnh. Trong mã ứng dụng, ưu tiên **bind `LocalDate`** thay cho việc nối chuỗi ngày vào CQL.
+The `INSERT` above assumes a `daily_reports` table with matching columns already exists; it only illustrates passing a `date` literal, not a complete schema script. In application code, prefer **binding `LocalDate`** over concatenating date strings into CQL.
 
-### 2.1. Chọn ngày theo UTC hay theo người dùng?
+### 2.1. Choose Date in UTC or User Time Zone?
 
-Một `Instant` có thể thuộc **hai ngày khác nhau** khi hiển thị ở hai múi giờ:
+A single `Instant` can fall on **two different calendar dates** when displayed in two time zones:
 
 ```java
 import java.time.Instant;
@@ -63,13 +63,13 @@ LocalDate vnDay = eventTime.atZone(ZoneId.of("Asia/Ho_Chi_Minh"))
 // vnDay  = 2026-11-25
 ```
 
-Nếu `event_day` là thành phần của partition key, writer và reader phải dùng **cùng quy tắc phân bucket**. Việc writer dùng ngày UTC nhưng reader suy ra ngày theo Việt Nam sẽ khiến ứng dụng đọc sai partition. Thường nên định nghĩa rõ tên/ngữ nghĩa `event_day_utc` hoặc có tài liệu hợp đồng rằng `event_day` được tính theo UTC.
+If `event_day` is part of the partition key, writers and readers must apply the **same bucketing rule**. If writers use the UTC date while readers derive the date in Vietnam time, the application will read the wrong partition. It is good practice to explicitly name/define `event_day_utc` or document in the data contract that `event_day` is computed in UTC.
 
-Trong nghiệp vụ lịch làm việc/báo cáo theo địa phương, `LocalDate` có thể mang nghĩa ngày theo múi giờ của cơ sở hoặc người dùng; khi đó **múi giờ là dữ kiện nghiệp vụ cần lưu hoặc cấu hình riêng**.
+In local scheduling or branch reporting domains, `LocalDate` may represent a date in the branch's or user's local time zone; in that case, **the time zone is business data that must be stored or configured separately**.
 
-## 3. `time` ↔ `LocalTime`: giờ trong ngày không phải thời điểm
+## 3. `time` ↔ `LocalTime`: Time of Day, Not an Instant
 
-`time` biểu diễn số nano-giây tính từ đầu ngày trong CQL, và Driver 4 làm việc với `LocalTime`. Nó không có thông tin về **ngày**, **múi giờ**, hoặc **UTC offset**:
+`time` represents nanoseconds since midnight in CQL, and Driver 4 maps it to `LocalTime`. It carries no **date**, **time zone**, or **UTC offset**:
 
 ```java
 import java.time.LocalTime;
@@ -78,9 +78,9 @@ LocalTime openingTime = LocalTime.of(9, 30);
 LocalTime preciseTime = LocalTime.of(9, 30, 15, 123_456_789);
 ```
 
-`time` có khả năng biểu diễn độ chính xác đến **nano-giây**, nhưng điều đó không chứng minh hệ thống ghi nhận thời gian thực với độ chính xác nano-giây: độ phân giải của đồng hồ, nguồn sự kiện và logic ứng dụng vẫn có thể thấp hơn.
+`time` supports up to **nanosecond** precision, though that does not guarantee the system captures real-world time with nanosecond accuracy: clock resolution, event sources, and application logic may still be coarser.
 
-Ví dụ một lịch hàng ngày:
+Example daily schedule:
 
 ```sql
 CREATE TABLE business_hours_by_branch (
@@ -93,9 +93,9 @@ CREATE TABLE business_hours_by_branch (
 );
 ```
 
-`zone_id` là cột `text`, chẳng hạn `Asia/Ho_Chi_Minh`, giúp diễn giải `opens_at` và `closes_at` tại địa điểm thực tế. Nếu khung giờ vượt qua nửa đêm, cách đọc “đóng cửa sau mở cửa” cần được định nghĩa trong nghiệp vụ, không thể suy ra chỉ từ phép so sánh hai `LocalTime`.
+`zone_id` is a `text` column, such as `Asia/Ho_Chi_Minh`, used to interpret `opens_at` and `closes_at` at the physical location. If operating hours cross midnight, what "closing after opening" means must be defined in business logic—it cannot be inferred solely by comparing two `LocalTime` values.
 
-Để biến một giờ địa phương thành thời điểm cụ thể, phải biết **ngày và zone**:
+To turn a local time into a concrete instant, you must know both the **date and zone**:
 
 ```java
 import java.time.Instant;
@@ -112,13 +112,13 @@ Instant opensInstant = day.atTime(opensAt)
         .toInstant();
 ```
 
-Tại những vùng có **giờ mùa hè (DST)**, một `LocalDateTime` có thể không tồn tại hoặc xuất hiện hai lần khi đồng hồ dịch chuyển. `atZone()` có quy tắc mặc định để giải quyết trường hợp đó, nhưng ứng dụng đặt lịch quan trọng có thể cần chính sách tường minh cho các thời điểm bị thiếu hoặc trùng.
+In regions observing **Daylight Saving Time (DST)**, a `LocalDateTime` may not exist or may occur twice during clock transitions. `atZone()` applies default resolution rules for those cases, though critical scheduling applications may need explicit policies for skipped or ambiguous times.
 
-Không lưu `LocalTime` để đại diện trực tiếp cho “thời điểm tạo bản ghi”; thiếu ngày và zone sẽ làm mất thông tin không thể khôi phục chính xác.
+Never store `LocalTime` directly to represent "when a record was created"; lacking a date and zone permanently loses unrecoverable information.
 
-## 4. `timestamp` ↔ `Instant`: thời điểm tuyệt đối
+## 4. `timestamp` ↔ `Instant`: Absolute Point in Time
 
-Kiểu CQL `timestamp` lưu một giá trị biểu diễn **số millisecond kể từ Unix epoch** (`1970-01-01T00:00:00Z`). Đây là một thời điểm tuyệt đối trên trục thời gian; Cassandra **không lưu lại chuỗi múi giờ hoặc offset** mà người dùng nhập.
+The CQL `timestamp` type stores a value representing **milliseconds since the Unix epoch** (`1970-01-01T00:00:00Z`). It is an absolute point on the timeline; Cassandra **does not retain the original time zone string or offset** supplied by the caller.
 
 ```java
 import java.time.Instant;
@@ -127,17 +127,17 @@ Instant createdAt = Instant.parse("2026-11-25T07:30:00Z");
 long epochMillis = createdAt.toEpochMilli();
 ```
 
-Ví dụ `2026-11-25T07:30:00Z` và `2026-11-25T14:30:00+07:00` biểu diễn **cùng một thời điểm**. Khi lưu dưới dạng `timestamp`, chúng tương ứng cùng giá trị epoch millisecond.
+For example, `2026-11-25T07:30:00Z` and `2026-11-25T14:30:00+07:00` represent the **exact same instant**. When stored as `timestamp`, they correspond to the same epoch millisecond value.
 
-### 4.1. Dùng `Instant` thay vì tự suy múi giờ của máy
+### 4.1. Use `Instant` Instead of Relying on the Machine's Local Zone
 
-Đối với dữ liệu như `created_at`, `updated_at` hoặc `occurred_at`, một lựa chọn rõ ràng là:
+For fields such as `created_at`, `updated_at`, or `occurred_at`, a clean choice is:
 
 ```java
 Instant occurredAt = Instant.now();
 ```
 
-Khi cần hiển thị theo vùng:
+When displaying in a specific region:
 
 ```java
 import java.time.ZoneId;
@@ -147,11 +147,11 @@ ZonedDateTime viewInHcm = occurredAt.atZone(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-Ngược lại, `LocalDateTime` **không chứa múi giờ/offset**, nên không tự xác định duy nhất một `Instant`. Nếu nhận thời gian địa phương từ form, hãy biết `ZoneId` của người dùng/cơ sở rồi chuyển đổi ở biên hệ thống. Đừng gắn mặc định múi giờ máy chủ hoặc gọi `LocalDateTime.toInstant(ZoneOffset.UTC)` trừ khi hợp đồng dữ liệu nói rõ input là giờ UTC.
+By contrast, `LocalDateTime` **contains no time zone or offset**, so it does not uniquely identify an `Instant`. When receiving a local date-time from a form, obtain the user's or branch's `ZoneId` and convert at the system boundary. Do not implicitly apply the server's default time zone or call `LocalDateTime.toInstant(ZoneOffset.UTC)` unless the data contract explicitly defines the input as UTC.
 
-### 4.2. Lưu ý mất độ chính xác
+### 4.2. Beware of Precision Loss
 
-`Instant` trong Java hỗ trợ nano-giây, nhưng CQL `timestamp` chỉ lưu **millisecond**. Khi ghi một `Instant` có phần lẻ nhỏ hơn millisecond, dữ liệu đọc lại không thể bảo toàn đầy đủ độ chính xác ban đầu.
+Java `Instant` supports nanosecond precision, whereas CQL `timestamp` only stores **milliseconds**. When writing an `Instant` with sub-millisecond fractional digits, reading it back will not preserve the full original precision.
 
 ```java
 Instant input = Instant.parse("2026-11-25T07:30:00.123456789Z");
@@ -160,23 +160,23 @@ Instant storedPrecision = Instant.ofEpochMilli(input.toEpochMilli());
 // storedPrecision = 2026-11-25T07:30:00.123Z
 ```
 
-Nếu dùng `timestamp` làm **clustering column** cho bảng sự kiện, nhiều sự kiện có thể xảy ra trong cùng một millisecond. Để giữ từng hàng riêng và sắp xếp ổn định, có thể thêm `event_id` làm clustering column thứ hai hoặc cân nhắc `timeuuid` nếu đúng với yêu cầu của sự kiện. Đừng giả định `Instant.now()` luôn trả về giá trị duy nhất.
+If `timestamp` is used as a **clustering column** in an event table, multiple events can occur within the same millisecond. To keep each row distinct and maintain deterministic ordering, add `event_id` as a second clustering column or consider `timeuuid` if appropriate for the event semantics. Never assume `Instant.now()` always returns unique values.
 
-### 4.3. Cảnh giác với literal timestamp không có offset
+### 4.3. Watch Out for Timestamp Literals Without an Offset
 
-Một chuỗi ngày giờ không kèm zone có thể được diễn giải khác nhau theo cấu hình client/phiên bản thư viện. Trong ứng dụng, ưu tiên bind giá trị `Instant` qua driver thay vì viết CQL bằng cách nối chuỗi.
+A date-time string without a zone/offset can be interpreted differently depending on client configuration or library version. In application code, prefer binding `Instant` values through the driver rather than building CQL via string concatenation.
 
-Nếu cần chuyển chuỗi theo định dạng địa phương, dùng `DateTimeFormatter` và `ZoneId` đã xác định rõ. Khi so sánh hai thời điểm, so sánh `Instant`; khi hiển thị, mới chọn múi giờ cho người dùng.
+If you need to parse local-format strings, use `DateTimeFormatter` with an explicit `ZoneId`. When comparing two points in time, compare `Instant`s; choose a user time zone only at display time.
 
-## 5. `duration` ↔ `CqlDuration`: độ dài có thành phần lịch
+## 5. `duration` ↔ `CqlDuration`: Calendar-Aware Length
 
-Kiểu CQL `duration` không chỉ là một số millisecond hoặc second. Nó lưu **ba thành phần**:
+The CQL `duration` type is not merely a count of milliseconds or seconds. It stores **three components**:
 
-1. **Months** – số tháng theo lịch.
-2. **Days** – số ngày theo lịch.
-3. **Nanoseconds** – phần thời lượng nhỏ hơn/khác ngày biểu diễn bằng nano-giây.
+1. **Months** – number of calendar months.
+2. **Days** – number of calendar days.
+3. **Nanoseconds** – sub-day duration represented in nanoseconds.
 
-Java Driver 4 cung cấp `CqlDuration`:
+Java Driver 4 provides `CqlDuration`:
 
 ```java
 import com.datastax.oss.driver.api.core.data.CqlDuration;
@@ -187,20 +187,20 @@ int months = window.getMonths();
 int days = window.getDays();
 long nanos = window.getNanoseconds();
 
-// months = 1; days = 2; nanos tương đương 3 giờ.
+// months = 1; days = 2; nanos equals 3 hours.
 ```
 
-Trong Cassandra, `1mo` **không đồng nhất** với một số giây cố định vì tháng có số ngày khác nhau. `1d` theo lịch cũng không nhất thiết bằng 24 giờ trên đồng hồ ở khu vực có chuyển đổi DST. Do đó không thể chuyển mọi giá trị `CqlDuration` sang `java.time.Duration` theo một quy tắc bảo toàn ý nghĩa.
+In Cassandra, `1mo` **does not equal** a fixed number of seconds because months have varying numbers of days. Similarly, `1d` on a calendar does not necessarily equal 24 wall-clock hours in regions with DST transitions. Therefore, not every `CqlDuration` can be converted to `java.time.Duration` while preserving its exact semantics.
 
-| Kiểu Java | Thành phần | Khi phù hợp |
+| Java Type | Components | Best Suited For |
 | --- | --- | --- |
-| `Duration` | Thời lượng theo giây và nano-giây, không có tháng theo lịch | Timeout, elapsed time, TTL tính bằng giây cố định |
-| `Period` | Năm, tháng và ngày theo lịch, không chứa giờ/phút/giây | Gia hạn thêm 1 tháng; lịch lặp theo ngày |
-| `CqlDuration` | Tháng, ngày, nano-giây của CQL | Lưu hoặc đọc nguyên vẹn kiểu `duration` Cassandra |
+| `Duration` | Seconds and nanoseconds, no calendar months | Timeouts, elapsed time, fixed-second TTL |
+| `Period` | Calendar years, months, and days; no hours/minutes/seconds | Adding 1 calendar month; daily recurring schedules |
+| `CqlDuration` | CQL months, days, and nanoseconds | Reading and writing Cassandra `duration` values intact |
 
-### 5.1. Vì sao `Period.ofDays(1)` khác `Duration.ofDays(1)`?
+### 5.1. Why `Period.ofDays(1)` Differs from `Duration.ofDays(1)`
 
-Ví dụ khu vực `America/New_York` chuyển sang DST vào tháng 3/2026:
+Consider `America/New_York` transitioning to DST in March 2026:
 
 ```java
 import java.time.Duration;
@@ -219,31 +219,31 @@ ZonedDateTime exactly24HoursLater = start.plus(Duration.ofDays(1));
 // exactly24HoursLater: 2026-03-08 13:00, UTC-04:00
 ```
 
-Khác biệt này quan trọng với tính hạn dùng, lịch hẹn, thuê bao và báo cáo theo ngày địa phương. Khi nghiệp vụ nói “1 ngày” hoặc “1 tháng”, cần xác định đó là **khoảng thời gian tuyệt đối** hay **bước nhảy theo lịch**.
+This difference matters for expiration dates, appointments, subscriptions, and local daily reports. When a business rule states "1 day" or "1 month," clarify whether it means an **exact elapsed duration** or a **calendar step**.
 
-### 5.2. Giới hạn thực tế của `duration`
+### 5.2. Practical Limitations of `duration`
 
-Do những thành phần như tháng và ngày không có tổng số nano-giây bất biến, `duration` không có thứ tự so sánh tuyệt đối giống một con số. Cassandra không cho dùng `duration` làm thành phần **primary key** và không nên thiết kế các truy vấn range/sort đòi hỏi so sánh `duration` như `timestamp`.
+Because components like months and days do not have a constant nanosecond equivalent, `duration` has no total ordering like a plain number. Cassandra does not allow `duration` in a **primary key**, and you should not design range or sort queries that compare `duration` values the way you compare `timestamp`.
 
-Nếu cần tìm “tất cả job có thời gian thực thi dài hơn 5 giây”, nên lưu **độ dài đo được bằng một số đơn vị cố định**, ví dụ `elapsed_millis bigint`, để truy vấn và phân tích. Một `duration` kiểu “1 tháng 2 ngày” phục vụ ý nghĩa lịch, khác với thời gian chạy job.
+If you need to find "all jobs whose execution time exceeded 5 seconds," store the **measured length in a fixed unit**, such as `elapsed_millis bigint`, for querying and analysis. A `duration` such as "1 month 2 days" serves calendar semantics, unlike job runtime.
 
-### 5.3. Duration không phải TTL
+### 5.3. `duration` Is Not a TTL
 
-Trong Cassandra, TTL của cell/bản ghi thường được khai báo bằng **số giây** (ví dụ `USING TTL 86400`), không phải trực tiếp bằng kiểu CQL `duration`:
+In Cassandra, cell/row TTL is typically specified in **seconds** (e.g., `USING TTL 86400`), not directly as a CQL `duration` type:
 
 ```sql
--- Minh họa TTL: 86400 giây = 24 giờ cố định.
+-- TTL illustration: 86400 seconds = fixed 24 hours.
 UPDATE telemetry_by_tenant_day USING TTL 86400
 SET payload = ?
 WHERE tenant_id = ? AND event_day = ?
   AND occurred_at = ? AND event_id = ?;
 ```
 
-TTL 86.400 giây khác với việc tính “hết hạn vào cuối ngày địa phương” khi ngày có 23 hoặc 25 giờ. Đối với retention/expiry quan trọng, cần thống nhất semantics và giới hạn TTL của phiên bản Cassandra trước khi phát hành.
+An 86,400-second TTL differs from "expire at the end of the local day" on a 23-hour or 25-hour DST day. For critical retention/expiry logic, verify both the expiration semantics and TTL limits of your Cassandra version before shipping.
 
-## 6. Ví dụ CQL đầy đủ với bốn kiểu thời gian
+## 6. Complete CQL Example Using All Four Temporal Types
 
-Giả sử ứng dụng nhận telemetry của nhiều tenant. Cần đọc các sự kiện theo tenant, ngày UTC và khoảng thời gian để theo dõi thứ tự phát sinh:
+Suppose an application ingests multi-tenant telemetry. It needs to query events by tenant, UTC date, and time window while preserving occurrence order:
 
 ```sql
 CREATE TABLE telemetry_by_tenant_day (
@@ -258,15 +258,15 @@ CREATE TABLE telemetry_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Ở đây:
+Here:
 
-- `event_day date` là **ngày UTC** suy ra từ `occurred_at`, không phải ngày trên giao diện tùy múi giờ người dùng. Nó kết hợp `tenant_id` thành partition key.
-- `occurred_at timestamp` biểu diễn **thời điểm phát sinh**, đồng thời là clustering column dùng cho truy vấn theo thời gian.
-- `event_id uuid` là khóa phụ để các sự kiện cùng millisecond không ghi đè nhau và kết quả có thứ tự ổn định.
-- `time_of_day time` chỉ lưu giờ trong ngày của sự kiện theo một **quy tắc đã chốt**; trong ví dụ này là giờ UTC. Nó không mang thông tin zone riêng.
-- `processing_window duration` chứa một khoảng thời gian theo semantics CQL; đó là cột thường, không nằm trong primary key.
+- `event_day date` is the **UTC date** derived from `occurred_at`, not a UI date dependent on the user's time zone. Together with `tenant_id`, it forms the partition key.
+- `occurred_at timestamp` captures **when the event occurred**, and acts as a clustering column for time-based queries.
+- `event_id uuid` serves as a tie-breaker so events within the same millisecond do not overwrite each other and results remain deterministically ordered.
+- `time_of_day time` stores only the event's time of day under a **documented convention**—in this example, UTC time. It carries no zone metadata of its own.
+- `processing_window duration` holds a CQL-semantic duration; it is a regular column, outside the primary key.
 
-CQL đọc một partition:
+CQL to read a partition:
 
 ```sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -276,7 +276,7 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 50;
 ```
 
-CQL đọc trong một khoảng của **cùng partition**:
+CQL to read a time range within the **same partition**:
 
 ```sql
 SELECT * FROM telemetry_by_tenant_day
@@ -287,11 +287,11 @@ WHERE tenant_id = ?
 LIMIT 50;
 ```
 
-Cần cung cấp **đủ partition key**, tức `tenant_id` và `event_day`, rồi mới lọc khoảng của clustering column `occurred_at`. Không thể chỉ thêm một phương thức `findByOccurredAtBetween(...)` để Cassandra quét hiệu quả mọi tenant/ngày. Nếu khoảng truy vấn đi qua nhiều ngày UTC, service cần chủ động đọc các partition theo ngày tương ứng, kiểm soát fan-out và merge kết quả.
+You must supply the **full partition key**—both `tenant_id` and `event_day`—before filtering a range on the `occurred_at` clustering column. You cannot simply add a `findByOccurredAtBetween(...)` method and expect Cassandra to scan across all tenants and days efficiently. If a query window crosses UTC midnight, the service must explicitly query each day's partition, control fan-out, and merge the results.
 
-## 7. Entity mapping trong Spring Data Cassandra
+## 7. Entity Mapping in Spring Data Cassandra
 
-Entity Java thể hiện đầy đủ bốn kiểu, với khóa ghép tương ứng CQL.
+The Java entity demonstrates all four temporal types with a composite key matching the CQL schema.
 
 ```java
 import java.io.Serializable;
@@ -326,8 +326,8 @@ public class TelemetryKey implements Serializable {
 
     public TelemetryKey() {}
 
-    // Bổ sung constructor, getters/setters, equals() và hashCode()
-    // với ngữ nghĩa giá trị để dùng an toàn làm khóa entity.
+    // Add constructor, getters/setters, equals(), and hashCode()
+    // with value semantics to safely use as an entity key.
 }
 ```
 
@@ -355,13 +355,13 @@ public class TelemetryRecord {
 
     public TelemetryRecord() {}
 
-    // Bổ sung constructor và getters/setters, bao gồm getKey().
+    // Add constructors and getters/setters, including getKey().
 }
 ```
 
-Đây là **khung mapping** có chủ đích, chưa phải hai class Java có thể dùng ngay: cần bổ sung những phương thức được ghi chú. `CqlDuration` ở đây là kiểu native của Java Driver 4; nếu nghiệp vụ muốn dùng `Duration` hoặc `Period`, cần kiểm soát chuyển đổi rõ ràng, có thể qua custom converter, thay vì mặc định hai kiểu tương đương.
+This is intentionally a **mapping skeleton**, not two ready-to-compile production classes: add the noted methods. `CqlDuration` here is the Java Driver 4 native type; if the domain requires `Duration` or `Period`, manage conversions explicitly—such as via a custom converter—instead of assuming the types are interchangeable.
 
-Ví dụ tạo khóa từ sự kiện, sử dụng UTC để tính cả ngày và giờ:
+Example constructing a key from an event using UTC for both date and time of day:
 
 ```java
 import java.time.Instant;
@@ -375,16 +375,16 @@ LocalDate eventDay = occurredAt.atZone(ZoneOffset.UTC).toLocalDate();
 LocalTime timeOfDay = occurredAt.atOffset(ZoneOffset.UTC).toLocalTime();
 UUID eventId = UUID.randomUUID();
 
-// Tạo TelemetryKey(tenantId, eventDay, occurredAt, eventId)
-// và TelemetryRecord(..., timeOfDay, processingWindow, payload)
-// bằng constructor khi đã hoàn thiện trong dự án.
+// Create TelemetryKey(tenantId, eventDay, occurredAt, eventId)
+// and TelemetryRecord(..., timeOfDay, processingWindow, payload)
+// using constructors once completed in your project.
 ```
 
-Vì `timestamp` lưu millisecond, `timeOfDay` được suy từ `occurredAt` nên để round-trip nhất quán hãy cân nhắc chuẩn hóa `occurredAt` về millisecond **trước** khi suy `timeOfDay` và tạo key. Nếu để `time` lưu nanosecond còn `timestamp` mất phần nhỏ hơn millisecond, hai cột có thể khác độ chính xác dù cùng chỉ đến một sự kiện.
+Because `timestamp` stores milliseconds, if `timeOfDay` is derived from `occurredAt`, consider truncating `occurredAt` to milliseconds **before** deriving `timeOfDay` and building the key for consistent round-trips. If `time` retains nanoseconds while `timestamp` drops sub-millisecond digits, the two columns can diverge in precision despite representing the same event.
 
-## 8. Repository, CassandraTemplate và CqlTemplate nhìn kiểu thời gian ra sao?
+## 8. How Repository, `CassandraTemplate`, and `CqlTemplate` Handle Temporal Types
 
-### 8.1. Repository: truyền giá trị Java có kiểu
+### 8.1. Repository: Passing Typed Java Values
 
 ```java
 import java.time.Instant;
@@ -405,11 +405,11 @@ public interface TelemetryRepository
 }
 ```
 
-`LocalDate` được bind vào cột CQL `date`, `Instant` vào `timestamp`; `TelemetryRecord` nhận `LocalTime` và `CqlDuration` qua entity mapping. Đặt tên phương thức `findInUtcWindow` nhắc rằng hai biên thời gian và bucket ngày phải thống nhất quy tắc UTC.
+`LocalDate` binds to CQL `date` and `Instant` to `timestamp`; `TelemetryRecord` populates `LocalTime` and `CqlDuration` through entity mapping. Naming the method `findInUtcWindow` reinforces that both the time bounds and the day bucket must follow UTC rules.
 
-Trong production, validate `fromInclusive < toExclusive`, giới hạn chiều dài khoảng truy vấn và số kết quả. Đoạn ví dụ minh họa **một bucket ngày UTC**; nếu khoảng vượt qua nửa đêm UTC, không được chỉ truyền ngày của `fromInclusive` rồi kỳ vọng có đủ dữ liệu của các ngày tiếp theo.
+In production, validate `fromInclusive < toExclusive` and bound both window length and result count. This example demonstrates **a single UTC day bucket**; if a window crosses UTC midnight, do not pass only `fromInclusive`'s date and expect records from subsequent days.
 
-### 8.2. CassandraTemplate: tạo `Query` từ điều kiện có kiểu
+### 8.2. `CassandraTemplate`: Building Typed `Query` Predicates
 
 ```java
 import java.time.Instant;
@@ -433,11 +433,11 @@ public List<TelemetryRecord> findWithTemplate(
 }
 ```
 
-Trong ví dụ, toàn bộ partition key được cung cấp; `Query` và mapping chuyển dữ liệu theo metadata của entity. Dù dùng template, các giới hạn về **clustering order, partition key và `LIMIT`** vẫn là giới hạn của Cassandra.
+In this example, the full partition key is provided; `Query` and mapping translate values using entity metadata. Even with `CassandraTemplate`, Cassandra's constraints on **clustering order, partition keys, and `LIMIT`** still apply.
 
-### 8.3. CqlTemplate và Java Driver: đọc hàng thô
+### 8.3. `CqlTemplate` and Java Driver: Reading Raw Rows
 
-`CqlTemplate` hỗ trợ xử lý ở tầng CQL thấp hơn; Java Driver 4 cung cấp các getter có kiểu trên `Row`, chẳng hạn:
+`CqlTemplate` works at a lower CQL level; Java Driver 4 provides typed getters on `Row`, such as:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -446,20 +446,20 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 
-// row là một Row đã được truy vấn bằng CqlTemplate hoặc CqlSession.
+// row is a Row returned from CqlTemplate or CqlSession.
 LocalDate day = row.getLocalDate("event_day");
 Instant occurredAt = row.getInstant("occurred_at");
 LocalTime timeOfDay = row.getLocalTime("time_of_day");
 CqlDuration window = row.getCqlDuration("processing_window");
 ```
 
-Ở tầng này, ứng dụng chủ động chọn các getter và ánh xạ kết quả; với Repository hoặc `CassandraTemplate`, mapping của Spring Data làm thay phần lớn công việc. Khi giá trị CQL có thể là `null`, cần kiểm tra và áp dụng quy tắc nghiệp vụ phù hợp trước khi sử dụng.
+At this layer, the application explicitly chooses getters and maps rows; with Repositories or `CassandraTemplate`, Spring Data mapping handles most of that work. When a CQL value may be `null`, check for null and apply domain rules before using it.
 
-## 9. Lọc theo ngày của người dùng: đừng lấy cố định 24 giờ
+## 9. Filtering by a User's Local Day: Do Not Assume a Fixed 24 Hours
 
-Giả sử API cần “mọi sự kiện trong ngày 08/03/2026 tại New York”. Ngày địa phương đó có chuyển sang DST, nên **ngày lịch** không nhất thiết dài 24 giờ.
+Suppose an API needs "all events on March 8, 2026 in New York." That local date includes a DST spring-forward transition, so the **calendar day** is not 24 hours long.
 
-Cách tính hai mốc hợp lý:
+Computing the proper bounds:
 
 ```java
 import java.time.Instant;
@@ -473,61 +473,61 @@ Instant fromInclusive = userDay.atStartOfDay(zone).toInstant();
 Instant toExclusive = userDay.plusDays(1)
         .atStartOfDay(zone).toInstant();
 
-// Khoảng này dài 23 giờ ở New York ngày chuyển sang DST.
+// This window is 23 hours long in New York on the DST transition day.
 ```
 
-Khoảng dạng **`[fromInclusive, toExclusive)`** tránh lỗi ở cuối ngày vì độ chính xác của `timestamp` và ứng dụng có thể khác nhau. Nó cũng giúp nối các ngày liên tiếp mà không tạo một millisecond bị tính hai lần.
+Using a **`[fromInclusive, toExclusive)`** interval avoids end-of-day bugs caused by differing `timestamp` and application precision. It also lets consecutive days chain seamlessly without counting a boundary millisecond twice.
 
-Tuy nhiên, truy vấn trên bảng `telemetry_by_tenant_day` phân vùng theo **ngày UTC**. Khoảng giờ địa phương chuyển sang UTC có thể chạm tới **hai partition `event_day` khác nhau**. Service cần xác định những ngày UTC giao với khoảng rồi truy vấn từng partition, hoặc chọn bảng đọc khác nếu đây là access pattern nóng. Không thể chỉ đưa `userDay` vào cột `event_day` khi writer đã dùng ngày UTC.
+However, queries on `telemetry_by_tenant_day` partition by **UTC day**. Converting a local day window to UTC can span **two different `event_day` partitions**. The service must determine which UTC dates intersect the window and query each partition, or introduce a different read table if this is a hot access pattern. You cannot simply pass `userDay` into `event_day` when writers bucket by UTC date.
 
-Quyết định một khoảng thời gian có đọc nhiều partition hay không là phần của **thiết kế truy vấn trước repository**; thêm annotation chuyển đổi ngày không giải quyết fan-out của Cassandra.
+Determining whether a time window reads multiple partitions is part of **query design before writing repositories**; adding a date-conversion annotation will not prevent Cassandra fan-out.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Triệu chứng | Cách xử lý |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Dùng `LocalDateTime` như một thời điểm tuyệt đối | Cùng dữ liệu bị lệch giờ khi chạy máy ở zone khác | Chọn `Instant` cho `timestamp`; chuyển `LocalDateTime` bằng `ZoneId` rõ ràng |
-| Dùng `LocalDate` theo timezone client nhưng partition ghi theo UTC | Thiếu hoặc không tìm thấy sự kiện | Chuẩn hóa quy tắc bucket và chuyển range sang UTC trước khi xác định partition |
-| Nghĩ `time` có sẵn ngày/múi giờ | Không thể tái tạo thời điểm lịch hẹn | Lưu thêm ngày và `ZoneId` khi nghiệp vụ cần |
-| Giả định `timestamp` giữ được nanosecond | Mất phần lẻ sau readback hoặc hai sự kiện trùng clustering key | Chuẩn hóa millisecond, thêm khóa phụ/tie-breaker phù hợp |
-| Đổi `CqlDuration` có tháng sang `Duration` bằng số giây cố định | Ngày kết thúc sai khi qua tháng hoặc DST | Giữ ngữ nghĩa lịch; dùng `Period`/`ZonedDateTime` theo quy tắc nghiệp vụ |
-| Dùng `duration` làm primary key hoặc để sắp xếp | CQL bị từ chối hoặc không có thứ tự so sánh xác định | Dùng timestamp/epoch/cột số riêng cho trường cần order |
-| Dùng `duration` thay TTL | Hiểu sai đơn vị và thời gian hết hạn | TTL là số giây; định nghĩa riêng semantics expiry |
-| Lọc toàn bảng bằng `WHERE occurred_at BETWEEN ...` | Truy vấn không đáp ứng quy tắc partition key | Thiết kế bảng theo tenant/bucket; giới hạn và kiểm soát fan-out |
-| Phân trang bằng `OFFSET` hoặc `COUNT(*)` toàn bảng | Đọc nhiều dữ liệu, độ trễ cao | Paging state/cursor theo clustering key, limit và bucket phù hợp |
-| Dùng định dạng chuỗi tùy tiện cho timestamp | Khác biệt parse hoặc lệch offset giữa môi trường | Bind `Instant`; định nghĩa một định dạng trao đổi có offset rõ ràng |
+| Using `LocalDateTime` as an absolute instant | Same data shifts by hours when servers run in different zones | Use `Instant` for `timestamp`; convert `LocalDateTime` using an explicit `ZoneId` |
+| Querying with client-timezone `LocalDate` against UTC-partitioned writes | Missing or unfound events | Standardize bucketing rules and convert ranges to UTC before resolving partitions |
+| Assuming `time` includes date or time zone | Cannot reconstruct appointment instants | Store date and `ZoneId` alongside `time` when needed |
+| Assuming `timestamp` preserves nanoseconds | Sub-millisecond digits lost on readback or duplicate clustering keys | Truncate to milliseconds and add a tie-breaker key |
+| Converting month-bearing `CqlDuration` to `Duration` via fixed seconds | Incorrect end dates across months or DST | Preserve calendar semantics; use `Period`/`ZonedDateTime` per business rules |
+| Using `duration` in a primary key or for sorting | Rejected by CQL or lacks deterministic comparison order | Use `timestamp`/epoch/fixed numeric columns for sortable durations |
+| Using `duration` in place of TTL | Misunderstood units and expiration times | TTL is in seconds; define expiry semantics explicitly |
+| Table-wide filtering via `WHERE occurred_at BETWEEN ...` | Query violates partition key rules | Partition by tenant/bucket; bound and control fan-out |
+| Paginating via `OFFSET` or full-table `COUNT(*)` | Excessive reads and high latency | Use paging state/cursors by clustering key, limit, and bucket |
+| Using arbitrary string formats for timestamps | Parsing inconsistencies or offset drift across environments | Bind `Instant`; standardize an interchange format with explicit offset |
 
-## 11. Checklist trước khi đưa vào production
+## 11. Pre-Production Checklist
 
-1. **Xác định ngữ nghĩa:** cột là ngày lịch, giờ trong ngày, thời điểm tuyệt đối hay thời lượng có thành phần lịch?
-2. **Chọn kiểu Java:** ưu tiên `LocalDate`, `LocalTime`, `Instant` và `CqlDuration` đúng với CQL; chỉ dùng converter bổ sung khi có quy tắc chuyển đổi rõ ràng.
-3. **Chốt múi giờ ở biên hệ thống:** lưu `ZoneId` khi cần tái hiện lịch địa phương, lưu thời điểm sự kiện dưới dạng `Instant`.
-4. **Xác định độ chính xác:** timestamp Cassandra là millisecond; time có thể tới nanosecond; dùng khóa phụ cho thứ tự ổn định.
-5. **Thiết kế truy vấn:** mọi `WHERE` và `ORDER BY` phải khớp partition/clustering columns; API lấy một ngày địa phương có thể cần nhiều bucket UTC.
-6. **Kiểm soát retention:** TTL là số giây, cần làm rõ tính theo 24 giờ hay đến mốc lịch và tác động lên tombstone.
-7. **Kiểm thử ranh giới:** nửa đêm, năm mới, ngày nhuận, thời điểm DST, cùng millisecond và thời gian ở nhiều vùng.
-8. **Quan sát tính nhất quán và hiệu năng:** theo dõi lỗi chuyển đổi, p95/p99, paging, fan-out và kết quả đọc so với query contract.
+1. **Clarify semantics:** is the column a calendar date, time of day, absolute instant, or calendar-component duration?
+2. **Choose Java types:** prefer `LocalDate`, `LocalTime`, `Instant`, and `CqlDuration` aligned with CQL; add custom converters only with well-defined conversion rules.
+3. **Lock down time zones at boundaries:** store `ZoneId` when reconstructing local schedules; store event instants as `Instant`.
+4. **Account for precision:** Cassandra `timestamp` is millisecond-precision; `time` supports nanoseconds; add tie-breaker keys for stable ordering.
+5. **Design queries first:** every `WHERE` and `ORDER BY` must align with partition/clustering columns; an API fetching one local day may span multiple UTC buckets.
+6. **Control retention:** TTL is in seconds—clarify fixed 24-hour vs calendar expiration and evaluate tombstone impact.
+7. **Test edge cases:** midnight, New Year's Eve, leap days, DST transitions, same-millisecond events, and multi-region time zones.
+8. **Monitor consistency and performance:** track conversion errors, p95/p99 latency, paging, fan-out, and read accuracy against query contracts.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài tập A.** Một hệ thống đặt lịch ở `Asia/Ho_Chi_Minh` nhận `2026-11-25` và `09:30`. Có thể ghi `09:30` vào `timestamp` luôn không?
+**Exercise A.** A scheduling system in `Asia/Ho_Chi_Minh` receives `2026-11-25` and `09:30`. Can you write `09:30` straight into a `timestamp` column?
 
-**Đáp án gợi ý:** Chưa. Cần kết hợp `LocalDate`, `LocalTime` và `ZoneId`, xử lý quy tắc vùng rồi mới suy ra `Instant`. Nếu nghiệp vụ là lịch lặp “09:30 mỗi ngày”, cần lưu thông tin giờ địa phương và zone, không chỉ một `Instant` duy nhất.
+**Suggested Answer:** Not directly. You must combine `LocalDate`, `LocalTime`, and `ZoneId`, apply zone rules, and then derive an `Instant`. If the business rule is a recurring schedule ("09:30 every day"), store the local time and zone rather than a single `Instant`.
 
-**Bài tập B.** Một cảm biến gửi hai sự kiện lúc `07:30:00.123456Z` và `07:30:00.123789Z`, với CQL `timestamp` là clustering key duy nhất trong cùng partition. Nguy cơ là gì?
+**Exercise B.** A sensor emits two events at `07:30:00.123456Z` and `07:30:00.123789Z`, with CQL `timestamp` as the sole clustering key in the same partition. What is the risk?
 
-**Đáp án gợi ý:** Cả hai có thể cùng lưu thành `07:30:00.123Z` ở độ chính xác millisecond và trùng khóa hàng. Thêm `event_id` vào clustering key để giữ hai hàng riêng và có thứ tự ổn định.
+**Suggested Answer:** Both truncate to `07:30:00.123Z` at millisecond precision and collide on the row key. Add `event_id` to the clustering key to keep both rows distinct with a stable order.
 
-**Bài tập C.** Một chính sách ghi “hạn sử dụng tăng thêm 1 tháng kể từ ngày kích hoạt”. Có nên chuyển `1mo` thành 30 × 86.400 giây rồi cộng vào `Instant`?
+**Exercise C.** A policy states "expiration extends by 1 month from activation date." Should you convert `1mo` into 30 × 86,400 seconds and add it to `Instant`?
 
-**Đáp án gợi ý:** Không nếu yêu cầu là theo tháng lịch. Cần quy tắc với `LocalDate`/`ZonedDateTime` và `Period` hoặc thành phần calendar tương ứng của `CqlDuration`; số ngày một tháng thay đổi.
+**Suggested Answer:** No, if the requirement is by calendar month. Apply rules using `LocalDate`/`ZonedDateTime` with `Period` or the calendar components of `CqlDuration`, because month lengths vary.
 
-**Bài tập D.** Bảng phân vùng theo `(tenant_id, event_day_utc)` nhưng UI lọc ngày tại New York. Một lời gọi repository chỉ truyền `event_day_utc = userDay` có chắc đủ dữ liệu không?
+**Exercise D.** A table is partitioned by `(tenant_id, event_day_utc)`, while the UI filters by a local day in New York. Is a single repository call passing `event_day_utc = userDay` guaranteed to return complete data?
 
-**Đáp án gợi ý:** Không. Tính hai mốc `Instant` của ngày địa phương, xác định các bucket UTC giao với khoảng và đọc những partition phù hợp. Với fan-out lớn phải kiểm tra thiết kế dữ liệu hoặc giới hạn truy vấn.
+**Suggested Answer:** No. Compute the `[fromInclusive, toExclusive)` `Instant` bounds for the local day, determine which UTC buckets intersect that range, and query those partitions. If fan-out is high, review the data model or restrict query windows.
 
-## Kết luận
+## Conclusion
 
-Trong Cassandra, `date`, `time`, `timestamp` và `duration` trả lời **bốn câu hỏi khác nhau**: ngày nào, giờ nào trong ngày, thời điểm tuyệt đối nào, và khoảng thời gian theo thành phần nào. Với Spring Data Cassandra và Java Driver 4, các kiểu Java thường tương ứng là **`LocalDate`, `LocalTime`, `Instant` và `CqlDuration`**.
+In Cassandra, `date`, `time`, `timestamp`, and `duration` answer **four distinct questions**: which calendar date, which time of day, which absolute instant, and which component-based duration. With Spring Data Cassandra and Java Driver 4, the standard corresponding Java types are **`LocalDate`, `LocalTime`, `Instant`, and `CqlDuration`**.
 
-Khi thiết kế entity và repository, hãy chốt **múi giờ, độ chính xác, quy tắc bucket, thứ tự clustering và ý nghĩa duration** trước khi ghi dữ liệu. Các lựa chọn đó quyết định liệu truy vấn CQL có trả đúng kết quả ở ranh giới ngày/DST hay không, và liệu ứng dụng có đọc hiệu quả trên mô hình partition phân tán của Apache Cassandra.
+When designing entities and repositories, establish **time zones, precision, bucketing rules, clustering order, and duration semantics** before writing data. Those decisions determine whether CQL queries return accurate results across day and DST boundaries, and whether the application reads efficiently over Apache Cassandra's distributed partition model.

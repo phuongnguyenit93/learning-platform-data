@@ -1,40 +1,40 @@
-# Kiểm thử ID, version, kiểu dữ liệu và converter
+# Testing IDs, Versions, Data Types, and Converters
 
-Kiểm thử mapping của Spring Data Neo4j (SDN) cần xác nhận dữ liệu đi qua cả hai chiều: từ entity Java xuống property/node trong Neo4j và từ graph trở lại đúng kiểu Java. Một bài test chỉ kiểm tra object sau khi gọi constructor không chứng minh được ID đã được sinh, version đã tăng, temporal type được lưu đúng hay custom converter đã được đăng ký.
+Testing Spring Data Neo4j (SDN) mapping must confirm that data round-trips in both directions: from Java entities down to Neo4j properties/nodes, and from the graph back into the right Java types. A test that only checks an object after calling its constructor does not prove that an ID was generated, a version was incremented, a temporal type was stored properly, or a custom converter was registered.
 
-Trong module `SPRING_DATA_NEO4J`, hãy dùng integration test với Neo4j thật để kiểm tra các hợp đồng persistence quan trọng. `@DataNeo4jTest` cung cấp repository, client, template và transaction infrastructure; Testcontainers hoặc Neo4j Test Harness cung cấp database để thực thi mapping thực tế. Các test nên kiểm tra ID, version, giá trị đọc lại và biểu diễn property trong graph khi kiểu lưu trữ có thể khác kiểu Java.
+In the `SPRING_DATA_NEO4J` module, use integration tests against real Neo4j to verify critical persistence contracts. `@DataNeo4jTest` provides repositories, client, template, and transaction infrastructure; Testcontainers or Neo4j Test Harness supplies the database to execute actual mapping. Tests should check IDs, versions, reloaded values, and graph property representations whenever the stored type may differ from the Java type.
 
-## 1. Những gì cần được kiểm thử
+## 1. What Needs to Be Tested
 
-Một bộ test mapping nên bao phủ ít nhất bốn nhóm:
+A mapping test suite should cover at least four groups:
 
-| Nhóm | Điều cần xác minh | Ví dụ |
+| Group | What to Verify | Examples |
 |---|---|---|
-| ID | ID được sinh hoặc giữ đúng theo chiến lược đã khai báo | `@GeneratedValue`, business ID, `UUIDStringGenerator` |
-| Version | Version khởi tạo, tăng sau update và từ chối snapshot cũ | `@Version Long`, `OptimisticLockingFailureException` |
-| Kiểu dữ liệu | Kiểu Java được chuyển thành property Neo4j phù hợp và đọc lại đúng | `LocalDate`, `ZonedDateTime`, enum, `BigDecimal` |
-| Converter | Giá trị custom được mã hóa khi ghi và giải mã khi đọc | `Money` thành chuỗi hoặc kiểu native khác |
+| ID | IDs are generated or preserved according to the declared strategy | `@GeneratedValue`, business ID, `UUIDStringGenerator` |
+| Version | Version is initialized, incremented on update, and rejects stale snapshots | `@Version Long`, `OptimisticLockingFailureException` |
+| Data types | Java types convert into matching Neo4j properties and load back accurately | `LocalDate`, `ZonedDateTime`, enum, `BigDecimal` |
+| Converters | Custom values are encoded on write and decoded on read | `Money` into a String or another native type |
 
-Nên tách test theo trách nhiệm. Unit test kiểm tra logic encode/decode thuần của converter; integration test kiểm tra converter được Spring đăng ký và thực sự được SDN dùng khi `save()`/đọc entity. Test optimistic locking phải tạo hai snapshot độc lập để kiểm tra xung đột version.
+Separate tests by responsibility. Unit tests verify the converter's pure encode/decode logic; integration tests verify the converter is registered with Spring and actually invoked by SDN during `save()` and entity loading. Optimistic locking tests must create two independent snapshots to test version conflicts.
 
-## 2. Chọn môi trường kiểm thử Neo4j
+## 2. Choosing the Neo4j Test Environment
 
-`@DataNeo4jTest` là test slice của Spring Boot. Nó tự cấu hình transaction manager, `Neo4jClient`, `Neo4jTemplate` và các repository được khai báo; đồng thời tích hợp JUnit Jupiter. Annotation này không tự khởi chạy database và cũng không tự cung cấp URI/credential. Test cần kết nối tới một Neo4j instance riêng.
+`@DataNeo4jTest` is a Spring Boot test slice. It auto-configures the transaction manager, `Neo4jClient`, `Neo4jTemplate`, and declared repositories, while integrating JUnit Jupiter. This annotation does not start a database or supply a URI/credentials on its own. Tests must connect to a dedicated Neo4j instance.
 
-Hai lựa chọn phổ biến:
+Two common options:
 
-| Môi trường | Phù hợp khi | Giới hạn cần nhớ |
+| Environment | Best Suited For | Limitations to Remember |
 |---|---|---|
-| Neo4j Test Harness | Test mapping nhanh trong cùng JVM, procedure hoặc plugin | Thời gian và hiệu năng không đại diện đầy đủ cho server triển khai thật |
-| Neo4j Testcontainers | Test repository, transaction và mapping trên Neo4j server trong container | Cần Docker và thời gian khởi động container |
+| Neo4j Test Harness | Fast in-JVM mapping, procedure, or plugin tests | Timing and performance do not fully represent a deployed server |
+| Neo4j Testcontainers | Testing repositories, transactions, and mapping against a containerized Neo4j server | Requires Docker and container startup time |
 
-Testcontainers thường phù hợp với integration test chạy trong CI vì dùng Neo4j server thực tế. Hãy pin image version tương thích với phiên bản Neo4j mà ứng dụng hỗ trợ; tránh dùng tag `latest` để kết quả test không thay đổi bất ngờ.
+Testcontainers is usually suited for CI integration tests because it uses a real Neo4j server. Pin an image version compatible with the Neo4j version supported by the application; avoid `latest` so test results do not change unexpectedly.
 
-### Cấu hình Testcontainers với @DataNeo4jTest
+### Configuring Testcontainers with @DataNeo4jTest
 
-Các dependency test cần có Spring Boot Starter Test và module Testcontainers Neo4j. Ví dụ Maven:
+Test dependencies require Spring Boot Starter Test and the Testcontainers Neo4j module. Maven example:
 
-Ví dụ giả định version Testcontainers được quản lý bởi BOM trong `dependencyManagement`:
+This example assumes the Testcontainers version is managed by the BOM inside `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -66,7 +66,7 @@ Ví dụ giả định version Testcontainers được quản lý bởi BOM tron
 </dependency>
 ```
 
-Ví dụ lớp test kết nối tới Neo4j 5:
+Example test class connecting to Neo4j 5:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -98,17 +98,17 @@ class PersonRepositoryTest {
         registry.add("spring.neo4j.authentication.password", () -> PASSWORD);
     }
 
-    // Inject repository/client và đặt các test tại đây.
+    // Inject repositories/client and place tests here.
 }
 ```
 
-`@Container` static giữ một Neo4j container cho toàn bộ test class; `@DynamicPropertySource` đưa Bolt URL và thông tin xác thực vào Spring context trước khi tạo driver. Nếu project dùng Testcontainers BOM, để BOM quản lý version của các module thay vì khai báo version rời rạc.
+The static `@Container` keeps one Neo4j container for the whole test class; `@DynamicPropertySource` supplies the Bolt URL and credentials to the Spring context before creating the driver. If the project uses the Testcontainers BOM, let the BOM manage module versions instead of declaring separate versions.
 
-`@DataNeo4jTest` mặc định có `@Transactional` cho test. Transaction test thường được rollback sau mỗi method, giúp cô lập dữ liệu. Tuy nhiên, đây là transaction imperative; khi kiểm thử reactive transaction, cần dùng `TransactionalOperator` hoặc service reactive phù hợp. Khi cần kiểm thử hai lần save ở hai transaction đã commit riêng, hãy tắt test-managed transaction cho method đó bằng `@Transactional(propagation = Propagation.NOT_SUPPORTED)` và để các repository operation chạy trong transaction riêng.
+`@DataNeo4jTest` applies `@Transactional` to tests by default. Test transactions normally roll back after each method, providing data isolation. However, this is an imperative transaction; when testing reactive transactions, use `TransactionalOperator` or a suitable reactive service. When testing two saves in separate committed transactions, disable the test-managed transaction for that method with `@Transactional(propagation = Propagation.NOT_SUPPORTED)` so repository operations run in their own transactions.
 
-## 3. Kiểm thử ID được sinh tự động
+## 3. Testing Auto-Generated IDs
 
-Với generated ID, entity thường khai báo `@Id` cùng `@GeneratedValue`. Kiểu `Long` dùng Neo4j internal ID; kiểu `String` dùng `elementId` trong Neo4j 5. Có thể dùng `UUIDStringGenerator` nếu muốn ID surrogate do ứng dụng sinh.
+For generated IDs, entities typically declare `@Id` alongside `@GeneratedValue`. Type `Long` uses Neo4j's internal ID; type `String` uses `elementId` in Neo4j 5. You can use `UUIDStringGenerator` if you want application-generated surrogate IDs.
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -150,14 +150,14 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Test kiểm tra ID sau save và khả năng tải lại entity:
+Test verifying ID assignment after save and reloading the entity:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 
-// Đặt trong PersonRepositoryTest ở phần cấu hình Testcontainers phía trên.
+// Placed inside PersonRepositoryTest with the Testcontainers config above.
 @Test
 void generatedIdIsAssignedAndCanLoadEntity() {
     Person saved = people.save(new Person("An Nguyen"));
@@ -170,11 +170,11 @@ void generatedIdIsAssignedAndCanLoadEntity() {
 }
 ```
 
-Không assert ID phải bằng một con số cụ thể. Internal ID được database cấp và phụ thuộc dữ liệu đã tạo/xóa trước đó. Hãy kiểm tra ID khác `null`, giữ ổn định khi đọc lại và trỏ đúng entity. Nếu ứng dụng cần định danh công khai bền vững, cân nhắc UUID hoặc business key thay vì đưa Neo4j internal ID ra API.
+Do not assert that the ID equals a specific number. Internal IDs are assigned by the database and depend on previously created/deleted data. Assert that the ID is non-null, remains consistent on reload, and points to the right entity. If the application needs durable public identifiers, consider UUIDs or business keys rather than exposing Neo4j internal IDs in APIs.
 
-## 4. Kiểm thử business ID cùng @Version
+## 4. Testing Business IDs with @Version
 
-Business ID đã có giá trị ngay khi tạo object. Vì vậy SDN không thể dựa vào `id == null` để phân biệt entity mới và entity đã lưu. Với entity dùng business ID, `@Version` là bắt buộc để SDN xác định trạng thái mới/đã tồn tại và thực hiện optimistic locking.
+A business ID already has a value as soon as the object is instantiated. Therefore, SDN cannot rely on `id == null` to distinguish new entities from existing ones. For entities using business IDs, `@Version` is required for SDN to detect new/existing state and perform optimistic locking.
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -228,7 +228,7 @@ public interface CustomerRepository
 }
 ```
 
-Test xác minh version được quản lý bởi SDN:
+Test verifying SDN-managed version handling:
 
 ```java
 @Autowired
@@ -252,13 +252,13 @@ void assignedIdUsesVersionToTrackNewAndUpdatedState() {
 }
 ```
 
-Với entity mới, để version ở `null`; sau lần save đầu tiên SDN khởi tạo version ở `0`. Mỗi lần cập nhật thành công, version tăng tự động. Không tự gán `version = 0` trong constructor và không tự tăng version trong business code.
+For new entities, leave version as `null`; after the first save, SDN initializes version to `0`. On each successful update, version increments automatically. Do not initialize `version = 0` in constructors and do not increment version in business code.
 
-Nếu bỏ `@Version` khỏi entity dùng business ID, SDN luôn xem object là mới. Khi save object có business ID đã tồn tại, SDN có thể đi theo đường tạo mới thay vì cập nhật node hiện tại. Hãy kiểm thử cả số node theo business key và uniqueness constraint của database nếu domain yêu cầu khóa duy nhất.
+If `@Version` is omitted from an entity with a business ID, SDN always treats the object as new. Saving an object whose business ID already exists may follow the create path instead of updating the existing node. Test both the node count per business key and database uniqueness constraints if the domain requires unique keys.
 
-## 5. Kiểm thử optimistic locking với hai snapshot
+## 5. Testing Optimistic Locking with Two Snapshots
 
-Optimistic locking ngăn một object cũ ghi đè thay đổi đã được lưu bởi transaction khác. Test cần tải cùng một entity hai lần để có hai snapshot mang cùng version ban đầu, lưu snapshot thứ nhất, sau đó thử lưu snapshot thứ hai.
+Optimistic locking prevents a stale object from overwriting changes saved by another transaction. The test needs to load the same entity twice to obtain two snapshots carrying the same initial version, save the first snapshot, and then attempt to save the second snapshot.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -295,29 +295,29 @@ void staleSnapshotCannotOverwriteNewerVersion() {
 }
 ```
 
-`Propagation.NOT_SUPPORTED` tắt transaction test-managed bao quanh toàn bộ method. Các thao tác repository có thể chạy trong transaction riêng, giúp lần save đầu commit trước khi snapshot cũ được lưu. Nếu để toàn bộ test trong một transaction, test vẫn hữu ích để kiểm tra điều kiện version trong cùng transaction, nhưng không mô phỏng đầy đủ hai request độc lập đã commit.
+`Propagation.NOT_SUPPORTED` disables the test-managed transaction wrapping the entire method. Repository operations can then execute in separate transactions, letting the first save commit before the stale snapshot is saved. Keeping the whole test in one transaction can still check version conditions within that transaction, but does not fully simulate two independent committed requests.
 
-Khi nhận `OptimisticLockingFailureException`, ứng dụng nên tải entity mới, đánh giá lại thay đổi và chỉ retry nếu nghiệp vụ cho phép. Không retry mù quáng cùng object cũ vì version của object đó vẫn lỗi thời.
+Upon catching `OptimisticLockingFailureException`, the application should reload the fresh entity, re-evaluate changes, and retry only if business logic permits. Never blindly retry with the same stale object because its version remains outdated.
 
-## 6. Kiểm thử kiểu dữ liệu native
+## 6. Testing Native Data Types
 
-SDN hỗ trợ nhiều kiểu Java và chuyển chúng thành kiểu property Neo4j. Một số kiểu ánh xạ trực tiếp sang native Cypher type; một số kiểu được lưu dưới dạng String. Test nên kiểm tra cả giá trị sau khi hydrate và kiểu biểu diễn lưu trữ nếu ứng dụng phụ thuộc vào kiểu đó trong Cypher.
+SDN supports many Java types and converts them to Neo4j property types. Some map directly to native Cypher types; others are stored as Strings. Tests should verify both the hydrated value and the stored representation if the application relies on that representation in Cypher.
 
-| Kiểu Java | Kiểu Neo4j thường dùng | Lưu ý khi kiểm thử |
+| Java Type | Typical Neo4j Type | Testing Notes |
 |---|---|---|
-| `Boolean`, `Integer`, `Long`, `Double`, `String` | Boolean, Integer, Float, String | Ánh xạ trực tiếp |
-| `LocalDate` | Date | Kiểm tra ngày sau khi đọc lại |
-| `LocalTime`, `OffsetTime` | LocalTime, Time | Phân biệt local time và time có offset |
-| `LocalDateTime` | LocalDateTime | Không chứa timezone |
-| `ZonedDateTime`, `Instant` | DateTime | Kiểm tra instant và zone/offset theo yêu cầu domain |
-| `Duration`, `Period` | Duration | Kiểm tra đơn vị và giá trị sau chuyển đổi |
-| Enum | String | Giá trị lưu mặc định là `enum.name()` |
-| `BigDecimal`, `BigInteger` | String | Không phải numeric property để dùng phép toán số học trực tiếp |
-| `UUID`, `URI`, `URL` | String | Kiểm tra format chuỗi được lưu |
-| `java.util.Date` | String ISO-8601 UTC | Múi giờ được chuẩn hóa UTC |
-| `Point` | Point | Kiểm tra CRS và thứ tự tọa độ |
+| `Boolean`, `Integer`, `Long`, `Double`, `String` | Boolean, Integer, Float, String | Direct mapping |
+| `LocalDate` | Date | Verify date after reload |
+| `LocalTime`, `OffsetTime` | LocalTime, Time | Distinguish local time and time with offset |
+| `LocalDateTime` | LocalDateTime | Contains no timezone |
+| `ZonedDateTime`, `Instant` | DateTime | Verify instant and zone/offset per domain requirements |
+| `Duration`, `Period` | Duration | Verify units and values after conversion |
+| Enum | String | Stored value defaults to `enum.name()` |
+| `BigDecimal`, `BigInteger` | String | Not a numeric property for direct arithmetic operations |
+| `UUID`, `URI`, `URL` | String | Verify stored string format |
+| `java.util.Date` | ISO-8601 UTC String | Timezone normalized to UTC |
+| `Point` | Point | Verify CRS and coordinate order |
 
-Ví dụ entity có nhiều kiểu dữ liệu:
+Example entity with multiple data types:
 
 ```java
 import java.math.BigDecimal;
@@ -384,7 +384,7 @@ public interface TypeSampleRepository
 }
 ```
 
-Trong lớp test, inject repository và client:
+In the test class, inject the repository and client:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -447,21 +447,21 @@ void nativeAndConvertedTypesRoundTrip() {
 }
 ```
 
-Đoạn test giả định đã inject `TypeSampleRepository samples` và `Neo4jClient neo4jClient`. So sánh `BigDecimal` bằng `isEqualByComparingTo` khi kiểm tra giá trị số; nếu scale là một phần của hợp đồng domain, kiểm tra thêm `scale()` hoặc chuỗi lưu trữ như ví dụ.
+The test snippet assumes `TypeSampleRepository samples` and `Neo4jClient neo4jClient` are injected. Compare `BigDecimal` using `isEqualByComparingTo` when checking numeric value; if scale is part of the domain contract, also check `scale()` or the stored string as shown.
 
-### Những trường hợp cần chú ý
+### Edge Cases to Watch Out For
 
-- Enum được lưu bằng tên constant. Đổi tên `PAID` thành `SETTLED` có thể làm dữ liệu cũ không deserialize được; xem đó là thay đổi schema dữ liệu và có migration phù hợp.
-- `BigDecimal`/`BigInteger` được lưu thành String theo conversion mặc định. Nếu cần phép toán số học trong Cypher, hãy lưu thêm minor units dạng integer hoặc thiết kế property numeric rõ ràng.
-- `java.util.Date` được chuẩn hóa về UTC khi lưu dạng ISO-8601 String. Nếu nghiệp vụ cần timezone gốc, dùng `ZonedDateTime` hoặc lưu zone riêng.
-- Giá trị `null` trong Neo4j tương đương property không tồn tại; khi ghi `null`, property cũ có thể bị loại bỏ. Hãy test riêng trường hợp xóa property nếu logic phụ thuộc vào nó.
-- Neo4j property không phải nơi lưu trực tiếp một POJO lồng nhau tùy ý. Dùng node/relationship, `@CompositeProperty` cho map phù hợp hoặc custom converter.
+- Enums are stored by constant name. Renaming `PAID` to `SETTLED` can prevent old data from deserializing; treat this as a data schema change with an appropriate migration.
+- `BigDecimal`/`BigInteger` are stored as Strings under default conversions. If arithmetic is needed in Cypher, also store integer minor units or design an explicit numeric property.
+- `java.util.Date` is normalized to UTC when stored as an ISO-8601 String. If business logic needs the original timezone, use `ZonedDateTime` or store the zone separately.
+- A `null` value in Neo4j equates to a non-existent property; writing `null` can remove an existing property. Test property removal separately if logic depends on it.
+- Neo4j properties are not meant for storing arbitrary nested POJOs directly. Use nodes/relationships, `@CompositeProperty` for suitable maps, or custom converters.
 
-## 7. Kiểm thử custom converter hai chiều
+## 7. Testing Bidirectional Custom Converters
 
-Khi domain có value object riêng, ví dụ `Money`, SDN cần biết cách chuyển nó thành kiểu Neo4j Driver hỗ trợ và cách dựng lại object khi đọc. Với property entity, converter phải có cả hai chiều `Money -> Value` và `Value -> Money`. Nếu converter chỉ phục vụ tham số của custom query, chiều ghi sang `Value` có thể là đủ.
+When the domain defines a custom value object, such as `Money`, SDN needs to know how to convert it into a Neo4j Driver-supported type and how to reconstruct the object on read. For entity properties, a converter must support both directions: `Money -> Value` and `Value -> Money`. If a converter only serves custom query parameters, the write direction to `Value` may suffice.
 
-Ví dụ value object lưu tiền theo minor units để tránh lỗi số thực:
+Example value object storing money in minor units to avoid floating-point errors:
 
 ```java
 public record Money(long minorUnits, String currency) {
@@ -477,7 +477,7 @@ public record Money(long minorUnits, String currency) {
 }
 ```
 
-Converter mã hóa `Money` thành một String Neo4j Driver `Value` theo định dạng `CURRENCY:minorUnits`:
+Converter encoding `Money` into a Neo4j Driver String `Value` in `CURRENCY:minorUnits` format:
 
 ```java
 import java.util.Set;
@@ -524,7 +524,7 @@ public class MoneyConverter implements GenericConverter {
 }
 ```
 
-Đăng ký converter trong `Neo4jConversions`:
+Registering the converter in `Neo4jConversions`:
 
 ```java
 import java.util.List;
@@ -543,9 +543,9 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-SDN sử dụng bean `Neo4jConversions` này thay cho bộ converter mặc định nội bộ đơn thuần. Nếu ứng dụng có nhiều converter, đăng ký chúng trong cùng collection. Không mong đợi một class `Converter` tự được quét và đăng ký chỉ vì nó có `@Component`; custom conversion cần được đưa vào `Neo4jConversions`.
+SDN uses this `Neo4jConversions` bean instead of just its internal default converter set. If the application has multiple converters, register them in the same collection. Do not expect a `Converter` class to be scanned and registered automatically merely because it has `@Component`; custom conversions must be supplied to `Neo4jConversions`.
 
-Entity và repository dùng value object:
+Entity and repository using the value object:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -582,7 +582,7 @@ public interface InvoiceRepository extends Neo4jRepository<Invoice, Long> {
 }
 ```
 
-Integration test phải import configuration chứa converter nếu nó không được component scan trong test context:
+The integration test must import the configuration containing the converter if it is not component-scanned in the test context:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -626,34 +626,34 @@ class InvoiceConversionTest {
 }
 ```
 
-Test này xác minh ba điều độc lập: converter được Spring đăng ký, SDN dùng converter khi ghi entity và SDN dùng chiều ngược lại khi hydrate entity. Đọc raw property qua `Neo4jClient` giúp xác nhận hợp đồng lưu trữ, không chỉ xác nhận object sau khi converter đã chuyển ngược.
+This test verifies three independent things: the converter is registered by Spring, SDN uses the converter when writing the entity, and SDN uses the reverse direction when hydrating the entity. Reading the raw property via `Neo4jClient` confirms the storage contract rather than only asserting the object after reverse conversion.
 
-## 8. Converter toàn cục và converter theo thuộc tính
+## 8. Global Converters vs. Property-Level Converters
 
-SDN có hai cách chính để áp dụng custom conversion:
+SDN provides two main ways to apply custom conversions:
 
-| Cách | Phạm vi | Khi nào dùng |
+| Approach | Scope | When to Use |
 |---|---|---|
-| `Neo4jConversions` với `GenericConverter` | Mọi property/parameter có kiểu nguồn tương ứng | Một value object được dùng nhất quán ở nhiều entity |
-| `@ConvertWith` | Một property cụ thể của node hoặc relationship properties | Cùng kiểu Java nhưng mỗi field có cách lưu khác nhau |
+| `Neo4jConversions` with `GenericConverter` | Every property/parameter with a matching source type | A value object used consistently across multiple entities |
+| `@ConvertWith` | A specific property on a node or relationship properties | Same Java type but different fields require different storage formats |
 
-Với `@ConvertWith`, converter triển khai `Neo4jPersistentPropertyConverter` và được tham chiếu qua annotation hoặc Spring bean. Cách này hữu ích khi một kiểu Java cần nhiều representation tùy field. Hãy viết integration test cho từng field được annotate, đặc biệt nếu converter có logic phụ thuộc property hoặc metadata.
+With `@ConvertWith`, the converter implements `Neo4jPersistentPropertyConverter` and is referenced via the annotation or a Spring bean. This is helpful when a single Java type needs different representations per field. Write integration tests for each annotated field, especially if the converter has property- or metadata-dependent logic.
 
-Nếu dùng converter cho query method nhưng không lưu entity property, kiểm thử riêng việc bind tham số của `@Query`. Một converter một chiều sang Neo4j `Value` có thể đủ cho trường hợp đó; đừng kết luận rằng mapping entity hai chiều đã hoạt động nếu chưa test đọc lại.
+If a converter is used for query method parameters without storing an entity property, test `@Query` parameter binding specifically. A one-way converter to Neo4j `Value` can suffice in that case; do not assume bidirectional entity mapping works without testing read-back.
 
-## 9. Kiểm thử property không hỗ trợ và dữ liệu null
+## 9. Testing Unsupported Properties and Null Data
 
-Không phải mọi Java object đều có thể trở thành Neo4j property. Các property node/relationship phải là kiểu dữ liệu mà Neo4j hỗ trợ, chẳng hạn scalar, temporal, point hoặc list hợp lệ. Một POJO lồng nhau, map tùy ý hay cấu trúc object phức tạp cần được mô hình hóa rõ.
+Not every Java object can become a Neo4j property. Node/relationship properties must be Neo4j-supported data types, such as scalars, temporals, points, or valid lists. A nested POJO, arbitrary map, or complex object structure must be modeled explicitly.
 
-| Dữ liệu Java | Cách lưu phù hợp |
+| Java Data | Appropriate Storage |
 |---|---|
-| Một domain object có identity và quan hệ riêng | Tách thành `@Node` và nối bằng `@Relationship` |
-| Map cần trải phẳng thành nhiều property | Cân nhắc `@CompositeProperty` |
-| Value object cần mã hóa thành một property | Dùng custom converter |
-| Collection scalar hợp lệ | Lưu thành list property và kiểm tra kiểu phần tử |
-| Giá trị `null` | Property không tồn tại trong graph |
+| A domain object with its own identity and relationships | Split into a `@Node` linked with `@Relationship` |
+| Map to flatten into multiple properties | Consider `@CompositeProperty` |
+| Value object to encode into a single property | Use a custom converter |
+| Collection of valid scalars | Store as a list property and verify element types |
+| `null` value | Property is absent in the graph |
 
-Ví dụ test kiểm tra property null không được lưu:
+Example test verifying that a null property is not stored:
 
 ```java
 Boolean propertyIsAbsent = neo4jClient.query("""
@@ -668,13 +668,13 @@ Boolean propertyIsAbsent = neo4jClient.query("""
 assertThat(propertyIsAbsent).isTrue();
 ```
 
-Trong Cypher, truy cập một property không tồn tại trả `null`; điều này cũng khiến `IS NULL` đúng. Nếu cần phân biệt property không tồn tại với một trạng thái nghiệp vụ riêng, hãy dùng một giá trị domain tường minh thay vì dựa vào null.
+In Cypher, accessing a non-existent property returns `null`; this also makes `IS NULL` evaluate to true. If you need to distinguish an absent property from a specific domain state, use an explicit domain value instead of relying on null.
 
-Không chỉ kiểm thử đường ghi thành công. Với converter, hãy thêm test cho dữ liệu malformed, currency không hợp lệ, chuỗi không parse được và giá trị ngoài miền hợp lệ. Lỗi nên xuất hiện rõ ràng trong quá trình conversion thay vì âm thầm tạo một object sai.
+Do not test only the happy write path. For converters, add tests for malformed data, invalid currencies, unparseable strings, and out-of-range values. Errors should surface clearly during conversion instead of silently constructing an invalid object.
 
-## 10. Kiểm thử độc lập converter và integration mapping
+## 10. Unit Testing Converters vs. Integration Mapping Tests
 
-Unit test converter nhanh, không cần khởi động Neo4j:
+Converter unit tests are fast and do not need Neo4j:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -709,59 +709,59 @@ class MoneyConverterTest {
 }
 ```
 
-Unit test xác minh logic encode/decode, nhưng chưa chứng minh Spring đã đăng ký converter. Integration test với `@DataNeo4jTest` ở phần trước xác minh `Neo4jConversions`, entity converter và database cùng hoạt động.
+Unit tests verify encode/decode logic, yet do not prove Spring has registered the converter. Integration tests with `@DataNeo4jTest` from the previous section verify that `Neo4jConversions`, entity converters, and the database work together.
 
-## 11. Các lỗi thường gặp khi kiểm thử
+## 11. Common Testing Pitfalls
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Generated ID vẫn `null` sau save | Entity không dùng `@GeneratedValue`, sai ID type/strategy hoặc test không đọc entity trả về | Kiểm tra annotation, dùng entity từ kết quả `save()` và xác minh repository mapping |
-| ID thay đổi hoặc test phụ thuộc số cụ thể | Test giả định internal ID có giá trị cố định | Chỉ kiểm tra khác null, đọc lại được và giữ đúng entity |
-| Business ID tạo thêm node thay vì update | Thiếu `@Version` | Thêm `@Version Long`, để null khi tạo object mới |
-| Version không tăng | Code tự gán version, mapping sai hoặc test không đọc entity sau save | Để SDN quản lý version và kiểm tra kết quả save/readback |
-| Stale save không ném exception trong test | Hai lần save vẫn nằm trong một snapshot/transaction không phù hợp hoặc không tạo hai object độc lập | Tải entity hai lần và dùng transaction boundary riêng khi kiểm thử concurrency |
-| `@DataNeo4jTest` không kết nối được DB | Test slice không tự tạo database/URI | Dùng Testcontainers hoặc Test Harness và cấu hình `@DynamicPropertySource` |
-| Converter không được gọi | Chưa đăng ký trong `Neo4jConversions` hoặc test context không import config | Đăng ký bean và `@Import` configuration trong test |
-| Converter ghi được nhưng đọc lỗi | Chỉ cài chiều `CustomType -> Value` | Đăng ký cả `Value -> CustomType` cho entity property |
-| Enum cũ không deserialize được | Enum constant bị đổi tên sau khi dữ liệu đã lưu | Giữ tên tương thích hoặc migration dữ liệu trước khi deploy |
-| `BigDecimal` không dùng được trong phép toán Cypher | Mặc định được lưu thành String | Lưu minor units dạng integer hoặc converter sang numeric type phù hợp |
-| Date lệch timezone | Dùng `java.util.Date` và kỳ vọng giữ timezone gốc | Dùng `ZonedDateTime` hoặc lưu zone riêng |
-| Property null vẫn xuất hiện trong assertion | Nhầm null với một property có giá trị | Kiểm tra `IS NULL` hoặc `keys(node)` để xác minh property absence |
-| Test pass nhưng production mapping khác | Test dùng Neo4j/Testcontainers version khác môi trường triển khai | Pin Neo4j image tương thích và chạy integration test trên phiên bản mục tiêu |
+| Generated ID remains `null` after save | Entity lacks `@GeneratedValue`, wrong ID type/strategy, or test does not inspect returned entity | Check annotations, use entity returned from `save()`, and verify repository mapping |
+| ID changes or test depends on a specific number | Test assumes internal IDs have fixed values | Check non-null, reloadability, and entity identity only |
+| Business ID creates duplicate node instead of updating | Missing `@Version` | Add `@Version Long` and keep null when creating new objects |
+| Version does not increment | Code manually sets version, misconfigured mapping, or test ignores saved entity | Let SDN manage version and inspect save/read-back results |
+| Stale save does not throw exception in test | Both saves share an unsuitable snapshot/transaction or fail to use two independent objects | Load entity twice and use separate transaction boundaries for concurrency tests |
+| `@DataNeo4jTest` fails to connect to DB | Test slice does not create a database/URI automatically | Use Testcontainers or Test Harness and configure `@DynamicPropertySource` |
+| Converter is not invoked | Not registered in `Neo4jConversions` or test context does not import configuration | Register bean and `@Import` configuration in the test |
+| Converter writes cleanly but fails on read | Only implemented `CustomType -> Value` | Register `Value -> CustomType` as well for entity properties |
+| Old enum values fail to deserialize | Enum constant renamed after data was already stored | Keep compatible names or migrate data before deployment |
+| `BigDecimal` cannot be used in Cypher arithmetic | Stored as String by default | Store integer minor units or convert to a suitable numeric type |
+| Date shifts timezone | Using `java.util.Date` expecting original timezone preservation | Use `ZonedDateTime` or store zone separately |
+| Null property still appears in assertions | Confusing null with a populated property | Check `IS NULL` or `keys(node)` to verify property absence |
+| Tests pass but production mapping differs | Tests use a different Neo4j/Testcontainers version than deployment | Pin compatible Neo4j image and run integration tests on target version |
 
-## 12. Checklist cho một test mapping đáng tin cậy
+## 12. Checklist for Reliable Mapping Tests
 
-- [ ] Database test được tạo riêng, không kết nối nhầm database dùng chung.
-- [ ] Phiên bản Neo4j container tương thích với môi trường triển khai.
-- [ ] Generated ID được kiểm tra sau `save()` và sau `findById()`.
-- [ ] Business ID được kiểm tra cùng `@Version Long`.
-- [ ] Version khởi tạo ở `0`, tăng sau update và không bị code tự sửa.
-- [ ] Hai snapshot độc lập được dùng để kiểm tra optimistic locking.
-- [ ] Các kiểu temporal, enum, decimal và UUID được round-trip.
-- [ ] Kiểu property lưu thực tế được kiểm tra khi có khác biệt với kiểu Java.
-- [ ] Custom converter được unit test và integration test qua `Neo4jConversions`.
-- [ ] Converter hai chiều được kiểm tra nếu dùng cho entity property.
-- [ ] Trường hợp null, malformed input và unsupported type được kiểm tra.
-- [ ] Test transaction/cleanup không để dữ liệu rò rỉ giữa các test.
+- [ ] Test database is isolated, never connected to a shared database.
+- [ ] Neo4j container version matches the deployment environment.
+- [ ] Generated IDs are checked after `save()` and after `findById()`.
+- [ ] Business IDs are tested alongside `@Version Long`.
+- [ ] Version starts at `0`, increments on update, and is never mutated manually in code.
+- [ ] Two independent snapshots are used to test optimistic locking.
+- [ ] Temporal types, enums, decimals, and UUIDs round-trip cleanly.
+- [ ] Actual stored property types are checked when they differ from Java types.
+- [ ] Custom converters are unit tested and integration tested via `Neo4jConversions`.
+- [ ] Bidirectional conversion is tested when used on entity properties.
+- [ ] Null values, malformed input, and unsupported types are tested.
+- [ ] Test transactions/cleanup prevent data from leaking across tests.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao test ID generated chỉ nên kiểm tra ID khác null và tải lại được, thay vì assert một con số cụ thể?
-2. Khi dùng business ID, vì sao `@Version` cần thiết để SDN phân biệt entity mới và entity đã tồn tại?
-3. Kiểu dữ liệu Java nào được SDN dùng làm version và ai chịu trách nhiệm tăng version?
-4. Làm thế nào để tạo hai snapshot có cùng version và chứng minh snapshot cũ bị từ chối?
-5. Vì sao `@DataNeo4jTest` cần Testcontainers hoặc Test Harness để có database thật?
-6. `@DataNeo4jTest` có transaction mặc định nào và điều đó ảnh hưởng ra sao đến test optimistic locking?
-7. Enum và `BigDecimal` được lưu dưới dạng gì theo conversion mặc định?
-8. Vì sao `BigDecimal` lưu dưới dạng String có thể không phù hợp cho phép toán số học Cypher?
-9. Khi nào custom converter phải hỗ trợ cả `Money -> Value` và `Value -> Money`?
-10. `Neo4jConversions` và `@ConvertWith` khác nhau về phạm vi áp dụng như thế nào?
-11. Vì sao unit test converter không đủ để chứng minh converter đã được Spring Data Neo4j đăng ký?
-12. Neo4j biểu diễn property null như thế nào và test cần kiểm tra ra sao?
+1. Why should generated ID tests only check that the ID is non-null and reloadable instead of asserting a specific number?
+2. When using a business ID, why is `@Version` necessary for SDN to distinguish new entities from existing ones?
+3. Which Java data type does SDN use for versioning, and what is responsible for incrementing it?
+4. How do you create two snapshots with the same version and prove the stale snapshot is rejected?
+5. Why does `@DataNeo4jTest` require Testcontainers or Test Harness to have a real database?
+6. What default transaction does `@DataNeo4jTest` apply, and how does it affect optimistic locking tests?
+7. How are Enums and `BigDecimal` stored under default conversions?
+8. Why might `BigDecimal` stored as a String be unsuitable for Cypher arithmetic?
+9. When must a custom converter support both `Money -> Value` and `Value -> Money`?
+10. How do `Neo4jConversions` and `@ConvertWith` differ in scope?
+11. Why are converter unit tests insufficient to prove a converter is registered with Spring Data Neo4j?
+12. How does Neo4j represent null properties, and how should tests verify them?
 
-Một bộ test mapping tốt xác minh hợp đồng hai chiều giữa entity Java và graph. Hãy kiểm tra generated ID và business ID riêng, dùng `@Version Long` để kiểm tra cập nhật và stale snapshot, kiểm tra cả kiểu Java lẫn property Neo4j được lưu, rồi test custom converter ở cả mức unit và integration. `@DataNeo4jTest` kết hợp Neo4j Testcontainers cung cấp nền tảng thực tế để xác nhận repository, mapping context, conversion service và transaction infrastructure hoạt động cùng nhau.
+A strong mapping test suite verifies the two-way contract between Java entities and the graph. Test generated IDs and business IDs separately, use `@Version Long` to verify updates and stale snapshots, check both Java values and stored Neo4j properties, and test custom converters at both unit and integration levels. `@DataNeo4jTest` combined with Neo4j Testcontainers provides a realistic foundation to confirm repositories, mapping context, conversion service, and transaction infrastructure work together.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Testing with Spring Boot and `@DataNeo4jTest`](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
 - [Spring Data Neo4j — Conversions and supported Java types](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)

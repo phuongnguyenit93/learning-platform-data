@@ -1,27 +1,27 @@
-# Đặt retry đúng ranh giới để chạy lại trọn đơn vị công việc
+# Placing Retry at the Right Boundary to Re-run the Full Unit of Work
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong ứng dụng Spring Data Neo4j (SDN) dùng reactive repository hoặc `ReactiveNeo4jTemplate`, một nghiệp vụ thường gồm nhiều bước đọc và ghi graph. Ví dụ, đặt hàng cần đọc khách hàng, kiểm tra tồn kho, giữ số lượng và tạo đơn hàng. Nếu một lỗi tạm thời xảy ra giữa chừng, ứng dụng có thể cần chạy lại nghiệp vụ.
+In a Spring Data Neo4j (SDN) application using reactive repositories or `ReactiveNeo4jTemplate`, a business operation typically consists of multiple graph reads and writes. For instance, placing an order requires reading the customer, checking inventory, reserving the quantity, and creating the order. If a transient error occurs mid-way, the application may need to re-run the operation.
 
-Điểm quyết định là vị trí đặt `retryWhen` so với ranh giới transaction. Retry đúng phải chạy lại toàn bộ đơn vị công việc trong một transaction mới sau khi transaction trước đã rollback. Nếu đặt retry bên trong một transaction, các lần thử có thể dùng chung transaction context; transaction đã gặp lỗi không phải lúc nào cũng còn ở trạng thái an toàn để tiếp tục.
+The decisive point is where `retryWhen` is placed relative to the transaction boundary. A proper retry must re-execute the entire unit of work inside a new transaction after the previous transaction has rolled back. Placing retry inside a transaction can cause attempts to share the same transaction context; a transaction that has already encountered an error is not always in a safe state to continue.
 
-Bài học này hướng dẫn cách kết hợp Reactor, `TransactionalOperator`, `@Transactional` và reactive transaction manager; phân loại lỗi có thể retry; thiết kế backoff, idempotency và outbox; đồng thời kiểm thử để xác nhận mỗi lần thử có ranh giới transaction riêng.
+This lesson explains how to combine Reactor, `TransactionalOperator`, `@Transactional`, and the reactive transaction manager; classify retryable errors; design backoff, idempotency, and outbox; and test to verify that each attempt has its own transaction boundary.
 
-## 1. Reactive transaction được gắn với subscription
+## 1. Reactive transactions are bound to a subscription
 
-Trong reactive stack, một thao tác trả về `Mono<T>` hoặc `Flux<T>` mô tả một chuỗi xử lý sẽ thực thi khi có subscription. Chỉ tạo publisher chưa có nghĩa query đã chạy hoặc transaction đã mở.
+In the reactive stack, an operation returning `Mono<T>` or `Flux<T>` describes a processing chain that will execute upon subscription. Merely creating a publisher does not mean queries have run or a transaction has opened.
 
-SDN cung cấp các thành phần reactive như:
+SDN provides reactive components such as:
 
-- Reactive repository, trả về `Mono` hoặc `Flux`.
-- `ReactiveNeo4jTemplate`, dùng cho thao tác mapping và truy vấn reactive.
-- `ReactiveNeo4jTransactionManager`, quản lý transaction reactive của Neo4j.
-- `TransactionalOperator`, dùng để bao một publisher trong transaction.
+- Reactive repositories, returning `Mono` or `Flux`.
+- `ReactiveNeo4jTemplate`, used for reactive mapping and querying.
+- `ReactiveNeo4jTransactionManager`, managing Neo4j reactive transactions.
+- `TransactionalOperator`, used to wrap a publisher in a transaction.
 
-Transaction reactive được truyền qua Reactor Context thay vì dựa vào thread-local như transaction imperative truyền thống. Vì vậy, các thao tác cần tham gia cùng transaction phải nằm trong cùng reactive chain và subscription.
+Reactive transactions are propagated through the Reactor Context instead of relying on thread-locals like traditional imperative transactions. Therefore, operations that must participate in the same transaction must belong to the same reactive chain and subscription.
 
-Ví dụ, hai thao tác repository được nối bằng `flatMap` hoặc `then` sẽ tiếp tục trong reactive context hiện tại:
+For example, two repository operations chained with `flatMap` or `then` continue within the current reactive context:
 
 ```java
 Mono<Order> createOrder(Order order) {
@@ -32,24 +32,24 @@ Mono<Order> createOrder(Order order) {
 }
 ```
 
-Khi publisher này được đặt trong reactive transaction, các repository operation có thể tham gia cùng transaction Neo4j nếu chúng dùng cùng reactive transaction manager.
+When this publisher is placed inside a reactive transaction, the repository operations can participate in the same Neo4j transaction if they use the same reactive transaction manager.
 
-Không gọi `subscribe()` bên trong service để khởi chạy một nhánh độc lập. Cũng không dùng `block()` để chờ kết quả trong reactive flow. Những cách đó tách công việc ra khỏi subscription do caller quản lý, khiến transaction context, lỗi và cancellation khó được phối hợp đúng.
+Do not call `subscribe()` inside a service to start an independent branch. Nor should you call `block()` to wait for a result in a reactive flow. Those practices detach work from the caller-managed subscription, making it difficult to coordinate transaction context, errors, and cancellation properly.
 
-## 2. Xác định đơn vị công việc cần retry
+## 2. Identifying the unit of work to retry
 
-Retry cần bao phủ đơn vị nghiệp vụ hoàn chỉnh. Giả sử quy trình đặt hàng gồm:
+Retry must cover the complete business unit. Suppose an order placement workflow consists of:
 
-1. Tìm khách hàng và xác nhận khách hàng hợp lệ.
-2. Đọc tồn kho hiện tại.
-3. Kiểm tra số lượng có thể đặt.
-4. Cập nhật tồn kho.
-5. Tạo đơn hàng.
-6. Trả về biên nhận.
+1. Finding the customer and verifying the customer is valid.
+2. Reading current inventory.
+3. Checking whether the requested quantity is available.
+4. Updating inventory.
+5. Creating the order.
+6. Returning a receipt.
 
-Nếu bước 5 gặp lỗi transient, chỉ retry câu lệnh tạo đơn hàng có thể không đủ. Các bước trước đó có thể đã đọc dữ liệu cũ hoặc transaction có thể đã bị đánh dấu rollback. Khi retry, ứng dụng cần bắt đầu lại từ bước 1 để đọc trạng thái mới nhất và đánh giá lại điều kiện nghiệp vụ.
+If step 5 encounters a transient error, retrying only the order creation statement may not be enough. Earlier steps may have read stale data, or the transaction may already be marked for rollback. On retry, the application needs to restart from step 1 to read the latest state and re-evaluate business conditions.
 
-Một transaction nên chứa tất cả thao tác graph cần commit hoặc rollback cùng nhau. Ví dụ:
+A transaction should contain all graph operations that must commit or roll back together. For example:
 
 ```java
 private Mono<Receipt> persistOnce(PlaceOrderCommand command) {
@@ -77,13 +77,13 @@ private Mono<Receipt> persistOnce(PlaceOrderCommand command) {
 }
 ```
 
-Đây là phần xử lý một lần thử. Nó chưa tự quyết định retry hay mở transaction. Việc tách phần công việc này giúp đặt transaction boundary và retry boundary rõ ràng ở tầng service.
+This represents a single attempt. It does not itself decide retry or open a transaction. Separating this unit of work makes it clear where to place the transaction boundary and retry boundary in the service layer.
 
-Không phải lỗi nào cũng nên chạy lại toàn bộ nghiệp vụ. Lỗi nghiệp vụ như không đủ tồn kho hoặc khách hàng không tồn tại cần trả về cho caller. Retry chỉ dành cho lỗi tạm thời mà lần thử tiếp theo có cơ hội thành công.
+Not every error should re-run the entire workflow. Business errors such as insufficient stock or a missing customer should be returned to the caller. Retry is meant only for transient errors where a subsequent attempt has a chance to succeed.
 
-## 3. Đặt transaction bên trong retry boundary
+## 3. Placing the transaction inside the retry boundary
 
-Với `TransactionalOperator`, thứ tự operator quan trọng. Mẫu nên dùng là bao publisher bằng transaction trước, sau đó đặt retry ở phía ngoài transaction:
+With `TransactionalOperator`, operator order matters. The recommended pattern is to wrap the publisher in a transaction first, and then place retry outside the transaction:
 
 ```java
 @Service
@@ -112,21 +112,21 @@ public class CheckoutService {
     }
 
     private Mono<Receipt> persistOnce(PlaceOrderCommand command) {
-        // Đọc customer, kiểm tra inventory, lưu inventory và order.
-        // Trả về Mono<Receipt> của toàn bộ nghiệp vụ.
+        // Read customer, check inventory, save inventory and order.
+        // Return Mono<Receipt> for the entire business workflow.
         return buildOrderWorkflow(command);
     }
 }
 ```
 
-Trong chuỗi này:
+In this chain:
 
-- `Mono.defer(...)` tạo publisher công việc khi có subscription và gọi lại phần xây dựng workflow khi có lần subscribe mới.
-- `transactionalOperator.transactional(...)` mở transaction cho subscription đó.
-- `retryWhen(...)` nằm ngoài transaction publisher. Khi có lỗi được phép retry, Reactor subscribe lại publisher đã được bọc transaction.
-- Mỗi lần subscribe lại đi qua transaction operator, transaction cũ đã kết thúc bằng rollback và lần thử tiếp theo nhận transaction mới.
+- `Mono.defer(...)` creates the work publisher upon subscription and invokes the workflow builder again on each new subscription.
+- `transactionalOperator.transactional(...)` opens a transaction for that subscription.
+- `retryWhen(...)` sits outside the transactional publisher. When a retryable error occurs, Reactor resubscribes to the transaction-wrapped publisher.
+- Each resubscription goes through the transaction operator, the previous transaction has finished with a rollback, and the next attempt receives a fresh transaction.
 
-Có thể hình dung thứ tự:
+You can visualize the sequence:
 
 ```mermaid
 flowchart TD
@@ -143,11 +143,11 @@ flowchart TD
     G --> K[Return result]
 ```
 
-Nếu lần đầu đọc tồn kho rồi gặp deadlock hoặc lỗi transient, transaction đó được rollback. Lần thử kế tiếp đọc lại dữ liệu trong transaction mới, đánh giá lại tồn kho và chạy lại toàn bộ thao tác.
+If the first attempt reads inventory and encounters a deadlock or transient error, that transaction is rolled back. The next attempt re-reads the data in a new transaction, re-evaluates stock, and re-runs the entire operation.
 
-## 4. Đặt retry bên trong transaction là sai ranh giới
+## 4. Placing retry inside the transaction is the wrong boundary
 
-Xét chuỗi sau:
+Consider the following chain:
 
 ```java
 public Mono<Receipt> placeOrder(PlaceOrderCommand command) {
@@ -157,22 +157,22 @@ public Mono<Receipt> placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-Ở đây, transaction operator bao toàn bộ chuỗi đã có retry. Các lỗi từ `persistOnce` bị `retryWhen` xử lý trước khi đến transaction boundary. Transaction operator có thể chỉ nhìn thấy kết quả cuối cùng của cả chuỗi retry.
+Here, the transaction operator wraps the chain that already includes retry. Errors from `persistOnce` are handled by `retryWhen` before reaching the transaction boundary. The transaction operator may only see the final outcome of the entire retry sequence.
 
-Hệ quả là:
+The consequences are:
 
-- Lần thử sau có thể chạy trong cùng transaction context với lần thử trước.
-- Transaction đã gặp lỗi từ database có thể không còn dùng được cho các query tiếp theo.
-- Các thao tác đã đọc hoặc ghi ở lần trước không được bảo đảm đã rollback trước khi retry.
-- Không đạt mục tiêu “một lần thử = một transaction độc lập”.
+- Subsequent attempts may run inside the same transaction context as the previous attempt.
+- A transaction that has already experienced a database error may no longer be usable for subsequent queries.
+- Reads or writes from the previous attempt are not guaranteed to have rolled back before retrying.
+- The goal of "one attempt = one independent transaction" is not achieved.
 
-Khi một thao tác ghi Neo4j thất bại, database hoặc driver có thể đã đánh dấu transaction lỗi hoặc hủy transaction. Bắt lỗi ở bên trong rồi tiếp tục dùng cùng transaction không phải cách khôi phục transaction đó.
+When a Neo4j write fails, the database or driver may already have marked the transaction failed or terminated it. Catching the error internally and continuing to reuse the same transaction is not a valid way to recover that transaction.
 
-Hãy nhớ quy tắc: **retry bao quanh transaction publisher**. Mỗi lần thử cần bắt đầu một transaction, thực hiện toàn bộ workflow, rồi commit hoặc rollback trước khi quyết định thử lại.
+Remember the rule: **retry wraps the transactional publisher**. Each attempt must start a transaction, execute the full workflow, and commit or roll back before deciding whether to try again.
 
-## 5. Cấu hình TransactionalOperator cho Neo4j
+## 5. Configuring TransactionalOperator for Neo4j
 
-Có thể tạo `TransactionalOperator` từ reactive transaction manager của Neo4j:
+You can create a `TransactionalOperator` from Neo4j's reactive transaction manager:
 
 ```java
 @Configuration
@@ -186,17 +186,17 @@ public class ReactiveTransactionConfiguration {
 }
 ```
 
-Nếu Spring Boot hoặc cấu hình SDN đã cung cấp reactive transaction manager, hãy inject bean đó. Không tạo thêm một manager khác trỏ đến driver/database khác với reactive repositories đang sử dụng.
+If Spring Boot or your SDN configuration already provides a reactive transaction manager, inject that bean. Do not create a second manager pointing to a different driver/database than the one used by your reactive repositories.
 
-Nếu ứng dụng có nhiều reactive transaction manager, cần chọn đúng manager khi tạo operator. Một publisher dùng reactive repository Neo4j nhưng được bao bởi transaction manager của một database khác sẽ không có transaction Neo4j như mong muốn.
+If the application has multiple reactive transaction managers, select the right manager when creating the operator. A publisher using reactive Neo4j repositories wrapped by another database's transaction manager will not get a Neo4j transaction as intended.
 
-Dùng `TransactionalOperator` khi cần thấy rõ transaction boundary ngay trong reactive chain hoặc cần nhiều kiểu ranh giới khác nhau. Nếu use case đơn giản và transaction boundary trùng với public service method, `@Transactional` reactive cũng có thể phù hợp.
+Use `TransactionalOperator` when you need the transaction boundary to be explicit right inside the reactive chain or when you need different boundary styles. If the use case is straightforward and the transaction boundary matches a public service method, reactive `@Transactional` can also be a good fit.
 
-## 6. Dùng @Transactional với reactive method
+## 6. Using @Transactional with reactive methods
 
-Spring hỗ trợ khai báo transaction cho method trả về reactive type. Với SDN, method cần chạy dưới reactive transaction manager của Neo4j và trả về publisher như `Mono` hoặc `Flux`.
+Spring supports declarative transactions for methods returning reactive types. With SDN, the method needs to run under Neo4j's reactive transaction manager and return a publisher such as `Mono` or `Flux`.
 
-Ví dụ, tách một lần thử vào bean riêng:
+For example, isolate a single attempt into its own bean:
 
 ```java
 @Service
@@ -209,7 +209,7 @@ public class OrderAttemptService {
 }
 ```
 
-Một service điều phối đặt retry ở bên ngoài lời gọi transactional:
+A coordinating service places retry outside the transactional call:
 
 ```java
 @Service
@@ -228,30 +228,30 @@ public class CheckoutFacade {
 }
 ```
 
-Mỗi lần retry resubscribe vào `Mono.defer`, lời gọi được thực hiện qua Spring proxy của `OrderAttemptService`. Transaction interceptor áp dụng transaction cho publisher của lần thử đó. Việc tách bean cũng tránh self-invocation bỏ qua proxy.
+Each time retry resubscribes to `Mono.defer`, the call goes through the Spring proxy of `OrderAttemptService`. The transaction interceptor applies a transaction to that attempt's publisher. Separating beans also avoids self-invocation bypassing the proxy.
 
-Tên transaction manager trong ví dụ chỉ là tên minh họa; dùng đúng bean name trong ứng dụng. Nếu chỉ có một reactive transaction manager phù hợp, có thể không cần chỉ rõ tên.
+The transaction manager name in the example is illustrative; use the actual bean name in your application. If there is only one matching reactive transaction manager, specifying the name explicitly may not be needed.
 
-Không đặt `retryWhen` bên trong method `@Transactional` nếu mục tiêu là rollback và mở transaction mới cho từng lần thử. Nếu method transactional tự chứa retry, interceptor nhìn thấy một publisher duy nhất và transaction boundary bao toàn bộ chuỗi đó.
+Do not place `retryWhen` inside the `@Transactional` method if the goal is to roll back and open a new transaction for each attempt. If the transactional method contains the retry itself, the interceptor sees a single publisher and the transaction boundary spans the entire retry sequence.
 
-## 7. Chỉ retry lỗi transient
+## 7. Retry only transient errors
 
-Không nên retry mọi exception. Nhiều lỗi sẽ không biến mất khi chạy lại:
+Do not retry every exception. Many errors will not disappear when re-executed:
 
-| Nhóm lỗi | Có nên retry tự động? | Lý do |
+| Error category | Should auto-retry? | Reason |
 |---|---|---|
-| Deadlock hoặc transient transaction failure | Thường có, với giới hạn | Lần thử mới có thể lấy lock theo tình trạng mới |
-| Tạm thời mất kết nối hoặc leader chuyển đổi | Có thể, tùy trạng thái commit và khả năng retry an toàn | Hạ tầng có thể phục hồi |
-| Vi phạm uniqueness constraint do dữ liệu đầu vào | Không | Lặp lại cùng dữ liệu sẽ tiếp tục thất bại |
-| Cypher syntax error hoặc sai tên property | Không | Cần sửa query |
-| Authentication/authorization failure | Không | Retry không sửa được quyền truy cập |
-| Validation error hoặc không đủ tồn kho | Không | Đây là kết quả nghiệp vụ |
-| Optimistic locking conflict | Không retry mù | Cần đọc lại và tính lại theo trạng thái mới |
-| Timeout | Chỉ khi có chính sách rõ ràng | Kết quả commit có thể không chắc chắn với caller |
+| Deadlock or transient transaction failure | Usually yes, with a limit | A new attempt may acquire locks under updated state |
+| Temporary connection loss or leader switchover | Possibly, depending on commit state and safe retryability | Infrastructure may recover |
+| Uniqueness constraint violation from input data | No | Repeating the same input will keep failing |
+| Cypher syntax error or wrong property name | No | The query needs to be fixed |
+| Authentication/authorization failure | No | Retrying does not fix access permissions |
+| Validation error or insufficient stock | No | These are business outcomes |
+| Optimistic locking conflict | Do not retry blindly | Must re-read and recompute against the latest state |
+| Timeout | Only with an explicit policy | Commit outcome may be uncertain to the caller |
 
-Khi dùng Spring exception translation, có thể lọc theo `TransientDataAccessException` nếu các lỗi transient từ Neo4j được ánh xạ vào hierarchy đó trong phiên bản ứng dụng. Nếu driver exception được truyền ra trực tiếp, predicate cần kiểm tra mã lỗi và khả năng retry theo Neo4j Java Driver. Không dùng một điều kiện rộng như “mọi `RuntimeException` đều retry”.
+When using Spring exception translation, you can filter by `TransientDataAccessException` if Neo4j transient errors map into that hierarchy in your application's version. If driver exceptions propagate directly, the predicate must check the error code and retryability per the Neo4j Java Driver. Do not use a broad condition like "retry every `RuntimeException`".
 
-Ví dụ với Spring transient exception:
+Example with Spring's transient exception:
 
 ```java
 import org.springframework.dao.TransientDataAccessException;
@@ -263,13 +263,13 @@ private boolean isRetryable(Throwable error) {
 }
 ```
 
-Đây là predicate minh họa cho ứng dụng đã xác nhận exception translation của mình. Nếu lỗi được bọc nhiều lớp hoặc driver exception không được dịch thành Spring exception, hãy bổ sung logic duyệt cause và nhận diện đúng mã lỗi transient. Không coi mọi `DataAccessException` là transient.
+This is an illustrative predicate for an application that has verified its exception translation. If exceptions are wrapped across multiple layers or driver exceptions are not translated into Spring exceptions, add cause traversal logic and match the specific transient error codes. Do not treat every `DataAccessException` as transient.
 
-## 8. Thiết kế backoff, jitter và giới hạn lần thử
+## 8. Designing backoff, jitter, and attempt limits
 
-Nếu nhiều request cùng gặp lỗi transient, retry ngay lập tức có thể khiến chúng tiếp tục tranh chấp lock cùng lúc. Exponential backoff tăng khoảng chờ giữa các lần thử; jitter thêm độ ngẫu nhiên để các request không đồng loạt retry ở cùng thời điểm.
+If many requests hit a transient error at once, retrying immediately can cause them to contend on the same locks again simultaneously. Exponential backoff increases the wait interval between attempts; jitter adds randomness so requests do not all retry at the exact same moment.
 
-Ví dụ:
+Example:
 
 ```java
 private Retry retrySpec() {
@@ -282,24 +282,24 @@ private Retry retrySpec() {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `Retry.backoff(3, ...)` cho phép tối đa ba lần retry sau lần thực thi ban đầu, tức tối đa bốn lần thực thi.
-- Khoảng chờ bắt đầu ở 100 ms và tăng theo exponential backoff.
-- `maxBackoff` giới hạn thời gian chờ tối đa.
-- `jitter(0.5)` phân tán thời điểm retry giữa các request.
-- `filter(...)` chỉ cho phép retry lỗi được xác định là transient.
-- `onRetryExhaustedThrow(...)` giữ lỗi cuối cùng làm nguyên nhân khi hết số lần thử.
+- `Retry.backoff(3, ...)` allows up to three retries after the initial execution, for a maximum of four executions.
+- The delay starts at 100 ms and grows exponentially.
+- `maxBackoff` caps the maximum wait duration.
+- `jitter(0.5)` spreads retry timing across requests.
+- `filter(...)` allows retries only for errors identified as transient.
+- `onRetryExhaustedThrow(...)` preserves the final error as the failure cause when retries are exhausted.
 
-Giá trị backoff và số lần retry cần dựa trên SLA, thời gian timeout của request và khả năng phục hồi của Neo4j. Không đặt số lần thử quá cao khiến một request giữ tài nguyên quá lâu. Nếu tổng thời gian backoff vượt timeout của HTTP request, caller có thể đã hủy subscription trước khi retry hoàn tất.
+Backoff values and retry counts should align with SLAs, request timeouts, and Neo4j recovery characteristics. Do not set the retry count so high that a single request holds resources for too long. If total backoff duration exceeds the HTTP request timeout, the caller may cancel the subscription before retries finish.
 
-Cần phân biệt số lần thử với số lần retry. Với cấu hình trên, lần đầu không được tính là retry; ba retry bổ sung tạo tối đa bốn lần chạy workflow.
+Distinguish total attempts from retry count. With the configuration above, the initial execution is not counted as a retry; three additional retries result in up to four workflow executions.
 
-## 9. Dùng Mono.defer để mỗi lần thử thực sự tạo lại công việc
+## 9. Using Mono.defer so each attempt actually rebuilds the work
 
-Publisher reactive thường là lazy và cold, nhưng khi workflow được tạo từ lời gọi có side effect ở thời điểm assembly, cần bọc bằng `Mono.defer` để tạo lại phần công việc mỗi lần subscribe.
+Reactive publishers are usually lazy and cold, but when a workflow is assembled from calls with assembly-time side effects, wrap it in `Mono.defer` to rebuild the work for each subscription.
 
-Ví dụ:
+Example:
 
 ```java
 return Mono.defer(() -> {
@@ -310,19 +310,19 @@ return Mono.defer(() -> {
 .retryWhen(retrySpec());
 ```
 
-Mỗi lần subscribe vào publisher này gọi lại supplier của `Mono.defer`. Đây là nơi phù hợp để tạo query publisher hoặc đọc trạng thái cần làm mới cho lần thử.
+Each subscription to this publisher invokes the `Mono.defer` supplier again. This is the proper place to construct query publishers or read state that needs refreshing for the attempt.
 
-Tránh tạo một publisher nóng hoặc khởi chạy side effect bên ngoài reactive chain rồi kỳ vọng `retryWhen` có thể chạy lại công việc đó. Retry chỉ resubscribe vào publisher upstream; nó không tự khôi phục một thao tác imperative đã chạy một lần ở thời điểm assembly.
+Avoid creating a hot publisher or launching side effects outside the reactive chain and expecting `retryWhen` to re-run that work. Retry only resubscribes to the upstream publisher; it does not redo an imperative operation that ran once at assembly time.
 
-Cũng không tạo một ID nghiệp vụ mới bên trong `defer` cho mỗi lần thử nếu các lần thử phải đại diện cho cùng một yêu cầu. Hãy tạo command ID/idempotency key một lần ở đầu request rồi truyền cùng giá trị qua mọi lần retry.
+Also avoid generating a new business ID inside `defer` on each attempt if all attempts represent the same request. Generate the command ID/idempotency key once at the start of the request and pass that same value across every retry.
 
-## 10. Idempotency khi kết quả commit không chắc chắn
+## 10. Idempotency when the commit outcome is uncertain
 
-Có tình huống transaction đã commit ở Neo4j nhưng kết nối bị ngắt trước khi ứng dụng nhận được xác nhận. Caller chỉ nhìn thấy lỗi và có thể retry, dù lần thử trước thực tế đã ghi thành công.
+Situations arise where a transaction commits in Neo4j, but the connection drops before the application receives confirmation. The caller sees only an error and may retry, even though the prior attempt actually succeeded.
 
-Nếu mỗi lần retry tạo một đơn hàng mới với ID ngẫu nhiên, nghiệp vụ có thể sinh dữ liệu trùng. Dùng idempotency key ổn định cho cùng một yêu cầu giúp nhận diện lần thực hiện đã tồn tại.
+If each retry creates a new order with a random ID, the business flow can generate duplicate data. Using a stable idempotency key for the same request helps identify an already-executed operation.
 
-Ví dụ constraint:
+Example constraint:
 
 ```cypher
 CREATE CONSTRAINT order_operation_id_unique IF NOT EXISTS
@@ -330,7 +330,7 @@ FOR (o:Order)
 REQUIRE o.operationId IS UNIQUE;
 ```
 
-Upsert theo idempotency key:
+Upsert by idempotency key:
 
 ```cypher
 MERGE (o:Order {operationId: $operationId})
@@ -342,17 +342,17 @@ ON CREATE SET
 RETURN o
 ```
 
-Cùng một `operationId` được dùng cho mọi lần thử của cùng yêu cầu. Nếu lần trước đã commit, lần sau có thể tìm thấy đơn hàng đã tạo thay vì tạo node mới.
+The same `operationId` is used for every attempt of the same request. If the previous attempt committed, the next attempt can locate the existing order instead of creating a new node.
 
-Trong thực tế, cần xác minh payload của yêu cầu trùng idempotency key có giống lần đầu hay không. Có thể lưu request hash hoặc các trường bất biến để từ chối trường hợp cùng key nhưng nội dung khác. Idempotency key không nên được tái sử dụng cho hai thao tác nghiệp vụ độc lập.
+In practice, verify that the payload of a request reusing an idempotency key matches the original request. You can store a request hash or immutable fields to reject cases where the same key arrives with different content. An idempotency key should never be reused for two independent business operations.
 
-Idempotency không thay thế transaction. Nó xử lý việc cùng một yêu cầu được gửi lại; transaction bảo đảm các thay đổi graph trong một lần thử được commit hoặc rollback cùng nhau.
+Idempotency does not replace transactions. It handles the same request being submitted again; transactions ensure that graph changes within a single attempt commit or roll back together.
 
-## 11. Không retry side effect bên ngoài transaction một cách mù quáng
+## 11. Do not blindly retry external side effects inside a transaction
 
-Transaction Neo4j có thể rollback các thay đổi trong graph. Nó không thể tự rollback email đã gửi, HTTP request đã gọi sang dịch vụ thanh toán hoặc message đã publish đến broker bên ngoài.
+A Neo4j transaction can roll back changes in the graph. It cannot automatically roll back a sent email, an HTTP call made to a payment service, or a message published to an external broker.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 return orderRepository.save(order)
@@ -362,17 +362,17 @@ return orderRepository.save(order)
         .retryWhen(retrySpec());
 ```
 
-Nếu thanh toán thành công nhưng transaction Neo4j thất bại sau đó, lần retry có thể tính tiền lần thứ hai. Việc rollback graph không hoàn tác giao dịch ở payment service.
+If payment succeeds but the Neo4j transaction subsequently fails, a retry could charge the customer a second time. Rolling back the graph does not undo the transaction in the payment service.
 
-Một cách thiết kế thường dùng là transactional outbox:
+A common design pattern is the transactional outbox:
 
-1. Trong transaction Neo4j, lưu đơn hàng và một node/event outbox có ID ổn định.
-2. Commit cả đơn hàng và outbox event cùng nhau.
-3. Một publisher riêng đọc các event chưa xử lý và gửi ra hệ thống ngoài.
-4. Đánh dấu event đã gửi hoặc lưu trạng thái xử lý.
-5. Consumer bên ngoài dùng event ID làm khóa deduplication để xử lý message lặp.
+1. Inside the Neo4j transaction, save the order and an outbox node/event with a stable ID.
+2. Commit both the order and the outbox event together.
+3. A separate publisher reads unprocessed events and dispatches them to external systems.
+4. Mark the event as sent or persist processing state.
+5. External consumers use the event ID as a deduplication key to handle duplicate deliveries.
 
-Tạo uniqueness constraint cho event ID để hai lần ghi cùng một sự kiện không tạo hai outbox node:
+Create a uniqueness constraint for the event ID so writing the same event twice does not create two outbox nodes:
 
 ```cypher
 CREATE CONSTRAINT outbox_event_id_unique IF NOT EXISTS
@@ -380,7 +380,7 @@ FOR (e:OutboxEvent)
 REQUIRE e.eventId IS UNIQUE;
 ```
 
-Ví dụ ghi outbox trong cùng transaction:
+Example writing the outbox inside the same transaction:
 
 ```cypher
 MERGE (o:Order {operationId: $operationId})
@@ -396,56 +396,56 @@ ON CREATE SET
 RETURN o, e
 ```
 
-Nếu transaction rollback, cả Order và OutboxEvent đều rollback. Nếu commit, publisher có thể tiếp tục gửi event sau đó. Publisher vẫn cần retry và deduplicate vì gửi thành công nhưng mất acknowledgement cũng có thể tạo delivery lặp.
+If the transaction rolls back, both `Order` and `OutboxEvent` roll back. If it commits, the publisher can proceed to send the event afterward. The publisher still needs retries and deduplication because a successful send with a lost acknowledgement can also produce duplicate deliveries.
 
-## 12. Retry, timeout và cancellation
+## 12. Retry, timeout, and cancellation
 
-`retryWhen` xử lý tín hiệu lỗi (`onError`). Nó không tự retry khi subscriber chủ động hủy subscription (`cancel`).
+`retryWhen` handles error signals (`onError`). It does not automatically retry when a subscriber actively cancels the subscription (`cancel`).
 
-Trong reactive transaction:
+In a reactive transaction:
 
-- Khi publisher hoàn tất thành công, transaction được commit.
-- Khi publisher kết thúc bằng lỗi, transaction được rollback theo transaction manager.
-- Khi subscriber cancel, transaction manager thực hiện cleanup/rollback theo lifecycle reactive transaction.
-- Khi timeout phát ra lỗi, retry có thể chạy nếu predicate cho phép lỗi đó.
+- When the publisher completes successfully, the transaction commits.
+- When the publisher terminates with an error, the transaction rolls back according to the transaction manager.
+- When the subscriber cancels, the transaction manager performs cleanup/rollback per the reactive transaction lifecycle.
+- When a timeout emits an error, retry can run if the predicate permits that error.
 
-Timeout cần được xử lý cẩn thận. Nếu timeout xảy ra trước khi transaction commit, việc cancel upstream thường dẫn đến cleanup transaction. Nhưng nếu kết nối bị mất trong lúc commit, caller có thể không biết commit đã thành công hay chưa. Đây là một lý do khác để dùng idempotency key ổn định.
+Timeouts must be handled carefully. If a timeout occurs before the transaction commits, upstream cancellation usually triggers transaction cleanup. However, if the connection drops during commit, the caller may not know whether the commit succeeded. This is another reason to use a stable idempotency key.
 
-Không retry cancellation như thể đó là transient failure. Nếu người dùng đã rời trang hoặc HTTP client đã ngắt kết nối, tiếp tục chạy lại toàn bộ nghiệp vụ có thể tiêu tốn tài nguyên mà không còn caller nhận kết quả.
+Do not retry cancellation as if it were a transient failure. If the user has navigated away or the HTTP client has disconnected, continuing to re-run the entire business flow wastes resources with no caller left to receive the result.
 
-## 13. Kết hợp retry với @Transactional và TransactionalOperator
+## 13. Combining retry with @Transactional and TransactionalOperator
 
-| Cách tổ chức | Vị trí retry | Ranh giới transaction |
+| Approach | Retry placement | Transaction boundary |
 |---|---|---|
-| `TransactionalOperator` | Sau `.as(transactionalOperator::transactional)` | Mỗi lần retry subscribe transaction publisher mới |
-| `@Transactional` trên method một lần thử ở bean riêng | Ở caller bên ngoài lời gọi qua proxy | Mỗi lần gọi/resubscribe vào method transactional có transaction riêng |
-| Retry nằm trong method `@Transactional` | Bên trong method | Retry nằm trong transaction boundary của method |
-| Retry nằm trước transaction operator | Upstream của transaction operator | Một transaction bao cả chuỗi retry |
+| `TransactionalOperator` | After `.as(transactionalOperator::transactional)` | Each retry subscribes to a new transactional publisher |
+| `@Transactional` on single-attempt method in separate bean | At the caller outside the proxy invocation | Each invocation/resubscription to the transactional method gets its own transaction |
+| Retry inside `@Transactional` method | Inside the method | Retries stay within the method's transaction boundary |
+| Retry before transaction operator | Upstream of transaction operator | A single transaction wraps the entire retry sequence |
 
-Nên chọn một cách quản lý transaction cho một boundary cụ thể để tránh lồng operator và annotation không cần thiết. Nếu cần transaction lồng nhau, hãy hiểu propagation và hỗ trợ thực tế của reactive transaction manager trước khi áp dụng.
+Choose one transaction management approach for a given boundary to avoid unnecessary nesting of operators and annotations. If nested transactions are needed, understand propagation and actual support in the reactive transaction manager before applying them.
 
-Nếu gọi Neo4j Java Driver trực tiếp bằng managed transaction function như `executeRead` hoặc `executeWrite`, driver có cơ chế retry cho các lỗi retryable của transaction function. Luồng đó khác với transaction được mở tường minh qua Spring `ReactiveNeo4jTransactionManager`. Hãy xác định tầng nào đang chịu trách nhiệm retry để tránh vô tình nhân số lần thử do lồng retry của driver và Reactor.
+If calling the Neo4j Java Driver directly using managed transaction functions like `executeRead` or `executeWrite`, the driver has its own retry mechanism for retryable transaction function errors. That flow differs from transactions opened explicitly through Spring's `ReactiveNeo4jTransactionManager`. Clarify which layer is responsible for retries to avoid accidentally multiplying attempts by nesting driver retries and Reactor retries.
 
-Với `@Transactional`, cần tránh self-invocation. Nếu method retry gọi một method transactional khác trong cùng class bằng `this.method()`, lời gọi đó không đi qua proxy trong proxy mode. Tách method một lần thử sang bean khác để caller retry bên ngoài proxy là cách dễ kiểm soát.
+With `@Transactional`, avoid self-invocation. If a retrying method calls another transactional method in the same class via `this.method()`, that call bypasses the proxy in proxy mode. Moving the single-attempt method into another bean so the caller retries outside the proxy is an easy-to-control approach.
 
-## 14. Kiểm thử retry và transaction boundary
+## 14. Testing retries and transaction boundaries
 
-Một test chỉ xác nhận kết quả cuối cùng thành công chưa đủ. Cần kiểm tra cả số lần thử, số transaction, trạng thái rollback và việc các thao tác graph được chạy lại từ đầu.
+A test that only checks the final success result is not enough. You should verify the attempt count, transaction count, rollback state, and that graph operations re-run from the beginning.
 
-Các tình huống nên kiểm thử:
+Scenarios worth testing:
 
-1. Lần đầu ném transient exception, lần sau thành công.
-2. Mỗi lần thử mở một transaction mới.
-3. Các thay đổi ở lần thử thất bại không còn trong graph sau rollback.
-4. Lần thử tiếp theo đọc lại dữ liệu mới nhất.
-5. Lỗi validation hoặc constraint violation không bị retry.
-6. Hết số lần retry thì lỗi cuối được truyền cho caller.
-7. Idempotency key giữ nguyên giữa các lần thử.
-8. Cancellation không kích hoạt retry.
-9. Side effect ngoài graph không bị thực hiện lặp trong transaction retry.
-10. Outbox event được lưu cùng transaction với đơn hàng.
+1. First attempt throws a transient exception; next attempt succeeds.
+2. Each attempt opens a new transaction.
+3. Changes from the failed attempt are absent from the graph after rollback.
+4. The next attempt re-reads the latest data.
+5. Validation errors or constraint violations are not retried.
+6. When retries are exhausted, the final error is propagated to the caller.
+7. The idempotency key remains unchanged across attempts.
+8. Cancellation does not trigger retry.
+9. External non-graph side effects are not repeated during transaction retries.
+10. Outbox events are saved in the same transaction as the order.
 
-Ví dụ kiểm thử hành vi retry bằng Reactor Test:
+Example testing retry behavior with Reactor Test:
 
 ```java
 @Test
@@ -472,55 +472,55 @@ void shouldRetryWholeWorkflowAfterTransientFailure() {
 }
 ```
 
-Test này chỉ chứng minh Reactor resubscribe workflow. Để xác nhận transaction boundary, cần integration test với reactive Neo4j transaction manager và Neo4j thật/Testcontainers:
+This test only proves that Reactor resubscribes to the workflow. To verify transaction boundaries, write an integration test with the reactive Neo4j transaction manager and real Neo4j / Testcontainers:
 
-- Bao workflow bằng `TransactionalOperator`.
-- Tạo một thay đổi graph rồi cố ý phát sinh lỗi transient trước khi kết thúc lần thử đầu.
-- Cho lần thử tiếp theo chạy thành công.
-- Xác nhận transaction đầu rollback, transaction thứ hai commit.
-- Quan sát transaction lifecycle bằng test instrumentation hoặc transaction synchronization phù hợp với phiên bản Spring.
-- Đọc lại graph sau khi toàn bộ publisher kết thúc.
+- Wrap the workflow with `TransactionalOperator`.
+- Perform a graph mutation and intentionally emit a transient error before the first attempt finishes.
+- Let the next attempt succeed.
+- Verify that the first transaction rolled back and the second transaction committed.
+- Observe the transaction lifecycle using test instrumentation or transaction synchronization appropriate for your Spring version.
+- Re-read the graph after the entire publisher finishes.
 
-Không nên bọc toàn bộ test trong một transaction test duy nhất nếu mục tiêu là xác minh nhiều transaction độc lập. Mỗi lần thử phải được quan sát như một subscription transaction riêng.
+Do not wrap the whole test in a single test transaction if the goal is to verify multiple independent transactions. Each attempt must be observed as a separate transactional subscription.
 
-## 15. Lỗi thường gặp
+## 15. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Đặt `retryWhen` trước transaction operator | Retry có thể chạy bên trong cùng transaction boundary | Đặt retry sau transaction publisher |
-| Chỉ retry query cuối của workflow | Dùng lại quyết định dựa trên dữ liệu đã đọc trước lỗi | Retry toàn bộ đơn vị nghiệp vụ |
-| Retry mọi `RuntimeException` | Lặp lỗi validation, syntax hoặc constraint | Lọc đúng transient failure |
-| Không giới hạn số lần thử | Request kéo dài và giữ tài nguyên | Đặt max attempts và timeout |
-| Retry ngay lập tức | Các request tiếp tục tranh chấp cùng lúc | Dùng exponential backoff và jitter |
-| Tạo ID mới trong mỗi lần thử | Một yêu cầu có thể tạo nhiều node nghiệp vụ | Giữ idempotency key ổn định |
-| Gửi email hoặc gọi payment trong transaction retry | Side effect ngoài graph có thể lặp | Dùng outbox và consumer idempotent |
-| Gọi `subscribe()` bên trong service | Tách nhánh khỏi transaction context của caller | Trả publisher để caller điều khiển |
-| Dùng `block()` trong reactive chain | Chặn thread và làm đứt mô hình reactive | Nối publisher bằng Reactor operators |
-| Dùng imperative transaction manager cho reactive repository | Transaction context không được truyền đúng | Dùng ReactiveNeo4jTransactionManager |
-| Đặt retry bên trong method `@Transactional` | Các lần thử nằm trong cùng transaction boundary | Retry bên ngoài proxy transactional |
-| Nghĩ cancellation cũng được retry | `retryWhen` không xử lý tín hiệu cancel | Thiết kế cleanup và cancellation riêng |
-| Không xử lý commit outcome không chắc chắn | Retry có thể tạo side effect trùng | Dùng idempotency key và đọc lại kết quả |
+| Placing `retryWhen` before the transaction operator | Retries may run inside the same transaction boundary | Place retry after the transactional publisher |
+| Retrying only the final query of a workflow | Reuses decisions based on data read before the error | Retry the entire business unit |
+| Retrying every `RuntimeException` | Repeats validation, syntax, or constraint errors | Filter strictly for transient failures |
+| No limit on retry attempts | Requests drag on and hold resources | Set max attempts and timeouts |
+| Retrying immediately | Requests keep contending at the same time | Use exponential backoff and jitter |
+| Generating a new ID on each attempt | One request can create multiple business nodes | Keep a stable idempotency key |
+| Sending email or charging payment inside a retrying transaction | External side effects may repeat | Use an outbox and idempotent consumers |
+| Calling `subscribe()` inside a service | Detaches the branch from the caller's transaction context | Return the publisher for the caller to control |
+| Using `block()` in a reactive chain | Blocks threads and breaks the reactive model | Chain publishers using Reactor operators |
+| Using an imperative transaction manager for reactive repositories | Transaction context is not propagated properly | Use `ReactiveNeo4jTransactionManager` |
+| Placing retry inside a `@Transactional` method | Attempts stay within the same transaction boundary | Retry outside the transactional proxy |
+| Assuming cancellation is retried too | `retryWhen` does not handle cancel signals | Design cleanup and cancellation separately |
+| Failing to handle uncertain commit outcomes | Retries can create duplicate side effects | Use an idempotency key and re-read results |
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. Vì sao reactive transaction gắn với subscription và Reactor Context?
-2. Đơn vị công việc nào nên được chạy lại khi một bước giữa workflow gặp transient failure?
-3. Vì sao retry phải bao quanh transaction publisher?
-4. Điều gì có thể xảy ra khi đặt `retryWhen` trước `TransactionalOperator`?
-5. `Mono.defer` giúp ích gì khi Reactor resubscribe?
-6. Khi nào nên dùng `TransactionalOperator` và khi nào có thể dùng `@Transactional`?
-7. Vì sao reactive `@Transactional` cần method trả về `Mono` hoặc `Flux`?
-8. Những lỗi nào không nên retry tự động?
-9. Exponential backoff và jitter giảm vấn đề gì khi nhiều request cùng retry?
-10. Vì sao idempotency key phải giữ nguyên giữa các lần thử?
-11. Transaction Neo4j có thể rollback email hoặc payment đã gửi không?
-12. Transactional outbox giúp phối hợp graph write và event publishing như thế nào?
-13. Vì sao cancellation khác với error trong Reactor?
-14. Cần kiểm tra gì để chứng minh mỗi lần retry có transaction mới?
+1. Why are reactive transactions bound to a subscription and the Reactor Context?
+2. Which unit of work should be re-executed when a step mid-workflow encounters a transient failure?
+3. Why must retry wrap the transactional publisher?
+4. What can happen when `retryWhen` is placed before `TransactionalOperator`?
+5. How does `Mono.defer` help when Reactor resubscribes?
+6. When should you use `TransactionalOperator` and when can you use `@Transactional`?
+7. Why does reactive `@Transactional` require methods to return `Mono` or `Flux`?
+8. Which errors should not be retried automatically?
+9. What issue do exponential backoff and jitter reduce when multiple requests retry at the same time?
+10. Why must the idempotency key stay the same across attempts?
+11. Can a Neo4j transaction roll back emails or payments that have already been sent?
+12. How does a transactional outbox help coordinate graph writes and event publishing?
+13. Why is cancellation different from an error in Reactor?
+14. What should you verify to prove that each retry gets a new transaction?
 
-Hãy xây dựng workflow đặt hàng gồm đọc khách hàng, kiểm tra tồn kho, cập nhật tồn kho và tạo đơn hàng. Bao workflow bằng `TransactionalOperator`, đặt `retryWhen` bên ngoài và mô phỏng lỗi transient ở lần đầu. Xác nhận thay đổi lần đầu rollback, lần thứ hai chạy lại từ đầu và commit. Sau đó đảo thứ tự operator để quan sát khác biệt về transaction boundary. Cuối cùng thêm idempotency key và outbox event để kiểm tra trường hợp commit đã xảy ra nhưng acknowledgement bị mất.
+Build an order placement workflow consisting of reading the customer, checking inventory, updating inventory, and creating the order. Wrap the workflow with `TransactionalOperator`, place `retryWhen` outside, and simulate a transient error on the first attempt. Verify that the first attempt's changes roll back, and the second attempt re-runs from the beginning and commits. Then reverse the operator order to observe the difference in transaction boundaries. Finally, add an idempotency key and an outbox event to test the case where commit occurred but the acknowledgement was lost.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — Reactive Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)

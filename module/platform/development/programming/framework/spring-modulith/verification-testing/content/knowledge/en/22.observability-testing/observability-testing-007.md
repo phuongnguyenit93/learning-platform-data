@@ -1,24 +1,24 @@
-# Ghi nhận thời gian scenario
+# Recording Scenario Timing
 
-Một bài kiểm thử Spring Modulith có thể xác nhận “đã phát `OrderPlaced`” và “listener đã tạo hóa đơn”, nhưng vẫn bỏ sót câu hỏi quan trọng: **mất bao lâu để các điều kiện ấy xảy ra?** Khi xử lý sự kiện sau commit hoặc bất đồng bộ, việc chỉ nhìn kết quả cuối cùng có thể che khuất việc một listener bị chậm, một transaction kéo dài hoặc một bài test thường xuyên chạm giới hạn thời gian chờ.
+A Spring Modulith test can verify that "`OrderPlaced` was published" and "the listener created an invoice," yet still miss an important question: **how long did those conditions take to happen?** When handling events post-commit or asynchronously, checking only the final outcome can hide a slow listener, a long-running transaction, or a test that repeatedly scrapes the wait timeout.
 
-**Ghi nhận thời gian scenario** là quan sát các khoảng thời gian có ý nghĩa trong một kịch bản kiểm thử: bắt đầu kích hoạt (*stimulus*), lời gọi trả về, event được quan sát, tác dụng phụ của listener trở nên thấy được và — nếu có theo dõi publication — trạng thái hoàn tất. Giá trị thời gian cần đi kèm **định nghĩa mốc đo, correlation ID và phạm vi test**, chứ không chỉ là một con số `elapsed=123ms`.
+**Recording scenario timing** means observing meaningful durations within a test scenario: stimulus start, call return, event observation, listener side-effect visibility, and—if tracking publications—completion status. Timing numbers must come with **explicit milestone definitions, a correlation ID, and test scope**, rather than a lone `elapsed=123ms`.
 
-Bài thuộc chương **Observability tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ thực hành `Scenario`, `@ApplicationModuleTest`, `@RecordApplicationEvents`, `System.nanoTime()`, test event và database có chờ theo điều kiện, quan sát metrics, rồi kết hợp `ApplicationModules.verify()` và quality gate CI để ngăn phụ thuộc sai, hồi quy hành vi và phép đo dễ gây hiểu lầm.
+This lesson belongs to the **Observability tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. We will practice with `Scenario`, `@ApplicationModuleTest`, `@RecordApplicationEvents`, `System.nanoTime()`, conditional-wait event and database tests, metrics observation, and combining `ApplicationModules.verify()` with CI quality gates to catch invalid dependencies, behavioral regressions, and misleading measurements.
 
-> **Nguyên tắc:** Thời gian chờ trong test **không mặc nhiên là SLA/SLO nghiệp vụ**. `await().atMost(10s)` chỉ giới hạn việc **đợi điều kiện**; một lần PASS không chứng minh p95 hay p99 của production nhỏ hơn 10 giây. Hãy phân biệt “test không treo”, “đã quan sát độ trễ” và “hệ thống đạt ngân sách hiệu năng”.
+> **Principle:** Wait timeouts in tests **are not business SLAs/SLOs**. `await().atMost(10s)` only bounds **condition waiting**; a passing run does not prove production p95 or p99 latency is under 10 seconds. Distinguish "the test does not hang," "latency was observed," and "the system meets its performance budget."
 
-## 1. Scenario gồm những mốc thời gian nào?
+## 1. Which Timing Milestones Exist in a Scenario?
 
-Giả sử một lời gọi đặt hàng của module `order` phát `OrderPlaced`; module `billing` nhận event và tạo bản ghi hóa đơn. Có thể đặt những mốc quan sát sau:
+Suppose an order-placement call in the `order` module emits `OrderPlaced`; the `billing` module receives the event and writes an invoice row. We can define these observation milestones:
 
-| Mốc | Tên | Ý nghĩa |
+| Milestone | Name | Meaning |
 | --- | --- | --- |
-| **T0** | Stimulus started | Test bắt đầu kích hoạt lời gọi `placeOrder(...)` |
-| **T1** | Stimulus returned | Lời gọi service kết thúc; với transaction được quản lý ở service proxy, commit thường hoàn tất trước khi caller nhận kết quả thành công |
-| **T2** | Event observed | Test nhìn thấy một `OrderPlaced` **thuộc đúng stimulus** |
-| **T3** | Side effect visible | Test nhìn thấy hóa đơn của đúng đơn trong database sau khi listener xử lý |
-| **T4** | Publication completed | Backend Event Publication Registry xác nhận publication tương ứng hoàn tất, nếu được cấu hình và có API quan sát |
+| **T0** | Stimulus started | The test begins invoking `placeOrder(...)` |
+| **T1** | Stimulus returned | The service call finishes; with a proxy-managed transaction, commit typically completes before the caller gets a successful return |
+| **T2** | Event observed | The test observes an `OrderPlaced` **belonging to that exact stimulus** |
+| **T3** | Side effect visible | The test sees the matching order's invoice in the database after listener execution |
+| **T4** | Publication completed | The Event Publication Registry backend confirms the matching publication is complete, if configured and observable via API |
 
 ```mermaid
 sequenceDiagram
@@ -29,41 +29,41 @@ sequenceDiagram
     participant DB as billing database
     Test->>Order: T0 placeOrder(correlationId)
     Order->>Bus: publish OrderPlaced
-    Bus-->>Test: T2 event được recorder/Scenario quan sát
-    Order-->>Test: T1 service trả kết quả sau ranh giới transaction
-    Note over Test,Listener: T1 và T2 không nhất thiết theo thứ tự này trong mọi cấu hình
-    Bus-->>Listener: dispatch phù hợp sau commit
-    Listener->>DB: ghi hóa đơn
-    DB-->>Test: T3 điều kiện hóa đơn đúng được thấy
-    Note over Test,DB: T4 publication completion cần một phép quan sát riêng
+    Bus-->>Test: T2 event observed by recorder/Scenario
+    Order-->>Test: T1 service returns past transaction boundary
+    Note over Test,Listener: T1 and T2 do not always occur in this order across configs
+    Bus-->>Listener: dispatched appropriately post-commit
+    Listener->>DB: write invoice
+    DB-->>Test: T3 matching invoice condition becomes visible
+    Note over Test,DB: T4 publication completion requires a separate observation
 ```
 
-**Đừng giả định mọi mốc luôn theo thứ tự T0 → T1 → T2 → T3 → T4.** Event có thể được phát **trong** phương thức transactional trước khi lời gọi trả về, nên recorder có thể thấy T2 trước T1. Listener bất đồng bộ có thể bắt đầu sau commit, còn việc đánh dấu publication hoàn tất phụ thuộc registry/backend.
+**Never assume every milestone always follows T0 → T1 → T2 → T3 → T4.** An event can be published **inside** the transactional method before the call returns, so a recorder can see T2 before T1. Async listeners may start post-commit, and marking publication completion depends on the registry/backend.
 
-### Những khoảng thời gian cần gọi đúng tên
+### Naming Intervals Properly
 
-| Khoảng đo | Cách đo gợi ý | Kết luận hợp lệ |
+| Measured interval | Suggested measurement | Valid conclusion |
 | --- | --- | --- |
-| **Stimulus call duration** | T0 đến T1 với đồng hồ đơn điệu | Độ trễ lời gọi service như test quan sát, gồm các bước đồng bộ liên quan |
-| **Time to observed event** | T0 tới T2 | Thời gian đến lúc test nhận thấy event phù hợp; **không** phải thời gian listener hoàn thành |
-| **Time to side effect** | T0 tới T3 | Độ trễ end-to-end **được quan sát từ test** đến trạng thái nghiệp vụ |
-| **Listener handler duration** | Bắt đầu/kết thúc handler trong cùng lần xử lý | Thời gian chạy logic handler, **không** bao gồm thời gian xếp hàng trước đó |
-| **Time to publication completion** | T0 tới T4 qua registry nếu có | Thời gian đến trạng thái hoàn tất của publication theo backend |
-| **Test-method duration** | Trước/sau toàn bộ JUnit method | Bao gồm fixture, assertion, overhead test; **không** tương đương thời gian nghiệp vụ |
+| **Stimulus call duration** | T0 to T1 with a monotonic clock | Service call latency as observed by the test, including synchronous steps |
+| **Time to observed event** | T0 to T2 | Time until the test sees the matching event; **not** listener completion time |
+| **Time to side effect** | T0 to T3 | End-to-end latency **observed by the test** until business state appears |
+| **Listener handler duration** | Handler start/end within one invocation | Execution time of handler logic, **excluding** prior queue wait |
+| **Time to publication completion** | T0 to T4 via registry if available | Time until publication completion status per backend |
+| **Test-method duration** | Before/after whole JUnit method | Includes fixtures, assertions, test overhead; **not** business latency |
 
-Khi ghi log hoặc tạo biểu đồ, luôn đặt tên thống nhất như `stimulusMs`, `eventObservedMs`, `sideEffectVisibleMs`. Đặt tên mơ hồ `processingTime` sẽ khiến người đọc không biết đó là handler, cả luồng hay chỉ thời gian đợi.
+When logging or graphing, use consistent names such as `stimulusMs`, `eventObservedMs`, and `sideEffectVisibleMs`. Vague names like `processingTime` leave readers unsure whether it covers the handler, the whole flow, or only wait time.
 
-## 2. Dùng đồng hồ nào để ghi nhận thời gian?
+## 2. Which Clock Should You Use to Record Timing?
 
-Có hai loại thời gian cần phân biệt:
+Distinguish two kinds of time:
 
-- **Thời điểm tuyệt đối (*wall-clock timestamp*):** “event xảy ra lúc 10:00:00 UTC”; trong Java thường dùng `Instant` và `Clock`.
-- **Khoảng thời gian đã trôi qua (*elapsed duration*):** “từ lúc test kích hoạt đến lúc quan sát event là 37 ms”; trong cùng JVM, dùng `System.nanoTime()` hoặc công cụ stopwatch dựa trên nguồn thời gian đơn điệu.
+- **Absolute point in time (*wall-clock timestamp*):** "the event happened at 10:00:00 UTC"; in Java, typically `Instant` and `Clock`.
+- **Elapsed duration (*elapsed duration*):** "37 ms elapsed from stimulus start until the event was observed"; within the same JVM, use `System.nanoTime()` or a stopwatch built on a monotonic clock source.
 
 ```java
 long startedNanos = System.nanoTime();
 
-// Thao tác cần quan sát
+// Operation to observe
 performAction();
 
 long elapsedNanos = System.nanoTime() - startedNanos;
@@ -73,38 +73,38 @@ java.time.Duration elapsed =
 System.out.println("Elapsed: " + elapsed.toMillis() + " ms");
 ```
 
-`System.nanoTime()` có điểm gốc tùy ý; **không phải Unix epoch**. Ta chỉ nên sử dụng **hiệu hai lần đọc trong cùng JVM**. `Instant.now()` phù hợp để gắn timestamp vào event nhưng có thể chịu tác động đồng bộ/điều chỉnh đồng hồ hệ thống; không nên lấy hai timestamp độc lập làm đồng hồ hiệu năng chính khi kiểm thử độ trễ ngắn.
+`System.nanoTime()` has an arbitrary origin; **it is not Unix epoch**. Only use **the difference between two readings within the same JVM**. `Instant.now()` is appropriate for stamping timestamps onto events, yet can be affected by system clock sync/adjustments; avoid subtracting two independent wall-clock timestamps as your primary clock when testing short latencies.
 
-| Công cụ | Phù hợp | Không nên dùng để |
+| Tool | Good for | Avoid using for |
 | --- | --- | --- |
-| `System.nanoTime()` | Đo elapsed giữa hai mốc trong cùng JVM | In thời điểm UTC; đối chiếu thẳng với timestamp DB hoặc máy khác |
-| `Duration` | Biểu diễn khoảng thời gian và ngưỡng chờ rõ đơn vị | Tự cung cấp nguồn thời gian |
-| `Clock` + `Instant` | Quy định thời gian nghiệp vụ, test thời hạn/hết hạn | Đo độ trễ chính xác nếu clock bị cố định trong test |
-| `System.currentTimeMillis()` | Timestamp đơn giản khi cần tương tác thời gian tuyệt đối | Benchmark ngắn có yêu cầu tính đơn điệu |
-| Micrometer `Timer` | Thu thập phân phối latency qua nhiều lần đo | Tự chứng minh hành vi hoặc phụ thuộc kiến trúc hợp lệ |
+| `System.nanoTime()` | Measuring elapsed time between two points in the same JVM | Printing UTC timestamps; comparing directly with DB or other-host timestamps |
+| `Duration` | Expressing durations and wait bounds with explicit units | Acting as a clock source itself |
+| `Clock` + `Instant` | Defining business time, testing deadlines/expirations | Measuring real latency if the clock is fixed in tests |
+| `System.currentTimeMillis()` | Simple timestamps when interacting with absolute time | Short benchmarks requiring monotonicity |
+| Micrometer `Timer` | Aggregating latency distributions across many runs | Proving behavior or architectural validity on its own |
 
-### Không so sánh nhầm hai miền đồng hồ
+### Do Not Mix Two Clock Domains
 
-Ví dụ sau **không có nghĩa**:
+This example **is meaningless**:
 
 ```java
-// SAI: nanoTime không có cùng epoch với Instant.
+// WRONG: nanoTime does not share an epoch with Instant.
 long elapsed = System.nanoTime() - event.occurredAt().toEpochMilli();
 ```
 
-Một vế là số nanosecond kể từ điểm gốc tùy ý, vế kia là millisecond tính từ epoch UTC. Ngay cả khi quy đổi đơn vị, hai điểm gốc vẫn khác nhau.
+One side is nanoseconds since an arbitrary origin; the other is milliseconds since the UTC epoch. Even after converting units, the origins still differ.
 
-Để đo khoảng thời gian giữa **hai JVM hoặc hai service**, cần đồng bộ/tracing phù hợp và hiểu sai số đồng hồ; việc trừ hai `System.nanoTime()` đọc trên hai process không hợp lệ.
+To measure intervals across **two JVMs or two services**, use proper synchronization/distributed tracing and understand clock skew; subtracting `System.nanoTime()` readings taken across two processes is invalid.
 
-## 3. Ví dụ ứng dụng: `order` phát event, `billing` xử lý
+## 3. Sample Application: `order` Emits Event, `billing` Processes It
 
-Giả sử ứng dụng `com.example.store.StoreApplication` nhận diện hai application module theo package con trực tiếp:
+Suppose `com.example.store.StoreApplication` detects two application modules from direct subpackages:
 
 ```text
 com.example.store
 ├── StoreApplication.java
 ├── order/
-│   ├── OrderPlacementService.java           ← stimulus của test
+│   ├── OrderPlacementService.java           ← test stimulus
 │   ├── events/
 │   │   ├── package-info.java               ← @NamedInterface("events")
 │   │   └── OrderPlaced.java
@@ -118,7 +118,7 @@ com.example.store
         └── InvoiceService.java
 ```
 
-Module `order` sở hữu dữ liệu tạo đơn và **kiểu event được công bố**. Module `billing` biết `OrderPlaced` nhưng không được import `order.internal.OrderRepository`.
+Module `order` owns order persistence and the **exposed event type**. Module `billing` knows `OrderPlaced` but must not import `order.internal.OrderRepository`.
 
 ```mermaid
 flowchart LR
@@ -137,23 +137,23 @@ flowchart LR
     LISTENER -->|"order::events"| EVENT
 ```
 
-### Công bố event qua named interface
+### Exposing the Event via a Named Interface
 
 File `src/main/java/com/example/store/order/events/package-info.java`:
 
 ```java
 /**
- * Sự kiện đơn hàng dành cho các application module tiêu thụ.
+ * Order events for consuming application modules.
  *
- * <p>correlationId liên kết các bước cùng một luồng nghiệp vụ.
- * occurredAt là thời điểm nghiệp vụ tạo event, không phải
- * phép đo thời gian xử lý của listener.
+ * <p>correlationId links steps across one business flow.
+ * occurredAt is the business timestamp when the event was created, not
+ * a measurement of listener processing time.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.example.store.order.events;
 ```
 
-Kiểu sự kiện:
+Event type:
 
 ```java
 // order/events/OrderPlaced.java
@@ -178,9 +178,9 @@ public record OrderPlaced(
 }
 ```
 
-`eventId` là danh tính của **một sự kiện**, `orderId` của **một đơn**, còn `correlationId` nối event với stimulus. Không tự suy luận ba giá trị này là một. Mọi test dưới đây dùng correlation ID riêng để tránh nhận nhầm event của thao tác khác.
+`eventId` identifies **a single event**, `orderId` identifies **an order**, and `correlationId` links the event to its stimulus. Never assume these three values are identical. Every test below uses a dedicated correlation ID to avoid matching events from other operations.
 
-### Bên tiêu thụ giới hạn phụ thuộc
+### Consumer Dependency Restriction
 
 File `src/main/java/com/example/store/billing/package-info.java`:
 
@@ -191,11 +191,11 @@ File `src/main/java/com/example/store/billing/package-info.java`:
 package com.example.store.billing;
 ```
 
-`@ApplicationModule` này giới hạn **phụ thuộc ở mức kiến trúc**; nó không tự cấu hình thời gian chờ, transaction hay tốc độ xử lý event.
+This `@ApplicationModule` restricts **architectural dependencies**; it does not configure wait timeouts, transactions, or event processing speed.
 
-## 4. Publisher transactional để có mốc stimulus rõ ràng
+## 4. Transactional Publisher for Clear Stimulus Boundaries
 
-Dùng JPA trong ví dụ giúp liên hệ với bài test sau commit. Entity nội bộ:
+Using JPA in the example connects directly to post-commit tests. Internal entity:
 
 ```java
 // order/internal/OrderEntity.java
@@ -224,7 +224,7 @@ public class OrderEntity {
 }
 ```
 
-Repository nội bộ:
+Internal repository:
 
 ```java
 // order/internal/OrderRepository.java
@@ -233,12 +233,12 @@ package com.example.store.order.internal;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-/** Public theo Java nhưng thuộc API nội bộ của module order. */
+/** Java-public but still an internal API of the order module. */
 public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ```
 
-Service tại package gốc:
+Service in the root package:
 
 ```java
 // order/OrderPlacementService.java
@@ -286,13 +286,13 @@ public class OrderPlacementService {
 }
 ```
 
-Ví dụ cần JPA, transaction manager, datasource, schema và test data phù hợp mới chạy được. `@Transactional` hoạt động khi phương thức được gọi qua proxy Spring đúng cách. Nếu service ném exception hoặc transaction rollback, recorder vẫn **có thể đã thấy** event được phát trước rollback, nhưng listener chạy **sau commit** không có cùng kết luận.
+The example needs JPA, a transaction manager, a datasource, schema, and appropriate test data to run. `@Transactional` applies when the method is called properly through a Spring proxy. If the service throws an exception or the transaction rolls back, the recorder **might still have seen** the event published before rollback, whereas a **post-commit** listener does not draw the same conclusion.
 
-Đối với phép đo T0–T1, lời gọi qua proxy bao gồm thời gian xử lý giao dịch đồng bộ mà caller phải đợi. Đối với T0–T2, recorder quan sát event khi được publish, không phải khi hóa đơn được tạo.
+For the T0–T1 measurement, calling through the proxy includes synchronous transaction handling that the caller awaits. For T0–T2, the recorder observes the event at publish time, not when the invoice is created.
 
-## 5. Đo thời gian `Scenario` đến event phù hợp
+## 5. Timing a `Scenario` Until the Matching Event Arrives
 
-Spring Modulith có `org.springframework.modulith.test.Scenario`, cho phép mô tả một stimulus và **điều kiện chờ** event. Kết hợp correlation ID với đồng hồ đơn điệu giúp ghi nhận thời gian của một luồng rõ ràng.
+Spring Modulith provides `org.springframework.modulith.test.Scenario` to declare a stimulus and an **event wait condition**. Pairing a correlation ID with a monotonic clock captures clean flow timing.
 
 ```java
 // src/test/java/com/example/store/order/OrderScenarioTimingTest.java
@@ -346,27 +346,27 @@ class OrderScenarioTimingTest {
                 observedElapsed.toMillis()
         );
 
-        // Sanity check về phép đo, KHÔNG phải một SLA.
+        // Sanity check on measurement, NOT an SLA.
         assertThat(observedElapsed).isGreaterThanOrEqualTo(Duration.ZERO);
     }
 }
 ```
 
-Đoạn test dựa trên các API scenario có trong Spring Modulith test; tùy phiên bản thư viện có thể có khác biệt ở cấu hình timeout và các tùy chọn DSL. Khi triển khai, phải dùng phiên bản `spring-modulith-test` tương thích với dự án. Test này cũng cần datasource/schema cho `OrderRepository` như phần trước.
+This test relies on scenario APIs in Spring Modulith test; timeout configuration and DSL options may vary by library version. When implementing, use a `spring-modulith-test` version compatible with your project. This test also needs a datasource/schema for `OrderRepository` as before.
 
-### Đọc kết quả đúng cách
+### Interpreting the Result Properly
 
-- `Scenario.stimulate(...)` thực hiện stimulus, sau đó `andWaitForEventOfType(...)` chờ một `OrderPlaced`.
-- `.matching(...)` chọn event **thuộc đúng correlation ID**, tránh PASS nhờ event của test/stimulus khác.
-- `.toArriveAndVerify(...)` xác nhận payload event được quan sát.
-- `System.nanoTime()` đặt **ngoài** chuỗi scenario đo khoảng thời gian để hoàn tất **cả lời gọi stimulus, bước chờ, callback assertion và overhead test API**.
+- `Scenario.stimulate(...)` runs the stimulus, then `andWaitForEventOfType(...)` awaits an `OrderPlaced`.
+- `.matching(...)` selects the event **belonging to the right correlation ID**, avoiding false PASSes from other tests/stimuli.
+- `.toArriveAndVerify(...)` asserts the observed event's payload.
+- `System.nanoTime()` wrapped **outside** the scenario chain measures the duration to complete **the stimulus call, wait step, assertion callback, and test API overhead**.
 
-Vì vậy, `observedElapsed` trong code **không phải chính xác timestamp T2 trừ T0**; nó là **thời gian thực hiện toàn chuỗi scenario đến khi phép xác minh trả về**. Với event đến đồng bộ, con số phần lớn phản ánh lời gọi + overhead test; với event bất đồng bộ, nó có thể bao gồm thời gian chờ.
+Therefore, `observedElapsed` in this code **is not strictly T2 minus T0**; it is **the time to execute the entire scenario chain until verification returns**. For synchronous events, the number mostly reflects call + test overhead; for asynchronous events, it can include queue/wait latency.
 
-Muốn báo chính xác hơn về mốc T2, có thể ghi `System.nanoTime()` **trong callback** và so với T0; nhưng callback vẫn diễn ra tại thời điểm test xử lý event, không phải timestamp phát sinh nghiệp vụ trong publisher.
+To report T2 more precisely, record `System.nanoTime()` **inside the callback** relative to T0; even then, the callback executes when the test processes the event, not the business timestamp inside the publisher.
 
 ```java
-// Minh họa đo tới callback của Scenario:
+// Illustrating measurement up to the Scenario callback:
 java.util.concurrent.atomic.AtomicLong observedAtNanos =
         new java.util.concurrent.atomic.AtomicLong();
 
@@ -387,17 +387,17 @@ Duration toCallback = Duration.ofNanos(
 );
 ```
 
-Đoạn bổ sung này nằm **bên trong một test đã có field `orders`, biến `correlationId` và tham số `Scenario scenario`**; không phải một file Java độc lập. `AtomicLong` là lựa chọn rõ nghĩa khi callback có thể được thực thi trong một ngữ cảnh khác; cũng cần ghi lại **điều gì** được đo trong tên metric/log.
+This snippet lives **inside an existing test method that has `orders`, `correlationId`, and `Scenario scenario`**; it is not a standalone Java file. `AtomicLong` is an explicit choice when the callback may execute in another context; also document **what** is measured in the metric/log name.
 
-### “Event arrived” chưa phải “listener completed”
+### "Event Arrived" Is Not "Listener Completed"
 
-Test của module `order` có thể chạy trong phạm vi `@ApplicationModuleTest` độc lập, **không bootstrap module `billing`**. Ngay cả khi event được recorder quan sát, không thể khẳng định đã có hóa đơn hoặc publication hoàn tất.
+An `order` module test may run inside an isolated `@ApplicationModuleTest` **without bootstrapping `billing`**. Even when the recorder observes an event, you cannot conclude an invoice exists or a publication completed.
 
-Khi cần đo đến kết quả của listener, phải chọn **mốc T3** và chạy kiểm thử tích hợp với module nhận, transaction và database thật hoặc test environment tương đương.
+When measuring up to listener results, target **milestone T3** and run an integration test with the consuming module, real transactions, and a real database or equivalent test environment.
 
-## 6. Đo riêng thời gian lời gọi stimulus bằng `@RecordApplicationEvents`
+## 6. Measuring Stimulus Call Time Separately with `@RecordApplicationEvents`
 
-Một cách khác giúp tránh nhập nhằng là tách rõ **duration của lời gọi đồng bộ** và **kiểm tra event đã publish**.
+Another way to avoid ambiguity is separating **synchronous call duration** from **published event verification**.
 
 ```java
 // src/test/java/com/example/store/order/OrderStimulusDurationTest.java
@@ -450,16 +450,16 @@ class OrderStimulusDurationTest {
 }
 ```
 
-Đây là **hai phép kiểm tra khác nhau**: duration đo lời gọi qua service proxy; `ApplicationEvents` xác nhận một event phù hợp được publish. Khi test không có transaction do test quản lý bao ngoài, việc trả về thành công từ một service `@Transactional` thường bao gồm commit transaction; tuy nhiên E1 **không xác nhận listener sau commit**.
+These are **two distinct checks**: duration measures the call through the service proxy; `ApplicationEvents` verifies a matching event was published. When the test lacks an outer test-managed transaction, returning cleanly from a `@Transactional` service normally includes committing the transaction; however, E1 **does not verify after-commit listeners**.
 
-**Không bắt buộc test nào cũng cần `Scenario`.** Nếu mục tiêu chỉ là đo một lời gọi và kiểm tra synchronous publication, `@RecordApplicationEvents` có thể đủ và dễ đọc. Khi có stimulus → asynchronous event hoặc side effect cần chờ, `Scenario` hoặc công cụ chờ theo điều kiện làm rõ ý đồ hơn.
+**Not every test needs `Scenario`.** If your goal is simply timing a call and asserting synchronous publication, `@RecordApplicationEvents` can be sufficient and clearer. When you have stimulus → async event or awaited side effects, `Scenario` or conditional wait tools clarify intent.
 
-## 7. Đo đến khi listener ghi dữ liệu: thời gian end-to-end quan sát được
+## 7. Measuring Until the Listener Writes Data: Observed End-to-End Time
 
-Giả sử module `billing` xử lý `OrderPlaced` và ghi một hóa đơn với `order_id` và `correlation_id`. Đó là **tác dụng phụ quan sát được** — mốc T3. Một bài test tích hợp có thể đo từ trước stimulus tới lúc thấy bản ghi:
+Suppose `billing` handles `OrderPlaced` and writes an invoice containing `order_id` and `correlation_id`. That is an **observable side effect**—milestone T3. An integration test can measure from right before the stimulus until the record becomes visible:
 
 ```sql
--- DDL minh họa, không phải schema có sẵn trong project:
+-- Illustrative DDL, not a pre-existing project schema:
 create table billing_invoices (
     order_id uuid primary key,
     correlation_id uuid not null,
@@ -467,7 +467,7 @@ create table billing_invoices (
 );
 ```
 
-Trong `billing`, listener được quản lý bởi Spring Modulith:
+Inside `billing`, the listener is managed by Spring Modulith:
 
 ```java
 // billing/internal/OrderPlacedListener.java
@@ -496,9 +496,9 @@ class OrderPlacedListener {
 }
 ```
 
-`InvoiceService.createOnce(...)` ở đây là một **dịch vụ cần được dự án hiện thực**, có repository/schema/giao dịch phù hợp và idempotency để tránh tạo trùng hóa đơn. Chưa có implementation này thì ví dụ tích hợp **chưa chạy được nguyên xi**.
+Here `InvoiceService.createOnce(...)` is a **service the project must implement**, backed by an appropriate repository/schema/transaction and idempotency to avoid duplicate invoices. Without that implementation, this integration example **cannot run verbatim**.
 
-### Chờ kết quả bằng Awaitility
+### Waiting for the Result with Awaitility
 
 ```java
 // src/test/java/com/example/store/OrderBillingTimingTest.java
@@ -558,26 +558,26 @@ class OrderBillingTimingTest {
 }
 ```
 
-**Điều kiện để chạy ví dụ:**
+**Conditions to run this example:**
 
-1. `@SpringBootTest` nạp được cả `order` và `billing`, bao gồm `OrderPlacedListener` và `InvoiceService`.
-2. Cần datasource/schema cho cả bảng đơn hàng và hóa đơn, dependency Awaitility, transaction manager và cơ chế xử lý event đúng với phiên bản Spring Modulith.
-3. Test **không có transaction bên ngoài tự rollback** làm listener sau commit không được kích hoạt; gọi `placeOrder` qua Spring bean/proxy thực sự commit.
-4. Mỗi test tạo correlation ID riêng, dữ liệu được seed/cleanup hoặc cô lập để tránh nhìn thấy bản ghi của lần chạy khác.
-5. Timeout 10 giây là **giới hạn chờ minh họa**, không phải yêu cầu độ trễ sản phẩm.
+1. `@SpringBootTest` loads both `order` and `billing`, including `OrderPlacedListener` and `InvoiceService`.
+2. Datasource/schema for both orders and invoices tables, the Awaitility dependency, a transaction manager, and event processing matching your Spring Modulith version are present.
+3. The test **has no outer auto-rolling-back transaction** preventing post-commit listeners from firing; `placeOrder` runs through a real committing Spring bean/proxy.
+4. Each test creates a unique correlation ID, with seeded/cleaned or isolated data so rows from earlier runs never interfere.
+5. The 10-second timeout is an **illustrative wait bound**, not a product latency requirement.
 
-### Con số `endToEnd` đo đến đâu?
+### What Does `endToEnd` Actually Measure?
 
-Nó đo **thời gian từ trước lời gọi đặt đơn đến lần polling mà test thấy đúng bản ghi hóa đơn**. Thời gian thực tế listener commit xong có thể sớm hơn lần test polling tiếp theo. Do đó, đây là **độ trễ quan sát bởi test**, không phải timestamp chính xác của commit và cũng không tách được queue delay khỏi execution time.
+It measures **the time from before the order call until the polling cycle in which the test observes the matching invoice row**. The exact moment the listener committed may be earlier than the next poll tick. Therefore, this is **test-observed latency**, not an exact commit timestamp, and it does not separate queue delay from execution time.
 
-Đừng gán nhãn giá trị này là “thời gian listener xử lý”. Muốn đo riêng handler, đặt đồng hồ **trong listener**; muốn đo thời gian xếp hàng, cần quan sát thời điểm enqueue và bắt đầu xử lý bằng một cơ chế được thiết kế rõ ràng.
+Never label this number "listener processing time." To measure the handler itself, put the clock **inside the listener**; to measure queue wait, explicitly observe enqueue and processing-start timestamps via a dedicated mechanism.
 
-## 8. Đo riêng handler và giữ correlation ID trong log
+## 8. Timing the Handler Separately and Keeping Correlation ID in Logs
 
-Nếu cần phân biệt listener chạy chậm với listener được gọi muộn, có thể instrument chính handler. Ví dụ:
+To distinguish a slow listener from a listener invoked late, instrument the handler itself. Example:
 
 ```java
-// Trích đoạn dùng bên trong billing/internal/OrderPlacedListener.java
+// Snippet used inside billing/internal/OrderPlacedListener.java
 private static final org.slf4j.Logger LOG =
         org.slf4j.LoggerFactory.getLogger(
                 OrderPlacedListener.class
@@ -615,34 +615,34 @@ void on(com.example.store.order.events.OrderPlaced event) {
 }
 ```
 
-Đây là **trích đoạn thay thế method** trong ví dụ listener đã có field `invoices`, không phải class Java độc lập. Nếu xử lý lỗi, đừng nuốt exception để ép log `success=true`. Giữ exception đi theo cơ chế của listener để publication tracking/retry có thể hoạt động theo cấu hình.
+This is a **method-replacement snippet** inside the listener example that already has the `invoices` field, not a standalone Java class. On failure, never swallow exceptions to force `success=true`. Let the exception propagate per listener mechanics so publication tracking/retries operate as configured.
 
-**Lưu ý về MDC:** `MDC` thường gắn với thread. Một listener bất đồng bộ có thể chạy trên thread khác với publisher, nên **không thể giả định MDC được tự động truyền** qua ranh giới async. Cách ở trên lấy correlation ID **từ event payload**, đặt vào MDC ngay trong listener rồi dọn khi kết thúc.
+**Note on MDC:** `MDC` is typically thread-bound. An async listener can run on a different thread from the publisher, so **never assume MDC propagates automatically** across async boundaries. The snippet above reads the correlation ID **from the event payload**, puts it in MDC on the listener thread, and clears it on exit.
 
-### Không suy luận queue delay bằng cách lấy `Instant` trừ nhau một cách vội vàng
+### Avoid Guessing Queue Delay by Subtracting `Instant` Values Hastily
 
-Có thể định nghĩa một timestamp `listenerStartedAt` và tính gần đúng `listenerStartedAt - event.occurredAt()`, nhưng khoảng đó bao gồm nhiều yếu tố: thời gian từ khi event được tạo đến khi transaction commit, lịch executor, scheduling, thời gian queue và sai số đồng hồ. Trong cùng JVM với một `Clock` nhất quán, nó có thể hỗ trợ quan sát nhưng **không đồng nghĩa độ trễ riêng của queue**.
+You could record a `listenerStartedAt` timestamp and approximate `listenerStartedAt - event.occurredAt()`, yet that interval conflates several factors: time from event creation to transaction commit, executor scheduling, queue wait, and clock drift. Inside the same JVM with a consistent `Clock`, it can assist observation, **but it is not pure queue latency**.
 
-Muốn đo queue delay một cách có nghĩa, cần xác định **enqueue timestamp** và **dequeue/start timestamp** trong cùng cơ chế hàng đợi và xử lý vấn đề đồng hồ, retry, transaction. Đừng đưa ra con số chính xác hơn dữ liệu quan sát cho phép.
+To measure queue delay meaningfully, capture **enqueue timestamp** and **dequeue/start timestamp** within the same queuing mechanism while accounting for clocks, retries, and transactions. Never claim higher precision than the observed data supports.
 
-## 9. Tách “thời gian nghiệp vụ” và “thời gian chạy thật” với `Clock`
+## 9. Separating "Business Time" from "Real Runtime" with `Clock`
 
-Một test nghiệp vụ khác có thể cần xác nhận event mang đúng `occurredAt`. Không nên dùng cùng kỹ thuật đo duration để test timestamp tuyệt đối.
+Another business test may need to assert that an event carries the right `occurredAt`. Do not reuse duration-timing techniques to test absolute timestamps.
 
-Một cách thiết kế tốt là inject `Clock` vào module phát sự kiện:
+A clean design injects `Clock` into the event-emitting module:
 
 ```java
-// Ví dụ phần thêm vào service, cần bean Clock phù hợp.
+// Example addition to the service, requiring an appropriate Clock bean.
 private final java.time.Clock clock;
 
-// Trong constructor nhận Clock:
+// In constructor accepting Clock:
 this.clock = clock;
 
-// Khi xây dựng event:
+// When constructing the event:
 java.time.Instant occurredAt = java.time.Instant.now(clock);
 ```
 
-Trong test thời gian nghiệp vụ, có thể dùng một `Clock.fixed(...)` để tạo timestamp **ổn định, có thể assert chính xác**:
+In business-time tests, use `Clock.fixed(...)` to generate **deterministic, precisely assertable timestamps**:
 
 ```java
 java.time.Clock fixedClock = java.time.Clock.fixed(
@@ -654,18 +654,18 @@ assertThat(java.time.Instant.now(fixedClock))
         .isEqualTo(java.time.Instant.parse("2026-01-01T00:00:00Z"));
 ```
 
-**Đồng hồ cố định không phù hợp đo elapsed time.** Nếu dùng `Instant.now(fixedClock)` trước và sau một thao tác, hiệu sẽ bằng 0 dù thao tác mất nhiều giây. Hãy tách hai câu hỏi:
+**A fixed clock is unsuitable for measuring elapsed time.** Reading `Instant.now(fixedClock)` before and after an operation gives a difference of zero even if the operation takes seconds. Separate the two questions:
 
-- *Event xảy ra lúc nào theo đồng hồ nghiệp vụ?* → `Clock`/`Instant`.
-- *Thao tác mất bao lâu trong test?* → `System.nanoTime()` hoặc `Timer`.
+- *When did the event occur in business time?* → `Clock`/`Instant`.
+- *How long did the operation take in the test?* → `System.nanoTime()` or `Timer`.
 
-Nếu cần đo nhiều chặng với một abstraction để test deterministic, có thể bọc nguồn elapsed time trong interface riêng và dùng **fake ticker** trong unit test. Nhưng đừng trình bày thời gian giả lập đó như số đo performance của runtime thật.
+If you need deterministic multi-stage duration testing, wrap the elapsed-time source in an interface and supply a **fake ticker** in unit tests. Never present simulated durations as real runtime performance measurements.
 
-## 10. Thêm metrics với Micrometer `Timer` khi cần tổng hợp nhiều lần
+## 10. Adding Metrics with Micrometer `Timer` When Aggregating Runs
 
-Log `elapsedMs` có ích để điều tra **một lần chạy**. Nếu muốn theo dõi phân phối thời gian trên nhiều lần chạy hoặc môi trường, Micrometer `Timer` phù hợp hơn vì cung cấp cơ chế ghi duration và kết nối hệ thống metrics.
+Logging `elapsedMs` helps investigate **a single run**. To observe timing distributions across many runs or environments, Micrometer `Timer` fits better by recording durations and integrating with metrics systems.
 
-Ví dụ đơn giản với một `SimpleMeterRegistry` trong test:
+Simple example using a `SimpleMeterRegistry` in a test:
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -677,7 +677,7 @@ try {
     Timer.Sample sample = Timer.start(registry);
 
     try {
-        // Thực thi stimulus/scenario có điều kiện chờ thực sự.
+        // Run the stimulus/scenario with real wait conditions.
         performObservedScenario();
     } finally {
         sample.stop(Timer.builder("modulith.scenario.elapsed")
@@ -696,61 +696,61 @@ try {
 }
 ```
 
-Trích đoạn này minh họa **cách instrument**, giả định có method `performObservedScenario()` và AssertJ assertion trong test; không phải một file Java hoàn chỉnh. `Timer.Sample` bắt đầu ở thời điểm gọi `Timer.start`, và `stop` ghi duration vào một timer với những tag đã khai báo. `finally` bảo đảm phần ghi metric diễn ra cả khi scenario ném lỗi; kết quả metrics khi thất bại cần được giải thích bằng outcome tag/log trong hệ thống thực tế.
+This snippet illustrates **how to instrument**, assuming `performObservedScenario()` and AssertJ assertions exist in the test; it is not a complete Java file. `Timer.Sample` starts at `Timer.start`, and `stop` records the duration against a timer with the declared tags. The `finally` block ensures recording happens even if the scenario throws; failure metrics must be distinguished via outcome tags/logs in real systems.
 
-**Không gắn `correlationId`, `orderId`, `eventId`, email hoặc raw URL làm tag metrics.** Những giá trị gần như độc nhất sẽ gây *high cardinality*, làm tăng số chuỗi metrics và chi phí lưu trữ. Thay vào đó:
+**Never attach `correlationId`, `orderId`, `eventId`, emails, or raw URLs as metric tags.** Nearly unique values cause *high cardinality*, exploding time-series counts and storage costs. Instead:
 
-| Dùng trong log/traces | Dùng làm tag metrics |
+| Use in logs/traces | Use as metric tags |
 | --- | --- |
 | `correlationId=...` | `scenario=order_to_billing` |
 | `orderId=...` | `outcome=success/failure` |
 | `eventId=...` | `component=publisher/listener` |
-| Stack trace cụ thể | `failureType=timeout/database/business` (tập giá trị hữu hạn) |
+| Specific stack trace | `failureType=timeout/database/business` (bounded set of values) |
 
-Metrics cần tập hợp **nhiều phép đo** mới có ý nghĩa khi tính percentile. Một bài test đơn lẻ với `Timer.count() == 1` chỉ chứng minh đã instrument, không thể suy ra p95 hoặc p99 thực tế. Nếu dùng histogram/percentile, hãy bật cấu hình phù hợp với hệ thống quan sát và hiểu thời hạn gom mẫu.
+Metrics require **many samples** before percentiles become meaningful. A single test with `Timer.count() == 1` only proves instrumentation is wired, not actual p95 or p99 latency. When enabling histograms/percentiles, configure them appropriately for your observability backend and understand aggregation windows.
 
-## 11. Timeout chờ và latency budget là hai khái niệm khác nhau
+## 11. Wait Timeouts and Latency Budgets Are Different Concepts
 
-Một scenario có thể phải chờ đến khi listener ghi dữ liệu. Đặt giới hạn chờ là cần thiết để **CI không bị treo**:
+A scenario may have to wait until a listener writes data. Setting a wait bound is necessary so **CI does not hang**:
 
 ```java
 await()
     .atMost(java.time.Duration.ofSeconds(10))
     .untilAsserted(() -> {
-        // Assertion về tác dụng phụ cần chờ.
+        // Assertion on the awaited side effect.
     });
 ```
 
-Đây là **failure bound cho phép chờ**, không phải tuyên bố hệ thống đủ nhanh cho người dùng. Tương tự, việc ghi `elapsedMs=8000` rồi test PASS vì nhỏ hơn 10 giây không chứng minh dịch vụ đáp ứng SLO 200 ms.
+This is a **failure bound for waiting**, not a claim that the system is fast enough for users. Likewise, logging `elapsedMs=8000` and passing because it is under 10 seconds does not prove the service meets a 200 ms SLO.
 
-| Mục tiêu | Cách đo/kiểm tra | Lưu ý |
+| Goal | How to measure/verify | Caveat |
 | --- | --- | --- |
-| Không đợi vô hạn | `Scenario` có wait bound hoặc Awaitility `atMost` | Timeout phải báo lỗi khi điều kiện không xảy ra |
-| Giảm flaky do async | Chờ **điều kiện** thay vì `Thread.sleep` cố định | Vẫn cần cô lập dữ liệu và correlation ID |
-| Kiểm tra logic thời hạn nghiệp vụ | Inject `Clock` và dùng thời gian test có kiểm soát | Không đo performance với clock cố định |
-| Phát hiện hồi quy latency rõ rệt | So sánh nhiều mẫu trên hạ tầng ổn định, định nghĩa phép đo | Cần baseline và kiểm soát môi trường |
-| Chứng minh SLO vận hành | Metrics production/staging có đủ mẫu, percentile, tải phù hợp | Không dựa trên một assertion JUnit |
-| Chẩn đoán xử lý chậm | Tách latency đồng bộ, queue, handler, DB | Không gộp thành một con số khó giải thích |
+| Never hang indefinitely | `Scenario` wait bound or Awaitility `atMost` | Timeout must fail when condition is never met |
+| Reduce async flakiness | Wait on **conditions** instead of fixed `Thread.sleep` | Still needs data isolation and correlation ID |
+| Verify business deadline logic | Inject `Clock` and use controlled test time | Never measure performance with a fixed clock |
+| Catch clear latency regressions | Compare multiple samples on stable hardware with defined metrics | Requires a baseline and controlled environment |
+| Prove operational SLO | Production/staging metrics with sufficient samples, percentiles, realistic load | Never rely on a single JUnit assertion |
+| Diagnose slow processing | Separate sync, queue, handler, and DB latencies | Never lump everything into one opaque number |
 
-### Vì sao không assert `elapsedMs < 100` trong mỗi unit test?
+### Why Not Assert `elapsedMs < 100` in Every Unit Test?
 
-Độ trễ quan sát trong CI bị ảnh hưởng bởi:
+Latency observed in CI is affected by:
 
-- JVM class loading, JIT và garbage collection.
-- CPU chia sẻ trên runner, contention hoặc chạy test song song.
-- Khởi tạo Spring context và hạ tầng database/test containers.
-- Scheduler bất đồng bộ, polling interval và thiết lập timeout.
-- Cold/warm cache, migration/schema và dữ liệu nền.
+- JVM class loading, JIT compilation, and garbage collection.
+- Shared CPU on runners, contention, or parallel test execution.
+- Spring context initialization and database/test container startup.
+- Async schedulers, polling intervals, and timeout settings.
+- Cold/warm caches, migrations/schemas, and background data.
 
-Nếu đặt một ngưỡng chặt mà không kiểm soát các yếu tố này, test sẽ **flaky** và gây mất niềm tin vào quality gate. Trong các bài kiểm thử chức năng, hãy assert **kết quả đúng trước timeout hợp lý** và ghi lại duration để quan sát. Nếu tổ chức cần **performance gate**, hãy xây dựng suite riêng với tải, môi trường, số lần lặp, baseline và ngân sách đã được định nghĩa.
+Setting tight thresholds without controlling these variables creates **flaky tests** and erodes trust in the quality gate. In functional tests, assert **the right outcome before a reasonable timeout** and log duration for observation. If the organization needs a **performance gate**, build a dedicated suite with controlled load, environment, iteration counts, baselines, and defined budgets.
 
-**Ngoại lệ có chủ đích:** một số contract nghiệp vụ có deadline cứng cần test (ví dụ token hết hạn sau 5 phút). Khi đó thường nên kiểm tra **logic deadline bằng `Clock` giả lập**, không bằng việc chờ thực 5 phút trong CI.
+**Intentional exception:** some business contracts have hard deadlines to test (e.g., a token expiring after 5 minutes). Usually you should test **deadline logic with a simulated `Clock`**, rather than waiting 5 real minutes in CI.
 
-## 12. Correlation ID giúp phép đo thuộc đúng stimulus
+## 12. Correlation ID Keeps Timing Measurements Bound to the Right Stimulus
 
-Khi các listener chạy async, một thời gian end-to-end chỉ có ý nghĩa nếu điểm kết thúc thuộc **cùng stimulus**. Nếu test chỉ đếm “có ít nhất một hóa đơn”, nó có thể PASS từ dữ liệu cũ.
+When listeners run asynchronously, an end-to-end duration is only valid if the endpoint belongs to **the same stimulus**. If a test merely checks "at least one invoice exists," it can pass on leftover data.
 
-Một phép đo vững hơn dùng cả `correlationId` và khóa aggregate:
+A stronger measurement uses both `correlationId` and the aggregate key:
 
 ```java
 UUID correlationId = UUID.randomUUID();
@@ -758,7 +758,7 @@ long started = System.nanoTime();
 
 UUID orderId = orders.placeOrder(correlationId);
 
-// Sau đó chờ:
+// Then await:
 // select count(*) from billing_invoices
 // where order_id = ? and correlation_id = ?
 
@@ -767,51 +767,51 @@ Duration observed = Duration.ofNanos(
 );
 ```
 
-**Lưu ý:** trích đoạn trên chỉ minh họa điểm đặt đồng hồ; phải thực sự có đoạn `await().untilAsserted(...)` như phần 7 giữa hai lần đọc. Nếu bỏ bước chờ, `observed` chỉ gần với thời gian gọi stimulus.
+**Note:** the snippet above only illustrates clock placement; you must include the actual `await().untilAsserted(...)` block from section 7 between the two readings. Omitting the wait reduces `observed` to roughly stimulus call duration.
 
-### Hai stimulus chạy sát nhau
+### Two Stimuli Running Close Together
 
-| Stimulus | Correlation ID | Order ID | Event mong đợi | Side effect mong đợi |
+| Stimulus | Correlation ID | Order ID | Expected event | Expected side effect |
 | --- | --- | --- | --- | --- |
-| A | C-A | O-A | `OrderPlaced(C-A, O-A)` | Invoice của O-A, C-A |
-| B | C-B | O-B | `OrderPlaced(C-B, O-B)` | Invoice của O-B, C-B |
+| A | C-A | O-A | `OrderPlaced(C-A, O-A)` | Invoice for O-A, C-A |
+| B | C-B | O-B | `OrderPlaced(C-B, O-B)` | Invoice for O-B, C-B |
 
-Bài test âm nên chứng minh **event/side effect B không thỏa điều kiện chờ cho A**. Việc gọi hai stimulus tuần tự giúp kiểm tra bộ lọc; muốn chứng minh tính đúng đắn dưới cạnh tranh phải thực sự chạy đồng thời và có công cụ điều phối.
+Negative tests must prove **event/side effect B does not satisfy the wait condition for A**. Invoking two stimuli sequentially verifies filtering; proving concurrency correctness requires running them concurrently with proper coordination tools.
 
-### Idempotency cũng ảnh hưởng tới phép đo
+### Idempotency Also Affects Timing
 
-Nếu listener retry vì publication chưa được đánh dấu hoàn tất, event của cùng đơn có thể được xử lý lại. Khi đó có thể ghi:
+If a listener retries because a publication was not yet marked completed, the same order's event may be processed again. You can then record:
 
-- `correlationId` chung của luồng.
-- `eventId` định danh event.
-- `attempt` hoặc `retryCount` của lần xử lý nếu hạ tầng cung cấp.
-- `handlerMs` cho mỗi attempt và `timeToCompletedMs` của cả publication.
+- Flow-wide `correlationId`.
+- Event-specific `eventId`.
+- `attempt` or `retryCount` if exposed by infrastructure.
+- `handlerMs` per attempt and `timeToCompletedMs` for the whole publication.
 
-**Đừng cộng các duration của nhiều attempt rồi gọi đó là end-to-end latency**, vì còn thời gian đợi giữa các lần retry và các pha commit. Muốn đo thời gian đến hoàn tất, cần hai mốc bao quanh toàn bộ lifecycle.
+**Never sum durations across multiple attempts and call that end-to-end latency**, because backoff delays between retries and commit phases also occur. To measure time to completion, bracket the entire lifecycle with two timestamps.
 
-## 13. Khi có Event Publication Registry
+## 13. When the Event Publication Registry Is Present
 
-Spring Modulith hỗ trợ theo dõi event publication tới các transactional listener bằng **Event Publication Registry** khi backend phù hợp đã được cấu hình. Khi listener xử lý lỗi, một publication có thể còn chưa hoàn tất; sau khi recovery thành công, registry có thể đánh dấu hoàn tất theo semantics backend.
+Spring Modulith supports tracking event publications to transactional listeners via the **Event Publication Registry** when a suitable backend is configured. When a listener fails, a publication can remain incomplete; after successful recovery, the registry marks it completed per backend semantics.
 
-Tuy nhiên:
+However:
 
-- `@RecordApplicationEvents` chỉ ghi nhận event được publish trong test context, **không phải** cơ sở dữ liệu publication.
-- `Scenario.andWaitForEventOfType(...)` chờ event được quan sát, **không tự bảo đảm** trạng thái publication completed.
-- Test end-to-end chờ hóa đơn được tạo chứng minh side effect, nhưng **không nhất thiết chứng minh** registry đã được cập nhật completion.
-- Registry có API/query/schema khác nhau tùy phiên bản và publication store; **không tự đoán tên bảng hay method** để đo T4.
-- Phép đo T0–T4 cần định nghĩa rõ publication nào và listener target nào được theo dõi, nhất là khi một event có nhiều listener.
+- `@RecordApplicationEvents` only records events published inside the test context, **not** the publication database.
+- `Scenario.andWaitForEventOfType(...)` waits for an event to be observed, **without guaranteeing** publication completion status.
+- End-to-end tests awaiting invoice creation prove the side effect, yet **do not necessarily prove** the registry recorded completion.
+- The registry's APIs/queries/schemas vary by version and publication store; **never guess table names or methods** to measure T4.
+- Measuring T0–T4 must specify which publication and listener target are tracked, especially when multiple listeners subscribe to one event.
 
-Nếu cần kiểm tra T4, hãy dùng API quan sát trạng thái registry được phiên bản hiện tại hỗ trợ, đồng bộ hóa đủ để tránh race với listener, xác nhận pending/completed và lưu metric/log với loại `publication_completion`. Đối với các luồng quan trọng, cần test **listener lỗi một lần → pending → retry/republication → completed** và bảo đảm side effect idempotent.
+When T4 must be verified, use the registry observation APIs supported by your current version, synchronize properly to avoid racing the listener, assert pending/completed states, and record metrics/logs tagged as `publication_completion`. For critical flows, test **listener fails once → pending → retry/republication → completed** while ensuring idempotent side effects.
 
-### Cảnh báo về “đã thấy hóa đơn” và “đã completed”
+### Warning on "Invoice Visible" vs. "Marked Completed"
 
-Một listener có thể **commit dữ liệu hóa đơn thành công** nhưng gặp lỗi ngay sau đó, trước khi publication được đánh dấu hoàn tất. Khi event được xử lý lại, có nguy cơ tạo hai hóa đơn nếu không có unique constraint hoặc khóa nghiệp vụ. Đây là lý do thời gian T3 và T4 cần được phân biệt, và các test dữ liệu/idempotency phải chạy cùng các test publication lifecycle.
+A listener may **commit invoice data successfully** and fail right afterward before the publication is marked completed. When the event is reprocessed, duplicate invoices risk being created without a unique constraint or business key. That is why T3 and T4 must be distinguished, and data/idempotency tests must run alongside publication lifecycle tests.
 
-## 14. Kiểm chứng kiến trúc riêng bằng `ApplicationModules.verify()`
+## 14. Separate Architectural Verification with `ApplicationModules.verify()`
 
-Một scenario có thể chạy nhanh và đúng kết quả mà vẫn phá ranh giới module, ví dụ `billing` truy cập thẳng `order.internal.OrderRepository`. Thời gian ngắn **không chứng minh tính hợp lệ kiến trúc**.
+A scenario can run fast and produce right values while still breaking module boundaries—for example, `billing` directly accessing `order.internal.OrderRepository`. Short latency **does not prove architectural validity**.
 
-Đặt test ở package gốc:
+Place the test in the root package:
 
 ```java
 // src/test/java/com/example/store/ModulithArchitectureTest.java
@@ -829,23 +829,23 @@ class ModulithArchitectureTest {
 }
 ```
 
-`verify()` phân tích các quy tắc cấu trúc quan trọng, gồm giới hạn phụ thuộc của closed module, `allowedDependencies` và chu trình phụ thuộc. Nó không kiểm tra `elapsedMs`, transaction, event payload hoặc trạng thái hóa đơn.
+`verify()` checks key structural rules, including closed-module dependency limits, `allowedDependencies`, and dependency cycles. It does not check `elapsedMs`, transactions, event payloads, or invoice state.
 
-| Thí nghiệm | `verify()` mong đợi | Scenario/event/integration test |
+| Experiment | Expected `verify()` | Scenario/event/integration tests |
 | --- | --- | --- |
-| `billing` chỉ dùng `order::events` | PASS nếu toàn mô hình hợp lệ | Cần test event và side effect |
-| `billing` dùng kiểu public trong `order.internal` | **FAIL** khi có phụ thuộc thực sự | Có thể PASS |
-| `billing` dùng named interface chưa được cấp phép | **FAIL** | Có thể PASS |
-| `order` phụ thuộc ngược vào `billing`, tạo chu trình | **FAIL** | Có thể PASS |
-| Event đúng nhưng listener chậm bất thường | Có thể PASS | Ghi nhận duration, test timeout/performance phù hợp |
-| Listener ghi hóa đơn sai correlation ID | Có thể PASS | **FAIL** nếu lọc đúng ID |
-| Repository được công bố nhầm trong named interface | Có thể PASS theo mô hình đã khai báo | Cần review API riêng |
+| `billing` uses only `order::events` | PASS if entire model is valid | Need event and side-effect tests |
+| `billing` uses public type in `order.internal` | **FAIL** when real dependency exists | May PASS |
+| `billing` uses unauthorized named interface | **FAIL** | May PASS |
+| `order` depends back on `billing`, forming cycle | **FAIL** | May PASS |
+| Valid event but unusually slow listener | May PASS | Log duration, use appropriate timeout/performance tests |
+| Listener writes invoice with wrong correlation ID | May PASS | **FAIL** if filtered by ID |
+| Repository accidentally exposed in named interface | May PASS per declared model | Needs separate API review |
 
-Muốn tạo ca vi phạm internal có thể biên dịch, dùng một kiểu **public giả lập** ở `order.internal` và tham chiếu thực sự từ `billing` trong field/chữ ký/lời gọi. Nếu kiểu package-private, Java có thể chặn ở compile trước test kiến trúc; chỉ thêm import không sử dụng cũng có thể không tạo dependency được công cụ phân tích nhìn thấy.
+To build a compilable internal-access violation, place a **dummy public type** in `order.internal` and reference it from `billing` in a field/signature/call. Package-private types may be blocked by Java compilation before architecture tests run; an unused import alone may not create a dependency visible to analysis tools.
 
-## 15. Dùng log và metrics mà không làm hỏng test
+## 15. Using Logs and Metrics Without Breaking Tests
 
-Một bản ghi thời gian có giá trị khi nó có đủ **ngữ cảnh**. Ví dụ log minh họa:
+A timing record is valuable when it carries enough **context**. Illustrative log example:
 
 ```text
 INFO scenario=order_event_observed correlationId=C1 eventObservedMs=36
@@ -853,25 +853,25 @@ INFO scenario=order_to_invoice    correlationId=C1 sideEffectVisibleMs=81
 INFO component=billing_listener   correlationId=C1 handlerMs=11 success=true
 ```
 
-Đây **không phải số đo đã chạy**, chỉ là ví dụ cách đặt tên trường. Đừng lấy những con số ấy làm baseline hoặc expected values.
+These **are not measured runs**, only field-naming illustrations. Do not treat those numbers as baselines or expected values.
 
-Quy ước hữu ích:
+Useful conventions:
 
-| Trường | Gợi ý |
+| Field | Suggestion |
 | --- | --- |
-| `scenario` | Tên có số lượng giá trị hữu hạn, ví dụ `order_to_invoice` |
-| `correlationId` | UUID của stimulus; đặt trong log hoặc trace, không làm tag metrics |
+| `scenario` | Bounded-cardinality name, e.g. `order_to_invoice` |
+| `correlationId` | Stimulus UUID; include in logs or traces, not as a metric tag |
 | `stage` | `stimulus`, `event_observed`, `listener_handling`, `side_effect_visible` |
-| `elapsedMs` hoặc `durationNs` | Có đơn vị rõ ràng; không trộn millisecond với nanosecond |
+| `elapsedMs` or `durationNs` | Explicit units; never mix milliseconds and nanoseconds |
 | `outcome` | `success`, `timeout`, `failure` |
-| `attempt` | Nếu có retry, phân biệt từng lần xử lý |
-| `environment` | Biết đây là local, CI, staging hay production |
+| `attempt` | If retried, distinguish each processing attempt |
+| `environment` | Identify local, CI, staging, or production |
 
-Không log token, mật khẩu, dữ liệu thanh toán hoặc toàn bộ entity chỉ để xem độ trễ. Trong CI, dùng correlation ID riêng cho mỗi test và lưu JUnit report/stack trace khi timeout, không chỉ in một con số cuối cùng rồi bỏ qua exception.
+Never log tokens, passwords, payment details, or full entities just to inspect latency. In CI, use a fresh correlation ID per test and retain JUnit reports/stack traces on timeout rather than printing one final number and swallowing the exception.
 
-### Nếu scenario thất bại, vẫn cần biết duration
+### When a Scenario Fails, You Still Want Duration
 
-Có thể ghi duration trong `finally` nhưng **không nuốt lỗi**:
+You can record duration in `finally` **without swallowing errors**:
 
 ```java
 long started = System.nanoTime();
@@ -888,37 +888,37 @@ try {
 }
 ```
 
-Đoạn này giả định có `LOG` và `performObservedScenario()` trong cùng test. `finally` được thực hiện cả khi scenario ném assertion/timeout, nhưng ngoại lệ vẫn tiếp tục truyền ra để test **FAIL đúng cách**. Khi cần phân biệt thành công và thất bại trong metric, bổ sung `outcome` trong `catch` hoặc trạng thái được ghi nhận rõ, tránh log mọi lần là “completed”.
+This assumes `LOG` and `performObservedScenario()` exist in the same test. `finally` runs even if the scenario throws an assertion/timeout error, while the exception still propagates so the test **FAILS properly**. When distinguishing successes from failures in metrics, record `outcome` in `catch` or track explicit status rather than logging every run as "completed."
 
-## 16. Đưa việc ghi thời gian vào CI quality gate
+## 16. Integrating Timing into CI Quality Gates
 
-Một CI pipeline tốt phải **phân biệt kiểm tra bắt buộc với dữ liệu quan sát**:
+A good CI pipeline **separates mandatory checks from observational data**:
 
-| Nhóm kiểm tra | PASS/FAIL dựa trên | Vai trò của thời gian |
+| Check group | PASS/FAIL based on | Role of timing |
 | --- | --- | --- |
-| **Compile** | Mã và chữ ký Java hợp lệ | Không liên quan trực tiếp |
-| **Architecture** | `ApplicationModules.verify()` | Không đo latency; bảo vệ module boundary |
-| **Producer contract** | Event type, payload, correlation ID đúng | Có thể ghi thời gian stimulus/event observed |
-| **Module bootstrap** | `@ApplicationModuleTest` có bean và hành vi đúng | Log thời gian scenario, không assert số bean/timing cố định |
-| **Listener/database integration** | Đúng hóa đơn của đúng đơn sau commit | Chờ với timeout và ghi `sideEffectVisibleMs` |
-| **Publication lifecycle** | Pending/completed và recovery đúng khi registry được dùng | Có thể ghi time to completion |
-| **Performance gate riêng** | Ngân sách và phương pháp đo đã được thống nhất | So sánh nhiều mẫu trong môi trường kiểm soát |
+| **Compile** | Valid Java code and signatures | Not directly involved |
+| **Architecture** | `ApplicationModules.verify()` | Does not measure latency; guards module boundaries |
+| **Producer contract** | Valid event type, payload, correlation ID | Can log stimulus/event-observed time |
+| **Module bootstrap** | `@ApplicationModuleTest` has right beans and behavior | Log scenario time; do not hard-assert bean counts/timings |
+| **Listener/database integration** | Matching invoice for matching order post-commit | Wait with timeout and log `sideEffectVisibleMs` |
+| **Publication lifecycle** | Valid pending/completed and recovery when registry is used | Can log time to completion |
+| **Dedicated performance gate** | Agreed-upon budgets and measurement methodology | Compare multiple samples in controlled environments |
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn -B test
 ```
 
-Nếu test Awaitility/JPA/registry được tách sang `integrationTest` hoặc plugin Maven Failsafe, pipeline phải chạy **đúng task/plugin đã cấu hình**; chỉ chạy `test` không mặc định bao phủ mọi test tích hợp.
+If Awaitility/JPA/registry tests are separated into `integrationTest` or the Maven Failsafe plugin, the pipeline must run **the actual configured task/plugin**; running `test` alone does not automatically cover every integration test.
 
-### Ví dụ GitHub Actions
+### GitHub Actions Example
 
 ```yaml
 name: Modulith scenario timing tests
@@ -959,78 +959,78 @@ jobs:
           if-no-files-found: warn
 ```
 
-Đây là **workflow minh họa**, chỉ hoạt động nếu dự án có Gradle wrapper, một task `integrationTest` đã được định nghĩa, Java phù hợp, datasource/schema và các dependency test cần thiết. Không có bằng chứng workflow này đã chạy ở workspace được giao.
+This is an **illustrative workflow**, only working if the project has a Gradle wrapper, a defined `integrationTest` task, compatible Java, a datasource/schema, and required test dependencies. There is no claim that this workflow ran in the current workspace.
 
-Muốn chặn merge, branch protection/ruleset phải yêu cầu job thành công. Upload reports với `if: always()` giúp điều tra lỗi mà không biến test FAIL thành PASS.
+To block merges, branch protection/rulesets must require the job to succeed. Uploading reports with `if: always()` aids failure investigation without turning a FAILED test into a PASS.
 
-### Cách tránh một quality gate bị “xanh giả”
+### Avoiding a "False Green" Quality Gate
 
-1. Không chỉ `System.out.println(elapsed)` mà quên assertion nghiệp vụ: scenario vẫn có thể trả giá sai hoặc nhận nhầm event.
-2. Không dùng `Thread.sleep` cố định thay cho chờ điều kiện.
-3. Không tăng timeout vô hạn để che lỗi xử lý sự kiện.
-4. Không assert ngưỡng latency quá chặt trên runner CI dùng chung khi chưa có phương pháp performance test.
-5. Không chỉ nhìn `Scenario` event arrived mà bỏ qua listener/DB nếu yêu cầu là hóa đơn hoàn tất.
-6. Không để `verify()` bị bỏ qua bởi filter test hoặc các cờ `-x test`, `skipTests`.
-7. Không mở `allowedDependencies` tùy tiện, chuyển module thành open hoặc đưa repository vào public API để làm CI xanh.
-8. Không kết luận đạt SLO production từ một lần chạy JUnit trên dữ liệu nhỏ.
+1. Never only `System.out.println(elapsed)` and forget business assertions: the scenario could still return wrong prices or match the wrong event.
+2. Never replace conditional waits with fixed `Thread.sleep`.
+3. Never raise timeouts indefinitely to mask event-handling bugs.
+4. Never assert overly tight latency thresholds on shared CI runners without performance-testing rigor.
+5. Never check only `Scenario` event arrival and skip listener/DB verification when completed invoices are required.
+6. Never let `verify()` be skipped via test filters or `-x test` / `skipTests` flags.
+7. Never widen `allowedDependencies`, make modules open, or expose repositories in public APIs just to turn CI green.
+8. Never conclude production SLO compliance from a single JUnit run on tiny data.
 
-## 17. Bài thực hành: đo từ đặt đơn tới hóa đơn
+## 17. Exercise: Timing from Order Placement to Invoice
 
-### Bối cảnh
+### Context
 
-Nhóm phát triển có hai module `order` và `billing`. Trong một pull request, có phản ánh rằng listener tạo hóa đơn **thỉnh thoảng chậm**, nhưng test chỉ kiểm tra có `OrderPlaced` được publish. Bạn cần bổ sung phép đo và kiểm tra để phân biệt **chờ event** với **chờ tác dụng phụ**.
+The team maintains `order` and `billing`. On a pull request, someone reports that the invoice-creation listener is **occasionally slow**, yet existing tests only check whether `OrderPlaced` was published. You need to add measurements and checks separating **event wait** from **side-effect wait**.
 
-### Các bước
+### Steps
 
-1. **Vẽ timeline:** định nghĩa T0 stimulus started, T1 service returned, T2 event observed, T3 invoice visible và T4 publication completion (nếu dùng registry). Ghi rõ mốc nào test có thể quan sát.
-2. **Tạo ranh giới:** `order` công bố `@NamedInterface("events")`; `billing` khai báo `allowedDependencies = "order::events"`; giữ repository và entity ở các subpackage nội bộ.
-3. **Tạo correlation ID:** trong test, tạo một `UUID` riêng rồi truyền qua service vào `OrderPlaced`.
-4. **Viết producer test:** dùng `@ApplicationModuleTest` và `@RecordApplicationEvents` để xác nhận đúng event của correlation ID; đo riêng T0–T1 bằng `System.nanoTime()`.
-5. **Viết `Scenario` test:** `stimulate(...).andWaitForEventOfType(OrderPlaced.class).matching(...).toArriveAndVerify(...)`; ghi thời gian toàn chuỗi và giải thích phần overhead/đợi.
-6. **Instrument handler:** listener ghi `handlerMs` của từng lần xử lý và dùng MDC trong thread listener, không dựa vào MDC của publisher.
-7. **Viết test T3:** với test DB và invoice service thật, dùng Awaitility chờ một hóa đơn khớp cả `orderId` và `correlationId`, ghi duration và đặt timeout hữu hạn.
-8. **Thử hai stimulus:** tạo hai correlation ID khác nhau, chứng minh điều kiện của A không thể được thỏa bằng event hoặc hóa đơn của B.
-9. **Thử làm chậm listener có kiểm soát:** thay handler bằng test double có cơ chế điều phối bằng latch/barrier; quan sát T3 lớn lên trong khi T2 có thể không đổi. Không dùng `Thread.sleep` để giả định thứ tự chắc chắn.
-10. **Thử lỗi listener:** buộc listener ném exception; xác nhận test T3 FAIL/timeout, thu được log chẩn đoán, không nuốt lỗi để job vẫn PASS.
-11. **Kiểm tra publication nếu có:** dùng registry/backend thực tế để xác nhận trạng thái pending rồi hoàn tất sau recovery; không suy luận T4 từ recorder.
-12. **Tạo lỗi kiến trúc:** cho `billing` tham chiếu kiểu public giả lập thuộc `order.internal`, chạy `ApplicationModules.verify()` và khôi phục.
-13. **Khóa CI:** yêu cầu architecture + producer + module/event/database integration tests; ghi duration vào log/report; nếu có performance gate, xác định riêng môi trường, số mẫu và ngân sách.
+1. **Sketch the timeline:** define T0 stimulus started, T1 service returned, T2 event observed, T3 invoice visible, and T4 publication completion (if using registry). Note which milestones the test can observe.
+2. **Create boundaries:** `order` exposes `@NamedInterface("events")`; `billing` declares `allowedDependencies = "order::events"`; keep repositories and entities in internal subpackages.
+3. **Generate correlation ID:** in the test, create a unique `UUID` and pass it through the service into `OrderPlaced`.
+4. **Write producer test:** use `@ApplicationModuleTest` and `@RecordApplicationEvents` to verify the exact event for the correlation ID; measure T0–T1 separately with `System.nanoTime()`.
+5. **Write `Scenario` test:** `stimulate(...).andWaitForEventOfType(OrderPlaced.class).matching(...).toArriveAndVerify(...)`; record total chain duration and explain wait/overhead components.
+6. **Instrument handler:** have the listener log `handlerMs` per invocation and set MDC on the listener thread without relying on the publisher's MDC.
+7. **Write T3 test:** with a real test DB and invoice service, use Awaitility to await an invoice matching both `orderId` and `correlationId`, recording duration with a bounded timeout.
+8. **Test two stimuli:** generate two distinct correlation IDs, proving A's wait condition cannot be satisfied by B's event or invoice.
+9. **Simulate controlled listener slowdown:** swap the handler with a test double coordinated via latch/barrier; observe T3 grow while T2 stays largely unchanged. Avoid `Thread.sleep` to assume deterministic ordering.
+10. **Simulate listener failure:** force the listener to throw an exception; confirm T3 FAILS/times out and diagnostic logs are captured without swallowing the error.
+11. **Verify publication if applicable:** use the real registry/backend to confirm pending state followed by completion after recovery; do not infer T4 from the recorder.
+12. **Introduce architectural violation:** make `billing` reference a dummy public type in `order.internal`, run `ApplicationModules.verify()`, and revert.
+13. **Lock CI:** require architecture + producer + module/event/database integration tests; log durations in reports; if adding a performance gate, define environment, sample count, and budget separately.
 
-### Ma trận kết quả mong đợi
+### Expected Result Matrix
 
-| Tình huống | `Scenario` đến event | Side-effect test T3 | `verify()` |
+| Scenario | `Scenario` to event | Side-effect test T3 | `verify()` |
 | --- | --- | --- | --- |
-| Publish đúng, listener ghi hóa đơn đúng | PASS | PASS | PASS nếu kiến trúc hợp lệ |
-| Publish đúng nhưng listener thất bại | PASS có thể xảy ra | **FAIL/timeout** | Có thể PASS |
-| Publish sai correlation ID | **FAIL/timeout** khi lọc đúng | **FAIL/timeout** nếu lọc đúng | Có thể PASS |
-| Listener chậm nhưng vẫn hoàn tất trước timeout | PASS; T2 có thể gần như cũ | PASS, ghi T3 cao hơn | Có thể PASS |
-| Listener tạo hóa đơn sai ID | Producer test có thể PASS | **FAIL** khi lọc orderId/correlationId | Có thể PASS |
-| `billing` import `order.internal` public | Có thể PASS | Có thể PASS | **FAIL** |
-| `billing` không được bootstrap trong test producer | PASS với recorder | Không kết luận; cần test tích hợp | Có thể PASS |
+| Valid publish, listener writes valid invoice | PASS | PASS | PASS if architecture is valid |
+| Valid publish, listener fails | May PASS | **FAIL/timeout** | May PASS |
+| Publishes wrong correlation ID | **FAIL/timeout** when filtered properly | **FAIL/timeout** if filtered properly | May PASS |
+| Slow listener still finishes before timeout | PASS; T2 roughly unchanged | PASS, logs higher T3 | May PASS |
+| Listener writes invoice with wrong ID | Producer test may PASS | **FAIL** when filtering `orderId`/`correlationId` | May PASS |
+| `billing` imports public `order.internal` | May PASS | May PASS | **FAIL** |
+| `billing` not bootstrapped in producer test | PASS with recorder | Inconclusive; run integration test | May PASS |
 
-Các kết quả này là **kỳ vọng thiết kế**, không phải log đã thực thi. Khi dùng timeout trong CI, phải chọn ngưỡng dựa trên độ biến thiên hợp lý, không kéo dài vô hạn để che lỗi.
+These outcomes are **design expectations**, not execution logs. When choosing CI timeouts, base thresholds on reasonable variance rather than stretching indefinitely to hide bugs.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. `Duration.between(Instant.now(), ...)` có thích hợp làm phép đo hiệu năng ngắn chính không?** Không phải lựa chọn ưu tiên. Dùng đồng hồ đơn điệu như `System.nanoTime()` cho elapsed time; `Clock`/`Instant` phục vụ timestamp nghiệp vụ.
+**1. Is `Duration.between(Instant.now(), ...)` suitable as a primary short-duration performance timer?** Not the preferred choice. Use a monotonic clock such as `System.nanoTime()` for elapsed time; `Clock`/`Instant` are for business timestamps.
 
-**2. Vì sao test `Scenario` PASS chưa chứng minh listener đã tạo hóa đơn?** Vì nó có thể chỉ chờ event được publish/quan sát. Muốn biết side effect, phải có listener trong context và kiểm tra database hoặc trạng thái nghiệp vụ thật.
+**2. Why does a passing `Scenario` test not prove the listener created an invoice?** Because it may only wait for the event to be published/observed. To verify side effects, include the listener in context and inspect the database or real business state.
 
-**3. Thời gian `await().atMost(10s)` có phải SLA 10 giây?** Không. Đây là giới hạn chờ của test; muốn định nghĩa SLO cần phương pháp và dữ liệu vận hành phù hợp.
+**3. Is `await().atMost(10s)` a 10-second SLA?** No. It is a test wait bound; defining an SLO requires operational methodology and production data.
 
-**4. Vì sao nên dùng correlation ID?** Để đo từ stimulus tới event và side effect **của cùng một luồng**, tránh PASS nhờ dữ liệu/event khác.
+**4. Why use a correlation ID?** To measure from stimulus to event and side effects **for the exact same flow**, avoiding passes caused by unrelated data/events.
 
-**5. Vì sao không dùng correlation ID làm tag Micrometer?** Vì số lượng giá trị gần như vô hạn gây high cardinality; hãy để ID trong log/trace và dùng tag có tập giá trị hữu hạn.
+**5. Why avoid using correlation ID as a Micrometer tag?** Because virtually unbounded values cause high cardinality; keep IDs in logs/traces and use tags with bounded value sets.
 
-**6. Nếu `verify()` PASS nhưng listener chậm thì sao?** Mô hình phụ thuộc hợp lệ theo quy tắc, còn latency là vấn đề runtime; cần phép đo sự kiện, handler, DB và test/performance observability phù hợp.
+**6. What if `verify()` PASSES while the listener is slow?** The dependency model obeys architectural rules, whereas latency is a runtime concern; add event, handler, DB measurements and appropriate performance observability.
 
-**7. Làm sao tránh flaky test với listener bất đồng bộ?** Chờ điều kiện có timeout, dữ liệu cô lập, correlation ID riêng, kiểm soát hạ tầng và tránh `Thread.sleep` cố định.
+**7. How do you avoid flaky tests with async listeners?** Use bounded conditional waits, isolated data, unique correlation IDs, controlled infrastructure, and avoid fixed `Thread.sleep`.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Ghi nhận thời gian scenario cần có mốc đo, phạm vi và ngữ nghĩa rõ ràng.** Dùng `System.nanoTime()` để đo elapsed trong cùng JVM, `Clock`/`Instant` cho timestamp nghiệp vụ, và `Duration` để biểu diễn đơn vị. Với **`@ApplicationModuleTest`**, **`Scenario`** hoặc **`@RecordApplicationEvents`**, chỉ kết luận event đã được quan sát; muốn đo đến **listener hoàn thành**, phải có integration test chờ side effect sau commit. Phân biệt handler duration, time to event, time to invoice và publication completion; dùng correlation ID để tránh nhầm stimulus. Khi cần tổng hợp, dùng Micrometer `Timer` với tags ít giá trị. Cuối cùng, kết hợp **`ApplicationModules.verify()`** với test event, database và CI quality gate để bảo vệ cả **ranh giới kiến trúc** lẫn **hành vi**, không biến một phép đo thời gian đơn lẻ thành khẳng định thiếu căn cứ về hiệu năng sản xuất.
+**Recording scenario timing requires clear milestones, scope, and semantics.** Use `System.nanoTime()` for intra-JVM elapsed durations, `Clock`/`Instant` for business timestamps, and `Duration` for explicit units. With **`@ApplicationModuleTest`**, **`Scenario`**, or **`@RecordApplicationEvents`**, only conclude that an event was observed; to measure through **listener completion**, write integration tests awaiting post-commit side effects. Separate handler duration, time to event, time to invoice, and publication completion; use correlation IDs to prevent cross-stimulus confusion. When aggregating, use Micrometer `Timer` with low-cardinality tags. Finally, combine **`ApplicationModules.verify()`** with event, database, and CI quality gates to protect both **architectural boundaries** and **behavior**, without turning a single timing reading into an unfounded claim about production performance.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

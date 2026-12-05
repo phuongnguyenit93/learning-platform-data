@@ -1,14 +1,14 @@
-# Thiết kế tenant theo database hoặc theo mô hình dữ liệu
+# Designing Multi-Tenancy by Database or by Data Model
 
-Khi xây dựng ứng dụng nhiều tenant với Spring Data Neo4j (SDN), có hai hướng phổ biến để phân vùng dữ liệu: cấp một Neo4j database riêng cho mỗi tenant, hoặc dùng chung một database và gắn khóa tenant vào dữ liệu graph. Lựa chọn này ảnh hưởng đến mức độ cô lập dữ liệu, cách định tuyến truy vấn, transaction, schema migration, backup, chi phí vận hành và khả năng mở rộng.
+When building a multi-tenant application with Spring Data Neo4j (SDN), there are two common ways to partition data: assigning a dedicated Neo4j database per tenant, or sharing a single database and attaching a tenant key to the graph data. This choice affects data isolation, query routing, transactions, schema migrations, backups, operational overhead, and scalability.
 
-SDN hỗ trợ chọn database tĩnh hoặc động, nhưng không tự cung cấp một cơ chế multi-tenancy hoàn chỉnh. Ứng dụng vẫn phải xác định tenant đáng tin cậy, ánh xạ tenant sang database hoặc tenant key, bảo đảm mọi truy vấn tuân theo phạm vi đó và quản lý vòng đời database/schema.
+SDN supports static or dynamic database selection, but it does not provide a complete multi-tenancy framework out of the box. The application must still reliably identify the tenant, map the tenant to a database or tenant key, ensure every query respects that scope, and manage the database/schema lifecycle.
 
-## 1. Hai cách phân vùng dữ liệu chính
+## 1. Two Primary Data Partitioning Approaches
 
-Giả sử nền tảng quản lý dự án có nhiều khách hàng. Mỗi tenant sở hữu Person, Team, Project và các relationship giữa chúng.
+Suppose a project management platform has multiple customers. Each tenant owns Person, Team, Project, and the relationships between them.
 
-**Database-per-tenant** tạo một standard database riêng cho từng tenant:
+**Database-per-tenant** creates a dedicated standard database for each tenant:
 
 ~~~text
 Neo4j DBMS
@@ -20,9 +20,9 @@ Neo4j DBMS
         +-- Person, Team, Project
 ~~~
 
-Mỗi database chứa graph riêng. Cùng một label hoặc relationship type có thể được dùng lại trong nhiều database mà không trộn dữ liệu.
+Each database holds its own graph. The same label or relationship type can be reused across multiple databases without mixing data.
 
-**Shared database với tenant key** đặt dữ liệu của nhiều tenant trong cùng một graph, đồng thời gắn tenantId lên node và relationship thuộc tenant:
+**Shared database with a tenant key** places multiple tenants' data in the same graph while attaching `tenantId` to tenant-owned nodes and relationships:
 
 ~~~text
 Neo4j database: application
@@ -32,66 +32,66 @@ Neo4j database: application
   +-- Team   {tenantId: "beta", ...}
 ~~~
 
-Các truy vấn phải lọc theo tenantId để chỉ đọc hoặc thay đổi phần graph thuộc tenant hiện tại.
+Queries must filter by `tenantId` to read or modify only the subgraph belonging to the current tenant.
 
-Hai hướng này không phải lựa chọn về cách đặt tên database đơn thuần. Chúng xác định ranh giới dữ liệu và cách ứng dụng chứng minh một truy vấn chỉ được phép truy cập đúng tenant.
+These two approaches are not merely naming conventions for databases. They define the data boundary and how the application proves a query is only permitted to access the right tenant.
 
-## 2. So sánh database-per-tenant và shared database
+## 2. Comparing Database-per-Tenant and Shared Database
 
-| Tiêu chí | Database-per-tenant | Shared database + tenant key |
+| Criterion | Database-per-tenant | Shared database + tenant key |
 | --- | --- | --- |
-| Cô lập dữ liệu | Ranh giới database rõ ràng | Phụ thuộc tenant key và mọi truy vấn |
-| Định tuyến trong SDN | Chọn database theo tenant | Chọn tenantId cho query |
-| Schema/index/constraint | Quản lý trên từng database | Quản lý một schema chung |
-| Backup/restore một tenant | Có thể thao tác theo database | Thường cần quy trình trích xuất hoặc phục hồi theo tenant |
-| Truy vấn xuyên tenant | Phải truy vấn từng database hoặc có kiến trúc tổng hợp riêng | Có thể truy vấn một graph, nhưng phải được cấp quyền rõ ràng |
-| Transaction | Mỗi transaction thuộc một database | Một transaction có thể cập nhật nhiều tenant trong cùng database nếu nghiệp vụ cho phép |
-| Chi phí vận hành | Tăng theo số database và vòng đời tenant | Ít database hơn, schema chung dễ quản lý hơn |
-| Nguy cơ truy vấn sai tenant | Định tuyến nhầm database | Quên tenant predicate hoặc tạo relationship sai tenant |
-| Tenant có tải rất khác nhau | Dễ tách tenant lớn sang database riêng | Có thể xuất hiện noisy neighbor trong cùng database |
-| Tùy biến schema theo tenant | Có thể nhưng làm tăng độ phức tạp migration | Khó duy trì nếu mỗi tenant cần schema khác nhau |
+| Data isolation | Clear database boundary | Relies on the tenant key and every query |
+| Routing in SDN | Select database per tenant | Pass `tenantId` to queries |
+| Schema/indexes/constraints | Managed per database | Managed as one shared schema |
+| Backup/restore for a single tenant | Can operate at the database level | Typically requires per-tenant extraction or restore workflows |
+| Cross-tenant queries | Must query each database or build a separate aggregation architecture | Can query one graph, but requires explicit authorization |
+| Transactions | Each transaction belongs to one database | One transaction can update multiple tenants in the same database if business rules allow |
+| Operational cost | Scales with the number of databases and tenant lifecycle | Fewer databases, shared schema is easier to manage |
+| Risk of querying the wrong tenant | Routing to the wrong database | Missing tenant predicate or creating cross-tenant relationships |
+| Tenants with vastly different workloads | Easy to move large tenants to dedicated databases | Noisy neighbor issues may arise in the same database |
+| Per-tenant schema customization | Possible, but increases migration complexity | Hard to maintain if each tenant requires a different schema |
 
-Database riêng tạo ranh giới graph ở cấp database. Shared database tận dụng chung tài nguyên và schema nhưng yêu cầu kỷ luật tenant filtering ở mọi đường truy cập dữ liệu.
+A separate database establishes a graph boundary at the database level. A shared database shares resources and schema, but requires strict tenant filtering discipline across every data access path.
 
-Không có lựa chọn tốt nhất cho mọi ứng dụng. Hãy dựa trên yêu cầu cô lập, quy mô tenant, workload và khả năng vận hành database.
+Neither option is universally best for every application. Base your decision on isolation requirements, tenant scale, workload profile, and database operational capacity.
 
-## 3. Khi nào nên chọn database-per-tenant?
+## 3. When to Choose Database-per-Tenant?
 
-Database riêng phù hợp khi tenant cần mức cô lập dữ liệu cao, có chính sách lưu trữ hoặc backup riêng, có workload lớn hoặc có yêu cầu vận hành khác biệt.
+Dedicated databases fit when tenants require strong data isolation, independent retention or backup policies, heavy workloads, or distinct operational requirements.
 
-Các trường hợp thường phù hợp:
+Commonly suitable cases:
 
-- Tenant có yêu cầu hợp đồng hoặc quy định về vị trí và vòng đời dữ liệu.
-- Cần backup, restore, export hoặc xóa dữ liệu của một tenant theo ranh giới rõ.
-- Một số tenant có dữ liệu hoặc lưu lượng lớn hơn nhiều tenant còn lại.
-- Cần triển khai migration hoặc bảo trì theo từng tenant.
-- Cần giới hạn quyền truy cập ở cấp database bằng vai trò và quyền Neo4j.
+- Tenants have contractual or regulatory requirements regarding data placement and lifecycle.
+- You need to back up, restore, export, or delete a single tenant's data along a clear boundary.
+- A few tenants have much larger data volumes or traffic than the rest.
+- You need to roll out migrations or maintenance per tenant.
+- You need to enforce access boundaries at the database level using Neo4j roles and privileges.
 
-Tách database không tự động bảo đảm an toàn nếu ứng dụng dùng một tài khoản Neo4j có quyền truy cập mọi database và định tuyến tenant không được kiểm soát. Hãy kết hợp database boundary với xác thực, phân quyền và nguyên tắc least privilege.
+Separating databases does not automatically guarantee safety if the application uses a single Neo4j account with access to every database and tenant routing is unchecked. Combine database boundaries with authentication, authorization, and the principle of least privilege.
 
-Mô hình này cũng có chi phí: provisioning database, chạy migration cho từng database, theo dõi trạng thái, backup, restore, giới hạn số database và xử lý tenant bị ngừng hoạt động. Khi số tenant tăng nhanh, công việc vận hành có thể trở thành phần khó nhất.
+This model also carries operational overhead: database provisioning, running migrations for each database, health monitoring, backups, restores, database count limits, and offboarding inactive tenants. As tenant count grows rapidly, operations can become the hardest part.
 
-## 4. Khi nào nên chọn shared database với tenant key?
+## 4. When to Choose a Shared Database with a Tenant Key?
 
-Shared database phù hợp khi số tenant lớn, mỗi tenant có dữ liệu vừa phải, phần lớn tenant dùng chung một mô hình domain và ứng dụng cần tận dụng chung schema/index.
+A shared database fits when there are many tenants, each tenant has moderate data volume, most tenants share the same domain model, and the application benefits from sharing schemas and indexes.
 
-Các trường hợp thường phù hợp:
+Commonly suitable cases:
 
-- Có nhiều tenant nhỏ hoặc vừa với workload tương đối đồng đều.
-- Không cần backup/restore độc lập ở cấp database cho từng tenant.
-- Các tenant dùng chung entity model và quy tắc truy vấn.
-- Muốn giảm số lượng database cần provision và migrate.
-- Có thể áp dụng tenant scoping nhất quán ở service, repository và custom Cypher.
+- Many small or medium-sized tenants with relatively uniform workloads.
+- No requirement for independent database-level backup/restore per tenant.
+- Tenants share the same entity model and query rules.
+- You want to minimize the number of databases to provision and migrate.
+- Consistent tenant scoping can be enforced across services, repositories, and custom Cypher.
 
-Điểm khó nhất là bảo đảm mọi truy vấn đều có tenant predicate. SDN không tự thêm tenantId vào tất cả repository query hoặc Cypher tùy chỉnh chỉ vì ứng dụng có khái niệm tenant. Một method quên điều kiện tenant có thể đọc hoặc sửa dữ liệu của tenant khác.
+The hardest part is ensuring every query includes the tenant predicate. SDN does not automatically inject `tenantId` into all repository queries or custom Cypher just because the application has a tenant concept. A single method missing a tenant filter can read or modify another tenant's data.
 
-Tenant key là cơ chế phân vùng dữ liệu ở tầng mô hình và ứng dụng. Nó không tương đương với database-level access control. Cần kiểm thử tenant isolation như một yêu cầu bảo mật.
+A tenant key is a data partitioning mechanism at the model and application layer. It is not equivalent to database-level access control. Test tenant isolation as a security requirement.
 
-## 5. Thiết kế tenant key trong graph dùng chung
+## 5. Designing a Tenant Key in a Shared Graph
 
-Với shared database, mọi node thuộc tenant nên có tenantId. Các property định danh nghiệp vụ thường cần kết hợp tenantId để tạo khóa duy nhất trong phạm vi tenant.
+In a shared database, every tenant-owned node should carry `tenantId`. Business identifier properties typically need to be combined with `tenantId` to form a unique key within the tenant scope.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 CREATE CONSTRAINT person_tenant_business_id_unique IF NOT EXISTS
@@ -103,9 +103,9 @@ FOR (team:Team)
 REQUIRE (team.tenantId, team.businessId) IS UNIQUE;
 ~~~
 
-Constraint bảo đảm tổ hợp tenantId và businessId là duy nhất. Nó không có nghĩa businessId phải duy nhất trên toàn database. Trong SDN, property được ánh xạ bằng @Id vẫn cần định danh entity duy nhất trong database; đừng mặc định composite constraint trên tenantId/businessId tự trở thành composite @Id. Một cách rõ ràng là giữ id kỹ thuật duy nhất cho @Id và dùng businessId làm khóa nghiệp vụ trong phạm vi tenant. Lưu ý uniqueness constraint không tự buộc mọi node phải có đủ cả hai property; ứng dụng cần validate dữ liệu và cân nhắc key/existence constraint nếu edition và phiên bản Neo4j hỗ trợ.
+The constraint guarantees that the combination of `tenantId` and `businessId` is unique. It does not mean `businessId` must be unique across the entire database. In SDN, the property mapped with `@Id` still needs to uniquely identify the entity in the database; do not assume a composite constraint on `tenantId`/`businessId` automatically acts as a composite `@Id`. A clear pattern is to keep a unique technical `id` for `@Id` and use `businessId` as the tenant-scoped business key. Note that a uniqueness constraint alone does not force every node to possess both properties; the application must validate input and consider key/existence constraints if supported by the Neo4j edition and version.
 
-Ví dụ entity có ID kỹ thuật và business ID theo tenant:
+Example entity with a technical ID and a tenant-scoped business ID:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -114,14 +114,14 @@ import org.springframework.data.neo4j.core.schema.Node;
 @Node("Person")
 public class Person {
     @Id
-    private String id; // ID duy nhất trong database
+    private String id; // Unique ID within the database
 
     private String tenantId;
     private String businessId;
 }
 ~~~
 
-Relationship thuộc tenant cũng nên được tạo theo quy tắc tenant nhất quán. Có thể lưu tenantId trên relationship để dễ kiểm tra và lọc:
+Tenant-owned relationships should also be created according to consistent tenant rules. You can store `tenantId` on relationships for easier auditing and filtering:
 
 ~~~cypher
 MATCH (person:Person {
@@ -139,15 +139,15 @@ ON CREATE SET membership.joinedAt = datetime()
 RETURN person, membership, team
 ~~~
 
-Cả hai đầu relationship và relationship property đều được ràng buộc với tenant hiện tại. Điều này giảm nguy cơ tạo edge nối node thuộc hai tenant khác nhau.
+Both endpoints of the relationship and the relationship property are bound to the current tenant. This reduces the risk of creating an edge connecting nodes from two different tenants.
 
-Nếu graph có node dùng chung toàn hệ thống như danh mục tham chiếu, hãy mô hình hóa chúng thành nhóm dữ liệu global rõ ràng. Đừng coi một node global là node của tenant đầu tiên tạo ra nó rồi cho các tenant khác liên kết tùy ý.
+If the graph contains system-wide shared nodes such as reference catalogs, model them explicitly as a global data group. Do not treat a global node as belonging to the first tenant that created it and then let other tenants link to it arbitrarily.
 
-## 6. Tenant predicate phải có mặt trong truy vấn
+## 6. Tenant Predicates Must Be Present in Queries
 
-Mỗi truy vấn đọc hoặc ghi dữ liệu tenant cần lấy tenantId từ ngữ cảnh đã xác thực và đưa nó vào điều kiện Cypher.
+Every query that reads or writes tenant data must take `tenantId` from the authenticated context and include it in the Cypher predicates.
 
-Ví dụ truy vấn một Person và các Team liên quan:
+Example querying a `Person` and related `Team` nodes:
 
 ~~~cypher
 MATCH (person:Person {
@@ -162,7 +162,7 @@ MATCH (person)-[membership:MEMBER_OF {
 RETURN person, membership, team
 ~~~
 
-Với repository method:
+With a repository method:
 
 ~~~java
 import java.util.Optional;
@@ -187,24 +187,24 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-TenantId phải được lấy từ principal hoặc tenant context đã được server xác minh. Không tin một tenantId do client gửi trong query string hoặc request body nếu chưa kiểm tra người dùng có quyền truy cập tenant đó.
+`tenantId` must be obtained from a server-verified principal or tenant context. Do not trust a `tenantId` sent by the client in a query string or request body without checking whether the user has permission to access that tenant.
 
-Các quy tắc cần áp dụng nhất quán:
+Rules to apply consistently:
 
-1. Lọc tenant trên node bắt đầu và mọi node tenant-owned được trả về.
-2. Lọc tenant trên relationship nếu relationship mang tenant key.
-3. Khi tạo edge, xác nhận hai đầu thuộc cùng tenant hoặc thuộc một quan hệ global được cho phép.
-4. Dùng tenant key trong MERGE để tránh ghép nhầm node có cùng business ID ở tenant khác.
-5. Kiểm tra mọi custom @Query, Cypher-DSL và Neo4jClient query; không chỉ derived repository method.
-6. Không cho phép client tự chọn tenant bằng cách thay đổi một tham số không được authorization kiểm tra.
+1. Filter by tenant on the starting node and on every returned tenant-owned node.
+2. Filter by tenant on relationships if relationships carry the tenant key.
+3. When creating edges, verify both endpoints belong to the same tenant or to an allowed global relation.
+4. Include the tenant key in `MERGE` to avoid matching a node with the same business ID in another tenant.
+5. Audit every custom `@Query`, Cypher-DSL, and `Neo4jClient` query, not just derived repository methods.
+6. Never allow clients to select a tenant by altering an unchecked parameter.
 
-Một base service hoặc repository fragment có thể giúp chuẩn hóa cách truyền tenantId, nhưng không thay thế việc review và kiểm thử từng truy vấn.
+A base service or repository fragment can help standardize passing `tenantId`, but it does not replace reviewing and testing individual queries.
 
-## 7. Index và constraint cho shared database
+## 7. Indexes and Constraints for a Shared Database
 
-Trong shared database, truy vấn thường lọc tenantId cùng business key hoặc trạng thái. Hãy thiết kế index theo đúng query pattern.
+In a shared database, queries commonly filter by `tenantId` together with a business key or status. Design indexes to match actual query patterns.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 CREATE RANGE INDEX person_tenant_status IF NOT EXISTS
@@ -216,13 +216,13 @@ FOR (team:Team)
 ON (team.tenantId, team.slug);
 ~~~
 
-Composite uniqueness constraint trên tenantId và businessId đã có backing index để bảo vệ uniqueness và hỗ trợ lookup theo tổ hợp đó. Không tạo thêm một index trùng mục đích mà chưa kiểm tra execution plan.
+A composite uniqueness constraint on `tenantId` and `businessId` already has a backing index to enforce uniqueness and support lookups on that combination. Do not create an extra duplicate index for the same purpose without inspecting the execution plan.
 
-Trong database-per-tenant, mỗi database có schema/index riêng. Các constraint và index phải được tạo trong từng database; tạo schema ở database tenant_alpha không tự áp dụng sang tenant_beta.
+In database-per-tenant, each database has its own schema/indexes. Constraints and indexes must be created inside each database; creating schema in `tenant_alpha` does not automatically apply it to `tenant_beta`.
 
-## 8. Chọn database tĩnh trong Spring Data Neo4j
+## 8. Static Database Selection in Spring Data Neo4j
 
-Nếu toàn bộ ứng dụng chỉ dùng một database, cấu hình tĩnh là cách đơn giản nhất:
+If the entire application uses only one database, static configuration is the simplest approach:
 
 ~~~yaml
 spring:
@@ -231,17 +231,17 @@ spring:
       database: application
 ~~~
 
-Với cấu hình này, repository, Neo4jTemplate và Neo4jClient được SDN cấu hình để dùng database application.
+With this configuration, repositories, `Neo4jTemplate`, and `Neo4jClient` are configured by SDN to use the `application` database.
 
-Cấu hình tĩnh phù hợp với ứng dụng đơn tenant hoặc một deployment chỉ phục vụ một tenant/database. Nó không tự định tuyến các request của nhiều tenant tới các database khác nhau.
+Static configuration fits single-tenant applications or deployments serving only one tenant/database. It does not automatically route requests from multiple tenants to different databases.
 
-SDN không tạo database cho ứng dụng. Database phải được provision trước bằng lệnh quản trị, migration tool hoặc quy trình vận hành phù hợp.
+SDN does not create databases for the application. Databases must be provisioned beforehand via administrative commands, migration tools, or appropriate operational workflows.
 
-## 9. Định tuyến database động bằng DatabaseSelectionProvider
+## 9. Dynamic Database Routing with DatabaseSelectionProvider
 
-Với database-per-tenant, SDN cho phép cung cấp bean DatabaseSelectionProvider. Provider được hỏi trước mỗi lần repository hoặc template tương tác với Neo4j và trả về DatabaseSelection cho database cần dùng.
+With database-per-tenant, SDN lets you provide a `DatabaseSelectionProvider` bean. The provider is consulted before each repository or template interaction with Neo4j and returns a `DatabaseSelection` for the database to use.
 
-Ứng dụng cần một tenant context và một registry server-side ánh xạ tenant ID sang database name:
+The application needs a tenant context and a server-side registry mapping tenant IDs to database names:
 
 ~~~java
 public interface TenantContext {
@@ -253,9 +253,9 @@ public interface TenantDatabaseRegistry {
 }
 ~~~
 
-Hai interface trên là thành phần do ứng dụng định nghĩa. Registry nên lấy từ cấu hình hoặc metadata quản trị được kiểm soát, không ghép tên database trực tiếp từ chuỗi tenant do client gửi.
+Both interfaces above are application-defined components. The registry should load from controlled configuration or administrative metadata rather than concatenating database names directly from client-supplied tenant strings.
 
-Bean provider imperative:
+Imperative provider bean:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -280,15 +280,15 @@ public class TenantDatabaseConfiguration {
 }
 ~~~
 
-Provider trả về database name đã được registry xác nhận. Nếu tenant không tồn tại hoặc không có database mapping, hãy ném lỗi và từ chối request. Không trả DatabaseSelection.undecided() như một fallback cho request tenant-specific, vì giá trị này có nghĩa là để server chọn default database và có thể khiến dữ liệu đi nhầm nơi.
+The provider returns a database name validated by the registry. If the tenant does not exist or has no database mapping, throw an error and reject the request. Do not return `DatabaseSelection.undecided()` as a fallback for tenant-specific requests, as this tells the server to pick the default database and can send data to the wrong place.
 
-Khi dùng Spring Boot, bean DatabaseSelectionProvider được SDN sử dụng cho hạ tầng repository/client/transaction tương ứng. Nếu tự cấu hình Neo4jClient và Neo4jTransactionManager, truyền cùng một provider instance cho cả hai để chúng chọn cùng database.
+When using Spring Boot, the `DatabaseSelectionProvider` bean is used by SDN for the corresponding repository/client/transaction infrastructure. If configuring `Neo4jClient` and `Neo4jTransactionManager` manually, pass the same provider instance to both so they select the same database.
 
-## 10. Định tuyến trong ứng dụng reactive
+## 10. Routing in Reactive Applications
 
-Reactive application cần ReactiveDatabaseSelectionProvider. Không dựa vào ThreadLocal để tìm tenant vì một reactive request có thể chuyển thread trong quá trình xử lý.
+Reactive applications require `ReactiveDatabaseSelectionProvider`. Do not rely on `ThreadLocal` to look up the tenant because a reactive request can switch threads during execution.
 
-Ví dụ định nghĩa một abstraction đọc tenant từ Reactor Context hoặc reactive security context:
+Example defining an abstraction that reads the tenant from the Reactor Context or reactive security context:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -298,7 +298,7 @@ public interface ReactiveTenantContext {
 }
 ~~~
 
-Provider reactive:
+Reactive provider:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -321,23 +321,23 @@ public class ReactiveTenantDatabaseConfiguration {
 }
 ~~~
 
-ReactiveTenantContext là abstraction của ứng dụng; implementation có thể đọc tenant đã xác thực từ ReactiveSecurityContextHolder hoặc Reactor Context. Nếu không có tenant context, publisher nên phát lỗi thay vì trả empty Mono để chọn default database.
+`ReactiveTenantContext` is an application abstraction; its implementation can read the authenticated tenant from `ReactiveSecurityContextHolder` or the Reactor Context. If no tenant context is present, the publisher should emit an error instead of returning an empty `Mono` that selects the default database.
 
-Trong cấu hình reactive thủ công, dùng cùng ReactiveDatabaseSelectionProvider instance cho ReactiveNeo4jClient và ReactiveNeo4jTransactionManager. Điều này giữ database selection nhất quán trong managed transaction.
+In manual reactive configuration, pass the same `ReactiveDatabaseSelectionProvider` instance to `ReactiveNeo4jClient` and `ReactiveNeo4jTransactionManager`. This keeps database selection consistent inside managed transactions.
 
-## 11. Giữ tenant ổn định trong một transaction
+## 11. Keeping the Tenant Stable Within a Transaction
 
-DatabaseSelectionProvider được hỏi trước các lần tương tác repository/template. Vì vậy, provider có thể trả database khác nhau ở các interaction khác nhau nếu tenant context thay đổi. SDN kiểm tra database được chọn trong managed transaction và có thể báo lỗi nếu một thao tác cố dùng database khác trong transaction hiện tại.
+`DatabaseSelectionProvider` is consulted prior to repository/template interactions. Therefore, the provider could return different databases across different interactions if the tenant context changes. SDN checks the selected database within a managed transaction and can raise an error if an operation attempts to use a different database inside the current transaction.
 
-Không thay đổi tenant context giữa một transaction. Một service method không nên đọc entity từ database tenant_alpha rồi ghi entity đó vào tenant_beta chỉ bằng cách thay đổi tenant context trước lệnh save.
+Do not change the tenant context mid-transaction. A service method should not read an entity from `tenant_alpha` and write that entity to `tenant_beta` simply by changing the tenant context before calling `save`.
 
-Một request tenant-specific nên có tenant identity bất biến từ lúc xác thực đến khi kết thúc nghiệp vụ. Nếu một tác vụ quản trị cần thao tác nhiều tenant, hãy tách thành các đơn vị công việc rõ ràng, mỗi đơn vị dùng một transaction/database tương ứng.
+A tenant-specific request should have an immutable tenant identity from authentication through business completion. If an administrative task must operate across multiple tenants, split it into explicit units of work, each using its own corresponding transaction/database.
 
-Entity được tải từ database này không nên được giữ lại rồi tái sử dụng trong một thao tác persistence ở database khác. Hai database có thể chứa node cùng label và cùng business ID nhưng chúng là hai graph khác nhau.
+An entity loaded from one database should not be retained and reused in a persistence operation on another database. Two databases can contain nodes with the same label and business ID, yet they belong to two completely separate graphs.
 
-## 12. Chọn database tường minh với Neo4jClient
+## 12. Explicit Database Selection with Neo4jClient
 
-Neo4jClient cho phép chỉ định database trực tiếp trên query:
+`Neo4jClient` lets you specify a database directly on a query:
 
 ~~~java
 var result = neo4jClient
@@ -347,75 +347,75 @@ var result = neo4jClient
     .all();
 ~~~
 
-Đây là lựa chọn cho một thao tác có database đích đã được xác định rõ. databaseName vẫn phải được lấy từ registry/authorization phía server, không lấy trực tiếp từ input tùy ý.
+This is an option for an operation whose target database is explicitly determined. `databaseName` must still come from a server-side registry/authorization check, never directly from arbitrary input.
 
-Nếu query chạy trong Spring-managed transaction, database được chỉ định phải khớp database mà transaction manager đã chọn. Không dùng .in(...) để chuyển database giữa chừng trong cùng transaction. Với các truy vấn thuộc tenant hiện tại, dynamic provider thường giúp repository, template và client dùng cùng quy tắc định tuyến.
+If the query runs inside a Spring-managed transaction, the specified database must match the database selected by the transaction manager. Do not use `.in(...)` to switch databases mid-way within the same transaction. For queries belonging to the current tenant, a dynamic provider normally keeps repositories, templates, and clients aligned on the same routing rule.
 
-Nếu dùng Neo4j Java Driver trực tiếp, session không tự động biết tenant mapping của SDN. Ứng dụng phải chọn database rõ ràng khi tạo session, đồng thời tự xử lý transaction và resource lifecycle phù hợp.
+If using the Neo4j Java Driver directly, sessions do not automatically know about SDN's tenant mapping. The application must explicitly select the database when creating the session and handle transaction and resource lifecycles appropriately.
 
-## 13. Giới hạn transaction khi dùng nhiều database
+## 13. Transaction Boundaries When Using Multiple Databases
 
-Một transaction Neo4j thuộc về một database. Không thể dùng một transaction thông thường để cập nhật nguyên tử hai standard database khác nhau.
+One Neo4j transaction belongs to one database. You cannot use a regular transaction to atomically update two different standard databases.
 
-Ví dụ, nếu chuyển dữ liệu từ tenant_alpha sang tenant_beta, không thể giả định một method @Transactional duy nhất sẽ commit hoặc rollback cả hai database như một graph duy nhất.
+For example, when moving data from `tenant_alpha` to `tenant_beta`, you cannot assume a single `@Transactional` method will commit or roll back both databases as one unified graph.
 
-Các cách xử lý thường gặp:
+Common handling approaches:
 
-- Chia thao tác thành hai transaction độc lập và thiết kế trạng thái trung gian.
-- Dùng saga hoặc workflow có bước bù trừ nếu một phía thất bại.
-- Ghi outbox/event trong database nguồn rồi xử lý database đích theo cơ chế retry.
-- Nếu dữ liệu cần truy vấn và cập nhật nguyên tử thường xuyên, xem lại liệu chúng có nên nằm trong cùng database hoặc cùng mô hình tenant key hay không.
+- Split the operation into two independent transactions and design intermediate states.
+- Use a saga or workflow with compensating steps if one side fails.
+- Write an outbox/event in the source database and process the target database with retry mechanics.
+- If data frequently needs atomic cross-tenant querying and updating, reconsider whether it belongs in the same database or the same tenant-key model.
 
-Đừng thiết kế một nghiệp vụ thường xuyên cần transaction xuyên tenant rồi mới phát hiện database-per-tenant không đáp ứng được ranh giới nguyên tử đó.
+Do not design business logic that routinely depends on cross-tenant transactions only to discover later that database-per-tenant cannot provide that atomic boundary.
 
-## 14. Provisioning, migration và vòng đời tenant database
+## 14. Provisioning, Migrations, and Tenant Database Lifecycle
 
-SDN không tự tạo hoặc xóa database khi tenant được đăng ký. Một quy trình provisioning cần có bước quản trị database và bước chuẩn bị schema.
+SDN does not automatically create or drop databases when tenants are registered. A provisioning pipeline needs both a database administration step and a schema preparation step.
 
-Ví dụ lệnh quản trị tạo database:
+Example administration command to create a database:
 
 ~~~cypher
 CREATE DATABASE tenant_alpha IF NOT EXISTS
 ~~~
 
-Lệnh này là lệnh quản trị DBMS và cần quyền phù hợp; không phải repository query thông thường. Việc tạo database cần được thực hiện bởi provisioning service hoặc migration/operations pipeline có kiểm soát.
+This is a DBMS administration command requiring appropriate privileges; it is not a normal repository query. Database creation should be executed by a provisioning service or a controlled migration/operations pipeline.
 
-Một vòng đời tenant có thể gồm:
+A tenant lifecycle may include:
 
-1. Tạo tenant record trong hệ thống quản trị.
-2. Cấp database name từ registry nội bộ.
-3. Tạo database bằng tài khoản có quyền quản trị.
-4. Chạy schema migration để tạo constraint, index và dữ liệu khởi tạo.
-5. Xác minh database online và schema ở đúng version.
-6. Đánh dấu tenant sẵn sàng để nhận request.
-7. Khi ngừng tenant, khóa truy cập, backup/export theo chính sách rồi mới xóa database nếu được phép.
+1. Create the tenant record in the management system.
+2. Allocate a database name from the internal registry.
+3. Create the database using an account with administrative privileges.
+4. Run schema migrations to create constraints, indexes, and seed data.
+5. Verify the database is online and the schema is at the expected version.
+6. Mark the tenant ready to receive requests.
+7. When offboarding a tenant, lock access, back up/export per policy, and only then drop the database if permitted.
 
-Với database-per-tenant, migration phải chạy cho tất cả database đang hoạt động. Theo dõi schema version từng tenant để phát hiện tenant bị bỏ sót hoặc migration thất bại giữa chừng.
+With database-per-tenant, migrations must run against every active database. Track schema versions per tenant to detect skipped tenants or partially failed migrations.
 
-Với shared database, schema migration chạy một lần cho graph chung, nhưng thay đổi property hoặc tenant data có thể cần backfill trên toàn bộ tenant. Cần đo quy mô dữ liệu và lập kế hoạch migration theo batch.
+With a shared database, schema migrations run once for the shared graph, though property or tenant data changes may require backfills across all tenants. Measure data volume and plan batched migrations.
 
-## 15. Backup, restore và vận hành
+## 15. Backup, Restore, and Operations
 
-Database-per-tenant giúp chọn một database làm đơn vị backup/restore hoặc export. Điều này hữu ích khi tenant yêu cầu khôi phục riêng, nhưng vận hành phải theo dõi nhiều database và xác minh từng database có backup hợp lệ.
+Database-per-tenant makes a single database the unit of backup/restore or export. This helps when a tenant requests an isolated restore, though operations must monitor many databases and verify that each has valid backups.
 
-Shared database thường đơn giản hơn ở cấp DBMS, nhưng phục hồi một tenant riêng khó hơn vì dữ liệu nằm chung graph. Có thể cần export theo tenant key, phục hồi sang database tạm rồi trích xuất graph, hoặc dùng quy trình application-level restore đã được kiểm thử.
+A shared database is usually simpler at the DBMS level, but restoring a single tenant is harder because data shares one graph. You may need to export by tenant key, restore into a temporary database and extract the subgraph, or use a tested application-level restore procedure.
 
-Theo dõi các chỉ số:
+Metrics to monitor:
 
-- Số database đang hoạt động và giới hạn theo edition/cấu hình.
-- Trạng thái online/offline và schema version của từng tenant database.
-- Dung lượng, transaction rate, query latency và lỗi theo tenant.
-- Tỷ lệ query shared database thiếu tenant predicate qua review/test hoặc instrumentation.
-- Thời gian provisioning, migration, backup và restore.
-- Tenant có workload lớn gây noisy neighbor.
+- Active database count and limits by edition/configuration.
+- Online/offline status and schema version of each tenant database.
+- Storage size, transaction rate, query latency, and errors per tenant.
+- Rate of shared-database queries missing a tenant predicate via reviews/tests or instrumentation.
+- Duration of provisioning, migrations, backups, and restores.
+- Tenants with heavy workloads causing noisy neighbor effects.
 
-Đối với shared database, log và metric cần gắn tenant ID đã được làm sạch để tìm tenant gây tải cao. Không ghi dữ liệu cá nhân hoặc toàn bộ graph payload vào log chỉ để theo dõi tenant.
+For a shared database, logs and metrics should include a sanitized tenant ID to identify heavy tenants. Do not log personal data or full graph payloads merely for tenant tracking.
 
-## 16. Hybrid model: tenant lớn có database riêng
+## 16. Hybrid Model: Large Tenants with Dedicated Databases
 
-Một hệ thống có thể dùng shared database cho phần lớn tenant nhỏ và cấp database riêng cho tenant lớn hoặc có yêu cầu cô lập cao.
+A system can use a shared database for most small tenants while assigning dedicated databases to large tenants or those with strict isolation requirements.
 
-Ví dụ:
+Example:
 
 ~~~text
 Tenant registry
@@ -425,117 +425,117 @@ Tenant registry
   +-- delta -> tenant_delta
 ~~~
 
-Ứng dụng vẫn dùng một TenantDatabaseRegistry để ánh xạ tenant sang database. Tuy nhiên, truy vấn và schema cần tương thích với cả hai chế độ. Với tenant trong shared database, mọi query cần tenantId; với tenant database riêng, database đã là partition nhưng entity mapping có thể vẫn dùng cùng model.
+The application still uses a `TenantDatabaseRegistry` to map tenants to databases. However, queries and schemas must work under both modes. For tenants in the shared database, every query requires `tenantId`; for dedicated tenant databases, the database already acts as the partition, though entity mapping can still use the same model.
 
-Hybrid giúp tách tenant lớn mà không cần tạo database riêng cho tất cả. Đổi lại, migration, backup, routing và kiểm thử phải hiểu cả hai chế độ. Chỉ chọn hybrid nếu có quy tắc rõ ràng để phân loại tenant và quy trình chuyển tenant từ shared sang dedicated.
+Hybrid lets you isolate large tenants without creating a dedicated database for everyone. In return, migrations, backups, routing, and testing must understand both modes. Choose hybrid only if you have clear tenant classification rules and a procedure for moving tenants from shared to dedicated.
 
-## 17. Chuyển tenant giữa hai mô hình
+## 17. Migrating a Tenant Between the Two Models
 
-Chuyển một tenant từ shared database sang database riêng cần giữ tính nhất quán trong thời gian cutover.
+Moving a tenant from a shared database to a dedicated database requires preserving consistency during cutover.
 
-Một quy trình tổng quát:
+A general procedure:
 
-1. Tạo database đích và chạy schema migration.
-2. Trích xuất toàn bộ node, relationship và property thuộc tenant từ shared graph.
-3. Import vào database đích, bảo toàn ID và cấu trúc relationship cần thiết.
-4. Đối chiếu số lượng node/relationship, constraint và các truy vấn quan trọng.
-5. Tạm dừng hoặc đồng bộ write trong thời điểm cutover để không mất thay đổi phát sinh.
-6. Cập nhật tenant registry để request mới được định tuyến sang database đích.
-7. Xác minh đọc/ghi trên database mới và theo dõi lỗi.
-8. Chỉ xóa dữ liệu tenant khỏi shared database sau khi hoàn tất đối soát và thời hạn rollback vận hành.
+1. Create the target database and run schema migrations.
+2. Extract all nodes, relationships, and properties belonging to the tenant from the shared graph.
+3. Import them into the target database, preserving required IDs and relationship structures.
+4. Reconcile node/relationship counts, constraints, and critical queries.
+5. Pause or synchronize writes during cutover so no concurrent changes are lost.
+6. Update the tenant registry so new requests route to the target database.
+7. Verify reads/writes on the new database and monitor for errors.
+8. Delete the tenant's data from the shared database only after reconciliation and the operational rollback window complete.
 
-Nếu tenant được chuyển theo chiều ngược lại, cần loại bỏ xung đột khóa bằng tenantId và kiểm tra relationship không nối sang dữ liệu tenant khác. Không chỉ copy node rồi bỏ qua các edge; graph có thể mất ý nghĩa nếu relationship không được chuyển đúng.
+If moving a tenant in the opposite direction, eliminate key collisions using `tenantId` and verify relationships do not point into other tenants' data. Do not copy nodes alone and skip edges; a graph loses meaning if relationships are not transferred accurately.
 
-## 18. Ma trận quyết định
+## 18. Decision Matrix
 
-| Yêu cầu chính | Hướng thường phù hợp |
+| Primary Requirement | Typical Fit |
 | --- | --- |
-| Cô lập database, backup/restore riêng | Database-per-tenant |
-| Nhiều tenant nhỏ, schema giống nhau | Shared database + tenant key |
-| Một số tenant lớn, số còn lại nhỏ | Hybrid |
-| Nghiệp vụ cần transaction xuyên nhiều tenant thường xuyên | Xem xét shared database hoặc thay đổi ranh giới nghiệp vụ |
-| Tenant cần schema thay đổi độc lập | Database-per-tenant, nếu chấp nhận chi phí migration |
-| Muốn giảm số database và công việc provisioning | Shared database |
-| Yêu cầu cô lập hạ tầng rất cao | Cân nhắc DBMS/cluster riêng cho tenant đặc biệt |
+| Database-level isolation, per-tenant backup/restore | Database-per-tenant |
+| Many small tenants, uniform schema | Shared database + tenant key |
+| A few large tenants, most others small | Hybrid |
+| Business logic frequently needs cross-tenant transactions | Consider a shared database or revise business boundaries |
+| Tenants need independent schema changes | Database-per-tenant, if migration overhead is acceptable |
+| Minimize number of databases and provisioning work | Shared database |
+| Very high infrastructure isolation requirements | Consider dedicated DBMS/cluster for special tenants |
 
-Với dữ liệu nhạy cảm hoặc yêu cầu pháp lý nghiêm ngặt, có thể cần database hoặc cluster riêng cùng credential và quyền truy cập riêng. Một database riêng trong cùng DBMS vẫn dùng chung hạ tầng server/cluster.
+For sensitive data or strict regulatory requirements, dedicated databases or clusters with separate credentials and access controls may be necessary. A separate database inside the same DBMS still shares the underlying server/cluster infrastructure.
 
-## 19. Kiểm thử tenant isolation
+## 19. Testing Tenant Isolation
 
-Dù chọn mô hình nào, tenant isolation cần được kiểm thử qua đường truy cập thực tế.
+Regardless of the chosen model, test tenant isolation through actual execution paths.
 
-Với database-per-tenant:
+For database-per-tenant:
 
-1. Tạo hai database test cho hai tenant.
-2. Ghi cùng business ID vào cả hai database.
-3. Xác thực request tenant alpha chỉ đọc/ghi database alpha.
-4. Xác thực tenant beta không thể đọc hoặc sửa graph của alpha.
-5. Kiểm tra provider từ chối tenant không có mapping.
-6. Kiểm tra mọi thao tác trong cùng transaction dùng một database nhất quán.
-7. Kiểm tra custom Neo4jClient query và thao tác Driver không vô tình dùng default database.
+1. Create two test databases for two tenants.
+2. Write the same business ID into both databases.
+3. Verify tenant alpha requests only read/write database alpha.
+4. Verify tenant beta cannot read or modify alpha's graph.
+5. Verify the provider rejects a tenant with no mapping.
+6. Verify all operations in the same transaction consistently use one database.
+7. Verify custom `Neo4jClient` queries and direct Driver operations do not accidentally fall back to the default database.
 
-Với shared database:
+For a shared database:
 
-1. Tạo node và relationship cho hai tenant có cùng business ID.
-2. Xác nhận repository query luôn giới hạn tenantId.
-3. Xác nhận traversal không trả node hoặc relationship thuộc tenant khác.
-4. Kiểm tra create/update/delete và MERGE đều dùng tenant key.
-5. Thử tenantId giả mạo trong request và xác nhận server không chấp nhận.
-6. Kiểm tra custom Cypher, Cypher-DSL và Neo4jClient đều tuân thủ tenant scoping.
+1. Create nodes and relationships for two tenants sharing the same business ID.
+2. Confirm repository queries always constrain `tenantId`.
+3. Confirm traversals never return nodes or relationships belonging to another tenant.
+4. Test create/update/delete and `MERGE` all use the tenant key.
+5. Attempt a forged `tenantId` in a request and confirm the server rejects it.
+6. Verify custom Cypher, Cypher-DSL, and `Neo4jClient` all enforce tenant scoping.
 
-Integration test cần chạy với Neo4j thật hoặc môi trường tương thích. Unit test mock repository không thể chứng minh Cypher thực tế đã lọc đúng tenant.
+Integration tests should run against real Neo4j or a compatible environment. Unit tests mocking repositories cannot prove that generated Cypher actually filters by tenant properly.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dùng tenantId từ request làm database name | Client có thể yêu cầu database ngoài phạm vi được phép | Dùng registry server-side và authorization |
-| Không có tenant context nhưng fallback default DB | Dữ liệu có thể bị đọc/ghi nhầm database | Fail closed với request tenant-specific |
-| Thay tenant giữa transaction | Entity và query có thể trỏ tới database khác nhau | Giữ tenant identity bất biến trong một transaction |
-| Quên tenant predicate trong một custom query | Có thể rò rỉ dữ liệu giữa tenant | Review mọi query và test isolation |
-| MERGE chỉ theo business ID trong shared DB | Có thể ghép node của tenant khác | MERGE theo tenantId và business key |
-| Cho rằng SDN tự tạo database | Tenant mới không có database hoặc schema | Provisioning và migration riêng |
-| Cho rằng transaction bao phủ nhiều database | Một phần nghiệp vụ có thể commit độc lập | Thiết kế saga/outbox hoặc thay đổi data boundary |
-| Dùng ThreadLocal trong reactive provider | Mất tenant context khi đổi thread | Dùng Reactor Context/reactive security |
-| Không migrate mọi tenant database | Tenant có schema version khác nhau | Theo dõi migration status theo tenant |
+| Using `tenantId` from the request as the database name | Clients could request databases outside permitted scope | Use a server-side registry and authorization |
+| Falling back to the default DB when tenant context is missing | Data may be read/written to the wrong database | Fail closed for tenant-specific requests |
+| Switching tenant mid-transaction | Entities and queries may target different databases | Keep tenant identity immutable within a transaction |
+| Omitting the tenant predicate in a custom query | Cross-tenant data leaks | Review every query and test isolation |
+| `MERGE` solely by business ID in a shared DB | May match another tenant's node | `MERGE` on both `tenantId` and business key |
+| Assuming SDN auto-creates databases | New tenants lack databases or schemas | Run separate provisioning and migrations |
+| Assuming a transaction spans multiple databases | Part of the workflow may commit independently | Design a saga/outbox or adjust data boundaries |
+| Using `ThreadLocal` in a reactive provider | Tenant context lost on thread switch | Use Reactor Context / reactive security |
+| Failing to migrate all tenant databases | Tenants end up on different schema versions | Track migration status per tenant |
 
-## 21. Quy trình chọn mô hình cho hệ thống
+## 21. Workflow for Choosing a System Model
 
-1. Xác định số lượng tenant hiện tại và dự kiến trong vài năm.
-2. Ước lượng kích thước graph, read/write rate và độ lệch workload giữa tenant.
-3. Xác định yêu cầu isolation, quyền truy cập, backup, restore và lưu trữ dữ liệu.
-4. Kiểm tra edition, giới hạn database và topology Neo4j có thể triển khai.
-5. Xác định nghiệp vụ có cần transaction hoặc truy vấn xuyên tenant không.
-6. Chọn database-per-tenant, shared database hoặc hybrid.
-7. Thiết kế tenant registry và tenant context từ danh tính đã xác thực.
-8. Cấu hình DatabaseSelectionProvider hoặc ReactiveDatabaseSelectionProvider nếu định tuyến database động.
-9. Nếu dùng shared database, áp dụng tenantId trên node/relationship và tenant predicate cho mọi query.
-10. Thiết kế provisioning, schema migration, backup, restore và offboarding.
-11. Kiểm thử isolation, transaction boundary và các đường truy vấn tùy chỉnh.
-12. Theo dõi workload để quyết định khi nào cần tách tenant lớn hoặc chuyển mô hình.
+1. Determine the current and projected tenant count over the next few years.
+2. Estimate graph size, read/write rates, and workload skew across tenants.
+3. Identify isolation, access control, backup, restore, and data residency requirements.
+4. Check the Neo4j edition, database limits, and deployable topology.
+5. Determine whether business logic requires cross-tenant transactions or queries.
+6. Choose database-per-tenant, shared database, or hybrid.
+7. Design the tenant registry and derive tenant context from an authenticated identity.
+8. Configure `DatabaseSelectionProvider` or `ReactiveDatabaseSelectionProvider` if using dynamic database routing.
+9. If using a shared database, enforce `tenantId` on nodes/relationships and tenant predicates on all queries.
+10. Design provisioning, schema migrations, backups, restores, and offboarding.
+11. Test isolation, transaction boundaries, and custom query paths.
+12. Monitor workloads to decide when large tenants should be split out or the model adjusted.
 
-## 22. Lưu ý về edition và giới hạn database
+## 22. Notes on Edition and Database Limits
 
-Khả năng quản lý nhiều standard database phụ thuộc edition và phiên bản Neo4j. Theo Operations Manual hiện hành, Community Edition hỗ trợ đúng một standard database; Enterprise Edition hỗ trợ nhiều standard database và chịu giới hạn cấu hình như dbms.max_databases. Hãy xác nhận điều kiện này với phiên bản và hình thức triển khai thực tế trước khi chọn database-per-tenant.
+The ability to manage multiple standard databases depends on the Neo4j edition and version. Per the current Operations Manual, Community Edition supports exactly one standard database; Enterprise Edition supports multiple standard databases and is subject to configuration limits such as `dbms.max_databases`. Confirm these constraints for your actual Neo4j version and deployment model before choosing database-per-tenant.
 
-Neo4j hỗ trợ quản trị nhiều database từ phiên bản 4.0, nhưng giới hạn, cú pháp và tính năng quản trị thay đổi theo phiên bản. SDN hỗ trợ chọn database; nó không tự tạo database, không tự provision tenant và không thay thế cơ chế authorization của ứng dụng.
+Neo4j has supported multi-database administration since version 4.0, though limits, syntax, and administrative features vary by version. SDN supports database selection; it does not auto-create databases, auto-provision tenants, or replace application authorization.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-1. Database-per-tenant khác shared database với tenantId ở ranh giới cô lập nào?
-2. Vì sao tenant key cần xuất hiện trên node và relationship trong graph dùng chung?
-3. Tại sao uniqueness constraint nên kết hợp tenantId với business ID?
-4. DatabaseSelectionProvider được SDN hỏi vào thời điểm nào?
-5. Vì sao không nên trả DatabaseSelection.undecided() khi request tenant-specific thiếu tenant context?
-6. ReactiveDatabaseSelectionProvider khác provider imperative ở kiểu trả về và cách lấy tenant context như thế nào?
-7. Vì sao phải dùng cùng provider instance cho Neo4jClient và Neo4jTransactionManager khi tự cấu hình?
-8. Một transaction Neo4j có thể cập nhật hai standard database khác nhau không?
-9. Vì sao SDN không tự tạo database hoặc schema khi tenant mới được đăng ký?
-10. Khi nào hybrid model có lợi và chi phí vận hành của nó là gì?
+1. How does database-per-tenant differ from a shared database with `tenantId` in terms of isolation boundaries?
+2. Why should the tenant key appear on both nodes and relationships in a shared graph?
+3. Why should a uniqueness constraint combine `tenantId` with the business ID?
+4. When is `DatabaseSelectionProvider` consulted by SDN?
+5. Why should you not return `DatabaseSelection.undecided()` when a tenant-specific request lacks a tenant context?
+6. How does `ReactiveDatabaseSelectionProvider` differ from the imperative provider in return type and how it retrieves the tenant context?
+7. Why must you use the same provider instance for `Neo4jClient` and `Neo4jTransactionManager` when configuring manually?
+8. Can a single Neo4j transaction update two different standard databases?
+9. Why does SDN not automatically create a database or schema when a new tenant is registered?
+10. When is a hybrid model beneficial, and what are its operational costs?
 
-Khi hoàn thành bài học, bạn cần chọn được ranh giới tenant phù hợp, thiết kế tenant key hoặc database routing an toàn, hiểu giới hạn transaction và chuẩn bị được provisioning/migration/backup cho từng mô hình. Đây là nền tảng để triển khai multi-tenancy trong ứng dụng Spring Data Neo4j mà không nhầm lẫn giữa phân vùng dữ liệu, cô lập database và authorization.
+Upon completing this lesson, you should be able to choose the right tenant boundary, design safe tenant keys or database routing, understand transaction limits, and plan provisioning/migrations/backups for each model. This is the foundation for implementing multi-tenancy in Spring Data Neo4j applications without confusing data partitioning, database isolation, and authorization.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – FAQ: Multiple databases](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j – DatabaseSelectionProvider API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/DatabaseSelectionProvider.html)
@@ -543,4 +543,3 @@ Khi hoàn thành bài học, bạn cần chọn được ranh giới tenant phù
 - [Spring Data Neo4j – Neo4jClient and database selection](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Neo4j Operations Manual – Database administration](https://neo4j.com/docs/operations-manual/current/database-administration/)
 - [Neo4j Operations Manual – Configuration settings](https://neo4j.com/docs/operations-manual/current/configuration/configuration-settings/)
-

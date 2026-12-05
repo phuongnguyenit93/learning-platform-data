@@ -1,173 +1,173 @@
-# Phân biệt chế độ biểu diễn cho truy vấn và tài liệu khi mô hình hỗ trợ
+# Distinguishing Query and Document Representation Modes When Supported by the Model
 
-Trong tìm kiếm ngữ nghĩa, ứng dụng thường biến cả câu hỏi của người dùng và các đoạn tài liệu thành vector embedding rồi so sánh chúng trong cùng một không gian vector. Tuy nhiên, một số mô hình được huấn luyện riêng cho bài toán truy xuất bất đối xứng (asymmetric retrieval): đầu vào là câu hỏi có thể cần cách mã hóa khác với đầu vào là đoạn tài liệu.
+In semantic search, applications typically convert both user questions and document passages into embedding vectors and compare them within a shared vector space. However, some models are trained specifically for asymmetric retrieval: a question input may require different encoding than a document passage input.
 
-Các chế độ này thường được gọi là query/document, search_query/search_document hoặc retrieval_query/retrieval_document. Chọn đúng chế độ giúp mô hình tạo vector phù hợp với vai trò của văn bản trong quá trình truy xuất. Bài học này giải thích cách hoạt động, ví dụ từ các nhà cung cấp và cách đưa hai chế độ vào luồng Spring AI EmbeddingModel và VectorStore.
+These modes are commonly referred to as query/document, search_query/search_document, or retrieval_query/retrieval_document. Selecting the right mode helps the model generate vectors suited to each text's role in retrieval. This lesson explains how they work, provider examples, and how to integrate both modes into the Spring AI EmbeddingModel and VectorStore pipeline.
 
-## 1. Vì sao truy vấn và tài liệu có thể cần hai chế độ?
+## 1. Why Might Queries and Documents Require Two Modes?
 
-Hãy xét một kho tài liệu kỹ thuật. Người dùng nhập câu hỏi ngắn: “Làm sao xoay vòng API key?”. Tài liệu trong kho có thể là một đoạn dài mô tả quy trình quản lý credentials, rotate token, cập nhật secret và khởi động lại dịch vụ.
+Consider a technical documentation store. A user enters a short question: “How do I rotate an API key?”. A document in the store might be a long passage describing credential management procedures, rotating tokens, updating secrets, and restarting services.
 
-Câu hỏi và đoạn tài liệu có hình thức rất khác nhau:
+Questions and document passages differ sharply in form:
 
-- Truy vấn thường ngắn, có thể là câu hỏi, cụm từ hoặc ý định tìm kiếm.
-- Tài liệu thường dài hơn, có ngữ cảnh, thuật ngữ và nhiều thông tin liên quan.
-- Mục tiêu của mô hình là đặt truy vấn gần những đoạn tài liệu có khả năng trả lời nó, dù cách diễn đạt không giống nhau.
+- Queries are typically short—questions, phrases, or search intents.
+- Documents are typically longer, carrying context, terminology, and multiple related details.
+- The model's objective is to place a query close to document passages capable of answering it, even when the wording differs.
 
-Một mô hình embedding đối xứng dùng cùng cách mã hóa cho cả hai phía. Một mô hình truy xuất bất đối xứng có thể cung cấp chỉ dẫn hoặc task riêng cho truy vấn và tài liệu để tối ưu quan hệ giữa hai loại đầu vào.
+A symmetric embedding model applies the same encoding to both sides. An asymmetric retrieval model can accept separate instructions or tasks for queries and documents to optimize the relationship between the two input types.
 
 ~~~mermaid
 flowchart TD
-    A["Đoạn tài liệu"] --> B["Document mode"]
+    A["Document passage"] --> B["Document mode"]
     B --> C["Document embedding"]
-    D["Câu hỏi tìm kiếm"] --> E["Query mode"]
+    D["Search question"] --> E["Query mode"]
     E --> F["Query embedding"]
     C --> G["VectorStore"]
     F --> G
-    G --> H["Xếp hạng các đoạn tài liệu"]
+    G --> H["Rank document passages"]
 ~~~
 
-Điểm cốt lõi là hai chế độ có thể dùng cách mã hóa khác nhau nhưng vector đầu ra vẫn phải có ý nghĩa khi so sánh với nhau. Mô hình được huấn luyện cho retrieval sẽ học cách đưa query và document liên quan về gần nhau trong không gian chung.
+The core principle is that the two modes may encode inputs differently while their output vectors must still be meaningfully comparable. A model trained for retrieval learns to align related queries and documents closely within a shared space.
 
-## 2. Phân biệt symmetric và asymmetric embedding
+## 2. Distinguishing Symmetric and Asymmetric Embeddings
 
-**Symmetric embedding** dùng cùng cách biểu diễn cho mọi đầu vào. Nếu model không công bố chế độ riêng cho truy vấn và tài liệu, ứng dụng thường gửi cả hai loại văn bản theo cùng một quy trình.
+**Symmetric embedding** uses the same representation for all inputs. If a model does not publish separate modes for queries and documents, the application generally sends both text types through the same pipeline.
 
-**Asymmetric embedding** phân biệt vai trò của đầu vào. Model hoặc API có thể nhận một task type, input type, prompt hoặc prefix để biết văn bản đang là truy vấn hay tài liệu.
+**Asymmetric embedding** distinguishes the input's role. The model or API may accept a task type, input type, prompt, or prefix indicating whether the text is a query or a document.
 
-| Khía cạnh | Symmetric | Asymmetric |
+| Aspect | Symmetric | Asymmetric |
 |---|---|---|
-| Đầu vào | Cùng một cách xử lý | Có thể có chế độ query và document riêng |
-| Chỉ dẫn | Chung cho mọi văn bản | Phụ thuộc vai trò của văn bản |
-| Vector đầu ra | Cùng không gian embedding | Phải tương thích trong không gian retrieval chung |
-| Trường hợp dùng | So sánh câu với câu, nhóm nội dung tương đồng | Câu hỏi tìm đoạn tài liệu, search query tìm passage |
-| Yêu cầu tích hợp | Một luồng embedding chung thường đủ | Phải chọn đúng chế độ ở cả lúc ghi và lúc truy vấn |
+| Input | Single processing path | May have separate query and document modes |
+| Instruction | Same for all texts | Depends on the text's role |
+| Output vectors | Same embedding space | Must be compatible in a shared retrieval space |
+| Use cases | Sentence-to-sentence comparison, clustering similar content | Questions finding document passages, search queries finding passages |
+| Integration needs | One shared embedding flow is usually enough | Must select the right mode at both write time and query time |
 
-Không phải cứ có hai loại văn bản là phải dùng hai chế độ. Chỉ bật chế độ bất đối xứng khi model card hoặc tài liệu của model chỉ rõ cách sử dụng. Tự thêm prefix hoặc tự đặt task type không được model hỗ trợ có thể làm chất lượng embedding giảm.
+Having two types of text does not automatically mean you should use two modes. Enable asymmetric mode only when the model card or model documentation explicitly specifies how to use it. Inventing prefixes or setting unsupported task types can degrade embedding quality.
 
-## 3. Hai chế độ cần được dùng đúng thời điểm
+## 3. Applying Both Modes at the Right Stages
 
-Trong pipeline RAG, quá trình embedding diễn ra ở hai thời điểm khác nhau.
+In a RAG pipeline, embedding happens at two distinct points in time.
 
-### Khi nạp tài liệu
+### During Document Ingestion
 
-Ứng dụng tải tài liệu, chia thành các chunk, làm sạch nội dung và tạo embedding cho từng chunk. Nếu model hỗ trợ document mode, mỗi chunk cần được gửi bằng chế độ dành cho tài liệu.
+The application loads documents, splits them into chunks, cleans content, and generates an embedding for each chunk. If the model supports document mode, each chunk must be sent using the document-designated mode.
 
 ~~~text
-Tài liệu nguồn
+Source document
     -> Chunking
-    -> Tiền xử lý
-    -> Embedding với DOCUMENT mode
-    -> Lưu vector và metadata vào VectorStore
+    -> Preprocessing
+    -> Embedding with DOCUMENT mode
+    -> Store vectors and metadata in VectorStore
 ~~~
 
-Document mode giúp model hiểu đầu vào là nội dung có thể được truy xuất để trả lời câu hỏi. Với một số model, chế độ này còn định hướng cách biểu diễn đoạn văn dài hoặc passage.
+Document mode signals to the model that the input is content intended to be retrieved to answer questions. For some models, this mode also guides how longer paragraphs or passages are represented.
 
-### Khi tìm kiếm
+### During Search
 
-Khi người dùng nhập câu hỏi, ứng dụng tạo embedding cho câu hỏi bằng query mode, sau đó gửi vector truy vấn đến VectorStore để tìm các vector tài liệu gần nhất.
+When a user submits a question, the application generates an embedding for the question using query mode, then sends the query vector to VectorStore to locate the nearest document vectors.
 
 ~~~text
-Câu hỏi người dùng
-    -> Tiền xử lý theo quy tắc query
-    -> Embedding với QUERY mode
-    -> VectorStore tìm kiếm top-k
-    -> Các chunk liên quan
+User question
+    -> Preprocessing per query rules
+    -> Embedding with QUERY mode
+    -> VectorStore top-k search
+    -> Relevant chunks
 ~~~
 
-Nếu dùng document mode cho câu hỏi hoặc query mode cho toàn bộ tài liệu, hệ thống đã bỏ qua cách huấn luyện mà model thiết kế cho tác vụ retrieval. Kết quả vẫn có thể trả về nhưng thứ hạng có thể kém hơn.
+Using document mode for questions or query mode for all documents ignores how the model was trained for retrieval. Results may still come back, yet ranking quality can suffer.
 
-## 4. Ví dụ về chế độ riêng ở các nhà cung cấp và dòng model
+## 4. Examples of Role-Specific Modes Across Providers and Model Families
 
-Tên chế độ không giống nhau giữa các nhà cung cấp. Cần xem tài liệu của đúng model và đúng phiên bản API.
+Mode names differ across providers. Consult documentation for your exact model and API version.
 
 ### Cohere: input_type
 
-Một số model embedding của Cohere hỗ trợ trường **input_type** trong yêu cầu embedding:
+Several Cohere embedding models support the **input_type** field in embedding requests:
 
-- **search_document**: dùng khi tạo vector cho đoạn tài liệu được lập chỉ mục.
-- **search_query**: dùng khi tạo vector cho câu truy vấn tìm kiếm.
+- **search_document**: used when generating vectors for indexed document passages.
+- **search_query**: used when generating vectors for search queries.
 
-Ví dụ về ý nghĩa của hai yêu cầu:
+Examples illustrating the intent of both requests:
 
 ~~~json
 {
-  "texts": ["Quy trình xoay vòng API key và cập nhật secret."],
+  "texts": ["Procedure for rotating API keys and updating secrets."],
   "input_type": "search_document"
 }
 ~~~
 
 ~~~json
 {
-  "texts": ["Làm sao xoay vòng API key?"],
+  "texts": ["How do I rotate an API key?"],
   "input_type": "search_query"
 }
 ~~~
 
-Đây là ví dụ minh họa payload theo ý nghĩa API; cấu trúc request thực tế, tên trường và model được hỗ trợ cần kiểm tra trong tài liệu Cohere của phiên bản đang dùng. Không truyền search_query cho toàn bộ tài liệu chỉ vì ứng dụng gọi chung một endpoint embedding.
+These payloads illustrate the API semantics; verify exact request structure, field names, and supported models in the Cohere documentation for your active version. Do not send `search_query` for all documents merely because the application calls one shared embedding endpoint.
 
 ### Google Vertex AI: task type
 
-Một số model embedding trên Vertex AI hỗ trợ task type để mô tả mục đích của văn bản. Hai giá trị quan trọng với retrieval là:
+Several embedding models on Vertex AI support task types describing the purpose of the text. Two key values for retrieval are:
 
-- **RETRIEVAL_DOCUMENT**: tạo embedding cho nội dung sẽ được lưu và tìm kiếm.
-- **RETRIEVAL_QUERY**: tạo embedding cho câu hỏi hoặc truy vấn.
+- **RETRIEVAL_DOCUMENT**: generates embeddings for content to be stored and searched.
+- **RETRIEVAL_QUERY**: generates embeddings for questions or queries.
 
-Các task type khác có thể phục vụ phân loại, gom cụm, tìm kiếm mã nguồn hoặc tác vụ ngôn ngữ khác. Chỉ sử dụng giá trị mà model cụ thể hỗ trợ. Không phải tất cả model embedding trên Vertex AI đều hỗ trợ mọi task type.
+Other task types may serve classification, clustering, code search, or other language tasks. Use only values supported by your specific model. Not all embedding models on Vertex AI support every task type.
 
-### E5: prefix theo vai trò
+### E5: Role-Based Prefixes
 
-Một số model trong dòng E5 hướng dẫn ứng dụng thêm prefix vào văn bản trước khi mã hóa:
+Some models in the E5 family instruct applications to prepend a prefix to text prior to encoding:
 
 ~~~text
-passage: Cấu hình ứng dụng để đọc API key từ secret manager.
-query: Làm sao để ứng dụng đọc API key an toàn?
+passage: Configure the application to read the API key from the secret manager.
+query: How can the application read an API key securely?
 ~~~
 
-Prefix passage được dùng cho nội dung tài liệu; prefix query được dùng cho câu truy vấn. Prefix là một phần của quy ước input mà model đã được huấn luyện, không phải metadata tùy ý. Chỉ áp dụng cho model yêu cầu prefix này.
+The `passage` prefix applies to document content; the `query` prefix applies to search queries. The prefix is part of the input convention the model was trained on, not arbitrary metadata. Apply it only for models that require this prefix.
 
-### Model không có chế độ riêng
+### Models Without Separate Modes
 
-Một số model hoặc API chỉ cung cấp cách tạo embedding chung. Khi tài liệu của model không mô tả query/document task, hãy gửi cả hai loại văn bản theo cùng một quy trình. Không tự thêm trường input_type, task_type hoặc prefix của một model khác.
+Some models or APIs offer only a single general-purpose embedding mode. When model documentation describes no query/document task, send both text types through the identical flow. Do not graft another model's `input_type`, `task_type`, or prefix onto it.
 
-## 5. Giữ vector truy vấn và vector tài liệu tương thích
+## 5. Keeping Query Vectors and Document Vectors Compatible
 
-Dùng hai chế độ không có nghĩa là tạo hai kho vector không liên quan. Với model asymmetric retrieval, query encoder và document encoder được thiết kế để kết quả có thể so sánh trong cùng không gian retrieval.
+Using two modes does not mean building two unrelated vector stores. For asymmetric retrieval models, the query encoder and document encoder are designed so their outputs are comparable in the same retrieval space.
 
-Các điều kiện cần giữ:
+Conditions to maintain:
 
-1. **Cùng model hoặc cặp encoder tương thích:** query mode và document mode phải thuộc cùng bộ model được thiết kế cho retrieval.
-2. **Cùng số chiều:** vector truy vấn phải có số chiều phù hợp với vector đã lưu trong VectorStore.
-3. **Cùng phiên bản và cấu hình:** thay model, revision hoặc tham số ảnh hưởng embedding có thể làm thay đổi không gian vector.
-4. **Đúng quy tắc tiền xử lý:** giữ nhất quán cách chuẩn hóa văn bản, ngôn ngữ, prefix, loại bỏ ký tự và xử lý nội dung.
-5. **Metric phù hợp:** dùng cosine, dot product hoặc Euclidean theo khuyến nghị của model và cấu hình index.
-6. **Không trộn profile embedding:** các vector trong cùng tập tìm kiếm phải thuộc cùng một profile tương thích.
+1. **Same model or compatible encoder pair:** query mode and document mode must belong to the same model suite designed for retrieval.
+2. **Same dimensions:** query vectors must match the dimensionality stored in VectorStore.
+3. **Same version and configuration:** changing models, revisions, or embedding-affecting parameters can alter the vector space.
+4. **Consistent preprocessing rules:** keep text normalization, language handling, prefixes, character stripping, and content cleaning consistent.
+5. **Matching metric:** use cosine, dot product, or Euclidean distance per model recommendations and index configuration.
+6. **Do not mix embedding profiles:** vectors within the same search set must come from a single compatible profile.
 
-Ví dụ, query embedding tạo bởi model E5 với prefix query có thể được so sánh với document embedding từ cùng model dùng prefix passage. Không nên so sánh trực tiếp với vector được tạo bởi một model khác chỉ vì hai vector cùng có 768 chiều.
+For example, a query embedding generated by an E5 model with the `query` prefix can be compared against a document embedding from the same model using the `passage` prefix. Do not compare it directly against vectors generated by another model merely because both have 768 dimensions.
 
-Số chiều giống nhau chỉ bảo đảm kích thước mảng tương thích về mặt kỹ thuật. Nó không chứng minh hai vector thuộc cùng hệ tọa độ ngữ nghĩa.
+Matching dimensions only guarantee technical array-size compatibility. They do not prove two vectors inhabit the same semantic coordinate system.
 
-## 6. Tích hợp hai chế độ vào Spring AI
+## 6. Integrating Both Modes into Spring AI
 
-Spring AI cung cấp các abstraction như EmbeddingModel và VectorStore. Luồng thông thường là:
+Spring AI provides abstractions such as EmbeddingModel and VectorStore. The typical flow is:
 
-- Khi gọi VectorStore.add(documents), ứng dụng tạo embedding cho các Document rồi lưu vector và metadata.
-- Khi gọi VectorStore.similaritySearch(request), ứng dụng tạo embedding cho nội dung query rồi tìm các vector gần nhất.
+- Calling `VectorStore.add(documents)` embeds the `Document` items and stores vectors and metadata.
+- Calling `VectorStore.similaritySearch(request)` embeds the query text and searches for the nearest vectors.
 
-Điểm cần kiểm tra là cách EmbeddingModel cụ thể được gọi ở hai đường đi này. Nhiều cấu hình VectorStore nhận một EmbeddingModel và dùng nó cho cả ghi tài liệu lẫn embedding truy vấn. Một thuộc tính task type cố định trên bean có thể khiến cả hai phía dùng cùng một chế độ.
+The critical check is how the underlying `EmbeddingModel` is invoked across these two paths. Many `VectorStore` configurations accept a single `EmbeddingModel` and reuse it for both document writes and query embeddings. A fixed task-type property on that bean can cause both sides to use the exact same mode.
 
-Vì vậy, khi model yêu cầu hai chế độ, hãy kiểm tra adapter Spring AI của đúng phiên bản đang dùng:
+Therefore, when a model requires two modes, inspect the Spring AI adapter for your exact version:
 
-1. Adapter có hỗ trợ task type hoặc input type riêng cho document và query hay không?
-2. VectorStore gọi overload nào khi thêm một Document, thêm một batch tài liệu và tìm kiếm bằng query?
-3. Adapter có thể xác định vai trò đầu vào ở từng lần gọi hay chỉ có một option dùng chung?
-4. Có cách cấu hình chính thức để phân biệt hai chế độ mà không thay đổi cách mã hóa dữ liệu hay không?
+1. Does the adapter support specifying task type or input type separately for documents and queries?
+2. Which overloads does `VectorStore` call when adding a single `Document`, adding a batch of documents, and searching with a query?
+3. Can the adapter determine input role per invocation, or does it only expose one shared option?
+4. Is there an official configuration mechanism to distinguish the two modes without altering how data is encoded?
 
-Không giả định rằng một thuộc tính tên task-type hoặc input-type có thể tự đổi giá trị theo từng phương thức. Hãy xác minh behavior của adapter và test request thực tế.
+Do not assume a property named `task-type` or `input-type` automatically switches values per method. Verify adapter behavior and test actual outgoing requests.
 
-### Thiết kế một cổng embedding phân biệt vai trò
+### Designing a Role-Aware Embedding Gateway
 
-Nếu adapter không cung cấp cách chọn task theo từng lần gọi, có thể tạo một abstraction ở tầng ứng dụng để thể hiện rõ hai thao tác:
+If the adapter does not expose per-call task selection, you can introduce an application-layer abstraction that explicitly separates the two operations:
 
 ~~~java
 import java.util.List;
@@ -180,7 +180,7 @@ public interface RetrievalEmbeddingGateway {
 }
 ~~~
 
-Đây là interface do ứng dụng định nghĩa, không phải interface có sẵn của Spring AI. Adapter triển khai interface này sẽ gọi provider với chế độ tương ứng:
+This is an application-defined interface, not a built-in Spring AI interface. An adapter implementing this interface invokes the provider using the appropriate mode:
 
 ~~~text
 embedDocuments(chunks)
@@ -194,125 +194,125 @@ embedQuery(query)
     -> query vector
 ~~~
 
-Ở bước tích hợp, có hai hướng triển khai:
+At the integration layer, two implementation paths exist:
 
-- Tạo một adapter tương thích với EmbeddingModel, phân biệt đường gọi dành cho Document và đường gọi dành cho query. Cần xử lý cả phương thức batch nếu VectorStore dùng batch embedding.
-- Tùy biến lớp lưu trữ hoặc luồng truy xuất để gọi gateway đúng chế độ, sau đó ghi hoặc tìm kiếm bằng vector đã tạo.
+- Create an adapter compatible with `EmbeddingModel` that distinguishes document-oriented call paths from query-oriented ones. Remember to handle batch methods if `VectorStore` uses batch embedding.
+- Customize the storage layer or retrieval flow to call the role-aware gateway, then write or search using the precomputed vectors.
 
-Hướng đầu tiên giúp giữ lại cách sử dụng VectorStore quen thuộc nếu các điểm mở rộng của phiên bản Spring AI hỗ trợ phân biệt vai trò. Hướng thứ hai phù hợp khi backend cần nhận vector do ứng dụng tạo sẵn hoặc khi abstraction chuẩn không thể biểu diễn hai chế độ.
+The first approach preserves familiar `VectorStore` usage if extension points in your Spring AI version support role differentiation. The second approach fits when the backend accepts precomputed vectors from the application or when the standard abstraction cannot express both modes.
 
-Mã triển khai cụ thể phụ thuộc vào provider SDK, phiên bản Spring AI và VectorStore. Không nên giả định một phương thức API chung cho mọi provider; adapter phải truyền đúng task type, input type hoặc prefix theo tài liệu model.
+Exact implementation code depends on the provider SDK, Spring AI version, and VectorStore. Never assume a uniform API method across all providers; the adapter must pass the exact task type, input type, or prefix prescribed by model documentation.
 
-## 7. Ví dụ luồng xử lý trong ứng dụng
+## 7. Example Application Processing Flow
 
-Giả sử ứng dụng lưu các đoạn hướng dẫn vận hành. Khi nạp dữ liệu, gateway dùng document mode cho từng chunk:
+Suppose an application stores operational runbook passages. During ingestion, the gateway uses document mode for each chunk:
 
 ~~~java
 List<String> chunks = List.of(
-    "Cấu hình API key qua secret manager.",
-    "Thiết lập quyền tối thiểu cho tài khoản PostgreSQL."
+    "Configure the API key via the secret manager.",
+    "Set least-privilege permissions for the PostgreSQL account."
 );
 
 List<float[]> documentVectors =
         embeddingGateway.embedDocuments(chunks);
 ~~~
 
-Khi người dùng đặt câu hỏi, gateway dùng query mode:
+When a user asks a question, the gateway uses query mode:
 
 ~~~java
-String question = "Làm thế nào để bảo vệ API key?";
+String question = "How can I protect an API key?";
 
 float[] queryVector =
         embeddingGateway.embedQuery(question);
 ~~~
 
-Hai đoạn mã trên thể hiện ranh giới trách nhiệm của ứng dụng. Để lưu documentVectors và tìm kiếm bằng queryVector, cần tích hợp với API ghi/tìm kiếm vector của backend hoặc một adapter VectorStore phù hợp. Không truyền vector đã tạo vào một API vốn mong đợi văn bản query rồi để API đó embedding lần nữa.
+These two snippets illustrate the boundary of application responsibilities. To store `documentVectors` and search with `queryVector`, integrate with your backend's vector write/search API or an appropriate `VectorStore` adapter. Never pass already-generated vectors into an API expecting query text and cause it to re-embed them.
 
-Trong hệ thống thực tế, nên batch các chunk tài liệu theo giới hạn provider để giảm số request và chi phí. Query thường được embedding theo từng yêu cầu tìm kiếm. Dù batch hay đơn lẻ, task type phải được giữ nguyên cho toàn bộ đầu vào cùng vai trò trong request.
+In production systems, batch document chunks within provider limits to reduce request count and cost. Queries are typically embedded per search request. Whether batched or single-item, the task type must remain consistent for all inputs sharing a role within a request.
 
-## 8. Kiểm thử để phát hiện dùng sai chế độ
+## 8. Testing to Catch Misconfigured Modes
 
-Kiểm thử không chỉ xác nhận API trả về vector. Cần xác nhận đúng chế độ được gọi và chất lượng xếp hạng được cải thiện trên dữ liệu của ứng dụng.
+Testing goes beyond verifying that the API returns a vector. Confirm that the right mode is invoked and that ranking quality improves on your application's data.
 
-Một bộ kiểm thử hữu ích có thể bao gồm:
+A useful test suite might cover:
 
-| Kiểm thử | Điều cần xác nhận |
+| Test | What to verify |
 |---|---|
-| Document ingestion | Mọi chunk được embedding bằng document mode |
-| Query retrieval | Mỗi câu hỏi được embedding bằng query mode |
-| Batch ingestion | Batch không bị đổi sang query mode |
-| Vector dimensions | Query và document vectors có cùng số chiều |
-| Model compatibility | Cùng model family/revision và cấu hình retrieval tương thích |
-| Retrieval ranking | Tài liệu đúng xuất hiện trong top-k |
-| Metadata filter | Bộ lọc tenant, quyền truy cập và trạng thái tài liệu vẫn được áp dụng |
-| Error handling | Lỗi provider hoặc task type không hỗ trợ được báo rõ ràng |
+| Document ingestion | Every chunk is embedded using document mode |
+| Query retrieval | Every question is embedded using query mode |
+| Batch ingestion | Batches do not fall back to query mode |
+| Vector dimensions | Query and document vectors share identical dimensions |
+| Model compatibility | Same model family/revision and compatible retrieval config |
+| Retrieval ranking | Expected documents appear in top-k |
+| Metadata filters | Tenant, access control, and document status filters still apply |
+| Error handling | Provider errors or unsupported task types are reported clearly |
 
-Có thể dùng mock provider để kiểm tra tham số request. Ví dụ, khi nạp ba chunk, xác nhận adapter gửi ba nội dung với document mode; khi tìm kiếm, xác nhận câu hỏi được gửi với query mode. Đây là cách phát hiện lỗi dispatch mà chỉ nhìn vào vector đầu ra khó nhận ra.
+You can use a mock provider to inspect request parameters. For instance, when ingesting three chunks, assert the adapter sends three inputs with document mode; when searching, assert the question is sent with query mode. This catches dispatch bugs that are hard to spot by looking at output vectors alone.
 
-Sau đó, đánh giá trên tập truy vấn có nhãn liên quan. So sánh Recall@k, MRR hoặc nDCG giữa cấu hình đúng chế độ và cấu hình dùng chung một chế độ. Nên kiểm tra cả truy vấn ngắn, câu hỏi dài, từ đồng nghĩa, thuật ngữ chuyên ngành và câu hỏi có nhiều cách diễn đạt.
+Next, evaluate against a query set with relevance labels. Compare Recall@k, MRR, or nDCG between the properly mode-separated setup and a single-mode setup. Test short queries, long questions, synonyms, domain terminology, and differently phrased questions.
 
-Không kết luận chế độ bất đối xứng tốt hơn chỉ từ một vài ví dụ. Hiệu quả phụ thuộc vào model, ngôn ngữ, cách chunking, chất lượng dữ liệu và tập truy vấn thực tế.
+Do not conclude asymmetric mode is superior from just a couple of examples. Effectiveness depends on the model, language, chunking, data quality, and actual query distribution.
 
-## 9. Thay đổi chế độ và quản lý vòng đời vector
+## 9. Changing Modes and Managing Vector Lifecycle
 
-Nếu trước đây ứng dụng đã lưu tài liệu bằng chế độ chung, sau đó chuyển sang document mode, các vector cũ có thể không còn tương thích tối ưu với query mode mới. Cần tạo lại embedding cho tài liệu theo đúng chế độ và model profile.
+If an application previously stored documents using a general mode and later switches to document mode, older vectors may no longer align optimally with the new query mode. Re-generate document embeddings under the proper mode and model profile.
 
-Một quy trình chuyển đổi có kiểm soát:
+A controlled migration workflow:
 
-1. Ghi nhận model, revision, dimensions, document mode, query mode, preprocessing và metric hiện tại.
-2. Tạo profile embedding mới với model và hai chế độ được xác định rõ.
-3. Tạo lại vector tài liệu vào collection hoặc bảng mới.
-4. Chạy bộ truy vấn đánh giá trên collection mới, so sánh chất lượng và độ trễ.
-5. Chuyển luồng tìm kiếm sang collection mới khi kết quả đạt yêu cầu.
-6. Chỉ dọn collection cũ sau khi xác nhận quá trình chuyển đổi và thời gian rollback đã kết thúc.
+1. Record the current model, revision, dimensions, document mode, query mode, preprocessing, and metric.
+2. Define a new embedding profile specifying the model and both modes clearly.
+3. Re-generate document vectors into a new collection or table.
+4. Run the evaluation query suite against the new collection, comparing quality and latency.
+5. Shift search traffic to the new collection once results meet expectations.
+6. Clean up the old collection only after confirming the migration and rollback window have closed.
 
-Không thay đổi query mode trong khi document vectors vẫn được tạo bằng một quy ước không tương thích. Nếu provider thay model hoặc thay cách xử lý đầu vào, cần xem đó là thay đổi của embedding profile và đánh giá lại toàn bộ đường truy xuất.
+Never switch query mode while document vectors remain generated under an incompatible convention. If a provider updates a model or alters input handling, treat it as an embedding profile change and re-evaluate the entire retrieval path.
 
-Có thể lưu thông tin profile trong metadata hoặc bảng quản lý riêng:
+You can store profile metadata in document metadata or a dedicated management table:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| embedding_provider | Nhà cung cấp đang sử dụng |
-| embedding_model | Tên model |
-| model_revision | Phiên bản hoặc revision |
-| embedding_dimensions | Số chiều vector |
-| document_task | search_document hoặc RETRIEVAL_DOCUMENT |
-| query_task | search_query hoặc RETRIEVAL_QUERY |
-| preprocessing_version | Phiên bản quy tắc chuẩn hóa/chunking |
-| distance_metric | Metric truy xuất |
+| embedding_provider | Active provider |
+| embedding_model | Model name |
+| model_revision | Version or revision |
+| embedding_dimensions | Vector dimensions |
+| document_task | search_document or RETRIEVAL_DOCUMENT |
+| query_task | search_query or RETRIEVAL_QUERY |
+| preprocessing_version | Normalization/chunking rule version |
+| distance_metric | Retrieval metric |
 
-Giá trị cụ thể cần được ghi theo quy ước của provider. Metadata giúp truy vết và vận hành; nó không thay thế việc bảo đảm vector trong cùng index tương thích với nhau.
+Record concrete values according to your provider's conventions. Metadata aids traceability and operations; it does not substitute for ensuring vectors inside an index are mutually compatible.
 
-## 10. Các lỗi thường gặp
+## 10. Common Pitfalls
 
-**Dùng cùng một task cho query và document.** Điều này bỏ qua hướng dẫn retrieval của model. Hãy xác minh chế độ được gửi ở cả hai thời điểm: ingestion và search.
+**Using the same task for both queries and documents.** This ignores the model's retrieval design. Verify which mode is sent at both ingestion and search time.
 
-**Đảo ngược hai task.** Nếu gửi câu hỏi bằng document mode và đoạn văn bằng query mode, ứng dụng đang dùng sai quy ước đầu vào. Hãy kiểm thử request ở tầng adapter thay vì chỉ kiểm tra kết quả cuối.
+**Swapping the two tasks.** Sending questions in document mode and passages in query mode reverses the intended input convention. Test outgoing requests at the adapter layer instead of inspecting only final outputs.
 
-**Tự thêm prefix cho mọi model.** Prefix như query: và passage: chỉ có ý nghĩa với model được huấn luyện theo quy ước đó. Với provider dùng task type hoặc model đối xứng, prefix không phù hợp có thể làm giảm chất lượng.
+**Adding prefixes to every model blindly.** Prefixes like `query:` and `passage:` only apply to models trained with that convention. For providers using task types or symmetric models, improper prefixes can hurt quality.
 
-**Cho rằng mọi Spring AI provider đều hỗ trợ chế độ riêng.** Abstraction chung không bảo đảm mọi adapter có cùng tham số. Kiểm tra tài liệu và API của đúng phiên bản trước khi thiết kế cấu hình.
+**Assuming every Spring AI provider supports separate modes.** A shared abstraction does not guarantee every adapter exposes identical parameters. Check documentation and APIs for your exact version before designing configuration.
 
-**Chỉ đổi query mode mà không tạo lại document vectors.** Hai phía có thể mất tính tương thích với dữ liệu đã lập chỉ mục. Khi đổi embedding profile, cần lập kế hoạch re-embedding tài liệu.
+**Changing query mode without re-embedding document vectors.** The two sides can fall out of alignment with already-indexed data. Plan document re-embedding whenever changing the embedding profile.
 
-**Trộn vector từ nhiều model trong một index.** Cùng số chiều không có nghĩa là cùng không gian ngữ nghĩa. Tách collection hoặc version dữ liệu khi model profile không tương thích.
+**Mixing vectors from multiple models in one index.** Equal dimensions do not mean a shared semantic space. Separate collections or version data whenever model profiles are incompatible.
 
-**Không kiểm thử batch path.** Ingestion thường gửi nhiều chunk trong một request. Nếu chỉ override hoặc cấu hình đường gọi đơn lẻ, batch có thể đi qua chế độ mặc định và tạo dữ liệu sai.
+**Neglecting to test the batch path.** Ingestion typically sends multiple chunks per request. If overrides or settings only cover single-item calls, batches may fall back to defaults and produce mismatched data.
 
-**Đặt ngưỡng similarity mà không đánh giá lại.** Phân bố điểm có thể thay đổi khi chuyển task hoặc model. Hiệu chỉnh lại threshold và top-k trên tập truy vấn có nhãn.
+**Setting similarity thresholds without re-evaluating.** Score distributions shift when switching tasks or models. Recalibrate thresholds and top-k on a labeled query set.
 
-## 11. Quy trình áp dụng
+## 11. Adoption Workflow
 
-Khi tích hợp một model hỗ trợ query/document modes vào Spring AI, thực hiện theo trình tự:
+When integrating a model supporting query/document modes into Spring AI, follow this sequence:
 
-1. Đọc model card để xác định model có hỗ trợ asymmetric retrieval hay không.
-2. Ghi rõ chế độ, prefix hoặc task type cần dùng khi embedding tài liệu và truy vấn.
-3. Kiểm tra Spring AI adapter có hỗ trợ truyền chế độ theo từng vai trò hay không.
-4. Xác minh VectorStore gọi đường embedding nào khi add document, batch document và similarity search.
-5. Nếu cần, xây adapter hoặc gateway để phân biệt document embedding và query embedding.
-6. Tạo một tập tài liệu nhỏ, nạp bằng document mode và tìm kiếm bằng query mode.
-7. Kiểm tra số chiều, metric, metadata filter và thứ hạng kết quả.
-8. Đánh giá Recall@k, MRR hoặc nDCG trên tập dữ liệu đại diện.
-9. Ghi lại embedding profile và lập kế hoạch re-embedding khi có thay đổi.
+1. Read the model card to confirm whether the model supports asymmetric retrieval.
+2. Document the exact mode, prefix, or task type needed for documents and queries.
+3. Check whether the Spring AI adapter supports passing modes per role.
+4. Verify which embedding path VectorStore invokes for adding a document, batching documents, and similarity search.
+5. If needed, build an adapter or gateway separating document embedding from query embedding.
+6. Prepare a small document set, ingest with document mode, and search with query mode.
+7. Verify dimensions, metric, metadata filters, and result rankings.
+8. Evaluate Recall@k, MRR, or nDCG on a representative dataset.
+9. Record the embedding profile and plan re-embedding whenever changes occur.
 
-Khi model hỗ trợ hai chế độ, việc phân biệt đúng vai trò của đầu vào là một phần của hợp đồng dữ liệu giữa EmbeddingModel và VectorStore. Quản lý rõ hai đường embedding giúp hệ thống tìm kiếm tận dụng đúng cách huấn luyện của model, đồng thời giữ cho dữ liệu đã lập chỉ mục tương thích trong suốt vòng đời vận hành.
+When a model supports two modes, accurately distinguishing input roles becomes part of the data contract between EmbeddingModel and VectorStore. Explicitly managing both embedding paths lets the search system leverage the model's training while keeping indexed data compatible throughout its operational lifecycle.

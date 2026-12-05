@@ -1,18 +1,18 @@
-# Bus không lan truyền vì trùng ID, sai đích hoặc mất kết nối broker
+# Bus Events Not Propagating Due to Duplicate IDs, Wrong Destination, or Broker Disconnection
 
-Spring Cloud Bus dùng message broker để phát tán sự kiện như refresh cấu hình tới các instance Spring Boot. Khi gọi `/actuator/busrefresh` mà một số ứng dụng không cập nhật, nguyên nhân thường nằm ở một trong ba lớp: **service ID của Bus bị trùng, destination định tuyến không khớp hoặc producer/consumer không kết nối được broker**.
+Spring Cloud Bus uses a message broker to broadcast events such as configuration refreshes across Spring Boot instances. When calling `/actuator/busrefresh` fails to update some applications, the cause usually lies in one of three layers: **duplicate Bus service IDs, mismatched routing destinations, or producers/consumers unable to connect to the broker**.
 
-Để chẩn đoán chính xác, cần tách ba khái niệm dễ nhầm:
+To diagnose accurately, separate three easily confused concepts:
 
-- **Bus service ID** (`spring.cloud.bus.id`): định danh một instance để Bus nhận biết nguồn gửi và đích nhận.
-- **Event destination**: mẫu định tuyến trong endpoint như `/actuator/busrefresh/{destination}`, xác định instance hoặc nhóm instance nào xử lý event.
-- **Broker destination** (`spring.cloud.bus.destination`): tên topic/destination bên ngoài mà Spring Cloud Bus và binder dùng để trao đổi message.
+- **Bus service ID** (`spring.cloud.bus.id`): identifies an instance so the Bus knows the sender origin and target recipient.
+- **Event destination**: a routing pattern in endpoints such as `/actuator/busrefresh/{destination}`, determining which instance or group of instances processes the event.
+- **Broker destination** (`spring.cloud.bus.destination`): the external topic/destination name used by Spring Cloud Bus and the binder to exchange messages.
 
-Một endpoint trả HTTP thành công chưa chứng minh event đã tới mọi consumer. Cần kiểm tra ID, route, kết nối broker, event trace/ack và kết quả refresh ở từng instance.
+An HTTP success response from the endpoint does not prove the event reached every consumer. Check IDs, routing, broker connectivity, event traces/acks, and refresh outcomes on each instance.
 
-## 1. Luồng phát tán sự kiện của Spring Cloud Bus
+## 1. Spring Cloud Bus Event Propagation Flow
 
-Spring Cloud Bus dựa trên Spring Cloud Stream và binder của broker như RabbitMQ hoặc Kafka. Instance gọi endpoint Bus tạo một remote application event; binder gửi event qua broker; các instance khác nhận message rồi kiểm tra origin/destination trước khi xử lý.
+Spring Cloud Bus builds on Spring Cloud Stream and a broker binder such as RabbitMQ or Kafka. The instance receiving the Bus endpoint call creates a remote application event; the binder sends the event through the broker; other instances receive the message and check origin/destination before processing it.
 
 ```mermaid
 sequenceDiagram
@@ -26,43 +26,43 @@ sequenceDiagram
     B-->>A: Deliver event
     B-->>C: Deliver event
     B-->>D: Deliver event
-    Note over A,D: Mỗi instance kiểm tra service ID và destination
+    Note over A,D: Each instance checks service ID and destination
     C->>C: Refresh Environment / beans
     D->>D: Refresh Environment / beans
 ```
 
-Các bước có thể lỗi độc lập:
+Steps can fail independently:
 
-1. Endpoint không được expose hoặc request bị Spring Security từ chối.
-2. Instance gửi không tạo được event hoặc không publish được message.
-3. Broker nhận message nhưng consumer không subscribe đúng destination.
-4. Consumer nhận message nhưng bỏ qua do origin ID trùng với ID cục bộ hoặc destination không khớp.
-5. Event được xử lý nhưng Config Client không lấy được cấu hình mới.
-6. Environment thay đổi nhưng bean không được rebind/tạo lại theo lifecycle.
+1. The endpoint is not exposed or the request is rejected by Spring Security.
+2. The sending instance fails to create the event or publish the message.
+3. The broker receives the message, but consumers are not subscribed to the right destination.
+4. Consumers receive the message but ignore it because the origin ID matches their local ID or the destination does not match.
+5. The event is processed, yet Config Client fails to fetch new configuration.
+6. The Environment changes, yet beans are not rebound/recreated according to their lifecycle.
 
-Vì vậy, cần xác định event dừng ở bước nào thay vì chỉ kiểm tra endpoint HTTP.
+Therefore, pinpoint which step the event stops at rather than checking only the HTTP endpoint.
 
-## 2. Nguyên nhân 1: Bus service ID bị trùng
+## 2. Cause 1: Duplicate Bus Service IDs
 
-Mỗi instance tham gia Bus cần một service ID duy nhất. Có thể cấu hình trực tiếp bằng `spring.cloud.bus.id`. Nếu không đặt, Spring Cloud Bus tạo ID từ các thông tin môi trường, thường theo dạng:
+Every instance participating in the Bus needs a unique service ID. It can be configured directly via `spring.cloud.bus.id`. If unset, Spring Cloud Bus builds an ID from environment metadata, usually in the form:
 
 ```text
 app:index:id
 ```
 
-Trong đó:
+Where:
 
-- `app`: tên ứng dụng, thường lấy từ `spring.application.name`.
-- `index`: chỉ số instance, có thể lấy từ platform instance index, `spring.application.index`, local/server port hoặc giá trị mặc định.
-- `id`: instance ID do platform cung cấp hoặc một giá trị ngẫu nhiên.
+- `app`: application name, usually taken from `spring.application.name`.
+- `index`: instance index, taken from platform instance index, `spring.application.index`, local/server port, or a default value.
+- `id`: platform-provided instance ID or a random value.
 
-Chi tiết thứ tự lấy giá trị có thể khác theo môi trường chạy và phiên bản. Khi override `spring.cloud.bus.id`, phải bảo đảm giá trị vẫn duy nhất giữa mọi instance cùng tham gia Bus.
+Exact fallback ordering can vary by runtime environment and version. When overriding `spring.cloud.bus.id`, ensure the value remains unique across all instances participating in the Bus.
 
-### Vì sao ID trùng làm event bị bỏ qua?
+### Why Do Duplicate IDs Cause Events to Be Ignored?
 
-Bus cần tránh xử lý lại event do chính instance phát ra. Nó so sánh service ID của nguồn gửi với service ID của instance đang nhận. Nếu nhiều instance có cùng ID, một instance có thể xem event do instance khác phát ra là event của chính nó và bỏ qua. Kết quả là event không được xử lý ở các instance trùng ID.
+The Bus must avoid re-processing events emitted by the instance itself. It compares the sender's origin service ID with the receiving instance's service ID. If multiple instances share the same ID, one instance may treat an event emitted by another instance as its own and ignore it. As a result, the event is skipped on instances with duplicate IDs.
 
-Ví dụ hai replica cùng có:
+For example, two replicas both have:
 
 ```yaml
 spring:
@@ -73,11 +73,11 @@ spring:
       id: billing-api:0
 ```
 
-Khi A phát event, B cũng tự nhận diện mình là `billing-api:0`. Cơ chế chống vòng lặp có thể khiến B bỏ qua event. Tình trạng này thường gặp khi đặt `spring.cloud.bus.id` cố định trong file cấu hình dùng chung cho mọi replica.
+When A emits an event, B also identifies itself as `billing-api:0`. Loop prevention can cause B to drop the event. This commonly happens when a fixed `spring.cloud.bus.id` is placed in a shared configuration file used by every replica.
 
-### Cách sửa ID trùng
+### How to Fix Duplicate IDs
 
-Không đặt một ID đầy đủ giống nhau cho mọi replica. Hãy để mỗi instance có thành phần định danh riêng, ví dụ dùng `spring.application.index` theo pod ordinal hoặc instance index của nền tảng:
+Do not assign the same full ID to every replica. Give each instance a distinct identifying component, such as setting `spring.application.index` from the pod ordinal or platform instance index:
 
 ```yaml
 spring:
@@ -86,7 +86,7 @@ spring:
     index: ${INSTANCE_INDEX}
 ```
 
-Nếu cần override trực tiếp Bus ID, tạo giá trị riêng cho mỗi instance:
+If you need to override the Bus ID directly, generate a unique value per instance:
 
 ```yaml
 spring:
@@ -95,62 +95,62 @@ spring:
       id: ${spring.application.name}:${INSTANCE_INDEX}:${INSTANCE_ID}
 ```
 
-`INSTANCE_INDEX` và `INSTANCE_ID` phải được cấp riêng theo pod/VM, không phải biến giống nhau cho toàn deployment. Trong Kubernetes có thể dùng pod name hoặc StatefulSet ordinal làm thành phần phân biệt; trong môi trường khác dùng instance ID từ platform. Không dùng một giá trị cố định trong Config Server cho toàn bộ replica.
+`INSTANCE_INDEX` and `INSTANCE_ID` must be supplied uniquely per pod/VM, not as shared variables across the deployment. On Kubernetes, you can use the pod name or StatefulSet ordinal as a distinguishing component; on other platforms, use the platform instance ID. Never put a fixed static value in Config Server for all replicas.
 
-### Cách xác minh
+### How to Verify
 
-- Ghi log `spring.application.name`, `spring.application.index`, `server.port` và Bus ID sau khi context khởi động.
-- So sánh ID của tất cả replica đang chạy.
-- Kiểm tra ID có bị override từ environment variable, command line hoặc Config Server hay không.
-- Tạo một event test và xác nhận instance đích không tự xem origin là chính nó.
+- Log `spring.application.name`, `spring.application.index`, `server.port`, and the Bus ID after context startup.
+- Compare IDs across all running replicas.
+- Check whether the ID is overridden by an environment variable, command-line argument, or Config Server.
+- Emit a test event and confirm target instances do not treat the origin as themselves.
 
-Nếu dùng Kubernetes, kiểm tra từng pod thay vì chỉ xem Deployment manifest; cùng một cấu hình không có nghĩa mọi pod phải có cùng instance ID.
+On Kubernetes, inspect individual pods instead of looking only at the Deployment manifest; identical configuration files do not guarantee all pods have the same or different instance IDs unless verified.
 
-## 3. Nguyên nhân 2: Event destination không khớp
+## 3. Cause 2: Event Destination Mismatch
 
-Destination trên endpoint Bus là mẫu định tuyến dùng để xác định instance nào xử lý event. Nó không phải tên topic của broker.
+The destination on a Bus endpoint is a routing pattern used to decide which instances handle the event. It is not the broker topic name.
 
-Ví dụ endpoint nhắm tới một service ID:
+Example endpoint targeting a specific service ID:
 
 ```bash
 curl -X POST \
   http://localhost:8080/actuator/busrefresh/customers:9000
 ```
 
-Destination được so khớp bằng Spring `PathMatcher`, với dấu `:` là path separator. Có thể dùng wildcard để nhắm tất cả instance của một service:
+Destinations are matched using Spring's `PathMatcher`, with `:` as the path separator. You can use wildcards to target all instances of a service:
 
 ```bash
 curl -X POST \
   http://localhost:8080/actuator/busrefresh/billing-api:**
 ```
 
-Mẫu `billing-api:**` nhắm các instance có service ID bắt đầu bằng `billing-api`, bất kể phần index/instance ID phía sau.
+The `billing-api:**` pattern targets instances whose service ID starts with `billing-api`, regardless of the trailing index/instance ID segments.
 
-### Các lỗi destination thường gặp
+### Common Destination Mistakes
 
-| Sai sót | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| Dùng tên service không trùng `spring.application.name`/ID | Không instance nào khớp mẫu đích |
-| Dùng port cũ sau khi chuyển deployment | Route tới service ID không còn tồn tại |
-| Gõ sai dấu `:` hoặc wildcard | PathMatcher không chọn đúng instance |
-| Gửi destination chỉ tới một replica trong khi muốn toàn service | Các replica khác không xử lý event |
-| Dùng ID đầy đủ nhưng ID thực tế có thêm thành phần | Exact match không khớp |
+| Using a service name that does not match `spring.application.name`/ID | No instances match the target pattern |
+| Using an old port after changing deployment | Routes to a service ID that no longer exists |
+| Misplaced `:` or wildcard syntax | `PathMatcher` fails to match the right instances |
+| Sending a destination targeting one replica when intending the whole service | Other replicas ignore the event |
+| Using a full ID when actual IDs include extra segments | Exact match fails |
 
-### Quy trình xác minh destination
+### Destination Verification Procedure
 
-1. Lấy service ID thực tế của một replica từ log/Actuator/trace an toàn.
-2. So sánh với destination trong request.
-3. Nếu cần tất cả replica, dùng pattern theo service như `billing-api:**`.
-4. Thử một destination cụ thể trước, sau đó thử wildcard cho toàn service.
-5. Xem trace/ack để biết instance nào đã nhận event.
+1. Retrieve the actual service ID of a replica from logs, Actuator, or secure traces.
+2. Compare it with the destination in the request.
+3. To target all replicas, use a service pattern such as `billing-api:**`.
+4. Test a specific destination first, then test the service-wide wildcard.
+5. Check traces/acks to see which instances received the event.
 
-Không đoán destination từ tên Deployment. Destination phải khớp service ID mà Spring Cloud Bus thực sự đăng ký.
+Do not guess the destination from the Deployment name. The destination must match the service ID Spring Cloud Bus actually registered.
 
-## 4. Phân biệt event destination với broker destination
+## 4. Distinguish Event Destination From Broker Destination
 
-`spring.cloud.bus.destination` cấu hình tên destination/topic mà Spring Cloud Bus dùng trên external middleware. Nó không chọn service hoặc instance đích của event HTTP.
+`spring.cloud.bus.destination` configures the destination/topic name Spring Cloud Bus uses on the external middleware. It does not select the target service or instance of an HTTP event.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -159,23 +159,23 @@ spring:
       destination: springCloudBus
 ```
 
-Nếu một nhóm instance publish vào topic `springCloudBus` nhưng nhóm khác subscribe vào topic `config-events`, chúng không trao đổi được event dù broker vẫn hoạt động bình thường.
+If one group of instances publishes to topic `springCloudBus` while another group subscribes to topic `config-events`, they will not exchange events even when the broker is healthy.
 
-Ba giá trị cần phân biệt:
+Three settings to keep separate:
 
-| Thành phần | Ví dụ | Mục đích |
+| Setting | Example | Purpose |
 | --- | --- | --- |
-| `spring.cloud.bus.id` | `billing-api:3:pod-abc` | Định danh instance |
-| Event destination | `billing-api:**` | Định tuyến event tới service/instance |
-| `spring.cloud.bus.destination` | `springCloudBus` | Tên topic/destination trên broker |
+| `spring.cloud.bus.id` | `billing-api:3:pod-abc` | Instance identifier |
+| Event destination | `billing-api:**` | Routes the event to target services/instances |
+| `spring.cloud.bus.destination` | `springCloudBus` | Topic/destination name on the broker |
 
-Khi dùng Config First Bootstrap, tài liệu Spring Cloud Bus lưu ý `spring.cloud.bus.destination` nên được đặt trong `bootstrap.yml`/`bootstrap.properties`; nếu đặt ở nguồn bị refresh và giá trị bị reset, Bus có thể quay về destination mặc định. Với Config Data API hiện đại, hãy xác minh property source và lifecycle của thuộc tính sau refresh theo phiên bản đang dùng.
+When using Config First Bootstrap, Spring Cloud Bus documentation notes that `spring.cloud.bus.destination` should be placed in `bootstrap.yml`/`bootstrap.properties`; if placed in a refreshed source and reset, the Bus may revert to the default destination. With the modern Config Data API, verify the property source and lifecycle of this property after refresh in the version you use.
 
-## 5. Nguyên nhân 3: Producer hoặc consumer mất kết nối broker
+## 5. Cause 3: Producer or Consumer Disconnected From the Broker
 
-Spring Cloud Bus dùng binder của Spring Cloud Stream. Các starter phổ biến là `spring-cloud-starter-bus-amqp` cho RabbitMQ và `spring-cloud-starter-bus-kafka` cho Kafka. Cần có đúng binder trên classpath và cấu hình kết nối tới broker.
+Spring Cloud Bus uses a Spring Cloud Stream binder. Common starters are `spring-cloud-starter-bus-amqp` for RabbitMQ and `spring-cloud-starter-bus-kafka` for Kafka. The right binder must be on the classpath along with broker connection settings.
 
-RabbitMQ thường dùng các thuộc tính:
+RabbitMQ typically uses:
 
 ```yaml
 spring:
@@ -187,7 +187,7 @@ spring:
     virtual-host: /platform
 ```
 
-Kafka thường dùng:
+Kafka typically uses:
 
 ```yaml
 spring:
@@ -195,34 +195,34 @@ spring:
     bootstrap-servers: kafka-1.internal:9092,kafka-2.internal:9092
 ```
 
-Các cấu hình TLS, SASL, certificate, truststore và credential phụ thuộc broker/binder. Không chỉ kiểm tra hostname và port; hãy xác minh DNS, network policy, TLS handshake, authentication, authorization, vhost/cluster và topology.
+TLS, SASL, certificates, truststores, and credentials depend on the broker and binder. Do not check only hostname and port; verify DNS, network policies, TLS handshakes, authentication, authorization, vhosts/clusters, and topology.
 
-### Dấu hiệu broker connection lỗi
+### Signs of Broker Connection Errors
 
-- Log có `Connection refused`, timeout, DNS resolution failure hoặc TLS handshake error.
-- RabbitMQ báo authentication failure, access refused hoặc không truy cập được vhost/exchange.
-- Kafka báo broker unavailable, metadata timeout, authentication/authorization error hoặc consumer không join group.
-- Producer không publish được message hoặc binder liên tục reconnect.
-- Consumer không nhận event dù endpoint phát event đã được gọi.
+- Logs show `Connection refused`, timeouts, DNS resolution failures, or TLS handshake errors.
+- RabbitMQ reports authentication failure, access refused, or inaccessible vhost/exchange.
+- Kafka reports broker unavailable, metadata timeout, authentication/authorization errors, or consumer failing to join group.
+- Producer fails to publish messages or the binder repeatedly reconnects.
+- Consumers never receive events even though the publishing endpoint was called.
 
-Kiểm tra log ở cả instance gửi và instance nhận. Một producer kết nối được broker không chứng minh tất cả consumer đều kết nối được; credential, network policy hoặc DNS có thể khác giữa các nhóm pod.
+Check logs on both the sending instance and receiving instances. A producer connecting to the broker does not prove every consumer can connect; credentials, network policies, or DNS can differ across pod groups.
 
-## 6. Kiểm tra binder và topology
+## 6. Check the Binder and Topology
 
-Sau khi xác nhận broker reachable, kiểm tra cấu hình Spring Cloud Stream:
+Once broker reachability is confirmed, inspect the Spring Cloud Stream configuration:
 
-- Đúng binder implementation có trong dependency/classpath.
-- Producer và consumer dùng cùng broker cluster và logical destination.
-- RabbitMQ: exchange, queue, binding, vhost và quyền configure/read/write.
-- Kafka: topic, partition, consumer group, ACL và bootstrap metadata.
-- TLS/SASL/credential của producer và consumer tương thích.
-- Không có profile hoặc environment variable ghi đè broker destination.
+- The right binder implementation is present in dependencies/classpath.
+- Producers and consumers point to the same broker cluster and logical destination.
+- RabbitMQ: exchange, queue, bindings, vhost, and configure/read/write permissions.
+- Kafka: topic, partitions, consumer group, ACLs, and bootstrap metadata.
+- Producer and consumer TLS/SASL/credentials are compatible.
+- No active profile or environment variable overrides the broker destination.
 
-Với Bus, Spring Cloud Stream chịu trách nhiệm middleware binding. Không tự tạo một queue/topic tùy ý rồi cho rằng Bus sẽ tự dùng nó nếu cấu hình binder/destination không trỏ tới đó.
+With Bus, Spring Cloud Stream manages middleware bindings. Do not manually create an arbitrary queue/topic and assume Bus will automatically use it if binder/destination properties do not point there.
 
-## 7. Dùng trace và acknowledgement để tìm instance nhận event
+## 7. Use Tracing and Acknowledgements to Find Which Instances Received the Event
 
-Spring Cloud Bus có thể trace các `RemoteApplicationEvent` bằng:
+Spring Cloud Bus can trace `RemoteApplicationEvent`s with:
 
 ```yaml
 spring:
@@ -232,15 +232,15 @@ spring:
         enabled: true
 ```
 
-Khi có `TraceRepository`, trace có thể hiển thị event đã gửi và các acknowledgement từ service instance. Trace giúp phân biệt:
+When a `TraceRepository` is present, traces can display emitted events and acknowledgements from service instances. Tracing helps distinguish:
 
-- Event chưa được gửi.
-- Event đã gửi nhưng chưa thấy ack từ consumer.
-- Consumer đã ack nhưng ứng dụng vẫn chưa có giá trị cấu hình mong muốn.
+- Event was never emitted.
+- Event was emitted, but no ack was received from consumers.
+- Consumers acked, yet the application still lacks the expected configuration values.
 
-Có thể xử lý ack bằng `@EventListener` cho `AckRemoteApplicationEvent` và `SentApplicationEvent` nếu ứng dụng cần telemetry riêng. Cần xác nhận ack feature được bật theo cấu hình và phiên bản.
+You can handle acks via `@EventListener` for `AckRemoteApplicationEvent` and `SentApplicationEvent` if your application needs custom telemetry. Confirm ack support is enabled in your configuration and version.
 
-Ví dụ thông tin trace có thể chứa:
+Example trace details might include:
 
 ```json
 {
@@ -252,22 +252,22 @@ Ví dụ thông tin trace có thể chứa:
 }
 ```
 
-Không coi ack là bằng chứng bean nghiệp vụ đã sử dụng giá trị mới. Ack cho biết event được nhận/xử lý theo cơ chế Bus; vẫn cần kiểm tra Config Client Environment, refresh result và bean lifecycle.
+Do not treat an ack as proof that business beans are now using the new value. An ack shows the event was received/processed by the Bus mechanism; you still must verify Config Client's Environment, refresh result, and bean lifecycles.
 
-Trace có thể chứa tên ứng dụng, ID instance và destination. Chỉ expose endpoint trace/Actuator trong mạng quản trị được bảo vệ; không ghi secret hoặc toàn bộ cấu hình vào trace.
+Traces can contain application names, instance IDs, and destinations. Expose trace/Actuator endpoints only on protected management networks; never record secrets or full configuration in traces.
 
-## 8. Chẩn đoán theo thứ tự từ ngoài vào trong
+## 8. Diagnose From the Outside In
 
-Thực hiện lần lượt để khoanh vùng nhanh:
+Follow these steps sequentially to isolate the issue quickly:
 
-### Bước 1: Kiểm tra endpoint và quyền truy cập
+### Step 1: Check Endpoint and Access Permissions
 
 ```bash
 curl -i -X POST \
   http://config-client:8080/actuator/busrefresh
 ```
 
-Nếu nhận 404, kiểm tra Actuator dependency và exposure:
+If you receive 404, check Actuator dependencies and exposure:
 
 ```yaml
 management:
@@ -277,11 +277,11 @@ management:
         include: health,info,busrefresh
 ```
 
-Nếu nhận 401/403, kiểm tra Spring Security, authentication và authority cho endpoint. Không mở endpoint Bus công khai để debug.
+If you receive 401/403, check Spring Security, authentication, and authorities for the endpoint. Do not open Bus endpoints publicly just to debug.
 
-### Bước 2: Xác nhận Bus được bật
+### Step 2: Confirm Bus Is Enabled
 
-Kiểm tra dependency starter và các thuộc tính:
+Check starter dependencies and properties:
 
 ```yaml
 spring:
@@ -294,43 +294,43 @@ spring:
         enabled: true
 ```
 
-Nếu ứng dụng đã tắt Bus hoặc refresh event listener, endpoint có thể không tạo ra hiệu ứng mong muốn.
+If an application disabled Bus or the refresh event listener, the endpoint will not produce the expected effect.
 
-### Bước 3: So sánh ID từng instance
+### Step 3: Compare Instance IDs
 
-Thu thập Bus ID của tất cả replica và tìm giá trị trùng. Đặc biệt kiểm tra cấu hình override `spring.cloud.bus.id` hoặc `spring.application.index` bị đặt chung cho mọi replica.
+Collect the Bus ID of every replica and look for duplicates. Specifically check for overrides on `spring.cloud.bus.id` or `spring.application.index` shared across all replicas.
 
-### Bước 4: Kiểm tra event destination
+### Step 4: Check Event Destination
 
-So sánh destination request với service ID thực tế. Dùng pattern `service-name:**` khi cần nhắm mọi instance của service.
+Compare the request destination against actual service IDs. Use a pattern like `service-name:**` when targeting all instances of a service.
 
-### Bước 5: Kiểm tra broker destination và kết nối
+### Step 5: Check Broker Destination and Connectivity
 
-So sánh `spring.cloud.bus.destination`, binder, broker endpoint, credential và topology giữa producer/consumer. Đọc log reconnect ở từng instance.
+Compare `spring.cloud.bus.destination`, binder, broker endpoints, credentials, and topology across producers and consumers. Read reconnect logs on each instance.
 
-### Bước 6: Kiểm tra event trace/ack
+### Step 6: Check Event Traces and Acks
 
-Bật tracing trong môi trường được bảo vệ và xác định event ID, origin, destination, instance đã ack. Nếu không có ack, quay lại kiểm tra ID, route và broker.
+Enable tracing in a protected environment and inspect event ID, origin, destination, and which instances acked. If acks are missing, revisit IDs, routing, and the broker.
 
-### Bước 7: Kiểm tra Config Server và Config Client
+### Step 7: Check Config Server and Config Client
 
-Nếu consumer đã nhận event nhưng giá trị không đổi, gọi Config Server trực tiếp với đúng application/profile/label. Sau đó kiểm tra client có tải revision mới không, `Environment` đã thay đổi chưa và bean có được rebind/refresh không.
+If consumers received the event yet values did not change, call Config Server directly with the right application/profile/label. Then verify whether the client fetched the new revision, whether `Environment` updated, and whether beans rebound/refreshed.
 
-## 9. Ma trận triệu chứng và nguyên nhân
+## 9. Symptom and Cause Matrix
 
-| Triệu chứng | Nguyên nhân ưu tiên kiểm tra | Bằng chứng cần tìm |
+| Symptom | Priority Cause to Check | Evidence to Look For |
 | --- | --- | --- |
-| Chỉ instance phát event thấy thay đổi | Consumer không nhận event hoặc ID trùng | Không có ack từ replica khác; ID bị lặp |
-| Không replica nào nhận event | Producer publish thất bại hoặc broker destination sai | Broker connection error; topic/exchange khác nhau |
-| Một service nhận, service khác không nhận | Destination chỉ nhắm một service hoặc ACL/broker topology khác | Trace destination; consumer subscription |
-| Chỉ một số replica bỏ qua event | ID trùng ở một nhóm replica hoặc consumer mất kết nối | Danh sách ID và log từng pod |
-| Event tới nhưng refresh thất bại | Config Server lỗi, sai label hoặc Config Client không tải được source | Config fetch error, HTTP status và revision |
-| Event ack nhưng bean giữ giá trị cũ | Bean không thuộc refresh scope hoặc không rebind | Environment mới nhưng bean/cache cũ |
-| Sau refresh event quay về broker destination mặc định | Property `spring.cloud.bus.destination` bị reset | Giá trị property source trước/sau refresh |
+| Only the emitting instance sees the change | Consumers not receiving the event or duplicate IDs | Missing acks from other replicas; repeated IDs |
+| No replicas receive the event | Producer publish failure or wrong broker destination | Broker connection errors; mismatched topic/exchange |
+| One service updates, another service does not | Destination targets only one service or ACL/broker topology differs | Trace destination; consumer subscriptions |
+| Only certain replicas ignore the event | Duplicate IDs on a subset of replicas or consumer disconnected | List of IDs and per-pod logs |
+| Event arrives but refresh fails | Config Server error, wrong label, or Config Client cannot load source | Config fetch error, HTTP status, and revision |
+| Event acked yet beans hold old values | Bean is not in refresh scope or does not rebind | New Environment with old beans/caches |
+| After refresh, events revert to default broker destination | `spring.cloud.bus.destination` property was reset | Property source value before/after refresh |
 
-## 10. Ví dụ triển khai nhiều replica với ID riêng
+## 10. Multi-Replica Deployment Example With Unique IDs
 
-Với Kubernetes, có thể cấp pod name qua Downward API làm instance index:
+On Kubernetes, you can inject the pod name via the Downward API as the instance index:
 
 ```yaml
 env:
@@ -340,7 +340,7 @@ env:
         fieldPath: metadata.name
 ```
 
-Sau đó cấu hình Spring:
+Then configure Spring:
 
 ```yaml
 spring:
@@ -349,27 +349,27 @@ spring:
     index: ${INSTANCE_INDEX}
 ```
 
-Spring Cloud Bus có thể tạo service ID từ application name, index và instance ID. Cách này giúp mỗi pod có phần index riêng. Nếu tự đặt `spring.cloud.bus.id`, hãy kiểm tra format colon-separated và đảm bảo ID là duy nhất.
+Spring Cloud Bus can construct a service ID from the application name, index, and instance ID. This ensures every pod gets a distinct index segment. If you set `spring.cloud.bus.id` manually, verify the colon-separated format and guarantee uniqueness.
 
-Trong local development, mỗi instance có thể dùng port khác nhau để phân biệt. Nếu chạy nhiều instance cùng port hoặc trong container với port nội bộ giống nhau, không giả định server port sẽ tạo ID khác nhau; hãy cấp index/instance ID tường minh.
+In local development, each instance can use a different port to differentiate itself. When running multiple instances on the same port or inside containers with identical internal ports, do not assume server port alone will produce unique IDs; provide an explicit index/instance ID.
 
-## 11. Xử lý khi broker bị mất kết nối
+## 11. Handling Broker Disconnections
 
-Khi broker outage:
+During a broker outage:
 
-1. Xác định producer, consumer hay cả hai phía mất kết nối.
-2. Kiểm tra broker health, DNS, route, firewall/network policy, TLS và credential.
-3. Khôi phục broker hoặc kết nối trước khi phát lại refresh event.
-4. Xác minh binder đã reconnect và topology/consumer subscription đã sẵn sàng.
-5. Gửi một event thử nghiệm tới một destination hẹp.
-6. Kiểm tra trace/ack và revision ở từng instance.
-7. Nếu một instance offline trong lúc phát event, chủ động refresh bù hoặc restart/rollout theo runbook khi nó trở lại.
+1. Determine whether producers, consumers, or both lost connectivity.
+2. Check broker health, DNS, routing, firewalls/network policies, TLS, and credentials.
+3. Restore the broker or connectivity before re-emitting refresh events.
+4. Verify binders reconnected and topology/consumer subscriptions are ready.
+5. Send a test event to a narrow destination.
+6. Check traces/acks and revisions on every instance.
+7. If an instance was offline while an event was emitted, proactively run a catch-up refresh or restart/rollout per runbook once it returns.
 
-Không giả định event phát trong lúc broker offline chắc chắn được phát lại sau khi broker phục hồi. Khả năng lưu giữ và redelivery phụ thuộc broker, binder, topology, queue/topic, acknowledgement và cấu hình durability. Với thay đổi quan trọng, đối chiếu revision thực tế ở từng client và phát refresh bù sau khi hệ thống ổn định.
+Do not assume events emitted while the broker was offline are guaranteed to be replayed after broker recovery. Retention and redelivery depend on the broker, binder, topology, queues/topics, acknowledgements, and durability settings. For critical changes, reconcile actual revisions across clients and emit a catch-up refresh once the system stabilizes.
 
-## 12. Kiểm tra sự khác biệt giữa broker destination và event route
+## 12. Verify the Difference Between Broker Destination and Event Route
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 spring:
@@ -382,49 +382,49 @@ spring:
       destination: config-events
 ```
 
-Trong đó:
+Where:
 
-- `id` là định danh riêng của instance.
-- `destination: config-events` là tên middleware destination dùng chung giữa các node của Bus.
-- Khi gọi `/actuator/busrefresh/billing-api:**`, phần path là event route nhắm mọi instance của service `billing-api`.
+- `id` is the instance's unique identifier.
+- `destination: config-events` is the shared middleware destination name across Bus nodes.
+- When calling `/actuator/busrefresh/billing-api:**`, the path segment is the event route targeting all instances of service `billing-api`.
 
-Các node cần cùng dùng broker destination `config-events` và có ID riêng. Không thay `destination` thành `billing-api:**`; đó là mẫu định tuyến event, không phải tên topic/exchange.
+All nodes must share the broker destination `config-events` while having unique IDs. Do not change `destination` to `billing-api:**`; that is an event routing pattern, not a topic/exchange name.
 
-Nếu dùng Config First Bootstrap, đặt broker destination ở bootstrap configuration theo khuyến nghị của tài liệu Spring Cloud Bus để giá trị không bị reset khi refresh. Với Config Data API, kiểm tra cấu hình và nguồn property sau refresh ở phiên bản đang dùng.
+If using Config First Bootstrap, place the broker destination in bootstrap configuration as recommended by Spring Cloud Bus documentation so the value is not reset during refresh. With the Config Data API, verify configuration and property sources after refresh in the version you use.
 
-## 13. Bảo mật endpoint và broker trong quá trình xử lý
+## 13. Secure Endpoints and Broker During Troubleshooting
 
-Bus endpoint có thể phát lệnh làm thay đổi cấu hình của nhiều instance. Cần:
+Bus endpoints can broadcast commands that alter configuration across many instances. You should:
 
-- Chỉ expose `busrefresh`/`busenv` khi thật sự cần.
-- Yêu cầu authentication và role phù hợp cho operator/pipeline.
-- Giới hạn management endpoint trong mạng nội bộ hoặc management interface.
-- Bảo vệ broker bằng TLS, credential và ACL cho exchange/topic/queue.
-- Không log password, token hoặc payload có secret.
-- Audit ai phát event, thời gian, destination và kết quả xử lý.
-- Không dùng `busenv` để thay đổi bí mật hoặc dữ liệu nhạy cảm không có kiểm soát.
+- Expose `busrefresh`/`busenv` only when genuinely needed.
+- Require authentication and appropriate roles for operators/pipelines.
+- Restrict management endpoints to internal networks or management interfaces.
+- Protect the broker with TLS, credentials, and ACLs on exchanges/topics/queues.
+- Never log passwords, tokens, or payloads containing secrets.
+- Audit who triggered events, timestamps, destinations, and outcomes.
+- Do not use `busenv` to modify secrets or sensitive data without controls.
 
-## 14. Checklist xử lý lỗi Bus không lan truyền
+## 14. Checklist for Fixing Non-Propagating Bus Events
 
-- [ ] Endpoint `/actuator/busrefresh` được expose và caller có quyền.
-- [ ] `spring-cloud-starter-bus-amqp` hoặc `spring-cloud-starter-bus-kafka` đúng với broker đang dùng.
-- [ ] `spring.cloud.bus.enabled` và `spring.cloud.bus.refresh.enabled` không bị tắt.
-- [ ] Mỗi replica có `spring.cloud.bus.id` duy nhất.
-- [ ] `spring.application.index`/instance ID không bị dùng chung ngoài ý muốn.
-- [ ] Event destination khớp service ID hoặc wildcard mong muốn.
-- [ ] `spring.cloud.bus.destination` giống nhau giữa các node tham gia cùng Bus.
-- [ ] Producer và consumer kết nối được broker, xác thực và có quyền cần thiết.
-- [ ] Broker topology và binder được cấu hình đúng.
-- [ ] Trace/ack xác nhận instance nào đã nhận event.
-- [ ] Config Server trả đúng application/profile/label/revision.
-- [ ] Config Client Environment và bean thực sự phản ánh giá trị mới.
-- [ ] Có quy trình refresh bù cho instance offline hoặc bỏ lỡ event.
+- [ ] `/actuator/busrefresh` endpoint is exposed and callers are authorized.
+- [ ] `spring-cloud-starter-bus-amqp` or `spring-cloud-starter-bus-kafka` matches the broker in use.
+- [ ] `spring.cloud.bus.enabled` and `spring.cloud.bus.refresh.enabled` are not disabled.
+- [ ] Every replica has a unique `spring.cloud.bus.id`.
+- [ ] `spring.application.index`/instance ID is not shared unintentionally.
+- [ ] Event destination matches the target service ID or wildcard.
+- [ ] `spring.cloud.bus.destination` is identical across all nodes participating in the Bus.
+- [ ] Producers and consumers connect to the broker, authenticate, and hold required permissions.
+- [ ] Broker topology and binder are properly configured.
+- [ ] Traces/acks confirm which instances received the event.
+- [ ] Config Server returns the right application/profile/label/revision.
+- [ ] Config Client Environment and beans actually reflect the new values.
+- [ ] Catch-up refresh procedures exist for offline instances or missed events.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html): cấu trúc service ID, destination path và yêu cầu ID duy nhất.
-- [Spring Cloud Bus — Configuration](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html): broker destination, tracing và acknowledgement.
-- [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html): `/actuator/busrefresh`, `/actuator/busenv` và cách expose endpoint.
-- [Spring Cloud Stream Reference](https://docs.spring.io/spring-cloud-stream/reference/): binder và cấu hình middleware.
+- [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html): service ID structure, destination paths, and uniqueness requirements.
+- [Spring Cloud Bus — Configuration](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html): broker destination, tracing, and acknowledgements.
+- [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html): `/actuator/busrefresh`, `/actuator/busenv`, and how to expose endpoints.
+- [Spring Cloud Stream Reference](https://docs.spring.io/spring-cloud-stream/reference/): binders and middleware configuration.
 
-Khi Bus không lan truyền, hãy kiểm tra theo thứ tự: service ID của từng instance, event destination, broker destination và kết nối binder. ID trùng có thể khiến instance bỏ qua event như thể chính nó phát; destination sai khiến event không khớp; broker outage khiến message không tới consumer. Sau khi sửa, xác minh bằng trace/ack và revision của từng Config Client thay vì chỉ dựa vào HTTP response của endpoint gửi event.
+When Bus events do not propagate, check in order: each instance's service ID, event destination, broker destination, and binder connectivity. Duplicate IDs can cause an instance to ignore an event as if it sent it; a wrong destination prevents matching; and a broker outage keeps messages from reaching consumers. After fixing, verify via traces/acks and revisions on every Config Client rather than relying solely on the HTTP response of the event-emitting endpoint.

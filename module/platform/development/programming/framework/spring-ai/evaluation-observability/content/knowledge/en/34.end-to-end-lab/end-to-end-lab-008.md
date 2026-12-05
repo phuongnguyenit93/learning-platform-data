@@ -1,43 +1,43 @@
-# Mô phỏng lỗi giám khảo, mất exporter và gián đoạn streaming
+# Simulating Judge Failures, Exporter Outages, and Streaming Interruptions
 
-## 1. Mục tiêu của bài lab
+## 1. Objective of This Lab
 
-Một ứng dụng Spring AI có thể vẫn trả lời được người dùng trong khi evaluator không chấm được kết quả, telemetry exporter không gửi được span hoặc luồng streaming bị ngắt giữa chừng. Ba sự cố này tác động đến ba phần khác nhau của hệ thống:
+A Spring AI application may still return answers to users while its evaluator fails to grade results, its telemetry exporter fails to ship spans, or its streaming connection drops mid-response. These three failures impact three distinct parts of the system:
 
-- **Judge/evaluator failure:** kết quả đánh giá không có hoặc không đáng tin cậy.
-- **Exporter/Collector outage:** ứng dụng có thể vẫn hoạt động nhưng metrics/traces bị trễ hoặc mất.
-- **Streaming interruption:** người dùng chỉ nhận được một phần câu trả lời hoặc kết nối bị đóng trước khi hoàn tất.
+- **Judge/evaluator failure:** evaluation results are missing or unreliable.
+- **Exporter/Collector outage:** the application may keep serving, yet metrics/traces are delayed or dropped.
+- **Streaming interruption:** the user receives only part of an answer or the connection closes before completion.
 
-Bài **“Mô phỏng lỗi giám khảo, mất exporter và gián đoạn streaming”** thuộc chương **Thực hành tổng hợp** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học cách đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời theo dõi metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **"Simulating Judge Failures, Exporter Outages, and Streaming Interruptions"** belongs to the **End-to-End Lab** chapter of module **SPRING_AI_EVALUATION_OBSERVABILITY**. This module teaches how to evaluate Spring AI application quality with datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows; while monitoring metrics, traces, cost, and latency to isolate causes of degradation across prompt, model, and pipeline versions.
 
-Sau bài lab, bạn có thể:
+After this lab, you will be able to:
 
-1. Tạo môi trường thử nghiệm có serving, retrieval, judge, exporter và result store.
-2. Tiêm lỗi có kiểm soát vào judge model và xác minh trạng thái evaluation.
-3. Làm gián đoạn đường OTLP để quan sát queue, retry, drop và khả năng phục hồi.
-4. Ngắt SSE/streaming ở các thời điểm khác nhau và xác minh cancellation/partial result.
-5. Đối chiếu metrics, traces, job state và nội dung trả về.
-6. Khôi phục hệ thống mà không tạo verdict PASS giả, duplicate result hoặc retry storm.
+1. Stand up a test environment with serving, retrieval, judge, exporter, and result store.
+2. Inject controlled faults into the judge model and verify evaluation states.
+3. Disrupt the OTLP path to observe queues, retries, drops, and recovery behavior.
+4. Interrupt SSE/streaming at different points and verify cancellation/partial result handling.
+5. Cross-check metrics, traces, job states, and returned content.
+6. Recover the system without producing fake PASS verdicts, duplicate results, or retry storms.
 
-## 2. Phạm vi và nguyên tắc an toàn
+## 2. Scope and Safety Principles
 
-Thực hiện bài lab trên local hoặc staging riêng, với dữ liệu giả lập. Không chặn provider, Collector, database hay network của production để thử các kịch bản dưới đây.
+Execute this lab locally or in an isolated staging environment using synthetic data. Never disrupt a production provider, Collector, database, or network to test these scenarios.
 
-Trước khi bắt đầu:
+Before starting:
 
-- dùng API key thử nghiệm hoặc mock provider;
-- không đưa prompt, completion, tài liệu RAG hoặc thông tin cá nhân thật vào fixture;
-- giới hạn token, concurrency, thời gian chạy và retry;
-- bật fault injection qua profile/test configuration riêng;
-- xác nhận cách tắt fault và khôi phục endpoint;
-- lưu baseline trước khi gây lỗi;
-- xác định owner và cửa sổ thử nghiệm nếu chạy trên staging dùng chung.
+- use test API keys or a mock provider;
+- never put real prompts, completions, RAG documents, or personal data into fixtures;
+- bound tokens, concurrency, run duration, and retries;
+- enable fault injection only via a dedicated profile/test configuration;
+- verify how to disable faults and restore endpoints;
+- record a baseline before injecting faults;
+- identify an owner and test window if running on shared staging.
 
-**Quy tắc quan trọng:** mỗi lần thử chỉ bật một fault chính. Sau khi ghi nhận kết quả, tắt fault và xác minh phục hồi trước khi chuyển sang kịch bản kế tiếp. Nếu bật nhiều lỗi cùng lúc, khó xác định nguyên nhân của symptom.
+**Golden rule:** enable only one primary fault at a time. After recording results, disable the fault and verify recovery before moving to the next scenario. Enabling multiple faults simultaneously makes it difficult to pinpoint which fault caused which symptom.
 
-## 3. Kiến trúc môi trường lab
+## 3. Lab Environment Architecture
 
-Mô hình tham khảo:
+Reference model:
 
 ```mermaid
 flowchart TD
@@ -59,69 +59,69 @@ flowchart TD
     FI -.-> API
 ```
 
-Trong lab nhỏ, evaluator có thể chạy cùng ứng dụng để dễ quan sát. Với môi trường gần production, nên tách worker đánh giá khỏi request path. Dù đặt ở đâu, ba fault cần được điều khiển độc lập:
+In a small lab, the evaluator can run inside the application for easier observation. In production-like environments, decouple the evaluation worker from the request path. Either way, the three faults must be controlled independently:
 
-| Fault switch | Thành phần | Tác động mong đợi |
+| Fault Switch | Component | Expected Impact |
 | --- | --- | --- |
-| JUDGE_FAULT | Judge endpoint/evaluator adapter | Evaluation ERROR, UNKNOWN hoặc RETRY_WAIT theo lỗi |
-| EXPORTER_FAULT | Đường app-to-Collector hoặc Collector-to-backend | Export failure, queue tăng hoặc drop có giới hạn |
-| STREAM_FAULT | Generation stream hoặc client connection | Stream error/cancel, partial response nếu đã phát token |
+| `JUDGE_FAULT` | Judge endpoint/evaluator adapter | Evaluation `ERROR`, `UNKNOWN`, or `RETRY_WAIT` depending on failure |
+| `EXPORTER_FAULT` | App-to-Collector or Collector-to-backend path | Export failures, queue growth, or bounded drops |
+| `STREAM_FAULT` | Generation stream or client connection | Stream error/cancel, partial response if tokens already emitted |
 
-Không nên tạo một switch chung làm hỏng toàn bộ hệ thống. Một fault controller riêng giúp test từng boundary và phục hồi có thứ tự.
+Avoid building a single global switch that breaks the entire system. A dedicated fault controller lets you test each boundary and recover systematically.
 
-## 4. Thành phần cần chuẩn bị
+## 4. Components to Prepare
 
-| Thành phần | Vai trò trong lab | Điều cần quan sát |
+| Component | Role in Lab | What to Observe |
 | --- | --- | --- |
-| Spring AI application | Chạy RAG/generation và streaming | API latency, request status, model observations |
-| Generation ChatModel | Sinh câu trả lời | Token usage, latency, timeout, stream completion |
-| Judge ChatModel | Chấm relevance/fact checking | Judge latency, provider errors, verdict status |
-| Evaluator worker/queue | Xử lý đánh giá | Queue depth, retry, rejected/expired jobs |
-| Result store | Lưu evaluation result | Commit/readback, duplicate prevention |
-| Micrometer/OTel SDK | Tạo metrics và spans | Queue, sampling, dropped spans |
-| OTLP exporter | Gửi telemetry | Export attempts, failures, duration |
-| OTel Collector | Nhận và chuyển telemetry | Receiver accepted/refused, exporter sent/failed |
-| Backend | Lưu traces/metrics | Canary freshness và khả năng query |
-| Test client | Gửi request và ngắt stream | First token, received tokens, disconnect time |
+| Spring AI application | Runs RAG/generation and streaming | API latency, request status, model observations |
+| Generation `ChatModel` | Generates answers | Token usage, latency, timeouts, stream completion |
+| Judge `ChatModel` | Grades relevance/fact checking | Judge latency, provider errors, verdict status |
+| Evaluator worker/queue | Processes evaluations | Queue depth, retries, rejected/expired jobs |
+| Result store | Persists evaluation results | Commit/readback, duplicate prevention |
+| Micrometer/OTel SDK | Produces metrics and spans | Queues, sampling, dropped spans |
+| OTLP exporter | Ships telemetry | Export attempts, failures, duration |
+| OTel Collector | Receives and forwards telemetry | Receiver accepted/refused, exporter sent/failed |
+| Backend | Stores traces/metrics | Canary freshness and queryability |
+| Test client | Sends requests and interrupts streams | First token, received tokens, disconnect time |
 
-Dùng một bộ dữ liệu nhỏ, cố định để so sánh trước/sau. Ví dụ 10 câu hỏi RAG có context giả lập, trong đó có case câu trả lời đúng, thiếu bằng chứng, không liên quan và có citation sai.
+Use a small, fixed dataset for before/after comparison—for example, 10 RAG questions with synthetic context covering accurate answers, insufficient evidence, irrelevant answers, and invalid citations.
 
-## 5. Chuẩn bị baseline và correlation IDs
+## 5. Preparing Baseline and Correlation IDs
 
-Trước fault injection, gửi một nhóm request bình thường và ghi:
+Before fault injection, send a normal batch of requests and record:
 
 - request ID/correlation ID;
 - trace ID;
 - application version;
-- prompt, retrieval, evaluator, rubric và judge profile version;
-- generation latency và time-to-first-token;
+- prompt, retrieval, evaluator, rubric, and judge profile versions;
+- generation latency and time-to-first-token;
 - stream completion status;
-- evaluation job ID và result status;
-- judge latency và token usage nếu provider trả về;
-- exporter success/failure và collector queue;
+- evaluation job ID and result status;
+- judge latency and token usage if returned by the provider;
+- exporter success/failure and collector queue;
 - result-store commit/readback.
 
-Không đưa request ID hoặc trace ID thành Prometheus label vì cardinality tăng theo từng request. Giữ chúng trong trace, structured log hoặc result store.
+Never put request ID or trace ID into Prometheus labels because cardinality grows per request. Keep them in traces, structured logs, or the result store.
 
-Một baseline table:
+A baseline table:
 
-| Chỉ số | Baseline cần ghi |
+| Metric | Baseline to Record |
 | --- | --- |
-| Serving success ratio | Tỷ lệ request hoàn tất |
-| API p95/p99 | Độ trễ toàn request |
-| Time to first token | Thời gian nhận token đầu |
-| Stream completion ratio | Tỷ lệ stream có terminal event |
-| Judge success ratio | Tỷ lệ evaluator hoàn tất |
-| Evaluation queue age | Tuổi job chờ lâu nhất |
-| Result write success | Tỷ lệ result commit thành công |
-| Export failure/drop | Lỗi và dữ liệu telemetry bị bỏ |
-| Trace freshness | Thời gian từ tạo span đến query được |
+| Serving success ratio | Proportion of completed requests |
+| API p95/p99 | End-to-end request latency |
+| Time to first token | Time until first token arrives |
+| Stream completion ratio | Proportion of streams with a terminal event |
+| Judge success ratio | Proportion of completed evaluations |
+| Evaluation queue age | Age of oldest waiting job |
+| Result write success | Proportion of result commits succeeding |
+| Export failure/drop | Export failures and dropped telemetry |
+| Trace freshness | Time from span creation until queryable |
 
-Baseline là mốc đối chiếu, không phải SLO mặc định. Chọn cửa sổ đo đủ dài để không bị ảnh hưởng bởi một request đơn lẻ.
+The baseline is a reference benchmark, not an automatic SLO. Pick a measurement window long enough not to be skewed by a single request.
 
-## 6. Tạo fault controller chỉ dùng trong lab
+## 6. Creating a Lab-Only Fault Controller
 
-Có thể tạo một abstraction để bật/tắt lỗi trong test profile. Ví dụ:
+Create an abstraction to toggle faults in a test profile. Example:
 
 ```java
 public enum FaultMode {
@@ -133,7 +133,7 @@ public enum FaultMode {
 }
 ```
 
-Một controller test-only có thể giữ trạng thái:
+A test-only controller can hold state:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -162,65 +162,65 @@ public class FaultSwitch {
 }
 ```
 
-Expose endpoint bật/tắt switch chỉ trong môi trường test và khóa bằng authentication hoặc chỉ bind localhost. Không đóng gói endpoint fault controller trong production artifact nếu không có guard phù hợp.
+Expose switch control endpoints only in test environments and lock them behind authentication or bind exclusively to localhost. Never package a fault controller endpoint into a production artifact without proper safeguards.
 
-Trong test tự động, có thể inject fault qua mock HTTP server như WireMock hoặc một fake adapter. Nếu dùng provider thật, fault controller nên nằm ở test proxy để mô phỏng timeout/429/5xx mà không thay đổi production code path.
+In automated tests, inject faults via a mock HTTP server such as WireMock or a fake adapter. If calling a real provider, place the fault controller in a test proxy to simulate timeouts/429/5xx without altering production code paths.
 
-## 7. Kịch bản A: judge model trả HTTP 429
+## 7. Scenario A: Judge Model Returns HTTP 429
 
-**Mục tiêu:** xác minh evaluator phản ứng đúng khi judge provider rate limit.
+**Objective:** verify the evaluator responds properly when the judge provider rate-limits calls.
 
-Cách thực hiện:
+Procedure:
 
-1. Chạy baseline với JUDGE_FAULT=NONE.
-2. Tạo evaluation job mới và xác nhận verdict được lưu.
-3. Bật fault RATE_LIMIT cho judge endpoint.
-4. Submit một nhóm evaluation jobs nhỏ.
-5. Ghi HTTP status, provider request ID, retry count và thời gian chờ.
-6. Kiểm tra job state sau khi retry budget còn và sau khi hết.
-7. Tắt fault và chờ retry hợp lệ.
-8. Xác minh job hoàn tất hoặc giữ trạng thái lỗi đúng policy.
+1. Run baseline with `JUDGE_FAULT=NONE`.
+2. Create a new evaluation job and confirm the verdict is persisted.
+3. Enable `RATE_LIMIT` fault on the judge endpoint.
+4. Submit a small batch of evaluation jobs.
+5. Record HTTP status, provider request ID, retry count, and wait duration.
+6. Check job states while retry budget remains and once exhausted.
+7. Disable the fault and wait for valid retries.
+8. Verify jobs complete or stay in the error state per policy.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Serving request đã hoàn tất không bị biến thành lỗi chỉ vì evaluator hậu kiểm bị 429.
-- Evaluation không được gán PASS khi judge chưa trả verdict hợp lệ.
-- Retry có giới hạn, có backoff và tôn trọng Retry-After nếu provider cung cấp.
-- Job giữ nguyên config snapshot, rubric version và judge profile.
-- Khi hết retry budget, job chuyển FAILED/NEEDS_REVIEW theo policy; không retry vô hạn.
+- Already-completed serving requests are not marked failed just because post-hoc evaluation hit 429.
+- Evaluations are never marked `PASS` without a valid verdict from the judge.
+- Retries are bounded, use backoff, and honor `Retry-After` if supplied by the provider.
+- Jobs retain their config snapshot, rubric version, and judge profile.
+- Once retry budget is exhausted, jobs transition to `FAILED`/`NEEDS_REVIEW` per policy; no infinite retries.
 
-Không phải mọi 429 đều giống nhau. Một số provider trả quota exhausted dài hạn, số khác trả rate limit tạm thời. Cần phân loại theo response code/body và tài liệu provider; không retry cùng một nhịp trên tất cả worker.
+Not all 429 responses are alike. Some providers signal long-term quota exhaustion while others signal brief rate limits. Classify by response code/body and provider documentation; do not blindly retry every worker at the exact same cadence.
 
-## 8. Kịch bản B: judge model timeout
+## 8. Scenario B: Judge Model Timeout
 
-**Mục tiêu:** mô phỏng judge không trả lời trong thời gian cho phép.
+**Objective:** simulate the judge failing to respond within the allowed budget.
 
-Cách thực hiện:
+Procedure:
 
-1. Bật fault TIMEOUT tại mock judge hoặc test proxy.
-2. Đặt timeout evaluator nhỏ và đã biết, ví dụ 2 giây trong profile lab.
-3. Submit evaluation request.
-4. Quan sát worker concurrency, queue depth và judge in-flight count.
-5. Chờ timeout và kiểm tra job state/attempt history.
-6. Tắt fault.
-7. Cho phép retry nếu job còn deadline và retry budget.
-8. Kiểm tra result store không có verdict được tạo từ timeout.
+1. Enable `TIMEOUT` fault on the mock judge or test proxy.
+2. Configure a small, known evaluator timeout, e.g., 2 seconds in the lab profile.
+3. Submit evaluation requests.
+4. Observe worker concurrency, queue depth, and judge in-flight count.
+5. Wait for timeout and inspect job state/attempt history.
+6. Disable the fault.
+7. Allow retry if the job still has deadline and retry budget.
+8. Verify the result store contains no verdict fabricated from a timeout.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Timeout kết thúc trong ngân sách thời gian đã cấu hình.
-- Semaphore/worker permit được release kể cả khi lỗi.
-- Job chuyển RETRY_WAIT hoặc FAILED/UNKNOWN theo policy.
-- Không lưu một verdict mặc định để thay cho judge response.
-- Serving path không chờ judge nếu evaluation chạy hậu kiểm.
+- Timeouts terminate within the configured time budget.
+- Semaphore/worker permits are released even on failure.
+- Jobs transition to `RETRY_WAIT` or `FAILED`/`UNKNOWN` per policy.
+- No default verdict is stored in place of a judge response.
+- The serving path does not block waiting for the judge when evaluation runs post-hoc.
 
-Nếu worker dùng future/reactive cancellation, cần kiểm tra timeout có thực sự hủy request tới provider hay chỉ ngừng chờ ở phía ứng dụng. Nếu upstream vẫn tiếp tục xử lý, có thể phát sinh chi phí dù client đã timeout.
+If workers use future/reactive cancellation, verify whether timeouts actually cancel the upstream HTTP request to the provider or merely stop waiting client-side. If upstream keeps processing, costs may still accrue despite the client timeout.
 
-## 9. Kịch bản C: judge trả malformed response
+## 9. Scenario C: Judge Returns Malformed Response
 
-**Mục tiêu:** xác minh parser/structured output không biến response sai schema thành verdict hợp lệ.
+**Objective:** verify parsers/structured output do not coerce a schema-violating response into a valid verdict.
 
-Ví dụ response giả lập:
+Simulated response example:
 
 ```json
 {
@@ -230,164 +230,164 @@ Ví dụ response giả lập:
 }
 ```
 
-Nếu hợp đồng yêu cầu score số trong khoảng 0..1, passed kiểu boolean và reason theo schema đã định, response trên phải bị từ chối hoặc chuyển NEEDS_REVIEW.
+If the contract requires a numeric `score` in `0..1`, a boolean `passed`, and a schema-compliant `reason`, this response must be rejected or routed to `NEEDS_REVIEW`.
 
-Các bước:
+Steps:
 
-1. Bật fault MALFORMED_RESPONSE.
-2. Submit một evaluation job.
-3. Kiểm tra parser/schema validation error.
-4. Xác nhận không ghi aggregate score giả.
-5. Kiểm tra error code và redacted raw response reference nếu được phép lưu.
-6. Tắt fault và chạy lại bằng một job mới hoặc retry theo policy.
+1. Enable `MALFORMED_RESPONSE` fault.
+2. Submit an evaluation job.
+3. Inspect parser/schema validation errors.
+4. Confirm no bogus aggregate score is recorded.
+5. Inspect the error code and redacted raw response reference if storage is permitted.
+6. Disable the fault and re-run via a new job or policy-approved retry.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Parser không tự ép chuỗi “yes” thành true nếu schema không cho phép.
-- Invalid response không được xem là PASS.
-- Có thể phân biệt JUDGE_PROVIDER_ERROR với JUDGE_OUTPUT_INVALID.
-- Retry malformed output chỉ thực hiện nếu policy cho phép; nếu prompt/schema sai có tính hệ thống, retry nhiều lần chỉ tăng chi phí.
+- The parser does not coerce `"yes"` into `true` when the schema forbids it.
+- Invalid responses are never treated as `PASS`.
+- `JUDGE_PROVIDER_ERROR` is distinguishable from `JUDGE_OUTPUT_INVALID`.
+- Retrying malformed output happens only per policy; if a prompt/schema bug is systematic, repeated retries only burn budget.
 
-## 10. Ma trận lỗi judge và trạng thái evaluation
+## 10. Judge Failure Matrix and Evaluation States
 
-| Fault | Có thể retry? | Trạng thái gợi ý | Không được làm |
+| Fault | Retryable? | Suggested Status | Must Never Do |
 | --- | --- | --- | --- |
-| HTTP 429 tạm thời | Có, bounded | RETRY_WAIT | Retry đồng loạt vô hạn |
-| HTTP 5xx | Có, bounded | RETRY_WAIT | Bỏ qua retry budget |
-| Connect/read timeout | Có, bounded | RETRY_WAIT/UNKNOWN | Giả định provider chưa xử lý request |
-| HTTP 401/403 | Thường không | FAILED/CONFIG_ERROR | Retry liên tục credential sai |
-| Malformed JSON/schema | Theo policy, thường giới hạn | FAILED/NEEDS_REVIEW | Ép kiểu rồi chấm PASS |
-| Judge content refusal | Theo domain policy | INSUFFICIENT_EVIDENCE/REVIEW | Coi refusal là điểm 0 hoặc PASS mặc định |
-| Result store failure | Retry persistence | PERSISTENCE_RETRY | Gọi judge lại nếu response đã checkpoint |
+| Transient HTTP 429 | Yes, bounded | `RETRY_WAIT` | Unlimited synchronized retries |
+| HTTP 5xx | Yes, bounded | `RETRY_WAIT` | Ignore retry budget |
+| Connect/read timeout | Yes, bounded | `RETRY_WAIT`/`UNKNOWN` | Assume provider never processed request |
+| HTTP 401/403 | Usually no | `FAILED`/`CONFIG_ERROR` | Continuously retry bad credentials |
+| Malformed JSON/schema | Per policy, usually capped | `FAILED`/`NEEDS_REVIEW` | Coerce types and mark `PASS` |
+| Judge content refusal | Per domain policy | `INSUFFICIENT_EVIDENCE`/`REVIEW` | Treat refusal as score 0 or default `PASS` |
+| Result store failure | Retry persistence | `PERSISTENCE_RETRY` | Re-call judge if response was checkpointed |
 
-Phân biệt trạng thái job với verdict. Job FAILED là trạng thái vận hành; verdict FAIL là kết quả đánh giá nội dung. Hai khái niệm không được dùng chung một field.
+Distinguish job status from verdict. A `FAILED` job is an operational state; a `FAIL` verdict is a content evaluation outcome. These two concepts must never share a single field.
 
-## 11. Kịch bản D: làm mất đường exporter từ ứng dụng tới Collector
+## 11. Scenario D: Breaking the Exporter Path from App to Collector
 
-**Mục tiêu:** xác minh ứng dụng không bị treo khi OTLP Collector unavailable.
+**Objective:** verify the application does not hang when the OTLP Collector is unavailable.
 
-Trong môi trường local/staging, có thể:
+In local/staging environments, you can:
 
-- dừng Collector;
-- chặn kết nối app tới OTLP endpoint bằng test proxy;
-- cấu hình endpoint sai trong profile lab;
-- làm proxy trả connection reset hoặc timeout.
+- stop the Collector;
+- block app-to-OTLP endpoint traffic with a test proxy;
+- configure a wrong endpoint in the lab profile;
+- configure the proxy to return connection resets or timeouts.
 
-Không sửa endpoint production và không chặn port trên máy dùng chung.
+Never modify production endpoints or block ports on shared machines.
 
-Các bước:
+Steps:
 
-1. Ghi baseline exporter success, queue utilization và trace freshness.
-2. Bật EXPORTER_FAULT hoặc dừng Collector test.
-3. Gửi request RAG/streaming và tạo evaluation job.
-4. Quan sát API latency, queue depth, dropped spans và exporter failures.
-5. Giữ outage trong một khoảng ngắn có giới hạn.
-6. Xác nhận business request vẫn hoàn tất theo thiết kế.
-7. Khôi phục Collector.
-8. Theo dõi queue drain, export retry và backend trace freshness.
+1. Record baseline exporter success, queue utilization, and trace freshness.
+2. Enable `EXPORTER_FAULT` or stop the test Collector.
+3. Send RAG/streaming requests and enqueue evaluation jobs.
+4. Observe API latency, queue depth, dropped spans, and exporter failures.
+5. Maintain the outage for a brief bounded window.
+6. Confirm business requests still complete as designed.
+7. Restore the Collector.
+8. Monitor queue drain, export retries, and backend trace freshness.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Export timeout không block request thread.
-- SDK queue có capacity hữu hạn.
-- Khi queue đầy, drop theo hành vi đã định và drop counter tăng nếu SDK expose.
-- Không có heap tăng không giới hạn.
-- Khi Collector phục hồi, exporter hoạt động lại mà không tạo retry storm.
-- Trace canary mới xuất hiện trong backend sau freshness window.
+- Export timeouts never block request threads.
+- SDK queues have bounded capacity.
+- When queues fill, drops follow configured policy and drop counters increment if exposed by the SDK.
+- No unbounded heap growth occurs.
+- When the Collector recovers, the exporter resumes without triggering a retry storm.
+- New canary traces appear in the backend within the freshness window.
 
-## 12. Phân biệt Collector process health và exporter data-path health
+## 12. Distinguishing Collector Process Health from Exporter Data-Path Health
 
-Một health endpoint Collector trả OK chỉ chứng minh health extension/process phản hồi. Nó không chứng minh backend nhận được span.
+A Collector health endpoint returning OK only proves the health extension/process responds. It does not prove the backend is receiving spans.
 
-Quan sát ba tầng:
+Observe three layers:
 
-| Tầng | Tín hiệu | Diễn giải |
+| Layer | Signal | Interpretation |
 | --- | --- | --- |
-| Application SDK/exporter | Export attempts, failures, queue/drop | App có gửi được không? |
-| Collector | Receiver accepted/refused, exporter sent/failed | Collector có nhận và chuyển tiếp không? |
-| Backend | Canary trace/metric visible, ingest freshness | Dữ liệu có truy vấn được không? |
+| Application SDK/exporter | Export attempts, failures, queue/drops | Can the app ship telemetry? |
+| Collector | Receiver accepted/refused, exporter sent/failed | Is the Collector receiving and forwarding? |
+| Backend | Canary trace/metric visible, ingest freshness | Is data queryable? |
 
-Nếu app export success nhưng backend không có trace, kiểm tra Collector receiver, pipeline, exporter và indexing. Nếu Collector health xanh nhưng exporter failed tăng, đây là data-path failure chứ không phải process failure.
+If app exports succeed yet the backend lacks traces, inspect the Collector receiver, pipeline, exporter, and indexing. If Collector health is green yet `exporter failed` climbs, it is a data-path failure rather than a process failure.
 
-## 13. Kịch bản E: làm mất đường Collector tới backend
+## 13. Scenario E: Breaking the Collector-to-Backend Path
 
-**Mục tiêu:** phân biệt lỗi app-to-Collector với lỗi Collector-to-backend.
+**Objective:** distinguish app-to-Collector failures from Collector-to-backend failures.
 
-Các bước:
+Steps:
 
-1. Đảm bảo app vẫn gửi được tới Collector.
-2. Chặn hoặc dừng backend test, giữ Collector process chạy.
-3. Gửi request để tạo spans.
-4. Quan sát receiver accepted, exporter failed và Collector sending queue.
-5. Kiểm tra memory limiter, retry budget và queue capacity.
-6. Khôi phục backend.
-7. Theo dõi backlog drain và tốc độ export.
-8. Truy vấn trace canary.
+1. Ensure the app can still send to the Collector.
+2. Block or stop the test backend while keeping the Collector process running.
+3. Send requests to generate spans.
+4. Observe receiver accepted, exporter failed, and Collector sending queue.
+5. Inspect memory limiter, retry budget, and queue capacity.
+6. Restore the backend.
+7. Monitor backlog drain and export rate.
+8. Query canary traces.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Collector vẫn nhận telemetry nếu receiver còn hoạt động và có capacity.
-- Exporter queue tăng nhưng không vượt giới hạn.
-- Retry có thời gian hữu hạn.
-- Nếu queue đầy, drop được phản ánh qua self-telemetry/log theo phiên bản.
-- Backend không bị dồn backlog quá nhanh khi phục hồi.
+- The Collector keeps accepting telemetry while the receiver is healthy and capacity remains.
+- The exporter queue grows without exceeding configured limits.
+- Retries remain time-bounded.
+- If the queue fills, drops appear in self-telemetry/logs depending on version.
+- The backend is not overwhelmed by an uncapped backlog burst upon recovery.
 
-Nếu collector queue persistent, kiểm tra disk quota và replay behavior. Nếu queue chỉ ở memory, restart Collector trong outage có thể làm mất backlog; cần ghi rõ đây là giới hạn của cấu hình lab.
+If the collector queue is persistent, check disk quota and replay behavior. If the queue is in-memory only, restarting the Collector during an outage loses the backlog; document this as a limitation of the lab configuration.
 
-## 14. Kịch bản F: gián đoạn streaming trước token đầu tiên
+## 14. Scenario F: Streaming Interrupted Before the First Token
 
-**Mục tiêu:** kiểm tra timeout trước khi response stream bắt đầu.
+**Objective:** test timeouts before the response stream starts delivering tokens.
 
-Các bước:
+Steps:
 
-1. Gửi request streaming tới API.
-2. Làm generation provider chậm hoặc timeout trước token đầu.
-3. Quan sát time-to-first-token và upstream timeout.
-4. Kiểm tra HTTP status nếu response chưa được commit.
-5. Kiểm tra error event/response body theo hợp đồng API.
-6. Khôi phục provider và chạy lại.
+1. Send a streaming request to the API.
+2. Make the generation provider slow or time out before the first token.
+3. Observe time-to-first-token and upstream timeout.
+4. Check HTTP status if the response has not yet been committed.
+5. Check the error event/response body against the API contract.
+6. Restore the provider and re-run.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Timeout được trả trong giới hạn đã đặt.
-- Không phát sinh terminal event giả như completed.
-- Client nhận error response có correlation ID nếu header/body contract hỗ trợ.
-- Server giải phóng tài nguyên và không để stream subscription treo.
+- Timeouts trigger within the configured limit.
+- No fake terminal events such as `completed` are emitted.
+- The client receives an error response with a correlation ID if supported by the header/body contract.
+- The server releases resources and does not leave stream subscriptions dangling.
 
-Nếu server đã gửi response headers thì không thể đổi HTTP status như một response chưa bắt đầu. Vì vậy API streaming cần quy định cách báo lỗi trong stream hoặc đóng kết nối.
+Once the server has flushed response headers, it can no longer change the HTTP status code like an unstarted response. Therefore, streaming APIs must define how errors are signaled mid-stream or by closing the connection.
 
-## 15. Kịch bản G: ngắt streaming sau khi đã nhận một phần câu trả lời
+## 15. Scenario G: Interrupting Streaming After Receiving Partial Answer
 
-**Mục tiêu:** mô phỏng client disconnect hoặc provider stream bị đứt giữa chừng.
+**Objective:** simulate a client disconnect or mid-stream provider disconnect.
 
-Có hai biến thể:
+There are two variants:
 
-- **Client disconnect:** client đóng kết nối khi đã nhận một số token.
-- **Upstream disconnect:** provider stream bị reset hoặc phát lỗi sau một phần nội dung.
+- **Client disconnect:** the client closes the connection after receiving several tokens.
+- **Upstream disconnect:** the provider stream resets or emits an error after delivering partial content.
 
-Thực hiện:
+Execution:
 
-1. Gửi câu hỏi cố định qua SSE.
-2. Đợi nhận từ 3 đến 5 token hoặc event.
-3. Ngắt client connection hoặc bật upstream disconnect.
-4. Ghi số token đã nhận và thời điểm disconnect.
-5. Quan sát server cancellation và provider stream termination.
-6. Kiểm tra response state có đánh dấu partial/interrupted không.
-7. Xác minh không lưu partial answer như câu trả lời hoàn chỉnh.
-8. Gửi request mới để kiểm tra instance vẫn phục vụ bình thường.
+1. Send a fixed question over SSE.
+2. Wait for 3 to 5 tokens or events.
+3. Drop the client connection or trigger upstream disconnect.
+4. Record received token count and disconnect timestamp.
+5. Observe server cancellation and provider stream termination.
+6. Check that response state is marked partial/interrupted.
+7. Verify the partial answer is never stored as a completed answer.
+8. Send a fresh request to verify the instance continues serving normally.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Client disconnect tạo cancellation, không bị ghi nhầm thành provider 5xx.
-- Upstream disconnect tạo stream error nếu client còn kết nối.
-- Nếu kết nối đã đóng, server dừng việc gửi và giải phóng subscription.
-- Partial output được đánh dấu rõ.
-- Không tự động nối tiếp từ token cuối nếu không có protocol resume/sequence semantics.
-- Evaluation không chấm partial answer như full answer trừ khi đây là một test case riêng.
+- Client disconnects produce cancellation, not misclassified provider 5xx errors.
+- Upstream disconnects emit a stream error if the client is still connected.
+- Once the connection closes, the server stops sending and disposes the subscription.
+- Partial output is clearly marked.
+- Do not automatically resume from the last token without an explicit resume protocol and sequence semantics.
+- Evaluation does not grade partial answers as full answers unless specifically testing partial handling.
 
-## 16. Ví dụ endpoint SSE với Spring WebFlux
+## 16. SSE Endpoint Example with Spring WebFlux
 
-Một endpoint có thể chuyển nội dung ChatClient stream thành Server-Sent Events. Ví dụ khái niệm:
+An endpoint can adapt a `ChatClient` stream into Server-Sent Events. Conceptual example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -437,19 +437,19 @@ public class StreamingController {
 }
 ```
 
-Đây là ví dụ tối giản. API ChatClient stream và kiểu trả về cần khớp phiên bản Spring AI/Spring WebFlux của dự án. Trong production, nên thêm request ID, timeout, authorization, validation, giới hạn số token và xử lý lỗi theo error code nội bộ.
+This is a minimal example. The `ChatClient` stream API and return types must match your project's Spring AI/Spring WebFlux version. In production, add request IDs, timeouts, authorization, validation, token limits, and internal error-code handling.
 
-Lưu ý quan trọng:
+Important notes:
 
-- onErrorResume chỉ chạy khi stream còn có subscriber và downstream còn có thể nhận event.
-- Nếu client đã disconnect, không thể gửi error event tới client; server chỉ có thể ghi nhận cancellation và giải phóng tài nguyên.
-- Không phát event done khi stream bị cancel.
-- Nếu lỗi xảy ra sau khi đã phát một phần câu trả lời, đánh dấu partial/interrupted thay vì trả một câu trả lời hoàn chỉnh.
-- Không retry tự động toàn bộ generation sau khi đã phát token nếu client có thể nhận nội dung trùng. Resume cần protocol riêng có sequence ID và deduplication.
+- `onErrorResume` only runs while the stream still has a subscriber and downstream can still receive events.
+- If the client already disconnected, no error event can be delivered to the client; the server can only record cancellation and release resources.
+- Never emit a `done` event when a stream is cancelled.
+- If an error occurs after emitting partial content, mark it partial/interrupted rather than emitting a complete answer.
+- Never automatically retry the entire generation after tokens have already been sent if the client could receive duplicate text. Resumption requires a dedicated protocol with sequence IDs and deduplication.
 
-## 17. Ghi nhận cancellation và phân biệt với lỗi
+## 17. Recording Cancellation and Distinguishing It from Errors
 
-Trong Reactor, doFinally có thể quan sát signal hoàn tất, lỗi hoặc cancel. Ví dụ minh họa:
+In Reactor, `doFinally` observes completion, error, or cancellation signals. Illustrative example:
 
 ```java
 import reactor.core.publisher.SignalType;
@@ -468,164 +468,164 @@ return source
         });
 ```
 
-Không tăng metric provider failure khi signal là CANCEL do client rời đi. Nên phân biệt:
+Never increment provider failure metrics when the signal is `CANCEL` due to client departure. Distinguish:
 
-- stream_completed;
-- stream_cancelled_by_client;
-- stream_failed_upstream;
-- stream_timed_out;
-- stream_interrupted_after_first_token;
-- stream_failed_before_first_token.
+- `stream_completed`;
+- `stream_cancelled_by_client`;
+- `stream_failed_upstream`;
+- `stream_timed_out`;
+- `stream_interrupted_after_first_token`;
+- `stream_failed_before_first_token`.
 
-Các metric này là convention ứng dụng minh họa. Dùng label có tập giá trị nhỏ như outcome và operation; không gắn câu hỏi, request ID hoặc token content làm label.
+These metrics are illustrative application conventions. Use low-cardinality labels such as `outcome` and `operation`; never attach questions, request IDs, or token content as labels.
 
-## 18. Xử lý partial answer và evaluation status
+## 18. Handling Partial Answers and Evaluation Status
 
-Một stream bị ngắt có thể đã phát một phần nội dung. Hệ thống cần tách trạng thái transport và trạng thái nghiệp vụ:
+An interrupted stream may have delivered partial content. The system must separate transport status from business status:
 
-| Tình huống | Stream status | Answer status | Evaluation |
+| Scenario | Stream Status | Answer Status | Evaluation |
 | --- | --- | --- | --- |
-| Nhận done event | COMPLETED | COMPLETE | Có thể enqueue |
-| Client cancel sau vài token | CANCELLED | PARTIAL | Không chấm như answer hoàn chỉnh |
-| Provider reset giữa stream | INTERRUPTED | PARTIAL/FAILED | UNKNOWN hoặc skipped theo policy |
-| Timeout trước token đầu | TIMED_OUT | EMPTY | Không enqueue answer |
-| Parser/output validation fail | FAILED | INVALID | ERROR/NEEDS_REVIEW |
+| Received `done` event | `COMPLETED` | `COMPLETE` | Eligible to enqueue |
+| Client cancelled after a few tokens | `CANCELLED` | `PARTIAL` | Do not grade as a complete answer |
+| Provider reset mid-stream | `INTERRUPTED` | `PARTIAL`/`FAILED` | `UNKNOWN` or skipped per policy |
+| Timeout before first token | `TIMED_OUT` | `EMPTY` | Do not enqueue answer |
+| Parser/output validation failure | `FAILED` | `INVALID` | `ERROR`/`NEEDS_REVIEW` |
 
-Nếu cần lưu partial output để debug, hãy áp dụng redaction, access control và retention. Không ghi raw partial content vào log mặc định.
+If partial outputs must be stored for debugging, apply redaction, access controls, and retention. Never write raw partial content to default logs.
 
-## 19. Test streaming bằng curl và client giả lập
+## 19. Testing Streaming with curl and Simulated Clients
 
-Có thể dùng curl để quan sát SSE:
+You can use `curl` to observe SSE:
 
 ```bash
 curl -N --no-buffer \
   "http://localhost:8080/api/chat/stream?question=Explain%20RAG"
 ```
 
-Ngắt kết nối bằng Ctrl+C sau vài event. Quan sát log server và metric cancellation. Với test tự động, dùng WebTestClient hoặc một HTTP client có thể cancel subscription sau khi nhận số event định trước.
+Interrupt the connection with Ctrl+C after a few events. Inspect server logs and cancellation metrics. In automated tests, use `WebTestClient` or an HTTP client that cancels the subscription after receiving a fixed number of events.
 
-Các assertion cần có:
+Required assertions:
 
-- event token xuất hiện trước done trong trường hợp bình thường;
-- done chỉ xuất hiện khi stream hoàn tất;
-- client cancel không tạo done giả;
-- upstream error có error event nếu connection còn mở;
-- partial answer không được lưu với status COMPLETE;
-- request mới sau disconnect vẫn hoạt động.
+- `token` events appear before `done` in normal runs;
+- `done` appears only when the stream completes;
+- client cancellation produces no fake `done`;
+- upstream errors deliver an `error` event if the connection remains open;
+- partial answers are never saved with status `COMPLETE`;
+- subsequent requests after disconnect continue working normally.
 
-Test thêm trường hợp client chậm đọc dữ liệu để phát hiện buffer tăng hoặc backpressure không hoạt động.
+Also test slow-reading clients to catch buffer bloat or broken backpressure.
 
-## 20. Metrics và traces cho ba nhóm fault
+## 20. Metrics and Traces for the Three Fault Groups
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| app.ai.judge.calls | Số lần gọi judge |
-| app.ai.judge.failures | Judge provider/parser failures |
-| app.ai.judge.retries | Số lần retry judge |
-| app.ai.evaluation.jobs.unknown | Job không có verdict xác định |
-| app.ai.evaluation.queue.age | Tuổi job chờ |
-| app.ai.export.failures | Export attempts thất bại |
-| app.ai.export.dropped | Telemetry bị bỏ |
-| app.ai.stream.first_token | Time-to-first-token |
-| app.ai.stream.duration | Thời gian stream |
-| app.ai.stream.tokens | Số token/event phát ra |
-| app.ai.stream.cancelled | Stream bị client cancel |
-| app.ai.stream.interrupted | Upstream stream interruption |
-| app.ai.stream.completed | Stream hoàn tất |
-| app.ai.result.write_failures | Result store write failures |
+| `app.ai.judge.calls` | Judge call count |
+| `app.ai.judge.failures` | Judge provider/parser failures |
+| `app.ai.judge.retries` | Judge retry count |
+| `app.ai.evaluation.jobs.unknown` | Jobs without a deterministic verdict |
+| `app.ai.evaluation.queue.age` | Age of queued evaluation jobs |
+| `app.ai.export.failures` | Failed telemetry export attempts |
+| `app.ai.export.dropped` | Dropped telemetry items |
+| `app.ai.stream.first_token` | Time-to-first-token |
+| `app.ai.stream.duration` | Stream duration |
+| `app.ai.stream.tokens` | Emitted token/event count |
+| `app.ai.stream.cancelled` | Client-cancelled streams |
+| `app.ai.stream.interrupted` | Upstream stream interruptions |
+| `app.ai.stream.completed` | Completed streams |
+| `app.ai.result.write_failures` | Result store write failures |
 
-Tên metric trên do ứng dụng định nghĩa, không phải tất cả đều có sẵn trong Spring AI. Xác định rõ type, unit, label và aggregation. Không dùng job ID hoặc trace ID làm metric tag.
+These metric names are application-defined; not all exist out of the box in Spring AI. Specify type, unit, labels, and aggregation clearly. Never use job ID or trace ID as metric tags.
 
-Trace nên thể hiện các span/operation:
+Traces should capture spans/operations for:
 
 - HTTP request;
 - retrieval/embedding;
-- ChatModel generation;
+- `ChatModel` generation;
 - stream lifecycle;
 - evaluation enqueue;
 - judge model call;
 - result persistence;
-- telemetry export/collector path nếu được instrumented.
+- telemetry export/collector path if instrumented.
 
-Khi evaluator chạy bất đồng bộ, có thể tạo trace riêng và liên kết với request gốc qua correlation ID/span link. Không giả định evaluation span luôn là child của HTTP span đã kết thúc.
+When evaluators run asynchronously, create a dedicated trace linked to the original request via correlation ID/span link. Never assume an evaluation span is always a child of an already-closed HTTP span.
 
-## 21. Kịch bản tổng hợp: ba fault theo thứ tự
+## 21. Combined Scenario: Three Faults Sequentially
 
-Sau khi test riêng từng lỗi, thực hiện bài tổng hợp:
+After testing each fault individually, run the combined drill:
 
-1. Chạy 20 request RAG bình thường và ghi baseline.
-2. Bật judge 429 cho các evaluation job mới.
-3. Xác nhận serving vẫn trả lời, evaluation queue/retry tăng theo policy.
-4. Tắt judge fault và xác nhận job được retry hoặc kết thúc đúng trạng thái.
-5. Bật exporter outage trong thời gian ngắn.
-6. Gửi request RAG và tạo evaluation job.
-7. Xác nhận exporter queue/drop có giới hạn, API không block.
-8. Khôi phục Collector và kiểm tra canary trace freshness.
-9. Gửi một streaming request.
-10. Ngắt client sau vài token.
-11. Xác nhận cancellation và partial answer status.
-12. Gửi request mới để xác nhận API đã phục vụ bình thường.
-13. Đối chiếu request count, evaluation job count, result count và trace count.
-14. Ghi rõ chênh lệch do sampling, cancellation, drop hoặc job chưa hoàn tất.
-15. Tắt toàn bộ fault switch và xác nhận baseline được phục hồi.
+1. Run 20 normal RAG requests and record the baseline.
+2. Enable judge 429 for new evaluation jobs.
+3. Verify serving still answers while evaluation queue/retries grow per policy.
+4. Disable the judge fault and confirm jobs retry or settle in expected states.
+5. Trigger a brief exporter outage.
+6. Send RAG requests and create evaluation jobs.
+7. Confirm exporter queues/drops stay bounded and the API does not block.
+8. Restore the Collector and check canary trace freshness.
+9. Send a streaming request.
+10. Disconnect the client after a few tokens.
+11. Confirm cancellation and partial answer status.
+12. Send a fresh request to confirm the API serves normally.
+13. Reconcile request count, evaluation job count, result count, and trace count.
+14. Account for differences caused by sampling, cancellation, drops, or unfinished jobs.
+15. Disable all fault switches and confirm baseline recovery.
 
-Không chạy ba fault đồng thời ở lần đầu. Chỉ thực hiện chuỗi tổng hợp sau khi đã hiểu riêng từng fault và có thể xác định expected signals.
+Never trigger all three faults simultaneously on the first run. Run the combined sequence only after understanding each fault independently and identifying expected signals.
 
-## 22. Bảng kết quả mong đợi
+## 22. Expected Outcomes Table
 
-| Kịch bản | Serving | Evaluation | Telemetry | Streaming |
+| Scenario | Serving | Evaluation | Telemetry | Streaming |
 | --- | --- | --- | --- | --- |
-| Judge 429 | Bình thường nếu judge hậu kiểm | RETRY_WAIT/FAILED theo budget | Có thể ghi nhận judge error | Không bị ảnh hưởng |
-| Judge timeout | Không chờ judge | Timeout/UNKNOWN, permit được release | Judge failure span/metric nếu export được | Không bị ảnh hưởng |
-| Judge malformed output | Bình thường | INVALID/NEEDS_REVIEW | Parser error có phân loại | Không bị ảnh hưởng |
-| App-to-Collector outage | Vẫn hoạt động theo thiết kế | Vẫn chạy nếu không phụ thuộc exporter | Queue/drop/failure tăng | Vẫn stream nếu generation khỏe |
-| Collector-to-backend outage | Vẫn hoạt động | Vẫn chạy | Collector exporter queue/failure tăng | Vẫn stream |
-| Stream timeout trước token | Request lỗi có kiểm soát | Không tạo answer evaluation | Ghi timeout | Không có token/done giả |
-| Client cancel giữa stream | Request khác vẫn hoạt động | Partial không chấm như complete | Ghi cancellation | Kết thúc do cancel |
-| Upstream reset giữa stream | Request khác vẫn hoạt động | Partial/UNKNOWN | Ghi interruption | Error event nếu connection còn |
+| Judge 429 | Normal when judge is post-hoc | `RETRY_WAIT`/`FAILED` per budget | May record judge error | Unaffected |
+| Judge timeout | Does not wait on judge | Timeout/`UNKNOWN`, permit released | Judge failure span/metric if export works | Unaffected |
+| Judge malformed output | Normal | `INVALID`/`NEEDS_REVIEW` | Categorized parser error | Unaffected |
+| App-to-Collector outage | Operates per design | Runs if independent of exporter | Queue/drops/failures rise | Streams if generation healthy |
+| Collector-to-backend outage | Operates | Runs | Collector exporter queue/failures rise | Streams |
+| Stream timeout before first token | Controlled request error | No answer evaluation created | Records timeout | No fake tokens or `done` |
+| Client cancel mid-stream | Other requests unaffected | Partial not graded as complete | Records cancellation | Ends due to cancel |
+| Upstream reset mid-stream | Other requests unaffected | `PARTIAL`/`UNKNOWN` | Records interruption | Error event if connection open |
 
-Nếu kết quả khác bảng, ghi lại actual behavior, version và evidence. Không sửa expected result chỉ để làm bài lab pass; cần phân tích contract thực tế của SDK/provider.
+If observed behavior differs from the table, record actual behavior, versions, and evidence. Do not alter expected results merely to pass the lab; analyze the real SDK/provider contract.
 
-## 23. Tiêu chí pass tổng thể
+## 23. Overall Pass Criteria
 
-<badge color="success">PASS khi tất cả điều kiện bắt buộc đạt</badge>
+<badge color="success">PASS when all mandatory conditions are met</badge>
 
-- Judge error không bị chuyển thành PASS.
-- 429/5xx/timeout chỉ retry trong budget đã định.
-- Malformed output được validate và phân loại riêng.
-- Evaluation hậu kiểm không làm hỏng serving request.
-- Exporter outage không block request thread.
-- SDK/Collector queue có giới hạn và drop/failure có thể quan sát.
-- Collector recovery không tạo retry storm.
-- Streaming done event chỉ xuất hiện khi hoàn tất bình thường.
-- Client cancellation được phân biệt với upstream failure.
-- Partial answer không được lưu thành complete answer.
-- Evaluation job/result có idempotency và provenance.
-- Sau khi tắt fault, serving, judge, exporter và streaming đều trở lại baseline.
-- Không còn fault switch bật hoặc backlog không được xử lý.
+- Judge errors are never converted into `PASS`.
+- 429/5xx/timeouts retry strictly within the configured budget.
+- Malformed outputs are validated and categorized distinctly.
+- Post-hoc evaluation never breaks serving requests.
+- Exporter outages never block request threads.
+- SDK/Collector queues are bounded and drops/failures are observable.
+- Collector recovery does not cause a retry storm.
+- Streaming `done` events appear only upon normal completion.
+- Client cancellations are distinguished from upstream failures.
+- Partial answers are never stored as complete answers.
+- Evaluation jobs/results enforce idempotency and provenance.
+- After faults are cleared, serving, judge, exporter, and streaming all return to baseline.
+- No fault switches remain active and no backlogs remain unhandled.
 
-## 24. Khôi phục môi trường sau lab
+## 24. Restoring the Environment After the Lab
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. Reset JUDGE_FAULT về NONE.
-2. Reset EXPORTER_FAULT và khôi phục OTLP endpoint.
-3. Reset STREAM_FAULT và khôi phục mock generation provider.
-4. Xác nhận toàn bộ worker/consumer hoạt động.
-5. Kiểm tra job RETRY_WAIT, NEEDS_REVIEW và DLQ.
-6. Reconcile job với result store để tránh gọi judge trùng.
-7. Xác nhận Collector queue đã drain hoặc ghi rõ phần telemetry bị drop.
-8. Truy vấn canary metric/trace mới.
-9. Xóa test data theo retention của lab.
-10. Tắt test-only fault profile/controller.
-11. Ghi kết quả, version, thời điểm và giới hạn thử nghiệm.
-12. Xác nhận không còn endpoint fault injection được expose.
+1. Reset `JUDGE_FAULT` to `NONE`.
+2. Reset `EXPORTER_FAULT` and restore the OTLP endpoint.
+3. Reset `STREAM_FAULT` and restore the mock generation provider.
+4. Confirm all workers/consumers are active.
+5. Inspect `RETRY_WAIT`, `NEEDS_REVIEW`, and DLQ jobs.
+6. Reconcile jobs against the result store to avoid duplicate judge calls.
+7. Confirm Collector queues have drained or document any dropped telemetry.
+8. Query fresh canary metrics/traces.
+9. Clean up test data per lab retention policy.
+10. Disable the test-only fault profile/controller.
+11. Record outcomes, versions, timestamps, and test limitations.
+12. Confirm no fault-injection endpoints remain exposed.
 
-Không xóa result record trước khi đã lưu summary cần thiết cho bài học. Nếu dùng persistent volume hoặc database dùng chung, chỉ dọn đúng namespace/schema lab.
+Do not delete result records before saving the summary needed for the exercise. If using a persistent volume or shared database, clean only the lab namespace/schema.
 
-## 25. Mẫu ghi nhận kết quả lab
+## 25. Lab Result Report Template
 
 ```yaml
 labRun:
@@ -669,35 +669,35 @@ cleanup:
   verifiedAt: "2026-11-27T12:00:00Z"
 ```
 
-Các giá trị là ví dụ minh họa, không phải kết quả chạy thật. Khi thực hiện, điền số liệu thực tế và lưu evidence/query reference phù hợp. Nếu chưa kiểm tra một điều kiện, ghi UNKNOWN thay vì true.
+Values are illustrative, not live execution results. When running the lab, fill in actual measurements and attach relevant evidence/query references. If any check has not been verified, write `UNKNOWN` rather than `true`.
 
-## 26. Bài tập mở rộng
+## 26. Extended Exercises
 
-1. **Judge 429:** mô phỏng Retry-After khác nhau và so sánh retry behavior.
-2. **Judge timeout:** chứng minh cancellation có truyền tới HTTP client hay chỉ dừng chờ ở worker.
-3. **Malformed response:** kiểm tra parser với thiếu field, sai type, score ngoài range và JSON bị cắt.
-4. **Result persistence:** làm database unavailable sau khi judge response đã nhận; phục hồi mà không gọi model lại nếu checkpoint đã lưu.
-5. **Exporter outage:** làm đầy queue có kiểm soát và đo dropped spans.
-6. **Collector outage:** phân biệt receiver accepted với exporter sent/failed.
-7. **Recovery:** khôi phục backend khi backlog lớn và giới hạn drain rate.
-8. **Streaming:** ngắt trước token đầu, giữa stream và ngay trước done.
-9. **Client cancellation:** kiểm tra worker/model subscription có dừng hay vẫn chạy nền.
-10. **Partial evaluation:** quyết định chính sách khi answer stream bị ngắt nhưng đã có một phần nội dung.
-11. **Correlation:** liên kết request trace với evaluation job chạy bất đồng bộ.
-12. **Dashboard:** tạo panel phân biệt judge failures, exporter failures và stream cancellations.
-13. **Cost:** ước tính chi phí retry judge khi timeout không rõ provider đã xử lý hay chưa.
-14. **Security:** xác minh fault controller không tồn tại hoặc không truy cập được trong production profile.
-15. **Incident drill:** viết handover record khi judge đã phục hồi nhưng exporter backlog vẫn đang drain.
+1. **Judge 429:** simulate varying `Retry-After` headers and compare retry behavior.
+2. **Judge timeout:** prove whether cancellation propagates to the HTTP client or only stops waiting in the worker.
+3. **Malformed response:** test the parser with missing fields, wrong types, out-of-range scores, and truncated JSON.
+4. **Result persistence:** make the database unavailable after receiving a judge response; recover without re-calling the model if a checkpoint was saved.
+5. **Exporter outage:** fill the queue in a controlled way and measure dropped spans.
+6. **Collector outage:** distinguish receiver accepted from exporter sent/failed.
+7. **Recovery:** restore the backend under a large backlog and cap the drain rate.
+8. **Streaming:** interrupt before the first token, mid-stream, and right before `done`.
+9. **Client cancellation:** verify whether the worker/model subscription terminates or keeps running in the background.
+10. **Partial evaluation:** define policy for interrupted answer streams that already delivered partial content.
+11. **Correlation:** link request traces to asynchronous evaluation jobs.
+12. **Dashboard:** build panels separating judge failures, exporter failures, and stream cancellations.
+13. **Cost:** estimate judge retry costs when timeouts leave unclear whether the provider processed the request.
+14. **Security:** verify the fault controller does not exist or is unreachable in the production profile.
+15. **Incident drill:** write a handover record when the judge has recovered yet the exporter backlog is still draining.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, EvaluationResponse, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring AI 2.1.0 – Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): ChatClient API và streaming.
-- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, metrics và traces.
-- [Spring Framework – WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): reactive web stack và streaming response.
-- [Spring Framework – Reactive Streams](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-synchronous.html): WebClient/reactive client behavior và cancellation.
-- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queue, retry, memory limiter và exporter failure.
-- [OpenTelemetry Java – Configuration](https://opentelemetry.io/docs/languages/java/configuration/): SDK exporter và BatchSpanProcessor configuration.
-- [Prometheus – Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): cấu hình alert theo tín hiệu vận hành.
+- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring AI 2.1.0 – Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient` API and streaming.
+- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, metrics, and traces.
+- [Spring Framework – WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): reactive web stack and streaming responses.
+- [Spring Framework – Reactive Streams](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-synchronous.html): `WebClient`/reactive client behavior and cancellation.
+- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queues, retries, memory limiter, and exporter failures.
+- [OpenTelemetry Java – Configuration](https://opentelemetry.io/docs/languages/java/configuration/): SDK exporter and `BatchSpanProcessor` configuration.
+- [Prometheus – Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): configuring alerts on operational signals.
 
-> **Ghi chú triển khai:** Các fault switch, metric app.ai.*, job status và YAML lab report trong bài là ví dụ thiết kế ứng dụng. Tên property, API streaming và cấu hình exporter phụ thuộc phiên bản Spring AI, Spring Boot, WebFlux, OpenTelemetry SDK/Collector và provider. Cần xác nhận API/contract của phiên bản dự án và chạy trong local/staging cô lập. Bài viết là hướng dẫn lab, chưa phải kết quả thực thi fault injection trên hệ thống thực tế.
+> **Implementation Note:** Fault switches, `app.ai.*` metrics, job statuses, and the YAML lab report in this lesson are application design examples. Exact property names, streaming APIs, and exporter configurations depend on your Spring AI, Spring Boot, WebFlux, OpenTelemetry SDK/Collector, and provider versions. Confirm the API/contract for your project version and run in an isolated local/staging environment. This article is a lab guide, not real fault-injection results on a live system.

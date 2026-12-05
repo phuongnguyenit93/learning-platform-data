@@ -1,58 +1,58 @@
-# Tách metadata về giá khỏi cơ chế tính phí thực tế
+# Separating Pricing Metadata from the Actual Billing Mechanism
 
-Trong một service broker theo Open Service Broker API (OSB API), service plan mô tả biến thể dịch vụ mà người dùng có thể chọn, còn metadata về giá giúp nền tảng trình bày thông tin chi phí của plan. Hai phần này có liên quan nhưng phục vụ hai mục đích khác nhau. Metadata như `metadata.costs` là thông tin công bố trong catalog; nó không tự đo mức sử dụng, không tạo khoản phải thu và không thay thế hệ thống tính phí.
+In a service broker following the Open Service Broker API (OSB API), a service plan describes a service variant that users can select, while pricing metadata helps the platform display cost information for the plan. These two parts are related but serve different purposes. Metadata such as `metadata.costs` is published informational data in the catalog; it does not measure usage, generate receivables, or replace a billing system.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, cần giữ ranh giới rõ giữa catalog, chính sách giá, đo lường sử dụng và lập hóa đơn. Catalog cho biết plan nào tồn tại và có thể có giá hiển thị ra sao. Hệ thống billing phải xác định khách hàng nào chịu phí, tính phí theo quy tắc nào, dữ liệu sử dụng nào được chấp nhận, giá nào có hiệu lực tại thời điểm phát sinh và khoản phí đã được ghi nhận hay chưa.
+With `SPRING_CLOUD_SERVICE_BROKER`, keep a clear boundary between the catalog, pricing policy, usage metering, and invoicing. The catalog shows which plans exist and how display pricing may look. The billing system must determine which customer is charged, under which rules, what usage data is accepted, which price is effective at the time usage occurs, and whether the charge has been recorded.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-### Service plan
+### Service Plan
 
-Plan định nghĩa một gói cung cấp dịch vụ, thường gắn với cấu hình tài nguyên hoặc tính năng. Ví dụ plan `standard` của PostgreSQL có thể giới hạn CPU, bộ nhớ, dung lượng lưu trữ, số kết nối hoặc chính sách backup. Plan ID được nền tảng gửi lại trong các thao tác provision và update để broker biết cấu hình nào cần áp dụng.
+A plan defines a service offering tier, typically tied to a resource configuration or feature set. For example, a PostgreSQL `standard` plan might bound CPU, memory, storage capacity, connection count, or backup policy. The plan ID is sent back by the platform during provision and update operations so the broker knows which configuration to apply.
 
-Plan trả lời câu hỏi: *khách hàng được cấp loại dịch vụ và cấu hình nào?* Plan không nhất thiết định nghĩa đầy đủ cách khách hàng bị tính tiền. Cùng một plan có thể có giá khác nhau theo hợp đồng, khu vực, thời điểm, chương trình khuyến mại hoặc tài khoản.
+A plan answers the question: *what type of service and configuration does the customer receive?* A plan does not necessarily define the full manner in which the customer is billed. The same plan may have different prices depending on contract, region, time period, promotional program, or account.
 
-### Metadata về giá
+### Pricing Metadata
 
-Metadata của plan có thể chứa `costs` để mô tả giá tham khảo theo đơn vị. Ví dụ: 15 USD cho mỗi instance mỗi tháng hoặc 0,02 USD cho mỗi GB-hour. Nền tảng có thể dùng dữ liệu này để hiển thị giá hoặc giúp người dùng so sánh plan.
+Plan metadata can contain `costs` to describe reference pricing per unit. For example: 15 USD per instance per month or 0.02 USD per GB-hour. The platform can use this data to display pricing or help users compare plans.
 
-Metadata trả lời câu hỏi: *người dùng nên được thông báo chi phí như thế nào khi khám phá catalog?* Nó là thông tin mô tả được công bố cùng catalog, không phải lệnh thu tiền hay kết quả tính phí.
+Metadata answers the question: *how should users be informed of costs when browsing the catalog?* It is descriptive information published alongside the catalog, not a payment order or a billing calculation result.
 
-### Cơ chế tính phí thực tế
+### Actual Billing Mechanism
 
-Billing là quy trình xác định và ghi nhận số tiền khách hàng phải trả. Quy trình này có thể bao gồm đo lường mức sử dụng, áp dụng bảng giá có hiệu lực, tính phí định kỳ hoặc theo mức tiêu thụ, áp dụng chiết khấu và thuế, làm tròn, lập hóa đơn và đối soát thanh toán.
+Billing is the process of determining and recording the amount a customer owes. This process may include usage metering, applying effective price tables, recurring or consumption-based charging, applying discounts and taxes, rounding, invoicing, and payment reconciliation.
 
-Billing trả lời câu hỏi: *tài khoản nào phải trả bao nhiêu cho khoảng thời gian hoặc sự kiện sử dụng cụ thể?* Quy trình này cần dữ liệu và quy tắc riêng, thường nằm trong billing hoặc metering service.
+Billing answers the question: *which account owes how much for a specific period or usage event?* This process requires its own data and rules, usually residing in a billing or metering service.
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| Plan | Mô tả gói và cấu hình dịch vụ | PostgreSQL Standard, 2 vCPU, 8 GB RAM |
-| `metadata.costs` | Trình bày giá tham khảo trong catalog | 15 USD/instance/tháng |
-| Price rule | Quy tắc dùng để tính tiền | 15 USD/tháng cộng 0,02 USD/GB-hour |
-| Metering | Ghi nhận lượng sử dụng | Instance chạy 720 giờ, dùng 300 GB-hour |
-| Rating | Chuyển usage thành khoản phí | 15 + 6 = 21 USD trước thuế |
-| Invoice | Tổng hợp khoản phải trả | Hóa đơn tháng của tenant |
+| Plan | Describes the service tier and configuration | PostgreSQL Standard, 2 vCPU, 8 GB RAM |
+| `metadata.costs` | Presents reference pricing in the catalog | 15 USD/instance/month |
+| Price rule | Rule used to calculate charges | 15 USD/month plus 0.02 USD/GB-hour |
+| Metering | Records usage quantities | Instance ran 720 hours, used 300 GB-hour |
+| Rating | Converts usage into monetary charges | 15 + 6 = 21 USD before tax |
+| Invoice | Aggregates payable charges | Tenant's monthly invoice |
 
-Không nên dùng một trường dữ liệu để đồng thời đại diện cho tất cả các khái niệm này. Tách chúng giúp thay đổi cách trình bày giá mà không làm sai lịch sử tính phí, đồng thời cho phép cập nhật chính sách billing mà không phải thay đổi service ID hoặc plan ID.
+Do not use a single data field to represent all of these concepts at once. Separating them allows changing how pricing is presented without corrupting billing history, while enabling billing policy updates without changing service IDs or plan IDs.
 
-## 2. `metadata.costs` trong service plan dùng để làm gì?
+## 2. What Is `metadata.costs` in a Service Plan Used For?
 
-Trong catalog OSB API, plan có thể có `metadata` chứa các thông tin bổ sung. Một số nền tảng hiểu thuộc tính `costs` để trình bày chi phí. Mỗi mục chi phí thường mô tả một `amount` theo đơn vị tiền tệ và một `unit` cho biết mức giá áp dụng trên đơn vị nào.
+In the OSB API catalog, a plan can have `metadata` containing supplementary details. Some platforms interpret the `costs` attribute to display costs. Each cost item typically describes an `amount` by currency and a `unit` indicating what unit the rate applies to.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
   "id": "plan-postgresql-standard-v1",
   "name": "standard",
-  "description": "PostgreSQL cho ứng dụng có tải vừa",
+  "description": "PostgreSQL for medium-load applications",
   "free": false,
   "metadata": {
     "displayName": "Standard",
     "bullets": [
-      "2 vCPU và 8 GB RAM",
-      "Backup hằng ngày",
-      "Hỗ trợ service binding"
+      "2 vCPU and 8 GB RAM",
+      "Daily backups",
+      "Supports service binding"
     ],
     "costs": [
       {
@@ -72,47 +72,47 @@ Ví dụ minh họa:
 }
 ```
 
-Trong ví dụ, catalog trình bày hai thành phần giá: phí cố định theo instance mỗi tháng và giá tham khảo theo GB-hour lưu trữ. Cách hiển thị cụ thể phụ thuộc vào nền tảng tiêu thụ catalog. Một nền tảng có thể trình bày các mục chi phí, nền tảng khác có thể chỉ hiển thị tên và mô tả plan hoặc bỏ qua metadata mở rộng.
+In this example, the catalog presents two cost components: a fixed monthly fee per instance and a reference rate per GB-hour of storage. Exact rendering depends on the platform consuming the catalog. One platform may render the cost items, while another may only show the plan name and description or ignore extended metadata.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `costs` là metadata mô tả, không phải endpoint billing của OSB API.
-- `amount` thể hiện số tiền theo mã tiền tệ được khai báo; `unit` diễn giải cơ sở tính giá.
-- `unit` cần rõ nghĩa với người dùng, chẳng hạn `per instance per month`, `GB-hour` hoặc `1 million requests`.
-- Nếu có nhiều thành phần chi phí, mỗi thành phần cần có đơn vị riêng để tránh cộng nhầm các đại lượng khác nhau.
-- Metadata có thể được cache cùng catalog. Vì vậy không nên coi nó là nguồn giá động hoặc dữ liệu cá nhân hóa theo tài khoản.
+- `costs` is descriptive metadata, not an OSB API billing endpoint.
+- `amount` represents the monetary amount in the declared currency code; `unit` explains the pricing basis.
+- `unit` should be clear to users, such as `per instance per month`, `GB-hour`, or `1 million requests`.
+- If there are multiple cost components, each component needs its own unit to avoid accidentally summing incompatible quantities.
+- Metadata can be cached together with the catalog. Therefore, do not treat it as a dynamic pricing source or account-personalized data.
 
-Tên trường và cấu trúc phải tuân theo phiên bản OSB API mà broker công bố. Các khóa bổ sung trong `metadata` có thể là quy ước riêng; không nên giả định mọi nền tảng sẽ hiểu chúng giống nhau.
+Field names and structure must adhere to the OSB API version published by the broker. Additional keys in `metadata` may be custom conventions; do not assume every platform interprets them identically.
 
-## 3. Vì sao metadata không thể thay thế billing?
+## 3. Why Metadata Cannot Replace Billing
 
-Một mục giá trong catalog không có đủ thông tin để tính khoản phí cuối cùng. Chẳng hạn, giá `0,02 USD/GB-hour` không cho biết khách hàng đã dùng bao nhiêu GB-hour, usage thuộc tenant nào, khoảng thời gian nào, có được miễn phí một phần hay không và bảng giá nào có hiệu lực tại thời điểm sử dụng.
+A price entry in the catalog lacks enough information to compute the final charge. For instance, a rate of `0.02 USD/GB-hour` does not tell you how many GB-hours the customer used, which tenant owns the usage, which time window applies, whether a free tier covers part of it, or which price schedule was effective at the time of usage.
 
-Metadata cũng không mô tả đầy đủ các tình huống vận hành:
+Metadata also fails to capture operational scenarios:
 
-- Khách hàng có thể có hợp đồng riêng hoặc mức chiết khấu theo tenant.
-- Giá có thể thay đổi theo vùng triển khai, loại tài nguyên hoặc thời gian cao điểm.
-- Một dịch vụ có thể tính phí khởi tạo một lần, phí duy trì định kỳ và phí theo mức sử dụng.
-- Mức sử dụng có thể nằm trong hạn mức miễn phí trước khi bắt đầu tính phí.
-- Phí theo bậc có thể thay đổi khi tổng lượng sử dụng vượt một ngưỡng.
-- Thuế, tiền tệ thanh toán, tỷ giá và quy tắc làm tròn có thể phụ thuộc địa chỉ thanh toán hoặc hợp đồng.
-- Instance có thể được tạo hoặc xóa giữa kỳ, cần chính sách prorating (tính tỷ lệ theo thời gian thực tế).
-- Sự kiện usage có thể đến trễ, bị gửi lại hoặc cần điều chỉnh sau đối soát.
+- Customers may have custom contracts or tenant-specific discounts.
+- Pricing may vary by deployment region, resource type, or peak hours.
+- A service may charge a one-time setup fee, a recurring maintenance fee, and a usage-based fee.
+- Usage may fall within a free allowance before billing begins.
+- Tiered rates may change once total consumption crosses a threshold.
+- Taxes, settlement currency, exchange rates, and rounding rules may depend on billing address or contract.
+- An instance may be created or deleted mid-cycle, requiring a prorating policy.
+- Usage events may arrive late, be retried, or require post-reconciliation adjustments.
 
-Catalog không phải nơi lưu những quyết định này. Nếu lấy `metadata.costs` làm giá trị duy nhất để lập hóa đơn, hệ thống sẽ thiếu lịch sử giá, dữ liệu sử dụng và khả năng xử lý các trường hợp phát sinh.
+The catalog is not the place to store these decisions. Relying on `metadata.costs` as the sole source for invoicing leaves the system without price history, usage records, or handling for edge cases.
 
-## 4. Kiến trúc tách catalog, pricing, metering và billing
+## 4. Architecture Separating Catalog, Pricing, Metering, and Billing
 
-Một kiến trúc có thể chia thành các thành phần sau:
+An architecture can be divided into the following components:
 
 ```mermaid
 flowchart TD
-    U[Người dùng / nền tảng OSB] -->|Đọc catalog| C[Service Broker Catalog]
+    U[User / OSB Platform] -->|Read catalog| C[Service Broker Catalog]
     C -->|ServiceDefinition, Plan, metadata.costs| U
-    U -->|Provision / Update / Deprovision| B[Broker API và nghiệp vụ]
-    B --> I[(Instance và trạng thái broker)]
+    U -->|Provision / Update / Deprovision| B[Broker API and business logic]
+    B --> I[(Instances and broker state)]
     B --> P[Provider Adapter]
-    P --> R[Tài nguyên dịch vụ]
+    P --> R[Service Resources]
     R --> M[Metering Collector]
     B --> M
     M --> E[(Usage Events)]
@@ -121,31 +121,31 @@ flowchart TD
     RT --> L[(Rated Charges)]
     L --> INV[Invoice Service]
     INV --> PAY[Payment / Receivables]
-    PR -->|Giá công bố đã chọn lọc| C
+    PR -->|Selected published pricing| C
 ```
 
-Catalog và pricing service có thể dùng chung một nguồn định nghĩa plan, nhưng chúng có nhiệm vụ khác nhau. Catalog tạo bản mô tả công khai cho nền tảng. Pricing service giữ quy tắc có hiệu lực và có thể lựa chọn giá theo tenant, hợp đồng, khu vực hoặc thời điểm. Metering collector thu thập usage. Rating engine áp dụng price rule lên usage. Invoice service tổng hợp khoản phí thành hóa đơn.
+The catalog and pricing service can share a plan definition source, but they have distinct responsibilities. The catalog produces the public description for the platform. The pricing service holds effective rules and can select prices by tenant, contract, region, or time. The metering collector gathers usage. The rating engine applies price rules to usage. The invoice service aggregates charges into invoices.
 
-Một triển khai nhỏ có thể đặt các thành phần trong cùng một ứng dụng hoặc cùng một database. Dù vậy, nên giữ ranh giới dữ liệu và interface rõ ràng để sau này có thể tách dịch vụ mà không phải viết lại logic nghiệp vụ.
+A small deployment may keep these components within the same application or the same database. Even so, preserve clear data boundaries and interfaces so services can be extracted later without rewriting business logic.
 
-## 5. Thiết kế nguồn dữ liệu giá riêng
+## 5. Designing a Separate Pricing Data Source
 
-Thay vì đọc giá trực tiếp từ catalog để tính tiền, broker hoặc billing system nên có mô hình giá riêng. Ví dụ, một price rule có thể gồm:
+Instead of reading prices directly from the catalog to calculate bills, the broker or billing system should maintain a separate pricing model. For example, a price rule may include:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `priceRuleId` | Định danh duy nhất của quy tắc giá |
-| `serviceId`, `planId` | Plan hoặc dịch vụ mà quy tắc áp dụng |
-| `billingMetric` | Đại lượng tính phí như instance-hour, GB-hour hoặc request count |
-| `amount` | Đơn giá cho một đơn vị |
-| `currency` | Mã tiền tệ |
-| `billingPeriod` | Chu kỳ tính phí nếu là phí định kỳ |
-| `effectiveFrom`, `effectiveTo` | Khoảng thời gian quy tắc có hiệu lực |
-| `tenantScope` / `contractId` | Phạm vi khách hàng hoặc hợp đồng nếu có |
-| `tierPolicy` | Quy tắc tính bậc nếu giá phụ thuộc mức tiêu thụ |
-| `roundingPolicy` | Quy tắc độ chính xác và làm tròn |
+| `priceRuleId` | Unique identifier of the price rule |
+| `serviceId`, `planId` | Plan or service to which the rule applies |
+| `billingMetric` | Chargeable quantity such as instance-hour, GB-hour, or request count |
+| `amount` | Unit price for one unit |
+| `currency` | Currency code |
+| `billingPeriod` | Billing cycle if recurring |
+| `effectiveFrom`, `effectiveTo` | Time window during which the rule is effective |
+| `tenantScope` / `contractId` | Customer or contract scope if applicable |
+| `tierPolicy` | Tier calculation rule if pricing depends on consumption level |
+| `roundingPolicy` | Precision and rounding rules |
 
-Một kiểu Java đơn giản có thể biểu diễn giá cơ bản như sau:
+A simple Java type can represent a basic price rule as follows:
 
 ```java
 import java.math.BigDecimal;
@@ -163,25 +163,25 @@ public record PriceRule(
 }
 ```
 
-Đây là mô hình minh họa. Hệ thống thực tế có thể cần thêm tenant, contract, tier, thuế, chu kỳ, phiên bản và trạng thái phê duyệt. Dùng `BigDecimal` cho tiền thay vì `float` hoặc `double` để tránh sai số nhị phân khi tính toán số thập phân. Cần thống nhất scale và rounding mode tại ranh giới rating hoặc invoice.
+This is an illustrative model. Real systems may also require tenant, contract, tier, tax, period, version, and approval status. Use `BigDecimal` for money instead of `float` or `double` to avoid binary floating-point rounding errors in decimal arithmetic. Standardize scale and rounding mode at the rating or invoice boundary.
 
-Price rule nên được quản lý theo phiên bản và khoảng hiệu lực. Khi giá thay đổi, tạo quy tắc mới với `effectiveFrom` thay vì sửa đè đơn giá cũ. Nhờ vậy, hệ thống có thể tính lại hoặc giải trình hóa đơn của kỳ trước theo đúng giá tại thời điểm phát sinh usage.
+Price rules should be managed by version and effective window. When prices change, create a new rule with `effectiveFrom` instead of overwriting the old unit price. That way, the system can recalculate or audit prior-period invoices using the exact price in effect when the usage occurred.
 
-## 6. Đo lường mức sử dụng bằng metering
+## 6. Measuring Consumption with Metering
 
-Với mô hình usage-based, billing cần biết lượng tài nguyên thực tế đã sử dụng. Metering collector có thể lấy dữ liệu từ provider, hệ thống giám sát, bộ điều khiển tài nguyên hoặc sự kiện vòng đời của broker.
+In a usage-based model, billing needs to know the actual amount of resources consumed. The metering collector can gather data from providers, monitoring systems, resource controllers, or broker lifecycle events.
 
-Một usage event thường cần những thông tin như:
+A usage event typically requires fields such as:
 
-- `eventId`: định danh duy nhất để chống ghi nhận trùng.
-- `tenantId` hoặc `accountId`: chủ thể chịu phí, lấy từ nguồn danh tính đáng tin cậy.
-- `serviceInstanceId`: instance phát sinh usage.
-- `metric`: loại đại lượng được đo, ví dụ `storage_gb_hour` hoặc `request_count`.
-- `quantity`: lượng sử dụng và đơn vị tương ứng.
-- `measuredAt` hoặc khoảng thời gian đo: thời điểm hoặc kỳ mà usage thuộc về.
-- `source` và `sourceVersion`: nguồn phát sinh và phiên bản dữ liệu để hỗ trợ đối soát.
+- `eventId`: unique identifier to prevent duplicate recording.
+- `tenantId` or `accountId`: the chargeable party, sourced from an authoritative identity provider.
+- `serviceInstanceId`: the instance generating usage.
+- `metric`: the type of quantity measured, e.g., `storage_gb_hour` or `request_count`.
+- `quantity`: usage amount and corresponding unit.
+- `measuredAt` or measurement interval: the timestamp or period the usage belongs to.
+- `source` and `sourceVersion`: origin and data schema version to support reconciliation.
 
-Ví dụ event JSON:
+Example JSON event:
 
 ```json
 {
@@ -198,31 +198,31 @@ Ví dụ event JSON:
 }
 ```
 
-Event usage không nên chứa thông tin xác thực hoặc dữ liệu người dùng không cần thiết cho tính phí. Trước khi ghi nhận, cần xác minh tenant và instance có tồn tại, instance thuộc tenant đó và metric được phép đo cho service/plan tương ứng.
+Usage events should not contain credentials or user data unnecessary for billing. Before recording, verify that the tenant and instance exist, the instance belongs to that tenant, and the metric is valid for the corresponding service/plan.
 
-### Chống ghi nhận trùng và xử lý dữ liệu đến trễ
+### Preventing Duplicates and Handling Late Data
 
-Hệ thống metering thường nhận lại event do retry hoặc giao nhận ít nhất một lần. `eventId` cần có unique constraint hoặc cơ chế idempotency tương đương để một event chỉ được ghi nhận một lần. Nếu nguồn gửi cùng event ID nhưng payload khác nhau, cần phát hiện xung đột và đưa vào quy trình kiểm tra.
+Metering systems frequently receive duplicate events due to retries or at-least-once delivery. `eventId` needs a unique constraint or equivalent idempotency mechanism so an event is recorded only once. If a source sends the same event ID with a different payload, detect the conflict and route it to an inspection workflow.
 
-Usage có thể đến trễ hoặc được điều chỉnh sau đối soát. Nên lưu thời điểm đo riêng với thời điểm hệ thống nhận event. Chính sách chốt kỳ cần quy định khoảng thời gian chờ dữ liệu, cách ghi nhận adjustment và cách phát hành credit/debit khi có sai lệch.
+Usage may arrive late or be adjusted after reconciliation. Store the measurement timestamp separately from the ingestion timestamp. Period-closing policies must specify the data wait window, how adjustments are recorded, and how credits/debits are issued when discrepancies occur.
 
-## 7. Rating: chuyển usage thành khoản phí
+## 7. Rating: Converting Usage into Charges
 
-Rating engine nhận usage đã được xác thực, chọn price rule có hiệu lực tại thời điểm usage và tính thành rated charge. Với mô hình giá đơn giản:
+The rating engine takes validated usage, selects the price rule effective at the usage timestamp, and computes a rated charge. For a simple pricing model:
 
 \[
 \text{Charge} = \text{Quantity} \times \text{Unit Price}
 \]
 
-Ví dụ khách hàng sử dụng 300 GB-hour và giá áp dụng là 0,02 USD/GB-hour:
+For example, if a customer uses 300 GB-hour and the applicable rate is 0.02 USD/GB-hour:
 
 \[
 300 \times 0.02 = 6.00\text{ USD}
 \]
 
-Nếu plan còn có phí cố định 15 USD/instance/tháng, khoản phí trước thuế trong tháng có thể là 21 USD. Kết quả chỉ đúng khi instance hoạt động đủ kỳ, không có miễn phí, chiết khấu, prorating hoặc các điều chỉnh khác.
+If the plan also has a fixed fee of 15 USD/instance/month, the pre-tax charge for the month can be 21 USD. This result holds only when the instance runs for the full period with no free allowance, discounts, prorating, or other adjustments.
 
-Ví dụ code minh họa phép tính cơ bản:
+Illustrative code for a basic calculation:
 
 ```java
 import java.math.BigDecimal;
@@ -239,59 +239,59 @@ public class RatingCalculator {
 }
 ```
 
-Trong hệ thống thật, không nên để một hàm tính đơn giá đơn giản quyết định toàn bộ khoản phải thu. Rating cần chọn đúng price rule theo tenant, plan, metric, khu vực, thời điểm và hợp đồng; áp dụng tier, miễn phí, chiết khấu, thuế hoặc prorating theo chính sách; sau đó lưu kết quả cùng thông tin nguồn để có thể giải trình.
+In a real system, never let a simple unit-price multiplication function determine the entire receivable amount. Rating must pick the right price rule by tenant, plan, metric, region, timestamp, and contract; apply tiers, free allowances, discounts, taxes, or prorating according to policy; and persist the result alongside source references for auditability.
 
-Một rated charge nên tham chiếu usage event hoặc khoảng usage, price rule ID và phiên bản, đơn vị, số lượng, đơn giá, tiền tệ, số tiền sau tính toán và kỳ billing. Dữ liệu này giúp kiểm tra vì sao một khoản phí xuất hiện trên hóa đơn.
+A rated charge should reference the usage event or usage interval, price rule ID and version, unit, quantity, unit price, currency, calculated amount, and billing period. This data explains why a charge appears on an invoice.
 
-## 8. Các mô hình giá phổ biến và cách trình bày trong catalog
+## 8. Common Pricing Models and How to Present Them in the Catalog
 
-| Mô hình giá | Ví dụ | Cách thể hiện trong metadata |
+| Pricing Model | Example | How to Represent in Metadata |
 |---|---|---|
-| Phí cố định định kỳ | 15 USD mỗi instance mỗi tháng | Một cost item với unit rõ ràng |
-| Phí một lần | 5 USD khi khởi tạo instance | Ghi rõ đơn vị là phí khởi tạo một lần |
-| Theo mức sử dụng | 0,02 USD mỗi GB-hour | Một cost item cho metric và unit tương ứng |
-| Theo số lượng request | 0,10 USD mỗi một triệu request | Ghi rõ đơn vị và bội số |
-| Kết hợp | Phí instance cộng phí lưu trữ và request | Nhiều cost item, mỗi item có unit riêng |
-| Theo bậc | 0,02 USD cho 100 GB-hour đầu, giá khác cho phần vượt | Metadata có thể chỉ trình bày giá khởi điểm; giải thích bậc trong tài liệu giá riêng |
-| Theo hợp đồng | Giá khác nhau theo tenant hoặc cam kết | Công bố thông tin chung phù hợp; giá cá nhân hóa lấy từ pricing service |
+| Fixed recurring fee | 15 USD per instance per month | One cost item with a clear unit |
+| One-time fee | 5 USD on instance creation | State clearly in unit that it is a one-time setup fee |
+| Usage-based | 0.02 USD per GB-hour | One cost item for the corresponding metric and unit |
+| Request-based | 0.10 USD per million requests | Clearly state the unit and multiplier |
+| Hybrid | Instance fee plus storage and request fees | Multiple cost items, each with its own unit |
+| Tiered | 0.02 USD for first 100 GB-hour, another rate above | Metadata can show starting rate; explain tiers in separate pricing docs |
+| Contract-based | Rates vary by tenant or commitment | Publish appropriate general info; pull personalized pricing from pricing service |
 
-Metadata phù hợp nhất với những thông tin giá có thể trình bày ngắn gọn và tương đối ổn định. Nếu giá phụ thuộc nhiều điều kiện, không nên cố nhồi toàn bộ công thức vào `unit` hoặc các khóa metadata tùy chỉnh. Có thể công bố mức giá cơ sở hoặc hướng dẫn người dùng đến tài liệu giá, đồng thời để pricing service quyết định số tiền thực tế.
+Metadata works best for pricing details that can be stated concisely and remain relatively stable. If pricing depends on many conditions, do not try to cram the entire formula into `unit` or custom metadata keys. You can publish a base rate or direct users to pricing documentation while letting the pricing service determine the actual amount.
 
-Nếu nền tảng không hỗ trợ hiển thị `costs`, người dùng vẫn cần được cung cấp thông tin giá qua giao diện quản trị, tài liệu hoặc quy trình bán hàng phù hợp. Không thể giả định mọi nền tảng OSB đều có cùng cách diễn giải metadata.
+If the platform does not support displaying `costs`, users still need pricing information through an admin UI, documentation, or an appropriate sales flow. You cannot assume every OSB platform interprets metadata the same way.
 
-## 9. Quan hệ giữa `free`, metadata chi phí và chính sách tính phí
+## 9. Relationship Between `free`, Cost Metadata, and Billing Policy
 
-Plan có thể có trường `free` để khai báo plan miễn phí theo hợp đồng catalog. Trường này và `metadata.costs` cần nhất quán với chính sách giá thực tế. Tuy nhiên, `free` không thay thế logic kiểm tra quyền, quota hoặc billing.
+A plan can have a `free` field to declare a free plan under the catalog contract. This field and `metadata.costs` must stay consistent with actual pricing policy. However, `free` does not replace authorization, quota, or billing checks.
 
-Ví dụ:
+Examples:
 
-- Plan thử nghiệm miễn phí: `free` có thể là `true`; pricing policy phải xác định rõ hạn mức miễn phí và điều kiện vượt hạn mức.
-- Plan tính phí cố định: `free` là `false`; metadata có thể hiển thị phí định kỳ và billing ghi nhận phí theo chu kỳ.
-- Plan miễn phí phần cấp phát nhưng tính phí vượt mức: catalog cần mô tả rõ điều kiện miễn phí; metering và rating phải áp dụng ngưỡng miễn phí.
-- Plan có giá theo hợp đồng: catalog có thể không công bố một mức giá phổ quát; pricing service lấy hợp đồng của tenant để tính phí.
+- Free trial plan: `free` may be `true`; pricing policy must clearly define free limits and overage terms.
+- Fixed-fee plan: `free` is `false`; metadata can show the recurring fee and billing records periodic charges.
+- Plan with free base allocation and overage charges: catalog must clearly describe the free terms; metering and rating must apply the free threshold.
+- Contract-priced plan: catalog may omit a universal price; the pricing service pulls the tenant's contract to compute charges.
 
-Đặc biệt, không nên đặt `free: true` chỉ vì catalog không có `costs`. Việc thiếu metadata giá không chứng minh dịch vụ miễn phí. Ngược lại, nếu plan được công bố miễn phí nhưng billing vẫn tính phí cơ bản, giao diện và hóa đơn sẽ mâu thuẫn. Hãy xác định chính sách giá trước rồi mới quyết định cách công bố.
+Specifically, do not set `free: true` simply because the catalog lacks `costs`. Missing price metadata does not prove a service is free. Conversely, if a plan is advertised as free while billing still levies a base fee, the UI and invoices will contradict each other. Define the pricing policy first before deciding how to publish it.
 
-## 10. Thay đổi giá và quản lý vòng đời plan
+## 10. Price Changes and Plan Lifecycle Management
 
-Plan ID thường được nền tảng lưu cùng service instance. Khi thay đổi giá, cần quyết định giá mới áp dụng cho instance mới, instance hiện hữu hay cả hai. Không nên thay đổi một đơn giá trong cấu hình dùng chung rồi vô tình làm thay đổi kết quả tính phí của kỳ trước.
+Plan IDs are typically stored by the platform alongside the service instance. When changing prices, decide whether the new price applies to new instances, existing instances, or both. Do not edit a unit price in shared configuration and accidentally alter billing calculations for prior periods.
 
-Một chiến lược có kiểm soát gồm:
+A controlled strategy includes:
 
-1. Tạo price rule phiên bản mới với thời điểm bắt đầu hiệu lực rõ ràng.
-2. Giữ nguyên price rule cũ để tính usage thuộc các kỳ trước.
-3. Xác định chính sách áp dụng cho khách hàng hiện tại: grandfathering (giữ giá cũ), chuyển giá sau thông báo hoặc yêu cầu khách hàng chấp thuận.
-4. Cập nhật `metadata.costs` nếu giá công bố thay đổi, đồng thời đồng bộ thời điểm hiệu lực và tài liệu giải thích.
-5. Nếu thay đổi cấu hình plan chứ không chỉ thay đổi giá, đánh giá việc tạo plan ID mới hoặc cơ chế versioning để tránh diễn giải sai instance hiện hữu.
-6. Đối soát các hóa đơn đang mở và usage đến trễ qua ranh giới thời điểm đổi giá.
+1. Create a new versioned price rule with a clear effective start timestamp.
+2. Keep the old price rule intact to rate usage from prior periods.
+3. Define the policy for existing customers: grandfathering (keeping old prices), migrating after notice, or requiring customer acceptance.
+4. Update `metadata.costs` if published pricing changes, while synchronizing effective dates and explanatory documentation.
+5. If changing plan configuration rather than only pricing, evaluate creating a new plan ID or versioning mechanism to avoid misinterpreting existing instances.
+6. Reconcile open invoices and late-arriving usage across the price-change boundary.
 
-Ví dụ, giá lưu trữ tăng từ 0,02 lên 0,025 USD/GB-hour từ ngày đầu tháng sau. Usage trước thời điểm hiệu lực phải được rating theo giá cũ; usage sau thời điểm đó theo giá mới. Nếu một event được gửi đến muộn, rating phải dựa trên `measuredAt` và chính sách thời điểm áp dụng, không đơn giản lấy giá hiện tại lúc nhận event.
+For example, storage pricing rises from 0.02 to 0.025 USD/GB-hour starting on the first of next month. Usage prior to the effective timestamp must be rated at the old price; usage after that timestamp at the new price. If an event arrives late, rating must rely on `measuredAt` and the effective-time policy, rather than blindly using the current price at ingestion time.
 
-Catalog có thể được cache bởi nền tảng. Vì vậy, việc cập nhật metadata không đảm bảo mọi giao diện hiển thị giá mới ngay lập tức. Billing vẫn phải dùng price rule có hiệu lực trong hệ thống của mình, không dựa vào bản catalog mà nền tảng đang cache.
+The catalog may be cached by the platform. Therefore, updating metadata does not guarantee every UI displays new prices immediately. Billing must still use the effective price rules in its own system rather than relying on whatever catalog copy the platform has cached.
 
-## 11. Tích hợp với Spring service broker
+## 11. Integrating with a Spring Service Broker
 
-Trong ứng dụng Spring, nên giữ `CatalogService` tập trung vào việc trả catalog. Logic tính giá và lập hóa đơn nên nằm trong các service nghiệp vụ riêng, có interface rõ ràng.
+In a Spring application, keep `CatalogService` focused on returning the catalog. Pricing and invoicing logic should live in separate business services with clear interfaces.
 
 ```java
 public interface CatalogPricingView {
@@ -316,51 +316,51 @@ public interface RatingService {
 }
 ```
 
-`CatalogPricingView` chỉ cung cấp dữ liệu đã chọn lọc để hiển thị trong catalog. `PricingService` tìm quy tắc tính tiền. `MeteringService` tiếp nhận usage. `RatingService` tính khoản phí. Các interface trên là thiết kế minh họa thuộc ứng dụng, không phải API được Spring Cloud Open Service Broker cung cấp sẵn.
+`CatalogPricingView` only provides curated data for display in the catalog. `PricingService` locates billing rules. `MeteringService` ingests usage. `RatingService` computes charges. The interfaces above are illustrative application design, not APIs provided out of the box by Spring Cloud Open Service Broker.
 
-Một implementation `CatalogService` có thể lấy thông tin trình bày giá từ `CatalogPricingView`, nhưng không nên gọi rating cho từng request catalog. Catalog cần phản hồi nhanh, ổn định và không tạo side effect. Việc đọc catalog không được ghi nhận usage hoặc phát sinh khoản phí.
+A `CatalogService` implementation may pull pricing presentation info from `CatalogPricingView`, but should not invoke rating on every catalog request. The catalog must respond quickly, reliably, and without side effects. Reading the catalog must never record usage or generate charges.
 
-Khi provision thành công, broker có thể phát một sự kiện vòng đời để hệ thống metering biết instance bắt đầu hoạt động. Khi deprovision, hệ thống ghi nhận thời điểm kết thúc để dừng tính phí theo chính sách. Sự kiện vòng đời và số đo usage nên được lưu có định danh, timestamp và khả năng xử lý lặp an toàn.
+When provisioning succeeds, the broker can emit a lifecycle event so the metering system knows the instance has started running. Upon deprovisioning, the system records the end timestamp to stop billing according to policy. Lifecycle events and usage measurements should be persisted with identifiers, timestamps, and safe retry handling.
 
-## 12. Bảo mật và tính toàn vẹn dữ liệu tính phí
+## 12. Security and Integrity of Billing Data
 
-Billing là dữ liệu tài chính nên cần kiểm soát chặt chẽ:
+Billing is financial data and requires strict controls:
 
-- Chỉ nhận usage từ nguồn được xác thực; không tin số lượng do client tự gửi nếu client không có quyền khai báo số đo.
-- Ràng buộc usage với tenant và instance bằng dữ liệu sở hữu đáng tin cậy.
-- Lưu event ID duy nhất để chống ghi nhận trùng và lưu payload gốc để đối soát khi cần.
-- Giới hạn quyền sửa price rule; ghi audit log cho thao tác tạo, phê duyệt, kích hoạt và ngừng hiệu lực giá.
-- Không sửa đè rated charge hoặc hóa đơn đã chốt. Điều chỉnh nên được biểu diễn bằng credit/debit hoặc adjustment có liên kết với bản ghi gốc.
-- Bảo vệ dữ liệu hợp đồng và giá riêng theo tenant; không đưa giá cá nhân hóa vào catalog công khai.
-- Dùng transaction hoặc outbox khi phối hợp thay đổi trạng thái instance với phát sự kiện tính phí.
-- Có cơ chế reconciliation để so sánh usage broker ghi nhận với số liệu từ provider.
+- Accept usage only from authenticated sources; do not trust client-submitted quantities if the client is not authorized to report measurements.
+- Bind usage to tenants and instances using authoritative ownership data.
+- Store unique event IDs to prevent duplicate recording and keep original payloads for reconciliation when needed.
+- Restrict permissions to edit price rules; write audit logs for price creation, approval, activation, and retirement.
+- Do not overwrite finalized rated charges or closed invoices. Represent adjustments using credits/debits or linked adjustment records.
+- Protect contract data and tenant-specific pricing; do not expose personalized prices in the public catalog.
+- Use transactions or the outbox pattern when coordinating instance state changes with billing event emission.
+- Maintain reconciliation mechanisms comparing broker-recorded usage against provider figures.
 
-Đặc biệt, việc deprovision và billing có thể diễn ra ở hai hệ thống khác nhau. Nếu broker đã xóa instance nhưng sự kiện kết thúc không đến metering, hệ thống có thể tiếp tục tính phí. Ngược lại, nếu dừng tính phí trước khi tài nguyên thực sự bị thu hồi, khách hàng có thể được dùng tài nguyên miễn phí ngoài chính sách. Cần định nghĩa thời điểm bắt đầu và kết thúc tính phí một cách nhất quán.
+In particular, deprovisioning and billing may run in two separate systems. If the broker has deleted an instance but the termination event fails to reach metering, the system may continue charging. Conversely, if billing stops before resources are actually reclaimed, customers may consume unbilled resources outside policy. Define billing start and stop timestamps consistently.
 
-## 13. Kiểm thử metadata và billing độc lập
+## 13. Testing Metadata and Billing Independently
 
-Nên có các nhóm kiểm thử riêng cho thông tin công bố và cơ chế tính tiền.
+Maintain separate test suites for published catalog information and billing mechanics.
 
-**Kiểm thử catalog metadata:**
+**Catalog metadata tests:**
 
-- `costs` có amount và unit rõ ràng.
-- Currency code được hỗ trợ và định dạng amount hợp lệ.
-- Mỗi cost item mô tả một đơn vị nhất quán.
-- `free` khớp với chính sách công bố.
-- Metadata không chứa credential hoặc giá riêng của tenant khác.
-- Catalog trả về đúng cấu trúc OSB API và không thực hiện side effect billing.
+- `costs` has clear `amount` and `unit`.
+- Currency codes are supported and amount formats are valid.
+- Each cost item describes a consistent unit.
+- `free` matches published policy.
+- Metadata contains no credentials or private pricing of another tenant.
+- Catalog returns the valid OSB API structure and triggers no billing side effects.
 
-**Kiểm thử pricing và rating:**
+**Pricing and rating tests:**
 
-- Chọn đúng price rule theo service, plan, tenant, metric và thời điểm.
-- Usage lặp event ID không tạo rated charge thứ hai.
-- Usage đến trễ được tính theo thời điểm đo và price rule có hiệu lực.
-- Phí cố định, phí theo mức sử dụng, ngưỡng miễn phí và tier được tính đúng.
-- Tiền tệ, scale và rounding nhất quán.
-- Thay đổi giá không làm thay đổi hóa đơn đã chốt hoặc usage thuộc thời kỳ cũ.
-- Usage của tenant này không thể được gắn sang instance của tenant khác.
+- Selects the right price rule by service, plan, tenant, metric, and timestamp.
+- Duplicate event IDs do not create a second rated charge.
+- Late-arriving usage is rated using measurement time and effective price rules.
+- Fixed fees, usage-based fees, free thresholds, and tiers compute accurately.
+- Currency, scale, and rounding are consistent.
+- Price changes do not alter closed invoices or usage from prior periods.
+- Usage from one tenant cannot be attributed to another tenant's instance.
 
-Ví dụ unit test cho phép tính giá cơ bản:
+Unit test example for basic price calculation:
 
 ```java
 class RatingCalculatorTest {
@@ -378,36 +378,36 @@ class RatingCalculatorTest {
 }
 ```
 
-Kiểm thử trên chỉ xác minh phép nhân và quy tắc làm tròn cơ bản. Hệ thống production cần thêm kiểm thử tích hợp cho lưu usage, transaction, retry, lựa chọn price rule, tạo rated charge và tổng hợp invoice.
+The test above only verifies multiplication and basic rounding rules. Production systems require additional integration tests covering usage persistence, transactions, retries, price rule selection, rated charge creation, and invoice aggregation.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Dùng `metadata.costs` làm nguồn tính tiền:** catalog có thể được cache, thiếu usage và không biết hợp đồng của tenant. Hãy dùng pricing service và dữ liệu metering làm đầu vào cho rating.
+**Using `metadata.costs` as the billing source:** the catalog may be cached, lacks usage data, and ignores tenant contracts. Use a pricing service and metering data as inputs to rating.
 
-**Coi plan không có `costs` là miễn phí:** thiếu thông tin hiển thị không đồng nghĩa không có phí. Chính sách miễn phí phải được xác định rõ trong price rule và trường `free`.
+**Treating a plan without `costs` as free:** missing display info does not mean zero cost. Free policy must be defined explicitly in price rules and the `free` field.
 
-**Công bố giá không có đơn vị:** số tiền `0,02` không có ý nghĩa nếu người dùng không biết là theo GB, GB-hour hay một triệu request. Mỗi cost item phải nêu rõ unit.
+**Publishing prices without units:** an amount of `0.02` is meaningless if users do not know whether it is per GB, GB-hour, or million requests. Every cost item must state its unit clearly.
 
-**Ghi đè giá cũ:** làm mất khả năng tính lại hoặc giải trình hóa đơn lịch sử. Hãy version price rule và quản lý thời điểm hiệu lực.
+**Overwriting old prices:** destroys the ability to recalculate or explain historical invoices. Version price rules and manage effective windows.
 
-**Công bố giá cá nhân hóa trong catalog chung:** có thể làm lộ điều khoản hợp đồng của tenant. Chỉ công bố mức chung; lấy giá riêng từ pricing service sau khi xác thực tài khoản.
+**Publishing personalized prices in the shared catalog:** can leak tenant contract terms. Publish only general rates; fetch custom prices from the pricing service after account authentication.
 
-**Không chống trùng usage event:** retry có thể làm khách hàng bị tính phí hai lần. Dùng event ID duy nhất, constraint và xử lý idempotent.
+**Failing to deduplicate usage events:** retries can double-charge customers. Use unique event IDs, constraints, and idempotent processing.
 
-**Cho rằng giao diện nền tảng sẽ hiển thị mọi metadata:** các nền tảng có thể xử lý metadata khác nhau. Cung cấp tài liệu giá và giao diện phù hợp cho trường hợp cần diễn giải chi tiết.
+**Assuming the platform UI displays all metadata:** platforms handle metadata differently. Provide dedicated pricing documentation and UIs when detailed explanations are needed.
 
-## 15. Trình tự triển khai cho service broker
+## 15. Implementation Sequence for a Service Broker
 
-Khi triển khai giá cho broker, có thể đi theo trình tự sau:
+When implementing pricing for a broker, follow this sequence:
 
-1. Xác định plan mô tả cấu hình tài nguyên và tính năng nào; không trộn quy tắc thu tiền vào định danh plan.
-2. Chọn thông tin giá nào đủ ổn định để công bố trong `metadata.costs`, gồm amount, currency và unit.
-3. Thiết kế price rule riêng có tenant/contract scope và khoảng hiệu lực.
-4. Xác định nguồn metering cho từng metric, event ID, timestamp và đơn vị đo.
-5. Xây dựng rating để chọn price rule và tính khoản phí có thể giải trình.
-6. Xây dựng invoice hoặc tích hợp hệ thống receivables/payment theo quy trình tài chính của sản phẩm.
-7. Đồng bộ sự kiện provision/deprovision với thời điểm bắt đầu/kết thúc tính phí.
-8. Kiểm thử tính nhất quán giữa `free`, metadata công bố, price rule, usage và hóa đơn.
-9. Quản lý thay đổi giá bằng phiên bản và thời điểm hiệu lực; giữ lịch sử để đối soát.
+1. Define which resource configurations and features a plan describes; do not mix billing rules into plan identifiers.
+2. Select pricing info stable enough to publish in `metadata.costs`, including amount, currency, and unit.
+3. Design separate price rules with tenant/contract scopes and effective windows.
+4. Establish metering sources for each metric, event ID, timestamp, and unit of measure.
+5. Build rating to pick price rules and produce auditable charges.
+6. Build invoicing or integrate with receivables/payment systems according to the product's financial workflow.
+7. Synchronize provision/deprovision events with billing start/end timestamps.
+8. Test consistency across `free`, published metadata, price rules, usage, and invoices.
+9. Manage price changes via versions and effective dates; retain history for reconciliation.
 
-Khi tách rõ metadata giá khỏi metering, rating và billing, catalog có thể cung cấp thông tin dễ hiểu cho nền tảng trong khi hệ thống tài chính vẫn tính phí dựa trên usage, hợp đồng và bảng giá có hiệu lực. Cách tổ chức này giúp broker thay đổi cách công bố plan mà không làm sai lệch các khoản phí đã phát sinh hoặc hóa đơn của khách hàng.
+By cleanly separating pricing metadata from metering, rating, and billing, the catalog can present clear information to the platform while the financial system bills accurately based on usage, contracts, and effective price schedules. This organization lets the broker evolve catalog presentation without distorting accrued charges or customer invoices.

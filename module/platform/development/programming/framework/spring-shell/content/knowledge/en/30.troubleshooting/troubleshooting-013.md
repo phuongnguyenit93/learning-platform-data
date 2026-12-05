@@ -1,39 +1,39 @@
-# Tiến trình treo do chờ đầu vào, luồng nền hoặc tài nguyên chưa đóng
+# Process Hangs Waiting for Input, Background Threads, or Unclosed Resources
 
-Một ứng dụng Spring Shell có thể trông như bị treo trong ba tình huống khác nhau: command đang chờ người dùng nhập dữ liệu, command đã trả kết quả nhưng một luồng nền vẫn giữ JVM sống, hoặc quá trình shutdown đang chờ executor và tài nguyên được đóng. Cả ba đều có thể khiến cửa sổ terminal không trả prompt hoặc lệnh chạy trong CI không kết thúc.
+A Spring Shell application can appear to hang in three different situations: a command is waiting for user input, a command already returned its output yet a background thread keeps the JVM alive, or shutdown is waiting for executors and resources to close. All three can prevent the terminal from returning a prompt or prevent a CI job from terminating.
 
-Cách xử lý hiệu quả bắt đầu bằng việc xác định tiến trình đang chờ ở đâu. Nếu thread chính đang đọc terminal, hãy kiểm tra runner và luồng STDIN. Nếu command đã in kết quả nhưng JVM vẫn sống, hãy tìm các non-daemon thread và executor chưa dừng. Nếu ứng dụng đang đóng context, hãy kiểm tra task chưa hoàn thành, timeout I/O và callback đóng tài nguyên.
+Effective troubleshooting begins by locating where the process is waiting. If the main thread is reading the terminal, check the runner and STDIN stream. If the command already printed output yet the JVM stays alive, look for non-daemon threads and unstopped executors. If the application is closing its context, inspect unfinished tasks, I/O timeouts, and resource close callbacks.
 
-Bài viết dùng Spring Shell 3.4.x làm ví dụ chính, đồng thời ghi rõ khác biệt runner ở 4.x. Các ví dụ Java áp dụng cho ứng dụng Spring Boot/Spring Shell thông thường; hãy thay tên command, executor và resource bằng thành phần thực tế của dự án.
+This article uses Spring Shell 3.4.x as the primary example while noting runner differences in 4.x. Java examples apply to standard Spring Boot/Spring Shell applications; substitute your project's actual command, executor, and resource names.
 
-## Nhận diện đúng triệu chứng
+## Identifying the Exact Symptom
 
-Không phải mọi tiến trình còn chạy đều bị treo. Một REPL tương tác phải tiếp tục sống để chờ command tiếp theo. Một command dài cũng có thể đang làm việc bình thường. Trước khi sửa code, hãy xác định thời điểm tiến trình dừng tiến triển.
+Not every running process is hung. An interactive REPL is meant to stay alive waiting for the next command. A long-running command may also be doing normal work. Before editing code, identify when the process stopped making progress.
 
-| Triệu chứng | Nguyên nhân có thể | Dấu hiệu cần tìm |
+| Symptom | Possible Cause | Clues to Look For |
 | --- | --- | --- |
-| Command không trả kết quả, con trỏ đứng ở prompt nhập liệu | Command hoặc UI component đang chờ input | Thread đang đọc terminal, System.in, JLine hoặc vòng lặp UI |
-| Command đã in kết quả nhưng tiến trình không thoát | Executor, scheduler hoặc thread nền còn sống | Thread pool, timer, client I/O hoặc consumer thread vẫn hoạt động |
-| Tiến trình chỉ chậm khi shutdown | Task không kết thúc hoặc shutdown đang chờ | Thread ở trạng thái WAITING/TIMED_WAITING, Future chưa hoàn tất, callback close bị chặn |
-| Chạy tốt trong terminal nhưng treo ở CI/container | Command vẫn hỏi input hoặc STDIN còn mở | Không có TTY, input bị redirect, Docker giữ STDIN mở |
-| Chỉ treo khi xử lý dữ liệu lớn | Pool cạn, queue đầy, deadlock hoặc I/O không có timeout | Nhiều worker cùng chờ, lock contention, socket read |
-| Ứng dụng chạy xong khi nhấn Ctrl+C | Có luồng nền không được đóng hoặc runner đang chờ input | Shutdown hook mới giải phóng tài nguyên hoặc signal làm luồng dừng |
+| Command returns nothing, cursor sits at input prompt | Command or UI component is waiting for input | Thread reading terminal, System.in, JLine, or UI loop |
+| Command printed output yet process does not exit | Executor, scheduler, or background thread still alive | Thread pool, timer, I/O client, or consumer thread still active |
+| Process hangs only during shutdown | Task does not finish or shutdown is blocked | Thread in WAITING/TIMED_WAITING, unfinished Future, blocked close callback |
+| Works in terminal, hangs in CI/container | Command still asks for input or STDIN stays open | No TTY, input redirected, Docker keeps STDIN open |
+| Hangs only on large datasets | Pool exhaustion, full queue, deadlock, or I/O without timeout | Multiple workers waiting, lock contention, socket read |
+| App exits only after pressing Ctrl+C | Unclosed background thread or runner waiting for input | Shutdown hook frees resources or signal interrupts waiting thread |
 
-Hãy ghi lại ba mốc thời gian: lúc gọi command, lúc command in kết quả cuối cùng và lúc JVM thực sự kết thúc. Nếu kết quả đã in nhưng process còn sống, đừng tiếp tục sửa phần thân command trước khi kiểm tra thread nền.
+Record three timestamps: when the command was invoked, when the command printed its final output, and when the JVM actually exited. If output was already printed while the process remained alive, do not keep editing the command body before checking background threads.
 
-## Bước đầu: xác minh chế độ chạy của Spring Shell
+## First Step: Verify Spring Shell's Run Mode
 
-Spring Shell có runner tương tác và runner non-interactive. Chế độ tương tác được thiết kế để giữ shell mở, chờ người dùng nhập command tiếp theo. Đây là hành vi đúng khi chạy REPL, nhưng không phù hợp với một tác vụ batch cần thực thi xong rồi thoát.
+Spring Shell provides interactive and non-interactive runners. Interactive mode is designed to keep the shell open, waiting for the next user command. That is right for a REPL, but wrong for a batch task expected to run and exit.
 
-Trong Spring Shell 3.4.x, có ba runner:
+In Spring Shell 3.4.x, there are three runners:
 
-| Runner | Mục đích |
+| Runner | Purpose |
 | --- | --- |
-| InteractiveShellRunner | Mở REPL và chờ người dùng nhập nhiều command |
-| NonInteractiveShellRunner | Chạy command được truyền qua đối số tiến trình rồi kết thúc |
-| ScriptShellRunner | Chạy file script được truyền qua đối số dạng @/path/file |
+| InteractiveShellRunner | Opens a REPL and waits for the user to enter multiple commands |
+| NonInteractiveShellRunner | Runs the command passed via process arguments and exits |
+| ScriptShellRunner | Runs a script file passed via an @/path/file argument |
 
-Từ Spring Shell 3.3.x, chỉ NonInteractiveShellRunner được bật mặc định. Muốn bật REPL hoặc script runner, cấu hình rõ ràng:
+Starting in Spring Shell 3.3.x, only NonInteractiveShellRunner is enabled by default. To enable the REPL or script runner, configure explicitly:
 
 ~~~yaml
 spring:
@@ -46,7 +46,7 @@ spring:
       enabled: true
 ~~~
 
-Trong Spring Shell 4.x, interactive mode được bật mặc định. Nếu mục tiêu là chạy command từ process arguments rồi thoát, đặt:
+In Spring Shell 4.x, interactive mode is enabled by default. If your goal is running a command from process arguments and exiting, set:
 
 ~~~yaml
 spring:
@@ -55,9 +55,9 @@ spring:
       enabled: false
 ~~~
 
-Không nên đoán runner dựa vào việc có hay không có prompt. Hãy kiểm tra cấu hình thực tế, version và cách command được truyền khi khởi động.
+Do not guess which runner is active merely from whether a prompt appears. Check actual configuration, version, and how commands are passed at startup.
 
-Trong Spring Shell 3.4.x, ShellContext phân biệt chế độ tương tác với khả năng PTY:
+In Spring Shell 3.4.x, ShellContext separates interaction mode from PTY availability:
 
 ~~~java
 import org.springframework.shell.context.InteractionMode;
@@ -72,23 +72,23 @@ public boolean hasTerminal(ShellContext shellContext) {
 }
 ~~~
 
-Hai giá trị trả lời hai câu hỏi khác nhau. InteractionMode cho biết shell đang chạy REPL hay non-interactive command; hasPty cho biết terminal có pseudo-terminal hay không. Một tiến trình có thể chạy command non-interactive trong khi STDOUT được pipe, hoặc có terminal nhưng vẫn chạy một command rồi kết thúc.
+These two values answer two different questions. InteractionMode tells you whether the shell is running a REPL or a non-interactive command; hasPty tells you whether the terminal has a pseudo-terminal. A process can run a non-interactive command with STDOUT piped, or have a terminal yet run one command and exit.
 
-## Command đang chờ input
+## Command Waiting for Input
 
-### Nhận diện prompt bị bỏ quên
+### Identifying Forgotten Prompts
 
-Một command có thể vô tình yêu cầu input khi chạy trong CI:
+A command can accidentally request interactive input when invoked in CI:
 
-- Gọi Scanner.nextLine() hoặc BufferedReader.readLine() trên STDIN.
-- Dùng ConfirmationInput, StringInput, selector hoặc ComponentFlow.
-- Chạy TerminalUI.run() hoặc một vòng lặp UI có tính blocking.
-- Gọi một thư viện tương tác yêu cầu nhập password, xác nhận hoặc chọn profile.
-- Chờ Future/CompletableFuture trong khi công việc nền lại chờ input từ chính command.
+- Calling Scanner.nextLine() or BufferedReader.readLine() on STDIN.
+- Using ConfirmationInput, StringInput, selectors, or ComponentFlow.
+- Running TerminalUI.run() or a blocking UI loop.
+- Invoking an interactive library asking for a password, confirmation, or profile choice.
+- Waiting on a Future/CompletableFuture while background work waits for input from the command itself.
 
-Spring Shell có các component nhập liệu như ConfirmationInput. Component này có vòng lặp đọc phím và chỉ trả kết quả khi người dùng hoàn thành thao tác. Đây là lựa chọn phù hợp cho REPL có terminal, nhưng không nên gọi vô điều kiện trong command batch.
+Spring Shell provides input components like ConfirmationInput. That component runs a key-reading loop and returns only after the user finishes interacting. It fits interactive REPLs with a terminal, but should not be invoked unconditionally in batch commands.
 
-Ví dụ một command hỏi xác nhận:
+Example of a command prompting for confirmation:
 
 ~~~java
 import org.springframework.shell.component.ConfirmationInput;
@@ -105,7 +105,7 @@ public class ArtifactCommands extends AbstractShellComponent {
         this.artifactService = artifactService;
     }
 
-    @ShellMethod(key = "artifact delete", value = "Xóa artifact")
+    @ShellMethod(key = "artifact delete", value = "Delete artifact")
     public String delete(String name) {
         ConfirmationInput input =
                 new ConfirmationInput(getTerminal(), "Delete " + name + "?", false);
@@ -116,62 +116,62 @@ public class ArtifactCommands extends AbstractShellComponent {
                 input.run(ConfirmationInput.ConfirmationInputContext.empty());
 
         if (!result.getResultValue()) {
-            return "Đã hủy thao tác";
+            return "Operation canceled";
         }
 
         artifactService.delete(name);
-        return "Đã xóa " + name;
+        return "Deleted " + name;
     }
 }
 ~~~
 
-Nếu command này được gọi từ script hoặc CI, không có người dùng để trả lời. Hãy thay prompt bằng một option rõ ràng, ví dụ --yes, hoặc từ chối chạy nếu không có chế độ tương tác.
+If this command is called from a script or CI, no user is present to respond. Replace the prompt with an explicit option such as --yes, or refuse to run when not in interactive mode.
 
 ~~~java
-@ShellMethod(key = "artifact delete", value = "Xóa artifact")
+@ShellMethod(key = "artifact delete", value = "Delete artifact")
 public String delete(
         String name,
         @ShellOption(defaultValue = "false") boolean yes) {
 
     if (!yes) {
         throw new IllegalArgumentException(
-                "Hãy xác nhận bằng --yes khi chạy command này");
+                "Confirm with --yes when running this command");
     }
 
     artifactService.delete(name);
-    return "Đã xóa " + name;
+    return "Deleted " + name;
 }
 ~~~
 
-Với thao tác phá hủy dữ liệu, không nên tự động coi EOF hoặc thiếu TTY là đồng ý. Yêu cầu người gọi truyền --yes một cách chủ động giúp command batch có thể dự đoán được.
+For destructive operations, never treat EOF or a missing TTY as implicit confirmation. Requiring callers to pass --yes explicitly keeps batch commands predictable.
 
-### Xử lý EOF thay vì chờ vô hạn
+### Handling EOF Instead of Waiting Forever
 
-Nếu code tự đọc STDIN, phải xử lý trường hợp không còn dữ liệu. BufferedReader.readLine() trả về null khi luồng đã kết thúc. Không lặp lại readLine() vô hạn khi nhận EOF.
+If code reads STDIN directly, handle the case where no more data arrives. BufferedReader.readLine() returns null when the stream has ended. Never loop on readLine() infinitely after receiving EOF.
 
 ~~~java
 String line = reader.readLine();
 if (line == null) {
     throw new IllegalStateException(
-            "Không có dữ liệu đầu vào; hãy truyền --file hoặc pipe dữ liệu vào STDIN");
+            "No input data; pass --file or pipe data to STDIN");
 }
 ~~~
 
-Không đóng System.in trong command nếu luồng này do shell quản lý. Đóng nó có thể làm các command tiếp theo trong cùng REPL không đọc được input nữa. Với dữ liệu file do command tự mở, dùng try-with-resources để đóng stream đó.
+Do not close System.in inside a command if the stream is managed by the shell. Closing it can prevent subsequent commands in the same REPL from reading input. For file streams opened by the command itself, use try-with-resources to close them.
 
-### Phân biệt STDIN, TTY và interaction mode
+### Distinguishing STDIN, TTY, and Interaction Mode
 
-Trong Docker, ba cấu hình thường bị nhầm:
+In Docker, three options are commonly confused:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| -i | Giữ STDIN mở cho container |
-| -t | Cấp pseudo-terminal |
-| -it | Vừa giữ STDIN vừa cấp pseudo-terminal |
+| -i | Keeps STDIN open for the container |
+| -t | Allocates a pseudo-terminal |
+| -it | Both keeps STDIN open and allocates a pseudo-terminal |
 
-Một container chạy REPL thường dùng docker run -it. Một command batch thường không cần -t; chỉ dùng -i nếu command thực sự đọc dữ liệu từ pipe. Nếu dùng -i mà không gửi EOF hoặc không đóng đầu pipe, chương trình có thể tiếp tục chờ dữ liệu.
+A container running a REPL usually uses docker run -it. A batch command normally does not need -t; pass -i only if the command genuinely reads data from a pipe. If -i is set without sending EOF or closing the pipe write end, the program can wait indefinitely for input.
 
-Ví dụ chạy batch bằng file:
+Example running batch mode with a file:
 
 ~~~bash
 docker run --rm \
@@ -180,31 +180,31 @@ docker run --rm \
   artifact import --file /input/data.csv
 ~~~
 
-Ví dụ đọc CSV từ STDIN:
+Example reading CSV from STDIN:
 
 ~~~bash
 cat ./input/data.csv | docker run --rm -i spring-shell-cli:1.0 artifact import --stdin
 ~~~
 
-Command phải có nhánh xử lý --stdin và kết thúc khi nhận EOF. -i chỉ giữ luồng mở; nó không tự chuyển dữ liệu pipe thành tham số command.
+The command must have a branch handling --stdin and terminate upon EOF. -i merely keeps the stream open; it does not automatically turn piped data into command arguments.
 
-## Command không trả về vì I/O đang chờ
+## Command Not Returning Due to Blocked I/O
 
-Một command có thể không hỏi terminal nhưng vẫn chờ mạng, database, filesystem hoặc process con.
+A command may not prompt the terminal yet still hang waiting on network, database, filesystem, or child processes.
 
-Các lời gọi dễ chờ lâu nếu không có timeout:
+Calls prone to hanging indefinitely without timeouts:
 
 - HTTP connect/read/response.
-- JDBC query hoặc lấy connection từ pool.
-- Socket read hoặc accept.
-- Đọc file từ filesystem mạng.
-- ProcessBuilder.waitFor() khi process con không thoát.
-- Future.get() hoặc CompletableFuture.join() khi task chưa hoàn thành.
-- Lock, semaphore hoặc queue chờ tài nguyên.
+- JDBC queries or acquiring connections from a pool.
+- Socket read or accept.
+- Reading files from a network filesystem.
+- ProcessBuilder.waitFor() when a child process does not exit.
+- Future.get() or CompletableFuture.join() when the task never finishes.
+- Locks, semaphores, or queues waiting for resources.
 
-Đặt timeout tại đúng lớp thực hiện I/O. Timeout ở command không thể tự giải phóng một socket hoặc query đang bị kẹt nếu thư viện bên dưới không hỗ trợ cancellation.
+Configure timeouts at the exact layer performing I/O. A timeout at the command layer cannot automatically free a stuck socket or query if the underlying library does not support cancellation.
 
-Ví dụ với Java HttpClient:
+Example with Java HttpClient:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -220,51 +220,51 @@ HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 ~~~
 
-Connect timeout giới hạn thời gian thiết lập kết nối; request timeout giới hạn thời gian chờ phản hồi. Với JDBC, cấu hình connection timeout của pool và query timeout của statement theo chính sách hệ thống. Với thư viện khác, tìm thuộc tính connect timeout, read timeout, call timeout hoặc request timeout tương ứng.
+Connect timeout bounds connection establishment; request timeout bounds waiting for the response. For JDBC, configure both pool connection timeout and statement query timeout per system policy. For other libraries, locate the corresponding connect, read, call, or request timeout settings.
 
-Nếu command chờ một Future, đặt thời hạn và xử lý timeout:
+If a command waits on a Future, supply a deadline and handle timeouts:
 
 ~~~java
 try {
     ImportResult result = future.get(30, TimeUnit.SECONDS);
-    return "Đã nhập " + result.count() + " bản ghi";
+    return "Imported " + result.count() + " records";
 }
 catch (TimeoutException exception) {
     future.cancel(true);
-    throw new IllegalStateException("Tác vụ nhập quá thời hạn 30 giây", exception);
+    throw new IllegalStateException("Import task exceeded 30-second timeout", exception);
 }
 catch (InterruptedException exception) {
     Thread.currentThread().interrupt();
-    throw new IllegalStateException("Command bị ngắt khi đang chờ tác vụ", exception);
+    throw new IllegalStateException("Command interrupted while waiting for task", exception);
 }
 catch (ExecutionException exception) {
-    throw new IllegalStateException("Tác vụ nhập thất bại", exception.getCause());
+    throw new IllegalStateException("Import task failed", exception.getCause());
 }
 ~~~
 
-Với Future do ExecutorService trả về, cancel(true) yêu cầu ngắt task đang chạy; task phải hợp tác với interrupt để dừng. Với CompletableFuture, cancel(true) không bảo đảm interrupt thread đang tính toán. Nếu cần dừng công việc nền, hãy dùng cơ chế cancellation rõ ràng hoặc giữ Future phù hợp với executor. Nếu code nghiệp vụ nuốt InterruptedException hoặc bỏ qua cờ interrupted, lệnh hủy có thể không giải phóng worker.
+With Futures returned by ExecutorService, cancel(true) requests interrupting the running task; the task must cooperate with interruption to stop. With CompletableFuture, cancel(true) does not guarantee interrupting the executing thread. When background work must be stoppable, use an explicit cancellation mechanism or retain executor Futures. If business code swallows InterruptedException or ignores the interrupt flag, cancellation may fail to release the worker.
 
-## Tiến trình còn sống sau khi command hoàn tất
+## Process Remains Alive After Command Completes
 
-### Vì sao JVM chưa thoát?
+### Why Has the JVM Not Exited?
 
-JVM bắt đầu shutdown khi không còn platform thread non-daemon nào đang chạy, trừ khi có yêu cầu shutdown khác. Vì vậy, command trả về không có nghĩa JVM phải kết thúc ngay. Một executor hoặc thư viện có thể vẫn giữ worker thread sống.
+The JVM begins shutdown when no non-daemon platform threads remain running, unless shutdown is triggered explicitly. A command returning therefore does not mean the JVM must exit immediately. An executor or library may still hold live worker threads.
 
-Các nguồn thường gặp:
+Common culprits:
 
-- Executors.newFixedThreadPool() hoặc newSingleThreadExecutor() được tạo nhưng không shutdown.
-- ScheduledExecutorService hoặc Timer còn lịch chạy.
-- Thread tự tạo bằng new Thread() không kết thúc.
-- Consumer/listener chạy vòng lặp chờ message.
-- Client SDK có connection manager hoặc event loop riêng.
-- Một task nền đang chờ queue, lock hoặc I/O.
-- TerminalUI event loop vẫn đang chạy.
+- Executors.newFixedThreadPool() or newSingleThreadExecutor() created without shutting down.
+- ScheduledExecutorService or Timer with remaining scheduled tasks.
+- Threads created directly with new Thread() that never finish.
+- Consumers/listeners running message polling loops.
+- Client SDKs with their own connection managers or event loops.
+- A background task blocked on a queue, lock, or I/O.
+- TerminalUI event loop still running.
 
-Không chữa bằng cách đổi tất cả thread sang daemon. Daemon thread không giữ JVM sống, nhưng JVM có thể dừng chúng giữa chừng khi process kết thúc; dữ liệu đang ghi, giao dịch hoặc cleanup có thể bị bỏ dở. Hãy quản lý vòng đời thread và tài nguyên đúng cách.
+Do not fix this by marking every thread as a daemon. Daemon threads do not keep the JVM alive, but the JVM can terminate them mid-flight on exit, leaving writes, transactions, or cleanup incomplete. Manage thread and resource lifecycles properly.
 
-### Dùng executor do Spring quản lý
+### Use Spring-Managed Executors
 
-Ưu tiên ThreadPoolTaskExecutor hoặc TaskScheduler được khai báo thành Spring bean. Spring quản lý lifecycle của executor khi ApplicationContext đóng.
+Prefer ThreadPoolTaskExecutor or TaskScheduler declared as Spring beans. Spring manages executor lifecycle when the ApplicationContext closes.
 
 ~~~java
 @Configuration
@@ -285,9 +285,9 @@ public class AsyncConfiguration {
 }
 ~~~
 
-Tên thread có prefix rõ ràng giúp tìm executor trong thread dump. Queue có giới hạn tránh việc command gửi nhanh hơn tốc độ xử lý rồi tích lũy task vô hạn. Cấu hình chờ task khi shutdown cho phép task đang chạy và task trong queue có thời gian hoàn thành; await termination đặt giới hạn thời gian chờ. Nếu task có thể treo vô hạn, shutdown vẫn có thể kéo dài tới timeout đã cấu hình.
+Clear thread name prefixes make it easy to locate the executor in thread dumps. Bounded queues prevent commands from submitting tasks faster than workers can drain them indefinitely. Waiting for tasks on shutdown gives active and queued tasks time to finish; await termination caps that wait. If a task can hang forever, shutdown can still stall up to the configured timeout.
 
-Có thể dùng executor này từ service:
+Services can use this executor:
 
 ~~~java
 @Service
@@ -300,17 +300,17 @@ public class ImportService {
     }
 
     private ImportResult doImport(Path file) {
-        // Đọc file và nhập dữ liệu; mọi stream phải được đóng.
+        // Read file and import data; all streams must be closed.
         return new ImportResult(0);
     }
 }
 ~~~
 
-Lưu ý @Async mặc định hoạt động qua Spring proxy. Gọi một method @Async từ method khác trong cùng instance không đi qua proxy nên có thể chạy đồng bộ trên thread gọi. Nếu command bất ngờ chạy tác vụ dài ngay trên thread shell, hãy kiểm tra lời gọi có đi qua proxy hay không và kiểm tra executor được chọn.
+Note that @Async works by default through a Spring proxy. Calling an @Async method from another method on the same instance bypasses the proxy and runs synchronously on the caller's thread. If a command unexpectedly executes long work on the shell thread, check whether calls pass through the proxy and which executor is selected.
 
-Kiểm tra cả implementation thực tế của TaskExecutor. SyncTaskExecutor luôn chạy task trên thread gọi; CallerRunsPolicy của ThreadPoolExecutor cũng có thể chạy task ngay trên thread gửi khi pool quá tải. Hai cấu hình này khiến command tưởng như đã gửi việc nền nhưng vẫn bị chặn để thực hiện công việc.
+Also verify the actual TaskExecutor implementation. SyncTaskExecutor always runs tasks on the calling thread; ThreadPoolExecutor's CallerRunsPolicy can likewise run tasks on the submitting thread when the pool is saturated. Both configurations make a command block on work it thought was offloaded.
 
-Task cần hợp tác với interrupt:
+Tasks must cooperate with interruption:
 
 ~~~java
 public void processRecords(List<Record> records) {
@@ -324,7 +324,7 @@ public void processRecords(List<Record> records) {
 }
 ~~~
 
-Nếu một lời gọi có thể ném InterruptedException:
+When a call can throw InterruptedException:
 
 ~~~java
 try {
@@ -336,13 +336,13 @@ catch (InterruptedException exception) {
 }
 ~~~
 
-Không bắt InterruptedException rồi bỏ qua. Việc khôi phục interrupt status giúp tầng gọi phía trên biết task đã được yêu cầu dừng.
+Never catch InterruptedException and discard it. Restoring the interrupt status informs higher call layers that the task was asked to stop.
 
-### Tránh chờ lẫn nhau trong cùng thread pool
+### Avoid Waiting on Tasks Within the Same Thread Pool
 
-Một dạng treo khó nhận ra là task trong pool lại gửi một task con vào cùng pool rồi chờ task con hoàn thành. Nếu toàn bộ worker đều đang chờ task con, không còn worker rảnh để chạy chúng.
+A subtle hang occurs when a task in a pool submits a child task to the same pool and blocks waiting for it. If all workers are waiting on child tasks, no idle worker remains to run them.
 
-Ví dụ cấu hình pool chỉ có hai worker:
+Example pool with only two workers:
 
 ~~~java
 executor.execute(() -> {
@@ -351,15 +351,15 @@ executor.execute(() -> {
 });
 ~~~
 
-Nếu cả hai worker cùng chạy đoạn code này, hai task con có thể nằm trong queue trong khi không còn worker để thực thi. Đây là thread starvation/deadlock do thiết kế.
+If both workers execute this block simultaneously, both child tasks sit in the queue with zero workers available to run them. This is thread-starvation deadlock by design.
 
-Cách sửa là không block chờ task con trong chính pool đã cạn worker; dùng composition của CompletableFuture, một executor riêng cho công việc con, hoặc tăng concurrency sau khi hiểu rõ giới hạn tài nguyên bên dưới. Không chỉ tăng pool size mà không kiểm tra tải và số lượng kết nối.
+Fix this by never blocking on child tasks inside the same saturated pool; use CompletableFuture composition, a separate executor for child work, or increase concurrency after understanding downstream resource limits. Never raise pool sizes blindly without checking load and connection limits.
 
-## Tài nguyên chưa đóng
+## Unclosed Resources
 
-Một tài nguyên chưa đóng có thể giữ thread, socket, file handle hoặc connection. Hãy phân biệt tài nguyên thuộc quyền sở hữu của command với tài nguyên được Spring container chia sẻ.
+An unclosed resource can pin a thread, socket, file handle, or connection. Distinguish resources owned by a single command from resources shared across the Spring container.
 
-### Đóng stream và file bằng try-with-resources
+### Close Streams and Files with try-with-resources
 
 ~~~java
 public long countLines(Path path) throws IOException {
@@ -369,13 +369,13 @@ public long countLines(Path path) throws IOException {
 }
 ~~~
 
-Stream được mở trong command nên được đóng trong cùng phạm vi. Không giữ stream mở trong field singleton nếu command không có cơ chế quản lý vòng đời rõ ràng.
+Streams opened inside a command should be closed within the same scope. Never store an open stream in a singleton field unless the component manages its lifecycle explicitly.
 
-### Để Spring quản lý resource dùng chung
+### Let Spring Manage Shared Resources
 
-Các bean như DataSource, connection pool, executor hoặc client dùng chung nên được cấu hình thành bean và đóng qua lifecycle của container. Không đóng DataSource hoặc executor được inject dùng chung sau mỗi command; command khác có thể đang sử dụng chúng.
+Shared beans such as DataSource, connection pools, executors, or shared clients should be configured as beans and closed through container lifecycle callbacks. Do not close a shared injected DataSource or executor after each command; other commands may still need it.
 
-Với resource tự tạo trong bean, dùng @PreDestroy hoặc destroyMethod:
+For resources created internally by a bean, use @PreDestroy or destroyMethod:
 
 ~~~java
 @Component
@@ -394,13 +394,13 @@ public class RemoteClientHolder {
 }
 ~~~
 
-Nếu client là bean do thư viện hoặc auto-configuration tạo, hãy kiểm tra bean có destroy method/lifecycle tự động hay không trước khi tự đóng lần nữa.
+If the client is a bean created by a library or auto-configuration, check whether the bean already has an automatic destroy method/lifecycle before closing it a second time.
 
-Ví dụ trên giả định RemoteClientHolder sở hữu vòng đời của client. Nếu client được khai báo thành một bean riêng và được nhiều thành phần dùng chung, hãy để bean tạo client khai báo destroyMethod="close"; không đóng lại cùng resource từ một bean tiêu thụ khác.
+The example above assumes RemoteClientHolder owns the client's lifecycle. If the client is declared as a standalone bean shared by multiple components, configure destroyMethod="close" on the factory bean itself; do not close the shared resource from another consumer bean.
 
-### Dừng background service bằng lifecycle
+### Stop Background Services via Lifecycle Callbacks
 
-Nếu bean tự khởi động một vòng lặp nền, hãy cung cấp phương thức dừng. Với tiến trình có shutdown bất đồng bộ hoặc cần thứ tự dừng giữa nhiều bean, cân nhắc SmartLifecycle. Spring gửi tín hiệu stop trước các destruction callback trong quá trình đóng context bình thường.
+If a bean launches its own background loop, provide a stop mechanism. For processes with asynchronous shutdown or ordering requirements across multiple beans, consider SmartLifecycle. Spring delivers stop signals before destruction callbacks during normal context shutdown.
 
 ~~~java
 @Component
@@ -421,7 +421,7 @@ public class QueueWorker implements SmartLifecycle {
 
     private void runLoop() {
         while (running && !Thread.currentThread().isInterrupted()) {
-            // Poll với timeout hữu hạn, xử lý message hoặc quay lại kiểm tra cờ dừng.
+            // Poll with a finite timeout, process messages, or loop back to check the stop flag.
         }
     }
 
@@ -434,13 +434,13 @@ public class QueueWorker implements SmartLifecycle {
                 worker.join(5000);
                 if (worker.isAlive()) {
                     throw new IllegalStateException(
-                            "Queue worker không dừng trong 5 giây");
+                            "Queue worker did not stop within 5 seconds");
                 }
             }
             catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(
-                        "Bị ngắt khi đang dừng queue worker", exception);
+                        "Interrupted while stopping queue worker", exception);
             }
         }
     }
@@ -463,155 +463,155 @@ public class QueueWorker implements SmartLifecycle {
 }
 ~~~
 
-Ví dụ minh họa một worker đơn giản. Trong ứng dụng thực tế, ưu tiên executor được Spring quản lý thay vì tự tạo Thread. Nếu dùng thread riêng, phải bảo đảm vòng lặp có thể thoát khi bị interrupt và stop callback chỉ được gọi sau khi worker thực sự dừng.
+This example illustrates a simple worker. In production applications, prefer Spring-managed executors over creating raw Threads. If using a dedicated thread, ensure the loop exits promptly on interruption and invoke the stop callback only after the worker has truly stopped.
 
-## Shutdown đang chờ task
+## Shutdown Waiting on Tasks
 
-Khi Spring ApplicationContext đóng, các bean có lifecycle được dừng và các destruction callback được gọi. Nếu một task vẫn đang chạy, quá trình đóng có thể chờ executor hoàn thành task theo chính sách đã cấu hình.
+When Spring's ApplicationContext closes, lifecycle beans are stopped and destruction callbacks run. If a task is still running, closing can block waiting for the executor to finish tasks according to its configured policy.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Task có thời hạn tối đa hay có thể chờ mạng vô hạn?
-- Executor có chấp nhận task mới trong giai đoạn context đang đóng không?
-- Queue có quá nhiều task cần xử lý hết trước khi shutdown không?
-- Task có phản hồi interrupt không?
-- Callback @PreDestroy có thực hiện I/O đồng bộ không?
-- Bean phụ thuộc đã bị đóng trước khi task cuối cùng sử dụng xong chưa?
+- Does the task have a hard deadline, or can it wait indefinitely on the network?
+- Does the executor accept new submissions while the context is closing?
+- Is the queue holding too many tasks to drain before shutdown?
+- Do tasks respond to interruption?
+- Do @PreDestroy callbacks perform blocking synchronous I/O?
+- Was a dependent bean closed before the last task finished using it?
 
-Chỉ đặt waitForTasksToCompleteOnShutdown=true không đảm bảo shutdown nhanh. Cấu hình này có thể khiến executor tiếp tục chạy toàn bộ queue. Hãy đặt queue capacity hữu hạn, thời hạn task và await termination phù hợp với thời gian shutdown mà hệ thống chấp nhận.
+Setting waitForTasksToCompleteOnShutdown=true alone does not guarantee fast shutdown. It can force the executor to drain the entire queue. Set bounded queue capacities, task timeouts, and await-termination limits aligned with acceptable shutdown durations.
 
-Không dùng System.exit(0) để che một executor hoặc resource chưa được đóng. Lệnh này khởi động quá trình shutdown của JVM nhưng không giải quyết nguyên nhân khiến thread bị kẹt; các worker đang chạy có thể bị dừng trước khi hoàn tất công việc. Hãy để runner kết thúc đúng chế độ, đóng ApplicationContext và trả exit code phù hợp.
+Never use System.exit(0) to mask an unclosed executor or resource. It forces JVM shutdown without fixing what kept threads stuck; active workers may be killed mid-work. Let the runner finish per its mode, close the ApplicationContext, and return the proper exit code.
 
-## Lấy thread dump để tìm vị trí đang chờ
+## Capture Thread Dumps to Locate Where Execution Is Waiting
 
-Thread dump là ảnh chụp stack của các thread tại một thời điểm. Nó giúp xác định thread nào đang đọc input, chờ Future, bị block bởi lock hoặc chờ socket.
+A thread dump snapshots all thread stacks at a point in time. It reveals which thread is reading input, waiting on a Future, blocked on a lock, or waiting on a socket.
 
-### Dùng jcmd
+### Using jcmd
 
-Liệt kê JVM đang chạy:
+List running JVMs:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Lấy thread dump:
+Capture a thread dump:
 
 ~~~bash
 jcmd <pid> Thread.print
 ~~~
 
-Để có thông tin lock:
+Include lock information:
 
 ~~~bash
 jcmd <pid> Thread.print -l
 ~~~
 
-Chạy lệnh này trên cùng máy với JVM và bằng user có quyền truy cập process. Trên Windows, jcmd có trong JDK; trong container, cần image có JDK hoặc cơ chế chẩn đoán tương đương để attach vào JVM.
+Run this command on the same host as the JVM under a user permitted to access the process. On Windows, jcmd ships with the JDK; inside containers, you need a JDK image or equivalent diagnostic tooling to attach to the JVM.
 
-Nếu không có jcmd, có thể dùng jstack <pid> hoặc gửi SIGQUIT/kill -3 trên hệ điều hành hỗ trợ. Thread dump thường được ghi vào STDERR của tiến trình hoặc log của JVM.
+If jcmd is unavailable, use jstack <pid> or send SIGQUIT/kill -3 on supported OSes. Thread dumps are typically written to the process's STDERR or JVM logs.
 
-### Đọc trạng thái thread
+### Reading Thread States
 
-| Trạng thái | Ý nghĩa thường gặp | Cách điều tra |
+| State | Common Meaning | How to Investigate |
 | --- | --- | --- |
-| RUNNABLE | Đang chạy hoặc đang ở native I/O | Kiểm tra CPU, stack và lời gọi socket/file |
-| BLOCKED | Đang chờ monitor lock | Tìm thread đang giữ lock và chuỗi gọi liên quan |
-| WAITING | Chờ vô thời hạn một điều kiện | Tìm join, Future.get, queue take hoặc condition wait |
-| TIMED_WAITING | Chờ có thời hạn | Kiểm tra sleep, poll, await hoặc timeout |
-| TERMINATED | Thread đã kết thúc | Không phải nguyên nhân giữ JVM sống |
+| RUNNABLE | Executing or inside native I/O | Check CPU usage, stack trace, and socket/file calls |
+| BLOCKED | Waiting to acquire a monitor lock | Find the thread holding the lock and related call chain |
+| WAITING | Waiting indefinitely for a condition | Look for join, Future.get, queue take, or condition wait |
+| TIMED_WAITING | Waiting with a timeout | Check sleep, poll, await, or timeout |
+| TERMINATED | Thread has finished | Not keeping the JVM alive |
 
-RUNNABLE không đồng nghĩa với CPU đang bận; thread có thể đang nằm trong lời gọi native chờ I/O. Hãy đọc stack trace và tên thread, không kết luận chỉ từ trạng thái.
+RUNNABLE does not always mean busy CPU; a thread can sit inside a native call waiting on I/O. Always read the full stack trace and thread name rather than judging by state alone.
 
-Tên thread giúp khoanh vùng:
+Thread names narrow down the owner:
 
-| Tên thường gặp | Thành phần có thể liên quan |
+| Common Name | Likely Component |
 | --- | --- |
-| main | Khởi động ứng dụng, command runner hoặc code đang chờ đồng bộ |
-| shell / JLine | Đọc terminal hoặc vòng lặp REPL |
-| shell-job-* | Executor được cấu hình với thread name prefix |
-| scheduling-* | Scheduler hoặc task định kỳ |
-| pool-* | Executor được tạo bởi thư viện hoặc ứng dụng |
-| http-* / client-* | HTTP client, event loop hoặc SDK bên ngoài |
-| queue-worker | Worker xử lý message do ứng dụng tạo |
+| main | App startup, command runner, or synchronous blocking code |
+| shell / JLine | Terminal reader or REPL loop |
+| shell-job-* | Executor configured with thread name prefix |
+| scheduling-* | Scheduler or periodic task |
+| pool-* | Executor created by a library or application code |
+| http-* / client-* | HTTP client, event loop, or external SDK |
+| queue-worker | Application-created message worker |
 
-Hãy lấy hai hoặc ba thread dump cách nhau vài giây. Nếu stack của một thread không đổi, nó có thể đang chờ vô thời hạn hoặc bị kẹt ở cùng một lời gọi. Nếu stack thay đổi và tiến trình vẫn tiêu thụ CPU/I/O, tác vụ có thể đang tiến triển chậm thay vì deadlock.
+Capture two or three thread dumps a few seconds apart. If a thread's stack remains frozen, it is likely waiting indefinitely or stuck on one call. If the stack changes while consuming CPU/I/O, the task may simply be progressing slowly rather than deadlocked.
 
-### Ví dụ dấu hiệu trong stack
+### Example Stack Clues
 
-- Thread ở BufferedReader.readLine, Scanner.nextLine hoặc JLine input: đang chờ dữ liệu terminal.
-- Thread ở FutureTask.get, CompletableFuture.join hoặc CountDownLatch.await: đang chờ tác vụ/điều kiện khác.
-- Thread ở SocketDispatcher.read, SocketInputStream.socketRead0 hoặc HTTP client read: đang chờ I/O mạng.
-- Thread ở AbstractQueuedSynchronizer hoặc ReentrantLock: đang chờ lock/semaphore.
-- Worker ở LinkedBlockingQueue.take: đang chờ task mới; bản thân điều này thường bình thường nếu executor còn được quản lý.
-- Nhiều worker cùng chờ Future của task con trong cùng pool: nghi ngờ thread starvation.
+- Thread in BufferedReader.readLine, Scanner.nextLine, or JLine input: waiting for terminal input.
+- Thread in FutureTask.get, CompletableFuture.join, or CountDownLatch.await: waiting on another task or signal.
+- Thread in SocketDispatcher.read, SocketInputStream.socketRead0, or HTTP client read: waiting on network I/O.
+- Thread in AbstractQueuedSynchronizer or ReentrantLock: waiting on a lock or semaphore.
+- Worker in LinkedBlockingQueue.take: idle waiting for new work; normal while the executor stays managed.
+- Multiple workers waiting on child Futures in the same pool: suspect thread starvation.
 
-Nếu có deadlock, thread dump có thể chỉ ra chuỗi lock và thread liên quan. Hãy lưu toàn bộ dump, không chỉ copy vài dòng đầu.
+When a deadlock occurs, the thread dump can pinpoint the lock cycle and involved threads. Save the complete dump rather than copying only the top few lines.
 
-## Quy trình chẩn đoán theo từng bước
+## Step-by-Step Diagnostic Workflow
 
-1. Xác định ứng dụng đang chạy REPL hay batch. Kiểm tra Spring Shell version, runner property và command arguments.
-2. Xác định command đã kết thúc chưa. Tìm log kết quả cuối, thời gian trả về và exit code.
-3. Nếu command chưa trả về, lấy thread dump. Tìm main/shell thread và stack đang chờ input, I/O, Future hay lock.
-4. Nếu command đã trả kết quả nhưng JVM còn sống, liệt kê các thread non-daemon và xác định executor, scheduler, Timer hoặc client sở hữu chúng.
-5. Nếu đang shutdown, kiểm tra executor queue, task đang chạy, await termination và @PreDestroy/SmartLifecycle callback.
-6. Đặt timeout ở I/O và Future. Bảo đảm cancellation được task thực thi.
-7. Đóng resource do command sở hữu bằng try-with-resources; resource dùng chung để Spring quản lý lifecycle.
-8. Chạy lại trong terminal có TTY, non-interactive mode và CI/container để so sánh.
-9. Kiểm tra tiến trình kết thúc tự nhiên và trả exit code đúng; không dùng System.exit để che lỗi cleanup.
+1. Determine whether the application is running REPL or batch mode. Check Spring Shell version, runner properties, and command arguments.
+2. Determine whether the command finished. Check final output logs, return timestamp, and exit code.
+3. If the command has not returned, capture thread dumps. Inspect the main/shell thread and stacks waiting on input, I/O, Futures, or locks.
+4. If the command returned yet the JVM remains alive, list non-daemon threads and identify the owning executor, scheduler, Timer, or client.
+5. If stuck during shutdown, inspect executor queues, active tasks, await termination, and @PreDestroy/SmartLifecycle callbacks.
+6. Add timeouts to I/O and Futures. Ensure tasks honor cancellation.
+7. Close command-owned resources with try-with-resources; let Spring manage shared resource lifecycles.
+8. Re-test in a TTY terminal, non-interactive mode, and CI/container to compare.
+9. Verify the process terminates naturally and returns the expected exit code; never use System.exit to hide cleanup bugs.
 
-## Ma trận kiểm thử để tránh tái phát
+## Regression Test Matrix
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| REPL có TTY | Chạy shell và nhập nhiều command | Shell tiếp tục mở cho đến khi người dùng quit/exit |
-| Batch không có TTY | Truyền command qua process arguments | Command chạy xong, process kết thúc |
-| Command cần xác nhận | Chạy với và không có --yes | Thiếu xác nhận thì fail rõ ràng, không chờ input |
-| STDIN đã EOF | Pipe file hoặc input rỗng | Command nhận EOF và kết thúc hoặc báo lỗi |
-| Network chậm | Mô phỏng server không phản hồi | Timeout xảy ra trong thời hạn đã cấu hình |
-| Task nền đang chạy | Gửi yêu cầu shutdown | Task hoàn tất hoặc bị hủy trong giới hạn thời gian |
-| Executor queue đầy | Gửi nhiều job hơn khả năng xử lý | Từ chối hoặc backpressure theo chính sách, không tăng vô hạn |
-| Resource mở | Chạy nhiều lần và đóng context | File/socket/connection được giải phóng |
-| Worker bị interrupt | Gửi stop trong khi worker đang poll | Worker nhận interrupt và dừng |
-| CI/container | Chạy không có TTY và kiểm tra exit code | Không chờ prompt; stdout/stderr và exit code có thể xử lý tự động |
+| REPL with TTY | Start shell and run multiple commands | Shell stays open until user types quit/exit |
+| Batch without TTY | Pass command via process arguments | Command completes, process exits |
+| Command needing confirmation | Run with and without --yes | Fails clearly without --yes, does not prompt |
+| STDIN at EOF | Pipe file or empty input | Command detects EOF and exits or reports error |
+| Slow network | Simulate unresponsive server | Timeout triggers within configured limit |
+| Background task running | Trigger shutdown | Task finishes or cancels within deadline |
+| Executor queue full | Submit more jobs than capacity | Rejects or applies backpressure per policy without unbounded growth |
+| Open resources | Run repeatedly and close context | Files/sockets/connections are released |
+| Interrupted worker | Send stop while worker polls | Worker observes interrupt and stops |
+| CI/container | Run without TTY and check exit code | No prompt wait; stdout/stderr and exit code handled cleanly |
 
-Với Spring Shell, có thể dùng ShellTestClient để kiểm thử command ở interactive hoặc non-interactive mode. Ngoài test command, nên có một integration test chạy executable JAR như process con, chờ trong một thời hạn và xác minh process exit code. Test gọi trực tiếp method command không thể phát hiện một thread non-daemon còn sống sau khi command trả về.
+With Spring Shell, you can use ShellTestClient to test commands in interactive or non-interactive modes. Alongside command tests, add an integration test launching the executable JAR as a subprocess with a timeout and asserting the process exit code. Direct method tests cannot catch non-daemon threads left running after a command returns.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Cách xử lý sai | Vì sao không hiệu quả | Cách sửa |
+| Wrong Fix | Why It Fails | Proper Fix |
 | --- | --- | --- |
-| Luôn bật interactive runner cho job CI | Shell có thể chờ command tiếp theo hoặc prompt | Chọn non-interactive mode theo phiên bản |
-| Dùng ConfirmationInput trong batch | Không có người dùng để trả lời | Yêu cầu option --yes hoặc từ chối chạy |
-| Dùng Scanner.nextLine mà không xử lý EOF | Có thể chờ hoặc xử lý sai input rỗng | Kiểm tra EOF và đưa ra lỗi có hướng dẫn |
-| Giữ Docker STDIN mở không cần thiết | Process có thể tiếp tục chờ input | Bỏ -i nếu không đọc STDIN |
-| Gọi join/get vô hạn | Command không có thời hạn chờ | Dùng timeout, cancel và xử lý interrupt |
-| Tạo executor bằng Executors nhưng quên shutdown | Worker non-daemon giữ JVM sống | Dùng executor Spring-managed hoặc shutdown trong finally |
-| Tạo Timer/thread trong command | Thread sống lâu hơn command | Đưa lifecycle vào bean hoặc kết thúc thread đúng cách |
-| Đổi thread sang daemon để JVM thoát | Task có thể bị dừng giữa chừng | Đóng executor và resource có kiểm soát |
-| Nuốt InterruptedException | Task không phản hồi shutdown | Khôi phục interrupt status và thoát |
-| Chờ task con trong cùng pool đã cạn | Worker chờ lẫn nhau, task con không có worker | Dùng composition hoặc pool riêng |
-| Đóng DataSource dùng chung trong command | Command sau không còn kết nối | Để container quản lý resource dùng chung |
-| Đặt timeout chỉ ở command | Lời gọi I/O bên dưới có thể vẫn giữ thread | Đặt timeout ở HTTP/JDBC/socket client |
-| Dùng System.exit để kết thúc | Che lỗi lifecycle và làm khó kiểm thử | Đóng context, dừng executor và trả exit code đúng |
+| Always enabling interactive runner in CI jobs | Shell may wait for next command or prompt | Select non-interactive mode for your version |
+| Using ConfirmationInput in batch | No human operator is present to answer | Require --yes option or refuse execution |
+| Calling Scanner.nextLine without checking EOF | May hang or mishandle empty input | Check for EOF and return a helpful error |
+| Keeping Docker STDIN open needlessly | Process may continue waiting for input | Drop -i when not reading STDIN |
+| Calling unbounded join/get | Command has no wait deadline | Apply timeout, cancel, and handle interrupts |
+| Creating Executors without shutdown | Non-daemon workers keep JVM alive | Use Spring-managed executors or shut down in finally |
+| Spawning Timer/thread inside a command | Thread outlives the command | Move lifecycle into a bean or terminate properly |
+| Making threads daemon to force JVM exit | Tasks may be killed mid-flight | Shut down executors and resources cleanly |
+| Swallowing InterruptedException | Task ignores shutdown signals | Restore interrupt status and exit |
+| Waiting on child tasks in the same saturated pool | Workers wait on each other while child tasks starve | Use composition or a dedicated pool |
+| Closing shared DataSource in a command | Subsequent commands lose connections | Let the container manage shared resources |
+| Setting timeout only at command level | Underlying I/O may still pin the thread | Set timeouts on HTTP/JDBC/socket clients |
+| Calling System.exit to terminate | Masks lifecycle bugs and complicates testing | Close context, stop executors, and return proper exit code |
 
-## Checklist khi một command có vẻ bị treo
+## Checklist When a Command Appears to Hang
 
-- [ ] Đã xác định process đang ở interactive hay non-interactive mode.
-- [ ] Đã kiểm tra TTY và STDIN có được giữ mở không.
-- [ ] Không có prompt/ConfirmationInput/TerminalUI chờ trong batch path.
-- [ ] Đã kiểm tra EOF cho luồng input.
-- [ ] Các lời gọi HTTP, JDBC, socket và process con đều có timeout.
-- [ ] Future.get/join có giới hạn thời gian.
-- [ ] Executor và scheduler được Spring quản lý hoặc có shutdown rõ ràng.
-- [ ] Task xử lý đúng InterruptedException.
-- [ ] Resource do command mở được đóng bằng try-with-resources.
-- [ ] Resource dùng chung có lifecycle callback phù hợp.
-- [ ] Đã lấy thread dump khi lỗi còn xảy ra.
-- [ ] Process batch kết thúc tự nhiên và trả exit code đúng.
+- [ ] Determined whether the process is in interactive or non-interactive mode.
+- [ ] Checked TTY availability and whether STDIN is held open.
+- [ ] No prompt/ConfirmationInput/TerminalUI blocks the batch path.
+- [ ] Checked EOF handling on input streams.
+- [ ] HTTP, JDBC, socket, and child process calls all configure timeouts.
+- [ ] Future.get/join calls specify bounded timeouts.
+- [ ] Executors and schedulers are Spring-managed or explicitly shut down.
+- [ ] Tasks handle InterruptedException properly.
+- [ ] Command-opened resources are closed via try-with-resources.
+- [ ] Shared resources have proper lifecycle callbacks.
+- [ ] Captured thread dumps when hangs persist.
+- [ ] Batch process exits naturally with the expected exit code.
 
-Một tiến trình Spring Shell chỉ nên tiếp tục sống khi còn công việc hoặc phiên tương tác cần phục vụ. Khi command batch đã hoàn tất, mọi task nền và tài nguyên phải có đường kết thúc rõ ràng. Phân biệt chờ input, chờ I/O, worker còn sống và shutdown đang chờ sẽ giúp tìm đúng nguyên nhân thay vì chỉ thay đổi runner hoặc ép JVM thoát.
+A Spring Shell process should stay alive only while work or an interactive session remains active. Once a batch command finishes, all background tasks and resources must have a clean termination path. Separating input waits, I/O waits, live workers, and shutdown waits pinpoints the true cause instead of blindly switching runners or forcing JVM termination.
 
-## Tài liệu tham khảo
+## References
 
 - [Execution – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/execution.html)
 - [Shell Context – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/shellcontext.html)
@@ -624,4 +624,3 @@ Một tiến trình Spring Shell chỉ nên tiếp tục sống khi còn công v
 - [Thread API – Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html)
 - [Runtime API – Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html)
 - [JDK Diagnostic Tools and jcmd – Java SE 21](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html)
-

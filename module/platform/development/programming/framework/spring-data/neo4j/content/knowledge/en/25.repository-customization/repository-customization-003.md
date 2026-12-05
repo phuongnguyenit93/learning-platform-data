@@ -1,29 +1,29 @@
-# Dùng Neo4jTemplate cho entity và Neo4jClient cho kết quả riêng
+# Using Neo4jTemplate for Entities and Neo4jClient for Custom Results
 
-Khi mở rộng Spring Data Neo4j repository, có những truy vấn vẫn trả về entity thuộc mô hình domain, nhưng cũng có truy vấn trả về dữ liệu báo cáo hoặc kết quả tổng hợp không tương ứng với một node. Chọn đúng API cho từng loại kết quả giúp code dễ đọc và giữ đúng cơ chế ánh xạ.
+When extending a Spring Data Neo4j repository, some queries still return entities belonging to the domain model, while others return reporting data or aggregated results that do not correspond to a single node. Choosing the right API for each result type keeps code readable and preserves proper mapping behavior.
 
-`Neo4jTemplate` phù hợp khi truy vấn tùy chỉnh vẫn cần trả về entity đã được ánh xạ theo metadata của Spring Data Neo4j. `Neo4jClient` phù hợp khi kết quả có hình dạng riêng, chẳng hạn một DTO chứa tên node, loại relationship hoặc giá trị tổng hợp. Hai API có thể được dùng trong cùng một custom repository fragment và đều tích hợp với transaction management của Spring.
+`Neo4jTemplate` is suitable when a custom query still needs to return entities mapped according to Spring Data Neo4j metadata. `Neo4jClient` is suitable when results have a custom shape, such as a DTO containing node names, relationship types, or aggregated values. Both APIs can be used within the same custom repository fragment and both integrate with Spring transaction management.
 
-## 1. Phân biệt hai cấp độ truy cập
+## 1. Distinguishing the Two Access Levels
 
-Spring Data Neo4j cung cấp nhiều cách truy cập dữ liệu. Repository xử lý CRUD và các truy vấn phổ biến; custom repository fragment bổ sung hành vi chuyên biệt; bên dưới các lớp đó, `Neo4jTemplate` và `Neo4jClient` giải quyết hai nhu cầu khác nhau.
+Spring Data Neo4j provides multiple ways to access data. Repositories handle CRUD and common queries; custom repository fragments add specialized behavior; underneath those layers, `Neo4jTemplate` and `Neo4jClient` address two distinct needs.
 
-| Tiêu chí | `Neo4jTemplate` | `Neo4jClient` |
+| Criterion | `Neo4jTemplate` | `Neo4jClient` |
 |---|---|---|
-| Trọng tâm | Entity và mô hình domain đã ánh xạ | Record và kết quả truy vấn tùy chỉnh |
-| Đầu vào | ID, domain type, Cypher hoặc statement Cypher-DSL cùng tham số | Câu Cypher cùng tham số |
-| Đầu ra | Entity/domain type được SDN ánh xạ | Map theo alias hoặc kiểu do ứng dụng tự ánh xạ |
-| Mapping | Dùng metadata entity, converter và quy tắc relationship mapping của SDN | Ứng dụng kiểm soát mapping qua `fetchAs(...).mappedBy(...)` |
-| Phù hợp | Custom query trả về entity đầy đủ | DTO, projection phẳng, thống kê hoặc dữ liệu không phải entity |
-| Transaction | Tham gia transaction Spring | Tích hợp transaction management của Spring |
+| Focus | Entities and mapped domain model | Records and custom query results |
+| Input | ID, domain type, Cypher or Cypher-DSL statement with parameters | Cypher query with parameters |
+| Output | Entity/domain type mapped by SDN | Map by alias or application-mapped custom type |
+| Mapping | Uses SDN entity metadata, converters, and relationship mapping rules | Application controls mapping via `fetchAs(...).mappedBy(...)` |
+| Best suited for | Custom queries returning full entities | DTOs, flat projections, statistics, or non-entity data |
+| Transactions | Participates in Spring transactions | Integrates with Spring transaction management |
 
-Quy tắc lựa chọn đơn giản: nếu kết quả là `Movie`, `Person` hoặc một entity khác cần được SDN quản lý, hãy cân nhắc `Neo4jTemplate`. Nếu kết quả là `RelationSummary`, `DashboardRow` hoặc một cấu trúc chỉ phục vụ đọc, hãy cân nhắc `Neo4jClient`.
+Simple selection rule: if the result is `Movie`, `Person`, or another entity that SDN should manage, consider `Neo4jTemplate`. If the result is `RelationSummary`, `DashboardRow`, or a read-only structure, consider `Neo4jClient`.
 
-## 2. Tổ chức custom repository bằng fragment
+## 2. Organizing Custom Repositories with Fragments
 
-Một custom repository fragment gồm interface khai báo chức năng và class triển khai. Repository chính kế thừa fragment interface để ghép chức năng đó với CRUD có sẵn.
+A custom repository fragment consists of an interface declaring the capability and an implementation class. The main repository extends the fragment interface to combine that capability with built-in CRUD.
 
-Giả sử ứng dụng có entity phim:
+Suppose the application has a movie entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -41,7 +41,7 @@ public class Movie {
 }
 ```
 
-Và entity người:
+And a person entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -59,7 +59,7 @@ public class Person {
 }
 ```
 
-Khai báo fragment interface với hai loại kết quả:
+Declare the fragment interface with two result types:
 
 ```java
 import java.util.Collection;
@@ -77,9 +77,9 @@ public interface MovieSearchFragment {
 }
 ```
 
-`findMoviesForPeople` trả về entity `Movie`; `findRelationsToMovie` trả về DTO `RelationSummary`. Hai phương thức có thể cùng nằm trong một fragment vì chúng cùng phục vụ nhóm chức năng tìm kiếm phim.
+`findMoviesForPeople` returns `Movie` entities; `findRelationsToMovie` returns `RelationSummary` DTOs. Both methods can reside in the same fragment because they serve the movie search feature group.
 
-Repository chính chỉ cần kế thừa fragment:
+The main repository simply extends the fragment:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -89,11 +89,11 @@ public interface MovieRepository
 }
 ```
 
-Spring Data Neo4j ghép fragment implementation vào repository khi khởi tạo. Theo quy ước mặc định, class triển khai có tên là tên fragment cộng hậu tố `Impl`, ở đây là `MovieSearchFragmentImpl`.
+Spring Data Neo4j composes the fragment implementation into the repository at startup. By default convention, the implementation class is named after the fragment plus the `Impl` suffix—here, `MovieSearchFragmentImpl`.
 
-## 3. Dùng Neo4jTemplate khi kết quả là entity
+## 3. Using Neo4jTemplate When Results Are Entities
 
-Giả sử cần tìm các phim có người tham gia nằm trong danh sách `personIds`. Truy vấn tùy chỉnh vẫn trả về node `Movie`, nên có thể dùng `Neo4jTemplate` để SDN ánh xạ kết quả theo entity metadata:
+Suppose you need to find movies featuring people whose IDs are in `personIds`. The custom query still returns `Movie` nodes, so `Neo4jTemplate` can be used to let SDN map results according to entity metadata:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -128,21 +128,21 @@ class MovieSearchFragmentImpl implements MovieSearchFragment {
         return neo4jTemplate.findAll(query, parameters, Movie.class);
     }
 
-    // Phương thức Neo4jClient được trình bày ở phần tiếp theo.
+    // The Neo4jClient method is shown in the next section.
 }
 ```
 
-`findAll(query, parameters, Movie.class)` yêu cầu template thực thi Cypher rồi ánh xạ node trả về thành `Movie`. Các converter, định danh và metadata của entity được SDN sử dụng theo cấu hình hiện tại.
+`findAll(query, parameters, Movie.class)` instructs the template to execute Cypher and map returned nodes to `Movie`. Converters, identifiers, and entity metadata are applied by SDN according to the active configuration.
 
-Trong ví dụ, `RETURN DISTINCT m` trả node phim để mapping. Nếu cần nạp thêm relationship của `Movie`, truy vấn phải trả đủ node và relationship cần cho graph mapping. Không nên lấy một entity chỉ được nạp một phần rồi dùng nó làm trạng thái đầy đủ để ghi lại, vì các relationship không được hydrate có thể bị xóa hoặc ghi đè ngoài ý muốn.
+In the example, `RETURN DISTINCT m` returns movie nodes for mapping. If additional relationships of `Movie` need to be populated, the query must return all nodes and relationships required for graph mapping. Never load a partially hydrated entity and use it as complete state for writing back, because unhydrated relationships may be unintentionally deleted or overwritten.
 
-Nếu đầu vào `personIds` có thể rỗng, hãy xử lý trường hợp đó trước khi gọi template, ví dụ trả về `List.of()`. Điều này giúp tránh chạy truy vấn không cần thiết và làm rõ ý nghĩa của danh sách rỗng trong API.
+If `personIds` can be empty, handle that case before calling the template—for example, by returning `List.of()`. This avoids running an unnecessary query and makes the semantics of an empty input list explicit in the API.
 
-## 4. Dùng Neo4jClient khi kết quả không phải entity
+## 4. Using Neo4jClient When Results Are Not Entities
 
-Giả sử cần biết những người có relationship với một phim và loại relationship tương ứng. Kết quả không phải một node `Person` hay `Movie`; mỗi dòng là một cặp `name` và `relationshipType`.
+Suppose you need to know which people have a relationship with a movie and the corresponding relationship type. The result is neither a `Person` nor a `Movie` node; each row is a pair of `name` and `relationshipType`.
 
-Định nghĩa DTO:
+Define the DTO:
 
 ```java
 public record RelationSummary(
@@ -151,7 +151,7 @@ public record RelationSummary(
 ) {}
 ```
 
-Triển khai phương thức bằng `Neo4jClient`:
+Implement the method using `Neo4jClient`:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -174,23 +174,23 @@ public Collection<RelationSummary> findRelationsToMovie(String title) {
 }
 ```
 
-Đặt phương thức này vào `MovieSearchFragmentImpl` đã khai báo ở phần trước; đây là phần triển khai còn lại của cùng class.
+Place this method inside `MovieSearchFragmentImpl` declared in the previous section; this completes the implementation of the same class.
 
-Các bước trong fluent API:
+Steps in the fluent API:
 
-1. `query(...)` nhận câu Cypher.
-2. `bind(title).to("title")` gắn giá trị Java với tham số `$title`.
-3. `fetchAs(RelationSummary.class)` khai báo kiểu kết quả mong muốn.
-4. `mappedBy(...)` nhận từng `Record` và chuyển các cột theo alias thành DTO.
-5. `all()` thực thi và trả về toàn bộ kết quả đã ánh xạ.
+1. `query(...)` accepts the Cypher query.
+2. `bind(title).to("title")` binds the Java value to the `$title` parameter.
+3. `fetchAs(RelationSummary.class)` declares the desired result type.
+4. `mappedBy(...)` receives each `Record` and converts aliased columns into the DTO.
+5. `all()` executes the query and returns all mapped results.
 
-`type(relatedTo)` trả về tên relationship type, ví dụ `ACTED_IN` hoặc `DIRECTED`. Alias `name` và `relationshipType` phải khớp với các cột mà mapper đọc. Vì DTO chỉ là kết quả đọc, không cần khai báo `@Node` hoặc cố gắng biến nó thành entity lưu trữ.
+`type(relatedTo)` returns the relationship type name, such as `ACTED_IN` or `DIRECTED`. The `name` and `relationshipType` aliases must match the column names read by the mapper. Because the DTO is solely a read result, there is no need to annotate it with `@Node` or treat it as a persistent entity.
 
-## 5. Dùng record và Neo4j type system khi mapping
+## 5. Using Records and the Neo4j Type System When Mapping
 
-Trong `mappedBy`, callback nhận `typeSystem` và `record`. `record` cho phép đọc từng cột theo alias; `typeSystem` cung cấp thông tin kiểu của Neo4j khi cần chuyển đổi linh hoạt.
+In `mappedBy`, the callback receives `typeSystem` and `record`. `record` allows reading each column by alias; `typeSystem` provides Neo4j type information when flexible conversion is needed.
 
-Ví dụ truy vấn có giá trị có thể null:
+Example query with a nullable value:
 
 ```java
 public record PersonScore(String name, Double score) {}
@@ -211,13 +211,13 @@ Collection<PersonScore> scores = neo4jClient.query("""
     .all();
 ```
 
-`avg()` có thể trả về null khi không có điểm hợp lệ. Vì vậy, DTO dùng `Double` thay vì primitive `double`, và mapper kiểm tra `isNull()` trước khi gọi `asDouble()`.
+`avg()` can return null when there are no valid scores. Therefore, the DTO uses `Double` instead of primitive `double`, and the mapper checks `isNull()` before calling `asDouble()`.
 
-Với kiểu dữ liệu phức tạp, hãy kiểm tra null và kiểu thực tế trước khi gọi các hàm chuyển đổi như `asString()`, `asLong()` hoặc `asLocalDate()`. Không giả định mọi cột đều luôn có giá trị chỉ vì một số bản ghi thử nghiệm có dữ liệu đầy đủ.
+For complex data types, check for null and actual type before calling conversion methods such as `asString()`, `asLong()`, or `asLocalDate()`. Never assume every column always has a value just because initial test records are fully populated.
 
-## 6. Đọc map khi cấu trúc kết quả thực sự linh hoạt
+## 6. Reading Maps When the Result Structure Is Truly Dynamic
 
-Nếu cần đọc dữ liệu theo alias mà chưa muốn tạo DTO, `Neo4jClient` có thể trả về map:
+If you need to read aliased data without creating a DTO yet, `Neo4jClient` can return maps:
 
 ```java
 Collection<Map<String, Object>> rows = neo4jClient.query("""
@@ -231,43 +231,43 @@ Collection<Map<String, Object>> rows = neo4jClient.query("""
     .all();
 ```
 
-Mỗi map chứa các giá trị theo tên cột trong `RETURN`. Cách này hữu ích cho báo cáo động hoặc công cụ nội bộ cần xử lý nhiều hình dạng kết quả. Với API công khai có cấu trúc ổn định, DTO thường an toàn hơn vì kiểu dữ liệu và tên trường được kiểm tra ngay trong mã Java.
+Each map contains values keyed by column names from `RETURN`. This is useful for dynamic reports or internal tools handling varied result shapes. For public APIs with a stable structure, DTOs are usually safer because data types and field names are checked in Java code.
 
-`Neo4jClient` cũng hỗ trợ `fetchAs(...)` kết hợp `mappedBy(...)` để kiểm soát chuyển đổi. Hãy ưu tiên cách đó khi cần một kiểu kết quả cụ thể, cần xử lý null hoặc cần dùng kiểu dữ liệu chuyên biệt của Neo4j Driver.
+`Neo4jClient` also supports `fetchAs(...)` combined with `mappedBy(...)` to control conversion. Prefer that approach when you need a specific result type, null handling, or Neo4j Driver-specific types.
 
-## 7. Vì sao không dùng Neo4jTemplate cho mọi kết quả?
+## 7. Why Not Use Neo4jTemplate for All Results?
 
-`Neo4jTemplate` được thiết kế để làm việc với mapped domain objects. Nó cần biết kiểu entity đích và sử dụng metadata của SDN để dựng object graph. Điều này rất thuận tiện khi kết quả phù hợp với domain model.
+`Neo4jTemplate` is designed to work with mapped domain objects. It requires a target entity type and uses SDN metadata to construct the object graph. This is very convenient when the result matches the domain model.
 
-Nhưng một truy vấn có thể trả về dữ liệu không đại diện cho entity:
+However, a query may return data that does not represent an entity:
 
-- Số lượng relationship theo từng loại.
-- Tổng doanh thu hoặc điểm trung bình.
-- Tên node kết hợp với loại relationship.
-- Một đường đi hoặc tập property được tính toán.
-- Một hàng báo cáo tổng hợp từ nhiều node và relationship.
+- Counts of relationships by type.
+- Total revenue or average scores.
+- Node names paired with relationship types.
+- A path or set of computed properties.
+- An aggregated report row spanning multiple nodes and relationships.
 
-Không nên tạo `@Node` chỉ để chứa một hàng báo cáo tạm thời. DTO và mapper của `Neo4jClient` thể hiện đúng ý nghĩa rằng dữ liệu này chỉ phục vụ đọc. Nó cũng tránh việc một object báo cáo bị dùng nhầm làm entity để ghi ngược vào Neo4j.
+Do not create a `@Node` class just to hold a transient report row. DTOs and `Neo4jClient` mappers accurately convey that the data is read-only. They also prevent a report object from being mistakenly used as an entity to write back to Neo4j.
 
-## 8. Vì sao không dùng Neo4jClient cho mọi thao tác entity?
+## 8. Why Not Use Neo4jClient for All Entity Operations?
 
-`Neo4jClient` cho phép kiểm soát sâu từng record, nhưng ứng dụng phải tự ánh xạ các cột và quản lý cấu trúc kết quả. Nếu mục tiêu chỉ là đọc một `Person` hoặc lưu một `Movie` theo domain model, việc tự chuyển từng property và relationship sẽ lặp lại công việc mà SDN đã cung cấp.
+`Neo4jClient` provides fine-grained control over each record, but the application must map columns and manage result structure manually. If the goal is simply reading a `Person` or saving a `Movie` in the domain model, converting every property and relationship by hand duplicates work SDN already handles.
 
-Khi dùng `Neo4jTemplate`, ứng dụng có thể tận dụng:
+When using `Neo4jTemplate`, the application can leverage:
 
-- Metadata entity và mapping context.
-- Converter đã đăng ký.
-- Mapping ID và relationship properties.
-- Cơ chế ánh xạ entity theo kiểu domain.
-- Các thao tác domain như `findById`, `findAll`, `save`, `saveAll`, `count` và `delete`.
+- Entity metadata and mapping context.
+- Registered converters.
+- ID and relationship property mapping.
+- Domain-type entity mapping.
+- Domain operations such as `findById`, `findAll`, `save`, `saveAll`, `count`, and `delete`.
 
-Hãy dùng `Neo4jClient` khi kết quả hoặc thao tác đòi hỏi quyền kiểm soát record-level. Nếu chỉ cần một custom query trả về entity, template thường ngắn gọn hơn.
+Use `Neo4jClient` when the result or operation requires record-level control. If you only need a custom query returning entities, the template is usually more concise.
 
-## 9. Cả hai API cùng tham gia transaction Spring
+## 9. Both APIs Participate in Spring Transactions
 
-`Neo4jTemplate` và `Neo4jClient` do Spring Data Neo4j cung cấp đều tích hợp với transaction management của Spring. Khi custom repository fragment được gọi trong một phương thức `@Transactional`, các thao tác qua hai API có thể tham gia transaction hiện tại.
+Both `Neo4jTemplate` and `Neo4jClient` provided by Spring Data Neo4j integrate with Spring transaction management. When a custom repository fragment is called within a `@Transactional` method, operations through both APIs can participate in the active transaction.
 
-Ví dụ một fragment chỉ đọc:
+Example of a read-only fragment:
 
 ```java
 @Transactional(readOnly = true)
@@ -277,7 +277,7 @@ public interface MovieSearchFragment {
 }
 ```
 
-Với phương thức có ghi dữ liệu, dùng transaction read-write theo mặc định hoặc khai báo `@Transactional` không đặt `readOnly = true`:
+For methods that write data, use the default read-write transaction or declare `@Transactional` without `readOnly = true`:
 
 ```java
 @Transactional
@@ -286,13 +286,13 @@ public Movie addMovie(Movie movie) {
 }
 ```
 
-Không dùng transaction read-only cho phương thức có lệnh ghi. Trong Neo4j cluster, đánh dấu các luồng đọc là read-only còn giúp hệ thống định tuyến truy vấn đọc phù hợp với kiến trúc primary/secondary.
+Never use a read-only transaction for methods that perform writes. In a Neo4j cluster, marking read flows as read-only also allows the system to route read queries appropriately across primary/secondary topology.
 
-Một khác biệt quan trọng: nếu tự inject Neo4j Java Driver và mở session/transaction trực tiếp, transaction đó do Driver quản lý và không tự động tham gia transaction Spring. Nếu cần custom mapping nhưng vẫn muốn transaction Spring, ưu tiên `Neo4jClient`.
+An important distinction: if you inject the Neo4j Java Driver directly and open a session/transaction manually, that transaction is managed by the Driver and does not automatically join a Spring transaction. If you need custom mapping while keeping Spring transactions, prefer `Neo4jClient`.
 
-## 10. Kết hợp nhiều fragment trong cùng repository
+## 10. Combining Multiple Fragments in the Same Repository
 
-Một repository có thể ghép nhiều fragment theo nhóm trách nhiệm. Ví dụ:
+A repository can compose multiple fragments grouped by responsibility. Example:
 
 ```java
 public interface MovieRepository extends
@@ -302,7 +302,7 @@ public interface MovieRepository extends
 }
 ```
 
-Mỗi fragment có interface và implementation riêng:
+Each fragment has its own interface and implementation:
 
 ```text
 MovieSearchFragment.java
@@ -312,53 +312,53 @@ MovieStatisticsFragmentImpl.java
 MovieRepository.java
 ```
 
-Spring Data Neo4j phát hiện các implementation theo quy ước đặt tên và ghép chúng vào repository proxy. Constructor injection được dùng để nhận `Neo4jTemplate`, `Neo4jClient` hoặc các bean cần thiết; không cần thêm `@Autowired` nếu chỉ có một constructor.
+Spring Data Neo4j discovers implementations by naming convention and composes them into the repository proxy. Constructor injection is used to receive `Neo4jTemplate`, `Neo4jClient`, or other required beans; `@Autowired` is unnecessary when there is only a single constructor.
 
-Có thể đặt nhiều phương thức trong một fragment nếu chúng cùng một trách nhiệm. Khi fragment quá lớn hoặc trộn lẫn thao tác domain với báo cáo, tách thành các fragment nhỏ giúp kiểm thử và bảo trì dễ hơn.
+Multiple methods can be placed in one fragment if they share a single responsibility. When a fragment grows too large or mixes domain operations with reporting, splitting it into smaller fragments improves testability and maintainability.
 
-## 11. Kiểm thử custom repository fragment
+## 11. Testing Custom Repository Fragments
 
-Integration test nên kiểm tra repository proxy đã ghép fragment, đồng thời xác nhận cả hai cách mapping:
+Integration tests should verify the repository proxy with fragments composed, while confirming both mapping styles:
 
-1. Tạo các node `Person`, `Movie` và relationship `ACTED_IN` trong database kiểm thử.
-2. Gọi `findMoviesForPeople(...)` và xác nhận kết quả là các entity `Movie` có property được ánh xạ đúng.
-3. Gọi `findRelationsToMovie(...)` và xác nhận DTO chứa đúng `name` cùng `relationshipType`.
-4. Kiểm tra tham số có ký tự đặc biệt để bảo đảm query dùng binding, không nối chuỗi.
-5. Kiểm tra truy vấn không có kết quả trả collection rỗng.
-6. Kiểm tra trường hợp property nullable để mapper không lỗi khi gặp null.
-7. Đặt hai thao tác cần nguyên tử trong một transaction, cố ý phát sinh lỗi và xác nhận thay đổi được rollback.
+1. Create `Person`, `Movie` nodes, and `ACTED_IN` relationships in the test database.
+2. Call `findMoviesForPeople(...)` and verify the results are `Movie` entities with properly mapped properties.
+3. Call `findRelationsToMovie(...)` and verify the DTOs contain the expected `name` and `relationshipType`.
+4. Test parameters containing special characters to ensure the query uses parameter binding rather than string concatenation.
+5. Verify that queries with no matches return an empty collection.
+6. Test nullable properties so the mapper does not fail on null values.
+7. Place two operations requiring atomicity in one transaction, intentionally trigger an error, and verify changes are rolled back.
 
-Với phương thức dùng `Neo4jTemplate`, kiểm tra mapping entity và relationship cần thiết. Với phương thức dùng `Neo4jClient`, kiểm tra alias và từng cột DTO. Không chỉ xác nhận số lượng dòng vì dữ liệu có thể đúng số lượng nhưng ánh xạ sai cột.
+For methods using `Neo4jTemplate`, check entity and necessary relationship mapping. For methods using `Neo4jClient`, check aliases and every DTO field. Do not assert only row counts, since results can have the right count while mapping the wrong columns.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không tìm thấy fragment implementation | Class không đúng tên hoặc package nằm ngoài vùng scan | Dùng hậu tố `Impl` khớp tên interface và đặt trong package được scan. |
-| Template trả entity thiếu relationship | Cypher không trả đủ node/relationship cần cho mapping | Bổ sung dữ liệu cần thiết vào kết quả hoặc dùng projection phù hợp. |
-| DTO nhận null ở một trường | Alias không khớp tên mapper đọc hoặc property thực sự null | Đối chiếu alias và xử lý null tường minh. |
-| Mapper lỗi khi đọc số hoặc ngày | Gọi conversion không phù hợp kiểu Neo4j thực tế | Kiểm tra kiểu bằng dữ liệu thử và chọn accessor tương ứng. |
-| Dùng DTO như entity để lưu | Nhầm kết quả đọc tùy chỉnh với domain model | Giữ DTO ở read path; dùng entity hoặc command riêng cho write path. |
-| Custom query không tham gia transaction Spring | Dùng Driver trực tiếp với session/transaction riêng | Dùng `Neo4jClient` hoặc để thao tác qua template trong Spring transaction. |
-| Query trả về nhiều dòng trùng | Nhiều đường đi tạo cùng node hoặc DTO | Dùng `DISTINCT` hoặc aggregation theo đúng đơn vị nghiệp vụ. |
+| Fragment implementation not found | Incorrect class name or package outside scan scope | Use the `Impl` suffix matching the interface name and place it in a scanned package. |
+| Template returns entity missing relationships | Cypher does not return enough nodes/relationships for mapping | Include the needed data in the return clause or use an appropriate projection. |
+| DTO receives null in a field | Alias does not match the name read by the mapper or property is actually null | Reconcile aliases and handle nulls explicitly. |
+| Mapper fails reading numbers or dates | Calling a conversion method incompatible with the actual Neo4j type | Check types using test data and choose the corresponding accessor. |
+| Using DTO as an entity for saving | Confusing custom read results with the domain model | Keep DTOs on the read path; use entities or dedicated commands on the write path. |
+| Custom query does not join Spring transaction | Using Driver directly with manual session/transaction | Use `Neo4jClient` or perform operations via the template within a Spring transaction. |
+| Query returns duplicate rows | Multiple paths produce the same node or DTO | Use `DISTINCT` or aggregate at the appropriate business granularity. |
 
-## 13. Quy trình chọn API
+## 13. API Selection Workflow
 
-1. Xác định kết quả là entity domain hay dữ liệu đọc riêng.
-2. Nếu là entity, dùng repository hoặc `Neo4jTemplate` với domain type rõ ràng.
-3. Nếu là DTO, thống kê hoặc record tùy chỉnh, dùng `Neo4jClient` với alias ổn định và mapper rõ ràng.
-4. Đặt phương thức trong custom repository fragment nếu truy vấn thuộc trách nhiệm của repository và cần tái sử dụng.
-5. Truyền tham số bằng fluent binding; không ghép dữ liệu đầu vào vào chuỗi Cypher.
-6. Đặt transaction read-only cho truy vấn đọc và transaction read-write cho luồng ghi cần nguyên tử.
-7. Kiểm thử cả entity mapping, DTO mapping, null, kết quả rỗng và rollback.
+1. Determine whether the result is a domain entity or custom read data.
+2. If it is an entity, use a repository or `Neo4jTemplate` with an explicit domain type.
+3. If it is a DTO, statistics, or custom record, use `Neo4jClient` with stable aliases and an explicit mapper.
+4. Place the method in a custom repository fragment if the query belongs to the repository's responsibility and needs reuse.
+5. Pass parameters via fluent binding; never concatenate input data into Cypher strings.
+6. Use read-only transactions for read queries and read-write transactions for write flows requiring atomicity.
+7. Test entity mapping, DTO mapping, nulls, empty results, and rollback behavior.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-`Neo4jTemplate` là lựa chọn phù hợp cho custom query vẫn trả về entity của mô hình domain. Nó dùng mapping context của Spring Data Neo4j để chuyển node và relationship thành object Java. `Neo4jClient` phù hợp khi truy vấn trả về DTO, thống kê hoặc cấu trúc riêng; ứng dụng dùng `fetchAs(...).mappedBy(...)` để đọc từng record và tự ánh xạ kết quả.
+`Neo4jTemplate` is the right choice for custom queries that still return entities from the domain model. It uses Spring Data Neo4j's mapping context to convert nodes and relationships into Java objects. `Neo4jClient` fits queries returning DTOs, statistics, or custom structures; the application uses `fetchAs(...).mappedBy(...)` to read each record and map the results manually.
 
-Hai API có thể cùng nằm trong một custom repository fragment, được Spring ghép vào repository chính theo quy ước tên `Impl`. Cả hai đều tích hợp với transaction management của Spring. Hãy chọn theo hình dạng kết quả: entity thì ưu tiên template; dữ liệu đọc riêng thì ưu tiên client. Cách phân chia này giúp domain mapping tập trung ở SDN và custom result mapping nằm rõ ở nơi thực sự cần thiết.
+Both APIs can live in the same custom repository fragment, composed into the main repository by Spring using the `Impl` naming convention. Both integrate with Spring transaction management. Choose based on result shape: prefer the template for entities; prefer the client for custom read data. This separation keeps domain mapping centralized in SDN and custom result mapping explicit where it is truly needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – FAQ: Custom queries, mappings and repository fragments](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j – Neo4jTemplate API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)

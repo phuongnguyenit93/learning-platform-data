@@ -1,140 +1,140 @@
-# Mục tiêu tin cậy cho application events trong Spring Modulith
+# Reliability Targets for Application Events in Spring Modulith
 
-## 1. Từ “đã phát event” đến kết quả nghiệp vụ đáng tin cậy
+## 1. From “Event Published” to Reliable Business Outcomes
 
-Trong một hệ thống Spring Modulith, module `orders` có thể phát `OrderConfirmed` để thông báo cho các module `loyalty`, `notifications` và `analytics`. Cách giao tiếp bằng application events giảm phụ thuộc trực tiếp, nhưng **không tự bảo đảm** các tác vụ theo sau đều thành công.
+In a Spring Modulith system, the `orders` module can publish `OrderConfirmed` to notify `loyalty`, `notifications`, and `analytics`. Application-event communication reduces direct coupling, yet **does not automatically guarantee** downstream tasks succeed.
 
-Xét một đơn đã xác nhận:
+Consider a confirmed order:
 
-1. Transaction lưu đơn hàng commit.
-2. `orders` đã gọi `ApplicationEventPublisher.publishEvent(...)`.
-3. Listener `loyalty` chưa cộng điểm vì kết nối cơ sở dữ liệu gián đoạn.
-4. Listener `notifications` đã gửi email, nhưng ứng dụng dừng trước khi ghi nhận hoàn thành.
-5. Khi khởi động lại, email có nguy cơ được gửi lần nữa, còn điểm vẫn chưa cộng.
+1. The order-saving transaction commits.
+2. `orders` called `ApplicationEventPublisher.publishEvent(...)`.
+3. The `loyalty` listener failed to credit points due to a database connection interruption.
+4. The `notifications` listener sent the email, then the app stopped before recording completion.
+5. Upon restart, the email risks being sent again while points still remain uncredited.
 
-Một câu “hệ thống phải đáng tin cậy” không giúp chọn kiến trúc hay kiểm thử. Cần biến nó thành **mục tiêu tin cậy có phạm vi, số đo, ngưỡng và cách xử lý khi vi phạm**. Mục tiêu không chỉ là event được phát, mà là **phản ứng nghiệp vụ được hoàn thành đúng, trong thời gian chấp nhận được và có thể khôi phục**.
+Saying “the system must be reliable” does not guide architecture or testing. It must be turned into **reliability targets with explicit scopes, measurements, thresholds, and violation responses**. The goal is not merely emitting events, but **completing business reactions accurately, within acceptable timeframes, and recoverably**.
 
-Bài học thuộc chương **Đảm bảo tin cậy**; tập trung thiết lập yêu cầu và tiêu chí nghiệm thu cho publisher, listener, xử lý sau commit, Event Publication Registry, retry, idempotency và quan sát. Mã và con số bên dưới là **ví dụ thiết kế**, không phải cam kết mặc định của Spring Modulith.
+This lesson belongs to the **Event Delivery Reliability** chapter; it focuses on setting requirements and acceptance criteria across publishers, listeners, after-commit processing, the Event Publication Registry, retries, idempotency, and observability. Code and numbers below are **design examples**, not Spring Modulith default guarantees.
 
-## 2. Định nghĩa ranh giới của từng cam kết
+## 2. Defining the Boundary of Each Commitment
 
-Trước khi chọn mức tin cậy, phải chỉ ra **ai chịu trách nhiệm** và **đến đâu được xem là hoàn tất**.
+Before choosing reliability levels, identify **who is responsible** and **where completion is defined**.
 
-| Ranh giới | Mốc bắt đầu | Mốc hoàn tất có thể quan sát | Điều chưa được bảo đảm |
-|---|---|---|---|
-| Nghiệp vụ nguồn | Request xác nhận đơn được chấp nhận | Transaction `orders` commit | Module nhận đã xử lý |
-| Phát publication nội bộ | Business event được công bố trong transaction | Bản ghi publication được commit bền vững cho listener đích | Listener đã thành công |
-| Listener nội bộ | Listener được kích hoạt sau commit | Xử lý xong và publication được đánh dấu hoàn tất | Side effect ngoài DB xảy ra đúng một lần |
-| Externalization | Publication cần xuất sang broker | Broker xác nhận nhận thông điệp theo cấu hình | Consumer bên ngoài hoàn tất |
-| Consumer bên ngoài | Nhận message từ broker | Transaction/hiệu ứng nghiệp vụ ở hệ thống đích hoàn thành | Mọi hệ thống downstream khác đã xong |
+| Boundary | Start milestone | Observable completion milestone | What is NOT yet guaranteed |
+| --- | --- | --- | --- |
+| Source business logic | Order confirmation request accepted | `orders` transaction commits | Receiving modules processed it |
+| Internal publication emission | Business event published inside transaction | Publication record durably committed for target listener | Listener succeeded |
+| Internal listener | Listener triggered after commit | Processing finished and publication marked completed | Non-DB side effects occurred once |
+| Externalization | Publication destined for broker | Broker confirms receiving message per config | External consumer completed |
+| External consumer | Message received from broker | Transaction/business effect at target system completed | All other downstream systems finished |
 
-Ví dụ, `publishEvent(...)` trả về không có nghĩa event đã được lưu bền, transaction đã commit hay email đã được gửi. Ngược lại, **publication được đánh dấu hoàn tất** thường biểu thị listener đã trả về thành công theo cơ chế theo dõi, không nhất thiết đồng nghĩa hệ thống email đã chuyển thư tới hộp thư người nhận.
+For example, `publishEvent(...)` returning does not mean the event was durably persisted, the transaction committed, or the email went out. Conversely, **a publication marked completed** usually indicates the listener returned cleanly per tracking mechanics, not necessarily that the email provider delivered the message to the user’s inbox.
 
-**Hãy viết cam kết ở đúng ranh giới**: “99,9% publication đến listener `loyalty` hoàn tất trong 5 phút kể từ commit đơn hàng”, thay vì “99,9% email tới tay người dùng trong 5 phút” nếu hệ thống chưa đo được việc giao email.
+**State commitments at the exact boundary**: “99.9% of publications to the `loyalty` listener complete within 5 minutes of order commit,” rather than “99.9% of emails reach users’ inboxes within 5 minutes” if email delivery isn’t even measured.
 
-## 3. SLI, SLO và SLA: từ ngôn ngữ nghiệp vụ sang phép đo
+## 3. SLIs, SLOs, and SLAs: From Business Language to Measurement
 
-Ba khái niệm hữu ích:
+Three useful concepts:
 
-- **SLI – Service Level Indicator:** phép đo thực tế, ví dụ tỷ lệ publication được xử lý thành công trước thời hạn.
-- **SLO – Service Level Objective:** mục tiêu nội bộ của SLI, ví dụ “ít nhất 99,9% trong 5 phút”.
-- **SLA – Service Level Agreement:** cam kết có tính thỏa thuận/hợp đồng với bên nhận dịch vụ, có thể kèm hậu quả khi vi phạm. Không phải mọi SLO đều là SLA.
+- **SLI – Service Level Indicator:** actual measurement, e.g., fraction of publications processed successfully before deadline.
+- **SLO – Service Level Objective:** internal target for an SLI, e.g., “at least 99.9% within 5 minutes”.
+- **SLA – Service Level Agreement:** contractual/formal agreement with service consumers, potentially with penalties on breach. Not every SLO is an SLA.
 
-Ví dụ bảng mục tiêu cho hệ thống bán hàng (giá trị minh họa, cần hiệu chỉnh theo nghiệp vụ):
+Example target table for an e-commerce system (illustrative values; calibrate to your business):
 
-| Luồng | Mục tiêu đề xuất | Khi không đạt |
-|---|---|---|
-| `orders → loyalty` | 99,9% publication hoàn tất trong 5 phút | Cảnh báo backlog; xử lý lại có kiểm soát |
-| `orders → notifications` | 99% yêu cầu gửi email được nhà cung cấp chấp nhận trong 10 phút | Retry và kiểm tra yêu cầu thất bại |
-| `orders → analytics` | 99% dữ liệu sẵn sàng để tổng hợp trong 30 phút | Theo dõi độ trễ và backfill |
-| Sự kiện xác nhận đơn | Không để mất publication đã commit theo giới hạn RPO thiết kế | Điều tra, đối chiếu dữ liệu nguồn và khôi phục |
-| Phản ứng cộng điểm | Không cộng điểm lặp cho cùng event hợp lệ | Unique constraint, idempotency, đối soát |
+| Flow | Suggested target | When missed |
+| --- | --- | --- |
+| `orders → loyalty` | 99.9% of publications complete within 5 minutes | Backlog alert; controlled reprocessing |
+| `orders → notifications` | 99% of email requests accepted by provider within 10 minutes | Retry and inspect failed requests |
+| `orders → analytics` | 99% of data ready for aggregation within 30 minutes | Track latency and backfill |
+| Order confirmation events | Zero loss of committed publications within RPO design limit | Investigate, reconcile with source data, recover |
+| Point-crediting reaction | Zero duplicate credits for the same valid event | Unique constraints, idempotency, reconciliation |
 
-Những luồng có hậu quả nghiệp vụ khác nhau **không cần cùng SLO**. Một email chậm có thể chấp nhận; cộng điểm sai hoặc thu tiền trùng có thể không chấp nhận dù latency rất thấp.
+Flows with different business impacts **do not need identical SLOs**. A slow email may be tolerable; double-crediting points or double-charging money may be unacceptable even at ultra-low latency.
 
-## 4. Sáu chiều của mục tiêu tin cậy
+## 4. Six Dimensions of Reliability Targets
 
-Không nên gom độ tin cậy thành một con số duy nhất. Cần ít nhất sáu khía cạnh:
+Do not collapse reliability into a single number. Consider at least six dimensions:
 
-| Khía cạnh | Câu hỏi thiết kế | Ví dụ tiêu chí nghiệm thu |
-|---|---|---|
-| **Durability** – lưu bền | Sau commit rồi tiến trình dừng, việc cần xử lý còn không? | Publication chưa hoàn thành vẫn tồn tại sau restart |
-| **Delivery/completion** | Listener cuối cùng có được gọi và hoàn tất không? | Tỷ lệ hoàn tất trong thời gian SLO |
-| **Correctness** | Giao lại có gây trùng hiệu ứng hay thay đổi sai trạng thái? | Một event cộng điểm một lần về nghiệp vụ |
-| **Timeliness** – đúng hạn | Mất bao lâu từ commit đến hoàn tất? | 99,9% publication `loyalty` hoàn tất trong 5 phút |
-| **Recovery** – phục hồi | Phát hiện và xử lý backlog mất bao lâu? | Bắt đầu điều tra trong ngưỡng cảnh báo đã chọn |
-| **Isolation** – cô lập lỗi | Một listener lỗi có làm chặn nghiệp vụ chính hoặc listener khác? | Lỗi email không rollback đơn đã commit |
+| Dimension | Design question | Example acceptance criterion |
+| --- | --- | --- |
+| **Durability** | After commit and process stop, does pending work survive? | Incomplete publications persist across restarts |
+| **Delivery/completion** | Is the listener eventually invoked and completed? | Completion rate within SLO window |
+| **Correctness** | Does redelivery cause duplicate effects or wrong state transitions? | One event credits points once in business terms |
+| **Timeliness** | How long from commit to completion? | 99.9% of `loyalty` publications complete within 5 minutes |
+| **Recovery** | How fast are backlogs detected and cleared? | Investigation begins within chosen alert threshold |
+| **Isolation** | Does one failing listener block core business or other listeners? | Email failures do not roll back committed orders |
 
-**Ordering** có thể là khía cạnh thứ bảy nếu nghiệp vụ phụ thuộc thứ tự các event của cùng aggregate. Spring Modulith xử lý listener async và retry **không tự bảo đảm** thứ tự hoàn thành giữa các event.
+**Ordering** can be a seventh dimension if business logic depends on per-aggregate event order. Spring Modulith’s async listeners and retries **do not automatically guarantee** completion order across events.
 
-Bộ mục tiêu tốt phải phân biệt **sự thật do Spring Modulith cung cấp** và **điều ứng dụng tự thiết kế**. Registry hỗ trợ theo dõi publication; SLO, retry policy, idempotency và cảnh báo là trách nhiệm cấu hình/vận hành của hệ thống.
+A solid target specification separates **facts provided by Spring Modulith** from **what the application itself engineers**. The registry tracks publications; SLOs, retry policies, idempotency, and alerts are system configuration and operational responsibilities.
 
-## 5. Xác định chính xác mẫu số khi đo tỷ lệ hoàn tất
+## 5. Defining the Exact Denominator for Completion Rates
 
-Một SLI mơ hồ dễ tạo dashboard đẹp nhưng che giấu lỗi. Ví dụ “99,9% event thành công” chưa rõ:
+A vague SLI creates pretty dashboards while hiding bugs. For example, “99.9% of events succeed” leaves unanswered:
 
-- Đếm **event nghiệp vụ** hay **publication đến từng listener**?
-- Đếm từ lúc gọi `publishEvent(...)` hay từ lúc transaction **commit**?
-- Publication mới chưa đến hạn 5 phút có bị coi là thất bại ngay không?
-- Các publication bị xóa hoặc không được ghi do lỗi cấu hình có bị bỏ sót?
-- Bản ghi bị retry nhiều lần có được tính là nhiều event thành công?
+- Are we counting **business events** or **per-listener publications**?
+- Measured from calling `publishEvent(...)` or from transaction **commit**?
+- Is a brand-new publication under 5 minutes old prematurely counted as failed?
+- Are deleted publications or ones skipped due to misconfiguration missing from counts?
+- Does a record retried three times count as three successful events?
 
-Một định nghĩa có thể kiểm chứng:
+A testable definition:
 
-> Trong cửa sổ đánh giá 30 ngày, với mỗi **publication đủ điều kiện đã commit** và có thời hạn 5 phút kết thúc trong cửa sổ đó, tính thành công nếu listener đích hoàn tất trong 5 phút tính từ thời điểm commit nguồn. SLI = số publication đáp ứng / tổng số publication đủ điều kiện.
+> Over a 30-day evaluation window, for every **eligible committed publication** whose 5-minute deadline ends within that window, count success if the target listener completes within 5 minutes of source commit time. SLI = compliant publications / total eligible publications.
 
-Lưu ý:
+Notes:
 
-1. Dùng **mẫu số theo publication** để phản ánh từng listener. Một event có ba listener tương ứng có thể tạo ba publication.
-2. Chỉ phân loại “đúng hạn” sau khi observation window của từng publication đã đủ chín; không trừng phạt publication mới phát cách đây vài giây.
-3. Một publication retry ba lần **vẫn là một publication**, không được nhân ba mẫu số.
-4. Một publication hoàn tất sau 7 phút là **hoàn tất muộn**, không đạt SLO “trong 5 phút” dù cuối cùng thành công.
-5. Theo dõi cả **số event nghiệp vụ đã commit** để phát hiện trường hợp publisher bỏ quên việc tạo publication. Nếu chỉ đo từ bảng registry, event bị mất trước khi ghi registry có thể biến mất khỏi mẫu số.
+1. Use a **per-publication denominator** to reflect each listener. One event with three listeners produces three publications.
+2. Classify “on time” only after each publication’s observation window matures; never penalize publications emitted seconds ago.
+3. A publication retried three times is **still one publication**—never triple-count the denominator.
+4. A publication completing after 7 minutes is **completed late**, missing a “within 5 minutes” SLO even though it eventually succeeded.
+5. Also track **committed business events** to catch publisher bugs that omit creating publications. Measuring solely from the registry table hides events lost before registry persistence.
 
-`occurredAt` thường có trước commit. SLO tính từ commit phải dùng mốc commit hoặc công bố sai số của phép đo.
+`occurredAt` usually precedes commit. An SLO measured from commit must capture commit timestamps or state measurement error margins.
 
-## 6. Mô hình vòng đời và các trạng thái cần quan sát
+## 6. Lifecycle Model and States to Observe
 
-Một business event và các publication của nó có thể đi theo luồng:
+A business event and its publications can follow this lifecycle:
 
 ```mermaid
 flowchart TD
-    A["orders xác nhận đơn trong T1"] --> B["publishEvent(OrderConfirmed)"]
-    B --> C["Registry ghi publication cho từng listener"]
-    C --> D{"T1 commit?"}
-    D -->|"Không"| R["Rollback dữ liệu + publication"]
-    D -->|"Có"| W["Publication bền vững"]
-    W --> L["Listener chạy sau commit trong T2"]
-    L --> O{"Thành công?"}
-    O -->|"Có"| F["Publication hoàn tất"]
-    O -->|"Không"| E["Lỗi / chưa hoàn tất"]
-    E --> M["Phát hiện + khôi phục có kiểm soát"]
+    A["orders confirms order in T1"] --> B["publishEvent(OrderConfirmed)"]
+    B --> C["Registry records publication per listener"]
+    C --> D{"T1 commits?"}
+    D -->|"No"| R["Roll back data + publications"]
+    D -->|"Yes"| W["Durable publication"]
+    W --> L["Listener runs after commit in T2"]
+    L --> O{"Succeeded?"}
+    O -->|"Yes"| F["Publication completed"]
+    O -->|"No"| E["Failed / incomplete"]
+    E --> M["Detect + controlled recovery"]
     M --> L
 ```
 
-Sơ đồ mô tả hành vi mong muốn khi registry có **backend persistence cùng transaction phù hợp**. Không phải trạng thái nào cũng có tên enum giống nhau trong mọi phiên bản: Spring Modulith 1.x thường tập trung vào “incomplete/completed”; các phiên bản 2.x có lifecycle status chi tiết hơn.
+This diagram shows intended behavior when the registry uses **durable persistence sharing an appropriate transaction**. Enum status names vary across versions: Spring Modulith 1.x focuses mainly on “incomplete/completed”, while 2.x versions provide richer lifecycle statuses.
 
-**Không biến trạng thái registry thành trạng thái nghiệp vụ.** `COMPLETED` nói về việc listener hoàn thành. Nó không thay cho `OrderStatus.CONFIRMED` trong domain hay một bằng chứng thanh toán đã được ngân hàng quyết toán.
+**Never turn registry state into business state.** `COMPLETED` describes listener execution. It does not substitute for `OrderStatus.CONFIRMED` in the domain or proof a bank settled a payment.
 
-## 7. Cửa sổ lỗi quyết định kiến trúc tin cậy
+## 7. Failure Windows Dictate Reliability Architecture
 
-Để chốt SLO đúng, hãy đi qua từng điểm có thể mất tiến trình.
+To finalize sound SLOs, walk through every point where progress can be lost.
 
-| Thời điểm gặp lỗi | Hậu quả nếu không có cơ chế phù hợp | Cơ chế bảo vệ |
-|---|---|---|
-| Trước commit T1 | Không nên phát sinh công việc hậu commit | Transactional listener và atomic rollback |
-| Sau commit T1, trước khi listener chạy | Event có thể biến mất nếu chỉ nằm trong bộ nhớ | Event Publication Registry bền vững và recovery |
-| Listener bắt đầu rồi exception | Công việc có thể chưa hoàn tất | Retry/resubmit và log nguyên nhân |
-| Listener commit DB nhưng chưa đánh dấu hoàn tất | Có thể được giao lại và tạo hiệu ứng trùng | Idempotency cùng transaction nghiệp vụ |
-| Broker nhận message nhưng producer mất ACK | Có thể gửi lại message đã được chấp nhận | Key ổn định và dedupe ở consumer |
-| Consumer bên ngoài commit nhưng chưa ACK broker | Broker có thể redeliver | Inbox/processed-event key và unique constraint |
-| Listener không xử lý được event cũ sau nâng version | Backlog tồn đọng dù retry nhiều | Kiểm thử deserialize, migration/schema versioning |
+| Failure timing | Consequence without proper mechanisms | Protection mechanism |
+| --- | --- | --- |
+| Before T1 commits | Post-commit work must not trigger | Transactional listeners and atomic rollback |
+| After T1 commits, before listener runs | Event vanishes if only in memory | Durable Event Publication Registry and recovery |
+| Listener starts then throws exception | Work may stay incomplete | Retries/resubmission and error logging |
+| Listener commits DB without marking completed | Redelivered, risking duplicate effects | Idempotency inside business transaction |
+| Broker accepts message, producer loses ACK | May resend already-accepted message | Stable keys and consumer deduplication |
+| External consumer commits without ACKing broker | Broker may redeliver | Inbox / processed-event keys and unique constraints |
+| Listener cannot parse old event after version upgrade | Backlog stalls despite heavy retries | Deserialization tests, migration / schema versioning |
 
-**Không có một annotation nào loại bỏ hết các cửa sổ lỗi.** Mục tiêu tin cậy phải thể hiện được cả: lưu bền công việc chưa làm, biết cách phát hiện thiếu sót và chống lặp khi xử lý lại.
+**No single annotation eliminates all failure windows.** Reliability targets must cover: durably storing pending work, detecting gaps, and guarding against duplicates during recovery.
 
-## 8. Thiết kế publisher đúng ranh giới transaction
+## 8. Designing the Publisher Within Proper Transaction Boundaries
 
-Một event công khai của module `orders` nên là một bản ghi bất biến có định danh ổn định:
+A public event of `orders` should be an immutable record with a stable identity:
 
 ```java
 package com.example.shop.orders;
@@ -149,7 +149,7 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Publisher công bố event trong transaction chứa thay đổi nghiệp vụ:
+The publisher emits the event inside the transaction containing the business change:
 
 ```java
 package com.example.shop.orders;
@@ -195,18 +195,18 @@ public class OrderConfirmationService {
 }
 ```
 
-`Order` và `OrderRepository` là thành phần minh họa, chưa trình bày implementation. Giả định ứng dụng có bean `Clock`, transaction manager và xử lý cạnh tranh phù hợp.
+`Order` and `OrderRepository` are illustrative placeholders without full implementation. Assume the app configures a `Clock` bean, transaction manager, and appropriate concurrency control.
 
-Phân biệt hai dạng trùng:
+Distinguish two duplicate modes:
 
-- **Phát hai business event khác nhau** vì hai request cùng xác nhận một đơn: cần optimistic locking/unique constraint hoặc ràng buộc nghiệp vụ ở publisher. Nếu sinh hai `eventId` khác nhau, consumer không thể biết chúng là hai lần quyết định sai chỉ bằng dedupe theo eventId.
-- **Giao lại cùng business event** với **cùng `eventId`** vì publication chưa được xác nhận hoàn thành: cần idempotency ở listener.
+- **Publishing two different business events** because two requests confirmed the same order concurrently: requires optimistic locking, unique constraints, or domain invariants at the publisher. With two distinct `eventId`s, eventId-only consumer dedup cannot tell they came from two erroneous duplicate decisions.
+- **Redelivering the same business event** with the **same `eventId`** because completion wasn’t confirmed: requires listener idempotency.
 
-**Mốc đo:** `publishEvent(...)` có thể xảy ra trước commit; chỉ khi T1 commit thành công mới có sự thật đã được xác nhận và publication bền vững thuộc T1. Nếu rollback, listener `AFTER_COMMIT` không xử lý event đó.
+**Measurement point:** `publishEvent(...)` may happen prior to commit; only when T1 commits successfully do the confirmed business fact and T1-bound durable publications exist. On rollback, `AFTER_COMMIT` listeners do not process that event.
 
-## 9. Thiết kế consumer có thể nhận event nhiều lần
+## 9. Designing Consumers That May Receive Events Multiple Times
 
-Module `loyalty` có thể xử lý sau commit bằng `@ApplicationModuleListener`:
+The `loyalty` module can handle post-commit events via `@ApplicationModuleListener`:
 
 ```java
 package com.example.shop.loyalty;
@@ -231,9 +231,9 @@ class OrderLoyaltyListener {
 }
 ```
 
-`@ApplicationModuleListener` của Spring Modulith kết hợp **listener sau commit**, **thực thi bất đồng bộ** và **transaction mới**. Nó giúp tác vụ cộng điểm không giữ transaction xác nhận đơn. Tuy nhiên, annotation **không tự triển khai** thuật toán chống lặp nghiệp vụ.
+Spring Modulith’s `@ApplicationModuleListener` combines **after-commit**, **asynchronous execution**, and a **new transaction**. It keeps point crediting from holding the order confirmation transaction open. However, the annotation **does not implement business deduplication** for you.
 
-Với một cơ sở dữ liệu cho thay đổi điểm và dấu đã xử lý, triển khai `creditOnce(...)` theo ý tưởng:
+With a single database storing points and processed markers, implement `creditOnce(...)` along these lines:
 
 ```java
 package com.example.shop.loyalty;
@@ -255,7 +255,7 @@ public class LoyaltyCreditService {
         this.accounts = accounts;
     }
 
-    @Transactional // REQUIRED: tham gia T2 của module listener
+    @Transactional // REQUIRED: participates in the module listener's T2
     public void creditOnce(OrderConfirmed event) {
         boolean first = processed.tryInsert(
                 "loyalty:OrderConfirmed", event.eventId());
@@ -269,21 +269,21 @@ public class LoyaltyCreditService {
 }
 ```
 
-`ProcessedEventStore.tryInsert(...)` là API minh họa, phải dùng **INSERT nguyên tử + unique constraint** (hoặc giải pháp DB tương đương) cho khóa `(consumer, eventId)`. Việc claim và cộng điểm cần nằm trong **cùng transaction T2**:
+`ProcessedEventStore.tryInsert(...)` is an illustrative API that must use an **atomic INSERT + unique constraint** (or equivalent DB primitive) on `(consumer, eventId)`. Claiming and crediting must share **the same transaction T2**:
 
-- Nếu cộng điểm lỗi → rollback cả claim, cho phép retry.
-- Nếu T2 commit → claim và điểm đã được ghi cùng nhau.
-- Nếu publication bị giao lại → claim trùng, không cộng điểm thêm.
+- If crediting fails → roll back the claim too, permitting retries.
+- If T2 commits → claim and points persist together.
+- If the publication redelivers → claim collides, no extra points added.
 
-Chỉ kiểm tra `exists(eventId)` rồi insert **không đủ** dưới cạnh tranh đồng thời: hai worker có thể cùng đọc “chưa tồn tại”. Nên có khóa unique do DB thực thi và xử lý xung đột giao dịch đúng cách.
+Checking `exists(eventId)` before inserting is **insufficient** under concurrency: two workers can both observe “absent”. Enforce a DB unique constraint and handle transaction conflicts properly.
 
-Nếu việc cộng điểm có thể xảy ra với **hai eventId khác nhau nhưng cùng một mốc nghiệp vụ**, còn cần khóa nghiệp vụ (ví dụ một lần cộng điểm cho `orderId` và loại lý do) để bảo vệ tính đúng đắn.
+If crediting could ever be triggered by **two different `eventId`s representing the same business milestone**, add a business key (such as one credit per `orderId` and reason type) to guard correctness.
 
-## 10. Lưu publication bền vững và phục hồi có giới hạn
+## 10. Durable Publication Persistence and Bounded Recovery
 
-Spring Modulith cung cấp **Event Publication Registry** cho các transactional listener đủ điều kiện. Khi cài đúng persistence backend (ví dụ JDBC/JPA tùy phiên bản và dự án), registry lưu các publication trong transaction phù hợp với event nguồn, rồi theo dõi hoàn tất cho **từng listener đích**.
+Spring Modulith provides the **Event Publication Registry** for eligible transactional listeners. With an appropriate persistence backend configured (e.g., JDBC/JPA depending on version and project), the registry persists publications in a transaction matching the source event and tracks completion **per target listener**.
 
-Ví dụ `OrderConfirmed` có hai đích:
+Example `OrderConfirmed` with two targets:
 
 ```text
 Event E1: OrderConfirmed(orderId=O1)
@@ -291,80 +291,80 @@ Event E1: OrderConfirmed(orderId=O1)
   Publication P2 → loyalty: FAILED / incomplete
 ```
 
-Nội dung trên minh họa, không quy định schema hay enum status cho mọi phiên bản. Có thể cần xử lý lại P2 mà **không phát lại** P1 hoặc chạy lại command xác nhận đơn.
+This is illustrative and does not prescribe a universal schema or status enum across all versions. You may reprocess P2 without **replaying** P1 or re-running the order confirmation command.
 
-Để phục hồi thực sự, hệ thống cần:
+For real recovery, the system needs:
 
-1. Persistence có schema ổn định, kết nối DB, transaction manager và serializer phù hợp.
-2. Cơ chế tìm publication chưa hoàn tất/lỗi, có giới hạn tuổi, batch size và concurrency.
-3. Chính sách **resubmit sau khi nguyên nhân lỗi được xử lý**, không retry nóng vô hạn.
-4. Quan sát được những publication tồn lâu, không thể deserialize, hoặc bị tạm dừng/từ bỏ.
-5. Quy trình vận hành tránh nhiều instance resubmit cùng backlog không kiểm soát.
+1. Persistence with stable schema, DB connectivity, transaction manager, and compatible serializer.
+2. Queries for incomplete/failed publications with age bounds, batch sizes, and concurrency limits.
+3. Policy to **resubmit after root causes are addressed**, avoiding infinite hot retries.
+4. Observability for aged, undeserializable, paused, or abandoned publications.
+5. Operational coordination so multiple instances do not fight over the same backlog uncontrollably.
 
-Tùy phiên bản, Spring Modulith có cơ chế phát lại outstanding events khi restart và API resubmit. Chúng **không nên được xem là luôn bật mặc định**. Hãy xác minh cấu hình và hành vi theo đúng phiên bản sử dụng; đặc biệt cẩn thận với triển khai multi-instance.
+Depending on version, Spring Modulith offers options to replay outstanding events on restart and resubmission APIs. **Never assume these are always enabled by default.** Verify exact settings and behavior for your version; be especially careful in multi-instance deployments.
 
-Không được đặt SLO hoàn tất dựa trên giả định “registry sẽ tự retry cho tới khi thành công” nếu hệ thống chưa triển khai và kiểm tra quy trình đó.
+Never set completion SLOs assuming “the registry will auto-retry until success” unless that pipeline is implemented and tested.
 
-## 11. Chọn chính sách retry theo mục tiêu nghiệp vụ
+## 11. Choosing Retry Policies Around Business Targets
 
-Retry giúp tăng khả năng đạt SLO khi lỗi tạm thời, nhưng cũng có thể làm quá tải hệ thống nhận hoặc tạo hiệu ứng lặp.
+Retries improve SLO compliance during transient faults, yet can overload downstream systems or trigger duplicate effects.
 
-| Loại lỗi | Ví dụ | Hành động phù hợp |
-|---|---|---|
-| Tạm thời | Timeout, deadlock có thể phục hồi, DB bận | Backoff theo cấp số nhân, jitter, giới hạn attempts |
-| Sự cố dài | DB/module nhận tạm không sẵn sàng | Giữ publication bền vững, cảnh báo và thử lại khi phục hồi |
-| Lỗi dữ liệu | Payload thiếu trường, schema cũ không đọc được | Sửa mapping/serializer, migration, xử lý thủ công |
-| Lỗi nghiệp vụ vĩnh viễn | Đối tượng không hợp lệ, yêu cầu bị từ chối hợp lệ | Không retry vô hạn; đưa vào luồng đối soát |
-| Duplicate đã xử lý | EventId đã được ghi ở consumer | Trả về thành công, không sinh side effect mới |
+| Error type | Example | Appropriate action |
+| --- | --- | --- |
+| Transient | Timeouts, recoverable deadlocks, busy DB | Exponential backoff, jitter, attempt limits |
+| Prolonged outage | Receiving DB/module temporarily unavailable | Keep publication durable, alert, retry upon recovery |
+| Data error | Missing payload field, unreadable old schema | Fix mapping/serializer, migrate, handle manually |
+| Permanent business error | Invalid target entity, valid domain rejection | Do not retry indefinitely; route to reconciliation |
+| Already-processed duplicate | `eventId` already recorded at consumer | Return success, produce no new side effect |
 
-Một retry policy cần nói rõ **ai thử lại**, **thử lại những publication nào**, **thời gian giữa các lần**, **giới hạn đồng thời**, **điều kiện dừng** và **ai nhận cảnh báo**. Với lỗi vĩnh viễn, không được biến việc “bỏ qua event” thành một thành công giả để làm đẹp chỉ số.
+A retry policy must clarify **who retries**, **which publications qualify**, **spacing between attempts**, **concurrency caps**, **stop conditions**, and **who receives alerts**. For permanent errors, never turn “skipping an event” into a fake success to flatter metrics.
 
-Trong Spring Modulith 2.x, các API và trạng thái quản trị có thể khác với 1.x; khi nêu cấu hình cụ thể, phải đối chiếu tài liệu đúng phiên bản thay vì suy diễn.
+In Spring Modulith 2.x, management APIs and statuses may differ from 1.x; check the exact docs for your version when specifying configuration rather than guessing.
 
-## 12. Durability, latency, RPO và RTO không đồng nghĩa
+## 12. Durability, Latency, RPO, and RTO Are Not Synonymous
 
-Mỗi chỉ số trả lời một câu hỏi:
+Each metric answers a distinct question:
 
-- **Durability:** khi transaction đã được chấp nhận, publication cần xử lý có thể khôi phục sau crash không?
-- **Completion latency:** từ mốc phát/commit đã thống nhất tới khi listener hoàn tất mất bao lâu?
-- **RPO (Recovery Point Objective):** trong kịch bản thảm họa đã định nghĩa, chấp nhận mất bao nhiêu dữ liệu hoặc publication đã commit? RPO = 0 là mục tiêu rất mạnh, đòi hỏi cả sao lưu/replication và chiến lược hạ tầng; không tự có từ registry.
-- **RTO (Recovery Time Objective):** sau sự cố, mất bao lâu để khôi phục khả năng phục vụ hoặc xử lý lại? RTO không giống SLO độ trễ của từng listener.
+- **Durability:** once a transaction is accepted, can pending publications survive crashes?
+- **Completion latency:** how long from the agreed publish/commit point until the listener completes?
+- **RPO (Recovery Point Objective):** in a defined disaster scenario, how much committed data/publications may be lost? RPO = 0 is a very strong target requiring backups/replication and infrastructure architecture; the registry alone cannot grant it.
+- **RTO (Recovery Time Objective):** after an outage, how long until service or reprocessing recovers? RTO differs from per-listener latency SLOs.
 
-Ví dụ định nghĩa nội bộ:
+Example internal definitions:
 
-| Mục tiêu | Ví dụ | Cần gì để chứng minh? |
-|---|---|---|
-| Không mất publication do restart ứng dụng đơn lẻ | Publication chưa hoàn tất tồn tại sau restart | Integration test dùng backend bền vững |
-| SLO phản ứng | 99,9% publication `loyalty` trong 5 phút | Mốc commit/completion, công thức SLI |
-| RTO module listener | Có thể khôi phục xử lý trong 15 phút sau sự cố ngắn | Diễn tập shutdown/startup và backlog |
-| RPO hệ thống | Được đặt theo bài toán HA/DR thực tế | Kiểm thử backup, replica, khôi phục DB |
+| Target | Example | What proves it? |
+| --- | --- | --- |
+| Zero publication loss on single-app restart | Incomplete publications survive restart | Integration test with durable backend |
+| Reaction SLO | 99.9% of `loyalty` publications within 5 minutes | Commit/completion timestamps, SLI formula |
+| Listener module RTO | Processing recovers within 15 minutes after brief outage | Shutdown/startup and backlog drills |
+| System RPO | Defined by actual HA/DR requirements | Backup, replica, and DB restore drills |
 
-**Registry không tự bảo đảm RPO = 0.** Khi DB mất dữ liệu đã commit, cả đơn hàng và publication đều có thể mất.
+**The registry does not guarantee RPO = 0 on its own.** If the database loses committed data, both orders and publications can be lost.
 
-## 13. Mục tiêu đúng đắn phải bao phủ side effect bên ngoài
+## 13. Correctness Targets Must Cover External Side Effects
 
-Khi listener gửi email, gọi HTTP, ghi vào hệ thống điểm thưởng ngoài hoặc externalize ra broker, transaction DB của listener **không thể rollback** một side effect đã được hệ thống ngoài chấp nhận.
+When a listener sends emails, makes HTTP calls, updates external loyalty systems, or externalizes to brokers, the listener’s DB transaction **cannot roll back** a side effect already accepted externally.
 
-Hai cửa sổ quan trọng:
+Two critical windows:
 
-- **Ghi dấu hoàn tất trước, gọi HTTP sau:** nếu crash giữa hai bước, công việc có thể bị bỏ lỡ.
-- **Gọi HTTP trước, ghi dấu hoàn tất sau:** nếu crash giữa hai bước, lệnh có thể được gửi lại và tạo hiệu ứng trùng.
+- **Mark completed first, call HTTP second:** crashing in between loses the work.
+- **Call HTTP first, mark completed second:** crashing in between resends and duplicates the effect.
 
-Những mục tiêu thực tế nên tách riêng:
+Separate realistic targets:
 
-| Mục tiêu | Hướng thiết kế |
-|---|---|
-| Không bỏ sót yêu cầu gửi | Lưu notification/outbox job trong DB, worker gửi có retry |
-| Hạn chế gửi trùng | Idempotency key ở nhà cung cấp nếu được hỗ trợ |
-| Biết yêu cầu đã được chấp nhận | Lưu provider response/message ID và timestamp |
-| Biết thư tới hộp thư | Chỉ cam kết nếu provider cung cấp delivery event tin cậy theo phạm vi thỏa thuận |
-| Thu tiền không trùng | Khóa idempotency cấp giao dịch và đối soát với cổng thanh toán |
+| Target | Design direction |
+| --- | --- |
+| Never drop send requests | Persist notification/outbox job in DB, worker sends with retries |
+| Minimize duplicate sends | Provider-side idempotency keys where supported |
+| Know request was accepted | Persist provider response / message ID and timestamp |
+| Know email reached inbox | Commit to this only if provider supplies reliable delivery events under contract |
+| Prevent double charges | Transaction-level idempotency keys and payment gateway reconciliation |
 
-Event Publication Registry hữu ích để **không bỏ sót lượt xử lý listener**, nhưng không tự làm hiệu ứng ngoài DB trở thành exactly-once. Nếu hậu quả của lặp quá lớn, cần đưa điều kiện idempotency và đối soát vào **mục tiêu tin cậy chính thức**.
+The Event Publication Registry helps **avoid dropping listener runs**, yet cannot make non-DB effects exactly-once by itself. Where duplication carries high cost, include idempotency and reconciliation explicitly in **formal reliability targets**.
 
-## 14. Khi externalize event qua broker, SLO có thêm một chặng
+## 14. Externalizing Events via Brokers Adds Another SLO Hop
 
-Đối với Kafka, AMQP, JMS hoặc một nền tảng messaging khác, đường đi có nhiều ranh giới:
+With Kafka, AMQP, JMS, or another messaging platform, the path crosses more boundaries:
 
 ```mermaid
 flowchart LR
@@ -375,92 +375,92 @@ flowchart LR
     C --> D[("Consumer DB")]
 ```
 
-Cần phân biệt:
+Separate:
 
-1. **Publisher → broker:** đã được broker chấp nhận theo loại ACK và cấu hình nào?
-2. **Broker → consumer:** consumer đã nhận thông điệp chưa, có thể nhận lại không?
-3. **Consumer → business DB/API:** hiệu ứng nghiệp vụ đã commit hoặc được bên ngoài chấp nhận chưa?
+1. **Publisher → broker:** accepted by the broker under which ACK type and configuration?
+2. **Broker → consumer:** did the consumer receive it, and can it re-receive it?
+3. **Consumer → business DB/API:** did the business effect commit or get accepted externally?
 
-SLO “đã gửi event sang broker trong 1 phút” **không tương đương** SLO “hệ thống vận chuyển đã tạo đơn giao trong 1 phút”. Nếu chỉ có ACK broker, hãy đặt mục tiêu chính xác là **broker acceptance latency**.
+An SLO of “event sent to broker within 1 minute” is **not equivalent** to “shipping system created shipment within 1 minute”. If you only observe broker ACKs, name the target precisely as **broker acceptance latency**.
 
-Với externalization, có thể cần outbox phù hợp để lưu công việc gửi broker trong cùng transaction dữ liệu nguồn, cùng retry/idempotency ở producer và consumer. Cần xác minh mô hình hỗ trợ của Spring Modulith theo phiên bản. Không suy luận `ApplicationEventPublisher` tự có broker, durable delivery hoặc exactly-once liên hệ thống.
+For externalization, a suitable outbox may be needed to persist broker-send tasks within the source data transaction, paired with producer/consumer retries and idempotency. Verify Spring Modulith’s support model for your version. Never assume `ApplicationEventPublisher` natively includes a broker, durable delivery, or cross-system exactly-once.
 
-## 15. Thiết kế metrics và cảnh báo để SLO đo được
+## 15. Designing Metrics and Alerts to Measure SLOs
 
-Một dashboard tối thiểu có thể hiển thị:
+A minimal dashboard can display:
 
-| SLI/metric đề xuất | Cách dùng |
-|---|---|
-| `publications_eligible_total` | Mẫu số publication đã commit và đã đến hạn SLO |
-| `publications_completed_in_deadline_total` | Tử số publication hoàn tất đúng hạn |
-| `publication_completion_latency_seconds` | Phân bố độ trễ, p50/p95/p99 theo target |
-| `publication_incomplete_count` | Tổng backlog theo listener |
-| `oldest_incomplete_age_seconds` | Tuổi publication tồn đọng lâu nhất |
-| `publication_retry_attempts_total` | Tình hình resubmit và nguy cơ retry storm |
-| `publication_failed_count` | Publication lỗi theo event type/target, khi hệ thống hỗ trợ |
-| `duplicate_business_effect_prevented_total` | Số lượt xử lý trùng được chặn ở consumer |
+| Suggested SLI / metric | Usage |
+| --- | --- |
+| `publications_eligible_total` | Denominator of committed publications reaching SLO deadline |
+| `publications_completed_in_deadline_total` | Numerator of on-time completed publications |
+| `publication_completion_latency_seconds` | Latency distribution, p50/p95/p99 per target |
+| `publication_incomplete_count` | Total backlog per listener |
+| `oldest_incomplete_age_seconds` | Age of oldest outstanding publication |
+| `publication_retry_attempts_total` | Resubmission activity and retry storm risk |
+| `publication_failed_count` | Failed publications per event type/target when supported |
+| `duplicate_business_effect_prevented_total` | Duplicates blocked at consumer |
 
-Các tên này là **đề xuất để ứng dụng xây dựng**, không phải metric tự động do Spring Modulith xuất dưới đúng tên trên.
+These names are **recommended application metrics**, not metrics automatically exported by Spring Modulith under these exact names.
 
-Ví dụ cảnh báo theo mục tiêu minh họa:
+Illustrative alerts matching sample targets:
 
-- Cảnh báo khi backlog `loyalty` tăng liên tục trong một cửa sổ thời gian và độ tuổi bản ghi cũ nhất vượt 5 phút.
-- Cảnh báo riêng khi không thể deserialize event còn tồn trong registry: retry tự động có thể không giải quyết được.
-- Điều tra nếu tỷ lệ duplicate tăng bất thường sau một lần triển khai hoặc sau broker outage.
-- Theo dõi **burn rate** của ngân sách lỗi SLO trên cả cửa sổ ngắn và dài, để phân biệt sự cố cấp tính với suy giảm kéo dài.
+- Alert when `loyalty` backlog grows steadily over a window and oldest record age exceeds 5 minutes.
+- Alert separately when an event in the registry fails deserialization: automatic retries likely will not resolve it.
+- Investigate if duplicate rates spike abnormally after a deploy or broker outage.
+- Track SLO error-budget **burn rate** across both short and long windows to separate acute incidents from slow degradation.
 
-Hạn chế metric label có cardinality cao: `eventId`, `orderId`, `publicationId` nên nằm trong **log/trace**, không thành label Prometheus. Chỉ dùng label ổn định như `eventType`, `target` và `status`; không ghi toàn bộ payload có dữ liệu nhạy cảm.
+Avoid high-cardinality metric labels: `eventId`, `orderId`, and `publicationId` belong in **logs/traces**, not Prometheus labels. Use stable labels like `eventType`, `target`, and `status`; never log full payloads carrying sensitive data.
 
-### SLO và error budget
+### SLOs and Error Budgets
 
-SLO 99,9% nghĩa là có một phần nhỏ publication đủ điều kiện có thể **không đạt thời hạn** trong cửa sổ đánh giá mà chưa vi phạm SLO. Phần cho phép đó gọi là **error budget**; nó giúp quyết định ưu tiên cải thiện độ tin cậy, dừng rollout hoặc đầu tư thêm năng lực thay vì chỉ tranh luận cảm tính.
+A 99.9% SLO means a small fraction of eligible publications may **miss the deadline** inside the evaluation window without breaching the SLO. That allowance is the **error budget**; it guides decisions to prioritize reliability work, halt rollouts, or invest in capacity objectively rather than debating by gut feel.
 
-**Không dùng error budget để biện minh cho sai lệch tiền tệ hoặc duplicate payment.** Những lỗi correctness nghiêm trọng có thể được quy định thành mục tiêu riêng, với chính sách an toàn và đối soát nghiêm ngặt hơn SLO latency.
+**Never use error budgets to excuse financial discrepancies or duplicate payments.** Critical correctness bugs should have separate targets with stricter safety and reconciliation rules than latency SLOs.
 
-## 16. Kiểm thử tiêu chí nghiệm thu thay vì chỉ test annotation
+## 16. Testing Acceptance Criteria Instead of Just Annotations
 
-Cần thực hiện test đúng transaction, listener và backend đã chọn. Một test `publishEvent(...)` được gọi **không đủ** để chứng minh hệ thống đáp ứng mục tiêu tin cậy.
+Test against the actual chosen transactions, listeners, and backends. Checking that `publishEvent(...)` was called is **insufficient** to prove reliability targets are met.
 
-| Kịch bản | Điều phải chứng minh |
-|---|---|
-| Nghiệp vụ commit | Có event/publication cần thiết và cuối cùng listener hoàn tất |
-| Transaction nguồn rollback | Không có tác động sau commit hoặc publication bền vững của transaction rollback |
-| App chết sau commit trước listener | Publication chưa hoàn tất sống qua restart và có thể khôi phục |
-| Listener lỗi lần đầu, thành công lần hai | Retry không cần chạy lại command nguồn và được ghi nhận kết quả |
-| Crash sau khi T2 commit nhưng trước khi registry đánh dấu hoàn tất | Lần giao lại không tạo hiệu ứng nghiệp vụ trùng |
-| Hai worker cùng nhận eventId | Unique constraint/idempotency bảo vệ hiệu ứng |
-| Downstream timeout kéo dài | Backoff, concurrency limit và cảnh báo hoạt động |
-| Payload cũ còn trong registry sau nâng version | Deserialize được hoặc có migration/đối soát |
-| External broker mất ACK | Producer có thể gửi lại; consumer xử lý trùng an toàn |
-| Load tăng hoặc backlog lớn | Tỷ lệ đúng hạn và thời gian phục hồi được đo bằng metric |
+| Scenario | What must be proven |
+| --- | --- |
+| Business transaction commits | Required event/publication exists and listener eventually finishes |
+| Source transaction rolls back | Zero post-commit effects or durable publications from rolled-back TX |
+| App crashes post-commit before listener | Incomplete publication survives restart and recovers |
+| Listener fails first time, succeeds second | Retry works without re-running source command and records result |
+| Crash after T2 commits before registry completion | Redelivery produces no duplicate business effect |
+| Two workers receive same `eventId` | Unique constraint/idempotency protects effect |
+| Prolonged downstream timeout | Backoff, concurrency caps, and alerts engage |
+| Old payload remains in registry after upgrade | Deserializes cleanly or has migration/reconciliation |
+| External broker loses ACK | Producer can resend; consumer handles duplicates safely |
+| Traffic surge or large backlog | On-time rate and recovery time measured via metrics |
 
-**Điểm chú ý với test:** nếu phương thức test có `@Transactional` và rollback mặc định, `@TransactionalEventListener(AFTER_COMMIT)` sẽ không chạy. Dùng test không bọc transaction tự động hoặc chủ động commit bằng `TestTransaction`/`TransactionTemplate`. Với listener async, chờ trạng thái có điều kiện và timeout, không dựa vào `Thread.sleep` tùy tiện.
+**Testing pitfall:** if a test method has `@Transactional` with default rollback, `@TransactionalEventListener(AFTER_COMMIT)` will not run. Use non-transactional tests or commit explicitly via `TestTransaction`/`TransactionTemplate`. For async listeners, await conditional state with timeouts instead of arbitrary `Thread.sleep`.
 
-Có thể dùng `@ApplicationModuleTest` và cơ chế quan sát published events để kiểm thử module, nhưng khi cần chứng minh **durability**, vẫn phải dùng test tích hợp có backend publication bền vững, restart hoặc giả lập sự cố.
+You can use `@ApplicationModuleTest` and published-event inspection for module tests, yet proving **durability** still requires integration tests with durable publication backends, restarts, or fault injection.
 
-## 17. Quy trình phản ứng khi mục tiêu tin cậy bị vi phạm
+## 17. Response Runbook When Reliability Targets Are Breached
 
-Ví dụ runbook cho backlog `loyalty`:
+Example runbook for a `loyalty` backlog:
 
-1. **Phát hiện:** kiểm tra backlog, tuổi publication, tỷ lệ lỗi và listener đích.
-2. **Khoanh vùng:** xác định đơn đã commit nhưng chưa cộng điểm, xem log/exception để phân biệt lỗi hạ tầng và lỗi dữ liệu.
-3. **Giảm thiểu:** chặn retry storm, giới hạn concurrency, khôi phục DB hoặc rollback release lỗi.
-4. **Khôi phục:** resubmit publication phù hợp với batch giới hạn, giữ nguyên `eventId`.
-5. **Đối soát:** so đơn nguồn với số điểm thực tế, xác minh không mất hoặc cộng trùng; ghi nhận thời gian khôi phục.
+1. **Detect:** inspect backlog size, publication age, error rates, and target listener.
+2. **Scope:** identify orders committed without points credited; check logs/exceptions to distinguish infrastructure faults from data bugs.
+3. **Mitigate:** stop retry storms, cap concurrency, restore DB, or roll back faulty releases.
+4. **Recover:** resubmit eligible publications in bounded batches, keeping `eventId` intact.
+5. **Reconcile:** compare source orders against actual point balances, verifying zero loss or double credits; record recovery time.
 
-Nếu event **không được ghi vào registry**, quét registry không thể phát hiện nó: cần đối chiếu nguồn nghiệp vụ với kết quả. Chỉ đóng incident khi dữ liệu đã đúng, không phải khi vừa nhấn nút retry.
+If an event was **never recorded in the registry**, scanning the registry cannot find it: reconcile source business records against outcomes. Close incidents only once data is verified accurate, not right after hitting a retry button.
 
-## 18. Năng lực xử lý và retention cũng là một phần của độ tin cậy
+## 18. Throughput Capacity and Retention Are Part of Reliability
 
-SLO độ trễ không đạt nếu tốc độ phát thường xuyên lớn hơn khả năng xử lý. Cần tính **throughput** bình thường/đột biến, số publication mỗi event, executor, connection pool, giới hạn API downstream và tải do retry.
+Latency SLOs fail whenever emission rate persistently exceeds processing capacity. Account for normal and peak **throughput**, publications per event, executors, connection pools, downstream API limits, and retry load.
 
-Khi consumer chậm, **backpressure** phải giữ backlog bền vững cùng cảnh báo; resubmit backlog theo batch tránh chiếm hết tài nguyên xử lý event mới. Chỉ dọn publication hoàn tất theo chính sách **retention**; dữ liệu chưa hoàn tất cần sống đủ lâu để khôi phục và vẫn deserialize được sau nâng version.
+When consumers lag, **backpressure** must persist backlogs safely alongside alerts; batch backlog resubmission so recovery does not starve fresh events. Purge completed publications only under **retention** policies; incomplete records must outlive recovery windows and remain deserializable across version upgrades.
 
-Với nhiều instance, phối hợp worker giúp giảm duplicate không cần thiết; **unique constraint/idempotency** vẫn là lớp bảo vệ hiệu ứng cuối.
+With multiple instances, worker coordination cuts unnecessary duplicates; **unique constraints/idempotency** remain the final safeguard for business effects.
 
-## 19. Bản mẫu đặc tả mục tiêu tin cậy
+## 19. Reliability Target Specification Template
 
-Ví dụ bản mẫu có thể đưa vào tài liệu vận hành của dự án; đây **không phải YAML cấu hình mặc định của Spring Modulith**:
+Example template for project operations docs (this is **not default Spring Modulith YAML config**):
 
 ```yaml
 name: order-confirmed-to-loyalty
@@ -486,23 +486,23 @@ observability:
   alert_on: ["failed", "oldest_incomplete_age", "slo_burn"]
 ```
 
-Bên cạnh bản đặc tả, cần ghi rõ **nguồn đo mốc commit/completion**, cách xử lý publication chưa đến hạn, quy tắc retention, người chịu trách nhiệm incident và kết quả kiểm thử failure windows. Nếu một mục chưa thể đo hoặc chưa có chủ sở hữu thì mục tiêu ấy chưa sẵn sàng để báo cáo là đạt.
+Alongside the spec, document **where commit/completion timestamps are measured**, how unmatured publications are treated, retention rules, incident owners, and failure-window test results. If an item cannot be measured or lacks an owner, that target is not ready to report as met.
 
-## 20. Checklist trước khi công bố hệ thống đạt mục tiêu tin cậy
+## 20. Checklist Before Declaring a System Meets Reliability Targets
 
-- SLO có **phạm vi, mốc thời gian, mẫu số, ngưỡng và cửa sổ đánh giá** rõ ràng?
-- Đã phân biệt business event, publication, broker ACK và hiệu ứng nghiệp vụ?
-- Publisher phát trong transaction, registry lưu bền và có recovery được kiểm chứng?
-- Consumer chống lặp nguyên tử; side effect ngoài DB có idempotency/outbox hoặc đối soát?
-- Retry có giới hạn, backoff; dashboard theo dõi độ trễ, backlog và lỗi?
-- Đã xác định RTO/RPO, retention và chủ sở hữu incident?
-- Test đã tái hiện rollback, crash/restart, duplicate và event cũ sau nâng version?
+- Do SLOs clearly state **scope, timestamps, denominator, threshold, and evaluation window**?
+- Have business events, publications, broker ACKs, and business effects been separated?
+- Does the publisher emit inside a transaction, does the registry persist durably, and is recovery verified?
+- Are consumers atomically idempotent, with idempotency/outbox or reconciliation for non-DB side effects?
+- Are retries bounded with backoff, and do dashboards track latency, backlogs, and errors?
+- Are RTO/RPO, retention, and incident owners defined?
+- Do tests cover rollbacks, crashes/restarts, duplicates, and old events across version upgrades?
 
-**Tổng kết:** “Mục tiêu tin cậy” trong Spring Modulith không phải lời khẳng định rằng chỉ cần application events là hệ thống sẽ không bao giờ mất sự kiện hay xử lý trùng. Đây là **hợp đồng kỹ thuật và nghiệp vụ có thể đo**: ghi nhận publication sau quyết định được commit, xử lý trong thời hạn, khôi phục công việc chưa hoàn thành và bảo vệ kết quả trước duplicate. Spring Modulith cung cấp publisher, transactional listener và Event Publication Registry; ứng dụng phải bổ sung cấu hình lưu bền, retry, idempotency, monitoring, test sự cố và quy trình vận hành để đạt mục tiêu đã công bố.
+**Summary:** “Reliability targets” in Spring Modulith are not a claim that merely using application events prevents every loss or duplicate. They are a **measurable technical and business contract**: recording publications after committed decisions, processing within deadlines, recovering incomplete work, and protecting outcomes from duplicates. Spring Modulith provides publishers, transactional listeners, and the Event Publication Registry; applications must supply durable storage configuration, retries, idempotency, monitoring, fault testing, and operational runbooks to meet stated targets.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application module listener, Event Publication Registry và khôi phục publication.
-- [Spring Framework – Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): callback theo pha transaction.
-- [Google SRE – Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): định nghĩa SLI/SLO, error budget và lựa chọn thước đo.
-- [Google SRE Workbook – Implementing SLOs](https://sre.google/workbook/implementing-slos/): xây dựng SLO dựa trên hành vi có thể quan sát.
+- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application module listeners, Event Publication Registry, and publication recovery.
+- [Spring Framework – Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): transaction-phase callbacks.
+- [Google SRE – Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): defining SLIs/SLOs, error budgets, and selecting metrics.
+- [Google SRE Workbook – Implementing SLOs](https://sre.google/workbook/implementing-slos/): building SLOs around observable behavior.

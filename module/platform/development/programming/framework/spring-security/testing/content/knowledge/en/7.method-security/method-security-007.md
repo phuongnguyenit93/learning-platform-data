@@ -1,34 +1,34 @@
-# Biểu thức SpEL, tên tham số và tùy chọn biên dịch -parameters
+# SpEL Expressions, Parameter Names, and the -parameters Compiler Option
 
-## 1. Vì sao tên tham số ảnh hưởng đến quyết định phân quyền?
+## 1. Why Do Parameter Names Affect Authorization Decisions?
 
-Trong chương **Bảo mật phương thức** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng spring-security-test trên ứng dụng Servlet và Reactive. Nhiều chính sách không chỉ phụ thuộc role hay authority của người gọi mà còn phụ thuộc vào **đối số cụ thể** được truyền cho service.
+In the **Method Security** chapter of the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications. Many policies depend not only on the caller's roles or authorities, but also on the **specific arguments** passed to the service.
 
-Ví dụ: một người dùng có authority document:read chỉ được đọc tài liệu thuộc tenant của mình; người có invoice:approve chỉ được duyệt hóa đơn thuộc chi nhánh được cấp quyền. Để viết chính sách gần với nghiệp vụ, ta muốn biểu thức SpEL tham chiếu được tham số như #documentId, #tenantId hoặc #invoice.
+For example, a user with the `document:read` authority may only read documents belonging to their tenant; a user with `invoice:approve` may only approve invoices belonging to an authorized branch. To write policies close to business rules, we want SpEL expressions to reference parameters like `#documentId`, `#tenantId`, or `#invoice`.
 
-Spring Security cần biết tên tham số ở runtime để ánh xạ các biến đó. Tên trong source code không tự động luôn có sẵn trong bytecode. Tùy phiên bản Spring Framework/Spring Security và cách biên dịch, bạn có thể dùng:
+Spring Security needs to know parameter names at runtime to bind those variables. Names in source code are not always automatically retained in bytecode. Depending on the Spring Framework/Spring Security version and compilation setup, you can use:
 
-- Tên tham số được ghi vào metadata bằng tùy chọn javac -parameters.
-- Annotation @P của Spring Security để đặt tên rõ ràng.
-- Annotation @Param của Spring Data khi thư viện này có trên classpath.
-- Bí danh theo vị trí như #p0 và #a0 khi không cần tên tham số.
+- Parameter names recorded into metadata via the `javac -parameters` option.
+- Spring Security's `@P` annotation to name a parameter explicitly.
+- Spring Data's `@Param` annotation when that library is on the classpath.
+- Positional aliases such as `#p0` and `#a0` when parameter names are not required.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu cách DefaultSecurityParameterNameDiscoverer tìm tên tham số cho biểu thức method security.
-- Cấu hình Maven hoặc Gradle để biên dịch với -parameters.
-- Dùng @P và Spring Data @Param khi cần tên rõ ràng, kể cả trên interface.
-- Phân biệt tên tham số, vị trí tham số và các biến đặc biệt như authentication, principal, returnObject, filterObject.
-- Kiểm thử biểu thức với @WithMockUser, MockMvc và WebTestClient.
-- Chẩn đoán lỗi sau khi nâng lên Spring Framework 6.1+, khi debug symbols không còn là phương án dự phòng để tìm tên tham số.
+- Understand how `DefaultSecurityParameterNameDiscoverer` discovers parameter names for method security expressions.
+- Configure Maven or Gradle to compile with `-parameters`.
+- Use `@P` and Spring Data's `@Param` when explicit naming is needed, including on interfaces.
+- Distinguish parameter names, parameter positions, and special variables such as `authentication`, `principal`, `returnObject`, and `filterObject`.
+- Test expressions with `@WithMockUser`, `MockMvc`, and `WebTestClient`.
+- Diagnose failures after upgrading to Spring Framework 6.1+, where debug symbols are no longer a fallback for parameter name discovery.
 
-> **Phạm vi phiên bản:** Ví dụ chính sử dụng Spring Security 6.5.x, Spring Framework 6.2.x và Spring Boot 3.x. Spring Framework 6.1 đã loại bỏ LocalVariableTableParameterNameDiscoverer, vì vậy khi biểu thức dùng tên tham số mà không có annotation đặt tên, hãy biên dịch với -parameters. Với Spring Security 7.1, annotation P cũ trong package org.springframework.security.access.method đã bị đánh dấu deprecated để chuyển sang org.springframework.security.core.parameters.P; phần dưới nêu rõ khác biệt import theo phiên bản.
+> **Version scope:** The main examples use Spring Security 6.5.x, Spring Framework 6.2.x, and Spring Boot 3.x. Spring Framework 6.1 removed `LocalVariableTableParameterNameDiscoverer`, so when expressions reference parameter names without a naming annotation, compile with `-parameters`. In Spring Security 7.1, the old `P` annotation in `org.springframework.security.access.method` is deprecated in favor of `org.springframework.security.core.parameters.P`; the sections below highlight the version-specific import difference.
 
-## 2. SpEL trong method security nhìn thấy những gì?
+## 2. What Does SpEL See in Method Security?
 
-Các annotation @PreAuthorize, @PostAuthorize, @PreFilter và @PostFilter dùng biểu thức SpEL. Biểu thức được đánh giá trong ngữ cảnh method invocation, nơi Spring Security cung cấp thông tin về authentication, đối số và kết quả.
+`@PreAuthorize`, `@PostAuthorize`, `@PreFilter`, and `@PostFilter` use SpEL expressions. Expressions are evaluated within a method invocation context, where Spring Security supplies authentication, arguments, and results.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PreAuthorize("hasAuthority('document:read') and #documentId != null")
@@ -37,80 +37,80 @@ public DocumentView read(String documentId) {
 }
 ~~~
 
-Biểu thức có hai điều kiện:
+The expression has two conditions:
 
-1. Authentication phải có đúng authority document:read.
-2. Biến #documentId phải có giá trị khác null.
+1. `Authentication` must contain the exact authority `document:read`.
+2. The `#documentId` variable must be non-null.
 
-Dấu # trước tên tham số có ý nghĩa: đây là một biến trong EvaluationContext. Nếu Spring Security không tìm được tên documentId từ metadata hoặc annotation, biểu thức không thể sử dụng tên đó như mong đợi.
+The `#` prefix before a parameter name is significant: it denotes a variable in `EvaluationContext`. If Spring Security cannot resolve the name `documentId` from metadata or an annotation, the expression cannot use that name as expected.
 
-Các biến và đối tượng thường gặp:
+Common variables and objects:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| #documentId | Giá trị của tham số có tên documentId, nếu tên đó được discover. |
-| #p0 | Tham số thứ nhất theo vị trí, chỉ số bắt đầu từ 0. |
-| #a0 | Bí danh theo vị trí của tham số thứ nhất; tương đương #p0 trong ngữ cảnh này. |
-| authentication | Đối tượng Authentication hiện tại. |
-| principal | Principal gắn với Authentication. |
-| returnObject | Giá trị trả về được dùng trong @PostAuthorize. |
-| filterObject | Phần tử hiện tại được xét trong @PreFilter/@PostFilter. |
-| @documentPolicy | Bean Spring có tên documentPolicy, có thể gọi method trong SpEL. |
+| `#documentId` | Value of the parameter named `documentId`, if that name is discovered. |
+| `#p0` | First parameter by position, zero-based index. |
+| `#a0` | Positional alias for the first parameter; equivalent to `#p0` in this context. |
+| `authentication` | Current `Authentication` object. |
+| `principal` | Principal associated with `Authentication`. |
+| `returnObject` | Return value used in `@PostAuthorize`. |
+| `filterObject` | Current element evaluated in `@PreFilter`/`@PostFilter`. |
+| `@documentPolicy` | Spring bean named `documentPolicy`, whose methods can be called in SpEL. |
 
-Không phải mọi biến đều dùng được ở mọi annotation. Ví dụ returnObject chỉ có ý nghĩa ở bước hậu kiểm; filterObject dùng khi lọc phần tử. Tên tham số method được dùng khi biểu thức cần truy cập đầu vào.
+Not every variable is valid in every annotation. For instance, `returnObject` only makes sense during post-authorization; `filterObject` is used when filtering elements. Method parameter names are used when the expression needs to inspect inputs.
 
-Một số ví dụ ngắn:
+A few brief examples:
 
 ~~~java
-// Dựa trên tham số có tên documentId.
+// Based on the parameter named documentId.
 @PreAuthorize("hasAuthority('document:read') and #documentId != null")
 
-// Dựa trên tham số đầu tiên, không phụ thuộc tên trong bytecode.
+// Based on the first parameter, independent of bytecode names.
 @PreAuthorize("@documentPolicy.canRead(authentication, #p0)")
 
-// Dựa trên cả hai tham số theo tên.
+// Based on both parameters by name.
 @PreAuthorize("#tenantId == authentication.name and #operation == 'READ'")
 
-// Kết hợp tham số đầu vào và đối tượng trả về.
+// Combining input parameter and returned object.
 @PostAuthorize("returnObject.owner == #username")
 ~~~
 
-SpEL là một phần của cấu hình bảo mật, không phải nơi ghép chuỗi tùy ý từ request. Không tạo expression bằng cách nối trực tiếp dữ liệu client gửi vào chuỗi SpEL để thực thi; giữ expression tĩnh trong annotation hoặc cấu hình có kiểm soát.
+SpEL is part of security configuration, not a place to concatenate arbitrary request strings. Never construct expressions by interpolating client-supplied data into a SpEL string for evaluation; keep expressions static in annotations or under controlled configuration.
 
-## 3. Spring Security tìm tên tham số như thế nào?
+## 3. How Does Spring Security Discover Parameter Names?
 
-Spring Security sử dụng **DefaultSecurityParameterNameDiscoverer** để tìm tên tham số cho method security. Trong Spring Security 6.5, tài liệu mô tả các cách chính theo thứ tự:
+Spring Security uses **`DefaultSecurityParameterNameDiscoverer`** to resolve parameter names for method security. In Spring Security 6.5, the documentation describes the main strategies in order:
 
-1. Nếu một tham số có annotation @P của Spring Security, giá trị trong annotation được dùng làm tên tham số.
-2. Nếu có annotation @Param của Spring Data trên tham số, giá trị trong annotation được dùng.
-3. Nếu code được biên dịch với -parameters, Spring dùng Java reflection API để đọc tên tham số. Cách này hoạt động cho cả class và interface.
-4. Trong các tổ hợp framework cũ còn hỗ trợ, tên tham số có thể được tìm từ debug symbols. Tuy nhiên, Spring Framework 6.1 đã loại bỏ LocalVariableTableParameterNameDiscoverer; vì vậy không dựa vào debug symbols như một fallback cho ứng dụng Spring Framework 6.1+.
+1. If a parameter carries Spring Security's `@P` annotation, the annotation's value is used as the parameter name.
+2. If Spring Data's `@Param` annotation is present on the parameter, the annotation's value is used.
+3. If the code was compiled with `-parameters`, Spring uses the Java reflection API to read parameter names. This works for both classes and interfaces.
+4. In older supported framework combinations, parameter names could be read from debug symbols. However, Spring Framework 6.1 removed `LocalVariableTableParameterNameDiscoverer`; therefore do not rely on debug symbols as a fallback for Spring Framework 6.1+ applications.
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~mermaid
 flowchart TD
-    A["Method Security cần tên tham số"] --> B{"Có @P trên tham số?"}
-    B -- "Có" --> C["Dùng tên trong @P"]
-    B -- "Không" --> D{"Có Spring Data @Param?"}
-    D -- "Có" --> E["Dùng tên trong @Param"]
-    D -- "Không" --> F{"Bytecode có -parameters?"}
-    F -- "Có" --> G["Đọc tên bằng Java reflection"]
-    F -- "Không" --> H["Phiên bản cũ có thể thử debug symbols"]
-    H --> I["Spring Framework 6.1+ không còn fallback LVT"]
+    A["Method Security needs parameter name"] --> B{"Is @P on parameter?"}
+    B -- "Yes" --> C["Use name in @P"]
+    B -- "No" --> D{"Is Spring Data @Param present?"}
+    D -- "Yes" --> E["Use name in @Param"]
+    D -- "No" --> F{"Does bytecode have -parameters?"}
+    F -- "Yes" --> G["Read name via Java reflection"]
+    F -- "No" --> H["Older versions may try debug symbols"]
+    H --> I["Spring Framework 6.1+ removed LVT fallback"]
 ~~~
 
-**Khuyến nghị thực tế:** Với Spring Framework 6.1 trở lên, hãy bật -parameters cho các module Java có method security expression dùng tên tham số. Nếu muốn tên biểu thức ổn định dù đổi tên biến Java hoặc khi khai báo method trên interface, dùng @P cho các tham số được tham chiếu.
+**Practical recommendation:** For Spring Framework 6.1 and later, enable `-parameters` on Java modules whose method security expressions reference parameter names. If you want expression names to remain stable across Java variable renames or when declaring methods on interfaces, use `@P` on referenced parameters.
 
-Không nhầm việc IDE hiển thị được tên biến trong debugger với việc Java reflection có thể đọc tên tham số. Debugger có thể sử dụng thông tin debug riêng; Spring Framework 6.1+ cần metadata phù hợp hoặc annotation hỗ trợ.
+Do not confuse an IDE displaying variable names in a debugger with Java reflection being able to read parameter names. Debuggers can use separate debug information; Spring Framework 6.1+ requires proper metadata or a supported annotation.
 
-## 4. Bật tùy chọn biên dịch -parameters
+## 4. Enabling the `-parameters` Compiler Option
 
-Tùy chọn -parameters yêu cầu compiler lưu tên tham số vào metadata của class file. Khi runtime gọi Parameter.getName(), Java có thể trả tên gốc và Parameter.isNamePresent() trả true.
+The `-parameters` option tells the compiler to store parameter names in class-file metadata. At runtime, calling `Parameter.getName()` returns the original name and `Parameter.isNamePresent()` returns `true`.
 
 ### 4.1. Maven
 
-Với Maven, cấu hình maven-compiler-plugin:
+With Maven, configure `maven-compiler-plugin`:
 
 ~~~xml
 <build>
@@ -126,11 +126,11 @@ Với Maven, cấu hình maven-compiler-plugin:
 </build>
 ~~~
 
-Nếu dự án đã quản lý phiên bản plugin qua Spring Boot parent hoặc pluginManagement, không cần thêm version riêng trừ khi dự án yêu cầu. Điểm quan trọng là cấu hình parameters phải được áp dụng cho compile phase của mã nguồn chính, nơi chứa các service có annotation bảo mật.
+If the project already manages plugin versions via the Spring Boot parent or `pluginManagement`, there is no need to add a separate version unless required. Crucially, the `parameters` setting must apply to the main source compile phase containing the security-annotated services.
 
 ### 4.2. Gradle Kotlin DSL
 
-Trong build.gradle.kts:
+In `build.gradle.kts`:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -140,7 +140,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 ### 4.3. Gradle Groovy DSL
 
-Trong build.gradle:
+In `build.gradle`:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -148,13 +148,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đặt cấu hình ở module chứa các class được bảo vệ. Trong multi-module build, bật flag ở module chứa service/interface có method security annotation; chỉ bật ở module test không làm metadata của service đã biên dịch tự xuất hiện.
+Place the configuration in the module containing the protected classes. In a multi-module build, enable the flag in the module containing the services/interfaces with method security annotations; enabling it only in the test module will not add metadata to already-compiled service classes.
 
-Sau khi đổi compiler option, cần biên dịch lại class liên quan để tạo metadata mới. Khi build incremental hoặc IDE có output cũ, hãy chạy clean build phù hợp với dự án để tránh kiểm tra nhầm bytecode cũ.
+After changing compiler options, recompile the relevant classes to generate updated metadata. With incremental builds or stale IDE outputs, run a clean build appropriate to the project to avoid testing old bytecode.
 
-### 4.4. Kiểm tra metadata ở runtime
+### 4.4. Checking Metadata at Runtime
 
-Có thể kiểm tra bằng Java reflection:
+You can inspect it with Java reflection:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -180,26 +180,26 @@ class ParameterMetadataTest {
 }
 ~~~
 
-Test này chỉ kiểm tra bytecode có lưu tên hay không. Nó chưa chứng minh SpEL hoặc method security đã sử dụng tên đó. Để chứng minh toàn bộ đường đi, cần một test gọi bean Spring thật và xác nhận expression cho phép đúng tham số, từ chối tham số không phù hợp.
+This test only checks whether bytecode stores the name. It does not prove SpEL or method security actually used that name. To prove the full path, write a test invoking the real Spring bean and confirming the expression allows valid arguments and denies invalid ones.
 
-## 5. Dùng @P để đặt tên tường minh
+## 5. Using `@P` for Explicit Naming
 
-Annotation @P của Spring Security cho phép gán alias rõ ràng cho một tham số. Điều này hữu ích khi:
+Spring Security's `@P` annotation lets you assign an explicit alias to a parameter. This is useful when:
 
-- Không thể kiểm soát compiler flags của module hoặc thư viện.
-- Method được khai báo trên interface cần tên tham số ổn định.
-- Muốn giữ tên biến trong Java khác với tên dùng trong policy.
-- Muốn expression không phụ thuộc vào việc refactor tên biến Java.
+- You cannot control compiler flags of a module or library.
+- A method is declared on an interface that needs stable parameter names.
+- You want to keep Java variable names different from names used in policies.
+- You want expressions decoupled from Java variable refactoring.
 
-### 5.1. Import theo phiên bản Spring Security
+### 5.1. Imports by Spring Security Version
 
-Với Spring Security 6.5.x, dùng:
+With Spring Security 6.5.x, use:
 
 ~~~java
 import org.springframework.security.access.method.P;
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.security.access.method.P;
@@ -211,15 +211,15 @@ public DocumentView read(@P("id") String documentId) {
 }
 ~~~
 
-Trong expression, tên được sử dụng là #id, dù tên biến Java là documentId.
+In the expression, the name used is `#id`, even though the Java variable is `documentId`.
 
-Với Spring Security 7.1, org.springframework.security.access.method.P đã deprecated; dùng package mới:
+With Spring Security 7.1, `org.springframework.security.access.method.P` is deprecated; use the new package:
 
 ~~~java
 import org.springframework.security.core.parameters.P;
 ~~~
 
-Annotation vẫn có cùng mục đích:
+The annotation serves the same purpose:
 
 ~~~java
 @PreAuthorize("hasAuthority('document:read') and #id != null")
@@ -228,14 +228,14 @@ public DocumentView read(@P("id") String documentId) {
 }
 ~~~
 
-Khi dự án nâng phiên bản, không đổi import một cách máy móc nếu version thực tế chưa cung cấp class mới. Hãy theo Javadoc của đúng artifact Spring Security đang dùng.
+When upgrading a project, do not blindly change imports if the actual version on the classpath does not yet provide the new class. Follow the Javadoc of the exact Spring Security artifact in use.
 
-### 5.2. Nhiều tham số cần tên tường minh
+### 5.2. Multiple Parameters Requiring Explicit Names
 
-Nếu expression tham chiếu nhiều tham số, nên đặt alias cho từng tham số được sử dụng:
+If an expression references multiple parameters, assign an alias to every parameter used:
 
 ~~~java
-// Import P từ package phù hợp với phiên bản Spring Security.
+// Import P from the package matching your Spring Security version.
 @PreAuthorize(
     "hasAuthority('document:read') and " +
     "#tenant == authentication.name and " +
@@ -248,13 +248,13 @@ public DocumentView read(
 }
 ~~~
 
-Trong ví dụ, tên expression là tenant và documentId; tên biến Java là tenantId và id. Cách đặt alias làm rõ hợp đồng giữa annotation và phương thức.
+In the example, the expression names are `tenant` and `documentId`; the Java variables are `tenantId` and `id`. Aliasing makes the contract between annotation and method clear.
 
-Một chi tiết cần chú ý: cơ chế discoverer dựa trên annotation có thể giải quyết tên cho method theo tập annotation được hỗ trợ. Nếu chỉ một tham số được gắn @P trong khi expression còn dùng tên của tham số khác, tên còn lại có thể không được discover theo cách bạn mong đợi. Cách an toàn là gắn alias cho mọi tham số cần tham chiếu, hoặc dùng -parameters để cung cấp đầy đủ tên cho method.
+An important detail: annotation-based discoverers may resolve names for a method based on the supported annotations present. If only one parameter is annotated with `@P` while the expression also references another parameter by name, the unannotated parameter's name may not be discovered as expected. The safe approach is to alias every referenced parameter or use `-parameters` to supply names for the entire method.
 
-## 6. Dùng Spring Data @Param khi có Spring Data
+## 6. Using Spring Data `@Param` When Spring Data Is Present
 
-Nếu ứng dụng đã có Spring Data, DefaultSecurityParameterNameDiscoverer cũng nhận biết annotation @Param từ Spring Data:
+If the application already uses Spring Data, `DefaultSecurityParameterNameDiscoverer` also recognizes Spring Data's `@Param` annotation:
 
 ~~~java
 import org.springframework.data.repository.query.Param;
@@ -264,13 +264,13 @@ import org.springframework.security.access.prepost.PreAuthorize;
 Document findContactByOwner(@Param("owner") String ownerName);
 ~~~
 
-Trong expression, tên được dùng là #owner, dù tên biến Java là ownerName.
+In the expression, the name used is `#owner`, even though the Java variable is `ownerName`.
 
-Không thêm Spring Data chỉ để lấy @Param nếu ứng dụng không dùng nó. Với một service không có Spring Data, dùng @P hoặc -parameters là lựa chọn phù hợp hơn. Tránh import nhầm một annotation Param có cùng tên từ thư viện khác; Spring Security chỉ hỗ trợ các annotation parameter name đã được discoverer cấu hình nhận diện.
+Do not add Spring Data just to get `@Param` if the application does not use it. In a service without Spring Data, `@P` or `-parameters` is the cleaner choice. Avoid accidentally importing a similarly named `Param` annotation from an unrelated library; Spring Security only recognizes parameter-name annotations configured in its discoverer.
 
-## 7. Bí danh theo vị trí: #p0 và #a0
+## 7. Positional Aliases: `#p0` and `#a0`
 
-Khi không cần đặt tên theo nghiệp vụ, biểu thức có thể truy cập đối số theo chỉ số bắt đầu từ 0:
+When business naming is unnecessary, an expression can access arguments by zero-based index:
 
 ~~~java
 @PreAuthorize("@documentPolicy.canRead(authentication, #p0)")
@@ -279,7 +279,7 @@ public DocumentView read(String id) {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 @PreAuthorize("@documentPolicy.canRead(authentication, #a0)")
@@ -288,23 +288,23 @@ public DocumentView read(String id) {
 }
 ~~~
 
-#p0 và #a0 cùng chỉ tham số thứ nhất. Với phương thức nhiều tham số, #p1/#a1 là tham số thứ hai, #p2/#a2 là tham số thứ ba.
+`#p0` and `#a0` both refer to the first parameter. For multi-parameter methods, `#p1`/`#a1` refer to the second parameter and `#p2`/`#a2` to the third.
 
-| Tham số method | Bí danh theo vị trí |
+| Method parameter | Positional alias |
 |---|---|
-| Tham số thứ nhất | #p0 hoặc #a0 |
-| Tham số thứ hai | #p1 hoặc #a1 |
-| Tham số thứ ba | #p2 hoặc #a2 |
+| First parameter | `#p0` or `#a0` |
+| Second parameter | `#p1` or `#a1` |
+| Third parameter | `#p2` or `#a2` |
 
-Ưu điểm của cách này là không cần tên tham số được lưu trong bytecode. Nhược điểm là expression gắn với thứ tự tham số; nếu thêm hoặc đổi vị trí tham số, policy có thể trở nên khó đọc hoặc trỏ nhầm giá trị. Với nghiệp vụ có ý nghĩa rõ ràng như documentId, tenantId, ownerId, tên tham số hoặc @P thường dễ bảo trì hơn.
+The advantage of this approach is that parameter names do not need to be stored in bytecode. The drawback is that the expression is coupled to parameter order; adding or reordering parameters can make the policy hard to read or point to the wrong value. For clear business concepts such as `documentId`, `tenantId`, or `ownerId`, named parameters or `@P` are usually easier to maintain.
 
-Không dùng #p0 để né việc hiểu chữ ký method. Khi method có nhiều tham số cùng kiểu String, chỉ số vị trí rất dễ khiến người đọc nhầm id nào đang được kiểm tra.
+Do not use `#p0` to avoid understanding a method's signature. When a method takes several `String` parameters, positional indices make it very easy for readers to mistake which ID is being checked.
 
-## 8. Ví dụ hoàn chỉnh: policy theo documentId
+## 8. Complete Example: Policy by `documentId`
 
-Ví dụ này kết hợp named parameter, @P, policy bean và test trực tiếp. Dữ liệu chủ sở hữu được tra cứu ở phía server; không tin ownerId do client tự gửi.
+This example combines a named parameter, `@P`, a policy bean, and direct tests. Ownership data is looked up server-side; never trust an `ownerId` sent by the client.
 
-Trước hết, bật method security trong application context:
+First, enable method security in the application context:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -316,7 +316,7 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-### 8.1. Model và policy bean
+### 8.1. Model and Policy Bean
 
 ~~~java
 // DocumentView.java
@@ -366,9 +366,9 @@ public class DocumentPolicy {
 }
 ~~~
 
-### 8.2. Service dùng -parameters
+### 8.2. Service Using `-parameters`
 
-Phương thức đầu tiên dựa vào tên Java documentId được lưu nhờ compiler flag:
+The first method relies on the Java name `documentId` preserved by the compiler flag:
 
 ~~~java
 // DocumentService.java
@@ -388,11 +388,11 @@ public class DocumentService {
 }
 ~~~
 
-Để expression #documentId hoạt động, class DocumentService phải được biên dịch với -parameters. Nếu không có metadata và không có annotation đặt tên, Spring Framework 6.1+ không thể lấy tên từ LocalVariableTable như các phiên bản cũ.
+For `#documentId` to work, `DocumentService` must be compiled with `-parameters`. Without that metadata or a naming annotation, Spring Framework 6.1+ cannot extract names from `LocalVariableTable` as older versions did.
 
-### 8.3. Service dùng @P
+### 8.3. Service Using `@P`
 
-Phương thức thứ hai đặt tên expression độc lập với tên biến Java:
+The second method names the expression variable independently of the Java variable name:
 
 ~~~java
 import org.springframework.security.access.method.P;
@@ -412,13 +412,13 @@ public class ExplicitDocumentService {
 }
 ~~~
 
-Import ở trên dành cho Spring Security 6.5.x. Nếu dự án dùng Spring Security 7.1+, chuyển import sang org.springframework.security.core.parameters.P.
+The import above is for Spring Security 6.5.x. If the project uses Spring Security 7.1+, change the import to `org.springframework.security.core.parameters.P`.
 
-Trong ví dụ, #id là alias được đặt bởi @P("id"); rawDocumentKey là tên Java và không cần trùng với alias.
+In the example, `#id` is the alias declared via `@P("id")`; `rawDocumentKey` is the Java name and does not need to match the alias.
 
-## 9. Kiểm thử bằng @WithMockUser
+## 9. Testing with `@WithMockUser`
 
-Test cần gọi service do Spring inject để đi qua method-security proxy. Các test dưới đây chứng minh cùng một biểu thức xử lý đúng tham số và principal.
+Tests must invoke the Spring-injected service so calls pass through the method-security proxy. The tests below prove the same expression handles both parameters and principals properly.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -478,16 +478,16 @@ class DocumentParameterSecurityTest {
 }
 ~~~
 
-Các test này có hai lớp bằng chứng:
+These tests provide two layers of proof:
 
-- Test readByName kiểm chứng tên documentId được discover từ bytecode khi compile với -parameters.
-- Test ExplicitDocumentService kiểm chứng alias id được cung cấp bởi @P, không phụ thuộc tên biến Java rawDocumentKey.
+- The `readByName` tests verify `documentId` is discovered from bytecode compiled with `-parameters`.
+- The `ExplicitDocumentService` tests verify the `id` alias supplied by `@P`, independent of the Java variable name `rawDocumentKey`.
 
-Nếu expression bị đổi thành #wrongName hoặc compiler flag bị bỏ khỏi module service, test tương ứng phải thất bại. Đó là cách kiểm tra cấu hình thật thay vì chỉ nhìn build.gradle hoặc pom.xml.
+If the expression is changed to `#wrongName` or the compiler flag is removed from the service module, the corresponding tests must fail. That tests real configuration rather than just inspecting `build.gradle` or `pom.xml`.
 
-### Kiểm thử bằng bí danh vị trí
+### Testing with Positional Aliases
 
-Có thể thêm method sử dụng #p0:
+You can add a method using `#p0`:
 
 ~~~java
 @PreAuthorize(
@@ -499,15 +499,15 @@ public DocumentView readByPosition(String key) {
 }
 ~~~
 
-Sau đó dùng @WithMockUser(username = "alice", authorities = "document:read") để gọi readByPosition("doc-1") thành công, và principal bob để xác nhận bị từ chối. Phép thử này cho thấy #p0 không cần tên tham số được lưu.
+Then use `@WithMockUser(username = "alice", authorities = "document:read")` to invoke `readByPosition("doc-1")` successfully, and principal `bob` to confirm denial. This test demonstrates that `#p0` does not require stored parameter names.
 
-## 10. Dùng tham số với @PostAuthorize, @PreFilter và @PostFilter
+## 10. Using Parameters with `@PostAuthorize`, `@PreFilter`, and `@PostFilter`
 
-Parameter discovery không chỉ dành cho @PreAuthorize.
+Parameter discovery is not limited to `@PreAuthorize`.
 
-### 10.1. @PostAuthorize
+### 10.1. `@PostAuthorize`
 
-Biểu thức có thể kết hợp tham số đầu vào và giá trị trả về:
+An expression can combine an input parameter and the return value:
 
 ~~~java
 @PostAuthorize(
@@ -519,11 +519,11 @@ public DocumentView readDocument(String documentId) {
 }
 ~~~
 
-Ở đây returnObject là kết quả trả về; #documentId là tham số method. Tên documentId phải được discover bằng -parameters, @P hoặc cơ chế tương ứng. Nếu chỉ muốn tham chiếu vị trí, có thể dùng #p0.
+Here `returnObject` is the returned value; `#documentId` is the method parameter. The name `documentId` must be discovered via `-parameters`, `@P`, or a corresponding mechanism. To reference by position instead, use `#p0`.
 
-### 10.2. @PreFilter và filterTarget
+### 10.2. `@PreFilter` and `filterTarget`
 
-Khi method có nhiều collection, filterTarget xác định collection nào cần lọc:
+When a method takes multiple collections, `filterTarget` identifies which collection to filter:
 
 ~~~java
 @PreFilter(
@@ -537,11 +537,11 @@ public void importDocuments(
 }
 ~~~
 
-Nếu dùng tên documents trong filterTarget, Spring cần discover được tên tham số đó. Bật -parameters hoặc đặt tên bằng @P theo đúng phiên bản. Khi dùng nhiều tham số có annotation tên, hãy bảo đảm tất cả tham số mà framework cần nhận diện đều có tên rõ ràng.
+When specifying `documents` in `filterTarget`, Spring must be able to discover that parameter name. Enable `-parameters` or annotate with `@P` matching your version. When annotating parameters on multi-parameter methods, ensure every parameter the framework needs to resolve has a clear name.
 
-### 10.3. @PostFilter
+### 10.3. `@PostFilter`
 
-@PreFilter/@PostFilter dùng filterObject cho phần tử đang xét; chúng không thay #documentId bằng một biến tên tham số. Tuy vậy, method vẫn có thể dùng tên tham số trong biểu thức nếu chính sách cần kết hợp đầu vào với phần tử:
+`@PreFilter`/`@PostFilter` use `filterObject` for the current element; they do not replace `#documentId` with a parameter variable. However, a method can still reference parameter names inside the expression if the policy needs to combine input arguments with each element:
 
 ~~~java
 @PostFilter(
@@ -553,13 +553,13 @@ public List<Document> findVisible(String tenantId) {
 }
 ~~~
 
-Ở đây #tenantId là tham số method và filterObject là phần tử kết quả hiện tại. Cả hai nguồn dữ liệu cần được kiểm tra theo chính sách; không giả định việc lọc phần tử tự động bảo vệ mọi thông tin khác.
+Here `#tenantId` is the method parameter and `filterObject` is the current result element. Both data sources must be checked by the policy; do not assume element filtering automatically protects unrelated data.
 
-## 11. MockMvc và WebTestClient: tham số đến từ request
+## 11. `MockMvc` and `WebTestClient`: Parameters Coming from Requests
 
-Trong một request HTTP, controller nhận path variable hoặc request parameter rồi chuyển giá trị vào service. Parameter discovery xảy ra trên **method được bảo vệ**, không dựa vào tên biến trong URL.
+In an HTTP request, the controller receives a path variable or request parameter and forwards the value to the service. Parameter discovery happens on the **protected method**, not from variable names in the URL.
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -584,7 +584,7 @@ public class DocumentController {
 }
 ~~~
 
-MockMvc kiểm tra service nhận đúng id và biểu thức SpEL đánh giá đúng:
+`MockMvc` verifies that the service receives the right `id` and the SpEL expression evaluates accurately:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -626,9 +626,9 @@ class DocumentParameterHttpTest {
 }
 ~~~
 
-Các status giả định HTTP filter chain cho request tới controller và service thật có method security. Nếu URL policy chặn trước controller, test 403 không chứng minh tham số đã được truyền tới service; hãy kết hợp test service trực tiếp.
+These statuses assume the HTTP filter chain lets requests reach the controller and the real service has method security enabled. If a URL policy blocks before the controller, a 403 test does not prove the parameter reached the service; pair it with direct service tests.
 
-Trên WebFlux, nguyên tắc parameter discovery cũng áp dụng cho method được bảo vệ. Reactive SecurityContext được truyền qua Reactor Context, nên dùng WebTestClient với mockUser để kiểm thử request và subscription:
+On WebFlux, the same parameter discovery principles apply to protected methods. Reactive `SecurityContext` propagates via Reactor Context, so use `WebTestClient` with `mockUser` to test requests and subscriptions:
 
 ~~~java
 import org.springframework.security.access.method.P;
@@ -649,9 +649,9 @@ public class ReactiveDocumentService {
 }
 ~~~
 
-Trong ví dụ Reactive với Spring Security 6.5.x, import @P theo package org.springframework.security.access.method.P. Khi dùng Spring Security 7.1+, dùng package mới org.springframework.security.core.parameters.P. Phần test WebTestClient cần một WebFlux controller gọi ReactiveDocumentService và SecurityWebFilterChain phù hợp; dùng mockUser("alice").authorities(...) cho ca được phép và mockUser("bob") cho ca bị từ chối.
+In the Reactive example for Spring Security 6.5.x, import `@P` from `org.springframework.security.access.method.P`. When using Spring Security 7.1+, use the new package `org.springframework.security.core.parameters.P`. The `WebTestClient` test requires a WebFlux controller calling `ReactiveDocumentService` and a matching `SecurityWebFilterChain`; use `mockUser("alice").authorities(...)` for the allowed case and `mockUser("bob")` for the denied case.
 
-Ví dụ cấu hình và controller tối thiểu cho một ứng dụng WebFlux riêng:
+Minimal configuration and controller example for a separate WebFlux application:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -696,7 +696,7 @@ public class ReactiveDocumentController {
 }
 ~~~
 
-Test tích hợp WebTestClient:
+`WebTestClient` integration test:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -748,43 +748,43 @@ class ReactiveDocumentParameterTest {
 }
 ~~~
 
-Ở đây permitAll() chỉ giúp request đi tới controller để cô lập method authorization trong bài học; nó không bỏ qua @EnableReactiveMethodSecurity. Ứng dụng thực tế cần SecurityWebFilterChain theo yêu cầu riêng.
+Here `permitAll()` only lets requests reach the controller to isolate method authorization for the lesson; it does not bypass `@EnableReactiveMethodSecurity`. Real applications need a `SecurityWebFilterChain` matching their own requirements.
 
-Đừng gọi Mono rồi bỏ đó trong test trực tiếp: publisher cần được subscribe để quyết định method security Reactive được thực thi trong Reactor Context phù hợp. WebTestClient tự subscribe khi exchange; test service thuần có thể dùng StepVerifier với security context được thiết lập cho test.
+Do not call a `Mono` and leave it unsubscribed in direct tests: the publisher must be subscribed to so Reactive method security runs within the proper Reactor Context. `WebTestClient` subscribes automatically on `exchange`; pure service tests can use `StepVerifier` with a test security context.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| #documentId không được đánh giá như mong đợi. | Bytecode không có tên tham số và method không có annotation đặt tên. | Bật -parameters hoặc dùng @P/@Param. |
-| Dự án chạy được trên framework cũ nhưng lỗi sau nâng Spring Framework 6.1. | Dự án dựa vào debug symbols/LocalVariableTableParameterNameDiscoverer. | Biên dịch với -parameters; không dựa vào fallback LVT đã bị loại bỏ. |
-| Reflection trả arg0 thay vì documentId. | Parameter.isNamePresent() là false. | Kiểm tra compile options ở module chứa service và biên dịch lại class. |
-| @P import không tồn tại sau nâng Spring Security. | Package annotation đã thay đổi/deprecated theo phiên bản. | Spring Security 6.5 dùng org.springframework.security.access.method.P; Spring Security 7.1 dùng org.springframework.security.core.parameters.P. |
-| Một tham số có @P nhưng tham số khác không tìm thấy tên. | AnnotationParameterNameDiscoverer có thể chỉ trả tên cho tham số được annotate. | Đặt @P cho mọi tham số được dùng hoặc dùng -parameters cho toàn method. |
-| #p0 chạy nhưng #documentId không chạy. | Bí danh vị trí không cần metadata tên; tên documentId chưa được discover. | Bật -parameters hoặc đặt alias rõ ràng. |
-| #p1 trỏ sai dữ liệu. | Chỉ số tham số bắt đầu từ 0 hoặc chữ ký method đã đổi. | Đối chiếu thứ tự tham số; ưu tiên named alias nếu method có nhiều tham số cùng kiểu. |
-| Test @WithMockUser cho phép cả id sai. | Test không gọi bean Spring proxy, policy bean trả true sai hoặc expression dùng nhầm tham số. | Inject service thật, thêm test negative và kiểm tra policy bean. |
-| Test MockMvc trả 403 dù method đúng. | URL rule hoặc CSRF chặn request trước service. | Kiểm tra filter chain và gọi service trực tiếp để cô lập SpEL. |
-| JWT test có authentication nhưng policy từ chối. | Principal name hoặc authority trong token khác dữ liệu test giả định. | Kiểm tra Authentication#getName và GrantedAuthority thực tế; mock đúng dữ liệu cần thử. |
-| Interface method không discover tên qua debug symbols. | Interface không mang LocalVariableTable của implementation; framework mới còn bỏ fallback LVT. | Dùng -parameters hoặc @P trên interface/method. |
+| `#documentId` does not evaluate as expected. | Bytecode lacks parameter names and the method has no naming annotation. | Enable `-parameters` or use `@P`/`@Param`. |
+| Project worked on an older framework but fails after upgrading to Spring Framework 6.1. | Project relied on debug symbols/`LocalVariableTableParameterNameDiscoverer`. | Compile with `-parameters`; do not rely on the removed LVT fallback. |
+| Reflection returns `arg0` instead of `documentId`. | `Parameter.isNamePresent()` is `false`. | Check compiler options on the module containing the service and recompile classes. |
+| `@P` import does not exist after upgrading Spring Security. | Annotation package changed/deprecated by version. | Spring Security 6.5 uses `org.springframework.security.access.method.P`; Spring Security 7.1 uses `org.springframework.security.core.parameters.P`. |
+| One parameter has `@P`, yet another parameter's name is not found. | `AnnotationParameterNameDiscoverer` may only return names for annotated parameters. | Place `@P` on every referenced parameter or use `-parameters` for the whole method. |
+| `#p0` works while `#documentId` fails. | Positional aliases need no name metadata; `documentId` was not discovered. | Enable `-parameters` or add an explicit alias. |
+| `#p1` points to the wrong data. | Parameter indices are zero-based or the method signature changed. | Verify parameter order; prefer named aliases when a method has multiple parameters of the same type. |
+| `@WithMockUser` test allows even an invalid ID. | Test is not calling the Spring-proxied bean, policy bean wrongly returns `true`, or expression uses the wrong parameter. | Inject the real service, add negative tests, and check the policy bean. |
+| `MockMvc` test returns 403 even when the method allows access. | URL rule or CSRF blocks the request before reaching the service. | Inspect the filter chain and call the service directly to isolate SpEL. |
+| JWT test has authentication, yet policy denies access. | Principal name or authorities in the token differ from test assumptions. | Inspect actual `Authentication#getName` and `GrantedAuthority` values; mock the exact data needed. |
+| Interface method does not discover names from debug symbols. | Interfaces do not carry an implementation's `LocalVariableTable`, and newer frameworks removed LVT fallback. | Use `-parameters` or `@P` on the interface/method. |
 
-Khi expression báo lỗi, hãy điều tra theo thứ tự: kiểm tra chữ ký method, xác định tên expression đang dùng, xem import @P đúng phiên bản, xác nhận compiler option được áp dụng, rồi kiểm tra test có gọi bean qua Spring proxy hay không. Không sửa expression sang một biến tùy ý để làm test xanh khi chưa biết giá trị mà biến đó đang tham chiếu.
+When an expression errors out, investigate in order: check the method signature, verify the variable name used in the expression, confirm the version-appropriate `@P` import, verify compiler options were applied, and confirm the test calls the bean through the Spring proxy. Never change an expression to an arbitrary variable just to make a test green without knowing what value that variable references.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Practice Exercises and Completion Criteria
 
-1. Tạo method có @PreAuthorize tham chiếu #documentId. Chạy test reflection để kiểm tra Parameter.isNamePresent() và tên thực tế.
-2. Bật -parameters trong Maven hoặc Gradle. Biên dịch lại module chứa service và chứng minh test với tên documentId hoạt động.
-3. Tạo method dùng @P("id") nhưng biến Java tên rawDocumentKey. Chứng minh expression #id vẫn hoạt động.
-4. Nếu dự án dùng Spring Data, thử @Param("owner") và xác minh Spring Security discover tên owner.
-5. Thử #p0 và #a0 trên method không có -parameters. So sánh với #documentId và giải thích vì sao bí danh vị trí vẫn hoạt động.
-6. Tạo method có hai tham số được tham chiếu trong cùng expression. Dùng @P cho từng tham số hoặc -parameters; kiểm tra việc annotate một tham số đơn lẻ không làm mất tên của tham số còn lại.
-7. Tạo MockMvc endpoint chuyển path variable vào service và kiểm tra người có document:read đọc được doc-1, người khác bị từ chối.
-8. Trên WebFlux, dùng ReactiveDocumentService và WebTestClient mockUser để kiểm chứng biểu thức tham chiếu documentId trong Reactor Context.
-9. Nâng một nhánh thử nghiệm từ framework cũ lên Spring Framework 6.1+, bỏ phụ thuộc debug symbols và xác minh giải pháp bằng -parameters hoặc @P.
+1. Create a method with `@PreAuthorize` referencing `#documentId`. Run a reflection test to check `Parameter.isNamePresent()` and the actual parameter name.
+2. Enable `-parameters` in Maven or Gradle. Recompile the module containing the service and prove that tests referencing `documentId` work.
+3. Create a method using `@P("id")` with a Java variable named `rawDocumentKey`. Prove the `#id` expression still works.
+4. If your project uses Spring Data, try `@Param("owner")` and verify Spring Security discovers the name `owner`.
+5. Try `#p0` and `#a0` on a method compiled without `-parameters`. Compare with `#documentId` and explain why positional aliases still work.
+6. Create a method with two parameters referenced in the same expression. Use `@P` on each parameter or `-parameters`; verify that annotating a single parameter does not cause the other parameter's name to go missing.
+7. Create a `MockMvc` endpoint passing a path variable into the service and verify a user with `document:read` can read `doc-1` while others are denied.
+8. On WebFlux, use `ReactiveDocumentService` and `WebTestClient` with `mockUser` to verify expressions referencing `documentId` within Reactor Context.
+9. Upgrade an experimental branch from an older framework to Spring Framework 6.1+, remove reliance on debug symbols, and verify the fix with `-parameters` or `@P`.
 
-**Tiêu chí hoàn thành:** Người học giải thích được cách Spring Security discover tên tham số, cấu hình đúng -parameters ở module biên dịch service, dùng @P/@Param hoặc #p0/#a0 khi cần, và chứng minh biểu thức SpEL cho phép/từ chối dựa trên đúng giá trị đầu vào bằng test Spring bean thật.
+**Completion criteria:** Learners can explain how Spring Security discovers parameter names, properly configure `-parameters` on the module compiling the service, use `@P`/`@Param` or `#p0`/`#a0` when appropriate, and prove SpEL expressions allow/deny based on the exact input values using tests against real Spring beans.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security 6.5 — Method Security: Using Method Parameters](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html)
 - [Spring Security 6.5 — DefaultSecurityParameterNameDiscoverer API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/core/parameters/DefaultSecurityParameterNameDiscoverer.html)
@@ -792,4 +792,3 @@ Khi expression báo lỗi, hãy điều tra theo thứ tự: kiểm tra chữ k�
 - [Spring Security 6.5 — Migrating to Spring Security 7: Compile With -parameters](https://docs.spring.io/spring-security/reference/6.5/migration-7/authorization.html)
 - [Spring Framework 6.2 — MethodBasedEvaluationContext API](https://docs.spring.io/spring-framework/docs/6.2.15/javadoc-api/org/springframework/context/expression/MethodBasedEvaluationContext.html)
 - [Spring Security 7.1 — P annotation API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/access/method/P.html)
-

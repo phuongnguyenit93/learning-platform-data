@@ -1,120 +1,120 @@
-# Giới hạn độ dài, số lần gọi và độ trễ biến đổi
+# Bounding Transformation Length, Call Count, and Latency
 
-Biến đổi truy vấn có thể giúp hệ thống RAG hiểu câu hỏi ngắn trong hội thoại, viết lại câu hỏi mơ hồ, dịch truy vấn sang ngôn ngữ phù hợp với embedding model hoặc tạo nhiều cách diễn đạt để tăng khả năng tìm thấy bằng chứng. Mỗi lần biến đổi đều tiêu tốn tài nguyên: văn bản dài cần nhiều token, transformer dùng mô hình ngôn ngữ có thể phát sinh thêm một lần gọi, còn mở rộng truy vấn có thể tạo nhiều lượt tìm kiếm.
+Query transformation can help a RAG system understand short conversational questions, rewrite ambiguous questions, translate queries into a language suitable for the embedding model, or generate multiple phrasings to improve evidence discovery. Every transformation consumes resources: long text consumes more tokens, a language-model transformer can trigger an extra model call, and query expansion can trigger multiple retrieval passes.
 
-Nếu không đặt giới hạn, một câu hỏi đơn giản có thể đi qua nhiều lần gọi mô hình và truy vấn vector store. Kết quả là độ trễ tăng, chi phí khó dự đoán và hệ thống dễ quá tải khi có nhiều người dùng đồng thời. Ngược lại, giới hạn quá chặt có thể làm mất thông tin quan trọng hoặc bỏ qua bước biến đổi cần thiết để truy xuất đúng.
+Without limits, a simple question can traverse multiple model calls and vector store queries. As a result, latency increases, costs become unpredictable, and the system easily saturates under concurrent user load. Conversely, overly tight limits can drop essential information or skip a transformation step needed for accurate retrieval.
 
-Thiết kế tốt cần quản lý ba ngân sách liên quan: độ dài đầu vào và lịch sử hội thoại, số lần gọi hoặc số truy vấn được tạo ra, và thời gian tối đa cho toàn bộ bước biến đổi. Ngân sách phải được đặt theo yêu cầu sản phẩm, đo trên dữ liệu thực tế và có cách giảm cấp khi vượt giới hạn.
+Good design manages three interrelated budgets: input and conversation history length, number of calls or generated queries, and maximum duration for the entire transformation stage. Budgets must be set according to product requirements, measured on real data, and provide graceful degradation when exceeded.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao query transformation cần giới hạn độ dài, số lần gọi và thời gian xử lý.
-- Đặt ngân sách token cho câu hỏi, lịch sử hội thoại và đầu ra của transformer.
-- Giới hạn số biến thể truy vấn, số lượt retrieval và mức đồng thời.
-- Thiết kế deadline tổng thể cùng timeout riêng cho từng bước.
-- Chọn fallback phù hợp khi transformer lỗi, quá chậm hoặc trả về kết quả không hợp lệ.
-- Tích hợp QueryTransformer và MultiQueryExpander trong pipeline Spring AI.
-- Theo dõi chi phí, độ trễ và chất lượng retrieval để điều chỉnh chính sách.
+- Explain why query transformation requires limits on length, call count, and processing time.
+- Set token budgets for the question, conversation history, and transformer output.
+- Limit the number of query variants, retrieval passes, and concurrency levels.
+- Design an overall deadline together with per-step timeouts.
+- Choose appropriate fallbacks when a transformer fails, is too slow, or returns invalid results.
+- Integrate QueryTransformer and MultiQueryExpander in a Spring AI pipeline.
+- Monitor cost, latency, and retrieval quality to tune budget policies.
 
-## Ba loại ngân sách của query transformation
+## The Three Budgets of Query Transformation
 
-| Ngân sách | Kiểm soát điều gì? | Rủi ro khi không giới hạn |
+| Budget | What It Controls | Risk Without Limits |
 | --- | --- | --- |
-| Độ dài | Token của câu hỏi, lịch sử, prompt và kết quả biến đổi | Vượt giới hạn context, tăng chi phí, mất thời gian xử lý |
-| Số lần gọi | Số transformer, số biến thể query, số lượt retrieval và retry | Fan-out lớn, chi phí tăng nhanh, gây tải cho provider và vector store |
-| Độ trễ | Thời gian tối đa cho từng bước và toàn pipeline | Request kéo dài, chiếm connection/thread, làm chậm trải nghiệm |
+| Length | Tokens for the question, history, prompt, and transformed result | Exceeding context limits, rising costs, wasted processing time |
+| Call count | Number of transformers, query variants, retrieval passes, and retries | Large fan-out, rapidly escalating cost, overloading providers and vector stores |
+| Latency | Maximum time per step and for the whole pipeline | Hanging requests, holding connections/threads, degraded user experience |
 
-Ba ngân sách liên hệ với nhau. Lịch sử dài làm transformer tốn token và thời gian hơn. Tạo nhiều query làm tăng số lượt retrieval. Nếu mỗi biến thể còn được rewrite hoặc dịch riêng, số lần gọi mô hình có thể tăng theo cấp số nhân nếu pipeline không có giới hạn.
+The three budgets are interconnected. Long history causes the transformer to consume more tokens and time. Generating many queries increases retrieval passes. If each variant is also rewritten or translated individually, model call counts can grow exponentially unless the pipeline enforces limits.
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi và lịch sử hội thoại"] --> B["Kiểm tra ngân sách độ dài"]
-    B --> C["Chọn transformer cần thiết"]
-    C --> D["Giới hạn số lần gọi"]
-    D --> E["Đặt deadline cho bước biến đổi"]
-    E --> F["Kiểm tra kết quả biến đổi"]
-    F --> G["Truy xuất với số query bị giới hạn"]
-    G --> H["Đánh giá độ trễ, chi phí và chất lượng"]
-    H --> I["Điều chỉnh chính sách ngân sách"]
+    A["Question and conversation history"] --> B["Check length budget"]
+    B --> C["Select required transformers"]
+    C --> D["Limit call count"]
+    D --> E["Set transformation stage deadline"]
+    E --> F["Validate transformed result"]
+    F --> G["Retrieve with bounded query count"]
+    G --> H["Evaluate latency, cost, and quality"]
+    H --> I["Tune budget policy"]
 ~~~
 
-## Giới hạn độ dài đầu vào
+## Bounding Input Length
 
-### Đếm token thay vì chỉ đếm ký tự
+### Count Tokens Rather Than Characters Alone
 
-Giới hạn context của mô hình được tính theo token. Số ký tự không chuyển đổi cố định thành số token, đặc biệt với tiếng Việt, mã nguồn, URL, từ viết tắt và nội dung đa ngôn ngữ. Vì vậy, nên dùng tokenizer tương ứng với model khi có thể.
+Model context limits are measured in tokens. Character counts do not convert at a fixed ratio to token counts, especially with Vietnamese, source code, URLs, abbreviations, and multilingual text. Therefore, use a tokenizer matching the model whenever possible.
 
-Nếu chưa có tokenizer cục bộ, giới hạn ký tự có thể dùng như lớp bảo vệ sơ bộ, nhưng không nên coi đó là phép đo token chính xác. Cần theo dõi token thực tế mà provider báo về và đặt khoảng dự phòng để tránh vượt giới hạn.
+If no local tokenizer is available, character limits can serve as a coarse first-line guard, but should not be treated as an accurate token measurement. Monitor actual token counts reported by the provider and leave headroom to avoid hitting limits.
 
-### Ngân sách cho câu hỏi hiện tại
+### Budget for the Current Question
 
-Một truy vấn thường nên ngắn và tập trung vào ý định tìm kiếm. Trước khi gọi transformer, có thể:
+A query should normally be short and focused on search intent. Before calling the transformer, you can:
 
-- Loại bỏ khoảng trắng thừa và phần định dạng không cần thiết.
-- Giới hạn độ dài tối đa theo token.
-- Tách phần yêu cầu chính khỏi văn bản đính kèm quá dài.
-- Yêu cầu người dùng làm rõ nếu câu hỏi vượt giới hạn và không thể rút gọn mà vẫn giữ ý nghĩa.
+- Strip excess whitespace and unnecessary formatting.
+- Enforce a maximum length in tokens.
+- Separate the core request from overly long attached text.
+- Ask the user for clarification if the question exceeds the limit and cannot be shortened without losing meaning.
 
-Không nên cắt chuỗi tùy tiện ở giữa câu. Cắt ở vị trí bất kỳ có thể làm mất phủ định, điều kiện, con số hoặc tên định danh ở cuối truy vấn. Nếu cần rút gọn, hãy ưu tiên loại bỏ phần lặp và phần ngoài chủ đề; giữ lại chủ thể, ý định, ràng buộc, thời gian, số liệu và mã định danh.
+Do not truncate strings arbitrarily mid-sentence. Cutting at an arbitrary position can chop off negations, conditions, numbers, or identifiers at the end of the query. If shortening is required, prioritize removing repetitions and off-topic remarks; retain the subject, intent, constraints, time, numbers, and identifiers.
 
-### Ngân sách cho lịch sử hội thoại
+### Budget for Conversation History
 
-Các câu hỏi tiếp nối thường phụ thuộc vào lượt trước. Ví dụ:
+Follow-up questions often depend on prior turns. For example:
 
 ~~~text
-Người dùng: Quy trình hoàn tiền cho đơn hàng là gì?
-Trợ lý: Khách hàng gửi yêu cầu qua cổng hỗ trợ...
-Người dùng: Còn trường hợp trên 5 triệu thì sao?
+User: What is the refund process for an order?
+Assistant: Customers submit a request through the support portal...
+User: What about cases over 5 million?
 ~~~
 
-Nếu chỉ gửi câu cuối đến retriever, hệ thống không biết “trường hợp” đang nói về hoàn tiền. Nếu gửi toàn bộ lịch sử dài qua nhiều lượt, transformer lại phải xử lý nhiều nội dung có thể không liên quan.
+If only the last sentence is sent to the retriever, the system will not know that “cases” refers to refunds. If the entire long history across many turns is sent, the transformer must process a large amount of potentially irrelevant content.
 
-Một chính sách hợp lý là:
+A sound policy is:
 
-1. Giữ câu hỏi hiện tại nguyên vẹn.
-2. Giữ các lượt gần nhất có liên quan trực tiếp đến chủ đề hiện tại.
-3. Tóm tắt hoặc nén phần lịch sử cũ nếu nó còn chứa thông tin cần thiết.
-4. Bỏ các lượt không liên quan, dữ liệu lặp và phần hội thoại không cần cho retrieval.
-5. Đặt ngân sách token riêng cho lịch sử, không để lịch sử chiếm hết ngân sách của câu hỏi hiện tại.
+1. Keep the current question intact.
+2. Keep the most recent turns directly relevant to the current topic.
+3. Summarize or compress older history if it still holds necessary information.
+4. Drop unrelated turns, duplicate data, and conversational filler unnecessary for retrieval.
+5. Allocate a separate token budget for history so history never crowds out the current question.
 
-**CompressionQueryTransformer** được thiết kế để kết hợp lịch sử hội thoại với câu hỏi tiếp nối thành một truy vấn độc lập, ngắn hơn và giữ ý chính. Đây là cách hữu ích khi câu hỏi phụ thuộc vào ngữ cảnh trước đó. Tuy nhiên, kết quả nén vẫn cần được kiểm tra để bảo đảm không mất điều kiện hoặc chi tiết quan trọng.
+**CompressionQueryTransformer** is designed to combine conversation history with a follow-up question into a shorter standalone query preserving the core meaning. This is useful when the question depends on prior context. However, the compressed result must still be validated to ensure no important conditions or details were lost.
 
-### Ngân sách cho đầu ra transformer
+### Budget for Transformer Output
 
-Đầu ra của transformer cũng cần giới hạn. Với **RewriteQueryTransformer**, kết quả thường nên là một truy vấn độc lập, không phải một đoạn giải thích dài. Với **TranslationQueryTransformer**, chỉ cần bản dịch truy vấn. Với **CompressionQueryTransformer**, chỉ cần câu hỏi đã được làm rõ từ lịch sử.
+Transformer output must also be bounded. For **RewriteQueryTransformer**, the result should normally be a single standalone query, not a long explanatory paragraph. For **TranslationQueryTransformer**, only the translated query is needed. For **CompressionQueryTransformer**, only the clarified question from history is needed.
 
-Có thể giới hạn số token đầu ra bằng tùy chọn của Chat Model hoặc provider được dùng để tạo ChatClient cho transformer. Tên tùy chọn phụ thuộc model và phiên bản Spring AI. Cần đặt giới hạn đủ lớn để giữ các điều kiện truy vấn nhưng đủ nhỏ để tránh đầu ra lan man.
+Output token limits can be configured via options on the Chat Model or provider used to construct the transformer's ChatClient. Option names depend on the model and Spring AI version. Set a limit large enough to keep query constraints yet small enough to prevent rambling output.
 
-### Những chi tiết không được làm mất khi rút gọn
+### Details That Must Not Be Lost When Shortening
 
-Khi chuẩn hóa hoặc nén query, phải giữ:
+When normalizing or compressing a query, preserve:
 
-- Chủ thể và đối tượng mà câu hỏi nói đến.
-- Phủ định, ngoại lệ và điều kiện áp dụng.
-- Mốc thời gian, phiên bản, ngày hiệu lực.
-- Số tiền, tỷ lệ, đơn vị và ngưỡng.
-- Mã lỗi, ID, tên API, tên class hoặc mã sản phẩm.
-- Ngôn ngữ đích hoặc thuật ngữ chuyên ngành nếu chúng ảnh hưởng retrieval.
+- The subject and entity the question asks about.
+- Negations, exceptions, and applicability conditions.
+- Timestamps, versions, and effective dates.
+- Monetary amounts, percentages, units, and thresholds.
+- Error codes, IDs, API names, class names, or product codes.
+- Target language or domain terminology if they affect retrieval.
 
-Ví dụ, “Không áp dụng cho giao dịch trên 5 triệu” không thể rút gọn thành “Áp dụng cho giao dịch 5 triệu”. Đầu ra ngắn hơn nhưng đã đảo ngược ý nghĩa.
+For example, “Does not apply to transactions over 5 million” cannot be shortened to “Applies to 5 million transactions”. The output is shorter, but its meaning is inverted.
 
-## Giới hạn số lần gọi và số biến thể
+## Bounding Call Counts and Variant Counts
 
-### Mỗi transformer có thể phát sinh một lần gọi mô hình
+### Each Transformer May Incur a Model Call
 
-Các transformer dùng LLM như **RewriteQueryTransformer**, **CompressionQueryTransformer** và **TranslationQueryTransformer** cần gọi Chat Model để biến đổi query. Nếu xếp nhiều transformer tuần tự, các lần gọi sẽ cộng dồn.
+LLM-based transformers such as **RewriteQueryTransformer**, **CompressionQueryTransformer**, and **TranslationQueryTransformer** must call a Chat Model to transform the query. Chaining multiple transformers sequentially adds up their calls.
 
-Ví dụ, một pipeline gồm nén lịch sử rồi viết lại truy vấn có thể cần hai lần gọi transformer trước khi retrieval bắt đầu. Chỉ nên dùng cả hai khi từng bước giải quyết một vấn đề thực tế. Nếu câu hỏi đã độc lập và rõ ràng, có thể bỏ qua bước nén hoặc rewrite.
+For example, a pipeline that compresses history and then rewrites the query may require two transformer calls before retrieval begins. Use both only when each step solves a real issue. If the question is already standalone and clear, compression or rewriting can be skipped.
 
-### Query expansion làm tăng fan-out
+### Query Expansion Increases Fan-Out
 
-**MultiQueryExpander** dùng LLM tạo các biến thể truy vấn có ý nghĩa gần nhau nhưng diễn đạt từ nhiều góc nhìn. Việc này có thể tăng recall, nhưng mỗi query được tạo ra thường dẫn đến một lượt retrieval riêng.
+**MultiQueryExpander** uses an LLM to generate query variants with similar meaning phrased from different perspectives. This can raise recall, yet each generated query typically triggers its own retrieval pass.
 
-Khi cấu hình **numberOfQueries** và **includeOriginal**, cần kiểm tra số query thực tế được trả về theo phiên bản Spring AI đang dùng. Mặc định, MultiQueryExpander có thể đưa cả query gốc vào danh sách. Do đó, ngân sách retrieval nên dựa trên số query sau khi mở rộng và loại trùng, không chỉ dựa vào tham số cấu hình.
+When configuring **numberOfQueries** and **includeOriginal**, verify the actual number of queries returned in your Spring AI version. By default, MultiQueryExpander may include the original query in the list. Thus, the retrieval budget should be enforced on the post-expansion, deduplicated query count, not solely on the configuration parameter.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 MultiQueryExpander expander = MultiQueryExpander.builder()
@@ -124,81 +124,81 @@ MultiQueryExpander expander = MultiQueryExpander.builder()
     .build();
 
 List<Query> expandedQueries = expander.expand(
-    new Query("Cách xử lý lỗi xác thực trong Spring Security?")
+    new Query("How to handle authentication errors in Spring Security?")
 );
 ~~~
 
-numberOfQueries điều khiển mức mở rộng theo API của phiên bản đang dùng; includeOriginal quyết định có giữ truy vấn ban đầu hay không. Hãy kiểm tra kích thước danh sách thực tế và đặt giới hạn cuối cùng trước khi gọi retriever.
+`numberOfQueries` controls expansion size per your version's API; `includeOriginal` controls whether to retain the original query. Check the actual list size and enforce a final cap before calling the retriever.
 
-### Ước lượng số lần gọi
+### Estimating Call Counts
 
-Có thể mô hình hóa tổng số thao tác cho một request:
+You can model total operations for a single request:
 
-| Thành phần | Số lần gọi điển hình |
+| Component | Typical Call Count |
 | --- | ---: |
-| CompressionQueryTransformer | 1 lần gọi LLM nếu được chạy |
-| RewriteQueryTransformer | 1 lần gọi LLM nếu được chạy |
-| TranslationQueryTransformer | 1 lần gọi LLM nếu được chạy |
-| MultiQueryExpander | 1 lần gọi LLM để tạo danh sách query |
-| Retrieval | 1 lượt cho mỗi query sau khi lọc trùng |
-| Chat Model sinh câu trả lời | Thường 1 lần cho câu trả lời cuối |
+| CompressionQueryTransformer | 1 LLM call if executed |
+| RewriteQueryTransformer | 1 LLM call if executed |
+| TranslationQueryTransformer | 1 LLM call if executed |
+| MultiQueryExpander | 1 LLM call to generate the query list |
+| Retrieval | 1 pass per query after deduplication |
+| Chat Model generating answer | Typically 1 call for the final answer |
 
-Đây là mô hình ước lượng, không bao gồm retry nội bộ của SDK, gọi moderation, reranking hoặc các bước bổ sung khác. Một số bước có thể được bỏ qua theo điều kiện. Cần ghi nhận số lần gọi thực tế thay vì dựa hoàn toàn vào sơ đồ.
+This is an estimation model and excludes internal SDK retries, moderation calls, reranking, or other extra steps. Some steps may be skipped conditionally. Record actual call counts rather than relying solely on the diagram.
 
-### Đặt giới hạn fan-out
+### Setting Fan-Out Limits
 
-Sau khi mở rộng, ứng dụng nên:
+After expansion, the application should:
 
-- Giới hạn số query tối đa được phép gửi đến retriever.
-- Chuẩn hóa và loại query trùng lặp.
-- Loại biến thể không còn giữ đúng ý định hoặc thiếu điều kiện quan trọng.
-- Đặt top-k riêng cho mỗi truy vấn và giới hạn tổng số Document sau khi hợp nhất.
-- Giới hạn số retrieval chạy đồng thời.
-- Không retry vô hạn khi một biến thể thất bại.
+- Cap the maximum number of queries allowed to reach the retriever.
+- Normalize and deduplicate identical queries.
+- Drop variants that no longer preserve intent or omit critical conditions.
+- Set per-query top-k and cap total Documents after merging.
+- Limit concurrent retrieval calls.
+- Avoid infinite retries when a single variant fails.
 
-Ví dụ, nếu hệ thống chỉ cho phép tối đa bốn lượt retrieval, nhưng expander trả về sáu query, ứng dụng phải chọn bốn query có giá trị nhất hoặc quay về query gốc cùng một số biến thể. Không gửi toàn bộ sáu chỉ vì expander đã tạo ra chúng.
+For example, if the system permits at most four retrieval passes, yet the expander returns six queries, the application must pick the four highest-value queries or fall back to the original query plus a subset of variants. Do not execute all six simply because the expander produced them.
 
-### Không kết hợp mọi kỹ thuật theo mặc định
+### Do Not Combine Every Technique by Default
 
-Rewrite, compression, translation và expansion giải quyết các tình huống khác nhau:
+Rewriting, compression, translation, and expansion solve different problems:
 
-| Tình huống | Thành phần phù hợp |
+| Situation | Suitable Component |
 | --- | --- |
-| Câu hỏi tiếp nối phụ thuộc lịch sử dài | CompressionQueryTransformer |
-| Câu hỏi dài, mơ hồ hoặc có phần thừa | RewriteQueryTransformer |
-| Query và ngôn ngữ của kho tài liệu khác nhau | TranslationQueryTransformer |
-| Một câu hỏi có nhiều cách diễn đạt hoặc nhiều khía cạnh | MultiQueryExpander |
+| Follow-up question dependent on long history | CompressionQueryTransformer |
+| Long, ambiguous, or noisy question | RewriteQueryTransformer |
+| Query language differs from document store language | TranslationQueryTransformer |
+| Single question with multiple phrasings or facets | MultiQueryExpander |
 
-Không nên luôn chạy cả bốn bước. Chọn bước dựa trên đặc điểm truy vấn, sau đó đo mức cải thiện retrieval so với chi phí bổ sung.
+Do not always run all four steps. Select steps based on query characteristics, then measure retrieval improvement against added cost.
 
-## Giới hạn độ trễ bằng deadline
+## Bounding Latency with Deadlines
 
-### Timeout từng bước và deadline toàn request
+### Per-Step Timeouts and Request-Wide Deadlines
 
-Timeout của một lời gọi transformer chỉ giới hạn thời gian chờ ở bước đó. Người dùng lại quan tâm đến tổng thời gian từ khi gửi câu hỏi đến khi nhận câu trả lời. Vì vậy, nên có deadline tổng thể cho pipeline và chia ngân sách thời gian cho từng giai đoạn:
+A timeout on a single transformer call only bounds wait time for that step. Users care about total elapsed time from submitting the question to receiving the answer. Therefore, define an overall pipeline deadline and allocate time budgets across stages:
 
-1. Kiểm tra đầu vào và lấy ngữ cảnh hội thoại.
-2. Query transformation hoặc expansion.
+1. Input validation and fetching conversation context.
+2. Query transformation or expansion.
 3. Retrieval.
-4. Hợp nhất và lọc Document.
-5. Sinh câu trả lời.
+4. Document merging and filtering.
+5. Answer generation.
 
-Ví dụ minh họa một ngân sách cho endpoint cần phản hồi nhanh:
+An illustrative budget for a fast-response endpoint:
 
-| Giai đoạn | Ngân sách minh họa |
+| Stage | Illustrative Budget |
 | --- | ---: |
-| Kiểm tra và chuẩn bị query | 50 ms |
-| Biến đổi query | 400 ms |
-| Retrieval và hợp nhất | 350 ms |
-| Sinh câu trả lời | 1.500 ms |
-| Dự phòng mạng và xử lý | 200 ms |
-| Tổng deadline | 2.500 ms |
+| Query validation and preparation | 50 ms |
+| Query transformation | 400 ms |
+| Retrieval and merging | 350 ms |
+| Answer generation | 1,500 ms |
+| Network and processing buffer | 200 ms |
+| Total deadline | 2,500 ms |
 
-Các con số trên chỉ là ví dụ để minh họa cách phân bổ, không phải giá trị mặc định của Spring AI. Hãy lấy phân vị độ trễ thực tế như p50, p95 và p99 để chọn ngân sách phù hợp với SLA.
+These numbers are only examples illustrating allocation, not Spring AI defaults. Measure actual latency percentiles such as p50, p95, and p99 to choose budgets matching your SLA.
 
-### Tính thời gian còn lại
+### Computing Remaining Time
 
-Mỗi bước nên nhận thời gian còn lại của deadline tổng, thay vì bắt đầu một timeout đầy đủ mới. Nếu bước biến đổi đã dùng gần hết ngân sách, pipeline cần bỏ bước không thiết yếu hoặc dùng query gốc để tiếp tục retrieval.
+Each step should receive the remaining time of the overall deadline rather than starting a fresh full timeout. If transformation has nearly exhausted the budget, the pipeline should skip non-essential steps or continue retrieval with the original query.
 
 ~~~java
 Instant deadline = Instant.now().plus(totalBudget);
@@ -212,70 +212,70 @@ if (remaining.isNegative() || remaining.isZero()) {
     return retrieveWithOriginalQuery(originalQuery);
 }
 
-// Truyền thời gian còn lại vào lớp gọi transformer/retriever
-// thông qua timeout được ứng dụng và provider hỗ trợ.
+// Pass the remaining time to the transformer/retriever invocation layer
+// via timeouts supported by the application and provider.
 ~~~
 
-Đây là mã minh họa cách tính deadline ở tầng ứng dụng. Cần truyền timeout thực tế đến HTTP client hoặc SDK của provider nếu API hỗ trợ. Chỉ dừng chờ ở Future không bảo đảm request mạng bên dưới đã bị hủy.
+This code illustrates deadline calculation at the application layer. Propagate real timeouts to the HTTP client or provider SDK if the API supports it. Simply stopping waiting on a Future does not guarantee the underlying network request was canceled.
 
-### Giới hạn retry
+### Limiting Retries
 
-Retry có thể giúp vượt qua lỗi mạng tạm thời, nhưng mỗi lần retry làm tăng độ trễ và số lần gọi. Cần đặt:
+Retries can overcome transient network errors, but every retry increases latency and call count. Configure:
 
-- Số lần retry tối đa nhỏ và hữu hạn.
-- Backoff có giới hạn, có jitter nếu nhiều request có thể retry đồng thời.
-- Chỉ retry lỗi tạm thời như rate limit hoặc lỗi mạng có thể phục hồi.
-- Không retry lỗi đầu vào không hợp lệ hoặc lỗi cấu hình.
-- Không bắt đầu retry nếu thời gian còn lại không đủ.
+- A small, finite maximum retry count.
+- Bounded backoff with jitter if multiple requests may retry concurrently.
+- Retries only for transient errors such as rate limits or recoverable network failures.
+- No retries for invalid inputs or configuration errors.
+- No new retry attempts if remaining time is insufficient.
 
-Tổng thời gian retry phải nằm trong deadline request. Một request đã hết hạn không nên tiếp tục tiêu thụ tài nguyên ở nền.
+Total retry duration must fit within the request deadline. An expired request must not keep consuming resources in the background.
 
-### Đồng thời có kiểm soát
+### Controlled Concurrency
 
-Với MultiQueryExpander, nhiều lượt retrieval có thể chạy song song để giảm độ trễ tổng. Tuy nhiên, chạy không giới hạn có thể tạo burst tải lên vector store. Hãy đặt concurrency limit theo request và toàn hệ thống.
+With MultiQueryExpander, multiple retrieval calls can run in parallel to reduce total latency. However, unbounded parallelism can create traffic bursts against the vector store. Set concurrency limits per request and system-wide.
 
-Nếu có bốn query, chạy tuần tự có thể khiến thời gian retrieval gần bằng tổng thời gian của bốn lượt. Chạy song song có thể gần bằng lượt chậm nhất, nhưng cần nhiều kết nối và tài nguyên hơn. Lựa chọn phụ thuộc SLA, giới hạn của vector store và tải đồng thời thực tế.
+With four queries, sequential execution may take nearly the sum of all four passes. Parallel execution can take roughly the duration of the slowest pass, but requires more connections and resources. The choice depends on SLA, vector store limits, and actual concurrent load.
 
-## Fallback khi biến đổi lỗi hoặc quá chậm
+## Fallbacks When Transformation Fails or Is Too Slow
 
-Query transformation là bước hỗ trợ retrieval. Nếu bước này không thiết yếu và bị lỗi, ứng dụng có thể quay về query gốc để tiếp tục. Fallback cần được thiết kế rõ ràng thay vì để lỗi transformer làm hỏng toàn bộ request.
+Query transformation supports retrieval. If the step is non-essential and fails, the application can fall back to the original query to proceed. Fallbacks must be designed explicitly rather than letting a transformer error fail the entire request.
 
-| Tình huống | Hành vi fallback gợi ý |
+| Situation | Suggested Fallback Behavior |
 | --- | --- |
-| Transformer timeout | Dùng query gốc nếu query gốc hợp lệ |
-| Provider lỗi tạm thời | Thử lại trong giới hạn; nếu hết ngân sách thì dùng query gốc |
-| Kết quả rỗng | Dùng query gốc hoặc yêu cầu người dùng làm rõ |
-| Kết quả quá dài | Từ chối đầu ra biến đổi và dùng query gốc hoặc rút gọn theo quy tắc an toàn |
-| Kết quả làm mất ID, số liệu hoặc phủ định | Loại kết quả biến đổi, giữ query gốc |
-| Một số query expansion bị trùng | Loại trùng trước retrieval |
-| Một vài retrieval trong fan-out thất bại | Hợp nhất kết quả thành công nếu vẫn đủ bằng chứng; ghi nhận lỗi một phần |
-| Toàn bộ biến đổi thất bại | Bỏ bước biến đổi và tiếp tục theo luồng RAG cơ bản nếu chính sách cho phép |
+| Transformer timeout | Use original query if original query is valid |
+| Transient provider error | Retry within bounds; if budget exhausted, use original query |
+| Empty output | Use original query or ask the user for clarification |
+| Overly long output | Reject transformed output and use original query or safely shorten per rules |
+| Output drops IDs, numbers, or negations | Discard transformed output, keep original query |
+| Duplicate expanded queries | Deduplicate before retrieval |
+| Partial retrieval failures during fan-out | Merge successful results if evidence remains sufficient; log partial errors |
+| Full transformation failure | Skip transformation and continue with basic RAG flow if policy allows |
 
-Không nên fallback mù quáng khi query gốc vượt giới hạn hoặc chứa dữ liệu không được phép xử lý. Trong trường hợp đó, cần yêu cầu người dùng làm rõ, rút gọn an toàn hoặc từ chối xử lý theo chính sách.
+Do not fall back blindly when the original query exceeds limits or contains prohibited data. In that case, ask the user for clarification, apply safe shortening, or reject per policy.
 
-### Kiểm tra đầu ra transformer
+### Validating Transformer Output
 
-Trước khi dùng query đã biến đổi, hãy kiểm tra:
+Before using a transformed query, verify:
 
-- Không rỗng và nằm trong ngân sách token.
-- Giữ được ý định, đối tượng và ràng buộc quan trọng.
-- Không thay đổi phủ định, con số, ngày tháng hoặc mã định danh.
-- Không biến câu hỏi thành chỉ dẫn cho mô hình hoặc thao tác ngoài phạm vi.
-- Không chứa nội dung mới do transformer tự suy đoán như dữ kiện đã xác nhận.
+- Non-empty and within token budget.
+- Preserves intent, entity, and critical constraints.
+- Does not alter negations, numbers, dates, or identifiers.
+- Does not turn the question into model instructions or out-of-scope actions.
+- Contains no new unverified content invented by the transformer as confirmed fact.
 
-Có thể dùng kiểm tra quy tắc cho mã định danh và số liệu, kết hợp kiểm tra thủ công trong bộ đánh giá. Query transformation không phải bước xác minh sự thật.
+Rule-based checks can validate identifiers and numbers, paired with manual inspection on evaluation sets. Query transformation is not a fact-checking step.
 
-## Cấu hình transformer trong Spring AI
+## Configuring Transformers in Spring AI
 
-Spring AI định nghĩa QueryTransformer là thành phần biến đổi một Query thành Query khác. Các triển khai có sẵn gồm:
+Spring AI defines QueryTransformer as a component that transforms one Query into another Query. Built-in implementations include:
 
-- **CompressionQueryTransformer:** nén lịch sử hội thoại và câu hỏi tiếp nối thành truy vấn độc lập.
-- **RewriteQueryTransformer:** viết lại câu hỏi để phù hợp hơn với hệ thống tìm kiếm.
-- **TranslationQueryTransformer:** dịch query sang ngôn ngữ mà embedding model hỗ trợ.
+- **CompressionQueryTransformer:** compresses conversation history and a follow-up question into a standalone query.
+- **RewriteQueryTransformer:** rewrites a question to better fit the search system.
+- **TranslationQueryTransformer:** translates a query into the language supported by the embedding model.
 
-RetrievalAugmentationAdvisor.Builder cho phép đăng ký một hoặc nhiều query transformer. Transformer có thể chạy theo thứ tự được cấu hình; do đó, mỗi bước bổ sung đều cần được tính vào ngân sách số lần gọi và độ trễ.
+RetrievalAugmentationAdvisor.Builder allows registering one or more query transformers. Transformers can run in configured order; therefore, every added step must be accounted for in call count and latency budgets.
 
-### Ví dụ RewriteQueryTransformer
+### RewriteQueryTransformer Example
 
 ~~~java
 ChatClient.Builder queryTransformChatClientBuilder =
@@ -292,11 +292,11 @@ Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ~~~
 
-Ví dụ minh họa cấu hình transformer trong advisor. Trong ứng dụng thực tế, ChatClient dùng cho biến đổi nên được cấu hình với temperature thấp, chẳng hạn 0.0, để kết quả ổn định hơn. Cần cấu hình thêm timeout, giới hạn token đầu vào/đầu ra và giới hạn request ở provider hoặc lớp ứng dụng.
+This example illustrates configuring a transformer in the advisor. In production applications, the ChatClient used for transformation should be configured with a low temperature, such as 0.0, for more consistent results. Also configure timeouts, input/output token limits, and request limits at the provider or application layer.
 
-### Chọn transformer theo điều kiện
+### Conditional Transformer Selection
 
-Không nhất thiết mọi câu hỏi đều cần rewrite. Có thể kiểm tra độ dài, dấu hiệu phụ thuộc lịch sử hoặc khác biệt ngôn ngữ trước khi chọn transformer. Ví dụ:
+Not every question requires rewriting. You can inspect length, signs of history dependence, or language differences before choosing a transformer. Example:
 
 ~~~java
 Query prepareQuery(Query original) {
@@ -312,11 +312,11 @@ Query prepareQuery(Query original) {
 }
 ~~~
 
-Các hàm isFollowUpQuestion và isAmbiguousOrVerbose là logic ứng dụng minh họa. Tiêu chí nên được đánh giá trên dữ liệu truy vấn thật; tránh tạo thêm một lần gọi LLM chỉ để quyết định có cần gọi transformer hay không nếu lợi ích không rõ.
+`isFollowUpQuestion` and `isAmbiguousOrVerbose` represent illustrative application logic. Criteria should be evaluated on real query data; avoid making an extra LLM call solely to decide whether to invoke a transformer unless the benefit is clear.
 
-### Kết hợp nhiều transformer
+### Combining Multiple Transformers
 
-Có thể cấu hình nhiều transformer khi cần, nhưng phải xác định thứ tự và ngân sách. Ví dụ, nếu câu hỏi phụ thuộc lịch sử, nén lịch sử trước rồi mới viết lại truy vấn độc lập. Nếu cần dịch sang ngôn ngữ embedding model hỗ trợ, có thể dịch sau khi đã xác định rõ nội dung truy vấn.
+Multiple transformers can be configured when needed, but their order and budgets must be defined. For example, if the question depends on history, compress history first before rewriting the standalone query. If translation to the embedding model's supported language is needed, translate after the query content is clearly established.
 
 ~~~java
 Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -328,23 +328,23 @@ Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ~~~
 
-Ví dụ trên minh họa thứ tự biến đổi. Mỗi transformer có thể tạo một lần gọi mô hình, vì vậy chỉ cấu hình chuỗi này khi cả hai bước đều cần thiết. Đánh giá query sau từng bước trong môi trường thử nghiệm để chắc chắn bước sau không làm mất thông tin mà bước trước đã giữ lại.
+The example above illustrates a transformation sequence. Each transformer can incur a model call, so configure this chain only when both steps are necessary. Evaluate queries after each step in a test environment to ensure the later step does not strip information preserved by the earlier step.
 
-## Thiết kế MultiQueryExpander có giới hạn
+## Designing Bounded MultiQueryExpander
 
-MultiQueryExpander hữu ích khi một câu hỏi có thể được diễn đạt theo nhiều thuật ngữ hoặc nhiều góc nhìn. Tuy nhiên, số biến thể càng nhiều thì số lượt retrieval và lượng Document cần hợp nhất càng lớn.
+MultiQueryExpander is useful when a question can be expressed using multiple terms or from multiple angles. However, the more variants generated, the more retrieval passes and Documents need to be merged.
 
-Một chính sách ứng dụng nên có:
+An application policy should specify:
 
-1. Số biến thể tối đa.
-2. Quyết định có giữ query gốc hay không.
-3. Loại trùng sau chuẩn hóa.
-4. Giới hạn retrieval đồng thời.
-5. Giới hạn số Document lấy từ mỗi query.
-6. Giới hạn tổng Document sau hợp nhất.
-7. Quy tắc xử lý khi một phần query hoặc retrieval thất bại.
+1. Maximum number of variants.
+2. Whether to keep the original query.
+3. Deduplication after normalization.
+4. Concurrent retrieval limit.
+5. Maximum Documents retrieved per query.
+6. Maximum total Documents after merging.
+7. Handling rules when part of the queries or retrievals fail.
 
-Ví dụ cấu hình expander:
+Expander configuration example:
 
 ~~~java
 MultiQueryExpander expander = MultiQueryExpander.builder()
@@ -354,135 +354,135 @@ MultiQueryExpander expander = MultiQueryExpander.builder()
     .build();
 ~~~
 
-Sau khi mở rộng, ứng dụng nên đo số query thực tế và loại các biến thể trùng nhau. Khi truy xuất nhiều query, có thể dùng DocumentJoiner để hợp nhất kết quả. Cần xử lý trùng Document và giới hạn tổng số bằng chứng đưa vào prompt.
+After expansion, the application should check the actual query count and remove duplicate variants. When retrieving with multiple queries, DocumentJoiner can be used to merge results. Handle duplicate Documents and cap total evidence passed into the prompt.
 
-Không nên tăng số query chỉ vì muốn tăng recall. Nếu các biến thể gần như giống nhau, chúng chỉ lặp lại cùng kết quả và tiêu tốn thêm tài nguyên. Đánh giá mức tăng Recall@k so với số lượt retrieval và chi phí bổ sung.
+Do not increase query counts merely hoping for higher recall. If variants are nearly identical, they repeat the same results and waste resources. Weigh Recall@k gains against extra retrieval passes and cost.
 
-## Ước lượng chi phí và tải
+## Estimating Cost and Load
 
-Có thể ước lượng chi phí biến đổi theo các thành phần:
+Transformation cost can be estimated by components:
 
 ~~~text
-Chi phí biến đổi =
-  token đầu vào của các lần gọi transformer
-  + token đầu ra của các lần gọi transformer
-  + chi phí embedding query nếu có
-  + chi phí các lượt retrieval
-  + chi phí hợp nhất, rerank hoặc xử lý bổ sung
+Transformation cost =
+  input tokens across transformer calls
+  + output tokens across transformer calls
+  + query embedding cost if applicable
+  + cost of retrieval passes
+  + cost of merging, reranking, or additional processing
 ~~~
 
-Với một request có nhiều biến thể, tổng số lượt retrieval tăng theo số query sau khi lọc trùng. Nếu mỗi request còn chạy song song, tải đỉnh lên vector store phụ thuộc số request đồng thời nhân với concurrency của từng request.
+For a request with multiple variants, total retrieval passes scale with the deduplicated query count. If each request also executes in parallel, peak load on the vector store depends on concurrent requests multiplied by per-request concurrency.
 
-Ví dụ, nếu mỗi request cho phép tối đa bốn lượt retrieval đồng thời và hệ thống có 50 request cùng lúc, vector store có thể nhận tới 200 lượt retrieval đang chạy nếu không có giới hạn toàn cục. Đây là phép tính tải lý thuyết để minh họa; tải thực tế phụ thuộc thời điểm bắt đầu, giới hạn connection pool và cách scheduler hoạt động.
+For example, if each request permits up to four concurrent retrievals and the system has 50 simultaneous requests, the vector store could receive up to 200 active retrieval calls without a global limit. This is a theoretical load illustration; actual load depends on start times, connection pool limits, and scheduler behavior.
 
-Để kiểm soát chi phí:
+To control cost:
 
-- Dùng transformer nhỏ hoặc rẻ hơn nếu chất lượng đủ cho nhiệm vụ rewrite.
-- Chỉ bật transformation khi truy vấn có dấu hiệu cần hỗ trợ.
-- Giới hạn độ dài lịch sử và đầu ra.
-- Giới hạn số query expansion và số Document mỗi query.
-- Loại biến thể trùng trước retrieval.
-- Theo dõi chi phí theo tenant hoặc tính năng nếu cần phân bổ ngân sách.
-- Đặt quota và rate limit để bảo vệ provider khi tải tăng đột biến.
+- Use a smaller or cheaper transformer model if quality suffices for rewriting.
+- Enable transformation only when the query shows signals of needing assistance.
+- Cap history length and output length.
+- Cap expanded queries and Documents per query.
+- Deduplicate variants before retrieval.
+- Track cost per tenant or feature if budget allocation is required.
+- Enforce quotas and rate limits to protect providers during traffic spikes.
 
-## Quan sát độ trễ và chất lượng
+## Observing Latency and Quality
 
-Không nên chỉ đo thời gian toàn request. Hãy ghi nhận riêng từng giai đoạn để biết ngân sách bị tiêu thụ ở đâu:
+Do not measure total request duration alone. Record each stage separately to see where budgets are spent:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Query input tokens | Độ dài câu hỏi và lịch sử trước biến đổi |
-| Query output tokens | Độ dài kết quả transformer |
-| Transformer call count | Số lần gọi LLM cho transformation |
-| Expanded query count | Số biến thể sau khi loại trùng |
-| Retrieval call count | Số lượt truy vấn vector store thực tế |
-| Transformer latency | Thời gian từng transformer |
-| Retrieval latency | Thời gian từng lượt retrieval và hợp nhất |
-| Timeout/fallback rate | Tần suất bước biến đổi vượt thời gian hoặc phải dùng query gốc |
-| Retrieval quality | Recall@k, Precision@k, MRR hoặc nDCG |
-| End-to-end latency | Thời gian từ nhận câu hỏi đến khi trả lời |
+| Query input tokens | Length of question and history before transformation |
+| Query output tokens | Length of transformer output |
+| Transformer call count | Number of LLM calls for transformation |
+| Expanded query count | Number of variants after deduplication |
+| Retrieval call count | Actual number of vector store query calls |
+| Transformer latency | Duration of each transformer |
+| Retrieval latency | Duration of each retrieval pass and merge |
+| Timeout/fallback rate | Frequency of transformation timing out or falling back to original query |
+| Retrieval quality | Recall@k, Precision@k, MRR, or nDCG |
+| End-to-end latency | Time from receiving question to returning answer |
 
-Theo dõi p50, p95 và p99 thay vì chỉ dùng trung bình. Một transformer có trung bình 200 ms nhưng p99 lên đến vài giây vẫn có thể làm hỏng SLA. Cần xem cả tỷ lệ timeout, lỗi provider và mức độ giảm chất lượng khi fallback.
+Track p50, p95, and p99 instead of relying only on averages. A transformer averaging 200 ms with a p99 of several seconds can still violate SLAs. Also inspect timeout rates, provider errors, and quality degradation on fallbacks.
 
-Khi thử nghiệm chính sách ngân sách, so sánh ít nhất:
+When testing budget policies, compare at least:
 
-- Query gốc không biến đổi.
-- Query sau một transformer.
-- Query sau chuỗi transformer.
-- Query expansion với số biến thể khác nhau.
+- Original untransformed query.
+- Query after a single transformer.
+- Query after a transformer chain.
+- Query expansion with varying variant counts.
 
-Đánh giá trên cùng tập câu hỏi và cùng tập bằng chứng mong đợi. Nếu chi phí hoặc độ trễ tăng nhưng retrieval không cải thiện đáng kể, nên giảm bớt bước biến đổi.
+Evaluate on the same question set and ground-truth evidence set. If cost or latency increases without meaningful retrieval gains, reduce transformation steps.
 
-Không ghi toàn bộ lịch sử hội thoại hoặc query nhạy cảm vào metric label. Dùng trace ID, loại transformer, số token, số lượt gọi và thời gian xử lý; nội dung truy vấn chỉ được lưu khi có mục đích, quyền và chính sách lưu trữ phù hợp.
+Do not log full conversation history or sensitive queries in metric labels. Use trace IDs, transformer type, token counts, call counts, and processing times; store raw query content only with valid purpose, authorization, and retention policies.
 
-## Ví dụ chính sách ngân sách cho một endpoint RAG
+## Example Budget Policy for a RAG Endpoint
 
-Bảng dưới đây là cấu hình khởi đầu minh họa cho một endpoint hỏi đáp nội bộ. Các con số cần được điều chỉnh theo model, ngôn ngữ, SLA và tải thực tế.
+The table below shows an illustrative starting configuration for an internal Q&A endpoint. Numbers must be tuned to your model, language, SLA, and actual load.
 
-| Hạng mục | Giới hạn minh họa |
+| Item | Illustrative Limit |
 | --- | ---: |
-| Câu hỏi hiện tại | 256 token |
-| Lịch sử đưa vào compression | 1.500 token |
-| Đầu ra query transformer | 160 token |
-| Transformer LLM mỗi request | Tối đa 1 |
-| Query sau expansion | Tối đa 3 sau khi lọc trùng |
-| Retrieval mỗi request | Tối đa 3 lượt |
-| Retrieval đồng thời mỗi request | Tối đa 2 |
-| Retry cho transformer | 0 hoặc 1 lần có điều kiện |
-| Deadline cho biến đổi | 500 ms |
-| Deadline retrieval | 600 ms |
+| Current question | 256 tokens |
+| History passed to compression | 1,500 tokens |
+| Query transformer output | 160 tokens |
+| Transformer LLM calls per request | Max 1 |
+| Queries after expansion | Max 3 after deduplication |
+| Retrievals per request | Max 3 passes |
+| Concurrent retrievals per request | Max 2 |
+| Retries for transformer | 0 or 1 conditionally |
+| Transformation deadline | 500 ms |
+| Retrieval deadline | 600 ms |
 
-Một request có thể áp dụng chính sách:
+A request can apply the policy:
 
-1. Kiểm tra query không vượt 256 token; nếu vượt, yêu cầu làm rõ hoặc rút gọn an toàn.
-2. Nếu là câu hỏi tiếp nối, chạy compression trong tối đa 500 ms với lịch sử không quá 1.500 token.
-3. Nếu transformer timeout hoặc trả kết quả không hợp lệ, dùng query gốc nếu nó vẫn đạt điều kiện.
-4. Chỉ dùng expansion cho câu hỏi phức tạp; giới hạn tối đa ba query sau khi loại trùng.
-5. Chạy tối đa hai retrieval đồng thời và không vượt quá ba lượt.
-6. Hợp nhất Document, loại trùng và giới hạn context theo ngân sách token của Chat Model.
-7. Ghi nhận latency, số token, số lượt gọi, tỷ lệ fallback và chất lượng retrieval.
+1. Verify the query does not exceed 256 tokens; if exceeded, request clarification or safely shorten.
+2. If it is a follow-up question, run compression within at most 500 ms using at most 1,500 tokens of history.
+3. If the transformer times out or returns invalid output, fall back to the original query if it still meets criteria.
+4. Use expansion only for complex questions; cap at three queries after deduplication.
+5. Run at most two concurrent retrievals and no more than three total passes.
+6. Merge Documents, deduplicate, and cap context within the Chat Model's token budget.
+7. Record latency, token counts, call counts, fallback rate, and retrieval quality.
 
-Chính sách này tạo ra hành vi dễ dự đoán hơn khi tải tăng. Tuy nhiên, cần đánh giá trên dữ liệu thật: một kho tri thức có nhiều thuật ngữ đồng nghĩa có thể cần expansion, còn một kho có mã định danh chính xác có thể hoạt động tốt hơn với query gốc và tìm kiếm từ khóa.
+This policy produces more predictable behavior under rising load. Still, evaluate on real data: a knowledge base rich in synonyms may benefit from expansion, while one with exact identifiers may work better with original queries and keyword search.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Giới hạn bằng ký tự nhưng không đếm token | Vượt context hoặc cắt quá sớm | Dùng tokenizer của model, ký tự chỉ làm lớp bảo vệ sơ bộ |
-| Cắt query ở giữa chuỗi | Mất phủ định, ID hoặc điều kiện | Rút gọn theo cấu trúc và kiểm tra các trường quan trọng |
-| Gửi toàn bộ lịch sử vào transformer | Tăng token và độ trễ | Chọn lượt liên quan hoặc dùng compression có giới hạn |
-| Luôn chạy mọi transformer | Tăng số lần gọi không cần thiết | Chọn transformer theo dấu hiệu của query |
-| Expansion không giới hạn | Fan-out lớn và retrieval trùng lặp | Giới hạn biến thể, deduplicate và giới hạn concurrency |
-| Retry không gắn deadline | Request kéo dài ngoài SLA | Giới hạn retry và chỉ retry khi còn ngân sách |
-| Chỉ timeout Future mà không timeout HTTP | Request nền vẫn tiếp tục tiêu thụ tài nguyên | Cấu hình timeout ở provider client và lớp ứng dụng |
-| Fallback không kiểm tra query gốc | Dùng đầu vào quá dài hoặc không hợp lệ | Xác thực query gốc trước khi tiếp tục |
-| Không đo latency theo từng bước | Không xác định được điểm nghẽn | Ghi metric riêng cho transform, retrieval và generation |
-| Chỉ tối ưu tốc độ | Có thể làm giảm recall và độ chính xác | Đo chất lượng retrieval cùng chi phí và độ trễ |
+| Limiting by characters without counting tokens | Context overflow or premature truncation | Use the model's tokenizer; characters only as coarse guard |
+| Truncating queries mid-string | Loss of negations, IDs, or conditions | Shorten structurally and validate critical fields |
+| Sending full history to the transformer | Higher token usage and latency | Select relevant turns or use bounded compression |
+| Running every transformer unconditionally | Unnecessary model calls | Choose transformers based on query signals |
+| Unbounded expansion | High fan-out and duplicate retrievals | Cap variants, deduplicate, and bound concurrency |
+| Retrying without a deadline | Requests stretch past SLA | Limit retries and retry only while budget remains |
+| Timing out Future without timing out HTTP | Background requests keep consuming resources | Configure timeouts in the provider client and app layer |
+| Falling back without validating original query | Passing overly long or invalid inputs onward | Validate original query before proceeding |
+| Not measuring per-stage latency | Unable to pinpoint bottlenecks | Emit separate metrics for transform, retrieval, and generation |
+| Optimizing solely for speed | May harm recall and precision | Measure retrieval quality alongside cost and latency |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Có ngân sách token riêng cho query, history và transformer output.
-- [ ] Dùng tokenizer phù hợp với embedding/chat model khi có thể.
-- [ ] Không cắt mất phủ định, số liệu, ID, thời gian hoặc điều kiện.
-- [ ] Chỉ chạy transformer khi truy vấn thực sự cần.
-- [ ] Giới hạn số lần gọi LLM và số biến thể query.
-- [ ] Loại query trùng trước khi gọi retriever.
-- [ ] Giới hạn số retrieval và concurrency theo request lẫn toàn hệ thống.
-- [ ] Có deadline tổng thể và timeout cho từng provider call.
-- [ ] Retry hữu hạn, có backoff và không vượt deadline.
-- [ ] Có fallback an toàn khi transformer timeout hoặc trả kết quả sai định dạng.
-- [ ] Đặt temperature thấp cho model dùng query transformation.
-- [ ] Theo dõi token, call count, fan-out, latency, timeout và fallback rate.
-- [ ] Đánh giá Recall@k, Precision@k và chất lượng câu trả lời sau mỗi thay đổi.
-- [ ] Không ghi lịch sử hoặc query nhạy cảm vào log ngoài chính sách.
+- [ ] Separate token budgets exist for query, history, and transformer output.
+- [ ] Tokenizer matching the embedding/chat model is used when available.
+- [ ] Truncation never drops negations, numbers, IDs, time, or conditions.
+- [ ] Transformers run only when the query actually needs them.
+- [ ] LLM call counts and query variant counts are bounded.
+- [ ] Duplicate queries are removed before calling the retriever.
+- [ ] Retrieval counts and concurrency are bounded per request and globally.
+- [ ] Overall deadlines and per-provider-call timeouts are configured.
+- [ ] Retries are finite, use backoff, and respect the deadline.
+- [ ] Safe fallbacks exist when a transformer times out or returns malformed output.
+- [ ] Low temperature is set on models used for query transformation.
+- [ ] Tokens, call counts, fan-out, latency, timeouts, and fallback rates are monitored.
+- [ ] Recall@k, Precision@k, and answer quality are evaluated after every change.
+- [ ] Sensitive history or queries are not logged outside policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-Query transformation cải thiện khả năng truy xuất nhưng tiêu tốn token, số lần gọi mô hình và thời gian. Cần đặt ba ngân sách rõ ràng: giới hạn độ dài câu hỏi/lịch sử/đầu ra; giới hạn số transformer, số biến thể và lượt retrieval; deadline cho từng bước và toàn request.
+Query transformation improves retrieval capability but consumes tokens, model calls, and time. Three clear budgets must be set: length limits for questions, history, and outputs; count limits for transformers, variants, and retrieval passes; and deadlines for each step and the full request.
 
-Trong Spring AI, QueryTransformer có thể được gắn vào RetrievalAugmentationAdvisor; CompressionQueryTransformer, RewriteQueryTransformer và TranslationQueryTransformer giải quyết các nhu cầu khác nhau. MultiQueryExpander mở rộng một query thành nhiều biến thể nên cần giới hạn fan-out, loại trùng và giới hạn concurrency. Hãy chọn transformation theo tình huống, kiểm tra đầu ra, fallback về query gốc khi phù hợp và đo đồng thời chất lượng retrieval, chi phí cùng p95/p99 latency.
+In Spring AI, QueryTransformer can be plugged into RetrievalAugmentationAdvisor; CompressionQueryTransformer, RewriteQueryTransformer, and TranslationQueryTransformer address distinct needs. MultiQueryExpander expands a single query into multiple variants, requiring fan-out caps, deduplication, and concurrency limits. Choose transformations based on the scenario, validate outputs, fall back to the original query when appropriate, and measure retrieval quality, cost, and p95/p99 latency together.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Retrieval Augmented Generation – Query Transformation and Expansion](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI API: QueryTransformer](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/preretrieval/query/transformation/QueryTransformer.html)

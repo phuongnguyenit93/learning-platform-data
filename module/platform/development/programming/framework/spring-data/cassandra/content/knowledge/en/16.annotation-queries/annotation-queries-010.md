@@ -1,16 +1,16 @@
-# Kiểm soát tên bảng hoặc cột động bằng danh sách cho phép trong @Query
+# Controlling Dynamic Table or Column Names with Allowlists in @Query
 
-Trong **Spring Data Cassandra**, annotation `@Query` giúp khai báo CQL trực tiếp cho một phương thức repository. Lập trình viên thường dùng bind marker `?0`, `?1` để truyền các giá trị vào điều kiện `WHERE`. Nhưng khi nghiệp vụ cho phép người dùng “chọn bảng dữ liệu”, “chọn cột hiển thị” hoặc “chọn cách sắp xếp”, có một giới hạn căn bản: **bind marker chỉ biểu diễn giá trị dữ liệu, không biểu diễn tên bảng, cột, keyspace hoặc một đoạn cú pháp CQL**.
+In **Spring Data Cassandra**, the `@Query` annotation declares explicit CQL for a repository method. Developers routinely use bind markers `?0`, `?1` to pass values into `WHERE` conditions. Yet when business requirements let users "pick a data table," "choose displayed columns," or "choose sort order," there is a fundamental boundary: **bind markers represent data values only—never table names, column names, keyspaces, or CQL syntax fragments**.
 
-Nếu ứng dụng nối trực tiếp chuỗi từ HTTP request vào cấu trúc CQL, hệ thống có thể truy cập nhầm bảng, lộ dữ liệu ngoài phạm vi quyền, tạo câu lệnh không hợp lệ hoặc gặp **CQL injection**. Cách tiếp cận phù hợp là **danh sách cho phép (allowlist)**: giới hạn lựa chọn vào những bảng, cột và mẫu truy vấn đã được phê duyệt trong code; những giá trị như UUID, ngày, trạng thái và giới hạn kết quả tiếp tục được bind qua driver.
+If an application concatenates strings from an HTTP request directly into CQL syntax, it risks hitting the wrong table, leaking unauthorized data, generating invalid statements, or opening **CQL injection**. The right solution is an **allowlist**: restrict choices strictly to tables, columns, and query templates approved in code, while continuing to bind data values such as UUIDs, dates, statuses, and limits through the driver.
 
-Bài thuộc chương **Truy vấn @Query** của module `SPRING_DATA_CASSANDRA`. Mục tiêu là phân biệt dữ liệu với identifier, chọn an toàn giữa nhiều câu `@Query` cố định, dùng enum và `CqlOperations` khi cần chọn query ở runtime, xác định ranh giới authorization và duy trì thiết kế bảng theo truy vấn, partition key, clustering key, consistency, paging và hiệu năng của Cassandra phân tán.
+This lesson belongs to the **`@Query` Queries** chapter of the `SPRING_DATA_CASSANDRA` module. It covers separating data from identifiers, safely picking among multiple fixed `@Query` methods, using enums and `CqlOperations` when choosing queries at runtime, enforcing authorization boundaries, and preserving query-driven table design, partition keys, clustering keys, consistency, paging, and distributed Cassandra performance.
 
-> **Quy tắc cốt lõi:** Cho phép **chọn một cấu trúc CQL đã được duyệt**, tuyệt đối không trao cho input chưa tin cậy quyền quyết định tên bảng, tên cột hoặc cả mệnh đề truy vấn.
+> **Core Rule:** Allow callers to **select from approved CQL structures**, never grant untrusted input control over table names, column names, or query clauses.
 
-## 1. @Query là câu CQL khai báo sẵn
+## 1. `@Query` Contains Predeclared CQL
 
-Một repository phương thức đọc đơn hàng theo khách và tháng:
+A repository method reading orders by customer and month:
 
 ```java
 import java.time.LocalDate;
@@ -32,59 +32,59 @@ public interface OrderRepository
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `orders_by_customer_month` là tên bảng **do lập trình viên định nghĩa** trong CQL.
-- `customer_id` và `bucket_month` là tên cột **cố định**.
-- `?0` và `?1` nhận **giá trị nghiệp vụ** của hai tham số Java theo vị trí.
-- `LIMIT 20` giới hạn tổng số hàng trả về, không phải page size của driver.
+- `orders_by_customer_month` is a table name **hardcoded by the developer** in CQL.
+- `customer_id` and `bucket_month` are **fixed** column names.
+- `?0` and `?1` bind **business values** from the two Java parameters positionally.
+- `LIMIT 20` caps the total returned rows, not the driver's fetch page size.
 
-Annotation Java yêu cầu giá trị chuỗi hằng ở thời điểm biên dịch. Spring Data có thể có thêm cơ chế xử lý biểu thức trong một số phiên bản, nhưng **không nên dùng một cơ chế biểu thức để cho phép input từ client tự quyết định identifier**. Với số lượng bảng nhỏ, hãy khai báo riêng những câu truy vấn đã được review.
+Java annotations require compile-time constant strings. While Spring Data supports expression evaluation in certain versions, **never use an expression mechanism to let client input determine identifiers**. For a small set of tables, declare each reviewed query explicitly.
 
-Lưu ý `@Query` không tự làm cho truy vấn hiệu quả: Cassandra vẫn cần CQL hợp lệ với primary key, clustering và topology. Một câu lệnh có thể đúng cú pháp Java nhưng không hợp lệ hoặc quá đắt khi chạy trên database.
+Note that `@Query` does not automatically make a query efficient: Cassandra still requires CQL aligned with primary keys, clustering, and topology. A query can be valid Java syntax yet fail or perform poorly on the database.
 
-## 2. Phân biệt bind value và CQL identifier
+## 2. Distinguishing Bind Values from CQL Identifiers
 
-| Thành phần câu CQL | Ví dụ | Có thể thay bằng bind marker `?`? |
+| CQL Element | Example | Can a Bind Marker `?` Replace It? |
 |---|---|---|
-| Giá trị partition key | UUID của `customer_id` | **Có** |
-| Giá trị bucket | Ngày của `bucket_month` | **Có** |
-| Giá trị so sánh | `state = ?`, `placed_at >= ?` | **Có** |
-| Giá trị ghi | `SET total_minor = ?` | **Có** |
-| Một số giá trị giới hạn | `LIMIT ?` khi driver/CQL hỗ trợ | **Có** |
-| Tên bảng | `orders_by_customer_month` | **Không** |
-| Tên keyspace | `shop_prod` | **Không** |
-| Tên cột | `customer_id`, `state` | **Không** |
-| Danh sách cột SELECT | `order_id, state` | **Không** |
-| Cột sắp xếp | `ORDER BY placed_at` | **Không** |
-| Từ khóa và đoạn CQL | `DESC`, `ALLOW FILTERING` | **Không** |
+| Partition key value | UUID for `customer_id` | **Yes** |
+| Bucket value | Date for `bucket_month` | **Yes** |
+| Comparison value | `state = ?`, `placed_at >= ?` | **Yes** |
+| Write value | `SET total_minor = ?` | **Yes** |
+| Some limit values | `LIMIT ?` when driver/CQL supports it | **Yes** |
+| Table name | `orders_by_customer_month` | **No** |
+| Keyspace name | `shop_prod` | **No** |
+| Column name | `customer_id`, `state` | **No** |
+| `SELECT` column list | `order_id, state` | **No** |
+| Sort column | `ORDER BY placed_at` | **No** |
+| Keywords and CQL clauses | `DESC`, `ALLOW FILTERING` | **No** |
 
-Hai ví dụ không hợp lệ:
+Two invalid examples:
 
 ```sql
--- Không thể bind một tên bảng.
+-- Cannot bind a table name.
 SELECT * FROM ? WHERE customer_id = ?;
 
--- Không thể bind một tên cột để ORDER BY.
+-- Cannot bind a column name for ORDER BY.
 SELECT * FROM orders_by_customer_month
 WHERE customer_id = ? AND bucket_month = ?
 ORDER BY ? DESC;
 ```
 
-Khi gọi `session.prepare(...)`, Cassandra parse một **cấu trúc CQL đã xác định**. Bind marker biểu diễn một giá trị có kiểu CQL ở các vị trí hỗ trợ; nó không được parse lại thành bảng, tên cột hoặc keyword. Vì vậy, dùng prepared statement cho UUID nhưng nối tên bảng từ HTTP request vẫn là một **đường đưa input không tin cậy vào cấu trúc CQL**.
+When `session.prepare(...)` runs, Cassandra parses a **fixed CQL structure**. A bind marker represents a CQL-typed value in supported positions; it is never reparsed into a table, column name, or keyword. Therefore, binding UUIDs in a prepared statement while concatenating an HTTP-supplied table name still **injects untrusted input directly into CQL syntax**.
 
-### Vì sao regex không đủ?
+### Why Regex Alone Is Not Enough
 
-Kiểm tra identifier chỉ chứa chữ, số và dấu gạch dưới có thể giúp tránh lỗi ký tự, nhưng **không xác định quyền hoặc phạm vi bảng**. Ví dụ một tên bảng có cú pháp hoàn toàn hợp lệ vẫn có thể là bảng chứa dữ liệu hệ thống, bảng archive nhạy cảm hoặc bảng của tenant khác. Cần allowlist theo **ngữ nghĩa nghiệp vụ**, không chỉ lọc ký tự.
+Validating that an identifier contains only letters, digits, and underscores prevents special characters, yet **does not verify permissions or table scope**. A syntactically valid identifier could still name a system table, a sensitive archive table, or another tenant's table. Enforce a **domain-level allowlist**, not just character filtering.
 
-## 3. Một schema mẫu để thấy các lựa chọn an toàn
+## 3. Sample Schema Illustrating Safe Choices
 
-Giả sử API có thể đọc đơn hàng từ hai nguồn:
+Suppose an API can read orders from two sources:
 
-- **CURRENT**: bảng đang hoạt động `orders_by_customer_month`.
-- **ARCHIVE**: bảng lưu trữ `archived_orders_by_customer_month`.
+- **CURRENT**: the active table `orders_by_customer_month`.
+- **ARCHIVE**: the archive table `archived_orders_by_customer_month`.
 
-Cả hai có cùng cấu trúc để trả danh sách theo khách hàng và tháng:
+Both share the same structure for listing orders by customer and month:
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -108,7 +108,7 @@ CREATE TABLE archived_orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ```
 
-Trong cả hai bảng, `(customer_id, bucket_month)` là **composite partition key**; `placed_at` và `order_id` là clustering columns. Với câu hỏi “20 đơn gần nhất của khách X trong tháng M”, truy vấn cung cấp **đủ hai thành phần partition key** rồi dựa vào clustering order để lấy kết quả mới nhất trước.
+In both tables, `(customer_id, bucket_month)` is the **composite partition key**, and `placed_at` and `order_id` are clustering columns. For "the 20 newest orders for customer X in month M," the query provides **both partition key components** and relies on clustering order to return newest rows first.
 
 ```sql
 SELECT order_id, placed_at, state, total_minor
@@ -119,48 +119,48 @@ ORDER BY placed_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-Tách bảng current/archive chỉ là thiết kế minh họa. Trong hệ thống thật, cần quyết định cách chuyển dữ liệu, tính nhất quán giữa bảng, retention, quyền truy cập và chi phí schema. Không mặc nhiên khuyến nghị tạo bảng mới cho mỗi tenant hoặc mỗi yêu cầu API.
+Separating current/archive tables is an illustrative design. In real systems, decide how data moves, how cross-table consistency works, retention, permissions, and schema overhead. Never default to creating a new table per tenant or per API request.
 
-## 4. Những cách ghép CQL không an toàn
+## 4. Unsafe Ways of Assembling CQL
 
-Ví dụ sai:
+Wrong example:
 
 ```java
-// KHÔNG dùng với input trực tiếp từ request.
+// DO NOT use with direct request input.
 String cql =
     "SELECT order_id, placed_at, state, total_minor " +
     "FROM " + tableFromRequest + " " +
     "WHERE customer_id = ? AND bucket_month = ?";
 ```
 
-Ngay cả khi `customerId` và `bucketMonth` được bind, biến `tableFromRequest` đã trở thành một phần **cú pháp** của statement.
+Even though `customerId` and `bucketMonth` are bound, `tableFromRequest` has become part of the statement's **syntax**.
 
-Sai tương tự với tên cột:
+Same mistake with a column name:
 
 ```java
-// requestedColumn chưa được kiểm soát.
+// requestedColumn is unvalidated.
 String cql =
     "SELECT " + requestedColumn + " " +
     "FROM orders_by_customer_month " +
     "WHERE customer_id = ? AND bucket_month = ?";
 ```
 
-Các vấn đề:
+Consequences:
 
-1. Client có thể chọn một bảng/cột ngoài phạm vi nghiệp vụ dự kiến.
-2. Chuỗi không hợp lệ có thể làm truy vấn parse lỗi.
-3. Việc ghép cú pháp mở ra khả năng CQL injection tùy cách xây statement.
-4. Nhiều mẫu CQL không giới hạn làm tăng prepared statement cache và khó giám sát.
-5. Một column hợp lệ cho SELECT **chưa chắc** hợp lệ trong ORDER BY.
-6. Các cột khác kiểu CQL có thể phá vỡ một `RowMapper` duy nhất.
+1. Callers can pick tables/columns outside the intended business scope.
+2. Malformed strings cause query parse errors.
+3. Syntax concatenation opens CQL injection depending on how statements are constructed.
+4. Unbounded CQL shapes bloat the prepared-statement cache and complicate monitoring.
+5. A column valid in `SELECT` is **not necessarily** valid in `ORDER BY`.
+6. Columns of differing CQL types can break a single shared `RowMapper`.
 
-**Không giải quyết bằng cách quote hoặc escape chung chung toàn bộ input.** Identifier được phép phải là một giá trị đã được code phê duyệt, đồng thời còn chịu kiểm tra quyền.
+**Do not try to solve this by quoting or generically escaping arbitrary input.** Allowed identifiers must come from values approved in code and also pass authorization checks.
 
-## 5. Cách ưu tiên: nhiều @Query cố định, service chọn repository
+## 5. Preferred Approach: Multiple Fixed `@Query` Methods Selected by a Service
 
-Với một số ít bảng, việc khai báo từng repository và CQL cố định thường đơn giản nhất.
+For a small set of tables, declaring separate repositories and fixed CQL is usually the cleanest option.
 
-Repository cho current:
+Repository for current orders:
 
 ```java
 import java.time.LocalDate;
@@ -179,7 +179,7 @@ public interface CurrentOrderRepository
 }
 ```
 
-Repository cho archive:
+Repository for archived orders:
 
 ```java
 import java.time.LocalDate;
@@ -198,9 +198,9 @@ public interface ArchivedOrderRepository
 }
 ```
 
-Hai kiểu `CurrentOrder` và `ArchivedOrder` được giả định có `@Table` mapping đến bảng tương ứng. `CustomerMonthOrderKey` là key class phản ánh cả partition và clustering components; các lớp này cần được định nghĩa đúng trong ứng dụng thật.
+`CurrentOrder` and `ArchivedOrder` are assumed to carry `@Table` mappings for their respective tables, and `CustomerMonthOrderKey` models the partition and clustering keys; define those classes fully in a real application.
 
-Định nghĩa enum lựa chọn:
+Define a selection enum:
 
 ```java
 public enum OrderDataset {
@@ -209,7 +209,7 @@ public enum OrderDataset {
 }
 ```
 
-Service điều phối:
+Orchestrating service:
 
 ```java
 import java.time.LocalDate;
@@ -247,13 +247,13 @@ public class OrderReadService {
 }
 ```
 
-`OrderSummary` cùng các factory `fromCurrent`/`fromArchive` là DTO conversion do ứng dụng triển khai, không phải method tự động của Spring Data. Với Java 17+, cú pháp `switch` expression và `Stream.toList()` phù hợp; cần kiểm tra source level của dự án.
+`OrderSummary` and factories `fromCurrent`/`fromArchive` are application-level DTO conversions, not automatic Spring Data methods. With Java 17+, `switch` expressions and `Stream.toList()` work cleanly; check your project's Java source level.
 
-**Điểm mạnh:** không có chỗ nào biến input người dùng thành tên bảng. Code chỉ định rõ câu truy vấn và entity mapping của từng bảng. Khi thêm bảng mới, cần một thay đổi code được kiểm soát và test.
+**Key strength:** user input never becomes a table name anywhere. Code explicitly declares each table's query and entity mapping. Adding a new table requires a reviewed, tested code change.
 
-## 6. Parse request thành enum, không thành tên bảng
+## 6. Parse Requests into an Enum, Never into a Table Name
 
-Giả sử API nhận `source=current` hoặc `source=archive`. Hãy chuyển chuỗi sang **enum hữu hạn**, rồi chuyển enum sang hành động phù hợp:
+Suppose the API accepts `source=current` or `source=archive`. Parse the string into a **finite enum**, then dispatch from the enum:
 
 ```java
 import java.util.Locale;
@@ -272,21 +272,21 @@ public static OrderDataset parseDataset(String input) {
 }
 ```
 
-Các giá trị khác đều bị từ chối. Không sử dụng lại `input` nguyên văn trong câu CQL sau khi parse. Có thể so khớp hoa/thường chính xác nếu đó là hợp đồng API, nhưng phải giữ **tập tên được chấp nhận hữu hạn**.
+Any other value is rejected. Never reuse the raw `input` string in CQL after parsing. You may require exact casing if the API contract demands it, but always preserve a **finite set of accepted values**.
 
-| Lớp kiểm soát | Tác dụng |
+| Control Layer | Purpose |
 |---|---|
-| Parse enum/allowlist | Không cho input tạo identifier hay query pattern tùy ý |
-| Authorization theo role | Quyết định ai được phép chọn CURRENT/ARCHIVE |
-| Kiểm tra tenant/customer | Đảm bảo partition key thuộc phạm vi dữ liệu người dùng có quyền |
-| Quyền Cassandra account | Hạn chế quyền CQL của tài khoản service, giảm hậu quả lỗi |
-| Query-driven design | Đảm bảo query không scan rộng dù tên bảng hợp lệ |
+| Enum/allowlist parsing | Stops input from fabricating arbitrary identifiers or query patterns |
+| Role-based authorization | Decides who is allowed to query `CURRENT` vs. `ARCHIVE` |
+| Tenant/customer check | Ensures the partition key falls within data the caller owns |
+| Cassandra account permissions | Restricts service role CQL privileges to limit blast radius |
+| Query-driven design | Ensures queries never scan broadly even with valid table names |
 
-**Allowlist không phải authorization.** Một người dùng chỉ được phép đọc current vẫn phải bị từ chối khi yêu cầu archive, dù archive có trong enum.
+**An allowlist is not authorization.** A user authorized only for `CURRENT` must still be denied `ARCHIVE`, even though `ARCHIVE` is a valid enum constant.
 
-## 7. Nếu muốn dùng chung một DAO: chọn CQL constants qua CqlOperations
+## 7. Sharing One DAO: Selecting CQL Constants via `CqlOperations`
 
-Một DAO có thể giữ hai câu CQL cố định và chọn tại runtime. Khi đó dùng `CqlOperations`/`CqlTemplate` để bind tham số và trả DTO qua `RowMapper`.
+One DAO can hold two fixed CQL constants and select between them at runtime, using `CqlOperations`/`CqlTemplate` to bind parameters and map rows to DTOs.
 
 ```java
 import java.time.Instant;
@@ -357,15 +357,15 @@ public class SafeOrderCqlDao {
 }
 ```
 
-Đoạn mã minh họa overload `CqlOperations.query(String, RowMapper<T>, Object... args)` ở các dòng Spring Data Cassandra hỗ trợ; cần đối chiếu chữ ký với dependency thực tế. Hai kiểu `public` nằm ở các tệp Java riêng. Spring Data Cassandra tự thực hiện CQL binding qua infrastructure; phần mapper chủ động chuyển các cột thành DTO.
+This snippet illustrates the `CqlOperations.query(String, RowMapper<T>, Object... args)` overload in supporting Spring Data Cassandra versions; verify exact signatures against your dependencies. Both `public` types belong in separate Java files. Spring Data Cassandra handles parameter binding while the mapper converts columns into the DTO.
 
-**Điểm an toàn nằm ở** `statement`: nó chỉ nhận `CURRENT_CQL` hoặc `ARCHIVE_CQL`, không bao giờ nhận chuỗi tạo từ tên bảng do client gửi. Các giá trị `UUID`, `LocalDate`, `int` được bind bằng cơ chế của driver.
+**Safety guarantee:** `statement` can only ever be `CURRENT_CQL` or `ARCHIVE_CQL`—never a string built from a client-supplied table name. `UUID`, `LocalDate`, and `int` values are bound through the driver.
 
-**Điểm vận hành:** số mẫu CQL hữu hạn giúp tái sử dụng prepared statement và đo latency theo query pattern. Nếu hệ thống sinh hàng nghìn tên bảng từ input, cần xem lại mô hình schema và cách phân vùng dữ liệu, thay vì mở rộng allowlist vô hạn.
+**Operational benefit:** a finite set of CQL shapes lets the driver reuse prepared statements and lets you track latency per query pattern. If a system tries to generate thousands of table names from inputs, revisit the schema and partitioning strategy instead of growing an allowlist indefinitely.
 
-## 8. Danh sách cho phép cột: phân biệt projection và data type
+## 8. Column Allowlists: Separating Projections from Data Types
 
-Khi một API chỉ cần chọn một số cột đọc, có thể định nghĩa enum chứa **identifier constant được lập trình viên duyệt**:
+When an API lets callers pick one of a few readable columns, define an enum holding **developer-approved identifier constants**:
 
 ```java
 public enum OrderColumn {
@@ -384,7 +384,7 @@ public enum OrderColumn {
 }
 ```
 
-Một phương thức dựng câu CQL từ enum:
+A method building CQL from the enum:
 
 ```java
 public String selectColumn(OrderColumn column) {
@@ -398,18 +398,18 @@ public String selectColumn(OrderColumn column) {
 }
 ```
 
-Nối chuỗi ở đây chỉ được chấp nhận vì `column.cqlName()` **không bắt nguồn trực tiếp từ input chưa tin cậy** mà từ một tập literal cố định trong code. Nhưng cần lưu ý:
+Concatenation here is acceptable solely because `column.cqlName()` **never comes from untrusted input**, only from a fixed set of code literals. Still keep in mind:
 
-- `state text` tương ứng Java `String`; `total_minor bigint` tương ứng `Long`. Không dùng một `row.getString(...)` cho mọi lựa chọn.
-- Tên cột cho phép ở `SELECT` chưa chắc là cột được phép tiết lộ cho mọi vai trò.
-- Các mẫu query được phép nên được test với schema thực tế, đặc biệt khi dùng identifier có quote.
-- Với ít lựa chọn, **hai câu SELECT cố định và hai mapper riêng** thường rõ ràng hơn một framework chọn cột động.
+- `state text` maps to Java `String`; `total_minor bigint` maps to `Long`. Never assume one `row.getString(...)` works for every column.
+- A column allowed in `SELECT` is not necessarily allowed to be exposed to every caller role.
+- Test all allowed query shapes against the real schema, especially if using quoted identifiers.
+- When choices are few, **two fixed `SELECT` queries and two dedicated mappers** are usually clearer than a dynamic column-selection framework.
 
-Allowlist cho projection không nên tự động được tái sử dụng làm allowlist cho `ORDER BY`, `GROUP BY` hoặc mutation: **mỗi ngữ cảnh CQL có quy tắc riêng**.
+A projection allowlist must never be reused blindly as an allowlist for `ORDER BY`, `GROUP BY`, or mutations: **each CQL clause has its own rules**.
 
-## 9. ORDER BY: chỉ cho phép tổ hợp clustering hợp lệ
+## 9. `ORDER BY`: Allow Only Valid Clustering Combinations
 
-Với bảng có clustering order `placed_at DESC, order_id DESC`, hai kiểu sắp xếp hợp lệ thường là chiều mặc định và chiều đảo tổng thể:
+For a table with clustering order `placed_at DESC, order_id DESC`, the two valid orderings are typically the natural order and its full inverse:
 
 ```java
 public enum OrderSort {
@@ -428,7 +428,7 @@ public enum OrderSort {
 }
 ```
 
-Dựng từ enum:
+Building from the enum:
 
 ```java
 public String recentQuery(OrderSort sort) {
@@ -443,9 +443,9 @@ public String recentQuery(OrderSort sort) {
 }
 ```
 
-Đây là ví dụ **allowlist toàn bộ mệnh đề ORDER BY**, không chỉ tên cột. Không tự ghép `sortColumn` và `sortDirection` từ hai chuỗi tùy ý rồi cho phép mọi tổ hợp.
+This is an example of **allowlisting the entire `ORDER BY` clause**, not just a column name. Never concatenate an arbitrary `sortColumn` and `sortDirection` from two strings allowing every combination.
 
-Ví dụ sai về mặt mô hình CQL dù tên cột `state` hợp lệ để đọc:
+Example that violates CQL modeling even though `state` is valid to read:
 
 ```sql
 SELECT *
@@ -455,13 +455,13 @@ WHERE customer_id = ?
 ORDER BY state ASC;
 ```
 
-`state` là cột thường, không phải clustering key. Cassandra không sắp xếp arbitrary columns theo cách SQL quan hệ làm trên một tập kết quả. Muốn sắp theo tổng tiền hoặc trạng thái, cần thiết kế bảng theo truy vấn hoặc dùng hệ thống phân tích/tìm kiếm phù hợp.
+`state` is a regular column, not a clustering key. Cassandra does not sort arbitrary columns over a result set the way relational SQL does. To sort by total amount or status, model a dedicated table for that query or use a suitable search/analytics engine.
 
-Với clustering nhiều cột và chiều ASC/DESC hỗn hợp, chỉ cho phép những thứ tự mà Cassandra và schema thực tế chấp nhận. **Allowlist tên cột không làm thay đổi ràng buộc của storage engine.**
+With multi-column clustering and mixed `ASC`/`DESC` directions, allow only the exact orderings accepted by Cassandra and your schema. **A column-name allowlist never relaxes storage-engine constraints.**
 
-## 10. PreparedStatement: chuẩn bị sẵn những biến thể được phép
+## 10. `PreparedStatement`: Pre-Preparing Permitted Variants
 
-Nếu ứng dụng cần đường đọc nhanh, Java Driver có thể prepare từng câu CQL cụ thể rồi bind giá trị khác nhau mỗi request.
+When the application needs a fast read path, Java Driver can prepare each approved CQL variant once and bind arguments per request.
 
 ```java
 import java.time.LocalDate;
@@ -511,64 +511,64 @@ public final class PreparedOrderReader {
 }
 ```
 
-**Chỉ có hai PreparedStatement đã xác định trong code**. Giá trị `customerId`, `month`, `limit` được bind; tên bảng, cột và thứ tự không thay đổi tùy input. Trong Spring Boot, nên inject `CqlSession` được quản lý thay vì tạo session mới cho mỗi request. Lựa chọn statement options như consistency, page size hoặc timeout không thay thế kiểm tra quyền hay partition key.
+**Only two fixed `PreparedStatement`s exist in code.** `customerId`, `month`, and `limit` are bound safely; table names, columns, and sort directions never vary with raw input. In Spring Boot, inject the managed `CqlSession` rather than creating a new session per request. Statement options like consistency, page size, or timeout never replace authorization or partition-key validation.
 
-## 11. Cách xử lý multi-tenant và keyspace động
+## 11. Handling Multi-Tenancy and Dynamic Keyspaces
 
-Một hệ thống nhiều tenant đôi khi có schema kiểu:
+A multi-tenant system sometimes uses schemas like:
 
 ```text
 tenant_a.orders_by_customer_month
 tenant_b.orders_by_customer_month
 ```
 
-Ở đây `tenant_a` và `tenant_b` là keyspace. Keyspace cũng là **identifier**, không thể thay bằng một bind marker.
+Here, `tenant_a` and `tenant_b` are keyspaces. A keyspace is also an **identifier** and cannot be replaced with a bind marker.
 
-Không làm như sau:
+Never do this:
 
 ```java
-// KHÔNG làm: tenant keyspace do client tự khai.
+// DO NOT do this: tenant keyspace supplied by client.
 String cql = "SELECT * FROM " + requestTenant +
              ".orders_by_customer_month " +
              "WHERE customer_id = ?";
 ```
 
-Ngay cả khi tên keyspace thuộc một allowlist hợp lệ, người dùng tenant A không được chọn tenant B. Quy trình đúng về nguyên tắc:
+Even if a keyspace name is in a valid allowlist, a user from `tenant_a` must never be allowed to pick `tenant_b`. The principled flow is:
 
-1. **Xác thực** actor từ token/session đáng tin cậy.
-2. Xác định **tenant được cấp quyền** phía server, không tin một giá trị tùy ý trong request.
-3. Kiểm tra quyền truy cập bảng/dataset current, archive hoặc cột nhạy cảm.
-4. Chọn một cấu hình keyspace/session/query đã được ứng dụng quản lý; không nối chuỗi tenant thô.
-5. Bind `customer_id`, `bucket_month` và dữ liệu nghiệp vụ.
-6. Dùng quyền Cassandra account theo nguyên tắc **least privilege** khi khả thi.
-7. Log audit theo query type, actor, tenant mà không làm lộ nội dung nhạy cảm.
+1. **Authenticate** the actor from a trusted token/session.
+2. Determine the **authorized tenant** server-side rather than trusting an arbitrary request field.
+3. Check authorization for the target table/dataset (current vs. archive) and sensitive columns.
+4. Select an application-managed keyspace/session/query configuration without concatenating raw tenant strings.
+5. Bind `customer_id`, `bucket_month`, and business values.
+6. Apply **least-privilege** Cassandra account permissions where feasible.
+7. Emit audit logs recording query type, actor, and tenant without exposing sensitive payloads.
 
-Nếu ứng dụng phân vùng theo `tenant_id` thay vì tách keyspace, phải bảo đảm tenant ID từ ngữ cảnh xác thực được đưa vào partition key và không để client tự đổi tenant khác. Khả năng chịu lỗi, RF và tính nhất quán của Cassandra **không thay thế kiểm soát truy cập dữ liệu**.
+If the application partitions by `tenant_id` instead of separate keyspaces, ensure the authenticated tenant ID is placed directly in the partition key and cannot be overridden by clients. Cassandra's fault tolerance, RF, and consistency **do not replace data access control**.
 
-## 12. Quoted identifiers và escaping không thay thế allowlist
+## 12. Quoted Identifiers and Escaping Do Not Replace Allowlists
 
-Cassandra phân biệt identifier không quote và quoted identifier. Ví dụ:
+Cassandra distinguishes unquoted identifiers from quoted identifiers. For example:
 
 ```sql
--- Tên thông thường, phù hợp naming convention lowercase.
+-- Standard names, following lowercase naming convention.
 SELECT state FROM orders_by_customer_month;
 
--- Tên được quote cần khớp chính xác schema đã tạo.
+-- Quoted identifiers must match the created schema case exactly.
 SELECT "DisplayName" FROM "CaseSensitiveTable";
 ```
 
-Bọc dấu nháy kép không làm một bảng tùy ý thành bảng được cấp phép. Quoting sai còn có thể khiến query không parse được hoặc trỏ đến tên phân biệt hoa/thường khác. Tốt nhất:
+Wrapping an arbitrary table name in double quotes does not make it authorized. Improper quoting can also break parsing or target a different case-sensitive name. Best practices:
 
-- Dùng tên bảng/cột chữ thường, dấu gạch dưới và naming convention ổn định.
-- Nếu cần quoted identifier, giữ nguyên spelling và quote trong **CQL constant đã review**.
-- Không dùng một hàm escape cho string value làm hàm escape identifier.
-- Không coi kiểm tra “ký tự hợp lệ” là bằng chứng người dùng có quyền đọc.
+- Stick to lowercase table/column names with underscores and a consistent naming convention.
+- If a quoted identifier is unavoidable, keep exact spelling and quotes inside **reviewed CQL constants**.
+- Never use a string-value escaping function as an identifier escaping mechanism.
+- Never treat "valid identifier characters" as proof that the user is authorized to read that object.
 
-CQL identifier và bind literal là hai loại thành phần khác nhau; không nên cố mô phỏng một thứ bằng cách xử lý string của thứ còn lại.
+CQL identifiers and bound literals are fundamentally different syntax elements; never try to emulate one by string-manipulating the other.
 
-## 13. Allowlist phải đi cùng query-driven design
+## 13. Allowlists Must Accompany Query-Driven Design
 
-Một câu truy vấn có thể dùng bảng/cột hợp lệ nhưng vẫn không có access path tốt:
+A query can reference approved tables and columns and still lack an efficient access path:
 
 ```sql
 SELECT *
@@ -577,40 +577,40 @@ WHERE state = 'PAID'
 ALLOW FILTERING;
 ```
 
-Nếu chỉ lọc theo `state`, bảng phân vùng bằng `customer_id + bucket_month` không cho Cassandra một partition cụ thể. Query có thể quét/lọc dữ liệu rộng, và `LIMIT 20` không đồng nghĩa chỉ đọc 20 hàng trên đĩa. Một allowlist tốt phải duyệt cả **tính hợp lệ và chi phí CQL**.
+Filtering solely by `state` on a table partitioned by `(customer_id, bucket_month)` gives Cassandra no target partition. The query can scan broadly, and `LIMIT 20` does not mean only 20 rows are read from disk. A solid allowlist must vet **both validity and CQL cost**.
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 |---|---|
-| Có đủ partition key chưa? | Đọc một partition xác định hay fan-out? |
-| Clustering prefix có phù hợp chưa? | Điều kiện range/sort có được schema hỗ trợ? |
-| Có cần một bảng đọc khác không? | Tránh `ALLOW FILTERING` cho đường đọc chính |
-| Kích thước partition ra sao? | Tránh hot/wide partition |
-| Có bao nhiêu dataset và query pattern? | Tránh prepared cache/schema tăng vô hạn |
-| Có cần paging? | Tránh materialize mọi hàng vào một `List` |
-| Consistency và RF đúng không? | Đảm bảo mức phục vụ mong muốn |
-| Tombstone/TTL có nhiều không? | `LIMIT` nhỏ chưa chắc giúp giảm chi phí |
+| Is the full partition key provided? | Reads one target partition vs. fan-out? |
+| Does it follow the clustering prefix? | Are range/sort conditions schema-supported? |
+| Is a separate read table needed? | Avoid `ALLOW FILTERING` on primary read paths |
+| What are partition sizes? | Avoid hot/wide partitions |
+| How many datasets and query patterns exist? | Prevent unbounded prepared-statement cache/schema growth |
+| Is paging needed? | Avoid materializing huge sets into one `List` |
+| Are consistency and RF aligned? | Meet desired availability/consistency SLAs |
+| Are tombstones/TTLs heavy? | A small `LIMIT` does not guarantee low scan cost |
 
-Nếu nghiệp vụ cần toàn bộ đơn ở trạng thái PAID trên toàn hệ thống, hãy thiết kế projection theo trạng thái + bucket + shard hoặc sử dụng hệ thống tìm kiếm/analytics phù hợp. Việc thêm `state` vào allowlist SELECT **không** biến `WHERE state = ?` thành query hiệu quả.
+If the business needs all `PAID` orders system-wide, design a read projection keyed by status + bucket + shard, or use an appropriate search/analytics store. Adding `state` to a `SELECT` allowlist **does not** make `WHERE state = ?` efficient.
 
-## 14. LIMIT, paging và các tùy chọn khác
+## 14. `LIMIT`, Paging, and Other Options
 
-Khi người dùng chọn source/sort, họ thường cũng muốn chọn giới hạn kết quả. Cần phân biệt:
+When callers choose a dataset or sort order, they often want to choose a result limit too. Distinguish carefully:
 
-| Cơ chế | Ý nghĩa |
+| Mechanism | Meaning |
 |---|---|
-| `LIMIT n` | Giới hạn **tổng số hàng trả về** từ câu SELECT |
-| `PER PARTITION LIMIT n` | Giới hạn số hàng **trong từng partition** nếu CQL hỗ trợ |
-| `QueryOptions.pageSize(n)` | Kích thước trang **fetch** của driver |
-| `Pageable` và `Slice` | API phân trang Spring Data theo cơ chế Cassandra |
-| Driver paging state | Token opaque để tiếp tục cùng query và ngữ cảnh |
+| `LIMIT n` | Caps **total rows returned** by the `SELECT` |
+| `PER PARTITION LIMIT n` | Caps rows **per partition** when supported by CQL |
+| `QueryOptions.pageSize(n)` | Driver fetch **page size** |
+| `Pageable` and `Slice` | Spring Data paging API following Cassandra mechanics |
+| Driver paging state | Opaque cursor token to resume the same query and context |
 
-Giới hạn `1..100` trong DAO chỉ là ví dụ chính sách API. Một số CQL version cho phép bind marker cho LIMIT; nếu dùng phiên bản không hỗ trợ hoặc cú pháp đặc thù, cần kiểm tra driver/server thay vì nối input không kiểm soát. Không thiết kế API “trang thứ 1000” bằng cách giả định Cassandra có OFFSET rẻ như SQL.
+The `1..100` cap in the DAO is simply an API policy example. Some CQL versions allow bind markers on `LIMIT`; if running a version or syntax variant that does not, verify with your driver/server rather than concatenating unchecked input. Never build a "jump to page 1000" API assuming Cassandra has cheap SQL `OFFSET`.
 
-`QueryOptions`, consistency và routing metadata tác động **thực thi**, không tạo ra một identifier an toàn hay sửa câu query thiếu partition key. Một query được định tuyến token-aware vẫn có thể vi phạm quyền nghiệp vụ nếu chọn sai dataset.
+`QueryOptions`, consistency, and routing metadata tune **execution**—they do not sanitize identifiers or fix missing partition keys. Even a token-aware routed query still violates security if it selects an unauthorized dataset.
 
-## 15. Kiểm thử đầu vào lạ, quyền truy cập và cấu trúc query
+## 15. Testing Unexpected Inputs, Authorization, and Query Structure
 
-Một unit test đơn giản cho parser:
+A simple unit test for the parser:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -637,28 +637,28 @@ class OrderDatasetParserTest {
 }
 ```
 
-Khung test giả định `parseDataset` được định nghĩa trong lớp parser thực tế; khi copy cần import hoặc gọi qua lớp ấy. Các test tích hợp cần Cassandra test, entity/repository và môi trường seed phù hợp.
+This test assumes `parseDataset` lives in the actual parser class; import or reference that class when adapting. Integration tests require a test Cassandra instance, entities/repositories, and proper fixtures.
 
-Các ca phải có:
+Required test cases:
 
-| Ca | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| CURRENT với đúng khách/tháng | Chỉ truy cập bảng current và partition yêu cầu |
-| ARCHIVE khi role có quyền | Được phép truy cập bảng archive |
-| ARCHIVE khi role không có quyền | Bị từ chối **dù enum hợp lệ** |
-| Dataset lạ | Bị từ chối **trước khi tạo CQL** |
-| Column hoặc sort lạ | Không được truyền nguyên văn vào câu query |
-| Truy vấn thiếu `bucket_month` | Không thay bằng scan hay `ALLOW FILTERING` |
-| `limit` âm, bằng 0, quá cao | Bị từ chối theo hợp đồng |
-| Sort NEWEST / OLDEST | Trả hàng theo clustering order/đảo chiều |
-| Query đọc cột khác kiểu | Mapper xử lý đúng `text` và `bigint` |
-| Đổi schema/keyspace | Các mẫu query, quyền và converter được kiểm tra lại |
+| `CURRENT` with valid customer/month | Hits only the current table and target partition |
+| `ARCHIVE` with authorized role | Permitted to read archive table |
+| `ARCHIVE` without authorized role | Rejected **even though the enum value is valid** |
+| Unrecognized dataset | Rejected **before constructing CQL** |
+| Unrecognized column or sort | Never passed verbatim into query strings |
+| Query missing `bucket_month` | Never replaced with a scan or `ALLOW FILTERING` |
+| Negative, zero, or oversized `limit` | Rejected per contract |
+| `NEWEST` / `OLDEST` sort | Returns rows in clustering order / reversed order |
+| Query reading columns of differing types | Mapper handles `text` and `bigint` cleanly |
+| Schema/keyspace change | All query templates, permissions, and converters re-tested |
 
-Test nên kiểm tra **CQL pattern được chọn**, bind values và quyền, không chỉ so sánh một vài object Java sau khi đọc. Nếu cần tracing, chỉ bật có chọn lọc trong lab hoặc một tập nhỏ yêu cầu để tránh overhead và rủi ro lộ dữ liệu.
+Tests should verify **selected CQL patterns**, bound values, and authorization—not just compare a couple of mapped Java objects. If enabling tracing, do so selectively in labs or tiny diagnostic slices to avoid overhead and data exposure.
 
-## 16. Giám sát và giới hạn chi phí khi mở rộng
+## 16. Monitoring and Cost Control at Scale
 
-Một hệ thống dùng allowlist tốt có **số lượng mẫu query hữu hạn**, giúp lập dashboard theo mã truy vấn:
+A well-designed allowlist system has a **bounded number of query shapes**, making query-level dashboards straightforward:
 
 ```text
 query_type=ORDERS_BY_CUSTOMER_MONTH
@@ -669,57 +669,57 @@ page_size=50
 result_rows=20
 ```
 
-Các giá trị trên chỉ là ví dụ, không phải kết quả đo thật. Nên theo dõi:
+These values are illustrative only, not real measurements. Monitor:
 
-1. Số query pattern được prepare và tái sử dụng.
-2. Latency p50/p95/p99 theo dataset và loại query.
-3. Timeout/retry, số replica còn hoạt động và CL.
-4. Số partition được truy vấn, fan-out và concurrency.
-5. Dung lượng row, page size và số trang fetch.
-6. Hot partition, tombstone, compaction và disk I/O.
-7. Số lần reject input lạ và thất bại authorization.
+1. Count of prepared and reused query patterns.
+2. p50/p95/p99 latency broken down by dataset and query type.
+3. Timeouts/retries, live replica counts, and CL.
+4. Partitions touched, fan-out, and concurrency.
+5. Row payload size, page size, and pages fetched.
+6. Hot partitions, tombstones, compaction, and disk I/O.
+7. Rejected unknown-input counts and authorization failures.
 
-Không log toàn bộ CQL cùng dữ liệu nhạy cảm chỉ để debug allowlist. Truy vấn có thể được phép về identifier nhưng vẫn tạo tải quá lớn nếu partition key hoặc giới hạn concurrency không phù hợp.
+Never log full CQL with sensitive data just to debug allowlists. Even an allowlisted identifier query can overload the cluster if partition keys or concurrency limits are missing.
 
-## 17. Những sai lầm phổ biến
+## 17. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Practice |
 |---|---|---|
-| `FROM ` + input thô | Identifier bị client điều khiển | Enum → query constant |
-| `ORDER BY ` + field thô | Injection hoặc sort không hợp lệ | Allowlist toàn bộ sort clause |
-| Dùng `?` cho tên bảng | CQL không hỗ trợ bind identifier | Chọn một câu query đã định nghĩa |
-| Chỉ kiểm tra regex | Tên hợp lệ vẫn có thể trái phép | Semantic allowlist và quyền |
-| Dùng chung role cho mọi dataset | Có thể lộ archive/tenant | Authorization trước khi chọn query |
-| Cho phép mọi cột SELECT trong ORDER BY | Cassandra không sort tùy ý | Allowlist riêng theo clustering key |
-| Dùng một RowMapper cho mọi kiểu cột | Lỗi conversion hoặc kết quả sai | Mapper theo projection |
-| `LIMIT 10` để sửa query scan | Chi phí đọc vẫn có thể lớn | Thiết kế bảng theo truy vấn |
-| Prepare theo chuỗi bảng tự do | Nhiều statement pattern, cache pressure | Giới hạn mẫu CQL |
-| Tenant keyspace từ request | Truy cập chéo tenant | Server-side tenant resolution |
-| Chỉ test input hợp lệ | Bỏ sót lỗi bảo mật/vận hành | Negative tests và integration tests |
+| `FROM ` + raw input | Client controls table identifier | Enum → query constant |
+| `ORDER BY ` + raw field | Injection or invalid sort | Allowlist complete sort clauses |
+| Using `?` for table names | CQL cannot bind identifiers | Select from predeclared queries |
+| Relying on regex alone | Valid syntax may still be unauthorized | Semantic allowlist + authorization |
+| One shared role for every dataset | Risks exposing archive/tenant data | Authorize before picking query |
+| Allowing every `SELECT` column in `ORDER BY` | Cassandra does not sort arbitrarily | Separate allowlist matching clustering keys |
+| Reusing one `RowMapper` across differing column types | Conversion errors or wrong values | Dedicated mapper per projection |
+| Adding `LIMIT 10` to fix a scanning query | Read cost can still be huge | Design tables for the query |
+| Preparing arbitrary dynamic table strings | Statement explosion and cache pressure | Keep CQL patterns finite |
+| Taking tenant keyspace straight from request | Cross-tenant data leak | Resolve tenant server-side |
+| Testing only valid inputs | Misses security and operational bugs | Write negative and integration tests |
 
-## 18. Checklist khi mở một lựa chọn bảng/cột mới
+## 18. Checklist When Exposing a New Table or Column Choice
 
-1. Input nào đến từ client? Có identifier, source, sort hoặc keyspace không?
-2. Mọi dữ liệu nghiệp vụ có dùng bind marker đúng chỗ không?
-3. Mọi identifier đều đến từ **enum/query constant đáng tin cậy** chứ không phải input?
-4. Đã kiểm tra quyền truy cập role/tenant cho từng dataset và cột chưa?
-5. Đường query có đủ partition key và tuân theo clustering prefix không?
-6. ORDER BY đã được giới hạn vào tổ hợp thực sự được CQL/schema hỗ trợ chưa?
-7. RowMapper/entity có tương thích kiểu CQL của projection không?
-8. Giới hạn hàng, paging và số partition fan-out có hợp lý không?
-9. Prepared statement có số lượng hữu hạn và được tái sử dụng không?
-10. CqlSession/CqlTemplate có được Spring quản lý vòng đời và cấu hình đúng không?
-11. Tài khoản Cassandra có ít đặc quyền nhất theo mô hình triển khai không?
-12. Có unit test input lạ, integration test query và test authorization không?
-13. Có metrics và log query ID không chứa payload nhạy cảm không?
-14. Khi thay schema, đã cập nhật allowlist, code mapping và test chưa?
+1. Which inputs come from the client? Are any identifiers, sources, sorts, or keyspaces?
+2. Do all business data values use proper bind markers?
+3. Do all identifiers originate from **trusted enums/query constants** rather than raw input?
+4. Are role/tenant permissions checked for each dataset and column?
+5. Does the query path include the full partition key and follow a clustering prefix?
+6. Is `ORDER BY` restricted to combinations actually supported by CQL and the schema?
+7. Are `RowMapper`s and entities compatible with the projection's CQL types?
+8. Are row limits, paging, and partition fan-out bounded?
+9. Is the set of `PreparedStatement`s finite and reused?
+10. Are `CqlSession`/`CqlTemplate` lifecycles and settings managed properly by Spring?
+11. Does the Cassandra account follow least privilege for the deployment model?
+12. Are there unit tests for unexpected inputs, integration tests for queries, and authorization tests?
+13. Are metrics and logs emitted by query ID without sensitive payloads?
+14. Whenever schemas change, are allowlists, mappings, and tests updated together?
 
-**Kết luận:** `@Query` phù hợp nhất với **CQL cố định và bind values**. Khi nghiệp vụ cần “tên bảng hoặc cột động”, hãy **chuyển lựa chọn từ input sang tập hữu hạn query/identifier đã được phê duyệt**, rồi gọi repository, CqlOperations hoặc prepared statement tương ứng. Biện pháp này giảm nguy cơ CQL injection và truy cập nhầm dữ liệu, nhưng vẫn phải kết hợp **authorization, thiết kế bảng theo truy vấn, partition key, clustering key, consistency, paging và đo hiệu năng thực tế**.
+**Conclusion:** `@Query` works best with **fixed CQL and bound data values**. When requirements call for "dynamic table or column names," **translate client choices into a finite set of approved queries/identifiers**, then dispatch to the corresponding repository, `CqlOperations`, or prepared statement. That eliminates CQL injection and wrong-table access, while still requiring **authorization, query-driven table design, partition keys, clustering keys, consistency, paging, and real performance measurement**.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, bind parameters và repository query methods.
+- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, bind parameters, and repository query methods.
 - [Spring Data Cassandra — CQL Template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): `CqlOperations`, `CqlTemplate`, `RowMapper`.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): entity, primary key và chuyển đổi property/cột.
-- [Apache Cassandra — CQL](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/): cú pháp SELECT, identifier, ORDER BY và điều kiện partition key.
-- [OWASP — SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): nguyên tắc allowlist cho identifier động; có thể áp dụng tương tự để kiểm soát cấu trúc CQL.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): entities, primary keys, and property/column conversions.
+- [Apache Cassandra — CQL](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/): `SELECT` syntax, identifiers, `ORDER BY`, and partition key rules.
+- [OWASP — SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): allowlisting principles for dynamic identifiers, directly applicable to controlling CQL structure.

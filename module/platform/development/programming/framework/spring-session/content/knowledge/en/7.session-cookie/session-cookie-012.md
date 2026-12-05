@@ -1,66 +1,66 @@
-# Tùy chỉnh cookie của WebFlux qua WebSessionIdResolver riêng
+# Customizing WebFlux Cookies via a Custom WebSessionIdResolver
 
-Spring Session hỗ trợ quản lý phiên cho ứng dụng Servlet và ứng dụng reactive dùng Spring WebFlux. Với WebFlux, trạng thái phiên được biểu diễn bằng `WebSession`; cơ chế chuyển session ID giữa trình duyệt và máy chủ do `WebSessionIdResolver` đảm nhiệm.
+Spring Session supports session management for Servlet applications and reactive applications using Spring WebFlux. With WebFlux, session state is represented by `WebSession`; the mechanism for transmitting the session ID between the browser and the server is handled by `WebSessionIdResolver`.
 
-Khi dùng cookie mặc định, ứng dụng có thể cần đổi tên cookie, đường dẫn, thuộc tính bảo mật hoặc chính sách hết hạn. Nếu yêu cầu phức tạp hơn, có thể cung cấp một resolver riêng để tự định nghĩa cách đọc session ID từ request, gửi ID về client và xóa cookie khi phiên kết thúc.
+When using the default cookie, an application may need to change the cookie name, path, security attributes, or expiration policy. If requirements are more complex, a custom resolver can be provided to define how the session ID is read from requests, sent back to the client, and deleted when the session ends.
 
-Resolver chỉ vận chuyển session ID. Nó không lưu dữ liệu phiên, không thay thế repository và không tự xác thực người dùng. Spring Session vẫn cần một reactive session repository phù hợp để lưu `WebSession` ở phía máy chủ.
+The resolver only transports the session ID. It does not store session data, does not replace the repository, and does not authenticate users itself. Spring Session still needs a compatible reactive session repository to store `WebSession` on the server side.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `WebSession` của WebFlux với `HttpSession` của Servlet.
-- Giải thích vai trò của `WebSessionIdResolver` trong vòng đời phiên.
-- Cấu hình `CookieWebSessionIdResolver` để tùy chỉnh cookie.
-- Viết resolver riêng để đọc, phát hành và hết hạn cookie session.
-- Chọn thuộc tính `HttpOnly`, `Secure`, `SameSite`, `Path`, `Domain` và `Max-Age` phù hợp.
-- Kiểm thử cookie trong request/response và khi chạy nhiều instance.
+- Distinguish WebFlux's `WebSession` from Servlet's `HttpSession`.
+- Explain the role of `WebSessionIdResolver` in the session lifecycle.
+- Configure `CookieWebSessionIdResolver` to customize cookies.
+- Write a custom resolver to read, issue, and expire session cookies.
+- Choose appropriate `HttpOnly`, `Secure`, `SameSite`, `Path`, `Domain`, and `Max-Age` attributes.
+- Test cookies in requests/responses and across multiple instances.
 
-## 1. WebSession và WebSessionIdResolver
+## 1. WebSession and WebSessionIdResolver
 
-Trong ứng dụng Servlet, Spring Session tích hợp qua `HttpSession` và `SessionRepositoryFilter`. Trong ứng dụng WebFlux, API phiên là `WebSession`; request được xử lý theo mô hình reactive và repository phải hỗ trợ `ReactiveSessionRepository`.
+In Servlet applications, Spring Session integrates via `HttpSession` and `SessionRepositoryFilter`. In WebFlux applications, the session API is `WebSession`; requests are processed under the reactive model and the repository must support `ReactiveSessionRepository`.
 
-Resolver cookie không quyết định loại repository. Hãy chọn repository tương thích với WebFlux và mô hình reactive. Repository JDBC tiêu chuẩn của Spring Session dành cho Servlet là API đồng bộ, không thể thay trực tiếp cho `ReactiveSessionRepository`; nếu hệ thống bắt buộc dùng JDBC, cần một tích hợp reactive phù hợp và phải đánh giá việc truy cập JDBC blocking.
+The cookie resolver does not determine the repository type. Choose a repository compatible with WebFlux and the reactive model. Spring Session's standard JDBC repository for Servlet is a synchronous API and cannot directly substitute for `ReactiveSessionRepository`; if the system strictly requires JDBC, a suitable reactive integration is needed and blocking JDBC access must be evaluated.
 
-`WebSessionIdResolver` là một SPI có ba trách nhiệm:
+`WebSessionIdResolver` is an SPI with three responsibilities:
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 |---|---|
-| `resolveSessionIds(ServerWebExchange exchange)` | Đọc session ID từ request và trả về danh sách ID tìm được |
-| `setSessionId(ServerWebExchange exchange, String id)` | Ghi session ID vào response khi phiên cần được nhận diện ở request tiếp theo |
-| `expireSession(ServerWebExchange exchange)` | Gửi chỉ thị để client loại bỏ session ID, thường bằng cách hết hạn cookie |
+| `resolveSessionIds(ServerWebExchange exchange)` | Reads session IDs from the request and returns a list of found IDs |
+| `setSessionId(ServerWebExchange exchange, String id)` | Writes the session ID to the response when the session needs to be identified on subsequent requests |
+| `expireSession(ServerWebExchange exchange)` | Sends a directive for the client to discard the session ID, usually by expiring the cookie |
 
-Resolver không tạo phiên trong repository. Khi WebFlux cần một phiên, thành phần quản lý phiên sử dụng resolver để tìm ID trong request, sau đó truy cập repository để tải phiên. Nếu không có phiên phù hợp và nghiệp vụ cần phiên mới, Spring Session tạo `WebSession` và resolver phát session ID ra response.
+The resolver does not create sessions in the repository. When WebFlux needs a session, the session manager uses the resolver to find IDs in the request, then queries the repository to load the session. If no matching session exists and business logic requires a new session, Spring Session creates a `WebSession` and the resolver emits the session ID in the response.
 
-Luồng tổng quát:
+Overview flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant W as WebFlux
     participant I as WebSessionIdResolver
     participant R as Reactive Session Repository
-    B->>W: Request kèm cookie session
+    B->>W: Request with session cookie
     W->>I: resolveSessionIds(exchange)
-    I-->>W: Danh sách session ID
-    W->>R: Tìm phiên theo ID
-    R-->>W: WebSession hoặc không tìm thấy
-    W->>W: Xử lý handler reactive
-    alt Phiên mới hoặc cần phát ID
+    I-->>W: List of session IDs
+    W->>R: Find session by ID
+    R-->>W: WebSession or not found
+    W->>W: Process reactive handler
+    alt New session or ID needs to be issued
         W->>I: setSessionId(exchange, id)
-        I-->>B: Response có Set-Cookie
-    else Phiên bị kết thúc
+        I-->>B: Response with Set-Cookie
+    else Session ended
         W->>I: expireSession(exchange)
-        I-->>B: Response xóa cookie
+        I-->>B: Response deletes cookie
     end
 ~~~
 
-`ServerWebExchange` là ngữ cảnh chứa request và response của WebFlux. Resolver đọc cookie từ request và thêm cookie vào response thông qua exchange. Không dùng `HttpServletRequest`, `HttpServletResponse` hoặc `HttpSession` trong resolver WebFlux.
+`ServerWebExchange` is the context holding WebFlux's request and response. The resolver reads cookies from the request and adds cookies to the response through the exchange. Do not use `HttpServletRequest`, `HttpServletResponse`, or `HttpSession` in a WebFlux resolver.
 
-## 2. Dùng CookieWebSessionIdResolver có sẵn
+## 2. Using the Built-In CookieWebSessionIdResolver
 
-Trong phần lớn ứng dụng, `CookieWebSessionIdResolver` đã đáp ứng nhu cầu. Cung cấp một bean `WebSessionIdResolver` để thay đổi tên cookie và các thuộc tính:
+In most applications, `CookieWebSessionIdResolver` already meets all requirements. Provide a `WebSessionIdResolver` bean to customize the cookie name and attributes:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -88,11 +88,11 @@ public class WebSessionCookieConfiguration {
 }
 ~~~
 
-Cookie trong ví dụ có tên `APPSESSION`, được gửi cho các đường dẫn dưới `/`, không cho JavaScript đọc, chỉ được gửi qua HTTPS và dùng chính sách SameSite Lax. Có thể điều chỉnh tên và thuộc tính theo domain, kiến trúc frontend và yêu cầu xác thực.
+The cookie in this example is named `APPSESSION`, is sent for paths under `/`, cannot be read by JavaScript, is transmitted only over HTTPS, and uses the SameSite Lax policy. You can adjust the name and attributes based on domain, frontend architecture, and authentication requirements.
 
-`addCookieInitializer` áp dụng thuộc tính lên cookie builder mà resolver sử dụng. Nếu chỉ cần đổi tên cookie hoặc thêm vài thuộc tính chuẩn, hãy ưu tiên resolver có sẵn vì nó đã xử lý việc đọc ID, phát ID và xóa cookie theo hợp đồng Spring Session.
+`addCookieInitializer` applies attributes to the cookie builder used by the resolver. If you only need to rename the cookie or add a few standard attributes, prefer the built-in resolver because it already handles reading IDs, issuing IDs, and deleting cookies according to the Spring Session contract.
 
-Nếu cần cookie có thời hạn lưu ở trình duyệt, có thể cấu hình `Max-Age` thông qua cookie initializer, tùy phiên bản Spring Framework/Spring Session:
+If you need a cookie with a browser-side storage lifetime, you can configure `Max-Age` through the cookie initializer, depending on the Spring Framework/Spring Session version:
 
 ~~~java
 resolver.addCookieInitializer(cookie -> cookie
@@ -103,23 +103,23 @@ resolver.addCookieInitializer(cookie -> cookie
         .maxAge(Duration.ofHours(2)));
 ~~~
 
-Đoạn cấu hình minh họa cookie có thời hạn hai giờ. Cần import `java.time.Duration` và xác minh API builder trong phiên bản Spring Framework của dự án. Cookie lifetime không thay thế TTL của session trong repository; hai chính sách cần được thiết kế cùng nhau.
+This configuration snippet illustrates a cookie with a two-hour lifetime. Import `java.time.Duration` and verify the builder API in your project's Spring Framework version. Cookie lifetime does not replace session TTL in the repository; the two policies must be designed together.
 
-## 3. Khi nào cần resolver riêng?
+## 3. When Is a Custom Resolver Needed?
 
-Hãy cân nhắc triển khai `WebSessionIdResolver` riêng khi ứng dụng có yêu cầu mà resolver mặc định không biểu đạt được:
+Consider implementing a custom `WebSessionIdResolver` when the application has requirements the built-in resolver cannot express:
 
-- Đọc session ID từ cookie có định dạng đặc thù do hệ thống cũ quy định.
-- Phát hành hoặc hết hạn nhiều cookie liên quan đến một phiên.
-- Dùng tên cookie khác nhau theo tenant hoặc miền ứng dụng.
-- Nhận diện phiên qua header thay vì cookie.
-- Có quy tắc chuyển đổi hoặc tương thích định dạng ID trong giai đoạn migration.
+- Reading session IDs from a cookie in a special format mandated by a legacy system.
+- Issuing or expiring multiple cookies associated with a single session.
+- Using different cookie names per tenant or application domain.
+- Identifying sessions via a header instead of a cookie.
+- Enforcing ID format conversion or compatibility rules during a migration window.
 
-Không nên tự viết resolver chỉ để thay tên cookie. Resolver tự viết phải xử lý cả ba phương thức, cookie hết hạn, path/domain, response đã commit và request không có cookie. Một lỗi nhỏ có thể khiến người dùng mất phiên sau mỗi request hoặc cookie cũ không bị xóa.
+Do not write a custom resolver solely to change the cookie name. A custom resolver must handle all three methods, expired cookies, path/domain, committed responses, and requests without cookies. A small bug can cause users to lose their session after every request or prevent old cookies from being deleted.
 
-## 4. Cài đặt resolver riêng
+## 4. Implementing a Custom Resolver
 
-Ví dụ dưới đây đọc cookie `APPSESSION`, trả về ID nếu có giá trị, phát cookie khi Spring Session yêu cầu và hết hạn đúng cookie đó khi phiên kết thúc.
+The example below reads the `APPSESSION` cookie, returns the ID if non-empty, issues the cookie when Spring Session requests it, and expires that exact cookie when the session ends.
 
 ~~~java
 import java.time.Duration;
@@ -182,9 +182,9 @@ public final class AppCookieWebSessionIdResolver
 }
 ~~~
 
-Resolver nhận `secure` từ cấu hình để dùng HTTPS trong production và HTTP trong môi trường phát triển cục bộ. Không tắt `Secure` trong production chỉ để xử lý lỗi cookie. Khi triển khai sau reverse proxy, hãy cấu hình HTTPS ở proxy và ứng dụng nhất quán; không suy luận scheme từ header do client tùy ý gửi nếu proxy chưa được tin cậy.
+The resolver accepts `secure` from configuration to use HTTPS in production and HTTP in local development environments. Never disable `Secure` in production merely to work around cookie errors. When deploying behind a reverse proxy, configure HTTPS consistently at the proxy and the application; do not infer scheme from arbitrary client-supplied headers if the proxy is not yet trusted.
 
-Đăng ký resolver:
+Registering the resolver:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -203,7 +203,7 @@ public class CustomWebSessionCookieConfiguration {
 }
 ~~~
 
-Cấu hình production:
+Production configuration:
 
 ~~~yaml
 app:
@@ -212,68 +212,68 @@ app:
       secure: true
 ~~~
 
-Trong local development chỉ dùng HTTP, có thể đặt `secure: false` cho profile phát triển. Đặt `secure: true` trong staging và production chạy HTTPS.
+In HTTP-only local development, `secure: false` can be set for the development profile. Set `secure: true` in staging and production running HTTPS.
 
-Đây là ví dụ tối giản. Trong hệ thống thực tế, cần kiểm thử và cấu hình cookie theo môi trường. Nếu Java baseline cũ, `Collections.emptyList()` và `Collections.singletonList()` giúp không phụ thuộc `List.of`.
+This is a minimal example. In production systems, test and configure cookies per environment. On older Java baselines, `Collections.emptyList()` and `Collections.singletonList()` avoid relying on `List.of`.
 
-## 5. Ý nghĩa của từng thuộc tính cookie
+## 5. Meaning of Each Cookie Attribute
 
-Cookie session chứa session ID có thể dùng để truy cập trạng thái phía máy chủ. Vì vậy, cookie cần được bảo vệ như thông tin xác thực dạng bearer token: ai sở hữu giá trị hợp lệ có thể có khả năng tiếp tục phiên.
+The session cookie contains a session ID that can access server-side state. Therefore, the cookie must be protected like a bearer credential: anyone possessing a valid value may be able to continue the session.
 
-| Thuộc tính | Tác dụng | Khuyến nghị |
+| Attribute | Effect | Recommendation |
 |---|---|---|
-| `HttpOnly` | Ngăn JavaScript thông thường đọc cookie qua `document.cookie` | Bật `true` cho cookie session để giảm nguy cơ đánh cắp qua XSS |
-| `Secure` | Chỉ gửi cookie qua kết nối HTTPS | Bật trong staging/production; chỉ tắt ở môi trường HTTP local có kiểm soát |
-| `SameSite` | Kiểm soát việc gửi cookie trong request cross-site | Chọn `Lax` hoặc `Strict` nếu phù hợp; dùng `None` khi thực sự cần cross-site và bắt buộc có `Secure` |
-| `Path` | Giới hạn các đường dẫn mà trình duyệt gửi cookie | Thường dùng `/` nếu toàn bộ ứng dụng cần phiên |
-| `Domain` | Chỉ định host hoặc miền con nhận cookie | Thường bỏ qua để cookie là host-only; chỉ đặt domain chung khi có nhu cầu chia sẻ rõ ràng |
-| `Max-Age` / `Expires` | Quy định thời gian cookie tồn tại ở trình duyệt | Phối hợp với TTL server-side; không xem đây là cơ chế thay thế timeout phiên |
+| `HttpOnly` | Prevents standard JavaScript from reading the cookie via `document.cookie` | Enable `true` for session cookies to reduce XSS theft risk |
+| `Secure` | Sends the cookie only over HTTPS connections | Enable in staging/production; disable only in controlled local HTTP environments |
+| `SameSite` | Controls cookie sending in cross-site requests | Choose `Lax` or `Strict` where suitable; use `None` only when cross-site is truly needed, paired with `Secure` |
+| `Path` | Limits the paths for which the browser sends the cookie | Usually `/` if the entire application needs the session |
+| `Domain` | Specifies the host or subdomains receiving the cookie | Usually omitted so the cookie is host-only; set a shared domain only when sharing is explicitly required |
+| `Max-Age` / `Expires` | Specifies how long the cookie persists in the browser | Coordinate with server-side TTL; never treat as a substitute for session timeout |
 
-### 5.1. HttpOnly và Secure
+### 5.1. HttpOnly and Secure
 
-`HttpOnly` giảm khả năng JavaScript đọc trực tiếp session cookie. Nó không ngăn XSS thực hiện request thay người dùng trong trình duyệt, vì trình duyệt vẫn tự đính kèm cookie phù hợp. Do đó, ứng dụng vẫn cần phòng chống XSS và CSRF.
+`HttpOnly` reduces JavaScript's ability to read the session cookie directly. It does not prevent XSS from making requests on the user's behalf in the browser, because the browser still attaches matching cookies automatically. Hence, applications still need XSS and CSRF defenses.
 
-`Secure` bảo đảm cookie chỉ được gửi qua HTTPS. Trong production, toàn bộ luồng đăng nhập và phiên nên chạy trên HTTPS. Nếu TLS kết thúc ở load balancer hoặc reverse proxy, cần cấu hình proxy và ứng dụng nhất quán để response cookie luôn mang thuộc tính Secure.
+`Secure` ensures the cookie is sent only over HTTPS. In production, all login and session flows should run over HTTPS. If TLS terminates at a load balancer or reverse proxy, configure the proxy and application consistently so response cookies always carry the Secure attribute.
 
-### 5.2. SameSite và CSRF
+### 5.2. SameSite and CSRF
 
-`SameSite=Lax` thường là lựa chọn cân bằng cho ứng dụng web thông thường. `Strict` hạn chế mạnh hơn việc gửi cookie trong điều hướng cross-site, nhưng có thể ảnh hưởng liên kết từ website khác hoặc luồng đăng nhập liên kết. `None` cho phép gửi cookie trong ngữ cảnh cross-site và yêu cầu `Secure`.
+`SameSite=Lax` is usually a balanced choice for typical web applications. `Strict` more strongly restricts sending cookies in cross-site navigations, but may affect links from external websites or federated login flows. `None` permits sending cookies in cross-site contexts and requires `Secure`.
 
-Nếu frontend và backend ở hai site khác nhau, trình duyệt có thể cần cookie `SameSite=None; Secure`. Request phía client cũng cần bật gửi credentials và server cần cấu hình CORS cho origin cụ thể cùng credentials. Không dùng wildcard origin với credentials.
+If the frontend and backend are on two different sites, the browser may require a `SameSite=None; Secure` cookie. Client-side requests must also enable sending credentials and the server must configure CORS for the specific origin with credentials. Never use a wildcard origin with credentials.
 
-SameSite chỉ là một lớp giảm thiểu CSRF. Với cookie được trình duyệt tự động gửi, ứng dụng vẫn cần cơ chế chống CSRF phù hợp như token, kiểm tra Origin/Referer hoặc biện pháp khác theo kiến trúc. Không tắt CSRF chỉ vì cookie đã có SameSite.
+SameSite is only a CSRF mitigation layer. With cookies automatically sent by the browser, applications still need appropriate CSRF defenses such as tokens, Origin/Referer checks, or other architecture-appropriate controls. Never disable CSRF merely because the cookie has SameSite.
 
-### 5.3. Path và Domain
+### 5.3. Path and Domain
 
-Cookie `Path=/` được gửi tới các endpoint trong toàn bộ host. Nếu ứng dụng chỉ phục vụ dưới một context path riêng, có thể giới hạn path tương ứng, nhưng cần bảo đảm mọi endpoint cần phiên đều nằm trong phạm vi đó.
+A `Path=/` cookie is sent to endpoints across the entire host. If the application serves only under a dedicated context path, you can restrict the path accordingly, ensuring every endpoint requiring the session falls within that scope.
 
-Khi không chỉ định `Domain`, cookie là host-only và chỉ được gửi tới host đã phát hành nó. Đặt `Domain=example.com` có thể làm cookie được gửi tới nhiều subdomain. Điều này tăng phạm vi tin cậy: một subdomain yếu hơn có thể tạo ra rủi ro cho cookie dùng chung. Chỉ chia sẻ domain khi các subdomain được quản lý cùng mức bảo mật.
+When `Domain` is omitted, the cookie is host-only and sent only to the host that issued it. Setting `Domain=example.com` allows the cookie to be sent to multiple subdomains. This widens the trust boundary: a weaker subdomain can introduce risk to the shared cookie. Share a domain only when subdomains are managed at the same security level.
 
-Nếu dùng tên cookie có tiền tố `__Host-`, trình duyệt yêu cầu cookie có `Secure`, `Path=/` và không có `Domain`. Ví dụ `__Host-APPSESSION` phù hợp khi ứng dụng chạy HTTPS trên một host và muốn cookie host-only. Hãy bảo đảm các điều kiện này được đáp ứng ở mọi môi trường nơi cookie được sử dụng.
+If using a cookie name with the `__Host-` prefix, browsers require the cookie to have `Secure`, `Path=/`, and no `Domain`. For example, `__Host-APPSESSION` fits when the application runs HTTPS on a single host and wants a host-only cookie. Ensure these conditions are met in every environment where the cookie is used.
 
-## 6. Phân biệt cookie lifetime và session timeout
+## 6. Distinguishing Cookie Lifetime from Session Timeout
 
-Cookie là phương tiện để client gửi session ID. Repository mới là nơi quản lý trạng thái phiên phía máy chủ. Vì vậy, có hai đồng hồ khác nhau:
+The cookie is the transport for the client to send the session ID. The repository is what manages session state on the server side. Thus, there are two separate clocks:
 
-1. **Cookie lifetime:** thời gian trình duyệt giữ cookie theo `Max-Age` hoặc `Expires`. Nếu không đặt, cookie thường là session cookie theo phiên trình duyệt.
-2. **Session timeout:** thời gian repository cho phép phiên tồn tại hoặc không hoạt động trước khi hết hạn.
+1. **Cookie lifetime:** how long the browser keeps the cookie per `Max-Age` or `Expires`. If omitted, it is usually a browser-session cookie.
+2. **Session timeout:** how long the repository allows a session to exist or remain idle before expiring.
 
-Một cookie còn hạn vẫn có thể mang session ID đã hết hạn ở Redis hoặc JDBC. Ngược lại, repository có thể còn dữ liệu phiên nhưng trình duyệt đã xóa cookie, khiến người dùng không còn ID để truy cập phiên đó.
+A still-valid cookie can carry a session ID that has already expired in Redis or JDBC. Conversely, the repository may still hold session data after the browser has deleted the cookie, leaving the user without an ID to access that session.
 
-Ví dụ, cookie có `Max-Age` 8 giờ trong khi server-side timeout là 30 phút. Sau 30 phút không hoạt động, cookie vẫn được gửi nhưng repository có thể không còn phiên; request mới phải được xử lý như chưa đăng nhập. Nếu cookie hết hạn sau 10 phút trong khi phiên server còn 30 phút, dữ liệu phiên có thể vẫn tồn tại cho tới khi repository dọn dẹp.
+For example, a cookie has an 8-hour `Max-Age` while the server-side timeout is 30 minutes. After 30 minutes of inactivity, the cookie is still sent, yet the repository may no longer have the session; the new request must be handled as unauthenticated. If the cookie expires after 10 minutes while the server session has 30 minutes left, session data may remain until the repository cleans it up.
 
-Hãy chọn chính sách dựa trên yêu cầu bảo mật và trải nghiệm:
+Choose policies based on security and experience requirements:
 
-- Cookie session ngắn hạn và timeout server ngắn cho các luồng nhạy cảm.
-- Cookie persistent chỉ khi người dùng thực sự cần duy trì đăng nhập qua lần đóng/mở trình duyệt.
-- TTL server-side là giới hạn có thẩm quyền đối với trạng thái phiên.
-- Logout phải thu hồi phiên trong repository và gửi cookie hết hạn cho client.
+- Short-lived session cookies and short server timeouts for sensitive flows.
+- Persistent cookies only when users genuinely need to stay logged in across browser restarts.
+- Server-side TTL is the authoritative limit for session state.
+- Logout must revoke the session in the repository and send an expired cookie to the client.
 
-## 7. Xóa cookie đúng cách khi phiên kết thúc
+## 7. Deleting Cookies Properly When a Session Ends
 
-Để trình duyệt xóa cookie, response phải phát một cookie cùng tên với giá trị rỗng và thời hạn bằng không hoặc ngày hết hạn trong quá khứ. Thuộc tính định danh cookie phải khớp, đặc biệt là `Path` và `Domain`.
+For the browser to delete a cookie, the response must issue a cookie with the same name, an empty value, and zero duration or a past expiration date. Identifying cookie attributes must match, especially `Path` and `Domain`.
 
-Ví dụ:
+Example:
 
 ~~~java
 ResponseCookie expired = ResponseCookie.from("APPSESSION", "")
@@ -287,68 +287,68 @@ ResponseCookie expired = ResponseCookie.from("APPSESSION", "")
 exchange.getResponse().addCookie(expired);
 ~~~
 
-Nếu cookie ban đầu được phát với `Path=/app` hoặc `Domain=example.com`, cookie hết hạn cần dùng cùng phạm vi đó. Nếu path/domain khác nhau, trình duyệt có thể giữ lại cookie cũ và tiếp tục gửi nó trong request.
+If the original cookie was issued with `Path=/app` or `Domain=example.com`, the expired cookie must use that exact scope. If path/domain differ, the browser may retain the old cookie and keep sending it in requests.
 
-Trong ứng dụng dùng Spring Session, khi `WebSession` bị invalidate hoặc kết thúc theo luồng quản lý phiên, Spring Session gọi `expireSession` trên resolver để xóa ID ở client. Không chỉ xóa cookie ở trình duyệt mà bỏ qua repository; nếu session ID vẫn còn hợp lệ trong kho dữ liệu, người có bản sao cookie cũ có thể tiếp tục dùng phiên.
+In applications using Spring Session, when `WebSession` is invalidated or ended per the session management flow, Spring Session calls `expireSession` on the resolver to clear the ID on the client. Do not merely delete the cookie in the browser while ignoring the repository; if the session ID remains valid in the data store, anyone holding a copy of the old cookie can continue using the session.
 
-## 8. Định dạng session ID và giới hạn bảo mật
+## 8. Session ID Format and Security Boundaries
 
-Session ID nên là giá trị ngẫu nhiên, khó đoán, không chứa thông tin người dùng hoặc dữ liệu nghiệp vụ. Cookie chỉ mang ID tham chiếu; không nhúng access token, mật khẩu, email hoặc đối tượng `WebSession` vào cookie.
+Session IDs should be random, unpredictable values containing no user details or business data. The cookie carries only a reference ID; never embed access tokens, passwords, emails, or the `WebSession` object inside the cookie.
 
-Resolver tùy chỉnh nên:
+A custom resolver should:
 
-- Giữ nguyên session ID do Spring Session cấp phát; không tự tạo ID dựa trên timestamp, user ID hoặc số thứ tự.
-- Không ghi session ID nguyên vẹn vào log.
-- Không giải mã hoặc diễn giải ID nếu không có hợp đồng định dạng rõ ràng.
-- Không chấp nhận nhiều định dạng ID tùy tiện trong giai đoạn migration.
-- Trả về danh sách rỗng nếu cookie không tồn tại hoặc giá trị rỗng.
-- Giữ tên cookie, Path và Domain nhất quán giữa phát hành và hết hạn.
+- Preserve the session ID allocated by Spring Session; never generate IDs from timestamps, user IDs, or sequential numbers.
+- Never write intact session IDs to logs.
+- Never decode or interpret IDs without an explicit format contract.
+- Never accept arbitrary multiple ID formats during migration windows.
+- Return an empty list if the cookie is absent or has an empty value.
+- Keep cookie name, Path, and Domain consistent between issuance and expiration.
 
-Cookie có giới hạn kích thước tại trình duyệt, proxy và server. Session ID nên ngắn gọn; đừng dùng cookie để truyền toàn bộ trạng thái phiên. Nếu cần dữ liệu bổ sung, lưu trong repository hoặc API riêng có kiểm soát quyền.
+Cookies have size limits in browsers, proxies, and servers. Session IDs should remain concise; never use cookies to transmit full session state. When additional data is needed, store it in the repository or a dedicated access-controlled API.
 
-## 9. Cấu hình nhiều môi trường và nhiều instance
+## 9. Multi-Environment and Multi-Instance Configuration
 
-Tất cả instance WebFlux phục vụ cùng một ứng dụng phải dùng cùng:
+All WebFlux instances serving the same application must share the same:
 
-- Tên cookie và cách đọc session ID.
-- `Path`, `Domain`, `SameSite`, `Secure` và chính sách cookie.
-- Cấu hình resolver và định dạng ID.
-- Reactive session repository, namespace và serializer.
-- Chính sách timeout và logout.
+- Cookie name and method of reading the session ID.
+- `Path`, `Domain`, `SameSite`, `Secure`, and cookie policies.
+- Resolver configuration and ID format.
+- Reactive session repository, namespace, and serializer.
+- Timeout and logout policies.
 
-Nếu một instance phát cookie `APPSESSION` nhưng instance khác chỉ đọc `SESSION`, người dùng có thể liên tục bị mất phiên khi load balancer chuyển request. Nếu một node dùng `SameSite=None` và node khác phát `Lax`, hành vi trình duyệt có thể thay đổi theo node.
+If one instance issues the `APPSESSION` cookie while another instance reads only `SESSION`, users may repeatedly lose sessions as the load balancer routes requests. If one node uses `SameSite=None` and another issues `Lax`, browser behavior can vary by node.
 
-Khi đổi tên cookie hoặc định dạng ID, hãy lập kế hoạch migration:
+When changing cookie names or ID formats, design a migration plan:
 
-1. Triển khai phiên bản có thể đọc cả cookie cũ và cookie mới nếu cần duy trì phiên hiện tại.
-2. Phát cookie mới sau khi xác thực ID cũ và tải được phiên hợp lệ.
-3. Chọn thời gian hỗ trợ song song dựa trên timeout phiên.
-4. Ngừng đọc cookie cũ sau khi phiên cũ hết hạn hoặc đã được chuyển đổi.
-5. Xóa cookie cũ bằng đúng tên, Path và Domain đã phát hành trước đó.
+1. Deploy a version capable of reading both the old and new cookies if active sessions must be preserved.
+2. Issue the new cookie after validating the old ID and loading a valid session.
+3. Choose a dual-support window based on session timeout.
+4. Stop reading the old cookie once legacy sessions have expired or migrated.
+5. Delete the old cookie using the exact name, Path, and Domain previously issued.
 
-Nếu chấp nhận buộc người dùng đăng nhập lại, có thể chọn migration đơn giản hơn: đổi tên cookie, thu hồi phiên cũ theo kế hoạch và phát cookie mới khi người dùng đăng nhập lại. Không thay resolver ở một phần instance mà không có cơ chế tương thích trong giai đoạn rolling deployment.
+If forcing users to log in again is acceptable, choose a simpler migration: rename the cookie, revoke old sessions on schedule, and issue the new cookie when users log back in. Do not swap the resolver on only a subset of instances without compatibility handling during a rolling deployment.
 
-## 10. Kiểm thử WebSessionIdResolver
+## 10. Testing WebSessionIdResolver
 
-Resolver là thành phần ở ranh giới HTTP nên cần kiểm thử cả việc đọc request lẫn ghi response.
+Because the resolver sits at the HTTP boundary, test both request reading and response writing.
 
-### 10.1. Kiểm thử resolveSessionIds
+### 10.1. Testing resolveSessionIds
 
-Các trường hợp cần có:
+Cases to include:
 
-| Request | Kết quả mong đợi |
+| Request | Expected Result |
 |---|---|
-| Không có cookie `APPSESSION` | Danh sách rỗng |
-| Cookie có ID hợp lệ | Danh sách chứa đúng ID |
-| Cookie rỗng | Danh sách rỗng |
-| Cookie không liên quan | Không ảnh hưởng kết quả |
-| Cookie có ID đã hết hạn ở repository | Resolver vẫn có thể trả ID; repository quyết định phiên có tồn tại hay không |
+| No `APPSESSION` cookie | Empty list |
+| Cookie with valid ID | List containing that exact ID |
+| Empty cookie | Empty list |
+| Unrelated cookie | Does not affect result |
+| Cookie with ID expired in repository | Resolver may still return the ID; the repository decides whether the session exists |
 
-Resolver không thể tự biết một ID có phiên tương ứng trong Redis hay JDBC hay không. Nó chỉ đọc giá trị từ request; bước kiểm tra tính tồn tại thuộc về session repository.
+The resolver cannot know on its own whether an ID has a corresponding session in Redis or JDBC. It only reads the value from the request; existence verification belongs to the session repository.
 
-### 10.2. Kiểm thử setSessionId và expireSession
+### 10.2. Testing setSessionId and expireSession
 
-Với `MockServerWebExchange`, có thể xác minh response cookie:
+With `MockServerWebExchange`, you can verify response cookies:
 
 ~~~java
 @Test
@@ -391,46 +391,46 @@ void expireSessionWritesCookieWithZeroMaxAge() {
 }
 ~~~
 
-Các import và constructor mock có thể khác đôi chút theo phiên bản Spring Framework. Hãy dùng API kiểm thử của phiên bản dự án đang quản lý bởi Spring Boot BOM.
+Imports and mock constructors may vary slightly across Spring Framework versions. Use the test APIs managed by your project's Spring Boot BOM version.
 
-### 10.3. Integration test với repository thật
+### 10.3. Integration Tests with a Real Repository
 
-Kiểm thử tích hợp nên bao gồm:
+Integration tests should cover:
 
-1. Request đầu tiên chưa có cookie; ứng dụng tạo WebSession khi nghiệp vụ cần và phát cookie theo resolver.
-2. Request tiếp theo gửi cookie; repository tải đúng phiên và handler đọc được thuộc tính.
-3. Logout hoặc invalidate phiên; response phát cookie hết hạn và repository không còn phiên hoạt động.
-4. Gửi lại cookie cũ; ứng dụng không khôi phục phiên đã thu hồi.
-5. Chạy qua hai instance cùng dùng repository; cookie do instance A phát được instance B đọc.
-6. Thử các môi trường HTTPS, cross-site và domain/path thực tế.
+1. Initial request without a cookie; application creates `WebSession` when business logic requires it and issues the cookie via the resolver.
+2. Subsequent request sends the cookie; repository loads the right session and handler reads attributes.
+3. Logout or session invalidation; response issues an expired cookie and repository no longer holds an active session.
+4. Resending the old cookie; application does not restore the revoked session.
+5. Running across two instances sharing the repository; cookie issued by instance A is read by instance B.
+6. Testing realistic HTTPS, cross-site, and domain/path environments.
 
-Đừng chỉ kiểm tra object `ResponseCookie` trong unit test. Hãy dùng HTTP client có cookie jar hoặc browser automation để xác minh trình duyệt nhận và gửi cookie theo đúng chính sách.
+Do not inspect only `ResponseCookie` objects in unit tests. Use an HTTP client with a cookie jar or browser automation to verify browsers receive and send cookies per policy.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Mỗi request đều tạo phiên mới | Resolver không đọc đúng tên cookie hoặc cookie không được gửi lại | Kiểm tra cookie name, Path, Domain, Secure, SameSite và request tiếp theo |
-| Logout xong trình duyệt vẫn gửi cookie cũ | `expireSession` không phát cookie hết hạn hoặc Path/Domain không khớp | Xóa cookie với cùng tên, Path và Domain |
-| Cookie không được lưu trên HTTPS sau reverse proxy | Thuộc tính Secure hoặc cấu hình TLS/proxy không đúng | Bảo đảm HTTPS theo kiến trúc và luôn phát Secure trong production |
-| Frontend khác site không gửi cookie | SameSite Lax/Strict hoặc client không bật credentials | Chỉ dùng SameSite=None; Secure khi cần cross-site, cấu hình CORS và credentials cụ thể |
-| Cookie bị JavaScript đọc | Thiếu HttpOnly | Bật HttpOnly và xử lý XSS ở tầng ứng dụng |
-| Một số instance đọc được phiên, instance khác không | Resolver, cookie name hoặc repository khác nhau giữa node | Đồng bộ cấu hình và kiểm thử rolling deployment |
-| Cookie bị trùng tên nhưng tồn tại nhiều bản | Thay Path hoặc Domain mà không xóa cookie cũ | Gửi cookie hết hạn theo từng phạm vi cũ trước khi ngừng hỗ trợ |
+| Every request creates a new session | Resolver fails to read the right cookie name or cookie is not sent back | Check cookie name, Path, Domain, Secure, SameSite, and next request |
+| Browser keeps sending old cookie after logout | `expireSession` does not emit expired cookie or Path/Domain mismatches | Delete cookie using exact name, Path, and Domain |
+| Cookie not stored over HTTPS behind reverse proxy | Wrong Secure attribute or TLS/proxy configuration | Ensure HTTPS per architecture and always emit Secure in production |
+| Cross-site frontend does not send cookie | SameSite Lax/Strict or client did not enable credentials | Use SameSite=None; Secure only when cross-site is needed; configure explicit CORS and credentials |
+| Cookie readable by JavaScript | Missing HttpOnly | Enable HttpOnly and fix XSS at the application layer |
+| Some instances read session, others do not | Resolver, cookie name, or repository differs across nodes | Synchronize configuration and test rolling deployment |
+| Duplicate cookie names with multiple entries | Changed Path or Domain without deleting old cookies | Emit expired cookies for each legacy scope before dropping support |
 
-## 12. Checklist trước khi đưa resolver vào production
+## 12. Pre-Production Checklist for Deploying a Resolver
 
-- [ ] Ứng dụng dùng WebFlux và `WebSession`, không nhầm với Servlet `HttpSession`.
-- [ ] Resolver triển khai đúng ba phương thức của `WebSessionIdResolver`.
-- [ ] Chỉ dùng resolver riêng khi resolver mặc định không đáp ứng yêu cầu.
-- [ ] Cookie session có `HttpOnly` và `Secure` trong production.
-- [ ] `SameSite` phù hợp luồng điều hướng và kiến trúc frontend/backend.
-- [ ] `Path` và `Domain` nhất quán giữa phát hành và hết hạn cookie.
-- [ ] Cookie lifetime được phân biệt với TTL server-side.
-- [ ] Logout vừa thu hồi session ở repository vừa hết hạn cookie ở client.
-- [ ] Session ID là opaque, ngẫu nhiên và không chứa dữ liệu nhạy cảm.
-- [ ] Các instance dùng cùng resolver, repository và cấu hình cookie.
-- [ ] Có unit test và integration test cho đọc, phát hành, hết hạn cookie.
-- [ ] Không ghi cookie hoặc session ID nguyên vẹn vào log.
+- [ ] Application uses WebFlux and `WebSession`, not confused with Servlet `HttpSession`.
+- [ ] Resolver properly implements all three methods of `WebSessionIdResolver`.
+- [ ] Custom resolver is used only when the built-in resolver cannot satisfy requirements.
+- [ ] Session cookie has `HttpOnly` and `Secure` in production.
+- [ ] `SameSite` fits navigation flows and frontend/backend architecture.
+- [ ] `Path` and `Domain` are consistent between cookie issuance and expiration.
+- [ ] Cookie lifetime is distinguished from server-side TTL.
+- [ ] Logout both revokes the session in the repository and expires the cookie on the client.
+- [ ] Session ID is opaque, random, and contains no sensitive data.
+- [ ] All instances share the same resolver, repository, and cookie configuration.
+- [ ] Unit tests and integration tests exist for reading, issuing, and expiring cookies.
+- [ ] Intact cookies or session IDs are never written to logs.
 
-`WebSessionIdResolver` là điểm mở rộng giúp ứng dụng WebFlux kiểm soát cách session ID đi qua HTTP. Với nhu cầu thông thường, hãy cấu hình `CookieWebSessionIdResolver` có sẵn; khi cần định dạng hoặc chính sách đặc thù, triển khai resolver riêng và xử lý nhất quán cả đọc ID, phát hành cookie lẫn hết hạn cookie. Kết hợp cấu hình cookie an toàn với repository reactive dùng chung và kiểm thử trên nhiều instance sẽ giúp phiên hoạt động ổn định trong môi trường production.
+`WebSessionIdResolver` is the extension point allowing WebFlux applications to control how session IDs travel over HTTP. For standard needs, configure the built-in `CookieWebSessionIdResolver`; when custom formats or policies are required, implement a custom resolver that handles reading IDs, issuing cookies, and expiring cookies consistently. Combining secure cookie configuration with a shared reactive repository and multi-instance testing keeps sessions reliable in production environments.

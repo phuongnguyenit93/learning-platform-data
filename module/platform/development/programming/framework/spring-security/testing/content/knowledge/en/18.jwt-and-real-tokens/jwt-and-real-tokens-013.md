@@ -1,17 +1,17 @@
-# Xác minh cả phản hồi từ chối và việc nghiệp vụ không được gọi
+# Verifying Both the Rejection Response and That Business Logic Was Not Invoked
 
-Một API trả về **401 Unauthorized** hoặc **403 Forbidden** chưa tự động chứng minh rằng yêu cầu nguy hiểm đã bị chặn trước khi xử lý dữ liệu. Trong một số cấu hình sai, mã nghiệp vụ có thể chạy trước khi lỗi được chuyển thành phản hồi HTTP. Kiểm thử bảo mật vì thế cần hai khẳng định độc lập: **phản hồi từ chối đúng** và **thao tác nghiệp vụ được bảo vệ không hề được gọi**.
+An API returning **401 Unauthorized** or **403 Forbidden** does not automatically prove that a dangerous request was blocked before mutating data. Under certain misconfigurations, business code can run before an error is translated into an HTTP response. Security tests therefore need two independent assertions: **the right rejection response** and **that the protected business operation was never invoked**.
 
-Bài học thuộc chương **JWT và token thực** của module **SPRING_SECURITY_TESTING**. Module hướng tới kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên Servlet và Reactive bằng `spring-security-test`, `MockMvc`, `WebTestClient`, SecurityContext cùng JWT/OAuth2/OIDC giả lập hoặc thật. Ở đây ta tập trung vào Spring Security Servlet: gửi **JWT được ký thật** qua header `Authorization: Bearer`, giải mã bằng `JwtDecoder` thực, rồi dùng `MockMvc` và Mockito để xác minh toàn bộ hành vi chặn truy cập. Cuối bài sẽ đối chiếu với WebFlux.
+This lesson belongs to the **JWT and Real Tokens** chapter of the **SPRING_SECURITY_TESTING** module. The module aims to verify authentication, authorization, and HTTP protection on Servlet and Reactive using `spring-security-test`, `MockMvc`, `WebTestClient`, SecurityContext, and mocked or real JWT/OAuth2/OIDC tokens. Here we focus on Spring Security Servlet: sending a **real signed JWT** in the `Authorization: Bearer` header, decoding it with a real `JwtDecoder`, and using `MockMvc` and Mockito to verify the entire rejection behavior. At the end, we contrast this with WebFlux.
 
-## 1. Hai câu hỏi khác nhau trong một ca kiểm thử từ chối
+## 1. Two Distinct Questions in a Rejection Test
 
-Giả sử API nhận đơn đặt hàng qua `POST /api/orders`. Hệ thống chỉ cho phép tài khoản có authority `SCOPE_orders.write` tạo đơn. Nếu token không hợp lệ hoặc thiếu quyền, một bài kiểm thử tốt cần trả lời:
+Suppose an API accepts orders via `POST /api/orders`. Only accounts with the `SCOPE_orders.write` authority may place an order. When a token is invalid or lacks permissions, a good test must answer:
 
-1. **HTTP đã từ chối đúng chưa?** Yêu cầu không được xác thực thường phải nhận `401`; người dùng đã xác thực nhưng thiếu quyền phải nhận `403`.
-2. **Nghiệp vụ có bị chặn thực sự chưa?** Phương thức `OrderService.place(...)` không được chạy, nên không tạo đơn hoặc phát lệnh xử lý ngoài ý muốn.
+1. **Did HTTP reject it properly?** Unauthenticated requests should typically receive `401`; authenticated users lacking permissions should receive `403`.
+2. **Was business logic actually blocked?** `OrderService.place(...)` must not execute, preventing unintended order creation or downstream commands.
 
-Ví dụ về một ca kiểm thử thiếu sót:
+Example of an incomplete test case:
 
 ```java
 mvc.perform(post("/api/orders")
@@ -21,61 +21,61 @@ mvc.perform(post("/api/orders")
     .andExpect(status().isForbidden());
 ```
 
-Đoạn mã chỉ kiểm tra đầu ra HTTP. Nó không tự xác minh rằng `OrderService` chưa được gọi. Ngược lại, chỉ dùng `verifyNoInteractions(orderService)` cũng chưa chứng minh hệ thống trả đúng `401` hay `403`, hoặc phản hồi có header phù hợp cho bearer token.
+This snippet checks only the HTTP output. It does not verify that `OrderService` was never called. Conversely, calling only `verifyNoInteractions(orderService)` does not prove the system returned the right `401` or `403`, or that the response included the appropriate bearer token headers.
 
-Kiểm thử mục tiêu cần có cấu trúc:
+The target test should follow this structure:
 
 ```java
-mvc.perform(/* request phải bị từ chối */)
+mvc.perform(/* request that must be rejected */)
     .andExpect(status().isForbidden());
 
 verifyNoInteractions(orderService);
 ```
 
-Với **JWT và token thực**, cần thêm một điều kiện nữa: token được gửi qua bearer filter và được kiểm tra bằng decoder thật, thay vì gắn sẵn một `Authentication` giả vào request.
+With **JWT and real tokens**, add one more condition: the token goes through the bearer filter and is verified by the real decoder, rather than attaching a mock `Authentication` directly to the request.
 
-### Phân biệt 401 và 403
+### Distinguishing 401 and 403
 
-| Trạng thái request | Ý nghĩa | Phản hồi thường gặp |
+| Request State | Meaning | Typical Response |
 | --- | --- | --- |
-| Không có bearer token khi endpoint yêu cầu xác thực | Chưa xác thực | `401 Unauthorized` |
-| Token bị sửa chữ ký hoặc ký bằng khóa khác | Xác thực thất bại | `401 Unauthorized` |
-| Token đã hết hạn, chưa có hiệu lực hoặc sai issuer đã cấu hình kiểm tra | Xác thực thất bại | `401 Unauthorized` |
-| Token hợp lệ, nhưng thiếu `SCOPE_orders.write` | Đã xác thực nhưng không đủ quyền | `403 Forbidden` |
-| Token hợp lệ, có `SCOPE_orders.write` | Được phép vào controller | Phản hồi nghiệp vụ, ví dụ `201 Created` |
+| No bearer token when endpoint requires authentication | Unauthenticated | `401 Unauthorized` |
+| Token with altered signature or signed with another key | Authentication failed | `401 Unauthorized` |
+| Expired token, not-yet-valid token, or wrong configured issuer | Authentication failed | `401 Unauthorized` |
+| Valid token lacking `SCOPE_orders.write` | Authenticated, insufficient permission | `403 Forbidden` |
+| Valid token carrying `SCOPE_orders.write` | Allowed to reach controller | Business response, e.g., `201 Created` |
 
-Kết quả cụ thể phụ thuộc `AuthenticationEntryPoint`, `AccessDeniedHandler` và chính sách ứng dụng; bảng trên mô tả cấu hình Spring Security OAuth2 Resource Server mặc định cho API bearer.
+Exact outcomes depend on `AuthenticationEntryPoint`, `AccessDeniedHandler`, and application policy; the table above describes Spring Security OAuth2 Resource Server defaults for bearer APIs.
 
-## 2. Đường đi của request: filter phải chặn trước controller
+## 2. Request Path: Filters Must Block Before the Controller
 
-Trong một ứng dụng Servlet dùng Spring Security Resource Server, luồng xử lý rút gọn là:
+In a Servlet application using Spring Security Resource Server, the simplified flow is:
 
 ```mermaid
 flowchart TD
-    A[MockMvc: POST /api/orders kèm Bearer JWT] --> B[BearerTokenAuthenticationFilter]
+    A[MockMvc: POST /api/orders with Bearer JWT] --> B[BearerTokenAuthenticationFilter]
     B --> C[JwtAuthenticationProvider]
-    C --> D[JwtDecoder: chữ ký và claim]
-    D --> E{JWT hợp lệ?}
-    E -- Không --> F[401 Unauthorized]
-    E -- Có --> G[JWT thành Authentication và authorities]
-    G --> H{Có SCOPE_orders.write?}
-    H -- Không --> I[403 Forbidden]
-    H -- Có --> J[OrderController]
+    C --> D[JwtDecoder: signature and claims]
+    D --> E{JWT valid?}
+    E -- No --> F[401 Unauthorized]
+    E -- Yes --> G[JWT to Authentication and authorities]
+    G --> H{Has SCOPE_orders.write?}
+    H -- No --> I[403 Forbidden]
+    H -- Yes --> J[OrderController]
     J --> K[OrderService.place]
     K --> L[201 Created]
 ```
 
-Mục tiêu kiểm thử ở nhánh `401` và `403` là **không đi tới `OrderService.place`**. Tầng bảo mật phải quyết định trước khi mã nghiệp vụ tạo đơn được gọi.
+The goal in the `401` and `403` branches is **never reaching `OrderService.place`**. The security layer must decide before order-placing business code runs.
 
-`jwt()` trong `spring-security-test` rất hữu ích để kiểm tra policy nhanh, nhưng thường dựng sẵn `JwtAuthenticationToken` cho request. Nó không tự chứng minh rằng bearer filter thực sự giải mã và kiểm tra chữ ký token. Muốn kiểm tra **token thực**, cần gửi chuỗi JWT ba phần qua header `Authorization` và dùng bộ `JwtDecoder` thật, được cấu hình với **khóa công khai thử nghiệm**.
+`jwt()` in `spring-security-test` is very useful for fast policy checks, yet it typically pre-builds a `JwtAuthenticationToken` for the request. It does not prove that the bearer filter actually decodes and verifies token signatures. To test **real tokens**, send a three-part JWT string in the `Authorization` header and use a real `JwtDecoder` configured with a **test public key**.
 
-> JWT ký thật trong bài này là token được ký bằng khóa kiểm thử sinh tại chỗ. Đây không phải token của người dùng hay khóa của nhà cung cấp danh tính thật. Chỉ các claim và chữ ký mà decoder được cấu hình chấp nhận mới có giá trị trong kịch bản kiểm thử.
+> A real signed JWT in this lesson is a token signed with a locally generated test key. It is neither a user token nor a key from a real identity provider. Only claims and signatures accepted by the configured decoder are valid in this test scenario.
 
-## 3. Ứng dụng mẫu: endpoint tạo đơn được bảo vệ
+## 3. Sample Application: Protected Order-Creation Endpoint
 
-Ví dụ dùng Java 17+, Spring Boot 3.x với Spring Security 6.x, `spring-boot-starter-web`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-test` và `spring-security-test`. Những API từ `@MockitoBean` thuộc Spring Framework 6.2+/Spring Boot 3.4+; dự án trên phiên bản cũ có thể cần `@MockBean` tương ứng.
+The example uses Java 17+, Spring Boot 3.x with Spring Security 6.x, `spring-boot-starter-web`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-test`, and `spring-security-test`. `@MockitoBean` APIs belong to Spring Framework 6.2+/Spring Boot 3.4+; projects on older versions may need the corresponding `@MockBean`.
 
-Định nghĩa contract nghiệp vụ và controller:
+Defining the business contract and controller:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -110,9 +110,9 @@ class OrderController {
 }
 ```
 
-Trong ứng dụng thực, `OrderService` sẽ có implementation gọi database hoặc hệ thống khác. Trong kiểm thử dưới đây, `@MockitoBean` cung cấp mock tại ranh giới nghiệp vụ để có thể quan sát rõ phương thức có bị gọi hay không. Khi tích hợp vào dự án sẵn có, dùng service mà controller thực sự gọi.
+In a real application, `OrderService` has an implementation calling a database or downstream system. In the tests below, `@MockitoBean` supplies a mock at the business boundary so we can cleanly observe whether the method was invoked. When integrating into an existing project, mock the service that the controller actually calls.
 
-Cấu hình bảo mật cho riêng nhóm endpoint `/api/**`:
+Security configuration dedicated to the `/api/**` endpoints:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -147,21 +147,21 @@ class OrderApiSecurity {
 }
 ```
 
-Tại đây:
+Here:
 
-- `securityMatcher("/api/**")` giới hạn chain này vào API, thuận tiện khi ứng dụng còn dùng form login ở chain khác.
-- `hasAuthority("SCOPE_orders.write")` đối chiếu chính xác authority do `JwtGrantedAuthoritiesConverter` mặc định tạo từ scope `orders.write`.
-- `SessionCreationPolicy.STATELESS` phù hợp với mô hình dùng bearer token cho mỗi request.
-- `.oauth2ResourceServer(...jwt...)` kích hoạt cơ chế nhận bearer và `JwtDecoder`.
-- `csrf.disable()` trong ví dụ **chỉ dành cho API thuần bearer, không dựa vào cookie/session của trình duyệt**. Nếu endpoint hỗ trợ cookie hoặc phương thức xác thực dễ bị trình duyệt gửi tự động, phải đánh giá CSRF riêng; không tắt toàn ứng dụng chỉ để test vượt qua `403` do CSRF.
+- `securityMatcher("/api/**")` scopes this chain to the API, handy when the app also uses form login on another chain.
+- `hasAuthority("SCOPE_orders.write")` matches the exact authority produced by the default `JwtGrantedAuthoritiesConverter` from the `orders.write` scope.
+- `SessionCreationPolicy.STATELESS` fits a per-request bearer token model.
+- `.oauth2ResourceServer(...jwt...)` enables bearer extraction and `JwtDecoder`.
+- `csrf.disable()` in the example **applies solely to a pure bearer API that does not rely on browser cookies/sessions**. If endpoints support cookies or browser-automatic credentials, evaluate CSRF separately; never disable it app-wide just to get past a CSRF `403` in tests.
 
-Trước khi diễn giải một `403` là thiếu scope, cần bảo đảm request **không bị từ chối trước đó vì CSRF**. Nếu CSRF bật, một POST không có CSRF token có thể trả `403` dù JWT chưa hề được kiểm tra. Việc đối chiếu header và việc xác thực trong các ca kiểm thử sẽ giúp phân biệt nguyên nhân.
+Before interpreting a `403` as a missing scope, verify the request **was not rejected earlier by CSRF**. If CSRF is enabled, a POST lacking a CSRF token can return `403` before the JWT is ever checked. Comparing headers and authentication checks across test cases helps separate the causes.
 
-## 4. Tạo JWT ký RS256 bằng khóa kiểm thử và giải mã thật
+## 4. Generating RS256-Signed JWTs with Test Keys and Real Decoding
 
-Để thử chữ ký bị sửa, token quá hạn và issuer sai, ta cần một **cặp khóa RSA dùng trong test** và `NimbusJwtDecoder` thật. Decoder chỉ tin khóa công khai của cặp khóa này; `NimbusJwtEncoder` ký token bằng khóa riêng. Khóa sinh trong bộ nhớ khi test khởi động, không đưa khóa production hay token nhạy cảm vào repository.
+To test tampered signatures, expired tokens, and wrong issuers, we need a **test RSA key pair** and a real `NimbusJwtDecoder`. The decoder trusts only this pair's public key; `NimbusJwtEncoder` signs tokens with the private key. Keys are generated in memory when tests start—never commit production keys or sensitive tokens to the repository.
 
-`@TestConfiguration` sau cung cấp cả encoder dùng để tạo JWT thử nghiệm và decoder dùng bởi Resource Server. Nếu ứng dụng của bạn đã có bean `JwtDecoder`, bean test đánh dấu `@Primary` để các cấu hình autowire bằng type ưu tiên decoder thử nghiệm; hãy kiểm tra ứng dụng có wiring đặc biệt nào dùng bean theo tên hoặc cấp decoder trực tiếp hay không.
+The following `@TestConfiguration` supplies both the encoder for minting test JWTs and the decoder used by Resource Server. If your application already defines a `JwtDecoder` bean, marking the test bean `@Primary` prioritizes the test decoder for type-based autowiring; verify whether your app uses any named-bean wiring or inline decoder construction.
 
 ```java
 import java.security.KeyPair;
@@ -224,7 +224,7 @@ class JwtTestKeys {
 }
 ```
 
-Phần JWT sử dụng `JwtClaimsSet` và `JwsHeader` của Spring Security:
+The JWT generation uses Spring Security's `JwtClaimsSet` and `JwsHeader`:
 
 ```java
 import java.time.Instant;
@@ -235,7 +235,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 
-// Hàm tiện ích đặt trong lớp test ở mục tiếp theo.
+// Utility method placed inside the test class in the next section.
 private String signedToken(JwtEncoder signer, String issuer, String scope,
                            Instant issuedAt, Instant expiresAt) {
     JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -255,19 +255,19 @@ private String signedToken(JwtEncoder signer, String issuer, String scope,
 }
 ```
 
-Token do hàm này trả về là **JWT JWS compact** gồm ba phần `base64url(header).base64url(payload).base64url(signature)`. Với `JwtDecoder` thật, không thể sửa `scope` hay `exp` trong payload sau khi ký mà vẫn được chấp nhận: thay đổi nội dung phá vỡ chữ ký.
+The token returned by this helper is a **compact JWS JWT** with three segments: `base64url(header).base64url(payload).base64url(signature)`. With a real `JwtDecoder`, you cannot modify `scope` or `exp` in the payload after signing and still have it accepted: modifying content breaks the signature.
 
-Trong các ca kiểm thử:
+Across test cases:
 
-- **Hợp lệ:** ký bằng `TRUSTED_KEYS`, có issuer chính xác, `exp` trong tương lai và `scope: "orders.write"`.
-- **Thiếu quyền:** token vẫn ký đúng và còn hạn, nhưng `scope: "orders.read"`.
-- **Hết hạn:** token ký đúng nhưng `exp` nằm xa trong quá khứ, vượt sai số đồng hồ được validator cho phép.
-- **Sai issuer:** token ký đúng nhưng `iss` khác issuer mà decoder chấp nhận.
-- **Sai chữ ký:** ký bằng cặp khóa RSA khác; decoder chỉ tin public key gốc nên phải từ chối.
+- **Valid:** signed with `TRUSTED_KEYS`, exact issuer, future `exp`, and `scope: "orders.write"`.
+- **Insufficient permission:** validly signed and unexpired, but `scope: "orders.read"`.
+- **Expired:** validly signed, but `exp` far in the past, beyond validator clock skew.
+- **Wrong issuer:** validly signed, but `iss` differs from the issuer accepted by the decoder.
+- **Invalid signature:** signed with a different RSA key pair; decoder trusts only the original public key so it must reject.
 
-## 5. MockMvc: kiểm tra từng nhánh từ chối và không gọi OrderService
+## 5. MockMvc: Testing Each Rejection Branch and Verifying OrderService Is Never Called
 
-Đặt các đoạn mã dưới đây trong cùng lớp kiểm thử Spring Boot và import `JwtTestKeys`. `@AutoConfigureMockMvc` tạo `MockMvc` với Spring Security filters của application context; các request gửi header bearer thực, **không** dùng `.with(jwt())` để chèn `Authentication` dựng sẵn.
+Place the code below inside the same Spring Boot test class and import `JwtTestKeys`. `@AutoConfigureMockMvc` creates `MockMvc` wired with the application context's Spring Security filters; requests send real bearer headers and **do not** use `.with(jwt())` to inject a pre-built `Authentication`.
 
 ```java
 import java.time.Instant;
@@ -306,7 +306,7 @@ class RealJwtRejectionTest {
                            now.minusSeconds(10), now.plusSeconds(600));
     }
 
-    // Dán nguyên hàm signedToken(...) ở mục 4 vào lớp này.
+    // Paste the full signedToken(...) method from section 4 into this class.
 
     @Test
     void missingBearer_returns401_andDoesNotCallBusiness() throws Exception {
@@ -389,13 +389,13 @@ class RealJwtRejectionTest {
 }
 ```
 
-Các phương thức trong lớp minh họa cần có **hàm `signedToken(...)` đầy đủ ở mục 4** và các import của hàm đó. Khi sao chép vào dự án, giữ cùng issuer, thuật toán ký, tên authority và matcher bảo mật với code đang kiểm thử.
+The methods in the sample class require **the complete `signedToken(...)` helper from section 4** and its imports. When copying into a project, match the exact issuer, signing algorithm, authority names, and security matchers of the code under test.
 
-### Vì sao `verifyNoInteractions` phù hợp với mục tiêu này?
+### Why Does `verifyNoInteractions` Fit This Goal?
 
-`verifyNoInteractions(orderService)` của Mockito yêu cầu mock **không nhận bất cứ lời gọi phương thức nào** trong test. Nếu controller đi vào `OrderService.place(...)` rồi mới gặp lỗi, assertion này sẽ thất bại dù phản hồi HTTP cuối cùng vẫn là `401` hoặc `403`. Trong Spring Boot test, mock do `@MockitoBean` quản lý thường được reset giữa các phương thức test, nên việc xác minh tập trung vào request của từng ca.
+Mockito's `verifyNoInteractions(orderService)` asserts that the mock **received zero method invocations** during the test. If the controller enters `OrderService.place(...)` before failing, this assertion fails even if the final HTTP response is `401` or `403`. In Spring Boot tests, mocks managed by `@MockitoBean` are typically reset between test methods, keeping verification scoped to each test's request.
 
-Nếu chỉ muốn kiểm tra một thao tác nhất định, có thể dùng:
+If you only want to guard against one specific operation, you can write:
 
 ```java
 import static org.mockito.Mockito.never;
@@ -404,7 +404,7 @@ import static org.mockito.Mockito.verify;
 verify(orderService, never()).place("BOOK-1", 2);
 ```
 
-Cách này chỉ chứng minh **đúng lời gọi với hai tham số đó** không xảy ra. Một lời gọi khác như `place("BOOK-2", 2)` vẫn có thể lọt qua. Nếu điều kiện an toàn là *không được gọi thao tác tạo đơn với bất cứ tham số nào*, hãy dùng:
+This proves only that **the exact call with those two arguments** did not occur. Another call such as `place("BOOK-2", 2)` could still slip through. If the safety requirement is *never invoke order placement with any arguments*, use:
 
 ```java
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -413,13 +413,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 verify(orderService, never()).place(anyString(), anyInt());
 ```
 
-`verifyNoInteractions` còn mạnh hơn: bảo đảm không có method nào của mock được gọi. Chọn cách phù hợp với contract nghiệp vụ; nếu service có các method đọc vô hại được gọi hợp lệ trước khi từ chối, nên chỉ xác minh **không có thao tác gây thay đổi trạng thái**.
+`verifyNoInteractions` is stronger: it guarantees no method on the mock was called at all. Pick what fits your business contract; if the service exposes benign read methods legitimately called prior to rejection, verify only that **no state-mutating operation** ran.
 
-## 6. Ca đối chứng: token được phép phải thực sự gọi nghiệp vụ
+## 6. Positive Control: Authorized Tokens Must Actually Invoke Business Logic
 
-Một bộ kiểm thử chỉ kiểm tra những nhánh bị từ chối có thể vẫn xanh nếu bạn vô tình cấu hình **chặn tất cả request**. Vì vậy, cần một ca đối chứng với JWT được ký thật, chưa hết hạn, đúng issuer và mang scope `orders.write`.
+A test suite containing only rejection tests can stay green if you accidentally configure **deny all requests**. Therefore, you need a positive control with a real signed, unexpired JWT carrying the right issuer and the `orders.write` scope.
 
-Thêm phương thức sau **vào cùng lớp `RealJwtRejectionTest`**:
+Add the following method **to the same `RealJwtRejectionTest` class**:
 
 ```java
 import static org.mockito.Mockito.times;
@@ -446,39 +446,39 @@ void validWriteScope_returns201_andCallsBusinessOnce() throws Exception {
 }
 ```
 
-Ca này kết hợp **được phép** và **nghiệp vụ thực sự được gọi đúng một lần**. Một `201` duy nhất không chứng minh service được gọi, vì controller có thể trả kết quả tĩnh; `verify(..., times(1))` làm rõ điều kiện. Ngược lại, chỉ thấy service được gọi cũng chưa đủ chứng minh API tạo phản hồi đúng cho client; cần assert cả `201` và dữ liệu trả về.
+This case combines **authorization granted** with **business logic invoked exactly once**. A `201` alone does not prove the service was called, as a controller could return static data; `verify(..., times(1))` proves it. Conversely, seeing the service invoked is not enough to prove the API built the right HTTP response for the client; assert both `201` and the response payload.
 
-Khi có những kiểm thử đối chứng sau, ta thu được ma trận hành vi rõ ràng:
+With these controls in place, you obtain a clear behavior matrix:
 
-| Kịch bản | Phản hồi | `OrderService.place(...)` |
+| Scenario | Response | `OrderService.place(...)` |
 | --- | --- | --- |
-| Không có bearer | `401` | Không được gọi |
-| JWT ký bằng khóa lạ | `401` | Không được gọi |
-| JWT hết hạn | `401` | Không được gọi |
-| JWT sai issuer | `401` | Không được gọi |
-| JWT hợp lệ, `scope=orders.read` | `403` | Không được gọi |
-| JWT hợp lệ, `scope=orders.write` | `201` | Được gọi đúng một lần |
+| No bearer token | `401` | Not invoked |
+| JWT signed with foreign key | `401` | Not invoked |
+| Expired JWT | `401` | Not invoked |
+| JWT with wrong issuer | `401` | Not invoked |
+| Valid JWT, `scope=orders.read` | `403` | Not invoked |
+| Valid JWT, `scope=orders.write` | `201` | Invoked exactly once |
 
-## 7. Đọc kết quả từ chối cho đúng nguyên nhân
+## 7. Interpreting Rejections for the Right Root Cause
 
-Để xác nhận một test thực sự kiểm tra JWT, không nên chỉ nhìn con số `401` hoặc `403`. Trước mỗi lần đánh giá, hãy đối chiếu các yếu tố sau:
+To confirm a test genuinely verifies JWTs, do not look solely at `401` or `403`. Before drawing conclusions, check these points:
 
-| Điểm cần kiểm tra | Sai lệch thường gặp | Cách nhận biết |
+| Check | Common Discrepancy | How to Catch It |
 | --- | --- | --- |
-| Filter chain | Test tạo `MockMvc` không áp dụng Spring Security filter | `@AutoConfigureMockMvc` hoặc `springSecurity()` khi cấu hình thủ công |
-| Loại token | `.with(jwt())` dựng sẵn `Authentication` | Gửi header `Authorization: Bearer <JWS>` với `JwtDecoder` thật |
-| CSRF | POST trả `403` do thiếu CSRF, dù token có quyền | Xem cấu hình CSRF và xác minh token đã xác thực trước khi kết luận thiếu scope |
-| Policy | `hasAuthority` sử dụng prefix khác quyền tạo từ scope | So khớp `SCOPE_orders.write` với `scope: "orders.write"` |
-| Signature | Token sửa nội dung nhưng test vẫn chấp nhận | Bảo đảm decoder thật dùng public key tin cậy |
-| Issuer/expiry | Decoder chưa gắn validator cần thiết | Cấu hình và test `JwtValidators.createDefaultWithIssuer(...)` |
-| Phản hồi | Controller bắt lỗi rồi tự trả `403` sau khi service đã chạy | Thêm `verifyNoInteractions` hoặc kiểm tra thao tác gây tác dụng phụ |
-| Nhiều chain | Request đi qua chain khác với chain JWT | Kiểm tra `securityMatcher`, `@Order` và endpoint khớp chain |
+| Filter chain | Test builds `MockMvc` without applying Spring Security filters | Use `@AutoConfigureMockMvc` or `springSecurity()` when configuring manually |
+| Token type | `.with(jwt())` pre-builds `Authentication` | Send `Authorization: Bearer <JWS>` header with real `JwtDecoder` |
+| CSRF | POST returns `403` for missing CSRF despite valid token scopes | Check CSRF config and verify token authenticated before blaming missing scope |
+| Policy | `hasAuthority` uses a different prefix from scope mapping | Match `SCOPE_orders.write` against `scope: "orders.write"` |
+| Signature | Tampered token payload still passes test | Ensure the real decoder uses a trusted public key |
+| Issuer/expiry | Decoder lacks required validators | Configure and test `JwtValidators.createDefaultWithIssuer(...)` |
+| Response | Controller catches error and returns `403` after service already ran | Add `verifyNoInteractions` or check side-effecting operations |
+| Multiple chains | Request hits a chain other than the JWT chain | Check `securityMatcher`, `@Order`, and endpoint matching |
 
-### Có thể kiểm tra `WWW-Authenticate` không?
+### Should You Assert `WWW-Authenticate`?
 
-Với OAuth2 Bearer Token, header `WWW-Authenticate` giúp client biết đây là cơ chế Bearer. Khi JWT không hợp lệ, phản hồi `401` thường có `Bearer` kèm thông tin lỗi `invalid_token`; khi đã xác thực nhưng không đủ quyền, `403` thường có `insufficient_scope`. Việc assert **một phần có ý nghĩa của header** thường bền hơn sao chép nguyên chuỗi chứa thông điệp lỗi có thể thay đổi giữa các phiên bản.
+With OAuth2 Bearer Tokens, the `WWW-Authenticate` header tells clients Bearer authentication applies. When a JWT is invalid, `401` responses typically include `Bearer` with error details such as `invalid_token`; when authenticated but lacking permissions, `403` typically includes `insufficient_scope`. Asserting **a meaningful substring of the header** is more resilient than copying the entire error message string, which can vary across versions.
 
-Ví dụ:
+Example:
 
 ```java
 .andExpect(status().isUnauthorized())
@@ -486,35 +486,35 @@ Ví dụ:
                            containsString("Bearer")));
 ```
 
-Không nên yêu cầu phản hồi trả về chính token hoặc thông tin nhạy cảm. HTTP status và header có ích cho client, trong khi chi tiết xác thực nên được lưu theo chính sách logging an toàn.
+Never require responses to echo back the token itself or sensitive details. HTTP status codes and challenge headers serve clients, while authentication details belong in secure server logs.
 
-### Vì sao token phải hết hạn đủ xa trong quá khứ?
+### Why Must Expired Tokens Be Far Enough in the Past?
 
-`JwtTimestampValidator` có thể cho phép sai số đồng hồ nhất định giữa bên phát hành và bên xác minh. Đặt `exp` chỉ sớm hơn hiện tại một vài giây có thể khiến ca kiểm thử chập chờn hoặc được chấp nhận hợp lệ. Ví dụ dùng `now.minusSeconds(600)` để vượt một khoảng sai số thường gặp, từ đó kiểm tra chắc nhánh `401` vì token quá hạn.
+`JwtTimestampValidator` may allow a clock-skew tolerance between issuer and verifier. Setting `exp` only a couple of seconds in the past can make tests flaky or pass unexpectedly. The example uses `now.minusSeconds(600)` to clear common leeway windows, cleanly exercising the `401` expired-token branch.
 
-### Ranh giới của một bài test không gọi service
+### Boundaries of a Test That Verifies No Service Calls
 
-Mockito xác nhận **lời gọi đến mock** chứ không tự chứng minh toàn bộ database, message broker hoặc dịch vụ ngoài không đổi. Trong ứng dụng thực, hãy đặt mock/spy tại ranh giới tạo tác dụng phụ cần bảo vệ (service ghi dữ liệu, repository hoặc publisher). Nếu nhiều nhánh mã khác có thể ghi dữ liệu mà không đi qua mock này, cần thêm kiểm thử tích hợp quan sát DB hoặc sự kiện.
+Mockito verifies **invocations on the mock**, which does not by itself prove the entire database, message broker, or external service stayed untouched. In real applications, place mocks/spies at the exact side-effecting boundary you need to protect (mutating service, repository, or event publisher). If alternative code paths can write data without going through that mock, add integration tests observing the DB or emitted events.
 
-Đặc biệt với **method security** như `@PreAuthorize` trên một phương thức service, lời gọi tới proxy có thể xảy ra trước khi method body bị chặn. Lúc này `verifyNoInteractions` trên proxy/mock ở sai vị trí có thể không phản ánh chính xác “logic ghi dữ liệu có chạy hay không”. Mẫu trong bài áp dụng **HTTP authorization tại filter chain trước controller**. Với kiểm thử method security, nên quan sát collaborator tạo tác dụng phụ *bên trong* method đã bảo vệ.
+Especially with **method security** such as `@PreAuthorize` on a service method, the proxy invocation happens before the method body is blocked. In that case, `verifyNoInteractions` on the wrong mock/proxy can misreport whether mutating logic ran. The pattern in this lesson applies **HTTP authorization in the filter chain before the controller**. When testing method security, observe the side-effecting collaborator *inside* the protected method.
 
-## 8. Bài thử mutation: phát hiện cấu hình bảo mật bị hỏng
+## 8. Mutation Checks: Catching Broken Security Configurations
 
-Để đánh giá giá trị thực của các assertion, có thể cố tình tạo sai lệch **chỉ trong nhánh test/thực hành**, chạy lại suite rồi khôi phục:
+To evaluate the real strength of your assertions, you can deliberately introduce temporary faults **only in a local test/practice branch**, re-run the suite, and revert:
 
-1. **Bỏ `hasAuthority("SCOPE_orders.write")`:** test thiếu scope phải báo lỗi; nếu service bị gọi, `verifyNoInteractions` cho thấy rủi ro cụ thể.
-2. **Tạm chấp nhận mọi JWT không xác minh chữ ký:** ca sai chữ ký hoặc issuer phải thất bại; nếu test vẫn xanh, có thể test chưa thực sự đi qua decoder mong muốn.
-3. **Đổi policy thành `denyAll()`:** tất cả ca từ chối có thể vẫn qua, nhưng ca đối chứng `201` và `verify(...times(1))` phải báo lỗi.
-4. **Cho controller gọi `orderService.place(...)` rồi mới trả `403`:** assertion HTTP riêng lẻ vẫn có thể qua, nhưng `verifyNoInteractions` phải báo lỗi.
-5. **Đổi `scope` từ `orders.write` sang `orders.read`:** token vẫn hợp lệ về mặt chữ ký, nhưng `403` là kết quả đúng của authorization.
+1. **Remove `hasAuthority("SCOPE_orders.write")`:** the insufficient-scope test must fail; if the service gets called, `verifyNoInteractions` highlights the concrete risk.
+2. **Temporarily accept any JWT without signature verification:** invalid-signature or wrong-issuer cases must fail; if tests stay green, requests may not be traversing the intended decoder.
+3. **Change policy to `denyAll()`:** all rejection tests may stay green, while the `201` positive control and `verify(...times(1))` must fail.
+4. **Have the controller call `orderService.place(...)` before returning `403`:** standalone HTTP assertions may still pass, while `verifyNoInteractions` must fail.
+5. **Change `scope` from `orders.write` to `orders.read`:** the token remains validly signed, and `403` is the proper authorization outcome.
 
-Mục đích không phải cố tình làm hệ thống lỗi trong production, mà để xác nhận bài kiểm thử sẽ đỏ khi một đặc tính bảo mật cần bảo đảm bị phá vỡ.
+The goal is not to break production, of course, but to confirm tests turn red whenever a guaranteed security property is violated.
 
-## 9. Đối chiếu khi dùng WebFlux và WebTestClient
+## 9. Comparing with WebFlux and WebTestClient
 
-Ứng dụng Reactive không dùng `MockMvc` và `JwtDecoder` đồng bộ của Servlet. Các thành phần tương ứng là `WebTestClient`, `SecurityWebFilterChain`, `ReactiveJwtDecoder` và các web filter của WebFlux. Với JWT ký thật, cấu hình `NimbusReactiveJwtDecoder` tin public key kiểm thử; gửi header `Authorization: Bearer` qua `WebTestClient` kết nối với application context có security chain.
+Reactive applications do not use Servlet's `MockMvc` and synchronous `JwtDecoder`. Their equivalents are `WebTestClient`, `SecurityWebFilterChain`, `ReactiveJwtDecoder`, and WebFlux web filters. With real signed JWTs, configure `NimbusReactiveJwtDecoder` to trust the test public key, and send the `Authorization: Bearer` header via a `WebTestClient` bound to the application context with its security chain.
 
-Ví dụ khung một ca từ chối trên Reactive (giả sử `webTestClient`, `realSignedTokenWithoutScope` và `orderService` đã được chuẩn bị trong test WebFlux):
+Skeleton example of a rejection case on Reactive (assuming `webTestClient`, `realSignedTokenWithoutScope`, and `orderService` are wired in the WebFlux test):
 
 ```java
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -529,25 +529,25 @@ webTestClient.post()
 verifyNoInteractions(orderService);
 ```
 
-Nguyên tắc vẫn giống Servlet: **status bị từ chối** và **collaborator nghiệp vụ không được gọi** là hai khẳng định riêng. Với xử lý bất đồng bộ, nếu việc ghi dữ liệu được lên lịch ngoài reactive chain hoặc trên scheduler khác, cần đồng bộ/kết thúc chuỗi xử lý đúng cách trước khi verify, hoặc dùng công cụ quan sát/kiểm thử tín hiệu phù hợp. `mockJwt()` của reactive testing giúp test quyền nhanh nhưng cũng không tự chứng minh chữ ký JWT được giải mã thật.
+The principle matches Servlet: **the rejection status** and **the business collaborator never being called** are two separate assertions. With asynchronous processing, if writes are scheduled outside the reactive chain or on another scheduler, synchronize or complete the pipeline properly before verifying, or use appropriate signal/state observation tools. Reactive testing's `mockJwt()` speeds up permission tests, yet likewise does not prove real JWT signature decoding.
 
-## 10. Bài thực hành và tiêu chí hoàn thành
+## 10. Hands-On Exercise and Completion Criteria
 
-Hãy mở rộng API mẫu với một endpoint `POST /api/refunds` yêu cầu `SCOPE_refunds.write`. Dùng một collaborator `RefundService.issueRefund(...)` đại diện cho thao tác tạo hoàn tiền, sau đó viết:
+Extend the sample API with a `POST /api/refunds` endpoint requiring `SCOPE_refunds.write`. Use a `RefundService.issueRefund(...)` collaborator representing refund creation, then write:
 
-1. Ca không có bearer → `401`, `RefundService` không có interaction.
-2. Ca JWT hợp lệ nhưng chỉ có `orders.write` → `403`, `RefundService` không có interaction.
-3. Ca JWT bị thay payload sau khi ký → `401`, `RefundService` không có interaction.
-4. Ca JWT được ký đúng, đúng issuer, còn hạn, có `refunds.write` → HTTP thành công theo contract, `issueRefund(...)` được gọi đúng một lần.
-5. Ca JWT được ký đúng nhưng `exp` rất xa trong quá khứ → `401`, không có interaction.
+1. No bearer token -> `401`, zero interactions on `RefundService`.
+2. Valid JWT carrying only `orders.write` -> `403`, zero interactions on `RefundService`.
+3. JWT whose payload was altered after signing -> `401`, zero interactions on `RefundService`.
+4. Properly signed JWT with matching issuer, unexpired, and `refunds.write` -> success status per contract, `issueRefund(...)` called exactly once.
+5. Properly signed JWT whose `exp` is far in the past -> `401`, zero interactions.
 
-Khi chạy kiểm thử, cần nhìn được cả **trường hợp được phép** lẫn **trường hợp bị từ chối**. Nếu chỉ dùng `.with(jwt())`, hãy ghi rõ rằng test đang giả lập security context; để xác minh token ký thật, phải có ít nhất một ca gửi Bearer JWS qua decoder thật.
+When running the tests, verify both **permitted cases** and **rejected cases**. If `.with(jwt())` is used anywhere, state clearly that the test mocks the security context; to verify real signed tokens, include cases sending Bearer JWS strings through the real decoder.
 
-**Tiêu chí đạt:** người học giải thích được khác biệt giữa `401` và `403`, tạo và ký JWT bằng khóa thử nghiệm, kiểm chứng chữ ký/thời hạn/issuer qua `JwtDecoder` thật, assert phản hồi bằng `MockMvc`, đồng thời dùng Mockito chứng minh rằng nhánh bị từ chối **không gọi phương thức nghiệp vụ có tác dụng phụ**. Trong trường hợp được phép, phải chứng minh nghiệp vụ được gọi đúng số lần và phản hồi HTTP phù hợp.
+**Completion criteria:** You can explain the difference between `401` and `403`, generate and sign JWTs with test keys, verify signature/expiration/issuer through a real `JwtDecoder`, assert responses with `MockMvc`, and use Mockito to prove that rejected branches **never invoke side-effecting business methods**. On the permitted branch, prove business logic is invoked the exact expected number of times alongside the matching HTTP response.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): cơ chế giải mã JWT, validator và chuyển scope sang authority.
-- [Spring Security — Testing OAuth 2.0 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): giới hạn của `jwt()` request postprocessor.
-- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): kiểm tra quyền trước khi yêu cầu tới controller.
-- [Mockito — Verification](https://site.mockito.org/): `verifyNoInteractions`, `never`, `times` và `verifyNoMoreInteractions`.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT decoding, validators, and scope-to-authority conversion.
+- [Spring Security — Testing OAuth 2.0 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): scope and limits of the `jwt()` request post-processor.
+- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): checking permissions before requests reach controllers.
+- [Mockito — Verification](https://site.mockito.org/): `verifyNoInteractions`, `never`, `times`, and `verifyNoMoreInteractions`.

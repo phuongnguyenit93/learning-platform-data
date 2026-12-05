@@ -1,24 +1,24 @@
-# Chuyển từ vòng lặp bên trong ChatModel 1.x sang cơ chế 2.x
+# Moving from the 1.x ChatModel Internal Loop to the 2.x Mechanism
 
-> **Chương:** Nâng cấp  
+> **Chapter:** Upgrades  
 > **Module:** `SPRING_AI_TOOL_CALLING`  
-> **Mốc đối chiếu:** Spring AI **1.1.x → 2.0.x → 2.1.0** (bản stable 2.1.0, tháng 11/2026).
+> **Reference Baseline:** Spring AI **1.1.x → 2.0.x → 2.1.0** (stable 2.1.0 release, November 2026).
 >
-> Bài học tập trung vào vòng lặp tool calling trong ứng dụng Java: cách `@Tool`, `ToolCallback`, JSON Schema, `ToolContext`, quyền thực thi, lịch sử hội thoại, nhiều lượt gọi, lỗi và kiểm thử thay đổi khi chuyển từ kiến trúc `ChatModel` 1.x sang 2.x.
+> This lesson focuses on the tool-calling loop in Java applications: how `@Tool`, `ToolCallback`, JSON Schema, `ToolContext`, execution authorization, conversation history, multi-turn calls, failures, and testing change when moving from the 1.x `ChatModel` architecture to 2.x.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích được **đúng điểm thay đổi kiến trúc**: vòng lặp tự thực thi bên trong `ChatModel` 1.x đã bị loại bỏ; `ChatClient` 2.x điều phối qua `ToolCallingAdvisor`, hoặc ứng dụng tự điều phối khi dùng `ChatModel` cấp thấp.
-2. Nhận diện mã 1.x sẽ **biên dịch lỗi** và mã vẫn biên dịch nhưng **đổi hành vi** sau nâng cấp.
-3. Chuyển một chức năng có `@Tool`/`ToolCallback` sang `ChatClient` 2.x mà vẫn duy trì `ToolContext`, kiểm tra quyền, xử lý nhiều tool call và câu trả lời cuối.
-4. Tự điều phối với `ToolCallingManager` khi thực sự cần một orchestrator tùy biến; xử lý lịch sử hội thoại và `returnDirect` đúng cách.
-5. Kiểm chứng đường gọi blocking/streaming, quyền truy cập, retry, giới hạn vòng lặp và quan sát sau nâng cấp.
+1. Explain the **exact architectural shift**: the internal auto-execution loop inside 1.x `ChatModel` was removed; 2.x `ChatClient` orchestrates via `ToolCallingAdvisor`, or the application orchestrates manually when using low-level `ChatModel`.
+2. Identify 1.x code that will **fail to compile** versus code that still compiles yet **changes behavior** after upgrading.
+3. Migrate a feature using `@Tool`/`ToolCallback` to 2.x `ChatClient` while preserving `ToolContext`, authorization checks, multi-tool calls, and final responses.
+4. Orchestrate manually with `ToolCallingManager` when a custom orchestrator is genuinely required; handle conversation history and `returnDirect` properly.
+5. Verify blocking/streaming execution paths, access permissions, retries, loop limits, and post-upgrade observability.
 
-## 2. Khái niệm: mô hình yêu cầu, ứng dụng thực thi
+## 2. Concept: The Model Requests, the Application Executes
 
-Người dùng đặt câu hỏi: “Đơn ORD-108 đang giao đến đâu?”. Ứng dụng cho phép mô hình thấy định nghĩa công cụ `get_order_status`, gồm tên, mô tả và JSON Schema của đầu vào `orderId`. Mô hình có thể trả yêu cầu gọi công cụ, ví dụ:
+A user asks: "Where is order ORD-108 in transit?" The application exposes the `get_order_status` tool definition—comprising its name, description, and JSON Schema for input `orderId`—to the model. The model can return a tool-call request, for example:
 
 ```json
 {
@@ -27,86 +27,86 @@ Người dùng đặt câu hỏi: “Đơn ORD-108 đang giao đến đâu?”. 
 }
 ```
 
-Đây là **hình dung logic**; cấu trúc phản hồi thực của từng provider có thể khác. Mô hình **không tự gọi** repository, REST API hay database. Ứng dụng phải tìm `ToolCallback` tương ứng, kiểm tra tham số và quyền, thực thi công cụ, đưa kết quả trở lại mô hình rồi tiếp tục cho tới khi có câu trả lời cuối.
+This is a **logical illustration**; the exact wire structure varies by provider. The model **never directly calls** a repository, REST API, or database. The application must resolve the matching `ToolCallback`, validate parameters and permissions, execute the tool, feed the result back to the model, and repeat until a final answer is produced.
 
-**Câu hỏi khi nâng cấp:** lớp nào sở hữu chu trình “nhận tool call → chạy callback → thêm tool result → gọi lại model”?
+**Key upgrade question:** which layer owns the cycle of "receive tool call → run callback → append tool result → re-invoke model"?
 
-### Spring AI 1.x: vòng lặp ở mỗi ChatModel
+### Spring AI 1.x: Loop Inside Each ChatModel
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng gọi ChatModel.call(prompt)"] --> B["ChatModel implementation của provider"]
-    B --> C["Gửi danh sách tool tới mô hình"]
-    C --> D{"Phản hồi có tool call?"}
-    D -- "Có" --> E["ChatModel tìm và thực thi ToolCallback"]
-    E --> F["Thêm kết quả vào messages"]
+    A["App calls ChatModel.call(prompt)"] --> B["Provider ChatModel implementation"]
+    B --> C["Send tool list to model"]
+    C --> D{"Response has tool calls?"}
+    D -- "Yes" --> E["ChatModel resolves and executes ToolCallback"]
+    E --> F["Append result to messages"]
     F --> C
-    D -- "Không" --> G["Trả câu trả lời cuối"]
+    D -- "No" --> G["Return final answer"]
 ```
 
-Trong Spring AI 1.x, `ChatModel` thực hiện vòng lặp nội bộ theo mặc định khi chế độ thực thi tool nội bộ được bật. `ChatClient` có thể là façade cho đường gọi này, nhưng vòng lặp vẫn nằm trong model implementation. Có các tùy chọn như `internalToolExecutionEnabled` để điều khiển đường tự động hoặc tự quản lý.
+In Spring AI 1.x, `ChatModel` ran an internal loop by default whenever internal tool execution was enabled. `ChatClient` could sit as a façade in front of this path, yet the loop still lived inside the model implementation. Options such as `internalToolExecutionEnabled` controlled whether execution was automatic or self-managed.
 
-### Spring AI 2.x: vòng lặp ở advisor hoặc ứng dụng
+### Spring AI 2.x: Loop in the Advisor or Application
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng gọi ChatClient.prompt().call()"] --> B["ToolCallingAdvisor trong advisor chain"]
+    A["App calls ChatClient.prompt().call()"] --> B["ToolCallingAdvisor in advisor chain"]
     B --> C["ChatModel.call(prompt)"]
-    C --> D{"Phản hồi có tool call?"}
-    D -- "Có" --> E["ToolCallingManager thực thi ToolCallback"]
-    E --> F["Advisor ghép ToolResponse vào lịch sử"]
+    C --> D{"Response has tool calls?"}
+    D -- "Yes" --> E["ToolCallingManager executes ToolCallback"]
+    E --> F["Advisor appends ToolResponse to history"]
     F --> C
-    D -- "Không" --> G["Trả phản hồi cuối"]
+    D -- "No" --> G["Return final response"]
 ```
 
-Với `ChatClient` 2.x, `DefaultChatClient` tự đăng ký **một** `ToolCallingAdvisor` trừ khi tắt rõ ràng; advisor này gọi `ToolCallingManager` để thực thi. Nếu gọi `ChatModel.call(prompt)` hoặc `ChatModel.stream(prompt)` **trực tiếp**, chúng chỉ gửi tool definitions và trả phản hồi thô của mô hình, **không chạy** tool call.
+With 2.x `ChatClient`, `DefaultChatClient` automatically registers **one** `ToolCallingAdvisor` unless explicitly disabled; that advisor delegates execution to `ToolCallingManager`. If you call `ChatModel.call(prompt)` or `ChatModel.stream(prompt)` **directly**, they only send tool definitions and return the model's raw response—they **do not execute** tool calls.
 
-Đó là thay đổi **hành vi và trách nhiệm**, không phải chỉ đổi tên API. Nâng dependency lên 2.x mà giữ đường `ChatModel.call(...)` cũ có thể tạo ra “AI đòi gọi tool nhưng database không được truy vấn”.
+This is a **behavioral and responsibility** change, not a mere API rename. Bumping dependencies to 2.x while keeping legacy `ChatModel.call(...)` calls can produce "AI keeps asking to call tools, yet the database is never queried."
 
-## 3. Bảng đối chiếu 1.x và 2.x
+## 3. Comparing 1.x and 2.x Side by Side
 
-| Khía cạnh | Spring AI 1.x | Spring AI 2.x (đối chiếu 2.1.0) | Việc cần làm |
+| Aspect | Spring AI 1.x | Spring AI 2.x (2.1.0 baseline) | Action Required |
 | --- | --- | --- | --- |
-| Ai chạy vòng tool? | Bên trong `ChatModel` của provider | `ToolCallingAdvisor` của `ChatClient` hoặc vòng lặp do ứng dụng tự viết | Chọn **một chủ sở hữu vòng lặp** |
-| `ChatModel.call(prompt)` có tool | Có thể tự thực thi và gọi lại mô hình | Trả yêu cầu tool call, **không thực thi** | Chuyển lên `ChatClient` hoặc tự dùng `ToolCallingManager` |
-| `ChatModel.stream(prompt)` | Có thể dùng vòng lặp nội bộ | Phản hồi streaming cấp thấp, không tự chạy tool | Dùng `ChatClient.stream()` hoặc quản lý/aggregate stream theo vòng |
-| `internalToolExecutionEnabled` | Được dùng để bật/tắt vòng nội bộ | **Đã xóa** khỏi `ToolCallingChatOptions`/options provider và property cũ | Bỏ setter/property |
-| `ToolExecutionEligibilityPredicate` | Extension point cũ gắn với model/options | **Đã xóa**, dùng `ToolExecutionEligibilityChecker` của advisor khi cần | Chuyển logic quyết định sang advisor |
-| `ToolCallback`, `@Tool` | Định nghĩa và thực thi công cụ | Tiếp tục được dùng, chuyển tới `ToolCallingManager` | Giữ contract, kiểm tra schema/names |
-| Bean `Function` + `toolNames(...)` | Từng có cơ chế resolve theo tên | `SpringBeanToolCallbackResolver` và `toolNames()` đã xóa | Đăng ký `ToolCallback` tường minh/`@Tool` |
-| Memory/advisor | Thường chỉ thấy user/final assistant khi tool loop ở model | Advisor order quyết định memory nằm ngoài hay trong tool loop | Kiểm tra lịch sử và không ghi tool transcript trùng |
-| Observability | Quan sát qua model/tool cũ | Có observation ở tool/advisor, nhiều vòng trong advisor chain | Kiểm tra trace, số lần gọi và mức tiêu thụ token |
-| Dừng vòng lặp | Tùy provider/model loop | Advisor/model manager có API rõ ràng và tool call limits ở 2.1 | Đặt giới hạn phù hợp, xử lý khi vượt hạn |
-| `returnDirect` | Có khái niệm kết quả trực tiếp | Advisor dừng và trả tool result trực tiếp khi đáp ứng điều kiện | Kiểm tra ứng dụng không mong luôn có câu trả lời do LLM tổng hợp |
+| Who runs the tool loop? | Inside provider `ChatModel` | `ChatClient`'s `ToolCallingAdvisor` or an application-written loop | Choose **one loop owner** |
+| `ChatModel.call(prompt)` with tools | Could auto-execute and re-invoke model | Returns tool-call request, **does not execute** | Move up to `ChatClient` or use `ToolCallingManager` manually |
+| `ChatModel.stream(prompt)` | Could use internal loop | Low-level streaming response; does not auto-run tools | Use `ChatClient.stream()` or aggregate/manage streams per round |
+| `internalToolExecutionEnabled` | Used to toggle internal loop | **Removed** from `ToolCallingChatOptions`/provider options and legacy properties | Remove setters/properties |
+| `ToolExecutionEligibilityPredicate` | Legacy extension point tied to model/options | **Removed**; use advisor `ToolExecutionEligibilityChecker` when needed | Move decision logic to the advisor |
+| `ToolCallback`, `@Tool` | Define and execute tools | Still used, routed through `ToolCallingManager` | Keep contracts, check schemas/names |
+| `Function` bean + `toolNames(...)` | Had name-based resolution | `SpringBeanToolCallbackResolver` and `toolNames()` removed | Register explicit `ToolCallback`/`@Tool` |
+| Memory/advisors | Typically saw only user/final assistant while loop was inside model | Advisor order determines whether memory sits outside or inside the tool loop | Check history and avoid duplicate tool transcripts |
+| Observability | Observed via legacy model/tool hooks | Observations on tool/advisor across multiple rounds in the advisor chain | Check traces, call counts, and token usage |
+| Loop termination | Depended on provider/model loop | Clear advisor/manager APIs plus tool call limits in 2.1 | Configure appropriate limits and handle limit exceeded |
+| `returnDirect` | Concept of direct result | Advisor stops and returns tool result directly when conditions hold | Ensure app does not assume LLM-synthesized text is always present |
 
-**Lưu ý phiên bản:** thay đổi cốt lõi “bỏ vòng lặp trong `ChatModel`” được tài liệu chính thức ghi ở phần **Upgrading to 2.0.0**. Những đặc tính bổ sung của **2.1.0** (chẳng hạn tool call limits mặc định, thay đổi usage, session memory) cần kiểm tra riêng, không gộp nhầm vào 2.0.0.
+**Version note:** the core change "remove the loop inside `ChatModel`" is documented officially under **Upgrading to 2.0.0**. Additions specific to **2.1.0** (such as default tool-call limits, usage aggregation changes, and session memory) must be checked separately rather than conflated with 2.0.0.
 
-## 4. Nâng cấp nhanh: chuyển đường trực tiếp từ ChatModel sang ChatClient
+## 4. Quick Upgrade: Moving Direct ChatModel Calls to ChatClient
 
-### 4.1. Ví dụ “trước” điển hình ở 1.x
+### 4.1. Typical 1.x "Before" Example
 
-Đoạn dưới biểu thị cách dùng cũ; **không dùng để biên dịch trên 2.x**:
+The snippet below represents legacy usage; **do not use it to compile on 2.x**:
 
 ```java
-// Spring AI 1.x — minh họa mã cũ đang dựa vào model tự chạy tool.
+// Spring AI 1.x — illustrates legacy code relying on model auto-executing tools.
 ToolCallback[] callbacks = ToolCallbacks.from(new OrderTools(orderService));
 
 ChatOptions options = ToolCallingChatOptions.builder()
     .toolCallbacks(callbacks)
-    .internalToolExecutionEnabled(true) // XÓA trong 2.x
+    .internalToolExecutionEnabled(true) // REMOVED in 2.x
     .build();
 
 ChatResponse response = chatModel.call(
-    new Prompt("Trạng thái đơn ORD-108?", options)
+    new Prompt("Status of order ORD-108?", options)
 );
 
-// Trong 1.x với vòng nội bộ: thường đã là câu trả lời cuối.
+// In 1.x with internal loop: usually already the final answer.
 String answer = response.getResult().getOutput().getText();
 ```
 
-Nếu giữ `chatModel.call(...)` trên 2.x sau khi bỏ `internalToolExecutionEnabled(...)`, đoạn code có thể chạy nhưng trả một `ChatResponse` với `hasToolCalls() == true`. Không có thao tác gọi `OrderTools` xảy ra. Đọc `getText()` của kết quả đó có thể ra rỗng hoặc không phải câu trả lời người dùng mong muốn.
+If you keep `chatModel.call(...)` on 2.x after deleting `internalToolExecutionEnabled(...)`, the code may run yet return a `ChatResponse` with `hasToolCalls() == true`. No call to `OrderTools` occurs. Reading `getText()` from that response may yield empty text or not the answer the user expected.
 
-### 4.2. Ví dụ “sau” ưu tiên ở 2.1.0
+### 4.2. Preferred 2.1.0 "After" Example
 
 ```java
 import java.util.Map;
@@ -119,7 +119,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 record OrderStatus(String orderId, String state) {}
 
 interface OrderService {
-    // Implementation phải xác thực tenant và quyền xem đơn.
+    // Implementation must verify tenant and permission to view order.
     OrderStatus findForUser(String tenantId, String userId, String orderId);
 }
 
@@ -132,22 +132,22 @@ final class OrderTools {
 
     @Tool(
         name = "get_order_status",
-        description = "Tra trạng thái một đơn hàng mà người dùng có quyền xem. " +
-                      "Không tạo, sửa hoặc hủy đơn."
+        description = "Look up status of an order the user is authorized to view. " +
+                      "Do not create, modify, or cancel orders."
     )
     public OrderStatus getOrderStatus(
-            @ToolParam(description = "Mã đơn, ví dụ ORD-108")
+            @ToolParam(description = "Order ID, e.g. ORD-108")
             String orderId,
             ToolContext toolContext) {
 
         if (orderId == null || !orderId.matches("ORD-[0-9]{1,12}")) {
-            throw new IllegalArgumentException("Mã đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
         Object tenant = toolContext.getContext().get("tenantId");
         Object user = toolContext.getContext().get("userId");
         if (!(tenant instanceof String tenantId) || tenantId.isBlank()
                 || !(user instanceof String userId) || userId.isBlank()) {
-            throw new SecurityException("Thiếu danh tính đã xác thực");
+            throw new SecurityException("Missing authenticated identity");
         }
         return orderService.findForUser(tenantId, userId, orderId);
     }
@@ -163,7 +163,7 @@ final class OrderAssistant {
     }
 
     String ask(String question, String authenticatedTenant, String authenticatedUser) {
-        // Danh tính phải do backend xác thực, không lấy từ lời nhắn của mô hình.
+        // Identity must be server-authenticated, never taken from model messages.
         return chatClient.prompt()
             .user(question)
             .tools(orderTools)
@@ -176,53 +176,53 @@ final class OrderAssistant {
 }
 ```
 
-**Kỳ vọng trên 2.1.0:**
+**Expected flow on 2.1.0:**
 
-1. `ChatClient` gửi schema của `get_order_status` cho mô hình.
-2. Nếu mô hình yêu cầu tool, `ToolCallingAdvisor` phát hiện phản hồi chứa tool call.
-3. `ToolCallingManager` phân giải callback, chuyển JSON thành `orderId` và gọi Java method cùng `ToolContext`.
-4. Service xác thực quyền, truy vấn đơn và trả `OrderStatus`.
-5. Advisor đưa kết quả vào lịch sử, gọi lại model và cuối cùng `.content()` trả câu trả lời.
+1. `ChatClient` sends the `get_order_status` schema to the model.
+2. If the model requests the tool, `ToolCallingAdvisor` detects the tool-call response.
+3. `ToolCallingManager` resolves the callback, deserializes JSON into `orderId`, and invokes the Java method with `ToolContext`.
+4. The service verifies permissions, queries the order, and returns `OrderStatus`.
+5. The advisor appends the result to history, re-invokes the model, and `.content()` returns the final answer.
 
-Tái sử dụng một `ChatClient` có cấu hình ổn định giữa các request là hợp lý; mỗi lời gọi `.prompt()` tạo request spec riêng. Không giữ `tenantId`/`userId` ở field của `OrderTools`; `ToolContext` nên được tạo mới với dữ liệu phía server cho mỗi request, và service tiếp tục kiểm tra quyền trên tài nguyên.
+Reusing a stably configured `ChatClient` across requests is appropriate; each `.prompt()` call builds a dedicated request spec. Never store `tenantId`/`userId` in fields on `OrderTools`; `ToolContext` should be constructed freshly per request with server-side data, and the service must still check resource permissions.
 
-**Điểm cần nhớ:** Mặc dù ví dụ cũ có thể đã gọi `ChatClient` thay vì `ChatModel`, việc nâng cấp không nhất thiết đòi đổi mọi call site. Đường `ChatClient.prompt().tools(...).call()` vẫn là lối dùng khuyến nghị; cần kiểm tra chỗ nào đang tùy biến vòng lặp, thứ tự advisor, default tools và quan sát.
+**Key takeaway:** even though older code may already use `ChatClient` rather than `ChatModel`, upgrading does not necessarily require rewriting every call site. `ChatClient.prompt().tools(...).call()` remains the recommended pattern; audit places customizing loops, advisor ordering, default tools, and observability.
 
-## 5. Bên trong ToolCallingAdvisor: những gì đã chuyển chỗ
+## 5. Inside ToolCallingAdvisor: What Moved Where
 
-`ToolCallingAdvisor` là một **recursive advisor** trong advisor chain; mỗi lượt có tool call sẽ tái nhập phần chain ở phía sau advisor. Mặc định nó quản lý lịch sử đầy đủ của lượt hiện tại:
+`ToolCallingAdvisor` is a **recursive advisor** in the advisor chain; each round producing a tool call re-enters the downstream portion of the chain. By default, it manages the full history of the active turn:
 
 ```text
 user prompt
   → model response: tool_call(get_order_status, {"orderId":"ORD-108"})
   → callback result: {"orderId":"ORD-108","state":"IN_TRANSIT"}
-  → model response: "Đơn ORD-108 đang vận chuyển."
+  → model response: "Order ORD-108 is in transit."
 ```
 
-Thông tin tool call và tool result phải xuất hiện trong messages khi gọi lại model. Nếu chỉ gửi chuỗi kết quả tool mà bỏ assistant tool request trước đó, một số provider sẽ từ chối hoặc mô hình không biết kết quả thuộc lời gọi nào.
+Both the tool-call request and the tool result must appear in the messages when re-invoking the model. Sending only a tool result string while omitting the preceding assistant tool request causes some providers to reject the call or leaves the model unable to correlate results with requests.
 
-Đối tượng cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ToolDefinition` | Tên/mô tả/`inputSchema`; giúp mô hình biết có thể yêu cầu gì |
-| `ToolCallback` | Hợp đồng Java để thực thi một công cụ |
-| `ToolCallingManager` | Tra công cụ, thực thi callback, chuyển lỗi/kết quả, trả `ToolExecutionResult` |
-| `ToolCallingAdvisor` | Điều phối lượt model → tool → model, quản lý history và điểm dừng |
-| `ChatClient` | Cửa vào cấp cao, chạy advisor chain |
-| `ChatModel` | Gọi provider một lần (blocking/streaming), trả phản hồi thô |
-| `ToolContext` | Dữ liệu ứng dụng truyền trực tiếp tới callback, không để mô hình tạo |
+| `ToolDefinition` | Name/description/`inputSchema`; tells the model what it can request |
+| `ToolCallback` | Java contract to execute a single tool |
+| `ToolCallingManager` | Resolves tools, runs callbacks, converts errors/results, returns `ToolExecutionResult` |
+| `ToolCallingAdvisor` | Coordinates model → tool → model rounds, manages history and stop points |
+| `ChatClient` | High-level entry point executing the advisor chain |
+| `ChatModel` | Single provider invocation (blocking/streaming) returning raw responses |
+| `ToolContext` | Application data passed directly to callbacks, never generated by the model |
 
-Spring AI 2.1.0 áp dụng quy tắc **một `ToolAdvisor` trong chain**. `DefaultChatClient` tự dùng advisor mặc định, hoặc nhận một advisor công cụ tùy biến thay thế. Không tự chèn hai `ToolCallingAdvisor` rồi kỳ vọng tool được chạy “hai tầng”; cấu hình như vậy có thể bị từ chối khi xây chain.
+Spring AI 2.1.0 enforces the rule of **one `ToolAdvisor` in the chain**. `DefaultChatClient` uses the default advisor automatically or accepts a single custom replacement tool advisor. Do not insert two `ToolCallingAdvisor` instances expecting two-tier tool execution; such a configuration may be rejected when building the chain.
 
-Khi cần log hoặc điều chỉnh trước/sau mỗi vòng, hãy xem các hook của `ToolCallingAdvisor`: `doInitializeLoop`, `doBeforeCall`, `doAfterCall`, `doFinalizeLoop` và các bản dành cho stream. Đa số ứng dụng chỉ cần cấu hình advisor hoặc thêm advisor khác tại thứ tự phù hợp.
+When you need logging or adjustments before/after each round, inspect `ToolCallingAdvisor` hooks: `doInitializeLoop`, `doBeforeCall`, `doAfterCall`, `doFinalizeLoop`, and their streaming counterparts. Most applications only need to configure the advisor or place other advisors at appropriate orders.
 
-## 6. Khi buộc dùng ChatModel trực tiếp: vòng lặp tự quản lý
+## 6. When Forced to Use ChatModel Directly: Self-Managed Loop
 
-Một thư viện hạ tầng, workflow engine hoặc orchestrator riêng có thể không muốn dùng `ChatClient`. Khi đó phải **tự viết vòng lặp đầy đủ**. Mẫu blocking sau rút từ tài liệu Spring AI 2.1.0 và minh họa cơ chế chính:
+Infrastructure libraries, workflow engines, or custom orchestrators may prefer not to use `ChatClient`. In that case, you must **write the full loop yourself**. The blocking pattern below is adapted from the Spring AI 2.1.0 documentation and illustrates the core mechanism:
 
 ```java
-// Các kiểu liên quan:
+// Related types:
 // ChatModel, ChatOptions, ToolCallingChatOptions, Prompt, ChatResponse,
 // ToolCallback, ToolCallbacks, ToolCallingManager, ToolExecutionResult
 
@@ -232,7 +232,7 @@ ChatOptions options = ToolCallingChatOptions.builder()
     .build();
 
 ToolCallingManager manager = ToolCallingManager.builder().build();
-Prompt prompt = new Prompt("Trạng thái đơn ORD-108?", options);
+Prompt prompt = new Prompt("Status of order ORD-108?", options);
 
 ChatResponse response = chatModel.call(prompt);
 
@@ -240,13 +240,13 @@ while (response.hasToolCalls()) {
     ToolExecutionResult result = manager.executeToolCalls(prompt, response);
 
     if (result.returnDirect()) {
-        // Trả kết quả tool trực tiếp cho tầng API theo contract ứng dụng.
-        // Không gọi mô hình thêm một lượt.
+        // Return tool result directly to API layer per application contract.
+        // Do not call the model for another turn.
         handleDirectToolResult(result.conversationHistory());
         break;
     }
 
-    // Bao gồm user, assistant tool-call request và tool response.
+    // Includes user, assistant tool-call request, and tool response.
     prompt = new Prompt(result.conversationHistory(), options);
     response = chatModel.call(prompt);
 }
@@ -257,23 +257,23 @@ if (!response.hasToolCalls()) {
 }
 ```
 
-`handleDirectToolResult(...)` và `deliverToCaller(...)` là hàm giả lập tại biên ứng dụng; đoạn này diễn tả vòng lặp, không phải một phương thức Java độc lập có thể chạy nguyên vẹn. Trong sản phẩm thật, đặt **một đường trả kết quả duy nhất** cho cả trường hợp `returnDirect` và câu trả lời cuối. Với `ToolContext`, chọn kiểu options/context phù hợp hoặc đưa nó vào `Prompt` theo API của đường chạy cấp thấp; đừng giả định context từ `ChatClient` được truyền vào đường `ChatModel`.
+`handleDirectToolResult(...)` and `deliverToCaller(...)` are boundary placeholders; this snippet illustrates the loop structure rather than a standalone runnable method. In production, funnel both `returnDirect` and final answers through a **single output pathway**. For `ToolContext`, configure the appropriate options/context types or pass it via `Prompt` per the low-level API; never assume `ChatClient` context carries into direct `ChatModel` calls.
 
-Làm rõ các trường hợp:
+Edge cases to clarify:
 
-- `response.hasToolCalls()` là kiểm tra trước khi chạy công cụ. Tool call có thể mang nhiều yêu cầu trong **cùng một phản hồi**; để `ToolCallingManager` quyết định từng callback.
-- `manager.executeToolCalls(prompt, response)` cung cấp `ToolExecutionResult`. `conversationHistory()` là danh sách messages cho vòng tiếp theo; không tự chép đúng mỗi tool result.
-- Nếu `result.returnDirect() == true`, không nên hỏi lại mô hình. Với một đợt gồm nhiều tool, chỉ return-direct khi **tất cả** công cụ trong đợt được đánh dấu như vậy.
-- Vòng lặp phải có tiêu chí dừng khi không còn tool call, giới hạn tổng lượt/timeout, xử lý lỗi và kiểm soát quyền. `ToolCallingManager` 2.1 có hạn mức tool calls, nhưng ứng dụng vẫn phải giới hạn tổng số model round-trip, ngân sách token/thời gian và retry.
-- Khi tự điều phối, bạn phải tự giữ đúng session context, history, quan sát và hành vi khi tool không tồn tại. Đừng dựa vào hiệu ứng của advisor chain mà bạn đã bỏ qua.
+- `response.hasToolCalls()` is the guard before executing tools. A single response may carry **multiple** tool requests; let `ToolCallingManager` dispatch each callback.
+- `manager.executeToolCalls(prompt, response)` returns a `ToolExecutionResult`. `conversationHistory()` provides the message list for the next round; do not manually extract only tool results.
+- If `result.returnDirect() == true`, do not query the model again. In a multi-tool batch, return-direct triggers only when **all** tools in the batch are marked as direct-return.
+- The loop must enforce termination when no tool calls remain, total round/timeout caps, error handling, and authorization checks. `ToolCallingManager` 2.1 enforces tool-call limits, but the application must still bound total model round-trips, token/time budgets, and retries.
+- When orchestrating manually, you own session context, history, observability, and missing-tool behavior. Do not rely on side effects from an advisor chain you bypassed.
 
-### 6.1. Nếu cần “raw tool call” nhưng vẫn dùng ChatClient
+### 6.1. When You Need "Raw Tool Calls" While Still Using ChatClient
 
-Khi muốn kiểm tra/duyệt tool call trước khi chạy, Spring AI 2.x có thể **tắt đăng ký tự động cho từng request**:
+If you want to inspect or approve tool calls before running them, Spring AI 2.x allows **disabling auto-registration per request**:
 
 ```java
 ChatClientResponse raw = chatClient.prompt()
-    .user("Kiểm tra đơn ORD-108")
+    .user("Check order ORD-108")
     .tools(orderTools)
     .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
     .call()
@@ -281,37 +281,37 @@ ChatClientResponse raw = chatClient.prompt()
 
 ChatResponse response = raw.chatResponse();
 if (response != null && response.hasToolCalls()) {
-    // Kiểm tra, phê duyệt hoặc tự điều phối bằng ToolCallingManager.
+    // Inspect, approve, or orchestrate manually with ToolCallingManager.
 }
 ```
 
-`AdvisorParams` thuộc Spring AI advisor API; thêm imports tương ứng trong mã ứng dụng. Tránh dùng `.content()` làm dấu hiệu nhận biết tool call vì nó chỉ lấy text và có thể rỗng khi mô hình trả yêu cầu gọi công cụ. Có thể tắt tự đăng ký ở cấp application bằng:
+`AdvisorParams` belongs to the Spring AI advisor API; add the corresponding imports in application code. Avoid checking `.content()` to detect tool calls since it only extracts text and can be empty when the model requests a tool. Application-wide auto-registration can be disabled via:
 
 ```properties
 spring.ai.chat.client.tool-calling.enabled=false
 ```
 
-Đây là cấu hình ảnh hưởng mọi `ChatClient` được auto-configure, cần cân nhắc trước khi dùng. Trong trường hợp thông thường, **giữ advisor mặc định** và chỉ tự quản lý khi yêu cầu nghiệp vụ thật sự cần.
+This property affects every auto-configured `ChatClient`, so evaluate carefully before enabling it. In standard scenarios, **keep the default advisor** and only take manual control when business requirements truly demand it.
 
-## 7. Thứ tự advisor, memory và lịch sử hội thoại
+## 7. Advisor Ordering, Memory, and Conversation History
 
-Đây là một khác biệt kiến trúc dễ bị bỏ sót. Trong 1.x, khi vòng lặp ẩn ở `ChatModel`, memory advisor phía ngoài thường chỉ nhìn thấy cặp user/final assistant; nó không nhìn thấy từng tool request/result. Với 2.x, **thứ tự advisor** quyết định lịch sử nào được quan sát/lưu.
+This is an architectural difference easily overlooked. In 1.x, when the loop lived hidden inside `ChatModel`, an outer memory advisor usually saw only the user/final assistant pair, missing individual tool requests and results. In 2.x, **advisor ordering** governs which history is observed and stored.
 
-- **Memory ngoài vòng lặp:** load history một lần trước khi gọi tool, persist user/final assistant khi vòng kết thúc. Đây là hành vi gần nhất với cách 1.x hoạt động.
-- **Memory trong vòng lặp:** có thể ghi các lượt assistant tool-call và tool response. Repository phải serialize được đầy đủ message types; nếu không, lịch sử có thể hỏng.
-- `ToolCallingAdvisor` mặc định tự duy trì lịch sử giữa các vòng; nếu advisor memory ở trong vòng và cũng lưu, phải tránh ghi trùng. `DefaultChatClient` có cơ chế tự điều chỉnh đối với memory advisor nhận diện được khi auto-register; khi tự dựng advisor, cần xem `disableInternalConversationHistory()`.
+- **Memory outside the loop:** loads history once before tool execution and persists user/final assistant turns once the loop finishes. This mirrors 1.x behavior most closely.
+- **Memory inside the loop:** can record assistant tool-call and tool-response turns. The repository must serialize every message type cleanly, or conversation history can become corrupted.
+- By default, `ToolCallingAdvisor` tracks history across rounds internally; if an inner memory advisor also persists turns, avoid duplicate recording. `DefaultChatClient` adjusts recognized memory advisors automatically during auto-registration; when wiring advisors manually, check `disableInternalConversationHistory()`.
 
-**Mốc 2.1.0:** `ChatMemory` và `MessageChatMemoryAdvisor` được đánh dấu *deprecated* để chuyển sang **Session API**. Khi nâng cấp dài hạn, nên xem session memory và semantics lưu conversation thay vì tiếp tục đầu tư sâu vào API sắp bỏ. Với cùng một session, ứng dụng cần quản lý hai request đến đồng thời để tránh xen kẽ lịch sử; việc chuyển vòng lặp sang advisor **không tự xử lý** thứ tự turn của cùng một hội thoại.
+**2.1.0 milestone:** `ChatMemory` and `MessageChatMemoryAdvisor` are marked *deprecated* ahead of moving to the **Session API**. For long-term upgrades, inspect session memory and conversation storage semantics instead of investing deeper into deprecated APIs. Within the same session, the application must guard against concurrent requests interleaving history; moving the loop to an advisor **does not automatically serialize** concurrent turns on the same conversation.
 
-### 7.1. Không chạy sai advisor hai lần
+### 7.1. Avoid Running the Wrong Advisor Twice
 
-Spring AI 2.x cho phép advisor khác chạy **bên trong** hoặc **bên ngoài** vòng lặp. Nếu đặt retry, logging, RAG hay permission advisor ở vị trí chưa cân nhắc, code nâng cấp có thể thực thi nhiều lần trên mỗi vòng model thay vì chỉ một lần trên toàn request. Kiểm tra thứ tự thật của advisor chain và nêu rõ thao tác nào là *per-turn* và thao tác nào là *per-model-call*.
+Spring AI 2.x lets other advisors run **inside** or **outside** the loop. Placing retry, logging, RAG, or permission advisors without checking order can cause upgraded code to run them once per model round instead of once per user request. Inspect the actual advisor chain order and clarify which operations are *per-turn* versus *per-model-call*.
 
-## 8. Nâng cấp API và cấu hình liên quan
+## 8. Related API and Configuration Upgrades
 
-### 8.1. Xóa cờ điều khiển vòng lặp ở model
+### 8.1. Removing Model-Level Loop Flags
 
-**Trước (1.x):**
+**Before (1.x):**
 
 ```java
 ToolCallingChatOptions.builder()
@@ -320,7 +320,7 @@ ToolCallingChatOptions.builder()
     .build();
 ```
 
-**Sau (2.x, nếu muốn tự quản lý):**
+**After (2.x, when self-managing):**
 
 ```java
 ToolCallingChatOptions.builder()
@@ -328,11 +328,11 @@ ToolCallingChatOptions.builder()
     .build();
 ```
 
-Dù cờ cũ là `true` hay `false`, 2.x đều không còn nhận nó. Thuộc tính `spring.ai.<provider>.chat.internal-tool-execution-enabled` cũng đã bị xóa. Đường chạy trực tiếp qua `ChatModel` luôn là cấp thấp; đường tự động qua `ChatClient` dùng advisor.
+Whether the old flag was `true` or `false`, 2.x no longer accepts it. The `spring.ai.<provider>.chat.internal-tool-execution-enabled` property was also removed. Direct calls through `ChatModel` are always low-level; automatic execution goes through `ChatClient` advisors.
 
-### 8.2. Thay bean Function + toolNames cũ
+### 8.2. Replacing Legacy Function Beans + toolNames
 
-Trong mã 1.x, một `Function` bean có thể được giải quyết bằng tên qua `toolNames("currentWeather")`. 2.x đã xóa `SpringBeanToolCallbackResolver` cho cơ chế đó và xóa `toolNames()`. Đăng ký công cụ rõ ràng:
+In 1.x code, a `Function` bean could be resolved by name via `toolNames("currentWeather")`. 2.x removed `SpringBeanToolCallbackResolver` for that pattern as well as `toolNames()`. Register tools explicitly:
 
 ```java
 @Bean
@@ -340,7 +340,7 @@ ToolCallback getWeatherTool(WeatherService service) {
     return FunctionToolCallback.builder(
             "get_weather",
             (WeatherRequest input) -> service.getWeather(input.city()))
-        .description("Lấy thông tin thời tiết theo tên thành phố")
+        .description("Get weather information by city name")
         .inputType(WeatherRequest.class)
         .build();
 }
@@ -348,128 +348,127 @@ ToolCallback getWeatherTool(WeatherService service) {
 record WeatherRequest(String city) {}
 ```
 
-Sau đó đưa callback vào `.tools(getWeatherTool)` hoặc `.defaultTools(getWeatherTool)` theo chính sách truy cập. `@Tool` vẫn là lựa chọn đơn giản khi sở hữu phương thức Java; cả hai cuối cùng tạo `ToolCallback`. Không giả định bean `Function` thông thường sẽ được model tự phát hiện nữa.
+Then pass the callback to `.tools(getWeatherTool)` or `.defaultTools(getWeatherTool)` according to your access policy. `@Tool` remains the simpler choice when you own the Java method; both ultimately produce a `ToolCallback`. Stop assuming ordinary `Function` beans will be auto-discovered for the model.
 
-### 8.3. Default tools và quyền thực thi
+### 8.3. Default Tools and Execution Permissions
 
-Trong `ChatClient`, `.tools(...)` ở request **bổ sung** vào `.defaultTools(...)` ở client; nó không tự loại các tool mặc định. Khi cần danh mục theo vai trò, chọn tool ở **từng request**, tránh đăng ký mặc định các thao tác nhạy cảm rồi kỳ vọng bỏ chúng khỏi request spec sẽ ẩn chúng.
+In `ChatClient`, request-level `.tools(...)` **augments** client-level `.defaultTools(...)`; it does not remove default tools. When catalogs must vary by role, attach tools **per request** instead of registering sensitive actions as defaults and expecting omission from the request spec to hide them.
 
-Trong `ChatModel` cấp thấp, danh sách tool callbacks ở request options có thể **thay thế** danh sách mặc định trên model (khác `ChatClient`). Hãy kiểm tra hành vi này khi chuyển các công cụ từ provider options sang `ChatClient`.
+In low-level `ChatModel`, tool callbacks in request options can **replace** model-level default options (unlike `ChatClient`). Verify this precedence carefully when migrating tools from provider options to `ChatClient`.
 
-Spring AI 2.1.0 cũng siết việc chạy tool không có trong request: khả năng fallback sang resolver ứng dụng khi model gọi tên chưa được đính kèm bị tắt mặc định. Không tạo một đường “gọi bất kỳ bean nào bằng tên” làm lại chức năng cũ.
+Spring AI 2.1.0 also tightens execution of unattached tools: falling back to the application resolver when a model names a tool not attached to the request is disabled by default. Do not rebuild a "call any bean by name" workaround to mimic the old behavior.
 
-## 9. Lỗi, retry, giới hạn và tác dụng phụ
+## 9. Errors, Retries, Limits, and Side Effects
 
-Chuyển vị trí vòng lặp có thể thay đổi **nơi lỗi được quan sát** và **số lần gọi lại**. Ví dụ tool `reserve_inventory` ghi giữ hàng: một model turn có thể yêu cầu nhiều lần, hoặc ứng dụng retry sau timeout. Nâng cấp phải bảo đảm hành động không bị chạy hai lần ngoài ý muốn.
+Moving the loop changes **where failures surface** and **how many times tools are called**. Consider a `reserve_inventory` tool that reserves stock: one model turn might request it multiple times, or the app might retry after a timeout. Upgrades must ensure actions cannot run twice unintentionally.
 
-### 9.1. Hạn mức có ở 2.1.0
+### 9.1. Limits in 2.1.0
 
-`DefaultToolCallingManager` trong 2.1.0 đặt ngưỡng mặc định:
+`DefaultToolCallingManager` in 2.1.0 sets default thresholds:
 
-| Giới hạn | Mặc định | Phạm vi |
+| Limit | Default | Scope |
 | --- | ---: | --- |
-| Số lần gọi **một tool** | **40** | Một user turn |
-| Tổng số tool call | **150** | Một user turn |
+| Calls to **a single tool** | **40** | One user turn |
+| Total tool calls | **150** | One user turn |
 
-Có thể điều chỉnh bằng `ToolCallingManager.builder().maxCallsPerTool(...)`, `.maxTotalToolCalls(...)` hoặc các `spring.ai.tools.limits.*` properties được tài liệu hỗ trợ. Đây không phải giới hạn số HTTP request đồng thời, quota provider hoặc số model round-trip. Bộ đếm giới hạn dựa vào tool response history của turn, không phải một biến mutable dùng chung trên manager, nên manager có thể được chia sẻ an toàn theo contract đó.
+These can be adjusted via `ToolCallingManager.builder().maxCallsPerTool(...)`, `.maxTotalToolCalls(...)`, or documented `spring.ai.tools.limits.*` properties. They are not limits on concurrent HTTP requests, provider quotas, or model round-trips. The limit counter inspects the turn's tool-response history rather than a shared mutable field on the manager, allowing the manager to be safely shared under that contract.
 
-Khi vượt hạn mức, advisor có cơ chế trả phản hồi mang finish reason/metadata theo hành vi `ToolCallLimitExceededException`. Ứng dụng cần nhận diện trường hợp này và thông báo dừng có kiểm soát. Một số tool có thể đã hoàn thành trước khi đợt gọi vượt giới hạn; không tự retry toàn bộ lô nếu có tác dụng phụ.
+When a limit is exceeded, the advisor returns a response carrying finish-reason/metadata reflecting `ToolCallLimitExceededException` behavior. The application should detect this condition and terminate gracefully. Some tools may already have executed before the batch exceeded the limit; never blindly retry the whole batch when side effects exist.
 
-### 9.2. Tránh trả chi tiết lỗi nội bộ cho mô hình
+### 9.2. Avoid Returning Internal Error Details to the Model
 
-Mặc định `DefaultToolExecutionExceptionProcessor` có thể chuyển message của `RuntimeException` thành tool result cho mô hình. Nếu message chứa token, SQL, tenant hoặc nội dung khách hàng, đó là rủi ro lộ thông tin. Cấu hình:
+By default, `DefaultToolExecutionExceptionProcessor` can convert a `RuntimeException` message into a tool result sent to the model. If the exception message includes tokens, SQL, tenant details, or customer data, that leaks sensitive information. Configure:
 
 ```properties
 spring.ai.tools.throw-exception-on-error=true
 ```
 
-để chuyển lỗi ra tầng caller xử lý (cần thiết kế cách ánh xạ lỗi phù hợp), hoặc triển khai processor trả thông điệp đã làm sạch. Mọi callback vẫn phải kiểm tra JSON input, tenant/user từ `ToolContext`, quyền nghiệp vụ, timeout và trạng thái giao dịch.
+to propagate failures to the caller layer (designing appropriate error mapping there), or implement a processor returning sanitized messages. Every callback must still validate JSON inputs, tenant/user from `ToolContext`, business permissions, timeouts, and transaction state.
 
-### 9.3. Xác nhận hành động
+### 9.3. Action Confirmation
 
-Spring AI 2.1.0 có `@Tool(requiresConfirmation = true)` và cơ chế `ToolCallConfirmationPolicy` cho tool cần người phê duyệt. Khi vòng lặp tạm dừng, ứng dụng nhận yêu cầu chờ quyết định; advisor không giữ trạng thái pause trong bộ nhớ nội bộ. Phải lưu prompt/response liên quan nếu cần phục hồi sau restart. Với lệnh tác dụng phụ, phối hợp confirmation, authorizer ở service và idempotency key; không coi prompt “hãy hỏi trước” là chính sách thực thi đủ tin cậy.
+Spring AI 2.1.0 provides `@Tool(requiresConfirmation = true)` and `ToolCallConfirmationPolicy` for tools requiring human approval. When the loop pauses, the application receives a pending decision request; the advisor does not hold paused state in memory. Persist the relevant prompt/response if recovery across restarts is required. For mutating commands, combine confirmation, service-layer authorization, and idempotency keys; never treat a prompt saying "please ask first" as a reliable enforcement policy.
 
-## 10. Streaming trong 2.x: kiểm tra cả đầu ra từng mảnh
+## 10. Streaming in 2.x: Verify Chunked Output Too
 
-Nâng cấp từ `ChatModel.stream(prompt)` 1.x sang 2.x có tác động rõ: stream cấp model **không** tự điều phối tool loop. Dùng:
+Upgrading from 1.x `ChatModel.stream(prompt)` to 2.x has clear impact: model-level streaming **does not** orchestrate the tool loop. Use:
 
 ```java
 Flux<String> stream = ChatClient.create(chatModel)
     .prompt()
-    .user("Kiểm tra tình trạng đơn ORD-108")
+    .user("Check status of order ORD-108")
     .tools(new OrderTools(orderService))
     .stream()
     .content();
 ```
 
-`Flux` ở đây là `reactor.core.publisher.Flux`. Với `.stream().content()`, UI nhận nội dung text cuối/sau các lượt model; nếu muốn quan sát tiến độ tool call, cần stream `ChatResponse`/parts hoặc dùng observation/hook. Các **partial tool-call argument deltas** có thể được stream như những phần chưa hoàn chỉnh; **đừng thực thi callback từ mỗi mảnh JSON**. Chỉ chạy khi hoàn tất yêu cầu tool và có `hasToolCalls()` hợp lệ.
+`Flux` here is `reactor.core.publisher.Flux`. With `.stream().content()`, the UI receives final/post-round text content; if you need to observe tool-call progress, stream `ChatResponse`/parts or use observation hooks. **Partial tool-call argument deltas** may stream as incomplete parts; **never execute callbacks on partial JSON fragments**. Execute only once tool requests are complete and `hasToolCalls()` is valid.
 
-Nếu tự dùng `ChatModel.stream(prompt)`, cần kết tập các chunk thành `ChatResponse` trước khi kiểm tra `hasToolCalls()` (tài liệu 2.1 minh họa `MessageAggregator`). Sau mỗi lần thực thi tool lại phải tạo prompt với đầy đủ history và mở một stream model mới. Việc nối văn bản chunk thuần túy không đủ để tái tạo assistant tool call và tool result.
+If you use `ChatModel.stream(prompt)` directly, aggregate chunks into a `ChatResponse` before checking `hasToolCalls()` (2.1 docs illustrate `MessageAggregator`). After each tool execution, build a new prompt containing full history and open a new model stream. Simply concatenating text chunks is insufficient to reconstruct assistant tool calls and tool results.
 
-## 11. Kịch bản kiểm thử migration
+## 11. Migration Test Scenarios
 
-Không thể chứng minh nâng cấp thành công chỉ bằng “server khởi động” hoặc “model sinh được câu trả lời”. Cần kiểm tra kết quả end-to-end và số lần callback được thực thi.
+You cannot prove an upgrade succeeded simply because "the server starts" or "the model produces an answer." You must verify end-to-end results and callback execution counts.
 
-| Test case | Đường 1.x kỳ vọng | Đường 2.x cần xác nhận |
+| Test Case | Expected 1.x Path | 2.x Behavior to Verify |
 | --- | --- | --- |
-| User hỏi thông tin cần 1 tool | `ChatModel.call` gọi tool rồi trả câu trả lời | `ChatClient` gọi đúng callback đúng **một** lần, trả câu trả lời cuối |
-| User cần hai tool liên tiếp | Vòng nội bộ gọi nhiều lượt | Advisor lặp đủ số lượt, tool result được đưa vào history |
-| Gọi trực tiếp `ChatModel` | Thường có auto-execution nếu bật internal | `hasToolCalls() == true`; **callback chưa chạy** nếu ứng dụng chưa tự gọi manager |
-| Input thiếu/sai kiểu | Lớp callback xử lý lỗi | JSON Schema/deserialization và kiểm tra domain vẫn chặn dữ liệu sai |
-| User không có quyền | Không được chạy chức năng cấm | Tool không được đính kèm hoặc service từ chối; `ToolContext` gắn đúng principal |
-| Model đòi tool không được đăng ký | Không được gọi service nhạy cảm | Không cho fallback chạy công cụ ngoài danh sách đã cấp |
-| Tool trả `returnDirect` | Không gọi thêm model nếu kết quả trực tiếp | Advisor dừng đúng; không giả định luôn có final text do LLM tạo |
-| Model lặp yêu cầu tool vô hạn | Có thể chạy rất lâu | Hạn mức manager + tổng deadline dừng vòng hợp lệ |
-| Tool phát lỗi SQL/HTTP | Lỗi không lộ dữ liệu nội bộ | Processor không truyền stack trace/credential sang LLM |
-| Streaming có tool calls | Kết quả xuất ra theo stream cũ | Không chạy từ partial delta; stream 2.x có vòng lặp hoàn chỉnh |
-| Memory ghi hội thoại | User/final assistant đúng | Không trùng user message hoặc lưu tool transcript lẻ |
-| Retry một tool ghi | Có thể lặp hành động | Idempotency đảm bảo chỉ ghi đúng một lần |
+| User asks a question needing 1 tool | `ChatModel.call` runs tool and returns answer | `ChatClient` runs the right callback **once** and returns final answer |
+| User needs two sequential tools | Internal loop runs multiple rounds | Advisor runs all needed rounds; tool results enter history |
+| Direct `ChatModel` call | Often auto-executed if internal enabled | `hasToolCalls() == true`; **callback has not run** unless app invokes manager |
+| Missing/wrong-type input | Callback layer handles error | JSON Schema/deserialization and domain validation still block bad data |
+| Unauthorized user | Forbidden action blocked | Tool is unattached or service denies; `ToolContext` carries verified principal |
+| Model requests unregistered tool | Sensitive service not called | Fallback disabled; tools outside attached allowlist cannot run |
+| Tool returns `returnDirect` | Skips extra model round if direct | Advisor stops properly; do not assume LLM-generated text always exists |
+| Model loops infinitely on tool calls | Could run excessively | Manager limits plus total deadline cleanly stop the loop |
+| Tool throws SQL/HTTP error | Error hides internal details | Processor does not leak stack traces or credentials to the LLM |
+| Streaming with tool calls | Output streamed via old path | Never executes on partial deltas; 2.x stream completes full loop |
+| Memory records conversation | User/final assistant stored | No duplicate user messages or orphaned tool transcripts |
+| Retrying a write tool | Could duplicate action | Idempotency ensures the write happens at most once |
 
-### 11.1. Kiểm thử tối thiểu bằng fake Tool
+### 11.1. Minimal Test Using a Fake Tool
 
-Ví dụ về một kiểm thử nên làm: dùng callback đếm số lần thực thi `AtomicInteger`; fake `ChatModel` trả một `ChatResponse` chứa tool request ở vòng đầu và câu trả lời ở vòng thứ hai. Khi chạy `ChatClient`, kiểm tra callback đếm đúng 1, và input model vòng thứ hai có **cặp** assistant tool request/tool response; khi chạy `ChatModel` trực tiếp, kiểm tra callback đếm bằng 0 trước khi ứng dụng gọi manager. Không cần gọi API LLM thật để xác minh sự khác biệt cơ chế.
+One worthwhile test: use a callback counting invocations with an `AtomicInteger`; a fake `ChatModel` returns a `ChatResponse` containing a tool request on round one and a text answer on round two. When invoked via `ChatClient`, assert the callback count is 1 and the round-two model input includes the assistant tool-request / tool-response **pair**; when invoked via `ChatModel` directly, assert the callback count is 0 before the app calls the manager. You do not need live LLM API calls to verify this architectural difference.
 
-Sau kiểm thử đơn vị, dùng một provider thật cho test integration để phát hiện cách trả tool call và schema khác nhau; đừng cố dựa vào câu trả lời ngôn ngữ tự nhiên duy nhất để suy việc tool thực sự đã chạy.
+After unit tests, run integration tests against a real provider to catch differences in tool-call formatting and schema enforcement; never rely solely on natural-language output text to infer whether a tool actually executed.
 
-### 11.2. Quan sát sau triển khai
+### 11.2. Post-Deployment Observability
 
-Theo dõi trace/correlation ID của toàn chuỗi `HTTP → ChatClient → ChatModel → ToolCallingAdvisor → ToolCallingManager → business service`; đo số model round-trip, tool call count, latency, token usage và tỷ lệ dừng vượt hạn. Spring AI 2.1.0 cộng dồn `Usage` của các lần gọi model trong vòng lặp ở `ToolCallingAdvisor`; những dashboard/test trước đó chỉ mong số token của lượt cuối cần cập nhật.
+Trace correlation IDs end to end across `HTTP → ChatClient → ChatModel → ToolCallingAdvisor → ToolCallingManager → business service`; track model round-trips, tool-call counts, latency, token usage, and limit-exceeded stops. Spring AI 2.1.0 accumulates `Usage` across all model calls in the loop inside `ToolCallingAdvisor`; dashboards or tests expecting only the final round's token count need updating.
 
-Giới hạn log chứa input/tool result, vì dữ liệu trả về có thể có thông tin khách hàng và bí mật. Kiểm tra tên observation/spans khi nâng cấp, tránh giữ cảnh báo dựa vào nhãn 1.x đã đổi.
+Restrict logging of raw inputs and tool outputs, since payloads may contain customer data and secrets. Verify observation/span names during upgrades so alerts do not silently break on renamed 1.x labels.
 
-## 12. Lộ trình nâng cấp thực hành
+## 12. Practical Upgrade Roadmap
 
-1. **Khoanh vùng code 1.x:** tìm `chatModel.call(`/`chatModel.stream(` đi kèm tool callbacks, `internalToolExecutionEnabled`, `toolNames`, resolver tùy biến và các vòng while đang tự thực thi tool.
-2. **Chọn API theo mục đích:** với chat/RAG/agent thông thường, chuyển lên `ChatClient`; với workflow engine chủ động giữ loop, ở lại `ChatModel` nhưng dùng `ToolCallingManager`.
-3. **Loại bỏ API đã xóa:** bỏ cờ `internalToolExecutionEnabled` và property tương ứng, thay resolver bean `Function` bằng `ToolCallback`/`@Tool` rõ ràng; đưa custom eligibility logic vào `ToolCallingAdvisor` khi cần.
-4. **Gắn đúng quyền:** chọn tool theo role/request; truyền tenant/user qua `ToolContext` đáng tin, xác thực trong service; không để prompt hoặc schema quyết định quyền.
-5. **Kiểm tra history:** kiểm thử assistant tool call ↔ tool response pairing, thứ tự advisor/memory, hai turn cùng session, `returnDirect` và stream.
-6. **Bảo vệ hệ thống:** thiết lập limit, deadline, error policy, idempotency và observability thích hợp; xác định khi nào cần phê duyệt thao tác.
-7. **Chạy kiểm thử chuyển đổi:** test cấp logic với fake model, sau đó integration với provider và load/concurrency test cho các tool có state; so sánh số callback, side effects, latency và token usage trước/sau.
-8. **Triển khai có kiểm soát:** chạy canary hoặc một nhóm traffic, theo dõi tỷ lệ tool call success, lỗi phân quyền, tool limit exceeded và retry; có phương án rollback dependency khi phát hiện tương thích chưa đạt.
+1. **Locate 1.x code:** search for `chatModel.call(`/`chatModel.stream(` paired with tool callbacks, `internalToolExecutionEnabled`, `toolNames`, custom resolvers, and `while` loops executing tools manually.
+2. **Pick the API for the job:** for standard chat/RAG/agents, move to `ChatClient`; for workflow engines intentionally owning the loop, stay on `ChatModel` with `ToolCallingManager`.
+3. **Remove deleted APIs:** strip `internalToolExecutionEnabled` flags and properties, replace `Function` bean resolution with explicit `ToolCallback`/`@Tool`, and migrate custom eligibility logic into `ToolCallingAdvisor` if needed.
+4. **Enforce permissions:** select tools per role/request; pass tenant/user via trusted `ToolContext` and authorize in the service; never let prompts or schemas grant access.
+5. **Verify history:** test assistant tool-call ↔ tool-response pairing, advisor/memory order, concurrent turns in the same session, `returnDirect`, and streaming.
+6. **Protect the system:** configure limits, deadlines, error policies, idempotency, and observability; identify operations requiring human confirmation.
+7. **Run migration verification:** logic-level tests with fake models, provider integration tests, and load/concurrency tests for stateful tools; compare callback counts, side effects, latency, and token usage before and after.
+8. **Controlled rollout:** deploy to canary or a traffic slice, monitor tool-call success rates, authorization denials, tool-limit-exceeded events, and retries; keep a dependency rollback path ready if compatibility gaps emerge.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Bỏ `internalToolExecutionEnabled(true)` là xong.”** Không đúng. `ChatModel` 2.x không còn vòng lặp tự chạy; cần chuyển lên `ChatClient` hoặc tự điều phối.
+**"Just deleting `internalToolExecutionEnabled(true)` is enough."** Incorrect. 2.x `ChatModel` no longer runs an auto-execution loop; you must move to `ChatClient` or orchestrate manually.
 
-**“Cứ có `@Tool` là Java method chạy khi model yêu cầu.”** `@Tool` chỉ tạo định nghĩa và callback. Model trả yêu cầu; `ToolCallingManager` cùng orchestrator mới thực thi.
+**"Putting `@Tool` on a method means it runs automatically whenever the model asks."** `@Tool` only builds the definition and callback. The model emits a request; `ToolCallingManager` plus an orchestrator actually run it.
 
-**“`ChatClient` 2.x luôn trả nội dung text.”** Với mặc định và tool hợp lệ, nó chạy vòng lặp; nhưng có thể gặp `returnDirect`, lỗi, giới hạn hoặc opt-out. `ChatModel` trực tiếp có thể trả tool-call response mà không có final text.
+**"2.x `ChatClient` always returns text content."** By default with valid tools it runs the loop, yet `returnDirect`, errors, limits, or advisor opt-out can alter output. Direct `ChatModel` calls can return tool-call responses with no final text.
 
-**“Cần tự thêm một `ToolCallingAdvisor` cho mỗi tool.”** Advisor quản lý toàn bộ vòng lặp. `DefaultChatClient` tự đăng ký một advisor; thêm trùng `ToolAdvisor` có thể gây lỗi.
+**"I need to add one `ToolCallingAdvisor` per tool."** A single advisor manages the entire loop. `DefaultChatClient` registers one automatically; adding a duplicate `ToolAdvisor` can cause an error.
 
-**“Memory sẽ tự lưu đúng mọi tool response.”** Cần xem thứ tự advisor, khả năng lưu loại message và session concurrency; không nhân đôi transcript khi bật cả internal history và memory trong vòng.
+**"Memory automatically persists every tool response cleanly."** You must check advisor ordering, repository message-type support, and session concurrency; never duplicate transcripts by enabling both internal history and inner-loop memory.
 
-**“Nâng lên 2.1 là hết trách nhiệm kiểm tra quyền.”** Tool calling ở mọi phiên bản đều cần ứng dụng xác thực, giới hạn, chống retry trùng và kiểm tra đầu vào. Model chỉ đề xuất hành động.
+**"Upgrading to 2.1 removes the need for authorization checks."** Tool calling on every version requires the application to authenticate callers, enforce limits, prevent duplicate retries, and validate inputs. The model only proposes actions.
 
-## 14. Tài liệu tham khảo đã đối chiếu
+## 14. Cross-Checked References
 
-1. [Spring AI 2.1.0 — Upgrading to 2.0.0 / Tool Calling](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): phần **Removed: Internal Tool Execution Loop in ChatModel**, `internalToolExecutionEnabled`, `ToolExecutionEligibilityChecker`, `SpringBeanToolCallbackResolver`/`toolNames()`, thay đổi auto-registration và API migration.
-2. [Spring AI 1.1.x — Tool Calling](https://docs.spring.io/spring-ai/reference/1.1/api/tools.html): đường gọi lịch sử, `@Tool`, `ChatModel`, cơ chế thực thi tool nội bộ.
-3. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): kiến trúc `ToolCallingAdvisor` + `ToolCallingManager`, JSON Schema, `ToolContext`, result conversion, exception processing, limits, streaming và observability.
-4. [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): `ChatModel` không tự thực thi; mẫu vòng lặp `hasToolCalls()` / `executeToolCalls()` / `conversationHistory()`; khác biệt default vs request tools.
-5. [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): auto-registration, một `ToolAdvisor` duy nhất, builder, hook, memory và opt-out theo request.
-6. [Spring AI 2.1.0 — Session API](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): session memory và các lưu ý về turn đồng thời.
+1. [Spring AI 2.1.0 — Upgrading to 2.0.0 / Tool Calling](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): **Removed: Internal Tool Execution Loop in ChatModel**, `internalToolExecutionEnabled`, `ToolExecutionEligibilityChecker`, `SpringBeanToolCallbackResolver`/`toolNames()`, auto-registration changes, and API migration.
+2. [Spring AI 1.1.x — Tool Calling](https://docs.spring.io/spring-ai/reference/1.1/api/tools.html): historical calling paths, `@Tool`, `ChatModel`, and internal tool execution.
+3. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor` + `ToolCallingManager` architecture, JSON Schema, `ToolContext`, result conversion, exception processing, limits, streaming, and observability.
+4. [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): `ChatModel` non-auto-execution, `hasToolCalls()` / `executeToolCalls()` / `conversationHistory()` loop pattern, and default vs. request tools differences.
+5. [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): auto-registration, single `ToolAdvisor` rule, builders, hooks, memory, and per-request opt-out.
+6. [Spring AI 2.1.0 — Session API](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): session memory and concurrent turn considerations.
 
-**Phạm vi xác minh:** Bài này dùng tài liệu chính thức Spring AI **2.1.0** tại thời điểm soạn. Các đoạn Java “trước” được trình bày để nhận diện mã 1.x; đoạn low-level và kiểm thử là mẫu minh họa cần bổ sung imports, adapter, service và dependency thực. Không có bước chạy build/Content QA chuyên môn trong giai đoạn viết bài.
-
+**Verification scope:** This lesson uses official Spring AI **2.1.0** documentation at the time of writing. "Before" Java snippets illustrate 1.x patterns for identification; low-level and test snippets are illustrative patterns requiring actual project imports, adapters, services, and dependencies. No build execution or dedicated Content QA pass was run while authoring this article.

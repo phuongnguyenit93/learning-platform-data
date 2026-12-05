@@ -1,137 +1,137 @@
-# Kiểm tra header trên phản hồi thành công và phản hồi lỗi
+# Testing Headers on Success and Error Responses
 
-> **Chương:** Kiểm thử Servlet  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt bằng Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Người học cấu hình Servlet lẫn Reactive, kiểm thử tình huống tấn công web và chẩn đoán xung đột bảo mật khi triển khai.  
-> **Trọng tâm:** Trong Spring Security Servlet, kiểm tra security response headers không chỉ trên `200 OK` mà cả `204 No Content`, `302 Redirect`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found` và `500 Internal Server Error`. Tuy nhiên, header policy phụ thuộc **response owner**: phản hồi đi qua `SecurityFilterChain` có thể được `HeaderWriterFilter` bảo vệ; phản hồi do firewall, Servlet container hoặc gateway tạo trước chain có thể khác.
+> **Chapter:** Servlet Testing  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers with Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. Learners configure both Servlet and Reactive stacks, test web attack scenarios, and diagnose security conflicts during deployment.  
+> **Focus:** In Spring Security Servlet, test security response headers not only on `200 OK`, but also on `204 No Content`, `302 Redirect`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, and `500 Internal Server Error`. However, header policy depends on the **response owner**: responses passing through `SecurityFilterChain` can be protected by `HeaderWriterFilter`; responses produced by firewalls, Servlet containers, or gateways before the chain can differ.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao phải kiểm security headers trên **phản hồi thành công, redirect và phản hồi lỗi**.
-2. Nêu headers thường được Spring Security Servlet ghi theo mặc định so với headers cần opt-in như `Content-Security-Policy`.
-3. Phân biệt `X-Content-Type-Options`, `X-Frame-Options`, `Cache-Control`, `Strict-Transport-Security`, `Content-Security-Policy`, `Referrer-Policy` và `Permissions-Policy`.
-4. Hiểu `HeaderWriterFilter`/`HeaderWriter` ghi headers ở trong chain và không bảo đảm áp dụng cho mọi response do edge/container sở hữu.
-5. Sử dụng `MockMvc` kiểm header trên 200, 204, 302, 400, 401, 403, 404 và 500 theo fixture có kiểm soát.
-6. Kiểm HSTS chỉ xuất hiện trên request được coi là HTTPS theo policy, không coi `secure(true)` là TLS thật.
-7. Viết assertions cho header tồn tại, không tồn tại, có giá trị chính xác hay chứa các directives mang ý nghĩa bảo mật.
-8. Tách lỗi CSRF 403, authorization 403, authentication 401/302 và lỗi MVC 400/404/500.
-9. Biết cách kiểm request chưa vào handler vì security filter, lỗi đã được MVC xử lý và lỗi chưa xử lý của Servlet `ERROR` dispatch.
-10. Phân biệt CSP `frame-ancestors` với `X-Frame-Options` và phân biệt CORS response headers với bảo vệ chống CSRF.
-11. Viết test cho `SecurityFilterChain` đa dạng, kể cả static resources, error pages, API và browser.
-12. Chẩn đoán trường hợp firewall, WAF, reverse proxy hay Servlet container trả response trước header writer.
-13. Phân tích Cache-Control cho dữ liệu riêng tư, CSRF token/session và static assets.
-14. Kiểm security header behavior sau login/logout, redirects, HTTP response commit, error mapping và CORS.
-15. Xác định khi nào cần HTTP/container/ingress/browser integration vượt phạm vi MockMvc.
+1. Explain why security headers must be tested on **success responses, redirects, and error responses**.
+2. Name headers typically written by default by Spring Security Servlet versus opt-in headers like `Content-Security-Policy`.
+3. Distinguish `X-Content-Type-Options`, `X-Frame-Options`, `Cache-Control`, `Strict-Transport-Security`, `Content-Security-Policy`, `Referrer-Policy`, and `Permissions-Policy`.
+4. Understand that `HeaderWriterFilter`/`HeaderWriter` writes headers inside the chain and does not guarantee coverage for every edge/container-owned response.
+5. Use `MockMvc` to verify headers on 200, 204, 302, 400, 401, 403, 404, and 500 against controlled fixtures.
+6. Verify HSTS appears only on requests treated as HTTPS per policy, without treating `secure(true)` as real TLS.
+7. Write assertions for header presence, absence, exact values, or security-meaningful directives.
+8. Separate CSRF 403, authorization 403, authentication 401/302, and MVC 400/404/500 errors.
+9. Know how to test requests blocked before the handler by security filters, MVC-handled errors, and unhandled Servlet `ERROR` dispatches.
+10. Distinguish CSP `frame-ancestors` from `X-Frame-Options` and distinguish CORS response headers from CSRF protection.
+11. Write tests across diverse `SecurityFilterChain`s, including static resources, error pages, APIs, and browsers.
+12. Diagnose cases where firewalls, WAFs, reverse proxies, or Servlet containers return responses before the header writer.
+13. Analyze `Cache-Control` for private data, CSRF tokens/sessions, and static assets.
+14. Verify security header behavior after login/logout, redirects, HTTP response commits, error mapping, and CORS.
+15. Determine when HTTP/container/ingress/browser integration beyond MockMvc is needed.
 
-## 2. Vì sao phải kiểm headers cả khi request thất bại?
+## 2. Why Must Headers Be Tested Even When Requests Fail?
 
-Giả sử cùng một ứng dụng có các request:
+Suppose an application serves these requests:
 
-| Request | Status theo ứng dụng | Response owner dự kiến |
+| Request | Status per App | Expected Response Owner |
 |---|---:|---|
-| GET trang công khai | 200 | MVC trong security chain |
-| POST cập nhật profile có CSRF | 204 | MVC trong security chain |
-| Chưa đăng nhập truy cập trang private | 302 tới login | Authentication entry point |
-| API chưa được xác thực | 401 | Authentication entry point |
-| POST thiếu CSRF token | 403 | CSRF denial |
-| USER truy cập admin với CSRF hợp lệ | 403 | Authorization denial |
-| JSON/form sai tham số | 400 | MVC binding/validation |
-| Resource không có handler | 404 | MVC hoặc container error handling |
-| Controller trả trạng thái 500 có kiểm soát | 500 | MVC response |
-| WAF chặn request | 403 | Gateway trước app |
-| HTTP parser/container từ chối | 400 hoặc exception | Container trước security chain |
+| GET public page | 200 | MVC inside security chain |
+| POST profile update with CSRF | 204 | MVC inside security chain |
+| Unauthenticated access to private page | 302 to login | Authentication entry point |
+| Unauthenticated API call | 401 | Authentication entry point |
+| POST missing CSRF token | 403 | CSRF denial |
+| USER accesses admin with valid CSRF | 403 | Authorization denial |
+| JSON/form with invalid parameters | 400 | MVC binding/validation |
+| Resource without a handler | 404 | MVC or container error handling |
+| Controller returns controlled 500 | 500 | MVC response |
+| WAF blocks request | 403 | Gateway before app |
+| HTTP parser/container rejects | 400 or exception | Container before security chain |
 
-Nếu browser nhận một HTML error page không có CSP trong khi trang bình thường có, bề mặt script/frame injection của error page có thể bị bỏ sót. Response 403 có dữ liệu cá nhân cũng phải tránh shared caching. Ngược lại, một status 200 có headers đúng không chứng minh tất cả failure paths đều an toàn.
+If browsers receive an HTML error page lacking CSP while normal pages have it, script/frame injection surfaces on error pages can be overlooked. A 403 response containing personal data must also avoid shared caching. Conversely, a 200 status with proper headers does not prove all failure paths are safe.
 
-### 2.1. Không phải mọi header đều cần có trên mọi response
+### 2.1. Not Every Header Needs to Appear on Every Response
 
-| Header | Công dụng | Lưu ý khi test |
+| Header | Purpose | Testing Notes |
 |---|---|---|
-| `Content-Security-Policy` | Browser hạn chế scripts/styles/frames | Cần opt-in và đánh giá directive, không chỉ tồn tại |
-| `X-Content-Type-Options: nosniff` | Hạn chế MIME sniffing | Assert `nosniff`, đồng thời Content-Type vẫn phải đúng |
-| `X-Frame-Options` | Giảm framing/clickjacking | So `DENY`/`SAMEORIGIN` theo policy |
-| `Strict-Transport-Security` | Browser ghi nhớ HTTPS cho host | Thường chỉ trên HTTPS; test giá trị và scope |
-| `Cache-Control` | Ngăn cache dữ liệu nhạy cảm | Với private/user-specific response, thường cần `no-store` |
-| `Referrer-Policy` | Giới hạn thông tin URL gửi bằng Referer | Không giả định mặc định đã bật |
-| `Permissions-Policy` | Giới hạn browser features | Chỉ assert khi chủ động cấu hình |
-| `Access-Control-Allow-Origin` | Browser CORS policy | Không phải header mặc định của mọi request |
-| `Set-Cookie` | Quản lý cookie/session | Không cần có trên mọi response; cần flags đúng |
+| `Content-Security-Policy` | Browser restricts scripts/styles/frames | Requires opt-in and directive evaluation, not just presence |
+| `X-Content-Type-Options: nosniff` | Restricts MIME sniffing | Assert `nosniff`, while `Content-Type` must still be right |
+| `X-Frame-Options` | Mitigates framing/clickjacking | Check `DENY`/`SAMEORIGIN` per policy |
+| `Strict-Transport-Security` | Browser remembers HTTPS for the host | Usually HTTPS-only; test value and scope |
+| `Cache-Control` | Prevents caching sensitive data | For private/user-specific responses, usually requires `no-store` |
+| `Referrer-Policy` | Limits URL info sent via `Referer` | Never assume it is enabled by default |
+| `Permissions-Policy` | Restricts browser features | Assert only when explicitly configured |
+| `Access-Control-Allow-Origin` | Browser CORS policy | Not a default header on every request |
+| `Set-Cookie` | Cookie/session management | Not needed on every response; requires proper flags |
 
-Không lấy việc có `X-XSS-Protection` làm tiêu chí chống XSS hiện đại: behavior khác giữa các phiên bản/browser, trong khi output escaping và CSP đúng có ý nghĩa thiết thực hơn.
+Do not treat `X-XSS-Protection` as a modern XSS-defense criterion: behavior varies across versions/browsers, whereas output escaping and a proper CSP are far more meaningful.
 
-### 2.2. Header hiện diện không có nghĩa policy hữu ích
+### 2.2. Header Presence Does Not Mean a Useful Policy
 
-Một CSP như `default-src *` hoặc có nhiều ngoại lệ `unsafe-inline` có thể mở rộng đáng kể bề mặt tấn công. Một header `Cache-Control: public` trên response chứa tài khoản là nguy cơ dù header có mặt. Một HSTS `max-age=0` không tương đương yêu cầu HTTPS trong thời gian dài.
+A CSP like `default-src *` or full of `unsafe-inline` exemptions can significantly widen attack surfaces. A `Cache-Control: public` header on an account response is hazardous even though the header exists. An HSTS `max-age=0` does not enforce long-term HTTPS.
 
-**Kiểm cả tên, giá trị và bối cảnh**, không chỉ đếm headers.
+**Verify names, values, and context**, not just header counts.
 
-## 3. HeaderWriterFilter và ownership của response
+## 3. `HeaderWriterFilter` and Response Ownership
 
 ```mermaid
 flowchart TD
-    REQ["Request HTTP"] --> EDGE{"Gateway/WAF/Servlet parser"}
-    EDGE -- "Tự trả 4xx/5xx" --> EDGEERR["Response edge/container"]
-    EDGE -- "Forward request" --> FIREWALL["HttpFirewall + FilterChainProxy"]
-    FIREWALL -- "Reject trước chain" --> FERR["RequestRejectedHandler / error response"]
-    FIREWALL -- "Chọn chain" --> HWF["HeaderWriterFilter + Security filters"]
+    REQ["HTTP request"] --> EDGE{"Gateway/WAF/Servlet parser"}
+    EDGE -- "Returns 4xx/5xx itself" --> EDGEERR["Edge/container response"]
+    EDGE -- "Forwards request" --> FIREWALL["HttpFirewall + FilterChainProxy"]
+    FIREWALL -- "Rejects before chain" --> FERR["RequestRejectedHandler / error response"]
+    FIREWALL -- "Selects chain" --> HWF["HeaderWriterFilter + Security filters"]
     HWF --> CHECK{"AuthN / CSRF / AuthZ?"}
-    CHECK -- "Từ chối" --> SERR["302/401/403 security response"]
-    CHECK -- "Cho qua" --> MVC["DispatcherServlet"]
+    CHECK -- "Denies" --> SERR["302/401/403 security response"]
+    CHECK -- "Permits" --> MVC["DispatcherServlet"]
     MVC --> HANDLED["2xx/3xx/handled 4xx/500"]
     MVC --> ERROR["Unhandled exception / ERROR dispatch"]
-    HANDLED --> HWFOUT["Header writers theo chain và commit"]
+    HANDLED --> HWFOUT["Chain header writers and commit"]
     SERR --> HWFOUT
-    ERROR --> ERROROUT["Container error pipeline: kiểm riêng"]
-    HWFOUT --> FINAL["Response cuối"]
+    ERROR --> ERROROUT["Container error pipeline: test separately"]
+    HWFOUT --> FINAL["Final response"]
     ERROROUT --> FINAL
     EDGEERR --> FINAL
     FERR --> FINAL
 ```
 
-Sơ đồ nêu các **điểm quyết định**, không cam kết thứ tự filter cụ thể cho mọi version/custom chain.
+This diagram highlights **decision points** rather than guaranteeing an exact filter order across all versions/custom chains.
 
-### 3.1. HeaderWriterFilter làm việc gì?
+### 3.1. What Does `HeaderWriterFilter` Do?
 
-`HeaderWriterFilter` gọi các `HeaderWriter` phù hợp để bổ sung headers vào response của request đi qua chain. Header có thể được ghi trong quá trình response commit hoặc khi filter hoàn thành tùy implementation. Vì vậy nhiều responses 2xx, 3xx và 4xx của ứng dụng có cùng policy, nhưng không thể mặc định mọi HTTP response đều đi qua header writer.
+`HeaderWriterFilter` invokes configured `HeaderWriter`s to add headers to responses for requests passing through the chain. Headers may be written upon response commit or upon filter completion depending on implementation. Thus many 2xx, 3xx, and 4xx application responses share the same policy, yet you cannot assume every HTTP response passes through the header writer.
 
-### 3.2. Không nhầm error response từ Security với exception trong MVC
+### 3.2. Do Not Confuse Security Error Responses with MVC Exceptions
 
-`ExceptionTranslationFilter` chuyển một số authentication/authorization exceptions thành entry point hoặc access-denied response; CSRF filter cũng có thể từ chối trước controller. `@RestControllerAdvice` chủ yếu xử lý exception phát sinh trong MVC, không tự xử lý mọi `RequestRejectedException`/firewall/gateway 403.
+`ExceptionTranslationFilter` translates certain authentication/authorization exceptions into entry-point or access-denied responses; the CSRF filter can also reject before the controller. `@RestControllerAdvice` mainly handles exceptions thrown inside MVC, not every `RequestRejectedException`/firewall/gateway 403.
 
-### 3.3. Response commit là ranh giới quan trọng
+### 3.3. Response Commit Is a Critical Boundary
 
-Nếu Servlet response đã commit headers/body, một downstream handler không thể sửa headers như chưa commit. Filter wrappers và error dispatch có thể thay đường ghi response; vì thế response cuối ở edge/container cần được kiểm bằng HTTP test, không chỉ dựa trên danh sách `HeaderWriter` đã cấu hình.
+Once a Servlet response commits headers/body, downstream handlers cannot alter headers as if uncommitted. Filter wrappers and error dispatches can change where responses are written; thus final edge/container responses must be verified via HTTP tests, not solely from configured `HeaderWriter` lists.
 
-## 4. Default security response headers: cần biết trước khi assert
+## 4. Default Security Response Headers: Know Before Asserting
 
-Ở các bản Spring Security Servlet hiện đại với header defaults được bật, những headers thường gặp gồm:
+In modern Spring Security Servlet with header defaults enabled, common headers include:
 
-| Header | Giá trị/điều kiện thông dụng | Ý nghĩa |
+| Header | Typical Value/Condition | Meaning |
 |---|---|---|
-| `Cache-Control` | Chứa `no-cache, no-store, max-age=0, must-revalidate` | Tránh cache dữ liệu nhạy cảm theo default |
-| `Pragma` | `no-cache` | Hỗ trợ caching behavior legacy |
-| `Expires` | `0` | Hạn chế caching theo cách cũ |
-| `X-Content-Type-Options` | `nosniff` | Không đoán MIME không mong muốn |
-| `X-Frame-Options` | `DENY` | Hạn chế framing |
-| `Strict-Transport-Security` | Trên secure requests | Browser HSTS |
-| `X-XSS-Protection` | Có thể là `0` hoặc được cấu hình khác | Không coi là phòng vệ XSS chính |
+| `Cache-Control` | Contains `no-cache, no-store, max-age=0, must-revalidate` | Prevents caching sensitive data by default |
+| `Pragma` | `no-cache` | Legacy caching compatibility |
+| `Expires` | `0` | Legacy caching restriction |
+| `X-Content-Type-Options` | `nosniff` | Prevents unwanted MIME sniffing |
+| `X-Frame-Options` | `DENY` | Restricts framing |
+| `Strict-Transport-Security` | On secure requests | Browser HSTS |
+| `X-XSS-Protection` | May be `0` or configured otherwise | Not a primary XSS defense |
 
-Không mặc định Spring Security tự sinh `Content-Security-Policy`, `Referrer-Policy` hay `Permissions-Policy` cho mọi app. Chúng cần được cấu hình phù hợp và kiểm theo version.
+Never assume Spring Security automatically emits `Content-Security-Policy`, `Referrer-Policy`, or `Permissions-Policy` for every app. Configure them appropriately and check per version.
 
-### 4.1. Cache-Control: kiểm directive thay vì thứ tự chuỗi
+### 4.1. `Cache-Control`: Check Directives Rather Than Exact String Order
 
-Đối với HTML/API chứa thông tin tài khoản, token hoặc user-specific data, thường cần `no-store`. Thứ tự directives trong một header có thể thay đổi hoặc được gateway bổ sung; test nên kiểm `no-store` có mặt, trừ khi hợp đồng API yêu cầu chính xác chuỗi.
+For HTML/APIs holding account info, tokens, or user-specific data, `no-store` is usually needed. Directive order inside a header can vary or be augmented by gateways; tests should check `no-store` presence unless an API contract demands an exact string.
 
-### 4.2. HSTS không chỉ là một header có tồn tại hay không
+### 4.2. HSTS Is More Than Whether a Header Exists
 
-`Strict-Transport-Security: max-age=...; includeSubDomains` ảnh hưởng các lần truy cập sau. `includeSubDomains`/`preload` cần cân nhắc tất cả host/subdomain và TLS; đừng chỉ copy từ một test khác. `secure(true)` trong MockMvc mô phỏng `isSecure()`, không kiểm HTTPS thật.
+`Strict-Transport-Security: max-age=...; includeSubDomains` affects subsequent visits. `includeSubDomains`/`preload` require evaluating every host/subdomain and TLS setup; never copy them blindly from another test. `secure(true)` in MockMvc simulates `isSecure()`, not real HTTPS.
 
-### 4.3. Không tự suy CSP an toàn cho mọi frontend
+### 4.3. Never Assume One CSP Fits Every Frontend
 
-Một app SPA, server-rendered template và trang login có nhu cầu script/font/CDN/frames khác nhau. Ví dụ CSP trong bài là một cấu hình đơn giản minh họa; production cần điều chỉnh nonce/hash/trusted types/connect-src/frame-ancestors theo threat model, không nới `unsafe-inline` chỉ để UI chạy.
+SPAs, server-rendered templates, and login pages have different script/style/font/CDN/frame needs. The CSP in this lesson is a simplified illustration; production needs nonces/hashes/trusted types/`connect-src`/`frame-ancestors` tailored to the threat model—never loosen `unsafe-inline` just to make UI run.
 
-## 5. Dependencies và MockMvc filter integration
+## 5. Dependencies and MockMvc Filter Integration
 
 Gradle Kotlin DSL:
 
@@ -149,7 +149,7 @@ tasks.test {
 }
 ```
 
-Hoặc Maven (khi đã có Spring Boot dependency management):
+Or Maven (with Spring Boot dependency management):
 
 ```xml
 <dependency>
@@ -159,9 +159,9 @@ Hoặc Maven (khi đã có Spring Boot dependency management):
 </dependency>
 ```
 
-Các ví dụ dùng Java 17+/Spring Boot 3+/Spring Security Servlet 6+ theo style thông dụng. Khi nâng version, kiểm phiên bản `spring-security-test` tương thích và đối chiếu defaults/DSL chính thức.
+Examples use Java 17+/Spring Boot 3+/Spring Security Servlet 6+ common conventions. When upgrading, check compatible `spring-security-test` versions and official defaults/DSLs.
 
-### 5.1. Boot MockMvc trong Spring context
+### 5.1. Boot MockMvc in the Spring Context
 
 ```java
 @SpringBootTest
@@ -173,9 +173,9 @@ class SecurityHeadersContractTest {
 }
 ```
 
-Trong cấu hình Boot hỗ trợ, `@AutoConfigureMockMvc` thường đưa filters vào MockMvc (mặc định `addFilters=true`). Nhưng URL có thể đi chain khác nếu app có nhiều `SecurityFilterChain`.
+In supported Boot configurations, `@AutoConfigureMockMvc` normally adds filters to MockMvc (`addFilters=true` by default). However, URLs may enter a different chain if the app has multiple `SecurityFilterChain` beans.
 
-### 5.2. Tự dựng MockMvc phải gắn Spring Security
+### 5.2. Manually Building MockMvc Must Attach Spring Security
 
 ```java
 @SpringBootTest
@@ -209,24 +209,24 @@ import org.springframework.web.context.WebApplicationContext;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 ```
 
-### 5.3. Đừng kiểm security headers với filters bị tắt
+### 5.3. Never Test Security Headers with Filters Disabled
 
 ```java
-// Không phù hợp để xác minh HeaderWriterFilter:
+// Unsuitable for verifying HeaderWriterFilter:
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
 ```java
-// Standalone controller không tự có security chain:
+// Standalone controller lacks a security chain by default:
 MockMvc mvc = MockMvcBuilders
     .standaloneSetup(controller)
     .build();
 ```
 
-Header do controller tự set có thể khiến assertion pass dù Spring Security filters không chạy. Kiểm cả CSRF/authorization canary và selected chain để chứng minh test đang đi đúng filter path.
-## 6. Cấu hình Servlet SecurityFilterChain có CSP và Referrer-Policy
+Headers set manually by a controller can make assertions pass even when Spring Security filters are not running. Also verify CSRF/authorization canaries and the selected chain to prove tests traverse the right filter path.
+## 6. Configuring a Servlet SecurityFilterChain with CSP and Referrer-Policy
 
-Bài sử dụng một browser `SecurityFilterChain` có form-login và CSRF mặc định; cấu hình explicit CSP/referrer để tests có giá trị thực, không mặc định rằng framework sinh CSP cho mọi ứng dụng.
+This lesson uses a browser `SecurityFilterChain` with form-login and default CSRF; it configures explicit CSP/referrer so tests verify real behavior rather than assuming the framework generates CSP for every app.
 
 ```java
 package example.security;
@@ -284,31 +284,31 @@ public class SecurityHeadersConfig {
 }
 ```
 
-Giải thích thiết kế:
+Design notes:
 
-- CSP được cấu hình bằng `contentSecurityPolicy(...)`; không có dòng này thì test đòi CSP có thể thất bại đúng vì framework không bật CSP mặc định.
-- `Referrer-Policy` cũng được bật explicit bằng `referrerPolicy(...)`; không áp một assertion bắt buộc vào app chưa cấu hình.
-- Default writers khác thường còn hiệu lực, miễn không dùng `defaultsDisabled()` hoặc disabled writers.
-- `HttpStatusEntryPoint(UNAUTHORIZED)` minh họa cách trả 401 cho request chưa xác thực dưới `/api/**`, còn form-login entry point có thể redirect 302 cho browser URLs.
-- Ví dụ chỉ dùng **một chain** để giảm số fixture; nó **không** phải blueprint API JWT-only, vì credential model của các endpoints vẫn theo policy tổng thể.
-- `POST /demo/update` và `POST /admin/settings` mặc định cần CSRF token.
-- Browser và API thật có thể cần **nhiều chains**, tách login/cookie và stateless Bearer; sẽ phân tích kiểm thử multiple chains ở phần sau.
+- CSP is configured via `contentSecurityPolicy(...)`; without it, tests asserting CSP rightly fail because the framework does not enable CSP by default.
+- `Referrer-Policy` is also explicitly enabled via `referrerPolicy(...)`; do not require that assertion on an app that has not configured it.
+- Other default writers generally remain active unless `defaultsDisabled()` or disabled writers are used.
+- `HttpStatusEntryPoint(UNAUTHORIZED)` illustrates returning 401 for unauthenticated requests under `/api/**`, while the form-login entry point redirects 302 for browser URLs.
+- The example uses **one chain** to minimize fixtures; it is **not** a JWT-only API blueprint, since endpoint credential models still follow the overall policy.
+- `POST /demo/update` and `POST /admin/settings` require CSRF tokens by default.
+- Real browsers and APIs may need **multiple chains**, separating login/cookies from stateless Bearer; multi-chain header testing is analyzed later.
 
-### 6.1. Vì sao không tự khai đủ mọi header ở controller?
+### 6.1. Why Not Manually Declare Every Header in Controllers?
 
-Security response headers là chính sách xuyên nhiều endpoints/status; đặt ở security chain giúp giảm việc quên viết headers trên lỗi 401/403 hoặc 302. Controller vẫn có thể thêm response-specific headers như `Location`, `Content-Type` hoặc cache policy đặc thù; cần kiểm tránh header values mâu thuẫn.
+Security response headers are a cross-cutting policy across endpoints and statuses; placing them in the security chain avoids forgetting headers on 401/403 or 302 errors. Controllers can still add response-specific headers like `Location`, `Content-Type`, or custom cache policies; verify against conflicting header values.
 
-### 6.2. Caution về CSP
+### 6.2. Caution About CSP
 
-CSP ở ví dụ dành cho HTML/JSON đơn giản. App có scripts, styles, frames, websockets, fonts hoặc CDN cần thêm directives phù hợp. Đừng chữa UI bị CSP chặn bằng cách mở `unsafe-inline`/`*` tùy tiện. Có thể dùng CSP nonces/hashes, report-only giai đoạn rollout và kiểm browser DevTools riêng.
+The example CSP fits simple HTML/JSON. Apps with scripts, styles, frames, WebSockets, fonts, or CDNs need tailored directives. Never fix CSP-blocked UIs by blindly opening `unsafe-inline`/`*`. Use CSP nonces/hashes, report-only rollout phases, and separate browser DevTools checks.
 
-### 6.3. Caution về HeaderWriterFilter và exception mapping
+### 6.3. Caution About `HeaderWriterFilter` and Exception Mapping
 
-Header writer có thể bảo vệ response 403 do security filters và 500 do controller trả trực tiếp. Nhưng nếu một exception được ném xuyên qua Servlet filter chain hoặc ERROR dispatch do container tạo, response cuối có thể khác; phải kiểm HTTP integration thay vì suy từ config.
+Header writers protect 403s from security filters and 500s returned directly by controllers. Yet if an exception propagates through the Servlet filter chain or triggers a container `ERROR` dispatch, the final response can differ; verify with HTTP integration tests rather than inferring from config alone.
 
-## 7. Controller fixture tạo 200/204/302/400/500
+## 7. Controller Fixture Producing 200/204/302/400/500
 
-Một controller đơn giản giúp test headers mà không lẫn database/service behavior:
+A simple controller lets us test headers without entangling database/service logic:
 
 ```java
 package example.web;
@@ -343,7 +343,7 @@ class HeaderDemoController {
 
     @GetMapping("/demo/server-error")
     ResponseEntity<Map<String, String>> serverError() {
-        // 500 explicit từ controller; không phải ERROR dispatch.
+        // Explicit 500 from controller; not an ERROR dispatch.
         return ResponseEntity
             .status(HttpStatus.INTERNAL_SERVER_ERROR)
             .body(Map.of("error", "internal_error"));
@@ -380,50 +380,50 @@ class HeaderDemoController {
 }
 ```
 
-Controller `/demo/server-error` trả 500 có chủ ý qua `ResponseEntity`, nghĩa là Spring MVC có response thông thường. Một unhandled exception hoặc container error page có đường xử lý **khác**, không được bao trùm bởi test này.
+`/demo/server-error` intentionally returns 500 via `ResponseEntity`, meaning Spring MVC produces a normal response. An unhandled exception or container error page follows a **different** path not covered by this test.
 
-### 7.1. Đảm bảo test không bị auth che 404/400
+### 7.1. Ensure Auth Does Not Mask 404/400 in Tests
 
-Trong config mục 6, `GET /demo/needs-id` là public nên thiếu parameter có thể tới MVC và trả 400. Với `GET /demo/not-mapped` chưa có handler nhưng mặc định yêu cầu authenticated, test cần `with(user(...))` mới tới MVC 404 thay vì nhận redirect login.
+In Section 6's config, `GET /demo/needs-id` is public so missing its parameter reaches MVC and returns 400. For unmapped `GET /demo/not-mapped` which requires authentication by default, tests must use `with(user(...))` to reach MVC 404 instead of receiving a login redirect.
 
-### 7.2. Đừng quên CSRF trên POST hợp lệ
+### 7.2. Do Not Forget CSRF on Valid POSTs
 
-`POST /demo/update` là endpoint private, khi user có role cần thiết nhưng không CSRF sẽ nhận 403. Chỉ thêm `with(csrf())` ở positive 204 test; ngược lại phải có negative 403 để chứng minh filter đang chạy.
+`POST /demo/update` is a private endpoint; a user with the right role lacking CSRF gets 403. Add `with(csrf())` only on the positive 204 test; keep a negative 403 test to prove the filter runs.
 
-### 7.3. Response 302 redirect cũng cần chính sách
+### 7.3. 302 Redirect Responses Also Need Policies
 
-Redirect controller trả `Location: /demo/ok`; browser form-login redirect tạo `Location: /login` hoặc URL khác theo config. Security headers cần được kiểm trên cả hai nếu response đi qua same chain; CORS, cache và cookies cần được xem xét theo request context.
+The redirect controller returns `Location: /demo/ok`; browser form-login redirects produce `Location: /login` or another URL per config. Verify security headers on both if responses traverse the same chain; evaluate CORS, caching, and cookies per request context.
 
-## 8. Ma trận response owner và kỳ vọng test
+## 8. Response Owner Matrix and Test Expectations
 
-| Request | Auth / CSRF | Status theo fixture | Tầng tạo response |
+| Request | Auth / CSRF | Status per Fixture | Layer Producing Response |
 |---|---|---:|---|
 | `GET /demo/ok` | Anonymous public | 200 | MVC |
 | `POST /demo/update` | USER + valid CSRF | 204 | MVC |
 | `GET /demo/redirect` | Anonymous public | 302 | MVC redirect |
 | `GET /account` | Anonymous | 302 login | Form-login entry point |
 | `GET /api/private` | Anonymous | 401 | API-specific entry point |
-| `POST /demo/update` | USER, thiếu CSRF | 403 | CsrfFilter |
+| `POST /demo/update` | USER, missing CSRF | 403 | `CsrfFilter` |
 | `POST /admin/settings` | USER + valid CSRF | 403 | Authorization |
 | `GET /demo/bad-request` | Anonymous public | 400 | MVC explicit 400 |
-| `GET /demo/needs-id` | Anonymous thiếu parameter | 400 | MVC argument resolver |
+| `GET /demo/needs-id` | Anonymous missing param | 400 | MVC argument resolver |
 | `GET /demo/not-mapped` | USER | 404 | MVC no handler |
 | `GET /demo/server-error` | Anonymous public | 500 | MVC explicit 500 |
-| `GET /demo/crash` | Có thể ném exception | 500 ở Servlet container hoặc exception propagate trong MockMvc | Error dispatch/exception handling cần test riêng |
-| Malformed path/TRACE | Bất kỳ | 400/403/exception | Firewall/parser có thể chặn trước chain |
-| Gateway WAF rule | Bất kỳ | 403/502 tùy edge | Gateway/proxy |
+| `GET /demo/crash` | May throw exception | 500 in Servlet container or exception propagates in MockMvc | Error dispatch/exception handling needs separate test |
+| Malformed path/TRACE | Any | 400/403/exception | Firewall/parser may block before chain |
+| Gateway WAF rule | Any | 403/502 per edge | Gateway/proxy |
 
-### 8.1. Không xem bảng là hợp đồng HTTP mặc định mọi Spring app
+### 8.1. Never Treat This Table as Every Spring App's Default Contract
 
-Form login, API entry point, MVC advice, status của không-matching route và error dispatch có thể được custom. Những assertions trong bài dựa trên fixture đúng cấu hình; phải điều chỉnh theo ứng dụng thực, không chép status từ một stack khác.
+Form login, API entry points, MVC advice, unmatched route statuses, and error dispatches can all be customized. Assertions in this lesson assume the configured fixture; adapt to your real application rather than copying statuses from another stack.
 
-### 8.2. Header theo status có khác biệt hợp lý
+### 8.2. Header Differences by Status Are Expected
 
-`Location` chỉ có trên redirect; `WWW-Authenticate` tùy Basic/Bearer entry point, không bắt buộc trong ví dụ `HttpStatusEntryPoint(401)`. `Access-Control-Allow-Origin` thuộc CORS, không phải header mặc định trên mọi response. `Content-Type` có thể vắng mặt trên 204 hoặc redirect, không nên assert JSON content type lên mọi status.
+`Location` appears only on redirects; `WWW-Authenticate` depends on Basic/Bearer entry points and is absent in the `HttpStatusEntryPoint(401)` example. `Access-Control-Allow-Origin` belongs to CORS, not every default response. `Content-Type` may be absent on 204 or redirects, so never assert JSON content type across all statuses.
 
-## 9. Kiểm header mặc định trên 200 OK
+## 9. Testing Default Headers on 200 OK
 
-Ví dụ sử dụng `@SpringBootTest` + `@AutoConfigureMockMvc` và config mục 6:
+Example using `@SpringBootTest` + `@AutoConfigureMockMvc` and Section 6's config:
 
 ```java
 @Test
@@ -446,7 +446,7 @@ void okResponseContainsCoreSecurityHeaders()
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -454,9 +454,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Test này đo header writer với response thành công, **không** khẳng định HEAD/304/error pages đều có cùng Content-Type/Cache-Control. Giá trị policy có thể khác khi app chủ ý cho iframe hoặc dùng CSP riêng cho HTML vs static resource.
+This tests the header writer on a success response; it **does not** prove HEAD/304/error pages share identical `Content-Type`/`Cache-Control`. Policy values will differ when an app intentionally permits iframes or applies different CSPs to HTML vs. static resources.
 
-### 9.1. Test chính directive CSP quan trọng
+### 9.1. Test Key CSP Directives Directly
 
 ```java
 mvc.perform(get("/demo/ok"))
@@ -469,15 +469,15 @@ mvc.perform(get("/demo/ok"))
         containsString("base-uri 'self'")));
 ```
 
-Chỉ `header().exists("Content-Security-Policy")` sẽ pass cả khi policy bị thay thành `default-src *`, nên test directives có nghĩa theo threat model.
+`header().exists("Content-Security-Policy")` alone passes even if someone changes the policy to `default-src *`, so assert meaningful directives per your threat model.
 
-### 9.2. Tránh hardcode giá trị default theo version không xác minh
+### 9.2. Avoid Hardcoding Unverified Version Defaults
 
-Có thể test `X-Content-Type-Options: nosniff`/`X-Frame-Options: DENY` theo fixture hiện tại; với app đã custom frame options hoặc disabled defaults, assertions phải theo policy mới. `X-XSS-Protection` không nên là tiêu chí chính chống XSS trong ứng dụng hiện đại.
+You can assert `X-Content-Type-Options: nosniff`/`X-Frame-Options: DENY` for the current fixture; for apps customizing frame options or disabling defaults, match the actual policy. `X-XSS-Protection` should not be a primary XSS criterion in modern apps.
 
-## 10. POST 204 No Content vẫn có security headers
+## 10. POST 204 No Content Still Carries Security Headers
 
-Một successful mutation không trả body vẫn có thể chứa security headers:
+A successful mutation returning no body still carries security headers:
 
 ```java
 @Test
@@ -500,13 +500,13 @@ void noContentPostHasSecurityHeaders()
 }
 ```
 
-Thành công 204 không đồng nghĩa response body phải là JSON; nhiều controllers không ghi `Content-Type`. Không dùng `content().contentType(MediaType.APPLICATION_JSON)` một cách máy móc cho `204 No Content`.
+A 204 success does not mean the response body is JSON; many controllers omit `Content-Type`. Never mechanically assert `content().contentType(MediaType.APPLICATION_JSON)` on `204 No Content`.
 
-### 10.1. Token CSRF là yêu cầu của request, không phải response header bắt buộc
+### 10.1. A CSRF Token Is a Request Requirement, Not a Mandatory Response Header
 
-`with(csrf())` thêm submitted token vào request test. Spring Security **không** mặc định phải thêm `X-CSRF-TOKEN` vào mọi response. Nếu frontend cần phát token qua cookie/endpoint, đó là protocol riêng; không assert response `X-CSRF-TOKEN` trên mọi 204 khi không hề cấu hình.
+`with(csrf())` adds a submitted token to the test request. Spring Security **does not** have to add `X-CSRF-TOKEN` to every response by default. If the frontend fetches tokens via cookies/endpoints, that is a separate protocol; do not assert `X-CSRF-TOKEN` on every 204 response when not configured.
 
-### 10.2. Negative control: thiếu CSRF không được 204
+### 10.2. Negative Control: Missing CSRF Must Not Return 204
 
 ```java
 mvc.perform(post("/demo/update")
@@ -515,11 +515,11 @@ mvc.perform(post("/demo/update")
     .andExpect(status().isForbidden());
 ```
 
-Không chỉ kiểm headers success; canary này bảo đảm CSRF filter đang thực sự áp dụng. Request bị chặn có thể vẫn mang security headers, sẽ test riêng ở phần 403.
+Do not test only success headers; this canary ensures the CSRF filter is active. Blocked requests can still carry security headers, tested separately in the 403 section.
 
-## 11. Helper chung để kiểm header invariant theo chain
+## 11. Shared Helper to Assert Chain Header Invariants
 
-Khi nhiều statuses cần cùng core policy, tạo helper để tránh bỏ một header ở test mới:
+When multiple statuses share the same core policy, create a helper so new tests never omit a header:
 
 ```java
 static void assertBrowserSecurityHeaders(
@@ -556,7 +556,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import static org.junit.jupiter.api.Assertions.*;
 ```
 
-Dùng với MockMvc:
+Usage with MockMvc:
 
 ```java
 mvc.perform(get("/demo/ok"))
@@ -566,25 +566,25 @@ mvc.perform(get("/demo/ok"))
             ::assertBrowserSecurityHeaders);
 ```
 
-Đây là cú pháp `ResultMatcher` thông qua method reference nhận `MvcResult`. Trong project thực, có thể đưa helper vào test support class hoặc sử dụng riêng `andExpectAll(...)` tùy Spring Test version.
+This uses `ResultMatcher` syntax via a method reference accepting `MvcResult`. In real projects, place the helper in a test support class or use `andExpectAll(...)` depending on Spring Test version.
 
-### 11.1. Không tạo helper “mọi response luôn có tất cả headers”
+### 11.1. Never Create a "Every Response Always Has All Headers" Helper
 
-Helper này dành cho **browser response thuộc chain/config đã định nghĩa**. Không áp vô điều kiện cho gateway 403, HTTP 304, static asset cache response, CORS preflight hoặc một chain có CSP khác. Khi policy khác nhau, tạo helpers theo named policies, không làm một “god assertion” mơ hồ.
+This helper applies to **browser responses belonging to the defined chain/config**. Never apply it unconditionally to gateway 403s, HTTP 304s, cached static assets, CORS preflights, or a chain with a different CSP. When policies differ, create named policy helpers rather than one vague "god assertion".
 
-### 11.2. Assert policy trước khi assert status có thể làm báo lỗi khó hiểu
+### 11.2. Asserting Policies Before Status Makes Failures Harder to Read
 
-Trong test nên assert status trước, headers sau. Nếu controller trả 302 thay vì 200 vì chưa login, nguyên nhân chính dễ nhìn hơn khi lỗi status xuất hiện đầu tiên.
-## 12. Redirect 302: headers của login và redirect controller
+Assert status first, headers second. If a controller returns 302 instead of 200 because login is missing, the root cause is far clearer when the status failure appears first.
+## 12. 302 Redirects: Headers on Login and Controller Redirects
 
-Có ít nhất hai nguồn redirect phổ biến:
+There are at least two common redirect sources:
 
-1. `GET /demo/redirect` trả `302 Location: /demo/ok` từ MVC.
-2. `GET /account` anonymous dẫn đến `302 Location: /login` do Spring Security form-login entry point.
+1. `GET /demo/redirect` returning `302 Location: /demo/ok` from MVC.
+2. Anonymous `GET /account` leading to `302 Location: /login` from Spring Security's form-login entry point.
 
-Cả hai được xử lý trong browser chain mẫu và nên có security header policy phù hợp.
+Both are handled in the sample browser chain and should share the appropriate security header policy.
 
-### 12.1. Redirect do controller trả về
+### 12.1. Controller-Returned Redirects
 
 ```java
 @Test
@@ -600,9 +600,9 @@ void mvcRedirectKeepsSecurityHeaders()
 }
 ```
 
-`Location` là response-specific header, không phải security header writer. Redirect có thể có hoặc không có body/Content-Type; không assert `application/json` cho 302.
+`Location` is a response-specific header, not from the security header writer. Redirects may or may not have a body/`Content-Type`; do not assert `application/json` on 302s.
 
-### 12.2. Redirect do authentication entry point
+### 12.2. Authentication Entry-Point Redirects
 
 ```java
 @Test
@@ -617,19 +617,19 @@ void anonymousBrowserRedirectHasCoreHeaders()
 }
 ```
 
-Điều kiện: form login được bật, `/account` protected và không có custom entry point trả JSON 401 thay vì redirect. Nếu chain API được chọn, 302 có thể là lỗi policy chứ không phải yêu cầu test hợp lệ.
+Precondition: form login is enabled, `/account` is protected, and no custom entry point returns JSON 401 instead of redirecting. If an API chain is selected instead, 302 would be a policy bug rather than a valid test requirement.
 
-### 12.3. Redirect URL có thể nhạy cảm
+### 12.3. Redirect URLs Can Be Sensitive
 
-Một redirect có đủ CSP/HSTS vẫn có thể dẫn tới open redirect hoặc token leak qua `Location`. Test allowlist redirect host, reject untrusted `redirect_uri` và tránh nhúng CSRF/JWT/session token trong query string. Security response headers **không thay URL validation**.
+A redirect with full CSP/HSTS can still suffer from open redirect or token leakage in `Location`. Test redirect host allowlists, reject untrusted `redirect_uri` values, and avoid embedding CSRF/JWT/session tokens in query strings. Security response headers **never replace URL validation**.
 
-### 12.4. Không đi theo redirect khi muốn kiểm response trung gian
+### 12.4. Do Not Follow Redirects When Inspecting the Intermediate Response
 
-Một HTTP client/browser có thể tự follow 302 rồi chỉ hiển thị headers của trang đích; MockMvc không tự follow redirect ở `perform(...)`. Khi kiểm redirect security headers, assert trên **302 response ban đầu**, sau đó nếu cần kiểm GET trang login/đích thì thực hiện request khác.
+An HTTP client/browser may automatically follow 302 and show only the destination page's headers; MockMvc does not auto-follow redirects in `perform(...)`. When checking redirect security headers, assert on the **initial 302 response**, then issue a separate request if checking the login/target page.
 
-## 13. 401 Unauthorized: headers từ authentication entry point
+## 13. 401 Unauthorized: Headers from Authentication Entry Points
 
-Với config mục 6, anonymous `GET /api/private` được map sang `HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)`. Test:
+With Section 6's config, anonymous `GET /api/private` maps to `HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)`. Test:
 
 ```java
 @Test
@@ -647,13 +647,13 @@ void unauthorizedApiResponseRetainsSecurityHeaders()
 }
 ```
 
-Test này kiểm header behavior trên 401 do entry point, không cần gửi CSRF vì GET là safe method.
+This tests header behavior on an entry-point 401; no CSRF is needed because GET is safe.
 
-### 13.1. `WWW-Authenticate` phụ thuộc entry point
+### 13.1. `WWW-Authenticate` Depends on the Entry Point
 
-`HttpStatusEntryPoint(401)` đơn giản có thể không cung cấp Basic/Bearer challenge. Nếu API dùng OAuth2 Resource Server JWT, unauthenticated 401 thường có `WWW-Authenticate: Bearer ...` theo entry point; nếu dùng Basic có thể là `WWW-Authenticate: Basic ...`. Đây là **protocol authentication header**, không phải một trong các CSP/cache headers.
+A simple `HttpStatusEntryPoint(401)` does not emit a Basic/Bearer challenge. If an API uses OAuth2 Resource Server JWT, unauthenticated 401s usually carry `WWW-Authenticate: Bearer ...` per entry point; if using Basic, `WWW-Authenticate: Basic ...`. This is a **protocol authentication header**, not one of the CSP/cache headers.
 
-Một test dành riêng cho Bearer API có thể:
+A test dedicated to a Bearer API can do:
 
 ```java
 mvc.perform(get("/api/private"))
@@ -662,19 +662,19 @@ mvc.perform(get("/api/private"))
         "WWW-Authenticate", containsString("Bearer")));
 ```
 
-**Điều kiện:** Chỉ áp assertion này sau khi thay fixture bằng Resource Server/Bearer entry point thật và cấu hình `JwtDecoder`. Không áp lên ví dụ `HttpStatusEntryPoint` mục 6.
+**Precondition:** Apply this assertion only after replacing the fixture with a real Resource Server/Bearer entry point and configuring `JwtDecoder`. Do not apply it to Section 6's `HttpStatusEntryPoint` example.
 
-### 13.2. 401 khác 403
+### 13.2. 401 Differs from 403
 
-401 thường biểu thị credential bị thiếu hoặc chưa hợp lệ, 403 thường là authenticated principal thiếu quyền, hoặc CSRF/CORS/business denial. Hai responses có thể cùng CSP/nosniff/cache policy nhưng mã trạng thái và nguồn từ chối khác; test cả hai.
+401 typically indicates missing or invalid credentials, while 403 indicates an authenticated principal lacking permission, or a CSRF/CORS/business denial. Both responses can share CSP/nosniff/cache policies while differing in status code and rejecting source; test both.
 
-### 13.3. Không trả dữ liệu nhạy cảm trong body 401
+### 13.3. Never Expose Sensitive Data in 401 Bodies
 
-CSP và cache headers không xóa dữ liệu đã gửi; body 401 không nên lộ password/token, chi tiết internal authentication state hoặc stack trace. Kiểm error envelope/redaction riêng nếu API có JSON error contract.
+CSP and cache headers do not scrub data already sent; 401 bodies must not leak passwords/tokens, internal authentication state, or stack traces. Test error envelopes/redaction separately if the API defines a JSON error contract.
 
-## 14. 403 do thiếu CSRF: security filter từ chối trước controller
+## 14. Missing-CSRF 403: Security Filter Rejects Before the Controller
 
-`POST /demo/update` thiếu token dù user authenticated:
+`POST /demo/update` missing a token despite an authenticated user:
 
 ```java
 @Test
@@ -696,9 +696,9 @@ void csrfForbiddenResponseRetainsCoreHeaders()
 }
 ```
 
-Nếu response là do `CsrfFilter` từ chối, controller `/demo/update` không thực thi. Một `@RestControllerAdvice` dùng cho MVC exceptions không tự tạo error body cho response này. Test headers cho chính CSRF denial path giúp phát hiện header writer bị vô hiệu hoặc chain khác được chọn.
+When `CsrfFilter` rejects, the `/demo/update` controller does not run. An `@RestControllerAdvice` written for MVC exceptions will not generate the error body for this response. Testing headers on the CSRF denial path catches disabled header writers or wrong chain selection.
 
-### 14.1. Đối chứng CSRF hợp lệ
+### 14.1. Valid-CSRF Counterpart
 
 ```java
 mvc.perform(post("/demo/update")
@@ -708,9 +708,9 @@ mvc.perform(post("/demo/update")
     .andExpect(status().isNoContent());
 ```
 
-Nếu cả thiếu token và có token đều 403, có thể lỗi role, controller hoặc request handler. Nếu thiếu token vẫn 204, filters có thể không chạy hoặc CSRF bị tắt. Status 403 riêng lẻ chưa chứng minh đúng failure owner.
+If both missing-token and valid-token requests return 403, suspect role errors, controller bugs, or request handler issues. If missing-token returns 204, filters may not be running or CSRF is disabled. A bare 403 status does not prove the right failure owner.
 
-### 14.2. Token sai cũng có thể trả 403
+### 14.2. Invalid Tokens Also Return 403
 
 ```java
 mvc.perform(post("/demo/update")
@@ -720,15 +720,15 @@ mvc.perform(post("/demo/update")
     .andExpect(status().isForbidden());
 ```
 
-Thiếu token khác token sai; đừng tự suy `MissingCsrfTokenException` với `InvalidCsrfTokenException` sẽ luôn ánh xạ riêng trong mọi version/custom repository. Header policy thường không nên thay chỉ vì hai loại denial.
+Missing differs from invalid; never assume `MissingCsrfTokenException` and `InvalidCsrfTokenException` map identically across every version/custom repository. Header policies normally should not differ across those two denial reasons.
 
-### 14.3. Browser có thể không hiển thị error body nếu CORS lỗi
+### 14.3. Browsers May Hide Error Bodies When CORS Fails
 
-Nếu browser gọi API cross-origin và actual 403 không có `Access-Control-Allow-Origin` phù hợp, DevTools/JavaScript có thể hiện CORS error thay vì đọc được 403 body. Đó là một vấn đề riêng với CSP/nosniff/cache của response; không chữa bằng cách tắt CSRF.
+If a cross-origin SPA makes an unsafe call and the actual 403 lacks a matching `Access-Control-Allow-Origin`, DevTools/JavaScript may see a CORS error instead of reading the 403 body. That is separate from response CSP/nosniff/cache; never "fix" it by disabling CSRF.
 
-## 15. 403 do thiếu role: vẫn là header policy của chain
+## 15. Missing-Role 403: Still Uses the Chain's Header Policy
 
-`POST /admin/settings` với user Alice có role USER và valid CSRF sẽ được CSRF filter cho qua rồi authorization từ chối vì `hasRole("ADMIN")`:
+`POST /admin/settings` with Alice holding role USER and valid CSRF passes the CSRF filter and is then rejected by authorization because of `hasRole("ADMIN")`:
 
 ```java
 @Test
@@ -749,23 +749,23 @@ void accessDeniedResponseStillHasHeaders()
 }
 ```
 
-### 15.1. Hai 403 không chứng minh cùng một lớp
+### 15.1. Two 403s Do Not Prove the Same Layer
 
 ```java
-// CSRF denial dù ADMIN có đủ role:
+// CSRF denial even though ADMIN has sufficient role:
 mvc.perform(post("/admin/settings")
         .with(user("root").roles("ADMIN"))
         .param("theme", "dark"))
     .andExpect(status().isForbidden());
 
-// Role denial khi CSRF đã hợp lệ:
+// Role denial once CSRF is valid:
 mvc.perform(post("/admin/settings")
         .with(user("alice").roles("USER"))
         .with(csrf())
         .param("theme", "dark"))
     .andExpect(status().isForbidden());
 
-// Hai điều kiện đều hợp lệ:
+// Both conditions satisfied:
 mvc.perform(post("/admin/settings")
         .with(user("root").roles("ADMIN"))
         .with(csrf())
@@ -773,15 +773,15 @@ mvc.perform(post("/admin/settings")
     .andExpect(status().isNoContent());
 ```
 
-Test headers nên bao phủ cả hai failure owners, đồng thời positive admin case để xác minh controller tồn tại và không có policy luôn trả 403.
+Header tests should cover both failure owners alongside the positive admin case proving the controller exists and no policy unconditionally returns 403.
 
-### 15.2. AccessDeniedHandler custom có thể ghi response khác
+### 15.2. Custom `AccessDeniedHandler` Can Write a Different Response
 
-Nếu app dùng custom `AccessDeniedHandler` để trả JSON error body, kiểm thêm `Content-Type`/error code và ensure headers không bị overwrite. Handler không nên tự gọi `response.reset()` một cách không kiểm soát sau khi security headers đã được tạo; response commit/dispatch behavior cần được test thực tế.
+If the app uses a custom `AccessDeniedHandler` returning a JSON error body, also check `Content-Type`/error codes and verify headers are not overwritten. Handlers must not carelessly call `response.reset()` after security headers were written; test actual commit/dispatch behavior.
 
-## 16. 400 Bad Request do MVC: response lỗi cũng cần headers
+## 16. MVC 400 Bad Request: Error Responses Need Headers Too
 
-Controller `GET /demo/bad-request` trả một 400 có chủ đích:
+Controller `GET /demo/bad-request` intentionally returns a 400:
 
 ```java
 @Test
@@ -801,9 +801,9 @@ void explicitBadRequestContainsHeaders()
 }
 ```
 
-Điều này không chứng minh mọi `400` do Servlet parser/firewall cũng có CSP. Test đang đo **MVC-owned 400** khi request đã đi vào security chain.
+This does not prove every `400` from Servlet parsers/firewalls also carries CSP. The test measures an **MVC-owned 400** once the request has entered the security chain.
 
-### 16.1. 400 do thiếu `@RequestParam`
+### 16.1. 400 from a Missing `@RequestParam`
 
 ```java
 @Test
@@ -818,15 +818,15 @@ void bindingErrorBadRequestKeepsHeaders()
 }
 ```
 
-Vì GET được CSRF matcher coi safe và public path được permitAll, failure đến từ MVC parameter resolution. Nếu endpoint private và anonymous, response có thể 302/401 trước khi tới MVC.
+Because GET is safe under the CSRF matcher and the public path is `permitAll`, the failure arises from MVC parameter resolution. On a private endpoint when anonymous, the response would be 302/401 before reaching MVC.
 
-### 16.2. Dữ liệu input không hợp lệ không nên lộ secrets
+### 16.2. Invalid Input Errors Must Not Leak Secrets
 
-Response 400 nên có error code/message không để lộ token, database column/schema nội bộ hoặc request body có thông tin riêng tư. Security headers không tự redact body. Với `@Valid`/validation advice, kiểm JSON envelope và headers theo response contract.
+400 responses should return error codes/messages without leaking tokens, internal database column/schema names, or private request bodies. Security headers do not redact bodies automatically. With `@Valid`/validation advice, check JSON envelopes and headers per response contract.
 
-## 17. 404 Not Found: route không tồn tại vẫn có thể vào chain
+## 17. 404 Not Found: Unmapped Routes Can Still Enter the Chain
 
-Một GET không matching controller nhưng được authenticated:
+An authenticated GET matching no controller:
 
 ```java
 @Test
@@ -843,28 +843,28 @@ void mvcNotFoundCanRetainHeaders()
 }
 ```
 
-Tùy Spring MVC static resource mappings/error resolvers, response 404 có thể từ MVC handler mapping hoặc static-resource resolver; request vẫn đi security chain nếu chain được chọn. Một 404 do CDN proxy trả về **không** nhất thiết có các headers tương tự.
+Depending on Spring MVC static resource mappings/error resolvers, a 404 may come from MVC handler mapping or the static-resource resolver; the request still traverses the security chain if selected. A 404 returned by a CDN proxy **will not** necessarily share those headers.
 
-### 17.1. Anonymous GET không matching route có thể redirect login
+### 17.1. Anonymous GET to an Unmapped Route Can Redirect to Login
 
 ```java
 mvc.perform(get("/demo/not-mapped"))
     .andExpect(status().is3xxRedirection());
 ```
 
-Vì browser config có `anyRequest().authenticated()`, security sẽ yêu cầu login trước khi MVC quyết định route không có. Nếu mục tiêu kiểm 404, tạo authenticated principal hoặc thiết lập phù hợp với chính sách cho unknown paths.
+Because the browser config specifies `anyRequest().authenticated()`, security requires login before MVC determines no route exists. To test 404, supply an authenticated principal or configure matching policies for unknown paths.
 
-### 17.2. Đừng dùng 404 để che authorization mà bỏ security chain
+### 17.2. Never Bypass the Security Chain Just to Use 404 to Hide Authorization
 
-Một ứng dụng có thể cố ý trả 404 thay cho 403 để tránh lộ sự tồn tại tài nguyên, nhưng authorization vẫn phải được kiểm trong chain/service. Không dùng `web.ignoring()` rồi trả 404 từ controller như một cách thay security policy.
+An app may intentionally return 404 instead of 403 to avoid revealing resource existence, yet authorization must still run inside the chain/service. Never use `web.ignoring()` and return 404 from a controller as a substitute for security policies.
 
-### 17.3. Client không được cache lỗi có dữ liệu riêng tư
+### 17.3. Clients Must Not Cache Errors Containing Private Data
 
-Một error page 404 chứa gợi ý cá nhân hóa, request ID hoặc tên người dùng có thể cần `Cache-Control: no-store`. Còn một static 404 thuần generic ở CDN có thể có caching strategy riêng; đánh giá privacy và response ownership thay vì áp giá trị toàn cục không cân nhắc.
+A 404 error page containing personalized hints, request IDs, or usernames may need `Cache-Control: no-store`. A purely generic static 404 at a CDN may have its own caching strategy; evaluate privacy and response ownership rather than blindly applying one global value.
 
-## 18. 500 trả trực tiếp từ controller: có headers nhưng chưa kiểm unhandled exception
+## 18. 500 Returned Directly from Controller: Has Headers, Yet Does Not Test Unhandled Exceptions
 
-Với `GET /demo/server-error` trả `ResponseEntity.status(500)`:
+For `GET /demo/server-error` returning `ResponseEntity.status(500)`:
 
 ```java
 @Test
@@ -884,17 +884,17 @@ void controllerGenerated500KeepsSecurityHeaders()
 }
 ```
 
-Đây là case **500 đã được MVC chủ động tạo**, request đi security chain và response trở lại qua filter processing bình thường. Nó không tương đương:
+This is a case of an **explicit MVC-produced 500**, where the request enters the security chain and returns through normal filter processing. It is not equivalent to:
 
-- `NullPointerException` chưa được xử lý.
-- Exception ném trong filter trước `HeaderWriterFilter`.
-- `sendError(500)` kích hoạt container `ERROR` dispatch.
-- Connection bị cắt/response đã commit một phần.
-- Gateway trả 502/503 do upstream lỗi.
+- An unhandled `NullPointerException`.
+- An exception thrown in a filter before `HeaderWriterFilter`.
+- `sendError(500)` triggering a container `ERROR` dispatch.
+- Dropped connections/partially committed responses.
+- A gateway returning 502/503 on upstream failure.
 
-### 18.1. Vì sao MockMvc có thể ném exception thay vì trả MvcResult 500?
+### 18.1. Why Can MockMvc Throw an Exception Instead of Returning a 500 `MvcResult`?
 
-Với một controller đơn giản:
+With a simple controller:
 
 ```java
 @GetMapping("/demo/crash")
@@ -904,39 +904,39 @@ String crash() {
 }
 ```
 
-Nếu không có `@ControllerAdvice` hoặc resolver xử lý exception, `mvc.perform(get("/demo/crash"))` có thể ném `ServletException`/root exception ra test thay vì sinh response 500 qua Servlet container error page như network. Không assert `status().isInternalServerError()` trên một unhandled exception mà chưa biết MockMvc error handling behavior.
+Without `@ControllerAdvice` or an exception resolver, `mvc.perform(get("/demo/crash"))` can throw a `ServletException`/root exception directly to the test instead of producing a 500 response through a Servlet container error page as over the network. Never assert `status().isInternalServerError()` on an unhandled exception without knowing your MockMvc error-handling behavior.
 
-### 18.2. Test 500 thật qua HTTP server
+### 18.2. Testing Real 500s Through an HTTP Server
 
-Dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` với embedded Servlet container, gửi request thực tới endpoint ném exception, và kiểm final status/headers/cache/body. Điều này kiểm HTTP error pipeline mà MockMvc explicit 500 không bao quát; khi có gateway, cần staging ingress test thêm.
+Use `@SpringBootTest(webEnvironment = RANDOM_PORT)` with an embedded Servlet container, send a real HTTP request to the throwing endpoint, and inspect final status/headers/cache/body. This tests the HTTP error pipeline that explicit MockMvc 500s miss; behind a gateway, add staging ingress tests too.
 
-## 19. 401/403/404/500: khi nào cần header policy khác nhau?
+## 19. 401/403/404/500: When Are Different Header Policies Needed?
 
-Các phản hồi có thể cùng CSP/nosniff/frame policy nhưng khác response-specific details:
+Responses can share CSP/nosniff/frame policies while differing in response-specific details:
 
-| Status | Header response-specific cần cân nhắc | Không nên mặc định |
+| Status | Response-Specific Headers to Consider | Do Not Assume |
 |---|---|---|
-| 200 HTML | CSP, Content-Type, cache theo sensitivity | Có Set-Cookie ở mọi request |
-| 204 | CSP/nosniff nếu chain ghi; không body | Content-Type JSON luôn hiện diện |
-| 302 | Location, cookie/session khi login, CSP/cache policy | 302 body phải JSON |
-| 400 | Content-Type và error envelope, no-store khi private | Header từ controller cho mọi parser error |
-| 401 | WWW-Authenticate theo authentication scheme | Mọi 401 đều là Bearer challenge |
-| 403 | No-store, CSP nếu browser page, CORS error mapping nếu applicable | Mọi 403 do CsrfFilter |
-| 404 | Cache policy theo route/data | Mọi CDN 404 được Spring Security ghi headers |
-| 500 | No-store, generic body, trace redaction | Mọi 500 của container/gateway qua MVC |
+| 200 HTML | CSP, `Content-Type`, cache by sensitivity | `Set-Cookie` on every request |
+| 204 | CSP/nosniff if written by chain; no body | JSON `Content-Type` always present |
+| 302 | `Location`, login cookies/session, CSP/cache policy | 302 body is JSON |
+| 400 | `Content-Type` and error envelope, `no-store` if private | Controller headers on every parser error |
+| 401 | `WWW-Authenticate` per authentication scheme | Every 401 is a Bearer challenge |
+| 403 | `no-store`, CSP on browser pages, CORS error mapping if applicable | Every 403 is from `CsrfFilter` |
+| 404 | Cache policy per route/data | Every CDN 404 gets Spring Security headers |
+| 500 | `no-store`, generic body, trace redaction | Every container/gateway 500 passes through MVC |
 
-### 19.1. CORS headers có thể làm status bị browser che đi
+### 19.1. CORS Headers Can Cause Browsers to Mask Statuses
 
-Nếu frontend SPA cross-origin thực hiện unsafe request, response 401/403 do backend có thể bị JavaScript xem như CORS error khi thiếu `Access-Control-Allow-Origin` đúng policy. Cần test **preflight** và **actual response**, không chỉ một header CSP trên error.
+When a cross-origin SPA performs an unsafe request, backend 401/403 responses may be surfaced to JavaScript as CORS errors if they lack a policy-compliant `Access-Control-Allow-Origin`. Test both **preflight** and **actual responses**, not just a CSP header on errors.
 
-### 19.2. Error body không nên tự tiết lộ thông tin nội bộ
+### 19.2. Error Bodies Must Never Leak Internal Details
 
-Dù response có CSP/HSTS, stack trace, SQL error hoặc secrets trong JSON 500 vẫn là rò rỉ. Test API error envelope/redaction riêng, và kiểm 401/403 không tiết lộ internal user existence/password semantics.
-## 20. HSTS: kiểm cả HTTPS success và HTTPS error
+Even with CSP/HSTS present, stack traces, SQL errors, or secrets in JSON 500s are still leaks. Test API error envelopes/redaction separately, and ensure 401/403 never reveal internal user existence or password semantics.
+## 20. HSTS: Test Both HTTPS Success and HTTPS Errors
 
-`Strict-Transport-Security` là browser policy yêu cầu các lần truy cập sau dùng HTTPS cho host trong một khoảng thời gian. Spring Security HSTS writer thường **chỉ ghi khi request được nhận diện là secure**, không phải mọi HTTP request.
+`Strict-Transport-Security` is a browser policy requiring subsequent visits to use HTTPS for the host over a specified duration. Spring Security's HSTS writer normally **writes only when the request is recognized as secure**, not on every HTTP request.
 
-### 20.1. HTTPS giả lập với MockMvc
+### 20.1. Simulated HTTPS with MockMvc
 
 ```java
 @Test
@@ -950,9 +950,9 @@ void secureOkResponseContainsHsts()
 }
 ```
 
-Điều kiện: default HSTS writer được bật trong chain. Nếu app đã disabled HSTS ở Spring vì edge sở hữu HSTS, assertion cần chuyển sang integration test ở public ingress.
+Condition: the default HSTS writer is enabled in the chain. If the app disabled HSTS in Spring because the edge owns HSTS, move this assertion to a public-ingress integration test.
 
-### 20.2. HSTS trên 403 CSRF khi HTTPS
+### 20.2. HSTS on CSRF 403 Under HTTPS
 
 ```java
 @Test
@@ -971,9 +971,9 @@ void secureCsrfForbiddenResponseContainsHsts()
 }
 ```
 
-Header writer của same chain thường hoạt động trên cả 200 và security 403, nhưng cần kiểm đúng response owner. Một 403 được CDN/WAF trả trước backend không được kiểm bằng test này.
+The same chain's header writer typically runs on both 200 and security 403 responses, yet verify exact response ownership. A 403 returned by a CDN/WAF before the backend is not tested here.
 
-### 20.3. HSTS trên 302 login redirect
+### 20.3. HSTS on 302 Login Redirects
 
 ```java
 mvc.perform(get("/account").secure(true))
@@ -983,9 +983,9 @@ mvc.perform(get("/account").secure(true))
         containsString("max-age=")));
 ```
 
-Nếu user truy cập host qua HTTPS lần đầu rồi bị redirect login, trình duyệt có thể ghi nhớ HSTS từ response HTTPS hợp lệ. Đừng đợi chỉ tới trang sau login mới kiểm policy.
+If a user first visits the host over HTTPS and gets redirected to login, the browser can record HSTS from that valid HTTPS response. Do not wait until post-login pages to check the policy.
 
-### 20.4. HTTP thường không có HSTS do Spring writer
+### 20.4. Plain HTTP Lacks Spring-Written HSTS
 
 ```java
 @Test
@@ -998,21 +998,21 @@ void insecureMockRequestHasNoSpringHsts()
 }
 ```
 
-Điều này phù hợp HSTS semantics: browser chỉ chấp nhận HSTS được phát qua HTTPS hợp lệ. Nếu production edge chủ động ghi HSTS khác, HTTP response ngoài network có thể có header nhưng browser không tin nó. Assert không có HSTS trong test chỉ dành cho **Spring chain fixture**, không phải một yêu cầu “mọi HTTP response không được chứa header”.
+This matches HSTS semantics: browsers only honor HSTS delivered over valid HTTPS. If a production edge explicitly adds HSTS elsewhere, network HTTP responses might carry the header though browsers ignore it. Asserting HSTS absence here applies only to the **Spring chain fixture**, not a requirement that "no HTTP response ever contains the header".
 
-### 20.5. Vì sao `X-Forwarded-Proto: https` chưa đủ trong MockMvc?
+### 20.5. Why Is `X-Forwarded-Proto: https` Insufficient in MockMvc?
 
-`header("X-Forwarded-Proto", "https")` không bảo đảm `request.isSecure()` là true nếu app chưa cấu hình trusted forwarded header handling. Forwarded headers do **client không tin cậy** gửi có thể bị giả mạo; phải chỉ tin chúng sau khi được ingress đáng tin cậy đặt/chuẩn hóa. `secure(true)` chỉ mô phỏng trạng thái secure cho filter unit/integration test, còn TLS/ingress behavior phải test riêng.
+`header("X-Forwarded-Proto", "https")` does not guarantee `request.isSecure()` becomes true unless trusted forwarded-header handling is configured. Forwarded headers sent by **untrusted clients** can be spoofed; trust them only when set/sanitized by trusted ingress. `secure(true)` simulates secure state for filter unit/integration tests, while TLS/ingress behavior must be tested separately.
 
-### 20.6. Test giá trị `max-age`, không chỉ tên header
+### 20.6. Check `max-age` Value, Not Just Header Name
 
-Nếu HSTS policy app yêu cầu tối thiểu 1 năm, có thể phân tích `max-age` trong header và assert số giây tương ứng. Cần chú ý cấu hình `includeSubDomains`/`preload` là quyết định hạ tầng, không mặc định bật chỉ vì một ví dụ. `max-age=0` có ý nghĩa xóa HSTS policy, nên test `header().exists(...)` đơn lẻ có thể pass nhưng không bảo vệ.
+If app HSTS policy requires at least 1 year, parse `max-age` in the header and assert the exact seconds. Configuring `includeSubDomains`/`preload` is an infrastructure decision—never enable blindly just because an example did. `max-age=0` clears HSTS policy, so a bare `header().exists(...)` test can pass without protecting users.
 
-## 21. Content-Security-Policy: kiểm directive trên success và error
+## 21. Content-Security-Policy: Check Directives on Success and Error
 
-CSP chống lại một số kịch bản script/content injection bằng cách hạn chế các nguồn được phép ở browser document. CSP không tự lọc HTML đầu ra và không thay output encoding, XSS hardening hoặc validation.
+CSP mitigates certain script/content injection scenarios by restricting allowed sources in browser documents. CSP does not sanitize HTML output itself and replaces neither output encoding, XSS hardening, nor validation.
 
-### 21.1. Kiểm CSP chính xác theo policy
+### 21.1. Verifying CSP Accurately per Policy
 
 ```java
 @Test
@@ -1035,9 +1035,9 @@ void htmlPolicyDirectivesAppearOnSuccess()
 }
 ```
 
-Đây là response JSON trong fixture, nhưng CSP rất có ý nghĩa với **HTML document**. Để chứng minh browser enforcement, cần kiểm trang HTML thật hoặc browser E2E thay vì chỉ một JSON response.
+This is a JSON response in the fixture, yet CSP is primarily meaningful for **HTML documents**. To prove browser enforcement, verify real HTML pages or browser E2E rather than relying solely on a JSON response.
 
-### 21.2. Security 403 và MVC 400 có CSP không?
+### 21.2. Do Security 403 and MVC 400 Have CSP?
 
 ```java
 mvc.perform(post("/demo/update")
@@ -1055,28 +1055,28 @@ mvc.perform(get("/demo/bad-request"))
         containsString("frame-ancestors 'none'")));
 ```
 
-Nếu một custom error handler gọi response reset/commit theo cách khác, headers có thể không giống; khi đó phải tìm response owner. Không thêm CSP tùy tiện vào controller để che lỗi cấu hình filter.
+If a custom error handler resets/commits the response differently, headers may diverge; track down the response owner. Never sprinkle arbitrary CSP headers inside controllers to mask filter misconfiguration.
 
-### 21.3. Policy trên success và error phải nhất quán khi cùng HTML shell
+### 21.3. Success and Error Policies Must Align When Sharing an HTML Shell
 
-Nếu app render cùng HTML layout cho 200 và 403 error page, policy CSP nên có cùng threat model (có thể khác script nonce trong mỗi response). Một HTML error page chứa inline script nhưng thiếu nonce có thể bị CSP chặn; đó có thể là hiệu ứng bảo vệ đúng, không nhất thiết là lý do tắt CSP cho error pages.
+If an app renders the same HTML layout for 200 and 403 error pages, CSP policies should reflect the same threat model (potentially differing in per-response script nonces). An HTML error page containing inline scripts without a nonce will be blocked by CSP; that may be the intended protection rather than a reason to disable CSP on error pages.
 
-### 21.4. CSP report-only khác CSP enforce
+### 21.4. Report-Only CSP Differs from Enforcing CSP
 
-`Content-Security-Policy-Report-Only` dùng để quan sát vi phạm, không tự chặn như enforce policy. Test phải kiểm **đúng tên header** và ý nghĩa: nếu yêu cầu enforcement, việc chỉ có Report-Only không đạt. Có thể triển khai report-only trước khi enforce theo kế hoạch, nhưng không coi hai mode tương đương.
+`Content-Security-Policy-Report-Only` observes violations without blocking like an enforcing policy. Tests must check the **exact header name** and meaning: if enforcement is required, Report-Only alone fails. You may roll out report-only before enforcing per plan, yet never treat the two modes as equivalent.
 
-### 21.5. CSP không sửa open redirect, JSON leakage hay CSRF
+### 21.5. CSP Fixes Neither Open Redirects, JSON Leakage, Nor CSRF
 
-Một redirect tới domain attacker, JSON chứa secrets hoặc POST thiếu CSRF vẫn là vấn đề ngay cả khi response có CSP. Viết tests riêng cho business/security behavior; header checks chỉ là một phần của assurance.
+A redirect to an attacker domain, JSON leaking secrets, or a tokenless POST remains vulnerable even if the response includes CSP. Write dedicated tests for business/security behavior; header checks are only one slice of assurance.
 
-## 22. Frame policy: X-Frame-Options và CSP frame-ancestors
+## 22. Frame Policy: `X-Frame-Options` and CSP `frame-ancestors`
 
-Chống clickjacking thường dùng kết hợp:
+Clickjacking defense typically combines:
 
-- `X-Frame-Options: DENY` hoặc `SAMEORIGIN` với browsers hỗ trợ.
-- `Content-Security-Policy: frame-ancestors 'none'` hoặc danh sách origins được phép, là policy hiện đại hơn.
+- `X-Frame-Options: DENY` or `SAMEORIGIN` for legacy browser support.
+- `Content-Security-Policy: frame-ancestors 'none'` or an allowed origin list as the modern policy.
 
-Trong fixture, cả hai từ chối framing:
+In the fixture, both forbid framing:
 
 ```java
 mvc.perform(get("/demo/ok"))
@@ -1088,23 +1088,23 @@ mvc.perform(get("/demo/ok"))
         containsString("frame-ancestors 'none'")));
 ```
 
-### 22.1. Kiểm clickjacking ngay cả trên login/error pages
+### 22.1. Test Clickjacking Even on Login and Error Pages
 
-Một trang login/checkout/error có HTML không nên bị iframe từ origin lạ nếu threat model không cho phép. 302 response có frame headers không thay thế việc kiểm HTML login page 200 và error page 403/500. Cần Browser E2E hoặc kiểm HTML endpoints thật để xác nhận policy final.
+HTML login/checkout/error pages must not be frameable from untrusted origins unless the threat model permits it. Frame headers on a 302 response do not replace checking the 200 HTML login page and 403/500 error pages. Use browser E2E or inspect real HTML endpoints to confirm the final policy.
 
-### 22.2. Nếu ứng dụng cần iframe cùng origin
+### 22.2. When an App Needs Same-Origin Framing
 
-Khi nghiệp vụ chủ ý nhúng dashboard trong iframe, hãy điều chỉnh cả CSP `frame-ancestors 'self'` và `X-Frame-Options: SAMEORIGIN` phù hợp. Không test `DENY` trong khi config thực là `SAMEORIGIN`; phải giữ invariant “không cho attacker-origin framing” thay vì hardcode policy sai.
+When business requirements intentionally embed a dashboard in an iframe, adjust both CSP `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` consistently. Never test `DENY` when real config uses `SAMEORIGIN`; enforce the invariant "no framing by attacker origins" rather than hardcoding the wrong policy.
 
-### 22.3. Không nhầm `frame-src` với `frame-ancestors`
+### 22.3. Do Not Confuse `frame-src` with `frame-ancestors`
 
-`frame-src` kiểm iframe mà **trang của bạn tải**, còn `frame-ancestors` kiểm **ai được nhúng trang của bạn**. Test clickjacking phải kiểm `frame-ancestors`, không chỉ `frame-src`.
+`frame-src` restricts which iframes **your page loads**, whereas `frame-ancestors` restricts **who may embed your page**. Clickjacking tests must check `frame-ancestors`, not just `frame-src`.
 
-## 23. X-Content-Type-Options và Content-Type trên lỗi
+## 23. `X-Content-Type-Options` and `Content-Type` on Errors
 
-Header `X-Content-Type-Options: nosniff` giúp browser không diễn giải resource như một loại MIME không mong muốn, đặc biệt trong tình huống script/style MIME mismatch. Nhưng nó không thay server gửi Content-Type đúng.
+`X-Content-Type-Options: nosniff` prevents browsers from interpreting resources under an unexpected MIME type, particularly during script/style MIME mismatches. Yet it never replaces the server sending the right `Content-Type`.
 
-### 23.1. Assert nosniff trên success/error
+### 23.1. Asserting `nosniff` on Success/Error
 
 ```java
 for (String path :
@@ -1117,9 +1117,9 @@ for (String path :
 }
 ```
 
-Cần import `java.util.List`. Test từng status riêng nếu muốn thông báo lỗi dễ hiểu; vòng lặp trên minh họa cách giảm trùng lặp.
+Import `java.util.List`. Test each status individually if you prefer clearer failure messages; the loop illustrates reducing duplication.
 
-### 23.2. Kiểm Content-Type theo body, không theo status mặc định
+### 23.2. Check `Content-Type` by Body, Not by Status Alone
 
 ```java
 mvc.perform(get("/demo/ok"))
@@ -1133,19 +1133,19 @@ mvc.perform(get("/demo/bad-request"))
         MediaType.APPLICATION_JSON));
 ```
 
-Một `204` không có body không nhất thiết có Content-Type. Một browser HTML error page có thể là `text/html`, còn API JSON error là `application/problem+json` hoặc `application/json`. Đừng hardcode mọi lỗi là JSON nếu app có MVC/view/error pipeline khác.
+A bodyless `204` need not carry `Content-Type`. Browser HTML error pages may be `text/html`, while API JSON errors may be `application/problem+json` or `application/json`. Never hardcode every error as JSON when an app uses a different MVC/view/error pipeline.
 
-### 23.3. Không lưu trữ MIME nhầm và XSS trên static content
+### 23.3. Avoid MIME Confusion and XSS on Static Content
 
-Nếu user upload SVG/HTML và server trả Content-Type nguy hiểm cùng Content-Disposition inline, `nosniff` không tự thay toàn bộ content isolation. Cần domain riêng, `Content-Disposition: attachment` khi phù hợp, CSP sandbox và xác thực MIME/content; test real browser behavior nếu upload/download là điểm rủi ro.
+If users upload SVG/HTML and the server serves a dangerous `Content-Type` with `Content-Disposition: inline`, `nosniff` does not provide full content isolation on its own. Use a separate domain, `Content-Disposition: attachment` where appropriate, CSP sandboxing, and MIME/content validation; test real browser behavior when upload/download is a risk area.
 
-## 24. Cache-Control trên dữ liệu riêng tư, lỗi và static assets
+## 24. `Cache-Control` on Private Data, Errors, and Static Assets
 
-Spring Security mặc định thường thêm headers chống caching lên responses qua chain. Nhưng caching policy hiệu quả phải xét loại tài nguyên và tầng ghi response.
+Spring Security's defaults typically add anti-caching headers to responses traversing the chain. Yet effective caching policies must account for resource types and the response-writing layer.
 
-### 24.1. Tại sao error 403/500 cần `no-store`?
+### 24.1. Why Do 403/500 Errors Need `no-store`?
 
-Một 403/500 đôi khi chứa user information, CSRF token, stack trace đã được lọc, request correlation hoặc personalized error page. Shared caching không được lưu rồi phát cho user khác. Test 403/500 của private app nên kiểm `Cache-Control: no-store` theo policy.
+A 403/500 can occasionally contain user info, CSRF tokens, sanitized diagnostics, request correlations, or personalized error pages. Shared caches must never store and serve them to other users. Tests on private-app 403/500s should verify `Cache-Control: no-store` per policy.
 
 ```java
 @Test
@@ -1165,27 +1165,27 @@ void privateErrorResponsesAreNotCacheable()
 }
 ```
 
-### 24.2. Response có token CSRF/session phải kiểm cache riêng
+### 24.2. Responses Carrying CSRF/Session Tokens Need Dedicated Cache Checks
 
-Một `GET /csrf` hoặc HTML form chứa session-specific CSRF token không được bị public CDN cache cross-user. Test `Cache-Control` cùng cookie/session issuance; default Spring Security `no-store` thường phù hợp, nhưng gateway có thể override hoặc cache theo key sai.
+A `GET /csrf` or HTML form carrying a session-specific CSRF token must never be cached across users by a public CDN. Check `Cache-Control` alongside cookie/session issuance; Spring Security's default `no-store` is usually suitable, yet gateways can override or mis-key caches.
 
-### 24.3. Static assets không nhất thiết `no-store`
+### 24.3. Static Assets Need Not Use `no-store`
 
-Versioned/immutable CSS/JS/images có thể chủ đích được cache lâu để tối ưu performance. Một security header default `no-store` trên static assets có thể khiến hiệu năng kém, trong khi bỏ headers security toàn bộ bằng `web.ignoring()` có thể làm mất nosniff/frame/CSP theo chain.
+Versioned/immutable CSS/JS/images can intentionally be cached long-term for performance. A blanket default `no-store` on static assets can hurt performance, whereas stripping all security headers via `web.ignoring()` can drop chain `nosniff`/frame/CSP.
 
-Thiết kế tách rõ browser HTML/API sensitive và static cache strategy; test cache-control theo loại tài nguyên và response owner, không ép một invariant `no-store` lên mọi ảnh/font/JS công khai.
+Explicitly separate sensitive browser HTML/API caching from static asset caching strategies; test `Cache-Control` per resource type and response owner rather than forcing `no-store` onto every public image/font/JS file.
 
-### 24.4. 304 Not Modified là một đường phản hồi riêng
+### 24.4. `304 Not Modified` Is a Distinct Response Path
 
-HTTP conditional GET có thể trả `304` với representation metadata/cache headers theo RFC và server settings. Không đơn giản tái sử dụng assertions về `Content-Type`/body của 200; kiểm ETag/Last-Modified, Cache-Control và security header policy của **thực tế resource handler**, rồi bổ sung HTTP test để biết gateway có thêm/bỏ headers.
+HTTP conditional GETs can return `304` with representation metadata/cache headers per RFC and server settings. Never blindly reuse 200 `Content-Type`/body assertions; inspect `ETag`/`Last-Modified`, `Cache-Control`, and security headers of the **actual resource handler**, plus HTTP tests to see if gateways alter headers.
 
-### 24.5. Cache-Control không phải chính sách CORS hay authentication
+### 24.5. `Cache-Control` Is Neither CORS Policy Nor Authentication
 
-Một response `Cache-Control: no-store` vẫn có thể lộ dữ liệu nếu authorization sai. CSP không thay `no-store`. Đừng coi số lượng security headers là thước đo duy nhất cho privacy.
+A `Cache-Control: no-store` response still leaks data if authorization is broken. CSP does not replace `no-store`. Never treat header count as the sole metric for privacy.
 
-## 25. Referrer-Policy và Permissions-Policy phải khai explicit
+## 25. `Referrer-Policy` and `Permissions-Policy` Must Be Explicitly Declared
 
-Trong fixture mục 6, `Referrer-Policy: strict-origin-when-cross-origin` được cấu hình:
+In Section 6's fixture, `Referrer-Policy: strict-origin-when-cross-origin` is configured:
 
 ```java
 @Test
@@ -1199,26 +1199,26 @@ void configuredReferrerPolicyAppears()
 }
 ```
 
-Một app chứa token, PII hoặc filter trong URL query có thể cần policy chặt hơn. Việc đặt Referrer-Policy không biện minh đưa secrets vào query: chúng có thể bị log, history, analytics hoặc proxy lộ theo đường khác.
+Apps carrying tokens, PII, or filters in URL queries may need a stricter policy. Setting `Referrer-Policy` never justifies putting secrets in query strings: they can still leak via logs, history, analytics, or proxies.
 
-### 25.1. Permissions-Policy không tự là default của Spring Security
+### 25.1. `Permissions-Policy` Is Not a Spring Security Default
 
-Nếu cần cấm geolocation/camera/microphone trong browser, có thể cấu hình writer rõ ràng:
+To disable browser geolocation/camera/microphone, configure an explicit writer:
 
 ```java
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
-// Thêm vào phần .headers(headers -> ...) của
-// chính SecurityFilterChain đang được kiểm:
+// Add inside the .headers(headers -> ...) section of
+// the exact SecurityFilterChain under test:
 headers.addHeaderWriter(
     new StaticHeadersWriter(
         "Permissions-Policy",
         "geolocation=(), camera=(), microphone=()"));
 ```
 
-Đây là fragment minh họa cần đặt trong scope DSL chính xác, không phải standalone bean. Tùy Spring Security version có DSL/header writer chuyên dụng khác; điều chính là **phải opt-in và kiểm syntax**.
+This is an illustrative fragment to place in the exact DSL scope, not a standalone bean. Depending on Spring Security version, dedicated DSLs/writers may exist; the key is **opt in and verify syntax**.
 
-### 25.2. Test permissions policy khi có cấu hình
+### 25.2. Test `Permissions-Policy` When Configured
 
 ```java
 mvc.perform(get("/demo/ok"))
@@ -1228,16 +1228,16 @@ mvc.perform(get("/demo/ok"))
         containsString("camera=()")));
 ```
 
-Nếu chưa thêm writer này, **không assert header có sẵn**. Browser support/feature defaults khác nhau; test header syntax chỉ kiểm server output, không chứng minh API camera bị browser thực sự cấm trong mọi môi trường.
+If you have not added this writer, **do not assert the header exists**. Browser support/feature defaults vary; header syntax tests verify server output only, not that every browser environment blocks the camera API.
 
-### 25.3. Headers cho CORP/COOP/COEP chỉ bật khi có threat model
+### 25.3. Enable CORP/COOP/COEP Headers Only with a Threat Model
 
-Cross-Origin-Resource-Policy, Cross-Origin-Opener-Policy và Cross-Origin-Embedder-Policy có thể cần cho cross-origin isolation, nhưng bật không đúng có thể phá tích hợp popup, embedding hoặc third-party resources. Nếu có, hãy test theo route/type và browser behavior; không thêm vào một “checklist phải có tất cả headers” thiếu ngữ cảnh.
-## 26. CORS headers trên preflight, success và error
+`Cross-Origin-Resource-Policy`, `Cross-Origin-Opener-Policy`, and `Cross-Origin-Embedder-Policy` support cross-origin isolation, yet enabling them carelessly can break popups, embeddings, or third-party resources. If used, test per route/type and browser behavior rather than tossing them into a context-free "must have all headers" checklist.
+## 26. CORS Headers on Preflight, Success, and Error
 
-CORS là browser access policy, **khác** CSP/CSRF. Một response có `Content-Security-Policy` không tự cho SPA ở origin khác đọc API; cần CORS headers và credential policy riêng.
+CORS is a browser access policy, **distinct** from CSP/CSRF. A response with `Content-Security-Policy` does not allow an SPA on another origin to read the API; dedicated CORS headers and credential policies are required.
 
-Giả sử SPA ở `https://client.example.com` gọi backend `https://app.example.com` bằng cookie session. Nếu POST JSON với custom CSRF header, browser có thể preflight:
+Suppose an SPA at `https://client.example.com` calls backend `https://app.example.com` using cookie sessions. A JSON POST with a custom CSRF header may trigger a preflight:
 
 ```http
 OPTIONS /demo/update HTTP/1.1
@@ -1246,11 +1246,11 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-OPTIONS preflight khai **tên header**, không gửi CSRF token value của actual POST. CSRF matcher mặc định không đòi token trên OPTIONS. CORS phải xử lý trước authentication chặn preflight.
+OPTIONS preflight declares **header names**, without sending the actual POST's CSRF token value. The default CSRF matcher needs no token on OPTIONS. CORS must handle preflight before authentication blocks it.
 
-### 26.1. CORS source cho fixture browser
+### 26.1. CORS Source for the Browser Fixture
 
-Bổ sung một cấu hình allowlist cụ thể vào security config nếu cần cross-origin SPA:
+Add a specific allowlist configuration to security config when cross-origin SPAs are needed:
 
 ```java
 @Bean
@@ -1271,7 +1271,7 @@ CorsConfigurationSource browserCors() {
 }
 ```
 
-Trong `HttpSecurity` của browser chain:
+Inside the browser chain's `HttpSecurity`:
 
 ```java
 .cors(cors -> cors.configurationSource(browserCors()))
@@ -1286,9 +1286,9 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 ```
 
-Đây là fragment cần gắn vào đúng security configuration, không phải toàn bộ bean/cấu hình của app. `allowCredentials(true)` yêu cầu `Access-Control-Allow-Origin` là origin cụ thể, không dùng wildcard `*`. Browser cookie flags và `fetch(..., { credentials: "include" })` còn phụ thuộc SameSite/Secure/site relationship; CORS **không** tự khiến browser gửi cookie.
+This fragment must be wired into the exact security config, not treated as an entire app configuration. `allowCredentials(true)` requires `Access-Control-Allow-Origin` to be an explicit origin, never wildcard `*`. Browser cookie flags and `fetch(..., { credentials: "include" })` still depend on `SameSite`/`Secure`/site relationship; CORS **does not** force browsers to send cookies.
 
-### 26.2. Test preflight thành công không cần CSRF token
+### 26.2. Successful Preflight Test Needs No CSRF Token
 
 ```java
 @Test
@@ -1308,9 +1308,9 @@ void allowedPreflightReturnsCorsHeaders()
 }
 ```
 
-Test này yêu cầu CORS config đã bật như mục 26.1. Không thêm `csrf()` vào OPTIONS để “pass preflight”.
+This test requires CORS config enabled as in Section 26.1. Never add `csrf()` to OPTIONS to "pass preflight".
 
-### 26.3. Preflight bị từ chối có thể không có CSP của HeaderWriterFilter
+### 26.3. Rejected Preflights May Lack `HeaderWriterFilter`'s CSP
 
 ```java
 @Test
@@ -1327,9 +1327,9 @@ void unknownOriginDoesNotGetCorsPermission()
 }
 ```
 
-Spring CORS processor thường trả 403 với preflight không hợp lệ; custom CORS processor/gateway có thể dùng status khác. Vì CORS filter có thể trả response **trước khi HeaderWriterFilter xử lý**, không khẳng định CSP/HSTS/nosniff bắt buộc có trên mọi preflight 403. Nếu public edge cần security headers trên response đó, phải xác minh tầng CORS/edge thực.
+Spring's CORS processor normally returns 403 on invalid preflight; custom CORS processors/gateways may return another status. Because the CORS filter can write the response **before `HeaderWriterFilter` runs**, do not assume CSP/HSTS/nosniff are present on every preflight 403. If public edges require security headers on those responses, verify at the actual CORS/edge layer.
 
-### 26.4. Actual POST Origin được phép nhưng thiếu CSRF vẫn 403
+### 26.4. Actual POST with Allowed Origin Missing CSRF Still Returns 403
 
 ```java
 @Test
@@ -1353,9 +1353,9 @@ void actualCorsPostStillRequiresCsrf()
 }
 ```
 
-Preflight 200 không miễn CSRF, authentication hay authorization cho POST. `with(user())` mô phỏng principal, không chứng minh browser cookie/session thật đang được gửi; kiểm thêm browser/HTTP integration để xác minh credentials.
+A 200 preflight waives neither CSRF, authentication, nor authorization on the POST. `with(user())` mocks a principal and does not prove real browser cookies/sessions are sent; add browser/HTTP integration to verify credentials.
 
-### 26.5. Không gắn `Access-Control-Allow-Origin` cho request không có Origin
+### 26.5. Do Not Add `Access-Control-Allow-Origin` to Requests Without an `Origin`
 
 ```java
 mvc.perform(get("/demo/ok"))
@@ -1364,21 +1364,21 @@ mvc.perform(get("/demo/ok"))
         "Access-Control-Allow-Origin"));
 ```
 
-Với CORS processing theo request Origin, response same-origin không có Origin header có thể không cần CORS allow-origin. Đừng assert allow-origin trên mọi response success/error, và tuyệt đối không tự mở origin wildcard cho credentialed traffic.
+When CORS processes per request `Origin`, same-origin responses without an `Origin` header need no CORS allow-origin. Never assert allow-origin across all success/error responses, and never enable wildcard origins for credentialed traffic.
 
-## 27. Nhiều SecurityFilterChain: kiểm header theo từng chain
+## 27. Multiple `SecurityFilterChain`s: Test Headers per Chain
 
-Một app có thể có:
+An app can have:
 
-- Browser chain form-login/session có CSP, X-Frame-Options, cache-control, HSTS.
-- API chain Bearer/JWT stateless có authentication entry point khác, JSON errors và header policy riêng.
-- Actuator/management endpoint hoặc static resource paths được xử lý đặc biệt.
+- A form-login/session browser chain with CSP, `X-Frame-Options`, cache-control, and HSTS.
+- A stateless Bearer/JWT API chain with a different authentication entry point, JSON errors, and its own header policy.
+- Special handling for Actuator/management endpoints or static resource paths.
 
-`FilterChainProxy` chọn **chain khớp đầu tiên** theo thứ tự; headers được cấu hình trong chain **thực sự được chọn**, không tự áp từ chain đứng sau.
+`FilterChainProxy` selects the **first matching chain** in order; headers come from the chain **actually selected**, never inherited automatically from later chains.
 
-### 27.1. Một chain khác có thể thiếu CSP dù browser chain có
+### 27.1. Another Chain Can Lack CSP Even When the Browser Chain Has It
 
-Ví dụ concept:
+Conceptual example:
 
 ```java
 @Bean
@@ -1387,7 +1387,7 @@ SecurityFilterChain apiChain(HttpSecurity http)
         throws Exception {
     return http
         .securityMatcher("/api/**")
-        // Chỉ ví dụ cho API thật sự Bearer-only.
+        // Example only for genuinely Bearer-only APIs.
         .csrf(AbstractHttpConfigurer::disable)
         .sessionManagement(session -> session
             .sessionCreationPolicy(
@@ -1422,19 +1422,19 @@ SecurityFilterChain browserChain(HttpSecurity http)
 }
 ```
 
-**Đây là cấu hình thay thế**, không thêm vào application chứa bean browser chain mục 6 rồi suy kết quả sẽ tự khớp. API chain cần OAuth2 Resource Server dependencies, `JwtDecoder` và credential model không dựa vào auto-sent cookies. Ví dụ browser chain này lược bớt public route rules, chỉ minh họa CSP per-chain.
+**This is an alternative configuration**—do not drop it into an app already holding Section 6's browser chain bean and expect results to match automatically. The API chain requires OAuth2 Resource Server dependencies, a `JwtDecoder`, and a credential model free of auto-sent cookies. This browser chain omits public route rules purely to illustrate per-chain CSP.
 
-### 27.2. Kiểm API 401 và browser 302 có policy riêng
+### 27.2. Testing Distinct Policies on API 401 and Browser 302
 
 ```java
-// Chỉ khi dùng API Resource Server chain đúng config:
+// Only when using the configured API Resource Server chain:
 mvc.perform(get("/api/private"))
     .andExpect(status().isUnauthorized())
     .andExpect(header().string(
         "Content-Security-Policy",
         containsString("default-src 'none'")));
 
-// Với browser form-login fallback:
+// With the browser form-login fallback:
 mvc.perform(get("/account"))
     .andExpect(status().is3xxRedirection())
     .andExpect(header().string(
@@ -1442,28 +1442,28 @@ mvc.perform(get("/account"))
         containsString("default-src 'self'")));
 ```
 
-Trong app có policy thống nhất, có thể kiểm headers chung trên cả hai; điều quan trọng là tests phải **có đại diện từ mỗi chain**. Một browser 200 có CSP không chứng minh API 401 từ chain khác có CSP.
+In apps with a unified policy, shared headers can be checked across both; what matters is having tests **representing every chain**. A browser 200 carrying CSP does not prove an API 401 from another chain carries CSP.
 
-### 27.3. Chain không matching và `web.ignoring()`
+### 27.3. Unmatched Chains and `web.ignoring()`
 
-Nếu path không được bất kỳ security chain nào bảo vệ, hoặc dùng `web.ignoring()` cho static/public path, các Spring Security headers của chain đó không được ghi. Headers vẫn có thể do proxy/server tạo. Vì thế tests phải tách:
+If a path is not covered by any security chain, or uses `web.ignoring()` for static/public paths, that chain's Spring Security headers are not written. Proxies/servers may still emit some headers. Therefore tests must distinguish:
 
-- `permitAll()`: chain vẫn chạy; HeaderWriterFilter thường vẫn áp dụng.
-- `web.ignoring()`: bỏ chain cho request; Spring header writers không chạy.
-- Không có matching chain: mất những security policies được kỳ vọng nếu app thiếu fallback.
+- `permitAll()`: the chain still runs; `HeaderWriterFilter` normally applies.
+- `web.ignoring()`: skips the chain for matching requests; Spring header writers do not run.
+- No matching chain: expected security policies are lost if the app lacks a fallback.
 
-### 27.4. Không dùng `permitAll()` để giả định không cần CSRF
+### 27.4. Never Use `permitAll()` to Assume CSRF Is Unneeded
 
-Một POST public được permit về authorization vẫn có thể bị CSRF filter từ chối. Muốn test public POST success/headers, cấp token hợp lệ theo session/browser policy. Đừng tắt CSRF toàn chain để khiến header test success pass.
+A public POST permitted by authorization can still be rejected by the CSRF filter. To test public POST success/headers, supply a valid token per session/browser policy. Never disable CSRF across the whole chain just to make header tests pass.
 
-## 28. Servlet ERROR dispatch và unhandled exceptions
+## 28. Servlet `ERROR` Dispatch and Unhandled Exceptions
 
-Khi controller ném exception chưa được MVC resolver xử lý, Servlet container có thể dispatch request sang `/error` với `DispatcherType.ERROR` hoặc trả error page riêng. Đây là một đường xử lý khác với controller chủ động `ResponseEntity.status(500)`.
+When a controller throws an exception not handled by an MVC resolver, the Servlet container can dispatch the request to `/error` with `DispatcherType.ERROR` or render its own error page. That path differs from a controller explicitly returning `ResponseEntity.status(500)`.
 
-### 28.1. Test 500 explicit không đủ
+### 28.1. Explicit 500 Tests Are Insufficient
 
 ```java
-// Controller trả status:
+// Controller returns status:
 @GetMapping("/demo/server-error")
 ResponseEntity<?> fail() {
     return ResponseEntity.status(500)
@@ -1471,10 +1471,10 @@ ResponseEntity<?> fail() {
 }
 ```
 
-Response trên đi MVC normal flow. Nhưng:
+That response follows the normal MVC flow. Contrast:
 
 ```java
-// Exception chưa được MVC resolver xử lý:
+// Exception not handled by an MVC resolver:
 @GetMapping("/demo/crash")
 String crash() {
     throw new IllegalStateException(
@@ -1482,102 +1482,102 @@ String crash() {
 }
 ```
 
-Trong MockMvc, lời gọi `perform(get("/demo/crash"))` có thể ném exception ra test, **không** tự chạy đầy đủ embedded Servlet container ERROR dispatch như real HTTP request.
+In MockMvc, `perform(get("/demo/crash"))` can throw the exception directly to the test **without** running full embedded Servlet container `ERROR` dispatch as in real HTTP requests.
 
-### 28.2. Authorization của ERROR dispatch cần xem xét riêng
+### 28.2. Authorization of `ERROR` Dispatches Needs Separate Review
 
-Với một số Spring Security/Servlet setup, security filter có thể được gọi lại cho `DispatcherType.ERROR`. Nếu endpoint `/error` bị `anyRequest().authenticated()` chặn, error page 500 có thể bị đổi thành 401/403/302, làm mất nguyên nhân ban đầu.
+In some Spring Security/Servlet setups, security filters run again for `DispatcherType.ERROR`. If `/error` is blocked by `anyRequest().authenticated()`, a 500 error page can turn into 401/403/302, obscuring the original failure.
 
-Một tùy chọn cho app có error dispatch cần hiển thị đúng error response:
+One option for apps whose error dispatches must render proper error responses:
 
 ```java
 import jakarta.servlet.DispatcherType;
 
 http.authorizeHttpRequests(auth -> auth
-    // Chỉ khi đó là lựa chọn phù hợp với app.
+    // Only when appropriate for the application.
     .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
     .anyRequest().authenticated());
 ```
 
-Đây là fragment minh họa. `permitAll()` trên ERROR dispatch không được hiểu là bỏ hết headers hay cho phép client tuỳ ý giả Servlet dispatcher type; nó ảnh hưởng authorization trong chain khi container tạo ERROR dispatch. Không dùng `web.ignoring("/error")` mặc định để sửa lỗi nếu muốn giữ security headers.
+This is an illustrative fragment. `permitAll()` on `ERROR` dispatches does not drop all headers or allow clients to spoof Servlet dispatcher types; it governs chain authorization when the container issues an `ERROR` dispatch. Do not use `web.ignoring("/error")` by default if you want to retain security headers.
 
-### 28.3. HeaderWriterFilter có chạy trong ERROR dispatch không?
+### 28.3. Does `HeaderWriterFilter` Run During `ERROR` Dispatches?
 
-Phụ thuộc filter registration/dispatcher types, chain matching, response đã commit và cách container tạo error page. Header writer có thể đã ghi headers trong original REQUEST, có thể ghi lần nữa trong ERROR dispatch, hoặc không có cơ hội ghi nếu lỗi xảy ra trước chain. **Không nên khẳng định** mọi 500 unhandled có CSP chỉ vì 500 explicit trong MockMvc có CSP.
+It depends on filter registrations/dispatcher types, chain matching, whether the response already committed, and how the container renders error pages. The header writer may have written headers on the original `REQUEST`, may write again on `ERROR` dispatch, or may never run if failure happened before the chain. **Never claim** every unhandled 500 carries CSP just because an explicit 500 in MockMvc does.
 
-### 28.4. Test HTTP thật nên kiểm điều gì?
+### 28.4. What Should Real HTTP Tests Verify?
 
-- HTTP status cuối của `GET /demo/crash`: 500 hay bị đổi thành login redirect?
-- CSP/nosniff/frame/cache và HSTS trên HTTPS.
-- Không lộ exception stack trace, server version, absolute paths, SQL credentials.
-- Error endpoint không vô tình mở dữ liệu cá nhân qua CORS/cache.
-- Không có response header trùng hoặc mâu thuẫn do app/edge cùng ghi.
-- Nếu response đã commit một phần, logging phải cho phép chẩn đoán mà không giả định có thể viết lại headers.
+- Final HTTP status of `GET /demo/crash`: 500, or turned into a login redirect?
+- CSP/nosniff/frame/cache, plus HSTS over HTTPS.
+- Zero exposure of stack traces, server versions, absolute paths, or SQL credentials.
+- Error endpoints never inadvertently expose personal data via CORS/caching.
+- No duplicate or conflicting headers written by both app and edge.
+- If a response partially commits, logging still allows diagnosis without assuming headers can be rewritten.
 
-## 29. HttpFirewall, WAF và lỗi phát sinh trước HeaderWriterFilter
+## 29. `HttpFirewall`, WAFs, and Errors Before `HeaderWriterFilter`
 
-Spring Security Servlet có `HttpFirewall`/`StrictHttpFirewall` để kiểm đường dẫn, phương thức, một số ký tự bất thường. `RequestRejectedException` có thể được xử lý bằng `RequestRejectedHandler` ở vùng bao quanh security chain. WAF/reverse proxy/HTTP parser có thể từ chối **trước khi request tới ứng dụng**.
+Spring Security Servlet provides `HttpFirewall`/`StrictHttpFirewall` to inspect paths, methods, and anomalous characters. `RequestRejectedException` may be handled by `RequestRejectedHandler` around the security chain. WAFs/reverse proxies/HTTP parsers can reject **before requests ever reach the application**.
 
-### 29.1. Vì sao 400 do firewall có thể không có CSP?
+### 29.1. Why Might a Firewall 400 Lack CSP?
 
-Nếu request chưa vào `HeaderWriterFilter`, Spring CSP header writer không có cơ hội chạy. Header policy cho WAF/parser-owned errors phải được đặt/kiểm ở tầng edge nếu cần bảo vệ browser-facing error pages. Không khẳng định đó là bug của CSP configuration trong chain khi response chưa hề đi vào chain.
+If the request never entered `HeaderWriterFilter`, Spring's CSP header writer never got to execute. Header policies for WAF/parser-owned errors must be configured and tested at the edge layer when protecting browser-facing error pages. Do not claim it is a chain CSP bug when the response never entered the chain.
 
-### 29.2. URL/HTTP method bất thường cần negative test riêng
+### 29.2. Anomalous URLs/HTTP Methods Need Dedicated Negative Tests
 
-Các cases có thể gồm encoded slash, double slash, semicolon, path traversal, TRACE hoặc invalid HTTP method. Nhiều request có thể bị `RequestRejectedException`/container parse error thay vì một `MvcResult` có status 400. Không tắt `StrictHttpFirewall` chỉ để làm tất cả requests tới controller.
+Cases include encoded slashes, double slashes, semicolons, path traversals, TRACE, or invalid HTTP methods. Many trigger `RequestRejectedException`/container parse errors rather than a 400 `MvcResult`. Never disable `StrictHttpFirewall` just to force every request to reach controllers.
 
-### 29.3. 403 giống nhau nhưng response owner khác nhau
+### 29.3. Identical 403s Have Different Response Owners
 
-- CSRF 403: request có thể đã vào HeaderWriterFilter; CSP/cache/nosniff thường hiện diện theo config.
-- Authorization 403: thường trong chain.
-- CORS preflight 403: CorsFilter có thể trả sớm trước HeaderWriterFilter.
-- WAF 403: từ ngoài ứng dụng, không do Spring headers viết.
-- Business 403: controller/service trả sau authentication/CSRF.
+- CSRF 403: request may have entered `HeaderWriterFilter`; CSP/cache/nosniff normally present per config.
+- Authorization 403: normally inside the chain.
+- CORS preflight 403: `CorsFilter` may respond early before `HeaderWriterFilter`.
+- WAF 403: external to the app, not written by Spring headers.
+- Business 403: controller/service responds after authentication/CSRF.
 
-Để chẩn đoán, so method/path/Origin, selected chain, correlation ID, response headers và server/edge logs. Không suy source từ status đơn lẻ.
+To diagnose, compare method/path/Origin, selected chain, correlation ID, response headers, and server/edge logs. Never infer the source from status alone.
 
-## 30. Những phép thử dễ tạo giả dương hoặc giả âm
+## 30. Tests Prone to False Positives or False Negatives
 
-### 30.1. Assert chỉ có tên header
+### 30.1. Asserting Only Header Name Existence
 
 ```java
-// Yếu: policy có thể quá rộng.
+// Weak: policy could be overly permissive.
 mvc.perform(get("/demo/ok"))
     .andExpect(header().exists(
         "Content-Security-Policy"));
 ```
 
-Một CSP header tồn tại nhưng `unsafe-inline`/`*` quá rộng có thể làm test pass dù threat model không đạt. Kiểm directives cụ thể và browser enforcement khi cần.
+A CSP header containing overly broad `unsafe-inline`/`*` passes existence checks while failing the threat model. Assert specific directives and verify browser enforcement when needed.
 
-### 30.2. Assert HSTS trên HTTP giả lập
+### 30.2. Asserting HSTS on Simulated Plain HTTP
 
 ```java
-// Kỳ vọng sai theo Spring HSTS writer thông dụng:
+// Wrong expectation under Spring's common HSTS writer:
 mvc.perform(get("/demo/ok").secure(false))
     .andExpect(header().exists(
         "Strict-Transport-Security"));
 ```
 
-Chọn `secure(true)` khi muốn test HSTS writer trong app; sau đó kiểm public HTTPS qua ingress. Đừng fake forwarded header từ untrusted client để ép kết quả.
+Use `secure(true)` to test the app's HSTS writer, then test public HTTPS via ingress. Never fake forwarded headers from untrusted clients to force results.
 
-### 30.3. Assert mọi 401 đều Bearer challenge
+### 30.3. Asserting Every 401 Is a Bearer Challenge
 
-Một `HttpStatusEntryPoint(401)` tùy chỉnh không nhất thiết có `WWW-Authenticate: Bearer`. Nếu API thật dùng Resource Server, kiểm challenge trong chain đó; không áp cho browser 302 hoặc generic HTTP status 401.
+A custom `HttpStatusEntryPoint(401)` does not emit `WWW-Authenticate: Bearer`. If a real API uses Resource Server, test challenges on that chain; do not apply it to browser 302s or generic 401s.
 
-### 30.4. Assert CSP trên mọi firewall/container/edge error
+### 30.4. Asserting CSP on Every Firewall/Container/Edge Error
 
-Header writer của Spring không được bảo đảm chạy khi request bị từ chối trước chain. Nếu business bắt buộc security headers trên toàn bộ public error responses, cấu hình và test tại tầng sở hữu response (WAF/ingress/container).
+Spring's header writer is not guaranteed to run when requests are rejected before the chain. If business policy mandates security headers on all public error responses, configure and test them at the layer owning each response (WAF/ingress/container).
 
-### 30.5. Tắt filters rồi assert controller tự thêm header
+### 30.5. Disabling Filters While Asserting Controller-Added Headers
 
-`@AutoConfigureMockMvc(addFilters=false)` hoặc standalone builder có thể bỏ `HeaderWriterFilter`. Test nên có control về CSRF/authorization và kiểm header policy từ security config, không chỉ một custom response header của controller.
+`@AutoConfigureMockMvc(addFilters=false)` or standalone builders skip `HeaderWriterFilter`. Tests need CSRF/authorization controls and must verify security-config header policies, not just custom controller headers.
 
-### 30.6. Dùng một helper cho JSON, HTML, 204, 304 và static assets
+### 30.6. Using One Helper for JSON, HTML, 204, 304, and Static Assets
 
-Core nosniff/frame/HSTS có thể chia sẻ nhưng `Content-Type`, cache-control, CORS, Location, WWW-Authenticate, Set-Cookie và CSP có thể khác theo response type/chain. Tách assertions thành helpers có tên mang nghĩa: browser HTML, API JSON private, redirect, asset, error response.
-## 31. Bộ regression test tập trung vào status và security headers
+Core nosniff/frame/HSTS may overlap, yet `Content-Type`, cache-control, CORS, `Location`, `WWW-Authenticate`, `Set-Cookie`, and CSP can differ by response type/chain. Split assertions into meaningful named helpers: browser HTML, private API JSON, redirect, asset, and error response.
+## 31. Regression Suite Focused on Statuses and Security Headers
 
-Lớp test dưới đây tổng hợp các hợp đồng quan trọng của fixture mục 6–7. Nó cần Spring Boot context có `SecurityHeadersConfig` và `HeaderDemoController`, `MockMvc` gắn security filters.
+The test class below consolidates key contracts from Sections 6–7's fixture. It requires a Spring Boot context with `SecurityHeadersConfig` and `HeaderDemoController`, plus `MockMvc` with security filters attached.
 
 ```java
 @SpringBootTest
@@ -1752,55 +1752,55 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-### 31.1. Phạm vi chính xác của regression suite
+### 31.1. Exact Scope of the Regression Suite
 
-Suite đo headers trên các request **đã đi vào security chain** theo fixture. Nó không thay browser CSP enforcement, real TLS, Servlet ERROR dispatch, WAF/gateway error pages hoặc các chain khác. Đừng mở `@AutoConfigureMockMvc(addFilters=false)` chỉ để test chạy nhanh.
+The suite measures headers on requests **that entered the security chain** per fixture. It does not replace browser CSP enforcement, real TLS, Servlet `ERROR` dispatches, WAF/gateway error pages, or separate chains. Never set `@AutoConfigureMockMvc(addFilters=false)` just to speed up tests.
 
-### 31.2. Khi header test thất bại dù status đúng
+### 31.2. When Header Tests Fail Despite the Right Status
 
-Kiểm `HeaderWriterFilter` có chạy không, selected chain có cấu hình header đó không, request là secure hay insecure, response do MVC/controller/exception entry point hay CORS/firewall tạo. Nếu error response được ghi bởi một custom filter trước header writer, sửa ordering/ownership policy phù hợp chứ không chỉ thêm header vào từng controller.
+Check whether `HeaderWriterFilter` ran, whether the selected chain configures that header, whether the request is secure or insecure, and whether MVC/controllers/exception entry points vs. CORS/firewall created the response. If a custom filter writes an error response before the header writer, fix ordering/ownership rather than manually sprinkling headers into controllers.
 
-### 31.3. Mutation canary
+### 31.3. Mutation Canaries
 
-Trong test-only branch, thử loại CSP writer rồi xem các tests đòi CSP phải fail. Thử disable default headers rồi xem nosniff/frame/cache assertions fail. Thử disable CSRF rồi xem POST missing-token 403 test fail. Không giữ các cấu hình yếu đó trong production.
+In a test-only branch, remove the CSP writer and verify CSP tests fail. Disable default headers and watch nosniff/frame/cache assertions fail. Disable CSRF and watch the missing-token 403 POST test fail. Never keep weakened configs in production.
 
-## 32. Bảng chẩn đoán nhanh
+## 32. Quick Diagnostic Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Phép kiểm phân biệt |
+| Symptom | Likely Cause | Distinguishing Check |
 |---|---|---|
-| 200 có CSP, 403 thiếu CSP | Request vào chain khác, CORS/firewall handler trả trước header writer, custom response reset | Kiểm selected filters/response owner |
-| 302 login không có nosniff | Header writer không áp cho entry point path, filter setup thiếu | Test controller 200 và login 302 cùng chain |
-| 401 không có `WWW-Authenticate` | Dùng HttpStatusEntryPoint, không phải Basic/Bearer | Kiểm authentication scheme trước khi assert |
-| API 401 có CSP khác browser 200 | Nhiều SecurityFilterChain có header config khác | Test per-chain, không ép cùng policy bừa bãi |
-| 403 CSRF vẫn có CSP | Security-owned response qua chain | Kiểm valid CSRF positive counterpart |
-| 403 unknown CORS Origin thiếu CSP | CorsFilter có thể trả trước HeaderWriterFilter | Kiểm CORS policy, không suy CSP bug |
-| HSTS không xuất hiện trên HTTP MockMvc | `isSecure()=false` | Thử `secure(true)`, rồi kiểm HTTPS thật |
-| HSTS thiếu khi HTTPS qua proxy | Forwarded scheme không được trust/config hoặc edge sở hữu HSTS | Kiểm trusted ingress và public response |
-| HSTS có nhưng `max-age=0` | Policy xóa HSTS hoặc cấu hình sai | Parse directive/value thay vì chỉ exists |
-| CSP có `unsafe-inline` quá rộng | Policy chưa harden, legacy scripts | Dùng nonce/hash và policy tests |
-| 204 thiếu Content-Type | Không có response body nên không nhất thiết có Content-Type | Đừng assert JSON mặc định |
-| 400 MVC có headers, parser 400 thiếu | Parser/container reject trước security chain | HTTP server/edge test |
-| 404 anonymous thành 302 login | Authorization trước MVC mapping | Thử `with(user())`/authenticated |
-| Explicit 500 có CSP, unhandled exception 500 thiếu | Different ERROR dispatch/commit path | RANDOM_PORT real HTTP test |
-| Static CSS/JS cache-control là `no-store` | Spring defaults áp cho tất cả | Thiết kế asset cache policy riêng |
-| Static assets thiếu nosniff | `web.ignoring()` hoặc proxy-owned response | Test static resource serving route/edge |
-| Referrer-Policy missing | Không opt-in hoặc chain khác | Config explicit rồi assert |
-| Permissions-Policy missing | Chưa add custom writer | Chỉ expect khi policy được cấu hình |
-| CORS response không có Allow-Origin | Không Origin, Origin bị cấm, wrong CORS source/chain | Tách preflight và actual request |
-| Response trùng CSP/HSTS | App, Servlet/proxy cùng ghi | Kiểm raw response headers ở ingress |
-| Security test pass nhưng browser vẫn bị clickjack | CSP/frame policy trên HTML thật khác API JSON | Browser HTML/E2E framing test |
+| 200 has CSP, 403 lacks CSP | Request hit another chain, CORS/firewall returned before header writer, custom response reset | Inspect selected filters/response owner |
+| 302 login lacks nosniff | Header writer bypassed for entry point path, missing filter setup | Test controller 200 and login 302 in same chain |
+| 401 lacks `WWW-Authenticate` | Using `HttpStatusEntryPoint`, not Basic/Bearer | Check authentication scheme before asserting |
+| API 401 has different CSP from browser 200 | Multiple `SecurityFilterChain`s with distinct header configs | Test per chain rather than forcing one policy |
+| CSRF 403 still has CSP | Security-owned response inside chain | Verify valid-CSRF positive counterpart |
+| Unknown-Origin CORS 403 lacks CSP | `CorsFilter` can respond before `HeaderWriterFilter` | Check CORS policy rather than blaming CSP |
+| HSTS absent in HTTP MockMvc | `isSecure()=false` | Try `secure(true)`, then verify real HTTPS |
+| HSTS missing over HTTPS via proxy | Forwarded scheme untrusted/unconfigured or edge owns HSTS | Check trusted ingress and public response |
+| HSTS present yet `max-age=0` | Policy clears HSTS or misconfigured | Parse directive/value instead of `exists` alone |
+| CSP allows broad `unsafe-inline` | Policy not hardened, legacy scripts | Use nonces/hashes and policy tests |
+| 204 lacks `Content-Type` | No response body so `Content-Type` optional | Do not assert JSON by default |
+| MVC 400 has headers, parser 400 lacks them | Parser/container rejects before security chain | HTTP server/edge test |
+| Anonymous 404 turns into 302 login | Authorization runs before MVC mapping | Try `with(user())`/authenticated |
+| Explicit 500 has CSP, unhandled 500 lacks it | Different `ERROR` dispatch/commit path | `RANDOM_PORT` real HTTP test |
+| Static CSS/JS has `Cache-Control: no-store` | Spring defaults applied to everything | Design dedicated asset cache policy |
+| Static assets lack nosniff | `web.ignoring()` or proxy-owned response | Test static resource route/edge |
+| `Referrer-Policy` missing | Not opted in or different chain | Configure explicitly before asserting |
+| `Permissions-Policy` missing | Custom writer not added | Expect only when policy is configured |
+| CORS response lacks `Allow-Origin` | Missing Origin, Origin rejected, wrong CORS source/chain | Separate preflight and actual requests |
+| Duplicate CSP/HSTS headers | App and Servlet/proxy both writing | Inspect raw ingress response headers |
+| Security tests pass yet browser still clickjacked | Real HTML CSP/frame policy differs from API JSON | Browser HTML/E2E framing test |
 
-### 32.1. Quy trình điều tra bảy bước
+### 32.1. Seven-Step Investigation Procedure
 
-1. **Response owner:** response do MVC, Spring Security entry point/denied handler, CORS, firewall, container hay gateway tạo?
-2. **Request shape:** method/path/Origin, HTTP vs HTTPS, headers, authenticated principal và CSRF token thế nào?
-3. **Chain selection:** `securityMatcher`/`@Order` nào thắng, có `web.ignoring()`/không chain?
-4. **Filter registration:** MockMvc có `springSecurityFilterChain` và HeaderWriterFilter không?
-5. **Header policy:** header mặc định hay opt-in, writer disabled hay custom, giá trị có đúng threat model không?
-6. **Error path:** explicit status hay exception/ERROR dispatch; response đã commit, forwarded/edge headers có sửa không?
-7. **HTTP/browser verification:** so headers cuối qua staging ingress/DevTools, kiểm CSP/HSTS/cookies/cache enforcement thật.
+1. **Response owner:** was the response produced by MVC, a Spring Security entry point/denied handler, CORS, firewall, container, or gateway?
+2. **Request shape:** what are the method/path/Origin, HTTP vs. HTTPS, headers, authenticated principal, and CSRF token?
+3. **Chain selection:** which `securityMatcher`/`@Order` wins, or is there `web.ignoring()`/no chain?
+4. **Filter registration:** does MockMvc include `springSecurityFilterChain` and `HeaderWriterFilter`?
+5. **Header policy:** is the header default or opt-in, is a writer disabled or customized, and do values fit the threat model?
+6. **Error path:** explicit status or exception/`ERROR` dispatch; did the response commit or get modified by forwarded/edge headers?
+7. **HTTP/browser verification:** compare final headers via staging ingress/DevTools, verifying real CSP/HSTS/cookie/cache enforcement.
 
-### 32.2. Logging phải an toàn
+### 32.2. Logging Must Be Safe
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
@@ -1809,53 +1809,53 @@ logging.level.org.springframework.security.web.csrf=DEBUG
 logging.level.org.springframework.security.web.access=DEBUG
 ```
 
-Logger names/chi tiết có thể khác theo phiên bản. Chỉ bật tạm trong test/staging; không log raw `JSESSIONID`, CSRF token, JWT, passwords, request body nhạy cảm hoặc private user data. Dùng request/correlation ID, status, chain owner, method/path, secure flag và tên headers được phát để debug.
+Logger names/details vary by version. Enable temporarily in test/staging; never log raw `JSESSIONID`, CSRF tokens, JWTs, passwords, sensitive request bodies, or private user data. Use request/correlation IDs, status, chain owner, method/path, secure flag, and emitted header names for debugging.
 
-## 33. Kiểm thử ngoài MockMvc: HTTP, gateway và browser
+## 33. Testing Beyond MockMvc: HTTP, Gateways, and Browsers
 
-MockMvc gọi Servlet request/response trong test context nhưng không khởi tạo HTTP listener, TLS termination, real browser hoặc reverse proxy. Vì thế có những invariants không thể chứng minh chỉ bằng MockMvc.
+MockMvc invokes Servlet requests/responses in the test context without launching an HTTP listener, TLS termination, real browser, or reverse proxy. Thus several invariants cannot be proven by MockMvc alone.
 
-### 33.1. Real HTTP test cho unhandled error
+### 33.1. Real HTTP Test for Unhandled Errors
 
-Ví dụ skeleton:
+Example skeleton:
 
 ```java
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class RealErrorResponseHeadersTest {
-    // Dùng HTTP client/TestRestTemplate/Java HttpClient:
+    // Use HTTP client/TestRestTemplate/Java HttpClient:
     //
-    // GET /demo/crash qua embedded Servlet container;
-    // giữ request ID và kiểm response cuối 500.
-    // Assert CSP/nosniff/cache nếu error pipeline/edge
-    // được cấu hình bảo đảm các header ấy.
-    // Kiểm body không lộ stack trace hoặc secrets.
+    // GET /demo/crash via embedded Servlet container;
+    // capture request ID and inspect final 500 response.
+    // Assert CSP/nosniff/cache if the error pipeline/edge
+    // is configured to guarantee those headers.
+    // Verify body leaks no stack traces or secrets.
 }
 ```
 
-Muốn test HTTP 500, cần có `@GetMapping("/demo/crash")` ném exception chưa được MVC advice xử lý trong test context. Nếu custom controller advice chuyển nó thành 500 handled, đó là test khác — không còn kiểm container error dispatch.
+To test HTTP 500, you need `@GetMapping("/demo/crash")` throwing an exception unhandled by MVC advice in the test context. If custom controller advice converts it to a handled 500, that tests something else—not container error dispatch.
 
-### 33.2. Real HTTPS test qua ingress
+### 33.2. Real HTTPS Testing Through Ingress
 
-Test trên public staging hostname qua TLS thật:
+Test against a public staging hostname over real TLS:
 
-- HSTS xuất hiện trên 200/302/401/403/404/500 ở **response do ingress trả** khi contract yêu cầu.
-- `Strict-Transport-Security` có `max-age` và includeSubDomains/preload đúng quyết định hạ tầng.
-- Browser nhận và thực thi CSP trên HTML document, không chỉ API JSON.
-- Forwarded scheme không tin headers bị spoof từ client.
-- Headers không bị gateway overwrite thành chính sách yếu hơn.
-- Có đúng cache-control cho user-specific data và error pages.
-- CORS preflight/actual response đúng credentials/Origin allowlist.
-- Cookie `Secure`/`HttpOnly`/`SameSite`/Domain/Path phù hợp và không leak vào logs.
-- WAF/HTTP firewall 400/403 có error header policy do tầng sở hữu response thực thi.
+- HSTS appears on 200/302/401/403/404/500 **responses returned by ingress** when the contract requires it.
+- `Strict-Transport-Security` carries `max-age` and `includeSubDomains`/`preload` per infrastructure decisions.
+- Browsers receive and enforce CSP on HTML documents, not just JSON APIs.
+- Forwarded schemes never trust client-spoofed headers.
+- Gateways never overwrite headers with weaker policies.
+- Proper `Cache-Control` exists on user-specific data and error pages.
+- CORS preflight/actual responses match credentials/Origin allowlists.
+- Cookie `Secure`/`HttpOnly`/`SameSite`/Domain/Path are proper and never leaked in logs.
+- WAF/HTTP firewall 400/403 responses carry error header policies enforced by the layer owning those responses.
 
-### 33.3. Lệnh curl minh họa
+### 33.3. Illustrative curl Commands
 
 ```bash
-# So headers cuối trên public HTTPS endpoint:
+# Compare final headers on a public HTTPS endpoint:
 curl -sS -D - -o /dev/null https://app.example.com/demo/ok
 
-# Xem response do API entry point tạo:
+# Inspect response created by an API entry point:
 curl -sS -D - -o /dev/null https://app.example.com/api/private
 
 # CORS preflight:
@@ -1865,207 +1865,201 @@ curl -i -X OPTIONS https://app.example.com/demo/update \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 ```
 
-URLs chỉ minh họa, `curl` không tự enforce CSP/CORS/HSTS/SameSite như browser. Muốn kiểm browser policy thực, dùng DevTools/E2E, không chỉ đọc response headers. Không dùng session/token production thật trong lệnh chia sẻ/log.
+URLs are illustrative; `curl` does not enforce CSP/CORS/HSTS/`SameSite` like browsers. To test real browser policies, use DevTools/E2E rather than only reading response headers. Never place real production sessions/tokens in shared commands/logs.
 
-### 33.4. Test edge riêng cho WAF/404/502
+### 33.4. Separate Edge Tests for WAF/404/502
 
-Một URL bị WAF chặn hoặc proxy trả 502 không nhất thiết có security headers do Spring Security ghi. Nếu sản phẩm yêu cầu headers trên những responses đó, cấu hình ở CDN/gateway và viết HTTP integration tests cho chính các failure paths, không đòi Spring `HeaderWriterFilter` xử lý response nó không sở hữu.
+A URL blocked by a WAF or returning proxy 502 will not necessarily carry Spring Security headers. If the product requires headers on those responses, configure them at the CDN/gateway and write HTTP integration tests for those failure paths rather than expecting Spring's `HeaderWriterFilter` to process responses it does not own.
 
-### 33.5. Đối chiếu Reactive WebFlux
+### 33.5. Reactive WebFlux Contrast
 
-Trong WebFlux, request đi qua `SecurityWebFilterChain`/`ServerHttpSecurity`, security headers được ghi qua reactive filters, và tests dùng `WebTestClient`. Mục tiêu kiểm success/error/HTTPS/CORS/edge vẫn tương tự nhưng **không** dùng `MockMvc` hoặc Servlet `HeaderWriterFilter` làm API test reactive. Nếu module có cả Servlet/Reactive, cần hai suites theo runtime stack.
-## 34. Bài tập thực hành
+In WebFlux, requests pass through `SecurityWebFilterChain`/`ServerHttpSecurity`, security headers are written by reactive filters, and tests use `WebTestClient`. The goals across success/error/HTTPS/CORS/edge remain similar, yet **never** use `MockMvc` or Servlet `HeaderWriterFilter` as reactive test APIs. If a module spans both Servlet and Reactive, maintain two suites matching each runtime stack.
+## 34. Practice Exercises
 
-### Bài A — Kiểm bộ header cơ bản trên GET 200
+### Exercise A — Testing Core Headers on GET 200
 
-Dùng `GET /demo/ok`. Assert `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control` chứa `no-store`, CSP chứa `object-src 'none'` và Referrer-Policy theo config. Thử bỏ header writer trong test-only branch để xem regression test fail.
+Use `GET /demo/ok`. Assert `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control` containing `no-store`, CSP containing `object-src 'none'`, and `Referrer-Policy` per config. Remove the header writer in a test-only branch to watch the regression test fail.
 
-### Bài B — Kiểm POST 204 sau CSRF
+### Exercise B — Testing POST 204 After CSRF
 
-Gửi `POST /demo/update` với user và `with(csrf())`, kỳ vọng 204 và core headers. Không assert JSON Content-Type hoặc body trên 204 nếu handler không tạo nội dung. Thiếu token phải 403.
+Send `POST /demo/update` with a user and `with(csrf())`, expecting 204 and core headers. Do not assert JSON `Content-Type` or body on 204 if the handler emits no content. Missing token must return 403.
 
-### Bài C — Hai loại redirect
+### Exercise C — Two Kinds of Redirects
 
-Test `GET /demo/redirect` trả 302 `Location: /demo/ok` và anonymous `GET /account` redirect login. Assert security headers trên **chính các 302 responses**, không tự follow redirect rồi chỉ nhìn headers trang đích.
+Test `GET /demo/redirect` returning `302 Location: /demo/ok` and anonymous `GET /account` redirecting to login. Assert security headers on **the 302 responses themselves**, without auto-following redirects and inspecting only the target page.
 
-### Bài D — API 401 và Basic/Bearer challenge
+### Exercise D — API 401 and Basic/Bearer Challenges
 
-Với fixture `HttpStatusEntryPoint(401)`, test 401 + CSP/nosniff/cache. Chuyển sang một API Resource Server test fixture dùng Bearer và kiểm `WWW-Authenticate: Bearer ...`. Vì sao không được assert Bearer challenge trong mọi 401?
+With the `HttpStatusEntryPoint(401)` fixture, test 401 + CSP/nosniff/cache. Switch to an API Resource Server test fixture using Bearer and assert `WWW-Authenticate: Bearer ...`. Why shouldn't Bearer challenge be asserted on every 401?
 
-### Bài E — CSRF 403 và authorization 403
+### Exercise E — CSRF 403 vs. Authorization 403
 
-Tạo cặp POST thiếu CSRF với user đã authenticated và POST có valid CSRF nhưng thiếu ROLE_ADMIN. Cả hai 403 nhưng kiểm response headers và nguyên nhân khác nhau. Thêm ADMIN + valid CSRF → 204.
+Write the pair: POST missing CSRF with an authenticated user, and POST with valid CSRF lacking `ROLE_ADMIN`. Both return 403, yet inspect their response headers and distinct causes. Add ADMIN + valid CSRF → 204.
 
-### Bài F — MVC 400 do handler và do binding
+### Exercise F — Handler MVC 400 and Binding 400
 
-Test controller trả explicit `ResponseEntity.badRequest()`. Test GET endpoint thiếu required `@RequestParam` để MVC tạo 400. Kiểm cache-control/nosniff và giải thích vì sao 400 do HTTP parser có thể khác.
+Test a controller returning explicit `ResponseEntity.badRequest()`. Test a GET endpoint missing a required `@RequestParam` so MVC generates 400. Check `Cache-Control`/nosniff and explain why HTTP-parser 400s can differ.
 
-### Bài G — 404 sau authentication
+### Exercise G — 404 After Authentication
 
-Gửi GET không mapping với `with(user())` để tới MVC 404, assert CSP/nosniff. Gửi anonymous cùng URL và quan sát login redirect; giải thích vì sao unknown path không đảm bảo 404 nếu security từ chối trước.
+Send an unmapped GET with `with(user())` to reach MVC 404, asserting CSP/nosniff. Send the same URL anonymously and observe the login redirect; explain why an unknown path does not guarantee 404 when security rejects first.
 
-### Bài H — 500 explicit vs exception thật
+### Exercise H — Explicit 500 vs. Real Exception
 
-Test `GET /demo/server-error` trả 500 có core headers. Thêm endpoint ném unhandled exception và so MockMvc behavior với `RANDOM_PORT` HTTP test. Kiểm error dispatch có tạo response/headers khác không.
+Test `GET /demo/server-error` returning 500 with core headers. Add an endpoint throwing an unhandled exception and compare MockMvc behavior against a `RANDOM_PORT` HTTP test. Check whether error dispatches produce different responses/headers.
 
-### Bài I — HSTS trên 200, 302 và 403
+### Exercise I — HSTS on 200, 302, and 403
 
-Dùng `secure(true)` cho success, login redirect và missing-CSRF 403. Assert HSTS có `max-age` theo policy. Với `secure(false)`, kiểm app writer thường không phát HSTS. Không coi MockMvc là TLS.
+Use `secure(true)` for success, login redirect, and missing-CSRF 403. Assert HSTS carries `max-age` per policy. With `secure(false)`, verify the app writer emits no HSTS. Never treat MockMvc as TLS.
 
-### Bài J — Kiểm HSTS value và proxy
+### Exercise J — Verifying HSTS Values and Proxies
 
-Thử một staging ingress HTTPS có reverse proxy TLS termination. Xác minh HSTS cuối trên public response, `max-age`/includeSubDomains hợp lệ, trusted forwarded headers. Không tin `X-Forwarded-Proto` do client tự giả mạo.
+Test a staging HTTPS ingress with reverse-proxy TLS termination. Verify final HSTS on public responses, valid `max-age`/`includeSubDomains`, and trusted forwarded headers. Never trust client-spoofed `X-Forwarded-Proto`.
 
-### Bài K — CSP trên error HTML
+### Exercise K — CSP on HTML Errors
 
-Tạo một error page HTML dùng layout của app. Kiểm CSP có `frame-ancestors 'none'` và `object-src 'none'`; mở trang trong browser test xem CSP enforcement. Không chỉ assert JSON 500 có CSP rồi kết luận HTML error page an toàn.
+Create an HTML error page using the app's layout. Verify CSP has `frame-ancestors 'none'` and `object-src 'none'`; open the page in a browser test to check CSP enforcement. Never assert CSP on a JSON 500 alone and conclude HTML error pages are safe.
 
-### Bài L — Referrer-Policy và Permissions-Policy
+### Exercise L — `Referrer-Policy` and `Permissions-Policy`
 
-Cấu hình `Referrer-Policy: strict-origin-when-cross-origin` và `Permissions-Policy: camera=(), geolocation=()` nếu app có policy đó. Viết tests kiểm values trên 200/403. Trình bày vì sao headers opt-in không được coi là default.
+Configure `Referrer-Policy: strict-origin-when-cross-origin` and `Permissions-Policy: camera=(), geolocation=()` if your app uses those policies. Write tests checking values on 200/403. Explain why opt-in headers must not be assumed as defaults.
 
-### Bài M — Error body redaction
+### Exercise M — Error Body Redaction
 
-Tạo 400/401/403/500 API responses với error envelope. Kiểm body không lộ password, JWT, CSRF token, stack trace hoặc DB path; song song assert cache-control và Content-Type. Giải thích vì sao security headers không thể tự xóa dữ liệu đã rò trong response body.
+Produce 400/401/403/500 API responses with an error envelope. Verify bodies leak zero passwords, JWTs, CSRF tokens, stack traces, or DB paths, while asserting `Cache-Control` and `Content-Type`. Explain why security headers cannot scrub data already leaked in response bodies.
 
-### Bài N — CORS preflight và actual POST
+### Exercise N — CORS Preflight and Actual POST
 
-Bật CORS allowlist cho SPA. OPTIONS không cần CSRF, trả Allow-Origin/Methods/Headers khi hợp lệ. Actual POST Origin được phép nhưng thiếu CSRF vẫn 403. Test untrusted Origin không nhận allow-origin. Không ép CSP phải xuất hiện trên mọi preflight rejection.
+Enable a CORS allowlist for an SPA. OPTIONS needs no CSRF and returns Allow-Origin/Methods/Headers when valid. Actual POST from an allowed Origin missing CSRF still returns 403. Test untrusted Origins receive no allow-origin. Never demand CSP on every preflight rejection.
 
-### Bài O — Multiple chains
+### Exercise O — Multiple Chains
 
-Tạo API JWT-only chain và browser session chain với CSP khác nhau. Kiểm API anonymous 401 dùng API CSP, browser anonymous 302 dùng browser CSP. Đổi `@Order` trong nhánh test để xem chain shadowing bị phát hiện.
+Configure a JWT-only API chain and a browser session chain with different CSPs. Verify anonymous API 401 uses the API CSP while anonymous browser 302 uses the browser CSP. Swap `@Order` in a test branch to observe chain shadowing caught.
 
-### Bài P — Static assets caching
+### Exercise P — Static Asset Caching
 
-Tạo một versioned JavaScript/CSS resource. Thiết kế cache-control cho asset và xác minh nosniff/Content-Type theo policy. So với HTML private response no-store; không áp một cache expectation cho mọi tài nguyên.
+Create a versioned JavaScript/CSS resource. Design `Cache-Control` for the asset and verify nosniff/`Content-Type` per policy. Contrast with private HTML `no-store`; never apply one cache expectation to every resource.
 
-### Bài Q — Firewall error và WAF error
+### Exercise Q — Firewall Errors and WAF Errors
 
-Gửi một URL/HTTP method bị `StrictHttpFirewall` hoặc staging WAF từ chối. Xác định response owner bằng logs; kiểm security headers cuối ở tầng phù hợp. Không vô hiệu hóa firewall chỉ để ép test CSP pass.
+Send a URL/HTTP method rejected by `StrictHttpFirewall` or a staging WAF. Identify the response owner via logs; verify final security headers at the right layer. Never disable the firewall just to force CSP tests to pass.
 
-### Bài R — ERROR dispatcher
+### Exercise R — `ERROR` Dispatcher
 
-Dùng embedded Servlet container gửi GET endpoint ném exception. Kiểm `DispatcherType.ERROR` có ảnh hưởng authorization và header writers không. Nếu `/error` bị redirect tới login, thiết kế error-dispatch policy phù hợp mà không bỏ toàn bộ security filters.
+Using an embedded Servlet container, send a GET to a throwing endpoint. Check whether `DispatcherType.ERROR` affects authorization and header writers. If `/error` redirects to login, design a proper error-dispatch policy without dropping all security filters.
 
-### Bài S — Response commit sớm
+### Exercise S — Early Response Commit
 
-Dùng một controlled test-only handler cố tình commit response trước khi ném exception (không dùng production endpoint). Quan sát HTTP status/headers cuối và server logs. Giải thích tại sao đã commit không thể tùy ý sửa CSP/cache hay đổi status.
+Use a controlled test-only handler that intentionally commits the response before throwing an exception (never on a production endpoint). Observe final HTTP status/headers and server logs. Explain why committed responses cannot arbitrarily revise CSP/cache or status.
 
-### Bài T — Mutation test
+### Exercise T — Mutation Test
 
-Trong test-only branch lần lượt bỏ CSP, bỏ referrer writer, disable default headers, đổi HSTS policy, tắt CSRF và bỏ filter registration. Ghi lại test nào phải fail; khôi phục config ngay sau bài tập, không để lại cấu hình yếu trong production.
+In a test-only branch, remove CSP, remove the referrer writer, disable default headers, change HSTS policy, disable CSRF, and drop filter registration one by one. Record which tests fail; restore configs immediately afterward and never leave weak configs in production.
 
-## 35. Câu hỏi tự kiểm
+## 35. Self-Check Questions
 
-**1. Vì sao security headers cần được kiểm trên cả phản hồi lỗi?**  
-Error pages có thể chứa HTML, dữ liệu riêng tư hoặc bị framing/caching; happy path đúng không chứng minh failure paths an toàn.
+**1. Why must security headers also be tested on error responses?**  
+Error pages can contain HTML, private data, or be framed/cached; a working happy path does not prove failure paths are safe.
 
-**2. `HeaderWriterFilter` thuộc tầng nào?**  
-Nó là một filter trong Spring Security Servlet chain, sử dụng HeaderWriter để bổ sung security response headers.
+**2. Which layer does `HeaderWriterFilter` belong to?**  
+It is a filter in the Spring Security Servlet chain using `HeaderWriter`s to add security response headers.
 
-**3. Có HeaderWriterFilter trong app thì mọi HTTP 403 đều có CSP không?**  
-Không. WAF, CORS filter, HTTP firewall hoặc container có thể tạo response trước header writer/ngoài app.
+**3. If `HeaderWriterFilter` is in the app, does every HTTP 403 carry CSP?**  
+No. WAFs, CORS filters, the HTTP firewall, or containers can generate responses before the header writer or outside the app.
 
-**4. CSP có mặc định luôn được bật bởi Spring Security không?**  
-Không. Thường phải cấu hình explicit theo frontend/threat model.
+**4. Is CSP enabled by default in Spring Security?**  
+No. It normally must be explicitly configured per frontend/threat model.
 
-**5. X-Content-Type-Options thường dùng giá trị nào?**  
+**5. What value does `X-Content-Type-Options` normally use?**  
 `nosniff`.
 
-**6. X-Frame-Options default thông dụng là gì?**  
-`DENY` khi header defaults áp dụng và chưa custom.
+**6. What is the common default for `X-Frame-Options`?**  
+`DENY` when header defaults apply and are not customized.
 
-**7. CSP `frame-ancestors` khác `frame-src` như thế nào?**  
-`frame-ancestors` kiểm trang nào được nhúng tài liệu của bạn; `frame-src` kiểm iframe mà tài liệu của bạn được tải.
+**7. How does CSP `frame-ancestors` differ from `frame-src`?**  
+`frame-ancestors` controls which pages may embed your document; `frame-src` controls which iframes your document may load.
 
-**8. Vì sao không chỉ assert header CSP tồn tại?**  
-Một policy quá rộng vẫn có header; phải kiểm directives có ý nghĩa và browser enforcement khi phù hợp.
+**8. Why not assert only that a CSP header exists?**  
+An overly broad policy still emits the header; test meaningful directives and browser enforcement when appropriate.
 
-**9. HSTS thường xuất hiện khi nào?**  
-Khi Spring Security nhận request là HTTPS/secure và HSTS writer được bật; cần xác minh public HTTPS behavior nữa.
+**9. When does HSTS normally appear?**  
+When Spring Security sees the request as HTTPS/secure and the HSTS writer is enabled; also verify public HTTPS behavior.
 
-**10. `secure(true)` của MockMvc có thực hiện TLS không?**  
-Không. Nó chỉ mô phỏng request secure flag.
+**10. Does MockMvc's `secure(true)` perform TLS?**  
+No. It only simulates the request secure flag.
 
-**11. HSTS `max-age=0` có giống policy bắt buộc HTTPS lâu dài không?**  
-Không. Nó thường mang ý nghĩa xóa HSTS policy, nên chỉ kiểm header exists là chưa đủ.
+**11. Is HSTS `max-age=0` equivalent to a long-term HTTPS requirement?**  
+No. It usually means clearing the HSTS policy, so checking header existence alone is insufficient.
 
-**12. Một 204 có nhất thiết có JSON Content-Type không?**  
-Không. 204 không có response body, Content-Type có thể không hiện diện.
+**12. Must a 204 always include a JSON `Content-Type`?**  
+No. 204 has no response body, so `Content-Type` may be absent.
 
-**13. CSRF token có phải response header bắt buộc của mọi POST 204 không?**  
-Không. CSRF filter kiểm submitted request token; token issuance qua form/cookie/endpoint là protocol riêng.
+**13. Is a CSRF token a mandatory response header on every 204 POST?**  
+No. The CSRF filter checks submitted request tokens; token issuance via forms/cookies/endpoints is a separate protocol.
 
-**14. 302 login redirect khác 302 của controller thế nào?**  
-Nguồn tạo response khác nhau: security entry point so với MVC. Cả hai có thể cùng core security headers nhưng Location/cookies khác.
+**14. How does a 302 login redirect differ from a controller 302?**  
+The response source differs: security entry point vs. MVC. Both may share core security headers while differing in `Location`/cookies.
 
-**15. Mọi 401 có `WWW-Authenticate: Bearer` không?**  
-Không. Header challenge phụ thuộc entry point/Basic/Bearer; HttpStatusEntryPoint đơn giản không nhất thiết có.
+**15. Does every 401 carry `WWW-Authenticate: Bearer`?**  
+No. Challenge headers depend on the entry point/Basic/Bearer; a simple `HttpStatusEntryPoint` need not emit one.
 
-**16. 403 thiếu CSRF khác 403 thiếu ROLE_ADMIN?**  
-CSRF filter kiểm token, authorization kiểm quyền; cùng status không chứng minh cùng source.
+**16. Does a missing-CSRF 403 differ from a missing-`ROLE_ADMIN` 403?**  
+The CSRF filter checks tokens while authorization checks permissions; identical status does not prove identical source.
 
-**17. Nếu GET unknown path anonymous trả 302 login thay vì 404, có bất thường không?**  
-Không. Authorization có thể từ chối trước MVC handler mapping; dùng authenticated request để kiểm MVC 404.
+**17. If an anonymous GET to an unknown path returns 302 login instead of 404, is that abnormal?**  
+No. Authorization can reject before MVC handler mapping; use an authenticated request to test MVC 404.
 
-**18. Explicit `ResponseEntity.status(500)` có kiểm unhandled ERROR dispatch không?**  
-Không. Đó là response MVC được trả có chủ đích, khác exception đi tới container error pipeline.
+**18. Does an explicit `ResponseEntity.status(500)` test unhandled `ERROR` dispatches?**  
+No. That is an intentionally returned MVC response, unlike an exception routed to the container error pipeline.
 
-**19. Vì sao MockMvc có thể ném exception thay vì trả 500?**  
-Nó không luôn mô phỏng đầy đủ container error dispatch; unresolved exceptions có thể propagate ra test.
+**19. Why might MockMvc throw an exception instead of returning 500?**  
+It does not always fully simulate container error dispatches; unresolved exceptions can propagate to the test.
 
-**20. `Cache-Control: no-store` quan trọng cho response nào?**  
-User-specific data, tokens, private HTML/API và một số error responses; static public assets có thể có policy khác.
+**20. For which responses is `Cache-Control: no-store` important?**  
+User-specific data, tokens, private HTML/APIs, and certain error responses; public static assets can use different policies.
 
-**21. Referrer-Policy và Permissions-Policy có luôn có trong defaults không?**  
-Không. Chỉ expect khi app đã cấu hình rõ chúng.
+**21. Are `Referrer-Policy` and `Permissions-Policy` always included in defaults?**  
+No. Expect them only when the app explicitly configures them.
 
-**22. CORS Allow-Origin có giống CSP hay CSRF không?**  
-Không. CORS điều khiển browser cross-origin access; CSP giới hạn resource/script policy; CSRF kiểm unsafe request token theo threat model.
+**22. Is CORS `Allow-Origin` the same as CSP or CSRF?**  
+No. CORS governs cross-origin browser access; CSP restricts resource/script policies; CSRF validates unsafe request tokens per threat model.
 
-**23. Preflight OPTIONS có cần submitted CSRF token không?**  
-Thông thường không. Nó khai phương thức và tên headers dự kiến, actual POST mới gửi token value.
+**23. Does preflight OPTIONS need a submitted CSRF token?**  
+Normally no. It declares intended methods and header names; the actual POST sends the token value.
 
-**24. Một CORS 403 không có CSP có thể do đâu?**  
-CorsFilter có thể từ chối trước HeaderWriterFilter; phải xác định response owner.
+**24. Where can a CORS 403 lacking CSP come from?**  
+`CorsFilter` may reject before `HeaderWriterFilter`; identify the response owner.
 
-**25. Vì sao nhiều SecurityFilterChain cần test headers riêng?**  
-Chain khớp đầu tiên được chọn, mỗi chain có thể cấu hình headers/entry points khác nhau.
+**25. Why do multiple `SecurityFilterChain`s need separate header tests?**  
+The first matching chain is selected, and each chain can configure different headers and entry points.
 
-**26. `web.ignoring()` có làm Spring Security headers biến mất không?**  
-Nó bỏ security chain cho request, nên các header writers thuộc chain không chạy; proxy/server vẫn có thể ghi headers khác.
+**26. Does `web.ignoring()` make Spring Security headers disappear?**  
+It skips the security chain for the request, so that chain's header writers do not run; proxies/servers might still write other headers.
 
-**27. Nếu CSP trên 200 đúng nhưng browser vẫn vi phạm CSP ở trang login thì sao?**  
-Có thể trang/login/error dùng HTML/sources/nonce khác; kiểm browser document thật và CSP policy dành cho route đó.
+**27. What if CSP on 200 is right yet browsers still report CSP violations on the login page?**  
+Login/error pages may use different HTML/sources/nonces; inspect the real browser document and the CSP policy applied to that route.
 
-**28. Test nào xác minh TLS/proxy/HSTS thực tế?**  
-HTTP/HTTPS integration qua public staging ingress và browser, không chỉ MockMvc `secure(true)`.
+**28. Which tests verify real TLS/proxies/HSTS?**  
+HTTP/HTTPS integration via public staging ingress and browsers, not MockMvc `secure(true)` alone.
 
-**29. Có security headers đúng nhưng error body lộ stack trace thì đã an toàn chưa?**  
-Chưa. Phải kiểm body redaction, privacy, authentication và caching riêng.
+**29. If security headers are right yet the error body leaks a stack trace, is it safe?**  
+No. Test body redaction, privacy, authentication, and caching separately.
 
-**30. Làm sao biết một header regression test không bị giả dương?**  
-Có filters thật, selected chain đúng, test positive/negative các response owners, kiểm giá trị policy và thực hiện HTTP/browser tests khi cần.
+**30. How do you know a header regression test is not a false positive?**  
+Real filters run, the right chain is selected, positive/negative checks cover all response owners, policy values are asserted, and HTTP/browser tests supplement where needed.
 
-## 36. Ghi nhớ kiến trúc
+## 36. Architectural Takeaways
 
-- **Security headers không chỉ dành cho 200.** Phải kiểm cả 204, 302, 400, 401, 403, 404 và 500 theo từng response owner.
-- **`HeaderWriterFilter` hoạt động trong Servlet SecurityFilterChain**, nên browser success/error do chain và MVC tạo có thể chia sẻ core headers. Response từ WAF/firewall/container trước chain có thể cần policy tại tầng khác.
-- **Defaults không bao gồm mọi header.** Nosniff, frame/cache/HSTS thường là defaults, nhưng CSP/Referrer-Policy/Permissions-Policy cần cấu hình rõ tùy version và threat model.
-- **HSTS phụ thuộc HTTPS.** MockMvc `secure(true)` kiểm behavior của Spring writer, không kiểm TLS, forwarded headers hoặc browser HSTS cache. Kiểm public ingress riêng.
-- **CSP phải kiểm directive, không chỉ existence.** Kiểm `object-src`, `base-uri`, `frame-ancestors`, nonce/hash/connect-src theo UI thực; CSP trên JSON không thay test HTML/browser.
-- **X-Frame-Options và CSP frame-ancestors cần nhất quán** để hạn chế clickjacking, kể cả trang login/error.
-- **Cache-Control cần xét dữ liệu và resource type.** Private responses/error pages có thể cần no-store; static immutable assets có chiến lược caching khác.
-- **401/403 cùng có headers nhưng không cùng nguyên nhân.** Cặp CSRF thiếu/hợp lệ, USER/ADMIN đủ quyền và API authentication entry point giúp tách response owners.
-- **500 controller explicit khác unhandled exception qua ERROR dispatch.** MockMvc không tự thay real Servlet container tests, đặc biệt khi response đã commit.
-- **CORS là policy riêng.** Preflight OPTIONS không nộp CSRF token value; actual POST vẫn cần authentication/CSRF, và CORS denial có thể phát sinh trước header writer.
-- **Nhiều security chains cần test từng chain.** `permitAll()` vẫn nằm trong chain, còn `web.ignoring()` hoặc không matching chain có thể làm headers của Spring Security biến mất.
-- **Regression suite phải kiểm cả policy lẫn filter setup.** Một header hiện diện trên response không chứng minh chain thực sự chạy hoặc policy đủ chặt.
-- **Dùng HTTP/HTTPS/ingress/browser integration khi cần** xác minh TLS/HSTS, CSP enforcement, proxy-owned errors, cookies, caching, Servlet error pages và static resources.
-
-
-
-
-
-
+- **Security headers are not just for 200.** Test 204, 302, 400, 401, 403, 404, and 500 per response owner.
+- **`HeaderWriterFilter` operates inside the Servlet `SecurityFilterChain`**, so browser successes/errors from the chain and MVC can share core headers. Responses from WAFs/firewalls/containers before the chain may need policies at another layer.
+- **Defaults do not include every header.** Nosniff, frame/cache/HSTS are common defaults, whereas CSP/`Referrer-Policy`/`Permissions-Policy` require explicit configuration depending on version and threat model.
+- **HSTS depends on HTTPS.** MockMvc `secure(true)` tests Spring's writer behavior, not TLS, forwarded headers, or browser HSTS caches. Test public ingress separately.
+- **CSP must assert directives, not just existence.** Check `object-src`, `base-uri`, `frame-ancestors`, nonces/hashes/`connect-src` per real UI; CSP on JSON does not replace HTML/browser tests.
+- **`X-Frame-Options` and CSP `frame-ancestors` should align** to curb clickjacking, including on login/error pages.
+- **`Cache-Control` depends on data sensitivity and resource type.** Private responses/error pages may need `no-store`; static immutable assets use different caching strategies.
+- **401/403 carry headers too, yet for different reasons.** Missing/valid CSRF pairs, USER/ADMIN privilege tests, and API authentication entry points separate response owners.
+- **Explicit controller 500s differ from unhandled exceptions via `ERROR` dispatch.** MockMvc cannot replace real Servlet container tests, especially once responses commit.
+- **CORS is a separate policy.** Preflight OPTIONS submits no CSRF token value; actual POSTs still need authentication/CSRF, and CORS denials can occur before the header writer.
+- **Multiple security chains must be tested individually.** `permitAll()` stays in the chain, whereas `web.ignoring()` or no matching chain can cause Spring Security headers to vanish.
+- **Regression suites must test both policies and filter setup.** A header present on a response proves neither that the chain actually ran nor that the policy is strict enough.
+- **Use HTTP/HTTPS/ingress/browser integration when needed** to verify TLS/HSTS, CSP enforcement, proxy-owned errors, cookies, caching, Servlet error pages, and static resources.

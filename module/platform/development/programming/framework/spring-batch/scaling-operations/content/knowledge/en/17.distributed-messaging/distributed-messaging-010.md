@@ -1,23 +1,23 @@
-# Không gửi dữ liệu nhạy cảm trong message khi mở rộng Spring Batch
+# Never Send Sensitive Data in Messages When Scaling Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định dữ liệu nhạy cảm có thể xuất hiện trong **message body, headers, metadata, log, retry queue, DLQ và trace** của một hệ thống Spring Batch phân tán.
-- Giải thích vì sao nguyên tắc **data minimization** ưu tiên gửi **tham chiếu công việc** thay vì gửi nguyên bản ghi chứa thông tin cá nhân, token hoặc bí mật.
-- Phân biệt tác động bảo mật giữa **remote partitioning**, **remote chunking** và local partitioning; hiểu khi nào kiến trúc cần thay đổi để giảm dữ liệu qua broker.
-- Thiết kế một hợp đồng message ngắn gọn gồm định danh công việc, version và correlation, không biến opaque ID thành “mật khẩu truy cập dữ liệu”.
-- Áp dụng xác thực, phân quyền, TLS, mã hóa lưu trữ, bảo vệ secret và kiểm tra phiên bản/snapshot ở đúng ranh giới manager–worker.
-- Thiết kế retry, idempotency, DLQ, retention, audit và logging để dữ liệu không rò rỉ khi job lỗi hoặc restart.
-- Đánh giá trade-off giữa bảo mật, throughput, network, DB connection và khả năng khôi phục đối với workload Spring Batch lớn.
-- Xây dựng bộ kiểm thử bảo mật và runbook khi phát hiện message đã chứa dữ liệu nhạy cảm.
+- Identify where sensitive data can surface in **message bodies, headers, metadata, logs, retry queues, DLQs, and traces** of a distributed Spring Batch system.
+- Explain why **data minimization** favors sending **work references** rather than full records containing personal info, tokens, or secrets.
+- Distinguish security impacts between **remote partitioning**, **remote chunking**, and local partitioning; know when architecture must shift to reduce data crossing the broker.
+- Design a concise message contract holding work identity, version, and correlation without turning opaque IDs into "data access passwords."
+- Enforce authentication, authorization, TLS, encryption at rest, secret protection, and version/snapshot checks at the exact manager–worker boundary.
+- Design retries, idempotency, DLQs, retention, auditing, and logging so data never leaks when jobs fail or restart.
+- Weigh trade-offs among security, throughput, network, DB connections, and recoverability for large Spring Batch workloads.
+- Build a security test suite and incident runbook when a message is found to contain sensitive data.
 
-## 1. Bối cảnh: một message có thể được sao chép nhiều hơn bạn nghĩ
+## 1. Context: A Message Gets Copied More Times Than You Think
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, nhóm phát triển cần mở rộng Spring Batch từ một JVM sang nhiều worker trên các máy khác nhau. Một cách phổ biến là dùng middleware như RabbitMQ hoặc Kafka để gửi công việc tới worker.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, teams scale Spring Batch from one JVM to multiple workers across hosts. A common approach uses middleware like RabbitMQ or Kafka to dispatch work to workers.
 
-Giả sử manager xử lý đơn hàng và gửi message:
+Suppose the manager processes orders and sends a message:
 
 ~~~json
 {
@@ -32,7 +32,7 @@ Giả sử manager xử lý đơn hàng và gửi message:
 }
 ~~~
 
-Các giá trị chỉ là **dữ liệu giả**, nhưng cấu trúc minh họa lỗi thiết kế: thông tin cá nhân và token thanh toán được gửi cùng một message dùng cho giao việc. Dù người phát triển chỉ muốn “worker xử lý nhanh hơn”, message có thể đi qua nhiều thành phần:
+Those values are **synthetic dummy data**, yet the structure illustrates a design flaw: personal info and a payment token are packed into a work-dispatch message. Even if developers only wanted "workers to run faster," that message passes through many systems:
 
 ~~~mermaid
 flowchart LR
@@ -49,60 +49,60 @@ flowchart LR
     Q -.-> BK
 ~~~
 
-Chỉ cần một phần hệ thống bật log body để debug hoặc DLQ giữ request lỗi quá lâu, dữ liệu nhạy cảm có thể tồn tại ở nơi ban đầu không được thiết kế để bảo vệ dữ liệu khách hàng.
+It only takes one component enabling body debug logging or a DLQ retaining failed requests too long for sensitive data to sit in places never hardened for customer records.
 
-**Nguyên tắc trung tâm:** *Không gửi dữ liệu nhạy cảm qua middleware nếu công việc có thể được mô tả bằng một định danh/manifest và worker tự lấy dữ liệu từ nguồn được kiểm soát.* Nếu kiến trúc bắt buộc chuyển dữ liệu nhạy cảm, phải có đánh giá rủi ro, giới hạn trường, cơ chế mã hóa/phân quyền, lưu giữ và xóa phù hợp; không tuyên bố “TLS đã đủ”.
+**Core principle:** *Never send sensitive data across middleware when the work can be described by an identifier/manifest and workers fetch data from an authorized source.* When an architecture genuinely must transport sensitive data, enforce risk reviews, field minimization, encryption/authorization, and proper retention/deletion—never claim "TLS is enough."
 
-## 2. Dữ liệu nào được xem là nhạy cảm?
+## 2. What Data Counts as Sensitive?
 
-Tùy miền nghiệp vụ, dữ liệu nhạy cảm có thể bao gồm cả bí mật kỹ thuật lẫn dữ liệu của người dùng:
+Depending on the domain, sensitive data spans both technical secrets and user data:
 
-| Nhóm | Ví dụ | Rủi ro khi đưa vào broker |
+| Category | Examples | Risk If Placed in Broker |
 | --- | --- | --- |
-| **Secrets/credentials** | DB password, API key, OAuth access/refresh token, private key, bearer token | Chiếm quyền truy cập hệ khác; rủi ro rất cao |
-| **Thông tin nhận dạng cá nhân** | Họ tên, email, điện thoại, địa chỉ, số giấy tờ | Tiết lộ danh tính, vi phạm nghĩa vụ bảo vệ dữ liệu |
-| **Dữ liệu tài chính** | Số tài khoản, token thanh toán, thông tin giao dịch chi tiết | Gian lận, lộ giao dịch, rủi ro tuân thủ |
-| **Dữ liệu sức khỏe hoặc nhạy cảm theo miền** | Kết quả xét nghiệm, hồ sơ chăm sóc | Rò rỉ thông tin có tác động lớn tới cá nhân |
-| **Dữ liệu nội bộ quan trọng** | Công thức định giá, dữ liệu chiến lược, khóa phân vùng nhạy cảm | Rò rỉ bí mật kinh doanh |
-| **Định danh liên kết được** | Customer ID, tenant ID, order ID, object key chứa tên khách hàng | Vẫn có thể liên kết tới cá nhân hoặc tiết lộ cấu trúc hệ thống |
-| **Metadata vận hành** | Hostname, stack trace, DB URL, đường dẫn file, trace attributes | Lộ cấu trúc hạ tầng hoặc dữ liệu từ exception |
+| **Secrets/credentials** | DB passwords, API keys, OAuth access/refresh tokens, private keys, bearer tokens | Account/system compromise; critical severity |
+| **Personally identifiable info** | Full names, emails, phones, addresses, national ID numbers | Identity exposure, data protection violations |
+| **Financial data** | Account numbers, payment tokens, detailed transaction records | Fraud, transaction leakage, compliance risk |
+| **Health or domain-sensitive data** | Lab results, care records | High-impact personal harm on leakage |
+| **Sensitive internal data** | Pricing formulas, strategic datasets, sensitive partition keys | Trade secret leakage |
+| **Linkable identifiers** | Customer IDs, tenant IDs, order IDs, object keys containing customer names | Can still link back to individuals or leak system structure |
+| **Operational metadata** | Hostnames, stack traces, DB URLs, file paths, trace attributes | Exposes infrastructure layout or data inside exceptions |
 
-Dữ liệu được gọi là **pseudonymized** hoặc được thay bằng ID không có nghĩa đã được ẩn danh. Một `customerId` có thể được tra ngược thành khách hàng trong một hệ thống khác; một `orderId` có thể tiết lộ quan hệ nghiệp vụ khi được liên kết với log.
+Data labeled **pseudonymized** or replaced with an ID is not automatically anonymous. A `customerId` can be reversed to a customer in another system; an `orderId` can reveal business relationships when joined with logs.
 
-Đặc biệt tránh đưa **credential** vào message dưới mọi hình thức. “Mã hóa password rồi gửi cho worker” thường là sai hướng: worker nên nhận quyền qua **workload identity và secret manager** của chính nó, thay vì nhận credential từ từng request.
+Above all, keep **credentials** out of messages in any form. "Encrypting the password and sending it to the worker" is usually the wrong pattern: workers should obtain access through their own **workload identity and secret manager**, not per-request credentials.
 
-### Nhạy cảm phụ thuộc ngữ cảnh
+### Context-Dependent Sensitivity
 
-Một chuỗi `orders/2026-11-25/shard-0002` có thể ít nhạy cảm hơn danh sách khách hàng thật, nhưng vẫn tiết lộ ngày chạy và cấu trúc dữ liệu. Một tham chiếu chứa tên tenant hoặc email trong path lại là thông tin nhận dạng. Vì vậy khi đánh giá message cần xét **khả năng liên kết, phạm vi người có quyền đọc và thời gian lưu**, không chỉ kiểm tra tên trường `password`.
+A string like `orders/2026-11-25/shard-0002` may be less sensitive than a raw customer list, yet still reveals run dates and data layout. A reference embedding a tenant name or email in a path becomes identifying info. When assessing messages, evaluate **linkability, who has read access, and retention duration**, not merely whether a field is named `password`.
 
-## 3. Đường đi của dữ liệu và mô hình đe dọa
+## 3. Data Flow and Threat Model
 
-Trước khi chọn JSON/Avro/Protobuf hay bật TLS, cần lập bản đồ **nơi dữ liệu đi qua và tồn tại**:
+Before choosing JSON/Avro/Protobuf or enabling TLS, map **everywhere data travels and rests**:
 
-| Ranh giới | Ai có thể thấy dữ liệu? | Kiểm soát cần có |
+| Boundary | Who Can Observe Data? | Controls Required |
 | --- | --- | --- |
-| Manager heap → serializer | Code, debug agent, heap dump | Data minimization, hạn chế dump, không log payload |
-| Publisher → broker | Network path, endpoint của broker | TLS, certificate verification, authn |
-| Broker queue/log/disk | Admin broker, storage/backup operator, service principal | ACL, encryption at rest, retention, audit |
-| Broker → worker | Consumer theo subscription/queue binding | Consumer ACL, mTLS/SASL khi phù hợp, topic/queue isolation |
-| Worker deserialize → DB/API | Process worker và dependency | Authz theo principal/tenant, input validation, least privilege |
-| Retry/DLQ/replay | Vận hành và công cụ điều tra | Masking, bảo vệ quyền, hạn chế lưu lâu, kiểm soát replay |
-| Logs, metrics, traces, alerts | Observability stack và bên nhận thông báo | Không đưa raw payload, secrets hoặc PII vào label/span |
-| Backup/snapshot/export | Backup operator, object storage, môi trường test | Mã hóa, phân quyền, thời hạn lưu và xóa |
+| Manager heap → serializer | App code, debug agents, heap dumps | Data minimization, restrict dumps, never log payloads |
+| Publisher → broker | Network path, broker endpoints | TLS, certificate verification, authentication |
+| Broker queue/log/disk | Broker admins, storage/backup operators, service principals | ACLs, encryption at rest, retention, audits |
+| Broker → worker | Consumers per subscription/queue binding | Consumer ACLs, mTLS/SASL as appropriate, topic/queue isolation |
+| Worker deserialize → DB/API | Worker process and dependencies | Principal/tenant authZ, input validation, least privilege |
+| Retry/DLQ/replay | Operators and diagnostic tools | Masking, access controls, short retention, controlled replay |
+| Logs, metrics, traces, alerts | Observability stack and notification targets | Keep raw payloads, secrets, and PII out of labels/spans |
+| Backups/snapshots/exports | Backup operators, object storage, test environments | Encryption, access controls, retention limits, deletion |
 
-**Threat model thực tế** cần xét các trường hợp: consumer cấu hình nhầm subscription, account service bị lộ, broker admin có quyền quá rộng, message lỗi bị dump ra ticket, DLQ được copy sang staging, backup tồn tại quá lâu, worker bị replay request cũ và object storage path không còn trỏ snapshot ban đầu.
+A **realistic threat model** must consider misconfigured consumer subscriptions, compromised service accounts, overly broad broker admin permissions, failed messages pasted into support tickets, DLQs copied to staging, long-lived backups, replayed stale requests, and object storage paths no longer pointing to the original snapshot.
 
-### Một câu hỏi thiết kế bắt buộc
+### One Mandatory Design Question
 
-Nếu **đội vận hành broker** có thể xem trực tiếp payload, họ có cần quyền nhìn thấy tên khách hàng, token thanh toán hoặc hồ sơ nhạy cảm để phục vụ công việc không?
+If **broker operations staff** can inspect payloads directly, do they need to see customer names, payment tokens, or sensitive records to do their job?
 
-- Nếu **không**, ưu tiên không đưa những field đó vào broker.
-- Nếu **bắt buộc**, cần biện pháp kỹ thuật ngăn người không được phép xem nội dung, đồng thời xác định rõ ai giữ khóa giải mã và lúc nào giải mã xảy ra.
-- Nếu chỉ cần biết **đã xử lý tới partition nào**, một `workRef` hoặc `stepExecutionId` đủ thông tin điều phối và giảm đáng kể bề mặt lộ dữ liệu.
+- If **no**, keep those fields out of the broker altogether.
+- If **unavoidable**, enforce technical controls blocking unauthorized inspection, defining who holds decryption keys and when decryption occurs.
+- If they only need to know **which partition ran**, a `workRef` or `stepExecutionId` suffices for orchestration and drastically shrinks exposure.
 
-## 4. Data minimization: gửi “công việc cần làm”, không gửi dữ liệu gốc
+## 4. Data Minimization: Send "Work to Do," Not Source Data
 
-Thay vì gửi toàn bộ đơn hàng, manager gửi **reference** để worker tra dữ liệu từ một nguồn được phân quyền:
+Instead of shipping full orders, the manager sends a **reference** so workers fetch data from an authorized source:
 
 ~~~json
 {
@@ -114,59 +114,59 @@ Thay vì gửi toàn bộ đơn hàng, manager gửi **reference** để worker 
 }
 ~~~
 
-Đây là **contract minh họa do ứng dụng tự định nghĩa**, **không phải wire format mặc định** của `StepExecutionRequest` trong Spring Batch Integration.
+This is an **illustrative application-defined contract**, **not the default wire format** of `StepExecutionRequest` in Spring Batch Integration.
 
-Một message tối giản có thể chứa:
+A minimal message may include:
 
-- **`messageType`**: để handler hiểu loại công việc.
-- **`schemaVersion`**: để kiểm soát decoder và rolling upgrade.
-- **`workRef`**: ID opaque trỏ tới assignment/manifest trong nguồn lưu bền vững.
-- **`operationKey`**: khóa logic cho dedup/correlation của **cùng công việc**, không dùng như mật khẩu truy cập.
-- **`stepExecutionId`**: định danh kỹ thuật nếu protocol thực sự cần.
+- **`messageType`**: lets handlers route the work type.
+- **`schemaVersion`**: governs decoders and rolling upgrades.
+- **`workRef`**: opaque ID pointing to an assignment/manifest in durable storage.
+- **`operationKey`**: logical key for dedup/correlation of **the same work**, never used as an access password.
+- **`stepExecutionId`**: technical identifier when required by the protocol.
 
-Nó **không** mang tên khách hàng, địa chỉ, payment token, connection string, DB password, tài liệu PDF hoặc blob dữ liệu lớn.
+It carries **no** customer names, addresses, payment tokens, connection strings, DB passwords, PDFs, or large binary blobs.
 
-### Nhưng “reference” có thật sự an toàn?
+### Is a "Reference" Automatically Safe?
 
-**Không tự động.** Nếu bất kỳ worker nào biết `workRef` cũng đọc được mọi hồ sơ, reference trở thành **bearer capability** và hệ thống có nguy cơ IDOR/broken object-level authorization.
+**Not automatically.** If any worker possessing `workRef` can read every record, the reference becomes a **bearer capability** exposing the system to IDOR / broken object-level authorization.
 
-Một thiết kế đúng cần:
+A sound design requires:
 
-1. ID opaque không dễ đoán **để giảm lộ thông tin**, nhưng **không xem tính ngẫu nhiên là cơ chế phân quyền**.
-2. Worker được xác thực bằng **service identity độc lập với message**.
-3. Nguồn dữ liệu kiểm tra quyền đọc `workRef` với principal, tenant/scope và trạng thái assignment.
-4. `workRef` thuộc snapshot/manifest đã chốt và còn hiệu lực khi restart theo policy.
-5. Trả về đúng dữ liệu mà worker có quyền; không tự chấp nhận một `customerId`/`path` gửi trong message để mở quyền.
-6. Ghi audit truy cập ở mức đủ để điều tra, nhưng không log nội dung nhạy cảm.
+1. Unpredictable opaque IDs **to reduce info leakage**, while **never treating randomness as authorization**.
+2. Workers authenticated via **a service identity independent of the message**.
+3. The data source verifying authorization to read `workRef` against principal, tenant/scope, and assignment state.
+4. `workRef` belonging to a pinned snapshot/manifest still valid for restarts per policy.
+5. Returning only records the worker is authorized for—never letting a `customerId`/`path` inside a message widen access.
+6. Access audit logs detailed enough for investigations without logging sensitive contents.
 
-Một **opaque ID không có quyền tự thân** nếu server luôn kiểm tra authorization. Nếu hệ thống dùng URL ký hoặc token mang quyền truy cập, token đó là **credential** cần có TTL ngắn, scope hạn chế và chính sách xử lý riêng; không thể gọi nó là “an toàn vì chỉ là một URL”.
+An **opaque ID grants zero implicit authority** when the server always checks authorization. If the system uses signed URLs or capability tokens, that token is a **credential** requiring short TTL, tight scoping, and dedicated handling—never call it "safe because it's just a URL."
 
-## 5. Remote partitioning và remote chunking khác nhau về bảo mật payload
+## 5. Remote Partitioning vs. Remote Chunking: Payload Security Differences
 
-| Mô hình Spring Batch | Ai đọc item từ nguồn? | Message điển hình | Khả năng giảm PII trong broker |
+| Spring Batch Model | Who Reads Items from Source? | Typical Message | Ability to Keep PII Out of Broker |
 | --- | --- | --- | --- |
-| Local partitioning | Worker thread cùng JVM | Không cần broker để giao partition | Tránh network broker cho assignment |
-| **Remote partitioning** | Worker JVM của từng partition | StepExecution ID hoặc assignment range/ref | **Thường dễ hơn**: gửi metadata, worker tự đọc từ nguồn |
-| **Remote chunking** | Manager đọc, gửi chunk item | Payload chứa item và reply | Khó hơn nếu item chứa PII; cần thay thiết kế hoặc bảo vệ payload |
-| Tự xây giao thức reference-based | Worker tra object/manifest sau khi nhận ID | Work reference rất nhỏ | Có thể giảm lộ payload, nhưng cần tự quản lý auth/restart |
+| Local partitioning | Worker threads in same JVM | No broker needed for assignments | Avoids broker transit for assignments |
+| **Remote partitioning** | Worker JVM per partition | `StepExecution` ID or assignment range/ref | **Usually easier**: sends metadata, worker reads from source |
+| **Remote chunking** | Manager reads, sends item chunks | Payloads carry items and replies | Harder when items hold PII; requires redesign or payload protection |
+| Custom reference-based protocol | Worker resolves object/manifest by ID | Tiny work reference | Shrinks payload exposure, yet requires self-managed auth/restarts |
 
-### Remote partitioning: ưu thế khi muốn không truyền payload nhạy cảm
+### Remote Partitioning: Advantage When Keeping Sensitive Payloads Off the Broker
 
 ~~~mermaid
 flowchart LR
     P["Manager / Partitioner"] --> Q["Broker: stepExecutionId / workRef"]
     Q --> W1["Worker A"]
     Q --> W2["Worker B"]
-    W1 --> A["Manifest / source API có authZ"]
+    W1 --> A["Manifest / source API with authZ"]
     W2 --> A
-    A --> DB["Nguồn dữ liệu nhạy cảm"]
-    W1 --> O["DB đích"]
+    A --> DB["Sensitive data source"]
+    W1 --> O["Target DB"]
     W2 --> O
 ~~~
 
-Manager giao miền dữ liệu và worker **tự đọc nguồn**. Các thông điệp giao việc có thể chỉ chứa ID/biên đã được xử lý phù hợp; dữ liệu nhạy cảm không cần đi qua broker request. Tuy nhiên, worker nào được giao miền nào phải được kiểm chứng bằng `StepExecutionContext` và quyền nguồn; nếu mọi worker dùng cùng một service credential có quyền đọc toàn bộ tenant, **đường ranh giới bảo mật vẫn rộng**.
+The manager assigns data slices and workers **read the source themselves**. Dispatch messages can contain only sanitized IDs/bounds; sensitive data never crosses the request broker. Still, enforce which worker may read which slice via `StepExecutionContext` and source permissions; if every worker shares one broad service credential reading all tenants, **the security boundary stays wide open**.
 
-### Remote chunking: item thực sự đi qua middleware
+### Remote Chunking: Items Actually Traverse Middleware
 
 ~~~mermaid
 flowchart LR
@@ -176,20 +176,20 @@ flowchart LR
     R --> M
 ~~~
 
-Nếu `ItemReader` của manager trả về `CustomerRecord` chứa tên, số giấy tờ, email hoặc token và gửi cả object, **payload nhạy cảm đã đi qua broker**. Không thể “chữa” chỉ bằng việc xóa field ở reply.
+If the manager's `ItemReader` returns a `CustomerRecord` containing names, ID numbers, emails, or tokens and dispatches the whole object, **sensitive payloads have crossed the broker**. You cannot "fix" that merely by omitting fields on the reply.
 
-Các lựa chọn:
+Options:
 
-1. **Giảm dữ liệu tại nguồn:** worker chỉ cần `orderId`, loại bỏ các field không dùng trước khi serialize. Đoạn minimization phải được test, không truyền raw entity và trông chờ converter tự lọc.
-2. **Thiết kế lại thành reference:** nếu worker có thể tra nguồn theo ID, cân nhắc **remote partitioning** hoặc giao thức reference-based; khi thay đổi, phải thiết kế lại ownership của reader, checkpoint và transaction.
-3. **Chấp nhận payload nhạy cảm có kiểm soát khi bất khả kháng:** giới hạn field, dùng TLS, ACL, encryption at rest và khi cần **application-level payload encryption**, kiểm soát thời gian lưu, log và DLQ.
-4. **Xem xét xử lý cục bộ:** nếu môi trường không cho phép dữ liệu rời vùng an toàn, local partitioning/multi-threaded processing có thể phù hợp hơn scale-out qua broker.
+1. **Minimize at the source:** if workers only need `orderId`, strip unused fields before serialization. Test minimization explicitly rather than passing raw entities and hoping converters filter them.
+2. **Redesign around references:** if workers can query the source by ID, consider **remote partitioning** or a reference-based protocol; redesign reader ownership, checkpoints, and transactions accordingly.
+3. **Controlled sensitive payloads when unavoidable:** restrict fields, enforce TLS, ACLs, encryption at rest, and when needed **application-level payload encryption**, governing retention, logs, and DLQs.
+4. **Consider local processing:** if policy forbids data leaving a secure enclave, local partitioning or multi-threaded steps may beat scaling across a broker.
 
-Remote chunking có thể có throughput cao nếu worker xử lý CPU/IO nặng, nhưng thay đổi mô hình chỉ để “né message chứa PII” cần đánh giá khả năng chia nguồn và chi phí truy vấn từ nhiều worker.
+Remote chunking can deliver high throughput for CPU/IO-heavy worker logic, yet switching models solely to "keep PII out of messages" requires evaluating source splitting and multi-worker query overhead.
 
-## 6. Thiết kế reference architecture có phân quyền
+## 6. Designing an Authorized Reference Architecture
 
-Một kiến trúc tham chiếu:
+A reference architecture:
 
 ~~~mermaid
 sequenceDiagram
@@ -198,25 +198,25 @@ sequenceDiagram
     participant W as Worker
     participant A as Manifest API / DB
     participant D as Business DB
-    M->>A: Tạo assignment trong snapshot bất biến
+    M->>A: Create assignment in immutable snapshot
     A-->>M: workRef (opaque UUID)
-    M->>Q: Publish workRef + operationKey (không có PII)
+    M->>Q: Publish workRef + operationKey (no PII)
     Q->>W: Deliver workRef
     W->>A: Resolve(workRef, worker principal)
-    A->>A: Kiểm tra authZ/scope/version/expiry
-    A-->>W: Source locator và metadata hợp lệ
-    W->>D: Đọc nguồn, process/write có transaction
-    W-->>M: Result ID / status không có dữ liệu nhạy cảm
+    A->>A: Check authZ/scope/version/expiry
+    A-->>W: Valid source locator and metadata
+    W->>D: Read source, process/write in transaction
+    W-->>M: Result ID / status without sensitive data
 ~~~
 
-**Bốn ranh giới bảo vệ**:
+**Four protection boundaries:**
 
-- **Manager → broker:** payload chỉ chứa metadata nhỏ được phép public cho phạm vi consumer.
-- **Broker → worker:** worker chỉ nhận định danh, không nhận secrets từ request.
-- **Worker → source:** nguồn kiểm tra quyền của worker theo `workRef` và tenant/assignment, không chỉ kiểm tra rằng key tồn tại.
-- **Worker → destination:** write có transaction, business-key idempotency và phạm vi được phép, không mở quyền ghi mọi tenant.
+- **Manager → broker:** payloads hold only minimal metadata safe for the consumer audience.
+- **Broker → worker:** workers receive identifiers only, zero secrets from requests.
+- **Worker → source:** source checks worker authorization against `workRef` and tenant/assignment, not merely key existence.
+- **Worker → destination:** writes run inside transactions with business-key idempotency and scoped permissions, never granting global cross-tenant write access.
 
-### Ví dụ schema manifest PostgreSQL
+### Example PostgreSQL Manifest Schema
 
 ~~~sql
 CREATE TABLE batch_work_manifest (
@@ -234,9 +234,9 @@ CREATE INDEX idx_work_manifest_principal
     ON batch_work_manifest(allowed_principal, snapshot_id, status);
 ~~~
 
-Bảng là ví dụ hợp đồng **assignment**, không thay thế metadata `JobRepository`. `source_resource` có thể là một location nhạy cảm nên **chỉ lưu trong DB được bảo vệ**, không tự động copy nó vào message/log. `source_version`/checksum bảo đảm nội dung không đổi khi restart.
+This table models an **assignment contract**, not replacing `JobRepository` metadata. `source_resource` may be a sensitive location, so **keep it inside the protected DB** rather than copying it into messages or logs. `source_version`/checksums guarantee contents stay immutable across restarts.
 
-Một truy vấn resolve có kiểm tra scope:
+A scoped resolution query:
 
 ~~~sql
 SELECT snapshot_id, source_resource, source_version, tenant_id
@@ -247,13 +247,13 @@ WHERE work_ref = :workRef
   AND expires_at > CURRENT_TIMESTAMP;
 ~~~
 
-`:authenticatedPrincipal` phải lấy từ **identity đã xác thực của worker**, không lấy một field `workerName` do chính message cung cấp. Trong môi trường đa tenant/role phức tạp, bảng ACL/row-level security hoặc policy service cần phản ánh quyền thực tế.
+`:authenticatedPrincipal` must come from **the worker's authenticated identity**, never from a `workerName` field inside the message. In complex multi-tenant/RBAC environments, ACL tables, row-level security, or a policy service must reflect true permissions.
 
-**Giới hạn của expiry:** một assignment hết TTL trong lúc job cần restart có thể không khôi phục được. TTL phải đi cùng chính sách lưu giữ snapshot, refresh assignment có audit và lifecycle `JobInstance`; không tự tăng TTL vô hạn vì “batch có thể chạy lâu”.
+**Limits of expiry:** an assignment whose TTL expires while a job needs restarting may fail recovery. Pair TTLs with snapshot retention, audited assignment renewal, and `JobInstance` lifecycle rules rather than setting infinite TTLs "just in case batch runs long."
 
-## 7. Java 17: message DTO tối giản và validate trước khi publish
+## 7. Java 17: Minimal Message DTO Validated Before Publishing
 
-Ví dụ sau chỉ dùng Java 17 cho validation, không chứa tên/địa chỉ/token. Message này là **hợp đồng do ứng dụng định nghĩa**, không được giả định là JSON gốc của Spring Batch Integration.
+The example below uses Java 17 for validation, containing no names, addresses, or tokens. This message is an **application-defined contract**, not native Spring Batch Integration JSON.
 
 ~~~java
 import java.util.Objects;
@@ -295,9 +295,9 @@ public record SafeWorkRequest(
 }
 ~~~
 
-`workRef` được tạo và lưu khi **assignment** được chốt, không tạo mới tùy ý mỗi khi broker redeliver. `operationId` đại diện cho một **operation logic đã persist**, không phải UUID mới ở mỗi lần retry. `stepExecutionId` dùng để liên hệ metadata Batch nếu framework/protocol cần.
+`workRef` is created and persisted when the **assignment** is finalized—never regenerated arbitrarily on broker redeliveries. `operationId` represents a **persisted logical operation**, not a fresh UUID on every retry. `stepExecutionId` ties into Batch metadata when needed by the framework/protocol.
 
-Ví dụ serialize message bằng Jackson, không thêm business payload:
+Example serializing the message with Jackson without adding business payloads:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -311,7 +311,7 @@ public final class SafeWorkMessageCodec {
         Objects.requireNonNull(request, "request");
         byte[] bytes = JSON.writeValueAsBytes(request);
 
-        // Ngưỡng minh họa, phải đo và chọn theo middleware thực tế.
+        // Illustrative cap; measure and tune for your actual middleware.
         if (bytes.length > 4096) {
             throw new IllegalArgumentException(
                     "Unexpectedly large work message");
@@ -330,14 +330,14 @@ public final class SafeWorkMessageCodec {
 }
 ~~~
 
-Snippet thứ hai dùng record `SafeWorkRequest` ở snippet thứ nhất. Trong hệ thống thật, consumer còn cần xác thực nguồn message và **authorization** của `workRef` khi resolve; validation ở DTO không thể thay cho chúng. Nếu xây producer/consumer bằng Spring Integration, converter tương ứng phải dùng đúng version/codec và xử lý malformed message không lặp retry vô hạn.
+The second snippet uses `SafeWorkRequest` from the first. In real systems, consumers must still authenticate the message source and check **authorization** of `workRef` during resolution; DTO validation cannot replace those. When wiring producers/consumers via Spring Integration, ensure converters match the version/codec and route malformed messages without endless retries.
 
-**Quan trọng:** chỉ cần ghi `System.out.println(request)` là đã lộ toàn bộ field của record. Dù request minh họa không chứa PII, vẫn nên dùng log có whitelist trường; đừng mặc định rằng mọi `toString()` của DTO tương lai đều an toàn.
+**Important:** even `System.out.println(request)` prints every field of a record. Even though this illustrative request holds no PII, enforce allowlisted logging rather than assuming future DTO `toString()` outputs stay safe.
 
-### Những điều tuyệt đối không đưa vào DTO
+### Things That Must Never Enter a DTO
 
 ~~~java
-// Anti-pattern mang tính minh họa; không sử dụng trong ứng dụng.
+// Illustrative anti-pattern; never use in an application.
 record UnsafeWorkRequest(
         UUID workRef,
         String dbPassword,
@@ -346,19 +346,19 @@ record UnsafeWorkRequest(
         byte[] fullDocumentBytes) {}
 ~~~
 
-Không gửi `dbPassword` hoặc `paymentToken` trong message ngay cả khi chúng được mã hóa sơ sài bằng Base64. **Base64 là encoding, không phải encryption.**
+Never ship `dbPassword` or `paymentToken` inside messages even when lightly obscured with Base64. **Base64 is encoding, not encryption.**
 
-## 8. Worker phải tự xác thực và kiểm tra quyền đọc dữ liệu
+## 8. Workers Must Authenticate and Authorize Data Reads
 
-Một worker không thể mặc định rằng mọi `workRef` từ một queue “nội bộ” đều được phép đọc. Queue/topic có thể bị publish nhầm, account khác có thể bị cấp quyền thừa, hoặc replay một message cũ trong sai môi trường.
+A worker must never assume every `workRef` from an "internal" queue is authorized. Queues/topics can suffer mis-publishes, over-privileged accounts, or old messages replayed into the wrong environment.
 
-Thiết kế worker nên tách ba bước:
+Worker design should separate three steps:
 
-1. **Authenticate**: xác định danh tính process thông qua workload identity, mTLS hoặc service principal được tin cậy.
-2. **Authorize**: xác minh principal được phép xử lý `workRef`, tenant/snapshot và resource tương ứng.
-3. **Execute**: resolve nguồn, validate version/checksum, mở transaction và thực hiện business logic.
+1. **Authenticate**: establish process identity via workload identity, mTLS, or trusted service principal.
+2. **Authorize**: confirm the principal may process `workRef`, its tenant/snapshot, and the target resource.
+3. **Execute**: resolve the source, verify version/checksum, open a transaction, and run business logic.
 
-Một phác họa contract ứng dụng:
+An application contract sketch:
 
 ~~~java
 import java.util.UUID;
@@ -395,23 +395,23 @@ final class WorkerDispatcher {
 }
 ~~~
 
-`authenticatedPrincipal` phải đến từ tầng bảo mật/runtime, **không được nhận trực tiếp từ JSON payload**. Implementation của `AssignmentResolver` phải kiểm tra theo DB/ACL/RLS tương ứng như truy vấn ở mục 6.
+`authenticatedPrincipal` must come from the security/runtime layer, **never directly from the JSON payload**. `AssignmentResolver` implementations must enforce DB/ACL/RLS checks like the query in Section 6.
 
-Nếu `sourceResource` là object key hoặc URL, resolver còn phải kiểm tra đúng bucket/host/prefix cho phép và object version, tránh path traversal và SSRF. Worker chỉ nên được cấp quyền đọc nhóm nguồn của nó; **mã định danh khó đoán không thay thế kiểm tra quyền**.
+If `sourceResource` is an object key or URL, the resolver must also verify allowed buckets/hosts/prefixes and object versions to stop path traversal and SSRF. Grant workers read permissions scoped strictly to their slice; **unpredictable identifiers never replace authorization checks**.
 
-## 9. Khi sử dụng Spring Batch StepExecutionContext
+## 9. When Using Spring Batch `StepExecutionContext`
 
-Trong remote partitioning, manager có thể đặt input key/range vào `StepExecutionContext` để worker bind bằng `@StepScope`. Điều này tiện cho restart nhưng cần phân loại thông tin lưu trong context:
+In remote partitioning, the manager can put input keys/ranges in `StepExecutionContext` for `@StepScope` binding on workers. This aids restarts, yet context entries must be classified carefully:
 
-| Nên đưa vào context | Cần cân nhắc hoặc tránh |
+| Safe to Put in Context | Avoid or Scrutinize |
 | --- | --- |
-| `workRef`, `inputKey` logic không chứa PII, range ID đã được đánh giá | `accessToken`, `dbPassword`, signed URL có quyền rộng |
-| `snapshotId`/`manifestVersion` | Họ tên khách hàng, email, địa chỉ |
-| Checkpoint nhỏ của `ItemStream` | List hàng triệu bản ghi hoặc blob tài liệu |
-| Số thứ tự file/offset hoặc version | Object `Connection`, HTTP client, Spring bean |
-| Correlation ID có semantics rõ | Raw exception stack chứa SQL parameter nhạy cảm |
+| `workRef`, PII-free logical `inputKey`, vetted ID ranges | `accessToken`, `dbPassword`, broad signed URLs |
+| `snapshotId`/`manifestVersion` | Customer names, emails, addresses |
+| Small `ItemStream` checkpoints | Lists of millions of records or document blobs |
+| File indices/offsets or versions | `Connection` objects, HTTP clients, Spring beans |
+| Well-defined correlation IDs | Raw exception stacks carrying sensitive SQL parameters |
 
-Ví dụ worker đọc `workRef` từ context:
+Example worker reading `workRef` from context:
 
 ~~~java
 @Bean
@@ -430,54 +430,54 @@ MyPartitionReader partitionReader(
             resolver.resolveAuthorized(
                     workRef, identity.authenticatedPrincipal());
 
-    // MyPartitionReader là component ứng dụng minh họa.
+    // MyPartitionReader is an illustrative application component.
     return new MyPartitionReader(assignment);
 }
 ~~~
 
-Đây là **snippet kết nối ý tưởng**, giả định `MyPartitionReader`/`WorkerIdentity` do ứng dụng định nghĩa, không phải class có sẵn trong Spring Batch. Một bean reader thực tế phải implement `ItemReader`/`ItemStream` phù hợp để checkpoint. Cần thêm các import Spring/UUID theo dự án.
+This is a **conceptual wiring snippet** assuming application-defined `MyPartitionReader`/`WorkerIdentity`, not built-in Spring Batch classes. Real reader beans must implement `ItemReader`/`ItemStream` properly for checkpointing. Add project-appropriate Spring/UUID imports.
 
-**Lưu ý:** `ExecutionContext` được serialize và lưu bền vững ở `JobRepository`, nên không có lý do an toàn để đặt secret tại đây rồi cho rằng nó “không qua broker”. Metadata DB, backup, JobExplorer và các công cụ vận hành cũng phải được bảo vệ.
+**Note:** `ExecutionContext` is serialized and durably persisted in `JobRepository`, so putting secrets there under the excuse "it doesn't cross the broker" is still unsafe. Metadata DBs, backups, `JobExplorer`, and ops tools must also be protected.
 
-## 10. TLS, mã hóa lưu trữ và mã hóa payload: ba lớp khác nhau
+## 10. TLS, Encryption at Rest, and Payload Encryption: Three Different Layers
 
-| Kiểm soát | Bảo vệ điều gì? | Không giải quyết điều gì? |
+| Control | What It Protects | What It Does Not Solve |
 | --- | --- | --- |
-| **TLS** giữa client và broker | Nghe lén/sửa đổi dữ liệu khi truyền trên kết nối được bảo vệ | Broker vẫn có thể thấy payload sau khi nhận |
-| **Encryption at rest** của broker/storage/backup | Dữ liệu nằm trên đĩa và thiết bị lưu trữ | Tài khoản broker có quyền đọc message hợp lệ vẫn có thể thấy plaintext |
-| **Application-level authenticated encryption** | Payload được mã hóa trước khi publish, giải mã chỉ ở worker được cấp khóa | Không ngăn worker hợp lệ log plaintext; không sửa ACL hoặc idempotency |
-| **Tokenization/reference-only** | Tránh đưa giá trị thật vào message | Token/ID vẫn có thể liên kết hoặc trở thành capability nếu không kiểm tra quyền |
-| **Broker ACL/authorization** | Ai publish/subscribe/replay trên queue/topic | Không xóa dữ liệu đã rò rỉ sang log/backup |
-| **Data retention/deletion** | Giới hạn thời gian message tồn tại | Không bảo vệ message khi còn được phép truy cập |
+| **TLS** between client and broker | Eavesdropping/tampering in transit on protected links | Broker still sees plaintext once received |
+| **Encryption at rest** on broker/storage/backups | Data sitting on disks and storage media | Authorized broker accounts reading messages still see plaintext |
+| **Application-level authenticated encryption** | Payload encrypted before publish, decrypted only by authorized key-holding workers | Does not stop authorized workers from logging plaintext; does not fix ACLs or idempotency |
+| **Tokenization/reference-only** | Keeps real values out of messages | Tokens/IDs can still link or turn into bearer capabilities without authZ |
+| **Broker ACLs/authorization** | Who may publish/subscribe/replay on queues/topics | Does not scrub data already leaked to logs/backups |
+| **Data retention/deletion** | Limits how long messages persist | Does not protect messages while still accessible |
 
-Khi payload nhạy cảm **không thể loại bỏ**, cần cân nhắc mã hóa ở ứng dụng bằng thuật toán AEAD được thư viện đáng tin cậy hỗ trợ (ví dụ AES-GCM) với **nonce không tái sử dụng cho cùng key**, quản lý key bằng KMS/vault và luân chuyển khóa có version. Không tự xây thuật toán mã hóa hoặc dùng Base64/XOR như “bảo mật”.
+When sensitive payloads **cannot be eliminated**, consider application-layer encryption using a trusted library's AEAD algorithm (such as AES-GCM) with **never-reused nonces per key**, KMS/vault key management, and versioned key rotation. Never invent custom cryptography or treat Base64/XOR as "security."
 
-Một thiết kế envelope encryption thường gồm:
+An envelope encryption flow typically includes:
 
 ~~~text
 Producer:
-  - Lấy data key từ KMS/secret infrastructure theo policy
-  - AEAD-encrypt payload nhỏ đã giảm field, gắn context phù hợp
-  - Publish ciphertext + key identifier + metadata không nhạy cảm
+  - Fetch data key from KMS/secret infrastructure per policy
+  - AEAD-encrypt minimized payload with appropriate context/AAD
+  - Publish ciphertext + key identifier + non-sensitive metadata
 
 Broker:
-  - Chỉ lưu/vận chuyển ciphertext
-  - Vẫn cần TLS, ACL, retention và bảo vệ metadata
+  - Stores/transports ciphertext only
+  - Still requires TLS, ACLs, retention, and metadata protection
 
 Worker:
-  - Xác thực service identity
-  - Kiểm tra quyền lấy/decrypt key
-  - Xác thực AEAD tag, reject payload bị sửa
-  - Giải mã trong phạm vi xử lý tối thiểu, không log plaintext
+  - Authenticate service identity
+  - Verify permission to fetch/decrypt key
+  - Verify AEAD tag; reject tampered payloads
+  - Decrypt inside minimal processing scope; never log plaintext
 ~~~
 
-Chính sách lưu khóa phải đủ cho **retry, DLQ replay và restart**. Xóa khóa quá sớm có thể làm message lịch sử không giải mã được; giữ khóa vô hạn lại tăng rủi ro. Bảo vệ và xóa dữ liệu cần cân đối theo thời hạn nghiệp vụ và chính sách áp dụng.
+Key retention policies must cover **retries, DLQ replays, and restarts**. Deleting keys too early renders historical messages undecryptable; keeping keys forever raises exposure risk. Balance data protection and deletion against business windows and compliance rules.
 
-Mã hóa payload không có nghĩa là broker, consumer hay JobRepository được miễn khỏi quản lý quyền. Headers, timing, message size, partition name và correlation vẫn có thể là metadata nhạy cảm.
+Encrypting payloads does not exempt brokers, consumers, or `JobRepository` from access controls. Headers, timing, message sizes, partition names, and correlations can still leak sensitive metadata.
 
-## 11. Secrets phải đến từ runtime identity, không phải message
+## 11. Secrets Must Come from Runtime Identity, Never Messages
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~json
 {
@@ -488,37 +488,37 @@ Sai lầm thường gặp:
 }
 ~~~
 
-Dù ví dụ dùng chuỗi giả, kiểu thiết kế trên tạo hai bề mặt lộ mới: **broker storage** và **mọi consumer có quyền đọc queue**. Tất cả retry/replay cũng mang theo credential, khiến việc thu hồi khó hơn.
+Even with dummy strings, this design creates two new leak surfaces: **broker storage** and **every consumer authorized on the queue**. Every retry/replay also carries those credentials, making revocation painful.
 
-Hướng phù hợp:
+Proper approach:
 
-- **Worker service account / workload identity** nhận quyền hạn theo môi trường.
-- **Secret manager / KMS** hoặc cấu hình runtime đã bảo vệ cung cấp credential cần thiết.
-- **RBAC/ACL** hạn chế worker nào được gọi API, đọc bucket, tra manifest, ghi bảng đích.
-- **Rotating credentials** không đòi gửi lại message; worker lấy bản mới theo cơ chế runtime hỗ trợ.
-- **Short-lived credentials** được cấp trong ranh giới xác thực phù hợp; không copy credential vào broker, `ExecutionContext` hoặc log.
+- **Worker service accounts / workload identities** receive environment-scoped permissions.
+- **Secret managers / KMS** or protected runtime configs supply required credentials.
+- **RBAC/ACLs** restrict which workers may call APIs, read buckets, query manifests, or write target tables.
+- **Rotating credentials** never require resending messages; workers pick up fresh secrets via runtime mechanisms.
+- **Short-lived credentials** stay inside proper auth boundaries; never copy them into brokers, `ExecutionContext`, or logs.
 
-Trong Kubernetes, secret hoặc service account không tự an toàn chỉ vì được đặt vào pod. Cần kiểm soát API permissions, mount, env exposure, audit và quyền truy cập của workload. Không để mọi worker trên cluster dùng cùng một service account có quyền admin đối với tất cả dữ liệu nếu không cần.
+In Kubernetes, placing a secret or service account into a pod does not make it secure automatically. Govern API permissions, mounts, env exposure, audits, and workload scopes. Avoid sharing one cluster-wide admin service account across all workers if unnecessary.
 
-## 12. Headers, correlation, logs và traces cũng có thể rò rỉ
+## 12. Headers, Correlation, Logs, and Traces Can Leak Too
 
-Đôi khi đội phát triển đã xóa PII khỏi JSON body nhưng lại đặt `customerEmail` vào header `correlationId` hoặc log trong exception:
+Sometimes teams strip PII from JSON bodies yet place `customerEmail` into the `correlationId` header or log it inside exceptions:
 
 ~~~text
-# Không nên:
+# Don't:
 correlationId = customer-12345@example.com
 metric label  = orderId:987654321
 log message   = "Failed order " + entireOrder.toString()
 
-# Nên:
+# Do:
 correlationId = opaque operation UUID
 metric label  = messageType + schemaVersion + errorCategory
 log fields    = event, operationId, partitionName, status, duration
 ~~~
 
-Đặc biệt không gắn `customerId`, `orderId`, email hoặc `workRef` có cardinality lớn thành **nhãn metric time-series** theo từng item. Nó vừa tạo rủi ro rò rỉ, vừa làm bùng số lượng time series.
+Especially avoid putting high-cardinality `customerId`, `orderId`, emails, or `workRef` into **per-item time-series metric labels**. That both leaks data and explodes metric cardinality.
 
-### Logging có whitelist và không gọi toString của payload
+### Allowlisted Logging Without Calling `toString()` on Payloads
 
 ~~~java
 import java.util.logging.Logger;
@@ -528,7 +528,7 @@ public final class SafeWorkLog {
             Logger.getLogger(SafeWorkLog.class.getName());
 
     public static void accepted(SafeWorkRequest work) {
-        // Chỉ log các trường đã đánh giá; không log body/toString.
+        // Log only vetted fields; never log raw body or toString().
         LOG.info(() -> String.format(
                 "event=work_accepted type=%s schema=%d step=%d",
                 work.messageType(),
@@ -538,43 +538,43 @@ public final class SafeWorkLog {
 }
 ~~~
 
-Ngay cả `stepExecutionId` có thể được liên hệ tới job nhạy cảm trong một tổ chức. Hãy phân quyền log và định nghĩa whitelist phù hợp. Trong các môi trường có mức nhạy cảm cao, có thể chỉ log một request correlation opaque hoặc hashed reference được kiểm soát.
+Even `stepExecutionId` may correlate to sensitive jobs in some organizations. Restrict log access and define explicit allowlists. In high-sensitivity environments, log only an opaque request correlation or controlled hashed reference.
 
-### Exception và APM
+### Exceptions and APM
 
-- Không log payload JSON thô trong `JsonProcessingException` nếu exception có thể kèm đoạn input.
-- Không tự ghi SQL với toàn bộ bind values khi chúng chứa PII.
-- Tắt hoặc giới hạn “capture HTTP request body”/“capture messaging payload” của APM trên đường dữ liệu nhạy cảm.
-- Với tracing, chỉ truyền trace context cần thiết; đừng cho các field PII thành span attributes hoặc baggage.
-- Với alert/ticket/email, dùng mã lỗi và link tới công cụ có quyền thay vì đính kèm raw DLQ payload.
+- Never log raw JSON payloads inside `JsonProcessingException` if the exception embeds input snippets.
+- Never log SQL statements with full bind values when binds hold PII.
+- Disable or cap APM "capture HTTP request body" / "capture messaging payload" along sensitive data paths.
+- In distributed tracing, propagate only needed trace context; keep PII fields out of span attributes and baggage.
+- In alerts/tickets/emails, include error codes and links to access-controlled tools instead of attaching raw DLQ payloads.
 
-## 13. Retry queue và Dead Letter Queue là bề mặt rò rỉ lớn
+## 13. Retry Queues and Dead Letter Queues Are Major Leak Surfaces
 
-Một message lỗi không biến mất khi worker throw exception. Theo middleware và policy, nó có thể:
+A failed message does not vanish when a worker throws an exception. Depending on middleware and policy, it may:
 
-1. Được requeue/redeliver nhiều lần.
-2. Được copy sang retry queue/topic có delay.
-3. Được chuyển sang **Dead Letter Queue/Topic (DLQ)**.
-4. Được export để debug hoặc replay.
-5. Nằm trên disk/backup lâu hơn tuổi của job.
+1. Be requeued/redelivered multiple times.
+2. Be copied to a delayed retry queue/topic.
+3. Move to a **Dead Letter Queue/Topic (DLQ)**.
+4. Be exported for debugging or replay.
+5. Sit on disk/backups far longer than the job's lifetime.
 
-Nếu message ban đầu chứa PII, **mọi đường nhánh đó đều có thể giữ PII**.
+If the original message held PII, **every one of those copies can retain PII**.
 
-| Bước | Biện pháp |
+| Step | Safeguard |
 | --- | --- |
-| Publish request | Không gửi payload nhạy cảm nếu có thể; whitelist trường |
-| Retry | Giữ workRef và operation key, giới hạn số lần và delay |
-| DLQ | ACL riêng, không public qua dashboard/ticket, retention phù hợp |
-| Replay | Chỉ operator có quyền, có audit, không tạo operation key mới tùy tiện |
-| Debug | Dùng synthetic/redacted fixture, không copy payload thật |
-| Backup | Mã hóa, quyền tối thiểu, retention và quy trình xóa |
-| Cleanup | Xem cả original queue/log, retry, DLQ, backup và downstream exports |
+| Publish request | Keep sensitive payloads out whenever possible; allowlist fields |
+| Retry | Preserve `workRef` and operation key; cap attempts and delays |
+| DLQ | Dedicated ACLs, never expose raw on dashboards/tickets, bounded retention |
+| Replay | Authorized operators only, audited, never mint arbitrary new operation keys |
+| Debug | Use synthetic/redacted fixtures; never copy production payloads |
+| Backup | Encryption, least privilege, retention limits, deletion workflow |
+| Cleanup | Cover original queues/logs, retries, DLQs, backups, and downstream exports |
 
-**Đừng xóa DLQ vô điều kiện để “dọn PII” nếu message đại diện công việc chưa xử lý**: sẽ có nguy cơ mất dữ liệu nghiệp vụ. Cần xác định message nào đã commit, message nào cần replay, có thể thay payload bằng reference hay cần xử lý riêng, rồi thực hiện theo runbook và audit.
+**Never blindly purge a DLQ to "clean up PII" if messages represent unprocessed work**: you risk losing business data. Determine which messages committed, which need replay, whether payloads can be swapped for references, or what special handling applies, then follow audited runbooks.
 
-### Quan sát backlog an toàn
+### Observing Backlogs Safely
 
-Metric nên tập trung vào:
+Metrics should focus on:
 
 - `request_ready_messages`, `request_inflight_messages`.
 - `retry_attempts_total`, `dlq_messages`.
@@ -582,27 +582,27 @@ Metric nên tập trung vào:
 - `unique_business_items_committed_per_second`.
 - `worker_db_connection_pending`, `broker_storage_usage`.
 
-Tên là **gợi ý**, không bảo đảm Spring Batch, RabbitMQ, Kafka hay Micrometer xuất sẵn. Dashboard không cần in customer profile để đo throughput hay xác định bottleneck.
+Names are **suggestions**, not guaranteed out-of-the-box exports from Spring Batch, RabbitMQ, Kafka, or Micrometer. Dashboards do not need customer profiles to measure throughput or spot bottlenecks.
 
-## 14. Retention, quyền được biết và vòng đời dữ liệu
+## 14. Retention, Right to Know, and Data Lifecycle
 
-Không có một ngưỡng lưu giữ chung đúng cho tất cả doanh nghiệp. Tuy nhiên, hệ batch phân tán cần có câu trả lời cụ thể:
+No single retention threshold fits every enterprise. Still, a distributed batch system needs concrete answers to:
 
-- Request/reply được giữ bao lâu ở broker? Retry/DLQ giữ bao lâu?
-- Kafka retention có giữ record cũ sau khi consumer đã commit offset không?
-- Backup/snapshot lưu ở đâu và bao lâu, ai có quyền khôi phục?
-- Khi khách hàng yêu cầu sửa/xóa dữ liệu, message cũ và bản sao trong pipeline được xử lý theo chính sách nào?
-- Worker dùng reference tới object đã xóa hoặc hết quyền thì fail theo policy nào?
-- Job có thể restart sau nhiều ngày không; snapshot/manifest phải còn tới thời điểm nào?
-- Có cần rút ngắn retention cho các nguồn dữ liệu nhạy cảm hoặc dùng reference-only để giảm bản sao?
+- How long are requests/replies kept in the broker? How long in retry/DLQ?
+- Does Kafka retention keep old records after consumers commit offsets?
+- Where are backups/snapshots stored, for how long, and who can restore them?
+- When a customer requests data correction or erasure, what policy governs stale messages and pipeline copies?
+- If a worker resolves a reference to a deleted or revoked object, how should it fail per policy?
+- Can jobs restart days later; how long must snapshots/manifests remain intact?
+- Should retention be shortened for sensitive sources, or should reference-only designs minimize copies?
 
-Một dữ liệu **không còn trong ready queue** vẫn có thể tồn tại trong Kafka retained log, reply queue, DLQ hoặc backup. Xóa một message theo offset hoặc “commit consumer” không nhất thiết xóa bytes vật lý ngay lập tức.
+Data **no longer in the ready queue** can still persist in Kafka retained logs, reply queues, DLQs, or backups. Advancing a consumer offset or "consumer commit" does not immediately erase physical bytes.
 
-Nếu chọn reference-only, việc thu hồi quyền đọc ở nguồn có thể giảm rủi ro dù broker còn ID, nhưng ID vẫn cần được quản lý và có thể tiết lộ quan hệ nghiệp vụ. Xóa/revoke nguồn khi job chưa hoàn thành lại có thể làm restart thất bại; cần lifecycle business và retention rõ ràng.
+With a reference-only pattern, revoking read access at the source shrinks exposure even if IDs linger in the broker, though IDs still need governance and can leak business relationships. Deleting/revoking sources before a job finishes breaks restarts; align business lifecycles and retention clearly.
 
-## 15. Retry, idempotency và tính đúng khi worker mất kết nối
+## 15. Retry, Idempotency, and Correctness When Workers Lose Connection
 
-Bảo vệ thông tin không thể tách khỏi tính đúng: khi worker đã commit dữ liệu nhưng mất reply, manager có thể gửi lại cùng workRef/partition.
+Data protection cannot be separated from correctness: when a worker commits data yet loses its reply, the manager may resend the same `workRef`/partition.
 
 ~~~mermaid
 sequenceDiagram
@@ -613,24 +613,24 @@ sequenceDiagram
     participant W2 as Worker B
     M->>Q: workRef K / operationId O
     Q->>W: Deliver K
-    W->>D: Commit business effects của K
-    Note over W,M: Worker chết / reply hoặc ACK mất
-    Q->>W2: Redeliver cùng K, O
-    W2->>D: Thử ghi lại record
-    D-->>W2: Unique key / UPSERT / ledger chống lặp
-    W2-->>M: Status của K / O
+    W->>D: Commit business effects of K
+    Note over W,M: Worker dies / reply or ACK lost
+    Q->>W2: Redeliver same K, O
+    W2->>D: Attempt to write records
+    D-->>W2: Unique key / UPSERT / ledger stops duplicates
+    W2-->>M: Status of K / O
 ~~~
 
-Nếu mỗi lần retry tạo một reference/operationId mới, việc bảo vệ trùng lặp theo khóa kỹ thuật có thể không còn hiệu quả. Do đó:
+If each retry generated a new reference/`operationId`, technical deduplication keys would break down. Therefore:
 
-- `workRef` và `operationId` phải được lưu và tái dùng cho cùng công việc logic.
-- Writer dùng **business key** ổn định; một `stepExecutionId` có thể đổi khi restart/reprocess, không đủ làm khóa nghiệp vụ duy nhất.
-- Không dùng `UPDATE total = total + :amount` mà không có ledger/dedup khi replay có thể xảy ra.
-- Khi timeout, xác minh worker cũ đã dừng hoặc dùng ownership/fencing nếu nguy cơ hai worker ghi đồng thời.
-- Một reply “SUCCESS” không thay thế đối soát thực tế của output nghiệp vụ.
-- Không vì muốn loại PII khỏi broker mà cắt mất `snapshotId`/correlation cần thiết cho dedup/restart; thay bằng ID logic không nhạy cảm và một mapping persist.
+- `workRef` and `operationId` must be persisted and reused for the same logical work.
+- Writers use stable **business keys**; a `stepExecutionId` can change across restarts/reprocesses and is insufficient as the sole business key.
+- Never run `UPDATE total = total + :amount` without a ledger/dedup guard when replays can occur.
+- On timeout, confirm the old worker stopped or enforce ownership/fencing if two workers risk writing concurrently.
+- A `"SUCCESS"` reply never replaces reconciling actual business output.
+- Never strip `snapshotId`/correlation needed for dedup/restarts just to scrub PII from the broker; substitute non-sensitive logical IDs backed by persisted mappings.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE processed_order (
@@ -653,66 +653,66 @@ SET source_version = EXCLUDED.source_version,
 WHERE processed_order.source_version < EXCLUDED.source_version;
 ~~~
 
-Mã này minh họa idempotent **final row state theo version**; nếu còn trigger, outbox, API payment hay email, cần bảo vệ riêng các hiệu ứng đó. Dữ liệu nhạy cảm cần được tra ở nguồn bảo vệ và chỉ lưu đúng trường business thực sự yêu cầu.
+This illustrates idempotent **versioned final row state**; triggers, outboxes, payment APIs, or emails still need separate side-effect guards. Sensitive data should be queried from the protected source and only persisted in fields the business strictly requires.
 
-## 16. Sizing: giảm payload giúp gì và phải đánh đổi gì?
+## 16. Sizing: How Much Does Shrinking Payloads Help and What Are the Trade-offs?
 
-Giả sử manager đang phát **150 chunk request/s**, mỗi request khi chứa raw records có trung bình **256 KiB**. Nếu chỉ gửi workRef/ID trong một thiết kế reference-based, payload trung bình có thể khoảng **512 byte** (số minh họa).
+Suppose a manager publishes **150 chunk requests/s**, averaging **256 KiB** each when carrying raw records. Sending only `workRef`/IDs in a reference-based design might average around **512 bytes** (illustrative numbers).
 
 ~~~text
-Raw payload rate      = 150 × 256 KiB/s = 38.400 KiB/s
-                      ≈ 37,5 MiB/s
+Raw payload rate       = 150 × 256 KiB/s = 38,400 KiB/s
+                       ≈ 37.5 MiB/s
 
 Reference payload rate = 150 × 512 B/s
-                       = 76.800 B/s ≈ 75 KiB/s
+                       = 76,800 B/s ≈ 75 KiB/s
 
-Trong 10 phút backlog tăng 30.000 message:
-Raw request payload    ≈ 30.000 × 256 KiB ≈ 7,32 GiB
-Reference payload      ≈ 30.000 × 512 B ≈ 14,65 MiB
+During a 10-minute backlog of 30,000 messages:
+Raw request payload    ≈ 30,000 × 256 KiB ≈ 7.32 GiB
+Reference payload      ≈ 30,000 × 512 B ≈ 14.65 MiB
 ~~~
 
-Đây là **ước lượng payload** chưa tính broker metadata, replication, retry copies, compression, retention và index. Mức giảm có thể rất lớn nhưng **không miễn phí**:
+These are **payload estimates** excluding broker metadata, replication, retry copies, compression, retention, and indexes. Payload savings can be dramatic, yet **are not free**:
 
-- Worker phải gọi source/manifest để lấy dữ liệu.
-- Nếu mỗi workRef gây nhiều truy vấn nhỏ, source DB/API có thể bị quá tải.
-- Object storage/network giữa worker và nguồn có thể tăng traffic.
-- Worker có thể cần mở connection mới hoặc tải dữ liệu theo batch.
-- Snapshot/version phải được giữ để mọi worker và lần restart đọc được cùng dữ liệu.
-- Cần thêm authorization checks và audit tại nguồn.
+- Workers must call the source/manifest to fetch data.
+- If every `workRef` triggers many tiny queries, the source DB/API can overload.
+- Object storage/network traffic between workers and sources can spike.
+- Workers may need fresh connections or batched fetches.
+- Snapshots/versions must be pinned so every worker and restart sees identical data.
+- Extra authorization checks and auditing are needed at the source.
 
-Bởi vậy, không chỉ đo broker message size rồi kết luận hệ thống nhanh hơn. Phải đo **throughput business item hữu ích**, end-to-end latency, broker usage, source I/O, DB pool pending và khả năng restart.
+Hence, never look solely at broker message size and declare the system faster. Measure **useful business item throughput**, end-to-end latency, broker usage, source I/O, pending DB pool waits, and restart behavior.
 
-### Khi nào giữ remote chunking?
+### When to Keep Remote Chunking?
 
-Nếu manager chỉ có một reader mà nhiều worker không thể trực tiếp truy cập nguồn, remote chunking có thể vẫn là lựa chọn hợp lý. Khi bắt buộc gửi item, hãy giảm field bằng DTO chuyên dụng, đánh giá dữ liệu tối thiểu, mã hóa/policy vận hành phù hợp; **không xóa các trường nghiệp vụ cần thiết** để rồi tạo kết quả sai.
+When only the manager has a reader and multiple workers cannot reach the source directly, remote chunking can remain sensible. When items must be shipped, strip fields with dedicated DTOs, enforce data minimization, and apply appropriate encryption/operational policies—**never drop needed business fields** and produce wrong outcomes.
 
-Nếu nguồn chia theo range/file/tenant và worker truy cập được, **remote partitioning** thường là hướng tự nhiên để broker chỉ vận chuyển ID/assignment.
+When the source splits cleanly by range, file, or tenant and workers can reach it, **remote partitioning** is usually the natural way to keep broker messages down to IDs/assignments.
 
-## 17. Kiểm thử bảo mật bắt buộc trước khi production
+## 17. Mandatory Security Testing Before Production
 
-Một hệ thống chỉ “không gửi password” chưa đủ. Cần chứng minh bằng thử nghiệm:
+Simply "not sending passwords" is not enough. Prove controls through testing:
 
-| Test | Kịch bản | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| **Payload allowlist** | Serialize request mẫu có PII ở source | Broker request không chứa field PII/secret |
-| **Header audit** | Đặt trace/correlation | Không chứa email, số giấy tờ, token |
-| **DLQ/retry** | Cố tình tạo poison message | Bản sao không tự chứa dữ liệu cấm; ACL/retention đúng |
-| **Logging** | Deserialize fail, DB timeout, worker crash | Không dump raw payload, SQL bind hoặc credentials |
-| **Worker authZ** | Worker tenant A gửi workRef tenant B | Bị từ chối dù UUID đúng |
-| **IDOR** | Thử workRef hợp lệ nhưng không được phân quyền | Không lộ source locator hoặc dữ liệu |
-| **TLS/authn** | Client không tin certificate hoặc sai identity | Không kết nối/không được cấp quyền |
-| **At-rest/backup** | Kiểm tra broker storage và backup policy | Mã hóa/quyền truy cập/retention phù hợp |
-| **Secrets** | Rotate credentials khi có backlog | Worker vẫn lấy secret qua runtime, message không chứa secret |
-| **Reference expiry** | Restart sau thời gian chờ dài | Có cơ chế renew theo policy hoặc báo lỗi phục hồi rõ |
-| **Idempotency** | Commit DB rồi mất reply | Replay không tạo effect trùng |
-| **Source drift** | Object tại key bị thay, version khác | Worker phát hiện mismatch, không âm thầm xử lý dữ liệu mới |
-| **Scaling** | Tăng 1 → 2 → 4 → 8 worker | Không vượt DB/source quota, không mở rộng quyền vô cớ |
-| **Observability** | Dashboard, error tracker, trace, ticket | Không có secrets/PII trong label/baggage/body |
-| **Disaster recovery** | Khôi phục broker/repository backup | Access controls vẫn đúng, không lộ bản sao vào môi trường test |
+| **Payload allowlist** | Serialize sample request from PII-rich source | Broker request contains zero PII/secret fields |
+| **Header audit** | Populate trace/correlation | No emails, ID numbers, or tokens |
+| **DLQ/retry** | Deliberately inject poison message | Copies contain no forbidden data; ACLs/retention match policy |
+| **Logging** | Deserialization failure, DB timeout, worker crash | No raw payloads, SQL binds, or credentials dumped |
+| **Worker authZ** | Worker for tenant A submits tenant B's `workRef` | Rejected even with a valid UUID |
+| **IDOR** | Try valid yet unauthorized `workRef` | Never leaks source locators or data |
+| **TLS/authN** | Untrusted client cert or bad identity | Connection/access denied |
+| **At-rest/backup** | Inspect broker storage and backup policies | Encryption, ACLs, and retention enforced |
+| **Secrets** | Rotate credentials while backlog exists | Workers fetch fresh secrets via runtime; messages carry zero secrets |
+| **Reference expiry** | Restart after long wait | Policy-driven renewal or clear recovery error |
+| **Idempotency** | Commit DB then drop reply | Replay produces zero duplicate effects |
+| **Source drift** | Object at key changes with different version | Worker detects mismatch instead of silently processing new data |
+| **Scaling** | Scale 1 → 2 → 4 → 8 workers | Stays within DB/source quotas without widening permissions |
+| **Observability** | Dashboards, error trackers, traces, tickets | Zero secrets/PII in labels/baggage/bodies |
+| **Disaster recovery** | Restore broker/repository backups | Access controls remain intact; zero copies leak to test envs |
 
-### Test tự động để ngăn payload chứa trường cấm
+### Automated Test to Block Forbidden Payload Fields
 
-Ví dụ JUnit 5 cho JSON được serialize từ `SafeWorkRequest`. Test dùng danh sách trường đại diện; trong dự án thật, nên quản lý **schema allowlist** thay vì chỉ tìm chuỗi:
+JUnit 5 example serializing `SafeWorkRequest`. The test checks an illustrative field list; real projects should enforce a **schema allowlist** rather than simple string checks:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -752,96 +752,96 @@ class SafeWorkRequestTest {
 }
 ~~~
 
-Bộ test chứng minh **shape của DTO minh họa**, không bảo đảm mọi giá trị nội dung là không nhạy cảm. Trong thực tế còn cần schema reviews, redaction, dependency scanner, thử nghiệm end-to-end qua broker thật và kiểm soát mọi request/reply/DLQ converter.
+This test verifies **the shape of the illustrative DTO**, not that every field value is non-sensitive. Real systems also need schema reviews, redaction, dependency scanning, real-broker end-to-end tests, and checks across all request/reply/DLQ converters.
 
-### Thử nghiệp vụ và hiệu năng sau khi đổi kiến trúc
+### Business and Performance Validation After Architecture Changes
 
-1. Chạy baseline với một worker và snapshot cố định, ghi `JobExecution` time, throughput và checksum.
-2. Chạy thiết kế mới với workRef, xác nhận mọi partition đọc đúng nguồn bằng authorization.
-3. Inject lỗi giữa DB commit và broker reply; restart cùng identifying `JobParameters`, writer phải idempotent.
-4. Kiểm tra worker mới vẫn resolve được manifest/version sau crash và rolling deploy.
-5. Tăng concurrency, đo DB pool, source I/O, broker backlog và CPU để tìm nút thắt mới.
-6. Đối soát output bằng business key/version, không chỉ nhìn status `COMPLETED`.
+1. Run a single-worker baseline with a pinned snapshot, recording `JobExecution` duration, throughput, and checksums.
+2. Run the new `workRef` design, confirming every partition reads the right source under authorization.
+3. Inject faults between DB commit and broker reply; restart with identifying `JobParameters` and verify idempotent writers.
+4. Confirm new workers still resolve manifests/versions after crashes and rolling deploys.
+5. Increase concurrency and measure DB pools, source I/O, broker backlogs, and CPU to locate new bottlenecks.
+6. Reconcile output by business key/version rather than trusting `COMPLETED` status alone.
 
-## 18. Runbook khi phát hiện message đã chứa dữ liệu nhạy cảm
+## 18. Runbook When Messages Are Found Containing Sensitive Data
 
-Nếu phát hiện một production topic/queue hoặc DLQ đang giữ password, token hay PII ngoài phạm vi được phê duyệt, cần có xử lý sự cố rõ:
+If a production topic/queue or DLQ is discovered holding passwords, tokens, or unapproved PII, execute a clear incident response:
 
-1. **Xác định dữ liệu và mức độ ảnh hưởng:** trường nào, bao nhiêu message, môi trường, queue/topic, version và khoảng thời gian.
-2. **Dừng phát sinh bản sao mới có kiểm soát:** tắt đường publish nguy hiểm hoặc chuyển sang payload tối giản; không làm rơi công việc chưa commit.
-3. **Bảo vệ bằng chứng và quyền truy cập:** giới hạn operator/consumer, audit các lần truy cập, không copy raw payload vào chat/ticket không bảo mật.
-4. **Nếu có credential bị lộ:** thu hồi/rotate qua hệ quản lý secret và kiểm tra log truy cập; không chỉ xóa message.
-5. **Theo dấu các bản sao:** primary queue/log, in-flight, retry, DLQ, broker backup, object export, observability và môi trường staging.
-6. **Xác định chính sách remediation:** retention, xóa/thu hồi, migration sang workRef hoặc re-encryption theo quy trình an toàn.
-7. **Bảo toàn tính đúng job:** với mỗi message, biết đã commit chưa, có cần replay không, operation key và checkpoint có còn hợp lệ không.
-8. **Kiểm tra worker cũ:** tránh hai worker đồng thời xử lý cùng workRef khi thay đổi route/consumer.
-9. **Đối soát nghiệp vụ:** unique keys, version, side effects, missing/duplicate result.
-10. **Ngăn tái diễn:** contract allowlist, test serializer, logging sanitization, DLQ ACL/retention, review khi thêm field DTO.
+1. **Assess scope and impact:** which fields, how many messages, which environments, queues/topics, versions, and time window.
+2. **Stop new copies cleanly:** disable unsafe publish paths or switch to minimal payloads without dropping uncommitted work.
+3. **Protect evidence and access:** restrict operator/consumer access, audit reads, and never paste raw payloads into insecure chats or tickets.
+4. **If credentials leaked:** revoke/rotate via secret management and check access logs—never stop at deleting messages.
+5. **Trace all copies:** primary queues/logs, in-flight, retries, DLQs, broker backups, object exports, observability tools, and staging environments.
+6. **Choose safe remediation:** retention adjustments, purge/revocation, migration to `workRef`, or re-encryption per secure workflow.
+7. **Preserve job correctness:** for each message, determine whether it committed, needs replay, and whether operation keys/checkpoints remain valid.
+8. **Check legacy workers:** prevent two workers from concurrently processing the same `workRef` while changing routes/consumers.
+9. **Business reconciliation:** unique keys, versions, side effects, missing/duplicate results.
+10. **Prevent recurrence:** contract allowlists, serializer tests, log sanitization, DLQ ACLs/retention, and code reviews when adding DTO fields.
 
-Không nên hứa rằng “xóa queue là đã xóa mọi bản sao”: broker disk/retention, backup và log có thể vẫn chứa thông tin. Việc thông báo sự cố hoặc yêu cầu xử lý pháp lý phải dựa trên chính sách tổ chức và luật áp dụng; bài học này không thay thế tư vấn tuân thủ chuyên ngành.
+Never promise "purging the queue erased every copy": broker disks/retention, backups, and logs may still retain data. Incident notifications and legal obligations depend on organizational policies and applicable laws; this lesson does not substitute for formal compliance counsel.
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercise
 
-Một hệ thống Spring Batch remote chunking chạy job nhập **4 triệu giao dịch trong 2 giờ**. Manager gửi 100 chunk/s, mỗi chunk có 250 item. Mỗi item chứa `customerEmail`, `shippingAddress`, `bankAccount`, `amountMinor` và `orderId`. RabbitMQ có retry queue và DLQ; worker dùng cùng một DB service account có quyền đọc mọi tenant.
+A Spring Batch remote chunking system imports **4 million transactions in 2 hours**. The manager emits 100 chunks/s, each holding 250 items. Each item contains `customerEmail`, `shippingAddress`, `bankAccount`, `amountMinor`, and `orderId`. RabbitMQ has a retry queue and DLQ; workers share a single DB service account authorized to read all tenants.
 
-Nhóm đề xuất ba phương án:
+The team proposes three options:
 
-- **A:** Giữ nguyên message nhưng bật TLS giữa manager và broker.
-- **B:** Xóa email khỏi log, nhưng vẫn gửi toàn bộ item vào broker/DLQ.
-- **C:** Nếu nguồn chia được, chuyển sang remote partitioning để manager gửi workRef, worker tra snapshot bằng identity được phân quyền. Với trường hợp vẫn cần remote chunking, chỉ gửi các field tối thiểu, bảo vệ payload và mọi hàng đợi theo policy.
+- **A:** Keep the message unchanged and enable TLS between manager and broker.
+- **B:** Remove email from logs, while still sending full items to the broker/DLQ.
+- **C:** If the source can be split, switch to remote partitioning so the manager sends `workRef` and workers read the snapshot via scoped identity. Where remote chunking remains required, send minimal fields only and protect payloads and all queues per policy.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao phương án A chưa đáp ứng nguyên tắc không gửi dữ liệu nhạy cảm trong message?
-2. B sửa được loại rủi ro nào, còn thiếu rủi ro nào?
-3. C giảm payload qua broker như thế nào, và làm phát sinh bottleneck gì?
-4. Một UUID `workRef` khó đoán có đủ để worker được phép đọc mọi dữ liệu không?
-5. Nếu DLQ giữ bản sao 30 ngày, có thể tuyên bố request đã biến mất sau khi consumer ACK không?
-6. Khi worker đã commit nhưng mất reply, việc replay workRef phải được bảo vệ thế nào?
-7. Nếu một chunk có kích thước serialized trung bình 128 KiB, 10.000 message tồn đọng chiếm bao nhiêu MiB payload?
-8. Nếu chỉ gửi 512 B/reference, 10.000 message chiếm khoảng bao nhiêu MiB payload?
-9. Thiết kế test nào chứng minh không có `bankAccount` trong **body, header, DLQ và log**?
+1. Why does option A fail the principle of not sending sensitive data in messages?
+2. Which risk does B mitigate, and which risks remain?
+3. How does C reduce broker payloads, and what new bottlenecks can it introduce?
+4. Is an unpredictable UUID `workRef` enough to authorize a worker to read any data?
+5. If the DLQ retains copies for 30 days, can you claim a request vanished once the consumer ACKs it?
+6. When a worker commits yet loses its reply, how must `workRef` replays be protected?
+7. If an average serialized chunk is 128 KiB, how many MiB of payload do 10,000 backlogged messages occupy?
+8. If sending only 512 B per reference, roughly how many MiB of payload do 10,000 messages occupy?
+9. What tests prove `bankAccount` never appears in **bodies, headers, DLQs, or logs**?
 
-### Gợi ý lời giải
+### Suggested Answers
 
-- **(1)** TLS chỉ bảo vệ **in transit**; broker vẫn nhận/lưu plaintext, admin/consumer/DLQ vẫn có thể thấy.
-- **(2)** B giúp giảm lộ qua log, nhưng broker, retry/DLQ, backup, headers và quyền consumer vẫn cần kiểm soát.
-- **(3)** C giảm payload broker, nhưng tăng nhu cầu worker truy cập nguồn/manifest, authZ, DB/API I/O và quản lý snapshot.
-- **(4)** Không. Reference chỉ định danh; worker phải được xác thực và phân quyền tới resource/snapshot/tenant.
-- **(5)** Không. ACK không có nghĩa DLQ, Kafka retention, disk backup hoặc trace đã bị xóa.
-- **(6)** Dùng operation ID/business key ổn định, writer idempotent, xác minh worker cũ và đối soát dữ liệu.
-- **(7)** `10.000 × 128 KiB = 1.280.000 KiB = 1.250 MiB` payload, chưa tính overhead.
-- **(8)** `10.000 × 512 B = 5.120.000 B ≈ 4,88 MiB` payload, chưa tính overhead.
-- **(9)** Dùng schema allowlist test + integration test broker/retry/DLQ, kiểm tra tracing và log bằng synthetic sensitive markers; xác minh cả quyền truy cập/retention.
+- **(1)** TLS only protects **in transit**; the broker still receives/stores plaintext, visible to admins, consumers, and DLQs.
+- **(2)** B reduces log exposure, yet broker storage, retries/DLQs, backups, headers, and consumer permissions remain unprotected.
+- **(3)** C shrinks broker payloads, yet increases worker source/manifest lookups, authZ checks, DB/API I/O, and snapshot management overhead.
+- **(4)** No. A reference is merely an identifier; workers must authenticate and pass authorization checks for the resource/snapshot/tenant.
+- **(5)** No. An ACK does not mean DLQs, Kafka retention, disk backups, or traces were purged.
+- **(6)** Use stable operation IDs/business keys, idempotent writers, fencing/old-worker checks, and data reconciliation.
+- **(7)** `10,000 × 128 KiB = 1,280,000 KiB = 1,250 MiB` of payload, excluding overhead.
+- **(8)** `10,000 × 512 B = 5,120,000 B ≈ 4.88 MiB` of payload, excluding overhead.
+- **(9)** Combine schema allowlist tests with real-broker/retry/DLQ integration tests, inspecting traces and logs with synthetic sensitive markers; verify access controls and retention too.
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Message body/request/reply chỉ có những trường đã được phê duyệt; không có token, password hoặc PII không cần thiết.
-- [ ] Headers, correlation, trace baggage và metric labels được kiểm tra cùng mức nghiêm ngặt với body.
-- [ ] Đã xem xét remote partitioning hoặc reference-only khi remote chunking phải chuyển item nhạy cảm.
-- [ ] `workRef`/`inputKey` có snapshot/manifest bất biến và không chứa URL token/secret nhạy cảm.
-- [ ] Worker kiểm tra authorization từ **principal đã xác thực**, không tin tenant/role do payload tự khai.
-- [ ] Broker dùng TLS, authentication, topic/queue ACL, encryption at rest và backup policy tương ứng.
-- [ ] Khi bắt buộc chuyển payload nhạy cảm, có đánh giá và giải pháp mã hóa/retention phù hợp.
-- [ ] Worker lấy credentials từ runtime identity/secret manager, không từ message hoặc `ExecutionContext`.
-- [ ] Retry, DLQ, replay và backup đều có quyền, thời gian lưu, audit và xử lý sự cố rõ.
-- [ ] Writer chống replay theo business key; mất ACK/reply không tạo hiệu ứng trùng.
-- [ ] Test secret/PII leakage bao phủ payload, headers, DLQ, log, trace, export và test environment.
-- [ ] Đã đo throughput toàn job, broker backlog, source I/O, JDBC connection và tính đúng dữ liệu sau khi đổi kiến trúc.
+- [ ] Request/reply message bodies carry only approved fields; zero unnecessary tokens, passwords, or PII.
+- [ ] Headers, correlations, trace baggage, and metric labels face the same strict scrutiny as bodies.
+- [ ] Remote partitioning or reference-only designs evaluated whenever remote chunking would ship sensitive items.
+- [ ] `workRef`/`inputKey` backs an immutable snapshot/manifest and embeds no sensitive tokens or secrets in URLs.
+- [ ] Workers authorize from **authenticated principals**, never trusting self-declared tenants/roles in payloads.
+- [ ] Brokers enforce TLS, authentication, topic/queue ACLs, encryption at rest, and appropriate backup policies.
+- [ ] When sensitive payloads are unavoidable, risk assessments, encryption, and retention policies are in place.
+- [ ] Workers pull credentials from runtime identity/secret managers, never from messages or `ExecutionContext`.
+- [ ] Retries, DLQs, replays, and backups have explicit permissions, retention limits, audits, and incident procedures.
+- [ ] Writers deduplicate replays by business key; lost ACKs/replies cause zero duplicate effects.
+- [ ] Secret/PII leakage tests cover payloads, headers, DLQs, logs, traces, exports, and test environments.
+- [ ] End-to-end job throughput, broker backlogs, source I/O, JDBC connections, and data correctness measured after architecture changes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): phân biệt multi-threaded step, remote partitioning và remote chunking.
-- [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): message channels, request/reply giữa manager và worker.
-- [Spring Batch Reference – JobRepository và ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html): state/checkpoint, job/step lifecycle.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): message conversion, headers và middleware adapters.
-- [RabbitMQ – Access Control](https://www.rabbitmq.com/docs/access-control): authentication/authorization, user permissions.
-- [RabbitMQ – TLS Support](https://www.rabbitmq.com/docs/ssl): TLS giữa client và broker.
-- [Apache Kafka – Security](https://kafka.apache.org/documentation/#security): authentication, authorization và encryption in transit.
-- [OWASP Cheat Sheet – Secrets Management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý bí mật ngoài mã nguồn/message.
-- [OWASP Cheat Sheet – Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): tránh ghi dữ liệu bí mật/nhạy cảm vào log.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): lỗi phân quyền ở mức đối tượng, bảo vệ API tra nguồn dữ liệu.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): distinguishing multi-threaded steps, remote partitioning, and remote chunking.
+- [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): message channels, request/reply between manager and workers.
+- [Spring Batch Reference – JobRepository and ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html): state/checkpoints, job/step lifecycles.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): message conversion, headers, and middleware adapters.
+- [RabbitMQ – Access Control](https://www.rabbitmq.com/docs/access-control): authentication/authorization and user permissions.
+- [RabbitMQ – TLS Support](https://www.rabbitmq.com/docs/ssl): TLS between clients and broker.
+- [Apache Kafka – Security](https://kafka.apache.org/documentation/#security): authentication, authorization, and encryption in transit.
+- [OWASP Cheat Sheet – Secrets Management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): keeping secrets out of source code and messages.
+- [OWASP Cheat Sheet – Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): avoiding logging secrets and sensitive data.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): object-level authorization flaws and securing data-lookup APIs.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Không gửi dữ liệu nhạy cảm trong message là một quyết định kiến trúc và vòng đời dữ liệu, không chỉ là cấu hình TLS hay xóa vài trường log.** Khi có thể, manager chỉ gửi **work reference** tới snapshot/manifest bền vững; worker tự xác thực, kiểm tra quyền và lấy dữ liệu từ nguồn được bảo vệ. Remote partitioning thường giúp giảm dữ liệu item đi qua broker, trong khi remote chunking cần kiểm tra nghiêm ngặt payload và có thể phải đổi mô hình. Nếu không thể tránh payload nhạy cảm, áp dụng data minimization, mã hóa, ACL, retention, quản lý secrets và bảo vệ mọi bản sao retry/DLQ/log. Đặc biệt, reference không phải quyền truy cập, TLS không bảo vệ dữ liệu khỏi broker hợp lệ và security không thay thế retry/restart idempotent. Chỉ tăng worker khi cả **bảo mật, tính đúng và giới hạn tài nguyên** đều đã được kiểm chứng.
+**Keeping sensitive data out of messages is an architectural and data-lifecycle decision, not merely flipping on TLS or scrubbing a couple of log fields.** Whenever possible, managers send only a **work reference** pointing to a durable snapshot/manifest; workers authenticate, pass authorization, and fetch data from a protected source. Remote partitioning typically keeps item data off the broker, whereas remote chunking demands strict payload auditing or switching models. When sensitive payloads cannot be avoided, apply data minimization, encryption, ACLs, retention limits, secret management, and protection across every retry/DLQ/log copy. Above all, a reference is not authorization, TLS does not shield plaintext from authorized broker access, and security never replaces idempotent retry/restart mechanics. Scale up workers only after **security, correctness, and resource limits** have all been proven.

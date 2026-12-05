@@ -1,25 +1,25 @@
-# Điều kiện cho dữ liệu lồng nhau và tên thuộc tính Java
+# Conditions for Nested Data and Java Property Names
 
-Trong **SPRING_DATA_COUCHBASE**, truy vấn dẫn xuất (*derived query*) cho phép Spring Data suy ra điều kiện tìm kiếm từ tên phương thức repository. Khi document chứa object lồng nhau, một điều kiện không chỉ tham chiếu tới `status` hay `email` mà còn có thể cần đọc giá trị trong `address.city` hoặc `profile.contact.email`. Cách đặt tên phương thức đúng phải dựa vào **đường dẫn thuộc tính Java**, trong khi truy vấn SQL++ thực thi trên **đường dẫn trường JSON** đã được document mapping ánh xạ.
+In **SPRING_DATA_COUCHBASE**, derived queries allow Spring Data to infer search conditions from repository method names. When documents contain nested objects, a condition may need to reference not only `status` or `email`, but also values inside `address.city` or `profile.contact.email`. Proper method naming must be based on **Java property paths**, while the SQL++ query executes against **JSON field paths** resolved by document mapping.
 
-Bài thuộc chương **Truy vấn dẫn xuất**, tập trung vào **điều kiện cho dữ liệu lồng nhau và tên thuộc tính Java**. Nội dung giải thích quy tắc phân tích đường dẫn, cách xử lý khi tên thuộc tính phẳng trùng với cách ghép tên property lồng nhau, vai trò của `@Field`, và giới hạn khi truy vấn mảng object. Đây là phần quan trọng của tầng truy cập Couchbase bằng Spring Data, nơi repository và `CouchbaseTemplate` phối hợp với SQL++, bucket/scope/collection, index, TTL, CAS, giao dịch và API reactive để giữ dữ liệu chính xác và hệ thống có thể vận hành.
+This lesson belongs to the **Derived Queries** chapter and focuses on **conditions for nested data and Java property names**. It explains path-resolution rules, how to handle collisions between flat property names and concatenated nested property names, the role of `@Field`, and limitations when querying arrays of objects. This is an essential part of the Couchbase data access layer in Spring Data, where repositories and `CouchbaseTemplate` coordinate with SQL++, bucket/scope/collection, indexes, TTL, CAS, transactions, and reactive APIs to keep data accurate and the system operational.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **property Java**, **field JSON** và **document ID** trong Spring Data Couchbase.
-2. Đọc cấu trúc entity và diễn đạt điều kiện trên object lồng nhau qua đường dẫn property.
-3. Giải thích vì sao `findByAddressCity(...)` có thể khác `findByAddress_City(...)`.
-4. Dùng `@Field` để ánh xạ tên property Java sang JSON, kể cả tại nhiều tầng lồng nhau.
-5. Kết hợp đường dẫn property với `And`, `In`, phép so sánh, `Sort` và `Pageable` khi phiên bản hỗ trợ.
-6. Nhận biết `NULL`, `MISSING` và dữ liệu lồng nhau thiếu một tầng ở giữa.
-7. Thiết kế index cho đường dẫn JSON, phân biệt object lồng nhau với **mảng object** và biết khi nào dùng SQL++ tường minh.
-8. Kiểm tra derived query bằng dữ liệu biên, `EXPLAIN` và các tình huống nhất quán sau khi ghi.
+1. Distinguish **Java properties**, **JSON fields**, and **document IDs** in Spring Data Couchbase.
+2. Read entity structures and express conditions on nested objects using property paths.
+3. Explain why `findByAddressCity(...)` can differ from `findByAddress_City(...)`.
+4. Use `@Field` to map Java property names to JSON, even across multiple nesting levels.
+5. Combine property paths with `And`, `In`, comparisons, `Sort`, and `Pageable` when supported by your version.
+6. Recognize `NULL`, `MISSING`, and nested data missing an intermediate level.
+7. Design indexes for JSON paths, distinguish nested objects from **arrays of objects**, and know when to use explicit SQL++.
+8. Test derived queries using edge-case data, `EXPLAIN`, and post-write consistency scenarios.
 
-## 2. Ba lớp tên gọi cần phân biệt
+## 2. Three Naming Layers to Distinguish
 
-Giả sử một document nằm trong bucket `app`, scope `crm`, collection `customers` và có cấu trúc:
+Suppose a document resides in bucket `app`, scope `crm`, collection `customers`, with the following structure:
 
 ```json
 {
@@ -40,24 +40,24 @@ Giả sử một document nằm trong bucket `app`, scope `crm`, collection `cus
 }
 ```
 
-Ví dụ này cố tình chứa **hai nơi lưu thông tin thành phố**:
+This example intentionally stores **city information in two places**:
 
-- `address_info.city_name`: thành phố trong object địa chỉ lồng nhau.
-- `address_city`: một trường chuỗi phẳng ở document gốc, có thể đến từ hệ thống cũ.
+- `address_info.city_name`: the city inside the nested address object.
+- `address_city`: a flat string field at the document root, perhaps from a legacy system.
 
-Document còn có ID, chẳng hạn `customer::1001`, được Couchbase quản lý tách khỏi nội dung JSON.
+The document also has an ID, such as `customer::1001`, managed by Couchbase separately from the JSON body.
 
-| Lớp tên | Ví dụ | Vai trò |
+| Naming layer | Example | Role |
 | --- | --- | --- |
-| **Property Java** | `address`, `city`, `addressCity` | Tên Java để Spring Data phân tích method name. |
-| **Field JSON** | `address_info`, `city_name`, `address_city` | Đường dẫn thực trong document và SQL++/index. |
-| **Document ID** | `customer::1001` | Khóa key-value, thường được mapping qua `@Id`. |
+| **Java property** | `address`, `city`, `addressCity` | Java names parsed by Spring Data from the method name. |
+| **JSON field** | `address_info`, `city_name`, `address_city` | Actual paths in the document and in SQL++/indexes. |
+| **Document ID** | `customer::1001` | Key-value key, typically mapped via `@Id`. |
 
-Lỗi phổ biến là nhìn JSON thấy `address_info.city_name` rồi khai báo phương thức `findByAddressInfoCityName`, dù entity Java thực tế có property `address.city`. Đúng hay sai được quyết định bằng **mô hình entity**, không phải bằng cách nối tên khóa JSON.
+A common mistake is seeing `address_info.city_name` in JSON and declaring `findByAddressInfoCityName`, even though the Java entity actually has `address.city`. Validity is determined by the **entity model**, not by concatenating JSON key names.
 
-## 3. Khai báo model Java để ánh xạ object lồng nhau
+## 3. Declaring Java Models to Map Nested Objects
 
-Giả sử kết nối đến bucket `app` đã được cấu hình, và ứng dụng dùng các annotation scope/collection tương thích với phiên bản Spring Data Couchbase đã chọn.
+Assume the connection to bucket `app` is configured and the application uses scope/collection annotations compatible with the chosen Spring Data Couchbase version.
 
 ```java
 package example.crm;
@@ -93,10 +93,10 @@ public class Customer {
     private List<Contact> contacts;
 
     protected Customer() {
-        // Dành cho cơ chế mapping.
+        // For the mapping mechanism.
     }
 
-    // Constructor nghiệp vụ và getters/setters được lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 
 class Address {
@@ -112,7 +112,7 @@ class Address {
 
     protected Address() {}
 
-    // Getters/setters được lược bỏ.
+    // Getters/setters omitted.
 }
 
 class AddressDetails {
@@ -122,7 +122,7 @@ class AddressDetails {
 
     protected AddressDetails() {}
 
-    // Getters/setters được lược bỏ.
+    // Getters/setters omitted.
 }
 
 class Contact {
@@ -135,23 +135,23 @@ class Contact {
 
     protected Contact() {}
 
-    // Getters/setters được lược bỏ.
+    // Getters/setters omitted.
 }
 ```
 
-Trong entity này:
+In this entity:
 
-- Java `Customer.address` tương ứng với JSON `address_info`.
-- Java `Customer.address.city` tương ứng với JSON `address_info.city_name`.
-- Java `Customer.address.details.zone` tương ứng với JSON `address_info.details.zone`.
-- Java `Customer.addressCity` tương ứng với JSON `address_city`.
-- Java `Customer.contacts` là **một danh sách các object**, khác với object đơn `address`.
+- Java `Customer.address` corresponds to JSON `address_info`.
+- Java `Customer.address.city` corresponds to JSON `address_info.city_name`.
+- Java `Customer.address.details.zone` corresponds to JSON `address_info.details.zone`.
+- Java `Customer.addressCity` corresponds to JSON `address_city`.
+- Java `Customer.contacts` is **a list of objects**, unlike the single `address` object.
 
-Các thành phần object được mapping theo quy tắc và converter của Spring Data Couchbase. Nếu dùng converter tùy chỉnh, dữ liệu thực tế có thể không giống cấu trúc ví dụ; cần kiểm tra JSON được lưu và truy vấn do framework sinh ra.
+Object components are mapped according to Spring Data Couchbase rules and converters. If custom converters are used, actual stored data may differ from the example structure; inspect both the persisted JSON and the queries generated by the framework.
 
-## 4. Derived query dùng tên property Java, không dùng tên field JSON
+## 4. Derived Queries Use Java Property Names, Not JSON Field Names
 
-Một repository tìm thành phố trong object lồng nhau có thể khai báo theo đường dẫn property:
+A repository searching for a city inside a nested object can declare property paths:
 
 ```java
 package example.crm;
@@ -176,40 +176,40 @@ public interface CustomerRepository
 }
 ```
 
-Ký tự `_` trong `Address_City` **không phải** một ký tự nằm trong tên trường JSON. Nó là **điểm tách đường dẫn property một cách tường minh** trong cách Spring Data phân tích tên phương thức: từ property `address` đi tiếp vào property `city`.
+The `_` character in `Address_City` is **not** a character in the JSON field name. It is an **explicit property-path separator** in Spring Data's method-name parser: starting at property `address`, then navigating into property `city`.
 
-Cách diễn giải các phương thức trên:
+How the methods above are interpreted:
 
-| Tên phương thức | Property Java | JSON được nhắm tới |
+| Method name | Java property | Targeted JSON |
 | --- | --- | --- |
 | `findByAddress_City` | `address.city` | `address_info.city_name` |
-| `findByStatusAndAddress_City` | `status` và `address.city` | `status` và `address_info.city_name` |
+| `findByStatusAndAddress_City` | `status` and `address.city` | `status` and `address_info.city_name` |
 | `findByAddress_District` | `address.district` | `address_info.district_name` |
 | `findByAddress_Details_Zone` | `address.details.zone` | `address_info.details.zone` |
 | `findByAddressCity` | `addressCity` | `address_city` |
 
-Phương thức `findByAddress_City("HANOI")` có thể được hiểu theo SQL++ minh họa:
+The method `findByAddress_City("HANOI")` can be illustrated in SQL++ as:
 
 ```sql
--- Biểu đạt logic, không phải nguyên văn SQL++ của mọi phiên bản.
+-- Expresses logic, not verbatim SQL++ across every version.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`address_info`.`city_name` = $city;
 ```
 
-Spring Data Couchbase có thể thêm metadata document, điều kiện phân biệt kiểu entity và cách binding tham số khác. Khi đánh giá tính chính xác hoặc index, phải xem truy vấn thực sự được thư viện sinh ra.
+Spring Data Couchbase may add document metadata, an entity-type discriminator condition, and different parameter bindings. When evaluating correctness or indexes, inspect the actual query generated by the library.
 
-### 4.1. Vì sao `findByAddressInfoCityName` là sai?
+### 4.1. Why Is `findByAddressInfoCityName` Wrong?
 
-Phương thức này khiến parser tìm các property mang tên `addressInfoCityName`, hoặc thử tách thành những property Java tương ứng. Nhưng entity không có `addressInfo` hay `cityName` ở nơi đó: `address_info` và `city_name` chỉ là tên **JSON** được khai báo qua `@Field`.
+This method makes the parser look for properties named `addressInfoCityName`, or attempt to split it into corresponding Java properties. However, the entity has neither `addressInfo` nor `cityName` there: `address_info` and `city_name` are only **JSON** names declared via `@Field`.
 
-Trong ví dụ, cần dùng `findByAddress_City` để diễn đạt `Customer.address.city`. Trên một entity khác có property Java thực sự tên `addressInfo` chứa property `cityName`, cách đặt tên sẽ khác. Không tồn tại một quy tắc “chuyển snake_case JSON thành CamelCase method” mà có thể áp dụng độc lập với model Java.
+In the example, you must use `findByAddress_City` to express `Customer.address.city`. On a different entity whose Java property is genuinely named `addressInfo` containing a `cityName` property, the naming would differ. There is no standalone rule for "converting JSON snake_case to method CamelCase" independently of the Java model.
 
-## 5. Tại sao cần dấu gạch dưới `_` để tách đường dẫn?
+## 5. Why Is the Underscore `_` Needed to Separate Paths?
 
-Spring Data Commons có bộ phân tích property path: khi gặp tên method dạng `findByAddressCity`, parser cố xác định một property tên `addressCity` ở entity gốc; nếu không tìm được, nó có thể diễn giải theo đường dẫn `address.city` tùy cấu trúc model và quy tắc phân tích.
+Spring Data Commons includes a property-path parser: when encountering a method name like `findByAddressCity`, the parser tries to resolve a property named `addressCity` on the root entity; if none exists, it may interpret the path as `address.city` depending on model structure and parsing rules.
 
-Điều này dẫn đến **mơ hồ** nếu entity có đồng thời:
+This introduces **ambiguity** if the entity simultaneously has:
 
 ```java
 @Field("address_info")
@@ -219,23 +219,23 @@ private Address address;
 private String addressCity;
 ```
 
-Cả hai thông tin đều hợp lệ nhưng mang nghĩa khác nhau. Quy tắc đọc:
+Both fields are valid yet mean different things. Parsing rule:
 
 ```java
 findByAddressCity("HANOI")
 ```
 
-ưu tiên property **phẳng** `addressCity` khi property đó tồn tại. Trong khi:
+prefers the **flat** property `addressCity` when that property exists. Meanwhile:
 
 ```java
 findByAddress_City("HANOI")
 ```
 
-buộc parser đi theo đường dẫn **lồng nhau** `address.city`.
+forces the parser to follow the **nested** path `address.city`.
 
-### 5.1. Ví dụ dữ liệu cho thấy khác biệt
+### 5.1. Data Example Showing the Difference
 
-Giả sử một document lưu:
+Suppose a document stores:
 
 ```json
 {
@@ -246,29 +246,29 @@ Giả sử một document lưu:
 }
 ```
 
-Hai lời gọi này không tương đương:
+These two calls are not equivalent:
 
 ```java
 repository.findByAddressCity("HANOI");
-// So với:
+// Versus:
 repository.findByAddress_City("HANOI");
 ```
 
-Bản đầu tìm giá trị `address_city` ở cấp gốc, tức `HCM` nên **không khớp** document. Bản sau tìm `address_info.city_name`, tức `HANOI` nên **khớp**.
+The first searches root-level `address_city`, which is `HCM`, so it **does not match** the document. The second searches `address_info.city_name`, which is `HANOI`, so it **matches**.
 
-Nếu dùng `findByAddressCity` để định nghĩa bộ lọc mới trong khi nghiệp vụ yêu cầu thành phố của địa chỉ lồng nhau, code có thể chạy bình thường nhưng trả kết quả sai. Đây là lỗi khó nhận ra hơn lỗi parser từ chối một tên phương thức không tồn tại property.
+If you use `findByAddressCity` to define a new filter when business rules require the nested address's city, the code may run without errors yet return wrong results. This is a harder bug to spot than a parser failure rejecting a nonexistent property name.
 
-### 5.2. Dấu `_` trong method khác dấu `_` trong JSON
+### 5.2. `_` in Methods Differs from `_` in JSON
 
-- `Address_City`: ký tự `_` là cú pháp tách **property path** trong tên method Spring Data.
-- `address_info`, `city_name`: ký tự `_` là một phần tên khóa JSON.
-- `AddressCity`: không có ký tự tách, có thể trỏ thẳng tới property Java `addressCity`.
+- `Address_City`: the `_` character is syntax separating **property paths** in a Spring Data method name.
+- `address_info`, `city_name`: the `_` character is part of the JSON key name.
+- `AddressCity`: no separator character; can point directly to the Java property `addressCity`.
 
-Đừng cố đặt property Java tên `address_city` chỉ để khớp JSON; cách đó làm parser khó diễn giải và phá vỡ quy ước đặt tên Java. Giữ property Java có tên rõ nghĩa, dùng `@Field` cho mapping trường vật lý.
+Do not try to name a Java property `address_city` just to match JSON; doing so confuses the parser and breaks Java naming conventions. Keep Java property names idiomatic and use `@Field` for physical field mapping.
 
-## 6. Kết hợp điều kiện lồng nhau với trường cấp gốc
+## 6. Combining Nested Conditions with Root-Level Fields
 
-Ví dụ tìm khách hàng **ACTIVE** trong thành phố **HANOI**:
+Example: find **ACTIVE** customers in city **HANOI**:
 
 ```java
 List<Customer> findByStatusAndAddress_City(
@@ -276,23 +276,23 @@ List<Customer> findByStatusAndAddress_City(
 );
 ```
 
-Lời gọi:
+Call:
 
 ```java
 List<Customer> customers = repository
     .findByStatusAndAddress_City("ACTIVE", "HANOI");
 ```
 
-Ý định SQL++:
+SQL++ intent:
 
 ```sql
 WHERE c.`status` = "ACTIVE"
   AND c.`address_info`.`city_name` = "HANOI"
 ```
 
-Tên phương thức thể hiện hai điều kiện, một property cấp gốc (`status`), một property lồng nhau (`address.city`). Thứ tự tham số phải tương ứng với thứ tự property trong tên method.
+The method name expresses two conditions: one root-level property (`status`) and one nested property (`address.city`). Parameter order must match the property order in the method name.
 
-Tương tự, kết hợp hai property lồng nhau:
+Similarly, combining two nested properties:
 
 ```java
 List<Customer> findByAddress_CityAndAddress_District(
@@ -301,45 +301,45 @@ List<Customer> findByAddress_CityAndAddress_District(
 );
 ```
 
-Ý định:
+Intent:
 
 ```sql
 WHERE c.`address_info`.`city_name` = "HANOI"
   AND c.`address_info`.`district_name` = "CAU_GIAY"
 ```
 
-Nếu trộn nhiều `And` và `Or`, phải kiểm tra cách parser nhóm điều kiện. Đối với nhóm ngoặc nghiệp vụ phức tạp, dùng SQL++ tường minh qua `@Query` thường dễ đọc hơn một tên phương thức dài.
+If mixing multiple `And` and `Or` clauses, check how the parser groups conditions. For complex parenthesized business logic, explicit SQL++ via `@Query` is usually easier to read than a long method name.
 
-## 7. Đường dẫn sâu hơn hai tầng
+## 7. Paths Deeper Than Two Levels
 
-Khi model có `Customer.address.details.zone`, tên phương thức có thể diễn đạt ranh giới mỗi tầng:
+When the model has `Customer.address.details.zone`, the method name can mark each boundary:
 
 ```java
 List<Customer> findByAddress_Details_Zone(String zone);
 ```
 
-Lời gọi:
+Call:
 
 ```java
 List<Customer> northCustomers =
     repository.findByAddress_Details_Zone("NORTH");
 ```
 
-Đường JSON dự kiến là `address_info.details.zone`. Khi dùng property lồng nhau nhiều tầng, cần kiểm tra:
+The expected JSON path is `address_info.details.zone`. When using multi-level nested properties, verify:
 
-1. Mỗi đoạn của đường dẫn có đúng property Java không: `address` → `details` → `zone`.
-2. Kiểu Java tại mỗi tầng có được document mapper nhận diện như object phù hợp không.
-3. Tên JSON có bị đổi bởi `@Field` hoặc converter tùy chỉnh không.
-4. SQL++ sinh ra có tham chiếu đúng đường JSON đã lưu không.
-5. Có index hỗ trợ đường dẫn và predicate thực tế không.
+1. Each segment corresponds to an exact Java property: `address` → `details` → `zone`.
+2. The Java type at each level is recognized by the document mapper as an appropriate object.
+3. Whether JSON names are overridden by `@Field` or custom converters.
+4. Whether generated SQL++ references the exact stored JSON path.
+5. Whether an index supports the actual path and predicate.
 
-**Giới hạn theo phiên bản:** Bộ phân tích property path thuộc Spring Data Commons, nhưng khả năng tạo SQL++ hợp lệ cho một cấu trúc lồng nhau cụ thể phụ thuộc Spring Data Couchbase và mapping. Vì vậy, trước khi phụ thuộc vào một tên phương thức nhiều tầng, hãy kiểm thử với phiên bản ứng dụng thực tế. Nếu truy vấn dẫn xuất không hỗ trợ đúng đường dẫn mong muốn, dùng `@Query` hoặc `CouchbaseTemplate` để diễn đạt rõ điều kiện.
+**Version limitation:** The property-path parser belongs to Spring Data Commons, but the ability to generate valid SQL++ for a specific nested structure depends on Spring Data Couchbase and its mapping layer. Therefore, test against your actual application version before relying on a deeply nested method name. If derived queries do not support the desired path properly, use `@Query` or `CouchbaseTemplate` to express the condition explicitly.
 
-## 8. Kết hợp đường dẫn với `In`, phép so sánh và sắp xếp
+## 8. Combining Paths with `In`, Comparisons, and Sorting
 
-Những hậu tố quen thuộc của Spring Data có thể biểu diễn điều kiện trên property lồng nhau, miễn phiên bản Couchbase repository hỗ trợ tổ hợp cần dùng.
+Familiar Spring Data suffixes can express conditions on nested properties, provided your Couchbase repository version supports the combination used.
 
-Ví dụ tìm khách hàng ở một trong nhiều thành phố:
+Example: find customers in one of several cities:
 
 ```java
 List<Customer> findByAddress_CityIn(
@@ -347,23 +347,23 @@ List<Customer> findByAddress_CityIn(
 );
 ```
 
-Diễn giải:
+Interpretation:
 
 ```sql
 WHERE c.`address_info`.`city_name` IN ["HANOI", "DANANG"]
 ```
 
-Hoặc tìm theo mã bưu điện nếu model lưu kiểu chuỗi:
+Or look up by postal code if the model stores it as a string:
 
 ```java
 List<Customer> findByAddress_PostalCode(String postalCode);
 ```
 
-Để phương thức cuối hợp lệ, phải **bổ sung property `postalCode` vào class `Address`**, chẳng hạn `@Field("postal_code") private String postalCode;`. Ở model hiện tại, `Address` chưa có property đó; khai báo method mà không sửa entity sẽ gây lỗi parse property. Đây là minh họa về việc tên method phải xuất phát từ model, không thể tự chọn một property chỉ vì JSON chứa khóa tương tự.
+For the last method to be valid, you must **add the `postalCode` property to class `Address`**, for instance `@Field("postal_code") private String postalCode;`. In the current model, `Address` does not have that property; declaring the method without updating the entity will cause a property-parsing error. This illustrates that method names must come from the Java model—you cannot invent a property merely because JSON contains a similar key.
 
-### 8.1. Phân trang và sắp xếp
+### 8.1. Pagination and Sorting
 
-Có thể khai báo phương thức có phân trang:
+You can declare a paginated method:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -376,7 +376,7 @@ Page<Customer> findByStatusAndAddress_City(
 );
 ```
 
-Nếu cần sắp xếp theo thành phố lồng nhau, đường property như `address.city` có thể được truyền qua API `Sort` **khi module/phiên bản hỗ trợ việc chuyển đường dẫn thành trường JSON**:
+If you need to sort by a nested city, a property path like `address.city` can be passed through the `Sort` API **when your module/version supports translating the path to a JSON field**:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -393,13 +393,13 @@ var page = repository.findByStatusAndAddress_City(
 );
 ```
 
-Cần quan sát SQL++ tạo ra để chắc chắn `Sort` đã dùng `address_info.city_name` và index phù hợp. Không mặc định mọi cấu trúc nested sort hoặc keyword `OrderByAddress_City` được hỗ trợ đồng nhất ở mọi phiên bản Couchbase. Với tập dữ liệu có giá trị sort trùng nhau, cần khóa phụ để phân trang ổn định.
+Inspect the generated SQL++ to confirm that `Sort` uses `address_info.city_name` and a suitable index. Do not assume every nested sort construct or `OrderByAddress_City` keyword is uniformly supported across all Couchbase versions. When datasets have duplicate sort values, add a tie-breaker key for stable pagination.
 
-`Page` có thể phát sinh truy vấn đếm ngoài truy vấn lấy dữ liệu. Nếu chỉ cần trang tiếp theo và không cần tổng số, cân nhắc kiểu phân trang khác được phiên bản hỗ trợ để tránh chi phí đếm lớn.
+`Page` may trigger a count query in addition to the data query. If you only need the next page and not the total count, consider another pagination type supported by your version to avoid expensive counts.
 
-## 9. Object lồng nhau và mảng object là hai bài toán khác nhau
+## 9. Nested Objects and Arrays of Objects Are Two Different Problems
 
-Với một object đơn:
+With a single object:
 
 ```json
 {
@@ -409,9 +409,9 @@ Với một object đơn:
 }
 ```
 
-đường truy cập `address_info.city_name` diễn đạt rõ **một** giá trị.
+the path `address_info.city_name` clearly denotes **one** value.
 
-Nhưng với mảng object:
+However, with an array of objects:
 
 ```json
 {
@@ -422,9 +422,9 @@ Nhưng với mảng object:
 }
 ```
 
-yêu cầu “tìm document có **một phần tử contact** với `type = MOBILE` và `value = 0900000001`” đòi hỏi xét **cùng một phần tử** của mảng. Không nên tự suy diễn một tên như `findByContacts_TypeAndContacts_Value` sẽ tạo ra cùng ý nghĩa. Parser có thể không hỗ trợ traversal qua collection theo cách mong đợi, và hai điều kiện cũng có thể vô tình trỏ tới các phần tử khác nhau nếu biểu thức không được nhóm đúng.
+a requirement to "find documents having **a contact element** with `type = MOBILE` and `value = 0900000001`" requires evaluating **the same element** of the array. Do not assume a name like `findByContacts_TypeAndContacts_Value` produces the same meaning. The parser may not support collection traversal as expected, and the two conditions could also inadvertently match different array elements if the expression is not grouped properly.
 
-SQL++ cho một phần tử cùng thỏa hai điều kiện có thể được viết rõ:
+SQL++ requiring a single element to satisfy both conditions can be written explicitly:
 
 ```sql
 SELECT c.*
@@ -435,13 +435,13 @@ WHERE ANY contact IN c.`contacts`
       END;
 ```
 
-Ý nghĩa của `ANY ... SATISFIES ... END` là tồn tại **ít nhất một** phần tử trong mảng `contacts` thỏa đồng thời hai predicate. Đây là tình huống thích hợp để dùng SQL++ tường minh qua `@Query` hoặc API query linh hoạt như `CouchbaseTemplate`, đồng thời xây dựng index mảng phù hợp nếu truy vấn thường xuyên và dữ liệu lớn.
+The meaning of `ANY ... SATISFIES ... END` is that **at least one** element in the `contacts` array satisfies both predicates simultaneously. This is an ideal case for explicit SQL++ via `@Query` or a flexible query API like `CouchbaseTemplate`, paired with an appropriate array index if queries are frequent and data volume is large.
 
-**Điểm phân biệt:** `In` trong `findByAddress_CityIn(cities)` là kiểm tra **một field đơn** thuộc một tập giá trị truyền vào. Nó không tự biến việc truy cập mảng object `contacts` thành điều kiện tồn tại trên một phần tử. Hai mục tiêu cần các biểu thức khác nhau.
+**Key distinction:** `In` in `findByAddress_CityIn(cities)` checks whether **one scalar field** belongs to a passed-in set of values. It does not turn access to the `contacts` object array into an existential condition over one element. The two goals require different expressions.
 
-## 10. `NULL`, `MISSING` và thiếu object cha
+## 10. `NULL`, `MISSING`, and Missing Parent Objects
 
-JSON có thể tồn tại ở những trạng thái sau:
+JSON can exist in any of these states:
 
 ```json
 {"address_info": {"city_name": "HANOI"}}
@@ -463,31 +463,31 @@ JSON có thể tồn tại ở những trạng thái sau:
 {}
 ```
 
-Đối với câu truy vấn tìm `address_info.city_name = "HANOI"`, chỉ document đầu tiên có chuỗi `HANOI` được mong đợi khớp. Các trường hợp sau khác nhau:
+For a query looking for `address_info.city_name = "HANOI"`, only the first document containing `"HANOI"` is expected to match. The remaining cases differ:
 
-- Có `address_info` nhưng `city_name` là `NULL`.
-- Có object `address_info` nhưng thiếu `city_name` → đường dẫn có thể dẫn đến `MISSING`.
-- `address_info` bằng `NULL` hoặc hoàn toàn `MISSING` → đường dẫn lồng nhau không có giá trị chuỗi để so sánh.
+- `address_info` exists, but `city_name` is `NULL`.
+- `address_info` object exists, but `city_name` is absent → the path can evaluate to `MISSING`.
+- `address_info` is `NULL` or completely `MISSING` → the nested path has no string value to compare.
 
-Không đồng nhất `NULL` và `MISSING` trong Couchbase. Cú pháp SQL++ có `IS NULL` và `IS MISSING` để làm rõ ý định:
+Do not conflate `NULL` and `MISSING` in Couchbase. SQL++ provides `IS NULL` and `IS MISSING` to make intent explicit:
 
 ```sql
--- Chỉ lấy trường city_name được lưu dưới dạng null.
+-- Only match when city_name is stored as null.
 WHERE c.`address_info`.`city_name` IS NULL
 
--- Xét biểu thức đường dẫn bị thiếu.
+-- Check for a missing path expression.
 WHERE c.`address_info`.`city_name` IS MISSING
 ```
 
-Khi object cha không có hoặc không đúng kiểu, cần kiểm tra giá trị biểu thức và quy tắc mong muốn, đặc biệt nếu nghiệp vụ cần phân biệt **cha bị thiếu** với **con bị thiếu**. Khi đó có thể tách điều kiện kiểm tra từng cấp trong SQL++ thay vì dựa vào một tên phương thức `IsNull`.
+When the parent object is absent or of the wrong type, verify the expression result and desired semantics, especially if business rules distinguish a **missing parent** from a **missing child field**. In that case, check each level separately in SQL++ rather than relying on an `IsNull` method name.
 
-Nếu query creator cung cấp keyword `IsNull` cho property lồng nhau, không được mặc định rằng nó tìm cả `MISSING`. Muốn xử lý riêng các trạng thái, hãy viết `@Query` và kiểm tra trên document thật.
+If the query creator supports the `IsNull` keyword for nested properties, do not assume it also matches `MISSING`. To handle each state separately, write `@Query` and test against real documents.
 
-## 11. Index cho JSON path lồng nhau
+## 11. Indexes for Nested JSON Paths
 
-Derived query lọc trường nội dung thường chạy qua Query Service và index SQL++. Index cần tham chiếu **đường dẫn JSON vật lý**, không phải property Java.
+Derived queries filtering on content fields usually execute through the Query Service and SQL++ indexes. Indexes must reference **physical JSON paths**, not Java properties.
 
-Giả sử Spring Data Couchbase trong ứng dụng sinh predicate phân biệt loại entity qua trường `_class`, một index minh họa là:
+Assuming Spring Data Couchbase in your application generates an entity-type discriminator predicate via `_class`, an illustrative index is:
 
 ```sql
 CREATE INDEX ix_customer_type_status_address_city
@@ -498,7 +498,7 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Index này có thể hữu ích cho bộ lọc:
+This index can be useful for the filter:
 
 ```sql
 WHERE c.`_class` = "example.crm.Customer"
@@ -506,17 +506,17 @@ WHERE c.`_class` = "example.crm.Customer"
   AND c.`address_info`.`city_name` = "HANOI"
 ```
 
-**Chỉ mang tính minh họa:** tên/giá trị discriminator và query thật do framework sinh ra phụ thuộc cấu hình mapping. Nếu ứng dụng không dùng `_class` như giả định, cần thiết kế index khác. Không chép nguyên index mà chưa xem SQL++ thực tế.
+**Illustrative only:** the discriminator name/value and the actual framework-generated query depend on mapping configuration. If the application does not use `_class` as assumed, design a different index. Never copy an index blindly without inspecting the actual SQL++.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Đối chiếu property `address.city` với JSON `address_info.city_name`, kể cả alias được `@Field` khai báo ở mỗi cấp.
-2. Với điều kiện kết hợp, xem thứ tự trường equality và range trong index; không mặc định index cho `address_city` cấp gốc dùng được cho `address_info.city_name`.
-3. Index kết hợp như `(_class, status, address_info.city_name)` có thể phù hợp với truy vấn lọc type và status trước, nhưng không nhất thiết tối ưu khi chỉ tìm city.
-4. Trường lồng nhau có thể `MISSING` ở nhiều document; cách index lưu/xử lý giá trị thiếu cần được kiểm tra trong kế hoạch thực thi và mục tiêu truy vấn.
-5. Không tạo một index mới cho mọi phương thức repository; cân nhắc độ chọn lọc, chi phí ghi và tài nguyên.
+1. Cross-reference property `address.city` with JSON `address_info.city_name`, including `@Field` aliases declared at every level.
+2. For combined conditions, consider the order of equality and range fields in the index; do not assume an index on root-level `address_city` works for `address_info.city_name`.
+3. A composite index like `(_class, status, address_info.city_name)` may fit queries that filter on type and status first, but is not necessarily optimal when searching only by city.
+4. Nested fields may be `MISSING` in many documents; inspect how the index stores and handles missing values in the execution plan and against query goals.
+5. Do not create a new index for every repository method; weigh selectivity, write cost, and resources.
 
-### 11.1. Kiểm tra với `EXPLAIN`
+### 11.1. Inspecting with `EXPLAIN`
 
 ```sql
 EXPLAIN
@@ -526,13 +526,13 @@ WHERE c.`status` = "ACTIVE"
   AND c.`address_info`.`city_name` = "HANOI";
 ```
 
-Câu SQL++ chỉ mô tả logic. Trước khi kết luận index phù hợp, hãy dùng SQL++ đúng với câu do Spring Data thực thi, bổ sung discriminator/projection nếu có, rồi kiểm tra index được chọn, lượng quét, bước fetch và sort trên dữ liệu đại diện.
+This SQL++ only describes the logic. Before concluding an index is suitable, use the exact SQL++ executed by Spring Data, including discriminator/projection if present, then inspect the chosen index, scan volume, fetch stage, and sort stage on representative data.
 
-Đối với mảng `contacts`, có thể cần **array index** và dạng predicate `ANY` tương ứng; index trường object đơn không tự tối ưu mọi truy vấn trên array.
+For the `contacts` array, you may need an **array index** and corresponding `ANY` predicate; an index on a single object field does not automatically optimize queries over arrays.
 
-## 12. Kiểu trả về và truy vấn khi thiếu dữ liệu
+## 12. Return Types and Querying Missing Data
 
-Một số chữ ký thường gặp:
+Common signatures:
 
 ```java
 List<Customer> findByAddress_City(String city);
@@ -544,41 +544,41 @@ boolean existsByStatusAndAddress_City(
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Kiểu trả về | Dùng khi | Lưu ý |
+| Return type | When to use | Notes |
 | --- | --- | --- |
-| `List<Customer>` | Cần nhiều document. | Có thể tải tập lớn, nên giới hạn/paginate. |
-| `Page<Customer>` | Cần phân trang và tổng số. | Có thể thêm query count. |
-| `long` với `countBy...` | Chỉ cần biết số lượng. | Giảm nhu cầu tải entity. |
-| `boolean` với `existsBy...` | Chỉ cần kiểm tra có ít nhất một document. | Không bảo đảm uniqueness. |
-| `Optional<Customer>` | Nghiệp vụ bảo đảm 0 hoặc 1 document. | Nhiều kết quả có thể gây lỗi. |
+| `List<Customer>` | Multiple documents needed. | May load a large set; limit or paginate. |
+| `Page<Customer>` | Pagination and total count needed. | May issue an extra count query. |
+| `long` with `countBy...` | Only the count is needed. | Avoids loading full entities. |
+| `boolean` with `existsBy...` | Only checking if at least one document exists. | Does not guarantee uniqueness. |
+| `Optional<Customer>` | Business rules guarantee 0 or 1 document. | Multiple matches may throw an error. |
 
-**Đặc biệt với dữ liệu thiếu:** Nếu nhiều document không có `address_info` hoặc `city_name`, chúng không trở thành một kết quả “thành phố rỗng” trừ khi SQL++ được thiết kế để xử lý như vậy. Nếu màn hình yêu cầu tìm “khách hàng chưa cập nhật địa chỉ”, nên viết bộ lọc dành riêng cho trạng thái thiếu địa chỉ, thay vì truyền chuỗi rỗng vào `findByAddress_City("")` và hy vọng nó khớp.
+**Especially with missing data:** If many documents lack `address_info` or `city_name`, they do not become an "empty city" match unless the SQL++ is written to treat them that way. If a screen needs to find "customers who haven't updated their address," write a filter specifically for missing-address states rather than passing an empty string to `findByAddress_City("")` hoping it matches.
 
-## 13. Consistency, TTL, CAS, giao dịch và reactive
+## 13. Consistency, TTL, CAS, Transactions, and Reactive
 
-### 13.1. Vì sao vừa cập nhật địa chỉ mà `findByAddress_City` chưa thấy?
+### 13.1. Why Does `findByAddress_City` Miss a Newly Updated Address?
 
-Trong Couchbase, đường key-value và SQL++ index có thể cập nhật theo nhịp khác nhau:
+In Couchbase, the key-value path and SQL++ indexes can update at different cadences:
 
 ```text
-save(customer)                   -> ghi document thành công
-findById(customer.id)            -> truy cập theo ID bằng key-value
-findByAddress_City("HANOI")      -> truy vấn SQL++ qua index
+save(customer)                   -> document write succeeds
+findById(customer.id)            -> lookup by ID via key-value
+findByAddress_City("HANOI")      -> SQL++ query via index
 ```
 
-Truy vấn theo field lồng nhau có thể chưa thấy ngay thay đổi nếu index chưa phản ánh lần ghi. Nếu ứng dụng bắt buộc đọc lại ngay theo `address.city`, cần xem xét mức query scan consistency phù hợp (ví dụ tương đương `REQUEST_PLUS` khi API/phiên bản hỗ trợ) hoặc dùng document ID. Mức nhất quán cao hơn có thể tăng độ trễ truy vấn.
+Queries on nested fields may not see changes immediately if the index has not yet reflected the write. If the application must immediately read back by `address.city`, consider an appropriate query scan consistency level (such as `REQUEST_PLUS` equivalent when supported by the API/version) or look up by document ID. Higher consistency levels can increase query latency.
 
-### 13.2. TTL, CAS và transaction
+### 13.2. TTL, CAS, and Transactions
 
-- **TTL:** Document hết hạn có thể biến mất khỏi mọi truy vấn, dù đường dẫn property và giá trị thành phố không thay đổi.
-- **CAS/optimistic locking:** Đọc document từ `findByAddress_City` không khóa dữ liệu trước một lần `save` tiếp theo; khi nhiều tiến trình sửa địa chỉ, cần xử lý xung đột ghi theo cơ chế phù hợp.
-- **Giao dịch:** `findBy...` rồi `save(...)` không tự tạo một giao dịch nguyên tử. Nếu nghiệp vụ yêu cầu đổi đồng bộ địa chỉ ở nhiều document, cần đánh giá transaction và giới hạn hỗ trợ của SDK/Spring Data Couchbase.
+- **TTL:** Expired documents can disappear from all queries even when property paths and city values have not changed.
+- **CAS/optimistic locking:** Reading documents via `findByAddress_City` does not lock data before a subsequent `save`; when multiple processes edit an address, handle write conflicts with an appropriate concurrency mechanism.
+- **Transactions:** `findBy...` followed by `save(...)` does not automatically form an atomic transaction. If business rules require updating addresses synchronously across multiple documents, evaluate transactions and SDK/Spring Data Couchbase support limits.
 
-### 13.3. Dùng repository reactive
+### 13.3. Using a Reactive Repository
 
-Cùng đường dẫn property có thể diễn đạt trong repository reactive, còn cách tiêu thụ kết quả đổi sang Reactor:
+The same property paths can be expressed in a reactive repository, changing result consumption to Reactor types:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -598,11 +598,11 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`Flux<Customer>` cho nhiều kết quả; `Mono<Customer>` cho tối đa một. API reactive không làm mất nhu cầu index, không tự sửa mapping hay vấn đề `NULL`/`MISSING`. Khi dùng reactive end-to-end, tránh gọi `block()` trên luồng xử lý web để lấy kết quả đồng bộ nếu không có thiết kế phù hợp.
+`Flux<Customer>` emits multiple results; `Mono<Customer>` emits at most one. The reactive API does not eliminate index requirements, nor does it automatically fix mappings or `NULL`/`MISSING` issues. When using reactive end-to-end, avoid calling `block()` on a web processing thread to get synchronous results unless properly isolated by design.
 
-## 14. Bài tập thực hành với tập dữ liệu nhỏ
+## 14. Practice Exercise with a Small Dataset
 
-Xét sáu document:
+Consider six documents:
 
 | ID | `status` | `address_info.city_name` | `address_city` | `address_info.district_name` |
 | --- | --- | --- | --- | --- |
@@ -613,25 +613,25 @@ Xét sáu document:
 | `c05` | ACTIVE | `MISSING` | HANOI | — |
 | `c06` | ACTIVE | Hanoi | HCM | LONG_BIEN |
 
-Ở `c04`, `address_info.city_name` có thể tồn tại nhưng được lưu `null`; ở `c05`, field đó không có hoặc object cha bị thiếu. Ký hiệu “—” trong bảng nghĩa là không cung cấp giá trị cho ví dụ, không suy ra cách JSON đã được ghi.
+In `c04`, `address_info.city_name` may exist and store `null`; in `c05`, that field is absent or its parent object is missing. The "—" symbol in the table means no value is provided for the example, without implying how the JSON was written.
 
-**Bài A — Tìm theo thành phố trong object địa chỉ.**
+**Exercise A — Find by city inside the address object.**
 
 ```java
 List<Customer> findByAddress_City(String city);
 ```
 
-Gọi `findByAddress_City("HANOI")` → tập ID dự kiến `{c01, c03}`.
+Calling `findByAddress_City("HANOI")` → expected ID set `{c01, c03}`.
 
-**Bài B — Tìm theo thành phố cấp gốc.**
+**Exercise B — Find by root-level city.**
 
 ```java
 List<Customer> findByAddressCity(String city);
 ```
 
-Gọi `findByAddressCity("HANOI")` → tập ID dự kiến `{c02, c03, c05}`. Hai tập kết quả khác nhau dù tên property nhìn gần giống.
+Calling `findByAddressCity("HANOI")` → expected ID set `{c02, c03, c05}`. The two result sets differ even though the property names look nearly identical.
 
-**Bài C — Kết hợp status và thuộc tính lồng nhau.**
+**Exercise C — Combine status and nested property.**
 
 ```java
 List<Customer> findByStatusAndAddress_City(
@@ -639,9 +639,9 @@ List<Customer> findByStatusAndAddress_City(
 );
 ```
 
-Gọi `findByStatusAndAddress_City("ACTIVE", "HANOI")` → chỉ có `{c01}`.
+Calling `findByStatusAndAddress_City("ACTIVE", "HANOI")` → only `{c01}`.
 
-**Bài D — Tra cứu một nhóm thành phố.**
+**Exercise D — Look up a group of cities.**
 
 ```java
 List<Customer> findByAddress_CityIn(
@@ -649,41 +649,41 @@ List<Customer> findByAddress_CityIn(
 );
 ```
 
-Gọi `findByAddress_CityIn(List.of("HANOI", "HCM"))` → tập ID `{c01, c02, c03}`. Nếu muốn bao gồm `Hanoi` với chữ thường khác, phải xác định thêm quy tắc tìm kiếm không phân biệt hoa thường; không mặc định `In` sẽ làm vậy.
+Calling `findByAddress_CityIn(List.of("HANOI", "HCM"))` → ID set `{c01, c02, c03}`. To include `Hanoi` with different casing, define an explicit case-insensitive search rule; do not assume `In` handles it automatically.
 
-**Bài E — Kiểm tra `NULL` và `MISSING`.**
+**Exercise E — Check `NULL` and `MISSING`.**
 
-Thử hai câu SQL++ riêng để biết document nào có giá trị null và đường dẫn nào bị thiếu. Nếu cần phân biệt **object cha thiếu** với **field con thiếu**, bổ sung điều kiện kiểm tra riêng từng cấp.
+Test two separate SQL++ queries to identify which documents have a null value and which paths are missing. If you need to distinguish a **missing parent object** from a **missing child field**, add separate checks for each level.
 
-### 14.1. Bảng kiểm trước khi sử dụng trong sản phẩm
+### 14.1. Pre-Production Checklist
 
-| Câu hỏi | Vì sao cần kiểm tra |
+| Question | Why it needs checking |
 | --- | --- |
-| Tên trong method có phải property Java không? | Spring Data parser đọc property, không trực tiếp đọc tên field JSON. |
-| Đường dẫn nào đang được chọn: `addressCity` hay `address.city`? | Property phẳng và nested có thể mang dữ liệu khác nhau. |
-| Có cần `_` để tách property tường minh không? | Tránh parser ưu tiên property khác do trùng tên. |
-| `@Field` ở mỗi tầng đã trỏ đúng JSON chưa? | Alias JSON quyết định SQL++/index cần dùng. |
-| Trường đích là object hay array? | Array cần ngữ nghĩa phần tử và có thể cần `ANY`. |
-| Object cha/con có thể `NULL` hoặc `MISSING` không? | Bộ lọc equality không đồng nghĩa “chưa có địa chỉ”. |
-| Index có trên đúng JSON path không? | Index cho field phẳng không tự phục vụ nested field. |
-| Có yêu cầu phân trang và sắp xếp ổn định không? | Tránh tải tập quá lớn hoặc kết quả không xác định thứ tự. |
-| Có cần nhìn thấy bản ghi ngay sau `save` không? | SQL++ phụ thuộc độ mới của index theo scan consistency. |
+| Is the name in the method a Java property? | The Spring Data parser reads properties, not JSON field names directly. |
+| Which path is being selected: `addressCity` or `address.city`? | Flat and nested properties can hold different data. |
+| Is `_` needed to separate properties explicitly? | Prevents the parser from preferring another property due to name collision. |
+| Does `@Field` at each level point to the right JSON key? | JSON aliases determine the SQL++ and indexes needed. |
+| Is the target field an object or an array? | Arrays require element-level semantics and may need `ANY`. |
+| Can parent/child objects be `NULL` or `MISSING`? | Equality filters do not equate to "address not provided yet". |
+| Is the index built on the exact JSON path? | An index on a flat field does not automatically serve a nested field. |
+| Are pagination and stable sorting required? | Prevents loading overly large sets or getting non-deterministic ordering. |
+| Must records be visible immediately after `save`? | SQL++ depends on index freshness per scan consistency. |
 
-## 15. Khi nào nên dùng `@Query` hoặc `CouchbaseTemplate`?
+## 15. When Should You Use `@Query` or `CouchbaseTemplate`?
 
-Derived query đủ rõ khi điều kiện chỉ đi qua một vài property đơn hoặc nested đã được mapping. Nhưng nên chuyển sang SQL++ tường minh nếu:
+Derived queries are clear enough when conditions traverse only a few mapped single or nested properties. Switch to explicit SQL++ if you need:
 
-- Cần điều kiện trên **cùng một phần tử trong mảng object** (ví dụ `ANY ... SATISFIES`).
-- Cần kiểm tra riêng `NULL`/`MISSING` của object cha và field con.
-- Có nhiều tổ hợp `And`/`Or`, ngoặc logic hoặc filter tùy chọn.
-- Cần hàm SQL++, projection đặc biệt, phân tích index, `JOIN`, `UNNEST` hoặc aggregate.
-- Phiên bản Spring Data Couchbase không hỗ trợ nested path/keyword mong muốn một cách rõ ràng.
-- Cấu trúc JSON rất sâu hoặc biến đổi động khiến tên phương thức trở nên khó bảo trì.
+- Conditions on **the same element within an array of objects** (e.g., `ANY ... SATISFIES`).
+- Separate `NULL`/`MISSING` checks on parent objects and child fields.
+- Multiple `And`/`Or` combinations, logical parentheses, or optional filters.
+- SQL++ functions, special projections, index tuning, `JOIN`, `UNNEST`, or aggregations.
+- Your Spring Data Couchbase version does not clearly support the desired nested path or keyword.
+- Very deep or dynamically varying JSON structures that make method names hard to maintain.
 
-`@Query` thích hợp khi câu SQL++ cố định nhưng cần toàn quyền diễn đạt điều kiện. `CouchbaseTemplate` hữu ích khi tầng service phải dựng bộ lọc theo nhiều tùy chọn runtime. Với cả hai, phải dùng binding tham số và cấu trúc projection đúng quy ước của Spring Data Couchbase. Không sao chép nguyên JPQL của JPA sang truy vấn Couchbase.
+`@Query` fits when the SQL++ statement is fixed but requires full expressive power over conditions. `CouchbaseTemplate` helps when the service layer must assemble filters dynamically from runtime options. With both, use parameter binding and projection structures following Spring Data Couchbase conventions. Never copy JPA JPQL directly into Couchbase queries.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Tên phương thức derived query dựa trên property Java; SQL++ và index dựa trên đường dẫn JSON thực tế.** `@Field` là cầu nối hai phía. Khi entity vừa có `addressCity` vừa có `address.city`, dùng `Address_City` để chỉ rõ đường dẫn lồng nhau và tránh lỗi parser trỏ tới property phẳng.
+**Derived query method names rely on Java properties; SQL++ and indexes rely on physical JSON paths.** `@Field` bridges the two sides. When an entity has both `addressCity` and `address.city`, use `Address_City` to explicitly designate the nested path and prevent the parser from resolving the flat property.
 
-Object lồng nhau và mảng object yêu cầu cách truy vấn khác nhau; `NULL`/`MISSING` cũng cần được xử lý theo nghiệp vụ. Một implementation đáng tin cậy kết hợp **document mapping**, **repository**, **SQL++**, **index**, **phân trang** và **consistency**, đồng thời kiểm thử bằng các document có giá trị phẳng/lồng nhau khác nhau. Khi logic vượt khỏi phạm vi một vài property path rõ ràng, dùng `@Query` hoặc `CouchbaseTemplate` để giữ truy vấn minh bạch, dễ tối ưu và dễ vận hành.
+Nested objects and arrays of objects require different querying patterns; `NULL`/`MISSING` must also be handled according to business rules. A reliable implementation brings together **document mapping**, **repositories**, **SQL++**, **indexes**, **pagination**, and **consistency**, verified with documents containing distinct flat and nested values. When logic outgrows a few clear property paths, use `@Query` or `CouchbaseTemplate` to keep queries transparent, tunable, and maintainable.

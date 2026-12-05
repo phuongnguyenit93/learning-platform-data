@@ -1,52 +1,52 @@
-# Module dependency và hướng phụ thuộc
+# Module Dependencies and Dependency Direction
 
-Trong ứng dụng Spring Boot dạng modular monolith, nhiều module cùng chạy trong một tiến trình. Điều đó **không có nghĩa mọi module đều nên import hoặc gọi trực tiếp mọi lớp của nhau**. Khi module đặt hàng cần biết tình trạng tồn kho, chẳng hạn, thiết kế cần trả lời: module nào phụ thuộc vào module nào, phụ thuộc đó đi theo chiều nào, và có khiến hai module phụ thuộc vòng hay không?
+In a modular monolith Spring Boot application, multiple modules run together in a single process. That **does not mean every module should import or directly call every class of another module**. When the ordering module needs to check inventory availability, for example, the design must answer: which module depends on which, in what direction does that dependency point, and does it cause two modules to form a cycle?
 
-Spring Modulith xây dựng mô hình `ApplicationModules` từ cấu trúc package và các quan hệ tham chiếu giữa kiểu Java. Mô hình này cho phép quan sát các **module dependency** dưới dạng đồ thị có hướng và dùng `verify()` kiểm tra ranh giới kiến trúc.
+Spring Modulith builds the `ApplicationModules` model from package structure and reference relationships between Java types. This model lets you observe **module dependencies** as a directed graph and use `verify()` to check architectural boundaries.
 
-Bài học thuộc chương **Mô hình module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Hiểu đúng chiều phụ thuộc giúp giới hạn `allowedDependencies`, đặt API ở đúng module, viết `@ApplicationModuleTest`, kiểm thử sự kiện và dữ liệu đúng trách nhiệm, đồng thời tạo quality gate CI ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Module Model** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. Understanding dependency direction correctly helps restrict `allowedDependencies`, place APIs in the right modules, write `@ApplicationModuleTest`, test events and data with proper responsibilities, and establish CI quality gates to prevent invalid dependencies and regressions.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cạnh `A → B` trên đồ thị module và suy ra nó từ một tham chiếu Java cụ thể.
-2. Phân biệt quan hệ phụ thuộc kiến trúc với luồng thực thi request, sự kiện hoặc dữ liệu ở runtime.
-3. Nhận diện phụ thuộc trực tiếp, gián tiếp và chu trình qua hai hay nhiều module.
-4. Phân biệt một tham chiếu đến **API công khai** với tham chiếu vào **package nội bộ** của module khác.
-5. Dùng `@ApplicationModule(allowedDependencies = ...)` và named interface để giới hạn phụ thuộc hợp lệ.
-6. Viết bài kiểm thử `ApplicationModules.of(...).verify()` làm hàng rào kiến trúc trong CI.
-7. Phân tích tác động của đồ thị phụ thuộc tới kiểm thử tích hợp theo module.
+1. Explain an edge `A → B` on the module graph and derive it from a concrete Java reference.
+2. Distinguish architectural dependency relationships from runtime execution flows of requests, events, or data.
+3. Identify direct dependencies, indirect dependencies, and cycles across two or more modules.
+4. Distinguish a reference to a **public API** from a reference into an **internal package** of another module.
+5. Use `@ApplicationModule(allowedDependencies = ...)` and named interfaces to restrict valid dependencies.
+6. Write an `ApplicationModules.of(...).verify()` test as an architectural guardrail in CI.
+7. Analyze the impact of the dependency graph on module-level integration testing.
 
-## 2. Một dependency giữa module nghĩa là gì?
+## 2. What Does a Dependency Between Modules Mean?
 
-Giả sử Spring Modulith phát hiện ba application module: `orders`, `inventory` và `shipping`.
+Suppose Spring Modulith detects three application modules: `orders`, `inventory`, and `shipping`.
 
-**Định nghĩa thực hành:** có cạnh **`A → B`** khi mã thuộc module `A` tham chiếu một kiểu Java thuộc module `B` theo quan hệ mà cơ chế phân tích cấu trúc nhận diện.
+**Working definition:** an edge **`A → B`** exists when code belonging to module `A` references a Java type belonging to module `B` in a way recognized by the structural analysis mechanism.
 
-| Thành phần | Ý nghĩa của `orders → inventory` |
+| Aspect | Meaning of `orders → inventory` |
 | --- | --- |
-| Module nguồn (*source*) | `orders`, nơi có kiểu đang khai báo tham chiếu |
-| Module đích (*target*) | `inventory`, nơi sở hữu kiểu được tham chiếu |
-| Chiều mũi tên | Từ **bên cần dùng** sang **bên cung cấp kiểu/hợp đồng** |
-| Nguyên nhân có thể thấy trong mã | Một lớp `orders` inject `inventory.InventoryQuery` |
-| Điều mũi tên **không** khẳng định | `inventory` phải chạy trước, một request luôn gọi sang `inventory` hoặc `inventory` biết về `orders` |
+| Source module | `orders`, where the type declaring the reference lives |
+| Target module | `inventory`, which owns the referenced type |
+| Arrow direction | From **the consumer** to **the provider of the type/contract** |
+| Observable cause in code | A class in `orders` injects `inventory.InventoryQuery` |
+| What the arrow does **not** assert | That `inventory` must run first, that every request always calls `inventory`, or that `inventory` knows about `orders` |
 
-Quy tắc đọc quan trọng:
+Important reading rule:
 
-> **`A → B` nghĩa là A phụ thuộc vào B. Muốn thay đổi hợp đồng của B, cần cân nhắc các consumer như A.** Mũi tên không biểu thị quyền sở hữu của A đối với B.
+> **`A → B` means A depends on B. To change B's contract, you must consider consumers such as A.** The arrow does not signify ownership of B by A.
 
-Đồ thị phụ thuộc module có hướng (*directed graph*). Hai module cùng chạy trong Spring context không tự tạo cạnh; chính các tham chiếu giữa kiểu Java liên quan mới hình thành quan hệ.
+The module dependency graph is a *directed graph*. Two modules running together in the Spring context do not automatically create an edge; it is the references between the relevant Java types that form the relationship.
 
-### Module khác Java package và Maven/Gradle module
+### Modules Differ from Java Packages and Maven/Gradle Modules
 
-`ApplicationModules` mô hình hóa **application module** do Spring Modulith phát hiện, thường từ những package con trực tiếp dưới package ứng dụng. Một module có thể chứa nhiều package Java và không cần là một project Gradle hoặc Maven riêng.
+`ApplicationModules` models **application modules** discovered by Spring Modulith, typically from direct sub-packages under the application package. A single module can contain multiple Java packages and does not need to be a separate Gradle or Maven project.
 
-Vì thế, import từ `orders.internal` sang `orders.OrderOperations` thường là quan hệ **nội bộ cùng application module**. Nhưng import từ `orders.internal` sang `inventory.InventoryQuery` là quan hệ **xuyên ranh giới application module**.
+Therefore, importing from `orders.internal` to `orders.OrderOperations` is usually an **internal relationship within the same application module**. Importing from `orders.internal` to `inventory.InventoryQuery`, however, is a **cross-application-module boundary** relationship.
 
-## 3. Dựng đồ thị từ một cấu trúc package thực tế
+## 3. Building the Graph from a Realistic Package Structure
 
-Giả sử ứng dụng quản lý đơn hàng có cấu trúc:
+Suppose an order management application has the following structure:
 
 ```text
 src/main/java/
@@ -71,7 +71,7 @@ src/main/java/
             └── OrderSubmittedListener.java
 ```
 
-Lớp khởi động:
+Startup class:
 
 ```java
 package com.acme.shop;
@@ -83,11 +83,11 @@ public class ShopApplication {
 }
 ```
 
-Theo chiến lược phát hiện mặc định, ba sub-package trực tiếp `orders`, `inventory` và `shipping` tạo nên ba application module. Những package `orders.internal`, `orders.events`, `inventory.internal`, `shipping.internal` mặc định thuộc module cha tương ứng.
+Under the default detection strategy, the three direct sub-packages `orders`, `inventory`, and `shipping` form three application modules. The packages `orders.internal`, `orders.events`, `inventory.internal`, and `shipping.internal` belong to their corresponding parent modules by default.
 
-### Bước 1: xác định module sở hữu từng kiểu
+### Step 1: Identify the Module Owning Each Type
 
-| Kiểu | Package | Module sở hữu |
+| Type | Package | Owning Module |
 | --- | --- | --- |
 | `DefaultOrderOperations` | `com.acme.shop.orders.internal` | `orders` |
 | `OrderOperations` | `com.acme.shop.orders` | `orders` |
@@ -95,9 +95,9 @@ Theo chiến lược phát hiện mặc định, ba sub-package trực tiếp `o
 | `OrderSubmitted` | `com.acme.shop.orders.events` | `orders` |
 | `OrderSubmittedListener` | `com.acme.shop.shipping.internal` | `shipping` |
 
-### Bước 2: tìm tham chiếu giữa các kiểu
+### Step 2: Find References Between Types
 
-Module `inventory` cung cấp một hợp đồng kiểm tra tồn kho:
+The `inventory` module provides a stock-checking contract:
 
 ```java
 // com/acme/shop/inventory/InventoryQuery.java
@@ -108,7 +108,7 @@ public interface InventoryQuery {
 }
 ```
 
-Module `orders` cung cấp hợp đồng đặt hàng và kiểu định danh công khai:
+The `orders` module provides an order placement contract and a public identifier type:
 
 ```java
 // com/acme/shop/orders/OrderOperations.java
@@ -129,7 +129,7 @@ public record OrderId(UUID value) {
 }
 ```
 
-Phần triển khai của `orders` sử dụng kiểu `InventoryQuery`:
+The implementation of `orders` uses `InventoryQuery`:
 
 ```java
 // com/acme/shop/orders/internal/DefaultOrderOperations.java
@@ -154,27 +154,27 @@ class DefaultOrderOperations implements OrderOperations {
     @Override
     public OrderId submit(String sku, int quantity) {
         if (!inventory.isAvailable(sku, quantity)) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
-        // Minh họa chiều phụ thuộc, chưa bao gồm lưu đơn và giao dịch.
+        // Illustrates dependency direction; order saving and transactions are omitted.
         return new OrderId(UUID.randomUUID());
     }
 }
 ```
 
-Constructor của `DefaultOrderOperations` tham chiếu một interface **thuộc module `inventory`**. Kết quả là cạnh:
+`DefaultOrderOperations`'s constructor references an interface **belonging to the `inventory` module**. The result is the edge:
 
 ```mermaid
 flowchart LR
     O["orders<br/>DefaultOrderOperations"] -->|"InventoryQuery"| I["inventory<br/>API: InventoryQuery"]
 ```
 
-Chiều ở đây là **`orders → inventory`**. Đừng đảo lại thành `inventory → orders` chỉ vì trong nghiệp vụ tồn kho “phục vụ đơn hàng”; bên khai báo phụ thuộc Java mới là nguồn.
+The direction here is **`orders → inventory`**. Do not flip it to `inventory → orders` just because in business terms inventory "serves orders"; the side declaring the Java dependency is the source.
 
-### Bước 3: tổng hợp ở cấp module
+### Step 3: Aggregate at the Module Level
 
-Giả sử module `shipping` lắng nghe sự kiện đặt hàng do `orders` công khai. `OrderSubmittedListener` chứa tham số `OrderSubmitted`, tạo thêm cạnh `shipping → orders`.
+Suppose the `shipping` module listens to the order-submitted event exposed by `orders`. `OrderSubmittedListener` has an `OrderSubmitted` parameter, adding the edge `shipping → orders`.
 
 ```mermaid
 flowchart LR
@@ -182,41 +182,41 @@ flowchart LR
     O -->|"InventoryQuery"| I["inventory"]
 ```
 
-Đồ thị có ba đỉnh, hai cạnh và **không có chu trình**. Mỗi cạnh là một quan hệ phụ thuộc được tổng hợp từ các tham chiếu kiểu cụ thể; dù `shipping` có nhiều listener dùng các kiểu thuộc `orders`, ở mức khái niệm vẫn có quan hệ `shipping → orders`.
+The graph has three vertices, two edges, and **no cycles**. Each edge is a dependency aggregated from concrete type references; even if `shipping` has multiple listeners using types from `orders`, conceptually there is still a `shipping → orders` relationship.
 
-## 4. Những tham chiếu nào có thể tạo dependency?
+## 4. Which References Can Create a Dependency?
 
-Không phải chỉ `@Autowired` hay constructor injection mới tạo quan hệ phụ thuộc. Với phân tích kiến trúc dựa trên mã/bytecode (Spring Modulith sử dụng ArchUnit), các quan hệ kiểu Java tĩnh có thể được xét từ nhiều vị trí.
+It is not only `@Autowired` or constructor injection that creates dependencies. With code/bytecode-based architectural analysis (Spring Modulith uses ArchUnit), static Java type relationships can be inspected from many places.
 
-| Dạng tham chiếu trong module nguồn | Ví dụ | Chiều module suy ra |
+| Reference Form in Source Module | Example | Derived Module Direction |
 | --- | --- | --- |
-| Kiểu của field hoặc tham số constructor | `private final InventoryQuery inventory;` | `orders → inventory` |
-| Kiểu tham số hoặc trả về của method | `InventorySnapshot getSnapshot();` | Module khai báo method → module sở hữu `InventorySnapshot` |
-| Kế thừa hoặc triển khai interface | `class X implements ExternalContract` | Module chứa `X` → module chứa `ExternalContract` |
-| Tạo đối tượng hoặc gọi phương thức kiểu khác | `new ExternalDto(...)` | Module nơi mã gọi → module sở hữu kiểu đó |
-| Annotation hoặc khai báo kiểu liên quan | Tham chiếu tới kiểu ở module khác trong metadata Java | Có thể tạo quan hệ tĩnh được phân tích, tùy dạng tham chiếu |
-| Tham chiếu giữa các kiểu cùng module | `orders.internal.Service → orders.OrderId` | **Không** sinh cạnh xuyên module |
+| Field or constructor parameter type | `private final InventoryQuery inventory;` | `orders → inventory` |
+| Method parameter or return type | `InventorySnapshot getSnapshot();` | Module declaring method → module owning `InventorySnapshot` |
+| Inheritance or interface implementation | `class X implements ExternalContract` | Module containing `X` → module containing `ExternalContract` |
+| Instantiating objects or calling methods on another type | `new ExternalDto(...)` | Module containing calling code → module owning that type |
+| Annotations or related type declarations | Referencing a type in another module in Java metadata | Can create a statically analyzed relationship depending on reference form |
+| References between types in the same module | `orders.internal.Service → orders.OrderId` | Does **not** generate a cross-module edge |
 
-Điểm cần kiểm tra là **kiểu đích thuộc về module nào**, sau đó mới xác định quan hệ có đi qua ranh giới hay không. Tên biến, tên method hoặc ý định nghiệp vụ không tự quyết định chiều cạnh.
+What must be checked is **which module owns the target type**, and then whether the relationship crosses a boundary. Variable names, method names, or business intent do not determine edge direction on their own.
 
-Phân tích tĩnh có giới hạn. Ví dụ một lớp được tra bằng chuỗi tên, reflection hoặc cấu hình runtime có thể không hiện ra như một cạnh kiểu Java thông thường. Vì thế `verify()` rất mạnh trong việc bảo vệ các phụ thuộc mã được nhận diện, nhưng không thay thế kiểm thử tích hợp để quan sát hành vi thực tế.
+Static analysis has limits. For example, a class looked up by string name, reflection, or runtime configuration may not show up as an ordinary Java type edge. Therefore, `verify()` is strong at guarding recognized code dependencies, but does not replace integration tests for observing real runtime behavior.
 
-## 5. Phân biệt dependency graph và runtime call flow
+## 5. Distinguishing Dependency Graph and Runtime Call Flow
 
-Đây là hai sơ đồ có ý nghĩa khác nhau:
+These are two diagrams with different meanings:
 
-| Góc nhìn | Câu hỏi | Ví dụ |
+| Perspective | Question | Example |
 | --- | --- | --- |
-| **Dependency graph** | “Mã của module nào phải biết kiểu của module nào?” | `orders → inventory` vì inject `InventoryQuery` |
-| **Call flow** | “Khi một thao tác chạy, thành phần nào thực sự gọi thành phần nào?” | Khi submit đơn, `DefaultOrderOperations` có thể gọi `InventoryQuery.isAvailable(...)` |
-| **Event flow** | “Ai phát sự kiện và ai nhận được nó?” | `orders` phát `OrderSubmitted`; `shipping` xử lý |
-| **Data flow** | “Dữ liệu được chuyển qua những bước nào?” | Dữ liệu đơn hàng → event payload → logic giao vận |
+| **Dependency graph** | "Which module's code must know about which module's types?" | `orders → inventory` because it injects `InventoryQuery` |
+| **Call flow** | "When an operation runs, which component actually calls which?" | Upon submitting an order, `DefaultOrderOperations` may call `InventoryQuery.isAvailable(...)` |
+| **Event flow** | "Who emits the event and who receives it?" | `orders` emits `OrderSubmitted`; `shipping` handles it |
+| **Data flow** | "Which steps does data travel through?" | Order data → event payload → shipping logic |
 
-Hai góc nhìn có thể trùng chiều ở cuộc gọi đồng bộ, nhưng với sự kiện thì thường khác.
+The two perspectives may align in direction for synchronous calls, yet with events they often differ.
 
-### Event flow: publisher và consumer
+### Event Flow: Publisher and Consumer
 
-Module `orders` định nghĩa sự kiện:
+The `orders` module defines the event:
 
 ```java
 // com/acme/shop/orders/events/OrderSubmitted.java
@@ -228,7 +228,7 @@ public record OrderSubmitted(UUID orderId, String sku) {
 }
 ```
 
-Khai báo package sự kiện là API được công khai:
+Declare the event package as an exposed API:
 
 ```java
 // com/acme/shop/orders/events/package-info.java
@@ -236,10 +236,10 @@ Khai báo package sự kiện là API được công khai:
 package com.acme.shop.orders.events;
 ```
 
-Trong mã thuộc `orders`, ta có thể phát sự kiện bằng `ApplicationEventPublisher`. Ví dụ rút gọn:
+In code belonging to `orders`, we can publish the event via `ApplicationEventPublisher`. Abbreviated example:
 
 ```java
-// Một method nội bộ trong module orders.
+// An internal method inside the orders module.
 import com.acme.shop.orders.events.OrderSubmitted;
 import org.springframework.context.ApplicationEventPublisher;
 
@@ -252,7 +252,7 @@ void publishOrderSubmitted(
 }
 ```
 
-Module `shipping` khai báo listener:
+The `shipping` module declares the listener:
 
 ```java
 // com/acme/shop/shipping/internal/OrderSubmittedListener.java
@@ -267,35 +267,35 @@ class OrderSubmittedListener {
 
     @EventListener
     void on(OrderSubmitted event) {
-        // Minh họa phản ứng trước sự kiện; logic giao vận nằm ở shipping.
-        System.out.println("Chuẩn bị giao đơn " + event.orderId());
+        // Illustrates reacting to an event; shipping logic lives in shipping.
+        System.out.println("Preparing to ship order " + event.orderId());
     }
 }
 ```
 
-Ở runtime, sự kiện đi từ `orders` tới consumer `shipping`:
+At runtime, the event travels from `orders` to consumer `shipping`:
 
 ```mermaid
 flowchart LR
-    O["orders<br/>publish OrderSubmitted"] -->|"Sự kiện tại runtime"| S["shipping<br/>@EventListener"]
+    O["orders<br/>publish OrderSubmitted"] -->|"Runtime event"| S["shipping<br/>@EventListener"]
 ```
 
-Nhưng trong **đồ thị phụ thuộc mã**, listener ở `shipping` **import kiểu sự kiện do `orders` sở hữu**:
+Yet in the **code dependency graph**, the listener in `shipping` **imports the event type owned by `orders`**:
 
 ```mermaid
 flowchart LR
-    S["shipping<br/>listener phụ thuộc kiểu OrderSubmitted"] -->|"Phụ thuộc Java"| O["orders<br/>API: orders :: events"]
+    S["shipping<br/>listener depends on type OrderSubmitted"] -->|"Java dependency"| O["orders<br/>API: orders :: events"]
 ```
 
-**Cùng một use case có thể có hai mũi tên ngược hướng**, vì một sơ đồ mô tả *phát và nhận sự kiện*, còn sơ đồ kia mô tả *tham chiếu kiểu Java*. Việc `orders` gọi `publishEvent(...)` không buộc `orders` phải import `OrderSubmittedListener` hoặc biết module `shipping` tồn tại.
+**The same use case can have two opposite-pointing arrows**, because one diagram depicts *publishing and receiving events*, while the other depicts *Java type references*. Calling `publishEvent(...)` in `orders` does not force `orders` to import `OrderSubmittedListener` or know that the `shipping` module exists.
 
-Thiết kế sự kiện như vậy giúp module phát sự kiện không phụ thuộc vào module xử lý. Tuy nhiên, nếu `orders` còn import `ShippingOperations` thì nó lại tạo thêm cạnh `orders → shipping`, và khi ghép với `shipping → orders` có thể hình thành chu trình.
+Designing events this way keeps the event-emitting module decoupled from handling modules. However, if `orders` also imports `ShippingOperations`, it creates an additional edge `orders → shipping`, which combined with `shipping → orders` can form a cycle.
 
-> **Bài học về hướng:** đừng đảo cạnh trên dependency graph theo chiều data flow hoặc event flow. Hãy lần ngược về **kiểu Java được khai báo tham chiếu trong mã nguồn**.
+> **Lesson on direction:** do not invert edges on a dependency graph to match data flow or event flow. Always trace back to **the Java types referenced in source code**.
 
-## 6. Trực tiếp, gián tiếp và phụ thuộc vòng
+## 6. Direct, Indirect, and Cyclic Dependencies
 
-Với đồ thị:
+Given the graph:
 
 ```mermaid
 flowchart LR
@@ -303,11 +303,11 @@ flowchart LR
     B --> C["inventory"]
 ```
 
-- **Phụ thuộc trực tiếp:** `shipping → orders`, `orders → inventory`.
-- **Khả năng bị ảnh hưởng gián tiếp:** thay đổi public API của `inventory` có thể ảnh hưởng `orders`, rồi dẫn đến tác động nghiệp vụ tới `shipping`; tuy nhiên **không tự kết luận** `shipping` đang có một import trực tiếp từ `inventory`.
-- **Đường đi phụ thuộc:** `shipping → orders → inventory` là một đường trong đồ thị.
+- **Direct dependencies:** `shipping → orders`, `orders → inventory`.
+- **Indirect impact potential:** changing `inventory`'s public API can affect `orders`, leading to a business impact on `shipping`; however, **do not conclude** that `shipping` has a direct import from `inventory`.
+- **Dependency path:** `shipping → orders → inventory` is a path in the graph.
 
-Khi thêm cạnh `inventory → shipping`, ta có:
+When adding the edge `inventory → shipping`, we get:
 
 ```mermaid
 flowchart LR
@@ -316,50 +316,50 @@ flowchart LR
     I --> S
 ```
 
-Đây là **chu trình ba module**. Cũng có thể có chu trình trực tiếp hai module, chẳng hạn `orders → inventory → orders`.
+This is a **three-module cycle**. Direct two-module cycles can also happen, such as `orders → inventory → orders`.
 
-Tại sao chu trình là vấn đề?
+Why are cycles a problem?
 
-1. Thay đổi một API dễ lan ngược vào module ban đầu, làm giảm khả năng chỉnh sửa độc lập.
-2. Trách nhiệm nghiệp vụ trở nên khó xác định: module “phụ thuộc” đồng thời là module “được phụ thuộc”.
-3. Khó xây dựng kiểm thử cô lập khi một module cần nạp hoặc mock chuỗi phụ thuộc quay lại chính nó.
-4. Các ranh giới được công bố mất tác dụng phân lớp, dù các Java class vẫn có thể biên dịch.
+1. Changing an API easily ripples back into the originating module, reducing the ability to edit modules independently.
+2. Business responsibilities become hard to pinpoint: the "depending" module is simultaneously the "depended-upon" module.
+3. Writing isolated tests gets harder when a module has to load or mock a dependency chain looping back to itself.
+4. Exposed boundaries lose their layering value, even though the Java classes still compile.
 
-Một quy tắc cốt lõi của `ApplicationModules.verify()` là **không để các application module tạo phụ thuộc vòng**. Việc một cạnh trỏ vào public API hợp lệ không khiến cả chu trình tự động hợp lệ.
+A core rule of `ApplicationModules.verify()` is **not allowing application modules to form cyclic dependencies**. Having an edge point to a valid public API does not automatically make the whole cycle valid.
 
-## 7. Hướng phụ thuộc đúng được thiết kế như thế nào?
+## 7. How Is Proper Dependency Direction Designed?
 
-Không có quy tắc tuyệt đối “module nào luôn phải đứng trước module nào” cho mọi miền nghiệp vụ. Tuy nhiên, có những cách ra quyết định giúp giữ đồ thị rõ ràng.
+There is no absolute rule saying "which module must always come before which" across all business domains. However, there are decision-making patterns that help keep the graph clear.
 
-### 7.1. Module điều phối phụ thuộc vào hợp đồng của module cung cấp
+### 7.1. The Orchestrating Module Depends on the Providing Module's Contract
 
-Nếu `orders` điều phối việc tạo đơn và cần truy vấn tồn kho, chiều hợp lý có thể là **`orders → inventory`** qua `InventoryQuery`. `inventory` không cần import `OrderOperations` chỉ vì xử lý dữ liệu phục vụ nghiệp vụ đặt hàng.
+If `orders` orchestrates order creation and needs to query stock, the reasonable direction can be **`orders → inventory`** via `InventoryQuery`. `inventory` does not need to import `OrderOperations` merely because it processes data serving the ordering flow.
 
-### 7.2. Tách hợp đồng ổn định khỏi chi tiết triển khai
+### 7.2. Separate Stable Contracts from Implementation Details
 
-Một module khác không nên tham chiếu `inventory.internal.InventoryRepository`. Hãy để module sở hữu dữ liệu cung cấp một API phù hợp, ví dụ `inventory.InventoryQuery`, rồi đặt chi tiết JPA, query và storage ở package nội bộ.
+Another module should not reference `inventory.internal.InventoryRepository`. Let the module owning the data provide an appropriate API, such as `inventory.InventoryQuery`, and keep JPA, query, and storage details inside internal packages.
 
-### 7.3. Dùng sự kiện để tránh module phát biết trực tiếp consumer
+### 7.3. Use Events to Keep the Emitting Module Unaware of Consumers
 
-Nếu `shipping` chỉ cần phản ứng khi đơn được xác nhận, `orders` có thể publish `OrderSubmitted` và giữ kiểu sự kiện trong API. Listener ở `shipping` sẽ phụ thuộc vào hợp đồng sự kiện của `orders`. Cách này tránh việc `orders` gọi ngược dịch vụ giao vận chỉ để báo tin, nhưng **không** có nghĩa mọi cách dùng event đều tự loại bỏ chu trình.
+If `shipping` only needs to react when an order is confirmed, `orders` can publish `OrderSubmitted` and keep the event type in its API. The listener in `shipping` will depend on `orders`'s event contract. This avoids having `orders` call back into the shipping service just to notify it, though it does **not** mean every way of using events eliminates cycles automatically.
 
-### 7.4. Không dùng “shared” làm lối thoát mặc định
+### 7.4. Do Not Use "shared" as a Default Escape Hatch
 
-Đưa các class quan trọng vào một module `shared` hoặc `common` chỉ để làm hết lỗi vòng có thể khiến API thiếu chủ sở hữu rõ ràng. Nên xác định module nào thực sự sở hữu hợp đồng, hoặc tách trách nhiệm nghiệp vụ một cách có chủ đích.
+Moving key classes into a `shared` or `common` module just to clear cycle errors can leave APIs without clear ownership. Determine which module truly owns the contract, or split business responsibilities intentionally.
 
-### 7.5. Đánh giá ảnh hưởng trước khi đảo chiều
+### 7.5. Evaluate Impact Before Reversing Direction
 
-| Tình huống | Hướng nên xem xét | Nguy cơ nếu làm ngược |
+| Scenario | Direction to Consider | Risk If Reversed |
 | --- | --- | --- |
-| `orders` hỏi tồn kho | `orders → inventory` | `inventory` phụ thuộc ngược `orders` dễ tạo vòng |
-| `shipping` nhận event đặt hàng | `shipping → orders :: events` trong mã | Cho `orders` import listener của `shipping` làm publisher biết consumer |
-| Module cần đọc dữ liệu từ module khác | Consumer → API query của module sở hữu | Consumer import trực tiếp repository hoặc entity nội bộ |
-| Một module gọi callback thuộc module khác | Kiểm tra vị trí đặt contract và chiều dependency | Callback đôi khi vô tình tạo cạnh ngược thứ hai |
-| Nhiều module cần cùng một kiểu dữ liệu | Đặt hợp đồng ở module sở hữu miền hoặc module hợp đồng có chủ đích | Chia sẻ entity persistence làm rò rỉ cài đặt |
+| `orders` checks stock | `orders → inventory` | `inventory` depending back on `orders` easily creates a cycle |
+| `shipping` receives order event | `shipping → orders :: events` in code | Making `orders` import `shipping`'s listener ties publisher to consumer |
+| A module needs to read data from another module | Consumer → owning module's query API | Consumer directly imports internal repository or entity |
+| A module invokes a callback belonging to another | Check contract placement and dependency direction | Callbacks sometimes accidentally create a second reverse edge |
+| Multiple modules need the same data type | Place contract in domain-owning module or intentional contract module | Sharing persistence entities leaks implementation |
 
-## 8. allowedDependencies kiểm soát **cạnh đi ra** của module
+## 8. allowedDependencies Controls **Outgoing Edges** of a Module
 
-`ApplicationModules` có thể phát hiện quan hệ đã tồn tại trong mã. Khi muốn quy định **cạnh nào được phép có**, khai báo `allowedDependencies` tại **base package của module nguồn**:
+`ApplicationModules` can detect relationships already present in code. When you want to stipulate **which edges are allowed to exist**, declare `allowedDependencies` on **the base package of the source module**:
 
 ```java
 // com/acme/shop/orders/package-info.java
@@ -369,9 +369,9 @@ Nếu `shipping` chỉ cần phản ứng khi đơn được xác nhận, `order
 package com.acme.shop.orders;
 ```
 
-Nghĩa là module `orders` được phép phụ thuộc vào **API mặc định** của module `inventory`. Quy tắc **không** được đặt trên `inventory` để mô tả quyền đi ra của `orders`.
+This means the `orders` module is permitted to depend on the **default API** of the `inventory` module. The rule is **not** placed on `inventory` to describe `orders`'s outgoing permissions.
 
-Với module `shipping` chỉ cần event từ `orders`:
+For the `shipping` module needing only events from `orders`:
 
 ```java
 // com/acme/shop/shipping/package-info.java
@@ -381,33 +381,33 @@ Với module `shipping` chỉ cần event từ `orders`:
 package com.acme.shop.shipping;
 ```
 
-Trong đó `orders :: events` tham chiếu tới **named interface `events`** của `orders`, đã công bố bằng `@NamedInterface("events")`.
+Here `orders :: events` references the **`events` named interface** of `orders`, published via `@NamedInterface("events")`.
 
-### Ma trận quyền phụ thuộc
+### Dependency Permission Matrix
 
-| Module nguồn | Kiểu đích | Hợp lệ trong cấu hình ví dụ? | Lý do |
+| Source Module | Target Type | Valid in Example Config? | Reason |
 | --- | --- | --- | --- |
-| `orders` | `inventory.InventoryQuery` | Có | `inventory` được cho phép, kiểu ở API mặc định |
-| `orders` | `inventory.internal.DefaultInventoryQuery` | Không | Kiểu nội bộ của `inventory` |
-| `orders` | `shipping.ShippingOperations` | Không | `shipping` nằm ngoài `allowedDependencies` của `orders` |
-| `shipping` | `orders.events.OrderSubmitted` | Có | Kiểu thuộc `orders :: events` và được cho phép |
-| `shipping` | `orders.OrderOperations` | Không | Chỉ cho phép `orders :: events`, chưa cho API mặc định `orders` |
-| `shipping` | `orders.internal.OrderRepository` | Không | Kiểu thuộc phần nội bộ của `orders` |
-| `orders` | `orders.internal.OrderRepository` | Có nếu Java cho phép | Cùng module, không phải cạnh vượt ranh giới |
+| `orders` | `inventory.InventoryQuery` | Yes | `inventory` is allowed; type is in default API |
+| `orders` | `inventory.internal.DefaultInventoryQuery` | No | Internal type of `inventory` |
+| `orders` | `shipping.ShippingOperations` | No | `shipping` is outside `orders`'s `allowedDependencies` |
+| `shipping` | `orders.events.OrderSubmitted` | Yes | Type belongs to `orders :: events` and is allowed |
+| `shipping` | `orders.OrderOperations` | No | Only `orders :: events` is allowed, not `orders`'s default API |
+| `shipping` | `orders.internal.OrderRepository` | No | Type belongs to `orders`'s internals |
+| `orders` | `orders.internal.OrderRepository` | Yes if Java allows | Same module, not a cross-boundary edge |
 
-**Hai bộ điều kiện phải đồng thời đúng:** module nguồn được phép phụ thuộc tới **interface đích**, và kiểu đích phải thuộc **API được công khai** của module đó. Việc cho phép tên module không tự mở quyền truy cập mọi class `public` nằm trong package con của module.
+**Both conditions must hold simultaneously:** the source module is permitted to depend on the **target interface**, and the target type belongs to an **exposed API** of that module. Allowing a module name does not automatically grant access to every `public` class in that module's sub-packages.
 
-Nếu module nguồn không khai báo `allowedDependencies`, danh sách hạn chế tường minh này không áp dụng; các quy tắc về API nội bộ và phụ thuộc vòng vẫn có ý nghĩa.
+If the source module does not declare `allowedDependencies`, this explicit restriction list does not apply; rules about internal APIs and cyclic dependencies still matter.
 
-### Phân biệt allowedDependencies với module discovery
+### Distinguishing allowedDependencies from Module Discovery
 
-`allowedDependencies` **không tạo** cạnh phụ thuộc và cũng không tạo module mới. Một khai báo `allowedDependencies = "inventory"` chỉ mô tả quyền; cạnh `orders → inventory` vẫn cần phát sinh từ một tham chiếu Java cụ thể.
+`allowedDependencies` **does not create** dependency edges and does not create new modules. Declaring `allowedDependencies = "inventory"` only expresses permission; the edge `orders → inventory` still arises from a concrete Java reference.
 
-Đồng thời, việc có quyền phụ thuộc `inventory` không tự khiến các Spring bean của `inventory` được bootstrap trong mọi kiểu kiểm thử. Phạm vi Spring Test context được điều khiển riêng bởi cấu hình kiểm thử.
+Likewise, having permission to depend on `inventory` does not automatically cause `inventory`'s Spring beans to be bootstrapped in every test mode. Spring Test context scope is controlled separately by test configuration.
 
-## 9. Kiểm tra hướng phụ thuộc bằng JUnit
+## 9. Testing Dependency Direction with JUnit
 
-Để kiểm chứng kiến trúc, bắt đầu bằng một bài test độc lập với Spring context đầy đủ:
+To verify architecture, start with a test independent of a full Spring context:
 
 ```java
 package com.acme.shop;
@@ -436,27 +436,27 @@ class ModuleArchitectureTest {
 }
 ```
 
-`verify()` kiểm tra những quy tắc cấu trúc cốt lõi của Spring Modulith, gồm:
+`verify()` checks Spring Modulith's core structural rules, including:
 
-1. **Phụ thuộc vòng** giữa application module.
-2. **Truy cập vào kiểu nội bộ** của một application module từ module khác trong mô hình đóng mặc định.
-3. **Quan hệ không có trong `allowedDependencies`**, nếu module nguồn có khai báo giới hạn này.
+1. **Cyclic dependencies** between application modules.
+2. **Access to internal types** of an application module from another module under the default closed model.
+3. **Relationships missing from `allowedDependencies`**, if the source module declares this restriction.
 
-Kiểm tra này dựa trên phân tích cấu trúc mã; không phải chạy luồng tạo đơn thật và không cần khởi động toàn bộ Spring Boot context chỉ để xác minh dependency graph.
+This check is based on code structure analysis; it does not run a real order-creation flow and does not need to boot the full Spring Boot context just to verify the dependency graph.
 
-### Cách tạo lỗi có chủ đích để hiểu kết quả
+### How to Intentionally Trigger Failures to Understand Output
 
-**Tình huống A — hướng phụ thuộc ngoài danh sách:** thêm field hoặc constructor parameter `ShippingOperations` vào một lớp trong `orders`, trong khi `orders` chỉ cho phép `inventory`. Quan hệ mới `orders → shipping` vi phạm `allowedDependencies`.
+**Scenario A — dependency direction outside the allowed list:** add a `ShippingOperations` field or constructor parameter to a class in `orders`, while `orders` only allows `inventory`. The new `orders → shipping` relationship violates `allowedDependencies`.
 
-**Tình huống B — phụ thuộc vào nội bộ:** cho `DefaultOrderOperations` import một kiểu `public` thuộc `inventory.internal`. Java có thể biên dịch, nhưng `verify()` sẽ coi đó là vi phạm API ranh giới.
+**Scenario B — dependency on internals:** make `DefaultOrderOperations` import a `public` type from `inventory.internal`. Java may compile, yet `verify()` will treat it as an API boundary violation.
 
-**Tình huống C — vòng phụ thuộc:** bỏ giới hạn danh sách chỉ để kiểm tra một ví dụ, rồi cho `inventory` dùng API của `shipping`. Khi kết hợp với `shipping → orders → inventory`, ta có chu trình; `verify()` sẽ phản ánh sự vi phạm vòng trong đồ thị.
+**Scenario C — dependency cycle:** temporarily remove the list restriction to test an example, then have `inventory` use `shipping`'s API. Combined with `shipping → orders → inventory`, there is a cycle; `verify()` will report the cyclic violation in the graph.
 
-Sau mỗi tình huống, hãy **khôi phục thiết kế hợp lệ**: xóa tham chiếu sai, đặt API phù hợp, hoặc tổ chức lại trách nhiệm thay vì mở toàn bộ module. Không nên bổ sung `allowedDependencies` một cách máy móc khi thấy một cạnh mới; trước hết phải xác nhận chiều cạnh đó thực sự được thiết kế.
+After each scenario, **restore the valid design**: remove the invalid reference, define an appropriate API, or reorganize responsibilities instead of opening entire modules. Do not mechanically append to `allowedDependencies` whenever a new edge appears; first confirm that the edge direction is genuinely intended by design.
 
-## 10. Quan hệ với @ApplicationModuleTest và kiểm thử runtime
+## 10. Relationship to @ApplicationModuleTest and Runtime Testing
 
-Mô hình dependency cho biết một module có các phụ thuộc **trực tiếp hoặc gián tiếp** nào; điều này hữu ích khi chọn phạm vi bootstrap cho kiểm thử tích hợp module.
+The dependency model indicates which **direct or indirect** dependencies a module has; this helps when choosing bootstrap scope for module integration tests.
 
 ```java
 package com.acme.shop.orders;
@@ -469,83 +469,83 @@ class OrdersModuleIntegrationTest {
 
     @Test
     void moduleContextLoads() {
-        // Khi có fixture và bean hoàn chỉnh, thêm kiểm tra nghiệp vụ.
+        // Once fixtures and beans are complete, add business checks.
     }
 }
 ```
 
-Với `orders → inventory`, test module `orders` có thể cần cung cấp giả lập `InventoryQuery` hoặc mở rộng phạm vi bootstrap để có bean thật từ module phụ thuộc, tùy cấu hình `@ApplicationModuleTest`. **Cạnh dependency kiến trúc không bảo đảm Spring tự nạp mọi module phụ thuộc trong mọi chế độ test.**
+With `orders → inventory`, the `orders` module test may need to provide a mock of `InventoryQuery` or widen the bootstrap scope to include real beans from dependent modules, depending on `@ApplicationModuleTest` configuration. **An architectural dependency edge does not guarantee Spring automatically loads every dependent module in every test mode.**
 
-| Loại kiểm tra | Câu hỏi nó giải quyết |
+| Check Type | Question It Answers |
 | --- | --- |
-| `ApplicationModules.verify()` | “Các phụ thuộc trong mã đi đúng chiều, qua API hợp lệ và không tạo vòng?” |
-| `@ApplicationModuleTest` | “Module mục tiêu hoạt động đúng trong Spring Test context đã cấu hình?” |
-| Kiểm thử sự kiện | “Sự kiện thật sự được phát, listener nhận và xử lý đúng?” |
-| Kiểm thử database | “Transaction, repository và dữ liệu của module sở hữu được cập nhật đúng?” |
-| Kiểm thử tích hợp/liên module | “Một chuỗi nghiệp vụ qua nhiều module chạy đúng theo hợp đồng?” |
+| `ApplicationModules.verify()` | "Do dependencies in code point in the right direction, go through valid APIs, and avoid cycles?" |
+| `@ApplicationModuleTest` | "Does the target module behave properly inside the configured Spring Test context?" |
+| Event testing | "Is the event actually emitted, received by the listener, and handled correctly?" |
+| Database testing | "Are transactions, repositories, and the owning module's data updated properly?" |
+| Integration / cross-module testing | "Does a business flow spanning multiple modules run accurately according to contracts?" |
 
-Ví dụ, `verify()` có thể xác nhận `shipping` được phép tham chiếu `orders :: events`. Nhưng chỉ kiểm thử runtime mới xác nhận event `OrderSubmitted` được publish trong tình huống đúng, listener thực sự được gọi, transaction và retry có hành vi mong đợi.
+For example, `verify()` can confirm that `shipping` is allowed to reference `orders :: events`. Yet only runtime testing confirms that `OrderSubmitted` is published in the right situation, the listener is actually invoked, and transactions and retries behave as expected.
 
-Một kiến trúc có cạnh đúng chiều **vẫn có thể có bug nghiệp vụ**. Ngược lại, một integration test thành công **không chứng minh mọi import giữa các module đều tuân thủ thiết kế**.
+An architecture with edges pointing in the right direction **can still have business bugs**. Conversely, a passing integration test **does not prove every import between modules complies with the design**.
 
-## 11. Đưa kiểm chứng dependency graph vào quality gate CI
+## 11. Bringing Dependency Graph Verification into the CI Quality Gate
 
-Bài `ModuleArchitectureTest` nên thuộc tập test bắt buộc trước khi hợp nhất mã. Dòng xử lý có thể như sau:
+`ModuleArchitectureTest` should belong to the mandatory test suite before merging code. The workflow can look like this:
 
 ```mermaid
 flowchart TD
-    A["Thay đổi mã nguồn"] --> B["Biên dịch + chạy JUnit"]
-    B --> C{"ApplicationModules.verify() đạt?"}
-    C -->|"Không"| D["Fail quality gate<br/>Sửa API, chiều phụ thuộc hoặc chu trình"]
-    C -->|"Có"| E["Chạy các test tích hợp/sự kiện/DB cần thiết"]
-    E --> F{"Các test bắt buộc đạt?"}
-    F -->|"Không"| G["Chặn merge và sửa hành vi"]
-    F -->|"Có"| H["Cho phép merge theo quy trình dự án"]
+    A["Source code change"] --> B["Compile + run JUnit"]
+    B --> C{"ApplicationModules.verify() passes?"}
+    C -->|"No"| D["Fail quality gate<br/>Fix API, dependency direction, or cycle"]
+    C -->|"Yes"| E["Run required integration/event/DB tests"]
+    E --> F{"Required tests pass?"}
+    F -->|"No"| G["Block merge and fix behavior"]
+    F -->|"Yes"| H["Allow merge per project workflow"]
 ```
 
-Ví dụ lệnh chạy theo build tool của dự án:
+Example run commands based on the project's build tool:
 
 ```bash
-# Dự án Maven:
+# Maven project:
 ./mvnw test
 
-# Hoặc dự án Gradle:
+# Or Gradle project:
 ./gradlew test
 ```
 
-Trên Windows dùng wrapper `mvnw.cmd` hoặc `gradlew.bat` tương ứng. Các lệnh này là **ví dụ triển khai CI**, chưa được thực thi trong phạm vi bài viết.
+On Windows, use the corresponding wrappers `mvnw.cmd` or `gradlew.bat`. These commands are **CI implementation examples**, not executed within the scope of this article.
 
-Nếu dự án tách test thành nhiều nhóm, cần đảm bảo `ModuleArchitectureTest` thật sự được runner CI thu thập và một test `verify()` thất bại phải làm job thất bại. Nếu chỉ in sơ đồ module mà không bắt lỗi, quality gate chưa bảo vệ được chiều phụ thuộc.
+If a project splits tests into multiple groups, make sure `ModuleArchitectureTest` is actually picked up by the CI runner and a failing `verify()` test fails the job. Merely printing the module diagram without failing on errors means the quality gate does not yet protect dependency direction.
 
-## 12. Chẩn đoán hướng phụ thuộc sai
+## 12. Diagnosing Invalid Dependency Directions
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Thấy cạnh `inventory → orders` ngoài dự kiến | Một class trong `inventory` import kiểu của `orders` | Tìm kiểu nguồn, xác nhận xem `inventory` có thực sự cần biết `orders` không |
-| `verify()` báo truy cập internal | Đích là kiểu trong package con chưa công khai | Chuyển consumer sang API của module đích hoặc công khai đúng named interface |
-| `verify()` báo ngoài `allowedDependencies` | Module nguồn tham chiếu module/interface không được liệt kê | Xem lại quyết định thiết kế trước khi thêm quyền |
-| `verify()` báo chu trình | Có đường đi A → … → A trong đồ thị | Xác định cạnh ngược không cần thiết, tách orchestration hoặc dùng event đúng chiều |
-| Một sự kiện đi `orders → shipping` nhưng đồ thị lại có `shipping → orders` | Đang nhầm event flow với dependency kiểu | Xem listener đang import event type từ module nào |
-| `@ApplicationModuleTest` không có bean của module phụ thuộc | Chế độ bootstrap hoặc test fixture chưa cung cấp dependency cần dùng | Điều chỉnh phạm vi test hoặc mock API cần thiết |
-| Không phát hiện module dự kiến | Gốc ứng dụng hoặc chiến lược phát hiện không bao trùm package đó | Kiểm tra `ApplicationModules.of(...)`, package và cấu hình discovery |
+| Unexpected `inventory → orders` edge appears | A class in `inventory` imports a type from `orders` | Find the source type; confirm whether `inventory` truly needs to know `orders` |
+| `verify()` reports internal access | Target is a type in an unexposed sub-package | Switch the consumer to the target module's API or expose the right named interface |
+| `verify()` reports outside `allowedDependencies` | Source module references an unlisted module/interface | Review the design decision before adding permission |
+| `verify()` reports a cycle | There is a path A → … → A in the graph | Identify the unnecessary reverse edge, extract orchestration, or use events in the right direction |
+| An event flows `orders → shipping` yet the graph shows `shipping → orders` | Confusing event flow with type dependency | Check which module the listener imports the event type from |
+| `@ApplicationModuleTest` lacks a bean from a dependent module | Bootstrap mode or test fixtures do not supply the needed dependency | Adjust test scope or mock the required API |
+| Expected module is not detected | Application root or detection strategy does not cover that package | Inspect `ApplicationModules.of(...)`, packages, and discovery config |
 
-### Một quy trình đọc lỗi nhất quán
+### A Consistent Error-Reading Workflow
 
-Khi nhận thông báo vi phạm kiến trúc, hãy lần lượt:
+When you receive an architectural violation message, go step by step:
 
-1. Xác định **kiểu nguồn**, đường dẫn package và module sở hữu kiểu nguồn.
-2. Xác định **kiểu đích**, module sở hữu và API/interface chứa kiểu đích.
-3. Vẽ cạnh **nguồn → đích** đúng chiều.
-4. Kiểm tra module nguồn có `allowedDependencies` hay không và đã cho phép đúng API chưa.
-5. Kiểm tra kiểu đích có công khai theo quy tắc module hay thuộc package nội bộ.
-6. Xem cạnh mới có tạo đường đi quay về module nguồn không.
-7. Sửa thiết kế rồi chạy lại `verify()` và các kiểm thử hành vi liên quan.
+1. Identify the **source type**, package path, and module owning the source type.
+2. Identify the **target type**, its owning module, and the API/interface containing the target type.
+3. Draw the **source → target** edge in the right direction.
+4. Check whether the source module has `allowedDependencies` and whether it allows the right API.
+5. Check whether the target type is exposed under module rules or belongs to an internal package.
+6. Check whether the new edge creates a path looping back to the source module.
+7. Fix the design, then re-run `verify()` and relevant behavior tests.
 
-Quy trình này giúp tránh phản ứng nhanh bằng cách thêm quyền vô hạn hoặc công khai toàn bộ repository, vốn làm yếu ranh giới ban đầu.
+This workflow avoids knee-jerk reactions like granting unlimited permissions or exposing entire repositories, which weaken the initial boundaries.
 
-## 13. Bài thực hành: đọc đồ thị, tìm chiều sai
+## 13. Hands-On Exercise: Reading the Graph, Finding Wrong Directions
 
-Giả sử một ứng dụng thanh toán có bốn module:
+Suppose a payments application has four modules:
 
 ```text
 com.acme.payments
@@ -566,14 +566,14 @@ com.acme.payments
     └── internal/EntryRecordedListener.java
 ```
 
-Các tham chiếu tĩnh được khai báo:
+Declared static references:
 
-- `checkout.internal.CheckoutService` inject `pricing.PriceQuote` và `ledger.LedgerOperations`.
-- `reporting.internal.EntryRecordedListener` có method nhận `ledger.events.EntryRecorded`.
-- `pricing.internal.PricingCalculator` chỉ dùng kiểu bên trong module `pricing`.
-- `ledger` chưa tham chiếu kiểu nào thuộc các module khác.
+- `checkout.internal.CheckoutService` injects `pricing.PriceQuote` and `ledger.LedgerOperations`.
+- `reporting.internal.EntryRecordedListener` has a method taking `ledger.events.EntryRecorded`.
+- `pricing.internal.PricingCalculator` only uses types inside the `pricing` module.
+- `ledger` does not reference any type belonging to other modules yet.
 
-Giả sử cấu hình:
+Assume the configuration:
 
 ```java
 // com/acme/payments/checkout/package-info.java
@@ -591,48 +591,48 @@ package com.acme.payments.checkout;
 package com.acme.payments.reporting;
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Liệt kê các cạnh dependency trực tiếp được suy ra. Hãy ghi đúng hướng `A → B`.
-2. Có chu trình phụ thuộc nào trong cấu hình ban đầu không?
-3. `reporting` import `ledger.internal.LedgerRepository` (giả sử Java cho phép) thì vi phạm quy tắc gì?
-4. Nếu `ledger` bắt đầu inject `checkout.CheckoutOperations`, đồ thị xuất hiện vấn đề nào?
-5. Nếu `reporting` chỉ có `ledger :: events` mà lại gọi `ledger.LedgerOperations`, điều gì xảy ra?
-6. Event `EntryRecorded` được publish từ `ledger` sang `reporting` ở runtime. Dependency graph có vì thế đảo thành `ledger → reporting` không?
-7. Nêu một bài kiểm thử tự động tối thiểu giúp ngăn tất cả các lỗi cấu trúc trên trong CI.
+1. List the derived direct dependency edges. Write them with the correct `A → B` direction.
+2. Are there any cyclic dependencies in the initial setup?
+3. If `reporting` imports `ledger.internal.LedgerRepository` (assuming Java allows it), which rule does it violate?
+4. If `ledger` begins injecting `checkout.CheckoutOperations`, what problem appears in the graph?
+5. If `reporting` only has `ledger :: events` yet calls `ledger.LedgerOperations`, what happens?
+6. The `EntryRecorded` event is published from `ledger` to `reporting` at runtime. Does the dependency graph flip to `ledger → reporting` because of that?
+7. Name one minimal automated test that prevents all structural errors above in CI.
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. `checkout → pricing`, `checkout → ledger` và `reporting → ledger`.
-2. Không. Các cạnh đã nêu không tạo đường quay lại một module nguồn.
-3. Truy cập **kiểu nội bộ của module `ledger`**; việc `reporting` có quyền vào `ledger :: events` không cho phép dùng repository.
-4. Có chu trình **`checkout → ledger → checkout`**. Ngay cả khi `checkout.CheckoutOperations` là API công khai, chu trình giữa hai module vẫn là vi phạm cấu trúc.
-5. `reporting` phụ thuộc vào API mặc định `ledger` ngoài phạm vi `allowedDependencies` đang khai báo; phải xem lại hợp đồng, không tự thêm quyền chỉ để làm test xanh.
-6. **Không.** Luồng sự kiện có thể đi từ publisher đến consumer ở runtime, nhưng listener vẫn tham chiếu kiểu `EntryRecorded` do `ledger` sở hữu; cạnh tĩnh là `reporting → ledger`.
-7. Một JUnit test gọi `ApplicationModules.of(PaymentsApplication.class).verify()` và được chạy trong tập test bắt buộc của CI.
+1. `checkout → pricing`, `checkout → ledger`, and `reporting → ledger`.
+2. No. The stated edges do not form any path back to a source module.
+3. Accessing an **internal type of the `ledger` module**; `reporting` having access to `ledger :: events` does not permit using the repository.
+4. A cycle **`checkout → ledger → checkout`** appears. Even though `checkout.CheckoutOperations` is a public API, a cycle between two modules is still a structural violation.
+5. `reporting` depends on the default `ledger` API outside its declared `allowedDependencies`; review the contract rather than blindly adding permission just to turn the test green.
+6. **No.** The event flow may go from publisher to consumer at runtime, yet the listener still references `EntryRecorded` owned by `ledger`; the static edge is `reporting → ledger`.
+7. A JUnit test calling `ApplicationModules.of(PaymentsApplication.class).verify()` executed in CI's mandatory test suite.
 
-### Thử nâng cao
+### Advanced Exercise
 
-Hãy thêm module `audit` chỉ lắng nghe `ledger :: events`, rồi vẽ đồ thị mới. Nó sẽ có cạnh **`audit → ledger`**; nếu không có tham chiếu ngược hoặc chu trình khác, số consumer tăng lên không làm phát sinh vòng phụ thuộc.
+Add an `audit` module that only listens to `ledger :: events`, then draw the new graph. It will have the edge **`audit → ledger`**; without reverse references or other cycles, increasing the number of consumers does not introduce a dependency cycle.
 
-Tiếp theo, cố tình đặt `EntryRecorded` có field kiểu `reporting.internal.ReportRow`. Hãy suy ra vì sao bản thân hợp đồng sự kiện ở `ledger` lúc này có thể kéo vào phụ thuộc `ledger → reporting`, dù `ledger` chưa từng inject listener của `reporting`. Cách sửa tốt hơn là giữ payload sự kiện bằng kiểu giá trị độc lập với consumer.
+Next, intentionally give `EntryRecorded` a field of type `reporting.internal.ReportRow`. Deduce why the event contract itself in `ledger` can now pull in a `ledger → reporting` dependency, even though `ledger` has never injected `reporting`'s listener. A better fix is keeping event payloads made of value types independent of consumers.
 
-## 14. Checklist khi review phụ thuộc module
+## 14. Checklist When Reviewing Module Dependencies
 
-- [ ] Xác định được **module sở hữu kiểu nguồn và kiểu đích**, sau đó mới vẽ cạnh.
-- [ ] Đọc `A → B` nhất quán là **A phụ thuộc vào B**.
-- [ ] Phân biệt dependency graph tĩnh với call flow, event flow và data flow ở runtime.
-- [ ] Không nhầm tham chiếu giữa package con **cùng module** với phụ thuộc xuyên module.
-- [ ] Các cạnh xuyên module chỉ đi tới API công khai hoặc named interface hợp lệ.
-- [ ] `allowedDependencies` của module nguồn phù hợp với các cạnh thực sự cần dùng.
-- [ ] Đồ thị không tạo chu trình trực tiếp hoặc gián tiếp.
-- [ ] Consumer không import trực tiếp repository, entity hay service nội bộ của module khác.
-- [ ] Bài JUnit gọi `ApplicationModules.of(...).verify()` chạy trong quality gate CI.
-- [ ] Kiểm thử `@ApplicationModuleTest`, sự kiện, database và tích hợp bổ sung xác nhận hành vi runtime.
+- [ ] Identify **the modules owning the source and target types**, then draw the edge.
+- [ ] Consistently read `A → B` as **A depends on B**.
+- [ ] Distinguish the static dependency graph from runtime call flow, event flow, and data flow.
+- [ ] Do not confuse references between sub-packages **in the same module** with cross-module dependencies.
+- [ ] Cross-module edges go only to valid public APIs or named interfaces.
+- [ ] The source module's `allowedDependencies` matches the edges genuinely required.
+- [ ] The graph forms no direct or indirect cycles.
+- [ ] Consumers do not directly import another module's internal repositories, entities, or services.
+- [ ] A JUnit test calling `ApplicationModules.of(...).verify()` runs in the CI quality gate.
+- [ ] Supplementary `@ApplicationModuleTest`, event, database, and integration tests confirm runtime behavior.
 
-**Ghi nhớ:** module dependency là **quan hệ có hướng từ module chứa tham chiếu tới module sở hữu kiểu được tham chiếu**. Quyết định kiến trúc phải kiểm tra cả **chiều cạnh**, **API đích được công khai**, **giới hạn `allowedDependencies`** và **chu trình trong đồ thị**. Khi chạy `verify()` trong CI, các quy tắc này trở thành hàng rào tự động chống phụ thuộc sai và hồi quy cấu trúc.
+**Remember:** a module dependency is **a directed relationship from the module containing the reference to the module owning the referenced type**. Architectural decisions must check **edge direction**, **exposed target API**, **`allowedDependencies` restrictions**, and **cycles in the graph**. When `verify()` runs in CI, these rules become an automatic guardrail against invalid dependencies and structural regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

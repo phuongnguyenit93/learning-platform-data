@@ -1,62 +1,62 @@
-# Ngoại lệ khi thiếu Authentication hoặc không đủ quyền
+# Exceptions When Authentication Is Missing or Permissions Are Insufficient
 
-## 1. Phân biệt xác thực và phân quyền
+## 1. Distinguishing Authentication and Authorization
 
-Trong module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng spring-security-test trên ứng dụng Servlet và Reactive. Một service có thể từ chối lời gọi vì không tìm thấy Authentication, vì caller là anonymous, hoặc vì caller đã đăng nhập nhưng thiếu authority cần thiết. Các tình huống này không đồng nghĩa và có thể dẫn đến ngoại lệ hoặc phản hồi HTTP khác nhau.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. A service may reject a call because no `Authentication` was found, because the caller is anonymous, or because the caller is logged in but lacks the required authority. These situations are not synonymous and can lead to different exceptions or HTTP responses.
 
-Hai câu hỏi cần tách biệt:
+Two questions must be kept separate:
 
-- **Authentication (xác thực):** hệ thống đã xác định được caller là ai chưa?
-- **Authorization (phân quyền):** caller có được phép thực hiện hành động này không?
+- **Authentication:** Has the system identified who the caller is?
+- **Authorization:** Is the caller permitted to perform this action?
 
-Ví dụ service chỉ cho phép authority invoice:approve gọi phương thức approve. Có bốn trạng thái thường gặp:
+For example, a service allows only the `invoice:approve` authority to invoke `approve`. There are four common states:
 
-1. SecurityContext không có Authentication.
-2. Có AnonymousAuthenticationToken, tức request chưa đăng nhập nhưng cơ chế anonymous đã đặt một principal đại diện.
-3. Có Authentication hợp lệ nhưng thiếu invoice:approve.
-4. Có Authentication và đủ invoice:approve.
+1. `SecurityContext` contains no `Authentication`.
+2. It contains an `AnonymousAuthenticationToken`, meaning the request is unauthenticated, yet the anonymous mechanism placed a placeholder principal.
+3. A valid `Authentication` is present, but it lacks `invoice:approve`.
+4. `Authentication` is present and holds `invoice:approve`.
 
-Trạng thái 1 và 2 đều không đại diện cho người dùng đã đăng nhập, nhưng khác nhau về mặt kỹ thuật. Trạng thái 3 đã xác thực nhưng không đủ quyền. Vì thế, không nên dùng một thông báo chung “login lỗi” cho mọi trường hợp, cũng không nên mặc định mọi lỗi phân quyền đều là 401.
+States 1 and 2 both represent an unauthenticated user, yet they differ technically. State 3 is authenticated but lacks permission. Therefore, do not return a generic "login failed" message for every situation, and do not assume every authorization failure produces 401.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt AuthenticationException, AuthenticationCredentialsNotFoundException và AccessDeniedException.
-- Hiểu vai trò của AnonymousAuthenticationToken, AuthenticationTrustResolver và AuthorizationDeniedException ở các phiên bản hiện đại.
-- Giải thích cách ExceptionTranslationFilter chuyển lỗi thành 401 hoặc 403 trong ứng dụng Servlet.
-- Cấu hình AuthenticationEntryPoint và AccessDeniedHandler để trả phản hồi nhất quán.
-- Kiểm thử trường hợp không có Authentication, anonymous, thiếu authority và đủ quyền bằng @WithMockUser, @WithAnonymousUser, MockMvc.
-- Kiểm thử WebFlux bằng WebTestClient, hiểu Reactive SecurityContext và các handler tương ứng.
-- Tránh bắt ngoại lệ quá rộng, làm mất thông tin bảo mật hoặc trả thông báo nội bộ cho client.
+- Distinguish `AuthenticationException`, `AuthenticationCredentialsNotFoundException`, and `AccessDeniedException`.
+- Understand the roles of `AnonymousAuthenticationToken`, `AuthenticationTrustResolver`, and `AuthorizationDeniedException` in modern versions.
+- Explain how `ExceptionTranslationFilter` translates errors into 401 or 403 in Servlet applications.
+- Configure `AuthenticationEntryPoint` and `AccessDeniedHandler` to return consistent responses.
+- Test missing `Authentication`, anonymous, missing authority, and authorized cases with `@WithMockUser`, `@WithAnonymousUser`, and `MockMvc`.
+- Test WebFlux with `WebTestClient`, understanding Reactive `SecurityContext` and the corresponding handlers.
+- Avoid catching overly broad exceptions, losing security context, or leaking internal messages to clients.
 
-> **Phạm vi phiên bản:** Ví dụ chính dùng Spring Security 6.x, Spring Boot 3.x và JUnit 5. Spring Security 7.x tiếp tục dùng mô hình authorization manager hiện đại. Một số lớp exception hoặc chi tiết nội bộ có thể khác giữa các thế hệ interceptor; trong code ứng dụng, ưu tiên bắt lớp cha ổn định như AccessDeniedException khi xử lý từ chối phân quyền. Status HTTP còn phụ thuộc entry point, filter chain và exception handler mà ứng dụng cấu hình.
+> **Version scope:** The main examples use Spring Security 6.x, Spring Boot 3.x, and JUnit 5. Spring Security 7.x continues to use the modern authorization manager model. Specific exception classes or internal details can differ between interceptor generations; in application code, prefer catching a stable superclass such as `AccessDeniedException` when handling authorization denials. HTTP statuses also depend on the configured entry point, filter chain, and exception handlers.
 
-## 2. Các loại trạng thái và ngoại lệ
+## 2. States and Exception Types
 
-| Trạng thái | Ý nghĩa | Ngoại lệ có thể gặp | Cách hiểu ở tầng HTTP |
+| State | Meaning | Possible exceptions | How it is handled at the HTTP layer |
 |---|---|---|---|
-| Không có Authentication trong SecurityContext | Không có đối tượng xác thực để đánh giá principal hiện tại. | Với một số interceptor/cơ chế cũ có thể gặp AuthenticationCredentialsNotFoundException; với authorization manager hiện đại, biểu thức không được cấp quyền và có thể phát sinh AccessDeniedException hoặc AuthorizationDeniedException. | Nếu lỗi đi qua Spring Security filter chain, thường được chuyển tới AuthenticationEntryPoint. |
-| AnonymousAuthenticationToken | Request được gắn principal anonymous, chưa phải người dùng đăng nhập. | Method security từ chối thường phát sinh AccessDeniedException hoặc lớp con. | ExceptionTranslationFilter nhận biết anonymous và chuyển tới AuthenticationEntryPoint. |
-| Đã xác thực nhưng thiếu authority | Principal hợp lệ nhưng không có quyền cần thiết. | AccessDeniedException; trên các phiên bản có AuthorizationDeniedException, đây là lớp con mang thêm AuthorizationResult. | Thông thường là 403 Forbidden qua AccessDeniedHandler. |
-| Đã xác thực và đủ quyền | Chính sách authorization cho phép lời gọi. | Không có ngoại lệ từ quyết định phân quyền đó. | Request tiếp tục và controller trả kết quả bình thường, ví dụ 200 OK. |
-| Xác thực thất bại | Credentials/token không hợp lệ, hết hạn hoặc không đáp ứng cơ chế xác thực. | Các lớp AuthenticationException như BadCredentialsException hoặc InsufficientAuthenticationException. | AuthenticationEntryPoint xử lý challenge/401 hoặc redirect tùy cấu hình. |
+| No `Authentication` in `SecurityContext` | No authentication object exists to evaluate the current principal. | Some older interceptors/mechanisms may throw `AuthenticationCredentialsNotFoundException`; with modern authorization managers, the expression is not granted and may raise `AccessDeniedException` or `AuthorizationDeniedException`. | If the error passes through the Spring Security filter chain, it is typically forwarded to `AuthenticationEntryPoint`. |
+| `AnonymousAuthenticationToken` | Request carries an anonymous principal, not a logged-in user. | Method security denial typically raises `AccessDeniedException` or a subclass. | `ExceptionTranslationFilter` recognizes anonymous status and delegates to `AuthenticationEntryPoint`. |
+| Authenticated but missing authority | Principal is valid, yet lacks the required permission. | `AccessDeniedException`; on versions with `AuthorizationDeniedException`, it is a subclass carrying `AuthorizationResult`. | Typically 403 Forbidden via `AccessDeniedHandler`. |
+| Authenticated and authorized | Authorization policy grants the call. | No exception from that authorization decision. | Request proceeds and the controller returns normally, e.g., 200 OK. |
+| Authentication failure | Credentials/token invalid, expired, or failing the authentication mechanism. | `AuthenticationException` subclasses such as `BadCredentialsException` or `InsufficientAuthenticationException`. | `AuthenticationEntryPoint` handles the challenge/401 or redirect per configuration. |
 
-### 2.1. AuthenticationException
+### 2.1. `AuthenticationException`
 
-AuthenticationException là lớp cha của các lỗi trong quá trình xác thực. Ví dụ:
+`AuthenticationException` is the base class for authentication failures. Examples:
 
-- BadCredentialsException: credentials không hợp lệ.
-- InsufficientAuthenticationException: mức xác thực hiện có không đủ cho yêu cầu.
-- AuthenticationCredentialsNotFoundException: không tìm thấy Authentication cần thiết trong SecurityContext ở những cơ chế yêu cầu nó.
+- `BadCredentialsException`: invalid credentials.
+- `InsufficientAuthenticationException`: the current authentication level is insufficient for the request.
+- `AuthenticationCredentialsNotFoundException`: no required `Authentication` was found in `SecurityContext` in mechanisms that require one.
 
-Các lỗi này mô tả việc xác thực hoặc thông tin xác thực không đáp ứng yêu cầu. Chúng không đồng nghĩa với việc một user đã đăng nhập nhưng thiếu authority nghiệp vụ.
+These exceptions indicate authentication or credentials failed to satisfy requirements. They are not equivalent to a logged-in user lacking a business authority.
 
-### 2.2. AccessDeniedException và AuthorizationDeniedException
+### 2.2. `AccessDeniedException` and `AuthorizationDeniedException`
 
-AccessDeniedException biểu thị caller không được phép thực hiện hành động. Method security có thể ném ngoại lệ này khi biểu thức @PreAuthorize trả false.
+`AccessDeniedException` indicates the caller is not permitted to perform an action. Method security may throw this exception when a `@PreAuthorize` expression evaluates to `false`.
 
-Ở các phiên bản Spring Security hiện đại có AuthorizationDeniedException, lớp này mở rộng AccessDeniedException và mang thêm kết quả authorization. Khi viết handler tương thích nhiều phiên bản, xử lý AccessDeniedException là lựa chọn phù hợp vì bao phủ lớp con.
+Modern Spring Security releases include `AuthorizationDeniedException`, which extends `AccessDeniedException` and carries the authorization result. When writing handlers compatible across versions, handling `AccessDeniedException` covers its subclasses as well.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PreAuthorize("hasAuthority('invoice:approve')")
@@ -65,47 +65,47 @@ public String approve(String invoiceId) {
 }
 ~~~
 
-Nếu Authentication có invoice:read nhưng không có invoice:approve, caller đã xác thực nhưng không đủ quyền. Đây là từ chối authorization, thường được biểu diễn bằng AccessDeniedException ở tầng method.
+If `Authentication` holds `invoice:read` but not `invoice:approve`, the caller is authenticated yet lacks permission. This is an authorization denial, typically represented by `AccessDeniedException` at the method layer.
 
-### 2.3. AuthenticationCredentialsNotFoundException không phải tên khác của 403
+### 2.3. `AuthenticationCredentialsNotFoundException` Is Not Another Name for 403
 
-AuthenticationCredentialsNotFoundException thuộc nhánh AuthenticationException. Nó thường xuất hiện khi một thành phần bảo mật cần Authentication nhưng SecurityContext không có đối tượng đó, đặc biệt trong một số interceptor hoặc cấu hình cũ.
+`AuthenticationCredentialsNotFoundException` belongs to the `AuthenticationException` hierarchy. It typically appears when a security component requires `Authentication` to exist and `SecurityContext` is empty, particularly in legacy interceptors or configurations.
 
-Với authorization manager và các biểu thức method security hiện đại, một Authentication vắng mặt cũng có thể khiến biểu thức không được cấp quyền và phát sinh AccessDeniedException hoặc AuthorizationDeniedException. Vì vậy, không nên khẳng định rằng mọi lời gọi @PreAuthorize khi SecurityContext trống đều phải ném đúng AuthenticationCredentialsNotFoundException. Hãy xác minh ngoại lệ của phiên bản và interceptor mà ứng dụng thực sự dùng.
+With modern authorization managers and method security expressions, an absent `Authentication` can also simply cause the expression to deny access and raise `AccessDeniedException` or `AuthorizationDeniedException`. Therefore, do not assert that every `@PreAuthorize` invocation on an empty `SecurityContext` must throw `AuthenticationCredentialsNotFoundException`. Verify the exception thrown by the exact version and interceptor your application uses.
 
-Trong một request web, AnonymousAuthenticationFilter thường đặt AnonymousAuthenticationToken nếu chưa có Authentication. Do đó, tình huống “không đăng nhập” trong HTTP thường đi qua nhánh anonymous thay vì giữ SecurityContext trống đến controller.
+In a web request, `AnonymousAuthenticationFilter` normally places an `AnonymousAuthenticationToken` when no `Authentication` exists yet. Consequently, "not logged in" over HTTP usually flows through the anonymous branch rather than reaching the controller with an empty `SecurityContext`.
 
-## 3. Anonymous khác với SecurityContext không có Authentication
+## 3. Anonymous vs. `SecurityContext` Without `Authentication`
 
-Spring Security có thể đặt Authentication đại diện cho anonymous caller để các thành phần sau vẫn có một trạng thái bảo mật nhất quán.
+Spring Security can populate a representative `Authentication` for anonymous callers so downstream components observe a consistent security state.
 
 ~~~mermaid
 flowchart TD
-    A["Request đi vào security filter chain"] --> B{"Đã có Authentication?"}
-    B -- "Có" --> C["Dùng principal đã xác thực"]
-    B -- "Không" --> D["AnonymousAuthenticationFilter"]
+    A["Request enters security filter chain"] --> B{"Authentication present?"}
+    B -- "Yes" --> C["Use authenticated principal"]
+    B -- "No" --> D["AnonymousAuthenticationFilter"]
     D --> E["AnonymousAuthenticationToken"]
     C --> F["Method-security interceptor"]
     E --> F
-    F --> G{"Authorization được cấp?"}
-    G -- "Có" --> H["Thực thi nghiệp vụ"]
-    G -- "Không" --> I{"Caller anonymous / chưa đủ trust?"}
-    I -- "Có" --> J["AuthenticationEntryPoint"]
-    I -- "Không" --> K["AccessDeniedHandler"]
+    F --> G{"Authorization granted?"}
+    G -- "Yes" --> H["Execute business logic"]
+    G -- "No" --> I{"Anonymous caller / insufficient trust?"}
+    I -- "Yes" --> J["AuthenticationEntryPoint"]
+    I -- "No" --> K["AccessDeniedHandler"]
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- AnonymousAuthenticationToken là một Authentication object, nhưng không có nghĩa người dùng đã đăng nhập.
-- AuthenticationTrustResolver được Spring Security dùng để nhận diện trạng thái anonymous hoặc remember-me trong quá trình xử lý từ chối.
-- Trong expression, isAnonymous() và isAuthenticated() giúp biểu đạt trạng thái principal; một anonymous token không được coi là người dùng đã xác thực theo nghĩa thông thường của các biểu thức này.
-- SecurityContext rỗng khi gọi service trực tiếp ngoài request là tình huống khác với HTTP request đã đi qua AnonymousAuthenticationFilter.
+- `AnonymousAuthenticationToken` is an `Authentication` object, but it does not mean the user is logged in.
+- `AuthenticationTrustResolver` is used by Spring Security to detect anonymous or remember-me status during denial handling.
+- In expressions, `isAnonymous()` and `isAuthenticated()` express principal state; an anonymous token is not considered an authenticated user under these expressions.
+- An empty `SecurityContext` when calling a service directly outside a web request differs from an HTTP request that passed through `AnonymousAuthenticationFilter`.
 
-Nếu ứng dụng gọi service từ scheduler, message listener hoặc test thuần không có request, đừng giả định luôn có anonymous token. Hãy thiết lập SecurityContext rõ ràng nếu tác vụ chạy dưới một service account, hoặc thiết kế method không yêu cầu user context khi đó là chủ đích.
+If an application invokes a service from a scheduler, message listener, or plain non-web test, do not assume an anonymous token is always present. Explicitly populate `SecurityContext` if the task runs under a service account, or design the method not to require a user context when intended.
 
-## 4. Cấu hình method security và service mẫu
+## 4. Method Security Configuration and Sample Service
 
-Bật method security trong Spring context:
+Enable method security in the Spring context:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -117,7 +117,7 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-Tạo service có một phương thức chỉ cho phép authority cụ thể:
+Create a service with a method requiring a specific authority:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -138,7 +138,7 @@ public class InvoiceService {
 }
 ~~~
 
-Trong ứng dụng thật, có thể thêm điều kiện isAuthenticated() để biểu đạt ý định rõ hơn:
+In real applications, you can include `isAuthenticated()` to make the intent even clearer:
 
 ~~~java
 @PreAuthorize(
@@ -149,54 +149,54 @@ public String approve(String invoiceId) {
 }
 ~~~
 
-Điều kiện hasAuthority vốn đã từ chối anonymous nếu họ không có authority đó. Thêm isAuthenticated() giúp người đọc policy hiểu rõ yêu cầu về trạng thái đăng nhập, nhưng không thay thế kiểm tra authority. Không cấp invoice:approve cho anonymous principal.
+`hasAuthority` already denies anonymous callers unless they hold that authority. Adding `isAuthenticated()` helps readers understand the login requirement, though it does not replace the authority check. Never grant `invoice:approve` to an anonymous principal.
 
-**Điều kiện để annotation chạy:** InvoiceService phải là Spring bean và lời gọi phải đi qua method-security proxy. Không dùng new InvoiceService() trong test để xác minh @PreAuthorize; hãy inject bean từ Spring application context.
+**Condition for annotations to run:** `InvoiceService` must be a Spring bean and calls must pass through the method-security proxy. Do not use `new InvoiceService()` in tests to verify `@PreAuthorize`; inject the bean from the Spring application context.
 
-## 5. Khi nào lỗi method security được chuyển thành 401 hoặc 403?
+## 5. When Do Method Security Errors Become 401 or 403?
 
-Một ngoại lệ Java từ service không tự nó chứa HTTP status. Việc ánh xạ xảy ra khi ngoại lệ đi qua tầng xử lý web thích hợp.
+A Java exception from a service does not carry an HTTP status on its own. Mapping occurs when the exception passes through the appropriate web handling layer.
 
-### 5.1. Servlet: ExceptionTranslationFilter
+### 5.1. Servlet: `ExceptionTranslationFilter`
 
-Trong Spring Security Servlet, ExceptionTranslationFilter chuyển AuthenticationException và AccessDeniedException thành hành vi HTTP:
+In Spring Security Servlet, `ExceptionTranslationFilter` translates `AuthenticationException` and `AccessDeniedException` into HTTP behavior:
 
-- AuthenticationException được chuyển tới AuthenticationEntryPoint.
-- AccessDeniedException từ caller anonymous hoặc mức trust chưa đủ thường được chuyển tới AuthenticationEntryPoint để bắt đầu xác thực.
-- AccessDeniedException từ principal đã xác thực đầy đủ thường được chuyển tới AccessDeniedHandler.
+- `AuthenticationException` is delegated to `AuthenticationEntryPoint`.
+- `AccessDeniedException` from an anonymous or insufficiently trusted caller is typically delegated to `AuthenticationEntryPoint` to initiate authentication.
+- `AccessDeniedException` from a fully authenticated principal is typically delegated to `AccessDeniedHandler`.
 
 ~~~mermaid
 flowchart TD
-    A["Ngoại lệ từ controller/service/filter"] --> B{"AuthenticationException?"}
-    B -- "Có" --> C["AuthenticationEntryPoint"]
-    B -- "Không" --> D{"AccessDeniedException?"}
-    D -- "Không" --> E["Exception handler khác"]
-    D -- "Có" --> F{"Anonymous / trust chưa đủ?"}
-    F -- "Có" --> C
-    F -- "Không" --> G["AccessDeniedHandler"]
-    C --> H["401 hoặc redirect/challenge theo cấu hình"]
+    A["Exception from controller/service/filter"] --> B{"AuthenticationException?"}
+    B -- "Yes" --> C["AuthenticationEntryPoint"]
+    B -- "No" --> D{"AccessDeniedException?"}
+    D -- "No" --> E["Other exception handler"]
+    D -- "Yes" --> F{"Anonymous / insufficient trust?"}
+    F -- "Yes" --> C
+    F -- "No" --> G["AccessDeniedHandler"]
+    C --> H["401 or redirect/challenge per config"]
     G --> I["403 Forbidden"]
 ~~~
 
-Bảng thường gặp với HTTP Basic:
+Typical outcomes with HTTP Basic:
 
-| Caller | Quyết định method | Phản hồi thường thấy |
+| Caller | Method decision | Typical response |
 |---|---|---|
-| Chưa đăng nhập / anonymous | Method yêu cầu invoice:approve | 401 Unauthorized theo AuthenticationEntryPoint; challenge hoặc redirect tùy cấu hình |
-| Đã đăng nhập, chỉ có invoice:read | Method yêu cầu invoice:approve | 403 Forbidden |
-| Đã đăng nhập, có invoice:approve | Được phép | 200 OK nếu controller trả thành công |
+| Unauthenticated / anonymous | Method requires `invoice:approve` | 401 Unauthorized via `AuthenticationEntryPoint`; challenge or redirect per configuration |
+| Logged in, only has `invoice:read` | Method requires `invoice:approve` | 403 Forbidden |
+| Logged in, has `invoice:approve` | Allowed | 200 OK if controller returns normally |
 
-**401 và 403 không được quyết định chỉ bởi annotation.** Entry point, loại authentication, trust level, URL authorization và handler của ứng dụng đều ảnh hưởng response. Với form login, entry point có thể redirect tới trang đăng nhập thay vì trả JSON 401. Với API bearer token, challenge thường là 401 và có thể kèm WWW-Authenticate.
+**401 and 403 are not decided by the annotation alone.** The entry point, authentication type, trust level, URL authorization, and application handlers all shape the response. With form login, the entry point may redirect to a login page instead of returning JSON 401. With bearer token APIs, the challenge is typically 401 and may include `WWW-Authenticate`.
 
-### 5.2. Direct method call không tự có HTTP status
+### 5.2. Direct Method Calls Have No HTTP Status
 
-Trong test gọi InvoiceService.approve() trực tiếp, kỳ vọng là kết quả hoặc exception Java. Không assert 401/403 vì không có servlet response. Test service nên kiểm tra AccessDeniedException hoặc lớp con tương ứng; test MockMvc mới kiểm tra status HTTP.
+In tests invoking `InvoiceService.approve()` directly, expect a return value or a Java exception. Do not assert 401/403 because there is no servlet response. Service tests should assert `AccessDeniedException` or the appropriate subclass; `MockMvc` tests assert HTTP statuses.
 
-Tương tự, nếu scheduler gọi service mà không có request web, ExceptionTranslationFilter không tham gia. Tác vụ cần tự xử lý lỗi ở ranh giới scheduler/job hoặc thiết lập service identity theo thiết kế.
+Similarly, if a scheduler invokes a service without a web request, `ExceptionTranslationFilter` is not involved. Background jobs must handle exceptions at the scheduler/job boundary or establish a service identity by design.
 
-## 6. Cấu hình AuthenticationEntryPoint và AccessDeniedHandler
+## 6. Configuring `AuthenticationEntryPoint` and `AccessDeniedHandler`
 
-Với API, nên chuẩn hóa phản hồi khi chưa xác thực và khi đã xác thực nhưng thiếu quyền. Ví dụ Servlet dùng HTTP Basic và trả status nhất quán:
+For APIs, standardize responses for unauthenticated callers and authenticated callers lacking permissions. Servlet example using HTTP Basic and returning consistent statuses:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -231,19 +231,19 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-Cấu hình anyRequest().permitAll() ở đây chỉ nhằm để request tới controller và cô lập method security trong bài thực hành. Không dùng nó như chính sách mặc định của ứng dụng thật. Trong production, hãy cấu hình URL authorization đúng yêu cầu, chẳng hạn authenticated() cho các API cần đăng nhập, và định nghĩa public route có chủ đích.
+`anyRequest().permitAll()` here is solely to let requests reach the controller and isolate method security in this exercise. Do not use it as the default policy in real applications. In production, configure URL authorization per requirements, such as `authenticated()` for protected APIs, and declare public routes intentionally.
 
-Handler trả thông điệp tổng quát, không đưa stack trace, SQL, tên lớp nội bộ, policy expression hoặc chi tiết dữ liệu nhạy cảm ra response. Có thể log exception ở server với request ID/correlation ID và thông tin đủ để điều tra, nhưng không ghi access token, password hoặc credentials.
+Handlers should return generic messages without exposing stack traces, SQL, internal class names, policy expressions, or sensitive data in the response. You can log exceptions server-side with a request ID/correlation ID and sufficient diagnostic context, while never logging access tokens, passwords, or credentials.
 
-Nếu ứng dụng cần response JSON theo chuẩn riêng, có thể dùng ObjectMapper hoặc ProblemDetail để serialize một error body ổn định. Giữ hai nhánh 401 và 403 riêng biệt để client biết cần xác thực hay cần quyền khác.
+If your application requires a standardized JSON error body, use `ObjectMapper` or `ProblemDetail` to serialize a stable structure. Keep the 401 and 403 branches distinct so clients know whether authentication or different permissions are required.
 
-### Không bắt ngoại lệ quá rộng
+### Do Not Catch Overly Broad Exceptions
 
-Không viết một handler bắt RuntimeException rồi biến mọi lỗi thành 403. Cách đó có thể che lỗi lập trình, lỗi database, timeout hoặc lỗi nghiệp vụ thành “không đủ quyền”. Hãy xử lý AuthenticationException và AccessDeniedException ở security boundary; xử lý lỗi nghiệp vụ như tài nguyên không tồn tại bằng exception/handler riêng.
+Never write a handler catching `RuntimeException` and turning every failure into 403. That masks programming bugs, database errors, timeouts, or business errors as "insufficient permissions." Handle `AuthenticationException` and `AccessDeniedException` at the security boundary; handle business errors like missing resources with dedicated exceptions/handlers.
 
-## 7. Kiểm thử trực tiếp method security với @WithMockUser
+## 7. Testing Method Security Directly with `@WithMockUser`
 
-Test service kiểm tra chính sách mà không phụ thuộc filter chain. Dùng @SpringBootTest để nạp bean thật:
+Service tests verify policies independently of the filter chain. Use `@SpringBootTest` to load the real bean:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -299,24 +299,24 @@ class InvoiceMethodSecurityTest {
 }
 ~~~
 
-Các ca chính cần có:
+Essential cases to cover:
 
-- Có đúng authority: phương thức được thực thi.
-- Đã xác thực nhưng authority sai: method bị từ chối.
-- Anonymous: method bị từ chối.
-- Không có Authentication trong SecurityContext: method bị từ chối theo policy hiện đại.
+- Right authority: method executes.
+- Authenticated with wrong authority: method is denied.
+- Anonymous: method is denied.
+- No `Authentication` in `SecurityContext`: method is denied under modern policies.
 
-Tùy interceptor và phiên bản, khi không có Authentication có thể gặp AuthenticationCredentialsNotFoundException thay vì AccessDeniedException. Nếu codebase có thành phần legacy hoặc custom interceptor, hãy assert loại exception thực tế mà cấu hình sử dụng; không giả định mọi stack đều ném cùng một class.
+Depending on the interceptor and version, an absent `Authentication` may throw `AuthenticationCredentialsNotFoundException` instead of `AccessDeniedException`. If your codebase includes legacy components or custom interceptors, assert the exact exception type your configuration produces; do not assume every stack throws the same class.
 
-@WithMockUser mặc định tạo user có role USER nếu không chỉ định role/authority. Vì vậy, nếu method yêu cầu invoice:approve thì cần khai báo authorities rõ ràng. @WithAnonymousUser tạo anonymous authentication để kiểm tra nhánh anonymous một cách tường minh.
+`@WithMockUser` creates a user with role `USER` by default if no roles/authorities are specified. Thus, if a method requires `invoice:approve`, declare `authorities` explicitly. `@WithAnonymousUser` sets an anonymous authentication to test the anonymous branch explicitly.
 
-### Kiểm tra AuthenticationCredentialsNotFoundException
+### Checking `AuthenticationCredentialsNotFoundException`
 
-Nếu một thành phần bảo mật cụ thể của ứng dụng yêu cầu Authentication phải tồn tại và ném AuthenticationCredentialsNotFoundException khi SecurityContext trống, hãy viết test riêng cho chính thành phần đó. Đây là hợp đồng của interceptor/cấu hình cụ thể, không phải assertion phổ quát cho mọi @PreAuthorize hiện đại.
+If a specific security component in your application requires `Authentication` to exist and throws `AuthenticationCredentialsNotFoundException` when `SecurityContext` is empty, write a dedicated test for that component. That is a contract of that specific interceptor/configuration, not a universal assertion for every modern `@PreAuthorize`.
 
-## 8. Kiểm thử HTTP Servlet bằng MockMvc
+## 8. HTTP Servlet Testing with `MockMvc`
 
-Để kiểm tra ánh xạ exception thành HTTP, controller gọi service thật:
+To verify exception-to-HTTP mapping, the controller invokes the real service:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -341,7 +341,7 @@ public class InvoiceController {
 }
 ~~~
 
-Test MockMvc với Spring Boot 3.x:
+`MockMvc` test with Spring Boot 3.x:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -388,17 +388,17 @@ class InvoiceHttpSecurityTest {
 }
 ~~~
 
-Các kỳ vọng trên dựa vào cấu hình ApiSecurityConfig với HTTP Basic entry point, access denied handler, controller và service thật. Request không gắn user sẽ đi qua anonymous authentication rồi bị method security từ chối; ExceptionTranslationFilter chuyển nhánh anonymous tới entry point. Request gắn user nhưng thiếu authority bị chuyển tới AccessDeniedHandler.
+These expectations depend on `ApiSecurityConfig` with the HTTP Basic entry point, access denied handler, controller, and real service. Requests without a user go through anonymous authentication and are denied by method security; `ExceptionTranslationFilter` sends the anonymous branch to the entry point. Requests with a user lacking the authority are sent to `AccessDeniedHandler`.
 
-Nếu ứng dụng dùng form login, test anonymous có thể nhận redirect thay vì 401. Nếu request bị URL authorization chặn trước controller, test 403 có thể chưa đi tới method security. Trong bài thực hành, cấu hình permitAll() có chủ đích giúp cô lập lớp method; ứng dụng thật phải có URL policy phù hợp.
+If the application uses form login, the anonymous test may receive a redirect instead of 401. If the request is blocked by URL authorization before reaching the controller, a 403 test may never hit method security. In this exercise, `permitAll()` intentionally isolates the method layer; real applications must have appropriate URL policies.
 
-### Dùng @WithMockUser trên test MockMvc
+### Using `@WithMockUser` on `MockMvc` Tests
 
-Cũng có thể đặt @WithMockUser trên test method/class để thiết lập SecurityContext cho request. Tuy nhiên, khi cần kiểm thử nhiều tập quyền trong cùng class, request post-processor .with(user(...)) làm principal của từng request rõ ràng hơn. Không dùng đồng thời hai cách một cách tùy tiện rồi không biết authentication nào đang được request sử dụng.
+You can also place `@WithMockUser` on a test method/class to populate `SecurityContext` for requests. However, when testing multiple permission sets in the same class, the `.with(user(...))` request post-processor makes each request's principal explicit. Do not mix both approaches arbitrarily and lose track of which authentication a request actually uses.
 
-### JWT, OAuth2 và OIDC giả lập
+### Mock JWT, OAuth2, and OIDC
 
-Với resource server, có thể dùng jwt() của Spring Security Test để tạo JwtAuthenticationToken giả lập có authority phù hợp:
+For a resource server, use `jwt()` from Spring Security Test to synthesize a mock `JwtAuthenticationToken` with matching authorities:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -410,16 +410,16 @@ mvc.perform(get("/invoices/INV-42/approve")
     .andExpect(status().isOk());
 ~~~
 
-OAuth2 Login/OIDC Login có helper riêng như oauth2Login() và oidcLogin(). Các helper này kiểm tra authorization với Authentication đã dựng trong test; chúng không xác minh chữ ký JWT, issuer, audience, token expiration hoặc trao đổi authorization code với identity provider thật. Muốn kiểm thử xác thực token, cần integration test riêng cho decoder/converter và cấu hình resource server.
+OAuth2 Login/OIDC Login have dedicated helpers such as `oauth2Login()` and `oidcLogin()`. These helpers test authorization using a test-built `Authentication`; they do not verify JWT signatures, issuer, audience, token expiration, or authorization code exchange with a real identity provider. To test token validation, write separate integration tests for the decoder/converter and resource server configuration.
 
-## 9. WebFlux: AuthenticationEntryPoint và ServerAccessDeniedHandler
+## 9. WebFlux: `AuthenticationEntryPoint` and `ServerAccessDeniedHandler`
 
-Reactive web dùng các kiểu handler riêng:
+Reactive web uses its own handler interfaces:
 
-- ServerAuthenticationEntryPoint xử lý yêu cầu xác thực/chưa đủ mức xác thực.
-- ServerAccessDeniedHandler xử lý caller đã xác thực nhưng không có quyền.
+- `ServerAuthenticationEntryPoint` handles unauthenticated or insufficiently authenticated requests.
+- `ServerAccessDeniedHandler` handles authenticated callers lacking permissions.
 
-Cấu hình WebFlux:
+WebFlux configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -460,9 +460,9 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-permitAll() ở đây chỉ phục vụ bài thực hành để request tới controller và method security quyết định. HTTP Basic được bật để cấu hình có entry point xác thực; trong ứng dụng thực tế, thay bằng policy và authentication mechanism phù hợp.
+`permitAll()` here is only for this exercise so requests reach the controller and method security decides. HTTP Basic is enabled so the configuration has an authentication entry point; in real applications, replace it with the appropriate policy and authentication mechanism.
 
-Service Reactive:
+Reactive service:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -505,7 +505,7 @@ public class ReactiveInvoiceController {
 }
 ~~~
 
-Test WebTestClient:
+`WebTestClient` test:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -564,66 +564,65 @@ class ReactiveInvoiceSecurityTest {
 }
 ~~~
 
-Các test giả định ứng dụng thực sự chạy WebFlux, nạp ReactiveSecurityConfig, ReactiveInvoiceController và ReactiveInvoiceService. Reactive SecurityContext được truyền trong Reactor Context; không đọc SecurityContextHolder như thể đây là luồng Servlet ThreadLocal. WebTestClient gửi request và subscribe Mono nên có thể quan sát quyết định method security.
+These tests assume the application genuinely runs WebFlux and loads `ReactiveSecurityConfig`, `ReactiveInvoiceController`, and `ReactiveInvoiceService`. Reactive `SecurityContext` propagates in Reactor Context; do not read `SecurityContextHolder` as if it were a Servlet `ThreadLocal` flow. `WebTestClient` sends the request and subscribes to the `Mono`, allowing the method security decision to be observed.
 
-Khi test service trực tiếp trả Mono, cần subscribe bằng StepVerifier hoặc subscriber tương ứng với Reactor Context. Chỉ gọi approve("INV-42") để nhận publisher mà không subscribe chưa chứng minh method authorization đã chạy.
+When testing a `Mono`-returning service directly, subscribe using `StepVerifier` or a subscriber with Reactor Context. Merely calling `approve("INV-42")` to obtain a publisher without subscribing does not prove method authorization ran.
 
-### JWT/OAuth2/OIDC trên WebFlux
+### JWT/OAuth2/OIDC on WebFlux
 
-Spring Security Test có helper Reactive tương ứng như mockJwt(), mockOAuth2Login() và mockOidcLogin(). Chúng dựng authentication giả lập để kiểm tra authorization. Hãy cấp authority đúng mà method yêu cầu; ví dụ invoice:approve không tự tương đương SCOPE_invoice.approve. Nếu muốn kiểm thử converter scope, dùng authority được converter tạo hoặc test converter riêng.
+Spring Security Test provides corresponding Reactive helpers such as `mockJwt()`, `mockOAuth2Login()`, and `mockOidcLogin()`. They build mock authentication for authorization testing. Supply the exact authority required by the method; for instance, `invoice:approve` is not automatically equivalent to `SCOPE_invoice.approve`. To test scope converters, use the authority generated by the converter or test the converter separately.
 
-## 10. Tách lỗi phân quyền khỏi lỗi nghiệp vụ
+## 10. Separating Authorization Errors from Business Errors
 
-Không phải mọi exception từ service đều là lỗi security:
+Not every exception from a service is a security error:
 
-| Loại lỗi | Ví dụ | Cách xử lý phù hợp |
+| Error category | Example | Appropriate handling |
 |---|---|---|
-| Chưa xác thực | Không có credentials hoặc token không hợp lệ | AuthenticationEntryPoint / cơ chế xác thực; thường 401 hoặc redirect. |
-| Không đủ quyền | Có principal nhưng thiếu invoice:approve | AccessDeniedHandler; thường 403. |
-| Không tìm thấy tài nguyên | Invoice ID không tồn tại | Exception nghiệp vụ/404 theo API contract. |
-| Dữ liệu không hợp lệ | Trạng thái invoice không cho phép duyệt | Validation hoặc business exception; có thể 400/409 tùy hợp đồng. |
-| Lỗi hạ tầng | Database timeout, service dependency lỗi | Error handling vận hành; không chuyển thành 403. |
+| Unauthenticated | Missing credentials or invalid token | `AuthenticationEntryPoint` / authentication mechanism; usually 401 or redirect. |
+| Insufficient permissions | Principal exists but lacks `invoice:approve` | `AccessDeniedHandler`; usually 403. |
+| Resource not found | Invoice ID does not exist | Business exception / 404 per API contract. |
+| Invalid state/data | Invoice status does not allow approval | Validation or business exception; may be 400/409 per contract. |
+| Infrastructure failure | Database timeout, downstream dependency error | Operational error handling; do not convert into 403. |
 
-Nếu một người dùng không được phép biết tài nguyên có tồn tại hay không, API có thể chủ động trả cùng một phản hồi cho “không tồn tại” và “không được phép” để tránh tiết lộ thông tin. Đây là quyết định thiết kế chống dò quét tài nguyên, cần áp dụng nhất quán; không phải quy tắc bắt buộc rằng mọi AccessDeniedException phải biến thành 404.
+If a user is not allowed to know whether a resource exists, an API may intentionally return the same response for "not found" and "forbidden" to avoid information disclosure. That is an explicit anti-enumeration design choice that should be applied consistently, not a rule that every `AccessDeniedException` must become 404.
 
-Đối với exception do method security ném ra sau khi controller đã bắt đầu xử lý, hãy bảo đảm nó được chuyển tới security exception translation hoặc handler được thiết kế cho đúng loại lỗi. Tránh một @ExceptionHandler(RuntimeException.class) trả 200/500 tùy tiện và vô tình nuốt AccessDeniedException.
+For exceptions thrown by method security after the controller has begun handling a request, ensure they reach security exception translation or a handler tailored for that error type. Avoid an `@ExceptionHandler(RuntimeException.class)` that arbitrarily returns 200/500 and accidentally swallows `AccessDeniedException`.
 
-## 11. Những lỗi thường gặp khi kiểm thử
+## 11. Common Testing Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| Test service mong 401 nhưng nhận exception. | Direct Java call không có HTTP response. | Assert exception ở service test; assert status ở MockMvc/WebTestClient. |
-| Không có Authentication nhưng không ném AuthenticationCredentialsNotFoundException. | AuthorizationManager hiện đại có thể biểu diễn kết quả bằng AccessDeniedException/AuthorizationDeniedException. | Assert theo hợp đồng của interceptor/version; không giả định một exception cho mọi cấu hình. |
-| Anonymous và user thiếu authority đều trả cùng một status. | Test không phân biệt principal anonymous với authenticated principal. | Dùng @WithAnonymousUser hoặc request không credentials cho nhánh 401; dùng user(...) với authority sai cho nhánh 403. |
-| MockMvc anonymous trả 302. | Form login entry point redirect tới trang login. | Kiểm tra HTTP entry point; chỉ assert 401 nếu API được cấu hình trả 401. |
-| MockMvc trả 403 dù service policy đúng. | URL authorization hoặc CSRF chặn request trước service. | Kiểm tra filter chain; kết hợp service test và HTTP test. |
-| User thiếu quyền vẫn gọi được service. | Method security chưa bật, bean không qua proxy hoặc test tự tạo service. | Bật @EnableMethodSecurity và inject bean thật. |
-| Test có @WithMockUser nhưng request dùng authentication khác. | Request post-processor hoặc test setup ghi đè SecurityContext. | Chọn một cách thiết lập principal rõ ràng cho mỗi test. |
-| WebFlux mất Authentication trong policy. | Lấy SecurityContext từ ThreadLocal hoặc test không thiết lập Reactor Context. | Dùng reactive security configurer và ReactiveSecurityContextHolder khi cần. |
-| Handler trả chi tiết exception cho client. | Dùng exception.getMessage() hoặc stack trace làm response. | Trả mã lỗi chung, log chi tiết ở server có kiểm soát. |
-| Tất cả lỗi RuntimeException thành 403. | Handler quá rộng che lỗi nghiệp vụ/hạ tầng. | Chỉ xử lý AuthenticationException và AccessDeniedException ở security boundary. |
-| JWT mock được coi là xác thực token thật. | Test helper chỉ tạo Authentication giả lập. | Tách authorization test khỏi token decoder/issuer/signature integration test. |
+| Service test expects 401 but gets an exception. | Direct Java calls have no HTTP response. | Assert exceptions in service tests; assert statuses in `MockMvc`/`WebTestClient`. |
+| No `Authentication` present, yet `AuthenticationCredentialsNotFoundException` is not thrown. | Modern `AuthorizationManager` can signal denial via `AccessDeniedException`/`AuthorizationDeniedException`. | Assert per your interceptor/version contract; do not assume a single exception across all setups. |
+| Anonymous and wrong-authority user return the same status. | Test fails to distinguish anonymous principal from authenticated principal. | Use `@WithAnonymousUser` or credential-less requests for 401; use `user(...)` with wrong authority for 403. |
+| `MockMvc` anonymous test returns 302. | Form login entry point redirects to the login page. | Inspect the HTTP entry point; only assert 401 if the API is configured to return 401. |
+| `MockMvc` returns 403 even when the service policy allows. | URL authorization or CSRF blocks the request before reaching the service. | Inspect the filter chain; combine service tests and HTTP tests. |
+| User lacking permission can still call the service. | Method security not enabled, bean not proxied, or test instantiated service manually. | Enable `@EnableMethodSecurity` and inject the real bean. |
+| Test has `@WithMockUser`, yet request uses a different authentication. | A request post-processor or test setup overrides `SecurityContext`. | Pick one clear way to establish the principal per test. |
+| WebFlux loses `Authentication` inside the policy. | Reading `SecurityContext` from `ThreadLocal` or test failed to populate Reactor Context. | Use reactive security configurers and `ReactiveSecurityContextHolder` where needed. |
+| Handler leaks exception details to clients. | Returning `exception.getMessage()` or stack trace in response body. | Return generic error codes and log details server-side safely. |
+| All `RuntimeException` errors turn into 403. | Overly broad handler masks business/infrastructure failures. | Handle only `AuthenticationException` and `AccessDeniedException` at the security boundary. |
+| Mock JWT is treated as real token validation. | Test helper only builds a mock `Authentication`. | Separate authorization tests from token decoder/issuer/signature integration tests. |
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Practice Exercises and Completion Criteria
 
-1. Tạo InvoiceService với @PreAuthorize("hasAuthority('invoice:approve')"), bật @EnableMethodSecurity và inject bean thật vào test.
-2. Dùng @WithMockUser(authorities = "invoice:approve") để chứng minh lời gọi được phép; dùng invoice:read để chứng minh caller đã xác thực nhưng thiếu quyền bị từ chối.
-3. Dùng @WithAnonymousUser để kiểm thử anonymous; tạo một test không thiết lập Authentication để quan sát hành vi khi SecurityContext trống trong phiên bản đang dùng.
-4. Ghi nhận ngoại lệ thực tế cho hai trường hợp trên. Giải thích khi nào AuthenticationCredentialsNotFoundException có thể xuất hiện và vì sao AuthorizationDeniedException/AccessDeniedException có thể là kết quả của authorization manager hiện đại.
-5. Cấu hình AuthenticationEntryPoint và AccessDeniedHandler; dùng MockMvc kiểm tra 401, 403 và 200 với HTTP Basic.
-6. Thay entry point bằng form login hoặc cấu hình khác, quan sát vì sao anonymous có thể nhận redirect thay vì 401.
-7. Trên WebFlux, bật @EnableReactiveMethodSecurity, cấu hình ServerAuthenticationEntryPoint và ServerAccessDeniedHandler, dùng WebTestClient để kiểm tra anonymous, thiếu authority và đủ authority.
-8. Thử JWT/OAuth2/OIDC helper để tạo Authentication giả lập. Phân biệt kết quả authorization với việc token thật được xác minh.
-9. Tạo một lỗi nghiệp vụ như InvoiceNotFoundException và bảo đảm nó không bị handler security biến thành 403.
-10. Rà soát response error để bảo đảm không lộ stack trace, thông tin credentials hoặc chi tiết policy nội bộ.
+1. Create `InvoiceService` with `@PreAuthorize("hasAuthority('invoice:approve')")`, enable `@EnableMethodSecurity`, and inject the real bean into tests.
+2. Use `@WithMockUser(authorities = "invoice:approve")` to prove the call succeeds; use `invoice:read` to prove an authenticated caller lacking permission is denied.
+3. Use `@WithAnonymousUser` to test anonymous access; write a test without setting `Authentication` to observe behavior when `SecurityContext` is empty in your version.
+4. Record the actual exceptions thrown in both cases above. Explain when `AuthenticationCredentialsNotFoundException` can occur and why `AuthorizationDeniedException`/`AccessDeniedException` can result from a modern authorization manager.
+5. Configure `AuthenticationEntryPoint` and `AccessDeniedHandler`; use `MockMvc` to verify 401, 403, and 200 with HTTP Basic.
+6. Swap the entry point to form login or another setup and observe why anonymous callers may receive a redirect instead of 401.
+7. On WebFlux, enable `@EnableReactiveMethodSecurity`, configure `ServerAuthenticationEntryPoint` and `ServerAccessDeniedHandler`, and use `WebTestClient` to test anonymous, missing authority, and sufficient authority.
+8. Try JWT/OAuth2/OIDC helpers to create mock `Authentication`. Distinguish authorization results from genuine token validation.
+9. Create a business exception such as `InvoiceNotFoundException` and ensure the security handler does not convert it into 403.
+10. Review error responses to ensure stack traces, credentials, or internal policy details are never exposed.
 
-**Tiêu chí hoàn thành:** Người học phân biệt được trạng thái không có Authentication, anonymous và authenticated nhưng thiếu quyền; hiểu ngoại lệ Java ở tầng method và phản hồi HTTP ở tầng web; kiểm thử được cả ca được phép lẫn bị từ chối bằng bean Spring thật, MockMvc và WebTestClient. Cấu hình handler phải trả phản hồi phù hợp mà không làm mất phân biệt giữa lỗi xác thực, lỗi phân quyền và lỗi nghiệp vụ.
+**Completion criteria:** Learners distinguish missing `Authentication`, anonymous, and authenticated-but-unauthorized states; understand Java exceptions at the method layer versus HTTP responses at the web layer; and test both allowed and denied cases using real Spring beans, `MockMvc`, and `WebTestClient`. Handler configurations must return appropriate responses without blurring authentication errors, authorization errors, and business errors.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security 6.5 — Exception Translation](https://docs.spring.io/spring-security/reference/6.5/servlet/architecture.html)
 - [Spring Security 6.5 — Authentication Architecture](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/architecture.html)
 - [Spring Security 6.5 — Method Security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html)
 - [Spring Security 6.5 — Reactive Method Security](https://docs.spring.io/spring-security/reference/6.5/reactive/authorization/method.html)
 - [Spring Security 6.5 — Reactive Exception Handling](https://docs.spring.io/spring-security/reference/6.5/reactive/configuration/webflux.html)
-

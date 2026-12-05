@@ -1,36 +1,36 @@
-# Named interface không được nhận diện
+# Named Interface Is Not Recognized
 
-Named Interface là một phần API mà application module chủ động công bố bên cạnh package gốc. Khi một module khác cần sử dụng type trong package con, nhóm có thể đánh dấu package đó bằng `@NamedInterface` và khai báo dependency theo dạng `module :: interface`. Nếu Spring Modulith không nhận diện Named Interface, dependency có thể bị báo là truy cập package nội bộ hoặc tên interface không tồn tại.
+A Named Interface is an API part that an application module explicitly exposes alongside its root package. When another module needs to use types in a subpackage, the team can annotate that package with `@NamedInterface` and declare a dependency in the form `module :: interface`. If Spring Modulith does not recognize the Named Interface, the dependency may be reported as internal package access or a nonexistent interface name.
 
-Khi xử lý sự cố, cần xác định lỗi nằm ở bước phát hiện package, đọc annotation, xây dựng module model hay kiểm tra allowlist của consumer. Một Named Interface không được nhận diện không nhất thiết có nghĩa annotation sai; đôi khi module gốc chưa được phát hiện, package nằm ngoài module, hoặc custom detection strategy đang thay thế cơ chế phát hiện mặc định.
+When troubleshooting, determine whether the issue lies in package detection, annotation reading, module model construction, or consumer allowlist checking. An unrecognized Named Interface does not necessarily mean the annotation is wrong; sometimes the owning module has not been detected, the package lies outside the module, or a custom detection strategy overrides the default discovery mechanism.
 
-## 1. Hiểu đúng Named Interface cần được phát hiện
+## 1. Understand the Named Interface to be detected
 
-Trong application module đóng mặc định, package gốc là API mặc định. Các package con là phần nội bộ cho đến khi được công bố rõ ràng bằng Named Interface.
+In a default closed application module, the root package is the default API. Subpackages remain internal until explicitly exposed via a Named Interface.
 
-Ví dụ:
+Example:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── order                         application module: order
-│   ├── OrderManagement.java      API mặc định
+│   ├── OrderManagement.java      default API
 │   ├── spi                       Named Interface: spi
 │   │   ├── package-info.java
 │   │   └── OrderLookup.java
-│   └── internal                  package nội bộ
+│   └── internal                  internal package
 │       └── OrderRepository.java
 └── shipping                      application module: shipping
     └── ShippingService.java
 ```
 
-Module `order` công bố `order.spi` bằng Named Interface tên `spi`. Module `shipping` có thể sử dụng `OrderLookup` qua hợp đồng `order :: spi`, trong khi `order.internal` vẫn được bảo vệ.
+The `order` module exposes `order.spi` via a Named Interface named `spi`. The `shipping` module can use `OrderLookup` through the `order :: spi` contract, while `order.internal` remains protected.
 
-Named Interface không tạo application module mới. Nó chỉ công bố một phần API bổ sung thuộc module sở hữu. Nếu `order.spi` bị đánh dấu thành `@ApplicationModule`, package đó có thể trở thành nested application module theo cấu hình discovery, thay vì Named Interface của `order`.
+A Named Interface does not create a new application module. It only exposes an additional API part belonging to the owning module. If `order.spi` is annotated with `@ApplicationModule`, that package can become a nested application module depending on discovery configuration, rather than a Named Interface of `order`.
 
-## 2. Kiểm tra package gốc của module trước
+## 2. Check the module's root package first
 
-Trước khi kiểm tra annotation, xác nhận module sở hữu Named Interface đã xuất hiện trong module model và có base package như mong đợi:
+Before checking the annotation, confirm that the module owning the Named Interface appears in the module model and has the expected base package:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -38,63 +38,63 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Tìm module có base package `com.acme.shop.order`. Nếu module không xuất hiện, hãy xử lý module detection trước. `@NamedInterface` không thể công bố một package khi Spring Modulith chưa biết package đó thuộc application module nào.
+Locate the module with base package `com.acme.shop.order`. If the module does not appear, fix module detection first. `@NamedInterface` cannot expose a package when Spring Modulith does not yet know which application module that package belongs to.
 
-Theo mặc định, các package con trực tiếp của package chứa lớp `@SpringBootApplication` được xem là application module. Nếu module nằm ngoài package root, kiểm tra `@Modulithic(additionalPackages = …)` hoặc `ApplicationModuleSourceFactory`. Nếu ứng dụng dùng `explicitly-annotated` hoặc custom `ApplicationModuleDetectionStrategy`, package module phải đáp ứng chính strategy đó.
+By default, direct subpackages of the package containing the `@SpringBootApplication` class are treated as application modules. If the module lies outside the root package, check `@Modulithic(additionalPackages = …)` or `ApplicationModuleSourceFactory`. If the application uses `explicitly-annotated` or a custom `ApplicationModuleDetectionStrategy`, the module package must satisfy that strategy.
 
-Đừng nhầm `spring.modulith.detection-strategy` với cơ chế phát hiện Named Interface. Property này chọn package nào là module root. Named Interface được phát hiện bên trong từng module đã có.
+Do not confuse `spring.modulith.detection-strategy` with the Named Interface detection mechanism. That property selects which packages are module roots. Named Interfaces are detected inside each existing module.
 
-## 3. Đặt `package-info.java` đúng thư mục và đúng package
+## 3. Place `package-info.java` in the right directory and package
 
-Với Java, cách phổ biến nhất là đặt annotation trong `package-info.java` của chính package muốn công bố.
+In Java, the most common approach is placing the annotation in `package-info.java` of the exact package to expose.
 
-Đường dẫn phải khớp package declaration:
+The path must match the package declaration:
 
 ```text
 src/main/java/com/acme/shop/order/spi/package-info.java
 ```
 
-Nội dung:
+Contents:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Các điểm cần kiểm tra:
+Things to check:
 
-- Tên file là `package-info.java`, có dấu gạch nối và đúng phần mở rộng.
-- File nằm trong source root được biên dịch cùng ứng dụng, thường là `src/main/java`.
-- Package declaration là `com.acme.shop.order.spi`, khớp với package chứa các type dự định công bố.
-- Annotation được đặt trước package declaration.
-- Package này thực sự nằm bên trong base package của module `order`.
-- Các type mà consumer cần tham chiếu phải có Java visibility phù hợp, thường là `public`; package annotation không tự đổi modifier của class.
+- The filename is `package-info.java`, with the hyphen and right extension.
+- The file lives in a source root compiled with the application, typically `src/main/java`.
+- The package declaration is `com.acme.shop.order.spi`, matching the package containing the types intended for exposure.
+- The annotation is placed before the package declaration.
+- This package actually lies inside the base package of the `order` module.
+- Types that consumers need to reference must have suitable Java visibility, usually `public`; the package annotation does not automatically change class modifiers.
 
-Nếu file nằm ở `src/test/java`, module metadata có thể chỉ xuất hiện trong test classpath hoặc không phản ánh hợp đồng production mà nhóm muốn công bố. Hãy đặt package metadata của API trong production source set.
+If the file sits in `src/test/java`, the module metadata may only appear on the test classpath or fail to reflect the production contract the team intends to expose. Put API package metadata in the production source set.
 
-## 4. Kiểm tra import đúng annotation
+## 4. Verify the right annotation is imported
 
-Spring Modulith có hai type cùng tên `NamedInterface` ở hai package khác nhau:
+Spring Modulith has two types named `NamedInterface` in two different packages:
 
-| Type | Vai trò |
+| Type | Role |
 | --- | --- |
-| `org.springframework.modulith.NamedInterface` | Annotation dùng trong `package-info.java` hoặc gắn lên type |
-| `org.springframework.modulith.core.NamedInterface` | Class mô hình hóa Named Interface trong module model |
+| `org.springframework.modulith.NamedInterface` | Annotation used in `package-info.java` or attached to a type |
+| `org.springframework.modulith.core.NamedInterface` | Class modeling a Named Interface in the module model |
 
-Khi đánh dấu package hoặc class, phải dùng annotation `org.springframework.modulith.NamedInterface`. Import nhầm class trong package `.core` sẽ không tạo package annotation như mong muốn.
+When annotating a package or class, you must use the annotation `org.springframework.modulith.NamedInterface`. Accidentally importing the class in `.core` will not create the intended package annotation.
 
-Để tránh nhầm lẫn trong `package-info.java`, có thể dùng fully qualified name như ví dụ trên. Nếu dùng import, hãy kiểm tra import thực tế trong IDE.
+To avoid confusion in `package-info.java`, you can use the fully qualified name as in the example above. If using an import, verify the actual import in your IDE.
 
-## 5. Đặt tên interface rõ ràng và khớp với allowlist
+## 5. Name the interface clearly and match the allowlist
 
-Tên Named Interface được dùng trong `allowedDependencies`. Ví dụ:
+The Named Interface name is used in `allowedDependencies`. For example:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Consumer khai báo:
+Consumer declaration:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -103,42 +103,22 @@ Consumer khai báo:
 package com.acme.shop.shipping;
 ```
 
-Tên `order` là logical module name; `spi` là tên Named Interface. Hai phần được phân cách bằng `::`. Tên phải khớp chính xác với module model, bao gồm chữ hoa/thường.
+`order` is the logical module name; `spi` is the Named Interface name. The two parts are separated by `::`. Names must match the module model exactly, including letter casing.
 
-Nếu `@NamedInterface` trên package không truyền tên, Spring Modulith dùng local name của package làm tên mặc định. Ví dụ package `com.acme.shop.order.spi` có tên mặc định là `spi`. Để giảm nhầm lẫn, nhất là khi package có tên chung như `api`, `shared` hoặc `integration`, nên khai báo tên rõ ràng.
+If `@NamedInterface` on a package omits a name, Spring Modulith uses the package's local name as the default name. For instance, `com.acme.shop.order.spi` defaults to `spi`. To avoid ambiguity, especially when a package has a generic name like `api`, `shared`, or `integration`, declare an explicit name.
 
-Một package hoặc type có thể được gán nhiều tên interface khi thực sự thuộc nhiều hợp đồng:
+A package or type can be assigned multiple interface names when it genuinely belongs to multiple contracts:
 
 ```java
 @org.springframework.modulith.NamedInterface({"spi", "legacy-contract"})
 package com.acme.shop.order.spi;
 ```
 
-Khi đó, consumer có thể khai báo dependency đến một trong các tên đã công bố. Hãy kiểm tra danh sách tên trong module model thay vì suy luận từ package name.
+Consumers can then declare a dependency on any of the exposed names. Check the name list in the module model instead of guessing from package names.
 
-## 6. Công bố type riêng lẻ khi chưa thể gom package
+## 6. Expose individual types when packages cannot be grouped yet
 
-Nếu các type dùng chung nằm rải rác trong legacy package, có thể đánh dấu trực tiếp type thay vì chuyển toàn bộ class vào một package mới:
-
-```java
-package com.acme.shop.order.legacy;
-
-@org.springframework.modulith.NamedInterface("spi")
-public interface LegacyOrderLookup {
-
-    OrderSummary findSummary(OrderId id);
-}
-```
-
-`@NamedInterface` hỗ trợ target `PACKAGE` và `TYPE`. Khi đặt trên type, annotation gán type đó vào Named Interface. Đây là lựa chọn phù hợp khi chỉ một số type cần được công bố và nhóm chưa thể thay đổi package structure.
-
-Với type-level annotation, nên truyền tên interface rõ ràng. Nếu nhiều type được đánh dấu cùng tên `spi`, chúng sẽ thuộc cùng Named Interface `spi` của module sở hữu.
-
-## 7. Kiểm tra `propagate` của type-level annotation
-
-Từ Spring Modulith 2.0, `@NamedInterface` có thuộc tính `propagate`, mặc định là `true`. Khi bật, các type xuất hiện trong public method signature (tham số hoặc kiểu trả về) của type đã đánh dấu và nằm trong cùng package space cũng được xem là thuộc Named Interface đó.
-
-Ví dụ:
+If shared types are scattered across legacy packages, you can annotate the type directly instead of moving all classes into a new package:
 
 ```java
 package com.acme.shop.order.legacy;
@@ -150,9 +130,29 @@ public interface LegacyOrderLookup {
 }
 ```
 
-Nếu `OrderSummary` và `OrderId` nằm trong cùng package space, propagation mặc định có thể đưa chúng vào `spi` cùng với `LegacyOrderLookup`. Nếu type liên quan nằm ngoài package space, đừng giả định annotation sẽ tự công bố type đó.
+`@NamedInterface` supports `PACKAGE` and `TYPE` targets. When placed on a type, the annotation assigns that type to the Named Interface. This is a good option when only a few types need exposure and the team cannot yet change the package structure.
 
-Khi muốn giới hạn interface chỉ gồm type được đánh dấu, đặt `propagate = false`:
+With type-level annotations, pass an explicit interface name. If multiple types are annotated with the same name `spi`, they belong to the same `spi` Named Interface of the owning module.
+
+## 7. Check `propagate` on type-level annotations
+
+Since Spring Modulith 2.0, `@NamedInterface` has a `propagate` attribute, which defaults to `true`. When enabled, types appearing in public method signatures (parameters or return types) of the annotated type that reside in the same package space are also treated as part of that Named Interface.
+
+Example:
+
+```java
+package com.acme.shop.order.legacy;
+
+@org.springframework.modulith.NamedInterface("spi")
+public interface LegacyOrderLookup {
+
+    OrderSummary findSummary(OrderId id);
+}
+```
+
+If `OrderSummary` and `OrderId` reside in the same package space, default propagation can include them in `spi` alongside `LegacyOrderLookup`. If related types lie outside that package space, do not assume the annotation will expose them automatically.
+
+When you want to restrict the interface to only the annotated type, set `propagate = false`:
 
 ```java
 @org.springframework.modulith.NamedInterface(
@@ -165,11 +165,11 @@ public interface LegacyOrderLookup {
 }
 ```
 
-Khi tắt propagation, hãy đánh dấu hoặc công bố riêng các DTO/value type mà consumer cần tham chiếu. Nếu method signature trả về một type không thuộc Named Interface, consumer có thể tiếp tục gặp lỗi boundary dù interface chính đã được nhận diện.
+When propagation is disabled, annotate or expose separately the DTO/value types that consumers need to reference. If a method signature returns a type outside the Named Interface, consumers may still encounter boundary errors even when the primary interface is recognized.
 
-## 8. Với Kotlin, dùng `@PackageInfo` trên metadata class
+## 8. In Kotlin, use `@PackageInfo` on a metadata class
 
-Kotlin không hỗ trợ `package-info.java`. Spring Modulith cho phép biểu diễn package metadata bằng một class được đánh dấu `@PackageInfo`:
+Kotlin does not support `package-info.java`. Spring Modulith allows representing package metadata with a class annotated with `@PackageInfo`:
 
 ```kotlin
 package com.acme.shop.order.spi
@@ -182,13 +182,13 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Đặt metadata class trong đúng package cần công bố. `@PackageInfo` cho Spring Modulith biết class này mang metadata của package; `@NamedInterface` đặt tên interface. Nếu thiếu `@PackageInfo`, annotation trên class có thể bị hiểu là gán interface cho một type thay vì mô tả package theo ý định.
+Place the metadata class in the exact package to expose. `@PackageInfo` tells Spring Modulith that this class carries package metadata; `@NamedInterface` sets the interface name. Without `@PackageInfo`, the annotation on the class may be interpreted as assigning an interface to a single type rather than describing the package as intended.
 
-## 9. Kiểm tra nested package và nested module
+## 9. Check nested packages and nested modules
 
-Named Interface được gắn cho package cụ thể. Đừng mặc định rằng annotation ở package cha sẽ công bố tất cả package con sâu hơn.
+A Named Interface is attached to a specific package. Do not assume that annotating a parent package exposes all deeper subpackages.
 
-Ví dụ:
+Example:
 
 ```text
 order
@@ -199,13 +199,13 @@ order
         └── LookupImplementation.java
 ```
 
-Package `order.spi.internal` là package riêng. Không đưa implementation vào hợp đồng chỉ vì nó nằm dưới `spi`. Nếu consumer thực sự cần type trong một package con khác, hãy công bố đúng package hoặc type đó theo chủ đích.
+The `order.spi.internal` package is a separate package. Do not pull implementations into the contract merely because they sit under `spi`. If consumers genuinely need types in another subpackage, expose that specific package or type intentionally.
 
-Ngoài ra, nếu package con được đánh dấu `@ApplicationModule`, Spring Modulith có thể nhận diện nó là nested application module. Trong trường hợp đó, package không còn đơn thuần là Named Interface của module cha. Hãy xem module arrangement và base package để xác định ownership trước khi chỉnh annotation.
+Additionally, if a subpackage is annotated with `@ApplicationModule`, Spring Modulith may recognize it as a nested application module. In that case, the package is no longer simply a Named Interface of the parent module. Inspect the module arrangement and base packages to confirm ownership before editing annotations.
 
-## 10. Kiểm tra module model đã nhận Named Interface chưa
+## 10. Verify whether the module model recognized the Named Interface
 
-Không cần suy luận từ source code; có thể xem Named Interface thực tế mà Spring Modulith xây dựng:
+There is no need to guess from source code; inspect the actual Named Interfaces built by Spring Modulith:
 
 ```java
 package com.acme.shop;
@@ -235,11 +235,11 @@ class NamedInterfaceInspection {
 }
 ```
 
-Kết quả cho biết các interface mà module `order` thực sự công bố và danh sách class nằm trong từng interface. `getNamedInterfaces()` trả về cả interface mặc định không tên của package gốc lẫn những Named Interface được khai báo tường minh.
+The output shows the interfaces that the `order` module actually exposes and the list of classes within each interface. `getNamedInterfaces()` returns both the unnamed default interface of the root package and explicitly declared Named Interfaces.
 
-Có thể viết assertion để bảo vệ contract:
+You can write assertions to guard the contract:
 
-Trong test, sau khi tạo `modules` như ví dụ trên, lấy module `order` và xác nhận Named Interface cùng type cần công bố:
+In a test, after building `modules` as shown above, retrieve the `order` module and verify the Named Interface and types to expose:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -251,15 +251,15 @@ assertThat(spi).isPresent();
 assertThat(order.isExposed(OrderLookup.class)).isTrue();
 ```
 
-Nếu `getByName("spi")` không có giá trị, vấn đề nằm ở quá trình phát hiện Named Interface hoặc tên khai báo. Nếu interface có tồn tại nhưng `OrderLookup` không được expose, kiểm tra type có nằm đúng package hoặc có được gán annotation hay không.
+If `getByName("spi")` is empty, the problem lies in Named Interface detection or the declared name. If the interface exists yet `OrderLookup` is not exposed, check whether the type is in the right package or carries the annotation.
 
-## 11. Kiểm tra custom `ApplicationModuleDetectionStrategy`
+## 11. Check a custom `ApplicationModuleDetectionStrategy`
 
-Một `ApplicationModuleDetectionStrategy` có thể tùy chỉnh cả cách phát hiện module root lẫn cách phát hiện Named Interface thông qua `detectNamedInterfaces(JavaPackage, ApplicationModuleInformation)`.
+An `ApplicationModuleDetectionStrategy` can customize both module root detection and Named Interface detection via `detectNamedInterfaces(JavaPackage, ApplicationModuleInformation)`.
 
-Nếu strategy chỉ override `detectNamedInterfaces()` bằng một builder như sau:
+If a strategy overrides `detectNamedInterfaces()` using a builder like this:
 
-Đây là phần override trong một implementation của `ApplicationModuleDetectionStrategy`:
+This is the override method inside an `ApplicationModuleDetectionStrategy` implementation:
 
 ```java
 import org.springframework.modulith.core.ApplicationModuleInformation;
@@ -278,24 +278,24 @@ public NamedInterfaces detectNamedInterfaces(
 }
 ```
 
-thì thuật toán tùy chỉnh đang chọn các package có tên `api` theo quy tắc đã khai báo. Một package được đánh dấu `@NamedInterface("spi")` nhưng không khớp lựa chọn đó có thể không xuất hiện trong kết quả như nhóm mong đợi.
+then the custom algorithm selects packages named `api` according to the declared rule. A package annotated with `@NamedInterface("spi")` that does not match that selection may not appear in the results as expected.
 
-Nếu không cần quy tắc riêng, hãy giữ cơ chế mặc định để Spring Modulith đọc annotation `@NamedInterface`. Nếu có custom strategy, hãy xem lại implementation của `detectNamedInterfaces()` và bảo đảm nó đưa cả package/type được đánh dấu vào `NamedInterfaces` kết quả. Đừng chỉ kiểm tra `getModuleBasePackages()`; method đó chọn module root, không quyết định Named Interface.
+If you do not need custom rules, keep the default mechanism so Spring Modulith reads `@NamedInterface` annotations. If a custom strategy is present, review the implementation of `detectNamedInterfaces()` and make sure it includes annotated packages/types in the resulting `NamedInterfaces`. Do not check only `getModuleBasePackages()`; that method selects module roots, not Named Interfaces.
 
-`NamedInterfaces.Builder` hỗ trợ chọn package bằng `matching(…)`, `including(…)`, `recursive()` và loại trừ bằng `excluding(…)`. Khi tự xây dựng danh sách, builder vẫn đưa unnamed interface của package gốc vào kết quả vì đây là interface cần thiết của application module.
+`NamedInterfaces.Builder` supports selecting packages with `matching(…)`, `including(…)`, `recursive()`, and excluding with `excluding(…)`. Even when building the list manually, the builder still includes the root package's unnamed interface in the result because it is required for an application module.
 
-## 12. Phân biệt lỗi discovery với lỗi `allowedDependencies`
+## 12. Distinguish discovery errors from `allowedDependencies` errors
 
-Hai lỗi này có biểu hiện gần giống nhau nhưng cần xử lý khác nhau:
+These two errors look similar on the surface, yet require different fixes:
 
-| Trạng thái | Nguyên nhân | Hướng xử lý |
+| State | Cause | Resolution |
 | --- | --- | --- |
-| `getByName("spi")` không tìm thấy interface | Package/type annotation chưa được phát hiện hoặc custom strategy bỏ qua | Sửa package metadata, source set hoặc `detectNamedInterfaces()` |
-| Interface `spi` có trong module model nhưng consumer bị báo dependency không được phép | Consumer khai báo allowlist sai hoặc thiếu | Sửa `allowedDependencies` ở package của consumer |
-| Consumer dùng được API root nhưng không dùng được `spi` | Allowlist chỉ cho phép module gốc hoặc tên interface chưa được thêm | Khai báo `order :: spi` nếu consumer cần Named Interface này |
-| Consumer dùng `spi` được nhưng vẫn bị báo internal access | Type thực tế nằm ngoài interface, trong package khác hoặc trong nested module | Kiểm tra package của target type và danh sách class trong Named Interface |
+| `getByName("spi")` cannot find the interface | Package/type annotation was not detected or custom strategy skipped it | Fix package metadata, source set, or `detectNamedInterfaces()` |
+| Interface `spi` exists in the module model, yet consumer reports disallowed dependency | Consumer declared a wrong or incomplete allowlist | Fix `allowedDependencies` on the consumer's package |
+| Consumer can use root API, but not `spi` | Allowlist permits only the base module or the interface name was not added | Declare `order :: spi` if the consumer needs this Named Interface |
+| Consumer can use `spi`, yet still gets internal access error | The type actually resides outside the interface, in another package, or in a nested module | Check the target type's package and the class list in the Named Interface |
 
-Ví dụ consumer chỉ được phép dùng `order.spi`:
+Example consumer allowed to use only `order.spi`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -304,57 +304,57 @@ Ví dụ consumer chỉ được phép dùng `order.spi`:
 package com.acme.shop.shipping;
 ```
 
-Nếu consumer cần API mặc định của `order` và tất cả Named Interface, có thể dùng `order :: **`. `order :: *` chỉ bao phủ các Named Interface được khai báo tường minh, không bao gồm API package gốc. Hãy chọn allowlist hẹp nhất phù hợp với hợp đồng consumer cần.
+If the consumer needs both `order`'s default API and all Named Interfaces, `order :: **` can be used. `order :: *` covers only explicitly declared Named Interfaces, excluding the root API package. Pick the narrowest allowlist that matches the contract the consumer needs.
 
-Nếu consumer không khai báo `allowedDependencies`, các API đã công bố của module đích có thể được sử dụng theo quy tắc mặc định. Vì vậy, một Named Interface được phát hiện nhưng vẫn không sử dụng được thường gợi ý rằng consumer đã khai báo allowlist hoặc type đang nằm ngoài interface thực tế.
+If the consumer does not declare `allowedDependencies`, exposed APIs of target modules can be used under default rules. Therefore, a Named Interface that is detected yet still unusable usually indicates either that the consumer declared an allowlist or that the type actually sits outside the interface.
 
-## 13. Không dùng `OPEN` để che lỗi Named Interface
+## 13. Do not use `OPEN` to mask Named Interface errors
 
-Đánh dấu module `OPEN` bằng `@ApplicationModule(type = Type.OPEN)` có thể cho phép truy cập rộng vào các package con. Trong open module, các type trong sub-package được đưa vào unnamed interface trừ khi đã được gán tường minh vào Named Interface.
+Marking a module `OPEN` via `@ApplicationModule(type = Type.OPEN)` can grant broad access to subpackages. In an open module, types in subpackages are placed into the unnamed interface unless explicitly assigned to a Named Interface.
 
-Điều đó có thể khiến một số reference không còn bị báo internal access, nhưng không chứng minh Named Interface mong muốn đã được nhận diện. Nếu consumer cần `order :: spi`, hãy xác nhận interface `spi` tồn tại thay vì mở toàn bộ module để bỏ qua lỗi.
+That may stop some references from reporting internal access, yet it does not prove the intended Named Interface was recognized. If a consumer needs `order :: spi`, verify that the `spi` interface exists rather than opening the entire module to bypass the error.
 
-Open module có thể hữu ích trong quá trình chuyển đổi legacy, nhưng làm giảm khả năng bảo vệ internal package. Hãy dùng nó như quyết định migration có chủ đích, không phải cách sửa mặc định cho annotation hoặc allowlist sai.
+Open modules can be helpful during legacy migrations, but they weaken internal package protection. Use it as a deliberate migration decision, not as a default workaround for misconfigured annotations or allowlists.
 
-## 14. Quy trình chẩn đoán theo thứ tự
+## 14. Step-by-step diagnostic workflow
 
-Khi Named Interface không được nhận diện, thực hiện lần lượt:
+When a Named Interface is not recognized, proceed in order:
 
-1. **Xác nhận module owner:** tạo `ApplicationModules` và kiểm tra module gốc cùng base package.
-2. **Xác nhận vị trí package:** package cần công bố phải nằm trong module owner và không bị nhận diện thành module khác.
-3. **Kiểm tra metadata:** với Java, kiểm tra `package-info.java`; với Kotlin, kiểm tra `@PackageInfo` trên metadata class.
-4. **Kiểm tra annotation:** dùng đúng `org.springframework.modulith.NamedInterface`, target package hoặc type phù hợp.
-5. **Kiểm tra tên:** so sánh `value`/`name` với tên trả về từ `getNamedInterfaces()`; nhớ tên package mặc định nếu không truyền giá trị.
-6. **Kiểm tra propagation:** nếu đánh dấu type, xem `propagate` và các type trong public signature.
-7. **Kiểm tra custom strategy:** xác nhận `detectNamedInterfaces()` không bỏ qua package annotation.
-8. **Kiểm tra consumer allowlist:** xác nhận `allowedDependencies` dùng đúng `module :: interface`.
-9. **Chạy verification:** gọi `ApplicationModules.verify()` để xác nhận boundary sau khi sửa.
+1. **Confirm the owning module:** build `ApplicationModules` and check the root module and base package.
+2. **Confirm package location:** the package to expose must sit inside the owning module and not be recognized as a separate module.
+3. **Inspect metadata:** for Java, check `package-info.java`; for Kotlin, check `@PackageInfo` on a metadata class.
+4. **Inspect the annotation:** use `org.springframework.modulith.NamedInterface` targeting the right package or type.
+5. **Check the name:** compare `value`/`name` with the names returned by `getNamedInterfaces()`; remember the default package name when no value is passed.
+6. **Check propagation:** if annotating a type, inspect `propagate` and types in public signatures.
+7. **Inspect any custom strategy:** verify `detectNamedInterfaces()` does not skip annotated packages.
+8. **Check the consumer allowlist:** confirm `allowedDependencies` uses the right `module :: interface`.
+9. **Run verification:** call `ApplicationModules.verify()` to confirm boundaries after fixing.
 
-Nếu đã sửa source nhưng model vẫn hiển thị metadata cũ, xác nhận file đã nằm trong source set được biên dịch và output build phản ánh thay đổi. Sau đó chạy lại architecture test trong môi trường build của dự án để tạo model mới.
+If you edited source files yet the model still displays stale metadata, verify the file is in a compiled source set and the build output reflects your changes. Then re-run the architecture test in the project's build environment to regenerate the model.
 
-## 15. Những lỗi thường gặp
+## 15. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không thấy `spi` trong `getNamedInterfaces()` | Thiếu hoặc đặt sai `package-info.java` | Đặt file trong đúng package và source root |
-| Annotation có trong source nhưng model không thấy | Import nhầm `core.NamedInterface` hoặc class chưa được biên dịch | Dùng annotation `org.springframework.modulith.NamedInterface` và kiểm tra compiled source |
-| Tên interface hiển thị khác mong đợi | Không truyền tên, framework dùng local package name | Khai báo `@NamedInterface("spi")` rõ ràng |
-| Package con không được expose | Chỉ đánh dấu package cha hoặc consumer dùng type ở package sâu hơn | Đánh dấu đúng package/type cần công bố hoặc cấu hình custom detection phù hợp |
-| DTO trong public signature vẫn bị internal access | `propagate` bị tắt hoặc DTO nằm ngoài package space | Bật propagation hoặc công bố DTO riêng |
-| Type được đánh dấu nhưng interface không xuất hiện | Type annotation thiếu tên hoặc custom discovery không chọn type | Gán tên tường minh và kiểm tra strategy |
-| `order :: spi` bị báo không tồn tại | Sai logical module name hoặc sai interface name | Đọc tên thực tế từ module model và sửa allowlist consumer |
-| `@NamedInterface` không tạo API mới | Đang đánh dấu module root hoặc package ngoài module | Nhớ root package đã là API mặc định; chọn package con thuộc module |
-| Reference hết lỗi sau khi module thành `OPEN` | Internal access được nới lỏng trên toàn module | Xác nhận lại Named Interface và cân nhắc đóng module khi hoàn tất migration |
+| `spi` missing from `getNamedInterfaces()` | Missing or misplaced `package-info.java` | Place the file in the right package and source root |
+| Annotation present in source, missing from model | Imported `core.NamedInterface` by mistake or class not compiled | Use `org.springframework.modulith.NamedInterface` annotation and check compiled sources |
+| Interface name differs from expected | No name passed; framework uses local package name | Explicitly declare `@NamedInterface("spi")` |
+| Subpackage not exposed | Only parent package annotated, or consumer uses a type in a deeper package | Annotate the right package/type to expose or configure appropriate custom detection |
+| DTO in public signature still triggers internal access | `propagate` disabled or DTO outside package space | Enable propagation or expose the DTO separately |
+| Type annotated, yet interface does not appear | Type annotation lacks a name or custom discovery skips the type | Assign an explicit name and inspect the strategy |
+| `order :: spi` reported as nonexistent | Wrong logical module name or wrong interface name | Read actual names from the module model and update consumer allowlist |
+| `@NamedInterface` creates no new API | Annotating module root or a package outside the module | Remember the root package is already the default API; select a subpackage within the module |
+| References stop failing after module becomes `OPEN` | Internal access was relaxed across the whole module | Re-verify the Named Interface and consider closing the module once migration completes |
 
-## 16. Ghi nhớ
+## 16. Summary
 
-Named Interface không được nhận diện thường xuất phát từ một trong bốn nhóm nguyên nhân: module owner chưa được phát hiện đúng, package metadata đặt sai vị trí hoặc sai annotation, custom `detectNamedInterfaces()` bỏ qua package/type, hoặc tên interface trong consumer allowlist không khớp với module model.
+An unrecognized Named Interface typically stems from one of four cause groups: the owning module has not been detected properly, package metadata is misplaced or uses the wrong annotation, a custom `detectNamedInterfaces()` skips the package/type, or the interface name in the consumer's allowlist does not match the module model.
 
-Với Java, đặt `@NamedInterface` trong `package-info.java` của package cần công bố. Với Kotlin, dùng `@PackageInfo` trên metadata class. Với type rải rác, gắn annotation trực tiếp lên type và kiểm tra `propagate` mặc định là `true` từ Spring Modulith 2.0. Dùng `ApplicationModule.getNamedInterfaces()` để xem tên và các type thực tế được công bố; sau đó kiểm tra `allowedDependencies` ở phía consumer theo cú pháp `module :: interface`.
+In Java, place `@NamedInterface` in `package-info.java` of the package to expose. In Kotlin, use `@PackageInfo` on a metadata class. For scattered types, attach the annotation directly to the type and inspect `propagate`, which defaults to `true` since Spring Modulith 2.0. Use `ApplicationModule.getNamedInterfaces()` to inspect the actual exposed names and types; then verify consumer `allowedDependencies` using the `module :: interface` syntax.
 
-Named Interface chỉ công bố một phần API của module, không tạo module mới, không mở toàn bộ package nội bộ và không thay thế module detection. Khi chẩn đoán, hãy kiểm tra module owner trước, xác nhận metadata và tên interface tiếp theo, rồi mới sửa allowlist hoặc chạy `ApplicationModules.verify()`.
+A Named Interface only exposes part of a module's API; it does not create a new module, open all internal packages, or replace module detection. When diagnosing, verify the owning module first, confirm metadata and interface names next, and only then adjust allowlists or run `ApplicationModules.verify()`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `NamedInterface` annotation](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html)

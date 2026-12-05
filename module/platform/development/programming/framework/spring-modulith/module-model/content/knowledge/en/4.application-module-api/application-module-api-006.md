@@ -1,12 +1,12 @@
-# Truy tìm type theo tên đơn giản hoặc tên đầy đủ
+# Looking Up a Type by Simple Name or Fully Qualified Name
 
-Khi xây dựng công cụ kiểm tra kiến trúc hoặc báo cáo cho một ứng dụng Spring Modulith, đôi khi bạn chỉ có tên của một kiểu Java và cần biết kiểu đó thuộc application module nào. `ApplicationModules` cung cấp phương thức `getModuleByType(String)` để tra cứu module theo tên đơn giản hoặc tên đầy đủ của type. Khi đã biết module, `ApplicationModule.getType(String)` có thể tìm chính type đó trong phạm vi module.
+When building architecture check tools or reports for a Spring Modulith application, sometimes you only have the name of a Java type and need to know which application module it belongs to. `ApplicationModules` provides the `getModuleByType(String)` method to look up a module by a type's simple name or fully qualified name. Once you know the module, `ApplicationModule.getType(String)` can find that exact type within the module's scope.
 
-Hai phương thức này giúp công cụ làm việc với mô hình module mà không cần tự phân tích chuỗi package. Kết quả tra cứu được biểu diễn bằng `Optional`, vì vậy chương trình có thể xử lý rõ ràng trường hợp tìm thấy hoặc không tìm thấy type.
+These two methods let tooling work with the module model without manually parsing package strings. Lookup results are represented with `Optional`, so the program can explicitly handle both found and not-found cases.
 
-## 1. Chuẩn bị mô hình application module
+## 1. Preparing the Application Module Model
 
-Trước khi tra cứu, hãy tạo `ApplicationModules` từ lớp ứng dụng Spring Boot hoặc package gốc của ứng dụng. Ví dụ, ứng dụng bán hàng có lớp chính `ShopApplication`:
+Before performing lookups, create `ApplicationModules` from the Spring Boot application class or the application's root package. For example, suppose a sales application has the main class `ShopApplication`:
 
 ```java
 package com.acme.shop;
@@ -18,7 +18,7 @@ public class ShopApplication {
 }
 ```
 
-Giả sử module `order` có một type tên `OrderManagement`:
+Suppose the `order` module has a type named `OrderManagement`:
 
 ```java
 package com.acme.shop.order;
@@ -26,12 +26,12 @@ package com.acme.shop.order;
 public class OrderManagement {
 
     public void placeOrder(String orderId) {
-        // Điều phối nghiệp vụ đặt hàng.
+        // Orchestrate order placement logic.
     }
 }
 ```
 
-Với cấu trúc package mặc định, `com.acme.shop.order` là module base package của module `order`. Khi đó có thể tạo mô hình:
+With the default package structure, `com.acme.shop.order` is the module base package of the `order` module. You can then create the model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -39,11 +39,11 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-`ApplicationModules` khám phá các module từ điểm bắt đầu đã cung cấp. Các phương thức tra cứu type chỉ làm việc với các type thuộc mô hình được khám phá này; chúng không phải công cụ tìm kiếm mọi class có trong toàn bộ classpath của JVM.
+`ApplicationModules` discovers modules from the provided starting point. Type lookup methods only operate on types belonging to this discovered model; they are not search utilities for every class on the entire JVM classpath.
 
-## 2. Tìm module bằng tên đơn giản
+## 2. Finding a Module by Simple Name
 
-Nếu biết tên lớp nhưng không cần chỉ rõ package, truyền tên đơn giản cho `getModuleByType(String)`:
+If you know the class name without specifying the package, pass the simple name to `getModuleByType(String)`:
 
 ```java
 import java.util.Optional;
@@ -52,21 +52,21 @@ import org.springframework.modulith.core.ApplicationModule;
 Optional<ApplicationModule> result = modules.getModuleByType("OrderManagement");
 
 result.ifPresentOrElse(
-        module -> System.out.println("Type thuộc module: " + module.getName()),
-        () -> System.out.println("Không tìm thấy type OrderManagement")
+        module -> System.out.println("Type belongs to module: " + module.getName()),
+        () -> System.out.println("Type OrderManagement not found")
 );
 ```
 
-Phương thức trả về `Optional<ApplicationModule>`:
+The method returns `Optional<ApplicationModule>`:
 
-- Nếu tìm thấy type trong mô hình, `Optional` chứa module sở hữu type đó.
-- Nếu không tìm thấy, `Optional` rỗng.
+- If the type is found in the model, the `Optional` contains the module that owns that type.
+- If not found, the `Optional` is empty.
 
-Tên đơn giản phù hợp khi type đã biết rõ và không gây nhầm lẫn trong phạm vi ứng dụng. Nếu nhiều package có các type trùng tên đơn giản, hãy ưu tiên tên đầy đủ để xác định chính xác type cần tìm.
+A simple name is suitable when the type is well known and unambiguous within the application scope. If multiple packages contain types with the same simple name, prefer the fully qualified name to pinpoint the exact type you want.
 
-## 3. Tìm module bằng tên đầy đủ
+## 3. Finding a Module by Fully Qualified Name
 
-Tên đầy đủ (fully-qualified name, FQCN) bao gồm package và tên type. Với `OrderManagement`, tên đầy đủ là `com.acme.shop.order.OrderManagement`:
+A fully-qualified name (FQCN) includes the package and the type name. For `OrderManagement`, the fully qualified name is `com.acme.shop.order.OrderManagement`:
 
 ```java
 Optional<ApplicationModule> result = modules.getModuleByType(
@@ -74,47 +74,47 @@ Optional<ApplicationModule> result = modules.getModuleByType(
 );
 
 ApplicationModule orderModule = result.orElseThrow(
-        () -> new IllegalArgumentException("Không tìm thấy OrderManagement trong mô hình")
+        () -> new IllegalArgumentException("OrderManagement not found in the model")
 );
 
 System.out.println(orderModule.getName());
 ```
 
-Tra cứu bằng FQCN hữu ích khi:
+Looking up by FQCN is useful when:
 
-- Nhiều module có type trùng tên đơn giản, ví dụ `OrderMapper` trong `order` và `OrderMapper` trong `reporting`.
-- Công cụ nhận đầu vào từ file cấu hình, log hoặc metadata đã chứa tên đầy đủ.
-- Bạn cần kết quả ổn định và rõ ràng khi package được tổ chức lại.
+- Multiple modules have types with the same simple name, such as `OrderMapper` in `order` and `OrderMapper` in `reporting`.
+- A tool receives input from configuration files, logs, or metadata that already contain the fully qualified name.
+- You need stable, unambiguous results when packages are reorganized.
 
-Tên đầy đủ phải khớp với tên package và type trong mô hình. Viết sai package hoặc sai tên lớp sẽ dẫn đến kết quả không tìm thấy.
+The fully qualified name must match the package and type name in the model. Misspelling the package or class name will result in a not-found outcome.
 
-## 4. Dùng overload nhận Class<?>
+## 4. Using the Class<?> Overload
 
-Khi chương trình đã tham chiếu được class tại thời điểm biên dịch, hãy dùng overload nhận `Class<?>`:
+When the program can already reference the class at compile time, use the overload taking `Class<?>`:
 
 ```java
 Optional<ApplicationModule> result = modules.getModuleByType(OrderManagement.class);
 
 result.ifPresent(module ->
-        System.out.println(OrderManagement.class.getName() + " thuộc " + module.getName())
+        System.out.println(OrderManagement.class.getName() + " belongs to " + module.getName())
 );
 ```
 
-Cách này có lợi thế là compiler kiểm tra tên type, giúp tránh lỗi đánh máy trong chuỗi. Đây thường là lựa chọn phù hợp khi viết code ứng dụng hoặc bài kiểm thử có thể import trực tiếp type cần tra cứu.
+This approach has the advantage that the compiler checks the type name, avoiding typos in string literals. It is usually the right choice when writing application code or tests that can directly import the type being looked up.
 
-Ba cách gọi thường dùng có thể so sánh như sau:
+The three common call styles can be compared as follows:
 
-| Cách tra cứu | Ví dụ | Kiểu kết quả |
+| Lookup Method | Example | Result Type |
 |---|---|---|
-| Tên đơn giản | `getModuleByType("OrderManagement")` | `Optional<ApplicationModule>` |
-| Tên đầy đủ | `getModuleByType("com.acme.shop.order.OrderManagement")` | `Optional<ApplicationModule>` |
-| Đối tượng Class | `getModuleByType(OrderManagement.class)` | `Optional<ApplicationModule>` |
+| Simple name | `getModuleByType("OrderManagement")` | `Optional<ApplicationModule>` |
+| Fully qualified name | `getModuleByType("com.acme.shop.order.OrderManagement")` | `Optional<ApplicationModule>` |
+| Class object | `getModuleByType(OrderManagement.class)` | `Optional<ApplicationModule>` |
 
-Hai overload nhận `String` có thể dùng tên đơn giản hoặc FQCN. Overload nhận `Class<?>` thích hợp khi type đã có sẵn trong mã nguồn và bạn muốn được kiểm tra kiểu ở compile time.
+The two `String` overloads accept either a simple name or an FQCN. The `Class<?>` overload is suitable when the type is already available in source code and you want compile-time type checking.
 
-## 5. Tìm type bên trong một module đã biết
+## 5. Finding a Type Inside a Known Module
 
-Đôi khi bạn đã biết module cần kiểm tra và chỉ muốn tìm một type trong phạm vi module đó. `ApplicationModule.getType(String)` trả về `Optional<JavaClass>` cho tên đơn giản hoặc tên đầy đủ của type.
+Sometimes you already know the module to inspect and just want to find a type within that module's scope. `ApplicationModule.getType(String)` returns an `Optional<JavaClass>` for a type's simple name or fully qualified name.
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -122,7 +122,7 @@ import java.util.Optional;
 import org.springframework.modulith.core.ApplicationModule;
 
 ApplicationModule orderModule = modules.getModuleByName("order")
-        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy module order"));
+        .orElseThrow(() -> new IllegalArgumentException("Module order not found"));
 
 Optional<JavaClass> simpleNameResult = orderModule.getType("OrderManagement");
 Optional<JavaClass> qualifiedNameResult = orderModule.getType(
@@ -132,41 +132,41 @@ Optional<JavaClass> qualifiedNameResult = orderModule.getType(
 simpleNameResult.ifPresent(type -> System.out.println(type.getName()));
 ```
 
-Ở đây có hai bước tra cứu khác nhau:
+There are two separate lookup steps here:
 
-1. `modules.getModuleByName("order")` tìm module theo tên định danh của module.
-2. `orderModule.getType("OrderManagement")` tìm type bên trong module đã chọn.
+1. `modules.getModuleByName("order")` finds the module by its module identifier name.
+2. `orderModule.getType("OrderManagement")` finds the type inside the selected module.
 
-Kiểu `JavaClass` là mô hình type của ArchUnit mà Spring Modulith sử dụng khi phân tích mã nguồn. Nó không phải `java.lang.Class`. Đối với trường hợp chỉ cần xác định module chứa một class đã có trong mã nguồn, `getModuleByType(OrderManagement.class)` thường trực tiếp hơn.
+The `JavaClass` type is ArchUnit's type model used by Spring Modulith when analyzing source code. It is not `java.lang.Class`. When you only need to determine which module contains a class already available in source code, `getModuleByType(OrderManagement.class)` is typically more direct.
 
-## 6. Xử lý kết quả Optional an toàn
+## 6. Handling Optional Results Safely
 
-Các phương thức tra cứu trả về `Optional` để thể hiện rằng kết quả có thể không tồn tại. Tránh gọi `.get()` ngay mà không kiểm tra, vì kết quả rỗng sẽ gây `NoSuchElementException`.
+The lookup methods return `Optional` to indicate that a result may not exist. Avoid calling `.get()` immediately without checking, as an empty result will throw `NoSuchElementException`.
 
-Có thể chọn cách xử lý theo nhu cầu:
+You can choose the handling style based on your needs:
 
 ```java
-// Trường hợp type bắt buộc phải có trong mô hình.
+// Case where the type must exist in the model.
 ApplicationModule module = modules.getModuleByType("OrderManagement")
-        .orElseThrow(() -> new IllegalStateException("OrderManagement chưa thuộc module nào"));
+        .orElseThrow(() -> new IllegalStateException("OrderManagement does not belong to any module"));
 
-// Trường hợp type chỉ là thông tin tùy chọn.
+// Case where the type is only optional information.
 modules.getModuleByType("LegacyOrderAdapter")
         .ifPresent(moduleFound -> System.out.println(moduleFound.getName()));
 
-// Trường hợp muốn có giá trị thay thế.
+// Case where a fallback value is desired.
 String moduleName = modules.getModuleByType("OrderManagement")
         .map(ApplicationModule::getName)
         .orElse("unknown");
 ```
 
-Chọn cách xử lý phù hợp với ý nghĩa nghiệp vụ. Nếu type bắt buộc tồn tại, `orElseThrow` giúp lỗi xuất hiện gần vị trí tra cứu và có thông báo cụ thể. Nếu type có thể vắng mặt, `ifPresent` hoặc `orElse` giúp luồng xử lý tiếp tục có chủ đích.
+Choose the handling strategy that matches the business intent. If the type is required to exist, `orElseThrow` surfaces the error near the lookup site with a specific message. If the type may be absent, `ifPresent` or `orElse` allows processing to continue intentionally.
 
-## 7. Tra cứu type không đồng nghĩa với công bố API
+## 7. Looking Up a Type Does Not Mean Exposing an API
 
-`getModuleByType(...)` trả lời câu hỏi type thuộc module nào. Kết quả này không tự khẳng định module khác được phép phụ thuộc vào type đó.
+`getModuleByType(...)` answers which module a type belongs to. That result does not establish that other modules are allowed to depend on that type.
 
-Ví dụ, cả hai type sau đều có thể được tìm thấy trong mô hình:
+For example, both of the following types can be found in the model:
 
 ```text
 com.acme.shop.inventory
@@ -175,32 +175,32 @@ com.acme.shop.inventory
     └── StockRepository.java
 ```
 
-`StockAvailability` nằm trong module base package và có thể là API công khai mặc định. `StockRepository` nằm trong package con `internal`, là chi tiết triển khai nội bộ. Việc tra cứu được `StockRepository` chỉ xác nhận rằng Spring Modulith biết type đó thuộc module `inventory`; nó không biến type này thành API được công bố.
+`StockAvailability` resides in the module base package and can serve as part of the default public API. `StockRepository` resides in the `internal` subpackage, which is an internal implementation detail. Being able to look up `StockRepository` only confirms that Spring Modulith knows the type belongs to the `inventory` module; it does not turn that type into an exposed API.
 
-Khi thiết kế phụ thuộc giữa module, hãy kiểm tra thêm quy tắc API công khai và named interface. Dùng `ApplicationModules.verify()` để phát hiện các phụ thuộc kiến trúc không hợp lệ trong toàn mô hình.
+When designing inter-module dependencies, also check public API rules and named interfaces. Use `ApplicationModules.verify()` to detect invalid architectural dependencies across the entire model.
 
-## 8. Bài tập thực hành
+## 8. Practice Exercise
 
-Giả sử ứng dụng `com.acme.shop` có các module `order`, `inventory` và `reporting`. Hai module `order` và `reporting` đều có type `OrderMapper` trong package riêng.
+Suppose the `com.acme.shop` application has the modules `order`, `inventory`, and `reporting`. Both `order` and `reporting` have an `OrderMapper` type in their respective packages.
 
-1. Tạo `ApplicationModules` từ `ShopApplication.class`.
-2. Tra cứu `OrderManagement` bằng tên đơn giản và in tên module nhận được.
-3. Tra cứu `OrderManagement` bằng FQCN `com.acme.shop.order.OrderManagement`.
-4. Tra cứu cùng type bằng `OrderManagement.class`.
-5. Tra cứu `OrderMapper` bằng tên đơn giản, sau đó thử dùng FQCN để chỉ rõ type thuộc module cần tìm.
-6. Lấy module `order` bằng `getModuleByName("order")`, rồi gọi `getType("OrderManagement")`.
-7. Thử tìm một type không tồn tại và xử lý kết quả `Optional.empty()`.
-8. Tìm một type nằm trong package `internal`; giải thích vì sao tìm thấy type không có nghĩa type đó là API công khai.
+1. Create `ApplicationModules` from `ShopApplication.class`.
+2. Look up `OrderManagement` by simple name and print the returned module name.
+3. Look up `OrderManagement` by the FQCN `com.acme.shop.order.OrderManagement`.
+4. Look up the same type using `OrderManagement.class`.
+5. Look up `OrderMapper` by simple name, then try using an FQCN to specify the type belonging to the desired module.
+6. Retrieve the `order` module with `getModuleByName("order")`, then call `getType("OrderManagement")`.
+7. Try looking up a nonexistent type and handle the `Optional.empty()` result.
+8. Look up a type inside an `internal` package; explain why finding the type does not mean it is a public API.
 
-Sau bài tập, hãy giải thích sự khác nhau giữa tên module, tên đơn giản của type, FQCN và `Class<?>`, cũng như lý do nên dùng FQCN khi tên đơn giản không đủ để xác định type.
+After the exercise, explain the difference between a module name, a type's simple name, an FQCN, and `Class<?>`, as well as why you should use an FQCN when a simple name is not sufficient to identify a type.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- `ApplicationModules.getModuleByType(String)` tìm module chứa type theo tên đơn giản hoặc tên đầy đủ và trả về `Optional<ApplicationModule>`.
-- `ApplicationModules.getModuleByType(Class<?>)` tìm module từ đối tượng `Class` đã biết tại thời điểm biên dịch.
-- `ApplicationModule.getType(String)` tìm `JavaClass` bên trong một module đã biết, cũng hỗ trợ tên đơn giản hoặc FQCN.
-- Dùng tên đầy đủ khi cần chỉ rõ package, đặc biệt nếu có các type trùng tên đơn giản.
-- Luôn xử lý trường hợp `Optional` rỗng; không gọi `.get()` mà chưa kiểm tra.
-- Tra cứu được type không có nghĩa type đó đã được công bố làm API. Hãy tiếp tục kiểm tra ranh giới module và quy tắc phụ thuộc.
+- `ApplicationModules.getModuleByType(String)` finds the module containing a type by simple name or fully qualified name and returns `Optional<ApplicationModule>`.
+- `ApplicationModules.getModuleByType(Class<?>)` finds the module from a `Class` object known at compile time.
+- `ApplicationModule.getType(String)` finds a `JavaClass` inside an already known module, also supporting a simple name or FQCN.
+- Use the fully qualified name when you need to specify the package explicitly, especially if types share the same simple name.
+- Always handle empty `Optional` results; never call `.get()` without checking.
+- Being able to look up a type does not mean the type is exposed as an API. Continue checking module boundaries and dependency rules.
 
-Tham khảo API chính thức: [ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html) và [ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html).
+Official API reference: [ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html) and [ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html).

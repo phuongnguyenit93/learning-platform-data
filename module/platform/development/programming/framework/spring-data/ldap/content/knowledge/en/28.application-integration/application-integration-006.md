@@ -1,31 +1,31 @@
-# LDAP client đồng bộ và cách xử lý khi tích hợp với WebFlux
+# Synchronous LDAP Clients and Integrating with WebFlux
 
-Spring WebFlux được xây dựng để xử lý nhiều kết nối HTTP bằng mô hình **non-blocking**, trong khi Spring LDAP và Spring Data LDAP thường thực thi truy vấn thông qua **JNDI/LDAP client đồng bộ**. Hai cơ chế có thể dùng chung trong một ứng dụng, nhưng không thể chỉ đổi kiểu trả về từ `PersonEntry` sang `Mono<PersonEntry>` rồi coi toàn bộ đường truy cập directory đã trở thành bất đồng bộ, không chặn luồng.
+Spring WebFlux is built to handle large numbers of HTTP connections using a **non-blocking** model, whereas Spring LDAP and Spring Data LDAP normally execute queries via a **synchronous JNDI/LDAP client**. Both can coexist in the same application, but you cannot merely change a return type from `PersonEntry` to `Mono<PersonEntry>` and assume the entire directory access path has become asynchronous and non-blocking.
 
-Giả sử API `GET /api/people/lan` gọi `LdapRepository` hoặc `LdapTemplate.search(...)` để đọc hồ sơ Lan. Nếu gọi thẳng các phương thức này trên **Reactor Netty event-loop thread**, thread sẽ chờ DNS, kết nối TLS, LDAP bind và search response. Trong thời gian đó, cùng event loop bị hạn chế khả năng phục vụ những request khác.
+Suppose `GET /api/people/lan` calls `LdapRepository` or `LdapTemplate.search(...)` to read Lan's profile. If those methods run directly on a **Reactor Netty event-loop thread**, that thread blocks waiting on DNS, TLS setup, LDAP bind, and the search response. During that time, the same event loop loses capacity to serve other requests.
 
-Cách tích hợp thông thường là giữ **lõi truy cập LDAP theo kiểu đồng bộ**, tạo một **adapter Reactive** bằng `Mono.fromCallable(...)` hoặc `Mono.fromRunnable(...)`, rồi dùng `subscribeOn(Schedulers.boundedElastic())` để đưa phần blocking sang worker phù hợp. Đồng thời cần giới hạn tải, cấu hình timeout cho JNDI, tách ngữ cảnh bảo mật, xử lý hủy request và kiểm thử cả HTTP lẫn directory.
+The standard integration pattern keeps the **LDAP access core synchronous**, builds a **Reactive adapter** using `Mono.fromCallable(...)` or `Mono.fromRunnable(...)`, and applies `subscribeOn(Schedulers.boundedElastic())` to offload blocking work onto an appropriate worker. At the same time, you must bound load, configure JNDI timeouts, propagate security context explicitly, handle cancellation, and test both HTTP and directory layers.
 
-Bài thuộc chương **Tích hợp ứng dụng** của module `SPRING_DATA_LDAP`. Module hướng đến truy cập dịch vụ thư mục LDAP qua repository, ánh xạ entry phân cấp thành Java object, hiểu DN/`objectClass`/schema, truy vấn repository/`LdapTemplate`, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory. Các kiến thức đó vẫn giữ nguyên khi API bên ngoài sử dụng WebFlux.
+This lesson belongs to the **Application Integration** chapter of the `SPRING_DATA_LDAP` module. The module covers accessing LDAP directory services via repositories, mapping hierarchical entries to Java objects, understanding DNs/`objectClass`/schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and testing with a directory. All of those fundamentals still apply when the external API uses WebFlux.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nêu vì sao `LdapTemplate` và Spring Data LDAP `LdapRepository` là **blocking API** dù controller trả `Mono` hay `Flux`.
-- Hiểu thread model của WebFlux, rủi ro khi chặn event loop và vai trò của `Schedulers.boundedElastic()`.
-- Bọc một LDAP search bằng `Mono.fromCallable(...)` và `subscribeOn(...)` **đúng vị trí**, bảo đảm thực thi deferred cho mỗi subscription.
-- Trả `404` khi entry không tìm thấy mà không che giấu lỗi kết nối LDAP; dùng `Mono.empty()` đúng ngữ nghĩa.
-- Bọc các lệnh LDAP ghi bằng `Mono.fromRunnable(...)`, đồng thời giữ transaction imperative trong đúng service đồng bộ nếu có cấu hình bù trừ.
-- Phân biệt `Flux.fromIterable(...)` của danh sách đã tải với một giao thức truy vấn LDAP thực sự có streaming/backpressure.
-- Chọn timeout kết nối, timeout chờ phản hồi LDAP, timeout Reactor và giới hạn concurrency phù hợp.
-- Hiểu cancellation, retry và giới hạn bảo đảm khi request bị hủy hoặc kết nối mạng mất sau lệnh ghi.
-- Truyền principal/trace context an toàn khi chuyển thread, không mặc định `ThreadLocal` bảo toàn.
-- Viết unit test Reactor `StepVerifier` và integration test WebFlux với LDAP server dành riêng cho kiểm thử.
+- Explain why `LdapTemplate` and Spring Data LDAP `LdapRepository` remain **blocking APIs** even when a controller returns `Mono` or `Flux`.
+- Understand the WebFlux threading model, the risks of blocking the event loop, and the role of `Schedulers.boundedElastic()`.
+- Wrap an LDAP search with `Mono.fromCallable(...)` and `subscribeOn(...)` in the **right place**, ensuring deferred execution per subscription.
+- Return `404` when an entry is not found without masking LDAP connection failures; use `Mono.empty()` with proper semantics.
+- Wrap LDAP write commands using `Mono.fromRunnable(...)`, while keeping imperative transactions inside synchronous services when compensating behavior is configured.
+- Distinguish `Flux.fromIterable(...)` over an already-loaded list from a true streaming/backpressured LDAP protocol query.
+- Choose appropriate connection timeouts, LDAP read timeouts, Reactor timeouts, and concurrency limits.
+- Understand cancellation, retries, and consistency limits when requests are canceled or network drops occur after a write.
+- Pass principal/trace context safely across thread hops rather than assuming `ThreadLocal` is preserved.
+- Write Reactor `StepVerifier` unit tests and WebFlux integration tests with a dedicated test LDAP server.
 
-## 2. Đường đi của một request: WebFlux gặp JNDI
+## 2. Request Path: Where WebFlux Meets JNDI
 
-Sơ đồ luồng đúng:
+Correct flow diagram:
 
 ```mermaid
 flowchart LR
@@ -36,91 +36,91 @@ flowchart LR
     E --> F["LdapRepository / LdapTemplate"]
     F --> G["JNDI DirContext"]
     G --> H[("LDAP server")]
-    C --> I["Mono / Flux trả về WebFlux"]
+    C --> I["Mono / Flux returned to WebFlux"]
 ```
 
-Spring Data LDAP cung cấp repository và object-directory mapping (ODM) cho các entry LDAP. `LdapTemplate` cung cấp các thao tác như `search`, `lookup`, `bind`, `modifyAttributes` và `unbind`. Các API này thường được thực hiện trên luồng gọi và **chờ** kết quả từ LDAP server.
+Spring Data LDAP provides repositories and object-directory mapping (ODM) for LDAP entries. `LdapTemplate` provides operations such as `search`, `lookup`, `bind`, `modifyAttributes`, and `unbind`. These APIs normally execute on the calling thread and **wait** for responses from the LDAP server.
 
-| Tầng | Ví dụ | Kiểu thao tác |
+| Layer | Example | Execution Style |
 |---|---|---|
-| WebFlux HTTP | `Mono<ResponseEntity<PersonView>>` | Reactive pipeline; tránh block event loop |
-| Adapter | `Mono.fromCallable(() -> directory.findByUid(uid))` | Deferred bridge từ reactive sang blocking |
-| Scheduler | `Schedulers.boundedElastic()` | Nơi dành cho các tác vụ blocking |
-| Service LDAP | `PersonView findByUid(String uid)` | Imperative, đồng bộ |
-| Spring Data LDAP | `repository.findById(dn)` | Đồng bộ |
-| Spring LDAP | `ldapTemplate.search(query, mapper)` | Đồng bộ |
-| JNDI | `DirContext.search(...)` | Có thể chờ mạng/server |
-| LDAP server | Search, bind, modify, ACL | Xử lý LDAP protocol |
+| WebFlux HTTP | `Mono<ResponseEntity<PersonView>>` | Reactive pipeline; avoid blocking event loop |
+| Adapter | `Mono.fromCallable(() -> directory.findByUid(uid))` | Deferred reactive-to-blocking bridge |
+| Scheduler | `Schedulers.boundedElastic()` | Pool designated for blocking tasks |
+| LDAP Service | `PersonView findByUid(String uid)` | Imperative, synchronous |
+| Spring Data LDAP | `repository.findById(dn)` | Synchronous |
+| Spring LDAP | `ldapTemplate.search(query, mapper)` | Synchronous |
+| JNDI | `DirContext.search(...)` | May block on network/server |
+| LDAP server | Search, bind, modify, ACL | LDAP protocol processing |
 
-**WebFlux không biến `LdapTemplate` thành reactive client.** Một `Mono` ở lớp HTTP chỉ thay đổi cách mã ứng dụng **tổ chức và lên lịch thực thi**, không thay đổi khả năng non-blocking của thư viện LDAP bên dưới.
+**WebFlux does not turn `LdapTemplate` into a reactive client.** Returning a `Mono` at the HTTP layer only changes how application code **composes and schedules execution**, not the non-blocking capability of the underlying LDAP library.
 
-### 2.1. Vì sao event loop phải được bảo vệ?
+### 2.1. Why Must the Event Loop Be Protected?
 
-Một WebFlux server thường dùng số lượng event-loop threads hạn chế. Một blocking LDAP operation có thể chờ:
+A WebFlux server typically runs with a small number of event-loop threads. A blocking LDAP operation may wait on:
 
-1. DNS, TCP connect, thiết lập LDAPS/StartTLS.
-2. LDAP bind theo tài khoản dịch vụ hoặc user.
-3. Directory search, index/filter, ACL và server trả response.
-4. Referral hoặc kết nối tới node khác.
-5. Quá trình mapping kết quả sau khi server trả dữ liệu.
+1. DNS resolution, TCP connect, and LDAPS/StartTLS handshake.
+2. LDAP bind for a service account or user.
+3. Directory search, index/filter evaluation, ACL checks, and server response.
+4. Referrals or connections to another node.
+5. Result mapping once the server returns data.
 
-Nếu mỗi request chặn trực tiếp một event loop trong hàng giây, độ trễ HTTP của **nhiều request không liên quan** có thể tăng, dù CPU chưa sử dụng hết.
+If every request blocks an event loop directly for seconds, HTTP latency spikes across **many unrelated requests**, even when CPU utilization is still low.
 
-`Schedulers.boundedElastic()` tạo môi trường worker có giới hạn cho blocking calls. Nó **giảm việc event loop bị chặn** nhưng không xóa chi phí thread hoặc thời gian chờ của LDAP.
+`Schedulers.boundedElastic()` provides a bounded worker pool for blocking calls. It **keeps event loops from being blocked**, but does not eliminate thread overhead or LDAP wait latency.
 
-## 3. Những cách viết trông reactive nhưng vẫn sai
+## 3. Patterns That Look Reactive but Are Still Wrong
 
-### 3.1. Sai: gọi repository trước khi tạo Mono
+### 3.1. Wrong: Calling the Repository Before Creating the Mono
 
 ```java
-// KHÔNG ĐÚNG: LDAP đã chạy đồng bộ ngay tại đây.
+// INCORRECT: LDAP already executed synchronously right here.
 PersonEntry person = personRepository.findById(dn).orElse(null);
 return Mono.justOrEmpty(person);
 ```
 
-Lời gọi `findById` xảy ra **trước** `Mono.justOrEmpty`. Khi code chạy trên event loop, event loop đã bị block, dù giá trị trả về là `Mono`.
+The `findById` call executes **before** `Mono.justOrEmpty`. When this code runs on an event loop, the event loop is already blocked even though the return type is `Mono`.
 
-### 3.2. Sai: tạo Mono.just với biểu thức blocking
+### 3.2. Wrong: Creating Mono.just with a Blocking Expression
 
 ```java
-// KHÔNG ĐÚNG: biểu thức được đánh giá ngay lập tức.
+// INCORRECT: the argument expression is evaluated immediately.
 return Mono.just(ldapTemplate.lookup(dn));
 ```
 
-`Mono.just(...)` không trì hoãn việc tính đối số. Khi caller tạo publisher, `lookup` đã chạy.
+`Mono.just(...)` does not defer evaluating its argument. When the caller constructs the publisher, `lookup` has already run.
 
-### 3.3. Sai: fromCallable nhưng quên chuyển scheduler
+### 3.3. Wrong: Using fromCallable Without Switching Schedulers
 
 ```java
-// Vẫn có thể thực thi blocking trên thread subscribe.
+// Still may execute blocking code on the subscribing thread.
 return Mono.fromCallable(() -> blockingDirectory.findByUid(uid));
 ```
 
-`Mono.fromCallable` làm lời gọi **lazy** — chỉ gọi khi subscription xảy ra. Nhưng **nếu không có scheduler thích hợp**, nó có thể chạy trên thread đang subscribe, thường chính là event-loop thread.
+`Mono.fromCallable` makes the call **lazy** — executed only upon subscription. However, **without an appropriate scheduler**, it executes on whichever thread subscribes, which is often the event-loop thread.
 
-### 3.4. Sai: dùng publishOn phía sau một lệnh đã block
+### 3.4. Wrong: Using publishOn After an Already-Blocked Call
 
 ```java
-PersonView person = blockingDirectory.findByUid(uid); // Đã block.
+PersonView person = blockingDirectory.findByUid(uid); // Already blocked.
 return Mono.justOrEmpty(person)
     .publishOn(Schedulers.boundedElastic());
 ```
 
-Đổi scheduler **sau** khi lời gọi kết thúc không sửa được chỗ đã block. Cách chuẩn cho source blocking là `fromCallable` rồi `subscribeOn` ngay gần source.
+Switching schedulers **after** the call finishes cannot undo the block. The standard pattern for a blocking source is `fromCallable` followed immediately by `subscribeOn`.
 
-### 3.5. Sai: gọi block() để lấy dữ liệu trong handler
+### 3.5. Wrong: Calling block() Inside a Handler
 
 ```java
-// KHÔNG ĐÚNG trong WebFlux request handler.
+// INCORRECT inside a WebFlux request handler.
 PersonView person = gateway.findByUid(uid).block();
 return Mono.justOrEmpty(person);
 ```
 
-`block()` đợi kết quả và có thể bị Reactor từ chối trên thread non-blocking. Trong request reactive, hãy **trả publisher trực tiếp** và dùng các operator như `map`, `flatMap`, `switchIfEmpty`, `onErrorResume` khi cần.
+`block()` waits synchronously and Reactor may reject it on non-blocking threads. In reactive request handling, **return the publisher directly** and compose operators like `map`, `flatMap`, `switchIfEmpty`, and `onErrorResume` as needed.
 
-## 4. Mẫu chuẩn: Mono.fromCallable + subscribeOn
+## 4. Standard Pattern: Mono.fromCallable + subscribeOn
 
-Đây là cầu nối cơ bản được tài liệu Project Reactor khuyến nghị cho synchronous blocking operation:
+This is the fundamental bridge recommended in Project Reactor documentation for synchronous blocking operations:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -134,14 +134,14 @@ public Mono<PersonView> findByUid(String uid) {
 }
 ```
 
-**Từng thành phần làm gì?**
+**What does each part do?**
 
-1. `Mono.fromCallable(...)` trì hoãn thực thi `Callable` đến khi có subscriber.
-2. `Callable` chứa **chính lời gọi blocking** mà ta muốn chuyển khỏi event loop.
-3. `subscribeOn(...)` chỉ định scheduler cho việc subscribe/source, không tự kích hoạt subscription.
-4. `Schedulers.boundedElastic()` dành cho tác vụ blocking và có giới hạn tài nguyên/queue.
-5. Khi `Callable` trả `null`, `Mono.fromCallable` hoàn tất **không phát giá trị** (empty).
-6. Khi `Callable` ném exception, Reactor tạo **onError signal** để tầng HTTP xử lý.
+1. `Mono.fromCallable(...)` defers executing the `Callable` until a subscriber subscribes.
+2. The `Callable` wraps **the exact blocking call** to move off the event loop.
+3. `subscribeOn(...)` chooses the scheduler for subscription/source execution without triggering subscription itself.
+4. `Schedulers.boundedElastic()` is built for blocking tasks and caps threads/queues.
+5. If the `Callable` returns `null`, `Mono.fromCallable` completes **without emitting a value** (empty).
+6. If the `Callable` throws an exception, Reactor emits an **onError signal** for the HTTP layer to handle.
 
 ```mermaid
 sequenceDiagram
@@ -151,23 +151,23 @@ sequenceDiagram
     participant LDAP as LDAP Directory
     HTTP->>EL: GET /api/people/lan
     EL->>EL: Assemble Mono.fromCallable(...)
-    EL->>BE: subscribeOn: lên lịch Callable
+    EL->>BE: subscribeOn: schedule Callable
     BE->>LDAP: JNDI LDAP search (blocking)
     LDAP-->>BE: SearchResult
     BE-->>EL: Mono onNext/onComplete
     EL-->>HTTP: HTTP response
 ```
 
-Sơ đồ diễn giải **ranh giới blocking**. Tín hiệu `onNext`/`onComplete` có thể được xử lý trên worker hoặc chuyển scheduler tùy operator/framework; không nên giả định từng tín hiệu nhất định quay về đúng event-loop thread sau source.
+The diagram illustrates the **blocking boundary**. `onNext`/`onComplete` signals may continue on the worker or switch schedulers depending on downstream operators/framework; do not assume signals automatically hop back onto the exact original event-loop thread after the source.
 
-### 4.1. subscribeOn khác publishOn
+### 4.1. subscribeOn vs. publishOn
 
-| Operator | Mục đích chính | Dùng trong tình huống này |
+| Operator | Primary Purpose | Usage in This Scenario |
 |---|---|---|
-| `subscribeOn(scheduler)` | Ảnh hưởng thread thực thi subscribe/source | **Phù hợp nhất** với `Mono.fromCallable` bọc LDAP blocking |
-| `publishOn(scheduler)` | Chuyển luồng xử lý các tín hiệu ở downstream | Dùng cho đoạn downstream cụ thể; không sửa source blocking đã chạy trước nó |
+| `subscribeOn(scheduler)` | Controls the thread executing subscription/source | **Best fit** for `Mono.fromCallable` wrapping blocking LDAP |
+| `publishOn(scheduler)` | Switches threads for downstream signal processing | Used for specific downstream work; cannot fix a blocking source before it |
 
-Ví dụ:
+Example:
 
 ```java
 return Mono.fromCallable(
@@ -177,11 +177,11 @@ return Mono.fromCallable(
     .map(this::toResponse);
 ```
 
-`map` xử lý dữ liệu sau lời gọi. Nếu `toResponse` là chuyển đổi CPU nhẹ, không cần thêm scheduler. Nếu downstream làm tác vụ blocking khác, **phải xác định và offload riêng tác vụ đó**.
+`map` transforms data after the call returns. If `toResponse` is lightweight CPU work, no extra scheduler is needed. If downstream performs another blocking task, **identify and offload that task separately**.
 
-## 5. Tạo dữ liệu mẫu LDAP và lớp DTO
+## 5. Sample LDAP Data and DTO Class
 
-Cây minh họa:
+Illustrative directory tree:
 
 ```text
 dc=example,dc=org
@@ -192,7 +192,7 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-Dữ liệu LDIF:
+LDIF data:
 
 ```ldif
 dn: dc=example,dc=org
@@ -236,7 +236,7 @@ cn: developers
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Một DTO Java 17+:
+A Java 17+ DTO:
 
 ```java
 public record PersonView(
@@ -246,11 +246,11 @@ public record PersonView(
 ) {}
 ```
 
-**Không bắt buộc dùng `@Entry` để trả DTO nhẹ.** Ta có thể dùng `LdapTemplate.search(...)` và `AttributesMapper`. Khi muốn quản lý entity đầy đủ bằng repository, Spring Data LDAP hỗ trợ `@Entry`, `@Id` và `@Attribute` với DN/`objectClass` đúng schema.
+**`@Entry` is not mandatory to return lightweight DTOs.** You can use `LdapTemplate.search(...)` and `AttributesMapper`. When you want full entity management via repositories, Spring Data LDAP supports `@Entry`, `@Id`, and `@Attribute` with schema-aligned DNs/`objectClass` values.
 
-## 6. Tầng service LDAP luôn giữ hợp đồng đồng bộ
+## 6. Keep the LDAP Service Layer Synchronous
 
-Service đồng bộ không biết gì về `Mono` hay `Flux`:
+The synchronous service knows nothing about `Mono` or `Flux`:
 
 ```java
 import java.util.List;
@@ -332,20 +332,20 @@ public class BlockingDirectoryService {
 }
 ```
 
-Điểm chính:
+Key points:
 
-- `LdapTemplate.search` thực hiện **JNDI LDAP call đồng bộ**.
-- `LdapQueryBuilder` tạo filter an toàn từ attribute cố định và giá trị `uid`; không ghép raw LDAP filter.
-- Search base `ou=people` tương đối với `ContextSource.base` nếu cấu hình root `dc=example,dc=org`.
-- Giá trị `mail` có thể không tồn tại hoặc không được trả do ACL; DTO xử lý được `null`.
-- Nếu một `uid` xuất hiện ở nhiều DN, không tự chọn phần tử đầu tiên: cần quyết định nghiệp vụ về tính duy nhất.
-- Khi không tìm thấy entry, service trả `null` **có chủ đích** để facade Reactive chuyển thành `Mono.empty()`. Đây không phải cách xử lý lỗi connection.
+- `LdapTemplate.search` executes a **synchronous JNDI LDAP call**.
+- `LdapQueryBuilder` builds safe filters from fixed attributes and `uid` values; never concatenate raw LDAP filters.
+- Search base `ou=people` is relative to `ContextSource.base` when configured with root `dc=example,dc=org`.
+- `mail` may be absent or hidden by ACLs; the DTO handles `null`.
+- If one `uid` appears under multiple DNs, never pick the first match blindly: enforce a business uniqueness policy.
+- When no entry is found, the service **intentionally** returns `null` so the Reactive facade converts it to `Mono.empty()`. This is not how connection errors are handled.
 
-Nếu repository đã ánh xạ `PersonEntry`, cùng mẫu wrapper áp dụng được cho `repository.findById(dn)` hoặc query repository. Đừng tự động giả định mọi method repository tương thích với kiểu `Flux<PersonEntry>`; Spring Data LDAP repository mặc định là đồng bộ.
+If a repository maps `PersonEntry`, the same wrapper pattern works for `repository.findById(dn)` or repository queries. Do not assume every repository method supports returning `Flux<PersonEntry>`; Spring Data LDAP repositories are synchronous by default.
 
-## 7. Reactive adapter: duy trì ranh giới rõ ràng
+## 7. Reactive Adapter: Maintaining a Clear Boundary
 
-Adapter chịu trách nhiệm **đổi mô hình thực thi**, không thay đổi semantics của directory:
+The adapter is responsible for **changing the execution model**, not altering directory semantics:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -372,18 +372,18 @@ public class ReactiveDirectoryGateway {
 }
 ```
 
-Sự phân tách giúp:
+This separation makes it possible to:
 
-- Kiểm thử hành vi LDAP bằng một **service đồng bộ** trên directory thật.
-- Kiểm thử cách Reactor trì hoãn/lên lịch call trong **adapter**.
-- Controller chỉ tổ chức HTTP/authorization và không biết JNDI.
-- Dễ kiểm soát tất cả chỗ giao cắt giữa reactive và blocking; tránh gọi LDAP lạc vào một `map`, `filter` hoặc handler khác.
+- Test LDAP behavior using a **synchronous service** against a real directory.
+- Test how Reactor defers and schedules calls inside the **adapter**.
+- Keep the controller focused on HTTP/authorization without knowing JNDI.
+- Audit every boundary between reactive and blocking code, avoiding stray LDAP calls inside a `map`, `filter`, or other operator.
 
-**Không gọi `subscribe()` trong adapter.** Spring WebFlux sẽ subscribe vào publisher do controller trả. Subscribe thủ công dễ làm tách lifecycle HTTP khỏi tác vụ LDAP, làm mất error propagation hoặc kích hoạt truy vấn hai lần.
+**Never call `subscribe()` inside the adapter.** Spring WebFlux subscribes to the publisher returned by the controller. Manual subscription detaches the HTTP lifecycle from the LDAP task, breaks error propagation, or triggers duplicate queries.
 
-## 8. WebFlux controller: 200, 404 và lỗi LDAP là ba đường khác nhau
+## 8. WebFlux Controller: 200, 404, and LDAP Errors Are Three Distinct Paths
 
-Ví dụ một WebFlux annotated controller:
+Example WebFlux annotated controller:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -415,21 +415,21 @@ public class PersonController {
 }
 ```
 
-Với fixture:
+Given the fixture:
 
-| Truy vấn | Tín hiệu gateway | HTTP dự kiến |
+| Query | Gateway Signal | Expected HTTP Status |
 |---|---|---|
 | `GET /api/people/lan` | `Mono.just(PersonView(...))` | `200 OK` |
 | `GET /api/people/unknown` | `Mono.empty()` | `404 Not Found` |
-| Directory không kết nối được | `Mono.error(CommunicationException)` | Lỗi dịch vụ, thường `503` |
-| Bind account dịch vụ sai | LDAP authentication failure | Lỗi phụ thuộc vận hành; **không tự coi user request là 401** |
-| UID input sai quy tắc | Domain validation exception | `400 Bad Request` nếu API mapping đúng |
+| Directory unreachable | `Mono.error(CommunicationException)` | Service error, typically `503` |
+| Wrong service bind account | LDAP authentication failure | Operational dependency error; **do not treat user request as 401** |
+| Invalid UID input | Domain validation exception | `400 Bad Request` with proper API mapping |
 
-**Không chuyển mọi exception thành `Mono.empty()`.** Mất kết nối LDAP không chứng minh người dùng không tồn tại.
+**Never convert all exceptions into `Mono.empty()`.** An LDAP connection loss does not prove the user does not exist.
 
-### 8.1. Tại sao defaultIfEmpty cần đúng vị trí?
+### 8.1. Why defaultIfEmpty Must Sit in the Right Place
 
-`Mono.fromCallable` trả empty khi service trả `null`, nên:
+`Mono.fromCallable` emits empty when the service returns `null`, so:
 
 ```java
 gateway.findByUid(uid)
@@ -437,21 +437,21 @@ gateway.findByUid(uid)
     .defaultIfEmpty(ResponseEntity.notFound().build());
 ```
 
-phân biệt **không có dữ liệu** và **error signal**. Nếu code viết:
+distinguishes **missing data** from an **error signal**. If the code instead does:
 
 ```java
-// SAI: che giấu lỗi LDAP thành "không tìm thấy".
+// WRONG: hides LDAP failures as "not found".
 gateway.findByUid(uid)
     .onErrorResume(ex -> Mono.empty());
 ```
 
-thì sự cố mạng, TLS, ACL và schema có thể bị báo nhầm `404`, làm khó giám sát và sai ý nghĩa nghiệp vụ.
+then network outages, TLS issues, ACL denials, and schema errors are misreported as `404`, hurting monitoring and violating business semantics.
 
-## 9. Xử lý lỗi kết nối, timeout và phản hồi HTTP
+## 9. Handling Connection Errors, Timeouts, and HTTP Responses
 
-Spring LDAP chuyển phần lớn exception JNDI thành runtime exception thuộc hệ phân cấp `org.springframework.ldap`. Một handler ở tầng HTTP có thể ánh xạ **có chọn lọc**, không lộ chi tiết nội bộ directory.
+Spring LDAP translates most JNDI exceptions into runtime exceptions under `org.springframework.ldap`. An HTTP-layer handler can map them **selectively** without exposing internal directory details.
 
-Ví dụ xử lý lỗi kết nối:
+Example connection error handling:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -485,34 +485,34 @@ class DirectoryErrorAdvice {
 }
 ```
 
-Cần điều chỉnh phạm vi bắt `IllegalArgumentException` theo exception domain của ứng dụng để tránh vô tình biến lỗi lập trình thành `400`. Handler trên là ví dụ khởi đầu, không phải chính sách lỗi duy nhất.
+Scope catching `IllegalArgumentException` to your application's domain exceptions to avoid accidentally turning programming bugs into `400`. This handler is a starting example, not a complete error policy.
 
-| Loại lỗi | Ví dụ | Hướng ánh xạ |
+| Error Category | Example | Mapping Direction |
 |---|---|---|
-| Không có entry khớp | Danh sách search rỗng | `404` khi lookup tài nguyên cụ thể |
-| Input không hợp lệ | UID rỗng, quá dài | `400` |
-| LDAP server không liên lạc được | `CommunicationException`, socket | `503` hoặc `502` theo kiến trúc |
-| Service bind credential sai | `AuthenticationException` của service account | Cảnh báo cấu hình/vận hành; tránh coi là lỗi đăng nhập của caller |
-| Không có quyền đọc thuộc tính | LDAP ACL / `NoPermissionException` | Không lộ dữ liệu; phân biệt ACL nội bộ với quyền caller |
-| Kết quả UID trùng | Invariant dữ liệu bị vi phạm | Lỗi dữ liệu; không tùy tiện chọn người đầu tiên |
-| Timeout Reactor | `java.util.concurrent.TimeoutException` trong pipeline | Chính sách gateway timeout, thường `504` hoặc `503` tùy hệ thống |
+| No matching entry | Empty search result | `404` for specific resource lookup |
+| Invalid input | Empty or oversized UID | `400` |
+| LDAP server unreachable | `CommunicationException`, socket error | `503` or `502` per architecture |
+| Wrong service bind credentials | Service account `AuthenticationException` | Config/ops alert; avoid treating as caller login failure |
+| Missing read permission | LDAP ACL / `NoPermissionException` | Never leak data; separate internal ACLs from caller permissions |
+| Duplicate UID results | Data invariant violated | Data error; do not pick the first user arbitrarily |
+| Reactor timeout | `java.util.concurrent.TimeoutException` in pipeline | Gateway timeout policy, typically `504` or `503` |
 
-Không ghi raw LDAP bind password, toàn bộ entry hoặc exception chứa dữ liệu nhạy cảm vào HTTP response. Log server nên có correlation ID và root cause được kiểm soát.
+Never include raw LDAP bind passwords, full entries, or exceptions containing sensitive data in HTTP responses. Server logs should include a correlation ID and controlled root cause.
 
-## 10. Timeout phải đặt ở đúng lớp
+## 10. Place Timeouts at the Right Layer
 
-Có ít nhất ba loại thời hạn khác nhau:
+There are at least three distinct timeout layers:
 
-| Lớp | Ví dụ | Mục đích |
+| Layer | Example | Purpose |
 |---|---|---|
-| **TCP connect timeout** | `com.sun.jndi.ldap.connect.timeout` | Giới hạn thời gian thiết lập kết nối của JNDI LDAP provider |
-| **LDAP read timeout** | `com.sun.jndi.ldap.read.timeout` | Giới hạn thời gian chờ phản hồi LDAP trong provider |
-| **Reactor timeout** | `.timeout(Duration.ofSeconds(5))` | Giới hạn thời gian client HTTP đợi publisher phát tín hiệu |
-| **Proxy/server HTTP timeout** | API gateway/ingress | Giới hạn request ở tầng HTTP ngoài cùng |
+| **TCP connect timeout** | `com.sun.jndi.ldap.connect.timeout` | Caps connection establishment time in the JNDI LDAP provider |
+| **LDAP read timeout** | `com.sun.jndi.ldap.read.timeout` | Caps waiting time for an LDAP response inside the provider |
+| **Reactor timeout** | `.timeout(Duration.ofSeconds(5))` | Caps how long the HTTP pipeline waits for a publisher signal |
+| **Proxy/server HTTP timeout** | API gateway/ingress | Caps requests at the outermost HTTP edge |
 
-Tài liệu Java JNDI mô tả `connect.timeout` và `read.timeout` bằng **chuỗi số nguyên mili giây**, và chúng có tác dụng khác nhau. Khi cấu hình Spring Boot, có thể dùng `spring.ldap.base-environment` để truyền các thuộc tính JNDI cho auto-configured `LdapContextSource`.
+Java JNDI documentation specifies `connect.timeout` and `read.timeout` as **millisecond integer strings**, and they serve different purposes. In Spring Boot configuration, `spring.ldap.base-environment` passes JNDI properties to the auto-configured `LdapContextSource`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -526,7 +526,7 @@ spring:
       "[com.sun.jndi.ldap.read.timeout]": "3000"
 ```
 
-Khi dự án cấu hình thủ công `LdapContextSource`, có thể dùng:
+When configuring `LdapContextSource` manually:
 
 ```java
 source.setBaseEnvironmentProperties(
@@ -537,9 +537,9 @@ source.setBaseEnvironmentProperties(
 );
 ```
 
-Các thuộc tính `com.sun.jndi.ldap.*` là **provider-specific** cho JNDI LDAP, không phải quy chuẩn chung cho mọi thư viện LDAP. Nếu dùng SSL bundle hoặc tùy chọn truststore của Spring Boot/JVM, cấu hình riêng theo phiên bản và xác minh chứng chỉ hostname.
+`com.sun.jndi.ldap.*` properties are **provider-specific** to JNDI LDAP, not universal standards across all LDAP libraries. If using Spring Boot SSL bundles or JVM truststore options, configure them per your version and verify certificates and hostnames.
 
-### 10.1. Timeout Reactor là bảo vệ HTTP, không chắc dừng JNDI call
+### 10.1. Reactor Timeout Protects HTTP, Not Guaranteed to Abort JNDI
 
 ```java
 return Mono.fromCallable(
@@ -549,33 +549,33 @@ return Mono.fromCallable(
     .timeout(java.time.Duration.ofSeconds(5));
 ```
 
-Khi `timeout(...)` hết hạn, subscriber có thể nhận `TimeoutException` và pipeline hủy subscription. **Điều này không cam kết lời gọi JNDI đang chờ sẽ bị ngắt hoặc được LDAP server hủy ngay**.
+When `timeout(...)` expires, the subscriber receives `TimeoutException` and the pipeline cancels the subscription. **This does not guarantee the waiting JNDI call is interrupted or canceled immediately on the LDAP server.**
 
-Một blocking thread có thể vẫn bận đến khi provider trả lỗi, read timeout hết hạn hoặc I/O kết thúc. Vì vậy:
+A blocking thread can stay occupied until the provider throws an error, the read timeout expires, or I/O finishes. Therefore:
 
-- Dùng **JNDI connect/read timeout** thực tế, không chỉ Reactor timeout.
-- Đặt Reactor timeout để bảo vệ SLA HTTP và budget tổng thể.
-- Cân nhắc thời gian chờ hàng đợi `boundedElastic`, TLS handshake, referral và thời gian mapping.
-- Nếu request đã gửi LDAP Modify, hủy pipeline không đồng nghĩa server rollback.
-- Khi callback hoàn thành muộn sau cancellation, không giả định response vẫn được gửi.
+- Set real **JNDI connect/read timeouts**, not just Reactor timeouts.
+- Configure Reactor timeouts to protect HTTP SLAs and overall budgets.
+- Account for `boundedElastic` queue wait, TLS handshakes, referrals, and mapping time.
+- If a request already sent an LDAP Modify, canceling the pipeline does not mean the server rolls it back.
+- When a callback finishes late after cancellation, do not assume a response can still be sent.
 
-### 10.2. Không retry vô hạn các lệnh ghi
+### 10.2. Never Retry Writes Blindly
 
-Với search chỉ đọc, retry có điều kiện đôi khi phù hợp khi lỗi tạm thời. Với `bind`, `modifyAttributes`, `unbind`, **request trước có thể đã được server xử lý** dù client không nhận được response.
+For read-only searches, conditional retries may help on transient failures. For `bind`, `modifyAttributes`, and `unbind`, **the earlier request may already have been processed by the server** even if the client never received a response.
 
-Đừng làm:
+Never do:
 
 ```java
-// KHÔNG AN TOÀN: retry mọi lỗi mà không phân biệt read/write.
+// UNSAFE: retries all errors without distinguishing reads vs. writes.
 return updateMember()
     .retry(5);
 ```
 
-Cần phân loại lỗi theo loại thao tác, xác định tính idempotent theo trạng thái mục tiêu, giới hạn retry/backoff và đối soát khi kết quả chưa chắc chắn. Không tự retry lỗi credential, schema, ACL hoặc filter sai.
+Classify errors by operation type, enforce target-state idempotency, cap retries with backoff, and reconcile uncertain outcomes. Never auto-retry credential, schema, ACL, or invalid-filter errors.
 
-## 11. Giới hạn luồng blocking và tránh làm nghẽn scheduler
+## 11. Bounding Blocking Threads and Avoiding Scheduler Starvation
 
-`Schedulers.boundedElastic()` là shared scheduler có giới hạn thread và hàng đợi, **không phải tài nguyên vô hạn**. Khi quá nhiều request LDAP đến cùng lúc:
+`Schedulers.boundedElastic()` is a shared scheduler with capped threads and queues — **not an infinite resource**. When many LDAP requests arrive simultaneously:
 
 ```text
 WebFlux requests
@@ -583,25 +583,25 @@ WebFlux requests
     v
 [Reactive LDAP adapter]
     |
-    +--> boundedElastic worker 1 --> LDAP query đang chờ
-    +--> boundedElastic worker 2 --> LDAP query đang chờ
+    +--> boundedElastic worker 1 --> waiting LDAP query
+    +--> boundedElastic worker 2 --> waiting LDAP query
     +--> ...
-    +--> Các task còn lại chờ trong hàng đợi
+    +--> Remaining tasks wait in queue
 ```
 
-Offload giúp event loop không bị chặn, nhưng nếu directory chỉ xử lý được một lượng connection/query hữu hạn, nhiều worker hơn **không làm LDAP nhanh hơn**.
+Offloading keeps the event loop unblocked, but if the directory can only handle a finite number of connections/queries, adding more workers **will not make LDAP faster**.
 
-Những số đo hữu ích:
+Useful metrics to watch:
 
-- Thời gian chờ scheduler/queue và số task bị từ chối.
-- Số LDAP operation đang chạy và thời gian phản hồi (p50/p95/p99).
-- Số connection context, pool saturation, LDAP server size/time limit.
-- HTTP `5xx`/timeout, số request bị hủy.
-- Dung lượng danh sách LDAP trả về, số entry và kích thước attributes.
+- Scheduler/queue wait times and rejected task counts.
+- Active LDAP operations and response latency (p50/p95/p99).
+- Connection context counts, pool saturation, and LDAP server size/time limits.
+- HTTP `5xx`/timeouts and canceled request counts.
+- Returned LDAP list sizes, entry counts, and attribute sizes.
 
-### 11.1. Khi nào dùng một scheduler riêng?
+### 11.1. When to Use a Dedicated Scheduler?
 
-Với hệ thống lớn, có thể muốn cô lập blocking LDAP khỏi các tác vụ blocking khác. Reactor cung cấp `Schedulers.newBoundedElastic(...)`.
+In larger systems, you may want to isolate blocking LDAP calls from other blocking tasks. Reactor provides `Schedulers.newBoundedElastic(...)`.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -616,15 +616,15 @@ public class LdapSchedulerConfig {
     @Bean(name = "ldapBlockingScheduler", destroyMethod = "dispose")
     Scheduler ldapBlockingScheduler() {
         return Schedulers.newBoundedElastic(
-            12,    // Giới hạn số backing threads.
-            200,   // Giới hạn queue theo semantics Reactor version.
+            12,    // Limit on backing threads.
+            200,   // Queue limit per Reactor version semantics.
             "ldap-blocking"
         );
     }
 }
 ```
 
-Trong adapter:
+In the adapter:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -653,13 +653,13 @@ public class DedicatedReactiveDirectoryGateway {
 }
 ```
 
-Các giá trị `12` và `200` chỉ minh họa, **không phải cấu hình mặc định hay khuyến nghị áp dụng ngay cho production**. Cần căn theo tải thực tế, số kết nối LDAP cho phép và version Reactor. Một scheduler riêng phải được **dispose khi ứng dụng shutdown**; ví dụ `@Bean` dùng `destroyMethod="dispose"`.
+Values `12` and `200` are illustrative only, **not defaults or immediate production recommendations**. Size them according to real traffic, allowed LDAP connections, and your Reactor version. A custom scheduler must be **disposed on application shutdown**; e.g., via `destroyMethod="dispose"` on `@Bean`.
 
-Khi dùng shared `Schedulers.boundedElastic()`, không tự dispose shared scheduler từ một service.
+When using the shared `Schedulers.boundedElastic()`, never dispose it from an individual service.
 
-### 11.2. Giới hạn số LDAP request đồng thời ở pipeline
+### 11.2. Limiting Concurrent LDAP Requests in a Pipeline
 
-Nếu một HTTP request cần tìm nhiều UID:
+If one HTTP request needs to look up multiple UIDs:
 
 ```java
 import java.util.List;
@@ -680,13 +680,13 @@ public Flux<PersonView> findMany(
 }
 ```
 
-`flatMap` với tham số concurrency hạn chế số publisher con được subscribe đồng thời trong pipeline này. Nó **không tự giới hạn tổng số request LDAP trên toàn bộ ứng dụng**. Đối với traffic lớn, cân nhắc bulkhead/rate limit ở tầng service/gateway và giới hạn queue.
+`flatMap` with a concurrency parameter caps how many inner publishers are subscribed concurrently inside this pipeline. It **does not cap total LDAP requests across the entire application**. Under heavy traffic, consider service/gateway bulkheads, rate limits, and queue limits.
 
-Tương tự, khi server LDAP phản hồi chậm, fan-out hàng trăm truy vấn nhỏ có thể tốn tài nguyên hơn một search được thiết kế đúng base/filter.
+Similarly, when the LDAP server responds slowly, fanning out hundreds of small queries can be much costlier than a single search with a well-designed base and filter.
 
-## 12. Danh sách LDAP với Flux: giới hạn của backpressure
+## 12. LDAP Lists with Flux: Backpressure Limits
 
-Một query LDAP thông thường có thể trả một `List<PersonView>` sau khi JNDI đã hoàn tất search/mapping. Adapter có thể biến danh sách thành `Flux`:
+A typical LDAP query returns a `List<PersonView>` after JNDI finishes searching and mapping. The adapter can convert that list into a `Flux`:
 
 ```java
 import java.util.List;
@@ -704,38 +704,38 @@ public Flux<PersonView> findBySurname(String surname) {
 }
 ```
 
-Ở đây `blockingDirectory.findBySurname(...)` là method đồng bộ trả `List<PersonView>`, được xây dựng giống `findByUid` ở mục 6 nhưng có filter `sn` và giới hạn kích thước phù hợp.
+Here `blockingDirectory.findBySurname(...)` is a synchronous method returning `List<PersonView>`, built like `findByUid` in Section 6 with an `sn` filter and appropriate size limits.
 
-**Đây chỉ là chuyển `List` đã có thành `Flux`, không phải reactive LDAP driver.** Trước khi `Flux` phát phần tử đầu tiên, toàn bộ `List` có thể đã được đọc vào bộ nhớ. Backpressure của downstream chỉ điều chỉnh tốc độ tiêu thụ phần tử **sau khi danh sách được tạo**, không tự yêu cầu LDAP server trả từng item theo nhu cầu của HTTP client.
+**This merely turns an in-memory `List` into a `Flux`, not a reactive LDAP driver.** Before `Flux` emits its first element, the entire `List` may already be buffered in memory. Downstream backpressure only paces item consumption **after the list has been constructed**, rather than instructing the LDAP server to stream items on HTTP client demand.
 
-### 12.1. Với directory lớn, cần chính sách phân trang thực
+### 12.1. Large Directories Need Real Pagination Policies
 
-Không được mặc định `Flux` bảo đảm truy vấn LDAP không tốn bộ nhớ. Cần:
+Never assume `Flux` automatically prevents LDAP queries from exhausting memory. You must:
 
-1. Thu hẹp search base và scope.
-2. Chỉ yêu cầu những attributes cần thiết.
-3. Đặt giới hạn số kết quả/thời gian.
-4. Xem LDAP server-side paged results control nếu phù hợp.
-5. Kiểm tra giới hạn của server, ACL và tính nhất quán khi phân trang.
-6. Giới hạn số page và total entries cho API.
-7. Thử nghiệm khi nhiều request thực thi song song.
+1. Narrow the search base and scope.
+2. Request only required attributes.
+3. Enforce size and time limits.
+4. Evaluate LDAP server-side paged results controls where appropriate.
+5. Verify server limits, ACLs, and consistency semantics during pagination.
+6. Cap page counts and total entries exposed by the API.
+7. Load-test concurrent paginated requests.
 
-Spring Data LDAP repository **không hỗ trợ phân trang/sắp xếp theo cách mặc định như các repository database quan hệ** vì đặc điểm LDAP protocol. Nếu cần LDAP paging control, hãy dùng API Spring LDAP/JNDI tương thích và kiểm thử trên server mục tiêu; không giả định một method repository nhận `Pageable` sẽ hoạt động như Spring Data JPA.
+Spring Data LDAP repositories **do not support pagination/sorting the same way relational database repositories do** due to LDAP protocol characteristics. If LDAP paging controls are required, use compatible Spring LDAP/JNDI APIs and test against your target server; never assume a repository method taking `Pageable` behaves like Spring Data JPA.
 
-### 12.2. Không giữ raw NamingEnumeration rồi emit trên event loop
+### 12.2. Never Hold a Raw NamingEnumeration and Emit on the Event Loop
 
-Một anti-pattern là lấy `NamingEnumeration<SearchResult>` rồi trả `Flux.generate(...)` để duyệt trên event loop. JNDI enumeration có thể thực hiện blocking I/O trong quá trình `hasMore()` hoặc `next()`. Nếu tự xây adapter streaming cấp thấp, phải:
+An anti-pattern is obtaining a `NamingEnumeration<SearchResult>` and wrapping it in `Flux.generate(...)` to iterate on the event loop. JNDI enumerations can perform blocking I/O during `hasMore()` or `next()`. If building a low-level streaming adapter:
 
-- Tổ chức toàn bộ phần duyệt enumeration trên scheduler blocking.
-- Đảm bảo đóng enumeration/context cả khi complete, error và cancellation.
-- Xem xét thread affinity, connection lifetime và load.
-- Không hứa server-side backpressure nếu LDAP provider không hỗ trợ.
+- Run the entire enumeration traversal on a blocking scheduler.
+- Ensure enumeration and context cleanup on completion, error, and cancellation.
+- Account for thread affinity, connection lifetimes, and load.
+- Never promise server-side backpressure if the LDAP provider does not support it.
 
-Với đa số API nghiệp vụ, một truy vấn có giới hạn số kết quả, mapping đầy đủ trên worker rồi trả response thường **dễ kiểm soát và an toàn hơn**.
+For most business APIs, a size-bounded query mapped completely on a worker before returning the response is **easier to control and safer**.
 
-## 13. Thao tác ghi LDAP trong ứng dụng WebFlux
+## 13. LDAP Write Operations in WebFlux Applications
 
-Ghi directory cũng là blocking. Ví dụ API cập nhật `mail` theo UID hợp lệ. Lõi đồng bộ:
+Directory writes are also blocking. Example API replacing `mail` for a valid UID. Synchronous core:
 
 ```java
 import javax.naming.Name;
@@ -779,7 +779,7 @@ public class BlockingPersonWriter {
 }
 ```
 
-Tầng reactive:
+Reactive layer:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -806,11 +806,11 @@ public class ReactivePersonWriter {
 }
 ```
 
-`Mono.fromRunnable` không phát value, chỉ phát complete hoặc error. Việc dùng `then()` minh họa rõ kiểu kết quả `Mono<Void>`. Phần nhập DN đã đi qua `LdapNameBuilder`, nhưng ứng dụng vẫn phải **xác thực người gọi và kiểm tra quyền được sửa đúng tài khoản**. Không cho phép client chọn arbitrary DN, nhánh OU hoặc thuộc tính LDAP.
+`Mono.fromRunnable` emits no items, only completion or error. Calling `then()` clearly communicates the `Mono<Void>` result type. DN construction goes through `LdapNameBuilder`, yet the application still must **authenticate the caller and verify permission to edit that account**. Never let clients choose arbitrary DNs, OU branches, or LDAP attributes.
 
-### 13.1. HTTP update không được quên xử lý error
+### 13.1. Do Not Forget Error Handling on HTTP Updates
 
-Ví dụ controller:
+Example controller:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -846,19 +846,19 @@ class PersonWriteController {
 }
 ```
 
-Response `204 No Content` chỉ được tạo **sau khi Mono hoàn tất thành công**. Nếu LDAP Modify ném lỗi, publisher không complete bình thường và lời gọi không nên báo `204`. Đây là ví dụ kỹ thuật, cần bổ sung validation chặt hơn, Spring Security authorization và mapping exception rõ ràng.
+`204 No Content` is produced **only after the Mono completes successfully**. If LDAP Modify throws an error, the publisher does not complete normally and the call must not return `204`. This is a technical example; add stricter validation, Spring Security authorization, and clear exception mapping.
 
-**Lưu ý rất quan trọng:** HTTP client ngắt kết nối hoặc Reactor timeout không đảm bảo lệnh Modify đã gửi được hủy ở server. Phải có chính sách idempotency và đọc lại trạng thái khi outcome không rõ.
+**Crucial note:** an HTTP client disconnecting or a Reactor timeout expiring does not guarantee an already-sent Modify command is aborted on the server. Implement idempotency policies and state verification when outcomes are uncertain.
 
-## 14. @Transactional với LDAP khi caller là reactive
+## 14. @Transactional with LDAP When the Caller Is Reactive
 
-Spring có nhiều loại transaction manager. Với Spring LDAP, `ContextSourceTransactionManager` cung cấp cơ chế **giao dịch bù trừ imperative**, sử dụng tài nguyên/`DirContext` gắn với thread, không phải `ReactiveTransactionManager` cho LDAP.
+Spring supports multiple transaction managers. For Spring LDAP, `ContextSourceTransactionManager` provides an **imperative compensating transaction mechanism** using thread-bound resources/`DirContext`, not a `ReactiveTransactionManager` for LDAP.
 
-Một cách gọi dễ sai:
+An easy-to-misuse pattern:
 
 ```java
-// DỄ HIỂU SAI: annotation bao quanh việc tạo Mono,
-// không nhất thiết bao quanh LDAP call deferred.
+// MISLEADING: annotation wraps Mono creation,
+// not necessarily the deferred LDAP call.
 @Transactional(transactionManager = "ldapTxManager")
 public Mono<Void> transferMember(...) {
     return Mono.fromRunnable(() -> ldapTemplate.modifyAttributes(...))
@@ -866,9 +866,9 @@ public Mono<Void> transferMember(...) {
 }
 ```
 
-Ở cấu hình imperative manager, transaction proxy thông thường can thiệp vào **lời gọi tạo publisher**, còn các operation bên trong `Mono` xảy ra **sau đó, ở subscription và có thể trên thread khác**. Vì vậy đừng suy ra các bước LDAP ở đây tự tham gia cùng compensating transaction.
+With an imperative manager, standard transaction proxies intercept **publisher creation**, while operations inside `Mono` execute **later upon subscription and potentially on another thread**. Do not assume the LDAP steps here participate in the same compensating transaction.
 
-### 14.1. Mẫu đúng: transaction nằm trong service imperative
+### 14.1. Correct Pattern: Keep the Transaction Inside the Imperative Service
 
 ```java
 import javax.naming.Name;
@@ -912,7 +912,7 @@ public class BlockingMembershipWorkflow {
 }
 ```
 
-Và ở reactive adapter (bean khác):
+And in the reactive adapter (a separate bean):
 
 ```java
 import javax.naming.Name;
@@ -934,29 +934,29 @@ public Mono<Void> moveMemberReactive(
 }
 ```
 
-Lúc này **toàn bộ lời gọi public imperative `moveMember(...)`** được thực hiện trên worker boundedElastic **sau khi có subscription**. Nếu bean `workflow` do Spring quản lý và được gọi qua transaction proxy, transaction boundary nằm quanh hai thao tác đồng bộ trên cùng luồng.
+Now the **entire public imperative call `moveMember(...)`** executes on a `boundedElastic` worker **after subscription**. When `workflow` is Spring-managed and invoked through its transaction proxy, the transaction boundary spans both synchronous operations on the same thread.
 
-Cơ chế này chỉ có hiệu lực nếu `ldapTxManager` và `TransactionAwareContextSourceProxy` được cấu hình đúng cho `LdapTemplate`/`ContextSource`. Đây vẫn là **compensation phía client**, **không bảo đảm transaction ACID nhiều entry**, isolation hoặc rollback khi LDAP server mất kết nối.
+This only takes effect if `ldapTxManager` and `TransactionAwareContextSourceProxy` are properly configured for `LdapTemplate`/`ContextSource`. It remains **client-side compensation** and **does not guarantee multi-entry ACID transactions**, isolation, or rollback if the LDAP server drops the connection.
 
-**Không chia nhỏ hai lệnh Modify thành hai `Mono` chạy `flatMap` song song** rồi mong transaction thread-bound tự lan sang cả hai worker.
+**Never split two Modify commands into parallel `Mono` calls inside `flatMap`** expecting a thread-bound transaction to propagate across both workers.
 
-## 15. Ngữ cảnh bảo mật và tracing khi chuyển thread
+## 15. Security and Tracing Context Across Thread Hops
 
-Trong WebFlux với Spring Security Reactive, ngữ cảnh xác thực thường được truyền qua **Reactor Context**, không phải bằng cách luôn đọc một `ThreadLocal` cố định trên mọi thread.
+In WebFlux with Spring Security Reactive, authentication context travels via **Reactor Context**, not by assuming a fixed `ThreadLocal` is readable across every thread.
 
-Một lỗi dễ gặp:
+A common mistake:
 
 ```java
-// KHÔNG NÊN dựa vào giả định ThreadLocal chứa caller trên worker.
+// DO NOT rely on assuming ThreadLocal holds the caller on the worker.
 return Mono.fromCallable(() -> {
     var auth = SecurityContextHolder.getContext().getAuthentication();
     return blockingDirectory.findByUid(uid);
 }).subscribeOn(Schedulers.boundedElastic());
 ```
 
-Tùy cơ chế context propagation của phiên bản/configuration, `SecurityContextHolder` có thể không có identity như bạn dự kiến. An toàn hơn là lấy/kiểm tra caller trong **reactive security layer**, rồi **truyền thông tin cần thiết một cách tường minh** cho service blocking.
+Depending on version and context-propagation settings, `SecurityContextHolder` may not contain the expected identity. Safer practice is extracting/validating the caller in the **reactive security layer** and **passing required info explicitly** to the blocking service.
 
-Ví dụ minh họa ý tưởng:
+Illustrative example:
 
 ```java
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -978,23 +978,23 @@ public Mono<PersonView> findAuthorized(String uid) {
 }
 ```
 
-`authorizedBlockingLookup(uid, principalName)` là method nghiệp vụ **tự triển khai**: nó kiểm tra quyền của principal và thực hiện lookup LDAP đồng bộ. Ví dụ không cấp quyền chỉ vì tên principal được truyền vào; application authorization và LDAP ACL vẫn phải được thực thi.
+`authorizedBlockingLookup(uid, principalName)` is a **custom business method**: it checks the principal's permissions and performs the synchronous LDAP lookup. Merely passing a principal name does not grant permissions; application authorization and LDAP ACLs still must be enforced.
 
-Đối với tracing/logging, Reactor Context hoặc integration OpenTelemetry/Micrometer phù hợp thường đáng tin hơn giả định mọi MDC `ThreadLocal` được chuyển nguyên vẹn qua scheduler. Có thể truyền `requestId` xuống service và dùng cơ chế context propagation được kiểm thử.
+For tracing/logging, Reactor Context or proper OpenTelemetry/Micrometer integration is generally more reliable than assuming MDC `ThreadLocal` propagates intact across schedulers. Pass `requestId` down to the service and use tested context-propagation mechanisms.
 
-### 15.1. Đừng nhầm danh tính caller với LDAP bind identity
+### 15.1. Do Not Confuse Caller Identity with LDAP Bind Identity
 
-Ứng dụng có thể:
+An application can:
 
-- Xác thực người gọi HTTP bằng OAuth2/JWT/session.
-- Dùng **service account LDAP** để tìm entry.
-- Kiểm tra quyền của người gọi trước khi tra cứu hoặc thay đổi thuộc tính.
+- Authenticate HTTP callers via OAuth2/JWT/session.
+- Use an **LDAP service account** to look up entries.
+- Authorize the caller before querying or modifying attributes.
 
-LDAP bind account **không tự thay thế** quyền của caller HTTP. Không chuyển user-supplied principal/credential vào `LdapContextSource` một cách tùy tiện. Nếu ứng dụng cần xác thực user bằng LDAP, hãy thiết kế luồng bind riêng, TLS, rate limit và chính sách xử lý credential, không xem search thành công là xác thực thành công.
+An LDAP bind account **does not substitute** for HTTP caller authorization. Never pass user-supplied principals/credentials arbitrarily into `LdapContextSource`. If the application must authenticate users against LDAP, design a dedicated bind workflow with TLS, rate limiting, and credential handling rules rather than equating a successful search with authentication.
 
-## 16. Cancellation: client đóng kết nối thì LDAP có dừng không?
+## 16. Cancellation: If the Client Disconnects, Does LDAP Stop?
 
-Giả sử WebFlux đang chờ một search kéo dài:
+Suppose WebFlux is waiting on a slow search:
 
 ```mermaid
 sequenceDiagram
@@ -1005,85 +1005,85 @@ sequenceDiagram
     C->>W: GET /api/people/lan
     W->>B: subscribeOn Callable
     B->>L: LDAP Search
-    C--xW: Hủy request / mất kết nối
+    C--xW: Cancel request / connection lost
     W->>B: cancel subscription
-    Note over B,L: I/O có thể vẫn tiếp tục chờ response
-    L-->>B: Trả kết quả hoặc timeout phía provider
+    Note over B,L: I/O may still continue waiting for response
+    L-->>B: Returns result or provider-side timeout
 ```
 
-Cancellation của Reactive Streams là một **tín hiệu hủy subscription**. Nó không bảo đảm đã gửi LDAP Abandon hoặc đóng socket theo một cách khiến server ngừng công việc lập tức. Provider và tác vụ đang block có thể xử lý interrupt theo cách khác nhau.
+Reactive Streams cancellation is a **subscription cancellation signal**. It does not guarantee an LDAP Abandon request is sent or the socket closes immediately to halt server work. Providers and blocking calls handle interrupts differently.
 
-Với thao tác đọc, hệ quả chủ yếu là lãng phí worker/connection và tải server nếu HTTP client đã bỏ đi. Với thao tác ghi, rủi ro lớn hơn:
+For reads, the main consequence is wasted worker/connection capacity and server load after the HTTP client leaves. For writes, the risk is higher:
 
-- Request `modifyAttributes` có thể đã được server áp dụng.
-- HTTP client có thể retry vì không thấy response.
-- Nếu không có idempotency/đối soát, client có thể thực hiện thay đổi hai lần hoặc nhận lỗi giá trị trùng.
-- Không kết luận “request bị cancel = LDAP không thay đổi dữ liệu”.
+- The `modifyAttributes` request may already have been applied by the server.
+- The HTTP client may retry after seeing no response.
+- Without idempotency/reconciliation, the client may apply the change twice or hit duplicate-value errors.
+- Never conclude "canceled request = LDAP data unchanged."
 
-Thiết kế cần kết hợp **JNDI read timeout**, giới hạn scheduler/concurrency, giao thức idempotency ở API và khả năng kiểm tra trạng thái sau lỗi. Chỉ dựa vào `Mono.timeout` là chưa đủ.
+Design must combine **JNDI read timeouts**, scheduler/concurrency limits, API idempotency protocols, and post-error state verification. Relying on `Mono.timeout` alone is insufficient.
 
-## 17. Backpressure không thể tạo ra non-blocking LDAP network I/O
+## 17. Backpressure Cannot Create Non-Blocking LDAP Network I/O
 
-Reactive Streams có cơ chế yêu cầu số phần tử theo `request(n)`. Nó hữu ích khi nguồn publisher cũng hỗ trợ phát dần dữ liệu. Nhưng khi nguồn là:
+Reactive Streams supports requesting elements via `request(n)`. That helps when the source publisher itself streams data incrementally. However, when the source is:
 
 ```java
 List<PersonView> results = ldapTemplate.search(...);
 ```
 
-thì server đã trả dữ liệu theo cơ chế LDAP/JNDI và `List` đã được xây trước khi:
+the server has already delivered data via LDAP/JNDI and the `List` is already built before:
 
 ```java
 Flux.fromIterable(results)
 ```
 
-phát từng phần tử downstream.
+emits elements downstream one by one.
 
-Điều này dẫn tới ba cấp độ kiểm soát cần phân biệt:
+This highlights three distinct control levels:
 
-1. **Backpressure downstream:** giới hạn tốc độ xử lý từng `PersonView` đã có trong Java.
-2. **Concurrency control:** giới hạn số blocking LDAP operation được chạy đồng thời.
-3. **Server-side result limiting/paging:** giới hạn lượng dữ liệu mà LDAP server trả cho từng operation.
+1. **Downstream backpressure:** paces processing of `PersonView` items already in Java memory.
+2. **Concurrency control:** limits how many blocking LDAP operations run simultaneously.
+3. **Server-side result limiting/paging:** limits how much data the LDAP server returns per operation.
 
-Muốn bảo vệ directory lớn, phải dùng cả **base/scope/filter hợp lý** và các giới hạn LDAP, không chỉ chuyển `List` thành `Flux`. Nếu client cần phân trang, thiết kế contract API rõ về page token/size và kiểm chứng LDAP server support.
+To protect large directories, combine **sensible base/scope/filters** with LDAP limits, not merely wrapping a `List` in `Flux`. If clients need pagination, design explicit API page token/size contracts and verify LDAP server support.
 
-## 18. Định cấu hình kết nối LDAP an toàn trong ứng dụng WebFlux
+## 18. Configuring Secure LDAP Connections in WebFlux Apps
 
-Dù phần HTTP là reactive, bảo mật của LDAP vẫn theo các quy tắc thông thường:
+Even though the HTTP layer is reactive, LDAP security still follows standard rules:
 
-- **Dùng LDAPS hoặc StartTLS**, xác minh certificate chain và hostname; tránh simple bind qua kết nối không bảo vệ.
-- Giữ bind password trong secret manager/biến môi trường, không ghi vào log.
-- Cấp service account quyền đọc/ghi tối thiểu theo DN/attribute.
-- Kiểm tra schema `objectClass` và base DN trước khi truy vấn.
-- Dùng `LdapQueryBuilder` hoặc parameter binding, tránh raw filter injection.
-- Giới hạn kích thước đầu vào, số kết quả, độ sâu tìm kiếm và tốc độ API.
-- Không cache hoặc chia sẻ một raw `DirContext` không có thread-safety guarantee giữa các HTTP request.
-- Nếu dùng pooling, kiểm tra tương thích với TLS/StartTLS và cơ chế bind identity.
+- **Use LDAPS or StartTLS**, verifying certificate chains and hostnames; avoid simple bind over unprotected connections.
+- Store bind passwords in a secret manager or protected environment variables; never log them.
+- Grant service accounts least-privilege read/write rights scoped by DN/attribute.
+- Verify `objectClass` schemas and base DNs before querying.
+- Use `LdapQueryBuilder` or parameter binding; avoid raw filter injection.
+- Cap input sizes, result counts, search depth, and API request rates.
+- Never cache or share a raw `DirContext` without thread-safety guarantees across HTTP requests.
+- If using connection pooling, check compatibility with TLS/StartTLS and bind identities.
 
-Mã WebFlux có thể có `Mono`/`Flux` ở mọi controller, nhưng **connection pool LDAP vẫn có giới hạn**. Cấu hình scheduler nên phối hợp với số context/connection có thể tạo và khả năng directory.
+WebFlux code may return `Mono`/`Flux` from every controller, yet the **LDAP connection pool remains bounded**. Size the scheduler alongside available connections/contexts and directory capacity.
 
-### 18.1. Vấn đề multi-tenant và base DN
+### 18.1. Multi-Tenant Concerns and Base DNs
 
-Nếu ứng dụng phân vùng nhân viên theo OU:
+If the application partitions employees by OU:
 
 ```text
 ou=tenant-a,dc=example,dc=org
 ou=tenant-b,dc=example,dc=org
 ```
 
-thì đừng chấp nhận client tùy ý truyền LDAP base hay raw filter để tìm sang tenant khác. Dù input được escape đúng, ứng dụng vẫn cần kiểm soát **tenant isolation** và ACL. Nên xác định OU/base từ danh tính đã được xác thực và allowlist của server, không từ chuỗi DN tùy ý.
+never let clients freely supply an LDAP base or raw filter to search across tenants. Even if inputs are properly escaped, the application must enforce **tenant isolation** and ACLs. Resolve the OU/base from the authenticated identity and a server-side allowlist, never from arbitrary DN strings.
 
-## 19. Kiểm thử unit của Reactive adapter bằng StepVerifier
+## 19. Unit Testing the Reactive Adapter with StepVerifier
 
-Unit test cho bridge cần kiểm tra:
+Unit tests for the bridge should verify:
 
-- Blocking service **chưa chạy** trước subscription.
-- Khi subscription xảy ra, lời gọi chạy đúng **một lần**.
-- Service trả `null` → publisher hoàn tất empty.
-- Service ném exception → publisher phát error; không trả `Mono.empty()` giả.
-- Thực thi không xảy ra trên event-loop thread trong cấu hình thực tế.
-- Retry/cancellation có điều kiện như thiết kế, không chạy lặp không chủ ý.
+- The blocking service **has not run** before subscription.
+- Upon subscription, the call executes **exactly once**.
+- Service returns `null` → publisher completes empty.
+- Service throws an exception → publisher emits an error; never returns a fake `Mono.empty()`.
+- Execution does not occur on the event-loop thread in real configurations.
+- Conditional retry/cancellation behaves as designed without unintended repeats.
 
-Ví dụ JUnit 5, Mockito và `reactor-test`:
+Example using JUnit 5, Mockito, and `reactor-test`:
 
 ```java
 import static org.mockito.Mockito.*;
@@ -1152,38 +1152,38 @@ class ReactiveDirectoryGatewayTest {
 }
 ```
 
-Nếu muốn chứng minh source được chạy trên scheduler riêng, hãy inject một scheduler có tên xác định ở adapter và **quan sát thread thực thi trong fake blocking service**. Đừng khẳng định chỉ một test StepVerifier ở trên đã chứng minh thread offload; nó chủ yếu kiểm tra lazy execution, tín hiệu và error propagation.
+If you want to prove the source runs on a dedicated scheduler, inject a named scheduler into the adapter and **observe the executing thread inside the fake blocking service**. Do not claim the `StepVerifier` test above alone proves thread offloading; it primarily verifies lazy execution, signals, and error propagation.
 
-### 19.1. Kiểm thử timeout/cancellation
+### 19.1. Testing Timeouts and Cancellation
 
-Dùng fake LDAP service có khả năng chặn có kiểm soát (`CountDownLatch`/test stub) rồi verify `Mono.timeout` phát lỗi đúng. Nhưng **không viết test giả định cancellation chắc chắn chấm dứt blocking call**.
+Use a fake LDAP service capable of controlled blocking (`CountDownLatch`/test stub) and verify `Mono.timeout` emits the expected error. However, **never write a test assuming cancellation reliably terminates the blocking call**.
 
-Một test tốt phân biệt:
+A thorough test distinguishes:
 
-- HTTP publisher đã bị timeout.
-- Worker thật đã kết thúc hay vẫn đang block.
-- Số tác vụ bị tồn đọng khi request bị hủy liên tục.
-- Các limit của scheduler và JNDI read timeout có giúp giải phóng tài nguyên.
+- Whether the HTTP publisher timed out.
+- Whether the actual worker finished or remains blocked.
+- How many tasks queue up when requests cancel continuously.
+- Whether scheduler limits and JNDI read timeouts reclaim resources.
 
-Trong integration test thật, việc mô phỏng mất mạng hoặc read timeout phải diễn ra trên LDAP server riêng, không làm gián đoạn production.
+In real integration tests, simulate network drops or read timeouts only against a dedicated test LDAP server, never disrupting production.
 
-## 20. Integration test từ WebFlux tới LDAP thật
+## 20. Integration Testing from WebFlux to Real LDAP
 
-### 20.1. Thành phần môi trường test
+### 20.1. Test Environment Components
 
-Một bài kiểm thử end-to-end nên khởi chạy:
+An end-to-end test should launch:
 
-1. Spring Boot ứng dụng WebFlux (Netty hoặc server được chọn).
-2. Spring Data LDAP/LdapTemplate được cấu hình với test directory.
-3. LDAP server nhúng hoặc Testcontainers có fixture ở mục 5.
-4. Bind account test với quyền search phù hợp.
-5. `WebTestClient` để gửi HTTP request và kiểm tra status/payload.
-6. Kiểm soát network, schema, DN, SSL/TLS và cleanup, tránh dùng production directory.
+1. The Spring Boot WebFlux application (Netty or chosen server).
+2. Spring Data LDAP / `LdapTemplate` configured against a test directory.
+3. An embedded LDAP server or Testcontainers instance seeded with the fixture from Section 5.
+4. A test bind account with appropriate search permissions.
+5. `WebTestClient` to issue HTTP requests and assert statuses/payloads.
+6. Network, schema, DN, SSL/TLS, and cleanup controls, avoiding production directories.
 
-Dependency Maven mẫu:
+Sample Maven dependencies:
 
 ```xml
-<!-- Ví dụ dành cho Spring Boot 4.x. -->
+<!-- Example for Spring Boot 4.x. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-webflux</artifactId>
@@ -1204,11 +1204,11 @@ Dependency Maven mẫu:
 </dependency>
 ```
 
-Trên **Spring Boot 4.x**, starter `spring-boot-starter-webflux-test` cung cấp các phần hỗ trợ kiểm thử WebFlux, WebTestClient và những test dependencies liên quan. Trên **Spring Boot 3.x**, dùng `spring-boot-starter-test` và `reactor-test` với `spring-boot-starter-webflux`; không chép nguyên starter kiểm thử 4.x vào dự án 3.x. Kiểm tra BOM/versions do Spring Boot quản lý thay vì tự gán các phiên bản không tương thích. Nếu dự án thêm cả `spring-boot-starter-web` và `spring-boot-starter-webflux`, cần kiểm tra **web application type** vì Spring Boot có quy tắc lựa chọn framework; không mặc định chắc chắn đang chạy WebFlux chỉ vì đã thêm dependency.
+On **Spring Boot 4.x**, `spring-boot-starter-webflux-test` supplies WebFlux testing support, `WebTestClient`, and related test dependencies. On **Spring Boot 3.x**, use `spring-boot-starter-test` and `reactor-test` alongside `spring-boot-starter-webflux`; do not copy the 4.x test starter into a 3.x project. Check Spring Boot BOM/managed versions instead of pinning incompatible versions. If a project includes both `spring-boot-starter-web` and `spring-boot-starter-webflux`, check the **web application type** because Spring Boot follows specific framework selection rules; never assume WebFlux is active merely because the dependency is present.
 
-### 20.2. Integration test HTTP status và nội dung
+### 20.2. Integration Testing HTTP Status and Body
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
@@ -1250,153 +1250,153 @@ class DirectoryWebFluxIT {
 }
 ```
 
-Import `AutoConfigureWebTestClient` phía trên dành cho **Spring Boot 4.x**. Nếu dùng **Spring Boot 3.x**, thay bằng `org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient`. Profile `ldap-test` phải thực sự trỏ tới directory fixture và không dùng account production. Khi test authorization, gửi token/credential phù hợp; ví dụ trên giả định endpoint được cho phép trong môi trường test.
+The `AutoConfigureWebTestClient` import above is for **Spring Boot 4.x**. On **Spring Boot 3.x**, replace it with `org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient`. The `ldap-test` profile must point to the test directory fixture and never use production accounts. When testing authorization, send appropriate tokens/credentials; the example above assumes the endpoint is permitted in the test environment.
 
-### 20.3. Ma trận test bảo vệ event loop và directory
+### 20.3. Test Matrix Protecting the Event Loop and Directory
 
-| Test | Cách thử | Điều cần xác nhận |
+| Test | Approach | What to Verify |
 |---|---|---|
-| Search thành công | GET Lan | 200, đúng dữ liệu từ LDAP |
-| Không tìm thấy | GET UID chưa có | 404, không coi đó là lỗi socket |
-| LDAP server dừng | Ngắt test directory | 503/502 theo error policy, không biến 404 |
-| Bind account sai | Thay credential test | Không trả dữ liệu giả, không lộ secret |
-| Độ trễ LDAP lớn | Test server cố ý trả chậm | Event loop vẫn phản hồi các endpoint không dùng LDAP |
-| Timeout provider | Test JNDI read timeout | Worker được giải phóng khi provider trả timeout |
-| Timeout Reactor | Timeout ngắn hơn operation | HTTP kết thúc theo policy, không khẳng định LDAP call bị hủy |
-| Burst nhiều HTTP requests | Load test có kiểm soát | Scheduler/LDAP pool không tăng không giới hạn |
-| Request bị client cancel | Hủy subscription | Không tạo response giả; đối soát khi operation ghi |
-| Modify attribute | PUT email test entry | 204 chỉ khi ghi thành công, kiểm tra LDAP sau đó |
-| LDAP schema/ACL lỗi | Dùng account không đủ quyền | Error được phân loại đúng, không trả success |
-| Filter với ký tự đặc biệt | UID chứa `*`, `(`, `)` | Không mở rộng filter hoặc LDAP injection |
-| Transaction service | Lỗi sau lệnh Modify đầu | Cấu hình compensation đúng và giới hạn được ghi nhận |
+| Search succeeds | GET Lan | 200, expected data from LDAP |
+| Not found | GET absent UID | 404, not treated as a socket error |
+| LDAP server stopped | Stop test directory | 503/502 per error policy, never 404 |
+| Wrong bind account | Change test credentials | No fake data returned, no secrets leaked |
+| High LDAP latency | Make test server respond slowly | Event loop keeps serving non-LDAP endpoints |
+| Provider timeout | Test JNDI read timeout | Worker is freed when provider times out |
+| Reactor timeout | Timeout shorter than operation | HTTP ends per policy; do not claim LDAP call aborted |
+| Burst of HTTP requests | Controlled load test | Scheduler/LDAP pool does not grow unbounded |
+| Client cancels request | Cancel subscription | No fake response; reconcile for writes |
+| Modify attribute | PUT email on test entry | 204 only after write succeeds; verify in LDAP afterward |
+| LDAP schema/ACL error | Use under-privileged account | Error classified properly, never returns success |
+| Filter with special chars | UID containing `*`, `(`, `)` | No filter expansion or LDAP injection |
+| Transactional service | Failure after first Modify | Compensation works as configured and limits are noted |
 
-`BlockHound` có thể giúp **phát hiện blocking operations trên thread không cho phép** trong môi trường kiểm thử phù hợp. Nó không thay thế integration test vì còn phụ thuộc instrumentation, JDK, thư viện và phiên bản Reactor.
+`BlockHound` can help **detect blocking operations on disallowed threads** in suitable test setups. It does not replace integration tests because coverage depends on instrumentation, JDK, libraries, and Reactor versions.
 
-## 21. Chẩn đoán sự cố production
+## 21. Production Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| WebFlux chậm toàn hệ thống khi LDAP chậm | Gọi `LdapTemplate` trực tiếp trên event loop | Profiling thread/stack; đưa source blocking vào `fromCallable + subscribeOn` |
-| Controller trả `Mono` nhưng vẫn block | LDAP call xảy ra trước `Mono.just` | Kiểm tra thời điểm thực thi và thread của source |
-| `IllegalStateException: block() ... not supported` | Gọi `block()` trong event-loop/non-blocking thread | Trả publisher và compose operator |
-| Nhiều worker boundedElastic đang chờ | LDAP read timeout quá dài, directory chậm, request tăng | Đo queue/worker, đặt JNDI timeout và concurrency limit |
-| Reactor timeout nhưng LDAP server còn làm việc | Cancellation không dừng JNDI I/O | Kết hợp timeout provider, kiểm tra kết quả muộn |
-| GET trả 404 khi directory chết | `onErrorResume -> Mono.empty()` | Không nuốt exception; phân loại 503/502 |
-| GET trả thiếu data | Base DN/ACL/attribute projection/scope sai | Kiểm tra bind identity, DN, filter và attributes |
-| PUT trả 204 dù LDAP ghi lỗi | Có `subscribe()` thủ công hoặc nuốt `onError` | Return publisher của write, kiểm tra result sau completion |
-| LDAP group member bị trùng khi retry | Modify đã được xử lý trước khi mất response | Thiết kế idempotent và reconciliation |
-| Thông tin user HTTP mất sau switch thread | Dựa vào `ThreadLocal` thay vì Reactor Context | Truyền identity/authorization context tường minh |
-| `@Transactional` không bù trừ | Operation deferred ngoài transaction imperative | Đặt transaction trên blocking service method chạy trong Callable |
-| `Flux` tiêu tốn quá nhiều RAM | Search đã trả toàn bộ List trước khi emit | Server-side limit/paging, tránh giả streaming |
-| Đọc sau ghi vẫn ra dữ liệu cũ | LDAP replica/cache có độ trễ | Kiểm tra endpoint/topology, consistency requirement |
+| Entire WebFlux app slows when LDAP is slow | Calling `LdapTemplate` directly on event loop | Profile threads/stacks; wrap blocking source in `fromCallable + subscribeOn` |
+| Controller returns `Mono` but still blocks | LDAP call occurs before `Mono.just` | Check execution timing and source thread |
+| `IllegalStateException: block() ... not supported` | Calling `block()` on an event-loop/non-blocking thread | Return publisher and compose operators |
+| Many `boundedElastic` workers waiting | LDAP read timeout too long, slow directory, traffic spike | Measure queues/workers; tune JNDI timeouts and concurrency limits |
+| Reactor times out yet LDAP server keeps working | Cancellation does not stop JNDI I/O | Combine provider timeouts and monitor late completions |
+| GET returns 404 when directory is down | `onErrorResume -> Mono.empty()` | Never swallow exceptions; classify 503/502 |
+| GET returns incomplete data | Wrong base DN/ACL/attribute projection/scope | Check bind identity, DN, filter, and attributes |
+| PUT returns 204 despite LDAP write error | Manual `subscribe()` or swallowed `onError` | Return the write publisher and check result on completion |
+| Duplicate LDAP group member on retry | Modify already applied before response dropped | Design idempotency and reconciliation |
+| HTTP user info lost after thread switch | Relying on `ThreadLocal` instead of Reactor Context | Pass identity/authorization context explicitly |
+| `@Transactional` does not compensate | Deferred operation outside imperative transaction | Put transaction on the blocking service method invoked inside Callable |
+| `Flux` consumes too much RAM | Search already loaded entire List before emitting | Server-side limits/paging; avoid fake streaming |
+| Read-after-write returns stale data | LDAP replica/cache lag | Check topology/endpoints and consistency requirements |
 
-### 21.1. Log và metrics có giá trị
+### 21.1. Valuable Logs and Metrics
 
-Ưu tiên ghi:
+Prioritize recording:
 
 - Operation type: `ldap.search`, `ldap.lookup`, `ldap.modify`.
-- Search base/attribute được phép log, không ghi raw credentials hoặc PII quá mức.
-- Thời gian gọi LDAP, thời gian chờ scheduler, số entry trả về.
-- Exception class, LDAP result code và sanitized cause.
-- Correlation ID cho HTTP request xuyên WebFlux → adapter → LDAP service.
-- Timeouts, cancellations và số worker bận.
-- Phân biệt `outcome=UNKNOWN` với `FAILED`/`SUCCESS` khi thao tác ghi mất response.
+- Loggable search base/attributes, never raw credentials or excessive PII.
+- LDAP call duration, scheduler wait duration, returned entry count.
+- Exception class, LDAP result code, and sanitized cause.
+- Correlation ID for the HTTP request spanning WebFlux → adapter → LDAP service.
+- Timeouts, cancellations, and active worker counts.
+- Distinguish `outcome=UNKNOWN` from `FAILED`/`SUCCESS` when a write loses its response.
 
-Tránh log password bind, token người dùng, private certificate hoặc dump toàn bộ LDAP entry. Một operation bị cancel có thể không có response HTTP, nhưng nên vẫn có telemetry cần thiết để đối soát.
+Avoid logging bind passwords, user tokens, private certificates, or dumping full LDAP entries. A canceled operation may lack an HTTP response, yet should still emit telemetry needed for reconciliation.
 
-## 22. Khi nào nên cân nhắc Spring MVC thay WebFlux?
+## 22. When Should You Consider Spring MVC Instead of WebFlux?
 
-WebFlux có lợi khi phần lớn I/O của ứng dụng thật sự là non-blocking và có nhu cầu compose các reactive data sources. Nhưng nếu request chính chỉ:
+WebFlux shines when most application I/O is genuinely non-blocking and you need to compose reactive data sources. However, if primary requests only do:
 
 ```text
 HTTP request
   -> LdapRepository.findById(...)
-  -> trả JSON
+  -> return JSON
 ```
 
-thì phần lớn thời gian vẫn bị blocking bởi LDAP. **Spring MVC** với worker threads phù hợp, hoặc mô hình servlet/virtual threads tùy phiên bản runtime, có thể đơn giản hơn trong ứng dụng thiên về blocking.
+then most of the request time is still blocked on LDAP. **Spring MVC** with appropriate worker threads, or servlet/virtual threads depending on runtime version, can be simpler for blocking-heavy applications.
 
-| Tình huống | Cân nhắc |
+| Scenario | Consideration |
 |---|---|
-| Ứng dụng chủ yếu gọi LDAP đồng bộ | Spring MVC hoặc WebFlux với bridge rõ ràng; so sánh vận hành |
-| Ứng dụng phối hợp nhiều reactive HTTP/event streams, đôi khi tra cứu LDAP | WebFlux + boundedElastic cho phần LDAP |
-| Cần truy vấn LDAP rất lớn với streaming thực sự | Tìm hiểu server-side paging và khả năng driver; `Flux` tự nó không đủ |
-| Cần transaction đa hệ thống và cập nhật nhóm liên tục | Thiết kế workflow, compensation và scheduler riêng nếu dùng WebFlux |
-| Load rất cao nhưng LDAP chỉ có ít connection | Bulkhead, caching đúng chính sách, backpressure ở HTTP và giới hạn server |
-| Có thể chuyển sang một nguồn dữ liệu reactive-native | Đánh giá thay đổi kiến trúc với yêu cầu consistency/identity rõ ràng |
+| Application mostly makes synchronous LDAP calls | Spring MVC, or WebFlux with a clear bridge; compare operational complexity |
+| Application orchestrates many reactive HTTP/event streams with occasional LDAP lookups | WebFlux + `boundedElastic` for the LDAP portion |
+| Very large LDAP queries requiring true streaming | Evaluate server-side paging and driver capabilities; `Flux` alone is insufficient |
+| Multi-system transactions and frequent group updates | Design explicit workflows, compensation, and dedicated scheduler if using WebFlux |
+| Very high load against few LDAP connections | Bulkheads, policy-compliant caching, HTTP backpressure, and server limits |
+| Option to adopt a reactive-native data source | Evaluate architectural trade-offs against consistency/identity requirements |
 
-**Mục tiêu không phải “mọi thứ phải reactive”.** Mục tiêu là không chặn event loop và không hứa những bảo đảm non-blocking/backpressure mà LDAP client hiện tại không có.
+**The goal is not "everything must be reactive."** The goal is never blocking the event loop and never promising non-blocking/backpressure guarantees that the current LDAP client cannot provide.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1 — Phân tích code block event loop
+### Exercise 1 — Analyzing Event-Loop-Blocking Code
 
-Giải thích vì sao:
+Explain why:
 
 ```java
 PersonEntry person = repository.findById(dn).orElse(null);
 return Mono.justOrEmpty(person);
 ```
 
-vẫn block WebFlux. Viết lại bằng `Mono.fromCallable` và `subscribeOn(Schedulers.boundedElastic())`. Nêu thời điểm LDAP call thực sự chạy.
+still blocks WebFlux. Rewrite it using `Mono.fromCallable` and `subscribeOn(Schedulers.boundedElastic())`. State when the LDAP call actually executes.
 
-### Bài 2 — 404 khác 503
+### Exercise 2 — 404 vs. 503
 
-Một service trả `null` khi UID không tồn tại và ném `CommunicationException` khi LDAP server mất kết nối. Thiết kế controller để trả `404` cho trường hợp đầu, `503` cho trường hợp sau. Vì sao `onErrorResume(ex -> Mono.empty())` là sai?
+A service returns `null` when a UID does not exist and throws `CommunicationException` when the LDAP server disconnects. Design a controller returning `404` for the first case and `503` for the second. Why is `onErrorResume(ex -> Mono.empty())` wrong?
 
-### Bài 3 — Kiểm tra timeout theo lớp
+### Exercise 3 — Layered Timeout Design
 
-API có timeout `5s`, JNDI read timeout `30s` và LDAP server bị treo. Điều gì có thể xảy ra sau `5s`? Worker có chắc dừng không? Hãy thiết kế lại timeout của connect, read và Reactor theo ngân sách thời gian có kiểm soát.
+An API has a `5s` timeout, JNDI read timeout is `30s`, and the LDAP server hangs. What happens after `5s`? Is the worker guaranteed to stop? Redesign connect, read, and Reactor timeouts under a controlled time budget.
 
-### Bài 4 — Chọn cách trả danh sách
+### Exercise 4 — Choosing How to Return Lists
 
-LDAP search trả một `List<PersonView>` gồm 50.000 entry. Bạn chuyển bằng `Flux.fromIterable`. Tại sao điều này không giúp giảm lượng dữ liệu JNDI đã tải? Nêu biện pháp dùng filter/base, server-side limit và paging.
+An LDAP search returns a `List<PersonView>` of 50,000 entries. You wrap it with `Flux.fromIterable`. Why does this fail to reduce the data JNDI already loaded? Propose mitigations using filters/base, server-side limits, and paging.
 
-### Bài 5 — Hành vi ghi khi request bị cancel
+### Exercise 5 — Write Behavior When Requests Cancel
 
-HTTP client gửi lệnh thêm `member` vào LDAP group rồi ngắt kết nối. Ứng dụng nhận cancellation. Có chắc Modify chưa thành công không? Thiết kế cơ chế idempotent/reconciliation cho API bảo đảm membership theo trạng thái mục tiêu.
+An HTTP client sends a command to add a `member` to an LDAP group and immediately disconnects. The app receives cancellation. Is it certain the Modify did not succeed? Design an idempotent/reconciliation mechanism ensuring target membership state.
 
-### Bài 6 — @Transactional qua reactive boundary
+### Exercise 6 — @Transactional Across the Reactive Boundary
 
-Một WebFlux handler gọi `Mono.fromRunnable(() -> ldapTemplate.modifyAttributes(...))` và gắn `@Transactional` lên method trả `Mono<Void>`. Vì sao cách này không chắc transaction imperative bao quanh LDAP call? Chuyển annotation sang public blocking service method được gọi qua proxy **bên trong Runnable trên worker**.
+A WebFlux handler calls `Mono.fromRunnable(() -> ldapTemplate.modifyAttributes(...))` and puts `@Transactional` on the method returning `Mono<Void>`. Why is the imperative transaction not guaranteed to wrap the LDAP call? Move the annotation to a public blocking service method invoked via proxy **inside the Runnable on the worker**.
 
-### Bài 7 — Security context và DN
+### Exercise 7 — Security Context and DNs
 
-Trong pipeline có Reactor SecurityContext, adapter dùng `SecurityContextHolder` trên boundedElastic để lấy principal. Hãy nêu rủi ro và viết lại để lấy principal trước, xác thực quyền, truyền identity/tenant vào service. Dùng `LdapNameBuilder` cho DN và query builder cho filter.
+In a pipeline with Reactor `SecurityContext`, an adapter uses `SecurityContextHolder` on `boundedElastic` to fetch the principal. Identify the risk and rewrite it to extract the principal beforehand, check authorization, and pass identity/tenant into the service. Use `LdapNameBuilder` for DNs and query builders for filters.
 
-### Bài 8 — Thiết kế load test
+### Exercise 8 — Designing a Load Test
 
-Chạy nhiều request WebFlux với directory chậm. Theo dõi event-loop responsiveness, boundedElastic queue, LDAP read timeout, số connection và p95 HTTP. Điều chỉnh concurrency cho đến khi tìm được giới hạn phù hợp, không chỉ tăng thread count.
+Run high-concurrency WebFlux requests against a slow directory. Monitor event-loop responsiveness, `boundedElastic` queue depth, LDAP read timeouts, connection count, and HTTP p95 latency. Tune concurrency limits rather than blindly increasing thread counts.
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-| Câu hỏi | Mục tiêu |
+| Question | Target |
 |---|---|
-| LDAP client hiện dùng là blocking? | `LdapTemplate`/Spring Data LDAP repository được coi là synchronous |
-| Blocking call có nằm trong Callable/Runnable? | Không được thực thi trước khi tạo publisher |
-| Có `subscribeOn(boundedElastic)` hoặc scheduler riêng phù hợp? | Không block event-loop |
-| Có tránh `block()`/`subscribe()` thủ công trong handler? | Không phá lifecycle HTTP |
-| GET null khác error không? | 404 khác 503/502 |
-| JNDI connect/read timeout đã cấu hình? | Không để worker chờ vô thời hạn |
-| Reactor timeout có chính sách không? | Không hiểu cancellation là hủy LDAP I/O chắc chắn |
-| Concurrency/scheduler/LDAP pool có giới hạn? | Không làm directory hoặc JVM quá tải |
-| Flux có đang bọc toàn bộ List? | Không tuyên bố có server-side backpressure |
-| Ghi LDAP có kiểm soát retry/idempotency? | Không ghi trùng khi outcome chưa rõ |
-| LDAP transaction có ở blocking service boundary? | Không nhầm `@Transactional` reactive/imperative |
-| Principal/tenant có được truyền tường minh? | Không dựa vào ThreadLocal sai bối cảnh |
-| Có dùng LDAPS/StartTLS và ACL? | Bảo vệ credential, DN và dữ liệu |
-| Có integration test với directory thực? | Kiểm chứng mapping, schema, filter, timeout và lỗi |
-| Có quan sát scheduler và LDAP latency? | Phát hiện saturation trước khi làm nghẽn ứng dụng |
+| Is the current LDAP client blocking? | `LdapTemplate` / Spring Data LDAP repositories are treated as synchronous |
+| Is the blocking call inside Callable/Runnable? | Never executed before publisher creation |
+| Is `subscribeOn(boundedElastic)` or a dedicated scheduler applied? | Never blocks the event loop |
+| Are `block()` / manual `subscribe()` avoided in handlers? | Preserves HTTP lifecycle |
+| Is GET `null` distinguished from errors? | 404 separated from 503/502 |
+| Are JNDI connect/read timeouts configured? | Prevents workers from hanging indefinitely |
+| Does Reactor timeout have a clear policy? | Cancellation is not mistaken for guaranteed LDAP I/O abort |
+| Are concurrency, schedulers, and LDAP pools bounded? | Prevents overloading the directory or JVM |
+| Is `Flux` wrapping a full in-memory List? | Do not claim server-side backpressure |
+| Are LDAP writes guarded by retry/idempotency rules? | Avoids duplicate writes when outcomes are uncertain |
+| Are LDAP transactions placed at the blocking service boundary? | Avoids mixing up reactive and imperative `@Transactional` |
+| Are principal/tenant passed explicitly? | Does not rely on ThreadLocal across threads |
+| Are LDAPS/StartTLS and ACLs enforced? | Protects credentials, DNs, and data |
+| Are there integration tests against a real directory? | Verifies mapping, schema, filters, timeouts, and errors |
+| Are scheduler and LDAP latencies observed? | Detects saturation before application meltdown |
 
-## 25. Kết luận và tài liệu tham khảo
+## 25. Conclusion and References
 
-**Spring Data LDAP và `LdapTemplate` là những API truy cập LDAP đồng bộ.** Khi dùng chúng trong WebFlux, **đừng chạy JNDI trên event loop** và đừng tưởng một `Mono` tự làm LDAP non-blocking. Đặt lời gọi trong `Mono.fromCallable(...)` hoặc `Mono.fromRunnable(...)`, thêm `subscribeOn(Schedulers.boundedElastic())` và giữ lớp truy cập LDAP imperative tách biệt với controller reactive.
+**Spring Data LDAP and `LdapTemplate` are synchronous LDAP access APIs.** When using them in WebFlux, **never run JNDI on the event loop** and never assume a `Mono` magically makes LDAP non-blocking. Wrap calls in `Mono.fromCallable(...)` or `Mono.fromRunnable(...)`, add `subscribeOn(Schedulers.boundedElastic())`, and keep the imperative LDAP access layer cleanly separated from reactive controllers.
 
-Bridge này bảo vệ event loop nhưng không làm biến mất blocking I/O, không tạo server-side backpressure, không bảo đảm cancellation dừng LDAP Modify và không chuyển transaction LDAP thành reactive/ACID. Để triển khai ổn định, cần **JNDI timeout, giới hạn concurrency, schema/DN/filter/ACL đúng, cơ chế retry/idempotency cho write, truyền security context phù hợp và integration test** từ HTTP đến directory.
+This bridge protects the event loop, yet does not eliminate blocking I/O, create server-side backpressure, guarantee cancellation aborts LDAP Modify, or turn LDAP transactions into reactive/ACID transactions. Reliable production use requires **JNDI timeouts, concurrency bounds, proper schema/DN/filter/ACL controls, write retry/idempotency policies, explicit security-context passing, and integration tests** from HTTP down to the directory.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [Spring Framework — WebFlux Overview và Concurrency Model](https://docs.spring.io/spring-framework/reference/web/webflux/new-framework.html)
+- [Spring Framework — WebFlux Overview and Concurrency Model](https://docs.spring.io/spring-framework/reference/web/webflux/new-framework.html)
 - [Spring Framework — WebFlux Annotated Controllers](https://docs.spring.io/spring-framework/reference/web/webflux/controller.html)
 - [Project Reactor — FAQ: How Do I Wrap a Synchronous, Blocking Call?](https://projectreactor.io/docs/core/release/reference/faq.html)
 - [Project Reactor — Threading and Schedulers](https://projectreactor.io/docs/core/release/reference/coreFeatures/schedulers.html)

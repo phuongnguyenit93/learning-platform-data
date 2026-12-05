@@ -1,40 +1,40 @@
-# Truy vấn qua nhiều relationship và điều kiện trên thuộc tính quan hệ
+# Querying Across Multiple Relationships and Filtering on Relationship Properties
 
-Một truy vấn Cypher thường cần đi qua nhiều relationship để tìm đúng phần dữ liệu nghiệp vụ. Ví dụ, muốn tìm sinh viên đã đăng ký một khóa học được mở trong học kỳ cụ thể, ứng dụng cần đi từ `Student` qua `ENROLLED_IN` đến `Course`, rồi qua `OFFERED_BY` đến `Department`. Điều kiện truy vấn có thể nằm trên node như mã khoa, đồng thời nằm trên relationship như trạng thái đăng ký, điểm số, học kỳ hoặc cơ sở đào tạo.
+A Cypher query often needs to traverse multiple relationships to find the right business data. For example, to find students enrolled in a course offered during a specific term, an application needs to traverse from `Student` through `ENROLLED_IN` to `Course`, and then through `OFFERED_BY` to `Department`. Query conditions may live on nodes, such as department code, as well as on relationships, such as enrollment status, score, term, or campus.
 
-Khi viết custom Cypher trong Spring Data Neo4j, cần đặt biến cho từng relationship, lọc đúng thuộc tính trên từng cạnh và trả về cấu trúc kết quả phù hợp. Bài học này trình bày cách mô hình hóa, viết truy vấn nhiều bước, truyền tham số và ánh xạ kết quả thành projection.
+When writing custom Cypher in Spring Data Neo4j, assign variables to each relationship, filter the right properties on each edge, and return an appropriate result structure. This lesson shows how to model, write multi-hop queries, pass parameters, and map results into projections.
 
-## 1. Mô hình đồ thị có thuộc tính trên relationship
+## 1. A Graph Model with Relationship Properties
 
-Giả sử hệ thống đào tạo có ba loại node:
+Suppose an academic system has three node labels:
 
-- `Student`: sinh viên, có `studentId` và `name`.
-- `Course`: khóa học, có `courseCode` và `title`.
-- `Department`: khoa phụ trách, có `departmentCode` và `name`.
+- `Student`: students, with `studentId` and `name`.
+- `Course`: courses, with `courseCode` and `title`.
+- `Department`: owning departments, with `departmentCode` and `name`.
 
-Hai loại relationship nối các node:
+Two relationship types connect the nodes:
 
 ```text
 (Student)-[ENROLLED_IN]->(Course)-[OFFERED_BY]->(Department)
 ```
 
-Mỗi relationship mang dữ liệu riêng:
+Each relationship carries its own data:
 
-| Relationship | Thuộc tính | Ý nghĩa |
+| Relationship | Property | Meaning |
 |---|---|---|
-| `ENROLLED_IN` | `status` | Trạng thái đăng ký của sinh viên trong khóa học |
-| `ENROLLED_IN` | `score` | Điểm của sinh viên trong khóa học |
-| `ENROLLED_IN` | `enrolledOn` | Ngày đăng ký |
-| `OFFERED_BY` | `term` | Học kỳ mở khóa học |
-| `OFFERED_BY` | `campus` | Cơ sở tổ chức khóa học |
+| `ENROLLED_IN` | `status` | Enrollment status of the student in the course |
+| `ENROLLED_IN` | `score` | Student's score in the course |
+| `ENROLLED_IN` | `enrolledOn` | Enrollment date |
+| `OFFERED_BY` | `term` | Term in which the course is offered |
+| `OFFERED_BY` | `campus` | Campus where the course is held |
 
-Việc đặt `status` và `score` trên `ENROLLED_IN` có ý nghĩa vì các giá trị này thuộc về mối quan hệ giữa một sinh viên và một khóa học. Một sinh viên có thể có trạng thái hoặc điểm khác nhau ở từng khóa học. Tương tự, `term` và `campus` mô tả lần mở khóa học của khoa, không nhất thiết là thuộc tính cố định của node `Course`.
+Placing `status` and `score` on `ENROLLED_IN` makes sense because these values belong to the relationship between a student and a course. A student can have different statuses or scores in different courses. Similarly, `term` and `campus` describe a department's course offering rather than fixed properties of the `Course` node.
 
-## 2. Ánh xạ relationship properties trong Spring Data Neo4j
+## 2. Mapping Relationship Properties in Spring Data Neo4j
 
-Spring Data Neo4j dùng `@RelationshipProperties` để ánh xạ các thuộc tính nằm trên relationship và `@TargetNode` để chỉ node đích của relationship đó.
+Spring Data Neo4j uses `@RelationshipProperties` to map properties residing on a relationship and `@TargetNode` to indicate the target node of that relationship.
 
-Ví dụ lớp `Enrollment`:
+Example `Enrollment` class:
 
 ```java
 @RelationshipProperties
@@ -48,7 +48,7 @@ public class Enrollment {
 }
 ```
 
-Entity `Student` chứa collection các enrollment:
+The `Student` entity holds a collection of enrollments:
 
 ```java
 @Node("Student")
@@ -63,7 +63,7 @@ public class Student {
 }
 ```
 
-Tương tự, mô hình lần mở khóa học:
+Similarly, modeling course offerings:
 
 ```java
 @RelationshipProperties
@@ -87,41 +87,41 @@ public class Course {
 }
 ```
 
-`Department` là node entity có định danh `departmentCode` và thuộc tính `name`. Các đoạn mã trên tập trung vào cấu trúc mapping; ứng dụng thực tế cần bổ sung constructor, getter, validation và các phương thức miền phù hợp.
+`Department` is a node entity with identifier `departmentCode` and property `name`. The snippets above focus on mapping structure; a real application needs constructors, getters, validation, and appropriate domain methods.
 
-Khi relationship có property, collection chứa đối tượng `Enrollment` hoặc `Offering`, thay vì chỉ chứa node đích. Nhờ đó, ứng dụng có thể đọc được cả node liên quan lẫn dữ liệu gắn trên cạnh.
+When a relationship has properties, the collection holds `Enrollment` or `Offering` objects rather than only target nodes. This lets the application read both the related node and the data attached to the edge.
 
-## 3. MATCH qua nhiều relationship
+## 3. MATCH Across Multiple Relationships
 
-Để tìm sinh viên, khóa học và khoa, viết pattern nối liên tiếp các node và relationship:
+To match students, courses, and departments, write a pattern chaining consecutive nodes and relationships:
 
 ```cypher
 MATCH (s:Student)-[e:ENROLLED_IN]->(c:Course)-[o:OFFERED_BY]->(d:Department)
 RETURN s, e, c, o, d
 ```
 
-Trong pattern:
+In the pattern:
 
-- `s` là node `Student`.
-- `e` là relationship `ENROLLED_IN` nối sinh viên đến khóa học.
-- `c` là node `Course`.
-- `o` là relationship `OFFERED_BY` nối khóa học đến khoa.
-- `d` là node `Department`.
+- `s` is the `Student` node.
+- `e` is the `ENROLLED_IN` relationship connecting the student to the course.
+- `c` is the `Course` node.
+- `o` is the `OFFERED_BY` relationship connecting the course to the department.
+- `d` is the `Department` node.
 
-Mỗi biến relationship (`e`, `o`) cho phép truy cập các property của chính relationship đó. Nếu bỏ biến, ví dụ `-[:ENROLLED_IN]->`, truy vấn vẫn đi qua cạnh nhưng không thể tham chiếu trực tiếp đến property của cạnh trong các biểu thức tiếp theo.
+Each relationship variable (`e`, `o`) allows access to the properties of that specific relationship. If you omit the variable, such as `-[:ENROLLED_IN]->`, the query still traverses the edge, but cannot directly reference the edge's properties in subsequent expressions.
 
-Hướng mũi tên phải khớp với mô hình đồ thị. Nếu dữ liệu được tạo theo hướng ngược lại, pattern trên sẽ không tìm thấy đường đi. Có thể đảo chiều pattern khi cần:
+Arrow direction must match the graph model. If data was created in the opposite direction, the pattern above will not find a path. You can reverse the pattern direction when needed:
 
 ```cypher
 MATCH (d:Department)<-[o:OFFERED_BY]-(c:Course)<-[e:ENROLLED_IN]-(s:Student)
 RETURN s, e, c, o, d
 ```
 
-Hai pattern trên biểu diễn cùng hướng relationship trong đồ thị, chỉ khác cách viết từ trái sang phải.
+These two patterns represent the exact same relationship directions in the graph, differing only in left-to-right ordering.
 
-## 4. Đặt điều kiện trên thuộc tính của từng relationship
+## 4. Filtering on Properties of Each Relationship
 
-Sau khi đặt biến cho relationship, có thể dùng `WHERE` để lọc property của từng cạnh. Ví dụ, tìm sinh viên có đăng ký đang hoạt động, điểm từ ngưỡng yêu cầu, và khóa học được mở trong học kỳ cụ thể tại một khoa:
+After assigning variables to relationships, you can use `WHERE` to filter properties on each edge. For example, finding students with an active enrollment, a score meeting a threshold, and a course offered in a specific term by a department:
 
 ```cypher
 MATCH (s:Student)-[e:ENROLLED_IN]->(c:Course)-[o:OFFERED_BY]->(d:Department)
@@ -132,16 +132,16 @@ WHERE e.status = $status
 RETURN s, e, c, o, d
 ```
 
-Điều kiện được áp dụng như sau:
+The conditions apply as follows:
 
-1. `e.status = $status` lọc trạng thái đăng ký trên relationship `ENROLLED_IN`.
-2. `e.score >= $minScore` lọc điểm trên chính relationship đăng ký đó.
-3. `o.term = $term` lọc lần mở khóa học trên relationship `OFFERED_BY`.
-4. `d.departmentCode = $departmentCode` lọc node khoa.
+1. `e.status = $status` filters enrollment status on the `ENROLLED_IN` relationship.
+2. `e.score >= $minScore` filters the score on that same enrollment relationship.
+3. `o.term = $term` filters the course offering on the `OFFERED_BY` relationship.
+4. `d.departmentCode = $departmentCode` filters the department node.
 
-Điều quan trọng là `e.score` và `o.term` thuộc hai relationship khác nhau. Không nên nhầm chúng thành property của `Student`, `Course` hoặc `Department`.
+Crucially, `e.score` and `o.term` belong to two different relationships. Do not mistake them for properties of `Student`, `Course`, or `Department`.
 
-Có thể kết hợp điều kiện bằng `OR`, nhưng nên dùng dấu ngoặc để giữ đúng ý nghĩa:
+You can combine conditions using `OR`, but use parentheses to preserve the intended meaning:
 
 ```cypher
 MATCH (s:Student)-[e:ENROLLED_IN]->(c:Course)-[o:OFFERED_BY]->(d:Department)
@@ -151,13 +151,13 @@ WHERE e.status = $status
 RETURN s, c, d, e.score AS score, o.campus AS campus
 ```
 
-Ở đây, trạng thái đăng ký phải khớp `$status`, đồng thời điểm đạt ngưỡng hoặc trạng thái được miễn điểm. Các điều kiện học kỳ vẫn áp dụng cho relationship `OFFERED_BY`.
+Here, enrollment status must match `$status`, while either the score meets the threshold or the status is exempt. The term condition still applies to the `OFFERED_BY` relationship.
 
-## 5. Viết custom query trong repository
+## 5. Writing the Custom Query in a Repository
 
-Trong Spring Data Neo4j, `@Query` cho phép khai báo Cypher trực tiếp trên repository. Khi kết quả là các trường tùy chỉnh từ nhiều node và relationship, interface projection giúp trả đúng dữ liệu cần dùng mà không phải dựng toàn bộ entity graph.
+In Spring Data Neo4j, `@Query` lets you declare Cypher directly on a repository. When the result consists of selected fields across multiple nodes and relationships, an interface projection returns exactly the data needed without building the entire entity graph.
 
-Định nghĩa projection:
+Define the projection:
 
 ```java
 public interface EnrollmentPathView {
@@ -174,7 +174,7 @@ public interface EnrollmentPathView {
 }
 ```
 
-Repository sử dụng Cypher và tham số có tên:
+Repository using Cypher and named parameters:
 
 ```java
 public interface StudentRepository extends Neo4jRepository<Student, String> {
@@ -206,22 +206,22 @@ public interface StudentRepository extends Neo4jRepository<Student, String> {
 }
 ```
 
-Alias trong `RETURN` cần tương ứng với tên property mà projection cung cấp. Ví dụ `s.studentId AS studentId` ánh xạ tới `getStudentId()`, còn `e.score AS score` ánh xạ tới `getScore()`.
+Aliases in `RETURN` must match the property names exposed by the projection. For example, `s.studentId AS studentId` maps to `getStudentId()`, and `e.score AS score` maps to `getScore()`.
 
-Mỗi dòng kết quả đại diện cho một đường đi phù hợp `Student → Course → Department`. Nếu một sinh viên đăng ký nhiều khóa học trong cùng khoa và học kỳ, sinh viên đó có thể xuất hiện ở nhiều dòng. Đây là kết quả đúng nếu báo cáo cần từng enrollment; nếu cần một dòng cho mỗi sinh viên, phải dùng aggregation hoặc `DISTINCT` theo đúng tập trường mong muốn.
+Each result row represents one matching `Student → Course → Department` path. If a student enrolls in multiple courses within the same department and term, that student can appear in multiple rows. That is the right result if the report needs each individual enrollment; if one row per student is needed, use aggregation or `DISTINCT` over the desired fields.
 
-## 6. Truyền tham số an toàn và đúng kiểu
+## 6. Passing Parameters Safely and with the Right Types
 
-Các giá trị đầu vào nên được truyền bằng tham số có tên như `$status`, `$minScore`, `$term` và `$departmentCode`. Trong repository, dùng `@Param` để liên kết tham số Java với placeholder Cypher.
+Input values should be passed using named parameters such as `$status`, `$minScore`, `$term`, and `$departmentCode`. In the repository, use `@Param` to bind Java parameters to Cypher placeholders.
 
-Không nối chuỗi đầu vào vào câu truy vấn:
+Do not concatenate input strings into the query string:
 
 ```java
-// Không nên: dữ liệu đầu vào bị ghép trực tiếp vào Cypher
+// Avoid: input data is concatenated directly into Cypher
 String cypher = "MATCH (s:Student) WHERE s.name = '" + studentName + "' RETURN s";
 ```
 
-Hãy dùng tham số:
+Use parameters instead:
 
 ```cypher
 MATCH (s:Student)
@@ -229,13 +229,13 @@ WHERE s.name = $studentName
 RETURN s
 ```
 
-Tham số bảo vệ giá trị đầu vào khỏi bị diễn giải như một phần cú pháp Cypher và giúp tái sử dụng câu truy vấn. Kiểu Java cũng nên tương thích với kiểu property: `Double` cho điểm dạng số thực, `LocalDate` cho ngày, `String` cho mã hoặc trạng thái.
+Parameters protect input values from being interpreted as part of Cypher syntax and allow query reuse. Java types should also match property types: `Double` for floating-point scores, `LocalDate` for dates, `String` for codes or statuses.
 
-Tham số thông thường thay thế giá trị trong biểu thức, không thay thế tùy ý tên label, relationship type hoặc tên property. Nếu cần thay đổi cấu trúc pattern, hãy thiết kế truy vấn có kiểm soát và chỉ chọn từ những cấu trúc đã được cho phép.
+Regular parameters substitute values in expressions, not arbitrary label names, relationship types, or property names. If pattern structure must vary, design controlled queries and only pick from pre-approved structures.
 
-## 7. Điều kiện trên nhiều relationship trong cùng một đường đi
+## 7. Filtering Across Multiple Relationships in One Path
 
-Khi truy vấn đi qua nhiều cạnh, mỗi relationship có thể có điều kiện độc lập. Ví dụ, cần chọn sinh viên đăng ký sau một ngày nhất định và khóa học được mở tại cơ sở chính:
+When a query traverses multiple edges, each relationship can have independent conditions. For instance, selecting students enrolled after a given date in courses offered at a main campus:
 
 ```cypher
 MATCH (s:Student)-[e:ENROLLED_IN]->(c:Course)-[o:OFFERED_BY]->(d:Department)
@@ -251,22 +251,22 @@ RETURN s.name AS studentName,
 ORDER BY e.enrolledOn DESC
 ```
 
-`e.enrolledOn` và `e.status` cùng thuộc relationship đăng ký. `o.campus` thuộc relationship mở khóa học. `d.departmentCode` thuộc node khoa. Phân biệt rõ chủ sở hữu của từng property là bước quan trọng để tránh lọc nhầm dữ liệu.
+`e.enrolledOn` and `e.status` both belong to the enrollment relationship. `o.campus` belongs to the course offering relationship. `d.departmentCode` belongs to the department node. Clearly distinguishing the owner of each property is critical to avoid filtering the wrong data.
 
-Nếu cần điều kiện `OR` giữa các thuộc tính trên hai cạnh, hãy nhóm tường minh:
+If an `OR` condition spans properties across two edges, group them explicitly:
 
 ```cypher
 WHERE (e.score >= $minScore AND e.status = 'ACTIVE')
    OR (o.campus = $preferredCampus AND e.status = 'EXEMPT')
 ```
 
-Không bỏ dấu ngoặc khi hai nhánh có nhiều điều kiện. Nếu không, độ ưu tiên toán tử có thể làm truy vấn trả về nhiều đường đi hơn dự kiến.
+Do not omit parentheses when both branches contain multiple conditions. Otherwise, operator precedence can cause the query to return more paths than intended.
 
-## 8. OPTIONAL MATCH khi relationship có thể không tồn tại
+## 8. OPTIONAL MATCH When a Relationship May Not Exist
 
-`MATCH` yêu cầu toàn bộ pattern phải tồn tại. Nếu một khóa học chưa có relationship `OFFERED_BY`, truy vấn `MATCH` qua cả hai relationship sẽ loại khóa học đó khỏi kết quả.
+`MATCH` requires the entire pattern to exist. If a course does not yet have an `OFFERED_BY` relationship, a `MATCH` spanning both relationships excludes that course from the results.
 
-Nếu muốn vẫn giữ sinh viên và khóa học dù chưa có thông tin mở khóa, dùng `OPTIONAL MATCH`:
+If you want to keep the student and course even when offering details are missing, use `OPTIONAL MATCH`:
 
 ```cypher
 MATCH (s:Student)-[e:ENROLLED_IN]->(c:Course)
@@ -279,13 +279,13 @@ RETURN s.studentId AS studentId,
        d.departmentCode AS departmentCode
 ```
 
-Điều kiện `WHERE` ngay sau `OPTIONAL MATCH` thuộc phần pattern tùy chọn. Nếu không có relationship phù hợp với học kỳ, hàng kết quả vẫn có thể được giữ lại, trong đó `o` và `d` là `null`.
+The `WHERE` clause immediately following `OPTIONAL MATCH` belongs to the optional pattern. If there is no relationship matching the term, the row can still be preserved with `o` and `d` as `null`.
 
-Ngược lại, nếu đặt điều kiện `o.term = $term` ở một `WHERE` độc lập sau khi đã hoàn tất phần optional, những dòng có `o = null` sẽ bị loại. Khi muốn giữ bản ghi bên trái, cần đặt điều kiện đúng phạm vi của `OPTIONAL MATCH` hoặc dùng biểu thức điều kiện phù hợp.
+Conversely, placing `o.term = $term` in a separate `WHERE` after the optional part completes will filter out rows where `o = null`. When you want to preserve left-hand records, keep the condition scoped to `OPTIONAL MATCH` or use an appropriate conditional expression.
 
-## 9. Tổng hợp kết quả qua nhiều relationship
+## 9. Aggregating Results Across Multiple Relationships
 
-Nếu báo cáo cần số sinh viên và điểm trung bình theo khoa, có thể dùng aggregation sau khi lọc đường đi:
+If a report needs student counts and average scores by department, you can aggregate after filtering the paths:
 
 ```cypher
 MATCH (s:Student)-[e:ENROLLED_IN]->(c:Course)-[o:OFFERED_BY]->(d:Department)
@@ -302,23 +302,23 @@ RETURN d.departmentCode AS departmentCode,
 ORDER BY averageScore DESC
 ```
 
-Các biểu thức tổng hợp được tính trên các đường đi còn lại sau `WHERE`. `count(DISTINCT s)` đếm sinh viên khác nhau, `count(DISTINCT c)` đếm khóa học khác nhau, còn `avg(e.score)` tính trung bình điểm của các enrollment trong nhóm.
+Aggregation expressions are evaluated over the paths remaining after `WHERE`. `count(DISTINCT s)` counts distinct students, `count(DISTINCT c)` counts distinct courses, and `avg(e.score)` computes the mean score across enrollments in the group.
 
-Nếu một sinh viên có nhiều enrollment hợp lệ trong cùng nhóm, `studentCount` vẫn chỉ đếm sinh viên một lần nhưng `averageScore` tính trên từng relationship enrollment. Hãy xác định rõ mẫu số và đơn vị của báo cáo trước khi viết aggregation. Nếu cần trung bình theo sinh viên, trước tiên phải gom điểm ở cấp sinh viên rồi mới tính trung bình cấp khoa.
+If one student has multiple valid enrollments in the same group, `studentCount` still counts that student once, while `averageScore` averages across each enrollment relationship. Clearly define the denominator and unit of the report before writing aggregations. If you need a per-student average, aggregate scores at the student level first before computing the department-level average.
 
-## 10. Tối ưu truy vấn nhiều relationship
+## 10. Optimizing Multi-Relationship Queries
 
-Truy vấn nhiều bước có thể tạo nhiều đường đi trung gian. Để giữ chi phí ở mức hợp lý:
+Multi-hop queries can generate many intermediate paths. To keep costs reasonable:
 
-- **Bắt đầu từ node có điều kiện chọn lọc:** lọc theo mã khoa, mã sinh viên hoặc mã khóa học phù hợp để giảm số node đầu vào.
-- **Đặt label và relationship type rõ ràng:** tránh pattern quá tổng quát như `(a)-[r]->(b)` nếu nghiệp vụ đã biết loại cạnh.
-- **Dùng tham số và kiểu dữ liệu nhất quán:** tránh ép kiểu hoặc chuyển đổi chuỗi trên mỗi relationship khi truy vấn thường xuyên.
-- **Chỉ trả về trường cần thiết:** dùng projection cho kết quả báo cáo thay vì trả toàn bộ entity graph.
-- **Kiểm soát cardinality:** nhiều nhánh relationship trong cùng pattern có thể nhân số dòng. Dùng `WITH`, `collect(DISTINCT ...)` hoặc subquery khi cần tổng hợp từng nhánh riêng.
-- **Kiểm tra index:** index trên property node dùng để xác định điểm bắt đầu, như `departmentCode`, `studentId` hoặc `courseCode`, có thể giúp truy vấn chọn lọc hơn. Khả năng dùng index cho relationship property phụ thuộc phiên bản và loại index Neo4j; cần xác minh bằng kế hoạch thực thi.
-- **Dùng EXPLAIN và PROFILE:** kiểm tra operator, số hàng và lượng dữ liệu được duyệt bằng dữ liệu gần với thực tế.
+- **Start from selective nodes:** filter on an appropriate department code, student ID, or course code to reduce the initial node set.
+- **Specify clear labels and relationship types:** avoid overly generic patterns such as `(a)-[r]->(b)` when edge types are known by the domain.
+- **Use parameters and consistent data types:** avoid repeated casting or string conversions per relationship in frequent queries.
+- **Return only required fields:** use projections for reporting results instead of returning full entity graphs.
+- **Control cardinality:** multiple relationship branches in a single pattern can multiply row counts. Use `WITH`, `collect(DISTINCT ...)`, or subqueries when aggregating branches separately.
+- **Check indexes:** indexes on node properties used as starting points, such as `departmentCode`, `studentId`, or `courseCode`, can make queries more selective. Support for relationship property indexes depends on the Neo4j version and index type; verify with execution plans.
+- **Use EXPLAIN and PROFILE:** inspect operators, row counts, and data volume traversed against realistic datasets.
 
-Ví dụ tạo index cho mã khoa:
+Example creating an index for department code:
 
 ```cypher
 CREATE INDEX department_code_index IF NOT EXISTS
@@ -326,36 +326,36 @@ FOR (d:Department)
 ON (d.departmentCode)
 ```
 
-Nếu truy vấn lọc thường xuyên theo `e.status` hoặc `o.term`, hãy kiểm tra khả năng tạo relationship property index trên phiên bản Neo4j đang dùng và xác nhận planner có sử dụng nó. Không tạo index chỉ vì một property xuất hiện trong `WHERE`; index cũng có chi phí lưu trữ và cập nhật.
+If queries frequently filter on `e.status` or `o.term`, check relationship property index support on your Neo4j version and confirm the planner uses it. Do not add an index just because a property appears in `WHERE`; indexes also incur storage and write-update overhead.
 
-## 11. Kiểm thử kết quả truy vấn
+## 11. Testing Query Results
 
-Integration test nên tạo dữ liệu gồm nhiều trường hợp để xác minh từng điều kiện trên relationship:
+Integration tests should construct data covering multiple cases to verify every condition on relationships:
 
-1. Sinh viên có enrollment `ACTIVE`, điểm đạt ngưỡng, khóa học mở đúng học kỳ và đúng khoa.
-2. Sinh viên có điểm thấp hơn ngưỡng.
-3. Sinh viên có trạng thái `CANCELLED`.
-4. Khóa học được mở ở học kỳ khác.
-5. Khóa học thuộc khoa khác.
-6. Khóa học chưa có relationship `OFFERED_BY` để kiểm tra hành vi của `OPTIONAL MATCH`.
+1. A student with an `ACTIVE` enrollment, score above the threshold, and a course offered in the matching term and department.
+2. A student with a score below the threshold.
+3. A student with status `CANCELLED`.
+4. A course offered in a different term.
+5. A course belonging to a different department.
+6. A course without an `OFFERED_BY` relationship to verify `OPTIONAL MATCH` behavior.
 
-Với mỗi trường hợp, xác nhận cả số dòng và các giá trị projection. Đặc biệt, kiểm tra rằng `score` được lấy từ `ENROLLED_IN`, còn `term` và `campus` được lấy từ `OFFERED_BY`.
+For each case, verify both row count and projection field values. Specifically check that `score` comes from `ENROLLED_IN`, while `term` and `campus` come from `OFFERED_BY`.
 
-Khi kiểm thử aggregation, tạo dữ liệu có một sinh viên tham gia nhiều khóa học trong cùng khoa để xác nhận `count(DISTINCT s)` không đếm trùng. Nếu tính trung bình, kiểm tra đúng đơn vị tổng hợp và xử lý điểm `null` theo quy tắc nghiệp vụ.
+When testing aggregations, include data where one student takes multiple courses in the same department to verify `count(DISTINCT s)` does not double-count. When computing averages, verify the aggregation unit and handling of `null` scores according to business rules.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không có kết quả dù node tồn tại | Hướng relationship trong pattern không khớp đồ thị | Kiểm tra hướng cạnh bằng `MATCH` đơn giản hoặc đảo pattern. |
-| Lọc sai giá trị relationship | Dùng property trên node thay vì biến relationship | Đặt biến cho cạnh, ví dụ `[e:ENROLLED_IN]`, rồi lọc `e.status`. |
-| Kết quả có quá nhiều dòng | Một node tham gia nhiều đường đi hoặc nhiều nhánh bị nhân chéo | Xác định đơn vị một dòng, dùng `DISTINCT`, `WITH` hoặc aggregation phù hợp. |
-| Projection có trường `null` | Alias trong `RETURN` không khớp getter hoặc property thực sự thiếu | Đối chiếu alias và tên getter; kiểm tra dữ liệu nguồn. |
-| OPTIONAL MATCH không giữ bản ghi bên trái | Điều kiện trên quan hệ tùy chọn đặt ở `WHERE` sau đó | Đặt điều kiện ngay sau `OPTIONAL MATCH` để nó thuộc pattern tùy chọn. |
-| Truy vấn chậm khi dữ liệu tăng | Pattern rộng, điểm bắt đầu kém chọn lọc hoặc cardinality lớn | Dùng index phù hợp, giới hạn pattern và đo bằng `PROFILE`. |
+| No results even though nodes exist | Relationship direction in pattern does not match the graph | Check edge direction with a simple `MATCH` or reverse the pattern. |
+| Filtering the wrong relationship value | Accessing property on a node instead of the relationship variable | Assign a variable to the edge, e.g. `[e:ENROLLED_IN]`, then filter `e.status`. |
+| Too many rows returned | A node participates in multiple paths or branches cross-multiply | Define the per-row unit, use `DISTINCT`, `WITH`, or appropriate aggregation. |
+| Projection has `null` fields | Alias in `RETURN` does not match getter or property is actually missing | Match aliases with getter names; inspect source data. |
+| OPTIONAL MATCH drops left-hand records | Condition on optional relationship placed in a later `WHERE` | Place the condition right after `OPTIONAL MATCH` so it stays scoped to the optional pattern. |
+| Query slows down as data grows | Broad pattern, unselective starting point, or high cardinality | Use appropriate indexes, narrow the pattern, and measure with `PROFILE`. |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Để truy vấn qua nhiều relationship, hãy đặt biến cho từng cạnh và dùng đúng biến khi lọc thuộc tính quan hệ. Trong mô hình ví dụ, `e.status`, `e.score` và `e.enrolledOn` thuộc `ENROLLED_IN`; `o.term` và `o.campus` thuộc `OFFERED_BY`. `MATCH` nối các node theo hướng relationship, còn `WHERE` kết hợp điều kiện trên node và từng cạnh.
+To query across multiple relationships, assign a variable to each edge and use the right variable when filtering relationship properties. In the example model, `e.status`, `e.score`, and `e.enrolledOn` belong to `ENROLLED_IN`; `o.term` and `o.campus` belong to `OFFERED_BY`. `MATCH` connects nodes along relationship directions, while `WHERE` combines conditions across nodes and individual edges.
 
-Trong Spring Data Neo4j, dùng `@RelationshipProperties` và `@TargetNode` để ánh xạ dữ liệu trên relationship. Dùng `@Query` với tham số có tên để viết Cypher rõ ràng, và projection khi kết quả chỉ cần một tập trường cụ thể. Khi có quan hệ tùy chọn, đặt điều kiện đúng phạm vi `OPTIONAL MATCH`; khi tổng hợp, xác định rõ đơn vị đếm và tính trung bình. Cuối cùng, đo cardinality và kế hoạch thực thi trước khi tối ưu index hoặc mở rộng truy vấn.
+In Spring Data Neo4j, use `@RelationshipProperties` and `@TargetNode` to map data on relationships. Use `@Query` with named parameters for clear Cypher, and projections when results only need specific fields. When optional relationships exist, keep conditions scoped properly to `OPTIONAL MATCH`; when aggregating, clearly define the units for counting and averaging. Finally, measure cardinality and execution plans before optimizing indexes or scaling queries.

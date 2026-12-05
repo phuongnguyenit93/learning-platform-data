@@ -1,28 +1,28 @@
-# Triển khai chỉ mục, chờ sẵn sàng và quan sát ảnh hưởng lên tải
+# Deploying Indexes, Waiting for Readiness, and Observing Load Impact
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **vì sao cần chỉ mục trong Apache Cassandra**, khi nào truy vấn theo partition key là lựa chọn tốt hơn, và vì sao một index không biến Cassandra thành hệ quản trị quan hệ cho phép lọc tùy ý.
-- Phân biệt **secondary index truyền thống (2i)**, **Storage-Attached Index (SAI)** và các cơ chế mở rộng theo phiên bản/nhà phân phối; không sử dụng cú pháp index ngoài khả năng của cluster.
-- Lập kế hoạch triển khai chỉ mục với dữ liệu đang hoạt động: kiểm tra phiên bản, schema, selectivity, replication factor, topology, lưu lượng ghi/đọc, dung lượng đĩa và ngân sách tài nguyên.
-- Hiểu ba trạng thái riêng biệt: **DDL được chấp nhận**, **schema được các node biết**, và **dữ liệu cũ đã được xây dựng vào chỉ mục và đường truy vấn sẵn sàng**.
-- Viết CQL tạo/chẩn đoán index, triển khai bằng migration có kiểm soát và giữ ứng dụng **chưa chuyển lưu lượng thật** cho đến khi xác minh đầy đủ.
-- Quan sát ảnh hưởng đến read latency, write latency, CPU, heap/GC, disk I/O, compaction, dung lượng index, timeouts, unavailable, tombstone và khả năng chịu tải.
-- Tích hợp query indexed vào **Spring Data Cassandra repository**, **CassandraTemplate** hoặc Java Driver nhưng vẫn ràng buộc hợp đồng truy vấn, consistency, paging và retry.
-- Thiết kế canary, tiêu chí dừng, rollback, tái xây dựng index khi có hướng dẫn phù hợp, và phương án thay thế bằng **bảng dữ liệu thiết kế theo truy vấn**.
-- Vận dụng một runbook để triển khai index lên môi trường staging/production mà không nhầm “CREATE INDEX thành công” với “không ảnh hưởng hiệu năng”.
+- Explain **why indexes are needed in Apache Cassandra**, when querying by partition key is the better option, and why an index does not turn Cassandra into a relational database supporting arbitrary filters.
+- Distinguish **traditional secondary indexes (2i)**, **Storage-Attached Indexes (SAI)**, and version/distribution-specific extensions; avoid using index syntax unsupported by your cluster.
+- Plan index deployments on live data: verify version, schema, selectivity, replication factor, topology, read/write traffic, disk space, and resource budgets.
+- Understand three separate states: **DDL accepted**, **schema known by nodes**, and **historical data built into the index with the query path ready**.
+- Write index-creation and diagnostic CQL, deploy via controlled migrations, and keep applications **from routing real traffic** until full verification completes.
+- Observe impacts on read latency, write latency, CPU, heap/GC, disk I/O, compaction, index footprint, timeouts, unavailables, tombstones, and load resilience.
+- Integrate indexed queries into **Spring Data Cassandra repositories**, **CassandraTemplate**, or the Java Driver while still enforcing query contracts, consistency, paging, and retries.
+- Design canaries, stop conditions, rollbacks, index rebuilds when guided appropriately, and alternatives using **query-driven data tables**.
+- Apply a runbook to deploy indexes to staging/production without confusing "`CREATE INDEX` succeeded" with "zero performance impact."
 
-Bài nằm trong chương **Chỉ mục và mở rộng** của **SPRING_DATA_CASSANDRA**. Mô-đun này học truy cập Apache Cassandra bằng Spring Data Cassandra với entity mapping, repository, CassandraTemplate, CQL, partition key, consistency level, paging và kiểm soát hiệu năng trong hệ thống phân tán. Với Cassandra, chỉ mục là một công cụ cho **những đường đọc cụ thể**, không phải lối tắt thay cho thiết kế partition key, clustering key và mô hình dữ liệu theo truy vấn.
+This lesson sits in the **Indexes and Extensions** chapter of **SPRING_DATA_CASSANDRA**. This module covers accessing Apache Cassandra via Spring Data Cassandra with entity mapping, repositories, `CassandraTemplate`, CQL, partition keys, consistency levels, paging, and performance control in distributed systems. In Cassandra, an index is a tool for **specific read paths**, not a shortcut replacing partition keys, clustering keys, and query-driven data modeling.
 
-> **Nguyên tắc điều hành:** `CREATE INDEX` hoàn tất không có nghĩa cluster đã dựng xong toàn bộ index cho dữ liệu hiện hữu, và cũng không có nghĩa query mới đủ nhanh dưới tải thực. Phải kiểm chứng schema, trạng thái build trên các node liên quan, kết quả truy vấn và tác động lên hệ thống trước khi bật đường đọc mới.
+> **Operational principle:** `CREATE INDEX` completing does not mean the cluster has finished building the index over existing data, nor does it mean the new query is fast enough under real load. You must verify schema, build status on the relevant nodes, query results, and system impact before enabling the new read path.
 
-## 1. Vì sao Cassandra cần suy nghĩ khác về chỉ mục?
+## 1. Why Does Cassandra Require Thinking Differently About Indexes?
 
-Trong RDBMS, ứng dụng thường thiết kế bảng chuẩn hóa rồi thêm B-tree index để tối ưu những điều kiện `WHERE` / `ORDER BY`. Cassandra ưu tiên **đặt các hàng thường được đọc cùng nhau vào cùng partition** và dùng clustering columns để hỗ trợ thứ tự bên trong partition đó.
+In an RDBMS, applications typically design normalized tables and add B-tree indexes to optimize `WHERE` / `ORDER BY` predicates. Cassandra prioritizes **placing rows frequently read together into the same partition** and using clustering columns to support ordering inside that partition.
 
-Ví dụ hệ thống sản phẩm có bảng gốc:
+For example, a product system has a base table:
 
 ~~~sql
 CREATE TABLE products_by_id (
@@ -35,7 +35,7 @@ CREATE TABLE products_by_id (
 );
 ~~~
 
-Query hiệu quả nhất của bảng là tra cứu theo `product_id`:
+The table's most efficient query looks up by `product_id`:
 
 ~~~sql
 SELECT product_id, brand, category, price, status
@@ -43,11 +43,11 @@ FROM products_by_id
 WHERE product_id = ?;
 ~~~
 
-Nhưng nếu yêu cầu mới là:
+However, if a new requirement says:
 
-> “Xem những sản phẩm thuộc một thương hiệu, có thể lọc thêm danh mục.”
+> "View products belonging to a brand, optionally filtering by category."
 
-thì query chỉ chứa `brand` không có partition key:
+then a query containing only `brand` lacks a partition key:
 
 ~~~sql
 SELECT product_id, brand, category, price
@@ -55,139 +55,139 @@ FROM products_by_id
 WHERE brand = ?;
 ~~~
 
-Nếu không có chỉ mục/đường truy cập hỗ trợ, Cassandra thường không thực thi truy vấn như cách một hệ quan hệ với index B-tree có thể làm. Tùy cú pháp và schema, server từ chối hoặc đòi cơ chế lọc/quét phù hợp; **`ALLOW FILTERING` không phải giải pháp mặc định**.
+Without a supporting index or access path, Cassandra generally does not execute this query the way a relational system with a B-tree index would. Depending on syntax and schema, the server rejects it or requires suitable filtering/scanning; **`ALLOW FILTERING` is not a default solution**.
 
-Có hai hướng:
+There are two directions:
 
-1. **Bảng đọc riêng:** `products_by_brand` với `brand` làm partition key (có thể bucket/shard khi thương hiệu có rất nhiều sản phẩm) và clustering theo nhu cầu UI.
-2. **Chỉ mục được hỗ trợ:** thêm index trên `brand` của bảng gốc khi kiểu truy vấn, độ chọn lọc, tỷ lệ ghi/đọc và kích thước dữ liệu phù hợp.
+1. **Dedicated read table:** `products_by_brand` with `brand` as the partition key (potentially bucketed/sharded when a brand has very many products) and clustering aligned with UI needs.
+2. **Supported index:** add an index on `brand` on the base table when query shape, selectivity, read/write ratio, and data size fit.
 
-Chọn giữa hai hướng phụ thuộc câu hỏi nghiệp vụ, SLA, lượng dữ liệu, độ chọn lọc và khả năng vận hành. Index không tự tạo thứ tự sắp xếp toàn cluster hay giảm số partition cần đọc cho mọi kiểu query.
+Choosing between the two depends on business questions, SLAs, data volume, selectivity, and operational capacity. An index does not automatically provide cluster-wide sorting or reduce partitions touched for every query type.
 
-### 1.1. Ba đường đọc, ba chiến lược
+### 1.1. Three Read Paths, Three Strategies
 
-| Đường truy vấn | Bảng theo truy vấn | Index bổ sung | Nhận xét |
+| Query Path | Query-Driven Table | Supplementary Index | Notes |
 | --- | --- | --- | --- |
-| Chi tiết sản phẩm theo `product_id` | Rất phù hợp với `products_by_id` | Không cần | Partition key trực tiếp |
-| Sản phẩm theo `brand`, lượng trả có giới hạn | Có thể làm `products_by_brand` | Có thể xem xét SAI | Đo số kết quả và fan-out |
-| Top 20 sản phẩm của thương hiệu theo `updated_at DESC` | Bảng partition theo thương hiệu, clustering theo thời gian | Index trên `brand` **không đủ** tạo thứ tự global | Cần access pattern với thứ tự rõ |
-| Báo cáo `COUNT(*)` mọi sản phẩm theo trạng thái | Aggregate/read model riêng | Không nên suy index làm COUNT miễn phí | Có thể tốn quét dữ liệu |
-| Tìm kiếm full-text có relevance ranking, typo tolerance | Search system chuyên dụng | Không suy index CQL tương đương search engine | Khả năng phụ thuộc công nghệ |
+| Product details by `product_id` | Ideal fit for `products_by_id` | Not needed | Direct partition key |
+| Products by `brand`, bounded return count | Can build `products_by_brand` | Can evaluate SAI | Measure match counts and fan-out |
+| Brand's top 20 products by `updated_at DESC` | Table partitioned by brand, clustered by time | Index on `brand` is **not enough** for global ordering | Needs an access pattern with explicit ordering |
+| Reporting `COUNT(*)` of all products by status | Separate aggregate/read model | Do not assume indexes make COUNT free | Can incur heavy data scanning |
+| Full-text search with relevance ranking, typo tolerance | Dedicated search system | Do not equate CQL indexes to search engines | Capabilities depend on technology |
 
-**Quy tắc:** Hãy viết query cần phục vụ trước. Nếu query là đường đọc cốt lõi với throughput cao, độ trễ thấp và thứ tự cố định, một bảng được thiết kế riêng thường là lựa chọn dễ dự báo hơn. Index hợp lý khi thực sự hỗ trợ một điều kiện lọc cụ thể mà chi phí vận hành chấp nhận được.
+**Rule:** Write out the target query first. If the query is a core read path with high throughput, low latency, and fixed ordering, a purpose-built table is usually the more predictable choice. An index makes sense when it genuinely supports a specific filter predicate at an acceptable operational cost.
 
-## 2. Các cơ chế chỉ mục: 2i, SAI và mở rộng
+## 2. Indexing Mechanisms: 2i, SAI, and Extensions
 
-Cassandra có nhiều thế hệ/cơ chế chỉ mục. Tên và khả năng hỗ trợ có thể phụ thuộc **Apache Cassandra version**, distribution và cấu hình cluster. Không copy cú pháp từ tài liệu của một phiên bản khác rồi triển khai vào production.
+Cassandra has multiple generations and mechanisms of indexes. Names and support depend on **Apache Cassandra version**, distribution, and cluster configuration. Never copy syntax from another version's docs straight into production.
 
-| Cơ chế | Khái quát | Điểm cần lưu ý |
+| Mechanism | Overview | Points to Watch |
 | --- | --- | --- |
-| Secondary index truyền thống (2i) | Index phía node cho giá trị cột | Query liên quan nhiều partition/độ chọn lọc thấp có thể làm fan-out và chậm |
-| Storage-Attached Index (SAI) | Chỉ mục gắn với mô hình lưu SSTable, được thiết kế phục vụ nhiều điều kiện tìm/lọc hiệu quả hơn trong phạm vi hỗ trợ | Cần cluster thực sự hỗ trợ, theo dõi build/compaction, footprint và concurrency |
-| SASI / các extension cũ | Cơ chế mở rộng theo phiên bản, có giới hạn/trạng thái hỗ trợ khác nhau | Không chọn làm mặc định cho triển khai mới khi chưa xác minh support/lifecycle |
-| Index/vector/search của distribution | Có thể bổ sung API và semantics riêng | Chỉ dùng khi đúng bản phân phối, version và workload |
+| Traditional secondary index (2i) | Node-local index on column values | Queries touching many partitions or with low selectivity can cause fan-out and slowdowns |
+| Storage-Attached Index (SAI) | Index tied to SSTable storage layout, designed for more efficient filtering across supported predicates | Requires real cluster support; monitor build/compaction, disk footprint, and concurrency |
+| SASI / legacy extensions | Version-specific extensions with varying limits and support status | Do not adopt as default for new deployments without verifying support/lifecycle |
+| Distribution index/vector/search | May add proprietary APIs and semantics | Use only when matching the exact distribution, version, and workload |
 
-Trong các phiên bản Apache Cassandra hiện đại có **SAI**, nó là ứng viên thường được xem xét cho truy vấn indexed mới. Tuy nhiên, **SAI không phải chức năng có mặt ở mọi cluster cũ**. Ví dụ trong bài sử dụng cú pháp `StorageAttachedIndex` với điều kiện môi trường hỗ trợ; cần kiểm tra document và cấu hình của bản Cassandra đang dùng.
+In modern Apache Cassandra versions that include **SAI**, it is usually the candidate evaluated first for new indexed queries. However, **SAI is not present on every older cluster**. Examples in this lesson use `StorageAttachedIndex` syntax assuming a supporting environment; verify documentation and configuration for the Cassandra release you run.
 
-### 2.1. 2i và SAI không phải cùng một DDL
+### 2.1. 2i and SAI Are Not the Same DDL
 
-Ví dụ secondary index thông thường:
+Standard secondary index example:
 
 ~~~sql
--- Cơ chế secondary index truyền thống ở các phiên bản hỗ trợ:
+-- Traditional secondary index mechanism in supporting versions:
 CREATE INDEX IF NOT EXISTS product_brand_2i
 ON catalog.products_by_id (brand);
 ~~~
 
-Ví dụ SAI:
+SAI example:
 
 ~~~sql
--- Chỉ chạy khi phiên bản Apache Cassandra hỗ trợ SAI:
+-- Run only when your Apache Cassandra version supports SAI:
 CREATE CUSTOM INDEX IF NOT EXISTS product_brand_sai
 ON catalog.products_by_id (brand)
 USING 'StorageAttachedIndex';
 ~~~
 
-Đây là **hai phương án minh họa thay thế nhau** cho cùng một mục tiêu, không phải hai lệnh phải chạy đồng thời lên một cột. Đặt tên index rõ ràng giúp kiểm soát migration và rollback. `IF NOT EXISTS` tránh lỗi do tên đã tồn tại trong một số trường hợp, nhưng **không chứng minh định nghĩa index hiện tại giống định nghĩa bạn muốn**: cần đối chiếu metadata.
+These are **two illustrative alternative options** for the same goal, not two commands to run simultaneously on one column. Clear index names simplify migration control and rollbacks. `IF NOT EXISTS` avoids name-collision errors in certain cases, yet **does not prove the existing index definition matches what you intended**: cross-check metadata.
 
-### 2.2. Không phải mọi cột/biểu thức đều được index giống nhau
+### 2.2. Not Every Column or Expression Is Indexed Identically
 
-Khả năng index phụ thuộc kiểu CQL (scalar, collection, UDT, frozen, vector...), dạng điều kiện (equality, range, contains...) và phiên bản index implementation. Một index trên `brand text` không đồng nghĩa:
+Indexing support depends on CQL type (scalar, collection, UDT, frozen, vector, etc.), predicate form (equality, range, contains, etc.), and index implementation version. An index on `brand text` does not mean:
 
-- Có thể lọc mọi toán tử CQL trên mọi column.
-- Có `LIKE '%text%'`, full-text ranking, stemming và typo correction như search engine.
-- Có global `ORDER BY price ASC` hoặc `ORDER BY updated_at DESC`.
-- Có thể join bảng hoặc áp dụng aggregate tùy ý.
-- Có thể đọc phần tử bất kỳ của collection/UDT mà không có cú pháp/hỗ trợ phù hợp.
+- You can filter with any CQL operator on any column.
+- You get `LIKE '%text%'`, full-text ranking, stemming, and typo correction like a search engine.
+- You get global `ORDER BY price ASC` or `ORDER BY updated_at DESC`.
+- You can join tables or run arbitrary aggregations.
+- You can query arbitrary elements inside collections/UDTs without matching syntax and support.
 
-Với vector search, geo search hoặc collection phức hợp, cần kiểm tra khả năng tương thích của **Cassandra server, driver, Spring Data mapping và cú pháp CQL**; không suy rằng cứ có index là query bất kỳ sẽ hợp lệ.
+For vector search, geospatial search, or complex collections, check compatibility across **Cassandra server, driver, Spring Data mapping, and CQL syntax**; never assume having an index makes any query valid.
 
-## 3. Lập kế hoạch trước khi CREATE INDEX
+## 3. Planning Before Running CREATE INDEX
 
-Trước khi chạy migration, lập một bảng đánh giá cho query cụ thể. Ví dụ:
+Before running a migration, draft an assessment sheet for the specific query. Example:
 
 ~~~text
 Business requirement:
-  Tìm các sản phẩm theo brand trên bảng products_by_id
+  Find products by brand on products_by_id
 
 Current path:
-  Chỉ tra cứu product_id hiệu quả
+  Only lookup by product_id is efficient
 
 Proposed path:
   SELECT ... FROM products_by_id WHERE brand = ? LIMIT 20
 
 Possible alternative:
-  products_by_brand với partition theo brand/bucket và clustering phù hợp
+  products_by_brand partitioned by brand/bucket with suitable clustering
 
 Safety question:
-  Tạo và build index sẽ ảnh hưởng bao nhiêu tới cluster đang ghi?
+  How much will creating and building the index affect a cluster under active writes?
 ~~~
 
-### 3.1. Thu thập những thông tin tối thiểu
+### 3.1. Gather Minimum Baseline Facts
 
-| Nhóm thông tin | Câu hỏi |
+| Information Group | Questions |
 | --- | --- |
-| Phiên bản/phân phối | Cluster đang dùng bản Cassandra nào? Có SAI hay không? |
-| Topology | Bao nhiêu DC, node, rack, RF? Node nào đang down/đang bootstrap? |
-| Schema | Tên keyspace, table, cột, kiểu, primary key, index hiện có? |
-| Dung lượng | Rows/SSTable/bytes, kích thước partition, TTL và lượng tombstone? |
-| Độ chọn lọc | Brand phổ biến nhất khớp bao nhiêu rows? Long tail ra sao? |
-| Workload | Read QPS, write QPS, p95/p99, lưu lượng giờ cao điểm? |
-| Tài nguyên | Disk free, CPU, heap/GC, compaction backlog, disk throughput? |
-| SLA | Query mới có latency mục tiêu nào, ảnh hưởng tối đa lên traffic cũ? |
-| Migration | Ai kiểm soát schema, có cửa sổ chạy thử, feature flag và rollback không? |
-| Quyền | Account migration có quyền `CREATE INDEX` trong keyspace? |
+| Version / distribution | Which Cassandra release is running? Is SAI available? |
+| Topology | How many DCs, nodes, racks, RF? Are any nodes down or bootstrapping? |
+| Schema | Keyspace, table, columns, types, primary key, existing indexes? |
+| Volume | Rows/SSTables/bytes, partition sizes, TTLs, tombstone counts? |
+| Selectivity | How many rows match the most popular brand? What does the long tail look like? |
+| Workload | Read QPS, write QPS, p95/p99, peak-hour traffic? |
+| Resources | Free disk, CPU, heap/GC, compaction backlog, disk throughput? |
+| SLAs | Target latency for the new query, maximum impact allowed on existing traffic? |
+| Migration | Who controls schemas; are there test windows, feature flags, and rollbacks? |
+| Permissions | Does the migration account hold `CREATE INDEX` privileges in the keyspace? |
 
-Độ chọn lọc rất quan trọng. Nếu giá trị `brand='POPULAR'` khớp hàng triệu partition, `LIMIT 20` không tự biến query thành giá rẻ trong mọi tình huống: tìm các match đầu có thể vẫn liên quan nhiều đoạn index, node/replica, hay filtering/consistency. Đặc biệt, index trên trường có ít giá trị như `status='ACTIVE'` có thể tạo kết quả rất lớn.
+Selectivity is critical. If `brand='POPULAR'` matches millions of partitions, `LIMIT 20` does not automatically make the query cheap in all cases: finding the first matches can still touch many index segments, nodes/replicas, or filtering/consistency work. In particular, indexing low-cardinality fields like `status='ACTIVE'` can produce huge match sets.
 
-Ngược lại, nếu lookup theo `external_reference` gần như duy nhất, chỉ mục có thể phục vụ query hạn chế nhưng một **bảng theo reference** vẫn đáng cân nhắc nếu đó là đường đọc quan trọng ở QPS cao.
+Conversely, if looking up by `external_reference` is nearly unique, an index can serve bounded queries, though a **reference-keyed table** is still worth considering if it is a critical high-QPS read path.
 
-### 3.2. Lấy baseline trước thay đổi
+### 3.2. Capture Baseline Metrics Before Changing Anything
 
-Không chỉ đo query mới. Khi build index, ngay cả traffic cũ cũng có thể bị ảnh hưởng do tài nguyên dùng chung.
+Do not measure only the new query. During an index build, existing traffic can also suffer from shared resource contention.
 
-Baseline nên gồm:
+Baseline metrics should cover:
 
-- Latency p50/p95/p99 và timeout của các truy vấn **cũ**.
-- Throughput đọc/ghi, mức đồng thời/in-flight của driver.
-- CPU, heap, GC pauses, read/write IOPS, bandwidth của ổ đĩa.
-- Compaction backlog, pending tasks, disk free, tombstone cảnh báo.
-- Read/write latency ở node/coordinator, unavailable và dropped messages.
-- Tài nguyên theo từng DC/node để tránh chỉ nhìn trung bình cluster.
+- Latency p50/p95/p99 and timeouts of **existing** queries.
+- Read/write throughput and driver concurrency/in-flight request levels.
+- CPU, heap, GC pauses, disk read/write IOPS, and bandwidth.
+- Compaction backlog, pending tasks, free disk space, and tombstone warnings.
+- Node/coordinator read/write latency, unavailables, and dropped messages.
+- Per-DC/per-node resources to avoid looking only at cluster averages.
 
-Ghi rõ thời gian đo và cường độ tải. Không so sánh p99 giờ vắng khách trước migration với p99 giờ cao điểm sau migration rồi quy toàn bộ khác biệt cho index.
+Record measurement duration and traffic intensity. Never compare off-peak p99 before migration with peak-hour p99 after migration and blame the entire difference on the index.
 
-### 3.3. Cần có stop condition trước khi bắt đầu
+### 3.3. Define Stop Conditions Before Starting
 
-Ví dụ nguyên tắc vận hành:
+Example operational rule:
 
-> “Nếu p99 của đường đọc quan trọng, timeout rate hoặc compaction backlog vượt ngưỡng đã được đội vận hành phê duyệt trong thời gian quan sát, không mở thêm lưu lượng indexed; dừng rollout và điều tra.”
+> "If p99 of critical read paths, timeout rates, or compaction backlogs exceed the threshold approved by operations during the observation window, stop ramping indexed traffic, halt the rollout, and investigate."
 
-Không bịa số ngưỡng cố định cho mọi cluster. Hạn mức CPU, disk, latency và error budget phải được xác định từ baseline, SLA và capacity thật.
+Never invent universal numeric thresholds for every cluster. CPU, disk, latency, and error-budget caps must be derived from your real baseline, SLAs, and capacity.
 
-## 4. Chuẩn bị schema và tạo SAI
+## 4. Preparing Schema and Creating SAI
 
-Giả sử staging có Cassandra hỗ trợ SAI và keyspace `catalog` đã được tạo với replication phù hợp topology. Tạo bảng minh họa:
+Assume staging runs a Cassandra version supporting SAI and keyspace `catalog` was created with topology-appropriate replication. Create the illustrative table:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS catalog.products_by_id (
@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS catalog.products_by_id (
 );
 ~~~
 
-Truy vấn chi tiết theo key:
+Key-based detail query:
 
 ~~~sql
 SELECT product_id, brand, category, price, status
@@ -208,7 +208,7 @@ FROM catalog.products_by_id
 WHERE product_id = ?;
 ~~~
 
-Để thử query theo `brand`, tạo SAI:
+To test querying by `brand`, create SAI:
 
 ~~~sql
 CREATE CUSTOM INDEX IF NOT EXISTS product_brand_sai
@@ -216,9 +216,9 @@ ON catalog.products_by_id (brand)
 USING 'StorageAttachedIndex';
 ~~~
 
-**Quan trọng:** DDL trên chỉ dùng khi server hỗ trợ index class `StorageAttachedIndex`. Ở môi trường không hỗ trợ, phải dừng hoặc dùng giải pháp được version đó hỗ trợ; không thay thế bằng `ALLOW FILTERING` để giữ nguyên hợp đồng hiệu năng.
+**Important:** Use this DDL only when the server supports the `StorageAttachedIndex` class. In environments that do not support it, stop or use a mechanism supported by that version; never substitute `ALLOW FILTERING` to keep the same performance contract.
 
-### 4.1. Query cần index
+### 4.1. Indexed Query
 
 ~~~sql
 SELECT product_id, brand, category, price, status
@@ -227,14 +227,14 @@ WHERE brand = 'ExampleBrand'
 LIMIT 20;
 ~~~
 
-Khi index đã sẵn sàng, query này có thể khai thác SAI để tìm các row matching. Tuy nhiên:
+Once the index is ready, this query can leverage SAI to locate matching rows. However:
 
-- Không có bảo đảm thứ tự theo `updated_at`, `price` hay `product_id`.
-- `LIMIT 20` giới hạn số row, nhưng **không** tạo trang thứ hai bằng offset.
-- Hiệu năng phụ thuộc số match, phân bố dữ liệu, server/driver version và workload.
-- Nếu cần nhiều filter, phải kiểm tra sự hỗ trợ, kế hoạch thực thi và selectivity của từng index; không giả định index trên một cột tự tối ưu mọi phép kết hợp.
+- There is no guaranteed order by `updated_at`, `price`, or `product_id`.
+- `LIMIT 20` caps returned rows, yet **does not** enable a second page via offset.
+- Performance depends on match counts, data distribution, server/driver versions, and workload.
+- If multiple filters are needed, check operator support, execution plans, and selectivity of each index; never assume single-column indexes automatically optimize arbitrary combinations.
 
-### 4.2. Truy vấn metadata index
+### 4.2. Querying Index Metadata
 
 ~~~sql
 SELECT index_name, kind, options
@@ -243,19 +243,19 @@ WHERE keyspace_name = 'catalog'
   AND table_name = 'products_by_id';
 ~~~
 
-`system_schema.indexes` cho biết **index được khai báo** trong schema: tên, loại và options (tùy phiên bản Cassandra). Nó **không phải** một chỉ báo phổ quát rằng build dữ liệu cũ đã hoàn tất trên mọi node.
+`system_schema.indexes` reports **declared indexes** in the schema: name, kind, and options (depending on Cassandra version). It is **not** a universal indicator that building historical data has finished across all nodes.
 
-Trong `cqlsh` có thể dùng:
+In `cqlsh`, you can run:
 
 ~~~text
 DESCRIBE TABLE catalog.products_by_id;
 ~~~
 
-`DESCRIBE` là tiện ích của `cqlsh`, không phải CQL command trong prepared statement của ứng dụng. Đối chiếu kết quả với migration, đặt tên index và loại implementation dự kiến.
+`DESCRIBE` is a `cqlsh` utility, not a CQL command for application prepared statements. Cross-check output against your migration, expected index name, and implementation class.
 
-### 4.3. Lưu ý IF NOT EXISTS
+### 4.3. Note on IF NOT EXISTS
 
-Một migration chạy lại:
+Re-running a migration:
 
 ~~~sql
 CREATE CUSTOM INDEX IF NOT EXISTS product_brand_sai
@@ -263,86 +263,86 @@ ON catalog.products_by_id (brand)
 USING 'StorageAttachedIndex';
 ~~~
 
-có thể không tạo thêm index khi tên `product_brand_sai` đã tồn tại. Nhưng điều đó **không** chứng minh index hiện tại trỏ đến đúng cột, đúng implementation hoặc có trạng thái build tốt. Vì vậy post-check phải kiểm tra **định nghĩa thực** và readiness, không chỉ bắt exception của DDL.
+may avoid creating a duplicate index when `product_brand_sai` already exists. However, that **does not** prove the existing index points to the right column, uses the right implementation, or is in a healthy build state. Post-checks must inspect the **actual definition** and readiness, not merely catch DDL exceptions.
 
-## 5. Các giai đoạn triển khai an toàn
+## 5. Safe Deployment Phases
 
-Một rollout index có thể chia thành sáu giai đoạn:
+An index rollout can be structured into six phases:
 
 ~~~mermaid
 flowchart TD
-    A["0. Baseline & capacity"] --> B["1. Kiểm thử trên staging có dữ liệu"]
-    B --> C["2. Tạo index bằng migration"]
+    A["0. Baseline & capacity"] --> B["1. Test in staging with data"]
+    B --> C["2. Create index via migration"]
     C --> D{"3. Schema + build readiness?"}
-    D -->|Chưa| E["Quan sát logs/metrics, không mở traffic"]
+    D -->|Not yet| E["Watch logs/metrics, keep traffic off"]
     E --> D
-    D -->|Đạt| F["4. Canary query với tải nhỏ"]
-    F --> G{"5. SLO và correctness đạt?"}
-    G -->|Không| H["Tắt feature, điều tra / rollback"]
-    G -->|Có| I["6. Ramp traffic, giám sát write & read"]
+    D -->|Ready| F["4. Canary query at low load"]
+    F --> G{"5. SLO and correctness met?"}
+    G -->|No| H["Disable feature, investigate / rollback"]
+    G -->|Yes| I["6. Ramp traffic, monitor writes & reads"]
 ~~~
 
-### 5.1. Giai đoạn 0: baseline và capacity
+### 5.1. Phase 0: Baseline and Capacity
 
-- Kiểm tra cluster không đang gặp outage, disk gần đầy hoặc compaction backlog nguy hiểm.
-- Xác định index sẽ được xây trên dữ liệu hiện hữu ở những node nào; data size quyết định khối lượng công việc.
-- Lập tài liệu schema, CQL, query traffic dự kiến và **phương án không dùng index**.
-- Chuẩn bị dashboard và truy cập log/metrics, cùng quyền tắt đường query mới.
-- Đảm bảo có không gian đĩa/CPU/I/O dành cho xây và duy trì index.
+- Verify the cluster is not experiencing outages, near-full disks, or dangerous compaction backlogs.
+- Identify which nodes will build the index over existing data; data size dictates the workload.
+- Document schema, CQL, expected query traffic, and the **non-index fallback plan**.
+- Prepare dashboards, log/metric access, and controls to disable the new query path.
+- Ensure sufficient disk, CPU, and I/O headroom to build and maintain the index.
 
-### 5.2. Giai đoạn 1: staging đại diện
+### 5.2. Phase 1: Representative Staging
 
-Test trên bảng chứa dữ liệu tương đối đại diện về:
+Test on a table with representative data covering:
 
-- Số row và phân bố brand/category.
-- SSTable count, độ lớn, compaction strategy, TTL và tombstone.
-- Tỷ lệ write/update/delete và read.
-- Những giá trị có cardinality thấp/cao và các truy vấn trả nhiều match.
+- Row counts and brand/category distributions.
+- SSTable counts, sizes, compaction strategies, TTLs, and tombstones.
+- Write/update/delete and read rates.
+- Both low- and high-cardinality values and queries matching many rows.
 
-Staging có 100 dòng không thể chứng minh index sẽ chạy tốt trên bảng hàng trăm triệu dòng. Nếu không có staging đủ dữ liệu, phải giảm rủi ro bằng canary hẹp và ngưỡng dừng nghiêm ngặt hơn.
+A staging table with 100 rows cannot prove an index will perform well on hundreds of millions of rows. If staging lacks full-scale data, reduce risk via narrow canaries and stricter stop thresholds.
 
-### 5.3. Giai đoạn 2: tạo index, chưa bật client query
+### 5.3. Phase 2: Create Index Without Enabling Client Queries
 
-Thực thi migration trong cửa sổ được phê duyệt. Ghi lại:
+Execute the migration within an approved window. Record:
 
-- Thời điểm và version schema.
-- Lệnh CQL thực tế và kết quả.
-- Tên index, keyspace/table/column.
-- Các node/DC đang khỏe tại thời điểm tạo.
-- Trạng thái build/compaction và sự cố phát sinh.
+- Timestamp and schema version.
+- Exact CQL command and result.
+- Index name, keyspace/table/column.
+- Healthy nodes/DCs at creation time.
+- Build/compaction status and any incidents.
 
-Không bật code query theo index cùng thời điểm bắt đầu build nếu chưa có cơ chế đảm bảo sẵn sàng cho mọi node liên quan.
+Do not enable application code querying the index at the exact moment the build starts unless readiness across all relevant nodes is verified first.
 
-### 5.4. Giai đoạn 3: chờ build và xác minh readiness
+### 5.4. Phase 3: Wait for Build and Verify Readiness
 
-Thực hiện **nhiều phép kiểm tra độc lập** ở phần 6 bên dưới. Việc schema đã lan tới các node không có nghĩa dữ liệu cũ đã được index. Khi build kéo dài, việc ưu tiên giảm tải hoặc chuyển lịch triển khai phải dựa trên metrics, không dựa vào “đã đợi được 5 phút”.
+Perform the **multiple independent checks** detailed in Section 6 below. Schema propagation to nodes does not mean historical data is indexed yet. When builds take a long time, decide whether to throttle or reschedule based on metrics, not "we already waited 5 minutes."
 
-### 5.5. Giai đoạn 4: canary
+### 5.5. Phase 4: Canary
 
-Chỉ sau khi readiness PASS, bật query mới cho:
+Only after readiness passes, enable the new query for:
 
-- Một lượng request nhỏ có kiểm soát.
-- Các giá trị brand có độ chọn lọc khác nhau.
-- Kết quả đối chiếu với nguồn đáng tin cậy/case test đã chuẩn bị.
-- CL và execution profile giống (hoặc gần) production dự kiến.
+- A small, controlled fraction of requests.
+- Brand values spanning varying selectivity.
+- Results cross-checked against trusted sources or prepared test cases.
+- Consistency levels and execution profiles matching (or closely resembling) production.
 
-Gắn feature flag hoặc routing policy để có thể tắt traffic indexed mà **không** cần xóa index ngay khi phát hiện lỗi.
+Wire a feature flag or routing policy so indexed traffic can be turned off **without** immediately dropping the index if issues surface.
 
-### 5.6. Giai đoạn 5–6: ramp dần và giám sát lâu hơn
+### 5.6. Phases 5–6: Gradual Ramp and Extended Observation
 
-Sau canary, tăng phần trăm request từng bước, theo dõi p95/p99, timeout, compaction và write latency. Đừng chỉ đo vài giây đầu; cần quan sát cả chu kỳ ghi/flush/compaction và giờ cao điểm. Nếu query mới làm write path xấu đi, đánh giá lại giá trị index so với read model riêng.
+After canary validation, step up request percentages gradually while watching p95/p99, timeouts, compaction, and write latency. Do not measure only the first few seconds; observe through flush/compaction cycles and peak hours. If the new query degrades the write path, re-evaluate the index's value against a dedicated read model.
 
-## 6. Chờ index sẵn sàng: ba lớp xác minh
+## 6. Waiting for Index Readiness: Three Verification Layers
 
-Điểm dễ nhầm nhất khi triển khai index trên dữ liệu đã tồn tại:
+The most common point of confusion when deploying an index on existing data:
 
-| Lớp trạng thái | Cách kiểm tra | Chưa đủ để khẳng định |
+| Status Layer | How to Verify | Not Yet Sufficient to Claim |
 | --- | --- | --- |
-| **DDL accepted** | CQL `CREATE INDEX` trả thành công | Các node đã nhận schema, build hoàn tất |
-| **Schema agreement** | Metadata/schema versions của các node thống nhất | Dữ liệu cũ đã có trong index trên mỗi replica |
-| **Build/query readiness** | Tín hiệu build/index từ node, query smoke tests và metrics dưới tải nhẹ | SLO vẫn đúng dưới tải production đầy đủ |
+| **DDL accepted** | CQL `CREATE INDEX` returns success | Nodes received schema; build completed |
+| **Schema agreement** | Node metadata/schema versions match | Historical data is indexed on every replica |
+| **Build/query readiness** | Node build/index signals, smoke-test queries, and light-load metrics | SLAs still hold under full production load |
 
-### 6.1. Lớp 1 — xác minh khai báo schema
+### 6.1. Layer 1 — Verify Schema Declaration
 
 ~~~sql
 SELECT index_name, kind, options
@@ -351,34 +351,34 @@ WHERE keyspace_name = 'catalog'
   AND table_name = 'products_by_id';
 ~~~
 
-Kết quả cần có `product_brand_sai`, options chỉ đúng index class/cột theo version. Nếu schema chưa thấy, kiểm tra migration/permission, không lập tức gửi hàng loạt retry DDL.
+Output should include `product_brand_sai` with options matching the expected index class/column for your version. If missing, check migration/permissions rather than firing a storm of DDL retries.
 
-### 6.2. Lớp 2 — schema agreement và node health
+### 6.2. Layer 2 — Schema Agreement and Node Health
 
-Các lệnh vận hành tham khảo (chỉ chạy khi được phép trên môi trường tương ứng):
+Reference operational commands (run only where permitted):
 
 ~~~text
 nodetool status
 nodetool describecluster
 ~~~
 
-`nodetool status` giúp xem node/DC, trạng thái up/down và sở hữu dữ liệu; `describecluster` có thể hỗ trợ quan sát schema versions tùy phiên bản. Chúng **không phải lệnh xác nhận SAI build hoàn tất**. Nếu cluster có schema disagreement hoặc node down, không nên vội chuyển traffic sang index mới.
+`nodetool status` shows nodes/DCs, up/down status, and data ownership; `describecluster` helps inspect schema versions depending on version. They **are not commands confirming SAI build completion**. If the cluster shows schema disagreement or down nodes, never rush traffic onto the new index.
 
-### 6.3. Lớp 3 — tiến độ build thực tế
+### 6.3. Layer 3 — Actual Build Progress
 
-Khi tạo index trên bảng có dữ liệu cũ, implementation có thể cần xây cấu trúc cho những SSTable hiện hữu. Hãy quan sát:
+When creating an index on a populated table, the implementation must build structures for existing SSTables. Observe:
 
-- Log server của **tất cả node/replica liên quan** về tiến độ, thành công hoặc thất bại của index build.
-- Chỉ số/metric/JMX tương ứng với implementation và phiên bản SAI đang chạy.
-- Sự thay đổi disk footprint, CPU, I/O và compaction/backlog trong lúc build.
-- Lỗi query báo index chưa có sẵn hoặc lỗi đọc/bind theo index, nếu phiên bản có.
-- Sự ổn định của node trong topology: không đang bootstrap/replace hoặc quá tải.
+- Server logs across **all relevant nodes/replicas** for index build progress, completion, or failures.
+- Version-appropriate SAI implementation metrics/JMX/virtual views.
+- Changes in disk footprint, CPU, I/O, and compaction/backlog during the build.
+- Query errors indicating the index is unavailable or index read/bind failures, if emitted by your version.
+- Topology stability: no nodes bootstrapping, replacing, or overloaded.
 
-**Không giả định có một bảng CQL hay lệnh `nodetool` duy nhất cho mọi Cassandra version để trả `ready=true`.** Các metric names, nodetool capabilities và logs khác nhau theo bản phát hành. Runbook phải chỉ rõ **version cụ thể** và tín hiệu readiness tương ứng được đội vận hành hỗ trợ.
+**Never assume a single CQL table or `nodetool` command across every Cassandra version returns `ready=true`.** Metric names, `nodetool` capabilities, and logs vary across releases. Your runbook must name the **exact version** and readiness signals supported by your operations team.
 
-### 6.4. Smoke test có kiểm soát
+### 6.4. Controlled Smoke Tests
 
-Sau khi đã thấy tín hiệu build hoàn tất, chạy query ở canary:
+Once build-completion signals appear, run canary queries:
 
 ~~~sql
 SELECT product_id, brand
@@ -387,32 +387,32 @@ WHERE brand = 'ExampleBrand'
 LIMIT 20;
 ~~~
 
-Thử cả:
+Test all of:
 
-- Giá trị có dữ liệu từ **trước khi tạo index**.
-- Giá trị sản phẩm vừa được ghi **sau khi tạo index**.
-- Giá trị không có bản ghi.
-- Giá trị hiếm và rất phổ biến.
-- Ghi update/delete với cột được index, rồi đọc theo kỳ vọng và mức consistency đã chọn.
+- Values present **before creating the index**.
+- Product values freshly written **after creating the index**.
+- Values with zero records.
+- Rare values and very common values.
+- Updates and deletes on the indexed column, followed by reads verifying expected consistency.
 
-Kết quả đọc cần được đối chiếu với dataset/expected keys đáng tin cậy. Query trả được 20 hàng **không chứng minh toàn bộ hàng cũ được index**, vì `LIMIT 20` có thể chỉ chạm một phần dữ liệu.
+Compare returned rows against trusted datasets/expected keys. A query returning 20 rows **does not prove all historical rows are indexed**, as `LIMIT 20` may touch only a slice of data.
 
-### 6.5. Readiness ở cluster nhiều DC
+### 6.5. Readiness in Multi-DC Clusters
 
-Nếu query mới sẽ được gọi từ nhiều DC, phải kiểm tra:
+If the new query will be called from multiple DCs, verify:
 
-- Từng DC có đủ node/replica theo RF.
-- Index build và trạng thái schema phù hợp ở các node có thể phục vụ query.
-- Query canary từ **mỗi vùng triển khai** với routing/local DC đúng.
-- Các vấn đề ghi/đọc đồng thời và độ trễ giữa DC.
+- Every DC has sufficient healthy nodes/replicas per RF.
+- Index build and schema status across nodes capable of serving queries.
+- Canary queries executed from **each deployment region** with proper local-DC routing.
+- Concurrent read/write behavior and cross-DC latency.
 
-Kiểm tra một lần trên một coordinator ở DC A **không** bảo đảm mọi node của DC B đã sẵn sàng. `LOCAL_QUORUM` không tự biến index chưa build trên một số replica thành vấn đề không tồn tại; hãy xác minh trước khi rollout đa vùng.
+Testing once against a coordinator in DC A **does not** guarantee every node in DC B is ready. `LOCAL_QUORUM` does not magically make an unbuilt index on certain replicas invisible; verify before multi-region rollout.
 
-## 7. Quan sát ảnh hưởng lên tải: không chỉ query indexed
+## 7. Observing Load Impact: Not Just Indexed Queries
 
-Một index có chi phí trên cả **đường ghi, lưu trữ và vận hành**. Khi thêm index mới, hệ thống có thể phải xây dữ liệu cũ, duy trì index khi insert/update/delete, và quản lý index qua flush/compaction.
+An index carries costs across the **write, storage, and operational paths**. Adding a new index requires building over existing data, maintaining the index on inserts/updates/deletes, and managing index lifecycle across flushes and compactions.
 
-### 7.1. Các nguồn chi phí
+### 7.1. Sources of Cost
 
 ~~~mermaid
 flowchart LR
@@ -428,46 +428,46 @@ flowchart LR
     J --> H
 ~~~
 
-Tùy index implementation/version, chi tiết cơ chế khác nhau. Tuy nhiên, cần xác định tổng tải theo **workload trước và sau**, không chỉ latency của SELECT mới.
+Exact internals vary by index implementation and version. Nevertheless, measure **overall workload before and after**, not just the latency of the new `SELECT`.
 
-### 7.2. Những chỉ số phải theo dõi
+### 7.2. Metrics to Monitor
 
-| Nhóm | Tín hiệu | Cần phát hiện |
+| Group | Signals | What to Catch |
 | --- | --- | --- |
-| Đọc cũ | p50/p95/p99, read timeouts | Index build có làm đường đọc đang ổn định bị chậm? |
-| Đọc indexed | p95/p99, số results, query latency | SAI có đáp ứng SLA ở các giá trị brand khác nhau? |
-| Ghi | write latency, throughput, write timeout | Maintenance/build có làm đường ghi chậm? |
-| CPU/heap | CPU saturation, heap occupancy, GC pauses | Index work có gây áp lực bộ nhớ/CPU? |
-| Disk | Read/write IOPS, bandwidth, free bytes | Build tạo nhiều I/O, footprint làm gần đầy disk? |
-| Compaction | Pending tasks, bytes compacted, backlog | Index work ảnh hưởng chu kỳ SSTable? |
-| SAI/index | Build progress, index size, failures, query metrics của version | Có node chưa build xong, lỗi index hoặc tăng chi phí? |
-| Hệ phân tán | Unavailable, dropped messages, pool in-flight, retry/speculation | Tải mới gây bất ổn coordinator/replica? |
-| Dữ liệu | Tombstone warnings, TTL, partition size | Query phải đọc/xử lý nhiều bản ghi chết hoặc partition nóng? |
-| Ứng dụng | Error budget, HTTP p99, canary-vs-control | Tác động có nhìn thấy ở người dùng cuối? |
+| Existing reads | p50/p95/p99, read timeouts | Does the index build slow down previously stable read paths? |
+| Indexed reads | p95/p99, result counts, query latency | Does SAI meet SLAs across different brand values? |
+| Writes | write latency, throughput, write timeouts | Does maintenance/build slow the write path? |
+| CPU / heap | CPU saturation, heap occupancy, GC pauses | Does index work pressure memory or CPU? |
+| Disk | Read/write IOPS, bandwidth, free bytes | Does building cause heavy I/O or exhaust disk capacity? |
+| Compaction | Pending tasks, bytes compacted, backlog | Does index work disrupt SSTable compaction cycles? |
+| SAI / index | Build progress, index size, failures, version-specific query metrics | Are any nodes still building, failing index lookups, or spiking costs? |
+| Distributed health | Unavailables, dropped messages, in-flight pools, retries/speculation | Does the new load destabilize coordinators or replicas? |
+| Data | Tombstone warnings, TTLs, partition sizes | Are queries scanning dead records or hitting hot partitions? |
+| Application | Error budget, HTTP p99, canary vs. control | Is any degradation visible to end users? |
 
-Không bịa ngưỡng 70% CPU/10 ms latency cho mọi hệ thống. Nên định nghĩa **baseline theo giờ**, so sánh canary với traffic control, và liên hệ tới SLA được chấp thuận.
+Do not hardcode 70% CPU or 10 ms latency thresholds for all systems. Define **hourly baselines**, compare canary against control traffic, and tie alerts to approved SLAs.
 
-### 7.3. Query thấp cardinality dễ đánh lừa
+### 7.3. Low-Cardinality Queries Easily Mislead
 
-Giả sử bảng có 50 triệu sản phẩm, trong đó 40 triệu có `status='ACTIVE'`. Index trên `status` giúp xác định điều kiện nhưng có thể dẫn tới lượng match quá lớn; `LIMIT 20` không đảm bảo query luôn rẻ nếu cần qua nhiều node/đoạn index và lấy row phù hợp.
+Suppose a table holds 50 million products, 40 million having `status='ACTIVE'`. An index on `status` matches the predicate yet can yield a huge candidate set; `LIMIT 20` does not guarantee the query stays cheap if it traverses many nodes/index segments to retrieve matching rows.
 
-Do đó, khi thử index:
+Therefore, when testing indexes:
 
-- Không chỉ kiểm tra giá trị rất hiếm; phải thử **hot values**.
-- Không chỉ đo trung bình; p95/p99 và timeout quan trọng.
-- Không chỉ thử 1 request; cần tỷ lệ đồng thời gần tải thật.
-- Không chỉ đo SELECT; ghi và compaction có thể xấu đi.
-- Không chỉ đo lúc chưa build; phải đo cả sau khi index đã hoạt động liên tục.
+- Do not test only rare values; test **hot values**.
+- Do not measure only averages; p95/p99 and timeouts matter.
+- Do not test only 1 request; drive concurrency near realistic load.
+- Do not measure only `SELECT`; writes and compaction can degrade.
+- Do not stop measuring right after build; measure after sustained index operation.
 
-### 7.4. Compaction, TTL và tombstone
+### 7.4. Compaction, TTLs, and Tombstones
 
-Nếu bảng thường xuyên UPDATE/DELETE hoặc sử dụng TTL, lifecycle của SSTable và index có thể phát sinh chi phí. Dữ liệu hết hạn/xóa không biến mất vật lý ngay lập tức. Khi query indexed trả nhiều row hoặc cần đọc base row, tombstone và compaction pressure vẫn có thể ảnh hưởng latency.
+If a table sees frequent `UPDATE`/`DELETE` traffic or uses TTLs, SSTable and index lifecycles incur extra work. Expired or deleted data does not disappear physically immediately. When indexed queries touch many rows or fetch base rows, tombstones and compaction pressure still affect latency.
 
-Lập kế hoạch quan sát sau ít nhất một số chu kỳ flush/compaction theo workload thực tế, không kết thúc kiểm thử ngay khi query canary đầu tiên đạt mục tiêu.
+Plan to observe through at least several flush/compaction cycles under real workloads rather than ending verification as soon as the first canary query passes.
 
-## 8. Indexed query không xóa giới hạn CQL
+## 8. Indexed Queries Do Not Remove CQL Limits
 
-Giả sử đã tạo SAI trên `brand`. Query:
+Suppose SAI is created on `brand`. The query:
 
 ~~~sql
 SELECT product_id, brand, category, price
@@ -476,29 +476,29 @@ WHERE brand = 'ExampleBrand'
 LIMIT 20;
 ~~~
 
-có thể dùng index. Nhưng các yêu cầu sau vẫn cần xem xét riêng:
+can use the index. Yet the following requests still require separate consideration:
 
-- “Sắp xếp tất cả sản phẩm thương hiệu theo `price ASC`.”
-- “Nhảy tới trang 500.”
-- “Đếm chính xác mọi sản phẩm matching theo thời gian thực.”
-- “Kết hợp 20 điều kiện tùy ý do người dùng tự chọn.”
-- “Tìm gần đúng theo từ khóa và xếp hạng relevance.”
-- “Join sản phẩm, kho, đơn hàng bằng foreign key.”
+- "Sort all products of a brand by `price ASC`."
+- "Jump to page 500."
+- "Count all matching products accurately in real time."
+- "Combine 20 arbitrary user-selected filters."
+- "Fuzzy keyword search with relevance ranking."
+- "Join products, inventory, and orders by foreign key."
 
-Index không tự tạo một B-tree global order hoặc query planner RDBMS đầy đủ. Với dữ liệu phân tán, mỗi điều kiện mới còn có thể đổi fan-out, số node/replica bị truy vấn, latency và tài nguyên.
+An index does not create a global B-tree order or a full RDBMS query planner. In distributed storage, every added predicate can alter fan-out, nodes/replicas queried, latency, and resource consumption.
 
-### 8.1. Có thể thêm index thứ hai, nhưng phải đo
+### 8.1. You Can Add a Second Index, but Measure It
 
-Nếu phiên bản SAI hỗ trợ tổ hợp điều kiện cần dùng, có thể cân nhắc thêm index cho `category`:
+If your SAI version supports combining required conditions, you may evaluate adding an index on `category`:
 
 ~~~sql
--- Index thứ hai chỉ sau khi đánh giá riêng về cost/benefit:
+-- Second index only after an independent cost/benefit assessment:
 CREATE CUSTOM INDEX IF NOT EXISTS product_category_sai
 ON catalog.products_by_id (category)
 USING 'StorageAttachedIndex';
 ~~~
 
-Ứng dụng có thể muốn:
+The application may want:
 
 ~~~sql
 SELECT product_id, brand, category, price
@@ -508,25 +508,25 @@ WHERE brand = 'ExampleBrand'
 LIMIT 20;
 ~~~
 
-Phải xác minh cú pháp, planner/index support và hiệu năng của tổ hợp này theo phiên bản Cassandra thật. Mỗi index thêm nghĩa là **thêm chi phí duy trì khi ghi**, disk footprint và tiềm năng tải ở compaction. Không tạo hàng loạt index trên mọi field chỉ để “dự phòng tương lai”.
+Verify syntax, planner/index support, and performance of this combination on your real Cassandra version. Each added index means **extra write maintenance overhead**, disk footprint, and potential compaction load. Never slap indexes onto every field "for future flexibility."
 
-### 8.2. `ALLOW FILTERING` không phải fallback an toàn
+### 8.2. `ALLOW FILTERING` Is Not a Safe Fallback
 
-Khi index chưa được tạo hoặc chưa sẵn sàng, không nên tự động chuyển query thành:
+When an index is not yet created or ready, never automatically fall back to:
 
 ~~~sql
--- KHÔNG khuyến nghị làm fallback production:
+-- NOT recommended as a production fallback:
 SELECT *
 FROM catalog.products_by_id
 WHERE brand = 'ExampleBrand'
 ALLOW FILTERING;
 ~~~
 
-`ALLOW FILTERING` có thể chấp nhận một truy vấn phải lọc/đọc lượng dữ liệu không dự đoán được; khi bảng tăng, chi phí có thể bùng và đè lên toàn cluster. Fallback an toàn hơn là **giữ đường query cũ**, dùng read model đã có hoặc tạm khóa feature với thông điệp rõ.
+`ALLOW FILTERING` may permit a query that reads and filters unpredictable volumes of data; as the table grows, cost can explode and crush the entire cluster. Safer fallbacks are **keeping the previous query path**, using an existing read model, or temporarily disabling the feature with a clear message.
 
-### 8.3. Paging và LIMIT trên indexed query
+### 8.3. Paging and LIMIT on Indexed Queries
 
-`LIMIT 20` giới hạn **tổng row trả về theo CQL**, còn driver `setPageSize(20)` điều khiển mục tiêu mỗi lần fetch. Muốn trang sau, cần paging state/cursor; Cassandra không có `OFFSET 50000 LIMIT 20` tổng quát.
+`LIMIT 20` caps **total rows returned by CQL**, while the driver's `setPageSize(20)` controls the target fetch size per round trip. For subsequent pages, use paging state/cursors; Cassandra has no general `OFFSET 50000 LIMIT 20`.
 
 ~~~java
 PreparedStatement prepared = session.prepare(
@@ -539,11 +539,11 @@ BoundStatement statement = prepared.bind(brand)
     .setIdempotent(true);
 ~~~
 
-Nếu service chỉ cần tối đa 20 row, đưa `LIMIT 20` vào CQL hoặc API contract tương ứng. Đừng lấy toàn bộ kết quả into `List` rồi chỉ hiển thị 20: driver có thể fetch nhiều trang và gây tải lớn.
+If the service only needs at most 20 rows, put `LIMIT 20` into the CQL or corresponding API contract. Never fetch unbounded results into a `List` and display only 20: the driver may fetch multiple pages and generate heavy load.
 
-Ngoài ra, thứ tự row từ indexed query không nên được coi là thứ tự ổn định theo ý nghĩa nghiệp vụ. Nếu cần UI có thứ tự theo `price`/`updated_at`, hãy dùng bảng với clustering order hoặc một hệ tìm kiếm có sort contract thích hợp.
+Moreover, row order from an indexed query must not be treated as a stable business ordering. If the UI needs ordering by `price` or `updated_at`, use a table with matching clustering order or a search engine with appropriate sorting contracts.
 
-### 8.4. COUNT không miễn phí vì có index
+### 8.4. COUNT Is Not Free Just Because an Index Exists
 
 ~~~sql
 SELECT COUNT(*)
@@ -551,13 +551,13 @@ FROM catalog.products_by_id
 WHERE brand = 'ExampleBrand';
 ~~~
 
-Nếu được phiên bản/query cho phép, tính tổng matching vẫn có thể phải duyệt nhiều kết quả, không tự có metadata count tức thời. Nếu UI bắt buộc “khoảng N sản phẩm”, cân nhắc aggregate có thời điểm as-of, job analytics hoặc cache, với quy tắc cập nhật và đối soát riêng.
+Even when permitted by the version/query, computing total matches can still traverse many results rather than reading an instant count metadata counter. If the UI requires "about N products", consider as-of-time aggregates, analytics jobs, or caches, with explicit update and reconciliation rules.
 
-## 9. Sử dụng index qua Spring Data Cassandra
+## 9. Using Indexes Through Spring Data Cassandra
 
-Spring Data Cassandra giúp ánh xạ entity và query, nhưng **không bảo đảm index sẵn sàng** và cũng không tự tạo một access pattern hiệu quả nếu CQL thiếu điều kiện đúng.
+Spring Data Cassandra handles entity and query mapping, yet **does not guarantee index readiness** and does not turn CQL lacking proper keys/predicates into an efficient access pattern.
 
-### 9.1. Entity của bảng gốc
+### 9.1. Entity for the Base Table
 
 ~~~java
 import java.math.BigDecimal;
@@ -592,13 +592,13 @@ public class ProductById {
     public ProductById() {
     }
 
-    // Constructors, getters và setters...
+    // Constructors, getters, and setters...
 }
 ~~~
 
-Entity phải được ánh xạ đúng keyspace/table và CQL types. `@Table("products_by_id")` không tự yêu cầu Cassandra tạo SAI. Nếu Spring Boot dùng `spring.cassandra.schema-action: none`, schema/index phải được quản lý bởi migration bên ngoài.
+Entities must map to the right keyspace/table and CQL types. `@Table("products_by_id")` does not ask Cassandra to create SAI. When Spring Boot uses `spring.cassandra.schema-action: none`, schemas/indexes must be managed by external migrations.
 
-### 9.2. CassandraTemplate query theo cột đã index
+### 9.2. CassandraTemplate Querying an Indexed Column
 
 ~~~java
 import java.util.List;
@@ -625,11 +625,11 @@ public class ProductSearchReader {
 }
 ~~~
 
-`CassandraTemplate` sẽ sử dụng metadata entity để dựng và ánh xạ CQL. Query chỉ hoạt động theo cách dự kiến khi **index phù hợp thực sự tồn tại và sẵn sàng trên cluster**, hoặc có đường access hợp lệ khác. Template không tự đợi background index build hoàn tất.
+`CassandraTemplate` uses entity metadata to build and map CQL. The query behaves as expected only when **a matching index actually exists and is ready on the cluster**, or another valid access path exists. The template does not wait for background index builds to complete.
 
-Nếu ứng dụng cần kiểu kết quả DTO, có thể dùng fluent projection (tùy phiên bản Spring Data) hoặc CQL chọn những cột cần thiết, nhưng projection **không** sửa đường query hoặc biến query scan thành index lookup.
+If the application needs a DTO return type, you can use fluent projections (depending on Spring Data version) or CQL selecting only needed columns, yet projections **do not** fix a query path or turn a scan into an index lookup.
 
-### 9.3. Repository với CQL rõ ràng
+### 9.3. Repository with Explicit CQL
 
 ~~~java
 import java.util.List;
@@ -653,11 +653,11 @@ public interface ProductByIdRepository
 }
 ~~~
 
-Đây là một **đường đọc phụ thuộc SAI/secondary index**. Không bật method cho toàn bộ request chỉ vì code compile. Migration và readiness của index phải hoàn tất trước. Nếu query này được gọi trên schema không có đường index phù hợp, server có thể báo lỗi hoặc yêu cầu lọc/scan, trái dự đoán.
+This is a **read path dependent on SAI/secondary index**. Never enable this method for all traffic just because it compiles. Index migration and readiness must finish first. If called against a schema lacking a suitable index path, the server may raise an error or require filtering/scanning unexpectedly.
 
-### 9.4. Java Driver và prepared statements
+### 9.4. Java Driver and Prepared Statements
 
-Khi cần set consistency/timeout/page size rõ ràng:
+When explicit consistency, timeout, and page size are needed:
 
 ~~~java
 import java.time.Duration;
@@ -679,11 +679,11 @@ BoundStatement statement = prepared.bind(brand)
     .setIdempotent(true);
 ~~~
 
-Giá trị trên chỉ để minh họa, phải chọn theo RF/local DC/SLA thật. `setIdempotent(true)` phù hợp cho truy vấn SELECT thuần, nhưng không tự bảo đảm retry của các mutation index-related đều an toàn.
+Values above are illustrative; choose them from actual RF, local DC, and SLAs. `setIdempotent(true)` fits pure `SELECT` queries, though it does not automatically make retries of index-related mutations safe.
 
-### 9.5. Quản lý schema bằng migration
+### 9.5. Managing Schemas via Migrations
 
-Không để mỗi instance Spring Boot chạy DDL tạo index vào lúc startup không kiểm soát, đặc biệt khi có hàng chục pod:
+Do not let every Spring Boot instance run index-creation DDL uncoordinated at startup, especially across dozens of pods:
 
 ~~~yaml
 spring:
@@ -693,21 +693,21 @@ spring:
     schema-action: none
 ~~~
 
-Cấu hình trên minh họa ứng dụng **không tự tạo schema**; DDL index được thực thi bởi workflow migration do đội vận hành kiểm soát. Tên DC/keyspace phải khớp môi trường thật. Mỗi ứng dụng vẫn cần quyền SELECT/INSERT/UPDATE phù hợp; DDL nên thuộc quyền của pipeline migration với phân quyền tối thiểu cần thiết.
+This configuration shows the application **does not auto-generate schemas**; index DDL is executed by an operations-controlled migration workflow. DC and keyspace names must match your real environment. The application retains appropriate `SELECT`/`INSERT`/`UPDATE` privileges; DDL belongs to the migration pipeline with least-privilege scoping.
 
-## 10. Write path, compaction và lifecycle index
+## 10. Write Path, Compaction, and Index Lifecycle
 
-Khi có index, một mutation trên bảng gốc có thể cần duy trì cấu trúc liên quan. Ảnh hưởng chính xác tùy SAI/2i và phiên bản, nhưng ba loại công việc thường cần theo dõi:
+When an index exists, a mutation on the base table must maintain corresponding structures. Exact impact varies across SAI/2i and versions, yet three phases require monitoring:
 
-1. **Initial build:** xây index trên dữ liệu/SSTable đã tồn tại.
-2. **Steady-state writes:** ghi mới, thay đổi cột indexed, xóa hoặc TTL hết hạn.
-3. **SSTable lifecycle:** flush, compaction, streaming/repair và các thao tác quản trị có thể liên quan công việc index.
+1. **Initial build:** indexing existing data and SSTables.
+2. **Steady-state writes:** new inserts, updates to indexed columns, deletes, or TTL expirations.
+3. **SSTable lifecycle:** flushes, compactions, streaming/repairs, and administrative actions involving index work.
 
-Index không phải một bảng denormalized do ứng dụng tự cập nhật thông qua repository khác. Với cơ chế index được Cassandra hỗ trợ, server quản lý cấu trúc index gắn với dữ liệu cơ sở. Tuy vậy, nếu một **read model nghiệp vụ khác** tồn tại (ví dụ `products_by_brand`), Spring Data không tự đồng bộ read model đó; ứng dụng phải thiết kế đường ghi riêng.
+An index is not a denormalized table manually updated by the application through another repository. For Cassandra-supported indexes, the server maintains index structures tied to base data. However, if a **separate business read model** exists (e.g., `products_by_brand`), Spring Data does not sync it automatically; the application must manage its own write path.
 
-### 10.1. Cập nhật giá trị của cột indexed
+### 10.1. Updating Indexed Column Values
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE catalog.products_by_id
@@ -715,89 +715,89 @@ SET brand = 'NewBrand'
 WHERE product_id = ?;
 ~~~
 
-Một truy vấn theo `brand='OldBrand'` và query theo `brand='NewBrand'` phải được kiểm thử theo consistency và trạng thái mutation thực tế. Chỉ mục được thiết kế để phản ánh cập nhật bảng gốc, nhưng đọc trên một replica chưa bắt kịp hoặc khi có timeout/compaction có thể xuất hiện hành vi mà SLO cần đánh giá.
+Queries for `brand='OldBrand'` and `brand='NewBrand'` must be tested under realistic consistency and mutation states. Indexes are designed to reflect base updates, yet reading from a lagging replica or during timeouts/compaction can exhibit behaviors your SLAs must account for.
 
-Nếu chuyển trạng thái nghiệp vụ qua nhiều bảng denormalized, chuyện đó vẫn tách biệt với việc cập nhật index vật lý của một bảng.
+Transitioning business state across multiple denormalized tables remains completely separate from maintaining a single table's physical index.
 
-### 10.2. TTL và xóa
+### 10.2. TTLs and Deletes
 
 ~~~sql
 DELETE FROM catalog.products_by_id
 WHERE product_id = ?;
 ~~~
 
-Cassandra sử dụng tombstone để biểu thị dữ liệu bị xóa; cleanup vật lý phụ thuộc lifecycle và repair/compaction. Với bảng có nhiều TTL/xóa, cần theo dõi query latency, tombstone scanning, disk footprint và index maintenance. Không giả định xóa row làm mọi byte trong index biến mất ngay.
+Cassandra uses tombstones to mark deleted data; physical cleanup depends on lifecycle, repairs, and compaction. On tables with heavy TTLs/deletes, monitor query latency, tombstone scans, disk footprint, and index maintenance. Never assume deleting a row immediately reclaims every byte inside the index.
 
-### 10.3. Repair và rebuild index
+### 10.3. Repair and Rebuilding Indexes
 
-Khi gặp lỗi nghiêm trọng do index missing/corrupt, phải xác nhận:
+When severe issues arise from missing or corrupt indexes, verify:
 
-- Bản Cassandra và index implementation đang dùng.
-- Node/partition nào bị ảnh hưởng.
-- Loại lỗi và bằng chứng từ log/metrics.
-- Khả năng rebuild/recreate và chi phí I/O/disk.
-- Cách tắt đường query mới trong lúc khắc phục.
+- The Cassandra version and index implementation in use.
+- Which nodes/partitions are affected.
+- The error type and evidence in logs/metrics.
+- Rebuild/recreate feasibility and I/O/disk cost.
+- How to disable the new query path during remediation.
 
-Không tự chạy hàng loạt lệnh rebuild/repair/compaction trên toàn cụm chỉ vì một canary chậm. Các lệnh như `nodetool rebuild_index` (nếu bản đang dùng hỗ trợ) cần được kiểm tra đúng cú pháp/semantics theo version và có phê duyệt vận hành, bởi chúng có thể tạo tải đáng kể. Rebuild không thay thế việc phân tích nguyên nhân.
+Never run cluster-wide rebuild/repair/compaction commands blindly just because one canary slowed down. Commands like `nodetool rebuild_index` (if supported by your version) must be checked for exact version syntax/semantics and receive operational approval, as they generate heavy load. Rebuilding does not replace root-cause analysis.
 
-## 11. Rollback: ưu tiên tắt feature trước khi thay schema
+## 11. Rollback: Disable Features First Before Altering Schema
 
-Một rollout index nên có **hai cấp rollback**.
+An index rollout should have **two rollback tiers**.
 
-### 11.1. Cấp 1 — tắt đường query indexed
+### 11.1. Tier 1 — Disable the Indexed Query Path
 
-Nếu query mới gây timeout, ảnh hưởng đường ghi hoặc sai kết quả:
+If the new query causes timeouts, degrades writes, or returns wrong results:
 
-1. Tắt feature flag/routing cho truy vấn theo index.
-2. Quay lại endpoint cũ, read model đã tồn tại hoặc trả thông điệp không hỗ trợ tạm thời.
-3. Duy trì metrics và logs để điều tra.
-4. Đảm bảo request in-flight được xử lý theo deadline/timeout an toàn.
-5. Chỉ mở lại sau khi hiểu nguyên nhân và readiness/perf đạt yêu cầu.
+1. Turn off the feature flag/routing for the indexed query.
+2. Fall back to the old endpoint, an existing read model, or return a temporary unsupported notice.
+3. Preserve metrics and logs for investigation.
+4. Ensure in-flight requests drain within safe deadlines/timeouts.
+5. Re-enable only after root cause, readiness, and performance checks pass.
 
-Đây thường là cách giảm rủi ro nhanh mà không bắt buộc thay đổi schema ngay.
+This usually cuts risk quickly without forcing immediate schema changes.
 
-### 11.2. Cấp 2 — bỏ index bằng migration
+### 11.2. Tier 2 — Drop the Index via Migration
 
-Nếu kết luận index không còn đáng duy trì, có thể lên kế hoạch:
+If you conclude the index is not worth keeping, plan:
 
 ~~~sql
 DROP INDEX IF EXISTS catalog.product_brand_sai;
 ~~~
 
-Cú pháp/thẩm quyền DROP INDEX phải được kiểm tra theo Cassandra version và deployment. Xóa index có thể giải phóng cấu trúc lưu trữ theo lifecycle implementation, nhưng **không nên giả định disk I/O và dung lượng lập tức quay về baseline**. Cần theo dõi thao tác và xác minh sau DDL.
+Check `DROP INDEX` syntax and permissions against your Cassandra version and deployment. Dropping an index frees storage structures per the implementation's lifecycle, yet **never assume disk I/O and capacity snap back to baseline instantly**. Monitor the operation and verify post-DDL state.
 
-**Quan trọng:** Trước khi DROP, bảo đảm không còn đường query production nào phụ thuộc index. Nếu vẫn còn, truy vấn có thể thất bại hoặc chuyển sang hành vi không phù hợp. Recreate sẽ kéo theo chi phí build lại dữ liệu cũ.
+**Important:** Before running `DROP`, confirm zero production query paths still depend on the index. If any remain, queries will fail or fall back into bad behavior. Recreating later will re-incur full historical build costs.
 
-### 11.3. Lưu bằng chứng để quyết định
+### 11.3. Keep Evidence to Inform Decisions
 
-Tài liệu rollback nên có:
+Rollback notes should capture:
 
-- Query/feature nào bị tắt, thời gian bắt đầu/kết thúc canary.
-- Dữ liệu latency/error/CPU/disk/compaction trước và sau.
-- Node/DC nào build chậm hoặc phát sinh lỗi.
-- Định nghĩa index và migration version.
-- Giải pháp tiếp theo: tối ưu query, thay bằng read model, giữ index nhưng giới hạn QPS, hoặc bỏ hẳn.
+- Which query/feature was disabled and canary start/stop times.
+- Before/after latency, error, CPU, disk, and compaction data.
+- Which nodes/DCs built slowly or raised errors.
+- Index definition and migration version.
+- Next steps: tune query, replace with a read model, keep index with QPS caps, or remove permanently.
 
-Không đánh giá index thành công chỉ từ việc “các query chạy được”; mức ảnh hưởng lên tổng cluster mới là tiêu chí vận hành.
+Never declare an index successful merely because "queries run"; total cluster impact is the operational criterion.
 
-## 12. Ví dụ runbook triển khai từ staging đến production
+## 12. Example Deployment Runbook from Staging to Production
 
-Một runbook tốt có checkpoints và người chịu trách nhiệm rõ ràng. Dưới đây là mẫu có thể tùy biến.
+A solid runbook defines explicit checkpoints and owners. Below is a customizable template.
 
-### Bước 1 — xác nhận môi trường
+### Step 1 — Confirm Environment
 
 ~~~text
-[ ] Cassandra version/distribution hỗ trợ SAI
-[ ] Đã chốt keyspace/table/column/type
-[ ] Đã đánh giá alternative: products_by_brand
-[ ] Có baseline read/write SLA và metrics
-[ ] Có disk/capacity headroom đủ cho index build
-[ ] Các DC/node/replica đang healthy
-[ ] Có feature flag tắt query mới
-[ ] Có owner theo dõi deployment và stop condition
+[ ] Cassandra version/distribution supports SAI
+[ ] Finalized keyspace/table/column/type
+[ ] Evaluated alternative: products_by_brand
+[ ] Have baseline read/write SLAs and metrics
+[ ] Sufficient disk/capacity headroom for index build
+[ ] All DCs/nodes/replicas are healthy
+[ ] Feature flag exists to turn off the new query
+[ ] Assigned owner monitoring deployment and stop conditions
 ~~~
 
-### Bước 2 — tạo schema trên staging
+### Step 2 — Create Schema in Staging
 
 ~~~sql
 CREATE CUSTOM INDEX IF NOT EXISTS product_brand_sai
@@ -805,7 +805,7 @@ ON catalog.products_by_id (brand)
 USING 'StorageAttachedIndex';
 ~~~
 
-Đọc metadata:
+Inspect metadata:
 
 ~~~sql
 SELECT index_name, kind, options
@@ -814,24 +814,24 @@ WHERE keyspace_name = 'catalog'
   AND table_name = 'products_by_id';
 ~~~
 
-So sánh schema với định nghĩa mong muốn. Nếu index cùng tên nhưng sai cột/implementation, dừng migration để xác định xung đột; không tự coi `IF NOT EXISTS` là thành công học thuật.
+Compare the schema against the desired definition. If an index with the same name targets the wrong column or implementation, halt the migration to resolve the conflict; never treat `IF NOT EXISTS` as technical success.
 
-### Bước 3 — theo dõi build trên các node
+### Step 3 — Monitor Builds Across Nodes
 
 ~~~text
-[ ] Schema agreement được xác minh
-[ ] Không có node liên quan đang down/không đủ RF
-[ ] Logs/metrics báo build hoàn tất theo version đang dùng
-[ ] Không còn lỗi build/index availability chưa xử lý
-[ ] Disk, CPU, I/O, heap, compaction nằm trong ngưỡng chấp nhận
-[ ] Read/write traffic cũ chưa suy giảm ngoài error budget
+[ ] Schema agreement verified
+[ ] No relevant nodes down or below RF
+[ ] Logs/metrics confirm build completion for the running version
+[ ] Zero unresolved build or index availability errors
+[ ] Disk, CPU, I/O, heap, and compaction remain within thresholds
+[ ] Existing read/write traffic has not degraded outside error budgets
 ~~~
 
-Không có con số thời gian chờ chung. Bảng lớn, số SSTable, topology và tải hiện tại có thể làm build khác biệt lớn giữa staging và production.
+There is no universal wait time. Large tables, SSTable counts, topology, and live load can make build durations diverge wildly between staging and production.
 
-### Bước 4 — đối chiếu dữ liệu
+### Step 4 — Reconcile Data
 
-Chuẩn bị một vài sản phẩm đã tồn tại trước CREATE INDEX, một số vừa insert và một số vừa update `brand`. Chạy:
+Prepare a few products that existed before `CREATE INDEX`, some freshly inserted, and some with updated `brand`. Run:
 
 ~~~sql
 SELECT product_id, brand, price
@@ -840,70 +840,70 @@ WHERE brand = 'ExampleBrand'
 LIMIT 20;
 ~~~
 
-So sánh kết quả với expected keys từ test dataset đã kiểm soát. Thử cả giá trị rỗng, không tồn tại và brand có nhiều match. Kiểm chứng không chỉ query có trả row mà còn không có lỗi index build/availability trên các coordinator/replica được sử dụng.
+Compare results against expected keys from a controlled test dataset. Test empty values, non-existent values, and high-match brands. Verify not only that rows return, but also that zero index build/availability errors occur on coordinators and replicas used.
 
-### Bước 5 — chạy benchmark có kiểm soát
+### Step 5 — Run Controlled Benchmarks
 
-Chạy tải dần, bao gồm:
+Ramp load gradually, including:
 
-- Truy vấn trực tiếp theo `product_id` (control).
-- Truy vấn mới theo `brand` (indexed).
-- Mixed read/write workload ở các mức QPS đại diện.
-- Insert/update/delete `brand` khi query đồng thời.
-- Nhiều giá trị brand với phân bố không đều.
+- Direct queries by `product_id` (control).
+- New queries by `brand` (indexed).
+- Mixed read/write workloads at representative QPS.
+- Concurrent inserts/updates/deletes of `brand` while querying.
+- Multiple brands with skewed distributions.
 
-Ghi số liệu cùng baseline, p95/p99, tail timeout và ảnh hưởng lên write path. Nếu SLO không đạt, dừng trước khi chuyển production.
+Log numbers alongside baseline, p95/p99, tail timeouts, and write-path impact. If SLAs fail, halt before moving to production.
 
-### Bước 6 — production DDL với traffic cũ
+### Step 6 — Production DDL Under Existing Traffic
 
-Tạo index theo migration một lần, chưa bật traffic mới. Xác nhận schema và build trên topology production, đặc biệt các DC mà app có thể dùng.
+Create the index once via migration while keeping new traffic off. Confirm schema and build status across production topology, especially every DC the app may hit.
 
-### Bước 7 — bật canary
+### Step 7 — Enable Canary
 
-Bật query qua feature flag cho một phần traffic nhỏ. Theo dõi dashboard; giữ khả năng tắt ngay. Không tự tăng tỉ lệ chỉ vì chưa thấy exception trong vài request.
+Enable the query via feature flag for a small traffic slice. Watch dashboards; keep the kill switch ready. Never raise percentages simply because no exceptions appeared in the first few requests.
 
-### Bước 8 — tăng traffic và đánh giá lâu dài
+### Step 8 — Ramp Traffic and Evaluate Long-Term Impact
 
-Nếu canary đúng và ổn định, tăng dần; ghi tác động sau các đợt flush/compaction và trong giờ cao điểm. Đánh giá lại lợi ích index so với chi phí duy trì trước khi tuyên bố deployment hoàn tất.
+If the canary stays accurate and stable, ramp up gradually; record impact across flush/compaction cycles and peak hours. Re-assess index benefit vs. maintenance cost before declaring deployment complete.
 
-## 13. Bài thực hành: quyết định dùng index hay bảng riêng
+## 13. Practice Exercise: Deciding Between an Index and a Separate Table
 
-### 13.1. Yêu cầu
+### 13.1. Requirements
 
-Một catalog có:
+A catalog has:
 
-- 10 triệu sản phẩm.
-- Query chính: tra theo `product_id`.
-- Query phụ: tìm sản phẩm theo `brand`, trả tối đa 20 item.
-- Query sắp ra mắt: “20 sản phẩm mới cập nhật gần nhất theo `brand`”.
+- 10 million products.
+- Primary query: lookup by `product_id`.
+- Secondary query: find products by `brand`, returning up to 20 items.
+- Upcoming query: "20 most recently updated products by `brand`".
 
-Bạn cần thiết kế rollout không làm ảnh hưởng API tra cứu chi tiết.
+You need to design a rollout that does not disrupt the detail-lookup API.
 
-### 13.2. Câu hỏi thiết kế
+### 13.2. Design Questions
 
-**A.** Có nên thêm index trên `brand` ngay để hỗ trợ cả hai query phụ?
+**A.** Should you immediately add an index on `brand` to support both secondary queries?
 
-Gợi ý: index có thể hỗ trợ **lọc theo brand** trong phạm vi version/query hợp lệ, nhưng không tự bảo đảm **sắp xếp toàn bộ sản phẩm của brand theo updated_at**. Query sắp xếp thường đòi bảng theo brand với clustering key/phân bucket phù hợp, hoặc một search/index system có sort semantics thích hợp.
+Hint: an index can support **filtering by brand** within version/query limits, yet it does not guarantee **sorting all products of a brand by `updated_at`**. The sorted query usually needs a brand-keyed table with appropriate clustering keys/bucketing, or a search/index system with matching sort semantics.
 
-**B.** Có thể tạo SAI xong rồi bật 100% traffic ngay không?
+**B.** Can you create SAI and immediately switch 100% of traffic on?
 
-Không. Cần đợi schema agreement, build readiness theo node/implementation, smoke test correctness và canary performance.
+No. You must wait for schema agreement, node/implementation build readiness, correctness smoke tests, and canary performance checks.
 
-**C.** Vì sao cần benchmark cả query theo `product_id` cũ?
+**C.** Why must you also benchmark the existing `product_id` query?
 
-Index build/maintenance dùng tài nguyên chung với traffic cũ. Một cải thiện ở query theo brand có thể làm p99 chi tiết sản phẩm tệ hơn; rollout chỉ thành công khi tổng hệ thống trong SLO.
+Index builds and maintenance share resources with existing traffic. Improving brand queries could degrade product-detail p99; a rollout succeeds only when the entire system stays within SLAs.
 
-**D.** Nếu `brand='PopularBrand'` trả 3 triệu hàng thì `LIMIT 20` có làm truy vấn rẻ tương đương `WHERE product_id=?` không?
+**D.** If `brand='PopularBrand'` matches 3 million rows, does `LIMIT 20` make the query as cheap as `WHERE product_id=?`?
 
-Không. Query indexed và partition-key lookup khác đường truy cập; selectivity, fan-out, tải và layout index cần được đo riêng.
+No. Indexed queries and partition-key lookups use different access paths; selectivity, fan-out, load, and index layout must be measured separately.
 
-**E.** Nếu migration trả thành công và `system_schema.indexes` có tên index, có thể xem “ready” chưa?
+**E.** If the migration succeeds and `system_schema.indexes` lists the index name, can it be considered "ready"?
 
-Chưa. Đây mới là lớp khai báo; phải xác minh build tiến độ/hoàn tất ở các node liên quan và query smoke tests.
+Not yet. That is only the declaration layer; verify build progress/completion on relevant nodes and run query smoke tests.
 
-### 13.3. Đề xuất bảng riêng cho đường sorted feed
+### 13.3. Proposing a Dedicated Table for the Sorted Feed
 
-Nếu sản phẩm cần danh sách mới cập nhật theo brand, có thể thiết kế:
+If the product needs a recently-updated list per brand, you can design:
 
 ~~~sql
 CREATE TABLE catalog.products_by_brand_month (
@@ -921,7 +921,7 @@ CREATE TABLE catalog.products_by_brand_month (
 );
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT product_id, updated_at, category, price
@@ -931,127 +931,127 @@ WHERE brand = ?
 LIMIT 20;
 ~~~
 
-Bảng này cho phép đọc có thứ tự trong một partition theo `brand/month`. Nếu cập nhật `updated_at`, vì nó là clustering key nên cần xử lý row ở khóa cũ và khóa mới, đồng bộ dữ liệu denormalized và tombstone. `month_bucket` giúp giới hạn partition, nhưng khi đọc xuyên nhiều tháng cần cursor/merge ở tầng ứng dụng.
+This table enables ordered reads within a `brand/month` partition. If `updated_at` changes, because it is a clustering key, you must handle both old and new key rows, denormalized synchronization, and tombstones. `month_bucket` bounds partition size, though reading across multiple months requires application-level cursors and merging.
 
-Đây là đánh đổi **thêm bảng và chi phí write** để đạt đường đọc có thứ tự rõ ràng. Không có lời khuyên phổ quát “index luôn tốt” hoặc “không bao giờ dùng index”; quyết định dựa trên access pattern và số đo thật.
+This trades **an extra table and write cost** for a clear, ordered read path. There is no universal rule saying "indexes are always good" or "never use indexes"; decide based on access patterns and real measurements.
 
-### 13.4. Bài test tích hợp trong Spring Data
+### 13.4. Integration Test Cases in Spring Data
 
-Với entity `ProductById` đã khai báo, thử các kịch bản:
+With the `ProductById` entity declared, test these scenarios:
 
-| Ca test | Kỳ vọng cần xác minh |
+| Test Case | Expectation to Verify |
 | --- | --- |
-| Query theo ID không có index | Vẫn đọc được, p99 không suy giảm đáng kể sau rollout |
-| Query theo brand trên staging trước index | Không coi `ALLOW FILTERING` là fallback đáp ứng SLA |
-| Query theo brand sau index và readiness | Kết quả khớp data fixture và không có lỗi |
-| Insert mới với brand được index | Truy vấn theo brand phản ánh ghi theo consistency đã chọn |
-| Update brand của sản phẩm | Không trả dữ liệu sai kéo dài; kiểm tra đồng bộ/index lifecycle |
-| Delete sản phẩm có index | Tombstone/compaction không gây tải bất thường |
-| Giá trị brand rất phổ biến | Latency, tài nguyên và timeout trong ngưỡng SLA |
-| Query có thêm category filter | Chỉ bật nếu version/index support, đã đo và có migration riêng |
-| Node down/multi-DC | Kiểm tra availability và trạng thái build ở từng vùng |
-| Feature flag OFF | Không gửi query mới dựa trên index |
-| DROP index thử nghiệm | Không còn đường query nào bị phụ thuộc |
-| Recreate index | Quay lại toàn bộ bước build/readiness/benchmark |
+| Query by ID without index | Continues reading; p99 shows no significant regression after rollout |
+| Query by brand on staging before index | Never treat `ALLOW FILTERING` as an SLA-compliant fallback |
+| Query by brand after index and readiness | Results match data fixtures with zero errors |
+| Insert new product with indexed brand | Brand query reflects write per chosen consistency level |
+| Update product's brand | No lingering stale results; verify sync and index lifecycle |
+| Delete product with index | Tombstones/compaction cause no abnormal load spikes |
+| Very popular brand value | Latency, resources, and timeouts stay within SLAs |
+| Query adding category filter | Enable only if version/index supports it, benchmarked, with separate migration |
+| Node down / multi-DC | Verify availability and build status in each region |
+| Feature flag OFF | Stops sending new index-dependent queries |
+| Experimental index DROP | Zero remaining query paths depend on it |
+| Index recreate | Re-runs full build, readiness, and benchmark checks |
 
-## 14. Các lỗi phổ biến
+## 14. Common Mistakes
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `CREATE CUSTOM INDEX` thất bại | Cluster/version không hỗ trợ SAI hoặc thiếu quyền | Kiểm tra version, index class và quyền DDL |
-| DDL thành công nhưng query lỗi | Schema/chỉ mục chưa sẵn sàng, CQL không được hỗ trợ | Kiểm tra agreement, build logs/metrics, schema, query |
-| `system_schema.indexes` có index nhưng canary sai | Metadata không chứng minh build đầy đủ hoặc test dataset có vấn đề | Đối chiếu build ở replica và dữ liệu nguồn |
-| p99 SELECT cũ tăng mạnh sau CREATE | Build dùng CPU/I/O/compaction chung | Dừng ramp, giảm tải, kiểm tra capacity và window |
-| Write latency cao khi index đã hoạt động | Maintenance index / compaction / nhiều write | So sánh baseline, đánh giá chi phí vs lợi ích |
-| Disk free giảm ngoài dự kiến | Index footprint/build/lifecycle | Theo dõi index size, SSTable/compaction, capacity |
-| Query brand phổ biến rất chậm | Kết quả nhiều, fan-out/selectivity thấp | Benchmark hot values, cân nhắc read model |
-| `ORDER BY updated_at DESC` không chạy như mong đợi | Indexed filter không tạo global ordering | Thiết kế bảng theo brand+clustering |
-| Dùng `ALLOW FILTERING` để né lỗi index | Quét/lọc không giới hạn | Tắt đường indexed, sửa schema/query thay vì ép scan |
-| `LIMIT 20` vẫn p99 cao | Index lookup và dữ liệu nền có thể đắt | Xem phân bố dữ liệu, node metrics, query plan/tracing |
-| Dùng một canary để kết luận multi-DC ready | Các DC/node không đồng nhất readiness | Kiểm chứng từng vùng, routing và CL |
-| `IF NOT EXISTS` được xem là khớp schema | Tên tồn tại nhưng định nghĩa có thể khác | Đọc `system_schema.indexes` và so sánh |
-| Drop index rồi app lỗi | Query path vẫn phụ thuộc index | Tắt feature/route trước, rồi migration |
-| Mở nhiều index vì mỗi field đều có filter | Tổng chi phí write/disk/compaction tăng | Ưu tiên query có giá trị, đo và giới hạn số index |
+| `CREATE CUSTOM INDEX` fails | Cluster/version lacks SAI or missing privileges | Check version, index class, and DDL permissions |
+| DDL succeeds, yet queries error | Schema/index not ready or unsupported CQL | Check agreement, build logs/metrics, schema, and query |
+| `system_schema.indexes` lists index, yet canary returns wrong data | Metadata does not prove full build or test data is flawed | Verify builds on replicas and compare against source data |
+| Existing SELECT p99 spikes after CREATE | Build competes for CPU/I/O/compaction | Pause ramp, throttle load, check capacity and window |
+| High write latency once index is active | Index maintenance, compaction, or heavy writes | Compare against baseline, evaluate cost vs. benefit |
+| Free disk drops unexpectedly | Index footprint, build, or lifecycle files | Monitor index size, SSTables/compaction, and capacity |
+| Queries for popular brands are very slow | Huge match counts, low selectivity/high fan-out | Benchmark hot values; consider a read model |
+| `ORDER BY updated_at DESC` does not behave as expected | Indexed filters do not create global ordering | Design a table with brand + clustering order |
+| Using `ALLOW FILTERING` to dodge index errors | Unbounded scanning/filtering | Disable indexed path; fix schema/query instead of forcing scans |
+| `LIMIT 20` still has high p99 | Index lookup and underlying reads can be costly | Inspect data skew, node metrics, query plan/tracing |
+| Using one canary to declare multi-DC readiness | DCs/nodes differ in readiness | Verify each region, routing, and CL |
+| Assuming `IF NOT EXISTS` guarantees schema match | Name exists, yet definition may differ | Query `system_schema.indexes` and compare |
+| Dropping index breaks application | Query path still depends on index | Toggle off feature/route first, then run migration |
+| Adding indexes everywhere because every field has a filter | Cumulative write/disk/compaction costs surge | Prioritize high-value queries, measure, and cap index counts |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Vì sao `CREATE INDEX` trả thành công chưa đủ để bật traffic indexed?
+**Question 1.** Why is `CREATE INDEX` returning success insufficient to enable indexed traffic?
 
-*Gợi ý:* Schema declaration, schema agreement và index build/query readiness là các trạng thái khác nhau.
+*Hint:* Schema declaration, schema agreement, and index build/query readiness are three separate states.
 
-**Câu 2.** `nodetool status` có chứng minh index build hoàn tất không?
+**Question 2.** Does `nodetool status` prove an index build has finished?
 
-*Đáp án:* Không. Nó nói về trạng thái node/topology, không phải readiness của index trên dữ liệu cũ.
+*Answer:* No. It reports node/topology state, not index readiness over existing data.
 
-**Câu 3.** Tại sao phải đo p99 của query `WHERE product_id=?` cũ sau khi tạo SAI trên `brand`?
+**Question 3.** Why must you measure p99 of the existing `WHERE product_id=?` query after creating SAI on `brand`?
 
-*Gợi ý:* Initial build, write maintenance và compaction dùng tài nguyên CPU/I/O/đĩa chung.
+*Hint:* Initial builds, write maintenance, and compaction share CPU, I/O, and disk resources.
 
-**Câu 4.** Index trên `brand` có bảo đảm `ORDER BY price ASC` trên toàn bộ sản phẩm matching không?
+**Question 4.** Does an index on `brand` guarantee `ORDER BY price ASC` across all matching products?
 
-*Đáp án:* Không. Index filter không tự tạo global sort theo cột khác.
+*Answer:* No. Index filters do not automatically create global sorting on another column.
 
-**Câu 5.** Khi không có SAI phù hợp, tại sao không mặc định thêm `ALLOW FILTERING`?
+**Question 5.** When no suitable SAI exists, why not add `ALLOW FILTERING` by default?
 
-*Gợi ý:* Có thể mở đường quét/lọc nhiều partition gây timeout và tải không dự đoán được.
+*Hint:* It can trigger scans/filtering across many partitions, causing timeouts and unpredictable load.
 
-**Câu 6.** Hai query theo cùng brand, một trả 50 match và một trả 2 triệu match, có nên chỉ benchmark query đầu không?
+**Question 6.** Two queries for the same brand: one returns 50 matches and the other 2 million. Should you benchmark only the first?
 
-*Đáp án:* Không. Cần kiểm tra các giá trị hiếm/phổ biến và phân bố thật.
+*Answer:* No. Test both rare and popular values and real distributions.
 
-**Câu 7.** `system_schema.indexes` xác minh được điều gì?
+**Question 7.** What does `system_schema.indexes` verify?
 
-*Gợi ý:* Sự tồn tại/định nghĩa index trong schema, không phải universal readiness flag.
+*Hint:* Index existence and definition in the schema—not a universal readiness flag.
 
-**Câu 8.** Vì sao SAI không tự đồng bộ bảng `products_by_brand` do ứng dụng tạo?
+**Question 8.** Why does SAI not automatically sync an application-created `products_by_brand` table?
 
-*Gợi ý:* Index vật lý của một bảng do Cassandra duy trì, còn read model là bảng nghiệp vụ khác cần write path riêng.
+*Hint:* Cassandra maintains a table's physical index, whereas a read model is a separate business table needing its own write path.
 
-**Câu 9.** Vì sao nên tắt query bằng feature flag trước khi DROP INDEX?
+**Question 9.** Why turn off queries via a feature flag before running `DROP INDEX`?
 
-*Gợi ý:* Tránh request còn phụ thuộc index thất bại; DROP/recreate còn có chi phí build.
+*Hint:* Avoids breaking requests still relying on the index; dropping and recreating also incurs rebuild costs.
 
-**Câu 10.** Tại sao `LIMIT 20` và `setPageSize(20)` không giống nhau?
+**Question 10.** Why are `LIMIT 20` and `setPageSize(20)` not the same thing?
 
-*Gợi ý:* LIMIT giới hạn tổng row CQL; page size chỉ mục tiêu cho mỗi lượt fetch.
+*Hint:* `LIMIT` caps total CQL rows; page size only sets the target fetch size per round trip.
 
-**Câu 11.** Nếu production có hai data center, readiness cần được xác nhận ở đâu?
+**Question 11.** If production spans two data centers, where must readiness be confirmed?
 
-*Gợi ý:* Các node/replica/vùng thực sự phục vụ query, không chỉ một coordinator.
+*Hint:* Across all nodes/replicas/regions actually serving queries, not just a single coordinator.
 
-**Câu 12.** Khi nào nên ưu tiên bảng `products_by_brand_month` thay vì chỉ SAI trên `brand`?
+**Question 12.** When should you prefer `products_by_brand_month` over just putting SAI on `brand`?
 
-*Gợi ý:* Khi business cần thứ tự `updated_at DESC` rõ ràng, throughput cao, latency ổn định và pagination theo bucket.
+*Hint:* When business rules require strict `updated_at DESC` ordering, high throughput, predictable latency, and bucketed pagination.
 
-## 16. Checklist triển khai production
+## 16. Production Deployment Checklist
 
-- **Version:** xác nhận Apache Cassandra/distribution hỗ trợ loại index được chọn; không sao chép DDL ngoài phiên bản.
-- **Query-driven:** có CQL cụ thể và business SLA; đã so sánh lựa chọn index với bảng theo partition/clustering.
-- **Selectivity:** biết phân bố giá trị, thử cả match hiếm và giá trị phổ biến/hot.
-- **Schema:** kiểm tra table/cột/kiểu/primary key, index đang tồn tại và migration version.
-- **Capacity:** baseline CPU, disk, heap, compaction, throughput, p95/p99 và error budget.
-- **Quyền:** migration có quyền DDL phù hợp; ứng dụng runtime không cần quyền CREATE INDEX.
-- **Build:** không coi DDL accepted hoặc schema agreement là index ready; quan sát logs/metrics theo version trên node liên quan.
-- **Canary:** đối chiếu dữ liệu cũ/mới, query ở các vùng, CL và workload đại diện.
-- **Traffic:** ramp theo feature flag, có stop condition và dashboard xác định.
-- **Read + write:** quan sát latency và lỗi của query cũ, indexed query và mutations.
-- **Paging:** LIMIT/page size/cursor đúng mục đích; không hứa OFFSET hoặc global ORDER BY.
-- **Consistency:** xác định RF/DC, LOCAL_ONE/LOCAL_QUORUM và hợp đồng dữ liệu trễ phù hợp.
-- **Lifecycle:** theo dõi index disk footprint, flush/compaction, TTL, tombstone và sự kiện node recovery.
-- **Rollback:** tắt đường indexed trước, chỉ DROP khi an toàn, lưu runbook để rebuild nếu cần.
-- **Bảo trì:** có owner giám sát metric, quyền truy cập logs và phương án đối soát khi kết quả bất thường.
-- **Không QA STEP_6 tại đây:** bài STEP_4 là nội dung knowledge; bước kiểm thử/đánh giá học thuật chuyên sâu được thực hiện ở luồng sau.
+- **Version:** confirmed Apache Cassandra/distribution supports the chosen index type; never copy DDL from another version.
+- **Query-driven:** have concrete CQL and business SLAs; compared index vs. partition/clustering table options.
+- **Selectivity:** know value distributions; tested both rare matches and common/hot values.
+- **Schema:** verified tables, columns, types, primary keys, existing indexes, and migration versions.
+- **Capacity:** captured baselines for CPU, disk, heap, compaction, throughput, p95/p99, and error budgets.
+- **Permissions:** migration pipeline holds proper DDL rights; runtime apps do not need `CREATE INDEX` privileges.
+- **Build:** never treat DDL accepted or schema agreement as index-ready; inspect version-appropriate logs/metrics on relevant nodes.
+- **Canary:** validated old/new data, multi-region queries, CL, and representative workloads.
+- **Traffic:** ramp behind feature flags with defined stop conditions and dashboards.
+- **Read + write:** monitor latency and errors across existing queries, indexed queries, and mutations.
+- **Paging:** use `LIMIT`, page size, and cursors appropriately; never promise SQL OFFSET or global `ORDER BY`.
+- **Consistency:** aligned RF/DC, `LOCAL_ONE`/`LOCAL_QUORUM`, and stale-data tolerances.
+- **Lifecycle:** watch index disk footprint, flush/compaction, TTLs, tombstones, and node recovery events.
+- **Rollback:** disable indexed path first, `DROP` only when safe, and keep rebuild runbooks ready.
+- **Maintenance:** assigned metric owners, log access, and reconciliation procedures for anomalous results.
+- **No STEP_6 QA here:** the STEP_4 article is knowledge content; in-depth academic testing/evaluation steps are carried out in the subsequent flow.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — Documentation](https://cassandra.apache.org/doc/latest/): kiểm tra tính năng SAI, secondary indexes, CQL và lệnh vận hành theo phiên bản server.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): `CREATE INDEX`, `SELECT`, partition key, `LIMIT`, consistency và các ràng buộc truy vấn.
-- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): mapping, repository, CassandraTemplate và cấu hình schema.
-- [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/): prepared statements, request options, paging và metrics (chọn tài liệu khớp driver version).
-- [Apache Cassandra Operations](https://cassandra.apache.org/doc/latest/cassandra/managing/): nodetool, node health, logging, compaction và hướng dẫn vận hành.
+- [Apache Cassandra — Documentation](https://cassandra.apache.org/doc/latest/): verify SAI features, secondary indexes, CQL, and operational commands per server version.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): `CREATE INDEX`, `SELECT`, partition keys, `LIMIT`, consistency, and query constraints.
+- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): mapping, repositories, `CassandraTemplate`, and schema configuration.
+- [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/): prepared statements, request options, paging, and metrics (choose docs matching your driver version).
+- [Apache Cassandra Operations](https://cassandra.apache.org/doc/latest/cassandra/managing/): `nodetool`, node health, logging, compaction, and operational guides.
 
-## Kết luận
+## Conclusion
 
-Triển khai chỉ mục trong Cassandra là **một thay đổi hạ tầng dữ liệu có tác động lên tải**, không chỉ là thêm một câu `CREATE INDEX`. Muốn thành công, phải chọn đúng query, index implementation và phiên bản; xác minh metadata, schema agreement **và quá trình build sẵn sàng trên các replica**; sau đó mới bật canary, tăng traffic và theo dõi đọc/ghi, CPU, đĩa, heap, compaction, timeout và consistency.
+Deploying an index in Cassandra is **a data-infrastructure change with direct load impact**, not just adding a `CREATE INDEX` statement. Success requires picking the right query, index implementation, and version; verifying metadata, schema agreement, **and build readiness across replicas**; and only then enabling canaries, ramping traffic, and tracking reads/writes, CPU, disk, heap, compaction, timeouts, and consistency.
 
-Trong **SPRING_DATA_CASSANDRA**, repository, CassandraTemplate và Java Driver giúp gọi CQL nhưng **không thay thế trách nhiệm vận hành index**. Một SAI phù hợp có thể mở ra đường lọc hữu ích, song không giải quyết tùy ý sorting, count, phân trang offset hay việc đồng bộ nhiều bảng denormalized. Với các truy vấn lõi có thứ tự và SLA cao, hãy so sánh thẳng với bảng được thiết kế theo partition/clustering key. Chỉ xem rollout hoàn tất khi dữ liệu đúng, tính sẵn sàng đã kiểm chứng và hiệu năng toàn cluster tiếp tục nằm trong mức chấp nhận được.
+In **SPRING_DATA_CASSANDRA**, repositories, `CassandraTemplate`, and the Java Driver issue CQL but **do not replace index operational ownership**. A well-chosen SAI index can unlock useful filtering paths, yet it will not solve arbitrary sorting, counting, offset pagination, or synchronizing multiple denormalized tables. For core queries requiring strict ordering and SLAs, compare directly against a table designed with partition and clustering keys. Declare a rollout complete only when data accuracy, readiness, and cluster-wide performance all remain within acceptable bounds.

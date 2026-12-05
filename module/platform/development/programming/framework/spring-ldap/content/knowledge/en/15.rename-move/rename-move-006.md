@@ -1,29 +1,29 @@
-# DN có multi-valued RDN khi rename và move trong Spring LDAP
+# DNs with Multi-Valued RDNs When Renaming and Moving in Spring LDAP
 
-Trong LDAP, mỗi entry được định vị bằng một **Distinguished Name (DN)**. DN được ghép từ các **Relative Distinguished Name (RDN)**, đi từ entry cụ thể đến các cấp cha. Phần lớn ví dụ nhập môn dùng RDN có một cặp thuộc tính–giá trị, như **uid=an**; tuy nhiên, LDAP cũng hỗ trợ **multi-valued RDN**: một RDN chứa **từ hai cặp thuộc tính–giá trị trở lên** cùng góp phần định danh entry.
+In LDAP, every entry is located by a **Distinguished Name (DN)**. A DN is composed of **Relative Distinguished Names (RDNs)** ordered from the specific entry up to its ancestor levels. Most introductory examples use RDNs with a single attribute–value pair, such as **uid=an**; however, LDAP also supports **multi-valued RDNs**: a single RDN containing **two or more attribute–value pairs** that together identify an entry.
 
-Điều này ảnh hưởng trực tiếp đến thao tác **rename** (đổi RDN) và **move** (đổi entry cha) trong Spring LDAP. Nếu phân tích nhầm dấu **+** thành dấu **,**, ứng dụng có thể trỏ đến một DN hoàn toàn khác; nếu chỉ sửa một thuộc tính nhưng quên phần còn lại của RDN, thao tác đổi tên có thể thất bại hoặc thay đổi định danh ngoài ý muốn.
+This directly affects **rename** (changing the RDN) and **move** (changing the parent entry) operations in Spring LDAP. If a **+** sign is mistakenly parsed as a **,** sign, the application may point to a completely different DN; if only one attribute is modified while the rest of the RDN is omitted, the rename operation may fail or unintentionally change the entry's identity.
 
-Bài này thuộc chương **Rename và move** của module **SPRING_LDAP**. Ta sẽ sử dụng quy tắc DN của LDAP, thư viện **javax.naming.ldap.LdapName/Rdn** của JNDI và thao tác **LdapTemplate.rename(...)** trong Spring LDAP để tạo, đọc, đổi tên và di chuyển entry có RDN nhiều giá trị một cách có kiểm soát.
+This lesson belongs to the **Rename and Move** chapter of the **SPRING_LDAP** module. We will use LDAP DN rules, JNDI's **javax.naming.ldap.LdapName/Rdn** classes, and Spring LDAP's **LdapTemplate.rename(...)** operation to create, read, rename, and move entries with multi-valued RDNs in a controlled manner.
 
-## 1. Đọc cấu trúc DN: dấu phẩy khác dấu cộng
+## 1. Reading DN Structure: Commas vs. Plus Signs
 
-Xét DN:
+Consider the DN:
 
 ~~~text
 cn=An Nguyen+uid=an,ou=people,dc=example,dc=org
 ~~~
 
-DN trên có **bốn RDN**, không phải năm:
+The DN above has **four RDNs**, not five:
 
-| Vị trí | RDN | Số cặp thuộc tính–giá trị (AVA) |
+| Position | RDN | Number of Attribute-Value Assertions (AVAs) |
 | --- | --- | --- |
-| Entry đích | **cn=An Nguyen+uid=an** | 2: **cn=An Nguyen**, **uid=an** |
-| Entry cha | **ou=people** | 1 |
-| Cấp domain | **dc=example** | 1 |
-| Cấp domain | **dc=org** | 1 |
+| Target entry | **cn=An Nguyen+uid=an** | 2: **cn=An Nguyen**, **uid=an** |
+| Parent entry | **ou=people** | 1 |
+| Domain level | **dc=example** | 1 |
+| Domain level | **dc=org** | 1 |
 
-**AVA (Attribute Value Assertion)** ở đây là một cặp tên thuộc tính và giá trị trong RDN. Dấu **+** ngăn cách các AVA **trong cùng một RDN**; dấu **,** ngăn cách **các RDN khác nhau**.
+An **AVA (Attribute Value Assertion)** here is a single attribute name and value pair inside an RDN. The **+** sign separates AVAs **within the same RDN**; the **,** sign separates **different RDNs**.
 
 ~~~text
 DN
@@ -33,35 +33,35 @@ DN
 └─ RDN 4: dc=org
 ~~~
 
-**cn=An Nguyen+uid=an** và **uid=an+cn=An Nguyen** biểu diễn cùng tập AVA trong một RDN. Theo quy tắc của multi-valued RDN, **thứ tự các AVA không tạo ra hai RDN khác nhau**. Ngược lại:
+**cn=An Nguyen+uid=an** and **uid=an+cn=An Nguyen** represent the same set of AVAs within one RDN. Under multi-valued RDN rules, **the ordering of AVAs does not produce two different RDNs**. Conversely:
 
 ~~~text
 cn=An Nguyen+uid=an,ou=people,dc=example,dc=org
 uid=an,cn=An Nguyen,ou=people,dc=example,dc=org
 ~~~
 
-là **hai DN có cấu trúc khác nhau**: dòng đầu có một RDN hai AVA tại vị trí lá; dòng sau có **hai RDN một AVA** liên tiếp. Vì vậy không được dùng dấu phẩy thay cho dấu cộng để “tách cho dễ đọc”.
+are **two structurally different DNs**: the first line has one RDN with two AVAs at the leaf position; the second line has **two consecutive single-AVA RDNs**. Therefore, never replace a plus sign with a comma to "split it for readability."
 
-> Multi-valued RDN **không đồng nghĩa** với thuộc tính nhiều giá trị. Một RDN có thể kết hợp **cn** và **uid** dù mỗi thuộc tính trong entry chỉ có một giá trị. Ngược lại, thuộc tính **memberOf** có thể mang nhiều giá trị nhưng không nhất thiết xuất hiện trong RDN.
+> A multi-valued RDN **is not the same** as a multi-valued attribute. An RDN can combine **cn** and **uid** even when each attribute in the entry has only one value. Conversely, the **memberOf** attribute may hold many values without appearing in the RDN.
 
-## 2. Giá trị có dấu cộng không tự động tạo multi-valued RDN
+## 2. Values Containing a Plus Sign Do Not Automatically Create a Multi-Valued RDN
 
-Khi một tên hiển thị thực sự chứa ký tự **+**, ký tự đó là **dữ liệu** và phải được escape trong chuỗi DN theo quy tắc RFC 4514.
+When a display name literally contains a **+** character, that character is **data** and must be escaped in the DN string according to RFC 4514 rules.
 
-| Chuỗi DN | Ý nghĩa |
+| DN String | Meaning |
 | --- | --- |
-| <code>cn=An+uid=an,ou=people</code> | Lá có **2 AVA**: cn=An và uid=an. |
-| <code>cn=An\+Binh,ou=people</code> | Lá có **1 AVA**: cn có giá trị **An+Binh**. |
-| <code>cn=An\+Binh+uid=an,ou=people</code> | Lá có **2 AVA**; giá trị **cn** chứa dấu cộng thật. |
-| <code>cn=An\, Binh+uid=an,ou=people</code> | Lá có **2 AVA**; giá trị **cn** chứa dấu phẩy thật. |
+| <code>cn=An+uid=an,ou=people</code> | Leaf has **2 AVAs**: cn=An and uid=an. |
+| <code>cn=An\+Binh,ou=people</code> | Leaf has **1 AVA**: cn has the value **An+Binh**. |
+| <code>cn=An\+Binh+uid=an,ou=people</code> | Leaf has **2 AVAs**; the **cn** value contains a literal plus sign. |
+| <code>cn=An\, Binh+uid=an,ou=people</code> | Leaf has **2 AVAs**; the **cn** value contains a literal comma. |
 
-Ngoài dấu cộng và dấu phẩy, cú pháp DN còn có các quy tắc escape khác cho dấu bằng, dấu gạch chéo ngược, dấu nháy kép, khoảng trắng đầu/cuối và một số ký tự đặc biệt. **Không tự viết hàm thay chuỗi** kiểu <code>replace("+", "\+")</code>: dấu cộng có thể là dấu phân cách hợp lệ hoặc là dữ liệu, và các ký tự khác vẫn cần xử lý.
+Besides plus signs and commas, DN syntax defines escaping rules for equals signs, backslashes, double quotes, leading/trailing spaces, and certain special characters. **Do not write custom string replacements** like <code>replace("+", "\+")</code>: a plus sign might be a valid delimiter or literal data, and other characters also need handling.
 
-Cách an toàn là xây RDN từ giá trị thô bằng **Rdn**, để thư viện tạo chuỗi DN đúng cú pháp. Cũng không nên so sánh hai DN bằng chuỗi nguyên văn vì thứ tự AVA và cách biểu diễn escape có thể khác dù cấu trúc tương đương.
+The safe approach is to construct the RDN from raw values using **Rdn**, letting the library produce syntactically valid DN strings. Also avoid comparing two DNs by raw string equality because AVA ordering and escape formatting can differ even when structures are equivalent.
 
-## 3. Dùng JNDI để phân tích multi-valued RDN
+## 3. Using JNDI to Parse Multi-Valued RDNs
 
-**LdapName** biểu diễn DN dưới dạng chuỗi RDN có cấu trúc; **Rdn** biểu diễn một RDN, gồm một hoặc nhiều AVA. Ví dụ:
+**LdapName** represents a DN as a structured sequence of RDNs; **Rdn** represents a single RDN consisting of one or more AVAs. Example:
 
 ~~~java
 import javax.naming.directory.Attributes;
@@ -71,11 +71,11 @@ import javax.naming.ldap.Rdn;
 LdapName dn = new LdapName(
         "cn=An Nguyen+uid=an,ou=people,dc=example,dc=org");
 
-System.out.println(dn.size());              // 4 RDN
+System.out.println(dn.size());              // 4 RDNs
 
-// Chỉ số LdapName bắt đầu từ RDN ít cụ thể nhất (bên phải).
+// LdapName index starts from the least specific RDN (on the right).
 Rdn leaf = dn.getRdn(dn.size() - 1);
-System.out.println(leaf.size());             // 2 AVA
+System.out.println(leaf.size());             // 2 AVAs
 
 Attributes namingAttrs = leaf.toAttributes();
 System.out.println(namingAttrs.get("cn").get());  // An Nguyen
@@ -86,13 +86,13 @@ LdapName equivalent = new LdapName(
 System.out.println(dn.equals(equivalent));   // true
 ~~~
 
-**Lưu ý API:** Trong JNDI, phương thức lấy **tất cả AVA** từ **Rdn** là **toAttributes()**. **Rdn.getType()** và **Rdn.getValue()** phù hợp hơn với RDN một AVA; với RDN nhiều AVA, chúng không đại diện cho toàn bộ RDN. Luôn đọc **toAttributes()** nếu cần kiểm tra mọi thành phần.
+**API note:** In JNDI, the method to retrieve **all AVAs** from an **Rdn** is **toAttributes()**. **Rdn.getType()** and **Rdn.getValue()** are better suited for single-AVA RDNs; for multi-AVA RDNs, they do not represent the entire RDN. Always read **toAttributes()** when you need to inspect every component.
 
-So sánh bằng **LdapName.equals(...)** xử lý sự khác biệt trong cách biểu diễn DN tốt hơn so sánh chuỗi. Tuy nhiên, không được coi thuật toán so sánh phía Java là thay thế hoàn toàn các **matching rule** và quy tắc chuẩn hóa danh tính của LDAP server. Khi thiết kế logic phân quyền, cần kiểm tra danh tính entry thực tế và quan hệ với base DN, thay vì chỉ dựa trên một chuỗi được client cung cấp.
+Comparing with **LdapName.equals(...)** handles differences in DN representation better than string comparison. However, Java-side comparison algorithms must not be treated as a full replacement for the LDAP server's **matching rules** and identity normalization rules. When designing authorization logic, verify the actual entry identity and its relationship to the base DN instead of relying solely on a client-supplied string.
 
-### Tạo multi-valued RDN đúng cách
+### Constructing a Multi-Valued RDN Correctly
 
-Với **Rdn(Attributes)**, ta có thể tạo một RDN gồm hai AVA mà không cần ghép dấu cộng:
+With **Rdn(Attributes)**, we can create a single RDN containing two AVAs without concatenating plus signs:
 
 ~~~java
 import javax.naming.directory.BasicAttributes;
@@ -100,26 +100,26 @@ import javax.naming.ldap.LdapName;
 import javax.naming.ldap.Rdn;
 
 String uid = "an";
-String cn = "An + Binh, Kỹ thuật";
+String cn = "An + Binh, Engineering";
 
 BasicAttributes naming = new BasicAttributes(true);
 naming.put("uid", uid);
 naming.put("cn", cn);
 
-Rdn leaf = new Rdn(naming); // Một RDN chứa cả uid và cn.
+Rdn leaf = new Rdn(naming); // One RDN containing both uid and cn.
 LdapName dn = new LdapName("ou=people,dc=example,dc=org");
-dn.add(leaf);               // Thêm RDN tại vị trí lá.
+dn.add(leaf);               // Append RDN at the leaf position.
 
 System.out.println(dn);
-// Giá trị cn chứa '+' và ',' sẽ được escape khi biểu diễn DN.
-// Không phụ thuộc vào thứ tự hiển thị của uid và cn.
+// cn values containing '+' and ',' will be escaped in the DN representation.
+// Independent of the display order of uid and cn.
 ~~~
 
-Phân biệt rõ với:
+Distinguish this clearly from:
 
 ~~~java
-// LƯU Ý: Đây là HAI RDN một AVA, không phải một multi-valued RDN.
-// Phương thức add(...) của LdapNameBuilder thêm từng cấp RDN.
+// NOTE: This creates TWO single-AVA RDNs, not one multi-valued RDN.
+// LdapNameBuilder.add(...) appends one RDN level per call.
 // LdapNameBuilder.newInstance()
 //     .add("ou", "people")
 //     .add("cn", cn)
@@ -127,25 +127,25 @@ Phân biệt rõ với:
 //     .build();
 ~~~
 
-Khi cần một RDN có nhiều AVA, phải chủ động dựng **một Rdn** rồi đưa nó vào vị trí lá. Trong Spring LDAP, DN truyền cho **LdapTemplate** thường là **DN tương đối với base** đã cấu hình trong **ContextSource**; tránh ghép lặp **dc=example,dc=org** nếu ContextSource đã dùng base đó.
+When an RDN with multiple AVAs is needed, proactively construct **one Rdn** and append it at the leaf position. In Spring LDAP, DNs passed to **LdapTemplate** are typically **DNs relative to the base** configured in **ContextSource**; avoid duplicating **dc=example,dc=org** if ContextSource already uses that base.
 
-## 4. Rename và move tác động lên RDN nào?
+## 4. Which RDN Do Rename and Move Affect?
 
-LDAP hỗ trợ thao tác đổi DN thông qua **Modify DN** (thường gọi ModDN/ModifyRDN). Về mặt ý nghĩa:
+LDAP supports changing a DN through **Modify DN** (often called ModDN/ModifyRDN). Conceptually:
 
-- **Rename:** thay **RDN lá** trong khi giữ nguyên parent DN.
-- **Move:** thay **parent DN** của entry, có thể giữ nguyên RDN lá.
-- **Rename + move:** đổi cả RDN lá và parent DN trong một yêu cầu khi LDAP server hỗ trợ trường hợp đó.
+- **Rename:** replaces the **leaf RDN** while keeping the parent DN unchanged.
+- **Move:** changes the **parent DN** of the entry, potentially keeping the leaf RDN unchanged.
+- **Rename + move:** changes both the leaf RDN and the parent DN in one request when the LDAP server supports it.
 
-Ví dụ với một entry có multi-valued RDN:
+Examples with an entry having a multi-valued RDN:
 
-| Tình huống | DN cũ (tương đối với base) | DN mới |
+| Scenario | Old DN (relative to base) | New DN |
 | --- | --- | --- |
-| Đổi giá trị cn | <code>cn=An Nguyen+uid=an,ou=people</code> | <code>cn=An N.+uid=an,ou=people</code> |
-| Chuyển sang OU khác | <code>cn=An Nguyen+uid=an,ou=people</code> | <code>cn=An Nguyen+uid=an,ou=alumni</code> |
-| Đổi cn và chuyển OU | <code>cn=An Nguyen+uid=an,ou=people</code> | <code>cn=An N.+uid=an,ou=alumni</code> |
+| Change cn value | <code>cn=An Nguyen+uid=an,ou=people</code> | <code>cn=An N.+uid=an,ou=people</code> |
+| Move to another OU | <code>cn=An Nguyen+uid=an,ou=people</code> | <code>cn=An Nguyen+uid=an,ou=alumni</code> |
+| Change cn and move OU | <code>cn=An Nguyen+uid=an,ou=people</code> | <code>cn=An N.+uid=an,ou=alumni</code> |
 
-Ở dòng thứ nhất, **uid=an** vẫn là một phần của RDN mới. Nếu chỉ gửi RDN mới là **cn=An N.**, bạn đã yêu cầu thay RDN kép bằng RDN đơn; đây là thay đổi định danh, không đơn thuần là sửa mỗi giá trị cn.
+In the first row, **uid=an** remains part of the new RDN. If you send only **cn=An N.** as the new RDN, you have requested replacing a compound RDN with a single-valued RDN; that changes the identity rather than merely editing the cn value.
 
 ~~~mermaid
 flowchart TB
@@ -158,14 +158,14 @@ flowchart TB
     root --> alumni
     people --> old
     alumni --> moved
-    old -.->|"Move: giữ cả hai AVA của RDN"| moved
+    old -.->|"Move: preserve both AVAs of the RDN"| moved
 ~~~
 
-**Điều kiện đi kèm:** entry đích mới chưa tồn tại, entry cha mới đã tồn tại, schema chấp nhận RDN mới, tài khoản LDAP có quyền đổi tên/di chuyển và server cho phép thao tác trong phạm vi liên quan. Move qua ranh giới partition/naming context hoặc nhiều directory server có thể bị từ chối; **LdapTemplate.rename(...)** không tự sao chép rồi xóa thay cho LDAP server.
+**Accompanying conditions:** the new target entry must not already exist, the new parent entry must already exist, the schema must accept the new RDN, the LDAP account must have rename/move permissions, and the server must permit the operation within the involved scope. Moving across partition/naming context boundaries or multiple directory servers may be rejected; **LdapTemplate.rename(...)** does not copy and delete on behalf of the LDAP server.
 
-## 5. Ví dụ Spring LDAP: đổi tên và chuyển OU
+## 5. Spring LDAP Example: Renaming and Moving OUs
 
-Giả định ứng dụng có bean **LdapTemplate**, cấu hình **ContextSource** base DN là **dc=example,dc=org**. Các OU **ou=people** và **ou=alumni** đều tồn tại, và entry dùng **cn**, **uid** làm RDN theo schema hiện hành.
+Assume the application has an **LdapTemplate** bean and a **ContextSource** configured with base DN **dc=example,dc=org**. Both **ou=people** and **ou=alumni** exist, and entries use **cn** and **uid** as the RDN under the current schema.
 
 ~~~java
 import javax.naming.Name;
@@ -185,16 +185,16 @@ public class PersonDnService {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Tạo DN TƯƠNG ĐỐI với base của ContextSource.
+    // Build DN RELATIVE to the ContextSource base.
     private static Name personDn(String ou, String uid, String cn)
             throws InvalidNameException {
-        // OU chỉ nhận từ tập giá trị nghiệp vụ cho phép.
+        // OU is restricted to allowed business values.
         if (!"people".equals(ou) && !"alumni".equals(ou)) {
-            throw new IllegalArgumentException("OU không được phép");
+            throw new IllegalArgumentException("OU is not allowed");
         }
         if (uid == null || !uid.matches("[a-z0-9._-]{1,64}")
                 || cn == null || cn.isBlank()) {
-            throw new IllegalArgumentException("uid/cn không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid/cn");
         }
 
         BasicAttributes naming = new BasicAttributes(true);
@@ -223,97 +223,97 @@ public class PersonDnService {
 }
 ~~~
 
-Ở ví dụ trên:
+In the example above:
 
-1. **personDn(...)** xây đúng một **Rdn** chứa cả **cn** và **uid**; **uid** được chuẩn hóa theo quy tắc minh họa, còn **cn** có thể chứa dấu phẩy hoặc dấu cộng mà không cần nối chuỗi thủ công.
-2. **renameDisplayName(...)** chỉ thay AVA **cn** trong RDN lá, vẫn giữ AVA **uid**, cùng parent **ou=people**.
-3. **moveToAlumni(...)** giữ nguyên RDN lá và đổi parent từ **ou=people** sang **ou=alumni**.
-4. **ldapTemplate.rename(oldDn, newDn)** thực hiện yêu cầu đổi DN qua kết nối LDAP. Đây **không** phải lệnh cập nhật thuộc tính tùy ý; nếu cần sửa các thuộc tính khác, phải lập kế hoạch cho thao tác đó riêng.
+1. **personDn(...)** builds a single **Rdn** containing both **cn** and **uid**; **uid** is validated by the sample rule, while **cn** can contain commas or plus signs without manual string concatenation.
+2. **renameDisplayName(...)** changes only the **cn** AVA in the leaf RDN, preserving the **uid** AVA under the same **ou=people** parent.
+3. **moveToAlumni(...)** keeps the leaf RDN intact and changes the parent from **ou=people** to **ou=alumni**.
+4. **ldapTemplate.rename(oldDn, newDn)** sends the DN change request over the LDAP connection. This is **not** an arbitrary attribute update command; if other attributes need editing, plan that operation separately.
 
-**Giới hạn của ví dụ:** Chữ ký nhận **currentCn** từ client để dựng DN đích cũ. Trong ứng dụng thực tế, nên **lookup bằng ID bền vững** hoặc lấy DN hiện tại từ directory, xác minh đúng entry và quyền truy cập rồi mới đổi DN. Việc tìm DN hiện tại và rename là hai thao tác có thể bị xen giữa bởi thay đổi khác; nếu cần bảo vệ trước ghi đồng thời, dùng chiến lược concurrency phù hợp với server và các request control được hỗ trợ.
+**Limitation of this example:** The signature accepts **currentCn** from the client to construct the old target DN. In a real application, **look up by a durable ID** or fetch the current DN from the directory, verify the right entry and access permissions, and only then change the DN. Finding the current DN and renaming are two operations that can be interleaved by another change; if protection against concurrent writes is needed, use a concurrency strategy supported by the server and supported request controls.
 
-## 6. Rename tác động đến các thuộc tính trong entry ra sao?
+## 6. How Does Rename Affect Attributes Inside the Entry?
 
-LDAP yêu cầu các giá trị góp phần tạo nên RDN phải phù hợp với thuộc tính của entry. Khi đổi RDN, server có thể phải **bổ sung giá trị từ RDN mới** và **giữ hoặc loại giá trị của RDN cũ** theo tham số **deleteOldRDN** của thao tác Modify DN.
+LDAP requires the values forming the RDN to match attributes in the entry. When changing the RDN, the server may need to **add values from the new RDN** and **keep or remove values from the old RDN** according to the **deleteOldRDN** parameter of Modify DN.
 
-Ví dụ đổi:
+Example change:
 
 ~~~text
-RDN cũ: cn=An Nguyen+uid=an
-RDN mới: cn=An N.+uid=an
+Old RDN: cn=An Nguyen+uid=an
+New RDN: cn=An N.+uid=an
 ~~~
 
-| Thiết lập deleteOldRDN | Ý nghĩa đối với AVA cũ |
+| deleteOldRDN setting | Effect on old AVAs |
 | --- | --- |
-| **true** | Server được yêu cầu xóa giá trị RDN cũ không còn dùng trong RDN mới, theo quy tắc LDAP; ví dụ **cn=An Nguyen** có thể bị loại khỏi **cn**. **uid=an** vẫn là thành phần của RDN mới. |
-| **false** | Giữ lại các giá trị RDN cũ khi có thể; ví dụ **cn** có thể chứa cả **An Nguyen** và **An N.** nếu schema cho phép nhiều giá trị. |
+| **true** | The server is requested to delete old RDN values no longer used in the new RDN per LDAP rules; e.g., **cn=An Nguyen** may be removed from **cn**. **uid=an** remains a component of the new RDN. |
+| **false** | Retains old RDN values when possible; e.g., **cn** may contain both **An Nguyen** and **An N.** if the schema permits multi-valued attributes. |
 
-Quy tắc này **không đồng nghĩa** với việc toàn bộ thuộc tính **cn** bị xóa rồi tạo lại. Server áp dụng các giới hạn schema (ví dụ thuộc tính đơn trị/đa trị và thuộc tính bắt buộc). Nếu **cn** là thuộc tính bắt buộc, việc xóa giá trị cũ vẫn phải để lại giá trị hợp lệ theo schema. Đừng suy đoán kết quả của rename nếu entry có nhiều giá trị cho cùng một thuộc tính.
+This rule **does not mean** the entire **cn** attribute is deleted and recreated. The server enforces schema limits (such as single-valued/multi-valued and mandatory attributes). If **cn** is a mandatory attribute, deleting the old value must still leave a valid value per schema. Never guess the outcome of a rename when an entry already holds multiple values for the same attribute.
 
-Trong JNDI LDAP provider, cách xử lý **deleteOldRDN** có liên quan đến thuộc tính môi trường **java.naming.ldap.deleteRDN**; giá trị mặc định thường là **true**. **LdapTemplate.rename(...)** không phơi ra tham số **deleteOldRDN** trực tiếp, nên ứng dụng cần kiểm tra cấu hình **ContextSource/provider**, khả năng của server và kết quả thực tế trong môi trường triển khai. Không thay đổi thuộc tính môi trường của kết nối dùng chung giữa các request nếu điều đó có thể tạo hành vi khó đoán.
+In the JNDI LDAP provider, **deleteOldRDN** handling relates to the **java.naming.ldap.deleteRDN** environment property; its default is typically **true**. **LdapTemplate.rename(...)** does not expose a **deleteOldRDN** parameter directly, so the application must verify **ContextSource/provider** configuration, server capabilities, and actual behavior in the deployment environment. Do not mutate environment properties of a shared connection across requests if doing so could cause unpredictable behavior.
 
-Sau rename/move, nên **đọc lại entry tại DN mới** và xác nhận:
+After renaming/moving, **re-read the entry at the new DN** and confirm:
 
-- DN cũ không còn trỏ đến entry đó, DN mới trỏ đúng entry cần thao tác.
-- Các AVA trong RDN mới có giá trị tương ứng ở entry.
-- Các thuộc tính ngoài RDN vẫn giữ nguyên theo kỳ vọng.
-- Thuộc tính dùng trong RDN cũ được giữ/xóa theo chính sách đã cấu hình.
+- The old DN no longer points to that entry, and the new DN points to the intended entry.
+- The AVAs in the new RDN have corresponding values on the entry.
+- Non-RDN attributes remain intact as expected.
+- Attributes used in the old RDN were kept or removed according to configured policy.
 
-Nếu nghiệp vụ chỉ muốn sửa **cn** mà **không muốn đổi DN**, hãy cân nhắc thiết kế entry có RDN ổn định như **uid=an** ngay từ đầu, rồi cập nhật **cn** bằng **modifyAttributes(...)**. Với entry đang có multi-valued RDN chứa **cn**, chỉ thay thuộc tính **cn** mà bỏ qua RDN có thể gây lỗi schema hoặc khiến DN và dữ liệu không còn nhất quán.
+If the business requirement only wants to modify **cn** **without changing the DN**, consider designing entries with a stable RDN such as **uid=an** from the start, then updating **cn** with **modifyAttributes(...)**. For an entry whose multi-valued RDN includes **cn**, editing only the **cn** attribute while ignoring the RDN can cause schema errors or leave the DN and data inconsistent.
 
-## 7. Những rủi ro riêng của multi-valued RDN
+## 7. Specific Risks of Multi-Valued RDNs
 
-### Danh tính và tham chiếu sau đổi DN
+### Identity and References After Changing DN
 
-Một số hệ thống lưu DN dưới dạng tham chiếu, chẳng hạn thuộc tính nhóm **member**, các rule phân quyền hoặc bản ghi ở ứng dụng ngoài LDAP. Sau rename/move, DN cũ có thể không còn truy xuất được, trong khi các tham chiếu đó chưa chắc tự cập nhật. Một số directory server hỗ trợ cơ chế duy trì tham chiếu, nhưng **không nên mặc định** mọi server hoặc ứng dụng tích hợp đều làm như vậy.
+Some systems store DNs as references, such as group **member** attributes, authorization rules, or records in external applications. After a rename/move, the old DN may no longer be reachable, while those references are not guaranteed to update automatically. Some directory servers support referential integrity mechanisms, but **never assume** every server or integrated application behaves that way.
 
-Nếu có thể, lưu **ID bất biến** tách khỏi DN cho nghiệp vụ dài hạn; kiểm tra lại nhóm, liên kết hệ thống và cache sau khi đổi DN. Trong phạm vi LDAP directory, **entryUUID** hoặc thuộc tính định danh nội bộ tương đương có thể hữu ích nếu server hỗ trợ và giá trị được duy trì ổn định trong kiểu move đang dùng.
+Whenever possible, store an **immutable ID** separate from the DN for long-lived business use; re-verify groups, integrations, and caches after changing a DN. Within an LDAP directory, **entryUUID** or an equivalent internal identifier attribute can be useful if supported by the server and preserved stably across the type of move being used.
 
-### Cạnh tranh ghi và lỗi kết quả không chắc chắn
+### Write Contention and Uncertain Error Outcomes
 
-Hai client có thể cùng đổi RDN lá sang các giá trị khác nhau. Nếu client thứ nhất thành công, client thứ hai có thể không tìm thấy **oldDn** ban đầu, hoặc đụng một entry đang tồn tại ở **newDn**. Mã lỗi không tự cho biết thao tác nào trong các request trước đã thành công khi client gặp timeout.
+Two clients may concurrently change the leaf RDN to different values. If the first client succeeds, the second client may fail to find the original **oldDn** or collide with an existing entry at **newDn**. An error code alone does not reveal which prior request succeeded when a client encounters a timeout.
 
-Một chính sách thực hành:
+A practical policy:
 
-1. Kiểm tra người gọi có quyền đổi DN và vùng OU đích nằm trong phạm vi cho phép.
-2. Đọc DN và **ID bất biến** hiện tại; kiểm tra thuộc tính RDN, schema, parent mới và quy tắc nghiệp vụ.
-3. Nếu cần kiểm tra trạng thái đúng **tại thời điểm ghi**, dùng cơ chế concurrency được LDAP server hỗ trợ; một lần **lookup** trước **rename** không bảo đảm nguyên tử cho toàn bộ chuỗi.
-4. Gửi **ldapTemplate.rename(...)** và xử lý lỗi theo loại.
-5. Nếu mất phản hồi, **không tự động tạo entry mới**: tìm/đối soát bằng ID bất biến ở DN cũ và DN mới, xác minh kết quả rồi mới retry.
+1. Verify the caller has permission to change the DN and the target OU falls within an allowed scope.
+2. Read the current DN and **immutable ID**; validate RDN attributes, schema, new parent, and business rules.
+3. If state must be verified **at write time**, use a concurrency mechanism supported by the LDAP server; a **lookup** before **rename** does not guarantee atomicity across both calls.
+4. Send **ldapTemplate.rename(...)** and handle errors by category.
+5. If the response is lost, **do not automatically create a new entry**: search/reconcile by immutable ID at both the old DN and new DN, confirm the result, and only then retry.
 
-| Tình huống | Hành động phù hợp |
+| Scenario | Appropriate action |
 | --- | --- |
-| **noSuchObject (32)** | Kiểm tra entry nguồn và parent đích; xác định xem có ai đã move trước đó. |
-| **entryAlreadyExists (68)** | Kiểm tra DN đích, không ghi đè hoặc xóa entry đích để “nhường chỗ”. |
-| **namingViolation (64)** hoặc **objectClassViolation (65)** | Rà schema, RDN mới, attributes bắt buộc và quy tắc đặt tên của server. |
-| **insufficientAccessRights (50)** | Kiểm tra quyền rename/move của tài khoản LDAP và quyền nghiệp vụ. |
-| **affectsMultipleDSAs (71)** hoặc hạn chế phân vùng | Xem xét ranh giới naming context/server và khả năng hỗ trợ move. |
-| Timeout/mất kết nối | Ghi nhận **UNKNOWN**, đối soát trước khi retry với các định danh nhất quán. |
+| **noSuchObject (32)** | Check source entry and target parent; determine whether someone already moved it earlier. |
+| **entryAlreadyExists (68)** | Check target DN; never overwrite or delete the target entry to "make room." |
+| **namingViolation (64)** or **objectClassViolation (65)** | Review schema, new RDN, mandatory attributes, and server naming rules. |
+| **insufficientAccessRights (50)** | Check rename/move permissions of the LDAP account and business permissions. |
+| **affectsMultipleDSAs (71)** or partition limits | Inspect naming context/server boundaries and move support. |
+| Timeout/connection drop | Record **UNKNOWN**; reconcile using consistent identifiers before retrying. |
 
-Với entry có entry con, một số directory có thể cho phép đổi DN cho cả nhánh, trong khi server/điều kiện khác có thể từ chối. Cần kiểm tra hạn chế cụ thể, kích thước cây, ACL và tác động lên các DN con trước khi di chuyển OU hay entry dạng container. Không suy luận một lệnh **rename** luôn xử lý thành công cả cây.
+For entries with child entries, some directories allow changing the DN of an entire subtree, while other servers or conditions may reject it. Verify specific limits, tree size, ACLs, and impact on child DNs before moving an OU or container entry. Never infer that a single **rename** call always moves an entire tree successfully.
 
-### Bảo mật khi thao tác với DN
+### Security When Operating on DNs
 
-Sử dụng **LDAPS hoặc StartTLS** nếu môi trường yêu cầu bảo vệ kênh; dùng quyền tối thiểu tại nhánh nguồn và nhánh đích. Không ghép giá trị do client truyền trực tiếp thành DN hay LDAP filter. **Rdn** giúp encode giá trị cho cú pháp DN, nhưng **không thay thế** bước kiểm tra quyền, giới hạn OU hoặc escaping khi cùng dữ liệu được đưa sang **LDAP filter** (filter có quy tắc escape khác với DN).
+Use **LDAPS or StartTLS** when the environment requires channel protection; apply least privilege at both source and target branches. Never concatenate client-supplied values directly into a DN or LDAP filter. **Rdn** encodes values for DN syntax, but it **does not replace** authorization checks, OU restrictions, or escaping when the same data is placed into an **LDAP filter** (filters have different escaping rules than DNs).
 
-## 8. Bài kiểm thử cần có
+## 8. Recommended Test Cases
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Phân tích **cn=An Nguyen+uid=an,ou=people** | RDN lá có đúng **2 AVA**, không bị tách thành hai cấp. |
-| Đảo thứ tự AVA trong cùng RDN | **LdapName.equals(...)** nhận diện DN tương đương theo cú pháp JNDI. |
-| Giá trị **cn** chứa dấu **+**, **,** | Dựng DN bằng **Rdn** và đọc lại được đúng giá trị gốc. |
-| Dùng nhiều lần **LdapNameBuilder.add(...)** | Nhận ra đây là các RDN riêng, không nhầm thành multi-valued RDN. |
-| Rename từ **cn=A+uid=u** sang **cn=B+uid=u** | Đổi thành công, **uid=u** còn trong RDN lá. |
-| Move cùng RDN từ **ou=people** sang **ou=alumni** | Entry ở DN mới, cùng định danh nghiệp vụ, không có bản sao ngoài ý muốn. |
-| Kiểm tra **deleteOldRDN** | Các giá trị naming attribute giữ/xóa đúng chính sách và schema. |
-| DN đích đã tồn tại hoặc OU đích không có | Nhận lỗi phù hợp, dữ liệu không bị ghi đè. |
-| Không đủ quyền hoặc move qua ranh giới bị hạn chế | Thao tác bị từ chối, ứng dụng báo đúng nguyên nhân. |
-| Mất kết nối sau khi server đã rename | Đối soát bằng ID bất biến xác định được trạng thái cuối trước khi retry. |
-| Entry có DN được hệ thống khác tham chiếu | Phát hiện và xử lý các tham chiếu ảnh hưởng sau rename/move. |
+| Parse **cn=An Nguyen+uid=an,ou=people** | Leaf RDN has exactly **2 AVAs**, not split into two levels. |
+| Reverse AVA order within the same RDN | **LdapName.equals(...)** recognizes equivalent DNs under JNDI syntax. |
+| **cn** value containing **+**, **,** | Construct DN using **Rdn** and read back the exact original value. |
+| Multiple **LdapNameBuilder.add(...)** calls | Recognized as separate RDNs, not mistaken for a multi-valued RDN. |
+| Rename from **cn=A+uid=u** to **cn=B+uid=u** | Succeeds, with **uid=u** remaining in the leaf RDN. |
+| Move same RDN from **ou=people** to **ou=alumni** | Entry resides at the new DN with the same business identity and no unintended duplicates. |
+| Verify **deleteOldRDN** | Naming attribute values are kept/removed per policy and schema. |
+| Target DN already exists or target OU missing | Appropriate error returned; data is not overwritten. |
+| Insufficient permissions or restricted cross-boundary move | Operation rejected; application reports the accurate cause. |
+| Connection dropped after server completed rename | Reconciliation via immutable ID determines final state before retrying. |
+| Entry whose DN is referenced by other systems | Affected references are detected and handled after rename/move. |
 
-Nên kiểm thử các trường hợp này trên LDAP test server có schema, ACL và khả năng **Modify DN** gần môi trường sử dụng thật. Unit test cho **Rdn/LdapName** xác minh cú pháp và cấu trúc DN; integration test với server mới xác minh được quyền truy cập, quy tắc **deleteOldRDN**, lỗi khi move và việc duy trì các giá trị thuộc tính.
+Test these cases against an LDAP test server whose schema, ACLs, and **Modify DN** capabilities match production closely. Unit tests for **Rdn/LdapName** verify syntax and DN structure; integration tests against a real server verify access permissions, **deleteOldRDN** rules, move errors, and attribute value retention.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Multi-valued RDN** là **một RDN chứa nhiều AVA**, nối nhau bằng dấu **+**; nó khác hoàn toàn với nhiều RDN nối bằng dấu phẩy. Khi đổi tên hoặc di chuyển entry trong Spring LDAP, cần dựng và so sánh DN bằng **LdapName/Rdn**, giữ lại các AVA phải có trong RDN mới, hiểu chính sách **deleteOldRDN**, xác minh schema và quyền của LDAP server, và kiểm tra các tham chiếu sau thao tác. Một thay đổi của **cn** chỉ là update thuộc tính nếu **cn** không góp phần vào DN; khi **cn** là thành phần của RDN, cần thiết kế rename hoặc điều chỉnh mô hình đặt tên để tránh thay đổi danh tính ngoài ý muốn.
+A **multi-valued RDN** is **a single RDN containing multiple AVAs**, joined by **+**; it is completely different from multiple RDNs joined by commas. When renaming or moving entries in Spring LDAP, construct and compare DNs using **LdapName/Rdn**, preserve all AVAs required in the new RDN, understand the **deleteOldRDN** policy, verify the LDAP server's schema and permissions, and inspect references afterward. A change to **cn** is merely an attribute update only when **cn** does not participate in the DN; when **cn** is part of the RDN, plan a rename or adjust the naming model to avoid unintended identity changes.

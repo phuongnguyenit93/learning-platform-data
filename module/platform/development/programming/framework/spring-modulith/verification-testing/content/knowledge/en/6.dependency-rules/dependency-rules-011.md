@@ -1,44 +1,44 @@
-# Cách làm rõ dependency bằng facade hoặc event
+# How to Clarify Dependencies Using Facades or Events
 
-Khi xây dựng một ứng dụng Spring Modulith, vấn đề không phải **cấm các module cộng tác**, mà là làm rõ **module nào cần biết hợp đồng của module nào**, vì sao cần biết, và việc đó diễn ra đồng bộ hay thông qua sự kiện. Hai lựa chọn thường gặp là:
+When building a Spring Modulith application, the problem is not **forbidding modules from collaborating**, but clarifying **which module needs to know whose contract**, why it needs to know, and whether that happens synchronously or via events. Two common options are:
 
-- **Facade (API công khai):** module B công bố một giao diện nghiệp vụ ổn định; module A gọi giao diện đó để nhận kết quả trực tiếp. Cạnh phụ thuộc Java **A → B vẫn tồn tại**, nhưng đã rõ ràng, có thể kiểm chứng và không đi vào chi tiết nội bộ B.
-- **Event (sự kiện):** module phát thông báo một sự thật nghiệp vụ đã xảy ra, các module quan tâm đăng ký phản ứng. Cách này có thể bỏ một lời gọi trực tiếp, nhưng **chiều phụ thuộc kiểu Java phụ thuộc vào nơi định nghĩa kiểu sự kiện và nơi sử dụng kiểu đó**. Sự kiện không tự động làm mọi module độc lập.
+- **Facade (public API):** module B exposes a stable business interface; module A calls that interface to receive an immediate result. The Java dependency edge **A → B still exists**, yet it is explicit, verifiable, and stays out of B's internal details.
+- **Event:** the publishing module announces a business fact that has occurred, and interested modules register reactions. This can eliminate a direct call, yet **the Java type dependency direction depends on where the event type is defined and where it is used**. Events do not automatically make all modules independent.
 
-Bài học thuộc chương **Dependency rules** của `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là rèn kiểm chứng ranh giới bằng `ApplicationModules` và các quy tắc phụ thuộc, sử dụng `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, rồi đưa quality gate vào CI để ngăn phụ thuộc sai và hồi quy. Ở đây, ta so sánh facade và event bằng cùng một bối cảnh đặt hàng–giữ tồn kho, xây dựng ví dụ Java, và kiểm tra được kết quả bằng Spring Modulith.
+This lesson belongs to the **Dependency rules** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The course's goal is practicing boundary verification with `ApplicationModules` and dependency rules, using `@ApplicationModuleTest`, event testing, database testing, and integration testing, and putting CI quality gates in place to prevent invalid dependencies and regressions. Here, we compare facades and events using a shared order-placement/stock-reservation scenario, build Java examples, and verify the results with Spring Modulith.
 
-## 1. Dependency cần “làm rõ” là gì?
+## 1. What Does "Clarifying" a Dependency Mean?
 
-Giả sử có hai application module:
+Suppose there are two application modules:
 
-- **`orders`** sở hữu quy trình tạo đơn và trạng thái đơn hàng.
-- **`inventory`** sở hữu số lượng tồn, đặt giữ hàng và dữ liệu lưu kho.
+- **`orders`** owns the order creation workflow and order state.
+- **`inventory`** owns stock quantities, reservations, and warehouse data.
 
-Trong đồ thị ứng dụng, ký hiệu **`orders → inventory`** nghĩa là Java code ở `orders` tham chiếu đến kiểu/thành viên do `inventory` định nghĩa: field, constructor, tham số, kiểu trả về, `extends`/`implements`, lời gọi phương thức hoặc annotation chứa class literal.
+In the application graph, the notation **`orders → inventory`** means Java code in `orders` references types or members defined by `inventory`: fields, constructors, parameters, return types, `extends`/`implements`, method calls, or annotations containing class literals.
 
 ```mermaid
 flowchart LR
-    O["orders<br/>consumer"] -->|"dùng API Java"| I["inventory<br/>provider"]
+    O["orders<br/>consumer"] -->|"uses Java API"| I["inventory<br/>provider"]
 ```
 
-Mũi tên này là **hướng phụ thuộc của mã nguồn**, không nhất thiết là hướng dòng sự kiện hay hướng đối tượng được inject lúc chạy. Nếu `orders` gọi một interface do `inventory` sở hữu, Java cần biết interface đó; đây là phụ thuộc có chủ đích và **không mặc định sai**.
+This arrow is **the source-code dependency direction**, not necessarily the event-flow direction or runtime bean-invocation direction. If `orders` calls an interface owned by `inventory`, Java needs to know that interface; this is an intentional dependency and **not inherently wrong**.
 
-Một quan hệ bắt đầu trở nên khó kiểm soát khi:
+A relationship becomes hard to manage when:
 
-1. A dùng class trong `B.internal` thay vì API công khai của B.
-2. A và B tham chiếu ngược kiểu của nhau, tạo **dependency cycle**.
-3. A lookup tên bean, tên class hoặc resource bằng chuỗi, che giấu quan hệ runtime.
-4. Hai module dùng chung entity, repository hoặc schema nội bộ của nhau khiến refactor ảnh hưởng dây chuyền.
-5. Người đọc không biết lời gọi là **command/query cần kết quả ngay** hay chỉ là **thông báo sự kiện**.
+1. A uses classes in `B.internal` instead of B's public API.
+2. A and B reference each other's types back and forth, forming a **dependency cycle**.
+3. A looks up bean names, class names, or resources via strings, hiding runtime relationships.
+4. Two modules share each other's internal entities, repositories, or schemas, causing cascading refactoring ripple effects.
+5. Readers cannot tell whether a call is a **command/query needing an immediate result** or merely an **event notification**.
 
-Facade và event giải quyết các vấn đề **khác nhau**. Không nên chọn chỉ vì code trông ngắn hơn hoặc test `verify()` đang thất bại.
+Facades and events solve **different** problems. Do not pick one simply because the code looks shorter or because `verify()` is currently failing.
 
-## 2. Ví dụ ban đầu: phụ thuộc hai chiều và rò rỉ nội bộ
+## 2. Starting Example: Bidirectional Dependency and Internal Leakage
 
-Giả sử module `orders` gọi thẳng một implementation trong `inventory.internal`:
+Suppose the `orders` module directly calls an implementation inside `inventory.internal`:
 
 ```java
-// orders/OrderWorkflow.java — ví dụ phản diện
+// orders/OrderWorkflow.java — anti-pattern example
 package com.example.shop.orders;
 
 import com.example.shop.inventory.internal.ReservationCoordinator;
@@ -56,38 +56,38 @@ public class OrderWorkflow {
 }
 ```
 
-Và code ở `inventory` lại nhận toàn bộ model đơn hàng:
+And code in `inventory` accepts the entire order model:
 
 ```java
-// inventory/internal/ReservationCoordinator.java — ví dụ phản diện
+// inventory/internal/ReservationCoordinator.java — anti-pattern example
 package com.example.shop.inventory.internal;
 
 import com.example.shop.orders.OrderDraft;
 
 public class ReservationCoordinator {
     public void reserve(OrderDraft order) {
-        // Inventory phải hiểu model OrderDraft của orders.
+        // Inventory has to understand orders's OrderDraft model.
     }
 }
 ```
 
-Giả định `OrderDraft` là một class công khai do `orders` định nghĩa. Hai cạnh xuất hiện:
+Assume `OrderDraft` is a public class defined by `orders`. Two edges appear:
 
 ```mermaid
 flowchart LR
-    O[orders] -->|"dùng ReservationCoordinator ở internal"| I[inventory]
-    I -->|"tham số OrderDraft"| O
+    O[orders] -->|"uses ReservationCoordinator in internal"| I[inventory]
+    I -->|"OrderDraft parameter"| O
 ```
 
-Đây là **cycle `orders ↔ inventory`**, đồng thời `orders` đang chạm vào package nội bộ của `inventory`. Dù Java vẫn biên dịch nếu class được công khai, việc vượt ranh giới application module vẫn là vấn đề kiến trúc.
+This is a **cycle `orders ↔ inventory`**, and at the same time `orders` reaches into `inventory`'s internal package. Even though Java still compiles if the classes are public, crossing application module boundaries remains an architectural problem.
 
-**Mục tiêu refactor:** `orders` chỉ biết hợp đồng đặt giữ hàng được `inventory` công bố. `inventory` không cần import `orders.OrderDraft` và có thể đổi repository hay chiến lược giữ hàng mà không đổi hợp đồng bên ngoài.
+**Refactoring goal:** `orders` only knows the reservation contract published by `inventory`. `inventory` does not need to import `orders.OrderDraft` and can change its repository or reservation strategy without changing the external contract.
 
-## 3. Facade: công bố một cổng nghiệp vụ rõ ràng
+## 3. Facade: Exposing a Clear Business Gateway
 
-*Facade* là một bề mặt API mô tả **khả năng nghiệp vụ** của module, thay vì phơi bày cách module xử lý bên trong. Trong bối cảnh này, nó có thể là một interface Spring bean được module B sở hữu và một implementation nằm ở `B.internal`.
+A *facade* is an API surface describing a module's **business capability**, rather than exposing how the module works internally. In this context, it can be a Spring bean interface owned by module B with an implementation inside `B.internal`.
 
-Với cấu trúc mặc định:
+With the default structure:
 
 ```text
 com.example.shop
@@ -105,11 +105,11 @@ com.example.shop
         └── StockRepository.java
 ```
 
-`orders` và `inventory` là hai application module theo cách phát hiện mặc định của Spring Modulith. Với module đóng, các kiểu ở package gốc `inventory` thuộc API mặc định; `inventory.internal` chỉ nên được module `inventory` sử dụng nội bộ, trừ các package được công bố rõ.
+`orders` and `inventory` are two application modules under Spring Modulith's default detection. Under closed modules, types in the `inventory` root package form the default API; `inventory.internal` should only be used internally by `inventory`, aside from explicitly exposed packages.
 
-### 3.1. Đặt request/response theo ngôn ngữ của module cung cấp
+### 3.1. Express Requests/Responses in the Provider Module's Language
 
-Module `inventory` công bố dữ liệu đầu vào và kết quả **không chứa kiểu domain do `orders` sở hữu**:
+The `inventory` module publishes input and output data **containing no domain types owned by `orders`**:
 
 ```java
 // inventory/ReservationRequest.java
@@ -132,9 +132,9 @@ public record ReservationOutcome(
 ) {}
 ```
 
-`externalReference` chỉ là một định danh đối chiếu do bên gọi truyền vào. Nó không buộc `inventory` phải import `orders.OrderDraft`. Trong ứng dụng thật, cần quy định giá trị nào được chấp nhận, tính duy nhất, chính sách retry và vòng đời của mã này.
+`externalReference` is merely a correlation identifier supplied by the caller. It does not force `inventory` to import `orders.OrderDraft`. In a real application, define accepted values, uniqueness, retry policies, and the lifecycle of this identifier.
 
-### 3.2. Công bố facade ở package API
+### 3.2. Publish the Facade in the API Package
 
 ```java
 // inventory/StockReservationFacade.java
@@ -145,9 +145,9 @@ public interface StockReservationFacade {
 }
 ```
 
-Đây là **hợp đồng đồng bộ**: phía gọi muốn biết ngay liệu yêu cầu đặt giữ hàng có được chấp nhận không. Tên `reserve`, `ReservationRequest` và `ReservationOutcome` diễn tả nhiệm vụ nghiệp vụ tốt hơn việc cho A truy cập `StockRepository` hay `InventoryEntity`.
+This is a **synchronous contract**: the caller wants to know immediately whether the stock reservation request is accepted. The names `reserve`, `ReservationRequest`, and `ReservationOutcome` express the business responsibility far better than giving A access to `StockRepository` or `InventoryEntity`.
 
-### 3.3. Giấu implementation trong `inventory.internal`
+### 3.3. Hide the Implementation in `inventory.internal`
 
 ```java
 // inventory/internal/DefaultStockReservationFacade.java
@@ -168,18 +168,18 @@ class DefaultStockReservationFacade implements StockReservationFacade {
             return new ReservationOutcome(false, null);
         }
 
-        // Chỉ minh họa hợp đồng: production phải kiểm tra tồn kho,
-        // ghi giữ hàng atomically và xử lý các lần thử lại.
+        // Contract illustration only: production must check inventory,
+        // record reservation atomically, and handle retries.
         return new ReservationOutcome(true, UUID.randomUUID().toString());
     }
 }
 ```
 
-`@Service` đăng ký implementation nội bộ thành bean. `orders` không cần biết `DefaultStockReservationFacade`; Spring có thể inject bean đó qua interface `StockReservationFacade`. Class implementation có thể là package-private, vì phía ngoài chỉ sử dụng kiểu API công khai.
+`@Service` registers the internal implementation as a bean. `orders` does not need to know `DefaultStockReservationFacade`; Spring can inject that bean via the `StockReservationFacade` interface. The implementation class can be package-private because external callers only use the public API type.
 
-**Lưu ý:** mã minh họa chưa phải một thuật toán giữ tồn kho đúng cho production: trả về `accepted = true` chưa chứng minh đã giảm hoặc khóa số lượng trong database. Cần repository, transaction và kiểm thử đồng thời/giữ hàng theo nghiệp vụ thật.
+**Note:** the illustrative code is not a production-ready stock reservation algorithm: returning `accepted = true` does not prove quantities were decremented or locked in a database. Repositories, transactions, and concurrency/reservation tests aligned with real business logic are required.
 
-### 3.4. Module `orders` sử dụng facade
+### 3.4. The `orders` Module Uses the Facade
 
 ```java
 // orders/OrderPlacementService.java
@@ -207,21 +207,21 @@ public class OrderPlacementService {
 }
 ```
 
-**Sau refactor:**
+**After refactoring:**
 
 ```mermaid
 flowchart LR
     O["orders<br/>OrderPlacementService"] -->|"StockReservationFacade"| API["inventory API"]
-    API -->|"được hiện thực bởi"| IMPL["inventory.internal<br/>DefaultStockReservationFacade"]
+    API -->|"implemented by"| IMPL["inventory.internal<br/>DefaultStockReservationFacade"]
 ```
 
-Đối với đồ thị application module, cả `API` và `IMPL` đều thuộc **cùng module `inventory`**; cạnh xuyên module quan trọng là **`orders → inventory`**. Không còn `inventory → orders` từ hợp đồng ví dụ nên cycle cũ được phá, **nếu thực sự đã loại bỏ mọi tham chiếu ngược khác**.
+For the application module graph, both `API` and `IMPL` belong to **the same `inventory` module**; the significant cross-module edge is **`orders → inventory`**. There is no longer an `inventory → orders` edge from the example contract, so the old cycle is broken, **provided all other reverse references have actually been removed**.
 
-Facade **không xóa phụ thuộc**: `orders` vẫn phải biên dịch cùng kiểu `StockReservationFacade`, `ReservationRequest` và `ReservationOutcome` của `inventory`. Facade làm cho phụ thuộc **có ý nghĩa, đúng nơi công bố và dễ kiểm chứng**.
+A facade **does not erase dependencies**: `orders` still must compile against `inventory`'s `StockReservationFacade`, `ReservationRequest`, and `ReservationOutcome` types. The facade makes the dependency **meaningful, properly published, and verifiable**.
 
-## 4. Giới hạn facade bằng `allowedDependencies` và named interface
+## 4. Constraining Facades with `allowedDependencies` and Named Interfaces
 
-Nếu `orders` chỉ nên dùng API của `inventory`, có thể khai báo tại package gốc:
+If `orders` should only use `inventory`'s API, declare it in its root package:
 
 ```java
 // orders/package-info.java
@@ -231,11 +231,11 @@ Nếu `orders` chỉ nên dùng API của `inventory`, có thể khai báo tại
 package com.example.shop.orders;
 ```
 
-Khi `orders` tham chiếu các kiểu API ở `inventory`, đây là một cạnh **được phép**. Ngược lại, nếu `orders` import `inventory.internal.StockRepository` hoặc một module không nằm trong danh sách cho phép, `ApplicationModules.verify()` có thể phát hiện vi phạm ranh giới trong phạm vi quan hệ Java được phân tích.
+When `orders` references API types in `inventory`, that is a **permitted** edge. Conversely, if `orders` imports `inventory.internal.StockRepository` or a module outside the allowed list, `ApplicationModules.verify()` can detect the boundary violation within the analyzed Java relationships.
 
-`allowedDependencies` là **chính sách cho phép**; bản thân chuỗi `"inventory"` không tạo cạnh mới. Cạnh thực tế do tham chiếu kiểu/bytecode tạo ra.
+`allowedDependencies` is an **allow policy**; the string `"inventory"` itself creates no new edge. Actual edges come from type/bytecode references.
 
-Với module có nhiều nhóm API, có thể công bố facade trong package riêng bằng named interface:
+For a module with multiple API groups, you can expose the facade in a dedicated package using a named interface:
 
 ```java
 // inventory/api/package-info.java
@@ -243,23 +243,23 @@ Với module có nhiều nhóm API, có thể công bố facade trong package ri
 package com.example.shop.inventory.api;
 ```
 
-Sau khi **chuyển toàn bộ các kiểu công khai cần dùng** (`StockReservationFacade`, `ReservationRequest`, `ReservationOutcome`) vào `inventory.api` và cập nhật các import tương ứng, module `orders` có thể khai báo:
+After **moving all needed public types** (`StockReservationFacade`, `ReservationRequest`, `ReservationOutcome`) into `inventory.api` and updating imports accordingly, `orders` can declare:
 
 ```java
-// orders/package-info.java — biến thể dùng named interface
+// orders/package-info.java — named interface variant
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = "inventory::reservations"
 )
 package com.example.shop.orders;
 ```
 
-Hai đoạn `package-info.java` trên là **phương án thay thế**, không phải cấu hình dùng đồng thời với ví dụ API ở package gốc mà không đổi package. Named interface quy định **bề mặt công bố**, còn `allowedDependencies` quy định **bề mặt bên gọi được sử dụng**. Cả hai đều không tự động phá một cycle nếu implementation còn import model của bên gọi.
+The two `package-info.java` snippets above are **alternatives**, not configurations meant to coexist unchanged with the root-package API example. Named interfaces define the **exposed surface**, whereas `allowedDependencies` defines the **surface callers may use**. Neither automatically breaks a cycle if the implementation still imports the caller's model.
 
-## 5. Event: công bố điều đã xảy ra thay vì gọi nơi nhận
+## 5. Events: Publishing What Happened Instead of Calling Receivers
 
-Facade thường phù hợp với câu hỏi **“hãy làm việc này và cho tôi biết kết quả ngay”**. Event phù hợp với thông báo **“sự kiện nghiệp vụ này đã xảy ra; module quan tâm hãy phản ứng”**.
+Facades usually fit requests like **"do this work and tell me the result immediately"**. Events fit announcements like **"this business fact happened; interested modules react"**.
 
-Trong Spring, `ApplicationEventPublisher` cho phép module phát một sự kiện mà không biết trước class của các listener:
+In Spring, `ApplicationEventPublisher` lets a module publish an event without knowing listener classes in advance:
 
 ```java
 // inventory/StockReserved.java
@@ -273,9 +273,9 @@ public record StockReserved(
 ) {}
 ```
 
-`StockReserved` do **`inventory` sở hữu**, vì inventory là nơi xác nhận việc giữ hàng. Payload dùng những giá trị cần thiết cho bên nhận; không đưa `inventory.internal.InventoryEntity` vào event.
+`StockReserved` is **owned by `inventory`**, because `inventory` is what confirms the reservation. The payload carries the values consumers need; do not put `inventory.internal.InventoryEntity` into the event.
 
-Trong implementation của `inventory`, sau khi một yêu cầu được xử lý thành công:
+In `inventory`'s implementation, after a request succeeds:
 
 ```java
 // inventory/internal/DefaultStockReservationFacade.java
@@ -303,8 +303,8 @@ class DefaultStockReservationFacade implements StockReservationFacade {
             return new ReservationOutcome(false, null);
         }
 
-        // Minh họa: trong production cần ghi nhận reservation thành công
-        // đúng transaction trước khi phát sự kiện phù hợp.
+        // Illustration: production must record a successful reservation
+        // in the proper transaction before publishing the corresponding event.
         String reservationId = UUID.randomUUID().toString();
         events.publishEvent(new StockReserved(
                 reservationId,
@@ -317,9 +317,9 @@ class DefaultStockReservationFacade implements StockReservationFacade {
 }
 ```
 
-Đây là **biến thể có phát sự kiện** thay thế implementation ở phần 3.3, không phải class thứ hai được tạo cùng lúc trong cùng package. Vẫn cần bảo đảm việc phát `StockReserved` chỉ phản ánh **một reservation thực sự đã được xác nhận**; event không phải bằng chứng có transaction khi mã ví dụ chưa cài đặt repository.
+This is an **event-publishing variant** replacing the implementation in Section 3.3, not a second class created alongside it in the same package. You must still ensure publishing `StockReserved` reflects **an actually confirmed reservation**; an event is not proof of transactionality when the example code has not wired a repository yet.
 
-Module `orders` có thể lắng nghe thông báo do `inventory` công bố:
+The `orders` module can listen to notifications published by `inventory`:
 
 ```java
 // orders/internal/StockReservedListener.java
@@ -334,28 +334,28 @@ class StockReservedListener {
 
     @EventListener
     void on(StockReserved event) {
-        // Dựa trên externalReference để cập nhật đơn hàng tương ứng.
-        // Hành vi thực tế cần repository và kiểm soát idempotency.
+        // Use externalReference to update the corresponding order.
+        // Real behavior requires a repository and idempotency control.
     }
 }
 ```
 
-Phân biệt **hai chiều**:
+Distinguish **the two directions**:
 
 ```mermaid
 flowchart LR
-    O["orders"] -->|"dùng StockReservationFacade và StockReserved"| I["inventory"]
-    I -.->|"sự kiện StockReserved đến listener"| O
+    O["orders"] -->|"uses StockReservationFacade and StockReserved"| I["inventory"]
+    I -.->|"StockReserved event to listener"| O
 ```
 
-- **Cạnh kiểu Java:** `orders → inventory`, vì `orders` dùng interface/record do `inventory` sở hữu.
-- **Luồng sự kiện runtime:** `inventory` phát; listener của `orders` nhận.
+- **Java type edge:** `orders → inventory`, because `orders` uses the interface/record owned by `inventory`.
+- **Runtime event flow:** `inventory` publishes; `orders`'s listener receives.
 
-Hai mũi tên **không phải hai cạnh Java ngược chiều**. Việc `orders` xử lý một sự kiện do `inventory` định nghĩa không khiến `inventory` phải import class của `orders`. Vì vậy, nếu không có tham chiếu ngược khác, ví dụ này **không tái tạo cycle Java**.
+The two arrows **are not opposing Java edges**. Having `orders` process an event defined by `inventory` does not force `inventory` to import any class from `orders`. Hence, provided no other reverse references exist, this example **does not reintroduce a Java cycle**.
 
-## 6. Một thiết kế event-only có thể đổi chiều phụ thuộc
+## 6. An Event-Only Design Can Flip the Dependency Direction
 
-Giả sử quy trình là “đơn hàng được gửi” rồi tồn kho xử lý sau. `orders` có thể phát event do **`orders` sở hữu** mà không gọi trực tiếp API `inventory`:
+Suppose the workflow is "an order is submitted" and inventory processes it afterward. `orders` can publish an event **owned by `orders`** without directly calling `inventory`'s API:
 
 ```java
 // orders/OrderSubmitted.java
@@ -384,13 +384,13 @@ public class OrderSubmissionService {
     }
 
     public void submit(String orderId, String sku, int quantity) {
-        // Production: lưu trạng thái SUBMITTED theo transaction nghiệp vụ.
+        // Production: persist SUBMITTED status within the business transaction.
         events.publishEvent(new OrderSubmitted(orderId, sku, quantity));
     }
 }
 ```
 
-`inventory` xử lý sự kiện:
+`inventory` processes the event:
 
 ```java
 // inventory/internal/OrderSubmittedListener.java
@@ -405,37 +405,37 @@ class OrderSubmittedListener {
 
     @EventListener
     void on(OrderSubmitted event) {
-        // Yêu cầu giữ tồn kho dựa vào thông tin sự kiện.
-        // Cần một cơ chế phản hồi kết quả và xử lý lỗi rõ ràng.
+        // Request stock reservation based on event details.
+        // Needs a clear mechanism for outcome feedback and error handling.
     }
 }
 ```
 
-Ở phương án này, **`inventory → orders`** vì listener có tham số kiểu `orders.OrderSubmitted`. Nếu `orders` **không còn** dùng kiểu nào do `inventory` sở hữu, không có cạnh `orders → inventory` từ các đoạn mã trên.
+In this option, **`inventory → orders`** because the listener has a parameter of type `orders.OrderSubmitted`. If `orders` **no longer** uses any type owned by `inventory`, there is no `orders → inventory` edge from the code snippets above.
 
 ```mermaid
 flowchart LR
-    I["inventory listener"] -->|"tham số OrderSubmitted"| O["orders event API"]
-    O -.->|"đăng sự kiện cho inventory xử lý"| I
+    I["inventory listener"] -->|"OrderSubmitted parameter"| O["orders event API"]
+    O -.->|"emits event for inventory to process"| I
 ```
 
-**Điều kiện bắt buộc:** không đồng thời để `orders` inject `inventory.StockReservationFacade` mà không xem lại đồ thị. Nếu `orders → inventory` được giữ, thêm listener `inventory → orders` có thể tạo **cycle hai module**. Event không xóa một cạnh đã tồn tại ở nơi khác.
+**Mandatory condition:** do not simultaneously have `orders` inject `inventory.StockReservationFacade` without rechecking the graph. If `orders → inventory` is kept, adding the `inventory → orders` listener can create a **two-module cycle**. Events do not erase an edge that still exists elsewhere.
 
-**Đánh đổi nghiệp vụ:** khi `submit(...)` trả về, không nhất thiết reservation đã thành công. Đơn có thể cần trạng thái `PENDING_STOCK`, `RESERVED` hoặc `REJECTED`, kèm cơ chế thông báo/đối soát. Nếu người dùng phải biết chắc “có hàng hay không” trước khi xác nhận đơn, giao tiếp đồng bộ qua facade thường phù hợp hơn với đoạn quyết định đó.
+**Business trade-off:** when `submit(...)` returns, the reservation has not necessarily succeeded yet. The order may need states like `PENDING_STOCK`, `RESERVED`, or `REJECTED`, along with notification/reconciliation mechanisms. If users must know definitively whether "stock is available or not" before confirming an order, synchronous communication via a facade is usually a better fit for that decision point.
 
-## 7. Event không mặc định bất đồng bộ hoặc bền vững
+## 7. Events Are Not Asynchronous or Durable by Default
 
-`ApplicationEventPublisher.publishEvent(...)` là API phát application event của Spring. Với listener `@EventListener` thông thường và multicaster mặc định, việc gọi listener có thể diễn ra **đồng bộ**, ngay trong luồng phát. Bởi vậy:
+`ApplicationEventPublisher.publishEvent(...)` is Spring's application event publishing API. With standard `@EventListener` methods and the default multicaster, listener invocation can happen **synchronously**, right inside the publishing thread. Therefore:
 
-- **Đổi lời gọi trực tiếp sang event chưa chắc làm công việc xảy ra sau**, chưa chắc cải thiện latency, và cũng chưa chắc tách lỗi của listener ra khỏi lời gọi gốc.
-- `@TransactionalEventListener` có thể điều chỉnh thời điểm xử lý theo transaction, ví dụ `phase = AFTER_COMMIT`. Khi không có transaction phù hợp, listener dạng này có thể không chạy nếu không cấu hình fallback.
-- Spring Modulith cung cấp `@ApplicationModuleListener` cho việc xử lý sự kiện qua ranh giới module theo mẫu bất đồng bộ và transaction-aware; vẫn cần hiểu cấu hình, tính nhất quán và hành vi lỗi theo phiên bản/thành phần đang dùng.
-- **Phát event nội bộ không đồng nghĩa có message broker**, không mặc định có bảo đảm giao ít nhất một lần hoặc lưu sự kiện bền vững trên mọi cấu hình.
+- **Replacing a direct call with an event does not automatically defer work**, does not automatically improve latency, and does not automatically isolate listener exceptions from the original call.
+- `@TransactionalEventListener` can align execution timing with transactions, such as `phase = AFTER_COMMIT`. Without an active matching transaction, such listeners may not fire unless fallback behavior is configured.
+- Spring Modulith provides `@ApplicationModuleListener` for cross-module event handling in an asynchronous, transaction-aware style; you still need to understand configuration, consistency, and failure behavior for your specific version/components.
+- **Publishing internal events does not imply a message broker**, nor does it automatically guarantee at-least-once delivery or persistent event storage across all configurations.
 
-Ví dụ listener cần xử lý **sau khi transaction của phía phát commit**:
+Example of a listener that must execute **after the publisher's transaction commits**:
 
 ```java
-// Biến thể thay thế listener @EventListener khi cần AFTER_COMMIT.
+// Alternative listener variant replacing @EventListener when AFTER_COMMIT is needed.
 package com.example.shop.orders.internal;
 
 import com.example.shop.inventory.StockReserved;
@@ -448,91 +448,91 @@ class CommittedStockReservedListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void on(StockReserved event) {
-        // Chỉ được gọi khi event được phát trong transaction phù hợp
-        // và transaction commit; cần xem cách xử lý lỗi/retry thực tế.
+        // Invoked only when the event is published inside an active transaction
+        // and that transaction commits; consider real error/retry handling.
     }
 }
 ```
 
-Đây là **phương án listener thay thế**, không phải đề nghị đăng ký cùng lúc mọi listener ở phần 5 và phần này cho cùng một tác vụ (vì có thể xử lý trùng). Nếu facade không chạy trong transaction, ví dụ `@TransactionalEventListener` này có thể **không nhận sự kiện** theo cấu hình mặc định.
+This is an **alternative listener option**, not a suggestion to register both Section 5's listener and this one simultaneously for the same task (which could duplicate processing). If the facade does not execute inside a transaction, this `@TransactionalEventListener` example may **not receive the event** under default configuration.
 
-Trong luồng có database, cách thiết kế chính xác cần xác định:
+In flows backed by a database, proper design must establish:
 
-1. **Khi nào trạng thái được ghi và commit?** Không phát thông báo “đã giữ hàng” khi transaction còn có khả năng rollback mà không kiểm soát hậu quả.
-2. **Có lưu event publication để xử lý lại?** Spring Modulith có cơ chế Event Publication Registry khi được tích hợp/cấu hình phù hợp, nhưng không nên mặc định đã bật hoặc bảo đảm “exactly once”.
-3. **Listener có idempotent không?** Retry hoặc phát lại có thể dẫn tới sự kiện trùng; cần khóa hoặc quy tắc xử lý dựa trên `reservationId`.
-4. **Nếu consumer hỏng thì sao?** Cần logging/monitoring, retry, khả năng khôi phục hoặc trạng thái thất bại để nghiệp vụ không mắc kẹt.
-5. **Khi nào cần phản hồi người gọi?** Đừng dùng fire-and-forget cho một quyết định cần kết quả ngay.
+1. **When is state written and committed?** Do not publish a "stock reserved" announcement while the transaction can still roll back without controlling the consequences.
+2. **Are event publications persisted for reprocessing?** Spring Modulith offers an Event Publication Registry when properly integrated/configured, yet you must not assume it is enabled by default or guarantees "exactly once".
+3. **Is the listener idempotent?** Retries or replays can deliver duplicate events; use keys or deduplication rules based on `reservationId`.
+4. **What if the consumer fails?** Provide logging/monitoring, retries, recovery paths, or failure states so business workflows do not get stuck.
+5. **When does the caller need a response?** Never use fire-and-forget for a decision that needs an immediate answer.
 
-## 8. Facade và event giải quyết hai trục khác nhau
+## 8. Facades and Events Solve Two Different Axes
 
-| Tiêu chí | Facade / API đồng bộ | Event / thông báo nghiệp vụ |
+| Criterion | Facade / synchronous API | Event / business notification |
 | --- | --- | --- |
-| Ý định chính | Yêu cầu B làm việc hoặc trả lời một câu hỏi | Thông báo sự kiện đã xảy ra |
-| Bên gọi có cần biết B? | Thường có: A dùng kiểu facade của B | Bên phát không cần biết class listener |
-| Hướng phụ thuộc kiểu | A → B khi A dùng interface/DTO của B | Consumer → module sở hữu **kiểu sự kiện** |
-| Kết quả ngay | Có thể trả `ReservationOutcome` hoặc ném lỗi | Thường không nhận kết quả xử lý từ consumer trong lời phát |
-| Transaction / độ trễ | Cần thiết kế nhất quán của lệnh gọi đồng bộ | Cần xác định listener đồng bộ/bất đồng bộ, after-commit, retry |
-| Số bên tham gia | Thích hợp cho một khả năng nghiệp vụ cụ thể | Hợp cho nhiều consumer quan tâm cùng một sự thật |
-| Rủi ro điển hình | Facade quá lớn, lộ repository/entity, gọi vòng hai chiều | Quên hướng dependency kiểu event, xử lý trùng, eventual consistency |
-| Kiểm thử trọng tâm | API contract, kết quả và DB transaction | Publish/consume, payload, thời điểm xử lý, idempotency |
+| Primary intent | Ask B to perform work or answer a question | Announce a fact that already happened |
+| Does caller need to know B? | Usually yes: A uses B's facade type | Publisher does not need to know listener classes |
+| Type dependency direction | A → B when A uses B's interface/DTOs | Consumer → module owning **the event type** |
+| Immediate result | Can return `ReservationOutcome` or throw an error | Usually receives no consumer outcome at publication time |
+| Transactions / latency | Requires synchronous call consistency design | Must decide sync/async listeners, after-commit, retries |
+| Participants | Suits one specific business capability | Suits multiple consumers interested in the same fact |
+| Typical risks | Oversized facades, leaked repositories/entities, two-way cycles | Forgetting event-type dependency direction, duplicate handling, eventual consistency |
+| Testing focus | API contract, outcomes, and DB transactions | Publish/consume, payload, execution timing, idempotency |
 
-**Không có một phương án luôn tốt hơn.** Một hệ thống thường cần cả hai: facade cho các kiểm tra bắt buộc trước khi hoàn tất nghiệp vụ, event cho các hậu quả liên quan như gửi email, cập nhật bản chiếu đọc hoặc thông báo sau commit.
+**Neither option is universally better.** A system often needs both: facades for mandatory checks before completing an action, and events for downstream effects such as sending emails, updating read projections, or post-commit notifications.
 
-## 9. Các sai lầm thường gặp khi “làm rõ” dependency
+## 9. Common Mistakes When "Clarifying" Dependencies
 
-### 9.1. Gọi mọi service công khai là facade
+### 9.1. Calling Every Public Service a Facade
 
-Một facade tốt nói theo **ngôn ngữ nghiệp vụ** và chỉ công bố những thao tác phù hợp. Nếu `InventoryFacade` có `getRepository()`, `getEntityManager()`, `findAllEntities()` hay trả trực tiếp entity nội bộ, nó chỉ dời đường rò rỉ ra một địa chỉ khác.
+A good facade speaks **business language** and exposes only appropriate operations. If `InventoryFacade` exposes `getRepository()`, `getEntityManager()`, `findAllEntities()`, or returns internal entities directly, it merely moves the leak to a different address.
 
-Facade nên che giấu chi tiết lưu trữ. Module `inventory` phải giữ quyền thay đổi JPA entity, query và transaction trong nội bộ mà không bắt `orders` sửa theo.
+A facade should hide storage details. The `inventory` module must retain the freedom to change JPA entities, queries, and internal transactions without forcing `orders` to change.
 
-### 9.2. Dùng “facade ở A” để bọc class nội bộ của B
+### 9.2. Wrapping B's Internal Classes with a "Facade Inside A"
 
-Ví dụ `orders.InventoryHelper` gọi `inventory.internal.StockRepository`. Class helper có thể tập trung code ở một nơi, nhưng **cạnh `orders → inventory.internal` vẫn tồn tại**, và `verify()` vẫn có cơ sở báo vi phạm. Một wrapper ở phía consumer **không tự biến API nội bộ thành hợp lệ**.
+For example, `orders.InventoryHelper` calls `inventory.internal.StockRepository`. The helper class may centralize code in one place, yet **the `orders → inventory.internal` edge still exists**, and `verify()` still has grounds to fail. A consumer-side wrapper **does not make an internal API valid**.
 
-Facade cần là **hợp đồng B chủ động công bố** hoặc một adapter dựa trên API được B công bố, chứ không phải lối đi vòng vào implementation của B.
+A facade must be **a contract intentionally published by B** or an adapter built on B's published API, not a detour into B's implementation.
 
-### 9.3. Event mang kiểu nội bộ của module phát
+### 9.3. Events Carrying the Publisher's Internal Types
 
 ```java
-// Không nên: event API lộ kiểu internal của inventory.
+// Anti-pattern: event API exposes an internal type of inventory.
 public record StockReserved(
         com.example.shop.inventory.internal.InventoryEntity entity
 ) {}
 ```
 
-Listener của module khác bắt buộc biết `InventoryEntity`, tạo sự phụ thuộc vào internal model, dễ hỏng khi refactor JPA và có nguy cơ vi phạm boundary. Event cần **payload ổn định, đủ nghĩa nghiệp vụ** như `reservationId`, `sku`, `quantity`, không mang theo toàn bộ aggregate/entity chỉ để tiện dùng.
+Listeners in other modules are forced to know `InventoryEntity`, creating coupling to internal models, breaking easily during JPA refactors, and risking boundary violations. Events need **stable, business-meaningful payloads** such as `reservationId`, `sku`, and `quantity`, rather than carrying entire aggregates/entities out of convenience.
 
-### 9.4. Biến event thành remote procedure call trá hình
+### 9.4. Turning Events into Disguised Remote Procedure Calls
 
-Một nơi phát `ReserveStockRequested` rồi chờ một listener trả giá trị ngay, trong khi không có cơ chế request/reply rõ, thực chất đang cố tái tạo synchronous command trên event bus. Nếu thật sự cần kết quả tức thì, **facade** có thể trực tiếp hơn và dễ quản lý transaction, timeout, lỗi.
+Publishing `ReserveStockRequested` and waiting for a listener to return a value immediately without a proper request/reply mechanism is effectively trying to rebuild a synchronous command on top of an event bus. When an immediate result is genuinely needed, a **facade** is more direct and easier to manage for transactions, timeouts, and errors.
 
-### 9.5. Gộp event và API tạo chu trình
+### 9.5. Combining Events and APIs to Form a Cycle
 
-Nếu `orders` gọi `inventory.StockReservationFacade`, đồng thời `inventory` lắng nghe `orders.OrderSubmitted`, thì vẫn có thể tồn tại **`orders → inventory → orders`**. Chỉ cần tên “event-driven” trong kiến trúc không đủ để làm vòng biến mất.
+If `orders` calls `inventory.StockReservationFacade`, while `inventory` listens to `orders.OrderSubmitted`, **`orders → inventory → orders`** can still exist. Calling the architecture "event-driven" does not make the cycle vanish.
 
-### 9.6. Đổi Java import sang reflection hoặc tên bean
+### 9.6. Replacing Java Imports with Reflection or Bean Names
 
-`Class.forName("...inventory.internal.StockRepository")` hoặc `context.getBean("inventoryRepository")` có thể che một tham chiếu kiểu khỏi một số kiểm tra tĩnh nhưng vẫn giữ phụ thuộc runtime vào implementation của B. Đó không phải giải pháp ranh giới, chỉ làm việc phát hiện lỗi khó hơn.
+`Class.forName("...inventory.internal.StockRepository")` or `context.getBean("inventoryRepository")` may hide a type reference from some static checks while preserving runtime coupling to B's implementation. That is not a boundary solution; it only makes bugs harder to detect.
 
-## 10. Phương án chọn nhanh theo tình huống
+## 10. Quick Selection Guide by Scenario
 
-| Tình huống nghiệp vụ | Hướng thiết kế cần cân nhắc | Lý do |
+| Business scenario | Design direction to consider | Reason |
 | --- | --- | --- |
-| Checkout phải từ chối ngay nếu không giữ được tồn kho | Facade `inventory.StockReservationFacade` | Cần kết quả đồng bộ để quyết định |
-| Sau khi giữ hàng, nhiều module cần biết để cập nhật read model hoặc gửi thông báo | `inventory.StockReserved` | Bên phát sở hữu sự kiện; consumer tự phản ứng |
-| Đơn được gửi, giữ hàng có thể diễn ra sau trong một tiến trình trạng thái | `orders.OrderSubmitted`, listener phía inventory | Tách quy trình bằng event, chấp nhận trạng thái tạm |
-| Hai module import entity/repository nội bộ lẫn nhau | Công bố hợp đồng đúng chủ sở hữu, chuyển DTO ở ranh giới | Phá cycle, không phụ thuộc implementation |
-| Cần nhiều triển khai thay thế của cùng một nghiệp vụ | Interface facade có implementation do B quản lý | DI thay implementation mà consumer dùng hợp đồng ổn định |
-| Chỉ cần một mã tham chiếu từ đơn hàng trong kho | `externalReference` trong request B | Không bắt B dùng kiểu domain của A |
-| Một listener có thể xử lý lại sự kiện | Payload có ID ổn định, idempotent handler | Tránh cập nhật dữ liệu hai lần khi retry |
+| Checkout must reject immediately if stock cannot be reserved | Facade `inventory.StockReservationFacade` | Needs a synchronous result to decide |
+| After reservation, multiple modules need to update read models or send notices | `inventory.StockReserved` | Publisher owns the event; consumers react autonomously |
+| Order is submitted, and reservation can happen later in a stateful process | `orders.OrderSubmitted`, inventory-side listener | Decouples workflow with events; accepts intermediate state |
+| Two modules import each other's internal entities/repositories | Expose contracts from proper owner, translate DTOs at boundary | Breaks cycle, avoids implementation coupling |
+| Only an order correlation ID is needed in inventory | `externalReference` in B's request | Avoids forcing B to use A's domain types |
+| Multiple interchangeable implementations of the same capability are needed | Facade interface with implementation managed by B | DI swaps implementations while consumer uses stable contract |
+| A listener might process the same event again | Payload with stable ID, idempotent handler | Prevents double data updates on retry |
 
-Khi quyết định, viết rõ cả **hướng đồ thị Java mong muốn** và **điều kiện nhất quán nghiệp vụ**. Một sơ đồ không có cycle nhưng gửi event trước khi commit rồi bỏ mất reservation vẫn là thiết kế không đạt yêu cầu.
+When deciding, write down both **the intended Java graph direction** and **business consistency conditions**. A diagram without cycles that emits an event before commit and drops reservations is still a flawed design.
 
-## 11. Kiểm chứng kiến trúc bằng `ApplicationModules.verify()`
+## 11. Verifying Architecture with `ApplicationModules.verify()`
 
-Sau refactor, tạo một bài test JUnit ở package gốc ứng dụng:
+After refactoring, create a JUnit test in the application's root package:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -550,21 +550,21 @@ class ModularityTests {
 }
 ```
 
-Các quy tắc Spring Modulith có thể xác minh gồm:
+Verifiable Spring Modulith rules include:
 
-1. **Không có dependency cycle** giữa các application module.
-2. **Không truy cập phần nội bộ** của module khác nếu phần đó không được công bố như API/named interface.
-3. **Tuân thủ `allowedDependencies`** khi module khai báo danh sách các phụ thuộc được phép.
+1. **No dependency cycles** between application modules.
+2. **No accessing internals** of other modules unless exposed as an API/named interface.
+3. **Adherence to `allowedDependencies`** when modules declare permitted dependencies.
 
-Với ví dụ facade, kỳ vọng `verify()` không còn báo vòng `orders ↔ inventory` **nếu `inventory` đã bỏ mọi tham chiếu ngược** đến kiểu `orders`. Bản thân việc đặt tên interface `StockReservationFacade` không khiến test thành công; **cấu trúc phụ thuộc thực tế** mới quyết định.
+With the facade example, expect `verify()` to stop reporting the `orders ↔ inventory` cycle **provided `inventory` has removed every reverse reference** to `orders` types. Naming an interface `StockReservationFacade` does not make the test pass on its own; **the actual dependency structure** decides.
 
-Với phương án event-only, listener `inventory` nhận kiểu `orders.OrderSubmitted` dẫn đến **`inventory → orders`**. Nếu `orders` còn import `inventory.StockReservationFacade` ở bất cứ class nào, vòng hai chiều có thể tái xuất hiện. Không được suy luận “event không tạo dependency” để bỏ qua cạnh listener.
+With the event-only option, `inventory`'s listener accepting `orders.OrderSubmitted` produces **`inventory → orders`**. If `orders` still imports `inventory.StockReservationFacade` in any class, the bidirectional cycle can reappear. Do not conclude "events create no dependencies" and overlook listener edges.
 
-Một điểm nữa: `verify()` phân tích những quan hệ kiến trúc được nhận diện từ Java/bytecode. Tên bean, reflection qua chuỗi, SQL, broker topic hay resource có thể tạo coupling runtime không được chứng minh đầy đủ bằng test này. Vì thế, **architecture test cần đi cùng runtime integration test**.
+One more point: `verify()` analyzes architectural relationships recognized from Java/bytecode. Bean names, string reflection, SQL, broker topics, or resources can create runtime coupling not fully proven by this test. Therefore, **architecture tests must accompany runtime integration tests**.
 
-## 12. Kiểm thử facade bằng `@ApplicationModuleTest`
+## 12. Testing Facades with `@ApplicationModuleTest`
 
-Với `orders` phụ thuộc trực tiếp vào `inventory` qua `StockReservationFacade`, có thể kiểm thử Spring wiring và hành vi đồng bộ:
+With `orders` depending directly on `inventory` via `StockReservationFacade`, you can test Spring wiring and synchronous behavior:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTests.java
@@ -593,20 +593,20 @@ class OrdersModuleTests {
 }
 ```
 
-Test này minh họa với implementation đơn giản ở phần 3.3. Với ứng dụng thật, assertion phải kiểm tra **tồn kho được ghi giữ thực sự**, số lượng còn lại, thứ tự xử lý và hành vi khi thiếu hàng; không thể xem `accepted = true` giả lập như bằng chứng transaction đúng.
+This test illustrates against the simple implementation in Section 3.3. In a real application, assertions must verify **stock is actually reserved**, remaining quantities, processing order, and out-of-stock behavior; a mocked `accepted = true` cannot be treated as proof of proper transactions.
 
-`DIRECT_DEPENDENCIES` đưa các module phụ thuộc trực tiếp theo mô hình Spring Modulith vào phạm vi test. Có thể dùng `STANDALONE` khi module đủ độc lập hoặc mock rõ các phụ thuộc ngoài phạm vi, và `ALL_DEPENDENCIES` cho tình huống cần các phụ thuộc bắc cầu. **Mở rộng test context không giải quyết được một dependency cycle về kiến trúc**.
+`DIRECT_DEPENDENCIES` brings direct dependency modules per the Spring Modulith model into test scope. Use `STANDALONE` when the module is self-contained or external dependencies are explicitly mocked, and `ALL_DEPENDENCIES` when transitive dependencies are needed. **Widening the test context does not solve an architectural dependency cycle**.
 
-Trong unit test thông thường, có thể cung cấp một fake implementation của `StockReservationFacade` để kiểm tra logic `OrderPlacementService` mà không khởi động Spring. Unit test có phạm vi nhỏ hơn; `@ApplicationModuleTest` giúp kiểm tra việc tích hợp các bean và cấu hình trong phạm vi module.
+In standard unit tests, you can supply a fake implementation of `StockReservationFacade` to test `OrderPlacementService` logic without starting Spring. Unit tests have narrower scope; `@ApplicationModuleTest` verifies bean integration and module-scoped configuration.
 
-## 13. Kiểm thử event: phát, nhận và phản ứng
+## 13. Testing Events: Publishing, Receiving, and Reacting
 
-Kiểm thử event cần xác nhận hai nhóm kết quả khác nhau:
+Event testing must verify two distinct sets of outcomes:
 
-- **Producer test:** khi reservation thành công, `inventory` phát đúng `StockReserved` với ID và dữ liệu đã thống nhất.
-- **Consumer test:** khi `orders` nhận `StockReserved`, trạng thái đơn tương ứng chuyển đúng, không áp dụng trùng, xử lý được trường hợp bản ghi không tồn tại hoặc event đến muộn.
+- **Producer test:** when a reservation succeeds, `inventory` publishes the expected `StockReserved` with agreed IDs and fields.
+- **Consumer test:** when `orders` receives `StockReserved`, the matching order transitions properly, duplicate deliveries are not reapplied, and missing records or late events are handled.
 
-Spring Modulith cung cấp hỗ trợ thu thập event đã phát trong module test, ví dụ:
+Spring Modulith provides support for capturing published events in module tests, for example:
 
 ```java
 // src/test/java/com/example/shop/inventory/InventoryEventsTests.java
@@ -636,30 +636,30 @@ class InventoryEventsTests {
 }
 ```
 
-Đây là ví dụ cho phiên bản Spring Modulith Test hỗ trợ inject `PublishedEvents` vào bài test module. Tùy phiên bản và cấu hình thực tế, cần đối chiếu API hỗ trợ kiểm thử event và điều chỉnh test. Nếu test chạy cùng repository, fixture phải làm cho `reserve(...)` thành công; không dựa vào implementation giả lập trong bài học để khẳng định mọi DB path đều được kiểm tra.
+This example targets Spring Modulith Test versions that support injecting `PublishedEvents` into module tests. Depending on your actual version and setup, check the event-testing API and adjust tests accordingly. When running with repositories, fixtures must enable `reserve(...)` to succeed; never rely on the lesson's stub implementation to claim all DB paths are tested.
 
-**Chỉ assert event đã được publish không chứng minh listener xử lý thành công.** Với consumer, cần một bài test module/integration có khởi tạo listener phù hợp, kích hoạt event và kiểm tra trạng thái bền vững/side effect. Các tiện ích kiểm thử `Scenario` của Spring Modulith có thể giúp điều phối và chờ tác động của event trong các test bất đồng bộ, nhưng vẫn phải xác định rõ trạng thái mong đợi.
+**Asserting that an event was published does not prove listeners processed it successfully.** For consumers, write a module/integration test that bootstraps the appropriate listener, triggers the event, and asserts durable state or side effects. Spring Modulith's `Scenario` testing utilities can help orchestrate and await event effects in asynchronous tests, though expected state must still be clearly asserted.
 
-Nếu dùng `@TransactionalEventListener(AFTER_COMMIT)` hoặc `@ApplicationModuleListener`, kiểm tra **transaction boundary, timeout, thứ tự sự kiện, retry và idempotency**. Trong test transaction rollback mặc định, một listener sau commit có thể không chạy; phải thiết kế ca test cho điều kiện commit thật thay vì xem kết quả đó là lỗi event bus.
+If using `@TransactionalEventListener(AFTER_COMMIT)` or `@ApplicationModuleListener`, test **transaction boundaries, timeouts, event ordering, retries, and idempotency**. Under default test transaction rollback, an after-commit listener may not run; design test cases with real commits instead of mistaking that behavior for an event bus bug.
 
-## 14. Kiểm thử cơ sở dữ liệu và tính nhất quán
+## 14. Testing Databases and Consistency
 
-Facade và event thường đi kèm cập nhật dữ liệu; đây là phần mà `verify()` **không thể chứng minh**. Một số ca kiểm thử nên có cho module `inventory`:
+Facades and events typically accompany data mutations—something `verify()` **cannot prove**. Test cases the `inventory` module should cover include:
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Outcome to verify |
 | --- | --- |
-| Hai request đồng thời giữ cùng lượng hàng cuối cùng | Không bán/giữ quá số tồn thực tế |
-| Retry cùng một `externalReference` hoặc `reservationId` | Không tạo reservation trùng ngoài chính sách |
-| Transaction giữ hàng thất bại/rollback | Không phát thông báo thành công gây hiểu sai |
-| Event đã phát nhưng consumer thất bại | Có đường retry/khôi phục/giám sát phù hợp |
-| Consumer nhận lại cùng `StockReserved` | Không cập nhật trạng thái đơn hai lần |
-| Module thay bảng/column/migration | API facade và các integration test liên quan vẫn đúng |
+| Two concurrent requests reserve the same last remaining stock | Do not oversell/over-reserve beyond actual inventory |
+| Retry with the same `externalReference` or `reservationId` | Do not create duplicate reservations outside policy |
+| Stock-reservation transaction fails/rolls back | Do not publish misleading success notifications |
+| Event was published but consumer fails | Adequate retry/recovery/monitoring path exists |
+| Consumer receives the same `StockReserved` again | Do not update order state twice |
+| Module changes tables/columns/migrations | Facade API and relevant integration tests still pass |
 
-Khi `orders` và `inventory` dùng chung database, đừng để `orders` trực tiếp viết bảng nội bộ của `inventory` chỉ vì hai module chạy cùng JVM. Ranh giới sở hữu dữ liệu vẫn cần được kiểm soát bằng API, repository riêng, transaction contract và test migration. Đối với ứng dụng dùng message broker ngoài JVM, cần thêm contract test cho schema, routing và delivery phù hợp.
+When `orders` and `inventory` share a database, do not let `orders` write directly to `inventory`'s internal tables merely because both run in the same JVM. Data ownership boundaries must still be enforced through APIs, dedicated repositories, transaction contracts, and migration tests. For applications using external message brokers, add contract tests for schemas, routing, and delivery semantics.
 
-## 15. Quality gate CI để giữ hướng phụ thuộc rõ ràng
+## 15. CI Quality Gates to Keep Dependency Direction Clear
 
-Sau khi chọn facade hoặc event và gỡ cycle, hãy đưa test vào luồng PR:
+After choosing facades or events and removing cycles, integrate tests into the PR pipeline:
 
 ```text
 Pull request
@@ -668,105 +668,105 @@ Compile code + test classes
     ↓
 ModularityTests
     └── ApplicationModules.verify()
-        ├── Không có cycle?
-        ├── Không dùng implementation nội bộ?
-        └── Đúng allowedDependencies / named interface?
+        ├── No cycles?
+        ├── No internal implementation usage?
+        └── Correct allowedDependencies / named interfaces?
     ↓
-Unit test API facade / logic chuyển trạng thái
+Unit test facade API / state transition logic
     ↓
 @ApplicationModuleTest
-    ├── Facade wiring + kết quả
-    └── Event publication / listener
+    ├── Facade wiring + results
+    └── Event publication / listeners
     ↓
-Integration test database, transaction, event delivery
+Integration test database, transactions, event delivery
     ↓
-Merge khi tất cả gate bắt buộc PASS
+Merge when all required gates PASS
 ```
 
-Hai nguyên tắc quan trọng:
+Two key principles:
 
-1. Job CI phải **thực sự chạy** `ModularityTests`, không bị `skipTests` hoặc test filter bỏ qua.
-2. Khi một developer thêm cạnh `inventory → orders` mới, PR phải thất bại **ngay cả khi unit test của facade và event vẫn xanh**. Ngược lại, nếu event bị phát hai lần, `verify()` có thể PASS nhưng integration test/idempotency test phải phát hiện.
+1. CI jobs must **actually run** `ModularityTests`, without `skipTests` or test filters skipping it.
+2. When a developer adds a new `inventory → orders` edge, the PR must fail **even if facade and event unit tests stay green**. Conversely, if an event is emitted twice, `verify()` may pass, while integration/idempotency tests must catch it.
 
-Không dùng việc “đổi lời gọi thành event” làm lý do xóa architecture test. Việc định nghĩa payload trong module nào và nơi nào import kiểu event là một phần của **hợp đồng kiến trúc cần được bảo vệ lâu dài**.
+Never use "switching calls to events" as a reason to delete architecture tests. Which module defines the payload and which module imports the event type are part of **the architectural contract that must be protected long term**.
 
-## 16. Quy trình refactor thực tế
+## 16. Practical Refactoring Workflow
 
-Giả sử hiện tại `orders` phụ thuộc `inventory.internal` và `inventory` import `orders.OrderDraft`:
+Suppose `orders` currently depends on `inventory.internal` and `inventory` imports `orders.OrderDraft`:
 
-1. **Vẽ đồ thị hiện trạng.** Đánh dấu các cạnh `orders → inventory` và `inventory → orders`, class/phương thức gây mỗi cạnh và các package nội bộ bị truy cập.
-2. **Làm rõ yêu cầu nghiệp vụ.** `orders` cần kết quả giữ hàng ngay để chấp nhận đơn, hay chỉ thông báo có đơn để `inventory` xử lý sau?
-3. **Chọn một hướng phụ thuộc kiểu mong muốn.** Với facade, hướng `orders → inventory`; với event `orders.OrderSubmitted` do inventory lắng nghe, có thể là `inventory → orders` nếu không còn cạnh ngược.
-4. **Thiết kế hợp đồng public nhỏ nhất.** Facade nhận `ReservationRequest` của `inventory`, trả `ReservationOutcome`; event chứa thông tin định danh và giá trị đủ dùng, không chứa entity nội bộ.
-5. **Dời implementation vào đúng module.** Giữ repository, entity và transaction trong `inventory.internal`; thay mọi lệnh gọi trực tiếp đến implementation.
-6. **Loại toàn bộ tham chiếu Java sai hướng.** Kiểm field, constructor, generic, annotation, static call, listener và model; không chỉ xóa một import.
-7. **Chạy `ApplicationModules.verify()`.** Nếu vẫn báo cycle, đọc đường vòng đầy đủ; nếu báo internal API, kiểm lại vị trí hợp đồng/named interface.
-8. **Thực hiện test đúng kiểu tương tác.** Với facade, test kết quả và transaction đồng bộ; với event, test publication, consumer, retry và tình huống xử lý trễ.
-9. **Bật quality gate CI** và bảo vệ các ranh giới mới bằng `allowedDependencies` theo thiết kế thực tế.
+1. **Draw the current-state graph.** Mark `orders → inventory` and `inventory → orders` edges, the classes/methods causing each edge, and accessed internal packages.
+2. **Clarify business requirements.** Does `orders` need an immediate reservation result to accept an order, or only announce an order for `inventory` to process later?
+3. **Choose one desired type-dependency direction.** For a facade, `orders → inventory`; for an `orders.OrderSubmitted` event consumed by `inventory`, potentially `inventory → orders` if no reverse edge remains.
+4. **Design the minimal public contract.** The facade accepts `inventory`'s `ReservationRequest` and returns `ReservationOutcome`; events carry sufficient identifiers and values without internal entities.
+5. **Move implementations into their proper modules.** Keep repositories, entities, and transactions inside `inventory.internal`; replace all direct implementation calls.
+6. **Eliminate every misdirected Java reference.** Check fields, constructors, generics, annotations, static calls, listeners, and models; do not just delete one import.
+7. **Run `ApplicationModules.verify()`.** If a cycle is still reported, trace the full loop; if internal API access is reported, recheck contract/named-interface placement.
+8. **Test according to interaction style.** For facades, test synchronous outcomes and transactions; for events, test publication, consumers, retries, and delayed-processing cases.
+9. **Enable CI quality gates** and protect new boundaries with `allowedDependencies` matching the real design.
 
-Không nhất thiết chuyển toàn hệ thống sang event hoặc facade trong một lần. Cách an toàn là chọn một luồng nghiệp vụ có thể quan sát, định nghĩa hợp đồng, thay điểm kết nối và kiểm tra regression trước khi refactor tiếp.
+You do not need to convert the entire system to events or facades in one shot. A safe approach is picking one observable business workflow, defining contracts, swapping connection points, and checking for regressions before refactoring further.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercises
 
-### Bài 1 — Facade có làm biến mất cạnh không?
+### Exercise 1 — Does a Facade Eliminate the Edge?
 
-`orders.OrderService` đổi từ việc inject `inventory.internal.StockRepository` sang `inventory.StockReservationFacade`.
+`orders.OrderService` switches from injecting `inventory.internal.StockRepository` to `inventory.StockReservationFacade`.
 
-**Hỏi:** Cạnh `orders → inventory` còn không? Có tiến bộ gì?
+**Question:** Does the `orders → inventory` edge remain? What improved?
 
-**Đáp án:** **Còn.** `orders` vẫn dùng kiểu `StockReservationFacade` do `inventory` sở hữu. Tiến bộ là A không dùng repository nội bộ của B, hợp đồng có ý nghĩa nghiệp vụ và được Spring Modulith kiểm chứng theo API/`allowedDependencies`.
+**Answer:** **It remains.** `orders` still uses `StockReservationFacade` owned by `inventory`. The improvement is that A no longer uses B's internal repository, the contract carries business meaning, and Spring Modulith can verify it against API/`allowedDependencies` rules.
 
-### Bài 2 — Event nào tạo cạnh Java ngược?
+### Exercise 2 — Which Event Creates a Reverse Java Edge?
 
-`orders` phát `orders.OrderSubmitted` bằng `ApplicationEventPublisher`. `inventory` có listener tham số `orders.OrderSubmitted`.
+`orders` publishes `orders.OrderSubmitted` via `ApplicationEventPublisher`. `inventory` has a listener taking an `orders.OrderSubmitted` parameter.
 
-**Hỏi:** Chiều phụ thuộc kiểu giữa các module từ listener là gì?
+**Question:** What is the inter-module type dependency direction from the listener?
 
-**Đáp án:** **`inventory → orders`**. Event chạy từ publisher ở `orders` tới listener `inventory`, nhưng **kiểu tham số** do `orders` sở hữu và được `inventory` import.
+**Answer:** **`inventory → orders`**. The event flows from the publisher in `orders` to the listener in `inventory`, yet **the parameter type** is owned by `orders` and imported by `inventory`.
 
-### Bài 3 — Event đi cùng facade có tạo cycle?
+### Exercise 3 — Does Pairing an Event with a Facade Create a Cycle?
 
-`orders` gọi `inventory.StockReservationFacade`. `inventory` phát `inventory.StockReserved`, `orders` lắng nghe `inventory.StockReserved`. Không có class nào của `inventory` import kiểu `orders`.
+`orders` calls `inventory.StockReservationFacade`. `inventory` publishes `inventory.StockReserved`, and `orders` listens to `inventory.StockReserved`. No class in `inventory` imports any `orders` type.
 
-**Hỏi:** Có vòng phụ thuộc kiểu `orders ↔ inventory` do các quan hệ này không?
+**Question:** Is there an `orders ↔ inventory` type dependency cycle from these relationships?
 
-**Đáp án:** **Không.** Các tham chiếu Java xuyên module được nêu đều theo chiều **`orders → inventory`**. Event runtime từ inventory về orders không tự tạo cạnh Java `inventory → orders`.
+**Answer:** **No.** All stated cross-module Java references run in the **`orders → inventory`** direction. Runtime events traveling from inventory to orders do not create a Java edge `inventory → orders`.
 
-### Bài 4 — Hai phương án khác nhau về thời điểm hoàn tất
+### Exercise 4 — Two Approaches with Different Completion Timing
 
-Trang checkout phải báo ngay “không còn hàng” trước khi xác nhận thanh toán. Một đồng nghiệp đề xuất chỉ phát `OrderSubmitted` rồi chờ inventory xử lý sau.
+The checkout page must report "out of stock" immediately before confirming payment. A colleague suggests only publishing `OrderSubmitted` and waiting for inventory to process later.
 
-**Hỏi:** Cần kiểm tra điều gì trước khi đồng ý?
+**Question:** What should be checked before agreeing?
 
-**Đáp án:** Xác định yêu cầu **kết quả đồng bộ, transaction, timeout và trạng thái đơn**. Nếu bắt buộc xác nhận giữ hàng ngay, facade đồng bộ thường trực tiếp và dễ kiểm soát hơn. Event-only đòi trạng thái pending và luồng xử lý từ chối/khôi phục; không nên thay đổi ngữ nghĩa nghiệp vụ chỉ để phá cycle.
+**Answer:** Clarify requirements for **synchronous results, transactions, timeouts, and order states**. If immediate reservation confirmation is mandatory, a synchronous facade is usually more direct and easier to control. Event-only demands pending states and rejection/recovery workflows; never alter business semantics solely to break a cycle.
 
-### Bài 5 — Tên event có làm biến mất phụ thuộc nội bộ?
+### Exercise 5 — Does Event Naming Erase Internal Coupling?
 
-`inventory` phát record `StockReserved(InventoryEntity entity)`, trong đó `InventoryEntity` thuộc `inventory.internal`; listener ở `orders` nhận record đó.
+`inventory` publishes a record `StockReserved(InventoryEntity entity)`, where `InventoryEntity` belongs to `inventory.internal`; a listener in `orders` consumes that record.
 
-**Hỏi:** Ranh giới đã tốt chưa?
+**Question:** Is the boundary sound?
 
-**Đáp án:** **Chưa.** Event công khai đang mang kiểu nội bộ của B, làm phía nhận phải biết model lưu trữ. Nên dùng payload nghiệp vụ ổn định như `reservationId`, `sku`, `quantity` và không lộ entity.
+**Answer:** **No.** The public event exposes B's internal type, forcing the receiver to know the persistence model. Use stable business payloads such as `reservationId`, `sku`, and `quantity`, and do not expose entities.
 
-### Bài 6 — Kiến trúc PASS nhưng xử lý sai?
+### Exercise 6 — Architecture Passes Yet Behavior Is Wrong?
 
-`ApplicationModules.verify()` PASS sau khi refactor. Tuy nhiên, listener cập nhật đơn hai lần khi cùng `StockReserved` được gửi lại.
+`ApplicationModules.verify()` passes after refactoring. However, the listener updates the order twice when the same `StockReserved` event is redelivered.
 
-**Hỏi:** Vì sao `verify()` không ngăn được và cần test gì?
+**Question:** Why didn't `verify()` prevent this, and what tests are needed?
 
-**Đáp án:** `verify()` kiểm chứng ranh giới **cấu trúc**, không xác nhận tính idempotent của logic runtime. Cần integration test phát/nhận sự kiện lặp, assertion trạng thái DB, và cơ chế chống xử lý trùng dựa trên định danh sự kiện/reservation.
+**Answer:** `verify()` verifies **structural** boundaries, not runtime idempotency. You need integration tests for duplicate event publish/consume, DB state assertions, and deduplication logic keyed on event/reservation identifiers.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Facade làm rõ phụ thuộc đồng bộ:** module B sở hữu interface và DTO công khai, A gọi theo một chiều đã được thiết kế; việc bỏ truy cập `B.internal` không xóa cạnh `A → B` mà làm cạnh **đúng, ổn định và kiểm chứng được**.
+**Facades clarify synchronous dependencies:** module B owns public interfaces and DTOs, and A calls along a designed one-way direction; removing access to `B.internal` does not delete the `A → B` edge, but makes that edge **proper, stable, and verifiable**.
 
-**Event làm rõ sự phối hợp dựa trên sự thật nghiệp vụ:** bên phát không cần gọi trực tiếp từng consumer, nhưng listener sử dụng kiểu event của module phát vẫn tạo một cạnh Java **consumer → module sở hữu event**. Chọn nơi sở hữu event và kiểm tra những cạnh còn lại để tránh một cycle mới. Event cũng yêu cầu thiết kế kỹ transaction, giao nhận, retry và idempotency.
+**Events clarify coordination around business facts:** the publisher does not need to call every consumer directly, yet a listener using the publisher's event type still creates a Java edge **consumer → event-owning module**. Choose event ownership carefully and check remaining edges to avoid forming new cycles. Events also demand careful design for transactions, delivery, retries, and idempotency.
 
-Để bảo vệ các quyết định này trong Spring Modulith, kết hợp **`ApplicationModules.verify()`** cho ranh giới và chu trình, **`@ApplicationModuleTest`** cho bean wiring và hành vi phạm vi module, **integration test** cho sự kiện/cơ sở dữ liệu và **quality gate CI** để phát hiện hồi quy trước khi merge.
+To protect these decisions in Spring Modulith, combine **`ApplicationModules.verify()`** for boundaries and cycles, **`@ApplicationModuleTest`** for module-scoped bean wiring and behavior, **integration tests** for events/databases, and **CI quality gates** to catch regressions before merging.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Fundamentals: Application Modules, APIs, Named Interfaces và Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules, APIs, Named Interfaces, and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

@@ -1,48 +1,48 @@
-# Xây dựng bộ lọc động kết hợp sắp xếp cùng phân trang
+# Building Dynamic Filters Combined with Sorting and Pagination
 
-Một màn hình danh sách sản phẩm thường cần nhiều điều kiện tìm kiếm tùy chọn: tên chứa từ khóa, thuộc danh mục, nằm trong khoảng giá và có trạng thái nhất định. Người dùng còn muốn sắp xếp theo tên hoặc giá, rồi xem từng trang kết quả. Nếu mỗi tổ hợp điều kiện tạo thành một repository method riêng, số method tăng nhanh và khó bảo trì.
+A product listing screen often requires multiple optional search conditions: name containing a keyword, belonging to a category, falling within a price range, and having a certain status. Users also want to sort by name or price and browse results page by page. Creating a separate repository method for every combination of conditions causes the method count to grow rapidly and becomes hard to maintain.
 
-Trong bài thực hành này, ta xây một API tìm kiếm động bằng Spring Data KeyValue. Một ProductFilter chứa các điều kiện tùy chọn; custom repository fragment đọc tập entity, áp dụng bộ lọc, sắp xếp theo danh sách thuộc tính được cho phép và trả về Page<Product>. Ví dụ dùng MapKeyValueAdapter, vì vậy phần lọc và sắp xếp được thực hiện trong bộ nhớ. Cách làm giúp hiểu rõ thứ tự xử lý và hợp đồng phân trang; với tập dữ liệu lớn, cần chuyển các thao tác này xuống backend có query/index phù hợp.
+In this practice exercise, we build a dynamic search API with Spring Data KeyValue. A ProductFilter holds the optional criteria; a custom repository fragment reads the entity set, applies the filter, sorts by an allowed list of properties, and returns a Page<Product>. The example uses MapKeyValueAdapter, so filtering and sorting run in memory. This approach clarifies the processing order and pagination contract; for large datasets, these operations should be pushed down to a backend with appropriate query/index support.
 
-## 1. Bài toán và thứ tự xử lý
+## 1. Problem Statement and Processing Order
 
-Giả sử trang quản lý sản phẩm cần hỗ trợ:
+Suppose a product management page needs to support:
 
-- Tên sản phẩm chứa một chuỗi, không phân biệt hoa thường.
-- Danh mục bằng một giá trị cụ thể.
-- Giá tối thiểu và tối đa, hai biên đều được tính.
-- Trạng thái hoạt động hoặc không hoạt động.
-- Sắp xếp theo một hoặc nhiều thuộc tính.
-- Phân trang theo số trang và kích thước trang.
+- Product name contains a string, case-insensitive.
+- Category equals a specific value.
+- Minimum and maximum price, both boundaries inclusive.
+- Active or inactive status.
+- Sorting by one or more properties.
+- Pagination by page number and page size.
 
-Thứ tự xử lý phải là:
+The processing order must be:
 
 ~~~text
-Tập Product trong keyspace
+Product set in keyspace
           |
           v
-   Áp dụng bộ lọc
+    Apply filter
           |
           v
-    Sắp xếp kết quả
+    Sort results
           |
           v
-     Tính tổng số
+   Compute total count
           |
           v
-   Cắt trang theo offset
+  Slice page by offset
           |
           v
-       Page<Product>
+     Page<Product>
 ~~~
 
-Không phân trang trước rồi mới lọc. Nếu lấy 20 entity đầu tiên, sau đó lọc, trang có thể thiếu dữ liệu dù những entity thỏa điều kiện nằm ở phần sau của tập. Tương tự, không sắp xếp riêng từng trang vì thứ tự toàn cục sẽ sai.
+Do not paginate first and filter afterward. If you fetch the first 20 entities and then filter, the page may be missing items even though matching entities exist later in the dataset. Likewise, do not sort each page individually because the global ordering will be wrong.
 
-Với cách triển khai trong bài, ta duyệt toàn bộ entity mà adapter cung cấp, lọc các entity phù hợp, sắp xếp kết quả rồi mới cắt trang. Tổng số phần tử của Page phải là số entity sau lọc và trước phân trang.
+With this exercise's implementation, we iterate over all entities provided by the adapter, filter matching entities, sort the results, and only then slice the page. The Page's total element count must be the number of entities after filtering and before pagination.
 
-## 2. Mô hình Product và repository
+## 2. Product Model and Repository
 
-Entity có ID, tên, danh mục, giá và trạng thái:
+The entity has an ID, name, category, price, and active status:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -101,7 +101,7 @@ public class Product {
 }
 ~~~
 
-Repository kế thừa các thao tác cơ bản và một fragment tìm kiếm:
+The repository inherits standard operations and a search fragment:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -113,11 +113,11 @@ public interface ProductRepository
 }
 ~~~
 
-KeyValueRepository<Product, String> cung cấp các thao tác repository thông dụng. ProductSearchRepository sẽ khai báo API tìm kiếm động riêng của miền sản phẩm.
+KeyValueRepository<Product, String> provides common repository operations. ProductSearchRepository declares the dynamic search API specific to the product domain.
 
-## 3. Tạo ProductFilter với các điều kiện tùy chọn
+## 3. Creating ProductFilter with Optional Criteria
 
-Không nên truyền một danh sách tham số rời rạc dài vào repository. Gom các tiêu chí liên quan vào một kiểu dữ liệu:
+Avoid passing a long list of discrete parameters into the repository. Group related criteria into a single data type:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -165,23 +165,23 @@ public record ProductFilter(
 }
 ~~~
 
-Quy ước của filter:
+Filter conventions:
 
-| Trường | Khi null hoặc rỗng | Khi có giá trị |
+| Field | When null or blank | When present |
 |---|---|---|
-| nameContains | Bỏ qua điều kiện tên | Tên chứa chuỗi, không phân biệt hoa thường |
-| category | Bỏ qua điều kiện danh mục | So sánh chính xác, không phân biệt hoa thường |
-| minPrice | Không giới hạn giá dưới | Giá phải lớn hơn hoặc bằng giá trị |
-| maxPrice | Không giới hạn giá trên | Giá phải nhỏ hơn hoặc bằng giá trị |
-| active | Chấp nhận cả hai trạng thái | Chỉ lấy trạng thái tương ứng |
+| nameContains | Skip name condition | Name contains string, case-insensitive |
+| category | Skip category condition | Exact match, case-insensitive |
+| minPrice | No lower price bound | Price must be greater than or equal to value |
+| maxPrice | No upper price bound | Price must be less than or equal to value |
+| active | Accept both statuses | Only take matching status |
 
-Dùng Boolean thay cho boolean ở filter để phân biệt “không lọc theo trạng thái” với “chỉ lấy sản phẩm không hoạt động”. Với giá tiền, dùng BigDecimal và compareTo để so sánh theo giá trị thập phân.
+Use Boolean instead of boolean in the filter to distinguish "do not filter by status" from "only inactive products". For prices, use BigDecimal and compareTo to compare by decimal value.
 
-Việc kiểm tra minPrice và maxPrice ngay khi tạo filter giúp loại bỏ request không hợp lệ trước khi truy cập store.
+Validating minPrice and maxPrice upon filter construction rejects invalid requests before touching the store.
 
-## 4. Khai báo custom repository fragment
+## 4. Declaring the Custom Repository Fragment
 
-Tạo một interface cho chức năng tìm kiếm:
+Create an interface for the search capability:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -195,16 +195,16 @@ public interface ProductSearchRepository {
 }
 ~~~
 
-API nhận hai đầu vào:
+The API accepts two inputs:
 
-- ProductFilter: tiêu chí lọc động.
-- Pageable: trang cần lấy và thông tin sắp xếp.
+- ProductFilter: dynamic filter criteria.
+- Pageable: requested page and sorting information.
 
-Kết quả là Page<Product>, chứa nội dung trang hiện tại, số phần tử tổng cộng sau lọc, tổng số trang và thông tin trang.
+The result is Page<Product>, containing the current page's content, total elements after filtering, total pages, and page metadata.
 
-## 5. Cài đặt lọc, sắp xếp và phân trang
+## 5. Implementing Filtering, Sorting, and Pagination
 
-Implementation dùng KeyValueOperations để lấy entity theo kiểu miền:
+The implementation uses KeyValueOperations to retrieve entities by domain type:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -346,7 +346,7 @@ public class ProductSearchRepositoryImpl
             return Comparator.comparing(Product::getId);
         }
 
-        // ID là tie-breaker để thứ tự trang ổn định khi các field sort bằng nhau.
+        // ID is the tie-breaker so page order remains deterministic when sort fields are equal.
         return result.thenComparing(Product::getId);
     }
 
@@ -373,13 +373,13 @@ public class ProductSearchRepositoryImpl
 }
 ~~~
 
-Tên ProductSearchRepositoryImpl tuân theo quy ước ghép implementation với fragment interface ProductSearchRepository. Spring Data sẽ kết hợp fragment này vào repository proxy khi repository scanning phát hiện đúng package và implementation.
+The name ProductSearchRepositoryImpl follows the convention for pairing an implementation with the ProductSearchRepository fragment interface. Spring Data merges this fragment into the repository proxy when repository scanning discovers the matching package and implementation.
 
-### 5.1. Lọc trước khi phân trang
+### 5.1. Filtering Before Pagination
 
-operations.findAll(Product.class) trả về các sản phẩm trong keyspace được resolve cho Product. Implementation duyệt tập đó và chỉ thêm entity thỏa mọi điều kiện vào danh sách filtered.
+operations.findAll(Product.class) returns the products in the keyspace resolved for Product. The implementation iterates over that set and adds only entities satisfying all conditions to the filtered list.
 
-Các điều kiện được kết hợp theo phép AND:
+Conditions are combined with AND:
 
 ~~~text
 matches(product) =
@@ -390,23 +390,23 @@ matches(product) =
     AND activeMatches
 ~~~
 
-Điều kiện null được bỏ qua. Nếu filter có cả tên và danh mục, sản phẩm phải thỏa cả hai. Nếu không có điều kiện nào, tất cả sản phẩm trong keyspace đều được đưa vào kết quả trước sắp xếp.
+Null conditions are skipped. If the filter specifies both name and category, a product must satisfy both. If no conditions are specified, all products in the keyspace are included before sorting.
 
-### 5.2. Sắp xếp theo allowlist
+### 5.2. Sorting by Allowlist
 
-Implementation chỉ chấp nhận các thuộc tính:
+The implementation accepts only these properties:
 
-| Thuộc tính sort | Kiểu so sánh |
+| Sort property | Comparison type |
 |---|---|
-| id | Chuỗi |
-| name | Chuỗi |
-| category | Chuỗi |
+| id | String |
+| name | String |
+| category | String |
 | price | BigDecimal |
 | active | Boolean |
 
-Thuộc tính khác bị từ chối bằng IllegalArgumentException. Không đưa tên property tùy ý từ HTTP request vào reflection hoặc expression. Allowlist giúp API có hợp đồng rõ ràng và tránh caller yêu cầu sắp xếp theo field nội bộ ngoài dự kiến.
+Other properties are rejected with IllegalArgumentException. Do not pass arbitrary property names from HTTP requests into reflection or expressions. An allowlist gives the API a clear contract and prevents callers from requesting sorts on unexpected internal fields.
 
-Sort có thể chứa nhiều Order. Ví dụ:
+Sort can contain multiple Orders. Example:
 
 ~~~java
 Sort sort = Sort.by(
@@ -415,9 +415,9 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Kết quả được sắp xếp theo danh mục tăng dần; trong cùng danh mục, giá giảm dần. Nếu mọi tiêu chí được yêu cầu đều bằng nhau, ID tăng dần được thêm làm tie-breaker để thứ tự ổn định giữa các lần lấy trang.
+Results are sorted by category ascending; within the same category, price descending. If all requested criteria are equal, ascending ID is added as a tie-breaker so ordering stays stable across page fetches.
 
-Ví dụ dùng Sort.Order.ignoreCase():
+Example using Sort.Order.ignoreCase():
 
 ~~~java
 Sort sort = Sort.by(
@@ -426,23 +426,23 @@ Sort sort = Sort.by(
 );
 ~~~
 
-Trong implementation, NATIVE null handling được quy ước thành null ở cuối; NULLS_FIRST được tôn trọng. Nếu API cần quy tắc null khác, hãy thay đổi helper comparator và thêm test riêng.
+In the implementation, NATIVE null handling defaults to nulls last; NULLS_FIRST is honored. If the API needs different null rules, change the comparator helper and add dedicated tests.
 
-### 5.3. Cắt trang sau khi đã lọc và sắp xếp
+### 5.3. Slicing the Page After Filtering and Sorting
 
-Pageable.getOffset() trả về kiểu long. Implementation so sánh offset với số phần tử thực tế trước khi chuyển sang chỉ số int, nên offset lớn hơn kết quả không làm truy cập ngoài phạm vi.
+Pageable.getOffset() returns a long. The implementation compares the offset against the actual element count before converting to an int index, so an offset larger than the result set does not cause an out-of-bounds access.
 
-PageImpl nhận:
+PageImpl takes:
 
-- Danh sách nội dung của trang hiện tại.
-- Pageable chứa page number, page size và sort.
-- Tổng số entity sau khi lọc, trước khi cắt trang.
+- The list of content for the current page.
+- Pageable containing the page number, page size, and sort.
+- Total entity count after filtering, before slicing.
 
-Vì vậy, getTotalElements() phản ánh số kết quả thỏa bộ lọc chứ không chỉ số phần tử trong trang hiện tại.
+Therefore, getTotalElements() reflects the number of results matching the filter, not just the number of elements in the current page.
 
-## 6. Cách gọi repository
+## 6. Calling the Repository
 
-Ví dụ tìm sản phẩm thuộc danh mục hardware, tên chứa key, giá từ 500 đến 1.500 và đang hoạt động. Yêu cầu trang đầu có một sản phẩm, sắp xếp theo giá giảm dần:
+Example: find active products in the hardware category, with name containing key, price from 500 to 1,500. Request the first page with one product, sorted by price descending:
 
 ~~~java
 ProductFilter filter = new ProductFilter(
@@ -462,7 +462,7 @@ Pageable pageable = PageRequest.of(
 Page<Product> page = productRepository.search(filter, pageable);
 ~~~
 
-Nếu có hai sản phẩm thỏa điều kiện, page chứa sản phẩm giá cao hơn, getTotalElements() bằng 2 và getTotalPages() bằng 2. Lấy trang tiếp theo bằng:
+If two products match the criteria, page contains the higher-priced product, getTotalElements() is 2, and getTotalPages() is 2. Fetch the next page with:
 
 ~~~java
 Pageable nextPage = PageRequest.of(
@@ -474,11 +474,11 @@ Pageable nextPage = PageRequest.of(
 Page<Product> second = productRepository.search(filter, nextPage);
 ~~~
 
-Giữ nguyên filter và sort giữa các trang. Nếu đổi sort hoặc filter khi chuyển trang, tập kết quả và vị trí offset cũng thay đổi.
+Keep the filter and sort consistent across pages. Changing the sort or filter while paging alters the result set and offset positions.
 
-## 7. Tạo Pageable an toàn từ tham số API
+## 7. Building a Safe Pageable from API Parameters
 
-Một endpoint có thể nhận page, size, sortBy và direction. Không chuyển trực tiếp chuỗi sortBy chưa kiểm tra vào repository:
+An endpoint may receive page, size, sortBy, and direction. Do not pass an unvalidated sortBy string directly into the repository:
 
 ~~~java
 import java.util.Set;
@@ -518,11 +518,11 @@ Pageable toPageable(int page, int size, String sortBy, String direction) {
 }
 ~~~
 
-Repository fragment vẫn kiểm tra allowlist lần cuối. Ở tầng HTTP, nên xác thực sortBy và direction để trả lỗi request rõ ràng; ở tầng repository, validation bảo vệ contract kể cả khi caller không phải controller.
+The repository fragment still performs a final allowlist check. At the HTTP layer, validate sortBy and direction to return clear request errors; at the repository layer, validation protects the contract even when the caller is not a controller.
 
-Nếu API cho phép sort nhiều trường, nhận danh sách tiêu chí có giới hạn và chuyển từng tiêu chí đã xác thực thành Sort.Order. Không chấp nhận tên field tùy ý từ caller.
+If the API allows multi-field sorting, accept a bounded list of criteria and convert each validated criterion into a Sort.Order. Do not accept arbitrary field names from callers.
 
-Một service có thể điều phối:
+A service can orchestrate this:
 
 ~~~java
 public Page<Product> search(
@@ -539,11 +539,11 @@ public Page<Product> search(
 }
 ~~~
 
-Trong ứng dụng thực tế, nên dùng exception validation riêng hoặc Bean Validation để ánh xạ lỗi đầu vào thành HTTP 400.
+In a real application, use a dedicated validation exception or Bean Validation to map input errors to HTTP 400.
 
-## 8. Kiểm thử với dữ liệu mẫu
+## 8. Testing with Sample Data
 
-Chuẩn bị fixture có cả entity thỏa và không thỏa bộ lọc:
+Prepare a fixture containing both matching and non-matching entities:
 
 ~~~java
 private List<Product> sampleProducts() {
@@ -663,171 +663,171 @@ class ProductSearchRepositoryTest {
 }
 ~~~
 
-Test đầu tiên xác nhận cả ba giai đoạn. Bộ lọc giữ lại P-100 và P-200; sort giá giảm dần đưa P-100 lên trước; page size bằng 1 chia kết quả thành hai trang. Tổng số phần tử phải vẫn bằng 2 ở cả hai trang.
+The first test verifies all three stages. The filter keeps P-100 and P-200; descending price sort puts P-100 first; page size 1 splits the results into two pages. Total elements must remain 2 on both pages.
 
-Test thứ hai bảo vệ allowlist sort. Test thứ ba xác nhận offset vượt quá số kết quả trả về một trang rỗng nhưng total vẫn chính xác.
+The second test protects the sort allowlist. The third test confirms that an offset beyond the result count returns an empty page while the total remains accurate.
 
-Nếu dùng Spring Boot test context, bảo đảm repository fragment được phát hiện và KeyValueOperations dùng cùng Map store với repository. Dọn keyspace trước mỗi test để fixture không phụ thuộc thứ tự chạy.
+When using a Spring Boot test context, ensure the repository fragment is discovered and KeyValueOperations uses the same Map store as the repository. Clean the keyspace before each test so fixtures do not depend on execution order.
 
-## 9. Kiểm tra các trường hợp biên
+## 9. Testing Edge Cases
 
-Một bộ lọc động nên có test cho các trường hợp:
+A dynamic filter should have tests for the following cases:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Tất cả filter null | Trả toàn bộ entity trước phân trang |
-| Chuỗi tên rỗng hoặc chỉ có khoảng trắng | Được chuẩn hóa thành không lọc tên |
-| Chỉ có minPrice | Giá bằng hoặc lớn hơn minPrice |
-| Chỉ có maxPrice | Giá bằng hoặc nhỏ hơn maxPrice |
-| minPrice bằng maxPrice | Chỉ giá bằng đúng biên |
-| minPrice lớn hơn maxPrice | Từ chối filter ngay khi tạo |
-| active bằng false | Chỉ sản phẩm không hoạt động |
-| Product có price null khi filter theo giá | Không thỏa điều kiện giá |
-| Sort không có tiêu chí | Dùng ID tăng dần |
-| Nhiều tiêu chí sort | Áp dụng theo thứ tự khai báo |
-| Giá trị sort bằng nhau | ID làm tie-breaker |
-| Page vượt quá trang cuối | Nội dung rỗng, total không đổi |
-| Page size vượt giới hạn | Từ chối request |
-| Sort property không được hỗ trợ | Từ chối request |
+| All filter fields null | Returns all entities before pagination |
+| Name string empty or whitespace only | Normalized to no name filter |
+| Only minPrice set | Price greater than or equal to minPrice |
+| Only maxPrice set | Price less than or equal to maxPrice |
+| minPrice equals maxPrice | Only prices exactly equal to the boundary |
+| minPrice greater than maxPrice | Rejects the filter on construction |
+| active equals false | Only inactive products |
+| Product has null price when filtering by price | Does not match price condition |
+| Sort has no criteria | Uses ascending ID |
+| Multiple sort criteria | Applied in declared order |
+| Equal sort values | ID acts as tie-breaker |
+| Page beyond the last page | Empty content, total unchanged |
+| Page size exceeds limit | Rejects request |
+| Unsupported sort property | Rejects request |
 
-Đặc biệt kiểm tra page boundary. Nếu có 21 kết quả và page size là 10, số trang phải là 3; trang cuối chỉ chứa một entity. Tổng số trang không được tính từ số phần tử của riêng trang hiện tại.
+Pay special attention to page boundaries. If there are 21 results and page size is 10, total pages must be 3; the last page contains only one entity. Total pages must never be computed from the element count of the current page alone.
 
-## 10. Vì sao phải sắp xếp trước khi phân trang?
+## 10. Why Sort Before Paginating?
 
-Giả sử có sáu sản phẩm và page size bằng 2. Nếu lấy hai entity đầu từ Map rồi mới sort, mỗi trang có thể được sắp xếp cục bộ nhưng không bảo đảm thứ tự giữa các trang:
+Suppose there are six products and page size is 2. If you take the first two entities from the Map and then sort, each page may be locally sorted, but cross-page order is not guaranteed:
 
 ~~~text
-Không đúng:
-Map iteration -> lấy 2 -> sort trang 1
-             -> lấy 2 -> sort trang 2
-             -> lấy 2 -> sort trang 3
+Incorrect:
+Map iteration -> take 2 -> sort page 1
+              -> take 2 -> sort page 2
+              -> take 2 -> sort page 3
 
-Đúng:
-Map iteration -> filter toàn bộ -> sort toàn bộ
-                              -> cắt trang 1/2/3
+Correct:
+Map iteration -> filter all -> sort all
+                            -> slice page 1/2/3
 ~~~
 
-Map iteration order không phải thứ tự nghiệp vụ. Hãy yêu cầu Sort tường minh hoặc dùng thứ tự mặc định ổn định như ID tăng dần.
+Map iteration order is not business order. Always require an explicit Sort or use a stable default order such as ascending ID.
 
-Tie-breaker cũng quan trọng. Nếu chỉ sort theo price, nhiều sản phẩm cùng giá có thể đổi vị trí tương đối giữa các lần truy vấn. Khi một trang kết thúc ở giữa nhóm giá trùng nhau, entity có thể bị lặp hoặc bị bỏ sót giữa các trang nếu thứ tự không ổn định. Thêm ID làm tiêu chí cuối giúp tạo thứ tự toàn phần, miễn ID duy nhất trong keyspace.
+A tie-breaker also matters. If you sort only by price, multiple products with the same price can swap relative positions between queries. When a page boundary falls inside a group of equal prices, entities may be duplicated or skipped across pages if ordering is unstable. Adding ID as the final criterion establishes a total order, provided IDs are unique within the keyspace.
 
-## 11. Độ phức tạp và giới hạn của Map adapter
+## 11. Complexity and Limitations of the Map Adapter
 
-Implementation minh họa thực hiện toàn bộ filter và sort trong JVM:
+The illustrative implementation performs all filtering and sorting in the JVM:
 
-- Đọc toàn bộ entity trong keyspace: O(n).
-- Lọc từng entity: O(n) lần đánh giá predicate.
-- Sắp xếp m kết quả phù hợp: thường O(m log m).
-- Giữ danh sách tham chiếu tới các kết quả phù hợp: O(m) bộ nhớ bổ sung, ngoài dữ liệu store.
-- Cắt trang: O(p) để tạo danh sách content có tối đa p phần tử.
+- Reading all entities in the keyspace: O(n).
+- Filtering each entity: O(n) predicate evaluations.
+- Sorting m matching results: typically O(m log m).
+- Holding a list of references to matching results: O(m) extra memory beyond the store data.
+- Slicing the page: O(p) to build a content list of at most p elements.
 
-Ở đây n là tổng số entity trong keyspace, m là số entity thỏa filter và p là page size. Dù chỉ trả về 20 entity, implementation vẫn phải xét toàn bộ n entity để biết chính xác kết quả và total.
+Here n is the total number of entities in the keyspace, m is the number of entities matching the filter, and p is the page size. Even when returning only 20 entities, the implementation still inspects all n entities to determine the exact results and total.
 
-Điều này phù hợp với:
+This is suitable for:
 
-- Bài học hoặc demo dùng Map adapter.
-- Tập dữ liệu nhỏ, giới hạn rõ.
-- Công cụ nội bộ hoặc dữ liệu tạm trong một tiến trình.
-- Test logic filter, sort và page.
+- Lessons or demos using the Map adapter.
+- Small, clearly bounded datasets.
+- Internal tools or temporary single-process data.
+- Testing filter, sort, and pagination logic.
 
-Không phù hợp khi:
+It is unsuitable when:
 
-- Keyspace chứa hàng trăm nghìn hoặc hàng triệu entity.
-- Nhiều request tìm kiếm đồng thời.
-- Entity có object graph lớn.
-- Yêu cầu latency thấp và ổn định.
-- Cần query/index ở backend hoặc phân trang sâu hiệu quả.
+- The keyspace holds hundreds of thousands or millions of entities.
+- Many concurrent search requests occur.
+- Entities have large object graphs.
+- Low and predictable latency is required.
+- Backend querying/indexing or efficient deep pagination is needed.
 
-Nếu adapter có khả năng lọc, sort và giới hạn kết quả ở backend, hãy đẩy các thao tác đó xuống backend thay vì nạp toàn bộ entity vào heap. Với adapter tùy chỉnh, có thể triển khai một query port riêng để giữ repository contract ổn định trong khi tận dụng index hoặc native query.
+If an adapter supports backend filtering, sorting, and limiting, push those operations down to the backend rather than loading every entity into the heap. With a custom adapter, you can implement a dedicated query port to keep the repository contract stable while leveraging indexes or native queries.
 
-Không giả định Pageable tự động làm cho mọi adapter chỉ đọc số phần tử của một trang. Pageable mô tả yêu cầu phân trang; chi phí thực thi phụ thuộc adapter và query engine.
+Do not assume Pageable automatically makes every adapter read only a single page's worth of elements. Pageable describes the pagination request; execution cost depends on the adapter and query engine.
 
-## 12. Nhất quán dữ liệu khi có ghi đồng thời
+## 12. Data Consistency Under Concurrent Writes
 
-Page<Product> được tạo từ một lần duyệt và xử lý dữ liệu trong bộ nhớ. Map adapter không mặc định cung cấp snapshot transaction cho toàn bộ thao tác tìm kiếm. Nếu thread khác thêm, xóa hoặc sửa entity trong lúc tìm kiếm, nội dung và total có thể phản ánh trạng thái tại các thời điểm khác nhau tùy adapter và cách object được giữ tham chiếu.
+Page<Product> is constructed from a single in-memory traversal and processing pass. The Map adapter does not provide a snapshot transaction across the entire search operation by default. If another thread adds, deletes, or modifies entities during a search, content and totals may reflect states from different points in time depending on the adapter and object references.
 
-Khi client gọi trang 0 rồi sau đó gọi trang 1, dữ liệu có thể đã thay đổi giữa hai request. Tie-breaker giúp thứ tự ổn định với cùng tập dữ liệu, nhưng không tạo snapshot xuyên nhiều HTTP request.
+When a client fetches page 0 and later fetches page 1, the data may have changed between the two requests. A tie-breaker keeps ordering stable for an unchanged dataset, but does not create a snapshot across multiple HTTP requests.
 
-Nếu use case yêu cầu snapshot nhất quán:
+If a use case requires consistent snapshots:
 
-- Dùng backend có isolation phù hợp.
-- Gắn version hoặc snapshot token cho tập kết quả nếu backend hỗ trợ.
-- Hoặc chấp nhận semantics eventual/đọc tại thời điểm request và mô tả rõ với client.
+- Use a backend with appropriate isolation.
+- Attach a version or snapshot token to the result set if the backend supports it.
+- Or accept point-in-time/eventual semantics and document them clearly for clients.
 
-Với Map adapter đơn giản, không nên hứa rằng nhiều trang được đọc qua nhiều request sẽ thuộc cùng một snapshot.
+With a simple Map adapter, do not promise that multiple pages read across separate requests belong to the same snapshot.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### Tạo một repository method cho mọi tổ hợp filter
+### Creating a repository method for every filter combination
 
-Số method tăng theo số tổ hợp. Dùng một filter object có các trường tùy chọn để biểu diễn tiêu chí động.
+The method count grows combinatorially. Use a filter object with optional fields to represent dynamic criteria.
 
-### Dùng null để biểu diễn nhiều ý nghĩa
+### Using null to represent multiple meanings
 
-Một Boolean nullable có thể biểu diễn “không lọc”, true và false. Đừng thay bằng primitive boolean nếu cần cả ba trạng thái.
+A nullable Boolean can represent "no filter", true, and false. Do not replace it with a primitive boolean if all three states are needed.
 
-### Lọc sau khi lấy trang
+### Filtering after fetching a page
 
-Trang có thể thiếu entity và total sai. Luôn filter toàn bộ tập trước khi cắt trang, hoặc dùng backend query hỗ trợ đầy đủ thứ tự đó.
+Pages may miss entities and totals will be wrong. Always filter the full dataset before slicing pages, or use a backend query that supports the full ordering.
 
-### Sắp xếp từng trang riêng
+### Sorting each page separately
 
-Thứ tự toàn cục bị sai. Sort trước pagination.
+Global ordering breaks. Sort before pagination.
 
-### Không có tie-breaker
+### Omitting a tie-breaker
 
-Các entity có cùng giá trị sort có thể đổi vị trí giữa các lần truy vấn. Thêm ID duy nhất làm tiêu chí cuối.
+Entities with equal sort values may shift positions across queries. Add a unique ID as the final sort criterion.
 
-### Chấp nhận sort property tùy ý
+### Accepting arbitrary sort properties
 
-Caller có thể yêu cầu field không được hỗ trợ hoặc field nội bộ. Dùng allowlist và kiểm tra ở repository boundary.
+Callers could request unsupported or internal fields. Use an allowlist and enforce it at the repository boundary.
 
-### Nối chuỗi request trực tiếp vào SpEL
+### Concatenating request strings directly into SpEL
 
-Không tạo biểu thức query từ chuỗi đầu vào không tin cậy. Nếu dùng query engine hoặc SpEL, cần dùng cơ chế binding tham số an toàn được API hỗ trợ; nếu không, lọc bằng predicate đã kiểm soát như ví dụ trong bài.
+Never build query expressions from untrusted input strings. If using a query engine or SpEL, use safe parameter-binding mechanisms supported by the API; otherwise, filter with controlled predicates as shown in this exercise.
 
-### Giới hạn page size chỉ ở controller
+### Capping page size only in the controller
 
-Caller nội bộ có thể gọi repository trực tiếp. Repository fragment cũng cần giới hạn page size.
+Internal callers may invoke the repository directly. The repository fragment must also enforce the page size limit.
 
-### Nghĩ Pageable bảo đảm backend pagination
+### Assuming Pageable guarantees backend pagination
 
-Pageable chỉ là yêu cầu. Với Map adapter và implementation này, toàn bộ keyspace vẫn được duyệt và sort trong heap.
+Pageable is only a request. With the Map adapter and this implementation, the entire keyspace is still traversed and sorted in the heap.
 
-## 14. Checklist trước khi hoàn thành capstone
+## 14. Checklist Before Completing the Capstone
 
-- [ ] Filter object biểu diễn rõ điều kiện tùy chọn.
-- [ ] Chuỗi rỗng được chuẩn hóa thành không lọc.
-- [ ] Khoảng giá được xác thực và dùng biên inclusive.
-- [ ] Boolean nullable phân biệt không lọc với false.
-- [ ] Repository fragment có method trả về Page<Product>.
-- [ ] Implementation dùng đúng keyspace của entity Product.
-- [ ] Filter được áp dụng trước sort và pagination.
-- [ ] Sort property được giới hạn bằng allowlist.
-- [ ] Hỗ trợ nhiều tiêu chí sort theo đúng thứ tự.
-- [ ] Có tie-breaker ID để ổn định thứ tự trang.
-- [ ] Quy tắc null sorting được xác định.
-- [ ] Page size có giới hạn và page number không âm.
-- [ ] totalElements là số kết quả sau filter, trước pagination.
-- [ ] Có test cho trang đầu, trang tiếp, trang rỗng và sort không hợp lệ.
-- [ ] Fixture được dọn trước mỗi test.
-- [ ] Đã đánh giá chi phí scan/sort toàn keyspace của Map adapter.
-- [ ] Không coi Pageable là bảo đảm backend chỉ đọc một trang.
+- [ ] Filter object clearly represents optional conditions.
+- [ ] Blank strings are normalized to no filter.
+- [ ] Price range is validated and uses inclusive bounds.
+- [ ] Nullable Boolean distinguishes no filter from false.
+- [ ] Repository fragment has a method returning Page<Product>.
+- [ ] Implementation uses the exact keyspace of the Product entity.
+- [ ] Filter is applied before sorting and pagination.
+- [ ] Sort properties are restricted by an allowlist.
+- [ ] Multiple sort criteria are supported in order.
+- [ ] An ID tie-breaker stabilizes page order.
+- [ ] Null sorting rules are defined.
+- [ ] Page size is bounded and page number is non-negative.
+- [ ] totalElements is the count after filtering and before pagination.
+- [ ] Tests cover first page, next page, empty page, and invalid sort.
+- [ ] Fixtures are cleaned before each test.
+- [ ] Evaluated the full-keyspace scan/sort cost of the Map adapter.
+- [ ] Did not treat Pageable as a guarantee that the backend reads only one page.
 
-## 15. Bài tập mở rộng
+## 15. Extension Exercises
 
-1. Thêm filter createdAfter và createdBefore cho ngày tạo sản phẩm. Hai biên có nên inclusive không? Hãy ghi rõ trong contract và test.
-2. Thêm sort theo createdAt nhưng vẫn giữ ID làm tie-breaker.
-3. Cho phép nhiều category trong một request và xác định semantics OR giữa các category, trong khi các nhóm filter khác vẫn kết hợp AND.
-4. Thêm chế độ chỉ lấy sản phẩm có giá trị tồn kho lớn hơn 0.
-5. Viết test chứng minh lọc trước phân trang bằng một fixture có entity phù hợp nằm sau các entity không phù hợp trong thứ tự mặc định.
-6. Viết test cho nhiều tiêu chí sort: category tăng dần, price giảm dần, ID tăng dần.
-7. Đo thời gian tìm kiếm với 1.000, 10.000 và 100.000 entity; ghi lại số entity đã quét và heap bổ sung.
-8. Thiết kế một ProductSearchPort cho adapter có native query và giữ nguyên API mà service sử dụng.
+1. Add createdAfter and createdBefore filters for the product creation date. Should both boundaries be inclusive? State it explicitly in the contract and tests.
+2. Add sorting by createdAt while still keeping ID as a tie-breaker.
+3. Allow multiple categories in a single request and define OR semantics among categories while other filter groups still combine with AND.
+4. Add a mode to return only products with stock value greater than 0.
+5. Write a test proving filtering happens before pagination using a fixture where matching entities appear after non-matching ones in default iteration order.
+6. Write a test for multiple sort criteria: category ascending, price descending, ID ascending.
+7. Measure search latency with 1,000, 10,000, and 100,000 entities; record scanned entity count and additional heap usage.
+8. Design a ProductSearchPort for an adapter with native queries while keeping the service-facing API unchanged.
 
-Gợi ý: Trước khi viết thêm code, hãy ghi ra semantics của từng filter, thứ tự áp dụng, danh sách sort được hỗ trợ và ý nghĩa của totalElements. Một contract rõ ràng giúp implementation, API và test cùng thống nhất.
+Hint: Before writing more code, write down the semantics of each filter, the order of application, the list of supported sorts, and the meaning of totalElements. A clear contract keeps the implementation, API, and tests aligned.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue – Reference Documentation](https://docs.spring.io/spring-data/keyvalue/reference/)
 - [Spring Data KeyValue – KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)

@@ -1,38 +1,38 @@
-# Mô tả lỗi có thể chẩn đoán mà không lộ credentials hoặc dữ liệu khách hàng
+# Diagnosable Error Descriptions Without Leaking Credentials or Customer Data
 
-Một service broker cần trả lời rõ ràng khi yêu cầu provision, update, bind, unbind hoặc deprovision thất bại. Người vận hành cần biết bước nào gặp lỗi, lỗi có thể thử lại hay cần sửa cấu hình, và phải tra cứu ở đâu. Nền tảng cũng cần một phản hồi phù hợp để quyết định retry hoặc hiển thị thông báo cho người dùng.
+A service broker must respond clearly when a provision, update, bind, unbind, or deprovision request fails. Operators need to know which step failed, whether the error is retryable or requires a configuration fix, and where to look up details. The platform also needs an appropriate response to decide on retries or display messages to users.
 
-Tuy nhiên, thông tin hữu ích cho vận hành không đồng nghĩa với việc đưa toàn bộ exception, request body hoặc response của provider vào HTTP response. Các nội dung đó có thể chứa password, token, connection string, dữ liệu cá nhân, tên tài nguyên nội bộ hoặc thông tin về tenant khác. Trong module **SPRING_CLOUD_SERVICE_BROKER**, cần thiết kế hai lớp thông tin riêng: **chẩn đoán nội bộ có kiểm soát** và **mô tả lỗi an toàn dành cho bên gọi**.
+However, operationally useful information does not mean dumping full exceptions, request bodies, or provider responses into HTTP responses. Those payloads can contain passwords, tokens, connection strings, personal data, internal resource names, or details about other tenants. In the **SPRING_CLOUD_SERVICE_BROKER** module, you must design two distinct layers of information: **access-controlled internal diagnostics** and **safe caller-facing error descriptions**.
 
-Bài học này trình bày cách phân loại lỗi, ánh xạ lỗi theo Open Service Broker API (OSB API), thiết kế error code và correlation ID, ghi structured log có redaction, bảo vệ dữ liệu đa tenant, xử lý lỗi từ provider và kiểm thử để bảo đảm credentials cùng dữ liệu khách hàng không xuất hiện trong response, log hoặc trace.
+This lesson covers classifying errors, mapping errors according to the Open Service Broker API (OSB API), designing error codes and correlation IDs, writing structured logs with redaction, protecting multi-tenant data, handling provider errors, and testing to ensure credentials and customer data never appear in responses, logs, or traces.
 
-## 1. Chẩn đoán được lỗi mà không tiết lộ dữ liệu nhạy cảm
+## 1. Diagnosing Errors Without Exposing Sensitive Data
 
-Khi một request thất bại, có nhiều nhóm người cần thông tin khác nhau:
+When a request fails, different audiences need different information:
 
-- **Nền tảng gọi broker** cần biết request không hợp lệ, tài nguyên không tồn tại, thao tác đang xung đột hay lỗi tạm thời.
-- **Người dùng dịch vụ** cần biết hành động tiếp theo, chẳng hạn kiểm tra plan, chờ operation hoặc liên hệ hỗ trợ.
-- **Đội vận hành broker** cần xác định operation, provider, bước xử lý và nguyên nhân kỹ thuật.
-- **Đội bảo mật** cần biết lỗi có liên quan đến xác thực, phân quyền, truy cập chéo tenant hoặc rò rỉ dữ liệu hay không.
+- **The calling platform** needs to know whether the request is invalid, the resource does not exist, an operation conflicts, or a transient failure occurred.
+- **Service users** need to know the next action, such as checking the plan, waiting for an operation, or contacting support.
+- **Broker operators** need to pinpoint the operation, provider, processing step, and technical root cause.
+- **Security teams** need to know whether the failure involves authentication, authorization, cross-tenant access, or data leakage.
 
-Một thông báo duy nhất không thể phục vụ mọi mục đích. Nếu trả nguyên exception message cho client, thông tin nội bộ có thể bị lộ. Nếu chỉ trả “Internal error”, nền tảng và người vận hành khó xử lý.
+A single message cannot serve all purposes. Returning raw exception messages to clients risks leaking internal details. Returning only `"Internal error"` makes troubleshooting difficult for platforms and operators.
 
-Hãy tách thông tin thành hai lớp:
+Separate information into two layers:
 
-| Lớp thông tin | Người đọc | Nội dung phù hợp |
+| Information layer | Audience | Appropriate content |
 |---|---|---|
-| Public error description | Platform hoặc consumer | Mô tả ngắn, an toàn, có hướng xử lý |
-| Internal diagnostic event | Đội vận hành có quyền | Error code, exception class, operation ID, provider request reference, step, retry classification và stack trace đã kiểm soát |
+| Public error description | Platform or consumer | Short, safe description with actionable guidance |
+| Internal diagnostic event | Authorized operations team | Error code, exception class, operation ID, provider request reference, step, retry classification, and controlled stack trace |
 
-Ví dụ, provider trả lỗi xác thực kèm request body có username và endpoint. Public response có thể nói: “Broker không thể hoàn tất yêu cầu với nhà cung cấp. Hãy thử lại sau; nếu lỗi tiếp tục, cung cấp mã tham chiếu hỗ trợ.” Log nội bộ có thể ghi provider status, exception class, adapter, operation ID và provider request ID đã được kiểm tra, nhưng không ghi credential hoặc request body.
+For example, suppose a provider returns an authentication error alongside a request body containing a username and endpoint. The public response can say: "The broker could not complete the request with the provider. Please try again later; if the issue persists, provide the support reference ID." Internal logs can record the provider status, exception class, adapter, operation ID, and vetted provider request ID, without recording credentials or the request body.
 
-Nguyên tắc quan trọng: người gọi cần biết **điều gì đã xảy ra ở mức có thể hành động**, còn chi tiết nhạy cảm chỉ được lưu ở hệ thống nội bộ có kiểm soát quyền truy cập.
+Core principle: the caller needs to know **what happened at an actionable level**, while sensitive details belong strictly in internal systems with access controls.
 
-## 2. Hợp đồng lỗi của Open Service Broker API
+## 2. Open Service Broker API Error Contract
 
-OSB API định nghĩa các endpoint và hành vi phản hồi cho vòng đời service instance và binding. Khi request không thể được xử lý, broker cần trả HTTP status phù hợp và một error response theo hợp đồng API.
+The OSB API defines endpoints and response behaviors for the lifecycle of service instances and bindings. When a request cannot be processed, the broker must return an appropriate HTTP status and an error response matching the API contract.
 
-Dạng body lỗi phổ biến của OSB API là object JSON có trường description:
+The standard OSB API error body format is a JSON object containing a `description` field:
 
 ~~~json
 {
@@ -40,62 +40,62 @@ Dạng body lỗi phổ biến của OSB API là object JSON có trường descr
 }
 ~~~
 
-Description cần đủ rõ để nền tảng hiểu kết quả, nhưng không chứa stack trace, tên class Java, SQL, token, password, connection string hoặc nội dung thô từ provider.
+`description` must be clear enough for the platform to understand the outcome, while containing no stack traces, Java class names, SQL, tokens, passwords, connection strings, or raw provider content.
 
-Không nên tự ý thêm một schema lỗi riêng rồi giả định mọi platform OSB đều hiểu. Nếu cần mã lỗi nội bộ hoặc mã mở rộng theo nền tảng, hãy lưu trong log hoặc dùng extension đã được hai phía thống nhất. Response chuẩn vẫn phải tương thích với phiên bản OSB API mà broker công bố.
+Do not invent a custom error schema and assume every OSB platform understands it. If internal error codes or platform-specific extensions are needed, store them in logs or use an extension agreed upon by both sides. Standard responses must remain compatible with the OSB API version advertised by the broker.
 
-### Chọn HTTP status theo ngữ nghĩa
+### Choosing HTTP Statuses Semantically
 
-Bảng dưới đây là hướng dẫn thiết kế. Status thực tế cần tuân theo endpoint, phiên bản OSB API, điều kiện request và quy tắc của platform tích hợp.
+The table below serves as a design guide. Actual statuses must follow the endpoint, OSB API version, request conditions, and integration platform rules.
 
-| Nhóm tình huống | HTTP status thường phù hợp | Mô tả an toàn |
+| Scenario group | Typical HTTP status | Safe description |
 |---|---:|---|
-| JSON hoặc query không hợp lệ | 400 Bad Request | Request không đúng định dạng hoặc thiếu trường bắt buộc |
-| Thiếu hoặc sai thông tin xác thực | 401 Unauthorized | Broker không xác thực được caller |
-| Caller không có quyền | 403 Forbidden | Caller không được phép thực hiện thao tác |
-| Instance hoặc binding không tồn tại trong phạm vi được phép | 404 Not Found | Không tìm thấy tài nguyên được yêu cầu |
-| Request xung đột với trạng thái hiện tại | 409 Conflict | Tài nguyên đang có operation không tương thích |
-| Parameters hợp lệ về cú pháp nhưng không đáp ứng policy | 422 Unprocessable Entity | Giá trị yêu cầu không được service hoặc plan hỗ trợ |
-| Broker gặp lỗi không dự kiến | 500 Internal Server Error | Broker không thể hoàn tất yêu cầu |
-| Provider tạm thời không khả dụng | 502/503 theo kiến trúc và contract | Nhà cung cấp tạm thời không thể xử lý |
-| Provider hoặc dependency timeout | 504 Gateway Timeout khi phù hợp với vai trò gateway | Không nhận được kết quả trong thời gian cho phép |
+| Invalid JSON or query | 400 Bad Request | Request is malformed or missing required fields |
+| Missing or invalid authentication | 401 Unauthorized | Broker could not authenticate the caller |
+| Caller lacks permission | 403 Forbidden | Caller is not permitted to perform the operation |
+| Instance or binding does not exist within permitted scope | 404 Not Found | Requested resource was not found |
+| Request conflicts with current state | 409 Conflict | Resource currently has an incompatible operation |
+| Syntactically valid parameters fail policy | 422 Unprocessable Entity | Requested value is not supported by the service or plan |
+| Broker encounters unexpected error | 500 Internal Server Error | Broker could not complete the request |
+| Provider temporarily unavailable | 502/503 per architecture and contract | Provider is temporarily unable to process |
+| Provider or dependency timeout | 504 Gateway Timeout when matching gateway role | Outcome not received within allowed time |
 
-Không dùng status thành công chỉ để báo rằng broker đã ghi request vào queue, trừ khi endpoint và OSB API cho phép asynchronous operation. Với các thao tác hỗ trợ accepts_incomplete, broker phải tuân thủ response async và last_operation đúng hợp đồng. Với endpoint không hỗ trợ async theo cách đó, hãy trả lỗi thích hợp thay vì tự tạo một protocol riêng.
+Do not return a success status merely to indicate that the broker enqueued the request, unless the endpoint and OSB API permit asynchronous operations. For operations supporting `accepts_incomplete`, the broker must follow the async response and `last_operation` contract. For endpoints that do not support async that way, return an appropriate error rather than inventing a custom protocol.
 
-### Không tiết lộ việc tài nguyên của tenant khác có tồn tại
+### Do Not Disclose the Existence of Other Tenants' Resources
 
-Khi caller yêu cầu một instance không thuộc tenant của họ, trả lời “instance tồn tại nhưng bạn không có quyền” có thể làm lộ thông tin. Tùy chính sách bảo mật và hợp đồng platform, broker có thể trả cùng một phản hồi không tìm thấy cho cả hai trường hợp: không tồn tại và không thuộc phạm vi caller.
+When a caller requests an instance belonging to another tenant, replying "the instance exists but you lack permission" can leak information. Depending on security policy and platform contract, the broker can return the same not-found response for both cases: non-existent and outside the caller's scope.
 
-Quy tắc này cần được áp dụng nhất quán cho instance, binding, secret và provider resource reference.
+This rule must be applied consistently to instances, bindings, secrets, and provider resource references.
 
-## 3. Phân loại lỗi nội bộ trước khi tạo response
+## 3. Classifying Internal Errors Before Constructing Responses
 
-Không nên ánh xạ mọi exception thành HTTP 500. Broker cần phân loại lỗi theo nguyên nhân và khả năng xử lý.
+Do not map every exception to HTTP 500. The broker must classify errors by cause and handleability.
 
-Một taxonomy nội bộ có thể gồm:
+An internal taxonomy might include:
 
-| Error category | Ví dụ | Retryable? | Hướng xử lý |
+| Error category | Examples | Retryable? | Handling guidance |
 |---|---|---|---|
-| REQUEST_INVALID | Thiếu field, sai kiểu dữ liệu | Không | Sửa request |
-| AUTHENTICATION_FAILED | Token không hợp lệ | Không tự retry | Xác thực lại caller |
-| AUTHORIZATION_DENIED | Caller không có quyền | Không | Kiểm tra role và policy |
-| RESOURCE_NOT_FOUND | Instance hoặc binding không tồn tại | Thường không | Kiểm tra ID và phạm vi |
-| STATE_CONFLICT | Instance đang update hoặc deprovision | Có điều kiện | Chờ operation hiện tại |
-| PLAN_NOT_SUPPORTED | Plan hoặc capability không hỗ trợ | Không | Chọn plan/operation hợp lệ |
-| QUOTA_EXCEEDED | Tenant hết quota | Có thể sau khi quota thay đổi | Giải phóng hoặc yêu cầu thêm quota |
-| PROVIDER_RATE_LIMITED | Provider trả 429 | Có | Retry theo Retry-After/backoff |
-| PROVIDER_UNAVAILABLE | Provider 5xx hoặc mất kết nối | Có | Retry có giới hạn |
-| PROVIDER_TIMEOUT_UNKNOWN | Timeout sau khi có thể đã có side effect | Chưa quyết định | Reconcile trước khi retry |
-| SECRET_STORE_UNAVAILABLE | Secret manager không truy cập được | Có điều kiện | Phục hồi hoặc bù trừ |
-| INTERNAL_UNEXPECTED | Lỗi không phân loại | Không mặc định | Điều tra bằng correlation ID |
+| `REQUEST_INVALID` | Missing field, wrong data type | No | Fix request |
+| `AUTHENTICATION_FAILED` | Invalid token | Do not auto-retry | Re-authenticate caller |
+| `AUTHORIZATION_DENIED` | Caller lacks permission | No | Check roles and policies |
+| `RESOURCE_NOT_FOUND` | Instance or binding does not exist | Usually no | Check ID and scope |
+| `STATE_CONFLICT` | Instance updating or deprovisioning | Conditionally | Wait for current operation |
+| `PLAN_NOT_SUPPORTED` | Unsupported plan or capability | No | Choose valid plan/operation |
+| `QUOTA_EXCEEDED` | Tenant exhausted quota | Possibly after quota changes | Free resources or request more quota |
+| `PROVIDER_RATE_LIMITED` | Provider returned 429 | Yes | Retry per `Retry-After`/backoff |
+| `PROVIDER_UNAVAILABLE` | Provider 5xx or connection drop | Yes | Bounded retry |
+| `PROVIDER_TIMEOUT_UNKNOWN` | Timeout after potential side effects | Undecided | Reconcile before retrying |
+| `SECRET_STORE_UNAVAILABLE` | Secret manager unreachable | Conditionally | Recover or compensate |
+| `INTERNAL_UNEXPECTED` | Unclassified error | Not by default | Investigate via correlation ID |
 
-Phân loại này là model nội bộ, không phải danh sách error code bắt buộc của OSB API.
+This classification is an internal model, not a mandatory list of OSB API error codes.
 
-### Tách category khỏi exception class
+### Decoupling Categories from Exception Classes
 
-Không để controller hoặc handler suy luận retryability chỉ bằng tên exception. Một WebClientResponseException có thể đại diện cho 400, 403, 429 hoặc 503; mỗi trường hợp cần xử lý khác nhau.
+Do not let controllers or handlers infer retryability solely from exception class names. A single `WebClientResponseException` can represent 400, 403, 429, or 503; each case requires different handling.
 
-Hãy ánh xạ lỗi ở adapter hoặc service layer thành error descriptor ổn định:
+Map errors in the adapter or service layer into a stable error descriptor:
 
 ~~~java
 public enum BrokerErrorCode {
@@ -119,48 +119,48 @@ public record BrokerFailure(
 ) {}
 ~~~
 
-Đây là model minh họa của ứng dụng. Trong production, không nên dùng safeDescription làm nơi lưu exception message thô. Mô tả công khai nên được chọn từ template đã kiểm soát theo error code; cause chỉ được dùng trong luồng log nội bộ có redaction.
+This is an illustrative application model. In production, do not use `safeDescription` to store raw exception messages. Public descriptions should be selected from controlled templates keyed by error code; `cause` should only be used in internal redacted logging pipelines.
 
-## 4. Viết public description có thể hành động
+## 4. Writing Actionable Public Descriptions
 
-Một mô tả lỗi tốt thường trả lời ba câu hỏi:
+A good error description usually answers three questions:
 
-1. Request thất bại ở mức nào?
-2. Caller có thể làm gì tiếp theo?
-3. Nếu cần hỗ trợ, nên cung cấp mã tham chiếu nào?
+1. At what level did the request fail?
+2. What can the caller do next?
+3. If support is needed, what reference ID should be provided?
 
-Ví dụ:
+Examples:
 
-| Tình huống | Mô tả nên dùng |
+| Scenario | Recommended description |
 |---|---|
-| Parameters không hợp lệ | “Một hoặc nhiều tham số không được service plan hỗ trợ. Kiểm tra cấu hình và gửi lại yêu cầu.” |
-| Instance đang có operation | “Service instance đang được xử lý bởi một thao tác khác. Hãy đợi thao tác đó hoàn tất rồi thử lại.” |
-| Quota không đủ | “Yêu cầu vượt hạn mức hiện tại của tài khoản. Kiểm tra mức sử dụng hoặc yêu cầu điều chỉnh quota.” |
-| Provider tạm thời lỗi | “Nhà cung cấp dịch vụ tạm thời không khả dụng. Hãy thử lại sau.” |
-| Kết quả provider chưa xác định | “Broker chưa xác nhận được kết quả thao tác. Không gửi một yêu cầu thay thế; hãy kiểm tra trạng thái hoặc liên hệ hỗ trợ bằng mã tham chiếu.” |
-| Lỗi nội bộ | “Broker không thể hoàn tất yêu cầu. Liên hệ hỗ trợ và cung cấp mã tham chiếu.” |
-| Caller không có quyền | “Bạn không được phép thực hiện thao tác này.” |
+| Invalid parameters | "One or more parameters are not supported by the service plan. Check the configuration and resubmit the request." |
+| Instance has active operation | "The service instance is being processed by another operation. Wait for that operation to finish and try again." |
+| Insufficient quota | "The request exceeds the account's current limit. Check usage or request a quota adjustment." |
+| Temporary provider failure | "The service provider is temporarily unavailable. Please try again later." |
+| Indeterminate provider outcome | "The broker could not confirm the operation outcome. Do not send a replacement request; check the status or contact support with the reference ID." |
+| Internal error | "The broker could not complete the request. Contact support and provide the reference ID." |
+| Unauthorized caller | "You are not permitted to perform this operation." |
 
-Không đưa các giá trị request vào câu thông báo nếu chúng có thể chứa dữ liệu khách hàng. Ví dụ, thay vì phản hồi “Database orders-prod-customer-17 không thể tạo vì user alice@example.com thiếu quyền”, hãy trả thông báo tổng quát có mã tham chiếu.
+Do not include request values in messages if they might contain customer data. For example, instead of returning "Database orders-prod-customer-17 could not be created because user alice@example.com lacks permission," return a general message with a reference ID.
 
-### Mô tả lỗi không nên chứa
+### What Error Descriptions Must Never Contain
 
-- Password, access token, API key, private key hoặc certificate.
-- Authorization, Cookie, Set-Cookie hoặc session token.
-- Connection string có userinfo.
-- Request/response body nguyên bản của provider.
-- SQL query có literal dữ liệu khách hàng.
-- Tên, email, số điện thoại hoặc dữ liệu định danh khách hàng nếu không cần thiết.
-- Đường dẫn file, host nội bộ, private IP hoặc tên cluster.
-- Stack trace, package name, class name hoặc dòng code.
-- Nội dung exception do SDK/provider trả về nếu chưa được làm sạch.
-- Secret reference có thể dùng để truy cập secret manager.
+- Passwords, access tokens, API keys, private keys, or certificates.
+- `Authorization`, `Cookie`, `Set-Cookie`, or session tokens.
+- Connection strings with userinfo.
+- Verbatim provider request/response bodies.
+- SQL queries containing customer data literals.
+- Customer names, emails, phone numbers, or identifying data unless necessary.
+- File paths, internal hostnames, private IPs, or cluster names.
+- Stack traces, package names, class names, or source line numbers.
+- Unsanitized exception messages returned by SDKs/providers.
+- Secret references that could be used to access a secret manager.
 
-## 5. Dùng error code ổn định và correlation ID
+## 5. Using Stable Error Codes and Correlation IDs
 
-Error code nội bộ giúp nhóm vận hành phân loại lỗi mà không cần đọc nội dung nhạy cảm. Code nên ổn định qua các phiên bản, không nhúng dữ liệu khách hàng hoặc thông tin hạ tầng.
+Internal error codes help operations teams categorize failures without reading sensitive payloads. Codes should remain stable across releases and never embed customer data or infrastructure details.
 
-Ví dụ log nội bộ:
+Example internal log:
 
 ~~~json
 {
@@ -179,54 +179,54 @@ Ví dụ log nội bộ:
 }
 ~~~
 
-Các định danh trong ví dụ là giá trị giả lập. Log không chứa request body, password, username, database name hoặc tenant payload.
+The identifiers in this example are synthetic placeholder values. Logs contain no request bodies, passwords, usernames, database names, or tenant payloads.
 
-Correlation ID kết nối log giữa gateway, broker, adapter và worker. Có thể nhận ID từ header đã được tin cậy hoặc sinh ID mới ở ranh giới request. Nếu nhận giá trị từ caller, cần giới hạn độ dài, ký tự cho phép và chống log injection. Không dùng một chuỗi tùy ý từ header làm correlation ID mà không kiểm tra.
+Correlation IDs connect logs across gateways, brokers, adapters, and workers. They can be accepted from a trusted header or generated at the request boundary. If accepting a caller-supplied value, constrain length and allowed characters and guard against log injection. Never log an arbitrary header string as a correlation ID without validation.
 
-Correlation ID không phải credential và không được dùng thay access token. Nó chỉ giúp tìm các sự kiện liên quan.
+A correlation ID is not a credential and must never replace an access token. It serves purely to correlate related events.
 
-### Phân biệt các định danh
+### Distinguishing Identifiers
 
-| Định danh | Dùng để làm gì | Có nên trả cho caller? |
+| Identifier | Purpose | Should be returned to caller? |
 |---|---|---|
-| correlationId | Liên kết log/trace của một request | Có thể, nếu là opaque và được thiết kế cho hỗ trợ |
-| operationId | Theo dõi operation OSB async | Có, theo hợp đồng OSB |
-| instanceId/bindingId | Định danh tài nguyên trong API | Đã có trong request hoặc response theo contract |
-| providerRequestId | Đối soát với nhà cung cấp | Chỉ trả nếu provider và policy cho phép |
-| internalResourceId | ID nội bộ của database/cluster | Không cần trả |
-| secretRef | Tham chiếu tới secret manager | Không trả |
+| `correlationId` | Link logs/traces for a request | Optionally, if opaque and designed for support |
+| `operationId` | Track async OSB operation | Yes, per OSB contract |
+| `instanceId`/`bindingId` | Identify resources in API | Already present in request or response per contract |
+| `providerRequestId` | Reconcile with provider | Only if provider and policy permit |
+| `internalResourceId` | Internal database/cluster ID | No need to return |
+| `secretRef` | Reference into secret manager | Never return |
 
-Nếu public description có mã hỗ trợ, hãy dùng correlation ID hoặc support reference ngẫu nhiên, không dùng ID database tuần tự hoặc provider resource ID.
+If a public description includes a support reference, use a correlation ID or random opaque support reference—never sequential database IDs or provider resource IDs.
 
-## 6. Structured logging theo allowlist
+## 6. Allowlist-Based Structured Logging
 
-Log có cấu trúc giúp truy vấn theo error code, operation type, provider và trạng thái. Tuy nhiên, structured logging không tự làm dữ liệu an toàn. Nếu log toàn bộ request object dưới dạng JSON, secret vẫn bị ghi lại.
+Structured logs allow querying by error code, operation type, provider, and state. However, structured logging does not automatically make data safe. If you log an entire request object as JSON, secrets are still recorded.
 
-Hãy chọn field theo allowlist:
+Select fields via an allowlist:
 
-**Có thể ghi khi cần thiết và đã kiểm soát**
+**Permitted when needed and controlled**
 - timestamp, log level, event name.
-- error code và exception class.
-- operation type và state.
+- error code and exception class.
+- operation type and state.
 - opaque operation ID, correlation ID.
-- provider name hoặc adapter name.
-- HTTP status từ provider.
-- provider request ID nếu không nhạy cảm.
-- retry attempt, duration và outcome.
-- tên step nội bộ không chứa dữ liệu khách hàng.
+- provider name or adapter name.
+- HTTP status from provider.
+- provider request ID if non-sensitive.
+- retry attempt, duration, and outcome.
+- internal step name containing no customer data.
 
-**Không ghi mặc định**
-- request/response body.
-- Authorization và Cookie header.
-- credentials object.
-- query parameters có thể chứa secret.
-- parameters do người dùng gửi.
-- provider error body nguyên bản.
+**Do not log by default**
+- request/response bodies.
+- `Authorization` and `Cookie` headers.
+- credentials objects.
+- query parameters that may contain secrets.
+- user-supplied parameters.
+- raw provider error bodies.
 - SQL bind values.
-- object.toString() của request, response hoặc entity.
-- secret manager path nếu path chứa tenant hoặc tài nguyên nhạy cảm.
+- `object.toString()` of requests, responses, or entities.
+- secret manager paths if paths contain tenant or sensitive resource names.
 
-Ví dụ log an toàn trong Java:
+Example of safe logging in Java:
 
 ~~~java
 log.error(
@@ -240,15 +240,15 @@ log.error(
 );
 ~~~
 
-Không truyền toàn bộ exception message vào placeholder nếu SDK có thể đưa request hoặc response nhạy cảm vào message. Có thể log exception class và stack trace trong sink nội bộ được bảo vệ, nhưng cần kiểm tra stack trace/cause chain vì một số client library nhúng URL hoặc response body vào exception.
+Do not pass full exception messages into placeholders if the SDK might embed sensitive requests or responses in the message. You can log exception classes and stack traces to a protected internal sink, but inspect stack traces and cause chains because some client libraries embed URLs or response bodies in exceptions.
 
-Nếu stack trace có nguy cơ chứa dữ liệu nhạy cảm, dùng exception đã được chuẩn hóa hoặc log chi tiết qua một sink có kiểm soát và redaction. Không bật wire logging ở mức body/header cho WebClient hoặc HTTP client trong production nếu chưa có bộ lọc được kiểm thử.
+If stack traces risk carrying sensitive data, use normalized exceptions or route detailed logs through an access-controlled, redacted sink. Do not enable body/header wire logging on `WebClient` or HTTP clients in production without tested filters.
 
-## 7. Redaction: che dữ liệu trước khi ghi log
+## 7. Redaction: Masking Data Before Logging
 
-Redaction thay thế hoặc loại bỏ dữ liệu nhạy cảm trước khi ghi. Nhưng redaction dựa trên blacklist thường dễ bỏ sót tên trường mới. Thiết kế an toàn hơn là chỉ ghi field được phép; redaction là lớp bảo vệ bổ sung.
+Redaction replaces or strips sensitive data before writing. However, denylist-based redaction easily misses newly introduced field names. A safer design logs only allowlisted fields, using redaction as an additional defense layer.
 
-Các trường thường cần che:
+Fields typically requiring masking:
 
 ~~~text
 password
@@ -267,9 +267,9 @@ connection_string
 uri
 ~~~
 
-Danh sách này chỉ là ví dụ. Tên trường có thể khác nhau giữa provider và service. Cần phân loại dữ liệu theo schema thực tế, không dựa duy nhất vào tên key.
+This list is only illustrative. Field names vary across providers and services. Classify data according to actual schemas rather than relying solely on key names.
 
-Ví dụ cấu trúc dữ liệu trước khi redaction:
+Example data structure before redaction:
 
 ~~~json
 {
@@ -280,7 +280,7 @@ Ví dụ cấu trúc dữ liệu trước khi redaction:
 }
 ~~~
 
-Log sau khi lọc:
+Filtered log output:
 
 ~~~json
 {
@@ -291,40 +291,40 @@ Log sau khi lọc:
 }
 ~~~
 
-Trong nhiều hệ thống, không cần ghi cả username và host. Tốt hơn là bỏ hoàn toàn credentials object khỏi log, chỉ giữ binding ID dạng opaque và provider request ID.
+In many systems, logging even username and host is unnecessary. Better yet, omit credentials objects from logs entirely, keeping only an opaque binding ID and provider request ID.
 
-### Che dữ liệu trong nhiều định dạng
+### Masking Data Across Formats
 
-Secret có thể xuất hiện trong:
+Secrets can appear inside:
 
-- JSON field.
-- URL userinfo như scheme://user:password@host.
-- Query parameter như token=...
-- HTTP header.
-- Exception message.
-- SQL statement và bind parameter.
-- YAML hoặc cấu hình được serialize.
-- Nested object hoặc collection.
-- Multi-line text từ provider.
+- JSON fields.
+- URL userinfo such as `scheme://user:password@host`.
+- Query parameters such as `token=...`.
+- HTTP headers.
+- Exception messages.
+- SQL statements and bind parameters.
+- Serialized YAML or configuration.
+- Nested objects or collections.
+- Multi-line text from providers.
 
-Một redactor chỉ tìm key password trong JSON sẽ không che token nằm trong URL hoặc header. Hãy giảm bề mặt bằng cách không log payload, sau đó kiểm thử redaction cho các định dạng thực sự được dùng.
+A redactor that only checks JSON keys named `password` will miss tokens inside URLs or headers. Minimize exposure by not logging payloads, then test redaction across every format actually used.
 
-### Không sửa dữ liệu nghiệp vụ chỉ để log
+### Do Not Mutate Business Data Just for Logging
 
-Không nên thay đổi request parameters hoặc credentials thực tế khi redaction. Hãy tạo một representation riêng dành cho logging, áp dụng allowlist/redaction trên bản sao và không truyền bản đã che vào provider adapter.
+Never modify live request parameters or credentials during redaction. Create a dedicated logging representation, apply allowlisting/redaction to the copy, and never pass the masked copy to provider adapters.
 
-## 8. Không để dữ liệu khách hàng lọt vào exception
+## 8. Preventing Customer Data from Entering Exceptions
 
-Một lỗi validation có thể phát sinh từ input của khách hàng. Nếu exception message ghép trực tiếp giá trị đó, log và response có thể chứa dữ liệu nhạy cảm.
+A validation error can arise from customer input. If an exception message concatenates that raw value directly, logs and responses may expose sensitive data.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 throw new InvalidParameterException(
     "Invalid customer email: " + request.getParameters().get("email"));
 ~~~
 
-Cách an toàn hơn:
+Safer approach:
 
 ~~~java
 throw new BrokerValidationException(
@@ -333,7 +333,7 @@ throw new BrokerValidationException(
 );
 ~~~
 
-Nếu cần biết trường nào sai, ghi tên field đã được allowlist và rule code, không ghi giá trị:
+If you need to know which field failed, log an allowlisted field name and rule code without logging the value:
 
 ~~~json
 {
@@ -345,79 +345,79 @@ Nếu cần biết trường nào sai, ghi tên field đã được allowlist v�
 }
 ~~~
 
-Tên field cũng cần được kiểm soát. Nếu request cho phép dynamic keys do khách hàng gửi, không đưa nguyên key vào log trước khi xác thực. Giới hạn độ dài và ký tự của field name để tránh log injection hoặc log flooding.
+Field names must also be controlled. If requests permit customer-supplied dynamic keys, do not log raw keys before validation. Cap length and allowed characters in field names to prevent log injection or log flooding.
 
-## 9. Ánh xạ lỗi từ provider sang lỗi broker
+## 9. Mapping Provider Errors to Broker Errors
 
-Provider thường có error code và message riêng. Không nên chuyển nguyên response body của provider sang OSB response.
+Providers typically have their own error codes and messages. Never forward raw provider response bodies into OSB responses.
 
-Tạo lớp adapter để chuyển provider error thành category nội bộ:
+Build an adapter layer to translate provider errors into internal categories:
 
-| Provider result | Category broker | Public description |
+| Provider result | Broker category | Public description |
 |---|---|---|
-| 401/403 từ provider service account | PROVIDER_AUTHORIZATION | Broker không thể hoàn tất thao tác với nhà cung cấp |
-| 404 resource khi broker kỳ vọng tồn tại | PROVIDER_RESOURCE_MISSING | Không thể xác định trạng thái tài nguyên; cần kiểm tra |
-| 409 resource conflict | STATE_CONFLICT hoặc PROVIDER_CONFLICT | Tài nguyên đang ở trạng thái không tương thích |
-| 429 rate limit | PROVIDER_RATE_LIMITED | Nhà cung cấp đang giới hạn yêu cầu; thử lại sau |
-| 5xx | PROVIDER_UNAVAILABLE | Nhà cung cấp tạm thời không khả dụng |
-| Timeout sau side effect có thể xảy ra | PROVIDER_TIMEOUT_UNKNOWN | Chưa xác nhận được kết quả; kiểm tra trạng thái trước khi gửi lại |
-| Validation error từ provider | REQUEST_INVALID hoặc PLAN_NOT_SUPPORTED | Yêu cầu không được service plan hỗ trợ |
+| 401/403 from provider service account | `PROVIDER_AUTHORIZATION` | Broker could not complete the operation with the provider |
+| 404 resource when broker expects existence | `PROVIDER_RESOURCE_MISSING` | Unable to determine resource state; inspection required |
+| 409 resource conflict | `STATE_CONFLICT` or `PROVIDER_CONFLICT` | Resource is in an incompatible state |
+| 429 rate limit | `PROVIDER_RATE_LIMITED` | Provider is rate limiting requests; try again later |
+| 5xx | `PROVIDER_UNAVAILABLE` | Provider is temporarily unavailable |
+| Timeout after potential side effects | `PROVIDER_TIMEOUT_UNKNOWN` | Outcome unconfirmed; check status before resending |
+| Validation error from provider | `REQUEST_INVALID` or `PLAN_NOT_SUPPORTED` | Request is not supported by the service plan |
 
-Mapping cần dựa vào endpoint và semantics của provider. Ví dụ provider trả 404 có thể nghĩa là tài nguyên đã bị xóa, hoặc account/region sai; không nên luôn biến nó thành lỗi “không tìm thấy” cho người dùng.
+Mappings must reflect endpoint and provider semantics. For example, a provider returning 404 may mean the resource was deleted or the account/region is wrong; do not always turn it into a user-facing "not found" error.
 
-### Giữ provider request ID, bỏ provider body
+### Keep Provider Request ID, Drop Provider Body
 
-Provider request ID thường hữu ích cho support. Có thể lưu ID này nếu provider xác nhận nó không phải secret và không chứa dữ liệu khách hàng. Không lưu toàn bộ error body chỉ để giữ request ID; parse trường định danh đã biết và discard phần còn lại.
+A provider request ID is often valuable for support. You can persist this ID if the provider confirms it is not a secret and contains no customer data. Never save the entire error body just to retain the request ID; parse the known identifier field and discard the rest.
 
-Nếu provider trả message như “authentication failed for user ... with token ...”, broker chỉ cần lưu provider status, request ID, adapter và category. Public response dùng template an toàn.
+If a provider returns a message like "authentication failed for user ... with token ...", the broker only needs to record provider status, request ID, adapter, and category. Public responses use a safe template.
 
-## 10. Phân biệt lỗi retry được và kết quả chưa xác định
+## 10. Distinguishing Retryable Errors from Indeterminate Outcomes
 
-Lỗi retry được không giống với kết quả chưa xác định.
+A retryable failure is not the same as an unknown outcome.
 
-**Retryable failure**: broker biết thao tác chưa tạo side effect hoặc provider xác nhận request bị từ chối tạm thời. Có thể retry theo backoff.
+**Retryable failure**: the broker knows the operation created no side effects, or the provider confirmed the request was temporarily rejected. Retrying with backoff is safe.
 
-**Unknown outcome**: broker không biết provider đã thực hiện side effect hay chưa. Ví dụ timeout sau khi gửi create database. Retry ngay có thể tạo tài nguyên trùng; compensation ngay có thể xóa nhầm hoặc bỏ sót.
+**Unknown outcome**: the broker does not know whether the provider executed side effects. For example, a timeout after sending a database creation call. Retrying immediately could create duplicate resources; compensating immediately could mistakenly delete or miss resources.
 
-Với unknown outcome:
+For unknown outcomes:
 
-1. Lưu operation state là UNKNOWN hoặc RECONCILIATION_REQUIRED.
-2. Giữ idempotency key và provider request reference.
-3. Tra cứu provider bằng external reference ổn định.
-4. Nếu resource tồn tại và thuộc operation, cập nhật state theo kết quả thực tế.
-5. Nếu provider xác nhận chưa thực hiện, retry với cùng key nếu provider hỗ trợ.
-6. Nếu không thể xác định, chuyển sang retry/reconciliation có giới hạn hoặc manual repair.
+1. Persist operation state as `UNKNOWN` or `RECONCILIATION_REQUIRED`.
+2. Retain the idempotency key and provider request reference.
+3. Query the provider using a stable external reference.
+4. If the resource exists and belongs to the operation, update state to reflect reality.
+5. If the provider confirms no execution occurred, retry with the same key if supported by the provider.
+6. If still indeterminate, move to bounded retry/reconciliation or manual repair.
 
-Không trả mô tả kiểu “thao tác chắc chắn thất bại” khi broker chưa có bằng chứng. Public message nên nói kết quả chưa được xác nhận và hướng dẫn caller không tạo một yêu cầu thay thế có thể gây side effect trùng.
+Never return a message saying "the operation definitely failed" when the broker has no proof. The public message should state that the outcome is unconfirmed and instruct the caller not to submit a duplicate replacement request that could cause duplicate side effects.
 
-## 11. Bảo vệ dữ liệu đa tenant
+## 11. Protecting Multi-Tenant Data
 
-Service broker có thể quản lý nhiều organization, space, project hoặc tenant. Lỗi không được làm lộ sự tồn tại hoặc dữ liệu của tenant khác.
+A service broker may manage multiple organizations, spaces, projects, or tenants. Errors must never expose the existence or data of other tenants.
 
-Các quy tắc:
+Rules:
 
-- Kiểm tra tenant ownership trước khi đọc instance, binding hoặc secret.
-- Truy vấn database theo cả resource ID và tenant scope khi mô hình cho phép.
-- Không đưa tenant name, email, organization metadata hoặc parameters vào public error.
-- Không dùng provider resource ID làm support reference công khai.
-- Không trả khác biệt dễ khai thác giữa “không tồn tại” và “tồn tại nhưng thuộc tenant khác” nếu policy yêu cầu che sự tồn tại.
-- Không dùng tenant ID thô làm metric label có cardinality cao.
-- Tách quyền đọc log và secret theo vai trò.
-- Kiểm tra tenant context được lấy từ danh tính đã xác thực, không tin trực tiếp context body do caller gửi.
+- Verify tenant ownership before reading instances, bindings, or secrets.
+- Query the database scoped by both resource ID and tenant scope wherever the model permits.
+- Never include tenant names, emails, organization metadata, or parameters in public errors.
+- Never use provider resource IDs as public support references.
+- Never return exploitable differences between "does not exist" and "exists under another tenant" if policy requires hiding existence.
+- Never use raw tenant IDs as high-cardinality metric labels.
+- Separate log-reading and secret-reading permissions by role.
+- Derive tenant context from authenticated identity; never trust context body fields submitted by callers directly.
 
-Ví dụ, một request bind tham chiếu instance của tenant khác. Broker nên dừng trước khi đọc secret hoặc gọi provider. Public response không nên chứa service name, plan, owner hoặc trạng thái của instance kia.
+For instance, a bind request references another tenant's instance. The broker must stop before reading secrets or calling the provider. The public response must not reveal the service name, plan, owner, or state of that other instance.
 
-### Tránh lộ dữ liệu qua timing và log
+### Avoiding Timing and Log Leakage
 
-Ngay cả khi response body giống nhau, thời gian xử lý khác biệt lớn có thể tiết lộ tài nguyên có tồn tại hay không. Không phải mọi endpoint đều cần timing equalization, nhưng cần tránh truy vấn hoặc log chi tiết trước khi xác thực ownership.
+Even when response bodies are identical, large processing-time discrepancies can reveal whether a resource exists. Not every endpoint requires strict timing equalization, but avoid performing extra lookups or verbose logging before verifying ownership.
 
-Audit nội bộ có thể ghi lý do thực tế như TENANT_SCOPE_MISMATCH, nhưng chỉ người có quyền phù hợp mới được xem.
+Internal audits can record the true reason such as `TENANT_SCOPE_MISMATCH`, restricted strictly to authorized personnel.
 
-## 12. Correlation ID trong Spring WebFlux
+## 12. Correlation IDs in Spring WebFlux
 
-Trong ứng dụng reactive, request có thể đi qua nhiều operator và thread. Không nên dựa vào ThreadLocal tùy tiện để giữ correlation ID. Có thể dùng Reactor Context hoặc tracing integration của Spring để truyền metadata qua pipeline.
+In reactive applications, requests can hop across multiple operators and threads. Do not rely casually on `ThreadLocal` to hold correlation IDs. Use Reactor `Context` or Spring tracing integrations to propagate metadata through the pipeline.
 
-Một filter minh họa:
+An illustrative filter:
 
 ~~~java
 @Component
@@ -451,46 +451,46 @@ public class CorrelationIdWebFilter implements WebFilter {
 }
 ~~~
 
-Đây là ví dụ cấu trúc; cần điều chỉnh theo cách ứng dụng tích hợp Spring Security, tracing và gateway. Nếu gateway đã tạo correlation ID đáng tin cậy, có thể ưu tiên giá trị đó. Không dùng correlation ID làm cơ chế xác thực.
+This is a structural example; adapt it to how your application integrates Spring Security, tracing, and gateways. If an upstream gateway already generates a trusted correlation ID, prefer that value. Never use a correlation ID as an authentication mechanism.
 
-Khi ghi log trong reactive pipeline, lấy correlation metadata từ Reactor Context hoặc dùng Micrometer Tracing tương thích với phiên bản Spring Boot. Không tạo một ID mới ở mỗi service layer nếu muốn liên kết toàn bộ request.
+When logging inside a reactive pipeline, read correlation metadata from Reactor `Context` or use Micrometer Tracing compatible with your Spring Boot version. Do not generate a brand-new ID in each service layer if you want end-to-end request correlation.
 
-Nếu worker xử lý async sau khi HTTP request kết thúc, ghi correlation ID vào operation record hoặc outbox event để worker tiếp tục gắn cùng trace/reference. Không đưa credentials vào Reactor Context hoặc baggage.
+If a worker executes asynchronously after the HTTP request finishes, persist the correlation ID in the operation record or outbox event so the worker attaches the same trace/reference. Never place credentials into Reactor `Context` or baggage.
 
-## 13. Log, trace và metric đều là nơi có thể rò rỉ dữ liệu
+## 13. Logs, Traces, and Metrics Are All Potential Leak Channels
 
-Không chỉ HTTP response mới cần redaction. Dữ liệu nhạy cảm có thể lọt vào nhiều hệ thống observability.
+HTTP responses are not the only place requiring redaction. Sensitive data can leak into multiple observability systems.
 
-### Log
+### Logs
 
-- Chọn field theo allowlist.
-- Không log request body và response body mặc định.
-- Giới hạn quyền đọc và retention.
-- Mã hóa khi truyền và lưu theo chính sách nền tảng.
-- Chống log injection bằng cách chuẩn hóa newline và ký tự điều khiển.
-- Không cho người dùng gửi message tùy ý vào log ở mức không giới hạn.
+- Select fields via allowlist.
+- Do not log request and response bodies by default.
+- Restrict read permissions and retention.
+- Encrypt in transit and at rest per platform policy.
+- Prevent log injection by normalizing newlines and control characters.
+- Never allow users to inject arbitrary free-text messages into logs unrestrictedly.
 
-### Distributed trace
+### Distributed Traces
 
-- Không gắn credentials, request body hoặc SQL bind value vào span attribute.
-- Dùng error code, operation type và provider name có kiểm soát.
-- Exception event phải được rà soát vì message có thể chứa URL hoặc response body.
-- Baggage chỉ chứa metadata không nhạy cảm và có giới hạn kích thước.
+- Never attach credentials, request bodies, or SQL bind values to span attributes.
+- Use controlled error codes, operation types, and provider names.
+- Review exception events because messages may contain URLs or response bodies.
+- Keep baggage limited to non-sensitive metadata and bounded in size.
 
 ### Metrics
 
-- Dùng label có cardinality thấp như operation type, error category, provider class.
-- Không dùng instance ID, binding ID, email, tenant name hoặc token làm label.
-- Đếm lỗi theo category thay vì theo message tự do.
-- Không đưa description chứa dữ liệu khách hàng vào metric exemplar.
+- Use low-cardinality labels such as operation type, error category, and provider class.
+- Never use instance IDs, binding IDs, emails, tenant names, or tokens as labels.
+- Count errors by category rather than free-form messages.
+- Never attach descriptions containing customer data to metric exemplars.
 
-Một hệ thống có thể đã che log nhưng vẫn làm lộ dữ liệu qua trace hoặc metric. Cần kiểm thử toàn bộ đường đi observability.
+A system might redact logs cleanly yet still leak data through traces or metrics. Test the entire observability pipeline.
 
-## 14. Xử lý lỗi ở tầng Spring
+## 14. Error Handling at the Spring Layer
 
-Nên có một lớp mapping tập trung để chuyển exception nội bộ thành response an toàn. Service và provider adapter ném exception có kiểu hoặc error code rõ; lớp biên HTTP quyết định status và description theo OSB contract.
+Maintain a centralized mapping layer to convert internal exceptions into safe responses. Services and provider adapters throw typed exceptions or clear error codes; the HTTP boundary layer determines the status and description per the OSB contract.
 
-Một mapper minh họa:
+An illustrative mapper:
 
 ~~~java
 public record PublicBrokerError(
@@ -532,133 +532,132 @@ public class BrokerErrorMapper {
 }
 ~~~
 
-Đây là ví dụ nội bộ để minh họa mapping; không phải API có sẵn của Spring Cloud Open Service Broker. Cần ánh xạ status và body theo endpoint/OSB version và cơ chế exception handling của framework đang dùng.
+This is an internal example illustrating mapping, not a built-in API of Spring Cloud Open Service Broker. Map statuses and bodies according to the endpoint/OSB version and the exception-handling mechanism of your active framework.
 
-### Không trả error.message trực tiếp
+### Never Return error.getMessage() Directly
 
-Không viết:
+Do not write:
 
 ~~~java
 return response.status(500)
     .bodyValue(Map.of("description", error.getMessage()));
 ~~~
 
-Exception message có thể chứa provider URL, SQL, credential hoặc input người dùng. Thay vào đó, mapper chọn description từ template đã kiểm soát dựa trên loại lỗi.
+Exception messages may contain provider URLs, SQL, credentials, or user input. Instead, the mapper selects a description from controlled templates based on the error type.
 
-### Giữ nguyên nguyên nhân cho log nội bộ
+### Preserve Root Causes for Internal Logs
 
-Sau khi tạo public error, vẫn cần log lỗi nội bộ với correlation ID và operation ID. Có thể ghi exception class, stack trace đã kiểm soát và error code. Không đánh mất nguyên nhân gốc khi wrap exception; giữ cause chain ở nơi an toàn để đội vận hành chẩn đoán.
+After constructing a public error, still log the internal error with correlation ID and operation ID. Record the exception class, controlled stack trace, and error code. Never discard the root cause when wrapping exceptions; preserve the cause chain safely for operations troubleshooting.
 
-Nếu framework đã cung cấp error handler cho OSB, hãy mở rộng hoặc cấu hình theo extension point được hỗ trợ. Tránh thêm một global WebExceptionHandler ghi đè toàn bộ response của framework mà không có integration test cho tất cả endpoint.
+If the framework already provides an OSB error handler, extend or configure it via supported extension points. Avoid adding a global `WebExceptionHandler` that overrides all framework responses without integration tests across all endpoints.
 
-## 15. Chống log injection và dữ liệu đầu vào độc hại
+## 15. Preventing Log Injection and Malicious Inputs
 
-Caller có thể gửi chuỗi chứa newline, tab hoặc ký tự điều khiển trong parameters, header hoặc identifier. Nếu log trực tiếp, một input có thể giả mạo nhiều dòng log hoặc làm hỏng parser.
+Callers can send strings containing newlines, tabs, or control characters in parameters, headers, or identifiers. If logged raw, a single input can forge multiple log lines or break parsers.
 
-Biện pháp:
+Countermeasures:
 
-- Giới hạn độ dài correlation ID, operation ID và field name.
-- Chỉ chấp nhận ký tự phù hợp cho từng định danh.
-- Dùng structured logger thay vì nối chuỗi tự do.
-- Loại bỏ hoặc encode CR, LF và control characters trước khi log dữ liệu đầu vào được phép.
-- Không log raw parameter value.
-- Giới hạn kích thước error description.
-- Không đưa JSON provider body chưa kiểm tra vào log.
-- Dùng parser có giới hạn độ sâu và kích thước khi xử lý error response.
+- Cap lengths of correlation IDs, operation IDs, and field names.
+- Allow only safe character sets for each identifier.
+- Use a structured logger rather than free-form string concatenation.
+- Strip or encode CR, LF, and control characters before logging permitted input fields.
+- Never log raw parameter values.
+- Bound the size of error descriptions.
+- Never dump unvalidated JSON provider bodies into logs.
+- Use parsers with depth and size limits when processing error responses.
 
-Không nên cố “sanitize” mọi chuỗi rồi cho phép log. Cách an toàn hơn là chỉ log field đã xác thực và có mục đích vận hành.
+Do not try to "sanitize" arbitrary strings and log everything. A safer strategy is logging only validated fields with clear operational purposes.
 
-## 16. Audit và retention cho diagnostic data
+## 16. Auditing and Retention for Diagnostic Data
 
-Log chẩn đoán có thể chứa metadata vận hành nhạy cảm dù đã loại bỏ credentials. Cần xác định:
+Diagnostic logs can still contain sensitive operational metadata even after credentials are stripped. Define:
 
-- Ai được đọc log và trace?
-- Ai có quyền xem provider request ID hoặc tenant reference?
-- Log được giữ trong bao lâu?
-- Khi hết retention, dữ liệu được xóa như thế nào?
-- Audit truy cập log có được ghi nhận không?
-- Có cần tách log bảo mật khỏi log ứng dụng không?
-- Backup của hệ thống log có áp dụng cùng chính sách bảo vệ không?
+- Who can read logs and traces?
+- Who is authorized to view provider request IDs or tenant references?
+- How long are logs retained?
+- How is data deleted when retention expires?
+- Is log access itself audited?
+- Should security logs be separated from application logs?
+- Do log backups enforce the same protection policies?
 
-Không giữ stack trace hoặc provider payload vô thời hạn. Nếu cần lưu bằng chứng cho một incident, dùng kho có quyền truy cập hạn chế và thời hạn được phê duyệt. Không sao chép secret vào ticket, chat hoặc tài liệu hỗ trợ.
+Do not retain stack traces or provider payloads indefinitely. If incident evidence must be preserved, store it in restricted storage with an approved retention limit. Never paste secrets into tickets, chat, or support docs.
 
-Một support reference nên cho phép nhân viên tìm operation trong hệ thống nội bộ mà không cần người dùng gửi credentials hoặc payload gốc.
+A support reference should allow staff to locate an operation internally without asking users to send credentials or raw payloads.
 
-## 17. Ví dụ luồng xử lý lỗi end-to-end
+## 17. End-to-End Error Handling Flow Example
 
-Giả sử nền tảng gửi provision request. Broker reserve instance, gọi provider tạo database và nhận timeout. Provider có thể đã tạo resource nhưng response bị mất.
+Suppose the platform sends a provision request. The broker reserves an instance, calls the provider to create a database, and hits a timeout. The provider may have created the resource while the response was lost.
 
-Một luồng xử lý an toàn:
+A safe flow:
 
-1. Broker tạo correlation ID và operation ID.
-2. Ghi request fingerprint và operation state vào database.
-3. Gọi provider với idempotency key ổn định.
-4. Timeout xảy ra; broker phân loại PROVIDER_TIMEOUT_UNKNOWN.
-5. Ghi state RECONCILIATION_REQUIRED, không đánh dấu thất bại chắc chắn.
-6. Ghi structured log gồm operation ID, provider adapter, error code và correlation ID; không ghi body hoặc credentials.
-7. Nếu OSB request chấp nhận async, trả response async theo contract và để nền tảng poll last operation.
-8. Worker tra cứu provider theo external reference.
-9. Nếu resource đã tồn tại, worker lưu provider resource ID và tiếp tục các bước provision còn lại.
-10. Nếu provider xác nhận chưa tạo, worker retry bằng cùng idempotency key.
-11. Khi operation đạt kết quả, last operation trả trạng thái tương ứng.
-12. Nếu lỗi cuối cùng, public description dùng template an toàn và support reference giúp đội vận hành tra cứu.
+1. Broker generates a correlation ID and operation ID.
+2. Persists the request fingerprint and operation state in the database.
+3. Calls the provider with a stable idempotency key.
+4. Timeout occurs; broker classifies `PROVIDER_TIMEOUT_UNKNOWN`.
+5. Persists state `RECONCILIATION_REQUIRED` rather than marking definitive failure.
+6. Emits structured log with operation ID, provider adapter, error code, and correlation ID; logs no bodies or credentials.
+7. If the OSB request accepts async, returns an async response per contract and lets the platform poll `last_operation`.
+8. Worker queries the provider by external reference.
+9. If the resource exists, worker saves the provider resource ID and proceeds with remaining provision steps.
+10. If the provider confirms creation did not occur, worker retries with the same idempotency key.
+11. Once the operation reaches a terminal outcome, `last_operation` returns the corresponding state.
+12. If it ends in failure, the public description uses a safe template and support reference for operator lookup.
 
-Nếu request không chấp nhận async và broker không thể hoàn tất đồng bộ, hãy trả lỗi theo OSB contract. Broker vẫn phải lưu trạng thái unknown và tiếp tục reconciliation nội bộ; không xóa operation record chỉ vì HTTP request đã kết thúc.
+If the request did not accept async and the broker could not finish synchronously, return an error per the OSB contract. The broker must still retain the unknown state and run internal reconciliation; never delete the operation record just because the HTTP request ended.
 
-## 18. Kiểm thử để chứng minh không rò rỉ dữ liệu
+## 18. Testing to Prove Zero Data Leakage
 
-Kiểm thử bảo mật phải xác nhận cả nội dung response lẫn các sink observability.
+Security testing must inspect both response contents and all observability sinks.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | Verification target |
 |---|---|
-| Provider exception chứa password | Public response và log không chứa password |
-| URL có userinfo | Username/password không xuất hiện trong log |
-| Authorization header | Không xuất hiện trong log hoặc trace |
-| Provider error body có PII | Chỉ error category và provider request ID an toàn được lưu |
-| Validation error chứa input email | Response không echo email |
-| Tenant scope mismatch | Không tiết lộ instance hoặc tenant khác |
-| Timeout với unknown outcome | Message không khẳng định sai thao tác đã thất bại |
-| Correlation ID chứa newline | Bị từ chối hoặc thay bằng ID mới |
-| Error description quá dài | Bị giới hạn theo policy |
-| Nested credentials object | Không xuất hiện trong structured log |
-| Trace exception event | Không chứa request body hoặc secret |
-| Metric labels | Không có instance ID, email hoặc tenant identifier |
-| Retryable provider 429 | Category và retry policy được ghi nhận chính xác |
-| Lỗi không dự kiến | Caller nhận thông báo chung và support reference |
+| Provider exception contains password | Public response and logs contain no password |
+| URL contains userinfo | Username/password never appear in logs |
+| `Authorization` header | Never appears in logs or traces |
+| Provider error body contains PII | Only safe error category and provider request ID stored |
+| Validation error involves email input | Response does not echo email |
+| Tenant scope mismatch | Does not expose another instance or tenant |
+| Timeout with unknown outcome | Message does not falsely assert operation failed |
+| Correlation ID contains newline | Rejected or replaced with fresh ID |
+| Overly long error description | Truncated/bounded per policy |
+| Nested credentials object | Never appears in structured logs |
+| Trace exception event | Contains no request body or secrets |
+| Metric labels | Contain no instance IDs, emails, or tenant identifiers |
+| Retryable provider 429 | Category and retry policy recorded accurately |
+| Unexpected failure | Caller receives generic message and support reference |
 
-Một test có thể dùng secret sentinel duy nhất, ví dụ TEST_SECRET_DO_NOT_LOG_9f31, đưa vào request, provider exception và response giả lập. Sau khi thực thi, tìm sentinel trong HTTP response, application log, trace export và test capture. Kết quả phải không có sentinel ở bất kỳ kênh nào không được phép.
+A test can inject a unique secret sentinel, such as `TEST_SECRET_DO_NOT_LOG_9f31`, into requests, provider exceptions, and mocked responses. After execution, search for the sentinel across HTTP responses, application logs, trace exports, and test captures. The sentinel must be absent from every unauthorized channel.
 
-Ngoài test tự động, cần kiểm tra cấu hình logging production: WebClient wiretap, HTTP access log, SQL logging, actuator endpoint và APM agent. Một lớp redaction trong ứng dụng không thể che dữ liệu nếu một thư viện khác tự ghi request body.
+Beyond automated tests, inspect production logging settings: `WebClient` wiretap, HTTP access logs, SQL logging, actuator endpoints, and APM agents. An application-level redactor cannot protect data if another library independently logs raw request bodies.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**Trả exception message trực tiếp cho caller.** Message có thể chứa provider URL, SQL, username hoặc token. Dùng error code và description template đã kiểm soát.
+**Returning `exception.getMessage()` directly to callers.** Messages can expose provider URLs, SQL, usernames, or tokens. Use controlled error codes and description templates.
 
-**Chỉ che password theo tên field.** Secret có thể nằm trong URL, header, nested object hoặc stack trace. Ưu tiên allowlist logging và kiểm thử nhiều định dạng.
+**Masking only JSON keys named `password`.** Secrets can hide in URLs, headers, nested objects, or stack traces. Prefer allowlist logging and test across formats.
 
-**Ghi toàn bộ request/response để debug.** Điều này dễ làm lộ parameters, context và credentials. Ghi operation reference và các metadata tối thiểu.
+**Logging full requests/responses for debugging.** This easily exposes parameters, context, and credentials. Log operation references and minimal metadata.
 
-**Dùng một message cho mọi lỗi.** Người gọi không biết nên sửa request, chờ operation hay retry. Phân loại lỗi và cung cấp hướng xử lý an toàn.
+**Using a single message for every failure.** Callers cannot tell whether to fix the request, wait for an operation, or retry. Classify errors and give safe guidance.
 
-**Trả chi tiết tenant ownership.** Phản hồi có thể làm lộ instance hoặc dữ liệu của khách hàng khác. Kiểm tra tenant scope trước khi đọc tài nguyên và dùng response nhất quán.
+**Exposing tenant ownership details.** Responses can disclose other customers' instances or data. Check tenant scope before reading resources and return consistent responses.
 
-**Coi mọi timeout là retryable.** Timeout có thể xảy ra sau side effect. Dùng UNKNOWN và reconciliation trước khi retry.
+**Treating every timeout as retryable.** Timeouts can happen after side effects. Use `UNKNOWN` and reconcile before retrying.
 
-**Đưa correlation ID tùy ý vào log.** Chuỗi có newline hoặc quá dài có thể gây log injection. Validate hoặc sinh ID mới.
+**Logging arbitrary correlation IDs.** Strings with newlines or excessive length enable log injection. Validate or regenerate IDs.
 
-**Chỉ bảo vệ application log.** Trace, metric, access log, provider SDK và SQL logger cũng có thể ghi secret. Kiểm thử mọi sink.
+**Protecting only application logs.** Traces, metrics, access logs, provider SDKs, and SQL loggers can also leak secrets. Test every sink.
 
-**Đưa credentials vào support ticket.** Nhân viên hỗ trợ không cần password để tìm operation. Dùng support reference và quyền truy cập nội bộ có kiểm soát.
+**Putting credentials in support tickets.** Support staff do not need passwords to locate an operation. Use support references and controlled internal access.
 
-**Dùng metric label có dữ liệu khách hàng.** Cardinality cao và rò rỉ thông tin. Chỉ dùng category và operation type có cardinality thấp.
+**Using customer data in metric labels.** Causes high cardinality and information leakage. Use only low-cardinality categories and operation types.
 
-## 20. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 20. Implementation Principles in Spring Cloud Service Broker
 
-Trong ứng dụng Spring Cloud Open Service Broker, hãy tạo error taxonomy ổn định ở tầng nghiệp vụ và provider adapter. Lớp biên HTTP ánh xạ category sang status cùng description tương thích OSB API. Public description phải đến từ template đã kiểm soát, không lấy trực tiếp từ Throwable hoặc response body của provider.
+In a Spring Cloud Open Service Broker application, build a stable error taxonomy across business services and provider adapters. The HTTP boundary maps categories to OSB API–compatible statuses and descriptions. Public descriptions must come from vetted templates, never directly from `Throwable` or raw provider response bodies.
 
-Tạo correlation ID ở ranh giới request, truyền qua Reactor Context và lưu cùng operation/outbox để worker có thể tiếp tục chẩn đoán. Structured log theo allowlist, chỉ ghi error code, operation type, state, provider reference an toàn và thời gian xử lý. Không log request body, credentials object, authorization header hoặc exception message chưa được kiểm tra.
+Generate or validate correlation IDs at the request boundary, propagate them via Reactor `Context`, and store them alongside operations/outbox records so workers continue the same diagnostic trail. Emit allowlist-based structured logs capturing only error codes, operation types, states, safe provider references, and durations. Never log request bodies, credential objects, authorization headers, or unvetted exception messages.
 
-Với lỗi provider, phân biệt lỗi permanent, transient và unknown outcome. Timeout sau side effect cần reconciliation trước khi retry hoặc compensation. Kiểm tra tenant ownership trước khi truy cập resource và không để public response tiết lộ sự tồn tại của tài nguyên ngoài phạm vi caller.
+For provider errors, distinguish permanent failures, transient failures, and unknown outcomes. Timeouts after potential side effects require reconciliation before retrying or compensating. Enforce tenant ownership before accessing resources and prevent public responses from revealing out-of-scope resources.
 
-Cuối cùng, kiểm thử bằng secret sentinel trên response, log, trace và metric; kiểm tra cả cấu hình HTTP client, SQL logger và APM. Một service broker có chẩn đoán tốt phải giúp đội vận hành tìm được operation và nguyên nhân mà không cần tiết lộ credentials hay dữ liệu khách hàng cho người gọi hoặc hệ thống quan sát không được phép.
-
+Finally, verify with secret sentinels across responses, logs, traces, and metrics; audit HTTP client, SQL logger, and APM configurations as well. A broker with strong diagnostics enables operations teams to locate operations and root causes without exposing credentials or customer data to callers or unauthorized observability systems.

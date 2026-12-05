@@ -1,35 +1,35 @@
-# Lỗi fixture không tạo được trạng thái hợp lệ
+# Fixture Failing to Produce Valid State Errors
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Test failure** của **SPRING_MODULITH_VERIFICATION_TESTING**, một bài `@ApplicationModuleTest` có thể khởi động thành công nhưng vẫn thất bại dù logic đang kiểm tra không sai. Nguyên nhân thường nằm ở bước **Arrange**: fixture đã tạo ra một object hoặc bản ghi database nhưng **chưa tạo được trạng thái nghiệp vụ mà use case yêu cầu**.
+In the **Test failure** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, an `@ApplicationModuleTest` can start up cleanly yet still fail even when the code under test has no bug. The cause often lies in the **Arrange** step: the fixture created an object or database row, yet **failed to establish the business state required by the use case**.
 
-Ví dụ: test mong `OrderPaid` được phát khi thanh toán, nhưng đơn được chuẩn bị bằng fixture vẫn ở trạng thái `DRAFT`, chưa có dòng hàng hợp lệ hoặc chưa được xác nhận. `PaymentService` từ chối thao tác theo đúng quy tắc, nên không có event nào xuất hiện. Nếu chỉ nhìn assertion `PublishedEvents`, ta rất dễ chẩn đoán nhầm thành “publisher phát thiếu event”.
+For example, the test expects `OrderPaid` to be emitted on payment, yet the order prepared by the fixture is still in `DRAFT` status, lacks valid order lines, or has not been confirmed. `PaymentService` rejects the operation per business rules, so zero events appear. Looking solely at the `PublishedEvents` assertion makes it very easy to misdiagnose this as "the publisher failed to publish the event".
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **tiền điều kiện của use case** và kiểm tra chúng ngay tại ranh giới fixture.
-- Phân biệt **fixture tạo object**, **fixture tạo trạng thái nghiệp vụ hợp lệ**, và **fixture đã được lưu/commit để code under test đọc thấy**.
-- Tái hiện lỗi fixture ở ba thời điểm: *khi tạo dữ liệu*, *khi gọi use case*, *khi quan sát kết quả*.
-- Xây fixture factory rõ ý định như `confirmedOrder(…)`, thay vì builder có mặc định thiếu hợp đồng.
-- Viết Java/JUnit 5 test dùng `@ApplicationModuleTest`, `PublishedEvents` và AssertJ để chứng minh fixture hợp lệ trước khi kiểm tra `OrderPaid`.
-- Chẩn đoán lỗi từ JPA constraints, quan hệ parent–child, test transaction, `flush()`, `clear()`, visibility và dữ liệu bị chia sẻ.
-- Chọn đúng cách seed dữ liệu khi phụ thuộc thuộc module khác mà không import implementation nội bộ sai ranh giới.
-- Thiết kế quality gate CI phát hiện fixture sai sớm, có thông báo hữu ích và không phụ thuộc giờ hệ thống.
+- Identify **use-case preconditions** and verify them right at the fixture boundary.
+- Distinguish a **fixture creating an object**, a **fixture creating valid business state**, and a **fixture saved/committed so code under test can read it**.
+- Reproduce fixture failures at three stages: *creating data*, *invoking the use case*, and *observing outcomes*.
+- Build intent-revealing fixture factories like `confirmedOrder(…)`, instead of builders with contract-breaking defaults.
+- Write Java/JUnit 5 tests using `@ApplicationModuleTest`, `PublishedEvents`, and AssertJ to prove fixture validity before checking `OrderPaid`.
+- Diagnose errors from JPA constraints, parent–child relationships, test transactions, `flush()`, `clear()`, visibility, and shared data.
+- Choose the right way to seed data when dependencies belong to another module without importing internal implementations across boundaries.
+- Design CI quality gates that catch bad fixtures early, produce informative messages, and do not depend on system wall clocks.
 
-**Phạm vi:** Tập trung vào độ đúng và tính tái lập của fixture, không lặp lại kiến thức Spring Boot nhập môn. Các phần về event, database và kiểm chứng kiến trúc chỉ nhằm giúp **xác định fixture nào phục vụ được hợp đồng test**.
+**Scope:** Focuses on fixture correctness and reproducibility without repeating introductory Spring Boot concepts. Sections on events, databases, and architecture verification serve solely to **determine which fixtures satisfy the test contract**.
 
-## 1. Mẫu lỗi: test kỳ vọng PAID nhưng fixture chỉ tạo DRAFT
+## 1. Failure Pattern: Test Expects PAID Yet Fixture Only Created DRAFT
 
-Quy tắc nghiệp vụ mẫu của module `orders`:
+Sample business rules of the `orders` module:
 
 ```text
-      Tạo đơn
+      Create order
          │
          ▼
        DRAFT
          │ addLine(sku, quantity, unitPrice)
-         │ confirm(): phải có ít nhất một dòng hợp lệ
+         │ confirm(): must have at least one valid line
          ▼
      CONFIRMED
          │ pay(paymentId)
@@ -38,22 +38,22 @@ Quy tắc nghiệp vụ mẫu của module `orders`:
         PAID
 ```
 
-**Hợp đồng của `pay(…)`**: đơn phải ở `CONFIRMED`, có ít nhất một dòng hàng hợp lệ và thanh toán chưa được ghi nhận. Khi thành công, nó đổi trạng thái thành `PAID` và phát đúng một `OrderPaid` cho `orderId`.
+**Contract of `pay(…)`**: the order must be `CONFIRMED`, have at least one valid line item, and have no prior payment recorded. When it succeeds, it changes status to `PAID` and emits exactly one `OrderPaid` for `orderId`.
 
-Một fixture sai điển hình:
+A typical broken fixture:
 
 ```java
-// Arrange bị thiếu một bước quan trọng.
+// Arrange is missing an essential step.
 Order order = Order.draft(orderId, customerId);
 order.addLine(new OrderLine(
         "SKU-BOOK", 2, new BigDecimal("75.00")));
 orders.save(order);
 
-// Act: use case đúng khi từ chối vì order vẫn là DRAFT.
+// Act: the use case rightly rejects it because order is still DRAFT.
 paymentService.pay(orderId, paymentId);
 ```
 
-Nếu test sau đó viết:
+If the test then writes:
 
 ```java
 assertThat(events.ofType(OrderPaid.class)
@@ -61,69 +61,69 @@ assertThat(events.ofType(OrderPaid.class)
         .hasSize(1);
 ```
 
-thì assertion có thể fail với **actual = 0**. Nhưng dữ liệu mẫu đã sai trước khi tới publisher: fixture chưa gọi `order.confirm()`.
+the assertion can fail with **actual = 0**. Yet the sample data was already wrong before reaching the publisher: the fixture never called `order.confirm()`.
 
-### 1.1. “Hợp lệ” có nhiều cấp độ
+### 1.1. “Valid” Has Multiple Levels
 
-| Cấp độ | Ví dụ | Đủ để test thanh toán chưa? |
+| Level | Example | Enough to test payment? |
 | --- | --- | --- |
-| **Hợp lệ theo Java type** | `Order` được khởi tạo, có `UUID` | Chưa |
-| **Hợp lệ theo validation field** | SKU không rỗng, quantity dương | Chưa |
-| **Hợp lệ theo invariant aggregate** | Có dòng hàng, tổng tiền dương | Chưa, nếu status còn DRAFT |
-| **Hợp lệ theo state machine** | `status == CONFIRMED` | Có thể, nếu các tiền điều kiện khác đúng |
-| **Hợp lệ theo persistence** | `Order` đã được lưu và truy vấn lại | Cần nếu service đọc repository |
-| **Hợp lệ theo transaction visibility** | Reader của service nhìn thấy bản ghi đã commit | Cần với test có transaction/thread độc lập |
-| **Hợp lệ theo module scope** | Bean/repository/fixture dependency được bootstrap phù hợp | Cần nếu test chạy trong module context |
+| **Valid by Java type** | `Order` instantiated, has `UUID` | Not yet |
+| **Valid by field validation** | SKU non-blank, positive quantity | Not yet |
+| **Valid by aggregate invariants** | Has line items, positive total | Not yet, if status is still DRAFT |
+| **Valid by state machine** | `status == CONFIRMED` | Possibly, if other preconditions hold |
+| **Valid by persistence** | `Order` saved and queried back | Needed if service reads repository |
+| **Valid by transaction visibility** | Service's reader sees committed row | Needed for independent transactions/threads |
+| **Valid by module scope** | Bean/repository/fixture dependencies bootstrapped properly | Needed when running inside module context |
 
-Một object non-null hoặc một row tồn tại chưa đủ để gọi là **valid fixture**. Hãy xuất phát từ điều kiện của use case đang test.
+A non-null object or an existing row is not enough to be called a **valid fixture**. Always start from the preconditions of the use case under test.
 
-## 2. Ba vị trí test có thể thất bại vì fixture
+## 2. Three Places a Test Can Fail Because of a Fixture
 
-### A. Lỗi ngay trong Arrange
+### A. Failure Right Inside Arrange
 
 ```java
 var line = new OrderLine(
         "SKU-BOOK", 0, new BigDecimal("75.00"));
 ```
 
-Nếu `OrderLine` quy định `quantity > 0`, constructor ném `IllegalArgumentException` **trước khi use case chạy**. Đây là fixture fail, không phải regression của service thanh toán.
+If `OrderLine` enforces `quantity > 0`, the constructor throws `IllegalArgumentException` **before the use case ever runs**. This is a fixture failure, not a payment service regression.
 
-Trong test JPA, lỗi dạng này có thể xuất hiện khi `persistAndFlush` vì `@NotNull`, foreign key hoặc unique constraint chưa được thỏa.
+In JPA tests, this kind of failure can surface during `persistAndFlush` because `@NotNull`, foreign keys, or unique constraints are unmet.
 
-### B. Arrange thành công nhưng Act bị từ chối
+### B. Arrange Succeeds Yet Act Rejects
 
 ```java
 Order draft = Order.draft(orderId, customerId);
 draft.addLine(validLine);
 repository.save(draft);
 
-paymentService.pay(orderId, paymentId); // Fail: expected CONFIRMED.
+paymentService.pay(orderId, paymentId); // Fails: expected CONFIRMED.
 ```
 
-Lỗi như `IllegalStateException("Only CONFIRMED orders can be paid")` xuất hiện **tại use case**, nhưng nguyên nhân trực tiếp là dữ liệu test không đáp ứng tiền điều kiện.
+Errors like `IllegalStateException("Only CONFIRMED orders can be paid")` surface **inside the use case**, yet the immediate cause is test data failing the precondition.
 
-### C. Act chạy nhưng assertion không thấy outcome
+### C. Act Runs Yet Assertions Observe No Outcome
 
-Có những mô hình service trả `false` hoặc business result `REJECTED` thay vì ném exception. Khi đó test có thể đi đến `PublishedEvents` hoặc `Scenario` và thấy không có event/state mong đợi. Cần xem **kết quả của Act và trạng thái nguồn**, không chỉ event count.
+Some service designs return `false` or a `REJECTED` business result instead of throwing exceptions. Then the test reaches `PublishedEvents` or `Scenario` and finds zero expected events/state. Always inspect **Act's return value and source state**, not just event counts.
 
 ```mermaid
 flowchart TD
-    A["Test thất bại"] --> B{"Arrange tạo dữ liệu thành công?"}
-    B -->|"Không"| C["Validation, FK, unique, builder default"]
-    B -->|"Có"| D{"Fixture thỏa precondition của use case?"}
-    D -->|"Không"| E["Sửa vòng đời domain và fixture factory"]
-    D -->|"Có"| F{"Service đọc được state đúng?"}
-    F -->|"Không"| G["Kiểm tra repo, transaction, cache, module scope"]
-    F -->|"Có"| H{"Act thực sự chấp nhận thao tác?"}
-    H -->|"Không"| I["Xem quy tắc business và input"]
-    H -->|"Có"| J["Kiểm tra publish, matching, async/commit"]
+    A["Test fails"] --> B{"Arrange created data cleanly?"}
+    B -->|"No"| C["Validation, FK, unique, builder defaults"]
+    B -->|"Yes"| D{"Fixture satisfies use-case preconditions?"}
+    D -->|"No"| E["Fix domain lifecycle and fixture factory"]
+    D -->|"Yes"| F{"Service reads right state?"}
+    F -->|"No"| G["Check repo, transaction, cache, module scope"]
+    F -->|"Yes"| H{"Act actually accepts operation?"}
+    H -->|"No"| I["Inspect business rules and inputs"]
+    H -->|"Yes"| J["Check publish, matching, async/commit"]
 ```
 
-**Quy tắc chẩn đoán:** ưu tiên xác minh đúng **tiền điều kiện trước Act**; đừng thay đổi expectation của event để bù cho dữ liệu Arrange sai.
+**Diagnostic rule:** prioritize verifying **preconditions before Act**; never change event expectations to compensate for wrong Arrange data.
 
-## 3. Ví dụ Java: domain model có invariant rõ ràng
+## 3. Java Example: Domain Model with Explicit Invariants
 
-Ví dụ dùng Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter và AssertJ. Để test fixture một cách tập trung, repository mẫu là **in-memory**, không có JPA/transaction; các lỗi persistence thật được trình bày riêng ở phần sau.
+The example uses Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter, and AssertJ. To test fixtures in isolation, the sample repository is **in-memory**, with no JPA/transactions; real persistence pitfalls are covered in later sections.
 
 ```text
 src/main/java/com/example/shop/
@@ -143,11 +143,11 @@ src/test/java/com/example/shop/orders/
 └── OrderPaymentModuleTests.java
 ```
 
-Các class ví dụ nằm cùng package `orders` để tập trung vào fixture và state machine. Trong dự án thật, có thể chuyển aggregate/repository implementation vào package nội bộ của module trong khi giữ public event/API cần thiết ở ranh giới phù hợp.
+The example classes sit in the `orders` package to focus on fixtures and state machines. In real projects, aggregate/repository implementations can move into the module's internal package while keeping required public events/APIs at the proper boundary.
 
-### 3.1. Status và line item
+### 3.1. Status and Line Item
 
-Tệp `OrderStatus.java`:
+File `OrderStatus.java`:
 
 ```java
 package com.example.shop.orders;
@@ -157,7 +157,7 @@ public enum OrderStatus {
 }
 ```
 
-Tệp `OrderLine.java`:
+File `OrderLine.java`:
 
 ```java
 package com.example.shop.orders;
@@ -192,11 +192,11 @@ public record OrderLine(
 }
 ```
 
-Constructor bảo vệ **invariant cấp dòng hàng**: một fixture có quantity bằng 0 bị từ chối ngay ở Arrange. Với số tiền, dùng `BigDecimal(String)` thay vì `new BigDecimal(double)` để tránh sai số do biểu diễn `double`.
+The constructor enforces **line-item invariants**: a fixture with quantity 0 is rejected immediately during Arrange. For monetary amounts, use `BigDecimal(String)` instead of `new BigDecimal(double)` to avoid `double` representation inaccuracies.
 
-### 3.2. Aggregate kiểm soát chuyển trạng thái
+### 3.2. Aggregate Enforcing State Transitions
 
-Tệp `Order.java`:
+File `Order.java`:
 
 ```java
 package com.example.shop.orders;
@@ -283,11 +283,11 @@ public class Order {
 }
 ```
 
-**Điểm quan trọng cho fixture:** Không có setter công khai `setStatus(CONFIRMED)`. Muốn có đơn hợp lệ ở trạng thái `CONFIRMED`, fixture phải đi qua **`addLine(…)` và `confirm()`**. Điều này khiến test tuân thủ invariant thay vì trực tiếp ép một enum rồi bỏ sót những điều kiện khác.
+**Key point for fixtures:** There is no public `setStatus(CONFIRMED)` setter. To get a valid order in `CONFIRMED` status, fixtures must go through **`addLine(…)` and `confirm()`**. This forces tests to respect invariants rather than forcing an enum directly while skipping other conditions.
 
-### 3.3. Repository in-memory
+### 3.3. In-Memory Repository
 
-Tệp `OrderRepository.java`:
+File `OrderRepository.java`:
 
 ```java
 package com.example.shop.orders;
@@ -305,7 +305,7 @@ public interface OrderRepository {
 }
 ```
 
-Tệp `InMemoryOrderRepository.java`:
+File `InMemoryOrderRepository.java`:
 
 ```java
 package com.example.shop.orders;
@@ -339,11 +339,11 @@ class InMemoryOrderRepository implements OrderRepository {
 }
 ```
 
-Repository demo giữ **tham chiếu tới object mutable**, vì vậy nó không mô phỏng JPA dirty checking, transaction isolation hay rollback. Điều này giúp test phản ánh trực tiếp invariant của fixture; test persistence thật phải chứng minh riêng rằng bản ghi thực sự đã flush/commit và có thể đọc lại.
+The demo repository holds **references to mutable objects**, so it does not simulate JPA dirty checking, transaction isolation, or rollbacks. That keeps tests directly reflecting fixture invariants; real persistence tests must separately prove records flushed/committed and can be read back.
 
-### 3.4. Use case thanh toán và domain event
+### 3.4. Payment Use Case and Domain Event
 
-Tệp `OrderPaid.java`:
+File `OrderPaid.java`:
 
 ```java
 package com.example.shop.orders;
@@ -358,7 +358,7 @@ public record OrderPaid(
 }
 ```
 
-Tệp `OrderPaymentService.java`:
+File `OrderPaymentService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -399,13 +399,13 @@ public class OrderPaymentService {
 }
 ```
 
-Đây là service demo cho một **module behavior test đồng bộ**. Trong ứng dụng dùng database, việc cập nhật trạng thái và publication cần transaction/outbox hoặc cơ chế event phù hợp; phương thức này **chưa đảm bảo atomicity giữa database và event**. Bài đang kiểm chứng **fixture tạo đúng tiền điều kiện** để use case chạy.
+This is a demo service for a **synchronous module behavior test**. In database-backed applications, state updates and event publications need transactions/outboxes or appropriate event mechanisms; this method **does not guarantee atomicity between database and event**. Here we are verifying that **the fixture establishes valid preconditions** for the use case to run.
 
-## 4. Fixture factory: tên thể hiện trạng thái bảo đảm
+## 4. Fixture Factory: Names Expressing Guaranteed State
 
-Thay vì viết một `OrderBuilder` với `status = DRAFT` rồi để từng test nhớ gọi `confirm()`, tạo test factory có **tên diễn tả trạng thái kết quả**.
+Instead of writing an `OrderBuilder` defaulting to `status = DRAFT` and forcing every test to remember calling `confirm()`, create a test factory whose **method names state the resulting business state**.
 
-Tệp `src/test/java/com/example/shop/orders/OrderFixtures.java`:
+File `src/test/java/com/example/shop/orders/OrderFixtures.java`:
 
 ```java
 package com.example.shop.orders;
@@ -437,16 +437,16 @@ final class OrderFixtures {
 }
 ```
 
-Hai phương thức được đặt tên **cố tình khác nhau**:
+The two methods are **intentionally named differently**:
 
-- `draftWithOneLine(…)` tạo đơn **DRAFT có dòng hàng**, phù hợp khi test chức năng xác nhận đơn.
-- `confirmedOrder(…)` tạo đơn **CONFIRMED có dòng hàng hợp lệ**, phù hợp khi test thanh toán.
+- `draftWithOneLine(…)` creates a **DRAFT order with a line item**, suitable for testing order confirmation.
+- `confirmedOrder(…)` creates a **CONFIRMED order with a valid line item**, suitable for testing payment.
 
-Không thêm một tham số tùy tiện như `boolean valid` hoặc `int stateCode` khiến người đọc phải đoán. Fixture nên diễn tả **ngôn ngữ nghiệp vụ**, không chỉ trạng thái kỹ thuật.
+Do not add arbitrary flags like `boolean valid` or `int stateCode` forcing readers to guess. Fixtures should express **business language**, not just technical state.
 
-### 4.1. Kiểm chứng bản thân fixture trước khi dùng
+### 4.1. Verifying the Fixture Itself Before Using It
 
-Tệp `src/test/java/com/example/shop/orders/OrderFixtureContractTests.java`:
+File `src/test/java/com/example/shop/orders/OrderFixtureContractTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -506,11 +506,11 @@ class OrderFixtureContractTests {
 }
 ```
 
-Những test này không cần Spring context: chúng xác nhận **fixture contract** và invariant của aggregate bằng JUnit thuần. Nếu một người sửa `OrderFixtures.confirmedOrder(…)` rồi vô tình bỏ `confirm()`, lỗi được chỉ ra ngay ở tên test fixture thay vì biểu hiện gián tiếp thành một `PublishedEvents` assertion fail.
+These tests need no Spring context: they verify the **fixture contract** and aggregate invariants using plain JUnit. If someone edits `OrderFixtures.confirmedOrder(…)` and accidentally deletes `confirm()`, the failure surfaces immediately in the fixture test instead of indirectly failing a `PublishedEvents` assertion.
 
-## 5. Module test: xác minh fixture trước Act, rồi mới assert event
+## 5. Module Test: Verify Fixture Before Act, Then Assert Event
 
-Tệp `src/test/java/com/example/shop/orders/OrderPaymentModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderPaymentModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -548,7 +548,7 @@ class OrderPaymentModuleTests {
         try {
             orders.save(fixture);
 
-            // Assertion của Arrange: chặn lỗi fixture trước Act.
+            // Arrange assertion: catch fixture errors before Act.
             Order stored = orders.findById(orderId).orElseThrow();
             assertThat(stored.status())
                     .as("payment prerequisite")
@@ -560,12 +560,12 @@ class OrderPaymentModuleTests {
             // Act
             paymentService.pay(orderId, paymentId);
 
-            // Assert trạng thái thật của use case.
+            // Assert actual state from the use case.
             Order after = orders.findById(orderId).orElseThrow();
             assertThat(after.status()).isEqualTo(OrderStatus.PAID);
             assertThat(after.paymentId()).isEqualTo(paymentId);
 
-            // Assert số lần, khóa tương quan và payload event.
+            // Assert count, correlation key, and event payload.
             var paid = events.ofType(OrderPaid.class)
                     .matching(event ->
                             orderId.equals(event.orderId()));
@@ -635,28 +635,28 @@ class OrderPaymentModuleTests {
 }
 ```
 
-### 5.1. Diễn giải ba test
+### 5.1. Interpreting the Three Tests
 
-| Test | Fixture | Điều cần chứng minh | Khi lỗi, nghi ngờ đầu tiên |
+| Test | Fixture | What it proves | When failing, first suspect |
 | --- | --- | --- | --- |
-| `validConfirmedFixtureCanBePaidAndPublishesOneEvent` | `confirmedOrder` | CONFIRMED → PAID và một `OrderPaid` | Invariant Arrange, persist/readback, rồi service/publisher |
-| `draftFixtureIsRejectedBeforePublishing` | `draftWithOneLine` | DRAFT bị từ chối, không có `OrderPaid` | Nếu service chấp nhận sai, mới là bug nghiệp vụ |
-| `missingOrderDoesNotPublishPaymentEvent` | Không seed order | Không được pay đơn không tồn tại | Repository lookup hoặc error handling |
+| `validConfirmedFixtureCanBePaidAndPublishesOneEvent` | `confirmedOrder` | CONFIRMED → PAID and one `OrderPaid` | Arrange invariants, persist/readback, then service/publisher |
+| `draftFixtureIsRejectedBeforePublishing` | `draftWithOneLine` | DRAFT rejected, zero `OrderPaid` | Only if service accepts wrongly is it a business bug |
+| `missingOrderDoesNotPublishPaymentEvent` | No order seeded | Nonexistent order cannot be paid | Repository lookup or error handling |
 
-**Không nên** giữ một bài happy-path test dùng `draftWithOneLine` nhưng vẫn mong service pay thành công. Nếu dùng fixture sai rồi “sửa” test bằng cách bỏ assertion status, bài test chỉ che nguyên nhân.
+**Never** keep a happy-path test using `draftWithOneLine` while expecting payment to succeed. Using a broken fixture and "fixing" the test by deleting the status assertion merely hides the cause.
 
-### 5.2. Tại sao test negative phải cố ý tạo trạng thái invalid?
+### 5.2. Why Must Negative Tests Intentionally Create Invalid State?
 
-Trạng thái `DRAFT` **không sai trong toàn hệ thống**; nó chỉ **không hợp lệ cho use case thanh toán**. Do đó:
+`DRAFT` status is **not invalid across the entire system**; it is simply **invalid for the payment use case**. Therefore:
 
-- Happy path dùng fixture `confirmedOrder`.
-- Negative path có chủ đích dùng fixture `draftWithOneLine` để kiểm tra service từ chối.
+- Happy paths use the `confirmedOrder` fixture.
+- Negative paths intentionally use the `draftWithOneLine` fixture to verify rejection.
 
-“Fixture không hợp lệ” luôn phải được hiểu **so với hành động đang kiểm tra**. Một đơn DRAFT là hợp lệ cho màn hình chỉnh sửa giỏ hàng nhưng không hợp lệ để tạo `OrderPaid`.
+"Invalid fixture" must always be understood **relative to the action under test**. A `DRAFT` order is valid for a cart-editing screen yet invalid for emitting `OrderPaid`.
 
-### 5.3. Assertion ở Arrange có đang kiểm thử lại implementation?
+### 5.3. Are Assertions in Arrange Re-Testing the Implementation?
 
-Đừng chép toàn bộ business validation vào test fixture. Assertion ngắn về **trạng thái đầu vào của use case** giúp thông báo lỗi chính xác hơn:
+Do not copy all business validation into test fixtures. Brief assertions about **the use case's input state** produce far clearer error messages:
 
 ```java
 assertThat(stored.status())
@@ -664,43 +664,43 @@ assertThat(stored.status())
         .isEqualTo(OrderStatus.CONFIRMED);
 ```
 
-Nó không yêu cầu test kiểm tra từng dòng code của `Order.confirm()`. Các unit tests cho invariant và các module tests cho hành vi vẫn có trách nhiệm riêng.
+That does not force the test to inspect every line of `Order.confirm()`. Unit tests for invariants and module tests for behavior still hold distinct responsibilities.
 
-## 6. Bảng kiểm invariant trước khi gọi use case
+## 6. Pre-Use-Case Invariant Checklist
 
-Với use case `pay(…)` ở ví dụ, checklist:
+For `pay(…)` in our example, checklist:
 
-| Precondition | Phép kiểm ngay sau fixture | Lỗi thường gặp |
+| Precondition | Immediate post-fixture check | Common mistakes |
 | --- | --- | --- |
-| Có bản ghi order | `orders.findById(id).isPresent()` | Seed chưa save, sai ID |
-| Đúng khách hàng | `stored.customerId().equals(customerId)` | Builder gán customer khác |
-| Có ít nhất một line | `!stored.lines().isEmpty()` | Quên add line hoặc cascade không lưu |
-| Số lượng từng line dương | Được `OrderLine` constructor kiểm tra | Builder mặc định quantity = 0 |
-| Đơn đã xác nhận | `status == CONFIRMED` | Quên gọi `confirm()` |
-| Tổng tiền khớp | `total == 150.00` theo `BigDecimal.compareTo` | Dùng `double`, sai quantity/unitPrice |
-| Chưa có payment trước | `paymentId == null` | Fixture tái sử dụng state PAID |
-| Service đọc đúng ID | Lookup với `orderId` seed | Truy vấn nhầm UUID, test data khác |
-| Dữ liệu thấy được trong transaction | Readback sau commit khi cần | Seed trong transaction chưa commit |
+| Order record exists | `orders.findById(id).isPresent()` | Forgot to save seed, wrong ID |
+| Correct customer | `stored.customerId().equals(customerId)` | Builder assigns different customer |
+| At least one line | `!stored.lines().isEmpty()` | Forgot to add line or cascade skipped |
+| Positive line quantities | Enforced by `OrderLine` constructor | Builder defaults quantity = 0 |
+| Order confirmed | `status == CONFIRMED` | Forgot to call `confirm()` |
+| Total matches | `total == 150.00` via `BigDecimal.compareTo` | Using `double`, wrong quantity/unitPrice |
+| No prior payment | `paymentId == null` | Fixture reuses PAID state |
+| Service reads right ID | Lookup with seeded `orderId` | Queries wrong UUID or another test's data |
+| Data visible in transaction | Readback post-commit when needed | Seeded inside uncommitted transaction |
 
-**Cách giảm lỗi:** Đặt trạng thái phải thỏa vào **tên fixture**, và biến các bất biến quan trọng thành unit test tự chạy. Không dùng một builder “đầy đủ mọi field” rồi luôn mặc định trạng thái ngẫu nhiên.
+**How to reduce errors:** Put the required state right into the **fixture name**, and turn key invariants into self-running unit tests. Avoid a "kitchen-sink builder" that silently defaults to arbitrary states.
 
-## 7. Builder mặc định sai: lỗi khó phát hiện hơn constructor ném exception
+## 7. Broken Builder Defaults: Harder to Spot Than Throwing Constructors
 
-Một test data builder có vẻ tiện:
+A test data builder may look convenient:
 
 ```java
 class OrderTestBuilder {
     UUID orderId = UUID.randomUUID();
     UUID customerId = UUID.randomUUID();
     String sku = "SKU-BOOK";
-    int quantity = 0; // Sai: mặc định invalid.
+    int quantity = 0; // Wrong: invalid default.
     BigDecimal unitPrice = new BigDecimal("75.00");
 }
 ```
 
-Nếu `build()` gọi `new OrderLine(sku, quantity, unitPrice)`, test fail ở Arrange. Nếu builder bypass validation và lưu entity trực tiếp, lỗi có thể chỉ xuất hiện tại `flush()` hoặc tận lúc service tính total. Mỗi kiểu thất bại đòi đọc log ở bước khác.
+If `build()` calls `new OrderLine(sku, quantity, unitPrice)`, the test fails in Arrange. If the builder bypasses validation and persists entities directly, errors may surface only at `flush()` or when the service computes totals. Each failure mode requires reading logs at a different stage.
 
-### 7.1. Đặt default hợp lệ, biến thể lỗi phải tường minh
+### 7.1. Use Valid Defaults; Make Invalid Variants Explicit
 
 ```java
 final class OrderLineFixtures {
@@ -717,70 +717,70 @@ final class OrderLineFixtures {
 }
 ```
 
-Nếu test cần quantity invalid, tạo trực tiếp trong một **negative test** với `assertThatThrownBy`. Không tạo một fixture chung mặc định quantity = 0, vì mọi happy-path test sẽ phụ thuộc một giá trị sai mà không rõ nguyên nhân.
+If a test needs an invalid quantity, construct it directly inside a **negative test** with `assertThatThrownBy`. Never create a shared fixture defaulting `quantity = 0`, because every happy-path test would depend on an invalid value mysteriously.
 
-### 7.2. Tránh “bật cờ valid” không gắn với transition
+### 7.2. Avoid “Valid Flags” Uncoupled from Transitions
 
-Ví dụ:
+For example:
 
 ```java
 Order order = builder.valid(true).build();
 ```
 
-Không rõ `valid(true)` có nghĩa gì: đủ dòng, status CONFIRMED, payment đã tạo, hay database FK tồn tại? Hãy thay bằng tên theo nghiệp vụ:
+It is unclear what `valid(true)` means: enough lines, `CONFIRMED` status, payment created, or DB foreign keys present? Replace it with business naming:
 
 ```java
 Order order = OrderFixtures.confirmedOrder(orderId, customerId);
 ```
 
-Nếu cần một trạng thái tương lai phức tạp, thêm factory `paidOrder(…)` đi qua **transition hợp lệ** (hoặc seed một snapshot có contract rõ cho test read model), không cho mọi test set các field bất biến tùy tiện.
+When a complex future state is needed, add a `paidOrder(…)` factory stepping through **valid transitions** (or seed a snapshot with an explicit contract for read-model tests), instead of letting every test mutate invariant fields arbitrarily.
 
-### 7.3. Không chia sẻ một mutable fixture cho nhiều test
+### 7.3. Never Share One Mutable Fixture Across Tests
 
 ```java
-static final Order SHARED_ORDER = ...; // Không khuyến khích.
+static final Order SHARED_ORDER = ...; // Discouraged.
 ```
 
-Nếu test A gọi `markPaid()`, test B dùng lại cùng object sẽ thấy `PAID` thay vì `CONFIRMED`. Test có thể fail phụ thuộc thứ tự hoặc chạy song song.
+If test A calls `markPaid()`, test B reusing the same object observes `PAID` instead of `CONFIRMED`. Tests fail depending on ordering or parallel execution.
 
-Tạo một fixture **mới cho từng test**, với ID riêng, và cleanup state được lưu ở repository. Spring Test context cache có thể giữ singleton repository; điều đó làm việc cô lập dữ liệu càng quan trọng.
+Create a **fresh fixture per test** with a unique ID and clean up saved repository state. Spring Test's context cache can retain singleton repositories, making data isolation even more critical.
 
-## 8. JPA: fixture hợp lệ trong Java nhưng chưa hợp lệ trong database
+## 8. JPA: Fixture Valid in Java Yet Invalid in the Database
 
-Phần Java ở trên dùng repository in-memory. Trong project có JPA, fixture còn phải thỏa:
+The Java section above uses an in-memory repository. In projects using JPA, fixtures must also satisfy:
 
-- `@NotNull` và cột `NOT NULL`.
-- Foreign key tới `customer`/`product`.
-- Unique constraints như `order_number` hoặc `payment_id`.
-- Relationship ownership, cascade và lifecycle của entity.
-- Enum/status mapping và mọi check constraint ở database.
-- Dữ liệu cần thiết cho query join hoặc domain rule.
-- Transaction commit/rollback và khả năng đọc lại từ context của use case.
+- `@NotNull` and `NOT NULL` columns.
+- Foreign keys to `customer`/`product`.
+- Unique constraints such as `order_number` or `payment_id`.
+- Relationship ownership, cascades, and entity lifecycles.
+- Enum/status mappings and any database check constraints.
+- Data required by join queries or domain rules.
+- Transaction commit/rollback and readability from the use case's context.
 
-### 8.1. Vì sao save() chưa đủ?
+### 8.1. Why Is save() Not Enough?
 
-Ví dụ JPA giả định:
+Hypothetical JPA example:
 
 ```java
 OrderEntity order = new OrderEntity();
-order.setCustomer(customer); // customer phải managed/persisted.
+order.setCustomer(customer); // customer must be managed/persisted.
 order.setStatus(OrderStatus.CONFIRMED);
 orderRepository.save(order);
 ```
 
-Đây là đoạn minh họa với entity/repository của **dự án thực tế**, không phải các class `Order` in-memory ở phần 3. Lời gọi `save(…)` không chứng minh mọi constraint đã được database xác nhận tại thời điểm đó. SQL có thể được thực thi khi `flush()` hoặc commit, và lỗi có thể xuất hiện muộn hơn.
+This snippet illustrates entities/repositories from a **real project**, not the in-memory `Order` classes in section 3. Calling `save(…)` does not prove all constraints were checked by the database at that instant. SQL may execute on `flush()` or commit, surfacing failures later.
 
-Khi debug fixture JPA:
+When debugging JPA fixtures:
 
-1. Lưu các parent rows cần thiết.
-2. Liên kết child rows đúng **owning side** và cascade configuration.
-3. `flush()` để ép một số constraint lỗi xuất hiện trong Arrange.
-4. `clear()` nếu cần loại dữ liệu còn nằm trong first-level cache.
-5. Truy vấn lại bằng repository để kiểm tra trạng thái mà use case sẽ đọc.
+1. Persist required parent rows first.
+2. Link child rows on the proper **owning side** and cascade setup.
+3. `flush()` to force constraint failures during Arrange.
+4. `clear()` if needed to evict stale objects from the first-level cache.
+5. Re-query via the repository to inspect the exact state the use case will read.
 
-### 8.2. Mẫu @DataJpaTest xác minh fixture persistence
+### 8.2. @DataJpaTest Pattern Verifying Fixture Persistence
 
-Đây là **mẫu tích hợp vào dự án có entity/repository riêng**; các class `CustomerEntity`, `OrderEntity` và `OrderJpaRepository` được giả định đã tồn tại với constructor/field phù hợp:
+This is a **pattern for projects with their own entities/repositories**; `CustomerEntity`, `OrderEntity`, and `OrderJpaRepository` are assumed to exist with matching constructors/fields:
 
 ```java
 @DataJpaTest
@@ -812,29 +812,29 @@ class OrderJpaFixtureTests {
 }
 ```
 
-Đoạn trên dùng `org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest`, `org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager` ở các version Spring Boot hỗ trợ các package này, JUnit/AssertJ. Vì entity/repository là **phụ thuộc theo thiết kế ứng dụng**, cần thay bằng API thật của dự án; không tự mang đoạn này vào project chưa có các kiểu ấy và kỳ vọng compile.
+The snippet uses `org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest`, `org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager` on Spring Boot versions supporting those packages, and JUnit/AssertJ. Because entities/repositories are **application-design-dependent**, substitute your project's real APIs; do not drop this snippet into a project lacking those types and expect it to compile.
 
-**Điểm cần học:** Readback sau `persistAndFlush` và `clear` kiểm tra **fixture có tồn tại ở tầng persistence**, thay vì chỉ assert field trên object vừa new. Tuy nhiên, `flush()` không đồng nghĩa **commit**; test `@DataJpaTest` thường chạy transaction và rollback, nên đây **chưa phải** kiểm tra visibility từ transaction khác.
+**Key lesson:** Readback after `persistAndFlush` and `clear` tests that **the fixture survives persistence**, rather than merely asserting fields on a newly instantiated object. Still, `flush()` does not equal **commit**; `@DataJpaTest` typically runs in a transaction and rolls back, so this is **not yet** a test of cross-transaction visibility.
 
-### 8.3. Các exception giúp định vị fixture
+### 8.3. Exceptions That Pinpoint Fixture Failures
 
-| Exception / dấu hiệu | Điều cần kiểm tra trước |
+| Exception / symptom | What to inspect first |
 | --- | --- |
-| `jakarta.validation.ConstraintViolationException` | Field Bean Validation thiếu/invalid, validation group |
-| `org.hibernate.PropertyValueException` | Thuộc tính bắt buộc null hoặc transient reference |
-| `org.hibernate.TransientPropertyValueException` | Child tham chiếu parent chưa persisted và không cascade phù hợp |
-| `org.springframework.dao.DataIntegrityViolationException` | FK, NOT NULL, unique/check constraint, SQL constraint |
-| `org.hibernate.exception.ConstraintViolationException` | Constraint SQL/Hibernate; khác loại Jakarta Bean Validation |
-| `org.springframework.orm.jpa.JpaObjectRetrievalFailureException` | Quan hệ tham chiếu row không tồn tại trong DB |
-| `jakarta.persistence.EntityNotFoundException` | Entity được tham chiếu không tồn tại khi truy cập |
-| `org.hibernate.LazyInitializationException` | Quan hệ lazy được đọc ngoài persistence context còn hoạt động |
-| `NoSuchBeanDefinitionException` trước test | Test context không có bean/repository, **chưa** phải fixture state invalid |
+| `jakarta.validation.ConstraintViolationException` | Missing/invalid Bean Validation fields, validation groups |
+| `org.hibernate.PropertyValueException` | Null required property or transient reference |
+| `org.hibernate.TransientPropertyValueException` | Child references unpersisted parent without matching cascade |
+| `org.springframework.dao.DataIntegrityViolationException` | FK, NOT NULL, unique/check constraints, SQL constraints |
+| `org.hibernate.exception.ConstraintViolationException` | SQL/Hibernate constraint; distinct from Jakarta Bean Validation |
+| `org.springframework.orm.jpa.JpaObjectRetrievalFailureException` | Relationship references nonexistent DB row |
+| `jakarta.persistence.EntityNotFoundException` | Referenced entity absent upon access |
+| `org.hibernate.LazyInitializationException` | Lazy association read outside an active persistence context |
+| `NoSuchBeanDefinitionException` before test | Test context lacks bean/repository, **not** invalid fixture state yet |
 
-Tên exception, tầng wrap và thời điểm xuất hiện thay đổi theo Spring/Hibernate/driver. Khi thấy `DataIntegrityViolationException`, đọc **root cause SQL constraint** và đối chiếu trường trong fixture; không mặc định lỗi nằm ở repository production.
+Exact exception names, wrapping layers, and timing vary by Spring/Hibernate/driver. When seeing `DataIntegrityViolationException`, read the **SQL constraint root cause** and inspect matching fixture fields rather than assuming the production repository is broken.
 
-## 9. Parent–child và @Sql: dữ liệu có thể sai thứ tự tạo
+## 9. Parent–Child and @Sql: Data Seeded in the Wrong Order
 
-Giả sử test database có ba bảng:
+Suppose the test database has three tables:
 
 ```text
 customers(id)
@@ -844,15 +844,15 @@ customers(id)
              └── order_lines(id, order_id, sku, quantity, unit_price)
 ```
 
-Một fixture SQL chỉ insert `orders` mà không có `customers` sẽ có thể vi phạm foreign key:
+An SQL fixture inserting only `orders` without `customers` violates the foreign key:
 
 ```sql
--- Sai: customer 'C1' chưa tồn tại.
+-- Wrong: customer 'C1' does not exist yet.
 INSERT INTO orders(id, customer_id, status)
 VALUES ('O1', 'C1', 'CONFIRMED');
 ```
 
-Mẫu **thứ tự seed** đúng hơn (giả định schema/test DB cho phép các ID dạng text):
+A proper **seeding order** (assuming schema/test DB permits text IDs):
 
 ```sql
 INSERT INTO customers(id) VALUES ('C1');
@@ -867,9 +867,9 @@ INSERT INTO order_lines(
 );
 ```
 
-**Đây là schema minh họa**, không phải file SQL tồn tại trong dự án. Nếu ID thực là UUID, dùng UUID hợp lệ và kiểu dữ liệu đúng; các cột khác có `NOT NULL` cũng phải được seed. Không copy raw SQL trước khi đối chiếu DDL của test database.
+**This is an illustrative schema**, not an existing SQL file in the project. If real IDs are UUIDs, use valid UUIDs and proper column types; any other `NOT NULL` columns must also be seeded. Never copy raw SQL without checking your test database's DDL.
 
-### 9.1. Dùng @Sql trong test có hợp đồng fixture rõ
+### 9.1. Using @Sql in Tests with Clear Fixture Contracts
 
 ```java
 @Sql(
@@ -877,96 +877,96 @@ INSERT INTO order_lines(
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)
 @Test
 void testWithSeededConfirmedOrder() {
-    // Kiểm tra readback CONFIRMED trước khi pay.
+    // Verify CONFIRMED readback before pay.
 }
 ```
 
-Đây là snippet nếu dự án thực sự có tệp SQL được đặt trong classpath test, và cần import `org.springframework.test.context.jdbc.Sql`. Trong bài viết này **không tạo tệp SQL** vì phạm vi chỉ có một Markdown và một YAML được giao. Đừng giả định tệp SQL tham chiếu đã tồn tại.
+This snippet applies when the project actually has an SQL file on the test classpath, and requires importing `org.springframework.test.context.jdbc.Sql`. In this lesson we **do not create SQL files** since the scope covers only the assigned Markdown and YAML files. Do not assume the referenced SQL file already exists.
 
-Điều quan trọng:
+Key points:
 
-- Fixture SQL phải **idempotent hoặc được dọn sạch có kiểm soát**.
-- Nếu test chạy song song, ID cố định `O1` có thể va chạm.
-- Nếu script chạy trong transaction riêng chưa commit, use case ở thread khác có thể không đọc thấy.
-- `@Sql` được chạy trước test không đồng nghĩa entity đã đúng vòng đời theo các domain methods; cần xác định có đang intentionally seed một **read model snapshot** hay không.
+- SQL fixtures must be **idempotent or cleaned up deterministically**.
+- Under parallel test runs, hardcoded IDs like `O1` can collide.
+- If the script runs inside an uncommitted transaction, a use case on another thread may not see it.
+- Running `@Sql` before a test does not mean entities went through domain lifecycle methods; clarify whether you intentionally seed a **read-model snapshot**.
 
-## 10. Trạng thái đã save nhưng use case vẫn không thấy: transaction visibility
+## 10. Saved State Yet Use Case Still Cannot See It: Transaction Visibility
 
-Đây là lỗi fixture thường bị chẩn đoán nhầm thành “repository không tìm thấy order”.
+This is a fixture failure frequently misdiagnosed as "repository cannot find order".
 
-### 10.1. @Transactional trên test có thể giữ dữ liệu chưa commit
+### 10.1. @Transactional on a Test Can Hold Data Uncommitted
 
-Ví dụ:
+For example:
 
 ```java
 @Test
 @Transactional
 void paymentFixtureNotVisibleToAsyncListener() {
-    // Arrange: insert confirmed order trong test-managed transaction.
-    // Act: publish event để async listener ở thread khác load order.
-    // Listener có transaction/thread riêng và có thể không thấy row
-    // chưa commit của test.
+    // Arrange: insert confirmed order in test-managed transaction.
+    // Act: publish event so an async listener on another thread loads order.
+    // The listener has its own transaction/thread and may not see
+    // the test's uncommitted row.
 }
 ```
 
-Spring Test thường rollback transaction của test sau khi method kết thúc. Nếu một async listener ở thread khác dùng một DB connection khác, nó có thể **không thấy dữ liệu seed chưa commit** theo isolation thông thường. Một listener `AFTER_COMMIT` còn có thể **không chạy** vì test transaction không commit.
+Spring Test usually rolls back the test's transaction when the method exits. If an async listener on another thread uses a separate DB connection, it may **not see uncommitted seeded data** under standard isolation levels. An `AFTER_COMMIT` listener may also **not run** because the test transaction never committed.
 
-Điểm mấu chốt: fixture đúng về field/status nhưng **chưa visible theo contract transaction**, nên test vẫn fail.
+Bottom line: the fixture has valid fields/status yet is **not visible under the transaction contract**, so the test still fails.
 
-### 10.2. Tạo seed đã commit bằng TransactionTemplate khi cần
+### 10.2. Create Committed Seeds with TransactionTemplate When Needed
 
-Với một integration test dùng transaction manager thật và **không có transaction bao ngoài**:
+In an integration test using a real transaction manager and **no outer transaction**:
 
 ```java
 TransactionTemplate tx =
         new TransactionTemplate(transactionManager);
 
 tx.executeWithoutResult(status -> {
-    // Dùng repository JPA thật của dự án.
+    // Use the project's real JPA repositories.
     customerRepository.save(customer);
     orderRepository.save(confirmedOrderEntity);
 });
 
-// Sau khi transaction do template sở hữu commit thành công,
-// test/async listener ở transaction khác có thể truy vấn lại.
+// Once the template-owned transaction commits cleanly,
+// tests/async listeners in another transaction can query it back.
 var actual = orderRepository.findById(orderId).orElseThrow();
 assertThat(actual.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
 ```
 
-Các tên `customerRepository`, `orderRepository`, `confirmedOrderEntity`, `transactionManager` là những thành phần cần có trong **integration test thực tế**; snippet không phải code độc lập. Nếu test đã có `@Transactional` bao ngoài, `TransactionTemplate` mặc định `REQUIRED` có thể chỉ **tham gia** transaction đó và **không commit độc lập**.
+`customerRepository`, `orderRepository`, `confirmedOrderEntity`, and `transactionManager` are components required in a **real integration test**; this snippet is not standalone code. If the test already has an outer `@Transactional`, `TransactionTemplate` with default `REQUIRED` propagation merely **joins** that transaction and **does not commit independently**.
 
-Không dùng `REQUIRES_NEW` như một mẹo mặc định mà bỏ qua dữ liệu nguồn: nếu transaction mới cần nhìn parent rows của transaction chưa commit, nó vẫn có thể không thấy. Hãy xác định **ai sở hữu transaction và thời điểm commit** theo luồng được kiểm tra.
+Never use `REQUIRES_NEW` as a blind trick ignoring source data: if the new transaction needs parent rows from an uncommitted transaction, it still will not see them. Determine **who owns transactions and when commits happen** along the flow under test.
 
-### 10.3. Flush không phải commit, clear không phải reload qua transaction khác
+### 10.3. Flush Is Not Commit, Clear Is Not Cross-Transaction Reload
 
-- `entityManager.flush()`: đẩy thao tác SQL đang pending; **không kết thúc transaction**.
-- `entityManager.clear()`: bỏ entity khỏi persistence context hiện tại; **không commit**.
-- `repository.findById(…)` trong cùng transaction: có thể thấy dữ liệu chưa commit do chính transaction đó ghi.
-- Reader ở một transaction/connection khác: chịu transaction isolation và thời điểm commit.
+- `entityManager.flush()`: sends pending SQL operations; **does not end the transaction**.
+- `entityManager.clear()`: detaches entities from the current persistence context; **does not commit**.
+- `repository.findById(…)` inside the same transaction: can see uncommitted data written by that transaction itself.
+- A reader in another transaction/connection: governed by transaction isolation and commit timing.
 
-Vì vậy, một fixture `assertThat(repo.findById(id)).isPresent()` trong transaction test **không chứng minh** listener async sẽ thấy row ấy. Muốn chứng minh visibility, cần kiểm thử bằng transaction reader phù hợp sau commit.
+Thus, `assertThat(repo.findById(id)).isPresent()` inside a test transaction **does not prove** an async listener will see that row. To prove visibility, verify with a reader transaction after commit.
 
-## 11. Fixture ở module khác: seed đúng boundary
+## 11. Fixtures in Another Module: Seed Across the Right Boundary
 
-Trong ứng dụng modular, `orders` có thể cần một **customer active** hoặc **stock reserved** từ các module `customers`/`inventory`. Lỗi fixture xảy ra khi test cố gọi một public use case nhưng dependency state ở module khác chưa được chuẩn bị.
+In a modular application, `orders` may require an **active customer** or **reserved stock** from `customers`/`inventory`. A fixture error happens when a test calls a public use case while prerequisite state in another module was never prepared.
 
-Ví dụ:
+For example:
 
 ```text
 orders.OrderPaymentService
   └── customers.CustomerEligibility (public API)
-         └── kiểm tra customer ACTIVE
+         └── checks whether customer is ACTIVE
 
-Fixture chỉ tạo order CONFIRMED,
-nhưng customer chưa ACTIVE → pay bị từ chối
-→ không có OrderPaid.
+Fixture only creates CONFIRMED order,
+yet customer is not ACTIVE → pay rejected
+→ zero OrderPaid events.
 ```
 
-### 11.1. Module contract test: dùng test double cho public API
+### 11.1. Module Contract Tests: Use Test Doubles for Public APIs
 
-Nếu mục tiêu là **logic payment trong orders** và eligibility của customer là dependency ngoài module, test có thể cung cấp một stub qua `@TestConfiguration`.
+If the goal is **payment logic in `orders`** and customer eligibility is an external module dependency, the test can supply a stub via `@TestConfiguration`.
 
-Mẫu:
+Pattern:
 
 ```java
 @ApplicationModuleTest
@@ -984,43 +984,43 @@ class PaymentModuleTests {
 }
 ```
 
-Đây là **ví dụ minh họa cấu hình**: `CustomerEligibility` là public interface giả định của module `customers`, không phải type được định nghĩa ở ví dụ orders trước đó. Khi áp dụng, service under test phải thật sự inject port này, và cần chọn test double đúng contract.
+This is an **illustrative configuration example**: `CustomerEligibility` is a hypothetical public interface of `customers`, not a type defined in the earlier orders example. When applying it, the service under test must inject this port, and the test double must match the contract.
 
-Khi dùng stub, đừng khẳng định fixture đã chứng minh **database customer thực** có trạng thái ACTIVE. Nó chỉ xác lập tiền điều kiện của orders module test.
+When using a stub, never claim the fixture proved **the real customer database** holds `ACTIVE` status. It solely establishes the precondition for the `orders` module test.
 
-### 11.2. Integration test: bootstrap dependency và seed state thật
+### 11.2. Integration Tests: Bootstrap Dependencies and Seed Real State
 
-Nếu mục tiêu là kiểm tra **orders + customers** với database, cần một integration test chứa dependency thật, ví dụ `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` khi `orders` phụ thuộc trực tiếp `customers` theo module graph.
+If the goal is testing **`orders` + `customers`** against a database, write an integration test including the real dependency, such as `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` when `orders` directly depends on `customers` in the module graph.
 
-Seed customer thông qua **public API hoặc test-support adapter được thiết kế có chủ đích**, không import thẳng `customers.internal.CustomerJpaRepository` trong code production để làm test xanh. Đồng thời phải kiểm tra `customers` có database/schema/bean được bootstrap hợp lệ.
+Seed the customer via **a public API or intentionally designed test-support adapter**, never importing `customers.internal.CustomerJpaRepository` in production code just to turn a test green. Also verify `customers` has its database/schema/beans bootstrapped properly.
 
-**Đừng nhầm hai lỗi:**
+**Never confuse these two failures:**
 
-- `ApplicationModules.verify()` fail vì `orders` import implementation internal của `customers` → lỗi kiến trúc.
-- `@ApplicationModuleTest` chạy nhưng payment bị từ chối vì customer fixture chưa ACTIVE → lỗi state setup của test.
+- `ApplicationModules.verify()` fails because `orders` imports an internal implementation from `customers` → architectural violation.
+- `@ApplicationModuleTest` runs yet payment is rejected because the customer fixture is not ACTIVE → test state setup failure.
 
-Việc mở rộng bootstrap có thể khiến cần thêm fixture/DB infrastructure; nó không tự tạo ra **đúng dữ liệu nghiệp vụ**.
+Widening bootstrap may require extra fixtures/DB infrastructure; it does not automatically seed **the right business data**.
 
-## 12. Fixture dựa vào thời gian hệ thống có thể lúc hợp lệ lúc không
+## 12. Fixtures Dependent on System Time Can Flip Between Valid and Invalid
 
-Một số trạng thái hợp lệ phụ thuộc vào thời gian:
+Some valid states depend on time:
 
-- Đơn chỉ được thanh toán trước `expiresAt`.
-- Khuyến mãi chỉ active trong khoảng cho phép.
-- Token phải còn hạn.
-- Payment window mở theo timezone của khách hàng.
+- An order can only be paid before `expiresAt`.
+- A promotion is active only within an allowed window.
+- A token must remain unexpired.
+- Payment windows open according to the customer's timezone.
 
-Một fixture như:
+A fixture like:
 
 ```java
 Instant expiresAt = Instant.now().plusMillis(100);
 ```
 
-có thể hợp lệ lúc Arrange nhưng đã hết hạn khi CI chạy đến Act. Đây là **fixture mất hiệu lực theo thời gian**, không nhất thiết service sai.
+can be valid during Arrange yet already expired when CI reaches Act. This is a **time-expiring fixture**, not necessarily a service bug.
 
-### 12.1. Dùng Clock có thể điều khiển
+### 12.1. Use a Controllable Clock
 
-Nếu domain service thật sự cần kiểm tra expiry, inject `java.time.Clock` (hoặc một port thời gian) vào service:
+If the domain service genuinely checks expiry, inject `java.time.Clock` (or a time port) into the service:
 
 ```java
 public class PaymentWindow {
@@ -1053,24 +1053,24 @@ void fixtureHasStablePaymentWindow() {
 }
 ```
 
-Hai snippet cần import `Clock`, `Instant`, `ZoneOffset` và `Duration` từ `java.time` cùng JUnit/AssertJ. Cố định đồng hồ giúp **invariant phụ thuộc thời gian** không biến đổi trong lúc test; nó **không** tự khiến listener async chạy hay transaction commit.
+Both snippets require importing `Clock`, `Instant`, `ZoneOffset`, and `Duration` from `java.time`, plus JUnit/AssertJ. Fixing the clock prevents **time-dependent invariants** from drifting during tests; it **does not** automatically drive async listeners or commit transactions.
 
-Không hardcode `LocalDateTime` rồi giả định timezone của CI bằng máy phát triển. Với business contract sử dụng instant tuyệt đối, ưu tiên `Instant` và timezone được nêu rõ.
+Do not hardcode `LocalDateTime` assuming CI's timezone matches your laptop. For business contracts using absolute instants, prefer `Instant` and explicit timezones.
 
-## 13. Trường hợp fixture “không sạch” sau test trước
+## 13. “Dirty” Fixtures Left Over from Previous Tests
 
-Spring Test có thể cache `ApplicationContext` để tăng tốc. Nếu repository/fixture bean là singleton (như `InMemoryOrderRepository`), dữ liệu của test trước có thể còn lại.
+Spring Test can cache `ApplicationContext` to speed up execution. If a repository/fixture bean is a singleton (like `InMemoryOrderRepository`), data from an earlier test can linger.
 
-Các triệu chứng:
+Symptoms:
 
-- Test A tạo `orderId = CONSTANT_ID` rồi để lại order PAID.
-- Test B mong seed CONFIRMED với cùng ID, nhưng repository vẫn có PAID hoặc unique constraint từ lần trước.
-- Test B báo sai precondition, dù chạy riêng lại xanh.
-- Test song song thao tác cùng business key và làm data thay đổi ngoài ý muốn.
+- Test A creates `orderId = CONSTANT_ID` and leaves the order `PAID`.
+- Test B expects to seed `CONFIRMED` with the same ID, yet the repository already holds `PAID` or hits a unique constraint from the prior run.
+- Test B reports a precondition violation even though it passes when run alone.
+- Parallel tests mutate the same business key unexpectedly.
 
-### 13.1. Cô lập bằng ID riêng và cleanup
+### 13.1. Isolate with Unique IDs and Cleanup
 
-Ví dụ chính sử dụng `UUID.randomUUID()` cho mỗi test và cleanup:
+The main example uses `UUID.randomUUID()` per test and cleanup:
 
 ```java
 try {
@@ -1082,87 +1082,87 @@ try {
 }
 ```
 
-Nếu dùng database, cleanup cần tôn trọng **foreign key order** và transaction semantics; không chỉ delete parent row khi còn child rows. Có thể dùng rollback mặc định cho repository tests thuần đồng bộ, test schema riêng, data reset, `@Sql` teardown hoặc container/db isolation theo mục tiêu.
+With a database, cleanup must respect **foreign-key ordering** and transaction semantics; do not delete parent rows while child rows remain. Use default rollbacks for purely synchronous repository tests, dedicated test schemas, data resets, `@Sql` teardowns, or container/DB isolation as appropriate.
 
-**Với async:** cleanup trong `finally` có thể chạy trước khi worker thật sự hoàn tất khi test đã timeout. Cần có checkpoint/chờ completion hoặc test fixture isolation để công việc còn sót không tác động test kế tiếp.
+**With async:** cleanup in `finally` may run before a worker actually finishes when a test times out. Use a completion checkpoint or fixture isolation so leftover work cannot pollute the next test.
 
-### 13.2. Không dựa vào thứ tự chạy JUnit
+### 13.2. Never Rely on JUnit Execution Order
 
-Một fixture không nên cần “test A đã chạy trước để tạo customer/order”. Mỗi test phải tự tạo tiền điều kiện của nó hoặc dùng một setup được kiểm soát, độc lập với thứ tự. Đây là cách CI phát hiện lỗi thật thay vì dependency ngầm giữa tests.
+A fixture must never assume "Test A ran earlier and created the customer/order". Each test must arrange its own preconditions or use controlled, order-independent setup. That lets CI detect real bugs instead of hidden test dependencies.
 
-## 14. Khi fixture fail vì DB nhưng lỗi trông giống bug event
+## 14. When a Fixture Fails Due to DB Yet Looks Like an Event Bug
 
-Ví dụ một test `@ApplicationModuleTest` kỳ vọng `OrderPaid`, nhưng database setup không lưu được line item. Khi `paymentService.pay(…)` truy vấn lại:
+Suppose an `@ApplicationModuleTest` expects `OrderPaid`, yet the database setup failed to save line items. When `paymentService.pay(…)` queries back:
 
 ```text
 Arrange:
   order row: CONFIRMED
-  order_lines rows: 0  ← thiếu do cascade/owning side
+  order_lines rows: 0  ← missing due to cascade/owning side
 
 Act:
-  service validate lines/total
-  -> từ chối pay
+  service validates lines/total
+  -> rejects pay
 
 Assert:
   events.ofType(OrderPaid).hasSize(1)
   -> actual 0
 ```
 
-Nếu chỉ xem assertion cuối, ta sẽ đi tìm lỗi publisher. **Kỹ thuật chẩn đoán tối thiểu**:
+Looking only at the final assertion leads you to hunt for a publisher bug. **Minimum diagnostic technique**:
 
-1. Kiểm tra có row nguồn.
-2. Kiểm tra status và parent relations.
-3. Kiểm tra số dòng hàng **từ query/readback**, không chỉ trên object lúc tạo.
-4. Kiểm tra total/quantity/price.
-5. Chỉ sau đó gọi use case và kiểm tra event.
+1. Verify the source row exists.
+2. Verify status and parent relations.
+3. Verify line-item count **from a query/readback**, not just on the in-memory object when created.
+4. Verify total/quantity/price.
+5. Only then invoke the use case and check events.
 
-### 14.1. Không ép sửa test bằng mock publisher
+### 14.1. Do Not Force Tests Green by Mocking the Publisher
 
-Mock `ApplicationEventPublisher` rồi tự verify một lời gọi không tạo được dữ liệu hợp lệ nếu service đã từ chối trước khi gọi publisher. Việc mock càng không giải quyết thiếu child records hoặc chưa commit.
+Mocking `ApplicationEventPublisher` and verifying an invocation cannot produce valid data when the service already rejected before calling the publisher. Nor does mocking solve missing child rows or uncommitted transactions.
 
-Hãy đưa sự chú ý về **fixture contract**: service chỉ nên phát event khi transition thành công.
+Keep focus on the **fixture contract**: the service should emit the event only when the transition succeeds.
 
-## 15. Phân biệt lỗi fixture với @ApplicationModuleTest, Scenario và kiến trúc
+## 15. Distinguishing Fixture Errors from @ApplicationModuleTest, Scenario, and Architecture
 
-| Triệu chứng | Khả năng nguyên nhân đầu tiên | Cách khoanh vùng |
+| Symptom | Most likely first cause | How to isolate |
 | --- | --- | --- |
-| `OrderLine` constructor ném `IllegalArgumentException` | Fixture field không hợp lệ | Sửa builder/default hoặc negative test |
-| `pay` ném “Only CONFIRMED…” | Fixture vẫn DRAFT | Assert status sau Arrange |
-| `pay` ném “Order not found” | Chưa save, sai ID hoặc transaction visibility | Find/readback theo đúng ID |
-| `DataIntegrityViolationException` trong `flush` | FK/NOT NULL/unique/check | Xem constraint và seed order |
-| `PublishedEvents` không có `OrderPaid` | Có thể use case chưa accepted | Xem precondition, Act result trước publisher |
-| `PublishedEvents` có event nhưng `Scenario` timeout | Listener thiếu/chưa commit/sai predicate | Kiểm tra consumer, transaction, async |
-| `Failed to load ApplicationContext` | Bean/bootstrap failure | Đọc `Caused by`; test có thể chưa Arrange |
-| `ApplicationModules.verify()` fail | Dependency module sai | Refactor API, cycle, allowedDependencies |
-| Chạy đơn lẻ xanh, chạy suite đỏ | Shared fixture/ID, context cache, race | Data isolation và cleanup |
+| `OrderLine` constructor throws `IllegalArgumentException` | Invalid fixture field | Fix builder/defaults or negative test |
+| `pay` throws "Only CONFIRMED…" | Fixture is still DRAFT | Assert status after Arrange |
+| `pay` throws "Order not found" | Unsaved, wrong ID, or transaction visibility | Find/readback by exact ID |
+| `DataIntegrityViolationException` during `flush` | FK/NOT NULL/unique/check | Inspect constraints and seed order |
+| `PublishedEvents` lacks `OrderPaid` | Use case may have rejected | Check preconditions, Act outcome before publisher |
+| `PublishedEvents` has event yet `Scenario` times out | Missing listener/uncommitted/wrong predicate | Check consumer, transactions, async |
+| `Failed to load ApplicationContext` | Bean/bootstrap failure | Read `Caused by`; test has not even arranged |
+| `ApplicationModules.verify()` fails | Invalid module dependency | Refactor APIs, cycles, `allowedDependencies` |
+| Passes alone, fails in suite | Shared fixture/ID, context cache, race | Data isolation and cleanup |
 
-### 15.1. Event có nhưng side effect thiếu cũng có thể do fixture downstream
+### 15.1. Event Exists Yet Side Effects Missing Can Also Stem from Downstream Fixtures
 
-Ví dụ event `OrderPaid` được publish nhưng listener module `billing` cần một `InvoiceTemplate` ACTIVE. Nếu fixture chỉ seed order mà không seed template, `Scenario` chờ `InvoiceCreated` có thể timeout. Khi đó publisher không thiếu event; **fixture phục vụ consumer** chưa đủ điều kiện.
+For instance, `OrderPaid` is published yet `billing`'s listener needs an `ACTIVE` `InvoiceTemplate`. If the fixture seeds only the order without seeding the template, `Scenario` waiting for `InvoiceCreated` can time out. Here the publisher did not drop the event; **the consumer's fixture** lacked prerequisites.
 
-Đặt test consumer ở đúng module, seed hoặc stub public dependency theo mục tiêu, xác định listener đang đợi/tra cứu dữ liệu nào và xem exception/log theo correlation ID.
+Put consumer tests in the right module, seed or stub public dependencies as intended, verify which data the listener queries, and inspect exceptions/logs by correlation ID.
 
-### 15.2. Event hậu commit cần fixture đã commit
+### 15.2. Post-Commit Events Need Committed Fixtures
 
-Nếu consumer dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`, việc publish event trong test-managed transaction còn mở sẽ không kích hoạt callback đúng pha. Fixture cũng có thể chưa visible với thread listener.
+If a consumer uses `@TransactionalEventListener(phase = AFTER_COMMIT)`, publishing inside an open test-managed transaction will not fire the callback at the right phase. Fixtures may also remain invisible to listener threads.
 
-Vì vậy, với integration test thực, định nghĩa đầy đủ:
+Therefore, for real integration tests, define completeness explicitly:
 
 ```text
-Fixture state hợp lệ ở domain
+Valid fixture state in domain
     +
-Fixture đã persist đúng quan hệ
+Fixture persisted with proper relations
     +
-Transaction nguồn đã commit
+Source transaction committed
     +
-Listener được bootstrap và được kích hoạt
+Listener bootstrapped and triggered
     =
-Điều kiện để kiểm tra outcome hậu commit
+Conditions ready to verify post-commit outcomes
 ```
 
-Không suy rằng `@ApplicationModuleTest` tự commit fixture hoặc mở rộng mọi dependency module. Cần căn cứ bootstrap mode và transaction thực của test.
+Do not assume `@ApplicationModuleTest` automatically commits fixtures or loads every dependent module. Base expectations on the actual bootstrap mode and transaction boundaries.
 
-## 16. Một mẫu chẩn đoán có thể copy vào pull request
+## 16. Diagnostic Template Ready to Paste into a Pull Request
 
 ```text
 Test: OrderPaymentModuleTests.validConfirmedFixture...
@@ -1193,87 +1193,87 @@ Fix: <fixture factory/seed/transaction change>
 Validation: <actual tests rerun, if any>
 ```
 
-Một báo cáo tốt không ghi “service bug” khi Arrange chưa thỏa điều kiện. Nếu kết quả chưa được quan sát, để là **unknown** thay vì tự điền “no”.
+A good report never claims "service bug" when Arrange failed preconditions. If an observation has not been checked, mark it **unknown** rather than filling in "no".
 
-## 17. Quy trình sửa lỗi fixture trong 8 bước
+## 17. Eight-Step Workflow to Fix Fixture Errors
 
-### Bước 1 — Đọc quy tắc nghiệp vụ của Act
+### Step 1 — Read the Business Rules of Act
 
-Xác định trạng thái tiền đề, dữ liệu phụ thuộc và các quan hệ cần có. Ví dụ `pay` cần CONFIRMED, ít nhất một line, chưa có payment.
+Identify prerequisite states, dependent data, and required relationships. For example, `pay` requires `CONFIRMED`, at least one line, and no prior payment.
 
-### Bước 2 — Đọc chính xác test fixture đang dùng
+### Step 2 — Inspect the Exact Test Fixture Being Used
 
-`draftWithOneLine` hay `confirmedOrder`? Có constructor/builder mặc định invalid không? Những ID nào được tạo và lưu? Không suy từ tên biến `validOrder`.
+`draftWithOneLine` or `confirmedOrder`? Are there invalid constructor/builder defaults? Which IDs are created and saved? Never guess from a variable named `validOrder`.
 
-### Bước 3 — Kiểm chứng Arrange trước Act
+### Step 3 — Verify Arrange Before Act
 
-Dùng AssertJ kiểm tra status, lines, total và readback từ repository. Nếu lỗi ngay khi tạo entity, ưu tiên exception ở Arrange thay vì event assertion cuối.
+Use AssertJ to check status, lines, total, and repository readback. If entity creation itself fails, investigate the Arrange exception rather than the final event assertion.
 
-### Bước 4 — Với JPA, buộc lỗi persistence xuất hiện sớm
+### Step 4 — With JPA, Force Persistence Failures Early
 
-`persistAndFlush` hoặc `saveAndFlush` khi hợp đồng/schema phù hợp, rồi query lại nếu cần. Đọc SQL constraint/association mapping. Nhớ `flush` không phải commit.
+Use `persistAndFlush` or `saveAndFlush` where contract/schema permit, then re-query if needed. Read SQL constraints/association mappings. Remember `flush` is not commit.
 
-### Bước 5 — Kiểm tra transaction và độ nhìn thấy
+### Step 5 — Check Transactions and Visibility
 
-Test service đọc state bằng transaction nào? Fixture đã commit chưa? Listener async có thể thấy row không? Có cần seed trong một transaction riêng đã commit không?
+Which transaction does the service read from? Has the fixture committed? Can an async listener see the row? Should the seed happen in a separate committed transaction?
 
-### Bước 6 — Sửa factory thay vì vá từng test
+### Step 6 — Fix the Factory Instead of Patching Individual Tests
 
-Nếu nhiều test đều thiếu `confirm()`, sửa hoặc bổ sung `OrderFixtures.confirmedOrder` và unit-test fixture contract. Không đổi logic production để chấp nhận dữ liệu không hợp lệ chỉ vì test setup sai.
+If multiple tests miss `confirm()`, fix or add `OrderFixtures.confirmedOrder` and unit-test the fixture contract. Never change production code to accept invalid data just to accommodate broken test setup.
 
-### Bước 7 — Chạy lại test nhỏ nhất, rồi test liên quan
+### Step 7 — Re-run the Smallest Test, Then Related Tests
 
-Câu lệnh ví dụ **khi được phép thực thi tại dự án**:
+Example commands **when execution is permitted in the project**:
 
 ```bash
 ./mvnw -Dtest=OrderFixtureContractTests,OrderPaymentModuleTests test
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.OrderFixtureContractTests" --tests "com.example.shop.orders.OrderPaymentModuleTests" --stacktrace
 ```
 
-Đây là **lệnh tham khảo**, không phải lệnh đã chạy trong quá trình tạo bài. Sau khi sửa fixture logic, cần chạy test module, persistence/integration và architecture gate liên quan.
+These are **reference commands**, not commands executed while authoring this lesson. After fixing fixture logic, run related module, persistence/integration, and architecture gate tests.
 
-### Bước 8 — Ghi regression test cho lỗi setup
+### Step 8 — Add a Regression Test for the Setup Bug
 
-Giữ unit test của fixture factory hoặc helper kiểm tra precondition. Nó phát hiện việc ai đó vô tình đổi default trạng thái/quantity/relationship trước khi một test nghiệp vụ khác bắt đầu thất bại khó hiểu.
+Keep unit tests on fixture factories or precondition helpers. They catch anyone accidentally altering default statuses/quantities/relationships before unrelated business tests fail mysteriously.
 
-## 18. Anti-pattern và cách thay
+## 18. Anti-Patterns and Replacements
 
-| Anti-pattern | Vì sao nguy hiểm | Thay bằng |
+| Anti-pattern | Why it is dangerous | Replace with |
 | --- | --- | --- |
-| Fixture tên `validOrder` nhưng status DRAFT | Gây hiểu nhầm use case nào hợp lệ | `confirmedOrder`, `draftWithOneLine` tách rõ |
-| Dùng setter ép status CONFIRMED | Bỏ qua transition/invariant | Gọi `addLine` rồi `confirm()` |
-| Builder mặc định quantity = 0 | Happy path fail ngay Arrange | Default hợp lệ, variant invalid tường minh |
-| Chỉ assert object mới tạo, không readback | Không biết data có được persist đúng không | `flush`/`clear`/repository query phù hợp |
-| Tin `save`/`flush` là commit | Reader khác có thể không thấy | Xác nhận transaction commit |
-| Seed parent và child sai thứ tự | FK hoặc transient reference lỗi | Seed parent trước, kiểm tra cascade/owning side |
-| Dùng một UUID cố định cho mọi test | Unique collision, state leak | ID riêng và cleanup có kiểm soát |
-| Dựa vào test A tạo fixture cho test B | Fail theo thứ tự/CI | Mỗi test tự sắp xếp tiền điều kiện |
-| `Instant.now().plusMillis(100)` trong fixture | Hết hạn bất ngờ | Inject `Clock` và dùng thời gian cố định |
-| Mock service đang test để qua precondition | Không còn kiểm tra use case thật | Stub dependency ngoài boundary, giữ service thật |
-| Event count fail thì sửa publisher trước | Có thể fixture bị từ chối hợp lệ | Kiểm tra Arrange/Act trước Assert |
-| Mở `DIRECT_DEPENDENCIES` để tự tạo dữ liệu | Bootstrap bean không đồng nghĩa seed state | Seed/stub đúng business contract |
-| Xóa `ApplicationModules.verify()` để test xanh | Mất kiến trúc gate, không sửa fixture | Giữ gate độc lập |
+| Fixture named `validOrder` yet status is DRAFT | Confuses which use case it satisfies | Separate `confirmedOrder`, `draftWithOneLine` |
+| Using a setter to force CONFIRMED status | Bypasses transitions/invariants | Call `addLine` then `confirm()` |
+| Builder defaulting `quantity = 0` | Happy paths fail right in Arrange | Valid defaults, explicit invalid variants |
+| Asserting newly created object without readback | Hides whether data persisted properly | Appropriate `flush`/`clear`/repository query |
+| Assuming `save`/`flush` is commit | Other readers may not see rows | Verify transaction commit |
+| Seeding parent and child out of order | FK or transient reference failures | Seed parent first, verify cascade/owning side |
+| Hardcoded single UUID across tests | Unique collisions, state leakage | Unique IDs and controlled cleanup |
+| Relying on Test A to create fixtures for Test B | Fails on ordering/CI | Each test arranges its own preconditions |
+| `Instant.now().plusMillis(100)` in fixtures | Expires unexpectedly | Inject `Clock` and use fixed time |
+| Mocking service under test to skip preconditions | Stops testing real use case | Stub out-of-boundary dependencies, keep real service |
+| Editing publisher first when event count fails | Fixture may have been validly rejected | Inspect Arrange/Act before Assert |
+| Enabling `DIRECT_DEPENDENCIES` to auto-seed data | Bootstrapping beans does not seed state | Seed/stub per business contract |
+| Deleting `ApplicationModules.verify()` to pass tests | Loses architecture gate without fixing fixture | Keep gate independent |
 
-## 19. Quality gate CI cho fixture
+## 19. CI Quality Gates for Fixtures
 
-Để một hệ thống Spring Modulith không chỉ kiểm tra kiến trúc mà còn chống hồi quy về event, database và integration, có thể tổ chức các lớp test sau:
+For a Spring Modulith system to guard not just architecture but also prevent event, database, and integration regressions, organize these test layers:
 
-| Gate | Mục tiêu | Khi nào nên fail |
+| Gate | Goal | When it should fail |
 | --- | --- | --- |
-| **Fixture contract (JUnit thuần)** | `confirmedOrder` luôn có trạng thái và invariant đúng | Builder bỏ `confirm()`, line invalid, total sai |
-| **Module behavior** | `@ApplicationModuleTest` thực thi `pay` với fixture hợp lệ | Transition bị từ chối ngoài ý muốn, thiếu `OrderPaid` |
-| **Negative business path** | DRAFT/không tồn tại không phát event | Service chấp nhận trạng thái sai |
-| **JPA fixture integration** | Quan hệ FK, NOT NULL, cascade, persisted readback | Fixture không thể lưu/truy vấn đúng |
-| **Transaction visibility** | Reader/consumer thấy fixture sau commit | Dữ liệu còn uncommitted/rollback |
-| **Event/async integration** | `PublishedEvents` và `Scenario` đúng mốc | Consumer không thấy event/state, sai correlation |
-| **Architecture verification** | `ApplicationModules.of(…).verify()` | Cross-module internal access, cycle, rule violation |
+| **Fixture contract (plain JUnit)** | `confirmedOrder` always has right state and invariants | Builder omits `confirm()`, invalid line, wrong total |
+| **Module behavior** | `@ApplicationModuleTest` runs `pay` with valid fixture | Transition unexpectedly rejected, missing `OrderPaid` |
+| **Negative business path** | DRAFT/nonexistent order emits zero events | Service accepts invalid state |
+| **JPA fixture integration** | FK relations, NOT NULL, cascades, persisted readback | Fixture cannot save/query cleanly |
+| **Transaction visibility** | Readers/consumers see fixture post-commit | Data uncommitted/rolled back |
+| **Event/async integration** | `PublishedEvents` and `Scenario` hit milestones | Consumer misses event/state, wrong correlation |
+| **Architecture verification** | `ApplicationModules.of(…).verify()` | Cross-module internal access, cycles, rule violations |
 
-### 19.1. Test kiến trúc tối thiểu
+### 19.1. Minimal Architecture Test
 
 ```java
 package com.example.shop;
@@ -1290,82 +1290,82 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` gốc của ứng dụng mẫu. Kiểm tra này **không chứng minh fixture hợp lệ**. Nó bảo vệ **hướng phụ thuộc và API giữa module**: khi test fixture cần data của module khác, không nên vì tiện seed mà thay production code để import repository internal của module đó.
+`ShopApplication` is the root `@SpringBootApplication` class of the sample app. This check **does not prove fixtures are valid**. It protects **dependency direction and APIs between modules**: when a test fixture needs data from another module, never alter production code to import that module's internal repository just for seeding convenience.
 
-### 19.2. Thiết kế test suite ít flaky
+### 19.2. Designing a Low-Flake Test Suite
 
-- Factory tạo **object mới** mỗi lần, không dùng mutable singleton fixture.
-- Fixture tên theo **trạng thái nghiệp vụ**; mỗi fixture có unit test tối thiểu.
-- Sử dụng khóa ID riêng hoặc data isolation ở DB cho các test chạy song song.
-- Mọi readback/assertion dùng cùng business key với Act.
-- Transaction scope rõ ràng; không lấy kết quả từ first-level cache làm bằng chứng committed.
-- Kiểm thử timestamp bằng `Clock`, không đợi bằng `Thread.sleep`.
-- Listener async phải có checkpoint khi outcome là điều cần assert.
-- Lưu log ngoại lệ trong Arrange, không chỉ log failure của assertion cuối.
+- Factories create **fresh objects** every call; avoid mutable singleton fixtures.
+- Name fixtures after **business state**; give each fixture a minimal unit test.
+- Use unique IDs or DB data isolation for parallel tests.
+- Every readback/assertion uses the same business key as Act.
+- Keep transaction scopes explicit; never treat first-level cache hits as committed proof.
+- Test timestamps via `Clock`, never waiting with `Thread.sleep`.
+- Give async listeners checkpoints whenever outcomes are asserted.
+- Preserve Arrange exception logs, not just final assertion failure messages.
 
-## 20. Bài thực hành
+## 20. Practice Exercises
 
-1. **Tái hiện fixture sai:** dùng `draftWithOneLine` làm đầu vào `pay` rồi kỳ vọng `OrderPaid`; xác định exception phát sinh ở đâu.
-2. **Sửa trạng thái:** thay bằng `confirmedOrder`, kiểm tra CONFIRMED và total trước Act; khẳng định đúng một `OrderPaid`.
-3. **Constructor validation:** tạo line quantity = 0 và unitPrice âm; xác minh fail sớm bằng `assertThatThrownBy`.
-4. **Fixture contract:** bỏ `confirm()` trong `confirmedOrder`; xác định bài test nào chỉ ra lỗi nhanh nhất.
-5. **Âm tính đúng mục tiêu:** cố ý seed DRAFT và xác minh service từ chối + không publish event.
-6. **Thiếu row:** gọi `pay` với `orderId` không tồn tại; phân biệt missing data với sai status.
-7. **Dữ liệu sai tổng:** đổi quantity hoặc unitPrice trong fixture, xác minh event amount và tổng tiền thực tế.
-8. **State leak:** dùng một `orderId` cố định cho hai test, chạy suite nhiều lần; phân tích việc dữ liệu singleton còn lại.
-9. **JPA constraints:** seed order trước customer, sửa lại FK/order và kiểm tra lúc `flush()` ném exception.
-10. **Cascade:** lưu parent order nhưng thiếu child rows; chứng minh bằng readback thay vì nhìn object trong bộ nhớ.
-11. **Commit:** dùng test transaction chưa commit, cho async listener truy vấn order; so sánh với fixture đã commit thật.
-12. **Đồng hồ cố định:** tạo order có `expiresAt`, inject `Clock.fixed` rồi kiểm tra boundary trước/sau hạn.
-13. **Module dependency:** giả lập eligibility ở module `customers` bằng public port stub trong test module; phân biệt với integration test có customer thật.
-14. **Event assertion:** khi không có `OrderPaid`, ghi ra preconditions, Act exception/result, rồi mới kết luận publish bug hay fixture bug.
-15. **CI:** đưa fixture contract tests chạy trước module/database integration tests và giải thích lợi ích fail sớm.
+1. **Reproduce bad fixture:** pass `draftWithOneLine` into `pay` while expecting `OrderPaid`; identify where the exception arises.
+2. **Fix state:** switch to `confirmedOrder`, verify `CONFIRMED` and total before Act; assert exactly one `OrderPaid`.
+3. **Constructor validation:** construct a line with `quantity = 0` and negative `unitPrice`; verify early failure via `assertThatThrownBy`.
+4. **Fixture contract:** remove `confirm()` inside `confirmedOrder`; note which test catches the bug fastest.
+5. **Targeted negative test:** intentionally seed `DRAFT` and verify the service rejects it and emits zero events.
+6. **Missing row:** call `pay` with a nonexistent `orderId`; distinguish missing data from wrong status.
+7. **Wrong total data:** change `quantity` or `unitPrice` in the fixture; verify event amount matches actual total.
+8. **State leak:** share one hardcoded `orderId` across two tests and run repeatedly; analyze lingering singleton data.
+9. **JPA constraints:** seed order before customer, fix FK/order, and observe `flush()` throwing exceptions.
+10. **Cascade:** save parent order without child rows; prove via readback rather than inspecting in-memory objects.
+11. **Commit:** use an uncommitted test transaction and let an async listener query the order; contrast with a genuinely committed fixture.
+12. **Fixed clock:** add `expiresAt` to orders, inject `Clock.fixed`, and test before/after deadline boundaries.
+13. **Module dependency:** stub `customers` eligibility via a public port in module tests; contrast with integration tests using real customers.
+14. **Event assertion:** when `OrderPaid` is absent, record preconditions and Act's exception/result before blaming publisher vs. fixture.
+15. **CI:** place fixture contract tests ahead of module/database integration tests and explain the fail-fast benefit.
 
-**Tiêu chí hoàn thành:** người học có thể nêu **trạng thái nào dùng được cho Act**, tạo fixture bằng transition hợp lệ, kiểm tra persisted/read-visible state và phân biệt lỗi dữ liệu trước Act với lỗi event/transaction sau Act.
+**Completion criteria:** the learner specifies **which state Act accepts**, builds fixtures through valid transitions, verifies persisted/read-visible state, and separates pre-Act data errors from post-Act event/transaction errors.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Một order có UUID và một line hợp lệ nhưng vẫn ở DRAFT. Nó có phải fixture hợp lệ cho `pay` không?
+**Question 1.** An order has a UUID and a valid line item yet remains in `DRAFT`. Is it a valid fixture for `pay`?
 
-**Trả lời:** Không. Hợp lệ về field không đủ; `pay` yêu cầu trạng thái CONFIRMED. Đây là lỗi fixture so với use case.
+**Answer:** No. Field validity is insufficient; `pay` requires `CONFIRMED` status. This is a fixture failure relative to the use case.
 
-**Câu 2.** `PublishedEvents` không có `OrderPaid` khi service ném “Only CONFIRMED orders can be paid”. Có nên sửa publisher?
+**Question 2.** `PublishedEvents` shows zero `OrderPaid` when the service throws "Only CONFIRMED orders can be paid". Should you fix the publisher?
 
-**Trả lời:** Chưa. Service từ chối do precondition, nên không publish là đúng contract. Phải sửa Arrange hoặc thay kỳ vọng nếu đó là negative test.
+**Answer:** Not yet. The service rejected due to preconditions, so emitting nothing follows the contract. Fix Arrange or adjust expectations if it is a negative test.
 
-**Câu 3.** Vì sao fixture factory `confirmedOrder(…)` nên có unit test riêng?
+**Question 3.** Why should fixture factory `confirmedOrder(…)` have its own unit test?
 
-**Trả lời:** Khi helper bị sửa sai (ví dụ quên confirm), test fixture fail trực tiếp với thông báo rõ, thay vì nhiều module tests cùng fail gián tiếp ở event assertions.
+**Answer:** When the helper is broken (e.g., forgetting `confirm`), the fixture test fails directly with a clear message rather than causing multiple module tests to fail indirectly on event assertions.
 
-**Câu 4.** `repository.save(order)` trả về bình thường. Đã chứng minh dữ liệu hợp lệ và committed chưa?
+**Question 4.** `repository.save(order)` returned normally. Does that prove data is valid and committed?
 
-**Trả lời:** Chưa. Với JPA, constraint có thể phát hiện khi flush/commit; transaction chưa commit có thể chưa visible cho reader khác. Cần readback và kiểm tra ranh giới transaction phù hợp.
+**Answer:** Not yet. With JPA, constraints may surface only at flush/commit; uncommitted transactions may remain invisible to other readers. Verify via readback and proper transaction boundaries.
 
-**Câu 5.** Fixture trong `@DataJpaTest` có `entityManager.flush()`. Listener async ở connection khác có chắc thấy row không?
+**Question 5.** A fixture in `@DataJpaTest` calls `entityManager.flush()`. Will an async listener on another connection definitely see the row?
 
-**Trả lời:** Không. Flush chưa commit và `@DataJpaTest` thường rollback transaction, nên reader khác có thể không thấy dữ liệu.
+**Answer:** No. Flushing does not commit and `@DataJpaTest` typically rolls back transactions, so other readers may not see the data.
 
-**Câu 6.** Một test thuộc `orders` cần customer ACTIVE từ module `customers`. Có nên import `customers.internal.CustomerJpaRepository` không?
+**Question 6.** An `orders` test needs an `ACTIVE` customer from `customers`. Should it import `customers.internal.CustomerJpaRepository`?
 
-**Trả lời:** Không nên. Module contract test dùng public API/test double có chủ đích; integration test seed data thật qua boundary phù hợp. Giữ `ApplicationModules.verify()`.
+**Answer:** No. Module contract tests use public APIs/purposeful test doubles; integration tests seed real data across appropriate boundaries. Maintain `ApplicationModules.verify()`.
 
-**Câu 7.** Vì sao fixture có `Instant.now().plusMillis(100)` dễ khiến CI flaky?
+**Question 7.** Why does a fixture using `Instant.now().plusMillis(100)` easily make CI flaky?
 
-**Trả lời:** Thời hạn có thể hết giữa Arrange và Act do scheduler/CI chậm. Dùng `Clock` có thể điều khiển và chọn thời gian test theo hợp đồng.
+**Answer:** The deadline can expire between Arrange and Act due to slow CI schedulers. Inject a controllable `Clock` and choose test times per contract.
 
-**Câu 8.** Nếu test chỉ pass khi chạy riêng nhưng fail khi chạy cả suite, cần điều tra gì?
+**Question 8.** If a test passes alone yet fails in the full suite, what should you investigate?
 
-**Trả lời:** Test data chia sẻ, ID cố định, singleton repository/context cache, transaction cleanup, async worker chạy muộn và phụ thuộc thứ tự test.
+**Answer:** Shared test data, hardcoded IDs, singleton repositories/context caching, transaction cleanup, late async workers, and test order dependencies.
 
-**Câu 9.** Một `OrderPaid` đã publish nhưng listener billing không tạo invoice vì thiếu template ACTIVE. Đây là lỗi fixture ở đâu?
+**Question 9.** `OrderPaid` was published yet the billing listener failed to create an invoice due to a missing `ACTIVE` template. Where is the fixture bug?
 
-**Trả lời:** Fixture phục vụ **consumer** chưa đủ state. Không kết luận publisher thiếu event; kiểm tra tiền điều kiện của listener trong module billing và transaction tương ứng.
+**Answer:** The **consumer's** fixture lacks required state. Do not assume the publisher dropped events; inspect the billing listener's preconditions and corresponding transaction.
 
-## Kết luận
+## Conclusion
 
-**Lỗi fixture không tạo được trạng thái hợp lệ** là lỗi ở **điều kiện đầu vào của bài test**, không nhất thiết ở code nghiệp vụ đang kiểm tra. Với ví dụ `orders`, một đơn DRAFT có dòng hàng vẫn **không phải** một đơn CONFIRMED đủ điều kiện thanh toán; `OrderPaymentService` từ chối và không publish `OrderPaid` là đúng. Cách xử lý đáng tin cậy là: **đặt tên fixture theo trạng thái**, **đi qua transition hợp lệ**, **assert tiền điều kiện trước Act**, và với JPA **flush/readback/commit đúng ranh giới**. Đừng dùng mock hay mở rộng component scan để che thiếu dữ liệu. Kết hợp fixture contract tests, `@ApplicationModuleTest` + `PublishedEvents`, integration tests và `ApplicationModules.verify()` trong CI để phân biệt lỗi Arrange với hồi quy behavior hoặc kiến trúc.
+**Fixture failing to produce valid state errors** are failures in **the test's input preconditions**, not necessarily in the business logic under test. In our `orders` example, a `DRAFT` order with line items is still **not** a `CONFIRMED` order eligible for payment; `OrderPaymentService` rejecting it and emitting zero `OrderPaid` events is correct behavior. The reliable remedy is: **name fixtures after business state**, **go through valid domain transitions**, **assert preconditions before Act**, and for JPA **flush/readback/commit across proper boundaries**. Never use mocks or widen component scanning to mask missing data. Combine fixture contract tests, `@ApplicationModuleTest` + `PublishedEvents`, integration tests, and `ApplicationModules.verify()` in CI to separate Arrange flaws from behavioral or architectural regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

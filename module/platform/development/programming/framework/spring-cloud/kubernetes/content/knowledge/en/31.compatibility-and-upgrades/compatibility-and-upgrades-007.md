@@ -1,53 +1,53 @@
-# Rà soát thay đổi trên Endpoints và EndpointSlice
+# Reviewing Changes in Endpoints and EndpointSlice
 
-Trong chương **Tương thích và nâng cấp** của module Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`), bài học này hướng dẫn rà soát những thay đổi khi ứng dụng hoặc cluster chuyển từ Endpoints sang EndpointSlice. Mục tiêu là giữ đúng tập instance phục vụ cho DiscoveryClient, Spring Cloud LoadBalancer và các thành phần tìm instance để cập nhật cấu hình.
+In the **Compatibility and Upgrades** chapter of the Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`) module, this lesson guides you through reviewing changes when an application or cluster transitions from Endpoints to EndpointSlice. The goal is to preserve the right set of serving instances for `DiscoveryClient`, Spring Cloud LoadBalancer, and components that look up instances for configuration updates.
 
-Tình huống xuyên suốt: ứng dụng `gateway` khám phá dịch vụ `orders` trong namespace `sck-lab`. Nhóm chuẩn bị nâng cấp và muốn chuyển discovery sang EndpointSlice mà không làm thiếu backend, chọn sai port hoặc gửi request vào instance chưa sẵn sàng.
+Running scenario: the `gateway` application discovers the `orders` service in the `sck-lab` namespace. The team is preparing an upgrade and wants to move discovery to EndpointSlice without missing backends, picking the wrong port, or sending requests to unready instances.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt thay đổi trạng thái hỗ trợ API với thay đổi cấu trúc dữ liệu.
-- Kiểm kê thành phần còn đọc Endpoints, gồm cả script và controller chạy riêng.
-- Kiểm tra cấu hình Spring Cloud Kubernetes, ServiceAccount và quyền đọc EndpointSlice.
-- Xác minh discovery theo nhiều slice, readiness, port và vòng đời endpoint.
-- Lập điều kiện chuyển đổi, quan sát và quay lui có căn cứ.
+- Distinguish changes in API support status from changes in data structure.
+- Inventory components still reading Endpoints, including scripts and standalone controllers.
+- Verify Spring Cloud Kubernetes configuration, ServiceAccount, and EndpointSlice read permissions.
+- Verify discovery across multiple slices, readiness, ports, and endpoint lifecycles.
+- Establish evidence-based transition, observation, and rollback criteria.
 
-Các lệnh minh họa dùng PowerShell. Chúng dành cho môi trường học hoặc môi trường mà bạn có quyền thao tác tương ứng; bài không giả định có sẵn một cluster hoặc image ứng dụng được dựng từ tài liệu này.
+The illustrative commands use PowerShell. They target a learning environment or an environment where you have appropriate permissions; this lesson does not assume a pre-existing cluster or application image built from this document.
 
-## 1. Hiểu mốc thay đổi trước khi lên kế hoạch
+## 1. Understand the Change Milestone Before Planning
 
-`Endpoints` thuộc core API `v1`; `EndpointSlice` thuộc `discovery.k8s.io/v1`. EndpointSlice cung cấp mô hình phân chia dữ liệu endpoint và đã đạt GA từ Kubernetes 1.21. Endpoints được đánh dấu deprecated từ Kubernetes 1.33. Deprecated không đồng nghĩa API bị gỡ ngay trong bản nâng cấp tiếp theo. [Chuyển từ Endpoints sang EndpointSlice — Kubernetes](https://kubernetes.io/blog/2025/04/24/endpoints-deprecation/)
+`Endpoints` belongs to core API `v1`; `EndpointSlice` belongs to `discovery.k8s.io/v1`. EndpointSlice provides a sharded endpoint data model and reached GA in Kubernetes 1.21. Endpoints was marked deprecated starting in Kubernetes 1.33. Deprecated does not mean the API is removed immediately in the very next upgrade. [Moving from Endpoints to EndpointSlice — Kubernetes](https://kubernetes.io/blog/2025/04/24/endpoints-deprecation/)
 
-Cần phân biệt ba việc:
+Three aspects must be distinguished:
 
-| Việc thay đổi | Câu hỏi cần trả lời |
+| What changes | Question to answer |
 | --- | --- |
-| Cluster công bố API | Cluster đích có phục vụ đúng group/version mà client gọi không? |
-| Client chọn nguồn dữ liệu | Phiên bản và cấu hình Spring Cloud Kubernetes đang đọc Endpoints hay EndpointSlice? |
-| Client diễn giải dữ liệu | Việc hợp nhất slice, lọc trạng thái và chọn port có đúng nhu cầu không? |
+| Cluster serves the API | Does the target cluster serve the exact group/version the client calls? |
+| Client chooses the data source | Are the Spring Cloud Kubernetes version and config reading Endpoints or EndpointSlice? |
+| Client interprets the data | Do slice merging, status filtering, and port selection match requirements? |
 
-Một bẫy khác là EndpointSlice vẫn tồn tại nhưng client gọi phiên bản API cũ. Kubernetes ngừng phục vụ `discovery.k8s.io/v1beta1` từ 1.25; hướng chuyển là `discovery.k8s.io/v1`. Vì vậy, chỉ thấy chữ “EndpointSlice” trong dependency hoặc manifest chưa đủ chứng minh tương thích. [Deprecated API Migration Guide — Kubernetes](https://kubernetes.io/docs/reference/using-api/deprecation-guide/#endpointslice-v125)
+Another trap is that EndpointSlice exists, yet the client calls an old API version. Kubernetes stopped serving `discovery.k8s.io/v1beta1` in 1.25; the migration target is `discovery.k8s.io/v1`. Therefore, merely seeing the word "EndpointSlice" in dependencies or manifests does not prove compatibility. [Deprecated API Migration Guide — Kubernetes](https://kubernetes.io/docs/reference/using-api/deprecation-guide/#endpointslice-v125)
 
-Không tự ghi một mốc “Endpoints chắc chắn bị xóa ở phiên bản X” nếu chưa có công bố tương ứng. Hãy kiểm tra release notes của cluster đích và hành vi client thực tế.
+Do not write down an assumed milestone like "Endpoints will definitely be removed in version X" without an official announcement. Check the target cluster's release notes and actual client behavior.
 
-## 2. Khác biệt quan trọng nằm ở mô hình dữ liệu
+## 2. Key Differences Lie in the Data Model
 
-| Khía cạnh | Endpoints | EndpointSlice |
+| Aspect | Endpoints | EndpointSlice |
 | --- | --- | --- |
 | API | Core `v1` | `discovery.k8s.io/v1` |
-| Quan hệ với Service thông thường | Một object cùng tên Service | Có thể có nhiều object cùng liên kết với Service |
-| Cách tìm | Theo namespace và tên Service | Theo namespace và label `kubernetes.io/service-name` |
-| Địa chỉ và port | Nằm trong các `subsets` | Mỗi slice có `addressType`, danh sách `ports` và `endpoints` |
-| Trạng thái | `addresses`, `notReadyAddresses` | `conditions.ready`, `serving`, `terminating` |
-| Việc cần làm ở consumer | Đọc các subset thích hợp | Hợp nhất mọi slice phù hợp và loại trùng endpoint |
+| Relationship to a typical Service | One object with the same name as the Service | Multiple objects can be associated with one Service |
+| Lookup method | By namespace and Service name | By namespace and label `kubernetes.io/service-name` |
+| Addresses and ports | Inside `subsets` | Each slice has `addressType`, a `ports` list, and `endpoints` |
+| Status | `addresses`, `notReadyAddresses` | `conditions.ready`, `serving`, `terminating` |
+| Consumer responsibility | Read the relevant subsets | Merge all matching slices and deduplicate endpoints |
 
-Endpoints truyền thống có thể bị cắt dữ liệu khi Service có quá nhiều backend. Với hơn 1.000 endpoint, object có thể chỉ giữ tối đa 1.000 và được gắn annotation `endpoints.kubernetes.io/over-capacity: truncated`. Một client chỉ đọc object đó sẽ không nhìn thấy toàn bộ backend. [Over-capacity Endpoints — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/#over-capacity-endpoints)
+Traditional Endpoints can be truncated when a Service has too many backends. Beyond 1,000 endpoints, the object may hold at most 1,000 and carry the annotation `endpoints.kubernetes.io/over-capacity: truncated`. A client reading only that object will miss backends. [Over-capacity Endpoints — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/#over-capacity-endpoints)
 
-EndpointSlice chia dữ liệu thành nhiều object. Controller mặc định nhắm tới tối đa 100 endpoint mỗi slice; không nên lấy số slice nhân 100 để suy số Pod. Slice có thể chưa đầy hoặc bị tách theo họ địa chỉ và tập port. [EndpointSlices — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
+EndpointSlice splits data across multiple objects. By default, the controller targets up to 100 endpoints per slice; do not multiply the slice count by 100 to guess Pod count. Slices can be partially filled or split by address family and port set. [EndpointSlices — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
 
-### Ví dụ đọc dữ liệu
+### Data-Reading Example
 
-Giả sử Service có cổng 80 và chuyển tiếp tới port có tên `http` trên Pod:
+Suppose the Service has port 80 and forwards to a Pod port named `http`:
 
 ```yaml
 apiVersion: v1
@@ -64,7 +64,7 @@ spec:
       targetPort: http
 ```
 
-Các Pod phía sau Service khai báo port `http` là 8080. Dữ liệu Endpoints rút gọn có thể như sau:
+Backend Pods behind the Service declare port `http` as 8080. Abbreviated Endpoints data may look like:
 
 ```yaml
 apiVersion: v1
@@ -83,7 +83,7 @@ subsets:
         protocol: TCP
 ```
 
-Dưới đây là hai slice minh họa, đã lược bớt endpoint và metadata:
+Below are two illustrative slices, with extra endpoints and metadata omitted:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -127,53 +127,53 @@ endpoints:
       terminating: false
 ```
 
-Đây là ví dụ quan sát cấu trúc, không phải manifest để áp dụng đè lên slice do controller quản lý. Tên hậu tố do controller tạo có thể thay đổi; không lập trình theo tên cố định `orders-abc12`.
+This is a structural observation example, not a manifest to apply over controller-managed slices. Controller-generated suffixes can change; do not hardcode logic against a fixed name like `orders-abc12`.
 
-Với chính sách chỉ chọn endpoint sẵn sàng, danh sách discovery mong đợi trong ví dụ là `10.244.1.10:8080`. Khi gọi thẳng Pod IP, port cần dùng là target port đã được ghi trong slice; không tự lấy Service port 80 ghép với Pod IP.
+With a policy that selects only ready endpoints, the expected discovery list in this example is `10.244.1.10:8080`. When calling a Pod IP directly, the port to use is the target port recorded in the slice; do not pair Service port 80 with a Pod IP.
 
-## 3. Kiểm kê mọi consumer trước khi bật cờ
+## 3. Inventory Every Consumer Before Flipping the Flag
 
-Nâng cấp một ứng dụng không tự nâng cấp những thành phần khác cùng đọc endpoint.
+Upgrading one application does not automatically upgrade other components reading endpoints.
 
-| Thành phần | Nội dung cần rà soát |
+| Component | What to review |
 | --- | --- |
-| Ứng dụng dùng DiscoveryClient trực tiếp | Phiên bản, họ client, namespace, cờ chọn API và RBAC |
-| Spring Cloud LoadBalancer | Có lấy danh sách Pod từ DiscoveryClient hay gọi qua Service? |
-| DiscoveryServer | Đây có phải nơi thực sự gọi Kubernetes API thay cho HTTP client không? |
-| Configuration Watcher | Cơ chế refresh có dùng discovery để tìm instance không? |
-| Script vận hành | Có đọc `.subsets.addresses` hoặc giả định tên endpoint bằng tên Service không? |
-| Thư viện/controller tự viết | Có hard-code URL core API, model Endpoints hoặc watch object cũ không? |
-| Dashboard và cảnh báo | Số liệu có dựa trên một object Endpoints hoặc số slice thô không? |
+| App using `DiscoveryClient` directly | Version, client family, namespace, API flag, and RBAC |
+| Spring Cloud LoadBalancer | Does it pull Pod lists from `DiscoveryClient` or route via Service? |
+| DiscoveryServer | Is this what actually calls the Kubernetes API on behalf of HTTP clients? |
+| Configuration Watcher | Does its refresh mechanism use discovery to locate instances? |
+| Operational scripts | Do they read `.subsets.addresses` or assume endpoint name equals Service name? |
+| Custom libraries/controllers | Do they hardcode core API URLs, Endpoints models, or old object watches? |
+| Dashboards and alerts | Are metrics based on a single Endpoints object or raw slice counts? |
 
-Vẽ đường gọi thực tế trước khi phân quyền:
+Map out the actual call path before setting permissions:
 
 ```mermaid
 flowchart LR
-    A["gateway"] --> B["DiscoveryClient trong gateway"]
-    B --> C["Kubernetes API: Service và EndpointSlice"]
+    A["gateway"] --> B["DiscoveryClient inside gateway"]
+    B --> C["Kubernetes API: Service and EndpointSlice"]
     A --> D["HTTP DiscoveryClient"]
     D --> E["DiscoveryServer"]
     E --> C
-    F["Configuration Watcher dùng discovery"] --> C
+    F["Configuration Watcher using discovery"] --> C
 ```
 
-Sơ đồ biểu diễn những cách triển khai có thể gặp; không bắt buộc một ứng dụng dùng đồng thời cả hai đường discovery. ServiceAccount cần quyền mới nằm ở tiến trình thực sự gọi API.
+The diagram shows deployment patterns you may encounter; an application does not have to use both discovery paths at once. The ServiceAccount needing the new permissions belongs to the process actually calling the API.
 
-Đối với HTTP DiscoveryClient, việc cấu hình namespace và các tùy chọn phía server phải được kiểm tra trên DiscoveryServer. Chỉ đổi cấu hình trong `gateway` không chứng minh image server đã chuyển sang EndpointSlice. [DiscoveryClient for Kubernetes — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
+For HTTP DiscoveryClient, namespace settings and server-side options must be verified on DiscoveryServer. Changing configuration only in `gateway` does not prove the server image switched to EndpointSlice. [DiscoveryClient for Kubernetes — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
 
-## 4. Xác nhận hỗ trợ trong Spring Cloud Kubernetes
+## 4. Confirm Support in Spring Cloud Kubernetes
 
-Ở các dòng được đối chiếu trong bài, thuộc tính chọn EndpointSlice là:
+In the lines cross-checked in this lesson, the property that enables EndpointSlice is:
 
 ```properties
 spring.cloud.kubernetes.discovery.use-endpoint-slices=true
 ```
 
-Reference của Spring Cloud Kubernetes 5.0 mô tả mặc định là `false`, đồng thời yêu cầu cluster hỗ trợ API và cấp quyền phù hợp. Không giả định nâng Kubernetes hoặc nâng dependency tự làm thuộc tính này chuyển sang `true`. [Cấu hình EndpointSlice trong DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
+The Spring Cloud Kubernetes 5.0 reference documents the default as `false`, while requiring cluster API support and appropriate permissions. Do not assume upgrading Kubernetes or upgrading dependencies automatically flips this property to `true`. [Configuring EndpointSlice in DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
 
-Thuộc tính cũng có trong mã nguồn `KubernetesDiscoveryProperties` tại tag 3.3.0 và 5.0.0. Đây là các mốc kiểm chứng cụ thể, không phải tuyên bố rằng mọi phiên bản cũ đều hỗ trợ giống nhau. [Nguồn 3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/KubernetesDiscoveryProperties.java), [nguồn 5.0.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v5.0.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/KubernetesDiscoveryProperties.java)
+The property also exists in `KubernetesDiscoveryProperties` source at tags 3.3.0 and 5.0.0. These are concrete verification milestones, not a claim that all older versions support it identically. [3.3.0 Source](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/KubernetesDiscoveryProperties.java), [5.0.0 Source](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v5.0.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/KubernetesDiscoveryProperties.java)
 
-Ví dụ cấu hình discovery giới hạn trong namespace lab:
+Example discovery configuration scoped to the lab namespace:
 
 ```yaml
 spring:
@@ -188,21 +188,21 @@ spring:
         primary-port-name: http
 ```
 
-Trước khi áp dụng, kiểm tra:
+Before applying, check:
 
-- Bộ Spring Boot, Cloud train và Kubernetes starter đã tương thích.
-- Chỉ dùng họ starter/client phù hợp với thiết kế hiện tại.
-- Thuộc tính có hiệu lực trên tiến trình đọc API, không bị profile hay biến môi trường ghi đè.
-- Kubernetes client của bản đang chạy dùng `discovery.k8s.io/v1`.
-- Mọi namespace được cấu hình đều có quyền đọc tương ứng.
+- Spring Boot, Cloud train, and Kubernetes starter are compatible.
+- Only the starter/client family matching the current design is used.
+- The property is effective on the process calling the API, not overridden by profiles or environment variables.
+- The running version's Kubernetes client uses `discovery.k8s.io/v1`.
+- Every configured namespace has corresponding read permissions.
 
-Thay đổi nguồn discovery có thể cần tạo lại client, informer hoặc cache. Hãy triển khai bằng một lần startup/rollout có kiểm soát; không mặc định gọi `/actuator/refresh` sẽ chuyển được toàn bộ cơ chế đang chạy.
+Changing the discovery source may require recreating clients, informers, or caches. Roll out via a controlled startup/rollout; do not assume calling `/actuator/refresh` will switch the entire running mechanism.
 
-## 5. Cấp quyền đúng API group
+## 5. Grant Permissions on the Right API Group
 
-Quyền đọc core `endpoints` không tự cho phép đọc `endpointslices` trong `discovery.k8s.io`. RBAC phân biệt API group và resource. RoleBinding áp dụng quyền trong namespace của nó. [Using RBAC Authorization — Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+Permission to read core `endpoints` does not automatically grant permission to read `endpointslices` in `discovery.k8s.io`. RBAC distinguishes API groups and resources. A RoleBinding applies permissions within its namespace. [Using RBAC Authorization — Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 
-Ví dụ dưới đây **bổ sung** quyền EndpointSlice cho ServiceAccount `gateway` đã tồn tại:
+The example below **adds** EndpointSlice permissions for the existing `gateway` ServiceAccount:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -235,21 +235,21 @@ roleRef:
   name: endpoint-slice-reader
 ```
 
-Đây không phải toàn bộ quyền discovery: ứng dụng vẫn có thể cần đọc Service và các tài nguyên khác theo tính năng đã bật. Giữ lại những rule cần thiết, không thay toàn bộ Role cũ bằng duy nhất rule mới.
+This is not the entirety of discovery permissions: the application may still need to read Services and other resources depending on enabled features. Keep necessary rules intact rather than replacing an entire existing Role with only this new rule.
 
-Các điểm thường sai:
+Common mistakes:
 
-- Viết `apiGroups: [""]` cho EndpointSlice.
-- Cấp `get` nhưng client dùng `list/watch` để xây và cập nhật cache.
-- Gắn RoleBinding cho ServiceAccount của backend `orders` trong khi `gateway` mới là consumer.
-- Bật khám phá nhiều namespace nhưng chỉ phân quyền một namespace.
-- Dùng tên Service như `resourceNames: ["orders"]` rồi cho rằng đã cấp quyền đọc mọi slice của Service đó.
+- Writing `apiGroups: [""]` for EndpointSlice.
+- Granting `get` when the client uses `list/watch` to build and update its cache.
+- Binding the Role to backend `orders`'s ServiceAccount when `gateway` is the consumer.
+- Enabling multi-namespace discovery while granting permissions in only one namespace.
+- Putting the Service name in `resourceNames: ["orders"]` and assuming it grants read access to all slices of that Service.
 
-Tên slice không cố định và list/watch có yêu cầu riêng khi giới hạn theo tên. Label lọc Service cũng không tự biến thành giới hạn quyền của Role. Điều chỉnh quyền theo cơ chế truy vấn thực tế thay vì cấp `cluster-admin`.
+Slice names are not fixed, and `list/watch` have specific constraints when restricted by name. A Service label filter also does not turn into an RBAC Role restriction. Adjust permissions to match the actual query mechanism rather than granting `cluster-admin`.
 
-## 6. Quan sát cluster bằng danh tính đúng
+## 6. Inspect the Cluster Using the Right Identity
 
-### 6.1. Xem API và dữ liệu hiện có
+### 6.1. Inspect Available APIs and Data
 
 ```powershell
 kubectl config current-context
@@ -264,16 +264,16 @@ kubectl -n $ns get endpoints $serviceName -o yaml
 kubectl -n $ns get endpointslices.discovery.k8s.io -l "kubernetes.io/service-name=$serviceName" -o yaml
 ```
 
-Việc đọc Endpoints trong giai đoạn kiểm kê có thể phát sinh cảnh báo deprecation trên cluster mới. Dùng nó để xác định consumer cũ, không coi việc tắt cảnh báo là đã hoàn tất chuyển đổi.
+Reading Endpoints during inventorying may emit deprecation warnings on newer clusters. Use those warnings to spot legacy consumers; do not treat silencing warnings as completing the migration.
 
-Hãy kiểm tra label Service, namespace, `addressType`, từng tập port và điều kiện endpoint. EndpointSlice của Service nằm trong cùng namespace; chỉ trùng tên Service ở namespace khác không tạo ra cùng một tập backend.
+Check the Service label, namespace, `addressType`, each port set, and endpoint conditions. A Service's EndpointSlices live in the same namespace; merely sharing a Service name in another namespace does not merge backend sets.
 
-### 6.2. Kiểm tra ServiceAccount của consumer
+### 6.2. Check the Consumer's ServiceAccount
 
 ```powershell
 kubectl -n $ns get pods -l app=gateway
 
-# Thay bằng tên Pod consumer thực tế.
+# Replace with the actual consumer Pod name.
 $consumerPodName = 'gateway-6b7c8d9f5c-abcde'
 $consumerPod = kubectl -n $ns get pod $consumerPodName -o json | ConvertFrom-Json
 $saName = $consumerPod.spec.serviceAccountName
@@ -284,53 +284,53 @@ kubectl auth can-i watch endpointslices.discovery.k8s.io -n $ns --as=$saIdentity
 kubectl auth can-i list services -n $ns --as=$saIdentity
 ```
 
-`--as` yêu cầu người chạy có quyền impersonation. Nếu bị từ chối impersonate, chưa thể suy ra quyền của ServiceAccount. Kết quả `kubectl get` bằng tài khoản quản trị cũng không thay thế phép kiểm tra của consumer.
+`--as` requires the operator to have impersonation permissions. If impersonation is denied, you cannot infer the ServiceAccount's permissions yet. `kubectl get` succeeding with an admin account also does not replace checking the consumer's identity.
 
-Sau đó kiểm tra log ứng dụng, lỗi khởi tạo cache và API request/audit nếu môi trường có cung cấp. Bằng chứng cần cho thấy tiến trình gọi đường dẫn `/apis/discovery.k8s.io/v1/...`, không chỉ thấy thuộc tính đã được ghi trong ConfigMap.
+Afterward, inspect application logs, cache initialization errors, and API requests/audits if available in your environment. Evidence needs to show the process calling `/apis/discovery.k8s.io/v1/...`, not just that the property was written into a ConfigMap.
 
-## 7. Rà soát cách diễn giải dữ liệu
+## 7. Review How Data Is Interpreted
 
-### 7.1. Hợp nhất mọi slice và loại trùng
+### 7.1. Merge All Slices and Deduplicate
 
-Một Service có thể có nhiều slice, và một endpoint có thể tạm xuất hiện trong nhiều slice do cập nhật đến watch/cache ở các thời điểm khác nhau. Consumer cần tạo tập network endpoint đầy đủ, không lấy phần tử đầu tiên của danh sách slice. [Duplicate Endpoints — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#duplicate-endpoints)
+One Service can have multiple slices, and an endpoint can temporarily appear in multiple slices because updates arrive at watches/caches at different times. The consumer must assemble the complete network endpoint set rather than taking only the first element of the slice list. [Duplicate Endpoints — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#duplicate-endpoints)
 
-Khi có mã tự viết, rà soát các giả định:
+If custom code exists, audit its assumptions:
 
-- Có dùng tên Service để `get` một EndpointSlice duy nhất không?
-- Có đọc hết mọi slice cùng label Service trong namespace đích không?
-- Có xử lý thêm, sửa, xóa slice và việc cache phải đồng bộ lại không?
-- Có phân biệt địa chỉ, port và protocol khi loại trùng không?
-- Có giữ lại dữ liệu của slice đã bị xóa không?
+- Does it use the Service name to `get` a single EndpointSlice?
+- Does it read every slice matching the Service label in the target namespace?
+- Does it handle slice adds, updates, deletes, and cache resynchronization?
+- Does it distinguish address, port, and protocol when deduplicating?
+- Does it retain stale data from deleted slices?
 
-Đừng loại trùng chỉ bằng tên Pod: một đích có thể có nhiều port, nhiều họ địa chỉ hoặc không có `targetRef` tới Pod. Cũng đừng dùng tên slice làm định danh instance bền vững.
+Do not deduplicate solely by Pod name: one target may have multiple ports, multiple address families, or no `targetRef` to a Pod. Nor should you use the slice name as a durable instance identifier.
 
-### 7.2. Readiness và quá trình kết thúc
+### 7.2. Readiness and Termination Flow
 
-| Condition | Ý nghĩa cần xem xét |
+| Condition | Meaning to evaluate |
 | --- | --- |
-| `ready` | Endpoint có phù hợp cho luồng traffic thông thường theo hợp đồng API không? |
-| `serving` | Endpoint còn có thể phục vụ; hữu ích khi xem xét draining |
-| `terminating` | Endpoint đang trong quá trình kết thúc |
+| `ready` | Is the endpoint suitable for normal traffic under the API contract? |
+| `serving` | Can the endpoint still serve; useful when considering draining |
+| `terminating` | The endpoint is currently terminating |
 
-Condition là dữ liệu có thể thiếu; không ép một giá trị không xuất hiện thành `false` một cách tùy tiện. Đọc ngữ nghĩa nullable và kiểm tra cách phiên bản client xử lý nó. [EndpointSlice API Reference](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/)
+Condition fields can be omitted; do not arbitrarily coerce an absent value to `false`. Read the nullable semantics and verify how your client version handles them. [EndpointSlice API Reference](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/)
 
-Trong trường hợp thông thường, `ready` tương ứng với đang phục vụ và chưa terminating. Service có `publishNotReadyAddresses: true` là ngoại lệ quan trọng: không được suy sức khỏe ứng dụng chỉ từ `ready=true`. [EndpointSlice Conditions — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions)
+In the normal case, `ready` aligns with serving and not terminating. A Service with `publishNotReadyAddresses: true` is an important exception: do not infer application health solely from `ready=true`. [EndpointSlice Conditions — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions)
 
-Readiness thay đổi không có nghĩa JVM đã dừng. Ngược lại, endpoint terminating có thể vẫn phục vụ request đang xử lý. Việc chuyển API discovery không tự tạo ra cơ chế graceful shutdown hay connection draining; phải xác minh hành vi của client và ứng dụng. [Pod and Endpoint Termination Flow — Kubernetes](https://kubernetes.io/docs/tutorials/services/pods-and-endpoint-termination-flow/)
+Readiness changing does not mean the JVM has stopped. Conversely, a terminating endpoint may still serve in-flight requests. Switching the discovery API does not create graceful shutdown or connection draining by itself; client and application behavior must be verified. [Pod and Endpoint Termination Flow — Kubernetes](https://kubernetes.io/docs/tutorials/services/pods-and-endpoint-termination-flow/)
 
-### 7.3. Chọn đúng port, họ địa chỉ và topology
+### 7.3. Select the Right Port, Address Family, and Topology
 
-Rà soát các Service có nhiều cổng, chẳng hạn `http`, `https` và management. Đừng lấy cổng đầu tiên rồi coi đó là cổng nghiệp vụ. Với client có cấu hình primary port, kiểm tra tên đó tồn tại và khớp mục đích gọi.
+Review Services with multiple ports, such as `http`, `https`, and management. Do not grab the first port and assume it is the business port. When a client configures a primary port, verify that name exists and matches the intended call target.
 
-Mỗi slice có `addressType`; Service dual-stack có thể có dữ liệu IPv4 và IPv6. Hai địa chỉ không nhất thiết đại diện cho hai Pod khác nhau. Client còn cần khả năng kết nối trên họ địa chỉ được chọn.
+Each slice has an `addressType`; dual-stack Services can have IPv4 and IPv6 records. Two addresses do not necessarily represent two separate Pods. The client also needs connectivity over the selected address family.
 
-Topology, zone hoặc hints có thể xuất hiện trong dữ liệu. Việc một thư viện đọc EndpointSlice không tự chứng minh nó thực thi toàn bộ chính sách phân phối traffic của Kubernetes. Khi client gọi trực tiếp Pod IP, hãy kiểm tra thuật toán chọn instance thực tế.
+Topology, zones, or hints may appear in the payload. A library reading EndpointSlices does not prove it enforces all Kubernetes traffic-distribution policies. When a client calls Pod IPs directly, inspect the actual instance selection algorithm.
 
-## 8. Xác minh danh sách mà DiscoveryClient thực sự trả về
+## 8. Verify the List DiscoveryClient Actually Returns
 
-Danh sách từ `kubectl` là dữ liệu đầu vào; cần quan sát thêm kết quả sau lọc, chọn port và cache của ứng dụng.
+Output from `kubectl` is raw input data; you also need to observe the result after application filtering, port selection, and caching.
 
-Trong ứng dụng lab có Spring Web và DiscoveryClient, có thể bổ sung một controller chẩn đoán:
+In a lab application with Spring Web and `DiscoveryClient`, you can add a diagnostic controller:
 
 ```java
 package vn.example.platform;
@@ -369,47 +369,47 @@ public class DiscoveryInspectionController {
 }
 ```
 
-Endpoint chẩn đoán này dành cho lab hoặc mạng vận hành được bảo vệ, vì nó cho thấy địa chỉ nội bộ. Ví dụ dùng API Java 17 trở lên; đặt class trong package được Spring quét.
+This diagnostic endpoint is meant for a lab or protected operations network because it exposes internal addresses. The example uses Java 17+ APIs; place the class in a Spring-scanned package.
 
-Ở terminal thứ nhất:
+In the first terminal:
 
 ```powershell
 kubectl -n $ns port-forward pod/$consumerPodName 18080:8080
 ```
 
-Ở terminal thứ hai:
+In the second terminal:
 
 ```powershell
 curl.exe --max-time 5 http://127.0.0.1:18080/internal/discovery/orders
 ```
 
-Với dữ liệu mẫu ở phần 2 và chính sách chỉ lấy endpoint sẵn sàng, kết quả mong đợi có host `10.244.1.10`, port `8080`, không có `10.244.2.20`. Đối chiếu theo tập địa chỉ/port đã chuẩn hóa, không so thứ tự JSON.
+With the sample data in section 2 and a ready-only endpoint policy, the expected result contains host `10.244.1.10`, port `8080`, and omits `10.244.2.20`. Compare normalized address/port sets rather than JSON ordering.
 
-Quan sát nhiều lần trong thời gian dài hơn độ trễ controller, watch và cache phía client. Hai snapshot chụp vào các thời điểm khác nhau khi rollout đang diễn ra có thể khác nhau mà không phải lỗi.
+Observe multiple times over a span longer than controller, watch, and client cache latencies. Two snapshots taken at different timestamps during an active rollout can differ without indicating a bug.
 
-## 9. Kiểm tra LoadBalancer và Configuration Watcher
+## 9. Verify LoadBalancer and Configuration Watcher
 
 ### LoadBalancer
 
-Spring Cloud Kubernetes LoadBalancer có đường chọn Pod qua DiscoveryClient và đường dùng Service. Khi dùng chế độ `POD`, thay đổi nguồn discovery có thể đổi trực tiếp tập địa chỉ đích. Khi dùng `SERVICE`, điểm lựa chọn và đường đi traffic khác; kiểm thử cần bám đúng chế độ. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
+Spring Cloud Kubernetes LoadBalancer has a Pod-selection path via `DiscoveryClient` and a Service path. In `POD` mode, changing the discovery source can directly alter the target address set. In `SERVICE` mode, selection points and traffic paths differ; testing must follow the active mode. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
 
-Kiểm tra request nghiệp vụ qua đúng client có load balancing. Việc gọi Service DNS thành công chưa chứng minh đường gọi trực tiếp Pod IP từ DiscoveryClient cũng đúng. Ngược lại, không cần đưa discovery vào ứng dụng chỉ để chuyển backend API mà hạ tầng Service đang tự quản lý.
+Test business requests through the exact load-balanced client. Succeeding via Service DNS does not prove direct Pod IP calls via `DiscoveryClient` are also right. Conversely, there is no need to add discovery to an application just to shift backend APIs that Service infrastructure already manages.
 
 ### Configuration Watcher
 
-Với cách refresh HTTP có dùng DiscoveryClient, watcher cần tìm đúng các instance của ứng dụng rồi gửi thông báo. Rà soát phiên bản image, thuộc tính discovery và ServiceAccount của chính watcher hoặc server mà nó phụ thuộc. [Configuration Watcher — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/spring-cloud-kubernetes-configuration-watcher.html)
+With HTTP refresh using `DiscoveryClient`, the watcher must locate the right application instances and then send notifications. Review the image version, discovery properties, and ServiceAccount of the watcher itself or the server it relies on. [Configuration Watcher — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/spring-cloud-kubernetes-configuration-watcher.html)
 
-Phép thử phù hợp là thay đổi một cấu hình không nhạy cảm, chẳng hạn `demo.message`, rồi xác minh các instance đủ điều kiện đều nhận giá trị mới. Không chỉ thấy ConfigMap đã đổi là coi việc tìm và refresh instance thành công.
+An appropriate test is modifying a non-sensitive setting, such as `demo.message`, and verifying all eligible instances receive the new value. Seeing the ConfigMap update alone does not prove instance lookup and refresh succeeded.
 
-Việc đọc ConfigMap/Secret thuộc đường cấu hình riêng; chuyển EndpointSlice không tự cấp quyền đọc chúng và cũng không thay đổi cơ chế cập nhật file mount.
+Reading ConfigMaps/Secrets belongs to a separate configuration path; switching to EndpointSlice does not grant permissions to read them and does not alter mounted-file update behavior.
 
-## 10. Service không có selector cần rà soát riêng
+## 10. Selectorless Services Need a Separate Review
 
-Với Service có selector, controller thường tự tạo và cập nhật endpoint từ Pod. Với Service không có selector, có thể chính script hoặc controller của tổ chức là bên xuất bản endpoint.
+For Services with selectors, controllers typically create and update endpoints from Pods automatically. For selectorless Services, an organization's own script or controller may be the endpoint publisher.
 
-EndpointSlice mirroring từ Endpoints cũ cũng được đánh dấu deprecated từ Kubernetes 1.33. Vì vậy, chỉ chuyển consumer sang EndpointSlice nhưng vẫn phụ thuộc publisher tạo Endpoints rồi trông chờ mirroring chưa hoàn tất quá trình chuyển đổi. [EndpointSlice Mirroring — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#endpointslice-mirroring)
+EndpointSlice mirroring from legacy Endpoints was also marked deprecated starting in Kubernetes 1.33. Therefore, switching only the consumer to EndpointSlice while still relying on a publisher that writes Endpoints and expecting mirroring leaves the transition incomplete. [EndpointSlice Mirroring — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#endpointslice-mirroring)
 
-Ví dụ một Service bên ngoài hệ Pod và slice được quản lý trực tiếp:
+Example of an external Service and directly managed slice:
 
 ```yaml
 apiVersion: v1
@@ -443,79 +443,79 @@ endpoints:
       ready: true
 ```
 
-`192.0.2.10` là địa chỉ minh họa, cần thay bằng backend hợp lệ và có thể định tuyến. Việc đặt `ready: true` thủ công là một tuyên bố của publisher; Kubernetes không tự thực hiện readiness probe cho backend bên ngoài này.
+`192.0.2.10` is an illustrative address and must be replaced with a valid, routable backend. Manually setting `ready: true` is an assertion by the publisher; Kubernetes does not run readiness probes against this external backend.
 
-Cần xác định rõ ai cập nhật địa chỉ, condition và vòng đời slice. Kiểm tra label liên kết Service, port, địa chỉ và quyền ghi của publisher. Tránh để publisher cũ, mirroring và publisher mới tạo những tập dữ liệu không nhất quán cho cùng Service.
+Clarify who updates addresses, conditions, and slice lifecycles. Check Service-linking labels, ports, addresses, and publisher write permissions. Avoid letting an old publisher, mirroring, and a new publisher write inconsistent datasets for the same Service.
 
-## 11. Kịch bản kiểm thử khi nâng cấp
+## 11. Test Scenarios During Upgrades
 
-Không cần thử mọi tính năng Kubernetes; ưu tiên những giả định mà hệ thống đang có.
+You do not need to test every Kubernetes feature; prioritize the assumptions your system relies on.
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Service nhỏ, một slice | Discovery trả đúng host và target port |
-| Service có nhiều slice | Không thiếu backend do chỉ đọc slice đầu |
-| Một Pod không Ready | Client áp dụng đúng chính sách chọn instance |
-| Scale tăng rồi giảm | Địa chỉ mới xuất hiện, địa chỉ cũ được loại khỏi cache |
-| Rolling update | Tập instance thay đổi trong giới hạn chấp nhận; không giữ đích đã kết thúc quá lâu |
-| Service nhiều port | Không chọn management port hoặc nhầm Service port với Pod port |
-| Dual-stack nếu sử dụng | Đúng họ địa chỉ và khả năng kết nối; không đếm địa chỉ thành số Pod |
-| Selectorless Service nếu sử dụng | Publisher mới và consumer thống nhất dữ liệu |
-| Watcher refresh nếu sử dụng | Các instance cần thiết đều được tìm thấy và cập nhật |
-| Client mất rồi khôi phục watch | Cache trở về đúng trạng thái; lỗi quyền không bị che khuất |
+| Small Service, one slice | Discovery returns the right host and target port |
+| Service with multiple slices | No backends missed by reading only the first slice |
+| One unready Pod | Client applies the configured instance selection policy |
+| Scale up then down | New addresses appear; old addresses leave the cache |
+| Rolling update | Instance set shifts within acceptable bounds; terminated targets are not kept too long |
+| Multi-port Service | Does not pick the management port or confuse Service port with Pod port |
+| Dual-stack if used | Right address family and connectivity; do not count addresses as Pod count |
+| Selectorless Service if used | New publisher and consumers agree on the data |
+| Watcher refresh if used | All required instances are discovered and updated |
+| Client loses and recovers watch | Cache returns to accurate state; permission errors are not masked |
 
-Trong lab đã có workload hoạt động, có thể quan sát thay đổi theo thời gian:
+In a lab with active workloads, you can watch changes over time:
 
 ```powershell
 kubectl -n $ns get endpointslices.discovery.k8s.io -l "kubernetes.io/service-name=$serviceName" -w
 ```
 
-Ở terminal khác, thực hiện scale hoặc rollout đã lên kế hoạch, đồng thời gọi endpoint chẩn đoán và request nghiệp vụ. Không mở rộng workload lên hàng nghìn Pod chỉ để tạo nhiều slice; dùng môi trường kiểm thử phù hợp với tài nguyên hiện có.
+In another terminal, execute planned scaling or rollouts while calling the diagnostic endpoint and business requests. Do not scale workloads to thousands of Pods just to force multiple slices; use a test environment matched to available resources.
 
-Điều cần so là tập backend đủ điều kiện và hành vi phục vụ, không phải số slice, thứ tự instance hay tỷ lệ request bằng nhau tuyệt đối. Kết nối được tái sử dụng và cache LoadBalancer có thể làm phân bố request khác mong đợi đơn giản.
+What should be compared is the set of eligible backends and serving behavior, not slice counts, instance ordering, or strictly equal request ratios. Connection reuse and LoadBalancer caches can skew simple request distribution expectations.
 
-## 12. Chuyển đổi theo từng giai đoạn và chuẩn bị quay lui
+## 12. Phased Transition and Rollback Preparation
 
-### Giai đoạn 1: ghi nhận trạng thái ban đầu
+### Phase 1: Record Baseline State
 
-Lưu trong hồ sơ triển khai các thông tin:
+Save in the deployment record:
 
-- Phiên bản ứng dụng, Spring Cloud Kubernetes, client và cluster.
-- Consumer/publisher liên quan, kể cả image DiscoveryServer và watcher.
-- Namespace, ServiceAccount, quyền cũ và cấu hình discovery có hiệu lực.
-- Tập backend bình thường, độ trễ cập nhật và mức lỗi hiện tại.
+- Versions of the application, Spring Cloud Kubernetes, client, and cluster.
+- Related consumers/publishers, including DiscoveryServer and watcher images.
+- Namespace, ServiceAccount, legacy permissions, and effective discovery settings.
+- Normal backend pool, update latency, and current error rates.
 
-### Giai đoạn 2: bổ sung điều kiện để đọc EndpointSlice
+### Phase 2: Add Prerequisites for Reading EndpointSlice
 
-Cấp quyền mới trước khi triển khai consumer mới. Giữ quyền Endpoints cho những consumer cũ còn hoạt động. Kiểm tra API group/version và dữ liệu slice trước khi bật cờ ở một nhóm canary.
+Grant the new permissions before deploying new consumers. Retain Endpoints permissions for legacy consumers still running. Verify API group/version and slice data before flipping the flag on a canary group.
 
-### Giai đoạn 3: kiểm chứng canary
+### Phase 3: Verify Canary
 
-Xác nhận nguồn API thực sự được dùng, cache khởi tạo được, danh sách instance đúng và request nghiệp vụ ổn định. Thử thay đổi readiness, scale hoặc rollout phù hợp với hệ thống.
+Confirm the actual API source in use, successful cache initialization, accurate instance lists, and stable business requests. Test readiness transitions, scaling, or rollouts relevant to your system.
 
-### Giai đoạn 4: mở rộng và loại bỏ phụ thuộc cũ
+### Phase 4: Expand and Remove Legacy Dependencies
 
-Chuyển các consumer còn lại, sửa script và publisher selectorless nếu có. Sau khi hết phụ thuộc, mới thu hồi quyền hoặc cấu hình cũ không còn cần.
+Migrate remaining consumers, update scripts, and update selectorless publishers if any. Only after all dependencies are gone should you revoke unused legacy permissions or settings.
 
-Đừng xóa Endpoints hay slice do controller quản lý để “ép thử” trong production. Xác minh bằng cấu hình, log/API audit và kết quả discovery; bài thử lỗi cần môi trường có kiểm soát.
+Do not delete controller-managed Endpoints or slices to "force a test" in production. Verify via configuration, logs/API audits, and discovery outputs; failure-injection tests belong in a controlled environment.
 
-### Điều kiện quay lui
+### Rollback Conditions
 
-Quay về cấu hình đọc Endpoints chỉ khả thi khi API cũ và dữ liệu cũ vẫn tồn tại, đầy đủ, cùng quyền đọc cần thiết. Nếu Endpoints đang bị truncated hoặc publisher không còn tạo dữ liệu cũ, đây không phải đường quay lui tương đương.
+Rolling back to reading Endpoints is feasible only while the legacy API and legacy data still exist in full, along with required read permissions. If Endpoints is truncated or publishers no longer populate legacy data, that is not an equivalent rollback path.
 
-Một lần quay lui cần khôi phục đúng image/cấu hình của consumer và xem xét server/watcher liên quan. Không chỉ đổi cờ ở một ứng dụng rồi coi toàn bộ hệ thống đã trở về trạng thái trước.
+A rollback must restore the exact consumer image/configuration and account for related servers/watchers. Do not flip a flag on one application and assume the entire system reverted to its prior state.
 
-## 13. Chẩn đoán các lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Hiện tượng | Giả thuyết cần kiểm tra trước |
+| Symptom | Hypothesis to check first |
 | --- | --- |
-| 403 khi list/watch EndpointSlice | Sai API group, thiếu verb, sai RoleBinding hoặc sai namespace |
-| API trả 404/không tìm thấy resource | Client gọi API version không được phục vụ hoặc dùng sai đường dẫn |
-| Service tồn tại nhưng discovery rỗng | Label, namespace, cache, readiness, filter hoặc primary port |
-| Chỉ thấy một phần backend | Chỉ đọc một slice, loại trùng sai hoặc còn dùng Endpoints bị truncated |
-| Backend đã kết thúc vẫn nhận request | Watch/cache không cập nhật, cache LoadBalancer hoặc chính sách connection reuse |
-| Gọi DNS Service được nhưng gọi từ client thất bại | Khác đường dữ liệu, sai Pod port, họ địa chỉ hoặc quyền discovery |
-| Chỉ một phần instance nhận refresh | Discovery của watcher/server, lọc instance hoặc đường gọi refresh |
-| Snapshot đổi dù số Pod không đổi | Repacking slice, chuyển trạng thái, đổi port hoặc thay đổi họ địa chỉ |
+| 403 on EndpointSlice list/watch | Wrong API group, missing verb, wrong RoleBinding, or wrong namespace |
+| API returns 404/resource not found | Client calling an unserved API version or wrong path |
+| Service exists yet discovery is empty | Labels, namespace, cache, readiness, filter, or primary port |
+| Only a subset of backends visible | Reading only one slice, flawed deduplication, or still using truncated Endpoints |
+| Terminated backend still receives requests | Watch/cache not updating, LoadBalancer cache, or connection reuse policy |
+| Calling Service DNS works yet client fails | Different data path, wrong Pod port, address family, or discovery permissions |
+| Only some instances receive refresh | Watcher/server discovery, instance filtering, or refresh request path |
+| Snapshot changes while Pod count stays constant | Slice repacking, status transitions, port changes, or address family shifts |
 
-Kết quả rà soát cần trả lời được bốn câu hỏi: **ai xuất bản endpoint, ai đọc API nào, consumer chọn đích theo quy tắc gì, và bằng chứng nào cho thấy tập đích vẫn đúng khi workload thay đổi**. Đó là cơ sở để nâng cấp an toàn hơn việc chỉ đổi tên tài nguyên trong một lệnh `kubectl`.
+Review findings should answer four questions: **who publishes endpoints, who reads which API, by what rules do consumers select targets, and what evidence shows the target set stays accurate as workloads change**. That provides a safer basis for upgrading than merely changing a resource name in a `kubectl` command.

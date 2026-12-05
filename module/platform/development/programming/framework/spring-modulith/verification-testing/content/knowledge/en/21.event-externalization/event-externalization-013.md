@@ -1,57 +1,57 @@
-# Theo dõi publication chưa hoàn thành
+# Monitoring incomplete publications
 
-Trong ứng dụng Spring Modulith, module `orders` xác nhận đơn hàng, phát `OrderAcceptedV1` và externalize event sang Kafka. Database đã commit nhưng Kafka mất kết nối vài phút. Nếu hệ thống có **Event Publication Registry** cùng persistence adapter được cấu hình đúng, ý định công bố tới target có thể vẫn được ghi nhận dù lần gửi chưa hoàn tất. Câu hỏi vận hành không còn là “đã gọi `publishEvent(...)` chưa?” mà là: **đang có bao nhiêu publication chưa hoàn thành, mắc kẹt bao lâu, thuộc target nào và khi nào phải can thiệp?**
+In a Spring Modulith application, the `orders` module confirms an order, publishes `OrderAcceptedV1`, and externalizes the event to Kafka. The database committed, yet Kafka loses connectivity for several minutes. If the system has an **Event Publication Registry** with a properly configured persistence adapter, the publication intent toward the target can remain recorded even though sending has not completed. The operational question is no longer "was `publishEvent(...)` called?" but rather: **how many incomplete publications exist right now, how long have they been stuck, which targets do they belong to, and when must we intervene?**
 
-Đây là chủ đề **“Theo dõi publication chưa hoàn thành”** trong chương *Externalization* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần rèn kiểm chứng ranh giới ứng dụng bằng `ApplicationModules`, quy tắc dependency, `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp và quality gate CI. Bài này đi trực tiếp vào **quan sát publication chưa hoàn tất**: định nghĩa bằng chứng, thiết kế metric/cảnh báo, mã Java và JUnit, kiểm thử broker outage/recovery, runbook điều tra và checklist kiểm chứng. Không thay các bước đó bằng một ví dụ producer phát event thành công đơn thuần.
+This is the **"Monitoring incomplete publications"** topic in the *Externalization* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module trains verifying application boundaries with `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates. This lesson dives straight into **observing incomplete publications**: defining evidence, designing metrics/alerts, Java and JUnit code, broker outage/recovery testing, investigation runbooks, and verification checklists—without substituting those steps with a trivial happy-path producer example.
 
-## 1. Theo dõi đúng đối tượng: publication theo target, không phải số event
+## 1. Track the right entity: publications per target, not event counts
 
-Giả sử `OrderAcceptedV1(eventId=E1)` được gửi đến Kafka để fulfillment và một adapter khác để reporting. Đây là **một business event** nhưng có thể là **nhiều publication đến những target riêng**:
+Suppose `OrderAcceptedV1(eventId=E1)` is sent to Kafka for fulfillment and another adapter for reporting. This is **one business event**, yet it may be **multiple publications to distinct targets**:
 
 ```mermaid
 flowchart TD
     E["OrderAcceptedV1<br/>eventId E1"] --> K["Publication P1<br/>Kafka: orders.accepted.v1"]
     E --> R["Publication P2<br/>Reporting target"]
-    K --> KC["Completed theo Kafka adapter"]
-    R --> RI["Incomplete<br/>chưa hoàn tất"]
+    K --> KC["Completed per Kafka adapter"]
+    R --> RI["Incomplete<br/>not yet finished"]
 ```
 
-Nếu chỉ đếm event ID duy nhất thì có thể bỏ sót P2. Các hệ thống có nhiều đích nhận cần đo **publication theo target** chứ không gộp thành “event đã gửi” hoặc “event chưa gửi”.
+Counting only unique event IDs can miss P2. Systems with multiple receivers must measure **publications per target** instead of collapsing them into "event sent" or "event unsent."
 
-### Bốn trạng thái khác nhau cần diễn đạt chính xác
+### Four distinct states to express accurately
 
-| Điều quan sát được | Có thể kết luận | Không thể kết luận |
+| What is observed | What can be concluded | What CANNOT be concluded |
 | --- | --- | --- |
-| Producer đã gọi `ApplicationEventPublisher.publishEvent(...)` | Event được publish trong Spring context theo semantics hiện tại | Publication được lưu bền vững |
-| Publication có trong tập **incomplete** của registry | Chưa có completion được ghi nhận cho target đó | Broker chắc chắn chưa nhận message |
-| Adapter đã ghi publication **completed** | Target publication đã hoàn tất theo điều kiện adapter | Consumer ngoài JVM đã commit nghiệp vụ |
-| Consumer xử lý xong nghiệp vụ | Consumer có business effect theo contract của nó | Producer sẽ không gửi lại message |
+| Producer called `ApplicationEventPublisher.publishEvent(...)` | Event was published in Spring context under current semantics | Publication was durably persisted |
+| Publication appears in the registry's **incomplete** set | Completion has not been recorded for that target yet | Broker definitely did not receive the message |
+| Adapter marked publication **completed** | Target publication finished per adapter conditions | Out-of-JVM consumer committed business effects |
+| Consumer finished business processing | Consumer has applied business effects per its contract | Producer will never resend the message |
 
-**Incomplete không đồng nghĩa failed.** Publication mới được tạo có thể đang đợi dispatch hoặc acknowledgement bình thường. Mốc cần cảnh báo là **tuổi tồn đọng vượt ngưỡng chấp nhận**, backlog tăng liên tục hoặc số publication chưa hoàn tất bất thường theo target.
+**Incomplete does not mean failed.** A newly created publication may simply be awaiting normal dispatch or acknowledgement. The alertable condition is **backlog age exceeding acceptable thresholds**, continuously growing backlogs, or abnormal incomplete counts per target.
 
-**Incomplete cũng không chứng minh broker chưa từng nhận message.** Ví dụ broker đã ack nhưng process crash trước khi registry ghi completion; resubmit có thể gửi lại cùng event. Không dùng danh sách incomplete như danh sách “message chắc chắn bị mất”.
+**Incomplete also does not prove the broker never received the message.** For instance, the broker may have acked while the process crashed before the registry recorded completion; resubmission can resend the same event. Do not treat the incomplete list as a list of "definitely lost messages."
 
-### Đừng đo “listener chạy bao nhiêu lần” thay cho publication backlog
+### Do not count "how many times listeners ran" instead of publication backlogs
 
-Một sự kiện có thể có nhiều listener, retry và resubmission. Đếm invocation từ log không cho biết **còn bao nhiêu công việc gửi chưa hoàn tất đang được lưu bền vững**. Nguồn sự thật để đo backlog là **publication persistence/registry**, nếu dự án thực sự cấu hình nó.
+One event can have multiple listeners, retries, and resubmissions. Counting invocations from logs does not tell you **how many unfinished sending jobs remain durably stored**. The source of truth for backlogs is **publication persistence/registry**, provided the project actually configured it.
 
-## 2. Bộ chỉ số tối thiểu và ngưỡng có ý nghĩa vận hành
+## 2. Minimal metric set and operationally meaningful thresholds
 
-Nên thiết kế dashboard từ **năm nhóm tín hiệu**:
+Design dashboards around **five signal groups**:
 
-| Metric đề xuất | Đơn vị | Ý nghĩa thực tế |
+| Proposed metric | Unit | Practical meaning |
 | --- | --- | --- |
-| `app.publications.incomplete` | Publication | Tổng số publication chưa completion |
-| `app.publications.oldest.age.seconds` | Giây | Tuổi publication incomplete lâu nhất |
-| `app.publications.incomplete.by_target` | Publication | Phân bố backlog theo target ổn định |
-| `app.publications.dispatch.failures` | Lần / khoảng thời gian | Lỗi adapter/broker đã quan sát |
-| `app.publications.monitor.sample.success` | 0/1 | Lần lấy mẫu gần nhất đọc registry được hay không |
+| `app.publications.incomplete` | Publications | Total publications not yet completed |
+| `app.publications.oldest.age.seconds` | Seconds | Age of the oldest incomplete publication |
+| `app.publications.incomplete.by_target` | Publications | Backlog distribution by stable target |
+| `app.publications.dispatch.failures` | Count / interval | Observed adapter/broker failures |
+| `app.publications.monitor.sample.success` | 0/1 | Whether the latest sample successfully read the registry |
 
-**Đây là các tên metric do bài đề xuất**, không phải tên Micrometer metrics mặc định được mọi bản Spring Modulith cung cấp. Khi triển khai, cần phân biệt metric mà framework/adapter đã có với metric ứng dụng tự bổ sung.
+**These are metric names proposed by this lesson**, not default Micrometer metrics emitted by every Spring Modulith release. When implementing, separate metrics already exposed by the framework/adapter from application-added metrics.
 
-### Số lượng chưa hoàn tất
+### Incomplete count
 
-Ví dụ:
+Example:
 
 ```text
 Total incomplete: 83
@@ -59,43 +59,43 @@ Total incomplete: 83
   AMQP customer-updates:   3
 ```
 
-Tổng số 83 hữu ích để đánh giá tải tồn đọng, nhưng nếu không nhóm theo target, operator không biết target nào đang gặp sự cố. **Không gắn `eventId` hay `publicationId` vào metric label**; mỗi ID khác nhau sẽ tạo cardinality rất lớn và làm tăng chi phí lưu trữ/queries.
+The total of 83 helps gauge overall debt, yet without grouping by target, operators cannot tell which target is failing. **Never attach `eventId` or `publicationId` as metric labels**; distinct IDs explode cardinality and bloat storage/query costs.
 
-### Tuổi publication lâu nhất
+### Age of the oldest publication
 
-Ví dụ:
+Example:
 
 ```text
 Now:                    2026-11-26T10:20:00Z
 Oldest incomplete:      2026-11-26T09:58:00Z
 Oldest incomplete age:  22 minutes
-Policy threshold:       5 minutes (minh họa)
+Policy threshold:       5 minutes (illustrative)
 ```
 
-Tuổi backlog giúp phát hiện **một event mắc kẹt** dù tổng số chỉ là 1. Trên các event vận hành quan trọng, đây thường là tín hiệu hữu ích hơn một chỉ số count đơn độc.
+Backlog age catches **a single stuck event** even when the total count is 1. On critical operational events, this is often a far stronger signal than raw counts alone.
 
-**Ngưỡng “5 phút” chỉ là chính sách ví dụ**, không phải default của Spring Modulith. Hãy lấy ngưỡng từ yêu cầu delivery latency, SLO, khả năng broker và mức độ quan trọng của event.
+**The "5 minutes" threshold is solely an example policy**, not a Spring Modulith default. Derive thresholds from delivery latency requirements, SLOs, broker capacity, and event criticality.
 
-### Đừng nhầm tốc độ gửi và độ trễ consumer
+### Do not confuse send rate with consumer lag
 
-Publication hoàn tất theo adapter producer **không bằng** consumer đã xử lý xong. Nếu dashboard publication sạch nhưng fulfillment vẫn trễ, hãy kiểm **consumer lag, deserialization errors, DLT hoặc consumer transaction**. Không tăng producer resubmission vô điều kiện để chữa sự cố downstream.
+Publication completion per the producer adapter **does not equal** consumer completion. If publication dashboards look clean while fulfillment lags, inspect **consumer lag, deserialization errors, DLT, or consumer transactions**. Do not unconditionally ramp up producer resubmission to cure downstream issues.
 
-## 3. Lấy dữ liệu từ registry mà không bịa API hoặc schema
+## 3. Reading registry data without inventing APIs or schemas
 
-Event Publication Registry có các hình thức persistence/integration khác nhau theo **Spring Modulith version** và starter được cài. Có nơi lưu JDBC, có nơi dùng JPA hoặc adapter khác. Bài toán giám sát chỉ có nghĩa nếu bạn đã xác nhận:
+The Event Publication Registry offers different persistence/integration mechanisms depending on **Spring Modulith version** and installed starters. Some use JDBC, others JPA or other adapters. Monitoring is meaningful only once you verify:
 
-1. Registry thực sự **theo dõi publication của externalization target** đang dùng.
-2. Có một **persistent store** nếu bạn cần quan sát backlog qua restart.
-3. API hoặc storage query nào chính thức xác định **incomplete** và **completed** cho adapter/version đó.
-4. Cột/thời điểm nào thể hiện **lúc publication được đăng ký**.
-5. Publication identity có gắn **target cụ thể** hay không.
-6. Cơ chế resubmission được kích hoạt ở đâu; **theo dõi backlog không tự kích hoạt retry**.
+1. The registry actually **tracks publications for the externalization targets** in use.
+2. A **persistent store** exists if backlogs must survive restarts.
+3. Which official API or storage query defines **incomplete** and **completed** for that adapter/version.
+4. Which column/timestamp reflects **when the publication was registered**.
+5. Whether publication identities tie to **specific targets**.
+6. Where resubmission triggers; **monitoring backlogs does not trigger retries by itself**.
 
-**Không được viết một câu SQL dựa vào tên bảng hoặc cột phỏng đoán** như `event_publication.status = 'INCOMPLETE'` rồi tuyên bố đó là Spring Modulith schema. Tên bảng, field, kiểu lưu completed và cách lọc target là đặc điểm triển khai. Khi cần SQL vận hành, đối chiếu migration và API chính thức của **phiên bản thực tế**.
+**Never write SQL against guessed table or column names** such as `event_publication.status = 'INCOMPLETE'` and claim it is Spring Modulith's schema. Table names, fields, completion representation, and target filters are implementation details. When operational SQL is needed, cross-check migrations and official APIs for your **actual version**.
 
-### Thiết kế cổng đọc chỉ phục vụ observability
+### Designing a read-only port dedicated to observability
 
-Để phần đo lường không bị khóa vào một adapter cụ thể, có thể tạo một **read port** do tầng infrastructure/operations sở hữu:
+To avoid locking metrics logic into one specific adapter, create a **read port** owned by infrastructure/operations:
 
 ```java
 // com/example/shop/observability/PublicationBacklogSource.java
@@ -106,9 +106,9 @@ public interface PublicationBacklogSource {
 }
 ```
 
-Phần code của `PublicationBacklogSource` là **interface do bài học tự định nghĩa**, **không phải API Spring Modulith có sẵn**. Adapter thực thi port này bằng registry query chính thức hoặc một read-only query vào persistence implementation đã được xác minh.
+`PublicationBacklogSource` is an **interface defined by this lesson**, **not a built-in Spring Modulith API**. An adapter implements this port using official registry queries or a verified read-only query against the persistence implementation.
 
-**Một snapshot có ba thành phần:**
+**A snapshot has three components:**
 
 ```java
 // com/example/shop/observability/PublicationBacklog.java
@@ -147,25 +147,25 @@ public record PublicationBacklog(
 }
 ```
 
-**Ý nghĩa các field:**
+**Meaning of fields:**
 
-- `incompleteCount` là tổng publication incomplete **trên toàn bộ dữ liệu liên quan**, không phải kích thước một trang danh sách lấy mẫu.
-- `oldestRegisteredAt` là thời điểm đăng ký publication incomplete cũ nhất, hoặc `null` khi backlog bằng 0. Không lấy timestamp của lần retry mới nhất thay cho tuổi từ lúc bắt đầu nợ delivery.
-- `countByTarget` nhóm theo **tên target ổn định, đã được kiểm soát cardinality**, không theo eventId/customerId.
+- `incompleteCount` is the total incomplete publications **across all relevant data**, not the size of one sampled page.
+- `oldestRegisteredAt` is the registration timestamp of the oldest incomplete publication, or `null` when backlog is 0. Never use the latest retry timestamp instead of age since initial delivery debt began.
+- `countByTarget` groups by **stable, cardinality-controlled target names**, never by `eventId`/`customerId`.
 
-### Phân trang và tính nhất quán của snapshot
+### Pagination and snapshot consistency
 
-Nếu API chỉ trả 100 bản ghi đầu tiên, **không dùng `list.size()` làm gauge tổng** và không mặc định bản ghi đầu tiên là cũ nhất. Cần query **count đầy đủ, min registered timestamp và group by target**, hoặc truy vấn tập dữ liệu được phân trang đúng và có giới hạn tài nguyên.
+If an API returns only the first 100 records, **never use `list.size()` as the total gauge** and never assume the first record is the oldest. Query **full counts, minimum registered timestamp, and group-by-target**, or iterate a properly paginated, resource-bounded dataset.
 
-Nếu count và oldest lấy từ nhiều truy vấn trong lúc publication chuyển trạng thái, hai số có thể không khớp tại cùng thời điểm. Có thể tính snapshot từ một transaction read-only có isolation thích hợp hoặc chấp nhận sai lệch tạm thời và thiết kế alert với **nhiều chu kỳ mẫu**, không khởi động recovery chỉ vì một lần đo không đồng nhất.
+If counts and oldest timestamps come from separate queries while publications transition state, the two numbers may drift slightly at the exact instant. Compute snapshots inside a read-only transaction with suitable isolation, or accept minor transient skew and trigger alerts over **multiple sampling windows** rather than starting recovery on one inconsistent sample.
 
-### Giới hạn quyền quan sát
+### Limiting observation privileges
 
-Cổng đọc nên chỉ trả **count, timestamps, target name và các ID cần thiết để điều tra có phân quyền**. Không trả toàn bộ serialized event payload ra dashboard; registry có thể lưu dữ liệu nhạy cảm hoặc thông tin riêng của nghiệp vụ.
+The read port should return only **counts, timestamps, target names, and IDs needed for authorized investigation**. Never dump full serialized event payloads onto dashboards; the registry may store sensitive data or proprietary business info.
 
-## 4. Java: đánh giá backlog bằng thời gian và số lượng
+## 4. Java: evaluating backlogs by age and count
 
-Sau khi có `PublicationBacklogSource`, logic cảnh báo có thể viết **thuần Java**, không phụ thuộc API nội bộ của Spring Modulith.
+Once `PublicationBacklogSource` exists, alerting logic can be **pure Java**, independent of Spring Modulith internal APIs.
 
 ```java
 // com/example/shop/observability/PublicationAssessment.java
@@ -228,8 +228,8 @@ public final class PublicationMonitor {
                 ? Duration.ZERO
                 : Duration.between(backlog.oldestRegisteredAt(), now);
 
-        // Một timestamp nằm trong tương lai vì lệch đồng hồ
-        // không được biểu diễn thành tuổi âm.
+        // A future timestamp caused by clock skew
+        // must not be represented as a negative age.
         if (age.isNegative()) {
             age = Duration.ZERO;
         }
@@ -244,17 +244,17 @@ public final class PublicationMonitor {
 }
 ```
 
-Code này dùng toán tử **lớn hơn**: bằng đúng ngưỡng chưa báo động; đây là quyết định policy của ví dụ. Nếu SLO yêu cầu cảnh báo ngay khi đạt ngưỡng, đổi sang điều kiện **lớn hơn hoặc bằng** và sửa test tương ứng.
+This code uses **strictly greater than**: equaling the exact threshold does not alert yet; this is the example's policy decision. If SLOs require alerting as soon as the threshold is reached, switch to **greater than or equal** and update tests accordingly.
 
-`PublicationMonitor` không resubmit event, không chỉnh registry, không mở broker connection. **Nó chỉ chuyển một snapshot thành đánh giá vận hành**, giúp unit test chính xác mà không kéo cả hạ tầng vào test.
+`PublicationMonitor` does not resubmit events, modify the registry, or open broker connections. **It solely turns a snapshot into an operational assessment**, keeping unit tests exact without pulling infrastructure into them.
 
-### Vì sao không log từng event trong `inspect()`?
+### Why not log every event inside `inspect()`?
 
-Metric sampling có thể chạy mỗi 15–60 giây. Nếu mỗi lần quét log tất cả incomplete publications kèm payload, hệ thống sẽ tạo **log storm**, tăng chi phí và có nguy cơ lộ PII. Dashboard thường chỉ cần aggregate; chi tiết theo ID nên được mở qua **công cụ vận hành có phân quyền**, giới hạn số bản ghi và có audit.
+Metric sampling may run every 15–60 seconds. Logging every incomplete publication with payloads on every scan creates **log storms**, inflates costs, and risks exposing PII. Dashboards normally need aggregates only; per-ID details should be accessed through **authorized operational tooling**, row-limited and audited.
 
-## 5. JUnit: chứng minh logic cảnh báo không đánh đồng backlog với lỗi
+## 5. JUnit: proving alerting logic does not equate backlogs with failures
 
-Sử dụng `Clock.fixed` để test không phụ thuộc thời gian thực, và giả lập port bằng lambda:
+Use `Clock.fixed` so tests stay independent of wall-clock time, and stub the port with lambdas:
 
 ```java
 // src/test/java/com/example/shop/observability/PublicationMonitorTest.java
@@ -267,6 +267,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 class PublicationMonitorTest {
@@ -363,15 +364,15 @@ class PublicationMonitorTest {
 }
 ```
 
-Những test này kiểm **toán học và chính sách cảnh báo**. Chúng **không xác nhận persistence adapter đã query đúng database** hoặc một publication thật có chuyển từ incomplete sang completed sau Kafka acknowledgement; phần đó cần integration test ở mục 9.
+These tests verify **math and alerting policies**. They **do not confirm the persistence adapter queried the database accurately** or that a real publication transitions from incomplete to completed after Kafka acknowledgement; that requires the integration tests in section 9.
 
-**Lưu ý về timestamp:** ví dụ chặn tuổi âm bằng `Duration.ZERO` để không phát metric âm, nhưng ở production cần thêm metric/cảnh báo **clock skew**, vì timestamp tương lai có thể che giấu publication cũ nếu đồng hồ giữa các node lệch nghiêm trọng. Không dùng điều chỉnh thời gian ngầm như một cách sửa dữ liệu registry.
+**Timestamp note:** the example clamps negative ages to `Duration.ZERO` to avoid emitting negative metrics, yet in production add **clock skew** metrics/alerts because future timestamps can mask old publications when node clocks drift badly. Never use silent time adjustments as a way to patch registry data.
 
-## 6. Xuất metric bằng Micrometer: không query DB trên mỗi lần scrape
+## 6. Exporting metrics with Micrometer: never query the DB on every scrape
 
-Nếu ứng dụng dùng Micrometer, có thể tạo một sampler định kỳ gọi `PublicationMonitor.inspect()` rồi cập nhật các gauge. **Đừng để mỗi lần Prometheus scrape tự quét hàng triệu publication**, vì áp lực đọc có thể tăng đúng lúc broker đang sự cố.
+If the application uses Micrometer, create a periodic sampler invoking `PublicationMonitor.inspect()` and updating gauges. **Never let every Prometheus scrape scan millions of publications**, since read pressure can spike right when the broker is failing.
 
-Ví dụ có chủ đích tách **đọc snapshot** và **xuất metric**:
+Intentional example separating **reading snapshots** from **exposing metrics**:
 
 ```java
 // com/example/shop/observability/PublicationMetricSampler.java
@@ -420,7 +421,7 @@ public final class PublicationMetricSampler {
         ).register(meters);
     }
 
-    // 30 giây chỉ là nhịp lấy mẫu minh họa.
+    // 30 seconds is solely an illustrative sampling cadence.
     @Scheduled(fixedDelay = 30_000)
     public void refresh() {
         try {
@@ -431,26 +432,26 @@ public final class PublicationMetricSampler {
                     java.time.Instant.now().getEpochSecond());
             sampleOk.set(1);
         } catch (RuntimeException ex) {
-            // Không đổi backlog thành ZERO khi DB/registry lỗi.
-            // Metric sampleOk=0 báo rõ snapshot đang không đáng tin.
+            // Never reset backlog to ZERO when DB/registry fails.
+            // Metric sampleOk=0 clearly signals the snapshot is untrustworthy.
             sampleOk.set(0);
         }
     }
 }
 ```
 
-**Cấu hình phải bổ sung trong project thật:**
+**Configuration to add in a real project:**
 
-- Một bean `PublicationMonitor` được tạo với `PublicationBacklogSource`, `Clock` và ngưỡng được phê duyệt. Class ở mục 4 không tự là Spring bean.
-- `@EnableScheduling` hoặc scheduler phù hợp để `@Scheduled` thực sự chạy.
-- `MeterRegistry` và exporter Micrometer/Actuator theo hạ tầng quan sát.
-- Logging/counter riêng cho lỗi lấy mẫu, có rate limiting để không tạo log storm khi DB down.
+- A `PublicationMonitor` bean created with `PublicationBacklogSource`, `Clock`, and approved thresholds. The class in section 4 is not automatically a Spring bean.
+- `@EnableScheduling` or an appropriate scheduler so `@Scheduled` actually runs.
+- `MeterRegistry` and Micrometer/Actuator exporters matching your observability stack.
+- Dedicated logging/counters for sampling errors, rate-limited to prevent log storms during DB outages.
 
-Nếu scheduler bị tắt hoặc nguồn dữ liệu không truy cập được, số gauge backlog có thể giữ nguyên giá trị cũ. **Vì vậy phải alert cả `sample.success==0` và độ cũ của `last.success.epoch.seconds`**, không chỉ dashboard incomplete bằng 0. Lưu ý metric age được cập nhật theo thời điểm lấy mẫu; khi sampler ngừng, age cũng đứng yên, nên cần kiểm freshness.
+If the scheduler stops or the data source becomes unreachable, backlog gauges may remain frozen at old values. **Therefore alert on both `sample.success==0` and staleness of `last.success.epoch.seconds`**, not only on incomplete counts reaching 0. Note that the age metric updates at sampling time; when the sampler stalls, age freezes too, so monitor freshness.
 
-### Không giấu lỗi đọc dưới “backlog = 0”
+### Do not hide read failures under "backlog = 0"
 
-Đây là anti-pattern:
+This is an anti-pattern:
 
 ```java
 try {
@@ -460,32 +461,32 @@ try {
 }
 ```
 
-Nó biến **registry query failure** thành một dashboard xanh giả. Đúng hơn là **giữ snapshot trước**, đánh dấu nguồn dữ liệu không khả dụng và phát cảnh báo instrumentation. Nếu nguồn theo dõi bị lỗi, không thể khẳng định “không có publication incomplete”.
+It turns a **registry query failure** into a fake green dashboard. Instead, **retain the prior snapshot**, mark the data source unhealthy, and fire an instrumentation alert. When monitoring fails, you cannot assert "no incomplete publications exist."
 
-### Cardinality và query cost
+### Cardinality and query cost
 
-Metric theo `target` nên dùng **tập target ổn định được allowlist**; đừng dùng `eventId`, `orderId`, `publicationId`, email hay chuỗi exception làm label. Không expose tên database hostname/credential trong endpoint metric công khai. Một danh sách diagnostic có giới hạn (ví dụ 20 ID) nên phục vụ operator **qua quyền truy cập riêng**, không thành label của time-series.
+Metrics by `target` should use an **allowlisted set of stable targets**; never put `eventId`, `orderId`, `publicationId`, emails, or exception strings into labels. Never expose database hostnames or credentials on public metric endpoints. A bounded diagnostic list (e.g., 20 IDs) should serve operators **through separately authorized tooling**, not as time-series labels.
 
-## 7. Chính sách alert: chọn tín hiệu, ngưỡng và chống nhiễu
+## 7. Alert policy: choosing signals, thresholds, and noise suppression
 
-Một cảnh báo hữu ích không chỉ là “count > 0”. Ngay cả hệ thống khỏe có thể có publication vừa đăng ký đang đợi adapter gửi, nên **count khác 0 trong khoảnh khắc ngắn** thường chưa đáng báo động.
+A useful alert is not simply "count > 0." Even a healthy system can have newly registered publications waiting for the adapter to dispatch, so **a brief non-zero count** is usually not alert-worthy.
 
-Ví dụ thiết kế mức cảnh báo:
+Example alert-level design:
 
-| Tình huống | Đánh giá | Phản ứng minh họa |
+| Situation | Assessment | Illustrative response |
 | --- | --- | --- |
-| 1 publication incomplete, tuổi 20 giây | Có thể bình thường | Theo dõi |
-| 1 publication incomplete, tuổi 18 phút; SLO 5 phút | Có dấu hiệu **stuck** | Alert người trực vận hành |
-| 1.500 publication incomplete, tuổi lâu nhất 2 phút; count threshold 500 | Backlog tăng bất thường | Cảnh báo, kiểm throughput |
-| Count/age vẫn 0 nhưng `sample.success=0` | **Không có dữ liệu đo hợp lệ** | Alert monitoring pipeline |
-| Kafka target backlog tăng, AMQP target ổn | Lỗi/thiếu capacity cục bộ theo target | Điều tra Kafka adapter/broker |
-| Backlog giảm sau broker hồi phục | Recovery có tiến triển | Quan sát cho đến hết nợ |
+| 1 incomplete publication, age 20 seconds | Likely normal | Monitor |
+| 1 incomplete publication, age 18 minutes; 5-minute SLO | Signs of being **stuck** | Alert on-call operator |
+| 1,500 incomplete publications, oldest 2 minutes; count threshold 500 | Abnormal backlog spike | Alert, inspect throughput |
+| Count/age still 0 yet `sample.success=0` | **No valid measurement data** | Alert monitoring pipeline |
+| Kafka target backlog rising, AMQP target flat | Localized error/capacity shortfall by target | Investigate Kafka adapter/broker |
+| Backlog shrinking after broker recovers | Recovery progressing | Watch until debt clears |
 
-Các con số chỉ là **policy ví dụ**. Một ứng dụng thanh toán có thể cần độ trễ rất ngắn; batch analytics có thể chấp nhận hàng giờ. Hãy phân loại target/event type theo mức độ quan trọng và SLO được phê duyệt.
+These numbers are **example policies only**. A payment application may demand very low latency; batch analytics may tolerate hours. Classify targets/event types by criticality and approved SLOs.
 
-### Đừng báo động trên một snapshot đơn lẻ
+### Do not alert on a single snapshot
 
-Có thể dùng điều kiện như:
+Use conditions like:
 
 ```text
 Alert candidate:
@@ -493,102 +494,102 @@ Alert candidate:
     OR incompleteCount > 500
 
 Alert firing:
-    candidate xảy ra trong 3 chu kỳ lấy mẫu liên tiếp
+    candidate occurs for 3 consecutive sampling cycles
     AND monitor.sample.success = 1
 
 Monitor blind:
-    không có successful sample trong 2 phút
+    no successful sample within 2 minutes
 ```
 
-Quy tắc trên **không phải default Spring Modulith/Micrometer**. Nó minh họa việc kết hợp ngưỡng và *persistence window* nhằm giảm nhiễu trong trường hợp spike ngắn, trong khi monitor mất khả năng đọc phải có alert riêng.
+The rules above **are not Spring Modulith/Micrometer defaults**. They illustrate combining thresholds with a *persistence window* to cut noise during brief spikes, while monitor read failures get a separate alert.
 
-**Cảnh báo theo độ tuổi cần chú ý ưu tiên:** nếu một publication phục vụ giao vận bị kẹt 2 giờ nhưng backlog tổng chỉ 1, đó vẫn có thể là một lỗi nghiệp vụ nghiêm trọng.
+**Age-based alerts deserve priority:** if one fulfillment publication is stuck for 2 hours while total backlog is 1, that can still be a severe business failure.
 
-### Hai chỉ số bổ sung có ích
+### Two helpful supplementary metrics
 
-- **Backlog growth rate:** chênh lệch số lượng incomplete qua các lần lấy mẫu, giúp biết debt đang tăng hay hệ thống đang bắt kịp.
-- **Completion throughput:** số publication hoàn tất trong một khoảng thời gian, nếu adapter/registry cung cấp một nguồn đo đáng tin cậy.
+- **Backlog growth rate:** change in incomplete count across samples, showing whether debt is growing or the system is catching up.
+- **Completion throughput:** publications completed within an interval, if the adapter/registry offers a reliable measurement source.
 
-Không tính throughput bằng cách lấy **giảm số incomplete** rồi luôn gọi đó là completion: một job cleanup, thay đổi retention hoặc lỗi query cũng có thể làm số count giảm. Với sự kiện quan trọng, completion throughput phải dựa trên event/metric completion thật, không suy từ delta của gauge đơn giản.
+Never compute throughput by taking **decreases in incomplete count** and calling them completions: cleanup jobs, retention changes, or query bugs can also shrink counts. For critical events, completion throughput must derive from real completion events/metrics rather than simple gauge deltas.
 
-## 8. Runbook: khi nào publication thực sự bị kẹt?
+## 8. Runbook: when are publications truly stuck?
 
-Khi có alert, operator cần xác định **tại sao completion không được ghi nhận** trước khi resubmit.
+When an alert fires, operators must determine **why completion wasn't recorded** before resubmitting.
 
 ```mermaid
 flowchart TD
-    A["Incomplete backlog / oldest age vượt SLO"] --> B{"Monitor query thành công?"}
-    B -->|Không| Q["Khôi phục registry DB / sampler<br/>Không giả định count = 0"]
-    B -->|Có| T{"Target nào tăng backlog?"}
-    T --> K["Kiểm adapter / broker / ACL / route"]
-    K --> F{"Lỗi transient hay deterministic?"}
-    F -->|Broker outage/quota| W["Ổn định transport và rate limit"]
-    F -->|Schema/serialization| P["Quarantine / sửa contract"]
-    F -->|Không rõ outcome| U["Kiểm broker ack và event ID<br/>Chuẩn bị retry idempotent"]
-    W --> R["Resubmission có kiểm soát"]
+    A["Incomplete backlog / oldest age exceeds SLO"] --> B{"Monitor query succeeded?"}
+    B -->|No| Q["Restore registry DB / sampler<br/>Do not assume count = 0"]
+    B -->|Yes| T{"Which target backlog is growing?"}
+    T --> K["Check adapter / broker / ACL / route"]
+    K --> F{"Transient or deterministic error?"}
+    F -->|Broker outage/quota| W["Stabilize transport and rate limits"]
+    F -->|Schema/serialization| P["Quarantine / fix contract"]
+    F -->|Uncertain outcome| U["Check broker ack and event ID<br/>Prepare idempotent retry"]
+    W --> R["Controlled resubmission"]
     P --> R
     U --> R
-    R --> V["Đối soát completion + broker + consumer"]
+    R --> V["Reconcile completion + broker + consumer"]
 ```
 
-### Thứ tự điều tra đề xuất
+### Recommended investigation order
 
-1. **Kiểm sức khỏe nguồn quan sát.** Sampler đọc được registry không? Timestamp sample có mới? Có quá nhiều query timeout?
-2. **Khoanh vùng target.** Kafka hay AMQP? Destination nào? Sự cố có xảy ra ở tất cả event type không?
-3. **Đọc số lượng và tuổi.** Backlog đang tăng, đứng yên hay giảm? Publication lâu nhất xuất hiện trước hay sau một release?
-4. **Kiểm adapter/transport.** Broker availability, DNS, credentials, ACL, topic/exchange provisioning, quota, latency và publisher ack errors.
-5. **Phân loại lỗi.** Timeout có thể là kết quả không chắc chắn; lỗi schema/serializer thường không được chữa bằng retry liên tục.
-6. **Xác minh recovery path.** Có persistent registry không? Resubmission trigger/job hoạt động? Có khởi chạy được sau restart?
-7. **Lấy vài ID diagnostic được phân quyền.** Kiểm event type, target, thời điểm đăng ký và lỗi đã phân loại; không mở payload nhạy cảm bừa bãi.
-8. **Thực hiện recovery có giới hạn.** Backoff, batching, quota và multi-instance coordination phù hợp.
-9. **Xác nhận bằng chứng đóng sự cố.** Count/age giảm, publication hoàn tất theo adapter, broker nhận event; nếu business cần, đối soát downstream riêng.
+1. **Check observability health.** Can the sampler read the registry? Are sample timestamps fresh? Are query timeouts spiking?
+2. **Isolate the target.** Kafka or AMQP? Which destination? Does the issue affect all event types?
+3. **Read count and age.** Is backlog growing, flat, or shrinking? Did the oldest publication start before or after a release?
+4. **Check adapter/transport.** Broker availability, DNS, credentials, ACLs, topic/exchange provisioning, quotas, latency, and publisher ack errors.
+5. **Classify errors.** Timeouts may mean uncertain outcomes; schema/serializer errors are rarely fixed by tight retries.
+6. **Verify the recovery path.** Is a persistent registry enabled? Are resubmission triggers/jobs running? Do they start after restarts?
+7. **Inspect a few authorized diagnostic IDs.** Check event type, target, registration timestamp, and classified error; do not dump sensitive payloads casually.
+8. **Execute bounded recovery.** Appropriate backoff, batching, quotas, and multi-instance coordination.
+9. **Confirm incident closure evidence.** Counts/ages drop, publications complete per adapter, broker receives events; reconcile downstream separately if business requires.
 
-### Bảng triệu chứng và hướng điều tra
+### Symptom and investigation table
 
-| Triệu chứng | Khả năng thường gặp | Bằng chứng cần lấy |
+| Symptom | Likely cause | Evidence to gather |
 | --- | --- | --- |
-| Tất cả target cùng tăng backlog | Broker/network chung, registry/adapter hoặc scheduler hỏng | Transport health, sampler health, exception class |
-| Chỉ một target kẹt | ACL, route, quota hoặc consumer/adapter của target đó | Target mapping và broker errors |
-| Chỉ một loại event kẹt lâu | Mapper/schema không tương thích, poison publication | Serialization error theo event type và ID |
-| Broker có message nhưng registry vẫn incomplete | Ack/completion update thất bại hoặc process crash | Broker record, completion records, restart timeline |
-| Backlog không giảm sau khi broker khỏe | Recovery chưa bật hoặc resubmission không chạy | Job/trigger logs và registry readback |
-| Dashboard count = 0 nhưng sampler lỗi | Monitoring blind | `sample.success` và tuổi successful sample |
-| Registry hoàn tất, downstream chưa cập nhật | Vấn đề phía consumer, không phải producer backlog | Consumer lag, DLT, processing transaction |
+| All targets' backlogs rise together | Shared broker/network outage, broken registry/adapter or scheduler | Transport health, sampler health, exception classes |
+| Only one target stuck | ACL, route, quota, or consumer/adapter for that target | Target mapping and broker errors |
+| Only one event type stuck long | Incompatible mapper/schema, poison publication | Serialization errors by event type and ID |
+| Broker has message yet registry stays incomplete | Ack/completion update failed or process crashed | Broker records, completion records, restart timeline |
+| Backlog stays flat after broker recovers | Recovery disabled or resubmission not running | Job/trigger logs and registry readback |
+| Dashboard count = 0 yet sampler errors | Monitoring blind | `sample.success` and age of last successful sample |
+| Registry complete yet downstream hasn't updated | Consumer-side issue, not producer backlog | Consumer lag, DLT, processing transactions |
 
-**Không tự chỉnh trực tiếp trạng thái completed trong registry** để làm dashboard xanh. Completion có ý nghĩa về việc externalization đã đạt điều kiện thành công theo adapter; sửa bằng SQL không có bằng chứng có thể làm mất publication chưa được gửi.
+**Never edit completed status directly in the registry** to make dashboards green. Completion signifies externalization met the adapter's success condition; SQL overrides without proof can drop unsent publications.
 
-## 9. Recovery an toàn: theo dõi phải gắn với hành động có kiểm soát
+## 9. Safe recovery: monitoring must pair with controlled action
 
-Quan sát backlog chỉ có ích nếu vận hành biết cách **khôi phục mà không tạo side effect sai**.
+Observing backlogs helps only if operations knows how to **recover without causing wrong side effects**.
 
-### Quy trình phục hồi một target
+### Procedure to recover a target
 
 ```text
-1. Tạm xác định phạm vi sự cố và source of truth:
-     registry publication theo target
+1. Isolate incident scope and source of truth:
+     registry publications per target
 
-2. Sửa nguyên nhân:
-     broker, ACL, route, serializer hoặc recovery scheduler
+2. Fix root cause:
+     broker, ACL, route, serializer, or recovery scheduler
 
-3. Chọn tập publication cần resubmit:
-     đúng target, đúng time window, có audit
+3. Select publications to resubmit:
+     right target, right time window, audited
 
-4. Resubmit theo API/cơ chế của phiên bản đang sử dụng:
+4. Resubmit via your version's API/mechanism:
      batching + rate limit + backoff + concurrency control
 
-5. Theo dõi:
-     incomplete count / oldest age / completion / broker ack
+5. Monitor:
+     incomplete count / oldest age / completions / broker acks
 
-6. Đối soát:
-     eventId ổn định, không tạo business event mới;
-     downstream xử lý duplicate an toàn theo contract
+6. Reconcile:
+     stable eventId, no new business events minted;
+     downstream handles duplicates safely per contract
 ```
 
-**Không gọi lại business method `acceptOrder()` để retry publication.** Nó có thể tạo `OrderAcceptedV1` mới với eventId khác hoặc thay đổi trạng thái nghiệp vụ; resubmit phải dùng lại **publication/event đã được ghi nhận**.
+**Never re-invoke the business method `acceptOrder()` to retry a publication.** That can mint a fresh `OrderAcceptedV1` with a new `eventId` or mutate business state; resubmission must reuse **the already-recorded publication/event**.
 
-**Không giả định mọi phiên bản Spring Modulith tự resubmit incomplete publication** sau khi broker hoạt động lại. Cần kiểm tài liệu và cơ chế thực sự được bật: startup recovery, scheduled job hoặc operator action. Những API như liệt kê incomplete publications và resubmit có thể khác giữa phiên bản; bài không sử dụng tên method giả để đánh lừa người đọc.
+**Never assume every Spring Modulith version automatically resubmits incomplete publications** once the broker returns. Inspect docs and the mechanism actually enabled: startup recovery, scheduled jobs, or operator actions. APIs for listing incomplete publications and resubmitting vary across versions; this lesson avoids fake method names that could mislead readers.
 
-### Tại sao phải chấp nhận duplicate?
+### Why duplicates must be accepted
 
 ```mermaid
 sequenceDiagram
@@ -596,30 +597,30 @@ sequenceDiagram
     participant B as Broker
     participant R as Publication registry
     P->>B: Send event E
-    B-->>P: Ack thành công
-    Note over P: Process crash trước khi mark complete
-    Note over R: Publication E vẫn incomplete
+    B-->>P: Ack succeeds
+    Note over P: Process crashes before marking complete
+    Note over R: Publication E stays incomplete
     P->>B: Recovery resubmits E
-    Note over B: Có thể nhận E lần nữa
+    Note over B: May receive E again
 ```
 
-Registry incomplete là **bằng chứng thiếu completion**, không phải bằng chứng broker chưa từng nhận. Do đó recovery hướng tới *at-least-once publication* thường có nguy cơ duplicate. Giữ `eventId`/payload ổn định và yêu cầu consumer **idempotent** khi contract cần. Monitoring không được đánh đồng “đã gửi hai lần” với “đã phát hai business events”.
+An incomplete registry record is **proof of missing completion**, not proof the broker never received it. Therefore recovery aiming for *at-least-once publication* carries duplicate risk. Keep `eventId`/payload stable and require **idempotent consumers** where contracts demand it. Monitoring must not equate "sent twice" with "published two business events."
 
-### Nhiều instance cùng recovery
+### Multi-instance recovery
 
-Nếu ứng dụng chạy ba replica, tránh để cả ba cùng quét và gửi một publication incomplete mà không có cơ chế claim/locking/lease phù hợp. Tùy persistence adapter/version, có thể có khả năng điều phối; nếu tự viết worker, phải thiết kế coordination riêng. **Ngay cả có lock vẫn phải chuẩn bị duplicate** do ack không chắc chắn.
+If the app runs three replicas, prevent all three from scanning and sending the same incomplete publication simultaneously without proper claiming/locking/leasing. Depending on persistence adapter/version, coordination may be built in; if writing custom workers, design coordination explicitly. **Even with locks, still prepare for duplicates** due to ack ambiguity.
 
-### Audit cho các thao tác can thiệp
+### Auditing manual interventions
 
-Với publication quan trọng, lưu được ai đã khởi chạy resubmit, lúc nào, target nào, bộ lọc nào và kết quả. Không lấy payload event chứa PII làm bản ghi audit mặc định. Một dashboard chỉ có nút “Retry All” không giới hạn target, tốc độ, số lượng hoặc quyền truy cập là rủi ro vận hành.
+For critical publications, log who initiated resubmission, when, which target, which filter, and the outcome. Never use event payloads holding PII as default audit logs. A dashboard with a blanket "Retry All" button lacking target, rate, count, or permission limits is an operational hazard.
 
-## 10. Kiểm thử theo dõi backlog: từ JUnit đến broker thật
+## 10. Testing backlog monitoring: from JUnit to a real broker
 
-Các metric chỉ đáng tin nếu **adapter đọc registry đúng** và phản ánh chuyển trạng thái khi externalization thất bại/phục hồi. Nên chia thành ba nhóm test, mỗi nhóm có bằng chứng riêng.
+Metrics are trustworthy only when **the adapter reads the registry properly** and reflects state transitions as externalization fails and recovers. Split tests into three groups, each proving distinct evidence.
 
-### 10.1. JUnit test: sampler giữ dữ liệu cũ khi nguồn đọc lỗi
+### 10.1. JUnit test: sampler preserves prior data when read source fails
 
-Kiểm đúng chính sách ở mục 6 bằng `SimpleMeterRegistry` mà không cần broker:
+Verify section 6's exact policy with `SimpleMeterRegistry` without needing a broker:
 
 ```java
 // src/test/java/com/example/shop/observability/
@@ -680,7 +681,7 @@ class PublicationMetricSamplerTest {
             broken.set(true);
             sampler.refresh();
 
-            // Backlog vẫn là snapshot cuối hợp lệ, KHÔNG trở về 0.
+            // Backlog keeps the last valid snapshot, NOT reset to 0.
             assertEquals(2.0, meters.get(
                     "app.publications.incomplete")
                     .gauge().value());
@@ -692,73 +693,73 @@ class PublicationMetricSamplerTest {
 }
 ```
 
-Test sử dụng `Clock.fixed` cho logic age và một `AtomicBoolean` để giả lập registry query failure. Nó chứng minh **logic xuất metric đúng**; không chứng minh registry của Spring Modulith đã ghi lại publication E. Cần test truy vấn storage và broker ở hai bước tiếp theo.
+This test uses `Clock.fixed` for age math and an `AtomicBoolean` to simulate registry query failure. It proves **metric export logic works**; it does not prove Spring Modulith's registry persisted publication E. Storage query and broker tests belong in the next two steps.
 
-### 10.2. Integration test với persistence adapter thật
+### 10.2. Integration tests with the real persistence adapter
 
-Khởi chạy **đúng loại database/persistence adapter** của ứng dụng, đã có migration schema publication chính thức. Tạo publication test qua luồng được framework hỗ trợ và kiểm:
+Boot the **exact database/persistence adapter** type used by the app with official publication schema migrations applied. Create test publications via framework-supported flows and assert:
 
-| Kịch bản | Điều cần assert |
+| Scenario | What to assert |
 | --- | --- |
-| Store rỗng | `incompleteCount=0`, `oldestRegisteredAt=null` |
-| Một publication mới tới Kafka | Count tăng theo semantics của adapter trước completion |
-| Completion được ghi nhận | Publication không còn trong tập incomplete |
-| Hai target cho cùng event | Count theo **target**, không đếm một event ID là một việc |
-| Một publication rất cũ | `oldestRegisteredAt` vẫn là mốc đăng ký gốc, không thay bằng lần retry |
-| Source query lỗi | Sampler đánh dấu không khỏe; không báo count 0 giả |
-| Quét danh sách có phân trang | Count là tổng toàn bộ, oldest không bị bỏ sót |
-| Completed history được lưu để audit | Query incomplete **không tính completed** |
+| Empty store | `incompleteCount=0`, `oldestRegisteredAt=null` |
+| One new publication to Kafka | Count increments per adapter semantics before completion |
+| Completion recorded | Publication leaves the incomplete set |
+| Two targets for same event | Counts per **target**, not counting one event ID as one item |
+| One very old publication | `oldestRegisteredAt` remains original registration time, not retry time |
+| Source query fails | Sampler marks unhealthy; never reports false 0 count |
+| Paginated listing | Count covers entire set, oldest is never missed |
+| Completed history retained for audit | Incomplete query **excludes completed** |
 
-**Không tự INSERT vào một bảng tên đoán mò.** Tạo publication bằng API/luồng framework thật; kiểm snapshot qua adapter đọc thật. Nếu cần tạo một publication cũ có timestamp cố định, dùng test fixture/migration hoặc seam được persistence adapter hỗ trợ, không sửa schema production bừa bãi.
+**Never INSERT manually into a guessed table name.** Create publications through real framework APIs/flows; inspect snapshots through the real read adapter. When needing an aged publication with a fixed timestamp, use a test fixture/migration or seam supported by the persistence adapter rather than hacking production schemas.
 
-Một integration test trên H2 không luôn tương đương PostgreSQL/MySQL về indexing/locking/isolation; với chỉ số đếm backlog quan trọng, nên có ít nhất một test dựa trên **database production cùng họ** hoặc Testcontainers tương ứng.
+An H2 integration test does not always match PostgreSQL/MySQL on indexing, locking, or isolation; for critical backlog counts, include at least one test against the **same database family as production** or matching Testcontainers.
 
-### 10.3. Broker outage → recovery: quan sát chuyển trạng thái
+### 10.3. Broker outage → recovery: observing state transitions
 
-Một kịch bản dùng Kafka/RabbitMQ Testcontainers hoặc broker test tương đương:
+A scenario using Kafka/RabbitMQ Testcontainers or an equivalent test broker:
 
 ```text
 Given:
-  - Ứng dụng Spring Modulith producer chạy với externalization adapter thật
-  - Persistent Event Publication Registry được bật và có schema hợp lệ
-  - Monitoring adapter đọc chính registry đã cấu hình
-  - Broker test và destination đã provision
-  - Baseline count/oldest được ghi nhận trước khi test
+  - Spring Modulith producer app running with real externalization adapter
+  - Persistent Event Publication Registry enabled with valid schema
+  - Monitoring adapter reading that exact configured registry
+  - Test broker and destination provisioned
+  - Baseline count/oldest recorded prior to test
 
 When:
-  1. Làm broker tạm unavailable có kiểm soát.
-  2. Service tạo business event E và COMMIT transaction.
+  1. Make broker temporarily unavailable in a controlled way.
+  2. Service creates business event E and COMMITs transaction.
 
 Then:
-  3. Business state đã commit.
-  4. Publication đến target tương ứng được quan sát là incomplete
-     theo contract của adapter/persistence thật.
-  5. Count/oldest age và by-target snapshot thể hiện công việc chưa xong.
-  6. Monitor sample vẫn thành công dù transport đang lỗi.
+  3. Business state is committed.
+  4. Publication to matching target is observed as incomplete
+     per the real adapter/persistence contract.
+  5. Count/oldest age and by-target snapshot reflect unfinished work.
+  6. Monitor sampling still succeeds despite transport failure.
 
 When:
-  7. Khôi phục broker.
-  8. Kích hoạt recovery/resubmission ĐƯỢC CẤU HÌNH THẬT.
+  7. Restore the broker.
+  8. Trigger REAL CONFIGURED recovery/resubmission.
 
 Then:
-  9. Broker nhận event E đúng identity.
- 10. Publication target E được ghi completion theo adapter.
- 11. Incomplete snapshot không còn tính publication E.
- 12. Gauge sau chu kỳ sampling phản ánh snapshot mới.
+  9. Broker receives event E with exact identity.
+ 10. Publication target E is marked completed per adapter.
+ 11. Incomplete snapshot no longer counts publication E.
+ 12. Gauges after sampling cycle reflect the new snapshot.
 ```
 
-**Các điều kiện dễ làm test xanh giả:**
+**Conditions that easily create false positives:**
 
-- Nếu event không hề được registry theo dõi, count có thể mãi 0; bắt buộc có **positive assertion** về việc publication được đăng ký.
-- Nếu test chỉ xem **tổng count** khi nhiều job đang chạy, publication khác có thể che mất E. Dùng isolation và đối chiếu **publication/event/target identity** ở diagnostic integration test.
-- Nếu broker chưa hoàn tất startup/topic chưa provision, test có thể đo lỗi cấu hình chứ không phải outage cần mô phỏng.
-- Nếu test annotate `@Transactional` và rollback mặc định, listener after-commit có thể không chạy. Phải **commit thật**; có thể dùng `TestTransaction` khi cần chủ động kết thúc test-managed transaction.
-- Nếu dùng `Thread.sleep(100)` rồi assert count 0, dễ flaky. Dùng **poll with bounded timeout** trên trạng thái publication và broker, với điều kiện dừng rõ.
-- Nếu muốn test khả năng survive restart, phải **restart ứng dụng thật** hoặc ít nhất reinitialize context/adapter dựa trên cùng persistent store, không chỉ restart broker.
+- If the event isn't tracked by the registry at all, counts stay 0 forever; include a **positive assertion** confirming the publication was registered.
+- If tests inspect only **total counts** while other jobs run, other publications can mask E. Isolate tests and cross-check **publication/event/target identity** in diagnostic integration tests.
+- If the broker hasn't finished starting or the topic isn't provisioned, tests may measure setup errors rather than the simulated outage.
+- If tests annotate `@Transactional` with default rollback, after-commit listeners may never run. **Truly commit**; use `TestTransaction` when actively ending test-managed transactions.
+- Using `Thread.sleep(100)` and asserting count 0 causes flakiness. Use **polling with bounded timeouts** over publication and broker state with clear stop conditions.
+- To test restart survival, **actually restart the application** or at least reinitialize the context/adapter against the same persistent store—not merely restarting the broker.
 
-### Tính đúng theo thời gian quan trọng hơn thời điểm cố định
+### Getting timing right matters more than fixed instants
 
-Đối với ứng dụng bất đồng bộ, assertion nên là:
+For asynchronous applications, assert:
 
 ```text
 Eventually (within bounded deadline):
@@ -769,15 +770,15 @@ Not:
     exactly 100 milliseconds after recovery, count is zero
 ```
 
-Trường hợp broker đã nhận E trước khi publisher crash rồi recovery gửi lại, có thể tồn tại hai record cùng eventId. **Không dùng điều kiện “broker chỉ có đúng một message”** để đánh giá một registry được thiết kế theo at-least-once. Điều cần kiểm ở bài này là **completion được ghi đúng và dashboard không còn nợ publication E**.
+When the broker already received E before the producer crashed and recovery resends it, two records sharing `eventId` can exist. **Do not assert "broker has exactly one message"** for an at-least-once registry. What this test checks is **completion recorded accurately and dashboard no longer owes publication E**.
 
-### `@ApplicationModuleTest` giúp ở điểm nào?
+### Where does `@ApplicationModuleTest` help?
 
-Một module test với `PublishedEvents` có thể xác nhận `orders` đã phát `OrderAcceptedV1` đúng. Nhưng nó **không** chứng minh Event Publication Registry persistent, broker outage tạo backlog hay metric age đúng. Đừng dùng số phần tử trong `PublishedEvents` thay cho count incomplete publications.
+A module test with `PublishedEvents` confirms `orders` emitted `OrderAcceptedV1` properly. Yet it **does not** prove the Event Publication Registry is persistent, broker outages build backlogs, or age metrics work. Never treat `PublishedEvents` counts as incomplete publication counts.
 
-## 11. Quality gate, checklist và tình huống tự kiểm tra
+## 11. Quality gates, checklist, and self-check scenarios
 
-### Quality gate CI cho publication monitoring
+### CI quality gate for publication monitoring
 
 ```text
 Pull request
@@ -785,107 +786,107 @@ Pull request
   v
 Unit tests
   |-- Clock.fixed: count/age policy
-  '-- Sampler error: không biến DB failure thành count=0
+  '-- Sampler error: never turn DB failures into count=0
   |
   v
 ApplicationModules.verify()
-  '-- Observability không import internal API sai/cycle
+  '-- Observability imports no illegal internal APIs/cycles
   |
   v
 Persistence integration tests
-  |-- Query incomplete đúng total/oldest/per target
-  '-- Completion làm publication biến khỏi backlog
+  |-- Incomplete query gets right total/oldest/per-target
+  '-- Completion removes publication from backlog
   |
   v
 Broker + registry integration tests
-  |-- Outage sau commit: incomplete tăng
-  |-- Recovery: completion và dashboard giảm
-  '-- Restart: persistence và sampling còn tin cậy
+  |-- Post-commit outage: incomplete rises
+  |-- Recovery: completion and dashboard drop
+  '-- Restart: persistence and sampling stay reliable
   |
   v
 Monitoring checks
-  |-- Alert threshold/freshness có unit test
-  '-- Metric labels không chứa eventId/PII
+  |-- Alert thresholds/freshness have unit tests
+  '-- Metric labels contain no eventId/PII
   |
   v
-Merge/release nếu các gate bắt buộc PASS
+Merge/release if required gates PASS
 ```
 
-Test `ApplicationModules.verify()` chỉ kiểm kiến trúc Java/modularity, không xác nhận Kafka hoặc registry latency. Ngược lại, monitor JUnit PASS không chứng minh dependency rules đúng. Đó là lý do học phần `SPRING_MODULITH_VERIFICATION_TESTING` nên giữ **architecture gate** và **reliability observability gate** độc lập.
+`ApplicationModules.verify()` checks only Java modularity/architecture, not Kafka or registry latency. Conversely, passing monitor JUnit tests do not prove dependency rules hold. That is why `SPRING_MODULITH_VERIFICATION_TESTING` keeps **architecture gates** and **reliability observability gates** independent.
 
-Để CI thật sự có giá trị, hãy xác nhận test suite integration được gọi bởi Maven/Gradle job tương ứng, không bị `skipTests`, profile thiếu adapter, `@Disabled` hoặc test filter bỏ qua. STEP viết bài này **không chạy build/Gradle**, vì việc QA chuyên môn và test thực tế thuộc pipeline dự án cùng bước kiểm tra sau.
+For CI to carry real value, confirm integration test suites are invoked by the matching Maven/Gradle jobs rather than skipped by `skipTests`, adapter-lacking profiles, `@Disabled`, or test filters. Authoring this lesson **does not execute builds/Gradle**, since domain QA and real test runs belong to project pipelines and subsequent verification steps.
 
-### Checklist trước khi cho dashboard publication vào vận hành
+### Checklist before taking publication dashboards to production
 
-| Câu hỏi kiểm chứng | Bằng chứng mong muốn |
+| Verification question | Expected evidence |
 | --- | --- |
-| Đang theo dõi đúng externalization target? | Adapter/registry wiring và test positive |
-| Persistent store có bật không? | Publication vẫn còn sau app restart nếu SLA yêu cầu |
-| Count đếm **publication/target**? | Test một event nhiều target |
-| Query incomplete loại trừ completed? | DB integration test |
-| Oldest age tính từ registration gốc? | Fixed-clock và storage test |
-| Có bỏ sót dữ liệu vì pagination? | Count/min timestamp trên toàn bộ tập |
-| Metrics phân biệt zero với monitor lỗi? | `sample.success` và freshness alert |
-| Target labels ổn định, cardinality thấp? | Review metric labels |
-| Có cảnh báo theo tuổi và số lượng? | Threshold tests với clock cố định |
-| Có policy giảm false alarms? | Alert persistence window, SLO hợp lệ |
-| Recovery có được cấu hình **thật**? | Broker outage/recovery test |
-| Đã chuẩn bị duplicate delivery? | Event ID giữ nguyên, consumer contract rõ |
-| Multi-instance resubmit có an toàn? | Claim/concurrency validation |
-| Có phân quyền xem publication details? | ACL/audit/retention |
-| CI thực sự chạy registry/broker tests? | Build report và release gate |
+| Are the right externalization targets tracked? | Adapter/registry wiring and positive tests |
+| Is persistent storage enabled? | Publications survive app restarts if SLA requires |
+| Do counts measure **publications/targets**? | Multi-target single-event test |
+| Do incomplete queries exclude completed? | DB integration tests |
+| Is oldest age measured from original registration? | Fixed-clock and storage tests |
+| Could pagination drop records? | Full-set count/min-timestamp queries |
+| Do metrics distinguish zero from monitor failure? | `sample.success` and freshness alerts |
+| Are target labels stable with low cardinality? | Metric label review |
+| Are alerts based on both age and count? | Fixed-clock threshold tests |
+| Is there a false-alarm suppression policy? | Alert persistence windows, valid SLOs |
+| Is recovery configured **for real**? | Broker outage/recovery tests |
+| Are duplicate deliveries prepared for? | Stable event IDs, clear consumer contracts |
+| Is multi-instance resubmission safe? | Claim/concurrency validation |
+| Is access to publication details restricted? | ACLs/audits/retention |
+| Does CI actually run registry/broker tests? | Build reports and release gates |
 
-### Bài tập 1 — Count bằng 0 nhưng datasource lỗi
+### Exercise 1 — Count equals 0 while datasource fails
 
-Dashboard hiển thị `incomplete=0`, nhưng sampler không truy cập được registry database suốt 15 phút. Có thể kết luận không còn publication tồn đọng không?
+Dashboard displays `incomplete=0`, yet the sampler could not reach the registry database for 15 minutes. Can we conclude no backlog remains?
 
-**Đáp án:** **Không.** Zero có thể là giá trị cũ hoặc fallback sai. Phải hiển thị `sample.success=0`/sample freshness, khôi phục nguồn đọc và chỉ kết luận sau một lần query thành công.
+**Answer:** **No.** Zero may be a stale value or a bad fallback. Expose `sample.success=0`/sample freshness, restore read access, and conclude only after a successful query.
 
-### Bài tập 2 — Một event, hai target
+### Exercise 2 — One event, two targets
 
-Event `E1` gửi tới Kafka và AMQP. Kafka hoàn tất, AMQP chưa hoàn tất. Metric phải đếm bao nhiêu publication incomplete?
+Event `E1` goes to Kafka and AMQP. Kafka completes; AMQP has not completed yet. How many incomplete publications must metrics count?
 
-**Đáp án:** **Một publication incomplete cho target AMQP**, không phải “event đã hoàn tất” chỉ vì Kafka thành công; cũng không phải hai nếu Kafka đã được ghi complete.
+**Answer:** **One incomplete publication for the AMQP target**, not "event finished" just because Kafka succeeded, and not two if Kafka was already marked complete.
 
-### Bài tập 3 — Oldest publication và pagination
+### Exercise 3 — Oldest publication and pagination
 
-API diagnostic trả tối đa 100 publication mới nhất; developer lấy `min(registeredAt)` trong 100 bản ghi đó để hiển thị “oldest age”. Có đáng tin?
+A diagnostic API returns at most the 100 newest publications; a developer takes `min(registeredAt)` across those 100 records to display "oldest age." Is that reliable?
 
-**Đáp án:** **Không**, trừ khi truy vấn chứng minh đó là tập đầy đủ hoặc sắp xếp/lọc đúng. Cần aggregate `min` trên **toàn bộ incomplete publications** hoặc một query/iterator được đảm bảo không bỏ sót publication cũ.
+**Answer:** **No**, unless the query guarantees it covers the full set or sorts/filters properly. Aggregate `min` across **all incomplete publications** or use a query/iterator guaranteed not to omit older publications.
 
-### Bài tập 4 — Broker có message nhưng registry incomplete
+### Exercise 4 — Broker has message yet registry incomplete
 
-Operator thấy Kafka đã nhận E nhưng registry còn incomplete. Có nên xóa record E như một cách sửa nhanh?
+An operator sees Kafka received E while the registry remains incomplete. Should they delete record E as a quick fix?
 
-**Đáp án:** **Không.** Có thể process chết trước khi ghi completion hoặc có lỗi update store. Điều tra ack/completion, dùng cơ chế recovery được hỗ trợ và audit. Resubmit có thể tạo duplicate; consumer cần idempotency.
+**Answer:** **No.** The process may have crashed before recording completion or hit a store update failure. Investigate ack/completion, use supported audited recovery mechanisms. Resubmission may create duplicates; consumers need idempotency.
 
-### Bài tập 5 — `@ApplicationModuleTest` PASS
+### Exercise 5 — `@ApplicationModuleTest` passes
 
-`PublishedEvents` ghi nhận một `OrderAcceptedV1` và `ApplicationModules.verify()` PASS. Đã chứng minh hệ thống theo dõi được publication incomplete chưa?
+`PublishedEvents` records one `OrderAcceptedV1` and `ApplicationModules.verify()` passes. Has the system proven it monitors incomplete publications?
 
-**Đáp án:** **Chưa.** Hai test kiểm event source và ranh giới module. Cần persistent registry adapter và test outage/completion/metrics để chứng minh monitor thấy publication thật.
+**Answer:** **Not yet.** Those two tests verify the event source and module boundaries. A persistent registry adapter and outage/completion/metrics tests are needed to prove the monitor sees real publications.
 
-### Bài tập 6 — Backlog chỉ một publication nhưng quá hạn
+### Exercise 6 — Backlog of just one publication yet overdue
 
-Một publication tồn đọng 45 phút, trong khi count threshold là 500 và tổng incomplete chỉ 1. Dashboard có nên im lặng?
+One publication has been stuck for 45 minutes, while the count threshold is 500 and total incomplete is 1. Should the dashboard stay silent?
 
-**Đáp án:** **Không** nếu SLO delivery latency ngắn hơn 45 phút. Cảnh báo phải xét **oldest age** độc lập với count. Một sự kiện quan trọng mắc kẹt có thể gây hậu quả lớn dù backlog nhỏ.
+**Answer:** **No** if the delivery latency SLO is shorter than 45 minutes. Alerting must evaluate **oldest age** independently of count. A single stuck critical event can cause major impact despite a tiny backlog.
 
-### Bài tập 7 — Broker hồi phục nhưng backlog không giảm
+### Exercise 7 — Broker recovers yet backlog stays flat
 
-Kafka đã khỏe lại, nhưng publication incomplete vẫn giữ nguyên sau một giờ. Bước kiểm tra ưu tiên?
+Kafka is healthy again, yet incomplete publications stay unchanged after an hour. Priority check?
 
-**Đáp án:** Xác minh **resubmission/recovery trigger thật sự đang chạy**, rồi kiểm adapter/topic/ACL, serialization errors và completion persistence. Broker khỏe không tự đảm bảo job recovery được bật hoặc publication được mark completed.
+**Answer:** Verify **resubmission/recovery triggers are actually running**, then check adapter/topic/ACLs, serialization errors, and completion persistence. A healthy broker does not guarantee recovery jobs are enabled or publications get marked completed.
 
-### Kết luận thực hành
+### Practical conclusion
 
-Để **theo dõi publication chưa hoàn thành**, hãy xem một publication là **công việc gửi đến target có vòng đời được registry ghi nhận**, đo **count + oldest age + per-target backlog**, và luôn kiểm **tình trạng sức khỏe của chính công cụ đo**. Snapshot, JUnit fixed-clock test và Micrometer chỉ giải quyết lớp observability; phải có **persistent registry và broker integration test** để chứng minh số liệu phản ánh tình trạng externalization thật.
+To **monitor incomplete publications**, treat a publication as a **send task to a target whose lifecycle is tracked by the registry**, measure **count + oldest age + per-target backlogs**, and always monitor **the health of the measuring tool itself**. Snapshots, JUnit fixed-clock tests, and Micrometer solve only the observability layer; **persistent registry and broker integration tests** are required to prove metrics reflect real externalization status.
 
-Quan trọng nhất, **incomplete không đồng nghĩa broker chưa nhận** và **completed không đồng nghĩa consumer đã xử lý**. Khi backlog vượt SLO, hãy điều tra nguyên nhân, dùng recovery đúng phiên bản/adapter, giữ event identity, chuẩn bị duplicate và xác nhận completion sau can thiệp. Đưa các bất biến đó vào **quality gate CI** để monitoring không trở thành một dashboard xanh giả.
+Most importantly, **incomplete does not mean the broker never received it**, and **completed does not mean the consumer processed it**. When backlogs breach SLOs, investigate root causes, use version/adapter-appropriate recovery, preserve event identities, expect duplicates, and verify completion after intervention. Put these invariants into **CI quality gates** so monitoring never becomes a false green dashboard.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Working with Application Events, Publication Registry và Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith — Working with Application Events, Publication Registry, and Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)

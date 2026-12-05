@@ -1,57 +1,57 @@
-# Phân biệt Spring Data Neo4j hiện đại với các thế hệ dùng Neo4j-OGM
+# Distinguishing Modern Spring Data Neo4j from Neo4j-OGM-Based Generations
 
-Spring Data Neo4j (SDN) và Neo4j-OGM đều giúp ánh xạ dữ liệu đồ thị thành đối tượng Java, nhưng chúng không phải cùng một thư viện. Ở các thế hệ Spring Data Neo4j cũ, Neo4j-OGM đảm nhiệm phần lớn công việc ánh xạ và quản lý phiên làm việc. Từ Spring Data Neo4j 6 trở đi, SDN có lớp ánh xạ riêng và truy cập cơ sở dữ liệu thông qua Neo4j Java Driver. Sự thay đổi này ảnh hưởng trực tiếp đến annotation, API truy cập dữ liệu, cách quản lý transaction và cách tổ chức mã nguồn.
+Spring Data Neo4j (SDN) and Neo4j-OGM both help map graph data to Java objects, but they are not the same library. In older generations of Spring Data Neo4j, Neo4j-OGM handled most of the mapping and session management work. From Spring Data Neo4j 6 onward, SDN has its own mapping layer and accesses the database through the Neo4j Java Driver. This shift directly affects annotations, data access APIs, transaction management, and how code is structured.
 
-Hiểu rõ ranh giới giữa hai thế hệ giúp bạn chọn đúng API khi xây dựng ứng dụng mới, đồng thời tránh trộn lẫn các thành phần OGM vào một ứng dụng đang dùng SDN hiện đại.
+Understanding the boundary between the two generations helps you choose the right APIs when building new applications, while avoiding mixing OGM components into an application using modern SDN.
 
-## 1. Phân biệt vai trò của hai công nghệ
+## 1. Distinguishing the Roles of the Two Technologies
 
-**Spring Data Neo4j** là một phần của hệ sinh thái Spring Data. Thư viện cung cấp mô hình repository, cơ chế ánh xạ entity, tích hợp transaction của Spring và các API làm việc với Cypher. Mục tiêu là giúp ứng dụng Spring thao tác với node và relationship theo cách nhất quán với các module Spring Data khác.
+**Spring Data Neo4j** is part of the Spring Data ecosystem. The library provides a repository model, entity mapping mechanism, Spring transaction integration, and APIs for working with Cypher. Its goal is to let Spring applications work with nodes and relationships in a way consistent with other Spring Data modules.
 
-**Neo4j-OGM (Object Graph Mapping)** là thư viện ánh xạ đồ thị đối tượng sang đồ thị Neo4j. OGM cung cấp annotation mô tả node và relationship, cùng các API như `SessionFactory` và `Session` để mở phiên, tải và lưu đồ thị. Trong các thế hệ Spring Data Neo4j cũ, SDN dựa vào OGM cho phần ánh xạ và tương tác với Neo4j.
+**Neo4j-OGM (Object Graph Mapping)** is a library that maps an object graph to a Neo4j graph. OGM provides annotations describing nodes and relationships, along with APIs such as `SessionFactory` and `Session` to open sessions, load, and save the graph. In older generations of Spring Data Neo4j, SDN relied on OGM for mapping and interacting with Neo4j.
 
-Từ dòng **Spring Data Neo4j 6.x**, SDN chuyển sang sử dụng Neo4j Java Driver và triển khai lớp ánh xạ của chính mình. Vì vậy, một ứng dụng dùng SDN hiện đại không cần Neo4j-OGM để ánh xạ entity. OGM vẫn là một thư viện riêng; việc nó xuất hiện trong một dự án cũ không có nghĩa các API OGM tiếp tục là API của SDN hiện đại.
+Starting with the **Spring Data Neo4j 6.x** generation, SDN switched to using the Neo4j Java Driver and implemented its own mapping layer. Therefore, an application using modern SDN does not need Neo4j-OGM for entity mapping. OGM remains a separate library; seeing it in an older project does not mean OGM APIs continue to be the APIs of modern SDN.
 
-## 2. So sánh hai thế hệ
+## 2. Comparing the Two Generations
 
-| Khía cạnh | Spring Data Neo4j thế hệ cũ dùng OGM | Spring Data Neo4j hiện đại (6.x trở đi) |
+| Aspect | Legacy OGM-Based Spring Data Neo4j | Modern Spring Data Neo4j (6.x and Later) |
 |---|---|---|
-| Lớp ánh xạ | Dựa vào Neo4j-OGM | Lớp ánh xạ do SDN cung cấp |
-| Kết nối cơ sở dữ liệu | OGM quản lý tương tác qua các driver tương ứng | Neo4j Java Driver |
-| Annotation entity | Thường dùng `@NodeEntity` và annotation thuộc `org.neo4j.ogm.annotation` | Dùng `@Node`, `@Relationship`, `@Property` thuộc `org.springframework.data.neo4j.core.schema` |
-| API làm việc với dữ liệu | `SessionFactory`, `Session` của OGM; SDN có thể cung cấp repository ở tầng Spring | `Neo4jRepository`, `Neo4jTemplate`, `Neo4jClient` |
-| Truy vấn | OGM session và các cơ chế truy vấn được tích hợp trong thế hệ SDN tương ứng | Derived query, `@Query` với Cypher, hoặc `Neo4jClient` |
-| Transaction | Gắn với vòng đời session và tích hợp OGM của thế hệ cũ | Tích hợp transaction Spring với Neo4j Java Driver qua transaction manager của SDN |
-| Gói annotation | `org.neo4j.ogm.annotation` | `org.springframework.data.neo4j.core.schema` |
+| Mapping layer | Relies on Neo4j-OGM | Mapping layer provided by SDN |
+| Database connectivity | OGM manages interaction through corresponding drivers | Neo4j Java Driver |
+| Entity annotations | Commonly uses `@NodeEntity` and annotations from `org.neo4j.ogm.annotation` | Uses `@Node`, `@Relationship`, `@Property` from `org.springframework.data.neo4j.core.schema` |
+| Data access APIs | OGM `SessionFactory`, `Session`; SDN could provide repositories at the Spring layer | `Neo4jRepository`, `Neo4jTemplate`, `Neo4jClient` |
+| Querying | OGM sessions and query mechanisms integrated in the corresponding SDN generation | Derived queries, `@Query` with Cypher, or `Neo4jClient` |
+| Transactions | Tied to legacy session lifecycle and OGM integration | Integrates Spring transactions with the Neo4j Java Driver via SDN's transaction manager |
+| Annotation package | `org.neo4j.ogm.annotation` | `org.springframework.data.neo4j.core.schema` |
 
-Tên annotation có thể giống nhau giữa hai hệ sinh thái, chẳng hạn `@Id` hoặc `@Relationship`, nhưng package và cơ chế thực thi có thể khác. Khi đọc hoặc di chuyển mã nguồn, hãy kiểm tra import thực tế thay vì chỉ nhìn tên annotation.
+Annotation names can look identical across the two ecosystems, such as `@Id` or `@Relationship`, yet their packages and execution mechanisms can differ. When reading or migrating source code, inspect the actual imports rather than just looking at annotation names.
 
-## 3. Mô hình truy cập dữ liệu trong SDN hiện đại
+## 3. Data Access Model in Modern SDN
 
-Trong ứng dụng dùng SDN hiện đại, các thành phần thường được tổ chức theo luồng sau:
+In an application using modern SDN, components are typically organized along the following flow:
 
 ```mermaid
 flowchart TD
-    A[Service của ứng dụng Spring] --> B[Repository hoặc Neo4jTemplate]
-    A --> C[Neo4jClient khi cần Cypher trực tiếp]
+    A[Spring application service] --> B[Repository or Neo4jTemplate]
+    A --> C[Neo4jClient when direct Cypher is needed]
     B --> D[Spring Data Neo4j mapping]
     C --> E[Neo4j Java Driver]
     D --> E
     E --> F[(Neo4j Database)]
 ```
 
-Các thành phần có vai trò khác nhau:
+The components have distinct roles:
 
-- `Neo4jRepository` cung cấp thao tác CRUD và truy vấn theo quy ước tên phương thức hoặc theo `@Query`.
-- `Neo4jTemplate` cung cấp API thao tác entity ở tầng template, hữu ích khi cần điều khiển quy trình đọc và ghi chi tiết hơn repository.
-- `Neo4jClient` thực thi Cypher và ánh xạ các giá trị trả về. Đây là lựa chọn phù hợp khi kết quả truy vấn là dữ liệu tổng hợp, scalar hoặc projection tùy chỉnh.
-- Neo4j Java Driver quản lý kết nối và thực thi giao dịch ở tầng giao tiếp với máy chủ Neo4j.
+- `Neo4jRepository` provides CRUD operations and queries by method name convention or `@Query`.
+- `Neo4jTemplate` provides a template-level entity operations API, useful when finer-grained control over reading and writing workflows is needed beyond repositories.
+- `Neo4jClient` executes Cypher and maps returned values. It is an appropriate choice when query results are aggregated data, scalars, or custom projections.
+- The Neo4j Java Driver manages connections and executes transactions at the communication layer with the Neo4j server.
 
-Bạn có thể dùng repository cho các thao tác miền nghiệp vụ thông thường, sau đó dùng `@Query` hoặc `Neo4jClient` cho truy vấn đồ thị đặc thù. Không cần tạo một OGM `Session` để sử dụng các API này.
+You can use repositories for ordinary domain operations, and then use `@Query` or `Neo4jClient` for specialized graph queries. There is no need to create an OGM `Session` to use these APIs.
 
-## 4. Ví dụ entity và repository theo SDN hiện đại
+## 4. Entity and Repository Example in Modern SDN
 
-Entity dưới đây mô tả một node `Person` có quan hệ có hướng `KNOWS` tới các node `Person` khác:
+The entity below describes a `Person` node with a directed `KNOWS` relationship to other `Person` nodes:
 
 ```java
 import java.util.HashSet;
@@ -97,14 +97,14 @@ public class Person {
 }
 ```
 
-Các annotation trong ví dụ thuộc package schema của Spring Data Neo4j:
+The annotations in the example belong to Spring Data Neo4j's schema package:
 
-- `@Node("Person")` xác định label của node.
-- `@Id` đánh dấu thuộc tính định danh của entity; `@GeneratedValue` yêu cầu SDN tạo giá trị định danh theo cơ chế được cấu hình.
-- `@Property("full_name")` ánh xạ thuộc tính Java `name` sang property `full_name` trong Neo4j.
-- `@Relationship` mô tả loại và hướng của relationship. `OUTGOING` nghĩa là relationship đi từ node `Person` hiện tại tới các node trong `friends`.
+- `@Node("Person")` specifies the node's label.
+- `@Id` marks the entity's identifier property; `@GeneratedValue` instructs SDN to generate identifier values via the configured mechanism.
+- `@Property("full_name")` maps the Java property `name` to the `full_name` property in Neo4j.
+- `@Relationship` describes the type and direction of the relationship. `OUTGOING` means the relationship goes from the current `Person` node to the nodes in `friends`.
 
-Repository có thể khai báo như sau:
+A repository can be declared as follows:
 
 ```java
 import java.util.List;
@@ -125,11 +125,11 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Phương thức `findByName` minh họa truy vấn theo thuộc tính Java của entity. Phương thức `findFriendsByName` dùng Cypher tường minh để biểu đạt quan hệ đồ thị. Kết quả `RETURN friend` trả về node cần ánh xạ thành `Person`. Khi viết truy vấn tùy chỉnh, hãy bảo đảm cấu trúc dữ liệu trả về phù hợp với kiểu kết quả khai báo; nếu chỉ trả về một vài cột thì nên dùng projection hoặc kiểu dữ liệu tương ứng thay vì yêu cầu SDN dựng một entity đầy đủ.
+The `findByName` method illustrates querying by a Java property on the entity. The `findFriendsByName` method uses explicit Cypher to express the graph relationship. The `RETURN friend` result returns nodes to be mapped into `Person`. When writing custom queries, ensure the returned data structure matches the declared return type; if returning only a few columns, use a projection or matching data type rather than asking SDN to construct a full entity.
 
-## 5. Truy vấn Cypher trực tiếp bằng Neo4jClient
+## 5. Direct Cypher Queries with Neo4jClient
 
-Khi cần lấy một giá trị đơn giản hoặc kết quả tổng hợp, `Neo4jClient` giúp tránh phải ánh xạ toàn bộ kết quả thành entity. Ví dụ sau lấy tên những người mà một người biết:
+When you need to retrieve a simple value or aggregated result, `Neo4jClient` helps avoid having to map the entire result into entities. The following example fetches the names of people a person knows:
 
 ```java
 import java.util.List;
@@ -160,11 +160,11 @@ public class PersonQueryRepository {
 }
 ```
 
-Tham số `name` được bind vào `$name`, nhờ đó dữ liệu đầu vào không bị nối trực tiếp vào chuỗi Cypher. `fetchAs(String.class)` khai báo kiểu kết quả, còn `mappedBy` chuyển từng record thành chuỗi. Với truy vấn trả về nhiều cột, bạn có thể ánh xạ mỗi record thành một DTO hoặc kiểu projection phù hợp.
+The `name` parameter is bound to `$name`, preventing input data from being concatenated directly into the Cypher string. `fetchAs(String.class)` declares the result type, while `mappedBy` converts each record into a string. For queries returning multiple columns, you can map each record to an appropriate DTO or projection type.
 
-## 6. Mã kiểu OGM trong dự án thế hệ cũ
+## 6. OGM-Style Code in Legacy Projects
 
-Một entity dùng Neo4j-OGM thường có dạng sau (đây là ví dụ nhận diện mã cũ, không phải cách khai báo entity cho SDN hiện đại):
+An entity using Neo4j-OGM typically looks like this (this is an example for recognizing legacy code, not how to declare entities for modern SDN):
 
 ```java
 import java.util.Set;
@@ -181,20 +181,20 @@ public class Person {
     @GeneratedValue
     private Long id;
 
-    @Relationship(type = "KNOWS", direction = Relationship.OUTGOING)
+    @Relationship(type = "KNOWS", direction = Relationship.Direction.OUTGOING)
     private Set<Person> friends;
 }
 ```
 
-Đoạn mã này dùng annotation từ `org.neo4j.ogm.annotation`, đặc biệt là `@NodeEntity`. Ở tầng truy cập dữ liệu, ứng dụng OGM thường làm việc với `SessionFactory` và `Session`, chẳng hạn mở session rồi gọi `load` hoặc `save`. Đây là mô hình API của OGM. Trong SDN hiện đại, bạn dùng repository, template hoặc client của Spring Data Neo4j thay cho việc đưa OGM `Session` vào service.
+This code uses annotations from `org.neo4j.ogm.annotation`, notably `@NodeEntity`. In the data access layer, OGM applications typically work with `SessionFactory` and `Session`, such as opening a session and calling `load` or `save`. That is OGM's API model. In modern SDN, you use Spring Data Neo4j's repositories, templates, or clients instead of passing an OGM `Session` into services.
 
-Đừng chỉ đổi `@NodeEntity` thành `@Node` rồi xem việc nâng cấp đã hoàn tất. Cần chuyển cả cách tạo kết nối, truy vấn, lưu entity và quản lý transaction sang các API của SDN hiện đại.
+Do not merely swap `@NodeEntity` to `@Node` and consider the upgrade complete. You must migrate connection setup, queries, entity persistence, and transaction management over to modern SDN APIs as well.
 
-## 7. Transaction trong SDN hiện đại
+## 7. Transactions in Modern SDN
 
-SDN hiện đại tích hợp với cơ chế transaction của Spring. Khi một nghiệp vụ cần nhiều thao tác Neo4j cùng thành công hoặc cùng rollback, hãy đặt ranh giới transaction ở tầng service bằng `@Transactional` và bảo đảm ứng dụng sử dụng transaction manager Neo4j phù hợp. SDN cung cấp transaction manager cho cả cách làm việc imperative và reactive; lựa chọn phải khớp với API mà ứng dụng đang sử dụng.
+Modern SDN integrates with Spring's transaction mechanism. When a business operation requires multiple Neo4j operations to succeed together or roll back together, place the transaction boundary at the service layer using `@Transactional` and ensure the application uses the appropriate Neo4j transaction manager. SDN provides transaction managers for both imperative and reactive programming models; the choice must match the APIs the application uses.
 
-Ví dụ về ranh giới nghiệp vụ:
+Example of a business boundary:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -216,34 +216,34 @@ public class PersonService {
 }
 ```
 
-Ví dụ này minh họa vị trí đặt transaction cho một nghiệp vụ ghi dữ liệu. Trong ứng dụng thực tế, cần kiểm tra cấu hình driver, transaction manager và kiểu lập trình đồng bộ hoặc reactive để bảo đảm mọi thao tác trong nghiệp vụ tham gia cùng transaction mong muốn.
+This example illustrates where to place a transaction for a data write operation. In real applications, check the driver configuration, transaction manager, and synchronous or reactive programming model to ensure all operations in the business flow participate in the intended transaction.
 
-## 8. Những điểm cần rà soát khi chuyển từ OGM sang SDN
+## 8. Checklist When Migrating from OGM to SDN
 
-Khi nâng cấp một ứng dụng dùng thế hệ SDN dựa trên OGM, hãy rà soát lần lượt các phần sau:
+When upgrading an application that uses an OGM-based SDN generation, review the following areas in sequence:
 
-1. **Dependency và import:** xác định dependency OGM còn được dùng trực tiếp ở đâu. Chuyển annotation entity sang `org.springframework.data.neo4j.core.schema` và loại bỏ import OGM khi không còn thành phần nào cần nó.
-2. **Mô hình entity:** kiểm tra label node, tên property, hướng relationship, kiểu dữ liệu và các lớp mang thuộc tính relationship. Đảm bảo mô hình Java phản ánh đúng cấu trúc đồ thị cần lưu.
-3. **Định danh:** xem lại cách sinh và lưu ID. Không nên xây dựng định danh nghiệp vụ lâu dài dựa vào internal ID của Neo4j; nếu cần định danh ổn định ngoài hệ thống, hãy cân nhắc ID do ứng dụng quản lý như UUID.
-4. **API đọc và ghi:** thay các lời gọi `Session.load` hoặc `Session.save` bằng repository, `Neo4jTemplate`, `Neo4jClient` hoặc driver ở đúng tầng phù hợp. Chọn API theo mục tiêu: entity, thao tác template hay kết quả Cypher tùy chỉnh.
-5. **Truy vấn:** kiểm tra lại Cypher và hình dạng record trả về. Một truy vấn trả về node, relationship, path hoặc các cột tổng hợp có yêu cầu ánh xạ khác nhau.
-6. **Transaction:** chuyển cấu hình và ranh giới transaction sang cơ chế tích hợp của SDN với Spring. Kiểm tra rollback khi một bước trong nghiệp vụ thất bại.
-7. **Kiểm thử đồ thị:** kiểm tra việc lưu rồi đọc lại node và relationship, hướng relationship, property được ánh xạ, kết quả truy vấn tùy chỉnh và hành vi transaction.
-8. **Hiệu năng:** dùng `EXPLAIN` hoặc `PROFILE` trong Neo4j để xem kế hoạch thực thi, đồng thời kiểm tra index và constraint cho các thuộc tính thường được tìm kiếm.
+1. **Dependencies and imports:** identify where OGM dependencies are still used directly. Switch entity annotations to `org.springframework.data.neo4j.core.schema` and remove OGM imports once no components require them.
+2. **Entity model:** verify node labels, property names, relationship directions, data types, and classes holding relationship properties. Ensure the Java model accurately reflects the graph structure to persist.
+3. **Identifiers:** review how IDs are generated and stored. Do not build long-term business identifiers on Neo4j internal IDs; if stable identifiers outside the system are needed, consider application-managed IDs such as UUIDs.
+4. **Read and write APIs:** replace `Session.load` or `Session.save` calls with repositories, `Neo4jTemplate`, `Neo4jClient`, or the driver at the appropriate layer. Choose the API by goal: entities, template operations, or custom Cypher results.
+5. **Queries:** re-verify Cypher and returned record shapes. Queries returning nodes, relationships, paths, or aggregated columns have different mapping requirements.
+6. **Transactions:** move transaction configuration and boundaries to SDN's Spring integration mechanism. Verify rollback behavior when a step in the business flow fails.
+7. **Graph testing:** verify saving and reading back nodes and relationships, relationship directions, mapped properties, custom query results, and transaction behavior.
+8. **Performance:** use `EXPLAIN` or `PROFILE` in Neo4j to inspect execution plans, and verify indexes and constraints for frequently searched properties.
 
-Không nên thực hiện nâng cấp bằng cách thay dependency trước rồi xử lý lỗi biên dịch một cách máy móc. Những thay đổi về mapping và truy vấn có thể làm ứng dụng chạy được nhưng trả về đồ thị thiếu hoặc khác với dữ liệu mong đợi. Hãy kiểm tra hành vi đọc/ghi trên một tập dữ liệu đại diện.
+Do not perform an upgrade by replacing dependencies first and mechanically fixing compilation errors. Changes in mapping and querying can leave the application compiling and running while returning an incomplete graph or data differing from expectations. Verify read/write behavior against a representative dataset.
 
-## 9. Chọn cách tiếp cận nào?
+## 9. Which Approach Should You Choose?
 
-- Với **ứng dụng mới dùng Spring**, hãy bắt đầu bằng Spring Data Neo4j hiện đại và Neo4j Java Driver. Dùng repository cho thao tác entity thông thường, `@Query` cho truy vấn miền nghiệp vụ cần Cypher và `Neo4jClient` cho kết quả tùy chỉnh.
-- Với **ứng dụng cũ đang dùng SDN và OGM**, trước hết xác định phiên bản và các API OGM đang được gọi. Lập kế hoạch chuyển đổi mapping, truy vấn và transaction như một thay đổi kiến trúc có kiểm thử.
-- Với **ứng dụng dùng OGM độc lập**, chỉ tiếp tục OGM khi đó là lựa chọn có chủ đích và tương thích với nền tảng của dự án. Không thêm OGM vào chỉ vì thấy ví dụ cũ sử dụng `SessionFactory` hoặc `@NodeEntity`.
+- For **new Spring applications**, start with modern Spring Data Neo4j and the Neo4j Java Driver. Use repositories for standard entity operations, `@Query` for domain queries needing Cypher, and `Neo4jClient` for custom results.
+- For **legacy applications using SDN and OGM**, first identify the exact version and which OGM APIs are being called. Plan migrating mapping, queries, and transactions as a tested architectural change.
+- For **applications using standalone OGM**, continue with OGM only when it is an intentional choice compatible with the project's platform. Do not pull OGM into a project simply because an old example uses `SessionFactory` or `@NodeEntity`.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao một entity có `@NodeEntity` và import từ `org.neo4j.ogm.annotation` thường cho thấy dự án đang dùng mô hình OGM?
-2. Từ Spring Data Neo4j 6.x, thành phần nào đảm nhiệm kết nối và thực thi truy vấn tới Neo4j?
-3. Khi cần trả về danh sách tên thay vì entity, vì sao `Neo4jClient` có thể phù hợp hơn repository?
-4. Khi di chuyển từ OGM, vì sao cần kiểm tra lại cả mapping relationship và ranh giới transaction?
+1. Why does an entity with `@NodeEntity` and imports from `org.neo4j.ogm.annotation` usually indicate the project uses the OGM model?
+2. Since Spring Data Neo4j 6.x, which component handles connecting to and executing queries against Neo4j?
+3. When you need to return a list of names instead of entities, why might `Neo4jClient` be a better fit than a repository?
+4. When migrating from OGM, why do you need to re-verify both relationship mapping and transaction boundaries?
 
-Nếu trả lời được các câu hỏi này, bạn đã nắm được khác biệt kiến trúc cốt lõi: OGM từng là nền tảng ánh xạ của các thế hệ SDN cũ, còn SDN hiện đại sở hữu lớp mapping riêng và làm việc trực tiếp qua Neo4j Java Driver.
+If you can answer these questions, you have grasped the core architectural difference: OGM used to serve as the mapping foundation for older SDN generations, whereas modern SDN owns its own mapping layer and works directly over the Neo4j Java Driver.

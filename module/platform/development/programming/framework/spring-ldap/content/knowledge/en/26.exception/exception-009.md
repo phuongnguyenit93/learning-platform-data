@@ -1,58 +1,58 @@
-# Giữ DN, filter và operation context khi ghi log lỗi
+# Preserving DN, Filter, and Operation Context in Error Logs
 
-## 1. Vì sao lỗi LDAP cần ngữ cảnh?
+## 1. Why Do LDAP Errors Need Context?
 
-Một dịch vụ Java dùng **Spring LDAP** có thể truy vấn người dùng, kiểm tra nhóm, xác thực bằng bind và thay đổi entry qua `LdapTemplate`, `LdapClient` hoặc Object-Directory Mapping (ODM). Các thao tác đó làm việc với những khái niệm riêng của LDAP: **Distinguished Name (DN)**, **search filter**, **base DN**, **search scope**, danh sách thuộc tính, loại thao tác và danh tính tài khoản bind.
+A Java service using **Spring LDAP** can query users, check groups, authenticate via bind, and modify entries through `LdapTemplate`, `LdapClient`, or Object-Directory Mapping (ODM). Those operations work with LDAP-specific concepts: **Distinguished Name (DN)**, **search filter**, **base DN**, **search scope**, attribute lists, operation types, and bind account identities.
 
-Nếu chỉ ghi:
+If the log only records:
 
 ~~~text
 ERROR LDAP operation failed: NamingException
 ~~~
 
-thì người trực vận hành khó xác định lỗi thuộc truy vấn nào, nhánh thư mục nào, máy chủ nào hay thao tác nào. Có thể một lần `SEARCH` ở `ou=people` thất bại do sai filter, trong khi `MODIFY` ở `ou=groups` thất bại vì không đủ quyền; hai lỗi cần cách điều tra hoàn toàn khác nhau.
+then on-call engineers cannot easily tell which query, directory branch, server, or operation failed. A `SEARCH` under `ou=people` might fail because of an invalid filter, while a `MODIFY` under `ou=groups` fails due to insufficient permissions; those two failures require completely different investigations.
 
-Trong chương **Exception**, bài học này hướng dẫn **giữ DN, filter và operation context khi ghi log lỗi** để truy vết đúng yêu cầu, đồng thời bảo vệ dữ liệu cá nhân và bí mật LDAP. “Giữ ngữ cảnh” không có nghĩa ghi nguyên toàn bộ yêu cầu: DN và filter có thể chứa tên người, email, số điện thoại, định danh nhân sự hoặc dữ liệu nhạy cảm. Mục tiêu là **ghi đủ tín hiệu để chẩn đoán, trong hình thức đã được kiểm soát**.
+In the **Exception** chapter, this lesson teaches how to **preserve DN, filter, and operation context when logging errors** so requests can be traced accurately while protecting personal data and LDAP secrets. "Preserving context" does not mean dumping the entire raw request: DNs and filters can contain people's names, emails, phone numbers, employee IDs, or sensitive data. The goal is to **record enough signal to diagnose issues, in a controlled format**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định tập trường log hữu ích cho `SEARCH`, `BIND`, `COMPARE`, `ADD`, `MODIFY`, `DELETE`.
-- Bảo toàn **cấu trúc DN và filter** bằng cách ghi phần được phép, template và trạng thái đã che dữ liệu.
-- Bổ sung trace ID, endpoint logic, thời lượng, giai đoạn thất bại và nhóm exception.
-- Ghi log có cấu trúc trong mã Spring LDAP, ném lại lỗi để không đánh mất nguyên nhân.
-- Kiểm thử log vẫn chẩn đoán được lỗi mà không làm rò rỉ mật khẩu, filter value nhạy cảm hoặc thông tin cá nhân.
+- Identify useful log fields for `SEARCH`, `BIND`, `COMPARE`, `ADD`, `MODIFY`, and `DELETE`.
+- Preserve **DN and filter structure** by logging allowlisted portions, templates, and redacted states.
+- Add trace IDs, logical endpoints, durations, failure stages, and exception categories.
+- Write structured logs in Spring LDAP code and rethrow errors so causes are not lost.
+- Test that logs remain diagnostic without leaking passwords, sensitive filter values, or personal data.
 
-## 2. Những thông tin có giá trị khi chẩn đoán lỗi
+## 2. Valuable Information for Error Diagnosis
 
-Một sự kiện log nên trả lời được các câu hỏi: **đã làm gì, ở đâu, với điều kiện gì, trên endpoint nào, thất bại ở bước nào và có thể liên hệ tới request nào?**
+A log event should answer: **what was attempted, where, under what conditions, against which endpoint, at which step did it fail, and which request does it correlate to?**
 
-| Trường ngữ cảnh | Ví dụ đã kiểm soát | Tác dụng | Lưu ý bảo mật |
+| Context Field | Controlled Example | Purpose | Security Note |
 | --- | --- | --- | --- |
-| `event` | `ldap.operation.failed` | Nhận diện sự kiện ổn định để lọc/đếm | Dùng tên cố định |
-| `operation` | `SEARCH`, `MODIFY`, `BIND` | Biết loại thao tác đang thất bại | Không biến thông tin xác thực thành tên thao tác |
-| `base_dn` hoặc `dn_shape` | `ou=people,dc=example,dc=org` | Biết nhánh thư mục hoặc loại đối tượng | Che RDN chứa tên/email/UID nếu cần |
-| `filter_template` | `(uid={value})` | Biết điều kiện truy vấn và thuộc tính được so khớp | Đây là **mẫu ghi log**, không phải filter có thể gửi nguyên văn đến server |
-| `filter_fields` | `uid`, `objectClass` | Phân biệt lỗi cấu trúc/truy vấn | Không log giá trị người dùng nếu không được phép |
-| `scope` | `SUBTREE` | Phân biệt tìm một entry, một mức và toàn cây | Dùng nhãn theo chính sách ứng dụng |
-| `requested_attrs` | `[cn,mail]` | Biết thuộc tính được yêu cầu | Tên thuộc tính cũng có thể nhạy cảm theo chính sách |
-| `target` | `primary_directory` | Biết cụm LDAP logic cần điều tra | Không nhất thiết tiết lộ hostname nội bộ trong log công khai |
-| `auth_identity_kind` | `service_account` | Phân biệt tài khoản dịch vụ và bind người dùng | Không ghi password hoặc token |
-| `stage` | `CONNECT`, `TLS`, `BIND`, `SEARCH` | Phân biệt lỗi hạ tầng và truy vấn | Chỉ ghi stage mà ứng dụng thực sự biết |
-| `duration_ms` | `84` | Nhìn thấy độ trễ và timeout | Giá trị số, không chứa payload |
-| `error_type` | `CommunicationException` | Phân nhóm nguyên nhân | Tránh tự ghi toàn bộ message chứa payload |
-| `trace_id` hoặc `correlation_id` | ID do hệ thống tracing cấp | Nối log LDAP với request và các service khác | Không lấy trực tiếp input chưa chuẩn hóa làm ID |
+| `event` | `ldap.operation.failed` | Identify a stable event for filtering/counting | Use a fixed constant name |
+| `operation` | `SEARCH`, `MODIFY`, `BIND` | Identify which operation type failed | Do not turn credentials into operation names |
+| `base_dn` or `dn_shape` | `ou=people,dc=example,dc=org` | Identify the directory branch or object type | Mask RDNs containing names/emails/UIDs if needed |
+| `filter_template` | `(uid={value})` | Identify query conditions and matched attributes | This is a **log template**, not a filter to send verbatim to the server |
+| `filter_fields` | `uid`, `objectClass` | Distinguish structural/query bugs | Do not log user values unless permitted |
+| `scope` | `SUBTREE` | Distinguish single-entry, one-level, and subtree searches | Use labels per application policy |
+| `requested_attrs` | `[cn,mail]` | Identify requested attributes | Attribute names can also be sensitive per policy |
+| `target` | `primary_directory` | Identify which logical LDAP cluster to investigate | Not required to expose internal hostnames in public logs |
+| `auth_identity_kind` | `service_account` | Distinguish service account binds from user binds | Never log passwords or tokens |
+| `stage` | `CONNECT`, `TLS`, `BIND`, `SEARCH` | Separate infrastructure failures from query failures | Only log stages the application actually knows |
+| `duration_ms` | `84` | Spot latency and timeouts | Numeric value; contains no payload |
+| `error_type` | `CommunicationException` | Group root causes | Avoid dumping full messages that embed payloads |
+| `trace_id` or `correlation_id` | ID issued by tracing system | Correlate LDAP logs across requests and services | Never use raw unvalidated input directly as an ID |
 
-**Không phải thao tác nào cũng có filter.** `BIND`, `ADD`, `MODIFY` và `DELETE` chủ yếu gắn với DN mục tiêu; `SEARCH` còn cần base DN, search scope, filter và thuộc tính yêu cầu. Mọi sự kiện nên có **operation** rõ ràng thay vì một chuỗi lỗi chung chung.
+**Not every operation has a filter.** `BIND`, `ADD`, `MODIFY`, and `DELETE` primarily target a DN; `SEARCH` also involves a base DN, search scope, filter, and requested attributes. Every event should carry an explicit **operation** instead of a generic error string.
 
-### 2.1. Ví dụ log thiếu và log đủ ngữ cảnh
+### 2.1. Example of Sparse vs. Context-Rich Logs
 
-Log quá ít thông tin:
+Too little information:
 
 ~~~text
 WARN LDAP error
 ~~~
 
-Log có thể truy vết mà không đưa dữ liệu cá nhân vào message:
+Traceable log without placing personal data in the message:
 
 ~~~text
 event=ldap.operation.failed
@@ -68,63 +68,63 @@ duration_ms=84
 error_type=CommunicationException
 ~~~
 
-Các trường có thể được ghi qua structured logger thành JSON thay vì nhiều dòng như ví dụ. Cấu trúc log có thể thay đổi theo framework; yếu tố quan trọng là **tên trường ổn định, giá trị an toàn và đủ thông tin để liên hệ tới thao tác gốc**.
+Fields can be emitted via a structured logger as JSON rather than multiple lines as shown. The exact log format may vary by framework; what matters is **stable field names, safe values, and enough information to link back to the originating operation**.
 
-## 3. Ghi DN đủ hữu ích nhưng tránh lộ dữ liệu
+## 3. Logging Useful DNs Without Leaking Data
 
-DN xác định một entry trong LDAP; ví dụ:
+A DN identifies an entry in LDAP; for example:
 
 ~~~text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ~~~
 
-Các thành phần `ou=people` và `dc=example,dc=org` thường có ích để định vị nhánh lỗi. Nhưng `uid=an.nguyen` là định danh người dùng và có thể thuộc dữ liệu cá nhân; các RDN dạng `cn=Nguyễn Văn A` hoặc `mail=...` còn nhạy cảm hơn.
+Components like `ou=people` and `dc=example,dc=org` are usually helpful for locating the failing branch. However, `uid=an.nguyen` is a user identifier and can constitute personal data; RDNs such as `cn=Nguyễn Văn A` or `mail=...` are even more sensitive.
 
-Hãy chọn mức log theo chính sách dữ liệu:
+Choose logging granularity according to data policy:
 
-| Tình huống | Thông tin nên giữ | Thông tin nên che |
+| Scenario | Information to Keep | Information to Mask |
 | --- | --- | --- |
-| Search theo nhánh nhân viên | Base DN ở mức nhánh `ou=people,dc=example,dc=org` nếu được phép | Giá trị UID/email trong RDN hay filter |
-| Modify một entry cụ thể | `operation=MODIFY`, `dn_parent`, `rdn_attribute=uid`, correlation ID | `rdn_value` chứa định danh cá nhân |
-| Xóa entry nhóm | `operation=DELETE`, loại entry và nhánh nhóm | Tên nhóm nhạy cảm hoặc DN đầy đủ theo phân loại |
-| Bind tài khoản dịch vụ | `auth_identity_kind=service_account`, alias được phép | Mật khẩu, secret, DN bind nhạy cảm |
-| Bind theo người dùng cuối | `auth_identity_kind=end_user`, trace ID | DN người dùng đầy đủ, mật khẩu và dữ liệu xác thực |
+| Searching an employee branch | Branch-level base DN `ou=people,dc=example,dc=org` if allowed | UID/email values in RDNs or filters |
+| Modifying a specific entry | `operation=MODIFY`, `dn_parent`, `rdn_attribute=uid`, correlation ID | `rdn_value` containing personal identifiers |
+| Deleting a group entry | `operation=DELETE`, entry type, and group branch | Sensitive group names or full DNs depending on classification |
+| Service account bind | `auth_identity_kind=service_account`, approved alias | Passwords, secrets, sensitive bind DNs |
+| End-user bind | `auth_identity_kind=end_user`, trace ID | Full user DN, passwords, and authentication data |
 
-Đối với môi trường nội bộ có quyền truy cập log hạn chế, tổ chức có thể cho phép ghi một số DN đầy đủ để điều tra. Quyết định này cần dựa trên **phân loại dữ liệu, mục đích và thời hạn lưu giữ**, không mặc định rằng “DN không phải mật khẩu nên có thể log tự do”.
+For internal environments with restricted log access, an organization may permit logging certain full DNs for investigation. That decision should be grounded in **data classification, purpose, and retention limits**, never assuming "a DN isn't a password so it can be logged freely".
 
-### 3.1. DN không phải một chuỗi có thể tách bừa bằng dấu phẩy
+### 3.1. A DN Is Not a String to Split Arbitrarily by Commas
 
-DN dùng cú pháp đặc biệt theo RFC 4514. Giá trị RDN có thể chứa dấu phẩy đã escape, ký tự đặc biệt hoặc nhiều thành phần:
+DNs use special syntax per RFC 4514. An RDN value can contain escaped commas, special characters, or multi-valued components:
 
 ~~~text
 cn=Doe\, Jane,ou=people,dc=example,dc=org
 ~~~
 
-Tách DN bằng `split(",")` có thể làm sai cấu trúc và dẫn đến log che dữ liệu không đúng. Khi cần xử lý DN, dùng bộ phân tích phù hợp, chẳng hạn `javax.naming.ldap.LdapName` hoặc tiện ích DN của Spring LDAP, sau đó áp dụng **chính sách cho phép trường cụ thể**. Không giả định parser tự che PII; việc redaction là trách nhiệm riêng.
+Splitting a DN with `split(",")` can corrupt its structure and cause improper log masking. When parsing a DN is required, use a proper parser such as `javax.naming.ldap.LdapName` or Spring LDAP DN utilities, then apply a **field-specific allowlist policy**. Never assume a parser automatically masks PII; redaction is a separate responsibility.
 
-Nếu không có cơ chế sanitize đáng tin, log `dn_kind=person_entry` và `base_dn` đã được phê duyệt thay vì ghi nguyên `target_dn`. Có thể thêm mã tham chiếu nội bộ được sinh an toàn để tìm bản ghi tương ứng trong hệ thống có thẩm quyền.
+Without a reliable sanitization mechanism, log `dn_kind=person_entry` and an approved `base_dn` instead of printing raw `target_dn`. You can also add a safely generated internal reference ID to look up the corresponding record in an authorized system.
 
-## 4. Giữ filter và cấu trúc truy vấn mà không làm lộ giá trị
+## 4. Preserving Filters and Query Structure Without Exposing Values
 
-Filter LDAP là thành phần quan trọng khi chẩn đoán lỗi `SEARCH`: dùng sai thuộc tính, sai dấu ngoặc, dùng giá trị rỗng, thiết kế truy vấn quá rộng hoặc filter không phù hợp schema đều có thể gây sự cố.
+LDAP filters are critical when diagnosing `SEARCH` errors: wrong attributes, mismatched parentheses, empty values, overly broad queries, or schema-incompatible filters can all cause failures.
 
-Ví dụ filter:
+Example filter:
 
 ~~~text
 (&(objectClass=person)(uid=an.nguyen))
 ~~~
 
-Cấu trúc `(&(objectClass=person)(uid=...))` hữu ích cho người điều tra; nhưng `an.nguyen` có thể là PII. Vì vậy, phân biệt ba loại dữ liệu:
+The structure `(&(objectClass=person)(uid=...))` helps investigators, yet `an.nguyen` can be PII. Therefore, distinguish three types of data:
 
-- **Filter thực thi:** filter được thư viện tạo hoặc gửi đến LDAP server, chứa những giá trị cụ thể.
-- **Filter template/shape:** cấu trúc dự kiến được ứng dụng định nghĩa để ghi log, ví dụ `(&(objectClass=person)(uid={value}))`.
-- **Giá trị tham số:** `uid`, email, số điện thoại hoặc các điều kiện do người dùng cung cấp; được che hoặc xử lý theo chính sách.
+- **Executed filter:** the filter built or sent to the LDAP server by the library, containing concrete values.
+- **Filter template/shape:** the expected structure defined by the application for logging, e.g., `(&(objectClass=person)(uid={value}))`.
+- **Parameter values:** `uid`, email, phone number, or user-supplied predicates; masked or processed according to policy.
 
-**Filter template trong log không phải filter LDAP hợp lệ dùng để thực thi.** Ký hiệu `{value}` chỉ đánh dấu vị trí tham số trong bản ghi chẩn đoán. Khi cần xác nhận lỗi encode/escape, phải tái hiện trong lab với dữ liệu giả và kiểm tra cách API xây filter thực tế.
+**A filter template in logs is not a valid LDAP filter for execution.** The `{value}` placeholder simply marks parameter positions in diagnostic records. When needing to verify encoding/escaping bugs, reproduce in a lab with synthetic data and inspect how the API builds the real filter.
 
-### 4.1. Dùng API xây filter an toàn
+### 4.1. Using Safe Filter-Building APIs
 
-Spring LDAP cung cấp `LdapQueryBuilder` để xây filter từ tên thuộc tính và giá trị. Ví dụ:
+Spring LDAP provides `LdapQueryBuilder` to construct filters from attribute names and values. For example:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -136,31 +136,31 @@ ldapTemplate.search(
 );
 ~~~
 
-Với API này, ứng dụng không phải tự nối chuỗi `"(uid=" + uid + ")"` từ input. **Không dùng việc ghi log giá trị đã che để bỏ qua yêu cầu escape/filter validation.** An toàn của quá trình xây truy vấn và an toàn của dữ liệu ghi log là hai việc khác nhau.
+With this API, the application does not manually concatenate `"(uid=" + uid + ")"` from input. **Do not use masked value logging as an excuse to skip escaping/filter validation.** Query-building safety and log data safety are two distinct concerns.
 
-Nếu cần ghi đầy đủ filter để điều tra một sự cố đặc biệt, hãy sử dụng **kênh chẩn đoán được kiểm soát** với phân quyền, phạm vi dữ liệu, thời gian bật và retention rõ ràng. Đừng bật raw filter logging mặc định trên hệ thống có thông tin cá nhân; log message exception có thể vô tình lặp lại raw filter.
+If full filters must be recorded to investigate a specific incident, use a **controlled diagnostic channel** with explicit authorization, data scope, activation window, and retention policy. Never enable raw filter logging by default on systems holding personal data; exception log messages can also accidentally echo raw filters.
 
-### 4.2. Tránh log injection và log quá lớn
+### 4.2. Preventing Log Injection and Oversized Logs
 
-DN, filter hoặc giá trị từ người dùng có thể chứa dấu xuống dòng, ký tự điều khiển, Unicode bất thường hoặc chuỗi rất dài. Nếu chèn trực tiếp vào log dạng text, attacker có thể làm giả một dòng log mới hoặc gây tăng khối lượng log.
+DNs, filters, or user-supplied values can contain newlines, control characters, unusual Unicode, or very long strings. Inserted directly into text logs, they allow attackers to forge log lines or inflate log volume.
 
-Nên dùng logger có cấu trúc, giới hạn độ dài, redaction dựa trên allowlist và **chuẩn hóa các trường định danh không đáng tin** trước khi ghi. Một dấu `[REDACTED]` an toàn và ổn định có ích hơn việc log ẩn một phần nhưng vẫn đủ để nhận diện người dùng qua nhiều trường.
+Use structured loggers, length limits, allowlist-based redaction, and **normalize untrusted identifier fields** before logging. A safe, consistent `[REDACTED]` marker is far better than partial masking that still lets multiple fields correlate to identify a user.
 
-## 5. Operation context: biết chính xác thao tác đã thất bại
+## 5. Operation Context: Knowing Exactly Which Operation Failed
 
-Ngoài DN/filter, cần ghi bối cảnh do ứng dụng biết **tại thời điểm gọi LDAP**. Không chỉ dựa vào `Exception#getMessage()` để khôi phục ngữ cảnh vì exception có thể đã bị translate hoặc message không đủ chi tiết.
+Beyond DNs and filters, log the context known to the application **at the moment of the LDAP call**. Do not rely solely on `Exception#getMessage()` to reconstruct context, since exceptions may be translated or lack detail.
 
-| Operation | Trường nên có | Tránh ghi |
+| Operation | Fields to Include | Avoid Logging |
 | --- | --- | --- |
-| `SEARCH` | Base DN, filter template, scope, danh sách attribute name được phép, limit/timeout dự kiến | Giá trị search chứa PII, toàn bộ kết quả |
-| `BIND` / xác thực | Loại bind (service/user), TLS mode, target alias, giai đoạn lỗi, trace ID | DN/mật khẩu người dùng, token hoặc password bind |
-| `COMPARE` | Entry DN đã sanitize, thuộc tính được so sánh | Giá trị so sánh nhạy cảm |
-| `ADD` | Parent DN, object class/loại entry, thao tác, trace ID | Toàn bộ attributes đầu vào, secret |
-| `MODIFY` | Entry DN dạng an toàn, tên thuộc tính sửa, loại modification, trace ID | Giá trị cũ/mới, mật khẩu hoặc thông tin nhân sự |
-| `DELETE` | DN dạng an toàn, loại entry, trace ID | PII trong DN đầy đủ nếu không được phép |
-| `MODIFY DN` / rename | Parent DN cũ/mới được phép, loại thao tác | RDN giá trị nhạy cảm của hai phía |
+| `SEARCH` | Base DN, filter template, scope, allowlisted attribute names, intended limit/timeout | Search values containing PII, full results |
+| `BIND` / authentication | Bind kind (service/user), TLS mode, target alias, failure stage, trace ID | User DN/password, bind tokens, or bind passwords |
+| `COMPARE` | Sanitized entry DN, compared attribute | Sensitive comparison values |
+| `ADD` | Parent DN, object class/entry kind, operation, trace ID | Full input attributes, secrets |
+| `MODIFY` | Safe entry DN representation, modified attribute names, modification type, trace ID | Old/new values, passwords, or HR data |
+| `DELETE` | Safe DN representation, entry kind, trace ID | PII in full DNs unless authorized |
+| `MODIFY DN` / rename | Permitted old/new parent DNs, operation type | Sensitive RDN values on either side |
 
-Với `MODIFY`, danh sách **tên thuộc tính** có thể đủ để chẩn đoán một lỗi schema hoặc ACL mà không cần ghi nội dung sửa đổi. Ví dụ:
+For `MODIFY`, listing **attribute names** is often enough to diagnose a schema or ACL error without logging the modified contents. For example:
 
 ~~~text
 event=ldap.operation.failed
@@ -175,19 +175,19 @@ error_type=NoSuchAttributeException
 trace_id=c5e19a40
 ~~~
 
-Kể cả tên thuộc tính cũng có thể tiết lộ hoạt động nhạy cảm (ví dụ thay đổi quyền hoặc nhóm đặc biệt); cần phân loại và giới hạn truy cập log tương ứng.
+Even attribute names can reveal sensitive activity (such as changing privileges or special groups); classify and restrict log access accordingly.
 
-### 5.1. Trace ID, endpoint và thời gian
+### 5.1. Trace ID, Endpoint, and Timing
 
-Một trace ID do hệ thống tạo giúp liên hệ lỗi LDAP với yêu cầu HTTP, background job, message hoặc tác vụ batch mà không cần đặt tên người dùng vào log. Ghi thêm `target=primary_directory` hoặc alias cấu hình giúp phân biệt LDAP chính với endpoint dự phòng. Nếu phải phân biệt node thật, có thể lưu hostname đầy đủ trong **log hạ tầng được phân quyền**, còn log ứng dụng chung dùng alias.
+A system-generated trace ID correlates LDAP failures with HTTP requests, background jobs, messages, or batch tasks without placing usernames in logs. Adding `target=primary_directory` or a configured alias separates primary LDAP from standby endpoints. If identifying exact physical nodes is necessary, store full hostnames in **restricted infrastructure logs**, while general application logs use aliases.
 
-`duration_ms` giúp phát hiện timeout hoặc chậm bất thường. Nếu có retry, cần thêm `attempt` hoặc `retry_count` và kết quả cuối cùng để không hiểu nhầm nhiều lần thử là nhiều sự cố độc lập.
+`duration_ms` highlights timeouts or abnormal slowness. When retries occur, include `attempt` or `retry_count` and the final outcome so multiple attempts are not miscounted as separate incidents.
 
-Không ghi endpoint alias một cách tuỳ ý từ input của người dùng; dùng tên cố định được cấu hình. Nếu trace ID đến từ client, phải kiểm tra định dạng và giới hạn độ dài, hoặc dùng ID nội bộ do tầng tracing cấp.
+Never log arbitrary endpoint aliases sourced from user input; use fixed configured names. If a trace ID originates from a client, validate its format and length, or use an internal ID issued by the tracing layer.
 
-## 6. Ví dụ ghi log có ngữ cảnh trong Spring LDAP
+## 6. Example: Context-Aware Logging in Spring LDAP
 
-Đoạn code sau ghi **tên operation, base DN được phép, filter template, trạng thái tham số bị che, endpoint alias, độ trễ và loại exception**, sau đó ném lại exception để tầng trên xử lý. Ví dụ giả định `LdapTemplate` đã được cấu hình dùng `LdapContextSource` an toàn (LDAPS hoặc StartTLS bắt buộc).
+The following code logs **operation name, approved base DN, filter template, redacted parameter state, endpoint alias, latency, and exception type**, then rethrows the exception for upper layers to handle. The example assumes `LdapTemplate` is configured with a secure `LdapContextSource` (enforcing LDAPS or StartTLS).
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -234,7 +234,7 @@ public class DirectorySearchService {
                 System.nanoTime() - startNanos
             );
 
-            // MDC traceId do hệ thống tracing quản lý và chuẩn hóa.
+            // MDC traceId managed and normalized by the tracing system.
             String traceId = MDC.get("traceId");
 
             LOG.warn(
@@ -252,60 +252,60 @@ public class DirectorySearchService {
                 traceId
             );
 
-            // Không nuốt lỗi, không làm mất exception/cause gốc.
+            // Do not swallow the error; preserve original exception/cause.
             throw ex;
         }
     }
 }
 ~~~
 
-Ở đây `LOGGED_BASE_DN` là **nhánh được chính sách cho phép ghi log**, không phải chuỗi DN do người dùng nhập. Tương tự, `FILTER_TEMPLATE` do mã ứng dụng khai báo và được duy trì đồng bộ với cấu trúc truy vấn; tham số `uid` không xuất hiện trong log. Trong thực tế, khi filter phức tạp hoặc được xây động, cần một cơ chế biểu diễn shape/metadata nhất quán để log không mô tả sai truy vấn thật.
+Here `LOGGED_BASE_DN` is a **branch approved by logging policy**, not a user-supplied DN string. Likewise, `FILTER_TEMPLATE` is declared in application code and kept in sync with the query structure; the `uid` parameter never appears in logs. In real systems, when filters are complex or built dynamically, maintain a consistent shape/metadata representation so logs never misdescribe the actual query.
 
-Lưu ý về thiết kế ví dụ:
+Design notes on the example:
 
-- `org.springframework.ldap.NamingException` đại diện cho nhóm ngoại lệ LDAP đã được Spring LDAP chuyển đổi từ JNDI; các lỗi runtime khác hoặc lỗi từ mapper cần được phân loại ở ranh giới phù hợp. Không mặc định mọi `RuntimeException` là lỗi LDAP.
-- Bắt lỗi ở **vị trí biết operation và tham số** giúp tránh ghi log chung chung ở tầng HTTP khi ngữ cảnh đã mất.
-- `LOG.warn(...)` ở đây chủ động không đưa `ex` làm đối số cuối: stack trace và `ex.getMessage()` có thể chứa dữ liệu nhạy cảm. Với log chẩn đoán hạn chế, có thể chọn ghi stack trace sau khi đánh giá rủi ro rò rỉ và kiểm soát truy cập.
-- `throw ex` giữ nguyên exception để tầng gọi quyết định xử lý hoặc chuyển thành lỗi nghiệp vụ; log không thay thế exception propagation.
-- Nếu dự án đã có structured logging/JSON encoder, nên dùng các trường có tên ổn định thay vì parse lại message text. Không đặt dữ liệu chưa sanitize vào MDC dùng chung cho cả request.
+- `org.springframework.ldap.NamingException` represents LDAP exceptions translated by Spring LDAP from JNDI; other runtime errors or mapper failures should be classified at appropriate boundaries. Do not assume every `RuntimeException` is an LDAP error.
+- Catching at **the site that knows the operation and arguments** avoids generic HTTP-layer logging where context has already been lost.
+- `LOG.warn(...)` intentionally omits `ex` as the trailing argument: stack traces and `ex.getMessage()` may contain sensitive data. In restricted diagnostic logs, you may log stack traces after assessing leak risks and access controls.
+- `throw ex` preserves the exception so callers can decide handling or translate to domain errors; logging never replaces exception propagation.
+- If the project uses structured logging/JSON encoders, emit stably named fields rather than re-parsing message text. Never put unsanitized data into shared request-scoped MDC.
 
-### 6.1. Khi filter hoặc DN được tạo động
+### 6.1. When Filters or DNs Are Built Dynamically
 
-Đừng ghi một template cố định nếu truy vấn có thể dùng `AND`, `OR`, thêm điều kiện nhóm hoặc chuyển base DN theo tenant. Hãy xây metadata ở **cùng nơi** xây query: operation, nhánh đã xác thực, loại filter và các attribute name được phép. Nếu một trường nhạy cảm không thể redaction an toàn, lưu nhãn `[REDACTED]` cùng mã truy vết nội bộ. Log phải phản ánh đường code thực sự chạy, tránh suy đoán từ thông báo exception.
+Do not log a static template if a query can vary between `AND`, `OR`, extra group predicates, or tenant-specific base DNs. Build logging metadata in the **exact same place** that constructs the query: operation, validated branch, filter shape, and allowlisted attribute names. When a sensitive field cannot be safely redacted, store `[REDACTED]` alongside an internal trace token. Logs must reflect the actual code path executed rather than guessing from exception messages.
 
-### 6.2. Không ghi một lỗi nhiều lần ở mọi tầng
+### 6.2. Avoid Logging the Same Failure at Every Layer
 
-Nếu `DirectorySearchService` đã ghi sự kiện có trace ID, tầng HTTP/service phía trên có thể chuyển lỗi thành phản hồi thích hợp mà **không lặp toàn bộ log stack**. Việc log trùng ở các tầng làm tăng dữ liệu nhạy cảm, khó đếm sự cố và có thể khiến alert báo nhiều lỗi cho cùng một request.
+If `DirectorySearchService` already logged the event with a trace ID, upper HTTP/service layers can convert the error into an appropriate response **without repeating the full log stack**. Duplicate logging across layers multiplies sensitive data, skews incident counts, and can fire multiple alerts for a single request.
 
-Một quy ước hữu ích là: **tầng biết ngữ cảnh LDAP ghi sự kiện kỹ thuật**, tầng ngoài ghi kết quả nghiệp vụ hoặc HTTP status với cùng trace ID. Hai tầng không cần cùng in lại DN/filter.
+A useful convention is: **the layer with LDAP context logs the technical event**, while outer layers log the business outcome or HTTP status under the same trace ID. Both layers do not need to reprint DNs/filters.
 
-## 7. Bảo toàn nguyên nhân lỗi khi dịch ngoại lệ
+## 7. Preserving Error Cause When Translating Exceptions
 
-Java JNDI có nhóm `javax.naming.NamingException` và các ngoại lệ con. Spring LDAP chuyển nhiều lỗi JNDI thành runtime exception thuộc hệ phân cấp ngoại lệ Spring LDAP. Vì vậy, thông điệp tại tầng controller có thể khác lỗi gốc từ server; nếu chỉ ghi tên lỗi ngoài cùng, người xử lý mất dấu giai đoạn thất bại.
+Java JNDI defines `javax.naming.NamingException` and its subclasses. Spring LDAP translates many JNDI errors into runtime exceptions within the Spring LDAP exception hierarchy. Consequently, messages at the controller layer may differ from the underlying server error; logging only the outermost error name loses sight of the failing stage.
 
-Trong log, ngoài `error_type` có thể dùng một **mã lỗi chuẩn hóa theo ứng dụng**:
+In logs, alongside `error_type`, you can emit an **application-standardized error code**:
 
-| Nhóm sự cố | Tín hiệu thường gặp | Ngữ cảnh bổ sung có ích | Hướng xử lý |
+| Incident Group | Common Signals | Helpful Additional Context | Handling Direction |
 | --- | --- | --- | --- |
-| Không tìm thấy entry | `NameNotFoundException` | Operation, base DN, filter shape | Kiểm tra DN/filter; đôi khi là kết quả nghiệp vụ bình thường |
-| Schema hoặc attribute | `NoSuchAttributeException`, lỗi schema | Operation, loại entry, tên thuộc tính | Kiểm tra schema và cấu trúc thao tác |
-| Không đủ quyền | `NoPermissionException` hoặc LDAP insufficient access | Operation, target alias, auth identity kind | Kiểm tra ACL và danh tính bind |
-| Sai thông tin xác thực | `AuthenticationException` / invalid credentials | `stage=BIND`, service/user bind | Kiểm tra DN, credential, chính sách; không ghi password |
-| Mạng hoặc server ngắt | `CommunicationException`, `ServiceUnavailableException` | `stage=CONNECT/SEARCH`, target, duration, attempt | Xem network/timeout/server; đánh giá retry |
-| TLS/certificate | Lỗi JSSE/PKIX nằm trong cause chain | `stage=TLS`, TLS mode, target | Kiểm tra truststore, SAN/hostname, chain |
-| Filter không hợp lệ | LDAP filter parse error hoặc schema-related error | Filter template và field names | Xác minh filter builder và dữ liệu giả để tái hiện |
+| Entry not found | `NameNotFoundException` | Operation, base DN, filter shape | Check DN/filter; sometimes a normal business outcome |
+| Schema or attribute | `NoSuchAttributeException`, schema errors | Operation, entry type, attribute names | Check schema and operation structure |
+| Insufficient permissions | `NoPermissionException` or LDAP insufficient access | Operation, target alias, auth identity kind | Check ACLs and bind identity |
+| Invalid credentials | `AuthenticationException` / invalid credentials | `stage=BIND`, service/user bind | Check DN, credentials, policies; never log passwords |
+| Network or server drop | `CommunicationException`, `ServiceUnavailableException` | `stage=CONNECT/SEARCH`, target, duration, attempt | Inspect network/timeout/server; evaluate retry |
+| TLS/certificate | JSSE/PKIX error inside cause chain | `stage=TLS`, TLS mode, target | Inspect truststore, SAN/hostname, chain |
+| Invalid filter | LDAP filter parse error or schema-related error | Filter template and field names | Verify filter builder and reproduce with synthetic data |
 
-Các tên exception và lỗi thực tế tùy phiên bản Spring LDAP, nhà cung cấp JNDI và máy chủ thư mục. **Không suy đoán retryability chỉ từ một tên lớp**: cần biết operation, trạng thái kết nối và việc server có thể đã thực hiện thao tác hay chưa.
+Exact exception names and errors depend on Spring LDAP version, JNDI provider, and directory server. **Never infer retryability from a class name alone**: you need the operation, connection state, and whether the server may already have executed the operation.
 
-### 7.1. Giữ cause chain nhưng kiểm soát nội dung log
+### 7.1. Preserving the Cause Chain While Controlling Log Content
 
-Để phục vụ xử lý lỗi, có thể **ném lại exception gốc** hoặc bao bọc bằng exception nghiệp vụ có `cause` thay vì tạo một exception trống:
+To support proper error handling, **rethrow the original exception** or wrap it in a domain exception with `cause` rather than constructing an empty exception:
 
 ~~~java
 try {
     performDirectoryOperation();
 } catch (org.springframework.ldap.NamingException ex) {
-    // Mã ví dụ: ghi context đã được sanitize ở ranh giới LDAP.
+    // Example code: log sanitized context at the LDAP boundary.
     throw new DirectoryUnavailableException(
         "Directory operation failed; use trace ID for diagnostics",
         ex
@@ -313,21 +313,21 @@ try {
 }
 ~~~
 
-`DirectoryUnavailableException` và `performDirectoryOperation()` trong ví dụ là **thành phần giả định của ứng dụng**, không phải lớp/API dựng sẵn của Spring LDAP. Khi triển khai, phải định nghĩa lớp exception nghiệp vụ và chỉ bọc lỗi phù hợp; lỗi như không tìm thấy entry không nên bị chuyển thành “directory unavailable” một cách máy móc.
+`DirectoryUnavailableException` and `performDirectoryOperation()` in the snippet are **hypothetical application components**, not built-in Spring LDAP classes/APIs. In production, define domain exception classes and wrap only appropriate errors; errors like entry not found should not be mechanically turned into "directory unavailable".
 
-**Giữ cause trong exception không có nghĩa phải in toàn bộ cause chain ra log chung.** `NamingException#getMessage()`, `getResolvedName()` hoặc `getRemainingName()` có thể chứa DN, tên entry hay dữ liệu cần che. Log ở mức truy cập rộng nên dùng thông tin allowlist; stack/cause đầy đủ chỉ được xử lý trong kênh chẩn đoán hạn chế nếu chính sách cho phép.
+**Keeping `cause` on an exception does not mean printing the entire cause chain to general logs.** `NamingException#getMessage()`, `getResolvedName()`, or `getRemainingName()` may contain DNs, entry names, or sensitive values. Broadly accessible logs should stick to allowlisted fields; full stacks/causes belong only in restricted diagnostic channels where policy permits.
 
-## 8. Ghi log và retry phải gắn với operation
+## 8. Logging and Retries Must Align with the Operation
 
-Ngữ cảnh của `SEARCH` và `MODIFY` khác nhau cả về cách retry:
+The contexts of `SEARCH` and `MODIFY` also differ in retry behavior:
 
-- Một `SEARCH` chỉ đọc có thể được retry có giới hạn sau lỗi kết nối tạm thời, khi chính sách cho phép và kết nối mới có TLS hợp lệ.
-- Một `MODIFY`, `ADD` hoặc `DELETE` có thể đã được server áp dụng trước khi phản hồi bị mất. Retry mù quáng có thể gây thao tác lặp, kết quả sai hoặc lỗi cạnh tranh.
-- Lỗi `invalidCredentials`, thiếu quyền hoặc filter không hợp lệ thường **không** nên xử lý bằng retry liên tục.
+- A read-only `SEARCH` can undergo bounded retries after transient connection failures when policy allows and new connections use valid TLS.
+- A `MODIFY`, `ADD`, or `DELETE` may already have been applied by the server before the response was lost. Blind retries can cause duplicate operations, corrupted results, or race failures.
+- `invalidCredentials`, insufficient permissions, or invalid filter errors should generally **not** be retried repeatedly.
 
-Do đó, log cần ghi `operation`, `attempt`, `duration_ms` và tình trạng xử lý mà ứng dụng thực sự biết. Với thao tác ghi, tránh tự tuyên bố `applied=false` nếu chỉ biết phía client bị timeout.
+Accordingly, logs should record `operation`, `attempt`, `duration_ms`, and the processing status the application actually knows. For writes, avoid declaring `applied=false` when only a client-side timeout was observed.
 
-### Ví dụ phân biệt hai tình huống
+### Example Distinguishing Two Scenarios
 
 ~~~text
 event=ldap.operation.failed operation=SEARCH target=primary_directory
@@ -339,56 +339,56 @@ dn_kind=person_entry attempt=1 error_type=CommunicationException
 outcome=unknown retry_decision=manual_or_reconcile
 ~~~
 
-Đây là nhãn minh họa. Trong hệ thống thật, quyết định retry phải dựa trên **ngữ nghĩa thao tác, khả năng xảy ra side effect, trạng thái kết nối và chính sách idempotency**, không chỉ dựa vào `error_type`.
+These are illustrative labels. In production systems, retry decisions must depend on **operation semantics, side-effect risk, connection state, and idempotency policy**, not `error_type` alone.
 
-## 9. Thiết kế log an toàn và hữu ích trong vận hành
+## 9. Designing Safe and Operationally Useful Logs
 
-### 9.1. Phân lớp dữ liệu và quyền xem log
+### 9.1. Data Tiering and Log Access Control
 
-Một tổ chức có thể phân log thành:
+An organization can separate logs into tiers:
 
-1. **Log ứng dụng mặc định:** các trường an toàn như event, operation, filter shape, base DN cho phép, endpoint alias, thời lượng và exception type.
-2. **Trace/metrics:** trace ID, tỷ lệ lỗi theo operation/endpoint, p95 latency, tỷ lệ timeout/retry. Không đưa UID/email hay raw filter vào label metric vì **cardinality cao** và rủi ro PII.
-3. **Chẩn đoán hạn chế:** khi thật sự cần phân tích raw DN/filter, chỉ mở theo quy trình phê duyệt, giới hạn người xem, scope, thời gian lưu và redaction. Không bật mặc định trong production.
+1. **Default application logs:** safe fields such as event, operation, filter shape, approved base DN, endpoint alias, duration, and exception type.
+2. **Traces/metrics:** trace ID, error rate by operation/endpoint, p95 latency, timeout/retry rate. Never place UIDs/emails or raw filters into metric labels due to **high cardinality** and PII risk.
+3. **Restricted diagnostics:** when analyzing raw DNs/filters is genuinely required, enable only via an approval workflow with restricted viewers, scope, retention window, and redaction. Never enable by default in production.
 
-Thông điệp gốc từ LDAP server có thể chứa dữ liệu ngoài dự kiến; không tin `ex.getMessage()` đã được sanitize. Nếu cần log nội dung trả về của server để phân tích một lỗi đặc biệt, phải xử lý như dữ liệu không đáng tin và có thể nhạy cảm.
+Raw messages from an LDAP server can include unexpected data; never trust `ex.getMessage()` to be pre-sanitized. If server response content must be logged to investigate a specific incident, treat it as untrusted and potentially sensitive data.
 
-### 9.2. Không đưa những nội dung sau vào log thường
+### 9.2. Never Put These Items in Routine Logs
 
-- Mật khẩu simple bind, secret của tài khoản dịch vụ, client certificate private key, token và thông tin xác thực đầu cuối.
-- Giá trị `userPassword`, thuộc tính cá nhân, toàn bộ `SearchResultEntry` hoặc danh sách nhóm nhạy cảm.
-- Raw search filter chứa email, UID, mã nhân viên, số điện thoại hoặc thông tin người dùng nhập, nếu không có chính sách cho phép.
-- DN đầy đủ với RDN cá nhân khi mục đích truy vết có thể đạt bằng base DN và loại entry.
-- Chứng từ cấu hình TLS chứa mật khẩu truststore/keystore hoặc các trường nhạy cảm từ exception message.
+- Simple bind passwords, service account secrets, client certificate private keys, tokens, and end-user credentials.
+- `userPassword` values, personal attributes, full `SearchResultEntry` payloads, or sensitive group memberships.
+- Raw search filters containing emails, UIDs, employee IDs, phone numbers, or user inputs unless explicitly authorized.
+- Full DNs with personal RDNs when tracing needs can be met with base DN and entry kind.
+- TLS configuration strings containing truststore/keystore passwords or sensitive fields from exception messages.
 
-Giới hạn độ dài mỗi trường, che dữ liệu trước khi ghi, cấu hình retention và quyền xem log theo chính sách. **Bảo vệ log là một phần của bảo vệ dữ liệu LDAP**.
+Cap field lengths, redact data before writing, and enforce retention and access controls per policy. **Protecting logs is part of protecting LDAP data.**
 
-### 9.3. Chuẩn hóa tên trường
+### 9.3. Standardizing Field Names
 
-Nên thống nhất trong toàn module những tên như `ldap.operation`, `ldap.target`, `ldap.base_dn`, `ldap.filter_shape`, `ldap.stage`, `ldap.error_type` và `trace.id`. Nếu sử dụng JSON logger hoặc OpenTelemetry, ánh xạ sang convention thống nhất của tổ chức để dễ tìm kiếm. Dùng giá trị hữu hạn cho operation/stage/target thay vì chuỗi do người dùng điều khiển.
+Standardize across the module on names like `ldap.operation`, `ldap.target`, `ldap.base_dn`, `ldap.filter_shape`, `ldap.stage`, `ldap.error_type`, and `trace.id`. When using a JSON logger or OpenTelemetry, map to the organization's unified conventions for easy querying. Use bounded enum-like values for operation/stage/target instead of user-controlled strings.
 
-Không cần mọi log đều chứa tất cả trường. `SEARCH` có filter, `MODIFY` có danh sách tên thuộc tính sửa và DN mục tiêu đã che; điều quan trọng là **tên trường và chính sách redaction được áp dụng nhất quán**.
+Not every log entry needs every field. `SEARCH` includes a filter, while `MODIFY` includes modified attribute names and a masked target DN; what matters is **consistent field naming and redaction enforcement**.
 
-## 10. Kiểm thử để log có ích mà không rò rỉ dữ liệu
+## 10. Testing That Logs Are Useful Without Leaking Data
 
-Một bài test chỉ xác nhận “có gọi `logger.warn`” không đủ. Cần kiểm tra nội dung có **đúng ngữ cảnh**, không lộ bí mật, exception vẫn được propagate và log không bị giả mạo bởi input.
+A test that merely asserts "`logger.warn` was called" is insufficient. Verify that log contents carry **accurate context**, expose no secrets, propagate exceptions, and cannot be forged via input.
 
-| Ca kiểm thử | Cách dựng | Kết quả mong đợi |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| Search thất bại | Dùng một LDAP server/fake context gây lỗi mạng | Có `operation=SEARCH`, base DN và filter template đúng, cùng trace ID |
-| Modify thất bại | Mô phỏng lỗi ACL hoặc schema | Có `operation=MODIFY` và loại/tên thuộc tính được phép; không chứa giá trị cũ/mới |
-| Filter chứa email/UID | Input thử nghiệm có PII giả | Log có filter shape, không có giá trị định danh |
-| DN chứa RDN nhạy cảm | `cn=Nguyễn Văn A,ou=people,...` | Log chỉ có nhánh/loại entry hoặc DN đã sanitize |
-| Input chứa newline/ký tự điều khiển | UID giả với `\r`, `\n` và chuỗi dài | Không tạo log event giả, nội dung được che/giới hạn |
-| Lỗi TLS | Server test trả chứng chỉ không đáng tin | `stage=TLS` nếu có dữ kiện, trace ID và error type; không log secret |
-| LDAP authentication thất bại | Bind sai mật khẩu thử nghiệm | Không ghi mật khẩu; phân biệt lỗi BIND với lỗi SEARCH |
-| Một lỗi đi qua nhiều tầng | Gọi service và handler của request | Không lặp nguyên văn DN/filter ở nhiều log |
-| Exception từ LDAP | Mô phỏng ngoại lệ được Spring LDAP translate | Exception hoặc cause phù hợp vẫn tới tầng xử lý |
-| Retry request | Lỗi đọc tạm thời, có attempt | Có attempt/trace ID và outcome đúng, không retry vô hạn |
+| Search fails | Test LDAP server/fake context triggers network error | Contains `operation=SEARCH`, accurate base DN and filter template, plus trace ID |
+| Modify fails | Simulate ACL or schema error | Contains `operation=MODIFY` and allowlisted attribute types/names; no old/new values |
+| Filter contains email/UID | Test input with fake PII | Log shows filter shape, zero identifying values |
+| DN contains sensitive RDN | `cn=Nguyễn Văn A,ou=people,...` | Log shows only branch/entry kind or sanitized DN |
+| Input contains newlines/control chars | Fake UID with `\r`, `\n`, and long string | Does not forge log events; content masked/truncated |
+| TLS error | Test server presents untrusted certificate | `stage=TLS` if known, trace ID, and error type; no secrets logged |
+| LDAP authentication fails | Bind with wrong test password | Password never logged; distinguishes BIND error from SEARCH error |
+| Error crossing multiple layers | Invoke service and request handler | Does not repeat raw DN/filter across multiple logs |
+| LDAP exception | Simulate exception translated by Spring LDAP | Exception or proper cause reaches handling layer |
+| Retried request | Transient read error with attempt count | Accurate attempt/trace ID and outcome; no infinite retry |
 
-### 10.1. Kiểm thử giá trị ghi ra thật
+### 10.1. Asserting Real Log Output
 
-Trong kiểm thử, có thể dùng test appender của logging framework để lấy **sự kiện thực đã ghi**; khẳng định:
+In tests, use the logging framework's test appender to inspect **actual emitted events** and assert:
 
 ~~~text
 contains("operation=SEARCH") = true
@@ -399,38 +399,38 @@ contains("secret-test-password") = false
 contains("cn=Nguyễn Văn A") = false
 ~~~
 
-Đây là **mẫu điều kiện kiểm thử**, không phải mã test của một thư viện cụ thể. Bên cạnh đó, hãy kiểm tra đúng exception/response được chuyển tiếp và mã sự kiện log không bị nhân đôi. Để thử công cụ giám sát, dùng dữ liệu giả và endpoint test thay vì mật khẩu hoặc thư mục thật.
+This is a **test assertion pattern**, not code for a specific library. Also verify that the right exception/response propagates and log events are not duplicated. When testing monitoring tools, use synthetic data and test endpoints instead of real passwords or production directories.
 
-## 11. Bài thực hành: lỗi tra cứu nhóm người dùng
+## 11. Practice Exercise: Group Lookup Error
 
-**Bối cảnh:** Ứng dụng phân quyền nội bộ dùng Spring LDAP. Mỗi lần đăng nhập, dịch vụ tìm người dùng bằng `uid` rồi đọc `memberOf` để xác định nhóm. Một sự cố mạng khiến truy vấn LDAP thất bại. Hiện tại chỉ có log:
+**Context:** An internal authorization application uses Spring LDAP. On every login, the service looks up the user by `uid` and reads `memberOf` to determine groups. A network incident causes the LDAP query to fail. Currently, the log only shows:
 
 ~~~text
 ERROR LDAP failed: CommunicationException
 ~~~
 
-Mã truy vấn tạo filter tương đương:
+The query code builds a filter equivalent to:
 
 ~~~text
 (&(objectClass=person)(uid=an.nguyen))
 ~~~
 
-Ứng dụng kết nối qua `ldaps://directory.example.org:636` với tài khoản bind dịch vụ và search base `ou=people,dc=example,dc=org`. Hệ thống có trace ID do gateway cấp.
+The application connects via `ldaps://directory.example.org:636` using a service bind account and search base `ou=people,dc=example,dc=org`. The system includes a gateway-issued trace ID.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Cần bổ sung những trường ngữ cảnh nào để phân biệt sự cố này với một lỗi `MODIFY` nhóm?
-2. Có nên log nguyên `uid=an.nguyen`, mật khẩu bind hoặc `memberOf` không? Vì sao?
-3. Nếu thay thành `stage=BIND` chỉ vì cùng lỗi `CommunicationException`, log có chính xác không?
-4. Viết một ví dụ log đã sanitize mà vẫn đủ để tìm đúng request và endpoint.
-5. Nếu lỗi xuất hiện ngay sau một thao tác `MODIFY` làm mất phản hồi, có nên tự retry ngay không?
+1. Which context fields should be added to distinguish this incident from a group `MODIFY` failure?
+2. Should raw `uid=an.nguyen`, the bind password, or `memberOf` values be logged? Why?
+3. If someone sets `stage=BIND` solely because both failures throw `CommunicationException`, is that log accurate?
+4. Write a sanitized log example that still suffices to locate the exact request and endpoint.
+5. If the error occurs right after a `MODIFY` operation loses its response, should it automatically retry immediately?
 
-**Gợi ý lời giải:**
+**Suggested Solutions:**
 
-1. Ghi `operation=SEARCH`, `target`, `base_dn` đã được phép, `filter_template`, search scope, tên attribute cần đọc, `duration_ms`, `error_type` và `trace_id`.
-2. Không ghi mặc định UID cá nhân, mật khẩu bind hay toàn bộ danh sách nhóm; chúng có thể là PII, bí mật xác thực hoặc dữ liệu phân quyền nhạy cảm. Giữ `uid={value}` và `filter_params=[REDACTED]`.
-3. Không. `stage` phải phản ánh bước thực tế đã lỗi. Nếu không xác định được stage, ghi `UNKNOWN` hoặc bỏ trường này thay vì đoán.
-4. Ví dụ:
+1. Log `operation=SEARCH`, `target`, approved `base_dn`, `filter_template`, search scope, requested attribute names, `duration_ms`, `error_type`, and `trace_id`.
+2. Do not log personal UIDs, bind passwords, or full group lists by default; they can constitute PII, authentication secrets, or sensitive authorization data. Keep `uid={value}` and `filter_params=[REDACTED]`.
+3. No. `stage` must reflect the actual failing step. If the stage cannot be determined, log `UNKNOWN` or omit the field rather than guessing.
+4. Example:
 
    ~~~text
    event=ldap.operation.failed trace_id=9b20f1d8 operation=SEARCH
@@ -441,17 +441,17 @@ Mã truy vấn tạo filter tương đương:
    requested_attrs=[memberOf] error_type=CommunicationException
    ~~~
 
-5. Không retry mù quáng thao tác ghi: có thể server đã áp dụng thay đổi trước khi phản hồi mất. Cần xác minh trạng thái thực tế và cơ chế retry/idempotency phù hợp.
+5. Do not blindly retry write operations: the server may have already applied the change before the response was lost. Verify actual state and apply appropriate retry/idempotency controls.
 
-## 12. Checklist và tổng kết
+## 12. Checklist and Summary
 
-- [ ] Mỗi lỗi LDAP có **operation** và **trace ID** để liên hệ tới request hoặc tác vụ.
-- [ ] `SEARCH` lưu đúng **base DN, filter template, scope** và các thuộc tính được phép log; `MODIFY` ghi DN dạng an toàn và tên thuộc tính sửa.
-- [ ] Các RDN/filter value chứa PII, mật khẩu bind, token, attribute nhạy cảm và dữ liệu entry đã được **redact** trước khi ghi.
-- [ ] Endpoint, TLS mode, stage và thời lượng được ghi theo dữ kiện thực, không suy đoán.
-- [ ] Lỗi giữ được **exception/cause** để tầng trên xử lý; không log stack/message nhạy cảm lên kênh công khai.
-- [ ] Retry được quyết định theo **operation và outcome**, đặc biệt thận trọng với `ADD`, `MODIFY` và `DELETE`.
-- [ ] Logger bảo vệ trước CR/LF injection, chuỗi dài, input chưa được kiểm soát và các trường metric cardinality cao.
-- [ ] Test có cả trường hợp **log đủ ngữ cảnh** và **không xuất hiện dữ liệu bí mật** trong output thực.
+- [ ] Every LDAP error includes **operation** and **trace ID** to link to a request or job.
+- [ ] `SEARCH` records **base DN, filter template, scope**, and log-permitted attributes; `MODIFY` records a safe DN representation and modified attribute names.
+- [ ] RDN/filter values containing PII, bind passwords, tokens, sensitive attributes, and entry payloads are **redacted** before logging.
+- [ ] Endpoint, TLS mode, stage, and duration reflect observed facts rather than guesses.
+- [ ] Errors preserve **exception/cause** for upper layers; sensitive stacks/messages are kept out of public channels.
+- [ ] Retries are decided by **operation and outcome**, with extra caution for `ADD`, `MODIFY`, and `DELETE`.
+- [ ] Loggers guard against CR/LF injection, oversized strings, untrusted inputs, and high-cardinality metric labels.
+- [ ] Tests verify both **context-rich logs** and **absence of secrets** in real output.
 
-**Ghi log lỗi Spring LDAP hiệu quả là giữ lại mối liên hệ giữa DN, filter, loại thao tác và nguyên nhân lỗi ở ranh giới gọi LDAP.** Cùng lúc, phải giới hạn nội dung về những trường được phép, che dữ liệu nhạy cảm và giữ exception propagation để người xử lý có thể điều tra chính xác mà không biến log thành một nguồn lộ thông tin thư mục.
+**Effective Spring LDAP error logging preserves the connection between DN, filter, operation type, and error cause at the LDAP call boundary.** At the same time, it restricts content to approved fields, redacts sensitive data, and maintains exception propagation so operators can investigate accurately without turning logs into a directory data leak.

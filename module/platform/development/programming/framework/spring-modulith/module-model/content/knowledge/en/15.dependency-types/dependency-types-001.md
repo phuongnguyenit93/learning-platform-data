@@ -1,44 +1,44 @@
-# Ý nghĩa của `DependencyType` trong module model
+# The Meaning of `DependencyType` in the Module Model
 
-`DependencyType` là enum trong `org.springframework.modulith.core`, dùng để mô tả **bản chất của một phụ thuộc giữa hai `ApplicationModule`**. Nó cho biết module nguồn đang tham chiếu kiểu Java thông thường, sử dụng Spring component, tham chiếu entity hay lắng nghe event do module đích công bố.
+`DependencyType` is an enum in `org.springframework.modulith.core` used to describe **the nature of a dependency between two `ApplicationModule`s**. It indicates whether the source module is referencing a regular Java type, using a Spring component, referencing an entity, or listening to an event published by the target module.
 
-Nhờ phân loại này, dependency graph có thêm ngữ nghĩa. Hai module có thể cùng có cạnh phụ thuộc đến một module khác nhưng phụ thuộc theo những cách khác nhau. Chẳng hạn, module `checkout` có thể gọi một Spring bean của `inventory`, trong khi module `notification` chỉ đăng ký listener cho event do `order` phát ra.
+Thanks to this classification, the dependency graph gains semantic meaning. Two modules can both have a dependency edge to another module while depending on it in different ways. For example, the `checkout` module may invoke a Spring bean from `inventory`, whereas the `notification` module only registers a listener for an event emitted by `order`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `DependencyType` trong mô hình phụ thuộc giữa các module.
-- Phân biệt `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER` và `ENTITY`.
-- Hiểu vì sao một cặp module có thể có nhiều dependency type.
-- Lọc phụ thuộc theo loại bằng `getDirectDependencies()`, `getAllDependencies()` và `withType()`.
-- Đọc thông tin nguồn, đích và loại phụ thuộc qua `ApplicationModuleDependency`.
+- Explain the role of `DependencyType` in the inter-module dependency model.
+- Distinguish between `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER`, and `ENTITY`.
+- Understand why a pair of modules can have multiple dependency types.
+- Filter dependencies by type using `getDirectDependencies()`, `getAllDependencies()`, and `withType()`.
+- Read source, target, and dependency type information via `ApplicationModuleDependency`.
 
-## 1. `DependencyType` mô tả cạnh, không mô tả module
+## 1. `DependencyType` Describes the Edge, Not the Module
 
-Trong dependency graph, mỗi application module là một node. Quan hệ giữa hai module là cạnh có hướng. `DependencyType` gắn thêm nhãn ngữ nghĩa cho một quan hệ phụ thuộc cụ thể.
+In the dependency graph, each application module is a node. The relationship between two modules is a directed edge. `DependencyType` attaches a semantic label to a specific dependency relationship.
 
-Ví dụ, nếu `checkout` sử dụng một Spring bean thuộc `inventory`, cạnh có hướng là `checkout → inventory` và loại phụ thuộc là `USES_COMPONENT`.
+For example, if `checkout` uses a Spring bean belonging to `inventory`, the directed edge is `checkout → inventory` and the dependency type is `USES_COMPONENT`.
 
 ```mermaid
 flowchart LR
     checkout["checkout"] -->|"USES_COMPONENT"| inventory["inventory"]
 ```
 
-`DependencyType` không phải thuộc tính để chọn module kiểu `CLOSED` hay `OPEN`, cũng không phải tên của named interface. Nó phân loại quan hệ giữa source module và target module dựa trên cách source module sử dụng kiểu hoặc thành phần của target module.
+`DependencyType` is not a property for selecting a `CLOSED` or `OPEN` module type, nor is it the name of a named interface. It classifies the relationship between a source module and a target module based on how the source module uses types or components from the target module.
 
-Trong Spring Modulith 2.2.0, enum `DependencyType` công khai bốn hằng số: `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER` và `ENTITY`.
+In Spring Modulith 2.2.0, the `DependencyType` enum exposes four constants: `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER`, and `ENTITY`.
 
-## 2. Ý nghĩa của từng loại phụ thuộc
+## 2. Meaning of Each Dependency Type
 
-| Hằng số | Ý nghĩa | Ví dụ |
+| Constant | Meaning | Example |
 |---|---|---|
-| `DEFAULT` | Phụ thuộc kiểu Java thông thường (*simple type dependency*) | `checkout` tham chiếu một kiểu hợp đồng hoặc kiểu dữ liệu trong `catalog` |
-| `USES_COMPONENT` | Phụ thuộc component của Spring; module đích cần được khởi tạo để chạy module nguồn | `checkout` inject bean `InventoryManagement` của `inventory` |
-| `EVENT_LISTENER` | Module nguồn khai báo listener cho event được module đích công khai; module đích không cần được khởi tạo chỉ để chạy module nguồn | `inventory` lắng nghe `OrderCompleted` do `order` phát ra |
-| `ENTITY` | Module nguồn tham chiếu entity thuộc module đích | `reporting` tham chiếu entity `Customer` do `customer` sở hữu |
+| `DEFAULT` | Regular Java type dependency (*simple type dependency*) | `checkout` references a contract type or data type in `catalog` |
+| `USES_COMPONENT` | Spring component dependency; the target module needs to be bootstrapped to run the source module | `checkout` injects the `InventoryManagement` bean from `inventory` |
+| `EVENT_LISTENER` | The source module declares a listener for an event published by the target module; the target module does not need to be bootstrapped just to run the source module | `inventory` listens to `OrderCompleted` emitted by `order` |
+| `ENTITY` | The source module references an entity belonging to the target module | `reporting` references the `Customer` entity owned by `customer` |
 
-### `DEFAULT`: tham chiếu kiểu Java thông thường
+### `DEFAULT`: Regular Java Type Reference
 
-`DEFAULT` đại diện cho phụ thuộc kiểu đơn giản. Ví dụ, module `checkout` dùng một kiểu `Money` được công khai bởi module `pricing`:
+`DEFAULT` represents a simple type dependency. For example, the `checkout` module uses a `Money` type exposed by the `pricing` module:
 
 ```java
 package com.acme.shop.pricing;
@@ -61,11 +61,11 @@ public class CheckoutQuote {
 }
 ```
 
-Đây là tham chiếu kiểu Java giữa hai module. `Money` không được sử dụng ở đây như một Spring bean được inject, cũng không phải event listener hay entity được phân loại riêng. Vì vậy, quan hệ được mô tả là `DEFAULT`.
+This is a Java type reference between two modules. `Money` is not used here as an injected Spring bean, nor is it an event listener or an entity classified separately. Therefore, the relationship is described as `DEFAULT`.
 
-### `USES_COMPONENT`: sử dụng Spring component
+### `USES_COMPONENT`: Using a Spring Component
 
-Khi module nguồn cần một Spring bean được cung cấp bởi module khác, Spring Modulith phân loại quan hệ đó là `USES_COMPONENT`.
+When the source module requires a Spring bean provided by another module, Spring Modulith classifies that relationship as `USES_COMPONENT`.
 
 ```java
 package com.acme.shop.inventory;
@@ -98,13 +98,13 @@ public class CheckoutService {
 }
 ```
 
-`CheckoutService` cần bean `InventoryManagement` để hoạt động. Module `checkout` do đó phụ thuộc component vào module `inventory`. Theo định nghĩa của `USES_COMPONENT`, module đích cần được bootstrap để chạy module nguồn.
+`CheckoutService` needs the `InventoryManagement` bean to operate. The `checkout` module therefore has a component dependency on the `inventory` module. By the definition of `USES_COMPONENT`, the target module needs to be bootstrapped to run the source module.
 
-### `EVENT_LISTENER`: phụ thuộc thông qua event listener
+### `EVENT_LISTENER`: Dependency Through an Event Listener
 
-Một module có thể tích hợp với module khác bằng event thay vì inject component và gọi trực tiếp. Module phát event công khai kiểu event; module tiêu thụ khai báo listener nhận kiểu đó.
+A module can integrate with another module via events instead of injecting components and calling them directly. The event-publishing module exposes the event type; the consuming module declares a listener that accepts that type.
 
-Module `order` công bố event:
+The `order` module publishes the event:
 
 ```java
 package com.acme.shop.order;
@@ -112,7 +112,7 @@ package com.acme.shop.order;
 public record OrderCompleted(String orderId) {}
 ```
 
-Module `inventory` lắng nghe event:
+The `inventory` module listens to the event:
 
 ```java
 package com.acme.shop.inventory;
@@ -126,34 +126,34 @@ class InventoryOrderListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật trạng thái hoặc xử lý nghiệp vụ kho
+        // Update inventory state or process inventory business logic
     }
 }
 ```
 
-Quan hệ phụ thuộc có hướng `inventory → order`: module `inventory` phụ thuộc vào event được module `order` công khai. `EVENT_LISTENER` thể hiện sự phụ thuộc qua hợp đồng event; module đích không cần được bootstrap chỉ để chạy module nguồn. `@ApplicationModuleListener` còn cung cấp cách khai báo listener bất đồng bộ và transactional theo cấu hình mặc định của Spring Modulith.
+The dependency has the direction `inventory → order`: the `inventory` module depends on the event exposed by the `order` module. `EVENT_LISTENER` represents a dependency through an event contract; the target module does not need to be bootstrapped just to run the source module. `@ApplicationModuleListener` also provides a way to declare an asynchronous and transactional listener under Spring Modulith's default configuration.
 
-### `ENTITY`: tham chiếu entity của module khác
+### `ENTITY`: Referencing Another Module's Entity
 
-`ENTITY` mô tả trường hợp module nguồn tham chiếu một entity thuộc module đích. Ví dụ, module `reporting` cần tham chiếu entity `Customer` do module `customer` sở hữu để lập báo cáo.
+`ENTITY` describes the case where the source module references an entity belonging to the target module. For example, the `reporting` module needs to reference the `Customer` entity owned by the `customer` module to generate reports.
 
 ```text
 com.acme.shop.customer
-└── Customer.java              <- entity do customer sở hữu
+└── Customer.java              <- entity owned by customer
 
 com.acme.shop.reporting
-└── CustomerReport.java        <- tham chiếu Customer
+└── CustomerReport.java        <- references Customer
 ```
 
-Loại này giúp nhận diện một dạng phụ thuộc dữ liệu cụ thể. Việc tham chiếu entity xuyên module có thể làm hai module gắn chặt với mô hình lưu trữ và vòng đời dữ liệu của nhau. Khi thiết kế modular monolith, hãy cân nhắc công khai một hợp đồng truy vấn hoặc kiểu dữ liệu ổn định thay vì để module tiêu thụ phụ thuộc trực tiếp vào entity nội bộ.
+This type helps identify a specific form of data dependency. Referencing entities across modules can tightly couple two modules to each other's persistence model and data lifecycle. When designing a modular monolith, consider exposing a query contract or a stable data type instead of letting the consuming module depend directly on internal entities.
 
-Lưu ý: API enum mô tả `ENTITY` là tham chiếu entity của module khác. Tài liệu JSON của Modulith Actuator 2.2.0 liệt kê các giá trị `DEFAULT`, `USES_COMPONENT` và `EVENT_LISTENER` cho trường `dependencies[].types[]`; vì vậy, không nên giả định mọi cách xuất dependency graph đều hiển thị `ENTITY` giống nhau.
+Note: The enum API describes `ENTITY` as referencing another module's entity. The Modulith Actuator 2.2.0 JSON documentation lists the values `DEFAULT`, `USES_COMPONENT`, and `EVENT_LISTENER` for the `dependencies[].types[]` field; therefore, you should not assume that every dependency graph output displays `ENTITY` in the same way.
 
-## 3. Một cặp module có thể có nhiều loại phụ thuộc
+## 3. A Module Pair Can Have Multiple Dependency Types
 
-Các loại phụ thuộc không loại trừ lẫn nhau ở cấp cặp module. Một module có thể vừa sử dụng Spring component, vừa đăng ký event listener cho cùng module đích.
+Dependency types are not mutually exclusive at the module-pair level. A module can both use a Spring component and register an event listener for the same target module.
 
-Ví dụ, module `billing` gọi bean `OrderQuery` của `order` và đồng thời lắng nghe `OrderCompleted` do `order` phát ra. Quan hệ giữa `billing` và `order` có thể mang cả hai loại:
+For example, the `billing` module invokes the `OrderQuery` bean from `order` and simultaneously listens to `OrderCompleted` emitted by `order`. The relationship between `billing` and `order` can carry both types:
 
 ```mermaid
 flowchart LR
@@ -161,20 +161,20 @@ flowchart LR
     billing -->|"EVENT_LISTENER"| order
 ```
 
-Khi xuất ra JSON qua Modulith Actuator, một module có thể có một dependency entry với `target` là module đích và mảng `types` chứa nhiều giá trị. Ví dụ tài liệu Spring Modulith cho thấy module `b` phụ thuộc module `a` với `types` gồm `EVENT_LISTENER` và `USES_COMPONENT`.
+When exported as JSON via Modulith Actuator, a module can have a dependency entry whose `target` is the target module and whose `types` array contains multiple values. For example, the Spring Modulith documentation shows module `b` depending on module `a` with `types` containing `EVENT_LISTENER` and `USES_COMPONENT`.
 
-Điều này có nghĩa không nên đếm mỗi cặp module là một loại phụ thuộc duy nhất. Hãy xem từng dependency type để hiểu module đang giao tiếp theo cách nào.
+This means you should not count each module pair as having only a single dependency type. Inspect each dependency type to understand how the modules communicate with each other.
 
-## 4. Đọc loại phụ thuộc bằng API
+## 4. Reading Dependency Types via the API
 
-`ApplicationModuleDependency` biểu diễn một phụ thuộc cụ thể. API cung cấp các thông tin:
+`ApplicationModuleDependency` represents a specific dependency. The API provides the following information:
 
-- `getSourceType()`: Java type tạo ra phụ thuộc.
-- `getTargetType()`: Java type được tham chiếu.
-- `getTargetModule()`: application module đích.
-- `getDependencyType()`: loại phụ thuộc.
+- `getSourceType()`: the Java type that creates the dependency.
+- `getTargetType()`: the Java type being referenced.
+- `getTargetModule()`: the target application module.
+- `getDependencyType()`: the dependency type.
 
-Bạn có thể lấy module theo tên, sau đó duyệt các phụ thuộc trực tiếp:
+You can retrieve a module by name and then iterate through its direct dependencies:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -201,9 +201,9 @@ class DependencyInspection {
 }
 ```
 
-Đoạn mã trên in ra type nguồn, type đích và `DependencyType` của từng phụ thuộc trực tiếp. `getDirectDependencies()` trả về `ApplicationModuleDependencies`, một tập hợp có thể duyệt bằng `stream()`.
+The code snippet above prints the source type, target type, and `DependencyType` of each direct dependency. `getDirectDependencies()` returns `ApplicationModuleDependencies`, a collection that can be iterated with `stream()`.
 
-Nếu chỉ quan tâm phụ thuộc component, truyền loại cần lọc vào phương thức:
+If you are only interested in component dependencies, pass the desired type to filter into the method:
 
 ```java
 var componentDependencies = checkout.getDirectDependencies(
@@ -214,14 +214,14 @@ var componentDependencies = checkout.getDirectDependencies(
 componentDependencies.stream().forEach(System.out::println);
 ```
 
-Hoặc lấy tất cả phụ thuộc trực tiếp rồi lọc bằng `withType()`:
+Or retrieve all direct dependencies and then filter using `withType()`:
 
 ```java
 var eventDependencies = checkout.getDirectDependencies(modules)
         .withType(DependencyType.EVENT_LISTENER);
 ```
 
-`getAllDependencies()` lấy cả phụ thuộc gián tiếp; có thể truyền `DependencyType` tương tự để giới hạn loại cần xem:
+`getAllDependencies()` retrieves indirect dependencies as well; you can pass `DependencyType` similarly to restrict the types inspected:
 
 ```java
 var allEventDependencies = checkout.getAllDependencies(
@@ -230,16 +230,16 @@ var allEventDependencies = checkout.getAllDependencies(
 );
 ```
 
-Độ sâu và loại phụ thuộc là hai tiêu chí khác nhau: `getDirectDependencies()` chỉ lấy cạnh trực tiếp, còn `getAllDependencies()` bao gồm cả phụ thuộc gián tiếp. `DependencyType` lọc bản chất của các quan hệ trong tập kết quả đó.
+Dependency depth and dependency type are two separate criteria: `getDirectDependencies()` only retrieves direct edges, whereas `getAllDependencies()` also includes indirect dependencies. `DependencyType` filters the nature of the relationships in that result set.
 
-## 5. Loại phụ thuộc trong Modulith Actuator
+## 5. Dependency Types in Modulith Actuator
 
-Nếu bật Spring Modulith Actuator, endpoint `GET /actuator/modulith` có thể cung cấp cấu trúc module dưới dạng JSON. Mỗi module có trường `dependencies`; mỗi phần tử gồm:
+If Spring Modulith Actuator is enabled, the `GET /actuator/modulith` endpoint can expose the module structure as JSON. Each module has a `dependencies` field; each item consists of:
 
-- `target`: tên module được phụ thuộc.
-- `types`: các loại phụ thuộc giữa module nguồn và module đích.
+- `target`: the name of the module being depended on.
+- `types`: the dependency types between the source module and the target module.
 
-Ví dụ rút gọn theo cấu trúc tài liệu:
+A condensed example following the documentation structure:
 
 ```json
 {
@@ -259,28 +259,28 @@ Ví dụ rút gọn theo cấu trúc tài liệu:
 }
 ```
 
-Đọc JSON theo hướng module nguồn đến module đích. Trong ví dụ, module `b` phụ thuộc module `a` theo hai cách: sử dụng component và lắng nghe event. Đây là một cách quan sát hữu ích khi muốn kiểm tra kiến trúc ở môi trường đang chạy.
+Read the JSON in the direction from the source module to the target module. In the example, module `b` depends on module `a` in two ways: using a component and listening to an event. This is a useful observation tool when you want to inspect the architecture in a running environment.
 
-## 6. Khi nào nên quan tâm đến từng loại?
+## 6. When Should You Care About Each Type?
 
-| Loại | Câu hỏi kiến trúc cần đặt ra |
+| Type | Architectural Question to Ask |
 |---|---|
-| `DEFAULT` | Module có đang phụ thuộc trực tiếp vào kiểu dữ liệu hoặc hợp đồng của module khác quá nhiều không? |
-| `USES_COMPONENT` | Module nguồn có cần khởi tạo component của module đích không? Có thể thay một lời gọi trực tiếp bằng hợp đồng event không? |
-| `EVENT_LISTENER` | Event có phải hợp đồng công khai ổn định không? Listener có cần xử lý bất đồng bộ và bảo đảm publication không bị mất không? |
-| `ENTITY` | Module tiêu thụ có đang phụ thuộc vào entity và mô hình lưu trữ do module khác sở hữu không? |
+| `DEFAULT` | Is the module depending directly on too many data types or contracts of another module? |
+| `USES_COMPONENT` | Does the source module need to bootstrap components of the target module? Can a direct call be replaced with an event contract? |
+| `EVENT_LISTENER` | Is the event a stable public contract? Does the listener need asynchronous processing and guarantees that publications are not lost? |
+| `ENTITY` | Is the consuming module depending on entities and persistence models owned by another module? |
 
-Không có loại nào tự động tốt hoặc xấu. `USES_COMPONENT` có thể phù hợp khi cần truy vấn hoặc thao tác đồng bộ; `EVENT_LISTENER` hữu ích khi muốn tách rời hai luồng nghiệp vụ; `DEFAULT` có thể là một tham chiếu kiểu nhỏ, ổn định; `ENTITY` có thể là dấu hiệu hai module chia sẻ quá sâu mô hình dữ liệu. Hãy đánh giá theo ngữ cảnh nghiệp vụ và quyền sở hữu hợp đồng.
+No type is automatically good or bad. `USES_COMPONENT` can be appropriate when synchronous queries or operations are needed; `EVENT_LISTENER` is useful when decoupling two business flows; `DEFAULT` can be a small, stable type reference; `ENTITY` can be a sign that two modules share too much of their data model. Evaluate based on the business context and contract ownership.
 
-## 7. Ghi nhớ
+## 7. Key Takeaways
 
-`DependencyType` phân loại cách một application module phụ thuộc vào module khác. `DEFAULT` là tham chiếu kiểu thông thường; `USES_COMPONENT` là phụ thuộc Spring bean/component; `EVENT_LISTENER` là phụ thuộc qua listener cho event của module khác; `ENTITY` biểu thị tham chiếu entity của module đích. Một cặp module có thể có nhiều loại phụ thuộc cùng lúc. Dùng `ApplicationModule.getDirectDependencies()` hoặc `getAllDependencies()` để lấy các quan hệ, `ApplicationModuleDependencies.withType()` để lọc và `ApplicationModuleDependency.getDependencyType()` để đọc loại của từng cạnh.
+`DependencyType` classifies how an application module depends on another module. `DEFAULT` is a regular type reference; `USES_COMPONENT` is a Spring bean/component dependency; `EVENT_LISTENER` is a dependency through a listener for another module's event; `ENTITY` denotes a reference to an entity in the target module. A pair of modules can have multiple dependency types at the same time. Use `ApplicationModule.getDirectDependencies()` or `getAllDependencies()` to retrieve relationships, `ApplicationModuleDependencies.withType()` to filter them, and `ApplicationModuleDependency.getDependencyType()` to read the type of each edge.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2.0 API – `DependencyType`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html)
 - [Spring Modulith API – `ApplicationModuleDependency`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html)
-- [Spring Modulith API – `ApplicationModule` và dependency methods](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)
+- [Spring Modulith API – `ApplicationModule` and dependency methods](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)
 - [Spring Modulith API – `ApplicationModuleDependencies`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html)
 - [Spring Modulith – Production-ready Features and Modulith Actuator](https://docs.spring.io/spring-modulith/reference/production-ready.html)
 - [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

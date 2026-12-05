@@ -1,102 +1,102 @@
-# Truy xuất lai theo khả năng backend và adapter tùy chỉnh
+# Hybrid Retrieval by Backend Capability and Custom Adapters
 
-Một câu hỏi RAG có thể cần cả khả năng hiểu ý nghĩa lẫn khả năng tìm khớp chính xác. Người dùng hỏi “Lỗi E-104 khi đồng bộ là gì?”, trong khi tài liệu ghi “E104 – synchronization timeout”. Vector search có thể hiểu hai cách diễn đạt gần nghĩa; lexical search có thể tìm chính xác mã lỗi. Nếu chỉ dùng một chiến lược, hệ thống có thể bỏ sót bằng chứng quan trọng.
+A RAG question may require both semantic understanding and exact matching. A user asks "What is error E-104 during synchronization?", while the documentation says "E104 – synchronization timeout". Vector search can recognize two semantically close phrasings; lexical search can locate the exact error code. Relying on only one strategy can miss critical evidence.
 
-Hybrid retrieval kết hợp ít nhất hai chiến lược tìm kiếm, thường là lexical search và vector search. Lexical search tìm từ, cụm từ, mã hoặc trường chính xác; vector search tìm nội dung gần về ngữ nghĩa. Kết quả được hợp nhất và xếp hạng lại bằng cơ chế như Reciprocal Rank Fusion (RRF) hoặc trọng số đã hiệu chỉnh.
+Hybrid retrieval combines at least two search strategies, typically lexical search and vector search. Lexical search matches words, phrases, codes, or exact fields; vector search matches semantically similar content. Results are merged and re-ranked using mechanisms such as Reciprocal Rank Fusion (RRF) or calibrated weights.
 
-Spring AI cung cấp abstraction VectorStore và các thành phần RAG mô đun, nhưng khả năng hybrid search cụ thể phụ thuộc backend. Một số hệ thống có thể chạy truy vấn từ khóa và vector trong cùng một request; một số chỉ cung cấp vector similarity qua adapter chuẩn; một số cần adapter tùy chỉnh hoặc orchestration ở tầng ứng dụng. Bài học này giúp lựa chọn cách triển khai phù hợp, đưa kết quả về Document của Spring AI và giữ nhất quán metadata, quyền truy cập, citation, độ trễ và chi phí trong SPRING_AI_RAG.
+Spring AI provides the VectorStore abstraction and modular RAG components, yet specific hybrid search capabilities depend on the backend. Some systems run keyword and vector queries in a single request; some expose only vector similarity through the standard adapter; others require a custom adapter or application-layer orchestration. This lesson helps you choose the right implementation approach, map results back into Spring AI Documents, and maintain consistency in metadata, access permissions, citations, latency, and cost in SPRING_AI_RAG.
 
-## 1. Vì sao chỉ vector search hoặc chỉ lexical search có thể chưa đủ?
+## 1. Why Vector Search Alone or Lexical Search Alone May Fall Short
 
-Hai chiến lược tìm kiếm có ưu điểm khác nhau.
+The two search strategies have distinct strengths.
 
-**Lexical search** tìm dựa trên từ và cấu trúc văn bản. Các hệ thống thường dùng inverted index, phân tích từ, field boost và thuật toán xếp hạng như BM25. Nó hữu ích khi truy vấn chứa:
+**Lexical search** matches based on words and text structure. Systems typically use inverted indexes, text analysis, field boosting, and ranking algorithms like BM25. It excels when queries contain:
 
-- Mã lỗi, mã sản phẩm, số điều khoản hoặc tên API.
-- Tên riêng, số phiên bản và chuỗi định danh.
-- Cụm từ bắt buộc phải xuất hiện trong tài liệu.
-- Từ khóa nghiệp vụ có ý nghĩa chính xác.
+- Error codes, product codes, clause numbers, or API names.
+- Proper names, version numbers, and identifier strings.
+- Phrases that must appear in the document.
+- Business keywords with exact meaning.
 
-**Vector search** chuyển câu hỏi và nội dung tài liệu thành embedding rồi tìm các vector gần nhau. Nó hữu ích khi:
+**Vector search** converts questions and document content into embeddings and searches for nearby vectors. It excels when:
 
-- Người dùng diễn đạt khác với câu chữ trong tài liệu.
-- Câu hỏi dùng từ đồng nghĩa hoặc ngôn ngữ tự nhiên.
-- Nội dung liên quan về ý nghĩa dù không trùng từ.
-- Người dùng mô tả vấn đề bằng triệu chứng thay vì tên thuật ngữ.
+- Users phrase things differently from the wording in the documents.
+- Questions use synonyms or natural language.
+- Content is semantically related despite sharing no words.
+- Users describe a problem by its symptoms rather than its technical term.
 
-Ví dụ, người dùng hỏi “Tôi không đăng nhập được sau khi đổi điện thoại”. Tài liệu có thể dùng cụm “thiết lập lại xác thực đa yếu tố trên thiết bị mới”. Vector search có thể nhận ra quan hệ ngữ nghĩa. Nhưng nếu người dùng hỏi “Mã lỗi AUTH-042 nghĩa là gì?”, lexical search thường có lợi thế khi tìm đúng mã.
+For example, a user asks "I cannot log in after changing my phone." The documentation may use the phrase "resetting multi-factor authentication on a new device." Vector search can recognize the semantic relationship. Yet if the user asks "What does error code AUTH-042 mean?", lexical search typically has the advantage in locating the exact code.
 
-| Truy vấn | Lexical search | Vector search |
+| Query | Lexical Search | Vector Search |
 |---|---|---|
-| Mã lỗi AUTH-042 | Mạnh khi mã được lập chỉ mục chính xác | Có thể bỏ sót nếu embedding không giữ tốt mã |
-| “Không đăng nhập được sau khi đổi điện thoại” | Có thể thiếu từ khóa chính xác | Tốt khi tài liệu dùng thuật ngữ khác |
-| Tên API cụ thể | Tìm khớp chính xác | Có thể trả đoạn cùng chủ đề nhưng sai API |
-| Câu hỏi diễn đạt tự nhiên | Phụ thuộc từ vựng và analyzer | Thường hiểu ý nghĩa tốt hơn |
-| Câu hỏi chứa cả mã và mô tả | Tìm được mã, có thể thiếu ngữ cảnh | Tìm được ngữ cảnh, có thể bỏ mã |
+| Error code AUTH-042 | Strong when the code is indexed accurately | May miss if embeddings do not preserve codes well |
+| "Cannot log in after changing my phone" | May lack exact keywords | Good when documentation uses different terminology |
+| Specific API name | Matches verbatim | May return on-topic chunks for the wrong API |
+| Naturally phrased question | Depends on vocabulary and analyzer | Usually understands meaning better |
+| Question containing both code and description | Finds the code, may lack context | Finds context, may miss the code |
 
-Hybrid retrieval kết hợp hai nguồn bằng chứng để tận dụng ưu điểm của cả hai. Tuy nhiên, nó không tự bảo đảm kết quả tốt hơn. Nếu analyzer sai, embedding model không phù hợp, filter không nhất quán hoặc cách hợp nhất xếp hạng kém, hybrid search có thể thêm nhiễu và tăng chi phí.
+Hybrid retrieval combines both evidence sources to leverage their respective strengths. However, it does not guarantee better results automatically. If the analyzer is wrong, the embedding model is unsuitable, filters are inconsistent, or rank fusion is poor, hybrid search can add noise and increase cost.
 
-## 2. Luồng hybrid retrieval
+## 2. Hybrid Retrieval Flow
 
-Một pipeline hybrid điển hình chạy lexical và vector retrieval trên cùng một câu hỏi, sau đó hợp nhất kết quả:
+A typical hybrid pipeline runs lexical and vector retrieval on the same question, then merges results:
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi người dùng"] --> B["Query preparation"]
+    A["User question"] --> B["Query preparation"]
     B --> C["Retrieval scope / ACL"]
     C --> D1["Lexical search"]
     C --> D2["Vector search"]
     D1 --> E["Rank fusion"]
     D2 --> E
-    E --> F["Deduplicate theo chunk ID"]
+    E --> F["Deduplicate by chunk ID"]
     F --> G["Rerank / post-process"]
     G --> H["Context builder"]
     H --> I["ChatModel"]
-    I --> J["Câu trả lời và citation"]
+    I --> J["Answer and citations"]
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. Chuẩn hóa hoặc viết lại câu hỏi nếu cần, đồng thời giữ câu hỏi gốc.
-2. Xác định retrieval scope từ danh tính đã xác thực.
-3. Chạy lexical search và vector search, có thể song song.
-4. Hợp nhất thứ hạng từ hai danh sách.
-5. Khử trùng lặp bằng định danh chunk ổn định.
-6. Lọc phiên bản và áp dụng post-processing/reranking.
-7. Tạo context theo token budget và giữ metadata nguồn.
-8. Sinh câu trả lời, sau đó kiểm tra citation nếu nghiệp vụ yêu cầu.
+1. Normalize or rewrite the question if needed while preserving the original question.
+2. Determine the retrieval scope from the authenticated identity.
+3. Run lexical search and vector search, optionally in parallel.
+4. Merge rankings from the two lists.
+5. Deduplicate using a stable chunk identifier.
+6. Filter versions and apply post-processing/reranking.
+7. Build context within the token budget while preserving source metadata.
+8. Generate the answer, then verify citations if required by the business domain.
 
-Cần phân biệt hybrid retrieval với query expansion. Query expansion tạo nhiều cách diễn đạt cho cùng một truy vấn; hybrid retrieval dùng nhiều cơ chế tìm kiếm khác nhau. Có thể kết hợp cả hai, nhưng số lượng truy vấn và candidate sẽ tăng nhanh, nên cần giới hạn và đo chi phí.
+Distinguish hybrid retrieval from query expansion. Query expansion creates multiple phrasings for the same query; hybrid retrieval uses multiple distinct search mechanisms. Both can be combined, though query and candidate counts grow quickly, requiring limits and cost measurement.
 
-## 3. Chọn chiến lược theo khả năng backend
+## 3. Choosing a Strategy Based on Backend Capabilities
 
-Không có một cách triển khai duy nhất phù hợp mọi vector database. Trước khi viết adapter, hãy kiểm tra backend đang hỗ trợ gì ở phiên bản và gói dịch vụ cụ thể.
+No single implementation fits every vector database. Before writing an adapter, verify what your backend supports for its specific version and service tier.
 
-| Khả năng backend | Cách triển khai | Khi phù hợp |
+| Backend Capability | Implementation Approach | When Suitable |
 |---|---|---|
-| Native hybrid query | Gửi keyword query và vector query trong cùng request; backend tự hợp nhất | Backend có lexical index, vector index và rank fusion tích hợp |
-| Native vector + native full-text tách API | Gọi hai API của cùng backend rồi hợp nhất ở ứng dụng | Backend có cả hai chức năng nhưng không có một request hybrid phù hợp |
-| VectorStore + search engine riêng | Gọi Spring AI VectorStore và một lexical search service, sau đó fusion | Hai hệ thống đã tồn tại hoặc có yêu cầu tìm kiếm riêng |
-| Custom DocumentRetriever | Bao bọc native hybrid API hoặc nhiều retriever trong một adapter Spring AI | Muốn dùng hybrid retrieval trong RetrievalAugmentationAdvisor |
-| Vector-only backend | Kết hợp thêm lexical engine hoặc thay đổi backend | Backend không có full-text search phù hợp |
+| Native hybrid query | Send keyword query and vector query in the same request; backend fuses automatically | Backend has built-in lexical index, vector index, and rank fusion |
+| Native vector + native full-text via separate APIs | Call two APIs on the same backend and fuse in the application | Backend has both features without a suitable single hybrid request |
+| VectorStore + separate search engine | Call Spring AI VectorStore and a lexical search service, then fuse | Two systems already exist or have separate search requirements |
+| Custom DocumentRetriever | Wrap native hybrid API or multiple retrievers inside a Spring AI adapter | Want to use hybrid retrieval inside RetrievalAugmentationAdvisor |
+| Vector-only backend | Pair with an additional lexical engine or switch backends | Backend lacks suitable full-text search |
 
-Một quyết định quan trọng là nơi thực hiện rank fusion:
+A key architectural decision is where rank fusion occurs:
 
-- **Fusion ở backend:** backend nhận cả hai truy vấn, áp dụng filter và xếp hạng trong một request. Ứng dụng nhận một danh sách đã hợp nhất.
-- **Fusion ở ứng dụng:** mỗi retriever trả một danh sách riêng; ứng dụng chuẩn hóa định danh, hợp nhất và xếp hạng lại.
-- **Fusion trong adapter:** custom DocumentRetriever gọi nhiều nguồn và trả về một danh sách Document thống nhất cho tầng RAG.
+- **Fusion in the backend:** the backend accepts both queries, applies filters, and ranks within one request. The application receives a single merged list.
+- **Fusion in the application:** each retriever returns a separate list; the application normalizes identifiers, merges, and reranks.
+- **Fusion in the adapter:** a custom DocumentRetriever calls multiple sources and returns one unified Document list to the RAG layer.
 
-Ưu tiên native hybrid khi backend hỗ trợ đầy đủ các yêu cầu về filter, quyền, ranking và quan sát. Dùng orchestration ở ứng dụng khi cần phối hợp nhiều nguồn hoặc backend không cung cấp chiến lược mong muốn.
+Prefer native hybrid when the backend fully satisfies requirements for filtering, permissions, ranking, and observability. Use application-level orchestration when coordinating multiple sources or when the backend does not provide the desired strategy.
 
-## 4. Ranh giới của VectorStore trong Spring AI
+## 4. Boundaries of VectorStore in Spring AI
 
-Spring AI có abstraction VectorStore để thêm Document và thực hiện similarity search. API này giúp ứng dụng thay đổi vector store mà không phải viết lại toàn bộ phần lưu trữ và truy xuất vector.
+Spring AI provides the VectorStore abstraction to add Documents and perform similarity search. This API lets an application swap vector stores without rewriting all vector storage and retrieval code.
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Lỗi AUTH-042 khi đăng nhập")
+    .query("Error AUTH-042 during login")
     .topK(10)
     .similarityThreshold(0.70)
     .build();
@@ -105,30 +105,30 @@ List<Document> vectorResults =
     vectorStore.similaritySearch(request);
 ~~~
 
-Lệnh trên thực hiện vector similarity search theo khả năng của VectorStore. API chuẩn này không phải một hợp đồng portable cho mọi loại lexical search, BM25 hoặc native hybrid query. Không nên giả định mọi implementation VectorStore đều có cùng khả năng keyword search hoặc cùng cơ chế fusion.
+This call executes vector similarity search according to the VectorStore's capabilities. This standard API is not a portable contract for every kind of lexical search, BM25, or native hybrid query. Do not assume every VectorStore implementation shares the same keyword search capabilities or fusion mechanisms.
 
-Một backend có thể hỗ trợ hybrid search ở native API nhưng adapter VectorStore của Spring AI chỉ phơi bày một phần chức năng đó qua interface chung. Khi cần tính năng riêng của backend, có thể:
+A backend may support hybrid search in its native API while Spring AI's VectorStore adapter exposes only part of that functionality through the common interface. When backend-specific features are needed, you can:
 
-- Truy cập native client nếu implementation cung cấp phương thức đó.
-- Dùng SDK/client của backend trong một adapter do ứng dụng quản lý.
-- Viết một DocumentRetriever thực hiện native hybrid query.
-- Dùng một lexical retriever riêng rồi hợp nhất với VectorStore.
+- Access the native client if the implementation provides a method for it.
+- Use the backend's SDK/client inside an application-managed adapter.
+- Write a DocumentRetriever executing native hybrid queries.
+- Use a separate lexical retriever and fuse with VectorStore.
 
-Spring AI 2.1.0 có các implementation vector store cung cấp native client để truy cập tính năng backend-specific. Ví dụ, tài liệu AzureVectorStore mô tả getNativeClient() trả về SearchClient; tài liệu ElasticsearchVectorStore mô tả native Elasticsearch client. Việc có native client và các thao tác được hỗ trợ cần xác minh trên implementation cụ thể.
+In Spring AI 2.1.0, several vector store implementations expose a native client for backend-specific features. For example, AzureVectorStore documentation describes getNativeClient() returning SearchClient; ElasticsearchVectorStore documentation describes the native Elasticsearch client. Availability of a native client and supported operations must be verified on the concrete implementation.
 
-## 5. Native hybrid search: để backend xử lý cả hai nhánh
+## 5. Native Hybrid Search: Letting the Backend Handle Both Branches
 
-Native hybrid search phù hợp khi một backend quản lý cả nội dung có thể tìm kiếm bằng từ khóa và trường vector. Ứng dụng gửi câu hỏi văn bản cùng vector truy vấn; backend chạy hai nhánh và hợp nhất kết quả.
+Native hybrid search fits when a single backend manages both keyword-searchable content and vector fields. The application sends the text query alongside the query vector; the backend runs both branches and merges results.
 
 ### Azure AI Search
 
-Azure AI Search hỗ trợ truy vấn hybrid trong cùng một search request: trường search thực hiện full-text search, còn vectorQueries thực hiện vector search. Hai nhánh chạy song song và kết quả được hợp nhất bằng Reciprocal Rank Fusion (RRF).
+Azure AI Search supports hybrid queries within a single search request: the search field executes full-text search, while vectorQueries executes vector search. Both branches run in parallel and results are merged using Reciprocal Rank Fusion (RRF).
 
-Một request khái niệm có dạng:
+A conceptual request looks like:
 
 ~~~json
 {
-  "search": "Lỗi AUTH-042 khi đăng nhập",
+  "search": "Error AUTH-042 during login",
   "vectorQueries": [
     {
       "kind": "vector",
@@ -142,48 +142,48 @@ Một request khái niệm có dạng:
 }
 ~~~
 
-Đây là JSON minh họa cấu trúc request; ba phần tử vector chỉ minh họa kiểu số, không phải embedding dùng được cho index thực tế. Trường vector phải chứa đủ số thực theo dimensions đã khai báo; filter phải theo schema và cú pháp OData của index. Tenant phải lấy từ danh tính đã xác thực ở server.
+This JSON illustrates the request structure; the three vector elements merely demonstrate numeric types, not an embedding usable on a real index. The vector field must contain the full number of floats matching the declared dimensions; the filter must follow the index's schema and OData syntax. Tenant must come from the server-side authenticated identity.
 
-AzureVectorStore trong Spring AI cung cấp VectorStore API và có thể truy cập native SearchClient qua getNativeClient(). Nếu cần gọi hybrid request có cả search và vectorQueries, adapter có thể dùng native client thay vì chỉ gọi similaritySearch. Schema index cần có trường văn bản được đánh dấu searchable, trường vector có dimensions/algorithm phù hợp và các trường metadata được cấu hình filterable.
+AzureVectorStore in Spring AI provides the VectorStore API and can access the native SearchClient via getNativeClient(). If you need a hybrid request containing both search and vectorQueries, an adapter can use the native client instead of calling only similaritySearch. The index schema needs text fields marked searchable, vector fields with matching dimensions/algorithm, and metadata fields configured filterable.
 
 ### Elasticsearch
 
-Elasticsearch hỗ trợ kết hợp full-text/BM25 và dense vector kNN. Native retriever API có thể kết hợp nhiều nhánh bằng Reciprocal Rank Fusion hoặc chiến lược ranking được backend hỗ trợ.
+Elasticsearch supports combining full-text/BM25 with dense vector kNN. The native retriever API can combine multiple branches using Reciprocal Rank Fusion or backend-supported ranking strategies.
 
-Spring AI ElasticsearchVectorStore cung cấp vector similarity search và native Elasticsearch client qua getNativeClient(). Khi cần truy vấn hybrid với BM25 cùng kNN, ứng dụng có thể dùng native Elasticsearch client trong adapter riêng rồi ánh xạ kết quả thành Document.
+Spring AI's ElasticsearchVectorStore provides vector similarity search and the native Elasticsearch client via getNativeClient(). When hybrid queries combining BM25 and kNN are required, the application can use the native Elasticsearch client inside a custom adapter and map hits to Documents.
 
-Cần lưu ý cấu hình index: trường văn bản phải được phân tích theo analyzer phù hợp; trường dense_vector phải có đúng dimensions và similarity; metadata filter cần áp dụng nhất quán cho lexical và vector retriever.
+Watch index configuration: text fields must use an appropriate analyzer; dense_vector fields must have the right dimensions and similarity metric; metadata filters must be applied consistently across both lexical and vector retrievers.
 
-### Khi dùng native hybrid
+### When Using Native Hybrid
 
-Ưu điểm:
+Advantages:
 
-- Một backend quản lý schema, quyền và dữ liệu.
-- Hai nhánh có thể chạy trong cùng request.
-- Backend có thể tối ưu candidate generation và fusion.
-- Dễ giữ filter đồng nhất giữa lexical và vector search.
-- Ứng dụng nhận một danh sách đã xếp hạng.
+- A single backend manages schemas, permissions, and data.
+- Both branches can execute within the same request.
+- The backend can optimize candidate generation and fusion.
+- Easy to keep filters uniform between lexical and vector search.
+- The application receives a single ranked list.
 
-Điểm cần kiểm tra:
+Points to verify:
 
-- Native hybrid có được hỗ trợ ở phiên bản backend và gói dịch vụ đang dùng không?
-- Có hỗ trợ filter trước hoặc trong candidate generation không?
-- Có điều chỉnh được số candidate lexical và vector không?
-- Backend dùng RRF, weighted fusion hay thuật toán khác?
-- Có semantic reranking hoặc reranking riêng không?
-- Score trả về là score vector, lexical hay fused score?
-- Có thể truy vết score và thứ hạng của từng nhánh không?
+- Is native hybrid supported in your backend version and service tier?
+- Is pre-filtering or in-query filtering supported during candidate generation?
+- Can lexical and vector candidate counts be tuned independently?
+- Does the backend use RRF, weighted fusion, or another algorithm?
+- Is semantic reranking or separate reranking available?
+- Is the returned score a vector score, lexical score, or fused score?
+- Can per-branch scores and ranks be traced?
 
-Không lấy threshold của vector search áp trực tiếp lên fused score. Điểm sau RRF có thang đo khác điểm cosine hoặc BM25.
+Do not apply a vector search threshold directly onto a fused score. Post-RRF scores sit on a different scale from cosine similarity or BM25.
 
-## 6. Orchestration ở ứng dụng: phối hợp nhiều retriever
+## 6. Application Orchestration: Coordinating Multiple Retrievers
 
-Khi backend không có native hybrid hoặc ứng dụng cần kết hợp các hệ thống khác nhau, có thể chạy hai retriever độc lập:
+When the backend lacks native hybrid search or the application needs to combine different systems, run two independent retrievers:
 
-- Vector retriever dùng Spring AI VectorStore.
-- Lexical retriever dùng search engine, SQL full-text hoặc một dịch vụ tìm kiếm khác.
+- A vector retriever using Spring AI VectorStore.
+- A lexical retriever using a search engine, SQL full-text, or another search service.
 
-Mỗi nhánh trả về danh sách Document đã được xếp hạng. Ứng dụng hợp nhất theo chunk ID hoặc document ID và dùng RRF để tạo thứ hạng chung.
+Each branch returns a ranked list of Documents. The application merges by chunk ID or document ID and uses RRF to produce a unified ranking.
 
 ~~~mermaid
 flowchart LR
@@ -197,7 +197,7 @@ flowchart LR
     G --> H["Unique Documents"]
 ~~~
 
-Ví dụ orchestration trong service:
+Example service orchestration:
 
 ~~~java
 public List<Document> retrieveHybrid(
@@ -218,94 +218,94 @@ public List<Document> retrieveHybrid(
 }
 ~~~
 
-Trong ví dụ, vectorRetriever, lexicalRetriever, RetrievalScope và rrfFusion là thành phần do ứng dụng định nghĩa. Chúng không phải các class có sẵn của Spring AI. Mỗi retriever cần trả Document có ID ổn định và metadata nguồn.
+In the example, vectorRetriever, lexicalRetriever, RetrievalScope, and rrfFusion are application-defined components. They are not built-in Spring AI classes. Each retriever must return Documents with stable IDs and source metadata.
 
-Orchestration cho phép kết hợp nhiều backend và thay đổi chiến lược từng nhánh. Đổi lại, ứng dụng phải tự quản lý concurrency, timeout, lỗi từng nhánh, filter, rank fusion, deduplication và telemetry.
+Orchestration allows combining diverse backends and changing per-branch strategies. In return, the application must manage concurrency, timeouts, per-branch failures, filtering, rank fusion, deduplication, and telemetry itself.
 
-## 7. Hợp nhất thứ hạng bằng Reciprocal Rank Fusion
+## 7. Merging Rankings with Reciprocal Rank Fusion
 
-Lexical score và vector score thường không cùng thang đo. BM25 có thể lớn hơn 10; cosine có thể nằm trong một vùng hẹp; một backend khác có thể trả distance càng thấp càng tốt. Cộng trực tiếp raw score dễ khiến một nhánh lấn át nhánh còn lại.
+Lexical scores and vector scores usually do not share a scale. BM25 can exceed 10; cosine similarity may lie in a narrow band; another backend may return distances where lower is better. Adding raw scores directly easily lets one branch dominate the other.
 
-Reciprocal Rank Fusion (RRF) hợp nhất dựa trên thứ hạng thay vì cộng trực tiếp raw score:
+Reciprocal Rank Fusion (RRF) merges based on rank position instead of adding raw scores directly:
 
 \[
 RRF(d)=\sum_{i=1}^{m}\frac{1}{k+r_i(d)}
 \]
 
-Trong đó:
+Where:
 
-- d là Document.
-- m là số danh sách kết quả.
-- r_i(d) là thứ hạng của Document trong danh sách thứ i, tính từ 1.
-- k là hằng số điều chỉnh mức đóng góp của thứ hạng.
+- d is a Document.
+- m is the number of result lists.
+- r_i(d) is the Document's rank in the i-th list, starting from 1.
+- k is a constant regulating the contribution of rank positions.
 
-Ví dụ, một chunk đứng hạng 2 trong vector search và hạng 1 trong lexical search sẽ nhận điểm:
+For example, a chunk ranked 2nd in vector search and 1st in lexical search receives the score:
 
 \[
 \frac{1}{60+2}+\frac{1}{60+1}
 \]
 
-Nếu chunk khác chỉ xuất hiện ở hạng 1 của vector search, điểm của nó là:
+If another chunk appears only at rank 1 of vector search, its score is:
 
 \[
 \frac{1}{60+1}
 \]
 
-Chunk xuất hiện cao ở nhiều nhánh thường được ưu tiên hơn. Giá trị 60 là một hằng số thường dùng trong ví dụ RRF, không phải top-k và không phải ngưỡng similarity. Cần đánh giá giá trị phù hợp với số candidate và đặc điểm dữ liệu.
+Chunks appearing high in multiple branches are generally favored. The value 60 is a common constant used in RRF examples, not a top-k and not a similarity threshold. Evaluate an appropriate value for your candidate count and data characteristics.
 
-### Ví dụ hợp nhất
+### Fusion Example
 
-| Chunk | Hạng vector | Hạng lexical | Nhận xét |
+| Chunk | Vector Rank | Lexical Rank | Notes |
 |---|---:|---:|---|
-| C01 | 1 | 8 | Khớp ngữ nghĩa mạnh |
-| C02 | 4 | 1 | Khớp chính xác thuật ngữ/mã |
-| C03 | 2 | 2 | Được cả hai nhánh xếp hạng cao |
-| C04 | Không có | 3 | Chỉ được lexical search tìm thấy |
-| C05 | 3 | Không có | Chỉ được vector search tìm thấy |
+| C01 | 1 | 8 | Strong semantic match |
+| C02 | 4 | 1 | Exact term/code match |
+| C03 | 2 | 2 | Ranked high by both branches |
+| C04 | None | 3 | Found only by lexical search |
+| C05 | 3 | None | Found only by vector search |
 
-RRF có thể đưa C03 lên cao vì cả hai nhánh đều đánh giá tốt. C01 và C02 vẫn giữ giá trị vì mỗi nhánh có thể tìm ra bằng chứng mà nhánh kia bỏ sót.
+RRF can elevate C03 because both branches rated it well. C01 and C02 retain value because each branch can uncover evidence the other missed.
 
-### Weighted score có thể dùng khi nào?
+### When Can Weighted Scores Be Used?
 
-Weighted fusion có dạng khái quát:
+Weighted fusion takes the general form:
 
 \[
 S(d)=\alpha S_{vector}(d)+\beta S_{lexical}(d)
 \]
 
-Cách này phù hợp khi hai score đã được chuẩn hóa hoặc hiệu chỉnh trên dữ liệu validation. Nếu raw score không cùng phân phối, trọng số alpha/beta không giải quyết được khác biệt thang đo.
+This works when both scores have been normalized or calibrated on validation data. If raw scores do not share a distribution, alpha/beta weights cannot solve the scale mismatch.
 
-RRF thường là điểm khởi đầu an toàn hơn khi score không tương thích. Weighted fusion có thể hữu ích khi backend cung cấp score đã chuẩn hóa hoặc nhóm phát triển có dữ liệu gán nhãn đủ để hiệu chỉnh.
+RRF is usually a safer starting point when scores are incompatible. Weighted fusion can be useful when the backend provides normalized scores or the development team has sufficient labeled data for calibration.
 
-## 8. Deduplicate và giữ provenance
+## 8. Deduplicating and Preserving Provenance
 
-Một chunk có thể xuất hiện ở cả lexical và vector result. Khi hợp nhất, không nên đưa cùng nội dung vào context hai lần.
+A chunk may appear in both lexical and vector results. When merging, do not place the same content into the context twice.
 
-Dùng chunk ID ổn định làm khóa dedupe. Không chỉ so sánh nội dung văn bản vì hai chunk giống câu chữ nhưng thuộc tenant, tài liệu hoặc phiên bản khác nhau có thể cần giữ riêng.
+Use a stable chunk ID as the dedupe key. Do not compare text content alone because two identically worded chunks belonging to different tenants, documents, or versions may need to stay distinct.
 
-Nên giữ các metadata:
+Retain metadata fields:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| chunkId | Định danh đoạn tài liệu |
-| docId | Định danh tài liệu gốc |
-| source | Nguồn tài liệu |
-| version | Phiên bản tài liệu |
-| retrievalSources | Các nhánh đã tìm thấy chunk |
-| vectorRank | Hạng trong vector retrieval |
-| lexicalRank | Hạng trong lexical retrieval |
-| vectorScore | Raw score của vector backend nếu có |
-| lexicalScore | Raw score của lexical backend nếu có |
-| fusedScore | Điểm hợp nhất nếu ứng dụng tính |
-| retrievalStrategy | Native hybrid hoặc application fusion |
+| chunkId | Chunk identifier |
+| docId | Source document identifier |
+| source | Document source |
+| version | Document version |
+| retrievalSources | Branches that found the chunk |
+| vectorRank | Rank in vector retrieval |
+| lexicalRank | Rank in lexical retrieval |
+| vectorScore | Raw score from vector backend if available |
+| lexicalScore | Raw score from lexical backend if available |
+| fusedScore | Fused score if computed by the application |
+| retrievalStrategy | Native hybrid or application fusion |
 
-Không ghi đè raw score bằng fused score. Giữ riêng các trường để có thể điều tra vì sao một Document đứng ở vị trí cụ thể. Nếu một nhánh không tìm thấy chunk, rank của nhánh đó nên được xem là không có thay vì gán một giá trị tùy tiện.
+Do not overwrite raw scores with the fused score. Keep separate fields so you can investigate why a Document landed at a given position. If one branch did not find the chunk, that branch's rank should be treated as absent rather than assigned an arbitrary value.
 
-## 9. Tạo custom DocumentRetriever cho Spring AI
+## 9. Creating a Custom DocumentRetriever for Spring AI
 
-Spring AI định nghĩa DocumentRetriever để lấy Document từ một nguồn dữ liệu dựa trên Query. Interface này là điểm mở rộng phù hợp khi muốn tích hợp native hybrid API hoặc phối hợp nhiều retriever.
+Spring AI defines DocumentRetriever to fetch Documents from a data source based on a Query. This interface is the right extension point when integrating a native hybrid API or coordinating multiple retrievers.
 
-Một adapter có thể nhận Query, gọi gateway của backend và chuyển kết quả thành Document:
+An adapter can accept a Query, call a backend gateway, and convert results into Documents:
 
 ~~~java
 public interface HybridSearchGateway {
@@ -365,19 +365,19 @@ public final class BackendHybridDocumentRetriever
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- DocumentRetriever, Query và Document là abstraction của Spring AI.
-- HybridSearchGateway, HybridSearchHit, RetrievalScope và RetrievalScopeProvider là kiểu do ứng dụng định nghĩa.
-- Gateway gọi native API của Azure AI Search, Elasticsearch hoặc backend khác.
-- Scope được lấy từ ngữ cảnh xác thực phía server.
-- Adapter chuyển kết quả về Document để phần RAG phía sau không phụ thuộc trực tiếp vào SDK của backend.
+- DocumentRetriever, Query, and Document are Spring AI abstractions.
+- HybridSearchGateway, HybridSearchHit, RetrievalScope, and RetrievalScopeProvider are application-defined types.
+- The gateway calls the native API of Azure AI Search, Elasticsearch, or another backend.
+- Scope comes from the server-side authentication context.
+- The adapter converts hits into Documents so downstream RAG stages do not depend directly on the backend's SDK.
 
-Gateway có thể thực hiện native hybrid query trong một request hoặc gọi hai nhánh rồi fusion ở ứng dụng. Cần bảo đảm ID, content và metadata được ánh xạ nhất quán; không bỏ source, page, version hoặc quyền truy cập khi tạo Document.
+The gateway may execute a native hybrid query in a single request or call two branches and fuse in the application. Ensure ID, content, and metadata are mapped consistently; never drop source, page, version, or access permissions when creating a Document.
 
-### Gắn adapter vào RetrievalAugmentationAdvisor
+### Attaching the Adapter to RetrievalAugmentationAdvisor
 
-Sau khi có DocumentRetriever, có thể dùng nó trong RetrievalAugmentationAdvisor:
+Once you have a DocumentRetriever, you can use it inside RetrievalAugmentationAdvisor:
 
 ~~~java
 DocumentRetriever hybridRetriever =
@@ -394,18 +394,18 @@ Advisor ragAdvisor =
 
 String answer = chatClient.prompt()
     .advisors(ragAdvisor)
-    .user("Lỗi AUTH-042 khi đăng nhập là gì?")
+    .user("What is login error AUTH-042?")
     .call()
     .content();
 ~~~
 
-RetrievalAugmentationAdvisor điều phối việc lấy Document và bổ sung context cho ChatModel. Adapter có thể ẩn chi tiết backend, còn ChatClient và tầng generation tiếp tục làm việc với các Document chuẩn.
+RetrievalAugmentationAdvisor orchestrates fetching Documents and augmenting context for the ChatModel. The adapter hides backend details while ChatClient and the generation layer continue working with standard Documents.
 
-Cần thêm dependency RAG phù hợp của Spring AI và kiểm tra API theo BOM đang sử dụng. Ví dụ dựa trên hợp đồng DocumentRetriever và Query của Spring AI 2.1.x; kiểu cấu hình gateway và SDK native là phần triển khai của ứng dụng.
+Add the appropriate Spring AI RAG dependency and verify APIs against your BOM version. The example builds on the DocumentRetriever and Query contracts of Spring AI 2.1.x; gateway configuration and native SDK calls belong to application implementation.
 
-## 10. Kết hợp VectorStore và lexical retriever bằng adapter
+## 10. Combining VectorStore and a Lexical Retriever via an Adapter
 
-Nếu không có native hybrid API, custom DocumentRetriever có thể gọi hai dịch vụ riêng:
+When no native hybrid API is available, a custom DocumentRetriever can invoke two separate services:
 
 ~~~java
 public final class CompositeHybridDocumentRetriever
@@ -435,257 +435,257 @@ public final class CompositeHybridDocumentRetriever
 }
 ~~~
 
-Đây là skeleton minh họa. VectorSearchService và LexicalDocumentSearch là wrapper do ứng dụng định nghĩa. Có thể triển khai VectorSearchService bằng cách gọi VectorStoreDocumentRetriever của Spring AI hoặc VectorStore.similaritySearch; LexicalDocumentSearch có thể dùng SDK search engine.
+This is an illustrative skeleton. VectorSearchService and LexicalDocumentSearch are application-defined wrappers. VectorSearchService can be implemented by calling Spring AI's VectorStoreDocumentRetriever or VectorStore.similaritySearch; LexicalDocumentSearch can use a search engine SDK.
 
-Một số lưu ý:
+Notes to keep in mind:
 
-- Cả hai nhánh phải dùng cùng retrieval scope.
-- Chạy song song có giới hạn nếu backend cho phép.
-- Dùng cùng chunk ID và cùng phiên bản corpus.
-- Lưu rank/score gốc của từng nhánh.
-- Dedupe sau khi fusion.
-- Xử lý trường hợp một nhánh timeout hoặc trả lỗi.
-- Không để lỗi của lexical search khiến ứng dụng âm thầm coi kết quả vector-only là hybrid thành công.
+- Both branches must use the same retrieval scope.
+- Run in parallel with bounded concurrency if the backend allows.
+- Share the same chunk IDs and corpus version.
+- Preserve raw rank/score from each branch.
+- Deduplicate after fusion.
+- Handle scenarios where one branch times out or returns an error.
+- Never let a lexical search failure silently mark vector-only results as a successful hybrid retrieval.
 
-Nếu chỉ một nhánh hoạt động, có thể fallback theo chính sách đã định, nhưng phải gắn trạng thái fallback vào trace và không so sánh kết quả đó như một lần hybrid đầy đủ.
+If only one branch succeeds, you may fall back according to a defined policy, but tag the fallback status in traces and do not treat those results as equivalent to a full hybrid run.
 
-## 11. DocumentJoiner và giới hạn của phép nối danh sách
+## 11. DocumentJoiner and Limitations of List Concatenation
 
-Spring AI có DocumentJoiner để hợp nhất các Document được truy xuất từ nhiều truy vấn hoặc nguồn. ConcatenationDocumentJoiner nối danh sách, loại bản sao theo ID, giữ score của Document và sắp kết quả theo score giảm dần.
+Spring AI includes DocumentJoiner to merge Documents retrieved from multiple queries or sources. ConcatenationDocumentJoiner concatenates lists, removes duplicates by ID, preserves Document scores, and sorts results by descending score.
 
-ConcatenationDocumentJoiner phù hợp khi cần hợp nhất kết quả đơn giản và score có cùng ngữ nghĩa. Nó không tự động biến raw BM25 score và cosine similarity thành một thang điểm thống nhất. Nếu cần rank fusion có kiểm soát, hãy dùng:
+ConcatenationDocumentJoiner fits simple merging when scores share the same semantics. It does not automatically turn raw BM25 scores and cosine similarity into a unified scale. When controlled rank fusion is needed, use:
 
-- Native backend RRF nếu backend cung cấp.
-- Một custom DocumentJoiner thực hiện RRF.
-- Một composite DocumentRetriever đã hợp nhất trước khi trả kết quả.
+- Native backend RRF if offered by the backend.
+- A custom DocumentJoiner implementing RRF.
+- A composite DocumentRetriever that fuses before returning results.
 
-Nếu dùng DocumentJoiner tùy chỉnh, cần giữ map từ Query đến các danh sách Document và lưu rank theo từng nhánh. Với một hybrid adapter đã trả danh sách cuối cùng, không cần thêm một joiner chỉ để nối lại cùng danh sách.
+When using a custom DocumentJoiner, retain the map from Query to Document lists and store per-branch ranks. With a hybrid adapter that already returns a finalized list, there is no need to add another joiner merely to re-concatenate the same list.
 
-## 12. Metadata filter và authorization phải áp dụng cho mọi nhánh
+## 12. Metadata Filters and Authorization Must Apply to Every Branch
 
-Hybrid retrieval làm tăng bề mặt truy xuất. Nếu vector branch lọc tenant nhưng lexical branch không lọc, dữ liệu ngoài quyền vẫn có thể lọt vào context.
+Hybrid retrieval expands the retrieval surface area. If the vector branch filters by tenant while the lexical branch does not, unauthorized data can still leak into the context.
 
-Các nguyên tắc:
+Principles:
 
-1. Xác thực người dùng trước retrieval.
-2. Tạo RetrievalScope ở server từ tenant, role và quyền thực tế.
-3. Truyền cùng scope đến lexical và vector branch.
-4. Áp dụng filter trong truy vấn backend khi có thể, trước khi tạo candidate set.
-5. Kiểm tra quyền lần nữa trước khi fusion/context nếu có nguồn dữ liệu khác nhau.
-6. Không nhận tenantId hoặc accessGroup từ nội dung câu hỏi.
-7. Cache key phải chứa retrieval scope và phiên bản corpus.
-8. Citation/link nguồn chỉ được trả về khi người dùng có quyền truy cập.
+1. Authenticate the user prior to retrieval.
+2. Construct RetrievalScope on the server from actual tenant, roles, and permissions.
+3. Pass the exact same scope to both lexical and vector branches.
+4. Apply filters inside backend queries whenever possible, prior to building candidate sets.
+5. Re-verify permissions before fusion/context assembly if data sources differ.
+6. Never read tenantId or accessGroup from the question text.
+7. Cache keys must include retrieval scope and corpus version.
+8. Citations/source links are returned only when the user has access permission.
 
-Filter portable của Spring AI giúp mô tả metadata condition theo cú pháp chung cho nhiều VectorStore. Nhưng filter lexical native có thể dùng cú pháp riêng. Adapter phải chuyển cùng một chính sách quyền sang cả hai nhánh và kiểm tra kết quả chuyển đổi. Nếu retrieval chạy bất đồng bộ, cần capture retrieval scope đã xác thực và truyền nó an toàn vào task; không giả định ThreadLocal hoặc SecurityContext tự xuất hiện ở mọi executor.
+Spring AI's portable filter expresses metadata conditions in a common syntax across many VectorStores. However, native lexical filters may use their own syntax. The adapter must translate the same authorization policy to both branches and test the translation. If retrieval runs asynchronously, capture the verified retrieval scope and pass it explicitly into tasks; do not assume ThreadLocal or SecurityContext propagates automatically across every executor.
 
-Không nên truy xuất tất cả tài liệu rồi mới lọc quyền ở cuối. Việc đó có thể làm nội dung trái quyền xuất hiện trong log, reranker, cache hoặc prompt trung gian.
+Do not retrieve all documents and filter permissions only at the end. Doing so can expose unauthorized content in logs, rerankers, caches, or intermediate prompts.
 
-## 13. Thiết kế index để hỗ trợ hybrid search
+## 13. Designing Indexes to Support Hybrid Search
 
-Hybrid retrieval chỉ hiệu quả nếu index có dữ liệu phù hợp cho cả lexical và vector search.
+Hybrid retrieval is effective only when indexes store suitable data for both lexical and vector search.
 
-### Trường nội dung
+### Content Fields
 
-Trường văn bản cần được lập chỉ mục để lexical engine phân tích từ, token, cụm từ và trường dữ liệu. Tùy miền, có thể cần analyzer cho tiếng Việt, xử lý dấu, từ ghép, mã định danh hoặc synonym.
+Text fields must be indexed so the lexical engine can analyze words, tokens, phrases, and document fields. Depending on the domain, you may need analyzers for Vietnamese, diacritic handling, compound words, identifiers, or synonyms.
 
-Không nên dùng một analyzer duy nhất cho mọi trường. Ví dụ:
+Do not force a single analyzer across every field. For example:
 
-- Trường content dùng analyzer phù hợp ngôn ngữ.
-- Trường code hoặc productId giữ nguyên token để tìm exact match.
-- Trường title có thể được boost cao hơn.
-- Trường source/version/tenant phục vụ filter, không nhất thiết tham gia scoring.
+- The content field uses a language-appropriate analyzer.
+- Code or productId fields preserve raw tokens for exact matching.
+- The title field can receive higher boost.
+- Source/version/tenant fields serve filtering and do not need to participate in scoring.
 
-### Trường vector
+### Vector Fields
 
-Embedding vector phải có đúng dimensions và được tạo từ embedding model/revision tương thích. Query vector phải nằm trong cùng embedding space với document vector. Nếu model thay đổi, cần quản lý index version và re-embedding theo kế hoạch.
+Embedding vectors must match the exact dimensions and come from a compatible embedding model/revision. Query vectors must live in the same embedding space as document vectors. When models change, manage index versions and plan re-embedding.
 
-### ID và metadata
+### IDs and Metadata
 
-Lexical index và vector index cần ánh xạ cùng một chunk ID. Nếu mỗi backend tạo ID riêng, ứng dụng phải có registry ánh xạ để fusion không tạo bản sao.
+Lexical and vector indexes must map to the same chunk ID. If each backend generates its own IDs, the application must maintain a mapping registry so fusion does not produce duplicates.
 
-Các metadata quan trọng:
+Important metadata fields:
 
-| Trường | Dùng cho |
+| Field | Used For |
 |---|---|
-| chunkId | Dedupe và trích dẫn |
-| docId | Truy vết tài liệu |
-| source | Hiển thị nguồn |
-| version | Chọn bản có hiệu lực |
-| tenantId | Phân vùng dữ liệu |
-| accessGroup | Kiểm soát quyền |
-| title/section | Context và citation |
-| page | Truy vết tài liệu phân trang |
-| language | Lọc hoặc chọn analyzer |
-| effectiveFrom/effectiveTo | Hiệu lực nội dung |
+| chunkId | Deduplication and citation |
+| docId | Document traceability |
+| source | Displaying source |
+| version | Selecting effective versions |
+| tenantId | Data partitioning |
+| accessGroup | Access control |
+| title/section | Context and citations |
+| page | Paginated document traceability |
+| language | Filtering or selecting analyzers |
+| effectiveFrom/effectiveTo | Content validity period |
 
-## 14. Query preparation và exact-match protection
+## 14. Query Preparation and Exact-Match Protection
 
-Query preparation có thể giúp hai nhánh nhận truy vấn phù hợp hơn:
+Query preparation helps both branches receive better-suited queries:
 
-- Giữ nguyên câu hỏi gốc để không mất mã hoặc điều kiện.
-- Tách mã định danh, số điều khoản và chuỗi exact match thành các trường phụ.
-- Chuẩn hóa khoảng trắng hoặc ký tự mà không thay đổi nội dung mã.
-- Viết lại câu hỏi hội thoại thành truy vấn độc lập nếu thiếu chủ thể.
-- Mở rộng từ đồng nghĩa khi cần tăng lexical recall.
+- Preserve the original question so codes or conditions are not lost.
+- Extract identifiers, clause numbers, and exact-match strings into auxiliary fields.
+- Normalize whitespace or characters without altering code content.
+- Rewrite conversational follow-up questions into standalone queries when the subject is missing.
+- Expand synonyms when lexical recall needs boosting.
 
-Không để query rewriting thay đổi mã, số tiền, ngày tháng, phủ định hoặc tên sản phẩm. Có thể dùng một cấu trúc query plan:
+Do not let query rewriting alter codes, monetary amounts, dates, negations, or product names. You can use a query plan structure:
 
 ~~~json
 {
-  "originalQuery": "Lỗi AUTH-042 khi đăng nhập là gì?",
-  "semanticQuery": "Nguyên nhân và cách xử lý lỗi xác thực khi đăng nhập",
+  "originalQuery": "What is login error AUTH-042?",
+  "semanticQuery": "Cause and resolution for authentication error during login",
   "exactTerms": ["AUTH-042"],
   "filters": {
     "tenantId": "tenant-a",
-    "language": "vi"
+    "language": "en"
   }
 }
 ~~~
 
-Đây là cấu trúc minh họa do ứng dụng định nghĩa. Exact terms nên được đưa vào lexical query hoặc trường keyword phù hợp; semanticQuery dùng cho vector branch. Các filter nhạy cảm phải được tạo từ server-side context.
+This is an illustrative application-defined structure. Exact terms should feed the lexical query or matching keyword fields; semanticQuery feeds the vector branch. Sensitive filters must be generated from server-side context.
 
-## 15. Chọn chiến lược fusion và reranking
+## 15. Choosing Fusion and Reranking Strategies
 
-Sau khi nhận hai danh sách kết quả, cần chọn cách hợp nhất phù hợp.
+After receiving two result lists, select an appropriate merging approach.
 
-| Chiến lược | Cách làm | Ưu điểm | Rủi ro |
+| Strategy | How It Works | Advantages | Risks |
 |---|---|---|---|
-| RRF | Cộng điểm nghịch đảo theo rank | Không cần score cùng thang đo | Không dùng trực tiếp độ lớn raw score |
-| Weighted score | Chuẩn hóa rồi cộng điểm có trọng số | Điều chỉnh được ưu tiên từng nhánh | Cần hiệu chỉnh và theo dõi drift |
-| Rank interleaving | Xen kẽ kết quả từ từng nhánh | Đơn giản, có thể bảo đảm đa dạng | Thứ hạng cuối có thể không phản ánh relevance |
-| Native fusion | Để backend thực hiện | Ít round trip, tận dụng tối ưu backend | Phụ thuộc backend và phiên bản |
+| RRF | Sums reciprocal rank scores | No shared score scale required | Does not directly use raw score magnitudes |
+| Weighted score | Normalizes then sums weighted scores | Allows tuning branch priorities | Requires calibration and drift monitoring |
+| Rank interleaving | Alternates results from each branch | Simple, encourages diversity | Final order may not reflect relevance |
+| Native fusion | Executed by the backend | Fewer round trips, leverages backend optimizations | Coupled to backend and version |
 
-Reranker có thể chạy sau fusion để đánh giá lại cặp câu hỏi–Document. Candidate set thường nên lớn hơn context cuối cùng nhưng phải có giới hạn để kiểm soát chi phí.
+A reranker can run after fusion to re-score question–Document pairs. The candidate set should usually be larger than the final context, yet capped to control cost.
 
-Không nên rerank tất cả kết quả nếu retrieval đã có chất lượng tốt. Đo uplift về nDCG, citation support và answer correctness so với chi phí cùng latency phát sinh.
+Do not rerank all results if retrieval quality is already strong. Measure uplift in nDCG, citation support, and answer correctness against added cost and latency.
 
-## 16. Xử lý lỗi, timeout và partial results
+## 16. Handling Errors, Timeouts, and Partial Results
 
-Khi có hai nhánh, một nhánh có thể lỗi trong khi nhánh còn lại hoạt động. Cần xác định hành vi rõ ràng:
+With two branches, one branch can fail while the other succeeds. Define explicit behavior:
 
-- Nếu native hybrid query lỗi toàn bộ, trả lỗi hoặc fallback theo chính sách.
-- Nếu orchestration có một nhánh timeout, có thể dùng nhánh còn lại nếu nghiệp vụ cho phép.
-- Gắn trạng thái partial-result vào trace.
-- Không đánh dấu retrieval là hybrid success nếu chỉ có một nhánh.
-- Dùng timeout riêng cho từng backend.
-- Retry có giới hạn cho lỗi tạm thời, không retry vô hạn lỗi cấu hình.
-- Giới hạn concurrency để tránh làm cạn connection pool.
-- Theo dõi tỷ lệ lỗi theo nhánh.
+- If a native hybrid query fails outright, return an error or fall back according to policy.
+- If one branch in orchestration times out, use the remaining branch if business policy allows.
+- Record a partial-result status in traces.
+- Never mark retrieval as a hybrid success if only one branch ran.
+- Configure separate timeouts for each backend.
+- Retry transient errors with bounds; never retry configuration errors indefinitely.
+- Bound concurrency to avoid exhausting connection pools.
+- Track error rates per branch.
 
-Nếu câu hỏi cần mã chính xác nhưng lexical branch lỗi, vector-only fallback có thể không tìm đúng mã. Có thể phân loại truy vấn có exact identifier và áp dụng chính sách fail-closed hoặc thông báo giới hạn thay vì âm thầm trả kết quả thiếu.
+If a question requires an exact code and the lexical branch fails, a vector-only fallback might miss the exact code. Classify queries containing exact identifiers and apply a fail-closed policy or notify of limitations rather than silently returning incomplete results.
 
-## 17. Quan sát và đánh giá hybrid retrieval
+## 17. Observing and Evaluating Hybrid Retrieval
 
-Cần đánh giá hybrid so với hai baseline: lexical-only và vector-only. Giữ corpus, chunking, embedding model, filter và bộ câu hỏi cố định.
+Evaluate hybrid against two baselines: lexical-only and vector-only. Keep corpus, chunking, embedding model, filters, and question set fixed.
 
-### Tập truy vấn kiểm chứng
+### Benchmark Query Set
 
-Bao gồm ít nhất:
+Include at least:
 
-1. Câu hỏi ngữ nghĩa không có từ khóa trùng.
-2. Câu hỏi có mã lỗi hoặc mã sản phẩm.
-3. Câu hỏi chứa cả mã chính xác và mô tả tự nhiên.
-4. Câu hỏi có từ viết tắt hoặc synonym.
-5. Câu hỏi cần nhiều đoạn bằng chứng.
-6. Câu hỏi không có đáp án trong corpus.
-7. Câu hỏi với hai tenant có quyền khác nhau.
-8. Câu hỏi liên quan đến phiên bản tài liệu đã hết hiệu lực.
+1. Semantic questions with no overlapping keywords.
+2. Questions containing error codes or product codes.
+3. Questions combining both exact codes and natural descriptions.
+4. Questions with abbreviations or synonyms.
+5. Questions requiring multiple evidence chunks.
+6. Questions with no answer in the corpus.
+7. Questions across two tenants with differing permissions.
+8. Questions referencing retired document versions.
 
-### Chỉ số nên đo
+### Metrics to Measure
 
-| Chỉ số | Mục tiêu |
+| Metric | Goal |
 |---|---|
-| Recall@k | Tìm được bằng chứng liên quan |
-| Precision@k | Giảm candidate không liên quan |
-| MRR/nDCG | Đưa bằng chứng quan trọng lên đầu |
-| Exact-match recall | Tìm đúng mã và chuỗi định danh |
-| Citation accuracy | Nguồn dẫn trỏ đúng chunk |
-| Unique-source ratio | Giảm việc top-k bị chiếm bởi bản sao |
-| p50/p95 latency | Kiểm soát thời gian truy xuất |
-| Error/partial rate | Theo dõi lỗi từng nhánh |
-| Cost/query | Đo embedding, search và reranker |
-| Unauthorized retrieval count | Phải bằng 0 |
+| Recall@k | Finding relevant evidence |
+| Precision@k | Reducing irrelevant candidates |
+| MRR/nDCG | Bringing critical evidence to the top |
+| Exact-match recall | Locating exact codes and identifier strings |
+| Citation accuracy | Citations pointing to the exact chunk |
+| Unique-source ratio | Preventing top-k from being crowded by duplicates |
+| p50/p95 latency | Controlling retrieval time |
+| Error/partial rate | Tracking failures per branch |
+| Cost/query | Measuring embedding, search, and reranker costs |
+| Unauthorized retrieval count | Must equal 0 |
 
-Không chỉ so sánh fused score trung bình. Score của BM25, cosine và RRF có thang đo khác nhau. Hãy so sánh thứ hạng và các metric retrieval trên tập câu hỏi có nhãn.
+Do not compare average fused scores alone. BM25, cosine, and RRF scores operate on different scales. Compare rankings and retrieval metrics on a labeled question set.
 
-### Trace cần lưu
+### Traces to Store
 
-- requestId và query gốc.
-- Query đã chuẩn hóa hoặc exact terms.
-- retrieval scope đã áp dụng, không lưu secret.
-- Backend, metric và phiên bản index.
-- Candidate list của từng nhánh.
-- Raw score, rank và thời gian của từng nhánh.
-- Chiến lược fusion và fused rank.
-- Số Document sau dedupe và reranking.
-- Context cuối cùng, token count và citation ID.
-- Trạng thái fallback/partial cùng nguyên nhân.
+- requestId and original query.
+- Normalized query or exact terms.
+- Applied retrieval scope, without storing secrets.
+- Backend, metric, and index version.
+- Candidate list from each branch.
+- Raw score, rank, and latency of each branch.
+- Fusion strategy and fused rank.
+- Document count after deduplication and reranking.
+- Final context, token count, and citation IDs.
+- Fallback/partial status along with the cause.
 
-Log và trace phải tuân thủ chính sách dữ liệu. Có thể lưu ID, hash và metadata tối thiểu thay cho toàn bộ nội dung nhạy cảm.
+Logs and traces must comply with data policies. Store IDs, hashes, and minimal metadata instead of full sensitive contents.
 
-## 18. Lỗi thường gặp
+## 18. Common Issues
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Hybrid trả nhiều kết quả nhưng chất lượng giảm | Fusion chưa phù hợp hoặc candidate quá rộng | Đánh giá từng nhánh và điều chỉnh candidate/fusion |
-| Exact code không đứng đầu | Analyzer tách hoặc biến đổi mã | Dùng trường keyword/exact và kiểm tra analyzer |
-| Vector branch tốt nhưng lexical branch nhiễu | Analyzer, synonym hoặc field boost sai | Hiệu chỉnh schema và query field |
-| Một nhánh chiếm toàn bộ kết quả | Cộng raw score không cùng thang đo | Dùng RRF hoặc chuẩn hóa có kiểm chứng |
-| Cùng chunk xuất hiện hai lần | Dedupe theo text thay vì chunk ID | Dùng ID ổn định và giữ provenance |
-| Score sau fusion thấp hơn vector score | RRF có thang điểm khác | Không dùng threshold vector cho fused score |
-| Kết quả sai tenant | Một nhánh không áp dụng ACL | Tạo retrieval scope chung phía server |
-| Latency tăng mạnh | Hai nhánh chạy tuần tự hoặc concurrency quá cao | Chạy song song có giới hạn, đo từng stage |
-| Vector và lexical index lệch dữ liệu | Ingestion không đồng bộ | Dùng chung chunk ID/version và kiểm tra index lag |
-| Không thể điều tra kết quả | Chỉ log fused score | Lưu raw rank/score từng nhánh và fusion metadata |
+| Hybrid returns more results but quality drops | Poor fusion or overly wide candidates | Evaluate each branch and tune candidates/fusion |
+| Exact code does not rank first | Analyzer split or altered the code | Use keyword/exact field and inspect analyzer |
+| Vector branch is good but lexical branch is noisy | Wrong analyzer, synonyms, or field boosts | Adjust schema and queried fields |
+| One branch dominates all results | Added raw scores on mismatched scales | Use RRF or validated normalization |
+| Same chunk appears twice | Deduplicated by text instead of chunk ID | Use stable IDs and keep provenance |
+| Post-fusion score is lower than vector score | RRF sits on a different score scale | Never apply vector thresholds to fused scores |
+| Wrong tenant results appear | One branch omitted ACL | Create a shared server-side retrieval scope |
+| Latency spikes sharply | Branches run sequentially or concurrency too high | Run in bounded parallel; measure each stage |
+| Vector and lexical indexes drift out of sync | Unsynchronized ingestion | Share chunk ID/version and monitor index lag |
+| Cannot investigate rankings | Logged only fused score | Log per-branch raw rank/score and fusion metadata |
 
-## 19. Bài thực hành: tạo hybrid retriever cho mã lỗi
+## 19. Lab: Building a Hybrid Retriever for Error Codes
 
-Dùng corpus giả lập có các tài liệu:
+Use a mock corpus with these documents:
 
-- AUTH-042: lỗi xác thực khi token hết hạn.
-- AUTH-057: lỗi xác thực đa yếu tố trên thiết bị mới.
-- SYNC-104: lỗi timeout khi đồng bộ.
-- GUIDE-LOGIN: hướng dẫn đăng nhập và khôi phục tài khoản.
+- AUTH-042: authentication failure when token expires.
+- AUTH-057: multi-factor authentication error on a new device.
+- SYNC-104: synchronization timeout error.
+- GUIDE-LOGIN: login and account recovery guide.
 
-Thực hiện:
+Steps:
 
-1. Nạp cùng tập chunk vào vector store và lexical index, giữ chunkId và version giống nhau.
-2. Tạo bộ câu hỏi gồm “AUTH-042 là gì?”, “Tôi không đăng nhập được sau khi đổi điện thoại?” và “Lỗi đồng bộ bị timeout xử lý thế nào?”.
-3. Chạy vector-only retrieval và lưu top-k.
-4. Chạy lexical-only retrieval và lưu top-k.
-5. Chạy native hybrid nếu backend hỗ trợ; nếu không, tạo hai nhánh ở ứng dụng.
-6. Hợp nhất kết quả bằng RRF và dedupe theo chunkId.
-7. So sánh thứ hạng của AUTH-042, AUTH-057 và SYNC-104 trong từng chiến lược.
-8. Tạo custom DocumentRetriever trả kết quả hybrid về Document của Spring AI.
-9. Gắn adapter vào RetrievalAugmentationAdvisor và kiểm tra context.
-10. Thử filter tenant; xác nhận không có Document trái quyền ở cả hai nhánh.
-11. Tạo một lỗi giả lập ở lexical branch và kiểm tra fallback/partial-result.
-12. So sánh Recall@k, MRR, citation accuracy, p95 latency và cost/query.
+1. Ingest the same set of chunks into the vector store and lexical index, keeping identical chunkId and version.
+2. Create a question set containing "What is AUTH-042?", "I cannot log in after changing my phone?", and "How do I handle a synchronization timeout error?".
+3. Run vector-only retrieval and save top-k.
+4. Run lexical-only retrieval and save top-k.
+5. Run native hybrid if supported by the backend; otherwise build two branches in the application.
+6. Merge results with RRF and deduplicate by chunkId.
+7. Compare the rankings of AUTH-042, AUTH-057, and SYNC-104 across each strategy.
+8. Create a custom DocumentRetriever returning hybrid results as Spring AI Documents.
+9. Attach the adapter to RetrievalAugmentationAdvisor and inspect the context.
+10. Test tenant filtering; confirm no unauthorized Documents appear in either branch.
+11. Inject a simulated error in the lexical branch and verify fallback/partial-result handling.
+12. Compare Recall@k, MRR, citation accuracy, p95 latency, and cost/query.
 
-Bài thực hành đạt khi người học giải thích được tại sao lexical search tìm đúng mã, vector search tìm được cách diễn đạt tương đương, hybrid fusion xếp hạng ra sao và adapter bảo toàn metadata cùng quyền truy cập như thế nào.
+The lab succeeds when learners can explain why lexical search finds exact codes, why vector search catches equivalent phrasings, how hybrid fusion orders results, and how the adapter preserves metadata and access permissions.
 
-## 20. Checklist trước khi phát hành hybrid retrieval
+## 20. Pre-Release Checklist for Hybrid Retrieval
 
-- [ ] Đã đo baseline lexical-only và vector-only.
-- [ ] Đã xác minh backend hỗ trợ native hybrid hay cần adapter.
-- [ ] Đã xác định nơi thực hiện rank fusion.
-- [ ] Schema có trường searchable, vector và metadata filter phù hợp.
-- [ ] Chunk ID và version nhất quán giữa các index.
-- [ ] Query exact terms được giữ nguyên.
-- [ ] Raw score và rank của từng nhánh được giữ riêng.
-- [ ] Fusion dùng RRF hoặc weighted score đã hiệu chỉnh.
-- [ ] Không áp dụng threshold vector trực tiếp lên fused score.
-- [ ] Dedupe theo ID ổn định và giữ provenance.
-- [ ] Cùng retrieval scope/ACL được áp dụng cho mọi nhánh.
-- [ ] Có timeout, retry giới hạn và chính sách partial/fallback.
-- [ ] Có trace theo từng nhánh và bước fusion.
-- [ ] Đã đánh giá Recall@k, Precision@k, MRR/nDCG, citation và latency.
-- [ ] Đã kiểm tra tenant isolation và câu hỏi ngoài phạm vi.
-- [ ] Đã đo chi phí truy vấn, embedding và reranking.
+- [ ] Measured lexical-only and vector-only baselines.
+- [ ] Verified whether backend supports native hybrid or requires an adapter.
+- [ ] Decided where rank fusion runs.
+- [ ] Schema includes appropriate searchable, vector, and metadata filter fields.
+- [ ] Chunk IDs and versions are consistent across indexes.
+- [ ] Exact query terms are preserved intact.
+- [ ] Raw scores and ranks per branch are retained separately.
+- [ ] Fusion uses RRF or calibrated weighted scores.
+- [ ] Vector thresholds are not applied directly to fused scores.
+- [ ] Deduplicated by stable ID while preserving provenance.
+- [ ] Same retrieval scope/ACL applied to every branch.
+- [ ] Timeouts, bounded retries, and partial/fallback policies are in place.
+- [ ] Per-branch and fusion-step traces are recorded.
+- [ ] Evaluated Recall@k, Precision@k, MRR/nDCG, citations, and latency.
+- [ ] Tested tenant isolation and out-of-scope questions.
+- [ ] Measured query, embedding, and reranking costs.
 
-Hybrid retrieval giúp SPRING_AI_RAG kết hợp khả năng tìm đúng thuật ngữ của lexical search với khả năng hiểu ý nghĩa của vector search. Hãy tận dụng native hybrid khi backend hỗ trợ tốt; khi cần phối hợp nhiều nguồn hoặc kiểm soát logic riêng, xây dựng adapter theo hợp đồng DocumentRetriever của Spring AI. Trong cả hai cách, chất lượng đến từ schema phù hợp, filter nhất quán, fusion có cơ sở và đánh giá bằng tập truy vấn thực tế.
+Hybrid retrieval enables SPRING_AI_RAG to combine lexical search's precision on exact terms with vector search's semantic understanding. Leverage native hybrid when the backend supports it well; when coordinating multiple sources or custom logic is required, build an adapter following Spring AI's DocumentRetriever contract. Either way, quality comes from proper schemas, consistent filters, principled fusion, and evaluation on real query sets.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - Spring AI Reference 2.1.0 — Vector Stores: https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - Spring AI Reference 2.1.0 — Retrieval Augmented Generation: https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html
@@ -695,4 +695,3 @@ Hybrid retrieval giúp SPRING_AI_RAG kết hợp khả năng tìm đúng thuật
 - Microsoft Learn — Hybrid search in Azure AI Search: https://learn.microsoft.com/en-us/azure/search/hybrid-search-how-to-query
 - Microsoft Learn — Hybrid search ranking with RRF: https://learn.microsoft.com/en-us/azure/search/hybrid-search-ranking
 - Elastic Documentation — Hybrid search: https://www.elastic.co/docs/solutions/search/hybrid-search
-

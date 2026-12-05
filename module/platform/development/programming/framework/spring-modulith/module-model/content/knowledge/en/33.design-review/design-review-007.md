@@ -1,19 +1,19 @@
-# Đánh giá static verification và runtime verification
+# Evaluating Static Verification and Runtime Verification
 
-## Mục tiêu của buổi đánh giá
+## Goals of the Evaluation
 
-Spring Modulith cung cấp hai thời điểm để kiểm tra mô hình application module:
+Spring Modulith provides two points in time to verify the application module model:
 
-- **Static verification** chạy trên mô hình được tạo từ mã nguồn và bytecode, thường được gọi trong test bằng **ApplicationModules.verify()**.
-- **Runtime verification** kiểm tra mô hình module khi ứng dụng khởi động, thông qua hỗ trợ runtime của Spring Modulith.
+- **Static verification** runs against the model built from source code and bytecode, typically invoked in tests via **ApplicationModules.verify()**.
+- **Runtime verification** checks the module model when the application starts up, via Spring Modulith's runtime support.
 
-Cả hai cùng bảo vệ các quy tắc kiến trúc như không có chu trình phụ thuộc giữa module, không truy cập package nội bộ của module khác và chỉ sử dụng các module được cho phép khi allowlist được khai báo.
+Both protect architectural rules such as having no dependency cycles between modules, not accessing internal packages of other modules, and only using permitted modules when an allowlist is declared.
 
-Buổi đánh giá này giúp bạn chọn thời điểm kiểm tra phù hợp, phân tích phạm vi bảo vệ của từng cơ chế, thiết kế pipeline CI và quyết định có nên bật kiểm chứng khi ứng dụng khởi động hay không.
+This evaluation helps you choose the right verification points, analyze the protection scope of each mechanism, design a CI pipeline, and decide whether to enable verification at application startup.
 
-## Static verification kiểm tra điều gì?
+## What Does Static Verification Check?
 
-Static verification thường được gọi trong một bài test kiến trúc:
+Static verification is typically invoked in an architecture test:
 
 ~~~java
 package com.acme.shop;
@@ -30,24 +30,24 @@ class ModularityTests {
 }
 ~~~
 
-**ApplicationModules.of(ShopApplication.class)** tạo mô hình module từ ứng dụng. **verify()** thực hiện các kiểm tra kiến trúc trên mô hình đó và ném exception nếu phát hiện vi phạm.
+**ApplicationModules.of(ShopApplication.class)** builds the module model from the application. **verify()** runs architectural checks on that model and throws an exception if violations are found.
 
-Các quy tắc mặc định quan trọng gồm:
+Key default rules include:
 
-- Không có chu trình ở cấp application module. Đồ thị phụ thuộc giữa các module phải là đồ thị có hướng không chu trình.
-- Module chỉ được truy cập kiểu thuộc API package được công bố của module khác. Truy cập package nội bộ của module khác bị từ chối, ngoại trừ trường hợp module được khai báo OPEN.
-- Nếu một module khai báo **allowedDependencies**, các phụ thuộc đi ra phải nằm trong danh sách module hoặc named interface được cho phép.
-- Nếu jMolecules ArchUnit có trên classpath, các quy tắc kiến trúc DDD tương ứng cũng có thể được thực hiện theo cấu hình verification mặc định.
+- No cycles at the application module level. The dependency graph between modules must be a directed acyclic graph.
+- Modules may only access types in another module's exposed API packages. Accessing internal packages of other modules is rejected, unless the module is declared `OPEN`.
+- If a module declares **allowedDependencies**, outgoing dependencies must be within the allowed modules or named interfaces.
+- If jMolecules ArchUnit is on the classpath, corresponding DDD architectural rules can also be enforced under default verification configuration.
 
-Static verification dựa trên cấu trúc mã nguồn và các tham chiếu kiểu được phân tích từ bytecode. Vì thế, nó phù hợp để phát hiện sớm một import hoặc lời gọi làm vượt ranh giới module, ngay trong quá trình phát triển và trước khi thay đổi được hợp nhất.
+Static verification relies on code structure and type references analyzed from bytecode. Thus, it is well-suited for catching an import or call that crosses module boundaries early, during development and before changes are merged.
 
-Cần hiểu đúng từ *static*: đây là phân tích cấu trúc phụ thuộc, không phải kiểm tra từ khóa static của Java và cũng không phải một bước kiểm tra cú pháp của compiler. Mã có thể biên dịch thành công nhưng vẫn vi phạm quy tắc module.
+Be clear on what *static* means here: this is dependency structure analysis, not checking Java's `static` keyword and not a compiler syntax check. Code can compile cleanly and still violate module rules.
 
-## Runtime verification kiểm tra điều gì?
+## What Does Runtime Verification Check?
 
-Khi thêm **spring-modulith-runtime** vào ứng dụng, Spring Boot auto-configuration đăng ký các thành phần hỗ trợ mô hình module lúc chạy, trong đó có **RuntimeApplicationModuleVerifier**.
+When adding **spring-modulith-runtime** to an application, Spring Boot auto-configuration registers components supporting the module model at runtime, including **RuntimeApplicationModuleVerifier**.
 
-Ví dụ khai báo Gradle:
+Gradle declaration example:
 
 ~~~groovy
 dependencies {
@@ -55,7 +55,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependency>
@@ -65,39 +65,39 @@ Ví dụ Maven:
 </dependency>
 ~~~
 
-Runtime verifier chỉ thực hiện kiểm chứng khi bật thuộc tính:
+The runtime verifier only executes verification when the property is enabled:
 
 ~~~properties
 spring.modulith.runtime.verification-enabled=true
 ~~~
 
-Khi được bật, Spring Modulith kiểm tra mô hình application module trong quá trình khởi động. Nếu phát hiện vi phạm, quá trình khởi động bị dừng. Nhờ vậy, một artifact triển khai có cấu trúc module không đáp ứng quy tắc đã định sẽ không tiếp tục chạy như thể kiến trúc đã hợp lệ.
+When enabled, Spring Modulith checks the application module model during startup. If violations are detected, startup is halted. That prevents a deployable artifact whose module structure violates defined rules from continuing to run as if its architecture were valid.
 
-Runtime verification đặc biệt hữu ích khi ứng dụng có các thành phần runtime cần mô hình module, khi có custom module detection hoặc khi nhóm muốn thêm một hàng rào kiểm tra ngay tại thời điểm ứng dụng được khởi chạy.
+Runtime verification is especially helpful when an application has runtime components requiring the module model, when using custom module detection, or when the team wants an extra guardrail at application startup.
 
-Tuy nhiên, runtime verification vẫn là kiểm tra mô hình cấu trúc module. Nó không phải công cụ theo dõi mọi lời gọi phương thức trong production, không đo quan hệ phụ thuộc phát sinh từ dữ liệu thực tế và không thay thế observability. Nó cũng không tự xác nhận event đã được xử lý thành công, transaction đã commit đúng hay nghiệp vụ trả về kết quả mong muốn.
+However, runtime verification is still a check of the structural module model. It is not a tool that traces every method call in production, does not measure dependencies arising from live data, and does not replace observability. Nor does it verify that events were processed successfully, transactions committed properly, or business logic returned expected results.
 
-## So sánh hai thời điểm kiểm chứng
+## Comparing the Two Verification Points
 
-| Tiêu chí | Static verification | Runtime verification |
+| Criterion | Static Verification | Runtime Verification |
 |---|---|---|
-| Thời điểm | Trong test hoặc bước kiểm tra trước khi hợp nhất | Khi ứng dụng khởi động |
-| Cách gọi | ApplicationModules.verify() | spring-modulith-runtime và thuộc tính bật verification |
-| Đầu vào | Mô hình được tạo từ lớp ứng dụng và bytecode có sẵn | Mô hình module được khởi tạo trong runtime của ứng dụng |
-| Phản hồi | Test thất bại, CI có thể chặn thay đổi | Startup thất bại khi phát hiện vi phạm |
-| Vị trí phù hợp | Máy phát triển, pull request, CI | Staging, production hoặc môi trường cần xác minh artifact khi khởi động |
-| Mục đích chính | Phát hiện sớm vi phạm trong quá trình phát triển | Kiểm tra lại mô hình ở môi trường chạy ứng dụng |
-| Giới hạn | Không chứng minh hành vi runtime và nghiệp vụ đúng | Không phải theo dõi động mọi tương tác hay kiểm thử nghiệp vụ |
+| Timing | During tests or pre-merge check steps | At application startup |
+| Invocation | `ApplicationModules.verify()` | `spring-modulith-runtime` and verification-enabled property |
+| Input | Model built from application class and available bytecode | Module model initialized in the application runtime |
+| Feedback | Test fails; CI can block the change | Startup fails when violations are detected |
+| Appropriate Location | Developer machine, pull request, CI | Staging, production, or environments needing startup artifact verification |
+| Primary Purpose | Catch violations early during development | Re-verify the model in the application's running environment |
+| Limitations | Does not prove runtime or business behavior is correct | Not dynamic tracing of all interactions or business testing |
 
-Hai cơ chế bổ sung cho nhau. Static verification tạo phản hồi nhanh cho nhóm phát triển. Runtime verification xác nhận mô hình module được nạp ở thời điểm khởi động và có thể ngăn ứng dụng chạy khi cấu trúc không hợp lệ.
+The two mechanisms complement each other. Static verification gives fast feedback to the development team. Runtime verification confirms the module model loaded at startup and can prevent the application from running with an invalid structure.
 
-## Những quy tắc kiến trúc cần được thống nhất
+## Architectural Rules to Agree On
 
-Trước khi chọn cơ chế kiểm chứng, nhóm cần xác định các quy tắc mà hệ thống muốn duy trì.
+Before choosing verification mechanisms, the team must define the rules the system intends to uphold.
 
-### 1. Không có chu trình giữa các module
+### 1. No Cycles Between Modules
 
-Giả sử **orders** phụ thuộc **catalog**, **catalog** phụ thuộc **pricing**, và **pricing** lại phụ thuộc **orders**. Đồ thị này tạo thành chu trình:
+Suppose **orders** depends on **catalog**, **catalog** depends on **pricing**, and **pricing** in turn depends on **orders**. This graph forms a cycle:
 
 ~~~mermaid
 flowchart LR
@@ -106,13 +106,13 @@ flowchart LR
     P --> O
 ~~~
 
-Chu trình khiến các module khó thay đổi độc lập. Static verification có thể phát hiện chu trình từ cấu trúc phụ thuộc; runtime verification có thể kiểm tra lại mô hình đó khi ứng dụng khởi động.
+Cycles make modules hard to change independently. Static verification can detect cycles from the dependency structure; runtime verification can re-check that model at application startup.
 
-### 2. Chỉ truy cập API được công bố
+### 2. Only Access Exposed APIs
 
-Một module không nên truy cập repository, entity hoặc service nằm trong package nội bộ của module khác. Nếu cần chia sẻ chức năng, hãy công bố API tại package gốc hoặc named interface.
+A module should not access repositories, entities, or services inside another module's internal packages. If functionality needs to be shared, expose an API at the root package or a named interface.
 
-Ví dụ, **orders** có thể sử dụng **catalog::api**:
+For example, **orders** can use **catalog::api**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -121,17 +121,17 @@ Ví dụ, **orders** có thể sử dụng **catalog::api**:
 package com.acme.shop.orders;
 ~~~
 
-Khai báo này giới hạn phụ thuộc của orders vào named interface api của catalog. Việc khai báo allowlist không tự công bố package đó; module catalog vẫn phải đánh dấu named interface tương ứng.
+This declaration restricts `orders`'s dependencies to `catalog`'s `api` named interface. Declaring an allowlist does not expose that package by itself; the `catalog` module must still annotate the corresponding named interface.
 
-### 3. Chỉ phụ thuộc vào module được cho phép
+### 3. Only Depend on Permitted Modules
 
-Nếu module khai báo **allowedDependencies**, mọi dependency đi ra phải phù hợp với danh sách đó. Khi thêm một quan hệ mới, nhóm cần xem xét liệu quan hệ đó có phản ánh trách nhiệm nghiệp vụ hay đang làm module gắn chặt hơn.
+If a module declares **allowedDependencies**, every outgoing dependency must match that list. When adding a new relationship, the team should assess whether it reflects a business responsibility or couples modules more tightly.
 
-### 4. Quy tắc DDD và quy tắc bổ sung
+### 4. DDD Rules and Additional Rules
 
-Nếu dự án dùng jMolecules ArchUnit, các quy tắc DDD có thể được đưa vào verification. Nhóm cũng có thể đăng ký các quy tắc kiến trúc riêng qua **VerificationOptions**.
+If the project uses jMolecules ArchUnit, DDD rules can be included in verification. The team can also register custom architectural rules via **VerificationOptions**.
 
-Ví dụ, bổ sung một ArchRule vào kiểm chứng:
+For example, adding an ArchRule to verification:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -143,132 +143,132 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ~~~
 
-**myArchitectureRule** là một ArchUnit rule do dự án định nghĩa. Hãy giữ các quy tắc bổ sung có tên rõ ràng, có mục đích cụ thể và được review cùng thay đổi kiến trúc.
+**myArchitectureRule** is a project-defined ArchUnit rule. Keep additional rules clearly named, purposefully scoped, and reviewed alongside architectural changes.
 
-## Thiết kế pipeline kiểm chứng
+## Designing the Verification Pipeline
 
-Một pipeline phù hợp có thể đặt static verification ở giai đoạn test bắt buộc:
+A suitable pipeline can place static verification in the mandatory test stage:
 
 ~~~mermaid
 flowchart TD
-    A["Developer thay đổi mã nguồn"] --> B["Compile và test"]
+    A["Developer modifies source code"] --> B["Compile and test"]
     B --> C["Static module verification"]
     C --> D{"Verification PASS?"}
-    D -->|"Không"| E["Chặn hợp nhất và sửa vi phạm"]
-    D -->|"Có"| F["Build artifact"]
-    F --> G["Deploy môi trường kiểm thử"]
-    G --> H["Runtime verification khi startup"]
+    D -->|"No"| E["Block merge and fix violations"]
+    D -->|"Yes"| F["Build artifact"]
+    F --> G["Deploy to test environment"]
+    G --> H["Runtime verification at startup"]
     H --> I{"Startup PASS?"}
-    I -->|"Không"| J["Dừng triển khai và điều tra"]
-    I -->|"Có"| K["Tiếp tục kiểm tra tích hợp và vận hành"]
+    I -->|"No"| J["Stop deployment and investigate"]
+    I -->|"Yes"| K["Continue integration and operational checks"]
 ~~~
 
-Ở bước test, bài **ModularityTests** cần được chạy trong lệnh test mặc định của dự án. Không đặt nó trong một source set hoặc task mà CI vô tình bỏ qua.
+At the test step, **ModularityTests** must run in the project's default test command. Do not place it in a source set or task that CI can accidentally skip.
 
-Ở bước runtime, artifact phải có **spring-modulith-runtime** trong runtime classpath và cấu hình bật verification ở môi trường cần kiểm tra. Nếu custom detection strategy được sử dụng, lớp và cấu hình của nó phải có trong production sources để runtime nạp được cùng mô hình mà nhóm đã xác minh.
+At the runtime step, the artifact must have **spring-modulith-runtime** on the runtime classpath and verification enabled in the target environment. If a custom detection strategy is used, its class and configuration must be in production sources so runtime loads the same model the team verified.
 
-Không nên xem một pipeline màu xanh là bằng chứng nếu bước static verification không thực sự được thực thi. Tương tự, runtime verification chỉ có tác dụng ở môi trường đã nạp dependency và bật thuộc tính tương ứng.
+Do not treat a green pipeline as evidence if the static verification step did not actually execute. Likewise, runtime verification only takes effect in environments where the dependency is loaded and the corresponding property is enabled.
 
-## Đánh giá việc bật runtime verification ở từng môi trường
+## Evaluating Enabling Runtime Verification Per Environment
 
-Không phải mọi môi trường đều cần cấu hình giống nhau. Hãy chọn dựa trên mục tiêu triển khai:
+Not every environment needs the same configuration. Choose based on deployment goals:
 
-| Môi trường | Static verification | Runtime verification | Lý do |
+| Environment | Static Verification | Runtime Verification | Reason |
 |---|---|---|---|
-| Máy phát triển | Chạy thường xuyên | Tùy nhu cầu | Phản hồi nhanh khi thay đổi cấu trúc |
-| CI pull request | Bắt buộc | Có thể chạy trong smoke test | Chặn vi phạm trước khi hợp nhất |
-| Staging | Đã được thực hiện ở CI | Nên bật khi kiểm tra startup | Xác nhận artifact và cấu hình triển khai |
-| Production | Đã được thực hiện ở CI | Bật nếu nhóm muốn startup fail-fast | Ngăn ứng dụng khởi động với mô hình module không hợp lệ |
+| Developer machine | Run frequently | As needed | Fast feedback during structural changes |
+| CI pull request | Mandatory | Can run in smoke tests | Block violations before merging |
+| Staging | Already run in CI | Recommended during startup checks | Confirm deployable artifact and configuration |
+| Production | Already run in CI | Enable if team wants fail-fast startup | Prevent application from starting with an invalid module model |
 
-Khi bật runtime verification trong production, hãy hiểu rằng vi phạm sẽ làm ứng dụng không khởi động thành công. Đây là hành vi bảo vệ có chủ đích. Nhóm vận hành cần có log startup và quy trình rollback hoặc khắc phục phù hợp nếu một phiên bản triển khai bị chặn.
+When enabling runtime verification in production, understand that violations will prevent the application from starting successfully. This is intentional protective behavior. Operations teams need startup logs and an appropriate rollback or remediation process if a deployed release is blocked.
 
-Nếu nhóm chưa sẵn sàng để startup bị chặn, có thể bật runtime verification trước ở staging và đưa kết quả vào tiêu chí phát hành. Sau khi quy tắc và cấu hình ổn định, quyết định phạm vi bật trong production.
+If the team is not yet ready for startup to be blocked, enable runtime verification first in staging and include the result in release criteria. Once rules and configuration stabilize, decide the scope for enabling in production.
 
-## Cấu hình runtime và custom module detection
+## Runtime Configuration and Custom Module Detection
 
-Một ứng dụng có thể dùng custom **ApplicationModuleDetectionStrategy** để chọn module theo naming convention hoặc quy tắc riêng. Nếu chiến lược chỉ nằm trong **src/test/java** và đăng ký trong **src/test/resources**, static verification trong test có thể chạy đúng nhưng runtime không có lớp hoặc cấu hình đó.
+An application can use a custom **ApplicationModuleDetectionStrategy** to select modules by naming convention or custom rules. If the strategy lives only in **src/test/java** and is registered in **src/test/resources**, static verification in tests may run properly, while runtime lacks that class or configuration.
 
-Khi runtime cần cùng chiến lược:
+When runtime needs the same strategy:
 
-- Đặt lớp triển khai trong **src/main/java**.
-- Đặt **spring.modulith.detection-strategy** trong **src/main/resources/application.properties**.
-- Đảm bảo **spring-modulith-core** có mặt ở compile classpath để biên dịch lớp chiến lược.
-- Thêm **spring-modulith-runtime** ở runtime scope nếu dùng runtime support.
+- Place the implementation class in **src/main/java**.
+- Set **spring.modulith.detection-strategy** in **src/main/resources/application.properties**.
+- Ensure **spring-modulith-core** is on the compile classpath to compile the strategy class.
+- Add **spring-modulith-runtime** at runtime scope if using runtime support.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.BusinessModuleDetectionStrategy
 spring.modulith.runtime.verification-enabled=true
 ~~~
 
-Test và runtime nên dùng cùng quy tắc phát hiện module. Nếu hai môi trường chọn các package khác nhau, nhóm có thể xác minh một kiến trúc trong CI nhưng khởi chạy một mô hình khác ở production.
+Tests and runtime should use the same module detection rules. If the two environments select different packages, the team could verify one architecture in CI while launching a different model in production.
 
-## Xử lý khi static và runtime cho kết quả khác nhau
+## Troubleshooting When Static and Runtime Results Differ
 
-Nếu static verification thành công nhưng runtime verification thất bại, hãy so sánh các đầu vào tạo mô hình:
+If static verification passes but runtime verification fails, compare the inputs that build the model:
 
-1. Lớp ứng dụng được dùng làm điểm bắt đầu có giống nhau không?
-2. Custom detection strategy có nằm trên production classpath không?
-3. Cấu hình **spring.modulith.detection-strategy** có được nạp trong profile runtime không?
-4. Artifact có chứa các class và package giống với source đã được kiểm tra không?
-5. Phiên bản Spring Modulith và các dependency có thống nhất giữa test và runtime không?
-6. Có profile hoặc cấu hình triển khai nào làm thay đổi cách phát hiện module không?
+1. Is the application class used as the starting point the same?
+2. Is the custom detection strategy on the production classpath?
+3. Is **spring.modulith.detection-strategy** loaded in the runtime profile?
+4. Does the artifact contain the exact same classes and packages as the tested source?
+5. Are Spring Modulith and dependency versions consistent between tests and runtime?
+6. Does any profile or deployment configuration alter how modules are detected?
 
-Nếu runtime verification thành công nhưng static verification không chạy trong CI, pipeline đang thiếu hàng rào kiểm tra trước khi hợp nhất. Hãy đưa test kiến trúc vào task bắt buộc và xác nhận báo cáo test thể hiện nó đã được thực thi.
+If runtime verification succeeds but static verification did not run in CI, the pipeline lacks a pre-merge guardrail. Move the architecture test into a mandatory task and verify test reports show it executed.
 
-Nếu cả hai đều thành công nhưng một luồng nghiệp vụ vẫn lỗi, cần kiểm tra ở lớp phù hợp: unit test, integration test, test module, test transaction, event publication hoặc observability. Không yêu cầu verification kiến trúc chứng minh những điều nằm ngoài phạm vi của nó.
+If both succeed yet a business flow still fails, inspect at the appropriate layer: unit tests, integration tests, module tests, transaction tests, event publication, or observability. Do not expect architectural verification to prove things outside its scope.
 
-## Phân tích một tình huống thiết kế
+## Analyzing a Design Scenario
 
-Một nhóm phát triển có ba module **orders**, **inventory** và **notifications**:
+A development team has three modules: **orders**, **inventory**, and **notifications**:
 
-- **orders** gọi API công khai của **inventory**.
-- **notifications** lắng nghe event **OrderCompleted** do **orders** công bố.
-- Một thay đổi mới khiến **inventory** import **OrderRepository** từ package nội bộ của **orders**.
+- **orders** calls the public API of **inventory**.
+- **notifications** listens to the **OrderCompleted** event published by **orders**.
+- A new change causes **inventory** to import **OrderRepository** from **orders**'s internal package.
 
-Trong quá trình review, static verification phát hiện inventory đang truy cập package nội bộ. Nhóm sửa code để dùng API hoặc event contract được công bố, sau đó test kiến trúc chạy thành công.
+During review, static verification detects that `inventory` is accessing an internal package. The team fixes the code to use the exposed API or event contract, and the architecture test then passes.
 
-Khi deploy staging, runtime verification cũng chạy thành công. Kết quả này cho thấy mô hình module được nạp trong artifact triển khai đáp ứng các quy tắc cấu trúc đã khai báo.
+When deployed to staging, runtime verification also passes. This confirms that the module model loaded in the deployable artifact satisfies the declared structural rules.
 
-Tuy nhiên, nhóm vẫn cần test tích hợp để xác nhận:
-- API inventory trả về kết quả đúng khi đơn hàng có nhiều mặt hàng.
-- Listener notifications xử lý event đúng thời điểm.
-- Event publication được hoàn tất hoặc retry theo cấu hình.
-- Lỗi gửi thông báo không làm sai trạng thái đơn hàng.
+However, the team still needs integration tests to confirm:
+- The `inventory` API returns correct results when an order has multiple items.
+- The `notifications` listener processes events at the right time.
+- Event publication completes or retries according to configuration.
+- Notification failures do not corrupt order state.
 
-Static và runtime verification xác nhận cấu trúc module. Các test và công cụ vận hành còn lại xác nhận hành vi ứng dụng.
+Static and runtime verification confirm module structure. The remaining tests and operational tools verify application behavior.
 
-## Checklist cho buổi design review
+## Checklist for the Design Review Session
 
-Khi review một thay đổi kiến trúc, hãy trả lời các câu hỏi sau:
+When reviewing an architectural change, answer the following questions:
 
-**Về quy tắc**
-- Các module có tạo thành đồ thị không chu trình không?
-- Consumer chỉ sử dụng API công khai hoặc named interface đã công bố không?
-- **allowedDependencies** có giới hạn đúng các dependency cần thiết không?
-- Có quy tắc DDD hoặc quy tắc kiến trúc bổ sung nào cần chạy không?
+**On Rules**
+- Do the modules form an acyclic graph?
+- Do consumers only use public APIs or exposed named interfaces?
+- Does **allowedDependencies** restrict strictly to necessary dependencies?
+- Are there any DDD rules or additional architectural rules that should run?
 
-**Về static verification**
-- Test gọi **ApplicationModules.verify()** có tồn tại không?
-- Test có được chạy trong pipeline CI bắt buộc không?
-- Báo cáo CI có thể hiện rõ kết quả kiểm chứng không?
-- Các vi phạm mới có được sửa tại nguyên nhân không?
+**On Static Verification**
+- Does a test calling **ApplicationModules.verify()** exist?
+- Is the test executed in a mandatory CI pipeline?
+- Does the CI report clearly show the verification outcome?
+- Are new violations fixed at their root cause?
 
-**Về runtime verification**
-- **spring-modulith-runtime** có trong runtime classpath không?
-- **spring.modulith.runtime.verification-enabled** có được bật ở môi trường dự kiến không?
-- Custom detection strategy có mặt trong production sources không?
-- Nhóm vận hành đã hiểu startup sẽ thất bại khi phát hiện vi phạm chưa?
+**On Runtime Verification**
+- Is **spring-modulith-runtime** on the runtime classpath?
+- Is **spring.modulith.runtime.verification-enabled** enabled in the intended environments?
+- Is any custom detection strategy present in production sources?
+- Does the operations team understand that startup will fail if violations are detected?
 
-**Về phạm vi**
-- Có test module hoặc integration test cho luồng liên module quan trọng không?
-- Có test riêng cho event, transaction và persistence không?
-- Có log và observability đủ để điều tra khi startup hoặc luồng nghiệp vụ thất bại không?
+**On Scope**
+- Are there module or integration tests for critical cross-module flows?
+- Are there dedicated tests for events, transactions, and persistence?
+- Are logs and observability sufficient to investigate startup or business flow failures?
 
-## Bài tập vận dụng
+## Practice Exercise
 
-Một ứng dụng Spring Boot đã có test sau:
+A Spring Boot application already has this test:
 
 ~~~java
 @Test
@@ -277,33 +277,33 @@ void verifiesModuleStructure() {
 }
 ~~~
 
-Nhóm muốn thêm runtime verification ở staging và production. Ứng dụng đang dùng custom detection strategy trong test source set.
+The team wants to add runtime verification in staging and production. The application currently uses a custom detection strategy in the test source set.
 
-Hãy xây dựng quyết định thiết kế:
+Formulate the design decision:
 
-1. Xác định những quy tắc static verification hiện đang bảo vệ.
-2. Đưa custom detection strategy và cấu hình đăng ký vào production sources nếu runtime cần dùng.
-3. Thêm **spring-modulith-runtime** vào runtime classpath.
-4. Bật **spring.modulith.runtime.verification-enabled=true** ở staging.
-5. Xác nhận staging startup thành công với artifact đã build.
-6. Thảo luận rủi ro vận hành nếu production startup bị dừng vì vi phạm kiến trúc.
-7. Giữ static verification trong CI và bổ sung integration test cho event/API quan trọng.
-8. Quyết định bật runtime verification trong production dựa trên khả năng xử lý startup failure và rollback.
+1. Identify the rules static verification is currently protecting.
+2. Move the custom detection strategy and registration config into production sources if runtime needs it.
+3. Add **spring-modulith-runtime** to the runtime classpath.
+4. Enable **spring.modulith.runtime.verification-enabled=true** in staging.
+5. Confirm staging startup succeeds with the built artifact.
+6. Discuss operational risks if production startup is halted due to an architectural violation.
+7. Keep static verification in CI and add integration tests for critical events/APIs.
+8. Decide on enabling runtime verification in production based on startup failure handling and rollback capability.
 
-Kết quả mong đợi: nhóm có quyết định rõ về phạm vi static và runtime verification, hiểu rằng hai cơ chế kiểm tra cùng mô hình module ở hai thời điểm khác nhau, và không dùng runtime verification thay cho test hành vi hoặc giám sát vận hành.
+Expected outcome: the team has a clear decision on the scope of static and runtime verification, understands that the two mechanisms check the same module model at two different times, and does not use runtime verification as a substitute for behavioral testing or operational monitoring.
 
-## Tiêu chí hoàn tất
+## Completion Criteria
 
-Bạn đã nắm được chủ đề khi có thể:
+You have mastered this topic when you can:
 
-- Giải thích các quy tắc mà **ApplicationModules.verify()** kiểm tra.
-- Phân biệt static verification trong test/CI với runtime verification khi ứng dụng khởi động.
-- Cấu hình **spring-modulith-runtime** và **spring.modulith.runtime.verification-enabled**.
-- Giải thích vì sao custom module detection cần có trong production sources nếu runtime sử dụng.
-- Đánh giá tác động của startup failure và chọn môi trường bật runtime verification.
-- Xác định những hành vi vẫn cần unit test, integration test, test module và observability kiểm tra riêng.
+- Explain the rules checked by **ApplicationModules.verify()**.
+- Distinguish static verification in tests/CI from runtime verification at application startup.
+- Configure **spring-modulith-runtime** and **spring.modulith.runtime.verification-enabled**.
+- Explain why custom module detection must reside in production sources if used at runtime.
+- Assess the impact of startup failures and choose which environments enable runtime verification.
+- Identify which behaviors still require separate unit tests, integration tests, module tests, and observability.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html)

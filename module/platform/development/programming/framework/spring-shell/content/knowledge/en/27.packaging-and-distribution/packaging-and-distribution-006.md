@@ -1,30 +1,30 @@
-# Phân phối cùng tệp cấu hình, ví dụ và tài liệu trợ giúp
+# Distributing with Configuration Files, Examples, and Help Documentation
 
-Một file JAR chạy được chưa phải là một bản phân phối CLI hoàn chỉnh. Người dùng còn cần biết cách khởi chạy, nơi đặt cấu hình, cách thay đổi môi trường, cú pháp command, ví dụ thao tác và cách tra cứu trợ giúp khi không có IDE hoặc Internet. Nếu chỉ gửi JAR, đội vận hành thường phải tự đoán working directory, tên property, profile và cách gọi command.
+A runnable JAR file by itself is not a complete CLI distribution. Users also need to know how to launch it, where to place configuration, how to switch environments, command syntax, usage examples, and how to look up help without an IDE or Internet access. If you ship only the JAR, operations teams often have to guess the working directory, property names, profiles, and command invocation syntax.
 
-Với Spring Shell 3.x, có thể đóng gói ứng dụng thành executable JAR bằng Spring Boot Maven/Gradle plugin, sau đó phân phối cùng thư mục `config`, `examples`, `docs` và script khởi chạy. Tệp cấu hình mẫu nên chứa giá trị an toàn, không chứa secret; tài liệu offline nên giải thích cách dùng built-in `help`, `version`, `script` và completion.
+With Spring Shell 3.x, you can package the application into an executable JAR using the Spring Boot Maven/Gradle plugin, then distribute it alongside `config`, `examples`, `docs` directories, and launcher scripts. Sample configuration files should contain safe values without secrets; offline documentation should explain how to use built-in `help`, `version`, `script`, and completion.
 
-## Xác định những gì người nhận cần có
+## Identifying What Recipients Need
 
-Trước khi tạo gói, xác định người dùng nhận CLI theo cách nào và họ cần thực hiện công việc gì:
+Before creating a package, determine how users will receive the CLI and what tasks they need to perform:
 
-| Thành phần | Nội dung | Mục đích |
+| Component | Contents | Purpose |
 |---|---|---|
-| Executable JAR | Ứng dụng và dependency runtime | Chạy bằng `java -jar` |
-| Launcher script | Script cho Bash và Windows CMD (có thể gọi từ PowerShell) | Chuẩn hóa working directory, đường dẫn JAR và truyền nguyên các đối số |
-| `config/` | Tệp cấu hình mẫu, cấu hình theo profile | Khởi chạy với thiết lập môi trường phù hợp |
-| `examples/` | Script command, input mẫu và dữ liệu demo không nhạy cảm | Giúp người dùng thử các luồng thường gặp |
-| `docs/` | README, danh sách command, hướng dẫn vận hành, troubleshooting | Hỗ trợ sử dụng offline |
-| Completion | Script completion của Bash nếu cần | Gợi ý command/option ở shell hệ điều hành |
-| Release metadata | Version, checksum, changelog, license và third-party notices | Xác định nguồn gốc và kiểm tra gói |
+| Executable JAR | Application and runtime dependencies | Run via `java -jar` |
+| Launcher script | Scripts for Bash and Windows CMD (also callable from PowerShell) | Standardize working directory, JAR path, and forward arguments verbatim |
+| `config/` | Sample configuration files, per-profile configuration | Launch with environment-appropriate settings |
+| `examples/` | Command scripts, sample inputs, and non-sensitive demo data | Help users try common workflows |
+| `docs/` | README, command reference, operations guide, troubleshooting | Support offline usage |
+| Completion | Bash completion script if needed | Suggest commands/options in the OS shell |
+| Release metadata | Version, checksums, changelog, license, and third-party notices | Identify provenance and verify the package |
 
-Không phải bản phân phối nào cũng cần mọi thành phần. Một CLI nội bộ nhỏ có thể chỉ cần JAR, README và config mẫu. Một CLI dùng trong production, CI hoặc được nhiều nhóm cài đặt cần thêm ví dụ, tài liệu vận hành, kiểm tra checksum và hướng dẫn nâng cấp.
+Not every distribution needs all components. A small internal CLI might only need the JAR, README, and sample config. A CLI used in production, CI, or installed across multiple teams needs examples, operations documentation, checksum verification, and upgrade instructions.
 
-## Tạo executable JAR
+## Creating the Executable JAR
 
-Spring Boot Maven Plugin đóng gói ứng dụng cùng dependency vào executable JAR để chạy bằng `java -jar`. Với dự án dùng `spring-boot-starter-parent`, execution `repackage` đã được cấu hình sẵn; chỉ cần khai báo plugin. Nếu không dùng parent, cần khai báo execution cho goal `repackage`.
+The Spring Boot Maven Plugin packages the application along with its dependencies into an executable JAR to run via `java -jar`. For projects using `spring-boot-starter-parent`, the `repackage` execution is preconfigured; you only need to declare the plugin. If not using the parent, declare an execution for the `repackage` goal.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <build>
@@ -44,7 +44,7 @@ Ví dụ Maven:
 </build>
 ```
 
-Nếu dùng `spring-boot-starter-parent`, execution `repackage` đã được cấu hình sẵn. Nếu không dùng parent, thêm execution sau vào cùng plugin:
+If using `spring-boot-starter-parent`, the `repackage` execution is already configured. If not using the parent, add the following execution to the same plugin:
 
 ```xml
 <execution>
@@ -55,49 +55,49 @@ Nếu dùng `spring-boot-starter-parent`, execution `repackage` đã được c�
 </execution>
 ```
 
-Goal `build-info` tạo `META-INF/build-info.properties` với thông tin tọa độ project và thời điểm build. Spring Shell có built-in command `version`, vì vậy build metadata giúp người vận hành xác định phiên bản đang chạy.
+The `build-info` goal generates `META-INF/build-info.properties` with project coordinates and build timestamp. Spring Shell provides a built-in `version` command, so build metadata helps operators identify the running version.
 
-Build bằng Maven Wrapper:
+Build with Maven Wrapper:
 
 ```bash
 ./mvnw clean package
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd clean package
 ```
 
-Với Gradle, plugin Spring Boot cung cấp task `bootJar`:
+With Gradle, the Spring Boot plugin provides the `bootJar` task:
 
 ```bash
 ./gradlew clean bootJar
 ```
 
-Artifact thường nằm ở `target/` với Maven hoặc `build/libs/` với Gradle. Kiểm tra tên file và xác nhận JAR chạy được:
+The artifact is typically located in `target/` for Maven or `build/libs/` for Gradle. Verify the filename and confirm the JAR runs:
 
 ```bash
 java -version
 java -jar target/customer-cli-1.4.0.jar
 ```
 
-Khi phân phối, ghi rõ phiên bản Java tối thiểu tương thích với phiên bản Spring Boot đang dùng. Người nhận cần cài runtime phù hợp hoặc nhận một gói runtime riêng nếu sản phẩm chọn cách phân phối đó.
+When distributing, clearly state the minimum Java version compatible with the Spring Boot version in use. Recipients must install a compatible runtime or receive a separate runtime bundle if the product chooses that distribution model.
 
-## Chọn loại artifact phù hợp
+## Choosing the Right Artifact Type
 
-| Cách đóng gói | Khi nên dùng | Lưu ý |
+| Packaging Type | When to Use | Notes |
 |---|---|---|
-| Executable JAR thông thường | Phân phối CLI đa nền tảng | Người dùng chạy `java -jar`; có thể đặt launcher script bên ngoài |
-| Fully executable JAR | Triển khai trực tiếp như executable trên Linux hoặc tích hợp init system | JAR được thêm launch script ở đầu file; một số công cụ xử lý ZIP/JAR không đọc được định dạng này |
-| Layered JAR | Đóng gói thành Docker image | Dependency và application được tách lớp để tận dụng cache image |
-| Native executable | Khi đã có quy trình build/test native và cần giảm phụ thuộc JRE | Cần kiểm tra tương thích native, reflection, resource và startup behavior riêng |
+| Standard executable JAR | Cross-platform CLI distribution | Users run `java -jar`; external launcher scripts can be provided |
+| Fully executable JAR | Direct execution on Linux or init system integration | A launch script is prepended to the JAR; some ZIP/JAR tools cannot read this format |
+| Layered JAR | Packaging into Docker images | Dependencies and application are split into layers to leverage image caching |
+| Native executable | When a native build/test pipeline exists and JRE dependency must be reduced | Requires separate verification of native compatibility, reflection, resources, and startup behavior |
 
-Với gói ZIP/TAR dùng trên Windows, macOS và Linux, executable JAR thông thường cộng với launcher script thường dễ xử lý nhất. Fully executable JAR hữu ích cho một số cách cài đặt Linux, nhưng Spring Boot lưu ý các công cụ như `jar -xf` có thể không xử lý đúng định dạng này. Nếu cần trích xuất các layer bằng `jarmode=tools`, không bật launch script trên cùng artifact đó.
+For ZIP/TAR packages targeting Windows, macOS, and Linux, a standard executable JAR plus launcher scripts is usually easiest to manage. A fully executable JAR is useful for certain Linux installations, though Spring Boot notes that tools like `jar -xf` may not process this format properly. If you need to extract layers using `jarmode=tools`, do not enable the launch script on that same artifact.
 
-## Bố trí thư mục phát hành
+## Release Directory Layout
 
-Một gói CLI có thể có cấu trúc như sau:
+A CLI package can be structured as follows:
 
 ```text
 customer-cli-1.4.0/
@@ -125,25 +125,25 @@ customer-cli-1.4.0/
 └── THIRD-PARTY-NOTICES.txt
 ```
 
-Tên file chỉ là ví dụ. Dùng cùng một version trong tên thư mục, tên JAR, release tag và tài liệu. Giữ `lib/` riêng giúp launcher không phụ thuộc người dùng đang đứng ở thư mục nào; `config/`, `examples/` và `docs/` nằm cạnh nhau để dễ sao lưu hoặc triển khai.
+Filenames are examples. Use the same version across the directory name, JAR filename, release tag, and documentation. Keeping `lib/` separate ensures the launcher does not depend on whichever directory the user runs from; `config/`, `examples/`, and `docs/` sit side by side for easy backup or deployment.
 
-Không đặt file cấu hình chứa mật khẩu, token, private key hoặc dữ liệu production vào gói phát hành. Các file `.example` chỉ chứa giá trị mẫu an toàn và hướng dẫn nơi cung cấp secret ở runtime.
+Do not place configuration files containing passwords, tokens, private keys, or production data into the release package. `.example` files should contain only safe sample values and guidance on where to supply secrets at runtime.
 
-## Phân phối cấu hình bên ngoài JAR
+## Distributing Configuration Outside the JAR
 
-Spring Boot cho phép tách cấu hình khỏi code để cùng một JAR chạy ở nhiều môi trường. Theo mặc định, Boot tìm `application.properties`/`application.yaml` trong classpath và trong working directory, gồm thư mục hiện tại, `config/` và các thư mục con trực tiếp của `config/`.
+Spring Boot lets you separate configuration from code so the same JAR can run across multiple environments. By default, Boot looks for `application.properties`/`application.yaml` on the classpath and in the working directory, including the current directory, `config/`, and direct subdirectories of `config/`.
 
-Các file cấu hình bên ngoài JAR được xử lý sau cấu hình đóng gói, nên có thể ghi đè giá trị mặc định trong JAR. Environment variables, Java system properties và command-line arguments có độ ưu tiên cao hơn config data. Vì vậy:
+Configuration files outside the JAR are processed after packaged configuration, so they can override defaults inside the JAR. Environment variables, Java system properties, and command-line arguments have higher precedence than config data. Therefore:
 
-- Đặt giá trị mặc định không nhạy cảm trong `application.yaml` đóng gói.
-- Đặt cấu hình triển khai trong `config/application.yaml` bên ngoài JAR.
-- Dùng `application-{profile}.yaml` cho thiết lập theo profile.
-- Dùng environment variable hoặc secret manager/configuration tree cho secret.
-- Không ghi đè cấu hình bằng cách sửa trực tiếp file bên trong JAR.
+- Put non-sensitive defaults in the packaged `application.yaml`.
+- Put deployment configuration in `config/application.yaml` outside the JAR.
+- Use `application-{profile}.yaml` for profile-specific settings.
+- Use environment variables or a secret manager/configuration tree for secrets.
+- Never override configuration by editing files inside the JAR directly.
 
-### Tạo file cấu hình mẫu
+### Creating a Sample Configuration File
 
-Gói phát hành có thể chứa `config/application.yaml.example`:
+The release package can include `config/application.yaml.example`:
 
 ```yaml
 spring:
@@ -165,9 +165,9 @@ logging:
     root: INFO
 ```
 
-Tên miền `.invalid` là giá trị minh họa, không phải endpoint dịch vụ thật. Không đặt API key hoặc password trong file mẫu.
+The `.invalid` domain is a placeholder value, not a real service endpoint. Never put API keys or passwords in sample files.
 
-Người dùng copy file mẫu thành tên Spring Boot tự động nhận diện:
+Users copy the sample file to a name Spring Boot recognizes automatically:
 
 ```bash
 cp config/application.yaml.example config/application.yaml
@@ -179,43 +179,43 @@ PowerShell:
 Copy-Item config/application.yaml.example config/application.yaml
 ```
 
-Sau đó chỉnh các giá trị môi trường trong `config/application.yaml`. Nếu muốn đặt tên file khác `application`, cần cấu hình `spring.config.name` hoặc import file tường minh.
+Then adjust environment values in `config/application.yaml`. If you want to name the file something other than `application`, configure `spring.config.name` or import the file explicitly.
 
-### Cấu hình theo profile
+### Profile-Specific Configuration
 
-Ví dụ `config/application-production.yaml.example` có thể chứa URL, timeout và mức log của môi trường production nhưng không chứa credential. Người triển khai copy thành `config/application-production.yaml` rồi kích hoạt profile:
+For example, `config/application-production.yaml.example` can contain production URLs, timeouts, and log levels without credentials. Deployers copy it to `config/application-production.yaml` and activate the profile:
 
 ```bash
 SPRING_PROFILES_ACTIVE=production ./bin/customer-cli version
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "production"
 .\bin\customer-cli.cmd version
 ```
 
-Tên profile phải khớp phần hậu tố của file `application-{profile}.yaml`. Không đưa profile production vào làm mặc định nếu gói còn được dùng ở môi trường phát triển hoặc demo.
+The profile name must match the suffix of `application-{profile}.yaml`. Do not make the production profile active by default if the package is also used in development or demo environments.
 
-### Chọn additional-location hay location
+### Choosing additional-location vs. location
 
-Nếu cấu hình nằm ở thư mục chuẩn `config/` trong working directory, thường không cần property bổ sung. Nếu muốn đọc từ một vị trí riêng, dùng `spring.config.additional-location` để thêm vị trí mà vẫn giữ các vị trí mặc định:
+If configuration lives in the standard `config/` directory inside the working directory, extra properties are usually unnecessary. If you want to read from a custom location, use `spring.config.additional-location` to add a location while keeping the default search locations:
 
 ```bash
 SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/etc/customer-cli/ \
   ./bin/customer-cli customer-list
 ```
 
-Đường dẫn thư mục kết thúc bằng dấu `/`. Tiền tố `optional:` chỉ dùng khi file/thư mục có thể không tồn tại. Nếu cấu hình bắt buộc, bỏ `optional:` để ứng dụng dừng sớm khi không tìm thấy file.
+Directory paths end with a `/`. The `optional:` prefix is used only when the file/directory might not exist. If the configuration is mandatory, omit `optional:` so the application fails fast when the file is missing.
 
-`spring.config.location` thay thế các vị trí mặc định; `spring.config.additional-location` bổ sung vị trí mới và thường phù hợp hơn khi người đóng gói muốn người dùng vẫn giữ cấu hình mặc định trong JAR. Hai property này được xử lý rất sớm lúc khởi động nên phải truyền qua environment variable, system property hoặc command-line argument. Ví dụ dùng `SPRING_CONFIG_ADDITIONAL_LOCATION` để property cấu hình không bị nhầm với option của command Spring Shell.
+`spring.config.location` replaces the default search locations; `spring.config.additional-location` appends new locations and is usually preferable when packagers want users to retain defaults inside the JAR. Both properties are processed very early at startup and must be passed via environment variables, system properties, or command-line arguments. The example uses `SPRING_CONFIG_ADDITIONAL_LOCATION` so the configuration property is not confused with a Spring Shell command option.
 
-## Launcher giữ working directory ổn định
+## Launcher Keeping a Stable Working Directory
 
-Spring Boot tìm `config/` theo working directory. Nếu người dùng gọi JAR từ một thư mục khác, cấu hình bên cạnh JAR có thể không được tìm thấy. Launcher nên xác định thư mục gói, chuyển working directory tới đó và truyền nguyên các tham số còn lại.
+Spring Boot searches for `config/` relative to the working directory. If a user invokes the JAR from another directory, configuration alongside the JAR may not be found. The launcher can determine the package directory, switch the working directory there, and pass the remaining parameters verbatim.
 
-### Launcher cho Bash
+### Bash Launcher
 
 File `bin/customer-cli`:
 
@@ -227,7 +227,7 @@ APP_HOME=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 JAR="$APP_HOME/lib/customer-cli-1.4.0.jar"
 
 if [ ! -r "$JAR" ]; then
-    printf '%s\n' "Không tìm thấy ứng dụng: $JAR" >&2
+    printf '%s\n' "Application not found: $JAR" >&2
     exit 1
 fi
 
@@ -235,15 +235,15 @@ cd "$APP_HOME"
 exec java -jar "$JAR" "$@"
 ```
 
-Đặt quyền thực thi khi tạo archive hoặc sau khi giải nén:
+Set execute permissions when creating the archive or after extracting:
 
 ```bash
 chmod +x bin/customer-cli
 ```
 
-`"$@"` giữ từng đối số riêng biệt, kể cả khi giá trị chứa dấu cách. Không ghép toàn bộ tham số thành một chuỗi rồi dùng `eval`; cách đó có thể làm sai quoting và tạo lỗ hổng command injection.
+`"$@"` keeps each argument separate, even when values contain spaces. Never concatenate all arguments into one string and pass it to `eval`; doing so can break quoting and introduce command injection vulnerabilities.
 
-### Launcher cho Windows CMD và PowerShell
+### Windows CMD and PowerShell Launcher
 
 File `bin/customer-cli.cmd`:
 
@@ -254,7 +254,7 @@ set "APP_HOME=%~dp0.."
 pushd "%APP_HOME%"
 
 if not exist "lib\customer-cli-1.4.0.jar" (
-    echo Khong tim thay ung dung: lib\customer-cli-1.4.0.jar 1>&2
+    echo Application not found: lib\customer-cli-1.4.0.jar 1>&2
     popd
     exit /b 1
 )
@@ -265,13 +265,13 @@ popd
 exit /b %APP_EXIT%
 ```
 
-Launcher dùng `%*` để chuyển tiếp các option của Spring Shell và trả lại exit code của JVM. Có thể gọi file `.cmd` từ Command Prompt hoặc PowerShell; người dùng cần cài Java runtime và có `java` trong `PATH`.
+The launcher uses `%*` to forward Spring Shell options and returns the JVM exit code. The `.cmd` file can be invoked from Command Prompt or PowerShell; users need a Java runtime installed with `java` on `PATH`.
 
-## Đưa ví dụ thao tác vào gói
+## Including Usage Examples in the Package
 
-Ví dụ nên dùng dữ liệu giả, không gọi hệ thống production và không yêu cầu credential thật. Mỗi file cần ghi rõ mục đích, command được chạy và điều kiện cần chuẩn bị.
+Examples should use dummy data, never call production systems, and never require real credentials. Each file should clearly document its purpose, the commands being executed, and any prerequisites.
 
-Ví dụ `examples/first-run.shell`:
+Example `examples/first-run.shell`:
 
 ```text
 help
@@ -280,19 +280,19 @@ customer-list --limit 10
 customer-show --id C001
 ```
 
-`customer-list` và `customer-show` là command minh họa; thay bằng command thực tế của ứng dụng. Mỗi dòng trong script là một command. Trong Spring Shell 3.x có built-in `script` command để đọc và thực thi file:
+`customer-list` and `customer-show` are illustrative commands; replace them with your application's actual commands. Each line in the script is one command. Spring Shell 3.x includes a built-in `script` command to read and execute a file:
 
 ```text
 script --file examples/first-run.shell
 ```
 
-Nếu muốn chạy command script như một phần của quy trình khởi chạy, Spring Shell 3.3.x có `ScriptShellRunner`; runner này không bật mặc định từ 3.3.x. Cần bật property tương ứng `spring.shell.script.enabled=true` và kiểm thử cách runner xử lý lỗi/exit code trước khi đưa vào pipeline. Không nhầm `script` built-in command trong một phiên shell với runner xử lý đối số khởi động.
+If you want to execute command scripts as part of the startup flow, Spring Shell 3.3.x provides `ScriptShellRunner`; this runner is not enabled by default starting in 3.3.x. Enable `spring.shell.script.enabled=true` and test how the runner handles errors and exit codes before putting it into a pipeline. Do not confuse the built-in `script` command inside a shell session with the runner that processes startup arguments.
 
-Trong ví dụ, không lưu password hoặc token vào file script. Nếu một bước cần xác thực, hướng dẫn người dùng lấy secret từ secret manager hoặc file secret được cấp quyền phù hợp tại runtime.
+In examples, never store passwords or tokens in script files. If a step requires authentication, instruct users to retrieve secrets from a secret manager or a properly permissioned secrets file at runtime.
 
-## Tài liệu trợ giúp trong ứng dụng và trong gói
+## Help Documentation Inside the Application and Package
 
-Spring Shell có built-in `help` command. Khi chạy ứng dụng, người dùng có thể:
+Spring Shell has a built-in `help` command. When running the application, users can run:
 
 ```text
 help
@@ -300,9 +300,9 @@ help customer-list
 customer-list --help
 ```
 
-`help` liệt kê command và mô tả ngắn; `help <command>` hiển thị tên, cú pháp và option cùng thông tin bắt buộc/tùy chọn. Option `-h`/`--help` cũng được tích hợp cho command theo cấu hình help mặc định.
+`help` lists commands and short descriptions; `help <command>` displays the name, syntax, and options along with required/optional status. The `-h`/`--help` option is also wired into commands under default help configuration.
 
-Để trợ giúp có ích, khai báo mô tả ngắn cho command và từng option. Với Spring Shell 3.x legacy annotation:
+To make help useful, provide concise descriptions for commands and each option. With Spring Shell 3.x legacy annotations:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -314,109 +314,109 @@ class CustomerCommands {
 
     @ShellMethod(
             key = "customer-list",
-            value = "Liệt kê khách hàng theo bộ lọc.")
+            value = "List customers by filter.")
     public String list(
             @ShellOption(
                     value = "status",
                     defaultValue = "ACTIVE",
-                    help = "Trạng thái cần lọc.") String status,
+                    help = "Status to filter by.") String status,
             @ShellOption(
                     value = "limit",
                     defaultValue = "20",
-                    help = "Số bản ghi tối đa cần hiển thị.") int limit) {
+                    help = "Maximum number of records to display.") int limit) {
         return "status=" + status + ", limit=" + limit;
     }
 }
 ```
 
-`@ShellMethod.value` mô tả command; `@ShellOption.help` mô tả option. Mô tả nên ngắn, bắt đầu bằng chữ hoa và kết thúc bằng dấu chấm. Tài liệu offline trong `docs/COMMANDS.md` nên mở rộng phần help runtime bằng ví dụ thực tế, input/output mẫu, quyền cần có và exit code.
+`@ShellMethod.value` describes the command; `@ShellOption.help` describes the option. Descriptions should be concise, start with a capital letter, and end with a period. Offline documentation in `docs/COMMANDS.md` should expand on runtime help with practical examples, sample inputs/outputs, required permissions, and exit codes.
 
-### Tổ chức tài liệu offline
+### Organizing Offline Documentation
 
-Một README phân phối nên trả lời nhanh:
+A distribution README should quickly answer:
 
-1. CLI này giải quyết công việc gì và hỗ trợ hệ điều hành nào?
-2. Cần Java runtime phiên bản nào?
-3. Cách giải nén và chạy command đầu tiên?
-4. Cấu hình ở đâu, profile nào được hỗ trợ?
-5. Cách cung cấp credential an toàn?
-6. Các command quan trọng và cách xem help?
-7. Cách chạy ví dụ/script?
-8. Cách xem version, log, exit code và xử lý lỗi?
-9. Cách nâng cấp, sao lưu cấu hình và quay về bản trước?
+1. What task does this CLI solve, and which operating systems does it support?
+2. Which Java runtime version is required?
+3. How do you extract and run the first command?
+4. Where is configuration located, and which profiles are supported?
+5. How are credentials supplied securely?
+6. What are the key commands, and how do you view help?
+7. How do you run examples/scripts?
+8. How do you check the version, logs, exit codes, and troubleshoot errors?
+9. How do you upgrade, back up configuration, and roll back to a previous release?
 
-`CONFIGURATION.md` giải thích tên property, giá trị mặc định, nguồn override và profile. `OPERATIONS.md` giải thích backup, log, quyền file, secret, proxy, network và quy trình khôi phục. `TROUBLESHOOTING.md` ánh xạ lỗi thường gặp sang bước kiểm tra cụ thể.
+`CONFIGURATION.md` explains property names, default values, override sources, and profiles. `OPERATIONS.md` covers backups, logs, file permissions, secrets, proxies, networking, and recovery procedures. `TROUBLESHOOTING.md` maps common errors to concrete diagnostic steps.
 
-## Phân phối command completion
+## Distributing Command Completion
 
-Spring Shell có completion trong REPL khi dùng JLine. Người dùng nhấn Tab để nhận gợi ý command và option. Với command-line shell của hệ điều hành, tài liệu Spring Shell 3.4.1 nêu built-in `completion` command tạo script cho Bash; command-line completion không được mô tả là hỗ trợ mọi shell hệ điều hành.
+Spring Shell supports completion inside the REPL when using JLine. Users press Tab to receive command and option suggestions. For the OS command-line shell, the Spring Shell 3.4.1 documentation notes that the built-in `completion` command generates a script for Bash; command-line completion is not documented as supported for all OS shells.
 
-Có thể tạo file completion trong gói phát hành bằng command non-interactive:
+You can generate the completion file in the release package using a non-interactive command:
 
 ```bash
 ./bin/customer-cli completion bash > completion/customer-cli.bash
 ```
 
-Người dùng Bash có thể nạp script trong phiên hiện tại:
+Bash users can load the script in their current session:
 
 ```bash
 source completion/customer-cli.bash
 ```
 
-Nếu muốn tự động nạp ở các phiên sau, thêm một dòng `source` tới file đã cài vào cấu hình Bash của người dùng. Không ghi đè toàn bộ `.bashrc` hoặc file cấu hình shell hiện có. Kiểm tra script completion với tên executable thực tế và các command/option đã phát hành.
+To auto-load it in future sessions, append a `source` line pointing to the installed file in the user's Bash configuration. Do not overwrite the user's entire `.bashrc` or existing shell config file. Test the completion script with the actual executable name and published commands/options.
 
-## Cung cấp thông tin version và build
+## Providing Version and Build Information
 
-Spring Shell có built-in `version` command. Spring Boot Maven Plugin có goal `build-info` tạo `META-INF/build-info.properties`, từ đó ứng dụng có thể hiển thị version, artifact và thời điểm build.
+Spring Shell includes a built-in `version` command. The Spring Boot Maven Plugin has a `build-info` goal that generates `META-INF/build-info.properties`, allowing the application to display its version, artifact, and build timestamp.
 
-Release metadata bên ngoài gói cũng nên ghi:
+Release metadata outside the package should also record:
 
-- Version của CLI và release tag.
-- Spring Boot/Spring Shell version được dùng để build.
-- Java runtime tối thiểu.
-- Commit hoặc revision nguồn.
-- Ngày phát hành.
-- SHA-256 checksum của archive.
-- Thay đổi đáng chú ý và hướng dẫn nâng cấp.
+- CLI version and release tag.
+- Spring Boot/Spring Shell versions used to build.
+- Minimum Java runtime.
+- Source commit or revision.
+- Release date.
+- SHA-256 checksums of the archives.
+- Notable changes and upgrade instructions.
 
-Không đưa secret, endpoint nội bộ nhạy cảm hoặc thông tin hạ tầng không cần thiết vào build metadata.
+Do not include secrets, sensitive internal endpoints, or unnecessary infrastructure details in build metadata.
 
-## Tạo archive và checksum
+## Creating Archives and Checksums
 
-Sau khi tạo cấu trúc phát hành, đóng gói thư mục thành ZIP cho Windows và TAR.GZ cho macOS/Linux:
+After assembling the release layout, package the directory into a ZIP for Windows and a TAR.GZ for macOS/Linux:
 
 ```bash
 zip -r customer-cli-1.4.0.zip customer-cli-1.4.0/
 tar -czf customer-cli-1.4.0.tar.gz customer-cli-1.4.0/
 ```
 
-Tạo SHA-256 checksum:
+Generate SHA-256 checksums:
 
 ```bash
 sha256sum customer-cli-1.4.0.zip customer-cli-1.4.0.tar.gz > SHA256SUMS
 ```
 
-Đặt `SHA256SUMS` cạnh hai archive trong thư mục phát hành, không cần nhúng file checksum vào chính archive mà nó đang xác minh.
+Place `SHA256SUMS` alongside both archives in the release directory; there is no need to embed the checksum file inside the very archive it verifies.
 
-Người nhận xác minh archive:
+Recipients verify the archive:
 
 ```bash
 sha256sum -c SHA256SUMS
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash .\customer-cli-1.4.0.zip -Algorithm SHA256
 ```
 
-So sánh hash với giá trị được công bố qua kênh phát hành đáng tin cậy. Checksum phát hiện file hỏng hoặc khác nội dung; nếu cần xác minh người phát hành, dùng chữ ký số và công bố public key/fingerprint qua kênh độc lập.
+Compare the hash against the value published through a trusted release channel. Checksums detect corrupted or altered files; if publisher authenticity verification is required, use digital signatures and publish the public key/fingerprint via an independent channel.
 
-Gói phát hành cũng cần giữ license và third-party notices theo yêu cầu của dependency. Không đưa file build tạm, log test, `.env`, private key, database dump hoặc thư mục `.git` vào archive.
+The release package must also include licenses and third-party notices required by dependencies. Never include temporary build files, test logs, `.env` files, private keys, database dumps, or `.git` directories in the archive.
 
-## Cài đặt và nâng cấp
+## Installation and Upgrades
 
-Người dùng nên cài mỗi version vào một thư mục riêng:
+Users should install each version into a dedicated directory:
 
 ```text
 /opt/customer-cli/
@@ -428,75 +428,75 @@ Người dùng nên cài mỗi version vào một thư mục riêng:
 └── current -> releases/1.4.0
 ```
 
-Với cách này, file cấu hình và dữ liệu vận hành nằm ngoài release directory. Khi nâng cấp, giải nén release mới, kiểm tra config compatibility rồi đổi symlink `current`; khi cần rollback có thể trỏ lại release trước. Không ghi đè JAR đang chạy hoặc xóa cấu hình người dùng khi giải nén bản mới.
+With this layout, configuration files and operational data live outside the release directory. When upgrading, extract the new release, verify config compatibility, and update the `current` symlink; to roll back, point it back to the previous release. Never overwrite a running JAR or delete user configuration when extracting a new version.
 
-Nếu CLI chạy như service lâu dài trên Linux, có thể tích hợp `systemd` với `WorkingDirectory` trỏ tới thư mục cài đặt và `ExecStart` gọi JAR/launcher. Với command chạy một lần trong terminal hoặc CI, chỉ cần launcher và exit code phù hợp; không cần cài CLI thành service nền.
+If the CLI runs as a long-lived service on Linux, you can integrate `systemd` with `WorkingDirectory` pointing to the installation directory and `ExecStart` invoking the JAR/launcher. For one-off commands in a terminal or CI, an appropriate launcher and exit code are sufficient; there is no need to install the CLI as a background service.
 
-## Kiểm tra gói như người dùng mới
+## Testing the Package Like a New User
 
-Không chỉ chạy ứng dụng từ IDE hoặc `target/`. Hãy tạo archive, giải nén vào một thư mục sạch và kiểm tra đúng nội dung được phát hành:
+Do not only run the application from an IDE or `target/`. Build the archive, extract it into a clean directory, and verify the exact released contents:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
-| Archive có đúng file | Có JAR, launcher, config mẫu, examples, docs, license và third-party notices; checksum được phát hành cạnh archive |
-| Không có secret | Không có `.env`, password, token, private key hoặc config production |
-| Java runtime | Thiếu Java hoặc sai version thì thông báo rõ |
-| Launcher từ thư mục khác | Vẫn tìm thấy JAR và `config/` của gói |
-| Cấu hình mẫu | Copy thành `application.yaml` và ứng dụng đọc được |
-| Profile | File `application-{profile}.yaml` được nạp khi kích hoạt profile tương ứng |
-| Override | Environment variable và CLI property ghi đè theo đúng precedence |
-| Built-in help | `help`, `help <command>` và `--help` hiển thị đúng |
-| Version | `version` hiển thị thông tin build mong đợi |
-| Examples | Script chạy theo đúng thứ tự và có kết quả dự kiến |
-| Completion | Bash script được tạo và gợi ý command đã phát hành |
-| Exit code | Thành công, validation error và lỗi hệ thống trả mã theo hợp đồng CLI |
-| Checksum | Người nhận xác minh được archive |
-| Upgrade/rollback | Cấu hình người dùng được giữ lại và có thể quay lại release trước |
+| Archive has expected files | Contains JAR, launchers, sample config, examples, docs, license, and third-party notices; checksums published alongside archive |
+| No secrets | No `.env`, passwords, tokens, private keys, or production config |
+| Java runtime | Clear error message if Java is missing or wrong version |
+| Launcher from another directory | Still locates the package's JAR and `config/` |
+| Sample configuration | Copying to `application.yaml` works and application reads it |
+| Profiles | `application-{profile}.yaml` loads when the corresponding profile is activated |
+| Overrides | Environment variables and CLI properties override according to precedence |
+| Built-in help | `help`, `help <command>`, and `--help` render properly |
+| Version | `version` displays expected build information |
+| Examples | Scripts run in order and produce expected results |
+| Completion | Bash script is generated and suggests released commands |
+| Exit codes | Success, validation errors, and system errors return codes per the CLI contract |
+| Checksums | Recipients can verify the archive |
+| Upgrade/rollback | User configuration is preserved and rolling back to the previous release works |
 
-Nên thực hiện smoke test trên ít nhất một máy sạch không có source code hoặc IDE. Nếu hỗ trợ Windows, Linux và macOS, kiểm tra launcher, path separator, quyền thực thi, encoding và Java runtime trên từng nền tảng mục tiêu.
+Perform smoke tests on at least one clean machine without source code or an IDE. If supporting Windows, Linux, and macOS, verify the launcher, path separators, execute permissions, encoding, and Java runtime on each target platform.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| JAR chạy ở máy phát triển nhưng không chạy trên máy nhận | Máy nhận thiếu Java hoặc sai version | Ghi rõ Java requirement và kiểm tra `java -version` |
-| Không tìm thấy cấu hình | Working directory khác thư mục gói | Dùng launcher chuyển tới app home hoặc truyền `spring.config.additional-location` |
-| File `.yaml.example` không được nạp | Spring Boot chỉ tự tìm basename `application` | Copy thành `application.yaml` hoặc import rõ ràng |
-| Cấu hình ngoài không ghi đè cấu hình trong JAR | Đặt sai location hoặc dùng `spring.config.location` không đúng mục đích | Kiểm tra config search path; cân nhắc `spring.config.additional-location` |
-| Gói ZIP không giải nén được bằng công cụ chuẩn | Dùng fully executable JAR có launch script | Dùng executable JAR thông thường cho archive đa nền tảng |
-| Help thiếu mô tả option | Thiếu `@ShellMethod.value` hoặc `@ShellOption.help` | Bổ sung mô tả ngắn cho command và option |
-| Bash Tab không hoạt động | Chưa tạo/nạp completion script hoặc executable name khác | Chạy `completion bash`, source file và kiểm tra tên CLI |
-| Script chạy trong REPL nhưng không chạy lúc startup | `ScriptShellRunner` chưa được bật ở Spring Shell 3.3.x | Bật `spring.shell.script.enabled=true` nếu cần startup script |
-| Release mới mất cấu hình | Giải nén đè toàn bộ thư mục cũ | Đặt config ngoài release directory và nâng cấp theo version directory |
-| Checksum không khớp | Archive bị hỏng hoặc thay đổi sau khi phát hành | Tải lại từ nguồn tin cậy và kiểm tra chữ ký/checksum |
-| README khác với command thực tế | Tài liệu không được cập nhật cùng release | Kiểm tra command/help/examples như một phần release checklist |
+| JAR runs on dev machine but fails on recipient machine | Recipient machine lacks Java or has the wrong version | Document Java requirement clearly and check `java -version` |
+| Configuration not found | Working directory differs from package directory | Use a launcher that switches to app home or pass `spring.config.additional-location` |
+| `.yaml.example` file is not loaded | Spring Boot auto-loads only the `application` basename | Copy to `application.yaml` or import explicitly |
+| External config does not override JAR config | Wrong location or misused `spring.config.location` | Check config search paths; consider `spring.config.additional-location` |
+| ZIP fails to extract with standard tools | Used a fully executable JAR with an embedded launch script | Use a standard executable JAR for cross-platform archives |
+| Help lacks option descriptions | Missing `@ShellMethod.value` or `@ShellOption.help` | Add concise descriptions to commands and options |
+| Bash Tab completion does not work | Completion script not generated/sourced or executable name differs | Run `completion bash`, source the file, and verify the CLI name |
+| Script works in REPL but fails at startup | `ScriptShellRunner` is disabled in Spring Shell 3.3.x | Enable `spring.shell.script.enabled=true` if startup scripts are needed |
+| New release loses configuration | Extracted directly over the old directory | Keep config outside the release directory and upgrade via versioned directories |
+| Checksum mismatch | Archive corrupted or modified after release | Re-download from a trusted source and verify signature/checksum |
+| README diverges from actual commands | Documentation not updated with the release | Verify commands/help/examples as part of the release checklist |
 
-## Quy trình phát hành
+## Release Process
 
-1. Chốt version, Java baseline và nền tảng mục tiêu.
-2. Build executable JAR và build metadata bằng Maven hoặc Gradle.
-3. Tạo release directory gồm `bin`, `lib`, `config`, `examples`, `completion` và `docs`.
-4. Đưa cấu hình mẫu an toàn vào gói; giữ secret ở secret manager hoặc môi trường runtime.
-5. Viết README, command reference, configuration guide, operations guide và troubleshooting.
-6. Tạo ví dụ script có thể chạy lại bằng dữ liệu giả.
-7. Tạo Bash completion nếu sản phẩm cần command-line completion.
-8. Đóng gói ZIP/TAR.GZ, license, third-party notices và changelog.
-9. Tạo SHA-256 checksum và chữ ký nếu quy trình phát hành yêu cầu.
-10. Giải nén archive vào môi trường sạch, kiểm tra launcher, config, help, examples, completion và exit code.
-11. Phát hành cùng hướng dẫn cài đặt, nâng cấp, rollback và Java requirement.
+1. Finalize version, Java baseline, and target platforms.
+2. Build the executable JAR and build metadata using Maven or Gradle.
+3. Assemble the release directory containing `bin`, `lib`, `config`, `examples`, `completion`, and `docs`.
+4. Include safe sample configuration; keep secrets in a secret manager or runtime environment.
+5. Write README, command reference, configuration guide, operations guide, and troubleshooting docs.
+6. Create repeatable example scripts using dummy data.
+7. Generate Bash completion if the product requires command-line completion.
+8. Package ZIP/TAR.GZ archives, license, third-party notices, and changelog.
+9. Generate SHA-256 checksums and digital signatures if required by the release process.
+10. Extract the archive in a clean environment and verify launchers, config, help, examples, completion, and exit codes.
+11. Publish along with installation, upgrade, rollback, and Java requirement instructions.
 
-Một bản phân phối tốt giúp người dùng cài đặt và thực hiện command đầu tiên mà không cần mở source code. JAR cung cấp chương trình, thư mục cấu hình giúp tách môi trường, examples cho phép thử các luồng thường gặp, còn help và tài liệu offline giúp người dùng tự tra cứu khi vận hành.
+A well-packaged distribution enables users to install and run their first command without opening the source code. The JAR delivers the program, the config directory separates environments, examples let users try common flows, and built-in help plus offline docs support self-service operations.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.4 — Packaging Executable Archives](https://docs.spring.io/spring-boot/3.4/maven-plugin/packaging.html): goal `repackage`, executable JAR, manifest và layered archive.
-- [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html): vị trí tìm cấu hình, profile-specific files, property precedence, `spring.config.location` và `spring.config.additional-location`.
-- [Spring Boot 3.4 — Installing Applications](https://docs.spring.io/spring-boot/3.4/how-to/deployment/installing.html): chạy JAR trực tiếp, systemd và fully executable JAR cho init.d.
-- [Spring Boot 3.4 — Dockerfiles and Layered JARs](https://docs.spring.io/spring-boot/3.4/reference/packaging/container-images/dockerfiles.html): trích xuất layer bằng `jarmode=tools` và tối ưu Docker image.
-- [Spring Boot 3.4 — Build Info](https://docs.spring.io/spring-boot/3.4/maven-plugin/build-info.html): tạo `META-INF/build-info.properties` với `build-info` goal.
-- [Spring Shell 3.3.4 — Help](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): built-in help command, command descriptions và help templates.
-- [Spring Shell 3.4.1 — Completion](https://docs.spring.io/spring-shell/reference/completion.html): completion trong REPL và Bash completion cho command line.
-- [Spring Shell 3.4.2 API — Script](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/standard/commands/Script.html): built-in command đọc và thực thi command từ file.
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive và script runners; cấu hình runner từ 3.3.x.
-- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): built-in commands và khai báo mô tả command bằng `@ShellMethod`.
-- [Spring Shell 3.4 API — Version](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/standard/commands/Version.html): built-in `version` command và cách nhận `BuildProperties`/`GitProperties`.
+- [Spring Boot 3.4 — Packaging Executable Archives](https://docs.spring.io/spring-boot/3.4/maven-plugin/packaging.html): `repackage` goal, executable JAR, manifest, and layered archives.
+- [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html): config search locations, profile-specific files, property precedence, `spring.config.location`, and `spring.config.additional-location`.
+- [Spring Boot 3.4 — Installing Applications](https://docs.spring.io/spring-boot/3.4/how-to/deployment/installing.html): running JARs directly, systemd, and fully executable JARs for init.d.
+- [Spring Boot 3.4 — Dockerfiles and Layered JARs](https://docs.spring.io/spring-boot/3.4/reference/packaging/container-images/dockerfiles.html): extracting layers with `jarmode=tools` and optimizing Docker images.
+- [Spring Boot 3.4 — Build Info](https://docs.spring.io/spring-boot/3.4/maven-plugin/build-info.html): generating `META-INF/build-info.properties` with the `build-info` goal.
+- [Spring Shell 3.3.4 — Help](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): built-in help command, command descriptions, and help templates.
+- [Spring Shell 3.4.1 — Completion](https://docs.spring.io/spring-shell/reference/completion.html): REPL completion and Bash completion for the command line.
+- [Spring Shell 3.4.2 API — Script](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/standard/commands/Script.html): built-in command to read and execute commands from a file.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive, and script runners; runner configuration since 3.3.x.
+- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): built-in commands and declaring command descriptions with `@ShellMethod`.
+- [Spring Shell 3.4 API — Version](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/standard/commands/Version.html): built-in `version` command and retrieving `BuildProperties`/`GitProperties`.

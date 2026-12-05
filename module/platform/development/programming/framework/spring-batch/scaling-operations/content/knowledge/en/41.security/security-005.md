@@ -1,107 +1,107 @@
-# Secret rotation không dừng Job trong Spring Batch
+# Secret Rotation Without Stopping Jobs in Spring Batch
 
-## 1. Vấn đề: một batch job có thể sống lâu hơn mật khẩu
+## 1. The Problem: A Batch Job Can Outlive a Password
 
-**Secret rotation** là quá trình thay thế thông tin xác thực cũ bằng thông tin mới, phân phối bản mới tới ứng dụng, xác minh hoạt động và thu hồi bản cũ. Các secret thường gặp trong Spring Batch gồm mật khẩu database của `JobRepository`, mật khẩu database nghiệp vụ, thông tin xác thực broker dùng cho remote chunking/partitioning, API key, chứng chỉ TLS và token truy cập object storage.
+**Secret rotation** is the process of replacing old credentials with new ones, distributing the new version to applications, verifying operation, and revoking the old version. Common secrets in Spring Batch include `JobRepository` database passwords, business database passwords, broker credentials for remote chunking/partitioning, API keys, TLS certificates, and object storage access tokens.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, Spring Batch có thể xử lý workload lớn qua **multi-threaded step**, **parallel steps**, **partitioning** hoặc nhiều worker phân tán. Một job có thể kéo dài 4–8 giờ, trong khi secret được xoay mỗi vài giờ hoặc phải thay ngay khi phát hiện nguy cơ lộ. Nếu credential cũ hết hạn giữa bước ghi hoặc giữa lần cập nhật `StepExecution`, job có thể lỗi, mất khả năng cập nhật checkpoint, retry liên tục hoặc kẹt ở `STARTED`.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, Spring Batch can process large workloads via **multi-threaded steps**, **parallel steps**, **partitioning**, or multiple distributed workers. A job can run for 4–8 hours, while secrets rotate every few hours or must be replaced immediately upon suspected exposure. If an old credential expires mid-write or mid-`StepExecution` update, the job may fail, lose the ability to persist checkpoints, retry endlessly, or get stuck in `STARTED`.
 
-Ví dụ: job đối soát chạy 6 giờ, chia 12 partition, commit mỗi 500 giao dịch. Sau giờ thứ ba, DB đổi mật khẩu. Các connection hiện hữu có thể còn dùng được hoặc bị ngắt tùy hệ quản trị, proxy và chính sách bảo mật; connection mới từ pool có mật khẩu cũ sẽ không đăng nhập được khi mật khẩu cũ đã bị vô hiệu. Nếu code chỉ đọc secret khi ứng dụng khởi động, lỗi có thể xuất hiện muộn lúc pool cần mở connection mới, dù trước đó job vẫn tiến triển.
+For example: a reconciliation job runs for 6 hours, split into 12 partitions, committing every 500 transactions. After hour three, the DB rotates its password. Existing connections may stay usable or be dropped depending on the database engine, proxy, and security policy; new connections opened from the pool with the old password will fail login once the old password is disabled. If the code only reads secrets at application startup, failures may surface later when the pool needs a new connection, even though the job progressed earlier.
 
-Mục tiêu của bài học **“Secret rotation không dừng Job”** là giữ cho những lần thực thi đang hoạt động tiếp tục xử lý qua quá trình thay credential thông thường, đồng thời luôn có cơ chế dừng/khôi phục có kiểm soát khi bắt buộc thu hồi secret khẩn cấp. Phải bảo vệ cả tính sẵn sàng và dữ liệu:
+The goal of **"Secret Rotation Without Stopping Jobs"** is to keep active executions running smoothly across routine credential changes, while always having a controlled stop/recovery mechanism when an emergency secret revocation is mandatory. Both availability and data integrity must be protected:
 
-- Không thất lạc yêu cầu chạy job đã được chấp nhận; trạng thái trong `JobRepository` vẫn tra cứu được.
-- Không để mật khẩu cũ bị thu hồi khi worker còn cần tạo kết nối bằng nó.
-- Không tạo hai worker đồng thời xử lý một partition chỉ vì mất kết nối rồi retry.
-- Không ghi trùng dữ liệu khi transaction hoặc reply từ hệ thống ngoài bị gián đoạn.
-- Không lưu bí mật vào `JobParameters`, `ExecutionContext`, log hoặc metric.
+- Do not lose accepted job execution requests; state in `JobRepository` remains queryable.
+- Do not allow the old password to be revoked while workers still need it to open connections.
+- Do not let two workers simultaneously process the same partition merely because of a disconnect and retry.
+- Do not write duplicate data when transactions or external system replies are interrupted.
+- Never store secrets in `JobParameters`, `ExecutionContext`, logs, or metrics.
 
-**Giới hạn quan trọng:** không có cấu hình Spring Batch hay Kubernetes nào tự bảo đảm zero downtime khi provider chỉ cho phép một credential hợp lệ và lập tức thu hồi credential cũ. Với tình huống này, phải chọn một trong các cơ chế tương đương: hỗ trợ hai credential song song, cấp lại token trong runtime, dùng identity/credential broker có cơ chế gia hạn, hoặc chấp nhận dừng tại checkpoint rồi restart. Rotation khi secret đã lộ cũng có thể ưu tiên thu hồi ngay hơn tính liên tục.
+**Important limitation:** no Spring Batch or Kubernetes configuration automatically guarantees zero downtime if the provider only permits a single valid credential and immediately revokes the old one. In that scenario, you must choose an equivalent approach: supporting two credentials in parallel, refreshing tokens at runtime, using an identity/credential broker with lease renewal, or accepting a stop at a checkpoint followed by restart. Rotation after a secret leak may also prioritize immediate revocation over continuity.
 
-## 2. Secret có nhiều vòng đời khác nhau
+## 2. Secrets Have Multiple Distinct Lifecycles
 
-Không đồng nhất ba khái niệm sau:
+Do not conflate these three concepts:
 
-| Khái niệm | Ví dụ | Ảnh hưởng khi rotate |
+| Concept | Examples | Impact During Rotation |
 | --- | --- | --- |
-| **Secret material** | Password, bearer token, private key | Giá trị phải được cung cấp lại và hủy/thu hồi sau khi chuyển đổi |
-| **Phiên xác thực/kết nối** | JDBC connection, broker connection, HTTP client session | Có thể dùng credential lúc mở phiên hoặc xác thực lại định kỳ; không được giả định hành vi như nhau giữa các provider |
-| **Tác vụ nghiệp vụ** | `JobExecution`, transaction chunk, partition ownership | Phải hoàn thành, checkpoint hoặc retry idempotent độc lập với việc thay credential |
+| **Secret material** | Password, bearer token, private key | Value must be re-supplied and destroyed/revoked after transition |
+| **Authentication/connection session** | JDBC connection, broker connection, HTTP client session | May use credentials only at session open or re-authenticate periodically; never assume identical behavior across providers |
+| **Business task** | `JobExecution`, chunk transaction, partition ownership | Must complete, checkpoint, or retry idempotently independently of credential changes |
 
-Ví dụ pool JDBC có 20 connection đang hoạt động. Thay password trong Secret Manager **không** làm pool tự biết bản mới. Nếu pool vẫn giữ credential cũ, các connection mới có thể thất bại ngay khi backend không nhận mật khẩu cũ. Một vài connection cũ còn sống không chứng minh toàn bộ job an toàn qua lần rotate.
+For example, a JDBC pool has 20 active connections. Changing the password in Secret Manager **does not** automatically inform the pool of the new version. If the pool still holds the old credential, new connections will fail as soon as the backend rejects the old password. A few surviving old connections do not prove the entire job is safe across a rotation.
 
-Kiểm kê tối thiểu trước khi thiết kế:
+Minimum inventory before designing:
 
-| Thành phần | Secret sử dụng | Nơi giữ bản đang dùng | Điểm có thể nạp lại |
+| Component | Secret Used | Where Current Version Lives | Reload Point |
 | --- | --- | --- | --- |
-| Spring Batch `JobRepository` | Credential DB metadata | `DataSource` / connection pool | Mở connection cho lần cập nhật execution, checkpoint, metadata |
-| `ItemReader` / `ItemWriter` JDBC | Credential DB nguồn/đích | Pool, `StepScope` bean hoặc client riêng | Thường tại transaction/chunk hoặc lần borrow connection mới |
-| Remote chunking/partitioning | Broker username/password, TLS cert | Producer, consumer, listener container | Khi client tái kết nối hoặc được khởi tạo lại an toàn |
-| HTTP/object storage | Token hoặc access key | HTTP client/SDK, token provider | Trước request mới; có thể cần retry nếu token hết hạn |
-| Kubernetes workload | Secret từ environment, mounted file, CSI | Biến môi trường hoặc file trong pod | Phụ thuộc cơ chế phân phối và khả năng reload của ứng dụng |
+| Spring Batch `JobRepository` | Metadata DB credentials | `DataSource` / connection pool | Opening connections for execution updates, checkpoints, metadata |
+| JDBC `ItemReader` / `ItemWriter` | Source/target DB credentials | Pool, `StepScope` bean, or custom client | Usually at transaction/chunk boundaries or when borrowing a new connection |
+| Remote chunking/partitioning | Broker username/password, TLS cert | Producer, consumer, listener container | When clients reconnect or are safely reinitialized |
+| HTTP/object storage | Token or access key | HTTP client/SDK, token provider | Before new requests; may need retry if token expires |
+| Kubernetes workload | Secret from environment, mounted file, CSI | Environment variables or files inside pod | Depends on distribution mechanism and application reload capability |
 
-Ưu tiên **workload identity** hoặc token ngắn hạn có cơ chế refresh chính thức nếu provider hỗ trợ. Dù chọn cách nào, cần đo thời gian tồn tại của credential, hành vi phiên đã mở và khoảng chờ thu hồi.
+Prefer **workload identity** or short-lived tokens with an official refresh mechanism if the provider supports them. Whichever option you choose, measure credential lifetime, behavior of already-open sessions, and revocation grace periods.
 
-## 3. Kiến trúc khuyến nghị: rotation theo phiên bản và có thời gian giao thoa
+## 3. Recommended Architecture: Versioned Rotation with an Overlap Window
 
-Một rotation thông thường an toàn có hai credential cùng hợp lệ trong thời gian chuyển tiếp:
+A safe routine rotation keeps two credentials valid simultaneously during the transition window:
 
 ```mermaid
 flowchart LR
-    A["Secret Manager<br/>version A và B"] --> B["Rotation Controller<br/>publish / verify / revoke"]
-    B --> C["Credential Provider<br/>truy xuất version"]
+    A["Secret Manager<br/>versions A and B"] --> B["Rotation Controller<br/>publish / verify / revoke"]
+    B --> C["Credential Provider<br/>fetch version"]
     C --> D["Stable DataSource facade<br/>active pool generation"]
-    D --> E["Pool A<br/>đang retire"]
-    D --> F["Pool B<br/>nhận kết nối mới"]
+    D --> E["Pool A<br/>retiring"]
+    D --> F["Pool B<br/>serving new connections"]
     E --> G["Database"]
     F --> G
     D --> H["Spring Batch<br/>JobRepository / Step"]
     B --> I["Metrics + audit"]
 ```
 
-Các trạng thái có ý nghĩa vận hành:
+Operationally meaningful states:
 
 ```text
 A ACTIVE
     |
-    | tạo B nhưng A vẫn hợp lệ
+    | create B while A remains valid
     v
-B CANDIDATE  -> kiểm tra đăng nhập + quyền thực tế + health
+B CANDIDATE  -> verify login + actual permissions + health
     |
-    | chuyển kết nối mới sang B
+    | route new connections to B
     v
 B ACTIVE / A DRAINING
     |
-    | không còn connection/consumer của A, đã hết cửa sổ rollback
+    | no remaining connections/consumers on A, rollback window elapsed
     v
 A REVOKED / B ACTIVE
 ```
 
-Đừng chuyển thẳng từ “cập nhật giá trị trong vault” sang “thu hồi credential cũ”. Để **thay đổi có thể quay lại**, controller chỉ công bố B là active khi thử nghiệm B đạt; A vẫn dùng được để rollback trong giai đoạn theo dõi. Thu hồi A sau khi mọi ứng dụng và worker đã xác nhận chuyển đổi, kể cả worker ở node mất kết nối tạm thời.
+Never jump straight from "update value in vault" to "revoke old credential." To keep the **change reversible**, the controller marks B active only after B passes verification; A stays usable for rollback during the observation phase. Revoke A after all applications and workers confirm cutover, including workers on temporarily disconnected nodes.
 
-Nếu cần đổi cả username và password, hai principal `batch_login_a`/`batch_login_b` có cùng nhóm quyền tối thiểu là phương án dễ tạo vùng giao thoa. Nếu DB chỉ cho cập nhật password tại một account duy nhất, **đừng giả định** có thể giữ đồng thời A và B: cần kiểm tra tính năng auth của DB/proxy và thiết kế thay thế trước khi cam kết rotation không gián đoạn.
+If both username and password must change, two principals `batch_login_a`/`batch_login_b` sharing the same least-privilege permission set make creating an overlap window straightforward. If the DB only permits updating the password of a single account, **do not assume** A and B can coexist: verify DB/proxy auth features and design an alternative before promising zero-disruption rotation.
 
-## 4. Các chiến lược rotation và điều kiện chọn
+## 4. Rotation Strategies and Selection Criteria
 
-| Chiến lược | Cách hoạt động | Thích hợp | Rủi ro cần kiểm soát |
+| Strategy | How It Works | Best Suited For | Risks to Control |
 | --- | --- | --- | --- |
-| **Hai user / hai credential hợp lệ** | Cấp B, chuyển pool/client sang B, chờ A drain rồi thu hồi A | JDBC, broker hoặc provider hỗ trợ nhiều identity | Quản lý quyền tương đương và thời gian giao thoa |
-| **Credential provider tự refresh** | SDK lấy token mới trước khi hết hạn và áp dụng cho request/kết nối mới | Cloud IAM, OAuth, cloud database proxy | TTL, đồng hồ lệch, cache và khả năng refresh khi mạng lỗi |
-| **Hai thế hệ pool/client** | Tạo pool B, kiểm tra, chuyển borrow mới, giữ A cho transaction in-flight | JobRepository, reader/writer JDBC | Không đóng A khi transaction đang dùng; tốn thêm connection tạm thời |
-| **Reload cấu hình client tại runtime** | Client được hỗ trợ tạo lại authentication context và reconnect | Broker, HTTP client | In-flight message, ACK/reply, re-subscribe và ordering |
-| **Chờ job cũ kết thúc rồi chuyển sang image/secret mới** | Pin phiên bản secret cho các execution đã chạy, job mới dùng B | Kubernetes Job độc lập, runtime không hỗ trợ reload | Tuổi thọ A phải vượt thời gian job cũ + khả năng restart; có thể không đáp ứng hạn thu hồi |
-| **Checkpoint và restart có kiểm soát** | Dừng ở điểm an toàn, cập nhật credential rồi restart cùng `JobInstance` | Provider không hỗ trợ overlap hoặc runtime không thể hot-swap | Có khoảng gián đoạn; phải kiểm thử idempotency và `ExecutionContext` |
+| **Two users / two valid credentials** | Issue B, switch pools/clients to B, wait for A to drain, then revoke A | JDBC, brokers, or providers supporting multiple identities | Managing equivalent permissions and overlap window |
+| **Self-refreshing credential provider** | SDK fetches fresh tokens before expiry and applies them to new requests/connections | Cloud IAM, OAuth, cloud database proxies | TTL, clock skew, caching, and refresh resilience on network errors |
+| **Two pool/client generations** | Create pool B, verify, route new borrows to B, keep A for in-flight transactions | JobRepository, JDBC readers/writers | Never close A while transactions still hold connections; temporary connection spike |
+| **Runtime client configuration reload** | Supported client recreates authentication context and reconnects | Brokers, HTTP clients | In-flight messages, ACK/replies, re-subscription, and ordering |
+| **Wait for old job to finish then switch image/secret** | Pin secret version for running executions; new jobs use B | Standalone Kubernetes Jobs, runtimes lacking reload support | Lifetime of A must exceed old job runtime + restart time; may miss strict revocation deadlines |
+| **Controlled checkpoint and restart** | Stop at a safe point, update credentials, then restart same `JobInstance` | Providers lacking overlap or runtimes unable to hot-swap | Introduces downtime window; must test idempotency and `ExecutionContext` |
 
-Chọn chiến lược theo **khả năng của hệ thống xác thực và vòng đời job**, không chỉ theo thư viện quản lý secret. Rotation không dừng job có thể là *zero job restart* với pool chuyển thế hệ; trường hợp khác là *không mất logical job* dù execution tạm dừng và restart.
+Choose the strategy based on **the capabilities of the authentication system and the job lifecycle**, not solely on the secret management library. Rotation without stopping the job may mean *zero job restarts* with generational pool switching; in other cases it means *no lost logical job* even if an execution pauses and restarts.
 
-## 5. Kubernetes Secret được cập nhật như thế nào?
+## 5. How Are Kubernetes Secrets Updated?
 
-Kubernetes có hai cách đưa Secret vào container thường gặp:
+Kubernetes has two common ways to inject Secrets into containers:
 
-1. **Environment variable** (`env`, `envFrom`): được thiết lập khi container bắt đầu; khi Secret object thay đổi, biến môi trường trong process đang chạy **không tự cập nhật**. `rollout restart` tạo pod mới nhưng có thể làm job dài trong Deployment bị dừng.
-2. **Projected Secret volume**: nội dung file được kubelet cập nhật **sau một độ trễ**, phụ thuộc đồng bộ/cache. Ứng dụng phải đọc lại hoặc watch phiên bản file; Spring/Hikari không tự nạp password mới chỉ vì file đổi. Mount một key bằng `subPath` không nhận các cập nhật Secret theo cơ chế project volume thông thường.
+1. **Environment variables** (`env`, `envFrom`): resolved at container startup; when the Secret object changes, environment variables inside running processes **do not update automatically**. A `rollout restart` spawns new pods but can interrupt long-running jobs inside a Deployment.
+2. **Projected Secret volume**: file contents are updated by kubelet **after a propagation delay**, depending on sync/caching. The application must re-read or watch file versions; Spring/Hikari do not automatically reload new passwords just because a file changed. Mounting a key via `subPath` does not receive projected volume Secret updates.
 
-Ví dụ sử dụng Secret volume cho worker **đã có code hỗ trợ reload**:
+Example Secret volume mount for a worker **that already includes reload code**:
 
 ```yaml
 apiVersion: apps/v1
@@ -132,28 +132,28 @@ spec:
             defaultMode: 0400
 ```
 
-Ví dụ này chỉ minh họa **cách mount**; `batch-db-active` phải được tạo và phân phối qua quy trình bí mật thích hợp. Khi secret file thay đổi, ứng dụng còn phải xác nhận cấu hình mới, tạo client/pool B và drain client/pool A. Không nhúng mật khẩu trực tiếp vào manifest hoặc image; không in giá trị secret khi log thay đổi phiên bản. Giá trị Secret dạng base64 trong manifest **không phải là mã hóa**; cần RBAC tối thiểu, mã hóa secret khi lưu trữ phù hợp với cluster và cơ chế audit.
+This example only illustrates **how to mount**; `batch-db-active` must be created and distributed through an appropriate secrets workflow. When the secret file changes, the application must still validate the new config, create client/pool B, and drain client/pool A. Never embed passwords directly in manifests or images; never print secret values when logging version changes. Base64-encoded Secret values in manifests **are not encryption**; combine least-privilege RBAC, cluster encryption at rest, and auditing.
 
-Với Secrets Store CSI Driver hoặc hệ thống external secret sync, phải phân biệt **thời điểm secret ở backend thay đổi**, **thời điểm file/Secret object được cập nhật** và **thời điểm process thật sự sử dụng credential mới**. Các hệ thống này có thể có chu kỳ đồng bộ và hành vi rollout riêng; không mặc định file update đồng nghĩa driver JDBC hoặc Kafka đã reload.
+With the Secrets Store CSI Driver or external secret sync systems, distinguish between **when the secret changes in the backend**, **when the file/Secret object updates**, and **when the process actually uses the new credential**. These systems have their own sync intervals and rollout behaviors; never assume a file update means the JDBC or Kafka driver has reloaded.
 
-## 6. Rotation database: bảo vệ cả `JobRepository` và dữ liệu nghiệp vụ
+## 6. Database Rotation: Protecting Both `JobRepository` and Business Data
 
-Trong Spring Batch, `JobRepository` ghi `JobExecution`, `StepExecution` và `ExecutionContext` để hỗ trợ restart. Nếu credential DB của repository bị thu hồi trong lúc job vẫn ghi dữ liệu, chunk có thể commit dữ liệu nghiệp vụ nhưng không cập nhật checkpoint như mong đợi, tùy transaction boundary. Lần restart vì vậy có thể đọc lại một phần công việc.
+In Spring Batch, `JobRepository` persists `JobExecution`, `StepExecution`, and `ExecutionContext` to support restarts. If the repository's DB credential is revoked while a job continues writing business data, a chunk may commit business data yet fail to update its checkpoint as expected, depending on transaction boundaries. On restart, part of the work might therefore be re-read.
 
-**Luồng chuyển pool an toàn:**
+**Safe pool-switching flow:**
 
-1. Lấy B từ secret provider qua kết nối có xác thực; giữ `version` và metadata hạn dùng, không lưu password vào log.
-2. Tạo **pool B mới** với cấu hình quyền hạn tương đương A.
-3. Thử mở kết nối bằng B và kiểm tra cả quyền đọc/ghi cần thiết trên schema metadata/đích, không chỉ chạy `SELECT 1`.
-4. Chuyển các **lần borrow connection mới** sang pool B qua một facade `DataSource` ổn định mà các Spring bean sử dụng.
-5. Để transaction đã bắt đầu bằng pool A hoàn tất/rollback và trả connection; không đóng pool A khi còn connection được mượn.
-6. Khi không còn tác vụ dùng A và B đã ổn định, đóng A rồi mới thu hồi credential A theo chính sách.
+1. Fetch B from the secret provider over an authenticated channel; retain `version` and expiration metadata, never logging the password.
+2. Create a **new pool B** with permissions matching A.
+3. Open test connections with B and verify required read/write permissions on metadata/target schemas, not just `SELECT 1`.
+4. Route **new connection borrows** to pool B through a stable `DataSource` facade used by Spring beans.
+5. Allow transactions already started on pool A to commit/rollback and return their connections; never close pool A while connections remain borrowed.
+6. Once no tasks use A and B is stable, close A and then revoke credential A per policy.
 
-Một bản mô tả thuật toán (pseudocode, **không** phải class có thể copy thẳng vào production):
+Algorithm sketch (pseudocode, **not** a production copy-paste class):
 
 ```java
 void rotate(CredentialVersion next) {
-    // CredentialVersion chứa version/secret lấy từ provider bảo mật.
+    // CredentialVersion holds version/secret fetched from a secure provider.
     PoolGeneration candidate = createPool(next);
 
     try {
@@ -163,19 +163,19 @@ void rotate(CredentialVersion next) {
     } catch (Exception failure) {
         candidate.closeWhenIdle();
         alertRotationFailed(next.version());
-        return; // giữ pool A làm active, A chưa bị thu hồi
+        return; // keep pool A active; A has not been revoked
     }
 
     PoolGeneration old = activePool.getAndSet(candidate);
-    old.stopAcceptingNewBorrows(); // phải đồng bộ với bộ định tuyến
-    retireAfterAllLeasesReturn(old); // không đóng connection đang dùng
+    old.stopAcceptingNewBorrows(); // must synchronize with the router
+    retireAfterAllLeasesReturn(old); // never close in-use connections
     reportActiveVersion(candidate.version());
 }
 ```
 
-Trong code thực tế, `activePool` phải được bao bởi một `DataSource` ổn định và cơ chế **lease/ref-count hoặc draining**. Các bước chọn generation, đánh dấu `retiring` và mượn connection phải được đồng bộ để không có thread lấy nhầm pool cũ đang đóng. `Connection.close()` của caller cần trả connection và giải phóng lease; close pool chỉ khi lease bằng 0 và không còn borrow mới. Phải xử lý cả connection timeout, exception và rollback. Một phép `getAndSet` độc lập **chưa đủ** giải quyết tất cả race condition.
+In real code, `activePool` must be wrapped by a stable `DataSource` and a **lease/ref-count or draining** mechanism. Selecting a generation, marking `retiring`, and borrowing a connection must be synchronized so no thread acquires a closing pool. Caller `Connection.close()` must return the connection and release the lease; close the pool only when lease count reaches 0 and no new borrows can happen. Also handle connection timeouts, exceptions, and rollbacks. A standalone `getAndSet` **is not enough** to prevent all race conditions.
 
-Ví dụ phần cấu hình tạo pool JDBC theo từng credential version:
+Example snippet configuring a JDBC pool per credential version:
 
 ```java
 HikariDataSource buildPool(CredentialVersion credential) {
@@ -192,187 +192,187 @@ HikariDataSource buildPool(CredentialVersion credential) {
 }
 ```
 
-Đây là ví dụ minh họa *khởi tạo* một Hikari pool; `CredentialVersion` và controller rotation là các abstraction của ứng dụng, không có sẵn trong Spring Batch. Pool B được kiểm thử trước khi publish; các giá trị timeout và pool size chỉ là điểm khởi đầu cần đo theo workload. Không giả định thay `spring.datasource.password` hoặc gọi refresh configuration là Hikari đã chuyển hết connection sang credential mới.
+This snippet illustrates *initializing* a Hikari pool; `CredentialVersion` and the rotation controller are application abstractions not built into Spring Batch. Pool B is verified before publishing; timeouts and pool sizes are starting points to measure against workload. Never assume updating `spring.datasource.password` or triggering a configuration refresh makes Hikari switch existing connections to new credentials.
 
-Nếu `JobRepository` và reader/writer dùng **hai DataSource khác nhau**, phải rotate **cả hai** với lịch và quyền độc lập. Nếu chúng dùng chung DB, cũng không nên đổi pool rồi làm hỏng transaction đang active. Spring Batch có thể giữ kết nối qua `TransactionManager`; stable facade phải tương thích với cách Spring quản lý connection-bound transactions. Với transaction phân tán, phải xem thêm ranh giới commit giữa metadata và hệ thống nghiệp vụ.
+If `JobRepository` and readers/writers use **two separate DataSources**, rotate **both** on independent schedules and permissions. Even when sharing a DB, never switch pools in a way that breaks active transactions. Spring Batch holds connections via `TransactionManager`; the stable facade must remain compatible with Spring's connection-bound transaction management. For distributed transactions, also inspect commit boundaries between metadata and business systems.
 
-### Ranh giới chunk, checkpoint và idempotency
+### Chunk Boundaries, Checkpoints, and Idempotency
 
-Rotation tốt nhất xảy ra ở **ranh giới borrow connection/chunk**. Một chunk đã bắt đầu nên dùng phiên giao dịch nhất quán tới khi commit hoặc rollback; chunk tiếp theo có thể mượn connection từ pool B. Không ép thay credential trong một transaction còn mở.
+Rotation works best at **connection borrow / chunk boundaries**. A chunk already in progress should keep a consistent transaction session until commit or rollback; the next chunk can borrow connections from pool B. Never force credential swaps inside an open transaction.
 
-Một trường hợp cần thử: writer ghi thành công lên API ngoài, sau đó repository mất connection trước khi lưu checkpoint. Khi restart, item có thể được đọc lại. Khóa nghiệp vụ duy nhất, UPSERT, idempotency key hoặc transactional outbox giúp bảo vệ kết quả; **rotation không thay thế nguyên tắc restart-safe** của Spring Batch.
+A scenario to test: the writer writes successfully to an external API, then the repository loses its connection before saving the checkpoint. On restart, the item may be read again. Unique business keys, UPSERTs, idempotency keys, or transactional outboxes protect outcomes; **rotation does not replace Spring Batch's restart-safe principles**.
 
-Không ghi password/token vào `ExecutionContext` hoặc `JobParameters` để “giúp restart”: metadata có thể được lưu lâu dài, truy vấn khi vận hành hoặc xuất log. Lưu tham chiếu như `sourceObjectId`, `credentialProfileId` (không nhạy cảm) và lấy credential hiện hành khi execution cần truy cập lại hệ thống.
+Never write passwords/tokens into `ExecutionContext` or `JobParameters` to "assist restarts": metadata can be persisted long-term, queried operationally, or exported to logs. Store non-sensitive references such as `sourceObjectId` or `credentialProfileId`, and retrieve the active credential when the execution reconnects.
 
-## 7. Remote partitioning và remote chunking khi secret đổi
+## 7. Remote Partitioning and Remote Chunking When Secrets Change
 
-Scaling phân tán làm rotation phức tạp hơn vì **manager và từng worker** có vòng đời, connection pool và secret cache riêng. Không đủ khi chỉ xác nhận một replica đã dùng B.
+Distributed scaling complicates rotation because **the manager and each worker** have independent lifecycles, connection pools, and secret caches. Verifying that one replica adopted B is insufficient.
 
-### Remote partitioning
+### Remote Partitioning
 
-- Manager và worker có thể sử dụng broker credential và database credential khác nhau; cần lập ma trận ai dùng secret nào.
-- Mỗi partition gắn với `StepExecution`, claim/lease và dữ liệu đầu ra. Worker mất kết nối do credential hết hạn có thể khiến manager nghĩ partition đã chết dù worker vẫn đang xử lý.
-- Chỉ giao lại partition khi đã **fence** owner cũ hoặc chắc chắn worker cũ không thể tiếp tục ghi. Lease timeout một mình có thể thiếu nếu worker bị network partition nhưng vẫn kết nối DB.
-- Khi restart partition, dữ liệu nguồn phải ổn định, checkpoint đọc được bằng credential mới và writer phải idempotent.
+- Manager and workers may use different broker and database credentials; build a matrix showing who uses which secret.
+- Each partition is tied to a `StepExecution`, claim/lease, and output data. A worker losing its connection due to an expired credential can lead the manager to think the partition died even while the worker is still processing.
+- Reassign a partition only after **fencing** the old owner or confirming the old worker can no longer write. Lease timeout alone can be insufficient if a worker is network-partitioned yet still connected to the DB.
+- When restarting a partition, source data must be stable, checkpoints readable with the new credential, and writers idempotent.
 
-### Remote chunking
+### Remote Chunking
 
-- Producer/consumer cần luồng thay đổi authentication context hoặc khởi tạo kết nối mới **mà không làm mất message chưa ACK**.
-- Dùng queue bền vững và message ID duy nhất; chỉ ACK theo giao thức xử lý an toàn, có cơ chế retry/replay.
-- Phải phân biệt **message đã gửi**, **worker đã commit** và **manager đã nhận reply**. Broker reconnect trong lúc rotate có thể tạo reply trễ hoặc message lặp; cần deduplication.
-- Kiểm thử version B cho các loại message đang tồn tại; rotation secret không được đồng thời âm thầm thay serializer hoặc định danh partition.
+- Producers/consumers need a flow to change authentication context or establish new connections **without losing unacknowledged messages**.
+- Use durable queues and unique message IDs; acknowledge only according to safe processing contracts with retry/replay mechanisms.
+- Distinguish **message sent**, **worker committed**, and **manager received reply**. Broker reconnects during rotation can cause delayed replies or duplicate messages; deduplication is required.
+- Test version B against existing in-flight message types; secret rotation must not silently alter serializers or partition identifiers simultaneously.
 
-### Multi-threaded step và parallel steps
+### Multi-Threaded Steps and Parallel Steps
 
-Một executor có thể có hàng chục chunk mượn connection đồng thời. Vì vậy thời gian drain pool A phụ thuộc **chunk chậm nhất còn mở**, không chỉ `maxLifetime` của pool. `maxLifetime` không cưỡng chế dừng mọi connection đang được mượn; đừng dùng nó làm đồng hồ đảm bảo đã hết transaction A.
+An executor can have dozens of chunks borrowing connections concurrently. Thus, drain time for pool A depends on **the slowest still-open chunk**, not just pool `maxLifetime`. `maxLifetime` does not forcibly terminate borrowed connections; do not treat it as a timer guaranteeing all A transactions have finished.
 
-Việc tạo pool B cũng làm tổng số connection DB tăng tạm thời. Ví dụ: 8 worker, mỗi worker pool A tối đa 12 connection và pool B tối đa 12 connection; đỉnh lý thuyết trong thời gian giao thoa là **192 connection** nếu cả hai pool có thể mở tối đa. Cần tính giới hạn DB/proxy, giảm pool size khi chuyển đổi hoặc stagger theo nhóm worker, và quan sát tình trạng pool thực tế.
+Creating pool B also temporarily raises total DB connection counts. For example: 8 workers, each with pool A max 12 connections and pool B max 12 connections; the theoretical peak during overlap is **192 connections** if both pools reach max simultaneously. Calculate DB/proxy limits, shrink pool sizes during transition or stagger across worker groups, and monitor actual pool usage.
 
-## 8. Token ngắn hạn và dynamic credentials
+## 8. Short-Lived Tokens and Dynamic Credentials
 
-Với token hoặc lease có TTL, chỉ thay Secret object theo chu kỳ chưa đủ. Chương trình chạy 7 giờ dùng token 1 giờ cần **refresh chủ động**.
+With TTL-bound tokens or leases, periodic Secret object updates alone are insufficient. A 7-hour job using 1-hour tokens requires **proactive refresh**.
 
-Một credential provider nên có các đặc tính:
+A credential provider should exhibit these properties:
 
-- Lưu `expiresAt`, `version` và trạng thái refresh; lên lịch refresh trước hạn có biên an toàn cho clock skew, retry và mạng chậm.
-- Có **single-flight refresh**: nhiều thread đồng thời cần token mới không đồng loạt gọi provider và gây stampede.
-- Không trả credential đã hết hạn cho kết nối mới; có đường xử lý lỗi tạm thời khi secret provider không sẵn sàng.
-- Chỉ retry lỗi authentication theo phân loại phù hợp; không retry vô hạn mọi `401`, `403`, `SQLInvalidAuthorizationSpecException` vì có thể là thay đổi quyền hoặc cấu hình sai.
-- Phân biệt **gia hạn lease hiện tại** với **cấp secret mới**; API và giới hạn provider có thể khác nhau.
+- Track `expiresAt`, `version`, and refresh state; schedule pre-expiry refreshes with safety margin for clock skew, retries, and slow networks.
+- Implement **single-flight refresh**: multiple threads needing a fresh token concurrently must not stampede the provider simultaneously.
+- Never hand out expired credentials for new connections; handle transient failures when the secret provider is unavailable.
+- Retry authentication errors only by proper classification; never infinitely retry `401`, `403`, or `SQLInvalidAuthorizationSpecException`, which may indicate permission changes or misconfiguration.
+- Distinguish **renewing an existing lease** from **issuing a new secret**; provider APIs and limits can differ.
 
-Ví dụ timeline giả định:
+Illustrative hypothetical timeline:
 
 ```text
-10:00  Token A hợp lệ, hết hạn 11:00
-10:35  Credential provider yêu cầu B
-10:36  B được kiểm tra, client dùng B cho request mới
-10:40  Transaction/request đang dùng A đã hoàn tất
-10:45  Xác nhận không có phiên A cần dùng nữa
-11:00  A hết hạn theo provider; job vẫn sử dụng B
+10:00  Token A valid, expires 11:00
+10:35  Credential provider requests B
+10:36  B verified, client uses B for new requests
+10:40  In-flight transactions/requests on A finish
+10:45  Confirmed no sessions still require A
+11:00  A expires per provider; job continues using B
 ```
 
-Timeline chỉ đạt mục tiêu khi hệ thống đích thực sự chấp nhận B trước khi A hết hạn và không có luồng giữ A quá hạn. Token có thể bị thu hồi bất ngờ, API trả lỗi quyền hoặc provider mất mạng; cần circuit breaker và policy retry phù hợp để không gây bão request.
+This timeline succeeds only if the target system genuinely accepts B before A expires and no thread holds A past expiration. Tokens can be revoked unexpectedly, APIs can return permission errors, or providers can drop off the network; use circuit breakers and retry policies that avoid request storms.
 
-**Workload identity** giúp tránh quản lý mật khẩu tĩnh trong pod nhưng không xóa hết bài toán rotation: STS/OIDC token vẫn có TTL, SDK/client vẫn phải refresh và phiên kết nối vẫn có vòng đời. Kiểm thử bằng token TTL thấp trong staging để phát hiện cache cứng ở từng worker.
+**Workload identity** eliminates static passwords in pods but does not eliminate rotation concerns: STS/OIDC tokens still have TTLs, SDKs/clients still must refresh, and connection sessions still have lifecycles. Test with low-TTL tokens in staging to expose hard caches inside workers.
 
-## 9. Thiết kế cửa sổ giao thoa và thời điểm thu hồi
+## 9. Designing the Overlap Window and Revocation Timing
 
-Đặt:
+Let:
 
-- `T_publish`: thời gian secret B xuất hiện ở provider và đến các pod.
-- `T_apply`: thời gian app kiểm tra B và chuyển mọi client cần thiết.
-- `T_drain`: thời gian transaction, chunk, message và connection đang dùng A hoàn tất.
-- `T_observe`: thời gian theo dõi xác nhận không còn owner A và đủ khả năng rollback.
-- `T_margin`: biên cho độ trễ mạng, clock skew và lỗi tạm thời.
+- `T_publish`: time for secret B to appear at the provider and reach pods.
+- `T_apply`: time for apps to verify B and switch all required clients.
+- `T_drain`: time for transactions, chunks, messages, and connections using A to finish.
+- `T_observe`: monitoring time to confirm no A owners remain and rollback readiness holds.
+- `T_margin`: buffer for network latency, clock skew, and transient errors.
 
-Điều kiện thiết kế cơ bản:
+Fundamental design condition:
 
 \[
 T_{\text{overlap}} > T_{\text{publish}} + T_{\text{apply}}
                + T_{\text{drain}} + T_{\text{observe}} + T_{\text{margin}}
 \]
 
-Đây là **ngân sách kỹ thuật cần đo**, không phải bảo đảm từ nền tảng. `T_drain` phải dựa trên p99/p999 của chunk và request, kể cả worker chậm, transaction treo hoặc xử lý backpressure. Nếu không thể giới hạn `T_drain`, rotation phải có cơ chế **chặn connection A mới**, fencing, timeout/rollback rõ ràng, hoặc dừng execution tại checkpoint trước hạn thu hồi.
+This is an **engineering budget to measure**, not a platform guarantee. `T_drain` must reflect p99/p999 chunk and request durations, including slow workers, stalled transactions, and backpressure. If `T_drain` cannot be bounded, rotation must enforce **blocking new A connections**, fencing, explicit timeouts/rollbacks, or stopping executions at checkpoints prior to revocation.
 
-Ví dụ nếu propagate mất tối đa 2 phút, xác minh/chuyển 1 phút, drain 7 phút, theo dõi 3 phút và margin 5 phút, một cửa sổ 10 phút là không đủ; ngân sách cần **lớn hơn 18 phút**. Kết quả kiểm thử phải đo từ lần worker chậm nhất, không chỉ từ launcher.
+For example, if propagation takes up to 2 minutes, verification/cutover 1 minute, draining 7 minutes, observation 3 minutes, and margin 5 minutes, a 10-minute window is inadequate; the budget must be **greater than 18 minutes**. Measure test results from the slowest worker, not just the launcher.
 
-Không lấy `terminationGracePeriodSeconds` của Kubernetes làm `T_overlap`: một pod có thể chạy lâu hơn nhiều thời gian grace; còn thời gian grace chỉ áp dụng khi pod đang terminate.
+Do not treat Kubernetes `terminationGracePeriodSeconds` as `T_overlap`: a pod may run far longer than its grace period, and the grace period applies only while terminating.
 
-## 10. Quy trình rotation từng bước không dừng job
+## 10. Step-by-Step Rotation Workflow Without Stopping Jobs
 
-Giả sử job đối soát 20 triệu giao dịch, chạy trong Kubernetes với 1 manager và 6 worker. DB hỗ trợ hai tài khoản login A/B có cùng quyền nghiệp vụ tối thiểu; Secret Manager phát hành phiên bản và audit các lần truy cập. Mỗi worker giữ connection pool riêng.
+Suppose a reconciliation job handles 20 million transactions on Kubernetes with 1 manager and 6 workers. The DB supports two login accounts A/B with identical least-privilege business permissions; Secret Manager issues versions and audits accesses. Each worker maintains its own connection pool.
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-1. Kiểm kê mọi client sử dụng credential A: `JobRepository`, reader, writer, manager, worker, broker và các lệnh vận hành.
-2. Xác nhận permission của B, thời điểm hết hạn A và khả năng rollback. Giữ schema/`ExecutionContext`/message protocol ổn định; rotation secret không phải lúc thay cấu trúc job.
-3. Xác định nhóm worker cần chuyển, giới hạn pool và độ dài chunk tối đa. Thiết lập số liệu `activeCredentialVersion`, connection A in-flight, auth failure và stale execution.
-4. Cấp **B song song**; không hủy A khi chưa có bằng chứng mọi consumer có thể dùng B.
+1. Inventory every client using credential A: `JobRepository`, readers, writers, manager, workers, broker, and operational tools.
+2. Verify B's permissions, A's expiration time, and rollback capability. Keep schemas/`ExecutionContext`/message protocols stable; secret rotation is not the time to change job structure.
+3. Identify worker groups to transition, pool limits, and maximum chunk durations. Set up metrics for `activeCredentialVersion`, in-flight A connections, auth failures, and stale executions.
+4. Provision **B in parallel**; never revoke A without evidence every consumer can use B.
 
-### Giai đoạn B — Chuyển đổi có quan sát
+### Phase B — Observed Cutover
 
-5. Cập nhật secret provider, theo dõi bản B đến từng replica; xác minh từng ứng dụng đã **thật sự áp dụng B**, không chỉ đọc file version mới.
-6. Dùng canary worker/launcher hoặc một nhóm nhỏ để mở kết nối mới bằng B; kiểm tra quyền ghi metadata và transaction trên DB tương ứng.
-7. Chuyển các lượt borrow kết nối mới sang B. Theo dõi chunk đang chạy trên A; không terminate worker chỉ để kích hoạt reload.
-8. Stagger nhóm worker còn lại để không làm bùng connection pool. Với broker, reconnect có kiểm soát và giám sát ACK/reply/queue lag.
+5. Update the secret provider, track delivery of B to every replica; verify each application **actually activated B**, not merely read a new file version.
+6. Use a canary worker/launcher or small group to open new connections with B; verify metadata writes and transactions on the target DB.
+7. Route new connection borrows to B. Monitor chunks still running on A; never terminate workers just to force a reload.
+8. Stagger remaining worker groups to avoid connection pool spikes. For brokers, reconnect controllably and watch ACK/reply/queue lag.
 
-### Giai đoạn C — Xác minh và thu hồi
+### Phase C — Verification and Revocation
 
-9. Xác nhận tất cả replica đã dùng B; pool A không còn borrowed connection; số chunk/partition và output vẫn khớp. Xử lý worker mất liên lạc như một trường hợp chưa hoàn tất, không mặc định đã chuyển.
-10. Giữ A trong cửa sổ quan sát/rollback theo chính sách; khi có chứng cứ không còn phụ thuộc, thu hồi A và giám sát authentication failure sau revoke.
-11. Ghi audit gồm `rotationId`, secret reference/version (không có giá trị), danh sách workload, thời điểm apply/drain/revoke, trạng thái kết quả và người/hệ thống phê duyệt.
+9. Confirm all replicas use B; pool A has zero borrowed connections; chunk/partition counts and outputs still match. Treat unreachable workers as incomplete, never assuming they switched.
+10. Keep A through the policy-defined observation/rollback window; once evidence confirms zero dependencies remain, revoke A and monitor post-revocation authentication failures.
+11. Record audit metadata including `rotationId`, secret reference/version (never the secret value), workload list, apply/drain/revoke timestamps, outcome status, and approving person/system.
 
-**Nếu B lỗi trước lúc thu hồi A:** giữ A active hoặc chuyển borrow mới quay lại A, đóng B sau khi in-flight đã drain; khắc phục permission/config rồi thử lại. **Nếu A đã bị thu hồi:** không tự rollback sang A; phải xử lý sự cố với B hoặc cấp credential mới C. **Nếu phát hiện A đã lộ:** áp dụng quy trình ứng phó sự cố, có thể revoke ngay và chấp nhận checkpoint/restart để giảm thời gian credential bị lạm dụng.
+**If B fails before A is revoked:** keep A active or route new borrows back to A, closing B once in-flight work drains; fix permissions/config and retry. **If A was already revoked:** do not attempt to roll back to A; resolve the issue with B or provision a fresh credential C. **If A is discovered compromised:** follow incident response—immediate revocation plus checkpoint/restart may be required to cut credential abuse time.
 
-## 11. Tình huống lỗi và phục hồi
+## 11. Failure Scenarios and Recovery
 
-| Sự cố | Triệu chứng | Hướng xử lý |
+| Incident | Symptom | Resolution |
 | --- | --- | --- |
-| Secret backend đã đổi nhưng worker còn đọc env var | Job hoạt động tới khi pool mở connection mới rồi báo lỗi login | Chuyển sang provider/runtime reload, hoặc thiết kế job pod pin credential còn hợp lệ trong thời gian đủ dài |
-| Mounted file đã thay, pool JDBC vẫn dùng password cũ | Log authentication failure khi mở connection | Kiểm tra cơ chế nạp lại pool/client và thực tế active version; không chỉ kiểm tra file |
-| Candidate B có quyền đăng nhập nhưng không được ghi metadata | `JobRepository` lỗi trong khi query `SELECT 1` vẫn thành công | Thử quyền thực tế trước khi activate, kiểm soát grant đồng nhất |
-| Revoke A quá sớm | Worker chậm không thể mở connection, execution `STARTED` có thể treo | Tạm dừng revoke, giữ overlap đủ dài; nếu đã revoke, khôi phục theo checkpoint và fencing |
-| Worker chết giữa chunk khi broker xác thực lại | Message chưa ACK, reply lặp hoặc mất kết nối manager | Durable message, deduplication, đối soát StepExecution và retry an toàn |
-| Pool A đóng khi transaction đang dùng | Lỗi I/O/rollback đột ngột | Lease/ref-count, drain và chỉ đóng khi không còn borrowed connection |
-| Secret Manager tạm thời không sẵn sàng | Refresh token thất bại trước hạn | Retry có backoff/jitter, cache bản đang còn hợp lệ theo policy, alert trước khi hết hạn |
-| Rollout làm cả pool A và B tăng tải | DB cạn connection, tăng timeout | Giới hạn tổng connection và stagger/canary chuyển đổi |
-| Metadata `STARTED` sau crash | Không thể restart trực tiếp khi job vẫn được xem là running | Xác minh owner cũ đã chết/fenced, đối soát dữ liệu và thực hiện stale-execution recovery có audit |
+| Secret backend updated but worker reads env var | Job runs until pool opens a new connection, then fails login | Switch to runtime/provider reload, or pin valid job-scoped credentials lasting long enough |
+| Mounted file changed, JDBC pool still uses old password | Authentication failure logged when opening connections | Inspect pool/client reload mechanism and actual active version; don't just check the file |
+| Candidate B can log in but lacks metadata write access | `JobRepository` fails while `SELECT 1` succeeds | Test real permissions before activation; enforce uniform grants |
+| A revoked too early | Slow workers fail to open connections; `STARTED` execution may hang | Pause revocation, keep adequate overlap; if already revoked, recover via checkpoints and fencing |
+| Worker dies mid-chunk during broker re-auth | Unacked messages, duplicate replies, or manager disconnect | Durable messages, deduplication, StepExecution reconciliation, and safe retry |
+| Pool A closed while transactions still active | Abrupt I/O errors and rollbacks | Lease/ref-counting, drain, and close only when borrowed count hits zero |
+| Secret Manager temporarily unavailable | Token refresh fails prior to expiry | Retry with backoff/jitter, cache valid current version per policy, alert before expiry |
+| Rollout spikes load across both pool A and B | DB runs out of connections, rising timeouts | Cap total connections and stagger/canary the transition |
+| Metadata stuck `STARTED` after crash | Cannot restart directly while job appears running | Verify old owner is dead/fenced, reconcile data, and perform audited stale-execution recovery |
 
-Khi Spring Batch restart sau gián đoạn, phải dùng **cùng identifying `JobParameters`** cho cùng logical job nếu framework và thiết kế cho phép. Tự tạo `run.id` mới để vượt lỗi `STARTED` có thể chạy lại dữ liệu từ đầu. Đặc biệt với remote partitioning, phải xác minh không còn owner cũ trước khi chuyển quyền xử lý partition.
+When Spring Batch restarts after an interruption, use the **same identifying `JobParameters`** for the same logical job if framework and design permit. Generating a new `run.id` just to bypass `STARTED` errors can reprocess data from scratch. Especially in remote partitioning, verify no old owner remains before reassigning partition ownership.
 
-`JobOperator.stop(...)` là yêu cầu dừng hợp tác, không đảm bảo một tiến trình bị ngắt lập tức. Trong sự cố secret đã mất hiệu lực, cập nhật credential có thể không đủ để job đang lỗi tự phục hồi; một số execution cần được đánh giá, sửa trạng thái theo runbook hỗ trợ và restart kiểm soát. Không sửa trực tiếp bảng metadata để ép mọi `STARTED` thành `FAILED`.
+`JobOperator.stop(...)` is a cooperative stop request, not a guarantee of immediate process termination. In an expired-secret incident, updating credentials alone may not let a failed job self-heal; affected executions must be evaluated, transitioned per supported runbooks, and restarted under control. Never manually edit metadata tables to force all `STARTED` rows to `FAILED`.
 
-## 12. Metric, cảnh báo và kiểm thử
+## 12. Metrics, Alerting, and Testing
 
-### Quan sát không rò rỉ secret
+### Observability Without Secret Leakage
 
-Các metric/audit nên dùng tên dịch vụ, **credential version đã được phân loại là metadata không nhạy cảm**, phase của rotation và số lượng connection; tránh username nếu username cũng bị coi là thông tin nhạy cảm trong môi trường cụ thể.
+Metrics/audits should record service names, **credential versions classified as non-sensitive metadata**, rotation phase, and connection counts; avoid logging usernames if usernames are also considered sensitive in your environment.
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| `secret_rotation_phase` và `last_successful_rotation` | Biết rotation đang chờ, đang chuyển, đã hoàn thành hay thất bại |
-| `credential_seconds_until_expiry` | Cảnh báo khi thời gian còn lại nhỏ hơn ngân sách refresh + drain |
-| `credential_version_applied` theo workload | Tìm worker chưa áp dụng bản mới |
-| `pool_borrowed_connections` theo generation | Xác định pool cũ đã drain chưa |
-| `db_auth_failures_total`, `broker_auth_failures_total` | Phát hiện credential sai hoặc revoke sớm |
-| `batch_job_execution` theo `BatchStatus`, chunk retry/rollback | Phát hiện job chuyển sang `FAILED`/`STOPPING` hoặc rollback tăng sau rotation |
-| `partition_owner_count`, queue lag, duplicate-reply | Phát hiện bất thường khi remote workers reconnect |
+| `secret_rotation_phase` and `last_successful_rotation` | Know whether rotation is pending, transitioning, completed, or failed |
+| `credential_seconds_until_expiry` | Alert when remaining lifetime drops below refresh + drain budget |
+| `credential_version_applied` by workload | Spot workers that have not applied the new version |
+| `pool_borrowed_connections` by generation | Confirm whether the old pool has drained |
+| `db_auth_failures_total`, `broker_auth_failures_total` | Detect invalid credentials or premature revocation |
+| `batch_job_execution` by `BatchStatus`, chunk retry/rollback | Detect jobs moving to `FAILED`/`STOPPING` or rollback spikes after rotation |
+| `partition_owner_count`, queue lag, duplicate-reply | Catch anomalies as remote workers reconnect |
 
-Tránh đưa secret, access token, JWT, request header `Authorization`, JDBC URL chứa password hay toàn bộ `CredentialVersion.toString()` vào log/tracing. Phân quyền dashboard/audit và đặt giới hạn cardinality cho label, không dùng mỗi `requestId` làm label metric có cardinality không giới hạn.
+Keep secrets, access tokens, JWTs, `Authorization` headers, JDBC URLs with embedded passwords, or full `CredentialVersion.toString()` outputs out of logs and traces. Restrict dashboard/audit access and bound label cardinality—never use per-request `requestId` as an unbounded metric label.
 
-### Fault injection trong staging
+### Fault Injection in Staging
 
-| Test | Cách tạo tình huống | Tiêu chí pass |
+| Test | How to Simulate | Pass Criteria |
 | --- | --- | --- |
-| Rotate giữa chunk | Chạy writer chậm rồi publish B | Chunk hoàn thành/rollback hợp lệ; chunk mới dùng B, không thiếu/trùng output |
-| Candidate B sai quyền | Cấp B thiếu quyền cập nhật schema Batch | Validation phát hiện trước activation; A còn hoạt động |
-| Worker giữ A lâu | Cố tình làm 1 transaction kéo dài | Pool A chưa bị đóng hoặc revoke đến khi policy xử lý an toàn |
-| Secret propagation chậm | Chặn cập nhật secret tại một replica | Controller không báo hoàn tất và không thu hồi A vội |
-| Mất kết nối broker | Ngắt broker khi worker đang gửi ACK/reply | Chunk/partition được đối soát; không mất message hoặc side effect trùng |
-| Secret provider down | Ngắt mạng với provider trước refresh | Retry và cảnh báo trước expiry; job không bị treo âm thầm |
-| Kill pod trong rotation | `SIGKILL` worker không thực hiện graceful shutdown | Request/partition có thể phục hồi bằng checkpoint, chỉ một owner được ghi |
-| Cao điểm tài nguyên | Chuyển pool song song lúc đầy tải | Không vượt DB connection budget; timeout và throughput ở ngưỡng cho phép |
-| Revoke A sau xác nhận | Chủ động loại bỏ A | Mọi đường kết nối mới đều dùng B, không tăng auth failure |
+| Mid-chunk rotation | Run a slow writer and publish B | In-flight chunk commits/rolls back cleanly; new chunk uses B, no missing/duplicate outputs |
+| Candidate B wrong permissions | Grant B lacking Batch schema update rights | Validation catches failure before activation; A remains operational |
+| Worker holds A long | Intentionally stall one transaction | Pool A stays open/unrevoked until policy handles it safely |
+| Slow secret propagation | Block secret update on one replica | Controller does not report completion and does not revoke A prematurely |
+| Broker disconnect | Drop broker while worker sends ACK/reply | Chunk/partition reconciled; no lost messages or duplicate side effects |
+| Secret provider down | Cut network to provider before refresh | Retries and alerts fire before expiry; job does not silently hang |
+| Kill pod during rotation | `SIGKILL` worker bypassing graceful shutdown | Request/partition recovers from checkpoint; at most one owner writes |
+| Resource peak | Switch pools concurrently under full load | Within DB connection budget; timeouts and throughput stay within bounds |
+| Revoke A after confirmation | Actively disable A | All new connections use B; zero auth failure spikes |
 
-Để khẳng định **“không dừng Job”**, kiểm tra liên tục thông qua `JobExecution` và dữ liệu đầu ra: không có execution đang khỏe mạnh bị bắt dừng chỉ do rotation, không có gap/duplicate trong kết quả, và thời gian `FAILED`/`STOPPING` không tăng bất thường. `readiness=UP` hoặc file Secret đã đổi chỉ là tín hiệu phụ.
+To validate **"without stopping the job,"** monitor continuously via `JobExecution` and output data: no healthy execution is forced to stop solely due to rotation, no gaps/duplicates appear in outputs, and `FAILED`/`STOPPING` durations do not spike abnormally. `readiness=UP` or an updated Secret file is only a secondary signal.
 
-## 13. Checklist vận hành trước khi rotate
+## 13. Pre-Rotation Operational Checklist
 
-- [ ] Xác định đầy đủ secret của `JobRepository`, nguồn/đích, broker, object storage và worker phân tán.
-- [ ] Provider hỗ trợ overlap A/B, refresh token tại runtime hoặc phương án checkpoint/restart được chấp nhận.
-- [ ] Secret mới được thử **cả quyền thật** và transaction cần thiết trước khi làm active.
-- [ ] Có đường cập nhật credential cho từng connection pool/client; biết rõ env, mounted file, CSI và secret cache hoạt động thế nào.
-- [ ] `DataSource` facade cùng `TransactionManager` được kiểm thử chuyển generation mà không đóng connection đang borrowed.
-- [ ] Thời gian overlap được tính từ propagation, apply, chunk/transaction chậm nhất, quan sát và biên lỗi.
-- [ ] Tổng số connection khi có hai pool không vượt giới hạn DB; rollout theo canary/nhóm nếu cần.
-- [ ] Worker remote có cơ chế ACK, retry, idempotency, lease/fencing và đối soát reply trễ.
-- [ ] Secret không xuất hiện trong `JobParameters`, `ExecutionContext`, Git, manifest tĩnh, log, trace và metric.
-- [ ] Có cảnh báo cho hết hạn gần, worker chưa apply B, auth failure và `JobExecution` không tiến triển.
-- [ ] Đã thử rollback **trước** revoke, quy trình phục hồi **sau** revoke và trường hợp thu hồi khẩn cấp.
-- [ ] Chỉ revoke A khi mọi consumer quan trọng đã chuyển và có bằng chứng không còn phụ thuộc.
+- [ ] Cataloged all secrets for `JobRepository`, sources/targets, brokers, object storage, and distributed workers.
+- [ ] Provider supports A/B overlap, runtime token refresh, or an accepted checkpoint/restart strategy.
+- [ ] New secret tested against **real permissions** and required transactions before becoming active.
+- [ ] Update path verified for each connection pool/client; exact behavior of env vars, mounted files, CSI, and secret caches understood.
+- [ ] `DataSource` facade and `TransactionManager` tested for generational cutover without closing borrowed connections.
+- [ ] Overlap window calculated from propagation, apply, slowest chunk/transaction, observation, and error margin.
+- [ ] Combined connection count across both pools stays within DB limits; canary/staggered rollout ready if needed.
+- [ ] Remote workers implement ACKs, retries, idempotency, leases/fencing, and late-reply reconciliation.
+- [ ] Secrets absent from `JobParameters`, `ExecutionContext`, Git, static manifests, logs, traces, and metrics.
+- [ ] Alerts configured for approaching expiry, workers lagging on version B, auth failures, and stalled `JobExecution`s.
+- [ ] Tested rollback **before** revocation, recovery **after** revocation, and emergency revocation procedures.
+- [ ] Revoke A only once every critical consumer has transitioned and evidence confirms no dependencies remain.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Muốn xoay secret mà **Spring Batch Job vẫn tiếp tục chạy**, cần tách **vòng đời credential** khỏi **vòng đời transaction, chunk, step và job**. Cốt lõi là cấp credential mới với khoảng giao thoa đủ dài, xác minh quyền truy cập, chuyển việc mượn kết nối mới sang client/pool mới, drain tác vụ cũ rồi mới thu hồi secret cũ. Với workload multi-threaded và phân tán, phải thực hiện điều này tại **mọi worker**, kiểm soát ownership, ACK/retry và nguồn dữ liệu restartable.
+Rotating secrets while **Spring Batch Jobs keep running** requires separating **credential lifecycles** from **transaction, chunk, step, and job lifecycles**. The core pattern is provisioning the new credential with a sufficient overlap window, verifying real access permissions, routing new borrows to the new client/pool, draining old tasks, and only then revoking the old secret. For multi-threaded and distributed workloads, enforce this across **every worker**, controlling ownership, ACK/retry handling, and restartable data sources.
 
-Secret rotation thành công chỉ khi vừa **đóng được cửa sổ sử dụng secret cũ** vừa **giữ đúng các bất biến dữ liệu của job**. Cần kiểm chứng bằng fault injection, metadata Spring Batch và số liệu nghiệp vụ; một thay đổi thành công trong Secret Manager chưa đủ để kết luận job được bảo toàn.
+Secret rotation succeeds only when it both **closes the window on the old secret** and **preserves the job's data invariants**. Verify both through fault injection, Spring Batch metadata, and business counts; a successful update inside Secret Manager alone is never proof that the job remained intact.

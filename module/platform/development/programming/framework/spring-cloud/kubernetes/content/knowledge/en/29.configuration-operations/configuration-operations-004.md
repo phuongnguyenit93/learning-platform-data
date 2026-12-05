@@ -1,23 +1,23 @@
-# Phát hành thay đổi cấu hình tương thích với phiên bản ứng dụng
+# Releasing Configuration Changes Compatible with Application Versions
 
-Một ConfigMap hợp lệ về YAML vẫn có thể làm ứng dụng lỗi vì nó đổi tên khóa, đơn vị thời gian hoặc ý nghĩa một giá trị mà mã đang chạy chưa hiểu. Trong rolling update, nhiều phiên bản ứng dụng cùng tồn tại, nên cấu hình phải phù hợp với từng thế hệ Pod và cả đường rollback.
+A ConfigMap that is valid YAML can still break an application if it changes key names, time units, or the meaning of a value that running code does not yet understand. During a rolling update, multiple application versions coexist, so configuration must be compatible with each Pod generation as well as the rollback path.
 
-Trong chương **Vận hành cấu hình** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn phát hành cấu hình như một phần của hợp đồng triển khai. Phạm vi bao gồm ConfigMap, Secret, refresh qua Configuration Watcher, theo dõi sức khỏe Pod và ảnh hưởng của DiscoveryClient/Spring Cloud LoadBalancer khi nhiều phiên bản cùng phục vụ.
+In the **Configuration Operations** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson teaches how to release configuration as part of the deployment contract. The scope covers ConfigMaps, Secrets, refresh via Configuration Watcher, Pod health tracking, and the impact of DiscoveryClient/Spring Cloud LoadBalancer when multiple versions serve concurrently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản ứng dụng, schema cấu hình và revision nội dung.
-- Lập ma trận tương thích cho những cặp ứng dụng–cấu hình được phép.
-- Đổi tên hoặc loại bỏ khóa qua giai đoạn mở rộng rồi thu hẹp.
-- Gắn một phiên bản cấu hình cụ thể vào Pod template để tái hiện phát hành.
-- Chọn rolling update hoặc refresh tại chỗ theo loại thay đổi.
-- Canary, quan sát và rollback mà không tạo ra cặp phiên bản chưa được kiểm chứng.
+- Distinguish between application version, configuration schema, and content revision.
+- Build a compatibility matrix for permitted application–configuration pairs.
+- Rename or remove keys through an expand-and-contract workflow.
+- Pin a specific configuration version to a Pod template for reproducible releases.
+- Choose rolling update or in-place refresh depending on the type of change.
+- Canary, observe, and roll back without creating untested version pairs.
 
-Ví dụ sử dụng các phiên bản giả định của `order-service`. Các hợp đồng, tên revision và quy tắc tương thích trong bài là thiết kế minh họa của ứng dụng, không phải schema mặc định do Spring Cloud Kubernetes cung cấp. Phần Spring Boot tham chiếu nhánh 3.5; cơ chế Watcher tham chiếu Spring Cloud Kubernetes 3.3.
+Examples use hypothetical versions of `order-service`. Contracts, revision names, and compatibility rules in this lesson are illustrative application designs, not default schemas provided by Spring Cloud Kubernetes. Spring Boot references the 3.5 branch; Watcher mechanics reference Spring Cloud Kubernetes 3.3.
 
-## 1. Cấu hình cũng là một giao diện giữa người phát hành và mã chạy
+## 1. Configuration Is Also an Interface Between Releasers and Running Code
 
-Giả sử phiên bản A1 đọc:
+Suppose version A1 reads:
 
 ```yaml
 order:
@@ -25,7 +25,7 @@ order:
     timeout-ms: 800
 ```
 
-A2 chuyển sang một tên rõ nghĩa hơn:
+A2 switches to a clearer name:
 
 ```yaml
 order:
@@ -33,90 +33,90 @@ order:
     request-deadline-ms: 800
 ```
 
-Nếu xóa ngay `timeout-ms` khỏi nguồn dùng chung, các Pod A1 có thể thiếu cấu hình, dùng giá trị mặc định ngoài dự kiến hoặc thất bại khi refresh. Nếu chỉ triển khai A2 trước mà nó bắt buộc khóa mới, Pod A2 có thể không khởi động được với cấu hình hiện tại.
+If `timeout-ms` is immediately deleted from a shared source, A1 Pods may lack configuration, fall back to unexpected defaults, or fail on refresh. If A2 is deployed first and requires the new key, A2 Pods may fail to start with the existing configuration.
 
-Ngay cả khi tên khóa không đổi, đổi `800` từ mili giây sang giây là thay đổi phá vỡ hợp đồng. Những dạng thay đổi cần xem xét gồm:
+Even when key names stay identical, changing `800` from milliseconds to seconds is a contract-breaking change. Changes that require review include:
 
-| Thay đổi | Điều cần kiểm chứng |
+| Change | What must be verified |
 |---|---|
-| Thêm khóa | Phiên bản cũ bỏ qua hay từ chối khóa lạ? |
-| Đổi tên hoặc xóa khóa | Reader cũ còn cần khóa đó không? |
-| Đổi kiểu dữ liệu | Cả binder và code sử dụng có chấp nhận không? |
-| Đổi đơn vị | Giá trị có còn cùng ý nghĩa không? |
-| Đổi giá trị mặc định | Khi khóa vắng mặt, hành vi cũ và mới có khác không? |
-| Thêm giá trị enum | Reader cũ có hiểu giá trị mới không? |
-| Bật tính năng | Mọi instance và dependency cần thiết đã hỗ trợ chưa? |
-| Đổi credential hoặc chứng thư | Cả ứng dụng và hệ thống phía nhận còn chấp nhận không? |
+| Adding a key | Do old versions ignore or reject unknown keys? |
+| Renaming or removing a key | Do old readers still require that key? |
+| Changing data type | Do both the binder and consuming code accept it? |
+| Changing units | Does the value still carry the same meaning? |
+| Changing defaults | When the key is absent, do old and new behaviors differ? |
+| Adding enum values | Do old readers understand the new value? |
+| Enabling a feature | Do all required instances and dependencies already support it? |
+| Rotating credentials or certificates | Do both the application and receiving system still accept them? |
 
-Tương thích cần được đánh giá theo hành vi. “Ứng dụng khởi động được” chưa chứng minh nó xử lý đúng yêu cầu.
+Compatibility must be evaluated behaviorally. "The application starts" does not prove it handles requests correctly.
 
-## 2. Phân biệt ba loại phiên bản
+## 2. Distinguishing Three Types of Versions
 
-| Loại định danh | Ví dụ | Trả lời câu hỏi |
+| Identifier type | Example | Question answered |
 |---|---|---|
-| Phiên bản ứng dụng | A1, A2 hoặc image digest | Đang chạy bộ mã nào? |
-| Schema cấu hình | 1, 2 | Cấu trúc và ý nghĩa cấu hình theo hợp đồng nào? |
-| Revision cấu hình | c10, c11, c20 | Đây là snapshot nội dung cụ thể nào? |
+| Application version | A1, A2, or image digest | Which codebase is running? |
+| Configuration schema | 1, 2 | Which contract defines the structure and semantics? |
+| Configuration revision | c10, c11, c20 | Which concrete content snapshot is this? |
 
-Hai revision cùng schema vẫn có thể đổi hành vi mạnh, chẳng hạn tăng concurrency từ 10 lên 1.000. Vì vậy, schema giống nhau không đồng nghĩa thay đổi ít rủi ro.
+Two revisions sharing the same schema can still alter behavior drastically, such as raising concurrency from 10 to 1,000. Thus, an identical schema does not imply a low-risk change.
 
-Ngược lại, một phiên bản ứng dụng có thể hỗ trợ nhiều schema nếu nó có reader và bước chuẩn hóa tương ứng. Không nên suy ra schema bằng cách cắt một phần version ứng dụng hoặc so sánh chuỗi tên ConfigMap.
+Conversely, one application version can support multiple schemas if it has the corresponding readers and normalization step. Do not infer schema by slicing part of an application version or comparing ConfigMap name strings.
 
-Nên ghi nhận một bản phát hành bằng bộ thông tin:
+A release should be recorded with this metadata bundle:
 
 ```text
 release-id
-image hoặc image digest
+image or image digest
 config reference
 config schema
 config revision
-secret/version reference nếu có
-profile và các override được phép
-điều kiện tương thích với dependency hoặc dữ liệu bên ngoài
+secret/version reference if any
+profiles and allowed overrides
+compatibility conditions with dependencies or external data
 ```
 
-Đây là metadata quản lý phát hành, không phải nơi lưu payload Secret. Một cấu hình cần nhiều nguồn phải ghi đủ tập nguồn tạo nên snapshot mong muốn.
+This is release management metadata, not a place to store Secret payloads. A configuration requiring multiple sources must record the complete set of sources forming the desired snapshot.
 
-## 3. Lập ma trận tương thích trước khi sắp thứ tự phát hành
+## 3. Building a Compatibility Matrix Before Ordering Releases
 
-Trong ví dụ, quy định:
+In this example, the rules are:
 
-- A1 chỉ hiểu schema 1, đọc khóa `timeout-ms` và chấp nhận các khóa bổ sung đã được kiểm chứng.
-- A2 hiểu schema 1 và 2, có bước chuẩn hóa tên cũ/tên mới.
-- C10 dùng schema 1, chỉ có tên cũ.
-- C11 dùng schema 1, chứa cả hai tên với cùng giá trị, tính năng mới vẫn tắt.
-- C20 dùng schema 2, chỉ có tên mới, tính năng mới vẫn tắt.
-- C21 dùng schema 2, bật tính năng mới sau khi các điều kiện hệ thống đã đáp ứng.
+- A1 understands only schema 1, reads `timeout-ms`, and accepts verified extra keys.
+- A2 understands schemas 1 and 2, with a normalization step for old/new names.
+- C10 uses schema 1, containing only the old name.
+- C11 uses schema 1, containing both names with identical values, new feature still off.
+- C20 uses schema 2, containing only the new name, new feature still off.
+- C21 uses schema 2, enabling the new feature after system prerequisites are met.
 
-Ma trận dự kiến:
+Expected matrix:
 
-| Ứng dụng | C10: tên cũ | C11: hai tên cùng giá trị | C20: chỉ tên mới | C21: bật tính năng mới |
+| Application | C10: old name | C11: both names, same value | C20: new name only | C21: new feature enabled |
 |---|---|---|---|---|
-| A1 | Được phép | Được phép theo hợp đồng đã kiểm chứng | Từ chối | Từ chối |
-| A2 | Được phép qua reader tương thích | Được phép | Được phép | Chỉ khi dependency/giao thức đã sẵn sàng |
+| A1 | Allowed | Allowed per verified contract | Rejected | Rejected |
+| A2 | Allowed via compatible reader | Allowed | Allowed | Only when dependencies/protocols are ready |
 
-“Được phép” trong bảng cần được chứng minh bằng kiểm thử binding, validation và hành vi liên quan. Đây không phải kết luận tự động từ một annotation.
+"Allowed" in the table must be proven by testing binding, validation, and related behavior. It is not an automatic conclusion from an annotation.
 
-`@ConfigurationProperties` có tùy chọn `ignoreUnknownFields`; API Spring Boot mô tả việc bỏ qua trường lạ. Xem [ConfigurationProperties](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html). Tuy nhiên, ứng dụng có thể dùng binder chặt, schema riêng, `@Value` hoặc code kiểm tra khác.
+`@ConfigurationProperties` has an `ignoreUnknownFields` option; the Spring Boot API describes ignoring unknown fields. See [ConfigurationProperties](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html). However, an application may use a strict binder, a custom schema, `@Value`, or other validation code.
 
-Nếu A1 từ chối khóa mới, không thể dùng bước “thêm tên mới vào nguồn chung” như ví dụ. Khi đó cần triển khai reader tương thích trước hoặc tách nguồn cấu hình theo thế hệ ứng dụng.
+If A1 rejects new keys, you cannot use the "add new key to shared source" step from the example. In that case, deploy a compatible reader first or separate configuration sources by application generation.
 
-Ma trận còn phải bao gồm những phiên bản vẫn có khả năng quay lại: Pod đang chạy, Job/CronJob, workload dự phòng, phiên bản rollback và các Pod được autoscaler tạo trong thời gian chuyển tiếp.
+The matrix must also include versions that could still return: running Pods, Jobs/CronJobs, standby workloads, rollback versions, and Pods created by an autoscaler during transition.
 
-## 4. Dùng mở rộng rồi thu hẹp để thay hợp đồng
+## 4. Using Expand and Contract to Change Contracts
 
-Một đường chuyển tiếp minh họa:
+An illustrative transition path:
 
 ```mermaid
 flowchart LR
     A[A1 + C10] --> B[A1 + C11]
-    B --> C[A1 và A2 cùng phục vụ với cấu hình chuyển tiếp]
+    B --> C[A1 and A2 co-serving with transitional config]
     C --> D[A2 + C11]
     D --> E[A2 + C20]
-    E --> F[A2 + C21 nếu đủ điều kiện]
+    E --> F[A2 + C21 if prerequisites met]
 ```
 
-### 4.1. Mở rộng: thêm khả năng mới nhưng giữ hợp đồng cũ
+### 4.1. Expand: Add New Capabilities While Keeping the Old Contract
 
 C11:
 
@@ -132,21 +132,21 @@ order:
     new-checkout: false
 ```
 
-Hai tên ở đây có cùng nghĩa là ngân sách tổng cho lời gọi, đơn vị mili giây. Không dùng một tên làm read timeout còn tên kia làm deadline tổng rồi gọi chúng là alias tương thích.
+Both names here share the same meaning of overall call budget in milliseconds. Never use one name as a read timeout and the other as a total deadline and call them compatible aliases.
 
-A1 tiếp tục đọc `timeout-ms`. A2 dùng tên mới nếu có, nhưng vẫn hỗ trợ C10. Nếu cả hai khóa cùng xuất hiện mà giá trị khác nhau, quy tắc mẫu là từ chối thay vì âm thầm chọn một tên.
+A1 continues reading `timeout-ms`. A2 uses the new name if present, while still supporting C10. If both keys appear with different values, the example rule rejects rather than silently picking one name.
 
-Giữ hai giá trị nhất quán bằng bước kiểm tra trong pipeline và reader A2. Không yêu cầu người vận hành nhớ cập nhật hai nơi bằng thao tác thủ công mà không có validation.
+Keep both values consistent via pipeline checks and the A2 reader. Do not rely on operators remembering to update two places manually without validation.
 
-### 4.2. Chuyển reader: triển khai A2 trong lúc hai thế hệ cùng phục vụ
+### 4.2. Switch Readers: Deploy A2 While Both Generations Co-Serve
 
-Trong giai đoạn này, tắt tính năng mới và giữ hành vi cũ. Tập trung xác nhận A2 đọc cấu hình chuyển tiếp đúng và các Pod A1 vẫn phục vụ bình thường.
+During this phase, keep the new feature disabled and preserve old behavior. Focus on confirming A2 reads the transitional configuration properly while A1 Pods continue serving normally.
 
-Nếu dùng ConfigMap theo phiên bản, Pod A1 có thể vẫn gắn C10 trong khi Pod A2 gắn C11. Điều quan trọng là hành vi hai snapshot tương thích trong khoảng giao nhau; không bắt buộc mọi Pod luôn đọc cùng một tên ConfigMap.
+If using versioned ConfigMaps, A1 Pods can remain attached to C10 while A2 Pods attach to C11. What matters is that both snapshots behave compatibly during the overlap; it is not mandatory for every Pod to always read the exact same ConfigMap name.
 
-Nếu dùng nguồn chung có thể sửa tại chỗ, mọi reader đang sử dụng nguồn đó phải chấp nhận C11 trước khi nó được công bố. Watcher có thể làm thay đổi đến nhiều Pod nhanh hơn dự kiến, nên không chỉ xét Pod đang được triển khai mới.
+If using a shared mutable-in-place source, every reader using that source must accept C11 before it is published. A watcher may deliver changes to multiple Pods faster than expected, so do not consider only the newly deployed Pods.
 
-### 4.3. Thu hẹp: bỏ tên cũ khi không còn reader cần nó
+### 4.3. Contract: Remove the Old Name When No Readers Need It
 
 C20:
 
@@ -161,28 +161,28 @@ order:
     new-checkout: false
 ```
 
-Chỉ chuyển sang C20 khi đã xác định:
+Move to C20 only after confirming:
 
-- Không còn instance cần khóa cũ trên đường phục vụ liên quan.
-- Job, autoscaling và workload dự phòng không tái tạo reader cũ với nguồn không tương thích.
-- Quy trình rollback biết quay về cặp A1+C10 hoặc A1+C11 đã kiểm chứng.
-- Những bản cấu hình và credential cần cho rollback còn sử dụng được.
+- No instances on the relevant serving path still need the old key.
+- Jobs, autoscaling, and standby workloads will not recreate old readers with incompatible sources.
+- The rollback procedure knows to return to a verified A1+C10 or A1+C11 pair.
+- Configurations and credentials needed for rollback remain usable.
 
-Không chỉ xóa tên cũ vì Deployment đã báo đủ replica mới. Cần nhìn toàn bộ consumer của nguồn và chính sách phát hành.
+Do not delete the old key merely because the Deployment reports enough new replicas. Inspect all consumers of the source and the release policy.
 
-### 4.4. Bật hành vi mới là một thay đổi riêng
+### 4.4. Enabling New Behavior Is a Separate Change
 
-C21 có thể chỉ đổi `new-checkout` thành `true`, nhưng tác động nghiệp vụ vẫn cần được đánh giá độc lập.
+C21 may only flip `new-checkout` to `true`, yet its business impact still requires independent evaluation.
 
-Feature flag không tạo ra mã còn thiếu trong A1. Cũng không bảo đảm API phía nhận hoặc schema dữ liệu đã hỗ trợ hành vi mới. Khi bật flag, kiểm tra cả producer, consumer, định dạng dữ liệu và đường rollback.
+A feature flag does not conjure missing code in A1. Nor does it guarantee downstream APIs or data schemas already support the new behavior. When enabling a flag, check producers, consumers, data formats, and the rollback path.
 
-Nếu muốn thay đổi theo nhóm người dùng hoặc tenant, cần một quy tắc phân nhóm nhất quán. Để mỗi Pod tự chọn ngẫu nhiên có thể khiến cùng một thao tác gặp hai hành vi không tương thích.
+If rolling out by user group or tenant, a consistent routing rule is required. Letting each Pod decide randomly can cause a single workflow to hit two incompatible behaviors.
 
-## 5. Validate hợp đồng và chuẩn hóa cấu hình trong ứng dụng
+## 5. Validating the Contract and Normalizing Configuration in the Application
 
-### 5.1. Validate metadata ở lúc khởi động
+### 5.1. Validate Metadata at Startup
 
-Ví dụ Spring Boot 3.5, Java 17 và Bean Validation:
+Example with Spring Boot 3.5, Java 17, and Bean Validation:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -206,65 +206,65 @@ public record ConfigContract(
 }
 ```
 
-Đăng ký bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(ConfigContract.class)` và có implementation Bean Validation phù hợp, thường qua starter validation.
+Register with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(ConfigContract.class)` and include a suitable Bean Validation implementation, typically via the validation starter.
 
-Mẫu này kiểm tra metadata cho A2. A1 phải có giới hạn schema theo hợp đồng của riêng nó. Không dùng annotation `@Max(2)` cho mọi image rồi cho rằng A1 đã hiểu schema 2.
+This sample validates metadata for A2. A1 must enforce schema limits per its own contract. Do not put `@Max(2)` on every image and assume A1 already understands schema 2.
 
-Spring Boot hỗ trợ validation với `@ConfigurationProperties` và `@Validated`; xem [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html). Record trên minh họa binding/validation lúc khởi động, không cam kết được tự động thay nội dung an toàn chỉ nhờ một lần refresh.
+Spring Boot supports validation with `@ConfigurationProperties` and `@Validated`; see [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html). The record above illustrates startup binding/validation and does not promise safe automatic replacement solely via a refresh.
 
-### 5.2. Chuẩn hóa tên cũ và tên mới thành một mô hình nội bộ
+### 5.2. Normalize Old and New Names into One Internal Model
 
-**Mã giả cho reader A2:**
+**Pseudocode for the A2 reader:**
 
 ```text
-đọc schema và revision
-nếu schema không thuộc {1, 2}:
-    từ chối
+read schema and revision
+if schema is not in {1, 2}:
+    reject
 
-nếu schema = 1:
-    yêu cầu timeout-ms tồn tại
-    nếu request-deadline-ms tồn tại và khác timeout-ms:
-        từ chối vì alias mâu thuẫn
+if schema = 1:
+    require timeout-ms to exist
+    if request-deadline-ms exists and differs from timeout-ms:
+        reject due to conflicting aliases
     effectiveDeadlineMs =
-        request-deadline-ms nếu có, ngược lại dùng timeout-ms
+        request-deadline-ms if present, otherwise timeout-ms
 
-nếu schema = 2:
-    yêu cầu request-deadline-ms tồn tại
-    từ chối timeout-ms vì schema này đã loại bỏ tên cũ
+if schema = 2:
+    require request-deadline-ms to exist
+    reject timeout-ms because this schema removed the old name
     effectiveDeadlineMs = request-deadline-ms
 
-yêu cầu effectiveDeadlineMs nằm trong khoảng 50..10000
-kiểm tra các quan hệ nghiệp vụ khác
-tạo snapshot nội bộ chỉ có một trường deadline đã chuẩn hóa
+require effectiveDeadlineMs in range 50..10000
+check other business relationships
+build internal snapshot with a single normalized deadline field
 ```
 
-Khoảng 50..10000 ms chỉ là giới hạn minh họa cho ứng dụng giả định. Kiểm tra cả kiểu dữ liệu, giá trị null và đơn vị trước khi so sánh.
+The 50..10000 ms range is merely an illustrative bound for the hypothetical application. Check data types, nulls, and units before comparing.
 
-Sau bước chuẩn hóa, phần gọi dịch vụ dùng một mô hình duy nhất. Không để từng bean tự chọn alias theo một thứ tự khác nhau.
+After normalization, service callers use a single model. Never let individual beans pick aliases in differing orders.
 
-Nếu snapshot không hợp lệ ở startup, ứng dụng không được công bố sẵn sàng phục vụ bằng cấu hình đó. Nếu dùng refresh, cần thiết kế riêng việc chuẩn bị và công bố snapshot, giữ trạng thái tốt gần nhất khi nghiệp vụ cho phép. Một lần rebind framework không tự bảo đảm giao dịch nguyên tử cho mọi bean và tài nguyên.
+If a snapshot is invalid at startup, the application must not report ready to serve with that configuration. If using refresh, design snapshot preparation and publication separately, retaining the last known good state when business logic allows. A single framework rebind does not guarantee an atomic transaction across all beans and resources.
 
-## 6. Chọn chiến lược áp dụng theo loại thay đổi
+## 6. Choosing an Application Strategy by Change Type
 
-| Loại thay đổi | Phương án thường dễ kiểm soát |
+| Change type | Usually easiest-to-control approach |
 |---|---|
-| Tham số nhỏ đã có hợp đồng refresh an toàn | Refresh có phạm vi và validation rõ ràng |
-| Đổi cấu trúc/schema hoặc vòng đời tài nguyên | Tạo cấu hình theo phiên bản rồi thay Pod |
-| Đổi tham số chỉ đọc lúc khởi động | Rollout Pod mới |
-| Thay credential cần thời gian giao nhau | Kế hoạch rotation phối hợp với phía xác thực |
-| Thay đổi chỉ cần khi phát hành | Có thể không cần Configuration Watcher |
+| Small parameters with a safe refresh contract | Scoped refresh with explicit validation |
+| Structural/schema changes or resource lifecycles | Versioned configuration and Pod replacement |
+| Parameters read only at startup | Roll out new Pods |
+| Credential changes needing overlap | Coordinated rotation plan with authentication backend |
+| Changes needed only at release time | Configuration Watcher may be unnecessary |
 
-Với biến môi trường, tiến trình đang chạy không tự nhận giá trị ConfigMap mới. Volume ConfigMap có cơ chế cập nhật khác; mount `subPath` không nhận cập nhật tự động theo cùng cách. Xem [ConfigMaps của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+For environment variables, running processes do not automatically pick up new ConfigMap values. ConfigMap volumes have different update mechanics; `subPath` mounts do not receive automatic updates the same way. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Đọc tệp đã đổi và áp dụng vào đối tượng đang chạy là hai việc riêng. Spring Boot không tự biến mọi tệp được mount thành một nguồn cấu hình động có validation và rollback.
+Reading a changed file and applying it to running objects are two separate concerns. Spring Boot does not automatically turn every mounted file into a dynamic configuration source with validation and rollback.
 
-Đừng chọn refresh chỉ vì nó không tạo Pod mới. Chi phí thực tế có thể nằm ở pool, cache, client hoặc các tác dụng phụ của mã khởi tạo.
+Do not choose refresh solely because it avoids creating new Pods. Real costs may hide in pools, caches, clients, or initialization side effects.
 
-## 7. Gắn cấu hình theo phiên bản vào Pod template
+## 7. Pinning Versioned Configuration to the Pod Template
 
-### 7.1. Tạo một ConfigMap cho một snapshot
+### 7.1. Create One ConfigMap per Snapshot
 
-**Manifest minh họa cho C11:**
+**Illustrative manifest for C11:**
 
 ```yaml
 apiVersion: v1
@@ -286,13 +286,13 @@ data:
         new-checkout: false
 ```
 
-Khi nội dung thay đổi, tạo tên mới như `order-config-c20`. Không xóa rồi tạo lại cùng tên cũ với payload khác, vì thao tác đó làm mất ý nghĩa “tên này là snapshot này”.
+When content changes, create a new name like `order-config-c20`. Never delete and recreate the same old name with a different payload, as that breaks the meaning of "this name is this snapshot."
 
-`immutable: true` ngăn sửa dữ liệu của ConfigMap đã tạo, không ngăn người có quyền xóa tài nguyên. Chính sách quyền và lưu giữ vẫn cần bảo vệ các artifact đang dùng hoặc còn cần cho rollback.
+`immutable: true` prevents modifying the data of an existing ConfigMap; it does not stop authorized users from deleting the resource. RBAC and retention policies must still protect artifacts in use or needed for rollback.
 
-### 7.2. Đổi image và tham chiếu cấu hình trong cùng một Pod template
+### 7.2. Update Image and Configuration Reference in the Same Pod Template
 
-Ví dụ Deployment cho cặp A2+C11:
+Deployment example for the A2+C11 pair:
 
 ```yaml
 apiVersion: apps/v1
@@ -352,207 +352,207 @@ spec:
             name: order-config-c11
 ```
 
-Image và registry trong ví dụ là placeholder. Dùng image thực sự triển khai contract A2 và Actuator tương ứng; trong phát hành tái hiện được, ghim digest hoặc dùng một chính sách tag bất biến đã thực thi.
+The image and registry in the example are placeholders. Use an image actually implementing the A2 contract and corresponding Actuator setup; in reproducible releases, pin by digest or enforce an immutable tag policy.
 
-Ví dụ chọn đường đọc tệp bằng `SPRING_CONFIG_IMPORT` và không dùng `optional:` cho tệp bắt buộc. Image phải được cấu hình để không đồng thời nhập một nguồn Kubernetes API ngoài chủ ý. Mount tệp không đòi ứng dụng tự gọi API chỉ để đọc chính tệp đó.
+The example chooses file reading via `SPRING_CONFIG_IMPORT` and omits `optional:` for the required file. The image must be configured so it does not simultaneously import an unintended Kubernetes API source. Mounting a file does not require the application to call the API just to read that file.
 
-Các path health và quyền truy cập probe là giả định cần được cấu hình trong image. Bảo đảm readiness chỉ thành công sau validation bắt buộc; không công bố Secret hoặc toàn payload qua health.
+Health paths and probe access permissions are assumptions that must be configured in the image. Ensure readiness succeeds only after required validation; never expose Secrets or full payloads via health endpoints.
 
-Thay tham chiếu ConfigMap trong Pod template kích hoạt rollout. Chỉ sửa một ConfigMap có tên giữ nguyên không tự tạo một revision Deployment mới. Xem [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Changing the ConfigMap reference in the Pod template triggers a rollout. Editing a ConfigMap while keeping its name unchanged does not automatically create a new Deployment revision. See [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Việc đổi image và config reference trong cùng template gắn hai lựa chọn cho Pod mới. Nó không tạo giao dịch nguyên tử cho ConfigMap, Secret và mọi đối tượng Kubernetes liên quan. Chuẩn bị các nguồn trước, xác minh chúng tồn tại rồi cập nhật template.
+Changing both the image and config reference in the same template binds the two choices for new Pods. It does not create an atomic transaction across the ConfigMap, Secret, and all related Kubernetes objects. Prepare sources first, verify they exist, and then update the template.
 
-### 7.3. Quan tâm cả Pod sẽ được tạo sau này
+### 7.3. Account for Pods Created Later
 
-Ghim nguồn giúp Pod được tạo do HPA, restart hoặc thay node đọc đúng snapshot của template. Nếu template vẫn trỏ tới một tên mutable chung, các Pod mới có thể nhận nội dung khác Pod đang chạy dù cùng image và cùng ReplicaSet.
+Pinning sources ensures Pods created by HPA, restarts, or node replacement read the template's exact snapshot. If the template still points to a shared mutable name, new Pods can receive different content than running Pods despite identical image and ReplicaSet.
 
-Nếu dùng annotation checksum để kích hoạt rollout, checksum phải được tạo từ nội dung mong muốn theo một quy tắc nhất quán và đặt trong `spec.template.metadata`. Tuy nhiên, checksum không tự lưu lại payload cũ của nguồn mutable và không tự giải quyết rollback nguồn đó.
+If using a checksum annotation to trigger rollout, the checksum must be computed from the desired content under a consistent rule and placed in `spec.template.metadata`. However, a checksum does not preserve the old payload of a mutable source and does not solve rolling back that source.
 
-Khi có nhiều ConfigMap/Secret, ghi đủ bộ tham chiếu trong release. Kubernetes không tự bảo đảm một snapshot nghiệp vụ nguyên tử xuyên nhiều tài nguyên đang được sửa độc lập.
+When multiple ConfigMaps/Secrets exist, record the full set of references in the release. Kubernetes does not automatically guarantee an atomic business snapshot across multiple independently edited resources.
 
-## 8. Tổ chức phát hành theo cổng kiểm soát rõ ràng
+## 8. Organizing Releases Around Explicit Control Gates
 
-### 8.1. Trước khi đưa vào cluster
+### 8.1. Before Entering the Cluster
 
-Kiểm tra:
+Verify:
 
-1. Cấu hình đúng kiểu, đúng đơn vị và thỏa các ràng buộc quan hệ.
-2. Image mục tiêu đọc được cấu hình mới.
-3. Các phiên bản vẫn có thể chạy trong khoảng chuyển tiếp đọc được nguồn tương ứng.
-4. Feature flag giữ ở trạng thái an toàn cho giai đoạn hiện tại.
-5. Không có override trái dự kiến từ environment, command line hoặc profile.
-6. Cặp rollback và các nguồn cần giữ đã được xác định.
+1. Configuration has valid types, units, and satisfies relational constraints.
+2. Target image can read the new configuration.
+3. Versions that may still run during transition can read their corresponding sources.
+4. Feature flags remain in a safe state for the current phase.
+5. No unexpected overrides exist from environment variables, command line, or profiles.
+6. Rollback pair and sources to retain have been identified.
 
-Spring Boot hợp nhất nhiều property source theo thứ tự ưu tiên. Nội dung trong tệp ConfigMap chưa chắc là giá trị hiệu dụng cuối cùng nếu một nguồn ưu tiên cao hơn ghi đè nó.
+Spring Boot merges multiple property sources in precedence order. Content inside a ConfigMap file may not be the final effective value if a higher-priority source overrides it.
 
-Ví dụ, revision vẫn báo `c11` nhưng một biến môi trường cũ ghi đè deadline sang giá trị khác. Vì vậy, quan sát revision cần đi cùng validation cấu hình hiệu dụng và kiểm tra các override được phép.
+For example, the revision may still report `c11` while an old environment variable overrides the deadline to another value. Therefore, revision observation must accompany effective configuration validation and checks on permitted overrides.
 
-### 8.2. Canary trước khi chuyển toàn bộ lưu lượng
+### 8.2. Canary Before Shifting All Traffic
 
-Có thể tạo workload canary riêng với cặp A2+C11 và một đường truy cập kiểm thử riêng. Tập trung kiểm tra:
+You can create a separate canary workload with the A2+C11 pair and a dedicated test traffic path. Focus checks on:
 
-- Startup, readiness và các lỗi bind/validation.
-- Hành vi request thực tế với giá trị sau chuẩn hóa.
-- Độ trễ, timeout, retry và tác động tới dependency.
-- Hành vi khi canary được tạo lại.
-- Khả năng quay về cặp trước đó.
+- Startup, readiness, and binding/validation errors.
+- Actual request behavior using post-normalization values.
+- Latency, timeouts, retries, and downstream dependency impact.
+- Behavior when the canary Pod is recreated.
+- Ability to return to the previous pair.
 
-Một Kubernetes Service với selector khớp cả stable và canary không tự cung cấp tỷ lệ phần trăm cố định theo phiên bản. Nếu cần chia lưu lượng có kiểm soát, dùng cơ chế routing thực sự hỗ trợ hoặc tách Service và đường thử.
+A Kubernetes Service whose selector matches both stable and canary does not automatically provide fixed per-version traffic percentages. If controlled traffic splitting is needed, use a routing mechanism that genuinely supports it or separate Services and test paths.
 
-Tương tự, việc cả hai thế hệ xuất hiện trong DiscoveryClient không chứng minh Spring Cloud LoadBalancer đã cô lập canary. Kiểm tra bộ lọc instance, metadata và chính sách chọn đích thực tế.
+Similarly, both generations appearing in DiscoveryClient does not prove Spring Cloud LoadBalancer has isolated the canary. Verify instance filters, metadata, and actual target-selection policies.
 
-### 8.3. Mở rộng rollout với điều kiện dừng
+### 8.3. Expand Rollout with Stop Conditions
 
-Đặt điều kiện dừng trước, chẳng hạn:
+Define stop conditions upfront, such as:
 
 ```text
-Có lỗi contract/schema: dừng ngay đợt mới
-Có Pod công bố sai revision sau deadline hội tụ: dừng và điều tra
-Tỷ lệ lỗi hoặc p99 vượt ngưỡng đã thống nhất: dừng mở rộng
-Credential/dependency không tương thích: không chuyển bước tiếp theo
+Contract/schema error occurs: halt the new batch immediately
+Any Pod reports wrong revision after convergence deadline: halt and investigate
+Error rate or p99 exceeds agreed threshold: halt expansion
+Incompatible credentials/dependencies: do not advance to next step
 ```
 
-Ngưỡng phải dựa trên môi trường và lưu lượng đo được. Một cấu hình chỉ vượt qua bài kiểm tra startup có thể vẫn sai ở đường request ít dùng.
+Thresholds must be based on the environment and measured traffic. A configuration that only passes startup checks can still fail on rarely exercised request paths.
 
-`maxUnavailable` và `maxSurge` điều tiết rollout, không kiểm chứng nội dung cấu hình. `progressDeadlineSeconds` phát hiện không tiến triển theo cơ chế Deployment; nó không tự thay thế điều kiện nghiệm thu nghiệp vụ hoặc tự rollback theo mọi lỗi.
+`maxUnavailable` and `maxSurge` pace the rollout; they do not validate configuration contents. `progressDeadlineSeconds` detects lack of progress per Deployment mechanics; it does not replace business acceptance gates or auto-roll back on arbitrary errors.
 
-## 9. Kiểm soát Watcher khi nhiều phiên bản cùng tồn tại
+## 9. Controlling Watcher When Multiple Versions Coexist
 
-Configuration Watcher có thể phát thông báo tới nhiều instance ứng dụng qua HTTP hoặc Spring Cloud Bus. Tài liệu [Configuration Watcher nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html) mô tả cơ chế này.
+Configuration Watcher can broadcast notifications to multiple application instances over HTTP or Spring Cloud Bus. Documentation for [Configuration Watcher 3.3 branch](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html) describes this mechanism.
 
-Watcher không tự hiểu rằng A1 chỉ chấp nhận schema 1 còn A2 hiểu schema 2. Việc cùng mang một tên ứng dụng hoặc cùng xuất hiện trong discovery không phải bằng chứng tương thích.
+Watcher does not inherently know that A1 only accepts schema 1 while A2 understands schema 2. Sharing an application name or appearing together in discovery is not proof of compatibility.
 
-Trước khi sửa nguồn có theo dõi, xác định:
+Before editing a watched source, clarify:
 
-| Câu hỏi | Hệ quả cần tránh |
+| Question | Consequence to avoid |
 |---|---|
-| Nguồn này được những thế hệ nào đọc? | Refresh schema mới vào reader cũ |
-| Thông báo được fan-out tới tập instance nào? | Stable nhận thay đổi chỉ dành cho canary |
-| Ứng dụng đọc bằng API, tệp hay biến môi trường? | Nhận thông báo nhưng giá trị thực tế không đổi |
-| Nếu validate thất bại thì trạng thái nào còn được dùng? | Một phần bean đã đổi còn phần khác vẫn cũ |
-| Lần retry/refresh trùng được xử lý thế nào? | Tái tạo tài nguyên nhiều lần hoặc ghi nhận sai revision |
+| Which generations read this source? | Refreshing a new schema into an old reader |
+| Which instance set receives the fan-out notification? | Stable receiving changes meant only for canary |
+| Does the app read via API, file, or environment variables? | Receiving notifications while actual values do not change |
+| If validation fails, which state remains active? | Some beans updated while others remain old |
+| How are duplicate retries/refreshes handled? | Recreating resources repeatedly or recording wrong revisions |
 
-Không dùng label chọn đối tượng như thể đó là một hệ thống thương lượng schema. Nếu cần cô lập cấu hình theo thế hệ, thiết kế nguồn và tập đích tách biệt, cùng quyền truy cập và tên ứng dụng/dịch vụ phù hợp.
+Do not treat object-selection labels as if they were a schema negotiation system. If configuration must be isolated by generation, design separate sources and target sets, with appropriate access permissions and application/service names.
 
-Với thay đổi phá vỡ hợp đồng, cấu hình theo phiên bản và rollout thường dễ kiểm soát hơn việc phát một refresh rộng. Nếu không cần thay đổi tại chỗ, không phải triển khai Watcher chỉ vì ứng dụng chạy trên Kubernetes.
+For contract-breaking changes, versioned configuration and rollouts are usually easier to control than broadcasting a wide refresh. If in-place changes are unnecessary, do not deploy Watcher simply because the app runs on Kubernetes.
 
-## 10. Rollback đúng cặp ứng dụng–cấu hình
+## 10. Rolling Back the Right Application–Configuration Pair
 
-### 10.1. Chọn đích rollback trước khi thực hiện
+### 10.1. Choose the Rollback Target Before Executing
 
-Giả sử trạng thái hiện tại là A2+C20 và A1 không đọc được C20.
+Suppose the current state is A2+C20 and A1 cannot read C20.
 
-| Đích dự định | Đánh giá |
+| Intended target | Assessment |
 |---|---|
-| A1+C20 | Không hợp lệ theo ma trận |
-| A1+C11 | Hợp lệ nếu artifact và dependency còn phù hợp |
-| A1+C10 | Hợp lệ nếu đó là cặp đã được kiểm chứng |
-| A2+C11 | Có thể dùng để hoàn tác cấu hình mà giữ code mới |
+| A1+C20 | Invalid according to matrix |
+| A1+C11 | Valid if artifacts and dependencies remain compatible |
+| A1+C10 | Valid if that pair was verified |
+| A2+C11 | Can be used to revert configuration while keeping new code |
 
-Rollback image riêng lẻ có thể tạo cặp chưa từng được kiểm thử. Với nguồn mutable dùng chung, việc quay lại image cũ không tự quay lại payload cấu hình cũ.
+Rolling back only the image can produce an untested pair. With a shared mutable source, reverting to an old image does not automatically revert to the old configuration payload.
 
-Một revision Deployment lưu Pod template, không lưu bản sao nội dung mọi ConfigMap/Secret mà template từng tham chiếu. Nếu tên ConfigMap vẫn như cũ nhưng dữ liệu đã đổi, `kubectl rollout undo` không tự phục hồi payload đó.
+A Deployment revision stores the Pod template, not copies of the contents of every ConfigMap/Secret that template referenced. If the ConfigMap name stays the same while its data changed, `kubectl rollout undo` does not automatically restore that payload.
 
-Nếu Pod template cũ ghim một tên cấu hình theo phiên bản và artifact còn nguyên, quay về template đó có thể khôi phục tham chiếu mong muốn. Vẫn phải kiểm tra credential, dữ liệu và dependency ngoài ứng dụng.
+If the old Pod template pinned a versioned configuration name and the artifact remains intact, reverting to that template can restore the intended reference. You must still verify credentials, data, and external dependencies.
 
-### 10.2. Thứ tự rollback tùy chiến lược nguồn
+### 10.2. Rollback Order Depends on Source Strategy
 
-Với nguồn theo phiên bản:
+With versioned sources:
 
-1. Xác minh image và bộ nguồn của cặp đích còn tồn tại.
-2. Xác minh tương thích với trạng thái dependency hiện tại.
-3. Cập nhật Pod template về đúng image và các reference đã chọn.
-4. Quan sát startup, revision được áp dụng và hành vi nghiệp vụ.
-5. Giữ artifact phục vụ điều tra và không dọn nguồn còn được dùng.
+1. Verify the target pair's image and source set still exist.
+2. Verify compatibility with current dependency state.
+3. Update the Pod template to the chosen image and references.
+4. Observe startup, applied revision, and business behavior.
+5. Preserve artifacts for investigation and do not clean up sources still in use.
 
-Với nguồn chung mutable, cần thêm kế hoạch đưa nội dung về trạng thái mà mọi reader đang chạy đều chấp nhận. Tránh phục hồi một payload chỉ A1 hiểu trong khi A2 hiện tại không còn hỗ trợ nó.
+With a shared mutable source, add a plan to return contents to a state accepted by every running reader. Avoid restoring a payload only A1 understands while A2 no longer supports it.
 
-Nếu có GitOps hoặc controller khác quản lý desired state, thay đổi phải được phản ánh trong nguồn điều khiển tương ứng. Một thao tác sửa tay trong cluster có thể bị reconcile quay lại cấu hình gây lỗi.
+If GitOps or another controller manages desired state, changes must be reflected in the corresponding control source. Manual edits in the cluster can be reconciled back to the failing configuration.
 
-### 10.3. Credential và dữ liệu có thể giới hạn rollback
+### 10.3. Credentials and Data Can Constrain Rollback
 
-Secret revision cũ chưa chắc còn hợp lệ ở hệ thống phía nhận. Nếu credential đã bị thu hồi, quay Pod về tham chiếu cũ không khôi phục được quyền truy cập.
+An old Secret revision may no longer be valid at the downstream system. If credentials were revoked, pointing Pods back to the old reference will not restore access.
 
-Khi đổi khóa hoặc credential theo kế hoạch, thường cần khoảng giao nhau: phía nhận chấp nhận cả hai trong thời gian chuyển, workload chuyển sang giá trị mới, xác nhận hội tụ rồi mới thu hồi giá trị cũ. Với sự cố lộ bí mật, chính sách thu hồi khẩn cấp có thể không cho phép khoảng giao nhau đó.
+During planned key or credential rotations, an overlap window is typically needed: the receiver accepts both during transition, workloads switch to the new value, convergence is confirmed, and only then is the old value revoked. During a secret leak incident, emergency revocation policies may forbid that overlap window.
 
-Tương tự, ứng dụng cũ có thể không hiểu dữ liệu do tính năng mới đã ghi. Feature flag tắt lại không xóa hoặc biến đổi ngược dữ liệu. Kế hoạch phát hành cấu hình cần nhận diện những thay đổi có tác dụng khó đảo ngược.
+Similarly, an old application may not understand data written by a new feature. Disabling a feature flag does not delete or reverse-migrate data. Configuration release plans must identify changes with hard-to-reverse effects.
 
-## 11. Quan sát phiên bản mong muốn và phiên bản đã áp dụng
+## 11. Observing Desired vs. Applied Versions
 
-Một annotation trong Pod template thể hiện ý định triển khai. Nó không chứng minh ứng dụng đã đọc đúng nguồn, validate thành công và công bố snapshot đó.
+An annotation in a Pod template expresses deployment intent. It does not prove the application read the right source, passed validation, and published that snapshot.
 
-Nên có tín hiệu an toàn từ ứng dụng:
+Emit a safe signal from the application:
 
 ```text
 app_release=A2
 config_schema=1
 config_revision=c11
 config_apply_result=APPLIED
-instance=<định danh phù hợp với hệ thống quan sát>
+instance=<identifier suitable for observability system>
 ```
 
-Các tên trường trên là đề xuất instrumentation tùy biến, không phải metric mặc định của Spring Cloud Kubernetes.
+The field names above are custom instrumentation suggestions, not default metrics from Spring Cloud Kubernetes.
 
-Không log payload Secret hoặc hash trực tiếp của bí mật chỉ để chứng minh revision. Dùng mã phiên bản không nhạy cảm; đặt thông tin chi tiết trong log/traces hoặc endpoint nội bộ có quyền phù hợp.
+Never log Secret payloads or direct secret hashes merely to prove a revision. Use non-sensitive version IDs; keep details in logs/traces or internal endpoints with proper authorization.
 
-Tách hai nhóm quan sát:
+Separate two observation groups:
 
-| Nhóm | Nội dung |
+| Group | Contents |
 |---|---|
-| Kỹ thuật | Bind/validation, startup, Ready, apply failure, thời lượng, số instance hội tụ |
-| Hành vi | Tỷ lệ lỗi, độ trễ, timeout/retry, kết quả nghiệp vụ và tác động dependency |
+| Technical | Bind/validation, startup, Ready, apply failures, duration, converged instance count |
+| Behavioral | Error rate, latency, timeouts/retries, business outcomes, and dependency impact |
 
-Revision có số giá trị tăng mãi không nên tự động trở thành metric label trên mọi chuỗi. Có thể dùng log/traces để tương quan và tổng hợp metric theo thế hệ phát hành trong phạm vi hữu hạn.
+Unboundedly incrementing revisions should not automatically become metric labels on every time series. Use logs/traces for correlation and aggregate metrics by bounded release generation.
 
-Một request qua Service trả đúng giá trị chỉ phản ánh instance nhận request đó. Để xác nhận hội tụ, cần quan sát đủ tập instance mục tiêu hoặc dữ liệu tổng hợp đáng tin cậy từ chúng.
+A single request through a Service returning the right value reflects only the instance that handled that request. To confirm convergence, observe the full target instance set or reliable aggregated data from them.
 
-## 12. Thực hành chuyển hợp đồng và rollback
+## 12. Hands-On Contract Transition and Rollback Practice
 
-Thực hiện trong namespace thử nghiệm với dữ liệu không nhạy cảm. Chuẩn bị image A1/A2 thật theo hợp đồng ví dụ, Actuator/probes và một đường kiểm tra hành vi deadline an toàn. Các YAML là mẫu cho người học, không khẳng định môi trường hoặc image đã được tạo sẵn.
+Practice in a test namespace with non-sensitive data. Prepare real A1/A2 images following the example contract, Actuator/probes, and a safe deadline-behavior test path. YAML snippets are templates for learners, not assertions that the environment or images already exist.
 
-### 12.1. Chuẩn bị và kiểm chứng các artifact
+### 12.1. Prepare and Verify Artifacts
 
-Tạo C10, C11, C20 và C21 với tên riêng, revision đúng nội dung và chính sách bất biến. Lưu manifest phát hành gắn image với config reference.
+Create C10, C11, C20, and C21 with distinct names, content-matched revisions, and immutability policies. Save release manifests binding images to config references.
 
-Kiểm tra ma trận:
+Test the matrix:
 
-| Cặp | Kỳ vọng kiểm thử |
+| Pair | Test expectation |
 |---|---|
-| A1+C10 | Khởi động và hành vi cũ đúng |
-| A1+C11 | Khởi động, bỏ qua phần mở rộng theo hợp đồng |
-| A1+C20 | Bị từ chối do không hỗ trợ schema |
-| A2+C10 | Chuẩn hóa từ tên cũ |
-| A2+C11 | Hai tên nhất quán, hành vi tương đương |
-| A2+C20 | Chấp nhận tên mới, không cần tên cũ |
-| A2+C11 với hai giá trị khác nhau | Từ chối alias mâu thuẫn |
+| A1+C10 | Starts and preserves old behavior |
+| A1+C11 | Starts, ignores extension per contract |
+| A1+C20 | Rejected due to unsupported schema |
+| A2+C10 | Normalizes from old name |
+| A2+C11 | Both names consistent, equivalent behavior |
+| A2+C20 | Accepts new name without old name |
+| A2+C11 with two differing values | Rejects conflicting aliases |
 
-Thử thêm khóa sai kiểu, schema ngoài phạm vi, thiếu revision và một environment override ngoài dự kiến. Mục tiêu là kiểm tra cấu hình hiệu dụng cùng reader thật, không chỉ parse YAML độc lập.
+Also test wrong key types, out-of-range schemas, missing revisions, and an unexpected environment override. The goal is testing effective configuration with real readers, not merely parsing standalone YAML.
 
-### 12.2. Đi qua giai đoạn hai phiên bản cùng tồn tại
+### 12.2. Traverse the Dual-Version Coexistence Phase
 
-Bắt đầu từ A1+C10. Triển khai cấu hình chuyển tiếp theo chiến lược đã chọn, sau đó tạo một canary A2+C11.
+Start from A1+C10. Roll out transitional configuration per the chosen strategy, then create an A2+C11 canary.
 
-Khi cả A1 và A2 cùng phục vụ, xác nhận:
+While both A1 and A2 serve concurrently, confirm:
 
-- Không có instance đọc schema ngoài khả năng của nó.
-- Giá trị hiệu dụng sau chuẩn hóa vẫn là 800 ms theo ví dụ.
-- Tính năng mới vẫn tắt.
-- Routing canary đúng phạm vi.
-- Pod A2 được tạo lại vẫn đọc C11, không nhận một nguồn mutable khác.
+- No instance reads a schema beyond its capability.
+- Effective post-normalization value remains 800 ms per the example.
+- New feature stays disabled.
+- Canary routing stays within scope.
+- Recreated A2 Pods still read C11, not a different mutable source.
 
-Chỉ mở rộng A2 sau khi các điều kiện đạt yêu cầu. Không bật tính năng mới trong cùng bước nếu mục tiêu lúc này là chứng minh reader tương thích.
+Expand A2 only after conditions pass. Do not enable the new feature in the same step if the current goal is proving reader compatibility.
 
-### 12.3. Thu hẹp và thử rollback có chủ đích
+### 12.3. Contract and Practice Intentional Rollback
 
-Sau khi không còn reader cũ trong phạm vi liên quan, chuyển A2 sang C20. Giữ C10/C11 theo chính sách lưu giữ.
+Once no old readers remain in the relevant scope, move A2 to C20. Keep C10/C11 per retention policy.
 
-Thử rollback về A1+C11 bằng bản phát hành đích đã chuẩn bị. Không chỉ đổi image về A1 trong khi giữ C20.
+Practice rolling back to A1+C11 using the prepared target release manifest. Do not merely swap the image back to A1 while keeping C20.
 
-Nếu dùng GitOps, hoàn tác desired state theo quy trình của môi trường. Kiểm tra controller không đưa workload trở lại cặp sai sau một khoảng reconcile.
+If using GitOps, revert desired state through the environment's workflow. Verify the controller does not push the workload back to the wrong pair after a reconciliation interval.
 
-### 12.4. Thu thập bằng chứng vận hành
+### 12.4. Collect Operational Evidence
 
-Ví dụ Bash cho người thực hành:
+Bash example for practitioners:
 
 ```bash
 kubectl -n release-lab get deployment order-service -o yaml
@@ -562,23 +562,23 @@ kubectl -n release-lab rollout history deployment/order-service
 kubectl -n release-lab logs <pod-name> -c order-service --since=10m --timestamps
 ```
 
-Đối chiếu image, volume reference, Pod template và tín hiệu revision từ ứng dụng. Giới hạn đầu ra chia sẻ nếu manifest/log có metadata nội bộ.
+Reconcile images, volume references, Pod templates, and revision signals from the application. Restrict shared outputs if manifests/logs contain internal metadata.
 
-Timeout của lệnh theo dõi chỉ giới hạn phiên lệnh chờ, không tự hoàn tác hoặc dừng phát hành. Trạng thái Ready và rollout complete cũng cần đi cùng kết quả kiểm tra hành vi.
+Timeouts on watch commands only bound the wait command session; they do not automatically revert or halt a release. Ready status and rollout completion must also be paired with behavioral test results.
 
-## 13. Những lỗi vận hành cần nhận ra
+## 13. Operational Anti-Patterns to Recognize
 
-| Cách làm | Rủi ro | Cách điều chỉnh |
+| Practice | Risk | Corrective action |
 |---|---|---|
-| Xóa khóa cũ ngay khi thêm khóa mới | Reader cũ lỗi trong rolling update | Dùng giai đoạn chuyển tiếp hoặc tách nguồn |
-| Cho rằng khóa mới luôn bị bỏ qua | Binder/schema cũ có thể từ chối | Kiểm chứng bằng image reader cũ |
-| Hai alias có giá trị khác nhau | Mỗi thế hệ dùng một hành vi | Validate tính nhất quán và chuẩn hóa |
-| Dùng cùng tên ConfigMap cho mọi payload | Khó tái hiện và rollback | Quản lý snapshot theo tên/revision bất biến |
-| Chỉ rollback image | Tạo cặp image–config không hợp lệ | Quay về cặp đã kiểm chứng |
-| Chỉ kiểm tra Pod đang chạy | Pod mới do HPA nhận nội dung khác | Ghim nguồn trong template và thử tạo lại Pod |
-| Bật flag cùng lúc triển khai reader mới | Khó xác định nguyên nhân, có thể sai giao thức | Tách chuyển reader và bật hành vi |
-| Watcher phát rộng trong lúc đổi schema | Reader cũ nhận refresh không tương thích | Xác định consumer và cô lập đích phù hợp |
-| Xóa nguồn cũ khi rollout vừa xong | Mất đường rollback hoặc workload khác còn dùng | Dọn theo tham chiếu và thời gian lưu giữ |
-| Chỉ quan sát annotation revision | Ý định khác cấu hình đã áp dụng | Quan sát từ ứng dụng và kiểm tra hành vi |
+| Deleting old keys as soon as new keys are added | Old readers fail during rolling update | Use a transition phase or separate sources |
+| Assuming new keys are always ignored | Old binders/schemas may reject them | Verify with old reader images |
+| Giving two aliases different values | Each generation exhibits different behavior | Validate consistency and normalize |
+| Using the same ConfigMap name for all payloads | Hard to reproduce and roll back | Manage snapshots with immutable names/revisions |
+| Rolling back only the image | Creates invalid image–config pairs | Revert to a verified pair |
+| Checking only currently running Pods | New HPA Pods receive different content | Pin sources in template and test Pod recreation |
+| Enabling flags alongside deploying new readers | Hard to isolate causes, risk of protocol mismatch | Separate reader migration from enabling behavior |
+| Broadcasting Watcher widely during schema changes | Old readers receive incompatible refreshes | Identify consumers and isolate target scopes |
+| Deleting old sources right after rollout finishes | Loses rollback path or breaks other workloads | Clean up by reference tracking and retention windows |
+| Observing only the revision annotation | Intent differs from applied configuration | Observe from inside the application and verify behavior |
 
-Phát hành cấu hình đáng tin cậy cần giữ được mối liên hệ giữa mã ứng dụng, schema, snapshot nội dung và các điều kiện bên ngoài. Mỗi bước chuyển phải có cặp phiên bản được phép, bằng chứng hội tụ và một đích rollback còn sử dụng được.
+Reliable configuration releases depend on preserving the link between application code, schemas, content snapshots, and external conditions. Every transition step needs a permitted version pair, convergence evidence, and an available rollback target.

@@ -1,12 +1,12 @@
-# Process indicator pattern: chống xử lý trùng khi mở rộng Spring Batch
+# Process indicator pattern: preventing duplicate processing when scaling Spring Batch
 
-Trong một hệ thống batch xử lý dữ liệu lớn, việc một bản ghi được **đọc hoặc xử lý nhiều lần** không phải lúc nào cũng là lỗi: retry, restart, worker crash, broker redelivery và nhiều thread có thể khiến cùng công việc xuất hiện lại. Lỗi thật sự xảy ra khi những lần thực thi đó tạo ra **side effect nghiệp vụ trùng**: cộng doanh thu hai lần, gửi hai hóa đơn hoặc ghi lặp giao dịch. **Process indicator pattern** là một kỹ thuật lưu **trạng thái xử lý ngay cùng dữ liệu công việc** để chương trình biết bản ghi nào chưa hoàn tất và có thể bỏ qua hoặc tiếp tục một cách có kiểm soát.
+In a high-volume batch processing system, having a record **read or processed multiple times** is not always an error: retries, restarts, worker crashes, broker redeliveries, and multiple threads can all cause the same work to reappear. The real bug happens when those executions produce **duplicate business side effects**: double-counting revenue, sending two invoices, or recording duplicate transactions. The **Process indicator pattern** stores **processing state directly alongside the work data** so the program knows which records remain unfinished and can skip or continue in a controlled manner.
 
-Bài thuộc chương **Idempotency** của module `SPRING_BATCH_SCALING_OPERATIONS`. Trong phạm vi mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và các worker phân tán, ta sẽ phân biệt process indicator với checkpoint thông thường, xây dựng giao dịch chống trùng, xử lý cạnh tranh giữa worker, thiết kế restart sau lỗi và lựa chọn kiến trúc theo đặc tính database/broker. Ví dụ sử dụng Java/Spring Batch **5.x** và PostgreSQL; những SQL riêng của PostgreSQL sẽ được chỉ rõ.
+This lesson belongs to the **Idempotency** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. Within the scope of scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed workers, we will distinguish process indicators from regular checkpoints, build duplicate-safe transactions, handle worker contention, design failure restarts, and select architectures based on database/broker characteristics. Examples use Java/Spring Batch **5.x** and PostgreSQL; PostgreSQL-specific SQL features are explicitly noted.
 
-## 1. Process indicator pattern là gì?
+## 1. What is the Process indicator pattern?
 
-Một bản ghi công việc có **dấu hiệu đã xử lý** (*process indicator*) trong bảng nguồn hoặc một bảng trạng thái liên quan:
+Each work record carries a **processed flag** (*process indicator*) in the source table or a related status table:
 
 ```text
 incoming_invoice
@@ -19,74 +19,74 @@ incoming_invoice
 +----+------------+----------+-----------+
 ```
 
-Worker chỉ cần hoàn tất nghiệp vụ đối với các bản ghi `processed=false`; sau khi ghi kết quả thành công, nó chuyển `processed=true` **trong cùng transaction** với phần ghi dữ liệu mà nó cần bảo vệ. Nếu xử lý lại bản ghi đã hoàn thành, việc cập nhật cờ phải xác định được rằng công việc đã được tiếp nhận trước đó và **không áp dụng side effect thêm lần nữa**.
+Workers only need to complete business work for records where `processed=false`; after writing the outcome successfully, they flip `processed=true` **in the same transaction** as the data write they protect. If a completed record is processed again, the flag update must detect that the work was already accepted earlier and **avoid applying the side effect a second time**.
 
-Pattern có hai biến thể phổ biến:
+The pattern has two common variants:
 
-1. **Boolean indicator:** `processed=false/true`, thích hợp với nghiệp vụ chỉ có hai trạng thái cơ bản và không cần phân công worker dài hạn.
-2. **Trạng thái có vòng đời:** `NEW → CLAIMED → DONE`, có `claimOwner`, `leaseUntil`, `attemptCount`, `lastError`; thích hợp khi cần nhiều worker tranh việc, khôi phục công việc bị bỏ dở và audit.
+1. **Boolean indicator:** `processed=false/true`, suitable when the workflow has only two basic states and does not require long-lived worker ownership.
+2. **Lifecycle state:** `NEW → CLAIMED → DONE`, with `claimOwner`, `leaseUntil`, `attemptCount`, and `lastError`; suitable when multiple workers compete for work, stalled jobs must be reclaimed, and auditing is required.
 
-**Ý nghĩa của indicator phải rõ:** `DONE` nghĩa là **side effect nghiệp vụ được cam kết đúng cách**, không phải chỉ “đã lấy message từ queue” hoặc “đã bắt đầu gọi API”. Đánh dấu hoàn thành quá sớm sẽ làm hệ thống bỏ qua bản ghi chưa được xử lý thật.
+**The indicator's meaning must be unambiguous:** `DONE` means **the business side effect has been properly committed**, not merely "pulled a message from the queue" or "started calling the API". Marking completion too early causes the system to skip records that were never truly processed.
 
-## 2. Vì sao nó hữu ích trong workload phân tán?
+## 2. Why is it useful in distributed workloads?
 
-Giả sử một triệu hóa đơn được xử lý trong đêm:
+Suppose one million invoices are processed overnight:
 
-- Manager tạo 64 partition, mỗi partition được worker xử lý bằng các chunk.
-- Worker A đã commit 100 bản ghi, nhưng crash trước khi gửi reply.
-- Broker hoặc job restart khiến 100 bản ghi ấy được đọc lại.
-- Worker B hoặc một thread mới nhận lại cùng việc.
+- The manager creates 64 partitions, each processed in chunks by a worker.
+- Worker A commits 100 records, then crashes before sending its reply.
+- The broker or job restart causes those 100 records to be read again.
+- Worker B or a new thread picks up the same work again.
 
-Nếu business writer chỉ thực hiện `UPDATE account_total SET amount = amount + :value` thì việc lặp tạo tổng tiền sai. Nếu cùng DB lưu **indicator** và chỉ cộng sau khi “giành quyền xử lý” đúng một lần, worker B có thể thấy việc đã hoàn tất và bỏ qua.
+If the business writer simply runs `UPDATE account_total SET amount = amount + :value`, duplicates produce incorrect totals. If the same DB stores the **indicator** and only adds after "claiming processing ownership" once, Worker B sees the work is already complete and skips it.
 
 ```mermaid
 flowchart LR
-    R["Reader đọc bản ghi"] --> T{"Indicator còn NEW?"}
-    T -- Không --> S["Bỏ qua side effect"]
-    T -- Có --> G["Conditional UPDATE / giành quyền trong DB transaction"]
-    G --> C{"Số dòng UPDATE = 1?"}
-    C -- Không --> S
-    C -- Có --> W["Ghi nghiệp vụ cùng transaction"]
-    W --> K{"Commit thành công?"}
-    K -- Có --> D["Indicator DONE và side effect cùng có hiệu lực"]
-    K -- Không --> B["Rollback cả hai, có thể retry"]
+    R["Reader reads record"] --> T{"Indicator still NEW?"}
+    T -- No --> S["Skip side effect"]
+    T -- Yes --> G["Conditional UPDATE / claim inside DB transaction"]
+    G --> C{"UPDATE row count = 1?"}
+    C -- No --> S
+    C -- Yes --> W["Write business update in same transaction"]
+    W --> K{"Commit succeeded?"}
+    K -- Yes --> D["Indicator DONE and side effect take effect together"]
+    K -- No --> B["Roll back both; eligible for retry"]
 ```
 
-Pattern có thể giảm sự phụ thuộc vào việc reader nhớ **vị trí cuối cùng**: trạng thái hoàn thành của công việc được lưu trong dữ liệu bền vững. Tuy nhiên, nó **không** tự giải quyết mọi vấn đề restart, concurrency hay delivery, đặc biệt khi dữ liệu và indicator nằm ở hai hệ thống khác nhau.
+This pattern reduces reliance on the reader remembering its **last position**: work completion state lives in durable data. However, it does **not** automatically solve every restart, concurrency, or delivery challenge, especially when work data and the indicator live in separate systems.
 
-## 3. Ba lớp trạng thái không được đánh đồng
+## 3. Three state layers that must not be conflated
 
-| Lớp | Ví dụ | Chứng minh điều gì? | Không chứng minh điều gì? |
+| Layer | Example | What does it prove? | What does it NOT prove? |
 | --- | --- | --- | --- |
-| Spring Batch metadata | `JobExecution`, `StepExecution`, `ExecutionContext` | Tiến độ và checkpoint theo góc nhìn job/step | Mọi tác dụng ngoài transaction đã xảy ra đúng một lần |
-| Process indicator | `incoming_invoice.processed=true` | Một business operation đã hoàn tất **theo contract thiết kế** | Broker đã gửi reply, manager đã ghi nhận step |
-| Middleware delivery | Message ACK, offset commit, reply | Consumer/broker đã ghi nhận thông điệp ở tầng giao vận | DB write và API bên ngoài đã commit đúng |
+| Spring Batch metadata | `JobExecution`, `StepExecution`, `ExecutionContext` | Progress and checkpoints from the job/step viewpoint | That all external/out-of-transaction effects occurred once |
+| Process indicator | `incoming_invoice.processed=true` | A specific business operation completed **per design contract** | That the broker sent a reply or the manager recorded step progress |
+| Middleware delivery | Message ACK, offset commit, reply | Transport-level acknowledgment between consumer and broker | That DB writes and external APIs committed properly |
 
-Hai trạng thái “job `COMPLETED`” và “tất cả indicator đã `DONE`” cần được **đối chiếu**, không thay thế nhau. Nếu một transaction nghiệp vụ commit nhưng `JobRepository` ở database khác chưa cập nhật, job có thể xử lý lại. Indicator là lớp bảo vệ nghiệp vụ khi checkpoint và side effect không có chung atomic transaction.
+The two states "job `COMPLETED`" and "all indicators `DONE`" must be **reconciled**, not treated as substitutes. If a business transaction commits while `JobRepository` in another database has not updated yet, the job may reprocess items. The indicator acts as a business guardrail when checkpoints and side effects do not share an atomic transaction.
 
-## 4. Điều kiện cốt lõi: đánh dấu và ghi nghiệp vụ phải atomic
+## 4. Core condition: marking and business writing must be atomic
 
-Giả sử có hai thao tác:
-
-```text
-A. Cộng 150.00 vào tổng tiền khách hàng
-B. Đánh dấu hóa đơn #11 processed=true
-```
-
-Nếu A commit, B thất bại và hệ thống retry, tổng tiền có thể tăng thêm. Nếu B commit, A thất bại, worker bỏ qua hóa đơn chưa xử lý. Để indicator đại diện cho thành công, cần **A và B trong cùng transaction**, hoặc một giao thức có bảo đảm tương đương cho các hệ thống không dùng chung DB.
-
-**Bất biến mong muốn:**
+Suppose there are two operations:
 
 ```text
-processed = true  =>  nghiệp vụ đã được commit thành công
-processed = false =>  nghiệp vụ chưa được xác nhận; có thể xử lý (hoặc retry)
+A. Add 150.00 to customer total
+B. Mark invoice #11 processed=true
 ```
 
-Chiều ngược lại **không tuyệt đối đúng** nếu một thao tác đã phát side effect ra hệ thống bên ngoài trước khi giao dịch rollback. Ví dụ đã gửi email rồi DB rollback: `processed=false` nhưng email đã tới người nhận. Với API thanh toán, email và message publication, cần **idempotency key ở đích** hoặc transactional outbox và cơ chế phát lại phù hợp.
+If A commits, B fails, and the system retries, the total can increase again. If B commits and A fails, workers skip an unprocessed invoice. For the indicator to represent success, **A and B must be in the same transaction**, or use a protocol providing equivalent guarantees when systems do not share a DB.
 
-## 5. Schema tối thiểu: input và kết quả nghiệp vụ
+**Desired invariant:**
 
-Ví dụ PostgreSQL:
+```text
+processed = true  =>  business work committed successfully
+processed = false =>  business work not yet confirmed; safe to process (or retry)
+```
+
+The converse is **not strictly guaranteed** if an operation emitted a side effect to an external system before the transaction rolled back. For example, sending an email and then rolling back the DB leaves `processed=false` while the recipient already received the email. For payment APIs, emails, and message publishing, you need **target-side idempotency keys** or a transactional outbox with proper replay handling.
+
+## 5. Minimal schema: input and business outcome
+
+PostgreSQL example:
 
 ```sql
 CREATE TABLE incoming_invoice (
@@ -107,13 +107,13 @@ CREATE INDEX ix_incoming_invoice_unprocessed
     WHERE processed = FALSE;
 ```
 
-`ix_incoming_invoice_unprocessed` là **partial index của PostgreSQL**, hữu ích khi truy vấn bản ghi chưa xử lý và tỉ lệ `processed=true` rất lớn. DB khác có thể không hỗ trợ cùng cú pháp; phải lựa chọn index tương ứng với query pattern và workload thực.
+`ix_incoming_invoice_unprocessed` is a **PostgreSQL partial index**, useful when querying unprocessed records while the share of `processed=true` rows is very large. Other databases may not support the exact syntax; choose indexes matching your query patterns and workload.
 
-Một hóa đơn có ID duy nhất là **một operation được phép tác động tổng tiền tối đa một lần**, theo ví dụ này. Nếu hóa đơn có thể được điều chỉnh, hoàn tiền hoặc có nhiều nghiệp vụ độc lập, không dùng đơn giản một cờ `processed` chung cho mọi operation; cần trạng thái hoặc idempotency key theo **loại operation và phiên bản nghiệp vụ**.
+In this example, a unique invoice ID represents **one operation allowed to affect the total at most once**. If an invoice can be adjusted, refunded, or undergo multiple independent workflows, do not share a single `processed` boolean across all operations; maintain states or idempotency keys per **operation type and business version**.
 
-## 6. SQL chống xử lý lặp bằng conditional UPDATE
+## 6. Duplicate-safe SQL using conditional UPDATE
 
-Mô hình quan trọng nhất là **không kiểm tra `processed` và ghi dữ liệu bằng hai giao dịch rời nhau**. Đặt điều kiện ngay trong câu `UPDATE`:
+The most critical rule is **never check `processed` and write data in two separate transactions**. Put the condition directly inside the `UPDATE` statement:
 
 ```sql
 BEGIN;
@@ -124,7 +124,7 @@ UPDATE incoming_invoice
  WHERE id = :invoiceId
    AND processed = FALSE;
 
--- Chỉ khi UPDATE trả đúng 1 row:
+-- Only when the UPDATE returns exactly 1 row:
 UPDATE account_total
    SET total_amount = total_amount + :amount
  WHERE account_id = :accountId;
@@ -132,33 +132,33 @@ UPDATE account_total
 COMMIT;
 ```
 
-Đây là **sơ đồ SQL điều khiển luồng**: code ứng dụng phải kiểm tra số row được update và chỉ chạy câu sau khi được `1`. Nếu trả `0`, có thể bản ghi đã được xử lý, không tồn tại hoặc đã bị worker khác nhận; phải phân loại theo yêu cầu vận hành.
+This is a **control-flow SQL pattern**: application code must inspect the updated row count and execute the second statement only when it equals `1`. If it returns `0`, the record may already be processed, missing, or claimed by another worker; classify accordingly based on operational requirements.
 
-### Vì sao đánh dấu trước rồi mới cộng?
+### Why mark first and add second?
 
-Trong **cùng transaction database**, bản ghi `incoming_invoice` được cập nhật sẽ bị khóa theo cơ chế DB. Nếu hai worker cùng xử lý ID 11, chỉ một worker có thể chuyển điều kiện `processed=false` sang `true` và tiếp tục side effect sau khi kiểm tra affected rows. Worker thứ hai chờ hoặc không còn match điều kiện; nó không được cộng thêm lần nữa.
+Inside **the same database transaction**, updating the `incoming_invoice` row acquires a DB lock on that row. If two workers process ID 11 concurrently, only one worker can transition `processed=false` to `true` and proceed to the side effect after checking affected rows. The second worker either waits or no longer matches the condition; it will not add a second time.
 
-Nếu phần cộng tiền hoặc commit thất bại, transaction rollback cả `processed=true` lẫn số tiền đã cộng. **Đánh dấu trước ở trong transaction không phải đánh dấu hoàn thành sớm**, vì không có gì được commit ra ngoài trước khi toàn bộ transaction thành công.
+If adding the amount or committing fails, the transaction rolls back both `processed=true` and the added amount. **Marking first inside the transaction is not premature completion**, because nothing is committed externally until the entire transaction succeeds.
 
-Ngược lại, nếu viết:
+Conversely, writing:
 
 ```sql
 SELECT processed FROM incoming_invoice WHERE id = :invoiceId;
--- Hai worker cùng đọc FALSE.
+-- Both workers read FALSE.
 UPDATE account_total SET total_amount = total_amount + :amount
 WHERE account_id = :accountId;
 UPDATE incoming_invoice SET processed = TRUE WHERE id = :invoiceId;
 ```
 
-mà không bảo vệ điều kiện/khóa trong một transaction thích hợp, có **check-then-act race**: hai worker cùng thấy `false` rồi cùng cộng tiền.
+without appropriate locking/conditions in a single transaction causes a **check-then-act race**: both workers see `false` and both add to the balance.
 
-**Phạm vi bảo đảm:** hai bảng phải tham gia **cùng database transaction** do một transaction manager điều phối. Nếu indicator ở DB A nhưng business write ở DB B hoặc API ngoài, kỹ thuật này **không tự tạo atomicity xuyên hệ thống**.
+**Guarantee scope:** both tables must participate in **the same database transaction** coordinated by one transaction manager. If the indicator lives in DB A while the business write targets DB B or an external API, this technique **does not create cross-system atomicity by itself**.
 
-## 7. Cấu hình Spring Batch 5.x: writer có indicator gate
+## 7. Spring Batch 5.x configuration: writer with indicator gate
 
-Ví dụ sau cố tình đặt **business update và indicator update trong cùng `ItemWriter`**. Spring Batch chunk-oriented step sẽ gọi writer bên trong transaction được cấu hình qua `PlatformTransactionManager`.
+The following example intentionally places **both the business update and the indicator update inside the same `ItemWriter`**. A Spring Batch chunk-oriented step invokes the writer inside the transaction configured via `PlatformTransactionManager`.
 
-Định nghĩa DTO:
+DTO definition:
 
 ```java
 import java.math.BigDecimal;
@@ -170,7 +170,7 @@ public record InvoiceWork(
         boolean processed) {}
 ```
 
-Writer Spring Batch 5.x:
+Spring Batch 5.x writer:
 
 ```java
 import org.springframework.batch.item.ItemWriter;
@@ -196,12 +196,12 @@ class InvoiceBusinessWriterConfiguration {
                         item.id());
 
                 if (acquired == 0) {
-                    // Đã hoàn tất hoặc không còn hợp lệ; không cộng tiền.
-                    // Nếu nghiệp vụ yêu cầu, đọc lại trạng thái và phân loại.
+                    // Already completed or no longer valid; do not add amount.
+                    // If required by business rules, re-read status and classify.
                     continue;
                 }
                 if (acquired != 1) {
-                    throw new IllegalStateException("Indicator UPDATE không duy nhất");
+                    throw new IllegalStateException("Indicator UPDATE was not unique");
                 }
 
                 int updated = jdbcTemplate.update(
@@ -214,7 +214,7 @@ class InvoiceBusinessWriterConfiguration {
 
                 if (updated != 1) {
                     throw new IllegalStateException(
-                            "Không thể cập nhật account " + item.accountId());
+                            "Unable to update account " + item.accountId());
                 }
             }
         };
@@ -222,50 +222,50 @@ class InvoiceBusinessWriterConfiguration {
 }
 ```
 
-**Điều kiện để ví dụ đúng:**
+**Conditions for this example to be correct:**
 
-1. `JdbcTemplate` trỏ tới **cùng DataSource** được transaction manager của worker step quản lý; cả hai câu `UPDATE` tham gia **cùng transaction chunk**.
-2. `account_total` có dòng sẵn cho mỗi `account_id`; nếu thiếu, ném exception để rollback indicator và các business writes trong chunk. Nếu cần tự tạo account, thiết kế `INSERT ... ON CONFLICT` đúng khóa unique.
-3. Một hóa đơn tương ứng **đúng một lần cộng** vào `account_total`. Nếu có luồng khác chỉnh invoice/amount, phải có snapshot hoặc versioning.
-4. `UPDATE processed` không được commit độc lập trước `UPDATE account_total`; không dùng `REQUIRES_NEW`, autocommit rời rạc hoặc hai DataSource không cùng transaction.
-5. Nếu `acquired=0` do ID không tồn tại hay sai trạng thái, production có thể cần **báo lỗi** thay vì `continue`. Ví dụ chọn “bỏ qua đã được xử lý” cho mục đích giải thích.
+1. `JdbcTemplate` points to the **same DataSource** managed by the worker step's transaction manager; both `UPDATE` statements participate in the **same chunk transaction**.
+2. `account_total` already has a row per `account_id`; if missing, throwing an exception rolls back the indicator and other business writes in the chunk. If accounts must be auto-created, design an `INSERT ... ON CONFLICT` with the proper unique key.
+3. Each invoice corresponds to **at most one addition** to `account_total`. If another flow edits invoices/amounts, snapshot or version them.
+4. `UPDATE processed` must never commit independently before `UPDATE account_total`; do not use `REQUIRES_NEW`, separate autocommit, or two DataSources outside a shared transaction.
+5. If `acquired=0` happens due to a missing ID or invalid state, production systems may need to **raise an error** instead of `continue`. The example uses "skip already processed" for illustration.
 
-**Đặc điểm đáng chú ý:** kết quả `WRITE_COUNT` của Spring Batch có thể tính số item đi vào writer theo cơ chế framework, **không đồng nghĩa số dòng thực sự cộng vào `account_total`** nếu writer chủ động bỏ qua duplicate. Hãy theo dõi thêm `businessOperationsApplied` và các counter deduplication do ứng dụng định nghĩa.
+**Important caveat:** Spring Batch's `WRITE_COUNT` reflects items passed into the writer by the framework, **not necessarily the rows actually added to `account_total`** if the writer intentionally skips duplicates. Also track application-defined `businessOperationsApplied` and deduplication counters.
 
-## 8. Reader phải tránh lỗi “bỏ sót” do tự thay đổi tập dữ liệu
+## 8. Readers must avoid "skipping items" caused by mutating the dataset
 
-Một cấu hình **dễ sai** là dùng `JdbcPagingItemReader` lọc `processed = FALSE`, đồng thời writer đổi nó thành `TRUE`. Vì paging reader có cơ chế chia trang, tập kết quả bị rút nhỏ sau từng chunk có thể khiến reader **nhảy qua** những bản ghi chưa xử lý.
+A **classic bug** is using `JdbcPagingItemReader` filtered by `processed = FALSE` while the writer simultaneously sets it to `TRUE`. Because paging readers paginate results, shrinking the result set after every chunk can cause the reader to **skip over** unprocessed rows.
 
-Ví dụ minh họa với **offset paging**:
+Illustration using **offset paging**:
 
 ```text
-Ban đầu chưa xử lý: 1, 2, 3, 4, 5, 6
+Initially unprocessed: 1, 2, 3, 4, 5, 6
 Page size = 2
 
-Lần đọc 1: OFFSET 0 -> 1, 2
-Writer đánh dấu 1,2 = TRUE
-Tập chưa xử lý bây giờ: 3,4,5,6
+Read 1: OFFSET 0 -> 1, 2
+Writer marks 1,2 = TRUE
+Remaining unprocessed: 3,4,5,6
 
-Lần đọc 2: OFFSET 2 -> 5,6
-Kết quả: 3,4 bị bỏ sót!
+Read 2: OFFSET 2 -> 5,6
+Result: 3,4 are skipped!
 ```
 
-Không khẳng định **mọi implementation database paging** đều luôn dùng `OFFSET` theo ví dụ; nhiều reader tối ưu bằng sort key hoặc keyset. Nhưng **lọc theo cột mà writer đang thay đổi là một rủi ro về tính ổn định của tập dữ liệu**, đặc biệt khi restart hoặc có nhiều worker. Không chọn `WHERE processed=FALSE` + paging chỉ vì câu SQL có vẻ đơn giản; phải kiểm tra chính xác SQL reader sinh ra và thử nghiệm với commit giữa các trang.
+This does not claim that **every database paging implementation** always uses raw `OFFSET` as shown; many readers optimize via sort keys or keyset pagination. Still, **filtering on a column mutated by the writer risks dataset instability**, especially on restart or with multiple workers. Do not pick `WHERE processed=FALSE` + paging just because the SQL looks simple; inspect the exact SQL generated by the reader and test with commits between pages.
 
-### 8.1. Cách an toàn để bắt đầu: đọc tập khóa ổn định
+### 8.1. Safe starting approach: read a stable key range
 
-Một phương án đơn giản để giảng dạy là:
+A straightforward pattern to start with:
 
-1. Reader lấy dữ liệu theo **dải primary key đã cố định**, không lọc cột `processed`.
-2. Writer dùng `UPDATE ... WHERE processed=FALSE` để quyết định có áp dụng side effect.
-3. Mỗi partition chỉ quản lý một dải khóa không chồng lấn.
-4. Khi restart có thể đọc lại một số item nhưng business write không bị lặp.
+1. The reader fetches data by **fixed primary key ranges**, without filtering on `processed`.
+2. The writer uses `UPDATE ... WHERE processed=FALSE` to decide whether to apply the side effect.
+3. Each partition owns a non-overlapping key range.
+4. On restart, some items may be re-read, but business writes are not repeated.
 
-Đổi lại, reader có thể đọc cả item đã xử lý; đây là **trade-off giữa chi phí đọc và tính đơn giản của restart**. Khi dataset rất lớn, cần thiết kế source query/claiming chuyên dụng có chứng minh không skip.
+In exchange, the reader may read already-processed items; this is a **trade-off between read cost and restart simplicity**. For very large datasets, design dedicated source queries or claiming mechanisms proven not to skip records.
 
-## 9. Ví dụ JdbcPagingItemReader theo khóa cố định
+## 9. Example JdbcPagingItemReader over a fixed key range
 
-Với remote partitioning, manager giao `minId` và `maxIdExclusive` qua `ExecutionContext` của mỗi worker. Reader có thể đọc ổn định theo dải:
+In remote partitioning, the manager passes `minId` and `maxIdExclusive` via each worker's `ExecutionContext`. The reader scans the range stably:
 
 ```java
 import java.util.Map;
@@ -292,7 +292,7 @@ class InvoiceWorkReaderConfiguration {
 
         if (minId == null || maxIdExclusive == null
                 || minId >= maxIdExclusive) {
-            throw new IllegalArgumentException("Khoảng partition không hợp lệ");
+            throw new IllegalArgumentException("Invalid partition range");
         }
 
         return new JdbcPagingItemReaderBuilder<InvoiceWork>()
@@ -317,11 +317,11 @@ class InvoiceWorkReaderConfiguration {
 }
 ```
 
-SQL reader **không lọc `processed`**, nên việc writer thay đổi cờ không làm tập khóa reader chọn bị co lại. Tuy nhiên phải giữ snapshot/range và không để `id` thay đổi giữa lần chạy và restart. Trường `processed` reader trả về có thể đã cũ so với thời điểm writer chạy; **không dựa vào boolean được đọc trước đó để quyết định cuối cùng**. Conditional UPDATE trong writer mới là *atomic gate*.
+The reader SQL **does not filter on `processed`**, so writer flag updates do not shrink the reader's selected key set. However, keep the snapshot/range fixed and do not allow `id` to change between run and restart. The `processed` boolean returned by the reader may already be stale by the time the writer runs; **never rely on the previously read boolean for the final decision**. The conditional `UPDATE` in the writer is the *atomic gate*.
 
-`saveState(true)` cho phép paging reader lưu state phục vụ restart theo cơ chế Spring Batch. Điều này **không làm cho reader an toàn khi dùng đồng thời nhiều thread trên cùng một `StepExecution`**. Trong remote partitioning, mỗi partition có reader `@StepScope` riêng; với multi-threaded step cần thiết kế reader đặc thù hoặc đồng bộ an toàn theo tài liệu.
+`saveState(true)` lets the paging reader persist state for Spring Batch restarts. This **does not make the reader thread-safe when shared across multiple threads within the same `StepExecution`**. In remote partitioning, each partition gets its own `@StepScope` reader; in a multi-threaded step, use a thread-safe reader design or proper synchronization per the documentation.
 
-### 9.1. Wiring worker step
+### 9.1. Wiring the worker step
 
 ```java
 import org.springframework.batch.core.Step;
@@ -346,36 +346,36 @@ Step processInvoicePartition(
 }
 ```
 
-Đây là method trong `@Configuration`. Các class/bean `InvoiceWork`, datasource, processor (nếu cần), job và manager partitioner được khai báo riêng. **Cần chắc chắn `transactionManager` phục vụ đúng datasource** của business writer và indicator. Nếu metadata `JobRepository` nằm ở một DB khác, không có transaction phân tán chung mặc định; process indicator gate giảm rủi ro xử lý trùng khi checkpoint chưa kịp cập nhật.
+This is a method inside a `@Configuration` class. `InvoiceWork`, datasource, processor (if needed), job, and manager partitioner beans are declared separately. **Make sure `transactionManager` serves the same datasource** used by the business writer and indicator. If `JobRepository` metadata lives in a different DB, there is no default distributed transaction; the process indicator gate mitigates duplicate processing when checkpoints have not yet updated.
 
-## 10. So sánh process indicator với checkpoint
+## 10. Comparing process indicators with checkpoints
 
-| Khía cạnh | Checkpoint/`ExecutionContext` | Process indicator |
+| Aspect | Checkpoint / `ExecutionContext` | Process indicator |
 | --- | --- | --- |
-| Vị trí lưu | `JobRepository` | Bảng nghiệp vụ/bảng inbox |
-| Trạng thái thể hiện | Reader đã đọc/commit đến đâu | Business operation cụ thể đã hoàn thành chưa |
-| Đơn vị | Vị trí, page, keyset hoặc item stream state | Thường theo row hoặc operation key |
-| Thích hợp | Restart step với input có thứ tự, snapshot ổn định | Retry, replay, redelivery, nhiều worker tranh cùng việc |
-| Nếu dữ liệu nguồn thay đổi | Có thể lệch vị trí/checkpoint | Indicator vẫn có thể chặn trùng theo key nhưng cần version/snapshot |
-| Atomic với business write | Phụ thuộc transaction topology | Có thể atomic nếu cùng DB transaction |
-| Chi phí | State nhỏ, update theo chunk | Thêm cột/index, row update/lock và vacuum |
+| Storage location | `JobRepository` | Business table / inbox table |
+| State represented | How far the reader has read/committed | Whether a specific business operation completed |
+| Granularity | Position, page, keyset, or item stream state | Usually per row or operation key |
+| Best suited for | Restarting steps with ordered input and stable snapshots | Retries, replays, redeliveries, competing workers |
+| If source data changes | Position/checkpoint can drift | Indicator still blocks key duplicates, though versioning/snapshots remain necessary |
+| Atomic with business write | Depends on transaction topology | Can be atomic if in the same DB transaction |
+| Overhead | Small state, updated per chunk | Extra columns/indexes, row updates/locks, and vacuuming |
 
-**Hai cơ chế có thể bổ trợ nhau.** Checkpoint giảm lượng dữ liệu cần đọc lại; indicator bảo vệ business operation khi cùng ID bị thấy thêm lần nữa. Không cần tắt checkpoint để “chứng minh idempotency”.
+**Both mechanisms complement each other.** Checkpoints reduce how much data must be re-read; indicators protect business operations when the same ID is seen again. You do not need to disable checkpoints to "prove idempotency".
 
-### 10.1. saveState(false) khi nào có thể cân nhắc?
+### 10.1. When might saveState(false) be considered?
 
-Một số thiết kế process indicator cho phép reader **không lưu vị trí** mà mỗi lần khởi động lại quét công việc chưa hoàn tất. Khi đó `saveState(false)` có thể có chủ đích nếu:
+Some process indicator designs allow the reader to **avoid saving position**, scanning unfinished work on every restart. `saveState(false)` may be intentional when:
 
-- Reader có chiến lược tìm `NEW` không bỏ sót khi dữ liệu thay đổi.
-- Mọi side effect đều qua atomic/idempotent gate.
-- Được chấp nhận rằng restart có thể quét lại nhiều bản ghi.
-- Không có state reader khác cần phục hồi.
+- The reader uses a `NEW`-finding strategy proven not to skip items under mutations.
+- All side effects pass through an atomic/idempotent gate.
+- Re-scanning many records on restart is acceptable.
+- No other reader state needs recovery.
 
-**Không dùng `saveState(false)` như cách sửa tùy tiện lỗi concurrent reader**. Một reader sử dụng mutable cursor/paging state không tự trở nên thread-safe chỉ vì tắt lưu checkpoint.
+**Never use `saveState(false)` as a quick fix for concurrent reader bugs.** A reader holding mutable cursor/paging state does not become thread-safe simply by disabling checkpoint persistence.
 
-## 11. Nhiều worker cùng đọc: chỉ “SELECT WHERE NEW” là chưa đủ
+## 11. Multiple concurrent readers: "SELECT WHERE NEW" alone is not enough
 
-Hai worker có thể đều đọc bản ghi 11 ở trạng thái `processed=false`:
+Two workers may both read record 11 with `processed=false`:
 
 ```mermaid
 sequenceDiagram
@@ -387,38 +387,38 @@ sequenceDiagram
     DB-->>A: false
     DB-->>B: false
     A->>DB: UPDATE ... WHERE processed=false
-    DB-->>A: 1 row được giành quyền
+    DB-->>A: 1 row claimed
     B->>DB: UPDATE ... WHERE processed=false
-    Note over DB,B: Chờ hoặc không match sau commit
-    DB-->>B: 0 row
-    A->>DB: Side effect cùng transaction + COMMIT
-    Note over B: Không thực hiện side effect lần hai
+    Note over DB,B: Waits or matches nothing after commit
+    DB-->>B: 0 rows
+    A->>DB: Side effect in same transaction + COMMIT
+    Note over B: Does not execute side effect a second time
 ```
 
-Trong PostgreSQL với transaction isolation phổ biến `READ COMMITTED`, conditional update trên cùng primary key sử dụng row lock để cạnh tranh. **Ví dụ writer ở mục 7 kiểm tra affected rows** và chỉ cập nhật account khi giành được quyền. Phải kiểm thử trên database thực, transaction isolation và hạ tầng của bạn; không giả định mọi datastore dùng cùng semantics.
+In PostgreSQL under the default `READ COMMITTED` isolation level, conditional updates on the same primary key contend via row locks. **The writer example in Section 7 checks affected rows** and updates the account only after winning the claim. Test on your actual database, transaction isolation, and infrastructure; do not assume all datastores share identical semantics.
 
-### 11.1. Vì sao không nên dùng Java synchronized?
+### 11.1. Why not use Java synchronized?
 
-`synchronized` chỉ giới hạn thread trong **một JVM**. Nếu có 8 worker process trên 8 máy, lock ở Worker A không biết lock của Worker B. **DB unique constraint, conditional mutation, row locking hoặc cơ chế leasing/fencing phân tán** mới tạo sự đồng bộ giữa các process.
+`synchronized` only coordinates threads inside **a single JVM**. With 8 worker processes on 8 machines, a lock in Worker A knows nothing about Worker B. Only **DB unique constraints, conditional mutations, row locking, or distributed leasing/fencing** coordinate across processes.
 
-### 11.2. Vì sao vẫn cần phân vùng không chồng nhau?
+### 11.2. Why are non-overlapping partitions still needed?
 
-Atomic gate có thể ngăn cộng tiền trùng nhưng không loại bỏ chi phí đọc, DB locks và broker redelivery. Khi dùng partitioning theo ID, tenant hoặc file, vẫn nên tạo phạm vi không overlap để giảm contention. Cơ chế idempotency là **hàng rào cuối**, không phải lý do thiết kế partitioner tùy ý.
+An atomic gate stops duplicate balance additions, but it does not eliminate read overhead, DB lock contention, or broker redeliveries. When partitioning by ID, tenant, or file, still define non-overlapping ranges to minimize contention. Idempotency is the **last line of defense**, not an excuse for sloppy partitioner design.
 
-## 12. Claim–lease–complete cho hàng đợi công việc dài
+## 12. Claim–lease–complete for long-running work queues
 
-Boolean `processed` phù hợp khi worker có thể giữ transaction trong thời gian ngắn. Nhưng một operation gọi API dài vài phút không nên giữ row lock/DB transaction mở suốt thời gian gọi. Khi ấy có thể dùng trạng thái:
+Boolean `processed` fits short-lived DB transactions. However, an operation calling a multi-minute API should not hold DB row locks or transactions open for the entire call. Instead, use lifecycle states:
 
 ```text
 NEW -> CLAIMED(owner, claimVersion, leaseUntil) -> DONE
            |
-           +-> FAILED_RETRYABLE -> NEW (theo backoff)
-           +-> DEAD_LETTER (lỗi không thể phục hồi)
+           +-> FAILED_RETRYABLE -> NEW (with backoff)
+           +-> DEAD_LETTER (non-recoverable error)
 ```
 
-**Claim** xác lập ai đang sở hữu việc trong một khoảng thời gian; **lease** cho phép thu hồi việc khi worker chết; **fencing token** hoặc phiên bản claim ngăn worker cũ hoàn tất nhầm sau khi quyền sở hữu đã chuyển.
+**Claim** establishes temporary ownership; **lease** allows reclaiming work if a worker crashes; a **fencing token** or claim version prevents a stale worker from falsely completing work after ownership has transferred.
 
-Schema minh họa PostgreSQL:
+Illustrative PostgreSQL schema:
 
 ```sql
 ALTER TABLE incoming_invoice
@@ -429,11 +429,11 @@ ALTER TABLE incoming_invoice
     ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0;
 ```
 
-Đây là **một biến thể mở rộng để minh họa**, không phải migration chạy trực tiếp lên production đã dùng cột `processed` mà không đối chiếu trạng thái cũ. Trong ứng dụng thật nên thống nhất `process_status` với indicator cũ, bổ sung ràng buộc/check constraint và cách backfill.
+This is an **illustrative extended variant**, not a ready-to-run production migration on tables already using `processed` without migrating legacy rows. In real applications, align `process_status` with legacy flags, add check constraints, and plan backfills.
 
-### 12.1. Claim một lô việc không tranh nhau
+### 12.1. Claiming a batch without contention
 
-Ví dụ PostgreSQL với `FOR UPDATE SKIP LOCKED`:
+PostgreSQL example using `FOR UPDATE SKIP LOCKED`:
 
 ```sql
 WITH candidate AS (
@@ -457,9 +457,9 @@ RETURNING i.id, i.account_id, i.amount,
           i.claim_owner, i.claim_version, i.lease_until;
 ```
 
-Transaction claim nên **ngắn**: commit sau khi đã giành việc. Worker sau đó xử lý payload, thực hiện các side effect theo giao thức riêng và chuyển `DONE` nếu còn là owner hợp lệ. Khi lease hết hạn, worker khác có thể claim lại, nên **at-least-once processing vẫn xảy ra**.
+The claim transaction should be **short**: commit immediately after claiming. The worker then processes the payload, executes side effects per protocol, and transitions to `DONE` if it is still the valid owner. When a lease expires, another worker can reclaim the task, so **at-least-once processing still occurs**.
 
-### 12.2. Complete có fencing
+### 12.2. Completion with fencing
 
 ```sql
 UPDATE incoming_invoice
@@ -474,15 +474,15 @@ UPDATE incoming_invoice
    AND claim_version = :claimVersion;
 ```
 
-Chỉ khi affected rows = `1`, worker vẫn có quyền hoàn tất theo **phiên bản claim**. `0` nghĩa là claim đã bị mất/chuyển chủ, ID sai hoặc việc đã hoàn thành. Cần kiểm tra trạng thái và xử lý kết quả đúng theo hợp đồng.
+Only when affected rows = `1` did the worker still hold valid completion authority for that **claim version**. `0` means the claim expired/transferred, the ID is invalid, or the work already finished. Inspect the state and handle the result according to contract.
 
-**Cảnh báo thiết kế:** nếu worker A hết lease sau khi đã gọi API bên ngoài, worker B claim và gọi lại API, câu `UPDATE ... claim_version` chỉ chặn A ghi trạng thái `DONE` sai, **không thu hồi được API call của A**. Cần **business idempotency key truyền tới downstream** hoặc fencing token được downstream thực thi; nếu không, lease chỉ giúp vận hành, không bảo đảm exactly-once.
+**Design warning:** if Worker A's lease expires after calling an external API, and Worker B claims and calls the API again, `UPDATE ... claim_version` only stops A from falsely marking `DONE`—**it cannot undo A's API call**. You need a **business idempotency key forwarded downstream** or downstream-enforced fencing tokens; otherwise leases aid scheduling without guaranteeing exactly-once execution.
 
-## 13. Process indicator trong remote partitioning và remote chunking
+## 13. Process indicators in remote partitioning and remote chunking
 
 ### 13.1. Remote partitioning
 
-Manager tạo `ExecutionContext` dải ID cho từng worker `StepExecution`. Reader scoped theo partition đọc tập ID ổn định, writer qua conditional indicator gate:
+The manager builds an `ExecutionContext` ID range for each worker `StepExecution`. Partition-scoped readers read a stable ID set, and writers pass through the conditional indicator gate:
 
 ```text
 Manager partition 00 -> [0, 100000)
@@ -490,29 +490,29 @@ Manager partition 01 -> [100000, 200000)
 Manager partition 02 -> [200000, 300000)
 ```
 
-Nếu `partition01` thất bại và job restart cùng `JobInstance`, các `StepExecution`/checkpoint hỗ trợ xử lý lại phần chưa xong; indicator giúp tránh tác dụng lặp khi có side effect đã commit nhưng checkpoint chưa kịp lưu. Điều kiện quan trọng là **partition keys, range, source snapshot và identifying JobParameters ổn định**.
+If `partition01` fails and the job restarts with the same `JobInstance`, `StepExecution`/checkpoints resume unfinished work; the indicator prevents duplicate effects if a side effect committed before the checkpoint saved. Key requirement: **partition keys, ranges, source snapshots, and identifying JobParameters must remain stable**.
 
 ### 13.2. Remote chunking
 
-Manager gửi `ChunkRequest`, worker trả `ChunkResponse`. Nếu worker commit xong rồi crash trước reply, broker có thể redeliver cùng chunk. Tại worker, writer dùng operation key hoặc process indicator để bảo vệ nghiệp vụ; manager vẫn cần correlation đúng `jobId/sequence` để ghi nhận kết quả.
+The manager sends `ChunkRequest` messages and workers return `ChunkResponse`. If a worker commits and crashes before replying, the broker may redeliver the same chunk. On the worker, writers use operation keys or process indicators to protect business state; the manager still needs proper `jobId/sequence` correlation to record outcomes.
 
-**Không dùng indicator để thay thế reply:** `processed=true` chứng minh công việc theo contract DB đã hoàn tất, nhưng manager vẫn có thể đang chờ `ChunkResponse`. Cần cơ chế recovery cho reply/ACK và đối chiếu pending requests. Nếu mỗi worker không có một `StepExecution` riêng như remote partitioning, đừng tìm trạng thái partition worker trong `JobRepository` rồi kết luận thiếu metadata.
+**Do not use the indicator as a substitute for replies:** `processed=true` proves work finished per the DB contract, yet the manager may still be waiting for `ChunkResponse`. Build reply/ACK recovery and pending-request reconciliation. Because workers in remote chunking do not each own a `StepExecution` like in remote partitioning, do not look for worker partition state in `JobRepository` and assume metadata is missing.
 
-## 14. Với side effect ngoài database: inbox và outbox
+## 14. External side effects: inbox and outbox
 
-Nếu worker gửi email, publish event hoặc gọi cổng thanh toán, chỉ dùng `processed` trong DB không đủ bảo đảm:
+If a worker sends emails, publishes events, or calls payment gateways, a DB `processed` flag alone is insufficient:
 
 ```text
 DB transaction A:  marked DONE
-External API B:    có thể thất bại, timeout hoặc thành công nhưng mất reply
+External API B:    may fail, time out, or succeed with a lost reply
 ```
 
-Hai phương án cần cân nhắc:
+Two approaches to consider:
 
-1. **Inbox/deduplication table:** lưu operation key duy nhất trong cùng transaction với cập nhật nghiệp vụ DB. Message được giao lại vẫn được nhận, nhưng business operation chỉ áp dụng một lần.
-2. **Transactional outbox:** trong cùng DB transaction, tạo bản ghi event cần phát cùng cập nhật nghiệp vụ và indicator. Một publisher riêng phát event từ outbox; consumer downstream **vẫn phải idempotent** vì publisher có thể phát lại sau crash.
+1. **Inbox/deduplication table:** persist a unique operation key in the same transaction as the DB business update. Redelivered messages are still received, but the business operation applies only once.
+2. **Transactional outbox:** in the same DB transaction, insert an outbox event row alongside the business update and indicator. A separate publisher dispatches events from the outbox; downstream consumers **must still be idempotent** because the publisher can resend after a crash.
 
-Ví dụ outbox tối giản:
+Minimal outbox example:
 
 ```sql
 CREATE TABLE business_outbox (
@@ -524,90 +524,90 @@ CREATE TABLE business_outbox (
 );
 ```
 
-Trong cùng transaction ghi `account_total` + `incoming_invoice.processed`, ứng dụng thêm outbox event theo `operation_key` bền vững. Publisher có thể gửi ít nhất một lần; consumer dùng `event_id/operation_key` chống trùng. Không gọi API ngoài DB rồi tự coi `processed=true` là bảo đảm chính xác một lần.
+In the same transaction that updates `account_total` + `incoming_invoice.processed`, insert an outbox event keyed by a durable `operation_key`. The publisher provides at-least-once delivery; consumers deduplicate using `event_id/operation_key`. Never invoke an external API and treat `processed=true` alone as an exactly-once guarantee.
 
-## 15. Kiểm tra các cửa sổ lỗi
+## 15. Inspecting failure windows
 
-| Thời điểm sự cố | Process indicator sẽ thế nào nếu cùng DB transaction? | Phản ứng mong đợi |
+| Failure point | What is the indicator state if in the same DB transaction? | Expected behavior |
 | --- | --- | --- |
-| Crash trước conditional update | `false` | Có thể xử lý lại |
-| Crash sau update indicator nhưng **trước commit** | Transaction rollback, `false` | Có thể xử lý lại, không ghi trùng |
-| Crash sau business update nhưng **trước commit** | Cả business và indicator rollback | Có thể xử lý lại |
-| Commit thành công, worker crash trước reply/ACK | `true` | Broker redelivery có thể xảy ra, writer bỏ qua side effect |
-| Reader đọc giá trị `false` cũ, worker khác đã commit | DB thực tế `true` | Conditional update trả `0`; không ghi lần hai |
-| Lỗi dữ liệu khiến writer ném exception | Transaction rollback | Retry/skip theo policy, không mark `DONE` |
-| API ngoài DB thành công nhưng transaction rollback | Indicator vẫn `false` | Phải dùng downstream idempotency/outbox; indicator một mình chưa đủ |
-| Lease hết hạn nhưng worker cũ vẫn chạy | Claim đổi owner/version | Fencing chặn stale completion; external side effect vẫn cần chống trùng |
+| Crash before conditional update | `false` | Can be reprocessed |
+| Crash after indicator update, **before commit** | Transaction rolls back, `false` | Can be reprocessed without duplicates |
+| Crash after business update, **before commit** | Both business update and indicator roll back | Can be reprocessed |
+| Commit succeeded, worker crashes before reply/ACK | `true` | Broker may redeliver; writer skips side effect |
+| Reader saw stale `false`; another worker committed | DB actually holds `true` | Conditional update returns `0`; no second write |
+| Data error causes writer to throw exception | Transaction rolls back | Retry/skip per policy; not marked `DONE` |
+| External API succeeded, then DB transaction rolled back | Indicator remains `false` | Requires downstream idempotency/outbox; indicator alone is insufficient |
+| Lease expired while old worker kept running | Claim changed owner/version | Fencing blocks stale completion; external side effects still require deduplication |
 
-**Đừng bỏ qua trạng thái “không biết”:** database timeout có thể xảy ra sau khi server đã commit nhưng client không nhận ACK commit. Khi retry, conditional indicator gate và unique business key giúp đối chiếu quyết định đã commit thay vì luôn áp dụng side effect lần nữa.
+**Do not ignore "unknown" states:** a database timeout can happen after the server committed when the client missed the commit ACK. On retry, the conditional indicator gate and unique business key reconcile against committed state instead of blindly re-applying side effects.
 
-## 16. Retry, skip và lỗi không thể phục hồi
+## 16. Retry, skip, and non-recoverable errors
 
-Spring Batch có thể retry các exception tạm thời trong chunk-oriented step. Nhưng với process indicator:
+Spring Batch can retry transient exceptions in chunk-oriented steps. With process indicators:
 
-- **Lỗi tạm thời:** deadlock, DB timeout, retry sau rollback với backoff hữu hạn.
-- **Lỗi dữ liệu:** bản ghi không hợp lệ phải vào trạng thái `REJECTED/DEAD_LETTER` hoặc được ghi nhận theo skip policy có chủ đích; không đánh dấu `DONE` nếu chưa thực hiện side effect.
-- **Lỗi không rõ commit:** kiểm tra indicator và outcome bằng business key trước khi gọi lại dịch vụ bên ngoài.
-- **Lỗi schema/serializer:** có thể xảy ra **trước reader/processor/writer** khi remote messaging nhận payload, nên cần thêm monitoring và DLQ ở tầng broker.
+- **Transient errors:** deadlocks, DB timeouts—retry after rollback with bounded backoff.
+- **Data errors:** invalid records must move to `REJECTED/DEAD_LETTER` or be recorded under an explicit skip policy; never mark `DONE` if the side effect did not execute.
+- **Uncertain commit errors:** verify the indicator and business-key outcome before re-invoking external services.
+- **Schema/serializer errors:** can occur **before reader/processor/writer** when remote messaging deserializes payloads, requiring broker-level monitoring and DLQs.
 
-Nếu một `ItemWriter` thực hiện nhiều câu lệnh có side effect và một câu ném exception, Spring Batch thường rollback chunk transaction theo chính sách được cấu hình. **Không dùng `noRollback(...)` một cách máy móc** cho các lỗi ảnh hưởng tới indicator, nếu không cờ có thể commit trong khi nghiệp vụ chưa xong.
+If an `ItemWriter` runs multiple side-effect statements and one throws an exception, Spring Batch typically rolls back the chunk transaction according to configured rules. **Never blindly apply `noRollback(...)`** to errors affecting the indicator, or the flag may commit while business state remains incomplete.
 
-Với skip policy, định nghĩa rõ sự khác nhau giữa **DONE**, **SKIPPED** và **FAILED**. Một bản ghi bị skip có thể không bao giờ được đọc lại nếu reader chỉ lọc `NEW`; phải có quy trình xử lý dữ liệu lỗi riêng.
+With skip policies, clearly distinguish **DONE**, **SKIPPED**, and **FAILED**. A skipped record might never be re-read if a reader only filters `NEW`; build a dedicated handling workflow for errored records.
 
-## 17. Đo nút thắt khi indicator làm tăng contention
+## 17. Measuring bottlenecks when indicators add contention
 
-Indicator giúp correctness nhưng mỗi bản ghi cần ít nhất một mutation/lock để chuyển trạng thái. Khi tăng số worker, DB có thể trở thành nút thắt mới.
+Indicators improve correctness, yet every record requires at least one mutation/lock to transition state. As workers scale up, the DB can become the new bottleneck.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `rowsRead/sec` | Năng lực reader, có thể bao gồm bản ghi `DONE` được đọc lại |
-| `businessOperationsApplied/sec` | Side effect hợp lệ đã commit, KPI năng suất chính |
-| `duplicateGateRejected/sec` | Nhiều worker/restart đang thấy lại cùng operation |
-| `indicatorUpdateLatency` p95/p99 | Chi phí lock/update process indicator |
-| Lock wait/deadlock/rollback | Tranh chấp giữa worker |
-| `NEW/CLAIMED/DONE` backlog và oldest age | Số việc chưa xong, lease kẹt |
-| Retry/redelivery/DLQ | Mức độ mất ổn định ở broker và worker |
-| `JobExecution`/`StepExecution` status | Sức khỏe tổng thể của batch step |
-| Missing/duplicate business IDs | Tính đúng cuối cùng |
+| `rowsRead/sec` | Reader throughput, which may include re-read `DONE` records |
+| `businessOperationsApplied/sec` | Committed valid side effects—the primary productivity KPI |
+| `duplicateGateRejected/sec` | Multiple workers or restarts encountering the same operation again |
+| `indicatorUpdateLatency` p95/p99 | Lock and update cost on the process indicator |
+| Lock waits/deadlocks/rollbacks | Contention between workers |
+| `NEW/CLAIMED/DONE` backlog & oldest age | Pending work and stuck leases |
+| Retry/redelivery/DLQ | Instability in broker and workers |
+| `JobExecution`/`StepExecution` status | Overall batch step health |
+| Missing/duplicate business IDs | Final data correctness |
 
-### 17.1. Sizing minh họa
+### 17.1. Illustrative sizing
 
 ```text
-Input:                          2.000.000 invoices
+Input:                          2,000,000 invoices
 Chunk size:                           200
-Số chunk logic:                     10.000
-4 worker x 2 consumer:                 8 đường xử lý đồng thời (lý thuyết)
+Logical chunks:                    10,000
+4 workers x 2 consumers:               8 concurrent lanes (theoretical)
 ```
 
-Tăng thành 16 hoặc 32 consumer không có nghĩa throughput gấp đôi/bốn nếu tất cả cùng cập nhật một số ít `account_total.account_id`. Tại đây **row-lock hotspot** có thể khiến thời gian chờ lớn hơn lợi ích song song. Có thể phân vùng theo `account_id` để giảm tranh chấp, xử lý aggregate bằng staging rồi merge hoặc dùng thiết kế có thứ tự theo business key.
+Scaling to 16 or 32 consumers will not double or quadruple throughput if they all update a small number of `account_total.account_id` rows. **Row-lock hotspots** can make wait times outweigh parallelism gains. Partition by `account_id` to reduce contention, aggregate via staging tables before merging, or enforce ordered processing per business key.
 
-**Đánh giá throughput bằng số operation nghiệp vụ đã commit đúng, không chỉ bằng số item được reader trả ra hoặc số message ACK.**
+**Measure throughput by accurately committed business operations, not just items returned by readers or broker ACKs.**
 
-## 18. Kiểm thử bắt buộc trước production
+## 18. Mandatory pre-production testing
 
-Một bài lab nên có PostgreSQL thật (hoặc DB tương đương), `JobRepository`, dataset đầu vào cố định và khả năng kill worker tại những mốc quan trọng. Thử với 1.000 invoice:
+A test lab should include a real PostgreSQL instance (or equivalent DB), `JobRepository`, a fixed input dataset, and the ability to kill workers at critical boundaries. Test with 1,000 invoices:
 
-1. **Baseline:** chạy một worker, tất cả indicator chuyển `DONE`, tổng tiền theo `account_id` bằng phép cộng chính xác của input.
-2. **Replay:** chạy lại cùng 1.000 bản ghi bằng reader không lọc `processed`; tổng tiền không thay đổi, chỉ số duplicate gate tăng đúng.
-3. **Two workers same ID:** cố tình cho hai worker nhận cùng ID; sau commit, tổng tiền chỉ cộng một lần.
-4. **Crash sau indicator update trước commit:** ép rollback; kiểm cả cờ và tổng tiền quay về trước transaction.
-5. **Crash sau commit trước reply/ACK:** redeliver cùng request; marker không giúp reply tự về nhưng business side effect không lặp.
-6. **Paging regression:** thử reader lọc `processed=false` và đổi flag giữa các trang để phát hiện skip; so với reader theo dải ID ổn định.
-7. **Restart JobInstance:** giữ identifying parameters/snapshot, kiểm `ExecutionContext` và số operation thực sự áp dụng.
-8. **Lỗi business update:** không có dòng `account_total`; đảm bảo writer throw và indicator rollback.
-9. **Lease expiry:** worker A còn sống nhưng lease hết; B claim lại. Fencing loại stale completion, downstream vẫn phải idempotent.
-10. **External side effect:** publish outbox rồi kill publisher trước mark published; consumer dedupe đúng khi event được gửi lại.
-11. **Load test:** chạy concurrency 1, 2, 4, 8, 16 với input giống nhau; ghi throughput, lock waits, deadlocks, CPU/heap và DB pool.
+1. **Baseline:** run a single worker; all indicators become `DONE`, and sums by `account_id` match exact input totals.
+2. **Replay:** re-run the same 1,000 records using a reader without `processed` filtering; totals remain unchanged, and duplicate-gate metrics increment accurately.
+3. **Two workers, same ID:** intentionally assign the same ID to two workers; after commit, the total increases only once.
+4. **Crash after indicator update before commit:** force rollback; verify both the flag and total revert to pre-transaction state.
+5. **Crash after commit before reply/ACK:** redeliver the same request; the flag does not magically deliver the reply, yet the business side effect is not duplicated.
+6. **Paging regression:** test a reader filtering `processed=false` while flipping flags between pages to observe skips; compare against a stable ID-range reader.
+7. **Restart JobInstance:** keep identifying parameters/snapshot stable, inspect `ExecutionContext` and actual applied operation count.
+8. **Business update failure:** omit an `account_total` row; verify the writer throws and the indicator rolls back.
+9. **Lease expiry:** Worker A remains alive after lease expires; B reclaims. Fencing rejects stale completion, while downstream remains idempotent.
+10. **External side effect:** publish to outbox and kill the publisher before marking published; confirm the consumer deduplicates redelivered events.
+11. **Load test:** run concurrency 1, 2, 4, 8, 16 with identical inputs; record throughput, lock waits, deadlocks, CPU/heap, and DB pool metrics.
 
-### SQL đối soát dữ liệu
+### Data reconciliation SQL
 
 ```sql
--- Việc chưa xử lý
+-- Remaining unprocessed work
 SELECT COUNT(*) AS remaining
 FROM incoming_invoice
 WHERE processed = FALSE;
 
--- Đối chiếu tổng tiền đầu vào theo account với kết quả
+-- Reconcile input totals per account against target balances
 SELECT i.account_id,
        SUM(i.amount) AS expected_total,
        a.total_amount AS actual_total
@@ -617,65 +617,65 @@ GROUP BY i.account_id, a.total_amount
 HAVING SUM(i.amount) <> a.total_amount;
 ```
 
-Truy vấn thứ hai chỉ đúng trong **bài lab** khi `account_total` ban đầu bằng `0` và chỉ có các invoice trong input được phép cộng. Trong hệ thống thật có số dư cũ, điều chỉnh/hủy giao dịch hoặc nhiều nguồn đóng góp, cần đối chiếu theo **snapshot, operation type và thời kỳ** thay vì lấy tổng toàn bảng.
+The second query only holds in a **lab setup** where `account_total` starts at `0` and only input invoices contribute. Real systems with prior balances, adjustments/cancellations, or multiple sources must reconcile by **snapshot, operation type, and period** rather than summing the entire table.
 
-### Unit/integration test writer cần xác minh gì?
+### What should writer unit/integration tests verify?
 
-Một ca test thiết yếu: mở transaction, gọi writer với `InvoiceWork(id=11, amount=150)`, xác nhận indicator được cập nhật và account tăng `150`. Commit, gọi writer lần hai với cùng ID, xác nhận account không đổi. Lặp lại trong hai transaction chạy đồng thời và thử rollback sau conditional update. **Unit test mock `JdbcTemplate` không chứng minh được tính atomic và row lock**; dùng integration test DB thật.
+An essential test case: open a transaction, invoke the writer with `InvoiceWork(id=11, amount=150)`, verify the indicator updates and the account increases by `150`. Commit, call the writer a second time with the same ID, and verify the account stays unchanged. Repeat across two concurrent transactions and test rollback after the conditional update. **Unit tests mocking `JdbcTemplate` cannot prove atomicity or row locking**; write integration tests against a real database.
 
-## 19. Khi nào không nên dùng process indicator?
+## 19. When NOT to use a process indicator
 
-Pattern không phải lúc nào cũng tối ưu:
+The pattern is not always optimal:
 
-| Hoàn cảnh | Bất lợi | Phương án cần cân nhắc |
+| Situation | Drawback | Alternatives to consider |
 | --- | --- | --- |
-| Nguồn dữ liệu read-only hoặc từ bên ngoài | Không thể cập nhật cột trạng thái trên nguồn | Inbox/deduplication table riêng, staging DB |
-| Hàng tỷ bản ghi immutable | Update flag gây write amplification, index churn, vacuum | Immutable event log + business idempotency key / checkpoint |
-| Side effect chủ yếu là payment/API ngoài DB | Indicator không thể atomic với remote API | Idempotency key tại downstream, outbox/saga phù hợp |
-| Nhiều worker cập nhật một hot row | Lock contention hạn chế mở rộng | Shard theo business key, staging/aggregate |
-| Một input phải xử lý qua nhiều phiên bản workflow | Một boolean không diễn tả đủ trạng thái | Key theo operation + workflow version, state machine |
-| Cần reset/reprocess một phần lịch sử | Đặt `processed=false` có thể lặp side effect | Chạy bù/compensating event, versioned operation key |
+| Read-only or external data source | Cannot add/update status columns on source | Separate inbox/deduplication table, staging DB |
+| Billions of immutable records | Flag updates cause write amplification, index churn, vacuuming | Immutable event log + business idempotency key / checkpoint |
+| Side effects are mostly external payments/APIs | Indicator cannot be atomic with remote APIs | Downstream idempotency keys, appropriate outbox/saga |
+| Many workers updating one hot row | Lock contention limits scaling | Shard by business key, staging/aggregation |
+| One input passes through multiple workflow versions | A single boolean cannot represent states | Key by operation + workflow version, state machine |
+| Need to reset/reprocess historical slices | Setting `processed=false` risks repeating side effects | Compensating runs/events, versioned operation keys |
 
-Nếu bài toán chỉ cần quét tuần tự một file immutable một lần mỗi ngày, có checkpoint ổn định và không có replay nguy hiểm, thêm cột indicator trên từng item có thể là overhead không cần thiết. Hãy chọn pattern dựa trên **điểm lỗi thực tế** và **bảo đảm dữ liệu mong muốn**.
+If a job simply scans an immutable file sequentially once a day with stable checkpoints and no dangerous replay, adding an indicator column per item can be unnecessary overhead. Choose patterns based on **actual failure points** and **required data guarantees**.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-check exercises
 
-**Câu 1.** Vì sao `if (!processed) { updateBalance(); markProcessed(); }` có thể sai khi có hai worker?
+**Question 1.** Why can `if (!processed) { updateBalance(); markProcessed(); }` fail with two workers?
 
-**Đáp án:** Đây là check-then-act race nếu không khóa/atomic update trong cùng DB transaction. Hai worker có thể cùng đọc `false` và cộng tiền hai lần. Dùng conditional `UPDATE ... WHERE processed=false`, kiểm affected rows và ghi business cùng transaction.
+**Answer:** It is a check-then-act race unless locked/updated atomically within the same DB transaction. Both workers can read `false` and credit the balance twice. Use conditional `UPDATE ... WHERE processed=false`, inspect affected rows, and perform the business write in the same transaction.
 
-**Câu 2.** Có phải `processed=true` luôn chứng minh email đã được gửi chính xác một lần?
+**Question 2.** Does `processed=true` always prove an email was sent exactly once?
 
-**Đáp án:** Không. Email nằm ngoài DB transaction; có thể gửi thành công nhưng DB rollback, hoặc DB commit mà email thất bại. Cần outbox/downstream idempotency và recovery.
+**Answer:** No. Sending email sits outside the DB transaction; it could succeed while the DB rolls back, or the DB could commit while email sending fails. You need an outbox/downstream idempotency and recovery mechanism.
 
-**Câu 3.** `JdbcPagingItemReader` lọc `processed=false`, writer chuyển cờ `true` giữa các trang. Có thể có lỗi gì?
+**Question 3.** `JdbcPagingItemReader` filters `processed=false`, while the writer flips the flag to `true` between pages. What bug can occur?
 
-**Đáp án:** Tập dữ liệu được phân trang thay đổi, có thể skip hoặc đọc lặp tùy thuật toán paging/SQL/isolation. Đọc theo khóa ổn định, hoặc dùng chiến lược claim/reader được kiểm thử với mutation của indicator.
+**Answer:** The paginated dataset shrinks dynamically, causing skips or duplicate reads depending on paging algorithm/SQL/isolation. Read by stable key ranges, or use a claiming/reader strategy explicitly tested against indicator mutations.
 
-**Câu 4.** Vì sao `saveState(false)` không làm một `ItemReader` stateful trở nên thread-safe?
+**Question 4.** Why doesn't `saveState(false)` make a stateful `ItemReader` thread-safe?
 
-**Đáp án:** Nó chỉ thay đổi cách lưu trạng thái phục vụ restart, không bảo vệ mutable cursor/paging position khỏi truy cập đồng thời.
+**Answer:** It only changes whether restart state is persisted; it does not protect mutable cursor/paging positions from concurrent access.
 
-**Câu 5.** Worker A giữ lease tới 10:00, chậm đến 10:01. Worker B giành lại việc và gọi API. Fencing version có ngăn A đã gọi API ở 10:00:59 không?
+**Question 5.** Worker A holds a lease until 10:00, stalls until 10:01. Worker B reclaims the task and calls the API. Does the fencing version prevent A from having called the API at 10:00:59?
 
-**Đáp án:** Không. Fencing kiểm quyền hoàn thành ở DB hoặc downstream có hỗ trợ fencing; không thể đảo ngược external side effect đã xảy ra. API cần idempotency key hoặc cơ chế bù trừ phù hợp.
+**Answer:** No. Fencing controls completion authority at the DB or a fencing-aware downstream; it cannot undo external side effects already executed. The API needs an idempotency key or appropriate compensation.
 
-**Câu 6.** Tại sao broker ACK và `JobExecution=COMPLETED` vẫn chưa đủ chứng minh 1.000 invoice được ghi đúng một lần?
+**Question 6.** Why are broker ACKs and `JobExecution=COMPLETED` still insufficient to prove 1,000 invoices were written exactly once?
 
-**Đáp án:** ACK là giao vận, JobRepository là trạng thái batch. Phải đối chiếu business keys, indicator, side effects và các cơ chế dedupe thực tế.
+**Answer:** ACKs are transport-level and `JobRepository` tracks batch state. You must reconcile business keys, indicators, side effects, and actual deduplication mechanisms.
 
-**Câu 7.** Nếu hai bảng `incoming_invoice` và `account_total` nằm ở hai database không có transaction chung, conditional update có tự đảm bảo atomic không?
+**Question 7.** If `incoming_invoice` and `account_total` reside in two separate databases without a shared transaction, does conditional update automatically guarantee atomicity?
 
-**Đáp án:** Không. Cần cơ chế điều phối/consistency phù hợp như inbox/outbox, idempotency và reconciliation hoặc giao thức giao dịch phân tán được thiết kế riêng; không được giả định atomicity.
+**Answer:** No. You need an appropriate coordination/consistency mechanism such as inbox/outbox, idempotency with reconciliation, or an explicitly designed distributed transaction protocol; never assume atomicity.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring Batch — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): transaction boundary và commit chunk.
-- [Spring Batch — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring.html): reader, writer, transaction manager và cấu hình step.
-- [Spring Batch — ItemStream](https://docs.spring.io/spring-batch/reference/readers-and-writers/item-stream.html): `ExecutionContext`, `open`/`update`/`close` và checkpoint.
-- [Spring Batch — Database ItemReaders and ItemWriters](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): cursor/paging reader và yêu cầu sort key.
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning, remote processing và thread safety.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): phạm vi transaction, rollback và datasource.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) và [`SELECT`](https://www.postgresql.org/docs/current/sql-select.html): row locking và `FOR UPDATE SKIP LOCKED`.
+- [Spring Batch — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): transaction boundaries and chunk commits.
+- [Spring Batch — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring.html): reader, writer, transaction manager, and step configuration.
+- [Spring Batch — ItemStream](https://docs.spring.io/spring-batch/reference/readers-and-writers/item-stream.html): `ExecutionContext`, `open`/`update`/`close`, and checkpointing.
+- [Spring Batch — Database ItemReaders and ItemWriters](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): cursor/paging readers and sort key requirements.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, remote processing, and thread safety.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction scope, rollback, and datasources.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) and [`SELECT`](https://www.postgresql.org/docs/current/sql-select.html): row locking and `FOR UPDATE SKIP LOCKED`.
 
-**Ghi nhớ:** **Process indicator pattern** gắn trạng thái `NEW/DONE` hoặc `processed=false/true` với từng **business operation**. Giá trị cốt lõi nằm ở **atomic conditional update + side effect trong cùng transaction**; checkpoint của Spring Batch vẫn là lớp điều phối riêng. Khi triển khai nhiều worker, phải tránh race, thiết kế reader không skip do cột lọc thay đổi, có claim/lease/fencing nếu cần, và dùng business idempotency/outbox cho tác động ngoài DB. Đo thành công bằng **operation nghiệp vụ được commit chính xác**, không chỉ bằng read count, ACK hoặc trạng thái `COMPLETED`.
+**Takeaway:** The **Process indicator pattern** binds `NEW/DONE` or `processed=false/true` state to each **business operation**. Its core value lies in **atomic conditional updates + side effects in the same transaction**; Spring Batch checkpoints remain a separate orchestration layer. When deploying multiple workers, prevent races, design readers that never skip when filter columns change, add claim/lease/fencing when needed, and use business idempotency/outbox for non-DB effects. Measure success by **accurately committed business operations**, not merely read counts, ACKs, or `COMPLETED` status.

@@ -1,28 +1,28 @@
-# Thuộc tính nhị phân và cách ánh xạ objectGUID theo yêu cầu ứng dụng
+# Binary Attributes and Mapping objectGUID to Application Requirements
 
-Một ứng dụng Spring Boot dùng Spring Data LDAP có thể đọc người dùng từ nhiều loại directory. Khi thử nghiệm với OpenLDAP, lập trình viên thường thấy các thuộc tính chuỗi như `uid`, `cn`, `mail` hoặc `entryUUID`; nhưng khi kết nối Microsoft Active Directory (AD), một thuộc tính quan trọng là **`objectGUID`** lại được trả về như **16 byte nhị phân**. Nếu ứng dụng gọi `getStringAttribute("objectGUID")` hoặc `new String(bytes)`, giá trị thu được có thể sai, không đọc được, hoặc không khớp GUID mà công cụ quản trị AD hiển thị.
+A Spring Boot application using Spring Data LDAP may read users from multiple types of directories. When experimenting with OpenLDAP, developers commonly see string attributes such as `uid`, `cn`, `mail`, or `entryUUID`; however, when connecting to Microsoft Active Directory (AD), a crucial attribute—**`objectGUID`**—is returned as **16 binary bytes**. If an application calls `getStringAttribute("objectGUID")` or `new String(bytes)`, the resulting value can be corrupted, unreadable, or fail to match the GUID shown in AD administrative tools.
 
-Thách thức không chỉ là đổi 16 byte sang chuỗi. **`objectGUID` có cách biểu diễn byte đặc thù**, khác cách đọc tuần tự một UUID theo thứ tự mạng. Ứng dụng cần quyết định lưu nguyên `byte[]`, lưu `UUID` Java hay lưu chuỗi GUID chuẩn; đồng thời phải hiểu DN có thể đổi nhưng GUID của cùng đối tượng thường được giữ trong vòng đời AD phù hợp.
+The challenge is not merely converting 16 bytes into a string. **`objectGUID` uses a specific byte representation**, different from sequentially reading a UUID in network byte order. An application must decide whether to store raw `byte[]`, a Java `UUID`, or a canonical GUID string, while also understanding that DNs can change even though the same object's GUID is typically preserved across an AD-supported lifecycle.
 
-Bài **Khác biệt máy chủ** thuộc module **SPRING_DATA_LDAP** trình bày cách nhận biết thuộc tính nhị phân, đọc qua `LdapTemplate`/JNDI, chuyển `objectGUID` sang `UUID` chính xác, xây filter tìm theo GUID, sử dụng trong ánh xạ định danh với database và kiểm thử trên directory. Đây là phần bổ sung cho repository, LDAP ODM, DN/`objectClass`/schema, CRUD, filter an toàn và bảo mật kết nối.
+This **Server Differences** lesson in the **SPRING_DATA_LDAP** module covers how to recognize binary attributes, read them through `LdapTemplate`/JNDI, convert `objectGUID` to `UUID` accurately, construct GUID-based search filters, use them for database identity mapping, and test against directories. It complements repository usage, LDAP ODM, DN/`objectClass`/schema, CRUD, safe filters, and connection security.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt giá trị LDAP kiểu chuỗi, kiểu nhị phân và biểu diễn Base64 trong LDIF.
-2. Giải thích `objectGUID` trong Active Directory khác `entryUUID` của các directory hỗ trợ RFC 4530 như thế nào.
-3. Đọc `objectGUID` thành `byte[]` qua `LdapTemplate`/`DirContextOperations` và xử lý khi JNDI không nhận diện đúng kiểu binary.
-4. Chuyển **16 byte AD GUID** sang `java.util.UUID` theo quy tắc endian hỗn hợp và chuyển ngược khi cần truy vấn.
-5. Tạo LDAP filter nhị phân với giá trị octet được escape theo RFC 4515, không ghép thẳng GUID hiển thị vào `(objectGUID=...)`.
-6. Thiết kế phép chiếu DTO hoặc ánh xạ ODM phù hợp, không vô tình ghi vào attribute `objectGUID` do server quản lý.
-7. Kiểm thử byte order, DN/ACL/schema, truy vấn theo GUID và vòng đời rename/delete/recreate.
+1. Distinguish LDAP string values, binary values, and Base64 representations in LDIF.
+2. Explain how Active Directory's `objectGUID` differs from `entryUUID` in RFC 4530-compliant directories.
+3. Read `objectGUID` as `byte[]` via `LdapTemplate`/`DirContextOperations` and handle cases where JNDI does not automatically recognize binary types.
+4. Convert **16 AD GUID bytes** to `java.util.UUID` using mixed-endian rules and convert back when querying.
+5. Build binary LDAP filters with RFC 4515 octet-escaped values rather than pasting display GUID strings into `(objectGUID=...)`.
+6. Design appropriate DTO projections or ODM mappings without accidentally writing to the server-managed `objectGUID` attribute.
+7. Test byte ordering, DN/ACL/schema behavior, GUID lookups, and rename/delete/recreate lifecycles.
 
-## 2. LDAP không chỉ có thuộc tính String
+## 2. LDAP Has More Than String Attributes
 
-Một LDAP entry có **DN** và tập attribute theo schema. Mỗi attribute có cú pháp và quy tắc so khớp; không phải tất cả đều là chuỗi UTF-8 thông thường.
+An LDAP entry has a **DN** and a set of attributes defined by its schema. Each attribute has a syntax and matching rules; not all of them are ordinary UTF-8 strings.
 
-Ví dụ AD:
+AD example:
 
 ~~~text
 DC=corp,DC=example
@@ -31,110 +31,110 @@ DC=corp,DC=example
         sAMAccountName: lan
         cn: Lan Nguyen
         mail: lan@corp.example
-        objectGUID: <16 byte binary do AD cấp>
+        objectGUID: <16-byte binary assigned by AD>
 ~~~
 
-| Attribute ví dụ | Kiểu dữ liệu khi ứng dụng Java thường đọc | Lưu ý |
+| Example Attribute | Data Type Typically Read in Java | Notes |
 | --- | --- | --- |
-| `cn`, `mail`, `sAMAccountName` | `String` hoặc nhiều chuỗi tùy schema. | Có thể thay đổi; không dùng làm định danh entry bất biến. |
-| `objectGUID` (AD) | `byte[]` gồm 16 byte. | Là GUID do AD gán cho đối tượng, cần chuyển endian đúng khi hiển thị. |
-| `objectSid` (AD) | `byte[]`. | Là Security Identifier, **không phải GUID** và không dùng bộ chuyển mã `objectGUID`. |
-| `thumbnailPhoto`/`jpegPhoto` | Dữ liệu ảnh nhị phân. | Kích thước có thể lớn; chỉ đọc khi cần, không ép sang String. |
-| `userCertificate` | Thường là byte nhị phân theo cú pháp attribute. | Xử lý như certificate theo thư viện thích hợp, không decode như text. |
-| `entryUUID` (server hỗ trợ RFC 4530) | Thường là chuỗi UUID theo cú pháp được chuẩn quy định. | Không giả định là 16 byte theo dạng `objectGUID` của AD. |
+| `cn`, `mail`, `sAMAccountName` | `String` or multiple strings depending on schema. | Can change; do not use as an immutable entry identifier. |
+| `objectGUID` (AD) | `byte[]` of 16 bytes. | GUID assigned by AD to the object; requires proper endian conversion for display. |
+| `objectSid` (AD) | `byte[]`. | Security Identifier; **not a GUID** and does not use the `objectGUID` codec. |
+| `thumbnailPhoto`/`jpegPhoto` | Binary image data. | Can be large; read only when needed, never cast to String. |
+| `userCertificate` | Typically binary bytes per attribute syntax. | Handle as a certificate with an appropriate library, not decoded as text. |
+| `entryUUID` (RFC 4530 servers) | Usually a UUID string matching standard syntax. | Do not assume it is a 16-byte binary like AD's `objectGUID`. |
 
-Chính **schema của server** và cấu hình client quyết định cách một attribute được biểu diễn khi đi qua JNDI. Một tên thuộc tính giống nhau không nhất thiết có cùng ngữ nghĩa trên các sản phẩm LDAP khác nhau; kiểm tra directory đang dùng trước khi code mapper.
+The **server schema** and client configuration determine how an attribute is represented when passing through JNDI. Identical attribute names do not necessarily carry identical semantics across different LDAP products; verify the target directory before writing mappers.
 
-### 2.1. Dấu `::` trong LDIF là Base64, không phải giá trị GUID dạng text
+### 2.1. `::` in LDIF Means Base64, Not a Text GUID Value
 
-Khi xuất một thuộc tính nhị phân bằng `ldapsearch -LLL`, bạn có thể gặp dạng:
+When exporting a binary attribute with `ldapsearch -LLL`, you may see:
 
 ~~~ldif
 dn: CN=Lan Nguyen,OU=People,DC=corp,DC=example
 cn: Lan Nguyen
-objectGUID:: <gia-tri-Base64-cua-16-byte>
+objectGUID:: <Base64-value-of-16-bytes>
 ~~~
 
-Dòng này **chỉ mang tính minh họa**; chuỗi trong dấu ngoặc nhọn không phải LDIF có thể import. Trong LDIF, một dấu hai chấm `:` chỉ một giá trị có thể hiển thị trực tiếp; hai dấu `::` biểu thị **giá trị đã mã hóa Base64**. Base64 chỉ là cách biểu diễn 16 byte trong văn bản, không thay đổi quy tắc endian của GUID.
+This snippet is **illustrative only**; placeholder text in angle brackets is not importable LDIF. In LDIF, a single colon `:` indicates a directly printable value, whereas a double colon `::` indicates a **Base64-encoded value**. Base64 is solely a text encoding of the 16 bytes and does not change the GUID endianness rules.
 
-Quy trình đọc đúng là:
+The proper reading pipeline is:
 
 ~~~text
-LDAP attribute -> 16 byte gốc
+LDAP attribute -> raw 16 bytes
     ├── Java JNDI: byte[]
-    ├── LDIF export: Base64 của 16 byte
-    └── GUID hiển thị: chuyển byte order rồi định dạng UUID chuẩn
+    ├── LDIF export: Base64 of 16 bytes
+    └── Display GUID: convert byte order then format as standard UUID
 ~~~
 
-Không thực hiện `Base64.getDecoder().decode(...)` trên một `byte[]` đã là dữ liệu gốc từ JNDI. Chỉ cần Base64 decode khi bạn **đang đọc biểu diễn LDIF dạng văn bản** đã xác định rõ.
+Do not call `Base64.getDecoder().decode(...)` on a `byte[]` that already came directly as raw bytes from JNDI. Only Base64-decode when **reading an explicit text LDIF representation**.
 
-## 3. `objectGUID` là gì và ổn định tới đâu?
+## 3. What Is `objectGUID` and How Stable Is It?
 
-Trong Active Directory, `objectGUID` là thuộc tính định danh đối tượng do hệ thống quản lý. Nó thường giữ nguyên khi đối tượng được **đổi tên hoặc chuyển OU** trong những thao tác di chuyển được hỗ trợ, dù DN và tên đăng nhập có thể thay đổi.
+In Active Directory, `objectGUID` is a system-managed object identifier attribute. It normally remains unchanged when the object is **renamed or moved between OUs** via supported move operations, even though its DN and login name may change.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước rename:
+Before rename:
 DN:         CN=Lan Nguyen,OU=People,DC=corp,DC=example
 objectGUID: 00112233-4455-6677-8899-aabbccddeeff
 
-Sau rename:
+After rename:
 DN:         CN=Lan N.,OU=Engineering,DC=corp,DC=example
 objectGUID: 00112233-4455-6677-8899-aabbccddeeff
 ~~~
 
-GUID trên chỉ là dữ liệu mẫu. Trong trường hợp này, ứng dụng có thể xác định đây vẫn là cùng đối tượng nhờ GUID, không dựa vào DN đã thay đổi.
+The GUID above is sample data. In this scenario, the application can determine it is still the same object via the GUID rather than relying on the changed DN.
 
-**Nhưng không có định danh nào bất biến qua mọi kiểu chuyển đổi hệ thống**:
+**However, no identifier is immutable across every kind of system transition**:
 
-- **Rename/move hợp lệ trong cùng môi trường AD:** `objectGUID` thường được giữ.
-- **Xóa rồi tạo đối tượng mới trùng DN hoặc username:** đối tượng mới thường có `objectGUID` khác; không tự gắn vào dữ liệu người cũ.
-- **Import/migration, tái tạo tài khoản ở forest khác:** GUID có thể thay; phải có quy trình mapping đáng tin cậy, không nối tự động qua email.
-- **Nhiều directory:** cần namespace theo nguồn; không coi một chuỗi GUID duy nhất là ID toàn hệ thống nếu chưa kiểm soát nguồn.
+- **Valid rename/move within the same AD environment:** `objectGUID` is normally preserved.
+- **Delete followed by recreating a new object with the same DN or username:** the new object usually has a different `objectGUID`; do not automatically attach it to the previous user's data.
+- **Import/migration or recreating accounts in another forest:** the GUID may change; use a reliable mapping process rather than auto-linking by email.
+- **Multiple directories:** namespace by source; do not treat a bare GUID string as a globally unique system ID without tracking its origin.
 
-Trong cơ sở dữ liệu ứng dụng, sử dụng cặp **`(provider_key, external_id)`** để liên kết tới ID nội bộ, ví dụ `(corp-ad, 00112233-4455-6677-8899-aabbccddeeff)`. DN/username/email được lưu như snapshot có thể đổi. Không cố sửa `objectGUID` bằng `LdapTemplate.modifyAttributes` hoặc repository `save`: đây là thuộc tính được AD quản lý.
+In the application database, use a **`(provider_key, external_id)`** pair to link to internal IDs, e.g., `(corp-ad, 00112233-4455-6677-8899-aabbccddeeff)`. Store DN/username/email as mutable snapshots. Never try to edit `objectGUID` via `LdapTemplate.modifyAttributes` or repository `save`: it is an AD-managed attribute.
 
-## 4. Vì sao GUID dạng byte của AD khác thứ tự byte thông thường?
+## 4. Why Do AD's GUID Bytes Differ from Standard Byte Order?
 
-Một GUID có cấu trúc logic gồm các thành phần:
+A GUID has a logical structure made up of these components:
 
 ~~~text
 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
  Data1   Data2 Data3     Data4
- 4 byte  2 byte 2 byte   8 byte
+ 4 bytes 2 bytes 2 bytes 8 bytes
 ~~~
 
-Ví dụ GUID hiển thị:
+Example display GUID:
 
 ~~~text
 00112233-4455-6677-8899-aabbccddeeff
 ~~~
 
-Các byte `objectGUID` AD tương ứng:
+Corresponding AD `objectGUID` bytes:
 
 ~~~text
 33 22 11 00   55 44   77 66   88 99 aa bb cc dd ee ff
 |  Data1    | |Data2| |Data3|  |        Data4         |
-   little      little   little            theo thứ tự
-   endian      endian   endian            hiển thị
+   little      little   little            in display
+   endian      endian   endian            order
 ~~~
 
-Ba nhóm đầu (`Data1`, `Data2`, `Data3`) có **thứ tự byte little-endian** trong biểu diễn nhị phân AD; tám byte cuối (`Data4`) giữ thứ tự của biểu diễn GUID chuẩn. Đó là lý do nếu bạn đặt thẳng 16 byte AD vào một `ByteBuffer` **big-endian** rồi gọi hai lần `getLong()` để tạo `UUID`, chuỗi thu được **không khớp GUID mà AD hiển thị**.
+The first three fields (`Data1`, `Data2`, `Data3`) use **little-endian byte order** in AD's binary representation; the last eight bytes (`Data4`) preserve the order of the canonical GUID string. That is why placing the 16 AD bytes directly into a **big-endian** `ByteBuffer` and calling `getLong()` twice to construct a `UUID` produces a string that **does not match the GUID displayed by AD**.
 
-### Ví dụ đối chiếu
+### Comparison Example
 
-| Biểu diễn | Giá trị |
+| Representation | Value |
 | --- | --- |
-| GUID chuẩn | `00112233-4455-6677-8899-aabbccddeeff` |
-| 16 byte trả về từ AD | `33 22 11 00 55 44 77 66 88 99 aa bb cc dd ee ff` |
-| Sau đảo byte 3 nhóm đầu đúng quy tắc | `00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff` |
+| Canonical GUID | `00112233-4455-6677-8899-aabbccddeeff` |
+| 16 bytes returned by AD | `33 22 11 00 55 44 77 66 88 99 aa bb cc dd ee ff` |
+| After reversing the first 3 groups properly | `00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff` |
 
-Đừng đảo toàn bộ mảng 16 byte. Chỉ ba trường đầu được diễn giải theo little-endian; đảo tất cả sẽ làm hỏng phần `Data4`.
+Do not reverse the entire 16-byte array. Only the first three fields are interpreted as little-endian; reversing everything corrupts `Data4`.
 
-## 5. Bộ chuyển đổi `objectGUID` sang `UUID` trong Java
+## 5. Converting `objectGUID` to `UUID` in Java
 
-Ta tách phép chuyển đổi thành một class **thuần Java**, không phụ thuộc Spring LDAP, để kiểm thử bằng dữ liệu byte biết trước. Ví dụ dùng Java 17+.
+We isolate the conversion in a **pure Java** class with no Spring LDAP dependencies so it can be unit-tested with known byte vectors. Example targeting Java 17+:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -148,13 +148,13 @@ public final class AdObjectGuidCodec {
     private AdObjectGuidCodec() {}
 
     /**
-     * 16 byte trả về từ attribute objectGUID của Active Directory
-     * -> UUID Java có dạng chuỗi chuẩn.
+     * 16 bytes returned from Active Directory's objectGUID attribute
+     * -> Java UUID in standard string format.
      */
     public static UUID fromAdBytes(byte[] raw) {
         if (raw == null || raw.length != 16) {
             throw new IllegalArgumentException(
-                    "objectGUID phai co chinh xac 16 byte");
+                    "objectGUID must contain exactly 16 bytes");
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(raw)
@@ -167,7 +167,7 @@ public final class AdObjectGuidCodec {
         long mostSignificantBits =
                 (data1 << 32) | (data2 << 16) | data3;
 
-        // Tám byte còn lại giữ thứ tự big-endian/network order.
+        // Remaining 8 bytes keep big-endian/network order.
         long leastSignificantBits =
                 buffer.order(ByteOrder.BIG_ENDIAN).getLong();
 
@@ -175,11 +175,11 @@ public final class AdObjectGuidCodec {
     }
 
     /**
-     * UUID chuẩn -> đúng 16 byte dùng trong objectGUID binary filter.
+     * Canonical UUID -> exact 16 bytes for an objectGUID binary filter.
      */
     public static byte[] toAdBytes(UUID guid) {
         if (guid == null) {
-            throw new IllegalArgumentException("GUID khong duoc null");
+            throw new IllegalArgumentException("GUID must not be null");
         }
 
         long high = guid.getMostSignificantBits();
@@ -197,13 +197,13 @@ public final class AdObjectGuidCodec {
     }
 
     /**
-     * Biểu diễn toàn bộ 16 byte dạng \hh theo RFC 4515.
-     * Chỉ dùng cho giá trị của filter objectGUID cố định.
+     * Formats all 16 bytes as \hh per RFC 4515.
+     * Use only for the assertion value of a fixed objectGUID filter.
      */
     public static String escapeAsFilterOctets(byte[] raw) {
         if (raw == null || raw.length != 16) {
             throw new IllegalArgumentException(
-                    "Binary GUID phai co 16 byte");
+                    "Binary GUID must contain 16 bytes");
         }
 
         StringBuilder value = new StringBuilder(16 * 3);
@@ -218,20 +218,20 @@ public final class AdObjectGuidCodec {
 }
 ~~~
 
-Giải thích chi tiết:
+Detailed explanation:
 
-1. `fromAdBytes` từ chối dữ liệu thiếu hoặc có độ dài khác 16, tránh tạo UUID sai một cách thầm lặng.
-2. `ByteOrder.LITTLE_ENDIAN` áp dụng khi đọc 4 + 2 + 2 byte đầu tiên.
-3. `Integer.toUnsignedLong` và `Short.toUnsignedInt` tránh ảnh hưởng dấu của kiểu Java khi ghép các trường.
-4. `ByteOrder.BIG_ENDIAN` đọc tám byte cuối theo đúng thứ tự hiển thị.
-5. `toAdBytes` thực hiện chiều ngược, cần thiết nếu truy vấn `objectGUID` bằng LDAP filter nhị phân.
-6. `escapeAsFilterOctets` chuyển từng byte thành `\hh`. Chuỗi sinh ra từ **bytes đã chuẩn hóa**, không chứa tên attribute hay filter logic từ user.
+1. `fromAdBytes` rejects missing data or lengths other than 16, preventing silent generation of wrong UUIDs.
+2. `ByteOrder.LITTLE_ENDIAN` is applied while reading the first 4 + 2 + 2 bytes.
+3. `Integer.toUnsignedLong` and `Short.toUnsignedInt` prevent Java sign extension when packing bit fields.
+4. `ByteOrder.BIG_ENDIAN` reads the last eight bytes in display order.
+5. `toAdBytes` performs the inverse conversion, needed when querying `objectGUID` via a binary LDAP filter.
+6. `escapeAsFilterOctets` formats each byte as `\hh`. The output is derived from **validated bytes** and contains no user-supplied attribute names or filter logic.
 
-**Không dùng** `UUID.nameUUIDFromBytes(raw)`: API này tạo UUID bằng cách băm byte, không giải mã `objectGUID`. Cũng không dùng `new String(raw, UTF_8)` hoặc `UUID.fromString(...)` trực tiếp trên nội dung nhị phân.
+**Do not use** `UUID.nameUUIDFromBytes(raw)`: that API hashes bytes to construct a v3 UUID rather than decoding `objectGUID`. Likewise, never call `new String(raw, UTF_8)` or `UUID.fromString(...)` directly on binary contents.
 
-### 5.1. Định dạng GUID đầu vào của API
+### 5.1. Validating API Input GUID Strings
 
-Nếu một HTTP API nhận GUID dạng chuỗi, hãy kiểm tra định dạng và dùng `UUID.fromString(...)` sau khi validation; hàm này chỉ dành cho **chuỗi GUID**, không dành cho 16 byte LDAP:
+If an HTTP API accepts a GUID as a string, validate its format and call `UUID.fromString(...)` after validation; this helper is strictly for **GUID strings**, not 16 LDAP bytes:
 
 ~~~java
 import java.util.UUID;
@@ -246,22 +246,22 @@ public final class GuidInput {
 
     public static UUID parse(String value) {
         if (value == null || !CANONICAL.matcher(value).matches()) {
-            throw new IllegalArgumentException("GUID khong dung dinh dang");
+            throw new IllegalArgumentException("Invalid GUID format");
         }
         return UUID.fromString(value);
     }
 }
 ~~~
 
-Kiểm tra regex giúp yêu cầu **đúng dạng 8-4-4-4-12** thay vì phụ thuộc toàn bộ vào độ chặt của parser. Khi lưu dưới dạng String, chọn một quy ước canonical duy nhất, ví dụ `uuid.toString()` chữ thường có dấu gạch nối.
+Regex validation enforces the **exact 8-4-4-4-12 layout** rather than relying entirely on parser leniency. When persisting as a String, standardize on one canonical format, such as lowercase hyphenated `uuid.toString()`.
 
-## 6. Đọc `objectGUID` qua `LdapTemplate` và `DirContextOperations`
+## 6. Reading `objectGUID` via `LdapTemplate` and `DirContextOperations`
 
-Trong Spring LDAP, `ContextMapper<T>` cho phép lấy cả **context entry và thuộc tính**. Khi cần GUID + DN, đây là lựa chọn dễ hiểu hơn `AttributesMapper` chỉ có tập attribute.
+In Spring LDAP, `ContextMapper<T>` provides access to both **the entry context and its attributes**. When you need both GUID and DN, it is cleaner than `AttributesMapper`, which only receives the attribute set.
 
-### 6.1. Kết nối Spring Boot
+### 6.1. Spring Boot Configuration
 
-Ví dụ dependency Gradle Kotlin DSL:
+Example Gradle Kotlin DSL dependency:
 
 ~~~kotlin
 dependencies {
@@ -269,7 +269,7 @@ dependencies {
 }
 ~~~
 
-`application.yml` minh họa một AD LDAP endpoint:
+`application.yml` illustrating an AD LDAP endpoint:
 
 ~~~yaml
 spring:
@@ -282,13 +282,13 @@ spring:
       "java.naming.ldap.attributes.binary": "objectGUID"
 ~~~
 
-Ví dụ bind DN kỹ thuật: `CN=svc-directory-reader,OU=Service Accounts,DC=corp,DC=example`, với mật khẩu lấy từ secret manager. Cấu hình `java.naming.ldap.attributes.binary` là thuộc tính môi trường của **LDAP JNDI provider trên JVM** để yêu cầu coi tên attribute đã liệt kê là nhị phân. Với provider đã nhận biết `objectGUID` là binary, cấu hình này có thể không cần thiết, nhưng khai báo tường minh hữu ích khi kiểm tra tính di động.
+Example technical bind DN: `CN=svc-directory-reader,OU=Service Accounts,DC=corp,DC=example`, with the password fetched from a secret manager. `java.naming.ldap.attributes.binary` is an environment property for the **JVM LDAP JNDI provider** instructing it to treat listed attribute names as binary. With providers that already treat `objectGUID` as binary, this may be redundant, but declaring it explicitly helps portability.
 
-**Không phải một cấu hình chuẩn chung cho mọi LDAP client:** hành vi có thể khác ở provider hoặc phiên bản JNDI; kiểm tra thực tế đối tượng được trả về có kiểu `byte[]`. Nếu cần thêm binary attributes, xác định danh sách qua schema/provider, ví dụ `objectSid` khi chức năng thật sử dụng, nhưng không dùng chung codec GUID để xử lý SID.
+**This is not a universal standard setting across all LDAP clients:** behavior may vary across providers or JNDI versions; verify at runtime that the returned object is a `byte[]`. If additional binary attributes are needed, determine the list from the schema/provider—such as `objectSid` when actually used—but never reuse the GUID codec to decode SIDs.
 
-Kết nối phải sử dụng LDAPS hoặc StartTLS được cấu hình đúng và xác minh CA/hostname. Không tắt kiểm tra TLS để đọc được GUID và không đặt credential trong Git.
+Connections must use properly configured LDAPS or StartTLS with CA and hostname verification. Do not disable TLS checks just to read a GUID, and never commit credentials to Git.
 
-### 6.2. DTO đọc từ directory
+### 6.2. DTO Read from the Directory
 
 ~~~java
 import java.util.UUID;
@@ -301,9 +301,9 @@ public record AdDirectoryUser(
 }
 ~~~
 
-`relativeDn` chỉ là **vị trí entry hiện tại** so với context base. `objectGuid` là **định danh entry** do server AD trả về. Không lưu DN vào field GUID hoặc suy GUID từ username.
+`relativeDn` is only the **entry's current location** relative to the context base. `objectGuid` is the **entry identifier** returned by AD. Never store a DN in the GUID field or derive a GUID from a username.
 
-### 6.3. Mapper có kiểm tra kiểu và độ dài
+### 6.3. Mapper with Type and Length Checks
 
 ~~~java
 import org.springframework.ldap.core.ContextMapper;
@@ -319,7 +319,7 @@ public final class AdDirectoryUserMapper
         Object rawValue = entry.getObjectAttribute("objectGUID");
         if (!(rawValue instanceof byte[] rawGuid)) {
             throw new IllegalStateException(
-                    "objectGUID khong duoc tra ve duoi dang byte[]");
+                    "objectGUID was not returned as byte[]");
         }
 
         return new AdDirectoryUser(
@@ -331,11 +331,11 @@ public final class AdDirectoryUserMapper
 }
 ~~~
 
-Mapper cố ý **fail fast** khi server không trả đúng kiểu. Nếu attribute thiếu do projection, ACL hoặc môi trường JNDI, không tạo GUID giả, không dùng DN/email làm ID fallback. Ở các trường hợp đó, việc đồng bộ hoặc trả kết quả định danh nên báo lỗi cấu hình/dữ liệu cho người vận hành.
+The mapper intentionally **fails fast** when the server does not return the expected type. If the attribute is missing due to projection, ACLs, or JNDI configuration, never fabricate a fake GUID and never fall back to DN/email as an ID. In such cases, sync or identity lookup should surface a configuration/data error to operators.
 
-Đối với Java record trả `UUID` và `String`, không có nguy cơ caller sửa mảng raw. Nếu ứng dụng cần giữ `byte[]` trong DTO hoặc cache, hãy **clone khi nhận và khi trả** để tránh đối tượng khác sửa nội dung mảng.
+Because the Java record returns `UUID` and `String`, callers cannot mutate the raw array. If an application retains `byte[]` in a DTO or cache, **clone on receipt and return** to prevent external mutation of the array contents.
 
-### 6.4. Truy vấn thực tế bằng `LdapTemplate.search`
+### 6.4. Practical Query Using `LdapTemplate.search`
 
 ~~~java
 import java.util.List;
@@ -358,7 +358,7 @@ public class AdDirectoryReader {
         if (accountName == null || accountName.isBlank()
                 || accountName.length() > 128) {
             throw new IllegalArgumentException(
-                    "Account name khong hop le");
+                    "Invalid account name");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -373,31 +373,31 @@ public class AdDirectoryReader {
 }
 ~~~
 
-Ở đây, `.attributes(...)` yêu cầu tường minh `objectGUID` và các thuộc tính DTO cần. Nếu không yêu cầu GUID, server có thể không trả attribute đó cùng kết quả search. `.where(...).is(accountName)` dùng query builder để escape **giá trị filter**, không nối trực tiếp input vào cú pháp LDAP.
+Here, `.attributes(...)` explicitly requests `objectGUID` and the attributes needed by the DTO. Without requesting the GUID, the server might omit it from search results. `.where(...).is(accountName)` relies on the query builder to escape the **filter value**, avoiding direct string concatenation into LDAP syntax.
 
-Đường tìm kiếm `OU=People` là ví dụ. AD thật có thể tổ chức user ở nhiều OU, CN=Users hoặc cấu trúc khác; phải điều chỉnh base/scope theo topology và ACL. `objectClass=user` là thuộc tính đặc trưng AD, **không** thể chuyển nguyên sang mọi server OpenLDAP.
+The search path `OU=People` is an example. Real AD trees may place users across multiple OUs, `CN=Users`, or other structures; adjust base/scope according to topology and ACLs. `objectClass=user` is AD-specific and **cannot** be ported verbatim to every OpenLDAP server.
 
-Kết quả `search` có thể là 0, 1 hoặc nhiều entry tùy filter và vùng tìm. Nếu nghiệp vụ kỳ vọng một user duy nhất, không tùy tiện chọn phần tử đầu tiên; cần policy về tính duy nhất và xử lý kết quả bất thường.
+`search` can return 0, 1, or multiple entries depending on the filter and search base. When business logic expects a single user, do not arbitrarily pick the first element; enforce a uniqueness policy and handle unexpected counts.
 
-## 7. Tìm entry theo GUID bằng LDAP filter nhị phân
+## 7. Finding an Entry by GUID Using a Binary LDAP Filter
 
-Khi đã có một GUID chuẩn do người dùng hoặc database cung cấp, **không** viết trực tiếp:
+Once you have a canonical GUID provided by a user or database, **do not** write directly:
 
 ~~~ldap
 (objectGUID=00112233-4455-6677-8899-aabbccddeeff)
 ~~~
 
-Giá trị `objectGUID` trong filter của AD là giá trị nhị phân; một chuỗi UUID hiển thị như trên không phải chuỗi octet nhị phân tương ứng. Cần chuyển UUID về **byte[] theo cách lưu AD** rồi escape từng byte dưới dạng `\hh` theo RFC 4515.
+The `objectGUID` value in an AD filter is binary; a display UUID string like the one above is not the matching binary octet sequence. Convert the UUID to **AD-ordered byte[]** and escape each byte as `\hh` per RFC 4515.
 
-Với GUID mẫu `00112233-4455-6677-8899-aabbccddeeff`, filter đúng về hình thức là:
+For the sample GUID `00112233-4455-6677-8899-aabbccddeeff`, the well-formed filter is:
 
 ~~~ldap
 (objectGUID=\33\22\11\00\55\44\77\66\88\99\aa\bb\cc\dd\ee\ff)
 ~~~
 
-Mỗi `\hh` biểu diễn một octet, gồm cả byte `00`. Đây là cách thể hiện giá trị **binary assertion**, không phải filter có wildcard. Việc escape toàn bộ 16 byte làm cho giá trị không thể phá cú pháp filter.
+Each `\hh` represents one octet, including `00` bytes. This expresses a **binary assertion value**, not a wildcard filter. Escaping all 16 bytes ensures the value cannot break filter syntax.
 
-### 7.1. Hàm tạo filter với tên thuộc tính cố định
+### 7.1. Helper to Build a Filter with a Fixed Attribute Name
 
 ~~~java
 import java.util.UUID;
@@ -414,9 +414,9 @@ public final class AdGuidFilters {
 }
 ~~~
 
-Trong hàm này **`objectGUID` là tên attribute cố định do server lựa chọn**, còn tất cả byte đến từ UUID đã parse. Đây là trường hợp an toàn để dựng một filter binary theo template; không tổng quát hóa thành hàm nhận arbitrary filter string, arbitrary attribute hoặc raw DN từ HTTP client.
+In this helper, **`objectGUID` is a server-chosen fixed attribute name**, and all bytes come from a parsed `UUID`. This is safe for building a templated binary filter; do not generalize it into a helper accepting arbitrary filter strings, arbitrary attribute names, or raw DNs from HTTP clients.
 
-### 7.2. Tích hợp truy vấn theo GUID vào `LdapTemplate`
+### 7.2. Integrating GUID Lookups into `LdapTemplate`
 
 ~~~java
 import java.util.List;
@@ -437,24 +437,24 @@ public List<AdDirectoryUser> byGuid(
 }
 ~~~
 
-Ví dụ đặt `OU=People` để giới hạn vùng tìm kiếm. Nếu entry có thể được di chuyển sang OU khác, một truy vấn ở OU cũ sẽ không tìm thấy entry dù GUID không đổi. Cần thiết kế base **bao phủ những OU thuộc phạm vi nghiệp vụ**, kết hợp ACL và authorization, thay vì tự động cho mọi HTTP request quét root rộng.
+This example uses `OU=People` to bound the search region. If an entry can be moved to another OU, querying under the old OU will miss the entry even though its GUID did not change. Design the base to **cover the OUs within business scope**, combined with ACLs and authorization, rather than letting every HTTP request scan the whole root indiscriminately.
 
-`countLimit(2)` cho phép phát hiện trường hợp bất thường nhiều kết quả khi ứng dụng kỳ vọng một GUID duy nhất, nhưng giới hạn này không thay thế kiểm tra lỗi/điều kiện. Với AD, `objectGUID` được thiết kế để định danh đối tượng; nếu truy vấn không trả một entry như dự kiến, kiểm tra provider, cách chuyển byte, base/scope, ACL, replication và vòng đời entry trước khi kết luận đối tượng đã bị xóa.
+`countLimit(2)` detects unexpected duplicate matches when the application expects a unique GUID, though it does not replace proper error and invariant checks. In AD, `objectGUID` is designed to uniquely identify an object; if a query fails to return the expected entry, inspect the provider, byte conversion, base/scope, ACLs, replication, and entry lifecycle before concluding the object was deleted.
 
-**Cẩn thận double escaping:** chuỗi `\33...` được tạo sẵn theo RFC 4515 là *filter assertion value đã escape*. Nếu chuyển lại nó như một **giá trị văn bản** cho một filter builder tiếp tục escape, filter có thể không còn khớp byte. Hãy chọn **một** chiến lược xây binary filter và kiểm thử biểu thức thực tế gửi đến directory.
+**Beware of double escaping:** the `\33...` string produced per RFC 4515 is an *already-escaped filter assertion value*. If you pass it as a **plain text value** to another filter builder that escapes backslashes again, the filter will no longer match the raw bytes. Pick **one** binary filter construction strategy and inspect the actual expression sent to the directory.
 
-## 8. `AttributesMapper`, `ContextMapper` và ODM có gì khác?
+## 8. How Do `AttributesMapper`, `ContextMapper`, and ODM Differ?
 
-Bạn có thể đọc GUID qua nhiều lớp Spring LDAP, nhưng lựa chọn mapper ảnh hưởng khả năng truy cập DN và kiểm soát kiểu.
+You can read a GUID through several Spring LDAP layers, and the mapper choice affects DN access and type control.
 
-| Cơ chế | Dữ liệu mapper nhận | Điểm mạnh | Cần chú ý với `objectGUID` |
+| Mechanism | Data Passed to Mapper | Strengths | What to Watch with `objectGUID` |
 | --- | --- | --- | --- |
-| `AttributesMapper<T>` | `javax.naming.directory.Attributes`. | Đơn giản nếu chỉ cần attribute. | Lấy `Attribute.get()` dưới dạng `byte[]`, không ép thành String. |
-| `ContextMapper<T>` | Context adapter, thường dùng `DirContextOperations`. | Lấy cả DN và attribute, tiện cho DTO. | Gọi `getObjectAttribute("objectGUID")`, kiểm tra `instanceof byte[]`. |
-| `AbstractContextMapper<T>` | `DirContextOperations` trong `doMapFromContext`. | Class mapper tái sử dụng, không ép kiểu mỗi lần. | Thực hiện codec và chính sách thiếu field như ContextMapper. |
-| LDAP ODM `@Entry`/`@Attribute` | Entity qua annotation. | Tốt với các entry cần repository và CRUD. | Nếu map binary field, phải xử lý đúng kiểu và **không vô tình ghi** attribute do AD quản lý. |
+| `AttributesMapper<T>` | `javax.naming.directory.Attributes`. | Simple when only attributes are needed. | Read `Attribute.get()` as `byte[]`, never force to String. |
+| `ContextMapper<T>` | Context adapter, typically `DirContextOperations`. | Provides both DN and attributes, convenient for DTOs. | Call `getObjectAttribute("objectGUID")`, check `instanceof byte[]`. |
+| `AbstractContextMapper<T>` | `DirContextOperations` in `doMapFromContext`. | Reusable mapper class without casting every time. | Apply codec and missing-field policy just like ContextMapper. |
+| LDAP ODM `@Entry`/`@Attribute` | Entity via annotations. | Great for entries needing repositories and CRUD. | If mapping binary fields, handle types properly and **never accidentally write** AD-managed attributes. |
 
-### 8.1. Ví dụ `AttributesMapper` tối giản
+### 8.1. Minimal `AttributesMapper` Example
 
 ~~~java
 import java.util.UUID;
@@ -470,23 +470,23 @@ public final class GuidOnlyMapper implements AttributesMapper<UUID> {
             throws NamingException {
         Attribute attribute = attributes.get("objectGUID");
         if (attribute == null) {
-            throw new IllegalStateException("Thieu objectGUID");
+            throw new IllegalStateException("Missing objectGUID");
         }
         Object value = attribute.get();
         if (!(value instanceof byte[] raw)) {
             throw new IllegalStateException(
-                    "objectGUID khong phai byte[]");
+                    "objectGUID is not a byte[]");
         }
         return AdObjectGuidCodec.fromAdBytes(raw);
     }
 }
 ~~~
 
-Trong `AttributesMapper` không có phương thức `getDn()`. Nếu cần cả DN, dùng `ContextMapper` hoặc `AbstractContextMapper` như ở mục 6.
+`AttributesMapper` has no `getDn()` method. If you also need the DN, use `ContextMapper` or `AbstractContextMapper` as shown in section 6.
 
-### 8.2. Entity ODM và thuộc tính chỉ đọc
+### 8.2. ODM Entities and Read-Only Attributes
 
-Một entity Spring Data LDAP cho user AD có thể khai báo:
+A Spring Data LDAP entity for an AD user can be declared as:
 
 ~~~java
 import javax.naming.Name;
@@ -506,17 +506,17 @@ public class AdPersonEntry {
     @Attribute(name = "cn")
     private String commonName;
 
-    // Getter/setter, constructor và mapping khác tùy project.
+    // Getters/setters, constructors, and other mappings depend on the project.
 }
 ~~~
 
-Entity minh họa **không tự map `objectGUID` vào trường có thể ghi**. Với truy vấn DTO cần stable ID, dùng mapper `AdDirectoryUserMapper` để lấy `objectGUID` riêng. Lý do là `objectGUID` do AD quản lý, không được xem là thuộc tính ứng dụng có thể sửa bằng `save`/`modifyAttributes`.
+This sample entity **does not map `objectGUID` to a writable field**. For DTO queries needing a stable ID, use `AdDirectoryUserMapper` to read `objectGUID` separately. The reason is that `objectGUID` is managed by AD and must not be treated as an application attribute modifiable via `save`/`modifyAttributes`.
 
-Nếu dự án muốn ODM ánh xạ `byte[]` của `objectGUID` vào một entity dùng cho đọc, cần kiểm tra khả năng ánh xạ binary (ví dụ loại thuộc tính BINARY được thư viện hỗ trợ), cách nạp field và **cách loại trừ attribute khỏi luồng ghi** của phiên bản Spring LDAP đang dùng. Không giả định chỉ thêm `@Attribute(name = "objectGUID")` là đã an toàn cho mọi thao tác repository `save`.
+If a project wants ODM to map `objectGUID` bytes onto a read entity, verify binary mapping capabilities (such as library-supported BINARY attribute types), field loading, and **how to exclude the attribute from write operations** in your specific Spring LDAP version. Do not assume adding `@Attribute(name = "objectGUID")` is safe for repository `save` calls.
 
-### 8.3. DTO khác entity ghi
+### 8.3. Separating Read DTOs from Write Entities
 
-Việc tách **read DTO** với **write entity** đặc biệt có ích khi directory chứa các thuộc tính do server quản lý hoặc dữ liệu nhạy cảm. Nếu chỉ cần trả tên và GUID:
+Separating **read DTOs** from **write entities** is especially useful when a directory contains server-managed attributes or sensitive data. If you only need to return name and GUID:
 
 ~~~java
 public record DirectoryIdentityView(
@@ -525,7 +525,7 @@ public record DirectoryIdentityView(
 }
 ~~~
 
-Service có thể tạo từ `AdDirectoryUser`:
+A service can construct it from `AdDirectoryUser`:
 
 ~~~java
 DirectoryIdentityView view = new DirectoryIdentityView(
@@ -533,11 +533,11 @@ DirectoryIdentityView view = new DirectoryIdentityView(
         user.displayName());
 ~~~
 
-Không trả `byte[]` raw hoặc toàn bộ `DirContextOperations` cho HTTP client chỉ vì ứng dụng đã đọc được chúng.
+Never return raw `byte[]` or full `DirContextOperations` objects to HTTP clients merely because the application could read them.
 
-## 9. Thiết kế lưu `objectGUID` trong database ứng dụng
+## 9. Designing `objectGUID` Storage in the Application Database
 
-Nếu dùng AD làm nguồn danh tính và PostgreSQL làm dữ liệu nghiệp vụ, cần liên kết ID nội bộ với GUID theo **namespace directory**:
+If using AD as an identity source and PostgreSQL for business data, link internal IDs to GUIDs using a **directory namespace**:
 
 ~~~text
 Active Directory:
@@ -558,7 +558,7 @@ app_user.id:      10f4c8df-4c56-45f8-9b3c-a87875e3a3a3
 orders.owner_id / audit.actor_id / permissions.subject_id
 ~~~
 
-Một schema ví dụ:
+An example schema:
 
 ~~~sql
 CREATE TABLE directory_identity_link (
@@ -573,31 +573,31 @@ CREATE TABLE directory_identity_link (
 );
 ~~~
 
-Trong ví dụ này, `external_id` là UUID chuẩn đã chuyển đúng từ raw AD GUID; không lưu chuỗi byte trộn endian như ID khác. Nếu hệ thống cùng bảng liên kết nhiều provider với external ID không có dạng UUID, hãy dùng kiểu text/cột phân loại phù hợp thay vì bắt mọi nguồn vào `UUID`.
+In this example, `external_id` is a canonical UUID properly converted from the raw AD GUID; do not store mixed-endian byte strings as another ID format. If the same table links multiple providers whose external IDs are not UUIDs, use an appropriate text/discriminator column rather than forcing every source into `UUID`.
 
-Quy tắc đồng bộ:
+Synchronization rules:
 
-1. Mỗi entry được nhận diện qua `(provider_key, external_id)`, không qua DN hay email.
-2. Khi rename/move giữ nguyên GUID, cập nhật `relative_dn`/`account_snapshot` và giữ `app_user_id`.
-3. Khi xóa rồi tạo lại với GUID mới, không tự liên kết người mới với user cũ chỉ vì trùng tên đăng nhập.
-4. Nếu migration sang directory khác làm GUID thay đổi, sử dụng quy trình linking có bằng chứng và audit.
-5. Dùng unique constraint, transaction và upsert idempotent để xử lý chạy song song; không mặc định LDAP và database có transaction chung.
+1. Identify each entry via `(provider_key, external_id)`, not by DN or email.
+2. When a rename/move preserves the GUID, update `relative_dn`/`account_snapshot` while preserving `app_user_id`.
+3. When deleted and recreated with a new GUID, never automatically link the new person to the old user just because the login name matches.
+4. If migrating to another directory changes GUIDs, follow an audited linking procedure with verification evidence.
+5. Use unique constraints, transactions, and idempotent upserts to handle concurrent runs; do not assume LDAP and the database share a single transaction.
 
-**Giới hạn:** `objectGUID` định danh đối tượng directory, không tự nói người đó được phép đăng nhập hoặc có vai trò gì. Authentication/authorization vẫn là trách nhiệm của Spring Security hoặc IdP và chính sách ứng dụng.
+**Limitation:** `objectGUID` identifies a directory object—it does not state whether that user is allowed to log in or what roles they hold. Authentication and authorization remain the responsibility of Spring Security or your IdP and application policies.
 
-## 10. Lưu ý schema và khác biệt giữa server LDAP
+## 10. Schema Notes and Differences Between LDAP Servers
 
-| Vấn đề | Active Directory | Directory hỗ trợ `entryUUID` theo RFC 4530 | Hệ quả với code |
+| Issue | Active Directory | Directory Supporting `entryUUID` per RFC 4530 | Impact on Code |
 | --- | --- | --- | --- |
-| Thuộc tính định danh entry | `objectGUID`. | `entryUUID` nếu server triển khai chuẩn. | Cần adapter theo provider; không hardcode một attribute cho mọi server. |
-| Dạng giá trị thường gặp | Binary 16 byte. | Chuỗi UUID theo syntax RFC. | AD cần codec endian; `entryUUID` không dùng codec AD byte[] mặc định. |
-| Tên đăng nhập | Thường `sAMAccountName`/`userPrincipalName`. | Có thể `uid`. | Filter tìm user tùy schema, không chỉ thay URL. |
-| DN/RDN | User có thể dùng `CN=...`, OU đa dạng. | Có thể dùng `uid=...` theo tổ chức. | Không suy DN từ username khi directory không cam kết. |
-| Nhóm | Có `member`, `memberOf` theo mô hình AD. | Có thể dùng `uniqueMember`, `member` hoặc schema khác. | Cấu hình group search/roles riêng. |
-| Quyền server | Security descriptor/ACL của AD. | Cơ chế ACL tùy nhà cung cấp. | Kiểm thử bằng tài khoản bind thật. |
-| Replication | Theo topology domain controller. | Tùy server/kiến trúc. | Dữ liệu/thuộc tính có thể chưa đồng bộ ngay giữa endpoint. |
+| Entry identifier attribute | `objectGUID`. | `entryUUID` if server implements standard. | Requires provider adapter; do not hardcode one attribute for all servers. |
+| Typical value format | 16-byte binary. | UUID string per RFC syntax. | AD needs endian codec; `entryUUID` does not use AD's `byte[]` codec by default. |
+| Login name | Often `sAMAccountName`/`userPrincipalName`. | Often `uid`. | User lookup filters depend on schema, not just swapping URLs. |
+| DN/RDN | Users may use `CN=...`, varied OUs. | Often `uid=...` per organization. | Do not guess DNs from usernames unless guaranteed by the directory. |
+| Groups | `member`, `memberOf` per AD model. | May use `uniqueMember`, `member`, or another schema. | Configure group search/role resolution separately. |
+| Server permissions | AD security descriptors/ACLs. | Vendor-specific ACL mechanisms. | Test with real bind accounts. |
+| Replication | Follows domain controller topology. | Depends on server/architecture. | Data/attributes may not sync immediately across endpoints. |
 
-Nếu ứng dụng dùng Spring Data LDAP cho nhiều sản phẩm directory, đặt một lớp `DirectoryIdentityAdapter` theo provider để trả về **external ID đã chuẩn hóa**, rồi dùng chung quy trình đồng bộ:
+If an application uses Spring Data LDAP against multiple directory products, define a provider-specific `DirectoryIdentityAdapter` that returns a **normalized external ID**, then share the downstream sync flow:
 
 ~~~java
 public interface DirectoryIdentityAdapter {
@@ -606,13 +606,13 @@ public interface DirectoryIdentityAdapter {
 }
 ~~~
 
-Interface này minh họa ranh giới thiết kế. Trong code thật, nên dùng kiểu `DirContextOperations`/domain type thay `Object` khi phù hợp và test riêng AD binary GUID, `entryUUID`, schema khác nhau. Đặc biệt, **không coi `objectSid` là GUID** hoặc dùng `UUID.fromString(...)` với dữ liệu SID nhị phân.
+This interface illustrates the design boundary. In production code, prefer typed `DirContextOperations`/domain parameters over `Object` where appropriate, and test AD binary GUIDs, `entryUUID`, and different schemas separately. In particular, **never treat `objectSid` as a GUID** or pass binary SID data into `UUID.fromString(...)`.
 
-## 11. Kiểm thử bộ chuyển đổi không cần LDAP server
+## 11. Testing the Converter Without an LDAP Server
 
-Bộ codec là hàm thuần Java, nên có thể unit test bằng một GUID và dãy byte đã biết.
+Because the codec consists of pure Java methods, you can unit test it with a known GUID and byte sequence.
 
-### 11.1. JUnit 5: chiều đọc và chiều ghi
+### 11.1. JUnit 5: Decode and Encode Directions
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -662,25 +662,25 @@ class AdObjectGuidCodecTest {
 }
 ~~~
 
-**Vì sao test bằng dãy byte cố định quan trọng?** Nếu chỉ kiểm tra `fromAdBytes(toAdBytes(uuid)) == uuid`, hai hàm có thể cùng sai theo một quy tắc và vẫn vượt qua test. Vector `00112233-...` ↔ `33 22 11 00 ...` giúp phát hiện lỗi đổi endian ở từng nhóm.
+**Why is testing with a fixed byte sequence important?** If you only test `fromAdBytes(toAdBytes(uuid)) == uuid`, both functions could share the exact same inverse bug and still pass. The fixed vector `00112233-...` ↔ `33 22 11 00 ...` catches endianness bugs in every field group.
 
-### 11.2. Test mapper khi attribute sai kiểu
+### 11.2. Testing the Mapper When Attributes Have the Wrong Type
 
-Thêm các trường hợp:
+Add cases for:
 
-- `objectGUID` không được trả về (không có trong projection hoặc ACL không cho đọc).
-- JNDI trả `String` hoặc loại object không mong đợi thay vì `byte[]`.
-- Mảng byte có 0, 15 hoặc 17 phần tử.
-- GUID có byte bằng `00`, `ff` và các byte có bit cao để kiểm tra chuyển kiểu số nguyên không dấu.
-- Mapper nhận đúng DN tương đối và tên đăng nhập ngay cả khi user có RDN `CN`.
+- `objectGUID` omitted (excluded from projection or blocked by ACL).
+- JNDI returning a `String` or unexpected object type instead of `byte[]`.
+- Byte arrays with 0, 15, or 17 elements.
+- GUIDs containing `00`, `ff`, and high-bit-set bytes to verify unsigned integer conversion.
+- Mapper extracting the correct relative DN and login name even when the user's RDN is `CN`.
 
-Với `DirContextAdapter`, có thể tạo context giả lập và thiết lập attribute `objectGUID` nhị phân, nhưng cách tạo/kiểu trả về phải được kiểm tra theo phiên bản thư viện. Unit test mapping không thay thế kiểm thử JNDI với domain controller thật hoặc môi trường test có AD tương thích.
+With `DirContextAdapter`, you can construct a mock context with a binary `objectGUID` attribute, though creation/return behavior should be verified against your library version. Unit-testing mappers does not replace JNDI integration testing against a real domain controller or AD-compatible test environment.
 
-## 12. Kiểm thử tích hợp với directory
+## 12. Integration Testing Against a Directory
 
-### 12.1. Xác minh thuộc tính do AD trả về
+### 12.1. Verifying Attributes Returned by AD
 
-Trên môi trường được phép, dùng `ldapsearch` với tài khoản dịch vụ chỉ đọc:
+In an authorized environment, run `ldapsearch` with a read-only service account:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -690,52 +690,52 @@ ldapsearch -LLL -x \
   "(sAMAccountName=lan)" dn objectGUID sAMAccountName cn
 ~~~
 
-`-W` hỏi mật khẩu tương tác; không để mật khẩu trên command line hoặc trong log. Nếu `objectGUID` được in bằng `objectGUID:: ...`, đó là Base64 của bytes nhị phân. Có thể đối chiếu GUID chuẩn bằng công cụ quản trị AD do tổ chức cho phép. Chú ý rằng `ldapsearch` và JVM có thể dùng kho chứng chỉ TLS khác nhau.
+`-W` prompts interactively for the password; keep passwords off the command line and out of logs. If `objectGUID` prints as `objectGUID:: ...`, that is Base64 of the binary bytes. You can cross-check the canonical GUID using organization-approved AD admin tools. Note that `ldapsearch` and the JVM may use different TLS truststores.
 
-Nếu search không trả `objectGUID`:
+If the search does not return `objectGUID`:
 
-1. Kiểm tra entry, base/scope và filter đúng cho AD.
-2. Xác nhận đã yêu cầu attribute `objectGUID` tường minh.
-3. Kiểm tra quyền đọc của bind account và policy server.
-4. Xác minh JNDI binary settings nếu Java nhận kiểu không đúng.
-5. Không tự rơi về `sAMAccountName`/DN làm stable ID thay thế.
+1. Verify the entry, base/scope, and AD-appropriate filter.
+2. Confirm `objectGUID` was explicitly requested.
+3. Check the bind account's read permissions and server policies.
+4. Verify JNDI binary settings if Java receives the wrong type.
+5. Never fall back to `sAMAccountName`/DN as a substitute stable ID.
 
-### 12.2. Ma trận tích hợp theo vòng đời entry
+### 12.2. Entry Lifecycle Integration Matrix
 
-| Kịch bản | Thao tác trong môi trường test | Kỳ vọng |
+| Scenario | Action in Test Environment | Expectation |
 | --- | --- | --- |
-| Đọc GUID của user. | Search theo `sAMAccountName`, yêu cầu `objectGUID`. | Java nhận 16 byte, codec chuyển thành GUID chuẩn. |
-| Tìm lại bằng GUID. | Dùng filter binary `(objectGUID=\hh...)`. | Trả đúng entry ban đầu, với base/scope phù hợp. |
-| Rename CN hoặc move OU. | Đổi DN entry test hợp lệ. | GUID vẫn đại diện cùng entry; tìm theo GUID ở phạm vi mới phù hợp. |
-| Xóa và tạo mới trùng username. | Dùng dữ liệu thử nghiệm được cấp quyền. | GUID mới thường khác; hệ thống không tự ghép link cũ. |
-| JNDI không cấu hình binary đúng. | Kiểm tra kiểu attribute thực tế. | Cảnh báo/exception rõ, không chuyển String tùy tiện. |
-| Search chỉ trả `cn`, không trả `objectGUID`. | Giới hạn attributes projection. | Mapper báo thiếu GUID, không tạo ID giả. |
-| Tài khoản bind mất quyền đọc. | Thu hẹp ACL trên môi trường thử nghiệm. | Query có thể lỗi/thiếu attribute; không coi là identity mới. |
-| Server thứ hai chưa đồng bộ. | Đọc cùng user qua replica khác. | Không kết luận entry bị xóa từ một kết quả rỗng hoặc cũ. |
-| Tài khoản chỉ đọc thử sửa `objectGUID`. | Chỉ trên môi trường test được quản trị. | Server từ chối; ứng dụng không thiết kế luồng ghi GUID. |
-| Input GUID thiếu dấu gạch hoặc sai độ dài. | Gọi API nhận GUID dạng chuỗi. | Validation từ chối, không gửi filter thô tới LDAP. |
+| Read user's GUID. | Search by `sAMAccountName`, request `objectGUID`. | Java receives 16 bytes; codec converts to canonical GUID. |
+| Re-query by GUID. | Use binary filter `(objectGUID=\hh...)`. | Returns original entry under appropriate base/scope. |
+| Rename CN or move OU. | Validly change test entry's DN. | GUID still represents the same entry; GUID search finds it in the new scope. |
+| Delete and recreate with same username. | Use authorized test data. | New GUID typically differs; system does not auto-merge with old link. |
+| JNDI binary setting misconfigured. | Inspect actual attribute runtime type. | Clear warning/exception; never silently convert to String. |
+| Search returns `cn` without `objectGUID`. | Restrict attribute projection. | Mapper reports missing GUID without fabricating a fake ID. |
+| Bind account loses read rights. | Tighten ACLs in test environment. | Query fails or omits attribute; never treated as a new identity. |
+| Second server not yet synced. | Read same user from another replica. | Do not conclude entry was deleted from one empty/stale result. |
+| Read-only account tries to edit `objectGUID`. | Only in a controlled test environment. | Server rejects write; app has no GUID-write flow. |
+| GUID input missing hyphens or wrong length. | Call API accepting string GUID. | Validation rejects input before sending any LDAP filter. |
 
-Các test có thao tác rename/xóa/tạo entry chỉ thực hiện trên **directory test** và theo quyền cho phép. Không thử trực tiếp trên dữ liệu production hoặc tài khoản thật của người dùng.
+Tests that rename, delete, or create entries must only run against a **test directory** within authorized permissions. Never run them directly against production data or real user accounts.
 
-## 13. Lỗi thường gặp và chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `ClassCastException` khi ép `objectGUID` thành `String`. | Attribute là nhị phân. | Đọc `byte[]` qua `getObjectAttribute`/JNDI và codec. |
-| UUID in ra khác GUID hiển thị trong AD. | Đọc 16 byte như hai long big-endian hoặc đảo sai byte. | Kiểm tra quy tắc Data1/Data2/Data3 little-endian và Data4 big-endian. |
-| `UUID.fromString(...)` báo lỗi khi đọc `objectGUID`. | Đưa binary bytes hoặc Base64 vào parser chuỗi GUID. | Chuyển raw 16 byte bằng `AdObjectGuidCodec.fromAdBytes`. |
-| Filter GUID không trả entry. | Dùng chuỗi UUID trực tiếp thay vì binary filter, hoặc base sai. | Chuyển UUID → AD bytes → `\hh`; kiểm tra scope và quyền. |
-| Mapper báo thiếu `objectGUID`. | Query không yêu cầu attribute, ACL không đủ, JNDI cấu hình sai. | Kiểm tra projection/bind và server schema. |
-| GUID tự nhiên “thay đổi” sau khi tạo lại account. | Đây có thể là một entry mới, dù DN/email/username giống. | Dùng quy trình provisioning/linking có xác minh; không nhập nhằng hai danh tính. |
-| Repository `save` cố sửa `objectGUID`. | Entity ánh xạ operational/server-managed attribute như field ghi được. | Tách read DTO và write entity; không cho app ghi GUID. |
-| Lỗi TLS/bind dù code codec đúng. | Truststore JVM, certificate, account secret hoặc ACL. | Sửa kết nối/quyền trước; codec không giải quyết lỗi bind. |
-| Dữ liệu từ hai server khác nhau không khớp. | Directory/forest khác hoặc replication lag. | Gắn `provider_key`, theo dõi replication và dùng nguồn có thẩm quyền. |
+| `ClassCastException` casting `objectGUID` to `String`. | Attribute is binary. | Read `byte[]` via `getObjectAttribute`/JNDI and pass to codec. |
+| Printed UUID differs from GUID shown in AD. | Reading 16 bytes as two big-endian longs or swapping bytes wrongly. | Verify Data1/Data2/Data3 little-endian and Data4 big-endian rules. |
+| `UUID.fromString(...)` fails reading `objectGUID`. | Passing raw binary bytes or Base64 into string UUID parser. | Convert raw 16 bytes using `AdObjectGuidCodec.fromAdBytes`. |
+| GUID filter returns no entry. | Passing display UUID string instead of binary filter, or wrong base. | Convert UUID → AD bytes → `\hh`; verify scope and permissions. |
+| Mapper reports missing `objectGUID`. | Query omitted attribute, insufficient ACLs, or JNDI misconfigured. | Check projection/bind permissions and server schema. |
+| GUID unexpectedly "changes" after recreating account. | Likely a brand-new entry despite matching DN/email/username. | Use verified provisioning/linking workflows; do not conflate two identities. |
+| Repository `save` tries to modify `objectGUID`. | Entity mapped operational/server-managed attribute as writable field. | Separate read DTO and write entity; never let app write GUIDs. |
+| TLS/bind error despite correct codec code. | JVM truststore, certificate, account secret, or ACLs. | Fix connection/permissions first; codec cannot fix bind failures. |
+| Data from two servers disagrees. | Different directory/forest or replication lag. | Tag with `provider_key`, monitor replication, and query authoritative source. |
 
-Ngoài ra, `objectGUID` có thể khác cấu trúc dữ liệu nhị phân khác như `objectSid`. Không cố viết một bộ chuyển đổi `byte[] -> UUID` cho mọi thuộc tính binary; hãy chọn codec dựa vào **schema và ngữ nghĩa** của attribute.
+Also note that `objectGUID` differs in structure from other binary attributes such as `objectSid`. Do not try to write one generic `byte[] -> UUID` converter for all binary attributes; select codecs based on each attribute's **schema and semantics**.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một ứng dụng Spring Boot đọc người dùng từ AD với base `DC=company,DC=internal`, tài khoản dịch vụ chỉ đọc và entry:
+A Spring Boot application reads users from AD with base `DC=company,DC=internal`, a read-only service account, and the following entry:
 
 ~~~text
 DN:               CN=Mai Le,OU=Employees,DC=company,DC=internal
@@ -745,36 +745,36 @@ objectGUID text:  00112233-4455-6677-8899-aabbccddeeff
 objectGUID bytes: 33 22 11 00 55 44 77 66 88 99 aa bb cc dd ee ff
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích vì sao không dùng `getStringAttribute("objectGUID")` hoặc `new String(rawBytes)` để lấy GUID chuẩn.
-2. Dùng `ByteBuffer` hoặc xử lý các nhóm byte để chuyển dữ liệu trên thành UUID đúng; nêu rõ nhóm nào little-endian.
-3. Viết unit test xác minh `UUID.fromString("00112233-4455-6677-8899-aabbccddeeff")` tương ứng 16 byte đã cho.
-4. Tạo filter LDAP theo GUID từ dữ liệu nhị phân; giải thích sự khác nhau với `(objectGUID=00112233-...)`.
-5. Viết `LdapQueryBuilder` yêu cầu các thuộc tính `objectGUID`, `sAMAccountName` và `cn` dưới `OU=Employees`.
-6. Nếu người dùng chuyển từ `OU=Employees` sang `OU=Alumni` nhưng GUID không đổi, ứng dụng nên dùng khóa nào để giữ liên kết với database và điều chỉnh search base ra sao?
-7. Nếu xóa rồi tạo lại user có `sAMAccountName=mai` nhưng GUID khác, có được tự gán vào bản ghi cũ chỉ vì username/email trùng không?
-8. Trình bày khác biệt giữa `objectGUID` và `entryUUID` hoặc `objectSid`; vì sao cần adapter khác nhau?
-9. Nếu tài khoản bind có quyền đọc `cn` nhưng không thấy `objectGUID`, hãy chỉ ra ba hướng kiểm tra trước khi thay đổi mapping.
+1. Explain why you should not use `getStringAttribute("objectGUID")` or `new String(rawBytes)` to obtain the canonical GUID.
+2. Use `ByteBuffer` or byte-group manipulation to convert the data above into the right UUID; specify which groups are little-endian.
+3. Write a unit test verifying that `UUID.fromString("00112233-4455-6677-8899-aabbccddeeff")` corresponds to the given 16 bytes.
+4. Construct a binary LDAP filter for the GUID; explain how it differs from `(objectGUID=00112233-...)`.
+5. Write an `LdapQueryBuilder` requesting `objectGUID`, `sAMAccountName`, and `cn` under `OU=Employees`.
+6. If the user moves from `OU=Employees` to `OU=Alumni` while keeping the same GUID, which key should the application use to preserve the database link, and how should the search base be adjusted?
+7. If a user with `sAMAccountName=mai` is deleted and recreated with a different GUID, may the application auto-link it to the old record solely because username/email match?
+8. Explain the differences between `objectGUID` and `entryUUID` or `objectSid`; why are different adapters required?
+9. If the bind account can read `cn` but cannot see `objectGUID`, list three things to check before changing the mapping.
 
-**Gợi ý đáp án:**
+**Answer Hints:**
 
-- GUID AD là 16 byte có byte order hỗn hợp; ba nhóm `4+2+2` byte đầu được diễn giải little-endian, tám byte cuối giữ thứ tự.
-- Test phải xác nhận vector byte chuẩn `33221100554477668899aabbccddeeff` → `00112233-4455-6677-8899-aabbccddeeff`; không chỉ kiểm tra round-trip.
-- Filter binary: `(objectGUID=\33\22\11\00\55\44\77\66\88\99\aa\bb\cc\dd\ee\ff)`.
-- Query dùng `.base("OU=Employees").attributes("objectGUID","sAMAccountName","cn")` và filter theo username hoặc GUID đã được xây an toàn.
-- Lưu `(provider_key, objectGUID)` làm khóa liên kết ngoài tới `app_user.id`; DN chỉ là snapshot. Nếu user chuyển OU, mở rộng đúng vùng tìm được cấp quyền hoặc tìm theo GUID qua nguồn có thẩm quyền.
-- Xóa/tạo lại là vòng đời entry khác; không tự gộp vào user cũ qua username/email.
-- `entryUUID` thường là UUID dạng chuỗi của RFC 4530; `objectSid` là SID binary với cấu trúc khác GUID.
-- Kiểm tra projection đã yêu cầu attribute, ACL/quyền server và JNDI binary settings trước khi tạo ID fallback.
+- AD GUIDs are 16 bytes with mixed byte order; the first three groups (`4+2+2` bytes) are interpreted as little-endian, and the last eight bytes preserve order.
+- Tests must verify the known byte vector `33221100554477668899aabbccddeeff` → `00112233-4455-6677-8899-aabbccddeeff`, not just round-trip equality.
+- Binary filter: `(objectGUID=\33\22\11\00\55\44\77\66\88\99\aa\bb\cc\dd\ee\ff)`.
+- Query uses `.base("OU=Employees").attributes("objectGUID","sAMAccountName","cn")` and safely filters by username or GUID.
+- Store `(provider_key, objectGUID)` as the external link key to `app_user.id`; DN is only a snapshot. If the user moves OUs, broaden to an authorized search region or query by GUID against an authoritative source.
+- Delete/recreate starts a new entry lifecycle; do not auto-merge into the old user by username/email.
+- `entryUUID` is normally an RFC 4530 string UUID; `objectSid` is a binary SID with a different structure from a GUID.
+- Check that the projection requested the attribute, check ACLs/server permissions, and verify JNDI binary settings before inventing any fallback ID.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**`objectGUID` trong Active Directory là dữ liệu nhị phân 16 byte, không phải chuỗi UUID trực tiếp.** Để hiển thị/lưu thành `java.util.UUID`, cần đọc ba trường đầu theo **little-endian** (4 + 2 + 2 byte) và tám byte cuối theo **big-endian**. Để tìm lại entry theo GUID, phải chuyển UUID thành đúng 16 byte AD rồi escape từng octet thành `\hh` trong LDAP filter.
+**`objectGUID` in Active Directory is 16-byte binary data, not a direct UUID string.** To display or store it as `java.util.UUID`, read the first three fields as **little-endian** (4 + 2 + 2 bytes) and the last eight bytes as **big-endian**. To re-query an entry by GUID, convert the UUID back into the exact 16 AD bytes and escape each octet as `\hh` in the LDAP filter.
 
-Trong Spring Data LDAP, `LdapTemplate` và `ContextMapper`/`AttributesMapper` giúp chủ động xử lý thuộc tính nhị phân. ODM/repository phù hợp với các entry CRUD nhưng phải cẩn trọng với attribute do server quản lý như `objectGUID`. Khi liên kết dữ liệu sang database ứng dụng, kết hợp **provider key + GUID**, giữ DN và username là các thông tin có thể thay đổi. Cuối cùng, kiểm chứng bằng test vector cố định, truy vấn LDAP thực tế, ACL tối thiểu, TLS và các kịch bản rename/delete/recreate.
+In Spring Data LDAP, `LdapTemplate` and `ContextMapper`/`AttributesMapper` give you explicit control over binary attributes. ODM/repositories work well for CRUD entries, but require caution around server-managed attributes like `objectGUID`. When linking data to an application database, combine **provider key + GUID**, treating DN and username as mutable snapshots. Finally, verify with fixed test vectors, real LDAP queries, least-privilege ACLs, TLS, and rename/delete/recreate scenarios.
 
-### Tài liệu tham khảo
+### References
 
 - [Microsoft — objectGUID Attribute](https://learn.microsoft.com/en-us/windows/win32/adschema/a-objectguid)
 - [Microsoft — Using objectGUID to Bind to an Object](https://learn.microsoft.com/en-us/windows/win32/ad/using-objectguid-to-bind-to-an-object)

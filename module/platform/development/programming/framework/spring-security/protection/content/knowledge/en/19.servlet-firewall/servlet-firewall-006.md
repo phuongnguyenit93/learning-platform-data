@@ -1,109 +1,109 @@
-# Dấu phân cách được mã hóa, backslash và ký tự không hợp lệ
+# Encoded Separators, Backslashes, and Invalid Characters
 
-## 1. Bối cảnh: tại sao một ký tự trong URL có thể thay đổi chính sách bảo mật?
+## 1. Context: why can a single character in a URL alter security policy?
 
-Trong chương **Firewall trên Servlet** thuộc module **SPRING_SECURITY_HTTP_PROTECTION**, Spring Security bảo vệ request ở nhiều lớp: kiểm tra request HTTP qua firewall, chọn security chain, xác thực, phân quyền, CSRF, CORS và bảo vệ session. Ở phía response, ứng dụng còn quản lý security headers, CSP và HSTS để bảo vệ trình duyệt. Muốn các lớp này phối hợp đúng, hệ thống phải xác định chính xác **request đang nhắm tới tài nguyên nào**.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, Spring Security protects requests across multiple layers: inspecting HTTP requests via the firewall, selecting the security chain, authentication, authorization, CSRF, CORS, and session protection. On the response side, the application also manages security headers, CSP, and HSTS to protect browsers. For these layers to coordinate properly, the system must accurately identify **which resource a request targets**.
 
-Giả sử một ứng dụng có quy tắc:
+Suppose an application has the rules:
 
 ```text
-/public/**        -> có thể truy cập công khai
-/internal/**      -> cần nhân viên nội bộ
-/files/{fileId}   -> phải kiểm tra quyền đọc fileId
+/public/**        -> publicly accessible
+/internal/**      -> requires internal staff
+/files/{fileId}   -> must check read permission on fileId
 ```
 
-Một client gửi:
+A client sends:
 
 ```http
 GET /files/a%2Fb HTTP/1.1
 Host: app.example.test
 ```
 
-Chuỗi `%2F` là cách percent-encode dấu slash `/`. Nếu một thành phần giữ `a%2Fb` như một path segment, nhưng thành phần khác giải mã thành `a/b` rồi coi đó là **hai segments**, hai tầng có thể định tuyến đến hai tài nguyên khác nhau. Tình huống tương tự xảy ra với backslash `\`, slash kép `//`, encoded period `%2E` hoặc percent được mã hóa `%25` rồi giải mã tiếp.
+The `%2F` sequence is percent-encoding for the slash `/`. If one component preserves `a%2Fb` as a single path segment, yet another decodes it to `a/b` and treats it as **two segments**, two layers may route to two different resources. Similar situations arise with backslash `\`, double slash `//`, encoded period `%2E`, or encoded percent `%25` decoded further downstream.
 
-Khi **security matcher** và **handler/resource resolver** không cùng cách hiểu path, ứng dụng có nguy cơ chọn sai chính sách bảo vệ. `StrictHttpFirewall` của Spring Security Servlet được thiết kế theo hướng thận trọng: từ chối những biểu diễn request đáng ngờ hoặc chưa chuẩn hóa trong phạm vi nó nhìn thấy, thay vì cố đoán phải chuyển chúng thành URL nào.
+When the **security matcher** and **handler/resource resolver** disagree on the path, the application risks selecting the wrong protection policy. Spring Security Servlet's `StrictHttpFirewall` is designed conservatively: rejecting suspicious or unnormalized request representations within its visibility rather than guessing what URL to turn them into.
 
-Bài này làm rõ những nhóm rủi ro:
+This lesson clarifies these risk groups:
 
-- **Dấu phân cách được mã hóa:** `%2F`, encoded double slash, encoded backslash và những biến thể.
-- **Backslash:** ký tự `\` thô hoặc `%5C`, vốn có thể bị các tầng giải thích khác nhau.
-- **Encoding nhiều lớp:** `%25` có thể tạo ra một chuỗi percent-encoded khác sau lần decode đầu tiên.
-- **Encoded period và dot segments:** những dạng có thể biến thành `.` hoặc `..` khi được giải mã/chuẩn hóa.
-- **Ký tự không hợp lệ hoặc ký tự điều khiển:** NUL, CR, LF, control chars và cách xử lý tùy HTTP parser.
-- **Khác biệt triển khai:** proxy/CDN, Tomcat, Jetty, Undertow, Spring Security matcher và controller.
+- **Encoded separators:** `%2F`, encoded double slashes, encoded backslashes, and variants.
+- **Backslashes:** raw `\` or `%5C`, which can be interpreted differently across layers.
+- **Multi-layer encoding:** `%25` can materialize another percent-encoded sequence after the first decode.
+- **Encoded periods and dot segments:** forms that can become `.` or `..` when decoded/normalized.
+- **Invalid or control characters:** NUL, CR, LF, control chars, and HTTP parser-dependent handling.
+- **Deployment differences:** proxy/CDN, Tomcat, Jetty, Undertow, Spring Security matchers, and controllers.
 
-**Lưu ý:** dấu `%` và percent-encoding **không mặc nhiên độc hại**. HTTP cho phép những ký tự được mã hóa hợp lệ trong URI. Rủi ro xuất hiện khi một encoding làm **thay đổi cấu trúc path hoặc cách diễn giải request**, nhất là ở ranh giới các tầng bảo vệ.
+**Note:** `%` and percent-encoding **are not inherently malicious**. HTTP permits validly encoded characters in URIs. Risk arises when an encoding **alters path structure or request interpretation**, particularly across defense layer boundaries.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Hoàn thành bài, người học có thể:
+Upon completing this lesson, the learner can:
 
-1. Giải thích ý nghĩa của encoded separator, backslash và ký tự không hợp lệ trong URI path.
-2. Mô tả vị trí `StrictHttpFirewall` trong `FilterChainProxy`, trước khi `SecurityFilterChain` được chọn.
-3. Phân biệt URL client gửi, URL gateway forward, `requestURI`, `servletPath`, `pathInfo` và đường dẫn controller dùng.
-4. Hiểu vì sao các tùy chọn `setAllowUrlEncodedSlash`, `setAllowBackSlash`, `setAllowUrlEncodedPercent` hay `setAllowUrlEncodedDoubleSlash` là **quyết định bảo mật**, không phải mẹo sửa lỗi.
-5. Viết unit test cho firewall và integration test Servlet để xác minh security matching và authorization.
-6. Kiểm tra response thật qua HTTP server/proxy, nhận diện request bị chặn ở tầng nào.
-7. Thiết kế API ít phụ thuộc vào encoded separator, giữ các cơ chế CSRF/CORS/CSP/HSTS/session đúng trách nhiệm.
-8. Không áp dụng nhầm API Servlet trực tiếp cho Reactive/WebFlux.
+1. Explain the meaning of encoded separators, backslashes, and invalid characters in URI paths.
+2. Describe `StrictHttpFirewall`'s position inside `FilterChainProxy`, before `SecurityFilterChain` is selected.
+3. Distinguish the URL sent by the client, the URL forwarded by the gateway, `requestURI`, `servletPath`, `pathInfo`, and the path used by controllers.
+4. Understand why options like `setAllowUrlEncodedSlash`, `setAllowBackSlash`, `setAllowUrlEncodedPercent`, or `setAllowUrlEncodedDoubleSlash` are **security decisions**, not troubleshooting tricks.
+5. Write firewall unit tests and Servlet integration tests to verify security matching and authorization.
+6. Test real responses through an HTTP server/proxy, identifying which layer blocked a request.
+7. Design APIs with minimal reliance on encoded separators while keeping CSRF/CORS/CSP/HSTS/session mechanisms in their proper roles.
+8. Avoid misapplying Servlet APIs directly to Reactive/WebFlux.
 
-## 2. Phân biệt percent-encoding với dấu phân cách thực
+## 2. Distinguishing percent-encoding from literal separators
 
-Định dạng percent-encoding biểu diễn một octet bằng dấu `%` và hai chữ số hexadecimal. Chữ cái trong hex có thể viết hoa hoặc thường: `%2f` và `%2F` cùng biểu diễn byte của ký tự slash trong ASCII.
-
-```text
-Ký tự /        -> %2F  hoặc %2f
-Ký tự \        -> %5C  hoặc %5c
-Ký tự .        -> %2E  hoặc %2e
-Ký tự %        -> %25
-Ký tự ;        -> %3B  hoặc %3b
-NUL            -> %00
-Line Feed      -> %0A
-Carriage Return-> %0D
-```
-
-Với URL `/files/a%2Fb`, câu hỏi bảo mật không chỉ là “có giải mã `%2F` không?”. Phải xác định **khi nào** giải mã, **ai** giải mã, và **security matching** diễn ra trước hay sau thao tác đó.
-
-### 2.1. Path segments được phân chia bởi slash
+Percent-encoding represents an octet with `%` and two hexadecimal digits. Hex letters can be uppercase or lowercase: `%2f` and `%2F` both represent the byte of the ASCII slash character.
 
 ```text
-/files/a/b        -> ba segments: files, a, b
-/files/a%2Fb      -> trên chuỗi đã encode có hai segments: files, a%2Fb
+Character /        -> %2F  or %2f
+Character \        -> %5C  or %5c
+Character .        -> %2E  or %2e
+Character %        -> %25
+Character ;        -> %3B  or %3b
+NUL                -> %00
+Line Feed          -> %0A
+Carriage Return    -> %0D
 ```
 
-Nếu encoded slash được giải mã thành separator `/`, số lượng segments thay đổi. Đây là vấn đề quan trọng với:
+With URL `/files/a%2Fb`, the security question is not merely "is `%2F` decoded?". You must determine **when** decoding happens, **who** decodes, and whether **security matching** runs before or after that operation.
 
-- Pattern `/files/{fileId}`: một ID có dấu slash còn được xem là một segment không?
-- Pattern `/tenants/{tenantId}/files/**`: phần nào xác định tenant?
-- API gateway có rule dựa trên prefix path.
-- Cache key, rate limit key hoặc authorization rule dùng đường dẫn.
-- Resource resolver dùng path làm đường dẫn file trên hệ điều hành.
+### 2.1. Path segments are delimited by slashes
 
-Không dựa vào việc một tầng “đương nhiên” giữ encoded separator vì các tầng có phiên bản và chính sách URI khác nhau.
+```text
+/files/a/b        -> three segments: files, a, b
+/files/a%2Fb      -> in the encoded string, two segments: files, a%2Fb
+```
 
-### 2.2. Không phải mọi percent-encoding đều phải bị từ chối
+If an encoded slash is decoded into a `/` separator, the segment count changes. This matters significantly for:
 
-Ví dụ một sản phẩm có tên gồm khoảng trắng, ký tự Unicode hoặc phần văn bản được percent-encode. Đây có thể là dữ liệu hợp lệ, nếu API thiết kế đúng cách.
+- Pattern `/files/{fileId}`: is an ID containing a slash still treated as one segment?
+- Pattern `/tenants/{tenantId}/files/**`: which portion identifies the tenant?
+- API gateways with prefix-path rules.
+- Cache keys, rate-limit keys, or authorization rules using paths.
+- Resource resolvers mapping paths onto operating system file paths.
 
-Một chính sách kiểu “từ chối mọi URL có `%`” có thể gây lỗi chức năng không cần thiết. `StrictHttpFirewall` có những nhóm kiểm tra cụ thể, chứ không phải kết luận mọi percent-encoded character là cuộc tấn công.
+Never assume a layer "naturally" preserves encoded separators, because layers differ in versions and URI policies.
 
-Phải phân biệt:
+### 2.2. Not all percent-encoding must be rejected
 
-| Dạng | Điểm cần xem |
+For instance, a product name containing spaces, Unicode characters, or percent-encoded text can be valid data if the API is designed properly.
+
+A policy like "reject every URL containing `%`" can break valid functionality unnecessarily. `StrictHttpFirewall` enforces targeted checks rather than concluding every percent-encoded character is an attack.
+
+Distinguish:
+
+| Form | What to examine |
 | --- | --- |
-| `/products/blue%20shirt` | Encoded space có thể là nội dung slug; kiểm tra URI parser và hợp đồng API. |
-| `/files/a%2Fb` | Encoded slash có thể làm thay đổi ranh giới path segment. |
-| `/files/a%5Cb` | Encoded backslash có thể bị một số tầng coi như separator. |
-| `/public/%2E%2E/internal` | Encoded dot segments có thể thay đổi path sau decode/normalize. |
-| `/files/a%252Fb` | Có khả năng tạo encoded slash sau lần decode đầu tiên. |
-| `/images/%00name` | Encoded NUL là trường hợp cần từ chối theo chính sách/parser. |
-| `/images/%0Aname` | Encoded LF là ký tự điều khiển, có rủi ro parser/logging. |
+| `/products/blue%20shirt` | Encoded space may be slug content; check URI parser and API contract. |
+| `/files/a%2Fb` | Encoded slash can alter path segment boundaries. |
+| `/files/a%5Cb` | Encoded backslash may be treated as a separator by some layers. |
+| `/public/%2E%2E/internal` | Encoded dot segments can change the path after decoding/normalization. |
+| `/files/a%252Fb` | Can produce an encoded slash after the first decoding pass. |
+| `/images/%00name` | Encoded NUL must be rejected per policy/parser. |
+| `/images/%0Aname` | Encoded LF is a control character with parser/logging risks. |
 
-Bảng mô tả **câu hỏi cần kiểm tra**, không cam kết tất cả ví dụ đến được `StrictHttpFirewall` trong mọi container.
+The table lists **questions to check**, without guaranteeing all examples reach `StrictHttpFirewall` across every container.
 
-## 3. Luồng xử lý: firewall hoạt động trước bước chọn security chain
+## 3. Processing flow: the firewall operates before security chain selection
 
-Trong Spring Security Servlet, `HttpFirewall` được `FilterChainProxy` sử dụng trước khi các `RequestMatcher` của `SecurityFilterChain` quyết định chain nào nhận request.
+In Spring Security Servlet, `HttpFirewall` is invoked by `FilterChainProxy` before `SecurityFilterChain`'s `RequestMatcher`s decide which chain handles the request.
 
 ```mermaid
 flowchart TD
@@ -112,10 +112,10 @@ flowchart TD
     C --> D["DelegatingFilterProxy"]
     D --> E["FilterChainProxy"]
     E --> F["HttpFirewall: StrictHttpFirewall"]
-    F --> G{"Request được chấp nhận?"}
-    G -->|Không| R["RequestRejectedException"]
-    G -->|Có| H["FirewalledRequest"]
-    H --> I["RequestMatcher chọn SecurityFilterChain"]
+    F --> G{"Request accepted?"}
+    G -->|No| R["RequestRejectedException"]
+    G -->|Yes| H["FirewalledRequest"]
+    H --> I["RequestMatcher selects SecurityFilterChain"]
     I --> J["CSRF / authentication / authorization / header writers"]
     J --> K["DispatcherServlet / resource handler"]
     K --> L["HTTP response"]
@@ -123,20 +123,20 @@ flowchart TD
     M --> L
 ```
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Một encoded separator bị firewall từ chối **chưa hề đến authorization**.
-- Thêm `permitAll()` vào một route không “mở khóa” request đã bị firewall từ chối.
-- Nếu HTTP parser của Tomcat, Jetty hoặc proxy từ chối trước Spring Security, sẽ **không có `RequestRejectedException`** trong ứng dụng.
-- Một response lỗi xuất hiện trước security chain có thể không nhận `X-Content-Type-Options`, CSP hoặc HSTS từ các header writers của chain.
-- `HttpFirewall` chỉ là một lớp kiểm tra đầu vào; vượt firewall **không đồng nghĩa** request được xác thực hay được truy cập tài nguyên.
+- An encoded separator rejected by the firewall **never reaches authorization**.
+- Adding `permitAll()` to a route does not "unlock" a firewall-rejected request.
+- If Tomcat's, Jetty's, or the proxy's HTTP parser rejects before Spring Security, there will be **no `RequestRejectedException`** in the application.
+- An error response emitted before the security chain may lack `X-Content-Type-Options`, CSP, or HSTS from the chain's header writers.
+- `HttpFirewall` is only an input-validation layer; passing the firewall **does not mean** the request is authenticated or authorized for a resource.
 
-### 3.1. `HttpFirewall` và `FirewalledRequest`
+### 3.1. `HttpFirewall` and `FirewalledRequest`
 
-`HttpFirewall` định nghĩa việc kiểm tra/bọc Servlet request. Khi hợp lệ, implementation trả `FirewalledRequest` để Spring Security sử dụng khi matching; nếu không hợp lệ, nó có thể ném `RequestRejectedException`.
+`HttpFirewall` defines Servlet request inspection/wrapping. When valid, the implementation returns `FirewalledRequest` for Spring Security to use during matching; if invalid, it can throw `RequestRejectedException`.
 
 ```java
-// PSEUDOCODE diễn giải thứ tự, không phải source của FilterChainProxy.
+// PSEUDOCODE illustrating ordering, not actual FilterChainProxy source.
 FirewalledRequest checked =
     firewall.getFirewalledRequest(originalRequest);
 
@@ -146,123 +146,123 @@ HttpServletResponse checkedResponse =
 SecurityFilterChain selected =
     findMatchingChain(checked);
 
-// Sau đó mới chạy các security filters phù hợp.
+// Only then run the matching security filters.
 ```
 
-`FirewalledRequest` hỗ trợ cơ chế `reset()` ở phạm vi thích hợp cho bước xử lý request. Đừng hiểu nó như một dịch vụ tự sửa tất cả URL hoặc tự làm validation nghiệp vụ.
+`FirewalledRequest` supports a `reset()` mechanism at the appropriate scope for request processing. Do not view it as a service that auto-fixes all URLs or performs business validation.
 
-### 3.2. Matching an toàn cần tính nhất quán
+### 3.2. Safe matching requires consistency
 
-Nếu security matcher thấy `/public/a%2Fb` nhưng handler phía sau nhận `/public/a/b`, chưa thể kết luận có lỗ hổng nếu không biết các rule và resource thực. Tuy nhiên, **sự khác biệt ở thời điểm giải mã** là dấu hiệu cần điều tra.
+If the security matcher sees `/public/a%2Fb` while the downstream handler receives `/public/a/b`, you cannot determine whether a vulnerability exists without knowing the actual rules and resources. However, **differences in decoding timing** are a clear signal to investigate.
 
-Đúng kiến trúc là:
+Proper architecture ensures:
 
-1. Gateway, container và framework có một hợp đồng xử lý URL rõ ràng.
-2. Firewall từ chối biểu diễn không đạt chính sách trước khi chọn chain.
-3. Authorization áp với **resource thực** được handler/service chọn.
-4. Các URL bất thường không thể né một chain có quyền chặt hơn bằng cách đổi encoding.
+1. Gateway, container, and framework share an explicit URL handling contract.
+2. The firewall rejects policy-violating representations before chain selection.
+3. Authorization applies to the **actual resource** selected by the handler/service.
+4. Abnormal URLs cannot evade a stricter chain by changing encoding.
 
 ## 4. Encoded forward slash `%2F`
 
-Dấu slash `/` là dấu phân cách segment trong URL path. Còn `%2F` là cách mã hóa byte của slash, nhưng không có gì bảo đảm mọi thành phần HTTP đều giữ nguyên biểu diễn encoded này cho tới cùng một điểm.
+Slash `/` is the segment delimiter in URL paths. `%2F` is the byte encoding of slash, yet nothing guarantees every HTTP component preserves this encoded representation up to the exact same point.
 
-### 4.1. Một ví dụ về ID chứa slash
+### 4.1. Example of an ID containing a slash
 
-Ứng dụng có API:
+An application has the API:
 
 ```text
 GET /files/{fileId}
 ```
 
-Client muốn truy xuất ID `customerA/report-42` và gửi:
+A client wants to retrieve ID `customerA/report-42` and sends:
 
 ```http
 GET /files/customerA%2Freport-42 HTTP/1.1
 Host: app.example.test
 ```
 
-Các cách diễn giải có thể khác nhau:
+Interpretations can diverge:
 
-| Tầng | Biểu diễn có thể xuất hiện | Tác động |
+| Layer | Possible representation | Impact |
 | --- | --- | --- |
-| Client | `/files/customerA%2Freport-42` | Một path segment sau `/files` trên chuỗi encoded. |
-| Gateway | Giữ nguyên hoặc xử lý `%2F` theo config | Có thể ảnh hưởng upstream routing. |
-| Servlet container | Giữ, giải mã, hoặc từ chối | `getRequestURI()`/`getServletPath()` có thể khác. |
-| `StrictHttpFirewall` | Có thể từ chối encoded slash theo chính sách strict | Không vào security chain nếu reject. |
-| Controller | Có thể nhìn ID khác nếu các tầng đã decode | Resource ID phải được validate và authorize. |
+| Client | `/files/customerA%2Freport-42` | One path segment after `/files` in the encoded string. |
+| Gateway | Preserves or processes `%2F` per config | Can affect upstream routing. |
+| Servlet container | Preserves, decodes, or rejects | `getRequestURI()`/`getServletPath()` may differ. |
+| `StrictHttpFirewall` | May reject encoded slash under strict policy | Never enters security chain if rejected. |
+| Controller | May see a different ID if layers decoded | Resource ID must be validated and authorized. |
 
-Không khẳng định “Tomcat luôn từ chối, Jetty luôn chấp nhận” — mỗi sản phẩm có version và connector settings liên quan.
+Do not claim "Tomcat always rejects, Jetty always accepts" — each product has version- and connector-specific settings.
 
-### 4.2. Chính sách `StrictHttpFirewall`
+### 4.2. `StrictHttpFirewall` policy
 
-Trong nhiều bản Spring Security Servlet hiện đại, **encoded forward slash bị từ chối mặc định**. API có setter `setAllowUrlEncodedSlash(boolean)` để thay đổi quyết định này.
+In many modern Spring Security Servlet releases, **encoded forward slashes are rejected by default**. The API provides setter `setAllowUrlEncodedSlash(boolean)` to alter this decision.
 
 ```java
 import org.springframework.security.web.firewall.StrictHttpFirewall;
 
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// Không bật chỉ vì client dùng ID chứa slash.
+// Do not enable solely because a client uses an ID containing a slash.
 // firewall.setAllowUrlEncodedSlash(true);
 ```
 
-Tại sao không tự động bật? Vì một thay đổi ở firewall **không bảo đảm** gateway, container, matcher và handler cùng nhìn ra một resource. Việc cho phép cũng có thể thay đổi không gian URL mà các rule bảo vệ cần xét.
+Why not enable it automatically? Because a firewall change **does not guarantee** the gateway, container, matcher, and handler resolve the same resource. Allowing it can also shift the URL space that protection rules must cover.
 
-### 4.3. Thiết kế API thay thế
+### 4.3. Alternative API designs
 
-Có những lựa chọn giảm phụ thuộc vào encoded separator:
+Options that reduce reliance on encoded separators:
 
-- Dùng **opaque identifier không chứa slash**: `/files/f_7d28c9`.
-- Tách các phần có ngữ nghĩa thành **những path segments thật**: `/customers/{customerId}/reports/{reportId}`.
-- Dùng query parameter nếu phần dữ liệu là bộ lọc/chuỗi tìm kiếm: `/files?key=customerA%2Freport-42`.
-- Truyền dữ liệu có cấu trúc trong request body khi method/semantics phù hợp.
+- Use **opaque identifiers free of slashes**: `/files/f_7d28c9`.
+- Split meaningful parts into **real path segments**: `/customers/{customerId}/reports/{reportId}`.
+- Use query parameters if the data is a filter/search string: `/files?key=customerA%2Freport-42`.
+- Pass structured data in the request body when method/semantics fit.
 
-Các giải pháp này vẫn cần validation, CSRF/authorization và cache policy. Nhưng chúng tránh phải phụ thuộc vào sự nhất quán của encoded separator trong path.
+These alternatives still require validation, CSRF/authorization, and caching policies. Yet they avoid relying on consistent encoded-separator handling in paths.
 
-## 5. Backslash thô và encoded backslash `%5C`
+## 5. Raw backslash and encoded backslash `%5C`
 
-Dấu `\` là backslash; nó không phải separator chuẩn giống forward slash `/` trong URI path theo cách thông thường. Tuy nhiên, một số hệ thống, API filesystem hoặc tầng trung gian có thể diễn giải backslash như separator.
+`\` is a backslash; it is not a standard delimiter like forward slash `/` in ordinary URI paths. However, some systems, filesystem APIs, or intermediaries may interpret backslash like a separator.
 
 ```text
 /files/team\report.pdf
 /files/team%5Creport.pdf
 ```
 
-Một tầng có thể nhìn `team\report.pdf` là tên file chứa backslash; tầng khác có thể chuyển thành `team/report.pdf`. Nếu authorization kiểm tra path theo một biểu diễn còn storage dùng biểu diễn khác, resource cuối có thể không đúng resource đã kiểm tra.
+One layer may view `team\report.pdf` as a filename containing a backslash; another may convert it to `team/report.pdf`. If authorization checks the path under one representation while storage uses another, the final resource may not match the checked resource.
 
-### 5.1. Vì sao `StrictHttpFirewall` thận trọng với backslash?
+### 5.1. Why is `StrictHttpFirewall` cautious about backslashes?
 
-Các phiên bản hiện đại thường từ chối **backslash trong URL** theo strict policy. Setter `setAllowBackSlash(true)` là một cách nới quy tắc và phải được đánh giá cẩn thận.
+Modern versions typically reject **backslashes in URLs** under strict policy. Setter `setAllowBackSlash(true)` relaxes the rule and must be evaluated carefully.
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// Tránh mở toàn cục nếu không có yêu cầu nghiệp vụ đã đánh giá.
+// Avoid opening globally without an evaluated business requirement.
 // firewall.setAllowBackSlash(true);
 ```
 
-Tránh cách sửa “thay mọi backslash thành slash” ở một filter tùy biến **sau** khi matcher đã chọn chain. Khi đó authorization có thể được quyết định trên path cũ, còn controller truy xuất resource theo path đã đổi.
+Avoid fixes that "replace every backslash with slash" in a custom filter **after** the matcher has already selected a chain. Authorization could then be decided on the old path while the controller accesses a resource using the altered path.
 
-### 5.2. Tác động của hệ điều hành
+### 5.2. Operating system impact
 
-File path trên Windows thường sử dụng backslash trong nhiều API. Nhưng **HTTP URL path không phải local filesystem path**. Một application nhận URL rồi ghép trực tiếp thành file path trên Windows có thể tạo khác biệt normalization/authorization với máy chạy Linux.
+Windows file paths commonly use backslashes in many APIs. Yet **an HTTP URL path is not a local filesystem path**. An application that takes a URL and directly joins it into a Windows file path can exhibit normalization/authorization differences compared to Linux hosts.
 
 Anti-pattern:
 
 ```java
-// KHÔNG ghép trực tiếp URI path do client kiểm soát vào filesystem.
+// DO NOT concatenate a client-controlled URI path directly onto the filesystem.
 Path target = Path.of(storageRoot, request.getRequestURI());
 ```
 
-Ngoài vấn đề backslash, mã này còn có thể sai context path, path traversal, encoded segments và directory boundaries. Nên resolve resource bằng ID đã validate, tra mapping server-side, kiểm tra canonical path nằm trong root được phép và xác minh quyền đọc/ghi đối với resource đó.
+Beyond backslashes, this code also risks context-path mismatches, path traversal, encoded segments, and directory-boundary issues. Resolve resources via validated IDs, look up server-side mappings, verify the canonical path stays inside the allowed root, and check read/write permissions for that resource.
 
-### 5.3. Đừng dùng một ký tự “thay thế dễ nhìn” để né policy
+### 5.3. Do not use "lookalike" characters to evade policy
 
-Các ký tự Unicode trông giống slash/backslash không tự là separator theo HTTP grammar, nhưng downstream code hoặc phép normalization có thể xử lý khác nhau. Không cấp quyền dựa trên “ký tự nhìn giống” hoặc so chuỗi đã qua thao tác case-folding/normalization không kiểm soát. Với file ID và tenant ID, nên dùng một bộ ký tự/định dạng được định nghĩa rõ và duy nhất.
+Unicode characters resembling slashes/backslashes are not separators in HTTP grammar, yet downstream code or normalization passes might handle them differently. Never authorize based on "visually similar characters" or strings subjected to uncontrolled case-folding/normalization. For file IDs and tenant IDs, define an explicit, unique character set/format.
 
-## 6. Slash kép `//` và encoded double slash
+## 6. Double slash `//` and encoded double slash
 
-Có những URL chứa hai slash liên tiếp:
+Some URLs contain two consecutive slashes:
 
 ```text
 /admin//reports
@@ -270,39 +270,39 @@ Có những URL chứa hai slash liên tiếp:
 /admin/%2F%2Freports
 ```
 
-Tùy cấu trúc và encoding, các tầng có thể gộp separator, giữ nguyên hoặc reject. `StrictHttpFirewall` có các quy tắc riêng liên quan **double slash** và **encoded double slash**; trong những version hỗ trợ, có setter `setAllowUrlEncodedDoubleSlash(boolean)`.
+Depending on structure and encoding, layers may collapse separators, preserve them, or reject them. `StrictHttpFirewall` has specific rules for **double slashes** and **encoded double slashes**; in supported versions, there is setter `setAllowUrlEncodedDoubleSlash(boolean)`.
 
-Điểm cần nhớ: **mở một quy tắc không đồng nghĩa mở tất cả**. Ví dụ cho phép một số dạng encoded slash không mặc nhiên cho phép raw double slash hoặc những biểu diễn gây normalization khác.
+Key point: **opening one rule does not open all rules**. Allowing certain encoded slash forms does not inherently permit raw double slashes or other normalization-sensitive representations.
 
-### 6.1. Nguy cơ khi prefix matching
+### 6.1. Risk during prefix matching
 
-Giả sử:
+Suppose:
 
 ```text
 /admin/**  -> ROLE_ADMIN
 /**        -> authenticated
 ```
 
-Nếu proxy hoặc container gộp `//` không giống matcher, có thể xảy ra tình huống một request trông không khớp `/admin/**` nhưng handler sau normalize lại xử lý tài nguyên admin.
+If a proxy or container collapses `//` differently from the matcher, a request appearing not to match `/admin/**` might still hit an admin handler after normalization.
 
-Một phép thử phòng vệ phải xác nhận **chain nào được chọn và resource nào được xử lý**, không chỉ status `200` hoặc `404`. Nếu có fallback, hãy giữ chính sách không kém chặt hơn các tuyến nhạy cảm.
+A defensive test must verify **which chain is selected and which resource is handled**, not just status `200` or `404`. When a fallback exists, keep its policy at least as strict as sensitive routes.
 
-### 6.2. Không tự gọi `replace("//", "/")` sau matching
+### 6.2. Do not manually call `replace("//", "/")` after matching
 
 ```java
-// ANTI-PATTERN: normalization tự chế sau authorization.
+// ANTI-PATTERN: ad-hoc normalization after authorization.
 String routedPath = request.getRequestURI().replace("//", "/");
 ```
 
-Việc thay chuỗi không đủ xử lý percent encoding, dot segments, context path, servlet mapping, backslash hoặc các trường hợp nhiều separator liên tiếp. Tệ hơn, nếu các rule security đã chạy trước đó, request có thể được phân loại trên một path khác với path cuối.
+Simple string replacement fails to handle percent encoding, dot segments, context paths, servlet mappings, backslashes, or runs of multiple separators. Worse, if security rules ran earlier, the request may be classified on a different path than the final one.
 
-Sửa URL generator/client và kiểm soát parsing **tại cùng ranh giới trước matching**, hoặc từ chối representation không nằm trong hợp đồng API.
+Fix URL generators/clients and enforce parsing **at the same pre-matching boundary**, or reject out-of-contract representations.
 
-## 7. Encoded period `%2E`, dot segments và đường dẫn chưa chuẩn hóa
+## 7. Encoded period `%2E`, dot segments, and unnormalized paths
 
-Dấu chấm `.` có thể bình thường trong tên file: `report.pdf`. Nhưng các path segments `.` và `..` có semantics riêng trong quy tắc chuẩn hóa URI/path.
+A period `.` can be normal in filenames: `report.pdf`. However, `.` and `..` path segments carry special semantics in URI/path normalization rules.
 
-Ví dụ:
+Examples:
 
 ```text
 /public/../admin/reports
@@ -310,76 +310,76 @@ Ví dụ:
 /public/%2e%2e/admin/reports
 ```
 
-Nếu một tầng nhìn encoded dot segments như văn bản, còn tầng khác decode rồi loại `..`, đường dẫn cuối có thể trỏ sang một namespace khác.
+If one layer treats encoded dot segments as literal text while another decodes and resolves `..`, the resulting path can point to a different namespace.
 
-### 7.1. `setAllowUrlEncodedPeriod` không phải lời giải chung
+### 7.1. `setAllowUrlEncodedPeriod` is not a universal fix
 
-`StrictHttpFirewall` ở những phiên bản hỗ trợ có setter liên quan đến **URL-encoded period**. Thay đổi này có thể cần cho một số legacy URLs, nhưng phải đánh giá tác động tới path traversal và normalization.
+In supported versions, `StrictHttpFirewall` offers a setter related to **URL-encoded periods**. Changing this may be needed for certain legacy URLs, yet its impact on path traversal and normalization must be assessed.
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// Không mở encoded period chỉ để một URL lạ vượt firewall.
+// Do not open encoded periods just to let an odd URL past the firewall.
 // firewall.setAllowUrlEncodedPeriod(true);
 ```
 
-Không phải mọi dấu chấm trong URL đều bị cấm; điều cần chú ý là **cách biểu diễn được mã hóa** và khả năng thay đổi path qua decoding/normalization.
+Not every dot in a URL is forbidden; what matters is **encoded representations** and the potential to alter paths through decoding/normalization.
 
-### 7.2. Kiểm tra đường dẫn trước khi dùng làm file path
+### 7.2. Validate paths before using them as file paths
 
-Đừng viết:
+Do not write:
 
 ```java
-// ANTI-PATTERN, chỉ để minh họa lỗi thứ tự.
+// ANTI-PATTERN, solely to illustrate an ordering bug.
 String userPath = request.getRequestURI();
 
 if (userPath.startsWith("/public/")) {
     String decodedAgain =
         java.net.URLDecoder.decode(
             userPath, java.nio.charset.StandardCharsets.UTF_8);
-    // Dùng decodedAgain để mở file sau khi đã quyết định quyền.
+    // Use decodedAgain to open a file after permissions were already decided.
 }
 ```
 
-`URLDecoder` được thiết kế cho ngữ nghĩa form encoding; trong đó `+` có thể trở thành space, khác với cách parse path URI thông thường. **Giải mã thêm lần nữa sau authorization** có thể làm thay đổi ý nghĩa path và tạo mismatch. Dùng parser/router phù hợp; authorization nên áp lên resource canonical do server xác định.
+`URLDecoder` is designed for form-encoding semantics where `+` becomes a space, unlike standard URI path parsing. **Decoding again after authorization** can change path meaning and create mismatches. Use proper parsers/routers; apply authorization to canonical server-resolved resources.
 
-## 8. Encoded percent `%25` và nguy cơ double decoding
+## 8. Encoded percent `%25` and double-decoding risks
 
-`%25` là biểu diễn của ký tự percent `%`. Vì vậy:
+`%25` represents the percent character `%`. Consequently:
 
 ```text
-Đầu vào URL:          /files/a%252Fb
-Sau một lần decode:   /files/a%2Fb
-Sau lần decode nữa:   /files/a/b
+Input URL:           /files/a%252Fb
+After one decode:    /files/a%2Fb
+After another decode:/files/a/b
 ```
 
-Một giá trị dữ liệu được đưa qua nhiều tầng giải mã có thể **biến một encoded separator thành separator thật** sau khi security matching đã diễn ra.
+A data value passed through multiple decoding passes can **turn an encoded separator into a real separator** after security matching has already occurred.
 
-`StrictHttpFirewall` có quy tắc liên quan `%25` ở những phiên bản strict thông dụng và setter `setAllowUrlEncodedPercent(boolean)` để điều chỉnh. Đây là một trong các cấu hình cần cân nhắc kỹ vì nó liên quan trực tiếp đến tình huống **double encoding**.
+`StrictHttpFirewall` has rules around `%25` in common strict versions and setter `setAllowUrlEncodedPercent(boolean)` to adjust it. This configuration requires careful scrutiny because it relates directly to **double encoding**.
 
-### 8.1. Vì sao không chỉ kiểm tra percent encoding hợp lệ?
+### 8.1. Why not simply check for valid percent-encoding?
 
-Một chuỗi `%25` có thể hợp lệ về mặt cú pháp URI, nhưng hợp lệ cú pháp không bảo đảm **các tầng decode thống nhất một lần**. Nếu server một lần decode và storage một lần decode nữa, resource thực có thể khác representation security đã kiểm tra.
+A `%25` sequence can be valid under URI syntax, yet syntactic validity does not guarantee **all layers decode consistently once**. If the server decodes once and storage decodes again, the actual resource may differ from the representation security checked.
 
-Đừng viết vòng lặp kiểu:
+Do not write loops like:
 
 ```java
-// ANTI-PATTERN: không liên tục URL-decode tới khi chuỗi không đổi.
+// ANTI-PATTERN: never repeatedly URL-decode until the string stops changing.
 while (value.contains("%")) {
     value = java.net.URLDecoder.decode(
         value, java.nio.charset.StandardCharsets.UTF_8);
 }
 ```
 
-Vòng lặp này không phản ánh một hợp đồng URL an toàn; có thể làm thay đổi dữ liệu, tạo exception với encoding không hợp lệ hoặc vô tình mở ra những ký tự phân cách mới.
+This loop does not reflect a safe URL contract; it can corrupt data, throw exceptions on invalid encodings, or unintentionally materialize new delimiter characters.
 
-### 8.2. Thiết kế ID rõ ràng
+### 8.2. Clear ID design
 
-Nếu resource ID có thể chứa ký tự đặc biệt, hãy cân nhắc mapping sang opaque ID hoặc cơ chế truyền dữ liệu tách biệt khỏi cấu trúc path. Sau khi parse, **ủy quyền cho resource thực**, ví dụ quyền xem file được tra bằng `fileId` đã validate thay vì prefix URI chưa chắc được chuẩn hóa đúng.
+If resource IDs might contain special characters, consider mapping to opaque IDs or passing data outside path structure. After parsing, **authorize against the real resource**, such as checking file read permission via validated `fileId` rather than a URI prefix that may not be normalized accurately.
 
-## 9. Ký tự điều khiển và những biểu diễn không hợp lệ
+## 9. Control characters and invalid representations
 
-Nhóm này gồm NUL, carriage return, line feed và các control characters khác. Trong URL, những dạng percent-encoded thường được dùng để minh họa là:
+This group includes NUL, carriage return, line feed, and other control characters. In URLs, illustrative percent-encoded forms include:
 
 ```text
 %00   NUL
@@ -387,69 +387,69 @@ Nhóm này gồm NUL, carriage return, line feed và các control characters kh�
 %0A   Line Feed (LF)
 ```
 
-Chúng có thể gây các vấn đề như:
+They can cause problems such as:
 
-- Request parser từ chối vì cú pháp không hợp lệ.
-- Log trở nên khó đọc hoặc bị thêm dòng do dữ liệu không được escape.
-- Các thư viện downstream xử lý chuỗi theo cách khác nhau.
-- Một số trường hợp encoding/control char làm thay đổi cách dữ liệu được biểu diễn ở boundary khác.
+- Request parser rejection for invalid syntax.
+- Corrupted or multi-line logs due to unescaped data.
+- Downstream libraries handling strings inconsistently.
+- Encoding/control characters altering how data is framed across boundaries.
 
-`StrictHttpFirewall` có cơ chế từ chối các biểu diễn control characters cụ thể; **HTTP server có thể từ chối request trước khi Java nhận được**.
+`StrictHttpFirewall` has mechanisms to reject specific control character representations; **the HTTP server may also reject the request before Java receives it**.
 
-### 9.1. Đừng nhầm với HTTP request smuggling
+### 9.1. Do not confuse with HTTP request smuggling
 
-CR/LF có ý nghĩa đặc biệt trong các định dạng HTTP/1.x truyền thống, nhưng một URI có `%0D` hoặc `%0A` **không tự động trở thành request smuggling**. Request smuggling thường liên quan tới sự không nhất quán khi nhiều HTTP parsers xác định ranh giới request hoặc framing (chẳng hạn `Content-Length` và `Transfer-Encoding`), có thể xảy ra trước khi có `HttpServletRequest`.
+CR/LF carry special meaning in traditional HTTP/1.x formats, yet a URI containing `%0D` or `%0A` **does not automatically constitute request smuggling**. Request smuggling typically involves discrepancies when multiple HTTP parsers determine request boundaries or framing (such as `Content-Length` and `Transfer-Encoding`), which can occur before an `HttpServletRequest` even exists.
 
-`StrictHttpFirewall` **không thay thế** việc vá và cấu hình đúng reverse proxy, HTTP server/connector và hạn chế malformed protocol. Không tuyên bố Spring Security một mình có thể xử lý mọi lỗi parser ở các tầng trước.
+`StrictHttpFirewall` **does not replace** patching and properly configuring reverse proxies, HTTP servers/connectors, and rejecting malformed protocols. Never claim Spring Security alone can handle every parser flaw in upstream layers.
 
-### 9.2. Ký tự NUL
+### 9.2. NUL character
 
-NUL có lịch sử đặc biệt trong các API xử lý chuỗi ở một số ngôn ngữ hoặc native libraries. Một Servlet application Java hiện đại vẫn cần từ chối hoặc validate NUL trong input có thể đi tới filesystem, native library hay component legacy.
+NUL has special history in string APIs across certain languages or native libraries. A modern Java Servlet application must still reject or validate NUL in inputs that could reach filesystems, native libraries, or legacy components.
 
-Ví dụ `%00` trong URL path thường không có lý do nghiệp vụ hợp lệ để được dùng làm segment identifier. Nhưng kết quả HTTP cụ thể — `400` từ container, `RequestRejectedException` trong firewall hoặc lỗi khác — phải đo đúng tầng.
+For instance, `%00` in a URL path rarely has a legitimate business reason as a segment identifier. Yet the exact HTTP outcome — `400` from the container, `RequestRejectedException` in the firewall, or another error — must be measured at the right layer.
 
-### 9.3. Log injection và cách ghi log an toàn
+### 9.3. Log injection and safe logging
 
-Một request chứa control characters có thể làm log line bị phá cấu trúc nếu logging pipeline không escape dữ liệu. Khi chẩn đoán:
+A request containing control characters can break log line structure if the logging pipeline does not escape data. When diagnosing:
 
-- Không in raw URI hoặc header values trực tiếp vào log không có escaping.
-- Ghi nhận request ID, method, status, layer rejection và loại vi phạm ở mức đủ dùng.
-- Không ghi `Authorization`, session cookie, CSRF token hoặc query chứa secret.
-- Giới hạn retention và quyền truy cập log đối với dữ liệu request bị từ chối.
+- Do not print raw URIs or header values directly into logs without escaping.
+- Record request ID, method, status, rejecting layer, and violation type as needed.
+- Never log `Authorization`, session cookies, CSRF tokens, or queries containing secrets.
+- Limit retention and access permissions for logs of rejected request data.
 
-Có thể ghi nhận một chuỗi đã **escape ký tự điều khiển**, nhưng không biến log trở thành nơi hiển thị payload raw của client.
+You may record a string with **escaped control characters**, without turning logs into a display of raw client payloads.
 
-### 9.4. HTTP header và parameter validation là chủ đề liên quan
+### 9.4. HTTP header and parameter validation is a related topic
 
-`StrictHttpFirewall` ở những phiên bản hiện đại còn kiểm tra một số tên/giá trị HTTP headers và parameters. Nhưng không nên gộp một rule “cấm ký tự trong URL path” thành rule “cấm mọi ký tự như vậy trong mọi HTTP value”.
+Modern `StrictHttpFirewall` versions also inspect certain HTTP header and parameter names/values. Still, you should not generalize a "ban characters in URL paths" rule into "ban all such characters in every HTTP value".
 
-Ví dụ `Content-Type`, `Accept` và `Authorization` có cú pháp riêng. Một rule global tùy biến quá chặt có thể phá request hợp lệ; một rule quá lỏng lại không thay validation nghiệp vụ. Hãy dùng các predicate/config phù hợp với version và mục tiêu, cùng parser/validation đặc thù cho từng giá trị.
+For example, `Content-Type`, `Accept`, and `Authorization` have their own syntax. An overly tight custom global rule can break valid requests; an overly loose rule does not replace business validation. Use version- and goal-appropriate predicates/configs alongside value-specific parsers/validators.
 
-## 10. Tổng hợp hành vi StrictHttpFirewall: chính sách riêng cho từng nhóm
+## 10. Summary of StrictHttpFirewall behavior: separate policy per group
 
-Bảng dưới dùng để thiết kế **một policy review**, không phải danh sách chính xác bất biến giữa mọi bản Spring Security.
+The table below is for designing **a policy review**, not an exact immutable list across every Spring Security release.
 
-| Nhóm request path | Ví dụ | Hành vi strict thường gặp | Khi nào được cân nhắc nới? |
+| Request path group | Examples | Typical strict behavior | When might relaxation be considered? |
 | --- | --- | --- | --- |
-| Forward slash mã hóa | `%2F`, `%2f` | Từ chối | Chỉ khi contract URL yêu cầu, mọi hop xử lý thống nhất và có test authorization. |
-| Backslash thô/encoded | `\`, `%5C` | Từ chối | Hiếm khi cần; ưu tiên thay thiết kế resource ID. |
-| Double slash/encoded double slash | `//`, `%2F%2F` | Từ chối những dạng không được policy chấp nhận | Chỉ sau phân tích path normalization và routing. |
-| Encoded percent | `%25` | Thường từ chối do nguy cơ decoding nhiều lớp | Không nới nếu downstream có decode thêm. |
-| Encoded period | `%2E` | Có kiểm tra riêng ở strict implementation | Chỉ khi chắc chắn không tạo dot segment/path traversal mismatch. |
-| Semicolon/encoded semicolon | `;`, `%3B` | Thường từ chối | Chỉ khi thực sự cần matrix variables/path parameters. |
-| NUL, CR, LF | `%00`, `%0D`, `%0A` | Từ chối hoặc bị container chặn sớm | Gần như không có lý do đưa vào URL path nghiệp vụ. |
-| Dot segments hoặc path chưa chuẩn hóa | `/a/../b` | Có thể bị firewall hoặc tầng trước từ chối | Thiết kế canonical URLs và kiểm tra ở ranh giới trước matching. |
+| Encoded forward slash | `%2F`, `%2f` | Reject | Only when URL contract requires it, all hops handle consistently, and authorization tests exist. |
+| Raw/encoded backslash | `\`, `%5C` | Reject | Rarely needed; prefer changing resource ID design. |
+| Double slash/encoded double slash | `//`, `%2F%2F` | Reject forms disallowed by policy | Only after path normalization and routing analysis. |
+| Encoded percent | `%25` | Typically rejected due to multi-layer decoding risk | Do not relax if downstream decodes again. |
+| Encoded period | `%2E` | Checked specifically in strict implementation | Only when certain no dot-segment/path traversal mismatch arises. |
+| Semicolon/encoded semicolon | `;`, `%3B` | Typically rejected | Only when matrix variables/path parameters are genuinely needed. |
+| NUL, CR, LF | `%00`, `%0D`, `%0A` | Rejected or blocked early by container | Almost never a valid reason in business URL paths. |
+| Dot segments or unnormalized paths | `/a/../b` | May be rejected by firewall or upstream layer | Design canonical URLs and check at pre-matching boundary. |
 
-**Chú ý kỹ thuật:** các setter có tên tương tự có thể áp với **một dạng encoded cụ thể**, không tự thay đổi mọi quy tắc còn lại. Ví dụ cho phép encoded slash không hàm ý cho phép backslash, encoded percent, semicolon hoặc toàn bộ URL chưa chuẩn hóa.
+**Technical note:** similarly named setters may apply to **one specific encoded form** without automatically changing other rules. For example, allowing encoded slashes does not imply allowing backslashes, encoded percents, semicolons, or all unnormalized URLs.
 
-### 10.1. Một số API cần nhận biết
+### 10.1. APIs to recognize
 
-Những phương thức cấu hình xuất hiện trong nhiều bản Spring Security Servlet:
+Configuration methods present across many Spring Security Servlet releases:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// Các lựa chọn nhạy cảm về bảo mật, KHÔNG nên bật đồng loạt:
+// Security-sensitive choices, DO NOT enable in bulk:
 // firewall.setAllowUrlEncodedSlash(true);
 // firewall.setAllowUrlEncodedDoubleSlash(true);
 // firewall.setAllowBackSlash(true);
@@ -458,17 +458,17 @@ StrictHttpFirewall firewall = new StrictHttpFirewall();
 // firewall.setAllowSemicolon(true);
 ```
 
-Bất cứ thay đổi nào cũng cần xác nhận **API/chữ ký và behavior đúng với version** của `spring-security-web` trong ứng dụng. Một số phiên bản có những tùy chọn bổ sung liên quan control characters hoặc URL encoding khác. Không sao chép một danh sách setters từ bài hướng dẫn cũ mà không kiểm tra dependency.
+Any change must verify **exact API/signatures and behavior for the version** of `spring-security-web` in your application. Some versions add extra options for control characters or other URL encodings. Never copy a list of setters from an old tutorial without checking your dependency.
 
-### 10.2. Không chuyển sang `DefaultHttpFirewall` chỉ để né rejection
+### 10.2. Do not switch to `DefaultHttpFirewall` just to dodge rejections
 
-`DefaultHttpFirewall` là implementation khác có lịch sử/triết lý xử lý request khác `StrictHttpFirewall`. Việc đổi implementation có thể làm tập request được chấp nhận thay đổi, bao gồm những biểu diễn path mà policy strict cố tình từ chối.
+`DefaultHttpFirewall` is a different implementation with a different request-handling history/philosophy than `StrictHttpFirewall`. Changing implementations can alter the set of accepted requests, including path representations that strict policy intentionally rejects.
 
-Nếu một URL “hoạt động trước khi nâng framework” nhưng bị từ chối sau nâng, quy trình đúng là xem **URL contract, container/proxy changes, policy và regressions**, không lập tức chuyển firewall về implementation lỏng hơn.
+If a URL "worked before upgrading the framework" yet is rejected afterward, the proper process is reviewing **URL contract, container/proxy changes, policies, and regressions**, rather than immediately switching to a looser firewall implementation.
 
-## 11. Sự khác nhau giữa Tomcat, Jetty, Undertow và gateway
+## 11. Differences among Tomcat, Jetty, Undertow, and gateways
 
-Spring Security Servlet nhìn request **sau khi HTTP parser/container đã xử lý**. Do đó, một URL raw có encoded slash hoặc control characters có thể chưa đến `FilterChainProxy`.
+Spring Security Servlet sees requests **after the HTTP parser/container has processed them**. Therefore, a raw URL with encoded slashes or control characters might never reach `FilterChainProxy`.
 
 ```mermaid
 sequenceDiagram
@@ -479,47 +479,47 @@ sequenceDiagram
     participant M as Security matcher
     participant H as MVC handler
     C->>G: GET /files/a%2Fb
-    G->>T: Request sau routing / rewrite
-    alt Container từ chối
-        T-->>G: 4xx do HTTP parser
-    else Container chấp nhận
+    G->>T: Request after routing / rewrite
+    alt Container rejects
+        T-->>G: 4xx from HTTP parser
+    else Container accepts
         T->>S: HttpServletRequest
-        alt Firewall từ chối
+        alt Firewall rejects
             S-->>T: RequestRejectedException / handler
-        else Firewall chấp nhận
+        else Firewall accepts
             S->>M: FirewalledRequest
-            M->>H: Selected chain rồi handler
+            M->>H: Selected chain then handler
             H-->>T: Response
         end
         T-->>G: Backend response
     end
-    G-->>C: Status và headers cuối
+    G-->>C: Final status and headers
 ```
 
-### 11.1. Cần kiểm tra những điểm nào ở mỗi tầng?
+### 11.1. What should be checked at each layer?
 
-| Tầng | Quyết định liên quan |
+| Layer | Relevant decisions |
 | --- | --- |
-| Browser/curl | URL có bị client tự normalize hay mã hóa không? |
-| Gateway/NGINX/Ingress | Giữ raw request target, rewrite `$uri`/`$request_uri`, merge slash, decode encoded separators, cache-key. |
-| Tomcat | Connector URI rules, encoded solidus/backslash handling, version và Servlet mapping. |
-| Jetty | URI compliance/ambiguous path settings, version và Servlet mapping. |
+| Browser/curl | Does the client self-normalize or encode the URL? |
+| Gateway/NGINX/Ingress | Preserve raw request target, `$uri`/`$request_uri` rewrites, slash merging, encoded separator decoding, cache keys. |
+| Tomcat | Connector URI rules, encoded solidus/backslash handling, version, and Servlet mapping. |
+| Jetty | URI compliance/ambiguous path settings, version, and Servlet mapping. |
 | Undertow | URL decoding, encoded slash handling, listener/handler options, version. |
 | Spring Security | `StrictHttpFirewall` config, `RequestMatcher` type, selected chain. |
-| Spring MVC | `PathPatternParser`/handler mapping, path variables và resource mapping. |
-| Service/storage | Canonical resource ID, tenant/owner checks, file resolution và permission. |
+| Spring MVC | `PathPatternParser`/handler mapping, path variables, and resource mapping. |
+| Service/storage | Canonical resource ID, tenant/owner checks, file resolution, and permissions. |
 
-Không cần đưa mọi cấu hình container vào một bài Java: **cùng một sản phẩm nhưng version khác có thể đổi behavior hoặc tên setting**. Đối chiếu tài liệu của chính phiên bản đang chạy và thực hiện phép thử staging.
+There is no need to cram every container setting into one Java lesson: **different versions of the same product can change behavior or setting names**. Check documentation for the exact running version and execute staging tests.
 
-### 11.2. `requestURI`, `servletPath` và `pathInfo` có thể khác
+### 11.2. `requestURI`, `servletPath`, and `pathInfo` may differ
 
-Ví dụ public request:
+Example public request:
 
 ```text
 GET /portal/files/a%2Fb
 ```
 
-Nếu backend được deploy dưới context root `/portal` với DispatcherServlet mapping `/`, những giá trị có thể liên quan:
+If the backend is deployed under context root `/portal` with DispatcherServlet mapped to `/`, relevant values may be:
 
 ```text
 requestURI  = /portal/files/a%2Fb
@@ -528,57 +528,57 @@ servletPath = /files/...
 pathInfo    = null
 ```
 
-Phần dấu ba chấm nhắc rằng `servletPath` thực **phụ thuộc container/URI handling**. Nếu servlet prefix mapping `/files/*`, `servletPath` có thể là `/files` và `pathInfo` mang phần còn lại. Không suy mọi API path chứa encoding đều phản ánh cùng chuỗi raw.
+The ellipsis reminds you that the actual `servletPath` **depends on container/URI handling**. With prefix-mapped servlet `/files/*`, `servletPath` may be `/files` while `pathInfo` holds the rest. Do not assume all path APIs reflect the exact same raw encoded string.
 
-Với legacy `AntPathRequestMatcher`, path thường dựa trên `servletPath + pathInfo` (không gồm context path). Matcher MVC hoặc PathPattern có semantics khác; vì vậy phải kiểm tra đúng matcher runtime và path mà controller nhận.
+With legacy `AntPathRequestMatcher`, matching usually uses `servletPath + pathInfo` (excluding context path). MVC or PathPattern matchers have different semantics; always verify the actual runtime matcher and the path the controller receives.
 
-### 11.3. NGINX: khác nhau giữa request URI và URI đã chuẩn hóa
+### 11.3. NGINX: difference between request URI and normalized URI
 
-NGINX thường phân biệt các khái niệm như `$request_uri` — request URI dạng ban đầu kèm arguments — và `$uri` — normalized/current URI có thể thay đổi qua rewrite. Chi tiết còn phụ thuộc config/rewrite flow.
+NGINX commonly distinguishes concepts like `$request_uri` — the original request URI including arguments — and `$uri` — the normalized/current URI that can change across rewrites. Exact details depend on config/rewrite flow.
 
-Một gateway dùng biến hoặc directive sai có thể làm encoded slash/duplicate slash được diễn giải khác so với backend. Không khẳng định một URL đã tới Java giống với raw browser URL chỉ vì server có access log. Khi debug, hãy ghi lại:
+A gateway using the wrong variable or directive can cause encoded slashes/duplicate slashes to be interpreted differently than on the backend. Never assert that a URL arrived in Java matching the raw browser URL merely because the server logged access. When debugging, record:
 
 - Public request-target.
-- Upstream URI sau rewrite.
+- Upstream URI after rewrite.
 - HTTP method/host/scheme.
-- Servlet path APIs trên backend nếu request được chấp nhận.
-- Selected security chain và handler/resource thật.
+- Servlet path APIs on the backend if the request is accepted.
+- Selected security chain and actual handler/resource.
 
-### 11.4. HSTS và HTTPS không thay bài toán URI
+### 11.4. HSTS and HTTPS do not solve the URI problem
 
-Browser truy cập HTTPS public, gateway terminate TLS rồi gọi HTTP backend nội bộ. HSTS có thể được gateway phát, trong khi Spring Security backend chỉ thấy HTTP và không tự phát HSTS. Đây là **vấn đề response header và secure scheme**, không tự giải quyết encoded separator. Ngược lại, việc request có HSTS đúng không chứng minh URI path đã được match an toàn.
+The browser accesses public HTTPS, the gateway terminates TLS and calls internal HTTP on the backend. HSTS may be emitted by the gateway, while Spring Security on the backend only sees HTTP and does not emit HSTS itself. This is a **response header and secure scheme concern**, not an encoded-separator fix. Conversely, a valid HSTS header does not prove URI paths were matched safely.
 
-## 12. Threat model: encoded separator có thể ảnh hưởng những lớp nào?
+## 12. Threat model: which layers can encoded separators impact?
 
-### 12.1. Chọn nhầm security chain
+### 12.1. Selecting the wrong security chain
 
-Giả sử Spring Security cấu hình:
+Suppose Spring Security configures:
 
 ```text
 /admin/**    -> ROLE_ADMIN
 /**          -> authenticated
 ```
 
-Nếu request có encoded separator bị hiểu khác giữa matcher và handler, một URL thực tế dẫn tới admin resource có thể không vào admin chain.
+If a request with an encoded separator is interpreted differently by the matcher and handler, a URL actually reaching an admin resource might miss the admin chain.
 
-Điều cần kiểm chứng khi có ngoại lệ firewall:
+What to verify when a firewall exception exists:
 
-1. `securityMatcher` nào chọn chain?
-2. `requestMatchers` nào quyết định quyền trong chain?
-3. Controller/resource mapping thật là gì?
-4. Principal có đúng role/permission không?
-5. Có fallback chain bảo thủ cho URL không khớp không?
+1. Which `securityMatcher` selects the chain?
+2. Which `requestMatchers` enforce permissions inside the chain?
+3. What is the actual controller/resource mapping?
+4. Does the principal hold the right role/permission?
+5. Is there a conservative fallback chain for unmatched URLs?
 
-Không thử “bật allow encoding rồi chạy một GET có ADMIN” và kết luận an toàn. Test bắt buộc có **người không đủ quyền**.
+Never "enable allow-encoding, run a GET as ADMIN, and conclude it is safe". Tests must include **under-privileged users**.
 
-### 12.2. Chọn sai resource/tenant
+### 12.2. Selecting the wrong resource/tenant
 
-`GET /tenants/{tenantId}/files/{fileId}` có thể đi qua chain authenticated nhưng vẫn lộ file tenant khác nếu service xây file path hoặc tenant ID từ chuỗi URI chưa được canonicalize.
+`GET /tenants/{tenantId}/files/{fileId}` can pass the authenticated chain yet still expose another tenant's file if the service constructs file paths or tenant IDs from uncanonicalized URI strings.
 
-Authorization nên dựa trên một resource ID do server parse và xác minh:
+Authorization should rely on a server-parsed and verified resource ID:
 
 ```java
-// PSEUDOCODE nghiệp vụ, không phải API hoàn chỉnh.
+// Business PSEUDOCODE, not a complete API.
 FileRecord file = repository.requireById(fileId);
 
 if (!accessPolicy.canRead(authentication, file)) {
@@ -588,31 +588,31 @@ if (!accessPolicy.canRead(authentication, file)) {
 return storage.open(file.storageKey());
 ```
 
-Một path canonical không thay kiểm tra object-level authorization; một encoded separator bị firewall cho qua cũng không cấp quyền đọc file.
+A canonical path does not replace object-level authorization checks; an encoded separator allowed by the firewall also does not grant file-read permission.
 
-### 12.3. Cache-key hoặc route-key không nhất quán
+### 12.3. Inconsistent cache keys or route keys
 
-Nếu CDN cache `/files/a%2Fb` và `/files/a/b` như một URL nhưng backend xem là hai resource khác nhau, dữ liệu có thể bị cache sai. Nếu resource tùy user/tenant, cần bảo đảm cache isolation hoặc `no-store`/private policy đúng. `Vary` xử lý biến thể theo request headers, **không tự khắc phục** việc gateway hợp nhất hai path thành cùng cache-key.
+If a CDN caches `/files/a%2Fb` and `/files/a/b` as one URL while the backend treats them as two distinct resources, data can be mis-cached. If resources are user/tenant-specific, ensure cache isolation or proper `no-store`/private policies. `Vary` handles variation by request headers and **does not automatically fix** a gateway collapsing two paths into the same cache key.
 
-### 12.4. File handling và traversal
+### 12.4. File handling and traversal
 
-Path traversal có thể xuất hiện khi một handler giải mã/chuẩn hóa chuỗi từ URL rồi ghép vào filesystem, đặc biệt khi có `..`, slash/backslash hoặc encoded separators.
+Path traversal can occur when a handler decodes/normalizes URL strings and joins them onto the filesystem, especially with `..`, slashes/backslashes, or encoded separators.
 
-Biện pháp bổ sung:
+Additional safeguards:
 
-- Tách resource identifier khỏi filesystem path; dùng mapping phía server.
-- Validate identifier theo schema/allowlist hợp lý.
-- Resolve path theo storage root đã chỉ định, và bảo đảm kết quả thực nằm trong phạm vi được phép, với cân nhắc symlink.
-- Kiểm tra quyền trên resource ID/file record.
-- Không làm decode lặp sau authorization.
+- Separate resource identifiers from filesystem paths; use server-side mappings.
+- Validate identifiers against a strict schema/allowlist.
+- Resolve paths relative to a designated storage root, ensuring the real resolved path stays within allowed bounds, accounting for symlinks.
+- Check permissions against the resource ID/file record.
+- Never perform repeated decoding after authorization.
 
-Firewall là một lớp phòng vệ, **không thay** những bước này.
+The firewall is one defense layer and **does not replace** these steps.
 
-## 13. Cấu hình Servlet an toàn: ưu tiên giữ StrictHttpFirewall mặc định
+## 13. Safe Servlet configuration: prefer keeping default StrictHttpFirewall
 
-Trong nhiều ứng dụng Spring Security, không cần tạo bean `HttpFirewall` mới: cấu hình strict mặc định đã đủ.
+In many Spring Security applications, there is no need to define a new `HttpFirewall` bean: the default strict configuration is sufficient.
 
-Nếu dự án cần công khai một chính sách rõ ràng trong Java config, ví dụ Spring Security Servlet:
+If a project wants to state an explicit policy in Java config, e.g., Spring Security Servlet:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -628,49 +628,49 @@ class ServletFirewallPolicyConfig {
         return web -> {
             var firewall = new StrictHttpFirewall();
 
-            // Giữ default strict rules cho encoded slash,
-            // backslash, double slash và encoded percent.
+            // Keep default strict rules for encoded slash,
+            // backslash, double slash, and encoded percent.
             web.httpFirewall(firewall);
         };
     }
 }
 ```
 
-Đây là **mẫu giải thích vị trí cấu hình**, không phải bước bắt buộc nếu defaults đã phù hợp. Trong Spring Security Reference, việc đăng ký `HttpFirewall` còn có thể theo bean/customizer tùy version. Nếu ứng dụng đã có custom `WebSecurityCustomizer` hoặc firewall bean, hãy hợp nhất chính sách thay vì tạo cấu hình cạnh tranh.
+This is a **pattern illustrating configuration placement**, not a mandatory step if defaults already fit. In the Spring Security Reference, registering `HttpFirewall` can also be done via a bean/customizer depending on version. If the application already has a custom `WebSecurityCustomizer` or firewall bean, merge policies rather than creating competing configurations.
 
-### 13.1. Không cấu hình firewall bằng `addFilterBefore`
+### 13.1. Do not configure the firewall using `addFilterBefore`
 
-`HttpSecurity.addFilterBefore(...)` thêm một filter **bên trong `SecurityFilterChain` được chọn**. `HttpFirewall` cần kiểm tra trước khi chọn chain, vì vậy không thể thay bằng một filter tùy biến đặt sau matching.
+`HttpSecurity.addFilterBefore(...)` inserts a filter **inside a selected `SecurityFilterChain`**. `HttpFirewall` must inspect before chain selection, so it cannot be replaced by a custom filter placed after matching.
 
-Một filter tự viết kiểm tra `request.getRequestURI()` có thể bỏ qua phần `servletPath`/`pathInfo` hoặc xử lý encoding không đúng container semantics. Ưu tiên framework firewall và test thay vì tạo một parser URI bảo mật riêng mà không có lý do.
+A hand-written filter inspecting `request.getRequestURI()` may ignore `servletPath`/`pathInfo` or mishandle encoding relative to container semantics. Prefer the framework firewall and tests over building a bespoke security URI parser without justification.
 
-### 13.2. Trường hợp buộc phải nới một quy tắc
+### 13.2. When relaxing a rule is unavoidable
 
-Nếu một client legacy thật sự cần encoded slash trong path và team đã chứng minh mọi hop xử lý thống nhất, có thể có ngoại lệ như:
+If a legacy client truly requires encoded slashes in paths and the team has proven all hops handle them consistently, an exception might look like:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// VÍ DỤ NGHIÊN CỨU, không khuyến nghị production mặc định:
+// STUDY EXAMPLE, not recommended as production default:
 firewall.setAllowUrlEncodedSlash(true);
 ```
 
-Sau thay đổi:
+After the change:
 
-- Phải test encoded slash ở route công khai, route cần role và route đa tenant.
-- Giữ backslash, encoded percent, dot segments và các rule khác strict.
-- Test cả lower/upper hex (`%2f` và `%2F`).
-- Xem container có chấp nhận request trước khi firewall xử lý không.
-- Xem MVC router và storage có chọn cùng resource không.
-- Có phương án rollback và lý do nghiệp vụ được ghi nhận.
+- Test encoded slashes on public routes, role-protected routes, and multi-tenant routes.
+- Keep backslashes, encoded percents, dot segments, and other rules strict.
+- Test both lowercase and uppercase hex (`%2f` and `%2F`).
+- Check whether the container accepts the request before the firewall runs.
+- Check whether the MVC router and storage resolve the same resource.
+- Document a rollback plan and business rationale.
 
-Nếu giải pháp thay bằng opaque ID hoặc query/body phù hợp hơn, **ưu tiên thiết kế lại API**.
+If switching to opaque IDs or query/body works better, **prioritize API redesign**.
 
-## 14. Unit test `StrictHttpFirewall`: kiểm tra chính sách theo request mock
+## 14. Unit testing `StrictHttpFirewall`: checking policy with mock requests
 
-Unit test trực tiếp `getFirewalledRequest(...)` rất hữu ích để phân biệt **firewall policy** với **status do container/proxy tạo**.
+Unit testing `getFirewalledRequest(...)` directly is very useful for distinguishing **firewall policy** from **container/proxy-generated statuses**.
 
-Ví dụ Spring Security Servlet 6.x với JUnit 5, `spring-security-web` và `spring-test`:
+Spring Security Servlet 6.x example using JUnit 5, `spring-security-web`, and `spring-test`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -731,13 +731,13 @@ class EncodedSeparatorFirewallUnitTest {
 }
 ```
 
-Những kỳ vọng này dùng defaults phổ biến của `StrictHttpFirewall`. Nếu dependency/version có behavior khác, hoặc firewall đã được chủ động nới, test phải kiểm tra **policy thực sự được phê duyệt**.
+These expectations assume common `StrictHttpFirewall` defaults. If your dependency/version behaves differently, or the firewall was intentionally relaxed, tests must verify the **actual approved policy**.
 
-**Giới hạn cực kỳ quan trọng:** `MockHttpServletRequest` cho phép ta tự đặt `requestURI` và `servletPath`. Nó không chạy parser của Tomcat/Jetty/Undertow. Unit test chỉ trả lời “khi firewall nhận object có representation này thì xử lý thế nào?”.
+**Critical limitation:** `MockHttpServletRequest` lets you set `requestURI` and `servletPath` yourself. It does not run Tomcat/Jetty/Undertow's parser. Unit tests only answer "when the firewall receives an object with this representation, how does it respond?".
 
-### 14.1. Thêm test về double slash và control character
+### 14.1. Adding tests for double slashes and control characters
 
-Có thể thêm các method vào cùng class:
+You can add these methods to the same class:
 
 ```java
 @Test
@@ -762,11 +762,11 @@ void rejectsEncodedLineFeed() {
 }
 ```
 
-Một số HTTP parsers sẽ reject các URL kiểu này **trước khi Java nhận request**, vì vậy không được coi unit tests này là bằng chứng browser/client production sẽ nhận `RequestRejectedException` hoặc đúng status `400`.
+Some HTTP parsers will reject URLs like these **before Java receives the request**, so never treat these unit tests as proof that production browsers/clients will receive `RequestRejectedException` or exactly status `400`.
 
-### 14.2. Test một ngoại lệ được giới hạn
+### 14.2. Testing a scoped exception
 
-Một test hữu ích khi thực sự có ngoại lệ encoded slash:
+A useful test when an encoded-slash exception genuinely exists:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -787,15 +787,15 @@ void allowingEncodedSlashDoesNotOpenEncodedPercent() {
 }
 ```
 
-Mục tiêu không phải đề xuất bật encoded slash, mà là **xác nhận mỗi ngoại lệ chỉ tác động nhóm quy tắc đã chọn**. Trường hợp container thật có thể xử lý path trước đó, test trên còn cần bổ sung integration test.
+The goal is not to advocate enabling encoded slashes, but to **confirm each exception affects only the selected rule group**. Where a real container may process the path earlier, the test above must also be paired with integration tests.
 
-### 14.3. Không test toàn bộ bằng một chuỗi status
+### 14.3. Do not test everything with a single status assertion
 
-Một test `assertThrows(RequestRejectedException.class, ...)` kiểm tra contract firewall. HTTP response cuối còn phụ thuộc `RequestRejectedHandler`, Spring Security version và container. Nếu MockMvc test bỗng ném exception thay vì trả `400`, chưa thể nói firewall lỗi; phải xác định handler trong test context.
+An `assertThrows(RequestRejectedException.class, ...)` test verifies the firewall contract. Final HTTP responses also depend on `RequestRejectedHandler`, Spring Security version, and the container. If a MockMvc test unexpectedly throws an exception instead of returning `400`, do not declare the firewall broken; inspect the handler in the test context.
 
-## 15. MockMvc: sau firewall là chọn chain và phân quyền
+## 15. MockMvc: chain selection and authorization come after the firewall
 
-Để chứng minh những request **hợp lệ** được chọn vào security chain đúng, hãy dùng một ứng dụng Servlet mẫu:
+To prove **valid** requests enter the right security chain, use a sample Servlet application:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -839,9 +839,9 @@ class ChainPolicyForFirewallDemo {
 }
 ```
 
-`X-Lab-Chain` là **marker cho môi trường test**, không phải security header chuẩn; gỡ khi không còn nhu cầu chẩn đoán. Trong hệ thống thật, cấu hình authorization, CSRF, CORS, session và security headers còn phải dựa theo nghiệp vụ và các chain hiện hữu.
+`X-Lab-Chain` is a **test-environment marker**, not a standard security header; remove it once diagnostics are no longer needed. In a real system, authorization, CSRF, CORS, session, and security header configurations must follow business requirements and existing chains.
 
-Controller mẫu:
+Sample controller:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -862,7 +862,7 @@ class FirewallDemoController {
 }
 ```
 
-### 15.1. Test user không có quyền và user ADMIN
+### 15.1. Testing unauthorized user and ADMIN user
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -904,40 +904,40 @@ class FirewallChainIntegrationTest {
 }
 ```
 
-`user(...)` thuộc `spring-security-test`. Test này cho thấy route bình thường đi đúng chain và phân quyền theo role; **không kiểm tra URI bị HTTP parser normalize**.
+`user(...)` belongs to `spring-security-test`. This test shows normal routes enter the expected chain and enforce role-based authorization; **it does not test URIs normalized by an HTTP parser**.
 
-### 15.2. Khi test URI bất thường trong MockMvc
+### 15.2. When testing abnormal URIs in MockMvc
 
-Ví dụ:
+Example:
 
 ```java
-// Không mặc định dùng assertion dưới đây cho mọi test context:
+// Do not assume the assertion below works across all test contexts:
 // mvc.perform(get("/admin%2Fping"))
 //     .andExpect(status().isBadRequest());
 ```
 
-Trong một cấu hình, `RequestRejectedException` có thể được chuyển thành status lỗi; cấu hình khác có thể ném exception trực tiếp. Hơn nữa, các path API mà MockMvc mock tạo ra có thể khác servlet container thật. Để kiểm tra firewall rule, dùng unit test. Để kiểm tra HTTP response trên đường truyền, dùng server thật.
+In one configuration, `RequestRejectedException` may be converted into an error status; in another, the exception is thrown directly. Moreover, path APIs mocked by MockMvc can differ from a real servlet container. Use unit tests to test firewall rules, and use a real server to test on-wire HTTP responses.
 
-### 15.3. Negative tests quan trọng hơn một `200`
+### 15.3. Negative tests matter more than one `200`
 
-Nếu một hệ thống cho phép encoded slash có chủ đích, các phép thử phải đảm bảo:
+If a system deliberately permits encoded slashes, tests must ensure:
 
-- Người dùng USER không đọc được `/admin/**` dưới bất kỳ biểu diễn URL được hỗ trợ nào.
-- Fallback chain không có `permitAll` quá rộng cho namespace nhạy cảm.
-- Resource của tenant khác không được mở từ một path có encoded separator.
-- Các URL bất thường không vô tình chuyển thành route công khai sau normalization.
-- Security headers/CSRF/CORS/session policy vẫn hoạt động bình thường.
+- USER accounts cannot read `/admin/**` under any supported URL representation.
+- Fallback chains do not have an overly broad `permitAll` covering sensitive namespaces.
+- Another tenant's resources cannot be opened via paths containing encoded separators.
+- Abnormal URLs do not accidentally turn into public routes after normalization.
+- Security headers/CSRF/CORS/session policies continue functioning normally.
 
-Một user ADMIN nhận `200` không chứng minh user khác bị chặn.
+An ADMIN user getting `200` does not prove other users are blocked.
 
-## 16. HTTP integration test qua server thật và proxy
+## 16. HTTP integration testing through a real server and proxy
 
-Chỉ khi một HTTP request đi qua đúng **client → gateway → Servlet HTTP server → Spring Security**, ta mới biết request-target được biến đổi như thế nào trên đường truyền.
+Only when an HTTP request traverses the real **client → gateway → Servlet HTTP server → Spring Security** path do we know how the request-target is transformed along the wire.
 
-### 16.1. Đo request bình thường
+### 16.1. Measuring normal requests
 
 ```bash
-# Chỉ dùng URL thuộc môi trường staging hoặc có quyền kiểm thử.
+# Use only URLs in a staging environment or that you are authorized to test.
 curl -sS -D - -o /dev/null \
   https://staging.example.test/public/ping
 
@@ -945,172 +945,172 @@ curl -sS -D - -o /dev/null \
   https://staging.example.test/admin/ping
 ```
 
-Đối với một URL chứa encoded slash, dùng một phép thử giới hạn đã được phê duyệt:
+For a URL containing an encoded slash, run a limited, approved check:
 
 ```bash
 curl -sS -D - -o /dev/null \
   'https://staging.example.test/files/a%2Fb'
 ```
 
-Lệnh không được coi là bằng chứng nguyên văn request-target đã tới backend. Gateway/container có thể reject/normalize. Tránh gửi hàng loạt URI bất thường hoặc malformed requests lên production/hệ thống bên thứ ba.
+The command must not be treated as proof that the exact verbatim request-target reached the backend. The gateway/container may reject or normalize. Avoid sending large batches of abnormal URIs or malformed requests to production/third-party systems.
 
-### 16.2. `--path-as-is` dùng khi nào?
+### 16.2. When is `--path-as-is` used?
 
-Nhiều HTTP clients có thể tự xử lý dot segments trước khi gửi. `curl --path-as-is` giúp kiểm tra đường dẫn dạng dot segments **trong môi trường được phép**, nhưng vẫn không vô hiệu hóa normalization ở proxy và container:
+Many HTTP clients normalize dot segments themselves before sending. `curl --path-as-is` helps test dot-segment paths **in an authorized environment**, yet still does not disable proxy or container normalization:
 
 ```bash
 curl --path-as-is -sS -D - -o /dev/null \
   'https://staging.example.test/public/../admin/ping'
 ```
 
-Điều quan trọng là ghi lại **request client thực gửi**, upstream path, container URI view và response cuối. Đừng suy rằng Java đã nhìn thấy đúng chuỗi trong shell command chỉ vì `curl` đã được gọi.
+What matters is recording **what the client actually sent**, the upstream path, the container URI view, and the final response. Do not assume Java saw the exact string from your shell command merely because `curl` was invoked.
 
-### 16.3. So sánh backend trực tiếp và public URL
+### 16.3. Comparing direct backend vs. public URL
 
 ```bash
 # Public HTTPS:
 curl -sS -D - -o /dev/null \
   'https://staging.example.test/files/a%2Fb'
 
-# Backend HTTP nội bộ chỉ khi bạn có quyền và đúng upstream path:
+# Internal backend HTTP only when authorized and using the matching upstream path:
 curl -sS -D - -o /dev/null \
   'http://127.0.0.1:8080/files/a%2Fb'
 ```
 
-Khi so sánh, cần xét host, method, context path, proxy rewrite, headers/cookies, authentication, version deploy và tình trạng CDN cache. Nếu hai request không thật sự tương đương, status khác nhau **không tự chứng minh** proxy bỏ một security rule.
+When comparing, check host, method, context path, proxy rewrites, headers/cookies, authentication, deploy version, and CDN cache state. If two requests are not truly equivalent, different statuses **do not automatically prove** the proxy dropped a security rule.
 
-Trên PowerShell, dùng `curl.exe` và `-o NUL` thay cho `/dev/null`. Không đưa token/session cookie thật vào ví dụ hoặc log công khai.
+On PowerShell, use `curl.exe` and `-o NUL` instead of `/dev/null`. Never place real tokens/session cookies into examples or public logs.
 
-### 16.4. Phân biệt các lỗi quan sát được
+### 16.4. Distinguishing observed errors
 
-| Quan sát | Có thể là tầng nào? | Bước xác minh tiếp theo |
+| Observation | Possible layer? | Next verification step |
 | --- | --- | --- |
-| `RequestRejectedException` trong backend log | `StrictHttpFirewall` | Xem policy và input Servlet thực nhận. |
-| `400` public, backend không có log | Gateway hoặc HTTP parser/container | Xem edge/connector logs và request routing. |
-| `404` trên URI encoded | Path mapping hoặc rewrite khác | Xem handler và upstream URI. |
-| `401` | Authentication entry point | Xem principal, HTTP Basic/Bearer/form login. |
-| `403` | Authorization hoặc CSRF | Xem role/token, không tự nới firewall. |
-| `405` | Handler mapping không hỗ trợ method | Phân biệt với method allowlist firewall. |
-| `500` | Application exception, có thể do parsing bug | Kiểm tra logs/exception handler, không thay status để che nguyên nhân. |
-| `502`/`503` | Gateway không gọi được backend | Kiểm tra upstream/edge; firewall backend có thể chưa chạy. |
+| `RequestRejectedException` in backend log | `StrictHttpFirewall` | Check policy and actual Servlet input received. |
+| Public `400`, no backend log | Gateway or HTTP parser/container | Inspect edge/connector logs and request routing. |
+| `404` on encoded URI | Different path mapping or rewrite | Check handler and upstream URI. |
+| `401` | Authentication entry point | Check principal, HTTP Basic/Bearer/form login. |
+| `403` | Authorization or CSRF | Check role/token; do not arbitrarily relax firewall. |
+| `405` | Handler mapping does not support method | Distinguish from firewall method allowlist. |
+| `500` | Application exception, possibly parsing bug | Inspect logs/exception handler; do not mask root cause by changing status. |
+| `502`/`503` | Gateway cannot reach backend | Check upstream/edge; backend firewall may not have run. |
 
-Đừng kết luận “HTTP 400 = firewall chặn” nếu chưa biết request có tới Spring Security không.
+Never conclude "HTTP 400 = firewall blocked" without knowing whether the request even reached Spring Security.
 
-## 17. Bộ ma trận regression cần chạy khi thay đổi policy
+## 17. Regression matrix to run when changing policy
 
-| Trường hợp | Kỳ vọng ở policy strict thông dụng | Kiểm tra bổ sung |
+| Case | Expectation under common strict policy | Additional checks |
 | --- | --- | --- |
-| `GET /public/ping` | Chấp nhận | Route public đúng, có baseline security headers. |
-| `GET /admin/ping` | Chấp nhận hình dạng request | USER bị từ chối, ADMIN được phép. |
-| `GET /files/a%2Fb` | Thường từ chối encoded slash | Xác định layer tạo lỗi, không cho sai resource. |
-| `GET /files/a%2fb` | Tương đương encoding lower-case | Policy không phụ thuộc khác biệt chữ hoa hex. |
-| `GET /files/a%5Cb` | Thường từ chối encoded backslash | Xem container behavior và resource resolver. |
-| `GET /files/a\b` | Thường từ chối raw backslash hoặc parser xử lý sớm | Không quy lỗi cho Java nếu request chưa tới. |
-| `GET /admin//ping` | Không được chuẩn hóa theo cách làm sai quyền | Unit firewall và HTTP integration. |
-| `GET /public/../admin/ping` | Không được lợi dụng namespace public | Client/proxy có thể normalize trước firewall. |
-| `GET /files/a%252Fb` | Thường từ chối encoded percent/double decode | Test downstream không decode lần hai. |
-| `GET /public/%2E%2E/admin` | Phải bảo đảm không chọn sai resource | Encoded dot policy và router. |
-| `GET /files/a%00b` | Thường từ chối hoặc parser chặn | Log được escape an toàn. |
-| `GET /files/a%0Ab` | Thường từ chối hoặc parser chặn | Không log injection. |
-| `OPTIONS /api/items` | Theo method allowlist, không liên quan encoded slash | CORS preflight phù hợp. |
-| `POST /profile` với cookie session | Hình dạng request hợp lệ | CSRF/auth/authorization theo policy. |
-| HTTP public `301` sang HTTPS | Do gateway/app | Không suy HSTS có mặt trên HTTP. |
-| Error `400` do container | Có thể không qua security chain | Kiểm tra error headers ở edge nếu yêu cầu. |
+| `GET /public/ping` | Accept | Correct public route, baseline security headers present. |
+| `GET /admin/ping` | Accept request shape | USER denied, ADMIN permitted. |
+| `GET /files/a%2Fb` | Typically rejects encoded slash | Identify error-emitting layer; never expose wrong resource. |
+| `GET /files/a%2fb` | Lowercase encoding equivalent | Policy does not depend on hex letter case. |
+| `GET /files/a%5Cb` | Typically rejects encoded backslash | Check container behavior and resource resolver. |
+| `GET /files/a\b` | Typically rejects raw backslash or parser stops early | Do not blame Java if request never arrived. |
+| `GET /admin//ping` | Must not normalize in a way that breaks permissions | Firewall unit test and HTTP integration. |
+| `GET /public/../admin/ping` | Must not exploit public namespace | Client/proxy may normalize before firewall. |
+| `GET /files/a%252Fb` | Typically rejects encoded percent/double decode | Test downstream does not decode twice. |
+| `GET /public/%2E%2E/admin` | Must ensure wrong resource is never selected | Encoded dot policy and router. |
+| `GET /files/a%00b` | Typically rejected or blocked by parser | Safely escaped logs. |
+| `GET /files/a%0Ab` | Typically rejected or blocked by parser | No log injection. |
+| `OPTIONS /api/items` | Follows method allowlist, unrelated to encoded slash | Proper CORS preflight. |
+| `POST /profile` with cookie session | Valid request shape | CSRF/auth/authorization per policy. |
+| Public HTTP `301` to HTTPS | Handled by gateway/app | Do not expect HSTS over plain HTTP. |
+| Container `400` error | May bypass security chain | Check edge error headers if required. |
 
-**Không phải tất cả các ca cần gửi qua public Internet**. Unit/MockMvc tests bao phủ nhiều điều kiện; các URI bất thường qua HTTP chỉ nên thử có kiểm soát trên staging với quyền rõ ràng. Mục tiêu là xác minh policy, không tạo traffic tấn công không cần thiết.
+**Not all cases need to be sent across the public Internet**. Unit/MockMvc tests cover many conditions; abnormal URIs over HTTP should only be tested under controlled staging access with explicit authorization. The goal is verifying policy, not generating unnecessary attack-like traffic.
 
-### 17.1. Trước và sau nâng Spring Security/container
+### 17.1. Before and after upgrading Spring Security/containers
 
-Ghi lại:
+Record:
 
 - Spring Security `spring-security-web` version.
-- Servlet container và connector version/settings.
-- Reverse proxy / ingress rules, URI normalization, cache key.
-- Loại `RequestMatcher` trong security chain.
-- Những setter đã tùy biến trên `StrictHttpFirewall`.
-- Status, layer rejection và selected resource/handler.
-- Authorization của USER/ADMIN hoặc các tenant.
-- CORS/CSRF/security headers trên đường đi bình thường và lỗi.
+- Servlet container and connector version/settings.
+- Reverse proxy / ingress rules, URI normalization, cache keys.
+- `RequestMatcher` types in security chains.
+- Customized setters on `StrictHttpFirewall`.
+- Status, rejecting layer, and selected resource/handler.
+- Authorization of USER/ADMIN or tenants.
+- CORS/CSRF/security headers on both normal and error paths.
 
-Lặp lại các tests khi nâng version, vì cả firewall defaults và connector URL handling có thể thay đổi.
+Re-run tests when upgrading versions, because both firewall defaults and connector URL handling can change.
 
-## 18. Những sai lầm phổ biến và cách sửa
+## 18. Common mistakes and how to fix them
 
-### Sai lầm 1 — Xem mọi percent-encoding là request tấn công
+### Mistake 1 — Treating all percent-encoding as an attack
 
-**Sự thật:** percent-encoding là một phần bình thường của URI; chỉ một số biểu diễn nguy hiểm vì làm thay đổi cấu trúc path hoặc vi phạm policy. Sửa bằng cách xác định URI grammar được chấp nhận, không cấm bừa mọi ký tự `%`.
+**Fact:** percent-encoding is a normal part of URIs; only certain representations are dangerous because they alter path structure or violate policy. Fix by defining an accepted URI grammar rather than blindly banning every `%` character.
 
-### Sai lầm 2 — Mở tất cả setter để hết HTTP 400
+### Mistake 2 — Enabling all setters to eliminate HTTP 400
 
-**Sự thật:** mỗi setter nới tập request được chấp nhận. Nếu gateway/container còn xử lý khác, API vẫn có thể lỗi, trong khi security surface đã tăng. Sửa bằng thiết kế URI chuẩn và chỉ ngoại lệ đã review.
+**Fact:** every setter widens the set of accepted requests. If the gateway/container still behaves differently, the API may still fail while the security surface has grown. Fix with canonical URI design and reviewed exceptions only.
 
-### Sai lầm 3 — Thêm `permitAll` để vượt firewall
+### Mistake 3 — Adding `permitAll` to get past the firewall
 
-**Sự thật:** firewall kiểm tra **trước** chain selection; authorization không sửa được `RequestRejectedException`. Sửa nguyên nhân input/path/parser thay vì làm rộng rule quyền.
+**Fact:** the firewall inspects **before** chain selection; authorization cannot fix `RequestRejectedException`. Fix the input/path/parser root cause rather than loosening permission rules.
 
-### Sai lầm 4 — Decode URI thêm trong controller
+### Mistake 4 — Decoding URIs again inside the controller
 
-**Sự thật:** giải mã lần hai có thể đưa slash hoặc dot segments mới vào resource path. Sửa bằng parser/router được kiểm soát, canonical resource ID và authorization tại service.
+**Fact:** a second decode can introduce new slashes or dot segments into resource paths. Fix with controlled parsers/routers, canonical resource IDs, and service-layer authorization.
 
-### Sai lầm 5 — Dùng `MockHttpServletRequest` làm bằng chứng container behavior
+### Mistake 5 — Treating `MockHttpServletRequest` as proof of container behavior
 
-**Sự thật:** mock được test tự gán `requestURI`/`servletPath`, không qua HTTP parser. Sửa bằng HTTP integration test với Servlet container thật khi rủi ro nằm ở cross-layer decoding.
+**Fact:** mocks let tests assign `requestURI`/`servletPath` directly without an HTTP parser. Fix with real Servlet container HTTP integration tests when risk lies in cross-layer decoding.
 
-### Sai lầm 6 — Nghĩ HSTS/CSP bảo vệ URL path matching
+### Mistake 6 — Thinking HSTS/CSP protect URL path matching
 
-**Sự thật:** HSTS và CSP là response/browser policies. Chúng không làm một encoded slash được phân tích an toàn, cũng không thay authorization. Cần giữ đúng từng cơ chế của module.
+**Fact:** HSTS and CSP are response/browser policies. They do not make an encoded slash parse safely, nor do they replace authorization. Keep each module mechanism in its proper role.
 
-### Sai lầm 7 — Tin vào status HTTP mà không xác định layer rejection
+### Mistake 7 — Trusting HTTP status without identifying the rejecting layer
 
-**Sự thật:** `400` có thể do proxy, container hoặc firewall handler tạo. Dùng correlation ID, logs an toàn và phép thử backend/public để xác định tầng.
+**Fact:** `400` can originate from a proxy, container, or firewall handler. Use correlation IDs, safe logs, and direct backend vs. public checks to identify the layer.
 
-### Sai lầm 8 — Chọn quyền dựa trên raw URI prefix
+### Mistake 8 — Choosing permissions from raw URI prefixes
 
 ```java
 // ANTI-PATTERN.
 boolean publicRoute = request.getRequestURI().startsWith("/public");
 ```
 
-Code này còn có vấn đề với contextPath, `/publicity`, encoded separators, dot segments và proxy prefixes. Dùng framework matcher với patterns đúng scope, fallback bảo thủ và resource-level authorization.
+This code also breaks on `contextPath`, `/publicity`, encoded separators, dot segments, and proxy prefixes. Use framework matchers with properly scoped patterns, conservative fallbacks, and resource-level authorization.
 
-## 19. Chẩn đoán nhanh theo triệu chứng
+## 19. Quick diagnosis by symptom
 
-| Triệu chứng | Giả thuyết có căn cứ | Cách xử lý |
+| Symptom | Well-founded hypothesis | Resolution approach |
 | --- | --- | --- |
-| Encoded slash bị từ chối dù controller có path variable | Strict firewall hoặc connector từ chối trước MVC | Thay path ID nếu có thể; kiểm tra layer, chỉ nới có review. |
-| Lowercase `%2f` cho kết quả khác uppercase `%2F` | Parser/caching/filter có xử lý không nhất quán | So raw/upstream URI, test cả hai dạng, tránh custom parsing sơ sài. |
-| Backslash hoạt động ở dev nhưng không hoạt động ở staging | OS/container/gateway path handling khác | Không dùng filesystem separator như URL separator; test resource identity. |
-| `%25` bị từ chối | Strict encoded percent policy | Tìm khả năng double decoding, không mở vô tội vạ. |
-| URI có `..` ra `401` thay vì `400` | Client/proxy normalize trước khi firewall nhìn thấy | Quan sát request-target thật và chain xử lý. |
-| MockMvc pass với `%2F` nhưng Tomcat trả `400` | Container HTTP parser chặn sớm | Test HTTP server thật, không chỉ mock. |
-| Servlet log không thấy request mà gateway trả 400 | Edge/connector chặn trước Java | Kiểm tra gateway routing/rejection. |
-| Header CSP vắng trên `400` | Lỗi tạo trước `HeaderWriterFilter` | Thiết kế header policy ở tầng tạo error nếu cần. |
-| User không có ADMIN vào được URL encoded | Chọn sai chain hoặc resource-level auth thiếu | Khôi phục deny-by-default; test negative cases. |
-| CORS preflight báo lỗi sau đổi firewall | Method `OPTIONS` hoặc path bị chặn | Test preflight và actual request; không thêm wildcard tùy tiện. |
-| POST trả `403` dù firewall cho qua | CSRF/authorization | Xem token/session/role, không nới firewall. |
-| Dữ liệu tenant A xuất hiện với URL tenant B | ID canonicalization hoặc cache-key sai | Kiểm tra resource authorization và cache isolation. |
-| Log có dòng request bất thường phá format | Control characters không được escape | Escape log, giới hạn data capture và review parser. |
-| Proxy đã bật accept encoded slash nhưng Java vẫn reject | Strict firewall độc lập với proxy | Xác minh từng lớp, không coi setting một tầng là setting toàn hệ thống. |
-| Java đã allow encoded slash nhưng public vẫn 400 | Gateway hoặc container reject sớm | Không mở thêm nhiều rules, xem upstream behavior. |
-| Đổi `DefaultHttpFirewall` hết lỗi nhưng test quyền fail | Trust boundary/path matching thay đổi | Khôi phục policy bảo thủ, phân tích nguyên nhân gốc. |
-| `HEAD`/`GET` có response khác nhau | Handler/proxy method semantics | Test đúng method; không dùng HEAD làm thay thế GET tuyệt đối. |
+| Encoded slash rejected despite controller having path variable | Strict firewall or connector rejects before MVC | Change path ID if possible; inspect layers; relax only with review. |
+| Lowercase `%2f` behaves differently from uppercase `%2F` | Inconsistent parser/caching/filter handling | Compare raw/upstream URIs, test both cases, avoid naive custom parsing. |
+| Backslash works in dev but fails on staging | Different OS/container/gateway path handling | Never use filesystem separators as URL separators; verify resource identity. |
+| `%25` is rejected | Strict encoded percent policy | Check for double decoding; do not open indiscriminately. |
+| URI with `..` gives `401` instead of `400` | Client/proxy normalized before firewall saw it | Observe actual request-target and processing chain. |
+| MockMvc passes with `%2F` yet Tomcat returns `400` | Container HTTP parser blocks early | Test on a real HTTP server, not just mocks. |
+| Servlet logs show no request while gateway returns 400 | Edge/connector blocked before Java | Inspect gateway routing/rejection. |
+| CSP header missing on `400` | Error emitted before `HeaderWriterFilter` | Configure header policy at the error-emitting layer if needed. |
+| User without ADMIN reaches encoded URL | Wrong chain selected or missing resource-level auth | Restore deny-by-default; add negative tests. |
+| CORS preflight fails after firewall change | `OPTIONS` method or path blocked | Test preflight and actual request; never add arbitrary wildcards. |
+| POST returns `403` even though firewall lets it pass | CSRF/authorization | Check token/session/role; do not relax firewall. |
+| Tenant A's data appears on Tenant B's URL | Broken ID canonicalization or cache key | Audit resource authorization and cache isolation. |
+| Logs show malformed request lines breaking formatting | Unescaped control characters | Escape logs, limit captured data, and review parser. |
+| Proxy enabled encoded slashes yet Java still rejects | Strict firewall operates independently of proxy | Verify each layer; never assume one layer's setting configures the whole stack. |
+| Java allows encoded slashes yet public still returns 400 | Gateway or container rejects earlier | Stop opening more rules; inspect upstream behavior. |
+| Switching to `DefaultHttpFirewall` removes error yet auth tests fail | Trust boundary/path matching shifted | Restore conservative policy and analyze root cause. |
+| `HEAD`/`GET` produce different responses | Handler/proxy method semantics | Test exact method; do not treat HEAD as an absolute substitute for GET. |
 
-### Quy trình giải quyết tám bước
+### Eight-step resolution process
 
-1. **Ghi nhận request thật:** URL, HTTP method, scheme, host, status và môi trường.
-2. **Xác định client đã encode/normalize gì** trước khi gửi.
-3. **Xác định gateway có rewrite/đọc lại URI** hoặc trả cached/error response không.
-4. **Xác định Servlet container** có chấp nhận request và path APIs nó cung cấp.
-5. **Xác định StrictHttpFirewall policy**: implementation, version, các setter đã bật và `RequestRejectedException`.
-6. **Xác định security matcher, chain và handler** được chọn khi request được chấp nhận.
-7. **Xác định resource cuối cùng và quyền**: user/role/tenant, CSRF/session, caching.
-8. **Sửa hẹp, test hồi quy và đo lại public**, không mở hàng loạt encoding rules.
+1. **Capture the actual request:** URL, HTTP method, scheme, host, status, and environment.
+2. **Determine what the client encoded/normalized** before sending.
+3. **Determine whether the gateway rewrote/re-parsed the URI** or returned a cached/error response.
+4. **Determine whether the Servlet container** accepted the request and what path APIs it provided.
+5. **Determine StrictHttpFirewall policy:** implementation, version, enabled setters, and `RequestRejectedException`.
+6. **Determine security matcher, chain, and handler** selected when the request is accepted.
+7. **Verify the final resource and permissions:** user/role/tenant, CSRF/session, caching.
+8. **Apply a narrow fix, run regressions, and re-measure publicly**, without opening encoding rules in bulk.
 
-## 20. Reactive/WebFlux: cùng vấn đề URI, khác API
+## 20. Reactive/WebFlux: same URI problems, different APIs
 
-Module **SPRING_SECURITY_HTTP_PROTECTION** bao gồm cả Servlet và Reactive, nhưng `StrictHttpFirewall` trong bài là **Servlet API**. WebFlux có abstractions request và firewall **khác**, cần kiểm tra đúng phiên bản.
+The **SPRING_SECURITY_HTTP_PROTECTION** module covers both Servlet and Reactive, yet `StrictHttpFirewall` in this lesson is a **Servlet API**. WebFlux has **different** request and firewall abstractions that must be checked for your exact version.
 
-| Mục đích | Servlet | Reactive/WebFlux |
+| Purpose | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request | `HttpServletRequest` | `ServerWebExchange`/`ServerHttpRequest` |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
@@ -1119,98 +1119,98 @@ Module **SPRING_SECURITY_HTTP_PROTECTION** bao gồm cả Servlet và Reactive, 
 | Strict firewall | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
 | Matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
 | Header writer | `HeaderWriter`/`HeaderWriterFilter` | `ServerHttpHeadersWriter`/`HttpHeaderWriterWebFilter` |
-| Kiểm thử | MockMvc/Servlet HTTP integration | WebTestClient/Reactive HTTP integration |
+| Testing | MockMvc/Servlet HTTP integration | WebTestClient/Reactive HTTP integration |
 
-Không dùng `@Bean StrictHttpFirewall` Servlet rồi kỳ vọng nó kiểm tra request trong WebFlux. Nhu cầu từ chối encoded separators, backslash và URI không hợp lệ vẫn tồn tại ở Reactive HTTP server/router; nhưng cách cấu hình và response rejection phải dùng API Reactive đúng version. Không giả định tất cả setter hoặc defaults giữa hai stack đều giống nhau.
+Do not use a Servlet `@Bean StrictHttpFirewall` expecting it to inspect requests in WebFlux. The need to reject encoded separators, backslashes, and invalid URIs still exists in the Reactive HTTP server/router, yet configuration and rejection responses must use version-appropriate Reactive APIs. Never assume all setters or defaults match across both stacks.
 
-### 20.1. Cơ chế Reactive cũng không thay HTTP server validation
+### 20.1. Reactive mechanisms also do not replace HTTP server validation
 
-Một `ServerWebExchange` chỉ được tạo sau khi Reactor Netty hoặc Reactive HTTP server xử lý request theo khả năng và config của nó. Một request malformed có thể bị từ chối trước `WebFilterChainProxy`. Do đó phép thử WebTestClient mock không thay HTTP integration test qua Reactive server và public gateway.
+A `ServerWebExchange` is only created after Reactor Netty or the Reactive HTTP server processes the request according to its capabilities and config. A malformed request can be rejected before `WebFilterChainProxy`. Therefore mock `WebTestClient` tests do not replace HTTP integration tests through the Reactive server and public gateway.
 
-## 21. Bài tập tình huống
+## 21. Practice exercises
 
-### Bài A — Encoded slash trong file ID
+### Exercise A — Encoded slash in file ID
 
-API `/files/{id}` nhận `GET /files/teamA%2Freport.pdf`. Local client được xử lý nhưng production báo `400`.
+API `/files/{id}` receives `GET /files/teamA%2Freport.pdf`. Local client succeeds yet production returns `400`.
 
-**Gợi ý:** xác định proxy/Servlet connector/firewall nào từ chối. Ưu tiên ID không chứa slash hoặc dùng cấu trúc path/query rõ ràng. Không bật đồng thời `allowUrlEncodedSlash` và `allowUrlEncodedPercent` chỉ vì một request.
+**Hint:** identify whether the proxy, Servlet connector, or firewall rejected it. Prefer IDs without slashes or use an explicit path/query structure. Never enable both `allowUrlEncodedSlash` and `allowUrlEncodedPercent` just for one request.
 
-### Bài B — Backslash qua Windows storage
+### Exercise B — Backslash through Windows storage
 
-Một handler nhận `/files/teamA%5Creport.pdf` rồi xây filesystem path bằng chuỗi URL.
+A handler receives `/files/teamA%5Creport.pdf` and builds a filesystem path directly from the URL string.
 
-**Gợi ý:** backslash có thể là separator trong Windows filesystem. Dùng resource ID canonical do server quản lý, kiểm tra root/ownership, không ghép raw URI vào path.
+**Hint:** backslash can act as a separator on Windows filesystems. Use server-managed canonical resource IDs, verify root/ownership, and never concatenate raw URIs into paths.
 
-### Bài C — Giải mã hai lần
+### Exercise C — Double decoding
 
-Client gửi `/files/a%252Fb`; gateway decode một lần, handler decode tiếp.
+Client sends `/files/a%252Fb`; gateway decodes once, handler decodes again.
 
-**Gợi ý:** sau hai lần decode có thể thành `/files/a/b`. Giữ một hợp đồng parsing nhất quán, không decode sau authorization, test cả tầng gateway và backend.
+**Hint:** after two decodes it can become `/files/a/b`. Maintain one consistent parsing contract, never decode after authorization, and test both gateway and backend layers.
 
-### Bài D — Double slash trong prefix path
+### Exercise D — Double slash in prefix path
 
-`/admin//reports` bị firewall từ chối; team thêm `anyRequest().permitAll()`.
+`/admin//reports` is rejected by the firewall; the team adds `anyRequest().permitAll()`.
 
-**Gợi ý:** authorization không chạy trước firewall. Không nới quyền để chữa URI; kiểm tra lý do normalization/rejection.
+**Hint:** authorization does not run before the firewall. Never loosen permissions to fix a URI; investigate the reason for normalization/rejection.
 
-### Bài E — Encoded period và traversal
+### Exercise E — Encoded period and traversal
 
-Một resource resolver dùng path sau decode từ `/public/%2E%2E/internal`.
+A resource resolver uses a path after decoding `/public/%2E%2E/internal`.
 
-**Gợi ý:** cần bảo đảm resource identity/authorization không thay đổi khi dot segments xuất hiện. Tránh xây filesystem path trực tiếp từ URL và giữ strict policy.
+**Hint:** ensure resource identity/authorization cannot shift when dot segments appear. Avoid building filesystem paths directly from URLs and keep strict policies.
 
-### Bài F — NUL và ký tự điều khiển
+### Exercise F — NUL and control characters
 
-Một request chứa `%00` hoặc `%0A` làm log hiển thị bất thường.
+A request containing `%00` or `%0A` causes logs to render abnormally.
 
-**Gợi ý:** request có thể bị parser/firewall từ chối; log input không đáng tin bằng escaping, không ghi raw control chars hoặc token.
+**Hint:** the request may be rejected by the parser/firewall; log untrusted input with escaping and never log raw control chars or tokens.
 
-### Bài G — MockMvc khác response public
+### Exercise G — MockMvc differs from public response
 
-Unit test firewall ném `RequestRejectedException`; HTTP client production nhận `404` và không có log Spring Security.
+Firewall unit test throws `RequestRejectedException`; production HTTP client receives `404` with no Spring Security logs.
 
-**Gợi ý:** khác parser/proxy/path rewrite. Kiểm tra URL thật đã tới Java chưa, không ép mọi tầng trả cùng status.
+**Hint:** different parser/proxy/path rewrite. Verify whether the real URL even reached Java rather than forcing every layer to return the exact same status.
 
-### Bài H — HSTS đúng nhưng path authorization sai
+### Exercise H — HSTS is right yet path authorization is wrong
 
-Public HTTPS có HSTS và CSP đầy đủ, nhưng user thường đọc được một tài nguyên admin qua path encoding.
+Public HTTPS has full HSTS and CSP, yet an ordinary user can read an admin resource via path encoding.
 
-**Gợi ý:** response headers không thay URL-based và resource-level authorization. Cần sửa chain/matcher/handler nhất quán và negative tests.
+**Hint:** response headers do not replace URL-based and resource-level authorization. Fix chain/matcher/handler consistency and add negative tests.
 
-### Bài I — Mở một setter không chữa được proxy 400
+### Exercise I — Enabling one setter does not fix proxy 400
 
-Developer bật `setAllowUrlEncodedSlash(true)` ở Spring Security, nhưng NGINX vẫn trả `400`.
+A developer enables `setAllowUrlEncodedSlash(true)` in Spring Security, yet NGINX still returns `400`.
 
-**Gợi ý:** firewall backend không thể xử lý request bị edge từ chối trước. Kiểm tra gateway/container và cân nhắc thiết kế URI khác thay vì nới nhiều tầng.
+**Hint:** the backend firewall cannot process requests rejected earlier by the edge. Inspect the gateway/container and consider redesigning the URI instead of relaxing multiple layers.
 
-### Bài J — Chuyển ứng dụng sang WebFlux
+### Exercise J — Migrating an application to WebFlux
 
-Team copy nguyên bean `StrictHttpFirewall` Servlet vào ứng dụng Reactive.
+A team copies a Servlet `StrictHttpFirewall` bean verbatim into a Reactive application.
 
-**Gợi ý:** Reactive dùng API khác như `ServerWebExchangeFirewall`. Đánh giá URI handling và security matching theo đúng Reactive HTTP server; không giả định tương đương từng option.
+**Hint:** Reactive uses different APIs such as `ServerWebExchangeFirewall`. Evaluate URI handling and security matching against the actual Reactive HTTP server; never assume 1-to-1 equivalence for every option.
 
-## 22. Checklist production
+## 22. Production checklist
 
-1. **Định nghĩa URI grammar rõ ràng** cho path segments, ID, encoding và Unicode.
-2. **Giữ `StrictHttpFirewall` strict theo mặc định** khi không có use case được phê duyệt.
-3. **Không đưa slash/backslash vào opaque path IDs** nếu có thể dùng identifier khác.
-4. **Không giải mã URI nhiều lần hoặc giải mã thêm sau authorization**.
-5. **Không dùng `URLDecoder` mù quáng cho toàn bộ URI path**.
-6. **Không xem every encoded URL là tấn công**, nhưng đánh giá encoded separators/control characters theo chính sách cụ thể.
-7. **Không bật đồng loạt `setAllow...`** chỉ để tránh HTTP 400.
-8. **Giữ fallback security chain bảo thủ** và test unauthorized user trên các URL nhạy cảm.
-9. **Kiểm tra quyền trên resource/tenant identity ở service**, không chỉ theo raw path prefix.
-10. **Kiểm tra Servlet path APIs, container version và proxy rewrite** khi khác môi trường.
-11. **Dùng unit tests cho firewall rule**, MockMvc cho chain/authorization và HTTP integration cho parser/on-wire.
-12. **Giám sát `RequestRejectedException` đúng cách**, phân biệt lỗi container/gateway phát trước Java.
-13. **Escape URI/control characters khi log** và không ghi token/cookie/query nhạy cảm.
-14. **Test CORS preflight, CSRF, session và security headers** riêng; chúng không thay firewall.
-15. **Kiểm tra caching/redirect/HSTS/CSP trên response public** theo owner của từng tầng.
-16. **Đối chiếu Servlet và Reactive APIs**, không dùng `StrictHttpFirewall` Servlet trên WebFlux.
-17. **Chạy regression khi đổi Spring Security, container, gateway hoặc URI parser**, đặc biệt encoded slash/backslash/percent.
-18. **Ghi lại lý do, người sở hữu, giới hạn ngoại lệ và rollback plan** cho mọi chính sách nới lỏng.
+1. **Define an explicit URI grammar** for path segments, IDs, encoding, and Unicode.
+2. **Keep `StrictHttpFirewall` strict by default** when there is no approved use case.
+3. **Never place slashes/backslashes inside opaque path IDs** when another identifier works.
+4. **Never decode URIs multiple times or decode further after authorization**.
+5. **Never apply `URLDecoder` blindly to an entire URI path**.
+6. **Do not treat every encoded URL as an attack**, yet evaluate encoded separators/control characters under explicit policies.
+7. **Do not enable `setAllow...` in bulk** just to avoid HTTP 400.
+8. **Maintain a conservative fallback security chain** and test unauthorized users against sensitive URLs.
+9. **Check permissions on resource/tenant identity in the service**, not solely by raw path prefix.
+10. **Verify Servlet path APIs, container versions, and proxy rewrites** across differing environments.
+11. **Use unit tests for firewall rules**, MockMvc for chain/authorization, and HTTP integration tests for parsers/on-wire behavior.
+12. **Monitor `RequestRejectedException` properly**, distinguishing container/gateway errors emitted before Java.
+13. **Escape URIs/control characters when logging** and never log sensitive tokens/cookies/queries.
+14. **Test CORS preflight, CSRF, sessions, and security headers** separately; they do not replace the firewall.
+15. **Verify caching/redirects/HSTS/CSP on public responses** per each layer's ownership.
+16. **Distinguish Servlet and Reactive APIs**, never using Servlet `StrictHttpFirewall` on WebFlux.
+17. **Run regressions when changing Spring Security, containers, gateways, or URI parsers**, especially encoded slash/backslash/percent.
+18. **Document rationale, owner, exception scope, and rollback plan** for every relaxation policy.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
 - [Spring Security Reference — Servlet Security Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
@@ -1227,4 +1227,3 @@ Team copy nguyên bean `StrictHttpFirewall` Servlet vào ứng dụng Reactive.
 - [Undertow Documentation](https://undertow.io/undertow-docs/)
 - [NGINX — ngx_http_core_module](https://nginx.org/en/docs/http/ngx_http_core_module.html)
 - [Spring Framework Reference — MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html)
-

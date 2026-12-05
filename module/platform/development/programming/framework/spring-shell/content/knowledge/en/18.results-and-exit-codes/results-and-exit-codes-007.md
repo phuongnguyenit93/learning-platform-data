@@ -1,48 +1,48 @@
-# Gắn bộ ánh xạ lỗi bằng annotation hoặc builder đúng phiên bản
+# Attaching Error Mappers with Annotations or Builders for the Right Version
 
-Khi command phát sinh exception, Spring Shell cần quyết định thông điệp nào được hiển thị và mã trạng thái nào đại diện cho kết quả đó. Nếu mọi lỗi đều trở thành một thông báo chung, script và hệ thống CI khó phân biệt lỗi đầu vào, tài nguyên không tồn tại hay lỗi thực thi.
+When a command throws an exception, Spring Shell must decide which message to display and which status code represents that outcome. If every error turns into a single generic message, scripts and CI systems cannot tell input errors, missing resources, and execution failures apart.
 
-API ánh xạ lỗi thay đổi đáng kể giữa Spring Shell 3.x và 4.x:
+The error-mapping API changed significantly between Spring Shell 3.x and 4.x:
 
-- **Spring Shell 3.3:** mô hình annotation legacy dùng `@ExceptionResolver` và có thể kết hợp `@ExitCode`. Mô hình `CommandRegistration` dùng `.withErrorHandling().resolver(...)` và `.withExitCode().map(...)`.
-- **Spring Shell 4.x:** API mới thống nhất thành `ExitStatusExceptionMapper`. Command annotation tham chiếu bean qua `exitStatusExceptionMapper`; command builder nhận mapper qua `.exitStatusExceptionMapper(...)`.
+- **Spring Shell 3.3:** the legacy annotation model uses `@ExceptionResolver` and can be combined with `@ExitCode`. The `CommandRegistration` model uses `.withErrorHandling().resolver(...)` and `.withExitCode().map(...)`.
+- **Spring Shell 4.x:** the new API unifies around `ExitStatusExceptionMapper`. Annotated commands reference a bean via `exitStatusExceptionMapper`; builder commands receive the mapper via `.exitStatusExceptionMapper(...)`.
 
-Không trộn `CommandExceptionResolver`, `CommandHandlingResult` của 3.x với `ExitStatusExceptionMapper`, `ExitStatus` của 4.x. Bài học dùng Spring Shell 3.3.4 và 4.0.4 làm mốc.
+Do not mix 3.x's `CommandExceptionResolver` and `CommandHandlingResult` with 4.x's `ExitStatusExceptionMapper` and `ExitStatus`. This lesson uses Spring Shell 3.3.4 and 4.0.4 as reference versions.
 
-## 1. Vì sao cần ánh xạ exception?
+## 1. Why is exception mapping needed?
 
-Command có thể thất bại vì nhiều nguyên nhân:
+A command can fail for many reasons:
 
-| Tình huống | Ví dụ exception | Phản hồi CLI nên có |
+| Scenario | Example exception | Expected CLI feedback |
 |---|---|---|
-| Dữ liệu không hợp lệ | `IllegalArgumentException` | Hướng dẫn sửa đầu vào |
-| Không tìm thấy tài nguyên | `ProjectNotFoundException` | Nêu mã project không tồn tại |
-| Không đủ quyền | `AccessDeniedException` | Thông báo thao tác bị từ chối |
-| Dịch vụ phụ thuộc không sẵn sàng | `ServiceUnavailableException` | Thông báo có thể thử lại |
-| Lỗi không dự kiến | `RuntimeException` | Thông báo lỗi thực thi chung |
+| Invalid data | `IllegalArgumentException` | Guidance on fixing the input |
+| Resource not found | `ProjectNotFoundException` | Specify which project ID does not exist |
+| Insufficient permissions | `AccessDeniedException` | Notify that the operation was denied |
+| Dependent service unavailable | `ServiceUnavailableException` | Notify that the operation may be retried |
+| Unexpected error | `RuntimeException` | Generic execution error message |
 
-Một command có thể ném exception từ application service hoặc domain layer. Bộ ánh xạ chuyển exception đó thành kết quả phù hợp với người dùng CLI và môi trường gọi command.
+A command can throw exceptions from the application service or domain layer. The mapper translates that exception into an outcome suited for CLI users and the calling environment.
 
-Ví dụ, ứng dụng có thể quy ước mã lỗi: `0` là thành công, `2` là đầu vào không hợp lệ, `4` là không tìm thấy tài nguyên, `5` là thao tác bị từ chối và `1` là lỗi thực thi không phân loại. Đây là quy ước của ứng dụng, không phải mã bắt buộc do Spring Shell áp đặt. Hãy công bố bảng mã và giữ ổn định khi script bên ngoài phụ thuộc vào chúng.
+For example, an application can define the convention: `0` is success, `2` is invalid input, `4` is resource not found, `5` is operation denied, and `1` is an uncategorized execution error. This is an application convention, not mandatory codes imposed by Spring Shell. Publish the code table and keep it stable when external scripts depend on it.
 
-## 2. Phân biệt xử lý lỗi và mã thoát
+## 2. Distinguishing error handling and exit codes
 
-Hai việc thường xảy ra cùng lúc nhưng có vai trò khác nhau:
+Two responsibilities often happen together yet serve different roles:
 
-- **Xử lý exception:** quyết định lỗi nào được nhận diện, thông điệp nào được hiển thị và exception có được xử lý hay chuyển tiếp.
-- **Ánh xạ mã thoát:** xác định mã số đại diện cho kết quả command khi chạy không tương tác.
+- **Exception handling:** decides which errors are recognized, which message is displayed, and whether the exception is handled or forwarded.
+- **Exit code mapping:** determines the numeric code representing the command outcome in non-interactive runs.
 
-Trong Spring Shell 3.3, `CommandHandlingResult` có thể mang cả thông điệp và exit code. Trong Spring Shell 4.x, `ExitStatus` là record gồm `code` và `description`.
+In Spring Shell 3.3, `CommandHandlingResult` can carry both a message and an exit code. In Spring Shell 4.x, `ExitStatus` is a record containing `code` and `description`.
 
-Mã trạng thái của command cũng cần được phân biệt với mã thoát của tiến trình JVM. Đặc biệt trong Spring Shell 4.x, `ExitStatusExceptionMapper` tạo trạng thái cho command; chỉ cấu hình mapper không tự động cấu hình process exit code. Nếu CI cần nhận mã thoát của tiến trình, hãy xác minh cách runner hoặc lớp tích hợp Spring Boot chuyển kết quả command thành mã tiến trình trong ứng dụng đang triển khai.
+A command's status code must also be distinguished from the JVM process exit code. Specifically in Spring Shell 4.x, `ExitStatusExceptionMapper` produces the command status; configuring a mapper alone does not automatically configure the process exit code. If CI needs to receive the process exit code, verify how the runner or Spring Boot integration layer translates command results into process codes in your deployed application.
 
-Mã thoát có ý nghĩa rõ nhất khi command chạy ở chế độ non-interactive. Trong một phiên REPL, người dùng thường tiếp tục nhập command sau khi một command thất bại.
+Exit codes are most meaningful when commands run in non-interactive mode. Inside a REPL session, users normally keep entering commands after one command fails.
 
-## 3. Spring Shell 3.3: xử lý lỗi bằng @ExceptionResolver
+## 3. Spring Shell 3.3: handling errors with @ExceptionResolver
 
-Trong mô hình annotation legacy của Spring Shell 3.x, lớp command được đánh dấu `@ShellComponent`. Có thể khai báo phương thức `@ExceptionResolver` trong lớp đó để xử lý exception phát sinh từ các command method.
+In the legacy Spring Shell 3.x annotation model, command classes are marked with `@ShellComponent`. You can declare `@ExceptionResolver` methods in that class to handle exceptions thrown by its command methods.
 
-Ví dụ command ném exception khi project không tồn tại:
+Example command throwing an exception when a project does not exist:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -51,14 +51,14 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class ProjectCommands {
 
-    @ShellMethod("Triển khai một project")
+    @ShellMethod("Deploy a project")
     public String deploy(String projectId) {
         throw new ProjectNotFoundException(projectId);
     }
 }
 ```
 
-Khai báo resolver trong cùng lớp:
+Declaring the resolver in the same class:
 
 ```java
 import org.springframework.shell.command.CommandHandlingResult;
@@ -69,15 +69,15 @@ public CommandHandlingResult handleProjectNotFound(
         ProjectNotFoundException exception) {
 
     return CommandHandlingResult.of(
-        "Không tìm thấy project: " + exception.getMessage(),
+        "Project not found: " + exception.getMessage(),
         4
     );
 }
 ```
 
-Trong ví dụ, `@ExceptionResolver` đánh dấu phương thức xử lý exception; kiểu tham số `ProjectNotFoundException` xác định loại lỗi mà phương thức nhận; `CommandHandlingResult.of(message, exitCode)` trả về thông điệp và mã trạng thái.
+In this example, `@ExceptionResolver` marks the exception-handling method; the parameter type `ProjectNotFoundException` specifies which error type the method handles; `CommandHandlingResult.of(message, exitCode)` returns both the message and the status code.
 
-Nếu phương thức resolver nhận tham số kiểu `Exception`, có thể chỉ định các loại exception bằng giá trị của annotation:
+If the resolver method takes an `Exception` parameter, you can specify the exception types in the annotation value:
 
 ```java
 @ExceptionResolver({
@@ -86,19 +86,19 @@ Nếu phương thức resolver nhận tham số kiểu `Exception`, có thể ch
 })
 public CommandHandlingResult handleKnownErrors(Exception exception) {
     return CommandHandlingResult.of(
-        "Không thể thực hiện command: " + exception.getMessage(),
+        "Cannot execute command: " + exception.getMessage(),
         2
     );
 }
 ```
 
-Ưu tiên khai báo kiểu exception cụ thể làm tham số khi có thể. Khi nhiều phương thức resolver cùng khớp, Spring Shell dùng độ sâu kiểu exception để lựa chọn; match với exception gốc thường được ưu tiên hơn match với cause lồng bên trong.
+Prefer declaring specific exception types as parameters whenever possible. When multiple resolver methods match, Spring Shell uses exception type depth to choose; matching the root exception is normally preferred over matching a nested cause.
 
-### 3.1. Dùng @ExitCode khi resolver trả về String hoặc void
+### 3.1. Using @ExitCode when a resolver returns String or void
 
-`@ExitCode` cho phép đặt mã thoát cho phương thức `@ExceptionResolver`.
+`@ExitCode` lets you set the exit code on an `@ExceptionResolver` method.
 
-Nếu resolver trả về `String`, chuỗi được ghi ra console. Không có `@ExitCode`, trường hợp này dùng mã mặc định `1`:
+If the resolver returns `String`, the string is written to the console. Without `@ExitCode`, this case uses default code `1`:
 
 ```java
 import org.springframework.shell.command.annotation.ExceptionResolver;
@@ -107,11 +107,11 @@ import org.springframework.shell.command.annotation.ExitCode;
 @ExceptionResolver
 @ExitCode(code = 4)
 public String handleProjectNotFound(ProjectNotFoundException exception) {
-    return "Không tìm thấy project: " + exception.getMessage();
+    return "Project not found: " + exception.getMessage();
 }
 ```
 
-Nếu resolver trả về `void`, Spring Shell xem exception đã được xử lý và mặc định dùng mã `0`. Với lỗi cần thể hiện thất bại, hãy đặt `@ExitCode` rõ ràng:
+If the resolver returns `void`, Spring Shell treats the exception as handled and defaults to code `0`. For errors that must signal failure, set `@ExitCode` explicitly:
 
 ```java
 import org.springframework.shell.command.annotation.ExceptionResolver;
@@ -125,21 +125,21 @@ public void handleProjectNotFound(
         Terminal terminal) {
 
     terminal.writer().println(
-        "Không tìm thấy project: " + exception.getMessage()
+        "Project not found: " + exception.getMessage()
     );
     terminal.writer().flush();
 }
 ```
 
-`CommandHandlingResult` thường dễ đọc hơn khi cần trả cả thông điệp và mã thoát trong một giá trị. `@ExitCode` hữu ích khi muốn giữ kiểu trả về `String` hoặc `void`.
+`CommandHandlingResult` is often easier to read when you need to return both a message and an exit code in one value. `@ExitCode` is handy when you want to keep a `String` or `void` return type.
 
-## 4. Spring Shell 3.3: gắn resolver bằng CommandRegistration.Builder
+## 4. Spring Shell 3.3: attaching a resolver via CommandRegistration.Builder
 
-Với mô hình đăng ký command bằng `CommandRegistration`, có thể gắn `CommandExceptionResolver` trực tiếp vào registration qua `withErrorHandling()`.
+In the `CommandRegistration` command model, you can attach a `CommandExceptionResolver` directly to the registration via `withErrorHandling()`.
 
-Một resolver là implementation của `CommandExceptionResolver`. Phương thức `resolve(Exception)` trả về `CommandHandlingResult` nếu xử lý được lỗi; trả về `null` để chuyển exception cho resolver tiếp theo.
+A resolver is an implementation of `CommandExceptionResolver`. The `resolve(Exception)` method returns a `CommandHandlingResult` if it handles the error, or `null` to pass the exception to the next resolver.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.command.CommandExceptionResolver;
@@ -152,25 +152,25 @@ public class ProjectCommandExceptionResolver
     public CommandHandlingResult resolve(Exception exception) {
         if (exception instanceof ProjectNotFoundException) {
             return CommandHandlingResult.of(
-                "Không tìm thấy project: " + exception.getMessage(),
+                "Project not found: " + exception.getMessage(),
                 4
             );
         }
 
         if (exception instanceof IllegalArgumentException) {
             return CommandHandlingResult.of(
-                "Dữ liệu command không hợp lệ: " + exception.getMessage(),
+                "Invalid command input: " + exception.getMessage(),
                 2
             );
         }
 
-        // Không xử lý loại lỗi này; để resolver tiếp theo quyết định.
+        // Do not handle this error type; let the next resolver decide.
         return null;
     }
 }
 ```
 
-Gắn resolver vào một `CommandRegistration`:
+Attach the resolver to a `CommandRegistration`:
 
 ```java
 CommandRegistration.builder()
@@ -178,17 +178,17 @@ CommandRegistration.builder()
     .withErrorHandling()
         .resolver(new ProjectCommandExceptionResolver())
         .and()
-    // Khai báo target và các thuộc tính command tại đây.
+    // Declare target and command properties here.
     .build();
 ```
 
-Resolver gắn trực tiếp với command được xử lý trước resolver toàn cục. Cách này phù hợp khi một command có quy tắc lỗi riêng. Nếu nhiều command dùng chung quy tắc, có thể đăng ký implementation `CommandExceptionResolver` thành Spring bean để xử lý toàn cục. Dùng `@Order` hoặc `Ordered` để điều chỉnh thứ tự resolver toàn cục so với các resolver mặc định.
+Resolvers attached directly to a command run before global resolvers. This works well when one command has custom error rules. If multiple commands share rules, register the `CommandExceptionResolver` implementation as a Spring bean for global handling. Use `@Order` or `Ordered` to adjust global resolver order relative to default resolvers.
 
-## 5. Spring Shell 3.3: ánh xạ exception sang mã bằng withExitCode
+## 5. Spring Shell 3.3: mapping exceptions to codes with withExitCode
 
-`withErrorHandling()` cho phép xử lý exception và trả thông điệp cùng mã trong `CommandHandlingResult`. Nếu chỉ cần ánh xạ exception sang số nguyên, `CommandRegistration.Builder` có thêm `withExitCode()`.
+`withErrorHandling()` lets you handle exceptions and return both a message and a code in `CommandHandlingResult`. If you only need to map exceptions to integers, `CommandRegistration.Builder` also provides `withExitCode()`.
 
-Ví dụ ánh xạ theo loại exception:
+Example mapping by exception class:
 
 ```java
 CommandRegistration.builder()
@@ -197,11 +197,11 @@ CommandRegistration.builder()
         .map(ProjectNotFoundException.class, 4)
         .map(IllegalArgumentException.class, 2)
         .and()
-    // Khai báo target và các thuộc tính command tại đây.
+    // Declare target and command properties here.
     .build();
 ```
 
-Có thể dùng hàm ánh xạ tổng quát nếu mã lỗi được lưu trong exception:
+You can use a general mapping function if the error code is stored inside the exception:
 
 ```java
 .withExitCode()
@@ -215,49 +215,49 @@ Có thể dùng hàm ánh xạ tổng quát nếu mã lỗi được lưu trong 
     .and()
 ```
 
-`map(Class<? extends Throwable>, int)` khai báo mã cho một loại exception. `map(Function<Throwable, Integer>)` cho phép tự tính mã dựa trên exception nhận được.
+`map(Class<? extends Throwable>, int)` declares a code for an exception class. `map(Function<Throwable, Integer>)` lets you compute the code dynamically from the received exception.
 
-| Builder API | Vai trò |
+| Builder API | Role |
 |---|---|
-| `withErrorHandling().resolver(...)` | Xử lý exception và có thể trả thông điệp cùng mã |
-| `withExitCode().map(...)` | Ánh xạ exception sang mã số |
-| Kết hợp hai API | Tách thông điệp lỗi và quy tắc mã thoát khi cần |
+| `withErrorHandling().resolver(...)` | Handles exceptions and can return both a message and a code |
+| `withExitCode().map(...)` | Maps exceptions to integers |
+| Combining both APIs | Separates error messages from exit code rules when needed |
 
-Tài liệu Spring Shell 3.3 nêu rõ mã thoát không thể tùy chỉnh bằng cấu hình annotation của mô hình `CommandRegistration` mới. Khi cần ánh xạ mã ở mô hình này, hãy dùng builder. `@ExceptionResolver` và `@ExitCode` thuộc cơ chế resolver method của mô hình `@ShellComponent` legacy.
+The Spring Shell 3.3 documentation explicitly states that exit codes cannot be customized via annotation-based configuration for the new `CommandRegistration` model. When code mapping is needed in that model, use the builder. `@ExceptionResolver` and `@ExitCode` belong to the legacy `@ShellComponent` resolver-method mechanism.
 
-### 5.1. Resolver toàn cục và resolver riêng command
+### 5.1. Global resolvers vs. per-command resolvers
 
-Spring Shell 3.3 cho phép đăng ký `CommandExceptionResolver` theo hai phạm vi:
+Spring Shell 3.3 supports registering `CommandExceptionResolver` in two scopes:
 
-- **Toàn cục:** khai báo resolver thành bean trong ApplicationContext.
-- **Theo command:** gắn resolver vào `CommandRegistration.Builder`.
+- **Global:** declare the resolver as a bean in the ApplicationContext.
+- **Per command:** attach the resolver on `CommandRegistration.Builder`.
 
-Resolver riêng command được xét trước resolver toàn cục. Với các resolver toàn cục, thứ tự có thể được điều khiển bằng `@Order` hoặc `Ordered`.
+Per-command resolvers are evaluated before global resolvers. Among global resolvers, order can be controlled with `@Order` or `Ordered`.
 
-Một resolver không xử lý exception nên trả về `null`. Nếu resolver trả về một `CommandHandlingResult`, exception được xem là đã được xử lý và chuỗi resolver không cần xử lý tiếp exception đó.
+A resolver that does not handle an exception should return `null`. If a resolver returns a `CommandHandlingResult`, the exception is considered handled and the resolver chain stops processing it.
 
-Không nên viết resolver toàn cục bắt mọi exception rồi trả một kết quả thành công. Điều này làm mất thông tin thất bại và khiến script tiếp tục như thể command đã chạy đúng.
+Do not write a global resolver that catches all exceptions and returns a success result. That discards failure information and causes scripts to proceed as though the command succeeded.
 
 ## 6. Spring Shell 4.x: ExitStatusExceptionMapper
 
-Spring Shell 4.x thay mô hình exception handling của 3.x bằng `ExitStatusExceptionMapper`. Interface này thuộc package:
+Spring Shell 4.x replaces the 3.x exception-handling model with `ExitStatusExceptionMapper`. This interface is in package:
 
 ```java
 import org.springframework.shell.core.command.exit.ExitStatusExceptionMapper;
 ```
 
-`ExitStatusExceptionMapper` là functional interface nhận một `Exception` và trả về `ExitStatus`. `ExitStatus` biểu diễn trạng thái command bằng `code` và `description`.
+`ExitStatusExceptionMapper` is a functional interface accepting an `Exception` and returning an `ExitStatus`. `ExitStatus` represents command status using `code` and `description`.
 
-Một số trạng thái có sẵn:
+Built-in statuses:
 
-| Hằng | Ý nghĩa |
+| Constant | Meaning |
 |---|---|
-| `ExitStatus.OK` | Command thành công |
-| `ExitStatus.EXECUTION_ERROR` | Lỗi khi thực thi |
-| `ExitStatus.USAGE_ERROR` | Cú pháp hoặc cách sử dụng không hợp lệ |
-| `ExitStatus.AVAILABILITY_ERROR` | Command chưa khả dụng |
+| `ExitStatus.OK` | Command succeeded |
+| `ExitStatus.EXECUTION_ERROR` | Error during execution |
+| `ExitStatus.USAGE_ERROR` | Invalid syntax or usage |
+| `ExitStatus.AVAILABILITY_ERROR` | Command unavailable |
 
-Có thể tạo mapper thành Spring bean:
+You can create the mapper as a Spring bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -274,14 +274,14 @@ public class CommandErrorConfiguration {
             if (exception instanceof ProjectNotFoundException) {
                 return new ExitStatus(
                     4,
-                    "Không tìm thấy project: " + exception.getMessage()
+                    "Project not found: " + exception.getMessage()
                 );
             }
 
             if (exception instanceof IllegalArgumentException) {
                 return new ExitStatus(
                     2,
-                    "Dữ liệu command không hợp lệ: " + exception.getMessage()
+                    "Invalid command input: " + exception.getMessage()
                 );
             }
 
@@ -291,13 +291,13 @@ public class CommandErrorConfiguration {
 }
 ```
 
-Mapper có thể trả `ExitStatus` riêng cho từng loại exception. Với exception không được nhận diện, nên trả trạng thái lỗi chung phù hợp thay vì trả `ExitStatus.OK`.
+The mapper can return a tailored `ExitStatus` for each exception type. For unrecognized exceptions, return an appropriate generic error status rather than returning `ExitStatus.OK`.
 
-## 7. Gắn mapper bằng thuộc tính của @Command trong 4.x
+## 7. Attaching a mapper with `@Command` attributes in 4.x
 
-Trong mô hình annotation mới của Spring Shell 4.x, `@Command` có thuộc tính `exitStatusExceptionMapper`. Giá trị là tên bean mapper trong Spring context.
+In Spring Shell 4.x's new annotation model, `@Command` has an `exitStatusExceptionMapper` attribute. Its value is the mapper bean name in the Spring context.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -309,14 +309,14 @@ public class ProjectCommands {
 
     @Command(
         name = "project deploy",
-        description = "Triển khai project",
+        description = "Deploy project",
         exitStatusExceptionMapper = "projectErrorMapper"
     )
     public String deploy(
             @Option(longName = "id", required = true) String projectId) {
 
         deployProject(projectId);
-        return "Đã triển khai project " + projectId;
+        return "Deployed project " + projectId;
     }
 
     private void deployProject(String projectId) {
@@ -325,15 +325,15 @@ public class ProjectCommands {
 }
 ```
 
-Tên `projectErrorMapper` phải khớp với tên bean đã khai báo. Nếu phương thức `@Bean` có tên `projectErrorMapper`, Spring dùng tên đó làm bean name mặc định. Có thể đặt tên rõ ràng trong `@Bean("...")` nếu cần.
+The name `projectErrorMapper` must match the declared bean name. If the `@Bean` method is named `projectErrorMapper`, Spring uses that as the default bean name. You can specify an explicit name in `@Bean("...")` if needed.
 
-Đây là thuộc tính của annotation `@Command` trong API mới 4.x. Không áp dụng thuộc tính này cho `@ShellMethod` hoặc giả định rằng `@Command` của mọi phiên bản 3.x đều có cùng thuộc tính.
+This is an attribute on the `@Command` annotation in the new 4.x API. Do not apply this attribute to `@ShellMethod` or assume `@Command` in every 3.x version shares the same attribute.
 
-## 8. Gắn mapper bằng Command.Builder trong 4.x
+## 8. Attaching a mapper with Command.Builder in 4.x
 
-Khi tạo command theo hướng programmatic, có thể truyền trực tiếp mapper vào `Command.Builder.exitStatusExceptionMapper(...)`.
+When creating commands programmatically, pass the mapper directly into `Command.Builder.exitStatusExceptionMapper(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -350,7 +350,7 @@ public class ProjectCommandConfiguration {
 
         return Command.builder()
             .name("project deploy")
-            .description("Triển khai project")
+            .description("Deploy project")
             .exitStatusExceptionMapper(projectErrorMapper)
             .execute(context -> {
                 throw new ProjectNotFoundException("payments");
@@ -359,36 +359,36 @@ public class ProjectCommandConfiguration {
 }
 ```
 
-Builder nhận instance `ExitStatusExceptionMapper`. Trong ví dụ, Spring inject bean `projectErrorMapper` vào phương thức `@Bean`, sau đó builder gắn mapper vào command.
+The builder takes an `ExitStatusExceptionMapper` instance. In the example, Spring injects the `projectErrorMapper` bean into the `@Bean` method, and the builder attaches the mapper to the command.
 
-| Cách khai báo | Cách liên kết mapper |
+| Declaration style | How the mapper is linked |
 |---|---|
-| Annotation `@Command` | Tên bean qua `exitStatusExceptionMapper = "projectErrorMapper"` |
-| Programmatic `Command.Builder` | Instance qua `.exitStatusExceptionMapper(projectErrorMapper)` |
+| `@Command` annotation | Bean name via `exitStatusExceptionMapper = "projectErrorMapper"` |
+| Programmatic `Command.Builder` | Instance via `.exitStatusExceptionMapper(projectErrorMapper)` |
 
-Chọn annotation khi command được khai báo trên phương thức Spring bean. Chọn builder khi command được tạo trực tiếp bằng code và cần truyền mapper như một dependency.
+Choose annotations when the command is declared on a Spring bean method. Choose the builder when the command is constructed directly in code and needs the mapper passed as a dependency.
 
-## 9. Bảng chuyển đổi API giữa 3.x và 4.x
+## 9. API migration table between 3.x and 4.x
 
-Khi nâng cấp, cần chuyển cả interface, kiểu kết quả và cách gắn mapper:
+When upgrading, migrate the interface, the result type, and how the mapper is attached:
 
-| Nhu cầu | Spring Shell 3.3 | Spring Shell 4.x |
+| Need | Spring Shell 3.3 | Spring Shell 4.x |
 |---|---|---|
-| Kiểu resolver | `CommandExceptionResolver` | `ExitStatusExceptionMapper` |
-| Kiểu kết quả | `CommandHandlingResult` | `ExitStatus` |
-| Annotation method legacy | `@ExceptionResolver`, có thể dùng `@ExitCode` | Không dùng cơ chế legacy này |
-| Annotation command mới | `@ExceptionResolver` trong `@ShellComponent` legacy; mã của `CommandRegistration` không cấu hình bằng annotation | `@Command(exitStatusExceptionMapper = "beanName")` |
-| Builder xử lý exception | `.withErrorHandling().resolver(...)` | `.exitStatusExceptionMapper(mapper)` |
-| Builder ánh xạ mã | `.withExitCode().map(...)` | Mapper trả về `ExitStatus` gồm mã và mô tả |
-| Mô hình command chính | `CommandRegistration` hoặc annotation | `Command` và `Command.Builder` |
+| Resolver type | `CommandExceptionResolver` | `ExitStatusExceptionMapper` |
+| Result type | `CommandHandlingResult` | `ExitStatus` |
+| Legacy annotation method | `@ExceptionResolver`, optionally with `@ExitCode` | Legacy mechanism removed |
+| New command annotation | `@ExceptionResolver` in legacy `@ShellComponent`; `CommandRegistration` codes are not configured via annotation | `@Command(exitStatusExceptionMapper = "beanName")` |
+| Exception handling builder | `.withErrorHandling().resolver(...)` | `.exitStatusExceptionMapper(mapper)` |
+| Code mapping builder | `.withExitCode().map(...)` | Mapper returns `ExitStatus` with code and description |
+| Primary command model | `CommandRegistration` or annotations | `Command` and `Command.Builder` |
 
-Spring Shell 4.x thay `CommandExceptionResolver` của 3.x bằng `ExitStatusExceptionMapper`. Đây không chỉ là đổi tên class: API kết quả đã thay từ `CommandHandlingResult` sang `ExitStatus`, và builder mới gắn mapper trực tiếp vào `Command`.
+Spring Shell 4.x replaces 3.x's `CommandExceptionResolver` with `ExitStatusExceptionMapper`. This is not just a class rename: the result API changed from `CommandHandlingResult` to `ExitStatus`, and the new builder attaches the mapper directly onto `Command`.
 
-### 9.1. Ví dụ chuyển đổi một quy tắc lỗi
+### 9.1. Example migrating an error rule
 
-Quy tắc nghiệp vụ: khi project không tồn tại, hiển thị thông báo và trả mã `4`.
+Business rule: when a project does not exist, show a message and return code `4`.
 
-Trong Spring Shell 3.3:
+In Spring Shell 3.3:
 
 ```java
 @ExceptionResolver
@@ -396,13 +396,13 @@ public CommandHandlingResult handleProjectNotFound(
         ProjectNotFoundException exception) {
 
     return CommandHandlingResult.of(
-        "Không tìm thấy project: " + exception.getMessage(),
+        "Project not found: " + exception.getMessage(),
         4
     );
 }
 ```
 
-Trong Spring Shell 4.x:
+In Spring Shell 4.x:
 
 ```java
 @Bean
@@ -411,7 +411,7 @@ ExitStatusExceptionMapper projectErrorMapper() {
         if (exception instanceof ProjectNotFoundException) {
             return new ExitStatus(
                 4,
-                "Không tìm thấy project: " + exception.getMessage()
+                "Project not found: " + exception.getMessage()
             );
         }
         return ExitStatus.EXECUTION_ERROR;
@@ -419,13 +419,13 @@ ExitStatusExceptionMapper projectErrorMapper() {
 }
 ```
 
-Khi chuyển đổi, hãy giữ nguyên hợp đồng mã lỗi và nội dung thông báo mà script hoặc người dùng đang phụ thuộc. Sau đó cập nhật nơi gắn mapper theo mô hình command của phiên bản mới.
+During migration, preserve the error code contract and message content that scripts or users rely on. Then update where the mapper is attached according to the new version's command model.
 
-## 10. Kiểm thử bộ ánh xạ lỗi
+## 10. Testing error mappers
 
-Mapper nên được kiểm thử độc lập với shell. Mỗi loại exception cần có kỳ vọng cụ thể về mã và thông điệp.
+Mappers should be tested independently of the shell. Each exception type should have clear expectations for both code and message.
 
-Ví dụ kiểm thử mapper của Spring Shell 4.x:
+Example testing a Spring Shell 4.x mapper:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -480,79 +480,78 @@ class ProjectErrorMapperTests {
 }
 ```
 
-Với Spring Shell 3.3, kiểm thử `CommandExceptionResolver.resolve(...)` bằng các exception tương ứng và xác minh `CommandHandlingResult.message()` cùng `exitCode()`.
+For Spring Shell 3.3, test `CommandExceptionResolver.resolve(...)` with the corresponding exceptions and assert both `CommandHandlingResult.message()` and `exitCode()`.
 
-Ngoài unit test, nên có kiểm thử tích hợp non-interactive để xác nhận:
+In addition to unit tests, write non-interactive integration tests to verify:
 
-- Exception trong command được chuyển thành thông điệp dự kiến.
-- Mã trạng thái của command có giá trị như quy ước.
-- Resolver không nhận diện exception thì lỗi được xử lý theo cơ chế mặc định.
-- Mã thoát của tiến trình được kiểm tra riêng nếu pipeline phụ thuộc vào nó.
+- Command exceptions are converted into the expected message.
+- Command status codes match the defined convention.
+- Unrecognized exceptions fall through to default handling.
+- Process exit codes are tested separately if pipelines depend on them.
 
-## 11. Nguyên tắc thiết kế resolver và mapper
+## 11. Design principles for resolvers and mappers
 
-**Ánh xạ theo loại exception có ý nghĩa.** Không nên ánh xạ mọi exception thành cùng một mã nếu caller cần phân biệt lỗi đầu vào, tài nguyên không tồn tại và lỗi hệ thống.
+**Map by meaningful exception type.** Do not map every exception to the same code if callers need to distinguish input errors, missing resources, and system failures.
 
-**Giữ mã lỗi ổn định.** Script có thể dùng exit code để quyết định retry, rollback hoặc dừng pipeline. Thay đổi mã đã công bố cần được xem như thay đổi hợp đồng CLI.
+**Keep error codes stable.** Scripts may use exit codes to decide retries, rollbacks, or pipeline stops. Changing a published code should be treated as a breaking CLI contract change.
 
-**Thông điệp hướng tới người dùng.** Hãy giải thích điều kiện cần sửa hoặc bước tiếp theo. Tránh trả stack trace hoặc thông tin nội bộ trong thông điệp mặc định.
+**Write user-oriented messages.** Explain what condition needs fixing or what step to take next. Avoid putting stack traces or internal details in default messages.
 
-**Không che giấu lỗi không dự kiến.** Với resolver 3.x, trả `null` khi chưa xử lý để resolver khác tiếp tục. Với mapper 4.x, trả trạng thái lỗi chung cho exception chưa phân loại.
+**Never mask unexpected errors.** In 3.x resolvers, return `null` when unhandled so other resolvers can run. In 4.x mappers, return a generic error status for uncategorized exceptions.
 
-**Không trả mã thành công cho exception thất bại.** Resolver `void` trong mô hình legacy có thể được xem là đã xử lý với mã `0`; chỉ dùng khi thao tác thực sự được xử lý thành công hoặc đặt `@ExitCode` phù hợp.
+**Never return a success code for a failure exception.** A `void` resolver in the legacy model can be considered handled with code `0`; only use that when the operation truly resolved cleanly, or attach an appropriate `@ExitCode`.
 
-**Không nhầm trạng thái command với process exit code.** Kiểm tra cách runner và ứng dụng chuyển kết quả ra mã tiến trình, đặc biệt trong Spring Shell 4.x.
+**Do not confuse command status with process exit code.** Verify how the runner and application translate results into process codes, especially in Spring Shell 4.x.
 
-**Giữ resolver ít phụ thuộc.** Việc ánh xạ nên dựa trên loại lỗi và dữ liệu lỗi. Tránh gọi thêm dịch vụ từ xa hoặc thực hiện nghiệp vụ mới trong resolver.
+**Keep resolvers low in dependencies.** Mapping should rely on the exception type and error payload. Avoid making remote service calls or executing new business logic inside a resolver.
 
-## 12. Các lỗi thường gặp
+## 12. Common pitfalls
 
-**Dùng `@ExceptionResolver` của 3.x trong Spring Shell 4.x.** Mô hình legacy đã bị loại bỏ trong 4.x. Chuyển sang `ExitStatusExceptionMapper`.
+**Using 3.x `@ExceptionResolver` in Spring Shell 4.x.** The legacy model was removed in 4.x. Migrate to `ExitStatusExceptionMapper`.
 
-**Dùng `CommandExceptionResolver` với `Command.Builder` 4.x.** Builder 4.x nhận `ExitStatusExceptionMapper` qua `.exitStatusExceptionMapper(...)`.
+**Using `CommandExceptionResolver` with 4.x `Command.Builder`.** The 4.x builder takes `ExitStatusExceptionMapper` via `.exitStatusExceptionMapper(...)`.
 
-**Trả `CommandHandlingResult` trong mapper 4.x.** Kiểu kết quả của API 4.x là `ExitStatus`.
+**Returning `CommandHandlingResult` in a 4.x mapper.** The 4.x API result type is `ExitStatus`.
 
-**Gắn sai tên bean trong `@Command`.** `exitStatusExceptionMapper` nhận bean name. Nếu tên không khớp, Spring Shell không thể lấy mapper mong muốn.
+**Passing the wrong bean name in `@Command`.** `exitStatusExceptionMapper` takes a bean name. If the name does not match, Spring Shell cannot resolve the intended mapper.
 
-**Nhầm `withErrorHandling()` với `withExitCode()` trong 3.3.** Một API xử lý exception và thông điệp; API còn lại ánh xạ exception sang mã số.
+**Confusing `withErrorHandling()` and `withExitCode()` in 3.3.** One API handles exceptions and messages; the other maps exceptions to integers.
 
-**Kỳ vọng `@Command` của 3.3 có thuộc tính exit mapper như 4.x.** Trong 3.3, tài liệu exit code nêu rõ không thể tùy chỉnh mã bằng cấu hình annotation của mô hình `CommandRegistration`; hãy dùng builder. `@ExceptionResolver` là cơ chế method của mô hình `@ShellComponent` legacy.
+**Expecting 3.3 `@Command` to have an exit mapper attribute like 4.x.** In 3.3, the exit-code documentation states that codes cannot be customized via annotation configuration on the `CommandRegistration` model; use the builder. `@ExceptionResolver` is the method mechanism of the legacy `@ShellComponent` model.
 
-**Resolver trả `null` nhưng không có resolver nào khác xử lý.** Khi không nhận diện exception, lỗi sẽ đi tiếp theo chuỗi xử lý mặc định. Hãy xác định rõ hành vi fallback.
+**Resolver returning `null` when no other resolver handles the error.** When unrecognized, the error continues along the default handling chain. Define the fallback behavior clearly.
 
-**Mapper luôn trả `ExitStatus.OK`.** Điều này làm command thất bại có vẻ như thành công. Chỉ trả mã thành công khi thao tác thực sự hoàn tất đúng.
+**Mapper always returning `ExitStatus.OK`.** This makes failed commands look successful. Only return a success status when the operation actually completed properly.
 
-**Cho rằng mapper 4.x đã đặt mã thoát JVM.** `ExitStatus` là trạng thái command. Cần kiểm tra riêng process exit code trong môi trường non-interactive.
+**Assuming a 4.x mapper sets the JVM exit code.** `ExitStatus` is a command status. Verify process exit codes separately in a non-interactive environment.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Xác nhận phiên bản Spring Shell đang dùng.
-- [ ] Chọn đúng API của phiên bản: 3.3 resolver hoặc 4.x exception mapper.
-- [ ] Với 3.3 legacy, dùng `@ExceptionResolver` trong lớp `@ShellComponent`.
-- [ ] Với 3.3 legacy, dùng `@ExitCode` nếu cần đặt mã cho resolver trả `String` hoặc `void`.
-- [ ] Với `CommandRegistration` 3.3, dùng `.withErrorHandling().resolver(...)` khi cần xử lý exception.
-- [ ] Dùng `.withExitCode().map(...)` để ánh xạ exception sang số trong 3.3.
-- [ ] Với 4.x, triển khai hoặc khai báo bean `ExitStatusExceptionMapper`.
-- [ ] Gắn bean qua `@Command(exitStatusExceptionMapper = "...")` hoặc instance qua `Command.Builder`.
-- [ ] Phân biệt `CommandHandlingResult` với `ExitStatus`.
-- [ ] Định nghĩa mã cho lỗi nghiệp vụ và lỗi không dự kiến.
-- [ ] Giữ thông điệp rõ ràng và không tiết lộ dữ liệu nhạy cảm.
-- [ ] Kiểm thử cả exception đã ánh xạ và exception không nhận diện.
-- [ ] Kiểm tra exit code của command và process exit code riêng biệt.
-- [ ] Kiểm tra script hoặc CI dùng đúng hợp đồng mã lỗi đã công bố.
+- [ ] Confirm which Spring Shell version is in use.
+- [ ] Pick the version's right API: 3.3 resolvers or 4.x exception mappers.
+- [ ] For 3.3 legacy, use `@ExceptionResolver` inside a `@ShellComponent` class.
+- [ ] For 3.3 legacy, use `@ExitCode` when setting codes for resolvers returning `String` or `void`.
+- [ ] For 3.3 `CommandRegistration`, use `.withErrorHandling().resolver(...)` when exception handling is needed.
+- [ ] Use `.withExitCode().map(...)` to map exceptions to numbers in 3.3.
+- [ ] For 4.x, implement or declare an `ExitStatusExceptionMapper` bean.
+- [ ] Attach the bean via `@Command(exitStatusExceptionMapper = "...")` or the instance via `Command.Builder`.
+- [ ] Distinguish `CommandHandlingResult` from `ExitStatus`.
+- [ ] Define codes for business errors and unexpected errors.
+- [ ] Keep messages clear and free of sensitive data.
+- [ ] Test both mapped exceptions and unrecognized exceptions.
+- [ ] Verify command exit status and process exit code separately.
+- [ ] Verify scripts or CI honor the published error-code contract.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official references
 
-- [Spring Shell 3.3.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html): tổng quan xử lý exception và mã thoát.
-- [Spring Shell 3.3.4 — Exception Resolving](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/resolving.html): CommandExceptionResolver, resolver toàn cục và resolver gắn theo command.
-- [Spring Shell 3.3.4 — Exit Code Mappings](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/mappings.html): withExitCode().map(...) và giới hạn cấu hình annotation.
-- [Spring Shell 3.3.4 — @ExceptionResolver](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/annotation.html): resolver method, @ExitCode và kiểu trả về.
-- [Spring Shell 3.3 API — CommandRegistration.ErrorHandlingSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.ErrorHandlingSpec.html): phương thức resolver(...).
-- [Spring Shell 3.3 API — CommandRegistration.ExitCodeSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.ExitCodeSpec.html): các overload map(...).
-- [Spring Shell 4.0.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): triển khai và gắn ExitStatusExceptionMapper bằng annotation hoặc builder.
-- [Spring Shell 4.0.4 — Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): thuộc tính exitStatusExceptionMapper.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): chuyển từ CommandExceptionResolver sang ExitStatusExceptionMapper.
+- [Spring Shell 3.3.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html): overview of exception handling and exit codes.
+- [Spring Shell 3.3.4 — Exception Resolving](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/resolving.html): CommandExceptionResolver, global resolvers, and command-attached resolvers.
+- [Spring Shell 3.3.4 — Exit Code Mappings](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/mappings.html): withExitCode().map(...) and annotation configuration limits.
+- [Spring Shell 3.3.4 — @ExceptionResolver](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/annotation.html): resolver methods, @ExitCode, and return types.
+- [Spring Shell 3.3 API — CommandRegistration.ErrorHandlingSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.ErrorHandlingSpec.html): the resolver(...) method.
+- [Spring Shell 3.3 API — CommandRegistration.ExitCodeSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.ExitCodeSpec.html): map(...) overloads.
+- [Spring Shell 4.0.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): implementing and attaching ExitStatusExceptionMapper via annotation or builder.
+- [Spring Shell 4.0.4 — Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): the exitStatusExceptionMapper attribute.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): migrating from CommandExceptionResolver to ExitStatusExceptionMapper.
 
-Khi cấu hình xử lý lỗi, hãy bắt đầu từ phiên bản và mô hình đăng ký command. Spring Shell 3.3 có resolver method legacy và builder của CommandRegistration; Spring Shell 4.x dùng ExitStatusExceptionMapper với annotation @Command hoặc Command.Builder. Giữ riêng thông điệp, trạng thái command và mã thoát tiến trình để người dùng terminal cũng như hệ thống automation nhận được kết quả nhất quán.
-
+When configuring error handling, start from your Spring Shell version and command registration model. Spring Shell 3.3 has legacy resolver methods and the CommandRegistration builder; Spring Shell 4.x uses ExitStatusExceptionMapper with `@Command` or `Command.Builder`. Keep messages, command status, and process exit codes distinct so both terminal users and automation systems receive consistent outcomes.

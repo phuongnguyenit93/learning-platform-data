@@ -1,63 +1,63 @@
-# Kết hợp rewrite, multi-query và reranker rồi đo tác động
+# Combining Rewrite, Multi-Query, and Reranker and Measuring Impact
 
-Một truy vấn RAG có thể chứa nhiều câu chuyện phụ, từ viết tắt, tên gọi không thống nhất hoặc cách mô tả khác với ngôn ngữ trong tài liệu. Vector search chỉ nhìn thấy biểu diễn embedding của truy vấn và các đoạn tài liệu. Vì vậy, một câu hỏi dài dòng có thể không tìm được đoạn đúng dù knowledge base đã có thông tin cần thiết.
+A RAG query may contain extra backstory, abbreviations, inconsistent terminology, or phrasing that differs from the language in the documentation. Vector search only sees the embedding representations of the query and document chunks. As a result, a rambling question may fail to locate the right passages even when the knowledge base already holds the required information.
 
-Bài thực hành này xây dựng pipeline nâng cao theo ba bước. **Rewrite** làm rõ câu hỏi để phục vụ tìm kiếm. **Multi-query** tạo nhiều cách diễn đạt để mở rộng vùng ứng viên. **Reranker** đánh giá từng ứng viên theo câu hỏi và sắp xếp lại theo mức độ có thể trả lời. Sau đó, chúng ta đo riêng tác động của từng bước bằng tập câu hỏi có đáp án tài liệu chuẩn.
+This hands-on lab builds an advanced three-stage pipeline. **Rewrite** clarifies the question for search. **Multi-query** generates multiple phrasings to broaden the candidate pool. **Reranker** evaluates each candidate against the question and re-orders them by likelihood of answering it. Then, we measure each stage's individual impact using a question set with ground-truth reference documents.
 
-Bài học thuộc module SPRING_AI_RAG, nơi pipeline kết hợp nạp tài liệu, embedding, vector store, retrieval, bổ sung ngữ cảnh và đánh giá câu trả lời. Kết quả cần chứng minh được chất lượng tăng ở đâu, chi phí và độ trễ tăng bao nhiêu, và cấu hình nào phù hợp với workload.
+This lesson belongs to the `SPRING_AI_RAG` module, where the pipeline combines document ingestion, embeddings, vector stores, retrieval, context augmentation, and answer evaluation. Results must demonstrate where quality improves, how much cost and latency increase, and which configuration fits the workload.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuẩn bị corpus nhỏ và tập truy vấn có gold document IDs.
-- Thiết lập baseline retrieval bằng một câu hỏi gốc.
-- Dùng `RewriteQueryTransformer` để chuẩn hóa câu hỏi trước retrieval.
-- Dùng `MultiQueryExpander` để sinh nhiều biến thể ngữ nghĩa.
-- Hợp nhất kết quả retrieval và loại trùng theo document ID.
-- Dùng `DecisionDocumentReranker` hoặc `DocumentPostProcessor` tương đương để xếp hạng lại.
-- Kết hợp các thành phần trong `RetrievalAugmentationAdvisor` của Spring AI.
-- Đo Recall@k, Precision@k, MRR, nDCG, chất lượng câu trả lời, latency và chi phí.
-- Thực hiện ablation để biết thành phần nào tạo ra cải thiện.
-- Chọn cấu hình dựa trên dữ liệu và SLA.
+- Prepare a small corpus and a query set with gold document IDs.
+- Establish a retrieval baseline using only the original question.
+- Use `RewriteQueryTransformer` to normalize questions before retrieval.
+- Use `MultiQueryExpander` to generate multiple semantic variants.
+- Merge retrieval results and deduplicate by document ID.
+- Use `DecisionDocumentReranker` or an equivalent `DocumentPostProcessor` to re-rank candidates.
+- Assemble the components inside Spring AI's `RetrievalAugmentationAdvisor`.
+- Measure Recall@k, Precision@k, MRR, nDCG, answer quality, latency, and cost.
+- Run an ablation study to identify which component drives each improvement.
+- Choose a configuration based on empirical data and SLAs.
 
-Pipeline mục tiêu:
+Target pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi gốc"] --> B["RewriteQueryTransformer"]
+    A["Original question"] --> B["RewriteQueryTransformer"]
     B --> C["MultiQueryExpander"]
-    C --> D["Nhiều truy vấn"]
+    C --> D["Multiple queries"]
     D --> E["VectorStoreDocumentRetriever"]
     E --> F["DocumentJoiner"]
     F --> G["Candidate documents"]
     G --> H["DecisionDocumentReranker"]
     H --> I["Top documents"]
     I --> J["ContextualQueryAugmenter"]
-    J --> K["Chat model tạo câu trả lời"]
-    K --> L["Đánh giá chất lượng và chi phí"]
+    J --> K["Chat model generates answer"]
+    K --> L["Evaluate quality and cost"]
 ~~~
 
-Rewrite và multi-query hoạt động trước retrieval. Reranker hoạt động sau khi đã có danh sách ứng viên. Ba thành phần giải quyết ba vấn đề khác nhau; không nên gộp kết quả đánh giá của chúng thành một con số duy nhất.
+Rewrite and multi-query operate before retrieval. The reranker operates after a candidate list has been collected. The three components solve three distinct problems; their evaluation results should not be collapsed into a single number.
 
-## 2. Kịch bản và dữ liệu thử nghiệm
+## 2. Scenario and Test Dataset
 
-Ta xây dựng knowledge base hỗ trợ kỹ thuật cho một ứng dụng RAG. Người dùng thường mô tả vấn đề theo ngôn ngữ tự nhiên, trong khi tài liệu dùng thuật ngữ kỹ thuật.
+We will build a technical support knowledge base for a RAG application. Users typically describe issues in natural language, while documentation uses technical terminology.
 
-Tạo các tài liệu synthetic sau. Mỗi tài liệu cần có ID ổn định để đánh giá retrieval.
+Create the following synthetic documents. Each document needs a stable ID for retrieval evaluation.
 
-| ID | Chủ đề | Nội dung chính |
+| ID | Topic | Core Content |
 |---|---|---|
-| D001 | Query rewriting | Viết lại câu hỏi dài, bỏ phần dẫn chuyện nhưng giữ tên riêng, mã, ngày và điều kiện |
-| D002 | Multi-query | Sinh các cách diễn đạt khác nhau để tìm cùng một ý, giữ câu hỏi đầu vào trong danh sách mặc định |
-| D003 | Vector retrieval | topK, similarity threshold và metadata filter |
-| D004 | Reranking | Xếp hạng ứng viên theo khả năng chứa bằng chứng trả lời, không chỉ theo độ gần embedding |
-| D005 | Retrieval evaluation | Recall@k, Precision@k, MRR, nDCG và gold document set |
-| D006 | Latency và cost | Số lần gọi rewrite, expansion, embedding, reranker và generation |
-| D007 | Tenant filter | Gắn tenant metadata khi ingest và áp filter lấy từ identity server-side khi query |
-| D008 | Source citation | Lưu source ID, tiêu đề, trang và chunk ID để trích dẫn |
+| D001 | Query rewriting | Rewrite verbose questions, strip backstory while preserving proper names, codes, dates, and conditions |
+| D002 | Multi-query | Generate different phrasings to search the same intent, keeping the input query in the default list |
+| D003 | Vector retrieval | `topK`, similarity threshold, and metadata filter |
+| D004 | Reranking | Rank candidates by whether they contain supporting evidence to answer, not just embedding proximity |
+| D005 | Retrieval evaluation | Recall@k, Precision@k, MRR, nDCG, and gold document sets |
+| D006 | Latency and cost | Call counts for rewrite, expansion, embedding, reranker, and generation |
+| D007 | Tenant filter | Attach tenant metadata at ingestion and apply server-side identity-derived filters at query time |
+| D008 | Source citation | Store source ID, title, page, and chunk ID for attribution |
 
-Ví dụ tạo Document trong Spring AI:
+Example of creating `Document`s in Spring AI:
 
 ~~~java
 static Document doc(String id, String text, String topic) {
@@ -74,76 +74,76 @@ static Document doc(String id, String text, String topic) {
 
 List<Document> corpus = List.of(
     doc("D001",
-        "Query rewriting chuyển câu hỏi dài hoặc mơ hồ thành câu tìm kiếm rõ ràng. "
-        + "Transformer cần giữ nguyên mã, tên riêng, ngày tháng, điều kiện phủ định "
-        + "và các ràng buộc của người hỏi.",
+        "Query rewriting turns verbose or ambiguous questions into clear search queries. "
+        + "The transformer must preserve codes, proper nouns, dates, negation conditions, "
+        + "and user constraints.",
         "query-rewrite"),
     doc("D002",
-        "Multi-query expansion tạo nhiều cách diễn đạt có góc nhìn khác nhau. "
-        + "Các truy vấn cùng tìm một ý nhưng có thể dùng từ đồng nghĩa, thuật ngữ "
-        + "chuyên ngành hoặc cách mô tả theo triệu chứng.",
+        "Multi-query expansion generates multiple phrasings from different perspectives. "
+        + "Queries target the same intent while using synonyms, domain terminology, "
+        + "or symptom-based descriptions.",
         "multi-query"),
     doc("D003",
-        "Vector retrieval dùng embedding để tìm các chunk gần truy vấn. topK giới hạn "
-        + "số ứng viên, similarity threshold lọc theo điểm, metadata filter giới hạn "
-        + "phạm vi tài liệu được phép tìm.",
+        "Vector retrieval uses embeddings to find chunks near the query. topK limits "
+        + "candidate count, similarity threshold filters by score, and metadata filter restricts "
+        + "the scope of authorized documents.",
         "retrieval"),
     doc("D004",
-        "Reranker nhận câu hỏi và từng passage, đánh giá passage có chứa bằng chứng "
-        + "để trả lời hay không, rồi sắp xếp ứng viên. Đoạn cùng chủ đề nhưng không "
-        + "có thông tin trả lời có thể bị đẩy xuống.",
+        "The reranker inspects the question and each passage, evaluates whether the passage "
+        + "contains evidence to answer, and re-orders candidates. Topically similar passages "
+        + "lacking answering evidence can be demoted.",
         "reranking"),
     doc("D005",
-        "Recall@k đo tỷ lệ tài liệu liên quan xuất hiện trong top k. Precision@k đo "
-        + "tỷ lệ tài liệu liên quan trong top k. MRR đo vị trí tài liệu liên quan đầu "
-        + "tiên. nDCG đánh giá thứ tự xếp hạng với mức độ liên quan.",
+        "Recall@k measures the share of relevant documents appearing in top k. Precision@k measures "
+        + "the share of top k results that are relevant. MRR measures the rank of the first "
+        + "relevant document. nDCG evaluates ranking order with relevance grades.",
         "evaluation"),
     doc("D006",
-        "Rewrite và expansion thêm các lần gọi chat model. Multi-query tạo nhiều "
-        + "lượt embedding và retrieval. Reranker thường gọi decision model cho từng "
-        + "ứng viên, vì vậy số ứng viên và concurrency ảnh hưởng latency, token và cost.",
+        "Rewrite and expansion add chat model calls. Multi-query triggers multiple "
+        + "embedding and retrieval passes. Rerankers often invoke a decision model per "
+        + "candidate, so candidate count and concurrency affect latency, tokens, and cost.",
         "cost"),
     doc("D007",
-        "Tài liệu phải được gắn tenant metadata khi ingest. Khi query, ứng dụng lấy "
-        + "tenant từ identity đã xác minh phía server và áp filter ở retriever. Không "
-        + "dùng tenant do client tự gửi làm quyền truy cập.",
+        "Documents must carry tenant metadata at ingestion. At query time, the application derives "
+        + "the tenant from verified server-side identity and applies a retriever filter. Never "
+        + "use client-supplied tenants as access control.",
         "tenant-security"),
     doc("D008",
-        "Citation cần giữ source ID, tiêu đề, trang và chunk ID. Khi tạo câu trả lời, "
-        + "chỉ dẫn nguồn đã có trong retrieved context và xác minh citation trỏ về "
-        + "tài liệu thật.",
+        "Citations must retain source ID, title, page, and chunk ID. When generating answers, "
+        + "only cite sources present in retrieved context and verify citations point to "
+        + "real documents.",
         "citations")
 );
 
 vectorStore.add(corpus);
 ~~~
 
-Đoạn code dùng một tenant training để minh họa. Trong ứng dụng thật, metadata tenant và filter phải được lấy từ danh tính đã xác minh ở server. Không dùng dữ liệu thật của khách hàng trong bộ benchmark công khai.
+This snippet uses a single `training` tenant for illustration. In a real application, tenant metadata and filters must come from verified server-side identity. Never use real customer data in public benchmark sets.
 
-### Tập câu hỏi có gold documents
+### Question Set with Gold Documents
 
-Bắt đầu với tám câu hỏi sau. Với mỗi câu, ghi tập ID tài liệu đủ liên quan để trả lời. Một câu có thể có nhiều gold documents.
+Start with the following eight questions. For each question, record the set of document IDs sufficient to answer it. One question may have multiple gold documents.
 
-| Query ID | Câu hỏi gốc | Gold document IDs |
+| Query ID | Original Question | Gold Document IDs |
 |---|---|---|
-| Q01 | Mình đã nạp tài liệu rồi mà hỏi dài dòng một chút là kết quả cứ lạc đề. Có cách nào làm rõ câu tìm kiếm và tìm theo nhiều cách diễn đạt không? | D001, D002 |
-| Q02 | Rewrite với multi-query có phải cùng một kỹ thuật không, nên đặt chúng ở bước nào? | D001, D002 |
-| Q03 | Nếu vector search lấy 10 đoạn thì làm sao chọn 5 đoạn thật sự trả lời được câu hỏi? | D003, D004 |
-| Q04 | Làm sao biết top 5 có tìm được đúng tài liệu, thay vì chỉ thấy vài đoạn gần chủ đề? | D005 |
-| Q05 | Thêm rewrite, sinh nhiều query và rerank thì chi phí tăng ở những lần gọi nào? | D006 |
-| Q06 | Người dùng tenant A tìm kiếm thì làm sao tránh lấy chunk của tenant B? | D007 |
-| Q07 | Làm thế nào để câu trả lời dẫn lại đúng tài liệu và số trang đã truy xuất? | D008 |
-| Q08 | Tài liệu có cùng chủ đề nhưng không chứa câu trả lời thì xử lý ra sao? | D004, D005 |
+| Q01 | I already loaded my documents, but whenever I ask slightly wordy questions the results go off-topic. Is there a way to clarify the search query and search with multiple phrasings? | D001, D002 |
+| Q02 | Are rewrite and multi-query the same technique, and at which stage should they be placed? | D001, D002 |
+| Q03 | If vector search returns 10 passages, how do I pick the 5 that actually answer the question? | D003, D004 |
+| Q04 | How do I know whether top 5 found the right documents instead of just topically adjacent passages? | D005 |
+| Q05 | If I add rewrite, multi-query generation, and reranking, which calls drive up the cost? | D006 |
+| Q06 | When a tenant A user searches, how do we avoid retrieving tenant B's chunks? | D007 |
+| Q07 | How can an answer accurately cite the retrieved document and page number? | D008 |
+| Q08 | How should we handle a document that shares the same topic but does not contain the answer? | D004, D005 |
 
-Tám câu hỏi đủ để chạy thử pipeline, nhưng chưa đủ để kết luận cho production. Hãy mở rộng lên ít nhất 30–50 câu, bao gồm câu hỏi ngắn, câu hỏi dài, từ viết tắt, mã định danh, câu hỏi phủ định, câu hỏi nhiều ý và trường hợp không có tài liệu trả lời.
+Eight questions suffice to smoke-test the pipeline, but not to draw production conclusions. Expand to at least 30–50 questions, covering short queries, long queries, abbreviations, identifiers, negations, multi-part questions, and unanswerable cases.
 
-Gold set phải được người hiểu corpus xác nhận. Đừng lấy kết quả của chính pipeline đang thử làm đáp án chuẩn.
+The gold set must be verified by someone familiar with the corpus. Never treat outputs from the pipeline under test as ground-truth labels.
 
-## 3. Chuẩn bị môi trường Spring AI
+## 3. Preparing the Spring AI Environment
 
-Ví dụ API trong bài dựa trên Spring AI 2.1.0. Cần dùng Spring AI BOM và starter tương thích với phiên bản Spring Boot của dự án.
+API examples in this lesson are based on Spring AI 2.1.0. Use the Spring AI BOM and starters compatible with your project's Spring Boot version.
 
-Thêm module RAG:
+Add the RAG module:
 
 ~~~xml
 <dependency>
@@ -152,7 +152,7 @@ Thêm module RAG:
 </dependency>
 ~~~
 
-Ứng dụng cũng cần starter của chat model, embedding model và vector store đang sử dụng. Nếu muốn thử `DecisionDocumentReranker` bằng decision model Ollama, thêm starter Ollama:
+The application also needs starters for your chat model, embedding model, and vector store. To try `DecisionDocumentReranker` with an Ollama decision model, add the Ollama starter:
 
 ~~~xml
 <dependency>
@@ -161,19 +161,19 @@ Thêm module RAG:
 </dependency>
 ~~~
 
-Với Ollama, cài phiên bản 0.40.4 trở lên và tải decision model mặc định:
+For Ollama, install version 0.40.4 or later and pull the default decision model:
 
 ~~~bash
 ollama pull d1-omni:600m
 ~~~
 
-Starter Ollama có thể tự cấu hình bean `DecisionModel`. Nếu dùng OpenAI Decision Model hoặc System One, cấu hình provider tương ứng theo Spring AI Decision Models. `DecisionDocumentReranker` cần một `DecisionModel`; một chat model thông thường không tự động thay thế interface này.
+The Ollama starter can auto-configure a `DecisionModel` bean. If using OpenAI Decision Model or System One, configure the corresponding provider per Spring AI Decision Models documentation. `DecisionDocumentReranker` requires a `DecisionModel`; a standard chat model does not automatically substitute for this interface.
 
-Nếu môi trường chưa có decision model, có thể thay bằng một `DocumentPostProcessor` dùng cross-encoder hoặc reranker service sẵn có. Giữ contract nhận `Query` và danh sách `Document`, trả danh sách đã sắp xếp.
+If your environment lacks a decision model, you can substitute a `DocumentPostProcessor` using an existing cross-encoder or reranker service. Keep the contract accepting a `Query` and a `List<Document>`, returning the sorted list.
 
-## 4. Thiết lập baseline: chỉ dùng truy vấn gốc
+## 4. Establishing the Baseline: Original Query Only
 
-Trước khi thêm thành phần mới, cần có baseline có thể lặp lại.
+Before adding new components, establish a reproducible baseline.
 
 ~~~java
 DocumentRetriever retriever = VectorStoreDocumentRetriever.builder()
@@ -182,32 +182,32 @@ DocumentRetriever retriever = VectorStoreDocumentRetriever.builder()
     .build();
 
 Query originalQuery = new Query(
-    "Mình đã nạp tài liệu rồi mà hỏi dài dòng một chút "
-    + "là kết quả cứ lạc đề. Có cách nào cải thiện không?"
+    "I already loaded my documents, but whenever I ask slightly wordy questions "
+    + "the results go off-topic. Is there any way to improve this?"
 );
 
 List<Document> baselineDocuments =
     retriever.retrieve(originalQuery);
 ~~~
 
-Lưu kết quả theo query ID:
+Record results per query ID:
 
-- Danh sách document ID theo thứ tự.
-- Similarity score nếu vector store trả về.
-- Số lượng kết quả.
-- Thời gian retrieval.
-- Index version và embedding profile.
-- Metadata filter đã áp dụng.
+- Ordered list of document IDs.
+- Similarity scores if returned by the vector store.
+- Result count.
+- Retrieval duration.
+- Index version and embedding profile.
+- Applied metadata filter.
 
-Không thay topK, threshold, embedding model, corpus hoặc filter giữa các lần thử. Nếu đổi một trong các biến này, ghi thành experiment khác.
+Do not change `topK`, threshold, embedding model, corpus, or filter between runs. If you change any of these variables, log it as a separate experiment.
 
-Baseline trả lời hai câu hỏi: retrieval hiện tại tìm được bao nhiêu gold documents và tài liệu liên quan xuất hiện ở vị trí nào?
+The baseline answers two questions: how many gold documents does current retrieval find, and at what ranks do relevant documents appear?
 
-## 5. Thêm rewrite với RewriteQueryTransformer
+## 5. Adding Rewrite with RewriteQueryTransformer
 
-Rewrite biến câu hỏi tự nhiên thành câu truy vấn rõ nghĩa hơn cho search engine. Ví dụ câu hỏi gốc có thể chứa lời dẫn chuyện, cảm xúc hoặc bối cảnh không cần thiết. Transformer cần giữ lại điều kiện có ý nghĩa tìm kiếm.
+Rewriting turns a natural-language question into a clearer query for the search engine. For instance, the original question may include storytelling, emotion, or unnecessary context. The transformer must retain search-relevant conditions.
 
-Cấu hình `RewriteQueryTransformer`:
+Configure `RewriteQueryTransformer`:
 
 ~~~java
 ChatClient queryChatClient =
@@ -219,9 +219,9 @@ QueryTransformer rewriteTransformer =
         .build();
 ~~~
 
-Spring AI khuyến nghị dùng temperature thấp, ví dụ 0.0, cho query transformer để kết quả ổn định hơn. Cấu hình temperature theo chat model provider của ứng dụng.
+Spring AI recommends a low temperature, such as `0.0`, for query transformers to improve stability. Configure temperature on your application's chat model provider.
 
-Chạy rewrite:
+Run rewrite:
 
 ~~~java
 Query rewrittenQuery =
@@ -231,44 +231,44 @@ List<Document> rewriteDocuments =
     retriever.retrieve(rewrittenQuery);
 ~~~
 
-Trong lúc thử nghiệm, quan sát query đã rewrite bằng bộ dữ liệu synthetic. Ví dụ:
+During testing, inspect rewritten queries using the synthetic dataset. For example:
 
 ~~~text
-Câu hỏi gốc:
-Mình đã nạp tài liệu rồi mà hỏi dài dòng một chút là kết quả cứ lạc đề.
-Có cách nào cải thiện không?
+Original question:
+I already loaded my documents, but whenever I ask slightly wordy questions the results go off-topic.
+Is there any way to improve this?
 
-Truy vấn rewrite kỳ vọng:
-Cách cải thiện chất lượng vector retrieval khi truy vấn dài hoặc mơ hồ
-và tài liệu liên quan không xuất hiện trong kết quả.
+Expected rewritten query:
+How to improve vector retrieval quality when queries are verbose or ambiguous
+and relevant documents do not appear in results.
 ~~~
 
-Không yêu cầu rewrite tự đoán nguyên nhân mà người dùng chưa cung cấp. Transformer phải bảo toàn tên riêng, mã hợp đồng, phiên bản, ngày tháng, số lượng, điều kiện phủ định và giới hạn phạm vi. Một rewrite ngắn hơn nhưng làm mất mã hoặc điều kiện có thể khiến retrieval tệ hơn.
+Do not ask the rewriter to guess causes the user never provided. The transformer must preserve proper names, contract codes, versions, dates, quantities, negations, and scope constraints. A shorter rewrite that drops codes or conditions can make retrieval worse.
 
-### So sánh rewrite với câu gốc
+### Comparing Rewrite Against the Original Question
 
-Với từng query, lưu:
+For each query, record:
 
 - Original query ID.
-- Rewritten query text trong môi trường benchmark được phép.
-- Có giữ đủ thực thể và ràng buộc hay không.
-- Recall@k và MRR trước/sau rewrite.
-- Rewrite latency và token usage.
+- Rewritten query text in permitted benchmark environments.
+- Whether entities and constraints were preserved.
+- Recall@k and MRR before/after rewrite.
+- Rewrite latency and token usage.
 
-Nếu production có câu hỏi nhạy cảm, không ghi raw query vào log/trace. Dùng dữ liệu synthetic cho lab, và dùng request reference cùng telemetry đã làm sạch khi vận hành.
+If production receives sensitive questions, never write raw queries into logs or traces. Use synthetic data for the lab, and use request references with sanitized telemetry in operations.
 
-## 6. Thêm multi-query với MultiQueryExpander
+## 6. Adding Multi-Query with MultiQueryExpander
 
-Một rewrite thường tạo ra một cách diễn đạt tốt. Multi-query tạo nhiều cách diễn đạt có góc nhìn khác nhau để tăng cơ hội tìm thấy tài liệu dùng thuật ngữ khác.
+A single rewrite typically yields one clean phrasing. Multi-query produces multiple phrasings from different perspectives to improve the chance of matching documents that use different terminology.
 
-Ví dụ với câu hỏi về retrieval lạc đề, các biến thể có thể là:
+For example, for the off-topic retrieval question, variants could be:
 
-- Tối ưu query embedding khi người dùng diễn đạt dài dòng.
-- Cải thiện recall của vector search với câu hỏi mơ hồ.
-- Chuẩn hóa truy vấn trước khi tìm kiếm tài liệu RAG.
-- Vì sao semantic search trả về chunk không chứa bằng chứng trả lời?
+- Optimizing query embeddings when users write verbose queries.
+- Improving vector search recall for ambiguous questions.
+- Normalizing queries before searching RAG documentation.
+- Why does semantic search return chunks lacking answering evidence?
 
-Cấu hình:
+Configuration:
 
 ~~~java
 QueryExpander multiQueryExpander =
@@ -281,13 +281,13 @@ List<Query> expandedQueries =
     multiQueryExpander.expand(rewrittenQuery);
 ~~~
 
-`MultiQueryExpander` mặc định đưa truy vấn đầu vào vào danh sách kết quả. Có thể tắt bằng `.includeOriginal(false)`. Khi đo số lượt retrieval, hãy ghi số phần tử thực tế trả về bởi phiên bản đang chạy, vì số query ảnh hưởng trực tiếp đến số lần embedding và truy vấn vector store.
+By default, `MultiQueryExpander` includes the input query in the returned list. You can disable this via `.includeOriginal(false)`. When counting retrieval passes, record the actual number of elements returned by your version, as query count directly drives embedding and vector store calls.
 
-Không chỉ sinh ba câu đồng nghĩa. Hãy hướng expansion bao phủ các cách dùng thuật ngữ, tên kỹ thuật, triệu chứng, cách hỏi theo mục tiêu và các khía cạnh của câu hỏi nhiều phần. Tránh biến một câu hỏi thành các sub-query không còn cùng ý định.
+Do not generate mere paraphrases of three identical sentences. Steer expansion to cover synonyms, technical terms, symptoms, goal-oriented phrasings, and facets of multi-part questions. Avoid turning a single question into sub-queries with a different intent.
 
-### Chạy retrieval cho từng query
+### Running Retrieval per Query
 
-Spring AI có thể chạy retrieval cho các query đã mở rộng song song trong `RetrievalAugmentationAdvisor`. Khi muốn xem từng nhánh trong bài đánh giá, có thể gọi retriever trực tiếp:
+Spring AI can execute retrieval for expanded queries in parallel inside `RetrievalAugmentationAdvisor`. To inspect individual branches during evaluation, you can invoke the retriever directly:
 
 ~~~java
 DocumentRetriever multiQueryRetriever =
@@ -305,15 +305,15 @@ for (Query query : expandedQueries) {
 }
 ~~~
 
-Retriever baseline ở phần trước lấy top 10 cho một query. Trong multi-query, giảm topK mỗi nhánh xuống 3 để tổng candidate không tăng quá nhanh; đánh giá lại giá trị này trên gold set.
+The baseline retriever earlier fetched top 10 for one query. In multi-query, lower `topK` per branch to 3 so total candidates do not explode; re-evaluate this value on the gold set.
 
-`DocumentJoiner` nhận map query và kết quả theo từng nguồn retrieval. Ở lab này mỗi query chỉ có một vector retriever nên mỗi giá trị map chứa một danh sách Document.
+`DocumentJoiner` accepts a map of queries to per-retriever result lists. In this lab each query uses one vector retriever, so each map value holds a single `Document` list.
 
-## 7. Hợp nhất kết quả multi-query
+## 7. Merging Multi-Query Results
 
-Một tài liệu có thể xuất hiện ở nhiều nhánh. Cần hợp nhất để không đưa cùng một chunk nhiều lần vào context.
+A document may appear across multiple branches. Results must be merged so the same chunk is not injected repeatedly into the context.
 
-Dùng `ConcatenationDocumentJoiner`:
+Use `ConcatenationDocumentJoiner`:
 
 ~~~java
 DocumentJoiner documentJoiner =
@@ -323,33 +323,33 @@ List<Document> candidates =
     documentJoiner.join(documentsForQuery);
 ~~~
 
-`ConcatenationDocumentJoiner` loại trùng theo document ID, giữ lần xuất hiện đầu tiên và giữ score của document. Đây là lựa chọn đơn giản để bắt đầu.
+`ConcatenationDocumentJoiner` deduplicates by document ID, keeping the first occurrence and preserving the document's score. This is a straightforward starting point.
 
-Điểm cần chú ý: score từ các query khác nhau có thể không được hiệu chỉnh trên cùng một phân bố. Nếu ứng dụng cần hợp nhất thứ hạng từ nhiều nhánh một cách ổn định, hãy đánh giá một `DocumentJoiner` tùy chỉnh dùng Reciprocal Rank Fusion (RRF).
+Important note: scores across different queries may not be calibrated on the same scale. If the application needs stable cross-branch rank fusion, evaluate a custom `DocumentJoiner` implementing Reciprocal Rank Fusion (RRF).
 
-Một dạng RRF thường dùng:
+A common RRF formula:
 
 \[
 RRF(d) = \sum_{q \in Q} \frac{1}{k_0 + rank_q(d)}
 \]
 
-Trong đó `rank_q(d)` là thứ hạng của document `d` trong kết quả của query `q`, còn `k0` là hằng số làm giảm ảnh hưởng của các vị trí đầu. Giá trị `k0` cần được thử nghiệm trên gold set. RRF hợp nhất theo thứ hạng thay vì cộng trực tiếp similarity score khác phân bố.
+Where `rank_q(d)` is the rank of document `d` in query `q`'s results, and `k0` is a smoothing constant that dampens top-rank dominance. The `k0` parameter should be tuned on the gold set. RRF fuses by rank rather than summing uncalibrated similarity scores.
 
-Spring AI cung cấp interface `DocumentJoiner` để thay thế cách join mặc định. Không giả định `ConcatenationDocumentJoiner` đang thực hiện RRF.
+Spring AI provides the `DocumentJoiner` interface to replace the default joiner. Do not assume `ConcatenationDocumentJoiner` performs RRF.
 
-Ghi nhận sau bước join:
+Record after the join step:
 
-- Tổng số candidate trước khi loại trùng.
-- Số document ID duy nhất.
-- Số query có đóng góp kết quả.
-- Số gold document tìm được.
-- Rank/score của mỗi document theo từng nhánh nếu cần phân tích.
+- Total candidate count before deduplication.
+- Unique document ID count.
+- Number of queries contributing hits.
+- Number of gold documents found.
+- Rank/score of each document per branch if deeper analysis is needed.
 
-## 8. Thêm reranker
+## 8. Adding the Reranker
 
-Vector search được dùng để lấy một tập ứng viên rộng. Reranker đọc câu hỏi và từng passage để xác định passage nào thực sự có thể trả lời. Một đoạn đúng chủ đề nhưng không chứa bằng chứng có thể đứng cao theo embedding score; reranker giúp giảm trường hợp này.
+Vector search gathers a broad candidate set. A reranker reads the question alongside each passage to judge which passages can actually answer it. A passage on the same topic without answering evidence may rank high by embedding similarity; a reranker helps demote it.
 
-Với Spring AI 2.1.0, có thể dùng `DecisionDocumentReranker`:
+With Spring AI 2.1.0, you can use `DecisionDocumentReranker`:
 
 ~~~java
 DocumentPostProcessor reranker =
@@ -359,36 +359,36 @@ DocumentPostProcessor reranker =
         .build();
 ~~~
 
-Chạy trên tập candidate đã join:
+Run on the joined candidates:
 
 ~~~java
 List<Document> rerankedDocuments =
     reranker.process(originalQuery, candidates);
 ~~~
 
-Trong pipeline modular RAG, post-processor đánh giá theo câu hỏi người dùng gốc. Rewrite được dùng để cải thiện tìm kiếm; nó không thay đổi ý định mà câu trả lời cuối phải đáp ứng.
+In a modular RAG pipeline, the post-processor evaluates against the original user question. Rewriting improves search; it does not alter the user intent that the final answer must satisfy.
 
-`DecisionDocumentReranker` đánh giá từng document bằng decision model. Nếu đưa 20 candidate vào, reranker có thể thực hiện 20 lần đánh giá, chạy đồng thời theo giới hạn concurrency. Trong lab, lấy khoảng 10 candidate và giữ top 5 để kiểm soát chi phí.
+`DecisionDocumentReranker` evaluates each document with a decision model. Passing 20 candidates can trigger 20 evaluations, executed concurrently up to the concurrency limit. In this lab, gather around 10 candidates and retain the top 5 to control cost.
 
-Các document không được đánh giá do timeout, lỗi hoặc refusal vẫn được giữ ở phía sau các document đã chấm điểm; chúng không bị coi như có score bằng 0. Theo dõi warning và tỷ lệ candidate không được rerank để biết kết quả có đầy đủ hay không.
+Documents left unscored due to timeouts, errors, or refusals are kept behind scored documents; they are not treated as having score `0`. Monitor warnings and the unscored candidate rate to determine whether results are complete.
 
-### Điều chỉnh câu hỏi rerank theo domain
+### Tailoring the Rerank Question to the Domain
 
-Câu hỏi mặc định là passage có thể trả lời query không. Với một miền nghiệp vụ cụ thể, có thể yêu cầu reranker đánh giá chặt hơn, ví dụ:
+The default question asks whether the passage can answer the query. For a specific business domain, you can instruct the reranker to evaluate more strictly, for instance:
 
-- Passage có chứa điều kiện chính sách được hỏi không?
-- Passage có mô tả bước khắc phục lỗi này không?
-- Passage có chứa bằng chứng cho kết luận, hay chỉ nhắc đến cùng chủ đề?
+- Does the passage contain the policy condition being asked about?
+- Does the passage describe steps to resolve this error?
+- Does the passage provide evidence for a conclusion, or merely mention the same topic?
 
-Câu hỏi rerank phải tập trung vào bằng chứng trong passage. Không yêu cầu decision model tự tìm kiến thức ngoài passage.
+The rerank question must focus solely on evidence inside the passage. Never ask the decision model to draw on external knowledge outside the passage.
 
-### Kiểm tra rerank score
+### Inspecting Rerank Scores
 
-`DecisionDocumentReranker` ghi điểm vào metadata theo key `DecisionDocumentReranker.SCORE_METADATA_KEY` (tên key là `decision.rerank.score` trong tài liệu). Có thể ghi document ID và score trong benchmark để phân tích thứ tự. Không log toàn bộ document content.
+`DecisionDocumentReranker` writes scores into metadata under `DecisionDocumentReranker.SCORE_METADATA_KEY` (`decision.rerank.score` in documentation). You can record document IDs and scores in benchmarks to analyze ranking order. Never log full document contents.
 
-## 9. Kết hợp ba thành phần trong RetrievalAugmentationAdvisor
+## 9. Combining All Three Components in RetrievalAugmentationAdvisor
 
-Khi đã hiểu từng stage, ghép chúng thành một advisor cho pipeline RAG.
+Once you understand each stage, compose them into a single advisor for the RAG pipeline.
 
 ~~~java
 @Bean
@@ -435,11 +435,11 @@ Advisor advancedRagAdvisor(
 }
 ~~~
 
-Trong ví dụ, `queryChatModel` được dùng cho rewrite và expansion. Hãy cấu hình model này với temperature thấp. Model tạo câu trả lời có thể là bean khác, được dùng trong ChatClient của endpoint.
+In this example, `queryChatModel` handles rewriting and expansion. Configure this model with a low temperature. The answer-generation model can be a separate bean used by the endpoint's `ChatClient`.
 
-`topK(3)` là số ứng viên lấy cho mỗi query expansion. Nếu expander trả về bốn query, số candidate thô tối đa là 12 trước khi join loại trùng. `DecisionDocumentReranker.topK(5)` là số document giữ lại sau khi đánh giá và sắp xếp; nó không giới hạn số candidate được gửi đi đánh giá. Vì vậy, cần giới hạn topK của từng nhánh và theo dõi candidate count để kiểm soát decision calls.
+`topK(3)` sets the candidate count per expanded query. If the expander returns four queries, the maximum raw candidate count is 12 before join deduplication. `DecisionDocumentReranker.topK(5)` sets how many documents are kept after scoring and sorting; it does not cap how many candidates are sent for evaluation. Therefore, cap per-branch `topK` and monitor candidate count to control decision calls.
 
-Tạo executor có giới hạn để điều khiển các nhánh retrieval chạy song song:
+Create a bounded executor to control parallel retrieval branches:
 
 ~~~java
 @Bean
@@ -455,9 +455,9 @@ ThreadPoolTaskExecutor retrievalTaskExecutor() {
 }
 ~~~
 
-Spring quản lý lifecycle của `ThreadPoolTaskExecutor` khi bean được khởi tạo. Các giá trị worker và queue ở trên là cấu hình lab; production phải chọn theo quota vector store, latency, số tenant và tải đồng thời.
+Spring manages the `ThreadPoolTaskExecutor` lifecycle when declared as a bean. The worker and queue values above are lab settings; production sizing must account for vector store quotas, latency targets, tenant counts, and concurrency.
 
-Dùng advisor trong ChatClient:
+Use the advisor in `ChatClient`:
 
 ~~~java
 String answer = ChatClient.builder(answerChatModel)
@@ -469,27 +469,27 @@ String answer = ChatClient.builder(answerChatModel)
     .content();
 ~~~
 
-Mặc định, `ContextualQueryAugmenter` không cho model trả lời khi retrieved context rỗng; hành vi này giúp tránh bịa câu trả lời khi không có bằng chứng. Chỉ bật `allowEmptyContext(true)` nếu ứng dụng có policy riêng cho trường hợp đó.
+By default, `ContextualQueryAugmenter` prevents the model from answering when retrieved context is empty; this avoids hallucinated answers when evidence is absent. Enable `allowEmptyContext(true)` only if the application has an explicit policy for that case.
 
-Nếu retriever dùng tenant filter, filter phải lấy tenant từ security context phía server. Không lấy tenant từ câu hỏi, prompt hoặc biến client gửi lên.
+If the retriever uses a tenant filter, derive the tenant from the server-side security context. Never extract tenant identifiers from the question, prompt, or client-supplied variables.
 
-## 10. Quan sát pipeline theo từng stage
+## 10. Observing the Pipeline per Stage
 
-Để đo tác động, cần thu thập telemetry ở từng stage. Không chỉ ghi tổng thời gian của endpoint.
+To measure impact, collect telemetry at every stage. Do not log only total endpoint duration.
 
-| Stage | Trường nên ghi |
+| Stage | Fields to Record |
 |---|---|
 | Rewrite | Duration, token usage, outcome, rewrite version |
-| Expansion | Duration, số query sinh ra, outcome |
-| Retrieval | Query count, duration mỗi nhánh, candidate count |
+| Expansion | Duration, generated query count, outcome |
+| Retrieval | Query count, per-branch duration, candidate count |
 | Join | Input count, unique document count |
 | Rerank | Candidate count, scored count, timeout/failure count, duration |
 | Generation | Input/output tokens, duration, outcome |
 | End-to-end | Total latency, request ID, config version |
 
-Với dữ liệu người dùng thật, không ghi raw question, rewritten query, prompt, completion hoặc document text vào log/trace. Có thể dùng query ID trong bộ benchmark synthetic để ghép kết quả.
+With real user data, never write raw questions, rewritten queries, prompts, completions, or document text to logs/traces. Use query IDs in the synthetic benchmark to correlate results.
 
-Các metric hữu ích:
+Useful metrics:
 
 - `rag_rewrite_latency`
 - `rag_expansion_latency`
@@ -506,17 +506,17 @@ Các metric hữu ích:
 - `rag_output_tokens`
 - `rag_estimated_cost`
 
-Dùng histogram cho latency, counter cho lỗi và retry, gauge cho queue/concurrency. Tránh đưa user ID, raw query hoặc document ID làm metric label có cardinality cao.
+Use histograms for latency, counters for errors and retries, and gauges for queue/concurrency. Avoid high-cardinality metric labels such as user IDs, raw queries, or document IDs.
 
-## 11. Đánh giá retrieval bằng gold document IDs
+## 11. Evaluating Retrieval with Gold Document IDs
 
-Một câu trả lời tốt bắt đầu từ việc tìm được bằng chứng phù hợp. Dùng gold document set để đánh giá retrieval độc lập với generation.
+A good answer starts with finding the right evidence. Use the gold document set to evaluate retrieval independently of generation.
 
-Với query `q`, gọi:
+For query `q`, let:
 
-- `Gq`: tập document ID liên quan được người đánh giá xác nhận.
-- `Rk`: danh sách document ID hệ thống trả về ở top k.
-- `rank(d)`: vị trí đầu tiên của document liên quan trong danh sách, bắt đầu từ 1.
+- `Gq`: set of relevant document IDs confirmed by evaluators.
+- `Rk`: list of top `k` document IDs returned by the system.
+- `rank(d)`: 1-based position of the first relevant document in the list.
 
 ### Recall@k
 
@@ -524,7 +524,7 @@ Với query `q`, gọi:
 Recall@k = \frac{|G_q \cap R_k|}{|G_q|}
 \]
 
-Recall đo tỷ lệ tài liệu liên quan được tìm thấy. Multi-query thường được thêm để tăng cơ hội tìm đủ bằng chứng.
+Recall measures the proportion of relevant documents found. Multi-query is commonly added to improve the chance of capturing complete evidence.
 
 ### Precision@k
 
@@ -532,7 +532,7 @@ Recall đo tỷ lệ tài liệu liên quan được tìm thấy. Multi-query th
 Precision@k = \frac{|G_q \cap R_k|}{k}
 \]
 
-Precision đo tỷ lệ kết quả trong top k thật sự liên quan. Reranker thường được kỳ vọng cải thiện precision ở đầu danh sách.
+Precision measures the proportion of top `k` results that are genuinely relevant. A reranker is typically expected to improve precision at the top of the list.
 
 ### Mean Reciprocal Rank (MRR)
 
@@ -544,11 +544,11 @@ RR_q = \frac{1}{rank(\text{relevant first document})}
 MRR = \frac{1}{|Q|}\sum_{q \in Q} RR_q
 \]
 
-MRR phản ánh vị trí của tài liệu liên quan đầu tiên. Nếu không có tài liệu liên quan, reciprocal rank bằng 0.
+MRR reflects the position of the first relevant document. If no relevant document is found, reciprocal rank is 0.
 
 ### nDCG@k
 
-Với relevance nhị phân, DCG có thể tính:
+For binary relevance, DCG is computed as:
 
 \[
 DCG@k = \sum_{i=1}^{k}
@@ -559,23 +559,23 @@ DCG@k = \sum_{i=1}^{k}
 nDCG@k = \frac{DCG@k}{IDCG@k}
 \]
 
-nDCG đánh giá thứ tự xếp hạng và cho điểm cao hơn khi tài liệu liên quan xuất hiện ở đầu danh sách. Nếu tài liệu có nhiều mức relevance, dùng graded relevance thay cho nhị phân.
+nDCG evaluates ranking order and rewards placing relevant documents higher in the list. When documents have graded relevance levels, use graded relevance instead of binary labels.
 
-### Chọn metric đúng mục tiêu
+### Choosing the Metric That Matches Your Goal
 
-| Mục tiêu | Metric chính |
+| Goal | Primary Metric |
 |---|---|
-| Tìm đủ bằng chứng cho câu hỏi nhiều phần | Recall@k |
-| Giữ top context ít nhiễu | Precision@k |
-| Có ít nhất một bằng chứng tốt ở đầu | MRR |
-| Đánh giá thứ tự nhiều tài liệu liên quan | nDCG@k |
-| Đo có tìm thấy ít nhất một gold doc không | HitRate@k |
+| Find complete evidence for multi-part questions | Recall@k |
+| Keep top context low-noise | Precision@k |
+| Place at least one strong piece of evidence near the top | MRR |
+| Evaluate ordering across multiple relevant documents | nDCG@k |
+| Measure whether at least one gold doc was found | HitRate@k |
 
-Không kết luận chỉ từ một metric. Ví dụ, recall có thể tăng nhưng precision giảm mạnh nếu expansion trả về nhiều ứng viên không liên quan.
+Do not draw conclusions from a single metric. For instance, recall can rise while precision drops sharply if expansion introduces many irrelevant candidates.
 
-## 12. Mã tính Recall@k, Precision@k, MRR và nDCG
+## 12. Code for Computing Recall@k, Precision@k, MRR, and nDCG
 
-Đoạn code sau là evaluator đơn giản cho tập synthetic. Nó nhận danh sách Document đã được sắp xếp và gold IDs.
+The snippet below is a simple evaluator for the synthetic dataset. It takes a ranked list of `Document`s and gold IDs.
 
 ~~~java
 public record RetrievalMetrics(
@@ -641,83 +641,83 @@ public RetrievalMetrics evaluate(
 }
 ~~~
 
-Đây là evaluator nhị phân: document có trong gold set nhận relevance 1, còn lại nhận 0. Với benchmark có mức độ liên quan, hãy thay `Set<String>` bằng map document ID sang relevance grade.
+This is a binary evaluator: documents in the gold set receive relevance `1`, and others receive `0`. For benchmarks with relevance levels, replace `Set<String>` with a map from document ID to relevance grade.
 
-Khi chạy toàn bộ gold set, tính metric từng query rồi lấy trung bình macro. Giữ cả kết quả từng query để phát hiện trường hợp một nhóm câu hỏi được cải thiện nhưng nhóm khác suy giảm.
+When running the entire gold set, compute metrics per query and take the macro average. Keep per-query results to spot regressions where one question group improves while another degrades.
 
-Evaluator trên dành cho query có tài liệu liên quan. Tạo một tập riêng cho câu hỏi không có bằng chứng trong corpus; đánh giá tỷ lệ hệ thống abstain đúng, tỷ lệ trả lời không có căn cứ và số lần truy xuất nhầm tài liệu. Không đưa query có gold set rỗng vào phép chia Recall@k.
+The evaluator above targets queries with relevant documents. Maintain a separate evaluation set for questions without corpus evidence; measure proper abstention rate, ungrounded answer rate, and false document hits. Never include queries with an empty gold set in the Recall@k denominator.
 
-## 13. Thực hiện ablation: tách tác động từng thành phần
+## 13. Running an Ablation Study: Isolating Each Component's Impact
 
-Chạy bốn cấu hình trên cùng corpus và gold set.
+Run four configurations over the same corpus and gold set.
 
-| Experiment | Rewrite | Multi-query | Reranker | Mục đích |
+| Experiment | Rewrite | Multi-query | Reranker | Purpose |
 |---|---:|---:|---:|---|
-| A — Baseline | Không | Không | Không | Mốc so sánh |
-| B — Rewrite | Có | Không | Không | Đo tác động chuẩn hóa query |
-| C — Expand | Có | Có | Không | Đo tác động tăng candidate recall |
-| D — Full pipeline | Có | Có | Có | Đo tác động reranking sau join |
+| A — Baseline | No | No | No | Baseline reference |
+| B — Rewrite | Yes | No | No | Measure query normalization impact |
+| C — Expand | Yes | Yes | No | Measure candidate recall gain |
+| D — Full pipeline | Yes | Yes | Yes | Measure post-join reranking impact |
 
-Với mỗi experiment, giữ các biến sau giống nhau:
+Across every experiment, hold these variables constant:
 
-- Corpus snapshot và source version.
+- Corpus snapshot and source versions.
 - Embedding model/revision.
-- Vector index, metric và metadata filter.
-- Retriever topK.
-- Query set và gold labels.
-- Answer model, prompt và generation settings.
-- Thời gian chạy và hạ tầng benchmark.
-- Quy tắc loại trùng và cách tính metric.
+- Vector index, metric, and metadata filter.
+- Retriever `topK`.
+- Query set and gold labels.
+- Answer model, prompt, and generation settings.
+- Execution timing window and benchmark infrastructure.
+- Deduplication rules and metric calculation.
 
-Khi so sánh C với D, dùng đúng candidate set của C rồi chỉ thay bước rerank. Như vậy, phần chênh lệch phản ánh tác động của reranker thay vì thay đổi retrieval.
+When comparing C against D, reuse the exact candidate set from C and vary only the reranking step. That way, differences reflect reranker impact rather than retrieval drift.
 
-### Bảng kết quả mẫu
+### Sample Results Table
 
 | Experiment | Recall@10 | Precision@5 | MRR | nDCG@5 | p95 latency | Cost/query |
 |---|---:|---:|---:|---:|---:|---:|
-| A — Baseline | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
-| B — Rewrite | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
-| C — Expand | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
-| D — Full pipeline | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
+| A — Baseline | Record result | Record result | Record result | Record result | Record result | Record result |
+| B — Rewrite | Record result | Record result | Record result | Record result | Record result | Record result |
+| C — Expand | Record result | Record result | Record result | Record result | Record result | Record result |
+| D — Full pipeline | Record result | Record result | Record result | Record result | Record result | Record result |
 
-Không điền số liệu giả định vào báo cáo. Chỉ đưa kết quả thực đo, số lần chạy và khoảng biến động nếu có.
+Do not enter fabricated numbers in your report. Record only measured values, run counts, and variance intervals if available.
 
-## 14. Đo chất lượng câu trả lời sau retrieval
+## 14. Measuring Answer Quality After Retrieval
 
-Retrieval metrics chưa đủ để chứng minh câu trả lời tốt hơn. Sau mỗi cấu hình, chạy generation với cùng answer model và cùng prompt. Đánh giá:
+Retrieval metrics alone do not prove answers improved. After each configuration, run generation with the same answer model and prompt. Evaluate:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation Question |
 |---|---|
-| Correctness | Câu trả lời có đúng theo tài liệu chuẩn không? |
-| Faithfulness | Mỗi nhận định có được hỗ trợ bởi retrieved context không? |
-| Completeness | Có bỏ sót ý quan trọng hoặc điều kiện nào không? |
-| Citation accuracy | Citation có trỏ đến đúng source và đúng đoạn hỗ trợ không? |
-| Abstention | Khi không có bằng chứng, hệ thống có nói rõ chưa đủ thông tin không? |
+| Correctness | Does the answer match the reference documentation? |
+| Faithfulness | Is every claim supported by the retrieved context? |
+| Completeness | Are any critical points or conditions omitted? |
+| Citation accuracy | Do citations point to the right source and supporting passage? |
+| Abstention | When evidence is missing, does the system clearly state there is insufficient information? |
 
-Có thể dùng thang điểm 0–2:
+You can use a 0–2 scale:
 
-- `0`: Sai, không có bằng chứng hoặc citation không đúng.
-- `1`: Đúng một phần, còn thiếu ý hoặc dẫn nguồn chưa đầy đủ.
-- `2`: Đúng, đủ ý và có bằng chứng/citation phù hợp.
+- `0`: Incorrect, unsupported, or wrong citation.
+- `1`: Partially correct, missing details or incomplete citations.
+- `2`: Correct, complete, and backed by valid evidence/citations.
 
-Người đánh giá nên xem câu hỏi, gold answer, retrieved document IDs, nội dung context và câu trả lời. Nếu dùng LLM-as-a-judge, cần kiểm tra mẫu bằng người và dùng cùng rubric giữa các experiment.
+Reviewers should inspect the question, gold answer, retrieved document IDs, context content, and final answer. If using LLM-as-a-judge, calibrate against human samples and apply the same rubric across all experiments.
 
-Đặc biệt kiểm tra câu hỏi không có gold document. Một pipeline tốt phải biết từ chối trả lời khi context không đủ, không chỉ tối đa hóa số tài liệu trả về.
+Pay special attention to questions without gold documents. A strong pipeline must know how to abstain when context is insufficient rather than merely maximizing returned document counts.
 
-## 15. Đo latency và cost
+## 15. Measuring Latency and Cost
 
-Ba thành phần làm tăng số lần gọi model và retrieval. Cần đo chi phí theo stage để biết phần nào tạo ra overhead.
+These three components increase model and retrieval calls. Measure per-stage cost to see where overhead comes from.
 
-| Thành phần | Công việc bổ sung | Chi phí có thể tăng |
+| Component | Additional Work | Potential Cost Increase |
 |---|---|---|
-| Rewrite | Một lần gọi chat model để viết lại query | Input/output tokens và latency |
-| Multi-query | Một lần gọi chat model để sinh biến thể | Tokens của expansion |
-| Retrieval | Một lần embedding/search cho mỗi query được mở rộng | Embedding requests, vector DB load |
-| Join | Hợp nhất và loại trùng | CPU và memory |
-| Reranker | Đánh giá từng candidate | Decision calls, concurrency và latency |
-| Generation | Tạo câu trả lời với context cuối | Chat tokens |
+| Rewrite | One chat model call to rewrite the query | Input/output tokens and latency |
+| Multi-query | One chat model call to generate variants | Expansion tokens |
+| Retrieval | One embedding/search pass per expanded query | Embedding requests, vector DB load |
+| Join | Merging and deduplication | CPU and memory |
+| Reranker | Evaluating each candidate | Decision calls, concurrency, and latency |
+| Generation | Generating the answer from final context | Chat tokens |
 
-Một mô hình ước lượng:
+An estimation model:
 
 \[
 Cost_{query} =
@@ -729,160 +729,160 @@ Cost_{rerank} +
 Cost_{generation}
 \]
 
-Số query thực tế phụ thuộc danh sách do expander trả về. Reranker đánh giá từng candidate, vì vậy nếu có 12 candidate thì có thể phát sinh 12 decision calls. Hạn chế candidate count trước reranker và đặt concurrency/timeout rõ ràng.
+The actual query count depends on the list returned by the expander. The reranker evaluates each candidate, so 12 candidates can trigger 12 decision calls. Cap candidate count before reranking and set explicit concurrency and timeout limits.
 
-### Đo latency
+### Measuring Latency
 
-Ghi riêng:
+Record separately:
 
 - Rewrite latency.
 - Expansion latency.
-- Retrieval latency của từng nhánh.
+- Per-branch retrieval latency.
 - Join latency.
 - Rerank latency.
 - Generation latency.
 - End-to-end latency.
 
-Các nhánh retrieval có thể chạy song song, vì vậy tổng retrieval stage gần với thời gian nhánh chậm nhất cộng queue/scheduling overhead, không nhất thiết bằng tổng latency của mọi nhánh. Reranker có concurrency giới hạn nên latency phụ thuộc số candidate và thời gian mỗi decision call.
+Retrieval branches can execute in parallel, so total retrieval stage latency tracks the slowest branch plus queue/scheduling overhead rather than the sum of all branches. The reranker has bounded concurrency, so its latency depends on candidate count and per-decision call duration.
 
-Báo cáo p50, p95 và p99. Một giá trị trung bình thấp có thể che giấu request rất chậm khi provider throttling hoặc decision model quá tải.
+Report p50, p95, and p99. A low average can hide very slow requests caused by provider throttling or an overloaded decision model.
 
-## 16. Kiểm soát độ lặp lại của benchmark
+## 16. Controlling Benchmark Reproducibility
 
-LLM có thể sinh query khác nhau giữa các lần chạy. Reranker cũng là model nên kết quả có thể dao động.
+LLMs can generate slightly different queries across runs. A reranker is also model-based, so scores can fluctuate.
 
-Để benchmark công bằng:
+For fair benchmarks:
 
-1. Cấu hình temperature thấp cho rewrite và expansion.
-2. Pin model/revision và prompt template.
-3. Lưu kết quả rewritten query và expanded query trong bộ dữ liệu benchmark synthetic.
-4. Dùng cùng query list cho các lần retrieval so sánh.
-5. Dùng cùng corpus snapshot và index version.
-6. Chạy ít nhất vài lần khi có tính ngẫu nhiên đáng kể.
-7. Báo cáo trung bình và độ phân tán, không chỉ kết quả tốt nhất.
-8. Nếu cache output của rewrite/expansion, áp dụng cùng quy tắc cache cho mọi lần chạy liên quan.
+1. Configure low temperature for rewrite and expansion.
+2. Pin model/revisions and prompt templates.
+3. Save rewritten and expanded queries inside the synthetic benchmark dataset.
+4. Reuse the exact same query list across retrieval comparison runs.
+5. Use the same corpus snapshot and index version.
+6. Run multiple trials when stochasticity is non-trivial.
+7. Report mean and dispersion, not just the best run.
+8. If caching rewrite/expansion outputs, apply identical cache rules across related runs.
 
-Tách hai loại thí nghiệm:
+Separate two experiment modes:
 
-- **Retrieval replay:** cố định rewritten/expanded queries để đo retriever, joiner và reranker.
-- **End-to-end:** để model tự rewrite/expand trong từng request nhằm đo chất lượng và chi phí thực tế của cả pipeline.
+- **Retrieval replay:** fix rewritten/expanded queries to measure the retriever, joiner, and reranker.
+- **End-to-end:** let models rewrite/expand per request to measure real-world pipeline quality and cost.
 
-Nếu không tách hai loại này, khó biết chất lượng thay đổi do model sinh query hay do vector retrieval.
+Without separating these two modes, it is hard to tell whether quality shifts came from query generation or vector retrieval.
 
-## 17. Kiểm soát rủi ro trong query rewriting và expansion
+## 17. Controlling Risks in Query Rewriting and Expansion
 
-Query transformer có thể vô tình làm sai ý người dùng. Multi-query có thể tạo biến thể mang nghĩa rộng hơn hoặc hẹp hơn câu gốc.
+A query transformer can inadvertently alter user intent. Multi-query can generate variants that are broader or narrower than the original question.
 
-Các kiểm tra cần có:
+Mandatory checks:
 
-- Giữ nguyên tên người, mã sản phẩm, số hợp đồng, phiên bản và mốc thời gian.
-- Giữ điều kiện phủ định, điều kiện loại trừ và ràng buộc số lượng.
-- Không biến câu hỏi thành khẳng định.
-- Không tự thêm nguyên nhân chưa có bằng chứng.
-- Không bỏ điều kiện tenant, quyền hoặc phạm vi tài liệu.
-- Giới hạn số query expansion để kiểm soát chi phí.
-- Loại query trùng hoặc quá giống nhau nếu có custom expander.
-- Không đưa raw query nhạy cảm vào log/trace.
+- Preserve person names, product codes, contract numbers, versions, and timestamps.
+- Preserve negations, exclusion clauses, and numeric constraints.
+- Do not turn a question into an assertion.
+- Do not inject unverified causes.
+- Do not drop tenant, permission, or document scope constraints.
+- Cap the number of expanded queries to control cost.
+- Deduplicate identical or near-duplicate queries if using a custom expander.
+- Never log sensitive raw queries in logs or traces.
 
-Trong production, metadata filter phải được áp dụng ở retriever theo tenant/ACL đã xác minh. Mọi nhánh multi-query phải sử dụng cùng filter. Không để một nhánh query mở rộng bỏ qua filter và truy cập tài liệu ngoài phạm vi.
+In production, metadata filters must be enforced in the retriever from verified tenant/ACL context. Every multi-query branch must use the exact same filter. Never allow an expanded branch to bypass filters and access out-of-scope documents.
 
-## 18. Chọn joiner phù hợp
+## 18. Choosing the Right Joiner
 
-`ConcatenationDocumentJoiner` là điểm bắt đầu tốt vì dễ hiểu và loại trùng theo ID. Nhưng score của các nhánh không nhất thiết được hiệu chỉnh giống nhau.
+`ConcatenationDocumentJoiner` is a good starting point because it is simple and deduplicates by ID. However, scores across branches are not necessarily calibrated on the same distribution.
 
-Dùng concatenation khi:
+Use concatenation when:
 
-- Retriever score có cùng semantics.
-- Chỉ cần loại trùng và giữ thứ tự đơn giản.
-- Corpus nhỏ và kết quả được kiểm tra thủ công.
+- Retriever scores share identical semantics.
+- You only need simple deduplication and ordering.
+- The corpus is small and results are manually inspected.
 
-Cân nhắc RRF hoặc joiner tùy chỉnh khi:
+Consider RRF or a custom joiner when:
 
-- Mỗi query tìm ra nhóm tài liệu khác nhau.
-- Score giữa các nhánh không so sánh trực tiếp được.
-- Một tài liệu xuất hiện ở nhiều nhánh và cần được ưu tiên theo mức đồng thuận thứ hạng.
-- Cần kết hợp vector search với keyword/BM25 hoặc nhiều nguồn.
+- Each query retrieves a different group of documents.
+- Scores across branches cannot be compared directly.
+- Documents appearing across multiple branches should be boosted by rank consensus.
+- You need to combine vector search with keyword/BM25 or multiple sources.
 
-Đánh giá joiner trên cùng danh sách query và cùng retrieved results. Không đổi joiner cùng lúc với reranker nếu muốn đo tác động riêng của reranking.
+Evaluate the joiner on the same query list and retrieved results. Do not swap the joiner at the same time as the reranker if you want to isolate reranking impact.
 
-## 19. Thiết lập tiêu chí chọn cấu hình
+## 19. Defining Configuration Selection Criteria
 
-Không nhất thiết full pipeline luôn là cấu hình tốt nhất. Chọn dựa trên SLA và mục tiêu chất lượng.
+The full pipeline is not always the best configuration. Choose based on SLAs and quality targets.
 
-Ví dụ tiêu chí:
+Example criteria:
 
-- Recall@10 không thấp hơn baseline.
-- nDCG@5 hoặc MRR tăng trên nhóm query khó.
-- Citation accuracy không suy giảm.
-- p95 latency nằm trong SLA.
-- Cost/query nằm trong ngân sách.
-- Tỷ lệ rewrite sai thực thể dưới ngưỡng đã định.
-- Tỷ lệ rerank timeout/failure thấp.
-- Không có truy cập chéo tenant.
-- Có fallback về retrieval baseline khi một thành phần phụ trợ lỗi.
+- Recall@10 is no lower than baseline.
+- nDCG@5 or MRR improves on difficult query groups.
+- Citation accuracy does not regress.
+- p95 latency stays within SLA.
+- Cost/query stays within budget.
+- Entity-corruption rate during rewrite remains below a defined threshold.
+- Rerank timeout/failure rate stays low.
+- Zero cross-tenant access occurs.
+- Fallback to baseline retrieval exists when an auxiliary component fails.
 
-Có thể chọn cấu hình theo loại truy vấn. Query ngắn, rõ ràng có thể dùng baseline; query dài, nhiều thuật ngữ hoặc nhiều ý mới chạy rewrite và multi-query; reranker chỉ chạy khi candidate count và độ khó cần thiết. Điều kiện routing cần được benchmark để tránh thêm độ phức tạp mà không có lợi ích.
+You can select configurations by query type. Short, clear queries can run on the baseline; verbose, jargon-heavy, or multi-faceted queries trigger rewrite and multi-query; the reranker runs only when candidate count and difficulty warrant it. Routing rules must be benchmarked to avoid adding complexity without benefit.
 
-## 20. Bài thực hành theo từng bước
+## 20. Step-by-Step Hands-On Guide
 
-Thực hiện theo trình tự sau trong môi trường thử nghiệm.
+Follow this sequence in a test environment.
 
-### Phần A — Chuẩn bị
+### Part A — Preparation
 
-1. Cấu hình Spring AI 2.1.0 và `spring-ai-rag`.
-2. Cấu hình ChatModel cho rewrite/expansion và model tạo câu trả lời.
-3. Cấu hình VectorStore và EmbeddingModel.
-4. Cấu hình DecisionModel cho reranker.
-5. Nạp tám tài liệu synthetic D001–D008.
-6. Tạo gold query set Q01–Q08.
-7. Xác minh mỗi document có ID ổn định và metadata cần thiết.
-8. Ghi lại model, embedding profile, index version và topK.
+1. Configure Spring AI 2.1.0 and `spring-ai-rag`.
+2. Configure a `ChatModel` for rewrite/expansion and an answer generation model.
+3. Configure `VectorStore` and `EmbeddingModel`.
+4. Configure `DecisionModel` for the reranker.
+5. Ingest the eight synthetic documents `D001`–`D008`.
+6. Create the gold query set `Q01`–`Q08`.
+7. Verify every document has a stable ID and required metadata.
+8. Record model, embedding profile, index version, and `topK`.
 
-### Phần B — Baseline và rewrite
+### Part B — Baseline and Rewrite
 
-9. Chạy baseline bằng câu hỏi gốc.
-10. Lưu top 10 document IDs và score.
-11. Chạy `RewriteQueryTransformer`.
-12. Kiểm tra rewrite có bảo toàn ý định, mã và ràng buộc.
-13. Retrieval bằng rewritten query.
-14. Tính Recall@10, MRR và nDCG@10.
-15. So sánh với baseline trên từng query.
+9. Run the baseline with the original question.
+10. Record top 10 document IDs and scores.
+11. Run `RewriteQueryTransformer`.
+12. Verify the rewrite preserves intent, codes, and constraints.
+13. Run retrieval with the rewritten query.
+14. Compute Recall@10, MRR, and nDCG@10.
+15. Compare against the baseline per query.
 
-### Phần C — Multi-query và join
+### Part C — Multi-Query and Join
 
-16. Cấu hình `MultiQueryExpander` với `numberOfQueries(3)`.
-17. Lưu danh sách query thực tế được sinh ra.
-18. Chạy retriever cho từng query.
-19. Hợp nhất kết quả bằng `ConcatenationDocumentJoiner`.
-20. Ghi candidate count trước và sau loại trùng.
-21. Tính Recall@10 trên tập ứng viên đã join.
-22. Kiểm tra query nào tạo ra gold document mới.
-23. Ghi thêm retrieval latency và embedding usage.
+16. Configure `MultiQueryExpander` with `numberOfQueries(3)`.
+17. Save the exact list of generated queries.
+18. Run the retriever for each query.
+19. Merge results using `ConcatenationDocumentJoiner`.
+20. Record candidate count before and after deduplication.
+21. Compute Recall@10 on the joined candidate set.
+22. Identify which queries surfaced new gold documents.
+23. Record added retrieval latency and embedding usage.
 
-### Phần D — Rerank và generation
+### Part D — Rerank and Generation
 
-24. Cấu hình `DecisionDocumentReranker` với topK 5.
-25. Rerank cùng candidate set của phần C.
-26. Ghi thứ tự trước/sau rerank và decision score.
-27. Tính Precision@5, MRR và nDCG@5.
-28. Chạy generation với top 5 context.
-29. Đánh giá correctness, faithfulness, completeness và citation accuracy.
-30. Kiểm tra trường hợp context rỗng hoặc không có gold evidence.
+24. Configure `DecisionDocumentReranker` with `topK` 5.
+25. Rerank the same candidate set from Part C.
+26. Record rank order before/after rerank and decision scores.
+27. Compute Precision@5, MRR, and nDCG@5.
+28. Run generation with the top 5 context.
+29. Evaluate correctness, faithfulness, completeness, and citation accuracy.
+30. Test empty-context or no-gold-evidence cases.
 
-### Phần E — Báo cáo
+### Part E — Reporting
 
-31. Chạy bốn experiment A/B/C/D trên toàn bộ gold set.
-32. Tính metric trung bình và theo từng query.
-33. Đo p50/p95 latency và cost/query.
-34. Ghi số query expansion, candidate count và reranker calls.
-35. Xác định nhóm query được cải thiện và nhóm bị giảm chất lượng.
-36. Chọn cấu hình đạt mục tiêu chất lượng, SLA và ngân sách.
-37. Viết lại cấu hình đã chọn cùng bằng chứng đo lường.
-38. Chạy lại benchmark sau khi thay đổi prompt, model hoặc index.
+31. Run all four experiments A/B/C/D across the entire gold set.
+32. Compute macro averages and per-query metrics.
+33. Measure p50/p95 latency and cost/query.
+34. Record expanded query counts, candidate counts, and reranker calls.
+35. Identify which query groups improved and which degraded.
+36. Select the configuration meeting quality targets, SLAs, and budget.
+37. Document the chosen configuration alongside measured evidence.
+38. Re-run benchmarks whenever prompts, models, or indexes change.
 
-## 21. Mẫu báo cáo kết quả
+## 21. Results Report Template
 
-Sử dụng mẫu sau để ghi kết quả. Các ô cần được điền bằng số liệu đo thực tế.
+Use the template below to record results. Populate every field with actual measured values.
 
 ~~~text
 Experiment:
@@ -928,73 +928,73 @@ Cost:
   Estimated cost/query:
 
 Decision:
-  Chọn cấu hình:
-  Lý do:
+  Selected configuration:
+  Rationale:
   Trade-off:
-  Nhóm query cần theo dõi:
+  Query groups to monitor:
 ~~~
 
-Khi so sánh, nêu cả thay đổi tuyệt đối và tương đối. Ví dụ Recall@10 tăng bao nhiêu điểm phần trăm, p95 latency tăng bao nhiêu mili giây và cost/query thay đổi bao nhiêu. Không dùng phần trăm tương đối nếu baseline bằng 0.
+When comparing runs, state both absolute and relative changes—for example, how many percentage points Recall@10 gained, how many milliseconds p95 latency increased, and how cost/query changed. Avoid relative percentages when the baseline is 0.
 
-## 22. Lỗi thường gặp và cách xử lý
+## 22. Common Issues and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Rewrite làm mất mã hoặc tên riêng | Prompt rewrite quá tự do | Ràng buộc bảo toàn thực thể và test query có mã |
-| Multi-query trả nhiều câu gần giống nhau | Prompt expansion thiếu đa dạng | Yêu cầu các góc nhìn khác nhau và deduplicate |
-| Recall tăng nhưng precision giảm | Candidate pool quá rộng | Điều chỉnh topK, threshold và reranker |
-| Reranker chậm | Quá nhiều candidate hoặc concurrency thấp | Giảm candidate trước rerank, tune concurrency |
-| Reranker không có score ở một số doc | Timeout, refusal hoặc lỗi decision model | Ghi unscored count, xem warning và retry policy |
-| Kết quả khác nhau giữa các lần chạy | Model stochastic hoặc alias thay đổi | Temperature thấp, pin revision, lưu expanded query |
-| Câu trả lời không tốt dù retrieval metric tăng | Context quá dài hoặc prompt yếu | Đánh giá context cuối, token budget và generation |
-| Multi-query trả về tài liệu tenant khác | Filter không được áp dụng ở mọi nhánh | Dùng filter server-side trong retriever |
-| Joiner làm mất tài liệu quan trọng | Dedup ID hoặc score không phù hợp | Kiểm tra ID, dùng custom joiner/RRF |
-| Cost tăng nhưng chất lượng không tăng | Expansion/rerank chạy cho query dễ | Routing theo độ khó và đo cost theo nhóm |
+| Rewrite drops codes or proper nouns | Rewrite prompt is too permissive | Enforce entity preservation and test code-heavy queries |
+| Multi-query returns near-identical variants | Expansion prompt lacks diversity | Request distinct perspectives and deduplicate |
+| Recall rises while precision drops | Candidate pool is too broad | Tune `topK`, threshold, and reranker |
+| Reranker is slow | Too many candidates or low concurrency | Cap candidates before rerank, tune concurrency |
+| Reranker leaves some docs unscored | Timeout, refusal, or decision model error | Log unscored count, inspect warnings, and review retry policy |
+| Results vary across runs | Stochastic model or shifting alias | Lower temperature, pin revision, save expanded queries |
+| Answers worsen despite higher retrieval metrics | Context too long or weak prompt | Inspect final context, token budget, and generation |
+| Multi-query leaks documents from another tenant | Filter not applied across every branch | Enforce server-side filter inside the retriever |
+| Joiner drops important documents | ID collision or uncalibrated scores | Verify IDs, use a custom joiner/RRF |
+| Cost rises without quality gains | Expansion/rerank running on easy queries | Route by query difficulty and measure cost per group |
 
-## 23. Các biến thể mở rộng
+## 23. Extension Variants
 
-Sau khi hoàn thành pipeline cơ bản, thử từng biến thể độc lập:
+After completing the core pipeline, test each variant independently:
 
-- So sánh rewrite trước expansion với expansion trên query gốc.
-- So sánh 2, 3 và 5 query variants.
-- So sánh concatenation với custom RRF joiner.
-- So sánh decision reranker với cross-encoder reranker.
-- So sánh topK retrieval 5, 10 và 20 trước reranking.
-- So sánh rerank top 3, 5 và 8.
-- Thử chạy rewrite/expansion trên model nhỏ và model lớn.
-- Thử routing chỉ kích hoạt multi-query cho query dài hoặc query có nhiều thực thể.
-- Đo riêng chất lượng tiếng Việt và câu hỏi pha tiếng Anh/thuật ngữ.
-- Đánh giá tác động của query rewriting lên mã định danh và từ khóa exact-match.
+- Compare rewriting before expansion against expanding the original query.
+- Compare 2, 3, and 5 query variants.
+- Compare concatenation against a custom RRF joiner.
+- Compare the decision reranker against a cross-encoder reranker.
+- Compare retrieval `topK` of 5, 10, and 20 before reranking.
+- Compare rerank top 3, 5, and 8.
+- Test running rewrite/expansion on a smaller model versus a larger model.
+- Test routing that activates multi-query only for long queries or multi-entity queries.
+- Measure Vietnamese queries separately from mixed English/technical-term queries.
+- Evaluate the impact of query rewriting on identifiers and exact-match keywords.
 
-Mỗi biến thể chỉ thay một nhóm tham số. Nếu thay đồng thời model, topK, joiner và prompt, không thể xác định nguyên nhân của thay đổi.
+Change only one group of parameters per variant. Changing the model, `topK`, joiner, and prompt simultaneously makes it impossible to isolate what caused the change.
 
-## 24. Checklist hoàn thành lab
+## 24. Lab Completion Checklist
 
-- [ ] Có corpus synthetic với document IDs ổn định.
-- [ ] Có gold query set và người xác nhận nhãn.
-- [ ] Có baseline retrieval được lưu lại.
-- [ ] Rewrite dùng temperature thấp và giữ nguyên thực thể/ràng buộc.
-- [ ] Multi-query tạo nhiều cách diễn đạt có ý nghĩa khác nhau.
-- [ ] Đã ghi số query thực tế do expander trả về.
-- [ ] Mọi query branch dùng cùng tenant/ACL filter.
-- [ ] DocumentJoiner loại trùng đúng theo document ID.
-- [ ] Đã kiểm tra score semantics khi hợp nhất nhiều nhánh.
-- [ ] Reranker đánh giá candidate theo câu hỏi gốc.
-- [ ] Candidate count và reranker concurrency có giới hạn.
-- [ ] Đã ghi unscored count và reranker failure.
-- [ ] Có kết quả Recall@k, Precision@k, MRR và nDCG.
-- [ ] Có đánh giá correctness, faithfulness và citation accuracy.
-- [ ] Đã đo p50/p95 latency theo stage.
-- [ ] Đã ước lượng cost/query và số lần gọi model.
-- [ ] Có ablation baseline, rewrite, multi-query và full pipeline.
-- [ ] Có báo cáo trade-off chất lượng, latency và cost.
-- [ ] Đã kiểm thử query không có tài liệu trả lời.
-- [ ] Không ghi dữ liệu nhạy cảm vào log/trace.
-- [ ] Có tiêu chí chọn cấu hình và fallback khi thành phần phụ trợ lỗi.
+- [ ] Have a synthetic corpus with stable document IDs.
+- [ ] Have a gold query set with human-verified labels.
+- [ ] Have a saved retrieval baseline.
+- [ ] Rewrite uses low temperature and preserves entities/constraints.
+- [ ] Multi-query produces genuinely distinct phrasings.
+- [ ] Recorded the actual number of queries returned by the expander.
+- [ ] Every query branch applies the same tenant/ACL filter.
+- [ ] `DocumentJoiner` deduplicates properly by document ID.
+- [ ] Checked score semantics when merging multiple branches.
+- [ ] Reranker evaluates candidates against the original question.
+- [ ] Candidate count and reranker concurrency are bounded.
+- [ ] Recorded unscored count and reranker failures.
+- [ ] Computed Recall@k, Precision@k, MRR, and nDCG.
+- [ ] Evaluated correctness, faithfulness, and citation accuracy.
+- [ ] Measured p50/p95 latency per stage.
+- [ ] Estimated cost/query and model call counts.
+- [ ] Completed ablation across baseline, rewrite, multi-query, and full pipeline.
+- [ ] Produced a trade-off report on quality, latency, and cost.
+- [ ] Tested queries with no supporting documents.
+- [ ] No sensitive data logged into logs or traces.
+- [ ] Defined selection criteria and fallback when auxiliary components fail.
 
-Kết thúc lab khi có thể giải thích bằng số liệu phần nào làm tăng recall, phần nào cải thiện thứ hạng đầu, và phần nào làm tăng latency/cost. Một pipeline nâng cao chỉ nên được đưa vào SPRING_AI_RAG khi cải thiện đúng nhóm truy vấn mục tiêu, vẫn giữ an toàn dữ liệu và đáp ứng SLA.
+The lab is complete when you can explain with numbers which component improved recall, which improved top-rank ordering, and which increased latency and cost. An advanced pipeline should only be promoted into `SPRING_AI_RAG` when it improves the target query groups while preserving data security and meeting SLAs.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
 - Spring AI Reference — Retrieval Augmented Generation: https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html
 - Spring AI Reference — Decision Models: https://docs.spring.io/spring-ai/reference/api/decision.html
@@ -1004,4 +1004,3 @@ Kết thúc lab khi có thể giải thích bằng số liệu phần nào làm 
 - Spring AI API — RewriteQueryTransformer: https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/preretrieval/query/transformation/RewriteQueryTransformer.html
 - Spring AI API — DocumentPostProcessor: https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/postretrieval/document/DocumentPostProcessor.html
 - Spring Blog — Spring AI Modular RAG and TypeSafe Jev: Retrieve More, Keep Only What Answers: https://spring.io/blog/2026/10/02/spring-ai-modular-rag-typesafe-jev/
-

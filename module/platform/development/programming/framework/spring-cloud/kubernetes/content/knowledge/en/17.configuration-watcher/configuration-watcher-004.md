@@ -1,73 +1,73 @@
-# Liên kết tài nguyên cấu hình với ứng dụng cần thông báo
+# Linking Configuration Resources to the Applications to Notify
 
-## 1. Liên kết đúng là một phần của hợp đồng cấu hình
+## 1. Proper Linking Is Part of the Configuration Contract
 
-Giả sử ứng dụng chạy sau Kubernetes Service orders-api, nhưng ConfigMap của nó tên là orders-runtime. Bạn cập nhật ConfigMap, watcher thấy thay đổi, nhưng ứng dụng không nhận thông báo. Một nguyên nhân có thể là watcher đang tìm đích mang tên orders-runtime, trong khi Service mà DiscoveryClient tìm thấy lại là orders-api.
+Suppose an application runs behind the Kubernetes Service `orders-api`, while its ConfigMap is named `orders-runtime`. You update the ConfigMap, the watcher sees the change, yet the application receives no notification. One possible cause is that the watcher is looking for a target named `orders-runtime`, whereas the Service discovered by DiscoveryClient is `orders-api`.
 
-Đây là bài toán **liên kết tài nguyên nguồn với đích nhận thông báo**. Nó khác với việc ứng dụng biết đọc ConfigMap nào.
+This is the problem of **linking source resources to notification targets**. It is separate from the application knowing which ConfigMap to read.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài thuộc chương **Configuration Watcher**. Mục tiêu là thiết kế, khai báo và kiểm chứng quan hệ giữa ConfigMap/Secret với các ứng dụng cần được thông báo, kể cả khi một nguồn được dùng chung.
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Configuration Watcher** chapter. The goal is to design, declare, and verify the relationship between ConfigMaps/Secrets and the applications that must be notified, even when a source is shared.
 
-Bài lấy Spring Cloud Kubernetes **3.3.x**, đặc biệt mã nguồn tag **3.3.3**, làm mốc cho các tên thuộc tính và hành vi cụ thể. Phần thực hành tập trung vào đường thông báo HTTP; khi dùng Spring Cloud Bus cần đối chiếu thêm định danh và cơ chế định tuyến của Bus.
+This lesson uses Spring Cloud Kubernetes **3.3.x**, specifically the **3.3.3** tag source code, as its reference for property names and concrete behaviors. The hands-on section focuses on the HTTP notification path; when using Spring Cloud Bus, also check Bus identifiers and routing mechanisms.
 
-Các manifest, lệnh và phản hồi trong bài là ví dụ cùng kết quả kỳ vọng. Chúng không phải bằng chứng đã được triển khai hoặc kiểm thử trên cluster.
+The manifests, commands, and responses in this lesson are examples along with expected outcomes. They are not evidence of having been deployed or tested on a live cluster.
 
-## 2. Phân biệt ba quan hệ dễ bị gộp làm một
+## 2. Distinguishing Three Relationships Often Lumped Together
 
-### 2.1. Quan hệ đọc dữ liệu
+### 2.1. The Data-Reading Relationship
 
-Ứng dụng đọc cấu hình từ đâu?
+Where does the application read its configuration from?
 
-Ví dụ orders-api đọc orders-runtime và shared-checkout. Quan hệ này được tạo bởi cấu hình nguồn của ứng dụng, volume mount, Config Data import hoặc một cơ chế đọc được thiết kế rõ.
+For example, `orders-api` reads `orders-runtime` and `shared-checkout`. This relationship is established by the application's source configuration, volume mounts, Config Data imports, or an explicitly designed reading mechanism.
 
-Nếu không có đường đọc đó, nhận thông báo refresh không tự làm ứng dụng biết một ConfigMap mới.
+Without that read path, receiving a refresh notification does not automatically make the application aware of a new ConfigMap.
 
-### 2.2. Quan hệ nguồn được watcher xử lý và đích cần thông báo
+### 2.2. The Relationship Between Watcher-Processed Sources and Notification Targets
 
-Watcher có quan sát nguồn không, nguồn có đủ điều kiện phát thông báo không, và danh sách ứng dụng nhận là gì?
+Does the watcher observe the source, does the source qualify to emit notifications, and what is the list of target applications?
 
-Đây là trách nhiệm của namespace theo dõi, bộ lọc nếu được bật, label chọn nguồn và annotation định tuyến. Metadata này mô tả điều phối; nó không phải cấu hình đọc dữ liệu trong ứng dụng.
+This is the responsibility of watched namespaces, filters if enabled, source selection labels, and routing annotations. This metadata describes coordination; it is not data-reading configuration inside the application.
 
-### 2.3. Quan hệ từ Service đến các instance
+### 2.3. The Relationship From Service to Instances
 
-Ở đường HTTP, watcher phải tìm instance để gửi yêu cầu quản trị. Service, bộ chọn Pod, endpoint, cổng và đường dẫn actuator cùng tham gia bước này.
+On the HTTP path, the watcher must locate instances to send management requests. The Service, Pod selector, endpoints, port, and actuator path all participate in this step.
 
 ```mermaid
 flowchart TD
-    A[ConfigMap shared-checkout] -->|Ứng dụng chủ động chọn nguồn để đọc| B[orders-api đọc dữ liệu]
-    A -->|Ứng dụng chủ động chọn nguồn để đọc| C[billing-api đọc dữ liệu]
-    A -->|Watcher nhận thay đổi đủ điều kiện| D[Đọc metadata định tuyến]
-    D --> E[Tên đích orders-api và billing-api]
-    E --> F[DiscoveryClient tìm instance của từng đích]
-    F --> G[POST actuator refresh của từng instance]
-    G --> H[Ứng dụng nạp lại và áp dụng cấu hình]
+    A[ConfigMap shared-checkout] -->|Apps actively choose source to read| B[orders-api reads data]
+    A -->|Apps actively choose source to read| C[billing-api reads data]
+    A -->|Watcher receives qualifying change| D[Read routing metadata]
+    D --> E[Target names orders-api and billing-api]
+    E --> F[DiscoveryClient finds instances of each target]
+    F --> G[POST actuator refresh on each instance]
+    G --> H[Applications reload and apply configuration]
 ```
 
-Các cạnh trên phải tương ứng với nhau theo thiết kế. Watcher không tự suy luận một đồ thị phụ thuộc hoàn chỉnh từ mọi volume mount hoặc từ toàn bộ PropertySource trong các ứng dụng.
+These edges must align with each other by design. The watcher does not automatically infer a complete dependency graph from every volume mount or from all PropertySources across applications.
 
-Có thể dùng ba tập để rà soát thiết kế:
+You can use three sets to review a design:
 
-- **R(source):** những ứng dụng thực sự đọc nguồn.
-- **D(source):** những ứng dụng cần thay đổi hành vi khi nguồn đổi.
-- **N(source):** những đích watcher được cấu hình để thông báo.
+- **R(source):** applications that actually read the source.
+- **D(source):** applications whose behavior must change when the source changes.
+- **N(source):** targets the watcher is configured to notify.
 
-Mục tiêu là N bao phủ đúng D. Thường D nằm trong R, nhưng một ứng dụng có đọc nguồn vẫn có thể không cần refresh động nếu chính sách của nó là triển khai lại. Đừng tạo fan-out chỉ vì “có thể sẽ cần”.
+The goal is for N to cover D accurately. Usually D is a subset of R, though an application that reads the source might still not need dynamic refresh if its policy is redeployment. Do not create fan-out simply because "it might be needed later."
 
-## 3. Hiểu đúng các tên xuất hiện trong một liên kết
+## 3. Understanding the Names That Appear in a Link
 
-| Tên hoặc trường | Trách nhiệm | Có tự thay thế đích HTTP không? |
+| Name or Field | Responsibility | Automatically Substitutes for HTTP Target? |
 | --- | --- | --- |
-| ConfigMap/Secret metadata.name | Định danh tài nguyên nguồn | Được dùng làm đích mặc định khi không có danh sách đích hợp lệ |
-| Tên khóa như application.yml trong data | Mô tả dữ liệu cấu hình được lưu | Không |
-| spring.application.name | Định danh Spring, có thể tham gia chọn nguồn mặc định hoặc Bus | Không tự tạo Service cùng tên |
-| Service metadata.name | Service ID mà Kubernetes DiscoveryClient sử dụng | Là tên cần đối chiếu ở đường HTTP |
-| Deployment metadata.name | Định danh workload quản lý Pod | Không |
-| Pod label như app: orders-api | Dữ liệu để selector chọn Pod | Không tự trở thành tên đích |
-| Annotation apps trên tài nguyên nguồn | Danh sách tên đích watcher cần xử lý | Cần phù hợp với cơ chế phân giải đích |
+| ConfigMap/Secret `metadata.name` | Source resource identifier | Used as the default target when no valid target list exists |
+| Key name like `application.yml` in `data` | Describes stored configuration data | No |
+| `spring.application.name` | Spring identifier; may participate in default source selection or Bus | Does not create a Service with the same name |
+| Service `metadata.name` | Service ID used by Kubernetes DiscoveryClient | Yes; this is the name to match on the HTTP path |
+| Deployment `metadata.name` | Workload identifier managing Pods | No |
+| Pod label like `app: orders-api` | Data used by selectors to match Pods | Does not automatically become a target name |
+| `apps` annotation on source resource | List of target names for the watcher to process | Must align with the target resolution mechanism |
 
-DiscoveryClient của Spring Cloud Kubernetes truy vấn Service theo tên; tài liệu mô tả serviceId dựa trên Service metadata.name. Xem [DiscoveryClient for Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Spring Cloud Kubernetes DiscoveryClient queries Services by name; the documentation describes `serviceId` as based on Service `metadata.name`. See [DiscoveryClient for Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Ví dụ sau hoàn toàn có thể hợp lệ, nhưng cần cấu hình tường minh:
+The following example is completely valid, though it requires explicit configuration:
 
 ```text
 Spring application name: orders-application
@@ -77,44 +77,44 @@ ConfigMap name:          orders-runtime
 HTTP notification target: orders-api
 ```
 
-Đặt các tên giống nhau giúp đơn giản hóa vận hành, nhưng không phải điều kiện bắt buộc của mọi kiến trúc. Khi khác nhau, tài liệu triển khai phải ghi rõ tên nào phục vụ bước nào.
+Making these names identical simplifies operations, but it is not a mandatory rule for every architecture. When they differ, deployment documentation must state clearly which name serves which step.
 
-Đặc biệt, một nhãn app: orders-api trong Pod không tạo ra Kubernetes Service orders-api. Service vẫn phải tồn tại và có selector phù hợp. Kubernetes dùng selector của Service để liên kết tới các Pod/endpoint liên quan. Xem [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+In particular, a label `app: orders-api` on a Pod does not create the `orders-api` Kubernetes Service. The Service must still exist with a matching selector. Kubernetes uses the Service selector to link to the relevant Pods/endpoints. See [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-## 4. Quy tắc định tuyến trong Configuration Watcher 3.3
+## 4. Routing Rules in Configuration Watcher 3.3
 
-### 4.1. Tách label chọn nguồn khỏi annotation chọn đích
+### 4.1. Separating Source Selection Labels From Target Annotations
 
-Các tên metadata chính:
+Key metadata names:
 
-| Loại nguồn | Label cho phép phát thông báo | Annotation chỉ định ứng dụng đích |
+| Source Type | Label Allowing Notification Emission | Annotation Specifying Target Applications |
 | --- | --- | --- |
-| ConfigMap | spring.cloud.kubernetes.config: "true" | spring.cloud.kubernetes.configmap.apps |
-| Secret | spring.cloud.kubernetes.secret: "true" | spring.cloud.kubernetes.secret.apps |
+| ConfigMap | `spring.cloud.kubernetes.config: "true"` | `spring.cloud.kubernetes.configmap.apps` |
+| Secret | `spring.cloud.kubernetes.secret: "true"` | `spring.cloud.kubernetes.secret.apps` |
 
-Các hằng số tương ứng được khai báo trong [ConfigurationWatcherConfigurationProperties 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigurationWatcherConfigurationProperties.java).
+The corresponding constants are declared in [ConfigurationWatcherConfigurationProperties 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigurationWatcherConfigurationProperties.java).
 
-Label trả lời “nguồn này có được xử lý để phát thông báo không?”. Annotation trả lời “cần thông báo cho các tên đích nào?”. Có annotation đúng nhưng nguồn không vượt qua điều kiện chọn vẫn chưa đủ.
+The label answers "should this source be processed to emit notifications?". The annotation answers "which target names should be notified?". Having the right annotation while the source fails the selection condition is still not enough.
 
-Nếu bật bộ lọc informer của watcher theo tài liệu 3.3, nguồn còn cần label spring.cloud.kubernetes.config.informer.enabled: "true". Đây là một bước chọn nguồn khác; nó không thay cho label config/secret ở bảng trên. Xem [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+If the watcher's informer filter is enabled per the 3.3 docs, the source also needs the label `spring.cloud.kubernetes.config.informer.enabled: "true"`. This is a separate source-selection step; it does not replace the `config`/`secret` labels in the table above. See [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-### 4.2. Đích mặc định và danh sách tường minh
+### 4.2. Default Target and Explicit List
 
-Trong WatcherUtil 3.3.3:
+In `WatcherUtil` 3.3.3:
 
-- Không có annotation tương ứng hoặc giá trị chỉ chứa khoảng trắng: danh sách đích không có phần tử, rồi watcher dùng metadata.name của nguồn.
-- Có danh sách: tách bằng dấu phẩy, trim từng tên và dùng tập tên đó.
-- Tên nguồn không tự được thêm vào danh sách tường minh.
+- Missing corresponding annotation or whitespace-only value: the target list has zero elements, so the watcher falls back to the source's `metadata.name`.
+- Present list: split by comma, trim each name, and use that set of names.
+- The source name is not automatically added to an explicit list.
 
-Xem [WatcherUtil 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java).
+See [WatcherUtil 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java).
 
-Ví dụ nguồn shared-checkout có annotation "orders-api,billing-api" thì các đích được khai báo là orders-api và billing-api; không phải ba đích gồm cả shared-checkout.
+For example, if `shared-checkout` has the annotation `"orders-api,billing-api"`, the declared targets are `orders-api` and `billing-api`; not three targets including `shared-checkout`.
 
-Để ngừng cho phép nguồn phát thông báo, quản lý label chọn nguồn theo chính sách triển khai. Không dùng annotation apps rỗng với ý nghĩa “không gửi cho ai”, vì nó có thể quay về quy tắc tên mặc định.
+To stop allowing a source to emit notifications, manage the source selection label according to deployment policy. Do not set an empty `apps` annotation hoping it means "notify nobody," because it may fall back to the default naming rule.
 
-Liệt kê các tên rõ ràng; không coi annotation như một biểu thức label selector, wildcard, URL actuator hoặc một cú pháp namespace/name khi implementation không quy định như vậy. Tránh phần tử rỗng, dấu phẩy thừa và tên không tồn tại.
+List names explicitly; do not treat the annotation as a label selector expression, wildcard, actuator URL, or `namespace/name` syntax when the implementation does not define it as such. Avoid empty elements, trailing commas, and non-existent names.
 
-### 4.3. Metadata phải nằm đúng vị trí và đúng kiểu
+### 4.3. Metadata Must Be in the Right Place and Format
 
 ```yaml
 apiVersion: v1
@@ -130,32 +130,32 @@ data:
   orders-config.revision: "o1"
 ```
 
-Trong ví dụ:
+In this example:
 
-- Label và annotation nằm trên ConfigMap nguồn.
-- Annotation không nằm trong data hoặc trong Pod template.
-- Danh sách nhiều đích là một chuỗi phân tách bằng dấu phẩy, không phải YAML array.
-- Giá trị label "true" được viết dưới dạng chuỗi.
+- Labels and annotations live on the source ConfigMap.
+- The annotation is not inside `data` or inside the Pod template.
+- A multi-target list is a comma-separated string, not a YAML array.
+- The label value `"true"` is written as a string.
 
-Kubernetes annotation là metadata dạng cặp khóa/giá trị chuỗi. Việc đưa khóa apps vào data biến nó thành dữ liệu ứng dụng, không phải annotation mà watcher đang đọc. Xem [Kubernetes Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
+Kubernetes annotations are string key/value metadata. Putting the `apps` key into `data` turns it into application data, not an annotation read by the watcher. See [Kubernetes Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
 
-## 5. Ví dụ hoàn chỉnh về đồ thị phụ thuộc của hai ứng dụng
+## 5. Complete Dependency Graph Example With Two Applications
 
-### 5.1. Đặt quan hệ đọc và quan hệ thông báo cạnh nhau
+### 5.1. Placing Read Relationships and Notification Relationships Side by Side
 
-Trong namespace watcher-link-lab, giả định có hai ứng dụng Spring JVM:
+In the `watcher-link-lab` namespace, assume two Spring JVM applications:
 
-| Nguồn | Ứng dụng thực sự đọc | Đích thông báo được thiết kế |
+| Source | Applications Actually Reading It | Designed Notification Targets |
 | --- | --- | --- |
-| orders-runtime | orders-api | orders-api |
-| billing-runtime | billing-api | billing-api |
-| shared-checkout | orders-api, billing-api | orders-api, billing-api |
+| `orders-runtime` | `orders-api` | `orders-api` |
+| `billing-runtime` | `billing-api` | `billing-api` |
+| `shared-checkout` | `orders-api`, `billing-api` | `orders-api`, `billing-api` |
 
-Mỗi ứng dụng có thể có nhiều replica. Tên đích biểu diễn nhóm ứng dụng qua Service ID, không phải tên một Pod cụ thể.
+Each application may run multiple replicas. The target name represents the application group via Service ID, not the name of a specific Pod.
 
-Đường đọc được minh họa bằng Kubernetes Config Data. Các ứng dụng cần starter Config tương thích với họ client đã chọn, Spring Boot Actuator và Spring Cloud Context phù hợp. Các phiên bản dependency phải do BOM tương thích của dự án quản lý.
+The read path is illustrated using Kubernetes Config Data. Applications need a Config starter compatible with the chosen client family, Spring Boot Actuator, and appropriate Spring Cloud Context. Dependency versions must be managed by a compatible project BOM.
 
-Cấu hình của **orders-api**:
+Configuration for **orders-api**:
 
 ```yaml
 spring:
@@ -183,7 +183,7 @@ management:
         include: health,refresh
 ```
 
-Cấu hình tương ứng của **billing-api**:
+Corresponding configuration for **billing-api**:
 
 ```yaml
 spring:
@@ -211,19 +211,19 @@ management:
         include: health,refresh
 ```
 
-Hai block thuộc hai ứng dụng khác nhau. Ví dụ chỉ dùng ConfigMap nên tắt nguồn Secret; mỗi ứng dụng vẫn cần quyền API phù hợp cho đường đọc ConfigMap đã chọn. Cơ chế reload cũ trong ứng dụng được tắt để watcher là đường kích hoạt của baseline.
+The two blocks belong to two separate applications. Because the example uses ConfigMaps only, Secret sources are disabled; each application still needs appropriate API permissions for the chosen ConfigMap read path. Legacy in-app reload is disabled so the watcher acts as the trigger in the baseline.
 
-Danh sách config.sources là hợp đồng nạp nhiều ConfigMap; nó không tự tạo annotation thông báo trên các nguồn. Xem [Using a ConfigMap PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+The `config.sources` list is the contract for loading multiple ConfigMaps; it does not create notification annotations on those sources. See [Using a ConfigMap PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Import kubernetes: thuộc đường Config Data. Không bật thêm bootstrap như một đường nạp song song cho cùng ví dụ. Xem [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The `kubernetes:` import belongs to the Config Data path. Do not enable `bootstrap` alongside it as a parallel loading path for the same example. See [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Một phương án khác là mount file và import file. Khi đổi phương án, giữ nguyên nguyên tắc đối chiếu: mỗi đích nhận thông báo phải có đường đọc và áp dụng đúng nguồn mà nó phụ thuộc.
+An alternative approach is volume file mounting and file import. When switching approaches, keep the same alignment rule: every target receiving notifications must have a path to read and apply the exact sources it depends on.
 
-### 5.2. Manifest của các nguồn và Service đích
+### 5.2. Manifests for Sources and Target Services
 
-Manifest dưới đây mô tả **nguồn cùng Service**, không chứa Deployment của ứng dụng hoặc Deployment/RBAC của watcher. Điều kiện là các ứng dụng đã chạy HTTP trên cổng 8080 và các Pod có label app tương ứng.
+The manifest below describes **the sources and Services**, excluding the application Deployments or watcher Deployment/RBAC. The prerequisite is that applications are already serving HTTP on port 8080 and Pods carry matching `app` labels.
 
-Tạo namespace lab trước, rồi lưu manifest thực hành thành links.yaml:
+Create the lab namespace first, then save the practice manifest as `links.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -293,13 +293,13 @@ spec:
       targetPort: 8080
 ```
 
-Các khóa revision được chọn riêng để nhìn rõ nguồn nào đang tác động. Không dùng một khóa chung trùng tên giữa mọi nguồn rồi nhầm việc override với lỗi định tuyến.
+Distinct revision keys are chosen to make it clear which source is taking effect. Do not share a single identical key across all sources and then confuse an override with a routing error.
 
-Annotation một-nhiều trên shared-checkout không sao chép dữ liệu sang orders-runtime hoặc billing-runtime. Hai ứng dụng cùng chọn đọc shared-checkout; watcher chỉ dùng metadata để chọn đích thông báo.
+The one-to-many annotation on `shared-checkout` does not copy data into `orders-runtime` or `billing-runtime`. Both applications actively choose to read `shared-checkout`; the watcher only uses the metadata to select notification targets.
 
-### 5.3. Trường hợp tài nguyên theo profile hoặc tên phát hành
+### 5.3. Profile-Specific or Release-Named Resources
 
-Một nguồn có tên orders-runtime-prod không tự có nghĩa phải tìm ứng dụng orders-runtime-prod. Nếu nguồn đó được orders-api thực sự sử dụng, có thể khai báo đích tường minh:
+A source named `orders-runtime-prod` does not imply looking up an application named `orders-runtime-prod`. If that source is actually used by `orders-api`, declare the target explicitly:
 
 ```yaml
 apiVersion: v1
@@ -316,13 +316,13 @@ data:
   orders-config.revision: "prod-o1"
 ```
 
-Đây là biến thể ngoài baseline: mục 5.1 đã tắt nguồn theo profile để giữ bài thực hành đơn giản. Trước khi dùng biến thể, phải xác nhận ứng dụng chọn nguồn này qua profile/source list thực tế; chỉ thêm annotation không khiến nó được nạp.
+This is a variant outside the baseline: Section 5.1 disabled profile-specific sources to keep the exercise straightforward. Before using this variant, verify that the application selects this source via its actual profile/source list; adding the annotation alone does not cause it to be loaded.
 
-Cùng nguyên tắc đó áp dụng cho ConfigMap có hậu tố phiên bản hoặc hash. Đích thông báo thường là tên ứng dụng ổn định, còn nguồn ứng dụng thực sự tham chiếu có thể thay đổi theo phát hành.
+The same principle applies to ConfigMaps with version or hash suffixes. The notification target is usually a stable application name, whereas the source the application actually references may vary per release.
 
-### 5.4. Secret dùng cùng ý tưởng nhưng khác khóa metadata
+### 5.4. Secrets Use the Same Idea With Different Metadata Keys
 
-Phần metadata minh họa của một Secret đã được quản lý bằng quy trình cấp bí mật riêng:
+Illustrative metadata portion of a Secret managed by a separate secret-provisioning process:
 
 ```yaml
 metadata:
@@ -335,23 +335,23 @@ metadata:
     spring.cloud.kubernetes.secret.apps: "orders-api,billing-api"
 ```
 
-Đây chỉ là đoạn metadata, không phải manifest đầy đủ để cấp credential. Dùng khóa secret.apps cho Secret; không sao chép nhầm configmap.apps.
+This is only a metadata snippet, not a full manifest for provisioning credentials. Use the `secret.apps` key for Secrets; do not mistakenly copy `configmap.apps`.
 
-Danh sách hai đích chỉ đúng nếu cả hai ứng dụng cần áp dụng credential từ nguồn này. Nó không cấp quyền đọc Secret, không tạo mount và không bật API đọc Secret trong ứng dụng. Spring Cloud Kubernetes mặc định không bật tiêu thụ Secret qua API; đường tiêu thụ cần được cấu hình và phân quyền riêng. Xem [Secrets PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+The two-target list is valid only if both applications must apply credentials from this source. It does not grant Secret read permissions, create mounts, or enable Secret API reading inside the applications. Spring Cloud Kubernetes does not enable API-based Secret consumption by default; the consumption path must be configured and authorized separately. See [Secrets PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-## 6. Đích HTTP phải phân giải thành đúng instance
+## 6. HTTP Targets Must Resolve to the Right Instances
 
-### 6.1. Từ tên đích tới yêu cầu actuator
+### 6.1. From Target Name to Actuator Request
 
-Trong HttpRefreshTrigger 3.3.3, appName được đưa vào getInstances(appName); watcher tạo URI actuator cho từng ServiceInstance rồi gửi POST. Đây là căn cứ để đối chiếu annotation với Service ID, thay vì tên Deployment. Xem [HttpRefreshTrigger 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java).
+In `HttpRefreshTrigger` 3.3.3, `appName` is passed to `getInstances(appName)`; the watcher constructs an actuator URI for each `ServiceInstance` and sends a `POST`. This is why the annotation must match the Service ID rather than the Deployment name. See [HttpRefreshTrigger 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java).
 
-Một Service tồn tại nhưng không có endpoint phù hợp vẫn có thể không cung cấp instance để thông báo. Một instance được tìm thấy nhưng sai cổng, sai path hoặc bị chặn truy cập cũng chưa nhận được yêu cầu thành công.
+An existing Service without suitable endpoints still yields no instances to notify. A discovered instance with the wrong port, wrong path, or blocked network access likewise will not receive a successful request.
 
-Đừng thay việc gửi đến từng instance bằng một lần POST tùy ý vào địa chỉ Service rồi coi mọi replica đều được refresh. Một lời gọi được cân bằng tải thường chỉ do một instance xử lý.
+Do not replace per-instance delivery with an arbitrary `POST` to the Service address and assume all replicas refreshed. A load-balanced call is normally handled by a single instance.
 
-### 6.2. Namespace theo dõi nguồn và namespace discovery là hai phạm vi
+### 6.2. Source Watch Namespace and Discovery Namespace Are Two Separate Scopes
 
-Trong baseline, cấu hình watcher để cả hai phạm vi chỉ hướng tới watcher-link-lab. Các biến môi trường minh họa đặt trong Deployment **của watcher**, không phải của ứng dụng nhận:
+In the baseline, configure the watcher so both scopes point exclusively to `watcher-link-lab`. The illustrative environment variables belong on the **watcher's** Deployment, not on the receiving applications:
 
 ```yaml
 env:
@@ -363,17 +363,17 @@ env:
     value: "true"
 ```
 
-Nguồn trong namespace A có thể được watcher quan sát trong khi discovery chỉ tìm Service trong namespace B. Điều đó phải là lựa chọn có chủ đích, được phân quyền và kiểm chứng, không phải hệ quả mong muốn chỉ vì annotation chứa đúng một tên.
+A source in namespace A can be watched by the watcher while discovery searches Services only in namespace B. That must be an intentional, authorized, and verified choice—not an accidental outcome merely because the annotation contains a name.
 
-DiscoveryClient hỗ trợ phạm vi namespace riêng và Service ID là tên Service. Khi nhiều namespace có Service trùng tên, phải kiểm tra các instance thật sự được trả về. Xem [DiscoveryClient: namespace và tên Service](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+DiscoveryClient supports its own namespace scope, and the Service ID is the Service name. When multiple namespaces contain identically named Services, verify the exact instances returned. See [DiscoveryClient: namespaces and Service names](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-HttpRefreshTrigger 3.3.3 không truyền namespace của tài nguyên nguồn vào lời gọi getInstances(appName). Vì vậy, không xem tên đích đơn lẻ là một ranh giới cách ly theo namespace nguồn. Khi phục vụ nhiều môi trường, nên giới hạn phạm vi watcher/discovery theo thiết kế và kiểm tra va chạm tên.
+`HttpRefreshTrigger` 3.3.3 does not pass the source resource's namespace into the `getInstances(appName)` call. Therefore, do not treat a bare target name as a namespace-isolation boundary tied to the source. When serving multiple environments, restrict watcher/discovery scopes by design and guard against name collisions.
 
-Không sửa lỗi thiếu instance bằng cách mặc định bật all-namespaces. Trước hết xác định đúng namespace, Service, selector, quyền và các bộ lọc discovery đang dùng.
+Do not fix missing instances by blindly enabling `all-namespaces`. First verify the exact namespace, Service, selector, permissions, and active discovery filters.
 
-### 6.3. Cổng và đường dẫn actuator có metadata riêng
+### 6.3. Actuator Ports and Paths Have Dedicated Metadata
 
-Nếu ứng dụng dùng cổng quản trị 9090 và base path /manage, phần metadata trên **Service** có thể là:
+If an application uses management port 9090 and base path `/manage`, the metadata on the **Service** may be:
 
 ```yaml
 metadata:
@@ -383,44 +383,44 @@ metadata:
     boot.spring.io/actuator: "http://:9090/manage"
 ```
 
-Đoạn trên chỉ trích metadata Service. Nó không cấu hình management.server.port hoặc base path trong Spring; ứng dụng phải thật sự phục vụ đường quản trị tương ứng, và watcher phải truy cập được.
+The snippet above only shows Service metadata. It does not configure `management.server.port` or the base path inside Spring; the application must actually serve that management route, and the watcher must be able to reach it.
 
-Giá trị annotation là base path quản trị, không thêm sẵn /refresh. Watcher tạo endpoint theo strategy đang dùng. Mã HttpRefreshTrigger xử lý host của instance và metadata port/path, nên annotation này cũng không phải một URL tùy ý để chuyển thông báo đến hệ thống ngoài.
+The annotation value is the management base path, without appending `/refresh`. The watcher appends the endpoint according to the configured strategy. `HttpRefreshTrigger` uses the instance host together with the metadata port/path, so this annotation is not an arbitrary URL for forwarding notifications to external systems either.
 
-Với baseline cổng 8080 và /actuator, không cần tùy biến trên. Nếu dùng xác thực hoặc giới hạn mạng cho actuator, phải cấu hình đường truy cập được hỗ trợ cho watcher; việc expose endpoint không tự giải quyết quyền gọi nó.
+With the baseline port 8080 and `/actuator`, the customization above is unnecessary. If authentication or network restrictions protect actuator, configure a supported access mechanism for the watcher; exposing the endpoint alone does not resolve authorization to call it.
 
-### 6.4. Nếu dùng Spring Cloud Bus
+### 6.4. When Using Spring Cloud Bus
 
-Trong tag 3.3.3, BusRefreshTrigger dùng appName để tạo destination của remote application event. Do đó, khi đổi transport cần kiểm chứng định danh Bus và phạm vi consumer, không áp dụng máy móc kiểm tra Service HTTP. Xem [BusRefreshTrigger 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/BusRefreshTrigger.java).
+In tag 3.3.3, `BusRefreshTrigger` uses `appName` to build the remote application event destination. Therefore, when switching transports, verify Bus identifiers and consumer scope rather than mechanically applying HTTP Service checks. See [BusRefreshTrigger 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/BusRefreshTrigger.java).
 
-Phần thực hành tiếp theo giữ đường HTTP để quan sát rõ nguồn, tên đích, instance và kết quả POST. Không bật đồng thời nhiều đường thông báo nếu chưa xác định cách tránh thao tác trùng.
+The following hands-on section keeps the HTTP path to clearly observe sources, target names, instances, and POST results. Do not enable multiple notification paths simultaneously without defining how to prevent duplicate triggers.
 
-## 7. Thực hành kiểm chứng liên kết trên từng instance
+## 7. Hands-On Verification of Links Per Instance
 
-### 7.1. Chuẩn bị baseline có thể quan sát
+### 7.1. Preparing an Observable Baseline
 
-Với namespace lab mới, tạo namespace và áp dụng nguồn cùng Service trước khi các ứng dụng cần đọc cấu hình khởi động:
+With a fresh lab namespace, create the namespace and apply the sources and Services before starting the applications that read configuration:
 
 ```powershell
 kubectl create namespace watcher-link-lab
 kubectl apply -f ./links.yaml
 ```
 
-Sau đó cần có:
+Next, you need:
 
-- Hai ứng dụng orders-api và billing-api đã dùng cấu hình ở mục 5.1, mỗi ứng dụng có thể chạy hai replica để quan sát fan-out.
-- Label của Pod khớp selector Service, cổng HTTP 8080 và actuator refresh hoạt động.
-- Watcher 3.3.x chạy ở đường HTTP, có namespace theo dõi/discovery như mục 6.
-- Quyền đọc nguồn của ứng dụng và quyền quan sát/discovery của watcher được cấp riêng theo nhu cầu.
-- Một cách đọc trạng thái cấu hình không nhạy cảm trên từng Pod.
+- Both `orders-api` and `billing-api` applications configured as in Section 5.1, optionally running two replicas each to observe fan-out.
+- Pod labels matching Service selectors, HTTP port 8080, and a working actuator refresh endpoint.
+- Watcher 3.3.x running on the HTTP path with watch/discovery namespaces per Section 6.
+- Application source-read permissions and watcher watch/discovery permissions granted separately as needed.
+- A way to read non-sensitive configuration state on each Pod.
 
-Manifest links.yaml không tự cung cấp các điều kiện còn lại. Nếu namespace đã tồn tại, chỉ dùng nó khi đã xác định đây là môi trường thực hành dành cho bài.
+The `links.yaml` manifest does not supply these remaining prerequisites on its own. If the namespace already exists, use it only after confirming it is a dedicated practice environment for this lesson.
 
-Endpoint refresh cần có chính sách truy cập phù hợp. Trong một lab cô lập, có thể dùng đường quản trị nội bộ được kiểm soát; khi áp dụng vào hệ thống thật, watcher phải có cách truy cập actuator tương thích với cơ chế xác thực và mạng của hệ thống.
+The refresh endpoint requires an appropriate access policy. In an isolated lab, a controlled internal management path can be used; when applying to production systems, the watcher must access actuator in a way compatible with the system's authentication and network policies.
 
-### 7.2. Một endpoint quan sát giá trị sau refresh
+### 7.2. An Endpoint to Observe Post-Refresh Values
 
-Có thể thêm lớp sau vào package được component scan của cả hai ứng dụng:
+You can add the following class to a component-scanned package in both applications:
 
 ```java
 package example.checkout;
@@ -462,13 +462,13 @@ public class CheckoutConfigStateController {
 }
 ```
 
-Đây là endpoint do bài tự định nghĩa, không phải endpoint sẵn có của Spring Cloud Kubernetes. Nó cho thấy bộ giá trị nhận khi target controller được khởi tạo và giúp quan sát target sau refresh.
+This is a custom endpoint defined for this lesson, not a built-in Spring Cloud Kubernetes endpoint. It shows the values bound when the controller target was initialized and lets you observe the target after refresh.
 
-Bean refresh scope có thể được tạo lại khi được truy cập sau refresh. Consumer nghiệp vụ vẫn phải được kiểm chứng riêng; chỉ một controller trả giá trị mới chưa chứng minh mọi HTTP client hoặc connection pool đã đổi. Xem [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
+A refresh-scoped bean can be recreated when accessed after a refresh. Business consumers still must be verified individually; a single controller returning new values does not prove every HTTP client or connection pool has updated. See [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Endpoint không trả credential và không thay cho một chính sách validation đầy đủ của cấu hình nghiệp vụ.
+The endpoint returns no credentials and does not substitute for full business configuration validation.
 
-### 7.3. Đối chiếu nguồn, đích và endpoint trước khi sửa data
+### 7.3. Cross-Checking Sources, Targets, and Endpoints Before Editing Data
 
 ```powershell
 kubectl -n watcher-link-lab get configmap orders-runtime billing-runtime shared-checkout -o yaml
@@ -478,37 +478,37 @@ kubectl -n watcher-link-lab get pods -l app=billing-api -o wide
 kubectl -n watcher-link-lab get endpoints orders-api billing-api -o yaml
 ```
 
-Với client dùng EndpointSlice, kiểm tra tài nguyên tương ứng của Service:
+For clients using EndpointSlice, inspect the corresponding Service resources:
 
 ```powershell
 kubectl -n watcher-link-lab get endpointslices -l kubernetes.io/service-name=orders-api -o yaml
 kubectl -n watcher-link-lab get endpointslices -l kubernetes.io/service-name=billing-api -o yaml
 ```
 
-Đối chiếu loại endpoint mà phiên bản discovery thực sự dùng. Chỉ nhìn thấy một EndpointSlice không tự chứng minh mọi implementation/client đang lấy instance từ đó.
+Verify which endpoint resource type the discovery version actually uses. Seeing an EndpointSlice does not automatically prove every implementation/client reads instances from it.
 
-Ghi baseline cho từng Pod. Trong một cửa sổ PowerShell riêng, chọn một tên Pod thực tế và chạy:
+Record a baseline for each Pod. In a separate PowerShell window, choose an actual Pod name and run:
 
 ```powershell
-$podName = 'THAY-BANG-TEN-POD-THUC'
+$podName = 'REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n watcher-link-lab port-forward pod/$podName 18080:8080
 ```
 
-Giữ cửa sổ đó hoạt động. Từ cửa sổ khác:
+Keep that window active. From another window:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://localhost:18080/internal/config-state'
 ```
 
-Lặp lại với từng Pod, dùng cổng local khác nếu giữ nhiều phiên port-forward. Lưu tên Pod, policyRevision và targetId. Baseline của nguồn chung là s1 và maxItems là 10.
+Repeat for every Pod, using different local ports if keeping multiple port-forward sessions open. Record Pod name, `policyRevision`, and `targetId`. The shared source baseline has `s1` and `maxItems` equal to `10`.
 
-### 7.4. Cập nhật nguồn dùng chung, giữ nguyên liên kết
+### 7.4. Updating the Shared Source While Keeping Links Intact
 
 ```powershell
 kubectl -n watcher-link-lab edit configmap/shared-checkout
 ```
 
-Chỉ thay phần data theo ví dụ:
+Change only the `data` section per the example:
 
 ```yaml
 data:
@@ -516,52 +516,52 @@ data:
   checkout.max-items: "12"
 ```
 
-Giữ label và annotation như baseline. Sau đó quan sát log watcher bằng đúng tên Deployment của môi trường. Ví dụ nếu Deployment được đặt tên configuration-watcher:
+Keep the labels and annotations as in the baseline. Then inspect watcher logs using the exact Deployment name in your environment. For instance, if the Deployment is named `configuration-watcher`:
 
 ```powershell
 kubectl -n watcher-link-lab logs deployment/configuration-watcher --since=10m
 ```
 
-Để thấy chi tiết lập lịch và gửi HTTP trong lab ConfigMap, có thể cấu hình mức log phù hợp cho package org.springframework.cloud.kubernetes.configuration.watcher. Các chuỗi log và mức log phải được đối chiếu với phiên bản đang chạy.
+To see scheduling and HTTP dispatch details in the ConfigMap lab, configure an appropriate log level for package `org.springframework.cloud.kubernetes.configuration.watcher`. Log strings and levels must be checked against the running version.
 
-Cần phân biệt các bằng chứng:
+Distinguish the pieces of evidence:
 
-| Bằng chứng | Điều xác nhận được |
+| Evidence | What It Confirms |
 | --- | --- |
-| Tài nguyên có data s2 | API server đã lưu dữ liệu mới |
-| Watcher xác định đích orders-api, billing-api | Liên kết nguồn → tên đích đã được đọc |
-| Có các instance đích và yêu cầu POST | Discovery và bước gửi đã đi tiếp |
-| Có kết quả HTTP cho từng instance | Endpoint quản trị có phản hồi tương ứng |
-| Từng Pod trả s2 và 12 | Target quan sát đã nhận cấu hình mới |
-| Consumer nghiệp vụ dùng giới hạn mới | Hành vi thực tế đã áp dụng theo yêu cầu |
+| Resource shows `s2` data | API server stored the new data |
+| Watcher resolves targets `orders-api`, `billing-api` | Source → target-name link was read |
+| Target instances and POST requests exist | Discovery and dispatch proceeded |
+| HTTP results exist for each instance | Management endpoint responded accordingly |
+| Each Pod returns `s2` and `12` | Observed target received the new config |
+| Business consumer enforces the new limit | Actual behavior applied as required |
 
-Không coi log “đã lên lịch” là log “đã gửi thành công”. Nếu watcher có refresh delay, chờ theo cấu hình và quan sát kết quả thực tế; không chọn một lần sleep cố định làm bằng chứng mọi bước đã hoàn tất.
+Do not equate a "scheduled" log entry with "successfully delivered." If the watcher has a refresh delay, wait per configuration and observe real outcomes; do not treat a fixed sleep duration as proof that all steps completed.
 
-Với ứng dụng đọc file mount, còn phải xác nhận file của Pod đã cập nhật trước lần nạp lại. Kubernetes cập nhật volume ConfigMap theo cơ chế eventual consistency; env và mount subPath có các giới hạn cập nhật riêng. Xem [ConfigMaps: Mounted updates](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+For applications reading mounted files, also confirm the Pod's file updated before reloading. Kubernetes updates ConfigMap volumes with eventual consistency; environment variables and `subPath` mounts have their own update limitations. See [ConfigMaps: Mounted updates](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-### 7.5. Thử các sai lệch có chủ đích trong lab
+### 7.5. Testing Intentional Misalignments in the Lab
 
-Thực hiện từng trường hợp riêng, ghi mốc thời gian và khôi phục baseline sau mỗi lần:
+Perform each case separately, note timestamps, and restore the baseline after each run:
 
-| Thay đổi | Kỳ vọng cần kiểm tra |
+| Change | Expectation to Verify |
 | --- | --- |
-| orders-runtime thay o1 thành o2 | Tên đích thuộc nguồn này là orders-api |
-| shared-checkout thay s1 thành s2 | Cả orders-api và billing-api thuộc danh sách đích |
-| Bỏ annotation apps của shared-checkout rồi sửa data | Đích quay về tên shared-checkout; baseline không có Service đó |
-| Chỉ đặt annotation thành orders-api rồi sửa nguồn chung | orders-api có trong danh sách; billing-api bị bỏ khỏi liên kết |
-| Tắt label config rồi sửa data | Nguồn không đủ điều kiện phát thông báo theo label này |
-| Giữ annotation đúng nhưng làm Service không có endpoint phù hợp | Cần phát hiện điểm đứt ở bước phân giải instance |
-| Annotation đúng nhưng ứng dụng không đọc nguồn | Có thể nhận refresh mà không thay đổi giá trị nghiệp vụ mong muốn |
+| `orders-runtime` changes `o1` to `o2` | Target name for this source is `orders-api` |
+| `shared-checkout` changes `s1` to `s2` | Both `orders-api` and `billing-api` are in the target list |
+| Remove `apps` annotation on `shared-checkout`, then edit data | Target falls back to `shared-checkout`; baseline has no such Service |
+| Set annotation to `orders-api` only, then edit shared source | `orders-api` is in the list; `billing-api` is excluded from the link |
+| Disable `config` label, then edit data | Source is no longer eligible to emit notifications via this label |
+| Keep valid annotation, but leave Service without matching endpoints | Must detect the break at the instance resolution step |
+| Valid annotation, but application does not read the source | May receive refresh without changing the desired business value |
 
-Ví dụ bỏ annotation:
+Example removing the annotation:
 
 ```powershell
 kubectl -n watcher-link-lab annotate configmap shared-checkout spring.cloud.kubernetes.configmap.apps-
 ```
 
-Sau thao tác metadata, tạo một thay đổi data mới có revision riêng để kiểm chứng đường xử lý. Không dựa vào giả định mọi thay đổi annotation đều tự kích hoạt cùng một hành vi như thay đổi data.
+After editing metadata, make a new data change with a distinct revision to test the processing path. Do not assume every annotation edit automatically triggers the exact same behavior as a data edit.
 
-Khôi phục danh sách đích trước khi phát hành một revision tiếp theo:
+Restore the target list before publishing a subsequent revision:
 
 ```powershell
 kubectl -n watcher-link-lab annotate configmap shared-checkout 'spring.cloud.kubernetes.configmap.apps=orders-api,billing-api' --overwrite
@@ -569,25 +569,25 @@ kubectl -n watcher-link-lab label configmap shared-checkout spring.cloud.kuberne
 kubectl -n watcher-link-lab label configmap shared-checkout spring.cloud.kubernetes.config.informer.enabled=true --overwrite
 ```
 
-Việc sửa riêng một nguồn vẫn có thể làm refresh scope xử lý lại các target của instance được thông báo, dù bộ giá trị checkout không đổi. Vì vậy, dùng log nhận/gửi và đúng revision của nguồn đang thử để đánh giá liên kết; không chỉ đếm số targetId đổi.
+Editing a single source can still cause refresh scope to reprocess targets on notified instances, even when checkout values did not change. Therefore, evaluate links using receive/send logs and the exact revision of the source under test—not merely by counting `targetId` changes.
 
-Đừng suy rằng việc bỏ billing-api khỏi annotation là một cách kiểm soát quyền đọc nguồn. Nếu billing-api vẫn có đường đọc shared-checkout, nó có thể lấy dữ liệu mới khi khởi động lại hoặc khi một cơ chế khác kích hoạt refresh.
+Do not assume that removing `billing-api` from the annotation controls read access to the source. If `billing-api` still has a read path to `shared-checkout`, it can pick up the new data upon restart or when another mechanism triggers a refresh.
 
-## 8. Quyền đọc dữ liệu, quyền quan sát và quyền thông báo khác nhau
+## 8. Data-Read Permissions, Watch Permissions, and Notification Permissions Differ
 
-Ba danh tính thường gặp:
+Three common identities:
 
-| Danh tính | Nhiệm vụ |
+| Identity | Responsibility |
 | --- | --- |
-| ServiceAccount của ứng dụng | Đọc nguồn qua API nếu dùng đường đó |
-| ServiceAccount của watcher | Quan sát ConfigMap/Secret và tài nguyên discovery cần thiết |
-| Danh tính truy cập actuator | Được phép thực hiện thao tác quản trị trên ứng dụng |
+| Application's ServiceAccount | Read sources via API if using that path |
+| Watcher's ServiceAccount | Observe ConfigMaps/Secrets and required discovery resources |
+| Identity accessing actuator | Authorized to invoke management operations on the application |
 
-Với ứng dụng chỉ nhận file đã mount, không cần cấp quyền Kubernetes API cho container chỉ vì nó là đích HTTP. Với ứng dụng đọc ConfigMap qua API ở baseline, quyền đọc của nó phải phù hợp với danh sách sources.
+For applications receiving mounted files only, do not grant Kubernetes API permissions to the container just because it is an HTTP target. For applications reading ConfigMaps via the API as in the baseline, their read permissions must align with their `sources` list.
 
-RBAC quản lý quyền theo resource, verb và phạm vi; label chọn nguồn không tự tạo giới hạn quyền đọc ở API server. Xem [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC controls permissions by resource, verb, and scope; source selection labels do not enforce read boundaries on the API server. See [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Lệnh chẩn đoán mẫu nếu người vận hành có quyền impersonate và ServiceAccount watcher thực tế tên configuration-watcher:
+Sample diagnostic commands if an operator has impersonation privileges and the watcher ServiceAccount is named `configuration-watcher`:
 
 ```powershell
 kubectl auth can-i watch configmaps -n watcher-link-lab --as=system:serviceaccount:watcher-link-lab:configuration-watcher
@@ -595,43 +595,43 @@ kubectl auth can-i list services -n watcher-link-lab --as=system:serviceaccount:
 kubectl auth can-i list endpoints -n watcher-link-lab --as=system:serviceaccount:watcher-link-lab:configuration-watcher
 ```
 
-Kết quả can-i chỉ trả lời thao tác cụ thể vừa hỏi, không xác nhận toàn bộ quyền cần cho mọi client hoặc mọi loại nguồn. Nếu theo dõi Secret, kiểm tra chính sách riêng; không cấp quyền rộng toàn cluster chỉ để vượt qua một lỗi thiếu quyền.
+`can-i` results only answer the exact action queried; they do not validate all permissions needed for every client or resource type. If watching Secrets, review their policy separately; do not grant cluster-wide permissions just to bypass a missing-permission error.
 
-Annotation định tuyến cũng là một phần của cấu hình điều phối có tác động vận hành. Người có quyền sửa nó có thể thay đổi nhóm ứng dụng nhận thao tác refresh trong phạm vi watcher thực thi được. Đội sở hữu nguồn cần kiểm soát thay đổi danh sách này cùng với nội dung cấu hình.
+Routing annotations are also part of orchestration configuration with operational impact. Anyone allowed to edit them can change which applications receive refreshes within the watcher's execution scope. Source-owning teams should control changes to this list alongside configuration content.
 
-## 9. Chẩn đoán liên kết sai theo từng bước
+## 9. Diagnosing Broken Links Step by Step
 
-| Hiện tượng | Hướng kiểm tra ưu tiên |
+| Symptom | Priority Area to Inspect |
 | --- | --- |
-| Watcher không xử lý nguồn | Namespace nguồn, label chọn nguồn và bộ lọc informer nếu bật |
-| Có apps nhưng đích không đúng | Khóa annotation có đúng loại ConfigMap/Secret, đúng metadata và đúng chuỗi không? |
-| Watcher dùng tên ConfigMap ngoài dự kiến | Annotation thiếu hoặc rỗng, hoặc cấu hình ở sai vị trí |
-| Tên đích là tên Deployment | Đối chiếu lại Service ID ở đường HTTP |
-| Không có instance đích | Phạm vi discovery, Service, selector, endpoint và RBAC |
-| Instance đúng nhưng POST thất bại | Cổng/path actuator, endpoint exposure, xác thực và kết nối mạng |
-| POST thành công nhưng giá trị cũ | Nguồn có được ứng dụng nạp, có override, có refresh đúng bean và client không? |
-| Một app dùng chung không được cập nhật | Đồ thị phụ thuộc đã đổi nhưng annotation hoặc nguồn của app chưa đổi |
-| Một phần replica còn cũ | Kết quả gửi theo từng instance, vòng đời Pod và trạng thái áp dụng thực tế |
-| Có thông báo sang môi trường khác | Phạm vi discovery nhiều namespace và Service trùng tên |
-| Quá nhiều lần refresh không cần thiết | Danh sách đích rộng, nhiều watcher hoặc nhiều đường kích hoạt chồng nhau |
+| Watcher ignores source | Source namespace, selection label, and informer filter if enabled |
+| `apps` present, yet target is wrong | Is the annotation key correct for ConfigMap/Secret, in metadata, and a valid string? |
+| Watcher uses unexpected ConfigMap name | Missing or empty annotation, or configuration placed in wrong location |
+| Target name is Deployment name | Re-verify the Service ID on the HTTP path |
+| No target instances found | Discovery scope, Service, selector, endpoints, and RBAC |
+| Right instance found, yet POST fails | Actuator port/path, endpoint exposure, authentication, and network connectivity |
+| POST succeeds, yet values stay stale | Is source loaded by app, overridden, or bound to refresh-capable beans/clients? |
+| One shared-source app misses update | Dependency graph changed, yet annotation or app source config was not updated |
+| Some replicas remain stale | Per-instance dispatch results, Pod lifecycle, and actual applied state |
+| Notifications leak to another env | Multi-namespace discovery scope and identically named Services |
+| Excessive unnecessary refreshes | Broad target list, multiple watchers, or overlapping triggers |
 
-Một nguồn chung có thể tác động nhiều replica. Khi thêm một ứng dụng vào danh sách, đánh giá cả số instance nhận thao tác, chi phí tái tạo tài nguyên và khả năng những app đó có hợp đồng cấu hình khác nhau.
+A shared source can affect many replicas. When adding an application to the list, weigh the number of instances receiving operations, resource recreation cost, and the risk that those apps have different configuration contracts.
 
-Không mở rộng danh sách đích như một cách chữa chung cho việc “chưa thấy cập nhật”. Tìm điểm đứt bằng bằng chứng, rồi sửa quan hệ đọc, chọn nguồn, định tuyến hoặc áp dụng tương ứng.
+Do not widen the target list as a blanket fix for "update not seen." Locate the break using evidence, then fix the reading, selection, routing, or application mechanism accordingly.
 
-## 10. Giữ liên kết nhất quán theo vòng đời phát hành
+## 10. Keeping Links Consistent Across Release Lifecycles
 
-Bảng ánh xạ của một nguồn nên ghi rõ:
+A source's mapping sheet should clearly record:
 
-- Namespace, loại và tên tài nguyên.
-- Các ứng dụng đang đọc nó cùng cách đọc.
-- Những ứng dụng cần cập nhật động và tên đích theo transport.
-- Label/annotation được quản lý trong manifest.
-- Phạm vi discovery, đường quản trị và danh tính có quyền truy cập.
-- Bằng chứng cần có để xác nhận từng replica áp dụng phiên bản mới.
+- Namespace, kind, and resource name.
+- Applications reading it and their reading method.
+- Applications requiring dynamic updates and their transport target names.
+- Labels/annotations managed in manifests.
+- Discovery scope, management route, and authorized identities.
+- Evidence required to confirm each replica applied the new version.
 
-Khi thêm hoặc bỏ một consumer, cập nhật cả source list/mount và danh sách thông báo theo hợp đồng mới. Khi đổi tên Service, rà lại annotation; khi đổi tên ConfigMap, rà lại đường đọc và hành vi fallback theo tên. Hai thay đổi đó không tự thay thế cho nhau.
+When adding or removing a consumer, update both the source list/mount and the notification list per the updated contract. When renaming a Service, re-check annotations; when renaming a ConfigMap, re-check the read path and name fallback behavior. The two changes do not substitute for one another.
 
-Nếu nguồn cấu hình có phiên bản, chuyển tham chiếu của ứng dụng và metadata thông báo theo quy trình phát hành có kiểm soát. Thông báo tới một ứng dụng đang tham chiếu nguồn cũ không tự chuyển nó sang nguồn mới.
+If a configuration source is versioned, transition the application reference and notification metadata via a controlled release process. Notifying an application still referencing the old source does not switch it to the new source.
 
-Liên kết đạt mục tiêu khi có thể lần theo một thay đổi từ **đúng tài nguyên**, qua **đúng tên đích**, tới **đúng tập instance**, rồi kiểm chứng **đúng hành vi cần thay đổi**. DiscoveryClient giúp tìm instance, Configuration Watcher giúp phát thông báo, còn ứng dụng chịu trách nhiệm đọc và áp dụng dữ liệu theo cơ chế được hỗ trợ. Chỉ bổ sung các tính năng Spring Cloud Kubernetes mà đường triển khai thực sự cần.
+Linking succeeds when you can trace a change from **the right resource**, through **the right target name**, to **the right set of instances**, and verify **the right behavior changed**. DiscoveryClient helps find instances, Configuration Watcher helps emit notifications, and the application remains responsible for reading and applying data via supported mechanisms. Add only the Spring Cloud Kubernetes features that the deployment path actually requires.

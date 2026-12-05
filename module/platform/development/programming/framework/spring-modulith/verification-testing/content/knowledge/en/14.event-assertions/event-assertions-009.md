@@ -1,63 +1,63 @@
-# Kiểm tra listener xử lý event
+# Testing Event Listeners
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Event assertions** của học phần **Spring Modulith Verification & Testing**, một bài kiểm thử xác nhận event đã được phát mới bao phủ **phía phát (publisher)**. Nếu module nhận có listener xử lý event, cần kiểm tra tiếp **phía nhận (consumer)**: listener có được gọi đúng điều kiện, tạo ra kết quả nghiệp vụ nào, và có xử lý an toàn khi event đến lặp lại hay không.
+In the **Event assertions** chapter of the **Spring Modulith Verification & Testing** module, a test confirming that an event was published only covers the **publishing side (publisher)**. When a receiving module has a listener processing that event, we also need to verify the **receiving side (consumer)**: is the listener invoked under the right conditions, what business outcome does it produce, and does it handle duplicate events safely?
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt hợp đồng **publish event** với hợp đồng **listener xử lý event**.
-- Dùng `@ApplicationModuleTest` để kiểm thử listener trong phạm vi một application module, kích hoạt nó bằng một event từ API công khai của module khác.
-- Xác minh **side effect** của listener, payload event kết quả và số lần xử lý có ý nghĩa nghiệp vụ.
-- Dùng `PublishedEvents` cho hành vi đồng bộ, đồng thời nhận diện khi nào cần `Scenario` để chờ listener bất đồng bộ hoặc listener sau commit.
-- Thiết kế test cho trường hợp event trùng, sai khóa tương quan, transaction rollback và lỗi từ listener.
-- Kết hợp kiểm thử hành vi listener với `ApplicationModules.verify()` và quality gate trong CI để ngăn hồi quy và phụ thuộc sai giữa các module.
+- Distinguish the **event-publishing** contract from the **listener event-handling** contract.
+- Use `@ApplicationModuleTest` to test a listener within a single application module by triggering it with an event from another module's public API.
+- Verify listener **side effects**, follow-up event payloads, and business-meaningful execution counts.
+- Use `PublishedEvents` for synchronous behavior, and recognize when `Scenario` is needed to wait for asynchronous or post-commit listeners.
+- Design tests for duplicate events, mismatched correlation keys, transaction rollbacks, and listener errors.
+- Combine listener behavior tests with `ApplicationModules.verify()` and CI quality gates to prevent regressions and improper inter-module dependencies.
 
-## 1. Vì sao kiểm tra publisher chưa đủ?
+## 1. Why Testing Only the Publisher Is Not Enough
 
-Giả sử ứng dụng có module `orders` và `notifications`:
+Suppose an application has `orders` and `notifications` modules:
 
-1. `orders` hoàn tất xác nhận đơn và phát `OrderConfirmed`.
-2. `notifications` nhận `OrderConfirmed` và chuẩn bị một bản ghi thông báo.
-3. Sau khi chuẩn bị thành công, `notifications` phát `NotificationPrepared` để thông báo một mốc xử lý tiếp theo.
+1. `orders` finishes confirming an order and publishes `OrderConfirmed`.
+2. `notifications` receives `OrderConfirmed` and prepares a notification record.
+3. After preparing successfully, `notifications` publishes `NotificationPrepared` to signal the next milestone.
 
-Nếu chỉ kiểm tra:
+If you only verify:
 
 ```java
 assertThat(events.ofType(OrderConfirmed.class)).hasSize(1);
 ```
 
-ta chỉ biết event nguồn đã được phát. Test đó **không chứng minh** listener của `notifications` tồn tại trong application context, được gọi, tạo dữ liệu đúng hay không tạo trùng dữ liệu khi nhận event lặp.
+you only know the initial event was published. That test **does not prove** that the listener in `notifications` exists in the application context, was invoked, created the right data, or avoids creating duplicate records when receiving repeated events.
 
-Ngược lại, một test kiểm tra trạng thái mà listener tạo ra có thể phát hiện các lỗi như:
+Conversely, a test checking the state created by the listener can catch bugs such as:
 
-- Listener không được đăng ký vì nằm ngoài phạm vi bootstrap hoặc có annotation sai.
-- Listener nhận event nhưng dùng sai `orderId` hoặc `customerId`.
-- Listener được gọi nhưng bỏ qua nhánh nghiệp vụ và không tạo bản ghi.
-- Listener phát `NotificationPrepared` trước khi chuẩn bị thông báo thành công.
-- Event được gửi lại dẫn đến bản ghi hoặc thông báo trùng lặp.
-- Listener hậu commit không chạy vì transaction nguồn đã rollback hoặc chưa commit.
+- Listener is not registered because it is outside bootstrap scope or mis-annotated.
+- Listener receives the event but uses the wrong `orderId` or `customerId`.
+- Listener is invoked but skips the business branch and creates no record.
+- Listener publishes `NotificationPrepared` before preparing the notification succeeds.
+- Redelivered events cause duplicate records or notifications.
+- Post-commit listener never runs because the source transaction rolled back or never committed.
 
-**Cách đặt câu hỏi đúng:** “Sau khi listener nhận event X của giao dịch A, trạng thái nghiệp vụ Y nào phải tồn tại, và event kết quả Z nào (nếu có) phải được phát?”
+**The right question to ask:** "After the listener receives event X for transaction A, what business state Y must exist, and what result event Z (if any) must be published?"
 
-| Câu hỏi | Phép kiểm phù hợp |
+| Question | Appropriate check |
 | --- | --- |
-| Publisher có phát `OrderConfirmed`? | `PublishedEvents.ofType(OrderConfirmed.class)` |
-| Listener có chuẩn bị dữ liệu thông báo cho đúng đơn? | Kiểm tra trạng thái mà listener ghi vào store/repository |
-| Listener có phát event kết quả sau khi xử lý? | `PublishedEvents.ofType(NotificationPrepared.class)`, lọc theo ID |
-| Listener chạy bất đồng bộ đã hoàn tất chưa? | `Scenario` hoặc chờ side effect với timeout |
-| Listener sau commit có chạy khi rollback không? | Test transaction commit/rollback rõ ràng |
-| Consumer có phụ thuộc sai package nội bộ của publisher? | `ApplicationModules.verify()` |
+| Did the publisher emit `OrderConfirmed`? | `PublishedEvents.ofType(OrderConfirmed.class)` |
+| Did the listener prepare notification data for the right order? | Inspect the state the listener wrote to the store/repository |
+| Did the listener emit a result event after processing? | `PublishedEvents.ofType(NotificationPrepared.class)`, filtered by ID |
+| Has an asynchronous listener finished? | `Scenario` or wait for side effects with timeout |
+| Does a post-commit listener run on rollback? | Explicit transaction commit/rollback test |
+| Does the consumer depend on publisher internal packages? | `ApplicationModules.verify()` |
 
-## 2. Ba lớp bằng chứng trong kiểm thử listener
+## 2. Three Layers of Evidence in Listener Testing
 
-Khi xem listener như một đơn vị nghiệp vụ, nên phân biệt:
+When treating a listener as a business unit, distinguish:
 
-**Bằng chứng 1 — Có tín hiệu đầu vào.** Test phát một event có loại và payload được định nghĩa rõ. Đây là *stimulus* để kiểm tra listener; trong bài test tập trung vào consumer, không nhất thiết phải chạy toàn bộ module publisher.
+**Evidence 1 — Input signal.** The test publishes an event with a well-defined type and payload. This is the *stimulus* to test the listener; in a consumer-focused test, running the entire publisher module is unnecessary.
 
-**Bằng chứng 2 — Có kết quả do listener tạo.** Ví dụ, một notification record được tạo cho `orderId` chính xác. Đó mới là bằng chứng quan trọng rằng listener đã thực hiện công việc.
+**Evidence 2 — Outcome produced by the listener.** For example, a notification record created for the exact `orderId`. This is the essential proof that the listener performed its job.
 
-**Bằng chứng 3 — Có event kết quả, nếu hợp đồng yêu cầu.** Sau khi chuẩn bị thông báo, listener công bố `NotificationPrepared` với thông tin đúng. Event kết quả bổ sung tín hiệu quan sát, nhưng không thể thay thế hoàn toàn kiểm tra database nếu hợp đồng còn yêu cầu dữ liệu đã commit.
+**Evidence 3 — Result event, if required by contract.** After preparing the notification, the listener publishes `NotificationPrepared` with accurate details. Result events add observability, though they cannot fully replace database checks when the contract also requires committed persistence.
 
 ```mermaid
 sequenceDiagram
@@ -70,21 +70,21 @@ sequenceDiagram
     Test->>Pub: publishEvent(OrderConfirmed)
     Pub->>Listener: on(OrderConfirmed)
     Listener->>Store: insertIfAbsent(orderId, ...)
-    alt Chuẩn bị mới thành công
+    alt Newly prepared successfully
         Listener->>Pub: publishEvent(NotificationPrepared)
-        Pub-->>Seen: ghi nhận NotificationPrepared
-    else Event bị gửi lặp
-        Listener-->>Test: không tạo thêm bản ghi/event kết quả
+        Pub-->>Seen: captures NotificationPrepared
+    else Event delivered repeatedly
+        Listener-->>Test: creates no extra record/result event
     end
-    Test->>Store: kiểm tra kết quả với orderId
-    Test->>Seen: kiểm tra event kết quả theo orderId
+    Test->>Store: check result by orderId
+    Test->>Seen: check result event by orderId
 ```
 
-Trong phần ví dụ chính, listener dùng `@EventListener` **đồng bộ**, đồng thời lưu kết quả vào một store trong bộ nhớ để tách riêng mục tiêu kiểm tra event dispatch và xử lý listener. Phần sau sẽ bàn về JPA, commit và xử lý bất đồng bộ trong production.
+In the main example, the listener uses a **synchronous** `@EventListener` and persists results in an in-memory store to separate event-dispatch and listener-processing verification. Later sections address JPA, commits, and production asynchronous execution.
 
-## 3. Tổ chức code theo ranh giới application module
+## 3. Organizing Code Along Application Module Boundaries
 
-Ví dụ ứng dụng Java 17+, Spring Boot và Spring Modulith có hai module:
+This Java 17+, Spring Boot, and Spring Modulith example has two modules:
 
 ```text
 com.example.shop
@@ -92,17 +92,17 @@ com.example.shop
 │   └── OrderConfirmed.java          # Public event contract
 └── notifications
     ├── NotificationListener.java    # Consumer
-    ├── NotificationPrepared.java    # Event kết quả
-    ├── NotificationRecord.java      # Dữ liệu trạng thái
-    ├── NotificationStore.java       # Store demo trong bộ nhớ
+    ├── NotificationPrepared.java    # Result event
+    ├── NotificationRecord.java      # State data
+    ├── NotificationStore.java       # In-memory demo store
     └── NotificationListenerTests.java
 ```
 
-Đặt `OrderConfirmed` trong API công khai của module `orders`, để `notifications` chỉ cần import **kiểu event công khai**. Consumer không cần biết `orders.internal.OrderRepository`, JPA entity hoặc cách module `orders` xử lý transaction.
+Place `OrderConfirmed` in the public API of the `orders` module so `notifications` only imports the **public event type**. The consumer does not need to know `orders.internal.OrderRepository`, JPA entities, or how `orders` handles transactions.
 
-### 3.1. Event đầu vào: OrderConfirmed
+### 3.1. Input Event: OrderConfirmed
 
-Tệp `src/main/java/com/example/shop/orders/OrderConfirmed.java`:
+File `src/main/java/com/example/shop/orders/OrderConfirmed.java`:
 
 ```java
 package com.example.shop.orders;
@@ -116,11 +116,11 @@ public record OrderConfirmed(
 }
 ```
 
-`orderId` là khóa tương quan; `customerId` là định danh khách hàng, còn `channel` là kênh cần chuẩn bị thông báo. Ví dụ dùng kênh `EMAIL` nhưng **không gửi email thật**. Trong hệ thống thực tế, dữ liệu đưa vào event phải được nghiệp vụ xác thực và chỉ gồm thông tin consumer có quyền sử dụng.
+`orderId` is the correlation key; `customerId` is the customer identifier; `channel` is the channel to prepare a notification for. The example uses channel `EMAIL` without **actually sending email**. In a real system, data placed in events must be validated by business rules and include only details consumers are authorized to use.
 
-### 3.2. Kết quả nghiệp vụ và event đầu ra
+### 3.2. Business Result and Output Event
 
-Tệp `NotificationRecord.java`:
+File `NotificationRecord.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -135,7 +135,7 @@ public record NotificationRecord(
 }
 ```
 
-Tệp `NotificationPrepared.java`:
+File `NotificationPrepared.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -148,11 +148,11 @@ public record NotificationPrepared(
 }
 ```
 
-Hai loại kết quả mang ý nghĩa khác nhau: `NotificationRecord` là dữ liệu mà listener đã tạo, còn `NotificationPrepared` là thông báo nghiệp vụ rằng bước chuẩn bị hoàn tất. Không nên dùng việc có event `NotificationPrepared` để kết luận một database bên ngoài đã commit, trừ khi quy ước phát event và test transaction thực sự bảo đảm điều đó.
+These two outputs mean different things: `NotificationRecord` is the data created by the listener, while `NotificationPrepared` is the business notification that preparation is complete. Never use the presence of `NotificationPrepared` to conclude an external database committed, unless your event-publishing convention and transaction tests genuinely guarantee it.
 
-### 3.3. Store demo có tính chống trùng
+### 3.3. Deduplicating Demo Store
 
-Tệp `NotificationStore.java`:
+File `NotificationStore.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -184,13 +184,13 @@ public class NotificationStore {
 }
 ```
 
-`putIfAbsent` là thao tác nguyên tử trên `ConcurrentHashMap`; nếu nhận cùng `orderId` nhiều lần, store demo không ghi đè bản ghi đang có. Hợp đồng ví dụ là **một thông báo được chuẩn bị cho mỗi đơn**, do đó sự kiện kết quả chỉ nên phát khi `insertIfAbsent` trả về `true`.
+`putIfAbsent` is an atomic operation on `ConcurrentHashMap`; if the same `orderId` arrives multiple times, the demo store does not overwrite the existing record. The example contract is **one notification prepared per order**, so the result event is published only when `insertIfAbsent` returns `true`.
 
-Đây là **fake store trong bộ nhớ**, không tham gia transaction database, không bền vững khi ứng dụng khởi động lại và không đủ để bảo đảm idempotency giữa nhiều instance. Trong ứng dụng thật, dùng repository với ràng buộc duy nhất theo `orderId` và transaction thích hợp.
+This is an **in-memory fake store**: it does not participate in database transactions, does not survive restarts, and is insufficient for multi-instance idempotency. In a real application, use a repository with a unique constraint on `orderId` and proper transactions.
 
-### 3.4. Listener đồng bộ thực hiện nghiệp vụ
+### 3.4. Synchronous Listener Performing Business Logic
 
-Tệp `NotificationListener.java`:
+File `NotificationListener.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -230,13 +230,13 @@ public class NotificationListener {
 }
 ```
 
-Ở cấu hình `ApplicationEventMulticaster` mặc định đồng bộ, khi `publishEvent(new OrderConfirmed(…))` hoàn tất, listener trên cũng đã chạy trên luồng xử lý hiện tại. Vì thế test có thể kiểm tra store và event kết quả **ngay sau lời gọi publish**.
+Under Spring's default synchronous `ApplicationEventMulticaster`, by the time `publishEvent(new OrderConfirmed(…))` finishes, the listener has already executed on the current thread. Therefore, tests can inspect the store and result event **immediately after the publish call**.
 
-Điều này phụ thuộc vào cấu hình dispatch thực tế: nếu ứng dụng tự cấu hình multicaster bất đồng bộ hoặc thêm `@Async`, kết luận về thời điểm hoàn tất sẽ thay đổi. Không suy diễn rằng mọi Spring event listener luôn đồng bộ.
+This depends on the actual dispatch configuration: if the application configures an asynchronous multicaster or adds `@Async`, completion timing changes. Never assume all Spring event listeners are always synchronous.
 
-## 4. Test listener bằng @ApplicationModuleTest
+## 4. Testing the Listener with @ApplicationModuleTest
 
-Thư viện `spring-modulith-starter-test` cung cấp `@ApplicationModuleTest` và `PublishedEvents`. Với Maven, thêm dependency test (quản lý version thông qua Spring Modulith BOM của dự án):
+`spring-modulith-starter-test` provides `@ApplicationModuleTest` and `PublishedEvents`. With Maven, add the test dependency (version managed via your project's Spring Modulith BOM):
 
 ```xml
 <dependency>
@@ -246,9 +246,9 @@ Thư viện `spring-modulith-starter-test` cung cấp `@ApplicationModuleTest` v
 </dependency>
 ```
 
-Đặt lớp test trong package `com.example.shop.notifications` để `@ApplicationModuleTest` khởi động application module `notifications`. Test có thể **phát trực tiếp `OrderConfirmed`** bằng `ApplicationEventPublisher` để kích hoạt consumer, vì mục tiêu đang là xác minh listener; không cần gọi service nội bộ của module `orders`.
+Place the test class in package `com.example.shop.notifications` so `@ApplicationModuleTest` bootstraps the `notifications` application module. The test can **directly publish `OrderConfirmed`** via `ApplicationEventPublisher` to trigger the consumer, since the goal is verifying the listener; there is no need to invoke internal services of `orders`.
 
-Tệp `src/test/java/com/example/shop/notifications/NotificationListenerTests.java`:
+File `src/test/java/com/example/shop/notifications/NotificationListenerTests.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -295,11 +295,11 @@ class NotificationListenerTests {
         UUID orderId = testOrderId();
         UUID customerId = UUID.randomUUID();
 
-        // Given + When: phát event công khai từ module orders.
+        // Given + When: publish public event from the orders module.
         publisher.publishEvent(
                 new OrderConfirmed(orderId, customerId, "EMAIL"));
 
-        // Then (1): xác minh side effect của listener.
+        // Then (1): verify listener side effect.
         assertThat(store.findByOrderId(orderId))
                 .contains(new NotificationRecord(
                         orderId,
@@ -307,7 +307,7 @@ class NotificationListenerTests {
                         "EMAIL",
                         "ORDER_CONFIRMED"));
 
-        // Then (2): xác minh event kết quả, không chỉ event nguồn.
+        // Then (2): verify result event, not just initial event.
         var prepared = events.ofType(NotificationPrepared.class)
                 .matching(event -> orderId.equals(event.orderId()));
 
@@ -327,7 +327,7 @@ class NotificationListenerTests {
         var input = new OrderConfirmed(
                 orderId, customerId, "EMAIL");
 
-        // Khi nguồn phát lại cùng một event.
+        // When source re-publishes the same event.
         publisher.publishEvent(input);
         publisher.publishEvent(input);
 
@@ -338,12 +338,12 @@ class NotificationListenerTests {
                         "EMAIL",
                         "ORDER_CONFIRMED"));
 
-        // Event kết quả chỉ phát ở lần tạo mới thành công.
+        // Result event is only published on the first successful creation.
         assertThat(events.ofType(NotificationPrepared.class)
                 .matching(event -> orderId.equals(event.orderId())))
                 .hasSize(1);
 
-        // Không lẫn số lượng event nguồn với số lần side effect.
+        // Do not confuse source event count with side-effect count.
         assertThat(events.ofType(OrderConfirmed.class)
                 .matching(event -> orderId.equals(event.orderId())))
                 .hasSize(2);
@@ -382,51 +382,51 @@ class NotificationListenerTests {
 }
 ```
 
-### 4.1. Test chứng minh điều gì?
+### 4.1. What Do the Tests Prove?
 
-**Test thứ nhất:** listener được kích hoạt bằng event công khai; store có đúng bản ghi với `orderId`, `customerId` và kênh mong đợi; đồng thời có **đúng một** `NotificationPrepared` cho đơn. Nếu xóa `@EventListener` hoặc bỏ bước ghi store, assertion side effect sẽ fail.
+**First test:** the listener is triggered by the public event; the store holds the exact record with the expected `orderId`, `customerId`, and channel; and there is **exactly one** `NotificationPrepared` for the order. Removing `@EventListener` or omitting the store write will fail the side-effect assertion.
 
-**Test thứ hai:** nhận **hai event đầu vào** không được tạo **hai kết quả nghiệp vụ**. Đây là yêu cầu *idempotency* đã được mô hình hóa trong listener và store. Assertion đếm event nguồn bằng 2 để phân biệt rõ sự kiện đầu vào được gửi lặp với event kết quả chỉ phát một lần.
+**Second test:** receiving **two input events** must not create **two business results**. This is the *idempotency* requirement modeled in the listener and store. Asserting that the source event count equals 2 distinguishes repeated input events from a single result event.
 
-**Test thứ ba:** bảo đảm listener không trộn thông tin giữa các đơn. Chỉ kiểm tra tổng số bằng 2 là chưa đủ, vì có thể cả hai event kết quả thuộc cùng một `orderId`; cần lọc theo từng ID.
+**Third test:** ensures the listener does not mix data across orders. Checking only a total count of 2 is insufficient, because both result events could belong to the same `orderId`; filtering per ID is necessary.
 
-Các test dùng UUID mới và xóa record sau khi chạy để hạn chế nhiễu từ test khác trong cùng Spring context. Với test chạy song song, phải có fixture và store cô lập theo test; demo store chung không phải mô hình tối ưu để triển khai quy mô lớn.
+Tests use fresh UUIDs and delete records afterward to limit interference from other tests in the same Spring context. For parallel test execution, fixtures and stores must be isolated per test; a shared demo store is not suitable for large-scale deployment.
 
-### 4.2. Tại sao không dùng Mockito.verify(listener).on(…) làm kiểm chứng chính?
+### 4.2. Why Not Use Mockito.verify(listener).on(…) as Primary Verification?
 
-`verify(listener).on(event)` có thể hữu ích trong unit test của một component, nhưng nó mới xác minh **lời gọi phương thức**, chưa chứng minh kết quả nghiệp vụ có đúng. Test bên trên chủ đích quan sát:
+`verify(listener).on(event)` can be useful in a component unit test, yet it only verifies **a method invocation**, not whether the business result is correct. The tests above intentionally observe:
 
-- Dữ liệu mà listener thực sự tạo.
-- Event kết quả phát ra sau khi công việc thành công.
-- Sự an toàn khi event bị gửi trùng.
+- The data the listener actually created.
+- The result event published after the work succeeded.
+- Safety when an event is delivered twice.
 
-Điều này giúp test ít phụ thuộc vào cách triển khai nội bộ của listener. Nếu listener chuyển từ một service sang nhiều service hỗ trợ mà hợp đồng side effect không đổi, test vẫn có giá trị.
+This keeps tests loosely coupled to the listener's internal implementation. If the listener delegates from one service to several helper services while preserving the side-effect contract, the tests remain valid.
 
-## 5. Tách unit test và module integration test
+## 5. Separating Unit Tests and Module Integration Tests
 
-Cả hai tầng kiểm thử đều có ích, nhưng bảo vệ các rủi ro khác nhau:
+Both testing layers are valuable, yet they guard against different risks:
 
-| Tầng | Kích hoạt | Kiểm chứng được | Chưa kiểm chứng được |
+| Layer | Trigger | What it verifies | What it does not yet verify |
 | --- | --- | --- | --- |
-| Unit test listener | Gọi trực tiếp `listener.on(event)` | Quy tắc rẽ nhánh, mapping, tương tác với dependency giả lập | Spring đăng ký listener, dispatch, transaction |
-| `@ApplicationModuleTest` đồng bộ | `publisher.publishEvent(event)` | Listener được Spring quản lý và tạo side effect trong module | Listener sau commit/async ở module chưa bootstrap |
-| Module/integration test với listener hậu commit | Kích hoạt transaction thật, commit rồi chờ trạng thái | Cơ chế transaction, xử lý async, persistence | Vận chuyển liên process nếu không dùng broker thật |
-| End-to-end với hạ tầng ngoài | Request nghiệp vụ thật rồi quan sát consumer | Tuyến xử lý đã cấu hình end-to-end | Những chế độ lỗi không được dựng tình huống |
+| Listener unit test | Direct call `listener.on(event)` | Branching rules, mapping, interactions with mocked dependencies | Spring listener registration, dispatch, transactions |
+| Synchronous `@ApplicationModuleTest` | `publisher.publishEvent(event)` | Spring-managed listener and in-module side effects | Post-commit/async listeners in unbootstrapped modules |
+| Module/integration test with post-commit listener | Trigger real transaction, commit, then await state | Transaction mechanics, async handling, persistence | Cross-process delivery if not using a real broker |
+| End-to-end with external infrastructure | Real business request then observe consumer | Configured end-to-end pipeline | Failure modes not simulated |
 
-Khi chỉ muốn kiểm tra quy tắc của listener, unit test nhanh và dễ chẩn đoán. Khi muốn bảo vệ **sự tích hợp với Spring event mechanism**, cần ít nhất một bài test khởi tạo application context và phát event qua publisher.
+When you only want to check listener rules, unit tests are fast and easy to diagnose. When you want to protect **integration with Spring's event mechanism**, you need at least one test that initializes an application context and publishes events through the publisher.
 
-## 6. Khi listener chạy bất đồng bộ
+## 6. When the Listener Runs Asynchronously
 
-Nếu listener có `@Async`, hoặc sử dụng `@ApplicationModuleListener` của Spring Modulith, lời gọi phát event có thể trả về **trước** khi listener hoàn tất. Vì vậy, assertion tức thì có thể tạo lỗi không ổn định:
+If a listener uses `@Async` or Spring Modulith's `@ApplicationModuleListener`, the publish call can return **before** the listener finishes. Therefore, immediate assertions can cause flaky failures:
 
 ```java
 publisher.publishEvent(new OrderConfirmed(orderId, customerId, "EMAIL"));
 
-// Có thể quá sớm nếu listener chạy bất đồng bộ!
+// May be too early if listener runs asynchronously!
 assertThat(store.findByOrderId(orderId)).isPresent();
 ```
 
-Trường hợp này nên dùng `Scenario` để gắn **stimulus** với **điều kiện chờ**. Giả sử listener sau khi xử lý thành công phát `NotificationPrepared`, test có thể viết:
+In this case, use `Scenario` to tie the **stimulus** to a **wait condition**. Suppose after succeeding, the listener publishes `NotificationPrepared`; the test can be written as:
 
 ```java
 package com.example.shop.notifications;
@@ -463,44 +463,44 @@ class AsyncNotificationListenerTests {
 }
 ```
 
-Đây là **mẫu cho một listener bất đồng bộ** đã được cấu hình trong Spring context. Để thực sự kiểm tra hành vi async, listener phải có cơ chế thực thi async (`@Async` cần `@EnableAsync` phù hợp, còn `@ApplicationModuleListener` dùng ngữ nghĩa của Spring Modulith), và test phải bootstrap đúng bean đó. Nếu chạy với `NotificationListener` đồng bộ ở mục 3, test vẫn có thể pass nhưng chỉ chứng minh event kết quả đến, **không chứng minh công việc chạy ở thread khác**.
+This is a **template for an asynchronous listener** configured in the Spring context. To genuinely test async behavior, the listener must have async execution enabled (`@Async` requires `@EnableAsync`, while `@ApplicationModuleListener` uses Spring Modulith's semantics), and the test must bootstrap that bean. If run against the synchronous `NotificationListener` from section 3, the test can still pass, yet it only proves the result event arrived—**not that work ran on another thread**.
 
-`Scenario` chờ đúng loại `NotificationPrepared` và khóa tương quan. Chờ `OrderConfirmed` sẽ là false positive nếu listener gặp lỗi vì event nguồn đã được publish trước khi consumer xử lý.
+`Scenario` waits for the right `NotificationPrepared` type and correlation key. Waiting for `OrderConfirmed` would be a false positive if the listener failed, since the initial event was published before the consumer ran.
 
-> Việc `Scenario` quan sát event kết quả không tự chứng minh một transaction ghi database bên trong listener đã commit. Nếu listener phát event trước commit, test có thể thấy event khi bản ghi vẫn chưa được đọc từ một transaction khác. Khi hợp đồng yêu cầu dữ liệu bền vững, hãy chờ trạng thái repository/database đã commit.
+> `Scenario` observing a result event does not itself prove that a database-writing transaction inside the listener committed. If the listener publishes the event before commit, the test can observe the event while the record is still invisible from another transaction. When the contract requires durable data, wait for committed repository/database state.
 
-## 7. Listener sau commit và transaction
+## 7. Post-Commit Listeners and Transactions
 
-Khi `orders` phát `OrderConfirmed` bên trong transaction, listener có thể được cấu hình nhận sự kiện **sau commit**:
+When `orders` publishes `OrderConfirmed` inside a transaction, a listener can be configured to receive the event **after commit**:
 
 ```java
 @TransactionalEventListener(
         phase = TransactionPhase.AFTER_COMMIT)
 public void on(OrderConfirmed event) {
-    // Công việc sau khi transaction nguồn commit.
+    // Work after the source transaction commits.
 }
 ```
 
-Đoạn trên là ví dụ phương thức listener; import cần có là `org.springframework.transaction.event.TransactionalEventListener` và `org.springframework.transaction.event.TransactionPhase`. Một event **được phát trong transaction** và việc listener **được gọi sau commit** là hai thời điểm khác nhau.
+This is a listener method example; required imports are `org.springframework.transaction.event.TransactionalEventListener` and `org.springframework.transaction.event.TransactionPhase`. An event **published inside a transaction** and a listener **invoked after commit** are two different points in time.
 
-| Trường hợp | Event nguồn được publish? | Listener AFTER_COMMIT chạy? |
+| Case | Source event published? | `AFTER_COMMIT` listener runs? |
 | --- | --- | --- |
-| Đang trong transaction, chưa commit | Có thể đã publish | Chưa |
-| Commit thành công | Có | Có, khi callback được thực thi |
-| Transaction rollback | Có thể đã publish | Không |
-| Publish ngoài transaction với `fallbackExecution = false` | Có | Không |
+| Inside transaction, uncommitted | May already be published | Not yet |
+| Commit succeeds | Yes | Yes, when callback runs |
+| Transaction rolls back | May already be published | No |
+| Published outside transaction with `fallbackExecution = false` | Yes | No |
 
-Nếu test nằm trong transaction được tự động rollback, listener `AFTER_COMMIT` có thể không chạy dù xử lý nghiệp vụ của service đã tới bước `publishEvent`. Khi test listener hậu commit:
+If a test runs inside a transaction that automatically rolls back, the `AFTER_COMMIT` listener may not execute even though the service's business logic reached `publishEvent`. When testing post-commit listeners:
 
-1. Tạo một transaction thật và để nó **commit**; dùng `Scenario` hoặc `TransactionTemplate` có ranh giới rõ ràng.
-2. Chờ listener hoàn tất nếu nó bất đồng bộ.
-3. Kiểm tra **side effect thực tế**, không chỉ sự hiện diện của event nguồn.
-4. Viết thêm test rollback để khẳng định **không có side effect hậu commit**.
-5. Dọn dữ liệu đã commit bằng cơ chế phù hợp. Không mặc định mọi thay đổi của stimulus trong `Scenario` đều được rollback cùng test.
+1. Create a real transaction and let it **commit**; use `Scenario` or `TransactionTemplate` with explicit boundaries.
+2. Wait for the listener to finish if it is asynchronous.
+3. Verify **actual side effects**, not just the presence of the source event.
+4. Add a rollback test to confirm **no post-commit side effects occurred**.
+5. Clean up committed data appropriately. Never assume all stimulus changes in `Scenario` roll back with the test.
 
-### 7.1. Ví dụ định hướng với @ApplicationModuleListener
+### 7.1. Pattern Example with @ApplicationModuleListener
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để tổ chức listener module xử lý event theo cơ chế transaction và bất đồng bộ. Một consumer trong module `notifications` có thể được tổ chức như sau:
+Spring Modulith provides `@ApplicationModuleListener` to structure module listeners with transactional and asynchronous event handling. A consumer in the `notifications` module can be structured like this:
 
 ```java
 package com.example.shop.notifications;
@@ -528,11 +528,11 @@ class PersistentNotificationListener {
 }
 ```
 
-Đoạn mã này **minh họa cách tổ chức**, giả định dự án đã định nghĩa `NotificationRepository`, `NotificationEntity` và datasource/transaction manager phù hợp. Không ghép cả bean `NotificationListener` đồng bộ từ phần trước và `PersistentNotificationListener` vào cùng một test context rồi mặc định chỉ có một consumer; khi cả hai tồn tại, cả hai đều có thể nhận event.
+This snippet **illustrates structure**, assuming the project already defines `NotificationRepository`, `NotificationEntity`, and an appropriate datasource/transaction manager. Do not put both the synchronous `NotificationListener` bean from earlier and `PersistentNotificationListener` into the same test context and assume only one consumer exists; when both exist, both can receive the event.
 
-Với listener JPA thật, assertion đáng tin cậy cần kiểm tra bản ghi trong database **sau khi transaction lưu của listener đã hoàn thành**. Nếu đã có `Scenario` hỗ trợ chờ thay đổi trạng thái trong phiên bản Spring Modulith của dự án, hãy dùng cơ chế đó để đợi repository trả về bản ghi đúng `orderId` và verify nội dung.
+With a real JPA listener, a reliable assertion must check the database record **after the listener's saving transaction finishes**. If `Scenario` supports waiting for state changes in your Spring Modulith version, use that mechanism to wait until the repository returns the record for `orderId` and verify its content.
 
-Khi cần chờ bằng thư viện chuyên dụng như Awaitility, có thể dùng mẫu sau **sau khi stimulus đã được commit**:
+When waiting with a dedicated library such as Awaitility, you can use the following pattern **after the stimulus has committed**:
 
 ```java
 await()
@@ -545,64 +545,64 @@ await()
         });
 ```
 
-Đoạn này cần `org.awaitility.Awaitility.await` (static import), `java.time.Duration` và dependency Awaitility ở test scope; `repository`, `orderId`, `expectedCustomerId` là fixture của bài integration test có repository thật. Nó chỉ là **phần chờ assertion**, không thay thế bước kích hoạt transaction trong test. Không dùng `Thread.sleep(…)` tùy ý vì thời gian xử lý có thể thay đổi theo tải CI.
+This snippet requires `org.awaitility.Awaitility.await` (static import), `java.time.Duration`, and the Awaitility dependency in test scope; `repository`, `orderId`, and `expectedCustomerId` are fixtures from an integration test with a real repository. It is only the **assertion-waiting part**, not a replacement for triggering transactions in the test. Never use arbitrary `Thread.sleep(…)` calls because processing duration varies under CI load.
 
-### 7.2. Test listener lỗi như thế nào?
+### 7.2. How to Test Listener Failures?
 
-Trong listener đồng bộ, exception có thể lan về phía `publishEvent(…)` theo cấu hình multicaster mặc định; một unit test nên xác minh tình huống dữ liệu sai, lỗi từ dependency hoặc rollback theo hợp đồng. Với `@Async` hoặc `@ApplicationModuleListener`, exception có thể xảy ra ở thread khác, sau khi stimulus đã trả về. Test lúc đó không thể chỉ dùng `assertThatThrownBy(() -> publisher.publishEvent(...))` để kết luận consumer đã thất bại.
+In a synchronous listener, exceptions can propagate back to `publishEvent(…)` under default multicaster settings; a unit test should verify invalid data, dependency failures, or rollbacks per contract. With `@Async` or `@ApplicationModuleListener`, exceptions can occur on another thread after the stimulus has returned. In that case, tests cannot simply use `assertThatThrownBy(() -> publisher.publishEvent(...))` to conclude the consumer failed.
 
-Thay vào đó, hãy kiểm tra trạng thái xử lý lỗi, bản ghi retry/dead letter, event thất bại hoặc side effect theo cơ chế mà ứng dụng thật triển khai. Nếu có Event Publication Registry, việc publication được ghi nhận và đánh dấu hoàn tất là một quan sát bổ sung; **số lượng record trong registry không tự đồng nhất với số lần listener xử lý thành công**, vì registry theo dõi publication cho các listener mục tiêu.
+Instead, inspect error-handling state, retry/dead-letter records, failure events, or side effects per the real application's mechanism. With an Event Publication Registry, publications being recorded and marked completed is an additional observation; **the number of registry records does not automatically equal the number of successful listener executions**, because the registry tracks publications for target listeners.
 
-## 8. Idempotency và event được giao lại
+## 8. Idempotency and Redelivered Events
 
-Một listener có thể nhận cùng event nhiều lần vì retry, redelivery hoặc client gửi lại yêu cầu. Kiểm tra `PublishedEvents` chỉ thấy event gốc đã phát bao nhiêu lần trong một test; nó không tự bảo đảm phía consumer tạo side effect đúng một lần.
+A listener may receive the same event multiple times due to retries, redeliveries, or client-retried requests. Checking `PublishedEvents` only shows how many times the source event was published in a test; it does not guarantee the consumer produces side effects only once.
 
-Trong ví dụ dùng `NotificationStore.insertIfAbsent`, khóa `orderId` khiến lời gọi thứ hai không tạo record và không phát `NotificationPrepared` lần nữa. Nhưng khi triển khai với database, cần lưu ý:
+In the `NotificationStore.insertIfAbsent` example, the `orderId` key prevents a second call from creating a record or publishing `NotificationPrepared` again. When implementing with a database, keep in mind:
 
-- Đặt unique constraint thích hợp (`order_id` hoặc khóa idempotency nghiệp vụ).
-- Thực hiện ghi và xác định “đã xử lý” trong transaction phù hợp.
-- Xử lý trường hợp hai worker nhận cùng event đồng thời, không dùng mẫu `if (!exists) save(...)` thiếu ràng buộc database.
-- Nếu gửi thông điệp/email bên ngoài DB, xác định rõ chiến lược outbox, trạng thái gửi và retry để giảm nguy cơ trùng.
+- Define an appropriate unique constraint (`order_id` or a business idempotency key).
+- Perform the write and "already processed" check inside an appropriate transaction.
+- Handle concurrent workers receiving the same event; do not rely on an `if (!exists) save(...)` pattern without a database constraint.
+- When sending external messages/emails outside the DB, clearly define an outbox strategy, delivery status, and retries to reduce duplicate risk.
 
-**Bài test nên kiểm tra kết quả nghiệp vụ sau khi gửi event hai lần**, ví dụ chỉ có một bản ghi hoặc một lần chuyển trạng thái thành công. Mệnh đề “chỉ nhận đúng một callback” và “dù nhận nhiều callback vẫn chỉ có một kết quả” không giống nhau; hợp đồng idempotency thường quan tâm mệnh đề thứ hai.
+**Tests should verify the business outcome after sending the event twice**, such as only one record or one successful state transition. "Received only one callback" and "even with multiple callbacks, only one outcome exists" are not the same statement; idempotency contracts usually care about the second statement.
 
-## 9. Kiểm tra listener bằng dữ liệu nguồn độc lập
+## 9. Verifying Listeners with Independent Source Data
 
-Trong test `listenerPreparesNotificationAndPublishesResult`, chúng ta tạo `orderId` và `customerId` độc lập trước khi publish. Assertion so `NotificationRecord` với những giá trị đó, thay vì chỉ so event kết quả với record được listener tạo.
+In `listenerPreparesNotificationAndPublishesResult`, we created `orderId` and `customerId` independently before publishing. Assertions compare `NotificationRecord` against those values rather than only comparing the result event against the record created by the listener.
 
-Điều này giúp phát hiện lỗi **cùng sai ở nhiều vị trí**: nếu listener vô tình gán một `customerId` khác cho record và event kết quả cũng lấy từ record sai, việc so event với record vẫn có thể pass. Test cần một **oracle** từ fixture hoặc trạng thái nghiệp vụ nguồn đã xác thực.
+This catches **correlated errors across multiple locations**: if the listener accidentally assigns a different `customerId` to the record and the result event copies from that wrong record, comparing event to record would still pass. Tests need an **oracle** from fixtures or verified source business state.
 
-Với hệ thống thật, chọn nguồn chân lý cho từng field:
+In real systems, choose the source of truth per field:
 
-| Field được listener dùng | Nguồn chuẩn nên kiểm tra |
+| Field used by listener | Authoritative source to verify |
 | --- | --- |
-| `orderId` | ID đơn từ stimulus và event hợp lệ |
-| `customerId` | Chủ sở hữu đơn đã được nghiệp vụ xác thực |
-| `channel` | Quy tắc chọn kênh đã áp dụng, không tin mù quáng input |
-| `templateCode` | Quy tắc chọn template theo loại sự kiện |
-| Thời gian xử lý | `Clock` có thể kiểm soát trong test, nếu thuộc hợp đồng |
-| Trạng thái ghi DB | Repository sau ranh giới commit |
+| `orderId` | Order ID from stimulus and valid event |
+| `customerId` | Business-verified order owner |
+| `channel` | Applied channel-selection rule, not blind trust in input |
+| `templateCode` | Template-selection rule by event type |
+| Processing timestamp | Controllable `Clock` in tests, if part of contract |
+| DB write state | Repository across commit boundary |
 
-Nếu payload của event mang entity JPA mutable, listener có thể phụ thuộc persistence context của module khác và làm yếu ranh giới kiến trúc. Ưu tiên event công khai chứa snapshot dữ liệu nghiệp vụ được thỏa thuận.
+If an event payload carries a mutable JPA entity, the listener can become coupled to another module's persistence context and weaken architectural boundaries. Prefer public events containing an agreed snapshot of domain data.
 
-## 10. Các lỗi thường gặp
+## 10. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| `OrderConfirmed` xuất hiện nhưng store rỗng | Listener chưa được đăng ký, bootstrap sai module, hoặc xử lý thất bại | Kiểm tra bean listener và test side effect |
-| Test chỉ xác minh `OrderConfirmed` rồi pass | Mới kiểm tra publisher | Assert dữ liệu do consumer tạo và event kết quả |
-| Listener xử lý hai lần khi event trùng | Không có khóa idempotency hoặc thao tác insert thiếu tính nguyên tử | Dùng unique constraint/transaction, test gửi lại cùng event |
-| Event kết quả đúng nhưng DB chưa có record | Listener phát event trước khi transaction lưu commit | Đợi repository state đã commit |
-| Test async fail ngẫu nhiên | Assert ngay sau publish | Dùng `Scenario` hoặc await condition có timeout |
-| Listener `AFTER_COMMIT` không chạy | Test rollback hoặc không có transaction nguồn | Kiểm tra ranh giới transaction, chủ động commit |
-| Test thấy record của giao dịch khác | Lọc theo kiểu nhưng không theo `orderId` | Dùng khóa tương quan |
-| Test pass dù sai customer | Kỳ vọng lấy lại từ cùng object lỗi | Dùng fixture/nguồn dữ liệu độc lập |
-| Test gọi method listener trực tiếp rồi suy ra Spring wiring đúng | Unit test bỏ qua cơ chế dispatch | Bổ sung `@ApplicationModuleTest` phát event qua Spring |
-| Một listener thật nằm ở module khác không được gọi | Module consumer không nằm trong phạm vi bootstrap | Chọn module test đúng hoặc integration test có đủ các module |
+| `OrderConfirmed` appears yet store is empty | Listener not registered, wrong module bootstrapped, or processing failed | Check listener bean and test side effects |
+| Test verifies only `OrderConfirmed` and passes | Only tested the publisher | Assert consumer-created data and result event |
+| Listener processes twice on duplicate event | Missing idempotency key or non-atomic insert | Use unique constraint/transaction, test resending the same event |
+| Result event is right but DB has no record | Listener published event before save transaction committed | Wait for committed repository state |
+| Async test fails intermittently | Asserted immediately after publishing | Use `Scenario` or bounded await condition |
+| `AFTER_COMMIT` listener never runs | Test rolled back or had no source transaction | Check transaction boundaries, commit explicitly |
+| Test sees record from another transaction | Filtered by type but not by `orderId` | Use correlation key |
+| Test passes with wrong customer | Expected values taken from the same buggy object | Use independent fixtures/source data |
+| Test calls listener method directly and assumes Spring wiring works | Unit test bypassed dispatch mechanism | Add `@ApplicationModuleTest` publishing through Spring |
+| Real listener in another module is never invoked | Consumer module outside bootstrap scope | Pick the right module test or integration test including required modules |
 
-## 11. Quality gate trong CI và quy tắc phụ thuộc module
+## 11. CI Quality Gates and Module Dependency Rules
 
-Học phần **Spring Modulith Verification & Testing** kết hợp kiểm chứng kiến trúc với kiểm thử hành vi. Hai loại bài test cần được đặt cùng quy trình kiểm thử:
+The **Spring Modulith Verification & Testing** module combines architectural verification with behavioral testing. Both test types belong in the same test suite:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -617,58 +617,58 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` ở đây là tên minh họa cho lớp ứng dụng Spring Boot gốc; thay bằng lớp thực tế. `ApplicationModules.verify()` kiểm tra phụ thuộc giữa các module (bao gồm ranh giới API công khai và các quy tắc phụ thuộc), nhưng không xác minh listener đã tạo notification. Bài `@ApplicationModuleTest` kiểm tra hành vi event và side effect, nhưng không thay thế kiểm tra đồ thị phụ thuộc.
+`ShopApplication` here is an illustrative name for the root Spring Boot application class; replace it with your actual class. `ApplicationModules.verify()` checks inter-module dependencies (including public API boundaries and dependency rules), yet does not verify that a listener created a notification. `@ApplicationModuleTest` checks event behavior and side effects, yet does not replace dependency-graph verification.
 
-Trong CI, có thể chạy toàn bộ test bằng `mvn test` hoặc `./gradlew test` tùy dự án. Quality gate nên thất bại khi:
+In CI, run all tests via `mvn test` or `./gradlew test` depending on the project. Quality gates should fail when:
 
-1. Một module tiêu thụ bắt đầu import kiểu nội bộ của module khác.
-2. Listener không được đăng ký hoặc không tạo dữ liệu nghiệp vụ sau event.
-3. Listener tạo sai payload, dùng sai khóa tương quan hoặc xử lý trùng.
-4. Listener sau commit chạy không đúng điều kiện transaction hoặc không hoàn tất trong giới hạn chờ đã định.
+1. A consuming module starts importing internal types from another module.
+2. A listener is unregistered or fails to create business data after an event.
+3. A listener produces the wrong payload, uses the wrong correlation key, or processes duplicates.
+4. A post-commit listener violates transaction conditions or fails to finish within the defined wait limit.
 
-Với test có ghi database hoặc chạy bất đồng bộ, chuẩn bị fixture, cleanup và timeout rõ ràng để kết quả CI ổn định.
+For tests writing to a database or running asynchronously, configure clear fixtures, cleanup, and timeouts so CI stays stable.
 
-## 12. Bài thực hành
+## 12. Hands-on Exercise
 
-Hãy phát triển từ `NotificationListener` và `NotificationListenerTests`:
+Build on `NotificationListener` and `NotificationListenerTests`:
 
-1. **Mất listener:** bỏ `@EventListener` trong bản demo. Kiểm tra test side effect thất bại, rồi hoàn tác.
-2. **Sai payload:** thay `event.customerId()` bằng một `UUID.randomUUID()` khi tạo record. Xác minh test phát hiện sai khách hàng.
-3. **Bỏ event kết quả:** xóa `publisher.publishEvent(new NotificationPrepared(…))` nhưng giữ thao tác ghi store. Xác định assertion nào thất bại và vì sao.
-4. **Event bị gửi lại:** publish cùng `OrderConfirmed` hai lần. Yêu cầu một record và một `NotificationPrepared`; giải thích vai trò của `putIfAbsent`.
-5. **Hai giao dịch:** publish event cho hai `orderId` khác nhau, kiểm tra từng record và từng event kết quả, tránh chỉ đếm tổng.
-6. **Bất đồng bộ:** đổi listener sang xử lý bằng `@Async` với `@EnableAsync` hoặc `@ApplicationModuleListener` phù hợp. Viết bài `Scenario` chờ `NotificationPrepared` theo `orderId`.
-7. **Dữ liệu bền vững:** thay fake store bằng JPA repository với unique constraint. Thêm test hậu commit chờ repository có đúng một record, thử rollback transaction nguồn và kiểm tra listener `AFTER_COMMIT` không tạo dữ liệu.
+1. **Missing listener:** remove `@EventListener` in the demo. Verify the side-effect test fails, then revert.
+2. **Wrong payload:** replace `event.customerId()` with `UUID.randomUUID()` when creating the record. Verify the test catches the wrong customer.
+3. **Omitted result event:** remove `publisher.publishEvent(new NotificationPrepared(…))` while keeping the store write. Identify which assertion fails and why.
+4. **Redelivered event:** publish the same `OrderConfirmed` twice. Require one record and one `NotificationPrepared`; explain the role of `putIfAbsent`.
+5. **Two transactions:** publish events for two different `orderId` values, verifying each record and each result event without counting only the total.
+6. **Asynchronous:** switch the listener to handle via `@Async` with `@EnableAsync` or `@ApplicationModuleListener` as appropriate. Write a `Scenario` test waiting for `NotificationPrepared` by `orderId`.
+7. **Durable data:** replace the fake store with a JPA repository with a unique constraint. Add a post-commit test waiting for the repository to hold one record, try rolling back the source transaction, and verify the `AFTER_COMMIT` listener creates no data.
 
-**Tiêu chí đạt:** bài test phát hiện được listener không chạy, side effect sai, event kết quả sai và xử lý trùng; dùng điều kiện chờ với timeout khi cần; phân biệt rõ hợp đồng của publisher, listener và transaction.
+**Completion criteria:** tests detect missing listeners, wrong side effects, wrong result events, and duplicate processing; use wait conditions with timeouts when needed; and clearly distinguish publisher, listener, and transaction contracts.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Knowledge Check
 
-**Câu 1.** Test xác nhận có đúng một `OrderConfirmed` trong `PublishedEvents`. Đã chứng minh `NotificationListener` chạy thành công chưa?
+**Question 1.** A test confirms there is exactly one `OrderConfirmed` in `PublishedEvents`. Does that prove `NotificationListener` succeeded?
 
-**Trả lời:** Chưa. Cần kiểm tra bản ghi thông báo hoặc event kết quả do listener tạo, vì `OrderConfirmed` mới là event nguồn.
+**Answer:** Not yet. You must check the notification record or result event created by the listener, because `OrderConfirmed` is only the source event.
 
-**Câu 2.** Vì sao test listener trong module `notifications` có thể phát trực tiếp `OrderConfirmed` thay vì gọi service của module `orders`?
+**Question 2.** Why can a listener test inside the `notifications` module publish `OrderConfirmed` directly instead of calling a service in `orders`?
 
-**Trả lời:** Bài test đang tập trung hợp đồng consumer. Phát một event công khai hợp lệ là stimulus đủ để kiểm tra listener, đồng thời giữ ranh giới module rõ ràng. Test end-to-end riêng sẽ kiểm tra toàn tuyến từ publisher thực.
+**Answer:** The test focuses on the consumer contract. Publishing a valid public event is a sufficient stimulus to test the listener while keeping module boundaries clear. Separate end-to-end tests verify the full path from the real publisher.
 
-**Câu 3.** Hai `OrderConfirmed` trùng nhau được gửi tới listener. Một event kết quả duy nhất chứng minh điều gì?
+**Question 3.** Two identical `OrderConfirmed` events are delivered to the listener. What does a single result event prove?
 
-**Trả lời:** Trong phạm vi test và implementation demo, listener chỉ tạo một kết quả nghiệp vụ và phát một `NotificationPrepared`. Nó chưa chứng minh cơ chế distributed exactly-once hoặc giao message bên ngoài.
+**Answer:** Within the test scope and demo implementation, the listener created only one business outcome and published one `NotificationPrepared`. It does not yet prove distributed exactly-once mechanics or external message delivery.
 
-**Câu 4.** Tại sao không nên assert database ngay sau `publishEvent` nếu listener chạy `@Async`?
+**Question 4.** Why shouldn't you assert the database immediately after `publishEvent` when a listener runs `@Async`?
 
-**Trả lời:** Vì listener có thể chưa hoàn tất. Dùng `Scenario` hoặc chờ điều kiện repository với timeout hữu hạn, rồi assert trạng thái đã commit.
+**Answer:** Because the listener may not have finished yet. Use `Scenario` or wait on a repository condition with a finite timeout, then assert committed state.
 
-**Câu 5.** `@TransactionalEventListener(AFTER_COMMIT)` không chạy trong test tự rollback. Có thể kết luận listener sai không?
+**Question 5.** `@TransactionalEventListener(AFTER_COMMIT)` does not run in a test that rolls back automatically. Can you conclude the listener is broken?
 
-**Trả lời:** Không. Listener được thiết kế chỉ chạy sau commit, nên test phải kích hoạt một transaction thực sự commit trước khi đánh giá kết quả.
+**Answer:** No. The listener is designed to run only after commit, so the test must trigger a transaction that actually commits before evaluating the result.
 
-## Kết luận
+## Conclusion
 
-**Kiểm tra listener xử lý event** phải bắt đầu từ kết quả nghiệp vụ mà listener tạo ra. Trong Spring Modulith, `@ApplicationModuleTest` cho phép kiểm tra consumer theo từng module bằng cách phát một public event qua `ApplicationEventPublisher`; `PublishedEvents` hỗ trợ xác minh event kết quả khi listener chạy đồng bộ. Với listener bất đồng bộ hoặc sau commit, dùng `Scenario` và kiểm tra trạng thái repository ở đúng ranh giới transaction. Bổ sung tình huống event trùng và kiểm chứng idempotency, rồi kết hợp với `ApplicationModules.verify()` để quality gate CI bảo vệ cả hành vi consumer và ranh giới kiến trúc.
+**Testing event listeners** must start from the business outcomes the listener produces. In Spring Modulith, `@ApplicationModuleTest` lets you test consumers per module by publishing a public event via `ApplicationEventPublisher`; `PublishedEvents` helps verify result events when listeners run synchronously. For asynchronous or post-commit listeners, use `Scenario` and verify repository state across the proper transaction boundary. Add duplicate-event scenarios and idempotency checks, then combine them with `ApplicationModules.verify()` so CI quality gates protect both consumer behavior and architectural boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

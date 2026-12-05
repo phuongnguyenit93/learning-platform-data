@@ -1,34 +1,34 @@
-# Phân biệt PagedModel của Spring Data với PagedModel của Spring HATEOAS
+# Distinguishing Spring Data's PagedModel from Spring HATEOAS's PagedModel
 
-## 1. Vì sao hai lớp cùng tên cần được phân biệt?
+## 1. Why Must Two Classes with the Same Name Be Distinguished?
 
-Trong chương **Biểu diễn kết quả web** của module **Spring Data Commons**, kết quả repository cần được chuyển thành một hợp đồng HTTP phù hợp. Một lỗi dễ gặp là chọn nhầm `PagedModel` do IDE tự import lớp có cùng tên từ thư viện khác.
+In the **Web Result Representation** chapter of the **Spring Data Commons** module, repository results must be converted into an appropriate HTTP contract. A common mistake is picking the wrong `PagedModel` because an IDE auto-imports the same-named class from another library.
 
-Hai tên đầy đủ cần nhớ:
+Two fully qualified names to remember:
 
 ~~~java
 org.springframework.data.web.PagedModel
 org.springframework.hateoas.PagedModel
 ~~~
 
-Cả hai đều có thể biểu diễn nội dung và metadata của một trang. Tuy nhiên, chúng phục vụ hai mục tiêu khác nhau:
+Both can represent a page's content and metadata. However, they serve two different purposes:
 
-- **Spring Data PagedModel** cung cấp một biểu diễn DTO cho kết quả `Page`, phù hợp khi cần JSON phân trang rõ ràng với nội dung và metadata.
-- **Spring HATEOAS PagedModel** là một representation model có khả năng chứa liên kết; nó phù hợp khi API công bố các quan hệ và liên kết điều hướng theo thiết kế hypermedia.
+- **Spring Data PagedModel** provides a DTO representation for a `Page` result, suited when you need clean paginated JSON with content and metadata.
+- **Spring HATEOAS PagedModel** is a representation model capable of holding links; it fits when an API publishes relations and navigation links according to hypermedia design.
 
-Cùng tên không có nghĩa là cùng kiểu, cùng constructor hoặc cùng hợp đồng JSON.
+Sharing a name does not mean sharing the same type, constructors, or JSON contract.
 
-Sau bài học, bạn cần chọn đúng lớp, đọc đúng generic, chuyển một `Page<T>` sang biểu diễn mong muốn và kiểm tra response thực tế.
+After this lesson, you should be able to pick the right class, read its generics correctly, convert a `Page<T>` to the desired representation, and verify the actual response.
 
-## 2. Đặt Page và hai PagedModel vào đúng tầng
+## 2. Placing Page and Both PagedModels in the Right Layer
 
 ~~~text
-Repository hoặc template của store
+Store repository or template
                 |
                 v
              Page<T>
                 |
-        Ánh xạ nội dung sang DTO
+        Map content to DTO
                 |
                 v
           Page<BookView>
@@ -40,46 +40,46 @@ Spring Data          Spring HATEOAS
 PagedModel           PagedModel
        |                  |
        v                  v
-content + page       nội dung + metadata
-                     + links nếu được thêm
+content + page       content + metadata
+                     + links if added
 ~~~
 
-`Page`, `Pageable`, `Sort` là abstraction thuộc Spring Data Commons. Repository hoặc template của mô-đun lưu trữ chịu trách nhiệm lấy dữ liệu theo khả năng của store.
+`Page`, `Pageable`, and `Sort` are abstractions belonging to Spring Data Commons. The storage module's repository or template is responsible for fetching data according to the store's capabilities.
 
-Hai `PagedModel` nằm ở phía biểu diễn kết quả. Chúng không thay thế repository, không tự chạy truy vấn và không tự tạo một tổng số chính xác từ dữ liệu không có thông tin tổng.
+Both `PagedModel` classes sit on the result representation side. They do not replace repositories, run queries themselves, or synthesize an exact total from data lacking total count information.
 
-Việc thay lớp response không làm một query chậm trở nên nhanh hơn. Chi phí offset, mapping, count và transaction vẫn cần được xử lý ở tầng thích hợp.
+Changing the response class does not make a slow query faster. Costs of offsets, mapping, counting, and transactions must still be addressed in the appropriate layer.
 
-## 3. Bảng đối chiếu quan trọng
+## 3. Key Comparison Table
 
-| Tiêu chí | Spring Data PagedModel | Spring HATEOAS PagedModel |
+| Criterion | Spring Data PagedModel | Spring HATEOAS PagedModel |
 | --- | --- | --- |
-| Tên đầy đủ | `org.springframework.data.web.PagedModel<T>` | `org.springframework.hateoas.PagedModel<T>` |
-| Thư viện cung cấp | Spring Data Commons | Spring HATEOAS |
-| Vai trò chính | DTO biểu diễn trang | Model biểu diễn collection phân trang có khả năng mang links |
-| Cách tạo thường dùng | `new PagedModel<>(page)` | Assembler hoặc các factory như `PagedModel.of(...)` |
-| Generic thường gặp | `PagedModel<BookView>` | `PagedModel<EntityModel<BookView>>` hoặc `PagedModel<BookModel>` |
-| Nội dung JSON thông thường | `content` | Phụ thuộc media type; HAL thường dùng `_embedded` |
-| Metadata thông thường | `page` | Có metadata phân trang; cách biểu diễn phụ thuộc media type |
-| Khả năng chứa links qua HATEOAS RepresentationModel | Không phải mục đích của lớp này | Có |
-| Tự sinh links chỉ vì tạo model | Không | Cũng không; cần assembler hoặc thêm links |
-| Phải có Spring HATEOAS để dùng | Không | Có |
-| Mục tiêu hợp đồng | Nội dung và metadata trang | Representation có quan hệ và điều hướng |
+| Full name | `org.springframework.data.web.PagedModel<T>` | `org.springframework.hateoas.PagedModel<T>` |
+| Providing library | Spring Data Commons | Spring HATEOAS |
+| Primary role | DTO representing a page | Representation model for paginated collections capable of carrying links |
+| Common construction | `new PagedModel<>(page)` | Assembler or factories like `PagedModel.of(...)` |
+| Common generics | `PagedModel<BookView>` | `PagedModel<EntityModel<BookView>>` or `PagedModel<BookModel>` |
+| Typical JSON content | `content` | Depends on media type; HAL typically uses `_embedded` |
+| Typical metadata | `page` | Has pagination metadata; representation depends on media type |
+| Ability to hold links via HATEOAS RepresentationModel | Not the purpose of this class | Yes |
+| Auto-generates links just by instantiating model | No | Also no; requires an assembler or adding links |
+| Requires Spring HATEOAS | No | Yes |
+| Contract focus | Page content and metadata | Representation with relations and navigation |
 
-Không biến bảng thành một quy tắc rằng mọi API dùng HATEOAS đều phải có cùng một JSON. Hình dạng trên dây còn phụ thuộc media type, serializer, relation và cấu hình.
+Do not turn this table into a rule claiming every HATEOAS API produces the exact same JSON. Wire format also depends on media type, serializer, relations, and configuration.
 
-## 4. Spring Data PagedModel: biểu diễn trang theo DTO
+## 4. Spring Data PagedModel: DTO-Based Page Representation
 
-### 4.1. Ví dụ dữ liệu và dịch vụ
+### 4.1. Data and Service Example
 
-Các đoạn ví dụ dùng Java 17 trở lên. Một DTO công khai:
+Example snippets use Java 17 or later. A public DTO:
 
 ~~~java
 public record BookView(long id, String title) {
 }
 ~~~
 
-Hợp đồng dịch vụ dùng trong bài:
+Service contract used in this lesson:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -91,18 +91,18 @@ public interface BookQueryService {
 }
 ~~~
 
-Đây là interface của ứng dụng, không phải một service có sẵn trong Spring Data. Implementation cần sử dụng repository hoặc template phù hợp với store.
+This is an application interface, not a built-in Spring Data service. Implementations need to use a repository or template suited to the store.
 
-Có thể ánh xạ entity sang DTO trước khi tạo response:
+You can map entities to DTOs before building the response:
 
 ~~~java
 Page<BookView> views = entities.map(
         book -> new BookView(book.getId(), book.getTitle()));
 ~~~
 
-Snippet giả định `entities` là một `Page<Book>`. `Page.map` chuyển nội dung và duy trì thông tin trang tương ứng; nó không tự tạo truy vấn projection mới ở database.
+The snippet assumes `entities` is a `Page<Book>`. `Page.map` transforms content and preserves corresponding page information; it does not automatically issue a new projection query in the database.
 
-### 4.2. Controller trả Spring Data PagedModel
+### 4.2. Controller Returning Spring Data PagedModel
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -128,30 +128,30 @@ public class PlainBookController {
 }
 ~~~
 
-Điểm quyết định nằm ở import:
+The decisive line is the import:
 
 ~~~java
 import org.springframework.data.web.PagedModel;
 ~~~
 
-Ví dụ cần hạ tầng Spring MVC và Spring Data Web đã được cấu hình để phân giải `Pageable`, cùng Jackson để tạo JSON.
+The example requires Spring MVC and Spring Data Web infrastructure configured to resolve `Pageable`, plus Jackson to generate JSON.
 
-Lớp DTO này có trong các dòng Spring Data Commons hỗ trợ cơ chế biểu diễn trang tương ứng, từ Spring Data Commons 3.3. Khi đưa ví dụ vào dự án cũ hơn, cần xác nhận phiên bản dependency trước khi dùng.
+This DTO class is present in Spring Data Commons lines that support the corresponding page representation mechanism, starting from Spring Data Commons 3.3. When applying the example to older projects, verify dependency versions before use.
 
-### 4.3. JSON dự kiến
+### 4.3. Expected JSON
 
-Giả sử trang đầu có size 2, tổng cộng 5 phần tử:
+Suppose the first page has size 2, with 5 total elements:
 
 ~~~json
 {
   "content": [
     {
       "id": 101,
-      "title": "Repository căn bản"
+      "title": "Repository Fundamentals"
     },
     {
       "id": 102,
-      "title": "Phân trang dữ liệu"
+      "title": "Data Pagination"
     }
   ],
   "page": {
@@ -163,20 +163,20 @@ Giả sử trang đầu có size 2, tổng cộng 5 phần tử:
 }
 ~~~
 
-Đây là hình dạng điển hình với cấu hình serialization chuẩn. Nó không chứa các liên kết `self`, `next` chỉ vì nội dung là một trang.
+This is the typical shape under standard serialization settings. It does not include `self` or `next` links merely because the content is paginated.
 
-Các con số có ý nghĩa riêng:
+Each number has a specific meaning:
 
-- `size` là kích thước trang.
-- `number` là chỉ số trang nội bộ, bắt đầu từ 0.
-- `totalElements` là tổng số phần tử theo kết quả `Page`.
-- `totalPages` là tổng số trang được kết quả đó cung cấp.
+- `size` is the page size.
+- `number` is the internal zero-based page index.
+- `totalElements` is the total number of elements according to the `Page` result.
+- `totalPages` is the total number of pages provided by that result.
 
-Ở trang cuối, số phần tử trong `content` có thể nhỏ hơn `size`.
+On the last page, the number of elements in `content` may be smaller than `size`.
 
-### 4.4. Quan hệ với chế độ VIA_DTO
+### 4.4. Relationship with VIA_DTO Mode
 
-Một ứng dụng có thể cấu hình cơ chế serialization trang của Spring Data Web:
+An application can configure Spring Data Web's page serialization mechanism:
 
 ~~~java
 import static org.springframework.data.web.config.EnableSpringDataWebSupport.PageSerializationMode.VIA_DTO;
@@ -190,65 +190,65 @@ class PageRepresentationConfiguration {
 }
 ~~~
 
-Cơ chế này hỗ trợ biểu diễn kết quả trang qua DTO thay vì phụ thuộc trực tiếp vào cấu trúc serialization của `PageImpl`.
+This mechanism supports rendering page results via a DTO instead of relying directly on `PageImpl`'s serialization structure.
 
-Trong đường cấu hình được hỗ trợ, controller có thể giữ chữ ký `Page<BookView>` và để hạ tầng chuyển biểu diễn khi serialize kết quả trang tương ứng. Cần kiểm tra nếu ứng dụng dùng một implementation `Page` riêng hoặc serializer riêng.
+Within supported configuration paths, controllers can retain the `Page<BookView>` signature and let infrastructure convert the representation when serializing matching page results. Check carefully if the application uses a custom `Page` implementation or custom serializer.
 
-Các điểm không nên suy diễn:
+Points not to infer:
 
-- `VIA_DTO` không biến response thành HAL.
-- `VIA_DTO` không tự thêm Spring HATEOAS navigation links.
-- Nó không thay đổi cách query lấy dữ liệu hay count.
-- Tùy chỉnh cấu hình web cần được phối hợp với auto-configuration hiện có.
+- `VIA_DTO` does not turn the response into HAL.
+- `VIA_DTO` does not automatically add Spring HATEOAS navigation links.
+- It does not change how queries fetch data or count totals.
+- Customizing web configuration must be coordinated with existing auto-configuration.
 
-Trả `new org.springframework.data.web.PagedModel<>(page)` là cách làm tường minh tại endpoint. Không cần bật một cơ chế toàn cục chỉ để hiểu ví dụ controller ở trên.
+Returning `new org.springframework.data.web.PagedModel<>(page)` is the explicit approach at the endpoint. You do not need to enable a global mechanism just to understand the controller example above.
 
-## 5. Spring HATEOAS PagedModel: model cho hypermedia
+## 5. Spring HATEOAS PagedModel: Model for Hypermedia
 
-### 5.1. Generic cho biết phần tử thực sự được chứa
+### 5.1. Generics Indicate What Elements Are Actually Contained
 
-Một kết quả thường gặp là:
+A common result type is:
 
 ~~~java
 org.springframework.hateoas.PagedModel<
         org.springframework.hateoas.EntityModel<BookView>>
 ~~~
 
-Cách đọc từ trong ra ngoài:
+How to read from inside out:
 
-1. `BookView` là dữ liệu công khai của sách.
-2. `EntityModel<BookView>` có thể chứa dữ liệu sách cùng links của phần tử.
-3. `PagedModel<EntityModel<BookView>>` chứa các phần tử đó, metadata trang và links ở cấp collection.
+1. `BookView` is the public book data.
+2. `EntityModel<BookView>` can hold book data alongside item-level links.
+3. `PagedModel<EntityModel<BookView>>` holds those items, page metadata, and collection-level links.
 
-HATEOAS `PagedModel<T>` không tự bọc mọi `T` thành `EntityModel<T>`. Kiểu `T` phụ thuộc cách bạn tạo model hoặc assembler bạn sử dụng.
+HATEOAS `PagedModel<T>` does not automatically wrap every `T` into `EntityModel<T>`. Type `T` depends on how you construct the model or which assembler you use.
 
-Nếu một dự án định nghĩa `BookModel extends RepresentationModel<BookModel>`, kết quả có thể là `PagedModel<BookModel>`. Không buộc mọi thiết kế phải dùng `EntityModel`.
+If a project defines `BookModel extends RepresentationModel<BookModel>`, the result can be `PagedModel<BookModel>`. Not every design has to use `EntityModel`.
 
-### 5.2. PagedResourcesAssembler là cầu nối từ Page
+### 5.2. PagedResourcesAssembler Is the Bridge from Page
 
-Tên lớp assembler vẫn là:
+The assembler class name is still:
 
 ~~~java
 org.springframework.data.web.PagedResourcesAssembler
 ~~~
 
-Điểm dễ nhầm là package của assembler thuộc Spring Data Web, nhưng kết quả nó tạo ra là **Spring HATEOAS PagedModel**.
+A common point of confusion is that the assembler's package belongs to Spring Data Web, yet the result it creates is **Spring HATEOAS PagedModel**.
 
-Hai hình dạng quan trọng:
+Two important forms:
 
 ~~~java
-// Phần tử được bọc thành EntityModel.
+// Elements are wrapped into EntityModel.
 assembler.toModel(page);
 
-// Cách tạo model của từng phần tử do itemAssembler quy định.
+// How each element model is created is defined by itemAssembler.
 assembler.toModel(page, itemAssembler);
 ~~~
 
-Assembler có thể dùng thông tin `Page` và ngữ cảnh web để tạo metadata cùng links điều hướng phù hợp. Links phần tử cần được thiết kế qua item assembler nếu API yêu cầu chúng.
+The assembler can use `Page` information and the web context to build metadata and appropriate navigation links. Item links need to be designed via an item assembler if the API requires them.
 
-Không chọn Spring Data `PagedModel` làm kiểu trả về cho một lời gọi assembler tạo HATEOAS model.
+Do not pick Spring Data `PagedModel` as the return type for an assembler call that produces a HATEOAS model.
 
-### 5.3. Item assembler cho sách
+### 5.3. Item Assembler for Books
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -274,11 +274,11 @@ public class BookViewAssembler
 }
 ~~~
 
-Ở đây `self` của một sách trỏ tới endpoint chi tiết. Nó khác với `self` ở cấp trang, vốn trỏ tới tài nguyên collection tại cửa sổ hiện tại.
+Here a book's `self` points to the detail endpoint. It differs from the page-level `self`, which points to the collection resource at the current window.
 
-`methodOn` được dùng để mô tả lời gọi phục vụ dựng link; không phải thực hiện truy vấn dịch vụ lấy sách ở thời điểm tạo link.
+`methodOn` is used to describe the invocation for link building; it does not actually invoke the service to fetch the book at link-creation time.
 
-### 5.4. Controller dùng HATEOAS PagedModel
+### 5.4. Controller Using HATEOAS PagedModel
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -327,19 +327,19 @@ public class HypermediaBookController {
 }
 ~~~
 
-Import quyết định lần này là:
+The decisive import this time is:
 
 ~~~java
 import org.springframework.hateoas.PagedModel;
 ~~~
 
-Ví dụ cần Spring HATEOAS, media-type/serialization support tương ứng và tích hợp Spring Data Web hỗ trợ phân giải `PagedResourcesAssembler`. Chỉ có `spring-data-commons` không tự bảo đảm toàn bộ hạ tầng HAL đã được đăng ký.
+This example requires Spring HATEOAS, corresponding media-type/serialization support, and Spring Data Web integration capable of resolving `PagedResourcesAssembler`. Having only `spring-data-commons` does not guarantee all HAL infrastructure is registered.
 
-Mỗi kiểu public được đặt trong file Java tương ứng khi triển khai thật. Các snippet cùng nhau mô tả ví dụ, không phải một file Java duy nhất.
+Each public type goes in its own Java file in real implementations. Together, the snippets describe the example rather than a single Java file.
 
-### 5.5. HAL JSON và collection relation
+### 5.5. HAL JSON and Collection Relation
 
-Với HAL và collection relation được đặt là `books`, một phản hồi có thể mang hình dạng sau. Ví dụ rút gọn tập links để tập trung vào `self` và `next`:
+With HAL and the collection relation named `books`, a response may take the following shape. The example trims the link set to focus on `self` and `next`:
 
 ~~~json
 {
@@ -347,7 +347,7 @@ Với HAL và collection relation được đặt là `books`, một phản hồ
     "books": [
       {
         "id": 101,
-        "title": "Repository căn bản",
+        "title": "Repository Fundamentals",
         "_links": {
           "self": {
             "href": "https://api.example.test/hypermedia/books/101"
@@ -356,7 +356,7 @@ Với HAL và collection relation được đặt là `books`, một phản hồ
       },
       {
         "id": 102,
-        "title": "Phân trang dữ liệu",
+        "title": "Data Pagination",
         "_links": {
           "self": {
             "href": "https://api.example.test/hypermedia/books/102"
@@ -382,7 +382,7 @@ Với HAL và collection relation được đặt là `books`, một phản hồ
 }
 ~~~
 
-Để tên `books` là một quyết định rõ ràng thay vì phụ thuộc tên được suy ra, biến thể hypermedia có thể khai báo DTO như sau:
+To make the name `books` an explicit decision rather than relying on an inferred name, the hypermedia variant can declare the DTO as:
 
 ~~~java
 import org.springframework.hateoas.server.core.Relation;
@@ -392,15 +392,15 @@ public record BookView(long id, String title) {
 }
 ~~~
 
-Đây là cách khai báo thay cho record BookView trước đó trong biến thể cần HATEOAS, không phải tạo thêm một kiểu trùng tên trong cùng package.
+This replaces the earlier `BookView` record declaration in the HATEOAS variant, rather than creating a second same-named type in the same package.
 
-Nếu muốn DTO dữ liệu không phụ thuộc annotation HATEOAS, ứng dụng có thể dùng representation model hoặc cơ chế relation riêng ở lớp biểu diễn.
+If you want data DTOs free of HATEOAS annotations, the application can use a representation model or a dedicated relation mechanism at the representation layer.
 
-Không cố định `_embedded.books` trong client chỉ dựa vào tên class Java mà chưa xác định relation của API. Relation là một phần hợp đồng cần được kiểm tra.
+Do not hardcode `_embedded.books` in clients based solely on the Java class name without verifying the API's relation. The relation is part of the contract that must be tested.
 
-## 6. Tạo HATEOAS PagedModel thủ công không tự sinh navigation links
+## 6. Manually Creating HATEOAS PagedModel Does Not Generate Navigation Links
 
-Có thể tạo model từ nội dung và metadata:
+You can create the model from content and metadata:
 
 ~~~java
 import java.util.List;
@@ -425,34 +425,34 @@ PagedModel<EntityModel<BookView>> model =
         PagedModel.of(items, metadata);
 ~~~
 
-Snippet giả định `service`, `pageable` và `itemAssembler` có từ ví dụ trước.
+The snippet assumes `service`, `pageable`, and `itemAssembler` from the earlier example.
 
-Cách này tạo HATEOAS model và các item model theo assembler phần tử. Nó chưa tự thêm `self`, `next`, `prev` ở cấp collection.
+This creates the HATEOAS model and item models via the element assembler. It does not automatically add `self`, `next`, or `prev` at the collection level.
 
-Muốn có navigation links, cần dùng `PagedResourcesAssembler` hoặc tự tạo links đúng chính sách API.
+To have navigation links, use `PagedResourcesAssembler` or build links yourself following API policy.
 
-Nếu tạo thủ công, ứng dụng phải chịu trách nhiệm cho:
+If building manually, the application is responsible for:
 
-- URL cơ sở và đường dẫn endpoint.
-- Tham số page, size, sort và các bộ lọc cần giữ.
-- Quy ước chỉ số trang.
-- Điều kiện tồn tại link next hoặc prev.
-- Tính nhất quán giữa links, metadata và dữ liệu trả về.
+- Base URL and endpoint path.
+- `page`, `size`, `sort`, and filter parameters to preserve.
+- Page indexing convention.
+- Conditions under which `next` or `prev` links exist.
+- Consistency across links, metadata, and returned data.
 
-Không nối chuỗi URL bằng cách thay toàn bộ query thành `page=...` rồi làm mất các bộ lọc đang áp dụng.
+Do not concatenate URLs by replacing the entire query string with `page=...` and dropping active filters.
 
-## 7. Hai kiểu không chuyển đổi được bằng cast hoặc đổi import
+## 7. The Two Types Cannot Be Converted via Casting or Swapping Imports
 
-Java không coi hai lớp cùng tên đơn giản là tương thích.
+Java does not treat two classes sharing a simple name as compatible.
 
-Hai import sau không thể đồng thời cung cấp cùng tên đơn giản trong một compilation unit:
+These two imports cannot simultaneously provide the same simple name in one compilation unit:
 
 ~~~java
 import org.springframework.data.web.PagedModel;
 import org.springframework.hateoas.PagedModel;
 ~~~
 
-Nếu cần nhắc cả hai trong một đoạn code, dùng tên đầy đủ cho ít nhất một lớp:
+If you need to reference both in one piece of code, use the fully qualified name for at least one class:
 
 ~~~java
 org.springframework.data.web.PagedModel<BookView> simple =
@@ -463,25 +463,25 @@ org.springframework.hateoas.PagedModel<
         assembler.toModel(page);
 ~~~
 
-Snippet giả định `page` là `Page<BookView>`, còn `assembler` là `PagedResourcesAssembler<BookView>`.
+The snippet assumes `page` is `Page<BookView>` and `assembler` is `PagedResourcesAssembler<BookView>`.
 
-Các cách làm sai thường gặp:
+Common mistakes:
 
 ~~~java
-// Sai ý tưởng: không thể cast hai model không tương thích
-// để chuyển một hợp đồng response thành hợp đồng còn lại.
+// Wrong idea: you cannot cast two incompatible models
+// to turn one response contract into the other.
 
-// Sai import: constructor nhận Page của Spring Data model
-// không phải constructor dùng chung của mọi lớp tên PagedModel.
+// Wrong import: the constructor taking Page on Spring Data's model
+// is not a shared constructor for every class named PagedModel.
 ~~~
 
-Việc chuyển đổi đúng bắt đầu từ nguồn dữ liệu có nội dung và metadata, chẳng hạn `Page<BookView>`, rồi xây biểu diễn đích.
+Proper conversion starts from a data source with content and metadata, such as `Page<BookView>`, and builds the target representation.
 
-Đổi import của controller mà không sửa cách tạo model, generic và cấu hình serialization có thể gây lỗi biên dịch hoặc làm thay đổi response ngoài ý muốn.
+Changing a controller's import without adjusting model creation, generics, and serialization configuration can cause compilation errors or unintended response changes.
 
-## 8. Phân biệt metadata trang với hypermedia
+## 8. Distinguishing Page Metadata from Hypermedia
 
-Cả hai model có thể công bố:
+Both models may expose:
 
 ~~~text
 size
@@ -490,89 +490,89 @@ totalElements
 totalPages
 ~~~
 
-Điều đó không có nghĩa client sử dụng hai API theo cùng cách.
+That does not mean clients consume both APIs the same way.
 
-Với biểu diễn nội dung và metadata, client có thể chủ động tính tham số trang tiếp theo theo hợp đồng đã biết.
+With a content-and-metadata representation, clients actively compute the next page parameters using a known contract.
 
-Với API hypermedia, client có thể dùng relation `next` để tiếp tục duyệt thay vì tự ghép URL. Đây là giá trị của links khi server thiết kế chúng có ý nghĩa.
+With a hypermedia API, clients can follow the `next` relation to continue iterating instead of assembling URLs themselves. That is the value of links when the server designs them meaningfully.
 
-Tuy nhiên:
+However:
 
-- Có class HATEOAS không bảo đảm API đã có đầy đủ links cần thiết.
-- Có links không bảo đảm client thực sự sử dụng chúng.
-- Có `page` metadata không có nghĩa response là HAL.
-- Một object JSON có trường tên `_links` cũng chưa đủ chứng minh toàn bộ media type và hợp đồng đã đúng.
+- Having the HATEOAS class does not guarantee the API includes all necessary links.
+- Having links does not guarantee clients actually follow them.
+- Having `page` metadata does not mean the response is HAL.
+- A JSON object having a `_links` field is also insufficient proof that the entire media type and contract are correct.
 
-Cần kiểm tra cả kiểu Java, cấu hình media type và response trên dây.
+Verify the Java type, media type configuration, and actual wire response together.
 
-## 9. Những điều không model nào tự giải quyết
+## 9. Things Neither Model Solves on Its Own
 
-### 9.1. Tổng số và khả năng của store
+### 9.1. Total Count and Store Capabilities
 
-Hai model thường được tạo từ kết quả có thông tin tổng như `Page`. Chúng không tự chứng minh count rẻ hoặc count chính xác theo yêu cầu nghiệp vụ.
+Both models are typically constructed from results carrying total info such as `Page`. They do not prove that counting is cheap or exact per business rules.
 
-Một `Slice` chỉ cung cấp thông tin về cửa sổ và khả năng còn kết quả tiếp theo; không nên bịa `totalElements` để ép nó vào một hợp đồng đòi tổng số.
+A `Slice` only provides window info and whether subsequent results exist; do not fabricate `totalElements` to force it into a contract demanding a total count.
 
-Tương tự, một `List` không đủ chứng minh tổng số của toàn bộ tập dữ liệu. Có thể tạo metadata thủ công, nhưng ứng dụng phải có căn cứ cho các giá trị đã công bố.
+Similarly, a `List` does not prove the total of the entire dataset. Metadata can be built manually, but the application must have a valid basis for published values.
 
-Chọn `Page`, `Slice` hay một biểu diễn cursor là quyết định truy vấn và hợp đồng. Nó không được quyết định chỉ vì IDE gợi ý một class PagedModel.
+Choosing `Page`, `Slice`, or a cursor representation is a query and contract decision. It is not decided simply because an IDE suggested a `PagedModel` class.
 
-### 9.2. Quy ước chỉ số trang
+### 9.2. Page Indexing Conventions
 
-Các ví dụ trong bài dùng chỉ số nội bộ bắt đầu từ 0.
+Examples in this lesson use internal zero-based indexing.
 
-Cấu hình resolver nhận đầu vào bắt đầu từ 1 không làm `PageRequest` chuyển sang cách đánh số từ 1. Với HATEOAS assembler tích hợp resolver, cần kiểm tra cả metadata và links theo cấu hình thực tế; không tự cộng hoặc trừ một lần nữa theo phỏng đoán.
+Configuring the resolver to accept 1-based input does not make `PageRequest` switch to 1-based numbering. With a HATEOAS assembler integrated with the resolver, verify both metadata and links under the actual configuration; do not add or subtract one again by guesswork.
 
-Spring Data DTO lấy thông tin từ `Page` được truyền vào; đừng mặc định một thuộc tính parse request sẽ tự đổi mọi lớp DTO phản hồi.
+The Spring Data DTO reads values from the passed `Page`; do not assume a request parsing property automatically changes every response DTO class.
 
-Nếu hợp đồng yêu cầu một quy ước riêng, hãy chọn một điểm chuyển đổi rõ ràng và kiểm tra đồng bộ request, response, links cùng tài liệu.
+If the contract requires a specific convention, choose a clear conversion point and test requests, responses, links, and documentation together.
 
-### 9.3. Mapping và dữ liệu nhạy cảm
+### 9.3. Mapping and Sensitive Data
 
-Bọc `Page<Entity>` trong bất kỳ PagedModel nào không tự loại bỏ các field nhạy cảm.
+Wrapping `Page<Entity>` in either `PagedModel` does not automatically strip sensitive fields.
 
-Nên chọn DTO hoặc projection công khai phù hợp trước khi tạo model. Links cũng không thay thế kiểm tra quyền tại endpoint đích.
+Select an appropriate public DTO or projection before creating the model. Links also do not replace authorization checks on target endpoints.
 
-Một link chi tiết được gửi cho client không phải bằng chứng rằng mọi người dùng đều được quyền đọc tài nguyên đó.
+A detail link sent to a client is not proof that every user is permitted to read that resource.
 
-### 9.4. Môi trường triển khai và URL công khai
+### 9.4. Deployment Environment and Public URLs
 
-Links tạo trong môi trường có reverse proxy cần phản ánh scheme, host và prefix công khai đã được cấu hình đúng.
+Links generated behind a reverse proxy must reflect the properly configured public scheme, host, and path prefix.
 
-Không coi URL nội bộ của container là URL API client phải truy cập. Đồng thời, việc tin cậy forwarded headers cần theo cấu hình hạ tầng của ứng dụng.
+Do not treat an internal container URL as the API URL clients must call. At the same time, trusting forwarded headers must follow the application's infrastructure security settings.
 
-Chỉ dẫn ở đây là kiểm tra đường link thực tế trong môi trường triển khai; thay PagedModel không tự sửa cấu hình proxy.
+The guidance here is to verify actual link URLs in the deployed environment; switching `PagedModel` does not fix proxy configuration.
 
-### 9.5. Trang rỗng
+### 9.5. Empty Pages
 
-Spring Data DTO vẫn có thể biểu diễn content rỗng cùng metadata của kết quả trang.
+The Spring Data DTO can still represent empty content alongside the page result's metadata.
 
-Ở phía HAL, relation của collection rỗng có thể cần thông tin kiểu hoặc cấu hình bổ sung, vì không còn phần tử để suy ra kiểu nội dung. Không tự kết luận `_embedded.books` luôn có mặt với một mảng rỗng ở mọi cách tạo model.
+On the HAL side, an empty collection's relation may require extra type info or configuration because no element exists from which to infer the content type. Do not assume `_embedded.books` is always present with an empty array across every model creation approach.
 
-Khi cần một contract cụ thể cho trang rỗng, hãy dùng cơ chế empty-model/fallback type phù hợp của phiên bản HATEOAS và assembler đang dùng, rồi kiểm tra JSON thực tế.
+When a specific contract is needed for empty pages, use the appropriate empty-model/fallback type mechanism of your HATEOAS version and assembler, then verify the actual JSON.
 
-## 10. Chọn biểu diễn theo nhu cầu của API
+## 10. Choosing a Representation Based on API Needs
 
-| Nhu cầu | Lựa chọn nên cân nhắc |
+| Need | Option to consider |
 | --- | --- |
-| JSON có content và metadata trang | Spring Data PagedModel |
-| Chuẩn hóa serialization PageImpl theo cơ chế Spring Data Web | VIA_DTO, với cấu hình và phiên bản phù hợp |
-| API công bố navigation links và relations | Spring HATEOAS PagedModel cùng assembler |
-| Links cho từng phần tử và collection | Item assembler kết hợp PagedResourcesAssembler |
-| Schema phải khớp một hợp đồng riêng đã có | DTO ứng dụng tự định nghĩa |
-| Không cần tổng số | Thiết kế hợp đồng Slice hoặc cursor phù hợp |
+| JSON with content and page metadata | Spring Data PagedModel |
+| Standardize `PageImpl` serialization via Spring Data Web | `VIA_DTO`, with compatible config and version |
+| API publishing navigation links and relations | Spring HATEOAS PagedModel with assembler |
+| Links for individual items and collection | Item assembler combined with PagedResourcesAssembler |
+| Schema must match an existing custom contract | Self-defined application DTO |
+| Total count not needed | Design a suitable Slice or cursor contract |
 
-Spring Data PagedModel không phải một HATEOAS PagedModel “thiếu cấu hình”. Nó đã có mục tiêu riêng là biểu diễn trang theo DTO.
+Spring Data `PagedModel` is not a "misconfigured" HATEOAS `PagedModel`. It has its own dedicated purpose of DTO-based page representation.
 
-Ngược lại, không chọn HATEOAS chỉ để có một trường `totalPages`; metadata trang cũng có thể tồn tại trong biểu diễn đơn giản hơn.
+Conversely, do not pick HATEOAS just to get a `totalPages` field; page metadata can exist in a simpler representation as well.
 
-Không có yêu cầu phải thay toàn bộ endpoint của một ứng dụng bằng cùng một lớp chỉ vì cả hai dependency đều có trên classpath. Mỗi endpoint cần hợp đồng rõ ràng, và client cần biết media type nào được hỗ trợ.
+There is no requirement to rewrite every endpoint in an application to use the same class simply because both dependencies sit on the classpath. Each endpoint needs a clear contract, and clients must know which media types are supported.
 
-## 11. Kiểm tra hợp đồng thay vì chỉ kiểm tra kiểu Java
+## 11. Testing the Contract Instead of Only Checking Java Types
 
-### 11.1. Kiểm tra endpoint dùng Spring Data PagedModel
+### 11.1. Testing an Endpoint Using Spring Data PagedModel
 
-Với fixture trang đầu size 2, tổng 5 phần tử:
+With a first-page fixture of size 2 and total 5 elements:
 
 ~~~java
 mockMvc.perform(get("/plain/books")
@@ -588,13 +588,13 @@ mockMvc.perform(get("/plain/books")
     .andExpect(jsonPath("$._links").doesNotExist());
 ~~~
 
-Snippet giả định MockMvc, service fixture và các static import đã được cấu hình phù hợp. Đây là ví dụ điều cần kiểm tra, không phải một test class hoàn chỉnh.
+The snippet assumes `MockMvc`, service fixtures, and static imports are configured properly. This illustrates what to verify, not a complete test class.
 
-Nếu API cố ý có một envelope bổ sung, JSON path phải bám theo hợp đồng envelope đó.
+If the API intentionally adds an outer envelope, JSON paths must follow that envelope contract.
 
-### 11.2. Kiểm tra endpoint HAL
+### 11.2. Testing a HAL Endpoint
 
-Với relation `books` đã được cấu hình:
+With the `books` relation configured:
 
 ~~~java
 mockMvc.perform(get("/hypermedia/books")
@@ -609,51 +609,51 @@ mockMvc.perform(get("/hypermedia/books")
     .andExpect(jsonPath("$.page.totalElements").value(5));
 ~~~
 
-Ngoài sự tồn tại, cần kiểm tra href trỏ đúng endpoint và giữ các tham số cần thiết. Một link tồn tại nhưng trỏ sang host hoặc trang sai vẫn vi phạm hợp đồng.
+Beyond existence, verify that `href` points to the right endpoint and preserves necessary parameters. A link that exists yet points to the wrong host or wrong page still violates the contract.
 
-Cũng cần xác nhận Content-Type HAL thực tế của response. Chỉ gửi Accept HAL chưa chứng minh cấu hình serialization đã đúng.
+Also verify the actual response `Content-Type` is HAL. Sending `Accept` HAL alone does not prove serialization configuration is correct.
 
-### 11.3. Ma trận tình huống
+### 11.3. Scenario Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Trang đầu còn kết quả tiếp theo | Metadata đúng; HAL có next phù hợp |
-| Trang cuối | Không quảng bá next không tồn tại |
-| Trang giữa | Links điều hướng giữ bộ lọc và sort cần thiết |
-| Kết quả rỗng | Shape content/embedded đúng hợp đồng |
-| DTO có ít field hơn entity | Response không lộ field ngoài hợp đồng |
-| Đổi tên query parameter | Links và resolver vẫn dùng cùng quy tắc |
-| Chỉ số đầu vào bắt đầu từ 1 | Request, metadata, links không lệch một trang |
-| Reverse proxy | URL công khai đúng scheme, host và prefix |
-| Có cả hai thư viện | Import và generic của từng endpoint vẫn đúng |
-| Nâng dependency | Shape JSON và media type không thay đổi ngoài chủ đích |
+| First page with following results | Metadata accurate; HAL has appropriate `next` |
+| Last page | Does not advertise a nonexistent `next` |
+| Middle page | Navigation links preserve needed filters and sorting |
+| Empty result | `content`/`_embedded` shape matches contract |
+| DTO has fewer fields than entity | Response does not leak out-of-contract fields |
+| Renamed query parameters | Links and resolvers use the same rules |
+| 1-based input index | Requests, metadata, and links are not off by one page |
+| Reverse proxy | Public URLs use the right scheme, host, and prefix |
+| Both libraries present | Imports and generics per endpoint remain correct |
+| Dependency upgrade | JSON shape and media type do not change unintentionally |
 
-Test gọi trực tiếp `new PagedModel<>(page)` chỉ chứng minh tạo object. Kiểm tra HTTP với cấu hình Jackson và media type thực tế mới giúp đánh giá hợp đồng trên dây.
+A test calling `new PagedModel<>(page)` directly only proves object instantiation. HTTP testing with real Jackson and media type configuration is what evaluates the wire contract.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to resolve |
 | --- | --- | --- |
-| Constructor không nhận Page | Import nhầm HATEOAS PagedModel | Kiểm tra tên đầy đủ của lớp |
-| toModel trả kiểu không gán được | Khai báo biến bằng Spring Data PagedModel | Dùng đúng HATEOAS generic |
-| Bật VIA_DTO nhưng không có links | Nhầm DTO serialization với hypermedia | Dùng HATEOAS và assembler khi cần links |
-| Có HATEOAS model nhưng thiếu next | Tạo model thủ công chưa thêm navigation | Dùng assembler hoặc xây links có kiểm soát |
-| Client tìm content trong HAL | Dùng schema của endpoint khác | Đọc đúng media type và relation |
-| Tên embedded đổi ngoài dự kiến | Phụ thuộc relation được suy ra | Quy định relation và kiểm tra contract |
-| Trang rỗng không có embedded như mong muốn | Thiếu thông tin kiểu/cấu hình empty model | Thiết kế và kiểm tra riêng trang rỗng |
-| Tổng số được đặt bằng số phần tử trang | Không có thông tin tổng thực sự | Đổi hợp đồng hoặc lấy tổng có căn cứ |
-| Links công khai chứa địa chỉ nội bộ | Cấu hình URL/proxy không đúng | Kiểm tra link trong môi trường triển khai |
-| Dùng cast để chuyển hai model | Coi hai lớp cùng tên là cùng kiểu | Xây biểu diễn đích từ nguồn Page/metadata |
+| Constructor does not accept `Page` | Imported HATEOAS `PagedModel` by mistake | Check the fully qualified class name |
+| `toModel` returns an unassignable type | Declared variable with Spring Data `PagedModel` | Use the proper HATEOAS generic type |
+| Enabled `VIA_DTO` yet no links appear | Confused DTO serialization with hypermedia | Use HATEOAS and an assembler when links are needed |
+| Have HATEOAS model yet missing `next` | Built model manually without adding navigation | Use an assembler or build links carefully |
+| Client looks for `content` in HAL | Used schema from a different endpoint | Read the correct media type and relation |
+| `_embedded` key changes unexpectedly | Relied on inferred relation name | Define explicit relations and contract-test them |
+| Empty page lacks expected `_embedded` | Missing type info or empty-model config | Design and test empty pages explicitly |
+| Total set to current page element count | Lacked an actual total source | Change the contract or obtain a valid total |
+| Public links contain internal addresses | Incorrect URL/proxy configuration | Verify links in the deployed environment |
+| Cast used to convert between the two models | Treated two same-named classes as identical types | Build target representation from `Page`/metadata source |
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-1. Tạo một dịch vụ trả `Page<BookView>` và xác định mô-đun lưu trữ có thể cung cấp dữ liệu cùng tổng số như thế nào.
-2. Tạo endpoint trả `org.springframework.data.web.PagedModel<BookView>`.
-3. Tạo endpoint khác trả `org.springframework.hateoas.PagedModel<EntityModel<BookView>>` qua assembler.
-4. Khai báo relation công khai cho collection ở biến thể HAL.
-5. So sánh `content`, `_embedded`, `page` và `_links` trên response thực tế.
-6. Kiểm tra trang đầu, trang cuối và trang rỗng.
-7. Kiểm tra links phần tử khác links collection ở đâu và chúng trỏ tới tài nguyên nào.
-8. Giải thích vì sao đổi import hoặc bật VIA_DTO không thay thế việc thiết kế API hypermedia.
+1. Create a service returning `Page<BookView>` and identify how the storage module provides both data and total counts.
+2. Create an endpoint returning `org.springframework.data.web.PagedModel<BookView>`.
+3. Create another endpoint returning `org.springframework.hateoas.PagedModel<EntityModel<BookView>>` via an assembler.
+4. Declare public relations for the collection in the HAL variant.
+5. Compare `content`, `_embedded`, `page`, and `_links` in actual responses.
+6. Test the first page, last page, and empty page.
+7. Examine how item links differ from collection links and which resources they target.
+8. Explain why swapping imports or enabling `VIA_DTO` is no substitute for designing a hypermedia API.
 
-Bài thực hành đạt yêu cầu khi bạn chọn đúng **package**, đọc đúng **generic**, phân biệt được **DTO trang** với **representation có links**, và chứng minh hợp đồng HTTP bằng JSON cùng media type thực tế.
+The exercise is successful when you choose the right **package**, read **generics** accurately, distinguish a **page DTO** from a **linked representation**, and prove the HTTP contract with real JSON and media types.

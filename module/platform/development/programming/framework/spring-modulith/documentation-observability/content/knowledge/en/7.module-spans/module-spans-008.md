@@ -1,67 +1,67 @@
-# Quan hệ parent-child giữa các span module
+# Parent-Child Relationships Between Module Spans
 
-> **Chương:** Module spans  
-> **Phạm vi:** Spring Modulith trong ứng dụng Spring Boot, với Micrometer Observation/Tracing và một tracer như OpenTelemetry hoặc Brave. Bài học tập trung vào cách đọc và kiểm chứng **quan hệ cha–con giữa những span quan sát điểm vào application module**, kể cả khi có lời gọi đồng bộ, listener sự kiện và chuyển luồng bất đồng bộ.
+> **Chapter:** Module spans  
+> **Scope:** Spring Modulith in a Spring Boot application, with Micrometer Observation/Tracing and a tracer such as OpenTelemetry or Brave. This lesson focuses on how to read and verify **parent–child relationships between spans observing application module entry points**, including synchronous calls, event listeners, and asynchronous thread switches.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác ý nghĩa của `traceId`, `spanId` và `parentSpanId`; phân biệt một **trace tree** với **module dependency graph**.
-2. Dự đoán cây span điển hình khi request đi từ `orders` qua bean API của `pricing` và `payments` theo lời gọi đồng bộ.
-3. Nhận biết khi nào một span module trở thành **con trực tiếp**, **con gián tiếp** hoặc **anh em** của span khác, và vì sao thứ tự thời gian đơn thuần không xác định quan hệ parent-child.
-4. Giải thích ảnh hưởng của `@ApplicationModuleListener`, executor, context propagation, sampling và exporter đến hình dạng cây trace.
-5. Sử dụng module graph, trace và dữ liệu nghiệp vụ để đánh giá đúng đường tương tác giữa các module trong lúc ứng dụng vận hành.
+1. Explain accurately what `traceId`, `spanId`, and `parentSpanId` mean; distinguish a **trace tree** from a **module dependency graph**.
+2. Predict the typical span tree when a request flows from `orders` through API beans of `pricing` and `payments` via synchronous calls.
+3. Recognize when a module span becomes a **direct child**, **indirect descendant**, or **sibling** of another span, and why chronological order alone does not determine parent–child relationships.
+4. Explain how `@ApplicationModuleListener`, executors, context propagation, sampling, and exporters affect the trace tree shape.
+5. Use the module graph, traces, and business data to accurately evaluate interaction paths between modules at runtime.
 
-## 1. Span module nằm ở đâu trong hệ thống quan sát?
+## 1. Where Do Module Spans Fit in an Observability System?
 
-Trong Spring Modulith, một **application module** là ranh giới logic của ứng dụng Spring Boot, thường gắn với một package nghiệp vụ và các API mà module công bố. Phần observability của Modulith giúp quan sát các **điểm vào module** được hỗ trợ, ví dụ lời gọi Spring bean ở API module hoặc xử lý event listener. Khi tích hợp Micrometer Tracing, những observation này có thể xuất hiện dưới dạng **module entry span** trong trace.
+In Spring Modulith, an **application module** is a logical boundary inside a Spring Boot application, typically tied to a business package and the APIs exposed by that module. Modulith's observability layer helps observe supported **module entry points**, such as Spring bean invocations at a module API or event listener executions. When integrated with Micrometer Tracing, these observations can appear as **module entry spans** in traces.
 
-Một hệ thống quan sát có các cấp dữ liệu khác nhau:
+An observability system has different layers of data:
 
-| Cấp độ | Trả lời câu hỏi nào? | Ví dụ |
+| Level | Which question does it answer? | Example |
 | --- | --- | --- |
-| Application module | Bộ phận nghiệp vụ nào sở hữu API hoặc event? | `orders`, `pricing`, `payments` |
-| Module graph | Module nào phụ thuộc module nào tại mức mã/kiến trúc? | `orders → pricing` với `USES_COMPONENT` |
-| Observation | Hoạt động nào được đo trong một lần thực thi? | Gọi method `QuoteService.quote()` |
-| Span | Hoạt động đó có ID, thời gian và quan hệ tracing nào? | Span điểm vào `pricing` |
-| Trace | Các span nào được liên kết bằng cùng trace context? | HTTP → `orders` → `pricing` |
-| Metric | Giá trị tổng hợp nào được đo theo thời gian? | Số lần publish event |
+| Application module | Which business unit owns the API or event? | `orders`, `pricing`, `payments` |
+| Module graph | Which module depends on which module in code/architecture? | `orders → pricing` with `USES_COMPONENT` |
+| Observation | Which operation was measured in a single run? | Calling `QuoteService.quote()` |
+| Span | What ID, timing, and tracing relationship does that operation have? | `pricing` entry span |
+| Trace | Which spans are linked by the same trace context? | HTTP → `orders` → `pricing` |
+| Metric | Which aggregated value is measured over time? | Event publication count |
 
-**Cảnh báo quan trọng:** đồ thị phụ thuộc tĩnh và cây span mô tả hai khía cạnh khác nhau. Quan hệ `orders → pricing` trong module graph nói rằng mã của `orders` phụ thuộc vào API của `pricing`. Quan hệ parent-child trong trace nói rằng một span được bắt đầu khi **context của span cha đang có hiệu lực**. Không có quy tắc “mỗi cạnh dependency luôn tương ứng đúng một cạnh parent-child”.
+**Important warning:** the static dependency graph and the span tree describe two different things. The `orders → pricing` relationship in the module graph states that `orders` code depends on the `pricing` API. A parent–child relationship in a trace states that one span started while **the parent span's context was active**. There is no rule that "every dependency edge always corresponds to one exact parent–child edge."
 
-## 2. Ba định danh quyết định parent-child
+## 2. Three Identifiers That Determine Parent–Child Relationships
 
-Một span trong distributed tracing thường có những trường:
+A span in distributed tracing typically carries these fields:
 
-| Trường | Vai trò | Quy tắc đọc |
+| Field | Role | Reading rule |
 | --- | --- | --- |
-| `traceId` | Định danh toàn trace | Các span của một trace thường có cùng `traceId`. |
-| `spanId` | Định danh span trong trace | Phân biệt từng khoảng hoạt động; phải tìm đúng `spanId` khi dựng cây. |
-| `parentSpanId` | ID của span cha | Nếu `parentSpanId` bằng `spanId` của span khác trong cùng trace, ta có quan hệ cha–con trực tiếp. |
+| `traceId` | Identifier of the entire trace | Spans belonging to one trace typically share the same `traceId`. |
+| `spanId` | Identifier of the span within the trace | Distinguishes each operation interval; match exact `spanId` when building the tree. |
+| `parentSpanId` | ID of the parent span | If `parentSpanId` equals another span's `spanId` in the same trace, you have a direct parent–child relationship. |
 
-Một span **root** không có parent được ghi nhận trong trace hiện tại. Trong hệ thống phân tán, một span có parent ở service khác, nhưng parent có thể không xuất hiện trong dữ liệu mà bạn đang xem do sampling, thời gian lưu hoặc lỗi exporter.
+A **root** span has no recorded parent in the current trace. In distributed systems, a span may have a parent in another service, yet that parent may not appear in the data you are viewing due to sampling, retention, or exporter errors.
 
-Để xác định hai span là cha–con trực tiếp, kiểm tra đủ hai điều kiện:
+To confirm two spans are direct parent and child, verify both conditions:
 
-1. Có cùng `traceId`.
+1. They share the same `traceId`.
 2. `child.parentSpanId == parent.spanId`.
 
-Chỉ có cùng `traceId` thì biết hai span thuộc cùng trace; chúng có thể là anh em, ông–cháu hoặc nằm ở những nhánh khác nhau.
+Merely sharing the same `traceId` tells you two spans belong to the same trace; they could be siblings, grandparent–grandchild, or sit on different branches.
 
-### 2.1. Ví dụ bằng các ID minh họa
+### 2.1. Example Using Illustrative IDs
 
-Bảng sau dùng ID viết tắt **cho dễ đọc**, không phải định dạng ID tracing thật:
+The table below uses abbreviated IDs **for readability**, not real tracing ID formats:
 
 | Span | `traceId` | `spanId` | `parentSpanId` |
 | --- | --- | --- | --- |
-| HTTP `POST /orders` | `T1` | `S1` | *(không có)* |
+| HTTP `POST /orders` | `T1` | `S1` | *(none)* |
 | `orders.Checkout.place()` | `T1` | `S2` | `S1` |
 | `pricing.QuoteService.quote()` | `T1` | `S3` | `S2` |
 | `payments.PaymentService.authorize()` | `T1` | `S4` | `S2` |
-| `payments.internal.FraudCheck.evaluate()` *(nếu được instrument riêng)* | `T1` | `S5` | `S4` |
+| `payments.internal.FraudCheck.evaluate()` *(if instrumented separately)* | `T1` | `S5` | `S4` |
 
-Cây tương ứng:
+Corresponding tree:
 
 ```text
 Trace T1
@@ -69,53 +69,53 @@ Trace T1
     └── S2 orders.Checkout.place
         ├── S3 pricing.QuoteService.quote
         └── S4 payments.PaymentService.authorize
-            └── S5 payments.internal.FraudCheck.evaluate [instrument thủ công]
+            └── S5 payments.internal.FraudCheck.evaluate [manual instrumentation]
 ```
 
-Ở đây:
+Here:
 
-- `S3` và `S4` là **anh em** vì cả hai có parent là `S2`.
-- `S1` là **ông** của `S3`, không phải cha trực tiếp.
-- `S5` là con của `S4` khi observation thủ công được tạo bên trong scope của `S4`.
-- `S4` có thể chạy **sau** `S3` nhưng vẫn là anh em, không phải con của `S3`.
+- `S3` and `S4` are **siblings** because both share parent `S2`.
+- `S1` is the **grandparent** of `S3`, not its direct parent.
+- `S5` is a child of `S4` when a manual observation is created inside `S4`'s scope.
+- `S4` may run **after** `S3` yet still be a sibling, not a child of `S3`.
 
-Trong các exporter theo chuẩn phổ biến, `traceId` thường là 128 bit (32 ký tự hex) và `spanId` là 64 bit (16 ký tự hex). Không dùng ví dụ `T1`/`S1` để kiểm tra độ dài ID thật.
+In standard exporters, `traceId` is usually 128-bit (32 hex chars) and `spanId` is 64-bit (16 hex chars). Do not use the `T1`/`S1` example to check real ID lengths.
 
-## 3. Ai quyết định span cha?
+## 3. Who Determines the Parent Span?
 
-Trong một đường tracing thông thường, khi instrumentation bắt đầu span mới, tracer xét **span context hiện hành**. Span mới thường nhận span đang active làm cha, rồi được đặt vào scope khi thực thi hoạt động tương ứng. Khi scope kết thúc, context được khôi phục.
+In a standard tracing pipeline, when instrumentation starts a new span, the tracer checks the **current active span context**. The new span generally takes the active span as its parent and is placed in scope while executing the corresponding operation. When the scope closes, the previous context is restored.
 
 ```mermaid
 flowchart TD
-    A["HTTP server span đang active"] --> B["Tạo module span orders"]
-    B --> C["Đặt orders span vào scope"]
-    C --> D["Tạo module span pricing"]
-    D --> E["Đặt pricing span vào scope"]
-    E --> F["Kết thúc pricing span / khôi phục orders scope"]
-    F --> G["Tạo module span payments"]
-    G --> H["Kết thúc payments span / khôi phục orders scope"]
-    H --> I["Kết thúc orders span / khôi phục HTTP scope"]
+    A["Active HTTP server span"] --> B["Create orders module span"]
+    B --> C["Place orders span in scope"]
+    C --> D["Create pricing module span"]
+    D --> E["Place pricing span in scope"]
+    E --> F["Close pricing span / restore orders scope"]
+    F --> G["Create payments module span"]
+    G --> H["Close payments span / restore orders scope"]
+    H --> I["Close orders span / restore HTTP scope"]
 ```
 
-Đây là diễn giải **logic về scope**; cách Micrometer/Brave/OpenTelemetry cài đặt nội bộ có thể khác chi tiết. Điều quyết định là context có hiệu lực **tại lúc tạo span**, không chỉ tên method hay package của class đang chạy.
+This is a **logical view of scoping**; internal details of Micrometer/Brave/OpenTelemetry implementations may vary. What decides parentage is the context active **when the span is created**, not merely the method name or the running class's package.
 
-### 3.1. Một vài hệ quả quan trọng
+### 3.1. Important Implications
 
-**Lồng nhau:** Khi `orders` gọi `pricing` đồng bộ, và điểm vào cả hai được instrument, `pricing` thường trở thành con của `orders` vì scope `orders` còn active.
+**Nesting:** When `orders` calls `pricing` synchronously and both entry points are instrumented, `pricing` normally becomes a child of `orders` because `orders`'s scope is still active.
 
-**Gọi nối tiếp:** Khi `orders` gọi `pricing` xong rồi mới gọi `payments`, hai span đích thường là **anh em**. `payments` không tự trở thành con của `pricing` chỉ vì nó bắt đầu muộn hơn.
+**Sequential calls:** When `orders` finishes calling `pricing` and then calls `payments`, the two target spans are normally **siblings**. `payments` does not automatically become a child of `pricing` just because it started later.
 
-**Gọi xuyên nhiều tầng:** Nếu `pricing` thực sự gọi `tax` trong lúc span `pricing` active, span `tax` có thể là con trực tiếp của `pricing` và là cháu của `orders`.
+**Multi-layer calls:** If `pricing` actually calls `tax` while `pricing`'s span is active, the `tax` span can be a direct child of `pricing` and a grandchild of `orders`.
 
-**Có instrumentation xen giữa:** Một HTTP client span, database span hoặc observation thủ công có thể nằm giữa hai module span. Do đó, hai module có quan hệ caller-callee trong mã nhưng không nhất thiết phải có quan hệ cha–con **trực tiếp** trong trace; chúng có thể là ông–cháu.
+**Intervening instrumentation:** An HTTP client span, database span, or manual observation can sit between two module spans. Thus, two modules with a caller–callee relationship in code do not necessarily have a **direct** parent–child relationship in traces; they may be grandparent–grandchild.
 
-**Context không được truyền:** Một tác vụ async không nhận được context sẽ tạo span root mới hoặc một trace khác, dù về nghiệp vụ nó bắt nguồn từ request cũ.
+**Context not propagated:** An async task that fails to receive context starts a new root span or a separate trace, even though business-wise it originated from the old request.
 
-**Không tạo span:** Một lời gọi Java có thể đã thực thi nhưng không có span riêng do điểm đó không được instrument. Cây trace vì vậy **không phải** call stack đầy đủ.
+**No span created:** A Java call may execute without its own span because that point is not instrumented. Therefore, a trace tree is **not** a complete call stack.
 
-## 4. Ví dụ nghiệp vụ: đặt hàng qua nhiều application module
+## 4. Business Example: Placing an Order Across Multiple Application Modules
 
-Xét ứng dụng `shop` có các package:
+Consider a `shop` application with these packages:
 
 ```text
 com.example.shop
@@ -132,9 +132,9 @@ com.example.shop
         └── OnOrderPlaced.java
 ```
 
-Trong ví dụ đơn giản, `Checkout` gọi hai API module đồng bộ, sau đó phát event. Ta đặt bean API ở package gốc của từng module nhằm giữ đường đi rõ ràng.
+In this simple example, `Checkout` calls two module APIs synchronously, then publishes an event. We place API beans in each module's root package to keep the path clear.
 
-### 4.1. Bean API thuộc pricing
+### 4.1. API Bean in `pricing`
 
 ```java
 // com/example/shop/pricing/QuoteService.java
@@ -152,7 +152,7 @@ public class QuoteService {
 }
 ```
 
-### 4.2. Bean API thuộc payments
+### 4.2. API Bean in `payments`
 
 ```java
 // com/example/shop/payments/PaymentService.java
@@ -166,12 +166,12 @@ import org.springframework.stereotype.Service;
 public class PaymentService {
 
     public void authorize(UUID orderId, BigDecimal total) {
-        // Ví dụ minh họa: thực hiện kiểm tra/ủy quyền thanh toán.
+        // Illustrative example: perform payment check/authorization.
     }
 }
 ```
 
-### 4.3. Module orders điều phối
+### 4.3. Orchestrating `orders` Module
 
 ```java
 // com/example/shop/orders/OrderPlaced.java
@@ -214,34 +214,34 @@ public class Checkout {
         BigDecimal total = pricing.quote(sku, quantity);
         payments.authorize(orderId, total);
 
-        // Trong ứng dụng thật: lưu đơn hàng bằng repository trong transaction.
+        // In a real app: save the order via repository inside transaction.
         events.publishEvent(new OrderPlaced(orderId));
         return orderId;
     }
 }
 ```
 
-Ví dụ bỏ qua repository, kết nối thanh toán thật và xử lý thất bại để tập trung vào **span tree**. Phương thức `place()` khai báo transaction, nhưng transaction chỉ được áp dụng khi lời gọi qua Spring proxy và hạ tầng transaction được cấu hình. Khi cần kiểm chứng listener chạy sau commit, hãy thêm dữ liệu lưu thực và transaction manager trong ứng dụng demo.
+The example omits repositories, real payment connections, and failure handling to stay focused on the **span tree**. `place()` declares a transaction, though transactions only apply when called through a Spring proxy with transaction infrastructure configured. To verify after-commit listener behavior, add real persistence and a transaction manager in your demo application.
 
-### 4.4. Kết quả trace đồng bộ có thể mong đợi
+### 4.4. Expected Synchronous Trace Result
 
-Giả sử HTTP controller của ứng dụng gọi `Checkout.place()` qua Spring bean, tracing đã được bật và instrumentation nhận diện các điểm vào module:
+Assume the application's HTTP controller calls `Checkout.place()` via a Spring bean, tracing is enabled, and instrumentation detects the module entry points:
 
 ```text
-HTTP POST /orders                            [root hoặc child của upstream]
+HTTP POST /orders                            [root or child of upstream]
 └── orders.Checkout.place                    [module.identifier=orders]
     ├── pricing.QuoteService.quote           [module.identifier=pricing]
-    │   └── (span khác nếu có instrumentation bổ sung)
+    │   └── (other spans if extra instrumentation exists)
     └── payments.PaymentService.authorize    [module.identifier=payments]
 ```
 
-Đây là **cây minh họa**, không phải bảo đảm cả ba module span sẽ xuất hiện với tên và thứ bậc giống hệt trên mọi phiên bản. Đặc biệt, instrumentation của Spring Modulith hướng tới các điểm vào module được hỗ trợ; lời gọi `orders` từ controller chỉ tạo module entry span nếu điểm vào đó được instrument trong cấu hình đang chạy.
+This is an **illustrative tree**, not a guarantee that all three module spans will appear with identical names and hierarchy across all versions. Specifically, Spring Modulith instrumentation targets supported module entry points; calling `orders` from a controller only creates a module entry span if that entry point is instrumented in the running configuration.
 
-Trong cùng ứng dụng, module span của `pricing` và `payments` thường chia sẻ `traceId` của request và nhận parent theo scope hiện hành. Nếu tracing framework thêm span `@Observed` hay span khác xen giữa, cấu trúc direct parent có thể khác.
+Within the same application, the `pricing` and `payments` module spans usually share the request's `traceId` and take their parent from the active scope. If the tracing framework inserts an `@Observed` span or other span in between, the direct parent structure may differ.
 
-## 5. Phân biệt module graph và span tree bằng cùng một ví dụ
+## 5. Distinguishing the Module Graph and Span Tree with the Same Example
 
-Graph dependency kiến trúc:
+Architectural dependency graph:
 
 ```mermaid
 flowchart LR
@@ -250,7 +250,7 @@ flowchart LR
     I["inventory"] -->|"EVENT_LISTENER"| O
 ```
 
-Trace tree của **một lần thực thi** có thể có nhánh:
+The trace tree of **one execution** may have these branches:
 
 ```mermaid
 flowchart TD
@@ -259,23 +259,23 @@ flowchart TD
     O --> A["payments.PaymentService.authorize"]
 ```
 
-Các khác biệt:
+Differences:
 
-| Tiêu chí | Module graph | Span tree |
+| Criterion | Module graph | Span tree |
 | --- | --- | --- |
-| Đơn vị nút | Application module | Một span của hoạt động runtime |
-| Đơn vị cạnh | Phụ thuộc mã/kiến trúc | Quan hệ trace parent-child |
-| Có lặp một module nhiều lần? | Mỗi module thường được mô tả một lần | Có thể có nhiều span của cùng module trong một trace |
-| Có thay đổi theo request? | Thường ổn định theo binary/module model | Có, tùy nhánh code, lỗi, sampling và instrumentation |
-| Thể hiện độ trễ? | Không | Span có thời điểm bắt đầu/kết thúc |
-| Thể hiện event listener đã chạy? | Chỉ phản ánh dependency listener | Có thể thấy hoạt động xử lý nếu nó được instrument và xuất trace |
-| Cạnh có nhất thiết giống nhau? | Không | Không |
+| Node unit | Application module | A span of a runtime operation |
+| Edge unit | Code/architectural dependency | Trace parent–child relationship |
+| Can one module repeat multiple times? | Each module is typically described once | Multiple spans of the same module can appear in one trace |
+| Does it vary per request? | Mostly stable per binary/module model | Yes, depending on code branches, errors, sampling, and instrumentation |
+| Shows latency? | No | Spans carry start/end timestamps |
+| Shows whether an event listener ran? | Only reflects listener dependency | Can show handler activity if instrumented and exported |
+| Must edges be identical? | No | No |
 
-Một module có thể gọi hai lần cùng một API của module khác trong cùng request: graph vẫn chỉ có phụ thuộc `orders → pricing`; trace có thể ghi hai span `pricing` khác nhau, mỗi span mang `spanId` riêng.
+One module may call the same API of another module twice in the same request: the graph still shows a single `orders → pricing` dependency, while the trace can record two distinct `pricing` spans, each with its own `spanId`.
 
-## 6. Quan hệ parent-child khi có lồng nhiều tầng
+## 6. Parent–Child Relationships Across Deeply Nested Calls
 
-Xét đường xử lý khác:
+Consider another execution path:
 
 ```text
 orders.Checkout.place()
@@ -284,7 +284,7 @@ orders.Checkout.place()
     -> payments.PaymentService.authorize()
 ```
 
-Nếu cả ba điểm vào API module được instrument và không có span khác xen giữa, cây tương ứng có thể là:
+If all three module API entry points are instrumented with no intervening spans, the corresponding tree may look like:
 
 ```text
 orders.Checkout.place
@@ -293,13 +293,13 @@ orders.Checkout.place
 └── payments.PaymentService.authorize
 ```
 
-Theo cây này, `promotions` là **con trực tiếp** của `pricing`, đồng thời là **cháu** của `orders`. Từ đó không thể kết luận rằng `orders` có dependency trực tiếp đến API của `promotions`: mã có thể chỉ biết `pricing`, còn `pricing` biết `promotions`.
+In this tree, `promotions` is a **direct child** of `pricing` and a **grandchild** of `orders`. From this you cannot conclude that `orders` depends directly on the `promotions` API: `orders` code may only know `pricing`, while `pricing` knows `promotions`.
 
-### 6.1. Thời lượng span và khoảng chồng lấp
+### 6.1. Span Duration and Overlapping Intervals
 
-Giả sử:
+Suppose:
 
-| Span | Bắt đầu so với request | Kết thúc | Duration |
+| Span | Start relative to request | End | Duration |
 | --- | --- | --- | --- |
 | HTTP | 0 ms | 140 ms | 140 ms |
 | `orders` | 10 ms | 125 ms | 115 ms |
@@ -307,18 +307,18 @@ Giả sử:
 | `promotions` | 28 ms | 52 ms | 24 ms |
 | `payments` | 70 ms | 110 ms | 40 ms |
 
-Thời lượng `orders` thường bao gồm khoảng chờ các lời gọi đồng bộ được lồng trong nó. Vì vậy:
+`orders`'s duration typically includes wait times for synchronous calls nested inside it. Therefore:
 
-- `115 ms` của `orders` **không phải** 115 ms chỉ chạy logic riêng của `orders`.
-- Không thể cộng tùy tiện toàn bộ duration của parent và child để ra thời gian của request; các khoảng thời gian bị tính trùng.
-- Khi phân tích nơi chậm, nên xem waterfall và **self time/exclusive time** nếu backend hỗ trợ.
-- Nếu thao tác chạy song song hoặc async, duration của span con có thể chồng lấp và thậm chí kết thúc sau span cha; **quan hệ cha–con không bắt buộc khoảng thời gian của con nằm trọn trong cha**.
+- `115 ms` for `orders` **is not** 115 ms spent exclusively inside `orders` logic.
+- You cannot arbitrarily sum parent and child durations to compute request latency; intervals would be double-counted.
+- When analyzing slowdowns, inspect the waterfall and **self time / exclusive time** if supported by your backend.
+- If operations run in parallel or asynchronously, child durations can overlap and even finish after the parent span; **parent–child relationships do not require a child's interval to sit completely inside the parent's**.
 
-Hai span có mốc thời gian nằm trong nhau vẫn có thể không phải quan hệ cha–con nếu `parentSpanId` không trỏ đúng `spanId` tương ứng.
+Two spans whose timestamps overlap may still not have a parent–child relationship if `parentSpanId` does not point to the corresponding `spanId`.
 
-## 7. Event listener bất đồng bộ: parent không còn hiển nhiên
+## 7. Asynchronous Event Listeners: Parentage Is No Longer Obvious
 
-Mở rộng ví dụ với listener ở module `inventory`:
+Extend the example with a listener in `inventory`:
 
 ```java
 // com/example/shop/inventory/internal/OnOrderPlaced.java
@@ -333,15 +333,15 @@ class OnOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Ví dụ: giữ tồn kho cho đơn hàng.
-        // Logic thật cần idempotency để xử lý retry.
+        // Example: reserve stock for the order.
+        // Real logic requires idempotency to handle retries.
     }
 }
 ```
 
-`@ApplicationModuleListener` trong Spring Modulith là shortcut cho event listener theo transaction, chạy bất đồng bộ với transaction mới. Khi event được publish trong transaction, listener thường được kích hoạt sau commit theo ngữ nghĩa mặc định của annotation.
+`@ApplicationModuleListener` in Spring Modulith is a shortcut for a transactional event listener running asynchronously in a new transaction. When an event is published inside a transaction, the listener typically triggers after commit per the annotation's default semantics.
 
-### 7.1. Đường thời gian không quyết định parent
+### 7.1. Timeline Does Not Determine Parentage
 
 ```mermaid
 sequenceDiagram
@@ -357,27 +357,27 @@ sequenceDiagram
     O->>A: authorize()
     A-->>O: result
     O->>D: publishEvent(OrderPlaced)
-    Note over O,D: Transaction hoàn tất và commit
+    Note over O,D: Transaction completes and commits
     O-->>C: orderId
-    D-->>I: dispatch async sau commit
+    D-->>I: dispatch async after commit
     I->>I: on(OrderPlaced)
 ```
 
-Sơ đồ là mô hình logic, **không định nghĩa thứ tự tuyệt đối** giữa việc client nhận response và thời điểm async listener bắt đầu. Điều quan trọng hơn là: listener thường chạy trên một thread/scope khác với nơi phát event.
+The diagram is a logical model and **does not define a strict ordering** between the client receiving a response and when the async listener starts. More importantly, the listener normally runs on a different thread/scope from the event publisher.
 
-Có ít nhất ba tình huống tracing cần phân biệt:
+At least three tracing scenarios must be distinguished:
 
-**Tình huống A — context được truyền đúng.** Executor/dispatcher mang trace context của luồng phát sang luồng nhận. Khi listener tạo span, nó có thể tiếp tục cùng `traceId` và trỏ đến parent context đã được capture. Span parent có thể **đã kết thúc** tại thời điểm child bắt đầu. Đây vẫn có thể là một quan hệ tracing hợp lệ.
+**Scenario A — context is propagated properly.** The executor/dispatcher carries the publisher's trace context to the receiving thread. When the listener creates a span, it can continue the same `traceId` and point to the captured parent context. The parent span may **already have ended** by the time the child starts. This can still be a valid tracing relationship.
 
-**Tình huống B — context không được truyền.** Listener vẫn chạy và vẫn có thể được instrument nhưng tracer tạo trace mới, nên `traceId` khác với trace HTTP. Khi đó cây trace của request và cây trace của listener tách nhau.
+**Scenario B — context is not propagated.** The listener still runs and may still be instrumented, yet the tracer starts a new trace, giving a different `traceId` from the HTTP trace. The request trace tree and listener trace tree split apart.
 
-**Tình huống C — hệ thống dùng cơ chế liên kết bất đồng bộ khác.** Một số instrumentation hoặc backend sử dụng **span link** để liên hệ công việc với context khởi phát. Link không giống `parentSpanId`; nó mô tả liên hệ mà không biến hai span thành cha–con.
+**Scenario C — the system uses a different async linking mechanism.** Some instrumentation or backends use **span links** to relate work back to the originating context. A link differs from `parentSpanId`; it describes a relationship without making two spans parent and child.
 
-Spring Modulith không tự bảo đảm rằng mọi event listener async luôn nằm dưới span module đã publish event. Để đọc đúng cần xem cấu hình tracing, executor, cơ chế dispatch và dữ liệu span thực.
+Spring Modulith does not automatically guarantee that every async event listener nests underneath the publishing module's span. To read it accurately, inspect tracing config, executors, dispatch mechanisms, and actual span data.
 
-### 7.2. Minh họa hai cây trace
+### 7.2. Illustrating Two Trace Trees
 
-**Context được giữ**, tùy nơi span context được capture:
+**Context preserved**, depending on where span context was captured:
 
 ```text
 Trace T1
@@ -385,12 +385,12 @@ Trace T1
     └── orders.Checkout.place
         ├── pricing.QuoteService.quote
         ├── payments.PaymentService.authorize
-        └── inventory.OnOrderPlaced.on  [async; parent theo captured context]
+        └── inventory.OnOrderPlaced.on  [async; parent from captured context]
 ```
 
-Đây là cách hiển thị **có thể xảy ra**, không phải hình dạng mặc định được cam kết cho mọi cấu hình. Span listener cũng có thể nằm dưới span khác trong trace hoặc được biểu diễn bằng link.
+This is a **possible rendering**, not a default shape guaranteed across all configurations. The listener span might also sit beneath another span in the trace or be connected via a span link.
 
-**Context bị đứt**:
+**Context broken**:
 
 ```text
 Trace T1
@@ -403,33 +403,33 @@ Trace T2
 └── inventory.OnOrderPlaced.on
 ```
 
-Thấy `T2` không đủ để kết luận “event không được xử lý”. Ngược lại, thấy listener cùng `T1` cũng không chứng minh side effect đã commit thành công.
+Seeing `T2` is insufficient to conclude "the event was not processed." Conversely, seeing the listener inside `T1` does not prove side effects committed successfully.
 
-### 7.3. Trace context khác transaction context
+### 7.3. Trace Context Differs from Transaction Context
 
-Trong ví dụ:
+In the example:
 
-1. Transaction của `orders` phát event.
-2. Transaction đó commit thành công.
-3. Listener theo `@ApplicationModuleListener` xử lý trong transaction mới.
+1. `orders`'s transaction publishes the event.
+2. That transaction commits successfully.
+3. The `@ApplicationModuleListener` processes it inside a new transaction.
 
-Nếu context tracing được truyền, span listener có thể nằm cùng trace với request. Tuy nhiên, hai transaction database vẫn là **hai transaction độc lập**. Lỗi ở listener sau commit không tự rollback giao dịch đặt hàng đã commit.
+If tracing context is propagated, the listener span can appear in the same trace as the request. However, the two database transactions remain **two independent transactions**. An error in the post-commit listener does not automatically roll back the already-committed order transaction.
 
-Vì vậy, parent-child của span là **quan hệ quan sát**, không phải quan hệ sở hữu transaction hoặc bảo đảm rollback dây chuyền.
+Therefore, span parent–child is an **observational relationship**, not transaction ownership or a guarantee of cascading rollback.
 
-## 8. Truyền context giữa thread và service
+## 8. Propagating Context Across Threads and Services
 
-### 8.1. Lời gọi đồng bộ trong cùng thread
+### 8.1. Synchronous Calls on the Same Thread
 
-Micrometer Tracing thường duy trì current span trong scope của lời gọi đồng bộ. Khi caller gọi bean API tiếp theo, instrumentation có thể tạo span con dựa trên context đó.
+Micrometer Tracing typically keeps the current span in scope during synchronous calls. When the caller invokes the next API bean, instrumentation can create a child span based on that context.
 
-Điều kiện thực tế: các Spring bean và điểm vào module phải được instrument phù hợp; những object tự tạo bằng `new`, lời gọi `this.method()`, method private/final trong cơ chế proxy có thể không tạo span tương ứng. **Không thấy span con không có nghĩa method không chạy.**
+Practical conditions: Spring beans and module entry points must be properly instrumented; manually `new`-created objects, `this.method()` calls, and private/final methods under proxy mechanisms may not produce corresponding spans. **A missing child span does not mean the method never ran.**
 
-### 8.2. Chuyển qua executor bất đồng bộ
+### 8.2. Crossing an Asynchronous Executor
 
-Với `@Async`, event listener async hoặc task scheduler, context có thể nằm trong `ThreadLocal` ở luồng phát và không tự động sang luồng nhận. Micrometer Context Propagation hỗ trợ capture/restore context khi được cấu hình.
+With `@Async`, async event listeners, or task schedulers, context may reside in a `ThreadLocal` on the publishing thread and fail to transfer automatically to the worker thread. Micrometer Context Propagation supports capturing/restoring context when configured.
 
-Ví dụ với các phiên bản Spring Boot 3.x hỗ trợ `ContextPropagatingTaskDecorator`:
+Example for Spring Boot 3.x versions supporting `ContextPropagatingTaskDecorator`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -446,29 +446,29 @@ class TracingAsyncConfiguration {
 }
 ```
 
-Decorator cần được áp dụng cho **executor thực sự chạy listener**. Nếu ứng dụng tự khai báo `ThreadPoolTaskExecutor` mà không cấu hình decorator cho nó, chỉ có một bean decorator trong context chưa đủ để khẳng định trace context được truyền. Cách áp dụng và auto-configuration cần đối chiếu với phiên bản Spring Boot đang chạy.
+The decorator must be applied to **the executor actually running the listener**. If the application defines its own `ThreadPoolTaskExecutor` without configuring the decorator on it, simply having a decorator bean in the context does not guarantee trace context propagates. How it is applied and auto-configured must be verified against your running Spring Boot version.
 
-Khi dùng Reactor hoặc hạ tầng messaging, cần kiểm tra context propagation theo cơ chế của stack đó; không suy ra hành vi của Reactor context chỉ từ cách hoạt động `ThreadLocal`.
+When using Reactor or messaging infrastructure, check context propagation via that stack's mechanism; do not infer Reactor Context behavior from `ThreadLocal` semantics alone.
 
-### 8.3. Qua HTTP sang tiến trình khác
+### 8.3. Over HTTP to Another Process
 
-Trong distributed tracing, truyền trace context qua HTTP thường dùng header `traceparent` của W3C Trace Context:
+In distributed tracing, HTTP trace context propagation typically uses the W3C Trace Context `traceparent` header:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Ví dụ trên chứa phiên bản, trace ID, span ID và trace flags. Nếu client inject context và server extract thành công, span ở service nhận có thể chia sẻ `traceId` và nhận parent là context đến từ service gửi.
+This header contains version, trace ID, span ID, and trace flags. If the client injects context and the server extracts it successfully, spans in the receiving service can share `traceId` and take the incoming context from the caller service as their parent.
 
-Lưu ý:
+Notes:
 
-- OpenTelemetry và Brave đều có thể làm việc với các định dạng propagation thông dụng, nhưng hai phía phải cấu hình tương thích (W3C hoặc B3 nếu dùng).
-- Header có thể đi qua API gateway, proxy và thư viện HTTP; mất hoặc thay header có thể làm đứt trace.
-- Trong cùng một **modular monolith**, lời gọi Java trực tiếp giữa các module thường không qua HTTP, nên trước tiên kiểm tra scope/proxy thay vì tìm HTTP header.
+- Both OpenTelemetry and Brave support common propagation formats, yet both sides must be compatibly configured (W3C or B3 if used).
+- Headers pass through API gateways, proxies, and HTTP libraries; stripped or modified headers break traces.
+- Inside a single **modular monolith**, direct Java calls between modules do not traverse HTTP, so check scope/proxies first instead of hunting for HTTP headers.
 
-## 9. Bật instrumentation để nhìn thấy cây span module
+## 9. Enabling Instrumentation to View the Module Span Tree
 
-Nếu dự án quản lý version Spring Modulith bằng BOM tương thích, có thể dùng:
+If your project manages Spring Modulith versions with a compatible BOM, you can use:
 
 ```groovy
 dependencies {
@@ -476,9 +476,9 @@ dependencies {
 }
 ```
 
-Insight starter cung cấp các tích hợp để hiển thị mô hình module qua Actuator và ghi nhận tương tác module. Để trace xuất hiện trong backend còn cần Micrometer Tracing bridge và exporter/reporter.
+The Insight starter bundles integrations to expose the module model via Actuator and record module interactions. To make traces appear in a backend, you also need a Micrometer Tracing bridge and exporter/reporter.
 
-Ví dụ **Spring Boot 3.5 + OpenTelemetry/OTLP HTTP**:
+Example **Spring Boot 3.5 + OpenTelemetry/OTLP HTTP**:
 
 ```groovy
 dependencies {
@@ -506,47 +506,47 @@ management:
         include: health,info,modulith,metrics
 ```
 
-Đây là cấu hình **môi trường học tập**; `probability: 1.0` chỉ dùng khi phù hợp về lưu lượng và chi phí. `localhost:4318` giả định collector/backend OTLP HTTP chạy cùng máy hoặc cùng không gian mạng phù hợp. Trong container, `localhost` chỉ chính container đó.
+This is a **learning-environment** configuration; `probability: 1.0` should only be used where traffic and cost permit. `localhost:4318` assumes an OTLP HTTP collector/backend runs on the same host or reachable network namespace. Inside containers, `localhost` refers to the container itself.
 
-Nếu dùng Brave, chọn bridge và Zipkin reporter tương ứng thay vì khai báo cả Brave lẫn OTel bridge. Nếu dùng Spring Boot 4.x, các tracing starter và một số tên thuộc tính export đã thay đổi: cần dựa trên tài liệu đúng phiên bản Boot/Modulith, không sao chép nguyên cấu hình Boot 3.x.
+If using Brave, select the corresponding bridge and Zipkin reporter instead of declaring both Brave and OTel bridges. If using Spring Boot 4.x, tracing starters and several export property names have changed: consult docs for your exact Boot/Modulith version rather than copying Boot 3.x config verbatim.
 
-### 9.1. Các tag có ích trên module entry span
+### 9.1. Useful Tags on Module Entry Spans
 
-Các tag thường được Spring Modulith dùng để mô tả điểm vào module gồm:
+Tags commonly used by Spring Modulith to describe module entry points include:
 
-| Tag | Mục đích | Ví dụ minh họa |
+| Tag | Purpose | Illustrative example |
 | --- | --- | --- |
-| `module.identifier` | Định danh module được đi vào | `pricing` |
-| `module.name` | Tên hiển thị của module | `Pricing` |
-| `module.method` | Method được quan sát | `QuoteService.quote(..)` |
-| `module.invocation-type` | Phân loại điểm vào | `bean` hoặc listener |
+| `module.identifier` | Identifier of the entered module | `pricing` |
+| `module.name` | Display name of the module | `Pricing` |
+| `module.method` | Observed method | `QuoteService.quote(..)` |
+| `module.invocation-type` | Entry-point classification | `bean` or listener |
 
-Tên/giá trị tag chính xác cần đối chiếu với phiên bản và dữ liệu trace thật. Các tag này giúp lọc **span module**, trong khi `traceId`, `spanId` và `parentSpanId` giúp dựng **cây span**. Không nên dùng `module.identifier` như một khóa thay thế cho `spanId`, vì cùng module có thể xuất hiện nhiều lần trong một trace.
+Exact tag names/values should be verified against your version and real trace data. These tags help filter **module spans**, while `traceId`, `spanId`, and `parentSpanId` build the **span tree**. Never use `module.identifier` as a substitute for `spanId`, since the same module can appear multiple times in one trace.
 
-### 9.2. Module Actuator không trả span tree
+### 9.2. Module Actuator Does Not Return a Span Tree
 
 ```http
 GET /actuator/modulith
 ```
 
-Endpoint này phục vụ mô hình kiến trúc module. Nó không phải API truy vấn cây trace. Để xem cây span, dùng backend tracing như Zipkin, Jaeger, Tempo hoặc công cụ có khả năng đọc dữ liệu trace qua exporter tương thích. Để kiểm tra event publish, dùng Micrometer metrics và dữ liệu nghiệp vụ phù hợp.
+This endpoint serves the module architectural model. It is not an API for querying span trees. To view span trees, use a tracing backend like Zipkin, Jaeger, Tempo, or a tool reading trace data via a compatible exporter. To inspect event publishing, use Micrometer metrics and appropriate business data.
 
-## 10. Phương pháp đọc cây span trong trace UI
+## 10. Method for Reading a Span Tree in the Trace UI
 
-Một quy trình điều tra có thể áp dụng:
+A practical investigation workflow:
 
-1. **Chọn đúng trace.** Từ `traceId` trong log hoặc truy vấn theo service/time window, mở trace liên quan đến request cần kiểm tra. Lưu ý sampling có thể khiến trace vắng mặt.
-2. **Tìm entry span.** Xác định span HTTP/server hoặc span đầu nguồn mà request đi vào ứng dụng.
-3. **Lọc module spans.** Tìm span mang tag như `module.identifier`, ghi lại `spanId`, `parentSpanId`, `module.method`.
-4. **Dựng parent-child theo ID.** Mỗi span con trỏ tới một parent ID; parent có thể là span HTTP, module span hoặc span của instrumentation khác.
-5. **Đọc theo waterfall.** Quan sát duration, khoảng trùng thời gian, các nhánh nối tiếp/song song; không cộng trùng thời gian parent–child.
-6. **Kiểm tra event/async.** Nếu listener không nằm trong trace, tìm thêm theo business correlation ID và tracing backend, xem executor/propagation.
-7. **Đối chiếu graph tĩnh.** Truy cập `/actuator/modulith` để biết dependency dự kiến, rồi xem liệu request này có đi qua các module tương ứng không.
-8. **Đối chiếu kết quả nghiệp vụ.** Trace được thu thập không tự xác nhận đơn đã lưu, thanh toán hoàn tất hay tồn kho cập nhật.
+1. **Pick the right trace.** From a `traceId` in logs or a service/time-window query, open the trace for the request under investigation. Keep in mind sampling can cause missing traces.
+2. **Find the entry span.** Locate the HTTP/server span or upstream root span where the request entered the application.
+3. **Filter module spans.** Look for spans carrying tags such as `module.identifier`, noting `spanId`, `parentSpanId`, and `module.method`.
+4. **Reconstruct parent–child by ID.** Each child span points to a parent ID; the parent may be an HTTP span, a module span, or a span from other instrumentation.
+5. **Read along the waterfall.** Inspect duration, overlapping spans, and sequential vs. parallel branches; avoid double-counting parent–child durations.
+6. **Check events/async.** If a listener is not in the trace, search by business correlation ID and tracing backend, checking executors/propagation.
+7. **Cross-check the static graph.** Query `/actuator/modulith` to see expected dependencies, then check whether this request traversed those modules.
+8. **Cross-check business outcomes.** Collected traces do not by themselves confirm an order saved, payment completed, or inventory updated.
 
-### 10.1. Đọc bằng metadata thay vì hình vẽ UI
+### 10.1. Read by Metadata Rather Than UI Layout
 
-Một số trace backend đặt parent span gần child trên waterfall; số khác nhóm span theo service hoặc thời gian. Khi màn hình làm bạn hiểu nhầm hai span kề nhau là cha–con, hãy kiểm tra metadata:
+Some trace backends place parent spans near children in the waterfall; others group spans by service or timestamp. Whenever visual layout tempts you to assume two adjacent spans are parent and child, check metadata:
 
 ```json
 {
@@ -561,139 +561,139 @@ Một số trace backend đặt parent span gần child trên waterfall; số kh
 }
 ```
 
-Đây là **mẫu khái niệm**, không đại diện nguyên mẫu JSON của một exporter cụ thể. Span cha phải có `spanId=1111111111111111` cùng `traceId`, nếu dữ liệu parent được xuất và đang hiển thị. Nếu không tìm thấy parent, có thể có **remote parent**, sampling, lưu trữ không đầy đủ hoặc lỗi truyền/export dữ liệu.
+This is a **conceptual sample**, not the verbatim JSON schema of a specific exporter. The parent span must have `spanId=1111111111111111` with the same `traceId`, assuming parent data was exported and visible. If the parent is missing, there may be a **remote parent**, sampling, incomplete storage, or data transport/export errors.
 
-### 10.2. Parent không hiển thị khác parent không tồn tại
+### 10.2. Unrendered Parent Differs from Nonexistent Parent
 
-Nếu một module span có `parentSpanId` nhưng backend không trả được span cha, hãy phân biệt:
+If a module span has a `parentSpanId` yet the backend returns no parent span, distinguish:
 
-- Parent ở **upstream service** chưa được exporter hoặc backend truy vấn.
-- Parent đã bị bỏ vì **sampling**, filtering hoặc retention.
-- Trace được gửi qua nhiều pipeline/backend khác nhau.
-- Parent đang ở **service khác** chưa được đưa vào phạm vi tìm kiếm của UI.
-- Dữ liệu bị thiếu do lỗi exporter/network.
+- The parent resides in an **upstream service** not yet exported or queried in the backend.
+- The parent was dropped due to **sampling**, filtering, or retention.
+- Traces were shipped across multiple pipelines/backends.
+- The parent is in **another service** excluded from the UI's current search scope.
+- Data was lost due to exporter/network failures.
 
-Không nên tự sửa `parentSpanId` hoặc kết luận span là root chỉ vì backend hiển thị nó ở dòng đầu.
+Never overwrite `parentSpanId` manually or conclude a span is a root span merely because the UI displays it on the first row.
 
-## 11. Các dấu hiệu thường gây hiểu nhầm
+## 11. Frequently Misread Signals
 
-| Hiện tượng | Diễn giải phù hợp | Cần kiểm tra |
+| Symptom | Proper interpretation | What to check |
 | --- | --- | --- |
-| `pricing` và `payments` cùng parent là `orders` | Hai nhánh sibling, có thể được gọi nối tiếp | `parentSpanId` và thời điểm bắt đầu/kết thúc |
-| `payments` bắt đầu sau `pricing` | Chỉ là thứ tự thời gian; không suy ra `payments` là con `pricing` | ID của parent và scope khi tạo span |
-| Graph có `orders → pricing` nhưng trace không thấy `pricing` | Request này chưa đi qua đường đó hoặc instrumentation/sampling/exporter không ghi nhận | Nhánh code, dependency, sampling, proxy |
-| Một module xuất hiện 3 span trong cùng trace | Có thể cùng API được gọi 3 lần hoặc nhiều điểm vào được instrument | `spanId`, method, thời gian, caller |
-| Child span kết thúc sau parent | Có thể xảy ra với tác vụ bất đồng bộ khi context cha đã được capture | Async dispatch, context capture, cấu hình executor |
-| Listener nằm ở trace khác | Context không được truyền hoặc propagation bị thay đổi | Executor, task decorator, log, registry |
-| Listener không có span nhưng event counter tăng | Event đã publish, chưa chắc listener chạy/được instrument/xuất trace | Transaction phase, registry, log, sampling |
-| Span module ở giữa các HTTP/SQL span | Tracing thu nhiều loại hoạt động khác nhau trong một trace | Span tags, kind, instrumentation source |
-| Một method xuất hiện span trùng nhau | Có thể vừa được Modulith instrument vừa có `@Observed`/agent | Cấu hình instrumentation và observation thủ công |
-| Cùng traceId nhưng không thấy parent của một span | Dữ liệu trace thiếu hoặc parent remote | Truy vấn các service, retention, exporter, sampling |
+| `pricing` and `payments` share `orders` as parent | Sibling branches, possibly called sequentially | `parentSpanId` and start/end timestamps |
+| `payments` starts after `pricing` | Only chronological ordering; does not mean `payments` is a child of `pricing` | Parent ID and active scope when span was created |
+| Graph has `orders → pricing` but trace lacks `pricing` | Request skipped that path or instrumentation/sampling/exporter missed it | Code branches, dependencies, sampling, proxies |
+| One module appears as 3 spans in the same trace | Same API called 3 times or multiple instrumented entry points | `spanId`, method, timestamps, caller |
+| Child span ends after parent | Can happen in async tasks when parent context was captured | Async dispatch, context capture, executor config |
+| Listener sits in a different trace | Context was not propagated or propagation changed | Executor, task decorator, logs, registry |
+| Listener has no span while event counter increments | Event published; listener may not have run/been instrumented/exported | Transaction phase, registry, logs, sampling |
+| Module span appears amid HTTP/SQL spans | Tracing captures multiple activity layers in one trace | Span tags, kind, instrumentation source |
+| Duplicate spans appear for one method | Instrumenting via both Modulith and `@Observed`/agent | Instrumentation config and manual observations |
+| Same `traceId` yet missing parent of a span | Incomplete trace data or remote parent | Query all services, retention, exporter, sampling |
 
-## 12. Tránh tự tạo quan hệ parent-child sai
+## 12. Avoiding Incorrect Manual Parent–Child Relationships
 
-### 12.1. Không bọc thủ công mọi method
+### 12.1. Do Not Manually Wrap Every Method
 
-Spring Modulith tập trung quan sát **điểm vào application module**. Nếu thêm `@Observed` hoặc `Observation.createNotStarted(...)` vào mọi helper:
+Spring Modulith focuses on observing **application module entry points**. Adding `@Observed` or `Observation.createNotStarted(...)` to every helper method causes problems:
 
-- Cây trace có thể trở nên rất sâu và khó đọc.
-- Dễ xuất hiện hai span cho cùng một thao tác đã được instrument.
-- Số lượng span và chi phí lưu trữ tăng nhanh.
-- Mức chi tiết vượt nhu cầu kiểm chứng ranh giới module.
+- Trace trees grow overly deep and hard to read.
+- Duplicate spans easily appear for operations already instrumented.
+- Span counts and storage costs escalate quickly.
+- Granularity exceeds what is needed to verify module boundaries.
 
-Chỉ bổ sung span thủ công cho đoạn công việc có giá trị phân tích riêng như kiểm tra rủi ro, truy cập hệ thống ngoài hoặc tác vụ xử lý kéo dài. Tên span và tag cần có cardinality hợp lý.
+Add manual spans only for work with dedicated analytical value, such as risk checks, external system calls, or long-running tasks. Span names and tags must maintain reasonable cardinality.
 
-### 12.2. Không dựng cây bằng tên module
+### 12.2. Do Not Build Trees by Module Name
 
-Nếu hai span cùng `module.identifier=payments`, không thể kết luận một span là cha của span còn lại. Hãy dựa vào trace/span IDs. Đồng thời, việc một span `payments` là child của `orders` không chứng minh tất cả dependency code giữa hai module đều là bean call.
+If two spans share `module.identifier=payments`, you cannot infer that one is the parent of the other. Rely on trace/span IDs. Likewise, seeing a `payments` span as a child of `orders` does not prove every code dependency between the two modules is a bean call.
 
-### 12.3. Không nhầm trace context với business correlation
+### 12.3. Do Not Confuse Trace Context with Business Correlation
 
-`traceId` liên hệ các span của một lần thực thi được quan sát. `orderId` liên hệ nhiều thao tác của **cùng đơn hàng**, bao gồm retry, task định kỳ, listener chạy sau và các luồng ở thời điểm khác. Một đơn hàng có thể xuất hiện trong **nhiều trace**.
+`traceId` connects spans of one observed execution. `orderId` connects multiple operations for the **same order**, including retries, scheduled jobs, delayed listeners, and flows at different times. One order can span **multiple traces**.
 
-Để hỗ trợ điều tra async:
+To support async troubleshooting:
 
-- Truyền business ID cần thiết trong event và log nghiệp vụ.
-- Duy trì trace context qua cơ chế được hỗ trợ nếu muốn parent-child/correlation tracing.
-- Không gắn `orderId`, `customerId` hoặc các ID biến thiên cao làm **metric tag cardinality thấp**.
-- Tránh ghi token, dữ liệu cá nhân hoặc thông tin thanh toán vào span attributes/log.
+- Pass necessary business IDs in events and business logs.
+- Preserve trace context through supported mechanisms if parent–child/correlation tracing is desired.
+- Never attach `orderId`, `customerId`, or high-variance IDs as **low-cardinality metric tags**.
+- Avoid writing tokens, personal data, or payment details into span attributes/logs.
 
-### 12.4. Không coi parent-child là quan hệ rollback
+### 12.4. Do Not Treat Parent–Child as a Rollback Relationship
 
-Trace cha tồn tại khi span con được tạo không có nghĩa transaction cha chịu trách nhiệm rollback mọi side effect của con. Điều này đặc biệt đúng khi tác vụ chạy sau commit, trong transaction mới hoặc ở service bên ngoài.
+Having an active parent trace when a child span is created does not mean the parent transaction is responsible for rolling back the child's side effects. This is especially true when tasks run after commit, in a new transaction, or in an external service.
 
-## 13. Thực hành kiểm chứng hai kịch bản
+## 13. Lab: Verifying Two Scenarios
 
-### Kịch bản A — Cây span cho lời gọi đồng bộ
+### Scenario A — Span Tree for Synchronous Calls
 
-**Chuẩn bị:** ứng dụng Spring Boot với `orders`, `pricing`, `payments`, Insight starter, bridge tracing, exporter đang hoạt động; dùng sampling 100% trong lab để dễ quan sát.
+**Setup:** Spring Boot application with `orders`, `pricing`, and `payments`, Insight starter, tracing bridge, and a working exporter; use 100% sampling in the lab for visibility.
 
-**Thực hiện:** gọi endpoint HTTP kích hoạt `Checkout.place()`. Xác định spans mang module identifiers và đọc `traceId/spanId/parentSpanId`.
+**Execution:** call the HTTP endpoint triggering `Checkout.place()`. Identify spans carrying module identifiers and read `traceId/spanId/parentSpanId`.
 
-**Mong đợi:** span `pricing` và `payments` thường có parent là scope `orders` đang active hoặc một span trung gian phù hợp. Nếu cùng parent, chúng là anh em; duration của `orders` bao trùm công việc đồng bộ của hai lời gọi.
+**Expectation:** `pricing` and `payments` spans typically take the active `orders` scope or an appropriate intermediate span as their parent. If they share the same parent, they are siblings; `orders`'s duration wraps the synchronous work of both calls.
 
-**Chú ý:** nếu không có một module span nào, kiểm tra instrumentation và đường gọi qua Spring proxy trước khi suy ra cấu trúc runtime. Không cố “ép” ví dụ phải có đúng ba span vì bản tracing có thể thêm HTTP/observation spans.
+**Note:** if no module spans appear at all, check instrumentation and Spring proxy routing before inferring runtime structure. Do not try to "force" the example to produce strictly three spans, as tracing stacks may add HTTP/observation spans.
 
-### Kịch bản B — Listener bất đồng bộ sau commit
+### Scenario B — Async After-Commit Listener
 
-**Chuẩn bị:** module `inventory` có `@ApplicationModuleListener` cho `OrderPlaced`, transaction thực sự hoạt động, log ghi `orderId` khi publish và khi xử lý.
+**Setup:** `inventory` module has an `@ApplicationModuleListener` for `OrderPlaced`, transactions are genuinely active, and logs record `orderId` on publish and handling.
 
-**Thực hiện:** cho đơn hàng commit, xác nhận listener đã chạy. Tra cứu `traceId` của request và listener. Thử với executor có cấu hình context propagation phù hợp và với đường cấu hình mà context không được truyền.
+**Execution:** let the order commit and verify the listener ran. Look up the `traceId` of both the request and listener. Test once with an executor configured for context propagation and once without propagation.
 
-**Mong đợi:** khi propagation đúng, listener có thể cùng trace với bên phát và mang parent context có ý nghĩa; khi không truyền, listener có thể có trace riêng. Trong cả hai trường hợp, event processing cần được đánh giá qua log, publication registry và dữ liệu tồn kho.
+**Expectation:** with proper propagation, the listener can share the publisher's trace and carry a meaningful parent context; without propagation, the listener can start its own trace. In both cases, evaluate event processing via logs, the publication registry, and stock records.
 
-**Biến thể:** cố tình rollback transaction đặt hàng. Với listener ở pha after-commit, không có listener span cho lần đó có thể là hành vi đúng; cần phân biệt với lỗi tracing.
+**Variation:** intentionally roll back the order transaction. For an after-commit listener, having no listener span in that run may be the right behavior; distinguish it from a tracing bug.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Hai span `pricing` và `payments` có cùng `traceId`, nhưng `parentSpanId` của cả hai đều bằng `spanId` của `orders`. Chúng là cha–con hay anh em?
+**Question 1.** Two spans `pricing` and `payments` share the same `traceId`, and both have `parentSpanId` equal to `orders`'s `spanId`. Are they parent–child or siblings?
 
-**Câu 2.** Span `payments` bắt đầu sau khi span `pricing` kết thúc 5 ms. Có đủ cơ sở kết luận `payments` là con của `pricing` không?
+**Question 2.** The `payments` span starts 5 ms after the `pricing` span ends. Is that enough evidence to conclude `payments` is a child of `pricing`?
 
-**Câu 3.** Trace UI hiện span `inventory.OnOrderPlaced.on` với traceId khác HTTP request, nhưng log cho thấy listener hoàn tất. Đây có phải bằng chứng Spring Modulith không thể quan sát listener?
+**Question 3.** The trace UI shows `inventory.OnOrderPlaced.on` in a different `traceId` from the HTTP request, while logs show the listener succeeded. Is this proof that Spring Modulith cannot observe listeners?
 
-**Câu 4.** Một module span có `parentSpanId` khác rỗng nhưng trace UI không hiển thị span cha. Nêu ba nguyên nhân có thể.
+**Question 4.** A module span has a non-empty `parentSpanId`, yet the trace UI does not display the parent span. Give three possible causes.
 
-**Câu 5.** Module graph có `orders → pricing`. Có thể kết luận trong mọi request `pricing` là child trực tiếp của `orders` không? Vì sao?
+**Question 5.** The module graph has `orders → pricing`. Can we conclude that in every request `pricing` is a direct child of `orders`? Why or why not?
 
-**Câu 6.** Listener `@ApplicationModuleListener` xử lý sau commit trong transaction mới và span của nó thuộc cùng trace với request. Lỗi listener có tự rollback transaction đặt hàng không?
+**Question 6.** An `@ApplicationModuleListener` handles an event after commit in a new transaction and its span shares the request's trace. Does a failure in the listener automatically roll back the order transaction?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. **Anh em** vì hai span có cùng parent trực tiếp là span `orders`.
-2. **Không.** Thời gian bắt đầu/kết thúc không cho biết parent. Phải so `payments.parentSpanId` với `pricing.spanId`.
-3. **Không.** Listener đã chạy; context tracing có thể không được truyền qua executor. Kiểm tra listener span tags, task decorator và propagation.
-4. Parent ở upstream service/remote context, sampling/filtering, retention hoặc lỗi exporter; cũng có thể UI đang lọc service/time window.
-5. **Không.** Graph là phụ thuộc tĩnh; request có thể không gọi API đó, instrumentation có thể thêm span trung gian hoặc có sampling.
-6. **Không.** Quan hệ tracing không nối transaction lại. Transaction đặt hàng đã commit không tự rollback do listener ở transaction riêng thất bại.
+1. **Siblings**, because both spans share the same direct parent (`orders`).
+2. **No.** Start/end timestamps do not establish parentage. Compare `payments.parentSpanId` against `pricing.spanId`.
+3. **No.** The listener ran; tracing context may simply not have propagated across the executor. Check listener span tags, task decorator, and propagation.
+4. Parent in an upstream service/remote context, sampling/filtering, retention, or exporter failure; also UI filtering by service/time window.
+5. **No.** The graph is a static dependency; a request may not invoke that API, instrumentation may insert intermediate spans, or sampling may intervene.
+6. **No.** Tracing relationships do not merge transactions. A committed order transaction does not automatically roll back when a listener in its own transaction fails.
 
-## 15. Checklist đọc span module khi điều tra sự cố
+## 15. Troubleshooting Checklist for Module Spans
 
-- [ ] Đã xác định đúng request, service, thời điểm và `traceId`.
-- [ ] Đã xác nhận tracer bridge, exporter/backend và sampling phù hợp.
-- [ ] Đã lọc đúng module entry spans theo tags, không chỉ theo tên hiển thị.
-- [ ] Đã đọc `spanId` và `parentSpanId` để xác nhận parent-child.
-- [ ] Đã xem những span xen giữa trước khi kết luận hai module là cha–con trực tiếp.
-- [ ] Đã xem độ trễ theo waterfall, tránh cộng trùng duration của parent và child.
-- [ ] Nếu có async, đã kiểm tra context propagation, executor và trace/link của listener.
-- [ ] Đã đối chiếu module graph với runtime mà không đảo hướng dependency event listener.
-- [ ] Đã kiểm tra transaction, event registry, log và kết quả nghiệp vụ trước khi kết luận thành công/thất bại.
-- [ ] Đã phân biệt thiếu span do sampling/exporter với việc method thực sự không chạy.
+- [ ] Identified the exact request, service, timestamp, and `traceId`.
+- [ ] Verified compatible tracer bridge, exporter/backend, and sampling.
+- [ ] Filtered module entry spans by tags rather than display names alone.
+- [ ] Inspected `spanId` and `parentSpanId` to confirm parent–child links.
+- [ ] Checked for intervening spans before concluding two modules are direct parent and child.
+- [ ] Read latency along the waterfall, avoiding double-counting parent and child durations.
+- [ ] If async is present, checked context propagation, executor, and listener trace/links.
+- [ ] Cross-checked the module graph against runtime without reversing event-listener dependency direction.
+- [ ] Checked transactions, event registry, logs, and business outcomes before concluding success/failure.
+- [ ] Distinguished missing spans due to sampling/exporter from methods that genuinely did not execute.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Quan hệ **parent-child** trong module spans được quyết định bởi **trace context hiện hành khi span được tạo**, có thể xác nhận bằng bộ ba `traceId`, `spanId`, `parentSpanId`. Cùng `traceId` không đủ để hai span là cha–con; chỉ cùng parent có thể khiến chúng là anh em.
+**Parent–child** relationships among module spans are determined by **the active trace context when a span is created**, verified using the triad `traceId`, `spanId`, and `parentSpanId`. Sharing a `traceId` is not enough for two spans to be parent and child; sharing the same parent makes them siblings.
 
-Spring Modulith giúp bổ sung ngữ nghĩa application module cho các điểm thực thi được quan sát. Trong lời gọi bean đồng bộ, module spans thường hình thành cây lồng nhau theo scope; ở listener bất đồng bộ, quan hệ giữa span bên phát và span bên nhận phụ thuộc vào context propagation và cơ chế tracing đang dùng.
+Spring Modulith enriches observed execution points with application module semantics. In synchronous bean calls, module spans typically form nested trees following scopes; in asynchronous listeners, the relationship between publisher and receiver spans depends on context propagation and the active tracing mechanism.
 
-Hãy dùng **module graph** để đọc phụ thuộc kiến trúc, **trace tree** để đọc đường thực thi đã instrument và **log/metrics/dữ liệu nghiệp vụ** để xác nhận kết quả cuối cùng. Cách kết hợp này giúp kiểm chứng ranh giới mô-đun một cách chính xác khi ứng dụng Spring Boot vận hành.
+Use the **module graph** to read architectural dependencies, **trace trees** to read instrumented execution paths, and **logs/metrics/business data** to confirm final outcomes. Combining these lets you verify modular boundaries accurately while your Spring Boot application is running.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry spans, Actuator và event metrics.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): ranh giới và API application module.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listener, giao tiếp event, transaction và publication registry.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation và context propagation.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer Tracing, tracer bridge, exporter và sampling.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): trace, span, parent, span links và context.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng propagation HTTP như `traceparent`.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry spans, Actuator, and event metrics.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application module boundaries and APIs.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners, event communication, transactions, and publication registry.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation and context propagation.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer Tracing, tracer bridges, exporters, and sampling.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): traces, spans, parents, span links, and context.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): HTTP propagation format such as `traceparent`.

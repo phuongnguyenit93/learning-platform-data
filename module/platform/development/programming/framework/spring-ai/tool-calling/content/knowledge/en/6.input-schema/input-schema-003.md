@@ -1,25 +1,25 @@
-# Mô hình hóa đối số bằng record hoặc DTO
+# Modeling Arguments with Records or DTOs
 
-Khi một công cụ chỉ cần một vài tham số đơn giản, phương thức `@Tool` có thể nhận trực tiếp `String`, số hoặc enum. Nhưng một thao tác nghiệp vụ thường cần nhiều trường liên quan: từ khóa, danh mục, khoảng giá, trạng thái còn hàng hoặc khoảng thời gian. Nếu đưa tất cả thành tham số rời, chữ ký phương thức nhanh chóng dài và khó mở rộng.
+When a tool only needs a few simple parameters, a `@Tool` method can accept `String`, numbers, or enums directly. However, a business operation often requires multiple related fields: keyword, category, price range, stock availability, or a time range. Passing all of them as separate parameters quickly makes the method signature long and hard to extend.
 
-Spring AI có thể dùng một kiểu dữ liệu có cấu trúc như Java `record` hoặc DTO làm đối số của phương thức công cụ. Kiểu dữ liệu đó trở thành hợp đồng đầu vào: mô hình sinh một object JSON theo schema, framework chuyển object thành kiểu Java, rồi phương thức công cụ chuyển yêu cầu đã kiểm tra tới service nghiệp vụ.
+Spring AI can use a structured data type such as a Java `record` or DTO as a tool method argument. That type becomes the input contract: the model generates a JSON object matching the schema, the framework converts the object into the Java type, and the tool method forwards the validated request to the business service.
 
-Trong module `SPRING_AI_TOOL_CALLING`, cách mô hình hóa này giúp giữ rõ ranh giới giữa đối số mà mô hình được phép đề xuất và dữ liệu nội bộ mà ứng dụng phải tự cung cấp qua `ToolContext`. Ứng dụng vẫn chịu trách nhiệm xác thực, phân quyền, quy tắc nghiệp vụ và thực thi.
+In the `SPRING_AI_TOOL_CALLING` module, this modeling approach keeps a clear boundary between arguments the model is allowed to propose and internal data that the application must supply via `ToolContext`. The application remains responsible for validation, authorization, business rules, and execution.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn `record` hoặc DTO làm kiểu đối số cho một phương thức `@Tool`.
-- Thiết kế property, kiểu dữ liệu, enum, trường bắt buộc và trường tùy chọn phù hợp với JSON Schema.
-- Dùng object lồng nhau khi các trường tạo thành một khái niệm nghiệp vụ rõ ràng.
-- Kiểm tra dữ liệu sau khi framework chuyển JSON thành Java object.
-- Tách dữ liệu do mô hình sinh khỏi tenant, principal và thông tin tin cậy do ứng dụng truyền vào.
+- Choose a `record` or DTO as the argument type for a `@Tool` method.
+- Design properties, data types, enums, required fields, and optional fields aligned with JSON Schema.
+- Use nested objects when fields form a clear business concept.
+- Validate data after the framework converts JSON into a Java object.
+- Separate model-generated data from tenant, principal, and trusted information passed by the application.
 
-## 1. Vì sao cần một kiểu đầu vào có cấu trúc?
+## 1. Why Use a Structured Input Type?
 
-Giả sử người dùng muốn tìm sản phẩm theo nhiều điều kiện. Chữ ký với các tham số rời có thể trông như sau:
+Suppose a user wants to search for products with multiple filters. A signature with separate parameters might look like this:
 
 ```java
-@Tool(description = "Tìm sản phẩm theo nhiều điều kiện")
+@Tool(description = "Search products using multiple criteria")
 public List<ProductSummary> searchProducts(
         String keyword,
         ProductCategory category,
@@ -30,9 +30,9 @@ public List<ProductSummary> searchProducts(
 }
 ```
 
-Khi số điều kiện tăng, phương thức khó đọc, khó kiểm thử và khó thay đổi. Mô hình cũng phải điền nhiều trường cùng cấp mà không có một kiểu Java đại diện cho toàn bộ yêu cầu tìm kiếm.
+As the number of criteria grows, the method becomes harder to read, test, and change. The model must also populate multiple top-level fields without a single Java type representing the entire search request.
 
-Có thể gom chúng vào một record:
+You can group them into a record:
 
 ```java
 public record ProductSearchRequest(
@@ -44,30 +44,30 @@ public record ProductSearchRequest(
 ) {}
 ```
 
-Phương thức công cụ chỉ nhận một đối tượng:
+The tool method then receives a single object:
 
 ```java
-@Tool(description = "Tìm sản phẩm theo từ khóa và bộ lọc")
+@Tool(description = "Search products by keyword and filters")
 public List<ProductSummary> searchProducts(ProductSearchRequest request) {
     return catalogService.search(request);
 }
 ```
 
-Lúc này, đối số của tool call là một JSON object có các property tương ứng với thành phần của record. Một kiểu đầu vào có cấu trúc giúp:
+At this point, the tool call argument is a JSON object whose properties correspond to the record's components. A structured input type helps:
 
-- Gom các trường cùng thuộc một yêu cầu nghiệp vụ.
-- Tái sử dụng hợp đồng giữa công cụ, service và kiểm thử khi phù hợp.
-- Mô tả rõ kiểu dữ liệu và quan hệ giữa các trường.
-- Thêm bộ lọc tùy chọn mà không làm chữ ký phương thức phình to.
-- Tạo một điểm tập trung để chuẩn hóa và kiểm tra đầu vào.
+- Group fields that belong to the same business request.
+- Reuse the contract across tools, services, and tests when appropriate.
+- Clearly express data types and relationships between fields.
+- Add optional filters without bloating the method signature.
+- Create a central place to normalize and validate input.
 
-Không phải công cụ nào cũng cần DTO. Với thao tác chỉ nhận một mã định danh hoặc một từ khóa, tham số đơn giản vẫn dễ hiểu hơn. Dùng record/DTO khi nhiều trường tạo thành một yêu cầu có ý nghĩa và cần được quản lý như một đơn vị.
+Not every tool needs a DTO. For an operation that only takes an identifier or a keyword, a simple parameter remains easier to understand. Use a record/DTO when multiple fields form a meaningful request that should be managed as one unit.
 
-## 2. Record là lựa chọn gọn cho hợp đồng đầu vào
+## 2. Records Are a Concise Choice for Input Contracts
 
-Java `record` phù hợp với dữ liệu đầu vào vì nó biểu diễn một nhóm giá trị, cung cấp constructor, accessor và các phương thức `equals`, `hashCode`, `toString`. Các thành phần record được khai báo ngay trên phần đầu kiểu dữ liệu nên người đọc dễ nhận ra cấu trúc.
+Java `record`s fit input data well because they represent a group of values and provide constructors, accessors, and `equals`, `hashCode`, and `toString` methods. Record components are declared right in the type header, making the structure immediately visible to readers.
 
-Ví dụ đầy đủ hơn:
+A fuller example:
 
 ```java
 import java.math.BigDecimal;
@@ -75,55 +75,55 @@ import java.math.BigDecimal;
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 
 public record ProductSearchRequest(
-    @JsonPropertyDescription("Từ khóa hoặc tên sản phẩm cần tìm")
+    @JsonPropertyDescription("Search keyword or product name")
     String keyword,
 
-    @JsonPropertyDescription("Nhóm sản phẩm cần lọc; có thể bỏ qua")
+    @JsonPropertyDescription("Product category filter; optional")
     ProductCategory category,
 
-    @JsonPropertyDescription("Giá thấp nhất, không âm; có thể bỏ qua")
+    @JsonPropertyDescription("Minimum price, non-negative; optional")
     BigDecimal minPrice,
 
-    @JsonPropertyDescription("Giá cao nhất, không âm; có thể bỏ qua")
+    @JsonPropertyDescription("Maximum price, non-negative; optional")
     BigDecimal maxPrice,
 
-    @JsonPropertyDescription("Chỉ lấy sản phẩm còn hàng; bỏ qua nếu không lọc tồn kho")
+    @JsonPropertyDescription("Only return in-stock products; omit to skip stock filtering")
     Boolean inStockOnly
 ) {
     public ProductSearchRequest {
         if (keyword == null || keyword.isBlank()) {
-            throw new IllegalArgumentException("keyword không được để trống");
+            throw new IllegalArgumentException("keyword must not be blank");
         }
 
         keyword = keyword.strip();
 
         if (keyword.length() > 80) {
-            throw new IllegalArgumentException("keyword không được dài quá 80 ký tự");
+            throw new IllegalArgumentException("keyword must not exceed 80 characters");
         }
 
         if (minPrice != null && minPrice.signum() < 0) {
-            throw new IllegalArgumentException("minPrice không được âm");
+            throw new IllegalArgumentException("minPrice must not be negative");
         }
 
         if (maxPrice != null && maxPrice.signum() < 0) {
-            throw new IllegalArgumentException("maxPrice không được âm");
+            throw new IllegalArgumentException("maxPrice must not be negative");
         }
 
         if (minPrice != null && maxPrice != null
                 && minPrice.compareTo(maxPrice) > 0) {
-            throw new IllegalArgumentException("minPrice không được lớn hơn maxPrice");
+            throw new IllegalArgumentException("minPrice must not be greater than maxPrice");
         }
     }
 }
 ```
 
-`@JsonPropertyDescription` là metadata của Jackson để mô tả property. Spring AI xây dựng schema thông qua cơ chế sinh JSON Schema được cấu hình trong ứng dụng; việc một metadata annotation được phản ánh chính xác vào schema còn phụ thuộc generator và phiên bản đang dùng. Vì vậy, hãy kiểm tra schema thực tế mà ứng dụng gửi cho model thay vì chỉ dựa vào việc annotation đã xuất hiện trong mã nguồn.
+`@JsonPropertyDescription` is Jackson metadata for describing a property. Spring AI builds the schema through the JSON Schema generation mechanism configured in the application; whether a metadata annotation is accurately reflected in the schema depends on the generator and version in use. Therefore, inspect the actual schema the application sends to the model rather than relying solely on the presence of annotations in source code.
 
-Record có constructor gọn (compact constructor) để chuẩn hóa hoặc từ chối dữ liệu ngay khi tạo đối tượng. Điều này hữu ích với các bất biến luôn phải đúng, chẳng hạn từ khóa không rỗng hoặc giá trị nhỏ nhất không lớn hơn giá trị lớn nhất. Nếu cần nhiều bước kiểm tra hoặc tra cứu trạng thái nghiệp vụ, hãy giao phần đó cho validator hoặc service thay vì làm constructor phụ thuộc vào cơ sở dữ liệu.
+A record can use a compact constructor to normalize or reject data as soon as the object is constructed. This is useful for invariants that must always hold, such as a non-blank keyword or a minimum value not exceeding a maximum value. When multi-step checks or business state lookups are needed, delegate those to a validator or service instead of making the constructor depend on a database.
 
-## 3. Khai báo enum và kiểu dữ liệu cho property
+## 3. Declaring Enums and Data Types for Properties
 
-Chọn kiểu Java phản ánh đúng ý nghĩa của từng property. Ví dụ, nhóm sản phẩm có tập giá trị hữu hạn nên được biểu diễn bằng enum:
+Pick Java types that accurately reflect each property's meaning. For example, a product category with a finite set of values should be represented as an enum:
 
 ```java
 public enum ProductCategory {
@@ -134,25 +134,25 @@ public enum ProductCategory {
 }
 ```
 
-Enum giúp giới hạn tập giá trị mà mô hình có thể đề xuất. Tuy vậy, một giá trị enum hợp lệ về mặt cú pháp chưa chắc hợp lệ với thao tác cụ thể. Service vẫn phải kiểm tra quy tắc nghiệp vụ, chẳng hạn danh mục đó có được phép tìm trong tenant hiện tại hay không.
+Enums constrain the set of values the model can propose. Even so, a syntactically valid enum value is not necessarily valid for a specific operation. The service must still check business rules, such as whether that category is permitted in the current tenant.
 
-Với tiền tệ, ưu tiên `BigDecimal` thay cho `double` để tránh sai số nhị phân khi so sánh và tính toán. Với ngày giờ, dùng kiểu thời gian có ý nghĩa rõ ràng như `LocalDate` hoặc `OffsetDateTime`, đồng thời mô tả định dạng và múi giờ mà nghiệp vụ yêu cầu. Không dùng `String` cho mọi trường nếu đã có kiểu Java phù hợp.
+For currency, prefer `BigDecimal` over `double` to avoid binary floating-point precision issues in comparisons and calculations. For dates and times, use explicit temporal types such as `LocalDate` or `OffsetDateTime`, and describe the format and timezone required by business rules. Do not use `String` for every field when a suitable Java type exists.
 
-| Dữ liệu | Kiểu thường phù hợp | Điều cần quy định |
+| Data | Usually Suitable Type | What to Specify |
 |---|---|---|
-| Từ khóa, mã định danh | `String` | Độ dài, định dạng, ký tự cho phép |
-| Số lượng, số lần | `Integer` hoặc `Long` | Giới hạn nhỏ nhất/lớn nhất |
-| Giá, số tiền | `BigDecimal` | Đơn vị tiền tệ, số chữ số thập phân, miền giá trị |
-| Trạng thái hữu hạn | `enum` | Các giá trị được hỗ trợ và ý nghĩa |
-| Ngày không có giờ | `LocalDate` | Định dạng ngày và giới hạn thời gian |
-| Thời điểm có múi giờ | `OffsetDateTime` hoặc `Instant` | Quy tắc offset/múi giờ |
-| Cờ tùy chọn | `Boolean` | Ý nghĩa khi true, false và khi bị bỏ qua |
+| Keywords, identifiers | `String` | Length, format, allowed characters |
+| Quantities, counts | `Integer` or `Long` | Minimum/maximum bounds |
+| Prices, monetary amounts | `BigDecimal` | Currency unit, decimal scale, value range |
+| Finite states | `enum` | Supported values and meanings |
+| Calendar date without time | `LocalDate` | Date format and time range limits |
+| Instant with timezone | `OffsetDateTime` or `Instant` | Offset/timezone convention |
+| Optional flag | `Boolean` | Meaning when true, false, and omitted |
 
-## 4. Thiết kế trường bắt buộc và trường tùy chọn
+## 4. Designing Required and Optional Fields
 
-Một schema tốt phải phân biệt được dữ liệu bắt buộc với bộ lọc tùy chọn. Trong `ProductSearchRequest`, `keyword` là cần thiết để thực hiện tìm kiếm; `category`, `minPrice`, `maxPrice` và `inStockOnly` có thể được bỏ qua.
+A good schema distinguishes required data from optional filters. In `ProductSearchRequest`, `keyword` is necessary to perform a search; `category`, `minPrice`, `maxPrice`, and `inStockOnly` may be omitted.
 
-JSON Schema minh họa cho hợp đồng đó có thể như sau:
+An illustrative JSON Schema for that contract might look like:
 
 ```json
 {
@@ -160,7 +160,7 @@ JSON Schema minh họa cho hợp đồng đó có thể như sau:
   "properties": {
     "keyword": {
       "type": "string",
-      "description": "Từ khóa hoặc tên sản phẩm cần tìm"
+      "description": "Search keyword or product name"
     },
     "category": {
       "type": "string",
@@ -175,21 +175,21 @@ JSON Schema minh họa cho hợp đồng đó có thể như sau:
 }
 ```
 
-Đây là schema minh họa về ý nghĩa hợp đồng, không phải cam kết rằng mọi phiên bản Spring AI hoặc mọi provider sẽ sinh đúng từng khóa như trên. Cấu hình schema generator, annotation được hỗ trợ và chế độ tool calling của provider có thể làm schema thực tế khác đi. Hãy xem JSON Schema thực tế trong log/debug hoặc kiểm thử callback trước khi đưa lên môi trường chạy.
+This schema illustrates the contract's intent, not a guarantee that every Spring AI version or provider will produce the exact same keywords. Schema generator configuration, supported annotations, and provider tool-calling modes can alter the actual schema. Inspect the real JSON Schema in debug logs or callback tests before deploying to production.
 
-Một số lưu ý quan trọng:
+Some important considerations:
 
-- Trường bắt buộc phải có mặt trong schema và được kiểm tra lại khi thực thi.
-- Trường tùy chọn nên có cách biểu diễn rõ khi bị bỏ qua.
-- `Boolean` có thể phân biệt `true`, `false` và `null` (không được cung cấp). `boolean` chỉ có `true` hoặc `false`, nên không biểu đạt được trạng thái chưa chọn.
-- `null`, thiếu property và giá trị mặc định không phải lúc nào cũng tương đương. Chọn một quy ước rõ ràng cho từng trường.
-- Đừng đánh dấu tất cả property là bắt buộc chỉ vì record có constructor chứa tất cả thành phần.
+- Required fields must appear in the schema and be re-validated at execution time.
+- Optional fields should have a clear behavior when omitted.
+- `Boolean` distinguishes `true`, `false`, and `null` (not provided). Primitive `boolean` only has `true` or `false`, so it cannot represent an unselected state.
+- `null`, an omitted property, and a default value are not always equivalent. Choose a clear convention for each field.
+- Do not mark every property as required just because a record's constructor lists all components.
 
-Đối với provider hoặc chế độ schema yêu cầu tất cả trường phải có mặt, có thể cần điều chỉnh hợp đồng để mô hình gửi giá trị tường minh, chẳng hạn dùng enum có giá trị `ANY` thay cho một trường tùy chọn bị thiếu. Chỉ dùng cách này khi `ANY` có nghĩa nghiệp vụ rõ ràng và được kiểm tra ở phía ứng dụng.
+For providers or schema modes that require every field to be present, you may need to adjust the contract so the model sends an explicit value, such as an enum value `ANY` instead of omitting an optional field. Use this approach only when `ANY` has clear business meaning and is validated on the application side.
 
-## 5. Đưa record vào phương thức `@Tool`
+## 5. Passing a Record into a `@Tool` Method
 
-Khai báo một tham số record trong phương thức công cụ. `@ToolParam` mô tả toàn bộ đối tượng đầu vào ở cấp tham số; mô tả từng property có thể được cung cấp bằng metadata mà schema generator hỗ trợ.
+Declare a record parameter in the tool method. `@ToolParam` describes the entire input object at the parameter level; individual property descriptions can be supplied using metadata supported by the schema generator.
 
 ```java
 import java.util.List;
@@ -209,11 +209,11 @@ public class ProductCatalogTools {
 
     @Tool(
         name = "search_products",
-        description = "Tìm sản phẩm theo từ khóa và các bộ lọc tùy chọn. "
-            + "Chỉ đọc danh mục và trả về tối đa 5 kết quả."
+        description = "Search products by keyword and optional filters. "
+            + "Reads the catalog only and returns at most 5 results."
     )
     public List<ProductSummary> searchProducts(
-            @ToolParam(description = "Đối tượng điều kiện tìm kiếm sản phẩm")
+            @ToolParam(description = "Product search criteria object")
             ProductSearchRequest request) {
 
         return catalogService.search(request, 5);
@@ -221,11 +221,11 @@ public class ProductCatalogTools {
 }
 ```
 
-Khi model gọi công cụ, phần arguments có dạng object tương tự:
+When the model invokes the tool, the arguments look like an object similar to:
 
 ```json
 {
-  "keyword": "bàn phím cơ không dây",
+  "keyword": "wireless mechanical keyboard",
   "category": "KEYBOARD",
   "minPrice": 500000,
   "maxPrice": 2500000,
@@ -233,15 +233,15 @@ Khi model gọi công cụ, phần arguments có dạng object tương tự:
 }
 ```
 
-Spring AI dùng bộ chuyển đổi đối số để chuyển JSON thành `ProductSearchRequest`, sau đó callback gọi phương thức. Nếu JSON sai cấu trúc hoặc không chuyển được sang kiểu Java, lỗi có thể xảy ra trước khi phần thân phương thức chạy. Vì vậy, cần kiểm thử cả bước chuyển đổi lẫn logic bên trong phương thức.
+Spring AI uses its argument converter to turn the JSON into `ProductSearchRequest`, and the callback then invokes the method. If the JSON is malformed or cannot be converted to the Java type, an error can occur before the method body runs. Therefore, test both the conversion step and the logic inside the method.
 
-Không tự parse chuỗi JSON bằng thao tác cắt chuỗi hoặc regex trong phương thức công cụ. Hãy để cơ chế chuyển đổi JSON của framework tạo object theo kiểu đã khai báo; nếu cần kiểm soát mapping, cấu hình converter/mapper phù hợp và kiểm thử hợp đồng đó.
+Do not manually parse JSON strings with string splitting or regex inside a tool method. Let the framework's JSON conversion mechanism instantiate the declared type; if you need custom mapping control, configure the appropriate converter/mapper and test that contract.
 
-## 6. Khi nào dùng DTO class thay cho record?
+## 6. When to Use a DTO Class Instead of a Record?
 
-Record phù hợp với hợp đồng dữ liệu bất biến và gọn. DTO class có thể phù hợp hơn khi cần tương thích với thư viện yêu cầu constructor rỗng và setter, cần kế thừa, hoặc cần cách xây dựng đối tượng linh hoạt.
+Records suit concise, immutable data contracts. A DTO class may be more suitable when compatibility with libraries requiring a no-arg constructor and setters is needed, when inheritance is required, or when flexible object construction is desired.
 
-Ví dụ DTO JavaBean:
+Example of a JavaBean DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -299,22 +299,22 @@ public class ProductSearchDto {
 }
 ```
 
-Phương thức `@Tool` có thể nhận `ProductSearchDto` thay cho `ProductSearchRequest`. DTO class cần có các accessor và cơ chế khởi tạo mà JSON mapper đang cấu hình có thể sử dụng. Sau khi deserialize, ứng dụng vẫn phải gọi validator hoặc kiểm tra thủ công trước khi gửi xuống service.
+The `@Tool` method can accept `ProductSearchDto` instead of `ProductSearchRequest`. The DTO class must provide accessors and instantiation mechanisms usable by the configured JSON mapper. After deserialization, the application must still invoke a validator or perform manual checks before calling the service.
 
-| Tiêu chí | `record` | DTO class |
+| Criterion | `record` | DTO Class |
 |---|---|---|
-| Khai báo | Ngắn, property nằm trong header | Dài hơn, thường có field và accessor |
-| Tính bất biến | Thành phần final, không có setter | Có thể bất biến hoặc mutable tùy thiết kế |
-| Constructor | Canonical constructor rõ ràng | Có thể có constructor rỗng và nhiều constructor |
-| Chuẩn hóa đầu vào | Compact constructor | Constructor, setter hoặc validator |
-| Tương thích thư viện | Cần mapper hỗ trợ record | Thường phù hợp với JavaBean mapper |
-| Phù hợp | Hợp đồng yêu cầu bất biến, gọn | Hợp đồng cần setter, kế thừa hoặc tương thích JavaBean |
+| Declaration | Concise, properties in header | Longer, usually fields and accessors |
+| Immutability | Final components, no setters | Can be immutable or mutable by design |
+| Constructor | Explicit canonical constructor | Can have no-arg and overloaded constructors |
+| Input normalization | Compact constructor | Constructor, setters, or validator |
+| Library compatibility | Requires mapper support for records | Generally compatible with JavaBean mappers |
+| Best fit | Contracts requiring conciseness and immutability | Contracts needing setters, inheritance, or JavaBean compatibility |
 
-Hãy dùng kiểu đơn giản nhất đáp ứng được JSON mapper và schema generator của ứng dụng. Đừng chọn DTO class chỉ vì thói quen nếu record đã được hỗ trợ tốt trong stack hiện tại.
+Use the simplest type supported by your application's JSON mapper and schema generator. Do not pick a DTO class out of habit when records are well supported in your stack.
 
-## 7. Mô hình hóa object lồng nhau
+## 7. Modeling Nested Objects
 
-Khi một nhóm property tạo thành một khái niệm riêng, có thể biểu diễn nó thành record lồng nhau. Ví dụ, khoảng giá có hai đầu mút và luôn cần được kiểm tra cùng nhau:
+When a group of properties forms a distinct concept, you can represent it as a nested record. For instance, a price range has two endpoints that always need to be validated together:
 
 ```java
 import java.math.BigDecimal;
@@ -325,13 +325,13 @@ public record PriceRange(
 ) {
     public PriceRange {
         if (min != null && min.signum() < 0) {
-            throw new IllegalArgumentException("min không được âm");
+            throw new IllegalArgumentException("min must not be negative");
         }
         if (max != null && max.signum() < 0) {
-            throw new IllegalArgumentException("max không được âm");
+            throw new IllegalArgumentException("max must not be negative");
         }
         if (min != null && max != null && min.compareTo(max) > 0) {
-            throw new IllegalArgumentException("min không được lớn hơn max");
+            throw new IllegalArgumentException("min must not be greater than max");
         }
     }
 }
@@ -344,11 +344,11 @@ public record ProductSearchRequest(
 ) {}
 ```
 
-Object JSON tương ứng có thể như sau:
+The corresponding JSON object might look like:
 
 ```json
 {
-  "keyword": "màn hình",
+  "keyword": "monitor",
   "category": "MONITOR",
   "priceRange": {
     "min": 2000000,
@@ -358,28 +358,28 @@ Object JSON tương ứng có thể như sau:
 }
 ```
 
-Object lồng nhau giúp nhóm trường có quy tắc chung, nhưng mỗi tầng làm schema phức tạp hơn. Chỉ tạo nested object khi nó có ý nghĩa nghiệp vụ hoặc được tái sử dụng. Nếu chỉ có hai trường đơn giản và provider/model xử lý object lồng nhau kém ổn định, có thể giữ các trường ở cấp cao nhất.
+Nested objects help group fields that share validation rules, though every level adds schema complexity. Create nested objects only when they carry domain meaning or are reused. If there are only two simple fields and a provider/model handles nested objects unreliably, keeping those fields at the top level may be better.
 
-Không tạo cấu trúc lồng nhau quá sâu, mảng lồng nhiều cấp hoặc map có key tùy ý nếu tác vụ không thực sự cần. Các cấu trúc quá rộng khiến mô hình khó tạo JSON đúng và khiến ứng dụng khó giới hạn dữ liệu.
+Do not introduce deeply nested structures, multi-level nested arrays, or maps with arbitrary keys unless the task genuinely demands them. Overly broad structures make it harder for the model to generate valid JSON and harder for the application to bound inputs.
 
-## 8. Kiểm tra schema được sinh ra
+## 8. Inspecting the Generated Schema
 
-Kiểu Java là nguồn mô tả đầu vào, nhưng hợp đồng cuối cùng mà mô hình nhìn thấy là JSON Schema sau khi Spring AI và provider adapter xử lý. Cần xác minh schema thực tế thay vì giả định nó luôn giống hoàn toàn cấu trúc Java.
+Java types are the source of input definitions, but the final contract seen by the model is the JSON Schema produced after processing by Spring AI and provider adapters. Verify the actual schema rather than assuming it always mirrors the Java structure verbatim.
 
-Khi kiểm tra schema, chú ý:
+When inspecting a schema, check:
 
-1. Tên công cụ và mô tả có chính xác không?
-2. Root có phải object như mong đợi không?
-3. Tên property có đúng với tên record component hoặc getter không?
-4. Kiểu dữ liệu có đúng không: string, number, boolean, array, object hay enum?
-5. Trường nào nằm trong `required`? Trường tùy chọn có thực sự được phép bỏ qua không?
-6. Mô tả property có được giữ lại không?
-7. Nested object và enum có được provider chấp nhận không?
-8. Schema có chứa property nội bộ ngoài ý muốn không?
+1. Are the tool name and description accurate?
+2. Is the root an object as expected?
+3. Do property names match the record components or getters?
+4. Are the data types right: string, number, boolean, array, object, or enum?
+5. Which fields are in `required`? Are optional fields actually allowed to be omitted?
+6. Are property descriptions preserved?
+7. Are nested objects and enums accepted by the provider?
+8. Does the schema accidentally expose any internal properties?
 
-Schema có thể được log ở mức debug hoặc kiểm tra qua đối tượng định nghĩa công cụ trong unit test, tùy API và phiên bản Spring AI. Tránh bật log toàn bộ prompt/arguments ở môi trường production nếu nội dung có dữ liệu nhạy cảm.
+Schemas can be logged at debug level or inspected via the tool definition object in unit tests, depending on the Spring AI API and version. Avoid logging full prompts/arguments in production environments if they contain sensitive data.
 
-Một bài kiểm thử hợp đồng có thể kiểm tra các thuộc tính quan trọng mà không khóa cứng mọi khoảng trắng hay thứ tự JSON:
+A contract test can assert key properties without brittle checks on whitespace or JSON key ordering:
 
 ```java
 @Test
@@ -397,117 +397,117 @@ void productSearchSchemaExposesOnlyExpectedProperties() {
 }
 ```
 
-Đây là ví dụ kiểm thử ý tưởng; chữ ký accessor và cách lấy `inputSchema()` cần khớp phiên bản Spring AI đang dùng. Nếu API trả về một kiểu khác, hãy điều chỉnh phần truy cập nhưng giữ nguyên mục tiêu kiểm tra schema được công bố.
+This is a conceptual test example; accessor signatures and how `inputSchema()` is retrieved should match your Spring AI version. If the API returns a different type, adjust the access call while keeping the goal of verifying the published schema.
 
-## 9. Đối số của mô hình và dữ liệu tin cậy của ứng dụng
+## 9. Model Arguments vs. Trusted Application Data
 
-Không đưa mọi dữ liệu mà service cần vào record đầu vào. Có hai nhóm dữ liệu với nguồn tin cậy khác nhau:
+Do not put all data needed by the service into the input record. There are two categories of data with different trust sources:
 
-| Nhóm | Ví dụ | Nguồn tạo |
+| Category | Examples | Source |
 |---|---|---|
-| Đối số nghiệp vụ mô hình được phép đề xuất | Từ khóa, danh mục, khoảng giá, mã đơn hàng | Tool call do mô hình sinh |
-| Ngữ cảnh tin cậy | Tenant ID, principal, quyền, correlation ID | Ứng dụng lấy từ phiên hoặc hệ thống xác thực |
+| Business arguments the model may propose | Keyword, category, price range, order ID | Tool call generated by the model |
+| Trusted context | Tenant ID, principal, permissions, correlation ID | Application retrieved from session or authentication system |
 
-Với công cụ tìm kiếm đa tenant, có thể nhận `ProductSearchRequest` từ mô hình và `ToolContext` từ ứng dụng:
+For a multi-tenant search tool, you can accept `ProductSearchRequest` from the model and `ToolContext` from the application:
 
 ```java
 @Tool(
     name = "search_products",
-    description = "Tìm sản phẩm trong danh mục của tenant hiện tại."
+    description = "Search products in the current tenant's catalog."
 )
 public List<ProductSummary> searchProducts(
-        @ToolParam(description = "Điều kiện tìm kiếm sản phẩm")
+        @ToolParam(description = "Product search criteria")
         ProductSearchRequest request,
         ToolContext toolContext) {
 
     String tenantId = (String) toolContext.getContext().get("tenantId");
     if (tenantId == null || tenantId.isBlank()) {
-        throw new IllegalStateException("Thiếu tenant context");
+        throw new IllegalStateException("Missing tenant context");
     }
 
     return catalogService.search(tenantId, request, 5);
 }
 ```
 
-Ứng dụng lấy `tenantId` từ principal đã xác thực và truyền qua `.toolContext(...)`. Mô hình chỉ tạo `request`. Không thêm `tenantId`, role hoặc userId vào DTO để mô hình tự điền. Dù context đến từ ứng dụng, service vẫn phải kiểm tra quyền truy cập tài nguyên theo người dùng và tenant.
+The application retrieves `tenantId` from the authenticated principal and passes it via `.toolContext(...)`. The model produces only `request`. Never add `tenantId`, role, or userId to the DTO for the model to fill in. Even when context comes from the application, the service must still enforce resource access permissions by user and tenant.
 
-Không đưa access token, mật khẩu hoặc secret vào DTO hay context. Chỉ truyền dữ liệu tối thiểu cần thiết để thực thi thao tác.
+Never put access tokens, passwords, or secrets into the DTO or context. Pass only the minimal data required to perform the operation.
 
-## 10. Kiểm tra dữ liệu sau khi deserialize
+## 10. Validating Data After Deserialization
 
-JSON Schema giúp mô hình tạo đối số theo cấu trúc dự kiến, nhưng dữ liệu nhận được vẫn phải được coi là không đáng tin cậy. Có thể phát sinh các tình huống:
+JSON Schema helps the model generate arguments in the expected structure, yet incoming data must still be treated as untrusted. Various issues can arise:
 
-- Property bị thiếu hoặc có giá trị `null`.
-- Chuỗi rỗng, quá dài hoặc sai định dạng.
-- Số âm, số vượt giới hạn hoặc khoảng giá không hợp lệ.
-- Enum hợp lệ về kiểu nhưng không được phép trong ngữ cảnh nghiệp vụ.
-- Danh sách quá lớn hoặc object lồng nhau vượt giới hạn.
-- Đối số tham chiếu tới dữ liệu mà người dùng không có quyền truy cập.
+- Properties are missing or `null`.
+- Strings are blank, too long, or in the wrong format.
+- Numbers are negative, out of bounds, or form an invalid range.
+- An enum is valid in type but disallowed in the current business context.
+- Lists are too large or nested objects exceed limits.
+- Arguments reference resources the user is not authorized to access.
 
-Có thể kiểm tra bất biến đơn giản trong compact constructor của record. Với DTO class, dùng validator tường minh hoặc Jakarta Bean Validation nếu ứng dụng đã cấu hình. Không giả định rằng chỉ thêm `@Valid`, `@NotNull` hoặc `@Size` vào DTO sẽ tự động làm cho mọi đường gọi tool kích hoạt validation; cần nối validator vào luồng thực thi và kiểm thử điều đó.
+Simple invariants can be enforced in a record's compact constructor. For DTO classes, use an explicit validator or Jakarta Bean Validation if configured in the application. Do not assume that merely annotating a DTO with `@Valid`, `@NotNull`, or `@Size` automatically triggers validation across every tool invocation path; wire the validator into the execution flow and test it.
 
-Một validator có thể kiểm tra các điều kiện phụ thuộc nhiều trường:
+A validator can enforce cross-field conditions:
 
 ```java
 public void validate(ProductSearchRequest request) {
     if (request == null) {
-        throw new IllegalArgumentException("Thiếu điều kiện tìm kiếm");
+        throw new IllegalArgumentException("Missing search criteria");
     }
 
     if (request.minPrice() != null && request.maxPrice() != null
             && request.minPrice().compareTo(request.maxPrice()) > 0) {
-        throw new IllegalArgumentException("Khoảng giá không hợp lệ");
+        throw new IllegalArgumentException("Invalid price range");
     }
 }
 ```
 
-Các điều kiện phụ thuộc vào trạng thái dữ liệu, tenant hoặc quyền người dùng phải được kiểm tra trong service nghiệp vụ, nơi có đủ thông tin tin cậy.
+Conditions that depend on persisted data state, tenant, or user permissions must be checked inside the business service where full trusted context is available.
 
-## 11. Thiết kế schema ổn định khi hợp đồng thay đổi
+## 11. Designing Stable Schemas When Contracts Evolve
 
-DTO là hợp đồng giữa mô hình và ứng dụng. Khi thay đổi nó, cần nghĩ tới tương thích:
+A DTO is a contract between the model and the application. When changing it, think about compatibility:
 
-- Thêm một property tùy chọn thường ít ảnh hưởng hơn thêm một property bắt buộc.
-- Đổi tên property có thể khiến model cũ hoặc lời gọi đang được lưu không còn khớp.
-- Đổi kiểu `String` thành enum hoặc number có thể làm JSON cũ không deserialize được.
-- Xóa giá trị enum có thể khiến yêu cầu được sinh từ lịch sử không còn hợp lệ.
-- Thay đổi ý nghĩa của property mà không đổi tên vẫn có thể làm hành vi sai.
+- Adding an optional property usually has less impact than adding a required property.
+- Renaming a property can break older models or stored tool calls.
+- Changing a `String` to an enum or number can break deserialization of older JSON payloads.
+- Removing an enum value can invalidate requests generated from conversation history.
+- Changing a property's meaning without renaming it can still cause incorrect behavior.
 
-Khi cần thay đổi lớn, cân nhắc tạo công cụ phiên bản mới với tên hoặc hợp đồng mới trong giai đoạn chuyển tiếp. Giữ mô tả và schema đồng bộ với hành vi thật của service. Không duy trì một trường cũ nếu nó đã mất ý nghĩa nghiệp vụ chỉ để tránh chỉnh sửa.
+When making breaking changes, consider introducing a new tool version with a new name or contract during a transition period. Keep descriptions and schemas aligned with actual service behavior. Do not keep an obsolete field around after it loses business meaning just to avoid edits.
 
-## 12. Lỗi thường gặp khi dùng record hoặc DTO
+## 12. Common Mistakes When Using Records or DTOs
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| JSON không chuyển được thành record | Mapper hoặc phiên bản thư viện không hỗ trợ cấu trúc đang dùng | Kiểm tra cấu hình Jackson và kiểm thử deserialize bằng đúng mapper của ứng dụng |
-| Schema không có property mong đợi | Generator không đọc được metadata hoặc getter/record component | Kiểm tra schema thực tế, cấu hình module/annotation được hỗ trợ |
-| Trường tùy chọn luôn bị yêu cầu | Quy tắc required của generator hoặc provider | Xem `required` trong schema và điều chỉnh hợp đồng/schema configuration |
-| Mô hình gửi `null` thay vì bỏ property | Provider/model biểu diễn trường tùy chọn theo cách đó | Xác định quy ước null/missing và xử lý tường minh |
-| Enum không được chấp nhận | Giá trị sinh ra không nằm trong tập enum hoặc provider giới hạn schema | Mô tả giá trị hợp lệ, kiểm tra schema và từ chối giá trị không hợp lệ |
-| Object lồng nhau khó sinh | Schema quá sâu hoặc cấu trúc phức tạp | Làm phẳng những trường không cần nhóm hoặc giảm độ sâu |
-| DTO chứa trường nội bộ | Dùng nhầm entity hoặc DTO dùng chung quá rộng | Tạo input DTO chuyên biệt chỉ có property cần cho tool |
-| Validation không chạy | DTO chỉ có annotation nhưng chưa nối validator vào callback | Gọi validator rõ ràng trong adapter/service và thêm kiểm thử |
+| JSON cannot be converted into record | Mapper or library version does not support the structure used | Check Jackson configuration and test deserialization with the application's actual mapper |
+| Schema lacks expected properties | Generator cannot read metadata or getters/record components | Inspect the real schema, configure supported modules/annotations |
+| Optional field is always required | Generator or provider requiredness rules | Inspect `required` in the schema and adjust the contract/schema configuration |
+| Model sends `null` instead of omitting property | Provider/model represents optional fields that way | Establish a null/missing convention and handle it explicitly |
+| Enum is not accepted | Generated value is outside the enum set or provider restricts schema | Describe valid values, inspect the schema, and reject invalid values |
+| Nested object is hard to generate | Schema is too deep or overly complex | Flatten fields that do not need grouping or reduce nesting depth |
+| DTO exposes internal fields | Reused an entity or overly broad shared DTO | Create a dedicated input DTO containing only the properties needed for the tool |
+| Validation does not run | DTO has annotations only, without a validator wired into the callback | Invoke the validator explicitly in the adapter/service and add tests |
 
-## 13. Kiểm thử hợp đồng đầu vào
+## 13. Testing the Input Contract
 
-Nên kiểm tra ba lớp độc lập.
+Test across three independent layers.
 
-**Kiểm thử kiểu dữ liệu:** tạo record/DTO từ JSON mẫu, xác nhận property được map đúng, enum được chuyển đúng và giá trị thiếu/null có hành vi dự kiến.
+**Data type tests:** instantiate the record/DTO from sample JSON, verify properties map properly, enums convert cleanly, and missing/`null` values behave as expected.
 
-**Kiểm thử validation:** thử từ khóa rỗng, chuỗi quá dài, giá âm, min lớn hơn max, enum không hợp lệ và nested object không hoàn chỉnh. Xác nhận service không được gọi khi đầu vào bị từ chối.
+**Validation tests:** test blank keywords, oversized strings, negative prices, min greater than max, invalid enums, and incomplete nested objects. Verify the service is never called when input is rejected.
 
-**Kiểm thử schema công cụ:** tạo `ToolCallback` từ phương thức `@Tool`, kiểm tra schema có đúng property, kiểu, mô tả, enum và required list. Xác nhận những trường tin cậy như tenantId không xuất hiện trong schema gửi mô hình.
+**Tool schema tests:** build `ToolCallback` from the `@Tool` method, check that the schema contains the right properties, types, descriptions, enums, and required list. Confirm trusted fields like `tenantId` do not appear in the schema sent to the model.
 
-**Kiểm thử tích hợp:** mô phỏng tool call với JSON hợp lệ và không hợp lệ; xác nhận callback deserialize đúng DTO, truyền context từ ứng dụng và trả kết quả hoặc lỗi phù hợp. Không cần gọi provider thật cho mọi ca kiểm thử; dùng phản hồi mô hình giả để kiểm soát chính xác tình huống.
+**Integration tests:** simulate tool calls with both valid and invalid JSON; confirm the callback deserializes the DTO accurately, forwards application context, and returns appropriate results or errors. You do not need to call a live provider for every test case; use mocked model responses to control scenarios precisely.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Record hoặc DTO là hợp đồng đầu vào có cấu trúc cho tool call. Mô hình sinh object JSON; Spring AI chuyển object đó thành kiểu Java để phương thức thực thi.
-- Dùng record cho hợp đồng gọn và bất biến; dùng DTO class khi cần setter, constructor hoặc tương thích JavaBean.
-- Chọn kiểu property có ý nghĩa: enum cho tập giá trị hữu hạn, `BigDecimal` cho tiền, kiểu thời gian cho ngày giờ và wrapper cho trường có thể vắng mặt.
-- Phân biệt property bắt buộc, tùy chọn, null và giá trị mặc định. Kiểm tra JSON Schema thực tế mà provider nhận được.
-- Object lồng nhau hữu ích khi các trường thuộc cùng một khái niệm; giữ cấu trúc đủ nông để schema dễ sinh và dễ kiểm tra.
-- Schema không thay thế validation, phân quyền hoặc quy tắc nghiệp vụ. Đối số từ mô hình luôn là dữ liệu không đáng tin cậy.
-- Tenant, principal và quyền phải đến từ ứng dụng qua context tin cậy; không yêu cầu mô hình tự sinh chúng.
+- A record or DTO serves as the structured input contract for tool calls. The model generates a JSON object; Spring AI converts it into the Java type for the method to execute.
+- Use records for concise, immutable contracts; use DTO classes when setters, constructors, or JavaBean compatibility are needed.
+- Choose meaningful property types: enums for finite value sets, `BigDecimal` for money, temporal types for dates/times, and wrappers for fields that may be absent.
+- Distinguish required, optional, null, and default values. Inspect the actual JSON Schema sent to the provider.
+- Nested objects are helpful when fields belong to one concept; keep nesting shallow so schemas are easy to generate and test.
+- Schemas do not replace validation, authorization, or business rules. Arguments from the model are always untrusted data.
+- Tenant, principal, and permissions must come from the application via trusted context; never ask the model to generate them.
 
-Khi thiết kế DTO cho công cụ, hãy bắt đầu từ thao tác nghiệp vụ và chỉ đưa vào những trường cần thiết để yêu cầu thao tác đó. Sau đó xác định kiểu, mô tả, required/optional, quy tắc validation và context tin cậy; cuối cùng kiểm tra schema được sinh ra cùng hành vi deserialize trước khi cho phép callback gọi service.
+When designing a DTO for a tool, start from the business operation and include only the fields necessary to request that operation. Next, determine types, descriptions, required/optional status, validation rules, and trusted context; finally, inspect the generated schema and deserialization behavior before letting the callback invoke the service.

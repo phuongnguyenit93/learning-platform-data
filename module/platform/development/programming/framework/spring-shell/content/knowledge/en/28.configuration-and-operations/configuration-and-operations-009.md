@@ -1,40 +1,40 @@
-# Quản lý timeout cho kết nối, truy vấn và tác vụ dài
+# Managing Timeouts for Connections, Queries, and Long-Running Tasks
 
-Một command Spring Shell có thể gọi API từ xa, lấy connection từ pool, chạy truy vấn SQL rồi xử lý một tập dữ liệu lớn. Mỗi bước có thể bị chậm ở một nơi khác nhau. Nếu chỉ đặt một timeout ở command hoặc ở HTTP client, các bước còn lại vẫn có thể chờ lâu hơn dự kiến.
+A Spring Shell command may call a remote API, acquire a connection from a pool, execute a SQL query, and then process a large dataset. Each step can slow down at a different layer. If you set a timeout only at the command level or only on the HTTP client, the remaining steps can still block longer than expected.
 
-Spring Boot và Spring Framework cung cấp timeout ở nhiều tầng: HTTP connect/read, thời gian chờ connection pool, thời gian chạy câu SQL, transaction và thời gian chờ một tác vụ bất đồng bộ. Ứng dụng CLI cần kết hợp các giới hạn này thành một ngân sách thời gian cho mỗi command.
+Spring Boot and Spring Framework provide timeouts at multiple layers: HTTP connect/read, connection pool wait time, SQL statement execution time, transactions, and waiting on asynchronous tasks. A CLI application needs to combine these limits into a time budget for each command.
 
-## 1. Phân biệt các loại timeout
+## 1. Distinguishing Timeout Types
 
-| Loại timeout | Giới hạn điều gì? | Ví dụ cấu hình/API |
+| Timeout Type | What Does It Bound? | Configuration/API Example |
 | --- | --- | --- |
-| HTTP connect | Thời gian thiết lập kết nối tới máy chủ | spring.http.client.connect-timeout |
-| HTTP read | Thời gian chờ dữ liệu phản hồi | spring.http.client.read-timeout |
-| Pool acquisition | Thời gian chờ lấy connection đang rảnh từ pool | spring.datasource.hikari.connection-timeout |
-| Connection validation | Thời gian kiểm tra connection còn hoạt động | spring.datasource.hikari.validation-timeout |
-| SQL query | Thời gian thực thi một JDBC statement | spring.jdbc.template.query-timeout |
-| JPA query | Hint thời gian cho một truy vấn JPA | jakarta.persistence.query.timeout |
-| Transaction | Thời gian tối đa của một transaction mới | @Transactional(timeout = ...) |
-| Task wait/deadline | Thời gian command chờ một tác vụ hoàn thành | Future.get(timeout, unit) |
+| HTTP connect | Time to establish a connection to the server | spring.http.client.connect-timeout |
+| HTTP read | Time waiting for response data | spring.http.client.read-timeout |
+| Pool acquisition | Time waiting to borrow an idle connection from the pool | spring.datasource.hikari.connection-timeout |
+| Connection validation | Time to verify a connection is still alive | spring.datasource.hikari.validation-timeout |
+| SQL query | Execution time of a JDBC statement | spring.jdbc.template.query-timeout |
+| JPA query | Timeout hint for a JPA query | jakarta.persistence.query.timeout |
+| Transaction | Maximum duration of a new transaction | @Transactional(timeout = ...) |
+| Task wait/deadline | Time a command waits for a task to finish | Future.get(timeout, unit) |
 
-Các giới hạn này giải quyết những vấn đề khác nhau. Pool acquisition timeout không giới hạn thời gian chạy SQL. Query timeout không giới hạn thời gian gọi API. Transaction timeout không phải deadline cho toàn bộ command. Spring Shell không có một thuộc tính duy nhất tự động giới hạn tất cả hoạt động bên trong command.
+These limits solve different problems. Pool acquisition timeout does not limit SQL execution time. Query timeout does not limit API call time. Transaction timeout is not a deadline for the entire command. Spring Shell has no single property that automatically limits all work inside a command.
 
-## 2. Thiết kế ngân sách thời gian cho command
+## 2. Designing a Time Budget for a Command
 
-Trước khi cấu hình từng tầng, hãy xác định thời gian tối đa người vận hành chấp nhận chờ. Ví dụ minh họa:
+Before configuring individual layers, decide the maximum time operators are willing to wait. Illustrative example:
 
-| Hoạt động | Ngân sách |
+| Activity | Budget |
 | --- | ---: |
-| Toàn bộ command đồng bộ hóa | 30 giây |
-| Lấy connection từ pool | 2 giây |
-| Một truy vấn SQL | 5 giây |
-| Thiết lập kết nối HTTP | 2 giây |
-| Chờ phản hồi HTTP | 5 giây |
-| Xử lý và ghi kết quả | Phần thời gian còn lại |
+| Entire sync command | 30 seconds |
+| Acquiring connection from pool | 2 seconds |
+| Single SQL query | 5 seconds |
+| Establishing HTTP connection | 2 seconds |
+| Waiting for HTTP response | 5 seconds |
+| Processing and writing results | Remaining time |
 
-Đây là số liệu để minh họa cách chia ngân sách, không phải giá trị mặc định phù hợp với mọi ứng dụng. Nếu command gọi ba API tuần tự, tổng thời gian có thể lớn hơn read timeout của một request. Hãy tính cả số lần gọi, retry, backoff và thời gian xử lý kết quả.
+These numbers illustrate how to allocate a budget, not default values suitable for every application. If a command calls three APIs sequentially, total time can exceed a single request's read timeout. Account for call counts, retries, backoff, and result processing time.
 
-Khi một command có nhiều bước, dùng một deadline chung. Sau mỗi bước, tính thời gian còn lại thay vì cấp lại toàn bộ timeout ban đầu. Có thể dùng System.nanoTime() để đo khoảng thời gian vì đồng hồ này không bị thay đổi khi hệ điều hành đồng bộ lại giờ:
+When a command has multiple steps, use a shared deadline. After each step, compute remaining time rather than resetting the full initial timeout. Use `System.nanoTime()` to measure elapsed intervals because this clock does not jump when the OS adjusts wall-clock time:
 
 ```java
 import java.time.Duration;
@@ -45,15 +45,15 @@ long deadlineNanos =
 
 long remainingNanos = deadlineNanos - System.nanoTime();
 if (remainingNanos <= 0) {
-    throw new TimeoutException("Đã hết thời gian cho command");
+    throw new TimeoutException("Command timed out");
 }
 ```
 
-Các timeout ở tầng tài nguyên cần ngắn hơn hoặc bằng thời gian còn lại của command. Deadline tổng vẫn cần được kiểm tra giữa các bước, vì nhiều timeout riêng lẻ không tự cộng lại thành một giới hạn tổng.
+Resource-layer timeouts should be shorter than or equal to the command's remaining time. An overall deadline still needs to be checked between steps because individual timeouts do not automatically add up to an overall limit.
 
-## 3. Cấu hình timeout cho HTTP client
+## 3. Configuring HTTP Client Timeouts
 
-Spring Boot 3.4 cung cấp cấu hình chung cho các HTTP client được auto-configure. Hai thuộc tính thường dùng là connect-timeout và read-timeout:
+Spring Boot 3.4 provides unified properties for auto-configured HTTP clients. Two commonly used properties are connect-timeout and read-timeout:
 
 ```yaml
 spring:
@@ -63,9 +63,9 @@ spring:
       read-timeout: 5s
 ```
 
-connect-timeout giới hạn thời gian thiết lập kết nối. read-timeout giới hạn thời gian chờ đọc phản hồi theo cách triển khai của HTTP client được chọn. Spring Boot có thể tự phát hiện Apache HttpClient, Jetty, Reactor Netty, JDK HttpClient hoặc Simple JDK client tùy dependency trên classpath. Vì vậy, hãy kiểm tra semantics và giới hạn của request factory đang được dùng. Có thể chọn factory bằng spring.http.client.factory khi cần. <Link url="https://docs.spring.io/spring-boot/3.4/reference/io/rest-client.html" title="Calling REST Services — Spring Boot 3.4"/>.
+connect-timeout limits connection establishment time. read-timeout limits waiting to read the response according to the chosen HTTP client's implementation. Spring Boot can auto-detect Apache HttpClient, Jetty, Reactor Netty, JDK HttpClient, or the Simple JDK client depending on classpath dependencies. Therefore, verify the semantics and limits of the request factory in use. You can select the factory with spring.http.client.factory when needed. <Link url="https://docs.spring.io/spring-boot/3.4/reference/io/rest-client.html" title="Calling REST Services — Spring Boot 3.4"/>.
 
-Sử dụng RestClient.Builder do Spring Boot cung cấp:
+Using the `RestClient.Builder` provided by Spring Boot:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -91,21 +91,21 @@ public class InventoryClient {
 }
 ```
 
-Builder được Spring Boot cấu hình với request factory phù hợp. Các thuộc tính chung ở trên được áp dụng cho client auto-configured. Nếu một tích hợp cần timeout khác, tạo request factory riêng bằng ClientHttpRequestFactoryBuilder và ClientHttpRequestFactorySettings thay vì thay đổi timeout toàn cục cho mọi client. ClientHttpRequestFactorySettings có từ Spring Boot 3.4.0 và hỗ trợ withConnectTimeout(...) cùng withReadTimeout(...). <Link url="https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/http/client/ClientHttpRequestFactorySettings.html" title="ClientHttpRequestFactorySettings API"/>.
+The builder is configured by Spring Boot with an appropriate request factory. The shared properties above apply to auto-configured clients. If one integration requires different timeouts, build a dedicated request factory using ClientHttpRequestFactoryBuilder and ClientHttpRequestFactorySettings instead of changing global timeouts for all clients. ClientHttpRequestFactorySettings was introduced in Spring Boot 3.4.0 and supports withConnectTimeout(...) and withReadTimeout(...). <Link url="https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/http/client/ClientHttpRequestFactorySettings.html" title="ClientHttpRequestFactorySettings API"/>.
 
-## 4. Hiểu giới hạn của HTTP timeout
+## 4. Understanding HTTP Timeout Limits
 
-Connect timeout và read timeout không nhất thiết là thời gian tối đa cho toàn bộ request. Một request có thể kết nối nhanh nhưng chờ server xử lý lâu; một response dạng streaming có thể tiếp tục gửi dữ liệu định kỳ và không vi phạm read timeout theo cách client đo khoảng chờ đọc.
+Connect timeout and read timeout are not necessarily the maximum duration for the entire request. A request can connect quickly yet wait a long time for the server to process; a streaming response may send periodic chunks and not trigger a read timeout as measured between reads.
 
-Nếu cần giới hạn tổng thời gian của một request hoặc chuỗi request, hãy dùng deadline ở tầng service. Đồng thời kiểm tra timeout của proxy, load balancer và API đích. DNS lookup, TLS handshake, connection pool acquisition và redirect có thể có quy tắc riêng tùy HTTP client.
+If you need to cap total duration for a single request or a chain of requests, enforce a deadline at the service layer. Also check timeouts on proxies, load balancers, and target APIs. DNS lookup, TLS handshake, connection pool acquisition, and redirects may have separate rules depending on the HTTP client.
 
-Với WebClient dựa trên Reactor Netty, cấu hình có thể gồm connect timeout và ReadTimeoutHandler; cách cấu hình này khác với RestClient blocking. Không sao chép cấu hình của một HTTP implementation sang implementation khác mà không kiểm tra API tương ứng. <Link url="https://docs.spring.io/spring-boot/3.4/how-to/http-clients.html" title="HTTP Clients — Spring Boot 3.4"/>.
+With Reactor Netty-based WebClient, configuration may involve connect timeout and ReadTimeoutHandler; this differs from blocking RestClient. Do not copy configuration from one HTTP implementation to another without checking the corresponding API. <Link url="https://docs.spring.io/spring-boot/3.4/how-to/http-clients.html" title="HTTP Clients — Spring Boot 3.4"/>.
 
-## 5. Timeout lấy connection từ HikariCP
+## 5. HikariCP Connection Acquisition Timeout
 
-Khi ứng dụng dùng HikariCP, connection-timeout giới hạn thời gian một thread chờ lấy connection từ pool. Nếu pool đã đạt maximum-pool-size và không còn connection rảnh, lời gọi lấy connection sẽ chờ tối đa khoảng thời gian này rồi ném SQLException.
+When using HikariCP, connection-timeout limits how long a thread waits to borrow a connection from the pool. If the pool has reached maximum-pool-size and no idle connection is available, the borrow call waits at most this duration before throwing SQLException.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -116,18 +116,18 @@ spring:
       validation-timeout: 1000
 ```
 
-Hai giá trị timeout trong cấu hình HikariCP tính bằng millisecond:
+Both timeout values in HikariCP configuration are in milliseconds:
 
-- connection-timeout: 3000: chờ tối đa 3 giây để mượn connection từ pool.
-- validation-timeout: 1000: giới hạn thời gian kiểm tra connection còn hoạt động.
+- connection-timeout: 3000: wait at most 3 seconds to borrow a connection from the pool.
+- validation-timeout: 1000: limits how long connection liveness validation may take.
 
-validation-timeout phải nhỏ hơn connection-timeout. Các thuộc tính này được Spring Boot bind vào cấu hình Hikari datasource. <Link url="https://docs.spring.io/spring-boot/3.4/appendix/application-properties/" title="Common Application Properties — Spring Boot 3.4"/> · <Link url="https://github.com/brettwooldridge/HikariCP/wiki/Configuration" title="HikariCP Configuration"/>.
+validation-timeout must be less than connection-timeout. Spring Boot binds these properties into the Hikari datasource configuration. <Link url="https://docs.spring.io/spring-boot/3.4/appendix/application-properties/" title="Common Application Properties — Spring Boot 3.4"/> · <Link url="https://github.com/brettwooldridge/HikariCP/wiki/Configuration" title="HikariCP Configuration"/>.
 
-Không nhầm connection-timeout của Hikari với thời gian bắt tay TCP hoặc đăng nhập database. Thời gian mở kết nối vật lý còn phụ thuộc JDBC driver và cấu hình mạng. Các tùy chọn login/socket timeout thường được truyền qua driver hoặc JDBC URL, và tên thuộc tính khác nhau giữa PostgreSQL, MySQL, Oracle và các driver khác.
+Do not confuse Hikari's connection-timeout with TCP handshake or database login time. Physical connection setup time also depends on the JDBC driver and network settings. Login/socket timeout options are usually passed via driver properties or JDBC URLs, and property names vary across PostgreSQL, MySQL, Oracle, and other drivers.
 
-## 6. Timeout cho câu truy vấn JDBC
+## 6. JDBC Query Timeout
 
-Spring Boot hỗ trợ spring.jdbc.template.query-timeout để cấu hình thời gian tối đa cho các statement do JdbcTemplate thực thi:
+Spring Boot supports spring.jdbc.template.query-timeout to configure the maximum execution time for statements run by JdbcTemplate:
 
 ```yaml
 spring:
@@ -136,9 +136,9 @@ spring:
       query-timeout: 5s
 ```
 
-Nếu không ghi hậu tố đơn vị, Spring Boot hiểu giá trị là giây. Giá trị mặc định là dùng cấu hình mặc định của JDBC driver. JdbcTemplate áp dụng query timeout cho JDBC statement thông qua Statement.setQueryTimeout(...); khả năng ngắt truy vấn phụ thuộc driver và database. <Link url="https://docs.spring.io/spring-boot/3.4/appendix/application-properties/" title="Common Application Properties — Spring Boot 3.4"/> · <Link url="https://docs.spring.io/spring-framework/docs/6.2.6/javadoc-api/org/springframework/jdbc/core/JdbcTemplate.html" title="JdbcTemplate API — Spring Framework 6.2"/>.
+Without a unit suffix, Spring Boot interprets the value as seconds. The default uses the JDBC driver's default configuration. JdbcTemplate applies query timeout to JDBC statements via Statement.setQueryTimeout(...); whether a query is actually interrupted depends on the driver and database. <Link url="https://docs.spring.io/spring-boot/3.4/appendix/application-properties/" title="Common Application Properties — Spring Boot 3.4"/> · <Link url="https://docs.spring.io/spring-framework/docs/6.2.6/javadoc-api/org/springframework/jdbc/core/JdbcTemplate.html" title="JdbcTemplate API — Spring Framework 6.2"/>.
 
-Ví dụ dùng JdbcTemplate:
+Example using JdbcTemplate:
 
 ```java
 import java.util.List;
@@ -164,11 +164,11 @@ public class OrderRepository {
 }
 ```
 
-Nếu query timeout được đặt trên transaction đang hoạt động, thời gian còn lại của transaction có thể ghi đè timeout mặc định của JdbcTemplate. Vì vậy, một truy vấn ở gần cuối transaction có thể nhận timeout ngắn hơn giá trị cấu hình chung.
+If a query timeout is applied within an active transaction, the transaction's remaining time can override JdbcTemplate's default timeout. As a result, a query near the end of a transaction may receive a shorter timeout than the global setting.
 
-## 7. Timeout cho truy vấn JPA
+## 7. JPA Query Timeout
 
-Với JPA, có thể đặt query hint jakarta.persistence.query.timeout. Giá trị của hint được tính bằng millisecond:
+With JPA, you can set the jakarta.persistence.query.timeout query hint. The hint value is specified in milliseconds:
 
 ```java
 List<Customer> customers = entityManager
@@ -180,11 +180,11 @@ List<Customer> customers = entityManager
         .getResultList();
 ```
 
-Hint này yêu cầu provider giới hạn truy vấn trong khoảng 3 giây. Tuy nhiên, Jakarta Persistence cho phép provider hoặc database không thực thi hint. Hãy kiểm tra Hibernate hoặc provider đang dùng và kiểm thử với đúng database trong môi trường triển khai. Không coi JPA query hint là cơ chế hủy truy vấn được đảm bảo trên mọi hệ quản trị. <Link url="https://jakartaee.github.io/persistence/latest-nightly/nightly.html" title="Jakarta Persistence — Query Timeout Hint"/>.
+This hint asks the provider to limit the query to roughly 3 seconds. However, Jakarta Persistence allows providers or databases not to enforce the hint. Check Hibernate or your active provider and test against the actual deployment database. Do not treat JPA query hints as a guaranteed cancellation mechanism across all DBMSs. <Link url="https://jakartaee.github.io/persistence/latest-nightly/nightly.html" title="Jakarta Persistence — Query Timeout Hint"/>.
 
-## 8. Timeout cho transaction
+## 8. Transaction Timeout
 
-Spring hỗ trợ timeout trên transaction bằng @Transactional(timeout = ...). Đơn vị là giây:
+Spring supports transaction timeouts via @Transactional(timeout = ...). The unit is seconds:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -195,29 +195,29 @@ public class OrderUpdateService {
 
     @Transactional(timeout = 10)
     public void updateOrderStatus(String orderId) {
-        // Đọc và cập nhật dữ liệu trong một transaction ngắn.
+        // Read and update data inside a short transaction.
     }
 }
 ```
 
-Transaction timeout áp dụng khi transaction mới được tạo với propagation REQUIRED hoặc REQUIRES_NEW. Transaction manager và resource phải hỗ trợ timeout để giới hạn được thao tác. Với JDBC, Spring có thể áp dụng thời gian còn lại của transaction vào statement; điều này giúp các query trong transaction tuân theo phần ngân sách còn lại. <Link url="https://docs.spring.io/spring/reference/6.2/data-access/transaction/declarative/annotations.html" title="Using @Transactional — Spring Framework 6.2"/>.
+Transaction timeout applies when a new transaction is started with propagation REQUIRED or REQUIRES_NEW. The transaction manager and underlying resource must support timeouts to bound operations. With JDBC, Spring can propagate remaining transaction time to statements, helping queries inside the transaction stay within the remaining budget. <Link url="https://docs.spring.io/spring/reference/6.2/data-access/transaction/declarative/annotations.html" title="Using @Transactional — Spring Framework 6.2"/>.
 
-Transaction timeout không tự giới hạn HTTP call, vòng lặp CPU hoặc toàn bộ command. Tránh mở một transaction rồi giữ nó trong suốt một tác vụ chạy nhiều phút. Hãy chia tác vụ thành các bước, mỗi bước dùng transaction ngắn để cập nhật dữ liệu và checkpoint.
+Transaction timeout does not automatically bound HTTP calls, CPU loops, or the entire command. Avoid opening a transaction and holding it across a multi-minute task. Split work into steps, each using a short transaction to update data and record checkpoints.
 
-## 9. Timeout cho tác vụ dài
+## 9. Timeouts for Long-Running Tasks
 
-Một command có thể tạo báo cáo, đồng bộ hàng nghìn bản ghi hoặc thực hiện tác vụ mất nhiều phút. Nếu command chạy đồng bộ trên thread của shell, người vận hành không thể tiếp tục nhập lệnh trong lúc chờ.
+A command might generate a report, sync thousands of records, or perform work taking several minutes. If the command runs synchronously on the shell thread, operators cannot enter other commands while waiting.
 
-Có hai cách tổ chức:
+There are two structural options:
 
-- **Chờ có giới hạn:** command gửi công việc tới executor, chờ kết quả đến một deadline rồi trả kết quả hoặc báo timeout.
-- **Job nền:** command tạo job, trả về job ID; người vận hành dùng command khác để xem trạng thái hoặc yêu cầu hủy. Cách này phù hợp với tác vụ kéo dài và cần theo dõi tiến độ.
+- **Bounded wait:** the command submits work to an executor, waits for the result up to a deadline, then returns the result or reports a timeout.
+- **Background job:** the command creates a job and returns a job ID; operators use other commands to check status or request cancellation. This suits long tasks needing progress tracking.
 
-Spring cung cấp TaskExecutor và ThreadPoolTaskExecutor để quản lý thực thi bất đồng bộ. Dùng thread pool có giới hạn và queue hữu hạn để tránh nhận vô hạn tác vụ khi hệ thống đang quá tải. <Link url="https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html" title="Task Execution and Scheduling — Spring Framework 6.2"/>.
+Spring provides TaskExecutor and ThreadPoolTaskExecutor to manage asynchronous execution. Use bounded thread pools and bounded queues to avoid accepting unbounded work when the system is overloaded. <Link url="https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html" title="Task Execution and Scheduling — Spring Framework 6.2"/>.
 
-## 10. Cấu hình executor có giới hạn
+## 10. Configuring a Bounded Executor
 
-Ví dụ tạo executor riêng cho các tác vụ dài:
+Example creating a dedicated executor for long-running tasks:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -241,11 +241,11 @@ public class TaskExecutionConfiguration {
 }
 ```
 
-Các thông số trên là ví dụ. Chọn số thread dựa trên mức sử dụng CPU, database connection pool và giới hạn của API bên ngoài. Nếu executor nhận thêm tác vụ khi thread và queue đã đầy, chính sách từ chối có thể phát sinh TaskRejectedException; command nên báo rằng hệ thống đang bận thay vì âm thầm bỏ việc.
+The settings above are examples. Choose thread counts based on CPU capacity, database connection pool size, and external API limits. If the executor receives more tasks when threads and queue are full, the rejection policy may throw TaskRejectedException; the command should report that the system is busy instead of silently dropping work.
 
-## 11. Chờ Future với timeout và yêu cầu hủy
+## 11. Waiting on a Future with Timeout and Requesting Cancellation
 
-Future.get(timeout, unit) giới hạn thời gian thread gọi get chờ kết quả. Khi hết thời gian, phương thức ném TimeoutException. Gọi cancel(true) để yêu cầu interrupt thread đang chạy:
+Future.get(timeout, unit) limits how long the calling thread waits for a result. When time expires, the method throws TimeoutException. Call cancel(true) to request interrupting the running thread:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -272,7 +272,7 @@ public class ReportCommands {
         this.reportService = reportService;
     }
 
-    @ShellMethod(key = "report generate", value = "Tạo báo cáo")
+    @ShellMethod(key = "report generate", value = "Generate a report")
     public String generate(
             @ShellOption(value = "--report-id") String reportId) {
 
@@ -285,25 +285,25 @@ public class ReportCommands {
         catch (TimeoutException ex) {
             task.cancel(true);
             throw new IllegalStateException(
-                    "Tác vụ tạo báo cáo đã vượt quá thời gian cho phép", ex);
+                    "Report generation task exceeded the allowed time", ex);
         }
         catch (InterruptedException ex) {
             task.cancel(true);
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Đã ngắt lệnh tạo báo cáo", ex);
+            throw new IllegalStateException("Report generation command was interrupted", ex);
         }
         catch (ExecutionException ex) {
-            throw new IllegalStateException("Không thể tạo báo cáo", ex.getCause());
+            throw new IllegalStateException("Unable to generate report", ex.getCause());
         }
     }
 }
 ```
 
-Ví dụ giới hạn thời gian command chờ báo cáo ở 10 phút. Trong ứng dụng thực tế, lấy thời gian này từ cấu hình và tính theo deadline còn lại nếu command có nhiều bước.
+This example caps how long the command waits for the report at 10 minutes. In a real application, load this duration from configuration and compute it from the remaining deadline if the command has multiple steps.
 
-## 12. Hủy tác vụ phải có tính hợp tác
+## 12. Task Cancellation Must Be Cooperative
 
-Future.cancel(true) gửi yêu cầu interrupt. Nó không cưỡng bức dừng một thread đang chạy. Tác vụ phải kiểm tra trạng thái interrupt và thoát ở các điểm an toàn:
+Future.cancel(true) sends an interrupt request. It does not forcibly kill a running thread. The task must check interrupt status and exit at safe points:
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -314,7 +314,7 @@ import org.springframework.stereotype.Service;
 public class ReportService {
 
     public String generate(String reportId) {
-        // loadBatches và processBatch là các hàm nghiệp vụ của ứng dụng.
+        // loadBatches and processBatch are application business methods.
         for (ReportBatch batch : loadBatches(reportId)) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Report generation was cancelled");
@@ -323,123 +323,123 @@ public class ReportService {
             processBatch(batch);
         }
 
-        return "Đã tạo báo cáo " + reportId;
+        return "Generated report " + reportId;
     }
 }
 ```
 
-Nếu tác vụ đang chờ I/O, cần timeout riêng cho HTTP hoặc database. Interrupt không đảm bảo mọi JDBC driver hay HTTP client đều dừng request ngay lập tức. Query timeout, socket/read timeout và cơ chế cancel của driver vẫn cần được cấu hình.
+If the task is blocked on I/O, separate timeouts for HTTP or the database are required. Interrupts do not guarantee every JDBC driver or HTTP client will abort an in-flight request immediately. Query timeouts, socket/read timeouts, and driver cancellation mechanisms must still be configured.
 
-Khi bắt InterruptedException, hãy khôi phục cờ interrupt bằng Thread.currentThread().interrupt() trước khi trả lỗi hoặc kết thúc. Không nuốt interrupt rồi tiếp tục chạy công việc.
+When catching InterruptedException, restore the interrupt flag via Thread.currentThread().interrupt() before throwing or exiting. Never swallow an interrupt and continue running work.
 
-## 13. An toàn dữ liệu khi timeout hoặc hủy
+## 13. Data Safety on Timeout or Cancellation
 
-Timeout chỉ cho biết command không nhận được kết quả trong thời gian cho phép. Nó không chứng minh thao tác từ xa chưa xảy ra. Ví dụ server có thể đã nhận lệnh triển khai, ghi dữ liệu xong nhưng phản hồi bị chậm.
+A timeout only indicates that the command did not receive a result within the allowed time. It does not prove the remote operation did not happen. For example, a server might have received a deploy request, written data, and simply responded slowly.
 
-Với command có side effect:
+For commands with side effects:
 
-- Dùng operation ID hoặc idempotency key để tránh thực hiện trùng khi người dùng chạy lại.
-- Lưu trạng thái job như QUEUED, RUNNING, SUCCEEDED, FAILED, CANCEL_REQUESTED, CANCELLED.
-- Ghi checkpoint sau từng batch để có thể tiếp tục hoặc xác định phần việc đã hoàn tất.
-- Chỉ đánh dấu CANCELLED khi worker xác nhận đã dừng ở điểm an toàn.
-- Sau timeout, cung cấp command tra cứu trạng thái thay vì khuyến khích chạy lại ngay.
+- Use an operation ID or idempotency key to prevent duplicate execution if users retry.
+- Persist job states such as QUEUED, RUNNING, SUCCEEDED, FAILED, CANCEL_REQUESTED, CANCELLED.
+- Record checkpoints after each batch so work can resume or completed portions can be identified.
+- Mark CANCELLED only after the worker confirms it has stopped at a safe point.
+- After a timeout, provide a status lookup command instead of encouraging immediate re-runs.
 
-Không giữ transaction database mở trong khi gọi API từ xa hoặc chờ người dùng. Tách cập nhật trạng thái, lời gọi bên ngoài và ghi kết quả thành các bước có ranh giới rõ ràng.
+Never hold a database transaction open while calling remote APIs or waiting for user input. Separate state updates, external calls, and result persistence into clearly bounded steps.
 
-## 14. Retry phải nằm trong deadline
+## 14. Retries Must Stay Within the Deadline
 
-Retry có thể giúp vượt qua lỗi mạng tạm thời, nhưng nếu mỗi lần retry được cấp một timeout đầy đủ thì tổng thời gian có thể vượt xa giới hạn command.
+Retries can overcome transient network failures, but if each retry receives a full timeout, total time can far exceed the command limit.
 
-Ví dụ một request có read timeout 5 giây và retry 3 lần có thể chờ hơn 15 giây, chưa tính thời gian backoff. Hãy:
+For example, a request with a 5-second read timeout and 3 retries can block for over 15 seconds, not counting backoff delays. Therefore:
 
-1. Đặt deadline tổng cho command.
-2. Trước mỗi lần retry, tính thời gian còn lại.
-3. Chỉ gửi request nếu ngân sách còn đủ.
-4. Dùng backoff có giới hạn và tránh retry khi deadline đã hết.
-5. Không retry lỗi validation, lỗi xác thực hoặc thao tác không idempotent nếu chưa có cơ chế chống lặp.
+1. Set an overall deadline for the command.
+2. Before each retry, compute remaining time.
+3. Send the request only if enough budget remains.
+4. Use bounded backoff and avoid retrying once the deadline has passed.
+5. Do not retry validation errors, authentication failures, or non-idempotent operations without deduplication safeguards.
 
-Timeout và retry phải được thiết kế cùng nhau. Tăng timeout không phải lúc nào cũng làm hệ thống đáng tin cậy hơn; đôi khi nó chỉ giữ thread và connection bận lâu hơn.
+Timeouts and retries must be designed together. Increasing timeouts does not always make a system more reliable; sometimes it just ties up threads and connections longer.
 
-## 15. Hiển thị timeout trong Spring Shell
+## 15. Displaying Timeouts in Spring Shell
 
-Thông báo lỗi nên cho người vận hành biết thao tác nào hết thời gian, giới hạn nào đã áp dụng và cách kiểm tra trạng thái:
+Error messages should tell operators which operation timed out, what limit applied, and how to check status:
 
 ```text
-Không thể lấy danh sách đơn hàng: truy vấn vượt quá 5 giây.
-Hãy thử thu hẹp bộ lọc hoặc kiểm tra trạng thái database.
+Unable to fetch order list: query exceeded 5 seconds.
+Try narrowing your filters or checking database status.
 ```
 
-Với job dài:
+For long-running jobs:
 
 ```text
-Tác vụ report-2026-004 vẫn chưa hoàn tất sau 10 phút.
+Task report-2026-004 has not finished after 10 minutes.
 Job ID: job-7f31
-Đã gửi yêu cầu hủy. Dùng job status job-7f31 để kiểm tra trạng thái.
+Cancellation requested. Use job status job-7f31 to check status.
 ```
 
-Không hiển thị stack trace, JDBC URL, token hoặc thông tin nhạy cảm. Với command được gọi từ script/CI, hãy ánh xạ timeout sang kết quả thất bại và mã thoát khác 0 theo cơ chế exit-code của ứng dụng; chỉ in thông báo lỗi mà vẫn trả mã thành công sẽ khiến automation hiểu sai.
+Do not display stack traces, JDBC URLs, tokens, or sensitive information. For commands invoked from scripts/CI, map timeouts to failure results and non-zero exit codes via the application's exit-code mechanism; merely printing an error message while returning a success code misleads automation.
 
-## 16. Kiểm thử timeout
+## 16. Testing Timeouts
 
-Kiểm thử cần chứng minh timeout được áp dụng ở đúng tầng:
+Tests must prove timeouts are enforced at the right layer:
 
-| Tình huống | Cách kiểm thử |
+| Scenario | How to Test |
 | --- | --- |
-| HTTP connect timeout | Dùng endpoint hoặc mock server không chấp nhận kết nối trong thời gian giới hạn |
-| HTTP read timeout | Dùng mock server trì hoãn response body |
-| Pool acquisition timeout | Giữ hết connection trong pool rồi yêu cầu thêm một connection |
-| JDBC query timeout | Chạy câu SQL có thời gian xử lý dài trên database hỗ trợ cancel |
-| JPA query hint | Xác nhận provider thực tế áp dụng hoặc bỏ qua hint |
-| Transaction timeout | Chạy thao tác vượt giới hạn trong transaction mới |
-| Task deadline | Dùng task giả lập chậm và xác nhận command trả lỗi trong thời gian dự kiến |
-| Cancellation | Xác nhận worker nhận interrupt, dừng ở checkpoint và cập nhật trạng thái |
+| HTTP connect timeout | Use an endpoint or mock server that does not accept connections within the limit |
+| HTTP read timeout | Use a mock server delaying the response body |
+| Pool acquisition timeout | Exhaust all connections in the pool, then request one more |
+| JDBC query timeout | Run a long-running SQL query on a database supporting cancellation |
+| JPA query hint | Verify whether the actual provider enforces or ignores the hint |
+| Transaction timeout | Run an operation exceeding the limit inside a new transaction |
+| Task deadline | Use a simulated slow task and verify the command errors within the expected window |
+| Cancellation | Verify the worker observes the interrupt, stops at a checkpoint, and updates status |
 
-Không chỉ kiểm tra exception. Hãy đo thời gian thực tế, xác nhận connection được trả về pool, transaction được rollback khi phù hợp và task không tiếp tục ghi dữ liệu sau khi đã báo hủy.
+Do not check only the exception. Measure actual elapsed time, verify connections are returned to the pool, transactions roll back appropriately, and tasks stop writing data after cancellation is reported.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| HTTP request chờ lâu dù đã đặt connect timeout | Server đã nhận kết nối nhưng phản hồi chậm | Đặt read timeout và deadline tổng |
-| Hết connection pool | Thread giữ connection quá lâu hoặc pool quá nhỏ | Kiểm tra thời gian giữ connection, pool sizing và pool acquisition timeout |
-| Query chạy lâu hơn dự kiến | JDBC driver không hỗ trợ hoặc không áp dụng query timeout | Kiểm tra driver/database và thử truy vấn tích hợp |
-| Transaction timeout không tác dụng | Transaction không được tạo mới hoặc manager không hỗ trợ timeout | Kiểm tra propagation, transaction manager và proxy |
-| Command báo timeout nhưng worker vẫn chạy | Worker không xử lý interrupt hoặc đang mắc trong I/O không có timeout | Thêm cancellation checkpoint và timeout cho tài nguyên |
-| Retry kéo dài vô hạn | Mỗi lần thử được cấp lại toàn bộ timeout | Dùng deadline chung và giới hạn số lần retry |
-| Người dùng chạy lại thao tác đã timeout | Không biết server đã thực hiện side effect hay chưa | Dùng operation ID, idempotency và command tra cứu trạng thái |
-| Thread pool cạn tài nguyên | Queue không giới hạn hoặc nhận quá nhiều job | Đặt queue hữu hạn, concurrency limit và xử lý task rejection |
+| HTTP request waits long despite connect timeout | Server accepted connection but responded slowly | Set read timeout and overall deadline |
+| Connection pool exhausted | Threads hold connections too long or pool is too small | Check connection hold time, pool sizing, and pool acquisition timeout |
+| Query runs longer than expected | JDBC driver does not support or enforce query timeout | Check driver/database and run an integration query test |
+| Transaction timeout has no effect | No new transaction was started or manager lacks timeout support | Check propagation, transaction manager, and proxy |
+| Command reports timeout while worker keeps running | Worker ignores interrupts or is stuck in un-timed I/O | Add cancellation checkpoints and resource timeouts |
+| Retries drag on indefinitely | Each attempt receives a fresh full timeout | Use a shared deadline and cap retry count |
+| Users rerun timed-out operations | Unclear whether server applied side effects | Use operation IDs, idempotency, and a status lookup command |
+| Thread pool starves resources | Unbounded queue or accepting too many jobs | Set bounded queues, concurrency limits, and handle task rejection |
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercise
 
-Xây dựng CLI có command inventory sync đồng bộ dữ liệu từ API và database:
+Build a CLI with an inventory sync command synchronizing data from an API and a database:
 
-1. Đặt HTTP connect timeout 2 giây và read timeout 5 giây.
-2. Đặt Hikari pool acquisition timeout 3 giây và validation timeout 1 giây.
-3. Đặt JDBC query timeout 5 giây.
-4. Đặt transaction timeout 10 giây cho thao tác cập nhật ngắn.
-5. Tạo executor có giới hạn thread và queue cho công việc đồng bộ dài.
-6. Đặt deadline tổng 30 giây cho command đồng bộ một lần.
-7. Tính thời gian còn lại trước mỗi API call, query và retry.
-8. Khi hết deadline, gọi cancel(true) và để worker dừng tại checkpoint.
-9. Lưu job ID, trạng thái và checkpoint để người vận hành tra cứu.
-10. Viết integration test cho HTTP chậm, query chậm, pool cạn và task bị hủy.
+1. Set HTTP connect timeout to 2 seconds and read timeout to 5 seconds.
+2. Set Hikari pool acquisition timeout to 3 seconds and validation timeout to 1 second.
+3. Set JDBC query timeout to 5 seconds.
+4. Set transaction timeout to 10 seconds for short update operations.
+5. Create an executor with bounded threads and queue for long sync work.
+6. Set a 30-second overall deadline for the one-shot sync command.
+7. Compute remaining time before every API call, query, and retry.
+8. When the deadline expires, call cancel(true) and let the worker stop at a checkpoint.
+9. Persist job ID, status, and checkpoints so operators can inspect them.
+10. Write integration tests for slow HTTP, slow queries, exhausted pool, and cancelled tasks.
 
-## 19. Tiêu chí hoàn thành
+## 19. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Timeout taxonomy | Phân biệt connect, read, pool, query, transaction và task timeout |
-| HTTP | Cấu hình và kiểm thử timeout cho RestClient/WebClient theo client thực tế |
-| Database pool | Phân biệt chờ pool với mở kết nối vật lý |
-| JDBC/JPA | Đặt query timeout và hiểu giới hạn của driver/provider |
-| Transaction | Dùng transaction timeout cho transaction mới và ngắn |
-| Task execution | Dùng executor có giới hạn và deadline cho tác vụ dài |
-| Cancellation | Hiểu interrupt là yêu cầu hợp tác, không phải cưỡng bức dừng |
-| Deadline | Chia sẻ một ngân sách thời gian qua nhiều bước và retry |
-| Operations | Hiển thị timeout rõ ràng, tra cứu job và bảo vệ side effect |
-| Testing | Xác nhận thời gian, rollback, trả connection và dừng worker |
+| Timeout taxonomy | Distinguish connect, read, pool, query, transaction, and task timeouts |
+| HTTP | Configure and test RestClient/WebClient timeouts for the actual client |
+| Database pool | Distinguish pool wait from physical connection opening |
+| JDBC/JPA | Set query timeouts and understand driver/provider limitations |
+| Transaction | Use transaction timeouts for new, short transactions |
+| Task execution | Use bounded executors and deadlines for long-running tasks |
+| Cancellation | Understand interrupts are cooperative requests, not forced kills |
+| Deadline | Share one time budget across steps and retries |
+| Operations | Display clear timeouts, support job lookup, and protect side effects |
+| Testing | Verify timing, rollbacks, connection return, and worker stop |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 3.4 — Calling REST Services](https://docs.spring.io/spring-boot/3.4/reference/io/rest-client.html)
 - [Spring Boot 3.4 — HTTP Clients](https://docs.spring.io/spring-boot/3.4/how-to/http-clients.html)

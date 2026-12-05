@@ -1,12 +1,12 @@
-# Payload trộn sai tầng trong Spring HATEOAS
+# Mixing layers in Spring HATEOAS payloads
 
-Một API HATEOAS dễ trở nên khó bảo trì khi một object phải đại diện cùng lúc cho dữ liệu nghiệp vụ, entity persistence, trạng thái giao diện, link HTTP, metadata pagination và thông tin điều khiển. Ban đầu cách làm này có vẻ tiện vì controller chỉ cần trả một DTO duy nhất. Nhưng theo thời gian, thay đổi database có thể làm đổi JSON, đổi route buộc phải sửa domain model, link bị serialize thành field nghiệp vụ và client không phân biệt được dữ liệu với khả năng điều hướng.
+A HATEOAS API quickly becomes hard to maintain when a single object has to simultaneously represent business data, persistence entities, UI state, HTTP links, pagination metadata, and control information. At first, this looks convenient because the controller only needs to return one DTO. Over time, however, database changes alter JSON output, route changes force domain model edits, links get serialized as business fields, and clients can no longer distinguish data from navigation controls.
 
-Trong Spring HATEOAS, representation có thể chứa cả dữ liệu và hypermedia controls, nhưng hai phần đó cần được đặt đúng cấu trúc và tạo ở đúng tầng. Dữ liệu resource mô tả trạng thái nghiệp vụ được công bố; link mô tả quan hệ và nơi client có thể điều hướng; affordance mô tả hành động có thể khám phá; HTTP headers mô tả metadata của giao thức. Bài này phân tích các dạng payload trộn sai tầng, cách tách domain/application/representation/HTTP concerns và cách kiểm thử để giữ contract rõ ràng.
+In Spring HATEOAS, a representation can hold both data and hypermedia controls, but those two parts must live in the proper structure and be constructed at the proper layer. Resource data describes the published business state; links describe relationships and where the client can navigate; affordances describe discoverable actions; HTTP headers describe protocol metadata. This lesson examines forms of cross-layer payload mixing, how to separate domain/application/representation/HTTP concerns, and how to write tests that keep the contract clean.
 
-## 1. Hiểu các tầng trước khi thiết kế payload
+## 1. Understand the layers before designing payloads
 
-Một request thường đi qua nhiều tầng:
+A request typically passes through multiple layers:
 
 ~~~mermaid
 flowchart TD
@@ -22,30 +22,30 @@ flowchart TD
     I --> J[HAL JSON response]
 ~~~
 
-Mỗi tầng có một trách nhiệm:
+Each layer has a distinct responsibility:
 
-| Tầng | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 | --- | --- | --- |
-| Domain | Quy tắc và trạng thái nghiệp vụ độc lập với HTTP. | Order, OrderStatus, cancel(). |
-| Application | Điều phối use case, quyền, transaction và truy xuất dữ liệu. | CancelOrderUseCase, FindOrdersQuery. |
-| Persistence | Lưu và truy vấn dữ liệu. | JPA entity, repository, projection. |
-| Representation | Chọn dữ liệu công khai cho API. | OrderSummary, OrderDetail. |
-| Hypermedia | Tạo relation, link và affordance theo context. | self, customer, cancel, next. |
-| HTTP | Status, headers, content negotiation và serialization. | 200, ETag, Cache-Control, application/hal+json. |
+| Domain | Business rules and state independent of HTTP. | Order, OrderStatus, cancel(). |
+| Application | Orchestrating use cases, authorization, transactions, and data retrieval. | CancelOrderUseCase, FindOrdersQuery. |
+| Persistence | Storing and querying data. | JPA entity, repository, projection. |
+| Representation | Selecting public data exposed by the API. | OrderSummary, OrderDetail. |
+| Hypermedia | Building relations, links, and affordances based on context. | self, customer, cancel, next. |
+| HTTP | Status, headers, content negotiation, and serialization. | 200, ETag, Cache-Control, application/hal+json. |
 
-Một class có thể tham gia nhiều cơ chế framework, nhưng contract cần giữ ranh giới rõ. Domain không nên phụ thuộc vào URI hoặc Spring HATEOAS; representation không nên vô tình phơi bày entity graph; assembler không nên trở thành nơi chạy business workflow; controller không nên tự ghép chuỗi JSON.
+One class may participate in several framework mechanisms, yet the contract must preserve clear boundaries. The domain should not depend on URIs or Spring HATEOAS; the representation should not accidentally expose the entity graph; the assembler should not become the place where business workflows execute; and the controller should not assemble JSON strings manually.
 
-## 2. Payload là gì và hypermedia controls là gì?
+## 2. What is payload data and what are hypermedia controls?
 
-Với HAL, một resource representation thường có ba nhóm:
+With HAL, a resource representation typically has three groups:
 
-- Dữ liệu resource: các field mô tả trạng thái được công bố, ví dụ id, status, total.
-- Links: các relation trong _links, ví dụ self, customer, cancel.
-- Embedded resources: representation liên quan được nhúng trong _embedded.
+- Resource data: fields describing the published state, such as id, status, and total.
+- Links: relations inside _links, such as self, customer, and cancel.
+- Embedded resources: related representations embedded inside _embedded.
 
-Paged representation còn có metadata pagination ở cấp collection, ví dụ size, totalElements, totalPages và number. HTTP headers như Content-Type, ETag và Cache-Control thuộc tầng giao thức.
+Paged representations also contain collection-level pagination metadata, such as size, totalElements, totalPages, and number. HTTP headers such as Content-Type, ETag, and Cache-Control belong to the protocol layer.
 
-Ví dụ một representation có ranh giới rõ:
+Example of a representation with clear boundaries:
 
 ~~~json
 {
@@ -60,11 +60,11 @@ Ví dụ một representation có ranh giới rõ:
 }
 ~~~
 
-Các field id, status và total là dữ liệu resource. Các relation trong _links là hypermedia controls. Link cancel có thể chỉ xuất hiện khi đơn hàng đang ở trạng thái cho phép hủy và người gọi có quyền. Sự vắng mặt của link là một phần semantics của representation.
+The fields id, status, and total are resource data. The relations in _links are hypermedia controls. The cancel link may appear only when the order is in a cancellable state and the caller has permission. The absence of a link is part of the representation's semantics.
 
-## 3. Anti-pattern: serialize trực tiếp JPA entity
+## 3. Anti-pattern: serializing JPA entities directly
 
-Một cách làm dễ gặp là controller trả entity:
+A common shortcut is returning an entity directly from the controller:
 
 ~~~java
 @GetMapping("/{id}")
@@ -73,11 +73,11 @@ Order get(@PathVariable UUID id) {
 }
 ~~~
 
-Entity được thiết kế để persistence và domain behavior, không phải để trở thành public API schema. Khi Jackson serialize entity, các association có thể bị tải lazy, vòng tham chiếu hai chiều có thể gây lỗi hoặc buộc phải thêm annotation serialization, và field nội bộ có thể bị lộ.
+Entities are designed for persistence and domain behavior, not to serve as the public API schema. When Jackson serializes an entity, lazy associations may be triggered unexpectedly, bidirectional references can cause errors or force serialization annotations, and internal fields can leak out.
 
-Ví dụ entity có các field tenantId, internalNote, paymentProviderReference hoặc audit metadata. Client không nhất thiết được phép nhìn thấy các field này. Thay đổi quan hệ JPA cũng có thể làm JSON thay đổi dù API contract không hề được chủ động cập nhật.
+For instance, an entity might contain tenantId, internalNote, paymentProviderReference, or audit metadata. Clients should not necessarily be allowed to see these fields. Changes to JPA relationships can also alter the JSON output even when the API contract was never intentionally updated.
 
-Hãy chuyển entity thành DTO/representation có chủ đích:
+Convert entities into intentional DTOs/representations:
 
 ~~~java
 public record OrderDetail(
@@ -88,11 +88,11 @@ public record OrderDetail(
 ) {}
 ~~~
 
-Application query trả DTO hoặc projection đã chọn field. HATEOAS assembler nhận DTO rồi thêm link. Nhờ đó persistence mapping có thể thay đổi mà contract HTTP vẫn ổn định.
+Application queries return a DTO or projection with selected fields. The HATEOAS assembler takes the DTO and attaches links. As a result, persistence mappings can change while the HTTP contract stays stable.
 
-## 4. Anti-pattern: đặt URL vào DTO nghiệp vụ
+## 4. Anti-pattern: placing URLs in business DTOs
 
-Một DTO trộn tầng thường trông như sau:
+A layer-mixing DTO often looks like this:
 
 ~~~java
 public record OrderResponse(
@@ -106,13 +106,13 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Các field selfUrl, customerUrl và cancelUrl không phải dữ liệu nghiệp vụ của đơn hàng. Chúng phụ thuộc vào route, context path, host, proxy, version và policy của request. Nếu lưu hoặc truyền chúng qua application service, tầng nghiệp vụ bắt đầu biết chi tiết HTTP.
+The fields selfUrl, customerUrl, and cancelUrl are not business data of an order. They depend on routes, context paths, hosts, proxies, versions, and per-request policies. If they are stored in or passed through application services, the business layer becomes aware of HTTP details.
 
-Trong HAL, các URL nên được biểu diễn bằng relation trong _links. Page navigation thuộc collection model, không thuộc từng OrderResponse. Nếu API chủ động chọn một JSON media type riêng với field url, đó phải là contract có chủ đích và được tài liệu hóa; không nên trộn ngẫu nhiên URL vào DTO chỉ vì cần trả link.
+In HAL, URLs should be expressed as relations inside _links. Page navigation belongs to the collection model, not to each individual OrderResponse. If an API deliberately adopts a custom JSON media type with URL fields, that should be an intentional, documented contract; do not randomly mix URLs into DTOs just because links need to be returned.
 
-## 5. Anti-pattern: đưa Spring HATEOAS Link vào domain entity
+## 5. Anti-pattern: putting Spring HATEOAS Links into domain entities
 
-Không nên thêm field Link hoặc WebMvcLinkBuilder vào domain object:
+Do not add Link fields or WebMvcLinkBuilder calls inside domain objects:
 
 ~~~java
 class Order {
@@ -122,9 +122,9 @@ class Order {
 }
 ~~~
 
-Domain model cần biểu diễn quy tắc nghiệp vụ và trạng thái. URI phụ thuộc HTTP adapter và có thể thay đổi theo request context. Khi domain import Spring HATEOAS, unit test domain phải kéo theo framework web và logic nghiệp vụ khó tái sử dụng ở batch job, message consumer hoặc ứng dụng khác.
+The domain model should express business rules and state. URIs belong to the HTTP adapter and can vary with request context. When the domain imports Spring HATEOAS, domain unit tests end up dragging in the web framework, and business logic becomes harder to reuse in batch jobs, message consumers, or other applications.
 
-Giữ domain thuần:
+Keep the domain pure:
 
 ~~~java
 class Order {
@@ -137,21 +137,21 @@ class Order {
 }
 ~~~
 
-Application layer xác định use case và quyền. Adapter HATEOAS dùng kết quả đó để quyết định có thêm relation cancel hay không. Không lưu Link vào entity hoặc database.
+The application layer evaluates use cases and permissions. The HATEOAS adapter uses that outcome to decide whether to add the cancel relation. Never persist Link objects on entities or in the database.
 
-## 6. Anti-pattern: trộn dữ liệu resource với trạng thái giao diện
+## 6. Anti-pattern: mixing resource data with UI state
 
-Một response có thể chứa các field như isSelected, isExpanded, currentTab hoặc buttonColor. Đây thường là trạng thái của một màn hình cụ thể, không phải trạng thái resource trên server.
+A response might include fields such as isSelected, isExpanded, currentTab, or buttonColor. These usually belong to the state of a specific screen, not the state of the server-side resource.
 
-Nếu API là backend cho một UI duy nhất, một số presentation hint có thể có chủ đích. Nhưng khi xây API hypermedia dùng cho nhiều consumer, các field giao diện thường làm contract phụ thuộc vào layout hoặc framework frontend. Client khác có thể không hiểu chúng.
+If the API serves as a dedicated backend for a single UI, certain presentation hints might be intentional. When building a hypermedia API for multiple consumers, however, UI-specific fields tie the contract to a particular frontend layout or framework. Other clients may not understand them.
 
-Chỉ đưa field vào representation khi nó mô tả dữ liệu hoặc semantics công khai mà consumer có thể sử dụng. Nếu một hành động khả dụng, hãy công bố relation/affordance phù hợp; đừng trả buttonLabel, buttonColor và isButtonEnabled để mô phỏng một giao diện cụ thể.
+Include a field in a representation only when it describes public data or semantics that consumers can meaningfully use. When an action is available, publish an appropriate relation/affordance; do not return buttonLabel, buttonColor, and isButtonEnabled to mimic a specific interface.
 
-## 7. Anti-pattern: đặt pagination metadata trong từng item
+## 7. Anti-pattern: putting pagination metadata inside each item
 
-Không đặt totalPages, currentPage, nextPageUrl hoặc hasNext vào mọi order trong collection. Đây là metadata của collection result, không phải thuộc tính của từng đơn hàng.
+Do not place totalPages, currentPage, nextPageUrl, or hasNext on every order in a collection. These are metadata of the collection result, not attributes of individual orders.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~json
 {
@@ -169,7 +169,7 @@ Ví dụ sai:
 }
 ~~~
 
-Mỗi item bị lặp metadata giống nhau và có thể tạo mâu thuẫn nếu một item được tái sử dụng trong response khác. PagedModel đặt metadata và navigation links ở cấp collection:
+Every item duplicates the same metadata and can create contradictions if an item representation is reused in another response. PagedModel places pagination metadata and navigation links at the collection level:
 
 ~~~json
 {
@@ -197,11 +197,11 @@ Mỗi item bị lặp metadata giống nhau và có thể tạo mâu thuẫn n�
 }
 ~~~
 
-## 8. Anti-pattern: trộn action input với resource state
+## 8. Anti-pattern: mixing action inputs with resource state
 
-Một resource representation mô tả trạng thái hiện tại. Request command mô tả ý định thay đổi trạng thái. Nếu DTO response chứa sẵn các field chỉ dùng để submit hành động, client có thể hiểu nhầm chúng là dữ liệu resource.
+A resource representation describes current state. A request command describes intent to change state. If a response DTO includes placeholder fields used only for submitting actions, clients can mistake them for resource data.
 
-Ví dụ response sai:
+Incorrect response example:
 
 ~~~json
 {
@@ -213,7 +213,7 @@ Ví dụ response sai:
 }
 ~~~
 
-Input cho action nên được mô tả bằng affordance hoặc form representation nếu API hỗ trợ. Với HAL-FORMS, template có thể chỉ ra method, target, content type và properties:
+Inputs for actions should be described via affordances or form representations when supported by the API. With HAL-FORMS, templates can specify the method, target, content type, and properties:
 
 ~~~json
 {
@@ -222,7 +222,7 @@ Input cho action nên được mô tả bằng affordance hoặc form representa
   },
   "_templates": {
     "cancel": {
-      "title": "Hủy đơn hàng",
+      "title": "Cancel order",
       "method": "POST",
       "contentType": "application/json",
       "properties": [
@@ -237,15 +237,15 @@ Input cho action nên được mô tả bằng affordance hoặc form representa
 }
 ~~~
 
-Trong ví dụ này, link relation cancel cung cấp target URI; template cancel mô tả method, content type và các property cần gửi tới target đó. Tài liệu cần nói rõ cách ghép template với link tương ứng theo contract HAL-FORMS mà API công bố.
+In this example, the cancel link relation provides the target URI; the cancel template describes the method, content type, and properties to submit to that target. Documentation should clearly specify how templates pair with their corresponding links under the API's published HAL-FORMS contract.
 
-Nếu không dùng HAL-FORMS, tài liệu hóa request body của action và công bố link relation tới endpoint. Dù có affordance, server vẫn phải validate input và kiểm tra quyền khi action được thực thi.
+If HAL-FORMS is not used, document the action's request body and publish a link relation to the endpoint. Even when affordances are provided, the server must still validate inputs and enforce permissions when executing the action.
 
-## 9. Anti-pattern: trộn HTTP metadata vào JSON payload
+## 9. Anti-pattern: mixing HTTP metadata into JSON payloads
 
-Content-Type, ETag, Cache-Control, Location, Retry-After và status code là metadata của HTTP. Không nên lặp chúng thành các field tùy tiện trong business payload như responseStatus, contentType, cachePolicy hoặc etagValue nếu không có nhu cầu contract rõ ràng.
+Content-Type, ETag, Cache-Control, Location, Retry-After, and status codes are HTTP metadata. Avoid duplicating them as arbitrary fields inside the business payload such as responseStatus, contentType, cachePolicy, or etagValue without an explicit contract reason.
 
-Ví dụ response không cần:
+Unnecessary response example:
 
 ~~~json
 {
@@ -260,7 +260,7 @@ Ví dụ response không cần:
 }
 ~~~
 
-HTTP response đã có status line và headers:
+The HTTP response already carries a status line and headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -269,11 +269,11 @@ ETag: "orders-v42"
 Cache-Control: private, max-age=30
 ~~~
 
-Body tập trung vào representation. Nếu API dùng envelope JSON riêng và cố ý phản ánh một số metadata, cần định nghĩa vì sao thông tin đó không thể hoặc không nên nằm ở HTTP layer. Không sao chép headers vào body theo thói quen.
+The body should focus on the representation. If an API uses a custom JSON envelope and intentionally mirrors certain metadata, document why that information cannot or should not reside solely at the HTTP layer. Do not copy headers into the body out of habit.
 
-## 10. Anti-pattern: dùng một wrapper chung cho mọi response
+## 10. Anti-pattern: using one generic wrapper for every response
 
-Một số API tạo wrapper cố định:
+Some APIs enforce a fixed wrapper:
 
 ~~~json
 {
@@ -286,15 +286,15 @@ Một số API tạo wrapper cố định:
 }
 ~~~
 
-Sau đó response detail, collection, validation error và authentication error đều bị ép vào cùng cấu trúc. Điều này dễ tạo nhiều field rỗng, status trùng với HTTP, links không theo semantics HAL và client phải kiểm tra success trước khi đọc mọi dữ liệu.
+Detail responses, collections, validation errors, and authentication errors all get forced into the same shape. This produces empty fields, status flags duplicating HTTP status codes, links outside HAL semantics, and forces clients to inspect success flags before reading any payload.
 
-Không phải mọi envelope đều sai. Một media type riêng có thể định nghĩa envelope có chủ đích. Anti-pattern xuất hiện khi wrapper chung làm mất semantics HTTP, lặp lại thông tin và không phân biệt resource representation với Problem Details. Với HAL, dùng EntityModel, CollectionModel hoặc PagedModel; với lỗi, dùng ProblemDetail/application-problem+json nếu contract chọn RFC 9457.
+Not every envelope is wrong. A specialized media type may define an intentional envelope. The anti-pattern occurs when a generic wrapper obscures HTTP semantics, duplicates metadata, and blurs the line between resource representations and Problem Details. With HAL, use EntityModel, CollectionModel, or PagedModel; for errors, use ProblemDetail / application/problem+json if the contract adopts RFC 9457.
 
-## 11. Anti-pattern: trộn error fields vào success resource
+## 11. Anti-pattern: mixing error fields into success resources
 
-Không trả một resource thành công có field errorMessage, validationErrors hoặc exceptionClass chỉ để tránh dùng HTTP error response. Điều này làm client khó phân biệt request thành công với request thất bại và khiến schema success chứa các field chỉ xuất hiện khi lỗi.
+Do not return a success resource containing fields like errorMessage, validationErrors, or exceptionClass just to avoid returning HTTP error responses. This makes it harder for clients to distinguish successful requests from failed ones and pollutes the success schema with error-only fields.
 
-Ví dụ không nên:
+Example to avoid:
 
 ~~~json
 {
@@ -306,7 +306,7 @@ Ví dụ không nên:
 }
 ~~~
 
-Khi thao tác thất bại, trả HTTP status phù hợp và Problem Details riêng:
+When an operation fails, return an appropriate HTTP status and a separate Problem Details response:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -320,25 +320,25 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Client có thể dùng type hoặc code để phân loại. Không phân tích title/detail làm khóa logic.
+Clients can branch on type or code to classify the error. Never parse title or detail as programmatic logic keys.
 
-## 12. Anti-pattern: nhúng relation như dữ liệu nghiệp vụ
+## 12. Anti-pattern: embedding relations as business data
 
-Một association có thể được biểu diễn bằng link hoặc embedded resource. Không nên biến URI association thành field customerUrl trong domain DTO, cũng không nên nhét object customer đầy đủ vào mọi response mà không cân nhắc kích thước và quyền.
+An association can be represented as a link or an embedded resource. Do not turn association URIs into a customerUrl field in a domain DTO, and do not embed the full customer object into every response without considering payload size and authorization.
 
-Chọn cách biểu diễn theo use case:
+Choose the representation style based on the use case:
 
-| Cách | Khi phù hợp |
+| Approach | When appropriate |
 | --- | --- |
-| Association link | Client cần khám phá hoặc tải customer khi cần. |
-| Embedded customer | Client thường xuyên cần một phần thông tin customer trong cùng response. |
-| Summary field như customerName | Client chỉ cần một giá trị hiển thị, không cần điều hướng tới customer. |
+| Association link | Clients need to discover or fetch the customer on demand. |
+| Embedded customer | Clients routinely need part of the customer information in the same response. |
+| Summary field such as customerName | Clients need only a display value and do not need to navigate to the customer. |
 
-Nếu dùng summary field, đừng gọi nó là embedded customer. Nếu dùng embedded relation, mô tả payload và relation name rõ ràng. Nếu chỉ có link, client phải theo href để lấy resource liên quan.
+If you use a summary field, do not call it an embedded customer. If you use an embedded relation, document the payload and relation name clearly. If only a link is present, clients follow the href to retrieve the related resource.
 
-## 13. Anti-pattern: trùng lặp dữ liệu ở nhiều tầng
+## 13. Anti-pattern: duplicating data across layers
 
-Payload có thể lặp cùng một dữ liệu dưới nhiều tên:
+A payload may repeat the same piece of data under multiple names:
 
 ~~~json
 {
@@ -349,13 +349,13 @@ Payload có thể lặp cùng một dữ liệu dưới nhiều tên:
 }
 ~~~
 
-Những field này có thể lệch nhau khi một mapper cập nhật mà mapper khác quên sửa. Hãy chọn một biểu diễn canonical cho trạng thái. Nếu cần derived property, chỉ thêm khi có semantics riêng và tài liệu hóa cách tính.
+These fields can drift out of sync when one mapper updates a field and another forgets. Pick one canonical representation for state. If a derived property is needed, add it only when it has distinct semantics and document how it is computed.
 
-Tương tự, không lặp cùng một href vừa ở field selfUrl vừa trong _links.self.href. Client có thể đọc hai giá trị khác nhau khi route thay đổi. Một relation có một nguồn công bố chính thức.
+Similarly, do not repeat the same href in both a selfUrl field and _links.self.href. Clients might read diverging values when routes change. Each relation should have one authoritative source.
 
-## 14. Thiết kế DTO riêng cho từng use case
+## 14. Designing dedicated DTOs per use case
 
-Không nhất thiết phải có một DTO duy nhất cho mọi endpoint. Collection summary và detail representation có nhu cầu khác nhau:
+You do not need a single DTO for every endpoint. Collection summaries and detail representations serve different needs:
 
 ~~~java
 public record OrderSummary(
@@ -375,13 +375,13 @@ public record OrderDetail(
 ) {}
 ~~~
 
-Summary chỉ chứa field cần cho collection; detail chứa thông tin cần ở trang chi tiết. Cả hai có thể được bọc trong EntityModel và dùng assembler tương ứng. Đừng nhồi mọi field có thể có vào một DTO rồi để từng controller bỏ bớt bằng annotation hoặc null.
+The summary holds only fields needed for lists; the detail record holds information needed on the detail view. Both can be wrapped in EntityModel with dedicated assemblers. Avoid stuffing every possible field into one DTO and having controllers suppress fields with annotations or nulls.
 
-DTO khác nhau không có nghĩa resource bị phân mảnh tùy tiện. Mỗi representation phải có semantics rõ và relation để client chuyển từ summary sang detail.
+Separate DTOs do not mean fragmenting resources arbitrarily. Each representation should have clear semantics and relations so clients can transition from summary to detail.
 
-## 15. Tách application result khỏi hypermedia assembly
+## 15. Separating application results from hypermedia assembly
 
-Application use case nên trả dữ liệu hoặc kết quả nghiệp vụ, không trả JSON đã gắn URL:
+Application use cases should return data or business outcomes, not JSON already stamped with URLs:
 
 ~~~java
 public record FindOrderResult(
@@ -390,7 +390,7 @@ public record FindOrderResult(
 ) {}
 ~~~
 
-Ví dụ canCancel là context để adapter quyết định công bố action. Không nhất thiết serialize boolean này thành field public. Adapter có thể dùng nó để thêm hoặc bỏ relation:
+Here, canCancel provides context for the adapter to decide whether to publish an action. It does not necessarily need to be serialized as a public field. The adapter can use it to add or omit a relation:
 
 ~~~java
 EntityModel<OrderDetail> toModel(FindOrderResult result) {
@@ -413,11 +413,11 @@ EntityModel<OrderDetail> toModel(FindOrderResult result) {
 }
 ~~~
 
-Đây là minh họa cho ranh giới: application result mang dữ liệu và kết quả policy; assembler chuyển kết quả thành representation. Trong hệ thống lớn, có thể tách policy decision khỏi query và batch load để tránh một lần kiểm tra quyền cho mỗi item.
+This illustrates the boundary: the application result carries data and policy outcomes; the assembler translates that result into a representation. In larger systems, you can separate policy decisions from queries and batch-load them to avoid an authorization check per item.
 
-## 16. Dùng RepresentationModelAssembler đúng vai trò
+## 16. Using RepresentationModelAssembler in its proper role
 
-Assembler nhận model dữ liệu và tạo representation:
+An assembler takes a data model and builds a representation:
 
 ~~~java
 @Component
@@ -437,20 +437,20 @@ class OrderSummaryAssembler implements
 }
 ~~~
 
-Assembler không nên:
+An assembler should not:
 
-- Truy cập repository để tải lại cùng entity.
-- Chạy transaction nghiệp vụ.
-- Gọi remote service cho từng item.
-- Đọc hoặc ghi database.
-- Nhét URL vào DTO rồi serialize như field dữ liệu.
-- Tự quyết định quyền chỉ dựa trên thông tin client gửi.
+- Hit repositories to reload the same entity.
+- Run business transactions.
+- Call remote services per item.
+- Read from or write to the database.
+- Stuff URLs into DTOs to serialize as data fields.
+- Make authorization decisions solely from client-supplied data.
 
-Hãy chuẩn bị dữ liệu cần thiết ở application/query layer. Assembler tập trung tạo links và representation từ context đã có.
+Prepare all required data in the application/query layer. Keep the assembler focused on building links and representations from the provided context.
 
-## 17. Đặt page metadata ở collection model
+## 17. Placing page metadata on the collection model
 
-Với Spring HATEOAS, PagedResourcesAssembler có thể chuyển Spring Data Page thành PagedModel:
+With Spring HATEOAS, PagedResourcesAssembler converts a Spring Data Page into a PagedModel:
 
 ~~~java
 @GetMapping
@@ -463,13 +463,13 @@ PagedModel<EntityModel<OrderSummary>> list(
 }
 ~~~
 
-Controller trả về một model phân trang. Assembler tạo representation cho từng item; paged assembler tạo metadata và links ở cấp collection. Không tự thêm nextPageUrl vào từng item và không sao chép page metadata vào từng DTO.
+The controller returns a paged model. The item assembler builds representations for individual items; the paged assembler generates collection-level metadata and links. Do not attach nextPageUrl to each item and do not copy page metadata into individual DTOs.
 
-Nếu API chỉ cần next/prev mà không cần total count, cân nhắc Slice hoặc cursor model. Chọn model theo semantics mà client cần, không thêm totalPages giả tạo để giữ một wrapper cố định.
+If the API only needs next/prev navigation without a total count, consider Slice or a cursor model. Choose the model matching the semantics clients need rather than fabricating totalPages just to preserve a rigid wrapper.
 
-## 18. Đặt HTTP headers ở HTTP response
+## 18. Placing HTTP headers on the HTTP response
 
-Controller hoặc filter có thể đặt headers mà không thêm chúng vào resource payload:
+Controllers or filters can set headers without adding them to the resource payload:
 
 ~~~java
 return ResponseEntity.ok()
@@ -480,28 +480,28 @@ return ResponseEntity.ok()
         .body(orderModel);
 ~~~
 
-Ví dụ này minh họa vị trí của HTTP metadata. ETag và Cache-Control thuộc response headers; HAL model vẫn mô tả resource và hypermedia. Nếu dùng conditional GET, status 304 và validator được xử lý ở tầng HTTP.
+This demonstrates where HTTP metadata belongs. ETag and Cache-Control belong on response headers; the HAL model remains focused on the resource and hypermedia. When conditional GET is used, status 304 and validators are handled at the HTTP layer.
 
-Không trả field cacheControl trong OrderDetail chỉ để client biết chính sách cache. Client đọc Cache-Control từ headers theo HTTP semantics.
+Do not return a cacheControl field inside OrderDetail just to inform clients of caching rules. Clients read Cache-Control from headers per HTTP semantics.
 
-## 19. Chọn đúng media type cho success và error
+## 19. Choosing the right media type for success and error
 
-Một API có thể dùng:
+An API may use:
 
-| Media type | Dùng cho |
+| Media type | Used for |
 | --- | --- |
-| application/hal+json | Resource, collection và paged hypermedia representation. |
-| application/problem+json | Lỗi theo RFC 9457 Problem Details. |
-| application/json | JSON không có HAL controls nếu API thực sự hỗ trợ contract đó. |
-| application/prs.hal-forms+json | HAL-FORMS representation nếu ứng dụng cấu hình và công bố media type này. |
+| application/hal+json | Resource, collection, and paged hypermedia representations. |
+| application/problem+json | Errors following RFC 9457 Problem Details. |
+| application/json | JSON without HAL controls if the API explicitly supports that contract. |
+| application/prs.hal-forms+json | HAL-FORMS representations if the application configures and publishes this media type. |
 
-Không đặt _links vào một body application/json rồi giả định mọi client hiểu đó là HAL. Cũng không ép ProblemDetail thành HAL bằng cách thêm một field links không được định nghĩa. Nếu muốn error representation dùng HAL, hãy định nghĩa media type và schema riêng, hoặc dùng Link headers với Problem Details.
+Do not put _links into an application/json body and assume every client treats it as HAL. Nor should you force ProblemDetail into HAL by adding an undefined links field. If error representations need hypermedia links, define an appropriate media type and schema, or pair Link headers with Problem Details.
 
-## 20. Kiểm soát serialization và Jackson annotations
+## 20. Controlling serialization and Jackson annotations
 
-Jackson annotations hữu ích cho representation DTO, nhưng không nên dùng chúng để che việc domain entity bị trả trực tiếp. Các annotation như JsonIgnore, JsonManagedReference và JsonBackReference có thể tránh một số vòng tham chiếu, nhưng không thay thế ranh giới DTO.
+Jackson annotations are helpful for representation DTOs, but should not be used to paper over returning domain entities directly. Annotations such as JsonIgnore, JsonManagedReference, and JsonBackReference can prevent some circular references, yet they are no substitute for a DTO boundary.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderDetail(
@@ -511,22 +511,22 @@ public record OrderDetail(
 ) {}
 ~~~
 
-DTO chỉ có field được phép công bố, vì vậy serializer không cần hiểu entity relationship. Hypermedia links được Spring HATEOAS serializer xử lý theo media type HAL. Tránh tự tạo field _links trong DTO rồi đồng thời để assembler thêm một bộ links khác.
+The DTO contains only fields approved for publication, so the serializer does not need to understand entity relationships. Hypermedia links are handled by Spring HATEOAS serializers according to HAL media type rules. Avoid manually adding an _links field to a DTO while letting an assembler attach another set of links.
 
-## 21. Xử lý nested resources đúng cách
+## 21. Handling nested resources properly
 
-Nếu một order có customer và items, hãy xác định consumer cần gì:
+If an order has a customer and line items, identify what consumers actually need:
 
-- Nếu chỉ cần customer name trong danh sách, có thể đưa customerName vào summary DTO.
-- Nếu client cần mở customer resource, công bố relation customer.
-- Nếu client cần customer snapshot cùng response, nhúng customer representation vào _embedded.customer.
-- Nếu items là collection lớn, công bố link tới items collection và pagination riêng.
+- If only the customer's name is needed in a list, include customerName in the summary DTO.
+- If the client needs to open the customer resource, publish a customer link relation.
+- If the client needs a customer snapshot in the same response, embed the customer representation inside _embedded.customer.
+- If line items form a large collection, publish a link to the items collection with independent pagination.
 
-Không tạo một object customer vừa có field dữ liệu, vừa có customerUrl, vừa có links lồng tự chế nếu API đã dùng HAL. Chọn một hình thức rõ ràng cho từng association và áp dụng nhất quán.
+Do not build a customer object containing data fields, a customerUrl, and hand-rolled nested links when the API already uses HAL. Choose one clear representation pattern per association and apply it consistently.
 
-## 22. Kiểm thử để phát hiện payload trộn sai tầng
+## 22. Testing to catch cross-layer payload mixing
 
-Contract tests có thể phát hiện các field ngoài ý muốn:
+Contract tests can detect unintended fields:
 
 ~~~java
 mockMvc.perform(get("/api/orders/o-42")
@@ -541,11 +541,11 @@ mockMvc.perform(get("/api/orders/o-42")
     .andExpect(jsonPath("$.internalNote").doesNotExist());
 ~~~
 
-Test này khóa cả sự hiện diện của field contract và sự vắng mặt của field không được công bố. Trong dự án thực tế, không cần liệt kê mọi field nội bộ; tập trung vào các field nhạy cảm hoặc những tên từng gây nhầm lẫn giữa payload và controls.
+This test locks down both the presence of contracted fields and the absence of unpublished fields. In real projects, you do not need to enumerate every internal field; focus on sensitive fields and names that have historically blurred payload and controls.
 
-## 23. Kiểm thử page metadata và action links đúng cấp
+## 23. Testing page metadata and action links at the right level
 
-Với collection, xác nhận page metadata ở cấp ngoài cùng và không lặp trong item:
+For collections, assert that page metadata sits at the top level and is not repeated inside items:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -559,7 +559,7 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orders[0].nextPageUrl").doesNotExist());
 ~~~
 
-Kiểm thử action theo trạng thái:
+Test state-dependent actions:
 
 ~~~java
 mockMvc.perform(get("/api/orders/o-42")
@@ -575,11 +575,11 @@ mockMvc.perform(get("/api/orders/o-99")
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Hai fixture cần có trạng thái nghiệp vụ và quyền khác nhau. Không giả định một role luôn đủ để hủy mọi order; policy phải xét cả resource state và ownership nếu contract yêu cầu.
+The two fixtures must represent distinct business states and permissions. Do not assume one role is always sufficient to cancel every order; policies should consider both resource state and ownership when required by the contract.
 
-## 24. Kiểm thử ranh giới giữa domain và web adapter
+## 24. Testing the boundary between domain and web adapter
 
-Domain unit test nên chạy mà không cần Spring MVC hoặc Spring HATEOAS. Có thể xác nhận business rule:
+Domain unit tests should run without Spring MVC or Spring HATEOAS. You can verify business rules directly:
 
 ~~~java
 @Test
@@ -590,66 +590,66 @@ void shippedOrderCannotBeCancelled() {
 }
 ~~~
 
-Web/assembler test xác nhận kết quả policy được phản ánh thành link phù hợp. Sự phân chia này giúp phân biệt lỗi nghiệp vụ với lỗi tạo hypermedia. Nếu domain test phải khởi tạo WebMvcLinkBuilder hoặc mock HTTP request để chạy, có thể domain model đã phụ thuộc sai tầng.
+Web/assembler tests verify that policy outcomes translate into the expected links. This separation distinguishes business rule defects from hypermedia assembly bugs. If a domain test must initialize WebMvcLinkBuilder or mock an HTTP request to run, the domain model has likely taken on the wrong layer's dependencies.
 
-## 25. Lộ trình refactor payload đang trộn sai tầng
+## 25. Refactoring roadmap for mixed-layer payloads
 
-Khi API đã có client sử dụng, không nên đổi toàn bộ JSON trong một bước mà không đánh giá compatibility. Có thể refactor theo các bước:
+When an API already has active consumers, avoid changing the entire JSON structure in one step without assessing compatibility. You can refactor incrementally:
 
-1. Lập danh sách field hiện tại và phân loại: domain data, presentation-only, link, pagination, HTTP metadata, error.
-2. Xác định field nào client thực sự dùng và field nào bị trùng lặp.
-3. Tạo DTO riêng cho collection/detail và giữ mapping từ entity.
-4. Chuyển URL fields sang HAL relations, giữ link semantics tương đương.
-5. Chuyển page fields về collection-level PagedModel.
-6. Chuyển error fields sang Problem Details hoặc error contract đã công bố.
-7. Chuyển headers như ETag và Cache-Control về HTTP layer.
-8. Thêm contract tests cho relation mới và response cũ trong giai đoạn chuyển đổi.
-9. Công bố deprecation/migration nếu client cần thời gian chuyển.
-10. Loại bỏ field cũ sau khi hết thời hạn hỗ trợ đã cam kết.
+1. Inventory current fields and classify them: domain data, presentation-only, link, pagination, HTTP metadata, error.
+2. Identify which fields clients actually consume and which are duplicated.
+3. Introduce dedicated collection/detail DTOs while preserving entity mappings.
+4. Migrate URL fields into HAL relations while keeping equivalent link semantics.
+5. Move page fields to collection-level PagedModel.
+6. Move error fields to Problem Details or the published error contract.
+7. Move headers such as ETag and Cache-Control to the HTTP layer.
+8. Add contract tests covering both new relations and legacy responses during the transition period.
+9. Publish deprecation and migration notices if clients need time to transition.
+10. Remove legacy fields after the committed support window expires.
 
-Nếu phải duy trì tương thích, có thể thêm relation mới trước, cập nhật client theo href, sau đó deprecate URL field cũ. Không để cả hai nguồn tồn tại mãi mà không chỉ ra nguồn nào là canonical.
+When backward compatibility is required, add the new relations first, migrate clients to follow hrefs, and then deprecate the old URL fields. Do not leave both representations around permanently without specifying which one is canonical.
 
-## 26. Các lỗi thường gặp
+## 26. Common mistakes
 
-**Trả trực tiếp JPA entity.** Dùng DTO/representation model để kiểm soát field công khai và tránh lazy loading ngoài ý muốn.
+**Returning JPA entities directly.** Use DTO/representation models to control public fields and prevent unintended lazy loading.
 
-**Đưa selfUrl/cancelUrl vào business DTO.** Công bố link bằng relation trong _links.
+**Putting selfUrl/cancelUrl into business DTOs.** Publish links using relations inside _links.
 
-**Lưu Spring HATEOAS Link trong domain entity.** Tạo link ở adapter sau khi application layer trả kết quả.
+**Storing Spring HATEOAS Links in domain entities.** Construct links in the adapter after the application layer returns its result.
 
-**Đặt nextPageUrl trong từng item.** Đưa pagination links và metadata vào collection model.
+**Placing nextPageUrl on each item.** Put pagination links and metadata on the collection model.
 
-**Đưa form input vào resource state.** Mô tả input bằng affordance/HAL-FORMS hoặc request schema của action.
+**Putting form inputs into resource state.** Describe inputs with affordances/HAL-FORMS or the action's request schema.
 
-**Đưa status/ETag/cache policy vào JSON body.** Dùng HTTP status và headers.
+**Placing status/ETag/cache policies inside the JSON body.** Use HTTP status codes and headers.
 
-**Dùng một success/error wrapper cho mọi tình huống.** Giữ success representation và Problem Details đúng media type.
+**Using a single success/error wrapper everywhere.** Keep success representations and Problem Details aligned with their proper media types.
 
-**Nhúng mọi association.** Chọn summary, link hoặc embedded resource theo use case.
+**Embedding every association.** Choose summary fields, links, or embedded resources based on the use case.
 
-**Assembler tự truy vấn hoặc gọi remote service.** Chuẩn bị dữ liệu ở query/application layer và batch load khi cần.
+**Having assemblers run queries or remote service calls.** Prepare data in the query/application layer and batch-load as needed.
 
-**Tạo field trùng nhau cho cùng một khái niệm.** Chọn một tên canonical và kiểm thử contract.
+**Creating duplicate fields for the same concept.** Pick one canonical name and enforce it with contract tests.
 
-## 27. Bài tập thực hành và tiêu chí hoàn thành
+## 27. Hands-on exercise and completion criteria
 
-Hãy refactor một endpoint đơn hàng đang trả payload chứa cả dữ liệu, URL và metadata:
+Refactor an order endpoint currently returning a payload that mixes data, URLs, and metadata:
 
-1. Liệt kê các field của response cũ và phân loại theo tầng.
-2. Tạo OrderSummary và OrderDetail DTO không chứa URL hoặc HTTP metadata.
-3. Chuyển entity sang DTO bằng query projection hoặc mapper phù hợp.
-4. Tạo RepresentationModelAssembler để thêm self và association links.
-5. Chỉ công bố cancel link khi business state và authorization policy cho phép.
-6. Chuyển pagination metadata và next/prev links sang PagedModel.
-7. Đưa ETag, Cache-Control và Content-Type về HTTP response headers.
-8. Dùng ProblemDetail cho lỗi nghiệp vụ theo contract đã chọn.
-9. Kiểm thử field không được công bố, relation bắt buộc và relation tùy chọn.
-10. Xác nhận domain unit test không phụ thuộc Spring HATEOAS.
-11. Đánh giá compatibility và viết migration/deprecation plan nếu payload cũ đã có consumer.
+1. List every field in the old response and classify it by layer.
+2. Create OrderSummary and OrderDetail DTOs free of URLs and HTTP metadata.
+3. Map entities to DTOs using a query projection or appropriate mapper.
+4. Create a RepresentationModelAssembler to add self and association links.
+5. Publish the cancel link only when business state and authorization policy permit it.
+6. Move pagination metadata and next/prev links into PagedModel.
+7. Move ETag, Cache-Control, and Content-Type to HTTP response headers.
+8. Use ProblemDetail for business errors according to the chosen contract.
+9. Write tests verifying hidden internal fields, required relations, and optional relations.
+10. Confirm that domain unit tests have no dependency on Spring HATEOAS.
+11. Assess backward compatibility and draft a migration/deprecation plan if the old payload has consumers.
 
-Bạn đã nắm được cách tránh payload trộn sai tầng khi có thể phân biệt dữ liệu nghiệp vụ, DTO công khai, hypermedia controls, collection metadata và HTTP metadata; tạo links ở adapter; giữ assembler tập trung vào representation; và kiểm thử contract để phát hiện field URL, field giao diện hoặc field nội bộ lọt vào response. Một payload rõ ràng giúp client hiểu resource và điều hướng qua relation mà không buộc domain model phụ thuộc vào HTTP.
+You have mastered avoiding mixed-layer payloads when you can distinguish business data, public DTOs, hypermedia controls, collection metadata, and HTTP metadata; construct links in adapters; keep assemblers focused on representation; and write contract tests that catch URL, UI, or internal fields leaking into responses. A clean payload helps clients understand resources and navigate through relations without forcing the domain model to depend on HTTP.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)

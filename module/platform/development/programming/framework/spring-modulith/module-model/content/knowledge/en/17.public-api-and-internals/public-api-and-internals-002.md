@@ -1,14 +1,14 @@
-# Internal sub-package bị chặn trong module đóng
+# Internal Subpackages Are Blocked in Closed Modules
 
-Trong Spring Modulith, một application module mặc định được đóng (closed). Package gốc của module là API package mà module khác có thể sử dụng; các package con thuộc phần triển khai nội bộ, trừ khi được công bố rõ ràng bằng named interface. Vì vậy, một lớp `public` nằm trong `inventory.internal` vẫn có thể bị chặn khi module `order` tham chiếu trực tiếp nó.
+In Spring Modulith, an application module is closed by default. The module's root package is the API package that other modules can use; subpackages belong to the internal implementation unless explicitly exposed with a named interface. As a result, a `public` class located in `inventory.internal` is still blocked when the `order` module references it directly.
 
-Đây là quy tắc encapsulation ở cấp kiến trúc của Spring Modulith. Nó bổ sung cho quyền truy cập của Java: Java quyết định mã có thể biên dịch và truy cập kiểu hay không, còn Spring Modulith kiểm tra module có đang phụ thuộc đúng bề mặt API được công bố hay không.
+This is Spring Modulith's architecture-level encapsulation rule. It complements Java access control: Java determines whether code can compile and access a type, whereas Spring Modulith checks whether a module is depending on the proper exposed API surface.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, ranh giới này giúp module giữ quyền thay đổi repository, service triển khai và cấu trúc package bên trong mà không buộc consumer phụ thuộc vào các chi tiết đó. Bài học này giải thích quy tắc closed module, cách nhận diện lỗi truy cập internal sub-package và cách sửa bằng API công khai hoặc named interface.
+In `SPRING_MODULITH_MODULE_MODEL`, this boundary allows a module to retain the freedom to change repositories, implementation services, and internal package layouts without forcing consumers to depend on those details. This lesson explains the closed module rule, how to recognize internal subpackage access errors, and how to fix them using a public API or a named interface.
 
-## 1. Quy tắc API và internal package
+## 1. The API and Internal Package Rule
 
-Giả sử ứng dụng có package gốc `com.example.shop` và module `inventory`:
+Suppose the application has the root package `com.example.shop` and the `inventory` module:
 
 ```text
 com.example.shop
@@ -23,20 +23,20 @@ com.example.shop
         └── PlaceOrderService.java
 ```
 
-Theo quy ước module mặc định của Spring Modulith:
+According to Spring Modulith's default module convention:
 
-- `com.example.shop.inventory` là package gốc của module `inventory`, tạo thành API package mặc định.
-- `com.example.shop.inventory.internal` là package con, thuộc phần nội bộ của module `inventory`.
-- `com.example.shop.order` là API package mặc định của module `order`.
-- `com.example.shop.order.internal` là phần nội bộ của module `order`.
+- `com.example.shop.inventory` is the root package of the `inventory` module, forming its default API package.
+- `com.example.shop.inventory.internal` is a subpackage, belonging to the internal part of the `inventory` module.
+- `com.example.shop.order` is the default API package of the `order` module.
+- `com.example.shop.order.internal` is the internal part of the `order` module.
 
-Module `order` có thể sử dụng kiểu được công bố trong package gốc `inventory`. Nó không được tham chiếu trực tiếp các kiểu thuộc `inventory.internal` khi `inventory` là closed và package đó chưa được expose.
+The `order` module can use types exposed in the `inventory` root package. It must not directly reference types in `inventory.internal` when `inventory` is closed and that package has not been exposed.
 
-Quy tắc áp dụng theo vị trí package, không phụ thuộc tên package con. `internal`, `persistence`, `repository`, `application` hay `adapter` đều là package nội bộ nếu chúng nằm dưới package gốc module và chưa được công bố theo cách phù hợp.
+The rule applies by package position, regardless of the subpackage name. `internal`, `persistence`, `repository`, `application`, or `adapter` are all internal packages if they sit beneath the module root package and have not been explicitly exposed.
 
-## 2. Closed là trạng thái mặc định
+## 2. Closed Is the Default State
 
-Một application module mặc định có kiểu `CLOSED`. Có thể để Spring Modulith sử dụng mặc định hoặc khai báo tường minh trong `package-info.java` của package gốc:
+An application module has the `CLOSED` type by default. You can rely on Spring Modulith's default or declare it explicitly in the root package's `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -45,19 +45,19 @@ Một application module mặc định có kiểu `CLOSED`. Có thể để Spri
 package com.example.shop.inventory;
 ```
 
-Khai báo trên đặt tại:
+The declaration above is placed at:
 
 ```text
 src/main/java/com/example/shop/inventory/package-info.java
 ```
 
-Với module closed, các module khác chỉ được tham chiếu API package gốc và những named interface mà module chủ động expose. Các package con còn lại được giữ nội bộ.
+For a closed module, other modules may only reference the root API package and any named interfaces that the module actively exposes. All remaining subpackages are kept internal.
 
-Không cần tạo `package-info.java` chỉ để lặp lại giá trị mặc định `CLOSED` nếu module không có metadata khác. Khai báo tường minh hữu ích khi muốn tài liệu hóa quyết định encapsulation hoặc kết hợp với `allowedDependencies`.
+You do not need to create `package-info.java` just to repeat the default `CLOSED` value if the module has no other metadata. An explicit declaration is useful when you want to document the encapsulation decision or combine it with `allowedDependencies`.
 
-## 3. Ví dụ truy cập internal sub-package bị chặn
+## 3. Example of Blocked Internal Subpackage Access
 
-Giả sử `inventory` có một repository triển khai được khai báo `public`:
+Suppose `inventory` has an implementation repository declared `public`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -65,13 +65,13 @@ package com.example.shop.inventory.internal;
 public class InventoryRepository {
 
     public int availableQuantity(String sku) {
-        // Truy vấn dữ liệu tồn kho.
+        // Query inventory data.
         return 10;
     }
 }
 ```
 
-Module `order` import trực tiếp repository:
+The `order` module imports the repository directly:
 
 ```java
 package com.example.shop.order.internal;
@@ -94,9 +94,9 @@ class PlaceOrderService {
 }
 ```
 
-Java có thể biên dịch đoạn mã này vì `InventoryRepository` và phương thức của nó là `public`. Tuy nhiên, tham chiếu kiểu từ `order` sang `inventory.internal` vi phạm encapsulation của module `inventory`.
+Java can compile this snippet because `InventoryRepository` and its method are `public`. However, the type reference from `order` to `inventory.internal` violates the encapsulation of the `inventory` module.
 
-Khi chạy kiểm tra kiến trúc:
+When running the architecture verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -111,30 +111,30 @@ class ModularityTests {
 }
 ```
 
-Spring Modulith phát hiện dependency tới package nội bộ và báo lỗi kiến trúc. Thông báo cụ thể có thể khác nhau theo phiên bản, nhưng nguyên nhân là module tiêu thụ đã truy cập một package chưa được expose.
+Spring Modulith detects the dependency on an internal package and reports an architecture error. The exact message may vary by version, but the root cause is that the consuming module accessed an unexposed package.
 
-Nếu lớp nội bộ là package-private thay vì `public`, Java có thể từ chối biên dịch trước khi kiểm tra kiến trúc được chạy. Trong ví dụ trên, dùng lớp `public` để thấy rõ rằng vượt qua kiểm tra visibility của Java vẫn chưa đồng nghĩa với việc tuân thủ module boundary.
+If the internal class were package-private instead of `public`, Java would reject compilation before architecture verification even runs. In the example above, using a `public` class makes it clear that passing Java visibility checks does not mean complying with module boundaries.
 
-## 4. Vì sao `public` không đồng nghĩa với public API của module?
+## 4. Why `public` Does Not Mean Module Public API
 
-Java visibility và Spring Modulith encapsulation là hai lớp quy tắc khác nhau.
+Java visibility and Spring Modulith encapsulation are two separate layers of rules.
 
-| Câu hỏi | Java visibility | Spring Modulith module boundary |
+| Question | Java visibility | Spring Modulith module boundary |
 |---|---|---|
-| Phạm vi kiểm soát | Class, constructor, field, method và package | Quan hệ tham chiếu giữa application module |
-| `public` có ý nghĩa gì? | Cho phép mã ở package khác truy cập theo quy tắc Java | Không tự công bố package con thành API module |
-| Package-private có ý nghĩa gì? | Chỉ mã trong cùng package truy cập được | Không thay đổi việc package thuộc API hay internal của module |
-| Kiểm tra bằng gì? | Java compiler | `ApplicationModules.verify()` và các kiểm tra kiến trúc |
+| Scope of control | Class, constructor, field, method, and package | Reference relationships between application modules |
+| What does `public` mean? | Allows code in other packages to access according to Java rules | Does not automatically expose a subpackage as a module API |
+| What does package-private mean? | Only code in the same package can access it | Does not change whether a package belongs to the module's API or internals |
+| Verified by what? | Java compiler | `ApplicationModules.verify()` and architecture checks |
 
-Một lớp `public` trong `inventory.internal` có thể được Java import, nhưng Spring Modulith vẫn xem nó là chi tiết nội bộ của `inventory`. Ngược lại, một kiểu trong package gốc có thể thuộc bề mặt API module, nhưng nếu kiểu đó package-private thì mã Java ở package khác vẫn không thể truy cập.
+A `public` class in `inventory.internal` can be imported in Java, yet Spring Modulith still treats it as an internal detail of `inventory`. Conversely, a type in the root package belongs to the module's API surface, yet if that type is package-private, Java code in other packages still cannot access it.
 
-Do đó, khi thiết kế public API, cần đồng thời chọn đúng package và modifier Java phù hợp. Không nên dùng `public` trên mọi lớp nội bộ với suy nghĩ rằng như vậy đã công bố API.
+Therefore, when designing a public API, you must choose both the right package and the appropriate Java modifier. Do not put `public` on every internal class thinking that doing so exposes an API.
 
-## 5. Sửa bằng API công khai ở package gốc
+## 5. Fixing with a Public API in the Root Package
 
-Nếu `order` chỉ cần khả năng kiểm tra số lượng tồn kho, module `inventory` nên công bố một hợp đồng thể hiện đúng capability đó thay vì expose repository.
+If `order` only needs the ability to check available stock quantity, the `inventory` module should expose a contract representing that capability instead of exposing the repository.
 
-Interface API trong package gốc `inventory`:
+API interface in the `inventory` root package:
 
 ```java
 package com.example.shop.inventory;
@@ -145,7 +145,7 @@ public interface InventoryAvailability {
 }
 ```
 
-Implementation nằm trong package nội bộ:
+The implementation resides in the internal package:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -169,7 +169,7 @@ class DefaultInventoryAvailability implements InventoryAvailability {
 }
 ```
 
-Module `order` chỉ phụ thuộc vào API:
+The `order` module depends only on the API:
 
 ```java
 package com.example.shop.order.internal;
@@ -192,15 +192,15 @@ class PlaceOrderService {
 }
 ```
 
-Spring có thể inject bean `DefaultInventoryAvailability` vào constructor thông qua kiểu interface `InventoryAvailability`. Module `order` không cần biết implementation nằm ở package nào, repository được tạo ra sao hoặc dữ liệu được lưu trữ bằng công nghệ gì.
+Spring can inject the `DefaultInventoryAvailability` bean into the constructor via the `InventoryAvailability` interface type. The `order` module does not need to know which package the implementation lives in, how the repository is constructed, or what storage technology holds the data.
 
-Đây là lợi ích quan trọng của encapsulation: module cung cấp kiểm soát hợp đồng, còn consumer chỉ phụ thuộc vào khả năng nghiệp vụ ổn định.
+This is a key benefit of encapsulation: the providing module controls the contract, while consumers depend only on a stable business capability.
 
-## 6. `allowedDependencies` không mở internal package
+## 6. `allowedDependencies` Does Not Open Internal Packages
 
-`allowedDependencies` xác định module nào hoặc named interface nào consumer được phép phụ thuộc. Thuộc tính này không biến package nội bộ của provider thành API.
+`allowedDependencies` specifies which modules or named interfaces a consumer is allowed to depend on. This attribute does not turn a provider's internal package into an API.
 
-Ví dụ, module `order` khai báo:
+For example, the `order` module declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -209,27 +209,27 @@ Ví dụ, module `order` khai báo:
 package com.example.shop.order;
 ```
 
-Khai báo này cho phép `order` phụ thuộc vào module `inventory` theo phạm vi API được công bố của module đó. Nó không cho phép import tùy ý `inventory.internal.InventoryRepository`.
+This declaration allows `order` to depend on the `inventory` module within the scope of that module's exposed API. It does not allow arbitrarily importing `inventory.internal.InventoryRepository`.
 
-Hai câu hỏi phải được trả lời riêng:
+Two questions must be answered separately:
 
-1. **Dependency tới module nào được phép?** Xem `allowedDependencies` của module tiêu thụ.
-2. **Package nào của module cung cấp được expose?** Xem package gốc, `@NamedInterface` và kiểu module (`CLOSED` hoặc `OPEN`).
+1. **Dependencies on which modules are allowed?** Check the consuming module's `allowedDependencies`.
+2. **Which packages of the providing module are exposed?** Check the root package, `@NamedInterface`, and the module type (`CLOSED` or `OPEN`).
 
-Một dependency có thể được liệt kê trong whitelist nhưng vẫn vi phạm encapsulation nếu consumer truy cập package con chưa được expose.
+A dependency may be listed in the whitelist and still violate encapsulation if the consumer accesses an unexposed subpackage.
 
-## 7. Khi cần chia sẻ một package con, dùng Named Interface
+## 7. When a Subpackage Must Be Shared, Use a Named Interface
 
-Đôi khi module khác thực sự cần một nhóm kiểu trong package con. Khi đó, có thể công bố đúng package bằng `@NamedInterface` thay vì mở toàn bộ module.
+Sometimes another module genuinely needs a group of types in a subpackage. In that case, you can expose that exact package with `@NamedInterface` rather than opening the entire module.
 
-Ví dụ module `inventory` có package `spi`:
+For example, the `inventory` module has an `spi` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Hợp đồng được công bố trong package đó:
+The contract exposed in that package:
 
 ```java
 package com.example.shop.inventory.spi;
@@ -240,7 +240,7 @@ public interface StockReservation {
 }
 ```
 
-Module `order` khai báo dependency đúng named interface:
+The `order` module declares a dependency on the specific named interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -249,9 +249,9 @@ Module `order` khai báo dependency đúng named interface:
 package com.example.shop.order;
 ```
 
-Lúc này, `order` được phép tham chiếu các kiểu thuộc `inventory.spi`. Các package con khác như `inventory.internal` vẫn bị chặn vì module `inventory` tiếp tục là closed.
+At this point, `order` is allowed to reference types belonging to `inventory.spi`. Other subpackages such as `inventory.internal` remain blocked because the `inventory` module stays closed.
 
-Nếu `order` cần cả API package gốc và named interface `spi`, khai báo cả hai phạm vi:
+If `order` needs both the root API package and the `spi` named interface, declare both scopes:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -260,19 +260,19 @@ Nếu `order` cần cả API package gốc và named interface `spi`, khai báo 
 package com.example.shop.order;
 ```
 
-Hãy expose đúng nhóm hợp đồng cần chia sẻ. Không đánh dấu `internal` thành named interface chỉ để làm cho lỗi verify biến mất.
+Expose only the contract group that needs to be shared. Do not mark `internal` as a named interface just to make verification errors disappear.
 
-## 8. So sánh Closed, Named Interface và Open module
+## 8. Comparing Closed, Named Interface, and Open Modules
 
-Ba lựa chọn này tạo ra phạm vi truy cập khác nhau:
+These three options produce different access scopes:
 
-| Cách tổ chức | Package gốc | Package con được chọn | Các package con còn lại |
+| Organization approach | Root package | Selected subpackages | Remaining subpackages |
 |---|---|---|---|
-| Closed mặc định | Được expose | Không có, trừ khi khai báo named interface | Internal |
-| Closed + Named Interface | Được expose | Được expose theo tên | Internal |
-| Open module | Được expose | Được expose | Được expose |
+| Default Closed | Exposed | None, unless a named interface is declared | Internal |
+| Closed + Named Interface | Exposed | Exposed by name | Internal |
+| Open module | Exposed | Exposed | Exposed |
 
-Open module được khai báo tại package gốc:
+An open module is declared on the root package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -281,15 +281,15 @@ Open module được khai báo tại package gốc:
 package com.example.shop.legacyinventory;
 ```
 
-Khi module open, mọi package thuộc module đều nằm trong bề mặt được expose theo mô hình Spring Modulith. Điều này làm mất sự phân biệt internal package đối với module consumer. Chỉ nên chọn khi toàn bộ package thực sự được thiết kế để chia sẻ hoặc trong một giai đoạn chuyển đổi có chủ đích.
+When a module is open, every package belonging to the module falls within the exposed surface according to the Spring Modulith model. This removes the distinction of internal packages for consuming modules. It should only be chosen when all packages are genuinely designed to be shared or during an intentional transition period.
 
-Nếu chỉ cần một package con, named interface giữ phạm vi công bố nhỏ và dễ quản lý hơn.
+If only one subpackage is needed, a named interface keeps the exposed surface smaller and easier to manage.
 
-## 9. Package tên `internal` không phải yếu tố duy nhất
+## 9. A Package Named `internal` Is Not the Only Factor
 
-Spring Modulith không yêu cầu package nội bộ phải có tên `internal`. Quy tắc closed áp dụng cho các package con của module chưa được expose, bất kể tên gọi.
+Spring Modulith does not require internal packages to be named `internal`. The closed rule applies to any subpackages of a module that have not been exposed, regardless of their name.
 
-Ví dụ các package sau đều là internal theo vị trí nếu không có metadata công bố:
+For example, all of the following packages are internal by position if they lack exposure metadata:
 
 ```text
 com.example.shop.inventory
@@ -301,26 +301,26 @@ com.example.shop.inventory
 └── adapter
 ```
 
-Nếu module khác tham chiếu `com.example.shop.inventory.persistence.JpaInventoryRepository`, dependency đó cũng vi phạm encapsulation như tham chiếu `inventory.internal.JpaInventoryRepository`.
+If another module references `com.example.shop.inventory.persistence.JpaInventoryRepository`, that dependency violates encapsulation just like referencing `inventory.internal.JpaInventoryRepository`.
 
-Tên package giúp con người hiểu ý định tổ chức mã. Quy tắc kiến trúc được quyết định bởi vị trí package và metadata expose, không chỉ bởi từ `internal`.
+Package names help humans understand code organization intent. Architectural rules are determined by package position and exposure metadata, not solely by the word `internal`.
 
-## 10. Cách đọc lỗi encapsulation
+## 10. How to Read Encapsulation Errors
 
-Khi `ApplicationModules.verify()` báo một module truy cập internal package, hãy lần theo các thông tin sau:
+When `ApplicationModules.verify()` reports that a module accesses an internal package, trace the following information:
 
-1. **Consumer:** module nào chứa lớp đang import hoặc tham chiếu kiểu bị báo lỗi?
-2. **Provider:** kiểu được tham chiếu thuộc module nào?
-3. **Package của kiểu đích:** kiểu nằm trong package gốc hay package con?
-4. **Metadata expose:** package con đã được đánh dấu `@NamedInterface` chưa, hoặc provider có phải open module không?
-5. **Whitelist:** consumer có khai báo dependency phù hợp trong `allowedDependencies` không?
-6. **Ý định nghiệp vụ:** consumer có thực sự cần kiểu đó, hay chỉ cần một capability có thể cung cấp qua API gốc?
+1. **Consumer:** which module contains the class importing or referencing the reported type?
+2. **Provider:** which module does the referenced type belong to?
+3. **Target type's package:** is the type in the root package or a subpackage?
+4. **Exposure metadata:** is the subpackage annotated with `@NamedInterface`, or is the provider an open module?
+5. **Whitelist:** does the consumer declare the appropriate dependency in `allowedDependencies`?
+6. **Business intent:** does the consumer genuinely need that type, or only a capability that can be provided through the root API?
 
-Ví dụ, nếu lỗi chỉ ra `order` truy cập `InventoryRepository` trong `inventory.internal`, hướng xử lý thường là thay dependency bằng `InventoryAvailability` ở package gốc. Nếu repository thực sự là một hợp đồng tích hợp cần chia sẻ, hãy thiết kế một named interface chuyên biệt với kiểu API phù hợp, thay vì expose repository triển khai.
+For example, if the error indicates that `order` accesses `InventoryRepository` in `inventory.internal`, the usual resolution is to replace the dependency with `InventoryAvailability` in the root package. If the repository is genuinely a shared integration contract, design a dedicated named interface with appropriate API types rather than exposing the implementation repository.
 
-## 11. Kiểm tra module boundary tự động
+## 11. Automated Module Boundary Verification
 
-Đưa `ApplicationModules.verify()` vào test suite để kiểm tra các module trong toàn ứng dụng:
+Include `ApplicationModules.verify()` in the test suite to check modules across the entire application:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -335,47 +335,47 @@ class ModularityTests {
 }
 ```
 
-Khi một module closed bị tham chiếu qua package con chưa expose, kiểm thử kiến trúc sẽ thất bại. Sau khi chuyển consumer sang API package gốc hoặc named interface, chạy lại test để xác nhận dependency phù hợp.
+When a closed module is referenced via an unexposed subpackage, the architecture test fails. After moving the consumer to the root API package or a named interface, re-run the test to confirm the dependency complies.
 
-Kiểm tra kiến trúc này khác với Spring context test:
+This architecture check differs from a Spring context test:
 
-- `ApplicationModules.verify()` kiểm tra tham chiếu giữa module, encapsulation và các quy tắc dependency.
-- `@SpringBootTest` hoặc context test xác nhận bean được đăng ký, dependency injection hoạt động và ứng dụng có thể khởi tạo.
+- `ApplicationModules.verify()` checks cross-module references, encapsulation, and dependency rules.
+- `@SpringBootTest` or context tests confirm that beans are registered, dependency injection works, and the application can start.
 
-Một bean implementation nội bộ vẫn có thể được component scan và inject qua interface công khai. Điều đó không yêu cầu consumer import implementation class.
+An internal implementation bean can still be component-scanned and injected through a public interface. That does not require the consumer to import the implementation class.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Lớp `public` có thể được module khác sử dụng tự do | Java cho phép truy cập kiểu, nhưng Spring Modulith vẫn chặn tham chiếu tới internal sub-package của closed module. |
-| Chỉ package tên `internal` bị chặn | Mọi package con chưa expose đều là internal theo mô hình, kể cả `persistence`, `domain` hoặc `repository`. |
-| Thêm module vào `allowedDependencies` sẽ mở mọi package của module đó | Whitelist cho phép dependency tới module; encapsulation vẫn giới hạn package được tham chiếu. |
-| `@NamedInterface` tạo một module mới | Nó công bố package con như một nhóm API thuộc module hiện tại. |
-| Đổi tên package `internal` thành `api` tự làm nó public | Cần metadata expose phù hợp; đổi tên folder không thay đổi module boundary. |
-| Component scan đăng ký bean nghĩa là module khác được phép import lớp đó | Bean registration và module encapsulation là hai cơ chế riêng. |
-| Dùng Open module luôn là cách sửa đúng | Open expose toàn bộ package; nếu chỉ cần một nhóm API, Named Interface giữ phạm vi hẹp hơn. |
+| A `public` class can be freely used by other modules | Java allows accessing the type, but Spring Modulith still blocks references to internal subpackages of a closed module. |
+| Only packages named `internal` are blocked | Any unexposed subpackage is internal according to the model, including `persistence`, `domain`, or `repository`. |
+| Adding a module to `allowedDependencies` opens all of its packages | The whitelist allows depending on the module; encapsulation still restricts which packages can be referenced. |
+| `@NamedInterface` creates a new module | It exposes a subpackage as an API group belonging to the current module. |
+| Renaming the `internal` package to `api` automatically makes it public | Appropriate exposure metadata is required; renaming a folder does not change module boundaries. |
+| Component scan registering a bean means other modules are allowed to import that class | Bean registration and module encapsulation are two separate mechanisms. |
+| Using an Open module is always the right fix | Open exposes all packages; if only one API group is needed, Named Interface keeps the scope narrower. |
 
-## 13. Checklist giữ internal sub-package được đóng
+## 13. Checklist for Keeping Internal Subpackages Closed
 
-- [ ] Xác định package gốc và các package con của từng module.
-- [ ] Giữ module ở trạng thái `CLOSED` trừ khi có lý do kiến trúc rõ ràng để mở.
-- [ ] Đặt hợp đồng consumer cần dùng trong package gốc hoặc named interface phù hợp.
-- [ ] Giữ repository, adapter và implementation trong package con nội bộ.
-- [ ] Không xem modifier `public` là cách công bố API module.
-- [ ] Khai báo `allowedDependencies` ở consumer khi cần whitelist.
-- [ ] Nếu expose package con, dùng `@NamedInterface` và dependency `module::interface`.
-- [ ] Không dùng `OPEN` chỉ để bỏ qua một lỗi truy cập internal.
-- [ ] Chạy `ApplicationModules.verify()` trong kiểm thử kiến trúc.
-- [ ] Chạy context test để xác nhận bean implementation được inject qua API.
+- [ ] Identify the root package and subpackages of each module.
+- [ ] Keep modules in the `CLOSED` state unless there is a clear architectural reason to open them.
+- [ ] Place contracts needed by consumers in the root package or an appropriate named interface.
+- [ ] Keep repositories, adapters, and implementations in internal subpackages.
+- [ ] Do not treat the `public` modifier as a way to expose a module API.
+- [ ] Declare `allowedDependencies` on the consumer when a whitelist is needed.
+- [ ] When exposing a subpackage, use `@NamedInterface` and the `module::interface` dependency syntax.
+- [ ] Do not use `OPEN` just to silence an internal access error.
+- [ ] Run `ApplicationModules.verify()` in architecture tests.
+- [ ] Run context tests to confirm implementation beans are injected through the API.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong Spring Modulith, internal sub-package của một closed module bị chặn khi module khác tham chiếu trực tiếp các kiểu trong đó, kể cả khi các kiểu được khai báo `public`. Quy tắc này dựa trên ranh giới package và metadata expose của module, bổ sung cho Java visibility. Tên `internal` chỉ là quy ước dễ đọc; mọi package con chưa được công bố đều thuộc phần nội bộ.
+In Spring Modulith, internal subpackages of a closed module are blocked when another module directly references types inside them, even if those types are declared `public`. This rule is based on package boundaries and module exposure metadata, complementing Java visibility. The name `internal` is merely a readable convention; every unexposed subpackage belongs to the module's internals.
 
-Khi consumer cần một khả năng nghiệp vụ, hãy đưa hợp đồng ổn định vào package gốc và để implementation cùng repository ở bên trong module sở hữu. Nếu cần chia sẻ một package con, expose đúng package bằng `@NamedInterface` và khai báo dependency tương ứng. `allowedDependencies` kiểm soát module consumer được phép phụ thuộc, còn `ApplicationModules.verify()` giúp phát hiện truy cập internal trái phép. Nhờ vậy, module có thể thay đổi phần triển khai mà không làm lộ chi tiết nội bộ cho các module khác.
+When a consumer needs a business capability, place a stable contract in the root package and keep implementations and repositories inside the owning module. If a subpackage must be shared, expose that exact package with `@NamedInterface` and declare the corresponding dependency. `allowedDependencies` controls which modules a consumer may depend on, while `ApplicationModules.verify()` helps catch unauthorized internal access. As a result, a module can change its implementation without leaking internal details to other modules.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules and Module Structure](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

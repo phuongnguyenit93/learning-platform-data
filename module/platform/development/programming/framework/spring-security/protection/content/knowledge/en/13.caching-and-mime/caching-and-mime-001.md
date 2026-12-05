@@ -1,22 +1,22 @@
-# Cache-Control cho dữ liệu gắn với người dùng
+# Cache-Control for User-Specific Data
 
-Trong một ứng dụng có đăng nhập, hai yêu cầu `GET /api/me` có thể có cùng URL nhưng phải trả về hai nội dung khác nhau cho hai tài khoản. Nếu trình duyệt, proxy hoặc CDN lưu và phát lại nhầm phản hồi, dữ liệu của người A có thể xuất hiện trong phiên của người B. Đây là lý do **chính sách HTTP cache phải được thiết kế theo mức độ nhạy cảm và phạm vi người được phép xem dữ liệu**, đồng thời phối hợp với xác thực, phân quyền và quản lý session của Spring Security.
+In an application with login, two `GET /api/me` requests can share the same URL yet must return two different payloads for two different accounts. If a browser, proxy, or CDN mistakenly stores and replays a response, User A's data can appear in User B's session. This is why **HTTP caching policies must be designed according to data sensitivity and the scope of who is allowed to view the data**, while coordinating with Spring Security's authentication, authorization, and session management.
 
-Bài này thuộc chương **Bộ nhớ đệm và MIME** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Trọng tâm là bảo vệ nội dung được cá nhân hóa bằng `Cache-Control` trong cả Spring MVC (Servlet) và Spring WebFlux (Reactive), nhận biết cấu hình sai tại ứng dụng hoặc CDN, rồi kiểm tra bằng HTTP và các công cụ kiểm thử Spring. MIME và `X-Content-Type-Options: nosniff` xử lý một lớp rủi ro khác: chúng không thay thế chính sách cache.
+This lesson belongs to the **Caching and MIME** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The focus is on protecting personalized content with `Cache-Control` in both Spring MVC (Servlet) and Spring WebFlux (Reactive), identifying misconfigurations in the application or CDN, and verifying them with HTTP requests and Spring testing tools. MIME and `X-Content-Type-Options: nosniff` address a different class of risk: they do not replace a caching policy.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cache riêng của trình duyệt với cache dùng chung ở proxy/CDN và giải thích nguy cơ rò rỉ dữ liệu khi phản hồi phụ thuộc vào người dùng.
-- Chọn đúng giữa `no-store`, `private`, `no-cache`, `max-age` và các chỉ thị liên quan; hiểu vì sao `no-cache` **không đồng nghĩa** với cấm lưu.
-- Hiểu các header chống cache mặc định của Spring Security và chủ động đặt chính sách cho endpoint nhạy cảm trong Servlet/WebFlux.
-- Kiểm tra luồng đăng nhập, chuyển tài khoản, đăng xuất và phản hồi có điều kiện `304 Not Modified` mà không dựa vào một header như biện pháp bảo mật duy nhất.
-- Tìm nguyên nhân khi cache tại ứng dụng, trình duyệt và CDN đưa ra hành vi khác nhau.
+- Distinguish a browser's private cache from a shared cache at a proxy/CDN and explain the risk of data leakage when responses depend on the user.
+- Choose correctly among `no-store`, `private`, `no-cache`, `max-age`, and related directives; understand why `no-cache` **does not mean** do not store.
+- Understand Spring Security's default anti-cache headers and proactively set policies for sensitive endpoints in Servlet/WebFlux.
+- Test login, account switching, logout, and conditional `304 Not Modified` responses without relying on a single header as the sole security measure.
+- Troubleshoot causes when application, browser, and CDN caches exhibit different behavior.
 
-## 2. Dữ liệu cá nhân hóa đi qua những loại cache nào?
+## 2. Which Caches Does Personalized Data Pass Through?
 
-Xét trang quản lý tài khoản:
+Consider an account management endpoint:
 
 ```http
 GET /api/me HTTP/1.1
@@ -31,85 +31,85 @@ Content-Type: application/json
 {"user":"alice","email":"alice@example.com"}
 ```
 
-Nếu một cache dùng chung lưu phản hồi theo URL mà không tách biệt người dùng, yêu cầu cùng đường dẫn từ Bob có nguy cơ nhận dữ liệu của Alice. Quyền truy cập mà ứng dụng đã kiểm tra ở lần tạo phản hồi không tự động được thực thi lại khi cache phát lại bản lưu.
+If a shared cache stores the response by URL without isolating by user, a request to the same path from Bob risks receiving Alice's data. The access checks that the application performed when generating the response are not automatically re-executed when a cache replays a stored entry.
 
-| Loại bộ nhớ đệm | Nơi hoạt động | Điểm cần cảnh giác |
+| Cache type | Where it operates | What to watch out for |
 | --- | --- | --- |
-| **Private cache** | Trình duyệt hoặc cache chỉ phục vụ một người dùng | Dữ liệu có thể còn trong cùng trình duyệt sau khi đăng xuất/chuyển tài khoản. |
-| **Shared cache** | Reverse proxy, gateway, CDN hoặc proxy dùng chung | Có thể phục vụ một bản lưu cho nhiều người dùng nếu quy tắc cache sai. |
-| **Cache của ứng dụng** | Spring Cache, Redis, bộ nhớ nội bộ | `Cache-Control` không điều khiển các cache này; khóa cache và kiểm tra quyền phải được thiết kế riêng. |
+| **Private cache** | Browser or a cache serving only a single user | Data may remain in the same browser after logout/account switching. |
+| **Shared cache** | Reverse proxy, gateway, CDN, or shared proxy | Can serve a single stored copy to multiple users if caching rules are wrong. |
+| **Application cache** | Spring Cache, Redis, in-memory cache | `Cache-Control` does not control these caches; cache keys and authorization checks must be designed separately. |
 
-Với HTTP caching, khóa tra cứu thường bao gồm phương thức, URI và có thể thêm các header nêu trong `Vary`. Nhưng một URL có dữ liệu theo session **không thể coi là tài nguyên công khai chỉ vì phương thức là GET**.
+With HTTP caching, the lookup key typically includes the method, URI, and optionally the headers listed in `Vary`. However, a URL carrying session-based data **cannot be treated as a public resource just because the method is GET**.
 
 ```mermaid
 sequenceDiagram
     participant A as Alice
-    participant C as CDN dùng chung
+    participant C as Shared CDN
     participant S as Spring API
     participant B as Bob
-    A->>C: GET /api/me (session Alice)
+    A->>C: GET /api/me (Alice's session)
     C->>S: Cache miss
-    S-->>C: 200, dữ liệu Alice
-    C-->>A: Dữ liệu Alice
-    Note over C: Lỗi cấu hình: lưu và tái sử dụng theo URL
-    B->>C: GET /api/me (session Bob)
-    C-->>B: Dữ liệu Alice (rò rỉ)
+    S-->>C: 200, Alice's data
+    C-->>A: Alice's data
+    Note over C: Misconfiguration: stores and reuses by URL
+    B->>C: GET /api/me (Bob's session)
+    C-->>B: Alice's data (leak)
 ```
 
-Lỗi ở sơ đồ là **tình huống cần ngăn chặn**, không phải hành vi mặc định của một CDN tuân thủ HTTP. Một hệ thống an toàn cần có chính sách từ máy chủ và cấu hình tương ứng tại mọi lớp trung gian.
+The error in the diagram is a **scenario to prevent**, not the default behavior of an HTTP-compliant CDN. A secure system requires both server-side policies and corresponding configuration at every intermediary layer.
 
-## 3. Hiểu chính xác các chỉ thị Cache-Control
+## 3. Understanding Cache-Control Directives Accurately
 
-`Cache-Control` là header HTTP dùng để quy định cách lưu và tái sử dụng phản hồi. Bảng dưới mô tả các **chỉ thị trong response**; không nên nhầm với `Cache-Control` do client gửi trong request.
+`Cache-Control` is the HTTP header used to govern how responses are stored and reused. The table below describes **response directives**; do not confuse them with `Cache-Control` sent by the client in a request.
 
-| Chỉ thị response | Ý nghĩa quan trọng | Phù hợp với dữ liệu người dùng? |
+| Response directive | Key meaning | Suitable for user data? |
 | --- | --- | --- |
-| `no-store` | Cache tuân thủ chuẩn không được lưu nội dung phản hồi; áp dụng cho cache riêng và dùng chung. | **Ưu tiên** cho dữ liệu nhạy cảm hoặc có nguy cơ lộ sau logout. |
-| `private` | Cache dùng chung không được lưu; cache riêng vẫn có thể lưu. | Có thể dùng cho dữ liệu cá nhân hóa ít nhạy cảm, khi chấp nhận lưu trên thiết bị. |
-| `no-cache` | Có thể lưu nhưng **phải xác thực lại với origin** trước khi tái sử dụng. | Có thể kết hợp với `private` khi cần lưu và tái kiểm tra; **không thay** `no-store`. |
-| `max-age=N` | Cho biết phản hồi còn tươi trong N giây. | Chỉ cân nhắc cùng `private` cho nội dung cá nhân hóa có rủi ro thấp. |
-| `public` | Cho phép cache dùng chung lưu nếu các điều kiện khác được thỏa. | **Không** dùng cho phản hồi chứa thông tin cá nhân hoặc session. |
-| `s-maxage=N` | Quy định thời gian tươi trong cache dùng chung. | Tránh dùng cho nội dung thuộc từng người. |
-| `must-revalidate` | Khi phản hồi đã cũ, cache không được tái sử dụng trước khi xác thực thành công. | Không tự nó cấm cache; không xem như hàng rào bảo vệ dữ liệu cá nhân. |
+| `no-store` | Compliant caches must not store the response content; applies to both private and shared caches. | **Preferred** for sensitive data or data at risk of exposure after logout. |
+| `private` | Shared caches must not store; private caches may still store. | Can be used for low-sensitivity personalized data when local device storage is acceptable. |
+| `no-cache` | May be stored, but **must revalidate with the origin** before reuse. | Can be combined with `private` when storage with revalidation is needed; **does not replace** `no-store`. |
+| `max-age=N` | Indicates the response remains fresh for N seconds. | Only consider alongside `private` for low-risk personalized content. |
+| `public` | Allows shared caches to store if other conditions are met. | **Do not** use for responses containing personal or session information. |
+| `s-maxage=N` | Specifies freshness lifetime in shared caches. | Avoid using for user-specific content. |
+| `must-revalidate` | Once stale, a cache must not reuse the response before successful revalidation. | Does not prohibit caching by itself; do not treat it as a barrier protecting personal data. |
 
-Ba chính sách dễ nhầm:
+Three easily confused policies:
 
 ```http
 Cache-Control: no-store
 ```
 
-Không lưu phản hồi mới trong HTTP cache tuân thủ chuẩn; phù hợp cho số dư, hồ sơ, hóa đơn, token, dữ liệu y tế và các kết quả API riêng tư.
+Do not store the new response in compliant HTTP caches; appropriate for balances, profiles, invoices, tokens, medical data, and private API results.
 
 ```http
 Cache-Control: private, no-cache
 ```
 
-Trình duyệt được lưu nhưng phải xác thực lại trước khi dùng; proxy/CDN không được lưu. Chỉ chọn khi việc dữ liệu còn ở browser cache đã được cân nhắc và cơ chế xác thực lại kiểm tra đúng quyền hiện tại.
+The browser may store it, but must revalidate before using it; proxies/CDNs must not store it. Choose this only when keeping data in the browser cache has been considered and the revalidation mechanism properly checks current authorization.
 
 ```http
 Cache-Control: private, max-age=60
 ```
 
-Trình duyệt có thể dùng lại tối đa 60 giây mà không gọi server. Điều này có thể có ích cho một số tùy chọn giao diện ít nhạy cảm nhưng **không phù hợp** cho dữ liệu mà thay đổi tài khoản, thu hồi quyền hoặc logout cần có hiệu lực ngay trên phần hiển thị.
+The browser can reuse it for up to 60 seconds without calling the server. This can be useful for certain low-sensitivity UI preferences, but it is **not suitable** for data where account changes, permission revocation, or logout must take effect immediately in the UI.
 
-**Hai điểm về an toàn:** `no-store` không xóa những bản sao đã được lưu từ trước, cũng không bảo vệ dữ liệu đã lưu trong `localStorage`, bộ nhớ JavaScript, ảnh chụp màn hình hoặc cache tự quản lý của service worker. Hành vi nút Back/Forward và bộ nhớ trang của trình duyệt còn phụ thuộc cách triển khai; luôn kiểm tra lại quyền và dọn dữ liệu phía client khi đăng xuất. Ngược lại, chỉ gửi `max-age=0` hoặc `no-cache` không đủ để khẳng định phản hồi chưa từng được lưu.
+**Two safety caveats:** `no-store` does not purge copies that were already stored earlier, nor does it protect data saved in `localStorage`, JavaScript memory, screenshots, or a service worker's self-managed cache. Browser Back/Forward behavior and page cache (bfcache) also depend on implementation; always re-verify permissions and clear client-side data on logout. Conversely, sending only `max-age=0` or `no-cache` is not enough to guarantee a response was never stored.
 
-## 4. Chọn chính sách cho từng endpoint
+## 4. Choosing a Policy per Endpoint
 
-| Endpoint / tài nguyên | Chính sách gợi ý | Lý do |
+| Endpoint / resource | Recommended policy | Rationale |
 | --- | --- | --- |
-| `/api/me`, `/api/account/balance`, `/api/invoices/{id}` | `Cache-Control: no-store` | Nội dung thuộc người dùng; hạn chế lưu ở browser và trung gian. |
-| HTML trang tài khoản, kết quả tìm kiếm nội bộ có dữ liệu riêng | `no-store` | Dữ liệu có thể còn trên thiết bị dùng chung sau logout. |
-| Dữ liệu cá nhân hóa **ít nhạy cảm**, cho phép tái xác thực | `private, no-cache` | Browser có thể lưu, shared cache không; dùng lại cần xác thực. |
-| Tùy chọn UI riêng, không nhạy cảm và chấp nhận độ trễ | `private, max-age=60` *(ví dụ)* | Cân bằng hiệu năng; giá trị 60 giây chỉ là quyết định sản phẩm. |
-| CSS/JS/ảnh tĩnh có tên chứa hash nội dung | `public, max-age=31536000, immutable` | An toàn để dùng chung khi tên file đổi mỗi lần nội dung đổi. |
-| Tài liệu công khai thay đổi thường xuyên | `public, max-age=300` *(ví dụ)* | Dùng chung được và có thời hạn rõ ràng. |
+| `/api/me`, `/api/account/balance`, `/api/invoices/{id}` | `Cache-Control: no-store` | User-specific content; restrict storage in browsers and intermediaries. |
+| Account HTML pages, internal search results with private data | `no-store` | Data could remain on shared devices after logout. |
+| **Low-sensitivity** personalized data allowing revalidation | `private, no-cache` | Browser may store, shared caches may not; reuse requires revalidation. |
+| Private UI preferences, non-sensitive and tolerating staleness | `private, max-age=60` *(example)* | Performance trade-off; the 60-second value is purely a product decision. |
+| Static CSS/JS/images with content-hashed filenames | `public, max-age=31536000, immutable` | Safe to share when the filename changes whenever content changes. |
+| Public documentation that changes frequently | `public, max-age=300` *(example)* | Shareable with an explicit freshness lifetime. |
 
-Trong thực tế, một endpoint phản hồi phụ thuộc `Cookie` thường rủi ro hơn tài nguyên chỉ phụ thuộc nội dung công khai. Đừng cho rằng có `Set-Cookie`, `Vary: Cookie` hoặc CORS là tự động cấm cache dùng chung. `Vary` chỉ hỗ trợ lựa chọn biến thể theo header của request, **không thay cho** `private`/`no-store`, không thay cho phân quyền và dễ gây khó kiểm soát khi có nhiều cookie. Đối với request có `Authorization`, RFC 9111 hạn chế shared cache theo mặc định, nhưng có những chỉ thị response như `public`, `s-maxage`, `must-revalidate` mở ngoại lệ; không dựa riêng vào sự có mặt của bearer token để bảo vệ cache.
+In practice, an endpoint whose response depends on `Cookie` is usually riskier than a resource depending only on public content. Do not assume that having `Set-Cookie`, `Vary: Cookie`, or CORS automatically forbids shared caching. `Vary` only assists variant selection based on request headers; it **does not replace** `private`/`no-store`, does not replace authorization, and easily becomes hard to control when multiple cookies exist. For requests with `Authorization`, RFC 9111 restricts shared caching by default, but response directives such as `public`, `s-maxage`, and `must-revalidate` open exceptions; do not rely solely on the presence of a bearer token to protect caching.
 
-## 5. Spring Security đã làm gì theo mặc định?
+## 5. What Does Spring Security Do by Default?
 
-Khi tính năng security headers mặc định được bật, Spring Security cung cấp:
+When default security headers are enabled, Spring Security provides:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -117,31 +117,31 @@ Pragma: no-cache
 Expires: 0
 ```
 
-`Cache-Control` là chính sách chính cho HTTP hiện đại; `Pragma` và `Expires` giúp tương thích với các thành phần cũ. Cấu hình mặc định này nhằm tránh lưu trang đã xác thực khi người dùng đăng xuất. **Nếu ứng dụng tự đặt header `Cache-Control` cho một phản hồi, Spring Security nhường quyền cho chính sách đó**. Vì vậy, một controller hoặc cấu hình tài nguyên tĩnh có thể làm thay đổi mặc định an toàn.
+`Cache-Control` is the primary policy for modern HTTP; `Pragma` and `Expires` provide compatibility with legacy components. This default configuration aims to prevent caching authenticated pages after a user logs out. **If the application sets its own `Cache-Control` header on a response, Spring Security yields to that policy**. Therefore, a controller or static resource configuration can alter the safe default.
 
-Với Spring MVC và WebFlux, thường **giữ security headers mặc định** rồi chọn chính sách rõ ràng cho endpoint đặc biệt; không cần vô hiệu hóa toàn bộ security headers để cache CSS/JS.
+With Spring MVC and WebFlux, you typically **keep the default security headers** and then set explicit policies for special endpoints; there is no need to disable all security headers just to cache CSS/JS.
 
-Nếu có yêu cầu phải tự quản lý toàn bộ chính sách cache, API tắt riêng writer được cung cấp như sau. Hai đoạn này là **ví dụ lựa chọn cấu hình**, không nên áp dụng chỉ để giải quyết một endpoint cá nhân hóa:
+If there is a requirement to manage all cache policies yourself, APIs to disable only the cache writer are provided below. These two snippets are **configuration option examples** and should not be applied just to solve a single personalized endpoint:
 
 ```java
-// Servlet: bên trong cấu hình HttpSecurity
+// Servlet: inside HttpSecurity configuration
 http.headers(headers -> headers
     .cacheControl(cache -> cache.disable())
 );
 ```
 
 ```java
-// Reactive: bên trong cấu hình ServerHttpSecurity
+// Reactive: inside ServerHttpSecurity configuration
 http.headers(headers -> headers
     .cache(cache -> cache.disable())
 );
 ```
 
-Khi tắt riêng cache writer, ứng dụng phải tự bảo đảm có header an toàn cho **mọi** phản hồi cần bảo vệ, kể cả lỗi, redirect, HTML và nội dung do các nhánh xử lý khác tạo ra. Hai DSL có tên khác nhau: Servlet là `cacheControl`, Reactive là `cache`.
+When disabling the cache writer itself, the application must ensure safe headers for **every** response that needs protection, including errors, redirects, HTML, and content generated by other handling paths. The two DSLs have different names: Servlet uses `cacheControl`, while Reactive uses `cache`.
 
-## 6. Triển khai với Spring MVC (Servlet)
+## 6. Implementing with Spring MVC (Servlet)
 
-Giả sử `/api/me` chỉ dành cho người đã xác thực. Security filter chain sẽ kiểm soát quyền, còn controller đặt chính sách cache ngay trên phản hồi chứa dữ liệu tài khoản:
+Suppose `/api/me` is restricted to authenticated users. The security filter chain enforces access control, while the controller sets the cache policy directly on the response containing account data:
 
 ```java
 import java.util.Map;
@@ -162,7 +162,7 @@ class ServletSecurityConfig {
         http.authorizeHttpRequests(auth -> auth
             .requestMatchers("/api/me").authenticated()
             .anyRequest().permitAll());
-        // Giữ mặc định security headers, CSRF và session theo nhu cầu ứng dụng.
+        // Keep default security headers, CSRF, and session as needed by the application.
         return http.build();
     }
 }
@@ -178,9 +178,9 @@ class ServletMeController {
 }
 ```
 
-Điểm chính là `ResponseEntity.ok().cacheControl(CacheControl.noStore())`. Spring Framework sinh `Cache-Control: no-store`, dù Spring Security có các header mặc định riêng. Dữ liệu `user` ở ví dụ là tối giản; trong hệ thống thật, controller gọi service chỉ trả về trường mà người đang đăng nhập được phép xem. `Authentication` phải được kiểm soát bởi quy tắc `.authenticated()` trước khi dùng.
+The key point is `ResponseEntity.ok().cacheControl(CacheControl.noStore())`. Spring Framework emits `Cache-Control: no-store`, overriding Spring Security's own default headers. The `user` payload in the example is minimal; in a real system, the controller calls a service that returns only fields the currently logged-in user is permitted to view. `Authentication` must be guarded by the `.authenticated()` rule before use.
 
-Với file tĩnh có tên gắn hash (ví dụ `app.a1b2c3.js`), MVC có thể đặt cache dài hạn trên một đường dẫn riêng:
+For static files with hashed names (for example, `app.a1b2c3.js`), MVC can configure long-term caching on a dedicated path:
 
 ```java
 import java.time.Duration;
@@ -200,11 +200,11 @@ class StaticAssetMvcConfig implements WebMvcConfigurer {
 }
 ```
 
-Ví dụ trên tạo `public, max-age=31536000` (cú pháp/thứ tự chỉ thị có thể khác). Chỉ dùng cho asset bất biến được phát hành với tên file mới khi cập nhật nội dung; đừng dùng cùng quy tắc cho HTML trang đã đăng nhập hoặc JSON riêng tư. Nếu muốn `immutable`, hãy cấu hình thêm chỉ thị đó theo hạ tầng hiện có và chỉ với asset thực sự được định danh theo nội dung.
+The example above produces `public, max-age=31536000` (directive syntax/order may vary). Use this only for immutable assets published with a new filename when content updates; do not apply the same rule to authenticated HTML pages or private JSON. If you want `immutable`, configure that directive according to your existing infrastructure and only for genuinely content-addressed assets.
 
-## 7. Triển khai với Spring WebFlux (Reactive)
+## 7. Implementing with Spring WebFlux (Reactive)
 
-WebFlux cũng mặc định có cache headers qua Spring Security. Có thể đặt chính sách cho response theo cách tương tự, trong khi việc truy xuất `Principal` dùng luồng reactive:
+WebFlux also enables cache headers by default through Spring Security. You can set the response policy in a similar way, while retrieving `Principal` uses reactive streams:
 
 ```java
 import java.security.Principal;
@@ -243,11 +243,11 @@ class ReactiveMeController {
 }
 ```
 
-Đây là **phương án WebFlux thay thế phương án MVC**, không phải hai lớp controller cùng đăng ký một endpoint. Nếu dùng functional endpoint, có thể đặt header trên `ServerResponse` thay vì `ResponseEntity`; nếu tự thao tác với `ServerHttpResponse`, phải đặt header trước khi response được commit. Việc chọn `Mono` hay `Flux` không làm thay đổi quy tắc an toàn của HTTP cache.
+This is the **WebFlux alternative to the MVC approach**, not two controller classes registering the same endpoint together. If using functional endpoints, you can set headers on `ServerResponse` instead of `ResponseEntity`; if manipulating `ServerHttpResponse` directly, headers must be set before the response is committed. Choosing `Mono` or `Flux` does not change HTTP cache safety rules.
 
-## 8. ETag, 304 và các trường hợp dễ bị bỏ sót
+## 8. ETag, 304, and Easily Overlooked Edge Cases
 
-Khi dùng `private, no-cache`, trình duyệt có thể gửi `If-None-Match` hoặc `If-Modified-Since` để xác thực lại bản đã lưu. Máy chủ có thể trả `304 Not Modified` (không có body) nếu biểu diễn vẫn còn hợp lệ. Điều này tiết kiệm băng thông, **nhưng 304 không miễn bước kiểm tra xác thực/phân quyền**.
+When using `private, no-cache`, the browser may send `If-None-Match` or `If-Modified-Since` to revalidate a stored copy. The server can return `304 Not Modified` (with no body) if the representation is still valid. This saves bandwidth, **but 304 does not bypass authentication/authorization checks**.
 
 ```http
 GET /api/preferences HTTP/1.1
@@ -261,36 +261,36 @@ Cache-Control: private, no-cache
 ETag: "user-alice-rev-7"
 ```
 
-Ví dụ chỉ hợp lệ sau khi server xác nhận người gọi vẫn có quyền đối với dữ liệu đó và validator tương ứng với **đúng biểu diễn được phép xem**. Không sinh cùng một ETag từ nội dung chung rồi bỏ qua phân quyền; không để lớp cache toàn cục trả 304 trước security filter. Với dữ liệu có độ nhạy cao đã chọn `no-store`, thường không có lý do để xây luồng tái sử dụng từ cache bằng ETag cho chính phản hồi đó.
+The example is valid only after the server confirms the caller still has permission for that data and that the validator corresponds to **the exact representation they are allowed to view**. Do not generate the same ETag from shared content and skip authorization; do not let a global caching layer return 304 before the security filters run. For high-sensitivity data where `no-store` is chosen, there is usually no reason to build an ETag cache revalidation flow for that same response.
 
-Những điểm khác cần xem xét:
+Other points to consider:
 
-- **Login/logout và chuyển tài khoản:** vô hiệu hóa session hoặc token ở server, xóa trạng thái nhạy cảm ở client, rồi thử Back/Forward và đổi tài khoản trên cùng trình duyệt. `Cache-Control` không thay thế logout đúng cách.
-- **401, 403 và redirect:** kiểm tra header của cả phản hồi thành công và thất bại/điều hướng, nhất là khi body hoặc URL tiết lộ thông tin người dùng. Đừng mặc định mọi nhánh đều đi qua cùng controller.
-- **CDN/reverse proxy:** thiết lập bypass cache cho endpoint cần xác thực, kiểm tra các luật bắt cache hoặc bỏ qua header origin; không tin rằng cấu hình Spring sẽ thắng mọi quy tắc ở edge.
-- **CORS, CSRF, MIME:** CORS điều khiển truy cập phản hồi theo trình duyệt; CSRF bảo vệ thao tác dựa vào phiên; `nosniff` hạn chế diễn giải MIME. Không tính năng nào tự ngăn một shared cache phát lại dữ liệu của tài khoản khác.
-- **Service worker và cache API:** nếu ứng dụng PWA tự lưu response, phải có chính sách riêng để không đưa dữ liệu nhạy cảm vào `CacheStorage` hay giữ bản cũ qua các phiên đăng nhập.
+- **Login/logout and account switching:** invalidate the session or token on the server, clear sensitive state on the client, then test Back/Forward and switching accounts in the same browser. `Cache-Control` does not replace proper logout.
+- **401, 403, and redirects:** inspect headers on both success and failure/redirect responses, especially when the body or URL reveals user information. Do not assume all branches pass through the same controller.
+- **CDN/reverse proxy:** configure cache bypass for authenticated endpoints, check rules that force caching or ignore origin headers; do not trust that Spring configuration will win over every edge rule.
+- **CORS, CSRF, MIME:** CORS governs browser access to responses; CSRF protects session-based actions; `nosniff` restricts MIME sniffing. None of these features by themselves prevent a shared cache from replaying another account's data.
+- **Service workers and Cache API:** if a PWA application caches responses itself, it must have an explicit policy not to put sensitive data into `CacheStorage` or retain stale entries across login sessions.
 
-## 9. Kiểm thử việc không lưu và không phát lại dữ liệu người dùng
+## 9. Testing That User Data Is Not Stored or Replayed
 
-### 9.1. Kiểm tra HTTP thật
+### 9.1. Real HTTP Testing
 
-Dùng request **GET thật** để xem header mà client nhận sau khi đi qua proxy/CDN (kiểm tra `HEAD` không phải lúc nào cũng phản ánh đúng nhánh GET):
+Use an **actual GET request** to inspect the headers the client receives after passing through proxies/CDNs (checking `HEAD` does not always reflect the same GET path):
 
 ```bash
-# Thay địa chỉ và token bằng thông tin môi trường kiểm thử.
+# Replace address and token with test environment details.
 curl -sS -D - -o /dev/null \
   -H 'Authorization: Bearer <token-of-alice>' \
   'https://app.example.com/api/me'
 ```
 
-Kỳ vọng ở endpoint riêng tư là `Cache-Control: no-store` (hoặc mặc định Spring Security chứa `no-store`), không có `public` hay thời gian cache dùng chung được cấu hình trái chủ đích. Có thể có thêm `Pragma`/`Expires` nếu hệ thống dùng chính sách mặc định của Spring Security. Với session cookie, thay header `Authorization` bằng `Cookie` trong **môi trường thử nghiệm**, không đưa token/cookie thật vào log, tài liệu hay công cụ chia sẻ.
+On a private endpoint, expect `Cache-Control: no-store` (or Spring Security's default containing `no-store`), with no `public` directive or unintended shared cache lifetime. `Pragma`/`Expires` may also be present if the system uses Spring Security's default policy. With session cookies, replace the `Authorization` header with `Cookie` in a **test environment**, and never put real tokens/cookies into logs, documentation, or shared tools.
 
-Thử cùng URL với Alice và Bob qua **chính đường mạng production sử dụng** (origin trực tiếp và CDN nếu có). Body Bob phải đúng dữ liệu Bob, không được chứa thông tin Alice; không có việc cache trả response cá nhân hóa khác người. Lặp lại sau logout, chuyển tài khoản, tải lại trang, quay lại trang trước và thay đổi quyền truy cập. Quan sát `Age`, `Via`, `X-Cache` hoặc header tương đương nếu proxy/CDN cung cấp; các tên header này phụ thuộc nhà cung cấp và không thay thế kiểm tra nội dung.
+Test the same URL with Alice and Bob over **the exact network path production uses** (direct origin and CDN if present). Bob's body must contain only Bob's data and never Alice's information; no cache may serve another person's personalized response. Repeat after logout, account switching, page reload, navigating back, and permission changes. Observe `Age`, `Via`, `X-Cache`, or equivalent headers if provided by the proxy/CDN; these header names are provider-specific and do not substitute for inspecting the response body.
 
-### 9.2. Kiểm thử tích hợp với Servlet
+### 9.2. Integration Testing with Servlet
 
-Ví dụ dưới dùng `spring-security-test`, Spring Boot Test và MockMvc. Nó tạo MockMvc với filter chain bảo mật của ứng dụng để kiểm tra chính sách trên endpoint ở mục 6:
+The example below uses `spring-security-test`, Spring Boot Test, and MockMvc. It builds MockMvc with the application's security filter chain to verify the policy on the endpoint from Section 6:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -329,11 +329,11 @@ class ServletCacheHeadersTest {
 }
 ```
 
-Test xác nhận controller đặt `no-store` và trả đúng tài khoản được giả lập. Nó **không mô phỏng CDN**; cần thêm kiểm thử HTTP thực tế ở mục 9.1 để phát hiện cấu hình sai trên đường đi.
+The test confirms that the controller sets `no-store` and returns the mocked account. It **does not simulate a CDN**; real HTTP testing from Section 9.1 is still needed to catch misconfigurations along the network path.
 
-### 9.3. Kiểm thử tích hợp với Reactive
+### 9.3. Integration Testing with Reactive
 
-Với ứng dụng WebFlux có `WebTestClient` và `spring-security-test`, bind test client vào application context để `mockUser` tác động đúng lên bộ lọc bảo mật:
+For WebFlux applications with `WebTestClient` and `spring-security-test`, bind the test client to the application context so `mockUser` interacts properly with the security filters:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -371,36 +371,36 @@ class ReactiveCacheHeadersTest {
 }
 ```
 
-Thử nghiệm nội dung giữa hai danh tính nên bổ sung kiểm tra riêng với hai context bảo mật khác nhau. Test ở đây mô tả **mục tiêu của header**, không được xem như chứng cứ đầy đủ rằng CDN hoặc browser ngoài đời không lưu.
+Testing payloads between two identities should add separate checks with two distinct security contexts. The test here verifies **the intended header**, and should not be treated as sufficient proof that real-world CDNs or browsers will not cache it.
 
-## 10. Chẩn đoán cấu hình xung đột
+## 10. Diagnosing Conflicting Configurations
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| `/api/me` trả `public, max-age=...` | `ResponseEntity`, filter, gateway hoặc CDN đã tự đặt/ghi đè header. | Đưa endpoint riêng về `no-store`, kiểm tra header sau từng lớp trung gian. |
-| Đã đăng xuất nhưng nút Back vẫn thấy nội dung cũ | HTML cache cũ, back/forward page cache, state SPA hoặc service worker. | Xác thực lại quyền, xóa state nhạy cảm, dùng `no-store` cho phản hồi phù hợp và kiểm tra hành vi từng trình duyệt. |
-| CDN trả dữ liệu Alice cho Bob | Edge cache lưu theo URL mà thiếu chính sách bypass/tách riêng. | Ngừng cache nội dung cá nhân hóa, vô hiệu hóa bản lưu bị ảnh hưởng, kiểm thử lại với hai tài khoản. |
-| Đã đặt `Cache-Control` trong controller nhưng response cuối khác | Filter, reverse proxy hoặc cấu hình CDN can thiệp thứ tự/giá trị header. | So header tại origin và edge; tìm cấu hình nào ghi đè hoặc hợp nhất chỉ thị. |
-| Asset JS/CSS bị tải lại liên tục | Dùng mặc định `no-store` cho tài nguyên tĩnh. | Chọn chính sách cache công khai cho asset có tên hash, giữ riêng endpoint cá nhân hóa. |
-| Thấy `304` nhưng quyền tài khoản đã thay đổi | Xử lý validator trước khi kiểm tra quyền, hoặc validator không gắn với biểu diễn được phép xem. | Đưa phân quyền trước xử lý điều kiện và kiểm tra ETag/Last-Modified theo đúng tài nguyên/người dùng. |
+| `/api/me` returns `public, max-age=...` | `ResponseEntity`, a filter, gateway, or CDN set or overrode the header. | Set private endpoints back to `no-store`, and inspect headers after each intermediary layer. |
+| Logged out, yet the Back button still shows old content | Cached HTML, back/forward page cache, SPA state, or service worker. | Re-verify authorization, clear sensitive state, use `no-store` for appropriate responses, and test per-browser behavior. |
+| CDN serves Alice's data to Bob | Edge cache stores by URL without a bypass/isolation policy. | Stop caching personalized content, purge affected cached entries, and retest with two accounts. |
+| Set `Cache-Control` in controller, but final response differs | A filter, reverse proxy, or CDN configuration altered header order/values. | Compare headers at origin and edge; find which configuration overrides or merges directives. |
+| JS/CSS assets are downloaded repeatedly | Default `no-store` applied to static resources. | Choose a public cache policy for hashed assets while keeping personalized endpoints private. |
+| `304` returned even though account permissions changed | Validators processed before authorization checks, or validator not tied to the permitted representation. | Run authorization before conditional handling and scope ETag/Last-Modified to the exact resource/user. |
 
-Quy trình điều tra hiệu quả là lấy một request mẫu, ghi lại **URL, danh tính thử nghiệm, status, `Cache-Control`, `Vary`, `ETag`, `Age` và đường đi origin → gateway → CDN → browser**, rồi so sánh ở từng điểm. `Cache-Control` là chính sách cho các HTTP cache tuân thủ chuẩn; bảo vệ thực tế còn phụ thuộc việc cấu hình các lớp trung gian đúng và chặn được dữ liệu nhạy cảm ngay từ application.
+An effective investigation workflow is to take a sample request, record the **URL, test identity, status, `Cache-Control`, `Vary`, `ETag`, `Age`, and the path origin → gateway → CDN → browser**, then compare at each hop. `Cache-Control` is a policy for compliant HTTP caches; real-world protection also depends on configuring intermediaries properly and preventing sensitive data exposure at the application layer.
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-Một hệ thống quản lý khách hàng có ba tài nguyên: `GET /api/customer/me` trả hồ sơ riêng, `GET /api/ui/theme` trả giao diện ưa thích ít nhạy cảm, còn `GET /assets/app.9c21a.js` là file JS có hash nội dung. Trước đây toàn hệ thống dùng `public, max-age=600` để giảm tải CDN.
+A customer management system has three resources: `GET /api/customer/me` returns a private profile, `GET /api/ui/theme` returns low-sensitivity UI preferences, and `GET /assets/app.9c21a.js` is a JS file with a content hash. Previously, the entire system used `public, max-age=600` to reduce CDN load.
 
-1. Đề xuất lại `Cache-Control` cho từng endpoint và giải thích khả năng hiển thị dữ liệu cũ sau khi đổi tài khoản.
-2. Thêm `.cacheControl(CacheControl.noStore())` vào response của `/api/customer/me` trong Servlet hoặc Reactive. Giữ security headers mặc định.
-3. Tạo hai tài khoản kiểm thử; truy cập cùng URL qua CDN trước/sau chuyển tài khoản, quan sát header và nội dung.
-4. Nếu ứng dụng có ETag cho `/api/ui/theme`, kiểm tra quyền hiện tại **trước khi** trả `304`.
+1. Propose updated `Cache-Control` policies for each endpoint and explain the risk of stale data appearing after switching accounts.
+2. Add `.cacheControl(CacheControl.noStore())` to the `/api/customer/me` response in Servlet or Reactive. Keep the default security headers.
+3. Create two test accounts; access the same URL through the CDN before/after switching accounts, and observe headers and bodies.
+4. If the application uses an ETag for `/api/ui/theme`, verify current permissions **before** returning `304`.
 
-**Định hướng đáp án:** Hồ sơ dùng `no-store`; theme có thể dùng `private, no-cache` nếu chấp nhận lưu riêng trong browser và luôn tái xác thực, hoặc `no-store` nếu không muốn giữ trên máy; JS có tên hash dùng `public` với thời gian cache dài. Quy tắc CDN phải loại `/api/customer/me` khỏi shared cache. Test endpoint chỉ xác nhận một lớp; bài hoàn thành khi cùng URL không thể phát lại nội dung của tài khoản khác sau mọi lớp trung gian được sử dụng thực tế.
+**Solution guide:** Use `no-store` for the profile; theme can use `private, no-cache` if storing privately in the browser with mandatory revalidation is acceptable, or `no-store` if nothing should stay on the device; hashed JS uses `public` with a long cache lifetime. CDN rules must exclude `/api/customer/me` from shared caching. Endpoint tests confirm only one layer; the exercise is complete when the same URL cannot replay another account's content across every intermediary layer used in practice.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): mặc định cache và nguyên tắc không ghi đè header riêng của ứng dụng.
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): tùy chỉnh cache ở Servlet.
-- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): tùy chỉnh cache ở WebFlux.
-- [Spring Framework — HTTP Caching (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): `CacheControl`, `ResponseEntity`, ETag và tài nguyên tĩnh.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): định nghĩa chuẩn của shared/private cache, `no-store`, `no-cache`, `private` và phản hồi có xác thực.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): cache defaults and the principle of not overriding application-specific headers.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): customizing cache headers in Servlet.
+- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): customizing cache headers in WebFlux.
+- [Spring Framework — HTTP Caching (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): `CacheControl`, `ResponseEntity`, ETag, and static resources.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): standard definitions of shared/private caches, `no-store`, `no-cache`, `private`, and validated responses.

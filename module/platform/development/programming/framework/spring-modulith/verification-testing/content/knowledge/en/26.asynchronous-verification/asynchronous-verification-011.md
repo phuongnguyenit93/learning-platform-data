@@ -1,12 +1,12 @@
-# Ghi lại nguyên nhân timeout có thể chẩn đoán
+# Recording Diagnosable Timeout Causes
 
-> **Chương:** Async verification  
-> **Module đào tạo:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Mục tiêu thực hành:** Khi một kiểm thử bất đồng bộ hết hạn, báo cáo phải chỉ ra **đã quan sát được gì, đang mắc tại ranh giới nào và cần kiểm tra bước nào tiếp theo**, thay vì chỉ in `ConditionTimeoutException` sau N giây. Áp dụng cho luồng event sau commit của Spring Modulith, listener, database, retry và CI.
+> **Chapter:** Async verification  
+> **Training Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Practical Goal:** When an asynchronous test expires, the report must show **what was observed, which boundary it stalled at, and which step to inspect next**, rather than merely printing `ConditionTimeoutException` after N seconds. Applies to Spring Modulith after-commit event flows, listeners, databases, retries, and CI.
 
-## 1. Một timeout chỉ là triệu chứng: xác định câu hỏi chẩn đoán
+## 1. A Timeout Is Only a Symptom: Identify the Diagnostic Question
 
-Xét test:
+Consider the test:
 
 ~~~java
 UUID orderId = orders.place("CUS-42");
@@ -18,35 +18,35 @@ await()
                         .isPresent());
 ~~~
 
-Khi thất bại, dòng “condition was not fulfilled within 5 seconds” **không cho biết nguyên nhân**. Các sự cố có thể hoàn toàn khác nhau:
+On failure, “condition was not fulfilled within 5 seconds” **does not reveal the cause**. The underlying faults can be completely different:
 
-| Nhóm nguyên nhân | Tín hiệu cần thấy | Dạng kết luận hợp lệ |
+| Cause category | Signal to look for | Valid conclusion form |
 | --- | --- | --- |
-| Producer T1 chưa commit | Transaction đang mở, hoặc test `@Transactional` sẽ rollback | Listener hậu commit chưa có điều kiện để chạy |
-| Producer đã commit nhưng không publish | Không có `OrderPlaced` đúng ID trong `PublishedEvents` | Cần kiểm tra publication path |
-| Event được publish nhưng listener không đăng ký | Thiếu bean/bị exclude khỏi module bootstrap, không có callback | Kiểm tra bootstrap và event handler |
-| Listener đã được schedule nhưng chưa bắt đầu | Executor backlog, queue/rejection, thread starvation | Cần kiểm tra executor, không đổ lỗi DB ngay |
-| Listener bắt đầu rồi ném exception | Trace `ENTERED → FAILED`; lỗi và correlation ID | Cần kiểm tra handler và transaction T2 |
-| Listener trả về nhưng T2 rollback | `RETURNED` có nhưng không thấy row đã commit | Không được gọi `RETURNED` là COMMITTED |
-| T2 đã commit, test đọc stale state | DB chính có row, query qua cache/transaction dài/replica vẫn trống | Cần kiểm tra read consistency |
-| Publication pending/retry | Registry adapter ghi chưa completed, work item RETRY_WAIT | Event có thể chưa hoàn tất, không tự coi là mất |
-| External API chậm hoặc bị rate-limit | Last attempt, error class/code, next retry time | Đang chờ external/retry; không phải lỗi Spring transaction |
-| Test tự gây deadlock | Latch không release, lock giữ lúc await, connection pool cạn | Lỗi test fixture, không nhất thiết lỗi sản phẩm |
+| Producer T1 not committed | Transaction still open, or `@Transactional` test will roll back | After-commit listener has no trigger condition yet |
+| Producer committed yet did not publish | No `OrderPlaced` with matching ID in `PublishedEvents` | Inspect publication path |
+| Event published yet listener unregistered | Missing bean / excluded from module bootstrap; no callback | Check bootstrap and event handler |
+| Listener scheduled yet not started | Executor backlog, queue/rejection, thread starvation | Inspect executor rather than blaming DB immediately |
+| Listener started then threw exception | Trace `ENTERED → FAILED`; error and correlation ID | Inspect handler and transaction T2 |
+| Listener returned yet T2 rolled back | `RETURNED` recorded yet no committed row visible | Never call `RETURNED` `COMMITTED` |
+| T2 committed yet test reads stale state | Primary DB has row; query via cache/long tx/replica is empty | Check read consistency |
+| Publication pending / retrying | Registry adapter shows incomplete, work item `RETRY_WAIT` | Event may still be in flight; do not assume lost |
+| External API slow or rate-limited | Last attempt, error class/code, next retry time | Waiting on external/retry; not a Spring transaction bug |
+| Test caused self-deadlock | Unreleased latch, lock held during await, exhausted pool | Test fixture bug, not necessarily product bug |
 
-**Không ghi “root cause: listener missing” khi chỉ biết không tìm thấy dữ liệu.** Dùng nhãn phân biệt: `OBSERVED` (đã thấy), `INFERRED` (suy luận có điều kiện), `UNKNOWN` (thiếu bằng chứng).
+**Never write “root cause: listener missing” when you only know data was not found.** Use labels distinguishing: `OBSERVED` (seen), `INFERRED` (conditionally inferred), `UNKNOWN` (lacking evidence).
 
-### Hợp đồng đầu ra khi timeout
+### Output Contract on Timeout
 
-Một báo cáo tốt tối thiểu chứa:
+A good report contains at minimum:
 
-- **Identity:** `testCase`, `orderId`/`eventId`/`testRunId`; ID có thể dùng để ghép log T1 và T2.
-- **Expected:** trạng thái nghiệp vụ phải đạt, ví dụ `fulfillment READY`.
-- **Observed:** snapshot mới nhất từ public API, trạng thái listener probe, error gần nhất, publication/retry status nếu adapter hỗ trợ.
-- **Time:** timeout budget, elapsed monotonic, khoảng thời gian từ event đến lần quan sát cuối.
-- **Interpretation:** giai đoạn **không được xác nhận**, không khẳng định một root cause chưa chứng minh.
-- **Next action:** xem transaction T1, bean registration, executor, T2 error, DB visibility hoặc registry tùy giai đoạn.
+- **Identity:** `testCase`, `orderId`/`eventId`/`testRunId`; IDs usable to correlate T1 and T2 logs.
+- **Expected:** business state required, e.g., `fulfillment READY`.
+- **Observed:** latest snapshot from public API, listener probe status, latest error, publication/retry status if adapter supports it.
+- **Time:** timeout budget, monotonic elapsed time, interval from event to last observation.
+- **Interpretation:** stage **not confirmed**, without asserting an unproven root cause.
+- **Next action:** check T1 transaction, bean registration, executor, T2 error, DB visibility, or registry depending on stage.
 
-Ví dụ:
+Example:
 
 ~~~text
 ASYNC_OUTCOME_TIMEOUT
@@ -65,11 +65,11 @@ interpretation=Listener failed; no committed READY observation
 next=Inspect T2 constraint/duplicate event and registry status
 ~~~
 
-Đây là **định dạng diagnostic do bài học đề xuất**, không phải các field Spring Modulith tự sinh đồng loạt.
+This is a **lesson-proposed diagnostic format**, not fields auto-emitted uniformly by Spring Modulith.
 
-## 2. Chụp timeline qua đúng ranh giới transaction, không qua suy đoán
+## 2. Capture the Timeline Across True Transaction Boundaries, Not Guesses
 
-Một luồng `orders → fulfillment` có nhiều mốc khác nhau:
+An `orders → fulfillment` flow spans multiple milestones:
 
 ~~~mermaid
 sequenceDiagram
@@ -93,32 +93,32 @@ sequenceDiagram
     DB-->>T: READY
 ~~~
 
-| Mốc | Bằng chứng cụ thể | Không đủ để kết luận |
+| Milestone | Concrete evidence | Insufficient to conclude |
 | --- | --- | --- |
-| `PUBLISHED` | Producer-only test có `PublishedEvents` đúng ID | T1 đã commit, listener bắt đầu |
-| `T1_COMMITTED` | Service `@Transactional` hoàn tất qua proxy không có outer transaction; có read committed | T2 đã hoàn tất |
-| `LISTENER_ENTERED` | Test probe/structured log ngay đầu callback | Handler đã success |
-| `LISTENER_RETURNED` | Method listener chạy đến cuối | Transaction T2 đã commit |
-| `T2_COMMITTED` | Query mới qua public API đọc row/state `READY` | External bước kế tiếp đã hoàn thành |
-| `REGISTRY_COMPLETED` | Adapter báo completed theo semantics của nó | Mọi business workflow đã DONE |
-| `EXTERNAL_DONE` | Receipt/terminal status từ provider | Không có công việc hậu xử lý khác |
+| `PUBLISHED` | Producer-only test has `PublishedEvents` with matching ID | T1 committed, listener started |
+| `T1_COMMITTED` | `@Transactional` service completes via proxy without outer tx; read-committed confirms | T2 completed |
+| `LISTENER_ENTERED` | Test probe / structured log right at callback start | Handler succeeded |
+| `LISTENER_RETURNED` | Listener method ran to end | Transaction T2 committed |
+| `T2_COMMITTED` | Fresh query via public API reads `READY` row/state | Downstream external steps finished |
+| `REGISTRY_COMPLETED` | Adapter reports completed per its semantics | All business workflows DONE |
+| `EXTERNAL_DONE` | Receipt/terminal status from provider | No further post-processing remains |
 
-**Đặc biệt:** `@ApplicationModuleListener` ở Spring Modulith thông thường là listener hậu commit, bất đồng bộ, có transaction riêng. Nếu listener log “done” **trong method body**, transaction interceptor có thể **chưa commit**. Commit/flush/constraint failure xảy ra sau dòng log đó vẫn có thể khiến T2 rollback. Muốn xác nhận business outcome, dùng public read API với transaction đọc mới; muốn xác nhận listener publication completed, hỏi registry adapter riêng.
+**Specifically:** Spring Modulith's `@ApplicationModuleListener` is typically an after-commit, asynchronous listener with its own transaction. If the listener logs “done” **inside the method body**, the transaction interceptor may **not have committed yet**. Commit/flush/constraint failures occurring after that log line can still roll back T2. To confirm business outcomes, use a public read API with a fresh read transaction; to confirm listener publication completion, query the registry adapter separately.
 
-### Đồng hồ và thứ tự
+### Clocks and Ordering
 
-- Dùng `System.nanoTime()` để tính elapsed **trong cùng JVM**, không dùng `Instant.now()` trừ rồi suy đoán latency chính xác qua nhiều máy có clock lệch.
-- Dùng `Instant` UTC trong log để ghép sự kiện; nếu hệ thống nhiều node, kèm trace/span ID, tránh khẳng định thứ tự tuyệt đối chỉ từ wall-clock timestamps.
-- Thời gian được đo từ **mốc định nghĩa rõ** (thời điểm bắt đầu await hoặc ngay sau producer return), không trộn “Spring context startup” với “consumer delay”.
-- Một listener có thể chạy và commit rất nhanh trước lúc test thread bắt đầu poll; không nên bắt buộc thấy mọi intermediate state.
+- Use `System.nanoTime()` to compute elapsed time **within the same JVM**, never subtracting `Instant.now()` across machines with skewed clocks to infer exact latency.
+- Use UTC `Instant` in logs to correlate events; in multi-node systems, include trace/span IDs and avoid asserting absolute ordering from wall-clock timestamps alone.
+- Measure time from a **clearly defined milestone** (start of await or right after producer return), without mixing “Spring context startup” into “consumer delay”.
+- A listener can run and commit very fast before the test thread even begins polling; tests must not require observing every intermediate state.
 
-### Không để log làm thay đổi nghĩa test
+### Do Not Let Logging Alter Test Semantics
 
-Thêm `Thread.sleep` vào listener để “cho logger kịp ghi” có thể che race. Đừng bắt test await `LISTENER_ENTERED` rồi suy luận `READY`; hai oracle khác nhau. Không dừng hệ thống chỉ để chụp một snapshot ngắn nếu điều đó khiến transaction không thể commit.
+Adding `Thread.sleep` inside a listener “so the logger has time to flush” can hide races. Never make a test await `LISTENER_ENTERED` and infer `READY`; those are two different oracles. Never pause the system just to capture a brief snapshot if doing so prevents the transaction from committing.
 
-## 3. Thiết kế snapshot đủ thông tin nhưng không làm lộ implementation module
+## 3. Designing Informative Snapshots Without Exposing Module Internals
 
-Test nên truy cập **public API** của module `fulfillment` để kiểm tra state đã commit. Một diagnostic port của module có thể trả snapshot nhẹ, không export JPA entity hoặc repository `internal`.
+Tests should query `fulfillment`'s **public API** to inspect committed state. A module diagnostic port can return a lightweight snapshot without exporting JPA entities or `internal` repositories.
 
 **`src/main/java/com/example/shop/fulfillment/FulfillmentState.java`**
 
@@ -164,11 +164,11 @@ public interface FulfillmentQueries {
 }
 ~~~
 
-Với `Optional.empty()`, diagnostic ghi `NOT_OBSERVED`, **không khẳng định terminal FAILED**. `lastFailureCode` và `nextAttemptAt` có thể null nếu chưa retry; nếu dự án dùng `Optional` hoặc type riêng thì phải giữ API contract nhất quán.
+With `Optional.empty()`, diagnostics report `NOT_OBSERVED`, **never asserting terminal `FAILED`**. `lastFailureCode` and `nextAttemptAt` may be null before retries; if the project uses `Optional` or dedicated types, keep the API contract consistent.
 
-### JPA query đọc snapshot mới
+### JPA Query Reading Fresh Snapshots
 
-**Khung triển khai nội bộ**:
+**Internal implementation skeleton**:
 
 ~~~java
 package com.example.shop.fulfillment.internal;
@@ -206,18 +206,18 @@ class FulfillmentQueryService implements FulfillmentQueries {
 }
 ~~~
 
-`FulfillmentTaskRepository` và entity getters là **ports/adapter cần triển khai theo schema thực tế**, không phải code tự chạy khi chưa có model JPA. Mục đích là minh họa **đọc read model đã commit** qua public API. Trong test cần tránh outer `@Transactional` giữ một snapshot/first-level cache cũ qua nhiều polls; dùng transaction đọc ngắn phù hợp isolation.
+`FulfillmentTaskRepository` and entity getters are **ports/adapters to implement per actual schema**, not runnable standalone without the JPA model. The goal is illustrating **reading a committed read model** via public API. In tests, avoid outer `@Transactional` holding a stale snapshot/first-level cache across polls; use short read transactions appropriate to isolation.
 
-### Field nào không nên xuất ra?
+### Which Fields Should Not Be Emitted?
 
-- Không log request body chứa PII, token, email hoặc raw external exception message có thể chứa secrets.
-- Ưu tiên `errorCode`/exception class name được phép công bố, không stringify toàn bộ exception vào báo cáo CI.
-- `threadName`, `attempt`, `nextAttemptAt` và `publicationId` là thông tin kỹ thuật; chỉ công bố nếu cần và kiểm soát truy cập.
-- `READY` phải được gắn với **bước nghiệp vụ cụ thể**. Nếu listener chỉ enqueue work item, `PENDING` chứng minh ingress đã xử lý, còn `READY` là bước worker sau đó.
+- Never log request bodies containing PII, tokens, emails, or raw external exception messages that might leak secrets.
+- Prefer publishable `errorCode`/exception class names over stringifying full exceptions into CI reports.
+- `threadName`, `attempt`, `nextAttemptAt`, and `publicationId` are technical details; emit only when needed with proper access control.
+- `READY` must correspond to a **specific business step**. If the listener only enqueues a work item, `PENDING` proves ingress succeeded while `READY` belongs to the downstream worker.
 
-## 4. Bổ sung test-only listener probe để nhìn thấy lỗi mất trong async thread
+## 4. Adding a Test-Only Listener Probe to Surface Async Thread Errors
 
-Một test gọi `orders.place(...)` không nhận được exception từ listener bất đồng bộ theo cách gọi Java đồng bộ. Nếu chỉ có Awaitility, exception của worker thường hiện thành timeout mơ hồ. Thêm một **probe ở ranh giới handler** để chụp tiến độ nhưng **không đổi logic retry/rollback**.
+A test calling `orders.place(...)` does not receive exceptions from an asynchronous listener the way synchronous Java calls do. With Awaitility alone, worker exceptions often appear as vague timeouts. Add a **handler-boundary probe** to capture progress without **altering retry/rollback logic**.
 
 **`src/main/java/com/example/shop/fulfillment/internal/ListenerProbe.java`**
 
@@ -288,29 +288,29 @@ class OrderPlacedListener {
             probe.returned(event.orderId());
         } catch (RuntimeException failure) {
             probe.failed(event.orderId(), failure);
-            throw failure; // QUAN TRỌNG: không nuốt lỗi.
+            throw failure; // IMPORTANT: do not swallow errors.
         }
     }
 }
 ~~~
 
-`FulfillmentProcessor.createTask(id)` là service/port nội bộ cần implementation JPA; listener và processor chạy theo transaction boundary Spring Modulith đang cấu hình. Không cần biết repository type trong module khác. Hãy giữ `event.orderId()` xuyên mọi log/callback.
+`FulfillmentProcessor.createTask(id)` is an internal service/port needing a JPA implementation; listener and processor execute under Spring Modulith's configured transaction boundary. No knowledge of repository types in other modules is needed. Carry `event.orderId()` through all logs and callbacks.
 
-### Probe không có quyền tuyên bố COMMITTED
+### Probes Have No Authority to Claim COMMITTED
 
-`returned()` được gọi **trước khi proxy hoàn tất transaction T2**. Nếu Hibernate flush/commit thất bại *sau* khi method return, `returned()` vẫn có thể xuất hiện. Vì vậy:
+`returned()` is called **before the proxy completes transaction T2**. If Hibernate flush/commit fails *after* the method returns, `returned()` can still appear. Therefore:
 
-- `ENTERED`: handler đã bắt đầu.
-- `RETURNED`: handler đã chạy hết body, **chưa chắc T2 commit**.
-- `FAILED`: exception do body bắt được, **không nhất thiết mọi failure ở proxy/commit** đều bị probe quan sát.
-- `READY` qua fresh public read: đã nhìn thấy committed side effect theo hợp đồng.
-- Registry pending/completed và transaction logs: nguồn bổ sung khi cần tìm failure ngoài body.
+- `ENTERED`: handler started.
+- `RETURNED`: handler body finished, **not necessarily T2 committed**.
+- `FAILED`: exception caught in body; **not every proxy/commit failure** is seen by the probe.
+- `READY` via fresh public read: committed side effect observed per contract.
+- Pending/completed registry and transaction logs: supplementary sources for failures outside the body.
 
-**Không catch rồi return bình thường** chỉ để ghi log. Điều đó có thể khiến event registry tưởng handler đã thành công, làm mất khả năng recovery. Bắt lỗi để ghi bằng chứng, rồi rethrow.
+**Never catch and return normally** just to log. That can trick the event registry into treating the handler as successful and forfeiting recovery. Catch to record evidence, then rethrow.
 
-### Test probe thread-safe
+### Thread-Safe Test Probe
 
-Đặt test ở cùng package `com.example.shop.fulfillment.internal` để truy cập `ListenerProbe` package-private:
+Place the test in the same `com.example.shop.fulfillment.internal` package to access package-private `ListenerProbe`:
 
 ~~~java
 package com.example.shop.fulfillment.internal;
@@ -362,11 +362,11 @@ final class RecordingListenerProbe implements ListenerProbe {
 }
 ~~~
 
-**Giới hạn:** Map chỉ giữ **quan sát cuối** của một ID. Nếu cùng event được retry và handler gọi `ENTERED` lần hai, lỗi của lần một có thể bị ghi đè. Khi cần phân tích retry, dùng bounded per-ID history/ring buffer, `attempt` và timestamps; không tạo log buffer vô hạn. Test fake/probe được tạo trong test context; không dùng static global state làm lẫn ID khi parallel tests.
+**Limitation:** The map retains only the **latest observation** per ID. If the same event retries and hits `ENTERED` a second time, the first attempt's error can be overwritten. When analyzing retries, use a bounded per-ID history/ring buffer with `attempt` and timestamps; never create unbounded log buffers. Create test fakes/probes inside the test context; avoid static global state that mixes IDs under parallel tests.
 
-## 5. Awaitility có bằng chứng cuối cùng: bọc timeout nhưng giữ nguyên cause
+## 5. Awaitility With Final Evidence: Wrapping Timeouts While Preserving Cause
 
-Thay vì:
+Instead of:
 
 ~~~java
 await()
@@ -376,7 +376,7 @@ await()
                 .orElse(false));
 ~~~
 
-hãy tạo helper ghi snapshot đọc được ở **lần poll mới nhất**, lỗi query, trạng thái listener (nếu có) và elapsed time. Helper không phải query DB trong cleanup vô hạn; nó dùng dữ liệu đã quan sát ở vòng poll.
+build a helper recording the **latest polled snapshot**, query error, listener status (if available), and elapsed time. The helper must not query the DB endlessly during cleanup; it uses data already observed during polling.
 
 **`src/test/java/com/example/shop/fulfillment/internal/DiagnosticAwaiter.java`**
 
@@ -430,8 +430,8 @@ final class DiagnosticAwaiter {
                         if (snapshot.isPresent()
                                 && snapshot.get().state()
                                 == FulfillmentState.FAILED) {
-                            // Fail fast: FAILED terminal không phải
-                            // một lỗi sẽ tự biến thành READY khi poll.
+                            // Fail fast: terminal FAILED is not an error
+                            // that will turn into READY by polling.
                             throw new TerminalFulfillmentFailure(
                                     "Terminal FAILED for " + id);
                         }
@@ -442,8 +442,8 @@ final class DiagnosticAwaiter {
                     });
 
         } catch (RuntimeException failure) {
-            // Bao gồm Awaitility ConditionTimeoutException,
-            // terminal failure hoặc lỗi read model.
+            // Includes Awaitility ConditionTimeoutException,
+            // terminal failure, or read-model failure.
             if (!(failure instanceof ConditionTimeoutException)
                     && !(failure
                     instanceof TerminalFulfillmentFailure)) {
@@ -498,29 +498,29 @@ final class DiagnosticAwaiter {
 }
 ~~~
 
-### Kỹ thuật trong helper này
+### Techniques Inside This Helper
 
-- `AtomicReference` giữ thông tin cuối cùng mà poll ghi lại; không chỉ hiển thị expected condition.
-- `System.nanoTime()` đo thời gian chờ **monotonic**.
-- `ConditionTimeoutException` là một nguyên nhân, được giữ trong `AssertionError(report, failure)`, không mất stack trace.
-- Khi quan sát trạng thái `FAILED` terminal, helper **ném lỗi không được coi là assertion cần retry** thay vì đợi hết timeout. Điều này giả định `FAILED` thật sự terminal theo workflow contract; nếu application cho phép recovery từ FAILED, phải dùng enum/điều kiện khác.
-- `lastReadFailure` cho biết khi predicate ném runtime exception; nếu cần retry tạm thời lỗi query, cấu hình chính sách khác và ghi reason riêng, không `ignoreExceptions()` vô điều kiện.
-- `listenerEvidence` đọc in-memory test probe, không gọi network/DB chậm trong catch block. Nếu probe bị lỗi, báo `PROBE_READ_FAILED` mà vẫn giữ timeout gốc.
-- Nếu query thành công rồi trả `NOT_OBSERVED` hết hạn, report **không gán nguyên nhân**; nó cung cấp evidence cho bước điều tra tiếp theo.
+- `AtomicReference` preserves the latest polled info instead of showing only the expected condition.
+- `System.nanoTime()` measures wait duration **monotonically**.
+- `ConditionTimeoutException` is preserved as the cause in `AssertionError(report, failure)`, keeping its stack trace.
+- When observing terminal `FAILED`, the helper **throws an exception not treated as a retryable assertion** rather than waiting out the timeout. This assumes `FAILED` is truly terminal per workflow contract; if the application supports recovery from `FAILED`, use a different enum/condition.
+- `lastReadFailure` reveals when the predicate threw a runtime exception; if transient query errors must be retried, configure a separate policy and log reasons explicitly instead of unconditional `ignoreExceptions()`.
+- `listenerEvidence` reads an in-memory test probe rather than making slow network/DB calls inside `catch`. If the probe fails, it reports `PROBE_READ_FAILED` while keeping the original timeout.
+- If queries succeed and return `NOT_OBSERVED` until expiration, the report **does not fabricate a cause**; it provides evidence for the next investigative step.
 
-### Một điểm cần nhận thức về Awaitility
+### A Note on Awaitility
 
-`until(...)` theo mặc định không đồng nghĩa mọi exception được retry. Với `RuntimeException` không được bỏ qua, Awaitility thường phát exception ra ngoài; helper gói nguyên nhân và snapshot. Nếu version/ứng dụng bật `ignoreExceptions` toàn cục, có thể biến lỗi DB hoặc lỗi terminal thành timeout, làm mất fail-fast. Vì vậy **không bật ignore-all exceptions** cho các test này; nếu thật sự cần ignore một exception transient, khai báo đúng type và vẫn lưu diagnostic.
+By default, `until(...)` does not swallow and retry every exception. On unignored `RuntimeException`s, Awaitility normally propagates them; the helper wraps the cause and snapshot. If your version/app turns on global `ignoreExceptions`, DB or terminal errors can turn into timeouts, losing fail-fast behavior. Therefore, **never enable ignore-all exceptions** for these tests; if a specific transient exception truly must be ignored, declare its exact type and still preserve diagnostics.
 
-### Không tạo “double timeout” bằng helper
+### Do Not Create a “Double Timeout” with the Helper
 
-Một test đã có `@Timeout` toàn method và Awaitility budget phải để đủ phần còn lại cho cleanup. `ConditionTimeoutException` **không dừng listener thread**; đừng shutdown Spring-managed executor trong `finally`. Dùng `orderId` riêng, evidence và fixture isolation khi consumer còn retry.
+A test with a method-wide `@Timeout` and an Awaitility budget must leave enough room for cleanup. `ConditionTimeoutException` **does not stop listener threads**; never shut down Spring-managed executors in `finally`. Use unique `orderId`s, diagnostics, and fixture isolation if consumers may still retry.
 
-## 6. JUnit kiểm tra chính chất lượng báo cáo timeout
+## 6. JUnit Verifying the Quality of the Timeout Report Itself
 
-Bài test về diagnostic phải có **negative control**: cố tình tạo tình huống không thể đạt `READY`, nhưng vẫn assert report chứa ID, trạng thái cuối, evidence và cause. Nếu không, một thay đổi sau này có thể khiến hệ thống quay về thông báo “timed out” vô nghĩa.
+Diagnostic tests need **negative controls**: intentionally create an unachievable `READY` situation, yet assert the report contains ID, last state, evidence, and cause. Otherwise a later refactor might regress error messages back to an unhelpful “timed out”.
 
-### Unit test rất ngắn cho đường timeout
+### Short Unit Test for Timeout Paths
 
 **`src/test/java/com/example/shop/fulfillment/internal/DiagnosticAwaiterTest.java`**
 
@@ -595,11 +595,11 @@ class DiagnosticAwaiterTest {
 }
 ~~~
 
-Hai phép thử chỉ xác nhận chất lượng diagnostic path và không cần dựng Spring context, Kafka hay PostgreSQL. Khi nhận trạng thái `FAILED` terminal, helper phải báo `TerminalFulfillmentFailure` thay vì biến lỗi thành một timeout thông thường.
+These two checks verify diagnostic report quality without starting a Spring context, Kafka, or PostgreSQL. When receiving terminal `FAILED`, the helper must surface `TerminalFulfillmentFailure` instead of disguising the error as a routine timeout.
 
-### Integration test dùng listener thật, failure probe test-only
+### Integration Test With Real Listener and Test-Only Failure Probe
 
-Trong test nằm ở `com.example.shop.fulfillment.internal`, dùng nested `@TestConfiguration` để thay probe no-op bằng recorder và inject failure vào processor **chỉ trong test context**:
+Inside `com.example.shop.fulfillment.internal`, use a nested `@TestConfiguration` to swap the no-op probe for the recorder and inject a processor failure **only in the test context**:
 
 **`src/test/java/com/example/shop/fulfillment/internal/AsyncTimeoutDiagnosticIT.java`**
 
@@ -639,7 +639,7 @@ class AsyncTimeoutDiagnosticIT {
     void reports_listener_failure_instead_of_anonymous_timeout() {
         UUID id = orders.place("CUS-" + UUID.randomUUID());
 
-        // Chờ probe ghi nhận lỗi của callback bất đồng bộ.
+        // Wait for probe to record the async callback failure.
         await()
                 .atMost(Duration.ofSeconds(3))
                 .until(() ->
@@ -679,7 +679,7 @@ class AsyncTimeoutDiagnosticIT {
 }
 ~~~
 
-Để code có nghĩa đầy đủ, `FulfillmentProcessor` là interface nội bộ:
+To complete the code, `FulfillmentProcessor` is an internal interface:
 
 ~~~java
 package com.example.shop.fulfillment.internal;
@@ -691,44 +691,44 @@ interface FulfillmentProcessor {
 }
 ~~~
 
-Một adapter JPA thực sẽ implement `FulfillmentProcessor` và lưu task; trong test trên bean `@Primary` thay behavior bằng exception. Test không bật resubmission tự động trong thời gian chạy; nếu registry tự replay ngay, recorder cần lưu history theo ID thay vì snapshot cuối để tránh lost `FAILED` signal.
+A real JPA adapter implements `FulfillmentProcessor` and persists the task; in the test above, the `@Primary` bean replaces that behavior with an exception. The test does not enable automatic resubmission during the run; if the registry replays immediately, the recorder needs per-ID history rather than only the last snapshot to avoid overwriting the `FAILED` signal.
 
-### Vì sao negative-control integration test có ích?
+### Why Is a Negative-Control Integration Test Valuable?
 
-Nếu có bug làm listener không được bootstrap, recorder sẽ không thấy `FAILED` và test fail ở mốc **listener chưa chạy**. Nếu listener được gọi nhưng exception bị swallow, recorder/registry sẽ cho hình ảnh không phù hợp. Nếu listener ném exception như chủ định, test xác nhận **ID, phase và failure class** xuất hiện trong thông báo báo lỗi, không cần một `Thread.sleep(5_000)`.
+If a bug stops the listener from bootstrapping, the recorder never sees `FAILED` and the test fails at the **listener never ran** milestone. If the listener runs yet swallows exceptions, the recorder/registry exposes the mismatch. If the listener throws as designed, the test confirms **ID, phase, and failure class** appear in the error report without needing `Thread.sleep(5_000)`.
 
-**Đây là test cố ý kỳ vọng một failure, nên suite vẫn xanh** khi báo cáo chứa đúng nội dung. Đừng để một test thất bại vô điều kiện trong CI chỉ nhằm “xem log”.
+**Because this test intentionally expects a failure, the suite stays green** when the report contains the right details. Never leave an unconditionally failing test in CI merely “to inspect logs”.
 
-### Một caveat về wiring
+### Wiring Caveats
 
-- Cần implementation thật của `OrderCommands`, read model và Spring Modulith events/JPA trong dự án để chạy integration code.
-- `@Primary` chỉ chọn bean nếu injection thực sự dựa trên interface `FulfillmentProcessor`, không bị qualifier khác ưu tiên.
-- Nếu một bean production processor đã dùng tên giống test bean, xử lý bean naming/override theo cấu hình; không bật global bean overriding chỉ vì dễ hơn.
-- Không gắn `@Transactional` outer lên test method; event hậu commit cần T1 commit thật.
-- Test kiểm tra diagnostic không nhất thiết xác minh persistent Event Publication Registry. Kiểm chứng registry là bài riêng ở mục 8.
+- Requires real implementations of `OrderCommands`, the read model, and Spring Modulith events/JPA in the project to execute integration code.
+- `@Primary` selects the bean only if injection uses the `FulfillmentProcessor` interface without a overriding qualifier.
+- If a production processor bean already shares the test bean's name, resolve naming/overrides explicitly; never enable global bean overriding purely for convenience.
+- Never put an outer `@Transactional` on the test method; after-commit events need T1 to commit for real.
+- Diagnostic tests do not automatically verify a persistent Event Publication Registry. Registry verification is covered separately in section 8.
 
-## 7. Failure injection phải tạo các mẫu bằng chứng khác nhau
+## 7. Failure Injection Must Produce Distinct Evidence Patterns
 
-Một báo cáo tốt chỉ có giá trị nếu hai nguyên nhân khác nhau tạo **dấu vết khác nhau**.
+A good report is valuable only if two different causes produce **distinct footprints**.
 
-### Ma trận test đối chiếu với nguyên nhân
+### Test-to-Cause Cross-Reference Matrix
 
-| Injection | Producer | Probe | Read model | Cần kết luận thế nào |
+| Injection | Producer | Probe | Read model | Right conclusion |
 | --- | --- | --- | --- | --- |
-| Bỏ `publishEvent` | T1 commit | `NOT_OBSERVED` | `NOT_OBSERVED` | Không đủ evidence publication; kiểm tra producer test |
-| Listener không được bootstrap | Publish có | `NOT_OBSERVED` | `NOT_OBSERVED` | Kiểm tra bean registration/module slice |
-| T1 rollback sau publish | ROLLBACK | Listener hậu commit không entered | No committed row/task | Kiểm tra transaction boundary và phase |
-| Executor bị chặn trước callback | T1 commit | `NOT_OBSERVED` hoặc queued signal | Chưa có READY | Scheduling/backlog, chưa phải handler failure |
-| Handler ném exception trong body | T1 commit | `FAILED` + class | Có thể `NOT_OBSERVED` | Handler T2 lỗi; kiểm tra registry và DB |
-| Constraint fail khi transaction T2 commit | T1 commit | Có thể `RETURNED` | Không thấy READY | Probe body không quan sát được commit failure |
-| Gateway timeout, retry pending | T1 commit | `ENTERED/RETURNED` tùy thiết kế | `RETRY_WAIT`, attempt/nextRetryAt | Đang retry, không được tự gọi event lost |
-| Reader giữ stale transaction/cache | T1/T2 đã commit | Probe có thể RETURNED | Public query vẫn cũ | Read consistency/transaction caching |
-| Test giữ commit gate không release | T1 còn mở | Chưa entered | Chưa READY | Test-induced deadlock |
-| Test dùng một connection pool cho hai threads | T1 giữ connection | Chưa rõ | Query bị block | Pool starvation, không phải event loss |
+| Remove `publishEvent` | T1 commits | `NOT_OBSERVED` | `NOT_OBSERVED` | Insufficient publication evidence; check producer test |
+| Listener not bootstrapped | Published | `NOT_OBSERVED` | `NOT_OBSERVED` | Check bean registration / module slice |
+| T1 rolls back after publish | ROLLBACK | After-commit listener never entered | No committed row/task | Check transaction boundaries and phase |
+| Executor blocked before callback | T1 commits | `NOT_OBSERVED` or queued signal | No READY yet | Scheduling/backlog, not handler failure |
+| Handler throws inside body | T1 commits | `FAILED` + class | Likely `NOT_OBSERVED` | T2 handler failed; check registry and DB |
+| Constraint fails at T2 commit | T1 commits | May show `RETURNED` | No READY visible | Body probe cannot observe commit failures |
+| Gateway timeout, retry pending | T1 commits | `ENTERED/RETURNED` per design | `RETRY_WAIT`, attempt/nextRetryAt | Retrying; do not assume lost event |
+| Reader holds stale transaction/cache | T1/T2 committed | Probe may show `RETURNED` | Public query still stale | Read consistency / transaction caching |
+| Test holds commit gate unreleased | T1 still open | Not entered | Not READY | Test-induced deadlock |
+| Test uses 1-connection pool for two threads | T1 holds connection | Unknown | Query blocked | Pool starvation, not event loss |
 
-Không dựa vào `@ApplicationModuleListener` annotation để **đoán** mọi mốc. Ghi ít nhất một oracle cho producer, một cho listener và một cho committed business state. Nếu không có quyền instrument listener, diagnostic vẫn có thể báo rõ “listener status UNKNOWN; needs logs/trace”, thay vì giả tạo `NOT_STARTED`.
+Never rely on the `@ApplicationModuleListener` annotation to **guess** every milestone. Record at least one oracle for the producer, one for the listener, and one for committed business state. If you cannot instrument the listener, report “listener status UNKNOWN; check logs/traces” rather than fabricating `NOT_STARTED`.
 
-### Test producer riêng với PublishedEvents
+### Separate Producer Test With PublishedEvents
 
 ~~~java
 package com.example.shop.orders;
@@ -756,11 +756,11 @@ class OrderPublicationTest {
 }
 ~~~
 
-Cần import `java.util.UUID` và public contract `orders.OrderPlaced`. `anySatisfy` chỉ chứng minh **ít nhất một** event khớp. `@ApplicationModuleTest` đặt trong producer module có thể **không bootstrap consumer**; không dùng test publication này làm bằng chứng listener hoặc T2 thành công.
+Requires importing `java.util.UUID` and public contract `orders.OrderPlaced`. `anySatisfy` only proves **at least one** matching event. An `@ApplicationModuleTest` in the producer module may **not bootstrap consumers**; never use this publication test as proof the listener or T2 succeeded.
 
-### Rollback ngoài ý muốn do @Transactional trên test
+### Unintended Rollback From @Transactional on Test
 
-Phản mẫu:
+Anti-pattern:
 
 ~~~java
 @Transactional
@@ -775,23 +775,23 @@ void waits_for_after_commit_but_test_transaction_rolls_back() {
 }
 ~~~
 
-Nếu `orders.place` tham gia outer test transaction với propagation `REQUIRED`, Spring Test có thể rollback khi method test kết thúc; listener `AFTER_COMMIT` không có cơ hội chạy. Diagnostic nên chứa **“T1 commit not confirmed / outer test transaction active”**, thay vì kết luận thiếu listener.
+If `orders.place` joins the outer test transaction with `REQUIRED` propagation, Spring Test rolls it back when the test finishes; the `AFTER_COMMIT` listener never gets a chance to run. Diagnostics should say **“T1 commit not confirmed / outer test transaction active”**, rather than claiming a missing listener.
 
-### Trường hợp listener RETURNED nhưng DB chưa READY
+### Listener RETURNED Yet DB Not READY
 
-Một test có thể log `RETURNED` rồi vẫn timeout nếu transaction commit của consumer fail **sau method body**. Chẩn đoán:
+A test can log `RETURNED` and still time out if the consumer transaction commit fails **after the method body**. Diagnostics:
 
-1. Kiểm tra exception từ transaction interceptor/asynchronous execution.
-2. Kiểm tra database constraint, rollback logs, deadlock/connection timeout.
-3. Nếu có publication registry persistent, kiểm tra record chưa completed.
-4. Query lại business state trong transaction độc lập; tránh persistence context cũ.
-5. Chỉ khi có evidence mới kết luận root cause là DB failure.
+1. Check exceptions from transaction interceptors / async execution.
+2. Check database constraints, rollback logs, deadlocks/connection timeouts.
+3. If a persistent publication registry exists, inspect incomplete records.
+4. Re-query business state in an independent transaction; avoid stale persistence contexts.
+5. Conclude DB failure as root cause only with supporting evidence.
 
-**Không sửa `RETURNED` thành `COMMITTED` chỉ để report trông dễ đọc.**
+**Never rename `RETURNED` to `COMMITTED` just to make reports look cleaner.**
 
-### Kỹ thuật latch để phân biệt “chưa được gọi” và “đang bị chặn”
+### Latch Technique to Distinguish “Never Invoked” from “Blocked”
 
-Với test-only processor:
+With a test-only processor:
 
 ~~~java
 CountDownLatch entered = new CountDownLatch(1);
@@ -815,38 +815,38 @@ try {
     UUID id = orders.place("CUS-BLOCKED");
 
     assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
-    // Probe=ENTERED nhưng READY chưa được xác nhận.
-    // Diagnostic có thể nói đang ở handler.
+    // Probe=ENTERED yet READY is not confirmed.
+    // Diagnostics can report execution is inside the handler.
 } finally {
     release.countDown();
 }
 ~~~
 
-Đây là **skeleton được wire vào test context**, không phải chương trình độc lập. `finally` phải release gate; nếu không test sẽ gây background work leak và ảnh hưởng Testcontainers teardown. Với listener production, không dùng latch làm “cơ chế sửa” timeout.
+This is a **skeleton wired into a test context**, not a standalone program. `finally` must release the gate; otherwise the test leaks background work and affects Testcontainers teardown. Never use latches as a “fix” for timeouts on production listeners.
 
-## 8. Lấy bằng chứng từ retry và Event Publication Registry mà không bịa API
+## 8. Extracting Evidence From Retries and Event Publication Registry Without Inventing APIs
 
-Spring Modulith Event Publication Registry có thể theo dõi event publications chưa completed và được hoàn tất theo contract của listener/adapter. Cấu hình persistent registry, API inspect/recovery và tên bảng **khác nhau theo version/adapter**.
+Spring Modulith's Event Publication Registry tracks incomplete event publications and marks them complete per listener/adapter contracts. Persistent registry configuration, inspect/recovery APIs, and table names **vary by version and adapter**.
 
-### Tách các trạng thái
+### Separating States
 
-| Bằng chứng | Điều có thể kết luận | Không được suy diễn |
+| Evidence | Valid conclusion | Invalid inference |
 | --- | --- | --- |
-| `PublishedEvents` có `OrderPlaced` | Producer publish trong test | T1 commit, listener chạy |
-| Registry có publication pending | Chưa marked completed theo adapter | Event chắc chắn “mất” |
-| Registry completed | Handler xử lý theo registry semantics | External async worker đã READY |
-| Probe `ENTERED` | Listener method bắt đầu | T2 commit |
-| Probe `FAILED` | Exception trong body đã được quan sát | Toàn bộ error sau transaction proxy được ghi |
-| Read model `RETRY_WAIT` | Workflow chờ retry theo persisted state | Scheduler chắc chắn sẽ chạy đúng hạn |
-| Read model `READY` | Business outcome visible | Không còn duplicate/replay |
-| Test timeout | Deadline quan sát hết | Listener đã bị cancel |
+| `PublishedEvents` has `OrderPlaced` | Producer published in test | T1 committed, listener ran |
+| Registry has pending publication | Not marked completed per adapter | Event definitely “lost” |
+| Registry completed | Handler finished per registry semantics | External async worker is `READY` |
+| Probe `ENTERED` | Listener method began | T2 committed |
+| Probe `FAILED` | Exception observed inside body | Every post-proxy commit error captured |
+| Read model `RETRY_WAIT` | Workflow awaiting retry per persisted state | Scheduler definitely fires on time |
+| Read model `READY` | Business outcome visible | No duplicates/replays remain |
+| Test timeout | Observation deadline expired | Listener was canceled |
 
-### Adapter diagnostics có kiểm soát
+### Controlled Adapter Diagnostics
 
-Một **test-only/observability facade** nên cung cấp mệnh đề có giới hạn, ví dụ:
+A **test-only / observability facade** should provide bounded claims, for example:
 
 ~~~java
-// Pseudocode: phải triển khai theo adapter/version đang dùng.
+// Pseudocode: implement according to your adapter and version.
 record PublicationDiagnostic(
         UUID orderId,
         String state,
@@ -859,9 +859,9 @@ interface PublicationDiagnosticReader {
 }
 ~~~
 
-API `byOrderId` trong ví dụ **không phải phương thức Spring Modulith luôn có sẵn**. Nếu adapter không lưu attempt count, để `UNKNOWN` thay vì đoán 0; nếu một event fan-out tới nhiều listeners, có thể có **nhiều publication records cho cùng event ID**, cần group theo listener target và publication ID.
+The `byOrderId` API in the example **is not a built-in method always present in Spring Modulith**. If the adapter does not store attempt counts, report `UNKNOWN` instead of guessing 0; if one event fans out to multiple listeners, there may be **multiple publication records for the same event ID**, so group by listener target and publication ID.
 
-### Retry timeline cần tách ở ba lớp
+### Retry Timeline Separated Across Three Layers
 
 ~~~text
 T1_COMMIT OrderPlaced(orderId)
@@ -874,36 +874,36 @@ T1_COMMIT OrderPlaced(orderId)
   external provider success -> READY
 ~~~
 
-- **Listener invocation count** khác **gateway attempt count**.
-- **Publication completed** khác **work item READY**.
-- `FAILED` có thể là terminal hoặc tạm thời tùy state machine; báo cáo cần policy cụ thể.
-- Một event có thể được xử lý nhiều lần; `orderId`, event ID và idempotency key giúp nối trace qua attempts.
-- Nếu handler bắt exception rồi không rethrow, registry có thể đánh dấu completed sai, làm mất cơ hội recovery.
+- **Listener invocation count** differs from **gateway attempt count**.
+- **Publication completed** differs from **work item READY**.
+- `FAILED` can be terminal or transient depending on the state machine; reports need the exact policy.
+- An event may run multiple times; `orderId`, event ID, and idempotency keys stitch traces across attempts.
+- If a handler catches an exception and fails to rethrow, the registry may erroneously mark it completed, forfeiting recovery.
 
-### Không lấy root cause bằng cách xóa publication
+### Never Erase Root Causes by Deleting Publications
 
-Nếu registry pending khi test timeout, **không xóa pending record để cleanup** trước khi chụp trạng thái. Làm như vậy xóa dấu vết cần điều tra, có thể phá reliability test. Khi dữ liệu thuộc môi trường test disposable, dọn theo lifecycle đã được cô lập và sau khi đã lưu diagnostic.
+If the registry shows pending when a test times out, **never delete pending records for cleanup** before capturing state. Doing so destroys diagnostic evidence and breaks reliability tests. In disposable test environments, clean up per isolated lifecycle and only after saving diagnostics.
 
-### Bắt lỗi ở đúng mức độ
+### Pinpointing Failures at the Right Level
 
-| Failure location | Cách chẩn đoán |
+| Failure location | How to diagnose |
 | --- | --- |
-| Producer trước event | Assertion/exception cùng thread producer |
-| Listener method body | Test-only probe + structured logs; giữ exception |
-| Transaction commit sau listener return | Transaction/JPA logs + registry pending + fresh DB read |
-| External gateway | HTTP status/timeout class, attempt, idempotency key; không log token |
+| Producer before event | Assertion/exception on producer thread |
+| Listener method body | Test-only probe + structured logs; preserve exception |
+| Transaction commit after listener return | Transaction/JPA logs + pending registry + fresh DB read |
+| External gateway | HTTP status/timeout class, attempt, idempotency key; never log tokens |
 | Retry scheduler | `nextAttemptAt`, due job count, scheduling telemetry |
 | Event replay | Publication ID, listener target, completed/pending |
-| Read path | DataSource/read replica/cache/isolation diagnostics |
+| Read path | DataSource / read replica / cache / isolation diagnostics |
 
-**Nguyên tắc:** Báo cáo có bằng chứng bao nhiêu nói bấy nhiêu. `UNKNOWN` là kết luận kỹ thuật tốt hơn một “root cause” sai.
-## 9. Structured logs, tracing và quality gate CI
+**Principle:** Report only what evidence supports. `UNKNOWN` is a far better engineering conclusion than a wrong “root cause”.
+## 9. Structured Logs, Tracing, and CI Quality Gates
 
-Thông báo lỗi của JUnit là **điểm bắt đầu điều tra**, không phải toàn bộ hệ thống observability. Khi listener chạy ở thread khác hoặc sau resubmit, cần correlation ID bền qua những boundary đó.
+JUnit failure messages are the **starting point for investigation**, not the whole observability system. When listeners run on other threads or after resubmission, correlation IDs must survive across those boundaries.
 
-### Ghi log có cấu trúc ngay tại event boundary
+### Structured Logging Right at the Event Boundary
 
-Ví dụ trong listener có `OrderPlaced` công khai:
+Example inside a listener handling public `OrderPlaced`:
 
 ~~~java
 private static final Logger log =
@@ -939,34 +939,34 @@ void on(OrderPlaced event) {
 }
 ~~~
 
-Cần imports `org.slf4j.Logger`, `org.slf4j.LoggerFactory` và `java.util.UUID`; snippet này thay body listener ở mục 4. Đặt stage name **đúng thực tế**, không log `T2_COMMITTED` khi phương thức còn nằm trong transaction interceptor. Nếu cần stack trace trong log nội bộ được phép, có thể truyền throwable làm tham số cuối và áp dụng chính sách redaction/retention của đội ngũ.
+Requires importing `org.slf4j.Logger`, `org.slf4j.LoggerFactory`, and `java.util.UUID`; this snippet replaces the listener body in section 4. Name stages **accurately**: never log `T2_COMMITTED` while the method is still inside the transaction interceptor. When stack traces are permitted in internal logs, pass the throwable as the final argument while respecting your team's redaction/retention policies.
 
-### MDC và @Async
+### MDC and @Async
 
-SLF4J `MDC` thường là thread-local; **không giả định MDC từ producer thread tự chuyển sang async listener**. Có thể dùng `TaskDecorator` khi application kiểm soát executor, hoặc tracing instrumentation phù hợp để truyền context. Tuy nhiên:
+SLF4J `MDC` is typically thread-local; **never assume MDC from the producer thread automatically propagates to async listeners**. You can use a `TaskDecorator` when the application controls the executor, or appropriate tracing instrumentation to propagate context. Still:
 
-- Event payload nên mang business correlation `orderId` hoặc event ID để còn truy vết sau restart/resubmit, không chỉ tin vào MDC.
-- `TaskDecorator` phải copy/restore/clear context đúng scope, tránh ID từ task trước rò sang task sau.
-- Với persisted/replayed events, cần đọc lại correlation từ event metadata/payload; thread-local không bền qua restart.
-- Không đưa PII, access token, card number hay raw request body vào MDC hoặc build failure message.
+- Event payloads should carry business correlation `orderId` or event ID so tracing survives restarts/resubmissions rather than trusting MDC alone.
+- `TaskDecorator` must copy/restore/clear context cleanly so IDs from an earlier task never leak into the next task.
+- For persisted/replayed events, re-read correlation from event metadata/payload; thread-locals do not survive restarts.
+- Never place PII, access tokens, card numbers, or raw request bodies into MDC or build failure messages.
 
-### Log level theo giai đoạn
+### Log Levels by Stage
 
-| Giai đoạn | Mức phổ biến | Dữ liệu |
+| Stage | Common level | Data |
 | --- | --- | --- |
 | Producer accepted/published | INFO/DEBUG | `orderId`, event type, trace ID |
 | Listener entered | DEBUG | `orderId`, handler target, thread |
-| Listener failed | ERROR/WARN theo retry policy | Error **class/code**, ID, attempt |
+| Listener failed | ERROR/WARN per retry policy | Error **class/code**, ID, attempt |
 | Retry scheduled | INFO/DEBUG | `nextAttemptAt`, attempt, delay |
-| T2 outcome | INFO/DEBUG hoặc metric | READY/FAILED, committed state |
-| Timeout test | ERROR trong CI output | Last state, phase, elapsed, diagnostics |
+| T2 outcome | INFO/DEBUG or metric | `READY`/`FAILED`, committed state |
+| Test timeout | ERROR in CI output | Last state, phase, elapsed, diagnostics |
 | Registry pending | Metric/health signal | Count, age, target listener |
 
-Đối với high-volume consumers, không log INFO cho mọi poll của Awaitility (có thể tạo nhiều log và làm test chậm). Để helper giữ **last snapshot** trong bộ nhớ và chỉ in **một báo cáo khi fail**. Khi cần full timeline, dùng bounded ring buffer theo ID.
+For high-volume consumers, avoid INFO logging on every Awaitility poll (which floods logs and slows tests). Have the helper retain the **last snapshot** in memory and print **one report on failure**. When full timelines are needed, use a bounded ring buffer per ID.
 
-### CI artifacts phải đủ để tái hiện
+### CI Artifacts Must Suffice for Reproduction
 
-Ví dụ một failure artifact không chứa secrets:
+Example failure artifact containing no secrets:
 
 ~~~text
 case=AsyncTimeoutDiagnosticIT.records_useful_timeout
@@ -986,38 +986,38 @@ classification=OBSERVED_LISTENER_FAILURE
 followUp=Inspect handler exception and publication target
 ~~~
 
-`publicationState`, `replayAttempts` và `readSource` **chỉ được điền khi instrument/adapter thực sự cung cấp**. Nếu không, ghi `UNKNOWN`. Để tránh báo cáo đánh tráo dữ liệu, tách các trường **expected**, **observed**, **inferred**.
+`publicationState`, `replayAttempts`, and `readSource` are **populated only when instrumentation/adapters actually supply them**. Otherwise write `UNKNOWN`. To avoid misleading reports, separate **expected**, **observed**, and **inferred** fields.
 
-### Các tầng timeout phải được đo tách biệt
+### Timeout Layers Must Be Measured Separately
 
-| Budget | Nó giới hạn | Không được gọi là |
+| Budget | Bounds | Must not be confused with |
 | --- | --- | --- |
-| Spring context bootstrap | Start context, bean wiring, migrations | Listener execution time |
+| Spring context bootstrap | Context start, bean wiring, migrations | Listener execution time |
 | Testcontainers readiness | Database/container ready | Business event latency |
-| Producer transaction | T1 commit/rollback | Consumer T2 complete |
-| Awaitility `atMost` | Thời hạn quan sát business outcome | Cancellation của listener |
-| Gateway call timeout | Một call HTTP/JDBC | Toàn retry lifecycle |
-| Retry due time | Khi công việc tiếp theo đến hạn | Event đã mất |
-| JUnit `@Timeout` | Test method scope theo JUnit | Tắt toàn bộ Spring executor |
-| CI job timeout | Toàn bước pipeline | Root cause của từng event |
+| Producer transaction | T1 commit/rollback | Consumer T2 completion |
+| Awaitility `atMost` | Window to observe business outcome | Listener cancellation |
+| Gateway call timeout | Single HTTP/JDBC call | Full retry lifecycle |
+| Retry due time | When next attempt becomes due | Lost event |
+| JUnit `@Timeout` | Test method scope per JUnit | Shutting down global Spring executor |
+| CI job timeout | Entire pipeline step | Root cause of individual events |
 
-Nếu JUnit timeout kích hoạt trước khi helper tạo báo cáo, outer budget có thể quá thấp so với producer + await + cleanup; cần cấu hình có cơ sở. **Không tăng mọi timeout** để che handler failure, DB lock hoặc test tự giữ latch.
+If JUnit's timeout fires before the helper builds its report, the outer budget may be too tight for producer + await + cleanup; configure budgets with justification. **Never raise every timeout** to hide handler failures, DB locks, or unreleased test latches.
 
-### Quality gate theo bằng chứng
+### Evidence-Driven Quality Gates
 
 ~~~mermaid
 flowchart LR
-    PR["Pull request"] --> A["ApplicationModules.verify()"]
+    P["Pull request"] --> A["ApplicationModules.verify()"]
     A --> PUB["@ApplicationModuleTest PublishedEvents"]
     PUB --> IT["Async state + diagnostic IT"]
     IT --> FI["Failure-injection diagnostic tests"]
     FI --> REG["Retry/registry reliability"]
-    REG --> G{"Gates và diagnostics đạt?"}
-    G -- "Có" --> OK["Merge / release"]
-    G -- "Không" --> FIX["Điều tra bằng correlation ID"]
+    REG --> G{"Gates and diagnostics pass?"}
+    G -- "Yes" --> OK["Merge / release"]
+    G -- "No" --> FIX["Investigate via correlation ID"]
 ~~~
 
-Kiểm chứng kiến trúc vẫn độc lập:
+Architecture verification remains independent:
 
 ~~~java
 package com.example.shop;
@@ -1034,127 +1034,127 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-Trong codebase module, `fulfillment` nên import public `orders.OrderPlaced` thay vì `orders.internal.persistence.OrderRepository`. `ApplicationModules.verify()` bảo vệ ranh giới package/dependency, **không** chứng minh listener xử lý thành công. CI cần **cả architecture gate lẫn async diagnostic integration**.
+In the module codebase, `fulfillment` should import public `orders.OrderPlaced` instead of `orders.internal.persistence.OrderRepository`. `ApplicationModules.verify()` protects package/dependency boundaries; it does **not** prove listeners succeed. CI needs **both architecture gates and async diagnostic integration**.
 
-### Negative controls cho quality gate
+### Negative Controls for Quality Gates
 
-1. Bỏ `publishEvent`: producer `PublishedEvents` test phải fail, diagnostic listener có thể `NOT_OBSERVED`.
-2. Thay listener bằng bean không được scan: integration diagnostic phải phân biệt không có callback với callback FAILED.
-3. Cho processor ném exception: probe `FAILED` phải xuất hiện, exception được rethrow.
-4. Làm hỏng constraint ở commit T2: probe có thể `RETURNED` nhưng READY không visible; diagnostic không được tuyên bố T2 committed.
-5. Cho reader stale: test cần cho thấy khác biệt giữa primary DB và read path.
-6. Chờ retry lâu: diagnostic phải báo `RETRY_WAIT`/`nextRetryAt` chứ không nói event lost.
-7. Cho worker bị block: report cần stage `ENTERED` và mốc timeout, không tắt global executor để cleanup.
+1. Remove `publishEvent`: producer `PublishedEvents` test must fail; diagnostic listener may show `NOT_OBSERVED`.
+2. Replace listener with an unscanned bean: diagnostic integration must distinguish no callback from `FAILED` callback.
+3. Make processor throw an exception: `FAILED` probe must appear and exception must rethrow.
+4. Break a constraint on T2 commit: probe may show `RETURNED` while `READY` stays invisible; diagnostics must not claim T2 committed.
+5. Make reader stale: test must reveal discrepancy between primary DB and read path.
+6. Await a long retry: diagnostics must report `RETRY_WAIT`/`nextRetryAt` instead of “event lost”.
+7. Block the worker: report must show `ENTERED` stage and timeout point without shutting down the global executor during cleanup.
 
-**Không để test negative control cố tình đỏ trên branch chính.** Viết phép thử có chủ đích kỳ vọng báo cáo failure/diagnostic, để CI vẫn xanh khi hệ thống phát hiện đúng loại lỗi.
+**Never leave negative-control tests deliberately red on the main branch.** Write intentional tests expecting the failure/diagnostic report so CI stays green when the system detects the intended error class.
 
-## 10. Troubleshooting, bài thực hành và checklist hoàn thành
+## 10. Troubleshooting, Practice Exercises, and Completion Checklist
 
-### Quy trình chẩn đoán năm nhánh
+### Five-Branch Diagnostic Workflow
 
-Khi một test timeout, không sửa bằng `Thread.sleep` trước tiên. Đi theo thứ tự dưới đây:
+When a test times out, do not reach for `Thread.sleep` first. Follow this order:
 
 ~~~mermaid
 flowchart TD
-    T["Timeout: READY chưa thấy"] --> P{"T1 đã commit và publish?"}
-    P -- "Chưa/không rõ" --> A["Kiểm tra producer transaction, PublishedEvents"]
-    P -- "Có" --> L{"Listener ENTERED?"}
-    L -- "Không/UNKNOWN" --> B["Kiểm tra module bootstrap, executor, listener registration"]
-    L -- "Có" --> F{"FAILED trong body?"}
-    F -- "Có" --> C["Xem exception, T2 rollback, pending publication"]
-    F -- "Không hoặc RETURNED" --> D{"READY qua primary read?"}
-    D -- "Có" --> E["Sửa stale read, cache/replica/transaction"]
-    D -- "Không" --> R["Kiểm tra T2 commit, retry/backoff, DB locks"]
+    T["Timeout: READY not seen"] --> P{"T1 committed and published?"}
+    P -- "No / unknown" --> A["Check producer transaction, PublishedEvents"]
+    P -- "Yes" --> L{"Listener ENTERED?"}
+    L -- "No / UNKNOWN" --> B["Check module bootstrap, executor, listener registration"]
+    L -- "Yes" --> F{"FAILED in body?"}
+    F -- "Yes" --> C["Check exception, T2 rollback, pending publication"]
+    F -- "No or RETURNED" --> D{"READY via primary read?"}
+    D -- "Yes" --> E["Fix stale read, cache/replica/transaction"]
+    D -- "No" --> R["Check T2 commit, retry/backoff, DB locks"]
 ~~~
 
-**Nhánh không có thông tin:** Nếu test không có probe/registry, ghi `UNKNOWN`, giữ ID và bước điều tra tương ứng. “Không có record” không tự chứng minh “listener chưa bao giờ chạy”.
+**Missing-information branch:** If the test lacks probes/registry data, write `UNKNOWN`, preserve IDs, and note the corresponding next step. “No record found” does not by itself prove “the listener never ran”.
 
-### Bảng triệu chứng ↔ điều cần xác minh
+### Symptom ↔ Verification Table
 
-| Báo cáo thấy | Nguyên nhân có thể | Bước kiểm tra tiếp |
+| Report shows | Possible cause | Next check |
 | --- | --- | --- |
-| `lastCommittedView=NOT_OBSERVED`, probe UNKNOWN | Producer chưa commit, listener chưa boot, executor queue, missing event | `PublishedEvents`, service transaction, listener bean |
-| Probe `ENTERED` nhưng view không đổi | Handler kẹt, chờ lock/external API hoặc transaction chưa commit | Thread dump, DB locks, transaction logs |
-| Probe `RETURNED` nhưng READY không xuất hiện | T2 commit failure, write vào DB khác, stale reader | Constraint logs, primary DB query |
-| Probe `FAILED` với `DataIntegrityViolationException` | Unique constraint, duplicate/replay, invalid data | Key constraint, idempotency, registry |
-| `RETRY_WAIT`, nextRetryAt tương lai | Retry theo policy, không phải event lost | Attempt schedule và deadline |
-| Registry pending, business NOT_OBSERVED | Handler fail hoặc chưa completed theo adapter | Pending publication ID/target, recovery |
-| Registry completed, business PENDING | Listener chỉ enqueue work | Test downstream worker riêng |
-| Producer test xanh, consumer IT đỏ | Producer publication đúng, consumer/bootstrap lỗi | Listener registration và T2 |
-| Local pass, CI timeout | Pool starvation, I/O chậm, shared fixture, context/container race | Metrics queue, DB pool, Testcontainers lifecycle |
-| Sau timeout row xuất hiện muộn | Awaitility không cancel worker | Correlation ID, fixture isolation |
-| Test `@Transactional` không kích hoạt AFTER_COMMIT | Outer test transaction rollback | Loại outer transaction hoặc explicit commit |
-| Query đọc stale snapshot | First-level cache, long transaction, read replica | Fresh read/primary, isolation |
-| CI log thiếu correlation ID | MDC không propagate vào async thread | Event metadata, TaskDecorator/tracing |
-| Handler failure biến thành timeout | Async exception không đi về test thread | Probe/rethrow, adapter failure state |
+| `lastCommittedView=NOT_OBSERVED`, probe `UNKNOWN` | Producer uncommitted, listener unbootstrapped, executor queue, missing event | `PublishedEvents`, service tx, listener bean |
+| Probe `ENTERED` yet view unchanged | Handler stuck waiting on lock/external API or uncommitted tx | Thread dump, DB locks, transaction logs |
+| Probe `RETURNED` yet `READY` never appears | T2 commit failure, wrong DB write, stale reader | Constraint logs, primary DB query |
+| Probe `FAILED` with `DataIntegrityViolationException` | Unique constraint, duplicate/replay, invalid data | Key constraints, idempotency, registry |
+| `RETRY_WAIT`, future `nextRetryAt` | Retrying per policy, not lost event | Attempt schedule and deadline |
+| Registry pending, business `NOT_OBSERVED` | Handler failed or incomplete per adapter | Pending publication ID/target, recovery |
+| Registry completed, business `PENDING` | Listener only enqueued work | Test downstream worker separately |
+| Producer test green, consumer IT red | Producer publication ok, consumer/bootstrap broken | Listener registration and T2 |
+| Local passes, CI times out | Pool starvation, slow I/O, shared fixture, context/container race | Queue metrics, DB pool, Testcontainers lifecycle |
+| Row appears late after timeout | Awaitility does not cancel workers | Correlation ID, fixture isolation |
+| `@Transactional` test never fires `AFTER_COMMIT` | Outer test transaction rolls back | Remove outer tx or commit explicitly |
+| Query reads stale snapshot | First-level cache, long transaction, read replica | Fresh read/primary, isolation |
+| CI logs missing correlation ID | MDC not propagated across async threads | Event metadata, `TaskDecorator`/tracing |
+| Handler failure turns into timeout | Async exception never reaches test thread | Probe/rethrow, adapter failure state |
 
-### Bài thực hành
+### Practice Exercises
 
-**Bài A — Bảo đảm timeout cung cấp bằng chứng**
+**Exercise A — Ensure Timeouts Provide Evidence**
 
-Dùng `DiagnosticAwaiterTest` ở mục 6. Đổi expected `READY` thành kết quả không bao giờ xảy ra, xác nhận report có `orderId`, last state, listener evidence và `ConditionTimeoutException` là cause. Không đo exact wall-clock time bằng `assertThat(elapsed).isEqualTo(...)`.
+Use `DiagnosticAwaiterTest` from section 6. Change expected `READY` to an unachievable result and confirm the report includes `orderId`, last state, listener evidence, and `ConditionTimeoutException` as cause. Never assert exact wall-clock durations with `assertThat(elapsed).isEqualTo(...)`.
 
-**Bài B — Listener lỗi và rollback**
+**Exercise B — Listener Failure and Rollback**
 
-Chạy `AsyncTimeoutDiagnosticIT` với processor ném `IllegalStateException`. Xác nhận probe `FAILED` nhưng public read vẫn `NOT_OBSERVED`. Giải thích vì sao rethrow cần thiết để registry/transaction biết invocation thất bại.
+Run `AsyncTimeoutDiagnosticIT` with the processor throwing `IllegalStateException`. Confirm probe shows `FAILED` while public reads stay `NOT_OBSERVED`. Explain why rethrowing is required so the registry/transaction knows the invocation failed.
 
-**Bài C — RETURNED nhưng không commit**
+**Exercise C — RETURNED Without Commit**
 
-Dùng constraint hoặc failure injection tại DB commit T2 trong môi trường riêng. Xác nhận probe có thể `RETURNED` trước khi transaction fail; báo cáo không được đổi stage thành `COMMITTED`. Chỉ public query mới là oracle committed side effect.
+Use a constraint or failure injection at T2 DB commit in an isolated test. Confirm the probe can show `RETURNED` before the transaction fails; the report must never upgrade stage to `COMMITTED`. Only public queries serve as the oracle of committed side effects.
 
-**Bài D — Không có listener**
+**Exercise D — Missing Listener**
 
-Tạm exclude listener khỏi một context test chuyên biệt. Producer `PublishedEvents` vẫn có thể xanh nhưng async integration hết hạn; diagnostic phải báo `listenerProbe=NOT_OBSERVED` và gợi ý kiểm tra module bootstrap thay vì khẳng định listener exception.
+Temporarily exclude the listener from a dedicated test context. Producer `PublishedEvents` can still pass while async integration expires; diagnostics must report `listenerProbe=NOT_OBSERVED` and suggest inspecting module bootstrap rather than claiming a listener exception.
 
-**Bài E — Retry chờ có chủ đích**
+**Exercise E — Deliberate Retry Wait**
 
-Tạo work item `RETRY_WAIT` với `attempt=2` và `nextAttemptAt` tương lai. Assert diagnostic hiển thị đủ ba trường; không chạy sleep tới thời điểm đó chỉ để quan sát hiện trạng.
+Create a `RETRY_WAIT` work item with `attempt=2` and a future `nextAttemptAt`. Assert diagnostics display all three fields without sleeping until that timestamp merely to observe current state.
 
-**Bài F — Kiểm tra đọc stale**
+**Exercise F — Testing Stale Reads**
 
-Cho T2 commit task vào PostgreSQL, nhưng test giữ một transaction đọc cũ/cached view. So sánh với query transaction mới/primary; phân biệt reader bug với listener bug. Không bypass public module API trong production code.
+Have T2 commit a task in PostgreSQL while the test holds a stale read transaction / cached view. Compare with a fresh/primary read transaction; distinguish reader bugs from listener bugs. Never bypass public module APIs in production code.
 
-**Bài G — MDC và correlation**
+**Exercise G — MDC and Correlation**
 
-Log producer trên thread test và listener trên thread async. Xác nhận `orderId` xuất hiện ở cả hai qua event payload, ngay cả khi MDC không được propagate. Nếu dùng `TaskDecorator`, kiểm tra cleanup context giữa tasks.
+Log the producer on the test thread and listener on the async thread. Confirm `orderId` appears in both via event payload even when MDC does not propagate. If using `TaskDecorator`, verify context cleanup between tasks.
 
-**Bài H — Retry/publication registry**
+**Exercise H — Retry / Publication Registry**
 
-Cho listener fail, kiểm tra publication pending theo adapter thực. Ghi publication ID/target và diagnostic; trigger recovery bằng API được dự án hỗ trợ thay vì đợi production timer. Không xóa pending trước khi lưu bằng chứng.
+Fail the listener and inspect pending publications via the real adapter. Record publication ID/target and diagnostics; trigger recovery using the project-supported API rather than waiting for production timers. Never delete pending records before saving evidence.
 
-**Bài I — Quality gate**
+**Exercise I — Quality Gates**
 
-Chạy `ApplicationModules.verify()`, producer module test, async integration và negative-control diagnostic tests. Tạm sửa consumer import `orders.internal` để architecture gate đỏ; sau đó khôi phục.
+Run `ApplicationModules.verify()`, producer module tests, async integration, and negative-control diagnostic tests. Temporarily make the consumer import `orders.internal` so the architecture gate fails; then revert.
 
-### Checklist đánh giá bài test timeout
+### Timeout Test Review Checklist
 
-- [ ] Test dùng correlation `orderId`/event ID riêng cho mỗi execution.
-- [ ] Báo cáo ghi **expected** và **last observed** riêng.
-- [ ] Ghi `elapsedMs` từ `System.nanoTime()` và timeout budget rõ.
-- [ ] Không gộp producer publish, T1 commit, listener entered và T2 commit.
-- [ ] `RETURNED` không bị đặt tên nhầm là `T2_COMMITTED`.
-- [ ] Snapshot read model được lấy mới trong mỗi poll, không giữ boolean cũ.
-- [ ] Trạng thái `NOT_OBSERVED` không bị gán là terminal FAILED.
-- [ ] Lỗi đọc DB không bị `ignoreExceptions` vô điều kiện che mất.
-- [ ] Async handler failure được ghi an toàn và rethrow.
-- [ ] Probe thread-safe, theo từng event ID, không dùng static shared state thiếu isolation.
-- [ ] Có bounded retry history khi cần, không tạo map/log vô hạn.
-- [ ] Báo cáo giữ nguyên cause, không replace stack trace bằng string.
-- [ ] Khi listener probe lỗi, report vẫn giữ original timeout.
-- [ ] Có test kiểm tra chất lượng **chính report**, không chỉ test outcome.
-- [ ] Có phân biệt missing listener, executor queue, T2 exception, stale DB read.
-- [ ] Với persistent registry, status được lấy qua đúng adapter/version; UNKNOWN nếu không có dữ liệu.
-- [ ] Không gọi registry completed là toàn bộ external workflow completed.
-- [ ] Không log PII, token hoặc raw exception message không kiểm duyệt.
-- [ ] MDC/thread-local được xử lý đúng khi đi qua `@Async`.
-- [ ] Không dùng `Thread.sleep` để thay instrumentation/synchronization.
-- [ ] Timeout của Awaitility khác cancellation của worker.
-- [ ] Không shutdown shared Spring executor từ teardown một test method.
-- [ ] Có isolation cho DB/Testcontainers/fixtures nếu worker còn retry.
-- [ ] `@ApplicationModuleTest` + `PublishedEvents` bảo vệ producer contract.
-- [ ] `ApplicationModules.verify()` và CI quality gate vẫn độc lập.
+- [ ] Test uses a unique correlation `orderId`/event ID per execution.
+- [ ] Report records **expected** and **last observed** separately.
+- [ ] Records `elapsedMs` from `System.nanoTime()` and explicit timeout budget.
+- [ ] Never conflates producer publish, T1 commit, listener entered, and T2 commit.
+- [ ] `RETURNED` is never mislabeled as `T2_COMMITTED`.
+- [ ] Read-model snapshot is fetched fresh on every poll rather than reusing a stale boolean.
+- [ ] `NOT_OBSERVED` is never labeled as terminal `FAILED`.
+- [ ] DB read errors are not hidden by unconditional `ignoreExceptions`.
+- [ ] Async handler failures are safely recorded and rethrown.
+- [ ] Probes are thread-safe, keyed per event ID, with no unisolated static shared state.
+- [ ] Bounded retry history is used when needed, avoiding unbounded maps/logs.
+- [ ] Report preserves original cause instead of replacing stack traces with strings.
+- [ ] If the listener probe fails, the report still preserves the original timeout.
+- [ ] Tests verify the quality of **the report itself**, not only happy outcomes.
+- [ ] Distinguishes missing listeners, executor queues, T2 exceptions, and stale DB reads.
+- [ ] With a persistent registry, status comes from the real adapter/version; `UNKNOWN` if unavailable.
+- [ ] Registry completion is never equated with full external workflow completion.
+- [ ] Never logs PII, tokens, or unredacted raw exception messages.
+- [ ] MDC/thread-locals are handled properly across `@Async`.
+- [ ] Never uses `Thread.sleep` in place of instrumentation/synchronization.
+- [ ] Awaitility timeout is distinct from worker cancellation.
+- [ ] Shared Spring executors are never shut down from single-method teardown.
+- [ ] DB/Testcontainers/fixtures are isolated if workers may still retry.
+- [ ] `@ApplicationModuleTest` + `PublishedEvents` protect the producer contract.
+- [ ] `ApplicationModules.verify()` and CI quality gates remain independent.
 
-**Ghi nhớ:** Một timeout có thể chẩn đoán là một **báo cáo bằng chứng có giới hạn**, không phải một lời đoán. Hãy ghép `orderId` xuyên transaction T1, event publication, executor, listener T2 và public read model; lưu last snapshot và handler failure; giữ nguyên exception gốc; và ghi `UNKNOWN` khi hạ tầng không cung cấp trạng thái. Từ đó có thể phân biệt lỗi scheduling, rollback, retry, stale read và test fixture một cách có hệ thống mà không làm kiểm thử Spring Modulith chậm hơn hoặc che hồi quy kiến trúc.
+**Key takeaway:** A diagnosable timeout is a **bounded evidence report**, not a guess. Correlate `orderId` across transaction T1, event publication, executor, listener T2, and the public read model; retain the last snapshot and handler failure; preserve the original exception; and report `UNKNOWN` when infrastructure does not supply a status. This systematically distinguishes scheduling, rollback, retry, stale-read, and test-fixture faults without slowing down Spring Modulith tests or masking architectural regressions.
 
 
 

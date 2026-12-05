@@ -1,29 +1,29 @@
-# Kiểm tra ngữ nghĩa ghi lặp lại và trạng thái khi yêu cầu thất bại
+# Verifying Idempotency and State Semantics on Write Failures
 
-Trong **Spring Data LDAP**, một thao tác ghi thường được gọi qua repository ODM hoặc `LdapTemplate`. Ví dụ: tạo người dùng, sửa email, thêm membership, xóa entry hoặc đổi DN. Ứng dụng production phải xử lý một tình huống khó: client đã gửi yêu cầu tới LDAP server nhưng không nhận được response.
+In **Spring Data LDAP**, write operations are typically invoked via an ODM repository or `LdapTemplate`. Examples include creating users, updating emails, adding memberships, deleting entries, or renaming DNs. Production applications must handle a difficult scenario: the client sent a request to the LDAP server, yet received no response.
 
-Một timeout hoặc connection reset **không chứng minh thao tác chưa được thực hiện**. Server có thể đã ghi dữ liệu thành công rồi response bị mất trên đường về. Nếu client gửi lại yêu cầu một cách mù quáng, dữ liệu có thể bị ghi hai lần, bộ đếm tăng hai lần, entry bị xóa nhầm hoặc thao tác rename rơi vào trạng thái khó xác định.
+A timeout or connection reset **does not prove the operation was not executed**. The server may have committed the data successfully while the response was lost on the return path. If the client blindly resends the request, data may be written twice, counters incremented twice, an entry deleted erroneously, or a rename operation left in an ambiguous state.
 
-Bài học này tập trung vào ba câu hỏi:
+This lesson focuses on three questions:
 
-1. Nếu gửi lại cùng một thao tác LDAP, trạng thái directory có giữ nguyên hay thay đổi thêm?
-2. Khi request thất bại, làm sao phân biệt thao tác chưa chạy, đã bị từ chối và đã chạy nhưng mất response?
-3. Làm thế nào để thiết kế retry, đối soát, transaction bù trừ và kiểm thử sự cố an toàn?
+1. If the same LDAP operation is resent, does the directory state remain unchanged or change further?
+2. When a request fails, how do you distinguish "not executed", "rejected", and "executed with lost response"?
+3. How do you design retries, reconciliation, compensating transactions, and failure testing safely?
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt idempotent operation và non-idempotent operation.
-- Hiểu tính nguyên tử của một LDAP operation và giới hạn giữa nhiều operation.
-- Đánh giá Add, Modify, Delete, ModifyDN và các thao tác Spring LDAP.
-- Xử lý trạng thái không xác định sau timeout hoặc mất kết nối.
-- Thiết kế idempotency key, operation marker và reconciliation.
-- Dùng Assertion Control để cập nhật có điều kiện khi server hỗ trợ.
-- Hiểu giới hạn của `@Transactional` và transaction bù trừ trong Spring LDAP.
-- Viết integration test mô phỏng mất response sau khi server đã ghi.
+- Distinguish idempotent operations from non-idempotent operations.
+- Understand single-operation atomicity in LDAP and boundaries across multiple operations.
+- Evaluate Add, Modify, Delete, ModifyDN, and Spring LDAP operations.
+- Handle unknown state after timeouts or dropped connections.
+- Design idempotency keys, operation markers, and reconciliation.
+- Use Assertion Control for conditional updates when supported by the server.
+- Understand the limits of `@Transactional` and compensating transactions in Spring LDAP.
+- Write integration tests simulating a lost response after the server has written.
 
-## 1. Vấn đề: server có thể đã ghi dù client báo lỗi
+## 1. The Problem: The Server May Have Written Even When the Client Reports an Error
 
-Giả sử API nhận yêu cầu đổi email nhân viên:
+Suppose an API receives a request to change an employee's email:
 
 ```text
 Client                  Application                  LDAP server
@@ -33,67 +33,67 @@ Client                  Application                  LDAP server
   |                         | Modify email                 |
   |                         |----------------------------->|
   |                         |                              |
-  |                         |                   Ghi thành công
+  |                         |                   Write succeeded
   |                         |                              |
   |                         |<-----------------------------|
   |                         |       ModifyResponse success |
   |                         X                              |
-  |                   Kết nối bị ngắt                       |
+  |                   Connection dropped                   |
   |                                                        |
-  |  Client không nhận response                             |
+  |  Client receives no response                           |
   |<-------------------------------------------------------|
   |                                                        |
-  | Retry request?                                          |
+  | Retry request?                                         |
   |                                                        |
 ```
 
-Server đã cập nhật email, nhưng application không biết điều đó vì response không tới được nơi gọi. Nếu application trả lỗi 504 rồi client gửi lại, cùng một yêu cầu có thể được thực hiện lần nữa.
+The server updated the email, yet the application does not know it because the response never reached the caller. If the application returns 504 and the client retries, the same request may execute again.
 
-Đây là vấn đề phân tán phổ biến: **kết quả của operation và việc client nhận được response là hai sự kiện khác nhau**.
+This is a classic distributed-systems reality: **whether an operation occurred and whether the client received the response are two separate events**.
 
-### 1.1. Bốn trạng thái cần phân biệt
+### 1.1. Four states to distinguish
 
-| Trạng thái | Điều đã biết | Hành động |
+| State | What Is Known | Action |
 | --- | --- | --- |
-| Chưa gửi | Lỗi xảy ra trước khi request được gửi tới LDAP | Có thể thử lại nếu đầu vào còn hợp lệ |
-| Bị từ chối rõ ràng | LDAP trả response với result code lỗi | Xử lý theo mã lỗi; không retry nếu lỗi dữ liệu/quyền |
-| Thành công rõ ràng | LDAP trả response success | Ghi nhận operation đã áp dụng |
-| Không xác định | Request có thể đã tới server nhưng client không nhận response | Đối soát directory trước khi retry |
+| Not sent | Failure occurred before the request was sent to LDAP | Safe to retry if input remains valid |
+| Explicitly rejected | LDAP returned a response with an error result code | Handle per error code; do not retry data/permission errors |
+| Explicitly succeeded | LDAP returned a success response | Record that the operation was applied |
+| Unknown | Request may have reached the server while client missed the response | Reconcile directory state before retrying |
 
-Không nên gom mọi exception thành “LDAP thất bại”. Đặc biệt, `CommunicationException` hoặc timeout có thể xảy ra trước, trong hoặc sau khi server xử lý request. Chỉ exception class thường không đủ để xác định operation đã được áp dụng hay chưa.
+Never collapse every exception into "LDAP failed". In particular, `CommunicationException` or a timeout can happen before, during, or after the server processes the request. The exception class alone is usually insufficient to tell whether the operation took effect.
 
-### 1.2. HTTP timeout không hủy chắc chắn LDAP operation
+### 1.2. HTTP timeouts do not reliably cancel LDAP operations
 
-Khi gateway hoặc client HTTP hết deadline:
+When a gateway or HTTP client hits its deadline:
 
-- Client có thể ngừng chờ.
-- Application có thể nhận tín hiệu đóng kết nối HTTP.
-- LDAP operation đã gửi có thể vẫn đang được server xử lý.
-- Application thread có thể chỉ phát hiện timeout sau khi operation kết thúc hoặc connection bị lỗi.
+- The client may stop waiting.
+- The application may observe HTTP connection closure.
+- The already-sent LDAP operation may still be executing on the server.
+- The application thread may detect the timeout only after the operation finishes or the connection drops.
 
-Vì vậy, không được suy ra rằng HTTP 504 đồng nghĩa LDAP chưa thay đổi dữ liệu. Cần có operation ID hoặc cơ chế tra cứu trạng thái để caller biết cách tiếp tục.
+Therefore, never infer that HTTP 504 means LDAP did not alter data. Provide an operation ID or status-lookup mechanism so callers know how to proceed.
 
-### 1.3. Exactly-once không tự có từ retry
+### 1.3. Exactly-once does not come automatically from retries
 
-Retry chỉ gửi lại request. Nó không tự bảo đảm request chỉ được áp dụng đúng một lần.
+Retries merely resend requests. They do not guarantee an operation is applied once.
 
-| Cơ chế | Bảo đảm |
+| Mechanism | Guarantee |
 | --- | --- |
-| Gửi một lần | Tránh retry duplicate nhưng có thể bỏ lỡ operation nếu request chưa tới server |
-| Retry vô hạn | Tăng khả năng cuối cùng request được xử lý, nhưng có thể lặp side effect |
-| Retry có giới hạn | Kiểm soát tải và thời gian; vẫn cần reconciliation |
-| Idempotency key + lưu trạng thái | Nhận diện các lần gọi cùng một operation nếu hệ thống ghi nhận key đúng cách |
-| Conditional update/assertion | Ngăn update nếu trạng thái hiện tại không còn thỏa điều kiện |
+| Send once | Avoids duplicate retries, yet may miss the operation if the request never reached the server |
+| Infinite retries | Increases likelihood of eventual processing, yet may repeat side effects |
+| Bounded retries | Controls load and duration; still requires reconciliation |
+| Idempotency key + state store | Recognizes repeated calls for the same operation if the system records keys properly |
+| Conditional update / assertion | Prevents updates if current state no longer meets the condition |
 
-Không có idempotency key nào tự có hiệu lực trong LDAP. Ứng dụng phải lưu hoặc đưa key vào dữ liệu directory theo một thiết kế có thể kiểm tra.
+No idempotency key takes effect automatically inside LDAP. The application must store the key or embed it in directory data under a verifiable design.
 
-## 2. Tính nguyên tử của LDAP operation
+## 2. Atomicity of LDAP Operations
 
-LDAP không cung cấp transaction đa entry mặc định, nhưng từng update operation theo RFC 4511 có tính nguyên tử ở phạm vi operation.
+LDAP does not provide default multi-entry transactions, yet each individual update operation under RFC 4511 is atomic at the operation scope.
 
-### 2.1. Một ModifyRequest có nhiều thay đổi vẫn là một operation
+### 2.1. One `ModifyRequest` with multiple changes is still one operation
 
-Một LDAP ModifyRequest có thể chứa nhiều change:
+An LDAP `ModifyRequest` can contain multiple changes:
 
 ```text
 ModifyRequest
@@ -104,17 +104,17 @@ ModifyRequest
     3. ADD description = profile-reviewed
 ```
 
-Theo RFC 4511, server phải thực hiện toàn bộ danh sách change theo thứ tự đã gửi như **một thao tác nguyên tử**:
+Under RFC 4511, the server must apply the entire change list in the submitted order as **one atomic operation**:
 
-- Nếu ModifyResponse trả lỗi, client có thể kỳ vọng không change nào trong request được áp dụng.
-- Nếu ModifyResponse trả success, toàn bộ change đã được áp dụng.
-- Nếu client không nhận được ModifyResponse, client không thể xác định change đã được áp dụng hay chưa.
+- If `ModifyResponse` returns an error, the client can expect none of the changes in that request were applied.
+- If `ModifyResponse` returns success, all changes were applied.
+- If the client receives no `ModifyResponse`, the client cannot determine whether the changes were applied.
 
-Tính nguyên tử này chỉ áp dụng cho **một ModifyRequest trên một entry**. Hai ModifyRequest riêng biệt hoặc ModifyRequest trên hai entry không tự trở thành một transaction.
+This atomicity applies only to **one `ModifyRequest` on one entry**. Two separate `ModifyRequest`s or modifications across two entries do not automatically form a transaction.
 
-### 2.2. Nhiều operation không nguyên tử cùng nhau
+### 2.2. Multiple operations are not atomic together
 
-Ví dụ quy trình tạo nhân viên và thêm vào nhóm:
+Example workflow creating an employee and adding them to a group:
 
 ```text
 1. Add uid=lan,ou=people,...
@@ -122,126 +122,126 @@ Ví dụ quy trình tạo nhân viên và thêm vào nhóm:
    ADD member: uid=lan,ou=people,...
 ```
 
-Nếu bước 1 thành công và bước 2 thất bại, entry nhân viên đã tồn tại nhưng membership chưa được thêm. LDAP không tự rollback bước 1.
+If step 1 succeeds and step 2 fails, the employee entry exists while the membership has not been added. LDAP does not automatically roll back step 1.
 
-Ứng dụng cần:
+The application needs to:
 
-- Ghi lại từng bước và trạng thái.
-- Có thể tiếp tục bước còn thiếu.
-- Hoặc thực hiện compensating action nếu nghiệp vụ cho phép.
-- Có reconciliation để tìm trạng thái dở dang sau crash/restart.
+- Record each step and its status.
+- Resume the missing step when appropriate.
+- Or perform a compensating action if business rules allow.
+- Provide reconciliation to detect half-completed states after crashes/restarts.
 
-### 2.3. So sánh phạm vi nguyên tử
+### 2.3. Comparing atomicity scopes
 
-| Phạm vi | Nguyên tử mặc định? | Ghi chú |
+| Scope | Atomic by Default? | Notes |
 | --- | --- | --- |
-| Một AddRequest | Có, trong phạm vi tạo entry | Entry được tạo hoặc operation thất bại |
-| Một ModifyRequest với nhiều ModificationItem | Có | Toàn bộ danh sách change là một operation |
-| Một DeleteRequest | Có | Xóa một entry lá |
-| Một ModifyDNRequest | Có | Đổi tên/di chuyển entry theo một operation |
-| Hai ModifyRequest liên tiếp | Không | Operation đầu có thể thành công, operation sau thất bại |
-| Add entry rồi thêm membership ở entry khác | Không | Cần workflow hoặc transaction extension |
-| Nhiều operation trong Spring compensating transaction | Có cơ chế bù trừ phía client | Không phải transaction server-side thực sự |
+| One `AddRequest` | Yes, for entry creation | Entry is created or operation fails |
+| One `ModifyRequest` with multiple `ModificationItem`s | Yes | Entire change list is one operation |
+| One `DeleteRequest` | Yes | Deletes one leaf entry |
+| One `ModifyDNRequest` | Yes | Renames/moves entry in one operation |
+| Two consecutive `ModifyRequest`s | No | First operation may succeed while second fails |
+| Add entry then add membership on another entry | No | Requires workflow or transaction extension |
+| Multiple operations in Spring compensating transaction | Client-side compensation mechanism | Not a true server-side transaction |
 
-## 3. Idempotency: gửi lại mà không tạo thêm thay đổi nghiệp vụ
+## 3. Idempotency: Resending Without Creating Further Business Changes
 
-Một operation là **idempotent** nếu thực hiện một lần hoặc nhiều lần với cùng điều kiện đầu vào tạo ra cùng trạng thái cuối cùng.
+An operation is **idempotent** if executing it once or multiple times under the same input conditions yields the same final state.
 
-Ví dụ:
+Example:
 
 ```text
-Đặt mail = lan@example.org
+Set mail = lan@example.org
 
-Lần 1: mail -> lan@example.org
-Lần 2: mail -> lan@example.org
-Lần 3: mail -> lan@example.org
+Attempt 1: mail -> lan@example.org
+Attempt 2: mail -> lan@example.org
+Attempt 3: mail -> lan@example.org
 
-Trạng thái cuối vẫn là:
+Final state remains:
 mail = lan@example.org
 ```
 
-Ngược lại:
+Conversely:
 
 ```text
-Tăng loginCount thêm 1
+Increment loginCount by 1
 
-Lần 1: 10 -> 11
-Lần 2: 11 -> 12
-Lần 3: 12 -> 13
+Attempt 1: 10 -> 11
+Attempt 2: 11 -> 12
+Attempt 3: 12 -> 13
 ```
 
-Gửi lại cùng yêu cầu đã làm thay đổi trạng thái nhiều lần.
+Resending the same request mutated state multiple times.
 
-### 3.1. Idempotent không có nghĩa response giống nhau
+### 3.1. Idempotent does not mean identical responses
 
-Một request lặp lại có thể nhận result code khác:
+A repeated request can receive a different result code:
 
-- Lần đầu Delete trả success.
-- Lần sau Delete trả noSuchObject vì entry đã bị xóa.
+- First Delete returns `success`.
+- Second Delete returns `noSuchObject` because the entry was already deleted.
 
-Trạng thái mong muốn “entry không còn tồn tại” vẫn đúng. Vì vậy cần phân biệt:
+The desired state ("entry no longer exists") still holds. Therefore, distinguish:
 
-- **Idempotent state:** trạng thái directory cuối cùng không đổi khi lặp.
-- **Idempotent response:** response của mọi lần gọi giống nhau.
+- **Idempotent state:** final directory state does not change upon repetition.
+- **Idempotent response:** every invocation returns the same response.
 
-LDAP không tự cung cấp idempotent response cho mọi thao tác. Ứng dụng có thể thiết kế idempotent state và quy tắc reconciliation để trả kết quả nghiệp vụ nhất quán.
+LDAP does not natively provide idempotent responses for all operations. The application can design idempotent states and reconciliation rules to return consistent business outcomes.
 
-### 3.2. Idempotency phải xét side effect phụ
+### 3.2. Idempotency must account for secondary side effects
 
-Một Replace cùng giá trị có thể giữ nguyên giá trị business attribute, nhưng server vẫn có thể cập nhật operational attribute như `modifyTimestamp` hoặc ghi audit event. Vì vậy cần nói rõ idempotency đang xét:
+A Replace with the same value may preserve business attribute values, yet the server may still update operational attributes like `modifyTimestamp` or record audit events. Therefore, clarify what level of idempotency you are evaluating:
 
-- Trạng thái business attribute.
-- Toàn bộ entry bao gồm operational attributes.
-- Event/audit side effect.
-- Kết quả trả về cho caller.
+- Business attribute state.
+- Entire entry including operational attributes.
+- Event/audit side effects.
+- Response returned to the caller.
 
-Đừng tuyên bố “hoàn toàn không có side effect” chỉ vì giá trị field chính không đổi.
+Do not claim "zero side effects whatsoever" merely because the primary field value did not change.
 
-## 4. Ngữ nghĩa ghi lặp lại theo từng operation
+## 4. Retry Semantics by Operation
 
-Các operation LDAP không có cùng tính chất. Bảng sau giúp xác định hành vi trước khi xây retry.
+LDAP operations do not share the same properties. This table helps characterize behavior before building retries.
 
-| Operation | Gửi lại sau khi lần đầu có thể thành công | Đánh giá |
+| Operation | Resending After First Attempt Might Have Succeeded | Assessment |
 | --- | --- | --- |
-| Add entry | Thường nhận entryAlreadyExists | Không idempotent về response; cần kiểm tra entry và operation identity |
-| Modify REPLACE giá trị cố định | Đưa attribute về cùng giá trị đích | Thường idempotent về business state |
-| Modify ADD giá trị | Có thể nhận attributeOrValueExists | Không nên retry mù quáng |
-| Modify DELETE giá trị | Có thể nhận noSuchAttribute nếu giá trị đã bị xóa | Cần đọc lại và xác minh trạng thái |
-| Modify REPLACE attribute bằng tập rỗng | Xóa attribute nếu tồn tại; bỏ qua nếu không tồn tại | Có thể idempotent về trạng thái |
-| Modify-Increment | Mỗi lần gửi tăng thêm một lượng | Không idempotent |
-| Delete entry | Lần sau có thể nhận noSuchObject | Có thể idempotent về trạng thái “đã vắng mặt” nếu xác minh đúng entry |
-| ModifyDN/rename | DN cũ có thể không còn, DN mới có thể đã tồn tại | Cần kiểm tra cả DN cũ và DN mới |
-| Compare/Search/Lookup | Không sửa directory | Thường an toàn để đọc lại, nhưng kết quả có thể đổi do concurrent update |
+| Add entry | Usually receives `entryAlreadyExists` | Not response-idempotent; check entry and operation identity |
+| Modify REPLACE fixed value | Sets attribute to the same target value | Usually idempotent in business state |
+| Modify ADD value | May receive `attributeOrValueExists` | Do not retry blindly |
+| Modify DELETE value | May receive `noSuchAttribute` if value was already removed | Re-read and verify state |
+| Modify REPLACE attribute with empty set | Removes attribute if present; no-op if absent | Generally state-idempotent |
+| Modify-Increment | Each send increments again | Non-idempotent |
+| Delete entry | Subsequent attempt may receive `noSuchObject` | Can be state-idempotent ("absent") if exact entry verified |
+| ModifyDN / rename | Old DN may be gone, new DN may already exist | Check both old DN and new DN |
+| Compare / Search / Lookup | Does not mutate directory | Generally safe to re-read, though results may reflect concurrent updates |
 
-Result code và exception cụ thể còn phụ thuộc server/provider. Hãy kiểm thử với directory product thực tế.
+Exact result codes and exceptions depend on server/provider. Test against your actual directory product.
 
-## 5. Add: không coi entryAlreadyExists là thành công ngay lập tức
+## 5. Add: Do Not Treat `entryAlreadyExists` as Immediate Success
 
-LDAP Add chỉ thành công nếu DN đích chưa tồn tại. Nếu request đầu đã tạo entry nhưng response bị mất, lần retry có thể trả `entryAlreadyExists (68)`.
+LDAP Add succeeds only if the target DN does not yet exist. If the first request created the entry while the response was lost, a retry may return `entryAlreadyExists (68)`.
 
-### 5.1. Tình huống duplicate Add
+### 5.1. Duplicate Add scenario
 
 ```text
 Add uid=lan
      |
      v
-Server tạo entry thành công
+Server creates entry successfully
      |
      v
-Response bị mất
+Response is lost
      |
      v
-Client retry Add uid=lan
+Client retries Add uid=lan
      |
      v
 entryAlreadyExists
 ```
 
-Không nên xử lý mọi `entryAlreadyExists` như success. Có thể một request khác đã tạo entry cùng DN với nội dung khác.
+Never treat every `entryAlreadyExists` as success. Another request might have created an entry at the same DN with different content.
 
-### 5.2. Dùng DN ổn định và operation marker
+### 5.2. Using stable DNs and operation markers
 
-Nếu schema cho phép, có thể đưa một request ID vào entry ngay trong AddRequest:
+If the schema permits, embed a request ID in the entry inside the `AddRequest`:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -256,41 +256,41 @@ mail: lan@example.org
 applicationOperationId: req-2026-000184
 ```
 
-Khi retry và nhận entryAlreadyExists:
+When retrying and receiving `entryAlreadyExists`:
 
-1. Lookup DN đã định.
-2. Đọc applicationOperationId.
-3. Nếu marker khớp request ID và dữ liệu cần thiết khớp, có thể kết luận lần Add trước đã áp dụng.
-4. Nếu marker khác hoặc dữ liệu khác, trả conflict để xử lý.
-5. Nếu không có marker, không thể chứng minh entry hiện có do request trước tạo; cần quy tắc nghiệp vụ riêng.
+1. Look up the target DN.
+2. Read `applicationOperationId`.
+3. If the marker matches the request ID and key data matches, conclude the prior Add was applied.
+4. If the marker or data differs, return a conflict for handling.
+5. If no marker exists, you cannot prove the prior request created the existing entry; apply dedicated business rules.
 
-Attribute marker phải được directory schema cho phép, có ACL phù hợp và được giữ đủ lâu để xử lý retry trễ. Nếu không thể thêm attribute tùy chỉnh, có thể dùng operation ledger bền vững ở tầng ứng dụng, nhưng phải thiết kế reconciliation vì ledger và LDAP không có transaction chung mặc định.
+The marker attribute must be allowed by the directory schema, have proper ACLs, and be retained long enough to handle delayed retries. If custom attributes cannot be added, use a durable application-level operation ledger with reconciliation, since the ledger and LDAP do not share a default transaction.
 
-### 5.3. Không so sánh mỗi DN
+### 5.3. Do not compare DNs alone
 
-DN chỉ xác định vị trí entry. DN tồn tại không chứng minh nội dung của entry là kết quả của request hiện tại.
+A DN only identifies entry location. An existing DN does not prove the entry's contents came from the current request.
 
-Ví dụ hai request cùng tạo:
+For example, two requests both create:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org
 ```
 
-Request A muốn mail `lan@example.org`; request B muốn mail `lan.contractor@example.org`. Khi A nhận entryAlreadyExists, không thể tự kết luận A đã thành công chỉ vì DN tồn tại.
+Request A intends mail `lan@example.org`; request B intends mail `lan.contractor@example.org`. When A receives `entryAlreadyExists`, it cannot assume A succeeded merely because the DN exists.
 
-Hãy so sánh operation ID, business key, version và các attribute quan trọng.
+Compare the operation ID, business key, version, and critical attributes.
 
-## 6. Modify: phân biệt ADD, DELETE và REPLACE
+## 6. Modify: Distinguishing ADD, DELETE, and REPLACE
 
-LDAP ModifyRequest có danh sách thay đổi. Các kiểu change chuẩn gồm:
+An LDAP `ModifyRequest` holds a list of modifications. Standard change types are:
 
-- `ADD_ATTRIBUTE`: thêm giá trị vào attribute.
-- `REMOVE_ATTRIBUTE`: xóa giá trị hoặc toàn bộ attribute.
-- `REPLACE_ATTRIBUTE`: thay toàn bộ giá trị hiện có bằng tập giá trị mới.
+- `ADD_ATTRIBUTE`: adds values to an attribute.
+- `REMOVE_ATTRIBUTE`: removes specific values or the entire attribute.
+- `REPLACE_ATTRIBUTE`: replaces all existing values with a new value set.
 
-### 6.1. REPLACE giá trị đích thường phù hợp với retry
+### 6.1. REPLACE with a target value usually fits retries well
 
-Ví dụ:
+Example:
 
 ```java
 import javax.naming.directory.BasicAttribute;
@@ -306,23 +306,23 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] {replaceMail});
 ```
 
-Gửi lại cùng REPLACE sẽ đặt attribute mail về cùng giá trị. Đây thường là cách phù hợp khi API biểu diễn yêu cầu theo dạng **desired state**:
+Resending the same REPLACE sets `mail` to the same value. This usually works well when APIs express requests as **desired state**:
 
 ```text
-Đặt mail thành lan@example.org
+Set mail to lan@example.org
 ```
 
-thay vì command mang tính cộng dồn:
+rather than additive commands:
 
 ```text
-Thêm một email mới
+Add a new email
 ```
 
-Tuy nhiên, Replace toàn bộ attribute đa trị có thể ghi đè giá trị do một client khác vừa thêm. Muốn tránh lost update, cần version/assertion control hoặc quy tắc đồng bộ rõ ràng.
+However, replacing an entire multi-valued attribute can overwrite a value just added by another client. To avoid lost updates, use version/assertion controls or explicit synchronization rules.
 
-### 6.2. ADD cùng giá trị có thể lỗi khi retry
+### 6.2. ADD of the same value can fail on retry
 
-Ví dụ:
+Example:
 
 ```java
 ModificationItem addDescription = new ModificationItem(
@@ -330,13 +330,13 @@ ModificationItem addDescription = new ModificationItem(
         new BasicAttribute("description", "profile-reviewed"));
 ```
 
-Nếu lần đầu đã thêm giá trị, lần sau có thể nhận `attributeOrValueExists (20)`. Đây không nhất thiết là lỗi dữ liệu cuối cùng; nhưng ứng dụng phải đọc lại để xác minh giá trị tồn tại và có đúng operation identity hay không.
+If the first attempt added the value, the second may receive `attributeOrValueExists (20)`. That is not necessarily a fatal data error, yet the application must re-read to confirm the value exists with the expected operation identity.
 
-Nếu nghiệp vụ chỉ cần “đảm bảo giá trị này tồn tại”, có thể thiết kế theo desired state: đọc giá trị hiện tại, chỉ gửi Add khi chưa có, hoặc dùng assertion control để xử lý điều kiện cạnh tranh. Đọc rồi Add riêng biệt có race condition nếu nhiều client cùng chạy.
+If business logic only means "ensure this value exists", design around desired state: read current values, send Add only if absent, or use assertion controls for concurrency. Separate read-then-Add has a race condition if multiple clients run concurrently.
 
-### 6.3. DELETE giá trị có thể báo noSuchAttribute khi lặp
+### 6.3. DELETE of a value can report `noSuchAttribute` on repeat
 
-Ví dụ:
+Example:
 
 ```java
 ModificationItem removeDescription = new ModificationItem(
@@ -344,15 +344,15 @@ ModificationItem removeDescription = new ModificationItem(
         new BasicAttribute("description", "profile-reviewed"));
 ```
 
-Nếu lần đầu đã xóa giá trị, lần sau có thể nhận `noSuchAttribute (16)`. Nếu mục tiêu nghiệp vụ là “giá trị không còn tồn tại”, trạng thái hiện tại có thể đã đúng. Nhưng nếu entry không tồn tại hoặc caller không có quyền đọc, không được tự suy luận rằng thao tác trước đã thành công.
+If the first attempt removed the value, the next attempt may receive `noSuchAttribute (16)`. If the business goal is "value no longer exists", the current state may already satisfy it. However, if the entry does not exist or the caller lacks read access, never infer the prior operation succeeded.
 
-### 6.4. Replace với tập rỗng
+### 6.4. Replace with an empty set
 
-RFC 4511 quy định Replace không có giá trị sẽ xóa toàn bộ attribute nếu attribute tồn tại; nếu không tồn tại thì bỏ qua. Điều này hữu ích khi đặt trạng thái “attribute không có giá trị”, nhưng cần phân biệt với việc xóa một giá trị cụ thể khỏi attribute đa trị.
+RFC 4511 specifies that Replace with no values deletes the entire attribute if present, and is ignored if absent. This is useful for asserting "attribute has no values", though it must be distinguished from deleting one specific value from a multi-valued attribute.
 
-### 6.5. Increment không an toàn khi retry
+### 6.5. Increment is unsafe to retry
 
-Một số directory hỗ trợ LDAP Modify-Increment theo RFC 4525:
+Some directories support LDAP Modify-Increment per RFC 4525:
 
 ```text
 loginCount: 10
@@ -360,15 +360,15 @@ loginCount: 10
 INCREMENT loginCount by 1
     -> 11
 
-Retry cùng operation
+Retry same operation
     -> 12
 ```
 
-Modify-Increment là extension, không phải mọi server đều hỗ trợ. Server hỗ trợ có thể công bố OID feature `1.3.6.1.1.14` ở root DSE. Dù operation được thực hiện nguyên tử, việc gửi lại cùng increment vẫn làm tăng thêm lần nữa. Cần operation ID, assertion hoặc một thiết kế khác nếu yêu cầu “mỗi request chỉ tăng một lần”.
+Modify-Increment is an extension, not supported by every server. Supporting servers advertise feature OID `1.3.6.1.1.14` in the root DSE. Even though the operation executes atomically, resending the same increment adds again. Use an operation ID, assertion, or another design when "increment once per request" is required.
 
-### 6.6. Một ModifyRequest chứa nhiều change
+### 6.6. One `ModifyRequest` containing multiple changes
 
-Nếu một request thay mail, telephoneNumber và description trên cùng entry, hãy gửi trong một ModifyRequest khi chúng thuộc cùng một thay đổi nghiệp vụ:
+If one request updates `mail`, `telephoneNumber`, and `description` on the same entry, send them in a single `ModifyRequest` when they represent one business change:
 
 ```java
 ModificationItem[] changes = {
@@ -388,50 +388,50 @@ ldapTemplate.modifyAttributes(
         changes);
 ```
 
-Server áp dụng danh sách này nguyên tử. Nếu response trả lỗi, không change nào được áp dụng; nếu response bị mất, vẫn phải đối soát toàn bộ trạng thái.
+The server applies this list atomically. If the response returns an error, none of the changes are applied; if the response is lost, reconcile the entire state.
 
-## 7. Delete: entry vắng mặt có thể là trạng thái mong muốn
+## 7. Delete: An Absent Entry May Be the Desired State
 
-LDAP Delete xóa một entry lá. Nếu request đầu thành công nhưng response bị mất, retry có thể nhận `noSuchObject (32)` vì DN không còn tồn tại.
+LDAP Delete removes a leaf entry. If the first request succeeded while the response was lost, a retry may receive `noSuchObject (32)` because the DN no longer exists.
 
-Nếu API biểu diễn desired state:
-
-```text
-Đảm bảo uid=lan không còn tồn tại
-```
-
-thì việc DN đã vắng mặt có thể thỏa yêu cầu. Nhưng cần kiểm tra:
-
-- DN có đúng entry mục tiêu không?
-- Entry có bị di chuyển sang DN khác không?
-- Caller có quyền đọc trạng thái không?
-- Đang đọc từ node/replica có dữ liệu mới nhất không?
-- Có tombstone hoặc audit marker để xác nhận nguyên nhân xóa không?
-
-Nếu API biểu diễn command:
+If the API expresses desired state:
 
 ```text
-Xóa đúng entry mà request này sở hữu
+Ensure uid=lan no longer exists
 ```
 
-thì chỉ thấy DN vắng mặt chưa đủ để chứng minh request hiện tại đã xóa entry. Có thể một quản trị viên hoặc request khác đã xóa trước đó.
+then an absent DN may satisfy the request. Still verify:
 
-### 7.1. Delete không phải lúc nào cũng xóa subtree
+- Does the DN identify the exact target entry?
+- Was the entry moved to another DN?
+- Does the caller have permission to read state?
+- Are you reading from a node/replica with up-to-date data?
+- Is there a tombstone or audit marker confirming the deletion reason?
 
-LDAP Delete chuẩn chỉ xóa entry lá. Nếu entry có subordinate, server có thể từ chối. Một helper xóa recursive trong Spring LDAP có thể thực hiện nhiều thao tác delete theo thứ tự, không phải một DeleteRequest duy nhất. Khi có lỗi giữa chừng, một phần subtree có thể đã bị xóa.
+If the API expresses a command:
 
-Đối với recursive delete:
+```text
+Delete the exact entry owned by this request
+```
 
-- Ghi lại danh sách DN hoặc checkpoint.
-- Xác định thứ tự xóa.
-- Có chính sách khôi phục/đối soát.
-- Không giả định toàn subtree được xóa nguyên tử.
+then merely observing the DN absent is insufficient to prove the current request deleted it. An administrator or another request may have deleted it earlier.
 
-## 8. Rename/ModifyDN: kiểm tra cả DN cũ và DN mới
+### 7.1. Delete does not always remove a subtree
 
-Một thao tác ModifyDN có thể đổi RDN, chuyển entry sang parent khác hoặc cả hai. Nếu request thành công nhưng response bị mất, retry với DN cũ có thể báo không tìm thấy entry.
+Standard LDAP Delete removes only a leaf entry. If the entry has subordinates, the server rejects it. A recursive delete helper in Spring LDAP performs multiple delete operations in order rather than a single `DeleteRequest`. On a mid-way error, part of the subtree may already be deleted.
 
-Ví dụ:
+For recursive deletes:
+
+- Record the DN list or checkpoints.
+- Define deletion order.
+- Have recovery/reconciliation policies.
+- Never assume the entire subtree is deleted atomically.
+
+## 8. Rename / ModifyDN: Check Both the Old DN and the New DN
+
+A `ModifyDN` operation can rename an RDN, move an entry to a new parent, or both. If the request succeeded while the response was lost, retrying with the old DN reports entry not found.
+
+Example:
 
 ```text
 OLD:
@@ -441,30 +441,30 @@ NEW:
 uid=lan,ou=former-employees,dc=example,dc=org
 ```
 
-Sau timeout:
+After a timeout:
 
-1. Lookup DN cũ.
-2. Lookup DN mới.
-3. Nếu DN cũ không còn và DN mới tồn tại, kiểm tra entryUUID/business ID/operation marker.
-4. Nếu DN mới là đúng entry đã di chuyển, ghi nhận rename đã áp dụng.
-5. Nếu DN mới thuộc entry khác, báo conflict.
-6. Nếu cả hai cùng tồn tại, xem xét dữ liệu đã được tạo/copy riêng hay chưa; không tự xóa.
+1. Look up the old DN.
+2. Look up the new DN.
+3. If the old DN is gone and the new DN exists, verify `entryUUID`/business ID/operation marker.
+4. If the new DN holds the exact moved entry, record the rename as applied.
+5. If the new DN belongs to a different entry, report a conflict.
+6. If both exist, investigate whether a separate copy/entry was created; never auto-delete.
 
-### 8.1. Lưu ý về LdapTemplate và ODM update
+### 8.1. Notes on `LdapTemplate` and ODM update
 
-Spring LDAP có các API:
+Spring LDAP provides these APIs:
 
-- `LdapTemplate.rename(oldDn, newDn)` để di chuyển entry.
-- `LdapTemplate.update(entity)` để cập nhật entity ODM.
-- `LdapTemplate.modifyAttributes(dn, changes)` để gửi modification rõ ràng.
+- `LdapTemplate.rename(oldDn, newDn)` to move an entry.
+- `LdapTemplate.update(entity)` to update an ODM entity.
+- `LdapTemplate.modifyAttributes(dn, changes)` to send explicit modifications.
 
-Theo API ODM, khi DN của entity thay đổi, thao tác update có thể được thực hiện bằng một unbind rồi bind ở DN mới. Đây là chuỗi thao tác, không phải một ModifyDNRequest đơn lẻ. Nếu yêu cầu chỉ là rename/move, hãy xem xét dùng `rename(...)` để diễn đạt đúng operation LDAP và đánh giá retry theo ModifyDN semantics.
+Per the ODM API, when an entity's DN changes, `update` may be performed via an unbind followed by a bind at the new DN. That is a multi-operation sequence, not a single `ModifyDNRequest`. When the requirement is strictly rename/move, consider `rename(...)` to express the exact LDAP operation and evaluate retries under `ModifyDN` semantics.
 
-## 9. Xử lý trạng thái không xác định sau lỗi
+## 9. Handling Unknown State After Failure
 
-Khi client không nhận được response, hãy lưu trạng thái `UNKNOWN` thay vì ghi nhận `FAILED` ngay lập tức.
+When the client receives no response, persist `UNKNOWN` instead of immediately marking `FAILED`.
 
-### 9.1. State machine cho một write request
+### 9.1. State machine for a write request
 
 ```text
 RECEIVED
@@ -492,43 +492,43 @@ IN_PROGRESS
                                          IN_PROGRESS
 ```
 
-State machine giúp API, job nền và đội vận hành hiểu rõ request đang ở đâu.
+A state machine keeps the API, background jobs, and operations teams aligned on where a request stands.
 
-### 9.2. Quy trình reconciliation
+### 9.2. Reconciliation procedure
 
-Khi trạng thái là UNKNOWN:
+When state is `UNKNOWN`:
 
-1. Giữ nguyên operation ID và idempotency key ban đầu.
-2. Đọc entry từ authoritative directory endpoint nếu có thể.
-3. Kiểm tra DN, business identifier, version và operation marker.
-4. So sánh state hiện tại với desired state của request.
-5. Nếu đã đúng state và marker xác nhận cùng operation, ghi APPLIED.
-6. Nếu state vẫn là state cũ và chứng minh operation chưa áp dụng, có thể retry theo policy.
-7. Nếu state thay đổi bởi một operation khác, ghi CONFLICT hoặc MANUAL_REVIEW.
-8. Nếu directory vẫn không đọc được, giữ UNKNOWN và tiếp tục xử lý theo deadline/job policy.
+1. Keep the original operation ID and idempotency key intact.
+2. Read the entry from an authoritative directory endpoint if possible.
+3. Verify DN, business identifier, version, and operation marker.
+4. Compare current state against the request's desired state.
+5. If already in the target state and the marker confirms the same operation, mark `APPLIED`.
+6. If still in the old state and proven unapplied, retry per policy.
+7. If state was altered by another operation, record `CONFLICT` or `MANUAL_REVIEW`.
+8. If the directory remains unreadable, keep `UNKNOWN` and continue per deadline/job policy.
 
-Không đọc từ một replica có replication lag rồi kết luận operation chưa được áp dụng. Read-after-write reconciliation cần dùng endpoint có consistency phù hợp.
+Never read from a replica with replication lag and conclude the operation was not applied. Read-after-write reconciliation requires an endpoint with appropriate consistency.
 
-### 9.3. Không biến mọi lỗi thành retryable
+### 9.3. Do not treat every error as retryable
 
-| Lỗi | Kết luận thường gặp | Hướng xử lý |
+| Error | Typical Conclusion | Handling |
 | --- | --- | --- |
-| Invalid DN / filter | Input không hợp lệ | REJECTED; sửa request |
-| Invalid credentials | Cấu hình/bind sai | REJECTED hoặc dependency configuration incident |
-| Insufficient access rights | ACL không cho phép | REJECTED; sửa quyền nếu đúng |
-| Schema violation | Attribute/objectClass không hợp lệ | REJECTED; sửa mapping/schema |
-| Entry already exists | DN đã tồn tại | Đọc lại và kiểm tra operation identity |
-| No such object | DN không tồn tại | Đọc trạng thái và phân biệt đã xóa/đã di chuyển |
-| CommunicationException | Có thể mất kết nối ở bất kỳ thời điểm nào | UNKNOWN nếu request có thể đã gửi |
-| Read timeout | Có thể server đã xử lý nhưng response chưa tới | UNKNOWN |
-| Pool acquire timeout trước khi gửi operation | Không mượn được context, operation chưa được gọi | Có thể retry sau khi pool phục hồi |
-| Assertion failed | Điều kiện version/state không còn đúng | Đọc lại; không retry cùng assertion cũ |
+| Invalid DN / filter | Invalid input | `REJECTED`; fix request |
+| Invalid credentials | Misconfiguration / bad bind | `REJECTED` or dependency configuration incident |
+| Insufficient access rights | ACL denies | `REJECTED`; fix permissions if appropriate |
+| Schema violation | Invalid attribute/`objectClass` | `REJECTED`; fix mapping/schema |
+| Entry already exists | DN already exists | Re-read and check operation identity |
+| No such object | DN does not exist | Read state and distinguish deleted vs. moved |
+| `CommunicationException` | Connection may drop at any point | `UNKNOWN` if request may have been sent |
+| Read timeout | Server may have processed while response missed | `UNKNOWN` |
+| Pool acquire timeout before sending | Failed to borrow context; operation not invoked | Safe to retry once pool recovers |
+| Assertion failed | Version/state condition no longer holds | Re-read; do not retry with the stale assertion |
 
-Exception translation của Spring LDAP có thể bọc exception JNDI trong Spring `DataAccessException`. Hãy kiểm tra cause chain và LDAP result code; đừng phân loại chỉ bằng chuỗi message.
+Spring LDAP exception translation can wrap JNDI exceptions in Spring's `DataAccessException`. Inspect the cause chain and LDAP result code; never classify solely by message string.
 
-## 10. Idempotency key và operation ledger
+## 10. Idempotency Keys and Operation Ledger
 
-API có thể nhận một idempotency key để nhận diện cùng một yêu cầu logic qua nhiều lần gửi:
+An API can accept an idempotency key to identify the same logical request across retries:
 
 ```http
 PUT /api/people/lan/email
@@ -540,87 +540,87 @@ Content-Type: application/json
 }
 ```
 
-Ứng dụng lưu key cùng:
+The application persists the key together with:
 
-- Principal/tenant sở hữu request.
+- Owning principal/tenant of the request.
 - Operation type.
-- Target DN hoặc business identifier.
-- Hash của payload chuẩn hóa.
-- Trạng thái operation.
-- Thời điểm nhận và thời điểm cập nhật.
-- Kết quả đã xác nhận nếu có.
+- Target DN or business identifier.
+- Hash of the canonicalized payload.
+- Operation status.
+- Received and updated timestamps.
+- Confirmed result if available.
 
-### 10.1. Cùng key, cùng payload
+### 10.1. Same key, same payload
 
-Nếu request thứ hai có cùng key và cùng payload:
+If a second request arrives with the same key and same payload:
 
-- Nếu operation đã APPLIED, trả lại kết quả đã lưu.
-- Nếu IN_PROGRESS, trả trạng thái đang xử lý hoặc cho caller tra cứu.
-- Nếu UNKNOWN, kích hoạt reconciliation hoặc trả trạng thái chưa xác định.
-- Không tạo một operation LDAP mới chỉ vì caller gửi lại HTTP request.
+- If already `APPLIED`, return the stored result.
+- If `IN_PROGRESS`, return in-progress status or allow the caller to poll.
+- If `UNKNOWN`, trigger reconciliation or return unknown status.
+- Never issue a new LDAP operation merely because the caller resent the HTTP request.
 
-### 10.2. Cùng key, payload khác
+### 10.2. Same key, different payload
 
-Nếu key đã được dùng cho payload khác:
+If the key was already used for a different payload:
 
-- Trả conflict.
-- Không ghi LDAP.
-- Ghi log audit an toàn.
+- Return conflict.
+- Do not write to LDAP.
+- Write a safe audit log entry.
 
-Nếu cho phép cùng key dùng lại với payload khác, idempotency key không còn nhận diện một operation duy nhất.
+Allowing the same key to be reused with a different payload destroys the idempotency key's ability to identify a single logical operation.
 
-### 10.3. Ledger và LDAP không tự có transaction chung
+### 10.3. Ledger and LDAP do not share a transaction
 
-Ví dụ:
+Example:
 
-1. Ghi ledger IN_PROGRESS.
-2. LDAP Add thành công.
-3. Application crash trước khi ghi ledger APPLIED.
+1. Write `IN_PROGRESS` to ledger.
+2. LDAP Add succeeds.
+3. Application crashes before writing `APPLIED` to ledger.
 
-Khi khởi động lại, ledger vẫn IN_PROGRESS nhưng entry đã tồn tại. Reconciliation cần đọc directory và xác minh operation marker/state trước khi quyết định.
+Upon restart, the ledger still reads `IN_PROGRESS` while the entry already exists. Reconciliation must read the directory and verify the operation marker/state before deciding.
 
-Chiều ngược lại cũng có thể xảy ra: ledger đã được ghi nhưng LDAP chưa nhận request. Do đó operation ledger phải hỗ trợ trạng thái UNKNOWN và tiến trình đối soát.
+The reverse can also happen: the ledger is written, yet LDAP never received the request. Thus the operation ledger must support `UNKNOWN` state and a reconciliation process.
 
-### 10.4. Marker trong cùng ModifyRequest
+### 10.4. Marker inside the same `ModifyRequest`
 
-Nếu schema cho phép một attribute chứa operation ID, có thể kết hợp marker và thay đổi business trong cùng một ModifyRequest:
+If the schema permits an attribute holding an operation ID, you can combine the marker and business change in the same `ModifyRequest`:
 
 ```text
-Một ModifyRequest trên cùng entry:
+Single ModifyRequest on the same entry:
   ADD applicationOperationId = req-184
   REPLACE mail = lan@example.org
   REPLACE version = 8
 ```
 
-Các change trong ModifyRequest là một operation nguyên tử. Nếu retry và marker đã tồn tại, Add marker có thể thất bại với attributeOrValueExists; do ModifyRequest atomic, các change khác trong request retry cũng không được áp dụng. Sau đó đọc entry để xác minh marker và desired state.
+Changes in a `ModifyRequest` form one atomic operation. On retry, if the marker already exists, adding the marker fails with `attributeOrValueExists`; because `ModifyRequest` is atomic, other changes in the retry request are also not applied. Then read the entry to verify the marker and desired state.
 
-Giải pháp này có điều kiện:
+This solution has prerequisites:
 
-- Schema phải cho phép attribute marker và cardinality phù hợp.
-- ACL phải cho phép ứng dụng ghi/đọc marker.
-- Có chính sách retention để entry không tích lũy marker vô hạn.
-- Marker phải gắn với target và operation type rõ ràng.
-- Các thao tác trên nhiều entry vẫn cần ledger/workflow riêng.
+- Schema must permit the marker attribute with suitable cardinality.
+- ACLs must allow the application to write/read the marker.
+- Retention policies must prevent unbounded marker accumulation on entries.
+- Markers must bind unambiguously to target and operation type.
+- Multi-entry operations still require a separate ledger/workflow.
 
-## 11. Conditional write bằng LDAP Assertion Control
+## 11. Conditional Writes with LDAP Assertion Control
 
-Khi nhiều client có thể sửa cùng entry, đọc rồi ghi theo hai bước dễ gặp race condition:
+When multiple clients edit the same entry, two-step read-then-write easily hits race conditions:
 
 ```text
-Client A đọc version=7
-Client B đọc version=7
+Client A reads version=7
+Client B reads version=7
 
-Client A ghi mail=A, version=8
-Client B ghi mail=B, version=8
+Client A writes mail=A, version=8
+Client B writes mail=B, version=8
 
-Update của A có thể bị ghi đè bởi B
+A's update may be overwritten by B
 ```
 
-LDAP Assertion Control theo RFC 4528 cho phép gắn một điều kiện vào update operation. Server kiểm tra điều kiện và thực hiện update như **một hành động nguyên tử**. Nếu điều kiện sai, operation không được thực hiện.
+LDAP Assertion Control per RFC 4528 attaches a condition to an update operation. The server evaluates the condition and executes the update as **one atomic action**. If the condition fails, the operation is not executed.
 
-### 11.1. Dùng version attribute
+### 11.1. Using a version attribute
 
-Giả sử entry có:
+Suppose the entry has:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -635,7 +635,7 @@ mail: lan.old@example.org
 appVersion: 7
 ```
 
-Client muốn cập nhật:
+The client wants to update:
 
 ```text
 Assertion filter: (appVersion=7)
@@ -644,35 +644,35 @@ Modify:
   REPLACE appVersion = 8
 ```
 
-Nếu version vẫn là 7, server áp dụng update. Nếu client khác đã đổi version thành 8, assertion không thỏa và update bị từ chối. Client phải đọc lại và xử lý conflict.
+If version is still 7, the server applies the update. If another client already changed version to 8, the assertion fails and the update is rejected. The client must re-read and resolve the conflict.
 
 ### 11.2. Assertion Control OID
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
 | RFC | RFC 4528 |
 | Control OID | `1.3.6.1.1.12` |
-| Nội dung | LDAP filter được BER-encode |
-| Tác dụng | Chỉ thực hiện operation nếu filter/assertion đúng trên target entry |
-| Phạm vi | Có thể gắn với Add, Delete, Modify, ModifyDN và Search theo RFC |
+| Payload | BER-encoded LDAP filter |
+| Effect | Executes operation only if the filter/assertion matches the target entry |
+| Scope | Can be attached to Add, Delete, Modify, ModifyDN, and Search per RFC |
 
-Server hỗ trợ nên công bố OID này trong root DSE attribute `supportedControl`. Client cần kiểm tra capability của server và đặt criticality phù hợp; nếu control là điều kiện bắt buộc, không cho phép server âm thầm bỏ qua.
+Supporting servers advertise this OID in the root DSE `supportedControl` attribute. Clients must check server capabilities and set appropriate criticality; if the control is mandatory, never allow the server to silently ignore it.
 
-### 11.3. Assertion failed không phải lỗi transient
+### 11.3. `assertionFailed` is not a transient error
 
-Nếu assertion thất bại:
+If an assertion fails:
 
-- Không gửi lại cùng assertion cũ một cách vô hạn.
-- Đọc lại entry.
-- So sánh version và dữ liệu hiện tại.
-- Tính lại desired state nếu nghiệp vụ cho phép.
-- Nếu có thay đổi xung đột, trả conflict để caller quyết định.
+- Never resend the same stale assertion indefinitely.
+- Re-read the entry.
+- Compare current version and data.
+- Recompute desired state if business rules permit.
+- If conflicting changes occurred, return a conflict for the caller to decide.
 
-Assertion Control giải quyết race condition và lost update. Nó không tự tạo idempotency key, không thay thế reconciliation sau mất response và không gom nhiều entry thành một transaction.
+Assertion Control solves race conditions and lost updates. It does not create idempotency keys, does not replace post-lost-response reconciliation, and does not combine multiple entries into a transaction.
 
-### 11.4. Không thay assertion bằng Compare rồi Modify riêng
+### 11.4. Do not substitute Compare followed by separate Modify
 
-Luồng sau không an toàn khi có concurrent writer:
+The following flow is unsafe with concurrent writers:
 
 ```text
 Compare appVersion = 7
@@ -681,31 +681,31 @@ Compare appVersion = 7
 Modify mail, appVersion = 8
 ```
 
-Một client khác có thể thay đổi entry giữa Compare và Modify. Assertion Control gắn điều kiện vào chính update operation, tránh khoảng trống thời gian đó.
+Another client can change the entry between Compare and Modify. Assertion Control attaches the condition directly to the update operation, eliminating that gap.
 
-## 12. Transaction và rollback trong Spring LDAP
+## 12. Transactions and Rollback in Spring LDAP
 
-Người mới từ relational database thường mong đợi có thể đặt `@Transactional` lên service và mọi LDAP operation sẽ được server commit/rollback như một database transaction.
+Developers coming from relational databases often expect `@Transactional` on a service method to commit/roll back all LDAP operations on the server like a database transaction.
 
-Điều này cần hiểu chính xác:
+Understand the exact behavior:
 
-- LDAP protocol chuẩn không cung cấp transaction đa operation mặc định.
-- Một operation như Modify có tính nguyên tử riêng.
-- Spring LDAP cung cấp **client-side compensating transaction** qua `ContextSourceTransactionManager`.
-- RFC 5805 mô tả LDAP transaction extension ở trạng thái Experimental; không được giả định mọi server hỗ trợ.
+- Standard LDAP provides no default multi-operation transaction.
+- A single operation like Modify has its own per-operation atomicity.
+- Spring LDAP provides **client-side compensating transactions** via `ContextSourceTransactionManager`.
+- RFC 5805 defines an LDAP transaction extension with Experimental status; never assume every server supports it.
 
-### 12.1. ContextSourceTransactionManager
+### 12.1. `ContextSourceTransactionManager`
 
-Spring LDAP cung cấp:
+Spring LDAP provides:
 
 ```java
 org.springframework.ldap.transaction.compensating.manager
     .ContextSourceTransactionManager
 ```
 
-Transaction manager này ghi lại trạng thái cần thiết trước các operation ghi và tạo operation bù trừ nếu transaction rollback.
+This transaction manager records state before write operations and generates compensating operations if the transaction rolls back.
 
-Các operation được theo dõi gồm:
+Tracked operations include:
 
 - bind
 - unbind
@@ -713,33 +713,33 @@ Các operation được theo dõi gồm:
 - rename
 - modifyAttributes
 
-Ví dụ cách bù trừ:
+Examples of compensation:
 
-| Operation ban đầu | Hành động bù trừ điển hình |
+| Original Operation | Typical Compensating Action |
 | --- | --- |
-| bind entry | unbind entry vừa tạo |
-| rename | rename về DN ban đầu |
-| modifyAttributes | gửi modification ngược để khôi phục giá trị |
-| unbind | chuyển entry tới DN tạm; commit mới xóa hẳn, rollback chuyển về |
-| rebind | giữ entry cũ ở DN tạm; rollback khôi phục entry cũ |
+| bind entry | unbind newly created entry |
+| rename | rename back to original DN |
+| modifyAttributes | send inverse modifications to restore values |
+| unbind | move entry to temporary DN; commit deletes permanently, rollback moves back |
+| rebind | keep old entry at temporary DN; rollback restores old entry |
 
-Một số thao tác cần DN tạm và renaming strategy. Xóa subtree đệ quy có thể cần chiến lược temporary subtree khác với mặc định.
+Some operations require temporary DNs and renaming strategies. Recursive subtree deletion may need a different temporary subtree strategy from the default.
 
-### 12.2. Đây không phải transaction server-side
+### 12.2. This is not a server-side transaction
 
-Spring LDAP compensating transaction có giới hạn:
+Spring LDAP compensating transactions have limitations:
 
-- LDAP server không biết transaction đang diễn ra.
-- Không có isolation; client khác vẫn có thể sửa entry trong lúc transaction chạy.
-- Nếu connection bị mất, transaction manager có thể không còn khả năng rollback.
-- Operation bù trừ có thể thất bại hoặc không khôi phục hoàn toàn trạng thái.
-- Ghi lại trạng thái và thực hiện bù trừ tạo thêm operation và overhead.
+- The LDAP server is unaware a transaction is in progress.
+- No isolation exists; other clients can still edit entries while the transaction runs.
+- If the connection drops, the transaction manager may be unable to roll back.
+- Compensating operations themselves can fail or fail to restore full state.
+- Recording prior state and compensating adds extra operations and overhead.
 
-Vì thế, không được tuyên bố rollback chắc chắn chỉ vì method có `@Transactional`.
+Therefore, never claim guaranteed rollback simply because a method has `@Transactional`.
 
-### 12.3. Cấu hình Java minh họa
+### 12.3. Illustrative Java configuration
 
-Ví dụ dưới đây dùng API constructor của Spring LDAP 4.1+:
+The example below uses Spring LDAP 4.1+ constructor APIs:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -777,7 +777,7 @@ public class LdapTransactionConfiguration {
 }
 ```
 
-Bean `ldapContextSource` là ContextSource gốc đã cấu hình endpoint, base DN và credential. `LdapTemplate` phải dùng `TransactionAwareContextSourceProxy`; transaction manager nhận ContextSource gốc.
+The `ldapContextSource` bean is the underlying `ContextSource` configured with endpoint, base DN, and credentials. `LdapTemplate` must use `TransactionAwareContextSourceProxy`; the transaction manager receives the underlying `ContextSource`.
 
 Service:
 
@@ -819,51 +819,51 @@ public class PersonProvisioningService {
 }
 ```
 
-Ví dụ cho thấy cách đặt ranh giới transaction ở service. Cần cấu hình phần thêm membership bằng một operation ghi thông qua cùng LdapTemplate và cùng transaction-aware ContextSource.
+This example shows placing the transaction boundary at the service layer. Membership addition must route write operations through the same `LdapTemplate` and transaction-aware `ContextSource`.
 
-### 12.4. Đừng nhầm compensating transaction với exactly-once
+### 12.4. Do not confuse compensating transactions with exactly-once
 
-Transaction manager có thể cố gắng khôi phục trạng thái khi method ném exception trong khi client còn liên lạc được với server. Nhưng nếu connection mất sau khi server áp dụng operation:
+The transaction manager can attempt to restore state when a method throws an exception while the client can still reach the server. Yet if the connection drops after the server applies an operation:
 
-- Client có thể không biết operation đã chạy.
-- Transaction manager có thể không gửi được operation bù trừ.
-- Directory có thể giữ một phần hoặc toàn bộ thay đổi.
+- The client may not know the operation ran.
+- The transaction manager may be unable to send the compensating operation.
+- The directory may retain partial or full changes.
 
-Sau lỗi mạng, vẫn cần reconciliation và operation ledger.
+After network errors, reconciliation and an operation ledger are still required.
 
-### 12.5. Transaction extension RFC 5805
+### 12.5. RFC 5805 Transaction Extension
 
-RFC 5805 mô tả LDAP Transactions với Start Transaction, Transaction Specification Control và End Transaction. RFC này có trạng thái **Experimental**, không phải Internet Standards Track. Phải xác minh directory server cụ thể hỗ trợ extension và cách client/library tích hợp trước khi dựa vào nó.
+RFC 5805 describes LDAP Transactions with Start Transaction, Transaction Specification Control, and End Transaction. This RFC has **Experimental** status, not Internet Standards Track. Verify specific directory server support and client/library integration before relying on it.
 
-Không giả định `ContextSourceTransactionManager` tự dùng RFC 5805. Đây là cơ chế bù trừ phía client.
+Never assume `ContextSourceTransactionManager` uses RFC 5805 automatically. It is a client-side compensating mechanism.
 
-### 12.6. Không tự suy ra transaction chung với JDBC
+### 12.6. Do not assume a shared transaction with JDBC
 
-Trong Spring LDAP 4.0, JDBC Transaction Integration cũ đã bị loại bỏ. Một method có annotation `@Transactional` không tự biến LDAP và relational database thành một XA transaction. Với workflow cập nhật cả hai nguồn:
+In Spring LDAP 4.0, legacy JDBC Transaction Integration was removed. A method annotated with `@Transactional` does not automatically turn LDAP and a relational database into a single XA transaction. For workflows updating both sources:
 
-- Dùng outbox/workflow state.
-- Lưu operation ID và trạng thái từng resource.
-- Thiết kế retry và compensation.
-- Đối soát sau crash.
-- Không trả trạng thái hoàn tất trước khi cả hai phía được xác minh.
+- Use an outbox / workflow state.
+- Persist operation ID and per-resource status.
+- Design retries and compensation.
+- Reconcile after crashes.
+- Never report completion before both sides are verified.
 
-## 13. Spring Data LDAP repository và LdapTemplate: chọn API theo semantics
+## 13. Spring Data LDAP Repositories vs. `LdapTemplate`: Choosing APIs by Semantics
 
-Repository ODM tiện cho CRUD entity. Nhưng khi cần điều khiển chi tiết retry, assertion control hoặc modification operation, `LdapTemplate` thường thể hiện semantics rõ hơn.
+ODM repositories are convenient for entity CRUD. Yet when fine-grained control over retries, assertion controls, or modification operations is required, `LdapTemplate` expresses semantics more clearly.
 
-| API | Dùng khi | Cần lưu ý |
+| API | Use When | Caveats |
 | --- | --- | --- |
-| Repository `save(...)` | CRUD entity theo abstraction repository | Không nên giả định mọi implementation đều idempotent |
-| `LdapTemplate.create(entity)` | Add entry mới | DN phải chưa tồn tại |
-| `LdapTemplate.update(entity)` | Cập nhật entity ODM | Nếu DN thay đổi, ODM có thể dùng unbind + bind |
-| `LdapTemplate.delete(entity)` | Xóa entry | Retry cần xác minh DN và entry identity |
-| `LdapTemplate.rename(oldDn, newDn)` | Di chuyển/đổi DN | Retry cần kiểm tra DN cũ và DN mới |
-| `LdapTemplate.modifyAttributes(dn, items)` | Cập nhật attribute cụ thể | Một ModifyRequest có danh sách change nguyên tử |
-| `LdapTemplate.rebind(...)` | Thay entry bằng entry mới | Thường tương đương unbind rồi bind; cần đánh giá rủi ro |
+| Repository `save(...)` | Entity CRUD via repository abstraction | Do not assume every implementation is idempotent |
+| `LdapTemplate.create(entity)` | Adding a new entry | DN must not already exist |
+| `LdapTemplate.update(entity)` | Updating an ODM entity | If DN changes, ODM may perform unbind + bind |
+| `LdapTemplate.delete(entity)` | Deleting an entry | Retries must verify DN and entry identity |
+| `LdapTemplate.rename(oldDn, newDn)` | Moving / renaming a DN | Retries must inspect both old DN and new DN |
+| `LdapTemplate.modifyAttributes(dn, items)` | Updating specific attributes | One `ModifyRequest` with atomic change list |
+| `LdapTemplate.rebind(...)` | Replacing entry with a new entry | Often equivalent to unbind then bind; assess risk |
 
-### 13.1. Ưu tiên thay đổi attribute rõ ràng khi cần retry
+### 13.1. Prefer explicit attribute changes when retries are needed
 
-Ví dụ cập nhật một field:
+Example updating one field:
 
 ```java
 ModificationItem replaceMail = new ModificationItem(
@@ -875,87 +875,87 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] {replaceMail});
 ```
 
-Ý định của request rõ: đặt mail thành giá trị đích. So với rebind toàn entry, modification cụ thể thường giảm phạm vi thay đổi và dễ reconciliation hơn.
+The request's intent is clear: set `mail` to the target value. Compared to full-entry rebind, targeted modification reduces blast radius and simplifies reconciliation.
 
-### 13.2. ODM update khi DN thay đổi
+### 13.2. ODM update when the DN changes
 
-Theo API `LdapTemplate.update(Object)`, nếu DN tính từ field `@Id`/`@DnAttribute` khác DN hiện tại, implementation có thể di chuyển bằng unbind rồi bind. Đây là chuỗi operation và có thể có trạng thái trung gian.
+Per the `LdapTemplate.update(Object)` API, if the DN computed from `@Id`/`@DnAttribute` fields differs from the current DN, the implementation may move the entry via unbind then bind. This is a multi-operation sequence with an intermediate state.
 
-Nếu cần đổi DN:
+When a DN must change:
 
-- Xác định operation mong muốn là rename/move.
-- Cân nhắc `LdapTemplate.rename(...)`.
-- Kiểm tra schema/naming attributes.
-- Có operation ID hoặc reconciliation cho DN cũ/mới.
-- Không retry update toàn entity mà chưa kiểm tra entry hiện tại.
+- Define the intended operation as rename/move.
+- Consider `LdapTemplate.rename(...)`.
+- Check schema/naming attributes.
+- Maintain an operation ID or reconciliation across old/new DNs.
+- Never retry a full-entity update without inspecting the live entry first.
 
-## 14. Retry policy an toàn
+## 14. Safe Retry Policy
 
-Một retry policy tốt phải biết operation type, request deadline, idempotency và loại lỗi.
+A sound retry policy accounts for operation type, request deadline, idempotency, and error category.
 
-### 14.1. Quy trình quyết định
+### 14.1. Decision workflow
 
 ```text
-Nhận lỗi khi ghi LDAP
+LDAP write error received
        |
        v
-Request chắc chắn chưa gửi?
-   | Có                 | Không / không biết
+Definitely not sent?
+   | Yes                | No / unknown
    v                    v
-Retry nếu còn deadline  Có LDAP response?
-                            | Có             | Không
+Retry if deadline left  LDAP response received?
+                            | Yes            | No
                             v                v
-                       Result code lỗi?   UNKNOWN
-                         | Có | Không        |
-                         v    v              v
+                       Error result code?  UNKNOWN
+                         | Yes | No          |
+                         v     v             v
                       REJECTED APPLIED   Reconcile state
                                              |
                                   +----------+----------+
                                   |          |          |
-                               Applied    Unchanged   Conflict
+                               Applied   Unchanged   Conflict
                                   |          |          |
                                   v          v          v
-                               APPLIED    Retry safe   Manual/
-                                           nếu policy   conflict
-                                           cho phép
+                               APPLIED   Retry safe  Manual/
+                                         if policy   conflict
+                                         permits
 ```
 
-### 14.2. Quy tắc retry
+### 14.2. Retry rules
 
-- Chỉ retry lỗi transient; không retry lỗi credentials, ACL, schema hoặc input.
-- Ưu tiên desired-state update như Replace giá trị cố định.
-- Với Add/Delete/Rename, đối soát DN và operation identity trước.
-- Với Increment hoặc operation cộng dồn, không retry nếu không có deduplication/conditional logic.
-- Dùng cùng idempotency key cho mọi lần thử của cùng một request logic.
-- Giới hạn số lần thử và tổng thời gian theo deadline.
-- Dùng exponential backoff có jitter khi lỗi transient.
-- Tránh retry ở nhiều tầng cùng lúc.
-- Khi trạng thái vẫn UNKNOWN, giữ trạng thái và tiếp tục reconciliation thay vì báo FAILED giả.
+- Retry only transient errors; never retry credential, ACL, schema, or input errors.
+- Prefer desired-state updates such as Replace with a fixed value.
+- For Add/Delete/Rename, reconcile DN and operation identity first.
+- For Increment or cumulative operations, never retry without deduplication/conditional logic.
+- Reuse the exact same idempotency key across all attempts of one logical request.
+- Cap retry counts and total elapsed time against a deadline.
+- Use exponential backoff with jitter for transient errors.
+- Avoid stacking retries across multiple layers simultaneously.
+- While state remains `UNKNOWN`, keep it unknown and continue reconciliation rather than reporting a false `FAILED`.
 
-### 14.3. Không retry lỗi nghiệp vụ
+### 14.3. Do not retry business errors
 
-| LDAP result/exception | Ý nghĩa | Hành động |
+| LDAP Result / Exception | Meaning | Action |
 | --- | --- | --- |
-| `entryAlreadyExists (68)` | DN đã tồn tại | Lookup và xác minh marker/nội dung |
-| `noSuchObject (32)` | Entry đích không tồn tại | Kiểm tra đã xóa, đã move hay DN sai |
-| `attributeOrValueExists (20)` | Giá trị đã tồn tại | Đọc lại; xác minh desired state |
-| `noSuchAttribute (16)` | Attribute/giá trị không tồn tại | Đọc lại; không lặp cùng Delete một cách mù quáng |
-| `assertionFailed (122)` | Điều kiện cập nhật không còn đúng | Đọc lại version và xử lý conflict |
-| `insufficientAccessRights (50)` | Không đủ quyền | Sửa ACL/service account |
-| `invalidAttributeSyntax (21)` | Giá trị sai syntax | Sửa dữ liệu |
-| `objectClassViolation (65)` | Entry không phù hợp schema | Sửa objectClass/attribute |
-| `unavailableCriticalExtension (12)` | Server không hỗ trợ control critical được yêu cầu | Kiểm tra capability/server |
-| CommunicationException/timeout | Mất liên lạc, kết quả có thể không xác định | Reconcile trước khi retry |
+| `entryAlreadyExists (68)` | DN already exists | Look up and verify marker/content |
+| `noSuchObject (32)` | Target entry does not exist | Check whether deleted, moved, or wrong DN |
+| `attributeOrValueExists (20)` | Value already exists | Re-read; verify desired state |
+| `noSuchAttribute (16)` | Attribute/value does not exist | Re-read; do not blindly repeat Delete |
+| `assertionFailed (122)` | Update condition no longer holds | Re-read version and handle conflict |
+| `insufficientAccessRights (50)` | Insufficient permissions | Fix ACLs / service account |
+| `invalidAttributeSyntax (21)` | Value violates syntax | Fix input data |
+| `objectClassViolation (65)` | Entry violates schema | Fix `objectClass`/attributes |
+| `unavailableCriticalExtension (12)` | Server does not support requested critical control | Check server capabilities |
+| `CommunicationException` / timeout | Connection lost; outcome may be unknown | Reconcile before retrying |
 
-Mã result code là thông tin quan trọng. Không biến mọi exception Spring thành retryable chỉ vì nó là runtime exception.
+Result codes are crucial diagnostics. Never treat every Spring exception as retryable simply because it is a runtime exception.
 
-## 15. Thiết kế API khi kết quả ghi chưa xác định
+## 15. API Design When Write Outcome Is Unknown
 
-Nếu operation có thể mất response, API nên có cách cho caller tra cứu trạng thái.
+If an operation can lose its response, the API should let callers inspect status.
 
-### 15.1. Ví dụ response đồng bộ
+### 15.1. Synchronous response examples
 
-Nếu LDAP trả success:
+When LDAP returns success:
 
 ```json
 {
@@ -965,7 +965,7 @@ Nếu LDAP trả success:
 }
 ```
 
-Nếu timeout và chưa thể xác minh:
+When timed out and not yet verified:
 
 ```json
 {
@@ -975,11 +975,11 @@ Nếu timeout và chưa thể xác minh:
 }
 ```
 
-Không trả một thông báo chung “write failed, retry immediately” khi trạng thái chưa xác định.
+Never return a generic "write failed, retry immediately" message when the state is unknown.
 
-### 15.2. Endpoint tra cứu trạng thái
+### 15.2. Status lookup endpoint
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/operations/req-2026-000184
@@ -996,214 +996,214 @@ Response:
 }
 ```
 
-Caller có thể polling với khoảng chờ hợp lý hoặc nhận callback/event theo kiến trúc ứng dụng.
+Callers can poll with reasonable backoff or receive callbacks/events depending on application architecture.
 
-### 15.3. Trạng thái nghiệp vụ đề xuất
+### 15.3. Recommended business states
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| RECEIVED | Đã nhận yêu cầu và cấp operation ID |
-| IN_PROGRESS | Đang thực hiện LDAP write |
-| APPLIED | Đã xác minh directory ở trạng thái mong muốn |
-| REJECTED | LDAP trả lỗi xác định hoặc validation từ chối |
-| UNKNOWN | Không biết server đã áp dụng hay chưa |
-| RECONCILING | Đang đọc lại directory để xác định kết quả |
-| RETRYABLE | Đã xác minh chưa áp dụng và có thể thử lại |
-| CONFLICT | Entry đã thay đổi theo cách không phù hợp với request |
-| COMPENSATED | Operation bù trừ đã được xác minh |
-| MANUAL_REVIEW | Không thể tự xác định hoặc tự khôi phục an toàn |
+| `RECEIVED` | Request accepted and operation ID assigned |
+| `IN_PROGRESS` | LDAP write currently executing |
+| `APPLIED` | Directory verified in desired state |
+| `REJECTED` | LDAP returned deterministic error or validation rejected |
+| `UNKNOWN` | Unknown whether server applied the operation |
+| `RECONCILING` | Re-reading directory to determine outcome |
+| `RETRYABLE` | Verified unapplied and eligible for retry |
+| `CONFLICT` | Entry changed in a manner incompatible with request |
+| `COMPENSATED` | Compensating operation verified |
+| `MANUAL_REVIEW` | Cannot be safely determined or recovered automatically |
 
-Không phải ứng dụng nào cũng cần mọi state, nhưng cần phân biệt UNKNOWN với REJECTED.
+Not every application needs every state, yet `UNKNOWN` must always be distinguished from `REJECTED`.
 
-## 16. Observability và audit
+## 16. Observability and Auditing
 
-Để xử lý write lỗi, cần ghi đủ thông tin vận hành nhưng không làm lộ dữ liệu nhạy cảm.
+To troubleshoot failed writes, log sufficient operational context without leaking sensitive data.
 
-Nên ghi:
+Do log:
 
-- Operation ID/idempotency key.
-- Logical directory và loại operation.
-- DN đã được chuẩn hóa hoặc mã tham chiếu đã redaction.
-- LDAP result code nếu có.
-- Exception class/cause đã lọc thông tin nhạy cảm.
-- Thời gian gửi, thời gian response, số lần retry.
-- Trạng thái trước/sau reconciliation.
-- Version hoặc operation marker được dùng.
-- Kết quả compensation nếu có.
+- Operation ID / idempotency key.
+- Logical directory and operation type.
+- Normalized or redacted DN / reference ID.
+- LDAP result code if available.
+- Sanitized exception class/cause.
+- Send timestamp, response timestamp, retry count.
+- Pre/post reconciliation state.
+- Version or operation marker used.
+- Compensation outcome if triggered.
 
-Không ghi:
+Do not log:
 
-- Bind password hoặc credential người dùng.
-- Toàn bộ entry/Attributes nếu chứa dữ liệu cá nhân.
-- Raw filter chứa dữ liệu nhạy cảm.
-- Access token hoặc secret.
+- Bind passwords or user credentials.
+- Full entries/`Attributes` containing personal data.
+- Raw filters containing sensitive data.
+- Access tokens or secrets.
 
-Metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| ldap_write_total theo operation/result | Theo dõi số lần ghi và kết quả |
-| ldap_write_unknown_total | Phát hiện write có outcome không xác định |
-| ldap_reconciliation_total theo state | Theo dõi backlog đối soát |
-| ldap_retry_total | Phát hiện retry storm |
-| ldap_compensation_failure_total | Phát hiện rollback bù trừ thất bại |
-| ldap_duplicate_request_total | Đo số request trùng idempotency key |
-| ldap_assertion_failed_total | Theo dõi concurrent update conflict |
+| `ldap_write_total` by operation/result | Track write volume and outcomes |
+| `ldap_write_unknown_total` | Detect writes with unknown outcomes |
+| `ldap_reconciliation_total` by state | Track reconciliation backlog |
+| `ldap_retry_total` | Detect retry storms |
+| `ldap_compensation_failure_total` | Detect failed compensating rollbacks |
+| `ldap_duplicate_request_total` | Measure duplicate idempotency-key requests |
+| `ldap_assertion_failed_total` | Monitor concurrent update conflicts |
 
-Không dùng DN hoặc idempotency key làm metric label vì cardinality cao. Dùng log/trace correlation thay cho label.
+Never use DNs or idempotency keys as metric labels due to high cardinality. Use log/trace correlation instead of labels.
 
-## 17. Kiểm thử idempotency và lỗi sau khi gửi
+## 17. Testing Idempotency and Post-Send Failures
 
-Unit test có thể kiểm tra cách phân loại exception, nhưng không mô phỏng chính xác tình huống server đã ghi và response bị mất. Cần integration test với LDAP server và một proxy/fault injector có thể cắt response.
+Unit tests can verify exception classification, yet cannot faithfully simulate a server writing and the response getting dropped. Integration tests require a real LDAP server and a proxy/fault injector capable of dropping responses.
 
-### 17.1. Test Add bị mất response
+### 17.1. Testing Add with lost response
 
-1. Client gửi Add.
-2. LDAP server tạo entry.
-3. Proxy chặn response success.
-4. Application nhận timeout/communication error.
-5. Application chuyển operation sang UNKNOWN.
-6. Reconciliation lookup DN và operation marker.
-7. Xác minh marker khớp và đánh APPLIED.
-8. Không tạo entry lần thứ hai.
+1. Client sends Add.
+2. LDAP server creates the entry.
+3. Proxy drops the success response.
+4. Application receives timeout/communication error.
+5. Application transitions operation to `UNKNOWN`.
+6. Reconciliation looks up DN and operation marker.
+7. Verifies marker matches and marks `APPLIED`.
+8. Does not create the entry a second time.
 
-### 17.2. Test Modify bị mất response
+### 17.2. Testing Modify with lost response
 
-Seed entry với mail cũ và version 7. Gửi Modify đặt mail mới/version 8 rồi chặn response.
+Seed an entry with old email and version 7. Send Modify setting new email/version 8, then drop the response.
 
-Kỳ vọng:
+Expectations:
 
-- Application không tự ghi REJECTED.
-- Reconciliation đọc thấy mail mới/version 8.
-- Operation được đánh APPLIED nếu marker/version chứng minh đúng request.
-- Retry không ghi đè một update mới hơn.
+- Application does not mark `REJECTED`.
+- Reconciliation reads new email/version 8.
+- Operation is marked `APPLIED` if marker/version proves it came from this request.
+- Retries do not overwrite a newer update.
 
-### 17.3. Test ModifyRequest atomicity
+### 17.3. Testing `ModifyRequest` atomicity
 
-Gửi một ModifyRequest có:
+Send a `ModifyRequest` containing:
 
-- Replace mail hợp lệ.
-- Add attribute/value vi phạm schema hoặc duplicate.
+- A valid Replace on `mail`.
+- An Add of a schema-violating or duplicate attribute/value.
 
-Khi server trả lỗi, xác minh không có change nào trong request được áp dụng. Sau đó mô phỏng mất response và xác minh trạng thái UNKNOWN.
+When the server returns an error, verify none of the changes in the request took effect. Then simulate a dropped response and verify `UNKNOWN` handling.
 
-### 17.4. Ma trận test operation
+### 17.4. Operation test matrix
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| Add duplicate | Add lần đầu thành công, response bị chặn, retry | Lookup và xác minh marker; không coi mọi entryAlreadyExists là success |
-| Modify Replace | Replace giá trị cố định nhiều lần | Business state giữ nguyên |
-| Modify Add | Add cùng giá trị hai lần | Xử lý attributeOrValueExists bằng reconciliation |
-| Modify Delete | Delete cùng giá trị hai lần | Xác minh giá trị đã vắng mặt |
-| Modify Increment | Increment rồi mất response, retry | Không tăng hai lần; dùng dedupe/conditional logic |
-| Delete entry | Delete rồi mất response, retry | Xác minh DN vắng mặt và identity |
-| Rename | Rename rồi mất response, retry | Kiểm tra DN cũ, DN mới và entry identity |
-| Concurrent version | Hai client cùng cập nhật version 7 | Chỉ một assertion version 7 thành công |
-| Duplicate API request | Cùng idempotency key gửi đồng thời | Chỉ một logical operation được thực hiện |
-| Same key, payload khác | Caller dùng lại key sai payload | Conflict, không ghi LDAP |
-| Crash sau LDAP success | Crash trước khi ghi ledger APPLIED | Reconciliation phục hồi trạng thái |
-| Compensation failure | Mất connection trong rollback | UNKNOWN/MANUAL_REVIEW, không tuyên bố rollback thành công |
-| Multi-entry workflow | Entry đầu thành công, entry sau lỗi | Resume/compensate theo workflow state |
+| Duplicate Add | First Add succeeds, response dropped, retry | Look up and verify marker; never treat every `entryAlreadyExists` as success |
+| Modify Replace | Repeat fixed-value Replace multiple times | Business state remains unchanged |
+| Modify Add | Add same value twice | Handle `attributeOrValueExists` via reconciliation |
+| Modify Delete | Delete same value twice | Verify value is absent |
+| Modify Increment | Increment then drop response, retry | Never double-increment; use dedupe/conditional logic |
+| Delete entry | Delete then drop response, retry | Verify DN absence and identity |
+| Rename | Rename then drop response, retry | Check old DN, new DN, and entry identity |
+| Concurrent version | Two clients both update version 7 | Only one version-7 assertion succeeds |
+| Duplicate API request | Same idempotency key sent concurrently | Only one logical operation executes |
+| Same key, different payload | Caller reuses key with wrong payload | Conflict; no LDAP write |
+| Crash after LDAP success | Crash before writing `APPLIED` to ledger | Reconciliation recovers state |
+| Compensation failure | Connection drops during rollback | `UNKNOWN`/`MANUAL_REVIEW`; never claim rollback succeeded |
+| Multi-entry workflow | First entry succeeds, second entry fails | Resume/compensate per workflow state |
 
-### 17.5. Kiểm thử trên đúng directory server
+### 17.5. Testing on the real directory server
 
-Các control và extension không được hỗ trợ đồng đều. Kiểm tra:
+Controls and extensions are not uniformly supported. Verify:
 
-- Assertion Control OID `1.3.6.1.1.12` trong `supportedControl`.
-- Modify-Increment feature OID `1.3.6.1.1.14` trong `supportedFeatures` nếu dùng.
-- RFC 5805 transaction extension nếu có ý định sử dụng.
-- Quyền đọc marker/version và quyền ghi operation ID.
-- Hành vi replication và read-after-write trên topology thật.
+- Assertion Control OID `1.3.6.1.1.12` in `supportedControl`.
+- Modify-Increment feature OID `1.3.6.1.1.14` in `supportedFeatures` if used.
+- RFC 5805 transaction extension if intended.
+- Permissions to read markers/versions and write operation IDs.
+- Replication and read-after-write behavior on a real topology.
 
-Không giả định test server đơn giản hỗ trợ đầy đủ mọi extension giống directory production.
+Never assume a minimal test server supports every extension identically to the production directory.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Timeout bị coi là operation thất bại | Nhầm response mất với server không áp dụng | Đưa trạng thái vào UNKNOWN và reconciliation |
-| Retry Add nhận entryAlreadyExists rồi trả success | Không kiểm tra entry có thuộc request trước không | So sánh operation marker/business identity |
-| Retry Delete nhận noSuchObject rồi trả success | Không kiểm tra DN/ownership | Xác minh desired state và identity |
-| Retry ADD_ATTRIBUTE nhận duplicate value | Operation không idempotent về response | Đọc lại attribute và marker |
-| Retry Increment làm tăng hai lần | Increment là thao tác cộng dồn | Dùng operation ID/assertion hoặc không retry |
-| Rename retry báo source DN không tồn tại | Lần đầu đã move entry | Kiểm tra cả DN cũ và DN mới |
-| Hai ModifyRequest được xem là một transaction | Nhầm atomicity một request với nhiều request | Dùng workflow/compensation hoặc server extension |
-| @Transactional được xem là rollback tuyệt đối | Nhầm compensating transaction với server transaction | Hiểu giới hạn connection loss và isolation |
-| LdapTemplate update đổi DN nhưng retry không rõ trạng thái | ODM có thể unbind rồi bind | Dùng rename phù hợp hoặc reconciliation |
-| Compare rồi Modify bị lost update | Race giữa hai request riêng | Assertion Control trên update |
-| Ledger ghi APPLIED trước khi LDAP thành công | Thứ tự cập nhật state sai | Dùng IN_PROGRESS/UNKNOWN và reconcile |
-| LDAP đã ghi nhưng ledger chưa cập nhật | Crash giữa hai resource | Reconciliation theo operation marker/state |
-| Retry ở HTTP, service và repository cùng lúc | Nhiều tầng khuếch đại request | Chọn một tầng retry có deadline |
-| Đọc từ replica cũ rồi kết luận chưa ghi | Replication lag | Đọc authoritative endpoint/consistency phù hợp |
-| Compensation thất bại nhưng trả rollback success | Không kiểm tra operation bù trừ | Ghi COMPENSATION_FAILED/MANUAL_REVIEW |
+| Timeout treated as failed operation | Confused lost response with server not applying | Set state to `UNKNOWN` and reconcile |
+| Add retry gets `entryAlreadyExists` and returns success | Failed to verify whether the entry belongs to the prior request | Compare operation marker/business identity |
+| Delete retry gets `noSuchObject` and returns success | Failed to verify DN/ownership | Verify desired state and identity |
+| `ADD_ATTRIBUTE` retry gets duplicate value | Operation is not response-idempotent | Re-read attribute and marker |
+| Increment retry increments twice | Increment is cumulative | Use operation ID/assertion or avoid blind retries |
+| Rename retry reports source DN missing | First attempt already moved entry | Check both old DN and new DN |
+| Two `ModifyRequest`s treated as one transaction | Confused single-request atomicity with multi-request | Use workflow/compensation or server extensions |
+| `@Transactional` assumed to guarantee rollback | Confused compensating transaction with server transaction | Account for connection loss and lack of isolation |
+| `LdapTemplate` update changes DN with unclear retry state | ODM may unbind then bind | Use explicit `rename` or reconciliation |
+| Compare then Modify suffers lost update | Race between two separate requests | Attach Assertion Control to update |
+| Ledger marked `APPLIED` before LDAP succeeds | Wrong state update order | Use `IN_PROGRESS`/`UNKNOWN` and reconcile |
+| LDAP wrote but ledger was not updated | Crash between two resources | Reconcile from operation marker/state |
+| Retries enabled at HTTP, service, and repository simultaneously | Multiple layers amplify requests | Choose one retry layer with a deadline |
+| Reading stale replica and concluding not written | Replication lag | Read authoritative endpoint / proper consistency |
+| Compensation fails yet reports rollback success | Failed to check compensating operation | Record `COMPENSATION_FAILED`/`MANUAL_REVIEW` |
 
-## 19. Bài tập tự luyện
+## 19. Self-Practice Exercises
 
-**Câu 1.** Application gửi Add, server tạo entry nhưng response bị mất. Retry trả entryAlreadyExists. Có thể coi ngay là thành công không?
+**Question 1.** The application sends Add, the server creates the entry, and the response is lost. A retry returns `entryAlreadyExists`. Can this immediately be treated as success?
 
-*Gợi ý:* Không. Lookup entry và xác minh operation marker hoặc identity/nội dung.
+*Hint:* No. Look up the entry and verify the operation marker or identity/contents.
 
-**Câu 2.** Vì sao Replace một giá trị cố định thường an toàn hơn Increment khi retry?
+**Question 2.** Why is replacing a fixed value usually safer than Increment when retrying?
 
-*Gợi ý:* Replace đưa state về giá trị đích; Increment cộng thêm mỗi lần gửi.
+*Hint:* Replace converges state to the target value; Increment adds again on every send.
 
-**Câu 3.** Một ModifyRequest có ba ModificationItem. Server trả lỗi. Client có thể kỳ vọng một hoặc hai item đã áp dụng không?
+**Question 3.** A `ModifyRequest` has three `ModificationItem`s. The server returns an error. Can the client expect one or two items to have been applied?
 
-*Gợi ý:* Không. Danh sách change trong một ModifyRequest là một operation nguyên tử.
+*Hint:* No. The change list within a `ModifyRequest` is one atomic operation.
 
-**Câu 4.** Client không nhận ModifyResponse. Có thể kết luận tất cả change đã được áp dụng không?
+**Question 4.** The client receives no `ModifyResponse`. Can it conclude all changes were applied?
 
-*Gợi ý:* Không. Khi response không được nhận, kết quả operation không xác định.
+*Hint:* No. When no response is received, the operation outcome is unknown.
 
-**Câu 5.** Delete retry nhận noSuchObject. Khi nào có thể coi desired state đã đạt?
+**Question 5.** A Delete retry receives `noSuchObject`. When can the desired state be considered achieved?
 
-*Gợi ý:* Khi đã xác minh đúng DN/entry mục tiêu thực sự vắng mặt và policy nghiệp vụ chấp nhận trạng thái đó.
+*Hint:* Once you have verified the exact target DN/entry is genuinely absent and business policy accepts that state.
 
-**Câu 6.** Vì sao Compare rồi Modify không đủ để chống lost update?
+**Question 6.** Why is Compare followed by Modify insufficient against lost updates?
 
-*Gợi ý:* Client khác có thể thay đổi entry giữa hai operation. Dùng Assertion Control gắn vào Modify.
+*Hint:* Another client can modify the entry between the two operations. Attach Assertion Control directly to Modify.
 
-**Câu 7.** Spring LDAP ContextSourceTransactionManager có phải transaction server-side không?
+**Question 7.** Is Spring LDAP `ContextSourceTransactionManager` a server-side transaction?
 
-*Gợi ý:* Không. Đây là compensating transaction phía client, không có isolation và không thể rollback nếu mất kết nối.
+*Hint:* No. It is a client-side compensating transaction with no isolation and cannot roll back if the connection drops.
 
-**Câu 8.** Vì sao idempotency key trong HTTP header chưa đủ?
+**Question 8.** Why is an idempotency key in an HTTP header alone insufficient?
 
-*Gợi ý:* LDAP server không tự hiểu key. Application phải lưu key/operation state hoặc ghi marker có thể đối soát.
+*Hint:* The LDAP server does not understand the key automatically. The application must store key/operation state or write a reconcilable marker.
 
-**Câu 9.** Sau khi LDAP ghi thành công, application crash trước khi ledger ghi APPLIED. Phục hồi thế nào?
+**Question 9.** After LDAP writes successfully, the application crashes before writing `APPLIED` to the ledger. How do you recover?
 
-*Gợi ý:* Đọc lại directory, kiểm tra marker/version/desired state rồi cập nhật ledger.
+*Hint:* Re-read the directory, inspect the marker/version/desired state, and then update the ledger.
 
-**Câu 10.** Khi ODM update entity mà DN thay đổi, cần lưu ý gì?
+**Question 10.** When ODM updates an entity whose DN changed, what must you watch out for?
 
-*Gợi ý:* Spring LDAP có thể thực hiện unbind rồi bind. Đây là chuỗi operation; cần đánh giá retry và cân nhắc rename.
+*Hint:* Spring LDAP may execute unbind then bind. That is a multi-operation sequence; evaluate retries and consider `rename`.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- **Timeout không chứng minh write thất bại.** Nếu request có thể đã gửi nhưng response không tới, trạng thái là UNKNOWN.
-- LDAP đảm bảo tính nguyên tử cho từng update operation; một ModifyRequest có nhiều change được áp dụng như một operation.
-- Atomicity của một operation không mở rộng sang nhiều request hoặc nhiều entry.
-- Add retry có thể gặp entryAlreadyExists; phải xác minh operation identity và dữ liệu.
-- Modify Replace giá trị cố định thường phù hợp retry hơn Add/Delete value hoặc Increment.
-- Delete retry có thể gặp noSuchObject; xác minh đúng DN và desired state trước khi kết luận.
-- Rename retry cần kiểm tra cả DN cũ và DN mới.
-- Modify-Increment RFC 4525 là extension; operation nguyên tử nhưng không idempotent khi gửi lại.
-- Idempotency key phải gắn với operation ledger hoặc marker có thể đối soát; key HTTP tự nó không deduplicate LDAP.
-- Assertion Control RFC 4528 hỗ trợ conditional update nguyên tử và giúp tránh lost update.
-- ContextSourceTransactionManager của Spring LDAP cung cấp compensating transaction phía client, không phải transaction server-side tuyệt đối.
-- RFC 5805 LDAP Transactions là Experimental; xác minh server support trước khi sử dụng.
-- Với lỗi không xác định, reconcile state trước khi retry; không báo FAILED giả hoặc APPLIED khi chưa xác minh.
-- Kiểm thử mất response sau khi server ghi, duplicate request, concurrent update, compensation failure và replication lag.
+- **A timeout does not prove a write failed.** If the request may have been sent while the response was lost, the state is `UNKNOWN`.
+- LDAP guarantees atomicity per individual update operation; one `ModifyRequest` with multiple changes is applied as a single operation.
+- Single-operation atomicity does not extend across multiple requests or multiple entries.
+- Add retries may encounter `entryAlreadyExists`; verify operation identity and data.
+- Fixed-value Modify Replace is generally safer for retries than value-level Add/Delete or Increment.
+- Delete retries may encounter `noSuchObject`; verify the exact DN and desired state before concluding.
+- Rename retries must check both the old DN and the new DN.
+- RFC 4525 Modify-Increment is an extension; atomic per operation, yet non-idempotent on resend.
+- Idempotency keys must be paired with an operation ledger or reconcilable marker; HTTP keys alone do not deduplicate LDAP.
+- RFC 4528 Assertion Control enables atomic conditional updates and helps prevent lost updates.
+- Spring LDAP's `ContextSourceTransactionManager` provides client-side compensating transactions, not strict server-side transactions.
+- RFC 5805 LDAP Transactions is Experimental; verify server support before using it.
+- On unknown failures, reconcile state before retrying; never falsely report `FAILED` or `APPLIED` without verification.
+- Test dropped responses after server writes, duplicate requests, concurrent updates, compensation failures, and replication lag.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
-- [RFC 4511 — LDAP: The Protocol, mục 4.6–4.10](https://www.rfc-editor.org/rfc/rfc4511): semantics và atomicity của Modify, Add, Delete, ModifyDN, Compare; trạng thái không xác định khi ModifyResponse không được nhận.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): control OID 1.3.6.1.1.12, điều kiện nguyên tử cho update.
-- [RFC 4525 — LDAP Modify-Increment Extension](https://www.rfc-editor.org/rfc/rfc4525): increment operation, feature OID và cách kết hợp assertion/pre-read/post-read.
-- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): LDAP transaction extension ở trạng thái Experimental.
-- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): ContextSourceTransactionManager, compensating operations, giới hạn rollback và transaction configuration.
-- [Spring LDAP API — ContextSourceTransactionManager](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html): constructor, ContextSource và cơ chế bù trừ.
-- [Spring LDAP API — TransactionAwareContextSourceProxy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): proxy để giữ DirContext trong transaction và ghi nhận rollback operation.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): create, update, delete, rename, modifyAttributes và ODM behavior.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): bind, rebind và modifyAttributes.
+- [RFC 4511 — LDAP: The Protocol, Sections 4.6–4.10](https://www.rfc-editor.org/rfc/rfc4511): semantics and atomicity of Modify, Add, Delete, ModifyDN, Compare; unknown state when `ModifyResponse` is not received.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): control OID `1.3.6.1.1.12`, atomic conditions for updates.
+- [RFC 4525 — LDAP Modify-Increment Extension](https://www.rfc-editor.org/rfc/rfc4525): increment operation, feature OID, and combining with assertion/pre-read/post-read.
+- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): LDAP transaction extension in Experimental status.
+- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): `ContextSourceTransactionManager`, compensating operations, rollback limits, and transaction configuration.
+- [Spring LDAP API — ContextSourceTransactionManager](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html): constructor, `ContextSource`, and compensation mechanics.
+- [Spring LDAP API — TransactionAwareContextSourceProxy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): proxy holding `DirContext` in transaction and recording rollback operations.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `create`, `update`, `delete`, `rename`, `modifyAttributes`, and ODM behavior.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): `bind`, `rebind`, and `modifyAttributes`.

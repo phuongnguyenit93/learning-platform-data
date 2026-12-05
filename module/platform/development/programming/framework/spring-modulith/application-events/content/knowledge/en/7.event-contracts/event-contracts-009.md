@@ -1,54 +1,54 @@
-# Tài liệu hóa contract của application event trong Spring Modulith
+# Documenting Application Event Contracts in Spring Modulith
 
-## 1. Vì sao event contract cần tài liệu riêng?
+## 1. Why Does an Event Contract Need Dedicated Documentation?
 
-Trong hệ thống **SPRING_MODULITH_APPLICATION_EVENTS**, các module Spring Modulith giao tiếp bằng application events để giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ. Khi module `order` công bố `OrderSubmitted`, module `inventory` có thể giữ hàng, còn `notification` có thể chuẩn bị thông báo. Bên phát không cần biết những listener nào đang tồn tại, nhưng các bên phải hiểu **cùng một ý nghĩa nghiệp vụ** của sự kiện.
+In a **SPRING_MODULITH_APPLICATION_EVENTS** system, Spring Modulith modules communicate via application events to reduce coupling and protect business boundaries. When the `order` module publishes `OrderSubmitted`, the `inventory` module can reserve stock, while `notification` can prepare a notice. The emitter does not need to know which listeners exist, yet all parties must understand **the same business meaning** of the event.
 
-Nếu tài liệu chỉ ghi “`OrderSubmitted` gồm `orderId`, `occurredAt`”, các câu hỏi quan trọng vẫn chưa có đáp án: “Submitted” nghĩa là đơn đã được lưu hay đã giữ đủ hàng? Sự kiện được phát trước hay sau commit? Listener có thể nhận trùng không? Nếu một dòng hàng bị hủy sau đó, payload cũ có được thay đổi không? Consumer có thể dùng sự kiện để gửi email xác nhận đã giao hàng không?
+If documentation only says "`OrderSubmitted` contains `orderId`, `occurredAt`", critical questions remain unanswered: Does "Submitted" mean the order was saved or that sufficient stock was already reserved? Is the event emitted before or after commit? Can listeners receive duplicates? If a line item is later cancelled, is the old payload mutated? May a consumer use this event to send a "shipment dispatched" email?
 
-**Event contract (hợp đồng sự kiện)** là cam kết được công bố giữa module sở hữu sự kiện và các module tiêu thụ. Tài liệu hóa contract biến những cam kết ấy thành mô tả có thể đọc, đánh giá và kiểm thử. Đối với chương **Hợp đồng sự kiện**, mục tiêu của bài là tạo tài liệu giúp người phát, người nhận và người vận hành hiểu đúng một loại sự kiện qua nhiều phiên bản.
+An **event contract** is the published commitment between the module owning the event and consuming modules. Documenting the contract turns those commitments into a description that can be read, reviewed, and tested. For the **Event Contracts** chapter, this lesson aims to produce documentation that helps publishers, consumers, and operators interpret an event type accurately across versions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đầy đủ ý nghĩa, thời điểm phát, quyền sở hữu và phạm vi công khai của event.
-2. Viết bảng schema có kiểu dữ liệu, ràng buộc, ý nghĩa, tính bắt buộc và ví dụ.
-3. Tài liệu hóa cam kết giao dịch, xử lý sau commit, khả năng nhận lặp và khi nào retry.
-4. Ghi rõ quy tắc thay đổi contract để không phá vỡ consumer.
-5. Kết hợp tài liệu với kiểm thử kiến trúc và kiểm thử hành vi của Spring Modulith.
+1. Fully describe an event's meaning, emission timing, ownership, and public scope.
+2. Write a schema table with data types, constraints, semantics, requiredness, and examples.
+3. Document transaction guarantees, after-commit processing, duplicate delivery, and retry conditions.
+4. State contract evolution rules to avoid breaking consumers.
+5. Combine documentation with Spring Modulith architecture and behavioral tests.
 
-## 2. Tài liệu contract khác gì Javadoc và Java record?
+## 2. How Does Contract Documentation Differ from Javadoc and Java Records?
 
-Java class định nghĩa **hình dạng kiểu dữ liệu**; Javadoc có thể mô tả field và method; nhưng **hợp đồng** còn định nghĩa điều kiện tạo sự kiện, cách diễn giải nó và trách nhiệm của consumer. Cùng một kiểu `OrderSubmitted(UUID orderId)` có thể bị hiểu theo hai nghĩa hoàn toàn khác nhau:
+A Java class defines **data type shape**; Javadoc can describe fields and methods; however, a **contract** also defines the conditions under which the event is created, how it is interpreted, and consumer responsibilities. The exact same `OrderSubmitted(UUID orderId)` type can be interpreted in two completely different ways:
 
-| Cách hiểu | Hệ quả đối với consumer |
+| Interpretation | Consequence for Consumers |
 | --- | --- |
-| Đơn đã được tiếp nhận, đang chờ kiểm tra tồn kho | `inventory` bắt đầu giữ hàng; `notification` chưa thể nói “đơn đã xác nhận” |
-| Đơn đã xác nhận và giữ hàng thành công | `notification` có thể gửi xác nhận, nhưng `inventory` không nên tiếp tục giữ hàng lần nữa |
+| Order accepted, awaiting inventory check | `inventory` starts reserving stock; `notification` cannot yet say "order confirmed" |
+| Order confirmed and stock reserved successfully | `notification` can send confirmation, while `inventory` must not reserve stock again |
 
-Không thể phân biệt hai nghĩa này chỉ bằng tên record và danh sách field. Cần một định nghĩa nghiệp vụ viết thành lời, ví dụ: **“`OrderSubmitted` xảy ra khi module `order` chấp nhận và lưu đơn ở trạng thái `PENDING_STOCK`; nó không xác nhận tồn kho hay thanh toán.”**
+You cannot distinguish these two meanings from a record name and field list alone. You need a prose business definition, such as: **"`OrderSubmitted` occurs when the `order` module accepts and persists an order in `PENDING_STOCK` status; it does not confirm stock availability or payment."**
 
-Ba tầng tài liệu bổ sung cho nhau:
+Three documentation layers complement one another:
 
-| Tầng | Trả lời câu hỏi | Ví dụ |
+| Layer | Question Answered | Example |
 | --- | --- | --- |
-| **Tài liệu nghiệp vụ** | Sự thật nào xảy ra, có ý nghĩa gì và không có ý nghĩa gì? | `OrderSubmitted` chỉ có nghĩa đơn đã được tiếp nhận |
-| **Tài liệu kỹ thuật** | Kiểu Java, package, field, nullability, API công khai, phiên bản? | `com.example.shop.order.OrderSubmitted` với `UUID` và `Instant` |
-| **Tài liệu vận hành** | Khi nào được chuyển đến listener, có retry, idempotency, timeout và cách quan sát ra sao? | Listener sau commit, có thể xử lý lại cùng `eventId` |
+| **Business documentation** | What fact occurred, what does it mean, and what does it *not* mean? | `OrderSubmitted` means only that the order was accepted |
+| **Technical documentation** | Java type, package, fields, nullability, public API, version? | `com.example.shop.order.OrderSubmitted` with `UUID` and `Instant` |
+| **Operational documentation** | When does it reach listeners, and what are retry, idempotency, timeout, and observability behaviors? | After-commit listener; may reprocess the same `eventId` |
 
-Đặc biệt, đừng viết “event được gửi chính xác một lần” chỉ vì hai module ở cùng JVM. Spring `ApplicationEventPublisher` không mặc nhiên là message broker bền vững; các cam kết về lưu publication, retry và delivery phải được ghi theo **cấu hình thực tế**.
+Specifically, never write "events are delivered exactly once" merely because two modules live in the same JVM. Spring's `ApplicationEventPublisher` is not automatically a durable message broker; commitments regarding publication storage, retries, and delivery must match **actual configuration**.
 
-## 3. Chọn một trường hợp xuyên suốt: `OrderSubmitted`
+## 3. Following One End-to-End Case: `OrderSubmitted`
 
-Giả sử hệ thống bán hàng có ba module:
+Suppose a retail system has three modules:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── order/
-│   ├── OrderSubmitted.java       # Contract sự kiện công khai
+│   ├── OrderSubmitted.java       # Public event contract
 │   └── internal/
 │       ├── CheckoutService.java  # Publisher
-│       └── OrderRepository.java  # Lưu dữ liệu của order
+│       └── OrderRepository.java  # Persists order data
 ├── inventory/
 │   └── internal/
 │       └── OrderSubmittedListener.java
@@ -57,9 +57,9 @@ com.example.shop
         └── OrderNotificationListener.java
 ```
 
-Theo mô hình mặc định của Spring Modulith, các package con trực tiếp dưới package ứng dụng thường đại diện cho **application module**. Một kiểu đặt ngay tại package gốc như `order.OrderSubmitted` thuộc API mặc định được công khai; các lớp trong `order.internal` là chi tiết triển khai. Nếu đặt event ở package con riêng, có thể công khai bằng `@NamedInterface`.
+Under Spring Modulith's default model, direct subpackages under the application package typically represent **application modules**. A type placed directly in the root package such as `order.OrderSubmitted` belongs to the default public API; classes under `order.internal` are implementation details. If an event sits in a dedicated subpackage, expose it with `@NamedInterface`.
 
-**Quyết định nghiệp vụ cho ví dụ này:** `order` nhận đơn hợp lệ và lưu ở trạng thái `PENDING_STOCK`. Nó phát `OrderSubmitted`, còn `inventory` giữ hàng bất đồng bộ sau commit. Module `notification` chỉ gửi thông báo “đã tiếp nhận” khi nhận event này; thông báo “đã xác nhận” đòi hỏi một sự thật nghiệp vụ khác.
+**Business decision for this example:** `order` accepts a valid order and saves it in `PENDING_STOCK` status. It emits `OrderSubmitted`, and `inventory` reserves stock asynchronously after commit. The `notification` module sends only an "order received" notice on this event; an "order confirmed" notice requires a different business fact.
 
 ```mermaid
 flowchart LR
@@ -68,30 +68,30 @@ flowchart LR
     B --> N["Notification: receipt notice"]
 ```
 
-Sơ đồ thể hiện **luồng sự kiện lúc chạy**. Xét chiều phụ thuộc Java, các listener import kiểu công khai của `order`, còn publisher không import lớp listener. Tài liệu contract nên nói rõ cả nơi sở hữu kiểu và nơi có quyền xử lý, để không khiến các module phụ thuộc vào implementation của nhau.
+The diagram shows **runtime event flow**. Looking at Java dependency direction, listeners import `order`'s public type, while the publisher does not import listener classes. Contract documentation should state both where the type is owned and who is permitted to handle it, preventing modules from coupling to each other's implementations.
 
-## 4. Các mục bắt buộc trong một tài liệu contract
+## 4. Required Sections in a Contract Document
 
-Không có một mẫu duy nhất cho mọi đội ngũ, nhưng một tài liệu có thể được review độc lập nên trả lời các nhóm câu hỏi sau:
+There is no single template for every team, yet independently reviewable documentation should answer these groups of questions:
 
-| Nhóm thông tin | Nội dung cần ghi | Câu hỏi để tự kiểm tra |
+| Information Group | What to Record | Self-Check Question |
 | --- | --- | --- |
-| **Định danh** | Tên event, phiên bản, package hoặc tên schema, người/module sở hữu | Consumer tìm đúng hợp đồng bằng cách nào? |
-| **Ngữ nghĩa** | Sự thật đã xảy ra, trạng thái trước/sau, các điều **không** được suy ra | `Submitted` khác `Confirmed` ra sao? |
-| **Publisher** | Module phát, điều kiện phát, lúc xác định dữ liệu snapshot | Sự kiện có thể phát trong transaction nào? |
-| **Payload** | Field, kiểu, bắt buộc/tùy chọn, ràng buộc, độ chính xác, đơn vị, ví dụ | Một UUID hoặc timestamp đang chỉ điều gì? |
-| **Quan hệ và bảo mật** | Correlation ID, dữ liệu nhạy cảm, phạm vi hiển thị, lưu giữ | Có cần đưa email hoặc thông tin thanh toán vào event? |
-| **Delivery/transaction** | Listener đồng bộ hay sau commit, cam kết được cấu hình, lỗi và retry | Commit nguồn có đồng nghĩa consumer đã xong không? |
-| **Thứ tự/idempotency** | Khóa loại trùng, version aggregate khi cần, xử lý event đến trễ | Nhận event hai lần có làm tác dụng phụ hai lần không? |
-| **Compatibility** | Quy tắc thêm/đổi/xóa field, quy trình thay phiên bản | Thay đổi này có phá consumer cũ không? |
-| **Ví dụ & kiểm thử** | Payload hợp lệ/bất hợp lệ, use case điển hình, acceptance criteria | Có thể viết test từ tài liệu mà không hỏi tác giả không? |
-| **Vận hành** | Log, metric, correlation, cách tìm publication chưa hoàn tất | Khi listener lỗi, người vận hành đối chiếu được gì? |
+| **Identity** | Event name, version, package or schema name, owning person/module | How do consumers locate the right contract? |
+| **Semantics** | Fact that occurred, before/after states, what must **not** be inferred | How does `Submitted` differ from `Confirmed`? |
+| **Publisher** | Emitting module, emission conditions, when snapshot data is captured | Within which transaction can the event be emitted? |
+| **Payload** | Fields, types, required/optional, constraints, precision, units, examples | What does a given UUID or timestamp refer to? |
+| **Relationships & security** | Correlation ID, sensitive data, visibility scope, retention | Should emails or payment details even be in the event? |
+| **Delivery/transactions** | Synchronous vs. after-commit listeners, configured guarantees, errors and retries | Does source commit mean consumers have finished? |
+| **Ordering/idempotency** | Deduplication key, aggregate version if needed, handling late events | Does receiving the event twice cause side effects twice? |
+| **Compatibility** | Rules for adding/renaming/removing fields, version transition process | Will this change break old consumers? |
+| **Examples & tests** | Valid/invalid payloads, typical use cases, acceptance criteria | Can someone write tests from the doc without asking the author? |
+| **Operations** | Logs, metrics, correlation, how to find incomplete publications | When a listener fails, what can operators correlate? |
 
-**Không nên ghi tên consumer hiện có như danh sách cố định bắt buộc.** Contract có thể nêu ví dụ các consumer đang sử dụng hoặc kỳ vọng về mặt nghiệp vụ; một trong các lợi ích của application events là module phát không phải thay đổi mỗi khi có thêm listener mới.
+**Do not list current consumers as a fixed mandatory roster.** A contract may give examples of active or expected business consumers; one benefit of application events is that the publishing module need not change whenever a new listener is added.
 
-## 5. Ví dụ Java record là một phần của contract
+## 5. Example Java Record as Part of the Contract
 
-Module `order` công khai record như sau:
+The `order` module exposes this record:
 
 ```java
 // com/example/shop/order/OrderSubmitted.java
@@ -133,9 +133,9 @@ public record OrderSubmitted(
 }
 ```
 
-Record này là **code minh họa** cho ứng dụng tự xây dựng. Nó dùng các kiểu Java chuẩn và không phụ thuộc entity JPA; `lines` là bản sao cấu trúc bất biến, còn `Line` là record bất biến. Các validation cốt lõi trong code giúp dữ liệu không trái với tài liệu, nhưng chúng vẫn không thay thế phần diễn giải nghiệp vụ.
+This record is **illustrative code** for a custom application. It uses standard Java types with no dependency on JPA entities; `lines` is an unmodifiable structural copy, and `Line` is an immutable record. Core validations in code keep data consistent with documentation, yet still do not replace business interpretation.
 
-Một ví dụ dữ liệu tương ứng:
+A corresponding sample payload:
 
 ```json
 {
@@ -148,57 +148,57 @@ Một ví dụ dữ liệu tương ứng:
 }
 ```
 
-Đây là **biểu diễn JSON để tài liệu hóa** payload, không có nghĩa Spring application event trong cùng JVM luôn đi qua JSON. Nếu sử dụng Event Publication Registry có lưu/serialize dữ liệu, hoặc tích hợp message broker bên ngoài, phải cấu hình và kiểm thử biểu diễn serialization thật sự của ứng dụng.
+This is a **JSON representation for documentation purposes**, not a claim that in-JVM Spring application events always pass through JSON. If using a persistent/serializing Event Publication Registry or integrating an external message broker, configure and test your application's actual serialized format.
 
-### Phân biệt `eventId`, `orderId` và `occurredAt`
+### Distinguishing `eventId`, `orderId`, and `occurredAt`
 
-- `eventId`: định danh của một lần **sự thật nghiệp vụ được công bố**. Retry của cùng publication giữ nguyên ID; nếu phát một sự kiện nghiệp vụ mới thì tạo ID mới.
-- `orderId`: định danh aggregate của đơn hàng. Một đơn hàng có thể phát nhiều event trong vòng đời, do đó `orderId` không tương đương `eventId`.
-- `occurredAt`: `Instant` phản ánh lúc nghiệp vụ tạo sự thật `OrderSubmitted`. Nó không phải thời điểm listener nhận, không tự xác nhận thời điểm commit.
-- `lines`: snapshot những dòng hàng được tiếp nhận tại lúc phát. Nếu giỏ hàng sau đó thay đổi, listener vẫn phải đọc payload theo nghĩa snapshot, không sửa giá trị cũ.
+- `eventId`: identifier of a single **published business fact occurrence**. Retrying the same publication preserves the ID; emitting a new business event creates a new ID.
+- `orderId`: identifier of the order aggregate. One order can emit multiple events across its lifecycle, so `orderId` is not equivalent to `eventId`.
+- `occurredAt`: `Instant` reflecting when the domain created the `OrderSubmitted` fact. It is not when a listener receives it, nor does it assert commit time.
+- `lines`: snapshot of accepted line items at emission time. If the cart later changes, listeners must still interpret the payload as a snapshot rather than mutating historical values.
 
-Không thêm entity JPA, đối tượng Spring bean, mật khẩu, số thẻ hoặc dữ liệu cá nhân không cần thiết vào payload. Event là hợp đồng trao đổi giữa các module và có thể được lưu phục vụ phục hồi; tối thiểu hóa payload giúp bảo vệ ranh giới và giảm tác động khi mô hình lưu trữ thay đổi.
+Do not include JPA entities, Spring bean instances, passwords, card numbers, or unnecessary personal data in payloads. Events are cross-module exchange contracts and may be persisted for recovery; minimizing payloads protects boundaries and reduces impact when storage models evolve.
 
-## 6. Viết một tài liệu contract có thể mang đi review
+## 6. Writing a Review-Ready Contract Document
 
-Dưới đây là mẫu tài liệu nội dung cho chính `OrderSubmitted`. Trong dự án thực tế, đội ngũ có thể đặt cùng module sở hữu hoặc trong tài liệu kiến trúc có chủ sở hữu rõ ràng. **Ví dụ dưới đây là nội dung tài liệu cần duy trì cùng code**, không phải một nguồn schema mới có hiệu lực tự động chỉ vì đã được viết ra.
+Below is a content template for `OrderSubmitted` itself. In a real project, teams can place it alongside the owning module or in architecture docs with an explicit owner. **The example below is documentation content to maintain alongside code**, not a schema source that automatically enforces itself simply by being written.
 
-### Contract: `OrderSubmitted` — phiên bản 1
+### Contract: `OrderSubmitted` — Version 1
 
-**Chủ sở hữu:** module `order`. **Kiểu Java:** `com.example.shop.order.OrderSubmitted`. **Trạng thái:** hợp đồng công khai nội bộ ứng dụng.
+**Owner:** `order` module. **Java Type:** `com.example.shop.order.OrderSubmitted`. **Status:** application-internal public contract.
 
-**Ý nghĩa nghiệp vụ:** Đơn hàng đã vượt qua validation đầu vào và được ghi nhận ở trạng thái `PENDING_STOCK`. Các dòng hàng là snapshot của yêu cầu được chấp nhận. Event **không khẳng định** đã giữ đủ tồn kho, thu tiền hoặc giao hàng.
+**Business meaning:** The order passed input validation and was recorded in `PENDING_STOCK` status. Line items are a snapshot of the accepted request. The event **does not assert** that inventory has been reserved, payment has been captured, or goods have shipped.
 
-**Điều kiện phát:** Một hành động đặt hàng hợp lệ làm phát sinh đơn mới; module `order` tạo event trong transaction ghi đơn. Trường `occurredAt` được lấy tại thời điểm nghiệp vụ xác định việc tiếp nhận, không phải khi listener bắt đầu.
+**Publishing conditions:** A valid checkout action creates a new order; the `order` module creates the event within the order-persistence transaction. `occurredAt` is captured when the domain confirms acceptance, not when listeners start.
 
-**Phạm vi tiêu thụ:** Module quan tâm đến việc đơn được tiếp nhận có thể lắng nghe kiểu công khai này. Ví dụ `inventory` xem xét giữ hàng; `notification` gửi thông báo đã tiếp nhận. Bên phát không cần import các listener.
+**Consumption scope:** Modules interested in order acceptance may listen to this public type. For example, `inventory` evaluates stock reservation; `notification` sends a receipt notice. The emitter does not need to import listeners.
 
-| Field | Kiểu Java / biểu diễn JSON | Bắt buộc | Ràng buộc và ý nghĩa |
+| Field | Java Type / JSON Representation | Required | Constraints and Semantics |
 | --- | --- | --- | --- |
-| `eventId` | `UUID` / chuỗi UUID | Có | Định danh duy nhất cho event; giữ nguyên qua retry |
-| `orderId` | `UUID` / chuỗi UUID | Có | Định danh đơn do `order` sở hữu |
-| `occurredAt` | `Instant` / ISO 8601 UTC | Có | Mốc nghiệp vụ xảy ra; ví dụ `2026-11-25T08:00:00Z` |
-| `lines` | `List<Line>` / JSON array | Có | Ít nhất một dòng; danh sách snapshot không thay đổi sau khi công bố |
-| `lines[].skuId` | `UUID` / chuỗi UUID | Có | Mã sản phẩm/biến thể được yêu cầu |
-| `lines[].quantity` | `int` / JSON integer | Có | Số lượng nguyên dương, đơn vị là sản phẩm |
+| `eventId` | `UUID` / UUID string | Yes | Unique event identifier; preserved across retries |
+| `orderId` | `UUID` / UUID string | Yes | Order identifier owned by `order` |
+| `occurredAt` | `Instant` / ISO 8601 UTC | Yes | Business occurrence timestamp; e.g., `2026-11-25T08:00:00Z` |
+| `lines` | `List<Line>` / JSON array | Yes | At least one line; immutable snapshot list once published |
+| `lines[].skuId` | `UUID` / UUID string | Yes | Requested product/variant SKU identifier |
+| `lines[].quantity` | `int` / JSON integer | Yes | Positive integer quantity, in product units |
 
-**Ví dụ hợp lệ:** JSON ở mục 5. **Ví dụ không hợp lệ:** `lines=[]`, `quantity=0`, `occurredAt=null`, `eventId` không phải UUID. Với kiểu Java record trong ví dụ, các trường hợp tương ứng bị constructor chặn; một JSON consumer ngoài ứng dụng cần có validation tương đương nếu hệ thống hỗ trợ giao qua JSON.
+**Valid example:** JSON in Section 5. **Invalid examples:** `lines=[]`, `quantity=0`, `occurredAt=null`, non-UUID `eventId`. With the example Java record, these are rejected by the constructor; an out-of-process JSON consumer needs equivalent validation if the system supports JSON delivery.
 
-**Cam kết giao nhận:** Với listener dùng `@ApplicationModuleListener`, hành vi listener thực hiện bất đồng bộ **sau khi transaction gốc commit**. Nếu publisher rollback, không có thành công nghiệp vụ để listener sau commit xử lý. Một lần `publishEvent` không bảo đảm mọi consumer đã hoàn tất và không mặc nhiên là exactly-once delivery.
+**Delivery guarantees:** With listeners using `@ApplicationModuleListener`, listener execution runs asynchronously **after the source transaction commits**. If the publisher rolls back, there is no business success for after-commit listeners to process. A single `publishEvent` call does not guarantee all consumers have finished and is not inherently exactly-once delivery.
 
-**Xử lý lại:** Consumer phải dự kiến khả năng chạy lại cùng event và thiết kế idempotency. `inventory` có thể dùng `orderId` như khóa nghiệp vụ chống giữ hàng hai lần; hệ thống quan sát có thể dùng `eventId` để đối chiếu các lần thử.
+**Reprocessing:** Consumers must anticipate reprocessing of the same event and design idempotency. `inventory` can use `orderId` as a business key to prevent reserving stock twice; observability can use `eventId` to correlate attempts.
 
-**Thứ tự:** Không cam kết mọi listener xử lý đúng thứ tự thời gian nếu chưa có cơ chế và kiểm thử phù hợp. Consumer không dựa riêng vào `occurredAt` để áp đặt thứ tự cập nhật aggregate.
+**Ordering:** No guarantee that all listeners process in strict chronological order unless proper mechanisms and tests exist. Consumers must not rely solely on `occurredAt` to impose aggregate update order.
 
-**Compatibility:** Thay đổi tên/ý nghĩa field, bỏ field bắt buộc, đổi kiểu hoặc đổi nghĩa `Submitted` đều cần đánh giá tác động và kế hoạch version. Thêm field mới cũng phải đánh giá consumer Java, serialization và dữ liệu publication đang lưu.
+**Compatibility:** Renaming/redefining fields, removing required fields, changing types, or altering the meaning of `Submitted` all require impact analysis and a versioning plan. Adding new fields must also evaluate Java consumers, serialization, and persisted publication records.
 
-**Tiêu chí kiểm chứng:** `order` chỉ phát event cho đơn hợp lệ; event được tạo với timestamp/ID đúng; listener sau commit không chạy tác vụ thành công khi transaction rollback; consumer xử lý trùng không tạo giữ hàng lần hai; cấu trúc module không vi phạm ranh giới.
+**Verification criteria:** `order` emits the event only for valid orders; events carry accurate timestamps/IDs; after-commit listeners execute no success actions on transaction rollback; duplicate consumer deliveries do not reserve stock twice; module structure violates no boundaries.
 
-Mẫu này tập trung vào **điều được bảo đảm** và **điều không được suy ra**. Đó là hai phần quan trọng nhất để tránh consumer tự đặt ra những giả định không được phía phát cam kết.
+This template emphasizes **what is guaranteed** and **what must not be inferred**. Those are the two most important sections for preventing consumers from making assumptions the emitter never promised.
 
-## 7. Tài liệu hóa vòng đời transaction và listener
+## 7. Documenting Transaction and Listener Lifecycles
 
-Một sự kiện có thể được tạo trong transaction của publisher, nhưng listener có thể nhận và xử lý ở thời điểm khác. Contract cần phân biệt **hành vi tạo sự kiện**, **việc commit trạng thái nguồn** và **việc xử lý sự kiện ở module nhận**.
+An event may be created inside the publisher's transaction, yet listeners may receive and process it at a different time. The contract should separate **event creation**, **source state commit**, and **event handling in the receiving module**.
 
 ```mermaid
 sequenceDiagram
@@ -207,22 +207,22 @@ sequenceDiagram
     participant DB as Order database
     participant Inventory as Inventory listener
     Client->>Order: submitOrder()
-    Order->>Order: Tạo OrderSubmitted(eventId, occurredAt)
-    Order->>DB: Lưu Order(PENDING_STOCK)
+    Order->>Order: Create OrderSubmitted(eventId, occurredAt)
+    Order->>DB: Persist Order(PENDING_STOCK)
     Order->>Order: publishEvent(OrderSubmitted)
     DB-->>Order: Transaction commit
-    Order-->>Client: Nhận mã đơn
-    Note over Order,Inventory: Listener transactional chạy sau commit
+    Order-->>Client: Return order ID
+    Note over Order,Inventory: Transactional listener runs after commit
     Order-->>Inventory: OrderSubmitted
     Inventory->>Inventory: reserveOnce(orderId, lines)
 ```
 
-Sơ đồ là mô hình giải thích trách nhiệm, không phải cam kết thứ tự thực thi từng dòng ở mọi cấu hình hạ tầng. Đặc biệt, một lệnh `publishEvent` trong transaction không tự chứng minh sự kiện đã được lưu bền vững hoặc tất cả consumer đều nhận được.
+This diagram illustrates responsibility boundaries, not a line-by-line execution schedule across all infrastructure setups. In particular, calling `publishEvent` inside a transaction does not by itself prove the event was durably persisted or received by every consumer.
 
-### 7.1. Ví dụ publisher: ghi dữ liệu và phát sự kiện
+### 7.1. Publisher Example: Persisting Data and Emitting the Event
 
 ```java
-// Ví dụ phương thức trong com.example.shop.order.internal.CheckoutService
+// Example method in com.example.shop.order.internal.CheckoutService
 @Transactional
 public UUID submit(CheckoutCommand command) {
     Order order = Order.submitPendingStock(command);
@@ -245,9 +245,9 @@ public UUID submit(CheckoutCommand command) {
 }
 ```
 
-`Order`, `CheckoutCommand`, `orders`, `clock` và `applicationEventPublisher` là những thành phần giả định được khai báo/inject trong service của ứng dụng. Phần tài liệu phải mô tả rõ: `OrderSubmitted` được tạo **sau khi use case đã xác nhận dữ liệu đầu vào và trạng thái nghiệp vụ**, còn transaction gốc có thể rollback sau lời gọi `publishEvent`.
+`Order`, `CheckoutCommand`, `orders`, `clock`, and `applicationEventPublisher` are assumed components declared/injected in the application's service. Documentation must state clearly: `OrderSubmitted` is constructed **after the use case validates inputs and business state**, while the source transaction can still roll back after `publishEvent`.
 
-### 7.2. Ví dụ listener: tự bảo vệ hành vi của module nhận
+### 7.2. Listener Example: Protecting Receiving Module Behavior
 
 ```java
 // com/example/shop/inventory/internal/OrderSubmittedListener.java
@@ -277,114 +277,114 @@ class OrderSubmittedListener {
 }
 ```
 
-Trong ví dụ, `ReservationService` và `ReservationItem` là kiểu nội bộ do `inventory` tự xây dựng. `@ApplicationModuleListener` hỗ trợ xử lý **bất đồng bộ sau commit** với transaction riêng cho listener trong ngữ cảnh sử dụng Spring Modulith phù hợp.
+In this example, `ReservationService` and `ReservationItem` are internal types built by `inventory`. `@ApplicationModuleListener` supports **asynchronous after-commit** processing with a dedicated listener transaction when Spring Modulith is used appropriately.
 
-Contract không nên yêu cầu listener import `order.internal.OrderRepository` để đọc tiếp các chi tiết lưu trữ. Nếu event thiếu thông tin cần thiết, hai nhóm phải thống nhất bổ sung payload hoặc thiết kế API công khai có chủ đích.
+The contract should not require listeners to import `order.internal.OrderRepository` to look up additional persistence details. If an event lacks needed information, both teams must agree to extend the payload or design an intentional public API.
 
-### 7.3. Bảng tình huống giao dịch cần được ghi rõ
+### 7.3. Transaction Scenario Table to Document Explicitly
 
-| Tình huống | Điều đã xảy ra | Điều consumer có thể giả định |
+| Scenario | What Happened | What Consumers May Assume |
 | --- | --- | --- |
-| `submit` kiểm tra đầu vào thất bại | Chưa tạo đơn hợp lệ | Không được diễn giải như đã có `OrderSubmitted` hợp lệ |
-| Publisher gọi `publishEvent`, transaction sau đó rollback | Transaction nguồn không hoàn tất | Transactional listener sau commit không xử lý sự kiện như giao dịch đã thành công |
-| Transaction nguồn commit, listener chưa chạy | Đơn đã được lưu | `inventory` có thể **chưa** giữ hàng |
-| Listener giữ hàng thất bại do lỗi tạm thời | Đơn gốc vẫn có thể đã commit | Cần vận hành retry/phục hồi theo cơ chế cấu hình |
-| Listener từ chối vì thiếu hàng | Một kết quả nghiệp vụ hợp lệ | Không retry vô hạn cùng yêu cầu với hy vọng nó thành công |
-| Listener nhận lại cùng event | Có thể xảy ra khi phục hồi | Xử lý lại không được tự động giữ hàng hai lần |
+| `submit` input validation fails | No valid order created | Must not be treated as a valid `OrderSubmitted` |
+| Publisher calls `publishEvent`, then transaction rolls back | Source transaction did not complete | After-commit transactional listeners do not handle the event as committed |
+| Source transaction commits, listener has not run yet | Order is persisted | `inventory` may **not yet** have reserved stock |
+| Listener fails stock reservation due to transient error | Source order may already be committed | Requires configured retry/recovery operations |
+| Listener rejects due to insufficient stock | Valid business outcome | Do not infinitely retry the same request hoping it succeeds |
+| Listener receives the same event again | Possible during recovery | Reprocessing must not reserve stock twice |
 
-Tài liệu nên ghi cả **mức độ nhất quán**: trong ví dụ, `order` chấp nhận trạng thái `PENDING_STOCK` trước khi hoàn tất reservation; do đó giữa hai module có khoảng thời gian nhất quán cuối cùng (*eventual consistency*). Nếu nghiệp vụ đòi hỏi tồn kho phải được giữ trước khi xác nhận đơn, cần một hợp đồng hoặc quy trình đồng bộ khác thay vì gọi `OrderSubmitted` là event “đã xác nhận”.
+Documentation should also state **consistency expectations**: in this example, `order` accepts `PENDING_STOCK` before reservation completes; hence there is an **eventual consistency** window between the two modules. If business rules require stock to be reserved before accepting the order, use a synchronous contract or different workflow instead of calling `OrderSubmitted` "confirmed."
 
-## 8. Tài liệu hóa delivery, idempotency và failure policy
+## 8. Documenting Delivery, Idempotency, and Failure Policies
 
-Trong Spring Modulith, `ApplicationEventPublisher` phát event trong ứng dụng; có thể kết hợp listener transactional và **Event Publication Registry** để theo dõi publication nếu ứng dụng cấu hình các thành phần hỗ trợ lưu trữ. Registry hỗ trợ nhận biết publication chưa hoàn tất và cơ chế xử lý lại theo cấu hình/chiến lược được dùng. Nó không mặc nhiên biến mọi sự kiện thành thông điệp Kafka/RabbitMQ hoặc bảo đảm tác dụng phụ chỉ xảy ra đúng một lần.
+In Spring Modulith, `ApplicationEventPublisher` publishes events in-process; it can be paired with transactional listeners and the **Event Publication Registry** to track publications when the application configures supporting storage components. The registry helps identify incomplete publications and drive reprocessing per configured strategy. It does not automatically turn every event into a Kafka/RabbitMQ message or guarantee side effects execute only once.
 
-Đối với từng contract, tài liệu phải phân biệt rõ:
+For each contract, documentation must clearly distinguish:
 
-- **Cơ chế dispatch hiện dùng:** event nội bộ Spring, transactional listener, hay đã có message broker/outbox.
-- **Thời điểm listener được phép xử lý:** tức thời hay sau commit; listener có transaction riêng hay không.
-- **Điều kiện được xem là hoàn tất:** ví dụ listener không ném lỗi và publication được đánh dấu hoàn tất theo hạ tầng đang cấu hình.
-- **Điều kiện cần retry:** lỗi kỹ thuật có thể phục hồi, publication chưa hoàn tất; tần suất, giới hạn và phương án xử lý cuối cùng do hệ thống quy định.
-- **Lỗi nghiệp vụ:** ví dụ hết hàng; trả kết quả nghiệp vụ cho quy trình điều phối, thay vì coi đây luôn là lỗi kỹ thuật cần retry.
-- **Khóa idempotency:** trường nào dùng để tránh ghi trùng dữ liệu hoặc gửi trùng thông báo.
-- **Quan sát và khôi phục:** log/metric nào xác định publication bị kẹt, ai chịu trách nhiệm và thao tác phục hồi nào được hỗ trợ.
+- **Active dispatch mechanism:** internal Spring events, transactional listeners, or message broker/outbox.
+- **Permitted listener execution time:** immediate vs. after-commit; whether the listener gets its own transaction.
+- **Completion criteria:** e.g., listener throws no exception and the publication is marked complete by configured infrastructure.
+- **Retry conditions:** recoverable technical errors, incomplete publications; frequency, limits, and final escalation defined by the system.
+- **Business rejections:** e.g., out of stock; return a business outcome to the orchestration workflow rather than treating it as a retryable technical fault.
+- **Idempotency key:** which field(s) prevent duplicate database writes or duplicate notifications.
+- **Observability and recovery:** which logs/metrics identify stuck publications, who owns them, and which recovery actions are supported.
 
-### 8.1. Event ID và business ID dùng cho những việc khác nhau
+### 8.1. Event ID and Business ID Serve Different Purposes
 
-Nếu nhận lặp `OrderSubmitted` với **cùng `eventId`**, consumer thường phải xem đó là cùng một lần công bố. Nhưng một đơn có thể phát hai sự kiện khác nhau (ví dụ khi bổ sung thay đổi có chủ đích). Để bảo vệ bất biến “mỗi đơn chỉ có một reservation hiệu lực cho một bước giữ hàng”, module `inventory` phải chọn **business key** phù hợp như `(orderId, reservationPurpose)` và đảm bảo ở tầng lưu trữ.
+When receiving duplicate `OrderSubmitted` events with **the same `eventId`**, consumers normally treat them as the same publication. However, one order might emit two distinct events (e.g., on intentional modifications). To uphold the invariant "at most one active reservation per order for a reservation step," `inventory` must choose an appropriate **business key** such as `(orderId, reservationPurpose)` and enforce it at the storage layer.
 
-Ví dụ:
+Example:
 
 ```text
-Nhận OrderSubmitted(eventId=E1, orderId=O9):
-  → Chưa có reservation cho O9 → tạo reservation và giữ hàng
+Receive OrderSubmitted(eventId=E1, orderId=O9):
+  → No reservation for O9 → create reservation and reserve stock
 
-Nhận lại OrderSubmitted(eventId=E1, orderId=O9):
-  → Đã có reservation cho O9 → trả về kết quả đã ghi nhận
+Receive OrderSubmitted(eventId=E1, orderId=O9) again:
+  → Reservation already exists for O9 → return recorded outcome
 
-Nhận OrderSubmitted(eventId=E2, orderId=O9):
-  → Phải xét chính sách nghiệp vụ: E2 có đại diện một hành động mới không?
+Receive OrderSubmitted(eventId=E2, orderId=O9):
+  → Check business policy: does E2 represent a new action?
 ```
 
-Chỉ dùng `existsByOrderId()` trong code rồi `save()` mà không bảo vệ đồng thời có thể gây race condition. Tài liệu phải nói rõ bất biến nào được bảo vệ bằng ràng buộc unique, optimistic locking hoặc cơ chế tương đương.
+Relying solely on `existsByOrderId()` followed by `save()` without concurrency protection invites race conditions. Documentation must specify which invariants are enforced via unique constraints, optimistic locking, or equivalent mechanisms.
 
-### 8.2. Timestamp và thứ tự xử lý
+### 8.2. Timestamps and Processing Order
 
-`occurredAt` là `Instant` chỉ thời điểm nghiệp vụ, không phải thời điểm listener bắt đầu. Một lần retry giữ nguyên `occurredAt`, còn `receivedAt`, `attemptStartedAt` và `processedAt` có thể khác nhau.
+`occurredAt` is an `Instant` marking business occurrence time, not when a listener starts. A retry preserves `occurredAt`, whereas `receivedAt`, `attemptStartedAt`, and `processedAt` may differ.
 
-Contract không nên hứa “consumer luôn nhận event theo thứ tự tạo” nếu chưa có cơ chế thực thi bảo đảm. Với các event thay đổi trạng thái cùng aggregate, có thể cần `aggregateVersion` hoặc sequence được chủ sở hữu tạo, cộng state machine kiểm tra chuyển trạng thái. Timestamp riêng lẻ không thay thế được số phiên bản nghiệp vụ.
+A contract should never promise "consumers always receive events in creation order" without an enforced mechanism. For events updating the same aggregate's state, you may need an owner-generated `aggregateVersion` or sequence plus a state machine validating transitions. A timestamp alone cannot replace a business version number.
 
-### 8.3. Xử lý lỗi ở ngoài transaction
+### 8.3. Handling Failures Outside Transactions
 
-Gửi email, gọi API ngoài hoặc ghi dữ liệu ở hệ thống khác có thể thành công trước khi consumer ghi nhận hoàn tất. Nếu lần xử lý bị chạy lại, side effect có nguy cơ xảy ra lần nữa. Contract nên nêu rõ điều này để consumer chọn cơ chế deduplication, outbox hoặc khóa idempotency phù hợp. Tài liệu chỉ ghi “có retry” mà bỏ qua side effect là chưa đầy đủ.
+Sending emails, calling external APIs, or writing to another system can succeed before the consumer records completion. If execution retries, the side effect risks happening again. Contracts should highlight this so consumers choose suitable deduplication, outbox, or idempotency-key mechanisms. Documentation saying only "retries enabled" while ignoring external side effects is incomplete.
 
-## 9. Quản lý phiên bản và khả năng tương thích của contract
+## 9. Versioning and Contract Compatibility Management
 
-Một hợp đồng công khai cần có **quy tắc tiến hóa**, ngay cả khi các module đang chạy cùng Spring Boot application. Trong cùng JVM, thay đổi record class có thể làm các module consumer không còn biên dịch; khi có publication lưu trữ hoặc các hệ thống tiêu thụ bên ngoài, thay đổi còn liên quan đến dữ liệu cũ cần deserialize.
+A public contract needs **evolution rules**, even when modules run in the same Spring Boot application. Within the same JVM, changing a record class can prevent consuming modules from compiling; with persisted publications or external consumers, changes also affect legacy data that still needs deserialization.
 
-| Thay đổi | Rủi ro | Cách xử lý đề xuất |
+| Change | Risk | Recommended Approach |
 | --- | --- | --- |
-| Sửa lỗi chính tả trong diễn giải, không đổi nghĩa | Thấp | Cập nhật tài liệu, vẫn review để bảo đảm không đổi ngữ nghĩa |
-| Thêm một thông tin **tùy chọn** vào schema JSON | Tùy consumer và cấu hình parser | Kiểm tra parser có bỏ qua field lạ; bổ sung giá trị mặc định rõ ràng |
-| Thêm component vào **Java record** công khai | Có thể phá constructor/call site, kể cả khi ý nghĩa là field tùy chọn | Xem API Java như hợp đồng riêng; cân nhắc overload/factory hoặc event phiên bản mới |
-| Đổi tên field hoặc kiểu `UUID` thành `String` | Có thể phá source/binary compatibility và dữ liệu lưu | Phối hợp migration, không thay âm thầm |
-| Thay `occurredAt` thành thời điểm consumer xử lý | Phá **ngữ nghĩa**, dù Java type không đổi | Tạo field mới và duy trì nghĩa của field cũ |
-| Đổi định nghĩa `OrderSubmitted` từ “tiếp nhận” sang “đã giữ hàng” | Phá logic nghiệp vụ của listener | Tạo loại event với tên/phiên bản rõ nghĩa, ví dụ `OrderConfirmed` |
-| Loại bỏ field hoặc event đã công bố | Consumer có thể không còn hoạt động hoặc không đọc được publication cũ | Lập kế hoạch deprecation, migration và ngừng sử dụng có kiểm chứng |
+| Fixing typos in prose without changing meaning | Low | Update docs; still review to ensure semantics didn't shift |
+| Adding an **optional** field to a JSON schema | Depends on consumers and parser config | Verify parsers ignore unknown fields; document clear defaults |
+| Adding a component to a public **Java record** | May break constructors/call sites even if semantically optional | Treat Java API as its own contract; consider overloads/factories or a new event version |
+| Renaming a field or changing `UUID` to `String` | May break source/binary compatibility and stored data | Coordinate migration; never change silently |
+| Redefining `occurredAt` to consumer processing time | Breaks **semantics**, even if Java type is unchanged | Add a new field and preserve the old field's meaning |
+| Changing `OrderSubmitted` meaning from "accepted" to "stock reserved" | Breaks listener business logic | Create an accurately named event/version, e.g., `OrderConfirmed` |
+| Removing a published field or event | Consumers may break or fail to read legacy publications | Plan deprecation, migration, and verified sunsetting |
 
-### 9.1. Mỗi thay đổi phải xét ba nhóm consumer
+### 9.1. Every Change Must Evaluate Three Consumer Groups
 
-1. **Consumer Java đang biên dịch cùng ứng dụng:** Constructor, accessor, package, nested type có thay đổi không?
-2. **Consumer đọc dữ liệu event đã lưu:** Serializer/deserializer hiện tại có xử lý được payload phiên bản cũ không?
-3. **Consumer bên ngoài (nếu có):** Dịch vụ hoặc job khác có đang tin vào schema JSON, nghĩa field hoặc cam kết delivery không?
+1. **Java consumers compiled with the application:** Do constructors, accessors, packages, or nested types change?
+2. **Consumers reading persisted event data:** Can the current serializer/deserializer handle legacy-version payloads?
+3. **External consumers (if any):** Do other services or jobs rely on the JSON schema, field meanings, or delivery guarantees?
 
-Không mặc định một thay đổi là “backward compatible” chỉ vì JSON có thể thêm field: đối với `record` trong Java, thay đổi danh sách component còn thay đổi canonical constructor và yêu cầu code caller thích ứng.
+Do not assume a change is "backward compatible" merely because JSON allows adding fields: for a Java `record`, altering its component list also changes its canonical constructor and requires callers to adapt.
 
-### 9.2. Một quy trình version hóa có thể kiểm chứng
+### 9.2. A Verifiable Versioning Workflow
 
-Giả sử `OrderSubmitted` v1 không có tiền tệ, và module mới cần số tiền:
+Suppose `OrderSubmitted` v1 has no monetary amount, and a new module needs the amount:
 
-1. Kiểm tra thực sự cần số tiền trong event hay nên truy vấn một API công khai của module sở hữu thông tin.
-2. Định nghĩa rõ tên, đơn vị và người sở hữu giá trị (ví dụ số nguyên tiền nhỏ nhất + mã tiền tệ ISO), tránh trường `amount` mơ hồ.
-3. Xác định consumer và publication đã lưu có bị ảnh hưởng không.
-4. Chọn cách thêm field tương thích có kiểm chứng hoặc giới thiệu kiểu event mới, chẳng hạn `OrderSubmittedV2`, cùng giai đoạn chuyển tiếp.
-5. Cập nhật tài liệu, ví dụ payload, test, migration và lịch loại bỏ phiên bản cũ trước khi triển khai.
+1. Check whether the amount truly belongs in the event or should be queried from a public API of the owning module.
+2. Define exact names, units, and ownership (e.g., minor currency integer units + ISO currency code), avoiding ambiguous `amount` fields.
+3. Identify affected consumers and persisted publications.
+4. Choose between a verified compatible field addition or introducing a new event type such as `OrderSubmittedV2` with a transition period.
+5. Update docs, payload examples, tests, migrations, and the sunset schedule for the old version before rollout.
 
-Không có một quy tắc buộc mọi event đều phải thêm số `version` trong payload. Với contract nội bộ chỉ tồn tại dưới dạng Java type, tên kiểu, package và lịch sử thay đổi có thể đủ. Khi có nhiều phiên bản payload phải cùng tồn tại, tài liệu và cơ chế phân biệt version trở nên cần thiết.
+There is no rule forcing every event to embed a `version` number in its payload. For internal contracts existing solely as Java types, type names, packages, and changelogs may suffice. When multiple payload versions must coexist, version documentation and discrimination mechanisms become essential.
 
-## 10. Kiểm thử xác minh tài liệu hợp đồng
+## 10. Tests Verifying Contract Documentation
 
-Một tài liệu tốt phải tạo được **tiêu chí kiểm thử có thể thực hiện**. Với `OrderSubmitted`, nên kết hợp kiểm tra ở nhiều mức:
+Good documentation should produce **executable test criteria**. For `OrderSubmitted`, combine checks at multiple levels:
 
-| Mức kiểm thử | Điều được xác nhận | Ví dụ |
+| Test Level | What Is Verified | Example |
 | --- | --- | --- |
-| **Unit contract test** | Field và invariant khớp tài liệu | Không cho `lines` rỗng hoặc `quantity <= 0` |
-| **Publisher test** | Đúng nghiệp vụ mới phát event, dữ liệu snapshot đúng | Đơn được tạo ở `PENDING_STOCK`; event dùng ID và thời điểm nguồn |
-| **Transaction test** | Listener sau commit tuân theo ranh giới transaction | Rollback không kích hoạt tác vụ listener sau commit |
-| **Consumer test** | Bên nhận diễn giải đúng contract, xử lý trùng an toàn | `inventory` nhận cùng event hai lần chỉ có một reservation |
-| **Architecture test** | Không import chi tiết nội bộ module khác, không tạo vòng | Spring Modulith `ApplicationModules.verify()` |
-| **Compatibility test** | Đọc được payload/event đã lưu khi triển khai version mới | Round-trip dữ liệu cũ với serializer và schema hiện hành |
+| **Unit contract test** | Fields and invariants match documentation | Disallow empty `lines` or `quantity <= 0` |
+| **Publisher test** | Event emitted only under valid domain rules; accurate snapshot | Order created in `PENDING_STOCK`; event uses source ID and timestamp |
+| **Transaction test** | After-commit listeners respect transaction boundaries | Rollback does not trigger after-commit listener actions |
+| **Consumer test** | Receiver interprets contract properly and handles duplicates safely | `inventory` receiving the same event twice creates one reservation |
+| **Architecture test** | No internal imports from other modules; no cycles | Spring Modulith `ApplicationModules.verify()` |
+| **Compatibility test** | Persisted payloads/events remain readable across version upgrades | Round-trip legacy data with current serializer and schema |
 
-### 10.1. Unit test bám theo bảng schema
+### 10.1. Unit Tests Guided by the Schema Table
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -423,9 +423,9 @@ class OrderSubmittedContractTest {
 }
 ```
 
-Đây là ví dụ JUnit cho record đã định nghĩa tại mục 5; đặt test trong package/import phù hợp với module thực tế. Nên bổ sung kiểm thử module phát bằng `Clock.fixed(...)` để kiểm tra publisher gán timestamp ổn định, và kiểm thử snapshot không đổi sau khi dữ liệu đơn hàng được cập nhật.
+This is a JUnit example for the record defined in Section 5; place the test in the package and imports matching your real module. Add publisher tests using `Clock.fixed(...)` to confirm deterministic timestamps, and tests proving snapshots do not change when order data is later updated.
 
-### 10.2. Kiểm tra ranh giới Spring Modulith
+### 10.2. Spring Modulith Boundary Verification
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -440,63 +440,63 @@ class ModuleBoundaryTest {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` tại package gốc của ứng dụng ví dụ. Phép `verify()` giúp phát hiện dependency không hợp lệ và chu trình module. Nếu listener `inventory` import `order.internal.OrderRepository`, cần sửa thiết kế vì điều đó vượt quá bề mặt contract đã được công khai.
+`ShopApplication` is the `@SpringBootApplication` class in the example application's root package. `verify()` catches illegal dependencies and module cycles. If the `inventory` listener imports `order.internal.OrderRepository`, fix the design because it crosses beyond the published contract surface.
 
-### 10.3. Dùng kiểm thử tích hợp cho cam kết vận hành
+### 10.3. Using Integration Tests for Operational Commitments
 
-Để xác minh hành vi sau commit, không thể chỉ gọi trực tiếp method listener trong unit test. Cần một kiểm thử thực sự có transaction nguồn và listener transactional, chờ điều kiện kết quả một cách xác định, kiểm tra rollback và xử lý lại. Nếu dự án bật Event Publication Registry, bổ sung tình huống listener lỗi rồi được xử lý lại mà publication và side effect không bị nhân đôi. Kết quả phụ thuộc cấu hình thực tế của module lưu trữ; không khẳng định registry đã bật chỉ vì có dependency Spring Modulith.
+To verify after-commit behavior, calling the listener method directly in a unit test is not enough. You need a real test with a source transaction and transactional listener, deterministic condition waiting, rollback verification, and reprocessing checks. If the project enables the Event Publication Registry, include a scenario where a listener fails and is reprocessed without duplicating publications or side effects. Results depend on actual persistence module configuration; do not claim the registry is active simply because a Spring Modulith dependency is present.
 
-Các câu kiểm thử này nên có liên kết trong tài liệu contract, để người review biết tiêu chí nào đang được CI bảo vệ và tiêu chí nào mới là kỳ vọng thiết kế.
+Link these tests from the contract document so reviewers know which criteria are guarded by CI and which are still design expectations.
 
-## 11. Giữ tài liệu đồng bộ với code và kiến trúc
+## 11. Keeping Documentation Synchronized with Code and Architecture
 
-Tài liệu hợp đồng nhanh chóng mất giá trị nếu được tạo một lần rồi không cập nhật khi event thay đổi. Vì vậy hãy đặt **quy trình quản lý contract** ngay trong vòng đời phát triển:
+Contract documentation quickly loses value if written once and left stale as events evolve. Embed a **contract governance workflow** directly into the development lifecycle:
 
-1. **Module sở hữu đề xuất thay đổi:** Người sửa `OrderSubmitted` phải giải thích vì sao cần thay đổi ngữ nghĩa, payload hoặc cách phát.
-2. **Review tác động lên consumer:** Xác định các module đang import event, kể cả listener có thể ít được thực thi. Với tích hợp ngoài, rà soát schema và message lưu trữ.
-3. **Cập nhật tài liệu trước hoặc cùng code:** Sửa bảng field, ví dụ payload, các điều kiện phát, compatibility và chính sách lỗi.
-4. **Bổ sung test theo cam kết:** Nếu thêm ràng buộc mới như `quantity > 0`, test constructor/validation; nếu đổi sau commit, test transaction; nếu đổi schema, test serialization với dữ liệu cũ.
-5. **Kiểm tra ranh giới:** `ApplicationModules.verify()` tiếp tục PASS; publisher không import listener hoặc implementation nội bộ module khác.
-6. **Đính kèm thay đổi hợp đồng trong review:** Người review nhìn thấy cả code, tài liệu và kết quả kiểm thử liên quan.
-7. **Ghi lịch sử phiên bản khi có thay đổi tương thích:** Chỉ rõ thay đổi đã xảy ra, tác động và thời điểm các consumer cần chuyển sang cách đọc mới.
+1. **Owning module proposes changes:** Whoever modifies `OrderSubmitted` explains why semantics, payload, or emission behavior must change.
+2. **Review consumer impact:** Identify modules importing the event, including infrequently triggered listeners. For external integrations, audit schemas and stored messages.
+3. **Update docs before or alongside code:** Update field tables, payload examples, emission conditions, compatibility, and failure policies.
+4. **Add commitment tests:** If adding a constraint like `quantity > 0`, test constructors/validation; if changing after-commit behavior, test transactions; if changing schemas, test serialization against legacy data.
+5. **Verify boundaries:** `ApplicationModules.verify()` keeps passing; publisher imports neither listeners nor internal implementation of other modules.
+6. **Attach contract changes in review:** Reviewers inspect code, documentation, and relevant test outcomes together.
+7. **Record version history on compatibility changes:** Document what changed, its impact, and when consumers must transition to the new format.
 
-### 11.1. Tài liệu đặt ở đâu?
+### 11.1. Where Should Documentation Live?
 
-Một cách tổ chức dễ tra cứu là đặt tài liệu gần module sở hữu, ví dụ một thư mục `docs/events/` dưới phạm vi `order`, hoặc trang tài liệu kiến trúc có phân công chủ sở hữu. Tên tệp có thể là `OrderSubmitted.md`, với đường dẫn đến kiểu Java và test liên quan.
+An easy-to-find convention places docs close to the owning module, such as a `docs/events/` folder under `order`, or an architecture doc page with assigned ownership. Files can be named `OrderSubmitted.md`, linking to the Java types and associated tests.
 
-Tùy phiên bản đang dùng, Spring Modulith có hỗ trợ **mô tả và tạo tài liệu cấu trúc application modules**, chẳng hạn các sơ đồ phụ thuộc module. Các sơ đồ được sinh từ mô hình module giúp kiểm tra **module nào phụ thuộc module nào**, còn phần **ngữ nghĩa, invariant, delivery và xử lý lỗi** vẫn cần con người viết và review. Đừng xem sơ đồ package như tài liệu contract hoàn chỉnh.
+Depending on the version used, Spring Modulith provides tools to **describe and generate application module structure documentation**, such as module dependency diagrams. Diagrams generated from the module model help check **which module depends on which**, whereas **semantics, invariants, delivery, and error handling** still require human authoring and review. Do not treat package diagrams as complete contract documentation.
 
-Nếu ứng dụng còn xuất OpenAPI hoặc AsyncAPI cho các tích hợp bên ngoài, cần thống nhất nguồn định nghĩa schema; đừng giả định application event nội bộ Spring tự động xuất hiện trong OpenAPI hoặc tự động được publish qua broker. Tài liệu tích hợp ngoài và tài liệu event nội bộ có thể liên kết với nhau nhưng phải phân biệt rõ phạm vi.
+If the application also exposes OpenAPI or AsyncAPI for external integrations, align the schema source of truth; do not assume Spring internal application events automatically appear in OpenAPI or get published to a broker. External integration docs and internal event docs can cross-link while keeping scopes distinct.
 
-### 11.2. Mẫu changelog ngắn cho một contract
+### 11.2. Short Changelog Template for a Contract
 
-| Phiên bản/tình trạng | Thay đổi | Tác động |
+| Version / Status | Change | Impact |
 | --- | --- | --- |
-| `v1` — lần đầu công bố | `eventId`, `orderId`, `occurredAt`, `lines` | Consumer xử lý snapshot khi đơn ở `PENDING_STOCK` |
-| **Đề xuất** mở rộng | Bổ sung thông tin chính sách giao hàng | Phải review tương thích Java record, serialization và consumer |
-| **Đề xuất** đổi nghĩa event | `Submitted` sẽ nghĩa “đã xác nhận” | Không nên âm thầm sửa; cân nhắc event khác với nghĩa chính xác |
+| `v1` — initial publication | `eventId`, `orderId`, `occurredAt`, `lines` | Consumers process snapshot when order is in `PENDING_STOCK` |
+| **Proposed** extension | Add delivery policy details | Must review Java record compatibility, serialization, and consumers |
+| **Proposed** semantic change | `Submitted` would mean "confirmed" | Do not alter silently; consider a distinct accurately named event |
 
-Bảng này minh họa cách ghi kế hoạch và lịch sử. Những dòng ghi **Đề xuất** không có nghĩa các thay đổi ấy đã được triển khai.
+This table illustrates how to log plans and history. Rows marked **Proposed** do not imply those changes have been implemented.
 
-## 12. Contract cần hỗ trợ quan sát sự kiện
+## 12. Contracts Must Support Event Observability
 
-Tài liệu còn phục vụ người xử lý sự cố. Khi một listener không hoàn tất, họ cần biết **đây là sự kiện nào, phát từ nghiệp vụ nào, consumer nào xử lý, và có thể retry hay không**.
+Documentation also serves incident responders. When a listener fails to complete, they need to know **which event this is, which business flow emitted it, which consumer handled it, and whether it can be retried**.
 
-Đối với `OrderSubmitted`, có thể dùng:
+For `OrderSubmitted`, you can use:
 
-| Dữ liệu quan sát | Nguồn | Dùng để |
+| Observable Data | Source | Purpose |
 | --- | --- | --- |
-| `eventId` | Payload do `order` tạo | Kết nối log của cùng một sự kiện qua nhiều lần xử lý |
-| `orderId` | Payload nghiệp vụ | Tra cứu trạng thái đơn và reservation có liên quan |
-| `occurredAt` | Payload gốc | Đối chiếu thời điểm nghiệp vụ xảy ra |
-| `receivedAt` | Listener/telemetry | Ước tính độ trễ khi bắt đầu xử lý |
-| `attemptId`, `attemptNumber` (nếu có) | Hệ thống xử lý/retry | Phân biệt các lần thử của cùng publication |
-| Trạng thái publication | Registry/quan sát nếu được cấu hình | Tìm publication chưa hoàn tất hoặc cần phục hồi |
-| Kết quả nghiệp vụ | `inventory` hoặc module liên quan | Phân biệt giữ hàng thành công, thiếu hàng và lỗi kỹ thuật |
+| `eventId` | Payload created by `order` | Correlate logs for the same event across attempts |
+| `orderId` | Business payload | Look up related order and reservation state |
+| `occurredAt` | Source payload | Reference when the business fact occurred |
+| `receivedAt` | Listener/telemetry | Estimate latency before processing started |
+| `attemptId`, `attemptNumber` (if any) | Processing/retry system | Distinguish attempts of the same publication |
+| Publication status | Registry/observability if configured | Find incomplete publications or ones needing recovery |
+| Business outcome | `inventory` or related module | Separate successful reservation, out-of-stock, and technical errors |
 
-**Chú ý:** `receivedAt` là thời gian quan sát, không thay đổi `occurredAt`. Nếu hai thời điểm được đo bởi đồng hồ khác nhau thì độ trễ tính toán có thể sai vì clock skew. Độ dài một lần xử lý nên đo bằng công cụ metric thích hợp. Không ghi lại tràn lan toàn bộ payload nếu payload có dữ liệu cá nhân hoặc nhạy cảm.
+**Note:** `receivedAt` is an observation timestamp and does not alter `occurredAt`. If the two timestamps come from different clocks, computed latency can be skewed by clock drift. Measure processing duration with appropriate metrics tooling. Avoid logging full payloads indiscriminately if they contain personal or sensitive data.
 
-Ví dụ nội dung log mang tính khái niệm:
+Conceptual log entry example:
 
 ```text
 eventType=OrderSubmitted
@@ -507,54 +507,54 @@ outcome=RETRYABLE_FAILURE
 reason=DATABASE_TIMEOUT
 ```
 
-Để xử lý hiệu quả, tài liệu cần cho biết lỗi nào **có thể retry**, lỗi nào là **kết quả nghiệp vụ hợp lệ**, và ai sở hữu hành động khôi phục. Ví dụ: timeout database khác với tình huống kho không còn hàng. Không nên để một exception kỹ thuật chung quyết định mọi chiến lược xử lý.
+To support effective triage, documentation should state which errors are **retryable**, which are **valid business outcomes**, and who owns recovery actions. For instance, a database timeout differs from an out-of-stock warehouse. Do not let one generic technical exception dictate every handling strategy.
 
-## 13. Những lỗi thường gặp khi tài liệu hóa contract
+## 13. Common Mistakes When Documenting Contracts
 
-| Cách viết chưa tốt | Vấn đề | Cách diễn đạt hữu ích hơn |
+| Poor Writing | Problem | More Useful Phrasing |
 | --- | --- | --- |
-| “Event báo đơn hàng xong” | Không rõ “xong” là đã tạo, đã giữ hàng hay đã giao | “Đơn đã được lưu ở `PENDING_STOCK`; chưa đảm bảo tồn kho” |
-| “`orderId`: ID” | Thiếu kiểu, chủ sở hữu, quan hệ với `eventId` | “UUID định danh aggregate Order do module `order` sở hữu” |
-| “Timestamp: thời gian gửi” | Không rõ xảy ra, publish, commit hay xử lý | “`occurredAt`: `Instant` lúc nghiệp vụ tiếp nhận đơn” |
-| “Listener chạy sau khi phát event” | Dễ hiểu nhầm khi transaction rollback | “Transactional listener xử lý sau khi transaction nguồn commit” |
-| “Có registry nên đảm bảo đúng một lần” | Hứa hẹn quá mức về delivery và side effect | “Có thể theo dõi/khôi phục publication theo cấu hình; listener phải idempotent” |
-| “Field mới là optional nên luôn tương thích” | Java record có thể đổi canonical constructor | “Kiểm tra cả Java API và schema/payload đã lưu” |
-| “Các consumer là A, B và không thêm ai khác” | Biến publish/subscribe thành danh sách hardcode | “Contract công khai cho listener được phép phụ thuộc; ví dụ A và B đang sử dụng” |
-| Chỉ copy JSON ví dụ | Thiếu giới hạn, lỗi, ý nghĩa nghiệp vụ | Thêm bảng field, điều kiện phát, trường hợp không hợp lệ và test |
-| Chỉ tạo sơ đồ module | Không mô tả event và cam kết delivery | Dùng sơ đồ bổ trợ, thêm tài liệu nghiệp vụ và vận hành |
+| "Event signals order is done" | Unclear whether "done" means created, reserved, or shipped | "Order persisted in `PENDING_STOCK`; stock not yet guaranteed" |
+| "`orderId`: ID" | Missing type, owner, and relation to `eventId` | "UUID identifying the Order aggregate owned by `order` module" |
+| "Timestamp: send time" | Unclear whether occurrence, publish, commit, or processing | "`occurredAt`: `Instant` when business accepted the order" |
+| "Listener runs after emitting event" | Misleading when transactions roll back | "Transactional listener processes after source transaction commits" |
+| "Registry guarantees exactly-once" | Overpromises on delivery and side effects | "Publications can be tracked/recovered per config; listener must be idempotent" |
+| "New field is optional so always compatible" | Java records may change canonical constructors | "Verify both Java API and persisted schemas/payloads" |
+| "Consumers are A, B and no one else" | Turns pub/sub into a hardcoded list | "Public contract open to permitted listeners; e.g., A and B currently use it" |
+| Copy-pasting only a JSON sample | Missing constraints, errors, and business meaning | Add field table, emission conditions, invalid cases, and tests |
+| Generating only module diagrams | Omits event semantics and delivery commitments | Use diagrams as supplements; add business and operational docs |
 
-Một rủi ro khác là tài liệu nói “event v1” nhưng code và dữ liệu lưu vẫn không có cách nhận diện phiên bản khi nhiều phiên bản cần tồn tại. Hãy chọn cơ chế quản lý version tương ứng với **phạm vi thực tế**: Java type nội bộ, payload lưu trong registry hoặc hợp đồng tích hợp ngoài.
+Another risk is documentation saying "event v1" while code and persisted records lack any way to distinguish versions when multiple versions must coexist. Choose a versioning mechanism fitting **your real scope**: internal Java types, payloads persisted in the registry, or external integration contracts.
 
-## 14. Bài tập thực hành: Viết và kiểm chứng một contract
+## 14. Hands-On Exercise: Writing and Verifying a Contract
 
-**Bối cảnh:** Hệ thống có `order`, `inventory` và `notification`. Sau khi tiếp nhận đơn ở `PENDING_STOCK`, `order` phát `OrderSubmitted`. `inventory` có thể giữ hàng sau commit; `notification` gửi thông báo đã tiếp nhận. Một lần xử lý listener có thể thất bại và được chạy lại.
+**Context:** A system has `order`, `inventory`, and `notification`. After accepting an order in `PENDING_STOCK`, `order` emits `OrderSubmitted`. `inventory` may reserve stock after commit; `notification` sends a receipt notice. A listener execution may fail and be re-run.
 
-**Nhiệm vụ thực hiện:**
+**Tasks:**
 
-1. Viết tài liệu `OrderSubmitted` v1 bằng mẫu mục 6. Ghi rõ chủ sở hữu, event type, điều kiện phát và sự thật **không được suy ra**.
-2. Lập bảng schema với `eventId`, `orderId`, `occurredAt`, `lines[].skuId`, `lines[].quantity`; nêu kiểu, bắt buộc, validation và đơn vị.
-3. Đưa một JSON hợp lệ và ít nhất ba JSON không hợp lệ: UUID sai, danh sách trống, số lượng âm.
-4. Ghi cam kết transaction: event được tạo trong use case ghi đơn; listener xử lý sau commit và có thể chạy lại.
-5. Đề xuất idempotency key cho `inventory`, bảo vệ bằng quy tắc lưu trữ phù hợp; nêu cách xử lý khi sự kiện đến trễ.
-6. Giả sử muốn thêm `deliveryAddress`: xác định liệu event có thật sự cần trường này, ảnh hưởng tới dữ liệu cá nhân và compatibility Java record.
-7. Viết unit test validation payload, kiểm thử publisher/rollback/listener, và kiểm tra `ApplicationModules.of(ShopApplication.class).verify()`.
-8. Tạo một checklist review ngắn và chỉ rõ ai cần phê duyệt thay đổi contract.
+1. Write `OrderSubmitted` v1 documentation using the Section 6 template. Explicitly state owner, event type, emission conditions, and facts **that must not be inferred**.
+2. Build a schema table with `eventId`, `orderId`, `occurredAt`, `lines[].skuId`, and `lines[].quantity`; specify types, requiredness, validation, and units.
+3. Provide one valid JSON sample and at least three invalid JSON samples: malformed UUID, empty list, negative quantity.
+4. Document transaction guarantees: event created in the order-persistence use case; listener runs after commit and may be re-executed.
+5. Propose an idempotency key for `inventory`, protected by appropriate storage rules; describe handling for late events.
+6. Suppose you want to add `deliveryAddress`: determine whether the event truly needs this field, its personal-data impact, and Java record compatibility.
+7. Write unit tests for payload validation, publisher/rollback/listener tests, and verify `ApplicationModules.of(ShopApplication.class).verify()`.
+8. Create a short review checklist specifying who must approve contract changes.
 
-**Tình huống phân tích bổ sung:** Một developer đổi nghĩa `OrderSubmitted` từ “đã tiếp nhận” sang “đã giữ hàng”, nhưng giữ nguyên kiểu Java và các field. Theo bạn thay đổi có phá contract không?
+**Additional analysis scenario:** A developer changes the meaning of `OrderSubmitted` from "accepted" to "stock reserved," while keeping the Java type and fields unchanged. Does this change break the contract?
 
-**Đáp án gợi ý:** Có. Đây là thay đổi **ngữ nghĩa**, khiến consumer `inventory` có thể giữ hàng lại hoặc consumer `notification` gửi sai thông báo. Nên công bố một event đúng nghĩa, chẳng hạn `OrderConfirmed` nếu trạng thái nghiệp vụ thực sự được xác nhận, và tổ chức chuyển đổi có kiểm thử thay vì đổi nghĩa ngầm.
+**Suggested answer:** Yes. That is a **semantic** change, causing `inventory` consumers to reserve stock redundantly or `notification` consumers to send misleading notices. Publish an accurately named event—such as `OrderConfirmed` if the business state is genuinely confirmed—and run a tested transition rather than silently changing semantics.
 
-### Tiêu chí tự đánh giá
+### Self-Evaluation Criteria
 
-- Người đọc biết chính xác **khi nào** event tồn tại và **điều gì** chưa được bảo đảm.
-- Từ tài liệu có thể viết constructor validation và các test nghiệp vụ.
-- Đơn vị thời gian, định dạng timestamp và danh tính event được mô tả không nhập nhằng.
-- Listener nhận trùng không gây side effect trùng; lỗi kỹ thuật và từ chối nghiệp vụ có cách xử lý riêng.
-- Mọi thay đổi field hoặc ý nghĩa được đánh giá trên Java consumer, dữ liệu event đã lưu và consumer ngoài ứng dụng nếu có.
-- Tài liệu chỉ rõ module sở hữu, API công khai, vị trí kiểm thử và thông tin quan sát phục vụ phục hồi.
+- Readers know precisely **when** the event exists and **what** is not guaranteed.
+- Constructor validation and business tests can be written directly from the documentation.
+- Time units, timestamp formats, and event identity are described unambiguously.
+- Duplicate listener deliveries cause no duplicate side effects; technical errors and business rejections have distinct handling paths.
+- Every field or semantic change is evaluated across Java consumers, persisted event data, and any external consumers.
+- Documentation specifies the owning module, public API, test locations, and observability data for recovery.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Tài liệu hóa event contract là **mô tả cam kết nghiệp vụ và kỹ thuật có thể kiểm chứng**, gồm tên và ý nghĩa sự kiện, chủ sở hữu, điều kiện phát, payload, transaction, delivery, xử lý trùng, lỗi, phiên bản và ví dụ. Java record và JSON chỉ diễn tả một phần của cam kết đó.
+Documenting an event contract means **describing verifiable business and technical commitments**, covering event name and meaning, owner, publishing conditions, payload, transactions, delivery, deduplication, failures, versioning, and examples. Java records and JSON represent only part of that commitment.
 
-Trong Spring Modulith, việc công khai contract rõ ràng giúp publisher không phải biết listener, giữ đúng ranh giới module và cho phép consumer phản ứng độc lập. Listener sau commit, Event Publication Registry và retry chỉ đáng tin cậy khi mọi bên hiểu đúng thời điểm sự kiện, khả năng xử lý lại và trách nhiệm idempotency. Khi tài liệu, mã nguồn và kiểm thử được duy trì cùng nhau, sự kiện có thể phát triển qua nhiều thay đổi mà vẫn giữ được ý nghĩa nghiệp vụ nhất quán.
+In Spring Modulith, exposing clear contracts frees publishers from knowing listeners, preserves module boundaries, and allows consumers to react independently. After-commit listeners, the Event Publication Registry, and retries are reliable only when all parties accurately understand event timing, reprocessing possibilities, and idempotency responsibilities. When documentation, source code, and tests are maintained together, events can evolve across many changes while preserving consistent business meaning.

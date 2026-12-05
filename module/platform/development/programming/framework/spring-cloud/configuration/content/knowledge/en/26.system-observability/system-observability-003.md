@@ -1,26 +1,26 @@
-# Đo độ trễ, lỗi và số lần truy vấn cấu hình
+# Measuring Configuration Latency, Errors, and Query Counts
 
-Spring Cloud Config phân phối cấu hình qua các request giữa Config Client và Config Server. Một client thường truy vấn cấu hình khi khởi động hoặc khi được refresh; nó không hỏi Config Server mỗi lần một bean đọc property. Vì vậy, muốn quan sát hoạt động cấu hình cần đo đúng các sự kiện: số lần client fetch, thời gian mỗi lần fetch, lỗi kết nối hoặc xử lý, số lần refresh và thời gian Config Server phục vụ request.
+Spring Cloud Config distributes configuration via requests between Config Client and Config Server. A client typically queries configuration at startup or when refreshed; it does not call Config Server every time a bean reads a property. Therefore, observing configuration behavior requires measuring the right events: client fetch counts, duration of each fetch, connection or processing errors, refresh counts, and how long Config Server takes to serve requests.
 
-Ba chỉ số quan trọng là **độ trễ**, **lỗi** và **lưu lượng truy vấn**. Độ trễ cho biết client phải chờ bao lâu để nhận cấu hình. Tỷ lệ lỗi cho biết mức độ tin cậy của Config Server và các nguồn phía sau như Git. Số request cho biết startup, retry hoặc refresh đang tạo bao nhiêu tải. Khi kết hợp ba chỉ số theo application, instance và loại thao tác, nhóm vận hành có thể phát hiện Config Server chậm, lỗi xác thực, refresh storm hoặc một nhóm replica liên tục fetch lại cấu hình.
+Three key indicators are **latency**, **errors**, and **request volume**. Latency shows how long clients wait to receive configuration. Error rate shows the reliability of Config Server and downstream sources like Git. Request count shows how much load startup, retries, or refreshes are generating. Combining these three metrics by application, instance, and operation type lets operations teams detect slow Config Servers, authentication failures, refresh storms, or a subset of replicas repeatedly re-fetching configuration.
 
-Bài học này trình bày cách dùng Micrometer, Spring Boot Actuator, Prometheus, log có cấu trúc và tracing để quan sát luồng cấu hình từ client tới server và repository. Bạn cũng sẽ thiết kế metric riêng cho Config Client, phân biệt lỗi HTTP với lỗi parse/bind sau khi nhận response, xây dashboard, đặt cảnh báo và tránh làm lộ secret hoặc tạo metric có cardinality quá lớn.
+This lesson covers using Micrometer, Spring Boot Actuator, Prometheus, structured logs, and tracing to observe the configuration flow from client to server and repository. You will also design custom metrics for Config Client, separate HTTP errors from post-response parse/bind errors, build dashboards, set alerts, and avoid leaking secrets or creating metrics with excessive cardinality.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định những điểm cần đo ở Config Client, Config Server và repository.
-- Phân biệt request lấy Environment với thao tác đọc property trong ứng dụng.
-- Đo số lần fetch, thời gian fetch, tỷ lệ lỗi và số lần refresh.
-- Dùng metric HTTP có sẵn của Spring Boot khi HTTP client/server được instrument.
-- Tạo metric nghiệp vụ riêng bằng Micrometer khi cần theo dõi config fetch.
-- Xuất metric qua Actuator và Prometheus.
-- Viết truy vấn PromQL cho p95 latency, request rate và error ratio.
-- Kết hợp log, trace và config revision để điều tra sự cố.
-- Giới hạn cardinality và bảo vệ dữ liệu cấu hình nhạy cảm.
+- Identify measurement points across Config Client, Config Server, and repositories.
+- Distinguish Environment fetch requests from in-application property reads.
+- Measure fetch counts, fetch duration, error rates, and refresh counts.
+- Use Spring Boot's built-in HTTP metrics when HTTP client/server instrumentation is enabled.
+- Create custom business metrics with Micrometer when tracking config fetches.
+- Export metrics via Actuator and Prometheus.
+- Write PromQL queries for p95 latency, request rate, and error ratio.
+- Correlate logs, traces, and config revisions to investigate incidents.
+- Bound cardinality and protect sensitive configuration data.
 
-## 1. Quan sát từ đầu đến cuối luồng lấy cấu hình
+## 1. End-to-End Observability of the Configuration Fetch Flow
 
-Một lần lấy cấu hình có thể đi qua nhiều thành phần:
+A configuration fetch can traverse multiple components:
 
 ~~~mermaid
 flowchart LR
@@ -34,35 +34,35 @@ flowchart LR
     G --> H["Application Environment"]
 ~~~
 
-Mỗi tầng trả lời một câu hỏi khác nhau:
+Each layer answers a different question:
 
-| Điểm đo | Câu hỏi | Ví dụ chỉ số |
+| Measurement Point | Question | Example Metrics |
 |---|---|---|
-| Config Client | Client fetch mất bao lâu? Có retry hoặc timeout không? | Fetch duration, attempt count, error count |
-| Load balancer | Request có bị phân phối lệch hoặc timeout không? | Upstream latency, retry, 5xx |
-| Config Server HTTP | Server nhận bao nhiêu request và trả mã gì? | HTTP request count, duration, status |
-| Repository backend | Git/Vault/Consul mất bao lâu để trả dữ liệu? | Repository lookup duration, backend errors |
-| Client processing | Response có parse, decrypt và bind thành công không? | Parse/decrypt/bind failure count |
-| Refresh lifecycle | Có bao nhiêu refresh và kết quả ra sao? | Refresh event, refresh success/failure |
-| Runtime | Cấu hình mới có làm dịch vụ lỗi không? | Readiness, business error rate, latency |
+| Config Client | How long did the client fetch take? Were there retries or timeouts? | Fetch duration, attempt count, error count |
+| Load balancer | Were requests skewed or timing out? | Upstream latency, retries, 5xx |
+| Config Server HTTP | How many requests did the server receive and what status codes did it return? | HTTP request count, duration, status |
+| Repository backend | How long did Git/Vault/Consul take to return data? | Repository lookup duration, backend errors |
+| Client processing | Did the response parse, decrypt, and bind cleanly? | Parse/decrypt/bind failure count |
+| Refresh lifecycle | How many refreshes occurred and what were their outcomes? | Refresh events, refresh success/failure |
+| Runtime | Did the new configuration cause service errors? | Readiness, business error rate, latency |
 
-Không nên chỉ đo HTTP 200 ở Config Server. Server có thể trả response thành công nhưng client vẫn gặp lỗi parse, decrypt, validation hoặc bind. Ngược lại, client có thể timeout dù server đã xử lý xong request nhưng response không tới được client.
+Do not measure only HTTP 200 at Config Server. The server can return a successful response while the client still fails to parse, decrypt, validate, or bind it. Conversely, the client can time out even though the server finished processing the request if the response never reached the client.
 
-## 2. Đếm đúng số lần truy vấn cấu hình
+## 2. Counting Configuration Queries Accurately
 
-Config Client thường lấy Environment theo application, profile và label khi startup hoặc khi được yêu cầu refresh. Một request nghiệp vụ đọc <code>@Value</code> hoặc <code>@ConfigurationProperties</code> thường sử dụng giá trị đã nạp trong process, không tạo một request mới tới Config Server.
+Config Client usually fetches the Environment by application, profile, and label at startup or upon a refresh request. A business request reading <code>@Value</code> or <code>@ConfigurationProperties</code> normally uses values already loaded in-process and does not issue a new request to Config Server.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Environment fetch:** một lần client gọi Config Server để lấy property source.
-- **HTTP attempt:** một lần gửi request thực tế; retry có thể tạo nhiều attempt cho một fetch logic.
-- **Refresh event:** yêu cầu làm mới được nhận từ endpoint hoặc Bus.
-- **Property access:** đọc một giá trị trong Environment hoặc bean, thường không gọi Config Server.
-- **Server request:** request HTTP Config Server nhận được; có thể gồm retry và request từ nhiều client.
+- **Environment fetch:** a single logical client call to Config Server to retrieve property sources.
+- **HTTP attempt:** an actual HTTP request sent; retries can produce multiple attempts for one logical fetch.
+- **Refresh event:** a refresh instruction received from an endpoint or Bus.
+- **Property access:** reading a value from the Environment or a bean, which normally does not call Config Server.
+- **Server request:** an HTTP request received by Config Server; may include retries and requests from many clients.
 
-Ví dụ, một lần startup fetch bị timeout hai lần rồi thành công ở lần thứ ba có thể được ghi nhận là:
+For example, a startup fetch that times out twice and succeeds on the third attempt can be recorded as:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
 | Logical fetch | 1 |
 | HTTP attempts | 3 |
@@ -70,41 +70,41 @@ Ví dụ, một lần startup fetch bị timeout hai lần rồi thành công �
 | Successful attempts | 1 |
 | Startup config operation | 1 |
 
-Nếu chỉ nhìn số HTTP request ở Config Server, bạn sẽ thấy ba request. Nếu chỉ đếm lần startup fetch, bạn sẽ thấy một. Cả hai đều hữu ích nhưng trả lời hai câu hỏi khác nhau.
+Looking only at HTTP requests on Config Server shows three requests. Counting only the startup fetch shows one. Both are useful, but they answer different questions.
 
-Một lần <code>busrefresh</code> cũng không đồng nghĩa một lần Config Server query. Một Bus event có thể được phát tới nhiều client; mỗi client phù hợp sẽ thực hiện fetch riêng. Khi có retry, số request thực tế còn tăng thêm.
+A single <code>busrefresh</code> also does not equal one Config Server query. One Bus event can be broadcast to many clients; each matching client executes its own fetch. With retries, actual request counts grow even higher.
 
-## 3. Metric HTTP có sẵn từ Spring Boot
+## 3. Built-In HTTP Metrics from Spring Boot
 
-Spring Boot Actuator và Micrometer có thể cung cấp metric HTTP cho server và client khi các thành phần tương ứng được instrument.
+Spring Boot Actuator and Micrometer can provide HTTP metrics for server and client when the corresponding components are instrumented.
 
-Ở phía server, metric phổ biến là:
+On the server side, the standard metric is:
 
-- <code>http.server.requests</code>: thời gian và số lượng request HTTP đi vào ứng dụng.
-- Các tag thường gặp: <code>method</code>, <code>uri</code>, <code>status</code>, <code>outcome</code>, <code>exception</code>.
+- <code>http.server.requests</code>: duration and count of incoming HTTP requests to the application.
+- Common tags: <code>method</code>, <code>uri</code>, <code>status</code>, <code>outcome</code>, <code>exception</code>.
 
-Ở phía client, <code>http.client.requests</code> có thể được ghi khi HTTP client được hỗ trợ và instrument, ví dụ RestClient, WebClient hoặc RestTemplate theo cấu hình và phiên bản Spring Boot đang dùng.
+On the client side, <code>http.client.requests</code> may be recorded when the HTTP client is supported and instrumented—such as RestClient, WebClient, or RestTemplate depending on your Spring Boot configuration and version.
 
-Không nên mặc định mọi phiên bản Spring Cloud Config Client đều xuất ra một metric tên cố định như <code>config.client.requests</code>. Việc có <code>http.client.requests</code> còn phụ thuộc HTTP client mà Config Client sử dụng và cơ chế instrumentation đang bật. Hãy kiểm tra metric thực tế tại <code>/actuator/metrics</code> hoặc Prometheus trước khi viết dashboard.
+Do not assume every version of Spring Cloud Config Client emits a fixed metric name like <code>config.client.requests</code>. Whether <code>http.client.requests</code> is present also depends on which HTTP client Config Client uses and which instrumentation is enabled. Inspect actual metrics at <code>/actuator/metrics</code> or in Prometheus before building dashboards.
 
-### Metric server cho Config Server
+### Server Metrics for Config Server
 
-Các request lấy Environment thường xuất hiện trong <code>http.server.requests</code>. Có thể lọc theo URI template, method và status để xem:
+Environment requests usually appear in <code>http.server.requests</code>. Filter by URI template, method, and status to see:
 
-- Bao nhiêu request GET được nhận.
-- Request nào trả 2xx, 4xx hoặc 5xx.
-- p50, p95 và p99 latency.
-- Request nào chậm bất thường theo instance Config Server.
+- How many GET requests were received.
+- Which requests returned 2xx, 4xx, or 5xx.
+- p50, p95, and p99 latency.
+- Which requests are abnormally slow per Config Server instance.
 
-URI tag nên là route template do framework ghi nhận, không nên tự đưa URL có giá trị động, token hoặc toàn bộ label vào tag.
+The URI tag should be the route template recorded by the framework; do not inject URLs containing dynamic values, tokens, or arbitrary labels into tags.
 
-### Metric client cho Config Client
+### Client Metrics for Config Client
 
-Nếu HTTP client được instrument, <code>http.client.requests</code> giúp quan sát thời gian gọi Config Server và trạng thái response. Nếu không có metric phù hợp hoặc cần phân biệt startup, refresh, retry, parse và bind, hãy bổ sung metric riêng ở ranh giới Config Client.
+If the HTTP client is instrumented, <code>http.client.requests</code> helps observe Config Server call durations and response statuses. If no suitable metric exists, or you need to distinguish startup, refresh, retry, parse, and bind, add custom metrics at the Config Client boundary.
 
-## 4. Bật Actuator và Prometheus endpoint
+## 4. Enabling Actuator and the Prometheus Endpoint
 
-Thêm dependency Actuator và registry Prometheus phù hợp với Spring Boot version của dự án. Ví dụ cấu hình:
+Add Actuator and the Prometheus registry dependency matching your project's Spring Boot version. Example configuration:
 
 ~~~yaml
 management:
@@ -122,74 +122,74 @@ management:
         config.client.fetch: true
 ~~~
 
-<code>micrometer-registry-prometheus</code> cung cấp registry để Prometheus scrape. Endpoint thường là:
+<code>micrometer-registry-prometheus</code> provides the registry for Prometheus scraping. The endpoint is typically:
 
 ~~~http
 GET /actuator/prometheus
 ~~~
 
-Có thể xem một metric cụ thể qua:
+You can inspect a specific metric via:
 
 ~~~http
 GET /actuator/metrics/http.server.requests
 ~~~
 
-<code>/actuator/metrics</code> hữu ích để kiểm tra tại chỗ, còn Prometheus endpoint phục vụ scrape và lưu chuỗi thời gian. Các endpoint quản trị/metric nên được giới hạn trên management port hoặc private network và bảo vệ bằng authentication/authorization phù hợp. Không expose toàn bộ Actuator ra Internet chỉ để Prometheus đọc metric.
+<code>/actuator/metrics</code> is useful for spot checks, whereas the Prometheus endpoint serves scraping and time-series storage. Management/metric endpoints should be restricted to a management port or private network and protected with appropriate authentication/authorization. Never expose all of Actuator to the Internet just so Prometheus can read metrics.
 
-### Kiểm tra metric thực tế
+### Verify Actual Metrics
 
-Trước khi xây dashboard:
+Before building a dashboard:
 
-1. Gọi một request Config Client tới Config Server.
-2. Kiểm tra <code>http.server.requests</code> ở Config Server.
-3. Kiểm tra <code>http.client.requests</code> ở client nếu HTTP instrumentation có mặt.
-4. Kiểm tra endpoint Prometheus có xuất metric và tag mong muốn.
-5. Xác nhận request bị lỗi cũng được ghi nhận.
-6. Kiểm tra URI tag không chứa token, secret hoặc giá trị động nhạy cảm.
+1. Trigger a Config Client request to Config Server.
+2. Check <code>http.server.requests</code> on Config Server.
+3. Check <code>http.client.requests</code> on the client if HTTP instrumentation is present.
+4. Check that the Prometheus endpoint exposes the expected metrics and tags.
+5. Confirm failed requests are also recorded.
+6. Verify URI tags contain no tokens, secrets, or sensitive dynamic values.
 
-Nếu metric client không xuất hiện, xác minh HTTP client instrumentation và dependency trước khi tự tạo một metric trùng tên hoặc kết luận Config Client không fetch.
+If client metrics do not appear, check HTTP client instrumentation and dependencies before creating a duplicate-named metric or concluding Config Client is not fetching.
 
-## 5. Thiết kế metric riêng cho Config Client
+## 5. Designing Custom Metrics for Config Client
 
-Khi cần tách lần fetch logic khỏi từng HTTP attempt, nên tạo metric mang ý nghĩa cấu hình. Một bộ metric có thể gồm:
+When you need to separate a logical fetch from individual HTTP attempts, create configuration-meaningful metrics. A metric set can include:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| <code>config.client.fetch</code> | Timer | Thời gian một lần fetch logic |
-| <code>config.client.fetch.attempts</code> | Counter | Số HTTP attempt thực tế |
-| <code>config.client.fetch.errors</code> | Counter | Số fetch thất bại |
-| <code>config.client.refresh.events</code> | Counter | Số refresh event nhận được |
-| <code>config.client.refresh.failures</code> | Counter | Số refresh không hoàn tất |
-| <code>config.client.config.age</code> | Gauge | Tuổi của revision đang dùng |
-| <code>config.client.last.success</code> | Gauge | Thời điểm fetch thành công gần nhất, nếu cần |
+| <code>config.client.fetch</code> | Timer | Duration of one logical fetch |
+| <code>config.client.fetch.attempts</code> | Counter | Number of actual HTTP attempts |
+| <code>config.client.fetch.errors</code> | Counter | Number of failed fetches |
+| <code>config.client.refresh.events</code> | Counter | Number of refresh events received |
+| <code>config.client.refresh.failures</code> | Counter | Number of incomplete/failed refreshes |
+| <code>config.client.config.age</code> | Gauge | Age of the currently active revision |
+| <code>config.client.last.success</code> | Gauge | Timestamp of the last successful fetch, if needed |
 
-Đây là tên metric do ứng dụng/nhóm nền tảng định nghĩa, không phải tên mặc định được đảm bảo bởi Spring Cloud Config. Chọn một naming convention thống nhất và ghi rõ đơn vị, ý nghĩa, vị trí instrumentation.
+These are metric names defined by your application/platform team, not default names guaranteed by Spring Cloud Config. Pick a consistent naming convention and document units, meaning, and instrumentation boundaries clearly.
 
-Timer Micrometer tự giữ số lần ghi nhận và tổng thời gian. Khi bật histogram, nó còn xuất bucket để tính percentile ở Prometheus. Vì vậy, <code>config.client.fetch</code> vừa dùng để tính latency vừa cho biết số lần fetch logic qua hậu tố <code>_count</code>.
+A Micrometer Timer automatically tracks recording count and total duration. With histogram enabled, it also emits buckets for computing percentiles in Prometheus. Thus, <code>config.client.fetch</code> both measures latency and reports logical fetch count via the <code>_count</code> suffix.
 
-### Tag nên dùng
+### Recommended Tags
 
-Các tag có giá trị hữu hạn, dễ nhóm:
+Bounded, easily grouped tags:
 
-- <code>application</code>: tên service từ danh sách đã kiểm soát.
-- <code>trigger</code>: <code>startup</code>, <code>refresh</code>, <code>bus</code> hoặc <code>scheduled</code>.
-- <code>outcome</code>: <code>success</code> hoặc <code>error</code>.
-- <code>error_type</code>: nhóm lỗi như <code>timeout</code>, <code>network</code>, <code>http_4xx</code>, <code>http_5xx</code>, <code>parse</code>, <code>decrypt</code>, <code>bind</code>, <code>other</code>.
+- <code>application</code>: service name from a controlled list.
+- <code>trigger</code>: <code>startup</code>, <code>refresh</code>, <code>bus</code>, or <code>scheduled</code>.
+- <code>outcome</code>: <code>success</code> or <code>error</code>.
+- <code>error_type</code>: error category such as <code>timeout</code>, <code>network</code>, <code>http_4xx</code>, <code>http_5xx</code>, <code>parse</code>, <code>decrypt</code>, <code>bind</code>, <code>other</code>.
 
-Không dùng tag có giá trị gần như duy nhất cho mỗi request:
+Avoid tags whose values are nearly unique per request:
 
-- Token, password, secret hoặc nội dung Environment.
-- Property key bất kỳ.
-- Full URL có query string.
-- Exception message.
-- Commit SHA hoặc label thay đổi theo từng release.
-- Request ID, trace ID hoặc user ID.
+- Tokens, passwords, secrets, or Environment contents.
+- Arbitrary property keys.
+- Full URLs with query strings.
+- Exception messages.
+- Commit SHAs or labels that change on every release.
+- Request IDs, trace IDs, or user IDs.
 
-Các giá trị có cardinality cao nên để trong log/trace có kiểm soát, không đưa thành label Prometheus.
+Keep high-cardinality values in controlled logs/traces rather than Prometheus labels.
 
-## 6. Ghi nhận thời gian fetch và lỗi bằng Micrometer
+## 6. Recording Fetch Duration and Errors with Micrometer
 
-Ví dụ sau minh họa một wrapper đo một lần fetch logic. <code>trigger</code> phải đến từ tập giá trị cố định, không lấy tùy ý từ request:
+The following example illustrates a wrapper measuring one logical fetch. <code>trigger</code> must come from a fixed set of values, never arbitrarily from requests:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -235,8 +235,8 @@ public final class ConfigFetchMetrics {
     }
 
     private String classify(RuntimeException ex) {
-        // Ánh xạ sang một số nhóm lỗi cố định.
-        // Không dùng exception message làm metric tag.
+        // Map to a small fixed set of error categories.
+        // Never use the exception message as a metric tag.
         Throwable cause = ex;
         while (cause != null) {
             if (cause instanceof java.net.SocketTimeoutException) {
@@ -249,73 +249,73 @@ public final class ConfigFetchMetrics {
 }
 ~~~
 
-Wrapper này đo thời gian từ lúc bắt đầu gọi <code>fetch</code> tới khi kết quả trả về hoặc exception thoát ra. Nó không tự biết cách Config Client nội bộ retry hoặc parse nếu phần đó nằm ngoài supplier. Đặt wrapper quanh đúng ranh giới cần đo.
+This wrapper measures elapsed time from invoking <code>fetch</code> until a result returns or an exception escapes. It has no visibility into internal Config Client retries or parsing if those sit outside the supplier. Place the wrapper around the exact boundary you intend to measure.
 
-Để đếm từng HTTP attempt, instrument ở tầng HTTP client hoặc retry callback. Nếu wrapper nằm ngoài retry template, Timer đếm một logical fetch; nếu nằm bên trong, nó có thể đếm mỗi attempt. Đặt tên metric và mô tả theo đúng vị trí để tránh diễn giải sai.
+To count individual HTTP attempts, instrument at the HTTP client layer or retry callback. If the wrapper wraps the retry template, the Timer counts one logical fetch; if placed inside, it can count each attempt. Name and document metrics accurately according to placement to avoid misinterpretation.
 
-Trong ứng dụng thực tế, phân loại lỗi nên bao gồm các nhóm hữu hạn: network/timeout, HTTP authorization, HTTP server, repository, parse, decrypt và bind. Exception class cụ thể có thể được ánh xạ sang nhóm; tránh tag bằng tên message hoặc nội dung lỗi có thể chứa dữ liệu nhạy cảm.
+In real applications, error classification should cover bounded categories: network/timeout, HTTP authorization, HTTP server, repository, parse, decrypt, and bind. Specific exception classes can be mapped to categories; avoid tagging with messages or error payloads that might contain sensitive data.
 
-## 7. Đo riêng thời gian repository backend
+## 7. Measuring Repository Backend Duration Separately
 
-Thời gian Config Server trả Environment có thể bao gồm nhiều phần:
+The time Config Server takes to return an Environment can include several stages:
 
-- Nhận và xác thực request.
-- Tìm application/profile/label.
-- Đọc property source từ repository.
-- Fetch hoặc cập nhật Git clone nếu cần.
-- Giải mã giá trị <code>{cipher}</code>.
-- Tạo response và serialize dữ liệu.
+- Receiving and authenticating the request.
+- Resolving application/profile/label.
+- Reading property sources from the repository.
+- Fetching or updating the Git clone if needed.
+- Decrypting <code>{cipher}</code> values.
+- Building and serializing the response.
 
-Metric <code>http.server.requests</code> đo thời gian xử lý request tổng thể ở server, nhưng không cho biết phần nào chiếm nhiều thời gian. Nếu Git hoặc Vault là nút thắt, cần instrument riêng thao tác backend.
+<code>http.server.requests</code> measures total server request handling duration, but does not reveal which stage dominates. If Git or Vault is the bottleneck, instrument backend operations separately.
 
-Một số metric tùy chỉnh có thể gồm:
+Custom metrics can include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| <code>config.server.repository.lookup</code> | Thời gian đọc EnvironmentRepository |
-| <code>config.server.git.fetch</code> | Thời gian fetch/pull Git nếu thao tác đó diễn ra |
-| <code>config.server.git.clone</code> | Thời gian clone repository |
-| <code>config.server.decrypt</code> | Thời gian giải mã property |
-| <code>config.server.environment.errors</code> | Lỗi tạo Environment |
+| <code>config.server.repository.lookup</code> | Time spent reading <code>EnvironmentRepository</code> |
+| <code>config.server.git.fetch</code> | Time spent in Git fetch/pull when that operation runs |
+| <code>config.server.git.clone</code> | Time spent cloning the repository |
+| <code>config.server.decrypt</code> | Time spent decrypting properties |
+| <code>config.server.environment.errors</code> | Errors constructing the Environment |
 
-Không phải request nào cũng fetch Git từ upstream. Một request có thể đọc local clone đã có sẵn. Vì vậy, số lần Environment request và số lần Git fetch không nhất thiết bằng nhau. Instrument tại đúng thao tác repository để đo được số lần backend thực sự được gọi.
+Not every request fetches Git from upstream. A request may read an existing local clone. Therefore, Environment request count and Git fetch count do not necessarily match. Instrument at the exact repository operation to measure how often the backend is actually invoked.
 
-Nếu dùng nhiều backend như Git, Vault hoặc Consul, nên có tag <code>backend</code> với tập giá trị nhỏ, ví dụ <code>git</code>, <code>vault</code>, <code>consul</code>. Không tag tên repository riêng tư hoặc URL chứa credential.
+If using multiple backends such as Git, Vault, or Consul, include a <code>backend</code> tag with a small value set such as <code>git</code>, <code>vault</code>, <code>consul</code>. Do not tag private repository names or URLs containing credentials.
 
-## 8. Phân loại lỗi để biết hỏng ở tầng nào
+## 8. Classifying Errors to Pinpoint the Failing Layer
 
-Một dashboard chỉ có <code>status=5xx</code> không đủ giải thích toàn bộ lỗi cấu hình.
+A dashboard showing only <code>status=5xx</code> cannot explain all configuration failures.
 
-| Nhóm lỗi | Ví dụ | Điểm quan sát |
+| Error Category | Examples | Observation Point |
 |---|---|---|
-| Network/timeout | DNS lỗi, connect timeout, read timeout | Client HTTP, load balancer |
-| Authentication/authorization | Config Client bị 401/403 | HTTP response, security audit |
-| Not found | Sai application/profile/label | Config Server response và log |
-| Repository | Git fetch, credential hoặc clone lỗi | EnvironmentRepository/Git instrumentation |
-| Parse | YAML/Properties không hợp lệ | Client processing hoặc server parser |
-| Decrypt | Ciphertext sai hoặc thiếu key | Config Server decrypt processing |
-| Bind/validation | Kiểu dữ liệu hoặc constraint sai | Client startup/refresh logs |
-| Refresh lifecycle | Event nhận được nhưng bean/resource tạo lại lỗi | Refresh event và application logs |
+| Network/timeout | DNS failure, connect timeout, read timeout | Client HTTP, load balancer |
+| Authentication/authorization | Config Client receives 401/403 | HTTP response, security audit |
+| Not found | Wrong application/profile/label | Config Server response and logs |
+| Repository | Git fetch, credentials, or clone error | EnvironmentRepository/Git instrumentation |
+| Parse | Invalid YAML/Properties | Client processing or server parser |
+| Decrypt | Bad ciphertext or missing key | Config Server decrypt processing |
+| Bind/validation | Type mismatch or constraint violation | Client startup/refresh logs |
+| Refresh lifecycle | Event received, but bean/resource recreation fails | Refresh events and application logs |
 
-Một số lỗi parse/decrypt có thể xảy ra ở server trước khi response được trả. Lỗi bind có thể chỉ xuất hiện sau khi client nhận response. Cần thu metric ở cả hai phía để phân biệt.
+Some parse/decrypt errors can happen on the server before the response is sent. Bind errors may only appear after the client receives the response. Collect metrics on both sides to tell them apart.
 
-### Tách error rate của HTTP và error rate của config operation
+### Separating HTTP Error Rate from Config Operation Error Rate
 
-Ví dụ Config Server trả HTTP 200 nhưng client không bind được thuộc tính. HTTP server error rate có thể bằng 0, trong khi config operation failure rate lớn hơn 0. Ngược lại, client có thể timeout trước khi nhận response dù server đã hoàn tất request.
+For example, Config Server returns HTTP 200, yet the client fails to bind a property. The HTTP server error rate may be 0, while the config operation failure rate is above 0. Conversely, the client may time out before receiving the response even though the server completed the request.
 
-Vì thế, hãy theo dõi riêng:
+Therefore, track separately:
 
-- HTTP request success/error ở Config Server.
-- HTTP fetch success/error ở Config Client.
+- HTTP request success/error at Config Server.
+- HTTP fetch success/error at Config Client.
 - Config parse/decrypt/bind success/error.
 - Refresh operation success/error.
-- Business health sau khi cấu hình mới được áp dụng.
+- Business health after new configuration takes effect.
 
-## 9. PromQL cho latency, request count và error ratio
+## 9. PromQL for Latency, Request Count, and Error Ratio
 
-Giả sử Timer Micrometer tên <code>config.client.fetch</code> được export qua Prometheus. Tên metric thường được chuẩn hóa thành <code>config_client_fetch_seconds_*</code>.
+Suppose a Micrometer Timer named <code>config.client.fetch</code> is exported via Prometheus. The metric name is typically normalized to <code>config_client_fetch_seconds_*</code>.
 
-### p95 latency
+### p95 Latency
 
 ~~~promql
 histogram_quantile(
@@ -326,17 +326,17 @@ histogram_quantile(
 )
 ~~~
 
-Biểu đồ này cho biết 95% logical fetch có thời gian nhỏ hơn hoặc bằng giá trị p95 trong cửa sổ 5 phút. Cần bật histogram cho Timer và scrape đủ dữ liệu.
+This chart shows that 95% of logical fetches completed within the p95 value over a 5-minute window. Histograms must be enabled on the Timer and scraped sufficiently.
 
-### Số lần fetch trong một giờ
+### Fetch Count in One Hour
 
 ~~~promql
 sum(increase(config_client_fetch_seconds_count[1h]))
 ~~~
 
-Timer <code>_count</code> đếm số lần wrapper ghi nhận. Nếu wrapper đặt ngoài retry, đây là số logical fetch; nếu đặt bên trong retry, nó có thể là số attempt.
+Timer <code>_count</code> counts recordings by the wrapper. If the wrapper sits outside retries, this is the logical fetch count; if inside retries, it can be the attempt count.
 
-### Tỷ lệ fetch thất bại
+### Fetch Failure Ratio
 
 ~~~promql
 sum(rate(config_client_fetch_seconds_count{outcome="error"}[5m]))
@@ -344,15 +344,15 @@ sum(rate(config_client_fetch_seconds_count{outcome="error"}[5m]))
 clamp_min(sum(rate(config_client_fetch_seconds_count[5m])), 1)
 ~~~
 
-Đây là tỷ lệ các lần fetch được ghi nhận với outcome error. Nếu cần error counter độc lập, có thể dùng <code>config_client_fetch_errors_total</code>:
+This is the ratio of recorded fetches with outcome error. If you need an independent error counter, you can use <code>config_client_fetch_errors_total</code>:
 
 ~~~promql
 sum(rate(config_client_fetch_errors_total[5m]))
 ~~~
 
-### Request rate ở Config Server
+### Config Server Request Rate
 
-Metric HTTP server của Spring Boot thường được export dưới tên tương tự:
+Spring Boot's HTTP server metric is typically exported under a name similar to:
 
 ~~~promql
 sum by (uri, status) (
@@ -360,9 +360,9 @@ sum by (uri, status) (
 )
 ~~~
 
-Tên tag/metric có thể thay đổi theo phiên bản và registry. Kiểm tra output thực tế ở <code>/actuator/prometheus</code> trước khi dùng truy vấn trong dashboard.
+Tag/metric names may vary by version and registry. Check actual output at <code>/actuator/prometheus</code> before using queries in dashboards.
 
-### p95 latency của Config Server
+### Config Server p95 Latency
 
 ~~~promql
 histogram_quantile(
@@ -373,54 +373,54 @@ histogram_quantile(
 )
 ~~~
 
-Giữ số lượng URI group nhỏ bằng route template. Không nhóm theo raw URL hoặc path chứa label tùy ý.
+Keep the number of URI groups small using route templates. Do not group by raw URLs or paths containing arbitrary labels.
 
-## 10. Thiết kế dashboard vận hành
+## 10. Designing Operational Dashboards
 
-Một dashboard hiệu quả nên cho phép nhìn thấy tổng quan rồi drill-down vào ứng dụng hoặc instance bị lỗi.
+An effective dashboard should provide an overview first and then allow drill-down to a failing application or instance.
 
-| Panel | Nội dung | Câu hỏi vận hành |
+| Panel | Content | Operational Question |
 |---|---|---|
-| Config fetch rate | Logical fetch/second và HTTP attempt/second | Có tăng đột biến không? |
-| Fetch latency | p50, p95, p99 | Client phải chờ bao lâu? |
-| Fetch error ratio | Error/total theo trigger | Startup hay refresh đang lỗi? |
-| Config Server request | Request rate theo URI/status | Server nhận tải từ đâu? |
-| Repository latency | Git/Vault/Consul operation duration | Backend nào đang chậm? |
-| Refresh events | Event count, success, failure | Có refresh storm hoặc Bus issue không? |
-| Retry attempts | Attempt count trên mỗi logical fetch | Có lỗi tạm thời kéo dài? |
-| Config age | Tuổi revision đang chạy | Instance có dùng cấu hình stale không? |
-| JVM and process | CPU, heap, threads, connection pool | Server có cạn tài nguyên không? |
+| Config fetch rate | Logical fetches/second and HTTP attempts/second | Is there a sudden spike? |
+| Fetch latency | p50, p95, p99 | How long are clients waiting? |
+| Fetch error ratio | Error/total by trigger | Is startup or refresh failing? |
+| Config Server requests | Request rate by URI/status | Where is server load coming from? |
+| Repository latency | Git/Vault/Consul operation duration | Which backend is slow? |
+| Refresh events | Event count, success, failure | Is there a refresh storm or Bus issue? |
+| Retry attempts | Attempt count per logical fetch | Is there a lingering transient failure? |
+| Config age | Age of running revision | Are instances running stale config? |
+| JVM and process | CPU, heap, threads, connection pools | Is the server running out of resources? |
 
-Nên có filter theo <code>application</code>, <code>trigger</code>, <code>outcome</code>, <code>backend</code> và instance từ scrape target. Cẩn thận khi dashboard cho phép chọn label hoặc revision; dùng log/tracing để xem chi tiết release thay vì tạo hàng nghìn series metric.
+Include filters for <code>application</code>, <code>trigger</code>, <code>outcome</code>, <code>backend</code>, and instance from scrape targets. Be careful when allowing label or revision selection in dashboards; use logs/tracing to inspect release details instead of generating thousands of metric series.
 
-## 11. Đặt cảnh báo theo SLO và nguyên nhân
+## 11. Setting Alerts Based on SLOs and Root Causes
 
-Cảnh báo nên dựa trên mức ảnh hưởng và cửa sổ thời gian đủ ổn định. Ví dụ:
+Alerts should be based on impact and sufficiently stable time windows. Examples:
 
-- p95 Config fetch vượt startup budget trong nhiều cửa sổ liên tiếp.
-- Error ratio tăng cao ở <code>trigger=startup</code>.
-- Client refresh failure tăng sau một đợt phát Bus event.
-- Config Server 5xx tăng cùng repository latency.
-- Số retry trên mỗi logical fetch tăng bất thường.
-- Config age của instance vượt giới hạn policy.
-- Một Config Server replica không phục vụ đúng revision hoặc liên tục mất readiness.
+- p95 config fetch exceeds startup budget over multiple consecutive windows.
+- Error ratio spikes on <code>trigger=startup</code>.
+- Client refresh failures surge after a Bus event broadcast.
+- Config Server 5xx errors rise alongside repository latency.
+- Retries per logical fetch spike abnormally.
+- An instance's config age exceeds policy limits.
+- A Config Server replica fails to serve the right revision or repeatedly loses readiness.
 
-Không cảnh báo chỉ vì có một request lỗi đơn lẻ nếu hệ thống có retry và request sau đã thành công. Tuy nhiên, lỗi xác thực, decrypt hoặc bind có thể cần cảnh báo ngay vì retry không sửa được nguyên nhân.
+Do not alert on a single isolated failed request if the system retries and subsequent attempts succeed. However, authentication, decrypt, or bind errors may warrant immediate alerting because retries cannot fix the underlying cause.
 
-Khi thiết kế SLO, phân biệt:
+When designing SLOs, distinguish:
 
-- **Availability:** tỷ lệ config operation thành công.
-- **Latency:** thời gian client lấy được cấu hình.
-- **Freshness:** cấu hình đang dùng có đúng revision được phát hành không.
-- **Correctness:** cấu hình có parse, bind và hoạt động đúng không.
+- **Availability:** rate of successful config operations.
+- **Latency:** time taken for clients to obtain configuration.
+- **Freshness:** whether active configuration matches the released revision.
+- **Correctness:** whether configuration parses, binds, and behaves properly.
 
-HTTP availability tốt không chứng minh config freshness hoặc correctness tốt.
+Strong HTTP availability does not prove strong config freshness or correctness.
 
-## 12. Kết hợp log có cấu trúc với metric
+## 12. Combining Structured Logs with Metrics
 
-Metric cho biết xu hướng và mức độ. Log giúp tìm một operation cụ thể.
+Metrics show trends and magnitude. Logs help locate a specific operation.
 
-Một log event hữu ích có thể có:
+A useful log event might look like:
 
 ~~~json
 {
@@ -437,25 +437,25 @@ Một log event hữu ích có thể có:
 }
 ~~~
 
-Đây là ví dụ minh họa. Chỉ ghi metadata cần thiết để điều tra:
+This is an illustrative example. Log only the metadata needed for investigation:
 
-- Application và profile.
-- Trigger và outcome.
-- Duration và attempt number.
-- Revision/label đã được chấp nhận.
-- Config Server instance hoặc backend.
+- Application and profile.
+- Trigger and outcome.
+- Duration and attempt number.
+- Accepted revision/label.
+- Config Server instance or backend.
 - Correlation ID/trace ID.
-- Error category và HTTP status nếu có.
+- Error category and HTTP status if applicable.
 
-Không ghi plaintext secret, token, password, toàn bộ Environment, raw response body hoặc ciphertext nhạy cảm. Không dùng exception message nguyên văn nếu nó có thể chứa URL có credential hoặc property value.
+Never log plaintext secrets, tokens, passwords, the entire Environment, raw response bodies, or sensitive ciphertexts. Do not log verbatim exception messages if they may contain URLs with credentials or property values.
 
-Một event có thể ghi <code>config.fetch.started</code>, <code>config.fetch.retrying</code> và <code>config.fetch.completed</code>. Nhờ đó, người vận hành thấy được thời gian giữa các attempt và nguyên nhân cuối cùng.
+An operation can emit <code>config.fetch.started</code>, <code>config.fetch.retrying</code>, and <code>config.fetch.completed</code>. This lets operators observe intervals between attempts and the final cause.
 
-## 13. Distributed tracing cho request lấy cấu hình
+## 13. Distributed Tracing for Configuration Requests
 
-Tracing giúp nối request từ Config Client tới Config Server và các HTTP dependency nếu các thành phần được instrument và truyền trace context.
+Tracing connects requests from Config Client to Config Server and HTTP dependencies when components are instrumented and propagate trace context.
 
-Một trace có thể gồm:
+A trace might look like:
 
 ~~~text
 orders-service
@@ -463,10 +463,10 @@ orders-service
        └── HTTP GET Config Server
             └── Config Server request
                  └── EnvironmentRepository lookup
-                      └── Git operation (nếu được instrument)
+                      └── Git operation (if instrumented)
 ~~~
 
-Các span nên có thuộc tính có cardinality và độ nhạy phù hợp:
+Spans should carry attributes with appropriate cardinality and sensitivity:
 
 - <code>service.name</code>
 - <code>config.trigger</code>
@@ -476,50 +476,50 @@ Các span nên có thuộc tính có cardinality và độ nhạy phù hợp:
 - <code>http.response.status_code</code>
 - <code>config.backend</code>
 
-Không gắn token, secret, giá trị property, toàn bộ response hoặc raw query string vào span. <code>label</code> hoặc commit hash có thể hữu ích trong log, nhưng cân nhắc cardinality trước khi đưa vào trace attribute hoặc metric tag.
+Do not attach tokens, secrets, property values, full responses, or raw query strings to spans. <code>label</code> or commit hash can be useful in logs, but weigh cardinality before adding them as trace attributes or metric tags.
 
-Trace propagation qua HTTP có thể tự hoạt động khi Micrometer Tracing/OpenTelemetry instrumentation được cấu hình. Git operation hoặc thư viện không phát HTTP có thể cần span tùy chỉnh. Không giả định trace từ Config Client tự động đi xuyên qua mọi thao tác Git backend.
+Trace propagation over HTTP can work automatically when Micrometer Tracing/OpenTelemetry instrumentation is configured. Git operations or non-HTTP libraries may require custom spans. Do not assume traces from Config Client automatically span every Git backend operation.
 
-## 14. Quan sát refresh và Spring Cloud Bus
+## 14. Observing Refresh and Spring Cloud Bus
 
-Một refresh workflow có nhiều mốc:
+A refresh workflow has multiple milestones:
 
-1. Operator hoặc automation gửi refresh request.
-2. Client nhận request hoặc Bus event.
-3. Client fetch lại Environment.
-4. Property source được cập nhật.
-5. Bean hỗ trợ refresh được rebind hoặc tạo lại.
-6. Readiness và business metrics xác nhận ứng dụng ổn định.
+1. Operator or automation sends a refresh request.
+2. Client receives the request or Bus event.
+3. Client re-fetches the Environment.
+4. Property sources are updated.
+5. Refresh-capable beans are rebound or recreated.
+6. Readiness and business metrics confirm application stability.
 
-Nên có metric riêng cho refresh event và fetch:
+Keep dedicated metrics for refresh events and fetches:
 
-| Chỉ số | Ý nghĩa |
+| Indicator | Meaning |
 |---|---|
-| <code>config.client.refresh.events</code> | Số event refresh nhận được |
-| <code>config.client.refresh.failures</code> | Số refresh operation lỗi |
-| <code>config.client.fetch</code> với <code>trigger=refresh</code> | Thời gian fetch sau refresh |
-| <code>config.client.fetch</code> với <code>trigger=bus</code> | Fetch được kích hoạt từ Bus |
-| <code>config.client.refresh.duration</code> | Thời gian toàn bộ refresh workflow nếu được instrument |
+| <code>config.client.refresh.events</code> | Number of refresh events received |
+| <code>config.client.refresh.failures</code> | Number of failed refresh operations |
+| <code>config.client.fetch</code> with <code>trigger=refresh</code> | Fetch duration following refresh |
+| <code>config.client.fetch</code> with <code>trigger=bus</code> | Fetch triggered by Bus |
+| <code>config.client.refresh.duration</code> | Duration of full refresh workflow if instrumented |
 
-Bus event được gửi thành công không có nghĩa mọi client đã hoàn tất refresh. Đếm event ở publisher và đếm kết quả ở từng client. Với fan-out, số lần client fetch có thể lớn hơn số lần publisher gửi event.
+A successfully published Bus event does not mean every client has finished refreshing. Count events at the publisher and outcomes at each client. With fan-out, client fetch count can greatly exceed publisher event count.
 
-Nếu không có acknowledgement tập trung, dashboard cần hiển thị kết quả theo instance hoặc service. Không báo rollout hoàn tất chỉ dựa trên HTTP 200 của endpoint <code>/actuator/busrefresh</code>.
+Without centralized acknowledgements, dashboards must display outcomes per instance or service. Never declare a rollout complete solely from an HTTP 200 on <code>/actuator/busrefresh</code>.
 
-## 15. Cardinality và bảo vệ dữ liệu cấu hình
+## 15. Cardinality and Protecting Configuration Data
 
-Mỗi tổ hợp tag tạo một time series. Nếu tag chứa giá trị gần như duy nhất, Prometheus có thể tạo số lượng series rất lớn, làm tăng bộ nhớ, chi phí lưu trữ và thời gian query.
+Each tag combination creates a time series. If a tag holds nearly unique values, Prometheus can create massive series counts, driving up memory, storage cost, and query latency.
 
-Ví dụ không nên dùng làm tag:
+Examples to avoid as tags:
 
 ~~~text
-config.label = 8f9a2d... (commit SHA thay đổi mỗi release)
+config.label = 8f9a2d... (commit SHA changing every release)
 config.key = customer.12345.api-token
 config.url = https://config.internal/app/profile/unique-label
 config.exception = full exception message
 config.trace_id = ...
 ~~~
 
-Thay vào đó, dùng tag hữu hạn:
+Instead, use bounded tags:
 
 ~~~text
 application = orders-service
@@ -529,30 +529,30 @@ error_type = timeout | network | http | parse | decrypt | bind | other
 backend = git | vault | consul
 ~~~
 
-Các chi tiết có độ phân giải cao để trong log/trace đã được kiểm soát quyền truy cập. Metrics endpoint cũng là một nguồn thông tin vận hành; bảo vệ nó để người ngoài không thể suy ra tên service, topology hoặc hoạt động nội bộ.
+Keep high-resolution details in access-controlled logs/traces. Metrics endpoints are also a source of operational intelligence; protect them so outsiders cannot infer service names, topology, or internal activity.
 
-## 16. Quy trình điều tra: Config Client fetch chậm
+## 16. Investigation Workflow: Slow Config Client Fetch
 
-Giả sử p95 fetch tăng từ 200 ms lên 4 giây và startup của orders-service bắt đầu timeout.
+Suppose p95 fetch rises from 200 ms to 4 seconds and `orders-service` startup begins timing out.
 
-Đi theo trình tự:
+Follow this sequence:
 
-1. **Xác định phạm vi:** mọi application hay chỉ orders-service? Tất cả Config Server replica hay một node?
-2. **Kiểm tra client latency:** <code>config.client.fetch</code> và <code>http.client.requests</code> có tăng không?
-3. **Kiểm tra request rate:** có retry hoặc refresh event tăng đột biến không?
-4. **Kiểm tra server latency:** <code>http.server.requests</code> có tăng cùng thời điểm không?
-5. **Kiểm tra repository:** Git fetch/clone hoặc backend lookup có chậm không?
-6. **Kiểm tra status:** có 401/403, 404, 5xx hoặc timeout?
-7. **Mở trace:** request chậm ở network, Config Server, repository hay response processing?
-8. **Đối chiếu log:** application/profile/label/revision, retry attempt và Config Server instance.
-9. **Kiểm tra tải:** CPU, heap, thread pool, connection pool và network.
-10. **Khắc phục và xác minh:** xử lý đúng tầng, sau đó xác nhận latency và error ratio trở về SLO.
+1. **Scope the impact:** all applications or only `orders-service`? All Config Server replicas or a single node?
+2. **Check client latency:** did <code>config.client.fetch</code> and <code>http.client.requests</code> increase?
+3. **Check request rate:** is there a spike in retries or refresh events?
+4. **Check server latency:** did <code>http.server.requests</code> rise at the same time?
+5. **Check repository:** is Git fetch/clone or backend lookup slow?
+6. **Check status codes:** are there 401/403, 404, 5xx, or timeouts?
+7. **Open traces:** is the delay in the network, Config Server, repository, or response processing?
+8. **Cross-check logs:** application/profile/label/revision, retry attempts, and Config Server instance.
+9. **Check resource load:** CPU, heap, thread pools, connection pools, and network.
+10. **Remediate and verify:** fix the offending layer, then confirm latency and error ratio return within SLO.
 
-Nếu client latency cao nhưng server request latency thấp, vấn đề có thể nằm ở DNS, TLS handshake, load balancer, network hoặc client processing. Nếu server latency tăng cùng Git fetch latency, backend repository có thể là nút thắt. Nếu HTTP 200 nhưng client báo lỗi, kiểm tra parse/decrypt/bind.
+If client latency is high while server request latency is low, the issue may lie in DNS, TLS handshake, load balancer, network, or client processing. If server latency rises alongside Git fetch latency, the backend repository may be the bottleneck. If HTTP is 200 yet clients report errors, inspect parse/decrypt/bind.
 
-## 17. Ví dụ cấu hình và vận hành end-to-end
+## 17. End-to-End Configuration and Operations Example
 
-Một Config Server có Actuator và Prometheus registry:
+A Config Server with Actuator and Prometheus registry:
 
 ~~~yaml
 management:
@@ -570,7 +570,7 @@ management:
         http.server.requests: true
 ~~~
 
-Một Config Client có thể bật tag ứng dụng tương tự:
+A Config Client can enable similar application tags:
 
 ~~~yaml
 management:
@@ -587,37 +587,36 @@ management:
         config.client.fetch: true
 ~~~
 
-Khi đưa vào production:
+When deploying to production:
 
-1. Thêm Micrometer Prometheus registry vào đúng ứng dụng.
-2. Expose metrics endpoint trên mạng quản trị riêng.
-3. Cấu hình Prometheus scrape Config Server và các client.
-4. Tạo metric riêng cho logical fetch, attempts và refresh nếu metric HTTP chưa đủ.
-5. Gắn tag hữu hạn cho application, trigger, outcome và error type.
-6. Tạo dashboard latency, request count, error ratio và repository latency.
-7. Tạo alert theo SLO và startup budget.
-8. Thử tình huống timeout, HTTP 401/403, repository chậm và YAML parse lỗi.
-9. Xác nhận log/trace không chứa secret hoặc toàn bộ Environment.
-10. Diễn tập điều tra từ dashboard tới trace và log.
+1. Add the Micrometer Prometheus registry to the appropriate applications.
+2. Expose metrics endpoints on a private management network.
+3. Configure Prometheus to scrape Config Server and clients.
+4. Create custom metrics for logical fetches, attempts, and refreshes if HTTP metrics are insufficient.
+5. Attach bounded tags for application, trigger, outcome, and error type.
+6. Build dashboards for latency, request count, error ratio, and repository latency.
+7. Configure alerts aligned with SLOs and startup budgets.
+8. Test timeout, HTTP 401/403, slow repository, and YAML parse error scenarios.
+9. Verify logs/traces contain no secrets or full Environment dumps.
+10. Practice incident triage from dashboard to trace and logs.
 
-## 18. Checklist đo lường cấu hình
+## 18. Configuration Measurement Checklist
 
-- [ ] Đã xác định ranh giới đo ở client, server và repository.
-- [ ] Phân biệt logical fetch, HTTP attempt, refresh event và property access.
-- [ ] Đã kiểm tra <code>http.server.requests</code> ở Config Server.
-- [ ] Đã xác minh HTTP client instrumentation trước khi dùng <code>http.client.requests</code>.
-- [ ] Có Timer cho fetch duration và count.
-- [ ] Có Counter cho lỗi và refresh failure.
-- [ ] Đo riêng parse, decrypt, bind hoặc repository operation khi cần.
-- [ ] Histogram được bật cho metric cần tính p95/p99.
-- [ ] Prometheus scrape endpoint nằm trong mạng được bảo vệ.
-- [ ] Dashboard hiển thị request rate, latency, error ratio, retry và config age.
-- [ ] Alert phân biệt startup, refresh và Bus-triggered fetch.
-- [ ] Log có application/profile/revision/correlation ID nhưng không chứa secret.
-- [ ] Trace nối client/server/backend khi instrumentation hỗ trợ.
-- [ ] Không dùng raw URL, property key, token, exception message hoặc trace ID làm metric tag.
-- [ ] Đã kiểm thử lỗi network, timeout, 4xx/5xx, repository, parse, decrypt và bind.
-- [ ] Đã kiểm tra metric và dashboard với retry, refresh storm và nhiều replica.
+- [ ] Defined measurement boundaries across client, server, and repository.
+- [ ] Distinguished logical fetch, HTTP attempt, refresh event, and property access.
+- [ ] Verified <code>http.server.requests</code> on Config Server.
+- [ ] Verified HTTP client instrumentation before relying on <code>http.client.requests</code>.
+- [ ] Added a Timer for fetch duration and count.
+- [ ] Added Counters for errors and refresh failures.
+- [ ] Instrumented parse, decrypt, bind, or repository operations separately when needed.
+- [ ] Enabled histograms for metrics requiring p95/p99 calculation.
+- [ ] Placed the Prometheus scrape endpoint inside a secured network.
+- [ ] Dashboard displays request rate, latency, error ratio, retries, and config age.
+- [ ] Alerts distinguish startup, refresh, and Bus-triggered fetches.
+- [ ] Logs include application/profile/revision/correlation ID without secrets.
+- [ ] Traces connect client/server/backend where instrumentation supports it.
+- [ ] Avoided raw URLs, property keys, tokens, exception messages, or trace IDs as metric tags.
+- [ ] Tested network, timeout, 4xx/5xx, repository, parse, decrypt, and bind failures.
+- [ ] Validated metrics and dashboards under retries, refresh storms, and multiple replicas.
 
-Để quan sát Spring Cloud Config hiệu quả, hãy đo ở cả client, server và repository. Metric HTTP cho biết request đã tới server và mất bao lâu; metric fetch riêng cho biết một lần lấy cấu hình logic có thành công không; log và trace giúp xác định nguyên nhân nằm ở network, backend hay xử lý phía client. Đếm đúng fetch và retry, theo dõi latency/error ratio, giới hạn cardinality và không ghi secret vào telemetry sẽ giúp vận hành phát hiện sớm sự cố mà vẫn bảo vệ dữ liệu cấu hình.
-
+To observe Spring Cloud Config effectively, measure across client, server, and repository. HTTP metrics show whether requests reached the server and how long they took; custom fetch metrics show whether logical configuration retrieval succeeded; logs and traces pinpoint whether the root cause sits in the network, backend, or client-side processing. Accurately counting fetches and retries, tracking latency/error ratios, bounding cardinality, and keeping secrets out of telemetry enable operations to detect issues early while protecting configuration data.

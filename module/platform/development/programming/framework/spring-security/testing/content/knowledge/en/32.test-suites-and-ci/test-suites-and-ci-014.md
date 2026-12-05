@@ -1,105 +1,105 @@
-# Giữ môi trường CI độc lập với tài khoản và dịch vụ production
+# Keeping CI Environments Independent of Production Accounts and Services
 
-## 1. Vì sao đây là yêu cầu bắt buộc của bộ kiểm thử bảo mật?
+## 1. Why is this a mandatory requirement for a security test suite?
 
-Một ứng dụng Spring Boot có API đăng nhập, bảo vệ tài nguyên bằng JWT, gọi OAuth2 Identity Provider và lưu session/refresh token trong Redis. Trên máy phát triển, người viết test có thể đang đăng nhập VPN và có sẵn biến môi trường trỏ tới dịch vụ thật. Khi đưa test lên CI, một cấu hình thiếu ràng buộc có thể khiến bài test:
+Consider a Spring Boot app with a login API, JWT resource protection, calls to an OAuth2 Identity Provider, and session/refresh token storage in Redis. On a developer workstation, the test author might be connected to a VPN with environment variables pointing to real services. When tests move to CI, an unconstrained configuration can cause a test to:
 
-- Gửi mật khẩu hoặc client secret tới Identity Provider production.
-- Xin access token bằng tài khoản production, tạo session thật hoặc kích hoạt MFA.
-- Gọi endpoint thay đổi dữ liệu của người dùng thật.
-- Sử dụng Redis/database production để lưu session, authorized client hoặc refresh token.
-- Tải JWKS/discovery từ production, làm test phụ thuộc mạng và phát sinh lỗi bất ngờ khi hệ thống thật thay đổi.
-- Làm lộ thông tin trong log CI khi request bị lỗi hoặc test framework in headers.
+- Send passwords or client secrets to the production Identity Provider.
+- Request access tokens using production accounts, create real sessions, or trigger MFA.
+- Call endpoints that mutate real users' data.
+- Use production Redis/databases to store sessions, authorized clients, or refresh tokens.
+- Fetch JWKS/discovery from production, making tests network-dependent and causing unexpected failures when production changes.
+- Leak secrets in CI logs when requests fail or test frameworks print headers.
 
-Bộ test có thể báo **PASS** nhưng vẫn là một sự cố về ranh giới môi trường. Ngược lại, khi dịch vụ production gián đoạn, bài test độc lập không nên thất bại nếu mục tiêu chỉ là kiểm tra security filter, quyền truy cập hoặc logic ứng dụng.
+The test suite might report **PASS** while still representing an environmental boundary incident. Conversely, when a production service has an outage, isolated tests should not fail if their goal is merely testing security filters, access permissions, or application logic.
 
-Bài này thuộc chương **Bộ kiểm thử và CI** của module **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet/MockMvc và Reactive/WebTestClient, sử dụng `@WithMockUser`, SecurityContext và JWT/OAuth2/OIDC giả lập. Trọng tâm là **không để test hoặc pipeline CI cần tài khoản, khóa, token hay dịch vụ production**, đồng thời vẫn đủ bằng chứng rằng cơ chế security hoạt động.
+This lesson belongs to the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module: verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet/MockMvc and Reactive/WebTestClient with `@WithMockUser`, SecurityContext, and simulated JWT/OAuth2/OIDC. The focus is **ensuring tests and CI pipelines never require production accounts, keys, tokens, or services**, while still delivering sufficient evidence that security mechanisms work.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Thiết lập nguyên tắc “CI không có đường ghi hoặc quyền đăng nhập production”.
-2. Phân tách credential giả, secret test, signing key test, token thật trong môi trường test và credential production.
-3. Sử dụng mock Authentication đúng mục đích; dùng decoder/IdP/JWKS/introspection stub khi cần kiểm tra giao thức thật.
-4. Cô lập database, cache, session, cookie, OAuth2 authorized clients và trạng thái giữa các test.
-5. Đặt guardrail ở cấu hình Spring, pipeline, credentials và network, thay vì chỉ dựa vào tên profile.
-6. Viết test kiểm tra HTTP 200/401/403 và các ca thất bại khi dịch vụ phụ thuộc không khả dụng.
-7. Thiết kế ma trận kiểm tra để phát hiện vô tình gọi production trước khi merge hoặc deploy.
+1. Establish the rule "CI has zero production write paths or login privileges".
+2. Separate dummy credentials, test secrets, test signing keys, real test-environment tokens, and production credentials.
+3. Use mock Authentication for its proper purpose; use decoder/IdP/JWKS/introspection stubs when testing real protocols.
+4. Isolate databases, caches, sessions, cookies, OAuth2 authorized clients, and state between tests.
+5. Place guardrails in Spring config, pipelines, credentials, and networks rather than relying on profile names alone.
+6. Write tests checking HTTP 200/401/403 and failure modes when dependent services are unavailable.
+7. Design a verification matrix to catch accidental production calls before merge or deploy.
 
-## 2. Định nghĩa ranh giới: “test độc lập với production” là gì?
+## 2. Defining the boundary: what does "production-independent test" mean?
 
-Không độc lập nếu CI phải kết nối tài khoản người dùng thật, mượn private key production, dùng refresh token thật hoặc yêu cầu token endpoint thật đang hoạt động để hoàn thành unit/integration test thường ngày.
+Tests are not independent if CI must log into real user accounts, borrow production private keys, use real refresh tokens, or require a live production token endpoint to finish routine unit/integration tests.
 
-Độc lập khi:
+Tests are independent when:
 
-- CI **không có thông tin đăng nhập production**, kể cả tài khoản read-only nếu không thực sự được phép bởi một bài kiểm thử tách biệt có phê duyệt.
-- Security test dùng **dữ liệu giả, môi trường test và server giả được kiểm soát**; mọi thao tác ghi chỉ vào tài nguyên dùng riêng cho CI.
-- Token, certificate và signing key do test tạo không được production tin cậy và ngược lại.
-- Các URL dependency được xác định tường minh qua cấu hình test; mất biến môi trường phải **fail closed**, không fallback sang default production.
-- Đường ra Internet/dịch vụ nội bộ được giới hạn ở mức hạ tầng chạy CI để phòng trường hợp test bỏ qua cấu hình.
-- Các bước cần thực sự kiểm chứng tương thích với production được đặt ở **một pipeline hoặc môi trường được cấp quyền riêng**, có giới hạn, quan sát và phê duyệt phù hợp, không lẫn vào PR test thông thường.
+- CI **holds no production credentials**, not even read-only accounts unless explicitly authorized for an isolated, approved test.
+- Security tests use **dummy data, test environments, and controlled mock servers**; all writes target CI-dedicated resources only.
+- Test-generated tokens, certificates, and signing keys are never trusted by production, and vice versa.
+- Dependency URLs are declared explicitly via test config; missing environment variables **fail closed** rather than falling back to production defaults.
+- Outbound Internet/internal service egress is restricted at the CI runner infrastructure level in case a test bypasses config.
+- Steps genuinely verifying production compatibility live in **a separate pipeline or privileged environment** with strict bounds, observability, and approvals, never mixed into routine PR tests.
 
-**Mục tiêu an toàn:** một pull request không tin cậy phải không thể lấy secret production hoặc tự do gọi API production chỉ vì nó chứa mã test.
+**Safety goal:** an untrusted pull request must be unable to extract production secrets or freely call production APIs simply by containing test code.
 
-### 2.1. Các lớp cần kiểm soát
+### 2.1. Layers to control
 
 ```mermaid
 flowchart TD
-    C["CI runner cho PR"] --> P["Spring profile ci + guardrails"]
+    C["CI runner for PRs"] --> P["Spring profile ci + guardrails"]
     P --> T["MockMvc / WebTestClient"]
     T --> S["SecurityFilterChain / SecurityWebFilterChain"]
-    S --> F["Authentication fixture hoặc decoder thật"]
-    F --> I["Stub IdP / JWKS / introspection nội bộ"]
-    T --> DB["Testcontainers database / cache dùng riêng"]
-    T --> API["HTTP stub API đối tác"]
-    C --> E["Network egress policy: chỉ đích được phép"]
-    E -. "Chặn đích production" .- X["Production IdP / database / API"]
-    C -. "Không chứa production secrets" .- X
+    S --> F["Authentication fixture or real decoder"]
+    F --> I["Internal stub IdP / JWKS / introspection"]
+    T --> DB["Dedicated Testcontainers database / cache"]
+    T --> API["Partner API HTTP stub"]
+    C --> E["Network egress policy: approved targets only"]
+    E -. "Block production targets" .- X["Production IdP / database / API"]
+    C -. "Contains zero production secrets" .- X
 ```
 
-Sơ đồ nhấn mạnh **phòng vệ nhiều lớp**: profile test chỉ là một phần, không thể thay thế phân quyền secret, phân tách môi trường và chặn egress.
+This diagram highlights **defense in depth**: a test profile is only one layer and cannot replace secret segregation, environment isolation, and egress blocking.
 
-## 3. Lập ma trận các phụ thuộc có thể làm CI chạm production
+## 3. Mapping dependencies that could let CI touch production
 
-| Thành phần | Dấu hiệu vô tình dùng production | Thay thế khi kiểm thử | Cách xác minh ranh giới |
+| Component | Sign of accidental production use | Test replacement | How to verify the boundary |
 | --- | --- | --- | --- |
-| Database | JDBC URL lấy từ biến môi trường production | Testcontainers PostgreSQL hoặc DB test riêng | Assert host/database thuộc test; account không có quyền production |
-| Redis/session store | `spring.data.redis.host` trỏ cluster thật | Redis Testcontainers hoặc in-memory implementation phù hợp | Mỗi test có namespace/instance riêng, TTL và cleanup |
-| OAuth2/OIDC issuer | `issuer-uri` là IdP thật | Issuer/JWKS stub cục bộ, hoặc mock Authentication | Khẳng định endpoint gọi là stub hoặc decoder dùng test key |
-| JWT verification | Public key/JWK set của production | RSA/EC key pair dành riêng test | Token ký bằng test key hợp lệ; token khóa khác bị từ chối |
-| Opaque token | Introspection URL production | Introspection HTTP stub | Test thấy POST đến stub, `active=false` bị từ chối |
-| OAuth2 Client | Client ID/secret thật, token endpoint thật | Mock `OAuth2AuthorizedClientManager` hoặc token endpoint stub | Không gửi OAuth2 grant ra external host |
-| Session/cookie | Cookie do browser cá nhân export | `MockHttpSession`/`WebSession` và cookie test mới | Alice/Bob không chia sẻ session |
-| Email/SMS/MFA | SMTP/SMS provider thật | In-memory outbox, fake gateway và OTP verifier test | Không gửi thông báo đến người dùng thật |
-| Object storage | Bucket production | Container/local emulator hoặc bucket CI riêng | Prefix/bucket/credential giới hạn theo test |
-| HTTP API đối tác | Base URL có default production | MockRestServiceServer, WireMock hoặc MockWebServer | Verify outbound request đến stub và không có request thật |
-| Observability | Token/log gửi tới monitoring production | Collector test hoặc vô hiệu hóa exporter | Secrets được redact, không có exporter tới production |
+| Database | JDBC URL taken from production env var | PostgreSQL Testcontainers or dedicated test DB | Assert host/database is test-owned; account lacks prod rights |
+| Redis/session store | `spring.data.redis.host` points to real cluster | Redis Testcontainers or suitable in-memory impl | Per-test namespace/instance, TTL, and cleanup |
+| OAuth2/OIDC issuer | `issuer-uri` is real IdP | Local issuer/JWKS stub, or mock Authentication | Confirm endpoints called are stubs or decoder uses test keys |
+| JWT verification | Production public key/JWK set | Dedicated test RSA/EC key pair | Test-key-signed token passes; other keys rejected |
+| Opaque token | Production introspection URL | Introspection HTTP stub | Test observes POST to stub; `active=false` rejected |
+| OAuth2 Client | Real Client ID/secret, real token endpoint | Mock `OAuth2AuthorizedClientManager` or token endpoint stub | Zero OAuth2 grants sent to external hosts |
+| Session/cookie | Cookies exported from a personal browser | Fresh `MockHttpSession`/`WebSession` and test cookies | Alice and Bob never share sessions |
+| Email/SMS/MFA | Real SMTP/SMS provider | In-memory outbox, fake gateway, and test OTP verifier | Zero notifications sent to real users |
+| Object storage | Production bucket | Container/local emulator or dedicated CI bucket | Prefixes/buckets/credentials scoped to tests |
+| Partner HTTP API | Base URL with production default | `MockRestServiceServer`, WireMock, or `MockWebServer` | Verify outbound requests hit stub and zero real traffic |
+| Observability | Tokens/logs shipped to production monitoring | Test collector or exporter disabled | Secrets scrubbed; no exporters pointing to production |
 
-**Quan trọng:** Một dịch vụ “staging” có thể dùng chung database, issuer hoặc signing key với production nếu cấu hình vận hành không thật sự tách biệt. Chỉ dựa vào tên `staging`/`test` chưa đủ; phải kiểm tra danh tính, credential, endpoint và quyền thực tế.
+**Important:** A "staging" service can still share databases, issuers, or signing keys with production if operational configuration is not truly isolated. Relying solely on names like `staging`/`test` is insufficient; verify real identities, credentials, endpoints, and permissions.
 
-## 4. Ba lớp kiểm thử và mức độ mô phỏng
+## 4. Three test tiers and simulation depth
 
-Không nhất thiết dựng một Identity Provider có đầy đủ giao thức cho mọi test. Phân cấp rõ để suite vừa nhanh vừa đủ bằng chứng:
+You do not need a full-protocol Identity Provider for every test. Layer clearly so the suite stays fast yet provides real evidence:
 
-| Lớp | Đầu vào test | Thành phần được chạy thật | Chưa được chứng minh |
+| Tier | Test input | Actually executed components | Not yet proved |
 | --- | --- | --- | --- |
-| **Authorization test nhanh** | `@WithMockUser`, `with(user())`, `jwt()`, `mockJwt()` | Security filter chain và authorization theo Authentication có sẵn | Password, JWT signature, token exchange |
-| **Protocol integration test** | Basic credential test, compact JWT ký thật, callback OAuth2/OIDC từ IdP stub | Authentication filter/provider/decoder và protocol validation | Khả năng tương thích tuyệt đối với IdP production |
-| **Isolated end-to-end test** | HTTP server thật, UI/browser test, local dependencies | HTTP stack, session/cookie, security và service test | Môi trường production luôn hoạt động giống test |
+| **Fast authorization test** | `@WithMockUser`, `with(user())`, `jwt()`, `mockJwt()` | Security filter chain and authorization over pre-populated Authentication | Passwords, JWT signatures, token exchanges |
+| **Protocol integration test** | Test Basic credentials, real signed compact JWT, OAuth2/OIDC callback from IdP stub | Authentication filters/providers/decoders and protocol validation | Absolute compatibility with production IdP |
+| **Isolated end-to-end test** | Real HTTP server, UI/browser test, local dependencies | HTTP stack, sessions/cookies, security, and test services | Production environment always matches test environment |
 
-Nên có nhiều test authorization nhanh và một tập protocol integration nhỏ nhưng có ca âm tính quan trọng. **Không dùng kết quả `jwt()` để tuyên bố decoder đã kiểm tra chữ ký**; helper của `spring-security-test` đã đặt Authentication cho request.
+Keep many fast authorization tests alongside a focused set of protocol integration tests covering critical negative cases. **Never use `jwt()` results to claim the decoder verified signatures**; the `spring-security-test` helper pre-populated `Authentication` on the request.
 
-### 4.1. Chọn helper theo mục tiêu
+### 4.1. Choosing helpers by goal
 
-- `@WithMockUser` hoặc `with(user(...))`: kiểm tra `hasRole`, `hasAuthority` và logic dùng principal trên Servlet.
-- `jwt()`: kiểm tra resource-server authorization với `JwtAuthenticationToken` giả.
-- `oauth2Login()`/`oidcLogin()`: kiểm tra phần ứng dụng sau đăng nhập OAuth2/OIDC.
-- `mockUser()`/`mockJwt()`/`mockOidcLogin()` trên WebTestClient: tương tự trong Reactive.
-- Raw `Authorization: Bearer <signed JWT>`: kiểm tra decoder thật.
-- HTTP login/callback thực tới stub: kiểm tra giao thức, CSRF, `state`/`nonce`, token exchange khi có cấu hình.
+- `@WithMockUser` or `with(user(...))`: test `hasRole`, `hasAuthority`, and principal-using logic in Servlet.
+- `jwt()`: test resource-server authorization with a simulated `JwtAuthenticationToken`.
+- `oauth2Login()`/`oidcLogin()`: test post-login OAuth2/OIDC application behavior.
+- `mockUser()`/`mockJwt()`/`mockOidcLogin()` on `WebTestClient`: equivalents in Reactive.
+- Raw `Authorization: Bearer <signed JWT>`: test the real decoder.
+- Real HTTP login/callback against a stub: test protocol, CSRF, `state`/`nonce`, and token exchange when configured.
 
-## 5. Tổ chức cấu hình CI: không có fallback về production
+## 5. Organizing CI configuration: zero fallback to production
 
-Spring Boot cho phép dùng profile riêng. Ví dụ file cấu hình **mô phỏng trong tài liệu** (đây không phải yêu cầu tạo file ngoài hai tệp đang được giao):
+Spring Boot supports dedicated profiles. Example of an **illustrative configuration file in documentation** (not an instruction to create files outside the assigned markdown files):
 
 ```yaml
 # application-ci.yml
@@ -108,10 +108,10 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          # Bài integration sẽ inject jwk-set-uri qua DynamicPropertySource.
-          # Không đặt issuer-uri của production làm default.
+          # Integration tests inject jwk-set-uri via DynamicPropertySource.
+          # Never set a production issuer-uri as a default.
   datasource:
-    # JDBC URL sẽ được cung cấp bởi Testcontainers trong integration test.
+    # JDBC URL is supplied by Testcontainers in integration tests.
     hikari:
       maximum-pool-size: 3
   main:
@@ -119,16 +119,16 @@ spring:
 
 app:
   external:
-    # URL fail-safe không thể truy cập thật;
-    # test HTTP thay bằng URL stub có chủ đích.
+    # Unreachable fail-safe URL;
+    # HTTP tests explicitly replace it with a stub URL.
     reports-base-url: "http://127.0.0.1:1"
   ci:
     strict-isolation: true
 ```
 
-**Không copy nguyên vào production:** cấu hình trên cố tình không cung cấp credential, issuer hay JWKS URL có thể hoạt động ngoài test. Trong test thực, hãy bind các endpoint từ fixture đang chạy vào bean/application context, ví dụ cổng ngẫu nhiên của WireMock/Testcontainers.
+**Never copy verbatim to production:** the config above intentionally provides no credentials, issuers, or live JWKS URLs outside tests. In real tests, bind endpoints from active fixtures into beans/application context, such as dynamic ports from WireMock/Testcontainers.
 
-Một ví dụ test dùng profile:
+Example test using the profile:
 
 ```java
 @SpringBootTest(
@@ -147,11 +147,11 @@ class ReportsSecurityCiTest {
 }
 ```
 
-Ví dụ yêu cầu endpoint và `SecurityFilterChain` được nạp trong context, với `READER` được cho phép ở `GET /api/reports`. Nếu ứng dụng thực dùng Bearer resource server và policy yêu cầu scope, dùng `jwt()` hoặc token signed test phù hợp thay vì áp dụng `@WithMockUser` một cách máy móc.
+The example requires the endpoint and `SecurityFilterChain` loaded in context, with `READER` allowed on `GET /api/reports`. If the real app is a Bearer resource server requiring scopes, use `jwt()` or test-signed tokens rather than applying `@WithMockUser` mechanically.
 
-### 5.1. Tránh “nếu không có env thì dùng URL production”
+### 5.1. Avoid "if env var is absent, default to production URL"
 
-Đoạn sau nguy hiểm:
+The following pattern is dangerous:
 
 ```java
 String url = System.getenv().getOrDefault(
@@ -159,20 +159,20 @@ String url = System.getenv().getOrDefault(
     "https://payments.production.example.invalid");
 ```
 
-Nếu biến bị thiếu trên CI, ứng dụng sẽ cố đi đến địa chỉ mặc định. Tên host `.invalid` trong ví dụ là placeholder an toàn, nhưng **mẫu fallback tới production trong mã thật là sai**.
+If the variable is missing in CI, the application attempts to contact the default address. While `.invalid` in the example is a safe placeholder hostname, **the pattern of falling back to production in real code is wrong**.
 
-Nên thay bằng cấu hình bắt buộc và validate trên CI; ví dụ ứng dụng cần một endpoint test, nếu không có thì báo lỗi **trước khi tạo network client**:
+Replace with required config validated in CI; e.g., if the app requires a test endpoint, fail **before creating a network client** when absent:
 
 ```java
 String baseUrl = environment.getRequiredProperty(
     "app.external.reports-base-url");
 ```
 
-`getRequiredProperty` chỉ bảo đảm thuộc tính có mặt; chưa bảo đảm endpoint an toàn. Thực hiện thêm validation URL/host và chặn network egress ở runner.
+`getRequiredProperty` only guarantees the property is present, not that the endpoint is safe. Add URL/host validation and runner-level network egress blocking.
 
-## 6. Fail closed bằng guard cấu hình ở môi trường CI
+## 6. Failing closed with configuration guards in CI
 
-Trong test integration chỉ được phép nói chuyện với các HTTP stub lắng nghe loopback, có thể thêm guard như sau:
+In integration tests permitted to talk only to loopback HTTP stubs, you can add a guard like:
 
 ```java
 import java.net.URI;
@@ -206,7 +206,7 @@ final class CiEndpointGuard {
 }
 ```
 
-Sử dụng trong test hoặc bean cấu hình **chỉ của CI**:
+Use inside tests or **CI-only** configuration beans:
 
 ```java
 @Bean
@@ -220,32 +220,32 @@ RestClient reportsClient(
 }
 ```
 
-Guard này chỉ là ví dụ cho **HTTP stub chạy trên loopback**. Testcontainers dùng host/port do runtime cung cấp hoặc service container theo network riêng có thể cần một allowlist khác. Không cho phép host bất kỳ chỉ vì kết thúc bằng `-test`; tránh tự viết logic kiểm tra domain quá đơn giản.
+This guard is only an example for **loopback HTTP stubs**. Testcontainers using runtime-assigned hosts/ports or service containers on private networks may need a different allowlist. Never permit arbitrary hosts just for ending in `-test`; avoid overly naive domain-checking logic.
 
-**Giới hạn quan trọng:** validation cấu hình trong application không ngăn được một pull request độc hại cố ý xóa guard hoặc dùng HTTP client khác. CI phải được vận hành với **không có production secrets và network egress bị hạn chế độc lập với mã PR**.
+**Important limitation:** application-level config validation cannot stop a malicious pull request from deleting the guard or instantiating another HTTP client. CI must run with **zero production secrets and restricted network egress independent of PR code**.
 
-## 7. Guardrail tại pipeline: profile không phải ranh giới bảo mật
+## 7. Pipeline guardrails: a profile is not a security boundary
 
-Một kiến trúc an toàn nên có nhiều lớp:
+A secure architecture uses multiple layers:
 
-1. **Identity của runner:** không có quyền truy cập tài nguyên production; service account dành riêng CI, quyền tối thiểu.
-2. **Secret store:** không inject production JWT keys, DB passwords, OAuth2 client secrets hoặc token refresh vào PR job.
-3. **Network:** egress allowlist/proxy/firewall/chính sách container chặn IP, DNS/host dịch vụ production và metadata endpoint không cần thiết.
-4. **Configuration:** bắt buộc `ci` profile, không có production URL mặc định; địa chỉ stub được cấp từ test harness.
-5. **Data:** database, cache, buckets và queues tách riêng, có cleanup và namespace.
-6. **Logs/artifacts:** redaction secrets, không lưu bearer tokens, cookies, ID Tokens, private keys vào build artifact.
-7. **Workflow trust:** PR không được phép tự chọn runner production, secret environment hoặc token có quyền ghi.
-8. **Approval:** những bài kiểm thử có tiếp cận hệ thống sản phẩm thật phải ở workflow riêng và có quyền/phê duyệt cụ thể.
+1. **Runner identity:** zero access to production resources; CI-dedicated service account with least privilege.
+2. **Secret store:** never inject production JWT keys, DB passwords, OAuth2 client secrets, or refresh tokens into PR jobs.
+3. **Network:** egress allowlists/proxies/firewalls/container policies blocking production IPs, DNS/service hosts, and unnecessary metadata endpoints.
+4. **Configuration:** require `ci` profile with no default production URLs; stub addresses supplied by the test harness.
+5. **Data:** isolated databases, caches, buckets, and queues with cleanup and namespacing.
+6. **Logs/artifacts:** scrub secrets; never store bearer tokens, cookies, ID Tokens, or private keys in build artifacts.
+7. **Workflow trust:** PRs must not self-select production runners, secret environments, or write-scoped tokens.
+8. **Approval:** tests touching real product systems belong in separate workflows with explicit permissions and approvals.
 
-### 7.1. Vì sao chỉ dùng `SPRING_PROFILES_ACTIVE=ci` chưa đủ?
+### 7.1. Why `SPRING_PROFILES_ACTIVE=ci` alone is insufficient
 
-Profile là lựa chọn cấu hình **trong code**. Người gửi PR có thể sửa mã để bỏ qua profile hoặc thêm client gọi URL khác. Kể cả test được viết thiện chí, một thư viện có thể tự gửi telemetry hoặc gọi discovery endpoint. Vì vậy không thể coi biến môi trường là biện pháp cô lập mạnh nếu runner vẫn có đầy đủ secrets và quyền mạng.
+A profile is a configuration choice **inside code**. A PR author can edit code to ignore the profile or add a client calling another URL. Even in well-intentioned tests, a library might send telemetry or hit a discovery endpoint. Therefore environment variables cannot serve as strong isolation if the runner still possesses live secrets and network reachability.
 
-**An toàn ở hạ tầng:** runner dành cho PR không được gắn production service account hay có network route tới production. Nếu doanh nghiệp không thể áp dụng chính sách chặn egress, ít nhất phải loại bỏ hoàn toàn production credentials, cô lập runner và theo dõi các request ngoài allowlist, đồng thời thừa nhận đây chưa phải một bảo đảm tương đương firewall.
+**Infrastructure safety:** PR runners must hold neither production service accounts nor network routes to production. If an organization cannot enforce egress blocking, at minimum completely eliminate production credentials, isolate runners, and monitor out-of-allowlist requests — while acknowledging that is not equivalent to a firewall.
 
-## 8. Ví dụ workflow CI không cần tài khoản production
+## 8. Example CI workflow requiring zero production accounts
 
-Ví dụ GitHub Actions dùng JDK 21 và Gradle, **không đưa vào bất kỳ secret production**:
+GitHub Actions example using JDK 21 and Gradle, **supplying zero production secrets**:
 
 ```yaml
 name: Spring Security tests
@@ -275,19 +275,19 @@ jobs:
         run: ./gradlew --no-daemon test
 ```
 
-Workflow này là **khung minh họa**, chưa tự tạo network sandbox hoặc kiểm tra chính sách egress. Với yêu cầu supply-chain cao, hãy pin các GitHub Actions theo commit SHA đã được phê duyệt thay vì dựa vào major version tag; hạn chế token `GITHUB_TOKEN` với `permissions: contents: read` như ví dụ. Nếu sử dụng self-hosted runner, bảo đảm runner PR được cô lập và không có quyền truy cập mạng/credential production.
+This workflow is an **illustrative skeleton** and does not itself create a network sandbox or enforce egress policy. Under high supply-chain requirements, pin GitHub Actions to reviewed commit SHAs instead of major version tags, and scope `GITHUB_TOKEN` with `permissions: contents: read` as shown. If using self-hosted runners, ensure PR runners are isolated with no production network/credential access.
 
-**Không nên** cấp `id-token: write` hoặc secret deploy production cho job chạy mã từ pull request không tin cậy. Nếu workflow cần publish artifact/deploy, tách sang job và trigger được tin cậy với quyền rõ ràng, không mặc định truyền secret từ job kiểm thử sang bước tiếp theo.
+**Never** grant `id-token: write` or production deploy secrets to jobs executing untrusted pull-request code. If a workflow must publish artifacts/deploy, move that to a trusted job and trigger with explicit permissions rather than passing secrets from test jobs onward.
 
-### 8.1. Dùng OIDC của hệ thống CI thế nào cho đúng?
+### 8.1. Using CI OIDC federation safely
 
-Một số pipeline sử dụng OIDC federation để lấy token ngắn hạn thay cho secret lưu lâu dài. Đây có thể là lựa chọn tốt cho **quyền truy cập tài nguyên test** như registry/build cache hoặc môi trường integration riêng. Tuy nhiên, nó không tự làm CI an toàn nếu role được trao có quyền production.
+Some pipelines use OIDC federation to obtain short-lived tokens instead of long-lived stored secrets. This can work well for **test resource access** such as registries/build caches or isolated integration environments. Still, it does not make CI safe if the assumed role holds production privileges.
 
-Điều kiện cấp quyền phải gắn với repository, branch/environment và workflow đáng tin cậy; các PR không tin cậy không được nhận role production. Không dùng cùng role để test và deploy nếu phạm vi quyền khác nhau.
+Trust conditions must bind tightly to repository, branch/environment, and trusted workflows; untrusted PRs must never assume production roles. Never share one role between testing and deployment when privilege scopes differ.
 
-## 9. MockMvc: test phân quyền mà không đăng nhập tài khoản thật
+## 9. MockMvc: testing authorization without logging into real accounts
 
-Đối với Servlet, `@WithMockUser` hoặc `SecurityMockMvcRequestPostProcessors.user` có thể cấp Authentication giả theo từng ca:
+For Servlet, `@WithMockUser` or `SecurityMockMvcRequestPostProcessors.user` supplies simulated Authentication per case:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -332,11 +332,11 @@ class AuditAuthorizationCiTest {
 }
 ```
 
-Đoạn code giả định `GET /api/audit` tồn tại và `SecurityFilterChain` dùng HTTP Basic hoặc Bearer entry point trả 401 cho anonymous, cùng rule `hasRole("AUDITOR")`. Với form login, anonymous có thể nhận 3xx redirect; hãy assert dựa trên **entry point ứng dụng thực sự cấu hình**.
+This snippet assumes `GET /api/audit` exists and `SecurityFilterChain` uses an HTTP Basic or Bearer entry point returning 401 for anonymous users, with rule `hasRole("AUDITOR")`. With form login, anonymous requests may get a 3xx redirect; assert based on **the entry point actually configured by the app**.
 
-Ba test trên **không yêu cầu user Alice/Bob production** và không gọi token endpoint hay authentication database thật. Đồng thời chúng **không kiểm tra mật khẩu**; nếu mục tiêu là kiểm chứng Basic/form login, dùng `httpBasic("test-user", "test-password")`/`formLogin()` với `UserDetailsService` test.
+These three tests **need no production Alice/Bob accounts** and call neither real token endpoints nor authentication databases. At the same time, they **do not check passwords**; when testing Basic/form login, use `httpBasic("test-user", "test-password")`/`formLogin()` against a test `UserDetailsService`.
 
-### 9.1. Dùng `jwt()` cho resource server khi chỉ cần kiểm tra scope
+### 9.1. Using `jwt()` for a resource server when testing scope rules only
 
 ```java
 mvc.perform(get("/api/reports")
@@ -346,11 +346,11 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Test chỉ kiểm tra policy với Authentication giả. Nó không phải bằng chứng JWT có chữ ký hợp lệ, issuer/audience đúng, hoặc claims được chuyển thành authorities bởi converter thật. Để kiểm tra các bước đó trong CI, dùng compact JWT **ký bằng test key** và bean `JwtDecoder` thật trong local integration test.
+This test only checks policy with simulated Authentication. It is not proof that the JWT has a valid signature, right issuer/audience, or that claims map to authorities via the real converter. To test those steps in CI, use a compact JWT **signed with a test key** and a real `JwtDecoder` bean in a local integration test.
 
-## 10. JWT thật nhưng không sử dụng khóa production
+## 10. Real JWTs without using production keys
 
-Đối với resource server JWT, tạo key pair test trong một fixture hoặc Spring test configuration. Chỉ xuất **public key** cho `NimbusJwtDecoder`, dùng private key test để ký token:
+For a JWT resource server, generate a test key pair inside a fixture or Spring test configuration. Expose only the **public key** to `NimbusJwtDecoder`, and use the test private key to sign tokens:
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
@@ -376,7 +376,7 @@ decoder.setJwtValidator(
         "https://issuer.ci.invalid"));
 ```
 
-Các class liên quan thuộc Spring Security OAuth2 JWT và Nimbus JOSE/JWK; `issuer.ci.invalid` là issuer fixture **không có dịch vụ thật**. Với token test có `iss` tương ứng, ký bằng `NimbusJwtEncoder` và gửi chuỗi Bearer qua MockMvc:
+These classes belong to Spring Security OAuth2 JWT and Nimbus JOSE/JWK; `issuer.ci.invalid` is a fixture issuer with **no live service**. Mint a test token with the matching `iss`, sign with `NimbusJwtEncoder`, and send the Bearer string via MockMvc:
 
 ```java
 Instant now = Instant.now();
@@ -401,27 +401,27 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-**Các điều kiện để chạy ví dụ:** Spring Test ApplicationContext phải có `JwtDecoder` test tương ứng, `SecurityFilterChain` bật `oauth2ResourceServer().jwt()`, endpoint `/api/reports` và chính sách scope hợp lệ. Không dùng đoạn code rời rạc rồi coi nó đã tạo đủ application.
+**Prerequisites to run the example:** the Spring Test `ApplicationContext` must contain the matching test `JwtDecoder`, a `SecurityFilterChain` enabling `oauth2ResourceServer().jwt()`, `/api/reports`, and the matching scope rule. Do not treat disconnected code fragments as a complete runnable app.
 
-Nên bổ sung:
+Also add:
 
-- Token ký bằng **khóa test khác** → 401.
-- Token sai issuer → 401.
-- Token hết hạn đủ xa ngưỡng clock skew → 401.
-- Token hợp lệ nhưng thiếu scope → 403.
-- Token sai audience → 401 **nếu** ứng dụng cấu hình audience validator; `aud` không mặc định luôn được kiểm tra theo tên API.
+- Token signed with a **different test key** → 401.
+- Token with wrong issuer → 401.
+- Token expired well past clock skew → 401.
+- Valid token lacking scope → 403.
+- Token with wrong audience → 401 **if** the application configures an audience validator; `aud` is not automatically checked against API names by default.
 
-**Không lưu private key test lâu dài nếu không cần.** Nếu key pair được tạo ngẫu nhiên theo test context, decoder và encoder phải sử dụng **cùng cặp khóa** trong suốt vòng đời context. CI không cần và không được tải private key production để test JWT validation.
+**Do not persist test private keys long-term unless necessary.** If a key pair is generated randomly per test context, decoder and encoder must use **the exact same pair** for that context's lifetime. CI neither needs nor should ever load production private keys to test JWT validation.
 
-## 11. JWKS, discovery và OAuth2/OIDC: stub dịch vụ, không stub kết luận
+## 11. JWKS, discovery, and OAuth2/OIDC: stub services, not conclusions
 
-Nếu production resource server dùng `issuer-uri` hoặc `jwk-set-uri`, test cần phân biệt:
+If the production resource server uses `issuer-uri` or `jwk-set-uri`, tests must distinguish:
 
-1. **Mock Authentication:** dùng `jwt()`/`mockJwt()`; không có request JWKS.
-2. **Local key decoder:** dùng decoder thật với public key test; có xác minh JWS nhưng không tải JWKS.
-3. **JWKS protocol integration:** `JwtDecoder` thật gọi JWKS HTTP stub và chọn key theo `kid`, cache/refresh theo cấu hình.
+1. **Mock Authentication:** uses `jwt()`/`mockJwt()`; zero JWKS requests.
+2. **Local key decoder:** uses a real decoder with a test public key; verifies JWS without fetching JWKS.
+3. **JWKS protocol integration:** real `JwtDecoder` calls a local JWKS HTTP stub, selects keys by `kid`, and caches/refreshes per config.
 
-Trong CI, JWKS endpoint nên là HTTP stub cục bộ. Ví dụ một đoạn cấu hình test:
+In CI, the JWKS endpoint should be a local HTTP stub. Example test configuration fragment:
 
 ```java
 @DynamicPropertySource
@@ -432,13 +432,13 @@ static void jwtProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-`jwksStub` là HTTP stub đã khởi động trước khi Spring xây resource-server context; code trên chỉ mô tả cách inject URL của fixture. Không để `jwk-set-uri` mặc định quay về production khi stub khởi động lỗi.
+`jwksStub` is an HTTP stub started before Spring builds the resource-server context; this snippet only illustrates injecting the fixture URL. Never let `jwk-set-uri` default back to production if stub startup fails.
 
-Một JWKS response chỉ nên chứa **public JWK** (không private exponent/secret). Test nên kiểm tra có thể xác minh token đúng `kid`; token ký bằng key không tin cậy, sai thuật toán hoặc JWKS lỗi phải bị từ chối theo policy.
+A JWKS response should contain only **public JWKs** (no private exponents/secrets). Tests should verify tokens with matching `kid` succeed, while tokens signed with untrusted keys, wrong algorithms, or failing JWKS are rejected per policy.
 
 ### 11.1. OAuth2/OIDC Login
 
-MockMvc hỗ trợ:
+MockMvc supports:
 
 ```java
 mvc.perform(get("/profile")
@@ -447,20 +447,20 @@ mvc.perform(get("/profile")
     .andExpect(status().isOk());
 ```
 
-Đây là kiểm thử phần **sau đăng nhập**; không gọi production IdP. Muốn kiểm tra protocol thật, sử dụng authorization server test hoặc HTTP stub với:
+This tests **post-login** behavior; it never calls a production IdP. To test the real protocol, use a test authorization server or HTTP stub providing:
 
-- Issuer/discovery metadata và JWKS cục bộ.
-- Authorization redirect chứa `state` và `nonce` khi áp dụng.
-- Callback với `code`, `state` gắn với đúng session.
-- Token endpoint trả test access token/ID Token đã ký bằng test key.
-- Positive và negative cho state sai, nonce sai, signature/issuer/audience sai.
-- UserInfo endpoint test nếu ứng dụng sử dụng, cùng đối chiếu `sub`.
+- Local issuer/discovery metadata and JWKS.
+- Authorization redirects containing `state` and `nonce` where applicable.
+- Callbacks with `code` and `state` bound to the right session.
+- Token endpoint returning test access/ID tokens signed with test keys.
+- Positive and negative cases for wrong state, wrong nonce, and bad signatures/issuers/audiences.
+- UserInfo endpoint tests if used by the app, matching `sub`.
 
-Token endpoint và callback phải dùng **client ID/secret không có giá trị production**. Giả mạo IdP bằng stub cho phép kiểm tra thực các filter/provider bên ứng dụng, nhưng **không chứng minh** hệ thống sẽ luôn tương thích với một IdP production đang thay đổi.
+Token endpoints and callbacks must use **client IDs/secrets with zero production value**. Stubbing the IdP lets tests genuinely exercise the application's filters and providers, yet **does not prove** permanent compatibility with a changing production IdP.
 
-## 12. OAuth2 Client và token outbound: không bao giờ xin token bằng client thật trong PR
+## 12. OAuth2 Client and outbound tokens: never request tokens with a real client in PRs
 
-Khi service gọi API đối tác qua `OAuth2AuthorizedClientManager`, unit test nên mock kết quả cấp token nếu hành vi cần kiểm tra là **cách ứng dụng dùng token**:
+When a service calls a partner API via `OAuth2AuthorizedClientManager`, unit tests should mock token issuance when the behavior under test is **how the app uses the token**:
 
 ```java
 OAuth2AuthorizedClientManager manager =
@@ -470,18 +470,18 @@ when(manager.authorize(any(OAuth2AuthorizeRequest.class)))
     .thenReturn(testAuthorizedClient);
 ```
 
-`testAuthorizedClient` là fixture chứa `OAuth2AuthorizedClient` với `OAuth2AccessToken` giả và registration test. Dùng `MockRestServiceServer` với RestClient hoặc `ExchangeFunction` với WebClient để xác minh request outbound:
+`testAuthorizedClient` is a fixture holding an `OAuth2AuthorizedClient` with a dummy `OAuth2AccessToken` and test registration. Use `MockRestServiceServer` with `RestClient` or `ExchangeFunction` with `WebClient` to verify outbound requests:
 
-- Đúng URL/path/method và header `Authorization: Bearer ...`.
-- Không đi mạng thật.
-- Xử lý 401/403/5xx của downstream theo policy.
-- Chặn việc tiếp tục gọi API khi manager trả `null`/exception hoặc Reactive manager trả `Mono.empty()`.
+- Exact URL/path/method and `Authorization: Bearer ...` header.
+- Zero real network traffic.
+- Downstream 401/403/5xx handling per policy.
+- Aborting the API call when the manager returns `null`/throws or Reactive manager returns `Mono.empty()`.
 
-Muốn kiểm chứng **cấp/refresh token thực**, chạy `OAuth2AuthorizedClientProvider`/manager thật với **local token endpoint stub**, `ClientRegistration` và authorized-client store test. Tuyệt đối không đặt client secret production vào pipeline chỉ để lấy token “trông giống thật”.
+To verify **real token issuance/refresh**, run the real `OAuth2AuthorizedClientProvider`/manager against a **local token endpoint stub**, test `ClientRegistration`, and test authorized-client store. Never place production client secrets in pipelines just to get "realistic-looking" tokens.
 
-## 13. HTTP outbound: stub có kiểm soát thay cho API production
+## 13. Outbound HTTP: controlled stubs instead of production APIs
 
-Một chiến lược nhanh cho `RestClient` (Spring Framework 6.1+) là `MockRestServiceServer`:
+A fast strategy for `RestClient` (Spring Framework 6.1+) is `MockRestServiceServer`:
 
 ```java
 @Test
@@ -508,15 +508,15 @@ void downstreamCallUsesTestTransport() {
 }
 ```
 
-**Vì sao ví dụ an toàn:** `MockRestServiceServer` intercept request từ builder được liên kết; không có socket ra host `example.invalid`. Nếu một service khác tự khởi tạo HTTP client ngoài builder đó, request của service ấy **không** được mock mặc nhiên; cần inject client qua constructor và kiểm tra toàn bộ code path.
+**Why this example is safe:** `MockRestServiceServer` intercepts requests from the bound builder; zero sockets open to `example.invalid`. If another service constructs its own HTTP client outside that builder, its requests are **not** automatically mocked; inject clients via constructors and test every code path.
 
-Trong test có HTTP stub chạy trên loopback, dùng port ngẫu nhiên và inject URL bằng `@DynamicPropertySource`/constructor, không dùng cổng cố định dễ va chạm hoặc URL production. Với WebClient Reactive, có thể mock `ExchangeFunction` hoặc chạy HTTP stub. Đừng chỉ verify Mockito interaction mà không assert chính request outbound.
+In tests with loopback HTTP stubs, use random ports and inject URLs via `@DynamicPropertySource`/constructors rather than collision-prone fixed ports or production URLs. With Reactive `WebClient`, mock `ExchangeFunction` or run a local HTTP stub. Never verify only a Mockito interaction without asserting the outbound request itself.
 
-## 14. Cô lập database, cache và session với Testcontainers
+## 14. Isolating databases, caches, and sessions with Testcontainers
 
-Khi test cần kiểm tra Spring Security session, remember-me, OAuth2 authorized client persistence hoặc ACL gắn với dữ liệu, hãy dùng datastore dành riêng CI.
+When tests verify Spring Security sessions, remember-me, OAuth2 authorized-client persistence, or data-backed ACLs, use CI-dedicated datastores.
 
-Ví dụ PostgreSQL bằng Testcontainers (khi dự án đã thêm các dependency test tương ứng):
+PostgreSQL Testcontainers example (when the project has added the matching test dependencies):
 
 ```java
 @Testcontainers
@@ -543,22 +543,22 @@ class SecurityRepositoryIntegrationTest {
 }
 ```
 
-Testcontainers cần Docker/container runtime phù hợp; ví dụ không yêu cầu người học kết nối database thật. Mỗi suite nên kiểm soát dữ liệu tồn dư: schema riêng, transactions khi thích hợp, cleanup hoặc một container riêng nếu isolation quan trọng hơn tốc độ.
+Testcontainers requires an appropriate Docker/container runtime; the example never asks learners to connect to a real database. Every suite must manage leftover data: separate schemas, transactions where appropriate, cleanup, or dedicated containers when isolation outweighs speed.
 
-**Cảnh báo:** `@Transactional` rollback trên thread test không chắc rollback thao tác đã thực hiện trong một HTTP request khác thread, trên async executor, trong Redis hoặc queue. Không dùng rollback làm bằng chứng đã dọn mọi security state. Đối với Redis, OAuth2 authorized client repository, session store và remember-me tokens, tạo namespace/instance riêng và cleanup.
+**Warning:** `@Transactional` rollback on the test thread may not roll back mutations executed on another HTTP request thread, on an async executor, in Redis, or on a queue. Never treat rollback as proof all security state was cleaned. For Redis, OAuth2 authorized-client repositories, session stores, and remember-me tokens, use isolated namespaces/instances and explicit cleanup.
 
-### 14.1. Không đặt dữ liệu production vào fixture
+### 14.1. Never put production data into fixtures
 
-Không sao chép bản dump tài khoản production vào CI; nếu cần dữ liệu gần thực, dùng dữ liệu tổng hợp hoặc đã được xử lý theo chính sách bảo vệ dữ liệu có căn cứ, không chứa password hash/token/session/PII thật. Test phân quyền chỉ cần những principal giả có authority và ownership được mô hình rõ.
+Never copy production account dumps into CI; if realistic data is needed, use synthetic data or data processed under an approved data-protection policy containing zero real password hashes, tokens, sessions, or PII. Authorization tests only need simulated principals with explicitly modeled authorities and ownership.
 
-## 15. Session, cookie và CSRF: độc lập giữa các ca
+## 15. Sessions, cookies, and CSRF: independent across cases
 
-Test session cần phân biệt hai việc:
+Session tests must distinguish two concerns:
 
-- **Kiểm tra authorization:** `with(user(...))` hoặc `@WithMockUser` thiết lập SecurityContext cho request.
-- **Kiểm tra login/session thực:** chạy form/Basic authentication theo cấu hình, nhận session/cookie của test và dùng lại trong chính kịch bản.
+- **Testing authorization:** `with(user(...))` or `@WithMockUser` sets `SecurityContext` for the request.
+- **Testing real login/sessions:** executes configured form/Basic authentication, captures the test session/cookie, and reuses it within that scenario.
 
-Với Servlet:
+With Servlet:
 
 ```java
 @Test
@@ -573,15 +573,15 @@ void twoUsersDoNotShareTestSession() throws Exception {
 }
 ```
 
-`Sessions.forUser(...)` ở đây là một test helper **do dự án cung cấp**, tạo `MockHttpSession` và `SecurityContext` hợp lệ cho security-context repository đang dùng; không phải Spring Security API có sẵn. Để test form login thực, lấy `MockHttpSession` từ login response thay vì dựng sẵn.
+`Sessions.forUser(...)` here is a **project-supplied test helper** building a `MockHttpSession` and valid `SecurityContext` for the active security-context repository; it is not a built-in Spring Security API. To test real form login, extract the `MockHttpSession` from the login response instead of fabricating it.
 
-Với CSRF, `with(csrf())` (Servlet) và `mutateWith(csrf())` (Reactive) tạo token test cho request; chúng không tự chứng minh browser cookie/header flow đã đúng. Nếu ứng dụng dùng session/cookie-backed CSRF repository, test giao thức phải lấy token theo đúng session/cookie và thử sai/mất token với repository thật.
+For CSRF, `with(csrf())` (Servlet) and `mutateWith(csrf())` (Reactive) supply a test token on the request; they do not prove the browser cookie/header flow works. If the app uses a session/cookie-backed CSRF repository, protocol tests must fetch tokens from the matching session/cookie and test wrong/missing tokens against the real repository.
 
-Không để static `MockHttpSession`, `WebSession`, cookie jar, OAuth2 `state`, `nonce`, refresh token hoặc `OAuth2AuthorizedClient` sống qua nhiều test độc lập. Test A không được cần chạy trước test B.
+Never let a static `MockHttpSession`, `WebSession`, cookie jar, OAuth2 `state`, `nonce`, refresh token, or `OAuth2AuthorizedClient` live across independent tests. Test A must never have to run before test B.
 
-## 16. WebFlux: cô lập Reactor Context và WebTestClient
+## 16. WebFlux: isolating Reactor Context and `WebTestClient`
 
-Trong Reactive, test setup có thể dùng:
+In Reactive, test setup can use:
 
 ```java
 WebTestClient baseClient = WebTestClient
@@ -603,9 +603,9 @@ baseClient.mutateWith(SecurityMockServerConfigurers
     .expectStatus().isOk();
 ```
 
-Đoạn code cần WebFlux application context, `SecurityWebFilterChain` và endpoint thật. Mỗi request bắt đầu từ `baseClient` chưa gắn Authentication; không lưu một WebTestClient đã mutate với Alice vào static field dùng cho Bob.
+This code requires a WebFlux application context, `SecurityWebFilterChain`, and real endpoint. Each request starts from the unauthenticated `baseClient`; never store a `WebTestClient` pre-mutated for Alice in a static field used by Bob.
 
-Khi test method Reactive trực tiếp với `@WithMockUser`, `ReactorContextTestExecutionListener` (và security context listener) giúp đưa Authentication vào Reactor Context trong TestContext phù hợp. Nếu viết unit test thuần Reactor, gắn context trực tiếp bằng:
+When testing Reactive methods directly with `@WithMockUser`, `ReactorContextTestExecutionListener` (and the security context listener) populates `Authentication` in Reactor Context within the TestContext. For pure Reactor unit tests, attach context directly:
 
 ```java
 Mono<String> username = ReactiveSecurityContextHolder.getContext()
@@ -619,62 +619,62 @@ StepVerifier.create(username)
     .verifyComplete();
 ```
 
-`testAuthentication` là fixture được tạo trong chính test. Đừng dùng `SecurityContextHolder` dựa vào ThreadLocal làm nguồn mặc định xuyên scheduler.
+`testAuthentication` is a fixture created right inside the test. Never rely on ThreadLocal-based `SecurityContextHolder` as a default source across schedulers.
 
-**Protocol integration trên WebFlux:** muốn kiểm tra chữ ký JWT, cấu hình `ReactiveJwtDecoder` thật và gửi header Bearer chứa compact JWT ký test. Không dùng `mockJwt()` rồi kết luận decoder/JWKS hoạt động. Khi `WebTestClient.bindToServer()` tới server HTTP thật, Authentication giả trong process test cũng không vượt qua socket.
+**Protocol integration on WebFlux:** to verify JWT signatures, configure a real `ReactiveJwtDecoder` and send a Bearer header containing a test-signed compact JWT. Never use `mockJwt()` and conclude the decoder/JWKS works. When `WebTestClient.bindToServer()` hits a real HTTP server, in-process simulated authentication does not cross the socket anyway.
 
-## 17. Bảo vệ secrets và artifacts của CI
+## 17. Protecting CI secrets and artifacts
 
-Trong test bảo mật, dữ liệu nhạy cảm xuất hiện nhiều nhất ở:
+In security tests, sensitive data most commonly surfaces in:
 
-- Token trong `Authorization`, cookie `JSESSIONID`/remember-me, `state`/`nonce`, client secret trong request token endpoint.
-- Log HTTP debug của MockMvc/WebTestClient, log WireMock, request dump khi assertion thất bại.
-- Gradle test reports, JUnit XML, HTML, build artifacts, screenshots và trace của browser tests.
-- Exception message khi authentication provider/JWKS/introspection trả lỗi.
+- Tokens in `Authorization`, `JSESSIONID`/remember-me cookies, `state`/`nonce`, client secrets in token-endpoint requests.
+- MockMvc/WebTestClient HTTP debug logs, WireMock logs, request dumps on assertion failures.
+- Gradle test reports, JUnit XML, HTML, build artifacts, screenshots, and browser test traces.
+- Exception messages when authentication providers/JWKS/introspection return errors.
 
-Một vài biện pháp:
+Key safeguards:
 
-1. **Dùng dummy secrets và token giả**, không tài khoản/khóa thật; vẫn tránh logging toàn bộ token để tạo thói quen an toàn.
-2. Redact các header `Authorization`, `Cookie`, `Set-Cookie` và field `client_secret`/`refresh_token` trước khi log.
-3. Không dùng `MockMvcResultHandlers.print()` hoặc WebTestClient request dump trên toàn bộ suite có chứa credential thật, nếu chưa có cơ chế che dữ liệu.
-4. Hạn chế retention, scope truy cập và nội dung của artifacts; không upload thư mục chứa file khóa hoặc session state.
-5. CI secret scanners và policy checks hỗ trợ phát hiện nhầm lẫn, nhưng không thay thế thiết kế phân tách credentials.
+1. **Use dummy secrets and fake tokens** rather than real accounts/keys; still avoid logging whole tokens to cultivate safe habits.
+2. Redact `Authorization`, `Cookie`, `Set-Cookie` headers and `client_secret`/`refresh_token` fields before logging.
+3. Never enable `MockMvcResultHandlers.print()` or `WebTestClient` request dumps across suites with real credentials unless robust redaction is active.
+4. Restrict artifact retention, access scope, and contents; never upload directories containing key files or session state.
+5. CI secret scanners and policy checks help catch mistakes, yet never replace segregated credential design.
 
-Khi cần debug một test JWT, log claim không nhạy cảm, `jti` rút gọn hoặc test correlation ID. Không ghi compact JWT, private JWK, full certificate private key hay cookie session vào issue công khai.
+When debugging a JWT test, log non-sensitive claims, a truncated `jti`, or a test correlation ID. Never write compact JWTs, private JWKs, full certificate private keys, or session cookies into public issues.
 
-## 18. Rủi ro từ pull request không tin cậy
+## 18. Risks from untrusted pull requests
 
-Một PR từ fork hoặc nhánh không được tin cậy có thể sửa chính script kiểm thử để in biến môi trường, gọi external endpoint hoặc thay `CI_TEST_MODE`. Vì vậy:
+A PR from a fork or untrusted branch can edit the test script itself to print environment variables, call external endpoints, or flip `CI_TEST_MODE`. Therefore:
 
-- Chạy PR trong runner ít đặc quyền, không production secrets, không cloud role có quyền ghi ngoài test.
-- Không sử dụng workflow đặc quyền để checkout/execute code của PR nếu chưa có quy trình review rõ ràng.
-- Không tự động kết hợp `pull_request_target` với việc thực thi trực tiếp mã PR bằng token có đặc quyền.
-- Nếu runner cần Docker/Testcontainers, xác định rõ quyền truy cập Docker socket và khả năng thoát khỏi container; không coi container mặc định là ranh giới bảo mật mạnh.
-- Không mount kubeconfig, SSH keys, VPN secrets, prod service account hoặc cloud metadata credentials vào PR runner.
-- Không cho phép workflow PR tùy ý lựa chọn GitHub Environment bảo vệ secret/deployment.
+- Run PRs on least-privilege runners with zero production secrets and zero cloud roles holding write permissions outside tests.
+- Never use privileged workflows to check out and execute PR code without a clear review process.
+- Never combine `pull_request_target` with directly executing PR code using privileged tokens.
+- If runners need Docker/Testcontainers, explicitly assess Docker socket privileges and container escape risks; never treat default containers as strong security boundaries.
+- Never mount kubeconfigs, SSH keys, VPN secrets, prod service accounts, or cloud metadata credentials into PR runners.
+- Never let PR workflows arbitrarily select secret/deployment-protected GitHub Environments.
 
-Chính sách này bảo vệ cả **tính an toàn của production** lẫn **tính tin cậy của kết quả test**. Một CI job không có quyền gọi production không thể vô tình làm đổi dữ liệu thật khi code test bị sai.
+This policy protects both **production safety** and **test-result integrity**. A CI job lacking permission to contact production cannot accidentally alter real data when test code has a bug.
 
-## 19. Ma trận kiểm chứng độc lập với production
+## 19. Production-independence verification matrix
 
-| Mục tiêu | Positive | Negative bắt buộc | Bằng chứng không liên quan production |
+| Goal | Positive | Mandatory negative | Evidence independent of production |
 | --- | --- | --- | --- |
-| HTTP authorization | User giả đủ quyền → 200 | Anonymous → 401/redirect; thiếu quyền → 403 | `@WithMockUser`/`jwt()`, không có account thật |
-| JWT signature | Token ký test key → hợp lệ | Wrong key/issuer/expiry → 401 | Local key/decoder hoặc JWKS stub |
-| JWT scope | `reports.read` → 200 | Scope sai → 403 | No production token |
-| OAuth2/OIDC post-login | `oidcLogin()` đọc claim đúng | Principal/role không đủ bị chặn | No production IdP |
-| OAuth2/OIDC protocol | State/nonce/callback hợp lệ | Sai/mất state, nonce, signature | Stub IdP/JWKS/Token |
-| Opaque introspection | `active=true` đủ scope | `active=false`, sai scope, timeout | Introspection stub, no real client |
-| HTTP outbound | Client gửi header/method đúng | Downstream 401/5xx, timeout giả | MockRestServiceServer/HTTP stub |
-| Session/cookie | Login test user và đọc tài nguyên | Session hết hạn/logout/cross-user | Session store riêng |
-| CSRF | POST đúng token được phép | Missing/invalid token bị từ chối | Repository test, cookie/session fixture |
-| Persistence | Lưu token/session vào datastore CI | Không rò dữ liệu giữa tests | Testcontainers/namespace riêng |
-| No-prod egress | Stub URLs/ports theo fixture | Missing URL/attempt production bị guard/policy chặn | Runner/network policy + audit |
-| Logs | Error và artifacts không chứa secrets | Intentional marker/token giả không bị log raw | Redaction test + review |
+| HTTP authorization | Simulated user with right authority → 200 | Anonymous → 401/redirect; missing authority → 403 | `@WithMockUser`/`jwt()`, no real accounts |
+| JWT signature | Test-key-signed token → valid | Wrong key/issuer/expiry → 401 | Local keys/decoder or JWKS stub |
+| JWT scope | `reports.read` → 200 | Wrong scope → 403 | No production tokens |
+| OAuth2/OIDC post-login | `oidcLogin()` reads claims properly | Insufficient principal/role blocked | No production IdP |
+| OAuth2/OIDC protocol | Valid state/nonce/callback | Wrong/missing state, nonce, signature | Stub IdP/JWKS/Token |
+| Opaque introspection | `active=true` with sufficient scope | `active=false`, wrong scope, timeout | Introspection stub, no real client |
+| Outbound HTTP | Client sends right header/method | Downstream 401/5xx, simulated timeout | `MockRestServiceServer`/HTTP stub |
+| Session/cookie | Login test user and read resource | Expired session/logout/cross-user | Isolated session store |
+| CSRF | POST with valid token allowed | Missing/invalid token rejected | Test repository, cookie/session fixture |
+| Persistence | Store tokens/sessions in CI datastore | Zero data leaks across tests | Testcontainers/isolated namespace |
+| No-prod egress | Stub URLs/ports per fixture | Missing URL/production attempt blocked by guard/policy | Runner/network policy + audit |
+| Logs | Errors and artifacts hold zero secrets | Intentional markers/dummy tokens not logged raw | Redaction tests + review |
 
-### 19.1. Test bảo vệ việc không fallback tới production
+### 19.1. Test guarding against fallback to production
 
-Một ca có thể kiểm tra guard chính nó:
+A test can verify the guard itself:
 
 ```java
 @Test
@@ -703,101 +703,101 @@ void ciAcceptsLocalStub() {
 }
 ```
 
-Hai test kiểm tra behavior của guard, **không xác nhận network egress đã bị chặn**. Một cơ chế mạng độc lập mới có thể giới hạn mọi code path, kể cả mã không gọi guard.
+These two tests verify the guard's behavior; **they do not prove network egress is blocked**. Only an independent network mechanism can constrain all code paths, including code that skips the guard.
 
-## 20. Những lỗi phổ biến khiến CI không thật sự cô lập
+## 20. Common mistakes that break CI isolation
 
-**1. Gán `SPRING_PROFILES_ACTIVE=ci` nhưng vẫn truyền production secrets.** Profile không ngăn một client khác lấy secret; loại quyền thật khỏi runner.
+**1. Setting `SPRING_PROFILES_ACTIVE=ci` while still passing production secrets.** Profiles do not stop another client from reading secrets; remove real privileges from runners.
 
-**2. Hardcode issuer URI production để test JWT authorization.** `jwt()` không cần IdP; decoder test dùng local test key hoặc JWKS stub.
+**2. Hardcoding the production issuer URI to test JWT authorization.** `jwt()` needs no IdP; decoder tests use local test keys or a JWKS stub.
 
-**3. Nhờ tài khoản production cấp token để kiểm tra HTTP 200.** Có thể gây side effect, rate limit và phụ thuộc MFA/IdP. Dùng mock auth hoặc flow cục bộ.
+**3. Asking a production account for a token to check HTTP 200.** Causes side effects, rate limits, and MFA/IdP dependencies. Use mock auth or local flows.
 
-**4. Dùng cùng OAuth2 client secret cho CI và production.** Khi PR/CI lộ secret, ranh giới sụp đổ. Dùng client registration, secret, audience, redirect URI riêng cho test.
+**4. Sharing one OAuth2 client secret between CI and production.** If PR/CI leaks the secret, the boundary collapses. Use dedicated test client registrations, secrets, audiences, and redirect URIs.
 
-**5. Dùng cùng signing key cho test và production.** Khi test key rò, token test có thể được server thật tin cậy. Phải tách trust roots; CI public key không được nằm trong production JWKS trust config.
+**5. Sharing one signing key between tests and production.** If the test key leaks, real servers would trust test tokens. Separate trust roots; CI public keys must never enter production JWKS trust configs.
 
-**6. Testcontainers bị cấu hình nhầm URL DB production.** Container chạy nhưng Spring Datasource vẫn lấy env production có độ ưu tiên cao hơn. Assert URL thực của bean datasource và chặn network egress.
+**6. Testcontainers misconfigured with a production DB URL.** The container starts while Spring DataSource still picks a higher-precedence production env var. Assert the real DataSource bean URL and block network egress.
 
-**7. MockMvc/WebTestClient test vẫn gọi REST client thật.** Mock server inbound không tự mock HTTP outbound; dùng MockRestServiceServer, ExchangeFunction fake hoặc stub network.
+**7. MockMvc/WebTestClient tests still calling real REST clients.** Inbound mock servers do not automatically mock outbound HTTP; use `MockRestServiceServer`, fake `ExchangeFunction`, or network stubs.
 
-**8. Chỉ thay host nhưng credentials vẫn thật.** Secret bị gửi tới stub hoặc log. Dùng toàn bộ credential test và redact output.
+**8. Changing only the host while keeping real credentials.** Secrets still get sent to stubs or logged. Use test credentials everywhere and scrub outputs.
 
-**9. Một test dựa vào dữ liệu do test trước tạo.** Khi đổi thứ tự hoặc chạy song song gây flaky, và state có thể tràn sang test khác. Tạo/cleanup state theo từng kịch bản.
+**9. One test depending on data created by an earlier test.** Reordering or parallelism causes flakiness and state leaks across tests. Create and clean up state per scenario.
 
-**10. Dùng `@DirtiesContext` để xóa mọi thứ.** Context cache được làm mới nhưng external Redis, database, session store, queue không tự reset; cần cleanup trực tiếp.
+**10. Using `@DirtiesContext` to wipe everything.** The context cache refreshes while external Redis, databases, session stores, and queues do not reset automatically; clean them directly.
 
-**11. Không kiểm tra negative case khi IdP/JWKS không sẵn sàng.** Có thể che logic fail open hoặc exception không an toàn. Simulate timeout/5xx ở stub và xác minh request không được cấp quyền.
+**11. Omitting negative tests when the IdP/JWKS is unavailable.** Can hide fail-open logic or unsafe exceptions. Simulate timeouts/5xx on stubs and confirm requests are denied.
 
-**12. Bật HTTP debug với Authorization header.** CI logs và artifact có thể chứa token. Cần redaction và dùng dữ liệu giả.
+**12. Enabling HTTP debug logging with Authorization headers.** CI logs and artifacts can capture tokens. Redact and use dummy data.
 
-**13. Cho job PR dùng self-hosted runner có quyền production.** Mã PR được chạy trên máy có VPN/secrets, dù test không cố ý dùng. Chuyển sang runner cô lập hoặc chặn quyền.
+**13. Running PR jobs on self-hosted runners with production access.** PR code runs on machines holding VPN/secrets even if tests do not intend to use them. Move to isolated runners or drop privileges.
 
-**14. Dùng chung “staging” với dữ liệu/khóa production.** Tên môi trường khác nhau không tương đương bảo mật tách biệt.
+**14. Sharing "staging" with production data/keys.** Different environment names do not equal security isolation.
 
-**15. Tất cả test đều mock provider, không có protocol integration.** Suite nhanh nhưng không phát hiện JWT decoder sai key hoặc OAuth2 callback sai state. Thêm một tập test dùng thành phần xác minh thật với stub cục bộ.
+**15. Every test mocks providers with zero protocol integration.** The suite is fast yet misses wrong-key JWT decoders or wrong-state OAuth2 callbacks. Add a focused suite running real verification components against local stubs.
 
-## 21. Quy trình đưa một bộ Spring Security test lên CI
+## 21. Workflow for bringing a Spring Security test suite to CI
 
-### Trước khi kết nối pipeline
+### Before wiring the pipeline
 
-1. Thống kê tất cả endpoint, database, cache, IdP, OAuth2 client, monitoring exporter mà app có thể kết nối khi test.
-2. Đặt **endpoint test mặc định fail-closed**, không tự lấy cấu hình production.
-3. Tách credentials, signing keys, session stores và issuer trust config.
-4. Xác định mục tiêu từng test: authorization mock hay protocol integration.
-5. Thêm test negative cho anonymous, thiếu quyền và invalid credentials.
+1. Inventory every endpoint, database, cache, IdP, OAuth2 client, and monitoring exporter the app could reach during tests.
+2. Set **default test endpoints to fail closed**, never inheriting production configs.
+3. Separate credentials, signing keys, session stores, and issuer trust configurations.
+4. Define each test's goal: mock authorization vs. protocol integration.
+5. Add negative tests for anonymous callers, insufficient authorities, and invalid credentials.
 
-### Khi cấu hình CI job
+### When configuring the CI job
 
-1. Dùng runner ít đặc quyền, không production secret, hạn chế network và không tự cấp OIDC/cloud role production.
-2. Cài dependencies/JDK tương thích và chạy test không cần mạng production.
-3. Dựng Testcontainers/stubs có cổng ngẫu nhiên và chờ health/readiness trước khi Spring context kết nối.
-4. Inject endpoint và credentials test tường minh; fail khi thiếu.
-5. Kiểm tra log và test report không có bearer/cookie/private key.
+1. Use least-privilege runners with zero production secrets, restricted networking, and no automatic production OIDC/cloud roles.
+2. Install compatible dependencies/JDKs and run tests without production network access.
+3. Start Testcontainers/stubs on random ports and await health/readiness before Spring context connection.
+4. Inject test endpoints and credentials explicitly; fail if missing.
+5. Check logs and test reports for bearer tokens, cookies, or private keys.
 
-### Sau khi test hoàn thành
+### After tests finish
 
-1. Dọn dữ liệu test, authorized-client state, session/Redis keys và containers.
-2. Giữ lại kết quả kiểm thử, không giữ credential/secret.
-3. Báo cáo những phần được giả lập, những thành phần xác minh thật và khoảng trống chưa kiểm chứng.
-4. Chỉ chuyển sang integration với dịch vụ đối tác/IdP thực nếu có workflow riêng và môi trường cho phép.
+1. Clean up test data, authorized-client state, session/Redis keys, and containers.
+2. Retain test results while discarding credentials/secrets.
+3. Report what was mocked, what ran real verification, and any unverified gaps.
+4. Move to integration against real partner/IdP services only in a dedicated workflow and approved environment.
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-**Bài 1 — Lập bản đồ production dependencies.** Với một ứng dụng Spring Security demo, liệt kê JDBC, Redis, OAuth2 issuer/JWKS, API đối tác và SMTP. Mỗi dependency phải có thay thế trong CI và cơ chế xác nhận không kết nối production.
+**Exercise 1 — Map production dependencies.** For a Spring Security demo app, list JDBC, Redis, OAuth2 issuer/JWKS, partner APIs, and SMTP. Every dependency must have a CI replacement and a check confirming no production connection.
 
-**Bài 2 — MockMvc không có tài khoản thật.** Viết ba test cho một endpoint bảo vệ: anonymous, user giả đủ quyền và user giả thiếu quyền. Giải thích vì sao `@WithMockUser` không chứng minh password login.
+**Exercise 2 — MockMvc without real accounts.** Write three tests for a protected endpoint: anonymous, simulated user with sufficient role, and simulated user lacking role. Explain why `@WithMockUser` does not prove password login.
 
-**Bài 3 — JWT signed test.** Tạo RSA key pair riêng test và `JwtDecoder` thật, gửi compact Bearer JWT qua MockMvc. Thêm wrong signature, expired, issuer/audience sai và thiếu scope; chứng minh không cần production JWKS.
+**Exercise 3 — Signed test JWTs.** Generate a test-only RSA key pair and real `JwtDecoder`, sending compact Bearer JWTs via MockMvc. Add wrong-signature, expired, wrong-issuer/audience, and missing-scope cases; prove zero production JWKS is needed.
 
-**Bài 4 — OAuth2 Client isolation.** Dùng Mockito mock `OAuth2AuthorizedClientManager`, trả authorized client fixture. Kiểm tra HTTP outbound bằng MockRestServiceServer và nhánh manager không cấp token. Sau đó làm token-endpoint stub test với provider thật.
+**Exercise 4 — OAuth2 Client isolation.** Use Mockito to mock `OAuth2AuthorizedClientManager`, returning an authorized client fixture. Verify outbound HTTP with `MockRestServiceServer` and the branch where the manager returns no token. Then build a token-endpoint stub test using the real provider.
 
-**Bài 5 — OIDC login với IdP stub.** So sánh `oidcLogin()` (post-login) với flow Authorization Code có `state`/`nonce`, callback và ID Token từ IdP stub; ghi rõ protocol steps được kiểm tra.
+**Exercise 5 — OIDC login with an IdP stub.** Compare `oidcLogin()` (post-login) with the Authorization Code flow including `state`/`nonce`, callback, and ID Token from an IdP stub; list the protocol steps verified.
 
-**Bài 6 — Database riêng.** Dựng PostgreSQL/Redis Testcontainers cho các test session hoặc authorized-client store. Chứng minh không còn dữ liệu giữa hai test độc lập và application context không đọc production URL.
+**Exercise 6 — Dedicated database.** Spin up PostgreSQL/Redis Testcontainers for session or authorized-client store tests. Prove zero data leaks between two independent tests and that the application context never reads a production URL.
 
-**Bài 7 — CI profile và guard.** Viết `CiEndpointGuard` hoặc validator config phù hợp, test chấp nhận URL loopback/stub và từ chối URL ngoài allowlist. Bổ sung một ràng buộc egress ở runner và phân biệt hai lớp bảo vệ.
+**Exercise 7 — CI profile and guard.** Write `CiEndpointGuard` or an equivalent config validator, testing that loopback/stub URLs pass and out-of-allowlist URLs fail. Add a runner-level egress constraint and distinguish the two protection layers.
 
-**Bài 8 — Reactive.** Dùng WebTestClient với `mockUser()`, `mockJwt()` và một test `ReactiveJwtDecoder` thật. Xác minh 200/401/403 mà không dùng production IdP hay cookie của người khác.
+**Exercise 8 — Reactive.** Use `WebTestClient` with `mockUser()`, `mockJwt()`, and a real `ReactiveJwtDecoder` test. Verify 200/401/403 without using a production IdP or someone else's cookies.
 
-**Bài 9 — Pipeline an toàn.** Tạo workflow PR với quyền đọc, không production secrets và test services cục bộ. Ghi lại những điều workflow chưa bảo đảm, chẳng hạn egress chặn thực tế hoặc runner isolation.
+**Exercise 9 — Safe pipeline.** Create a read-only PR workflow with zero production secrets and local test services. Document what the workflow does not yet guarantee, such as real egress blocking or runner isolation.
 
-**Bài 10 — Kiểm thử thất bại an toàn.** Tắt JWKS/introspection stub hoặc trả response lỗi có kiểm soát. Xác minh hệ thống không tạo Authentication hợp lệ từ token chưa được xác minh và không gửi request sang production.
+**Exercise 10 — Fail-safe failure testing.** Shut down the JWKS/introspection stub or return controlled error responses. Confirm the system never builds a valid `Authentication` from unverified tokens and sends no requests to production.
 
-Một bài hoàn chỉnh cần chứng minh **tính đúng của HTTP security và tính độc lập với production**: có ca được phép/bị từ chối; token/credential được tạo bởi test; không có tài khoản/secret/endpoint production; trạng thái được cô lập; các giao thức cần test thật đều dùng local fixture hoặc môi trường test có kiểm soát.
+A complete exercise must prove both **HTTP security correctness and production independence**: allow/deny cases exist; tokens/credentials are test-created; zero production accounts/secrets/endpoints are used; state is isolated; and protocols requiring real verification use local fixtures or controlled test environments.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): cách gắn security filters và request post-processors.
-- [Spring Security — Testing OAuth2 in MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, `opaqueToken()`, `oauth2Login()` và `oidcLogin()`.
-- [Spring Security — Testing WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` và `springSecurity()`.
-- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, OAuth2/OIDC mock principal.
-- [Spring Security — JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): `JwtDecoder` và các validator.
+- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): attaching security filters and request post-processors.
+- [Spring Security — Testing OAuth2 in MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, `opaqueToken()`, `oauth2Login()`, and `oidcLogin()`.
+- [Spring Security — Testing WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` and `springSecurity()`.
+- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, OAuth2/OIDC mock principals.
+- [Spring Security — JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): `JwtDecoder` and validators.
 - [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): `OAuth2AuthorizedClientManager`/service/repository.
-- [Spring Framework — MockRestServiceServer](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html): test HTTP clients mà không gửi request thật.
-- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): profile và cấu hình môi trường.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, MockMvc/WebTestClient và test lifecycle.
-- [Testcontainers — Spring Boot](https://java.testcontainers.org/modules/databases/): chạy database test riêng, thay thế tài nguyên bên ngoài.
-- [GitHub Actions — Security Hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions): least privilege, secrets và workflow trust boundary.
-- [GitHub Actions — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect): federation và scoped short-lived credentials.
-- [Spring Framework — TestContext Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context cache và giới hạn isolation.
+- [Spring Framework — MockRestServiceServer](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html): testing HTTP clients without real requests.
+- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): profiles and environment configuration.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, MockMvc/WebTestClient, and test lifecycles.
+- [Testcontainers — Spring Boot](https://java.testcontainers.org/modules/databases/): running dedicated test databases instead of external resources.
+- [GitHub Actions — Security Hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions): least privilege, secrets, and workflow trust boundaries.
+- [GitHub Actions — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect): federation and scoped short-lived credentials.
+- [Spring Framework — TestContext Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context caching and isolation boundaries.

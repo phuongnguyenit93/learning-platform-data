@@ -1,60 +1,60 @@
-# Worker stateless theo partition trong Spring Batch
+# Partition-Based Stateless Workers in Spring Batch
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Khi một Spring Batch Job phải xử lý hàng triệu đến hàng trăm triệu bản ghi, một Step đơn luồng có thể không đáp ứng thời hạn xử lý. **Partitioning** cho phép chia tập dữ liệu thành nhiều phần độc lập; mỗi phần được thực thi bởi một **worker Step**. Worker có thể chạy trong cùng JVM với manager hoặc trên nhiều tiến trình/máy khác nhau theo mô hình remote partitioning.
+When a Spring Batch Job must process millions to hundreds of millions of records, a single-threaded Step may fail to meet its processing deadline. **Partitioning** splits the dataset into multiple independent segments; each segment is executed by a **worker Step**. Workers can run in the same JVM as the manager or across different processes/machines using the remote partitioning model.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, thiết kế worker stateless theo partition là nền tảng để mở rộng workload dữ liệu lớn mà vẫn kiểm soát thread safety, retry/restart, tính đúng đắn và chi phí vận hành. Câu hỏi cốt lõi là: **Nếu một worker bị dừng giữa chừng và partition được giao cho worker khác, liệu Job có tiếp tục đúng mà không cần dữ liệu chỉ tồn tại trong bộ nhớ của worker cũ?**
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, designing partition-based stateless workers is the foundation for scaling large data workloads while maintaining control over thread safety, retry/restart, correctness, and operational cost. The core question is: **If a worker stops mid-run and the partition is handed off to another worker, can the Job continue correctly without needing data that only existed in the old worker's memory?**
 
-Một worker được xem là **stateless ở cấp tiến trình** khi:
+A worker is considered **stateless at the process level** when:
 
-- Worker không giữ trạng thái nghiệp vụ hoặc tiến độ bắt buộc phải tồn tại sau khi tiến trình chết trong biến instance, biến static, cache cục bộ hay file tạm chỉ máy đó đọc được.
-- Mọi partition có **định danh ổn định** và **đầu vào xác định được**; cấu hình/ngữ cảnh cần thiết lấy từ nguồn bền vững hoặc thông điệp có thể phục hồi.
-- Kết quả đã commit và checkpoint được lưu ở kho trạng thái bền vững; xử lý lại sau lỗi không tạo ra tác dụng phụ sai.
-- Bất kỳ instance worker tương thích nào cũng có thể nhận một partition phù hợp, không phụ thuộc worker từng xử lý nó trước đó.
+- The worker does not keep business state or progress that must survive process death inside instance fields, static variables, local caches, or temporary files readable only on that machine.
+- Every partition has a **stable identifier** and **deterministic inputs**; required configuration/context is retrieved from a durable source or recoverable messages.
+- Committed results and checkpoints are stored in a durable state store; reprocessing after a failure does not produce invalid side effects.
+- Any compatible worker instance can pick up an eligible partition, regardless of which worker previously processed it.
 
-**Stateless không đồng nghĩa với không có biến cục bộ.** Trong lúc xử lý một chunk, ItemReader, ItemProcessor hoặc ItemWriter có thể có cursor, buffer, connection và bộ đếm tạm. Điều quan trọng là **không cần phục hồi các giá trị này từ RAM riêng của worker cũ**. Trạng thái phải lưu sau restart, nếu có, cần được checkpoint và quản lý theo StepExecution/ExecutionContext hoặc qua kho dữ liệu bền vững thích hợp.
+**Stateless does not mean having no local variables.** While processing a chunk, an ItemReader, ItemProcessor, or ItemWriter can hold cursors, buffers, connections, and temporary counters. What matters is **never needing to recover these values from the old worker's private RAM**. State that must persist across a restart, if any, must be checkpointed and managed via StepExecution/ExecutionContext or an appropriate durable data store.
 
-Sau bài này, bạn có thể thiết kế ranh giới partition, tạo worker Step độc lập, quản lý trạng thái và checkpoint, phân tích các trường hợp lỗi và xác định khi nào có thể tăng số worker an toàn.
+After this lesson, you will be able to design partition boundaries, build isolated worker Steps, manage state and checkpoints, analyze failure modes, and determine when it is safe to scale up the number of workers.
 
-## 2. Worker nằm ở đâu trong kiến trúc partitioning?
+## 2. Where Do Workers Sit in the Partitioning Architecture?
 
-### 2.1. Vai trò manager, partitioner và worker
+### 2.1. Roles of Manager, Partitioner, and Worker
 
-| Thành phần | Trách nhiệm | Điều không nên làm |
+| Component | Responsibility | What Not to Do |
 |---|---|---|
-| Manager Step | Khởi tạo/điều phối các partition, theo dõi kết quả và trạng thái tổng thể | Chứa toàn bộ dữ liệu cần xử lý của mọi partition trong RAM |
-| Partitioner | Xác định tập partition, khóa tên và dữ liệu mô tả phạm vi | Sinh phạm vi chồng lấn không có cơ chế khử trùng lặp |
-| PartitionHandler | Quyết định cách thực thi/gửi StepExecution cho worker | Tự suy luận kết quả thành công khi chưa có xác nhận bền vững |
-| Worker Step | Đọc, xử lý, ghi dữ liệu thuộc partition được giao | Dựa vào biến global hoặc file tạm của một worker khác |
-| JobRepository | Ghi thông tin JobExecution, StepExecution và ExecutionContext phục vụ giám sát/restart | Bị coi là cache tùy ý có thể mất dữ liệu |
-| Broker (nếu remote) | Chuyển yêu cầu/kết quả giữa manager và worker | Được giả định bảo đảm exactly-once cho toàn bộ nghiệp vụ |
+| Manager Step | Initialize/orchestrate partitions, track overall results and status | Hold the entire dataset for all partitions in RAM |
+| Partitioner | Determine the partition set, key names, and range-describing metadata | Generate overlapping ranges without a deduplication mechanism |
+| PartitionHandler | Decide how to execute/dispatch StepExecutions to workers | Infer a successful outcome without durable confirmation |
+| Worker Step | Read, process, and write data belonging to the assigned partition | Rely on global variables or temporary files from another worker |
+| JobRepository | Persist JobExecution, StepExecution, and ExecutionContext metadata for monitoring/restart | Treat it as an arbitrary cache that can lose data |
+| Broker (if remote) | Transport requests/results between manager and workers | Assume it guarantees exactly-once semantics for the entire business operation |
 
 ~~~mermaid
 flowchart TB
-    J[Job / Manager Step] --> P[Partitioner tạo phạm vi]
-    P --> S[StepExecution và ExecutionContext]
+    J[Job / Manager Step] --> P[Partitioner creates ranges]
+    P --> S[StepExecution and ExecutionContext]
     S --> R[(JobRepository)]
     S --> H[PartitionHandler]
-    H --> Q[Thực thi local hoặc broker remote]
+    H --> Q[Local execution or remote broker]
     Q --> W1[Worker A]
     Q --> W2[Worker B]
     Q --> W3[Worker C]
-    W1 --> DB[(Dữ liệu nghiệp vụ)]
+    W1 --> DB[(Business Data)]
     W2 --> DB
     W3 --> DB
-    W1 -. checkpoint và trạng thái .-> R
-    W2 -. checkpoint và trạng thái .-> R
-    W3 -. checkpoint và trạng thái .-> R
+    W1 -. checkpoints and status .-> R
+    W2 -. checkpoints and status .-> R
+    W3 -. checkpoints and status .-> R
 ~~~
 
-Ở **local partitioning**, nhiều StepExecution chạy song song trong một JVM thông qua TaskExecutor/PartitionHandler. Ở **remote partitioning**, manager gửi yêu cầu xử lý tới worker trên các tiến trình khác; worker thường truy cập JobRepository chung và dữ liệu nghiệp vụ theo kiến trúc Spring Batch được cấu hình. Cả hai đều cần tách trạng thái **theo partition**, vì cùng một JVM cũng có thể xử lý nhiều partition đồng thời.
+In **local partitioning**, multiple StepExecutions run concurrently in a single JVM through a TaskExecutor/PartitionHandler. In **remote partitioning**, the manager sends processing requests to workers in separate processes; workers typically access a shared JobRepository and business data according to the configured Spring Batch architecture. Both require isolating state **per partition**, because even a single JVM can process multiple partitions concurrently.
 
-Phân biệt với **remote chunking**: trong remote chunking, manager thường đọc dữ liệu và gửi các chunk cho worker xử lý/ghi; còn trong remote partitioning, **mỗi worker tự thực hiện Step đối với phần dữ liệu được giao**, thường bao gồm cả đọc, xử lý và ghi.
+Distinguish this from **remote chunking**: in remote chunking, the manager typically reads the data and sends chunks to workers for processing/writing; whereas in remote partitioning, **each worker independently executes the Step for its assigned data slice**, usually including reading, processing, and writing.
 
-### 2.2. Phạm vi của một partition
+### 2.2. Scope of a Partition
 
-Một partition không phải một worker cố định. Partition là **đơn vị công việc logic** có tên và ExecutionContext riêng. Ví dụ:
+A partition is not a fixed worker. A partition is a **logical unit of work** with its own name and ExecutionContext. For example:
 
 ~~~text
 JobExecution #317
@@ -65,33 +65,33 @@ JobExecution #317
     workerStep:range-0003 -> id [750000, 1000000)
 ~~~
 
-Tên partition **range-0000** và ranh giới khóa phải tiếp tục chỉ cùng một phạm vi đối với lần restart của JobExecution/JobInstance liên quan. Lúc đầu range-0000 có thể chạy ở Worker A; khi A hỏng, một tiến trình worker khác phải có thể nhận lại nó theo cơ chế restart của hệ thống.
+The partition name **range-0000** and its key boundaries must continue to refer to the same range across restarts of the associated JobExecution/JobInstance. Initially, range-0000 may run on Worker A; when A fails, another worker process must be able to pick it up via the system's restart mechanism.
 
-Không nên đồng nhất **partition number**, **worker instance ID**, **thread ID** và **JobExecution ID**. Chúng phục vụ các mục đích khác nhau: partition ID diễn tả phần việc, worker ID diễn tả nơi thực thi ở một thời điểm, StepExecution ghi nhận một lượt thực thi, JobExecution ghi nhận lần chạy Job.
+Do not conflate **partition number**, **worker instance ID**, **thread ID**, and **JobExecution ID**. They serve different purposes: the partition ID describes the work slice, the worker ID describes where execution happens at a given moment, the StepExecution records a single execution attempt, and the JobExecution records a Job run.
 
-## 3. Nguyên tắc stateless theo partition
+## 3. Partition-Based Statelessness Principles
 
-### 3.1. Tách dữ liệu nghiệp vụ khỏi trạng thái thực thi
+### 3.1. Separating Business Data from Execution State
 
-| Loại thông tin | Ví dụ | Nơi lưu phù hợp |
+| Information Type | Examples | Appropriate Storage |
 |---|---|---|
-| Đầu vào partition | minId, maxIdExclusive, tenantKey, shardKey, snapshot watermark | ExecutionContext của partition hoặc dữ liệu cấu hình bền vững được tham chiếu từ đó |
-| Vị trí checkpoint | Số item đã đọc hợp lệ, trang/offset có thể phục hồi, trạng thái ItemStream | Step ExecutionContext trong JobRepository khi reader/writer hỗ trợ restart |
-| Kết quả nghiệp vụ | Đơn hàng đã đồng bộ, bản ghi đã tính, trạng thái xuất file | Database/bucket đích bền vững; giao dịch hoặc cơ chế xác nhận thích hợp |
-| Trạng thái điều phối | Step STARTED/FAILED/COMPLETED, commit/rollback count | JobRepository |
-| Trạng thái tức thời | Buffer chunk, cursor JDBC, connection, thread-local tạm | RAM worker trong suốt lần xử lý; có thể tạo lại |
-| Thông tin quan sát | Worker ID, host, lỗi, duration, correlation ID | Log/trace/metrics tập trung; không dùng thay checkpoint |
+| Partition input | minId, maxIdExclusive, tenantKey, shardKey, snapshot watermark | Partition's ExecutionContext or durable configuration referenced from it |
+| Checkpoint position | Validated item read count, recoverable page/offset, ItemStream state | Step ExecutionContext in JobRepository when reader/writer supports restart |
+| Business output | Synced orders, computed records, export status | Durable target database/bucket; appropriate transaction or confirmation mechanism |
+| Orchestration state | Step STARTED/FAILED/COMPLETED, commit/rollback count | JobRepository |
+| Ephemeral state | Chunk buffer, JDBC cursor, connection, temporary thread-local | Worker RAM during the run; can be recreated |
+| Observability info | Worker ID, host, error, duration, correlation ID | Centralized logs/traces/metrics; never used instead of checkpoints |
 
-Điểm dễ nhầm là **StepExecution/ExecutionContext được lưu bền vững** không làm worker trở thành stateful về mặt triển khai. Worker vẫn có thể bị hủy và khởi tạo lại; runtime mới lấy ngữ cảnh partition và checkpoint từ nguồn phù hợp.
+A common misconception is that **durably persisted StepExecution/ExecutionContext** makes a worker stateful from a deployment standpoint. Workers can still be destroyed and recreated; the new runtime retrieves partition context and checkpoints from the appropriate durable source.
 
-Ngược lại, chỉ đưa minId/maxId vào message chưa đủ để gọi một pipeline là stateless nếu writer lưu các bản ghi đã gửi trong cache của một pod và chỉ flush vào cuối Job.
+Conversely, simply putting minId/maxId into a message is not enough to call a pipeline stateless if the writer stores emitted records in a pod-local cache and only flushes them at the end of the Job.
 
-### 3.2. Không chia sẻ trạng thái mutable giữa các partition
+### 3.2. Never Share Mutable State Across Partitions
 
-Một worker có thể nhận nhiều partition theo thời gian; thậm chí một instance Spring Bean singleton có thể được nhiều StepExecution gọi đồng thời. Tránh những cấu trúc như:
+A worker can receive multiple partitions over time; even a single singleton Spring Bean instance may be invoked concurrently by multiple StepExecutions. Avoid patterns like this:
 
 ~~~java
-// Sai: trạng thái của partition này ảnh hưởng partition khác.
+// Wrong: state from one partition affects another partition.
 @Component
 class StatefulOrderProcessor implements ItemProcessor<OrderRow, OrderRow> {
     private long currentPartitionTotal = 0;
@@ -104,9 +104,9 @@ class StatefulOrderProcessor implements ItemProcessor<OrderRow, OrderRow> {
 }
 ~~~
 
-Biến currentPartitionTotal là mutable state dùng chung nếu bean singleton được nhiều luồng gọi. Nó gây data race và không thể phục hồi sau crash.
+The `currentPartitionTotal` field is shared mutable state if the singleton bean is called by multiple threads. It causes data races and cannot be recovered after a crash.
 
-Một processor thuần có thể biểu diễn như sau:
+A pure processor can be expressed as follows:
 
 ~~~java
 @Component
@@ -123,15 +123,15 @@ class StatelessOrderProcessor implements ItemProcessor<OrderRow, PreparedOrder> 
 }
 ~~~
 
-Mỗi lần process chỉ phụ thuộc input; việc cộng tổng/ghi kết quả cần chuyển thành bước tổng hợp có dữ liệu được lưu rõ ràng, hoặc partition lưu phần kết quả của mình tại một kho bền vững và tổng hợp sau. Nếu processor gọi dịch vụ ngoài, phải đánh giá tính lặp lại và side effect của lời gọi đó; chỉ vì processor không có field mutable không có nghĩa toàn xử lý đã idempotent.
+Each `process` call depends only on its input; summing/aggregating results should be moved to an aggregation step with explicitly persisted data, or each partition can store its partial results in a durable store and aggregate later. If a processor calls an external service, you must evaluate the repeatability and side effects of that call; merely having no mutable fields in the processor does not make the entire operation idempotent.
 
-**Quy tắc thiết kế:** mỗi StepExecution nhận **ngữ cảnh riêng**, tài nguyên stateful có vòng đời riêng, và chỉ dùng singleton cho những thành phần thực sự không giữ state thay đổi theo item/partition.
+**Design rule:** each StepExecution gets **its own context**, stateful resources have isolated lifecycles, and singletons are used only for components that truly hold no item- or partition-varying mutable state.
 
-## 4. Thiết kế ranh giới partition sao cho có thể lặp lại
+## 4. Designing Repeatable Partition Boundaries
 
-### 4.1. Phân vùng theo khoảng khóa
+### 4.1. Key-Range Partitioning
 
-Với bảng orders có khóa id, có thể chia thành các khoảng nửa mở:
+For an `orders` table with an `id` key, you can divide it into half-open intervals:
 
 ~~~sql
 SELECT id, amount_in_cents
@@ -141,7 +141,7 @@ WHERE id >= :minId
 ORDER BY id;
 ~~~
 
-Khoảng nửa mở **[minId, maxIdExclusive)** giúp hai partition liền nhau không chồng lấn. Ví dụ:
+Half-open intervals **[minId, maxIdExclusive)** ensure adjacent partitions do not overlap. For example:
 
 ~~~text
 partition-000: [1, 100001)
@@ -149,11 +149,11 @@ partition-001: [100001, 200001)
 partition-002: [200001, 300001)
 ~~~
 
-Tuy nhiên, khoảng khóa **không tự bảo đảm tập dữ liệu bất biến**. Nếu dữ liệu nguồn bị cập nhật, thêm hoặc xóa trong lúc Job chạy, mỗi worker có thể quan sát trạng thái khác nhau. Hãy quyết định chính sách: đọc từ snapshot/replica được chốt, dùng watermark theo thời điểm, ghi nhận tập khóa đầu vào hoặc dùng cơ chế dữ liệu nguồn có tính nhất quán phù hợp.
+However, key ranges **do not automatically guarantee an immutable dataset**. If source data is updated, inserted, or deleted while the Job runs, different workers may observe different states. Decide on a clear policy: read from a pinned snapshot/replica, use a point-in-time watermark, record the input key set, or use a source data mechanism with appropriate consistency guarantees.
 
-### 4.2. Ví dụ Partitioner với phạm vi ổn định
+### 4.2. Partitioner Example with Stable Ranges
 
-Đoạn Java dưới đây minh họa Partitioner chia đoạn [fromInclusive, untilExclusive) thành các phần. Các giá trị biên cần đến từ tham số Job hoặc snapshot được cố định cho JobInstance; **không truy vấn MAX(id) mới mỗi lần restart** rồi lặng lẽ đổi tập dữ liệu.
+The Java snippet below illustrates a `Partitioner` splitting `[fromInclusive, untilExclusive)` into chunks. Boundary values should come from Job parameters or a snapshot fixed for the JobInstance; **never re-query a fresh `MAX(id)` on each restart** and silently shift the dataset.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -203,29 +203,29 @@ public final class OrderRangePartitioner implements Partitioner {
 }
 ~~~
 
-**Giới hạn của ví dụ:** giả định dải khóa phù hợp với kiểu long và phép cộng không overflow; trong production cần xử lý cả trường hợp dải rất lớn, dataset rỗng và kiểm soát snapshot. Khi số bản ghi phân bố không đều theo khóa, chia bằng khoảng id có thể làm partition lệch tải mạnh; hãy đo số bản ghi/công việc thực tế theo miền.
+**Limitations of this example:** it assumes the key range fits within `long` and addition does not overflow; in production you must also handle very large ranges, empty datasets, and snapshot control. When records are unevenly distributed across keys, splitting by ID range can cause severe partition skew; measure actual record counts/workloads across the key space.
 
-Cần lưu lại **bộ partition và ranh giới ổn định** tương ứng JobInstance, đồng thời dùng tên partition có quy ước nhất quán. Đối với restart, không thay cách chia vì gridSize, số pod hay số worker được tăng giữa chừng mà chưa đánh giá ảnh hưởng lên các StepExecution đã hoàn tất và việc đọc chồng lấn.
+You must persist **the partition set and stable boundaries** for the JobInstance, while using a consistent partition naming convention. On restart, do not change the partitioning scheme just because `gridSize`, pod count, or worker count was scaled mid-way without evaluating the impact on completed StepExecutions and overlapping reads.
 
-### 4.3. Chọn khóa và kích thước partition
+### 4.3. Choosing Partition Keys and Sizes
 
-| Kiểu phân vùng | Phù hợp khi | Rủi ro cần kiểm tra |
+| Partitioning Strategy | Suitable When | Risks to Check |
 |---|---|---|
-| Khoảng ID | Khóa có thứ tự ổn định, truy vấn range có index | Gaps/skew, bản ghi thêm trong lúc chạy |
-| Hash theo khóa nghiệp vụ | Nhiều khóa độc lập, phân bố tương đối đều | Khó quét hiệu quả nếu thiếu index/phương án lọc |
-| Tenant/shard | Dữ liệu phân lập tự nhiên, kiểm soát tài nguyên theo tenant | Một tenant lớn thành straggler, nóng một shard |
-| Danh sách file/object | File đầu vào độc lập, có vị trí bền vững | File quá lớn, định dạng nén khó đọc theo offset |
-| Theo thời gian/snapshot | Dữ liệu có cửa sổ thời gian ổn định | Late arrivals, boundary timezone, thay đổi dữ liệu cũ |
+| ID range | Keys have stable ordering, range queries are indexed | Gaps/skew, rows inserted mid-run |
+| Business-key hash | Many independent keys, relatively uniform distribution | Hard to scan efficiently without proper indexes/filtering |
+| Tenant/shard | Data is naturally isolated, per-tenant resource control needed | One large tenant becomes a straggler, hot shard |
+| File/object list | Independent input files with durable locations | Oversized files, compressed formats hard to split by offset |
+| Time/snapshot window | Data has stable time windows | Late arrivals, timezone boundaries, historical mutations |
 
-Không phân vùng một file nén tuần tự bằng byte offset tùy ý nếu format không hỗ trợ tách an toàn. Không dùng OFFSET/LIMIT thiếu ORDER BY ổn định trên dữ liệu đang biến động làm cơ chế chia partition chính.
+Do not partition a sequential compressed file by arbitrary byte offsets if the format does not support safe splitting. Do not use `OFFSET/LIMIT` without a stable `ORDER BY` on mutating data as your primary partitioning mechanism.
 
-**Số partition logic không bắt buộc bằng số worker.** Tạo nhiều phần nhỏ hơn số worker giúp cân tải nhưng làm tăng metadata/scheduling overhead. Mục tiêu là đủ nhỏ để retry một phần khi lỗi và đủ lớn để xử lý hiệu quả.
+**The number of logical partitions does not have to equal the number of workers.** Creating more smaller partitions than workers helps balance load, but increases metadata/scheduling overhead. The goal is to be small enough for partial retry on failure and large enough for efficient processing.
 
-## 5. Cấu hình worker Step tách biệt theo ExecutionContext
+## 5. Configuring Isolated Worker Steps via ExecutionContext
 
-### 5.1. Dùng @StepScope để cấp reader riêng
+### 5.1. Using @StepScope for Per-Step Readers
 
-Trong một worker, **StepScope** tạo bean theo vòng đời StepExecution và cho phép truy cập các giá trị của stepExecutionContext. Ví dụ dưới dùng API phổ biến của Spring Batch 5 với JDBC cursor, giới hạn dữ liệu theo khoảng id:
+Inside a worker, **StepScope** creates beans scoped to a StepExecution's lifecycle and enables access to `stepExecutionContext` values. The example below uses standard Spring Batch 5 APIs with a JDBC cursor, bounded by an ID range:
 
 ~~~java
 import javax.sql.DataSource;
@@ -264,15 +264,15 @@ public JdbcCursorItemReader<OrderRow> orderReader(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Mỗi StepExecution có một bản reader riêng và đọc đúng phạm vi từ ngữ cảnh partition.
-- Các tham số được bind qua PreparedStatement, tránh ghép trực tiếp giá trị động vào chuỗi SQL.
-- saveState(true) cho phép reader hỗ trợ lưu thông tin cần thiết để restart thông qua cơ chế ItemStream/ExecutionContext; **không thay thế** việc xác định dữ liệu đầu vào ổn định.
-- Reader dạng cursor có thể sử dụng tài nguyên kết nối lâu; phải đánh giá connection pool, fetch size và ràng buộc của driver.
-- Các bean thuộc cùng StepExecution vẫn có thể bị gọi đồng thời nếu cấu hình multi-threaded step **bên trong partition**. StepScope một mình không biến ItemReader stateful thành thread-safe; chỉ thêm parallelism trong Step khi bảo đảm thread safety.
+- Each StepExecution receives its own reader instance and reads the exact range from the partition context.
+- Parameters are bound via `PreparedStatement`, avoiding direct string concatenation of dynamic values into SQL.
+- `saveState(true)` allows the reader to persist state needed for restart via the `ItemStream`/`ExecutionContext` mechanism; it **does not replace** establishing deterministic input data.
+- Cursor-based readers may hold database connections for a long time; evaluate connection pool sizing, fetch size, and driver constraints.
+- Beans belonging to the same StepExecution can still be invoked concurrently if a multi-threaded step is configured **inside the partition**. `StepScope` alone does not make a stateful `ItemReader` thread-safe; only add intra-Step parallelism when thread safety is guaranteed.
 
-Ví dụ worker Step theo chunk:
+Chunk-oriented worker Step example:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -297,11 +297,11 @@ public Step workerStep(
 }
 ~~~
 
-Đây là **các mảnh cấu hình minh họa**, cần ghép với các bean DataSource, ItemWriter, Job/Step, các record nghiệp vụ và cấu hình partitioning hoàn chỉnh. API/kích thước transaction nên được đối chiếu với phiên bản Spring Batch của dự án; không mặc định import trên áp dụng nguyên dạng cho mọi phiên bản.
+These are **illustrative configuration fragments** that must be assembled with DataSource, ItemWriter, Job/Step beans, domain records, and complete partitioning configuration. Verify APIs and transaction sizing against your project's Spring Batch version; do not assume the imports above apply verbatim to every version.
 
-### 5.2. ItemWriter phải chịu được retry/restart
+### 5.2. ItemWriter Must Tolerate Retry/Restart
 
-Giả sử ghi đơn hàng lên database đích PostgreSQL. Một cách thường dùng để tránh bản ghi trùng là khóa duy nhất theo **business id** kết hợp upsert:
+Suppose you write orders to a target PostgreSQL database. A common way to prevent duplicate records is a unique constraint on **business id** combined with an upsert:
 
 ~~~sql
 INSERT INTO processed_orders (order_id, amount_in_cents, source_version)
@@ -313,81 +313,81 @@ DO UPDATE SET
 WHERE processed_orders.source_version <= EXCLUDED.source_version;
 ~~~
 
-**Không áp dụng upsert như một bảo đảm exactly-once tổng quát.** SQL trên chỉ minh họa ghi idempotent cho một dạng bản ghi có version tăng dần; còn phải kiểm tra chính sách về dữ liệu đến muộn, ghi đè và bất biến nghiệp vụ. Nếu worker vừa ghi DB vừa gọi API gửi email hoặc thanh toán, retry có thể thực hiện side effect lần thứ hai. Khi đó cần idempotency key ở dịch vụ đích, outbox/inbox pattern hoặc cơ chế giao dịch/đối soát thích hợp.
+**Do not treat upsert as a universal exactly-once guarantee.** The SQL above only illustrates idempotent writes for a record shape with monotonically increasing versions; you must still verify policies for late-arriving data, overwrites, and business invariants. If a worker both writes to a DB and calls an email or payment API, a retry may trigger the side effect a second time. In that case, you need an idempotency key on the target service, the outbox/inbox pattern, or an appropriate transactional/reconciliation mechanism.
 
-Nếu nguồn và đích ở hai database không cùng transaction, checkpoint JobRepository và kết quả nghiệp vụ có thể không commit nguyên tử. Thiết kế phải dự liệu trường hợp **kết quả đã ghi nhưng trạng thái Step chưa được xác nhận**, và xử lý lại an toàn.
+If the source and target reside in two separate databases that do not share a transaction, the JobRepository checkpoint and business results may not commit atomically. The design must anticipate the case where **results have been written but Step status has not yet been confirmed**, and reprocess safely.
 
-### 5.3. Luồng xử lý có thể tạo lại
+### 5.3. Reproducible Processing Flow
 
 ~~~text
-1. Worker nhận tham chiếu StepExecution/partition được giao.
-2. Worker lấy ngữ cảnh của partition từ nguồn đã cấu hình.
-3. StepScope tạo ItemReader/ItemWriter riêng cho lượt thực thi.
-4. Reader lấy dữ liệu trong phạm vi partition.
-5. Chunk được xử lý và writer ghi dữ liệu; commit theo transaction.
-6. ItemStream/StepExecution cập nhật checkpoint, bộ đếm và trạng thái.
-7. Worker trả kết quả/thông báo cho manager theo hợp đồng điều phối.
-8. Khi worker dừng, lượt thực thi lỗi được phục hồi qua cơ chế restart;
-   worker khác có thể tiếp tục mà không cần RAM của worker cũ.
+1. Worker receives a reference to the assigned StepExecution/partition.
+2. Worker retrieves the partition's context from the configured source.
+3. StepScope creates dedicated ItemReader/ItemWriter instances for the execution attempt.
+4. Reader fetches data within the partition's boundaries.
+5. Chunk is processed and writer persists data; committed within a transaction.
+6. ItemStream/StepExecution updates checkpoints, counters, and status.
+7. Worker returns results/notifications to the manager per the orchestration contract.
+8. If the worker stops, the failed execution is recovered via the restart mechanism;
+   another worker can resume without needing the old worker's RAM.
 ~~~
 
-Các bước 5–6 có trình tự/ranh giới commit phụ thuộc transaction và repository thực tế; không được coi đây là giao thức nguyên tử đa hệ thống nếu chưa có bảo đảm giao dịch cụ thể.
+The ordering and commit boundaries of steps 5–6 depend on the actual transaction manager and repository configuration; do not treat this as an atomic multi-system protocol unless explicit transactional guarantees exist.
 
-## 6. Retry, restart và xử lý lỗi khi worker chết
+## 6. Retry, Restart, and Handling Worker Failures
 
-### 6.1. Phân biệt retry của item và restart của partition
+### 6.1. Distinguishing Item Retry from Partition Restart
 
-- **Retry item/chunk:** Spring Batch thử lại một thao tác thất bại tạm thời theo retry policy; có thể có backoff/skip tùy cấu hình. Retry vẫn thuộc cùng quá trình xử lý logic nhưng có thể khiến writer/processor được gọi nhiều lần.
-- **Restart Step/Job:** sau khi tiến trình hoặc JobExecution thất bại, hệ thống tạo lượt thực thi tiếp theo theo cơ chế restart và dựa vào trạng thái bền vững để tiếp tục phần chưa hoàn tất.
-- **Redelivery message:** broker có thể gửi lại yêu cầu chưa được xác nhận; cần tránh hai worker đồng thời xử lý cùng một partition theo cùng định danh và tránh tác dụng phụ lặp khi message được gửi lại.
+- **Item/chunk retry:** Spring Batch retries a transient failed operation according to a retry policy; backoff/skip may apply depending on configuration. Retrying still occurs within the same logical execution, though it may cause the writer/processor to be invoked multiple times.
+- **Step/Job restart:** after a process or JobExecution fails, the system creates a subsequent execution via the restart mechanism and relies on durable state to resume incomplete work.
+- **Message redelivery:** a broker may redeliver unacknowledged requests; you must prevent two workers from concurrently processing the same partition under the same identity and prevent duplicate side effects upon redelivery.
 
-Cần cấu hình launcher, JobRepository, kênh message, retry/timeout và thao tác vận hành đồng bộ. Không có một tham số “stateless=true” tự giải quyết toàn bộ các trường hợp này.
+The launcher, JobRepository, message channels, retry/timeout settings, and operational procedures must be configured consistently. There is no single `"stateless=true"` flag that automatically solves all of these cases.
 
-### 6.2. Các cửa sổ lỗi đáng kiểm tra
+### 6.2. Failure Windows Worth Checking
 
-| Thời điểm xảy ra lỗi | Khả năng xảy ra | Thiết kế phục hồi |
+| Failure Timing | What Can Happen | Recovery Design |
 |---|---|---|
-| Trước khi worker bắt đầu | Request mất/chưa gửi hoặc pod chưa nhận | Durable request/dispatch; phát lại có kiểm soát theo StepExecution |
-| Giữa chunk, trước commit | Công việc chưa commit phải làm lại | Transaction rollback; reader phục hồi từ checkpoint cũ |
-| Sau commit nghiệp vụ, trước checkpoint/ack | Ghi đích đã thành công nhưng manager chưa biết | Idempotent write/dedupe; kết quả và checkpoint cần đối chiếu |
-| Trong khi retry API | API có thể đã xử lý dù client timeout | Idempotency key, đối soát và backoff |
-| Worker A chết sau khi giữ lock/lease | Partition bị kẹt hoặc xử lý đồng thời khi cấp lại | Timeout, ownership/fencing, quan sát lock và chính sách reclaim |
-| Manager chết khi worker vẫn chạy | Trạng thái phân tán không đồng bộ tức thời | Repository bền vững, cơ chế đồng bộ kết quả khi restart |
-| Một partition bị dữ liệu lỗi | Partition FAILED trong khi phần khác COMPLETED | Restart đúng partition lỗi, xác định skip/recovery policy |
+| Before worker starts | Request lost/unsent or pod did not receive it | Durable request/dispatch; controlled redelivery keyed by StepExecution |
+| Mid-chunk, before commit | Uncommitted work must be redone | Transaction rollback; reader recovers from prior checkpoint |
+| After business commit, before checkpoint/ack | Target write succeeded but manager does not know | Idempotent write/dedupe; reconcile outputs and checkpoints |
+| During API retry | API may have succeeded despite client timeout | Idempotency key, reconciliation, and backoff |
+| Worker A dies while holding lock/lease | Partition gets stuck or double-processed upon reassignment | Timeout, ownership/fencing, lock observability, and reclaim policy |
+| Manager dies while workers keep running | Distributed state temporarily out of sync | Durable repository, state reconciliation mechanism on restart |
+| One partition hits bad data | That partition is FAILED while others are COMPLETED | Restart only the failed partition; define skip/recovery policy |
 
-Trong các hệ thống phân tán, **at-least-once delivery** là giả định an toàn để thiết kế khi không có bằng chứng bảo đảm mạnh hơn. Trên đường thực thi có thể có nhiều hệ thống (DB nguồn, DB đích, broker, JobRepository, API), nên **exactly-once nghiệp vụ phải được chứng minh bằng ranh giới transaction và idempotency**, không suy ra chỉ từ trạng thái COMPLETED hoặc một lần gửi message.
+In distributed systems, **at-least-once delivery** is the safe design assumption when no stronger guarantee is proven. Multiple systems may sit on the execution path (source DB, target DB, broker, JobRepository, APIs), so **business-level exactly-once must be proven via transaction boundaries and idempotency**, rather than inferred merely from a COMPLETED status or a single message send.
 
-### 6.3. Điều kiện để restart đúng
+### 6.3. Conditions for Correct Restart
 
-1. **Đầu vào xác định:** tập dữ liệu hoặc watermark của mỗi partition vẫn mang cùng ý nghĩa khi Job được restart.
-2. **Tên partition ổn định:** tránh đổi range-id hay chia lại tập partition giữa các lượt restart mà không di chuyển checkpoint có chủ đích.
-3. **Reader/writer hỗ trợ restart:** kiểm tra saveState, ItemStream, sort key, thứ tự dữ liệu và khả năng tái tạo cursor.
-4. **Kết quả đã commit có thể nhận diện:** khóa duy nhất, version, idempotency key hoặc bảng đối soát.
-5. **Không dựa vào worker cũ:** message, checkpoint và trạng thái lỗi có thể được đọc từ kho bền vững.
-6. **Có giới hạn retry:** tránh retry storm khiến database/API quá tải; phân loại lỗi tạm thời và lỗi dữ liệu vĩnh viễn.
+1. **Deterministic inputs:** each partition's dataset or watermark retains the exact same meaning when the Job is restarted.
+2. **Stable partition names:** avoid changing range IDs or re-splitting the partition set between restarts without deliberate checkpoint migration.
+3. **Restart-capable reader/writer:** verify `saveState`, `ItemStream`, sort keys, data ordering, and cursor reconstructability.
+4. **Identifiable committed outputs:** unique constraints, version columns, idempotency keys, or reconciliation tables.
+5. **No reliance on old workers:** messages, checkpoints, and failure state can all be read from durable storage.
+6. **Bounded retries:** prevent retry storms that overload databases/APIs; separate transient errors from permanent data errors.
 
-Cần lưu ý Spring Batch thường **không tự động di chuyển một partition đang chạy giữa hai worker** giống cơ chế live migration. Khi worker chết, việc xác định và restart công việc cần được điều phối bằng JobRepository và luồng retry/restart của hệ thống. Nếu một worker mất kết nối nhưng vẫn đang xử lý, phải có cơ chế tránh hai tiến trình ghi cùng dữ liệu mà không kiểm soát.
+Note that Spring Batch generally **does not automatically live-migrate an active partition between two workers**. When a worker dies, detecting and restarting the work must be coordinated through the JobRepository and the system's retry/restart flow. If a disconnected worker is still running, you must have mechanisms to prevent two processes from writing the same data concurrently without control.
 
-## 7. Tính thread-safe của worker và tài nguyên liên quan
+## 7. Thread Safety of Workers and Shared Resources
 
-Thiết kế stateless giúp giảm phụ thuộc vào instance, nhưng **không đồng nghĩa mọi bean đều thread-safe**.
+A stateless design reduces instance affinity, but **does not automatically make every bean thread-safe**.
 
-| Đối tượng | Khuyến nghị | Lỗi điển hình |
+| Object | Recommendation | Typical Pitfall |
 |---|---|---|
-| Partition context | Mỗi partition có ExecutionContext riêng | Cùng một object mutable chứa minId/maxId cho mọi worker |
-| ItemReader có cursor/page | Bean StepScope; mỗi StepExecution sở hữu reader riêng | Singleton reader bị nhiều partition đọc cùng cursor |
-| ItemProcessor thuần | Singleton thường phù hợp khi không mutable state | Field cộng dồn/thay đổi kết quả giữa các thread |
-| ItemWriter | Tách state; writer dùng connection/statement theo transaction | Buffer dùng chung, flush nhầm dữ liệu |
-| Cache/lookup | Chỉ dùng dữ liệu bất biến hoặc cache có đồng bộ/phiên bản | Cache stale làm kết quả sai theo partition |
-| Connection/DataSource | Pool được quản lý; giới hạn toàn cụm | Mỗi worker mở quá nhiều connection làm DB kiệt |
-| Retry/backoff | Giới hạn tổng concurrency, thêm jitter khi cần | Retry đồng bộ gây bão request |
-| File/output | Đích riêng theo partition hoặc cơ chế append/merge an toàn | Nhiều worker ghi cùng file không đồng bộ |
+| Partition context | Each partition has its own ExecutionContext | Sharing a single mutable object holding minId/maxId across workers |
+| Cursor/paging ItemReader | StepScope bean; each StepExecution owns its reader | Singleton reader shared across partitions reading from the same cursor |
+| Pure ItemProcessor | Singleton is usually fine when holding no mutable state | Accumulating fields or mutating state across threads |
+| ItemWriter | Isolate state; writer uses transaction-bound connections/statements | Shared buffers flushing mixed records |
+| Cache/lookup | Use only immutable data or versioned/synchronized caches | Stale caches producing wrong per-partition results |
+| Connection/DataSource | Managed pool; enforce cluster-wide limits | Each worker opens too many connections and exhausts the DB |
+| Retry/backoff | Cap total concurrency, add jitter where appropriate | Synchronized retries causing request storms |
+| File/output | Per-partition target paths or safe append/merge mechanisms | Multiple workers writing concurrently to the same file unsynchronized |
 
-Nếu một worker process có thể chạy **k partition cùng lúc**, một bean StepScope giúp phân tách instance giữa các StepExecution, nhưng vẫn phải kiểm tra execution model của từng Step và library được gọi. Nếu định cấu hình thêm TaskExecutor trong chính worker Step, hãy coi đó là **một cấp song song khác** với các yêu cầu thread safety riêng.
+If one worker process can run **k partitions simultaneously**, a StepScope bean separates instances across StepExecutions, but you must still verify the execution model of each Step and any libraries invoked. If you configure an additional `TaskExecutor` inside the worker Step itself, treat that as **a second level of parallelism** with its own thread-safety requirements.
 
-### 7.1. Tên tài nguyên đầu ra theo partition
+### 7.1. Per-Partition Output Resource Naming
 
-Với file export, nên tạo output riêng và đặt tên có tính ổn định, ví dụ:
+For file exports, write to separate outputs with deterministic names, for example:
 
 ~~~text
 exports/{jobInstanceKey}/range-0000.part
@@ -395,50 +395,50 @@ exports/{jobInstanceKey}/range-0001.part
 exports/{jobInstanceKey}/range-0002.part
 ~~~
 
-Worker ghi vào file tạm riêng của lượt xử lý, rồi publish/rename theo cơ chế atomic của storage nếu có. Không được giả định rename trên mọi object storage đều atomic. Sau khi mọi partition thành công, một Step hợp nhất/đối soát xác nhận số lượng và nội dung rồi mới công bố bản export cuối cùng. Khi retry, định danh output tránh ghi đè kết quả hợp lệ của worker khác mà không kiểm tra ownership.
+Workers write to attempt-specific temporary files, then publish/rename using atomic storage semantics where supported. Never assume renames are atomic across every object storage system. After all partitions succeed, a merge/reconciliation Step validates counts and contents before publishing the final export. On retry, output naming must prevent overwriting another worker's valid output without ownership checks.
 
-## 8. Khả năng mở rộng theo tài nguyên thực tế
+## 8. Scaling Based on Actual Resources
 
-Stateless cho phép thay worker dễ hơn, nhưng số worker hữu ích phụ thuộc bottleneck của cả hệ thống.
+Statelessness makes swapping workers easier, but the useful number of workers depends on system-wide bottlenecks.
 
-### 8.1. Phân biệt concurrency và số partition
+### 8.1. Distinguishing Concurrency from Partition Count
 
-Giả sử có 32 partition và 4 worker instance, mỗi instance xử lý 2 partition cùng lúc. Concurrency tối đa có thể khoảng **8 StepExecution**, còn 24 partition chờ. Nếu tăng số pod từ 4 lên 8 nhưng database chỉ có 12 connection cho batch, tổng 16 partition đang chạy có thể tạo nghẽn pool và không tăng throughput.
+Suppose you have 32 partitions and 4 worker instances, each processing up to 2 partitions concurrently. Maximum concurrency is around **8 StepExecutions**, while 24 partitions wait. If you scale pods from 4 to 8 while the database only allows 12 connections for batch work, 16 active partitions may saturate the pool and fail to improve throughput.
 
-Một ước lượng ban đầu:
+An initial capacity estimate:
 
 ~~~text
-concurrency = số worker instance × số partition đồng thời mỗi instance
+concurrency = number of worker instances × concurrent partitions per instance
 
-throughput thực tế <= min(
-    năng lực đọc,
-    năng lực xử lý,
-    năng lực ghi,
-    hạn mức API/queue,
-    giới hạn pool/CPU/I/O
+actual throughput <= min(
+    read capacity,
+    processing capacity,
+    write capacity,
+    API/queue quotas,
+    pool/CPU/I/O limits
 )
 ~~~
 
-Đây là cách nhìn năng lực giới hạn, không phải công thức dự báo chính xác cho mọi Job. Đo tỷ lệ tăng throughput, p95 chunk/SQL, thời gian queue, CPU/GC, lock wait, connection pending và số partition còn lại để xác định nấc scale hợp lý.
+This is a bottleneck-oriented mental model, not an exact predictive formula for every Job. Measure throughput scaling, p95 chunk/SQL latency, queue wait time, CPU/GC, lock waits, pending connections, and remaining partitions to pick sensible scaling tiers.
 
-### 8.2. Cân tải và straggler
+### 8.2. Load Balancing and Stragglers
 
-Partition theo số lượng khóa bằng nhau có thể rất khác nhau về số bản ghi và chi phí xử lý. Nếu 1 trong 32 partition cần 40 phút trong khi 31 phần còn lại chỉ 2 phút, tổng thời gian Job vẫn bị chi phối bởi partition chậm nhất.
+Partitions with equal key-range spans can vary wildly in record counts and processing cost. If 1 out of 32 partitions takes 40 minutes while the other 31 finish in 2 minutes, total Job duration is still dictated by the slowest partition.
 
-Các cách giảm skew:
+Ways to reduce skew:
 
-- Chia theo **khối lượng dữ liệu/công việc ước lượng**, không chỉ chiều dài dải ID.
-- Tạo partition nhỏ hơn và tăng số partition logic, nhưng cân nhắc overhead metadata/broker/transaction.
-- Tách tenant/file/hot key quá lớn thành các phần có ranh giới ổn định.
-- Đo thời gian, records/sec và retry theo từng partition để nhìn thấy chênh lệch.
+- Partition by **estimated data volume/workload**, not merely ID range width.
+- Create smaller partitions and increase the logical partition count, balancing against metadata/broker/transaction overhead.
+- Split oversized tenants/files/hot keys into segments with stable boundaries.
+- Measure duration, records/sec, and retries per partition to expose imbalance.
 
-Không tự động chia lại partition đang chạy hoặc đang có checkpoint mà không xác định cách bảo toàn xử lý đúng một lần về mặt nghiệp vụ.
+Never dynamically re-split a running or already-checkpointed partition without specifying how business-level single-processing semantics are preserved.
 
-## 9. Quan sát và vận hành worker stateless
+## 9. Observing and Operating Stateless Workers
 
-### 9.1. Log, metric, trace
+### 9.1. Logs, Metrics, and Traces
 
-Dữ liệu log của một worker cần đủ để trả lời **partition nào, trong Job nào, xử lý bởi instance nào, đến đâu và lỗi gì**. Nên có các trường:
+Worker logs must contain enough context to answer **which partition, in which Job, processed by which instance, how far it got, and what failed**. Include fields such as:
 
 ~~~text
 jobName, jobInstanceId, jobExecutionId,
@@ -448,95 +448,95 @@ readCount, writeCount, skipCount, rollbackCount,
 durationMs, errorType, correlationId
 ~~~
 
-Không đưa item chứa dữ liệu cá nhân, secret hay payload đầy đủ vào log. **PartitionName/JobExecutionId** có thể xuất hiện trong log hoặc trace để điều tra một lượt cụ thể, nhưng tránh dùng làm tag metric phổ biến nếu gây cardinality không giới hạn.
+Do not log items containing PII, secrets, or full payloads. **PartitionName/JobExecutionId** can appear in logs or traces for investigating a specific run, but avoid using them as standard metric tags if doing so causes unbounded cardinality.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số partition **queued, active, completed, failed, restarted**.
-- Wall-clock theo partition/Step; p50/p95/p99 chunk.
-- Read/write throughput, lỗi và số retry/rollback/skip.
-- Worker CPU, heap/GC, concurrency đang dùng và hàng đợi nội bộ.
-- Connection-pool active/idle/pending, database lock wait, query/commit latency.
-- Broker queue depth, request age, redelivery count, consumer lag và thời gian ack (khi remote).
+- Partition counts by state: **queued, active, completed, failed, restarted**.
+- Wall-clock duration per partition/Step; p50/p95/p99 chunk latency.
+- Read/write throughput, errors, and retry/rollback/skip counts.
+- Worker CPU, heap/GC, active concurrency, and internal queue depth.
+- Connection-pool active/idle/pending counts, database lock waits, query/commit latency.
+- Broker queue depth, request age, redelivery count, consumer lag, and ack duration (when remote).
 
-Các bộ đếm StepExecution chỉ phản ánh trạng thái mà Spring Batch đã ghi nhận; metric runtime bổ sung giúp thấy vấn đề đang diễn ra giữa các lần checkpoint.
+StepExecution counters only reflect state that Spring Batch has persisted; runtime metrics fill in what is happening between checkpoints.
 
-### 9.2. Triển khai trong container
+### 9.2. Running in Containers
 
-Worker có thể chạy trong pod/container tạm thời nhưng cần có:
+Workers can run in ephemeral pods/containers, provided they have:
 
-1. Cùng phiên bản code và schema tương thích với dữ liệu partition/JobRepository.
-2. Quyền truy cập hợp lệ tới database/broker/secret và endpoint đã cấu hình.
-3. Graceful shutdown: ngừng nhận partition mới, hoàn tất hoặc rollback chunk đang xử lý theo giới hạn shutdown.
-4. Startup/recovery rõ ràng: công việc dang dở được phát hiện và có quy trình restart, không tự ghi đè trạng thái đang chạy.
-5. Giới hạn CPU, RAM, pool và concurrency theo năng lực hạ tầng; không chỉ theo số CPU node.
-6. Health check phản ánh khả năng tiếp nhận công việc; không lấy việc API health còn mở làm bằng chứng Job vẫn tiến triển.
+1. Compatible code versions and schemas matching the partition/JobRepository data.
+2. Valid access permissions to databases/brokers/secrets and configured endpoints.
+3. Graceful shutdown: stop accepting new partitions, finish or roll back the in-flight chunk within the shutdown grace period.
+4. Clear startup/recovery: incomplete work is detected with a defined restart procedure, never blindly overwriting active execution state.
+5. CPU, RAM, connection pool, and concurrency limits sized to infrastructure capacity, not merely host CPU core counts.
+6. Health checks reflecting actual readiness to accept work; do not treat an open HTTP health endpoint as proof that the Job is making progress.
 
-Nếu JobRepository dùng database chung, tính khả dụng và hiệu năng của database metadata trở thành một yếu tố phải giám sát. Với remote partitioning qua broker, cần cấu hình timeout, durability, ack/redelivery và tương thích cấu trúc message theo hạ tầng đang dùng. **Việc triển khai qua queue không tự tạo cơ chế restart hoàn chỉnh**; các điều kiện failover phải được thử end-to-end.
+If the JobRepository uses a shared database, the availability and performance of that metadata database must be monitored closely. For remote partitioning over a broker, configure timeouts, durability, ack/redelivery, and message schema compatibility to match your infrastructure. **Deploying over a queue does not automatically give you complete restart safety**; failover scenarios must be tested end-to-end.
 
-## 10. Các anti-pattern cần tránh
+## 10. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao không an toàn | Hướng sửa |
+| Anti-Pattern | Why It Is Unsafe | Fix |
 |---|---|---|
-| Worker lưu vị trí đọc trong biến static | Crash làm mất checkpoint, nhiều partition tranh state | ItemStream/StepExecutionContext bền vững theo partition |
-| Tên partition phụ thuộc số pod đang chạy | Restart có thể ánh xạ sai dữ liệu đã hoàn tất | Partition key và biên dữ liệu ổn định theo JobInstance |
-| Singleton JdbcCursorItemReader dùng chung | Cursor/position có state và không mặc nhiên thread-safe | Reader StepScope riêng cho StepExecution |
-| Nhiều worker cùng xử lý một miền khóa | Duplicate/lock contention, kết quả khó đối soát | Partition không chồng lấn, fencing và idempotency |
-| Ack message trước khi công việc bền vững | Request bị mất nếu worker crash | Hợp đồng ack sau hoàn tất và cơ chế recovery |
-| Coi redelivery là nguyên nhân duy nhất gây duplicate | Retry sau commit và API timeout cũng tạo side effect lặp | Dedupe/idempotency tại ranh giới nghiệp vụ |
-| Chỉ tăng pod khi Job chậm | Database/API/connection pool bị nghẽn nặng hơn | Baseline, đo bottleneck, tăng concurrency từng nấc |
-| Chia 1 partition quá lớn | Một straggler giữ toàn Job, retry rất tốn | Dải nhỏ hơn, cân skew và giới hạn metadata |
-| Chia quá nhiều partition rất nhỏ | Overhead quản lý cao, lock/connection churn | Chọn granularity theo benchmark |
-| Lưu file kết quả vào ổ local duy nhất | Worker khác không thể tiếp tục, dữ liệu mất khi pod bị xóa | Shared durable storage hoặc publish cuối bước |
-| Không thử crash sau commit | Dữ liệu trùng hoặc trạng thái Step sai khi restart | Fault injection ở các cửa sổ lỗi và đối soát dữ liệu |
+| Worker stores read position in a static variable | Crash loses checkpoint; multiple partitions race on state | Durable per-partition ItemStream/StepExecutionContext |
+| Partition names depend on running pod count | Restart may mis-map already completed data | Stable partition keys and data boundaries per JobInstance |
+| Shared singleton JdbcCursorItemReader | Cursor/position is stateful and not thread-safe by default | StepScope reader isolated per StepExecution |
+| Multiple workers processing the same key range | Duplicates/lock contention, hard-to-reconcile results | Non-overlapping partitions, fencing, and idempotency |
+| Acking messages before work is durably persisted | Requests are lost if the worker crashes | Ack-after-completion contract and recovery flow |
+| Assuming redelivery is the only source of duplicates | Retries after commit and API timeouts also repeat side effects | Dedupe/idempotency at business boundaries |
+| Blindly adding pods when the Job is slow | Worsens database/API/connection-pool contention | Establish baseline, measure bottlenecks, scale concurrency incrementally |
+| Creating one huge partition | One straggler stalls the entire Job; retries are expensive | Smaller ranges, skew balancing, and metadata limits |
+| Creating too many tiny partitions | High orchestration overhead, lock/connection churn | Choose granularity via benchmarking |
+| Writing output files only to local disk | Other workers cannot resume; data is lost when pod terminates | Shared durable storage or end-of-step publish |
+| Never testing crashes right after commit | Duplicate data or corrupted Step status upon restart | Fault injection across failure windows and data reconciliation |
 
-## 11. Bài toán thực hành: đồng bộ đơn hàng theo partition
+## 11. Practice Case: Partitioned Order Synchronization
 
-**Tình huống:** Mỗi đêm, cần đọc 4 triệu bản ghi orders và ghi sang kho dữ liệu phân tích trước 06:00. Hệ thống có 3–8 worker replica, mỗi worker xử lý được tối đa 2 partition đồng thời. Source và sink là hai database khác nhau, nên không có một transaction bao trùm mọi thao tác.
+**Scenario:** Every night, 4 million `orders` records must be read and written to an analytics warehouse before 06:00. The system runs 3–8 worker replicas, each handling up to 2 partitions concurrently. Source and sink are separate databases, so no single transaction spans both.
 
-**Thiết kế đề xuất để kiểm chứng:**
+**Proposed design for verification:**
 
-1. Lúc bắt đầu Job, chốt một **snapshot watermark** cùng phạm vi ID tối thiểu/tối đa; ghi định danh snapshot bằng JobParameter hoặc kho bền vững gắn JobInstance.
-2. Tạo khoảng ID nửa mở, dùng tên partition range-0000, range-0001... và giữ ổn định qua restart. Lấy mẫu phân bố để tránh một dải có quá nhiều bản ghi.
-3. Worker Step nhận minId/maxIdExclusive từ ExecutionContext; reader StepScope đọc chỉ dữ liệu thuộc phạm vi và snapshot đã chốt.
-4. Processor thuần biến đổi dữ liệu. Writer ghi theo business key ổn định, hỗ trợ thao tác lặp lại không làm tăng số record sai.
-5. Dùng JobRepository để checkpoint Step, giám sát Job/partition. Manager theo dõi status và thời gian thực thi từ nguồn bền vững.
-6. Benchmark với 2, 4, 8 rồi 12 partition active; theo dõi throughput, p95 commit, active connections, CPU/GC và straggler.
-7. Kiểm tra crash trước commit, ngay sau commit, khi retry API, lúc manager mất kết nối, và khi worker restart trên host khác.
-8. Đối soát số lượng, khóa duy nhất, checksum/tổng tiền và cùng tập snapshot; chỉ coi Job thành công khi các bất biến nghiệp vụ đạt yêu cầu.
+1. At Job start, lock in a **snapshot watermark** along with the min/max ID bounds; record the snapshot identifier in a JobParameter or durable store tied to the JobInstance.
+2. Generate half-open ID intervals named `range-0000`, `range-0001`, etc., keeping them stable across restarts. Sample key distribution so no single range holds disproportionately many records.
+3. The worker Step receives `minId`/`maxIdExclusive` from `ExecutionContext`; a StepScope reader queries only rows within that range and pinned snapshot.
+4. A pure processor transforms records. The writer upserts by stable business key, tolerating retries without creating invalid duplicate rows.
+5. Use `JobRepository` for Step checkpoints and Job/partition tracking. The manager tracks status and execution duration from durable storage.
+6. Benchmark with 2, 4, 8, and then 12 active partitions; monitor throughput, p95 commit latency, active connections, CPU/GC, and stragglers.
+7. Test crashes before commit, immediately after commit, during API retries, when the manager disconnects, and when workers restart on a different host.
+8. Reconcile row counts, unique keys, checksums/monetary totals, and snapshot consistency; only consider the Job successful when all business invariants pass.
 
-### 11.1. Kịch bản kiểm thử có điều kiện chấp nhận
+### 11.1. Acceptance Test Scenarios
 
-| Kịch bản | Cách thực hiện | Kết quả mong đợi |
+| Scenario | How to Execute | Expected Outcome |
 |---|---|---|
-| Bình thường | Chạy 4 partition trên 2 worker | Mỗi bản ghi nguồn hợp lệ nằm ở đúng một partition và có kết quả đích |
-| Lặp thông điệp | Gửi lại yêu cầu cùng partition theo điều kiện an toàn của hạ tầng | Không thêm duplicate và không có hai lượt ghi không kiểm soát |
-| Crash giữa chunk | Dừng worker trước transaction commit | Dữ liệu chưa commit được rollback/xử lý lại; kết quả cuối chính xác |
-| Crash sau commit | Dừng worker sau khi ghi đích nhưng trước xác nhận hoàn tất | Retry có thể xảy ra; writer idempotent và đối soát vẫn đúng |
-| Di chuyển worker | Cho partition lỗi chạy lại trên replica mới | Không cần cache/file/field riêng từ replica cũ |
-| Skew cao | Dùng 1 partition có 80% dữ liệu | Nhìn thấy straggler trên metric; thiết kế chia lại có chủ đích |
-| Database bão hòa | Tăng concurrency từng nấc | Không vượt giới hạn kết nối; nhận diện điểm throughput không còn tăng |
-| Restart Job | Restart cùng JobInstance sau Step thất bại | Partition hoàn tất không bị làm lại ngoài ý muốn; phần chưa hoàn tất được phục hồi đúng |
+| Normal run | Run 4 partitions across 2 workers | Every valid source record falls into exactly one partition and reaches the sink |
+| Message redelivery | Redeliver the same partition request under infrastructure safety rules | No duplicates added and no uncontrolled concurrent writes |
+| Crash mid-chunk | Kill worker before transaction commit | Uncommitted work rolls back/reprocesses; final result is accurate |
+| Crash after commit | Kill worker after sink write but before completion ack | Retry may occur; idempotent writer and reconciliation stay accurate |
+| Worker migration | Re-run a failed partition on a new replica | No dependency on private caches/files/fields from the old replica |
+| High skew | Give 1 partition 80% of the data | Straggler is visible in metrics; intentional re-partitioning design applies |
+| Database saturation | Increase concurrency step by step | Connection limits are respected; saturation inflection point is identified |
+| Job restart | Restart the same JobInstance after a failed Step | Completed partitions are not unnecessarily redone; incomplete work resumes properly |
 
-Việc thử redelivery chủ động cần tuân theo hợp đồng broker và cơ chế điều phối để tránh tạo hai StepExecution cùng hoạt động bất hợp lệ. Mục tiêu là xác minh hệ thống **chống được các lỗi có thể xuất hiện thật**, không phải ép sửa metadata JobRepository thủ công.
+Active redelivery tests must follow the broker contract and orchestration mechanism to avoid illegally creating two concurrently active StepExecutions. The goal is to verify the system **withstands failures that can genuinely occur in production**, not to manually hack JobRepository metadata.
 
-### 11.2. Mẫu checklist đánh giá trước khi đưa vào vận hành
+### 11.2. Pre-Production Readiness Checklist
 
-- [ ] Partition không chồng lấn, tên và biên dữ liệu ổn định khi restart.
-- [ ] Nguồn dữ liệu có cơ chế snapshot/watermark hoặc phương án nhất quán đã chọn.
-- [ ] Reader/Writer có vòng đời đúng StepExecution và không chia sẻ mutable state nguy hiểm.
-- [ ] Checkpoint được lưu bền vững; xử lý lại sau crash không phụ thuộc RAM/local disk.
-- [ ] Ghi đích có chiến lược idempotency, transaction và đối soát đủ cho nghiệp vụ.
-- [ ] Có retry limit, backoff và cơ chế xử lý request thất lạc/duplicate.
-- [ ] Có metric theo partition cùng log tương quan Job/Step/worker.
-- [ ] Đã đo bottleneck của nguồn, đích, broker, JobRepository và connection pool.
-- [ ] Đã thử kill worker, manager, redelivery và restart trên replica khác.
-- [ ] Runbook chỉ rõ cách điều tra FAILED/UNKNOWN/STARTED quá lâu và cách restart an toàn.
+- [ ] Partitions do not overlap; names and data boundaries remain stable across restarts.
+- [ ] Source data uses an established snapshot/watermark or consistency strategy.
+- [ ] Readers/Writers match StepExecution lifecycles and share no unsafe mutable state.
+- [ ] Checkpoints are durably stored; crash recovery never depends on local RAM or disk.
+- [ ] Target writes have idempotency, transaction, and reconciliation strategies suited to business rules.
+- [ ] Retry limits, backoff, and lost/duplicate request handling are in place.
+- [ ] Per-partition metrics and correlated Job/Step/worker logs are available.
+- [ ] Bottlenecks across source, sink, broker, JobRepository, and connection pools have been measured.
+- [ ] Worker kills, manager kills, message redelivery, and cross-replica restarts have been tested.
+- [ ] Runbook clearly documents how to investigate FAILED/UNKNOWN/stuck-STARTED states and restart safely.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Worker stateless theo partition là **một hợp đồng về khả năng thay thế worker**, không chỉ là cách viết class không có field. Hợp đồng đó yêu cầu **phạm vi dữ liệu xác định**, **ngữ cảnh và checkpoint bền vững**, **tài nguyên xử lý tách riêng theo StepExecution**, **ghi kết quả có thể retry**, cùng một cơ chế điều phối và vận hành có thể phục hồi khi tiến trình chết.
+A partition-based stateless worker is **a contract guaranteeing worker replaceability**, not merely writing classes without fields. That contract demands **deterministic data scopes**, **durable context and checkpoints**, **processing resources isolated per StepExecution**, **retry-safe output writes**, and an orchestration and operational model capable of recovering when a process dies.
 
-Khi những điều kiện trên được đáp ứng, có thể tăng hoặc giảm số instance worker theo năng lực CPU, I/O, database và broker thực tế, áp dụng local/remote partitioning, phân tích straggler và restart partition lỗi mà vẫn giữ tính đúng đắn. Nếu thiếu idempotency, snapshot hoặc checkpoint, mở rộng theo số worker có thể làm Job nhanh hơn trong trường hợp bình thường nhưng làm phát sinh lỗi khó sửa sau failover.
+When those conditions are satisfied, you can scale worker instances up or down according to actual CPU, I/O, database, and broker capacity, apply local or remote partitioning, diagnose stragglers, and restart failed partitions while preserving correctness. Without idempotency, snapshots, or checkpoints, scaling out workers may make normal runs faster while introducing hard-to-repair corruption after failover.
 
-**Tài liệu đối chiếu khi triển khai:** Spring Batch Reference Documentation về Scaling and Parallel Processing, Partitioning, JobRepository, ExecutionContext, StepScope, ItemStream và Restart; tài liệu Spring Batch Integration về remote partitioning; tài liệu cơ sở dữ liệu về transaction/isolation và tài liệu broker về delivery/ack. Đối chiếu API/cấu hình với phiên bản Spring Batch thực tế trong dự án.
+**Implementation references:** Spring Batch Reference Documentation on Scaling and Parallel Processing, Partitioning, JobRepository, ExecutionContext, StepScope, ItemStream, and Restart; Spring Batch Integration documentation on remote partitioning; database documentation on transactions/isolation; and broker documentation on delivery/ack semantics. Verify APIs and configuration against your project's exact Spring Batch version.

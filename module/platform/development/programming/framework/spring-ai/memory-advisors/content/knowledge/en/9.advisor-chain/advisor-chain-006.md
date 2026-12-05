@@ -1,29 +1,29 @@
-# Gọi phần tử tiếp theo bằng nextCall hoặc nextStream
+# Calling the Next Element with nextCall or nextStream
 
-Một **Advisor** trong Spring AI có thể đọc yêu cầu, thêm ngữ cảnh, kiểm tra điều kiện, ghi nhận thông tin vận hành hoặc xử lý phản hồi. Khi có nhiều Advisor được đăng ký vào **ChatClient**, chúng tạo thành một **chuỗi xử lý (Advisor Chain)**. Điểm quyết định một Advisor có chuyển yêu cầu tới phần tử kế tiếp hay không chính là lời gọi **nextCall(request)** đối với luồng đồng bộ, hoặc **nextStream(request)** đối với luồng streaming.
+An **Advisor** in Spring AI can inspect requests, add context, enforce conditions, record operational telemetry, or process responses. When multiple Advisors are registered on **ChatClient**, they form a **processing chain (Advisor Chain)**. The exact point where an Advisor decides whether to forward the request to the next element is the **nextCall(request)** call for synchronous flows, or **nextStream(request)** for streaming flows.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chuỗi này đặc biệt quan trọng vì **MessageChatMemoryAdvisor** cần đưa lịch sử từ **ChatMemory** và **ChatMemoryRepository** vào prompt trước khi ChatModel xử lý, sau đó cập nhật thông điệp mới. Các Advisor truy xuất thông tin từ **Vector Store**, ghi metric, kiểm soát chi phí và quyền riêng tư cũng có thể tham gia chuỗi. Thứ tự thực thi ảnh hưởng trực tiếp tới dữ liệu mà mỗi Advisor nhìn thấy và cách phản hồi trở về ứng dụng.
+In the **SPRING_AI_MEMORY_ADVISORS** module, this chain is especially important because **MessageChatMemoryAdvisor** needs to inject history from **ChatMemory** and **ChatMemoryRepository** into the prompt before ChatModel runs, and then persist new messages afterward. Advisors that retrieve context from a **Vector Store**, record metrics, or enforce cost and privacy controls can also participate in the chain. Execution order directly determines what data each Advisor sees and how responses return to the application.
 
-Bài học thuộc chương **Chuỗi Advisor**. Nội dung tập trung vào **gọi phần tử tiếp theo bằng nextCall hoặc nextStream**, hiểu đúng kiểu dữ liệu, thứ tự trước/sau, lifecycle của Flux, cách viết Advisor và lỗi phát sinh khi không chuyển tiếp đúng.
+This lesson belongs to the **Advisor Chain** chapter. It focuses on **calling the next element with nextCall or nextStream**, understanding data types, before/after ordering, Flux lifecycles, how to write Advisors, and bugs caused by improper forwarding.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **CallAdvisor** và **StreamAdvisor**, cùng hai chain tương ứng.
-2. Giải thích chính xác **nextCall(ChatClientRequest)** và **nextStream(ChatClientRequest)** làm gì, nhận gì và trả về gì.
-3. Diễn giải thứ tự thực thi request/response khi có nhiều Advisor với **getOrder()** khác nhau.
-4. Viết Advisor riêng để quan sát hoặc biến đổi request mà vẫn chuyển tiếp chuỗi đúng cách.
-5. Hiểu sự khác biệt giữa **ChatClientResponse** đơn lẻ và **Flux<ChatClientResponse>** khi streaming.
-6. Kết hợp custom Advisor với **MessageChatMemoryAdvisor** và các Advisor khác mà không vô ý nhân đôi thao tác.
-7. Xử lý ngoại lệ, cancellation, retry và backpressure theo đúng đặc tính của luồng xử lý.
-8. Thiết kế kiểm tra thứ tự Advisor và giám sát hiệu năng mà không làm lộ nội dung hội thoại.
+1. Distinguish **CallAdvisor** and **StreamAdvisor**, along with their respective chains.
+2. Explain accurately what **nextCall(ChatClientRequest)** and **nextStream(ChatClientRequest)** do, accept, and return.
+3. Trace request/response execution order when multiple Advisors have different **getOrder()** values.
+4. Write a custom Advisor that observes or transforms requests while properly forwarding the chain.
+5. Understand the difference between a single **ChatClientResponse** and a streaming **Flux<ChatClientResponse>**.
+6. Combine custom Advisors with **MessageChatMemoryAdvisor** and other Advisors without accidentally duplicating work.
+7. Handle exceptions, cancellation, retries, and backpressure appropriately for each flow type.
+8. Design Advisor order tests and performance monitoring without leaking conversation content.
 
-Yêu cầu đầu vào: Java, lập trình hướng đối tượng, ChatClient cơ bản và kiến thức Reactive Streams/Reactor ở mức nhập môn đối với phần streaming.
+Prerequisites: Java, object-oriented programming, basic ChatClient usage, and introductory Reactive Streams/Reactor knowledge for the streaming section.
 
-## 2. Advisor Chain là gì?
+## 2. What Is an Advisor Chain?
 
-Thay vì tạo một lớp ChatClient chứa mọi thao tác, Spring AI cho phép ghép nhiều Advisor để mỗi thành phần giải quyết một mối quan tâm riêng: bộ nhớ, truy xuất tài liệu, ghi metric, kiểm soát yêu cầu hay điều chỉnh prompt.
+Instead of stuffing every task into a single ChatClient wrapper, Spring AI lets you compose multiple Advisors so each component handles one concern: memory, document retrieval, metrics, request validation, or prompt adjustment.
 
 ~~~mermaid
 sequenceDiagram
@@ -43,9 +43,9 @@ sequenceDiagram
     A-->>C: ChatClientResponse
 ~~~
 
-Khi tất cả Advisor đều gọi tiếp, cách hiểu trực quan là **A bao quanh B, rồi B bao quanh ChatModel**. Yêu cầu đi từ ngoài vào trong; phản hồi đi ngược từ trong ra ngoài. Spring AI thêm phần tử cuối cùng có nhiệm vụ gọi ChatModel, nên code của bạn không cần tự tạo một “advisor gọi model” cho đường đi chuẩn.
+When every Advisor calls forward, the intuitive mental model is **A wraps B, and B wraps ChatModel**. Requests travel from outside to inside; responses unwind from inside to outside. Spring AI adds a final element responsible for calling `ChatModel`, so your code does not need to write a "model-calling advisor" for standard flows.
 
-Ví dụ hai Advisor chạy tuần tự:
+Example of two Advisors running sequentially:
 
 ~~~text
 ChatClient
@@ -54,14 +54,14 @@ ChatClient
       ChatModel.call
     B.after
   A.after
-Trả kết quả
+Return result
 ~~~
 
-Đây là mô hình cho request đồng bộ. Với streaming, thay vì chờ một ChatClientResponse hoàn chỉnh, chuỗi trả **Flux** để các tín hiệu phản hồi có thể đi ngược qua các Advisor khi stream được subscribe.
+This model applies to synchronous requests. With streaming, rather than waiting for one complete `ChatClientResponse`, the chain returns a **Flux** so response signals propagate back through the Advisors once the stream is subscribed to.
 
-## 3. Các kiểu dữ liệu và giao diện cốt lõi
+## 3. Core Data Types and Interfaces
 
-Các giao diện tiêu biểu trong Spring AI 1.x và 2.0 được đặt tại package **org.springframework.ai.chat.client.advisor.api**.
+Representative interfaces in Spring AI 1.x and 2.0 live in package **org.springframework.ai.chat.client.advisor.api**.
 
 ~~~java
 public interface Advisor extends Ordered {
@@ -91,36 +91,36 @@ public interface StreamAdvisorChain extends AdvisorChain {
 }
 ~~~
 
-Đoạn trên rút gọn **chữ ký liên quan đến bài học**, không phải yêu cầu bạn tự định nghĩa lại các interface của thư viện. Khi triển khai, sử dụng các kiểu do dependency Spring AI cung cấp.
+The snippet above summarizes **signatures relevant to this lesson**; you do not redefine library interfaces yourself. When implementing, use the types provided by your Spring AI dependency.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| **ChatClientRequest** | Yêu cầu ChatClient đang được chuẩn bị gửi xuống chuỗi; mang prompt và context dành cho Advisor |
-| **ChatClientResponse** | Phản hồi ở tầng ChatClient có thể được Advisor quan sát hoặc xử lý |
-| **CallAdvisor** | Xử lý một yêu cầu kiểu không streaming trong **adviseCall(...)** |
-| **CallAdvisorChain** | Cho phép tiếp tục nhánh đồng bộ bằng **nextCall(...)** |
-| **StreamAdvisor** | Xử lý nhánh streaming trong **adviseStream(...)** |
-| **StreamAdvisorChain** | Cho phép tiếp tục nhánh streaming bằng **nextStream(...)** |
-| **getOrder()** | Xác định ưu tiên/thứ tự Advisor; số nhỏ hơn chạy trước ở chiều request |
-| **getName()** | Tên nhận diện Advisor, hữu ích cho quan sát và chẩn đoán |
+| **ChatClientRequest** | ChatClient request prepared to travel down the chain; holds prompt and Advisor context |
+| **ChatClientResponse** | ChatClient-level response that Advisors can observe or transform |
+| **CallAdvisor** | Handles a non-streaming request inside **adviseCall(...)** |
+| **CallAdvisorChain** | Advances the synchronous branch via **nextCall(...)** |
+| **StreamAdvisor** | Handles the streaming branch inside **adviseStream(...)** |
+| **StreamAdvisorChain** | Advances the streaming branch via **nextStream(...)** |
+| **getOrder()** | Determines Advisor priority/order; smaller numbers run earlier on the request path |
+| **getName()** | Identifying Advisor name, useful for observability and diagnostics |
 
-**Không nhầm hai tầng response:** bên trong StreamAdvisor, bạn thao tác với **Flux<ChatClientResponse>**; khi gọi **chatClient.prompt().stream().content()**, phía ứng dụng thường nhận **Flux<String>** nội dung được ánh xạ từ phản hồi. Tính chất reactive của hai tầng có liên quan nhưng kiểu dữ liệu không giống nhau.
+**Do not confuse the two response layers:** inside a `StreamAdvisor`, you work with **Flux<ChatClientResponse>**; when calling **chatClient.prompt().stream().content()**, application code typically receives a **Flux<String>** mapped from those responses. Their reactive properties are related, but their data types differ.
 
-## 4. nextCall: chuyển tiếp đúng một lời gọi đồng bộ
+## 4. nextCall: Forwarding a Single Synchronous Call
 
-Trong phương thức **adviseCall(...)**, ta gọi:
+Inside **adviseCall(...)**, we call:
 
 ~~~java
 ChatClientResponse response = chain.nextCall(request);
 ~~~
 
-Ý nghĩa gồm ba bước:
+Its meaning has three steps:
 
-1. Gửi **ChatClientRequest** hiện tại cho Advisor kế tiếp trong nhánh **CallAdvisor**.
-2. Cho phần tử tiếp theo thực hiện phần việc của nó; khi đến cuối chuỗi, model được gọi.
-3. Nhận **ChatClientResponse** rồi có thể xử lý thêm trước khi trả về cho phần tử đứng trước.
+1. Pass the current **ChatClientRequest** to the next Advisor in the **CallAdvisor** branch.
+2. Let the next element do its work; at the end of the chain, the model is invoked.
+3. Receive the **ChatClientResponse** and optionally process it further before returning it upstream.
 
-Mẫu code ngắn nhất cho một Advisor trung gian chỉ chuyển tiếp:
+Minimal code pattern for a pass-through intermediate Advisor:
 
 ~~~java
 @Override
@@ -132,9 +132,9 @@ public ChatClientResponse adviseCall(
 }
 ~~~
 
-Với một yêu cầu thông thường, **gọi nextCall đúng một lần** là lựa chọn dễ dự đoán. Nếu không gọi, bạn đã dừng chuỗi ở Advisor hiện tại; khi đó Advisor phải có chủ đích xử lý yêu cầu và tạo **ChatClientResponse hợp lệ**, nếu không client không có kết quả mong đợi. Nếu gọi nhiều lần, các phần tử phía sau có thể chạy nhiều lần, dẫn đến tăng chi phí mô hình hoặc lặp các thao tác ghi bộ nhớ.
+For a normal request, **calling nextCall exactly once** is the predictable choice. If you skip calling it, you stop the chain at the current Advisor; that Advisor must intentionally handle the request and produce a **valid ChatClientResponse**, otherwise the client lacks an expected result. If you call it multiple times, downstream steps can run repeatedly, increasing model cost or duplicating memory writes.
 
-### 4.1. Advisor bao quanh phần tử kế tiếp
+### 4.1. An Advisor Wrapping the Next Element
 
 ~~~java
 @Override
@@ -151,11 +151,11 @@ public ChatClientResponse adviseCall(
 }
 ~~~
 
-Đây là cách thể hiện “around advice” trong lập trình. **beforeRequest** chạy trước các phần tử sau; **afterResponse** chỉ chạy khi **nextCall** trả về bình thường. Nếu phần tử sau ném exception, code sau lời gọi sẽ không chạy, trừ khi bạn có **try/catch/finally** thích hợp.
+This expresses "around advice" in programming. **beforeRequest** runs before downstream elements; **afterResponse** runs only if **nextCall** returns normally. If downstream throws an exception, statements after `nextCall` will not run unless you use appropriate **try/catch/finally** blocks.
 
-### 4.2. Biến đổi request rồi chuyển tiếp
+### 4.2. Transforming the Request Before Forwarding
 
-Một Advisor có thể tạo request mới từ request ban đầu thông qua **mutate()**, thay prompt và chuyển request mới:
+An Advisor can build a new request from the original via **mutate()**, change the prompt, and forward the new request:
 
 ~~~java
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
@@ -181,7 +181,7 @@ public final class ExplanationStyleAdvisor implements CallAdvisor {
 
         ChatClientRequest modified = request.mutate()
                 .prompt(request.prompt().augmentUserMessage(
-                        "Hãy giải thích rõ thuật ngữ trong câu trả lời."))
+                        "Explain technical terms clearly in the answer."))
                 .build();
 
         return chain.nextCall(modified);
@@ -189,13 +189,13 @@ public final class ExplanationStyleAdvisor implements CallAdvisor {
 }
 ~~~
 
-**augmentUserMessage(...)** là API chỉnh sửa UserMessage của prompt trong phiên bản Spring AI tương ứng. Hãy kiểm tra hợp đồng của API và cách kết hợp văn bản trước khi dùng trong sản phẩm. Mục tiêu của ví dụ là cho thấy **request được sửa ở trước, sau đó được truyền bằng nextCall**, thay vì chỉ sửa một biến cục bộ rồi vô tình chuyển tiếp request cũ.
+**augmentUserMessage(...)** is the API for modifying the prompt's `UserMessage` in compatible Spring AI versions. Check the API contract and text concatenation rules before using it in production. The goal of this example is to show **modifying the request first and passing the modified copy to nextCall**, rather than updating a local variable and accidentally forwarding the old request.
 
-Khi ứng dụng có nhiều Advisor cũng biến đổi prompt, thứ tự áp dụng sẽ quyết định nội dung mà ChatModel nhận. Vì vậy nên tránh giả định mọi Advisor hoán đổi vị trí được mà không ảnh hưởng hành vi.
+When an application has multiple Advisors that also modify the prompt, application order determines what `ChatModel` receives. Never assume Advisors can be reordered without changing behavior.
 
-## 5. nextStream: chuyển tiếp một luồng phản hồi
+## 5. nextStream: Forwarding a Response Stream
 
-Trong **adviseStream(...)**, thay vì nhận một ChatClientResponse hoàn chỉnh, ta nhận một **Flux<ChatClientResponse>**:
+In **adviseStream(...)**, instead of receiving a complete `ChatClientResponse`, we receive a **Flux<ChatClientResponse>**:
 
 ~~~java
 @Override
@@ -207,26 +207,26 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-**nextStream(request)** tiếp tục phần còn lại của **nhánh StreamAdvisor**. Flux có thể phát nhiều phần phản hồi, thông báo lỗi hoặc tín hiệu hoàn tất; người dùng hoặc tầng gọi phía trên có thể hủy subscription trước khi stream kết thúc.
+**nextStream(request)** continues the remainder of the **StreamAdvisor branch**. The `Flux` can emit multiple response chunks, an error signal, or a completion signal; the caller or upstream layer may also cancel the subscription before the stream completes.
 
-### 5.1. Vì sao không được coi nextStream là nextCall?
+### 5.1. Why nextStream Cannot Be Treated Like nextCall
 
-| Tiêu chí | **nextCall** | **nextStream** |
+| Criterion | **nextCall** | **nextStream** |
 |---|---|---|
-| Context thực thi | **CallAdvisor.adviseCall(...)** | **StreamAdvisor.adviseStream(...)** |
-| Tham số | **ChatClientRequest** | **ChatClientRequest** |
-| Kết quả | **ChatClientResponse** | **Flux<ChatClientResponse>** |
-| Xử lý hậu kỳ | Sau khi lời gọi trả response | Qua các Reactor operator như **doOnNext**, **map**, **doFinally** |
-| Hoàn tất | Trả về một response hoặc ném lỗi | Stream có thể hoàn tất, lỗi hoặc bị cancel |
-| Điều cần tránh | Gọi lại không chủ đích gây trùng yêu cầu | **block()**, **subscribe()** nội bộ hoặc gom toàn bộ stream ngoài chủ đích |
+| Execution context | **CallAdvisor.adviseCall(...)** | **StreamAdvisor.adviseStream(...)** |
+| Parameter | **ChatClientRequest** | **ChatClientRequest** |
+| Result | **ChatClientResponse** | **Flux<ChatClientResponse>** |
+| Post-processing | After the call returns a response | Via Reactor operators like **doOnNext**, **map**, **doFinally** |
+| Completion | Returns one response or throws an error | Stream may complete, error, or be cancelled |
+| What to avoid | Unintended re-invocation duplicating requests | **block()**, internal **subscribe()**, or unintended full-stream buffering |
 
-Trong code của StreamAdvisor, **không gọi chain.nextStream(request).blockFirst()** để biến stream thành kết quả đồng bộ. Cách làm đó phá vỡ lợi ích streaming, có thể chặn thread, bỏ mất chunk và làm khó việc quản lý cancellation/backpressure.
+Inside a `StreamAdvisor`, **never call `chain.nextStream(request).blockFirst()`** to force a stream into a synchronous result. That destroys streaming benefits, risks thread blocking, drops chunks, and complicates cancellation/backpressure handling.
 
-### 5.2. Flux thường được thực thi khi có subscription
+### 5.2. Flux Typically Executes Upon Subscription
 
-Một điểm khác biệt là **Flux có thể lazy**: tạo Publisher chưa đồng nghĩa phần xử lý downstream đã được chạy ngay. Với các stream cold thông thường, mỗi subscription có thể làm phát sinh một lần xử lý. Điều này quan trọng với metric, ghi bộ nhớ và retry.
+Another key difference is that **Flux can be lazy**: constructing a `Publisher` does not mean downstream processing has run yet. With typical cold streams, each subscription can trigger a separate execution. That matters for metrics, memory writes, and retries.
 
-Ví dụ muốn ghi nhận một lần bắt đầu cho mỗi subscription và một lần kết thúc kể cả khi bị cancel:
+For example, to log one start event per subscription and one end event even upon cancellation:
 
 ~~~java
 @Override
@@ -236,27 +236,27 @@ public Flux<ChatClientResponse> adviseStream(
 
     return Flux.defer(() -> {
         long started = System.nanoTime();
-        log.debug("Bắt đầu subscription");
+        log.debug("Subscription started");
 
         return chain.nextStream(request)
-                .doOnNext(chunk -> log.trace("Nhận một chunk"))
+                .doOnNext(chunk -> log.trace("Received a chunk"))
                 .doOnError(error -> log.warn(
-                        "Luồng phản hồi thất bại: {}",
+                        "Response stream failed: {}",
                         error.getClass().getSimpleName()))
                 .doFinally(signal -> log.debug(
-                        "Kết thúc stream ({}) sau {} ns",
+                        "Stream ended ({}) after {} ns",
                         signal, System.nanoTime() - started));
     });
 }
 ~~~
 
-Đoạn này là ví dụ **phương thức trong một class đã khai báo log và implements StreamAdvisor**; xem phần 6 để có một class hoàn chỉnh. **doOnNext** có thể chạy rất nhiều lần, nên không thực hiện truy vấn database nặng hoặc ghi log toàn bộ nội dung tại mỗi chunk. **doFinally** chạy khi stream kết thúc bình thường, thất bại hoặc bị cancel; còn **doOnComplete** không phản ánh các tình huống lỗi/hủy.
+This snippet illustrates **a method inside a class that already declares `log` and implements `StreamAdvisor`**; see Section 6 for a complete class. **doOnNext** can fire very frequently, so avoid heavy database queries or logging full content on every chunk. **doFinally** runs whether the stream finishes normally, fails, or is cancelled; **doOnComplete** alone misses error and cancellation cases.
 
-**Flux.defer** chỉ trì hoãn việc tạo luồng downstream đến khi có subscription; nó không biến code blocking thành non-blocking. Nếu bổ sung tra cứu DB đồng bộ trước **nextStream**, cần xử lý scheduler và giới hạn tải phù hợp với Reactor.
+**Flux.defer** only delays downstream stream assembly until subscription; it does not turn blocking code into non-blocking code. If you add synchronous DB lookups before **nextStream**, use an appropriate Reactor scheduler and concurrency bounds.
 
-## 6. Ví dụ đầy đủ: Advisor ghi nhận vòng đời call và stream
+## 6. Complete Example: Advisor Tracing Call and Stream Lifecycles
 
-Ví dụ sau dùng một Advisor triển khai **cả CallAdvisor và StreamAdvisor**, ghi thông tin vận hành tổng quát mà không ghi câu hỏi, prompt hay văn bản phản hồi. Kiểu log này phù hợp để học thứ tự sự kiện và giảm nguy cơ lộ thông tin riêng tư.
+The following example implements **both CallAdvisor and StreamAdvisor** in one Advisor, logging general operational metadata without logging questions, prompts, or response text. This logging style is well suited for studying event ordering while reducing privacy exposure.
 
 ~~~java
 import org.slf4j.Logger;
@@ -332,11 +332,11 @@ public final class LifecycleTraceAdvisor
 }
 ~~~
 
-Phần gọi **nextCall(request)** giữ đường xử lý đồng bộ, còn **nextStream(request)** giữ đường xử lý streaming. **getOrder()** của cùng class được dùng để sắp vị trí khi tham gia chuỗi tương ứng.
+Calling **nextCall(request)** drives the synchronous path, while **nextStream(request)** drives the streaming path. The same class's **getOrder()** determines its position when joining either chain.
 
-Khi muốn hỗ trợ cả hai kiểu gọi của ChatClient, implement **cả hai interface** là cách rõ ràng. Nếu Advisor chỉ implement CallAdvisor, đừng kỳ vọng nó tự động chạy trên mọi đường **stream()**; tương tự, StreamAdvisor không mặc định được gọi trên **call()**.
+When you want to support both `ChatClient` invocation modes, implementing **both interfaces** makes intent explicit. If an Advisor only implements `CallAdvisor`, do not expect it to run on `.stream()`; likewise, a `StreamAdvisor` is not invoked on `.call()`.
 
-### 6.1. Gắn Advisor vào ChatClient
+### 6.1. Attaching the Advisor to ChatClient
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -347,52 +347,52 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Sau đó dùng cùng ChatClient ở hai chế độ:
+Then use the same `ChatClient` in both modes:
 
 ~~~java
-// Không streaming: vào nhánh CallAdvisor.
+// Non-streaming: enters the CallAdvisor branch.
 String answer = chatClient.prompt()
-        .user("MessageWindowChatMemory dùng để làm gì?")
+        .user("What is MessageWindowChatMemory used for?")
         .call()
         .content();
 
-// Streaming: vào nhánh StreamAdvisor.
+// Streaming: enters the StreamAdvisor branch.
 Flux<String> pieces = chatClient.prompt()
-        .user("Giải thích cách dùng ChatMemoryRepository.")
+        .user("Explain how to use ChatMemoryRepository.")
         .stream()
         .content();
 
-// Tầng sử dụng Publisher quyết định cách subscribe.
+// The layer consuming the Publisher decides how to subscribe.
 ~~~
 
-Ở chế độ call, code thực thi qua **adviseCall(...)**. Ở chế độ stream, code của Advisor tạo ra **Flux<ChatClientResponse>**; sau đó API **stream().content()** của ChatClient ánh xạ kết quả cho người sử dụng. Ví dụ không gọi **subscribe()** trong Advisor, vì subscriber nên được điều khiển bởi caller, web framework hoặc pipeline ứng dụng.
+In call mode, execution runs through **adviseCall(...)**. In stream mode, the Advisor builds a **Flux<ChatClientResponse>**; then `ChatClient`'s **stream().content()** maps the output for the caller. The example does not call **subscribe()** inside the Advisor because subscription lifecycle should belong to the caller, web framework, or application pipeline.
 
-### 6.2. Khi nào dùng defaultAdvisors, khi nào dùng advisors theo lời gọi?
+### 6.2. When to Use defaultAdvisors vs. Per-Call advisors?
 
-**defaultAdvisors(...)** gắn Advisor vào mọi lần gọi qua ChatClient được xây dựng. Với Advisor chỉ cần trong một yêu cầu hoặc cần tham số runtime, có thể thêm qua **.advisors(...)** ở **prompt()**.
+**defaultAdvisors(...)** attaches an Advisor to every call made by the constructed `ChatClient`. For an Advisor needed on only one request or requiring runtime parameters, attach or configure it via **.advisors(...)** on **prompt()**.
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Tôi đang học Spring AI.")
+        .user("I am learning Spring AI.")
         .advisors(spec -> spec.param(
                 "request.category", "learning"))
         .call()
         .content();
 ~~~
 
-Đoạn trên minh họa **tham số context do ứng dụng đặt**, không phải property chuẩn của Spring AI. Tham số chỉ có tác dụng nếu một Advisor trong chuỗi chủ động đọc và xử lý nó; truyền param không tự bật tính năng mới. Hãy dùng key có quy ước, tránh xung đột với các key do framework hoặc Advisor khác sử dụng.
+The snippet illustrates an **application-defined context parameter**, not a built-in Spring AI property. A parameter only has effect if an Advisor in the chain actively reads and acts on it; passing `param` does not enable new features by itself. Use clear key conventions to avoid collisions with framework or other Advisor keys.
 
-## 7. getOrder(): yêu cầu xuôi, phản hồi ngược
+## 7. getOrder(): Forward Requests, Reverse Responses
 
-Spring AI dùng **getOrder()** để xác định thứ tự, theo quy ước **số nhỏ hơn có ưu tiên cao hơn**. Giả sử có ba Advisor:
+Spring AI uses **getOrder()** to determine ordering under the rule **smaller numbers have higher priority**. Suppose there are three Advisors:
 
-| Advisor | getOrder() | Thời điểm xử lý request | Thời điểm xử lý response |
+| Advisor | getOrder() | Request processing | Response processing |
 |---|---:|---:|---:|
-| A | 10 | Thứ 1 | Thứ 3 |
-| B | 20 | Thứ 2 | Thứ 2 |
-| C | 30 | Thứ 3 | Thứ 1 |
+| A | 10 | 1st | 3rd |
+| B | 20 | 2nd | 2nd |
+| C | 30 | 3rd | 1st |
 
-Luồng xử lý:
+Execution flow:
 
 ~~~text
 Request:
@@ -402,24 +402,24 @@ Response:
   ChatModel -> C.after -> B.after -> A.after
 ~~~
 
-Điều này có các hệ quả thực tế:
+Practical consequences:
 
-- **A** nhìn thấy request trước khi các thay đổi của B/C được áp dụng; sau khi **nextCall** trả về, A lại thấy response đã đi qua C và B.
-- **C** gần model hơn ở chiều request và quan sát response sớm hơn ở chiều phản hồi.
-- Nếu A không gọi nextCall, B/C và model không được đi tới theo đường xử lý thông thường.
-- Nếu nhiều Advisor có **cùng giá trị order**, không nên phụ thuộc vào thứ tự tương đối của chúng. Hãy chọn các số riêng khi thứ tự có ý nghĩa nghiệp vụ.
+- **A** sees the request before B/C apply changes; after **nextCall** returns, A sees the response after it has passed through C and B.
+- **C** is closer to the model on the request path and observes the response earlier on the return path.
+- If A does not call `nextCall`, B/C and the model are not reached on the normal path.
+- If multiple Advisors share the **same order value**, do not rely on their relative ordering. Assign distinct values whenever business logic cares about order.
 
-**Đăng ký theo thứ tự trong defaultAdvisors(...) không thay thế việc hiểu getOrder().** Các giá trị order của từng Advisor mới quyết định ưu tiên. Nếu cần một Advisor nằm phía ngoài Advisor bộ nhớ, hãy so sánh order thực tế của cả hai; đừng đoán bằng tên lớp hoặc vị trí trong danh sách constructor.
+**Registration order in defaultAdvisors(...) is no substitute for understanding getOrder().** Each Advisor's order value governs priority. If you need an Advisor to wrap a memory Advisor, compare both Advisors' actual `getOrder()` values rather than guessing from class names or constructor argument positions.
 
-### 7.1. Quan sát request và response ở cả hai phía
+### 7.1. Observing Requests and Responses on Both Ends
 
-Đôi khi bạn muốn một thành phần chạy **trước mọi Advisor khác trên request**, nhưng một thành phần khác chạy **sớm nhất khi response trở về**. Do tính chất stack, một Advisor duy nhất không thể đồng thời đứng đầu cả hai hướng nếu các Advisor khác còn xử lý ở giữa.
+Sometimes you want one component to run **before all other Advisors on the request**, yet another component to run **earliest when the response comes back**. Due to stack semantics, a single Advisor cannot sit first in both directions if other Advisors execute in between.
 
-Khi bài toán yêu cầu hai vị trí quan sát khác nhau, có thể dùng **hai Advisor với order khác nhau**, chia sẻ correlation ID qua context của Advisor. Cần định nghĩa rõ vòng đời và hạn mức dữ liệu ghi, đặc biệt nếu response đang stream.
+When a problem requires two distinct observation points, use **two Advisors with different orders**, sharing a correlation ID via Advisor context. Define clear lifecycles and data retention limits, especially when responses stream.
 
-## 8. Kết hợp chuỗi Advisor với ChatMemory
+## 8. Combining the Advisor Chain with ChatMemory
 
-Ứng dụng hội thoại nhiều lượt thường sử dụng **MessageChatMemoryAdvisor** để thêm lịch sử gần vào prompt và lưu những thông điệp cần thiết sau lời gọi mô hình. Tầng lưu có thể là **InMemoryChatMemoryRepository**, JDBC hoặc repository khác được phiên bản Spring AI hỗ trợ.
+Multi-turn conversational applications often use **MessageChatMemoryAdvisor** to prepend recent history to the prompt and save necessary messages after the model call. Storage may be **InMemoryChatMemoryRepository**, JDBC, or another repository supported by your Spring AI version.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -441,53 +441,53 @@ public class MemoryAwareClientFactory {
 }
 ~~~
 
-Gọi tiếp với **conversation ID** do ứng dụng đã xác thực:
+Invoke with an application-verified **conversation ID**:
 
 ~~~java
 String result = chatClient.prompt()
-        .user("Hãy giải thích tiếp ví dụ trước.")
+        .user("Continue explaining the previous example.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ~~~
 
-**MessageChatMemoryAdvisor** cần được gọi qua chuỗi để tham gia xử lý ngữ cảnh. Nếu custom Advisor đứng trước nó rồi **không gọi nextCall**, Advisor bộ nhớ có thể không thực hiện được phần công việc. Nếu một custom Advisor gọi lại nextCall nhiều lần, cần xét nguy cơ gọi nhiều lần mô hình hoặc ghi lịch sử nhiều lần.
+**MessageChatMemoryAdvisor** must be reached via the chain to participate in context handling. If a custom Advisor before it **skips calling nextCall**, the memory Advisor cannot perform its work. If a custom Advisor invokes `nextCall` multiple times, evaluate the risk of multiple model calls or duplicate history writes.
 
-Trong trường hợp streaming, việc lưu message hoàn chỉnh phụ thuộc hành vi của Advisor bộ nhớ, thời điểm stream hoàn tất và phiên bản Spring AI. Không nên tự giả định các chunk có thể được lưu như một câu trả lời hoàn chỉnh nếu luồng đã bị hủy giữa chừng.
+In streaming mode, saving a complete message depends on the memory Advisor's implementation, when the stream finishes, and the Spring AI version. Never assume chunks get saved as a finished answer if the stream was cancelled mid-flight.
 
-### 8.1. Khi kết hợp bộ nhớ và Vector Store
+### 8.1. Combining Memory with Vector Store
 
-Một ứng dụng có thể có:
+An application may include:
 
-1. Advisor đưa lịch sử từ **ChatMemory** vào prompt.
-2. Advisor truy xuất đoạn dữ liệu liên quan từ **Vector Store**.
-3. Advisor giám sát độ trễ hoặc chi phí.
+1. An Advisor injecting history from **ChatMemory** into the prompt.
+2. An Advisor retrieving relevant snippets from **Vector Store**.
+3. An Advisor tracking latency or cost.
 
-Khi đó phải quyết định **thứ tự retrieval và memory**: một Advisor truy xuất ở phía ngoài có thể chưa nhìn thấy các message lịch sử được Advisor bộ nhớ thêm vào phía trong. Điều này ảnh hưởng các thuật toán tìm kiếm dựa trên câu hỏi hiện tại hay toàn bộ ngữ cảnh.
+You must decide **the order between retrieval and memory**: an outer retrieval Advisor may not yet see historical messages injected by an inner memory Advisor. That affects search queries depending on whether they use only the current question or broader context.
 
-**Vector Store** tìm ngữ nghĩa từ tài liệu hoặc thông tin đã index; nó không tự bảo toàn trình tự USER–ASSISTANT và không thay thế **ChatMemoryRepository**. Kết quả truy xuất cũng cần lọc theo tenant/user để không đưa dữ liệu của người khác vào prompt.
+**Vector Store** searches semantically over indexed documents or memories; it does not preserve strict USER–ASSISTANT turn sequence and does not replace **ChatMemoryRepository**. Retrieval results must also be filtered by tenant/user so another user's data never enters the prompt.
 
-### 8.2. Tool calling khiến thứ tự Advisor còn quan trọng hơn
+### 8.2. Tool Calling Makes Advisor Order Even More Important
 
-Một lượt dùng công cụ có thể có **USER → ASSISTANT(tool call) → TOOL(response) → ASSISTANT(final)**. Tùy cách đặt **ToolCallingAdvisor** so với Advisor bộ nhớ và custom Advisor, một Advisor có thể quan sát:
+A tool-enabled turn may follow **USER → ASSISTANT(tool call) → TOOL(response) → ASSISTANT(final)**. Depending on where **ToolCallingAdvisor** sits relative to memory and custom Advisors, an Advisor may observe:
 
-- **Một lần gọi tổng thể** với phản hồi cuối cùng, hoặc
-- **Nhiều vòng xử lý bên trong tool-call loop**, bao gồm các message trung gian.
+- **One overall turn** with the final response, or
+- **Multiple rounds inside the tool-call loop**, including intermediate messages.
 
-Các phiên bản Spring AI mới hơn có **ToolCallingAdvisor** để điều phối vòng gọi công cụ. Trước khi thiết kế ghi audit hoặc replay tool call, hãy kiểm tra order thực tế và các message mà Advisor nhận ở chính phiên bản đang chạy. **Không dùng việc đã gọi nextCall/nextStream làm bằng chứng rằng mọi bước công cụ đều đã được lưu.**
+Newer Spring AI versions include **ToolCallingAdvisor** to orchestrate tool-calling rounds. Before designing tool-call auditing or replay, verify the actual order and the messages your Advisor receives in the exact runtime version. **Do not treat calling `nextCall/nextStream` as proof that every tool step was persisted.**
 
-## 9. Gọi tiếp, chặn, retry và lỗi
+## 9. Forwarding, Blocking, Retries, and Errors
 
-### 9.1. Khi nào được phép không gọi nextCall?
+### 9.1. When Is Skipping nextCall Allowed?
 
-Một Advisor có thể cố ý chặn yêu cầu (ví dụ vi phạm chính sách) hoặc trả kết quả từ một cache. Nhưng như vậy nó **trở thành điểm kết thúc của phần chuỗi phía sau**. Cách thực hiện cần có **ChatClientResponse đúng hợp đồng** hoặc cơ chế báo lỗi rõ ràng; trả **null** hoặc tự tạo response thiếu dữ liệu có thể làm hỏng downstream.
+An Advisor can intentionally block a request (e.g., policy violation) or return a cached answer. In doing so, it **becomes the terminal point for the rest of the chain**. Implement this by returning a **contract-compliant ChatClientResponse** or raising a clear error; returning **null** or a malformed response can break downstream/upstream consumers.
 
-Nếu bạn chỉ muốn đo thời gian hoặc ghi metric, không có lý do để chặn: hãy gọi tiếp và xử lý response.
+If you only want to measure latency or record metrics, there is no reason to block: forward the call and inspect the response.
 
-### 9.2. Retry không chỉ là gọi nextCall hai lần
+### 9.2. Retrying Is Not Simply Calling nextCall Twice
 
-Ví dụ sai về mặt ý đồ:
+An intentionally flawed example:
 
 ~~~java
 ChatClientResponse first = chain.nextCall(request);
@@ -495,43 +495,43 @@ ChatClientResponse second = chain.nextCall(request);
 return second;
 ~~~
 
-Chuỗi có thể đã thực hiện nhiều side effect như truy xuất dữ liệu, ghi lịch sử hoặc gọi API tính phí. Tùy triển khai chain, lời gọi thứ hai cũng không bảo đảm hành vi mong muốn khi một phần chuỗi đã được tiêu thụ.
+The chain may already have triggered side effects such as data retrieval, history writes, or billed API calls. Depending on the chain implementation, a second call is not even guaranteed to behave cleanly once part of the chain has been consumed.
 
-Khi thật sự cần retry, phải xác định **loại lỗi có thể retry**, chống trùng yêu cầu, tính idempotent của công cụ và repository, giới hạn số lần, backoff và deadline tổng. Một số phiên bản hỗ trợ **chain.copy(this)** để tạo lại phần chain sau Advisor hiện tại cho các kịch bản gọi lặp; hãy kiểm tra API của bản đang sử dụng thay vì đoán khả năng gọi lại.
+When retries are genuinely needed, define **retryable error types**, deduplication, tool and repository idempotency, attempt caps, backoff, and an overall deadline. Some versions support **chain.copy(this)** to recreate the sub-chain after the current Advisor for iterative patterns; check your version's API instead of guessing re-entrancy behavior.
 
-### 9.3. Lỗi đồng bộ và lỗi streaming có hình thức khác nhau
+### 9.3. Synchronous and Streaming Errors Look Different
 
-Với **nextCall**, downstream thường trả về **ChatClientResponse** hoặc ném exception. Dùng **try/catch/finally** để quản lý metric và cleanup.
+With **nextCall**, downstream returns a **ChatClientResponse** or throws an exception. Use **try/catch/finally** to manage metrics and cleanup.
 
-Với **nextStream**, lỗi có thể phát trong quá trình Flux được subscribe, kể cả sau khi một số chunk đã đến. Dùng **doOnError**, **onErrorResume** hoặc operator khác nếu có chính sách fallback rõ ràng; dùng **doFinally** để ghi nhận hoàn tất/cancel. Không đổi mọi lỗi thành response thành công vì điều đó che giấu lỗi thật của ứng dụng.
+With **nextStream**, errors can fire while the `Flux` is subscribed to, even after some chunks have already arrived. Use **doOnError**, **onErrorResume**, or other operators only under an explicit fallback policy; use **doFinally** to record completion/cancellation. Never turn all errors into empty success responses that hide real application failures.
 
-### 9.4. Cancellation và backpressure
+### 9.4. Cancellation and Backpressure
 
-Khi client HTTP đóng kết nối hoặc người dùng dừng đọc stream, Publisher có thể nhận tín hiệu **cancel**. Advisor cần tôn trọng cancellation và tránh tự subscribe một luồng khác khiến model tiếp tục chạy ngoài ý muốn. Các phép biến đổi Reactor nên bảo toàn việc truyền request về downstream và tín hiệu ngược từ subscriber.
+When an HTTP client closes its connection or a user stops reading a stream, the `Publisher` can receive a **cancel** signal. Advisors must respect cancellation and avoid creating detached side subscriptions that keep the model running unintentionally. Reactor operators should preserve downstream request demand and upstream cancellation propagation.
 
-Với pipeline nặng, giám sát số chunk, thời gian và bộ nhớ; tránh gom toàn bộ stream để “đợi đủ” nếu UI cần phản hồi từng phần. Nếu cần log toàn bộ câu trả lời hoàn chỉnh, chỉ tổng hợp ở vị trí phù hợp và tuân thủ chính sách xử lý thông tin nhạy cảm.
+In heavy pipelines, monitor chunk counts, latency, and memory; avoid collecting the whole stream just to "wait until complete" when the UI expects incremental delivery. If logging the full final answer is required, aggregate only in an appropriate place while obeying sensitive-data policies.
 
-## 10. Quyền riêng tư và quan sát vận hành
+## 10. Privacy and Operational Observability
 
-**Advisor là vị trí có thể nhìn thấy prompt và response**, đôi khi gồm lịch sử từ ChatMemory, tài liệu được lấy từ Vector Store, thông tin công cụ và nội dung do người dùng nhập. Vì vậy, một Logger Advisor ghi nguyên đối tượng request/response có thể vô tình làm lộ dữ liệu.
+**Advisors can see both prompts and responses**, which may contain ChatMemory history, Vector Store documents, tool data, and user input. Consequently, a Logger Advisor printing raw request/response objects can easily leak sensitive data.
 
-Thay vì log toàn văn, ưu tiên:
+Instead of logging full text, prefer:
 
-- Tên Advisor, request/correlation ID không chứa dữ liệu nhận dạng nhạy cảm.
-- Thời gian xử lý, trạng thái hoàn tất/lỗi/cancel và số lần gọi downstream.
-- Token usage và chi phí ở nơi có dữ liệu đáng tin cậy; không đoán chỉ từ độ dài chuỗi.
-- Số lượng message/đoạn truy xuất, tên loại công cụ được cho phép, nếu chính sách dữ liệu chấp nhận.
-- Chỉ số sai lỗi theo tenant ở dạng tổng hợp, có kiểm soát quyền truy cập.
+- Advisor name and non-sensitive request/correlation IDs.
+- Processing time, completion/error/cancel status, and downstream call counts.
+- Token usage and cost where reliable telemetry exists; do not guess solely from string length.
+- Message/chunk counts and permitted tool category names, if allowed by data policy.
+- Aggregated per-tenant error metrics under proper access control.
 
-Không đưa API key, thông điệp hệ thống bí mật, cookie, token phiên, thông tin khách hàng hoặc kết quả công cụ nhạy cảm vào log. Dù đã dùng **MessageWindowChatMemory** để giới hạn số message, đoạn lịch sử còn lại vẫn có thể chứa dữ liệu riêng tư và vẫn được Advisor nhìn thấy.
+Never log API keys, confidential system instructions, cookies, session tokens, customer data, or sensitive tool outputs. Even when **MessageWindowChatMemory** caps message count, remaining history can still hold private data visible to Advisors.
 
-## 11. Kiểm chứng thứ tự Advisor mà không phụ thuộc văn bản do model sinh
+## 11. Verifying Advisor Order Without Relying on LLM Prose
 
-Một mô hình sinh ngôn ngữ có thể trả câu chữ khác nhau giữa các lần thử. Để kiểm tra **thứ tự nextCall**, nên dùng một model giả lập có phản hồi xác định hoặc kiểm tra ở mức unit test của Advisor Chain.
+A generative language model can phrase answers differently across runs. To test **nextCall ordering**, use a stub model with deterministic output or unit-test the Advisor Chain directly.
 
-### 11.1. Ghi nhận trình tự vào một list
+### 11.1. Recording Sequence into a List
 
-Ví dụ một Advisor quan sát đơn giản:
+Example of a simple probe Advisor:
 
 ~~~java
 import java.util.List;
@@ -577,7 +577,7 @@ public final class OrderProbeAdvisor implements CallAdvisor {
 }
 ~~~
 
-Khi gắn hai Advisor với **order 10** và **order 20**, chỉ một lần gọi đi hết chuỗi sẽ tạo danh sách kỳ vọng:
+When attaching two Advisors with **order 10** and **order 20**, a single end-to-end call produces the expected list:
 
 ~~~text
 A:before
@@ -586,92 +586,92 @@ B:after
 A:after
 ~~~
 
-Nếu có Advisor khác được đăng ký, danh sách này mô tả **thứ tự tương đối** giữa A/B; model và các thành phần khác có thể thực hiện ở giữa. Với request đồng thời, không dùng một ArrayList chung không có đồng bộ để khẳng định thứ tự toàn cục giữa nhiều request; hãy ghi theo request ID hoặc dùng cấu trúc phù hợp.
+If other Advisors are registered, this list captures the **relative order** between A and B; the model and other components may execute in between. For concurrent requests, never share an unsynchronized `ArrayList` to assert global cross-request ordering; key records by request ID or use an appropriate structure.
 
-### 11.2. Kiểm tra nhánh stream
+### 11.2. Testing the Stream Branch
 
-Với StreamAdvisor, cần kiểm tra ba kịch bản:
+For `StreamAdvisor`, test three scenarios:
 
-1. Subscriber đọc đủ stream: **nextStream** được gọi và các chunk truyền đến caller, sau đó phát tín hiệu hoàn tất.
-2. Downstream phát lỗi: Advisor quan sát lỗi và truyền trạng thái phù hợp, không nuốt lỗi ngoài chủ đích.
-3. Subscriber hủy sớm: **doFinally** nhận signal cancel, pipeline không tạo subscription phụ.
+1. Subscriber consumes the full stream: **nextStream** is called, chunks reach the caller, and completion fires.
+2. Downstream emits an error: the Advisor observes the error and propagates proper status without swallowing errors unexpectedly.
+3. Subscriber cancels early: **doFinally** receives the cancel signal, and the pipeline creates no extra subscriptions.
 
-Một kiểm thử reactive có thể dùng **StepVerifier** và Publisher giả lập để tạo các tín hiệu xác định; không cần gọi mô hình thật để kiểm tra cơ chế chuyển tiếp. Khi ứng dụng có memory hoặc tool calls, bổ sung kiểm thử tích hợp tại phiên bản Spring AI đang dùng.
+A reactive test can use **StepVerifier** and a mock `Publisher` to emit deterministic signals; you do not need a real model to test forwarding mechanics. When memory or tool calls are involved, add integration tests targeting your exact Spring AI version.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| Request không tới mô hình | Advisor quên gọi **nextCall** hoặc **nextStream** | Kiểm tra nhánh thực thi và điểm dừng có chủ ý |
-| Có nhiều lời gọi mô hình cho một yêu cầu | Gọi **nextCall** lặp hoặc subscribe stream nhiều lần | Giữ một lần chuyển tiếp, kiểm soát retry và subscription |
-| Dùng stream nhưng Advisor không chạy | Custom Advisor chỉ implement **CallAdvisor** | Implement thêm **StreamAdvisor** cho đường **stream()** |
-| Thứ tự log ngược dự đoán | Response quay ngược theo stack | Vẽ rõ before/after theo **getOrder()** |
-| Hai Advisor chạy thứ tự không ổn định | Cùng giá trị **getOrder()** | Dùng order phân biệt khi cần kiểm soát |
-| Stream bị chậm hoặc treo | Gọi **block()** hoặc thực hiện I/O blocking trong operator | Dùng API non-blocking hay scheduler thích hợp |
-| Không thấy log cuối khi người dùng hủy stream | Chỉ ghi trong **doOnComplete** | Dùng **doFinally** để quan sát cancel/error/complete |
-| Lịch sử ChatMemory không được cập nhật | Advisor memory không chạy, thiếu conversation ID hoặc stream chưa hoàn tất | Kiểm tra cấu hình Advisor, ID và lifecycle |
-| Message được lưu hai lần | Custom Advisor/Service ghi trùng với memory advisor | Xác định một điểm sở hữu ghi và idempotency |
-| Dữ liệu nhạy cảm xuất hiện trong log | Log nguyên request hoặc response chứa prompt/history | Chuyển sang metric và metadata tối thiểu |
-| Kết quả tool call không có trong audit | Advisor đứng ngoài tool loop hoặc framework không đưa message trung gian qua nơi đó | Xác minh order và cơ chế audit theo phiên bản |
+| Request never reaches model | Advisor forgot to call **nextCall** or **nextStream** | Check execution branches and intentional short-circuit points |
+| Multiple model calls for one request | Repeated **nextCall** or multiple stream subscriptions | Keep a single forward call; control retries and subscriptions |
+| Advisor does not run during streaming | Custom Advisor only implements **CallAdvisor** | Implement **StreamAdvisor** as well for `.stream()` |
+| Log order looks reversed | Response unwinds in stack order | Map out before/after clearly according to **getOrder()** |
+| Two Advisors run in inconsistent order | Equal **getOrder()** values | Assign distinct order values whenever order matters |
+| Stream stalls or blocks | Calling **block()** or blocking I/O inside an operator | Use non-blocking APIs or an appropriate scheduler |
+| Missing final log when user cancels stream | Logging only in **doOnComplete** | Use **doFinally** to observe cancel/error/complete |
+| ChatMemory history not updated | Memory Advisor skipped, missing conversation ID, or incomplete stream | Verify Advisor wiring, ID presence, and stream lifecycle |
+| Messages saved twice | Custom Advisor/service writes alongside memory advisor | Establish one write owner and idempotency |
+| Sensitive data appears in logs | Logging raw requests/responses containing prompts/history | Switch to metrics and minimal metadata |
+| Tool call outputs missing from audit | Advisor sits outside tool loop or framework omits intermediate messages there | Verify order and audit hooks for your version |
 
-## 13. Bài thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Dự đoán thứ tự chain
+### Exercise 1 — Predict Chain Order
 
-Cho ba Advisor **A(order=5)**, **B(order=10)** và **C(order=30)**, đều gọi **nextCall(request)** đúng một lần và ghi sự kiện **before/after**.
+Given three Advisors **A(order=5)**, **B(order=10)**, and **C(order=30)**, each calling **nextCall(request)** once and recording **before/after** events.
 
-Hãy viết thứ tự sự kiện trước và sau khi ChatModel trả về. Sau đó thay order của C thành 1 và dự đoán lại. Giải thích vì sao **đảo thứ tự Advisor** có thể làm thay đổi dữ liệu mà mỗi Advisor nhìn thấy.
+Write down the event sequence before and after `ChatModel` returns. Then change C's order to 1 and predict again. Explain why **reordering Advisors** can change the data each Advisor sees.
 
-**Đáp án kiểm tra:** với order ban đầu, request đi A → B → C → model; response về C → B → A. Khi C có order 1, C đứng ngoài A và B.
+**Check answer:** with the original orders, requests flow A → B → C → model; responses return C → B → A. Once C has order 1, C wraps both A and B.
 
-### Bài 2 — Xây một CallAdvisor
+### Exercise 2 — Build a CallAdvisor
 
-Tạo class **DurationCallAdvisor** implement CallAdvisor, đặt getOrder() bằng 100, đo thời gian từ trước khi gọi **nextCall** đến sau khi phản hồi trở về. Ghi thời gian ngay cả khi downstream ném exception.
+Create **DurationCallAdvisor** implementing `CallAdvisor` with `getOrder()` returning 100, measuring time from before calling **nextCall** until the response returns. Record duration even when downstream throws an exception.
 
-**Tiêu chí đạt:** mọi đường đi đều ghi metric phù hợp, không lộ prompt, ngoại lệ tiếp tục được truyền lên caller.
+**Passing criteria:** every path records appropriate metrics without exposing the prompt, and exceptions continue propagating to the caller.
 
-### Bài 3 — Xây StreamAdvisor tương ứng
+### Exercise 3 — Build the Matching StreamAdvisor
 
-Tạo **DurationStreamAdvisor** implement StreamAdvisor, dùng **Flux.defer**, **nextStream**, **doOnNext** và **doFinally**. Viết kiểm thử cho hoàn tất thành công, lỗi và cancellation.
+Create **DurationStreamAdvisor** implementing `StreamAdvisor`, using **Flux.defer**, **nextStream**, **doOnNext**, and **doFinally**. Write tests covering normal completion, errors, and cancellation.
 
-**Tiêu chí đạt:** không sử dụng **block()** hoặc tự **subscribe()** trong Advisor; số lần gọi downstream được kiểm soát.
+**Passing criteria:** no **block()** or internal **subscribe()** inside the Advisor; downstream invocation count is strictly controlled.
 
-### Bài 4 — Thêm MessageChatMemoryAdvisor
+### Exercise 4 — Add MessageChatMemoryAdvisor
 
-Tạo ChatMemory có maxMessages = 6; đăng ký MessageChatMemoryAdvisor cùng một custom logging Advisor. Gửi hai câu trong cùng conversation ID, rồi đổi ID. Quan sát lịch sử theo từng ID và order các Advisor.
+Create a `ChatMemory` with `maxMessages = 6`; register `MessageChatMemoryAdvisor` alongside a custom logging Advisor. Send two turns under the same conversation ID, then switch IDs. Inspect history per ID and Advisor ordering.
 
-**Tiêu chí đạt:** hội thoại khác ID không trộn lịch sử; Advisor tùy biến không chặn chuỗi và không ghi trùng message.
+**Passing criteria:** different conversation IDs never mix history; the custom Advisor neither blocks the chain nor causes duplicate message writes.
 
-### Bài 5 — Phân tích yêu cầu sử dụng công cụ
+### Exercise 5 — Analyze a Tool-Calling Request
 
-Giả sử một request gọi công cụ hai lần trước phản hồi cuối cùng. Hãy xác định custom Advisor cần đứng **trong hay ngoài** ToolCallingAdvisor để đo mỗi vòng gọi công cụ. Nêu những dữ liệu không nên ghi log và những điểm cần xác minh bằng kiểm thử.
+Suppose a request invokes a tool twice before the final answer. Determine whether your custom Advisor must sit **inside or outside** `ToolCallingAdvisor` to measure each tool-calling round. Identify what data must not be logged and what must be verified via tests.
 
-**Tiêu chí đạt:** phân biệt được số lần gọi model/tool trong một lượt với số lần người dùng gửi request.
+**Passing criteria:** clearly distinguish model/tool call count within one turn from user request count.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **nextCall** và **nextStream** khác nhau về kiểu trả về và thời điểm thực thi như thế nào?
-2. Vì sao **CallAdvisorChain** không thể thay thế tùy ý cho **StreamAdvisorChain**?
-3. Advisor với getOrder() = 10 chạy ở đâu so với Advisor getOrder() = 20?
-4. Vì sao Advisor đầu tiên nhận request cũng thường là Advisor cuối cùng nhận response?
-5. Điều gì xảy ra nếu một Advisor không gọi tiếp phần tử tiếp theo?
-6. Tại sao gọi nextCall nhiều lần có thể gây lỗi về chi phí và tính nhất quán?
-7. Vì sao tránh **block()** và **subscribe()** bên trong StreamAdvisor?
-8. **doFinally** cho biết điều gì mà **doOnComplete** không bao quát?
-9. Khi có ChatMemory và Vector Store, vì sao thứ tự Advisor quan trọng?
-10. Làm sao kiểm tra thứ tự thực thi mà không cần dựa vào phản hồi ngẫu nhiên của mô hình?
-11. Vì sao việc log toàn bộ ChatClientRequest và ChatClientResponse có nguy cơ lộ dữ liệu?
-12. Tại sao vị trí Advisor so với tool-call loop ảnh hưởng thông tin quan sát được?
+1. How do **nextCall** and **nextStream** differ in return type and execution timing?
+2. Why cannot **CallAdvisorChain** be used interchangeably with **StreamAdvisorChain**?
+3. Where does an Advisor with `getOrder() = 10` run relative to one with `getOrder() = 20`?
+4. Why is the first Advisor to receive a request usually the last Advisor to receive the response?
+5. What happens if an Advisor skips calling the next element in the chain?
+6. Why can calling `nextCall` multiple times cause cost and consistency bugs?
+7. Why should **block()** and **subscribe()** be avoided inside a `StreamAdvisor`?
+8. What does **doFinally** reveal that **doOnComplete** misses?
+9. When combining `ChatMemory` and a `VectorStore`, why does Advisor order matter?
+10. How can you test execution order without relying on non-deterministic model text?
+11. Why does logging full `ChatClientRequest` and `ChatClientResponse` objects risk data exposure?
+12. Why does Advisor placement relative to the tool-call loop affect what telemetry is observed?
 
-## 15. Tổng kết
+## 15. Summary
 
-Trong chuỗi Advisor của Spring AI, **nextCall(request)** chuyển yêu cầu đồng bộ tới phần tử kế tiếp và trả về một **ChatClientResponse**; **nextStream(request)** chuyển yêu cầu streaming và trả về **Flux<ChatClientResponse>**. Hai phương thức là điểm nối quan trọng để custom Advisor tham gia luồng xử lý ChatClient. Với nhiều Advisor, **getOrder() nhỏ chạy trước ở chiều request** và phản hồi trở về theo **thứ tự ngược**.
+In Spring AI's Advisor chain, **nextCall(request)** forwards a synchronous request to the next element and returns a single **ChatClientResponse**; **nextStream(request)** forwards a streaming request and returns a **Flux<ChatClientResponse>**. Both methods are the essential seams where custom Advisors join the `ChatClient` pipeline. Across multiple Advisors, **smaller `getOrder()` values run first on the request path**, and responses return in **reverse order**.
 
-Khi viết Advisor, hãy quyết định rõ **trước khi chuyển tiếp cần làm gì, có biến đổi request hay không và xử lý response như thế nào**. Trong nhánh stream, xử lý tín hiệu complete/error/cancel bằng các Reactor operator phù hợp, giữ lazy subscription và tránh blocking. Khi ghép với ChatMemory, repository, Vector Store và tool calling, kiểm tra order và tác động side effect để bảo đảm đúng ngữ cảnh, quyền truy cập, tính nhất quán và chi phí.
+When writing an Advisor, explicitly decide **what happens before forwarding, whether to mutate the request, and how to handle the response**. On the streaming path, handle complete/error/cancel signals with proper Reactor operators, preserve lazy subscription, and avoid blocking. When integrating `ChatMemory`, repositories, `VectorStore`, and tool calling, verify ordering and side effects to guarantee accurate context, authorization, consistency, and cost control.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): giao diện CallAdvisor, StreamAdvisor, nextCall, nextStream và getOrder.
-- [Spring AI 2.0 Reference — Advisors API](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html): mô hình chuỗi và các ví dụ implementation.
-- [Spring AI Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): ảnh hưởng của vị trí Advisor trong vòng gọi công cụ.
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): khai báo Advisor trong ChatClient và phương thức call/stream.
+- [Spring AI Reference — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor`, `nextCall`, `nextStream`, and `getOrder`.
+- [Spring AI 2.0 Reference — Advisors API](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html): chain model and implementation examples.
+- [Spring AI Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): impact of Advisor placement inside the tool-calling loop.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): registering Advisors on `ChatClient` and `call`/`stream` methods.

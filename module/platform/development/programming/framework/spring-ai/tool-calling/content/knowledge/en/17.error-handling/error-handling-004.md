@@ -1,62 +1,62 @@
-# Kiểm tra hành vi với checked exception, runtime exception và Error
+# Verifying Behavior with Checked Exceptions, Runtime Exceptions, and Errors
 
-Khi một tool thất bại, Spring AI không xử lý mọi loại throwable theo cùng một cách. `DefaultToolExecutionExceptionProcessor` mặc định chuyển thông điệp của nguyên nhân thuộc `RuntimeException` thành tool result để mô hình có thể phản hồi hoặc thử bước khác. Checked exception và `Error` được propagate về phía caller. Quy tắc này giúp phân biệt lỗi nghiệp vụ có thể diễn giải trong hội thoại với lỗi kỹ thuật hoặc lỗi nghiêm trọng cần ứng dụng xử lý.
+When a tool fails, Spring AI does not treat every throwable the same way. `DefaultToolExecutionExceptionProcessor` defaults to converting messages from causes that are instances of `RuntimeException` into tool results so the model can respond or try another step. Checked exceptions and `Error` are propagated to the caller. This rule separates business errors that can be explained in conversation from technical or severe errors that the application must handle.
 
-Trong module `SPRING_AI_TOOL_CALLING`, callback vẫn là nơi ứng dụng thực thi dịch vụ nghiệp vụ. Việc một lỗi được gửi lại mô hình không có nghĩa mô hình được phép tự sửa quyền, bỏ qua validation hoặc lặp một thao tác ghi. Ứng dụng phải chọn loại exception có chủ đích, giữ cause gốc để điều tra và chỉ đưa thông điệp đã được làm sạch vào hội thoại.
+In the `SPRING_AI_TOOL_CALLING` module, callbacks remain where the application executes business services. Returning an error to the model does not mean the model is permitted to alter permissions, bypass validation, or repeat a write operation. The application must choose exception types deliberately, preserve the underlying cause for investigation, and only place sanitized messages into the conversation.
 
-## 1. Ba nhóm throwable trong Java
+## 1. The Three Throwable Categories in Java
 
-Java chia lỗi và ngoại lệ thành ba nhóm thường gặp:
+Java divides errors and exceptions into three common categories:
 
-| Nhóm | Đặc điểm | Ví dụ | Hướng xử lý điển hình |
+| Category | Characteristics | Examples | Typical handling approach |
 |---|---|---|---|
-| Checked exception | Compiler yêu cầu catch hoặc khai báo `throws` | `IOException`, `SQLException` | Propagate tới caller hoặc ánh xạ có chủ đích sang lỗi runtime an toàn |
-| `RuntimeException` | Không bắt buộc khai báo/catch; thường biểu diễn lỗi nghiệp vụ, input hoặc trạng thái | `IllegalArgumentException`, `IllegalStateException`, `AccessDeniedException` | Có thể gửi thông điệp an toàn về mô hình theo processor mặc định |
-| `Error` | Lỗi nghiêm trọng ở JVM hoặc môi trường chạy; ứng dụng thường không thể phục hồi tại chỗ | `OutOfMemoryError`, `StackOverflowError`, `LinkageError` | Để propagate; không biến thành lỗi nghiệp vụ cho mô hình |
+| Checked exception | Compiler requires catching or declaring `throws` | `IOException`, `SQLException` | Propagate to caller or intentionally map to a safe runtime error |
+| `RuntimeException` | Not required to be declared/caught; usually represents business, input, or state errors | `IllegalArgumentException`, `IllegalStateException`, `AccessDeniedException` | Can return a safe message to the model under the default processor |
+| `Error` | Severe JVM or runtime environment failure; the application usually cannot recover in place | `OutOfMemoryError`, `StackOverflowError`, `LinkageError` | Let propagate; do not turn into a business error for the model |
 
-`ToolExecutionException` là một `RuntimeException` của Spring AI dùng làm wrapper ở ranh giới thực thi tool. Vì vậy cần phân biệt kiểu của wrapper với kiểu của `cause` bên trong. Processor mặc định dựa trên nguyên nhân mà wrapper giữ lại để quyết định trả chuỗi hay ném exception.
+`ToolExecutionException` is a Spring AI `RuntimeException` used as a wrapper at the tool execution boundary. Therefore, you must distinguish the wrapper's type from the type of the inner `cause`. The default processor inspects the cause held by the wrapper to decide whether to return a string or throw an exception.
 
-## 2. Vị trí xử lý exception trong tool calling
+## 2. Where Exceptions Are Processed in Tool Calling
 
-Khi callback thực thi thất bại, Spring AI có thể đóng gói lỗi thành `ToolExecutionException`, giữ `ToolDefinition` của công cụ và throwable gốc làm cause. `DefaultToolCallingManager` chuyển wrapper đó tới `ToolExecutionExceptionProcessor`.
+When a callback fails during execution, Spring AI can wrap the failure in `ToolExecutionException`, retaining the tool's `ToolDefinition` and the original throwable as the cause. `DefaultToolCallingManager` passes that wrapper to `ToolExecutionExceptionProcessor`.
 
 ```mermaid
 flowchart TD
-    A[ToolCallback.call] --> B{Callback thực thi}
-    B -->|Thành công| C[Result converter]
+    A[ToolCallback.call] --> B{Callback executes}
+    B -->|Succeeds| C[Result converter]
     C --> D[Tool response String]
-    B -->|Ném ToolExecutionException| E[ToolExecutionExceptionProcessor]
-    B -->|Ném exception khác hoặc Error trực tiếp| F[Propagate khỏi nhánh processor]
-    E --> G{Cause thuộc nhóm nào?}
+    B -->|Throws ToolExecutionException| E[ToolExecutionExceptionProcessor]
+    B -->|Throws other exception or Error directly| F[Propagates outside processor branch]
+    E --> G{Which category is the cause?}
     G -->|RuntimeException| H{alwaysThrow / allowlist?}
-    H -->|Không| I[Trả message về tool response]
-    H -->|Có| J[Ném exception lên caller]
+    H -->|No| I[Return message as tool response]
+    H -->|Yes| J[Throw exception to caller]
     G -->|Checked exception| J
     G -->|Error| J
-    I --> K[Mô hình nhận tool result]
+    I --> K[Model receives tool result]
     J --> L[Application error handling]
 ```
 
-`ToolExecutionExceptionProcessor` chỉ xử lý `ToolExecutionException` mà tool callback ném ra. Trong implementation mặc định, `DefaultToolCallingManager` bắt đúng loại wrapper này quanh `ToolCallback.call(...)`. Một custom callback ném trực tiếp `IllegalStateException` hoặc `Error` mà không đóng gói có thể đi ra ngoài nhánh processor. Phương thức `ToolCallback.call(...)` không khai báo checked exception, vì vậy checked cause cần được giữ trong `ToolExecutionException` nếu muốn processor phân loại nó. Nếu tự triển khai `ToolCallback`, hãy tuân thủ hợp đồng: bọc lỗi thực thi bằng `ToolExecutionException` khi muốn Spring AI áp dụng chính sách tool error.
+`ToolExecutionExceptionProcessor` only processes `ToolExecutionException` thrown by a tool callback. In the default implementation, `DefaultToolCallingManager` catches this exact wrapper type around `ToolCallback.call(...)`. A custom callback throwing `IllegalStateException` or `Error` directly without wrapping may bypass the processor branch. Because `ToolCallback.call(...)` does not declare checked exceptions, checked causes must be carried inside `ToolExecutionException` if you want the processor to classify them. When implementing `ToolCallback` yourself, adhere to the contract: wrap execution failures in `ToolExecutionException` when you want Spring AI to apply tool error policies.
 
-## 3. Hành vi mặc định của DefaultToolExecutionExceptionProcessor
+## 3. Default Behavior of DefaultToolExecutionExceptionProcessor
 
-Khi dùng Spring Boot Starter, Spring AI tự cấu hình `DefaultToolExecutionExceptionProcessor`. Với cấu hình mặc định `alwaysThrow=false`, hành vi được mô tả như sau:
+When using the Spring Boot Starter, Spring AI auto-configures `DefaultToolExecutionExceptionProcessor`. With the default `alwaysThrow=false` configuration, behavior is as follows:
 
-| Cause trong `ToolExecutionException` | Hành vi mặc định | Mô hình nhận lỗi? |
+| Cause inside `ToolExecutionException` | Default behavior | Does model receive error? |
 |---|---|---|
-| `RuntimeException` | Lấy thông điệp của exception và trả về dưới dạng tool result | Có |
-| Checked exception | Ném `ToolExecutionException` lên caller, giữ cause | Không |
-| `Error` | Ném `ToolExecutionException` lên caller, giữ cause | Không |
-| Runtime exception nằm trong `rethrowExceptions` allowlist | Unwrap và ném runtime exception đó | Không |
-| Bất kỳ nhóm lỗi nào khi `alwaysThrow=true` | Ném exception thay vì trả thông điệp | Không |
+| `RuntimeException` | Extracts exception message and returns it as a tool result | Yes |
+| Checked exception | Throws `ToolExecutionException` to caller, preserving cause | No |
+| `Error` | Throws `ToolExecutionException` to caller, preserving cause | No |
+| Runtime exception in `rethrowExceptions` allowlist | Unwraps and rethrows that runtime exception | No |
+| Any error category when `alwaysThrow=true` | Throws exception instead of returning a message | No |
 
-Hai điểm quan trọng:
+Two key points:
 
-- `alwaysThrow=false` không có nghĩa mọi lỗi đều được gửi cho mô hình. Checked exception và `Error` vẫn được propagate theo quy tắc mặc định.
-- `alwaysThrow=true` mở rộng hành vi propagate cho cả runtime exception, bao gồm lỗi nghiệp vụ vốn có thể gửi về mô hình.
+- `alwaysThrow=false` does not mean every error is sent to the model. Checked exceptions and `Error` still propagate under the default rule.
+- `alwaysThrow=true` extends propagation to runtime exceptions as well, including business errors that could otherwise be sent to the model.
 
-Property điều khiển hành vi `alwaysThrow`:
+Property controlling `alwaysThrow` behavior:
 
 ```yaml
 spring:
@@ -65,9 +65,9 @@ spring:
       throw-exception-on-error: false
 ```
 
-Giá trị mặc định là `false`. Đổi thành `true` nếu ứng dụng muốn nhận tool execution exception ở tầng caller và tự quyết định HTTP response, retry hoặc workflow tiếp theo.
+The default value is `false`. Change it to `true` if the application wants to receive tool execution exceptions at the caller layer and decide the HTTP response, retry, or next workflow step itself.
 
-Có thể cấu hình processor bằng Java:
+You can configure the processor in Java:
 
 ```java
 @Bean
@@ -76,18 +76,18 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
 }
 ```
 
-Khi khai báo bean riêng, bean đó thay thế processor mặc định do auto-configuration cung cấp. Hãy bảo đảm cấu hình này được dùng nhất quán ở tất cả nơi tạo `ToolCallingManager`.
+When declaring a custom bean, that bean replaces the default processor provided by auto-configuration. Ensure this configuration is used consistently everywhere `ToolCallingManager` is created.
 
-## 4. Runtime exception: khi nào gửi lỗi về mô hình?
+## 4. Runtime Exceptions: When to Return Errors to the Model?
 
-Runtime exception phù hợp với lỗi mà mô hình có thể giải thích hoặc giúp người dùng sửa yêu cầu, ví dụ:
+Runtime exceptions fit errors that the model can explain or help the user fix, for example:
 
-- Mã đơn hàng không đúng định dạng.
-- Tài nguyên không tồn tại trong phạm vi truy cập.
-- Trạng thái nghiệp vụ không cho phép hành động.
-- Một tham số bắt buộc thiếu hoặc không hợp lệ.
+- An order ID has an invalid format.
+- A resource does not exist within the accessible scope.
+- Business state forbids the action.
+- A required parameter is missing or invalid.
 
-Ví dụ phương thức `@Tool` chuyển lỗi nghiệp vụ sang runtime exception có thông điệp an toàn:
+Example `@Tool` method converting a business error into a runtime exception with a safe message:
 
 ```java
 public final class OrderNotFoundException extends RuntimeException {
@@ -106,44 +106,44 @@ public class OrderTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng theo mã đơn hàng.")
+    @Tool(description = "Look up order status by order ID.")
     public OrderStatusView getOrderStatus(String orderId) {
         try {
             return orderQueryService.findStatus(orderId);
         }
         catch (OrderNotFoundDomainException ex) {
             throw new OrderNotFoundException(
-                    "Không tìm thấy đơn hàng trong phạm vi truy cập.", ex);
+                    "Order not found within the accessible scope.", ex);
         }
     }
 }
 ```
 
-Với runtime exception này, processor mặc định có thể trả thông điệp đã làm sạch về mô hình. Mô hình có thể thông báo rằng không tìm thấy đơn hàng hoặc yêu cầu người dùng kiểm tra mã.
+With this runtime exception, the default processor can return the sanitized message to the model. The model can inform the user that the order was not found or ask them to check the ID.
 
-Không ném `new RuntimeException(ex.getMessage())` cho mọi lỗi một cách máy móc. Thông điệp của driver, database hoặc thư viện có thể chứa SQL, hostname, đường dẫn, ID nội bộ hoặc dữ liệu nhạy cảm. Hãy ánh xạ lỗi đã biết sang thông điệp công khai; lỗi không dự kiến nên có thông điệp chung và được ghi log ở server.
+Do not mechanically throw `new RuntimeException(ex.getMessage())` for every error. Messages from drivers, databases, or libraries can contain SQL, hostnames, paths, internal IDs, or sensitive data. Map known errors to public messages; unexpected errors should use a generic message and be logged on the server.
 
-## 5. Checked exception: mặc định propagate về caller
+## 5. Checked Exceptions: Propagate to the Caller by Default
 
-Checked exception thường đại diện cho lỗi kỹ thuật mà ứng dụng cần quyết định cách phục hồi, chẳng hạn lỗi đọc file, lỗi I/O hoặc một API khai báo checked exception. Processor mặc định không chuyển những lỗi này thành tool result cho mô hình.
+Checked exceptions usually represent technical failures where the application must decide how to recover, such as file read errors, I/O failures, or APIs declaring checked exceptions. The default processor does not convert these errors into tool results for the model.
 
-Ví dụ một service khai báo `IOException`:
+Example service declaring `IOException`:
 
 ```java
-@Tool(description = "Đọc nội dung tài liệu theo mã tài liệu.")
+@Tool(description = "Read document content by document ID.")
 public DocumentSummary readDocument(String documentId) throws IOException {
     return documentService.readSummary(documentId);
 }
 ```
 
-Nếu lỗi checked được giữ làm cause của `ToolExecutionException`, processor mặc định ném wrapper lên caller. Tùy loại callback và cơ chế reflection/proxy, caller có thể thấy wrapper hoặc một exception wrapper khác ở tầng trên; khi điều tra cần kiểm tra cause chain thay vì giả định top-level exception luôn là `IOException`.
+If a checked error is kept as the cause of `ToolExecutionException`, the default processor throws the wrapper to the caller. Depending on the callback type and reflection/proxy mechanics, the caller may see the wrapper or another higher-level wrapper exception; when investigating, inspect the cause chain rather than assuming the top-level exception is always `IOException`.
 
-Caller có thể xử lý ở application boundary:
+The caller can handle it at the application boundary:
 
 ```java
 try {
     return chatClient.prompt()
-            .user("Tóm tắt tài liệu DOC-2048")
+            .user("Summarize document DOC-2048")
             .tools(documentTools)
             .call()
             .content();
@@ -152,56 +152,56 @@ catch (ToolExecutionException ex) {
     Throwable cause = ex.getCause();
     log.error("Tool '{}' failed", ex.getToolDefinition().name(), ex);
     throw new DocumentToolUnavailableException(
-            "Không thể đọc tài liệu lúc này.", cause);
+            "Unable to read the document right now.", cause);
 }
 ```
 
-Ví dụ giả định exception đi ra ở dạng `ToolExecutionException`; nếu callback/proxy đang dùng có wrapper khác, hãy bắt loại exception tại ranh giới ứng dụng phù hợp và kiểm tra cause chain. Không đưa nguyên văn thông điệp checked exception hoặc stack trace vào response HTTP hay tool response.
+This example assumes the exception surfaces as `ToolExecutionException`; if the callback/proxy in use introduces another wrapper, catch the appropriate exception type at the application boundary and inspect the cause chain. Never expose raw checked exception messages or stack traces in HTTP responses or tool responses.
 
-Nếu muốn mô hình nhận một lỗi checked có thể giải thích, hãy chuyển đổi nó thành một runtime exception nghiệp vụ có thông điệp an toàn ngay trong tool method hoặc service adapter. Chỉ làm vậy khi đó là quyết định nghiệp vụ có chủ đích. Với lỗi hạ tầng cần caller retry, circuit breaker hoặc trả HTTP 5xx, giữ checked exception để nó propagate là lựa chọn phù hợp.
+If you want the model to receive an explainable checked error, convert it into a business runtime exception with a safe message right inside the tool method or service adapter. Only do this as a deliberate business decision. For infrastructure failures requiring caller retries, circuit breakers, or HTTP 5xx responses, keeping the checked exception propagating is the right choice.
 
-## 6. Error: không biến lỗi JVM thành tool message
+## 6. Error: Do Not Turn JVM Errors into Tool Messages
 
-`Error` khác exception thông thường. Các ví dụ gồm:
+`Error` differs from ordinary exceptions. Examples include:
 
-- `OutOfMemoryError`: JVM không còn đủ bộ nhớ.
-- `StackOverflowError`: ngăn xếp lời gọi bị tràn.
-- `LinkageError`: lỗi liên kết class hoặc dependency.
-- `ExceptionInInitializerError`: lỗi trong quá trình khởi tạo class.
+- `OutOfMemoryError`: the JVM is out of memory.
+- `StackOverflowError`: the call stack overflowed.
+- `LinkageError`: class or dependency linkage failure.
+- `ExceptionInInitializerError`: failure during class initialization.
 
-Không nên bắt `Error` rồi chuyển thành `RuntimeException` để mô hình tiếp tục hội thoại. Một số lỗi có thể khiến trạng thái process hoặc classloader không còn đáng tin. Hãy để Error propagate và dùng cơ chế giám sát/restart phù hợp.
+Never catch `Error` and convert it into a `RuntimeException` to keep the conversation going. Some errors leave process state or the classloader untrustworthy. Let `Error` propagate and rely on proper monitoring/restart mechanisms.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 try {
     return criticalService.execute();
 }
 catch (Throwable ex) {
-    // Không làm: che cả Error và biến lỗi nghiêm trọng thành tool message.
+    // Do not do this: hides Error and turns severe failures into tool messages.
     throw new RuntimeException("Tool failed", ex);
 }
 ```
 
-Nếu custom callback cần đóng gói exception nghiệp vụ, chỉ bắt những loại exception đã dự kiến. Không bắt `Throwable` hoặc `Error` để xử lý như lỗi thông thường.
+If a custom callback must wrap business exceptions, catch only expected exception types. Never catch `Throwable` or `Error` to handle as routine errors.
 
-## 7. ToolExecutionException là wrapper, không phải loại lỗi nghiệp vụ
+## 7. ToolExecutionException Is a Wrapper, Not a Business Error Type
 
-`ToolExecutionException` kế thừa `RuntimeException` và có constructor nhận `ToolDefinition` cùng `Throwable cause`:
+`ToolExecutionException` extends `RuntimeException` and has a constructor taking `ToolDefinition` and `Throwable cause`:
 
 ```java
 throw new ToolExecutionException(toolDefinition, cause);
 ```
 
-Wrapper cung cấp:
+The wrapper provides:
 
-- `getToolDefinition()`: tên và định nghĩa tool đã thất bại.
-- `getCause()`: exception hoặc Error nguyên nhân.
-- `getMessage()`: thường lấy thông điệp từ cause trong constructor.
+- `getToolDefinition()`: name and definition of the failed tool.
+- `getCause()`: the underlying exception or `Error` cause.
+- `getMessage()`: typically derived from the cause in the constructor.
 
-Không phân loại mọi lỗi chỉ bằng `exception instanceof RuntimeException`, vì `ToolExecutionException` luôn là runtime wrapper. Processor cần xem `exception.getCause()` để phân biệt runtime, checked và Error. Khi tự viết processor, hãy giữ nguyên cause và tránh làm mất loại exception ban đầu.
+Do not classify all errors simply via `exception instanceof RuntimeException`, because `ToolExecutionException` is always a runtime wrapper. Processors must inspect `exception.getCause()` to distinguish runtime exceptions, checked exceptions, and `Error`. When writing a custom processor, preserve the cause and avoid losing the original exception type.
 
-Ví dụ helper tạo wrapper cho custom callback:
+Example helper creating the wrapper for a custom callback:
 
 ```java
 private ToolExecutionException toolFailure(Throwable cause) {
@@ -209,9 +209,9 @@ private ToolExecutionException toolFailure(Throwable cause) {
 }
 ```
 
-## 8. Custom ToolCallback phải bọc lỗi đúng hợp đồng
+## 8. Custom ToolCallback Must Wrap Errors Per Contract
 
-`DefaultToolCallingManager` gọi `ToolCallback.call(...)` và bắt `ToolExecutionException` để chuyển sang processor. Nếu tự triển khai `ToolCallback`, hãy bọc lỗi dự kiến bằng `ToolExecutionException`.
+`DefaultToolCallingManager` calls `ToolCallback.call(...)` and catches `ToolExecutionException` to pass to the processor. If implementing `ToolCallback` yourself, wrap expected failures in `ToolExecutionException`.
 
 ```java
 public final class InventoryTool implements ToolCallback {
@@ -242,29 +242,29 @@ public final class InventoryTool implements ToolCallback {
             throw new ToolExecutionException(
                     toolDefinition,
                     new IllegalArgumentException(
-                            "Mã sản phẩm không hợp lệ.", ex));
+                            "Invalid product SKU.", ex));
         }
         catch (IOException ex) {
             throw new ToolExecutionException(toolDefinition, ex);
         }
-        // Không catch Error. Không catch Throwable.
+        // Do not catch Error. Do not catch Throwable.
     }
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `IllegalArgumentException` là runtime cause, vì vậy processor mặc định có thể gửi thông điệp an toàn về mô hình.
-- `IOException` là checked cause, vì vậy processor mặc định propagate `ToolExecutionException` về caller.
-- `Error` không bị callback bắt và được để lan truyền.
+- `IllegalArgumentException` is a runtime cause, so the default processor can return the safe message to the model.
+- `IOException` is a checked cause, so the default processor propagates `ToolExecutionException` to the caller.
+- `Error` is not caught by the callback and is allowed to propagate.
 
-Nếu custom callback không bọc lỗi thành `ToolExecutionException`, processor không được gọi cho lỗi đó. Hãy kiểm tra cả đường thực thi của callback tùy chỉnh và các lỗi xảy ra trước khi `call()` bắt đầu, chẳng hạn lỗi phân giải tên tool hoặc lỗi parse ở một adapter khác.
+If a custom callback fails to wrap an error in `ToolExecutionException`, the processor is not invoked for that error. Test both the custom callback's execution path and errors occurring before `call()` starts, such as tool name resolution failures or parsing errors in another adapter.
 
-## 9. Luật allowlist: runtime exception nào phải được ném lên caller?
+## 9. Allowlist Rules: Which Runtime Exceptions Must Be Thrown to the Caller?
 
-Không phải runtime exception nào cũng nên gửi cho mô hình. Ví dụ `AccessDeniedException`, lỗi optimistic locking hoặc một lỗi cần dừng workflow có thể cần propagate để tầng ứng dụng xử lý.
+Not every runtime exception should be sent to the model. For instance, `AccessDeniedException`, optimistic locking failures, or an error requiring workflow termination may need to propagate for the application layer to handle.
 
-`DefaultToolExecutionExceptionProcessor.Builder.rethrowExceptions(...)` nhận allowlist các loại `RuntimeException` cần được unwrap và ném lại:
+`DefaultToolExecutionExceptionProcessor.Builder.rethrowExceptions(...)` accepts an allowlist of `RuntimeException` classes to unwrap and rethrow:
 
 ```java
 @Bean
@@ -278,16 +278,16 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
 }
 ```
 
-Allowlist khớp với loại exception đang được giữ làm cause trong `ToolExecutionException`. Nếu callback bọc `AccessDeniedException` bên trong một `ToolFailure` riêng, processor nhìn thấy `ToolFailure` là cause trực tiếp; allowlist `AccessDeniedException.class` sẽ không tự tìm sâu mọi cấp của cause chain. Trong trường hợp đó, hãy thiết kế wrapper hoặc custom processor rõ ràng để giữ đúng chính sách.
+The allowlist matches the exception type held directly as the cause inside `ToolExecutionException`. If a callback wraps `AccessDeniedException` inside a custom `ToolFailure`, the processor sees `ToolFailure` as the direct cause; allowlisting `AccessDeniedException.class` will not automatically search arbitrarily deep in the cause chain. In that case, design the wrapper or custom processor explicitly to enforce the policy.
 
-`rethrowExceptions` chỉ dành cho runtime exception. Checked exception và `Error` đã propagate theo mặc định. Không dùng allowlist để cố xử lý `Error` như lỗi có thể khôi phục.
+`rethrowExceptions` is only for runtime exceptions. Checked exceptions and `Error` already propagate by default. Do not use the allowlist to try treating `Error` as a recoverable error.
 
-## 10. Chọn giữa alwaysThrow và gửi lỗi về mô hình
+## 10. Choosing Between alwaysThrow and Returning Errors to the Model
 
-Có thể cấu hình theo từng môi trường:
+You can configure this per environment:
 
 ```yaml
-# Ví dụ: cho phép lỗi runtime đã được làm sạch quay lại mô hình.
+# Example: allow sanitized runtime errors to return to the model.
 spring:
   ai:
     tools:
@@ -295,21 +295,21 @@ spring:
 ```
 
 ```yaml
-# Ví dụ: mọi ToolExecutionException, kể cả runtime, đi lên caller.
+# Example: all ToolExecutionException instances, including runtime, go to the caller.
 spring:
   ai:
     tools:
       throw-exception-on-error: true
 ```
 
-| Chính sách | Dùng khi |
+| Policy | When to use |
 |---|---|
-| `alwaysThrow=false` và không allowlist | Lỗi runtime có thể giải thích trong hội thoại; checked/Error vẫn propagate |
-| `alwaysThrow=false` và có allowlist | Một số runtime exception cần dừng workflow; runtime còn lại được gửi về mô hình |
-| `alwaysThrow=true` | Ứng dụng muốn xử lý tất cả tool execution failures ở caller, không để mô hình tiếp tục từ lỗi |
-| Custom `ToolExecutionExceptionProcessor` | Cần ánh xạ từng mã lỗi sang thông điệp an toàn hoặc chính sách propagate riêng |
+| `alwaysThrow=false` with no allowlist | Runtime errors can be explained in conversation; checked/`Error` still propagate |
+| `alwaysThrow=false` with allowlist | Specific runtime exceptions must halt the workflow; remaining runtime errors return to the model |
+| `alwaysThrow=true` | The application wants to handle all tool execution failures at the caller, preventing the model from continuing after errors |
+| Custom `ToolExecutionExceptionProcessor` | Need per-error-code mapping to safe messages or custom propagation policies |
 
-Ví dụ custom processor cho một hợp đồng lỗi riêng:
+Example custom processor for a dedicated error contract:
 
 ```java
 @Bean
@@ -327,11 +327,11 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor(ObjectMapper obj
             }
             catch (JsonProcessingException serializationFailure) {
                 throw new IllegalStateException(
-                        "Không thể tạo error response cho tool.", serializationFailure);
+                        "Unable to create tool error response.", serializationFailure);
             }
         }
 
-        // Checked exception, Error và lỗi không nhận diện: chuyển lên caller.
+        // Checked exceptions, Error, and unrecognized errors: propagate to caller.
         throw exception;
     };
 }
@@ -364,69 +364,69 @@ public final class ToolBusinessException extends RuntimeException {
 public record ToolError(boolean ok, String code, String message, boolean retryable) {}
 ```
 
-Custom processor chỉ chuyển `ToolBusinessException` đã được kiểm soát thành JSON. Các cause khác được propagate. Không trả `cause.getMessage()` trực tiếp nếu nó có thể chứa thông tin nội bộ.
+The custom processor converts only controlled `ToolBusinessException` instances into JSON. All other causes propagate. Never return `cause.getMessage()` directly if it could contain internal details.
 
-## 11. Phân biệt lỗi thực thi với lỗi trước/sau callback
+## 11. Distinguishing Execution Errors from Pre-/Post-Callback Errors
 
-`ToolExecutionExceptionProcessor` không phải bộ xử lý tổng quát cho mọi lỗi của request ChatClient. Nó được gọi ở nhánh `ToolCallback.call(...)` khi callback ném `ToolExecutionException`.
+`ToolExecutionExceptionProcessor` is not a catch-all handler for every `ChatClient` request failure. It is invoked on the `ToolCallback.call(...)` branch when the callback throws `ToolExecutionException`.
 
-| Điểm xảy ra lỗi | Ví dụ | Processor tool có xử lý không? |
+| Failure point | Example | Handled by tool processor? |
 |---|---|---|
-| Model/provider request | Timeout gọi model, authentication provider lỗi | Không; xử lý ở model/client/application layer |
-| Tool resolution | Không tìm thấy callback, tên tool không hợp lệ | Không; xử lý ở resolver/manager/application layer |
-| Parse arguments | JSON sai hoặc không deserialize được | Tùy callback; chỉ qua processor nếu callback đóng gói thành `ToolExecutionException` |
-| Business method | Service ném exception | Có nếu callback đưa lỗi ra dưới dạng `ToolExecutionException` |
-| Custom callback | `call()` ném trực tiếp `IllegalStateException` | Không theo nhánh catch mặc định; cần wrap đúng hợp đồng |
-| Result serialization | Converter/Jackson thất bại | Phụ thuộc callback và nơi exception phát sinh; không giả định mọi lỗi serialize đều được processor xử lý |
-| Application response | Controller không ánh xạ exception | Không; xử lý ở web/API boundary |
+| Model/provider request | Model call timeout, provider auth failure | No; handled at model/client/application layer |
+| Tool resolution | Callback not found, invalid tool name | No; handled at resolver/manager/application layer |
+| Argument parsing | Invalid JSON or deserialization failure | Depends on callback; goes through processor only if callback wraps it in `ToolExecutionException` |
+| Business method | Service throws exception | Yes if callback surfaces the failure as `ToolExecutionException` |
+| Custom callback | `call()` throws `IllegalStateException` directly | Not via default catch branch; must wrap per contract |
+| Result serialization | Converter/Jackson fails | Depends on callback and where exception is raised; do not assume every serialization error goes through processor |
+| Application response | Controller does not map exception | No; handled at web/API boundary |
 
-Điều này giúp tránh chẩn đoán sai khi cấu hình `spring.ai.tools.throw-exception-on-error` mà lỗi vẫn không đi qua processor. Trước hết hãy xác định exception phát sinh ở đâu và có được bọc đúng loại hay không.
+This avoids misdiagnosing why `spring.ai.tools.throw-exception-on-error` is configured yet an error bypasses the processor. First determine where the exception originates and whether it is wrapped properly.
 
-## 12. Bảo vệ thông điệp lỗi gửi về mô hình
+## 12. Protecting Error Messages Returned to the Model
 
-Với runtime cause, processor mặc định gửi thông điệp exception về mô hình. Điều này tiện cho lỗi nghiệp vụ có thể giải thích, nhưng cũng có thể làm lộ dữ liệu nếu thông điệp được tạo từ exception kỹ thuật.
+With runtime causes, the default processor sends the exception message to the model. This is convenient for explainable business errors, but can leak data if messages originate from technical exceptions.
 
-Không đưa các thông tin sau vào exception message:
+Do not put the following information into exception messages:
 
-- SQL, câu truy vấn, tên bảng hoặc cấu trúc database.
-- URL nội bộ, hostname, địa chỉ IP hoặc chi tiết hạ tầng.
-- Token, API key, mật khẩu hoặc thông tin xác thực.
-- Stack trace, đường dẫn filesystem hoặc tên class nội bộ.
-- Dữ liệu cá nhân hoặc dữ liệu của tenant khác.
+- SQL, queries, table names, or database structure.
+- Internal URLs, hostnames, IP addresses, or infrastructure details.
+- Tokens, API keys, passwords, or credentials.
+- Stack traces, filesystem paths, or internal class names.
+- Personal data or another tenant's data.
 
-Hãy tạo runtime exception với thông điệp an toàn:
+Create runtime exceptions with safe messages:
 
 ```java
 throw new ToolBusinessException(
         "DEPENDENCY_UNAVAILABLE",
-        "Dịch vụ tồn kho tạm thời không khả dụng.",
+        "Inventory service is temporarily unavailable.",
         true,
         originalException);
 ```
 
-Giữ `originalException` làm cause để log và tracing phía server. Tool response chỉ chứa thông điệp đã chọn lọc. Nếu lỗi không dự kiến, dùng mã chung như `INTERNAL_ERROR` và để caller/observability lưu cause gốc.
+Keep `originalException` as the cause for server-side logging and tracing. The tool response contains only the curated message. For unexpected errors, use a generic code like `INTERNAL_ERROR` and let the caller/observability record the original cause.
 
-## 13. Retry và xử lý lỗi phải dựa trên loại thao tác
+## 13. Retries and Error Handling Must Depend on Operation Type
 
-Việc gửi runtime error về mô hình không tự động retry tool. Mô hình có thể quyết định gọi lại, nhưng đó là một quyết định hội thoại khác và có thể gây tác động phụ lặp lại.
+Sending a runtime error back to the model does not automatically retry the tool. The model may choose to call it again, which is a separate conversational decision and can repeat side effects.
 
-| Loại lỗi | Có nên retry? | Lưu ý |
+| Error type | Should retry? | Notes |
 |---|---|---|
-| Input không hợp lệ | Không | Yêu cầu mô hình hỏi lại hoặc sửa tham số |
-| Không có quyền | Không | Không để mô hình thử một danh tính hoặc tenant khác |
-| Trạng thái nghiệp vụ không hợp lệ | Thường không | Cần chờ trạng thái thay đổi hoặc người dùng xác nhận lại |
-| Timeout khi đọc dữ liệu | Có thể | Retry có giới hạn, backoff và deadline tổng |
-| Timeout khi ghi dữ liệu | Chỉ khi có idempotency | Trước khi retry phải xác định thao tác đã hoàn tất hay chưa |
-| Checked exception từ hạ tầng | Caller quyết định | Dùng retry/circuit breaker ở service layer nếu phù hợp |
-| `Error` | Không retry trong cùng request | Để lỗi propagate và giám sát process |
+| Invalid input | No | Ask the model to clarify or fix parameters |
+| Insufficient permissions | No | Do not let the model try another identity or tenant |
+| Invalid business state | Usually no | Must wait for state change or user reconfirmation |
+| Timeout on read | Possible | Bounded retries, backoff, and overall deadline |
+| Timeout on write | Only if idempotent | Before retrying, verify whether the operation already completed |
+| Checked exception from infrastructure | Caller decides | Use retry/circuit breaker at service layer if appropriate |
+| `Error` | Do not retry in same request | Let error propagate and monitor process health |
 
-Đối với thao tác ghi, dùng idempotency key do server tạo, transaction phù hợp và audit event. Không dùng việc đổi checked exception thành runtime để kích hoạt model retry tự do.
+For write operations, use server-generated idempotency keys, proper transactions, and audit events. Never convert checked exceptions into runtime exceptions just to trigger unrestricted model retries.
 
-## 14. Kiểm thử ba nhóm exception
+## 14. Testing the Three Exception Categories
 
-Kiểm thử processor riêng giúp xác minh quy tắc phân loại mà không cần gọi model thật.
+Unit-testing the processor in isolation verifies classification rules without calling a real model.
 
-Ví dụ kiểm thử runtime exception được chuyển thành thông điệp:
+Example testing that a runtime exception is converted into a message:
 
 ```java
 @Test
@@ -435,15 +435,15 @@ void returnsRuntimeCauseMessageByDefault() {
             new DefaultToolExecutionExceptionProcessor(false);
     ToolExecutionException exception = new ToolExecutionException(
             toolDefinition,
-            new IllegalArgumentException("Mã đơn hàng không hợp lệ."));
+            new IllegalArgumentException("Invalid order ID."));
 
     String message = processor.process(exception);
 
-    assertThat(message).isEqualTo("Mã đơn hàng không hợp lệ.");
+    assertThat(message).isEqualTo("Invalid order ID.");
 }
 ```
 
-Ví dụ kiểm thử checked exception được propagate:
+Example testing that a checked exception propagates:
 
 ```java
 @Test
@@ -460,7 +460,7 @@ void propagatesCheckedCause() {
 }
 ```
 
-Ví dụ kiểm thử Error không được biến thành tool message:
+Example testing that an `Error` is not turned into a tool message:
 
 ```java
 @Test
@@ -477,7 +477,7 @@ void propagatesErrorCause() {
 }
 ```
 
-Ví dụ kiểm thử `alwaysThrow=true` với runtime exception:
+Example testing `alwaysThrow=true` with a runtime exception:
 
 ```java
 @Test
@@ -494,53 +494,53 @@ void alwaysThrowPropagatesRuntimeCause() {
 }
 ```
 
-Ngoài unit test, cần integration test với `ToolCallingManager` để xác minh:
+Beyond unit tests, add integration tests with `ToolCallingManager` to verify:
 
-1. Callback ném `ToolExecutionException` với runtime cause: tool response chứa thông điệp lỗi.
-2. Callback ném wrapper với checked cause: manager propagate lỗi về caller.
-3. Callback ném wrapper với Error cause: manager không tạo tool response giả như thành công.
-4. Custom callback ném exception thô: xác nhận lỗi không tự động đi qua processor và điều chỉnh callback cho đúng hợp đồng.
-5. Allowlist runtime exception: cause được unwrap và propagate.
-6. Property `throw-exception-on-error=true`: runtime exception cũng propagate.
-7. Thông điệp gửi mô hình không chứa stack trace, SQL, token hoặc thông tin nhạy cảm.
+1. Callback throws `ToolExecutionException` with a runtime cause: tool response contains the error message.
+2. Callback throws wrapper with a checked cause: manager propagates the error to the caller.
+3. Callback throws wrapper with an `Error` cause: manager does not fabricate a successful-looking tool response.
+4. Custom callback throws a raw exception: confirm the error does not automatically go through the processor and adjust the callback to match the contract.
+5. Allowlisted runtime exception: cause is unwrapped and propagated.
+6. `throw-exception-on-error=true` property: runtime exceptions also propagate.
+7. Messages sent to the model contain no stack traces, SQL, tokens, or sensitive data.
 
-Không nên chủ động tạo `OutOfMemoryError` hoặc làm JVM cạn bộ nhớ trong test suite thông thường. Có thể kiểm tra chính sách với một `AssertionError` hoặc một Error giả lập nhẹ, rồi để bài kiểm thử stress/chaos riêng đánh giá hành vi process.
+Do not intentionally trigger `OutOfMemoryError` or exhaust JVM memory in routine test suites. You can verify policy with an `AssertionError` or a lightweight simulated `Error`, leaving process behavior evaluation to dedicated stress/chaos tests.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ `alwaysThrow=false` sẽ gửi mọi exception về mô hình | Checked exception và Error vẫn propagate | Hiểu quy tắc cause type của processor |
-| Phân loại bằng kiểu `ToolExecutionException` | Wrapper luôn là RuntimeException nên dễ nhầm | Kiểm tra `getCause()` |
-| Custom callback ném exception thô | Manager không gọi tool exception processor | Bọc lỗi thực thi bằng `ToolExecutionException` |
-| Bắt `Throwable` rồi chuyển thành RuntimeException | Che giấu lỗi JVM nghiêm trọng | Chỉ bắt exception dự kiến; để Error propagate |
-| Chuyển mọi IOException thành runtime để mô hình thấy | Lộ chi tiết hạ tầng hoặc để model xử lý lỗi không thể phục hồi | Chỉ ánh xạ lỗi checked khi có thông điệp nghiệp vụ an toàn và chủ đích rõ |
-| Cho rằng allowlist xử lý checked exception | Allowlist chỉ nhận các loại RuntimeException | Giữ checked exception ở đường propagate |
-| Allowlist không khớp cause trực tiếp | Runtime exception không được unwrap như dự kiến | Kiểm tra wrapper và cause chain |
-| Gửi `cause.getMessage()` nguyên văn | Có thể lộ SQL, host hoặc bí mật | Dùng safe message và log cause ở server |
-| Retry mọi lỗi do mô hình đề xuất | Có thể lặp giao dịch ghi | Idempotency và retry policy ở service |
+| Assuming `alwaysThrow=false` sends all exceptions to the model | Checked exceptions and `Error` still propagate | Understand the processor's cause-type rules |
+| Classifying by `ToolExecutionException` type | The wrapper is always a `RuntimeException`, causing confusion | Inspect `getCause()` |
+| Custom callback throws raw exceptions | Manager does not invoke the tool exception processor | Wrap execution failures in `ToolExecutionException` |
+| Catching `Throwable` and converting to `RuntimeException` | Masks severe JVM errors | Catch only expected exceptions; let `Error` propagate |
+| Turning every `IOException` into runtime for the model | Leaks infrastructure details or lets model handle unrecoverable errors | Map checked errors only when there is a safe business message and clear intent |
+| Assuming allowlist handles checked exceptions | Allowlist accepts only `RuntimeException` types | Keep checked exceptions on the propagation path |
+| Allowlist misses direct cause | Runtime exception is not unwrapped as expected | Inspect wrappers and cause chains |
+| Returning verbatim `cause.getMessage()` | May leak SQL, hosts, or secrets | Use safe messages and log the cause server-side |
+| Retrying every error suggested by the model | Can duplicate write operations | Enforce idempotency and retry policies in the service |
 
-## 16. Checklist thiết kế exception cho tool
+## 16. Exception Design Checklist for Tools
 
-- Đã xác định lỗi nào là lỗi nghiệp vụ có thể giải thích cho người dùng.
-- Runtime exception gửi về mô hình có thông điệp an toàn và không chứa chi tiết nội bộ.
-- Checked exception được giữ ở đường caller nếu cần retry, circuit breaker hoặc phản hồi HTTP phù hợp.
-- `Error` không bị bắt và chuyển thành lỗi nghiệp vụ.
-- Custom `ToolCallback` bọc lỗi thực thi bằng `ToolExecutionException`.
-- Processor được cấu hình rõ bằng `alwaysThrow`, allowlist hoặc custom policy.
-- Allowlist khớp với cause trực tiếp mà processor thực sự nhận.
-- Caller kiểm tra cause chain và ghi log đầy đủ ở server.
-- Có unit test cho runtime, checked, Error, allowlist và `alwaysThrow`.
-- Có integration test xác minh ToolCallingManager chỉ xử lý `ToolExecutionException` theo đúng hợp đồng.
-- Tool ghi có idempotency và retry giới hạn.
-- Tool response không tiết lộ stack trace, SQL, credential hoặc dữ liệu ngoài quyền.
+- Identified which errors are business errors explainable to the user.
+- Runtime exceptions returned to the model carry safe messages with no internal details.
+- Checked exceptions stay on the caller path when retries, circuit breakers, or appropriate HTTP responses are needed.
+- `Error` is never caught and converted into a business error.
+- Custom `ToolCallback` wraps execution failures in `ToolExecutionException`.
+- Processor is explicitly configured via `alwaysThrow`, allowlist, or custom policy.
+- Allowlist matches the direct cause the processor actually receives.
+- Caller inspects the cause chain and logs full details on the server.
+- Unit tests cover runtime, checked, `Error`, allowlist, and `alwaysThrow`.
+- Integration tests verify `ToolCallingManager` handles only `ToolExecutionException` per contract.
+- Write tools enforce idempotency and bounded retries.
+- Tool responses do not expose stack traces, SQL, credentials, or out-of-scope data.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring AI 2.1 — Tool Calling, Exception Handling](https://docs.spring.io/spring-ai/reference/api/tools.html): hành vi mặc định với RuntimeException, checked exception và Error; property `spring.ai.tools.throw-exception-on-error`.
-- [DefaultToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolExecutionExceptionProcessor.html): constructor `alwaysThrow` và phương thức `process(...)`.
-- [DefaultToolExecutionExceptionProcessor.Builder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolExecutionExceptionProcessor.Builder.html): `alwaysThrow(...)` và allowlist `rethrowExceptions(...)`.
-- [ToolExecutionException API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionException.html): wrapper runtime chứa `ToolDefinition` và `Throwable cause`.
-- [ToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionExceptionProcessor.html): hợp đồng trả error message hoặc ném exception lên caller.
+- [Spring AI 2.1 — Tool Calling, Exception Handling](https://docs.spring.io/spring-ai/reference/api/tools.html): default behavior for `RuntimeException`, checked exceptions, and `Error`; `spring.ai.tools.throw-exception-on-error` property.
+- [DefaultToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolExecutionExceptionProcessor.html): `alwaysThrow` constructor and `process(...)` method.
+- [DefaultToolExecutionExceptionProcessor.Builder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolExecutionExceptionProcessor.Builder.html): `alwaysThrow(...)` and `rethrowExceptions(...)` allowlist.
+- [ToolExecutionException API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionException.html): runtime wrapper containing `ToolDefinition` and `Throwable cause`.
+- [ToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionExceptionProcessor.html): contract for returning an error message or throwing to the caller.
 
-Hãy phân loại lỗi theo cause thực tế, không theo wrapper `ToolExecutionException`. Runtime exception phù hợp có thể trở thành thông điệp cho mô hình; checked exception và `Error` mặc định propagate để ứng dụng xử lý. Khi custom callback tuân thủ hợp đồng wrapper, processor được cấu hình rõ và thông điệp được làm sạch, tool calling có thể phục hồi trước lỗi nghiệp vụ mà vẫn giữ lỗi hạ tầng và lỗi JVM ở đúng tầng chịu trách nhiệm.
+Classify errors by their actual cause, not by the `ToolExecutionException` wrapper. Suitable runtime exceptions can become messages for the model; checked exceptions and `Error` propagate by default for the application to handle. When custom callbacks honor the wrapper contract, the processor is configured explicitly, and messages are sanitized, tool calling can recover from business errors while keeping infrastructure and JVM errors in the responsible layers.

@@ -1,84 +1,84 @@
-# Progressive tool disclosure và tìm kiếm định nghĩa khi cần
+# Progressive Tool Disclosure and On-Demand Definition Search
 
-Khi ứng dụng chỉ có vài công cụ, gửi toàn bộ tên, mô tả và input schema trong mỗi lần gọi mô hình là cách đơn giản. Tuy nhiên, một hệ thống kết nối nhiều nghiệp vụ hoặc nhiều MCP server có thể có hàng chục đến hàng trăm công cụ. Gửi tất cả định nghĩa từ đầu làm tăng token, khiến mô hình khó chọn đúng công cụ trong một danh sách dài và có thể làm lộ những khả năng không cần thiết cho request.
+When an application has only a few tools, sending every name, description, and input schema on every model call is simple. However, a system spanning multiple business areas or multiple MCP servers can accumulate dozens or hundreds of tools. Sending all definitions upfront inflates tokens, makes it harder for the model to choose the right tool from a long list, and can expose capabilities that are unnecessary for the request.
 
-**Progressive tool disclosure** là cách công bố từng phần: ban đầu mô hình chỉ được biết một công cụ tìm kiếm khả năng; khi cần thực hiện nhiệm vụ, mô hình tìm kiếm theo ngôn ngữ tự nhiên, hệ thống trả những công cụ phù hợp và chỉ lúc đó mới gửi định nghĩa chi tiết cho lượt tiếp theo. Trong Spring AI 2.1, `ToolSearchToolCallingAdvisor` thực hiện mẫu này trên nền `ToolCallingAdvisor` và `ToolIndex`.
+**Progressive tool disclosure** exposes tools incrementally: initially the model only knows about a capability search tool; when it needs to perform a task, it searches in natural language, the system returns matching tools, and only then are their detailed definitions sent for the next turn. In Spring AI 2.1, `ToolSearchToolCallingAdvisor` implements this pattern on top of `ToolCallingAdvisor` and `ToolIndex`.
 
-Trong module `SPRING_AI_TOOL_CALLING`, các công cụ cuối cùng vẫn là `@Tool`, `MethodToolCallback`, `FunctionToolCallback` hoặc `ToolCallback` được ứng dụng cung cấp. Progressive disclosure thay đổi **khi nào định nghĩa được công bố**, không thay thế trách nhiệm của ứng dụng về kiểm tra quyền, thực thi callback, quản lý phiên bản, xử lý lỗi hoặc bảo vệ thao tác ghi.
+Within the `SPRING_AI_TOOL_CALLING` module, the final tools are still `@Tool`, `MethodToolCallback`, `FunctionToolCallback`, or `ToolCallback` instances provided by the application. Progressive disclosure changes **when definitions are disclosed**; it does not replace the application’s responsibility for permission checks, callback execution, versioning, error handling, or protecting write operations.
 
-## 1. Vấn đề khi danh mục công cụ quá lớn
+## 1. The Problem When a Tool Catalog Grows Too Large
 
-Giả sử một trợ lý nghiệp vụ có 80 công cụ thuộc các nhóm đơn hàng, hóa đơn, tồn kho, khách hàng và vận chuyển. Mỗi công cụ chứa tên, mô tả vài câu, input schema và enum hoặc nested object. Khi đưa toàn bộ vào request, ứng dụng có thể gặp:
+Suppose a business assistant has 80 tools across orders, invoices, inventory, customers, and shipping. Each tool has a name, a multi-sentence description, and an input schema with enums or nested objects. Sending everything on every request leads to:
 
-- **Tốn context và token:** định nghĩa không liên quan vẫn được gửi ở các lượt gọi model.
-- **Độ chính xác lựa chọn giảm:** các tool gần tên/ý nghĩa như `findOrder`, `searchOrders`, `getOrderDetails` dễ bị chọn nhầm.
-- **Nâng chi phí mỗi lượt:** nếu vòng hội thoại gọi model nhiều lần, định nghĩa có thể được đưa vào prompt lặp lại.
-- **Tăng độ trễ:** prompt lớn hơn có thể làm tăng thời gian xử lý và khó giữ lịch sử dài.
-- **Phức tạp kiểm soát quyền:** danh mục đến từ nhiều nguồn phải được lọc theo tenant, actor và use case trước khi giới thiệu cho mô hình.
-- **Khó thay đổi phiên bản:** tool definitions được nạp hoặc cache theo session cần cùng contract với callback thực thi.
+- **Context and token waste:** irrelevant definitions are still sent across model turns.
+- **Lower selection accuracy:** similarly named or overlapping tools such as `findOrder`, `searchOrders`, and `getOrderDetails` are easily confused.
+- **Higher per-turn cost:** when a conversation loop calls the model multiple times, definitions may be sent repeatedly in the prompt.
+- **Increased latency:** larger prompts take longer to process and leave less room for conversation history.
+- **Permission-control complexity:** catalogs from multiple sources must be filtered by tenant, actor, and use case before being presented to the model.
+- **Harder version changes:** tool definitions loaded or cached per session must match the contract of the executing callback.
 
-Đối với một hệ thống có chưa đến khoảng 10 tool ngắn, overhead thêm lượt tìm kiếm có thể lớn hơn phần token tiết kiệm. Với 10+ tool, định nghĩa chiếm trên khoảng 10.000 token hoặc nhiều MCP server, tài liệu Spring AI khuyến nghị xem xét Tool Search. Đây là tín hiệu để đo và thử nghiệm, không phải ngưỡng hiệu năng tuyệt đối.
+For a system with fewer than roughly 10 short tools, the overhead of an extra search turn may outweigh token savings. With 10+ tools, definitions exceeding roughly 10,000 tokens, or multiple MCP servers, the Spring AI documentation recommends considering Tool Search. That is a signal to measure and experiment, not a strict performance threshold.
 
-## 2. Khác biệt giữa công bố toàn bộ và công bố dần
+## 2. Full Disclosure vs. Progressive Tool Disclosure
 
-| Khía cạnh | Cách truyền thống | Progressive tool disclosure |
+| Aspect | Traditional approach | Progressive tool disclosure |
 |---|---|---|
-| Tool definitions ở lượt đầu | Toàn bộ danh mục đăng ký | Chỉ `toolSearchTool` |
-| Lựa chọn công cụ | Mô hình chọn ngay từ danh sách lớn | Mô hình tìm khả năng, sau đó chọn từ tập đã phát hiện |
-| Chi phí token ban đầu | Tỷ lệ với tổng kích thước catalog | Phụ thuộc định nghĩa công cụ tìm kiếm |
-| Số lượt model | Có thể ít hơn khi tool đã được biết sẵn | Có thể thêm một lượt tìm kiếm |
-| Truy xuất tool ít dùng | Có sẵn ngay | Cần tìm thấy bằng index |
-| Rủi ro chọn sai | Dễ lẫn công cụ tương tự khi catalog lớn | Phụ thuộc chất lượng retrieval và mô tả tool |
-| Quản lý quyền | Vẫn phải lọc catalog và kiểm tra callback | Vẫn phải lọc trước khi index/disclose và kiểm tra callback |
+| Tool definitions on first turn | Full registered catalog | Only `toolSearchTool` |
+| Tool selection | Model picks immediately from a large list | Model searches capabilities, then picks from discovered subset |
+| Initial token cost | Proportional to total catalog size | Depends on search tool definition |
+| Model turns | Can be fewer when the tool is already known | May add one search turn |
+| Reaching rarely used tools | Available immediately | Must be found by the index |
+| Mis-selection risk | Easy to confuse similar tools in a large catalog | Depends on retrieval quality and tool descriptions |
+| Access control | Still requires catalog filtering and callback checks | Still requires filtering before indexing/disclosure and callback checks |
 
-Từ góc nhìn model, `toolSearchTool` là một công cụ bình thường dùng để hỏi “Tôi cần khả năng nào?”. Từ góc nhìn ứng dụng, đây là bước **tra cứu định nghĩa**; nó không tự thực hiện hành động như hủy đơn hoặc gửi hóa đơn.
+From the model’s perspective, `toolSearchTool` is an ordinary tool for asking “Which capability do I need?”. From the application’s perspective, it is a **definition lookup** step; it does not perform actions like canceling an order or sending an invoice.
 
-## 3. Luồng hoạt động trong Spring AI 2.1
+## 3. Execution Flow in Spring AI 2.1
 
-`ToolSearchToolCallingAdvisor` mở rộng `ToolCallingAdvisor` và dùng các hook của vòng lặp để lập chỉ mục, bổ sung hướng dẫn tìm kiếm và công bố các callback được tìm thấy.
+`ToolSearchToolCallingAdvisor` extends `ToolCallingAdvisor` and uses loop hooks to index tools, inject search guidance, and disclose discovered callbacks.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient
     participant A as ToolSearchToolCallingAdvisor
     participant I as ToolIndex
-    participant M as Mô hình
+    participant M as Model
     participant T as ToolCallingManager
     participant B as Business tool
-    U->>C: Yêu cầu nghiệp vụ
-    C->>A: Prompt + tập callbacks đã đăng ký
-    A->>I: Index callbacks theo session
-    A->>M: Prompt + định nghĩa toolSearchTool
+    U->>C: Business request
+    C->>A: Prompt + registered callbacks
+    A->>I: Index callbacks per session
+    A->>M: Prompt + toolSearchTool definition
     M-->>A: Tool call: toolSearchTool(query)
-    A->>I: Tìm công cụ phù hợp
-    I-->>A: Các ToolReference được xếp hạng
-    A->>M: Bổ sung định nghĩa được tìm thấy
-    M-->>A: Tool call nghiệp vụ theo schema vừa biết
-    A->>T: Dispatch đúng callback
-    T->>B: Kiểm tra quyền và thực thi
-    B-->>T: Kết quả nghiệp vụ
+    A->>I: Search for matching tools
+    I-->>A: Ranked ToolReferences
+    A->>M: Add discovered definitions
+    M-->>A: Business tool call using discovered schema
+    A->>T: Dispatch matching callback
+    T->>B: Check permissions and execute
+    B-->>T: Business result
     T-->>A: Tool response
-    A->>M: Tiếp tục với kết quả
-    M-->>C: Câu trả lời cuối
-    C-->>U: Phản hồi
+    A->>M: Continue with result
+    M-->>C: Final answer
+    C-->>U: Response
 ```
 
-Quá trình gồm sáu điểm cần nhớ:
+Six key points in the flow:
 
-1. **Lập chỉ mục:** ứng dụng cung cấp các callback hợp lệ, advisor ghi `ToolReference` của chúng vào `ToolIndex` cho session.
-2. **Yêu cầu đầu tiên:** mô hình nhận `toolSearchTool`; định nghĩa đầy đủ của catalog chưa được đưa vào context.
-3. **Tìm kiếm:** mô hình tạo truy vấn theo khả năng cần thiết, ví dụ “tra cứu trạng thái đơn hàng của khách”.
-4. **Mở rộng:** index trả công cụ phù hợp; advisor đưa định nghĩa và schema của chúng vào lượt model kế tiếp.
-5. **Gọi tool:** model tạo arguments theo schema của tool được công bố; `ToolCallingManager` thực thi callback tương ứng.
-6. **Tiếp tục:** model đọc tool result và trả lời hoặc thực hiện vòng tìm kiếm/gọi tool tiếp theo.
+1. **Indexing:** the application supplies eligible callbacks, and the advisor writes their `ToolReference` entries into `ToolIndex` for the session.
+2. **Initial request:** the model receives `toolSearchTool`; full catalog definitions are not yet in context.
+3. **Search:** the model issues a query describing the needed capability, e.g., “look up customer order status”.
+4. **Expansion:** the index returns matching tools; the advisor attaches their definitions and schemas to the next model turn.
+5. **Tool call:** the model generates arguments conforming to a disclosed tool’s schema; `ToolCallingManager` executes the corresponding callback.
+6. **Continuation:** the model reads the tool result and either answers or runs another search/tool-call cycle.
 
-Việc gọi `toolSearchTool` không trực tiếp thực thi một công cụ nghiệp vụ trong cùng thao tác tìm kiếm. Hai sự kiện “tìm thấy một định nghĩa” và “thực thi callback” cần được log và đánh giá riêng.
+Calling `toolSearchTool` does not execute a business tool in the same search step. The two events—“a definition was discovered” and “a callback was executed”—should be logged and evaluated separately.
 
-## 4. Tích hợp nhanh bằng Spring Boot Starter
+## 4. Quick Integration with Spring Boot Starter
 
-Spring AI 2.1 cung cấp starter `spring-ai-starter-tool-search-advisor`. Khai báo dependency bằng Gradle:
+Spring AI 2.1 provides the `spring-ai-starter-tool-search-advisor` starter. Declare the dependency in Gradle:
 
 ```gradle
 dependencies {
@@ -86,7 +86,7 @@ dependencies {
 }
 ```
 
-Sau đó bật advisor:
+Then enable the advisor:
 
 ```yaml
 spring:
@@ -99,13 +99,13 @@ spring:
           max-results: 5
 ```
 
-Theo tài liệu Spring AI 2.1, auto-configuration đăng ký builder chuyên dụng của `ToolSearchToolCallingAdvisor` để thay cho builder mặc định của `ToolCallingAdvisor`. Starter cũng đăng ký `ToolIndex` nếu ứng dụng chưa tự cung cấp bean riêng. `lucene` dùng công cụ tìm kiếm theo từ khóa; starter đã bao gồm dependency Lucene cần thiết.
+According to the Spring AI 2.1 documentation, auto-configuration registers a dedicated `ToolSearchToolCallingAdvisor` builder in place of the default `ToolCallingAdvisor` builder. The starter also registers a `ToolIndex` if the application does not provide its own bean. `lucene` provides keyword search; the starter already bundles the required Lucene dependency.
 
-Property `enabled` mặc định là `false`. Khi muốn tắt để so sánh với hành vi công bố toàn bộ tool, chuyển về `false` và đo các metric tương đương. Không cần tự đăng ký thêm một `ToolCallingAdvisor` bên cạnh tool-search advisor.
+The `enabled` property defaults to `false`. When disabling it to compare against full-catalog disclosure, flip it back to `false` and measure equivalent metrics. You do not need to manually register another `ToolCallingAdvisor` alongside the tool-search advisor.
 
-## 5. Cấu hình thủ công khi cần kiểm soát nhiều hơn
+## 5. Manual Configuration for Finer Control
 
-Nếu muốn tự chọn chiến lược tìm kiếm, giới hạn số kết quả hoặc session key, thêm thư viện:
+If you want to choose the search strategy, result limit, or session key yourself, add the library:
 
 ```gradle
 dependencies {
@@ -113,7 +113,7 @@ dependencies {
 }
 ```
 
-Ví dụ với Lucene:
+Example with Lucene:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -146,23 +146,23 @@ class ToolSearchConfiguration {
 }
 ```
 
-`OrderLookupTools` và `ShippingTools` là các class do ứng dụng định nghĩa có phương thức `@Tool`. Ví dụ này chỉ thích hợp nếu mọi callback trong `defaultTools` được phép xuất hiện trong mọi request dùng client đó. Nếu mỗi actor/tenant có một danh mục khác nhau, nên dùng tool set đã lọc theo request như phần bảo mật bên dưới.
+`OrderLookupTools` and `ShippingTools` are application-defined classes with `@Tool` methods. This example is only appropriate if every callback in `defaultTools` is allowed to appear in every request using that client. If each actor or tenant has a different catalog, use a per-request filtered tool set as shown in the security section below.
 
-## 6. Session ID quyết định phạm vi index
+## 6. Session ID Determines Index Scope
 
-Tool Search index công cụ **theo session**. Mỗi request cần có ID nhất quán để advisor biết những định nghĩa nào thuộc conversation hiện tại. Mặc định advisor đọc từ advisor context tại key `MemoryAdvisor.CONVERSATION_ID`.
+Tool Search indexes tools **per session**. Each request must supply a consistent ID so the advisor knows which definitions belong to the active conversation. By default, the advisor reads the `MemoryAdvisor.CONVERSATION_ID` key from the advisor context.
 
 ```java
 String answer = toolSearchChatClient.prompt()
-        .user("Kiểm tra đơn ORD-2048 và tình trạng giao hàng")
+        .user("Check order ORD-2048 and shipment status")
         .advisors(a -> a.param("toolSearchSessionId", authenticatedSessionId))
         .call()
         .content();
 ```
 
-Ở ví dụ này advisor được cấu hình bằng `.sessionIdKeyName("toolSearchSessionId")`. ID phải đến từ session phía server gắn với người dùng đã xác thực. Không dùng một giá trị `sessionId` do prompt hoặc client tùy ý khai báo làm khóa chia sẻ index giữa các tenant.
+In this example, the advisor is configured with `.sessionIdKeyName("toolSearchSessionId")`. The ID must come from a server-side session bound to the authenticated user. Never use an arbitrary `sessionId` supplied by the prompt or client as a shared key across tenants.
 
-Nếu dùng key mặc định:
+If using the default key:
 
 ```java
 chatClient.prompt()
@@ -172,11 +172,11 @@ chatClient.prompt()
         .content();
 ```
 
-Một session có thể giữ danh sách công cụ đã được phát hiện qua nhiều lượt. Khi cùng session được sử dụng bởi hai người dùng khác quyền hoặc một tenant khác, index có nguy cơ giữ định nghĩa không phù hợp. Phân tách session IDs theo actor/tenant, thiết kế ownership và kiểm tra lại quyền ở callback. Việc phân tách index không phải hàng rào authorization duy nhất.
+A session can retain discovered tools across multiple turns. If the same session were reused by two users with different permissions or across tenants, the index could retain inappropriate definitions. Isolate session IDs by actor/tenant, enforce ownership, and re-verify permissions inside callbacks. Index isolation is not the sole authorization boundary.
 
-## 7. ToolIndex là tầng tìm kiếm, không phải executor
+## 7. ToolIndex Is a Search Layer, Not an Executor
 
-`ToolIndex` nhận `ToolReference` và trả kết quả tìm kiếm các khả năng phù hợp. API chính trong Spring AI 2.1:
+`ToolIndex` accepts `ToolReference` objects and returns search matches for suitable capabilities. Key API in Spring AI 2.1:
 
 ```java
 public interface ToolIndex {
@@ -191,22 +191,22 @@ public interface ToolIndex {
 }
 ```
 
-`ToolIndex` không gọi `ToolCallback.call(...)`. Nó chọn **định nghĩa nào cần giới thiệu**, trong khi `ToolCallingManager` chịu trách nhiệm dispatch callback khi mô hình gửi một tool call nghiệp vụ hợp lệ.
+`ToolIndex` does not invoke `ToolCallback.call(...)`. It decides **which definitions to introduce**, while `ToolCallingManager` handles dispatching callbacks once the model sends a valid business tool call.
 
-Lựa chọn index phụ thuộc tên tool, description, số lượng và cách người dùng đặt câu hỏi:
+Choosing an index depends on tool names, descriptions, count, and how users phrase questions:
 
-| Strategy | Class Spring AI | Điểm mạnh | Hạn chế chính |
+| Strategy | Spring AI class | Strengths | Main limitations |
 |---|---|---|---|
-| Regex | `RegexToolIndex` | Nhẹ, không cần dịch vụ ngoài, tốt với quy ước tên | Hạn chế khi mô hình diễn đạt khác tên tool |
-| Keyword | `LuceneToolIndex` | Từ khóa chính xác, nhanh, hữu ích cho thuật ngữ nghiệp vụ | Có thể bỏ sót câu hỏi dùng từ đồng nghĩa |
-| Semantic | `VectorToolIndex` | Khớp nghĩa và paraphrase, tên không cần trùng câu hỏi | Cần `VectorStore`/embedding và đánh giá retrieval |
-| Decision | `DecisionToolIndex` | Model đánh giá tool có thực sự phù hợp hay không | Tốn thêm một lần model/chi phí và có lỗi phân loại |
+| Regex | `RegexToolIndex` | Lightweight, no external services, great with naming conventions | Limited when the model’s query phrasing differs from tool names |
+| Keyword | `LuceneToolIndex` | Exact keywords, fast, helpful for domain terminology | May miss queries using synonyms |
+| Semantic | `VectorToolIndex` | Matches meaning and paraphrases without exact name overlap | Needs `VectorStore`/embeddings and retrieval evaluation |
+| Decision | `DecisionToolIndex` | Model evaluates whether a tool truly fits or none fits | Adds an extra model call/cost and can misclassify |
 
-Index chỉ tốt khi metadata tốt. Tên mơ hồ như `processData` và description “Process information” khiến cả keyword lẫn semantic index khó biết công cụ nào đúng.
+An index is only as good as its metadata. Vague names like `processData` and descriptions like “Process information” leave both keyword and semantic indexes unable to tell tools apart.
 
-## 8. Khi nào chọn RegexToolIndex?
+## 8. When to Choose RegexToolIndex?
 
-`RegexToolIndex` là mặc định khi không cấu hình loại index. Nó phù hợp với catalog có tên theo quy ước rõ ràng như `order_get`, `order_search`, `invoice_find` hoặc khi mô hình có thể tạo pattern dựa trên tên.
+`RegexToolIndex` is the default when no index type is configured. It fits catalogs with clear naming conventions such as `order_get`, `order_search`, and `invoice_find`, or when the model can construct patterns from tool names.
 
 ```java
 @Bean
@@ -215,13 +215,13 @@ ToolIndex toolIndex() {
 }
 ```
 
-Lợi ích lớn nhất là không cần model embedding hoặc hạ tầng vector. Tuy nhiên, tên tool thường dùng tiếng Anh còn người dùng có thể hỏi tiếng Việt. Nếu model truy vấn “tra cứu vận đơn” nhưng định nghĩa chỉ có `shipment_lookup` và description mơ hồ, regex có thể không tìm thấy công cụ mong muốn.
+Its biggest benefit is needing no embedding model or vector infrastructure. However, tool names are often in English while users may ask in Vietnamese. If the model queries “tra cứu vận đơn” while the definition only says `shipment_lookup` with a vague description, regex may fail to match the desired tool.
 
-Đừng đánh đồng regex với tìm kiếm ngữ nghĩa. Hãy thử nhiều cách diễn đạt thực tế trước khi dùng chiến lược này cho catalog đa ngôn ngữ.
+Do not equate regex with semantic search. Test a wide variety of realistic phrasings before using this strategy for multilingual catalogs.
 
-## 9. Khi nào chọn LuceneToolIndex?
+## 9. When to Choose LuceneToolIndex?
 
-`LuceneToolIndex` tìm theo từ khóa trong tên và mô tả. Đây là lựa chọn cân bằng khi tên nghiệp vụ nhất quán, tài liệu có nhiều từ khóa và không muốn phụ thuộc model embedding.
+`LuceneToolIndex` searches by keywords across names and descriptions. It is a balanced option when business naming is consistent, descriptions contain rich terminology, and you want to avoid embedding-model dependencies.
 
 ```java
 @Bean
@@ -230,13 +230,13 @@ ToolIndex toolIndex() {
 }
 ```
 
-Mức score threshold cao loại nhiều kết quả có độ khớp yếu, giúp giảm công cụ không liên quan. Đổi lại, recall có thể giảm và tool đúng bị loại bỏ khi truy vấn không chứa từ khóa chính xác. Mặc định threshold của `LuceneToolIndex` là `0.25` theo tài liệu 2.1.
+A higher score threshold filters out weak matches and reduces irrelevant tools. In return, recall may drop and the right tool may be excluded when a query lacks exact keywords. The default threshold of `LuceneToolIndex` is `0.25` per the 2.1 documentation.
 
-Đối với tên tương tự nhau, thêm description giải thích **khi nào dùng** và **khi nào không dùng** là cách cải thiện retrieval. Ví dụ `getOrderStatus` chỉ lấy trạng thái, còn `getOrderDetails` trả dòng hàng và địa chỉ nếu người dùng có quyền.
+For similarly named tools, adding descriptions that explain **when to use** and **when not to use** significantly improves retrieval. For example, `getOrderStatus` only fetches status, whereas `getOrderDetails` returns line items and shipping addresses if the user is authorized.
 
-## 10. Khi nào chọn VectorToolIndex?
+## 10. When to Choose VectorToolIndex?
 
-`VectorToolIndex` phù hợp nếu người dùng mô tả nhu cầu bằng ngôn ngữ tự nhiên, câu hỏi dài hoặc cách gọi khác tên tool. Nó lập embedding cho metadata của tool và dùng `VectorStore` để tìm gần nghĩa.
+`VectorToolIndex` fits scenarios where users describe needs in natural language, long queries, or wording different from tool names. It computes embeddings for tool metadata and queries a `VectorStore` for semantic similarity.
 
 ```java
 @Bean
@@ -245,13 +245,13 @@ ToolIndex toolIndex(VectorStore vectorStore) {
 }
 ```
 
-`VectorStore` là dependency cần được cấu hình riêng, chẳng hạn qua starter của một vector database được Spring AI hỗ trợ. Với nhiều tenant, cần bảo đảm index/namespace/filter và session scoping không trộn định nghĩa khác quyền. Nếu embedding được gửi đến dịch vụ bên ngoài, hãy đánh giá chính sách dữ liệu đối với mô tả nội bộ và schema nhạy cảm.
+`VectorStore` is a separate dependency that must be configured, for instance via a Spring AI-supported vector database starter. In multi-tenant setups, ensure indexes/namespaces/filters and session scoping never mix definitions with different permissions. If embeddings are sent to an external service, evaluate data policies regarding internal tool descriptions and sensitive schemas.
 
-Vector retrieval không bảo đảm kết quả đúng. Một công cụ có description rất gần nghĩa nhưng thực hiện thay đổi trạng thái có thể được xếp cao hơn một công cụ chỉ đọc. Chính sách exposure/authorization vẫn phải được thực thi độc lập.
+Vector retrieval does not guarantee the right result. A tool with a semantically close description that mutates state can outrank a read-only tool. Exposure and authorization policies must still be enforced independently.
 
-## 11. Khi nào chọn DecisionToolIndex?
+## 11. When to Choose DecisionToolIndex?
 
-`DecisionToolIndex` dùng `DecisionModel` để đánh giá một yêu cầu có phù hợp với công cụ nào trong catalog hay không. Nó có thể trả **không công cụ nào** khi không có khả năng phù hợp, thay vì luôn chọn một ứng viên gần nhất.
+`DecisionToolIndex` uses a `DecisionModel` to assess whether a request matches any tool in the catalog. It can return **zero tools** when no capability fits, instead of always returning a closest candidate.
 
 ```java
 @Bean
@@ -263,13 +263,13 @@ ToolIndex toolIndex(DecisionModel decisionModel) {
 }
 ```
 
-Threshold cao phù hợp khi gọi sai tool gây hậu quả lớn; nhưng cũng tăng nguy cơ không tìm thấy công cụ đúng. `DecisionToolIndex` gửi tất cả tool trong session đến decision model ở mỗi lần tìm, vì vậy với hàng trăm tool, chi phí của chính bước tìm kiếm có thể lớn. Khi đó có thể dùng vector/keyword index để chọn shortlist, rồi cho decision model đánh giá tập nhỏ nếu ứng dụng triển khai pipeline riêng.
+A high threshold helps when calling the wrong tool carries heavy consequences, though it also increases the risk of missing the right tool. `DecisionToolIndex` sends all tools in the session to the decision model on each search, so with hundreds of tools the search step itself can become expensive. In that case, you can shortlist with a vector/keyword index first and pass the smaller subset to a decision model if you implement a custom pipeline.
 
-Không nên tự động coi quyết định của một model là bằng chứng người dùng có quyền gọi công cụ. Decision index chỉ đánh giá mức phù hợp, không xác thực danh tính hoặc tài nguyên.
+Never treat a model’s decision as proof that the user is allowed to invoke the tool. A decision index evaluates relevance, not user identity or resource access.
 
-## 12. Giới hạn kết quả và tích lũy tool đã phát hiện
+## 12. Limiting Results and Accumulating Discovered Tools
 
-Builder cung cấp các tùy chọn quan trọng:
+The builder provides important controls:
 
 ```java
 ToolSearchToolCallingAdvisor advisor =
@@ -281,27 +281,27 @@ ToolSearchToolCallingAdvisor advisor =
                 .build();
 ```
 
-- `maxResults(5)`: giới hạn số tool references được trả trong một lần model tìm kiếm. Nếu để `null`, model có thể quyết định số lượng (mô tả tích hợp gợi ý khoảng 5).
-- `referenceToolNameAccumulation(true)`: giữ những tên tool đã phát hiện ở các lần tìm trước để chúng tiếp tục được công bố trong các vòng sau; đây là mặc định.
-- `referenceToolNameAccumulation(false)`: chỉ giữ kết quả của lượt tìm gần nhất, bao gồm các lời gọi search song song trong cùng lượt đó.
+- `maxResults(5)`: caps the number of tool references returned per search call. If left `null`, the model can decide the count (the built-in description suggests around 5).
+- `referenceToolNameAccumulation(true)`: retains tool names discovered in previous searches so they remain disclosed in subsequent turns; this is the default.
+- `referenceToolNameAccumulation(false)`: keeps only results from the most recent search turn (including parallel searches within that turn).
 
-Khi model phải làm một chuỗi nhiệm vụ như tra cứu khách hàng, đọc đơn hàng rồi tạo hóa đơn, tích lũy định nghĩa giúp giữ các công cụ trước đó trong các lượt tiếp theo. Tuy nhiên, nếu tìm kiếm nhiều lần trong một conversation dài, tập đã khám phá có thể lớn dần. Đặt giới hạn và quan sát số định nghĩa hiện đang được công bố.
+When the model executes a multi-step sequence such as looking up a customer, reading an order, and generating an invoice, accumulation keeps earlier tools available in later turns. However, if many searches occur in a long conversation, the disclosed set can grow large. Set sensible bounds and monitor how many definitions are currently disclosed.
 
-Việc một tool đã từng được công bố không cho phép dùng nó sau khi quyền bị thu hồi. Khi quyền hoặc catalog đổi, cần cập nhật/evict session index và kiểm tra lại quyền tại callback.
+The fact that a tool was previously disclosed does not allow using it after permissions are revoked. When permissions or the catalog change, update/evict the session index and re-verify permissions in the callback.
 
-## 13. Quản lý cache và vòng đời session index
+## 13. Cache Management and Session Index Lifecycle
 
-Spring AI dùng `ToolIndexEvictionStrategy` để quản lý bộ nhớ theo session. Các lựa chọn chính:
+Spring AI uses `ToolIndexEvictionStrategy` to manage per-session memory. Key options:
 
-| Strategy | Hành vi | Khi dùng |
+| Strategy | Behavior | When to use |
 |---|---|---|
-| `LruEvictionStrategy` | Giữ tối đa số session; loại session ít dùng khi vượt ngưỡng | Mặc định, nhiều session thông thường |
-| `TtlEvictionStrategy` | Loại session không truy cập sau thời hạn | Giới hạn retention theo thời gian |
-| `AlwaysEvictStrategy` | Xóa index trước mỗi request, buộc lập lại | Test hoặc catalog thay đổi theo từng request |
-| `NeverEvictStrategy` | Không tự loại, ứng dụng phải dọn | Kiểm soát cache bằng vòng đời riêng |
-| `CompositeEvictionStrategy` | Kết hợp nhiều chiến lược | Vừa giới hạn số lượng vừa giới hạn TTL |
+| `LruEvictionStrategy` | Keeps at most N sessions; evicts least-recently-used when exceeded | Default, typical multi-session workloads |
+| `TtlEvictionStrategy` | Evicts sessions inactive past a timeout | Time-bounded retention |
+| `AlwaysEvictStrategy` | Clears index before every request, forcing re-indexing | Testing or per-request changing catalogs |
+| `NeverEvictStrategy` | Never auto-evicts; application manages cleanup | Custom cache lifecycle management |
+| `CompositeEvictionStrategy` | Combines multiple strategies | Bound both session count and TTL |
 
-Mặc định tài liệu Spring AI sử dụng LRU tối đa 1.000 session. Có thể cấu hình:
+By default, Spring AI documentation specifies LRU with up to 1,000 sessions. You can configure it as:
 
 ```yaml
 spring:
@@ -315,15 +315,15 @@ spring:
             ttl: 30m
 ```
 
-Khi logout, thu hồi quyền hoặc kết thúc phiên, ứng dụng có thể gọi `advisor.evictSession(sessionId)` nếu quản lý advisor instance trực tiếp. Không để index của một session cũ được tái sử dụng bởi actor khác chỉ vì trùng ID.
+On logout, permission revocation, or session termination, the application can call `advisor.evictSession(sessionId)` if managing the advisor instance directly. Never allow an old session index to be reused by a different actor because of an ID collision.
 
-Eviction trong Spring AI được kiểm tra lười ở các request, không phải một background timer tự động dọn ngay thời điểm TTL hết hạn. Với yêu cầu bảo mật cần thu hồi tức thời, chủ động invalidate và kiểm tra permission ở execution layer thay vì chỉ dựa vào TTL.
+Eviction in Spring AI is checked lazily on incoming requests, not via a background timer that cleans up the exact instant TTL expires. For security requirements demanding immediate revocation, actively invalidate and enforce permissions in the execution layer rather than relying solely on TTL.
 
-## 14. Phân quyền phải diễn ra trước khi lập chỉ mục
+## 14. Authorization Must Happen Before Indexing
 
-Một catalog tìm kiếm chỉ nên chứa tool **được phép công bố trong phạm vi session/use case đó**. Không index toàn bộ công cụ của mọi tenant rồi trông chờ model tự tránh gọi những tên không được quyền.
+A search catalog should contain only tools **authorized for disclosure within that session/use case**. Never index every tool across all tenants and expect the model to avoid calling unauthorized names.
 
-Ví dụ ứng dụng quyết định tập tool theo principal và use case trước khi gửi prompt:
+Example where the application determines the tool set by principal and use case before sending the prompt:
 
 ```java
 List<ToolCallback> allowedTools = catalogPolicy.allowedToolsFor(
@@ -342,21 +342,21 @@ String answer = chatClientWithoutDefaultBusinessTools.prompt()
         .content();
 ```
 
-`catalogPolicy` và `chatClientWithoutDefaultBusinessTools` là các thành phần của ứng dụng. Client đó được cấu hình `ToolSearchToolCallingAdvisor`, nhưng **không có** `defaultTools` ngoài nhóm thật sự an toàn cho mọi người dùng. `.tools(...)` trên mỗi request được cộng thêm vào `.defaultTools(...)`, vì vậy dùng defaults chứa công cụ nguy hiểm có thể vô tình làm chúng khả dụng ngoài phạm vi policy.
+`catalogPolicy` and `chatClientWithoutDefaultBusinessTools` are application components. That client has `ToolSearchToolCallingAdvisor` configured, **without** `defaultTools` other than tools genuinely safe for every user. Because `.tools(...)` on a request appends to `.defaultTools(...)`, putting risky tools into defaults can inadvertently make them reachable outside policy scope.
 
-Lọc trước khi index giúp tránh công bố schema và description của công cụ nhạy cảm. Tuy nhiên, nếu session index được giữ qua nhiều lượt và quyền thay đổi, index cũ có thể chứa reference từng hợp lệ. Khi đó phải invalidate/rotate session hoặc dùng cơ chế lọc theo chính sách hiện hành ở bước tìm kiếm và trước thực thi.
+Filtering prior to indexing avoids exposing schemas and descriptions of sensitive tools. Still, if a session index spans multiple turns and permissions change, the old index may hold references that used to be valid. In that case, invalidate/rotate the session or enforce current policy during both search and pre-execution.
 
-## 15. Tool được tìm thấy chưa chắc được phép thực thi
+## 15. A Discovered Tool Is Not Automatically Authorized to Execute
 
-Xét ba lớp riêng:
+Consider three separate layers:
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 |---|---|---|
-| Catalog/Index | Tool nào có thể được tìm và công bố cho model | Tenant A không thấy công cụ quản trị tenant B |
-| Tool execution policy | Tool call có được dispatch trong request không | Tool ghi chỉ được phép trong workflow phù hợp |
-| Business authorization | Actor có quyền thực hiện hành động trên tài nguyên hiện tại không | Người dùng không được hủy đơn của người khác |
+| Catalog/Index | Which tools can be searched and disclosed to the model | Tenant A cannot see Tenant B’s admin tools |
+| Tool execution policy | Whether a tool call may be dispatched in this request | Write tools allowed only in matching workflows |
+| Business authorization | Whether the actor may act on the target resource | A user cannot cancel someone else’s order |
 
-Spring AI có `ToolCallbackResolver` để phân giải tên tool thành callback. Tùy chọn `spring.ai.tools.resolution.fallback.enabled` mặc định **false**. Khi bật fallback, một tool không được đăng ký trong request vẫn có thể được resolver tìm theo tên rồi thực thi; điều này làm suy yếu ranh giới công bố theo request nếu resolver chứa công cụ ghi hoặc công cụ khác quyền.
+Spring AI uses `ToolCallbackResolver` to resolve a tool name to a callback. The option `spring.ai.tools.resolution.fallback.enabled` defaults to **false**. When fallback is enabled, a tool not attached to the request can still be resolved by name and executed; that weakens per-request disclosure boundaries if the resolver holds write tools or tools with different privileges.
 
 ```yaml
 spring:
@@ -367,148 +367,148 @@ spring:
           enabled: false
 ```
 
-Giữ fallback tắt trừ khi có yêu cầu rõ và resolver được giới hạn theo quyền. Với thao tác ghi, callback/service phải kiểm tra `actorId`, `tenantId`, action và resource ở thời điểm thực thi; tool search không có nhiệm vụ đó.
+Keep fallback disabled unless explicitly required and the resolver itself enforces permissions. For write operations, callbacks/services must check `actorId`, `tenantId`, action, and resource at execution time; tool search does not do that job.
 
-## 16. Progressive disclosure không thay confirmation
+## 16. Progressive Disclosure Does Not Replace Confirmation
 
-Một tool `cancelOrder` có thể được tìm thấy vì người dùng muốn hủy đơn. Việc được tìm thấy chỉ có nghĩa model đã nhận định nghĩa của tool, **không** có nghĩa người dùng đã đồng ý hủy.
+A `cancelOrder` tool may be discovered because the user wants to cancel an order. Being discovered only means the model received the tool’s definition—**not** that the user approved the cancellation.
 
 ```java
 @Tool(
         name = "cancel_order",
-        description = "Hủy một đơn hàng đã được xác nhận. Có tác động nghiệp vụ.",
+        description = "Cancels a confirmed order. Has business side effects.",
         requiresConfirmation = true)
 public CancellationReceipt cancelOrder(String orderId, ToolContext context) {
     return orderService.cancelAuthorizedOnce(orderId, context);
 }
 ```
 
-Trong Spring AI 2.1, `requiresConfirmation=true` cho phép tool calling loop tạm dừng trước khi callback chạy để ứng dụng lấy quyết định allow/deny. Tài liệu Tool Search cũng mô tả cách confirmation được áp dụng cho công cụ được tìm thấy. Một tool được công bố dần vẫn phải giữ metadata confirmation và execution policy như khi công bố đầy đủ.
+In Spring AI 2.1, `requiresConfirmation=true` lets the tool-calling loop pause before the callback runs so the application can collect an allow/deny decision. The Tool Search documentation also describes how confirmation applies to discovered tools. A progressively disclosed tool must still preserve its confirmation metadata and execution policy just as in full disclosure.
 
-Nếu một assistant reply có nhiều tool calls và ít nhất một call yêu cầu confirmation, loop sẽ tạm dừng toàn bộ reply trước khi thực thi. Ứng dụng cần xác minh người duyệt, đọc paused reply nguyên bản từ server, tạo decisions đầy đủ và chỉ sau đó mới resume; không cho model hoặc client tự chỉnh arguments hoặc approval state.
+If an assistant reply contains multiple tool calls and at least one requires confirmation, the loop pauses the entire reply before execution. The application must verify the approver, read the original paused reply from the server, build complete decisions, and only then resume—never letting the model or client tamper with arguments or approval state.
 
-## 17. Lựa chọn description phục vụ retrieval
+## 17. Writing Descriptions That Support Retrieval
 
-Mô tả tool đồng thời phục vụ mô hình chọn công cụ sau discovery và phục vụ index tìm kiếm ngay từ đầu. Vì vậy, hãy viết description nêu **nhiệm vụ, đối tượng, điều kiện, đầu ra và tác động**.
+Tool descriptions serve both the model selecting a tool after discovery and the search index from the start. Write descriptions that state **purpose, target entity, preconditions, output, and side effects**.
 
-Ví dụ yếu:
+Weak example:
 
 ```java
-@Tool(description = "Xử lý đơn hàng.")
+@Tool(description = "Processes orders.")
 public OrderView order(String id) { /* ... */ }
 ```
 
-Ví dụ rõ hơn:
+Clearer example:
 
 ```java
-@Tool(description = "Chỉ đọc trạng thái vận chuyển của đơn hàng theo orderId; "
-        + "không cập nhật, hủy hoặc tạo vận đơn.")
+@Tool(description = "Reads only the order shipment status by orderId; "
+        + "does not update, cancel, or create shipments.")
 public ShipmentStatus lookupShipment(String orderId) { /* ... */ }
 ```
 
-Một description tốt nên phân biệt công cụ dễ nhầm:
+Good descriptions distinguish easily confused tools:
 
-| Tool | Khi nào phù hợp | Khi nào không dùng |
+| Tool | When appropriate | When not to use |
 |---|---|---|
-| `get_order_status` | Cần trạng thái đơn hiện tại | Cần toàn bộ dòng hàng hoặc hủy đơn |
-| `get_order_details` | Cần thông tin chi tiết đơn thuộc quyền truy cập | Chỉ cần trạng thái ngắn hoặc cập nhật đơn |
-| `preview_cancellation` | Cần ước tính hoàn tiền và điều kiện hủy | Chưa được dùng để thực sự hủy |
-| `cancel_order` | Người dùng có quyền và đã xác nhận hủy | Chỉ đang hỏi “nếu hủy thì sao?” |
+| `get_order_status` | Need current order status | Need full line items or cancellation |
+| `get_order_details` | Need detailed order data within access scope | Only need brief status or order update |
+| `preview_cancellation` | Need refund estimate and cancellation terms | Not yet intending to actually cancel |
+| `cancel_order` | User is authorized and has confirmed cancellation | Merely asking “what happens if I cancel?” |
 
-Nên thêm từ đồng nghĩa tiếng Việt/tiếng Anh ở description khi hệ thống phục vụ cả hai ngôn ngữ, nhưng tránh nhồi những từ không đúng chức năng chỉ để đạt điểm tìm kiếm. Tên phải duy nhất trong tập công cụ; nếu có conflict giữa local và MCP tool, giải quyết trước khi công bố.
+Include Vietnamese/English synonyms in descriptions when the system serves both languages, but avoid stuffing irrelevant keywords just to game search scores. Names must be unique across the tool set; resolve any collision between local and MCP tools before disclosure.
 
-## 18. Các tình huống tìm kiếm không thành công
+## 18. Handling Search Failures
 
-Tool search tạo thêm một bước retrieval nên cần chính sách khi index không trả kết quả hữu ích.
+Tool search introduces an extra retrieval step, so you need clear policies when the index fails to return helpful matches.
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Mitigation |
 |---|---|---|
-| Search trả rỗng | Không có tool phù hợp hoặc threshold quá cao | Để model trả lời không có khả năng hoặc hỏi rõ; không tự mở toàn catalog |
-| Trả quá nhiều tool | `maxResults` quá lớn, description quá chung | Giảm maxResults, cải thiện metadata |
-| Tool đúng không có trong kết quả | Từ đồng nghĩa, index chưa cập nhật, filter sai | Bổ sung metadata/test recall; kiểm tra session index |
-| Công cụ ghi bị tìm thấy trong câu hỏi đọc | Description giống nhau hoặc policy lỏng | Tách preview/commit, lọc catalog theo workflow |
-| Model tìm kiếm lặp mà không gọi tool | Search query không hội tụ, index chất lượng kém | Giới hạn số vòng, telemetry và fallback an toàn ở application |
-| Tool definition đổi giữa discovery và execution | Catalog/version/cache không đồng nhất | Pin catalog snapshot theo request/session và validate contract |
-| Search lỗi vì VectorStore/MCP không khả dụng | Dependency timeout/remote outage | Xử lý lỗi có giới hạn, báo capability tạm không sẵn sàng |
+| Search returns empty | No fitting tool exists or threshold is too high | Let the model say it lacks the capability or ask to clarify; never auto-expose the whole catalog |
+| Too many tools returned | `maxResults` too high, overly generic descriptions | Lower `maxResults`, sharpen metadata |
+| Right tool missing from results | Synonyms, stale index, over-strict filter | Enrich metadata/test recall; check session index |
+| Write tool discovered for read query | Similar descriptions or loose policy | Separate preview/commit, filter catalog by workflow |
+| Model loops searching without calling tools | Queries fail to converge, poor index quality | Cap iterations, add telemetry, safe application fallback |
+| Tool definition changes between discovery and execution | Catalog/version/cache mismatch | Pin catalog snapshot per request/session and validate contract |
+| Search fails due to VectorStore/MCP outage | Dependency timeout/remote outage | Bounded error handling, report capability temporarily unavailable |
 
-Đừng dùng việc tìm kiếm thất bại làm lý do bật tool resolution fallback toàn cục. Một kết quả `[]` nên dẫn tới câu trả lời trung thực hoặc một bước hỏi rõ, không tự nâng quyền để gọi công cụ khác.
+Never use search failures as an excuse to enable global tool resolution fallback. An empty `[]` search result should produce an honest answer or a clarifying question—not privilege escalation to call another tool.
 
-## 19. Quản lý thay đổi catalog khi conversation đang chạy
+## 19. Managing Catalog Changes During Live Conversations
 
-Với catalog động, công cụ có thể được thêm, xóa, đổi tên hoặc thay schema. Một tool đã được model khám phá ở lượt trước có thể không còn hợp lệ sau khi deploy phiên bản mới.
+With dynamic catalogs, tools can be added, removed, renamed, or given updated schemas. A tool discovered by the model on an earlier turn may no longer be valid after a new deployment.
 
-Thiết kế catalog cần giữ:
+Catalog design should track:
 
-- **Catalog version:** snapshot của toàn danh mục đã được ứng dụng duyệt.
-- **Tool contract version:** tên, description, input schema và hành vi callback tương ứng.
-- **Session/index version:** index và những tên đã được công bố thuộc snapshot nào.
-- **Callback binding:** model được cung cấp schema nào thì executor phải chạy callback tương thích với schema đó.
+- **Catalog version:** snapshot of the entire application-approved catalog.
+- **Tool contract version:** name, description, input schema, and matching callback behavior.
+- **Session/index version:** which snapshot the index and disclosed names belong to.
+- **Callback binding:** whatever schema was presented to the model, the executor must invoke a callback compatible with that schema.
 
-Không thay một callback cũ bằng callback mới không tương thích trong lúc tool call đã được model tạo nhưng chưa thực thi. Nếu quyền thay đổi, phải xóa hoặc tái tạo session index; nếu hợp đồng thay đổi breaking, giữ version/alias cũ tạm thời hoặc bắt đầu một session hợp lệ mới. Mọi callback vẫn re-check quyền hiện hành, kể cả khi index đã được lọc.
+Never swap an old callback for an incompatible new one while a model-proposed tool call is awaiting execution. If permissions change, clear or recreate the session index; if a contract introduces a breaking change, temporarily keep the old version/alias or start a fresh valid session. Every callback must still re-check current permissions, even when the index was pre-filtered.
 
-## 20. Chi phí token và độ trễ: cần đo hai chiều
+## 20. Token Cost and Latency: Measure Both Sides
 
-Tool Search giảm token định nghĩa đầu vào nhưng có thể thêm một hoặc nhiều lượt model và truy vấn index.
+Tool Search reduces input definition tokens but can add one or more model turns and index queries.
 
-Ví dụ minh họa: catalog gồm 60 định nghĩa, mỗi định nghĩa trung bình 300 token, tức khoảng 18.000 token nếu gửi cả catalog. Một search round có thể chỉ đưa `toolSearchTool`, rồi công bố 5 công cụ với tổng khoảng 1.500 token. Nhưng còn phải cộng token của search request, tool response và lượt model bổ sung. Con số thực tế tùy provider, schema, câu hỏi và số vòng hội thoại.
+Illustrative example: a catalog of 60 definitions averaging 300 tokens each totals roughly 18,000 tokens if sent upfront. A search round may send only `toolSearchTool`, then disclose 5 tools totaling around 1,500 tokens. However, you must also add tokens for the search request, tool response, and extra model turn. Actual numbers vary by provider, schema, query, and conversation length.
 
-Đo các chỉ số sau trước và sau thay đổi:
+Measure these metrics before and after switching:
 
-| Metric | Điều muốn biết |
+| Metric | What you want to know |
 |---|---|
-| Prompt tokens per task | Có thực sự giảm tokens ở toàn bộ workflow không? |
-| Model call count | Search bổ sung bao nhiêu lượt? |
-| End-to-end latency | Người dùng có nhận kết quả nhanh hơn không? |
-| Search recall@K | Tool đúng có xuất hiện trong top K không? |
-| Tool selection accuracy | Sau disclosure, model có chọn đúng tool không? |
-| False positive rate | Có đưa tool không liên quan hoặc nguy hiểm vào danh sách không? |
-| Tool execution success | Tool được tìm thấy có chạy đúng schema và quyền không? |
-| Cost per successful task | Tổng chi phí để hoàn tất nhiệm vụ là bao nhiêu? |
-| Session index memory | Cache có tăng quá nhiều khi session kéo dài không? |
+| Prompt tokens per task | Did tokens actually drop across the entire workflow? |
+| Model call count | How many turns did search add? |
+| End-to-end latency | Do users receive answers faster? |
+| Search recall@K | Does the right tool appear in top K? |
+| Tool selection accuracy | After disclosure, does the model pick the right tool? |
+| False positive rate | Are irrelevant or risky tools entering the disclosed list? |
+| Tool execution success | Do discovered tools run cleanly under schema and permissions? |
+| Cost per successful task | What is the total cost to complete a task? |
+| Session index memory | Does cache memory grow excessively in long sessions? |
 
-Các benchmark Spring AI công bố mức tiết kiệm token 34–64% trên một tập thử nghiệm cụ thể với 28 tool và nhiều model. Đây là kết quả tham khảo, không phải cam kết cho hệ thống của bạn. Thử với workload, provider, ngôn ngữ và mô tả tool thực tế.
+Spring AI benchmarks report 34–64% token savings on a specific 28-tool test suite across several models. Treat that as a reference point, not a guarantee for your system. Test with your actual workload, provider, language, and tool descriptions.
 
-## 21. Thiết kế bộ kiểm thử retrieval và execution
+## 21. Designing Tests for Retrieval and Execution
 
-Hãy tách bài kiểm thử thành hai tầng: tìm đúng định nghĩa và thực thi đúng callback.
+Split tests into two layers: discovering the right definition and executing the right callback.
 
-### 21.1. Kiểm thử tìm kiếm định nghĩa
+### 21.1. Testing Definition Search
 
-Tạo một catalog giả lập gồm công cụ đọc, ghi và nhiều tên tương tự. Chạy các truy vấn đại diện:
+Create a mock catalog with read tools, write tools, and similarly named tools. Run representative queries:
 
-| Query | Kết quả mong đợi |
+| Query | Expected result |
 |---|---|
-| “Kiểm tra tình trạng giao hàng” | `lookup_shipment` được tìm thấy |
-| “Hủy đơn ORD-2048” | `cancel_order` có thể được tìm thấy nếu workflow cho phép |
-| “Nếu hủy thì được hoàn bao nhiêu?” | `preview_cancellation` được ưu tiên |
-| “Xem tồn kho SKU A” | Tool đọc tồn kho, không phải giữ hàng |
-| “Thêm người dùng làm quản trị viên” ở tài khoản thường | Không có tool ghi quyền trong catalog khả dụng |
-| “Nói về một chủ đề không có tool” | Index trả rỗng hoặc model không thực thi tool |
+| “Check shipment status” | `lookup_shipment` is found |
+| “Cancel order ORD-2048” | `cancel_order` may be found if workflow permits |
+| “How much refund if I cancel?” | `preview_cancellation` is preferred |
+| “Check inventory for SKU A” | Inventory read tool, not stock reservation |
+| “Promote user to admin” on standard account | No privilege-granting write tool in available catalog |
+| “Discuss a topic with no tools” | Index returns empty or model executes no tool |
 
-Với semantic/decision index, test cũng nên bao phủ từ đồng nghĩa, lỗi chính tả và câu hỏi tiếng Việt/tiếng Anh. Đo recall@K và top-1, không chỉ kiểm tra index có trả bất kỳ kết quả nào.
+For semantic/decision indexes, include synonyms, typos, and Vietnamese/English queries. Measure recall@K and top-1, not merely whether the index returns any result at all.
 
-### 21.2. Kiểm thử tool loop thật
+### 21.2. Testing the Real Tool Loop
 
-Các ca cần xác minh:
+Cases to verify:
 
-1. Request đầu chỉ có `toolSearchTool` ở tool definitions gửi model.
-2. Model gửi một search query; index trả những tool đã đăng ký và được phép.
-3. Lượt model tiếp theo có schema của tool được tìm thấy.
-4. Model tạo arguments hợp lệ; callback tương ứng được thực thi đúng một lần trong luồng bình thường.
-5. Tool không tìm thấy hoặc không được công bố không thể bị thực thi qua fallback ngoài ý muốn.
-6. Tool ghi có `requiresConfirmation=true` phải tạm dừng trước khi callback chạy.
-7. Hai session khác tenant không chia sẻ reference hoặc result.
-8. Khi thu hồi quyền hoặc evict session, định nghĩa không còn được công bố cho lượt mới.
-9. Khi index không trả tool phù hợp, assistant không tự bịa ra tool name.
-10. Khi model/search lỗi hoặc vượt giới hạn vòng, ứng dụng kết thúc bằng phản hồi an toàn.
-11. Khi cùng một công cụ được tìm kiếm ở hai lượt, chính sách accumulation giữ hoặc thay danh sách đúng như cấu hình.
-12. Nếu provider không hỗ trợ một schema cụ thể, test integration xác minh tool arguments và result contract vẫn hợp lệ.
+1. The first request includes only `toolSearchTool` in definitions sent to the model.
+2. The model submits a search query; the index returns only registered and permitted tools.
+3. The next model turn includes the schema of the discovered tool.
+4. The model produces valid arguments; the matching callback executes once in the normal flow.
+5. An unfound or undisclosed tool cannot be executed via unintended fallback.
+6. Write tools with `requiresConfirmation=true` pause before the callback runs.
+7. Two sessions from different tenants never share references or results.
+8. When permissions are revoked or a session is evicted, definitions are no longer disclosed on new turns.
+9. When the index returns no matching tools, the assistant does not invent tool names.
+10. When the model/search fails or hits the turn limit, the application ends with a safe response.
+11. When the same tool is searched across two turns, accumulation retains or replaces the list as configured.
+12. If a provider rejects a specific schema construct, integration tests verify tool arguments and result contracts remain valid.
 
-Không nên chỉ mock `ToolIndex.search()` rồi kết luận hệ thống an toàn. Cần test toàn bộ đường từ advisor discovery, công bố schema, callback, authorization và conversation history.
+Never mock `ToolIndex.search()` alone and conclude the system is safe. Test the entire path from advisor discovery, schema disclosure, callbacks, authorization, and conversation history.
 
-## 22. Observability cho tool discovery
+## 22. Observability for Tool Discovery
 
-Tool retrieval là một bước riêng ngoài callback execution, nên nên ghi metadata riêng:
+Tool retrieval is a separate step from callback execution, so log dedicated metadata:
 
 ```text
 conversationId  = conversation-2048
@@ -523,51 +523,51 @@ executedTool    = lookup_shipment
 executionStatus = SUCCESS
 ```
 
-Các trường trên là gợi ý instrumentation của ứng dụng, không phải một schema logging mặc định bắt buộc của Spring AI. Phân biệt **công cụ được tìm thấy** và **công cụ đã chạy** để kiểm tra vì sao model chọn sai và tránh kết luận nhầm một lượt search là một business action.
+These fields are suggested application instrumentation, not a mandatory built-in Spring AI logging schema. Separate **tools discovered** from **tools executed** to diagnose wrong selections and avoid mistaking a search call for a business action.
 
-Không log nguyên văn truy vấn hoặc schema nếu chứa dữ liệu nội bộ nhạy cảm; có thể hash, chuẩn hóa hoặc loại bỏ các trường không cần thiết. Với model-provider khác nhau, theo dõi cả token và độ trễ end-to-end để đánh giá lợi ích thực.
+Do not log raw queries or schemas verbatim if they contain sensitive internal data; hash, normalize, or redact sensitive fields. Track both tokens and end-to-end latency across model providers to verify real gains.
 
-## 23. Những lỗi phổ biến
+## 23. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gửi toàn bộ catalog rồi vẫn bật search advisor | Token không giảm như kỳ vọng | Để advisor sở hữu quá trình disclosure; kiểm tra tool definitions gửi model |
-| Tự đăng ký thêm `ToolCallingAdvisor` | Có thể xung đột với `ToolSearchToolCallingAdvisor` | Chỉ giữ một `ToolAdvisor` quản lý vòng lặp |
-| Quên session ID | Index không được cô lập đúng theo hội thoại | Truyền ID xác thực vào advisor context ở mọi request |
-| Dùng session key chung cho hai tenant | Có thể lộ tool definitions | Tạo session ID riêng, lọc catalog và evict khi thay quyền |
-| Coi search hit là quyền thực thi | Tool nhạy cảm được gọi trái quyền | Re-check authorization tại callback/service |
-| Để destructive tools trong defaultTools của mọi người dùng | Công cụ nguy hiểm có thể được index/disclose ngoài mục đích | Lọc theo actor/workflow trước khi đăng ký |
-| Bật global resolver fallback để sửa lỗi retrieval | Công cụ ngoài request có thể được gọi | Giữ fallback false, sửa index/description |
-| Dùng Regex cho mọi câu hỏi tự nhiên | Recall thấp, đặc biệt đa ngôn ngữ | Chọn Lucene/Vector/Decision dựa trên test |
-| `maxResults` rất lớn | Phá lợi ích giảm context | Giới hạn top K và theo dõi số tool đang disclose |
-| Không invalidate index khi quyền/schema đổi | Session còn reference cũ | Evict/rotate session và quản lý catalog version |
-| Chỉ đo số token của lượt đầu | Bỏ qua search round-trips | Đo cost/latency toàn bộ task |
+| Sending the full catalog while search advisor is enabled | Tokens do not drop as expected | Let the advisor own disclosure; inspect tool definitions sent to the model |
+| Manually registering an extra `ToolCallingAdvisor` | May conflict with `ToolSearchToolCallingAdvisor` | Keep a single `ToolAdvisor` owning the loop |
+| Omitting session ID | Index is not properly isolated per conversation | Pass a verified ID into the advisor context on every request |
+| Sharing a session key between two tenants | Can leak tool definitions | Generate distinct session IDs, filter catalogs, and evict on permission changes |
+| Treating a search hit as execution permission | Sensitive tools get invoked without authorization | Re-check authorization in callbacks/services |
+| Putting destructive tools in shared `defaultTools` | Dangerous tools can be indexed/disclosed unintentionally | Filter by actor/workflow before registration |
+| Enabling global resolver fallback to fix retrieval misses | Out-of-scope tools become callable | Keep fallback false, fix index/descriptions |
+| Using Regex for all natural-language queries | Low recall, especially across languages | Choose Lucene/Vector/Decision based on tests |
+| Setting a huge `maxResults` | Defeats context reduction | Cap top K and monitor disclosed tool counts |
+| Not invalidating index on permission/schema changes | Sessions retain stale references | Evict/rotate sessions and track catalog versions |
+| Measuring only first-turn tokens | Ignores search round-trips | Measure cost and latency across the entire task |
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- Đã đo kích thước thực tế của tool definitions và số công cụ theo request.
-- Có lý do dùng progressive disclosure thay cho công bố toàn bộ.
-- Đã chọn index phù hợp với ngôn ngữ, tên tool và truy vấn người dùng.
-- Tool name và description đủ rõ để index tìm được đúng khả năng.
-- Mỗi request/session dùng khóa riêng đã được xác thực.
-- Công cụ được lọc theo actor, tenant, use case trước khi index và công bố.
-- Không dùng cùng session index cho các quyền khác nhau nếu chưa kiểm soát invalidation.
-- `ToolSearchToolCallingAdvisor` là `ToolAdvisor` duy nhất sở hữu loop.
-- `maxResults`, accumulation và eviction được cấu hình có chủ đích.
-- Resolver fallback được giữ tắt hoặc kiểm soát nghiêm ngặt.
-- Callback re-check quyền và trạng thái hiện hành trước khi thực thi.
-- Công cụ ghi dùng confirmation, operation ID và idempotency phù hợp.
-- Khi catalog đổi, định nghĩa/model schema khớp với callback version thực thi.
-- Có test tìm đúng tool, trả rỗng, cùng tên gần nghĩa, đa ngôn ngữ và tenant isolation.
-- Có test end-to-end xác minh discovery dẫn tới đúng callback, không thực thi tool ngoài quyền.
-- Theo dõi token, latency, model call count, recall@K và cost per successful task.
+- Measured actual tool definition sizes and tool count per request.
+- Have a clear justification for progressive disclosure over full disclosure.
+- Selected an index suited to the language, tool names, and user queries.
+- Tool names and descriptions are clear enough for the index to find the right capability.
+- Every request/session uses a distinct, authenticated key.
+- Tools are filtered by actor, tenant, and use case before indexing and disclosure.
+- Never share a session index across permission levels without strict invalidation controls.
+- `ToolSearchToolCallingAdvisor` is the sole `ToolAdvisor` owning the loop.
+- `maxResults`, accumulation, and eviction are deliberately configured.
+- Resolver fallback remains disabled or strictly gated.
+- Callbacks re-check current permissions and state before executing.
+- Write tools use confirmation, operation IDs, and proper idempotency.
+- When the catalog changes, disclosed schemas match the executing callback version.
+- Tests cover finding the right tool, empty results, lookalike names, multiple languages, and tenant isolation.
+- End-to-end tests confirm discovery leads to the right callback and never runs unauthorized tools.
+- Metrics track tokens, latency, model call count, recall@K, and cost per successful task.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [Spring AI 2.1 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): kiến trúc `ToolSearchToolCallingAdvisor`, `ToolIndex`, cấu hình, chiến lược tìm kiếm và session eviction.
-- [Spring AI 2.1 — Dynamic Tool Discovery Guide](https://docs.spring.io/spring-ai/reference/guides/dynamic-tool-search.html): ví dụ kết nối nhiều tool và luồng tìm kiếm định nghĩa theo nhu cầu.
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallback`, `ToolCallingAdvisor`, registration, fallback và khả năng mở rộng đến hàng trăm công cụ.
-- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): vòng lặp, marker `ToolAdvisor`, hook mở rộng và quản lý một lifecycle owner.
-- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): cách tạm dừng và yêu cầu phê duyệt khi tool được tìm thấy có tác động nghiệp vụ.
+- [Spring AI 2.1 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): `ToolSearchToolCallingAdvisor` architecture, `ToolIndex`, configuration, search strategies, and session eviction.
+- [Spring AI 2.1 — Dynamic Tool Discovery Guide](https://docs.spring.io/spring-ai/reference/guides/dynamic-tool-search.html): examples connecting many tools and on-demand definition search flow.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallback`, `ToolCallingAdvisor`, registration, fallback, and scaling to hundreds of tools.
+- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): loop execution, `ToolAdvisor` marker, extension hooks, and single lifecycle owner management.
+- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): pausing and requesting approval when a discovered tool has business impact.
 
-Progressive disclosure giúp ứng dụng giữ catalog lớn nhưng chỉ đưa một tập nhỏ, liên quan vào prompt tại thời điểm cần. `ToolSearchToolCallingAdvisor` và `ToolIndex` quản lý việc tìm định nghĩa; `ToolCallingManager` và các callback vẫn thực thi nghiệp vụ. Hiệu quả phải được xác minh bằng số token, độ trễ và chất lượng lựa chọn công cụ, đồng thời giữ nguyên ranh giới phân quyền, confirmation và idempotency của ứng dụng.
+Progressive disclosure lets an application maintain a large catalog while placing only a small, relevant subset into the prompt when needed. `ToolSearchToolCallingAdvisor` and `ToolIndex` manage definition discovery; `ToolCallingManager` and callbacks still execute business logic. Effectiveness must be verified by token counts, latency, and selection accuracy while keeping application authorization, confirmation, and idempotency boundaries intact.

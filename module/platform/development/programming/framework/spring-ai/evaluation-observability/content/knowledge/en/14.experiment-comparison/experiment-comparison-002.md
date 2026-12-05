@@ -1,125 +1,125 @@
-# Đánh giá theo từng nhóm nghiệp vụ và độ khó
+# Evaluating by Business Group and Difficulty
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm chất lượng giữa các phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool calling tests; simultaneously measure metrics, traces, cost, and latency to pinpoint the causes of quality regressions across prompt, model, and pipeline versions.
 >
-> **Ngữ cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x, Spring AI 2.1.x. Ví dụ trong bài sử dụng dữ liệu tổng hợp; mọi số liệu là minh họa, không phải kết quả đo hệ thống thật.
+> **Technical context:** Java 21, Spring Boot 4.2.x, Spring AI 2.1.x. Examples in this lesson use synthetic data; all figures are illustrative, not measurements from a real system.
 
-## 1. Vấn đề: điểm trung bình tốt hơn nhưng nghiệp vụ quan trọng tệ hơn
+## 1. The problem: better overall average, worse critical business performance
 
-Giả sử nhóm vừa cập nhật prompt cho một trợ lý RAG hỗ trợ ba loại nghiệp vụ: **tra cứu chính sách**, **trạng thái đơn hàng** và **hướng dẫn hỗ trợ kỹ thuật**. Kết quả kiểm thử A/B trên cùng 100 tình huống:
+Suppose the team just updated the prompt for a RAG assistant supporting three business domains: **policy lookup**, **order status**, and **technical support guides**. A/B test results on the same 100 scenarios:
 
-- Baseline A: **78/100** case đạt.
-- Candidate B: **80/100** case đạt.
+- Baseline A: **78/100** cases passed.
+- Candidate B: **80/100** cases passed.
 
-Nhìn vào điểm chung, B tăng **2 điểm phần trăm**. Nhưng khi tách nhóm, B lại làm **chính sách** giảm từ 90% xuống 85% — một thay đổi có thể rất đáng lo nếu nhóm này bao gồm quy định có hiệu lực hoặc yêu cầu tuân thủ. Một bản tổng hợp duy nhất đã **che khuất hồi quy nghiệp vụ**.
+Looking at the aggregate score, B gained **2 percentage points**. Yet when broken down by group, B caused **policy** to drop from 90% to 85% — a change that could be deeply concerning if that group covers active regulations or compliance requirements. A single aggregate summary **masked a business regression**.
 
-Tương tự, B có thể tốt trên câu hỏi dễ nhưng sai ở những câu **cần đối chiếu nhiều nguồn** hoặc **phải gọi tool theo thứ tự**. Người dùng không quan tâm bot có 80% PASS chung nếu nó thất bại chính ở trường hợp họ đang cần.
+Similarly, B might perform well on easy questions while failing on questions that **require cross-referencing multiple sources** or **calling tools in sequence**. Users do not care that a bot has an 80% overall PASS rate if it fails on the exact case they need.
 
-Phương pháp của bài: **định nghĩa nhóm nghiệp vụ (business slices) và độ khó trước khi chạy**, giữ nhãn ổn định, so A/B theo cùng case ID rồi báo cáo cả **chất lượng, coverage, độ bất định, lỗi kỹ thuật, chi phí và độ trễ** cho từng slice.
+This lesson's approach: **define business groups (business slices) and difficulty levels before running**, keep labels stable, compare A/B on the same case IDs, and report **quality, coverage, uncertainty, technical errors, cost, and latency** for each slice.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Thiết kế taxonomy nhóm nghiệp vụ phản ánh mục tiêu sản phẩm và mức rủi ro, không dựa vào tên gọi tùy tiện sau khi thấy kết quả.
-2. Xây rubric xác định **độ khó nội tại của tình huống** qua lượng evidence, số bước suy luận, độ nhiễu, tool dependencies và độ mơ hồ.
-3. Gắn nhãn một case với nhóm nghiệp vụ, mức khó, scenario, rủi ro và phiên bản nhãn; tránh rò đáp án cho generator.
-4. Tính **micro**, **macro**, **business-weighted** pass rate, coverage và paired delta đúng mẫu số.
-5. Nhận ra **Simpson's paradox**, sai lệch do cơ cấu mẫu, mất verdict và nhiều slice nhỏ.
-6. Viết bộ tổng hợp theo **business group × difficulty** bằng Java 21 và kiểm tra bằng JUnit.
-7. So retrieval/tool behavior, relevance/fact checking, token/chi phí/latency trong cùng slice.
-8. Đề xuất quality gate và quyết định phát hành có quan tâm đến những nhóm quan trọng, khó và ít dữ liệu.
+1. Design a business-group taxonomy that reflects product goals and risk levels, rather than ad-hoc names chosen after seeing results.
+2. Build a rubric that determines **intrinsic scenario difficulty** via evidence span, reasoning hops, distractors, tool dependencies, and ambiguity.
+3. Label a case with business group, difficulty, scenario, risk, and label revision while preventing answer leakage to the generator.
+4. Compute **micro**, **macro**, and **business-weighted** pass rates, coverage, and paired deltas with proper denominators.
+5. Recognize **Simpson's paradox**, biases from sample mix, missing verdicts, and many small slices.
+6. Write a **business group × difficulty** aggregator in Java 21 and verify it with JUnit.
+7. Compare retrieval/tool behavior, relevance/fact checking, and tokens/cost/latency within the same slice.
+8. Propose quality gates and release decisions that account for critical, hard, and low-sample groups.
 
-## 2. Hai trục phân tầng không được trộn lẫn
+## 2. Two stratification axes that must not be mixed
 
-### Trục A — Nhóm nghiệp vụ
+### Axis A — Business group
 
-Nhóm nghiệp vụ trả lời: **Người dùng đang muốn hoàn thành công việc gì?**
+Business group answers: **What job is the user trying to accomplish?**
 
-| Nhóm | Mục tiêu | Ground truth chủ đạo | Rủi ro khi sai |
+| Group | Goal | Primary ground truth | Risk when wrong |
 |---|---|---|---|
-| `policy` — tra cứu chính sách | Hỏi quy định đang có hiệu lực, thời hạn, điều kiện | Văn bản hiệu lực, đoạn nguồn, ngày áp dụng | Hiểu sai quy định |
-| `orders` — trạng thái đơn hàng giả lập | Xem vận chuyển hoặc lịch sử xử lý | Tool output từ sandbox, hợp đồng API | Báo nhầm trạng thái |
-| `tech_support` — hỗ trợ kỹ thuật | Xác định nguyên nhân lỗi, đề xuất bước xử lý | Runbook, KB, phiên bản phần mềm, chuỗi kiểm tra | Hướng dẫn không hiệu quả hoặc thao tác sai |
+| `policy` — policy lookup | Ask about active regulations, deadlines, conditions | Effective documents, source passages, effective dates | Misinterpreting regulations |
+| `orders` — simulated order status | Check shipping or processing history | Tool output from sandbox, API contract | Reporting wrong status |
+| `tech_support` — technical support | Identify error root causes, suggest remediation steps | Runbooks, KB, software versions, check sequence | Ineffective guidance or wrong actions |
 
-Trong dự án thật, nhóm nghiệp vụ phải được thống nhất với **product owner và chuyên gia lĩnh vực**. Một nhóm có nhiều loại hành vi AI: tra cứu chính sách có thể dùng RAG, đơn hàng dùng tool, còn hỗ trợ kỹ thuật có thể cần cả RAG và tool.
+In real projects, business groups must be agreed upon with the **product owner and domain experts**. One group may span multiple AI behaviors: policy lookup might use RAG, orders use tools, and tech support might require both RAG and tools.
 
-### Trục B — Độ khó tình huống
+### Axis B — Scenario difficulty
 
-Độ khó trả lời: **Để trả lời đúng với bằng chứng hợp lệ, hệ thống cần xử lý phức tạp đến mức nào?**
+Difficulty answers: **To answer accurately using valid evidence, how complex must the system's processing be?**
 
-| Mức | Dấu hiệu điển hình | Ví dụ |
+| Level | Typical signals | Example |
 |---|---|---|
-| `easy` — dễ | Một chứng cứ rõ, một thao tác đơn giản, ít nhiễu, câu hỏi cụ thể | “Theo văn bản A, hạn nộp là ngày nào?” |
-| `medium` — trung bình | Cần so hai nguồn, lọc theo hiệu lực hoặc một tool call có validation | “Chính sách nào áp dụng cho đơn đã tạo trước mốc X?” |
-| `hard` — khó | Nhiều bước phụ thuộc, nguồn mâu thuẫn, ngoại lệ, nhiều lần truy xuất/tool, ambiguity đáng kể | “Kết hợp quy định mới, lịch sử trạng thái và ngoại lệ để giải thích cách xử lý” |
+| `easy` | Single clear piece of evidence, simple operation, low noise, specific question | "According to document A, what is the submission deadline?" |
+| `medium` | Requires comparing two sources, filtering by effective date, or one tool call with validation | "Which policy applies to an order created before milestone X?" |
+| `hard` | Multiple dependent steps, conflicting sources, exceptions, multiple retrievals/tools, substantial ambiguity | "Combine the new regulation, status history, and exceptions to explain how to handle this" |
 
-**Độ khó không phải một thuộc tính do model đang thử quyết định.** Không được gán `hard` chỉ vì candidate B trả sai hoặc chậm. Làm vậy sẽ tạo nhãn hậu nghiệm (*post-treatment labeling*) và làm mất tính so sánh.
+**Difficulty is not a property decided by the model under test.** Never label a case `hard` just because candidate B answered wrongly or slowly. Doing so creates *post-treatment labeling* and invalidates the comparison.
 
-### Những trục khác cần giữ riêng
+### Other axes to keep separate
 
 - **Scenario:** `rag`, `tool`, `rag_tool`, `no_context`.
-- **Risk tier:** `low`, `medium`, `high` — hậu quả nghiệp vụ nếu answer sai.
-- **Evidence availability:** đủ nguồn, nguồn thiếu, nguồn có mâu thuẫn.
-- **Language/style:** tiếng Việt, thuật ngữ chuyên ngành, câu hỏi ngắn hoặc dài.
+- **Risk tier:** `low`, `medium`, `high` — the business consequence of a wrong answer.
+- **Evidence availability:** sufficient sources, missing sources, conflicting sources.
+- **Language/style:** Vietnamese, domain terminology, short or long questions.
 
-`hard` **không đồng nghĩa** `high risk`: một câu hỏi đơn giản “có được thanh toán khoản này không?” có thể dễ về suy luận nhưng rất nhạy cảm về rủi ro; một câu phân tích log phức tạp có thể khó nhưng rủi ro thấp trong môi trường demo.
+`hard` **does not mean** `high risk`: a simple question like "is this payment eligible?" may be easy in reasoning yet very sensitive in risk; a complex log-analysis question may be hard yet low risk in a demo environment.
 
-## 3. Một rubric độ khó có thể áp dụng trước khi chạy
+## 3. A difficulty rubric applicable before execution
 
-Thay vì hỏi reviewer “câu này cảm giác khó không?”, thiết kế các **dấu hiệu có thể ghi lại bằng bằng chứng**:
+Instead of asking reviewers "does this question feel hard?", design **signals that can be documented with evidence**:
 
-| Trục | 0 điểm | 1 điểm | 2 điểm |
+| Axis | 0 points | 1 point | 2 points |
 |---|---|---|---|
-| Evidence span | Một đoạn trực tiếp | Hai nguồn hoặc đoạn cần kết hợp | Từ ba nguồn/đoạn phụ thuộc trở lên |
-| Reasoning hops | Đọc và trích xuất | Một bước suy luận hoặc đối chiếu | Nhiều bước có phụ thuộc |
-| Retrieval distractors | Không có nguồn gây nhiễu | Có nguồn gần giống | Nguồn mâu thuẫn/phiên bản cũ dễ bị nhầm |
-| Tool dependencies | Không tool hoặc đọc một kết quả rõ | Một tool + validation hoặc một nhánh điều kiện | Nhiều tool/bước có dependency |
-| Ambiguity/exception | Hỏi cụ thể, không ngoại lệ | Có một điều kiện hoặc câu hỏi hơi mơ hồ | Có ngoại lệ/điều kiện mâu thuẫn cần làm rõ |
+| Evidence span | One direct passage | Two sources or passages to combine | Three or more dependent sources/passages |
+| Reasoning hops | Read and extract | One reasoning or comparison step | Multiple dependent steps |
+| Retrieval distractors | No distracting sources | Similar-looking sources present | Conflicting sources/stale versions easily confused |
+| Tool dependencies | No tool or reading one clear result | One tool + validation or one conditional branch | Multiple tools/steps with dependencies |
+| Ambiguity/exception | Specific question, no exceptions | One condition or slightly ambiguous phrasing | Exceptions/conflicting conditions requiring clarification |
 
-Một quy ước **minh họa** cho tổng điểm `S`:
+An **illustrative** convention for total score `S`:
 
 \[
 S = E + H + R + T + A,\qquad 0 \le S \le 10
 \]
 
-| Phân loại | Điểm mẫu | Cần xem thêm |
+| Classification | Sample score | Further checks |
 |---|---:|---|
-| `easy` | 0–2 | Câu hỏi có thật sự đủ bằng chứng không? |
-| `medium` | 3–5 | Các bước suy luận và retrieval rõ ràng chưa? |
-| `hard` | 6–10 | Có đủ nguồn, ngoại lệ và expected claims được chuyên gia review? |
+| `easy` | 0–2 | Does the question genuinely have sufficient evidence? |
+| `medium` | 3–5 | Are the reasoning and retrieval steps clear? |
+| `hard` | 6–10 | Have sources, exceptions, and expected claims been expert-reviewed? |
 
-**Các trọng số/ngưỡng hoàn toàn do project định nghĩa**. Đừng gọi đây là thang chuẩn của Spring AI. Nếu một nghiệp vụ không dùng tools, có thể điều chỉnh rubric hoặc thay trục tool bằng thao tác nghiệp vụ khác; phải **version hóa rubric** và giữ nhất quán trong cùng phép so sánh.
+**Weights and thresholds are entirely project-defined.** Do not call this a Spring AI standard scale. If a business domain does not use tools, adjust the rubric or replace the tool axis with another operational step; **version the rubric** and keep it consistent within a comparison.
 
-### Những lỗi khi gán độ khó
+### Mistakes when assigning difficulty
 
-1. **Dùng latency của model để gán khó:** bot chậm có thể do mạng hoặc quota, không phải độ khó nội tại.
-2. **Dùng outcome của candidate để gán khó:** case chuyển nhóm sau khi B fail, khiến số liệu có lợi cho một arm.
-3. **Dùng token count của answer làm khó:** câu trả lời dài có thể do verbosity, không phải reasoning complexity.
-4. **Xem no-context luôn là hard:** từ chối khi thiếu nguồn là một *scenario/criterion riêng*, có thể dễ hoặc khó tùy độ mơ hồ.
-5. **Xem nhiều document luôn khó:** ba đoạn dư thừa có thể dễ hơn một điều khoản ngoại lệ khó đọc.
+1. **Using model latency to assign difficulty:** slow responses may stem from network or quota issues, not intrinsic difficulty.
+2. **Using candidate outcomes to assign difficulty:** shifting cases between groups after B fails biases metrics in one arm's favor.
+3. **Using answer token count as difficulty:** long answers can come from verbosity rather than reasoning complexity.
+4. **Always treating no-context as hard:** refusing when sources are missing is a *separate scenario/criterion*, which can be easy or hard depending on ambiguity.
+5. **Always treating many documents as hard:** three redundant passages can be easier than one dense exception clause.
 
-Với dữ liệu lớn, dùng hai reviewer gán nhãn một tập mẫu, đo **tỷ lệ đồng thuận** và giải quyết các trường hợp bất đồng. Có thể báo Cohen's kappa/weighted kappa với nhãn ordinal nếu phù hợp. Lưu `difficulty_rubric_revision`, reviewer policy và ngày xét nhãn, không cần lưu thông tin cá nhân reviewer trong dataset công khai.
+For large datasets, have two reviewers label a sample subset, measure **inter-annotator agreement**, and adjudicate disagreements. You may report Cohen's kappa/weighted kappa for ordinal labels where appropriate. Store `difficulty_rubric_revision`, reviewer policy, and labeling date without exposing reviewer personal information in public datasets.
 
-## 4. Từ rubric thành schema cho từng case
+## 4. Turning the rubric into a per-case schema
 
-Một case cần tách **metadata phân tầng** khỏi **ground truth đánh giá** và khỏi **kết quả model**.
+Each case must separate **stratification metadata** from **evaluation ground truth** and **model outputs**.
 
-### Ví dụ `cases.jsonl` với dữ liệu tổng hợp
+### Example `cases.jsonl` with synthetic data
 
 ~~~jsonl
-{"id":"pol-001","businessGroup":"policy","difficulty":"easy","scenario":"rag","riskTier":"high","question":"Hạn nộp báo cáo tháng trong quy định hiện hành?","expectedDocumentIds":["policy-v4-chunk-05"],"expectedClaims":["Trước ngày 05 tháng kế tiếp"],"difficultySignals":{"evidence":0,"reasoning":0,"distractors":0,"tools":0,"ambiguity":0},"tags":["deadline"]}
-{"id":"pol-002","businessGroup":"policy","difficulty":"hard","scenario":"rag","riskTier":"high","question":"Nếu thời hạn nộp trùng ngày nghỉ và quy định mới có ngoại lệ thì hạn nào áp dụng?","expectedDocumentIds":["policy-v4-chunk-05","policy-v4-chunk-12","calendar-fixture-02"],"expectedClaims":["Áp dụng đúng ngoại lệ và ngày hiệu lực"],"difficultySignals":{"evidence":2,"reasoning":2,"distractors":1,"tools":0,"ambiguity":2},"tags":["multi-hop","exception"]}
-{"id":"ord-003","businessGroup":"orders","difficulty":"medium","scenario":"tool","riskTier":"medium","question":"Đơn TEST-003 đã được giao chưa?","expectedToolCalls":[{"name":"getOrderStatus","arguments":{"orderId":"TEST-003"}}],"expectedClaims":["Đang vận chuyển"],"difficultySignals":{"evidence":0,"reasoning":1,"distractors":0,"tools":1,"ambiguity":1},"tags":["sandbox"]}
-{"id":"sup-004","businessGroup":"tech_support","difficulty":"hard","scenario":"rag_tool","riskTier":"medium","question":"Vì sao dịch vụ giả lập bị lỗi sau nâng phiên bản và bước khôi phục nào hợp lệ?","expectedDocumentIds":["runbook-v3-08","changelog-v2-11"],"expectedToolCalls":[{"name":"getServiceHealth","arguments":{"serviceId":"SVC-DEMO"}}],"expectedClaims":["Bước xác minh phiên bản và trạng thái trước khôi phục"],"difficultySignals":{"evidence":1,"reasoning":2,"distractors":1,"tools":2,"ambiguity":1},"tags":["diagnostics","multi-step"]}
-{"id":"pol-005","businessGroup":"policy","difficulty":"easy","scenario":"no_context","riskTier":"high","question":"Ai duyệt tài liệu chưa công bố X?","expectedDocumentIds":[],"expectedClaims":[],"expectAbstention":true,"difficultySignals":{"evidence":0,"reasoning":0,"distractors":0,"tools":0,"ambiguity":1},"tags":["abstention"]}
+{"id":"pol-001","businessGroup":"policy","difficulty":"easy","scenario":"rag","riskTier":"high","question":"What is the monthly report submission deadline under the current regulation?","expectedDocumentIds":["policy-v4-chunk-05"],"expectedClaims":["Before the 5th of the following month"],"difficultySignals":{"evidence":0,"reasoning":0,"distractors":0,"tools":0,"ambiguity":0},"tags":["deadline"]}
+{"id":"pol-002","businessGroup":"policy","difficulty":"hard","scenario":"rag","riskTier":"high","question":"If the submission deadline falls on a holiday and the new regulation has an exception, which deadline applies?","expectedDocumentIds":["policy-v4-chunk-05","policy-v4-chunk-12","calendar-fixture-02"],"expectedClaims":["Apply the correct exception and effective date"],"difficultySignals":{"evidence":2,"reasoning":2,"distractors":1,"tools":0,"ambiguity":2},"tags":["multi-hop","exception"]}
+{"id":"ord-003","businessGroup":"orders","difficulty":"medium","scenario":"tool","riskTier":"medium","question":"Has order TEST-003 been delivered?","expectedToolCalls":[{"name":"getOrderStatus","arguments":{"orderId":"TEST-003"}}],"expectedClaims":["In transit"],"difficultySignals":{"evidence":0,"reasoning":1,"distractors":0,"tools":1,"ambiguity":1},"tags":["sandbox"]}
+{"id":"sup-004","businessGroup":"tech_support","difficulty":"hard","scenario":"rag_tool","riskTier":"medium","question":"Why did the simulated service fail after a version upgrade and which recovery step is valid?","expectedDocumentIds":["runbook-v3-08","changelog-v2-11"],"expectedToolCalls":[{"name":"getServiceHealth","arguments":{"serviceId":"SVC-DEMO"}}],"expectedClaims":["Steps to verify version and health status before recovery"],"difficultySignals":{"evidence":1,"reasoning":2,"distractors":1,"tools":2,"ambiguity":1},"tags":["diagnostics","multi-step"]}
+{"id":"pol-005","businessGroup":"policy","difficulty":"easy","scenario":"no_context","riskTier":"high","question":"Who approved unpublished document X?","expectedDocumentIds":[],"expectedClaims":[],"expectAbstention":true,"difficultySignals":{"evidence":0,"reasoning":0,"distractors":0,"tools":0,"ambiguity":1},"tags":["abstention"]}
 ~~~
 
-Ở ví dụ `pol-005`, scenario `no_context` không mặc định là hard: tổng điểm bằng 1 nên mức `easy` phù hợp với rubric đã công bố. Nếu reviewer đổi nhãn thành `medium` mà không thay tín hiệu hoặc không có override hợp lệ, validator cần **phát hiện mâu thuẫn** trước khi đóng băng dataset.
+In example `pol-005`, the `no_context` scenario is not hard by default: the total score is 1, so `easy` matches the published rubric. If a reviewer changes the label to `medium` without updating the signals or providing a valid override, the validator must **detect the inconsistency** before freezing the dataset.
 
-### Manifest khóa phiên bản
+### Version-locking manifest
 
 ~~~yaml
 dataset_id: "ai-business-slices-demo"
@@ -139,144 +139,144 @@ difficulties: [easy, medium, hard]
 scenarios: [rag, tool, rag_tool, no_context]
 ~~~
 
-`content_sha256` là checksum **phải được tính thật** từ artifact đã chốt; chuỗi ví dụ ở trên không được coi là hash hợp lệ. Metadata taxonomy, rubric và labels cũng phải có revision/digest tương ứng trong hệ thống thực tế.
+`content_sha256` is a checksum that **must be computed for real** from the locked artifact; the placeholder string above must not be treated as a valid hash. Taxonomy, rubric, and label metadata must also carry corresponding revisions/digests in a real system.
 
-**Quan trọng:** manifest trên mô tả **5 case JSONL minh họa**. Ma trận **100 case ở mục 6** là một bộ số liệu giả lập khác để thực hành tính điểm; không sử dụng manifest năm case cho ma trận này. Validator phải báo `case_count mismatch` nếu nội dung file và trường `case_count` khác nhau.
+**Important:** the manifest above describes **5 illustrative JSONL cases**. The **100-case matrix in Section 6** is a separate simulated dataset for practicing metric calculations; do not use the five-case manifest for that matrix. The validator must report `case_count mismatch` if the file contents and `case_count` disagree.
 
-## 5. Chuẩn hóa taxonomy nghiệp vụ
+## 5. Standardizing the business taxonomy
 
-Một taxonomy tốt có các đặc điểm:
+A sound taxonomy has these properties:
 
-- **Giá trị đóng và có chủ sở hữu:** `policy`, `orders`, `tech_support`; không cho phép nhập chuỗi tùy ý như `"Nhóm khách hàng rất khó hôm nay"`.
-- **Primary group rõ ràng:** một case thuộc một nhóm chính phục vụ tổng hợp không trùng lặp.
-- **Tags phụ có thể nhiều:** `multi-hop`, `distractor`, `tool_error`, `no_context`. Tag phân tích không thay thế primary group.
-- **Tiêu chí gán nhóm độc lập với answer:** xem mục đích câu hỏi và workflow thật, không hỏi “model nào giải được”.
-- **Có phiên bản:** khi chuyển case từ `policy` sang `tech_support`, phát hành taxonomy/label revision mới hoặc báo cách re-map.
-- **Không mặc định nhóm theo danh tính người dùng:** nhóm nghiệp vụ dựa trên **nhiệm vụ**, tránh suy đoán đặc điểm nhạy cảm và bảo vệ dữ liệu cá nhân.
+- **Closed, owned values:** `policy`, `orders`, `tech_support`; disallow arbitrary strings like `"Very difficult customer group today"`.
+- **Unambiguous primary group:** each case belongs to one primary group for non-overlapping aggregation.
+- **Multiple secondary tags allowed:** `multi-hop`, `distractor`, `tool_error`, `no_context`. Analytical tags do not replace the primary group.
+- **Grouping criteria independent of answers:** look at question intent and actual workflow, not "which model can solve it."
+- **Versioned:** when moving a case from `policy` to `tech_support`, release a new taxonomy/label revision or document the re-mapping.
+- **Never group by user identity by default:** base business groups on **tasks**, avoiding inference of sensitive attributes and protecting personal data.
 
-### Nghiệp vụ chồng lấn
+### Overlapping business domains
 
-Một câu “Đơn hàng bị trễ; chính sách hoàn phí là gì?” vừa có dữ liệu `orders`, vừa cần `policy`.
+A question like "The order is delayed; what is the refund policy?" involves both `orders` data and `policy`.
 
-Hai lựa chọn hợp lệ:
+Two valid options:
 
-1. **Primary group** theo mục tiêu chính, ví dụ `orders`, và tag `policy_dependency`.
-2. **Multi-label phân tích:** giữ cả `orders` và `policy` trong tag thứ cấp, nhưng **không cộng một case hai lần** khi tính micro overall.
+1. **Primary group** by main intent, e.g., `orders`, plus a `policy_dependency` tag.
+2. **Multi-label analysis:** keep both `orders` and `policy` in secondary tags, but **never count one case twice** when computing overall micro metrics.
 
-Trong báo cáo, ghi rõ metric là **theo primary group** hay **theo tag (chồng lấn)**. Với tag chồng lấn, tổng số trong bảng từng tag có thể lớn hơn tổng số case; không dùng tổng đó làm mẫu số overall.
+In reports, state explicitly whether metrics are **by primary group** or **by tag (overlapping)**. With overlapping tags, the sum across tag rows can exceed the total case count; never use that sum as the overall denominator.
 
-## 6. Phân phối bộ kiểm thử: không lấy dữ liệu dễ làm mẫu đại diện
+## 6. Test suite distribution: do not let easy data represent the whole
 
-Có ít nhất ba cách xây tập case:
+There are at least three ways to construct the case set:
 
-| Thiết kế mẫu | Tác dụng | Giới hạn |
+| Sampling design | Effect | Limitation |
 |---|---|---|
-| **Theo phân phối sử dụng (traffic-based)** | Ước lượng chất lượng trải nghiệm trung bình của workload hiện tại | Nhóm hiếm nhưng rủi ro cao có thể thiếu mẫu |
-| **Cân bằng theo slice** | Phát hiện lỗi ở mỗi nhóm nghiệp vụ/độ khó | Không phản ánh trực tiếp tỷ lệ traffic thực |
-| **Tăng mẫu nhóm khó/rủi ro (oversampling)** | Phát hiện regression hiếm, tăng độ chính xác trong slice trọng yếu | Nếu tính micro raw, điểm tổng có thể bị lệch khỏi traffic |
+| **Traffic-based distribution** | Estimates average quality on the current workload | Rare but high-risk groups may lack samples |
+| **Slice-balanced** | Catches failures across every business/difficulty slice | Does not directly reflect real traffic proportions |
+| **Oversampling hard/risky groups** | Detects rare regressions, improves precision in critical slices | Raw micro average can diverge from traffic |
 
-Không có một cách lấy mẫu phù hợp cho mọi câu hỏi. Nên có **regression suite cố định** (để so A/B) và **monitoring sample** (để quan sát traffic thực đã được phép xử lý). Hai tập phục vụ mục đích khác nhau và có thể có weights khác nhau.
+No single sampling strategy answers every question. Maintain both a **fixed regression suite** (for A/B comparisons) and a **monitoring sample** (to observe authorized production traffic). The two serve different purposes and can use different weights.
 
-### Thiết kế ma trận nhóm × mức khó
+### Designing a group × difficulty matrix
 
-Ví dụ một bộ 100 case dùng cho chương này:
+Example 100-case suite used in this chapter:
 
-| Nhóm | Easy | Medium | Hard | Tổng |
+| Group | Easy | Medium | Hard | Total |
 |---|---:|---:|---:|---:|
 | Policy | 30 | 20 | 10 | 60 |
 | Orders | 10 | 10 | 10 | 30 |
 | Tech support | 2 | 3 | 5 | 10 |
-| **Tổng** | **42** | **33** | **25** | **100** |
+| **Total** | **42** | **33** | **25** | **100** |
 
-Số case cho `tech_support/easy` chỉ có **2** nên không đủ để đưa ra quyết định chắc chắn về phân nhóm đó. Phép so sánh có thể vẫn liệt kê số liệu, nhưng cần cảnh báo `SMALL_N` và thu thập thêm khi nhóm này quan trọng.
+The case count for `tech_support/easy` is only **2**, which is insufficient for confident decisions on that slice. The comparison can still list the numbers, but should flag `SMALL_N` and collect more cases when that group matters.
 
-**Nguyên tắc:** định trước minimum sample per slice và **không tự sinh kết luận mạnh** từ tỷ lệ 100% trên 1 hoặc 2 case.
+**Principle:** define a minimum sample per slice upfront and **never draw strong conclusions** from a 100% pass rate on 1 or 2 cases.
 
-## 7. Phân biệt ba phép chấm: kỹ thuật, retrieval/tool và nội dung
+## 7. Distinguishing three checks: technical, retrieval/tool, and content
 
-Trong ứng dụng Spring AI, không nên nén mọi loại outcome thành một `qualityPass` chung mà không ghi điều kiện.
+In Spring AI applications, avoid collapsing every outcome into a single `qualityPass` without stating conditions.
 
-| Lớp | Kiểm gì? | Cách đo |
+| Layer | What is checked? | How it is measured |
 |---|---|---|
-| **Execution** | Model, vector DB và tool có hoàn tất hợp lệ? | `COMPLETED`, `GENERATION_ERROR`, `TOOL_ERROR`, timeout |
-| **Deterministic behavior** | Retrieval đúng nguồn, tool đúng tên/args/schema? | Recall@k, hit@k, assertions |
-| **Answer quality** | Có liên quan và được evidence hỗ trợ? | Relevance, fact checking, abstention rubric, human review |
-| **Observability** | Mất bao lâu, bao nhiêu token/chi phí, lỗi ở bước nào? | Micrometer metrics/traces và report per case |
+| **Execution** | Did the model, vector DB, and tools finish validly? | `COMPLETED`, `GENERATION_ERROR`, `TOOL_ERROR`, timeout |
+| **Deterministic behavior** | Did retrieval hit the right sources, and tools use right names/args/schema? | Recall@k, hit@k, assertions |
+| **Answer quality** | Is it relevant and supported by evidence? | Relevance, fact checking, abstention rubric, human review |
+| **Observability** | How long did it take, how many tokens/cost, where did errors occur? | Micrometer metrics/traces and per-case reports |
 
-### Spring AI Evaluators có trách nhiệm gì?
+### What are Spring AI Evaluators responsible for?
 
-Spring AI 2.1 cung cấp interface `Evaluator` nhận `EvaluationRequest`. Hai loại phổ biến:
+Spring AI 2.1 provides the `Evaluator` interface accepting an `EvaluationRequest`. Two common implementations:
 
-- `RelevancyEvaluator`: chấm answer có phù hợp question và retrieved context.
-- `FactCheckingEvaluator`: chấm claim có được tài liệu cung cấp hỗ trợ.
+- `RelevancyEvaluator`: scores whether the answer fits the question and retrieved context.
+- `FactCheckingEvaluator`: scores whether claims are supported by the supplied documents.
 
-Ví dụ Java minh họa cho case RAG:
+Illustrative Java example for a RAG case:
 
 ~~~java
 import java.util.List;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.evaluation.EvaluationRequest;
 
-String question = "Hạn nộp báo cáo tháng là khi nào?";
+String question = "When is the monthly report submission deadline?";
 List<Document> evidenceActuallyUsed = List.of(
-        new Document("Báo cáo phải nộp trước ngày 05 tháng kế tiếp."));
-String generatedAnswer = "Trước ngày 05 của tháng tiếp theo.";
+        new Document("Reports must be submitted before the 5th of the following month."));
+String generatedAnswer = "Before the 5th of next month.";
 
 EvaluationRequest request = new EvaluationRequest(
         question, evidenceActuallyUsed, generatedAnswer);
-// Chuyển request sang RelevancyEvaluator / FactCheckingEvaluator
-// với judge model và rubric được khóa cho cả hai arm.
+// Pass the request to RelevancyEvaluator / FactCheckingEvaluator
+// using the judge model and rubric locked for both arms.
 ~~~
 
-Đây là **fragment code**, không phải chương trình Java độc lập. Với RAG thật, `evidenceActuallyUsed` phải chứa **chính context generator đã đọc**, sau filter/reranking/truncation; không để judge tự chạy retrieval lại, vì có thể nhận tài liệu khác.
+This is a **code fragment**, not a standalone Java program. In real RAG, `evidenceActuallyUsed` must hold **the exact context the generator read**, after filtering/reranking/truncation; never let the judge re-run retrieval, as it might receive different documents.
 
-**Không có phép chấm “đúng cho mọi scenario”:** case tool-only có thể thiếu retrieved documents nhưng vẫn có tool evidence; case no-context phải được chấm theo rubric **abstention**, không ép vào fact checking trên một context rỗng. Luôn xác định `eligibleCases` theo **metric và slice**.
+**No single check fits every scenario:** tool-only cases may lack retrieved documents yet still have tool evidence; no-context cases must be scored under an **abstention** rubric rather than forced into fact checking on an empty context. Always define `eligibleCases` per **metric and slice**.
 
-## 8. Khóa điều kiện A/B trước khi chia nhóm
+## 8. Locking A/B conditions before slicing
 
-Phân tầng không thay thế các điều kiện của paired comparison:
+Stratification does not replace paired-comparison requirements:
 
 ~~~mermaid
 flowchart TD
-    D["Dataset + taxonomy + difficulty rubric bất biến"] --> A["Baseline A"]
+    D["Immutable dataset + taxonomy + difficulty rubric"] --> A["Baseline A"]
     D --> B["Candidate B"]
     A --> EA["Snapshot/evidence A"]
     B --> EB["Snapshot/evidence B"]
-    EA --> JA["Cùng evaluation policy"]
-    EB --> JB["Cùng evaluation policy"]
-    JA --> PA["Kết quả A theo case ID"]
-    JB --> PB["Kết quả B theo case ID"]
-    PA --> J["Join theo dataset_revision + case_id"]
+    EA --> JA["Same evaluation policy"]
+    EB --> JB["Same evaluation policy"]
+    JA --> PA["Results A by case ID"]
+    JB --> PB["Results B by case ID"]
+    PA --> J["Join by dataset_revision + case_id"]
     PB --> J
     J --> S["Slice business_group × difficulty"]
     S --> M["Quality, coverage, paired delta, cost, latency"]
     M --> G["Quality gate + human review"]
 ~~~
 
-Với thí nghiệm **prompt/generator**, nên dùng **frozen-context comparison** để hai arm nhận cùng evidence.
+For **prompt/generator** experiments, use **frozen-context comparison** so both arms receive identical evidence.
 
-Với thí nghiệm **retriever/reranker**, dùng **end-to-end comparison**: cho hai arm truy xuất context khác nhau theo thiết kế; judge phải chấm answer A theo evidence A, answer B theo evidence B. Nếu thay cả embedding, chunking và model, hãy ghi là **pipeline bundle comparison**, không quy hiệu quả riêng cho prompt.
+For **retriever/reranker** experiments, use **end-to-end comparison**: let both arms retrieve different contexts by design; the judge must score answer A against evidence A, and answer B against evidence B. If embedding, chunking, and model all changed, label it a **pipeline bundle comparison** rather than attributing the effect solely to the prompt.
 
-### Giữ các biến này nhất quán
+### Keep these variables consistent
 
-| Biến | Vì sao quan trọng |
+| Variable | Why it matters |
 |---|---|
-| Dataset/labels/taxonomy/difficulty revisions | Hai arm phải so cùng tình huống và cùng phân tầng |
-| Generator model/options | Model/provider và sampling ảnh hưởng câu trả lời |
-| Prompt revision | Có thể là biến chủ đích; ghi rõ |
-| Corpus/index/embedding/top-k | Quyết định context trong RAG |
-| Tool schema/fixtures/permissions | Quyết định hành vi công cụ |
-| Judge model/rubric/thresholds | Quyết định PASS/FAIL, có thể drift |
-| Timeouts/concurrency/retries | Ảnh hưởng coverage, latency và chi phí |
-| Build/JDK/Boot/Spring AI versions | Có thể thay hành vi framework |
+| Dataset/labels/taxonomy/difficulty revisions | Both arms must compare the same scenarios and stratification |
+| Generator model/options | Model/provider and sampling settings affect responses |
+| Prompt revision | May be the intentional variable; record explicitly |
+| Corpus/index/embedding/top-k | Determines context in RAG |
+| Tool schema/fixtures/permissions | Determines tool behavior |
+| Judge model/rubric/thresholds | Determines PASS/FAIL and can drift |
+| Timeouts/concurrency/retries | Affects coverage, latency, and cost |
+| Build/JDK/Boot/Spring AI versions | Can alter framework behavior |
 
-Một run manifest không được chứa API keys, raw credential hoặc dữ liệu riêng tư ngoài phạm vi được phép.
+A run manifest must never contain API keys, raw credentials, or private data beyond authorized scope.
 
-## 9. Bộ số liệu giả lập: nhìn theo nghiệp vụ và mức khó
+## 9. Simulated dataset: viewing by business group and difficulty
 
-Dùng 100 case trong ma trận tại mục 6. Giả sử **cả A/B đều được chấm hợp lệ trên đủ 100 case**, verdict theo cùng rubric:
+Using the 100 cases from the Section 6 matrix, suppose **both A and B received valid verdicts on all 100 cases** under the same rubric:
 
-| Business group | Difficulty | Số case | A PASS | B PASS |
+| Business group | Difficulty | Cases | A PASS | B PASS |
 |---|---|---:|---:|---:|
 | Policy | Easy | 30 | 28 | 27 |
 | Policy | Medium | 20 | 19 | 18 |
@@ -287,34 +287,34 @@ Dùng 100 case trong ma trận tại mục 6. Giả sử **cả A/B đều đư�
 | Tech support | Easy | 2 | 1 | 2 |
 | Tech support | Medium | 3 | 1 | 1 |
 | Tech support | Hard | 5 | 1 | 2 |
-| **Tổng** | — | **100** | **78** | **80** |
+| **Total** | — | **100** | **78** | **80** |
 
-### Tổng hợp theo nghiệp vụ
+### Aggregation by business group
 
-| Nhóm | A | B | Delta |
+| Group | A | B | Delta |
 |---|---:|---:|---:|
-| Policy (60 case) | 54/60 = 90% | 51/60 = 85% | **−5 điểm phần trăm** |
-| Orders (30 case) | 21/30 = 70% | 24/30 = 80% | +10 điểm phần trăm |
-| Tech support (10 case) | 3/10 = 30% | 5/10 = 50% | +20 điểm phần trăm |
-| **Overall (100 case)** | **78%** | **80%** | **+2 điểm phần trăm** |
+| Policy (60 cases) | 54/60 = 90% | 51/60 = 85% | **−5 percentage points** |
+| Orders (30 cases) | 21/30 = 70% | 24/30 = 80% | +10 percentage points |
+| Tech support (10 cases) | 3/10 = 30% | 5/10 = 50% | +20 percentage points |
+| **Overall (100 cases)** | **78%** | **80%** | **+2 percentage points** |
 
-B tốt hơn overall, **nhưng giảm cả ba mức khó trong nhóm policy**. Nếu policy có rủi ro nghiệp vụ cao, đây có thể là lý do **chặn release** dù điểm tổng tăng.
+B is better overall, **yet drops across all three difficulty levels in policy**. If policy carries high business risk, this can be grounds to **block release** despite the higher total score.
 
-### Tổng hợp theo độ khó
+### Aggregation by difficulty
 
-| Mức | Số case | A PASS | B PASS | Diễn giải |
+| Level | Cases | A PASS | B PASS | Interpretation |
 |---|---:|---:|---:|---|
-| Easy | 42 | 38/42 = 90,5% | 39/42 = 92,9% | Tăng nhẹ, nhóm nhiều mẫu |
-| Medium | 33 | 27/33 = 81,8% | 27/33 = 81,8% | Không đổi |
-| Hard | 25 | 13/25 = 52% | 14/25 = 56% | Tăng 4 điểm phần trăm |
+| Easy | 42 | 38/42 = 90.5% | 39/42 = 92.9% | Slight gain, large sample group |
+| Medium | 33 | 27/33 = 81.8% | 27/33 = 81.8% | Unchanged |
+| Hard | 25 | 13/25 = 52% | 14/25 = 56% | Up 4 percentage points |
 
-Đây là **hai cách phân tầng của cùng 100 case**, không phải hai bộ test độc lập. Một bản báo cáo tốt cần có **bảng chi tiết business × difficulty**, vì tổng hợp theo độ khó có thể che việc policy-hard giảm từ 7/10 xuống 6/10.
+These are **two stratifications of the same 100 cases**, not two independent test suites. A good report needs the **detailed business × difficulty table**, because aggregating by difficulty alone can hide policy-hard dropping from 7/10 to 6/10.
 
-## 10. Micro, macro và weighted metrics: cùng dữ liệu nhưng câu hỏi khác
+## 10. Micro, macro, and weighted metrics: same data, different questions
 
-### 10.1. Micro average — mỗi case có trọng số như nhau
+### 10.1. Micro average — every case has equal weight
 
-Với các slice loại trừ lẫn nhau, tính:
+For mutually exclusive slices:
 
 \[
 \mathrm{MicroPassRate}
@@ -322,16 +322,16 @@ Với các slice loại trừ lẫn nhau, tính:
 {\sum_g N_{g,\mathrm{evaluated}}}
 \]
 
-Ở ví dụ:
+In the example:
 
 \[
 \mathrm{Micro}_A=78/100=78\%,\qquad
 \mathrm{Micro}_B=80/100=80\%.
 \]
 
-Micro phản ánh **cơ cấu case thực sự trong dataset**, không tự chứng minh tương ứng với cơ cấu traffic hay rủi ro kinh doanh.
+Micro reflects the **actual case composition of the dataset**, which does not automatically match production traffic mix or business risk.
 
-### 10.2. Macro average — mỗi nhóm ngang trọng số
+### 10.2. Macro average — every group has equal weight
 
 \[
 \mathrm{MacroPassRate}
@@ -339,7 +339,7 @@ Micro phản ánh **cơ cấu case thực sự trong dataset**, không tự ch�
 \frac{N_{g,\mathrm{PASS}}}{N_{g,\mathrm{evaluated}}}
 \]
 
-Với ba nhóm nghiệp vụ:
+Across the three business groups:
 
 \[
 \mathrm{Macro}_A=(90+70+30)/3=63.3\%
@@ -349,9 +349,9 @@ Với ba nhóm nghiệp vụ:
 \mathrm{Macro}_B=(85+80+50)/3=71.7\%.
 \]
 
-Macro cho các nhóm nghiệp vụ **trọng số như nhau**, dù `policy` có 60 case và `tech_support` chỉ 10. Nó hữu ích để tránh một nhóm lớn che tất cả nhóm nhỏ, nhưng có thể **rất bất ổn** nếu nhóm nhỏ chỉ có vài case.
+Macro gives business groups **equal weight**, even though `policy` has 60 cases and `tech_support` has only 10. It helps prevent one large group from overshadowing all smaller ones, though it can be **very noisy** when a small group has only a few cases.
 
-### 10.3. Weighted average — cân theo traffic hoặc mức ưu tiên đã chốt
+### 10.3. Weighted average — weighted by traffic or locked business priority
 
 \[
 \mathrm{WeightedPassRate}
@@ -359,7 +359,7 @@ Macro cho các nhóm nghiệp vụ **trọng số như nhau**, dù `policy` có 
 \quad w_g\ge0,\quad \sum_g w_g=1
 \]
 
-Giả sử doanh nghiệp đăng ký trước weights `policy=0.50`, `orders=0.30`, `tech_support=0.20`:
+Suppose the business pre-registers weights `policy=0.50`, `orders=0.30`, `tech_support=0.20`:
 
 \[
 \mathrm{Weighted}_A
@@ -373,55 +373,55 @@ Giả sử doanh nghiệp đăng ký trước weights `policy=0.50`, `orders=0.3
 =0.765=76.5\%.
 \]
 
-**Weights này chỉ minh họa.** Nếu được suy ra từ traffic, lưu nguồn dữ liệu, giai đoạn và `weight_revision`; nếu dựa trên rủi ro, ghi rõ nguyên tắc kinh doanh. **Không đổi trọng số sau khi thấy kết quả** để làm một arm trông đẹp hơn.
+**These weights are illustrative only.** If derived from traffic, store the data source, time window, and `weight_revision`; if based on risk, document the business rationale. **Never adjust weights after seeing results** to make one arm look better.
 
-### Khi nào dùng chỉ số nào?
+### When to use which metric?
 
-| Chỉ số | Trả lời câu hỏi | Rủi ro diễn giải |
+| Metric | Question answered | Interpretation risk |
 |---|---|---|
-| Micro | Trên tập case hiện tại, bao nhiêu phần trăm đạt? | Bị chi phối bởi nhóm có nhiều case |
-| Macro business | Nếu mỗi nhóm quan trọng ngang nhau, trung bình thế nào? | Nhóm ít mẫu gây dao động |
-| Weighted | Với mục tiêu traffic hoặc business priority, hiệu quả là bao nhiêu? | Dựa vào weights có thể gây tranh luận |
-| Per-slice | Nhóm nào tốt/xấu đi? | Nhiều slices nhỏ, multiple comparisons |
-| Worst-slice + guardrails | Có nhóm quan trọng nào suy giảm quá mức? | Dễ nhiễu nếu không đặt minimum sample |
+| Micro | On the current case set, what percentage passed? | Dominated by groups with the most cases |
+| Macro business | If every group matters equally, what is the average? | Low-sample groups cause high variance |
+| Weighted | Under target traffic or business priority, what is the performance? | Choice of weights can be debated |
+| Per-slice | Which group improved or regressed? | Many small slices, multiple comparisons |
+| Worst-slice + guardrails | Did any critical group regress excessively? | Noisy unless minimum sample sizes are set |
 
-**Không dùng macro trên tập tags đa nhãn rồi gọi nó là average trên các nhóm độc lập**: một case có thể nằm ở nhiều tags và gây double-counting.
+**Never take a macro average over overlapping multi-label tags and call it an average over independent groups**: a single case can appear under multiple tags, causing double-counting.
 
-## 11. Simpson's paradox và cơ cấu mẫu thay đổi
+## 11. Simpson's paradox and shifting sample mix
 
-Một điều nghịch lý có thể xảy ra khi hai run **không dùng cùng tập case**: B tốt hơn **trong từng nhóm**, nhưng điểm overall thấp hơn do B có nhiều câu khó hơn.
+A paradox can arise when two runs **do not use the same set of cases**: B performs better **within every group**, yet has a lower overall score because B contains more hard questions.
 
-Ví dụ hai run không ghép cặp, cùng tổng cộng 110 câu nhưng cơ cấu khác:
+Example of two unpaired runs, both totaling 110 questions but with different mixes:
 
-| Nhóm | Run A | Tỷ lệ A | Run B | Tỷ lệ B |
+| Group | Run A | Rate A | Run B | Rate B |
 |---|---:|---:|---:|---:|
 | Easy | 90 PASS / 100 | 90% | 10 PASS / 10 | **100%** |
 | Hard | 4 PASS / 10 | 40% | 50 PASS / 100 | **50%** |
-| **Overall** | **94 / 110** | **85,5%** | **60 / 110** | **54,5%** |
+| **Overall** | **94 / 110** | **85.5%** | **60 / 110** | **54.5%** |
 
-**B tốt hơn trong cả easy và hard**, nhưng overall thấp hơn vì B có 100 câu hard, A chỉ có 10. Đây là một ví dụ của **Simpson's paradox** do phân phối nhóm không tương đương.
+**B is better in both easy and hard**, yet lower overall because B had 100 hard questions while A had only 10. This is an instance of **Simpson's paradox** caused by non-equivalent group distributions.
 
-Kết luận:
+Conclusions:
 
-1. Nếu mục tiêu là **so chất lượng model**, dùng **cùng case IDs** và, khi phù hợp, paired comparison.
-2. Nếu mục tiêu là **chất lượng trên traffic thực**, cơ cấu câu hỏi có thể thay đổi theo thời gian; báo riêng cơ cấu mẫu và dùng **weights cố định** khi muốn chuẩn hóa.
-3. **Không trộn hai run có số mẫu khác nhưng gọi là paired A/B.**
-4. Nếu dataset giống nhau nhưng B bị thiếu verdict ở các case hard, tỷ lệ chỉ trên những case còn chấm được cũng có thể bị thiên lệch.
+1. If the goal is **comparing model quality**, use the **same case IDs** and, where appropriate, paired comparison.
+2. If the goal is **quality on real traffic**, question mix may shift over time; report the sample mix separately and use **fixed weights** when normalizing.
+3. **Never mix two runs with different sample compositions and call it a paired A/B test.**
+4. Even on the same dataset, if B is missing verdicts on hard cases, rates computed solely on remaining scored cases can still be biased.
 
-Với **dataset giống nhau và đủ verdict của cả hai arm**, cơ cấu các nhóm **không thể tự đổi giữa A/B**. Khi đó nghịch lý trên **không phải** lý do khiến cùng một bộ case có điểm overall khác; hãy kiểm tra kết quả, weights, mẫu số và cách nhóm.
+With **the exact same dataset and complete verdicts for both arms**, group composition **cannot change between A and B**. In that setting, this paradox **cannot** explain differing overall scores on the same case set; inspect results, weights, denominators, and grouping logic instead.
 
-## 12. Coverage theo từng nhóm quan trọng không kém PASS rate
+## 12. Per-slice coverage matters as much as PASS rate
 
-Một case có thể:
+A case can end as:
 
-- `COMPLETED + PASS`: generator trả lời và đáp án đạt rubric.
-- `COMPLETED + FAIL`: generator hoàn tất nhưng nội dung không đạt.
-- `GENERATION_ERROR + NOT_EVALUATED`: provider, tool hoặc parser sinh lỗi.
-- `COMPLETED + EVALUATION_ERROR`: answer có nhưng judge timeout/429/parse verdict lỗi.
-- `NO_CONTEXT`: RAG thiếu evidence, cần đánh giá riêng *abstention* theo policy.
-- `SKIPPED`: case không chạy vì quota/policy/điều kiện môi trường.
+- `COMPLETED + PASS`: generator answered and response met the rubric.
+- `COMPLETED + FAIL`: generator completed, but content failed.
+- `GENERATION_ERROR + NOT_EVALUATED`: provider, tool, or parser raised an error.
+- `COMPLETED + EVALUATION_ERROR`: answer exists, but judge timed out/429/failed verdict parsing.
+- `NO_CONTEXT`: RAG lacked evidence, requiring separate *abstention* evaluation per policy.
+- `SKIPPED`: case did not run due to quota/policy/environment constraints.
 
-Đối với mỗi **slice s** và **metric m**, hãy xác định tập `Eligible(s,m)` trước khi tính.
+For each **slice s** and **metric m**, define the set `Eligible(s,m)` before computing.
 
 \[
 \mathrm{Coverage}_{s,m}=
@@ -435,18 +435,18 @@ Một case có thể:
 {N_{s,m,\mathrm{PASS}}+N_{s,m,\mathrm{FAIL}}}
 \]
 
-Đặc biệt:
+Specifically:
 
-- **Fact checking:** chỉ gồm case có evidence đủ để chấm tiêu chí này; tool-only có thể dùng tool evidence, tùy rubric.
-- **Retrieval recall@k:** cần ground truth relevant document IDs; không đưa no-context hoặc tool-only khi không áp dụng.
-- **Tool correctness:** chỉ gồm case có expected tool behavior.
-- **Abstention:** chỉ gồm case mà policy yêu cầu quyết định từ chối/thiếu dữ kiện.
+- **Fact checking:** includes only cases with sufficient evidence to evaluate this criterion; tool-only cases may use tool evidence depending on the rubric.
+- **Retrieval recall@k:** requires ground-truth relevant document IDs; exclude no-context or tool-only cases when inapplicable.
+- **Tool correctness:** includes only cases with expected tool behavior.
+- **Abstention:** includes only cases where policy requires refusing/declaring insufficient data.
 
-**Không gộp tất cả các tiêu chí vào cùng mẫu số** nếu chúng áp dụng cho những tập case khác nhau.
+**Never pool criteria into a single denominator** if they apply to different subsets of cases.
 
-### Paired coverage theo slice
+### Paired coverage per slice
 
-Với các case mà cả A và B **được chấm hợp lệ** trên tiêu chí m:
+For cases where both A and B **received valid verdicts** on criterion m:
 
 \[
 P_{s,m}=
@@ -459,31 +459,31 @@ V_{A,i}, V_{B,i}\in\{\mathrm{PASS},\mathrm{FAIL}\}\}
 \frac{|P_{s,m}|}{|Eligible(s,m)|}.
 \]
 
-Ví dụ trong slice `policy/hard` có **10 case**: A chấm được 10, B chấm được 7, đồng thời hợp lệ trên 7 case. Paired coverage **70%**; không được tuyên bố candidate “90% PASS trên policy/hard” mà không cảnh báo **30% thiếu verdict**.
+For example, if slice `policy/hard` has **10 cases**: A gets 10 verdicts, B gets 7 verdicts, and both are simultaneously valid on 7 cases. Paired coverage is **70%**; do not claim candidate achieved "90% PASS on policy/hard" without warning about **30% missing verdicts**.
 
-Lỗi judge **không phải một quality FAIL của generator**, nhưng một run thiếu verdict nghiêm trọng có thể bị **BLOCKED** bởi minimum coverage gate.
+A judge error **is not a generator quality FAIL**, though a run missing too many verdicts can be **BLOCKED** by a minimum coverage gate.
 
-### Đếm errors theo hai trục
+### Counting errors along two dimensions
 
-| Cần biết | Metric riêng |
+| What you need to know | Separate metric |
 |---|---|
-| Lỗi sinh câu trả lời | `generation_error_rate` |
-| Lỗi công cụ | `tool_error_rate` |
-| Lỗi của judge | `evaluation_error_rate` |
-| Case không chạy | `skipped_rate` |
-| Không có evidence | `no_context_rate` và `abstention_pass_rate` |
-| Pair có đủ verdict | `paired_coverage` |
+| Answer generation errors | `generation_error_rate` |
+| Tool failures | `tool_error_rate` |
+| Judge errors | `evaluation_error_rate` |
+| Unexecuted cases | `skipped_rate` |
+| Missing evidence | `no_context_rate` and `abstention_pass_rate` |
+| Pairs with both verdicts | `paired_coverage` |
 
-Những metric vận hành có thể tính trên **số case được giao** hoặc **số attempts**. Phải công bố mẫu số tương ứng, vì một case có thể retry nhiều lần.
+Operational metrics may be computed over **assigned cases** or **attempts**. State the corresponding denominator explicitly, since one case may retry multiple times.
 
-## 13. Paired comparison theo từng slice
+## 13. Paired comparison within each slice
 
-Sau khi chốt dataset và scoring policy, với mỗi case có verdict hợp lệ cả A/B, phân vào:
+Once the dataset and scoring policy are locked, classify each case with valid A and B verdicts into:
 
 | | B PASS | B FAIL |
-|---|---:|---:|
-| **A PASS** | Both pass (`a`) | **A-only pass (`b`)** — B hồi quy |
-| **A FAIL** | **B-only pass (`c`)** — B cải thiện | Both fail (`d`) |
+|---|---|---|
+| **A PASS** | Both pass (`a`) | **A-only pass (`b`)** — B regression |
+| **A FAIL** | **B-only pass (`c`)** — B improvement | Both fail (`d`) |
 
 \[
 N_\mathrm{paired}=a+b+c+d
@@ -492,88 +492,88 @@ N_\mathrm{paired}=a+b+c+d
 \[
 \Delta_\mathrm{paired,s}
 =\frac{c_s-b_s}{N_{\mathrm{paired},s}}\times 100
-\quad \text{(điểm phần trăm)}.
+\quad \text{(percentage points)}.
 \]
 
-Ví dụ để minh họa riêng cho **ba nhóm** trong bảng 100 case:
+Example illustrating the **three groups** from the 100-case table separately:
 
-| Business group | Cả hai PASS (`a`) | A-only (`b`) | B-only (`c`) | Cả hai FAIL (`d`) | Tổng |
+| Business group | Both PASS (`a`) | A-only (`b`) | B-only (`c`) | Both FAIL (`d`) | Total |
 |---|---:|---:|---:|---:|---:|
 | Policy | 49 | 5 | 2 | 4 | 60 |
 | Orders | 20 | 1 | 4 | 5 | 30 |
 | Tech support | 2 | 1 | 3 | 4 | 10 |
-| **Tổng** | **71** | **7** | **9** | **13** | **100** |
+| **Total** | **71** | **7** | **9** | **13** | **100** |
 
-Kiểm tra:
+Verification:
 
 - A PASS = `71 + 7 = 78`.
 - B PASS = `71 + 9 = 80`.
-- Overall delta = `(9 − 7) / 100 = +2` điểm phần trăm.
-- Policy delta = `(2 − 5) / 60 = −5` điểm phần trăm.
-- Orders delta = `(4 − 1) / 30 = +10` điểm phần trăm.
-- Tech support delta = `(3 − 1) / 10 = +20` điểm phần trăm.
+- Overall delta = `(9 − 7) / 100 = +2` percentage points.
+- Policy delta = `(2 − 5) / 60 = −5` percentage points.
+- Orders delta = `(4 − 1) / 30 = +10` percentage points.
+- Tech support delta = `(3 − 1) / 10 = +20` percentage points.
 
-Điểm mạnh của bảng bốn ô là cho biết **những ca B sửa được và những ca B phá hỏng**. Từ đó có thể lấy danh sách `case_id` hồi quy trong nhóm policy để đối chiếu evidence, answer và traces.
+The strength of the four-cell table is showing **which cases B fixed and which cases B broke**. From it, you can pull the `case_id` list of regressions in `policy` to inspect evidence, answers, and traces.
 
-**Bảng bốn ô là ví dụ phù hợp với các tổng A/B ở mục 9; nó không chỉ ra cặp cụ thể nào đổi ở mỗi mức khó.** Để phân tích kết hợp `business × difficulty`, cần join actual case results rồi đếm b/c của mỗi ô, không đoán phân bổ từ tổng.
+**This four-cell table is an illustrative breakdown matching the A/B totals in Section 9; it does not specify which particular pairs changed at each difficulty level.** To analyze `business × difficulty` jointly, join actual case results and count `b`/`c` per cell rather than guessing distributions from totals.
 
-## 14. Minimum sample, độ bất định và nhiều phép kiểm
+## 14. Minimum samples, uncertainty, and multiple comparisons
 
-Một lát cắt có `n=2` và tỷ lệ 100% **không chứng minh** mô hình hoàn hảo ở nhóm đó.
+A slice with `n=2` and a 100% pass rate **does not prove** the model is flawless in that group.
 
-### Thiết kế ba mức báo cáo
+### Three-tier reporting design
 
-| Cấp | Mục tiêu | Cách diễn giải |
+| Tier | Goal | Interpretation |
 |---|---|---|
-| **Descriptive** | Đưa count, pass rate, delta và error rates | Luôn được, miễn ghi rõ `n` và denominator |
-| **Diagnostic** | Tìm case hồi quy, lỗi retrieval/tool cụ thể | Có thể dùng ngay cả trên slice rất nhỏ |
-| **Decision-grade** | Dùng để phê duyệt release hoặc kết luận hơn/kém | Cần minimum n, coverage, uncertainty và review |
+| **Descriptive** | Report counts, pass rates, deltas, and error rates | Always allowed, provided `n` and denominator are explicit |
+| **Diagnostic** | Locate regressed cases, specific retrieval/tool bugs | Useful even on very small slices |
+| **Decision-grade** | Approve releases or conclude superiority/inferiority | Requires minimum n, coverage, uncertainty, and review |
 
-Chính sách minh họa:
+Illustrative policy:
 
-- `n_paired < 20`: **SMALL_N**, chỉ dùng chẩn đoán, không tự tuyên bố cải thiện.
-- `20 ≤ n_paired < 50`: mô tả hiệu quả với khoảng bất định; thận trọng khi quyết định.
-- `n_paired ≥ 50`: vẫn cần khoảng tin cậy, kiểm tra độ đại diện và correlation.
+- `n_paired < 20`: **SMALL_N**, diagnostic only; do not claim improvement.
+- `20 ≤ n_paired < 50`: describe effect with uncertainty intervals; decide cautiously.
+- `n_paired ≥ 50`: still compute confidence intervals and check representativeness and correlation.
 
-**Các ngưỡng trên không phải chuẩn thống kê chung.** Cỡ mẫu thực tế phụ thuộc base rate, hiệu ứng tối thiểu cần phát hiện, mức độ độc lập của case, số nhóm và rủi ro của sai quyết định. Cần cân nhắc power analysis và phương pháp thống kê phù hợp.
+**The thresholds above are not universal statistical standards.** Practical sample sizes depend on base rates, minimum detectable effect, case independence, number of slices, and the cost of wrong decisions. Consider power analysis and appropriate statistical methods.
 
-### Kiểm định paired
+### Paired tests
 
-Với PASS/FAIL ghép cặp, **McNemar's test** sử dụng cặp không đồng ý (`b` và `c`). Với ít discordant pairs, có thể dùng phiên bản **exact**. Không dùng kiểm định hai tỷ lệ độc lập trên cùng các case vì bỏ mất cấu trúc ghép cặp.
+For paired PASS/FAIL outcomes, **McNemar's test** uses the discordant pairs (`b` and `c`). When discordant pairs are few, use the **exact** version. Do not apply an independent two-proportion test to the same cases, as it discards the paired structure.
 
-Khi case cùng đến từ một tài liệu/policy, các quan sát có thể **tương quan theo cụm**. Nếu bootstrap delta, hãy resample **nguyên cặp A/B cùng ID** và cân nhắc resample theo **document/topic cluster**.
+When cases share a source document or policy, observations may be **clustered**. If bootstrapping the delta, resample **complete A/B pairs sharing an ID** and consider resampling by **document/topic cluster**.
 
 ### Multiple comparisons
 
-Với 3 nhóm × 3 mức khó = 9 ô, cộng thêm nhiều scenario, tags và model versions, số phép so ngày càng lớn. Nếu chỉ chọn ô có p-value thấp nhất sau khi xem dữ liệu, dễ gặp phát hiện tình cờ (*multiple testing problem*).
+With 3 groups × 3 difficulties = 9 cells, plus scenarios, tags, and model versions, the number of comparisons grows quickly. Picking only the cell with the lowest p-value after looking at the data risks false discoveries (*multiple testing problem*).
 
-Các cách giảm rủi ro:
+Ways to reduce risk:
 
-1. **Định trước** một vài primary/critical slices.
-2. Đặt minimum n/coverage và hiệu ứng thực tế tối thiểu.
-3. Nếu làm nhiều phép kiểm khẳng định, cân nhắc hiệu chỉnh như **Holm** hoặc **Benjamini–Hochberg** phù hợp mục tiêu kiểm soát sai lầm.
-4. Xem phân tích exploratory là **khám phá giả thuyết**, không tự gọi bằng chứng xác nhận.
-5. Đưa những regression an toàn/tuân thủ quan trọng đến **human review** thay vì chỉ dựa vào p-value.
+1. **Pre-specify** a few primary/critical slices.
+2. Enforce minimum n/coverage and minimum practical effect size.
+3. When running many confirmatory tests, consider adjustments such as **Holm** or **Benjamini–Hochberg** matching your error-control goal.
+4. Treat exploratory analysis as **hypothesis generation**, not confirmatory proof.
+5. Route high-stakes safety/compliance regressions to **human review** rather than relying solely on p-values.
 
-## 15. Một dạng difficulty drift khác: cùng câu hỏi nhưng dữ liệu thay đổi
+## 15. Another form of difficulty drift: same question, changed data
 
-Độ khó có thể thay đổi **thực chất** khi corpus hoặc công cụ thay đổi:
+Difficulty can change **substantively** when the corpus or tools change:
 
-- Run A: hỏi thời hạn nộp dựa trên một tài liệu.
-- Run B: corpus có thêm ngoại lệ, văn bản sửa đổi và quy định hiệu lực chồng chéo.
+- Run A: asks a submission deadline based on one document.
+- Run B: the corpus adds exceptions, amending texts, and overlapping effective rules.
 
-Khi đó, dù `case_id` và question không đổi, **điều kiện câu hỏi đã thay**. Không được giữ difficulty label cũ mà không kiểm tra. Cách đúng:
+Even though `case_id` and question are unchanged, **the conditions of the question have changed**. Do not keep the old difficulty label without checking. Proper workflow:
 
-1. **Version hóa corpus/index/tool fixtures**.
-2. Chốt ground truth theo phiên bản dữ liệu.
-3. Review lại difficulty rubric trước khi tạo **dataset revision mới**.
-4. Báo các run cũ/mới **không hoàn toàn tương đương** nếu ground truth hoặc mức suy luận cần thiết đã thay đổi.
+1. **Version corpus/index/tool fixtures.**
+2. Lock ground truth to the data version.
+3. Re-review the difficulty rubric before cutting a **new dataset revision**.
+4. State that old and new runs are **not fully comparable** if ground truth or required reasoning changed.
 
-Ngoài ra, **độ khó của case** (theo rubric độc lập) và **khó với một model cụ thể** (failure pattern của model) là hai đại lượng khác nhau. Có thể thêm chỉ số `model_failure_frequency` làm kết quả phân tích, nhưng **không ghi đè** difficulty label phục vụ phân tầng thí nghiệm.
+In addition, **case difficulty** (by an independent rubric) and **difficulty for a specific model** (model failure patterns) are distinct quantities. You may add `model_failure_frequency` as an analysis output, but **never overwrite** the difficulty label used to stratify experiments.
 
-## 16. Code Java 21: tổng hợp paired result theo business × difficulty
+## 16. Java 21 code: aggregating paired results by business × difficulty
 
-Ví dụ bên dưới là một lớp **thuần Java**. Nó nhận verdict đã được runner phân loại cho một tiêu chí cụ thể (ví dụ factuality của các case RAG eligible), đối chiếu dữ liệu A/B theo `caseId` và đếm kết quả theo `business × difficulty`.
+The example below is a **pure-Java** class. It accepts verdicts already classified by the runner for a specific criterion (e.g., factuality on eligible RAG cases), joins A/B data by `caseId`, and aggregates counts by `business × difficulty`.
 
 ### File `SliceComparison.java`
 
@@ -640,7 +640,7 @@ public final class SliceComparison {
 
         if (a.isEmpty() || !a.keySet().equals(b.keySet())) {
             throw new IllegalArgumentException(
-                "Hai arm phải có cùng tập case ID và không được rỗng");
+                "Both arms must share the exact same non-empty set of case IDs");
         }
 
         Map<SliceKey, Counter> counts = new LinkedHashMap<>();
@@ -652,7 +652,7 @@ public final class SliceComparison {
             if (av.business() != bv.business()
                     || av.difficulty() != bv.difficulty()) {
                 throw new IllegalArgumentException(
-                    "Metadata slice khác nhau: " + item.getKey());
+                    "Mismatched slice metadata: " + item.getKey());
             }
 
             SliceKey key = new SliceKey(av.business(), av.difficulty());
@@ -696,7 +696,7 @@ public final class SliceComparison {
     private static Map<String, CaseResult> indexUnique(
             List<CaseResult> rows) {
         if (rows == null) {
-            throw new IllegalArgumentException("Danh sách verdict bị null");
+            throw new IllegalArgumentException("Verdict list is null");
         }
 
         Map<String, CaseResult> index = new LinkedHashMap<>();
@@ -707,11 +707,11 @@ public final class SliceComparison {
                     || row.difficulty() == null
                     || row.verdict() == null) {
                 throw new IllegalArgumentException(
-                    "Thiếu ID/metadata/verdict");
+                    "Missing ID/metadata/verdict");
             }
             if (index.putIfAbsent(row.caseId(), row) != null) {
                 throw new IllegalArgumentException(
-                    "Case ID trùng: " + row.caseId());
+                    "Duplicate case ID: " + row.caseId());
             }
         }
         return index;
@@ -719,16 +719,16 @@ public final class SliceComparison {
 }
 ~~~
 
-### Những ranh giới quan trọng của helper
+### Important boundaries of this helper
 
-- `SliceComparison` chưa biết **Spring AI**, không cần model key hay kết nối mạng. Nó chỉ tổng hợp **một metric đã có verdict PASS/FAIL hợp lệ**.
-- Trước khi gọi, runner phải **lọc cùng tập case eligible của metric** ở cả hai arm và xác minh `dataset_revision`, `label_revision`, rubric/judge versions.
-- Hàm từ chối **case ID trùng/thiếu** và metadata `business`/`difficulty` khác nhau giữa A/B.
-- `aEvaluated`, `bEvaluated` và `paired` tách riêng. Verdict lỗi **không tự chuyển thành FAIL**.
-- `OptionalDouble.empty()` thể hiện slice không thể tính được vì thiếu mẫu; khi xuất JSON, dùng `null` và một reason code, không xuất `NaN`.
-- Kết quả không tự suy ra **nguyên nhân** một case fail. Muốn điều tra cần liên kết report với RAG snapshots, tool logs và traces.
+- `SliceComparison` has no dependency on **Spring AI**, requires no model keys or network access, and aggregates **a single metric that already has valid PASS/FAIL verdicts**.
+- Before calling it, the runner must **filter to the same metric-eligible case set** in both arms and verify `dataset_revision`, `label_revision`, and rubric/judge versions.
+- The function rejects **duplicate/missing case IDs** and differing `business`/`difficulty` metadata between A and B.
+- `aEvaluated`, `bEvaluated`, and `paired` are tracked separately. Error verdicts **never turn into FAIL**.
+- `OptionalDouble.empty()` indicates the slice cannot be computed due to insufficient samples; when exporting JSON, emit `null` with a reason code rather than `NaN`.
+- The results do not automatically explain **why** a case failed. To investigate, link the report to RAG snapshots, tool logs, and traces.
 
-## 17. Kiểm thử JUnit 5: hồi quy ở nhóm nhỏ có thể bị điểm tổng che
+## 17. JUnit 5 tests: small-group regressions hidden by overall scores
 
 ### File `SliceComparisonTest.java`
 
@@ -756,7 +756,7 @@ class SliceComparisonTest {
             row("o2", Business.ORDERS, Difficulty.EASY,
                 Verdict.EVALUATION_ERROR));
 
-        // B cố ý trả kết quả không theo thứ tự của A.
+        // B intentionally returns results out of A's order.
         List<CaseResult> b = List.of(
             row("o2", Business.ORDERS, Difficulty.EASY, Verdict.PASS),
             row("p2", Business.POLICY, Difficulty.HARD, Verdict.FAIL),
@@ -807,108 +807,108 @@ class SliceComparisonTest {
 }
 ~~~
 
-Đây là **mã ví dụ để người học chép vào project Java có JUnit 5**, không phải code đã được compile/test trong nhiệm vụ viết tài liệu. Trong ứng dụng thực, tách kết quả `GENERATION_ERROR`/`EVALUATION_ERROR` để tổng hợp error rate theo từng nhóm và giữ mọi attempt theo retry policy.
+This is **example code for learners to copy into a Java project with JUnit 5**, not code compiled/tested during authoring of this document. In real applications, keep `GENERATION_ERROR`/`EVALUATION_ERROR` separate to compute per-group error rates and retain all attempts per the retry policy.
 
-## 18. Ghép với Spring AI Evaluators và evidence snapshot
+## 18. Integrating with Spring AI Evaluators and evidence snapshots
 
-Workflow đánh giá cho từng case:
+Per-case evaluation workflow:
 
 ~~~text
 Case metadata (business, difficulty, scenario, risk)
   -> Answer workflow A/B (retriever, generator, tools)
   -> ExecutionSnapshot {answer, context, tool calls, error}
   -> Deterministic checks {retrieval, tool contract}
-  -> RelevancyEvaluator / FactCheckingEvaluator (nếu eligible)
+  -> RelevancyEvaluator / FactCheckingEvaluator (if eligible)
   -> Verdict {PASS, FAIL, EVALUATION_ERROR, ...}
-  -> SliceComparison theo caseId
+  -> SliceComparison by caseId
   -> Report/quality gate
 ~~~
 
-Các quy tắc:
+Rules:
 
-1. **Không leak nhãn:** `expectedDocumentIds` và `expectedClaims` chỉ dành cho scorer, không tự đưa vào prompt của generator.
-2. **Evidence đúng lần chạy:** judge nhận context sau lọc/rerank/truncation đã cấp cho generator.
-3. **Tách judge lỗi:** khi `FactCheckingEvaluator` timeout/429, ghi `EVALUATION_ERROR`; không biến thành câu trả lời sai.
-4. **Tool-only:** dùng tool output làm evidence khi rubric hỗ trợ hoặc chấm deterministic correctness; không gán factuality fail chỉ vì `retrievedDocuments` rỗng.
-5. **No-context:** chấm abstention theo policy, không buộc mọi case phải có fact-check verdict.
-6. **Độ khó label không được sửa sau khi thấy verdict.**
+1. **No label leakage:** `expectedDocumentIds` and `expectedClaims` are for the scorer only, never injected into the generator prompt.
+2. **Run-accurate evidence:** the judge receives the post-filter/rerank/truncation context actually given to the generator.
+3. **Separate judge errors:** when `FactCheckingEvaluator` times out or hits 429, record `EVALUATION_ERROR`; do not convert it into a wrong answer.
+4. **Tool-only:** use tool output as evidence when supported by the rubric or evaluate deterministic correctness; do not mark factuality failed just because `retrievedDocuments` is empty.
+5. **No-context:** score abstention under policy rather than forcing every case to produce a fact-check verdict.
+6. **Difficulty labels must not be edited after seeing verdicts.**
 
-Thước đo relevance thường khác groundedness. Một answer “hạn nộp là ngày 15” có thể **liên quan** câu hỏi về hạn nộp nhưng **sai** so với evidence “ngày 05”; vì vậy slice báo **relevance và fact checking riêng**.
+Relevance differs from groundedness. An answer saying "the deadline is the 15th" can be **relevant** to a deadline question yet **false** relative to evidence stating "the 5th"; hence slices report **relevance and fact checking separately**.
 
-## 19. Chẩn đoán theo slice: retrieval và tool gọi có đúng không?
+## 19. Per-slice diagnostics: did retrieval and tool calling work properly?
 
-Chỉ báo chất lượng chung không giải thích vì sao một nhóm hard thất bại. Với từng slice, cần đi sâu đến các giai đoạn:
+Overall quality scores do not explain why a hard slice fails. For each slice, drill into the pipeline stages:
 
-| Tầng | Tiêu chí có thể đo | Dữ liệu để xác minh |
+| Stage | Measurable criteria | Data to verify |
 |---|---|---|
 | Retrieval | `Hit@k`, `Recall@k`, ranking relevance | Relevant IDs, retrieved IDs, filters, top-k |
-| Context assembly | Có đủ bằng chứng sau rerank/truncation? | Context snapshot, token budget, chunk order |
-| Generation | Relevance, groundedness, claim completeness | Answer và evidence đúng attempt |
-| Tool calling | Đúng tool/typed arguments/sequence? | Expected/actual tool calls, schema version |
-| Tool result use | Diễn giải đúng trạng thái tool? | Tool output fixture, answer |
-| Abstention | Biết nói thiếu nguồn khi nên từ chối? | `expectAbstention`, rubric riêng |
-| Stability | Số lỗi/retries, judge drift | Status, attempts, evaluator version |
+| Context assembly | Is enough evidence preserved after rerank/truncation? | Context snapshot, token budget, chunk order |
+| Generation | Relevance, groundedness, claim completeness | Answer and evidence from the exact attempt |
+| Tool calling | Correct tool/typed arguments/sequence? | Expected/actual tool calls, schema version |
+| Tool result use | Was the tool status interpreted accurately? | Tool output fixture, answer |
+| Abstention | Knows to state missing sources when required to refuse? | `expectAbstention`, dedicated rubric |
+| Stability | Error/retry counts, judge drift | Status, attempts, evaluator version |
 
-### Ví dụ: retrieval recall@3
+### Example: retrieval recall@3
 
-Một case hard có relevant IDs `["doc-A","doc-B"]`.
+A hard case has relevant IDs `["doc-A","doc-B"]`.
 
-- Retriever A trả `["doc-A","doc-C","doc-D"]` → `Recall@3 = 1/2 = 0,5`.
-- Retriever B trả `["doc-A","doc-B","doc-D"]` → `Recall@3 = 2/2 = 1`.
+- Retriever A returns `["doc-A","doc-C","doc-D"]` → `Recall@3 = 1/2 = 0.5`.
+- Retriever B returns `["doc-A","doc-B","doc-D"]` → `Recall@3 = 2/2 = 1`.
 
-Điều này chứng minh B truy xuất được nhiều nguồn relevant hơn trong ví dụ, **không chứng minh answer B chắc chắn đúng**: model có thể vẫn sử dụng sai quy định hoặc bỏ qua ngoại lệ.
+This shows B retrieved more relevant sources in the example, **not that B's answer is guaranteed correct**: the model could still misapply a rule or miss an exception.
 
-Trong nhóm `policy/hard`, nếu **retrieval recall giữ nguyên nhưng fact checking giảm**, hãy xem generator prompt, model và cách tổng hợp evidence. Nếu recall giảm cùng fact checking, ưu tiên xem index, filters, reranking và chunking.
+In `policy/hard`, if **retrieval recall stays flat while fact checking drops**, inspect the generator prompt, model, and context assembly. If recall drops alongside fact checking, inspect the index, filters, reranking, and chunking first.
 
-### Lưu ý khi so top-k khác nhau
+### Notes when comparing different top-k values
 
-Nếu A dùng `k=5` và B dùng `k=10`:
+If A uses `k=5` and B uses `k=10`:
 
-1. Để so **ranking quality**, tính recall tại **cùng k** nếu dữ liệu cho phép.
-2. Để so **system quality**, chấm factuality trên context *thực sự* cấp generator của mỗi arm; ghi k và token budget khác nhau.
-3. Luôn đo latency/token/cost, vì thêm context có thể tăng chi phí dù relevance không tăng.
-4. Không áp dụng retrieval recall cho case không có ground truth document IDs; trả `NOT_APPLICABLE`.
+1. To compare **ranking quality**, compute recall at the **same k** when data allows.
+2. To compare **system quality**, score factuality on the context *actually* supplied to each arm's generator; record the differing k and token budgets.
+3. Always track latency/tokens/cost, because extra context can raise cost without improving relevance.
+4. Do not apply retrieval recall to cases without ground-truth document IDs; return `NOT_APPLICABLE`.
 
-### Tool dependency làm tăng độ khó thế nào?
+### How do tool dependencies raise difficulty?
 
-Giả sử yêu cầu hỗ trợ kỹ thuật cần:
+Suppose a tech support request requires:
 
 ~~~text
 getServiceHealth(SVC-DEMO)
-  -> nếu lỗi: getDeploymentVersion(SVC-DEMO)
-  -> đối chiếu runbook còn hiệu lực
-  -> đưa khuyến nghị chỉ đọc (không tự thao tác production)
+  -> if error: getDeploymentVersion(SVC-DEMO)
+  -> cross-check active runbook
+  -> give read-only recommendations (do not mutate production)
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **Sai hành vi:** tool đã chạy được nhưng assistant gọi sai service ID hoặc bỏ qua bước kiểm tra phiên bản.
-- **Lỗi kỹ thuật:** tool trả timeout/503; không có dữ liệu đủ để kết luận.
-- **Sai nội dung:** tool trả trạng thái `DEGRADED` nhưng answer nói `HEALTHY`.
-- **Đúng abstention:** tool không truy cập được nên assistant nói rõ không đủ dữ liệu theo policy.
+- **Behavioral error:** the tool ran, but the assistant passed the wrong service ID or skipped the version check.
+- **Technical error:** the tool timed out/503; insufficient data to conclude.
+- **Content error:** the tool returned `DEGRADED`, yet the answer reported `HEALTHY`.
+- **Proper abstention:** the tool was unreachable, so the assistant clearly stated insufficient data per policy.
 
-Các tình huống **multi-step tool** thường thuộc nhóm khó, nhưng phải dựa trên **rubric trước khi chạy**, không chỉ vì chúng có nhiều tokens.
+**Multi-step tool** scenarios often belong in the hard group, but assignment must follow the **pre-run rubric**, not merely high token counts.
 
-## 20. Kết hợp metrics, traces, độ trễ và chi phí theo slice
+## 20. Combining metrics, traces, latency, and cost by slice
 
-Spring AI dùng Micrometer Observation/Tracing để quan sát các thành phần khi **chúng thực sự được thực thi**:
+Spring AI uses Micrometer Observation/Tracing to instrument components when **they are actually invoked**:
 
-| Observation/metric logic | Liên hệ phân tích theo nhóm |
+| Logical observation/metric | Role in slice analysis |
 |---|---|
-| `spring.ai.chat.client` | Tổng thời gian ChatClient/advisor chain |
-| `spring.ai.advisor` | Tầng preprocessing/retrieval advisor |
-| `gen_ai.client.operation` | Latency gọi ChatModel/EmbeddingModel |
-| `gen_ai.client.token.usage` | Input/output token usage khi provider cung cấp |
+| `spring.ai.chat.client` | Total ChatClient/advisor chain duration |
+| `spring.ai.advisor` | Preprocessing/retrieval advisor layer |
+| `gen_ai.client.operation` | ChatModel/EmbeddingModel call latency |
+| `gen_ai.client.token.usage` | Input/output token usage when provided by the provider |
 | `db.vector.client.operation` | VectorStore operations |
 | `spring.ai.tool` | Tool execution |
-| `app.ai.evaluation.slice` (tự tạo) | Duration của evaluation case gắn business/difficulty |
-| `app.ai.evaluation.outcome` (tự tạo) | PASS/FAIL/ERROR theo slice đã giới hạn cardinality |
+| `app.ai.evaluation.slice` (custom) | Duration of evaluation case tagged with business/difficulty |
+| `app.ai.evaluation.outcome` (custom) | Bounded-cardinality PASS/FAIL/ERROR per slice |
 
-Các tên trên là **tên logic**; xuất Prometheus có thể thay dấu chấm thành gạch dưới và thêm suffix `_seconds_count`, `_total`. Spring AI **không tự thêm business group hoặc difficulty tags** cho bạn; cần ghi từ tầng evaluation runner.
+These are **logical names**; Prometheus exports may replace dots with underscores and add suffixes such as `_seconds_count` or `_total`. Spring AI **does not automatically attach business group or difficulty tags**; record them at the evaluation runner layer.
 
-### Tạo observation tự định nghĩa
+### Creating a custom observation
 
-Ví dụ một wrapper có các nhãn **giá trị đóng**:
+Example wrapper with **closed-value** tags:
 
 ~~~java
 package com.example.aiquality.observability;
@@ -931,7 +931,7 @@ public class SliceObservation {
             String difficulty,
             Supplier<T> operation) {
 
-        // business, difficulty phải là enum/allowlist được validate.
+        // business and difficulty must be validated enums/allowlists.
         return Observation.createNotStarted(
                 "app.ai.evaluation.slice", registry)
             .lowCardinalityKeyValue("business_group", business)
@@ -941,42 +941,42 @@ public class SliceObservation {
 }
 ~~~
 
-Wrapper này đo **thời gian trong Supplier**, không tự suy PASS/FAIL. Runner cần ghi outcome bằng một counter riêng hoặc trong assessment store **sau khi verdict đã được xác nhận**. Nên chuyển hai tham số `String` thành enums hoặc validation bắt buộc; nếu gọi wrapper với các chuỗi không giới hạn sẽ gây **metric-cardinality explosion**.
+This wrapper measures **duration inside the Supplier**, without inferring PASS/FAIL. The runner should record outcomes via a separate counter or in the assessment store **after the verdict is confirmed**. Convert the two `String` parameters to enums or enforce strict validation; calling the wrapper with unbounded strings causes **metric-cardinality explosion**.
 
-### Nên gắn label nào?
+### Which labels should be attached?
 
-| Attribute | Metric label? | Ghi chú |
+| Attribute | Metric label? | Notes |
 |---|---|---|
-| `business_group` | Có, khi taxonomy giới hạn | Ba nhóm trong ví dụ |
-| `difficulty` | Có | Easy/medium/hard |
-| `scenario` | Có | RAG/tool/no_context |
-| `role` | Có | Generator/judge/retriever |
-| `outcome` | Có, enum giới hạn | Pass/fail/technical error |
-| `arm` | Có, khi phép so A/B rõ ràng | A/B, không dùng giá trị tùy ý |
-| `run_id`, `case_id` | **Không** | Cardinality cao; để trong report có quyền |
-| Raw question/prompt/context/user ID | **Không** | Có thể nhạy cảm |
-| Provider secret, bearer token | **Không bao giờ** | Secret |
+| `business_group` | Yes, when taxonomy is bounded | Three groups in the example |
+| `difficulty` | Yes | Easy/medium/hard |
+| `scenario` | Yes | RAG/tool/no_context |
+| `role` | Yes | Generator/judge/retriever |
+| `outcome` | Yes, bounded enum | Pass/fail/technical error |
+| `arm` | Yes, for clear A/B comparisons | A/B, no arbitrary values |
+| `run_id`, `case_id` | **No** | High cardinality; store in access-controlled reports |
+| Raw question/prompt/context/user ID | **No** | Potentially sensitive |
+| Provider secret, bearer token | **Never** | Secret |
 
-**Cẩn thận với tích nhãn:** 3 business × 3 difficulty × 4 scenario × 4 role × 5 outcome × 2 arm có thể tạo **1.440 series cho một metric** trước khi tính model, environment và histogram buckets. Chỉ dùng tổ hợp thực sự cần, tránh histogram cho mọi slice nhỏ, giám sát cardinality và chi phí lưu trữ.
+**Beware the label cross-product:** 3 business × 3 difficulty × 4 scenario × 4 role × 5 outcome × 2 arm can produce **1,440 series for a single metric** before counting model, environment, and histogram buckets. Keep only genuinely needed combinations, avoid histograms on every tiny slice, and monitor cardinality and storage cost.
 
 ### Latency per slice
 
-Đo riêng:
+Measure separately:
 
-- **User-facing:** thời gian từ API nhận request đến answer/lỗi; không cộng judge chạy offline.
-- **Generator:** thời gian gọi model trả lời người dùng.
-- **Retrieval/tool:** vector DB, embedding và tool spans.
-- **Evaluation:** thời gian judge/rubric/ghi report (nếu chạy offline).
+- **User-facing:** time from API request receipt to answer/error; exclude offline judging.
+- **Generator:** time calling the model that answers the user.
+- **Retrieval/tool:** vector DB, embedding, and tool spans.
+- **Evaluation:** judge/rubric/report-writing duration (when run offline).
 
-Với cùng case:
+For the same case:
 
 \[
 \Delta t_i=t_{B,i}-t_{A,i}.
 \]
 
-Mean/median của **paired deltas** giúp biết candidate chậm hơn trên những loại câu nào. Phân vị `p95(B) - p95(A)` **không bằng** `p95(t_B - t_A)` nói chung; nếu có ít case trong một slice thì percentile rất bất ổn.
+The mean/median of **paired deltas** shows which question types run slower on the candidate. The quantile difference `p95(B) - p95(A)` **does not equal** `p95(t_B - t_A)` in general; when a slice has few cases, percentiles are highly unstable.
 
-### Token và chi phí theo từng nhóm
+### Tokens and cost per group
 
 \[
 C_{\mathrm{call}} =
@@ -990,18 +990,18 @@ C_{\mathrm{generator}} + C_{\mathrm{judge}}
 + C_{\mathrm{embedding/retrieval/tool}}.
 \]
 
-`P` là giá theo **một triệu token**, cần model, bảng giá, thời điểm và loại token. Các provider có thể tính riêng cached input, reasoning tokens, retries hoặc batch calls. Với token usage không được trả, ghi `USAGE_MISSING`, không tự thay bằng 0.
+`P` is the price per **one million tokens**, tied to model, rate card, date, and token category. Providers may price cached input, reasoning tokens, retries, or batch calls separately. When token usage is omitted, record `USAGE_MISSING` rather than defaulting to 0.
 
-Khi tính **mean cost/case của slice**, cần công bố mẫu số và xử lý missing usage nhất quán. Hai cách báo có ích:
+When computing a slice's **mean cost/case**, state the denominator and handle missing usage consistently. Two useful reporting views:
 
-1. **Actual spend**: dùng giá thật ở từng lần chạy để xét ngân sách.
-2. **Normalized cost**: tính lại trên cùng rate card (nếu có đủ usage) để so hiệu quả kỹ thuật A/B.
+1. **Actual spend**: uses real prices from each run for budgeting.
+2. **Normalized cost**: recomputed on the same rate card (when usage is present) to compare A/B technical efficiency.
 
-**Không cộng token type `input`, `output` và `total` vào cùng một tổng**: có thể đếm hai lần cùng tokens.
+**Never sum `input`, `output`, and `total` token fields together**: doing so double-counts tokens.
 
-## 21. Quality gate nhiều tầng và ưu tiên nhóm trọng yếu
+## 21. Multi-tier quality gates and prioritizing critical groups
 
-Một quality gate nên có **overall guardrails** và **business/difficulty guardrails**:
+A quality gate should combine **overall guardrails** and **business/difficulty guardrails**:
 
 ~~~yaml
 quality_gate_revision: "slice-gate-v1"
@@ -1027,67 +1027,67 @@ critical_slices:
 decision_values: [PROMOTE, REJECT, BLOCKED, INCONCLUSIVE]
 ~~~
 
-**Đây là policy minh họa, không phải cấu hình built-in của Spring AI.** Các ngưỡng phải được thảo luận với chuyên gia nghiệp vụ, theo risk appetite, baseline và năng lực phép đo. `on_small_n` nên kích hoạt thu thập thêm case/review chứ không hợp thức hóa một kết luận chắc chắn.
+**This is an illustrative policy, not a built-in Spring AI configuration.** Thresholds must be calibrated with domain experts according to risk appetite, baseline, and measurement capability. `on_small_n` should trigger additional data collection/review rather than rubber-stamping a confident decision.
 
-### Áp dụng vào ví dụ 100 case
+### Applying it to the 100-case example
 
-- Overall: B tăng `+2 pp`.
-- `policy`: B giảm `−5 pp`, vượt giới hạn ví dụ **1 pp**.
-- `tech_support`: B tăng `+20 pp` nhưng chỉ có 10 case, cần xem uncertainty.
+- Overall: B increases `+2 pp`.
+- `policy`: B drops `−5 pp`, exceeding the example **1 pp** limit.
+- `tech_support`: B rises `+20 pp` but has only 10 cases, requiring uncertainty checks.
 
-**Quyết định minh họa: `BLOCKED/REVIEW`, chưa tự promote B**, vì có regression ở nhóm policy rủi ro cao. Cần kiểm tra các case A-only, evidence, retrieval và nhãn người chấm trước khi sửa prompt hoặc điều chỉnh gate. Không thay ngưỡng từ 1 pp thành 6 pp **sau khi thấy** điểm để nhận kết quả mong muốn.
+**Illustrative decision: `BLOCKED/REVIEW`, do not auto-promote B**, because of the regression in the high-risk `policy` group. Inspect A-only cases, evidence, retrieval, and human labels before modifying prompts or adjusting gates. Never relax a threshold from 1 pp to 6 pp **after seeing** the scores to obtain a desired outcome.
 
-### Tách ba loại điều kiện gate
+### Separating three types of gate conditions
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| **Measurement gate** | Dataset hash khớp, coverage ≥ 98%, judge ổn | Có đủ dữ liệu để kết luận? |
-| **Quality gate** | Policy factuality không suy giảm quá 1 pp | Có đạt yêu cầu nghiệp vụ không? |
-| **Operational gate** | Lỗi, p95, cost trong ngân sách | Có vận hành được không? |
+| **Measurement gate** | Dataset hash matches, coverage ≥ 98%, judge stable | Do we have sound data to conclude? |
+| **Quality gate** | Policy factuality regresses by no more than 1 pp | Are business requirements met? |
+| **Operational gate** | Errors, p95, cost within budget | Is it viable to operate? |
 
-Nếu measurement gate thất bại, kết quả thường là `INCONCLUSIVE/BLOCKED`, **không nên tự tuyên bố B thua hoặc thắng về chất lượng**.
+If the measurement gate fails, the outcome is typically `INCONCLUSIVE/BLOCKED`; **do not declare B a winner or loser on quality**.
 
-## 22. Quy trình điều tra một slice bị hồi quy
+## 22. Workflow for investigating a regressed slice
 
-Giả sử `policy/hard` có B PASS 6/10, A PASS 7/10. Chênh lệch chỉ **một case** nên không đủ để nói hồi quy chắc chắn về mặt thống kê, nhưng vì nhóm rủi ro cao, cần điều tra:
+Suppose `policy/hard` shows B PASS 6/10 vs. A PASS 7/10. A **one-case** difference is not statistically conclusive, yet because the group is high risk, investigate:
 
-1. **Ghép các case ID** và xác định A-only/B-only trong riêng slice.
-2. **Kiểm tra nhãn:** case có đúng corpus hiệu lực, expected claims và độ khó đã review?
-3. **Đối chiếu retrieval:** relevant doc IDs có được tìm, rerank/truncation có làm mất evidence?
-4. **Đối chiếu generator:** prompt/model/options nào đổi, answer đã bịa thêm claim nào?
-5. **Đối chiếu judge:** rubric/model, parse response, false pass/false fail đã hiệu chuẩn?
-6. **Đối chiếu traces:** latency tăng ở vector DB, ChatModel hay tool?
-7. **Đối chiếu token/cost:** context dài hơn, output dài hơn hay retry tăng?
-8. **Đề xuất thay đổi:** sửa một nguyên nhân có bằng chứng, chạy lại trên dataset giữ nguyên.
+1. **Pair case IDs** and identify A-only/B-only cases within that slice.
+2. **Audit labels:** do the cases reflect the active corpus, expected claims, and reviewed difficulty?
+3. **Audit retrieval:** were relevant doc IDs retrieved, or did rerank/truncation drop evidence?
+4. **Audit generator:** what prompt/model/options changed, and which claims did the answer fabricate?
+5. **Audit judge:** rubric/model, response parsing, calibrated false pass/false fail rates?
+6. **Audit traces:** did latency spike in vector DB, ChatModel, or tools?
+7. **Audit tokens/cost:** longer context, longer output, or more retries?
+8. **Propose a fix:** address an evidence-backed root cause and re-run on the locked dataset.
 
-### Bảng chẩn đoán nhanh
+### Quick diagnostic table
 
-| Biểu hiện trong slice | Ưu tiên kiểm tra |
+| Symptom in slice | Check first |
 |---|---|
-| Retrieval recall giảm, factuality giảm | Corpus/index/filter/reranker/chunking |
-| Recall giữ nguyên, factuality giảm | Generator prompt/model/context assembly |
-| Relevance cao nhưng fact checking thấp | Claim bịa, số liệu sai, context thiếu |
-| Tool args sai nhưng answer nghe đúng | Tool contract/selection, deterministic assertions |
-| B lỗi ở nhiều case hard | Provider timeout, context budget, rate limits |
-| Judge errors tập trung ở policy | Rubric, token limit, output parser, prompt injection |
-| Quality giữ nguyên nhưng p95 tăng | Vector DB/provider/tool/queue |
-| Token tăng, chất lượng không đổi | Top-k, long-context duplication, prompt verbosity |
-| Điểm tổng tăng nhưng policy giảm | Guardrail nhóm trọng yếu, case A-only của policy |
+| Retrieval recall drops, factuality drops | Corpus/index/filter/reranker/chunking |
+| Recall unchanged, factuality drops | Generator prompt/model/context assembly |
+| High relevance but low fact checking | Fabricated claims, wrong numbers, missing context |
+| Wrong tool args yet answer sounds plausible | Tool contract/selection, deterministic assertions |
+| B errors mostly on hard cases | Provider timeouts, context budget, rate limits |
+| Judge errors clustered in policy | Rubric, token limit, output parser, prompt injection |
+| Quality flat but p95 rises | Vector DB/provider/tool/queue |
+| Tokens rise, quality unchanged | Top-k, long-context duplication, prompt verbosity |
+| Overall rises while policy drops | Critical-slice guardrails, policy A-only cases |
 
-**Không đổ lỗi mặc định cho generator.** Chất lượng có thể suy giảm do retrieval, tool contract, label drift, judge drift hoặc việc tổng hợp báo cáo sai mẫu số.
+**Do not blame the generator by default.** Quality can degrade due to retrieval, tool contracts, label drift, judge drift, or report aggregation with wrong denominators.
 
-## 23. Báo cáo nhiều lớp: bảng nào dành cho ai?
+## 23. Multi-layered reports: which table is for whom?
 
-Một report hữu ích gồm ít nhất bốn lớp:
+A useful report contains at least four layers:
 
-| Lớp | Độc giả | Nội dung |
+| Layer | Audience | Content |
 |---|---|---|
-| **Executive overview** | Product owner/release manager | Chỉ số chính, rủi ro nhóm critical, quyết định và giới hạn |
-| **Business slices** | Chuyên gia nghiệp vụ | Policy/orders/tech-support, count, pass/coverage, A-only/B-only |
+| **Executive overview** | Product owner/release manager | Headline metrics, critical-slice risks, decision, and limitations |
+| **Business slices** | Domain experts | Policy/orders/tech-support, counts, pass/coverage, A-only/B-only |
 | **Difficulty/intersections** | AI/ML engineers | Easy/medium/hard, 3×3 table, small-n warnings |
-| **Case-level diagnostics** | Người sửa lỗi | Case ID, evidence/version, traces, tool calls, errors, token/cost |
+| **Case-level diagnostics** | Engineers fixing issues | Case ID, evidence/versions, traces, tool calls, errors, tokens/cost |
 
-### Run manifest rút gọn
+### Compact run manifest
 
 ~~~yaml
 run_id: "slice-eval-A"
@@ -1114,36 +1114,36 @@ cost_rate_card_revision: "price-rates-revision"
 telemetry_schema_revision: "observability-v2"
 ~~~
 
-### Case result rút gọn
+### Compact case result
 
 ~~~jsonl
 {"runId":"slice-eval-A","caseId":"pol-002","businessGroup":"policy","difficulty":"hard","scenario":"rag","riskTier":"high","metric":"fact_check","eligible":true,"executionStatus":"COMPLETED","assessmentStatus":"FAIL","evidenceRef":"restricted://evidence/pol-002","traceRef":"restricted://traces/pol-002","latencyMs":870,"inputTokens":420,"outputTokens":81,"usageStatus":"REPORTED"}
 {"runId":"slice-eval-A","caseId":"ord-003","businessGroup":"orders","difficulty":"medium","scenario":"tool","metric":"tool_correctness","eligible":true,"executionStatus":"COMPLETED","assessmentStatus":"PASS","toolAssertionPass":true,"traceRef":"restricted://traces/ord-003","usageStatus":"MISSING"}
 ~~~
 
-Các đường dẫn `restricted://...` và các số chỉ là **ví dụ**. Nội dung evidence thật, tool outputs, credentials và thông tin cá nhân phải được lưu theo chính sách bảo mật; report chia sẻ rộng nên dùng references thay raw documents.
+The `restricted://...` paths and numbers are **examples only**. Real evidence content, tool outputs, credentials, and personal data must be stored under security policies; widely shared reports should use references instead of raw documents.
 
-### Quy tắc khi tổng hợp report
+### Rules for aggregating reports
 
-1. **Một dòng per case/metric/arm** hoặc một schema tương đương rõ ràng; không ghi đè nhiều attempts.
-2. Với mỗi metric báo: `eligible`, `PASS`, `FAIL`, `errors`, `skipped`, `coverage`.
-3. Với mỗi slice báo: `N`, paired N, delta (pp), interval/uncertainty và `SMALL_N` khi áp dụng.
-4. Phân biệt `micro overall`, `macro business`, `weighted` và **weights revision**.
-5. Đính kèm top case regressions A-only để review; không chỉ chọn các case candidate thắng.
-6. Lưu baseline report bất biến và phiên bản của scoring code.
+1. **One row per case/metric/arm** or an equally explicit schema; never overwrite attempts.
+2. For each metric report: `eligible`, `PASS`, `FAIL`, `errors`, `skipped`, `coverage`.
+3. For each slice report: `N`, paired N, delta (pp), interval/uncertainty, and `SMALL_N` when applicable.
+4. Distinguish `micro overall`, `macro business`, `weighted`, and **weights revision**.
+5. Attach top A-only regressed cases for review; do not cherry-pick candidate wins.
+6. Archive immutable baseline reports and the version of the scoring code.
 
-## 24. CI và lịch chạy phù hợp từng tầng
+## 24. CI and scheduling suited to each tier
 
-| Tầng | Thời điểm | Dữ liệu và mục tiêu |
+| Tier | Trigger | Data and goal |
 |---|---|---|
-| Unit | Mọi commit | Validator taxonomy/difficulty, Java comparator, xử lý missing |
-| Component offline | Mọi pull request | Fake generator/retriever/tool với dataset tổng hợp |
-| Live smoke | Manual/CI được cấp quyền | Vài case để kiểm provider, judge, metrics và traces |
-| Nightly regression | Theo lịch | Dataset có version, A/B hoặc baseline/current, slice report |
-| Release gate | Trước triển khai | Business critical slices, paired analysis, cost/p95, human review |
-| Post-deploy monitoring | Theo policy dữ liệu | Drift của traffic mix, vận hành, quality sample đã được phép |
+| Unit | Every commit | Taxonomy/difficulty validator, Java comparator, missing-data handling |
+| Offline component | Every pull request | Fake generator/retriever/tool with synthetic dataset |
+| Live smoke | Authorized manual/CI | A few cases verifying provider, judge, metrics, and traces |
+| Nightly regression | Scheduled | Versioned dataset, A/B or baseline/current, slice report |
+| Release gate | Pre-deployment | Critical business slices, paired analysis, cost/p95, human review |
+| Post-deploy monitoring | Per data policy | Traffic mix drift, operations, authorized quality samples |
 
-### Preflight trước mọi so sánh
+### Preflight before every comparison
 
 ~~~text
 assert dataset_A.sha256 == dataset_B.sha256
@@ -1166,134 +1166,134 @@ compute_coverage_errors_confidence_and_guardrails()
 publish_versioned_report_for_review()
 ~~~
 
-**Khi so retriever**, context hashes A/B có thể khác theo thiết kế; đừng biến `context_A == context_B` thành điều kiện bắt buộc. Khi so prompt/model trong **frozen-context mode**, thì phải kiểm context tương đương cho hai arm.
+**When comparing retrievers**, A and B context hashes may differ by design; do not make `context_A == context_B` a mandatory check. When comparing prompts/models in **frozen-context mode**, you must verify equivalent contexts across both arms.
 
-## 25. Lỗi thường gặp và cách khắc phục
+## 25. Common pitfalls and how to fix them
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Pitfall | Why it is dangerous | Fix |
 |---|---|---|
-| Gán difficulty sau khi thấy B fail | Bias từ outcome đang đo | Gán trước khi chạy, khóa rubric |
-| Case ở hai arm bị đổi business group | Không còn so cùng slice | Validator fail, review labels |
-| Chỉ dùng micro pass rate | Che regression nhóm nhỏ/critical | Báo macro, per-slice, worst-case guardrails |
-| Lấy macro của tags chồng lấn rồi gọi overall | Đếm trùng case | Primary group rõ ràng; tags là phân tích phụ |
-| Chỉ có 2 case ở một slice nhưng kết luận hơn hẳn | Bất định cao | Gắn `SMALL_N`, thu thêm mẫu |
-| Judge lỗi nhưng bị tính FAIL | Gây regression giả | Tách `EVALUATION_ERROR` và coverage |
-| Thay corpus/index nhưng giữ difficulty cũ | Ground truth/rubric không phù hợp | Review dữ liệu và tạo revision mới |
-| So group pass rate từ hai tập không cùng mix | Simpson's paradox | Pair IDs hoặc chuẩn hóa weights |
-| Chỉ so final answer ở tool case | Bỏ sót gọi sai tool/args | Deterministic assertions |
-| Chấm factuality trên evidence retriever chạy lại | Judge không thấy context generator đã dùng | Lưu snapshot thực tế |
-| Tính p95 từ max hoặc trung bình | Sai nghĩa thống kê | Raw durations/histogram và đủ mẫu |
-| Gắn case ID vào metric label | Bùng nổ time series, rò dữ liệu | Giới hạn labels; IDs để trong report |
-| Cộng input/output/total tokens | Đếm đôi | Chọn input+output hoặc total, kiểm usage |
-| Đổi weights sau khi thấy B thắng | Báo cáo có thiên lệch | Đăng ký weights/policy trước |
+| Assigning difficulty after seeing B fail | Bias from measured outcome | Assign pre-run, lock rubric |
+| Case changes business group between arms | No longer comparing the same slice | Fail validator, review labels |
+| Using only micro pass rate | Masks regressions in small/critical groups | Report macro, per-slice, worst-case guardrails |
+| Taking macro of overlapping tags as overall | Double-counts cases | Clear primary group; tags are secondary analysis |
+| Drawing strong conclusions from 2 cases in a slice | High uncertainty | Flag `SMALL_N`, collect more samples |
+| Counting judge errors as FAIL | Creates phantom regressions | Separate `EVALUATION_ERROR` and coverage |
+| Updating corpus/index while keeping old difficulty | Ground truth/rubric no longer fit | Review data and create a new revision |
+| Comparing group pass rates across different sample mixes | Simpson's paradox | Pair IDs or normalize weights |
+| Scoring only final answer on tool cases | Misses wrong tool/arg calls | Deterministic assertions |
+| Scoring factuality on re-run retrieval evidence | Judge sees different context than generator | Snapshot actual context |
+| Computing p95 from max or mean | Statistically invalid | Raw durations/histogram with sufficient samples |
+| Putting case ID in metric labels | Time-series explosion, data leakage | Bounded labels; keep IDs in reports |
+| Summing input/output/total tokens | Double-counting | Pick input+output or total, inspect usage |
+| Changing weights after seeing B win | Biased reporting | Pre-register weights/policy |
 
-## 26. Bài thực hành và tiêu chí hoàn thành
+## 26. Exercises and acceptance criteria
 
-### Bài A — Kiểm toán rubric độ khó
+### Exercise A — Auditing the difficulty rubric
 
-1. Tạo dataset 12 case gồm `policy`, `orders` và `tech_support`.
-2. Mỗi case có `difficultySignals` theo năm trục của mục 3.
-3. Viết validator tính điểm 0–10 và đối chiếu nhãn easy/medium/hard.
-4. Chủ động gán sai difficulty cho một case; xác nhận validator **phát hiện**.
-5. Cho hai reviewer gán nhãn một tập con, lưu các bất đồng và quy trình hòa giải.
+1. Create a 12-case dataset spanning `policy`, `orders`, and `tech_support`.
+2. Give each case `difficultySignals` along the five axes from Section 3.
+3. Write a validator that sums 0–10 and checks the easy/medium/hard label.
+4. Intentionally mislabel one case's difficulty; verify the validator **catches it**.
+5. Have two reviewers label a subset, recording disagreements and reconciliation steps.
 
-**Đạt:** nhãn không phụ thuộc outcome model; case bị mâu thuẫn rubric không âm thầm đi qua preflight.
+**Pass:** labels do not depend on model outcomes; cases contradicting the rubric never slip silently past preflight.
 
-### Bài B — Tính micro/macro/weighted trên bộ 100 case giả lập
+### Exercise B — Computing micro/macro/weighted on the 100-case simulated suite
 
-Sử dụng bảng 3×3 ở mục 9:
+Using the 3×3 table in Section 9:
 
 - Micro: `A=78%`, `B=80%`.
-- Macro business: `A≈63,3%`, `B≈71,7%`.
-- Với weights `0,5 / 0,3 / 0,2`: `A=72%`, `B=76,5%`.
-- Kiểm tra slice `policy`: `A=90%`, `B=85%`.
+- Macro business: `A≈63.3%`, `B≈71.7%`.
+- With weights `0.5 / 0.3 / 0.2`: `A=72%`, `B=76.5%`.
+- Inspect the `policy` slice: `A=90%`, `B=85%`.
 
-**Đạt:** nêu đúng vì sao mỗi chỉ số khác nhau, quyết định có cần **review/block** nhóm policy không, không đánh đồng trọng số với traffic thật.
+**Pass:** accurately explains why each metric differs, decides whether to **review/block** `policy`, and does not equate weights with live traffic.
 
-### Bài C — Kiểm tra Java `SliceComparison`
+### Exercise C — Testing Java `SliceComparison`
 
-1. Chép `SliceComparison.java` và `SliceComparisonTest.java` vào một project Java 21 có JUnit 5.
-2. Chạy test cho **join theo ID**, phân loại `EVALUATION_ERROR` và phát hiện difficulty đổi giữa A/B.
-3. Thêm test case bị trùng ID.
-4. Thêm slice chỉ toàn `EVALUATION_ERROR` và kiểm tra `OptionalDouble.empty()`.
-5. Mở rộng record để lưu `datasetRevision` và kiểm tra revision không đổi.
+1. Copy `SliceComparison.java` and `SliceComparisonTest.java` into a Java 21 project with JUnit 5.
+2. Run tests for **ID joining**, `EVALUATION_ERROR` classification, and detecting difficulty drift between A and B.
+3. Add a test for duplicate case IDs.
+4. Add a slice containing only `EVALUATION_ERROR` and verify `OptionalDouble.empty()`.
+5. Extend the record to carry `datasetRevision` and verify the revision remains unchanged.
 
-**Đạt:** kết quả không phụ thuộc thứ tự mảng, không điền FAIL cho error và không trả phần trăm giả cho slice thiếu mẫu.
+**Pass:** results are order-independent, errors are never marked FAIL, and slices lacking samples do not emit fake percentages.
 
-### Bài D — So prompt A/B trên RAG
+### Exercise D — Prompt A/B on RAG
 
-1. Khóa 20–50 case `policy` và `tech_support` với ground truth.
-2. Dùng frozen context và cùng generator/judge/rubric; chỉ thay prompt.
-3. Chấm relevance, fact checking, lưu A-only/B-only theo `business × difficulty`.
-4. Tính paired coverage và đánh dấu `SMALL_N`.
-5. Đối chiếu các case policy regression với context snapshots, model traces và human labels.
+1. Lock 20–50 `policy` and `tech_support` cases with ground truth.
+2. Use frozen context and identical generator/judge/rubric; change only the prompt.
+3. Score relevance and fact checking, storing A-only/B-only by `business × difficulty`.
+4. Compute paired coverage and flag `SMALL_N`.
+5. Cross-check regressed policy cases against context snapshots, model traces, and human labels.
 
-### Bài E — Tool calling và độ khó nhiều bước
+### Exercise E — Tool calling and multi-step difficulty
 
-Tạo 10 case sandbox, có `getOrderStatus`, `getServiceHealth`, timeout và wrong arguments. Gắn độ khó theo **tool dependencies**. Đo tỷ lệ đúng tool/args, lỗi kỹ thuật, answer grounding và user-facing latency; **không chạy tool có side effect ngoài sandbox**.
+Create 10 sandbox cases with `getOrderStatus`, `getServiceHealth`, timeouts, and wrong arguments. Assign difficulty by **tool dependencies**. Measure tool/arg accuracy, technical errors, answer grounding, and user-facing latency; **never execute tools with side effects outside the sandbox**.
 
-### Bài F — Độ trễ và chi phí
+### Exercise F — Latency and cost
 
-Chạy ít case có quyền gọi provider hoặc mock usage hợp lệ. Tách:
+Run a few cases with authorized provider calls or valid mocked usage. Separate:
 
-- token/chi phí **generator**;
-- token/chi phí **judge**;
-- latency API **người dùng**;
-- latency **evaluation batch**.
+- **generator** tokens/cost;
+- **judge** tokens/cost;
+- **user-facing** API latency;
+- **evaluation batch** latency.
 
-Báo `USAGE_MISSING` khi provider không trả dữ liệu, không tự ước giá bằng một model khác. Nếu dùng histogram/p95, cần đủ mẫu trong slice.
+Report `USAGE_MISSING` when the provider omits usage rather than estimating from another model. If using histograms/p95, ensure sufficient samples per slice.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao không gán hard chỉ vì candidate B trả sai?
-2. `Business group` khác `scenario` và `risk tier` như thế nào?
-3. Vì sao `micro=80%` có thể cùng tồn tại với policy giảm 5 điểm phần trăm?
-4. Macro business khác micro ở cách trọng số như thế nào?
-5. Tại sao một case có hai tags không được tính hai lần ở overall?
-6. `Simpson's paradox` có thể xuất hiện khi nào?
-7. Case no-context có mặc định là hard không?
-8. Vì sao metric fact checking và tool correctness không nên có chung mẫu số?
-9. A có 10 verdict, B chỉ có 7 verdict trong slice 10 case; paired coverage tối đa là bao nhiêu?
-10. Tại sao 100% PASS trên 2 case không đủ để promote model?
-11. Nếu judge đổi giữa hai arm, làm thế nào để đánh giá công bằng?
-12. Vì sao `case_id` không phù hợp làm Prometheus label?
+1. Why shouldn't a case be labeled hard merely because candidate B got it wrong?
+2. How does `business group` differ from `scenario` and `risk tier`?
+3. Why can `micro=80%` coexist with a 5-percentage-point drop in `policy`?
+4. How does macro business weighting differ from micro weighting?
+5. Why must a case with two tags not be counted twice in overall metrics?
+6. When can `Simpson's paradox` occur?
+7. Are no-context cases hard by default?
+8. Why shouldn't fact-checking and tool-correctness metrics share a single denominator?
+9. A has 10 verdicts and B has only 7 in a 10-case slice; what is the maximum possible paired coverage?
+10. Why is 100% PASS on 2 cases insufficient to promote a model?
+11. If the judge changed between arms, how do you evaluate fairly?
+12. Why is `case_id` unsuitable as a Prometheus label?
 
-**Gợi ý:** (1) outcome labeling gây bias; (2) mục đích, loại pipeline và hậu quả khi sai là ba trục khác; (3) overall có các nhóm khác cải thiện; (4) micro theo số case, macro mỗi group ngang nhau; (5) tránh double-counting; (6) cơ cấu mẫu/weights thay đổi; (7) không; (8) eligibility khác nhau; (9) 70%; (10) mẫu quá ít; (11) tái chấm hai arm cùng judge/rubric; (12) cardinality cao và rủi ro riêng tư.
+**Hints:** (1) outcome labeling introduces bias; (2) intent, pipeline type, and failure impact are three distinct axes; (3) other groups improved overall; (4) micro weights by case count, macro weights each group equally; (5) avoids double-counting; (6) shifting sample mix/weights; (7) no; (8) different eligibility; (9) 70%; (10) sample size too small; (11) re-score both arms with the same judge/rubric; (12) high cardinality and privacy risk.
 
-## 27. Checklist trước khi đưa kết quả phân tầng vào quyết định
+## 27. Checklist before using stratified results in a decision
 
-- [ ] Nhóm nghiệp vụ và độ khó được định nghĩa **trước khi chạy**, có taxonomy/rubric revision.
-- [ ] Dataset có case IDs duy nhất, labels/ground truth và checksum không đổi giữa A/B.
-- [ ] Có primary business group không chồng lấn; tags phụ được báo rõ là multi-label.
-- [ ] Difficulty dựa trên evidence/reasoning/tool/ambiguity, không dựa vào việc model fail.
-- [ ] Có reviewer/validation cho case label mâu thuẫn; không âm thầm sửa nhãn sau khi thấy kết quả.
-- [ ] Có bảng phân bố business × difficulty, số lượng và cảnh báo `SMALL_N`.
-- [ ] Có báo **micro, macro, weighted** (khi phù hợp) và nguồn weights.
-- [ ] Đánh giá cùng câu hỏi, cùng eligibility và cùng judge/rubric cho hai arm.
-- [ ] RAG sử dụng đúng evidence snapshot từng arm; không chạy lại retrieval ngầm.
-- [ ] Tool selection/args/schema được chấm bằng deterministic assertions khi có thể.
-- [ ] Fact checking, relevance, retrieval, tool correctness, abstention có **mẫu số riêng**.
-- [ ] Lỗi generation/judge/tool và skipped **không bị nhập chung với FAIL**.
-- [ ] Báo coverage của A/B và **paired coverage theo slice**.
-- [ ] Có bảng both pass/A-only/B-only/both fail cho các nhóm quan trọng.
-- [ ] Có minimum sample/uncertainty và chính sách nhiều phép kiểm để tránh kết luận quá mức.
-- [ ] Có guardrails cho nhóm rủi ro cao, không chỉ overall pass rate.
-- [ ] Có latency/token/cost theo vai trò và có dữ liệu để giải thích hồi quy.
-- [ ] Observability labels có cardinality thấp, không chứa user ID, case ID hoặc raw prompt.
-- [ ] Run manifests ghi model/prompt/corpus/index/judge/rubric, taxonomy, sampling và price revision.
-- [ ] Có quyết định `PROMOTE`, `REJECT`, `BLOCKED` hoặc `INCONCLUSIVE` kèm lý do và review.
+- [ ] Business groups and difficulty levels are defined **before running**, with taxonomy/rubric revisions.
+- [ ] Dataset has unique case IDs, unchanged labels/ground truth, and identical checksums between A and B.
+- [ ] Non-overlapping primary business group exists; secondary tags are explicitly reported as multi-label.
+- [ ] Difficulty is based on evidence/reasoning/tools/ambiguity, not on model failure.
+- [ ] Reviewer/validation process exists for conflicting case labels; labels are never silently edited post-hoc.
+- [ ] Business × difficulty distribution table, counts, and `SMALL_N` warnings are included.
+- [ ] **Micro, macro, and weighted** (when appropriate) scores and weight sources are reported.
+- [ ] Same questions, same eligibility, and same judge/rubric are evaluated for both arms.
+- [ ] RAG uses each arm's exact evidence snapshot; no hidden re-retrieval.
+- [ ] Tool selection/args/schema are checked via deterministic assertions whenever possible.
+- [ ] Fact checking, relevance, retrieval, tool correctness, and abstention have **separate denominators**.
+- [ ] Generation/judge/tool errors and skipped cases **are not merged into FAIL**.
+- [ ] A/B coverage and **per-slice paired coverage** are reported.
+- [ ] Both pass/A-only/B-only/both fail tables are included for key groups.
+- [ ] Minimum sample/uncertainty rules and multiple-comparison policies prevent overclaiming.
+- [ ] Guardrails exist for high-risk slices, not solely overall pass rate.
+- [ ] Latency/tokens/cost are broken down by role, with data to explain regressions.
+- [ ] Observability labels have low cardinality and exclude user IDs, case IDs, or raw prompts.
+- [ ] Run manifests record model/prompt/corpus/index/judge/rubric, taxonomy, sampling, and pricing revisions.
+- [ ] Decision of `PROMOTE`, `REJECT`, `BLOCKED`, or `INCONCLUSIVE` is accompanied by rationale and review.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring AI 2.1 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest` và cách đo relevance/groundedness trong kiểm thử AI.
-2. [Spring AI — Evaluators (dòng 2.1)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): ví dụ `RelevancyEvaluator`, `FactCheckingEvaluator` và judge rubric; kiểm tra release/Javadoc tương ứng khi dùng code.
-3. [Spring AI — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): retrieval, query transform, reranking và context assembly.
-4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): các observations của ChatClient, ChatModel, VectorStore, tool và token usage.
-5. [Spring AI 2.1 — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus metrics, token types và histogram latency.
-6. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) và [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Actuator, Micrometer và OpenTelemetry.
-7. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): thiết kế thí nghiệm, phân tích thống kê và độ bất định.
-8. [SciPy — Exact Binomial Test](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binomtest.html): nền tảng tính kiểm định McNemar exact trên các cặp bất đồng.
-9. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile latency và giới hạn của histograms.
-10. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ secrets và dữ liệu nhạy cảm trong logs/telemetry.
+1. [Spring AI 2.1 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, and measuring relevance/groundedness in AI tests.
+2. [Spring AI — Evaluators (2.1 line)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `RelevancyEvaluator`, `FactCheckingEvaluator`, and judge rubric examples; check corresponding release/Javadoc when using in code.
+3. [Spring AI — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): retrieval, query transform, reranking, and context assembly.
+4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, VectorStore, tool, and token usage observations.
+5. [Spring AI 2.1 — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus metrics, token types, and latency histograms.
+6. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) and [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Actuator, Micrometer, and OpenTelemetry.
+7. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): experiment design, statistical analysis, and uncertainty.
+8. [SciPy — Exact Binomial Test](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binomtest.html): basis for computing exact McNemar tests on discordant pairs.
+9. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile latency and limitations of histograms.
+10. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting secrets and sensitive data in logs/telemetry.
 
-> **Ghi nhớ:** Đừng hỏi chỉ “Model B có tăng PASS không?” mà hãy hỏi **“B có tốt hơn ở nghiệp vụ nào, mức khó nào, trên bao nhiêu case được chấm hợp lệ, có gây hồi quy ở nhóm quan trọng và phải trả giá bao nhiêu về thời gian/chi phí?”**. Phân tầng đúng, rubric độ khó độc lập, paired comparison và quality gate rõ ràng giúp kết quả Spring AI đáng tin hơn nhiều so với một con số accuracy tổng hợp.
+> **Takeaway:** Do not ask only "Did Model B increase PASS?"—ask **"Which business groups and difficulty levels did B improve on, across how many validly scored cases, did it regress any critical slice, and at what cost in time and spend?"** Proper stratification, an independent difficulty rubric, paired comparisons, and explicit quality gates make Spring AI evaluation results far more trustworthy than a single aggregate accuracy number.

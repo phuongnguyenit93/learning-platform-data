@@ -1,53 +1,53 @@
-# Bean Validation và điều kiện kích hoạt kiểm tra tham số
+# Bean Validation and Parameter Validation Activation Conditions
 
-Spring Shell tích hợp Jakarta Bean Validation để kiểm tra giá trị của tham số command trước khi gọi method xử lý. Bạn có thể đặt các constraint như `@NotBlank`, `@Email`, `@Size`, `@Min` hoặc `@Pattern` trực tiếp lên tham số được khai báo bằng `@Option` hay `@Argument`. Khi giá trị không thỏa constraint, Spring Shell báo lỗi sử dụng và không thực thi phần thân command.
+Spring Shell integrates Jakarta Bean Validation to validate command parameter values before invoking the handler method. You can place constraints such as `@NotBlank`, `@Email`, `@Size`, `@Min`, or `@Pattern` directly on parameters declared with `@Option` or `@Argument`. When a value fails a constraint, Spring Shell reports a usage error and does not execute the command body.
 
-Bài học thuộc chương **Kiểm tra đầu vào** của Spring Shell. Nội dung giải thích điều kiện để kiểm tra tham số được kích hoạt, cách khai báo constraint, sự khác nhau giữa Bean Validation với kiểm tra cú pháp/chuyển đổi kiểu, và cách kiểm thử hành vi khi dữ liệu không hợp lệ.
+This lesson belongs to the **Input Validation** chapter of Spring Shell. It explains the conditions required to activate parameter validation, how to declare constraints, the difference between Bean Validation and syntax checking/type conversion, and how to test behavior when input data is invalid.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Bean Validation trong luồng thực thi command.
-- Xác định các điều kiện cần có để Spring Shell tự kiểm tra tham số.
-- Sử dụng constraint chuẩn của Jakarta Validation trên option và argument.
-- Phân biệt `required` của option với `@NotNull` và các constraint khác.
-- Nhận biết khi nào cần `@Validated` và `MethodValidationPostProcessor` cho service.
-- Kiểm thử trường hợp hợp lệ, vi phạm constraint và lỗi chuyển đổi kiểu.
+- Explain the role of Bean Validation in the command execution flow.
+- Identify the conditions required for Spring Shell to automatically validate parameters.
+- Use standard Jakarta Validation constraints on options and arguments.
+- Distinguish an option's `required` attribute from `@NotNull` and other constraints.
+- Recognize when `@Validated` and `MethodValidationPostProcessor` are needed for services.
+- Test valid cases, constraint violations, and type conversion errors.
 
-## Bean Validation kiểm tra điều gì?
+## What Does Bean Validation Check?
 
-Người dùng có thể nhập một giá trị đúng cú pháp nhưng không hợp lệ theo quy tắc dữ liệu của ứng dụng. Ví dụ, `--age=12` là một giá trị số hợp lệ và parser có thể chuyển thành `int`, nhưng ứng dụng có thể chỉ cho phép người dùng từ 18 tuổi. Bean Validation giúp mô tả các điều kiện này ngay trên tham số method bằng annotation.
+A user may enter a syntactically valid value that is invalid according to the application's data rules. For example, `--age=12` is a valid numeric value and the parser can convert it to an `int`, but the application may only allow users aged 18 or older. Bean Validation helps describe these conditions directly on method parameters using annotations.
 
-Spring Shell 4.x tích hợp Bean Validation trong bước thực thi command method. Các annotation constraint trên tham số được kiểm tra trước khi method được gọi. Nếu có vi phạm, Spring Shell tạo lỗi validation và đưa lỗi đó qua cơ chế xử lý kết quả của shell.
+Spring Shell 4.x integrates Bean Validation in the command method execution step. Constraint annotations on parameters are checked before the method is invoked. If there are violations, Spring Shell creates a validation error and routes it through the shell's result-handling mechanism.
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập command] --> B[Parser nhận diện option và argument]
-    B --> C[Binding và chuyển đổi kiểu]
-    C --> D[Đọc constraint trên tham số command]
+    A[User enters command] --> B[Parser identifies options and arguments]
+    B --> C[Binding and type conversion]
+    C --> D[Read constraints on command parameters]
     D --> E[Jakarta Bean Validation]
-    E -->|Hợp lệ| F[Gọi command method]
-    E -->|Không hợp lệ| G[ParameterValidationException]
-    G --> H[Hiển thị lỗi và USAGE_ERROR]
+    E -->|Valid| F[Invoke command method]
+    E -->|Invalid| G[ParameterValidationException]
+    G --> H[Display error and USAGE_ERROR]
 ```
 
-Bean Validation không thay thế parser hoặc conversion service. Parser xác định token nào là option hay argument; conversion service chuyển giá trị sang kiểu Java; Bean Validation kiểm tra giá trị sau khi đã được ánh xạ và chuyển đổi.
+Bean Validation does not replace the parser or the conversion service. The parser determines which tokens are options or arguments; the conversion service converts values to Java types; Bean Validation checks values after they have been mapped and converted.
 
-## Điều kiện để Spring Shell tự động kiểm tra tham số
+## Conditions for Spring Shell to Automatically Validate Parameters
 
-Để các constraint được áp dụng trong luồng command method, cần có các điều kiện sau:
+For constraints to be applied in the command method flow, the following conditions must be met:
 
-1. **Command được Spring Shell nhận diện.** Method xử lý phải được khai báo là command bằng `@Command` trong một Spring-managed bean, ví dụ lớp có `@Component`.
-2. **Tham số được Spring Shell ánh xạ.** Tham số phải là option, argument hoặc kiểu tham số được command adapter hỗ trợ. Constraint cần đặt trực tiếp trên tham số cần kiểm tra.
-3. **Có Jakarta Bean Validation provider.** API `jakarta.validation` định nghĩa annotation và hợp đồng validation; một provider như Hibernate Validator thực hiện việc đánh giá constraint lúc chạy.
-4. **Constraint phù hợp với kiểu dữ liệu.** Ví dụ `@NotBlank` và `@Email` dùng cho chuỗi; `@Min` và `@Max` dùng cho giá trị số; `@Size` dùng cho chuỗi, collection, map hoặc array.
+1. **The command is recognized by Spring Shell.** The handler method must be declared as a command using `@Command` inside a Spring-managed bean, such as a class annotated with `@Component`.
+2. **The parameter is mapped by Spring Shell.** The parameter must be an option, argument, or parameter type supported by the command adapter. Constraints must be placed directly on the parameter to be validated.
+3. **A Jakarta Bean Validation provider is present.** The `jakarta.validation` API defines the annotations and validation contract; a provider such as Hibernate Validator performs constraint evaluation at runtime.
+4. **The constraint matches the data type.** For example, `@NotBlank` and `@Email` apply to strings; `@Min` and `@Max` apply to numeric values; `@Size` applies to strings, collections, maps, or arrays.
 
-Với cấu hình Spring Shell 4.x thông thường, `spring-shell-core` đã đưa Hibernate Validator vào dependency graph. Nếu dự án loại trừ dependency bắc cầu hoặc tự lắp classpath tối giản, cần bảo đảm có một provider tương thích Jakarta Validation. Có annotation trong mã nguồn nhưng thiếu provider lúc chạy sẽ không tạo ra một cơ chế validation hoạt động.
+With a standard Spring Shell 4.x configuration, `spring-shell-core` already brings Hibernate Validator into the dependency graph. If a project excludes transitive dependencies or assembles a minimal classpath, ensure a compatible Jakarta Validation provider is included. Having annotations in the source code without a provider at runtime will not produce a working validation mechanism.
 
-**Không cần đặt `@Validated` trên lớp command chỉ để kích hoạt validation tham số của Spring Shell.** Spring Shell sử dụng validator trong command method adapter của nó để kiểm tra tham số trước khi gọi method. `@Validated` thuộc cơ chế method validation qua Spring AOP; phần sau sẽ phân biệt trường hợp này.
+**You do not need to place `@Validated` on a command class just to enable Spring Shell parameter validation.** Spring Shell uses the validator inside its command method adapter to validate parameters before invoking the method. `@Validated` belongs to method validation via Spring AOP; a later section distinguishes these cases.
 
-## Ví dụ: kiểm tra email và tuổi khi tạo người dùng
+## Example: Validating Email and Age When Creating a User
 
-Ví dụ sau khai báo hai option bắt buộc: email phải có định dạng email và tuổi phải nằm trong khoảng 18 đến 120.
+The following example declares two required options: email must have a valid email format and age must be between 18 and 120.
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -62,7 +62,7 @@ import org.springframework.stereotype.Component;
 @Component
 class UserCommands {
 
-    @Command(name = "user create", description = "Tạo người dùng")
+    @Command(name = "user create", description = "Create a user")
     public String create(
             @Option(longName = "email", required = true)
             @NotBlank
@@ -73,45 +73,45 @@ class UserCommands {
             @Max(120)
             int age) {
 
-        // Chỉ chạy khi cả hai tham số đã vượt qua validation.
-        return "Đã tạo người dùng với tuổi " + age;
+        // Runs only after both parameters pass validation.
+        return "Created user with age " + age;
     }
 }
 ```
 
-Lệnh hợp lệ:
+Valid command:
 
 ```text
 user create --email=lan@example.com --age=25
 ```
 
-Lệnh vi phạm constraint:
+Command violating constraints:
 
 ```text
 user create --email=not-an-email --age=16
 ```
 
-Spring Shell hiển thị các constraint không thỏa mãn, ví dụ lỗi định dạng email và giới hạn tuổi. Method `create()` không được gọi, do đó phần tạo người dùng không chạy khi dữ liệu đầu vào không hợp lệ.
+Spring Shell displays the unmet constraints, such as the email format error and age limit. The `create()` method is not invoked, so the user creation logic does not run when input data is invalid.
 
-Với dữ liệu nhạy cảm như mật khẩu, không in giá trị tham số ra terminal hoặc log trong method xử lý. Hãy chỉ hiển thị thông báo thành công chung và để thông báo validation nêu quy tắc bị vi phạm mà không tiết lộ dữ liệu người dùng đã nhập.
+For sensitive data such as passwords, do not print parameter values to the terminal or logs inside the handler method. Only display a generic success message and let the validation message state the violated rule without exposing the data entered by the user.
 
-## Các constraint thường dùng
+## Commonly Used Constraints
 
-Jakarta Bean Validation cung cấp nhiều constraint chuẩn. Hãy chọn constraint theo đúng kiểu dữ liệu và quy tắc nghiệp vụ:
+Jakarta Bean Validation provides many standard constraints. Choose constraints according to the data type and business rule:
 
-| Constraint | Kiểu dữ liệu thường dùng | Điều kiện |
+| Constraint | Common Data Types | Condition |
 | --- | --- | --- |
-| `@NotNull` | Mọi kiểu tham chiếu | Giá trị không được là `null`. |
-| `@NotBlank` | `CharSequence` | Chuỗi không được `null`, rỗng hoặc chỉ gồm khoảng trắng. |
-| `@NotEmpty` | Chuỗi, collection, map, array | Giá trị không được `null` và không được rỗng. |
-| `@Size(min, max)` | Chuỗi, collection, map, array | Kích thước nằm trong khoảng cho phép. |
-| `@Min(value)` / `@Max(value)` | Kiểu số | Giá trị không nhỏ hơn hoặc không lớn hơn ngưỡng chỉ định. |
-| `@Positive` / `@PositiveOrZero` | Kiểu số | Giá trị phải dương hoặc không âm. |
-| `@Email` | `CharSequence` | Giá trị phải phù hợp quy tắc địa chỉ email của provider. |
-| `@Pattern(regexp)` | `CharSequence` | Chuỗi phải khớp biểu thức chính quy. |
-| `@Past` / `@Future` | Kiểu ngày giờ được hỗ trợ | Thời điểm phải nằm trước hoặc sau hiện tại. |
+| `@NotNull` | Any reference type | Value must not be `null`. |
+| `@NotBlank` | `CharSequence` | String must not be `null`, empty, or whitespace-only. |
+| `@NotEmpty` | String, collection, map, array | Value must not be `null` and must not be empty. |
+| `@Size(min, max)` | String, collection, map, array | Size must be within the allowed range. |
+| `@Min(value)` / `@Max(value)` | Numeric types | Value must not be less than or greater than the specified threshold. |
+| `@Positive` / `@PositiveOrZero` | Numeric types | Value must be positive or non-negative. |
+| `@Email` | `CharSequence` | Value must conform to the provider's email address rules. |
+| `@Pattern(regexp)` | `CharSequence` | String must match the regular expression. |
+| `@Past` / `@Future` | Supported date/time types | Point in time must be before or after the present. |
 
-Ví dụ kiểm tra mã dự án có dạng chữ hoa, dấu gạch ngang và chữ số:
+Example validating a project code with uppercase letters, a hyphen, and digits:
 
 ```java
 @Option(longName = "project-code", required = true)
@@ -120,32 +120,32 @@ Ví dụ kiểm tra mã dự án có dạng chữ hoa, dấu gạch ngang và ch
 String projectCode
 ```
 
-Một số lưu ý:
+A few notes:
 
-- `@NotBlank` không thay thế `@Email`, `@Pattern` hoặc các constraint về định dạng. Có thể kết hợp nhiều constraint trên cùng một tham số.
-- `@Size` kiểm tra số ký tự hoặc số phần tử, không kiểm tra giá trị số lớn hay nhỏ. Với số tuổi, dùng `@Min` và `@Max`.
-- `@Email` kiểm tra định dạng cơ bản; không xác nhận hộp thư thực sự tồn tại hoặc người dùng sở hữu địa chỉ đó.
-- `@NotNull` không tự thay thế việc khai báo option bắt buộc trong cú pháp CLI.
+- `@NotBlank` does not replace `@Email`, `@Pattern`, or format constraints. Multiple constraints can be combined on the same parameter.
+- `@Size` checks the number of characters or elements, not numeric magnitude. For age numbers, use `@Min` and `@Max`.
+- `@Email` checks basic format; it does not verify that the mailbox actually exists or that the user owns the address.
+- `@NotNull` does not automatically replace declaring an option as required in the CLI syntax.
 
-## Phân biệt required, default value và constraint
+## Distinguishing required, default value, and constraint
 
-Ba cơ chế này kiểm tra những điều kiện khác nhau:
+These three mechanisms check different conditions:
 
-| Cơ chế | Thời điểm/ý nghĩa | Ví dụ |
+| Mechanism | Timing / Meaning | Example |
 | --- | --- | --- |
-| `required = true` trên `@Option` | Kiểm tra người dùng có cung cấp option theo hợp đồng CLI hay không. | Thiếu `--email` thì command không được phân tích thành công. |
-| `defaultValue` trên option/argument | Cung cấp giá trị thay thế khi người dùng không truyền dữ liệu. | `--limit` mặc định là `10`. |
-| Bean Validation constraint | Kiểm tra giá trị sau khi đã được ánh xạ và chuyển đổi. | `@Min(1)` từ chối `--limit=0`. |
+| `required = true` on `@Option` | Checks whether the user supplied the option according to the CLI contract. | Missing `--email` prevents the command from being parsed successfully. |
+| `defaultValue` on option/argument | Provides a fallback value when the user passes no data. | `--limit` defaults to `10`. |
+| Bean Validation constraint | Validates the value after it has been mapped and converted. | `@Min(1)` rejects `--limit=0`. |
 
-Ví dụ, option `--limit` có thể không bắt buộc và mặc định là `10`, nhưng vẫn cần constraint `@Min(1)` để cấm giá trị âm hoặc bằng không. Khi giá trị mặc định cũng được áp dụng, constraint sẽ kiểm tra giá trị cuối cùng được truyền vào method.
+For example, the `--limit` option may be optional and default to `10`, yet still need `@Min(1)` to forbid negative or zero values. When a default value is applied, the constraint also validates the final value passed into the method.
 
-Nếu muốn bắt buộc người dùng cung cấp một giá trị, hãy dùng `required = true`. Nếu muốn cho phép vắng mặt nhưng cấm `null` ở một object được binding, dùng constraint phù hợp. Với kiểu primitive như `int`, Java luôn có giá trị mặc định `0`, nên `@NotNull` không có ý nghĩa trên tham số primitive; hãy dùng kiểu wrapper `Integer` nếu cần biểu diễn trạng thái `null`.
+If you want to require the user to supply a value, use `required = true`. If you want to allow omission while forbidding `null` on a bound object, use an appropriate constraint. For primitive types like `int`, Java always has a default value of `0`, so `@NotNull` has no meaning on a primitive parameter; use the wrapper type `Integer` if `null` needs to be represented.
 
-## Validation lồng nhau với @Valid
+## Nested Validation with @Valid
 
-Khi một tham số command nhận một object có các thuộc tính riêng, `@Valid` có thể yêu cầu Bean Validation đi tiếp vào object đó để kiểm tra các constraint trên thuộc tính. Điều này hữu ích khi command adapter hoặc resolver của ứng dụng đã có khả năng tạo object đầu vào từ dữ liệu CLI.
+When a command parameter receives an object with its own properties, `@Valid` instructs Bean Validation to descend into that object to check constraints on its properties. This is useful when the command adapter or an application resolver is already capable of constructing an input object from CLI data.
 
-Ví dụ model:
+Example model:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -157,23 +157,23 @@ public record UserInput(
 }
 ```
 
-Khi tham số method nhận được một `UserInput` đã được binding:
+When a method parameter receives a bound `UserInput`:
 
 ```java
 import jakarta.validation.Valid;
 
 public String create(@Valid UserInput input) {
-    return "Đã nhận yêu cầu tạo người dùng";
+    return "Received user creation request";
 }
 ```
 
-`@Valid` kích hoạt cascade validation cho thuộc tính `name` và `email`. Bản thân `@Valid` không định nghĩa quy tắc dữ liệu; các constraint như `@NotBlank` và `@Email` mới mô tả điều kiện cụ thể. Việc tạo/binding object vẫn phải được hỗ trợ bởi command parameter resolver hoặc conversion được cấu hình.
+`@Valid` triggers cascade validation for the `name` and `email` properties. `@Valid` itself does not define data rules; constraints such as `@NotBlank` and `@Email` describe the specific conditions. Object creation/binding must still be supported by a configured command parameter resolver or conversion.
 
-## Điều gì xảy ra khi validation thất bại?
+## What Happens When Validation Fails?
 
-Khi một hay nhiều constraint bị vi phạm, Spring Shell phát sinh `ParameterValidationException`, chứa tập hợp `ConstraintViolation`. Luồng thực thi dừng trước khi gọi method command. Cơ chế xử lý lỗi hiển thị thông báo constraint và báo trạng thái `USAGE_ERROR`.
+When one or more constraints are violated, Spring Shell throws a `ParameterValidationException`, containing a set of `ConstraintViolation` instances. Execution stops before the command method is called. The error-handling mechanism displays the constraint messages and reports the `USAGE_ERROR` status.
 
-Ví dụ dạng thông báo:
+Example message format:
 
 ```text
 The following constraints were not met:
@@ -181,16 +181,16 @@ The following constraints were not met:
 Error while executing command change-password: USAGE_ERROR
 ```
 
-Thông báo cụ thể phụ thuộc constraint, message bundle và cách ứng dụng tùy biến result handler. Khi viết thông báo, nên nêu tên option/argument và quy tắc cần thỏa mãn để người dùng biết cách sửa input.
+The exact message depends on the constraint, the message bundle, and how the application customizes the result handler. When writing messages, include the option/argument name and the rule to satisfy so users know how to fix their input.
 
-## Phân biệt validation của command với validation của service
+## Distinguishing Command Validation from Service Validation
 
-Một ứng dụng thường có hai nơi cần kiểm tra dữ liệu:
+An application typically has two places that need data validation:
 
-1. **Tham số command:** kiểm tra input trực tiếp từ CLI trước khi chạy command method. Spring Shell tự gọi Bean Validation cho các constraint trên tham số method command.
-2. **Method của service:** kiểm tra mọi nơi gọi service, kể cả CLI, REST API hoặc batch job. Trường hợp này dùng method validation của Spring Framework.
+1. **Command parameters:** validates input directly from the CLI before running the command method. Spring Shell automatically invokes Bean Validation for constraints on command method parameters.
+2. **Service methods:** validates every call site to the service, including CLI, REST APIs, or batch jobs. This case uses Spring Framework's method validation.
 
-Để kích hoạt method validation trên service, cần có Bean Validation provider, khai báo `MethodValidationPostProcessor` và đánh dấu lớp service bằng `@Validated`:
+To enable method validation on a service, you need a Bean Validation provider, a `MethodValidationPostProcessor` declaration, and the `@Validated` annotation on the service class:
 
 ```java
 import jakarta.validation.constraints.Min;
@@ -203,12 +203,12 @@ import org.springframework.validation.annotation.Validated;
 class UserService {
 
     public void changeAge(@Min(18) int age) {
-        // Quy tắc được áp dụng khi lời gọi đi qua Spring proxy.
+        // The rule is enforced when the call goes through the Spring proxy.
     }
 }
 ```
 
-Với Spring Framework thuần, đăng ký post processor:
+In plain Spring Framework, register the post processor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -225,29 +225,29 @@ class ValidationConfiguration {
 }
 ```
 
-Spring Boot có thể tự cấu hình method validation khi có implementation Bean Validation trên classpath. Trong trường hợp đó, vẫn cần `@Validated` trên bean có method cần được proxy để kiểm tra.
+Spring Boot can auto-configure method validation when a Bean Validation implementation is on the classpath. In that case, `@Validated` is still required on the bean whose methods need to be proxied for validation.
 
-Method validation dựa trên Spring AOP proxy. Lời gọi nội bộ từ một method sang method khác trong cùng instance có thể bỏ qua proxy; vì vậy không nên giả định mọi lời gọi nội bộ đều tự động chạy validation. Hãy tổ chức service và kiểm thử qua bean được Spring quản lý.
+Method validation relies on Spring AOP proxies. Self-invocation from one method to another within the same instance can bypass the proxy; therefore, do not assume every internal call automatically runs validation. Organize services and test through Spring-managed beans.
 
-Điểm khác biệt quan trọng: `@Validated` và `MethodValidationPostProcessor` dùng để kiểm tra method của service qua proxy. Chúng không phải điều kiện để Spring Shell kiểm tra trực tiếp tham số của command method.
+Important distinction: `@Validated` and `MethodValidationPostProcessor` are for validating service methods through a proxy. They are not required for Spring Shell to validate command method parameters directly.
 
-## Tách validation khỏi parsing và chuyển đổi kiểu
+## Separating Validation from Parsing and Type Conversion
 
-Không phải mọi lỗi input đều là lỗi Bean Validation:
+Not every input error is a Bean Validation error:
 
-| Input | Bước phát hiện | Kết quả |
+| Input | Detection Step | Outcome |
 | --- | --- | --- |
-| `--age=abc` trong khi tham số là `int` | Chuyển đổi kiểu | Không thể chuyển chuỗi `abc` thành số nguyên. |
-| Thiếu option `--email` có `required = true` | Parsing/binding | Thiếu option bắt buộc. |
-| `--age=16` với `@Min(18)` | Bean Validation | Giá trị số hợp lệ về kiểu nhưng không thỏa quy tắc tuổi. |
-| `--email=abc` với `@Email` | Bean Validation | Chuỗi được chuyển đổi thành công nhưng không đúng định dạng email. |
-| `--name="   "` với `@NotBlank` | Bean Validation | Chuỗi chỉ có khoảng trắng. |
+| `--age=abc` when parameter is `int` | Type conversion | Cannot convert string `abc` to an integer. |
+| Missing `--email` option with `required = true` | Parsing/binding | Missing required option. |
+| `--age=16` with `@Min(18)` | Bean Validation | Numeric value has valid type but fails the age rule. |
+| `--email=abc` with `@Email` | Bean Validation | String converted successfully but is not a valid email format. |
+| `--name="   "` with `@NotBlank` | Bean Validation | String contains only whitespace. |
 
-Hãy xử lý mỗi loại lỗi ở đúng tầng. Parser không nên kiểm tra tuổi tối thiểu; conversion service không nên chứa quy tắc email; command method không nên tự viết lại các constraint phổ biến nếu Bean Validation đã mô tả được chúng.
+Handle each type of error at the right layer. The parser should not check minimum age; the conversion service should not contain email rules; command methods should not manually reimplement common constraints if Bean Validation already expresses them.
 
-## Tùy chỉnh constraint và thông báo lỗi
+## Customizing Constraints and Error Messages
 
-Khi constraint chuẩn chưa đáp ứng quy tắc miền nghiệp vụ, có thể tạo annotation riêng bằng `@Constraint` và một lớp triển khai `ConstraintValidator`. Ví dụ, mã khách hàng phải tuân theo quy ước riêng của hệ thống:
+When standard constraints do not cover a domain rule, you can create a custom annotation with `@Constraint` and a class implementing `ConstraintValidator`. For example, a customer code must follow the system's convention:
 
 ```java
 import jakarta.validation.Constraint;
@@ -264,13 +264,13 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Retention(RUNTIME)
 @Constraint(validatedBy = CustomerCodeValidator.class)
 public @interface ValidCustomerCode {
-    String message() default "Mã khách hàng không hợp lệ";
+    String message() default "Invalid customer code";
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
 }
 ```
 
-Validator thực thi quy tắc:
+Validator enforcing the rule:
 
 ```java
 import jakarta.validation.ConstraintValidator;
@@ -282,38 +282,38 @@ public class CustomerCodeValidator
     @Override
     public boolean isValid(String value, ConstraintValidatorContext context) {
         if (value == null || value.isBlank()) {
-            return true; // Dùng @NotBlank riêng nếu giá trị bắt buộc.
+            return true; // Use @NotBlank separately if the value is required.
         }
         return value.matches("CUS-[0-9]{6}");
     }
 }
 ```
 
-Có thể kết hợp `@ValidCustomerCode` với `@NotBlank` trên tham số command. Nếu validator cần dependency Spring, hãy cấu hình provider/validator factory tương thích với Spring để validator tùy chỉnh có thể được tạo và inject dependency.
+You can combine `@ValidCustomerCode` with `@NotBlank` on a command parameter. If the validator needs Spring dependencies, configure a Spring-compatible provider/validator factory so custom validators can be instantiated and injected with dependencies.
 
-Thông báo constraint có thể dùng message mặc định hoặc message key trong `ValidationMessages.properties`. Ví dụ:
+Constraint messages can use the default message or a message key in `ValidationMessages.properties`. For example:
 
 ```properties
-jakarta.validation.constraints.NotBlank.message=Giá trị không được để trống
-jakarta.validation.constraints.Email.message=Hãy nhập địa chỉ email hợp lệ
-ValidCustomerCode.message=Mã khách hàng phải có dạng CUS-123456
+jakarta.validation.constraints.NotBlank.message=Value must not be blank
+jakarta.validation.constraints.Email.message=Please enter a valid email address
+ValidCustomerCode.message=Customer code must match CUS-123456
 ```
 
-Không đưa dữ liệu nhạy cảm vào message hoặc log. Chỉ mô tả điều kiện cần sửa.
+Do not include sensitive data in messages or logs. Only describe the condition that needs to be fixed.
 
-## Kiểm thử validation
+## Testing Validation
 
-Hãy kiểm thử ở cả mức constraint và mức command:
+Test at both the constraint level and the command level:
 
-1. **Constraint hợp lệ:** truyền giá trị nằm trong giới hạn và xác nhận command được gọi.
-2. **Constraint không hợp lệ:** truyền một giá trị vi phạm và xác nhận method command không chạy.
-3. **Thiếu dữ liệu:** bỏ option bắt buộc để kiểm tra parser/binding.
-4. **Sai kiểu:** truyền chuỗi không thể chuyển đổi sang kiểu Java để kiểm tra conversion.
-5. **Nhiều vi phạm:** truyền input vi phạm nhiều constraint để xác nhận thông báo được hiển thị đầy đủ.
-6. **Cascade validation:** nếu dùng `@Valid`, kiểm tra cả constraint trên object lồng nhau.
-7. **Service method validation:** nếu service dùng `@Validated`, gọi service qua Spring bean proxy và xác nhận vi phạm được chặn.
+1. **Valid constraint:** pass a value within limits and verify the command is invoked.
+2. **Invalid constraint:** pass a violating value and verify the command method does not run.
+3. **Missing data:** omit a required option to verify parser/binding.
+4. **Wrong type:** pass a string that cannot be converted to the Java type to verify conversion.
+5. **Multiple violations:** pass input violating multiple constraints to verify all messages are displayed.
+6. **Cascade validation:** if using `@Valid`, also test constraints on nested objects.
+7. **Service method validation:** if the service uses `@Validated`, call the service through the Spring bean proxy and verify violations are rejected.
 
-Ví dụ với Spring Shell Test Client:
+Example with Spring Shell Test Client:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -344,42 +344,42 @@ class UserCommandValidationTests {
 }
 ```
 
-Tên thông báo chính xác phụ thuộc message bundle và provider. Trong test của dự án, có thể kiểm tra một phần thông báo ổn định hoặc kiểm tra exit status tương ứng với `USAGE_ERROR`.
+The exact message text depends on the message bundle and provider. In project tests, you can assert a stable substring of the message or check the exit status corresponding to `USAGE_ERROR`.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Solutions
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Constraint không được áp dụng | Annotation đặt sai vị trí hoặc method không được Spring Shell nhận diện là command method. | Đặt constraint trực tiếp trên tham số và kiểm tra khai báo `@Command`. |
-| Không có provider khi chạy | Dependency provider bị loại khỏi runtime classpath. | Kiểm tra dependency tree và thêm Hibernate Validator tương thích nếu cần. |
-| `@NotBlank` không hoạt động với tham số số | Constraint không phù hợp kiểu dữ liệu. | Dùng `@Min`, `@Max`, `@Positive` hoặc constraint số thích hợp. |
-| `@NotNull` không bắt được option bị bỏ qua | Option có default value hoặc dùng kiểu primitive. | Kiểm tra `required`, default value và kiểu tham số. |
-| Validation service không chạy | Thiếu `@Validated`, post processor hoặc lời gọi bỏ qua proxy. | Kiểm tra cấu hình method validation và cách inject service. |
-| Chỉ kiểm tra được object ngoài, không kiểm tra thuộc tính con | Thiếu `@Valid` ở tham số object hoặc object chưa được binding đúng. | Đánh dấu `@Valid` và kiểm tra parameter resolver/conversion. |
-| Thông báo lỗi khó hiểu | Constraint dùng message mặc định không phù hợp với người dùng CLI. | Cấu hình message bundle hoặc message riêng cho constraint. |
-| Command vẫn ghi dữ liệu dù input sai | Logic ghi dữ liệu chạy trước bước validation hoặc validation được thực hiện thủ công quá muộn. | Đặt constraint trên tham số và chỉ thực hiện nghiệp vụ sau khi command method được gọi. |
+| Constraint is not applied | Annotation placed in the wrong position or method not recognized by Spring Shell as a command method. | Place the constraint directly on the parameter and verify the `@Command` declaration. |
+| No provider at runtime | Provider dependency excluded from the runtime classpath. | Check the dependency tree and add a compatible Hibernate Validator if needed. |
+| `@NotBlank` does not work on numeric parameter | Constraint does not match the data type. | Use `@Min`, `@Max`, `@Positive`, or an appropriate numeric constraint. |
+| `@NotNull` does not catch omitted option | Option has a default value or uses a primitive type. | Check `required`, default value, and parameter type. |
+| Service validation does not run | Missing `@Validated`, post processor, or call bypasses the proxy. | Check method validation configuration and how the service is injected. |
+| Only outer object is validated, not child properties | Missing `@Valid` on object parameter or object not bound properly. | Annotate with `@Valid` and check parameter resolver/conversion. |
+| Confusing error messages | Constraint uses default message unsuitable for CLI users. | Configure a message bundle or custom message for the constraint. |
+| Command still writes data despite bad input | Persistence logic runs before validation or manual validation happens too late. | Place constraints on parameters and perform business logic only after the command method is invoked. |
 
-## Checklist trước khi hoàn tất command
+## Checklist Before Completing a Command
 
-- [ ] Mỗi tham số có kiểu Java phù hợp với dữ liệu CLI.
-- [ ] Option bắt buộc đã được đánh dấu `required` khi cần.
-- [ ] Constraint được đặt trực tiếp trên tham số cần kiểm tra.
-- [ ] Constraint phù hợp với kiểu dữ liệu và không thay thế nhầm parser/conversion.
-- [ ] Runtime classpath có Jakarta Bean Validation provider.
-- [ ] Dữ liệu lồng nhau cần kiểm tra cascade đã có `@Valid`.
-- [ ] Service method validation đã được cấu hình riêng nếu nghiệp vụ cần kiểm tra ở mọi điểm gọi.
-- [ ] Test có cả trường hợp hợp lệ, vi phạm constraint, thiếu option và sai kiểu.
-- [ ] Thông báo lỗi rõ ràng và không tiết lộ dữ liệu nhạy cảm.
+- [ ] Each parameter has a Java type matching the CLI data.
+- [ ] Required options are marked `required` when needed.
+- [ ] Constraints are placed directly on the parameters to validate.
+- [ ] Constraints match the data types and do not mistakenly replace parsing/conversion.
+- [ ] Runtime classpath contains a Jakarta Bean Validation provider.
+- [ ] Nested data needing cascade validation is annotated with `@Valid`.
+- [ ] Service method validation is configured separately if business logic needs validation across all call sites.
+- [ ] Tests cover valid cases, constraint violations, missing options, and wrong types.
+- [ ] Error messages are clear and do not leak sensitive data.
 
-## Ghi nhớ
+## Key Takeaways
 
-Spring Shell tự động kiểm tra constraint Bean Validation đặt trên tham số command method trước khi thực thi method. Để tính năng hoạt động, command phải được đăng ký và ánh xạ tham số đúng cách, constraint phải phù hợp kiểu dữ liệu và runtime phải có Jakarta Validation provider. `required` xử lý sự hiện diện của option; Bean Validation kiểm tra chất lượng giá trị đã được binding. `@Validated` cùng `MethodValidationPostProcessor` là cơ chế riêng cho method validation của service qua Spring AOP, không phải công tắc bật validation tham số command của Spring Shell.
+Spring Shell automatically validates Bean Validation constraints placed on command method parameters before executing the method. For this to work, the command must be registered and its parameters properly mapped, constraints must match the parameter types, and a Jakarta Validation provider must be on the runtime classpath. `required` handles option presence; Bean Validation checks the quality of bound values. `@Validated` together with `MethodValidationPostProcessor` is a separate mechanism for service method validation via Spring AOP, not the switch that enables Spring Shell command parameter validation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): constraint trên tham số command và hành vi trước khi thực thi.
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): khai báo option/argument bằng tham số method và chuyển đổi kiểu.
-- [Spring Shell 4.0.3 API — ParameterValidationException](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/ParameterValidationException.html): exception chứa các constraint violation của tham số.
-- [Spring Shell 4.0.4 Release Notes](https://github.com/spring-projects/spring-shell/releases): cập nhật dependency, gồm Hibernate Validator.
-- [Spring Framework 7 — Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): cấu hình provider, `LocalValidatorFactoryBean`, custom constraint và method validation.
-- [Spring Boot — Validation](https://docs.spring.io/spring-boot/reference/io/validation.html): tự động kích hoạt method validation khi có provider và yêu cầu `@Validated` trên target class.
+- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): constraints on command parameters and pre-execution behavior.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): declaring options/arguments via method parameters and type conversion.
+- [Spring Shell 4.0.3 API — ParameterValidationException](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/ParameterValidationException.html): exception containing parameter constraint violations.
+- [Spring Shell 4.0.4 Release Notes](https://github.com/spring-projects/spring-shell/releases): dependency updates, including Hibernate Validator.
+- [Spring Framework 7 — Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): provider configuration, `LocalValidatorFactoryBean`, custom constraints, and method validation.
+- [Spring Boot — Validation](https://docs.spring.io/spring-boot/reference/io/validation.html): automatic activation of method validation when a provider is present and `@Validated` requirement on target classes.

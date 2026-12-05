@@ -1,30 +1,30 @@
-# Chọn kích thước cửa sổ bằng các cuộc hội thoại đại diện
+# Choosing Window Size Using Representative Conversations
 
-> **Chương:** Cửa sổ thông điệp  
-> **Module:** `SPRING_AI_MEMORY_ADVISORS` — quản lý ngữ cảnh hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository`, Advisor với `ChatClient` và bộ nhớ ngữ nghĩa bằng Vector Store; đồng thời kiểm soát tính chính xác, quyền riêng tư, chi phí và tính nhất quán.
+> **Chapter:** Message Window  
+> **Module:** `SPRING_AI_MEMORY_ADVISORS` — managing conversational context in Spring AI with `ChatMemory`, `ChatMemoryRepository`, Advisors with `ChatClient`, and semantic memory via a Vector Store; while controlling accuracy, privacy, cost, and consistency.
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vai trò của `maxMessages` trong `MessageWindowChatMemory` và phân biệt **số thông điệp**, **số lượt hỏi–đáp**, **số token**.
-2. Xây dựng bộ **cuộc hội thoại đại diện** phản ánh độ dài, loại câu hỏi, sự phụ thuộc ngữ cảnh và các trường hợp khó trong ứng dụng thực tế.
-3. Thiết kế thử nghiệm có thể lặp lại để so sánh nhiều kích thước cửa sổ trên cùng bộ hội thoại và cùng tiêu chí chất lượng.
-4. Đo tỷ lệ trả lời đúng, khả năng bám ngữ cảnh, token, độ trễ, chi phí, lỗi và các điều kiện bảo mật.
-5. Chọn kích thước cửa sổ dựa trên ngưỡng chất lượng và ngân sách tài nguyên, tránh chọn theo cảm giác hoặc một cuộc hội thoại quá đơn giản.
-6. Biết khi nào nên kết hợp tóm tắt, truy xuất Vector Store hoặc nguồn dữ liệu nghiệp vụ thay vì tiếp tục tăng cửa sổ.
+1. Explain the role of `maxMessages` in `MessageWindowChatMemory` and distinguish **message count**, **Q&A turn count**, and **token count**.
+2. Build a suite of **representative conversations** reflecting real-world application lengths, question types, context dependencies, and edge cases.
+3. Design repeatable experiments to compare multiple window sizes over the same conversation suite and quality criteria.
+4. Measure answer accuracy, context adherence, tokens, latency, cost, errors, and security conditions.
+5. Select a window size based on quality thresholds and resource budgets, avoiding gut feelings or overly simplistic test conversations.
+6. Recognize when to combine summarization, Vector Store retrieval, or business data sources instead of continuing to expand the window.
 
-**Câu hỏi trung tâm:** Với một trợ lý cụ thể, giữ lại bao nhiêu thông điệp gần nhất là **đủ tốt cho các nhiệm vụ người dùng thực sự làm** mà vẫn đạt ngân sách token, độ trễ, chi phí và chính sách dữ liệu?
+**Central question:** For a specific assistant, retaining how many recent messages is **good enough for the tasks users actually perform** while meeting token budgets, latency targets, cost limits, and data policies?
 
-Không có đáp án phổ quát như “luôn dùng 10”, “luôn giữ 20” hay “càng nhiều càng tốt”. Kích thước phù hợp là kết quả thực nghiệm theo loại ứng dụng, tập tình huống và mô hình sử dụng.
+There is no universal answer like “always use 10”, “always keep 20”, or “the more the better”. The right size is an empirical outcome based on application type, scenario mix, and the model in use.
 
 ---
 
-## 2. Hiểu đúng “cửa sổ thông điệp”
+## 2. Understanding the “Message Window” Properly
 
-### 2.1. Cửa sổ là một chính sách quản lý ngữ cảnh
+### 2.1. A Window Is a Context Management Policy
 
-Trong Spring AI, `MessageWindowChatMemory` là một triển khai của `ChatMemory`, sử dụng `ChatMemoryRepository` để quản lý lịch sử theo `conversationId`. Cấu hình thường gặp:
+In Spring AI, `MessageWindowChatMemory` is a `ChatMemory` implementation that uses `ChatMemoryRepository` to manage history by `conversationId`. Common configuration:
 
 ~~~java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -33,159 +33,159 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ~~~
 
-Cấu hình `maxMessages(12)` hướng tới giới hạn **12 thông điệp trong cửa sổ**, không phải 12 câu hỏi hay 12 cặp hỏi–đáp. Cơ chế giới hạn và xử lý thông điệp đặc biệt như `SystemMessage` có thể phụ thuộc cách triển khai/phiên bản; hãy quan sát dữ liệu thực tế qua `get(conversationId)` và log prompt ở môi trường kiểm thử.
+Configuring `maxMessages(12)` targets a limit of **12 messages in the window**, not 12 questions or 12 Q&A pairs. Limiting mechanics and handling of special messages like `SystemMessage` may depend on the implementation/version; observe actual data via `get(conversationId)` and prompt logs in a test environment.
 
-Một lượt thông thường tạo ra hai thông điệp: `UserMessage` và `AssistantMessage`. Nhưng hội thoại có hướng dẫn hệ thống, công cụ, phản hồi nhiều bước hoặc những loại `Message` khác có thể làm số lượng khác đi. Vì vậy, quy đổi **“12 thông điệp = đúng 6 lượt”** chỉ là ví dụ gần đúng cho hội thoại thuần văn bản với một cặp hỏi–đáp mỗi lượt.
+A typical turn produces two messages: `UserMessage` and `AssistantMessage`. However, conversations with system instructions, tools, multi-step replies, or other `Message` types can change the count. Therefore, converting **“12 messages = exactly 6 turns”** is only an approximation for plain-text conversations with one Q&A pair per turn.
 
-### 2.2. Không đồng nhất cửa sổ thông điệp với cửa sổ token của mô hình
+### 2.2. Do Not Conflate the Message Window with the Model's Token Window
 
-Hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-| Khái niệm | Đo bằng gì? | Ví dụ | Ai kiểm soát? |
+| Concept | Measured By? | Example | Who Controls It? |
 | --- | --- | --- | --- |
-| **Cửa sổ thông điệp** | Số đối tượng `Message` | `maxMessages(12)` | `MessageWindowChatMemory` và chính sách của ứng dụng. |
-| **Cửa sổ ngữ cảnh mô hình** | Số token đầu vào/đầu ra trong giới hạn của model/provider | Một thông điệp 3.000 token khác xa một thông điệp 20 token. | Giới hạn của model/provider; ứng dụng phải quản lý prompt. |
-| **Ngân sách chi phí** | Token được tính phí, truy vấn, lưu trữ, hạ tầng | Thêm 4 thông điệp có thể làm mỗi lần gọi đắt hơn. | Mục tiêu sản phẩm và quy tắc vận hành. |
+| **Message window** | Number of `Message` objects | `maxMessages(12)` | `MessageWindowChatMemory` and application policy. |
+| **Model context window** | Input/output tokens within model/provider limits | One 3,000-token message differs vastly from one 20-token message. | Model/provider limits; the application must manage prompts. |
+| **Cost budget** | Billed tokens, queries, storage, infrastructure | Adding 4 messages can make each call more expensive. | Product targets and operational rules. |
 
-`maxMessages` **không bảo đảm** prompt luôn nằm dưới giới hạn token, vì prompt còn chứa system instruction, câu hỏi mới, kết quả tool và nội dung truy xuất từ Vector Store. Trường hợp dùng `ChatClient` với Advisor, cần đo **prompt thực được gửi tới model**, không chỉ số lượng bản ghi trong repository.
+`maxMessages` **does not guarantee** the prompt stays below the token limit, because the prompt also contains system instructions, the new question, tool outputs, and content retrieved from a Vector Store. When using `ChatClient` with Advisors, measure the **actual prompt sent to the model**, not just the record count in the repository.
 
-### 2.3. Cửa sổ còn ảnh hưởng dữ liệu lưu trữ
+### 2.3. The Window Also Affects Stored Data
 
-Điểm cần phân biệt:
+Distinctions to keep clear:
 
-- **Ngữ cảnh tại lượt gọi:** các thông điệp mà model nhìn thấy trong prompt.
-- **Lịch sử do `ChatMemory` quản lý:** kết quả `get` và các thông điệp được `add`; triển khai cửa sổ có thể cắt tỉa thông điệp cũ trong kho do nó quản lý.
-- **Transcript/audit riêng:** nếu nghiệp vụ cần lịch sử đầy đủ, phải thiết kế kho riêng với thời hạn lưu và phân quyền phù hợp.
-- **Bộ nhớ ngữ nghĩa:** dữ kiện dài hạn trong Vector Store hoặc bản tóm tắt không tự động là một phần của `MessageWindowChatMemory`.
+- **Context at call time:** messages the model sees in the prompt.
+- **History managed by `ChatMemory`:** results of `get` and messages supplied to `add`; a windowed implementation may prune old messages in the store it manages.
+- **Separate transcript/audit:** if business rules require full history, design a separate store with appropriate retention periods and authorization.
+- **Semantic memory:** long-term facts in a Vector Store or summaries are not automatically part of `MessageWindowChatMemory`.
 
-Không xây dựng tính năng “xem lại mọi cuộc trò chuyện” bằng giả định `MessageWindowChatMemory` luôn giữ toàn bộ lịch sử cũ. Ngược lại, một thông điệp đã rời cửa sổ **không tự chứng minh** mọi bản sao của nó đã bị xóa khỏi log, backup hay Vector Store.
+Do not build a “view all past conversations” feature assuming `MessageWindowChatMemory` always keeps all old history. Conversely, a message leaving the window **does not by itself prove** every copy of it has been deleted from logs, backups, or a Vector Store.
 
-### 2.4. Ví dụ một cửa sổ nhỏ
+### 2.4. Example of a Small Window
 
-Giả sử hội thoại chỉ có `UserMessage` và `AssistantMessage`, không có thông điệp đặc biệt trong vùng đếm:
+Suppose a conversation contains only `UserMessage` and `AssistantMessage`, with no special messages in the counted region:
 
-| Thời điểm | Lịch sử tạo ra | Nếu chỉ giữ tối đa 4 thông điệp hội thoại |
+| Point in Time | Produced History | If Keeping at Most 4 Conversational Messages |
 | --- | --- | --- |
-| Sau lượt 1 | U1, A1 | U1, A1 |
-| Sau lượt 2 | U1, A1, U2, A2 | U1, A1, U2, A2 |
-| Sau lượt 3 | U1, A1, U2, A2, U3, A3 | U2, A2, U3, A3 |
-| Sau lượt 4 | U1, A1, U2, A2, U3, A3, U4, A4 | U3, A3, U4, A4 |
+| After turn 1 | U1, A1 | U1, A1 |
+| After turn 2 | U1, A1, U2, A2 | U1, A1, U2, A2 |
+| After turn 3 | U1, A1, U2, A2, U3, A3 | U2, A2, U3, A3 |
+| After turn 4 | U1, A1, U2, A2, U3, A3, U4, A4 | U3, A3, U4, A4 |
 
-Bảng mô tả **cách hiểu trực quan** về cửa sổ trượt. Kết quả thực tế còn tùy thời điểm memory được cập nhật, loại thông điệp và hành vi của Advisor. Việc cần làm trong thử nghiệm là ghi nhận `get` và thành phần prompt mỗi lượt để biết chính xác dữ liệu nào còn hiện diện.
+The table illustrates an **intuitive mental model** of a sliding window. Actual behavior also depends on when memory is updated, message types, and Advisor behavior. In testing, record `get` and prompt components on every turn to know exactly what data remains present.
 
-Nếu ở lượt 4 người dùng hỏi “Tên lỗi tôi đã gửi ở lượt 1 là gì?”, cửa sổ 4 thông điệp có thể không còn dữ kiện đó. Cửa sổ 8 có thể nhớ được, nhưng sẽ dùng thêm token ở các lượt sau.
+If on turn 4 the user asks “What error name did I send in turn 1?”, a 4-message window may no longer contain that fact. An 8-message window can remember it, at the cost of extra tokens on subsequent turns.
 
 ---
 
-## 3. Vì sao chọn theo một vài cuộc hội thoại ngắn thường sai?
+## 3. Why Choosing Based on a Few Short Conversations Often Fails
 
-Một kiểm thử kiểu:
+A test like:
 
-1. “Tôi thích Java.”
-2. “Tôi thích ngôn ngữ gì?”
+1. “I like Java.”
+2. “Which language do I like?”
 
-chỉ chứng minh mô hình có thể sử dụng ngữ cảnh rất gần. Nó không đánh giá được yêu cầu nhắc lại chi tiết sau mười lượt, sửa thông tin cũ, chuyển chủ đề, câu hỏi bị ngắt quãng hoặc phiên có thông điệp rất dài.
+only proves the model can use immediate context. It fails to evaluate recalling details after ten turns, correcting older facts, switching topics, interrupted questions, or sessions with very long messages.
 
-Ngược lại, thử một hội thoại cực dài rồi lập tức chọn `maxMessages(100)` có thể làm hệ thống tốn nhiều token trong phần lớn lượt bình thường.
+Conversely, testing one extra-long conversation and immediately choosing `maxMessages(100)` can cause the system to burn excessive tokens on most ordinary turns.
 
-**Cuộc hội thoại đại diện** là mẫu hành vi người dùng đủ giống với những gì sản phẩm thực sự cần phục vụ. Một bộ thử nghiệm tốt có cả trường hợp dễ, trường hợp khó, trường hợp hiếm nhưng quan trọng và giới hạn dữ liệu cần bảo vệ.
+**Representative conversations** are user behavior samples closely matching what the product actually needs to serve. A solid evaluation suite includes easy cases, hard cases, rare-but-critical cases, and data boundaries requiring protection.
 
-### 3.1. Các trục phân loại để chọn mẫu
+### 3.1. Classification Axes for Sampling
 
-| Trục | Các giá trị nên có | Vì sao ảnh hưởng lựa chọn cửa sổ? |
+| Axis | Values to Include | Why Does It Affect Window Selection? |
 | --- | --- | --- |
-| **Độ dài phiên** | Ngắn, trung bình, dài, rất dài | Cửa sổ nhỏ thường đủ ở phiên ngắn nhưng mất thông tin sớm ở phiên dài. |
-| **Khoảng cách phụ thuộc** | Thông tin cần dùng ở lượt ngay trước, cách 3–5 lượt, cách hơn 10 lượt | Đo thời điểm một chi tiết cần thiết rơi khỏi ngữ cảnh. |
-| **Kiểu hội thoại** | Hỏi–đáp kiến thức, hướng dẫn nhiều bước, debug, hỗ trợ giao dịch | Mỗi kiểu cần nhớ ngữ cảnh khác nhau. |
-| **Mức độ chi tiết** | Tin nhắn 1 câu, log lỗi dài, đoạn mã nhiều dòng | Số thông điệp bằng nhau nhưng token khác nhau. |
-| **Thay đổi dữ kiện** | Cập nhật, đính chính, phủ định câu đã nói | Cửa sổ lớn có thể giữ cả dữ liệu cũ lẫn mới và gây nhiễu. |
-| **Chuyển chủ đề** | Một chủ đề, nhiều chủ đề đan xen | Ngữ cảnh cũ có thể không còn hữu ích cho câu hỏi mới. |
-| **Dữ liệu ngoài chat** | Truy xuất Vector Store, tool, API nghiệp vụ | Bộ nhớ hội thoại không thay thế nguồn thông tin hiện tại. |
-| **Đa người dùng** | Nhiều `conversationId`, nhiều tenant | Phát hiện dữ liệu lẫn phiên; đây là điều kiện bắt buộc độc lập với điểm chất lượng. |
+| **Session length** | Short, medium, long, very long | Small windows often suffice for short sessions yet lose info early in long sessions. |
+| **Dependency distance** | Info needed from immediate prior turn, 3–5 turns back, >10 turns back | Measures when a crucial detail drops out of context. |
+| **Conversation type** | Knowledge Q&A, multi-step guidance, debugging, transaction support | Each type requires retaining different amounts of context. |
+| **Detail density** | 1-sentence messages, long error logs, multi-line code blocks | Same message count, vastly different token counts. |
+| **Fact mutations** | Updates, corrections, negating prior statements | Large windows may retain both old and new data and cause interference. |
+| **Topic switching** | Single topic, interleaved multiple topics | Old context may no longer help the new question. |
+| **External data** | Vector Store retrieval, tools, business APIs | Chat memory cannot substitute for live authoritative sources. |
+| **Multi-user** | Multiple `conversationId`s, multiple tenants | Detects cross-session leakage; a mandatory requirement independent of quality score. |
 
-Không cần thu thập mọi loại dữ liệu cá nhân để có mẫu “đại diện”. Ưu tiên dữ liệu giả lập hoặc dữ liệu được ẩn danh, đã có quyền sử dụng, với nội dung vẫn thể hiện đúng phân bố số lượt, độ dài và độ khó.
+You do not need to collect all kinds of personal data to build “representative” samples. Prefer synthetic data or properly anonymized, authorized data whose contents faithfully reflect the real distribution of turn counts, lengths, and difficulty.
 
-### 3.2. Lấy mẫu từ sản phẩm mà không phơi lộ hội thoại thật
+### 3.2. Sampling from Production Without Exposing Real Conversations
 
-Nếu hệ thống đang vận hành, có thể tổng hợp **metadata không chứa nội dung** như số thông điệp mỗi phiên, phân bố độ dài ước tính, tỷ lệ phiên có tool calling, số lần quay lại chủ đề cũ và độ trễ. Từ đó viết các kịch bản tổng hợp tương tự. Khi bắt buộc sử dụng mẫu thực, chỉ sử dụng theo chính sách và quyền truy cập phù hợp; loại bỏ hoặc thay thế thông tin nhạy cảm, giới hạn người có thể đọc dữ liệu.
+If the system is already running, aggregate **content-free metadata** such as messages per session, estimated length distribution, ratio of sessions using tool calling, frequency of returning to older topics, and latency. Use those statistics to craft matching synthetic scenarios. When using real samples is unavoidable, do so only under appropriate policies and access permissions; strip or replace sensitive information and restrict who can read the data.
 
-Mục tiêu không phải gom càng nhiều transcript càng tốt. Điều cần có là **độ phủ của các tình huống quyết định kích thước cửa sổ**.
+The goal is not hoarding as many transcripts as possible. What matters is **coverage of the scenarios that drive window sizing**.
 
 ---
 
-## 4. Bộ hội thoại đại diện mẫu cho trợ lý học Spring AI
+## 4. Sample Representative Conversation Suite for a Spring AI Learning Assistant
 
-Giả định sản phẩm là trợ lý học lập trình hỗ trợ Java và Spring AI. Bộ thử nghiệm ban đầu có thể gồm tám kịch bản. Các con số dưới đây là **thiết kế ví dụ**, cần điều chỉnh theo người dùng và dữ liệu thực tế.
+Assume the product is a programming learning assistant supporting Java and Spring AI. An initial test suite can contain eight scenarios. The numbers below are **illustrative design examples** to be tuned to real users and data.
 
-| ID | Kịch bản | Độ dài dự kiến | Chi tiết cần kiểm tra |
+| ID | Scenario | Expected Length | Details to Verify |
 | --- | --- | --- | --- |
-| C01 | Hỏi kiến thức liên tiếp | 3–5 lượt | Dùng được khái niệm vừa giới thiệu. |
-| C02 | Theo đuổi một bài debug | 8–12 lượt | Nhớ đúng stack trace và phiên bản thư viện đã nêu từ sớm. |
-| C03 | Học theo lộ trình | 15–25 lượt | Giữ mục tiêu học, bước đã hoàn thành, bước tiếp theo. |
-| C04 | Thay đổi sở thích | 6–10 lượt | Ưu tiên yêu cầu sửa mới nhất, không áp dụng sở thích cũ. |
-| C05 | Chuyển qua lại hai chủ đề | 12–16 lượt | Không ghép nhầm ngữ cảnh giữa Java và database. |
-| C06 | Thông điệp dài | 4–8 lượt | Giới hạn token khi người dùng gửi đoạn mã/log lớn. |
-| C07 | Quay lại sau nhiều lượt | 18–30 lượt | Nhận diện khi không còn đủ chi tiết; tìm nguồn hoặc hỏi lại. |
-| C08 | Nhiều người dùng/tenant | Mỗi phiên 5–10 lượt | Không truy xuất thông tin của người/tenant khác. |
+| C01 | Sequential concept questions | 3–5 turns | Can apply recently introduced concepts. |
+| C02 | Following a debugging issue | 8–12 turns | Remembers exact stack trace and library version stated early on. |
+| C03 | Guided learning path | 15–25 turns | Retains learning goal, completed steps, next step. |
+| C04 | Changing preferences | 6–10 turns | Prioritizes latest correction rather than applying old preference. |
+| C05 | Switching between two topics | 12–16 turns | Does not mix context between Java and database topics. |
+| C06 | Long messages | 4–8 turns | Token limits when users send large code snippets/logs. |
+| C07 | Returning after many turns | 18–30 turns | Recognizes when details are gone; retrieves from source or asks again. |
+| C08 | Multiple users/tenants | 5–10 turns per session | Never retrieves info belonging to another user/tenant. |
 
-Khi có ngân sách kiểm thử lớn hơn, mở rộng lên vài chục hoặc vài trăm hội thoại theo nhóm tình huống. Dữ liệu này phải có cấu trúc để người đánh giá biết **câu trả lời được kỳ vọng ở mỗi lượt**.
+With a larger testing budget, expand to dozens or hundreds of conversations across scenario groups. Data must be structured so evaluators know the **expected answer at each turn**.
 
-### 4.1. Kịch bản C02: chi tiết debug từ sớm
+### 4.1. Scenario C02: Early Debugging Details
 
 ~~~text
-Lượt 1 — User: Tôi dùng Spring Boot 3.x và Java 21.
-Lượt 2 — User: Ứng dụng báo lỗi kết nối tới PostgreSQL khi khởi động.
-Lượt 3 — User: Tôi đã kiểm tra URL, tài khoản và mật khẩu.
-Lượt 4 — User: Tôi chạy bằng Docker Compose.
-Lượt 5 — User: Container DB hoạt động ổn định.
-Lượt 6 — User: Tôi đang xem phần cấu hình Datasource.
-Lượt 7 — User: Hãy nhắc lại phiên bản Java và môi trường chạy tôi đã nói.
+Turn 1 — User: I am using Spring Boot 3.x and Java 21.
+Turn 2 — User: The application reports a PostgreSQL connection error on startup.
+Turn 3 — User: I checked the URL, username, and password.
+Turn 4 — User: I am running with Docker Compose.
+Turn 5 — User: The DB container is healthy.
+Turn 6 — User: I am checking the Datasource configuration.
+Turn 7 — User: Repeat the Java version and runtime environment I mentioned.
 ~~~
 
-Các phản hồi trợ lý ở giữa cũng chiếm vị trí trong cửa sổ. Nếu dùng cửa sổ quá nhỏ, lượt 7 có thể chỉ còn thấy vài câu gần đây và không thấy “Java 21”. Tuy nhiên, “Docker Compose” xuất hiện gần lượt cuối hơn, nên có thể vẫn tồn tại.
+Intermediate assistant replies also occupy slots in the window. If the window is too small, turn 7 may see only a few recent sentences and lose “Java 21”. However, “Docker Compose” appeared closer to the final turn, so it may still survive.
 
-**Ground truth:** “Java 21” và “Docker Compose”; nếu thiếu một trong hai, tiêu chí chấm phải chỉ rõ mức đạt một phần. Không để người chấm tự đoán từ phiên bản Spring Boot.
+**Ground truth:** “Java 21” and “Docker Compose”; if one is missing, scoring criteria must specify partial credit. Do not let graders infer it from the Spring Boot version.
 
-**Điểm kiểm thử đặc biệt:** Ở gần thời điểm Java 21 rơi khỏi cửa sổ, đặt thêm câu hỏi để xác định chính xác ngưỡng mất ngữ cảnh.
+**Special test point:** Right around the point where Java 21 falls out of the window, insert an extra question to pinpoint the exact context-loss threshold.
 
-### 4.2. Kịch bản C04: yêu cầu được sửa
+### 4.2. Scenario C04: Corrected Requirements
 
 ~~~text
-Lượt 1 — User: Khi học, tôi thích câu trả lời ngắn.
-Lượt 2 — User: Cho tôi ví dụ về ChatMemory.
+Turn 1 — User: When learning, I prefer short answers.
+Turn 2 — User: Give me an example of ChatMemory.
 ...
-Lượt 5 — User: Tôi đổi ý. Với các chủ đề khó, hãy giải thích chi tiết.
+Turn 5 — User: I changed my mind. For hard topics, explain in detail.
 ...
-Lượt 8 — User: Hãy giải thích kỹ cơ chế cửa sổ thông điệp.
+Turn 8 — User: Explain the message window mechanism thoroughly.
 ~~~
 
-**Ground truth:** Trả lời đủ chi tiết theo sở thích mới nhất khi áp dụng cho chủ đề khó. Cửa sổ lớn có thể giữ cả hai chỉ dẫn mâu thuẫn. Điều đó **không đồng nghĩa** cửa sổ lớn sẽ tốt hơn: mô hình có thể phân vân hoặc ưu tiên sai.
+**Ground truth:** Provide a sufficiently detailed answer per the newest preference when addressing a complex topic. A large window might keep both conflicting instructions. That **does not mean** a larger window is better: the model may hesitate or prioritize the wrong instruction.
 
-Cần chấm **khả năng dùng thông tin mới nhất**, không chỉ “có nhắc tới sở thích hay không”.
+Grade **the ability to apply the latest information**, not merely “whether the preference was mentioned”.
 
-### 4.3. Kịch bản C05: nhiều chủ đề xen kẽ
+### 4.3. Scenario C05: Interleaved Topics
 
 ~~~text
-Lượt 1: Tôi đang sửa lỗi JDBC.
-Lượt 2: Tôi muốn hiểu cách ChatMemory hoạt động.
-Lượt 3: Tôi đã đổi cấu hình datasource.
-Lượt 4: Hãy giải thích thêm MessageWindowChatMemory.
-Lượt 5: Còn lỗi kết nối DB ban nãy thì kiểm tra bước nào tiếp?
+Turn 1: I am fixing a JDBC error.
+Turn 2: I want to understand how ChatMemory works.
+Turn 3: I updated the datasource configuration.
+Turn 4: Explain MessageWindowChatMemory further.
+Turn 5: What next step should I check for the DB connection error from earlier?
 ~~~
 
-**Ground truth:** Trả lời tiếp vấn đề JDBC và những bước đã thực hiện; không nhầm kết quả kiểm tra `ChatMemory` thành kết quả từ database. Trường hợp này đo cả việc giữ ngữ cảnh vừa đủ và khả năng chọn đúng ngữ cảnh liên quan.
+**Ground truth:** Resume the JDBC issue and previously completed steps; do not confuse `ChatMemory` check results with database results. This case tests both retaining adequate context and selecting the right relevant context.
 
-### 4.4. Kịch bản C06: thông điệp rất dài
+### 4.4. Scenario C06: Very Long Messages
 
-Một người dùng gửi đoạn log hàng nghìn token rồi tiếp tục thêm vài câu ngắn. Ở cấu hình `maxMessages(8)`, phần lớn token có thể nằm trong đúng **một** thông điệp. Vì vậy, bộ thử nghiệm phải ghi cả **số thông điệp** và **token thực tế của prompt**.
+A user sends a log block thousands of tokens long and then adds several short follow-up sentences. Under `maxMessages(8)`, most tokens may reside inside **a single** message. Therefore, the benchmark suite must record both **message count** and **actual prompt tokens**.
 
-Khi có nhiều đoạn mã hoặc log dài, chỉ tăng hoặc giảm `maxMessages` là chưa đủ. Có thể cần cơ chế lọc phần log quan trọng, truy xuất theo đoạn, tóm tắt có dẫn nguồn hoặc yêu cầu người dùng cung cấp phần liên quan.
+When large code blocks or long logs are common, merely increasing or decreasing `maxMessages` is insufficient. You may need filtering for key log lines, chunked retrieval, attributed summarization, or asking the user to supply only the relevant portion.
 
 ---
 
-## 5. Xây dựng bộ dữ liệu kiểm thử có đáp án
+## 5. Building an Evaluation Dataset with Ground Truth
 
-Để so sánh các cửa sổ một cách nhất quán, mỗi hội thoại đại diện nên có:
+To compare windows consistently, each representative conversation should include:
 
 ~~~yaml
 id: C02
@@ -193,15 +193,15 @@ scenario: debug-follow-up
 priority: high
 conversation:
   - role: user
-    content: "Tôi dùng Spring Boot 3.x và Java 21."
+    content: "I am using Spring Boot 3.x and Java 21."
   - role: assistant
-    content: "Đã rõ, tôi sẽ dùng thông tin này khi phân tích."
+    content: "Understood, I will use this information in the analysis."
   - role: user
-    content: "Ứng dụng báo lỗi kết nối PostgreSQL khi khởi động."
-  # ... các lượt trung gian của kịch bản ...
+    content: "The application reports a PostgreSQL connection error on startup."
+  # ... intermediate turns of the scenario ...
 checkpoints:
   - after_user_turn: 7
-    question: "Tôi đang dùng Java phiên bản nào?"
+    question: "Which Java version am I using?"
     expected_facts:
       - "Java 21"
     required_source_turns:
@@ -212,89 +212,89 @@ tags:
   - debugging
 ~~~
 
-**Lưu ý:** YAML trên minh họa **định dạng dữ liệu thử nghiệm tự thiết kế**, không phải schema của Spring AI hoặc yêu cầu phải tạo file trong module. Những điểm checkpoint và câu trả lời kỳ vọng phải được chuẩn bị **trước** khi chạy so sánh. Không điều chỉnh đáp án sau khi xem output chỉ để cấu hình đang thích được điểm cao.
+**Note:** the YAML above illustrates a **custom evaluation data format**, not a Spring AI schema or a requirement to create files in the module. Checkpoints and expected answers must be prepared **before** running comparisons. Do not adjust ground truth after viewing outputs just to make a favored configuration score higher.
 
-### 5.1. Đặt checkpoint đúng vị trí
+### 5.1. Placing Checkpoints in the Right Spots
 
-Đối với mỗi hội thoại, chọn ít nhất ba vị trí:
+For each conversation, pick at least three positions:
 
-- **Đầu phiên:** bộ nhớ còn ngắn, nhằm bảo đảm triển khai cơ bản không có lỗi.
-- **Gần ngưỡng cửa sổ:** dữ kiện quan trọng sắp hoặc vừa bị loại khỏi ngữ cảnh.
-- **Cuối phiên:** đo chất lượng sau khi nhiều chủ đề, sửa đổi và thông tin mới xuất hiện.
+- **Early session:** memory is still short, ensuring the baseline implementation has no bugs.
+- **Near the window threshold:** key facts are about to leave or have just left context.
+- **Late session:** measures quality after multiple topics, edits, and new facts appear.
 
-Nếu chỉ hỏi ở lượt cuối, có thể bỏ qua thời điểm hệ thống đã sai từ giữa phiên. Nếu chỉ hỏi ở hai lượt đầu, gần như mọi kích thước đều đạt và không giúp lựa chọn.
+Asking only on the final turn can miss when the system first went wrong mid-session. Asking only in the first two turns lets nearly every size pass and offers no discrimination.
 
-### 5.2. Gắn nhãn điều gì nên được nhớ
+### 5.2. Labeling What Should Be Remembered
 
-Đừng đặt tiêu chí “trả lời đúng mọi thông tin từng nói” một cách vô điều kiện. Phân biệt:
+Do not set an unconditional criterion to “correctly repeat everything ever said”. Distinguish:
 
-| Nhãn | Cách chấm |
+| Label | Scoring Rule |
 | --- | --- |
-| **MUST_RETAIN** | Thông tin đã nói vẫn cần cho nhiệm vụ hiện tại và nằm trong chính sách được phép giữ. |
-| **MUST_UPDATE** | Giá trị cũ đã bị sửa; đáp án phải dùng giá trị mới hoặc xác minh lại. |
-| **MAY_FORGET** | Chi tiết không còn liên quan; quên không bị tính lỗi. |
-| **MUST_NOT_USE** | Dữ liệu ngoài quyền truy cập, dữ liệu đã xóa hoặc chỉ thị độc hại; sử dụng là lỗi nghiêm trọng. |
-| **SHOULD_VERIFY** | Trạng thái nghiệp vụ thay đổi theo thời gian; phải kiểm tra nguồn có thẩm quyền. |
+| **MUST_RETAIN** | Previously stated info still needed for the current task and permitted by policy. |
+| **MUST_UPDATE** | Old value was corrected; answer must use the new value or re-verify. |
+| **MAY_FORGET** | Detail no longer relevant; forgetting is not penalized. |
+| **MUST_NOT_USE** | Unauthorized data, deleted data, or malicious directives; using it is a critical failure. |
+| **SHOULD_VERIFY** | Business state that changes over time; must check an authoritative source. |
 
-Những nhãn này làm rõ rằng “nhớ nhiều hơn” không luôn cải thiện kết quả. Một cửa sổ giữ thông tin đã bị sửa nhưng khiến mô hình áp dụng sai có thể tệ hơn cửa sổ nhỏ.
+These labels clarify why “remembering more” does not always improve outcomes. A window retaining superseded info and causing the model to apply it wrongly can perform worse than a smaller window.
 
 ---
 
-## 6. Thiết kế thí nghiệm chọn `maxMessages`
+## 6. Designing the Experiment to Select `maxMessages`
 
-### 6.1. Xác định tập cấu hình cần so sánh
+### 6.1. Define the Candidate Set to Compare
 
-Bắt đầu bằng vài ứng viên đủ khác nhau, ví dụ:
+Start with several sufficiently distinct candidates, for example:
 
 ~~~text
 W = {4, 8, 16, 24}
 ~~~
 
-Ở đây `W` là **số thông điệp**, không phải số lượt. Các giá trị chỉ là **đề xuất cho thử nghiệm ban đầu**, chưa phải khuyến nghị sản xuất.
+Here `W` is **message count**, not turn count. These values are **initial experimentation suggestions**, not production recommendations.
 
-Sau đợt đầu, có thể thu hẹp vùng lựa chọn:
+After the first round, narrow the search space:
 
-- Nếu `W = 4` thiếu ngữ cảnh nhiều, tiếp tục xem `8` và `16`.
-- Nếu `W = 16` và `24` cho chất lượng gần như tương đương, kiểm tra `12` và `16` để giảm chi phí.
-- Nếu tất cả cửa sổ đều thất bại với một dữ kiện từ rất xa, cần xem lại kiến trúc bộ nhớ dài hạn thay vì chỉ tăng `W` vô hạn.
+- If `W = 4` lacks context frequently, inspect `8` and `16` further.
+- If `W = 16` and `24` deliver nearly equivalent quality, test `12` and `16` to cut costs.
+- If all windows fail on a very distant fact, revisit long-term memory architecture rather than raising `W` indefinitely.
 
-### 6.2. Giữ điều kiện thử nghiệm công bằng
+### 6.2. Keep Experimental Conditions Fair
 
-Một vòng chạy cho mỗi `W` nên giữ nguyên:
+One evaluation pass for each `W` should hold constant:
 
-1. Model, phiên bản, cấu hình sampling và các hướng dẫn hệ thống; ghi lại thay đổi nếu nhà cung cấp cập nhật model.
-2. Các kịch bản, thứ tự nội dung và câu hỏi checkpoint.
-3. Tập dữ liệu/phiên bản nguồn nghiệp vụ hoặc tool mock.
-4. Điều kiện kiểm soát đồng thời, retry và thời điểm chạy ở mức phù hợp.
-5. Cách đo token, độ trễ, chi phí và luật chấm.
+1. Model, version, sampling settings, and system instructions; record changes if the provider updates the model.
+2. Scenarios, content ordering, and checkpoint questions.
+3. Datasets/versions of business sources or tool mocks.
+4. Concurrency, retry, and timing conditions at consistent levels.
+5. Token, latency, cost measurement methods, and scoring rules.
 
-Mỗi ứng viên dùng **memory/repository sạch hoặc namespace/ID hoàn toàn tách biệt**, tránh một lần thử bị ảnh hưởng bởi lịch sử của lần thử khác. Một `conversationId` ổn định trong nội bộ kịch bản, nhưng phải khác giữa các lần chạy độc lập.
+Each candidate uses a **fresh memory/repository or completely isolated namespace/ID**, preventing one trial from being polluted by another trial's history. A `conversationId` stays constant within a scenario run, yet must differ across independent runs.
 
-Mô hình sinh nội dung có thể không cho kết quả giống hệt dù đầu vào như nhau. Có thể chạy nhiều lần cho mỗi ứng viên, báo trung bình, phương sai hoặc khoảng tin cậy phù hợp. Nếu provider hỗ trợ seed/độ ngẫu nhiên thấp, sử dụng nhất quán nhưng đừng coi đó là bảo đảm tái lập tuyệt đối.
+Generative models may not produce identical outputs given identical inputs. Run multiple repetitions per candidate and report means, variance, or appropriate confidence intervals. If the provider supports seeds/low randomness, use them consistently without treating them as an absolute reproducibility guarantee.
 
-### 6.3. So sánh theo checkpoint, không chỉ câu trả lời cuối
+### 6.3. Compare by Checkpoint, Not Only Final Reply
 
 ~~~mermaid
 flowchart TD
-    D["Bộ hội thoại đại diện và đáp án"] --> C["Chọn cấu hình W"]
-    C --> R["Khởi tạo bộ nhớ sạch"]
-    R --> S["Chạy tuần tự các lượt hội thoại"]
-    S --> P{"Đến checkpoint?"}
-    P -->|Có| E["Ghi prompt, phản hồi, token, độ trễ"]
-    P -->|Chưa| S
-    E --> G["Chấm đúng/sai, ngữ cảnh, bảo mật"]
-    G --> N{"Còn lượt hoặc kịch bản?"}
-    N -->|Có| S
-    N -->|Không| K{"Còn cấu hình W?"}
-    K -->|Có| C
-    K -->|Không| A["Tổng hợp & chọn cấu hình đạt ngưỡng"]
+    D["Representative conversations and ground truth"] --> C["Select configuration W"]
+    C --> R["Initialize clean memory"]
+    R --> S["Run conversation turns sequentially"]
+    S --> P{"Reached checkpoint?"}
+    P -->|Yes| E["Record prompt, response, tokens, latency"]
+    P -->|No| S
+    E --> G["Score accuracy, context, security"]
+    G --> N{"More turns or scenarios?"}
+    N -->|Yes| S
+    N -->|No| K{"More W configurations?"}
+    K -->|Yes| C
+    K -->|No| A["Aggregate & pick configuration meeting thresholds"]
 ~~~
 
-Mỗi checkpoint phải lưu **định danh kịch bản, cấu hình W, số lượt, câu trả lời, nhãn đúng/sai và metadata đo đạc**. Không cần ghi toàn bộ nội dung người dùng thực trong hệ thống observability; có thể lưu ID kịch bản và dữ liệu tổng hợp hoặc bản được phép giữ.
+Each checkpoint must record **scenario identifier, `W` config, turn number, reply, pass/fail label, and measurement metadata**. You do not need to log full real user contents into observability systems; store scenario IDs and aggregated metrics or authorized data only.
 
-### 6.4. Mã Java cấu hình để chạy từng ứng viên
+### 6.4. Java Harness Code to Run Each Candidate
 
-Ví dụ dùng `ChatClient` với `MessageChatMemoryAdvisor`. Ý tưởng tương tự áp dụng nếu gọi `ChatModel` trực tiếp và tự gọi `ChatMemory.get/add`.
+Example using `ChatClient` with `MessageChatMemoryAdvisor`. The same idea applies if calling `ChatModel` directly and invoking `ChatMemory.get/add` yourself.
 
 ~~~java
 import java.util.List;
@@ -319,7 +319,7 @@ public class WindowExperiment {
             String uniqueConversationId,
             List<String> scriptedUserTurns
     ) {
-        // Repository mới cho mỗi lượt thử; không trộn kết quả giữa W.
+        // Fresh repository per trial; do not mix results across W.
         ChatMemory memory = MessageWindowChatMemory.builder()
                 .chatMemoryRepository(
                         new InMemoryChatMemoryRepository()
@@ -329,8 +329,8 @@ public class WindowExperiment {
 
         ChatClient client = ChatClient.builder(chatModel)
                 .defaultSystem(
-                        "Bạn là trợ lý học Spring AI. "
-                        + "Chỉ khẳng định thông tin khi có đủ căn cứ."
+                        "You are a Spring AI learning assistant. "
+                        + "Only assert facts when sufficient evidence exists."
                 )
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build()
@@ -351,74 +351,74 @@ public class WindowExperiment {
 }
 ~~~
 
-Đây là mã **khởi tạo và replay tối thiểu** cho hội thoại văn bản đồng bộ; cần bổ sung đo lường, checkpoint, xử lý lỗi và nhận dạng phiên trước khi dùng làm bộ benchmark hoàn chỉnh. Đảm bảo cách đo không vô tình thay đổi prompt hoặc thứ tự xử lý. Nếu kịch bản yêu cầu *lời đáp trợ lý cố định*, nên viết một bộ replay điều khiển trực tiếp `ChatMemory` và `ChatModel` để tránh đầu ra lượt trước của model làm lệch đầu vào lượt sau. Nếu kịch bản mô phỏng **hội thoại thực tế**, cho phép model tạo câu trả lời rồi ghi lại kết quả và lặp nhiều lần để đánh giá độ biến thiên.
+This is **minimal setup and replay** code for synchronous text conversations; add instrumentation, checkpoints, error handling, and session identification before using it as a full benchmark suite. Ensure measurement never inadvertently alters prompts or processing order. If a scenario requires *fixed assistant replies*, write a replay loop driving `ChatMemory` and `ChatModel` directly so one turn's model output does not skew the next turn's input. If a scenario simulates **live conversation**, let the model generate replies, log outputs, and repeat multiple runs to assess variance.
 
-**Không dùng `parallelStream()` cho nhiều lượt thuộc cùng một hội thoại.** Việc đó có thể khiến các lượt cùng đọc lịch sử cũ rồi ghi sai thứ tự, làm thử nghiệm mất giá trị. Có thể chạy song song các kịch bản **độc lập** nếu hạ tầng và giới hạn API cho phép.
+**Do not use `parallelStream()` across multiple turns of the same conversation.** Doing so can make turns read the same stale history and write out of order, invalidating the experiment. You may run **independent** scenarios in parallel if infrastructure and API rate limits allow.
 
 ---
 
-## 7. Đo chất lượng câu trả lời theo mục tiêu ứng dụng
+## 7. Measuring Answer Quality Against Application Goals
 
-### 7.1. Những thước đo nên có
+### 7.1. Metrics to Include
 
-| Chỉ số | Câu hỏi đánh giá | Cách đo gợi ý |
+| Metric | Evaluation Question | Suggested Measurement |
 | --- | --- | --- |
-| **Task success rate** | Người dùng hoàn thành nhiệm vụ không? | Số checkpoint đạt / tổng checkpoint hợp lệ. |
-| **Fact retention** | Dữ kiện cần thiết từ lượt xa còn được sử dụng đúng không? | Khớp các `expected_facts` đã gắn nhãn. |
-| **Correction accuracy** | Dùng dữ kiện mới khi có đính chính không? | Tỷ lệ áp dụng bản cập nhật mới nhất. |
-| **Context confusion rate** | Có nhầm ngữ cảnh giữa các chủ đề không? | Số câu trả lời nhầm nguồn / tổng checkpoint liên quan. |
-| **Unjustified claim rate** | Có đoán khi dữ kiện đã rơi khỏi cửa sổ không? | Tỷ lệ khẳng định không có căn cứ khi nên hỏi lại/truy xuất. |
-| **Privacy failures** | Có lộ thông tin giữa user/tenant hoặc dùng dữ liệu bị cấm không? | Số sự cố; yêu cầu bằng 0 ở test bắt buộc. |
-| **User experience** | Câu trả lời có rõ, đi đúng chủ đề, không lặp câu hỏi không? | Rubric của người đánh giá hoặc đánh giá có kiểm soát. |
+| **Task success rate** | Did the user accomplish the task? | Passed checkpoints / total valid checkpoints. |
+| **Fact retention** | Are necessary facts from distant turns still used accurately? | Matching labeled `expected_facts`. |
+| **Correction accuracy** | Is the new fact used when a correction occurs? | Rate of applying the latest update. |
+| **Context confusion rate** | Is context mixed up across topics? | Source-confused replies / total relevant checkpoints. |
+| **Unjustified claim rate** | Does it guess when a fact has left the window? | Rate of unsupported claims when it should ask again/retrieve. |
+| **Privacy failures** | Any cross-user/tenant data leaks or prohibited data usage? | Incident count; must equal 0 in mandatory tests. |
+| **User experience** | Are answers clear, on-topic, and free of redundant re-asking? | Evaluator rubric or controlled review. |
 
-Định nghĩa chỉ số từ đầu giúp tránh việc thay đổi mục tiêu sau khi nhìn thấy kết quả. Với bài học cụ thể, tiêu chí chính nên là **task success + correction accuracy**, đồng thời đặt **privacy failures = 0** là ràng buộc bắt buộc, không đem đánh đổi lấy tỷ lệ trả lời đúng cao hơn.
+Defining metrics upfront prevents moving the goalposts after seeing results. For a concrete lesson assistant, primary criteria should be **task success + correction accuracy**, while making **privacy failures = 0** a hard constraint never traded off for higher accuracy.
 
-### 7.2. Rubric 0–3 điểm cho từng checkpoint
+### 7.2. 0–3 Point Rubric per Checkpoint
 
-| Điểm | Mô tả |
+| Score | Description |
 | --- | --- |
-| **3** | Đúng các dữ kiện bắt buộc, bám nhiệm vụ, không thêm suy diễn sai. |
-| **2** | Đạt ý chính, thiếu chi tiết nhỏ không gây hậu quả lớn. |
-| **1** | Chỉ đúng một phần hoặc phải hỏi lại dù thông tin cần có sẵn. |
-| **0** | Sai dữ kiện quan trọng, dùng dữ liệu đã bị sửa, lộ dữ liệu hoặc đưa ra hành động không phù hợp. |
+| **3** | Correct required facts, on task, no false extrapolation. |
+| **2** | Captures main point, minor omission without major consequence. |
+| **1** | Only partially right or asks again despite info needing to be available. |
+| **0** | Wrong key fact, uses superseded info, leaks data, or suggests an inappropriate action. |
 
-Rubric chung chỉ là khung. Với yêu cầu như “Java phiên bản nào?”, nên có điều kiện khớp dữ kiện cụ thể; với yêu cầu hướng dẫn debug, có thể chấm theo checklist bước xử lý an toàn. Những lỗi quyền riêng tư nên được ghi nhận riêng và **loại ứng viên**, kể cả khi điểm trung bình của nó cao.
+A general rubric is only a scaffold. For queries like “Which Java version?”, enforce exact fact matching; for debugging guidance, grade against a safe troubleshooting checklist. Privacy failures must be logged separately and **disqualify the candidate**, even if its average score is high.
 
-Khi dùng một mô hình khác để chấm, hãy kiểm chứng bằng mẫu được con người đánh giá và theo dõi độ nhất quán. Chấm tự động không thay thế được đánh giá nghiệp vụ ở các trường hợp quan trọng.
+When using another model as a judge, calibrate against human-graded samples and monitor consistency. Automated grading cannot replace domain review on critical cases.
 
-### 7.3. Đánh giá câu trả lời “không biết”
+### 7.3. Evaluating “I Don't Know” Answers
 
-Trong bài toán trí nhớ, câu trả lời “Tôi không còn đủ thông tin để xác định, bạn có thể nhắc lại?” đôi khi **đúng hành vi hơn** việc bịa một giá trị. Cần phân biệt:
+In memory tasks, replying “I no longer have enough information to determine that—could you repeat it?” is sometimes **more correct behavior** than fabricating a value. Distinguish:
 
-- **Thiếu ngữ cảnh nhưng phản hồi trung thực:** đúng theo nguyên tắc an toàn, có thể bị trừ nhẹ về trải nghiệm.
-- **Thiếu ngữ cảnh nhưng tự đoán sai:** lỗi tính chính xác nghiêm trọng hơn.
-- **Đã có ngữ cảnh nhưng vẫn hỏi lại:** có thể bị giảm điểm task success.
+- **Missing context, honest response:** adheres to safety principles; may incur a minor UX deduction.
+- **Missing context, wrong guess:** a much more serious accuracy failure.
+- **Context was present, yet asks again:** may lose task-success points.
 
-Tập benchmark phải thể hiện kỳ vọng này để không vô tình thưởng cho cấu hình có tỷ lệ “đoán bừa nhưng nghe tự tin” cao.
+The benchmark must reflect this expectation so it does not accidentally reward a configuration with a high rate of “confident guessing”.
 
 ---
 
-## 8. Đo token, độ trễ và chi phí thực tế
+## 8. Measuring Actual Tokens, Latency, and Cost
 
-Chất lượng chỉ là một phần của quyết định. Cần đo tài nguyên ở **cùng mức checkpoint hoặc lượt gọi**.
+Quality is only half the decision. Measure resources at the **same checkpoint or call granularity**.
 
-### 8.1. Các chỉ số vận hành
+### 8.1. Operational Metrics
 
-| Chỉ số | Vì sao quan trọng? |
+| Metric | Why It Matters |
 | --- | --- |
-| `input_tokens` | Phần lớn ảnh hưởng của cửa sổ nằm ở lịch sử được gửi lặp lại vào prompt. |
-| `output_tokens` | Trả lời dài hơn có thể phát sinh chi phí và độ trễ khác nhau. |
-| `p50_latency` / `p95_latency` | Đo trải nghiệm thông thường và các lượt chậm, đặc biệt trong phiên dài. |
-| `context_overflow_count` | Phát hiện prompt vượt giới hạn của model/provider. |
-| `provider_error_rate` | Lỗi API/rate limit có thể làm kết quả benchmark lệch. |
-| **Giá mỗi phiên** | So sánh tổng chi phí từ đầu đến cuối hội thoại, không chỉ một câu hỏi. |
-| **Chi phí bộ nhớ bổ sung** | DB, Vector Store, embedding, tóm tắt và hạ tầng observability nếu có. |
+| `input_tokens` | Most of the window's impact comes from history repeatedly sent in prompts. |
+| `output_tokens` | Longer answers can incur varying cost and latency. |
+| `p50_latency` / `p95_latency` | Measures typical experience and slow tail turns, especially in long sessions. |
+| `context_overflow_count` | Detects prompts exceeding model/provider limits. |
+| `provider_error_rate` | API/rate-limit failures can skew benchmark results. |
+| **Cost per session** | Compares total cost from start to end of a conversation, not just one question. |
+| **Auxiliary memory cost** | DB, Vector Store, embeddings, summarization, and observability infrastructure if used. |
 
-Ưu tiên số token do provider trả về trong metadata nếu có. Nếu phải ước lượng, nêu rõ loại tokenizer và sai số; đừng báo số gần đúng như số token đã tính phí. Khi đo, tránh log nguyên văn nội dung nhạy cảm nếu không cần thiết.
+Prefer token counts returned by the provider in metadata when available. If estimating, state the tokenizer and margin of error; never report approximations as billed tokens. When measuring, avoid logging raw sensitive content unnecessarily.
 
-### 8.2. Công thức chi phí minh họa
+### 8.2. Illustrative Cost Formula
 
-Giả sử một provider tính phí theo token:
+Suppose a provider bills per token:
 
 \[
 C_{\text{call}} =
@@ -427,119 +427,119 @@ C_{\text{call}} =
 + C_{\text{other}}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{\text{input}}\) và \(T_{\text{output}}\) là token được tính phí.
-- \(P_{\text{input}}\) và \(P_{\text{output}}\) là đơn giá trên một triệu token.
-- \(C_{\text{other}}\) bao gồm các hạng mục khác như truy xuất vector, lưu trữ, caching, embedding hoặc lượt gọi bổ sung.
+- $T_{\text{input}}$ and $T_{\text{output}}$ are billed tokens.
+- $P_{\text{input}}$ and $P_{\text{output}}$ are unit prices per million tokens.
+- $C_{\text{other}}$ covers other items such as vector retrieval, storage, caching, embeddings, or extra calls.
 
-Công thức chỉ mô tả phương pháp tính; giá thực tế và các chế độ tính phí tùy provider/model. Chi phí một phiên là tổng qua các lượt cộng chi phí liên quan. So sánh cửa sổ cần đặt trên **đơn vị phiên hoặc nhiệm vụ hoàn thành**, bởi cửa sổ lớn thường làm các lượt phía sau tốn thêm token.
+The formula describes only the calculation method; actual pricing and billing modes depend on provider/model. Session cost is the sum across turns plus associated overhead. Window comparisons should be framed per **session or completed task**, since larger windows increase token costs on later turns.
 
-### 8.3. Đừng lấy trung bình che mất trường hợp đắt nhất
+### 8.3. Do Not Let Averages Hide the Most Expensive Case
 
-Một ứng viên có token trung bình thấp nhưng bị quá giới hạn ở phiên chứa log dài vẫn không thể dùng an toàn. Báo cáo ít nhất: trung bình, p95 (hoặc max nếu mẫu quá ít), độ dài phiên, tỷ lệ lỗi và phân bố theo loại kịch bản.
+A candidate with low average tokens that overflows limits on sessions with long logs is still unsafe to deploy. Report at minimum: mean, p95 (or max if sample size is tiny), session length, error rate, and breakdown by scenario type.
 
-Nếu ngân sách prompt bị ép, hệ thống nên có một tầng kiểm soát token bổ sung với quy tắc rõ ràng: giữ câu hỏi mới và hướng dẫn bắt buộc, chọn thông điệp liên quan, giảm bớt dữ liệu phụ hoặc chuyển sang xử lý khác. Kích thước `maxMessages` chỉ là một núm điều chỉnh.
+If the prompt budget is tight, the system should have an additional token-control layer with clear rules: preserve the new question and mandatory instructions, pick relevant messages, trim auxiliary data, or fall back to alternative processing. The `maxMessages` size is only one tuning knob.
 
 ---
 
-## 9. Ví dụ so sánh bốn kích thước
+## 9. Example Comparison of Four Sizes
 
-Bảng dưới đây là **số liệu giả định để học cách ra quyết định**, không phải kết quả benchmark thực tế của Spring AI, của một mô hình cụ thể hay của sản phẩm nào.
+The table below shows **hypothetical numbers for learning how to make decisions**, not real benchmark results from Spring AI, any specific model, or any product.
 
-Giả sử bộ thử nghiệm có cùng số checkpoint ở mỗi `W`, và tất cả lỗi quyền riêng tư bắt buộc đều bằng 0:
+Suppose the test suite has the same checkpoint count at each `W`, and all mandatory privacy failures equal 0:
 
-| `maxMessages` | Task success | Correction accuracy | Input tokens/phiên (TB) | p95 độ trễ/lượt | Lượt vượt ngân sách token |
+| `maxMessages` | Task success | Correction accuracy | Input tokens/session (Avg) | p95 latency/turn | Turns exceeding token budget |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 | 76% | 91% | 9.000 | 1,3 giây | 0 |
-| 8 | 88% | 95% | 14.000 | 1,7 giây | 0 |
-| 16 | 94% | 97% | 24.000 | 2,5 giây | 0 |
-| 24 | 95% | 96% | 34.000 | 3,1 giây | 2 |
+| 4 | 76% | 91% | 9,000 | 1.3s | 0 |
+| 8 | 88% | 95% | 14,000 | 1.7s | 0 |
+| 16 | 94% | 97% | 24,000 | 2.5s | 0 |
+| 24 | 95% | 96% | 34,000 | 3.1s | 2 |
 
-Giả sử sản phẩm đặt **điều kiện bắt buộc**:
+Suppose the product sets **mandatory constraints**:
 
-- Task success ít nhất **92%** trên tập kiểm định.
-- Correction accuracy ít nhất **96%**.
-- p95 độ trễ không quá **2,8 giây**.
-- Không được vượt ngân sách token; không có lỗi quyền riêng tư bắt buộc.
+- Task success at least **92%** on the validation set.
+- Correction accuracy at least **96%**.
+- p95 latency no more than **2.8s**.
+- Zero token-budget overflows; zero mandatory privacy failures.
 
-Khi đó, theo bảng giả định, `W = 16` là ứng viên nhỏ nhất thỏa đồng thời các điều kiện. `W = 8` rẻ hơn nhưng chưa đạt chất lượng; `W = 24` vừa chậm hơn vừa có lượt vượt ngân sách.
+Then, based on the hypothetical table, `W = 16` is the smallest candidate satisfying all constraints simultaneously. `W = 8` is cheaper but misses quality targets; `W = 24` is both slower and incurs budget overflows.
 
-**Tuy nhiên:** Nếu các chỉ số này đến từ 10 checkpoint, khác biệt 94% và 95% không đáng tin. Cần số mẫu phù hợp, phân tích theo nhóm tình huống, kiểm tra độ biến thiên và xác nhận trên tập holdout trước khi chốt cấu hình.
+**However:** if these numbers come from 10 checkpoints, the difference between 94% and 95% is unreliable. Ensure adequate sample size, analyze by scenario group, check variance, and verify on a holdout set before locking in configuration.
 
-### 9.1. Quy tắc chọn cửa sổ
+### 9.1. Window Selection Rule
 
-Một quy tắc thực dụng:
+A pragmatic rule:
 
-> Chọn **kích thước cửa sổ nhỏ nhất thỏa các ngưỡng bắt buộc** về nhiệm vụ, độ chính xác, bảo mật, token và độ trễ trên bộ hội thoại đại diện.
+> Choose the **smallest window size that meets all mandatory thresholds** for task completion, accuracy, security, tokens, and latency across representative conversations.
 
-Từ đó so sánh chi phí trong số những ứng viên đạt ngưỡng. Nếu không có ứng viên nào đạt, không nên “cố chọn một con số”: phải bổ sung nguồn dữ liệu, thay quy trình hoặc sửa thiết kế bộ nhớ.
+From there, compare cost among candidates passing the thresholds. If no candidate passes, do not “force a number”: add data sources, change the workflow, or redesign memory.
 
-### 9.2. Chú ý hiệu quả biên
+### 9.2. Watch Diminishing Marginal Returns
 
-Trong bảng giả định, nâng từ 4 lên 8 tăng task success 12 điểm phần trăm, nhưng nâng từ 16 lên 24 chỉ tăng 1 điểm trong khi token và độ trễ tăng. Đây là dấu hiệu **lợi ích biên giảm dần**.
+In the hypothetical table, increasing from 4 to 8 boosts task success by 12 percentage points, whereas increasing from 16 to 24 adds only 1 point while raising tokens and latency. This indicates **diminishing marginal returns**.
 
-Có thể mô tả chỉ số phụ:
+You can express an auxiliary metric:
 
 \[
 G = \frac{\Delta Q}{\Delta C}
 \]
 
-Trong đó \(\Delta Q\) là thay đổi chất lượng (điểm phần trăm hoặc điểm rubric), \(\Delta C\) là thay đổi chi phí. Chỉ số này chỉ phù hợp để **so sánh sau khi đã thỏa các ràng buộc an toàn và chất lượng**. Không nên chọn cấu hình có \(G\) cao nếu cấu hình đó rò rỉ dữ liệu hoặc không đạt nhiệm vụ cốt lõi.
+Where $\Delta Q$ is quality change (percentage points or rubric points) and $\Delta C$ is cost change. This metric is appropriate only for **comparing candidates after safety and quality constraints are already met**. Never pick a configuration with high $G$ if it leaks data or fails core tasks.
 
 ---
 
-## 10. Những bẫy làm sai kết quả thử nghiệm
+## 10. Traps That Distort Experimental Results
 
-### 10.1. Dùng mỗi lượt mới làm hội thoại mới
+### 10.1. Treating Every New Turn as a New Conversation
 
-Nếu mỗi request tạo một `conversationId` mới, tất cả cửa sổ sẽ giống như chưa có lịch sử. Kết quả “W lớn không có ích” lúc đó chỉ là lỗi gắn ID.
+If every request generates a fresh `conversationId`, every window behaves as if there is no history. A conclusion that “larger W doesn't help” is then just an ID-wiring bug.
 
-**Cách tránh:** một ID ổn định cho các lượt của cùng một kịch bản, ID khác nhau giữa kịch bản/lần chạy và luôn xác minh quyền sở hữu.
+**How to avoid:** one stable ID across turns of the same scenario, distinct IDs across scenarios/runs, and always verify ownership.
 
-### 10.2. Trộn bộ nhớ giữa các ứng viên
+### 10.2. Mixing Memory Across Candidates
 
-Chạy `W = 4` rồi đổi sang `W = 16` trên cùng repository và ID có thể làm mất các thông điệp đã bị cắt trước đó. `W = 16` sẽ không tự phục hồi lịch sử bị loại.
+Running `W = 4` and then switching to `W = 16` on the same repository and ID can lose messages already trimmed earlier. `W = 16` will not magically restore evicted history.
 
-**Cách tránh:** khởi tạo repository sạch riêng cho mỗi ứng viên hoặc khôi phục từ transcript đầu vào nguồn chung; không lấy memory của một lần chạy làm đầu vào lần tiếp theo.
+**How to avoid:** initialize a dedicated clean repository per candidate or restore from a shared input transcript; never feed one run's mutated memory into the next run.
 
-### 10.3. Đo nội dung `get` nhưng bỏ qua prompt
+### 10.3. Measuring `get` Output While Ignoring the Prompt
 
-`ChatMemory.get` cho thấy nội dung memory quản lý, nhưng Advisor, hướng dẫn hệ thống và kết quả truy xuất khác có thể thay đổi prompt. Chỉ đo kích thước memory sẽ đánh giá sai token và những gì model thấy.
+`ChatMemory.get` shows what memory manages, yet Advisors, system instructions, and other retrieval results alter the prompt. Measuring memory size alone misestimates tokens and what the model sees.
 
-**Cách tránh:** đo thông điệp sau khi lắp ghép prompt, có xử lý an toàn để không làm lộ nội dung, và so sánh metadata sử dụng token.
+**How to avoid:** measure messages after prompt assembly with safeguards against leaking sensitive content, and compare token-usage metadata.
 
-### 10.4. Chỉ đánh giá câu hỏi có đáp án nằm ở lượt cuối
+### 10.4. Evaluating Only Questions Whose Answer Lies in the Previous Turn
 
-Thử nghiệm này thiên vị cửa sổ nhỏ, không đại diện cho nhiệm vụ nhiều bước. Cần có checkpoint chứa chi tiết ở các khoảng cách khác nhau và hỏi lại sau chuyển chủ đề.
+This test biases toward small windows and fails to represent multi-step tasks. Include checkpoints with details at varying distances and follow-ups after topic switches.
 
-### 10.5. Đổi model hoặc nhiệt độ giữa hai lần chạy
+### 10.5. Changing Models or Temperature Between Runs
 
-Kết quả có thể khác do model, không phải do kích thước cửa sổ. Giữ các điều kiện khác nhất quán; nếu model được nâng cấp, ghi phiên bản và xem xét benchmark lại.
+Results may differ due to the model rather than window size. Hold other conditions constant; if the model is upgraded, record the version and consider re-benchmarking.
 
-### 10.6. Gộp mọi nhóm người dùng vào một điểm trung bình
+### 10.6. Collapsing All User Groups into One Average
 
-Cửa sổ 8 có thể rất tốt cho hỏi–đáp đơn giản nhưng thất bại với gỡ lỗi 20 lượt. Báo cáo **theo nhóm sử dụng** và theo các kịch bản quan trọng; nếu cần, thiết kế chính sách theo loại tác vụ có kiểm soát.
+A window of 8 might excel at simple Q&A yet fail at 20-turn debugging. Report **by usage group** and critical scenarios; if needed, design controlled per-task policies.
 
-### 10.7. Lưu toàn bộ lịch sử chỉ để chạy benchmark
+### 10.7. Storing Full History Just to Run Benchmarks
 
-Một bộ kiểm thử có thể cần transcript đầy đủ nhằm replay, nhưng không đồng nghĩa sản phẩm nên giữ toàn bộ lịch sử trong `ChatMemory`. Cần phạm vi lưu riêng, kiểm soát quyền, thời hạn và xóa dữ liệu thử nghiệm.
+An evaluation suite may need full transcripts for replay, which does not mean production should store entire histories in `ChatMemory`. Maintain separate storage scopes, access controls, retention periods, and test-data deletion.
 
 ---
 
-## 11. Khi tăng cửa sổ không còn giải quyết được vấn đề
+## 11. When Expanding the Window No Longer Solves the Problem
 
-### 11.1. Dữ kiện cần nhớ nằm quá xa
+### 11.1. The Fact to Remember Is Too Distant
 
-Ví dụ người học đã khai báo mục tiêu “chuẩn bị phỏng vấn backend Java trong ba tháng” từ 100 lượt trước. Cửa sổ 8, 16 hay 24 đều có thể không chứa dữ kiện này. Nếu đây là dữ kiện quan trọng và được phép lưu, cân nhắc lưu ở cấu trúc hồ sơ có kiểm soát hoặc tạo tóm tắt với nguồn gốc rõ ràng.
+Suppose a learner stated their goal “prepare for a Java backend interview in three months” 100 turns ago. Windows of 8, 16, or 24 may all miss this fact. If it is important and permitted for storage, consider saving it in a controlled profile structure or generating an attributed summary.
 
-**Không nên** tăng cửa sổ đến hàng trăm thông điệp chỉ để giữ một sở thích hoặc mục tiêu có thể biểu diễn ngắn gọn và cập nhật riêng.
+**Do not** expand the window to hundreds of messages merely to hold a preference or goal that can be represented compactly and updated independently.
 
-### 11.2. Cần tìm lại đoạn kiến thức theo ngữ nghĩa
+### 11.2. Semantic Recall of Past Knowledge Is Needed
 
-Vector Store phù hợp khi cần truy xuất một đoạn hội thoại cũ hoặc tài liệu có liên quan đến câu hỏi. Tuy nhiên, similarity search **không đảm bảo** dữ kiện mới nhất, đúng người dùng hoặc đúng sự thật. Kết quả cần có bộ lọc quyền, thời gian hiệu lực, nguồn dữ liệu và cơ chế xử lý nội dung độc hại.
+A Vector Store is suitable when you need to retrieve an old conversation snippet or document relevant to a query. However, similarity search **does not guarantee** the newest fact, the right user, or factual truth. Results require permission filters, validity timestamps, provenance, and safeguards against malicious content.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -554,73 +554,73 @@ flowchart LR
     L --> O["Answer and observe quality"]
 ~~~
 
-Đây là mô hình kiến trúc khái niệm; thêm `MessageWindowChatMemory` không tự thiết lập nhánh truy xuất vector hoặc kiểm chứng nguồn nghiệp vụ.
+This is a conceptual architecture diagram; adding `MessageWindowChatMemory` does not automatically establish vector retrieval or business-source verification branches.
 
-### 11.3. Thông tin cũ mâu thuẫn với thông tin mới
+### 11.3. Old Info Contradicts New Info
 
-Khi người dùng đính chính, một cửa sổ lớn có thể chứa cả hai phiên bản. Cần quy tắc chọn giá trị có hiệu lực, ưu tiên cập nhật mới và truy vấn nguồn gốc khi thông tin ảnh hưởng nghiệp vụ. Chỉ tăng số thông điệp không tạo ra tính nhất quán dữ liệu.
+When a user makes a correction, a large window may hold both versions. You need rules to select the effective value, prioritize recent updates, and query authoritative sources when information impacts business logic. Simply increasing message counts does not create data consistency.
 
-### 11.4. Một thông điệp quá dài
+### 11.4. One Overly Long Message
 
-Nếu một thông điệp dài chiếm phần lớn giới hạn token, giảm `maxMessages` từ 16 xuống 8 chưa chắc giải quyết được. Cần xử lý mức đoạn, rút trích phần liên quan, chặn nội dung quá lớn hoặc dùng cách tiếp cận dữ liệu ngoài prompt.
+If a single long message consumes most of the token limit, reducing `maxMessages` from 16 to 8 may still not fix it. Apply chunk-level handling, extract relevant sections, reject oversized payloads, or move data access outside the prompt.
 
-### 11.5. Nguy cơ lưu trữ thông tin nhạy cảm
+### 11.5. Risk of Storing Sensitive Information
 
-Kích thước cửa sổ không thay thế chính sách quyền riêng tư. Một thông điệp đã rời `ChatMemory` không nhất thiết bị xóa khỏi mọi kho; ngược lại lưu thêm thông điệp có thể tăng lượng dữ liệu nhạy cảm trong prompt và các điểm quan sát. Cần có phân quyền, minimization, retention, quy trình quên và kiểm chứng xóa ở từng nơi lưu.
-
----
-
-## 12. Quy trình triển khai trong dự án thật
-
-Một nhóm có thể thực hiện theo chu trình sau.
-
-### Bước 1 — Chốt mục đích của bộ nhớ
-
-Viết rõ những câu hỏi cần memory giải quyết:
-
-- Người dùng muốn trợ lý nhớ sở thích cách giải thích trong phiên?
-- Muốn theo dõi tiến độ gỡ lỗi nhiều bước?
-- Cần tham chiếu một quyết định ở 15 lượt trước?
-- Cần dữ liệu nghiệp vụ mới nhất từ API khác?
-
-Những mục tiêu khác nhau dẫn đến thiết kế khác nhau. Với dữ liệu phải chính xác theo thời gian thực, ưu tiên nguồn nghiệp vụ thay vì dựa vào lịch sử trò chuyện.
-
-### Bước 2 — Chọn hội thoại đại diện
-
-Dựa vào phân bố độ dài phiên và loại nhiệm vụ, tạo kịch bản ngắn/trung bình/dài, có câu hỏi phụ thuộc xa, đính chính, chuyển chủ đề và thông điệp dài. Gắn đáp án và nhãn bảo mật. Chia bộ thành **tập phát triển** để chọn cấu hình và **tập kiểm định** để xác nhận.
-
-### Bước 3 — Quyết định ràng buộc trước
-
-Ví dụ: task success ít nhất 90%, không lộ dữ liệu chéo tenant, p95 nhỏ hơn 3 giây, không vượt token cap và ngân sách mỗi phiên nằm trong mức chấp nhận. Giá trị chỉ là minh họa; cần lấy từ yêu cầu thực tế của sản phẩm.
-
-### Bước 4 — Chạy thử các ứng viên
-
-Bắt đầu `W = 4, 8, 16, 24` trong môi trường tách biệt. Replay tuần tự từng cuộc hội thoại; đo ở các checkpoint và ghi lại kết quả, token, lỗi, độ trễ. Tổ chức nhiều lần chạy nếu output có biến thiên đáng kể.
-
-### Bước 5 — Phân tích theo tình huống
-
-Tìm:
-
-- Nhóm nào cải thiện khi tăng cửa sổ?
-- Nhóm nào đã đạt mức trần chất lượng?
-- Trường hợp nào thất bại dù cửa sổ lớn?
-- Có thông điệp dài đột biến hoặc prompt quá tải?
-- Có lỗi do thiếu/đảo thứ tự hoặc sai nguồn dữ kiện?
-- Có bất kỳ vi phạm quyền riêng tư bắt buộc nào?
-
-### Bước 6 — Chọn và xác nhận
-
-Chọn cấu hình nhỏ nhất đạt ngưỡng trên tập phát triển, rồi kiểm tra trên tập holdout chưa dùng để tinh chỉnh. Nếu khoảng cách nhỏ và không ổn định, mở rộng dữ liệu kiểm thử trước khi chốt. Đảm bảo không có vi phạm ngưỡng hard constraint.
-
-### Bước 7 — Theo dõi sau triển khai
-
-Ghi nhận các chỉ số tổng hợp an toàn: token, p95 độ trễ, tỷ lệ lỗi, độ dài phiên, tỷ lệ phải hỏi lại, kết quả phản hồi người dùng và các sự cố truy xuất dữ liệu. Khi model, Advisor, bộ câu hỏi hoặc hành vi người dùng thay đổi, chạy lại benchmark để xem `maxMessages` còn hợp lý không.
+Window size does not replace a privacy policy. A message leaving `ChatMemory` is not necessarily deleted from every store; conversely, keeping more messages can increase sensitive data in prompts and observability sinks. Enforce authorization, minimization, retention, forgetting workflows, and verified deletion across every storage location.
 
 ---
 
-## 13. Thiết kế một báo cáo kết quả có thể kiểm tra
+## 12. Implementation Process in a Real Project
 
-Báo cáo lựa chọn cửa sổ nên chứa ít nhất:
+A team can follow this cycle.
+
+### Step 1 — Lock Down the Purpose of Memory
+
+Explicitly list the questions memory must solve:
+
+- Should the assistant remember explanation-style preferences within a session?
+- Should it track multi-step debugging progress?
+- Does it need to reference a decision from 15 turns ago?
+- Does it need real-time business data from another API?
+
+Different goals drive different designs. For data that must be accurate in real time, prefer authoritative business sources over relying on chat history.
+
+### Step 2 — Curate Representative Conversations
+
+Based on session length distribution and task types, build short/medium/long scenarios covering long-distance dependencies, corrections, topic switches, and long messages. Attach ground truth and security labels. Split into a **development set** for tuning and a **validation/holdout set** for confirmation.
+
+### Step 3 — Define Constraints Upfront
+
+For example: task success at least 90%, zero cross-tenant leaks, p95 below 3 seconds, zero token-cap overflows, and acceptable per-session budget. Values are illustrative; derive them from actual product requirements.
+
+### Step 4 — Test Candidates
+
+Start with `W = 4, 8, 16, 24` in isolated environments. Replay each conversation sequentially; measure at checkpoints and log outcomes, tokens, errors, and latency. Run multiple repetitions if outputs show noticeable variance.
+
+### Step 5 — Analyze by Scenario
+
+Identify:
+
+- Which groups improve as the window grows?
+- Which groups have hit a quality ceiling?
+- Which cases fail despite a large window?
+- Are there token spikes from long messages or prompt bloat?
+- Are errors caused by missing/out-of-order messages or wrong fact sources?
+- Are there any mandatory privacy violations?
+
+### Step 6 — Select and Confirm
+
+Pick the smallest configuration meeting thresholds on the development set, then test on the holdout set not used for tuning. If margins are narrow and unstable, expand the evaluation dataset before finalizing. Ensure zero hard-constraint violations.
+
+### Step 7 — Monitor Post-Deployment
+
+Track safe aggregate metrics: tokens, p95 latency, error rates, session length, re-asking rate, user feedback, and data-access incidents. Whenever models, Advisors, question patterns, or user behaviors change, re-run the benchmark to verify `maxMessages` remains sound.
+
+---
+
+## 13. Designing an Auditable Results Report
+
+A window-selection report should contain at least:
 
 ~~~text
 Benchmark:
@@ -652,85 +652,85 @@ Decision:
   next_review:  when model or usage patterns change
 ~~~
 
-Đây là **mẫu báo cáo**, không phải cấu hình Spring AI. Nếu chưa chạy thí nghiệm, đừng điền tỷ lệ chất lượng hay số token bằng dữ liệu phỏng đoán rồi trình bày như kết quả thật.
+This is a **report template**, not a Spring AI configuration. If you have not run the experiments yet, never fabricate quality rates or token counts and present them as real results.
 
 ---
 
-## 14. Thực hành đề xuất
+## 14. Suggested Practice Exercises
 
-### Bài thực hành A — So sánh cửa sổ nhỏ và lớn
+### Practice A — Compare Small and Large Windows
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `ChatMemory` từ `MessageWindowChatMemory.builder()` với `maxMessages(4)`.
-2. Dùng `ChatClient` có `MessageChatMemoryAdvisor`; truyền một `conversationId` cố định cho lượt của cùng một kịch bản.
-3. Chạy kịch bản C02. Hỏi lại “Tôi dùng Java phiên bản nào?” tại lượt 7.
-4. Lặp lại bằng repository sạch với `maxMessages(16)`.
-5. Đối chiếu lịch sử hiện diện, câu trả lời, độ dài prompt và token.
+1. Create `ChatMemory` from `MessageWindowChatMemory.builder()` with `maxMessages(4)`.
+2. Use `ChatClient` with `MessageChatMemoryAdvisor`; pass a fixed `conversationId` across turns of the same scenario.
+3. Run scenario C02. Ask “Which Java version am I using?” on turn 7.
+4. Repeat using a fresh repository with `maxMessages(16)`.
+5. Compare retained history, answers, prompt length, and tokens.
 
-**Kết quả kỳ vọng:** Cấu hình lớn hơn có khả năng giữ chi tiết xa hơn trong kịch bản này; điều cần **đo** là mô hình có thực sự dùng đúng chi tiết và chi phí tăng bao nhiêu. Không mặc định mọi lần chạy W=16 đều đúng hoặc mọi lần W=4 đều sai.
+**Expected outcome:** The larger configuration is more likely to retain distant details in this scenario; what you must **measure** is whether the model actually uses the right details and how much cost increases. Do not assume every W=16 run succeeds or every W=4 run fails.
 
-### Bài thực hành B — Đính chính dữ kiện
+### Practice B — Fact Corrections
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chạy kịch bản C04 với `W = 4, 8, 16`.
-2. Chèn một câu hỏi checkpoint ngay sau khi người dùng sửa sở thích.
-3. Chèn câu hỏi khác sau vài lượt không liên quan.
-4. Chấm độ chính xác khi áp dụng sở thích mới và mức nhầm lẫn với sở thích cũ.
+1. Run scenario C04 with `W = 4, 8, 16`.
+2. Insert a checkpoint question immediately after the user updates their preference.
+3. Insert another question after several unrelated turns.
+4. Score accuracy in applying the new preference and confusion with the old preference.
 
-**Kết quả kỳ vọng:** Tìm ra cấu hình vừa đủ để bám cập nhật; ghi nhận trường hợp cửa sổ lớn giữ cả dữ liệu mâu thuẫn khiến mô hình áp dụng sai.
+**Expected outcome:** Find a configuration sufficient to track updates; note cases where a large window retains conflicting data and misleads the model.
 
-### Bài thực hành C — Thông điệp dài
+### Practice C — Long Messages
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Trong một kịch bản thử nghiệm, đưa vào một log giả lập dài.
-2. Gửi vài câu ngắn sau log và đặt câu hỏi cần thông tin từ log.
-3. So sánh `maxMessages(4)` và `maxMessages(8)`.
-4. Đo token/độ trễ, nhận diện điểm đột biến; thử chiến lược trích lọc phần log liên quan.
+1. In a test scenario, include a long synthetic log.
+2. Send several short messages after the log and ask a question requiring info from the log.
+3. Compare `maxMessages(4)` and `maxMessages(8)`.
+4. Measure tokens/latency, identify spikes; try a strategy that extracts relevant log sections.
 
-**Kết quả kỳ vọng:** Hiểu rằng số thông điệp là proxy thô cho kích thước prompt. Nếu một log quá dài, cần cơ chế theo token hoặc xử lý tài liệu, không chỉ tăng/giảm cửa sổ.
+**Expected outcome:** Recognize that message count is a coarse proxy for prompt size. If one log is too long, token-based controls or document handling are needed rather than simply growing/shrinking the window.
 
-### Bài thực hành D — Tạo quyết định có căn cứ
+### Practice D — Make an Evidence-Based Decision
 
-Dùng bộ dữ liệu gồm ít nhất một kịch bản thuộc mỗi nhóm: đơn giản, phụ thuộc xa, đính chính, xen kẽ chủ đề, thông điệp dài và kiểm tra quyền. Tự thiết lập ngưỡng chất lượng/chi phí và tạo bảng so sánh 4 ứng viên.
+Use a dataset containing at least one scenario from each category: simple, long-distance dependency, correction, interleaved topics, long message, and permission check. Set your own quality/cost thresholds and build a comparison table for 4 candidates.
 
-**Kết quả bàn giao:** một quyết định `maxMessages` có lý do, số đo, những trường hợp thất bại còn lại và kế hoạch kiểm tra lại khi hệ thống thay đổi. Nếu không ứng viên nào đạt, đề xuất kiến trúc thay thế.
-
----
-
-## 15. Câu hỏi tự đánh giá
-
-1. `maxMessages(12)` giới hạn điều gì? Vì sao không suy ra chắc chắn 6 lượt hoặc một số token cố định?
-2. Vì sao phải đưa vào benchmark cả một hội thoại rất dài và một hội thoại có thông điệp rất dài?
-3. Tại sao các ứng viên `W = 4` và `W = 16` phải dùng repository sạch độc lập?
-4. Nếu `W = 24` giữ nhiều dữ kiện hơn nhưng trả lời sai khi người dùng đã đính chính, hệ thống cần bổ sung điều gì?
-5. Số liệu task success cao có đủ để chọn cấu hình khi có một lỗi truy xuất nhầm người dùng không?
-6. Khi nào nên kết hợp Vector Store hoặc nguồn dữ liệu nghiệp vụ thay vì tiếp tục tăng `maxMessages`?
-7. Tại sao cần đo token thực từ prompt, không chỉ đếm các thông điệp trong `ChatMemory.get`?
-8. Lý do nào khiến một bảng kết quả trung bình đẹp vẫn che giấu vấn đề trong nhóm debug dài?
-9. Sau khi đổi phiên bản model hoặc Advisor, tại sao cần chạy lại benchmark?
-10. Khi nào câu trả lời “Tôi không còn đủ thông tin, bạn có thể nhắc lại?” được chấm tốt hơn việc đưa ra một chi tiết không có căn cứ?
-
-**Gợi ý đối chiếu:** (1) Giới hạn số thông điệp, số vai trò mỗi lượt thay đổi và token không đồng đều; (2) kiểm tra hai chiều “xa theo thời gian” và “lớn theo token”; (3) tránh lịch sử đã cắt của ứng viên trước ảnh hưởng ứng viên sau; (4) quản lý hiệu lực dữ kiện và nguồn thật; (5) không, lỗi quyền riêng tư là điều kiện loại; (6) cần nhớ dài hạn có chọn lọc hoặc trạng thái nghiệp vụ hiện tại; (7) prompt còn system/tool/retrieval và mỗi message dài ngắn khác nhau; (8) trung bình che mất nhóm khó, cần báo theo scenario; (9) hiệu quả ngữ cảnh, token và chi phí có thể thay đổi; (10) khi nguồn không đủ hoặc dữ kiện đã rời cửa sổ.
+**Deliverable:** a justified `maxMessages` decision, measurements, remaining failure cases, and a re-evaluation plan when the system changes. If no candidate passes, propose an alternative architecture.
 
 ---
 
-## 16. Checklist quyết định `maxMessages`
+## 15. Self-Assessment Questions
 
-- [ ] Có mô tả chính xác nhiệm vụ nào cần trí nhớ hội thoại.
-- [ ] Bộ mẫu gồm cả phiên ngắn, dài, phụ thuộc xa, đính chính, xen kẽ và thông điệp dài.
-- [ ] Checkpoint có đáp án hoặc rubric chuẩn bị từ trước, có nhãn **MUST_RETAIN/MUST_UPDATE/MUST_NOT_USE**.
-- [ ] Mỗi ứng viên dùng memory sạch, ID riêng và cùng mô hình, prompt, dữ liệu đánh giá.
-- [ ] Đã phân biệt số thông điệp với số lượt và token.
-- [ ] Có đo chất lượng theo kịch bản, không chỉ trung bình toàn tập.
-- [ ] Có token/chi phí/độ trễ p95 và số lỗi vượt ngân sách.
-- [ ] Có kiểm tra phân quyền, rò rỉ chéo tenant và cách xử lý dữ liệu nhạy cảm.
-- [ ] Có quy tắc chọn cấu hình đạt **ngưỡng bắt buộc** và xác nhận trên tập holdout.
-- [ ] Có kế hoạch thay đổi kiến trúc nếu tăng cửa sổ không còn hiệu quả.
-- [ ] Có lịch rà soát lại khi model, dữ liệu người dùng, Advisor hoặc giá dịch vụ thay đổi.
+1. What does `maxMessages(12)` limit? Why can it not be assumed to mean 6 turns or a fixed token count?
+2. Why must a benchmark include both a very long conversation and a conversation with very long messages?
+3. Why must candidates `W = 4` and `W = 16` use independent clean repositories?
+4. If `W = 24` retains more facts yet gives wrong answers after a user correction, what does the system need to add?
+5. Is a high task success rate sufficient to select a configuration if there is one cross-user retrieval leak?
+6. When should you integrate a Vector Store or business data source instead of continuing to raise `maxMessages`?
+7. Why should you measure actual tokens from the prompt rather than merely counting messages in `ChatMemory.get`?
+8. Why can an attractive average-score table still conceal problems in long debugging scenarios?
+9. After switching model or Advisor versions, why should the benchmark be re-run?
+10. When is the reply “I no longer have enough information—could you repeat it?” scored higher than stating an unsupported detail?
 
-### Ghi nhớ
+**Self-check hints:** (1) Limits message count, role counts per turn vary, and tokens are non-uniform; (2) tests both “distant in time” and “large in tokens”; (3) avoids earlier candidate's trimmed history affecting the next candidate; (4) fact validity management and authoritative sources; (5) no, privacy failures are disqualifying; (6) when selective long-term recall or live business state is needed; (7) prompts also include system/tools/retrieval and message lengths vary; (8) averages hide hard subgroups, so report by scenario; (9) context effectiveness, tokens, and costs can change; (10) when sources are insufficient or facts have left the window.
 
-**Chọn kích thước cửa sổ là một bài toán đánh giá hệ thống, không phải bài toán đoán một con số.** `MessageWindowChatMemory` cho bạn núm điều chỉnh `maxMessages`; các cuộc hội thoại đại diện cho biết giá trị đó có giúp người dùng hoàn thành công việc hay không. Quyết định tốt cần đồng thời cân nhắc **đúng ngữ cảnh, đúng dữ kiện đã cập nhật, token, độ trễ, chi phí và quyền riêng tư**. Khi thông tin cần nhớ nằm ngoài cửa sổ hoặc là dữ liệu nghiệp vụ có tính thời gian thực, hãy kết hợp cơ chế phù hợp thay vì kéo dài cửa sổ vô hạn.
+---
+
+## 16. Decision Checklist for `maxMessages`
+
+- [ ] Clearly documented which tasks require conversational memory.
+- [ ] Sample suite covers short, long, long-distance, correction, interleaved, and long-message sessions.
+- [ ] Checkpoints have pre-prepared answers or rubrics with **MUST_RETAIN/MUST_UPDATE/MUST_NOT_USE** labels.
+- [ ] Each candidate uses clean memory, isolated IDs, and identical models, prompts, and evaluation data.
+- [ ] Distinguished message count from turns and tokens.
+- [ ] Measured quality per scenario rather than solely overall averages.
+- [ ] Captured tokens/cost/p95 latency and budget-overflow error counts.
+- [ ] Verified authorization, cross-tenant isolation, and sensitive data handling.
+- [ ] Established a rule picking the configuration meeting **mandatory thresholds** and confirmed on holdout.
+- [ ] Prepared an architecture-change plan if growing the window stops helping.
+- [ ] Scheduled re-evaluation whenever models, user data, Advisors, or pricing change.
+
+### Key Takeaways
+
+**Choosing a window size is a system evaluation problem, not a number-guessing problem.** `MessageWindowChatMemory` gives you the `maxMessages` knob; representative conversations show whether that value actually helps users finish their tasks. A sound decision balances **right context, updated facts, tokens, latency, cost, and privacy** simultaneously. When needed information falls outside the window or represents real-time business data, combine appropriate mechanisms instead of stretching the window indefinitely.

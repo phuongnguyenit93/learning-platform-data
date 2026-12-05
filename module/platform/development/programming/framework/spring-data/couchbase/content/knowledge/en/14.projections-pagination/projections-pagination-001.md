@@ -1,28 +1,28 @@
-# Chỉ lấy các trường cần dùng thay vì đọc toàn bộ entity
+# Fetching Only the Needed Fields Instead of Reading the Full Entity
 
-Trong **Spring Data Couchbase**, một document có thể chứa thông tin hồ sơ, địa chỉ, lịch sử mua hàng, cấu hình và nhiều cấu trúc lồng nhau. Tuy nhiên, trang danh sách khách hàng có thể chỉ cần tên và email. Trả về cả document cho mỗi dòng vừa tăng dữ liệu truyền qua mạng, vừa tăng công việc giải mã JSON và ánh xạ đối tượng của ứng dụng.
+In **Spring Data Couchbase**, a document may contain profile details, addresses, purchase history, settings, and many nested structures. However, a customer list page may only need the name and email. Returning the entire document for every row increases both network data transfer and JSON decoding plus object mapping work in the application.
 
-Mục tiêu của bài học thuộc chương **Chiếu và phân trang** là chọn đúng dữ liệu mà từng chức năng cần, sử dụng projection của Spring Data và SQL++ có chọn trường, đồng thời phân biệt rõ **đối tượng Java chỉ lộ vài thuộc tính** với **truy vấn Couchbase thật sự chỉ lấy vài trường**.
+The goal of this lesson in the **Projections and Pagination** chapter is to select the exact data each feature needs, using Spring Data projections and field-selective SQL++, while clearly distinguishing between **a Java object that exposes only a few properties** and **a Couchbase query that actually fetches only a few fields**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế giao diện projection và DTO phù hợp với màn hình hoặc API.
-- Viết truy vấn SQL++ chỉ `SELECT` các trường cần thiết, bao gồm ID document khi cần.
-- Chọn giữa repository, truy vấn SQL++, KV và sub-document API theo kiểu truy cập.
-- Kiểm tra truy vấn thực tế và kế hoạch thực thi để xác nhận tối ưu hóa có hiệu lực.
-- Nhận diện những vấn đề về index, phân trang, dữ liệu lồng nhau, tính nhất quán và metadata.
+- Design projection interfaces and DTOs tailored to a screen or API.
+- Write SQL++ queries that `SELECT` only the required fields, including the document ID when needed.
+- Choose among repositories, SQL++ queries, KV, and the sub-document API based on the access pattern.
+- Inspect the actual query and execution plan to verify that the optimization takes effect.
+- Recognize issues involving indexes, pagination, nested data, consistency, and metadata.
 
-## 1. Bài toán: màn hình cần ít hơn document lưu trữ
+## 1. The problem: a screen needs less than the stored document
 
-Giả sử collection `customers` chứa document có khóa `customer::1042` và nội dung:
+Suppose the `customers` collection contains a document with key `customer::1042` and the following content:
 
 ~~~json
 {
-  "fullName": "Nguyễn An",
+  "fullName": "Nguyen An",
   "email": "an@example.test",
   "active": true,
   "address": {
-    "city": "Hà Nội",
+    "city": "Hanoi",
     "street": "..."
   },
   "preferences": {
@@ -35,40 +35,40 @@ Giả sử collection `customers` chứa document có khóa `customer::1042` và
 }
 ~~~
 
-Các chức năng có nhu cầu khác nhau:
+Different features have different requirements:
 
-| Chức năng | Dữ liệu thật sự cần |
+| Feature | Data actually needed |
 | --- | --- |
-| Danh sách khách hàng | ID, tên, email |
-| Chi tiết hồ sơ | ID, tên, email, địa chỉ, tùy chọn |
-| Kiểm tra trạng thái hoạt động | ID và `active` |
-| Cập nhật có kiểm soát đồng thời | Dữ liệu cần thay đổi và CAS/metadata thích hợp |
+| Customer list | ID, name, email |
+| Profile details | ID, name, email, address, preferences |
+| Active status check | ID and `active` |
+| Update with concurrency control | Data to modify and appropriate CAS/metadata |
 
-Một API danh sách trả về nguyên đối tượng `Customer` có thể vô tình đưa cả địa chỉ và lịch sử giao dịch ra ngoài. Ngay cả khi lớp controller sau đó chuyển `Customer` thành DTO nhỏ, dữ liệu thừa **có thể đã được đọc từ Couchbase**.
+A list API returning the full `Customer` object can inadvertently expose both addresses and transaction history. Even if the controller layer later converts `Customer` into a small DTO, the extra data **may already have been read from Couchbase**.
 
-Với giả định 1.000 document, mỗi document khoảng 15 KB còn ba trường hiển thị khoảng 250 B, dung lượng nội dung JSON cần truyền có thể giảm từ khoảng 15 MB xuống 0,25 MB. Đây chỉ là ví dụ định lượng; mức tiết kiệm thực tế còn phụ thuộc truy vấn, index, nén, kích thước trường và cách ánh xạ.
+Assuming 1,000 documents, each about 15 KB while the three displayed fields are about 250 B, the JSON payload size to transfer can drop from around 15 MB to 0.25 MB. This is only a quantitative example; actual savings depend on the query, indexes, compression, field sizes, and mapping approach.
 
-## 2. Ba mức độ “chỉ lấy trường cần dùng”
+## 2. Three levels of "fetching only needed fields"
 
-Điểm then chốt là xác định **việc giảm trường diễn ra ở đâu**.
+The key point is determining **where field reduction takes place**.
 
-| Cách làm | Điều được bảo đảm | Điều cần kiểm chứng |
+| Approach | What is guaranteed | What needs verification |
 | --- | --- | --- |
-| Entity đầy đủ rồi ánh xạ sang DTO | API chỉ xuất các trường DTO | Couchbase vẫn có thể đã trả toàn bộ document |
-| Repository trả interface/DTO projection | Mã gọi nhận dạng dữ liệu gọn hơn | Truy vấn sinh ra có thực sự chỉ `SELECT` các trường đó không |
-| SQL++ `SELECT` danh sách trường tường minh | Kết quả truy vấn chỉ chứa các biểu thức đã chọn | Query Engine có còn phải đọc document từ Data Service không |
-| KV sub-document `lookupIn` | Đọc các đường dẫn cụ thể theo document key | Có xử lý đúng trường bị thiếu, kiểu dữ liệu và quyền truy cập không |
+| Full entity then map to DTO | The API only outputs DTO fields | Couchbase may still have returned the entire document |
+| Repository returning an interface/DTO projection | Calling code receives a leaner data shape | Does the generated query actually `SELECT` only those fields |
+| SQL++ `SELECT` with an explicit field list | Query results contain only the selected expressions | Does the Query Engine still need to read documents from the Data Service |
+| KV sub-document `lookupIn` | Reads specific paths by document key | Are missing fields, data types, and access permissions handled properly |
 
-Hai chiều tối ưu hóa cần phân biệt:
+Two optimization dimensions must be distinguished:
 
-1. **Ít dữ liệu trả về:** SQL++ chỉ chiếu vài trường giúp giảm payload và công việc ánh xạ.
-2. **Ít đọc dữ liệu lưu trữ:** nếu các trường được bao phủ bởi index (covering index), Query Engine có thể lấy dữ liệu trực tiếp từ index mà không cần bước `Fetch` document. Nếu chưa có index phù hợp, hệ thống vẫn có thể phải đọc document để trả ra vài trường.
+1. **Less data returned:** SQL++ projecting only a few fields reduces payload size and mapping work.
+2. **Less stored data read:** if the fields are covered by an index (covering index), the Query Engine can retrieve data directly from the index without a document `Fetch` step. Without a suitable index, the system may still have to read documents just to return a few fields.
 
-Projection vì vậy là **hình dạng dữ liệu được trả về**, còn covering index quyết định một phần **chi phí thực thi truy vấn**.
+Projection is therefore **the shape of the returned data**, whereas a covering index partly determines **query execution cost**.
 
-## 3. Interface projection với Spring Data repository
+## 3. Interface projections with Spring Data repositories
 
-Giả sử ứng dụng dùng bucket `app`, scope `crm` và collection `customers`. Entity Spring Data ánh xạ document có thể được khai báo:
+Suppose the application uses bucket `app`, scope `crm`, and collection `customers`. The Spring Data entity mapping the document can be declared as:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -88,11 +88,11 @@ public class Customer {
     private boolean active;
     private Address address;
 
-    // Constructor, getter/setter cần thiết cho cơ chế mapping đang dùng.
+    // Constructor and getters/setters required by the mapping mechanism in use.
 }
 ~~~
 
-Một **closed interface projection** chỉ khai báo các accessor cần sử dụng:
+A **closed interface projection** declares only the accessors to be used:
 
 ~~~java
 public interface CustomerSummary {
@@ -102,7 +102,7 @@ public interface CustomerSummary {
 }
 ~~~
 
-Repository có thể yêu cầu trả về kiểu projection thay vì entity:
+The repository can request returning the projection type instead of the entity:
 
 ~~~java
 import java.util.List;
@@ -117,18 +117,18 @@ public interface CustomerRepository
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `findByActiveTrue()` là truy vấn dẫn xuất trả về interface projection.
-- Phương thức tổng quát nhận `Class<T>` minh họa **dynamic projection**; caller có thể chọn kiểu kết quả khi gọi.
-- Getter phải khớp thuộc tính được ánh xạ. Nếu tên trường lưu trong JSON khác tên thuộc tính Java, cần kiểm tra `@Field` và alias của SQL++.
-- Không nên dùng đối tượng projection như entity có thể `save`: đây là góc nhìn dữ liệu cho tác vụ đọc, không phải bản đầy đủ để cập nhật.
+- `findByActiveTrue()` is a derived query returning an interface projection.
+- The generic method accepting `Class<T>` demonstrates **dynamic projection**; the caller can choose the result type at call time.
+- Getters must match mapped properties. If the field name stored in JSON differs from the Java property name, check `@Field` and SQL++ aliases.
+- Do not use a projection object as an entity that can be saved with `save`: this is a read-only data view, not a complete representation for updates.
 
-**Lưu ý về hiệu năng:** các phiên bản Spring Data Couchbase và từng loại phương thức repository có thể xây dựng truy vấn khác nhau. Chỉ nhìn kiểu trả về `CustomerSummary` **chưa đủ** để kết luận rằng Couchbase đã bỏ các trường dư từ phía server. Hãy bật log truy vấn phù hợp và kiểm tra biểu thức `SELECT` sinh ra; nếu cần kiểm soát chính xác dữ liệu truyền về, hãy viết SQL++ có danh sách trường tường minh.
+**Performance note:** different versions of Spring Data Couchbase and different repository method types may construct queries differently. Looking only at the `CustomerSummary` return type is **not enough** to conclude that Couchbase omitted extra fields on the server side. Enable appropriate query logging and inspect the generated `SELECT` expressions; when precise control over returned data is needed, write SQL++ with an explicit field list.
 
-### Khi nào dùng DTO hoặc record?
+### When to use a DTO or record?
 
-DTO phù hợp khi muốn ranh giới API rõ ràng, đối tượng bất biến hoặc cấu trúc không trùng tên entity:
+A DTO fits when you want a clear API boundary, immutable objects, or a structure whose names do not match the entity:
 
 ~~~java
 public record CustomerCardDto(
@@ -138,7 +138,7 @@ public record CustomerCardDto(
 ) {}
 ~~~
 
-Có thể chuyển từ projection sang DTO ở tầng service:
+You can convert from a projection to a DTO in the service layer:
 
 ~~~java
 List<CustomerCardDto> cards = repository.findByActiveTrue()
@@ -148,13 +148,13 @@ List<CustomerCardDto> cards = repository.findByActiveTrue()
     .toList();
 ~~~
 
-Cách chuyển đổi này làm rõ hợp đồng dữ liệu trả về, **nhưng tự nó không quyết định truy vấn ở Couchbase**. Nếu sử dụng class-based/record projection do Spring Data trực tiếp ánh xạ, cần kiểm tra tương thích giữa constructor, tên thuộc tính, alias và phiên bản Spring Data đang dùng.
+This conversion clarifies the returned data contract, **but by itself it does not dictate the query sent to Couchbase**. If using a class-based or record projection mapped directly by Spring Data, verify compatibility across constructors, property names, aliases, and the Spring Data version in use.
 
-Không nên dùng **open projection** dựa trên biểu thức SpEL truy cập `target` để khẳng định rằng mọi trường không được sử dụng sẽ bị loại khỏi truy vấn: framework có thể cần thêm dữ liệu nguồn để tính biểu thức. Với giá trị tính toán đơn giản từ các getter đã chọn, có thể cân nhắc default method trên interface; vẫn phải xác minh câu SQL++ thực tế.
+Do not use **open projections** based on SpEL expressions accessing `target` to claim that all unused fields will be excluded from the query: the framework may need additional source data to evaluate the expression. For simple computed values derived from already-selected getters, consider a default method on the interface; still verify the actual SQL++ query.
 
-## 4. Chủ động chiếu trường bằng SQL++
+## 4. Explicitly projecting fields with SQL++
 
-Khi cần bảo đảm Query Service trả về đúng hình dạng cho màn hình, hãy khai báo các trường ngay trong SQL++:
+When you need to guarantee that the Query Service returns the exact shape for a screen, declare the fields directly in SQL++:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -166,27 +166,27 @@ ORDER BY c.fullName, META(c).id
 LIMIT 20 OFFSET 0;
 ~~~
 
-Kết quả là các đối tượng dạng:
+The results are objects of the form:
 
 ~~~json
 [
   {
     "id": "customer::1042",
-    "fullName": "Nguyễn An",
+    "fullName": "Nguyen An",
     "email": "an@example.test"
   }
 ]
 ~~~
 
-Các điểm cần nhớ:
+Points to keep in mind:
 
-- `META(c).id` lấy **document key**; key không tự động nằm trong body JSON. Đặt `AS id` nếu projection có `getId()`.
-- `AS fullName` và `AS email` giúp tên trong result khớp getter/DTO. Việc ánh xạ còn phụ thuộc cấu hình converter và các annotation của entity.
-- `SELECT c.*` hoặc `SELECT c` có thể kéo theo toàn bộ trường trong document; `SELECT *` cũng không phải lựa chọn cho API chỉ cần ba trường.
-- Tránh `SELECT RAW` nếu lớp ánh xạ đang trông đợi một object chứa các alias vì `RAW` thay đổi hình dạng kết quả.
-- `ORDER BY` gồm tên và ID để thứ tự có điểm phân xử khi nhiều khách hàng trùng tên. Điều này đặc biệt hữu ích khi phân trang, dù dữ liệu thêm/xóa giữa các lần truy vấn vẫn có thể làm `OFFSET` bị trôi.
+- `META(c).id` retrieves the **document key**; the key is not automatically inside the JSON body. Alias it `AS id` if the projection has `getId()`.
+- `AS fullName` and `AS email` align the result field names with getters/DTOs. Mapping also depends on converter configuration and entity annotations.
+- `SELECT c.*` or `SELECT c` can pull in every field in the document; `SELECT *` is also not the right choice for an API needing only three fields.
+- Avoid `SELECT RAW` if the mapping layer expects an object containing aliases, because `RAW` changes the result shape.
+- `ORDER BY` includes both name and ID so the ordering has a tiebreaker when multiple customers share the same name. This is especially useful for pagination, although inserts/deletes between queries can still cause `OFFSET` drift.
 
-### Đưa SQL++ vào repository
+### Putting SQL++ into a repository
 
 ~~~java
 import java.util.List;
@@ -209,13 +209,13 @@ public interface CustomerRepository
 }
 ~~~
 
-Ví dụ `findSummaries(true, 20, 0)` sử dụng tham số vị trí `$1`, `$2` và `$3`. Với dự án thực tế, thay đường dẫn keyspace bằng cấu hình bucket/scope/collection của ứng dụng; nếu một collection chứa nhiều kiểu document, bảo đảm điều kiện phân loại kiểu phù hợp với chiến lược discriminator của Spring Data (thường liên quan trường `_class`). Một truy vấn viết tay có thể cần bổ sung điều kiện đó.
+The example `findSummaries(true, 20, 0)` uses positional parameters `$1`, `$2`, and `$3`. In a real project, replace the keyspace path with the application's configured bucket/scope/collection; if one collection holds multiple document types, ensure type filtering aligns with Spring Data's discriminator strategy (typically involving the `_class` field). A hand-written query may need to include that condition.
 
-Khi dùng `@Query` tùy biến, cần kiểm tra bằng integration test rằng kết quả map được sang projection/DTO của **phiên bản Spring Data Couchbase thực tế**. Đặc biệt chú ý tên alias, trường `id`, thuộc tính lồng nhau, giá trị `null` và các annotation ánh xạ.
+When using custom `@Query`, verify with integration tests that results map to the projection/DTO in the **actual Spring Data Couchbase version**. Pay particular attention to alias names, the `id` field, nested properties, `null` values, and mapping annotations.
 
-### Với ứng dụng reactive
+### With reactive applications
 
-Nếu hệ thống sử dụng WebFlux hoặc pipeline bất đồng bộ, repository reactive có thể giữ cùng kiểu projection:
+If the system uses WebFlux or an asynchronous pipeline, a reactive repository can keep the same projection type:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -235,13 +235,13 @@ public interface ReactiveCustomerRepository
 }
 ~~~
 
-`Flux` giúp tiêu thụ kết quả trong pipeline reactive; **reactive không tự động giảm số trường hay làm truy vấn nhẹ hơn**. Phần tiết kiệm payload ở ví dụ này đến từ `SELECT` tường minh. Với dữ liệu lớn, vẫn phải giới hạn số kết quả hoặc phân trang và cân nhắc cơ chế backpressure, timeout.
+`Flux` allows consuming results in a reactive pipeline; **reactive does not automatically reduce the number of fields or make the query lighter**. The payload savings in this example come from the explicit `SELECT`. For large datasets, you must still limit result counts or paginate and consider backpressure and timeouts.
 
-## 5. Truy cập một document bằng khóa: cân nhắc sub-document
+## 5. Accessing a single document by key: consider sub-document
 
-Đối với trường hợp đã có document key, truy cập KV thường phù hợp hơn truy vấn SQL++ theo điều kiện. Tuy nhiên, một lời gọi KV lấy document đầy đủ sẽ đọc body document dù lớp Java chỉ cần hai trường.
+When you already have the document key, KV access is usually a better fit than a conditional SQL++ query. However, a KV call fetching the full document still reads the document body even if the Java class only needs two fields.
 
-Couchbase Java SDK cung cấp **sub-document lookup** để lấy các đường dẫn cụ thể:
+The Couchbase Java SDK provides **sub-document lookup** to retrieve specific paths:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -261,20 +261,20 @@ String fullName = result.contentAs(0, String.class);
 String email = result.contentAs(1, String.class);
 ~~~
 
-`collection` ở đây là đối tượng của **Couchbase Java SDK**, không phải annotation `@Collection` của Spring Data. Đây là lựa chọn hữu ích khi muốn lấy vài field theo key mà không cần Query Service hay secondary index. Đổi lại, ứng dụng phải quản lý SDK/result mapping trực tiếp hoặc bọc lời gọi trong custom repository/service.
+`collection` here is a **Couchbase Java SDK** object, not Spring Data's `@Collection` annotation. This is a useful option when you want a few fields by key without needing the Query Service or a secondary index. In return, the application must manage SDK/result mapping directly or wrap the call in a custom repository/service.
 
-Nếu đường dẫn không tồn tại hoặc có kiểu khác kỳ vọng, cần xử lý lỗi đọc sub-document thích hợp. Với truy cập mảng, map lớn hoặc đường dẫn lồng nhau, số byte thực tế phụ thuộc cấu trúc và các path được yêu cầu.
+If a path does not exist or has a different type than expected, handle sub-document read errors appropriately. When accessing arrays, large maps, or nested paths, the actual bytes transferred depend on the structure and the requested paths.
 
-## 6. Index quyết định liệu có phải đọc body document
+## 6. Indexes decide whether the document body must be read
 
-Ví dụ tạo một secondary index phục vụ điều kiện lọc và hai trường xuất ra:
+For example, create a secondary index serving the filter predicate and the two output fields:
 
 ~~~sql
 CREATE INDEX ix_customer_active_name_email
 ON `app`.`crm`.`customers` (active, fullName, email);
 ~~~
 
-Sau đó kiểm tra kế hoạch:
+Then inspect the execution plan:
 
 ~~~sql
 EXPLAIN
@@ -287,27 +287,27 @@ ORDER BY c.fullName, META(c).id
 LIMIT 20;
 ~~~
 
-Nếu index bao phủ biểu thức lọc và các trường truy vấn cần, Query Engine **có thể** dùng covering index. Trong kết quả `EXPLAIN`, tìm thông tin `covers`/index scan và kiểm tra có bước `Fetch` hay không. Đừng suy ra một index đang cover chỉ vì các trường được liệt kê trong lệnh `CREATE INDEX`: biểu thức `WHERE`, `ORDER BY`, metadata, phân vùng và lựa chọn của optimizer đều ảnh hưởng kế hoạch.
+If the index covers both the filter expressions and the fields required by the query, the Query Engine **can** use a covering index. In the `EXPLAIN` output, look for `covers`/index scan details and check whether a `Fetch` step is present. Do not assume an index is covering just because the fields are listed in `CREATE INDEX`: `WHERE` expressions, `ORDER BY`, metadata, partitioning, and optimizer choices all affect the plan.
 
-Cũng không nên tạo index bao hết mọi cột cho mọi API. Index rộng hơn tốn lưu trữ, chi phí cập nhật và có thể giảm hiệu năng ghi. Chỉ thêm index khi có tần suất truy vấn, kế hoạch thực thi và số liệu đo chứng minh nhu cầu.
+Nor should you create an index covering every column for every API. Wider indexes consume more storage, increase update overhead, and can degrade write performance. Add indexes only when query frequency, execution plans, and measured metrics justify the need.
 
-| Trường hợp | Phần việc có thể tiết kiệm | Giới hạn |
+| Case | Work potentially saved | Limitation |
 | --- | --- | --- |
-| `SELECT` ba field, chưa covering | Mạng và ánh xạ JSON kết quả | Có thể vẫn cần `Fetch` document |
-| `SELECT` ba field, có covering | Mạng, ánh xạ và có thể tránh `Fetch` | Tăng chi phí duy trì secondary index |
-| KV get document đầy đủ | Đường truy cập theo key nhanh, đơn giản | Vẫn truyền body đầy đủ |
-| KV `lookupIn` hai path | Truyền/đọc hai giá trị theo key | Không hỗ trợ tìm kiếm theo điều kiện tùy ý |
+| `SELECT` three fields, non-covering | Network and result JSON mapping | May still require document `Fetch` |
+| `SELECT` three fields, covering | Network, mapping, and may avoid `Fetch` | Increases secondary index maintenance cost |
+| KV full-document get | Fast, simple key-based access path | Still transfers the full body |
+| KV `lookupIn` two paths | Transfers/reads two values by key | Does not support arbitrary conditional search |
 
-## 7. Phân trang khi dữ liệu đã được chiếu gọn
+## 7. Pagination when data is already narrowly projected
 
-Projection giảm kích thước **mỗi hàng**; nó không tự hạn chế **số hàng**. Cần kết hợp với giới hạn bản ghi:
+Projection shrinks the size of **each row**; it does not limit **the number of rows** on its own. You must combine it with record limits:
 
-- `LIMIT` và `OFFSET` dễ dùng cho trang nhỏ, nhưng `OFFSET` lớn có thể khiến engine xử lý nhiều bản ghi trước khi trả trang.
-- Với danh sách dài, cân nhắc **keyset pagination** dựa trên cặp trường sắp xếp ổn định, chẳng hạn `fullName` và document key. Điều kiện trang sau phải khớp đúng `ORDER BY` và được hỗ trợ bởi index phù hợp.
-- Nếu giao diện chỉ cần nút “Xem thêm”, lấy `pageSize + 1` bản ghi để biết còn trang sau có thể tránh chi phí một truy vấn `COUNT(*)` tách riêng. Nếu yêu cầu tổng số trang thì vẫn phải tính toán chi phí lấy tổng.
-- Dữ liệu được ghi đồng thời có thể thay đổi giữa các lần lấy trang. Projection không tự giải quyết hiện tượng trùng/bỏ sót dòng, và index scan consistency của SQL++ có thể ảnh hưởng tính mới của dữ liệu sau ghi.
+- `LIMIT` and `OFFSET` are easy to use for small pages, but large `OFFSET` values can force the engine to process many records before returning the page.
+- For long lists, consider **keyset pagination** based on a stable sort pair, such as `fullName` and document key. The next-page predicate must match `ORDER BY` exactly and be backed by an appropriate index.
+- If the UI only needs a "Load more" button, fetching `pageSize + 1` records to know whether a next page exists can avoid the cost of a separate `COUNT(*)` query. If total page count is required, you still have to weigh the cost of obtaining the total.
+- Concurrent writes can alter data between page fetches. Projection does not by itself prevent duplicate or skipped rows, and SQL++ index scan consistency can affect data freshness after writes.
 
-Ví dụ ý tưởng cho trang tiếp theo theo cặp (`lastName`, `lastId`):
+Conceptual example for the next page using the (`lastName`, `lastId`) pair:
 
 ~~~sql
 SELECT META(c).id AS id,
@@ -326,48 +326,48 @@ ORDER BY c.fullName, META(c).id
 LIMIT $pageSize;
 ~~~
 
-Đây là **mẫu ý tưởng SQL++**; cách bind tham số tên, chiến lược index và các giá trị `NULL`/`MISSING` cần được thống nhất theo SDK/framework dùng trong dự án. Với tập dữ liệu thay đổi liên tục, keyset thường ổn định hơn offset nhưng không tự tạo snapshot nhất quán giữa các lần gọi.
+This is a **conceptual SQL++ pattern**; named parameter binding, index strategy, and `NULL`/`MISSING` values must be aligned with the project's SDK/framework. With continuously changing datasets, keyset pagination is usually more stable than offset pagination, though it does not automatically create a consistent snapshot across calls.
 
-## 8. Các lỗi thường gặp và cách xử lý
+## 8. Common pitfalls and how to handle them
 
-### “Trả interface projection là đã query ít field”
+### "Returning an interface projection means querying fewer fields"
 
-Chưa chắc. Hãy kiểm tra SQL++ được sinh ra. Với yêu cầu tối ưu payload cần dự đoán được, dùng `SELECT` tường minh và xác nhận kết quả trên môi trường chạy thật.
+Not necessarily. Inspect the generated SQL++. For predictable payload optimization, use an explicit `SELECT` and verify the results in a real runtime environment.
 
-### “Chỉ SELECT hai field thì chắc chắn không đọc document”
+### "Selecting only two fields guarantees no document reads"
 
-Không đúng. Nếu thiếu covering index, hệ thống có thể đọc document trước khi chiếu kết quả. Dùng `EXPLAIN`/query profiling và theo dõi độ trễ, số lượng bản ghi quét cùng chi phí index.
+Incorrect. Without a covering index, the system may read the document before projecting the result. Use `EXPLAIN`/query profiling and monitor latency, scanned item counts, and index costs.
 
-### “Trường ID nằm trong JSON”
+### "The ID field is inside the JSON"
 
-Document key nằm ở metadata. Khi viết SQL++ thủ công, lấy bằng `META(alias).id` nếu cần. CAS, expiration/TTL và metadata khác cũng không tự xuất hiện trong projection dữ liệu; các luồng cập nhật dựa trên CAS phải thu thập metadata phù hợp, không suy từ projection đọc thông thường.
+The document key lives in metadata. When writing SQL++ manually, fetch it via `META(alias).id` if needed. CAS, expiration/TTL, and other metadata also do not automatically appear in data projections; CAS-based update flows must gather the appropriate metadata rather than inferring it from a regular read projection.
 
-### “Projection có thể lưu ngược thành entity”
+### "A projection can be saved back as an entity"
 
-Không nên. Projection thường là bản xem không đầy đủ; `save` từ một đối tượng thiếu trường có thể gây ghi thiếu dữ liệu hoặc làm mất thông tin nếu được ánh xạ sai. Hãy dùng entity/cập nhật có điều kiện, sub-document mutation và CAS đúng nghiệp vụ.
+You should not. A projection is usually an incomplete view; calling `save` from an object missing fields can write incomplete data or lose information if mapped improperly. Use entities, conditional updates, sub-document mutations, and appropriate CAS for the business logic.
 
-### “Field thiếu và field null là như nhau”
+### "A missing field and a null field are the same"
 
-Trong SQL++ có sự khác nhau giữa `MISSING` và `NULL`. Một alias có thể không xuất hiện trong kết quả nếu biểu thức là `MISSING`; getter hoặc DTO dùng kiểu nguyên thủy có thể gặp lỗi hoặc nhận giá trị mặc định khó nhận ra. Thử dữ liệu thực tế có cả trường thiếu, `null` và sai kiểu; dùng fallback rõ ràng nếu hợp đồng API yêu cầu.
+In SQL++, there is a distinction between `MISSING` and `NULL`. An alias may be omitted from the result if the expression evaluates to `MISSING`; getters or DTOs using primitive types can throw errors or silently receive default values. Test with real data containing missing fields, `null`, and mismatched types; use explicit fallbacks if required by the API contract.
 
-### “Projection cũng thay thế kiểm soát truy cập”
+### "Projections also replace access control"
 
-Không. Chỉ xuất vài trường giúp hạn chế dữ liệu vô tình lộ ra nhưng không thay quyền bucket/scope/collection, kiểm soát truy cập ở tầng service hay quyền được thực thi truy vấn. Tránh trả trường nhạy cảm qua projection chỉ vì getter được khai báo.
+No. Returning only a few fields helps limit accidental data exposure, but it does not replace bucket/scope/collection permissions, service-layer access control, or query execution privileges. Avoid exposing sensitive fields through a projection just because a getter is declared.
 
-### “Reactive projection luôn nhanh hơn”
+### "Reactive projections are always faster"
 
-Reactive chủ yếu thay đổi cách tiêu thụ kết quả và quản lý luồng xử lý. Tối ưu IO phía Couchbase vẫn đến từ chọn đúng đường truy cập, `SELECT`, index và kích thước trang.
+Reactive primarily changes how results are consumed and how execution flow is managed. IO optimization on the Couchbase side still comes from choosing the right access path, `SELECT`, indexes, and page size.
 
-## 9. Quy trình áp dụng và xác minh
+## 9. Adoption and verification workflow
 
-1. **Xác định hợp đồng dữ liệu:** liệt kê trường mà màn hình hoặc API thực sự cần, kể cả ID và trường dùng để sắp xếp.
-2. **Chọn công cụ:** repository projection khi ưu tiên biểu diễn Java; SQL++ có `SELECT` tường minh khi cần kiểm soát payload; `lookupIn` khi đã có key và chỉ cần ít path.
-3. **Kiểm tra kết quả mapping:** alias khớp getter/constructor; thử field thiếu, giá trị `null`, nested object và document key.
-4. **Quan sát truy vấn đã chạy:** kiểm tra danh sách trường trong `SELECT` thực tế, số lượng bản ghi, thời gian chạy và response size.
-5. **Phân tích index:** dùng `EXPLAIN`/profiling để xác định `Fetch`, `covers` và nguyên nhân truy vấn chậm; chỉ thêm index khi có bằng chứng.
-6. **Đo theo cùng workload:** so sánh độ trễ p95, dữ liệu truyền, tài nguyên ứng dụng, số bản ghi quét và chi phí ghi trước/sau thay đổi.
-7. **Kiểm tra tính đúng đắn:** phân trang ổn định, dữ liệu mới sau ghi (scan consistency thích hợp), quyền dữ liệu và trường hợp cập nhật dựa trên CAS.
+1. **Define the data contract:** list the fields the screen or API truly needs, including the ID and fields used for sorting.
+2. **Choose the tool:** repository projection when favoring Java representation; SQL++ with explicit `SELECT` when payload control is needed; `lookupIn` when you already have the key and need only a few paths.
+3. **Verify mapping results:** ensure aliases match getters/constructors; test missing fields, `null` values, nested objects, and document keys.
+4. **Observe executed queries:** inspect the actual `SELECT` field list, record counts, execution time, and response size.
+5. **Analyze indexes:** use `EXPLAIN`/profiling to identify `Fetch`, `covers`, and causes of slow queries; add indexes only with evidence.
+6. **Measure under the same workload:** compare p95 latency, bytes transferred, application resources, scanned item counts, and write overhead before and after the change.
+7. **Verify correctness:** stable pagination, post-write freshness (appropriate scan consistency), data permissions, and CAS-based update cases.
 
-**Ví dụ quyết định thực tế:** một trang liệt kê 20 khách hàng dùng SQL++ chọn ID, tên, email và `LIMIT 20`; một trang chi tiết có thể đọc entity đầy đủ; còn một tác vụ tra email bằng document key nên xem xét sub-document lookup. Mỗi cách phục vụ một nhu cầu đọc khác nhau.
+**Practical decision example:** a page listing 20 customers uses SQL++ selecting ID, name, email, and `LIMIT 20`; a detail page can read the full entity; and a task looking up an email by document key should consider sub-document lookup. Each approach serves a different read need.
 
-> **Ghi nhớ:** Projection định nghĩa *mình muốn nhìn thấy dữ liệu gì*. SQL++ `SELECT` định nghĩa *server trả ra những trường gì*. Covering index và KV sub-document quyết định *có thể tránh đọc document đầy đủ ở mức truy cập dữ liệu hay không*. Kiểm tra cả ba mức này trước khi kết luận ứng dụng đã được tối ưu.
+> **Remember:** Projection defines *what data you want to see*. SQL++ `SELECT` defines *which fields the server returns*. Covering indexes and KV sub-document decide *whether full document reads can be avoided at the data access layer*. Check all three levels before concluding that the application is optimized.

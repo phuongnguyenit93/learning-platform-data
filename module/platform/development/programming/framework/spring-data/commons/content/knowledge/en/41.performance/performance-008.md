@@ -1,80 +1,80 @@
-# Giới hạn truy vấn lặp do quan hệ hoặc projection theo store
+# Limiting Repeated Queries from Relationships or Projections per Store
 
-## 1. Nhìn toàn bộ đường đọc, không chỉ lời gọi repository
+## 1. Look at the Entire Read Path, Not Only the Repository Call
 
-Trong chương **Hiệu năng** của module **SPRING_DATA_COMMONS**, một lời gọi repository có thể kéo theo nhiều thao tác đọc khác khi ứng dụng truy cập quan hệ, getter projection, mapper hoặc serializer.
+In the **Performance** chapter of the **SPRING_DATA_COMMONS** module, a single repository call can trigger many additional read operations when the application accesses relationships, projection getters, mappers, or serializers.
 
-Ví dụ màn hình liệt kê 50 đơn hàng cần tên khách hàng. Ứng dụng đọc danh sách đơn bằng một query, sau đó duyệt từng đơn và đọc khách tương ứng. Nếu mỗi đơn trỏ đến một khách chưa được tải, có thể xuất hiện thêm nhiều query nhỏ.
+For example, a screen listing 50 orders needs customer names. The application reads the order list with one query, then loops through each order and reads the corresponding customer. If each order points to a customer that has not been loaded yet, many small additional queries can appear.
 
-Đây thường được gọi là vấn đề **N+1**: một truy vấn ban đầu và các truy vấn phụ phát sinh theo số đối tượng cần đọc thêm. Con số thực tế không luôn bằng đúng N+1 vì còn cache, khách dùng chung, batch loading và chiến lược của store.
+This is commonly called the **N+1** problem: one initial query plus auxiliary queries generated per object that needs extra reading. The actual count is not always literally N+1 because of caches, shared customers, batch loading, and store strategies.
 
-Mục tiêu là giới hạn lượng công việc phát sinh cho một ca sử dụng:
+The goal is to bound the amount of work induced for a use case:
 
-- Số query hoặc command trong phạm vi được đo.
-- Số dòng/document và field được tải.
-- Số vòng trao đổi với backend.
-- Thời gian, bộ nhớ và áp lực lên connection pool.
+- Number of queries or commands within the measured scope.
+- Number of rows/documents and fields loaded.
+- Number of round trips to the backend.
+- Latency, memory, and pressure on the connection pool.
 
-Một API trả về projection nhỏ chưa tự bảo đảm truy vấn ít. Một câu join duy nhất cũng chưa tự bảo đảm tổng chi phí thấp.
+An API returning a small projection does not automatically guarantee few queries. A single join query also does not automatically guarantee low total cost.
 
-Bài dùng **Java 17, Spring Data JPA 3.5 và Hibernate 6.6** cho ví dụ SQL; sau đó đối chiếu MongoDB, JDBC và R2DBC theo khả năng riêng.
+This lesson uses **Java 17, Spring Data JPA 3.5, and Hibernate 6.6** for SQL examples; afterward it compares MongoDB, JDBC, and R2DBC according to their own capabilities.
 
-## 2. Tách nguồn truy vấn lặp và đơn vị đo
+## 2. Separate Sources of Repeated Queries and Measurement Units
 
-### 2.1. Một mô hình đếm đơn giản
+### 2.1. A Simple Counting Model
 
-Gọi:
+Let:
 
-- N: số đơn hàng được trả về.
-- K: số khách khác nhau cần đọc nhưng chưa có trong phạm vi cache đang xét.
-- B: số ID trong mỗi đợt lookup tường minh.
-- Q: số truy vấn logic của đường đọc đang phân tích.
+- N: number of orders returned.
+- K: number of distinct customers that must be read and are not yet in the cache scope under consideration.
+- B: number of IDs in each explicit lookup batch.
+- Q: number of logical queries on the read path being analyzed.
 
-Trong một mô hình đơn giản:
+In a simple model:
 
 ~~~text
-Lookup từng khách:       Q ≈ Q_gốc + K
-Lookup theo từng đợt:    Q ≈ Q_gốc + ceil(K / B)
-DTO join phù hợp:        Q có thể không tăng theo K
+Per-customer lookup:       Q ≈ Q_root + K
+Batched lookup:            Q ≈ Q_root + ceil(K / B)
+Suitable joined DTO:       Q may not grow with K
 ~~~
 
-Đây là mô hình giải thích, không phải công thức bắt buộc của mọi implementation. COUNT cho Page, truy vấn lồng thêm cấp quan hệ hoặc cơ chế đọc cursor có thể tạo công việc khác.
+This is an explanatory model, not a mandatory formula for every implementation. COUNT for `Page`, nested deeper relationship levels, or cursor reading mechanisms can generate different work.
 
-Ví dụ giả định Q_gốc = 1 và lookup tường minh tối đa 20 ID mỗi đợt:
+Example assuming `Q_root = 1` and explicit lookup of at most 20 IDs per batch:
 
-| N | K | Lookup từng khách | Lookup theo đợt 20 ID |
+| N | K | Per-customer lookup | Batched lookup (20 IDs) |
 | --- | --- | --- | --- |
 | 10 | 10 | 11 | 2 |
 | 100 | 100 | 101 | 6 |
 | 100 | 3 | 4 | 2 |
 
-Các số chỉ minh họa mô hình, chưa phải kết quả benchmark.
+These numbers only illustrate the model, not benchmark results.
 
-### 2.2. Những nơi có thể làm phát sinh đọc thêm
+### 2.2. Places Where Extra Reads Can Originate
 
-| Điểm phát sinh | Ví dụ |
+| Origin Point | Example |
 | --- | --- |
-| Quan hệ entity | Đọc customer.name cho từng order |
-| Getter projection | Getter lồng truy cập quan hệ chưa được nạp |
-| Biểu thức tính toán | SpEL sử dụng thuộc tính khác của target |
-| Mapper | Sau khi query xong, mapper gọi repository cho từng dòng |
-| Serializer hoặc logging | Duyệt getter quan hệ khi tạo response hoặc toString |
-| Callback, fragment tùy chỉnh | Thực hiện lookup riêng trong từng phần tử |
-| Pipeline reactive | Mỗi phần tử gọi một publisher truy vấn khác |
+| Entity relationships | Reading `customer.name` for each order |
+| Projection getters | Nested getter accessing an unloaded relationship |
+| Computed expressions | SpEL accessing another property on `target` |
+| Mapper | After the query finishes, the mapper calls a repository per row |
+| Serializer or logging | Walking relationship getters when building a response or `toString` |
+| Callbacks, custom fragments | Performing separate lookups per element |
+| Reactive pipeline | Each element invokes another query publisher |
 
-Tối ưu query gốc sẽ không loại được lookup nằm trong mapper nếu đường gọi đó vẫn giữ nguyên.
+Optimizing the root query will not eliminate a lookup inside the mapper if that call path remains unchanged.
 
-### 2.3. Query khác với round trip
+### 2.3. Queries Differ from Round Trips
 
-Một query trả nhiều dữ liệu có thể cần nhiều lần vận chuyển kết quả. Với MongoDB, command đọc cursor tiếp theo cũng cần được phân biệt với những lookup riêng cho quan hệ.
+A query returning a lot of data may need multiple transport trips for results. With MongoDB, commands reading the next cursor batch also need to be distinguished from separate lookups for relationships.
 
-Vì vậy, phải ghi rõ đang đếm SQL statement, query logic, command của driver hay số lần trao đổi mạng. Không so sánh hai chỉ số khác định nghĩa như thể chúng là một.
+Therefore, specify whether you are counting SQL statements, logical queries, driver commands, or network round trips. Do not compare two metrics with different definitions as though they were the same.
 
-## 3. Ví dụ JPA: danh sách đơn hàng và tên khách
+## 3. JPA Example: Order List and Customer Names
 
-Các public type được đặt trong các file Java riêng, cùng package `example.orders`. Ứng dụng đã cấu hình JPA, repository và backend phù hợp.
+Public types are placed in separate Java files under the `example.orders` package. The application already has JPA, repositories, and a suitable backend configured.
 
-### 3.1. Entity tối thiểu
+### 3.1. Minimal Entities
 
 ~~~java
 package example.orders;
@@ -154,7 +154,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 3.2. DTO phục vụ màn hình
+### 3.2. DTO Serving the Screen
 
 ~~~java
 package example.orders;
@@ -163,7 +163,7 @@ public record OrderCard(Long id, String customerName) {
 }
 ~~~
 
-### 3.3. Repository có các đường đọc để đối chiếu
+### 3.3. Repository with Read Paths to Compare
 
 ~~~java
 package example.orders;
@@ -208,9 +208,9 @@ public interface OrderRepository
 }
 ~~~
 
-Hai method trả List giúp minh họa khác biệt fetch plan; với dữ liệu lớn, caller vẫn cần giới hạn số root được đọc. Đường DTO phía dưới có phân trang ngay tại query.
+The two `List`-returning methods help illustrate fetch-plan differences; on large datasets, callers still need to bound the number of root records read. The DTO path below paginates directly in the query.
 
-### 3.4. Cách đọc có thể tạo truy vấn lặp
+### 3.4. A Read Pattern That Can Trigger Repeated Queries
 
 ~~~java
 package example.orders;
@@ -241,29 +241,29 @@ public class OrderLookup {
 }
 ~~~
 
-Transaction bao quanh cả query và mapping cho phép việc đọc lazy xảy ra trong phạm vi được quản lý. Nó không tự làm các lần đọc đó được gộp lại.
+A transaction wrapping both query and mapping allows lazy loading to occur within a managed scope. It does not automatically coalesce those reads together.
 
-Trong fixture lạnh với khách khác nhau, getter customer.name có thể kéo theo query phụ. Nếu tất cả đơn cùng một khách, cache trong persistence context có thể làm số query nhỏ hơn; fixture đó không đủ để bộc lộ trường hợp xấu.
+In a cold fixture with distinct customers, the `customer.name` getter can trigger auxiliary queries. If all orders share one customer, the persistence context cache can make the query count smaller; that fixture is insufficient to expose the worst case.
 
-Đổi quan hệ thành EAGER không phải giải pháp chung bảo đảm một query. Fetch strategy thực tế còn tùy đường query và provider. Xem [Fetching trong Hibernate ORM 6.6](https://docs.hibernate.org/orm/6.6/userguide/html_single/#fetching).
+Changing a relationship to `EAGER` is not a universal solution guaranteeing one query. Actual fetch strategies still depend on the query path and provider. See [Fetching in Hibernate ORM 6.6](https://docs.hibernate.org/orm/6.6/userguide/html_single/#fetching).
 
-## 4. Chọn biện pháp JPA theo dữ liệu cần dùng
+## 4. Choose the JPA Mitigation Based on Data Needed
 
-### 4.1. Entity graph khi cần entity cùng quan hệ
+### 4.1. Entity Graph When Entities Plus Relationships Are Needed
 
-Method `findWithCustomerByStatusOrderByIdAsc` khai báo customer là thuộc tính cần fetch cho đường đọc đó.
+`findWithCustomerByStatusOrderByIdAsc` declares `customer` as an attribute to fetch for that read path.
 
-Đây là cách thể hiện fetch plan tại một ca truy vấn thay vì đổi mọi nơi sử dụng entity. Spring Data JPA hỗ trợ graph được đặt tên và graph khai báo bằng `attributePaths`. Xem [Configuring Fetch- and LoadGraphs](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.entity-graph).
+This expresses a fetch plan at a specific query site instead of changing every place the entity is used. Spring Data JPA supports named graphs and graphs declared with `attributePaths`. See [Configuring Fetch- and LoadGraphs](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.entity-graph).
 
-Graph không phải cam kết portable rằng mọi provider luôn tạo đúng một SQL. Cần quan sát SQL và dữ liệu được tải trong cấu hình thực tế.
+A graph is not a portable guarantee that every provider always generates strictly one SQL statement. Observe the SQL and loaded data in the actual configuration.
 
-Khi dùng entity, vẫn cần cân nhắc độ rộng của Customer được nạp. Màn hình chỉ dùng name có thể không cần toàn bộ trạng thái khách.
+When using entities, still consider the width of the `Customer` being loaded. A screen needing only `name` may not need the entire customer state.
 
-### 4.2. DTO phẳng khi chỉ cần một read model nhỏ
+### 4.2. Flat DTO When Only a Small Read Model Is Needed
 
-Method `findCardsByStatus` chọn trực tiếp ID đơn và tên khách. Nó không cần dựng từng PurchaseOrder rồi gọi getter customer để tạo card.
+`findCardsByStatus` selects the order ID and customer name directly. It does not need to instantiate each `PurchaseOrder` and call the customer getter to build a card.
 
-Một service giới hạn kích thước trang:
+A service capping page size:
 
 ~~~java
 package example.orders;
@@ -290,7 +290,7 @@ public class OrderCardService {
 
         if (page < 0 || size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "Trang không hợp lệ hoặc vượt giới hạn");
+                    "Invalid page or page size exceeds limit");
         }
 
         return repository.findCardsByStatus(
@@ -300,49 +300,49 @@ public class OrderCardService {
 }
 ~~~
 
-Giới hạn 100 là chính sách minh họa của ứng dụng, cần chọn theo kích thước mỗi dòng và mục tiêu vận hành.
+The limit of 100 is an illustrative application policy, chosen based on row size and operational targets.
 
-`Page` có thể cần thêm query tính total. Nếu caller chỉ cần biết còn trang tiếp theo, cân nhắc `Slice` khi module và query tương ứng hỗ trợ. Không xóa total khỏi hợp đồng của caller chỉ để giảm một query. Các lựa chọn kết quả được mô tả trong [Query Methods Details của Commons](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/query-methods-details.html).
+`Page` may need an extra query to compute total count. If the caller only needs to know whether a next page exists, consider `Slice` when the module and corresponding query support it. Do not remove the total from the caller's contract merely to drop one query. Result options are described in [Query Methods Details in Commons](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/query-methods-details.html).
 
-### 4.3. Batch fetching khi vẫn cần đi qua entity
+### 4.3. Batch Fetching When You Still Must Go Through Entities
 
-Hibernate hỗ trợ batch fetching cho entity hoặc collection, chẳng hạn:
+Hibernate supports batch fetching for entities or collections, for example:
 
 ~~~java
 @org.hibernate.annotations.BatchSize(size = 32)
 ~~~
 
-Annotation được đặt trên entity hoặc vị trí collection thích hợp theo cấu hình. Nó cho phép tải nhiều proxy/collection chưa nạp trong một đợt, dựa vào các đối tượng liên quan đến session. Xem [API BatchSize](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/BatchSize.html).
+The annotation is placed on an entity or an appropriate collection site per configuration. It allows loading multiple unloaded proxies/collections in one batch based on objects associated with the session. See [BatchSize API](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/BatchSize.html).
 
-Đây là tối ưu của Hibernate, không phải khả năng chung bắt buộc của Commons. Nó giảm số lookup trong nhiều tình huống, nhưng không có nghĩa mọi đường đọc trở thành một query.
+This is a Hibernate optimization, not a mandatory generic capability of Commons. It reduces lookups in many situations, though it does not mean every read path becomes a single query.
 
-Cần chọn batch size theo giới hạn tham số, độ rộng dữ liệu và lượng đối tượng thực sự được dùng; không tăng vô hạn chỉ để làm số statement nhỏ đi.
+Choose batch size according to parameter limits, data width, and how many objects are actually used; do not increase it without bound just to make statement counts smaller.
 
-## 5. Không dùng join collection một cách máy móc
+## 5. Do Not Join Collections Mechanically
 
-Quan hệ to-one của ví dụ khác việc lấy đồng thời nhiều collection.
+The to-one relationship in the example differs from fetching multiple collections simultaneously.
 
-Nếu một đơn có nhiều dòng hàng và nhiều nhãn, join cả hai có thể nhân số dòng SQL. Ứng dụng nhận ít entity root sau khử trùng nhưng database và mạng vẫn phải xử lý tập dòng lớn.
+If an order has many line items and many tags, joining both can multiply SQL row counts. The application receives fewer root entities after deduplication, yet the database and network still have to process the large row set.
 
-Với phân trang root, fetch join collection còn có thể làm việc giới hạn ở backend không tương ứng với số root mong muốn. Không coi `distinct` là cách tự động sửa mọi vấn đề về phân trang hoặc lượng dữ liệu join.
+With root pagination, collection fetch joins can also prevent backend limits from matching the desired number of roots. Do not treat `distinct` as an automatic fix for every pagination or joined-data volume issue.
 
-Một hướng đọc hai giai đoạn:
+A two-phase read pattern:
 
 ~~~text
-1. Query trang ID root với filter và thứ tự ổn định.
-2. Query dữ liệu/quan hệ cần thiết cho tập ID đó.
-3. Ghép kết quả theo thứ tự của trang root.
+1. Query a page of root IDs with stable filters and ordering.
+2. Query the needed data/relationships for that set of IDs.
+3. Reassemble results in the order of the root page.
 ~~~
 
-Query thứ hai cần giữ phạm vi dữ liệu phù hợp, chẳng hạn tenant. Danh sách IN không tự giữ thứ tự của query thứ nhất.
+The second query must preserve appropriate data scoping, such as tenant isolation. An `IN` list does not automatically preserve the ordering of the first query.
 
-Hai giai đoạn cũng cần chính sách nhất quán dữ liệu nếu có cập nhật giữa các lần đọc. Số query có thể được giới hạn rõ hơn, nhưng không nên đổi hành vi nghiệp vụ một cách ngầm định.
+Two-phase reads also require a data consistency policy if updates happen between reads. Query count can be bounded more clearly, without silently altering business behavior.
 
-## 6. Projection không tự ngăn truy vấn lặp
+## 6. Projections Do Not Automatically Prevent Repeated Queries
 
-### 6.1. Getter lồng cần được đánh giá theo store
+### 6.1. Nested Getters Must Be Evaluated per Store
 
-Ví dụ hình dạng view:
+Example view shape:
 
 ~~~java
 public interface OrderView {
@@ -358,49 +358,49 @@ public interface OrderView {
 }
 ~~~
 
-Interface nhỏ không tự chứng minh query chỉ chọn một vài cột hoặc không có đọc thêm. Cách backing object được tạo và cách store xử lý quan hệ mới quyết định đường đọc.
+A small interface does not by itself prove the query selects only a few columns or avoids extra reads. How the backing object is created and how the store handles relationships determine the read path.
 
-Spring Data JPA giới hạn projection ở thuộc tính cấp trên cùng; property lồng cần join có thể làm phần quan hệ được materialize rộng hơn. Xem [Projections của Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/projections.html).
+Spring Data JPA limits projection narrowing to top-level properties; nested properties requiring joins can cause the related portion to be materialized more broadly. See [Spring Data JPA Projections](https://docs.spring.io/spring-data/jpa/reference/3.5/repositories/projections.html).
 
-### 6.2. Getter tính toán có thể chạm dữ liệu khác
+### 6.2. Computed Getters Can Touch Other Data
 
-Một open projection dùng biểu thức như target.customer.name có thể cần truy cập quan hệ của target. Một mapper gọi customerRepository.findById cho từng order cũng tạo lookup riêng dù DTO cuối cùng chỉ có hai field.
+An open projection using an expression like `target.customer.name` may need to access `target`'s relationship. A mapper calling `customerRepository.findById` for each order also creates individual lookups even though the final DTO has only two fields.
 
-Tương tự, Query by Example giúp mô tả điều kiện tìm kiếm; nó không phải tuyên bố về việc các quan hệ được fetch bằng một query.
+Likewise, Query by Example helps describe search criteria; it is not a declaration that relationships are fetched in a single query.
 
-Nếu projection chỉ nhằm phục vụ đọc, thường dễ kiểm soát hơn khi chọn read model phẳng cùng query rõ ràng cho những field cần thiết. Nếu cần view lồng, hãy đo cả lúc consumer truy cập nó.
+If a projection is solely for reading, it is usually easier to control by picking a flat read model with an explicit query for the needed fields. If a nested view is required, measure while the consumer actually accesses it.
 
-### 6.3. Phạm vi đo phải bao gồm sử dụng kết quả
+### 6.3. Measurement Scope Must Include Result Consumption
 
 ~~~text
-Bắt đầu đo
+Start measurement
     -> repository
-    -> truy cập getter cần dùng
-    -> mapper / serializer thực tế
-Kết thúc đo
+    -> accessing required getters
+    -> actual mapper / serializer
+End measurement
 ~~~
 
-Chỉ đếm đến thời điểm repository trả về có thể bỏ sót query phát sinh khi render response. Logging và công cụ debug gọi getter cũng có thể làm thay đổi thời điểm tải dữ liệu.
+Counting only until the repository returns can miss queries triggered while rendering the response. Logging and debug tools calling getters can also shift when data loads occur.
 
-Không dùng việc mở rộng thời gian sống của session để che lỗi đọc ngoài transaction như một bằng chứng rằng N+1 đã được giải quyết.
+Do not treat extending session lifetime to mask out-of-transaction read errors as proof that N+1 has been solved.
 
-## 7. MongoDB: xem cách tham chiếu được resolve
+## 7. MongoDB: Inspect How References Are Resolved
 
-### 7.1. Embedded data khác reference
+### 7.1. Embedded Data Differs from References
 
-Dữ liệu được embed trong document gốc có thể được đọc cùng document đó. Reference trỏ sang document khác cần được đánh giá theo cơ chế resolve và query thực tế.
+Data embedded inside the root document can be read along with that document. References pointing to other documents must be evaluated by actual resolution mechanisms and queries.
 
-Với DBRef, Spring Data MongoDB hỗ trợ eager/lazy resolution. Tài liệu khuyến nghị các reference trong collection cùng trỏ đến một MongoDB collection để có thể bulk load; reference đến collection khác nhau có thể phải resolve riêng.
+With `DBRef`, Spring Data MongoDB supports eager/lazy resolution. The documentation recommends that references in a collection point to the same MongoDB collection so they can be bulk loaded; references to different collections may have to resolve separately.
 
-Lazy chỉ trì hoãn thời điểm đọc đến lúc property được truy cập. Nó không tự gộp mọi reference của mọi root trong một request thành một lookup chung. Xem [Using DBRefs và Document References](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/mapping/document-references.html).
+Lazy resolution only defers the read until the property is accessed. It does not automatically coalesce every reference of every root in a request into a single shared lookup. See [Using DBRefs and Document References](https://docs.spring.io/spring-data/mongodb/reference/4.5/mongodb/mapping/document-references.html).
 
-`@DocumentReference` có cơ chế lookup riêng. Không chuyển nguyên dự đoán số query của JPA hoặc DBRef sang document reference mà chưa quan sát.
+`@DocumentReference` has its own lookup mechanism. Do not carry over query-count predictions from JPA or `DBRef` to `@DocumentReference` without observing it first.
 
-### 7.2. Lookup tường minh theo tập ID
+### 7.2. Explicit Lookup by ID Set
 
-Một hướng kiểm soát dễ thấy là đọc trang order chứa customerId, gom các ID khác nhau rồi lấy tên khách theo từng đợt.
+A straightforward way to bound reads is reading a page of orders containing `customerId`, collecting the distinct IDs, and loading customer names in batches.
 
-DTO dùng cho nhánh MongoDB, ở package riêng:
+DTO for the MongoDB branch, in a separate package:
 
 ~~~java
 package example.mongo;
@@ -411,7 +411,7 @@ public record CustomerName(@Id String id, String name) {
 }
 ~~~
 
-Adapter minh họa một đợt tối đa 100 ID:
+Adapter illustrating a batch of at most 100 IDs:
 
 ~~~java
 package example.mongo;
@@ -444,7 +444,7 @@ public class CustomerNameLookup {
 
         if (ids.size() > 100) {
             throw new IllegalArgumentException(
-                    "Mỗi đợt chỉ nhận tối đa 100 ID");
+                    "Each batch accepts at most 100 IDs");
         }
 
         Query query = Query.query(
@@ -461,91 +461,91 @@ public class CustomerNameLookup {
 }
 ~~~
 
-Ví dụ giả định collection customers lưu ID chuỗi và tenantId theo mapping trên. Con số 100 là giới hạn minh họa, không phải giới hạn chung của MongoDB.
+This example assumes the `customers` collection stores string IDs and `tenantId` matching the mapping above. The number 100 is an illustrative cap, not a general MongoDB limit.
 
-Caller tạo Map từ ID sang tên rồi ghép lại theo thứ tự danh sách order ban đầu. Không dựa vào thứ tự kết quả của truy vấn IN. Cũng cần quyết định rõ khi reference không còn tồn tại: bỏ dòng, để giá trị thiếu hoặc trả lỗi theo hợp đồng nghiệp vụ.
+The caller builds a `Map` from ID to name and reassembles results in the original order list order. Do not rely on the result ordering of an `IN` query. Also decide explicitly how to handle missing references: omit the row, supply a fallback, or return an error per business contract.
 
-Nếu số ID vượt một đợt, chia thành các đợt có giới hạn. Số lookup khi đó phụ thuộc số đợt và số ID khác nhau, thay vì một query riêng cho mỗi order.
+If the ID count exceeds one batch, split into bounded batches. The lookup count then depends on batch count and distinct ID count rather than one separate query per order.
 
-### 7.3. Aggregation hoặc read model khi phù hợp
+### 7.3. Aggregation or Read Models When Appropriate
 
-MongoDB có `$lookup` để kết hợp dữ liệu từ collection khác trong aggregation. Nó có thể thay các lookup phía ứng dụng bằng xử lý phía server, nhưng vẫn cần đánh giá điều kiện lọc, index, lượng document và kết quả trung gian.
+MongoDB provides `$lookup` to combine data from another collection inside an aggregation pipeline. It can replace application-side lookups with server-side processing, yet filter conditions, indexes, document volumes, and intermediate results still need evaluation.
 
-Xem [tài liệu $lookup của MongoDB](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/). Một aggregation command không đồng nghĩa chi phí backend luôn thấp hơn mọi phương án khác.
+See [MongoDB $lookup documentation](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/). A single aggregation command does not mean backend cost is always lower than every alternative.
 
-Một lựa chọn khác là lưu thông tin hiển thị ngay trên order/read model. Khi đó phải xác định tên khách là snapshot lúc tạo đơn hay phải phản ánh tên hiện tại. Nếu cần dữ liệu hiện tại, còn có chi phí và độ trễ đồng bộ.
+Another option is storing display information directly on the order/read model. You must then decide whether the customer name is a snapshot at order creation time or must reflect the current name. If current data is needed, there are also synchronization costs and lag.
 
-Không thay đổi ý nghĩa dữ liệu chỉ để loại một lookup khỏi đường đọc.
+Do not change data semantics solely to remove one lookup from the read path.
 
-## 8. JDBC và R2DBC cần cách phân tích riêng
+## 8. JDBC and R2DBC Require Separate Analysis
 
-### 8.1. Spring Data JDBC tải aggregate theo mô hình của nó
+### 8.1. Spring Data JDBC Loads Aggregates According to Its Own Model
 
-Không dùng giả định lazy session của JPA để phân tích mọi repository JDBC. Trong cách tải truyền thống, root có entity được tham chiếu trong aggregate có thể cần các statement riêng để tải đầy đủ.
+Do not use JPA's lazy-session assumptions to analyze every JDBC repository. In traditional loading, an aggregate root with referenced entities may require separate statements to load completely.
 
-Spring Data JDBC có Single Query Loading, nhưng khả năng này phụ thuộc phiên bản, cấu trúc aggregate, dialect, loại find method và việc bật cấu hình. Với dòng 3.5, không được suy rằng mọi derived query hoặc annotated query đều sử dụng nó.
+Spring Data JDBC has Single Query Loading, though this capability depends on version, aggregate structure, dialect, find method kind, and configuration being enabled. In the 3.5 line, do not assume every derived or annotated query uses it.
 
-Khi điều kiện không phù hợp, có thể quay về cơ chế tải mặc định. Xem [Loading Aggregates của Spring Data JDBC](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/entity-persistence.html).
+When conditions do not match, it may fall back to the default loading mechanism. See [Spring Data JDBC Loading Aggregates](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/entity-persistence.html).
 
-Với màn hình chỉ cần một phần dữ liệu, một query/read model rõ ràng có thể phù hợp hơn việc tải aggregate đầy đủ rồi bỏ phần lớn dữ liệu.
+For screens needing only part of the data, an explicit query/read model may fit better than loading the entire aggregate and discarding most fields.
 
-### 8.2. R2DBC: bất đồng bộ không tự giảm số query
+### 8.2. R2DBC: Asynchrony Does Not Automatically Reduce Query Count
 
-Một pipeline gọi customerRepository.findById cho mỗi order vẫn tạo các thao tác lookup tương ứng khi được thực thi.
+A pipeline calling `customerRepository.findById` for each order still generates the corresponding lookup operations when executed.
 
-Giới hạn concurrency giúp kiểm soát số lookup đồng thời; nó không tự đổi các lookup đó thành một câu IN. Tăng concurrency có thể làm tổng thời gian giảm trong một phép đo nhỏ nhưng tăng tải backend hoặc connection pool.
+Bounding concurrency controls how many lookups run concurrently; it does not automatically merge those lookups into a single `IN` statement. Increasing concurrency can lower total duration in a small measurement while increasing backend or connection-pool load.
 
-Khi cần gom theo đợt, lựa chọn gồm query join/projection phù hợp, gom ID theo cửa sổ có giới hạn rồi lookup, hoặc read model đã có dữ liệu cần đọc.
+When batching is needed, options include an appropriate join/projection query, grouping IDs over a bounded window before looking them up, or a read model already containing the needed data.
 
-Cần kiểm soát cả kích thước buffer và số đợt đồng thời. Gom toàn bộ một luồng không giới hạn vào bộ nhớ để “batch một lần” tạo ra một vấn đề khác.
+Control both buffer size and concurrent batch count. Buffering an entire unbounded stream in memory just to "batch once" creates a different problem.
 
-R2DBC thực thi các thao tác được mô tả bởi publisher khi có subscription. Phạm vi đo phải bao gồm việc tiêu thụ kết quả. Xem [Persisting Entities của Spring Data R2DBC](https://docs.spring.io/spring-data/relational/reference/3.5/r2dbc/entity-persistence.html).
+R2DBC executes the operations described by a publisher upon subscription. Measurement scope must include consuming the results. See [Spring Data R2DBC Persisting Entities](https://docs.spring.io/spring-data/relational/reference/3.5/r2dbc/entity-persistence.html).
 
-## 9. Đặt ngân sách theo một ca sử dụng có giới hạn
+## 9. Set Budgets Around a Bounded Use Case
 
-Một ngân sách hữu ích phải chỉ rõ đầu vào và phạm vi đo.
+A useful budget must specify inputs and measurement scope.
 
-Ví dụ thiết kế:
+Design examples:
 
-| Đường đọc | Giới hạn dữ liệu | Ngân sách cần xác minh |
+| Read Path | Data Bound | Budget to Verify |
 | --- | --- | --- |
-| DTO JPA của ví dụ | Tối đa 100 order/trang | Query nội dung và query total nếu cần, không lookup customer theo từng dòng |
-| Entity JPA có batch | Số root và số quan hệ được giới hạn | Số đợt fetch phù hợp, không tăng như lookup riêng từng ID |
-| MongoDB lookup tường minh | Root page và tối đa 100 ID/đợt | Query root cộng các đợt lookup, có tính đến cursor/command theo cách đo |
-| JDBC read model | Tập field và số dòng giới hạn | Statement được quan sát tương ứng thiết kế query |
-| R2DBC theo cửa sổ | Window size và concurrency xác định | Số lookup theo đợt, buffer và tải đồng thời có giới hạn |
+| Example JPA DTO | Max 100 orders/page | Content query and total query if needed; no per-row customer lookup |
+| JPA entity with batching | Bounded root count and relationships | Appropriate fetch batch count; does not scale like individual per-ID lookups |
+| Explicit MongoDB lookup | Root page and max 100 IDs/batch | Root query plus lookup batches, accounting for cursor/commands per measurement method |
+| JDBC read model | Bounded field set and row count | Observed statements match query design |
+| Windowed R2DBC | Defined window size and concurrency | Bounded batched lookups, buffers, and concurrent load |
 
-Đây là các tiêu chí thiết kế, không phải kết quả đã đo.
+These are design criteria, not measured results.
 
-Ngoài số query, nên ghi nhận:
+Beyond query count, record:
 
-- Số dòng/document và lượng dữ liệu trả về.
-- Độ rộng kết quả join và bộ nhớ trong ứng dụng.
-- Thời gian thực thi backend và thời gian toàn bộ request.
-- Mức sử dụng connection pool, CPU và tần suất gọi backend.
+- Rows/documents and data volume returned.
+- Width of joined results and application memory.
+- Backend execution time and full request duration.
+- Connection pool utilization, CPU, and backend call frequency.
 
-Index giúp một truy vấn lookup chạy hiệu quả hơn nhưng không tự loại các lần gọi lookup lặp. Ngược lại, giảm số query bằng một join quá rộng có thể làm tổng công việc tăng lên.
+Indexes help a lookup query run more efficiently, yet do not automatically eliminate repeated lookup calls. Conversely, reducing query count via an overly wide join can increase total work.
 
-Nếu caller không cần total, cân nhắc hợp đồng không đếm tổng. Nếu caller cần total, hãy đo và tối ưu query tính tổng thay vì bỏ nó ngầm.
+If the caller does not need a total count, consider a non-counting contract. If the caller needs a total, measure and optimize the count query rather than dropping it silently.
 
-## 10. Kiểm tra ngân sách query bằng integration test
+## 10. Verify Query Budgets with Integration Tests
 
-### 10.1. Tạo fixture có khả năng bộc lộ N+1
+### 10.1. Build Fixtures Capable of Exposing N+1
 
-Cần ít nhất hai kiểu fixture:
+At least two fixture shapes are needed:
 
-1. Nhiều order trỏ đến các customer khác nhau.
-2. Nhiều order dùng chung một số customer.
+1. Many orders pointing to distinct customers.
+2. Many orders sharing a few customers.
 
-Kiểu thứ nhất giúp phát hiện số lookup tăng theo N. Kiểu thứ hai giúp hiểu tác động của K và cache. Với collection, còn cần dữ liệu có số phần tử con khác nhau để phát hiện join làm nhân dòng.
+The first exposes lookups scaling with N. The second reveals the effect of K and caching. For collections, also include records with varying child counts to detect row-multiplying joins.
 
-Flush fixture, clear persistence context rồi mới bắt đầu đo. Nếu tạo entity và đọc tiếp trong cùng context mà không clear, cache có thể làm vấn đề bị che khuất.
+Flush the fixture and clear the persistence context before starting measurement. Creating entities and reading them in the same context without clearing allows caching to hide the issue.
 
-Nên kiểm tra trạng thái lạnh và trạng thái cache ấm riêng. Cache ấm là một tình huống vận hành, không phải bằng chứng rằng trường hợp lạnh đã được giới hạn.
+Test cold state and warm-cache state separately. A warm cache is one operational scenario, not proof that the cold case is bounded.
 
-### 10.2. Ví dụ kiểm tra DTO JPA của bài
+### 10.2. Example Testing This Lesson's JPA DTO
 
-Với Hibernate 6.6, `Statistics` có thể cung cấp số prepared statement được tạo. Bộ đếm thuộc toàn bộ SessionFactory, nên ví dụ cần môi trường test cô lập, không có công việc khác chạy đồng thời trên cùng factory.
+With Hibernate 6.6, `Statistics` can report the number of prepared statements created. The counter spans the entire `SessionFactory`, so the example requires an isolated test environment with no other work running concurrently on the same factory.
 
 ~~~java
 package example.orders;
@@ -618,51 +618,51 @@ class OrderCardQueryBudgetTest {
 }
 ~~~
 
-Ví dụ giả định database test riêng, không có seed hoặc callback thêm query ngoài mô hình tối thiểu.
+The example assumes an isolated test database with no extra seeding or callbacks adding queries outside the minimal model.
 
-Budget 1–2 statement dành riêng cho query DTO đơn giản và countQuery đã khai báo, sau khi fixture được flush. Nó không phải budget chung cho mọi method trả Page.
+The 1–2 statement budget applies specifically to the simple DTO query and declared `countQuery` after flushing the fixture. It is not a universal budget for every `Page`-returning method.
 
-Assertion yêu cầu có statement thật, tránh thành công vô nghĩa khi không quan sát được truy vấn. Các giá trị DTO cũng được kiểm tra để không đạt budget bằng cách trả thiếu dữ liệu.
+The assertion requires at least one real statement, avoiding vacuous passes when queries go unobserved. DTO values are also checked so the budget is not met by returning missing data.
 
-API và phạm vi thống kê được mô tả trong [Statistics của Hibernate](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html).
+The statistics API and scope are described in [Hibernate Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html).
 
-### 10.3. Hiểu giới hạn phép đo
+### 10.3. Understand Measurement Limits
 
-Prepared statement count không phải số byte đọc, số dòng join hoặc tổng số vòng TCP. Nó có thể bao gồm các statement khác nếu phạm vi đo không được cô lập.
+Prepared statement count is not bytes read, joined rows, or total TCP round trips. It can also include unrelated statements if the measurement scope is not isolated.
 
-Không dùng bộ đếm toàn cục để gán chi phí cho từng request trong một phép đo có nhiều request chạy đồng thời. Khi đó cần tracing hoặc công cụ ghi nhận theo phạm vi phù hợp.
+Do not use a global counter to attribute costs to individual requests in a run with many concurrent requests. In that case, use tracing or properly scoped instrumentation.
 
-Với MongoDB, dùng quan sát command/driver hoặc công cụ backend tương ứng, phân biệt query quan hệ với getMore và command ngoài ca đọc. Với R2DBC, dùng công cụ của driver/backend và chờ pipeline hoàn tất trước khi kết luận.
+With MongoDB, use command/driver observation or corresponding backend tools, distinguishing relationship queries from `getMore` and non-read commands. With R2DBC, use driver/backend tools and wait for pipeline completion before drawing conclusions.
 
-Một unit test dùng mock repository không thể chứng minh số query của đường persistence thật.
+A unit test using a mock repository cannot prove query counts on a real persistence path.
 
-## 11. Những cách sửa dễ làm vấn đề chuyển chỗ
+## 11. Fixes That Easily Shift the Problem Elsewhere
 
-| Cách sửa | Điều cần kiểm tra lại |
+| Fix | What Must Be Re-Checked |
 | --- | --- |
-| Đổi mọi quan hệ sang EAGER | Có query phụ hoặc tải nhiều dữ liệu không cần thiết không |
-| Thêm fetch graph | Query thực tế, độ rộng entity và số root được đọc |
-| Join nhiều collection | Số dòng trung gian, trùng root và phân trang |
-| Đổi sang nested projection | Getter có kéo dữ liệu quan hệ hoặc join rộng không |
-| Thêm cache | Trường hợp cache lạnh, invalidation và độ mới dữ liệu |
-| Tăng reactive concurrency | Số query tổng, pool và tải backend |
-| Gom tất cả ID thành một batch | Giới hạn tham số, kích thước request và bộ nhớ |
-| Chuyển lookup vào serializer | Query có bị đẩy ra ngoài phạm vi đo không |
-| Thay Page bằng List | Caller có mất thông tin hoặc giới hạn kết quả không |
-| Embed/denormalize dữ liệu | Ngữ nghĩa snapshot và cơ chế đồng bộ |
-| Thêm index cho từng lookup | Chi phí từng query giảm nhưng số lần gọi có còn tăng theo N không |
+| Switch all relationships to `EAGER` | Are there auxiliary queries or unnecessary data loads? |
+| Add fetch graphs | Actual SQL, entity width, and number of roots read |
+| Join multiple collections | Intermediate row counts, duplicate roots, and pagination |
+| Switch to nested projections | Do getters pull in relationship data or wide joins? |
+| Add caching | Cold-cache cases, invalidation, and data freshness |
+| Increase reactive concurrency | Total query count, pool pressure, and backend load |
+| Combine all IDs into one batch | Parameter limits, request size, and memory |
+| Move lookup into serializer | Was the query merely pushed outside the measurement scope? |
+| Replace `Page` with `List` | Did the caller lose metadata or result bounds? |
+| Embed/denormalize data | Snapshot semantics and synchronization mechanism |
+| Add an index for each lookup | Individual query cost drops, yet do call counts still grow with N? |
 
-Một callback auditing hoặc fragment cũng có thể đọc thêm dữ liệu theo từng đối tượng. Nếu log cho thấy query bất ngờ không khớp quan hệ đang xem, cần kiểm tra những đường đó thay vì chỉ sửa annotation fetch.
+An auditing callback or fragment can also read additional data per object. If logs show unexpected queries that do not match the relationship being examined, inspect those paths instead of only tweaking fetch annotations.
 
-## 12. Quy trình giới hạn truy vấn lặp
+## 12. Process for Limiting Repeated Queries
 
-1. Xác định chính xác dữ liệu caller cần và số root tối đa cho một lần đọc.
-2. Đo từ repository đến hết phần sử dụng kết quả, nhận diện các lookup lặp cùng tham số khác nhau.
-3. Tách chi phí đọc root, metadata trang, quan hệ và logic bổ sung.
-4. Chọn DTO/query phẳng, fetch plan, batch lookup, aggregation hoặc read model theo khả năng của store.
-5. Kiểm tra lại số query, số dòng/document, kích thước dữ liệu và hành vi phân trang.
-6. Giữ integration test với nhiều customer khác nhau và kích thước dữ liệu đủ phân biệt cách đọc tuyến tính với cách đọc theo đợt.
+1. Identify the exact data callers need and the maximum root count per read.
+2. Measure from the repository through full result consumption, spotting repeated lookups with varying parameters.
+3. Separate costs of root reading, page metadata, relationships, and extra logic.
+4. Choose a flat DTO/query, fetch plan, batch lookup, aggregation, or read model according to store capabilities.
+5. Re-verify query counts, row/document counts, data size, and pagination behavior.
+6. Keep integration tests with distinct customers and data sizes large enough to distinguish linear reading from batched reading.
 
-Với JPA, biện pháp có thể nằm ở query, entity graph hoặc batch fetching. Với MongoDB, cần xem reference resolution, lookup theo tập ID, aggregation hoặc mô hình document. Với JDBC/R2DBC, cần dựa vào cách tải aggregate, query và pipeline của module đang dùng.
+With JPA, solutions may live in queries, entity graphs, or batch fetching. With MongoDB, examine reference resolution, ID-set lookups, aggregations, or document modeling. With JDBC/R2DBC, rely on the aggregate loading, queries, and pipelines of the module in use.
 
-Abstraction repository và projection giúp biểu đạt đường đọc, nhưng giới hạn truy vấn lặp chỉ được xác nhận bằng hành vi thực tế của store trong ca sử dụng đã xác định.
+Repository and projection abstractions help express read paths, yet bounding repeated queries is only confirmed by actual store behavior in the defined use case.

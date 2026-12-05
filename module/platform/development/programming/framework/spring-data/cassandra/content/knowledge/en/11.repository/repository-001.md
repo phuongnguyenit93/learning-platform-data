@@ -1,12 +1,12 @@
-# Định nghĩa CassandraRepository với entity và kiểu khóa
+# Defining CassandraRepository with Entity and Key Types
 
-**`CassandraRepository`** là giao diện repository của **Spring Data Cassandra** để thực hiện các thao tác truy cập Apache Cassandra trên những entity đã được ánh xạ. Khi khai báo `CassandraRepository<Entity, Id>`, hai kiểu generic phải tương ứng với **kiểu entity** và **kiểu khóa chính đầy đủ** của entity đó. Chọn sai `Id` thường dẫn đến lỗi mapping hoặc cách sử dụng repository không đúng với mô hình partition của Cassandra.
+**`CassandraRepository`** is the **Spring Data Cassandra** repository interface for performing Apache Cassandra access operations on mapped entities. When declaring `CassandraRepository<Entity, Id>`, the two generic types must correspond to the **entity type** and its **full primary key type**. Choosing the wrong `Id` often leads to mapping errors or repository usage that does not fit Cassandra's partition model.
 
-Bài thuộc chương **Repository** trong module **SPRING_DATA_CASSANDRA**. Chúng ta sẽ khai báo repository cho bảng có khóa đơn và khóa ghép, giải thích `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, cách thực thi CRUD và truy vấn CQL đúng partition key. Những ví dụ dùng Java, Spring Data Cassandra và một keyspace `commerce` giả định đã tồn tại.
+This lesson belongs to the **Repository** chapter in the **SPRING_DATA_CASSANDRA** module. We will declare repositories for single-key and composite-key tables, explain `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn`, cover CRUD execution, and write CQL queries with the proper partition key. The examples use Java, Spring Data Cassandra, and assume an existing `commerce` keyspace.
 
-## 1. Hiểu đúng hai tham số của `CassandraRepository<Entity, Id>`
+## 1. Understanding the Two Parameters of `CassandraRepository<Entity, Id>`
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -16,34 +16,34 @@ public interface ProductRepository
 }
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `ProductRepository` | Giao diện do ứng dụng định nghĩa. | Một repository phục vụ bảng sản phẩm. |
-| `ProductById` | Entity ánh xạ bằng `@Table` đến một bảng Cassandra. | Bảng `products_by_id`. |
-| `UUID` | **Kiểu Java của primary key đầy đủ** trên entity. | Trường khóa `product_id uuid`. |
-| Các phương thức kế thừa | Thao tác như `save`, `findById`, `existsById`, `deleteById`. | Làm việc theo định danh hàng. |
-| Method query tùy chỉnh | Phương thức bổ sung bằng `@Query` hoặc query derivation phù hợp. | Đọc các hàng trong một partition. |
+| `ProductRepository` | Application-defined interface. | A repository serving the products table. |
+| `ProductById` | Entity mapped with `@Table` to a Cassandra table. | Table `products_by_id`. |
+| `UUID` | **Java type of the full primary key** on the entity. | Key field `product_id uuid`. |
+| Inherited methods | Operations such as `save`, `findById`, `existsById`, `deleteById`. | Work by row identifier. |
+| Custom query methods | Additional methods using `@Query` or suitable query derivation. | Read rows within a partition. |
 
-**Điểm dễ nhầm:** `Id` không phải kiểu của một cột bất kỳ, cũng không nhất thiết là kiểu của *một thành phần partition key*. Với bảng có **composite primary key**, `Id` thường là một **lớp khóa gồm toàn bộ các cột primary key**, kể cả clustering columns.
+**Common point of confusion:** `Id` is not the type of an arbitrary column, nor is it necessarily the type of *a single partition key component*. For a table with a **composite primary key**, `Id` is typically a **key class containing all primary key columns**, including clustering columns.
 
-Một entity có thể dùng partition key đơn nhưng vẫn có full primary key gồm nhiều cột:
+An entity may use a single partition key yet still have a multi-column full primary key:
 
 ```sql
--- Partition key chỉ có customer_id.
+-- Partition key has only customer_id.
 PRIMARY KEY (customer_id, created_at, order_id)
 
--- Partition key ghép gồm tenant_id + event_day.
+-- Composite partition key consisting of tenant_id + event_day.
 PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)
 ```
 
-Với cả hai trường hợp, nếu full primary key gồm nhiều cột thì kiểu `Id` của repository cần đại diện **đúng full primary key**. Ngược lại, khi `PRIMARY KEY (product_id)` chỉ gồm một cột, dùng trực tiếp `UUID` là hợp lý.
+In both cases, if the full primary key has multiple columns, the repository's `Id` type needs to represent the **exact full primary key**. Conversely, when `PRIMARY KEY (product_id)` has only one column, using `UUID` directly is appropriate.
 
-## 2. Bảng khóa đơn: một entity, một kiểu ID đơn giản
+## 2. Single-Key Table: One Entity, One Simple ID Type
 
-Yêu cầu nghiệp vụ: lấy thông tin sản phẩm theo `product_id`. Thiết kế bảng theo truy vấn đó:
+Business requirement: fetch product details by `product_id`. Design the table around that query:
 
 ```sql
--- Giả định keyspace commerce đã tồn tại.
+-- Assume the commerce keyspace already exists.
 CREATE TABLE commerce.products_by_id (
     product_id uuid PRIMARY KEY,
     product_name text,
@@ -61,9 +61,9 @@ INSERT INTO commerce.products_by_id (
 );
 ```
 
-Ở đây `product_id` là toàn bộ primary key và cũng là partition key đơn. Với câu `SELECT ... WHERE product_id = ?`, Cassandra có đủ thông tin để tính token và tìm những replica giữ partition tương ứng.
+Here, `product_id` is the entire primary key as well as the single partition key. With `SELECT ... WHERE product_id = ?`, Cassandra has enough information to compute the token and locate the replicas holding the corresponding partition.
 
-### 2.1. Định nghĩa entity bằng `@Table` và `@PrimaryKey`
+### 2.1. Defining the Entity with `@Table` and `@PrimaryKey`
 
 ```java
 import java.math.BigDecimal;
@@ -105,14 +105,14 @@ public class ProductById {
 }
 ```
 
-- `@Table("products_by_id")` chọn bảng CQL.
-- `@PrimaryKey("product_id")` chỉ định một trường Java vừa là khóa chính đầy đủ vừa là khóa partition.
-- `@Column` ánh xạ tên Java kiểu camelCase sang tên cột CQL kiểu snake_case.
-- `UUID` khớp cột CQL `uuid`; `BigDecimal` phù hợp với `decimal`.
+- `@Table("products_by_id")` selects the CQL table.
+- `@PrimaryKey("product_id")` designates a single Java field as both the full primary key and the partition key.
+- `@Column` maps camelCase Java names to snake_case CQL column names.
+- `UUID` matches the CQL `uuid` column; `BigDecimal` fits `decimal`.
 
-Spring Data không biến một cột thường thành partition key chỉ vì tên thuộc tính là `id`. **Schema CQL và metadata mapping phải khớp nhau.**
+Spring Data does not turn a regular column into a partition key merely because the property is named `id`. **The CQL schema and mapping metadata must match.**
 
-### 2.2. Định nghĩa repository
+### 2.2. Defining the Repository
 
 ```java
 import java.util.UUID;
@@ -123,9 +123,9 @@ public interface ProductRepository
 }
 ```
 
-Không cần tự viết phương thức `findById` hay lớp triển khai cho CRUD cơ bản. Spring Data tạo repository proxy khi cấu hình repository scanning phù hợp.
+There is no need to write `findById` or an implementation class yourself for basic CRUD. Spring Data creates the repository proxy when appropriate repository scanning is configured.
 
-Ví dụ sử dụng trong service:
+Usage example in a service:
 
 ```java
 import java.math.BigDecimal;
@@ -160,24 +160,24 @@ public class ProductService {
 }
 ```
 
-ID được tạo ở tầng ứng dụng với `UUID.randomUUID()`; Cassandra không tự cấp số ID tăng dần kiểu `AUTO_INCREMENT`. Trong production, cần có quy tắc sinh ID, kiểm tra dữ liệu và quyền truy cập phù hợp.
+IDs are generated at the application layer with `UUID.randomUUID()`; Cassandra does not automatically generate auto-incrementing numeric IDs like `AUTO_INCREMENT`. In production, appropriate ID generation rules, data validation, and access controls are required.
 
-### 2.3. `save` là thao tác upsert theo semantics Cassandra
+### 2.3. `save` Is an Upsert Operation with Cassandra Semantics
 
-Một điểm khác với JDBC/JPA là lệnh `INSERT` trong Cassandra thường mang nghĩa **upsert**: ghi dữ liệu vào hàng theo primary key, và có thể cập nhật giá trị nếu khóa đã tồn tại. Không nên mặc định coi `repository.save(entity)` là lệnh “tạo mới hoặc báo lỗi nếu trùng ID”.
+One difference from JDBC/JPA is that `INSERT` in Cassandra generally has **upsert** semantics: it writes data to a row by primary key, and can update values if the key already exists. You should not assume `repository.save(entity)` means "insert new or throw an error on duplicate ID".
 
-| Nhu cầu | Điều cần hiểu |
+| Requirement | What to Understand |
 | --- | --- |
-| Lưu sản phẩm theo `product_id` | `save` sử dụng metadata khóa để ghi hàng tương ứng. |
-| Chỉ tạo khi ID chưa tồn tại | Cần thao tác điều kiện như `INSERT ... IF NOT EXISTS`/lightweight transaction (LWT) nếu nghiệp vụ thực sự đòi hỏi. |
-| Kiểm tra `existsById` rồi `save` | Hai request riêng có thể bị ghi xen giữa; **không tạo bảo đảm nguyên tử**. |
-| Ghi một phần entity | Cần hiểu cách mapper xử lý cột không có giá trị, `null`, tombstone và TTL; đừng dựa vào `save` như “PATCH chỉ những field đã đổi”. |
+| Save a product by `product_id` | `save` uses the key metadata to write the corresponding row. |
+| Create only if the ID does not exist | Conditional operations like `INSERT ... IF NOT EXISTS` / lightweight transactions (LWT) are needed if the business logic truly requires it. |
+| Check `existsById` then `save` | Two separate requests can interleave writes; **this does not provide an atomic guarantee**. |
+| Write a partial entity | You must understand how the mapper handles unset fields, `null`, tombstones, and TTL; do not rely on `save` as "PATCH only changed fields". |
 
-Các hành vi chi tiết của `save`, chiến lược insert/update và ghi giá trị `null` phụ thuộc phiên bản/cấu hình Spring Data. Trước khi xử lý cập nhật một phần hoặc concurrency, hãy xác định CQL thực tế và dùng API phù hợp như `CassandraTemplate` hoặc truy vấn CQL được kiểm soát.
+Detailed behaviors of `save`, insert/update strategies, and writing `null` values depend on the Spring Data version and configuration. Before handling partial updates or concurrency, verify the actual CQL and use an appropriate API such as `CassandraTemplate` or controlled CQL queries.
 
-## 3. Khóa ghép: kiểu `Id` phải chứa toàn bộ primary key
+## 3. Composite Key: The `Id` Type Must Contain the Full Primary Key
 
-Xét bài toán log sự kiện của nhiều tenant. Ứng dụng thường hỏi “20 sự kiện mới nhất của tenant X trong ngày D”. Bảng sau dùng **partition key ghép** `(tenant_id, event_day)` để giới hạn phạm vi đọc, còn `occurred_at` và `event_id` là clustering columns:
+Consider a multi-tenant event log problem. The application often asks for "the 20 latest events of tenant X on day D". The table below uses a **composite partition key** `(tenant_id, event_day)` to bound the read scope, while `occurred_at` and `event_id` are clustering columns:
 
 ```sql
 CREATE TABLE commerce.events_by_tenant_day (
@@ -191,19 +191,19 @@ CREATE TABLE commerce.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Phân tích:
+Breakdown:
 
-| Cột | Vai trò trong primary key | Cách dùng |
+| Column | Role in Primary Key | Usage |
 | --- | --- | --- |
-| `tenant_id` | Partition key, thành phần 1 | Xác định tenant. |
-| `event_day` | Partition key, thành phần 2 | Chia partition theo ngày. |
-| `occurred_at` | Clustering column, vị trí 1 | Sắp xếp sự kiện trong partition. |
-| `event_id` | Clustering column, vị trí 2 | Phân biệt các sự kiện cùng timestamp. |
-| `event_type`, `payload` | Cột thường | Lưu thông tin nghiệp vụ. |
+| `tenant_id` | Partition key, component 1 | Identifies the tenant. |
+| `event_day` | Partition key, component 2 | Partitions data by day. |
+| `occurred_at` | Clustering column, position 1 | Orders events within the partition. |
+| `event_id` | Clustering column, position 2 | Distinguishes events with the same timestamp. |
+| `event_type`, `payload` | Regular columns | Store business information. |
 
-**Full primary key** gồm bốn cột. Do vậy, không khai báo `CassandraRepository<TenantEvent, String>` chỉ vì `tenant_id` là `String`, và cũng không khai báo repository ID là `LocalDate` chỉ vì có `event_day`.
+The **full primary key** consists of four columns. Therefore, do not declare `CassandraRepository<TenantEvent, String>` just because `tenant_id` is a `String`, and do not declare the repository ID as `LocalDate` just because `event_day` is present.
 
-### 3.1. Khai báo `@PrimaryKeyClass`
+### 3.1. Declaring `@PrimaryKeyClass`
 
 ```java
 import java.io.Serializable;
@@ -276,11 +276,11 @@ public class TenantEventKey implements Serializable {
 }
 ```
 
-`@PrimaryKeyColumn` đánh dấu từng cột là `PARTITIONED` hoặc `CLUSTERED`. `ordinal` xác định thứ tự các cột trong khóa; kiểu Java cần tương thích với `text`, `date`, `timestamp` và `uuid`. Với khóa dạng class, `equals` và `hashCode` dựa trên toàn bộ thành phần giúp các thao tác so sánh định danh trong ứng dụng nhất quán.
+`@PrimaryKeyColumn` marks each column as `PARTITIONED` or `CLUSTERED`. `ordinal` defines the column order within the key; Java types need to be compatible with `text`, `date`, `timestamp`, and `uuid`. For key classes, `equals` and `hashCode` based on all components keep identifier comparisons consistent across the application.
 
-CQL ở trên có `CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)`. Nếu dự án dùng cơ chế **tự sinh schema từ annotation** thay vì migration CQL, cần khai báo/kiểm tra thuộc tính thứ tự clustering thích hợp với phiên bản Spring Data. Ví dụ này giả định bảng đã được tạo bằng CQL đúng schema.
+The CQL above has `CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)`. If the project uses **schema auto-generation from annotations** instead of CQL migrations, you must declare and verify the clustering ordering attributes appropriate for your Spring Data version. This example assumes the table has already been created with CQL matching the schema.
 
-### 3.2. Entity chứa một trường `@PrimaryKey`
+### 3.2. Entity Containing a Single `@PrimaryKey` Field
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -314,9 +314,9 @@ public class TenantEvent {
 }
 ```
 
-Mặc dù trong Java entity chỉ có **một field tên `key`**, nó chứa đủ bốn thành phần tạo thành full primary key trong Cassandra. Lớp `TenantEventKey` có thể được truyền trực tiếp vào `repository.findById(key)`.
+Even though the Java entity only has **one field named `key`**, it holds all four components forming the full primary key in Cassandra. `TenantEventKey` can be passed directly into `repository.findById(key)`.
 
-### 3.3. Repository có ID là lớp khóa
+### 3.3. Repository Using the Key Class as ID
 
 ```java
 import java.time.LocalDate;
@@ -333,12 +333,12 @@ public interface TenantEventRepository
 }
 ```
 
-Hai phương thức phục vụ **hai kiểu truy vấn khác nhau**:
+The two methods serve **two different query patterns**:
 
-- `findById(fullKey)`: cần đủ **tenant ID, ngày, timestamp và event ID** để định vị một *hàng*.
-- `findRecentInDay(tenantId, day)`: chỉ cần đủ **partition key ghép**, có thể trả **nhiều hàng** trong partition theo thứ tự clustering đã khai báo; dùng `LIMIT 20` để giới hạn số hàng.
+- `findById(fullKey)`: requires all of **tenant ID, day, timestamp, and event ID** to locate a single *row*.
+- `findRecentInDay(tenantId, day)`: only requires the full **composite partition key**, and can return **multiple rows** within the partition in the declared clustering order; `LIMIT 20` caps the number of rows.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 import java.time.Instant;
@@ -371,38 +371,38 @@ public class TenantEventService {
 }
 ```
 
-Các class `public` trong ví dụ được trình bày theo từng khối cho dễ đọc; khi triển khai, đặt chúng trong file và package Java phù hợp. Việc khai báo `TenantEventKey` có đầy đủ cột **không** có nghĩa caller phải đưa clustering columns vào mọi truy vấn: truy vấn đọc *cả partition* chỉ cần full **partition key**, còn thao tác repository `findById` định vị *một hàng* cần full **primary key**.
+The `public` classes in the example are presented in separate blocks for readability; when implementing, place them in appropriate Java files and packages. Declaring `TenantEventKey` with all columns does **not** mean callers must pass clustering columns into every query: a query reading an *entire partition* only needs the full **partition key**, whereas `findById` locating *a single row* needs the full **primary key**.
 
-## 4. Phân biệt partition key, full primary key và generic ID
+## 4. Distinguishing Partition Key, Full Primary Key, and Generic ID
 
-Cách nhìn sau giúp tránh lỗi thiết kế:
+The following view helps prevent design mistakes:
 
 ```mermaid
 flowchart TD
-    A["CQL PRIMARY KEY"] --> B["Partition key: xác định partition/token"]
-    A --> C["Clustering columns: xác định hàng trong partition"]
-    B --> D["Truy vấn toàn partition cần đủ partition key"]
-    C --> E["Truy vấn 1 hàng cần thêm đủ clustering columns"]
-    D --> F["@Query / query method phù hợp"]
+    A["CQL PRIMARY KEY"] --> B["Partition key: identifies partition/token"]
+    A --> C["Clustering columns: identify row within partition"]
+    B --> D["Full-partition query requires full partition key"]
+    C --> E["Single-row query also requires all clustering columns"]
+    D --> F["Appropriate @Query / query method"]
     E --> G["repository.findById(fullId)"]
     B --> H["CassandraRepository<Entity, Id>"]
     C --> H
 ```
 
-| Schema CQL | Kiểu Java phù hợp với `Id` | Ghi chú |
+| CQL Schema | Suitable Java Type for `Id` | Notes |
 | --- | --- | --- |
-| `PRIMARY KEY (product_id)` | `UUID` | Primary key một cột. |
-| `PRIMARY KEY (customer_id, created_at)` | Một lớp key có `UUID` và `Instant` | Partition key đơn, nhưng full key có **hai cột**. |
-| `PRIMARY KEY ((tenant_id, day))` | Một lớp key có `String` và `LocalDate` | Partition key ghép, không có clustering column. |
-| `PRIMARY KEY ((tenant_id, day), ts, event_id)` | Một lớp key có **bốn field** | Full key gồm hai partition columns và hai clustering columns. |
+| `PRIMARY KEY (product_id)` | `UUID` | Single-column primary key. |
+| `PRIMARY KEY (customer_id, created_at)` | A key class with `UUID` and `Instant` | Single partition key, but the full key has **two columns**. |
+| `PRIMARY KEY ((tenant_id, day))` | A key class with `String` and `LocalDate` | Composite partition key, no clustering columns. |
+| `PRIMARY KEY ((tenant_id, day), ts, event_id)` | A key class with **four fields** | Full key has two partition columns and two clustering columns. |
 
-Một phương thức như `findById(UUID)` không thể suy luận “đọc tất cả các hàng có cùng `customer_id`” khi bảng còn clustering columns. Đó là một **query khác**, thường khai báo bằng `@Query` hoặc phương thức truy vấn được suy diễn đúng trên metadata.
+A method such as `findById(UUID)` cannot infer "read all rows with the same `customer_id`" when the table also has clustering columns. That is a **different query**, typically declared using `@Query` or a derived query method properly backed by metadata.
 
-Cassandra phân bố dữ liệu theo hash của **toàn bộ partition key**; số lượng replica được quyết định bởi keyspace replication strategy, không phải bởi số cột trong lớp Java ID.
+Cassandra distributes data by hashing the **entire partition key**; the number of replicas is determined by the keyspace replication strategy, not by the number of fields in the Java ID class.
 
-## 5. Kết nối và để Spring tạo repository bean
+## 5. Connecting and Letting Spring Create Repository Beans
 
-Với Spring Boot 3.x và dependency Spring Data Cassandra phù hợp, cấu hình cơ bản có thể như sau:
+With Spring Boot 3.x and the appropriate Spring Data Cassandra dependency, a basic configuration can look like this:
 
 ```yaml
 spring:
@@ -412,15 +412,15 @@ spring:
     keyspace-name: commerce
 ```
 
-`127.0.0.1` và `datacenter1` chỉ dành cho môi trường phát triển minh họa; giá trị `local-datacenter` phải trùng **tên DC thật** mà Cassandra công bố. Hệ triển khai thực tế thường cần thêm xác thực và TLS.
+`127.0.0.1` and `datacenter1` are for illustrative development environments only; `local-datacenter` must match the **actual DC name** advertised by Cassandra. Production deployments typically also require authentication and TLS.
 
-Quy trình hoạt động:
+How it works:
 
-1. Spring Boot tạo `CqlSession`/các thành phần kết nối (khi auto-configuration phù hợp được bật).
-2. Spring Data quét các interface repository trong phạm vi package cấu hình.
-3. Framework tạo implementation/proxy của `ProductRepository` và `TenantEventRepository`.
-4. Service inject repository qua constructor và gọi các method CRUD/query.
-5. Repository dùng Spring Data mapping và driver để gửi CQL tới Cassandra.
+1. Spring Boot creates `CqlSession`/connection components (when the appropriate auto-configuration is enabled).
+2. Spring Data scans repository interfaces within the configured package scope.
+3. The framework generates implementations/proxies for `ProductRepository` and `TenantEventRepository`.
+4. The service injects the repository via its constructor and invokes CRUD/query methods.
+5. The repository uses Spring Data mapping and the driver to send CQL to Cassandra.
 
 ```mermaid
 flowchart LR
@@ -430,15 +430,15 @@ flowchart LR
     D --> DB["Cassandra cluster"]
 ```
 
-Trong ứng dụng Spring Boot tiêu chuẩn, repository scanning thường được cấu hình tự động khi package nằm trong phạm vi component scan. Nếu tổ chức package không nằm trong phạm vi quét hoặc dùng cấu hình Spring thủ công, cần cấu hình `@EnableCassandraRepositories` với base package đúng, cùng hạ tầng Cassandra cần thiết.
+In a standard Spring Boot application, repository scanning is typically configured automatically when the packages lie within the component scan scope. If your package layout falls outside the scan scope or uses manual Spring configuration, configure `@EnableCassandraRepositories` with the proper base package along with the required Cassandra infrastructure.
 
-Đừng tự tạo `new ProductRepository()`: đây là interface; instance repository được Spring tạo. Cũng đừng mở/đóng một `CqlSession` mới cho mỗi lệnh `findById`. Một session được quản lý theo vòng đời `ApplicationContext` có thể phục vụ nhiều repository.
+Do not manually instantiate `new ProductRepository()`: it is an interface; the repository instance is created by Spring. Likewise, do not open and close a new `CqlSession` for every `findById` call. A single session managed according to the `ApplicationContext` lifecycle can serve multiple repositories.
 
-## 6. Khai báo truy vấn repository đúng mô hình Cassandra
+## 6. Declaring Repository Queries Fitting Cassandra's Model
 
-Spring Data hỗ trợ **derived query methods** và `@Query`, nhưng Cassandra vẫn thực thi quy tắc CQL về partition key, clustering và index.
+Spring Data supports **derived query methods** and `@Query`, but Cassandra still enforces CQL rules on partition keys, clustering, and indexes.
 
-Giả sử bảng `events_by_tenant_day`, ví dụ truy vấn đúng:
+Assuming the `events_by_tenant_day` table, here is a valid query example:
 
 ```sql
 SELECT *
@@ -448,25 +448,25 @@ WHERE tenant_id = 'shop-42'
 LIMIT 20;
 ```
 
-Ứng dụng đã cung cấp đủ hai thành phần partition key. Ngược lại:
+The application supplies both partition key components. Conversely:
 
 ```sql
--- Thiếu event_day: không thể định vị một partition cụ thể.
+-- Missing event_day: cannot locate a specific partition.
 SELECT *
 FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42';
 
--- Chỉ lọc cột thường, không phải partition key.
+-- Filtering only on a regular column, not the partition key.
 SELECT *
 FROM commerce.events_by_tenant_day
 WHERE event_type = 'ORDER_CREATED';
 ```
 
-Các câu trên không trở thành truy vấn hiệu quả chỉ vì được gắn `@Query` hoặc đặt tên Java là `findByEventType`. Cassandra có thể từ chối truy vấn nếu không có chỉ mục/mô hình hỗ trợ; cố ép `ALLOW FILTERING` thường dẫn đến quét dữ liệu với chi phí không kiểm soát.
+These queries do not become efficient merely by attaching `@Query` or naming a Java method `findByEventType`. Cassandra may reject the query if no supporting index or data model exists; forcing `ALLOW FILTERING` usually leads to scans with uncontrolled cost.
 
-### 6.1. Thêm điều kiện trên clustering column
+### 6.1. Adding Conditions on Clustering Columns
 
-Vì bảng có `occurred_at` là clustering column đầu tiên, có thể giới hạn khoảng thời gian *trong một partition*:
+Because the table has `occurred_at` as its first clustering column, you can bound a time range *within a single partition*:
 
 ```java
 import java.time.Instant;
@@ -485,79 +485,79 @@ public interface TenantEventRepository
 }
 ```
 
-Ví dụ này thay thế/mở rộng khai báo repository phía trên; trong dự án thật, hãy **gộp các method vào cùng một interface** thay vì tạo hai interface trùng tên ở một package.
+This example replaces/extends the repository declaration above; in a real project, **combine the methods into a single interface** rather than creating two interfaces with the same name in one package.
 
-Dùng `@Query` cần lưu ý tên bảng, tên cột, cấu trúc primary key và cú pháp CQL là do người viết chịu trách nhiệm. Giá trị tham số `?0`, `?1`, `?2` được bind theo vị trí; không nên nối dữ liệu người dùng trực tiếp vào chuỗi truy vấn.
+When using `@Query`, keep in mind that the author is responsible for the table name, column names, primary key structure, and CQL syntax. Parameter values `?0`, `?1`, `?2` are bound positionally; never concatenate user input directly into query strings.
 
-### 6.2. Thêm truy vấn theo nhu cầu, không dựa vào tên method
+### 6.2. Adding Queries Based on Requirements, Not Method Names
 
-Cassandra hỗ trợ data modeling theo truy vấn (*query-first*). Nếu product team muốn “lấy sản phẩm theo trạng thái” nhưng bảng chỉ có `PRIMARY KEY (product_id)`, không thể chỉ thêm:
+Cassandra favors query-driven (*query-first*) data modeling. If the product team wants to "fetch products by status" when the table only has `PRIMARY KEY (product_id)`, you cannot simply add:
 
 ```java
-// Minh họa yêu cầu chưa có đường truy vấn hợp lệ:
+// Illustrating a requirement without a valid query path yet:
 List<ProductById> findByStatus(String status);
 ```
 
-Rồi kỳ vọng repository tự tìm sản phẩm hiệu quả. Cần đánh giá một **bảng đọc chuyên biệt**, một secondary index thích hợp cho workload/phiên bản, hoặc giải pháp tìm kiếm/analytics khác. Nếu xây bảng đọc như `products_by_status_bucket`, ứng dụng cũng phải quản lý việc cập nhật trạng thái giữa các partition.
+And expect the repository to find products efficiently on its own. You need to evaluate a **dedicated read table**, a secondary index appropriate for your workload and version, or another search/analytics solution. If you build a read table such as `products_by_status_bucket`, the application must also manage status updates across partitions.
 
-### 6.3. Repository CRUD không tự bảo đảm giao dịch quan hệ
+### 6.3. Repository CRUD Does Not Automatically Guarantee Relational Transactions
 
-- Một lần `save` tuân theo semantics ghi của Cassandra; việc thay đổi nhiều partition không tự có transaction ACID tổng quát như trong RDBMS.
-- `saveAll` không mặc định tạo một transaction nguyên tử trên toàn bộ các entity khác partition.
-- `deleteById` hoạt động theo primary key đầy đủ. Nếu muốn xóa tất cả hàng của một partition có clustering columns, cần thiết kế thao tác CQL khác và kiểm tra điều kiện.
-- `existsById` có chi phí đọc; nó không phải khóa phân tán và không ngăn một client khác ghi xen giữa.
-- Tính nhất quán đọc/ghi phụ thuộc `ConsistencyLevel`, RF, topology và yêu cầu nghiệp vụ, không phụ thuộc tên repository.
+- A single `save` follows Cassandra write semantics; modifying multiple partitions does not automatically provide a general ACID transaction like an RDBMS.
+- `saveAll` does not by default create an atomic transaction across entities in different partitions.
+- `deleteById` operates on the full primary key. If you want to delete all rows in a partition that has clustering columns, you must design a different CQL operation and verify its conditions.
+- `existsById` incurs a read cost; it is not a distributed lock and does not prevent another client from interleaving a write.
+- Read/write consistency depends on `ConsistencyLevel`, RF, topology, and business requirements—not on the repository name.
 
-Với truy vấn cần conditional write, TTL, custom timestamp, batching hoặc paging state, `CassandraTemplate`/`CqlSession` có thể thích hợp hơn; repository vẫn là tầng thuận tiện cho CRUD và truy vấn ổn định.
+For queries requiring conditional writes, TTL, custom timestamps, batching, or paging state, `CassandraTemplate`/`CqlSession` may be more appropriate; repositories remain a convenient layer for CRUD and stable queries.
 
-## 7. Kết quả nhiều hàng, LIMIT và paging
+## 7. Multi-Row Results, LIMIT, and Paging
 
-Một partition sự kiện có thể chứa hàng nghìn đến hàng triệu hàng. Method trả `List<TenantEvent>` với truy vấn không giới hạn có thể tốn bộ nhớ và thời gian. Vì vậy, ví dụ `findRecentInDay` giới hạn 20 hàng, phù hợp giao diện “mới nhất”.
+An event partition can hold thousands to millions of rows. A method returning `List<TenantEvent>` with an unbounded query can consume excessive memory and time. Therefore, the `findRecentInDay` example caps at 20 rows, fitting a "latest" view.
 
-Các tình huống khác cần phân trang:
+Other scenarios require pagination:
 
-- Driver Cassandra dùng **paging state** để lấy tiếp dữ liệu theo từng trang; đây không giống phân trang dùng `OFFSET` tùy ý như SQL quan hệ.
-- Với Spring Data Cassandra, cân nhắc phương thức repository nhận `Pageable` và trả về `Slice<T>` hoặc API paging tương ứng với phiên bản sử dụng, thay vì mặc định yêu cầu tổng số bản ghi cho mọi trang.
-- `LIMIT 20` giới hạn số hàng trả về **trong câu query**, không đồng nghĩa có khả năng đi tới “trang số 100” bằng offset.
-- Paging nhiều request không tự tạo **snapshot nhất quán** khi dữ liệu đang tiếp tục thay đổi.
-- Không trả toàn bộ `findAll()` của bảng lớn như một đường API mặc định: thao tác này có thể buộc đọc trên phạm vi nhiều partition, trái với mục tiêu thiết kế bảng theo truy vấn.
+- The Cassandra driver uses **paging state** to fetch subsequent pages of data; this is not like pagination with arbitrary `OFFSET` in relational SQL.
+- With Spring Data Cassandra, consider repository methods that accept `Pageable` and return `Slice<T>` or the paging API matching your version, instead of requesting total record counts for every page by default.
+- `LIMIT 20` caps the number of rows returned **in the query**, which does not imply the ability to jump to "page 100" via an offset.
+- Multi-request paging does not automatically create a **consistent snapshot** while data continues to change.
+- Do not expose `findAll()` over a large table as a default API path: this operation can force reads across many partitions, defeating query-driven table design.
 
-Với sản phẩm yêu cầu phân trang theo thời gian, một lựa chọn thường rõ ràng hơn là kết hợp **partition key đầy đủ** với điều kiện clustering (ví dụ `occurred_at < lastSeenTimestamp`) và xử lý tie-breaker `event_id`. Cần định nghĩa rõ thứ tự, điều kiện ranh giới và hành vi khi có ghi mới.
+For products requiring time-based pagination, a clearer option is often combining the **full partition key** with a clustering condition (e.g., `occurred_at < lastSeenTimestamp`) and handling the `event_id` tie-breaker. Ordering, boundary conditions, and behavior under concurrent writes should be clearly defined.
 
-## 8. Sai lầm thường gặp khi định nghĩa repository
+## 8. Common Mistakes When Defining Repositories
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `CassandraRepository<TenantEvent, String>` cho khóa bốn cột | `Id` không đại diện full primary key. | Dùng `TenantEventKey` gồm mọi partition/clustering column. |
-| `findById` dùng `tenantId` để lấy toàn bộ sự kiện | `findById` định vị một hàng, cần full primary key. | Viết method truy vấn theo full partition key. |
-| `@PrimaryKey` trỏ sai tên cột | Java mapping không khớp schema CQL. | Kiểm tra `system_schema`, `@Table`, `@PrimaryKeyColumn` và tên quoted/unquoted. |
-| Lỗi query khi lọc theo `event_type` | Cột không nằm trong partition/clustering key hoặc không có index phù hợp. | Thiết kế bảng theo truy vấn hoặc giải pháp index có chủ đích. |
-| API chậm khi gọi `findAll()` | Đọc trên toàn bảng, nhiều partition. | Đặt điều kiện partition key và giới hạn/paging phù hợp. |
-| `save` cùng ID làm thay đổi bản ghi cũ | Cassandra ghi theo cùng primary key (upsert). | Nếu cần tính duy nhất khi tạo, dùng điều kiện ghi phù hợp; không chỉ `existsById` rồi `save`. |
-| Không inject được repository bean | Package chưa được scan, thiếu dependency hoặc cấu hình repository. | Kiểm tra starter, base package, `@EnableCassandraRepositories` và `ApplicationContext`. |
-| `InvalidQueryException` dù khai báo repository đúng | CQL chứa thiếu khóa hoặc sai schema/tên bảng. | Ghi nhận câu truy vấn thực, kiểm tra CQL schema và điều kiện khóa. |
-| Test thỉnh thoảng lỗi session closed | Service/test đóng `CqlSession` đang dùng chung. | Để Spring quản lý session theo vòng đời context. |
+| `CassandraRepository<TenantEvent, String>` for a four-column key | `Id` does not represent the full primary key. | Use `TenantEventKey` containing all partition/clustering columns. |
+| `findById` using `tenantId` to fetch all events | `findById` targets one row and needs the full primary key. | Write a query method keyed by the full partition key. |
+| `@PrimaryKey` points to the wrong column name | Java mapping does not match the CQL schema. | Check `system_schema`, `@Table`, `@PrimaryKeyColumn`, and quoted/unquoted names. |
+| Query error when filtering by `event_type` | Column is not in the partition/clustering key or lacks a suitable index. | Design a query-driven table or an intentional indexing strategy. |
+| API slow when calling `findAll()` | Full-table read across many partitions. | Require partition key criteria and appropriate limits/paging. |
+| `save` with the same ID overwrites the old record | Cassandra writes by the same primary key (upsert). | If uniqueness on creation is needed, use appropriate conditional writes; do not rely solely on `existsById` then `save`. |
+| Cannot inject repository bean | Package not scanned, missing dependency, or repository misconfiguration. | Check starter, base package, `@EnableCassandraRepositories`, and `ApplicationContext`. |
+| `InvalidQueryException` despite valid repository declaration | CQL is missing key columns or has wrong schema/table name. | Log the actual query and inspect CQL schema and key conditions. |
+| Tests intermittently fail with session closed | Service/test closes the shared `CqlSession`. | Let Spring manage the session via the context lifecycle. |
 
-Khi chẩn đoán, nên phân biệt **lỗi khởi tạo bean**, **lỗi entity/ID mapping**, **lỗi cú pháp hoặc quy tắc CQL**, và **lỗi cluster/consistency/timeout**. Đổi generic type của repository không sửa được lỗi topology hay partition quá nóng.
+When diagnosing issues, distinguish between **bean initialization errors**, **entity/ID mapping errors**, **CQL syntax or rule errors**, and **cluster/consistency/timeout errors**. Changing the repository's generic type will not fix topology issues or hot partitions.
 
-## 9. Checklist thiết kế repository cho một bảng mới
+## 9. Repository Design Checklist for a New Table
 
-Trước khi khai báo `CassandraRepository`, hãy kiểm tra:
+Before declaring a `CassandraRepository`, verify:
 
-1. **Truy vấn quan trọng nhất** của màn hình/API là gì? Cần biết khóa partition nào, có đọc nhiều hàng trong một partition không?
-2. **Schema CQL** đã mô tả chính xác partition key và clustering columns chưa?
-3. Entity dùng đúng `@Table`, `@PrimaryKey` hoặc `@PrimaryKeyClass`/`@PrimaryKeyColumn`, đúng kiểu Java và tên cột chưa?
-4. `Id` trong `CassandraRepository<Entity, Id>` có khớp **toàn bộ primary key** không?
-5. Method `findById` dùng cho một hàng, còn method tùy chỉnh dùng cho truy vấn cả partition đã được phân biệt chưa?
-6. Các truy vấn trả nhiều hàng có `LIMIT`, paging hoặc giới hạn nghiệp vụ rõ ràng không?
-7. Truy vấn theo cột ngoài khóa có thực sự được Cassandra hỗ trợ hiệu quả, hay cần một bảng đọc khác?
-8. Khi ghi, đã hiểu tính chất upsert, cơ chế tạo ID, yêu cầu uniqueness, consistency và retry chưa?
-9. Việc tạo repository bean và `CqlSession` đã nằm trong lifecycle của Spring chưa?
-10. Đã kiểm tra cả đường ghi/đọc thực tế trên schema phù hợp trước khi đưa vào production chưa?
+1. What is the **most important query** of the screen/API? Which partition key is needed, and does it read multiple rows in a partition?
+2. Does the **CQL schema** accurately describe the partition key and clustering columns?
+3. Does the entity use the right `@Table`, `@PrimaryKey` or `@PrimaryKeyClass`/`@PrimaryKeyColumn`, Java types, and column names?
+4. Does `Id` in `CassandraRepository<Entity, Id>` match the **full primary key**?
+5. Are `findById` (single row) and custom methods (full-partition queries) clearly distinguished?
+6. Do multi-row queries have explicit `LIMIT`, paging, or business bounds?
+7. Are queries on non-key columns genuinely supported efficiently by Cassandra, or is another read table needed?
+8. For writes, are upsert semantics, ID generation, uniqueness requirements, consistency, and retries understood?
+9. Are repository bean creation and `CqlSession` managed within Spring's lifecycle?
+10. Have both read and write paths been tested against the actual matching schema before going to production?
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1.** Cho schema:
+**Exercise 1.** Given the schema:
 
 ```sql
 CREATE TABLE commerce.readings_by_device (
@@ -569,7 +569,7 @@ CREATE TABLE commerce.readings_by_device (
 );
 ```
 
-Một bạn viết:
+Someone writes:
 
 ```java
 public interface ReadingRepository
@@ -577,22 +577,22 @@ public interface ReadingRepository
 }
 ```
 
-Có gì cần xem lại nếu `Reading` ánh xạ đầy đủ full primary key? Làm thế nào để lấy 100 mẫu đo gần đây nhất của một thiết bị?
+What needs to be reconsidered if `Reading` maps the full primary key? How would you retrieve the 100 most recent readings for a device?
 
-**Bài 2.** Với `events_by_tenant_day`, một bạn tạo `TenantEventKey("shop-42", 2026-11-25, null, null)` rồi truyền vào `findById` để lấy tất cả các sự kiện trong ngày. Vấn đề ở đâu? Hãy chọn method repository phù hợp.
+**Exercise 2.** For `events_by_tenant_day`, someone creates `TenantEventKey("shop-42", 2026-11-25, null, null)` and passes it to `findById` to get all events for that day. What is the problem here? Choose an appropriate repository method.
 
-**Bài 3.** Vì sao `save` sau `existsById` vẫn không bảo đảm chống tạo trùng khi hai request chạy đồng thời?
+**Exercise 3.** Why does calling `save` after `existsById` still not guarantee duplicate prevention when two requests run concurrently?
 
-**Bài 4.** Repository có phương thức `findByEventType("ORDER_CREATED")` nhưng Cassandra từ chối query. Tại sao đổi tên phương thức Java không đủ để sửa?
+**Exercise 4.** A repository has `findByEventType("ORDER_CREATED")`, but Cassandra rejects the query. Why is renaming the Java method insufficient to fix it?
 
-**Bài 5.** Với schema `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, hãy phân loại những cột nào cần để (a) định vị partition và (b) định vị chính xác một hàng.
+**Exercise 5.** Given `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, classify which columns are required to (a) locate the partition and (b) locate an exact row.
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. `UUID` chỉ thể hiện `device_id`, trong khi full primary key còn `measured_at` và `reading_id`. Nên dùng lớp khóa chứa đủ ba cột. Để lấy 100 mẫu gần nhất, cần truy vấn theo `device_id` với clustering order và `LIMIT 100`, hoặc điều kiện thời gian phù hợp.
-2. `findById` yêu cầu một ID đầy đủ, không phải mẫu truy vấn dùng `null` thay clustering columns. Sử dụng `findRecentInDay("shop-42", day)` hoặc `@Query` có đủ hai thành phần partition key.
-3. Hai lần gọi độc lập có race condition; nếu yêu cầu tạo mới có điều kiện, cần giải pháp ghi có điều kiện/LWT phù hợp.
-4. Query cần tương thích với partition key và index/schema; tên method không làm Cassandra tự tạo cấu trúc truy vấn khác.
-5. (a) `tenant_id` và `event_day`; (b) thêm `occurred_at` và `event_id`.
+1. `UUID` only represents `device_id`, while the full primary key also includes `measured_at` and `reading_id`. You should use a key class containing all three columns. To get the 100 latest readings, query by `device_id` using clustering order with `LIMIT 100`, or an appropriate time range condition.
+2. `findById` requires a complete ID, not a query pattern using `null` in place of clustering columns. Use `findRecentInDay("shop-42", day)` or a `@Query` with both partition key components.
+3. Two independent calls have a race condition; if conditional creation is required, an appropriate conditional write/LWT approach is needed.
+4. Queries must be compatible with the partition key and indexes/schema; the method name does not cause Cassandra to build a different query structure.
+5. (a) `tenant_id` and `event_day`; (b) additionally `occurred_at` and `event_id`.
 
-**Ghi nhớ:** Khi định nghĩa `CassandraRepository<Entity, Id>`, hãy bắt đầu từ **bảng CQL và full primary key**. Với khóa đơn có đúng một cột, `Id` có thể là `UUID`/`String`; với khóa nhiều cột, `Id` cần là lớp khóa đầy đủ. Repository hỗ trợ thao tác thuận tiện trên entity, nhưng hiệu quả, tính nhất quán và paging vẫn bị chi phối bởi **partition key, clustering columns và cơ chế phân tán của Cassandra**.
+**Key Takeaway:** When defining `CassandraRepository<Entity, Id>`, start from the **CQL table and full primary key**. For a single-column key, `Id` can be `UUID`/`String`; for a multi-column key, `Id` must be the full key class. Repositories provide convenient operations on entities, but efficiency, consistency, and paging remain governed by **partition keys, clustering columns, and Cassandra's distributed mechanics**.

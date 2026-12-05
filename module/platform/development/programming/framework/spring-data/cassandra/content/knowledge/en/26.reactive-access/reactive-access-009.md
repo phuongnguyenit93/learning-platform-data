@@ -1,42 +1,42 @@
-# Hủy đăng ký và giới hạn khả năng hủy tác vụ đang gửi
+# Subscription Cancellation and Limits on Cancelling In-Flight Operations
 
-Trong **Spring Data Cassandra**, một API Reactive có thể trả về `Mono<T>` hoặc `Flux<T>` thay vì chặn thread đến khi Cassandra phản hồi. Một lợi ích của Reactive Streams là **người tiêu thụ có quyền hủy đăng ký** (*cancel subscription*) khi không cần dữ liệu nữa: người dùng đóng tab, client ngắt kết nối, một toán tử `take(20)` đã lấy đủ phần tử, hoặc request vượt quá deadline.
+In **Spring Data Cassandra**, a reactive API returns `Mono<T>` or `Flux<T>` instead of blocking a thread until Cassandra responds. One benefit of Reactive Streams is that **the consumer can cancel the subscription** when data is no longer needed: a user closes a browser tab, a client disconnects, `take(20)` has collected enough items, or a request exceeds its deadline.
 
-Tuy nhiên, **hủy subscription không đồng nghĩa hủy được tác vụ CQL đã gửi đến Apache Cassandra**. Khi driver đã chuyển câu truy vấn lên mạng, coordinator/replica có thể vẫn xử lý nó. Việc hủy ở Reactor có thể ngăn các tín hiệu tiếp theo được chuyển tới subscriber, giảm fetch/prefetch trong tương lai và giải phóng một số tài nguyên phía client; nó **không phải** lệnh rollback, không phải transaction cancellation và không bảo đảm server dừng đọc/ghi ngay lập tức.
+However, **cancelling a subscription does not mean cancelling a CQL operation already sent to Apache Cassandra**. Once the driver has put a query onto the network, the coordinator and replicas may continue processing it. Cancelling in Reactor stops delivering subsequent signals to the subscriber, avoids future fetches/prefetches, and frees certain client-side resources; it **is not** a rollback command, not transaction cancellation, and not a guarantee that the server immediately stops reading or writing.
 
-Sự khác biệt này rất quan trọng với truy vấn nhiều trang, hot partition, tombstone-heavy reads và các mutation như `INSERT`, `UPDATE` hoặc counter increments: một request có thể đã thay đổi dữ liệu dù HTTP client không còn chờ phản hồi.
+This distinction matters deeply for multi-page queries, hot partitions, tombstone-heavy reads, and mutations like `INSERT`, `UPDATE`, or counter increments: a request may have already changed data even when the HTTP client is no longer waiting for the response.
 
-Bài học thuộc chương **Truy cập phản ứng** của module **SPRING_DATA_CASSANDRA**. Phạm vi module là truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL; thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng trong hệ phân tán. Bài tập trung trực tiếp vào **“Hủy đăng ký và giới hạn khả năng hủy tác vụ đang gửi”**, phân biệt những lớp có khả năng cancel, cách giữ tài nguyên ở mức an toàn và cách kiểm thử đúng kỳ vọng.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_CASSANDRA** module. The module covers accessing Apache Cassandra with entity mapping, repositories, `CassandraTemplate`, and CQL; query-driven table design, partition keys, consistency, paging, and performance in distributed systems. Here we focus directly on **"Subscription Cancellation and Limits on Cancelling In-Flight Operations,"** distinguishing which layers can cancel, how to bound resources safely, and how to test realistic expectations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `Subscription.cancel()` trong Reactive Streams khác gì với hủy request ở HTTP, Java Driver và Cassandra server.
-2. Phân biệt **trước khi subscribe**, **sau subscribe nhưng trước lúc gửi CQL**, **sau khi CQL đã gửi** và **sau khi server đã áp dụng mutation**.
-3. Dùng Reactor `doOnCancel`, `doFinally`, `take`, `timeout` và `Flux.defer` với ngữ nghĩa đúng.
-4. Nhận diện khi một publisher **cold/lazy** và khi code vô tình tạo request **eager/hot** trước lúc được subscribe.
-5. Hiểu vì sao `take(1)` hoặc `next()` không bảo đảm Cassandra chỉ đọc một row hay đã dừng xử lý query.
-6. Hiểu quan hệ giữa cancellation, **page size**, `AsyncResultSet.fetchNextPage()` và backpressure.
-7. Viết ví dụ Spring Data `ReactiveCassandraRepository` và WebFlux mà không gọi `subscribe()` thủ công trong service/controller.
-8. Phân biệt hủy read với hủy write; xử lý outcome không chắc chắn, retry và idempotency.
-9. Giới hạn request bằng CQL access path, `LIMIT`, page size, deadline, rate limit và concurrency budget.
-10. Xây test Reactor kiểm chứng **tín hiệu CANCEL**, đồng thời biết giới hạn của test khi muốn chứng minh Cassandra server đã dừng.
-11. Theo dõi metrics cancellation, timeout và requests in-flight mà không nhầm một signal là bằng chứng workload biến mất.
-12. Viết một chính sách vận hành khi downstream disconnect hoặc consumer không còn cần kết quả.
+1. Explain how `Subscription.cancel()` in Reactive Streams differs from request cancellation at HTTP, Java Driver, and Cassandra server layers.
+2. Distinguish **before subscription**, **after subscription but before CQL dispatch**, **after CQL dispatch**, and **after the server applies a mutation**.
+3. Use Reactor `doOnCancel`, `doFinally`, `take`, `timeout`, and `Flux.defer` with accurate semantics.
+4. Spot when a publisher is **cold/lazy** versus when code accidentally triggers an **eager/hot** request prior to subscription.
+5. Understand why `take(1)` or `next()` does not guarantee Cassandra read only one row or stopped query execution.
+6. Understand the relationship between cancellation, **page size**, `AsyncResultSet.fetchNextPage()`, and backpressure.
+7. Write Spring Data `ReactiveCassandraRepository` and WebFlux examples without manual `subscribe()` calls inside services or controllers.
+8. Distinguish cancelling reads from cancelling writes; handle indeterminate outcomes, retries, and idempotency.
+9. Bound requests via CQL access paths, `LIMIT`, page size, deadlines, rate limits, and concurrency budgets.
+10. Build Reactor tests verifying **CANCEL signals**, while knowing the limits of tests when trying to prove the Cassandra server stopped.
+11. Monitor cancellation, timeout, and in-flight request metrics without mistaking a signal for proof that server workload vanished.
+12. Define an operational policy for downstream disconnects or consumers no longer needing results.
 
-## 2. Tình huống xuyên suốt: activity feed của học viên
+## 2. Running scenario: student activity feed
 
-Ứng dụng có endpoint xem những hoạt động học tập gần đây:
+An application exposes an endpoint showing recent learning activities:
 
 ```http
 GET /tenants/{tenantId}/students/{studentId}/activities
 Accept: text/event-stream
 ```
 
-Một client mở giao diện và subscribe để nhận các activity items. Sau khi nhận một số sự kiện, người dùng chuyển sang màn hình khác. Browser đóng kết nối. Spring WebFlux có thể phát tín hiệu **cancel** tới subscription của chuỗi Reactive.
+A client opens the UI and subscribes to receive activity items. After receiving several events, the user navigates to another screen. The browser closes the connection. Spring WebFlux emits a **cancel** signal down the Reactive chain's subscription.
 
-Giả sử keyspace `learning` đã được tạo sẵn và bảng đọc như sau:
+Assume keyspace `learning` already exists with this read table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.activities_by_student (
@@ -50,16 +50,16 @@ CREATE TABLE IF NOT EXISTS learning.activities_by_student (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, activity_id ASC);
 ```
 
-| Cột | Vai trò | Ảnh hưởng khi stream/hủy |
+| Column | Role | Impact on streaming / cancellation |
 | --- | --- | --- |
-| `tenant_id` | Partition key 1 | Xác thực phạm vi tenant, định vị partition |
-| `student_id` | Partition key 2 | Hủy stream A không được ảnh hưởng query B |
-| `occurred_at` | Clustering 1 | Đọc mới nhất trước trong partition |
-| `activity_id` | Clustering 2 | Phân biệt sự kiện có cùng thời điểm |
-| `activity_type` | Regular column | Dữ liệu trình bày |
-| `description` | Regular column | Có thể làm row lớn, ảnh hưởng page size |
+| `tenant_id` | Partition key 1 | Enforces tenant scope, locates partition |
+| `student_id` | Partition key 2 | Cancelling stream A must never affect query B |
+| `occurred_at` | Clustering 1 | Reads newest first within partition |
+| `activity_id` | Clustering 2 | Disambiguates events sharing a timestamp |
+| `activity_type` | Regular column | Display data |
+| `description` | Regular column | Can bloat row size, affecting page size |
 
-Query hợp lệ:
+Valid query:
 
 ```sql
 SELECT occurred_at, activity_id, activity_type, description
@@ -68,7 +68,7 @@ WHERE tenant_id = ?
   AND student_id = ?;
 ```
 
-Query cung cấp **đầy đủ partition key** và dùng clustering order. Nếu sản phẩm chỉ cần hoạt động bảy ngày gần nhất, thêm range hợp lệ trên `occurred_at`:
+The query supplies the **full partition key** and uses clustering order. If the product only needs the last seven days of activity, add a valid range predicate on `occurred_at`:
 
 ```sql
 SELECT occurred_at, activity_id, activity_type, description
@@ -78,23 +78,23 @@ WHERE tenant_id = ?
   AND occurred_at >= ?;
 ```
 
-**Cancellation không thay query-driven design.** Nếu query bỏ partition key và dùng `ALLOW FILTERING` để scan diện rộng, người dùng đóng trang sau 100 ms không có nghĩa server lập tức ngừng công việc read tốn kém.
+**Cancellation does not replace query-driven design.** If a query omits the partition key and uses `ALLOW FILTERING` to scan broadly, a user closing the page after 100 ms does not mean the server immediately halts the expensive read work.
 
-### 2.1. Những lúc UI không cần dữ liệu nữa
+### 2.1. Moments when the UI no longer needs data
 
-Có nhiều nguyên nhân:
+Many triggers exist:
 
-- Người dùng chuyển route hoặc đóng tab.
-- Một request SSE/HTTP streaming bị ngắt.
-- Search box thay đổi và UI không cần phản hồi từ query cũ.
-- `take(10)` đã nhận đủ 10 phần tử.
-- Một pipeline `timeout(Duration.ofSeconds(2))` vượt thời hạn.
-- Một downstream service phát hiện dữ liệu không còn được dùng.
-- Ứng dụng chủ động huỷ subscription khi shutdown hoặc thay tác vụ.
+- The user navigates away or closes the tab.
+- An SSE or HTTP streaming request drops.
+- Search input changes and the UI discards the previous query's response.
+- `take(10)` has received 10 elements.
+- A `timeout(Duration.ofSeconds(2))` pipeline exceeds its window.
+- A downstream service decides results are no longer needed.
+- The application actively cancels subscriptions during shutdown or task replacement.
 
-Các tình huống có thể cùng tạo **cancel signal**, nhưng **không nhất thiết cùng có tác động tại database**.
+These situations can emit the same **cancel signal**, yet **do not necessarily have the same database impact**.
 
-## 3. Bốn lớp cần phân biệt: Subscriber, Reactor, Driver, Cassandra
+## 3. Four layers to distinguish: Subscriber, Reactor, Driver, Cassandra
 
 ```mermaid
 flowchart LR
@@ -103,37 +103,37 @@ flowchart LR
     R --> D["Spring Data Reactive Cassandra / Java Driver"]
     D --> C["Cassandra coordinator"]
     C --> P["Replicas / SSTables"]
-    U -. "Ngắt kết nối" .-> W
+    U -. "Disconnects" .-> W
     W -. "cancel subscription" .-> R
-    R -. "Có thể ngừng demand/fetch tiếp" .-> D
-    D -. "Không bảo đảm dừng CQL đã gửi" .-> C
+    R -. "May stop demand/future fetches" .-> D
+    D -. "No guarantee to stop dispatched CQL" .-> C
 ```
 
-| Lớp | Hành động có thể xảy ra | Không được suy ra |
+| Layer | Possible action | Must not be inferred |
 | --- | --- | --- |
-| Browser/HTTP | Client không nhận thêm phản hồi | Server chưa ghi dữ liệu |
-| WebFlux/Reactor | Subscription bị cancel, downstream ngừng nhận `onNext` | Mọi thao tác async đã chấm dứt |
-| Spring Data/Driver | Có thể ngừng phát rows, hủy local future hoặc tránh fetch page chưa cần | Coordinator chắc chắn được thông báo “stop” và ngừng ngay |
-| Cassandra coordinator/replicas | Có thể đã đọc, đã trả response hoặc đã áp dụng mutation | Cancellation phía HTTP có rollback |
+| Browser/HTTP | Client stops receiving responses | Server did not write data |
+| WebFlux/Reactor | Subscription cancels; downstream stops receiving `onNext` | All async work has terminated |
+| Spring Data/Driver | May stop emitting rows, cancel local future, or skip unneeded page fetches | Coordinator was definitely told "stop" and halted immediately |
+| Cassandra coordinator/replicas | May have read, returned a response, or applied a mutation | HTTP cancellation rolled anything back |
 
-**Điểm tách rời quan trọng:** Reactive Streams định nghĩa hợp đồng **giữa publisher và subscriber**. Nó không định nghĩa một cơ chế rollback hoặc kill query trong Cassandra.
+**Key separation:** Reactive Streams defines a contract **between publisher and subscriber**. It does not define a rollback mechanism or query-kill protocol in Cassandra.
 
-### 3.1. Tín hiệu nào thuộc Reactive Streams?
+### 3.1. Which signals belong to Reactive Streams?
 
-Một subscription thường có:
+A subscription involves:
 
-- `onSubscribe(subscription)`: subscriber nhận đối tượng subscription.
-- `request(n)`: yêu cầu thêm tối đa n tín hiệu phần tử theo cơ chế demand.
-- `onNext(value)`: phần tử được phát.
-- `onComplete()`: publisher kết thúc bình thường.
-- `onError(error)`: publisher thất bại.
-- `cancel()`: subscriber không còn muốn nhận dữ liệu.
+- `onSubscribe(subscription)`: subscriber receives the subscription handle.
+- `request(n)`: requests up to `n` additional element signals via demand.
+- `onNext(value)`: an element is emitted.
+- `onComplete()`: publisher completes normally.
+- `onError(error)`: publisher fails.
+- `cancel()`: subscriber no longer wants data.
 
-**Cancel không phải một terminal signal `onComplete` gửi tới subscriber.** Nó là lời yêu cầu dừng phát theo chiều subscriber → publisher. Code có thể dùng Reactor hooks để quan sát nó, nhưng không nên biến cancel thành “đã thành công” của tác vụ ghi CQL.
+**Cancel is not a terminal `onComplete` signal sent to the subscriber.** It is a stop request flowing subscriber -> publisher. Code can observe it using Reactor hooks, yet must never treat cancel as "CQL write succeeded."
 
-### 3.2. Tín hiệu không phải bằng chứng server đã dừng
+### 3.2. A signal is not proof the server stopped
 
-Một log:
+A log entry:
 
 ```text
 reactor.signal = CANCEL
@@ -141,33 +141,33 @@ queryId = student-activity-feed-v1
 elapsed = 80 ms
 ```
 
-chỉ chứng minh pipeline đó đã quan sát cancellation. Nó **không chứng minh** coordinator đã nhận thông điệp hủy, không đo số SSTables được đọc, và không bảo đảm một mutation chưa được áp dụng.
+only proves the pipeline observed cancellation. It **does not prove** the coordinator received a cancel message, does not measure SSTables scanned, and does not guarantee a mutation did not apply.
 
-## 4. Vòng đời truy vấn và điểm hủy
+## 4. Query lifecycle and cancellation points
 
-Hãy tách request thành bốn giai đoạn.
+Divide a request into four phases.
 
-### 4.1. Giai đoạn A: chưa subscribe
+### 4.1. Phase A: before subscription
 
-Nếu publisher được tạo **lazy/cold**, chưa có subscription thì chưa cần gửi CQL.
+When a publisher is built **lazy/cold**, no CQL is sent before subscription.
 
 ```text
-Xây Flux/Mono
+Build Flux/Mono
   |
-  +--> Chưa subscribe
+  +--> Not subscribed yet
           |
-          +--> Chưa có request Cassandra từ publisher lazy
+          +--> No Cassandra request from a lazy publisher
 ```
 
-Đây là trường hợp application kiểm soát cancellation hiệu quả nhất: **không khởi động công việc chưa cần**.
+This is where the application controls cancellation most effectively: **never start unnecessary work**.
 
-### 4.2. Giai đoạn B: đã subscribe nhưng chưa dispatch
+### 4.2. Phase B: subscribed, before dispatch
 
-Sau khi subscribe, framework/driver có thể đang chuẩn bị query, bind statement, đợi connection/concurrency limit hoặc được lập lịch. Nếu cancellation đến **trước khi request CQL được gửi**, implementation có thể tránh dispatch.
+After subscription, the framework or driver may be preparing the query, binding statements, waiting on connection/concurrency limits, or scheduling. If cancellation arrives **before the CQL request is written to the wire**, the implementation can skip dispatch.
 
-Tuy nhiên, giai đoạn này có race: subscription có thể bị cancel ngay khi driver chuẩn bị gửi request. **Không tự khẳng định** cancel trước một log dòng Java nào đó thì CQL chắc chắn chưa rời process.
+However, this phase has a race window: cancellation may land right as the driver sends the request. **Never claim** that cancelling before some Java log line proves CQL never left the process.
 
-### 4.3. Giai đoạn C: CQL đã được gửi
+### 4.3. Phase C: CQL already sent
 
 ```mermaid
 sequenceDiagram
@@ -179,55 +179,55 @@ sequenceDiagram
 
     Client->>Web: Subscribe activity stream
     Web->>Driver: Execute CQL
-    Driver->>Coord: Request đã dispatch
-    Coord->>Replica: Read / reconcile dữ liệu
+    Driver->>Coord: Request dispatched
+    Coord->>Replica: Read / reconcile data
     Client--xWeb: Disconnect
-    Web-->>Driver: Cancellation downstream
-    Note over Driver,Coord: Không có bảo đảm coordinator ngừng ngay
-    Replica-->>Coord: Có thể vẫn hoàn thành read
-    Coord-->>Driver: Response có thể vẫn đến
-    Note over Web: Subscriber đã cancel, không còn cần onNext
+    Web-->>Driver: Downstream cancellation
+    Note over Driver,Coord: No guarantee coordinator stops immediately
+    Replica-->>Coord: May still finish read
+    Coord-->>Driver: Response may still arrive
+    Note over Web: Subscriber cancelled, no longer wants onNext
 ```
 
-Đây là mô hình khái niệm, không khẳng định request cancellation luôn được chuyển thành một message riêng ở protocol. Hành vi cụ thể phụ thuộc driver, version, transport và thời điểm race.
+This is a conceptual model, not a claim that request cancellation always translates to a dedicated protocol message. Exact behavior depends on driver, version, transport, and race timing.
 
-### 4.4. Giai đoạn D: mutation đã được áp dụng
+### 4.4. Phase D: mutation already applied
 
-Nếu CQL là `UPDATE` hoặc `INSERT` và replica đã nhận mutation, **hủy subscription không đảo ngược dữ liệu**.
+If CQL is an `UPDATE` or `INSERT` and replicas received the mutation, **cancelling the subscription does not undo the data**.
 
 ```text
-T0: Service subscribe một Mono ghi Cassandra.
-T1: Driver gửi UPDATE.
-T2: Replica có thể đã áp dụng UPDATE.
-T3: HTTP client disconnect; Reactor cancel.
-T4: Ứng dụng không nhận kết quả thành công.
+T0: Service subscribes to a Cassandra write Mono.
+T1: Driver sends UPDATE.
+T2: Replicas may already apply UPDATE.
+T3: HTTP client disconnects; Reactor cancels.
+T4: Application never receives success result.
 
-Không được kết luận:
-  "T3 xảy ra nên UPDATE chắc chắn chưa thực hiện".
+Never conclude:
+  "T3 happened so UPDATE definitely did not execute."
 ```
 
-Đây là nền tảng để thiết kế retry/idempotency cho mọi write theo request HTTP reactive.
+This is the foundation for designing retries and idempotency on any write driven by reactive HTTP requests.
 
-## 5. Cold publisher: đừng thực thi CQL trước khi có subscription
+## 5. Cold publishers: never execute CQL before subscription
 
-Một lỗi thường gặp khi kết hợp Java Driver async với Reactor là **khởi tạo CompletionStage quá sớm**.
+A common bug when bridging async Java Driver calls into Reactor is **starting the `CompletionStage` too early**.
 
-### 5.1. Ví dụ eager ngoài ý muốn
+### 5.1. Unintended eager example
 
 ```java
-// Lời gọi executeAsync xảy ra ngay ở thời điểm tạo stage.
+// executeAsync runs immediately when creating the stage.
 CompletionStage<AsyncResultSet> stage =
     session.executeAsync(statement);
 
-// Dù chưa ai subscribe Mono,
-// request Cassandra có thể đã được dispatch.
+// Even if nobody subscribes to the Mono yet,
+// the Cassandra request may already be dispatched.
 Mono<AsyncResultSet> result =
     Mono.fromCompletionStage(stage);
 ```
 
-`Mono.fromCompletionStage(stage)` không khiến một `stage` đã khởi tạo trở lại trạng thái chưa chạy. Nếu HTTP client bỏ request trước khi subscribe mà service đã tạo stage, công việc database vẫn có thể phát sinh.
+`Mono.fromCompletionStage(stage)` cannot rewind an already started `stage` back to an unexecuted state. If the HTTP client aborts before subscription after the service already built the stage, database work still occurs.
 
-### 5.2. Dùng defer để tạo request khi subscribe
+### 5.2. Use defer to initiate requests upon subscription
 
 ```java
 import reactor.core.publisher.Mono;
@@ -238,40 +238,40 @@ Mono<AsyncResultSet> result =
             session.executeAsync(statement)));
 ```
 
-Ở đây `Flux.defer`/`Mono.defer` làm lời gọi `executeAsync` được thực hiện **khi subscriber đăng ký**.
+Here `Flux.defer`/`Mono.defer` causes `executeAsync` to run **when a subscriber subscribes**.
 
-Tuy vậy, một khi subscribe đã kích hoạt `executeAsync`, việc cancel **không đảo ngược** request đã gửi.
+Even so, once subscription triggers `executeAsync`, cancelling **does not undo** an already sent request.
 
-### 5.3. Mỗi subscription có thể tạo một query mới
+### 5.3. Each subscription can trigger a new query
 
 ```java
 Mono<AsyncResultSet> query = Mono.defer(() ->
     Mono.fromCompletionStage(session.executeAsync(statement)));
 
-query.subscribe();  // Subscription A: query có thể được gửi.
-query.subscribe();  // Subscription B: query có thể được gửi lần nữa.
+query.subscribe();  // Subscription A: query may be sent.
+query.subscribe();  // Subscription B: query may be sent again.
 ```
 
-Code chỉ minh họa semantics, **không khuyến khích tự `subscribe()` trong service**. Cold publisher thường phát sinh một execution mới cho mỗi subscription.
+This code only illustrates semantics; **manual `subscribe()` inside services is discouraged**. Cold publishers generally trigger a fresh execution per subscription.
 
-Nếu dùng `cache()`, `share()` hoặc chuyển thành hot publisher, quan hệ giữa subscriber và một database request có thể đổi:
+If using `cache()`, `share()`, or converting to a hot publisher, the relationship between subscribers and database requests changes:
 
-- Một subscription cancel không nhất thiết dừng upstream nếu subscriber khác còn dùng.
-- Cache có thể giữ kết quả và tài nguyên lâu hơn mong muốn.
-- Các toán tử chia sẻ có lifecycle phức tạp khi HTTP clients đến/đi.
+- One subscriber cancelling does not necessarily stop upstream if another subscriber remains active.
+- Caches can hold results and resources longer than intended.
+- Shared operators have complex lifecycles as HTTP clients come and go.
 
-**Không dùng `cache()` như một mẹo “chống cancellation”** cho mutation hoặc truy vấn nhạy cảm khi chưa xác định thời gian sống, người dùng/tenant và khả năng lộ dữ liệu.
+**Never use `cache()` as a trick to "prevent cancellation"** on mutations or sensitive queries without defining lifetime, user/tenant scoping, and data-leak safeguards.
 
-## 6. Quan sát cancellation bằng Reactor
+## 6. Observing cancellation in Reactor
 
-Reactor có các hook phù hợp:
+Reactor provides appropriate hooks:
 
-- `doOnCancel(...)`: callback khi subscription nhận cancel.
-- `doFinally(signalType -> ...)`: callback khi chuỗi tại **vị trí đó trong pipeline** kết thúc bằng COMPLETE, ERROR hoặc CANCEL.
-- `doOnError(...)`: callback khi có lỗi đi qua.
-- `doOnComplete(...)`: callback khi nguồn hoàn thành bình thường.
+- `doOnCancel(...)`: callback when the subscription receives cancel.
+- `doFinally(signalType -> ...)`: callback when the chain at **that position in the pipeline** ends with `COMPLETE`, `ERROR`, or `CANCEL`.
+- `doOnError(...)`: callback when an error passes through.
+- `doOnComplete(...)`: callback when the source completes normally.
 
-### 6.1. Ví dụ ghi metrics
+### 6.1. Metrics recording example
 
 ```java
 import reactor.core.publisher.Flux;
@@ -293,9 +293,9 @@ Flux<ActivityDto> events = repository
     });
 ```
 
-Đây là đoạn trong class service có `repository`, `metrics`, `toDto` và tham số đã khai báo. Trong production nên dùng tên metrics/tags có cardinality kiểm soát, không đưa UUID học viên/tenant vào label vô hạn.
+This lives inside a service class where `repository`, `metrics`, `toDto`, and parameters are defined. In production, use metric names/tags with bounded cardinality—never put student/tenant UUIDs into unbounded labels.
 
-### 6.2. Vị trí của doFinally làm thay đổi tín hiệu được nhìn thấy
+### 6.2. Position of doFinally changes the observed signal
 
 ```java
 Flux<ActivityDto> source = repository
@@ -309,23 +309,23 @@ Flux<ActivityDto> firstTen = source
         record("downstream", signal));
 ```
 
-Khi `take(10)` lấy đủ phần tử:
+When `take(10)` collects enough elements:
 
-- **Upstream** có thể thấy `CANCEL` vì `take` không cần nhận phần tử thứ 11.
-- **Downstream sau `take`** thường thấy `ON_COMPLETE`, vì `take` hoàn tất thành công khi đã thu đủ 10 phần tử.
+- **Upstream** sees `CANCEL` because `take` refuses the 11th item.
+- **Downstream after `take`** sees `ON_COMPLETE`, because `take` completed normally after emitting 10 items.
 
-Do đó **không đọc một counter `doFinally(ON_COMPLETE)` ở cuối pipeline rồi kết luận Cassandra đã đọc hết query**. Một operator nằm giữa có thể chủ động cancel upstream sau khi thỏa điều kiện của nó.
+Therefore, **never read a `doFinally(ON_COMPLETE)` counter at the end of a pipeline and conclude Cassandra read the entire query**. An intermediate operator may have actively cancelled upstream once its condition was met.
 
-### 6.3. Không viết logic nghiệp vụ trong doOnCancel
+### 6.3. Never put business logic inside doOnCancel
 
 ```java
-// Anti-pattern: cancellation không chứng minh ghi Cassandra chưa thành công.
+// Anti-pattern: cancellation does not prove the Cassandra write failed.
 .doOnCancel(() -> refundPayment(orderId))
 ```
 
-Một callback cancellation không có đủ thông tin để thực hiện hành động bù trừ có ảnh hưởng nghiệp vụ. Nếu viết Cassandra đã thực hiện hoặc đang chạy, cần kiểm tra trạng thái nguồn sự thật và workflow riêng; callback Reactor chỉ nên làm cleanup local và observability phù hợp.
+A cancellation callback lacks sufficient information to perform business-impacting compensations. If a Cassandra write may have applied or is still running, check source-of-truth state and run an explicit workflow; Reactor callbacks should only perform local cleanup and observability.
 
-## 7. take, next, timeout và switchMap có thể hủy upstream
+## 7. take, next, timeout, and switchMap can cancel upstream
 
 ### 7.1. take(n)
 
@@ -335,14 +335,14 @@ Flux<ActivityDto> firstTen = repository
     .take(10);
 ```
 
-`take(10)` chỉ cần 10 phần tử để hoàn thành downstream, vì vậy có thể cancel subscription upstream sau khi đủ.
+`take(10)` only needs 10 items to complete downstream, so it cancels the upstream subscription once satisfied.
 
-Nhưng:
+However:
 
-- Driver/Cassandra có thể đã fetch một **page lớn hơn 10 rows**.
-- Các request CQL hoặc page fetch đang bay không được bảo đảm dừng ngay.
-- Phần còn lại của page không được emit không đồng nghĩa server chưa đọc chúng.
-- Nếu query vẫn có `ALLOW FILTERING`, `take(10)` không làm index/filter trở nên miễn phí.
+- The driver/Cassandra may already have fetched a **page larger than 10 rows**.
+- In-flight CQL requests or page fetches are not guaranteed to stop immediately.
+- Remaining un-emitted rows in the page do not mean the server did not read them.
+- If the query still uses `ALLOW FILTERING`, `take(10)` does not make scanning/filtering free.
 
 ### 7.2. next()
 
@@ -353,7 +353,7 @@ Mono<ActivityDto> first = repository
     .next();
 ```
 
-`next()` lấy phần tử đầu tiên rồi không cần luồng tiếp theo. Đối với truy vấn “lấy duy nhất một bản ghi”, **nên thiết kế CQL/primary key và `LIMIT 1` ở server** khi phù hợp, thay vì đọc một query rộng rồi dùng `next()` như chiến lược tối ưu mặc định.
+`next()` takes the first element and discards the rest of the stream. For "fetch a single record" queries, **design CQL/primary keys and server-side `LIMIT 1`** when appropriate rather than running a broad query and relying on `next()` as a default optimization.
 
 ### 7.3. timeout
 
@@ -366,13 +366,13 @@ Flux<ActivityDto> bounded = repository
     .timeout(Duration.ofSeconds(3));
 ```
 
-`timeout` kích hoạt lỗi timeout ở Reactor nếu nguồn không phát tín hiệu trong khoảng quy định theo semantics của operator. Nó thường **cancel upstream subscription**; downstream nhận lỗi, không phải một phản hồi database bảo đảm chưa thực thi.
+`timeout` triggers a Reactor timeout error if the source fails to emit within the configured window per operator semantics. It **cancels the upstream subscription**; downstream receives an error, not a database guarantee that nothing executed.
 
-Đồng thời cần cấu hình **driver request timeout** và **HTTP/API deadline** phù hợp. Chỉ dùng `Flux.timeout` không chứng minh CQL in-flight đã dừng trên coordinator.
+Pair this with proper **driver request timeouts** and **HTTP/API deadlines**. `Flux.timeout` alone does not prove in-flight CQL stopped on the coordinator.
 
-### 7.4. switchMap cho tìm kiếm mới
+### 7.4. switchMap for new searches
 
-Khi người dùng đổi filter, `switchMap` có thể bỏ subscription của truy vấn cũ:
+When a user updates filters, `switchMap` drops the previous query's subscription:
 
 ```java
 Flux<SearchResult> results = searchTerms
@@ -380,19 +380,19 @@ Flux<SearchResult> results = searchTerms
         searchRepository.find(term));
 ```
 
-Đoạn là ý tưởng Reactor, trong đó `searchTerms` và `searchRepository` đã được khai báo. Query cũ có thể vẫn đang chạy server-side dù downstream đã chuyển sang term mới.
+This illustrates a Reactor pattern assuming `searchTerms` and `searchRepository` are defined. The old query may keep running server-side even after downstream switches to the new term.
 
-Với Cassandra, việc cho phép search tùy ý còn cần thiết kế **access path**: `switchMap` chỉ điều phối luồng, không tạo index hoặc full-text search engine.
+With Cassandra, supporting arbitrary search still demands **proper access paths**: `switchMap` only orchestrates streams; it does not create indexes or a full-text search engine.
 
-### 7.5. takeUntil và takeWhile
+### 7.5. takeUntil and takeWhile
 
-Những operator dừng theo predicate cũng có thể cancel upstream khi điều kiện thỏa. Tuy nhiên, **dừng phát phần tử** không tự tạo snapshot hoặc token có thể resume từ vị trí bất kỳ. Nếu cần paging giữa HTTP requests, dùng paging state/cursor phù hợp thay vì suy đoán continuation từ số phần tử đã nhận.
+Predicate-based limiting operators also cancel upstream when their condition hits. However, **stopping item emission** does not create a snapshot or a token to resume from an arbitrary position. For multi-request HTTP pagination, use proper paging state/cursors rather than inferring continuation from received item counts.
 
-## 8. WebFlux: người dùng đóng kết nối thì chuyện gì xảy ra?
+## 8. WebFlux: what happens when a user closes the connection?
 
-Một handler WebFlux có thể trả trực tiếp publisher để framework quản lý subscription.
+A WebFlux handler returns the publisher directly so the framework manages the subscription.
 
-Ví dụ DTO và repository read path:
+DTO and repository read path example:
 
 ```java
 import java.time.Instant;
@@ -406,7 +406,7 @@ public record ActivityDto(
 }
 ```
 
-Entity/primary key của `activities_by_student` cần được ánh xạ đúng như CQL schema, ví dụ `ActivityByStudent` và `StudentActivityKey`.
+The entity and primary key for `activities_by_student` must match the CQL schema, e.g., `ActivityByStudent` and `StudentActivityKey`.
 
 ### 8.1. Reactive repository
 
@@ -430,9 +430,9 @@ public interface ActivityRepository
 }
 ```
 
-`@Query` dùng đầy đủ partition key. `ReactiveCassandraRepository` hỗ trợ các truy vấn reactive theo khả năng phiên bản Spring Data Cassandra; tên package, mapping DTO và cấu hình phải được test trên BOM thực tế.
+`@Query` specifies the full partition key. `ReactiveCassandraRepository` supports reactive queries according to your Spring Data Cassandra version; verify package names, DTO mappings, and configuration against your real BOM.
 
-### 8.2. Handler phát Server-Sent Events
+### 8.2. Handler streaming Server-Sent Events
 
 ```java
 import java.util.UUID;
@@ -470,7 +470,7 @@ public class ActivityController {
             .map(dto -> ServerSentEvent.builder(dto).build())
             .doFinally(signal -> {
                 if (signal == SignalType.CANCEL) {
-                    // Ghi metrics/log an toàn: stream đã bị cancel.
+                    // Safely record metrics/logs: stream was cancelled.
                 }
             });
     }
@@ -486,18 +486,18 @@ public class ActivityController {
 }
 ```
 
-Ví dụ giả định entity và key có các getters tương ứng. Trong production cần thêm **authorization** theo tenant/student, giới hạn số hàng/khoảng thời gian, timeout và rate limiting. Không coi đoạn controller là một API đã được bảo vệ đầy đủ.
+This assumes the entity and key expose the matching getters. Production code must add tenant/student **authorization**, row/time bounds, timeouts, and rate limiting. Do not treat this controller snippet as a fully secured API.
 
-Khi HTTP client disconnect, WebFlux thường hủy subscription liên quan. Nhưng:
+When the HTTP client disconnects, WebFlux cancels the associated subscription. Still:
 
-- Một page CQL có thể đã được fetch.
-- Network response có thể vẫn đang được driver xử lý.
-- Không có bảo đảm coordinator ngừng thực thi ngay.
-- `doFinally(CANCEL)` là metrics, không phải database acknowledgement.
+- A CQL page may already have been fetched.
+- Network responses may still be processed by the driver.
+- There is no guarantee the coordinator halts immediately.
+- `doFinally(CANCEL)` is a metric signal, not a database acknowledgment.
 
-### 8.3. Không tự subscribe trong controller
+### 8.3. Never manually subscribe inside a controller
 
-Sai:
+Wrong:
 
 ```java
 @GetMapping("/bad")
@@ -509,20 +509,20 @@ public Mono<Void> bad() {
 }
 ```
 
-Đoạn anti-pattern bỏ qua scope/authorization và làm việc với một subscription **tách khỏi HTTP request**. Nếu client disconnect, framework không còn nắm subscription vừa `subscribe()` thủ công để cancel nó một cách nhất quán. Lỗi cũng khó được trả về cho caller.
+This anti-pattern skips scoping/authorization and creates a subscription **detached from the HTTP request**. If the client disconnects, the framework holds no reference to that manual `subscribe()` to cancel it cleanly, and errors cannot return to the caller properly.
 
-Đúng hướng: **trả publisher hoặc kết hợp nó vào publisher trả về** bằng `flatMap`/`then`, không tự `subscribe()` trong request handler trừ khi đang thiết kế một tác vụ nền có lifecycle và ownership riêng.
+Right direction: **return the publisher or compose it into the returned publisher** with `flatMap`/`then`; never call `subscribe()` inside a request handler unless deliberately managing an independent background task with explicit ownership.
 
-## 9. Cancellation với Java Driver async và CompletableFuture
+## 9. Cancellation with async Java Driver and CompletableFuture
 
-Java Driver 4.x có API:
+Java Driver 4.x exposes:
 
 ```java
 CompletionStage<AsyncResultSet> stage =
     session.executeAsync(boundStatement);
 ```
 
-Có thể chuyển thành Reactor:
+Adaptable into Reactor:
 
 ```java
 Mono<AsyncResultSet> mono =
@@ -531,54 +531,54 @@ Mono<AsyncResultSet> mono =
             session.executeAsync(boundStatement)));
 ```
 
-Một số adapter Reactor cố gắng chuyển cancellation tới future/`CompletableFuture` nếu loại stage hỗ trợ. Nhưng **`CompletableFuture.cancel(...)` không đồng nghĩa một giao thức hủy Cassandra query**.
+Some Reactor adapters attempt to propagate cancellation to the future/`CompletableFuture` when the stage supports it. However, **`CompletableFuture.cancel(...)` is not a protocol to kill a Cassandra query**.
 
-### 9.1. Điều được bảo đảm ở tầng local
+### 9.1. What is guaranteed locally
 
-Khi cancel:
+On cancel:
 
-- Subscriber không còn muốn nhận kết quả.
-- Reactor có thể ngừng phát thêm signals cho subscriber đó.
-- Driver/adapter có thể đánh dấu local future bị cancel hoặc bỏ qua callback.
-- Nếu chưa cần fetch trang tiếp, implementation có thể tránh gọi `fetchNextPage()`.
+- The subscriber no longer wants results.
+- Reactor stops emitting further signals to that subscriber.
+- The driver/adapter may mark the local future cancelled or ignore callbacks.
+- If the next page has not yet been requested, the implementation can skip calling `fetchNextPage()`.
 
-### 9.2. Điều không được hứa hẹn
+### 9.2. What is not promised
 
-Không hứa:
+No promise that:
 
-- CQL đã gửi sẽ bị rollback.
-- Cassandra coordinator/replicas đã ngừng đọc hoặc ghi.
-- Dung lượng network đã sử dụng được thu hồi.
-- Mọi query timeout sẽ trở thành `CancellationException`.
-- Không có server CPU/I/O nào xảy ra sau thời điểm client cancel.
-- Đã hủy thì write chắc chắn thất bại.
+- Already-sent CQL will roll back.
+- The Cassandra coordinator/replicas stopped reading or writing.
+- Already-consumed network bandwidth is reclaimed.
+- Every query timeout turns into `CancellationException`.
+- Zero server CPU/I/O happens after client cancellation.
+- Cancelling implies a write definitely failed.
 
-Hành vi chi tiết của future cancellation phụ thuộc driver/reactor versions. **Không dựa vào một loại exception để quyết định có nên retry mutation hay không.**
+Exact future cancellation behavior depends on driver and Reactor versions. **Never rely on an exception type to decide whether retrying a mutation is safe.**
 
-### 9.3. Chú ý race condition
+### 9.3. Watch out for race conditions
 
 ```text
-T0: executeAsync được gọi
-T1: request được enqueue
-T2: downstream cancel
-T3: driver gửi hoặc đã gửi request
-T4: server xử lý
+T0: executeAsync is called
+T1: request is enqueued
+T2: downstream cancels
+T3: driver sends or already sent request
+T4: server processes
 ```
 
-Thứ tự T2/T3 có thể thay đổi giữa các lần chạy, thậm chí dù code Java giống nhau. Một test đơn giản không thể chứng minh một bảo đảm “cancel trước response thì server không làm gì”.
+The relative order of T2 and T3 can flip between runs even with identical Java code. A simple test cannot prove a guarantee that "cancelling before response means the server did nothing."
 
-## 10. Cancellation và các trang kết quả
+## 10. Cancellation and result pages
 
-Cassandra trả kết quả theo nhiều page. Java Driver 4.x có:
+Cassandra returns results across pages. Java Driver 4.x provides:
 
-- `executeAsync(...)` cho page đầu.
-- `AsyncResultSet.currentPage()` cho những hàng đang có.
+- `executeAsync(...)` for the first page.
+- `AsyncResultSet.currentPage()` for rows currently present.
 - `AsyncResultSet.hasMorePages()`.
-- `AsyncResultSet.fetchNextPage()` cho trang tiếp theo.
+- `AsyncResultSet.fetchNextPage()` for the next page.
 
-Điều này giúp quản lý cancellation một cách **thực dụng**: nếu downstream dừng trước khi cần page 2, ứng dụng có thể **không gọi fetchNextPage**.
+This enables **pragmatic cancellation handling**: if downstream stops before needing page 2, the application can **skip calling `fetchNextPage`**.
 
-### 10.1. Sơ đồ paging
+### 10.1. Paging diagram
 
 ```mermaid
 sequenceDiagram
@@ -590,17 +590,17 @@ sequenceDiagram
     Down->>Pub: subscribe + request(n)
     Pub->>Driver: executeAsync()
     Driver->>Cas: Fetch page 1
-    Cas-->>Driver: Rows page 1
+    Cas-->>Driver: Page 1 rows
     Driver-->>Pub: AsyncResultSet #1
-    Pub-->>Down: onNext rows từ currentPage()
+    Pub-->>Down: onNext rows from currentPage()
     Down-->>Pub: cancel()
-    Note over Pub,Driver: Có thể không gọi fetchNextPage()
-    Note over Driver,Cas: Page 1 đã được xử lý/gửi
+    Note over Pub,Driver: Can skip fetchNextPage()
+    Note over Driver,Cas: Page 1 was already processed/sent
 ```
 
-Ở thời điểm cancel, việc giảm tải đáng kể có thể đến từ **không tạo page request tiếp theo**, chứ không phải tin rằng page 1 chưa từng tồn tại.
+At cancellation time, real load reduction comes mainly from **not issuing subsequent page requests**, not pretending page 1 never happened.
 
-### 10.2. Adapter từ AsyncResultSet sang Flux
+### 10.2. Adapter from AsyncResultSet to Flux
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -638,45 +638,45 @@ public final class CassandraRowStream {
 }
 ```
 
-**Tại sao ví dụ dùng `defer` hai lần?**
+**Why does this example use `defer` twice?**
 
-1. `Flux.defer` bên ngoài làm `executeAsync` chạy theo subscription, không eager.
-2. `Flux.fromIterable(currentPage())` cho downstream tiêu thụ **rows đã có trong page**.
-3. `concatWith` duy trì thứ tự: xử lý page hiện tại rồi đến phần continuation.
-4. `Flux.defer` ở nhánh tiếp chỉ gọi `fetchNextPage` khi downstream thực sự cần đi qua ranh giới page.
-5. Khi `hasMorePages() == false`, stream hoàn thành.
+1. The outer `Flux.defer` ensures `executeAsync` runs on subscription, not eagerly.
+2. `Flux.fromIterable(currentPage())` lets downstream consume **rows already fetched in this page**.
+3. `concatWith` preserves order: finish the current page before continuing.
+4. The continuation `Flux.defer` calls `fetchNextPage` only when downstream actually crosses the page boundary.
+5. When `hasMorePages() == false`, the stream completes.
 
-Đây là adapter **minh họa**, không tuyên bố mỗi lần `request(1)` ở Reactor chỉ khiến Cassandra đọc một row. Server thường fetch một **page** chứa nhiều rows.
+This is an **illustrative adapter**; it does not claim each Reactor `request(1)` makes Cassandra read only one row. The server still fetches a **page** containing many rows.
 
-### 10.3. Khi take(10) xảy ra giữa page 1
+### 10.3. When take(10) triggers mid-page 1
 
-Giả sử page size 100:
+Suppose page size is 100:
 
 ```text
-Cassandra đã trả page 1: 100 rows.
+Cassandra returned page 1: 100 rows.
 Downstream: .take(10)
-Subscriber nhận 10 rows rồi cancel upstream.
+Subscriber receives 10 rows then cancels upstream.
 
-Có thể tránh page 2.
-Không thể kết luận Cassandra chỉ đọc 10 rows.
+Page 2 can be avoided.
+You cannot conclude Cassandra read only 10 rows.
 ```
 
-Do đó **page size** và số rows cần thiết là hai budget khác nhau. Khi endpoint chỉ muốn 10 hàng, ưu tiên `LIMIT 10`/query thích hợp nếu không cần đọc thêm những rows khác ở các request tiếp theo.
+Thus **page size** and required row count are two separate budgets. When an endpoint only wants 10 rows, prefer `LIMIT 10` in the query if remaining rows will never be needed in follow-up requests.
 
-### 10.4. Khi cancel sau khi fetchNextPage đã gọi
+### 10.4. Cancelling after fetchNextPage was already called
 
-Nếu page 2 đang in flight và downstream cancel:
+If page 2 is already in flight when downstream cancels:
 
-- Adapter có thể ngừng chuyển rows tới subscriber.
-- CompletionStage/future có thể được cancel theo cơ chế local.
-- Cassandra server vẫn có thể hoàn thành page 2.
-- Việc giảm tài nguyên có thể chỉ rõ rệt ở **page 3 trở đi**.
+- The adapter can stop forwarding rows to the subscriber.
+- The `CompletionStage`/future can be cancelled locally.
+- The Cassandra server may still finish page 2.
+- Resource savings may materialize only from **page 3 onward**.
 
-**Không gắn một metric “cancelled 5 queries” với giả định “đã tiết kiệm toàn bộ chi phí của 5 queries”.** Phải đo server-side read workload.
+**Never map a "cancelled 5 queries" metric to an assumption of "saved the full cost of 5 queries."** Measure actual server-side read workload.
 
-## 11. Paging state và resume không phải cancellation
+## 11. Paging state and resuming are not cancellation
 
-Một hệ thống có nút “Xem thêm” thường trả **paging state** sau page đầu để client gọi request sau. Việc request HTTP kết thúc bình thường **không phải cancel**.
+A UI with a "Load more" button typically returns **paging state** after page 1 so the client can issue the next request. A normal HTTP request finishing **is not cancellation**.
 
 ```text
 Request 1:
@@ -685,63 +685,63 @@ Request 1:
   -> HTTP 200
 
 Request 2:
-  executeAsync(cùng query, pagingState=page1.next)
+  executeAsync(same query, pagingState=page1.next)
   -> page 2 + nextPagingState
 ```
 
-Khác với stream SSE bị cancel giữa chừng, đây là **đường phân trang có chủ đích**.
+Unlike an SSE stream cancelled mid-flight, this is **intentional pagination**.
 
-### 11.1. Không dùng cancellation làm cursor
+### 11.1. Never use cancellation as a cursor
 
-`Subscription.cancel()` không cung cấp offset hay key để biết đã truyền chính xác bao nhiêu rows tới HTTP client. Nếu response bị ngắt sau khi client thấy 7 trong 20 phần tử của một page, một raw paging state trỏ tới **page kế tiếp** có thể bỏ qua 13 rows chưa được client nhận nếu dùng nó một cách máy móc.
+`Subscription.cancel()` provides neither an offset nor a key telling how many rows reached the HTTP client. If a response drops after the client saw 7 out of 20 rows in a page, using a raw paging state pointing to the **next page** naively would skip the 13 undelivered rows.
 
-Nếu cần resume chính xác từ từng item, phải thiết kế:
+To resume accurately item-by-item, design:
 
-- Cursor ứng dụng có buffer/offset trong một page;
-- hoặc keyset continuation theo clustering key và thứ tự CQL hợp lệ;
-- hoặc workflow checkpoint gắn event ID/sequence theo hợp đồng nghiệp vụ.
+- An application cursor tracking intra-page buffer/offset;
+- or keyset continuation on clustering keys with valid CQL ordering;
+- or a workflow checkpoint tied to event IDs/sequences per business contract.
 
-**Không biến cancellation bất kỳ thành “đã hoàn tất cả page”.**
+**Never treat arbitrary cancellation as "finished reading all pages."**
 
 ### 11.2. Query identity
 
-Paging state gắn với:
+Paging state is bound to:
 
-- Câu CQL thực tế.
-- Các bind values và partition key.
-- Điều kiện khoảng thời gian/filter.
-- Query version/projection/ordering.
-- Ngữ cảnh tenant/student và authorization của API.
+- The exact CQL statement.
+- Bind values and partition key.
+- Time-range and filter predicates.
+- Query version, projection, and ordering.
+- Tenant/student context and API authorization.
 
-Token từ `studentId=A` không được dùng để tiếp tục query của `studentId=B`. Khi downstream cancel và client muốn yêu cầu lại, code vẫn cần xác thực quyền và cursor version, không dùng subscription cũ như một transaction đang treo.
+A token from `studentId=A` must never resume a query for `studentId=B`. When downstream cancels and a client retries, re-validate permissions and cursor version rather than treating an old subscription like a suspended transaction.
 
-### 11.3. Không có snapshot theo thời gian
+### 11.3. No point-in-time snapshot
 
-Nhiều page không tự tạo một ảnh chụp dữ liệu bất biến. Insert, update, delete, TTL và replica consistency có thể làm kết quả thay đổi giữa hai request.
+Multiple pages do not form an immutable snapshot. Inserts, updates, deletes, TTLs, and replica consistency can alter results between requests.
 
-Hủy giữa chừng rồi bắt đầu đọc lại cũng **không tái tạo chính xác dữ liệu tại thời điểm cũ**. Nếu nghiệp vụ yêu cầu audit snapshot, cần mô hình snapshot/version/event ledger riêng.
+Cancelling mid-stream and restarting from the top also **does not reproduce the exact earlier point-in-time dataset**. If business rules demand audit snapshots, build a dedicated snapshot/version/event-ledger model.
 
-## 12. Hủy read và hủy write khác nhau rất nhiều
+## 12. Cancelling reads vs. cancelling writes differs drastically
 
-### 12.1. Read query
+### 12.1. Read queries
 
-Nếu cancellation đến sau khi `SELECT` đã gửi:
+If cancellation arrives after `SELECT` was sent:
 
-- Có thể giảm số page được fetch tiếp.
-- Downstream có thể không cần mapper/serializer cho rows tiếp theo.
-- Server vẫn có thể đã làm read, consistency reconciliation và scan tombstones cho page đang bay.
-- Không có mutation cần rollback, nhưng tài nguyên đã tiêu tốn không nhất thiết được thu hồi.
+- Can reduce subsequent page fetches.
+- Downstream avoids mapping/serializing further rows.
+- Server may still complete reads, consistency reconciliation, and tombstone scans for the in-flight page.
+- No mutation needs rollback, yet already-spent resources are not refunded.
 
-### 12.2. Write query
+### 12.2. Write queries
 
-Nếu cancellation đến sau khi `INSERT` hoặc `UPDATE` đã gửi:
+If cancellation arrives after `INSERT` or `UPDATE` was sent:
 
-- Mutation có thể đã được áp dụng trên một hoặc nhiều replicas.
-- Client có thể không nhận acknowledgement.
-- Retry ngây thơ có thể tạo duplicate event ID/hàng mới, hoặc thêm side effects.
-- Cassandra consistency/replication hoạt động theo quy tắc riêng, không theo lifecycle của browser.
+- The mutation may already have applied on one or more replicas.
+- The client may never receive an acknowledgment.
+- Naive retries can create duplicate event IDs/rows or repeat side effects.
+- Cassandra consistency and replication follow their own rules, independent of browser lifecycles.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<AsyncResultSet> write = Mono.defer(() ->
@@ -749,15 +749,15 @@ Mono<AsyncResultSet> write = Mono.defer(() ->
         session.executeAsync(insertStatement)));
 ```
 
-Nếu browser hủy subscription, **không được** log “ghi thất bại và chưa tồn tại” chỉ từ việc cancel. Cần cơ chế xác nhận kết quả hoặc reconciliation khi outcome không chắc chắn.
+If the browser cancels the subscription, **never** log "write failed and does not exist" solely from cancellation. Use outcome verification or reconciliation whenever outcomes are uncertain.
 
-### 12.3. Ghi idempotent dựa trên khóa ổn định
+### 12.3. Idempotent writes based on stable keys
 
-Một enrollment nên có `enrollment_id` được tạo **trước khi gửi request**, giữ nguyên khi retry. Nếu mỗi lần timeout/cancel lại tạo UUID khác, Cassandra coi đó là một hàng mới.
+An enrollment should carry an `enrollment_id` generated **before sending the request**, kept identical across retries. Generating a fresh UUID on every timeout/cancel makes Cassandra insert a brand-new row.
 
-Tương tự, nếu CQL có TTL, việc gửi lại có thể thay đổi expiration semantics; nếu dùng write timestamps, concurrent versions có thể ảnh hưởng LWW. **Idempotency không chỉ là một annotation của framework.**
+Likewise, if CQL uses TTLs, re-sending can shift expiration semantics; with write timestamps, concurrent versions interact with LWW. **Idempotency is not just a framework annotation.**
 
-### 12.4. Counter update là ví dụ nguy hiểm
+### 12.4. Counter updates are a dangerous example
 
 ```sql
 UPDATE learning.course_view_counters
@@ -766,24 +766,24 @@ WHERE tenant_id = ?
   AND course_id = ?;
 ```
 
-Counter increment **không idempotent**. Nếu request đã đến Cassandra, client cancel/timeout và tự động retry, lượt xem có thể tăng hai lần.
+Counter increments are **not idempotent**. If the request reaches Cassandra, the client cancels/times out, and the client auto-retries, views can increment twice.
 
-Không dùng `onErrorRetry`, `retryWhen` hoặc HTTP retry tự động cho counter increment mà chưa có chiến lược đảm bảo sự kiện được xử lý đúng mức chấp nhận của sản phẩm. Một `COUNTER BATCH` cũng không tạo exactly-once.
+Never enable `onErrorRetry`, `retryWhen`, or automatic HTTP retries on counter increments without a strategy meeting your product's accuracy requirements. Even a `COUNTER BATCH` does not give exactly-once semantics.
 
-## 13. timeout: hủy ở lớp nào?
+## 13. timeout: which layer is cancelling?
 
-Một ứng dụng có thể có nhiều timeout:
+An application can have multiple timeouts:
 
-| Cơ chế | Phạm vi | Không bảo đảm |
+| Mechanism | Scope | Does not guarantee |
 | --- | --- | --- |
-| HTTP client timeout | Client ngừng đợi response | Cassandra query không chạy |
-| Reverse proxy/gateway timeout | Kết nối client–server đóng | Driver đã dừng CQL |
-| Reactor `timeout(Duration)` | Nguồn không phát tín hiệu trong khoảng quy định | Server đã abort request |
-| Java Driver request timeout | Deadline ở tầng request driver | Mutation chưa áp dụng |
-| Cassandra server-side timeouts | Giới hạn công việc/đợi trên server theo cấu hình | Đã rollback mọi mutation ở nhiều replica |
-| Business deadline | Hạn phục vụ một tác vụ | Mọi subtask tự được dừng nếu code không truyền budget |
+| HTTP client timeout | Client stops waiting for response | Cassandra query never ran |
+| Reverse proxy/gateway timeout | Client-server connection closes | Driver stopped the CQL |
+| Reactor `timeout(Duration)` | Source missed signal deadline | Server aborted the request |
+| Java Driver request timeout | Deadline at the driver request layer | Mutation did not apply |
+| Cassandra server-side timeouts | Bounds server work/waiting per config | All replicas rolled back mutations |
+| Business deadline | Overall SLA budget for an operation | Subtasks stop automatically unless budget propagates |
 
-### 13.1. Ví dụ timeout có vị trí doFinally rõ ràng
+### 13.1. Timeout example with clear doFinally placement
 
 ```java
 Flux<ActivityDto> upstream =
@@ -798,86 +798,86 @@ Flux<ActivityDto> response =
             error -> metrics.increment("activity.timeout"));
 ```
 
-Phải import `Duration` và `TimeoutException`. Nếu `timeout` xảy ra, operator có thể **cancel upstream** để thay bằng `onError` downstream; do đó hook `doFinally` **ở upstream** có thể thấy CANCEL, còn downstream quan sát lỗi.
+Import `Duration` and `TimeoutException`. When `timeout` fires, the operator **cancels upstream** and emits `onError` downstream; thus the **upstream** `doFinally` hook observes `CANCEL`, while downstream observes the error.
 
-Không xem số lượng `doFinally(CANCEL)` bằng số server-side query bị kill. Đó là hai đại lượng khác nhau.
+Never equate `doFinally(CANCEL)` counts with server-side killed queries. They measure two different things.
 
-### 13.2. Một deadline không nên tạo retry storm
+### 13.2. A deadline must not trigger a retry storm
 
-Khi nhiều requests cùng timeout, mã sau rất nguy hiểm:
+When many requests time out together, the code below is dangerous:
 
 ```java
-// Anti-pattern: retry nóng vô hạn ở thời điểm cluster quá tải.
+// Anti-pattern: hot infinite retry while cluster is overloaded.
 repository.findForStudent(tenantId, studentId)
     .timeout(Duration.ofMillis(100))
     .retry();
 ```
 
-Nếu Cassandra đang chậm, retry vô hạn tạo thêm công việc, làm backlog và p99 tệ hơn.
+If Cassandra is slow, infinite retries pile on extra work, worsening backlogs and p99 latency.
 
-Chính sách tốt hơn:
+Better policy:
 
-- Đặt giới hạn số lần retry nhỏ nếu retry thật sự an toàn.
-- Dùng backoff có jitter và concurrency cap.
-- Không retry non-idempotent writes một cách tự động.
-- Quan sát `pending requests` và overload của Cassandra.
-- Trả lỗi API rõ ràng khi budget đã hết.
-- Dùng circuit breaker/load shedding theo yêu cầu vận hành.
+- Set a small retry cap only where retries are genuinely safe.
+- Use backoff with jitter and a concurrency cap.
+- Never auto-retry non-idempotent writes.
+- Monitor `pending requests` and Cassandra overload signals.
+- Return a clear API error once the budget expires.
+- Apply circuit breakers and load shedding per operational policy.
 
-### 13.3. Cancellation và server-side timeouts bổ sung cho nhau
+### 13.3. Cancellation and server-side timeouts complement each other
 
-Cancellation giúp giảm công việc ở **những phần chưa bắt đầu**. Driver/server timeouts giới hạn công việc **đã được gửi** theo cơ chế của chúng. Cùng với `LIMIT`, partition-key restrictions, page size và concurrency controls, đây là các lớp bảo vệ bổ sung, không thay thế nhau.
+Cancellation saves work on **parts that have not started yet**. Driver/server timeouts bound work **already dispatched** via their own mechanisms. Paired with `LIMIT`, partition-key restrictions, page size, and concurrency controls, they form complementary defenses rather than substitutes.
 
-## 14. Backpressure khác cancellation
+## 14. Backpressure differs from cancellation
 
-**Backpressure** cho phép downstream kiểm soát lượng dữ liệu muốn nhận trong một thời điểm. **Cancellation** cho biết downstream không cần dữ liệu nữa.
+**Backpressure** lets downstream control how much data to receive at once. **Cancellation** signals that downstream no longer wants data at all.
 
 ```mermaid
 flowchart TD
     D["Downstream subscriber"] -->|"request(10)"| P["Flux source"]
-    P -->|"onNext tối đa theo demand"| D
-    D -->|"request(10) tiếp"| P
-    D -.->|"cancel: không cần nữa"| P
+    P -->|"up to demanded onNext items"| D
+    D -->|"next request(10)"| P
+    D -.->|"cancel: no longer needed"| P
     P --> F["Driver/Database paging"]
     F --> C["Cassandra"]
 ```
 
-Cần phân biệt:
+Keep distinct:
 
-- `request(1)` không có nghĩa Java Driver gửi một CQL request chỉ đọc một row.
-- Page size có thể khiến driver/server đã xử lý nhiều hàng cùng lúc.
-- `limitRate` điều tiết demand trong Reactor, không đổi CQL `LIMIT`.
-- `onBackpressureBuffer` có thể làm tăng memory nếu không có giới hạn.
-- `cancel` ngừng subscription, không bảo đảm hủy CQL đã dispatch.
+- `request(1)` does not mean the Java Driver sends a CQL request reading only one row.
+- Page size means driver/server already process multiple rows per page.
+- `limitRate` shapes demand in Reactor without altering CQL `LIMIT`.
+- `onBackpressureBuffer` can inflate memory if unbounded.
+- `cancel` stops the subscription without guaranteeing cancellation of dispatched CQL.
 
-### 14.1. Một consumer xử lý chậm
+### 14.1. A slow consumer
 
 ```text
-Cassandra fetch page: 100 rows
-Downstream HTTP: gửi 10 rows/giây
+Cassandra page fetch: 100 rows
+Downstream HTTP: sends 10 rows/sec
 
-Nếu producer tiếp tục fetch page 2, 3, 4 ... ngay:
-  Buffer có thể tăng nhanh.
+If producer keeps fetching pages 2, 3, 4 ... eagerly:
+  Buffers grow rapidly.
 
-Nếu producer chỉ fetch page mới khi page cũ đã tiêu thụ:
-  Memory và in-flight requests dễ khống chế hơn.
+If producer fetches a new page only when the prior page is consumed:
+  Memory and in-flight requests stay manageable.
 ```
 
-Với `Flux` từ Java Driver, cần giữ cơ chế continuation **lazy**; với reactive repository, cần biết implementation paging/prefetch của phiên bản đang dùng.
+With a `Flux` over the Java Driver, keep page continuation **lazy**; with reactive repositories, verify how your specific version handles paging and prefetching.
 
-### 14.2. Không dùng onBackpressureBuffer vô hạn
+### 14.2. Avoid unbounded onBackpressureBuffer
 
 ```java
-// Anti-pattern nếu upstream nhanh hơn consumer trong thời gian dài.
+// Anti-pattern when upstream outpaces consumer for long periods.
 Flux<ActivityDto> queued =
     source.onBackpressureBuffer();
 ```
 
-Buffer vô hạn có thể gây áp lực heap. Nếu cần buffer, đặt dung lượng, overflow strategy và xem xét dropping có chấp nhận được không (đối với sự kiện nghiệp vụ thường không được tự ý làm mất dữ liệu).
+Unbounded buffers pressure the heap. If buffering is needed, configure capacity, an overflow strategy, and evaluate whether dropping items is acceptable (for business events, silent drops are rarely acceptable).
 
-### 14.3. Số request đồng thời
+### 14.3. Concurrent request counts
 
-Đối với một danh sách nhiều học viên:
+For a list of many students:
 
 ```java
 Flux<ActivityDto> all = Flux.fromIterable(studentIds)
@@ -888,26 +888,26 @@ Flux<ActivityDto> all = Flux.fromIterable(studentIds)
     );
 ```
 
-Giá trị `8` là concurrency **minh họa**, cần benchmark. Không tạo một triệu queries in-flight chỉ vì tất cả đều reactive. Một query cancel có thể không dừng request đã gửi; nếu hệ thống thường xuyên tạo rồi cancel nhiều requests, nó vẫn gây tải Cassandra.
+`8` is an **illustrative** concurrency value—benchmark it. Never spawn a million in-flight queries just because they are reactive. Cancelling queries may not stop already-sent requests; frequently spawning and cancelling huge bursts still loads Cassandra.
 
-## 15. Giới hạn chi phí ở phía CQL trước khi nghĩ đến cancel
+## 15. Bound costs in CQL before thinking about cancel
 
-Cancellation không thay được những kiểm soát cơ bản:
+Cancellation cannot substitute for fundamental controls:
 
-1. **Partition key đầy đủ** để tránh scan diện rộng.
-2. **Clustering restrictions** khi chỉ cần một khoảng thời gian.
-3. **`LIMIT`** hợp lệ khi chỉ cần một số hàng tối đa.
-4. **Page size** hợp lý với kích thước row và SLA.
-5. **Index/SAI** chỉ khi phù hợp server version, selectivity và workload.
-6. **Không dựa vào `ALLOW FILTERING`** cho hot path.
-7. **Time bucket/shard** nếu partition trở nên quá lớn hoặc quá nóng.
-8. **Request timeout/deadline** ở nhiều lớp.
-9. **Concurrency limit** theo API/tenant/query type.
-10. **Observability** đo workload thực tế.
+1. **Full partition key** to avoid wide scans.
+2. **Clustering restrictions** when only a time window is needed.
+3. Valid **`LIMIT`** when only a capped row count is required.
+4. Sensible **page size** aligned with row width and SLAs.
+5. **Indexes/SAI** only when suited to server version, selectivity, and workload.
+6. **Never rely on `ALLOW FILTERING`** on hot paths.
+7. **Time buckets/sharding** if partitions grow too large or hot.
+8. Multi-layer **request timeouts/deadlines**.
+9. **Concurrency limits** by API, tenant, and query type.
+10. **Observability** measuring real workload.
 
-### 15.1. Vì sao LIMIT quan trọng?
+### 15.1. Why does LIMIT matter?
 
-Nếu API chỉ muốn 20 activity items:
+If an API only ever wants 20 activity items:
 
 ```sql
 SELECT occurred_at, activity_id, activity_type
@@ -917,66 +917,66 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-Câu CQL giới hạn **tổng số hàng kết quả**, trước khi Reactor có thể phát hàng đầu tiên. Nó là một budget phía query, không phải chỉ `.take(20)` ở application.
+CQL caps **total returned rows** before Reactor emits the first item. It acts as a query-side budget, unlike `.take(20)` alone in application code.
 
-Tuy nhiên, `LIMIT 20` **không bảo đảm Cassandra chỉ kiểm tra 20 cells/tombstones**. Nếu read phải đi qua nhiều deletion markers, query vẫn có thể chậm.
+Still, `LIMIT 20` **does not guarantee Cassandra inspected only 20 cells or tombstones**. If a read traverses many deletion markers, the query can still be slow.
 
-### 15.2. Page size và LIMIT không giống nhau
+### 15.2. Page size and LIMIT are not the same
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| `setPageSize(20)` | Mục tiêu ~20 hàng cho một lần fetch |
-| CQL `LIMIT 20` | Tổng query tối đa 20 hàng sống trả về |
-| Reactor `take(20)` | Downstream chỉ muốn 20 tín hiệu phần tử |
-| Reactor `timeout(2s)` | Ngừng chờ tín hiệu theo timeout operator |
-| HTTP disconnect | Không còn subscriber/client mong nhận response |
+| `setPageSize(20)` | Target ~20 rows per fetch batch |
+| CQL `LIMIT 20` | At most 20 live rows returned by the query |
+| Reactor `take(20)` | Downstream wants at most 20 item signals |
+| Reactor `timeout(2s)` | Stops waiting for signals per operator timeout |
+| HTTP disconnect | Subscriber/client no longer wants the response |
 
-Một API có thể dùng nhiều lớp cùng lúc. Nhưng **không cái nào một mình chứng minh server ngừng làm mọi việc ngay khi cancel**.
+An API can combine multiple layers simultaneously. Yet **none of them alone proves the server immediately stops all work on cancel**.
 
-## 16. Những operator dễ làm đứt mối liên hệ với HTTP lifecycle
+## 16. Operators that easily break the HTTP lifecycle link
 
-### 16.1. subscribe thủ công
+### 16.1. Manual subscribe
 
 ```java
-// Sai khi không có lifecycle độc lập quản lý.
+// Wrong when no independent lifecycle manager owns it.
 void startRead() {
     repository.findForStudent(tenantId, studentId)
         .subscribe(this::publishEvent);
 }
 ```
 
-Subscription được tạo tách rời caller. Nếu HTTP request trả về trước khi nguồn hoàn thành, framework không tự biết để hủy hoặc xử lý lỗi như mong muốn.
+This subscription is detached from the caller. If the HTTP request finishes before the source completes, the framework cannot cancel or handle errors as intended.
 
 ### 16.2. cache, share, publish, replay
 
-Những operator chia sẻ có thể làm nhiều subscribers dùng chung upstream, hoặc giữ dữ liệu cho subscriber đến sau. Khi **một** subscriber cancel, upstream có thể tiếp tục để phục vụ subscriber khác; đó có thể là behavior hợp lệ.
+Multicasting/sharing operators let multiple subscribers share an upstream or cache items for late subscribers. When **one** subscriber cancels, upstream may keep running for remaining subscribers; that can be intentional.
 
-Nhưng với dữ liệu đa tenant, **cache keys và quyền truy cập** phải được thiết kế cực kỳ cẩn thận. Không dùng một global `Flux.cache()` cho query chứa dữ liệu học viên mà không có scoping/expiry/access control.
+For multi-tenant data, however, **cache keys and access checks** must be designed with extreme care. Never put a global `Flux.cache()` over student data queries without strict scoping, expiry, and access control.
 
-### 16.3. flatMap không giới hạn
+### 16.3. Unbounded flatMap
 
-`flatMap` có thể tạo nhiều subscriptions con. Cancel ở bên ngoài có thể khiến các nguồn con được cancel, nhưng requests Cassandra đã dispatch bởi từng nguồn con vẫn có thể đang in-flight.
+`flatMap` spawns multiple inner subscriptions. Cancelling the outer stream cancels active inner subscriptions, yet Cassandra requests already dispatched by each inner may still be in flight.
 
-Do đó số request đang bay **trước thời điểm cancel** vẫn có thể lớn. Giới hạn concurrency từ đầu là biện pháp hữu ích hơn kỳ vọng cancel xử lý overload sau đó.
+Thus, in-flight request volume **prior to cancellation** can still be huge. Bounding concurrency upfront beats hoping cancellation cleans up overload later.
 
-### 16.4. retryWhen và repeat
+### 16.4. retryWhen and repeat
 
-`retryWhen`/`repeat` tạo subscription mới tới source. Với một cold publisher chứa CQL, mỗi subscription có thể là một **query execution mới**.
+`retryWhen`/`repeat` create fresh subscriptions to the source. With a cold CQL publisher, each subscription can trigger a **new query execution**.
 
-Không dùng retry vô hạn để “tự hồi phục cancellation”. Cancel thường là người dùng không muốn kết quả nữa; retry chỉ phù hợp cho các lỗi có chính sách rõ, không phù hợp để chống việc downstream chủ động ngừng nhận.
+Never use infinite retries to "recover from cancellation." Cancellation normally means the caller no longer wants the result; retries belong to explicit error policies, not fighting downstream disconnections.
 
-## 17. Đọc kết quả dài: dừng đúng, không ngốn bộ nhớ
+## 17. Reading long results: stop cleanly without blowing memory
 
-Một pipeline đọc nhiều page thường cần:
+A multi-page read pipeline typically needs:
 
-- Phát từng row, không `collectList()` toàn bộ.
-- Fetch trang kế khi demand thực sự cần.
-- Xử lý lỗi page N rõ ràng.
-- Giới hạn số hàng/page/deadline.
-- Có checkpoint nếu muốn resume.
-- Không dùng cancel làm checkpoint.
+- Row-by-row emission, never `collectList()` on the full stream.
+- Lazy next-page fetching driven by real demand.
+- Explicit error handling for page N failures.
+- Row, page, and deadline caps.
+- Checkpoints if resuming is required.
+- Never using cancel as a checkpoint.
 
-### 17.1. Mẫu stream có giới hạn số item
+### 17.1. Item-bounded streaming pattern
 
 ```java
 Flux<ActivityDto> limited = rowStream
@@ -985,110 +985,110 @@ Flux<ActivityDto> limited = rowStream
     .take(500);
 ```
 
-`take(500)` bảo vệ số item downstream nhận, nhưng **không đủ** để cam kết tối đa 500 rows được Cassandra đọc hoặc dừng mọi page request đang bay. Nếu chỉ cần tối đa 500 hàng từ server, bổ sung `LIMIT 500` trong CQL theo access path phù hợp.
+`take(500)` caps items delivered downstream, yet **is not enough** to guarantee Cassandra read at most 500 rows or halt in-flight page fetches. If you only ever need 500 rows from the server, add `LIMIT 500` in CQL along a valid access path.
 
-### 17.2. Không collectList một query không giới hạn
+### 17.2. Never collectList an unbounded query
 
 ```java
-// Nguy cơ heap nếu partition có hàng triệu rows.
+// Heap risk if a partition has millions of rows.
 Mono<List<ActivityDto>> all =
     repository.findForStudent(tenantId, studentId)
               .map(this::toDto)
               .collectList();
 ```
 
-Dù request bị cancel sau một thời gian, heap có thể đã tích lũy lượng lớn dữ liệu trước đó. Với exports, nên dùng **async sink có backpressure/checkpoint** thay vì một list.
+Even if the request cancels after a while, the heap may already have accumulated huge amounts of data. For exports, use a **backpressure/checkpoint-capable async sink** instead of a list.
 
-### 17.3. Cancellation và xuất dữ liệu ra bên ngoài
+### 17.3. Cancellation when exporting externally
 
-Nếu mỗi row được gửi tới Kafka/object storage, cancel sau page 3 có thể để lại những side effects đã hoàn tất:
+If each row is forwarded to Kafka or object storage, cancelling after page 3 can leave completed side effects behind:
 
 ```text
-Page 1 -> sink thành công
-Page 2 -> sink thành công
-Page 3 -> sink ghi một phần
-Downstream cancel
+Page 1 -> sink succeeded
+Page 2 -> sink succeeded
+Page 3 -> sink partially written
+Downstream cancels
 
-Không được coi toàn bộ export đã rollback.
+Never treat the entire export as rolled back.
 ```
 
-Cần event IDs, checkpoint, idempotent sink hoặc khả năng resume từ một mốc có ngữ nghĩa rõ. Cassandra paging state không tự tạo transaction xuyên Cassandra và downstream sink.
+You need event IDs, checkpoints, idempotent sinks, or clear resume semantics from a defined boundary. Cassandra paging state does not create a transaction spanning Cassandra and external sinks.
 
-## 18. Bảng chính sách: hủy khi nào, làm gì?
+## 18. Policy table: when cancelled, what to do?
 
-| Tình huống | Hành vi ở reactive layer | Hành động nên làm ở ứng dụng |
+| Situation | Reactive-layer behavior | Recommended application action |
 | --- | --- | --- |
-| Chưa subscribe | Không khởi động query nếu cold | Dùng `defer` và kiểm tra lifecycle |
-| Client đóng SSE | Cancel subscription | Ghi metric, không fetch thêm khi có thể |
-| `take(20)` đủ items | Cancel upstream | Dùng `LIMIT 20` khi đúng yêu cầu |
-| `timeout` ở Reactor | Cancel upstream, phát lỗi downstream | Kiểm tra driver timeout, trả HTTP status phù hợp |
-| Read page N đang bay | Có thể bỏ kết quả local | Không cam kết server đã abort |
-| Write đang bay | Outcome không chắc chắn | Dùng event ID ổn định, đối soát/retry có kiểm soát |
-| Counter increment | Có thể đã tăng | Không retry mù vì non-idempotent |
-| Consumer chậm | Demand ít | Backpressure và page/concurrency budgets |
-| Nhiều subscribers dùng share/cache | Một subscriber cancel có thể không dừng upstream | Quản lý cache/session/tenant scope |
-| Service shutdown | Dispose subscriptions, đóng resources theo lifecycle | Chờ/drain có hạn các writes quan trọng |
-| Query hot partition | Cancel có thể giảm fetch tương lai | Sửa partition/access path, đo p99 |
-| Tombstone-heavy query | Client không còn cần rows | Giới hạn query, TTL/compaction và observability |
+| Before subscription | Does not start query if cold | Use `defer` and inspect lifecycles |
+| Client closes SSE | Cancels subscription | Record metric; skip further fetches when possible |
+| `take(20)` reaches count | Cancels upstream | Use CQL `LIMIT 20` when business logic agrees |
+| Reactor `timeout` | Cancels upstream, emits error downstream | Align with driver timeout; return proper HTTP status |
+| Read page N in flight | Drops local results | Never claim server aborted immediately |
+| Write in flight | Indeterminate outcome | Use stable event IDs and controlled reconciliation/retries |
+| Counter increment | May already have incremented | Never blindly retry (non-idempotent) |
+| Slow consumer | Low demand | Backpressure plus page and concurrency budgets |
+| Multiple subscribers on `share`/`cache` | One cancel may leave upstream running | Govern cache/session/tenant scopes |
+| Service shutdown | Disposes subscriptions, closes lifecycle resources | Bounded drain/await for critical writes |
+| Hot partition query | Cancel may prevent future fetches | Fix partition/access path; measure p99 |
+| Tombstone-heavy query | Client no longer wants rows | Cap query, fix retention/compaction, monitor |
 
-## 19. Quan sát và đo đúng tác dụng của cancellation
+## 19. Observing and accurately measuring cancellation impact
 
-Không nên có một dashboard chỉ hiển thị “đã cancel 10.000 queries” rồi suy ra đã tiết kiệm 10.000 CQL executions.
+Never build a dashboard showing "cancelled 10,000 queries" and conclude you saved 10,000 CQL executions.
 
-Các chỉ số cần đối chiếu:
+Metrics to correlate:
 
-| Chỉ số | Cho biết điều gì? |
+| Metric | What it tells you |
 | --- | --- |
-| Subscription started/cancelled/completed/errored | Lifecycle ở Reactor |
-| Number of CQL requests dispatched | Bao nhiêu request thực sự đã gửi |
-| In-flight requests sau cancel | Có bao nhiêu request đang chạy tại driver |
-| Pages fetched per subscription | Cancel có ngăn future paging không |
-| Rows emitted và rows fetched | Khoảng cách giữa nhu cầu client và dữ liệu đã đọc |
-| Driver request latency p95/p99 | Cassandra requests có thực sự nhẹ hơn không |
-| Server read/write latency | Tải thực tế phía cluster |
-| Tombstone scans, SSTables per read | Query có read amplification không |
-| Timeout, Unavailable, overloaded errors | Cluster có bị quá tải không |
-| Retry count | Cancellation/timeout có tạo request bổ sung không |
-| CPU, heap, network | Tải có giảm thực sự không |
-| Write discrepancy/reconciliation | Mutation đã gửi có outcome không chắc chắn |
+| Subscriptions started/cancelled/completed/errored | Reactor lifecycle breakdown |
+| CQL requests dispatched | How many queries actually went out |
+| In-flight requests after cancel | Requests still running in the driver |
+| Pages fetched per subscription | Whether cancellation prevented future paging |
+| Rows emitted vs. rows fetched | Gap between client demand and rows read |
+| Driver request latency p95/p99 | Whether Cassandra requests actually got lighter |
+| Server read/write latency | True cluster workload |
+| Tombstone scans, SSTables per read | Whether queries suffer read amplification |
+| Timeout, Unavailable, overloaded errors | Whether the cluster is overloaded |
+| Retry count | Whether cancellations/timeouts triggered extra retries |
+| CPU, heap, network | Whether resource load actually dropped |
+| Write discrepancies / reconciliation | Dispatched mutations with indeterminate outcomes |
 
-### 19.1. Không đưa tenant/student vào metric tags vô hạn
+### 19.1. Do not put tenant/student IDs into unbounded metric tags
 
-Dùng query ID như `activities-by-student-v1` và những tags có cardinality giới hạn. Không dùng mỗi UUID học viên làm Prometheus label; số series có thể tăng không kiểm soát.
+Use a query ID like `activities-by-student-v1` and bounded-cardinality tags. Never use every student UUID as a Prometheus label; time-series count will explode uncontrollably.
 
-### 19.2. Phân biệt thời gian hủy
+### 19.2. Tracking cancellation timestamps
 
-Ghi nhận các mốc:
+Record timestamps:
 
 ```text
 subscriptionCreatedAt
 queryDispatchedAt
 cancelObservedAt
-driverResponseAt (nếu có)
-serverDuration / driverLatency (nếu được đo)
+driverResponseAt (if received)
+serverDuration / driverLatency (if measured)
 ```
 
-Một số mốc không có vì cancellation xảy ra sớm hoặc vì metrics không có sẵn. **Không bịa giá trị thời gian server hoàn thành** từ timestamp của hook `doOnCancel`.
+Some timestamps will be absent if cancellation occurs early or metrics are unavailable. **Never fabricate server completion times** from the `doOnCancel` hook timestamp.
 
-### 19.3. Tracing có kiểm soát
+### 19.3. Controlled tracing
 
-Cassandra tracing có thể hỗ trợ điều tra query tốn kém, nhưng tracing tạo overhead. Hãy dùng sampling trong test hoặc production có kiểm soát, nhất là khi đang kiểm tra tombstone-heavy reads.
+Cassandra tracing helps investigate expensive queries, yet tracing adds overhead. Use sampling in tests or carefully controlled production windows, especially when diagnosing tombstone-heavy reads.
 
-Log một query fingerprint, page number, statement type, latency và error class thường hữu ích hơn log raw CQL với bind values chứa PII.
+Logging a query fingerprint, page number, statement type, latency, and error class is usually far more useful than logging raw CQL with PII-laden bind values.
 
-## 20. Test cancellation ở Reactor: cần chứng minh điều gì?
+## 20. Testing cancellation in Reactor: what should you prove?
 
-Một test tốt cần nêu rõ **phạm vi kỳ vọng**:
+A good test clearly scopes **expected behavior**:
 
-1. Khi subscriber cancel, hook `doOnCancel` nhận tín hiệu.
-2. Không có `onNext` được phát tiếp tới subscriber đã cancel.
-3. Một publisher lazy chưa subscribe không thực thi query.
-4. Với adapter page-by-page, cancel trước khi cần page 2 không chủ động gọi fetch page 2.
-5. Lỗi timeout được chuyển thành `onError` theo contract.
-6. Không tự động retry non-idempotent write.
-7. Test **không** khẳng định Cassandra server đã dừng chỉ vì hook cancel chạy.
+1. When the subscriber cancels, `doOnCancel` receives the signal.
+2. No further `onNext` items reach the cancelled subscriber.
+3. An unsubscribed lazy publisher does not execute the query.
+4. With a page-by-page adapter, cancelling before page 2 does not actively call `fetchNextPage`.
+5. Timeout errors map to `onError` per contract.
+6. Non-idempotent writes do not auto-retry.
+7. The test **does not** claim the Cassandra server halted just because the cancel hook fired.
 
-### 20.1. Unit test doOnCancel bằng StepVerifier
+### 20.1. Unit testing doOnCancel with StepVerifier
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1124,9 +1124,9 @@ class CancellationTest {
 }
 ```
 
-Test này chứng minh **signal handling tại Reactor**, không chứng minh Cassandra nhận được lệnh kill query.
+This test proves **Reactor signal handling**, not that Cassandra received a query-kill command.
 
-### 20.2. Test laziness bằng Mono.defer
+### 20.2. Testing laziness with Mono.defer
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1152,9 +1152,9 @@ StepVerifier.create(lazyQuery)
 assertThat(executions.get()).isEqualTo(1);
 ```
 
-Đoạn là thân test trong class phù hợp, không cần CqlSession. Nó chứng minh `defer` giúp hoãn code tạo nguồn cho tới subscription. Với driver thật, còn cần xem implementation gọi `executeAsync` bên trong `defer` có dispatch ra network đúng như dự kiến hay không.
+This is a test body inside a suitable class requiring no `CqlSession`. It proves `defer` postpones source creation until subscription. With a real driver, also verify whether calling `executeAsync` inside `defer` dispatches onto the network as expected.
 
-### 20.3. Test vị trí doFinally với take
+### 20.3. Testing doFinally placement around take
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -1178,34 +1178,34 @@ StepVerifier.create(source)
     .expectNext(1, 2, 3)
     .verifyComplete();
 
-// Upstream được cancel khi take đủ 3.
-// Downstream hoàn thành bình thường.
-// Khi dùng doFinally, thứ tự callbacks có thể khiến
-// việc đọc trạng thái tức thời cần đồng bộ/đợi trong test.
+// Upstream cancels once take receives 3 items.
+// Downstream completes normally.
+// With doFinally, callback ordering can mean immediate
+// state reads require synchronization/awaiting in tests.
 ```
 
-Ví dụ có thể mở rộng bằng Awaitility hoặc cơ chế chờ có giới hạn trước khi assert vào `AtomicReference`. **Điều cần học:** hook nằm hai phía `take` có thể nhận các signal khác nhau.
+This example can be extended with Awaitility or bounded waiting before asserting on `AtomicReference`. **Key lesson:** hooks on opposite sides of `take` observe different signals.
 
-## 21. Test tích hợp trên Cassandra thật
+## 21. Integration testing against real Cassandra
 
-Một test mock Flux không kiểm tra được CQL, partition key, page size, paging state, replica behavior hoặc driver cancellation internals. Cần **integration test** với Apache Cassandra thật, ví dụ Testcontainers.
+A mocked `Flux` test cannot validate CQL, partition keys, page size, paging state, replica behavior, or driver cancellation internals. You need **integration tests** against real Apache Cassandra, such as via Testcontainers.
 
-### 21.1. Fixture phù hợp
+### 21.1. Proper fixture setup
 
-1. Tạo keyspace `learning`.
-2. Tạo bảng `activities_by_student` bằng migration.
-3. Seed 50–100 hoạt động cho cùng `(tenantId, studentId)` với `occurred_at` khác nhau.
-4. Seed hoạt động của student khác và tenant khác.
-5. Dùng page size nhỏ, ví dụ 5 hoặc 10, để có nhiều page.
-6. Gọi repository/adapter, xác minh rows đúng partition và clustering order.
-7. Test `take(3)` chỉ phát 3 items tới subscriber.
-8. Instrument adapter để đếm lần gọi `fetchNextPage`.
-9. Khi cancel trước khi cần page tiếp, xác minh **code không chủ động fetch thêm**.
-10. Thử timeout, mapper error và cancellation trong lúc page N đang bay.
-11. Đo latency/in-flight requests, không chỉ số items.
-12. Không kết luận server-side query kill từ số lần `doOnCancel`.
+1. Create the `learning` keyspace.
+2. Create `activities_by_student` via migration.
+3. Seed 50–100 activities for the same `(tenantId, studentId)` with distinct `occurred_at` values.
+4. Seed activities for other students and other tenants.
+5. Use a small page size, such as 5 or 10, to force multiple pages.
+6. Call the repository/adapter and verify rows match partition and clustering order.
+7. Test `take(3)` delivers only 3 items to the subscriber.
+8. Instrument the adapter to count `fetchNextPage` invocations.
+9. When cancelling before needing the next page, verify **code does not eagerly fetch more pages**.
+10. Test timeouts, mapper errors, and cancellation while page N is in flight.
+11. Measure latency and in-flight requests, not just item counts.
+12. Never infer server-side query termination from `doOnCancel` counts.
 
-### 21.2. Test giới hạn phát rows
+### 21.2. Testing bounded row emission
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1223,143 +1223,143 @@ List<ActivityByStudent> emitted = repository
 assertThat(emitted).hasSize(3);
 ```
 
-Đây là **ví dụ trong test thread**: `block(Duration)` có thể chấp nhận cho test tích hợp có timeout, không dùng trong controller/reactive event loop production.
+This is a **test-thread example**: `block(Duration)` is acceptable in integration tests with a timeout, never inside production controllers or reactive event loops.
 
-Test trên chứng minh subscriber nhận ba rows (khi fixture có đủ), **không chứng minh Cassandra đã đọc đúng ba rows**. Với Testcontainers một node, không thể suy ra tác động cancellation trên coordinator nhiều node.
+This test proves the subscriber received three rows (when the fixture has enough rows), **not that Cassandra read strictly three rows**. With a single-node Testcontainers instance, you cannot extrapolate cancellation impact across multi-node coordinators.
 
-### 21.3. Test ngắt HTTP với WebTestClient
+### 21.3. Testing HTTP disconnects with WebTestClient
 
-Có thể dùng WebTestClient subscribe tới endpoint SSE rồi dispose/cancel client stream, quan sát:
+Use `WebTestClient` to subscribe to the SSE endpoint and dispose/cancel the client stream, observing:
 
-- Hook `doFinally(CANCEL)` tại pipeline WebFlux.
-- Không có rows mới được nhận sau khi client dừng.
-- Số page fetch sau cancel không tăng không kiểm soát.
-- Không có error log cấp nghiêm trọng vô lý chỉ vì client đóng kết nối.
+- `doFinally(CANCEL)` firing in the WebFlux pipeline.
+- Zero additional rows arriving after the client stops.
+- Page fetches after cancellation not climbing unboundedly.
+- No spurious severe error logs merely because a client closed the connection.
 
-Dùng một test có deadline, fixture hữu hạn và instrumentation. **Đừng tạo test dựa trên việc “coordinator chắc chắn phải dừng đọc trong 100 ms”**, vì không có contract đó.
+Run with deadlines, finite fixtures, and instrumentation. **Never write tests assuming "the coordinator must stop reading within 100 ms,"** as no such contract exists.
 
-### 21.4. Test write với outcome không chắc chắn
+### 21.4. Testing writes with indeterminate outcomes
 
-Với một mutation có event ID ổn định:
+For a mutation with a stable event ID:
 
-1. Phát một ghi qua publisher lazy.
-2. Mô phỏng hủy sau lúc dispatch, trước khi response hoàn thành.
-3. Kiểm tra service không tự kết luận ghi chưa xảy ra.
-4. Đọc lại theo primary key hoặc dùng reconciliation để xác nhận trạng thái thực tế.
-5. Test retry dùng cùng ID, không sinh ID mới.
-6. Nếu test counter increment, xác minh policy **không tự retry**.
-7. Không gây network failure trên production để kiểm chứng.
+1. Issue a write through a lazy publisher.
+2. Simulate cancellation after dispatch and before response completion.
+3. Verify the service does not assume the write did not occur.
+4. Re-read by primary key or run reconciliation to confirm actual state.
+5. Test retries reuse the exact same ID instead of generating a new one.
+6. If testing counter increments, confirm the policy **never auto-retries**.
+7. Never induce production network failures to test this.
 
-**Giới hạn:** một test mô phỏng hủy không tạo bảo đảm rằng mọi timing race ngoài production đều tái hiện. Cần policy đúng ngay cả khi không thể biết chắc kết quả cuối cùng từ cancellation alone.
+**Limitation:** a simulated cancellation test does not guarantee every production timing race is reproduced. Your policy must hold even when cancellation leaves the final outcome unknowable.
 
-## 22. Tình huống thực tế và cách xử lý
+## 22. Real-world scenarios and handling
 
-### Tình huống A: người dùng chuyển trang khi đang tải feed
+### Scenario A: user navigates away while loading a feed
 
-- API reactive đọc nhiều activity rows.
-- Browser đóng kết nối sau vài chục items.
-- Reactor phát cancel.
+- Reactive API streams many activity rows.
+- Browser closes the connection after a few dozen items.
+- Reactor emits cancel.
 
-**Cách làm:** không tự subscribe, dùng cursor/page budgets, tránh fetch thêm nếu chưa cần, ghi metrics. Không khẳng định server đã ngừng truy vấn ngay.
+**Approach:** never manually subscribe, enforce cursor/page budgets, skip unneeded fetches, and emit metrics. Never claim the server stopped querying immediately.
 
-### Tình huống B: autocomplete đổi từ khóa rất nhanh
+### Scenario B: autocomplete rapidly changes search terms
 
-- UI phát nhiều term.
-- `switchMap` chỉ giữ kết quả term mới.
-- Các queries cũ có thể vẫn được dispatch.
+- UI emits multiple search terms.
+- `switchMap` keeps only the newest term's results.
+- Old queries may still have been dispatched.
 
-**Cách làm:** debounce và distinct ở UI/service, giới hạn concurrency, dùng access path thích hợp. Cancellation giúp giảm phần không dùng, nhưng không thay rate limiting.
+**Approach:** debounce and distinct at UI/service layers, bound concurrency, and use valid access paths. Cancellation trims unused emissions but does not replace rate limiting.
 
-### Tình huống C: take(1) trên partition lớn
+### Scenario C: take(1) on a large partition
 
-- Query có hàng triệu rows.
-- Java code dùng `Flux.next()`.
-- Cassandra vẫn có thể fetch cả page đầu và làm read amplification.
+- Query spans millions of rows.
+- Java code calls `Flux.next()`.
+- Cassandra may still fetch the entire first page and suffer read amplification.
 
-**Cách làm:** chọn clustering query và `LIMIT 1`, xác định partition key và tránh scan/filter.
+**Approach:** design clustering queries with `LIMIT 1`, supply the partition key, and avoid scans/filters.
 
-### Tình huống D: HTTP timeout khi đang ghi enrollment
+### Scenario D: HTTP timeout while writing enrollment
 
-- Client không nhận ACK.
-- Service có thể đã gửi INSERT.
-- Browser retry request.
+- Client receives no ACK.
+- Service may already have sent `INSERT`.
+- Browser retries the request.
 
-**Cách làm:** dùng enrollment ID ổn định, idempotency, kiểm tra trạng thái nguồn sự thật và xử lý outcome chưa chắc chắn. Không gắn cancellation với rollback.
+**Approach:** use a stable `enrollment_id`, idempotency, source-of-truth checks, and unknown-outcome handling. Never equate cancellation with rollback.
 
-### Tình huống E: cập nhật counter lượt xem
+### Scenario E: updating view counters
 
-- Increment `views + 1` được gửi.
-- HTTP disconnect.
-- Framework tự retry.
+- Increment `views + 1` was sent.
+- HTTP disconnects.
+- Framework auto-retries.
 
-**Cách làm:** không retry non-idempotent counter increment mù quáng; cân nhắc event ledger, dedup/reconciliation nếu cần độ chính xác.
+**Approach:** never blindly retry non-idempotent counter increments; consider event ledgers and dedup/reconciliation when accuracy matters.
 
-### Tình huống F: stream dữ liệu cho một sink chậm
+### Scenario F: streaming data to a slow sink
 
-- Sink xử lý 100 rows/s.
-- Cassandra fetch rất nhanh.
+- Sink processes 100 rows/s.
+- Cassandra fetches very quickly.
 
-**Cách làm:** backpressure, page size phù hợp, giới hạn request đang bay và chỉ fetch page kế khi sink sẵn sàng. Cancellation chỉ có ích khi downstream không còn cần dữ liệu.
+**Approach:** backpressure, tuned page size, bounded in-flight requests, and fetching the next page only when the sink is ready. Cancellation only helps when downstream no longer wants data at all.
 
-### Tình huống G: dữ liệu có nhiều tombstone
+### Scenario G: tombstone-heavy dataset
 
-- Query `LIMIT 20` vẫn mất nhiều giây.
-- Client timeout và cancel.
-- Server có thể vẫn xử lý read đã gửi.
+- Even `LIMIT 20` takes several seconds.
+- Client times out and cancels.
+- Server may still finish processing the dispatched read.
 
-**Cách làm:** xem warning/metrics/tombstone scans; sửa retention, partition và compaction theo workload. Không tăng page size hoặc thêm `take` như “thuốc chữa”.
+**Approach:** inspect tombstone warnings/metrics; fix retention, partitioning, and compaction per workload. Never treat raising page size or adding `take` as a "cure."
 
-### Tình huống H: hai subscriber share cùng Flux
+### Scenario H: two subscribers share the same Flux
 
-- Subscriber A cancel.
-- Subscriber B vẫn đang nghe.
-- Upstream có thể vẫn chạy.
+- Subscriber A cancels.
+- Subscriber B keeps listening.
+- Upstream may stay active.
 
-**Cách làm:** xác định hot/cold semantics của publisher, isolation giữa tenants và lifecycle của cache/share. Một cancel không nhất thiết đủ để dừng tài nguyên chung.
+**Approach:** define hot/cold publisher semantics, tenant isolation, and cache/share lifecycles. One cancellation does not necessarily stop shared resources.
 
-## 23. Anti-pattern và xử lý lỗi
+## 23. Anti-patterns and troubleshooting
 
-| Hiện tượng | Sai lầm thường gặp | Hướng sửa |
+| Symptom | Common mistake | Fix |
 | --- | --- | --- |
-| Client đóng tab nhưng Cassandra vẫn có tải | CQL đã gửi, cancel chỉ ở downstream | Giới hạn query, pages, deadline, concurrency |
-| `doFinally(CANCEL)` bị hiểu là rollback | Đồng nhất signal với database outcome | Tách signal metrics khỏi write reconciliation |
-| `take(10)` vẫn có nhiều rows được fetch | Server fetch theo page | Giảm page size hoặc dùng CQL LIMIT |
-| `next()` trên query rất rộng | Dừng downstream quá muộn | Thiết kế CQL theo khóa và LIMIT 1 |
-| Query chạy trước khi subscribe | Tạo CompletionStage eager | Bọc `executeAsync` trong `defer` |
-| Service tự `subscribe()` rồi trả Mono.empty | Subscription tách HTTP lifecycle | Trả publisher và compose |
-| Hủy một subscriber không dừng upstream | `cache/share` hoặc nhiều subscribers | Định nghĩa sharing/cancel policy |
-| `timeout` bị xem là query đã chết | Timeout chỉ ở reactive layer | Driver/server timeouts và metrics |
-| Client retry sau cancel tạo duplicate | Không có stable event key | Idempotency/reconciliation |
-| Counter tăng hai lần | Retry non-idempotent increment | Không retry mù; event processing đúng |
-| `onBackpressureBuffer()` làm heap tăng | Buffer vô hạn | Dùng capacity/overflow strategy |
-| `flatMap` tạo hàng nghìn query | Không giới hạn concurrency | Bounded concurrency và rate limiting |
-| Page 2 vẫn được fetch sau cancel | Fetch đã bắt đầu/in-flight | Không prefetch vô hạn; quan sát request lifecycle |
-| Một page rỗng làm dừng | Nhầm empty page với end | Dùng `hasMorePages`/continuation |
-| Cắt HTTP response ở giữa page rồi resume sai | Raw paging state không chứa vị trí trong page | Cursor ứng dụng có buffer/keyset |
-| Spring Data reactive bị cho là scan nhanh hơn | Non-blocking không thay access path | Query-driven design và partition key |
-| Caching Flux lẫn tenant | Key/cache scope không theo quyền | Tenant/user scoping và TTL |
-| StepVerifier PASS nhưng server vẫn xử lý | Test chỉ thấy local signal | Phân biệt unit test và server metrics |
-| `retryWhen` làm cluster quá tải | Retry storm khi timeout | Backoff, cap, circuit breaker |
-| Missing data khi downstream cancel | Tác vụ xuất đã có side effects một phần | Checkpoint và idempotent sink |
+| User closes tab yet Cassandra still has load | CQL already sent; cancel is downstream only | Bound queries, pages, deadlines, and concurrency |
+| `doFinally(CANCEL)` treated as rollback | Confusing signal metrics with DB outcomes | Separate signal metrics from write reconciliation |
+| `take(10)` still fetches many rows | Server fetches by page | Lower page size or use CQL `LIMIT` |
+| `next()` on a broad query | Stops downstream too late | Keyed CQL query with `LIMIT 1` |
+| Query runs before subscribe | Eager `CompletionStage` creation | Wrap `executeAsync` inside `defer` |
+| Service calls `subscribe()` and returns `Mono.empty` | Subscription detached from HTTP lifecycle | Return publisher and compose |
+| Cancelling one subscriber doesn't stop upstream | `cache/share` or multiple subscribers | Define explicit sharing/cancel policy |
+| `timeout` assumed to mean query died | Timeout is reactive-layer only | Add driver/server timeouts and metrics |
+| Client retry after cancel creates duplicates | Missing stable event key | Idempotency and reconciliation |
+| Counter increments twice | Retried non-idempotent increment | Never blindly retry; proper event pipeline |
+| `onBackpressureBuffer()` spikes heap | Unbounded buffer | Bounded capacity and overflow strategy |
+| `flatMap` launches thousands of queries | Unbounded concurrency | Bounded concurrency and rate limiting |
+| Page 2 still fetched after cancel | Fetch already started/in-flight | Avoid unbounded prefetch; track request lifecycle |
+| Empty page stops pagination | Confusing empty page with end | Check `hasMorePages`/continuation |
+| Cutting HTTP mid-page resumes wrongly | Raw paging state lacks intra-page offset | Application cursor with offset or keyset |
+| Thinking reactive scans faster | Non-blocking doesn't alter access path | Query-driven design and partition keys |
+| Caching `Flux` leaks across tenants | Cache key/scope ignores permissions | Tenant/user scoping and TTLs |
+| `StepVerifier` passes while server keeps working | Test only sees local signals | Distinguish unit tests from server metrics |
+| `retryWhen` overloads cluster | Retry storm during timeouts | Backoff, caps, circuit breakers |
+| Missing data when downstream cancels | Export already wrote partial side effects | Checkpoints and idempotent sinks |
 
-### 23.1. Quy trình chẩn đoán
+### 23.1. Diagnostic workflow
 
-1. Xác định request là **READ** hay **WRITE**.
-2. Xác định CQL được tạo **khi nào**: lúc tạo publisher hay lúc subscribe.
-3. Kiểm tra có `subscribe()` thủ công, `cache/share` hoặc eager stage không.
-4. Đặt `doOnCancel`/`doFinally` đúng vị trí để thấy signal.
-5. Đo số CQL requests **đã dispatch**, không chỉ số subscription canceled.
-6. Kiểm tra page size, `LIMIT`, partition key và clustering restrictions.
-7. Kiểm tra in-flight requests, latency, warnings và server-side metrics.
-8. Xem timeout đang ở HTTP, Reactor, driver hay Cassandra.
-9. Với writes, tìm event ID và trạng thái thực tế trước khi quyết định retry.
-10. Tái hiện bằng unit test Reactor rồi integration test Cassandra.
-11. Thay đổi concurrency/budget và đo lại dưới tải dự kiến.
-12. Không hứa cancellation mạnh hơn điều mà driver/server thực sự cung cấp.
+1. Identify whether the request is a **READ** or **WRITE**.
+2. Identify **when** CQL is built: at publisher assembly or on subscribe.
+3. Check for manual `subscribe()`, `cache/share`, or eager stages.
+4. Place `doOnCancel`/`doFinally` at the right spots to observe signals.
+5. Count **dispatched** CQL requests, not just cancelled subscriptions.
+6. Inspect page size, `LIMIT`, partition keys, and clustering restrictions.
+7. Check in-flight requests, latency, warnings, and server-side metrics.
+8. Identify whether timeouts occurred at HTTP, Reactor, driver, or Cassandra layers.
+9. For writes, locate the event ID and real state before deciding to retry.
+10. Reproduce with Reactor unit tests, then Cassandra integration tests.
+11. Adjust concurrency/budgets and re-measure under realistic load.
+12. Never promise stronger cancellation than the driver and server actually provide.
 
-## 24. Bài tập thực hành
+## 24. Practice exercises
 
-Cho bảng:
+Given table:
 
 ```sql
 CREATE TABLE learning.messages_by_conversation (
@@ -1373,95 +1373,95 @@ CREATE TABLE learning.messages_by_conversation (
 ) WITH CLUSTERING ORDER BY (sent_at DESC, message_id ASC);
 ```
 
-Service có endpoint streaming:
+Service has a streaming endpoint:
 
 ```http
 GET /tenants/{tenantId}/conversations/{conversationId}/messages/stream
 Accept: text/event-stream
 ```
 
-Và một endpoint tạo tin nhắn bằng CQL `INSERT`.
+And an endpoint creating messages via CQL `INSERT`.
 
-Hãy trả lời:
+Answer:
 
-1. Partition key của bảng là gì?
-2. Vì sao query chỉ có `WHERE conversation_id = ?` không đủ?
-3. Khi client đóng SSE, Reactive Streams thường phát tín hiệu nào?
-4. `Subscription.cancel()` có trực tiếp là lệnh rollback Cassandra không?
-5. Nếu client cancel **trước khi subscribe** một publisher tạo bằng `Flux.defer`, Cassandra đã phải được gọi chưa?
-6. Nếu `session.executeAsync(...)` chạy **trước** `Mono.fromCompletionStage(...)`, tại sao cancellation sau đó khó ngăn dispatch?
-7. `doOnCancel` khác `doOnComplete` như thế nào?
-8. Vì sao `doFinally` ở hai phía `take(5)` có thể thấy tín hiệu khác nhau?
-9. Khi `take(5)` đủ items, Cassandra có chắc chỉ đã đọc 5 rows không?
-10. CQL `LIMIT 5` khác Reactor `take(5)` như thế nào?
-11. Nếu page size 100, `take(5)` có thể giảm công việc của page 1 đến mức nào?
-12. Tại sao không được xem `CompletableFuture.cancel` là “server query kill”?
-13. Với `AsyncResultSet`, hủy trước khi gọi `fetchNextPage` có thể tiết kiệm phần công việc nào?
-14. Nếu page 2 đã in-flight lúc cancel, điều gì có thể vẫn xảy ra?
-15. `switchMap` hỗ trợ trải nghiệm search mới ra sao và tại sao query cũ vẫn có thể tốn tài nguyên?
-16. Khi `Flux.timeout` xảy ra, downstream nhận `onError` hay `onComplete`?
-17. Timeout phía Reactor có thay thế driver request timeout không?
-18. Vì sao gọi `subscribe()` trong controller làm khó quản lý lifecycle?
-19. Với `cache/share`, một subscriber cancel có chắc dừng upstream dùng chung không?
-20. Backpressure `request(1)` có nghĩa Cassandra chỉ đọc một row không?
-21. Vì sao `collectList()` có thể phá lợi ích streaming?
-22. Khi client cancel sau khi INSERT đã gửi, có thể kết luận tin nhắn chưa tồn tại không?
-23. Nếu HTTP retry sinh `message_id` mới, sự cố gì có thể xảy ra?
-24. Vì sao counter increment có rủi ro hơn một upsert cùng primary key khi retry?
-25. Nếu một response dừng sau 7 trong 20 rows đã fetch, raw paging state có đủ để resume chính xác từ row thứ 8 không?
-26. Cancellation có tạo snapshot cố định giữa các trang không?
-27. Các metrics nào giúp phân biệt cancel local và server workload thực tế?
-28. Test StepVerifier xác nhận điều gì, và điều gì nó không thể xác nhận?
-29. Testcontainers một node có đủ chứng minh coordinator nhiều node dừng ngay khi cancel không?
-30. Khi tenant lớn có hot partition và nhiều tombstones, giải pháp ưu tiên là tăng `take` hay sửa mô hình dữ liệu?
-31. Vì sao phải giới hạn concurrency ngay từ đầu thay vì hy vọng cancel sẽ xử lý overload?
-32. Khi export các messages ra một sink, cancellation sau page 3 có rollback hai page đã xuất không?
-33. Chính sách nào giúp chống trùng/lost events khi export được resume?
-34. Khi nào dùng `ReactiveCassandraRepository`, khi nào cần driver async trực tiếp?
-35. Những nguyên tắc bảo mật phải áp dụng khi cache/chia sẻ stream theo tenant?
+1. What is the table's partition key?
+2. Why is querying only `WHERE conversation_id = ?` insufficient?
+3. When a client closes the SSE connection, which Reactive Streams signal typically fires?
+4. Is `Subscription.cancel()` directly a Cassandra rollback command?
+5. If a client cancels **before subscribing** to a publisher built with `Flux.defer`, has Cassandra necessarily been called?
+6. If `session.executeAsync(...)` runs **before** `Mono.fromCompletionStage(...)`, why can subsequent cancellation rarely stop dispatch?
+7. How does `doOnCancel` differ from `doOnComplete`?
+8. Why can `doFinally` on opposite sides of `take(5)` observe different signals?
+9. When `take(5)` collects enough items, did Cassandra definitely read only 5 rows?
+10. How does CQL `LIMIT 5` differ from Reactor `take(5)`?
+11. With a page size of 100, how much can `take(5)` reduce page 1's server work?
+12. Why must `CompletableFuture.cancel` never be treated as a "server query kill"?
+13. With `AsyncResultSet`, what work can cancelling before `fetchNextPage` save?
+14. If page 2 is already in flight at cancel time, what can still happen?
+15. How does `switchMap` improve search UX, and why can old queries still consume resources?
+16. When `Flux.timeout` triggers, does downstream receive `onError` or `onComplete`?
+17. Does a Reactor-layer timeout replace the driver request timeout?
+18. Why does calling `subscribe()` in a controller complicate lifecycle management?
+19. With `cache/share`, does one subscriber cancelling always stop the shared upstream?
+20. Does backpressure `request(1)` mean Cassandra reads only one row?
+21. Why can `collectList()` defeat the benefits of streaming?
+22. When a client cancels after `INSERT` was sent, can you conclude the message does not exist?
+23. If an HTTP retry generates a new `message_id`, what bug can occur?
+24. Why is retrying a counter increment riskier than retrying an upsert with the same primary key?
+25. If a response stops after 7 of 20 fetched rows, is raw paging state enough to resume cleanly from row 8?
+26. Does cancellation establish a fixed snapshot across pages?
+27. Which metrics separate local cancellation from real server workload?
+28. What do `StepVerifier` tests prove, and what can they not prove?
+29. Is a single-node Testcontainers instance enough to prove a multi-node coordinator stops immediately on cancel?
+30. When a large tenant has a hot partition and many tombstones, is the priority raising `take` or fixing the data model?
+31. Why cap concurrency upfront instead of hoping cancellation handles overload?
+32. When exporting messages to a sink, does cancelling after page 3 roll back the first two exported pages?
+33. Which policies prevent duplicate or lost events when an export resumes?
+34. When should you use `ReactiveCassandraRepository` vs. the async driver directly?
+35. Which security principles apply when caching/sharing streams by tenant?
 
-**Gợi ý:** `cancel()` là tín hiệu của subscription, không phải transaction rollback hoặc bằng chứng coordinator ngừng CQL. `defer` giúp chưa dispatch trước subscribe; `take`/`timeout` có thể ngừng tiêu thụ nhưng page đang bay vẫn có chi phí. Với reads, tránh fetch tiếp khi không cần; với writes, dùng khóa ổn định và reconciliation. Cần kết hợp partition-key design, `LIMIT`, page size, rate limiting, driver timeout và đo server metrics.
+**Hint:** `cancel()` is a subscription signal, not a transaction rollback or proof the coordinator halted CQL. `defer` avoids dispatching before subscription; `take`/`timeout` stop consumption while in-flight pages still incur cost. For reads, skip further page fetches when unneeded; for writes, use stable keys and reconciliation. Combine partition-key design, `LIMIT`, page size, rate limiting, driver timeouts, and server metrics.
 
-## 25. Checklist trước khi triển khai
+## 25. Pre-deployment checklist
 
-- [ ] CQL có đầy đủ partition key và clustering predicates hợp lệ.
-- [ ] Đã phân biệt cancellation ở Reactive Streams và khả năng hủy CQL in-flight.
-- [ ] Publisher được tạo lazy khi cần, không dispatch query trước subscribe.
-- [ ] Không tự `subscribe()` trong handler/service khi lifecycle thuộc HTTP.
-- [ ] `doOnCancel`/`doFinally` được đặt đúng vị trí để đo signal.
-- [ ] Không coi `doFinally(CANCEL)` là “ghi chưa áp dụng” hoặc “server đã dừng”.
-- [ ] Đã hiểu `take`/`next` không giới hạn server đọc đúng số rows.
-- [ ] Dùng CQL `LIMIT` khi business chỉ cần một số hàng tối đa.
-- [ ] Page size được cấu hình phù hợp row size, SLA và network.
-- [ ] Không prefetch quá nhiều page khi downstream có thể cancel.
-- [ ] Có giới hạn concurrency/rate limit/budget theo request và tenant.
-- [ ] Backpressure không bị phá bởi buffer vô hạn.
-- [ ] Không `collectList()` một query lớn không giới hạn.
-- [ ] Có timeout ở Reactor/driver/API theo mục tiêu, không nhầm semantics.
-- [ ] Không retry non-idempotent write hoặc counter increment mù quáng.
-- [ ] Mutations có stable business IDs khi cần idempotency.
-- [ ] Có chính sách cho outcome không chắc chắn sau cancel/timeout.
-- [ ] Có cursor/checkpoint nếu cần resume chính xác.
-- [ ] Không dùng raw paging state như offset vào giữa page.
-- [ ] Có kiểm soát cache/share theo tenant/user và TTL.
-- [ ] Metric labels có cardinality thấp, không leak PII.
-- [ ] Có metrics cho subscriber cancel và CQL requests thực sự dispatched.
-- [ ] Theo dõi p95/p99, tombstones, page count, in-flight và timeouts.
-- [ ] Có unit test StepVerifier cho cancellation/laziness.
-- [ ] Có integration test Cassandra thật và hiểu giới hạn một node.
-- [ ] Có test hủy HTTP streaming và xử lý error page N.
-- [ ] Không dùng cancellation như phương án sửa query thiếu access path.
-- [ ] Có kế hoạch vận hành khi client disconnect trong lúc ghi.
+- [ ] CQL includes full partition key and valid clustering predicates.
+- [ ] Reactive Streams cancellation is clearly distinguished from cancelling in-flight CQL.
+- [ ] Publishers are built lazily when needed, without dispatching queries prior to subscription.
+- [ ] No manual `subscribe()` in handlers/services when HTTP owns the lifecycle.
+- [ ] `doOnCancel`/`doFinally` are placed accurately to measure signals.
+- [ ] `doFinally(CANCEL)` is never treated as "write not applied" or "server stopped."
+- [ ] Team understands `take`/`next` do not cap server-side row reads at exact counts.
+- [ ] CQL `LIMIT` is used when business logic needs at most a fixed row count.
+- [ ] Page size is tuned to row size, SLAs, and network conditions.
+- [ ] Avoid prefetching excessive pages when downstream may cancel.
+- [ ] Concurrency, rate limits, and budgets are enforced per request and tenant.
+- [ ] Backpressure is not undermined by unbounded buffers.
+- [ ] Never `collectList()` large unbounded queries.
+- [ ] Timeouts are configured across Reactor, driver, and API with clear semantics.
+- [ ] Non-idempotent writes and counter increments are never blindly retried.
+- [ ] Mutations carry stable business IDs where idempotency is needed.
+- [ ] Indeterminate outcomes after cancel/timeout have a defined handling policy.
+- [ ] Cursors or checkpoints exist when exact resumption is required.
+- [ ] Raw paging state is never misused as a mid-page offset.
+- [ ] Cache/share behavior enforces tenant/user isolation and TTLs.
+- [ ] Metric labels have low cardinality and never leak PII.
+- [ ] Metrics track both subscriber cancellations and actually dispatched CQL requests.
+- [ ] Monitoring covers p95/p99, tombstones, page counts, in-flight requests, and timeouts.
+- [ ] `StepVerifier` unit tests cover cancellation and laziness.
+- [ ] Real Cassandra integration tests exist while respecting single-node limits.
+- [ ] HTTP streaming cancellation and page-N failure tests exist.
+- [ ] Cancellation is never used as a substitute for missing access paths.
+- [ ] Operational runbook covers client disconnects during writes.
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-**Hủy đăng ký trong Reactive Streams nghĩa là subscriber không còn muốn nhận tín hiệu.** Reactor có thể dừng phát `onNext`, ngừng tạo request mới khi nguồn lazy và tránh fetch các page chưa cần. Nhưng nếu CQL đã được Java Driver gửi tới Cassandra, **không có bảo đảm chung rằng coordinator sẽ ngừng ngay**, và cancellation không rollback một mutation đã áp dụng.
+**Cancelling a subscription in Reactive Streams means the subscriber no longer wants signals.** Reactor can stop emitting `onNext`, avoid starting new work on lazy sources, and skip fetching unneeded pages. Yet once CQL has been sent by the Java Driver to Cassandra, **there is no general guarantee the coordinator stops immediately**, and cancellation never rolls back an applied mutation.
 
-**Các toán tử `take`, `next`, `timeout` và `switchMap` có thể cancel upstream, nhưng không thay thế thiết kế query.** Cần phân biệt demand của Reactor, số rows trên một Cassandra page, `LIMIT` của CQL và những tác vụ đã in-flight. Với streams dài, dùng backpressure, page size và concurrency limits; với writes, dùng business IDs ổn định, idempotency và reconciliation.
+**Operators like `take`, `next`, `timeout`, and `switchMap` can cancel upstream, yet never replace query design.** Distinguish Reactor demand, rows per Cassandra page, CQL `LIMIT`, and in-flight work. For long streams, enforce backpressure, page sizes, and concurrency limits; for writes, enforce stable business IDs, idempotency, and reconciliation.
 
-**Tín hiệu CANCEL phải được đo như một sự kiện ở tầng ứng dụng, không phải bằng chứng server đã hủy truy vấn.** Trong Spring Data Cassandra, độ an toàn và hiệu năng vẫn bắt đầu từ partition key, clustering, consistency, paging, TTL/tombstones và chi phí của truy vấn. Kết hợp cancellation với server/driver timeouts, monitoring và integration tests để bảo vệ hệ thống khi downstream không còn cần dữ liệu.
+**CANCEL signals must be measured as application-layer events, never as proof the server aborted a query.** In Spring Data Cassandra, safety and performance still start with partition keys, clustering, consistency, paging, TTL/tombstones, and query cost. Pair cancellation with server/driver timeouts, observability, and integration tests to protect systems when downstream stops listening.
 
-### Tài liệu tham khảo
+### References
 
 - [Reactive Streams — Specification](https://www.reactive-streams.org/)
 - [Project Reactor Reference — Reactive Programming](https://projectreactor.io/docs/core/release/reference/)

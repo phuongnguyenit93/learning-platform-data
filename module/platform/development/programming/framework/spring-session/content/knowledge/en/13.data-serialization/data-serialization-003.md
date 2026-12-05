@@ -1,26 +1,26 @@
-# RedisSerializer và bean springSessionDefaultRedisSerializer
+# RedisSerializer and the springSessionDefaultRedisSerializer Bean
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Session Redis lưu thuộc tính của session vào Redis. Vì thuộc tính có thể là nhiều kiểu object Java khác nhau, ứng dụng cần một cơ chế chuyển object thành byte để lưu và khôi phục object khi request tiếp theo tải session. Cơ chế đó được cung cấp bởi Redis serializer.
+Spring Session Redis stores session attributes in Redis. Because attributes can be many different Java object types, the application needs a mechanism to convert objects into bytes for storage and restore objects when a subsequent request loads the session. That mechanism is provided by a Redis serializer.
 
-Trong cấu hình Spring Session Redis, bean có tên chính xác `springSessionDefaultRedisSerializer` cho phép ứng dụng tùy chỉnh cách serialize các giá trị thuộc tính session. Đây là một điểm cấu hình quan trọng khi muốn dùng JSON, hỗ trợ DTO riêng hoặc kiểm soát định dạng dữ liệu giữa nhiều instance.
+In Spring Session Redis configuration, a bean with the exact name `springSessionDefaultRedisSerializer` lets the application customize how session attribute values are serialized. This is a key configuration point when you want to use JSON, support custom DTOs, or control the data format across multiple instances.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao dữ liệu session cần serialize trước khi lưu vào Redis.
-- Phân biệt serializer của Spring Session với serializer của RedisTemplate.
-- Hiểu vai trò của bean `springSessionDefaultRedisSerializer`.
-- Cấu hình bean `RedisSerializer<Object>` với JSON serializer.
-- Nhận biết yêu cầu về kiểu dữ liệu, type metadata và khả năng deserialize.
-- Lập kế hoạch thay đổi serializer mà không làm các phiên đang hoạt động bị lỗi ngoài dự kiến.
-- Kiểm thử round-trip serialization và session thực tế qua nhiều request hoặc nhiều instance.
+- Explain why session data must be serialized before storing in Redis.
+- Distinguish Spring Session's serializer from `RedisTemplate`'s serializer.
+- Understand the role of the `springSessionDefaultRedisSerializer` bean.
+- Configure a `RedisSerializer<Object>` bean with a JSON serializer.
+- Recognize requirements around data types, type metadata, and deserializability.
+- Plan serializer changes without causing unexpected failures in active sessions.
+- Test serialization round-trips and real sessions across multiple requests or instances.
 
-## 1. Vì sao Spring Session cần serializer?
+## 1. Why Does Spring Session Need a Serializer?
 
-Redis lưu dữ liệu theo key và value. Giá trị lưu trữ cuối cùng là byte hoặc chuỗi theo giao thức Redis. Trong khi đó, thuộc tính session trong Java có thể là String, số, collection hoặc object do ứng dụng định nghĩa.
+Redis stores data by key and value. The final stored value is bytes or strings per the Redis protocol. Meanwhile, session attributes in Java can be Strings, numbers, collections, or application-defined objects.
 
-Ví dụ một session có thể chứa:
+For example, a session might contain:
 
 ~~~java
 session.setAttribute("locale", "vi");
@@ -28,9 +28,9 @@ session.setAttribute("cartCount", 3);
 session.setAttribute("cart", new CartSnapshot(items));
 ~~~
 
-Các giá trị trên có kiểu Java khác nhau. Để ghi chúng vào Redis, Spring Session phải chuyển đổi từng giá trị sang dạng có thể lưu trữ. Khi request sau tải session, repository cần chuyển dữ liệu đã lưu trở lại object mà ứng dụng có thể đọc.
+These values have different Java types. To write them to Redis, Spring Session must convert each value into a storable format. When a subsequent request loads the session, the repository must convert the stored data back into objects the application can read.
 
-Quá trình này gồm hai chiều:
+This process has two directions:
 
 ~~~text
 Java object
@@ -44,52 +44,52 @@ Bytes / Redis value
 Java object
 ~~~
 
-Serializer quyết định định dạng byte được ghi và cách khôi phục object. Nếu hai instance dùng serializer hoặc cấu hình kiểu dữ liệu không tương thích, instance ghi session có thể thành công nhưng instance khác không đọc được thuộc tính đó.
+The serializer determines the byte format written and how objects are restored. If two instances use incompatible serializers or type configurations, the instance writing the session may succeed while another instance fails to read that attribute.
 
-### Serialization không phải mã hóa
+### Serialization Is Not Encryption
 
-Serialize chuyển đổi biểu diễn dữ liệu. Nó không mặc nhiên mã hóa bí mật.
+Serialization transforms data representation. It does not encrypt secrets by default.
 
-- JSON có thể đọc được nếu truy cập được Redis.
-- Java serialization tạo byte nhị phân nhưng không bảo đảm dữ liệu bí mật.
-- Một serializer nén dữ liệu cũng không bảo đảm confidentiality.
+- JSON is readable if someone gains access to Redis.
+- Java serialization produces binary bytes but does not guarantee confidentiality.
+- A compressing serializer does not guarantee confidentiality either.
 
-Nếu dữ liệu session nhạy cảm, hãy bảo vệ Redis bằng network isolation, authentication, ACL, TLS, quyền truy cập tối thiểu và chính sách backup phù hợp. Nếu cần mã hóa ở tầng ứng dụng, hãy thiết kế riêng cơ chế encryption và quản lý khóa.
+If session data is sensitive, protect Redis with network isolation, authentication, ACLs, TLS, least-privilege access, and appropriate backup policies. If application-layer encryption is required, design a dedicated encryption and key management mechanism.
 
-## 2. RedisSerializer là gì?
+## 2. What Is RedisSerializer?
 
-`RedisSerializer<T>` là abstraction của Spring Data Redis để chuyển object kiểu `T` thành byte array và khôi phục byte array thành object.
+`RedisSerializer<T>` is a Spring Data Redis abstraction for converting an object of type `T` into a byte array and restoring a byte array back into an object.
 
-Các thao tác cơ bản:
+Basic operations:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `serialize(value)` | Chuyển object thành byte array để lưu |
-| `deserialize(bytes)` | Khôi phục object từ byte array |
+| `serialize(value)` | Converts an object into a byte array for storage |
+| `deserialize(bytes)` | Restores an object from a byte array |
 
-Ví dụ một serializer có kiểu `RedisSerializer<Object>` có thể nhận nhiều loại giá trị thuộc tính session. Spring Session cần serializer tổng quát vì các thuộc tính khác nhau có thể có kiểu Java khác nhau.
+For example, a serializer of type `RedisSerializer<Object>` can accept many kinds of session attribute values. Spring Session needs a general-purpose serializer because different attributes can have different Java types.
 
-Không nên nhầm `RedisSerializer` với `RedisTemplate`:
+Do not confuse `RedisSerializer` with `RedisTemplate`:
 
-- `RedisSerializer` là thành phần chuyển đổi một giá trị.
-- `RedisTemplate` là API thao tác Redis và có thể dùng serializer riêng cho key, value, hash key hoặc hash value.
-- Spring Session Redis repository quản lý cấu trúc session và sử dụng serializer mà nó được cấu hình để dùng.
+- `RedisSerializer` is the component that converts a single value.
+- `RedisTemplate` is an API for Redis operations and can use separate serializers for keys, values, hash keys, or hash values.
+- The Spring Session Redis repository manages the session structure and uses the serializer it is configured with.
 
-Thay serializer của một `RedisTemplate` không tự động thay serializer của Spring Session. Hai thành phần có thể dùng cấu hình riêng.
+Changing the serializer on a `RedisTemplate` does not automatically change Spring Session's serializer. The two components can use separate configurations.
 
-## 3. Bean springSessionDefaultRedisSerializer có vai trò gì?
+## 3. What Is the Role of the springSessionDefaultRedisSerializer Bean?
 
-Spring Session Redis cho phép ứng dụng cung cấp một bean có tên:
+Spring Session Redis allows the application to provide a bean named:
 
 `springSessionDefaultRedisSerializer`
 
-Bean này có kiểu trả về thường dùng là:
+This bean has the commonly used return type:
 
 `RedisSerializer<Object>`
 
-Spring Session Redis repository tìm bean theo tên quy ước để dùng serialize các giá trị thuộc tính session. Tên bean là một phần của hợp đồng cấu hình; chỉ khai báo một bean RedisSerializer với tên bất kỳ có thể không khiến Spring Session sử dụng nó.
+The Spring Session Redis repository looks up the bean by this conventional name to serialize session attribute values. The bean name is part of the configuration contract; simply declaring a `RedisSerializer` bean with an arbitrary name may not cause Spring Session to use it.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -107,11 +107,11 @@ public class SessionRedisSerializationConfiguration {
 }
 ~~~
 
-Trong ứng dụng Spring Boot có Spring Session Redis, bean này cho repository biết cách serialize thuộc tính session. Khi dùng cấu hình thủ công, cần bảo đảm repository Spring Session Redis được đăng ký trong application context và nhìn thấy bean đó.
+In a Spring Boot application with Spring Session Redis, this bean tells the repository how to serialize session attributes. When using manual configuration, ensure the Spring Session Redis repository is registered in the application context and can see that bean.
 
-### Vì sao tên bean phải chính xác?
+### Why Must the Bean Name Be Exact?
 
-Spring Session sử dụng tên bean quy ước để nhận serializer mặc định cho thuộc tính session. Ví dụ, nếu khai báo:
+Spring Session uses the conventional bean name to look up the default serializer for session attributes. For example, if you declare:
 
 ~~~java
 @Bean
@@ -120,9 +120,9 @@ public RedisSerializer<Object> mySessionSerializer() {
 }
 ~~~
 
-thì bean có tên mặc định là `mySessionSerializer`. Tên này không trùng với `springSessionDefaultRedisSerializer`. Nếu repository đang tìm bean theo tên quy ước, serializer trên có thể không được sử dụng.
+then the bean's default name is `mySessionSerializer`. This name does not match `springSessionDefaultRedisSerializer`. If the repository looks up the bean by the conventional name, that serializer may not be used.
 
-Nên khai báo rõ tên:
+Declare the name explicitly:
 
 ~~~java
 @Bean(name = "springSessionDefaultRedisSerializer")
@@ -131,26 +131,26 @@ public RedisSerializer<Object> springSessionDefaultRedisSerializer() {
 }
 ~~~
 
-Chỉ nên có một bean serializer mang tên quy ước trong cùng application context. Nếu có nhiều cấu hình cùng khai báo tên này, ứng dụng có thể gặp xung đột bean hoặc hành vi override phụ thuộc cấu hình.
+There should only be one serializer bean with the conventional name in the same application context. If multiple configurations declare this same name, the application may encounter bean conflicts or configuration-dependent override behavior.
 
-## 4. Chọn định dạng serialization
+## 4. Choosing a Serialization Format
 
-Có nhiều lựa chọn serializer. Việc chọn phụ thuộc khả năng tương thích, yêu cầu hiệu năng, mức độ dễ quan sát và chính sách bảo mật.
+There are several serializer options. The choice depends on compatibility, performance requirements, observability, and security policies.
 
-| Lựa chọn | Ưu điểm | Điểm cần cân nhắc |
+| Option | Advantages | Considerations |
 |---|---|---|
-| JDK serialization | Hỗ trợ object Java triển khai Serializable; ít cấu hình | Phụ thuộc class Java và phiên bản; dữ liệu khó quan sát; cần thận trọng khi deserialize dữ liệu không tin cậy |
-| JSON serializer | Dễ quan sát, hỗ trợ nhiều client và ngôn ngữ | Cần xử lý kiểu cụ thể, type metadata và thay đổi schema |
-| Serializer nhị phân khác | Có thể tối ưu kích thước hoặc tốc độ | Cần quản lý schema, version và tương thích giữa instance |
-| Serializer tùy chỉnh | Kiểm soát chính xác định dạng | Tăng mã bảo trì và trách nhiệm tương thích |
+| JDK serialization | Supports Java objects implementing `Serializable`; minimal config | Coupled to Java classes and versions; hard to inspect; caution required when deserializing untrusted data |
+| JSON serializer | Easy to observe; supports multiple clients and languages | Requires handling concrete types, type metadata, and schema changes |
+| Other binary serializers | Can optimize size or speed | Requires managing schemas, versions, and cross-instance compatibility |
+| Custom serializer | Exact control over format | Increases maintenance code and compatibility responsibility |
 
-Không có định dạng nào phù hợp cho mọi ứng dụng. Với session, thường nên ưu tiên DTO nhỏ, ổn định và dễ serialize. Tránh lưu object phụ thuộc vào vòng đời của một request hoặc persistence context.
+No single format fits every application. For sessions, prefer small, stable, easily serializable DTOs. Avoid storing objects tied to the lifecycle of a request or persistence context.
 
-### JDK serialization
+### JDK Serialization
 
-JDK serializer thường được dùng làm mặc định trong một số cấu hình Spring Data Redis/Spring Session. Object cần đáp ứng yêu cầu serializable của serializer.
+JDK serializer is often used as the default in some Spring Data Redis/Spring Session configurations. Objects must satisfy the serializer's serializability requirements.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.Serializable;
@@ -179,17 +179,17 @@ public class CartSnapshot implements Serializable {
 }
 ~~~
 
-Nếu lưu object không đáp ứng yêu cầu của JDK serialization, thao tác lưu có thể lỗi khi repository serialize thuộc tính. Việc thêm `implements Serializable` chỉ giải quyết một phần; mọi object được tham chiếu trong object graph cũng phải tương thích.
+If you store an object that does not meet JDK serialization requirements, the save operation can fail when the repository serializes attributes. Adding `implements Serializable` only solves part of it; every object referenced in the object graph must also be compatible.
 
-Khi thay đổi class đã lưu, cần quan tâm `serialVersionUID` và khả năng tương thích với dữ liệu cũ. Nếu class không tương thích, session cũ có thể không deserialize được.
+When modifying a stored class, pay attention to `serialVersionUID` and compatibility with old data. If the class is incompatible, old sessions may fail to deserialize.
 
-### JSON serialization
+### JSON Serialization
 
-JSON thường thuận tiện khi muốn định dạng dễ quan sát hoặc cần chia sẻ cấu trúc dữ liệu với hệ thống khác. Với session chứa nhiều kiểu object khác nhau, serializer phải biết cách khôi phục kiểu cụ thể.
+JSON is often convenient when you want a human-observable format or need to share data structures with other systems. For sessions containing multiple object types, the serializer must know how to restore the concrete type.
 
-`GenericJackson2JsonRedisSerializer` là lựa chọn phổ biến trong Spring Data Redis để serialize object tổng quát thành JSON, thường kèm type metadata để khôi phục kiểu.
+`GenericJackson2JsonRedisSerializer` is a common choice in Spring Data Redis for serializing general objects to JSON, usually including type metadata to restore types.
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -207,40 +207,40 @@ public class SessionRedisSerializationConfiguration {
 }
 ~~~
 
-Ví dụ này đơn giản và phù hợp để minh họa cách đăng ký bean. Với ứng dụng production, cần xem xét cấu hình ObjectMapper, type metadata, các kiểu DTO được phép deserialize và yêu cầu bảo mật của hệ thống.
+This example is simple and suitable for illustrating bean registration. For production applications, review `ObjectMapper` configuration, type metadata, allowed DTO types for deserialization, and system security requirements.
 
-## 5. Type metadata và polymorphic deserialization
+## 5. Type Metadata and Polymorphic Deserialization
 
-Khi serializer nhận một giá trị có kiểu cụ thể nhưng nơi đọc chỉ biết kiểu tổng quát `Object`, nó cần thông tin để khôi phục lớp thực tế.
+When a serializer receives a value with a concrete type while the reader only knows the generic type `Object`, it needs information to restore the actual class.
 
-Ví dụ, session có thể chứa:
+For example, a session might contain:
 
 ~~~java
 session.setAttribute("cart", new CartSnapshot(items));
 session.setAttribute("preferences", new UserPreferences("vi", true));
 ~~~
 
-Nếu dữ liệu JSON chỉ có field mà không có thông tin kiểu, serializer có thể deserialize thành `Map` hoặc cấu trúc generic thay vì `CartSnapshot` hay `UserPreferences`. Khi controller ép kiểu, ứng dụng có thể gặp `ClassCastException`.
+If the JSON payload only contains fields without type information, the serializer may deserialize it into a `Map` or generic structure instead of `CartSnapshot` or `UserPreferences`. When the controller casts the type, the application can throw `ClassCastException`.
 
-Type metadata giúp serializer biết object được ghi thuộc kiểu nào. Tuy nhiên, cơ chế polymorphic deserialization cần được kiểm soát chặt chẽ.
+Type metadata helps the serializer know which type the written object belongs to. However, polymorphic deserialization must be tightly controlled.
 
-### Allowlist kiểu dữ liệu
+### Data Type Allowlist
 
-Khi dữ liệu Redis có thể bị sửa bởi một thành phần không đáng tin cậy, deserialize type metadata quá rộng có thể mở rộng bề mặt tấn công. Không nên cho phép mọi lớp trên classpath được khởi tạo chỉ vì dữ liệu JSON yêu cầu.
+When Redis data might be modified by an untrusted component, overly broad type metadata deserialization can expand the attack surface. Do not allow arbitrary classes on the classpath to be instantiated simply because JSON data requests them.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ cho phép các package hoặc lớp DTO thực sự cần cho session.
-- Không lưu object tùy ý do client cung cấp trực tiếp vào session.
-- Giới hạn quyền ghi Redis bằng ACL và network policy.
-- Không dùng type metadata như một cách kiểm tra tính hợp lệ của dữ liệu.
-- Kiểm thử deserialize với dữ liệu không hợp lệ và kiểu không được cho phép.
+- Only allow the packages or DTO classes genuinely needed for sessions.
+- Never store arbitrary client-supplied objects directly in the session.
+- Restrict Redis write permissions using ACLs and network policies.
+- Never rely on type metadata as a form of data validation.
+- Test deserialization against invalid payloads and disallowed types.
 
-Nếu dùng ObjectMapper với polymorphic typing, hãy cấu hình validator theo allowlist phù hợp với các kiểu DTO ứng dụng và các kiểu collection cần thiết. API cấu hình Jackson có thể thay đổi theo phiên bản; hãy đối chiếu phiên bản Jackson được Spring Boot quản lý trước khi áp dụng cấu hình tùy chỉnh.
+If using `ObjectMapper` with polymorphic typing, configure a validator with an allowlist tailored to the application's DTO types and required collection types. Jackson configuration APIs can vary by version; verify against the Jackson version managed by Spring Boot before applying custom configurations.
 
-### Ví dụ cấu hình ObjectMapper có allowlist
+### Example ObjectMapper Configuration with an Allowlist
 
-Ví dụ sau minh họa ý tưởng giới hạn kiểu được phép. Package được cho phép cần thay bằng package DTO thực tế của ứng dụng; không sao chép nguyên xi nếu cấu trúc dự án khác.
+The following example illustrates the concept of restricting allowed types. Replace the allowed package with your application's actual DTO package; do not copy verbatim if your project structure differs.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -281,41 +281,41 @@ public class SessionRedisSerializationConfiguration {
 }
 ~~~
 
-Đây là ví dụ định hướng, không phải allowlist dùng chung cho mọi dự án. Chỉ mở rộng package khi ứng dụng thực sự lưu kiểu đó trong session. Cấu hình type metadata phải được kiểm thử với collection, DTO lồng nhau, kiểu ngày giờ và phiên bản thư viện cụ thể.
+This is a directional example, not a universal allowlist for all projects. Only expand packages when the application genuinely stores those types in sessions. Type metadata configuration must be tested with collections, nested DTOs, date/time types, and the exact library versions in use.
 
-Nếu ứng dụng chỉ lưu một số kiểu đã biết, một serializer chuyên biệt hoặc DTO envelope có discriminator rõ ràng có thể dễ kiểm soát hơn so với cho phép polymorphic typing rộng.
+If the application only stores a few known types, a dedicated serializer or a DTO envelope with an explicit discriminator can be easier to control than enabling broad polymorphic typing.
 
-## 6. Những object nên và không nên lưu trong session
+## 6. Objects to Store vs. Avoid in Sessions
 
-Serializer có thể xử lý nhiều kiểu object, nhưng điều đó không có nghĩa mọi object đều phù hợp để lưu trong session.
+A serializer can handle many object types, but that does not mean every object belongs in a session.
 
-Nên lưu:
+Recommended to store:
 
-- String, số, boolean và các giá trị nhỏ.
-- ID tham chiếu đến dữ liệu nghiệp vụ.
-- DTO nhỏ, có schema ổn định.
-- Collection nhỏ gồm các kiểu dữ liệu đã kiểm soát.
-- Snapshot cần thiết cho quy trình nhiều bước.
+- Strings, numbers, booleans, and small primitive values.
+- Reference IDs pointing to business data.
+- Small DTOs with stable schemas.
+- Small collections of controlled data types.
+- Snapshots needed for multi-step workflows.
 
-Tránh lưu:
+Avoid storing:
 
-- `HttpServletRequest` hoặc `HttpServletResponse`.
-- Connection, socket, stream, thread hoặc executor.
-- Spring service, repository hoặc bean chứa dependency runtime.
-- Entity JPA có lazy proxy hoặc quan hệ phức tạp.
-- Object phụ thuộc persistence context.
-- File, ảnh hoặc payload lớn.
-- Object có cấu trúc thay đổi liên tục giữa các lần deploy.
+- `HttpServletRequest` or `HttpServletResponse`.
+- Connections, sockets, streams, threads, or executors.
+- Spring services, repositories, or beans holding runtime dependencies.
+- JPA entities with lazy proxies or complex relationships.
+- Objects tied to a persistence context.
+- Files, images, or large payloads.
+- Objects whose structure changes continuously across deployments.
 
-Ví dụ, thay vì lưu toàn bộ entity `Order` với quan hệ đến customer, items, payment và shipment, hãy lưu `orderId` hoặc một DTO nhỏ chỉ chứa dữ liệu cần cho bước tiếp theo. Khi cần dữ liệu mới nhất, truy vấn lại kho nghiệp vụ.
+For example, instead of storing an entire `Order` entity with relationships to customer, items, payment, and shipment, store `orderId` or a small DTO containing only the data needed for the next step. When the latest data is needed, query the business store again.
 
-Session thường được đọc và ghi ở nhiều request. Object lớn làm tăng chi phí serialize, network transfer, Redis memory và thời gian xử lý request.
+Sessions are frequently read and written across many requests. Large objects increase serialization cost, network transfer, Redis memory, and request processing latency.
 
-## 7. Serializer của Spring Session khác RedisTemplate serializer
+## 7. Spring Session Serializer Differs from RedisTemplate Serializer
 
-Một ứng dụng có thể dùng `RedisTemplate` cho cache hoặc dữ liệu nghiệp vụ, đồng thời dùng Spring Session Redis cho session. Hai cấu hình serializer không mặc nhiên giống nhau.
+An application may use `RedisTemplate` for caching or business data while also using Spring Session Redis for sessions. The two serializer configurations are not identical by default.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Bean
@@ -328,15 +328,15 @@ public RedisTemplate<String, Object> applicationRedisTemplate(
 }
 ~~~
 
-Bean trên chỉ minh họa RedisTemplate của ứng dụng. Nó không thay thế bean `springSessionDefaultRedisSerializer`.
+The bean above only illustrates an application `RedisTemplate`. It does not replace the `springSessionDefaultRedisSerializer` bean.
 
-Nếu muốn cả cache và session dùng cùng một định dạng, có thể tái sử dụng serializer bean trong cấu hình của RedisTemplate nếu kiểu key/value và yêu cầu dữ liệu phù hợp. Nhưng không nên giả định việc thay đổi serializer ở RedisTemplate sẽ tự ảnh hưởng repository Spring Session.
+If you want both cache and sessions to use the same format, you can reuse the serializer bean in `RedisTemplate`'s configuration if key/value types and data requirements align. However, never assume changing the serializer on `RedisTemplate` automatically affects the Spring Session repository.
 
-Cũng cần phân biệt serializer của key với serializer của value. RedisTemplate có thể dùng serializer khác nhau cho key, value, hash key và hash value. Spring Session có cấu trúc Redis riêng; không tùy tiện dùng cùng serializer cho mọi thành phần.
+Also distinguish key serializers from value serializers. `RedisTemplate` can use different serializers for keys, values, hash keys, and hash values. Spring Session has its own Redis structure; do not arbitrarily apply the same serializer to every component.
 
-## 8. Cấu hình trong ứng dụng Spring Boot
+## 8. Configuration in a Spring Boot Application
 
-Một ứng dụng Servlet dùng Redis thường có dependency cho web, Spring Data Redis và Spring Session Redis. Ví dụ Gradle:
+A Servlet application using Redis typically includes dependencies for web, Spring Data Redis, and Spring Session Redis. Gradle example:
 
 ~~~gradle
 dependencies {
@@ -346,9 +346,9 @@ dependencies {
 }
 ~~~
 
-Spring Boot dependency management nên quản lý phiên bản các thư viện Spring tương thích. Không tự chọn phiên bản Jackson hoặc Spring Data Redis độc lập nếu BOM đã quản lý.
+Let Spring Boot dependency management manage compatible Spring library versions. Do not independently override Jackson or Spring Data Redis versions when the BOM already manages them.
 
-Ví dụ cấu hình kết nối:
+Example connection configuration:
 
 ~~~properties
 spring.data.redis.host=localhost
@@ -356,7 +356,7 @@ spring.data.redis.port=6379
 spring.session.timeout=30m
 ~~~
 
-Sau đó đăng ký bean serializer theo tên quy ước:
+Then register the serializer bean using the conventional name:
 
 ~~~java
 @Configuration
@@ -369,82 +369,82 @@ public class SessionSerializationConfig {
 }
 ~~~
 
-Nếu dự án dùng cấu hình thủ công như `EnableRedisHttpSession`, bean serializer vẫn cần có mặt trong application context mà repository sử dụng. Tránh đăng ký nhiều repository hoặc nhiều cấu hình session chồng lấn.
+If the project uses manual configuration such as `EnableRedisHttpSession`, the serializer bean still needs to be present in the application context used by the repository. Avoid registering multiple repositories or overlapping session configurations.
 
-### Bean serializer không thay RedisConnectionFactory
+### The Serializer Bean Does Not Replace RedisConnectionFactory
 
-`springSessionDefaultRedisSerializer` chỉ định cách chuyển đổi thuộc tính session. Ứng dụng vẫn cần kết nối Redis thông qua `RedisConnectionFactory`, được cung cấp bởi Spring Boot auto-configuration hoặc cấu hình thủ công.
+`springSessionDefaultRedisSerializer` only defines how session attributes are converted. The application still requires a Redis connection via `RedisConnectionFactory`, provided by Spring Boot auto-configuration or manual setup.
 
-Nếu lỗi kết nối Redis, serializer không thể khắc phục. Nếu lỗi deserialize, kiểm tra định dạng và kiểu dữ liệu trước khi thay đổi network connection.
+If Redis connectivity fails, a serializer cannot fix it. If deserialization fails, inspect the data format and types before changing network connections.
 
-## 9. Thay đổi serializer là thay đổi định dạng dữ liệu đang lưu
+## 9. Changing the Serializer Changes the Stored Data Format
 
-Giả sử hệ thống trước đây dùng JDK serialization, sau đó đổi sang JSON. Các session hiện có trong Redis vẫn chứa byte theo định dạng cũ. Serializer mới có thể không đọc được chúng.
+Suppose the system previously used JDK serialization and then switches to JSON. Existing sessions in Redis still contain bytes in the old format. The new serializer may not be able to read them.
 
-Tương tự, đổi ObjectMapper, type metadata, package DTO hoặc cách đặt tên field có thể làm dữ liệu cũ không còn tương thích.
+Similarly, changing `ObjectMapper`, type metadata, DTO packages, or field naming can make legacy data incompatible.
 
-Đây là một thay đổi schema dữ liệu, dù dữ liệu nằm trong cache/session store.
+This is a data schema change, even though the data lives in a cache/session store.
 
-### Rủi ro khi rolling deployment
+### Risks During Rolling Deployments
 
-Giả sử App A vẫn dùng serializer cũ và App B đã dùng serializer mới:
+Suppose App A still uses the old serializer and App B already uses the new serializer:
 
-1. App A ghi thuộc tính theo định dạng cũ.
-2. Request tiếp theo đến App B.
-3. App B cố deserialize dữ liệu cũ bằng serializer mới.
-4. Nếu định dạng không tương thích, request có thể lỗi.
-5. Ngược lại, App B ghi JSON và App A có thể không đọc được JSON.
+1. App A writes attributes in the old format.
+2. The next request hits App B.
+3. App B attempts to deserialize old data using the new serializer.
+4. If the formats are incompatible, the request may fail.
+5. Conversely, App B writes JSON and App A may not be able to read JSON.
 
-Trong thời gian nhiều phiên bản chạy song song, các instance cần đọc được dữ liệu mà các instance khác ghi.
+While multiple versions run concurrently, instances must be able to read the data written by other instances.
 
-### Các chiến lược chuyển đổi
+### Migration Strategies
 
-| Chiến lược | Khi phù hợp | Lưu ý |
+| Strategy | When Appropriate | Notes |
 |---|---|---|
-| Giữ tương thích ngược | Có thể thiết kế serializer đọc được định dạng cũ và mới | Cần kiểm thử cả hai chiều |
-| Chuyển đổi dữ liệu có kiểm soát | Có thể đọc và ghi lại session theo schema mới | Phải xử lý lỗi và phiên đang hoạt động |
-| Chờ session cũ hết hạn | Session có TTL ngắn và có thể yêu cầu người dùng đăng nhập lại | Người dùng có thể mất trạng thái phiên |
-| Cắt chuyển đồng bộ | Có cửa sổ bảo trì và quy trình rollout có kiểm soát | Cần dừng hoặc drain các writer cũ |
+| Maintain backward compatibility | A serializer can be designed to read both old and new formats | Must test both directions |
+| Controlled data migration | Sessions can be read and rewritten in the new schema | Must handle errors and active sessions |
+| Wait for old sessions to expire | Sessions have a short TTL and requiring re-login is acceptable | Users may lose session state |
+| Coordinated cutover | A maintenance window and controlled rollout process exist | Must stop or drain old writers |
 
-Không nên chỉ deploy serializer mới rồi giả định Redis tự chuyển dữ liệu. Redis không hiểu schema Java của session.
+Do not simply deploy a new serializer and assume Redis will convert data automatically. Redis does not understand the Java schema of sessions.
 
-Nếu chọn để session cũ hết hạn tự nhiên, hãy xác định rõ tác động đến đăng nhập và quy trình người dùng. Với hệ thống yêu cầu trải nghiệm liên tục, cần chiến lược tương thích hoặc migration riêng.
+If choosing to let old sessions expire naturally, clearly assess the impact on logins and user workflows. For systems requiring seamless continuity, a dedicated compatibility or migration strategy is needed.
 
-## 10. Lỗi serialization và cách chẩn đoán
+## 10. Serialization Errors and Diagnosis
 
-Một số lỗi thường gặp:
+Common errors include:
 
-| Triệu chứng | Nguyên nhân có thể |
+| Symptom | Possible Cause |
 |---|---|
-| Không serialize được thuộc tính | Object không được serializer hỗ trợ hoặc object graph có thành phần không thể serialize |
-| Deserialize thành Map thay vì DTO | Thiếu type metadata hoặc cấu hình khôi phục kiểu không phù hợp |
-| ClassCastException | Kiểu object được khôi phục khác với kiểu controller mong đợi |
-| InvalidTypeIdException | Type metadata thiếu, sai hoặc bị validator từ chối |
-| Lỗi khi rolling deploy | DTO hoặc serializer giữa các instance không tương thích |
-| Dữ liệu session cũ không đọc được | Đã thay định dạng serializer mà không migration |
-| Request lỗi ở cuối response | Serialization có thể diễn ra khi repository flush/save session |
+| Unable to serialize attribute | Object is unsupported by the serializer or the object graph has a non-serializable member |
+| Deserializes into `Map` instead of DTO | Missing type metadata or unsuitable type-restoration config |
+| `ClassCastException` | Restored object type differs from what the controller expects |
+| `InvalidTypeIdException` | Type metadata is missing, invalid, or rejected by the validator |
+| Errors during rolling deploy | DTOs or serializers incompatible across instances |
+| Old session data unreadable | Serializer format changed without migration |
+| Request fails at end of response | Serialization may occur when the repository flushes/saves the session |
 
-Khi chẩn đoán:
+When diagnosing:
 
-1. Xác định request nào ghi thuộc tính và request nào đọc lại.
-2. Xác định bean `springSessionDefaultRedisSerializer` thực sự được đăng ký.
-3. Kiểm tra class cụ thể của thuộc tính và object lồng nhau.
-4. Kiểm tra serializer và ObjectMapper giữa các instance.
-5. Xác minh lỗi xảy ra ở serialize hay deserialize.
-6. Kiểm thử với dữ liệu đại diện từ Redis test instance.
-7. Kiểm tra thay đổi class hoặc type metadata giữa các phiên bản.
+1. Identify which request wrote the attribute and which request read it back.
+2. Verify the actual `springSessionDefaultRedisSerializer` bean registered.
+3. Inspect the concrete classes of the attribute and nested objects.
+4. Compare serializers and `ObjectMapper` setups across instances.
+5. Determine whether the error occurred during serialization or deserialization.
+6. Test with representative data from a test Redis instance.
+7. Check for class or type metadata changes between versions.
 
-Không nên log nguyên byte session hoặc toàn bộ thuộc tính. Log tên thuộc tính, loại lỗi và correlation ID đã được bảo vệ thường đủ để điều tra.
+Do not log raw session bytes or full attributes. Logging attribute names, error types, and protected correlation IDs is usually enough to investigate.
 
-## 11. Kiểm thử RedisSerializer theo hai mức
+## 11. Testing RedisSerializer at Two Levels
 
-Cần kiểm tra cả serializer riêng và Spring Session repository thực tế.
+Verify both the standalone serializer and the real Spring Session repository.
 
-### Unit test round-trip
+### Round-Trip Unit Test
 
-Round-trip nghĩa là serialize một object rồi deserialize lại và xác minh object khôi phục có dữ liệu mong đợi.
+Round-trip means serializing an object, deserializing it back, and verifying that the restored object contains the expected data.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -483,99 +483,98 @@ class SessionSerializerTest {
 }
 ~~~
 
-Ví dụ dùng Java record và AssertJ. Cấu hình serializer thực tế của ứng dụng cần được dùng trong test thay vì tạo một serializer khác với production. Nếu dùng ObjectMapper tùy chỉnh, test phải kiểm tra đúng allowlist và module đã đăng ký.
+This example uses Java records and AssertJ. The application's actual serializer configuration should be used in tests rather than creating one different from production. If using a custom `ObjectMapper`, tests must verify the exact allowlist and registered modules.
 
-### Integration test với Spring Session Redis
+### Integration Test with Spring Session Redis
 
-Unit test chỉ xác nhận serializer có thể chuyển đổi object. Nó chưa xác minh Spring Session repository thực sự dùng bean theo tên quy ước.
+Unit tests only prove the serializer can convert objects. They do not verify that the Spring Session repository actually uses the conventionally named bean.
 
-Integration test nên:
+Integration tests should:
 
-1. Khởi động Redis test instance hoặc Testcontainers.
-2. Khởi động application context có Spring Session Redis.
-3. Xác minh bean `springSessionDefaultRedisSerializer` có mặt và được repository sử dụng.
-4. Gửi request tạo session và lưu DTO.
-5. Giữ cookie hoặc Session ID từ response.
-6. Gửi request mới với cùng ID.
-7. Đọc thuộc tính và xác minh đúng kiểu, field và dữ liệu.
-8. Lặp lại qua instance thứ hai dùng cùng repository và serializer.
-9. Kiểm tra lỗi khi dữ liệu có type metadata không được phép hoặc không tương thích.
+1. Start a test Redis instance or Testcontainers.
+2. Start the application context with Spring Session Redis.
+3. Verify the `springSessionDefaultRedisSerializer` bean is present and used by the repository.
+4. Send a request to create a session and save a DTO.
+5. Capture the cookie or Session ID from the response.
+6. Send a new request with the same ID.
+7. Read the attribute and verify the exact type, fields, and data.
+8. Repeat through a second instance sharing the same repository and serializer.
+9. Test error handling when data has disallowed or incompatible type metadata.
 
-Mock `HttpSession` đơn giản không kiểm tra serialization vì nó có thể giữ object trực tiếp trong bộ nhớ.
+A simple mock `HttpSession` does not test serialization because it may retain objects directly in memory.
 
-### Kiểm thử tương thích giữa phiên bản
+### Cross-Version Compatibility Testing
 
-Nếu hệ thống rolling deployment, cần có test fixture đại diện cho dữ liệu được ghi bởi phiên bản trước. Test phiên bản mới phải đọc được fixture cũ nếu chiến lược migration yêu cầu tương thích ngược.
+If the system uses rolling deployments, maintain test fixtures representing data written by the previous version. Tests for the new version must be able to read old fixtures if the migration strategy requires backward compatibility.
 
-Không nên chỉ kiểm tra serialize rồi deserialize trong cùng một phiên bản; phép thử đó không phát hiện được mọi lỗi khi hai phiên bản ứng dụng dùng schema khác nhau.
+Do not only test serializing and deserializing within the same version; that check misses errors when two application versions use different schemas.
 
-## 12. Các nguyên tắc vận hành an toàn
+## 12. Safe Operating Principles
 
-- Dùng một bean `springSessionDefaultRedisSerializer` duy nhất trong application context.
-- Giữ serializer và cấu hình ObjectMapper thống nhất giữa các instance.
-- Chỉ lưu DTO nhỏ, có cấu trúc ổn định.
-- Kiểm soát type metadata và allowlist khi deserialize object tổng quát.
-- Bảo vệ Redis bằng ACL, network isolation và TLS.
-- Không coi serialization là encryption.
-- Đặt TTL session phù hợp để dữ liệu cũ được dọn theo chính sách.
-- Lập kế hoạch migration trước khi đổi serializer.
-- Theo dõi lỗi serialize/deserialize và tỷ lệ request lỗi.
-- Không tự ghi hoặc sửa key nội bộ Spring Session để chữa lỗi serializer.
+- Use a single `springSessionDefaultRedisSerializer` bean in the application context.
+- Keep serializers and `ObjectMapper` configurations uniform across instances.
+- Store only small DTOs with stable structures.
+- Control type metadata and allowlists when deserializing general objects.
+- Secure Redis with ACLs, network isolation, and TLS.
+- Never treat serialization as encryption.
+- Set an appropriate session TTL so old data is cleaned up by policy.
+- Plan migrations before switching serializers.
+- Monitor serialization/deserialization errors and request failure rates.
+- Never manually write or edit internal Spring Session keys to patch serializer bugs.
 
-Nếu một thuộc tính không cần tồn tại qua request, đừng lưu nó vào session. Giảm số lượng và kích thước object là cách đơn giản để giảm chi phí serialization và rủi ro tương thích.
+If an attribute does not need to survive across requests, do not put it in the session. Reducing object count and size is the simplest way to lower serialization cost and compatibility risk.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Chỉ cần khai báo một RedisSerializer bean bất kỳ là Spring Session sẽ dùng.”**  
-Spring Session Redis tìm serializer theo tên quy ước `springSessionDefaultRedisSerializer`. Hãy khai báo đúng tên và kiểu trả về.
+**"Just declaring any RedisSerializer bean is enough for Spring Session to use it."**  
+Spring Session Redis looks up the serializer by the conventional name `springSessionDefaultRedisSerializer`. Declare the exact name and return type.
 
-**“Serializer của RedisTemplate cũng là serializer của session.”**  
-Hai cấu hình độc lập. Thay đổi RedisTemplate không tự động thay serializer mà Spring Session repository sử dụng.
+**"RedisTemplate's serializer is also the session serializer."**  
+The two configurations are independent. Changing `RedisTemplate` does not automatically change the serializer used by the Spring Session repository.
 
-**“JSON luôn tự biết khôi phục kiểu Java ban đầu.”**  
-JSON mô tả cấu trúc dữ liệu. Với thuộc tính tổng quát `Object`, cần type metadata hoặc một quy tắc mapping rõ ràng để khôi phục kiểu.
+**"JSON always automatically knows how to restore the original Java type."**  
+JSON describes data structure. For generic `Object` attributes, type metadata or an explicit mapping rule is required to restore the type.
 
-**“Serialize nghĩa là dữ liệu đã được mã hóa.”**  
-Không. Serializer chỉ chuyển định dạng; cần cơ chế bảo vệ và encryption riêng nếu dữ liệu yêu cầu.
+**"Serializing means the data is encrypted."**  
+No. A serializer only converts format; separate protection mechanisms and encryption are needed if data requires confidentiality.
 
-**“Đổi serializer không ảnh hưởng session đang hoạt động.”**  
-Session cũ vẫn chứa dữ liệu theo định dạng đã ghi. Serializer mới có thể không đọc được nếu không tương thích.
+**"Changing the serializer does not affect active sessions."**  
+Existing sessions still hold data in the format previously written. The new serializer may fail to read it if incompatible.
 
-**“Lưu entity JPA vào session là tiện nhất.”**  
-Entity có thể chứa proxy, quan hệ lazy và tham chiếu persistence context. DTO nhỏ hoặc ID tham chiếu thường ổn định hơn.
+**"Storing JPA entities in the session is the most convenient approach."**  
+Entities can contain proxies, lazy relationships, and persistence context references. Small DTOs or reference IDs are much more stable.
 
-**“Round-trip test cùng một serializer là đủ cho rolling deployment.”**  
-Cần kiểm thử dữ liệu được ghi từ phiên bản cũ và đọc bởi phiên bản mới, cũng như dữ liệu mới được đọc bởi mọi instance còn hoạt động.
+**"A round-trip test with the same serializer is enough for rolling deployments."**  
+You must test data written by the old version and read by the new version, as well as new data read by all remaining active instances.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao Spring Session cần serialize thuộc tính trước khi ghi vào Redis?
-2. `RedisSerializer` khác `RedisTemplate` như thế nào?
-3. Bean `springSessionDefaultRedisSerializer` có tên và kiểu trả về quan trọng ra sao?
-4. Vì sao thay serializer trong RedisTemplate không tự động thay serializer của Spring Session?
-5. JSON serializer cần thông tin gì để khôi phục một thuộc tính có kiểu tổng quát `Object`?
-6. Vì sao polymorphic deserialization cần allowlist?
-7. Vì sao không nên lưu entity JPA, HttpServletRequest hoặc socket vào session?
-8. Điều gì có thể xảy ra khi App A và App B dùng serializer khác nhau?
-9. Vì sao đổi serializer là một thay đổi định dạng dữ liệu cần kế hoạch migration?
-10. Unit test round-trip khác integration test Spring Session Redis ở điểm nào?
+1. Why does Spring Session need to serialize attributes before writing to Redis?
+2. How does `RedisSerializer` differ from `RedisTemplate`?
+3. How do the name and return type of the `springSessionDefaultRedisSerializer` bean matter?
+4. Why does changing the serializer in `RedisTemplate` not automatically change Spring Session's serializer?
+5. What information does a JSON serializer need to restore an attribute typed generally as `Object`?
+6. Why does polymorphic deserialization require an allowlist?
+7. Why should you avoid storing JPA entities, `HttpServletRequest`, or sockets in a session?
+8. What can happen when App A and App B use different serializers?
+9. Why is changing a serializer a data-format change requiring a migration plan?
+10. How does a round-trip unit test differ from a Spring Session Redis integration test?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Redis lưu byte hoặc chuỗi, còn thuộc tính session có thể là object Java; serializer chuyển đổi giữa hai biểu diễn.
-2. RedisSerializer chuyển đổi object thành byte và ngược lại; RedisTemplate là API thao tác Redis, sử dụng một hoặc nhiều serializer.
-3. Spring Session Redis dùng bean quy ước tên `springSessionDefaultRedisSerializer` với kiểu thường là `RedisSerializer<Object>` để serialize thuộc tính session.
-4. Vì RedisTemplate và Spring Session repository có cấu hình serializer riêng.
-5. Cần type metadata hoặc quy tắc mapping để khôi phục lớp Java cụ thể.
-6. Vì dữ liệu có thể chứa type metadata; allowlist giới hạn những lớp được phép deserialize.
-7. Các object đó phụ thuộc vòng đời request, connection hoặc persistence context và thường không phù hợp để serialize, chia sẻ giữa instance.
-8. Một instance có thể ghi thành công nhưng instance kia không deserialize được, gây lỗi khi đọc session.
-9. Session đang lưu vẫn mang định dạng cũ; serializer mới có thể không hiểu dữ liệu đó.
-10. Round-trip test kiểm tra chuyển đổi object; integration test xác minh repository thực tế dùng đúng bean, lưu Redis và khôi phục qua request.
+1. Redis stores bytes or strings, whereas session attributes can be Java objects; the serializer converts between the two representations.
+2. `RedisSerializer` converts objects to bytes and back; `RedisTemplate` is an API for Redis operations that uses one or more serializers.
+3. Spring Session Redis uses the conventionally named bean `springSessionDefaultRedisSerializer`, typically typed `RedisSerializer<Object>`, to serialize session attributes.
+4. Because `RedisTemplate` and the Spring Session repository have separate serializer configurations.
+5. It needs type metadata or a mapping rule to restore the concrete Java class.
+6. Because data may contain type metadata; an allowlist restricts which classes are permitted to be deserialized.
+7. Those objects depend on request lifecycles, connections, or persistence contexts and are generally unsuitable for serialization and cross-instance sharing.
+8. One instance may write successfully while the other fails to deserialize it, causing errors when reading the session.
+9. Stored sessions still carry the old format; the new serializer may not understand that data.
+10. A round-trip test checks object conversion; an integration test verifies that the real repository uses the right bean, persists to Redis, and restores across requests.
 
-## Kết luận
+## Conclusion
 
-`RedisSerializer` chuyển đổi thuộc tính session giữa object Java và byte lưu trong Redis. Spring Session Redis cho phép tùy chỉnh serializer thông qua bean có tên chính xác `springSessionDefaultRedisSerializer` và kiểu thường dùng `RedisSerializer<Object>`. Đây là cấu hình của repository session; nó độc lập với serializer của `RedisTemplate`.
+`RedisSerializer` converts session attributes between Java objects and bytes stored in Redis. Spring Session Redis lets you customize the serializer via a bean named `springSessionDefaultRedisSerializer`, typically typed `RedisSerializer<Object>`. This is a session repository configuration, independent of `RedisTemplate`'s serializer.
 
-JSON serializer giúp dữ liệu dễ quan sát nhưng cần xử lý type metadata và kiểm soát polymorphic deserialization. Dù chọn JDK serialization hay JSON, hãy lưu DTO nhỏ, ổn định, bảo vệ Redis và kiểm thử round-trip cũng như repository thực tế. Thay serializer là thay đổi định dạng dữ liệu: các instance cần tương thích trong rolling deployment và session cũ cần được đọc, chuyển đổi hoặc hết hạn theo kế hoạch rõ ràng.
-
+A JSON serializer makes data easier to observe but requires proper type metadata handling and controlled polymorphic deserialization. Whether choosing JDK serialization or JSON, store small, stable DTOs, protect Redis, and test both round-trips and real repositories. Changing the serializer is a data-format change: instances must remain compatible during rolling deployments, and old sessions must be read, migrated, or expired under a clear plan.

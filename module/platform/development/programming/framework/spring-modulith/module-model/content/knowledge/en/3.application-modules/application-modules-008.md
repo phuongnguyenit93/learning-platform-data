@@ -1,12 +1,12 @@
-# Comparator sắp xếp type theo quan hệ phụ thuộc
+# Comparator for Sorting Types by Dependency Relationship
 
-Khi phân tích một ứng dụng Spring Modulith, thứ tự liệt kê các lớp theo tên thường không cho thấy cấu trúc phụ thuộc giữa chúng. Một lớp có thể sử dụng lớp của module khác, và quan hệ đó tạo thành một đồ thị phụ thuộc. `ApplicationModules` cung cấp `getComparator()` để lấy comparator sắp xếp các `JavaClass` theo quan hệ phụ thuộc mà mô hình module đã khám phá.
+When analyzing a Spring Modulith application, listing classes alphabetically by name usually does not reveal the dependency structure between them. One class may use a class from another module, and that relationship forms a dependency graph. `ApplicationModules` provides `getComparator()` to obtain a comparator that sorts `JavaClass` instances according to the dependency relationships discovered by the module model.
 
-Comparator này hữu ích khi tạo báo cáo kiến trúc, trình bày type theo thứ tự phụ thuộc hoặc hỗ trợ công cụ phân tích mã nguồn. Bạn có thể dùng trực tiếp với `sorted(...)` của Java Stream API thay vì tự viết thuật toán so sánh package hoặc tên lớp.
+This comparator is useful when generating architectural reports, presenting types in dependency order, or supporting source code analysis tools. You can pass it directly to the Java Stream API's `sorted(...)` instead of writing a package or class name comparison algorithm yourself.
 
-## 1. Vì sao cần sắp xếp type theo phụ thuộc?
+## 1. Why Sort Types by Dependency?
 
-Giả sử ứng dụng bán hàng có ba module:
+Suppose a sales application has three modules:
 
 ```text
 com.acme.shop
@@ -20,7 +20,7 @@ com.acme.shop
     └── CustomerProfile.java
 ```
 
-Trong đó, `OrderService` sử dụng `StockAvailability` để kiểm tra tồn kho. Mô hình phụ thuộc có thể biểu diễn như sau:
+Here, `OrderService` uses `StockAvailability` to check stock availability. The dependency model can be represented as follows:
 
 ```mermaid
 flowchart LR
@@ -28,11 +28,11 @@ flowchart LR
     customer["customer<br/>CustomerProfile"]
 ```
 
-Nếu chỉ sắp xếp các type theo tên, kết quả phản ánh thứ tự từ điển. Nó không phản ánh quan hệ giữa `OrderService` và `StockAvailability`. Khi cần đọc cấu trúc phụ thuộc, hãy dùng comparator của `ApplicationModules` để thứ tự được xác định dựa trên mô hình kiến trúc.
+If you only sort types by name, the result reflects lexicographical order. It does not reflect the relationship between `OrderService` and `StockAvailability`. When you need to examine the dependency structure, use the comparator from `ApplicationModules` so the ordering is determined based on the architectural model.
 
-## 2. Lấy comparator từ ApplicationModules
+## 2. Obtaining the Comparator from ApplicationModules
 
-Đầu tiên, tạo mô hình từ lớp ứng dụng Spring Boot:
+First, create the model from the Spring Boot application class:
 
 ```java
 package com.acme.shop;
@@ -44,7 +44,7 @@ public class ShopApplication {
 }
 ```
 
-Sau đó lấy comparator từ `ApplicationModules`:
+Then retrieve the comparator from `ApplicationModules`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -53,13 +53,13 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 var comparator = modules.getComparator();
 ```
 
-`getComparator()` cung cấp `Comparator<JavaClass>`. Comparator này dùng thông tin phụ thuộc trong mô hình `ApplicationModules` để so sánh các type. Nó có thể được truyền cho các API sắp xếp của Java như `Stream.sorted(Comparator)` hoặc `List.sort(Comparator)`.
+`getComparator()` provides a `Comparator<JavaClass>`. This comparator uses dependency information in the `ApplicationModules` model to compare types. It can be passed to Java sorting APIs such as `Stream.sorted(Comparator)` or `List.sort(Comparator)`.
 
-Điều quan trọng là comparator phải lấy từ cùng mô hình đã khám phá ứng dụng. Nhờ đó, thứ tự type được xét trong ngữ cảnh các application module và quan hệ phụ thuộc của chúng.
+It is important that the comparator comes from the same model that discovered the application. That way, type ordering is evaluated in the context of the application modules and their dependency relationships.
 
-## 3. Sắp xếp type của toàn ứng dụng
+## 3. Sorting Types Across the Entire Application
 
-Mỗi `ApplicationModule` cung cấp tập các type mà nó chứa. Có thể duyệt các module, gom các `JavaClass`, rồi sắp xếp chúng bằng comparator của mô hình:
+Each `ApplicationModule` exposes the set of types it contains. You can iterate over the modules, collect the `JavaClass` instances, and sort them using the model's comparator:
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -80,13 +80,13 @@ class DependencyOrderedTypes {
 }
 ```
 
-Đoạn code thực hiện ba bước:
+This snippet performs three steps:
 
-1. `modules.stream()` duyệt các application module đã được khám phá.
-2. `module.getClasses().stream()` lấy các type thuộc từng module và chuyển thành một stream chung.
-3. `sorted(modules.getComparator())` sắp xếp các type theo quan hệ phụ thuộc trong mô hình.
+1. `modules.stream()` iterates over the discovered application modules.
+2. `module.getClasses().stream()` extracts the types belonging to each module and flattens them into a single stream.
+3. `sorted(modules.getComparator())` sorts the types according to the dependency relationships in the model.
 
-Kết quả là danh sách `JavaClass` đã được sắp xếp. Có thể duyệt danh sách để in tên đầy đủ:
+The result is a sorted list of `JavaClass` instances. You can iterate over the list to print their fully qualified names:
 
 ```java
 findTypesInDependencyOrder().forEach(type ->
@@ -94,11 +94,11 @@ findTypesInDependencyOrder().forEach(type ->
 );
 ```
 
-`JavaClass` là mô hình type do ArchUnit cung cấp, được Spring Modulith dùng để phân tích cấu trúc mã nguồn. Đây không phải đối tượng `java.lang.Class` của JVM.
+`JavaClass` is the type model provided by ArchUnit, which Spring Modulith uses to analyze source code structure. It is not the JVM's `java.lang.Class` object.
 
-## 4. Dùng comparator với danh sách type có sẵn
+## 4. Using the Comparator with an Existing List of Types
 
-Nếu đã có một danh sách `JavaClass`, bạn có thể sắp xếp trực tiếp danh sách đó:
+If you already have a list of `JavaClass` instances, you can sort that list directly:
 
 ```java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -115,44 +115,44 @@ List<JavaClass> types = new ArrayList<>(
 types.sort(modules.getComparator());
 ```
 
-Ở ví dụ này, danh sách chỉ chứa type của module `order`. Comparator vẫn lấy từ mô hình toàn ứng dụng, vì các type trong `order` có thể tham chiếu đến API của module khác. Nếu muốn sắp xếp type thuộc nhiều module, hãy gom các tập type trước khi gọi `sort` như ví dụ ở phần trên.
+In this example, the list only contains types from the `order` module. The comparator is still obtained from the application-wide model, because types in `order` can reference APIs of other modules. If you want to sort types belonging to multiple modules, combine the type sets before calling `sort` as shown in the previous section.
 
-Nếu dự án dùng Java trước phiên bản hỗ trợ `Stream.toList()`, hãy thay bằng `collect(Collectors.toList())`. Điều này chỉ thay cách tạo danh sách; comparator và mô hình phụ thuộc không thay đổi.
+If your project uses a Java version prior to `Stream.toList()`, replace it with `collect(Collectors.toList())`. This only changes how the list is created; the comparator and dependency model remain unchanged.
 
-## 5. Comparator làm gì và không làm gì?
+## 5. What Does the Comparator Do and Not Do?
 
-`Comparator` xác định cách so sánh hai phần tử để API sắp xếp có thể đặt chúng vào thứ tự phù hợp. Với comparator của `ApplicationModules`, căn cứ so sánh là quan hệ phụ thuộc giữa các type trong mô hình module.
+`Comparator` defines how to compare two elements so a sorting API can place them in an appropriate order. With the `ApplicationModules` comparator, the comparison basis is the dependency relationship between types in the module model.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ApplicationModules` | Khám phá module và xây dựng mô hình phụ thuộc |
-| `ApplicationModules.getComparator()` | Cung cấp quy tắc so sánh `JavaClass` dựa trên mô hình phụ thuộc |
-| `Stream.sorted(...)` hoặc `List.sort(...)` | Áp dụng comparator để tạo thứ tự |
-| `ApplicationModules.verify()` | Kiểm tra các quy tắc và vi phạm kiến trúc |
+| `ApplicationModules` | Discovers modules and builds the dependency model |
+| `ApplicationModules.getComparator()` | Provides a comparison rule for `JavaClass` based on the dependency model |
+| `Stream.sorted(...)` or `List.sort(...)` | Applies the comparator to produce an ordering |
+| `ApplicationModules.verify()` | Checks architectural rules and violations |
 
-Comparator chỉ quyết định thứ tự khi sắp xếp. Nó không sửa code, không tạo quan hệ phụ thuộc, không thay đổi module và không tự xác nhận kiến trúc hợp lệ. Việc xác minh vẫn cần được thực hiện bằng `verify()`.
+The comparator only determines order when sorting. It does not modify code, does not create dependency relationships, does not alter modules, and does not validate that the architecture is valid on its own. Verification still must be performed with `verify()`.
 
-Đối với các type không có quan hệ phụ thuộc trực tiếp hoặc gián tiếp, không nên xem vị trí tương đối của chúng trong kết quả như một thứ tự nghiệp vụ. Nếu báo cáo cần tiêu chí phụ như tên lớp, hãy áp dụng quy tắc phụ sau khi đã xác định rõ yêu cầu và không làm mất ý nghĩa của comparator kiến trúc.
+For types with no direct or transitive dependency relationship, do not interpret their relative positions in the result as a business order. If a report needs a secondary criterion such as class name, apply a secondary tie-breaker rule after clearly defining the requirement and without losing the meaning of the architectural comparator.
 
-## 6. Phân biệt thứ tự phụ thuộc với thứ tự từ điển
+## 6. Distinguishing Dependency Order from Lexicographical Order
 
-Hai cách sắp xếp trả lời hai câu hỏi khác nhau:
+The two sorting approaches answer two different questions:
 
 ```java
-// Sắp xếp theo tên đầy đủ của type.
+// Sort by the fully qualified name of the type.
 types.sort((left, right) -> left.getName().compareTo(right.getName()));
 
-// Sắp xếp theo quan hệ phụ thuộc trong mô hình Spring Modulith.
+// Sort by dependency relationships in the Spring Modulith model.
 types.sort(modules.getComparator());
 ```
 
-Sắp xếp theo tên giúp tìm kiếm hoặc tạo danh sách ổn định theo từ điển. Sắp xếp theo comparator của `ApplicationModules` giúp xem xét quan hệ kiến trúc. Không nên thay comparator phụ thuộc bằng `compareTo()` trên tên package khi mục tiêu là biểu diễn quan hệ phụ thuộc.
+Sorting by name helps with searching or producing a deterministic lexicographical list. Sorting with the `ApplicationModules` comparator helps examine architectural relationships. Do not replace the dependency comparator with `compareTo()` on package names when the goal is representing dependency relationships.
 
-Nếu cần cả hai tiêu chí, hãy xác định tiêu chí nào là chính. Một comparator phụ kết hợp phải được thiết kế cẩn thận để không mâu thuẫn với thứ tự phụ thuộc do mô hình cung cấp.
+If both criteria are needed, determine which criterion is primary. Any combined secondary comparator must be designed carefully so it does not conflict with the dependency order provided by the model.
 
-## 7. Kiểm tra mô hình trước khi dùng kết quả
+## 7. Verifying the Model Before Using the Results
 
-Comparator chỉ có ý nghĩa khi `ApplicationModules` đã khám phá đúng phạm vi ứng dụng. Hãy kiểm tra mô hình bằng `verify()` trong bài kiểm thử kiến trúc:
+The comparator is only meaningful when `ApplicationModules` has discovered the intended application scope. Verify the model using `verify()` in an architecture test:
 
 ```java
 package com.acme.shop;
@@ -171,37 +171,37 @@ class ModularityTests {
 }
 ```
 
-Khi có vi phạm, hãy xem module nguồn, module đích và type liên quan. Kiểm tra xem type được tham chiếu có thuộc API công khai của module đích hay không, và liệu phụ thuộc đó có được cho phép theo metadata kiến trúc không.
+When violations occur, inspect the source module, target module, and involved type. Check whether the referenced type belongs to the target module's public API and whether that dependency is permitted by architectural metadata.
 
-Một số lưu ý khi sử dụng:
+Some notes for usage:
 
-- Tạo comparator từ chính `ApplicationModules` dùng để lấy các type.
-- Chỉ sắp xếp những type thuộc mô hình đã khám phá; type nằm ngoài phạm vi ứng dụng không có đủ ngữ cảnh trong comparator này.
-- Dùng `JavaClass` khi thao tác với type trong mô hình ArchUnit.
-- Không diễn giải thứ tự giữa các type độc lập thành một quan hệ phụ thuộc.
-- Dùng `verify()` để kiểm tra quy tắc kiến trúc; sắp xếp không thay thế kiểm tra.
+- Create the comparator from the same `ApplicationModules` instance used to retrieve the types.
+- Only sort types belonging to the discovered model; types outside the application scope lack full context in this comparator.
+- Use `JavaClass` when working with types in the ArchUnit model.
+- Do not interpret the ordering between independent types as a dependency relationship.
+- Use `verify()` to check architectural rules; sorting does not replace verification.
 
-## 8. Bài tập thực hành
+## 8. Practice Exercise
 
-Với ứng dụng `com.acme.shop`, giả sử `order` phụ thuộc API `StockAvailability` của `inventory` và `customer` độc lập với hai module còn lại.
+For the `com.acme.shop` application, suppose `order` depends on the `StockAvailability` API of `inventory`, and `customer` is independent of the other two modules.
 
-1. Tạo `ApplicationModules` từ `ShopApplication.class`.
-2. Duyệt các module và gom type bằng `module.getClasses()`.
-3. Sắp xếp danh sách type bằng `modules.getComparator()`.
-4. In tên đầy đủ của các type theo thứ tự vừa thu được.
-5. Tạo một bản sao danh sách và sắp xếp theo tên đầy đủ bằng `JavaClass.getName()` để so sánh hai kết quả.
-6. Giải thích thông tin nào được thể hiện bởi comparator phụ thuộc và thông tin nào chỉ được thể hiện bởi thứ tự từ điển.
-7. Chạy `modules.verify()` để kiểm tra các quy tắc kiến trúc của mô hình.
+1. Create `ApplicationModules` from `ShopApplication.class`.
+2. Iterate through the modules and collect types using `module.getClasses()`.
+3. Sort the list of types using `modules.getComparator()`.
+4. Print the fully qualified names of the types in the resulting order.
+5. Make a copy of the list and sort by fully qualified name using `JavaClass.getName()` to compare the two results.
+6. Explain which information is conveyed by the dependency comparator and which information is conveyed only by lexicographical order.
+7. Run `modules.verify()` to check the architectural rules of the model.
 
-Sau bài tập, hãy trả lời: vì sao comparator cần lấy từ `ApplicationModules`, và vì sao việc sắp xếp type thành công không chứng minh rằng mọi phụ thuộc trong ứng dụng đều hợp lệ?
+After the exercise, answer: why should the comparator come from `ApplicationModules`, and why does successfully sorting types not prove that all dependencies in the application are valid?
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- `ApplicationModules.getComparator()` cung cấp comparator để sắp xếp `JavaClass` theo quan hệ phụ thuộc của mô hình module.
-- Có thể gom type từ `ApplicationModule.getClasses()` rồi dùng `Stream.sorted(...)` hoặc `List.sort(...)`.
-- `JavaClass` là type model của ArchUnit, không phải `java.lang.Class`.
-- Comparator phụ thuộc và sắp xếp từ điển có mục đích khác nhau.
-- Thứ tự giữa các type độc lập không nên được diễn giải thành quan hệ phụ thuộc.
-- Comparator chỉ sắp xếp; `ApplicationModules.verify()` mới thực hiện kiểm tra các quy tắc kiến trúc.
+- `ApplicationModules.getComparator()` provides a comparator to sort `JavaClass` instances according to the module model's dependency relationships.
+- You can collect types from `ApplicationModule.getClasses()` and use `Stream.sorted(...)` or `List.sort(...)`.
+- `JavaClass` is an ArchUnit type model, not `java.lang.Class`.
+- Dependency comparators and lexicographical sorting serve different purposes.
+- The ordering between independent types should not be interpreted as a dependency relationship.
+- The comparator only sorts; `ApplicationModules.verify()` performs the architectural rule checks.
 
-Khi dùng comparator do Spring Modulith cung cấp, bạn có thể trình bày các type theo quan hệ phụ thuộc mà mô hình đã khám phá, hỗ trợ việc đọc, báo cáo và phân tích kiến trúc modular monolith.
+When using the comparator provided by Spring Modulith, you can present types according to the dependency relationships discovered by the model, supporting reading, reporting, and modular monolith architecture analysis.

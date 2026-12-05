@@ -1,14 +1,14 @@
-# Override representation trong Spring Data REST
+# Overriding Representations in Spring Data REST
 
-Spring Data REST tự chuyển domain entity thành REST representation. Với một entity, exporter thường sao chép các thuộc tính đơn giản hoặc embedded vào payload và tạo link cho những association được quản lý bởi repository. Cách mặc định này phù hợp với CRUD API thông thường, nhưng đôi khi response cần thêm link nghiệp vụ, một tập trường khác, một cấu trúc dữ liệu riêng hoặc một handler có thể xử lý kết quả trước khi trả về client.
+Spring Data REST automatically converts domain entities into REST representations. For an entity, the exporter typically copies simple or embedded properties into the payload and generates links for associations managed by repositories. This default approach fits standard CRUD APIs, though sometimes a response needs extra business links, a different field set, a custom data structure, or a handler that can process results before returning them to the client.
 
-Spring Data REST và Spring HATEOAS cung cấp nhiều mức tùy chỉnh. Bạn có thể giữ nguyên payload và bổ sung link bằng `RepresentationModelProcessor`, chọn tập trường bằng projection, thay đổi cách chuyển entity thành representation bằng `ConversionService` và `Converter`, hoặc viết handler riêng bằng `@RepositoryRestController`. Nếu chỉ cần định dạng một kiểu dữ liệu, custom Jackson serializer có thể là lựa chọn phù hợp hơn. Hãy chọn extension point theo phần thực sự cần thay đổi để giữ các link và semantics hypermedia ổn định.
+Spring Data REST and Spring HATEOAS offer multiple levels of customization. You can keep the payload intact and add links with `RepresentationModelProcessor`, select a subset of fields with projections, change how entities map to representations using `ConversionService` and `Converter`, or write custom handlers with `@RepositoryRestController`. If you only need to format a single data type, a custom Jackson serializer may be a better fit. Choose the extension point based on the exact part that needs to change so links and hypermedia semantics remain stable.
 
-## 1. Representation mặc định của Spring Data REST
+## 1. Spring Data REST Default Representations
 
-Spring Data REST xuất bản repository thành collection resource, item resource và association resource. Khi serialize một entity, exporter tạo một `EntityModel` chứa dữ liệu cùng các link.
+Spring Data REST publishes repositories as collection resources, item resources, and association resources. When serializing an entity, the exporter produces an `EntityModel` containing the data along with links.
 
-Ví dụ một response người dùng:
+Example user response:
 
 ```json
 {
@@ -25,30 +25,30 @@ Ví dụ một response người dùng:
 }
 ```
 
-Các thuộc tính `firstName` và `lastName` là dữ liệu của entity. `self` trỏ tới item resource; `address` là link tới association resource do Spring Data REST quản lý. Với collection resource, item có thể được đặt dưới `_embedded`, còn page metadata và pagination links được thêm nếu repository hỗ trợ phân trang.
+The `firstName` and `lastName` properties are entity data. `self` points to the item resource; `address` is a link to the association resource managed by Spring Data REST. For a collection resource, items may appear under `_embedded`, with page metadata and pagination links added if the repository supports paging.
 
-Khi override representation, hãy xác định phần nào của response cần thay đổi và phần nào cần giữ lại. Nếu thay toàn bộ conversion mặc định, bạn có thể phải tự tạo lại self link, association link, relation collection hoặc metadata phân trang.
+When overriding a representation, identify which parts of the response must change and which must stay. If you replace the entire default conversion, you may have to recreate self links, association links, collection relations, or pagination metadata yourself.
 
-## 2. Chọn đúng extension point
+## 2. Choosing the Right Extension Point
 
-Không phải mọi yêu cầu thay đổi JSON đều cần thay converter. Bảng sau giúp chọn cách tùy chỉnh phù hợp:
+Not every JSON change requires replacing a converter. The table below helps choose the right customization mechanism:
 
-| Nhu cầu | Cơ chế phù hợp | Phạm vi thay đổi |
+| Need | Appropriate Mechanism | Scope of Change |
 | --- | --- | --- |
-| Thêm link trợ giúp hoặc link nghiệp vụ | `RepresentationModelProcessor` | Bổ sung link vào model hiện có. |
-| Chọn trường nào được hiển thị | Projection hoặc excerpt projection | Thay đổi tập thuộc tính được biểu diễn. |
-| Chuyển entity thành cấu trúc representation khác | `ConversionService` và `Converter<Entity, EntityModel>` | Thay conversion mặc định. |
-| Tạo handler tùy chỉnh trong URI space của repository | `@RepositoryRestController` | Kiểm soát request, xử lý dữ liệu và response cho route đó. |
-| Tạo route riêng dưới base path, không gắn với một repository cụ thể | `@BasePathAwareController` | Bổ sung custom operation trong namespace Spring Data REST. |
-| Định dạng một value object hoặc kiểu dữ liệu cụ thể | Jackson serializer/deserializer | Thay cách serialize hoặc deserialize kiểu đó. |
+| Add help or business links | `RepresentationModelProcessor` | Adds links to an existing model. |
+| Choose which fields are displayed | Projection or excerpt projection | Changes the set of properties represented. |
+| Convert an entity to a different representation structure | `ConversionService` and `Converter<Entity, EntityModel>` | Replaces the default conversion. |
+| Create a custom handler in a repository's URI space | `@RepositoryRestController` | Controls request handling, data processing, and response for that route. |
+| Create a standalone route under the base path not tied to a specific repository | `@BasePathAwareController` | Adds custom operations inside the Spring Data REST namespace. |
+| Format a specific value object or data type | Jackson serializer/deserializer | Changes how that type is serialized or deserialized. |
 
-Ưu tiên cơ chế hẹp nhất đáp ứng yêu cầu. Ví dụ, nếu chỉ cần thêm relation `help`, processor ít ảnh hưởng hơn việc thay converter cho toàn bộ entity. Nếu chỉ cần ẩn một số trường, projection thường rõ ràng hơn một custom serializer cho cả entity.
+Prefer the narrowest mechanism that meets the requirement. For instance, if you only need to add a `help` relation, a processor is far less invasive than replacing the converter for the entire entity. If you only need to hide a few fields, a projection is usually clearer than a custom serializer for the whole entity.
 
-## 3. Thêm link vào representation bằng RepresentationModelProcessor
+## 3. Adding Links to Representations with RepresentationModelProcessor
 
-`RepresentationModelProcessor` cho phép xử lý hypermedia model trong luồng exporter tạo representation. Spring Data REST tự phát hiện các bean có kiểu `RepresentationModelProcessor<EntityModel<T>>` và áp dụng chúng khi serialize entity có kiểu `T`, trước khi response được ghi ra.
+`RepresentationModelProcessor` lets you process hypermedia models within the exporter's representation-building pipeline. Spring Data REST automatically detects beans of type `RepresentationModelProcessor<EntityModel<T>>` and applies them when serializing entities of type `T` before writing the response.
 
-Ví dụ thêm link tài liệu trợ giúp cho mọi representation `Person`:
+Example adding a documentation help link to every `Person` representation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -67,7 +67,7 @@ class PersonRepresentationProcessor
 }
 ```
 
-Controller tài liệu có thể khai báo như sau:
+The documentation controller can be declared as follows:
 
 ```java
 import org.springframework.data.rest.webmvc.BasePathAwareController;
@@ -87,13 +87,13 @@ class PersonDocsController {
 }
 ```
 
-`linkTo(methodOn(...))` tạo URI từ mapping controller thay vì hard-code hostname. Processor thêm relation `help` vào model; nó không thay đổi các thuộc tính `firstName`, `lastName` hoặc association link mặc định.
+`linkTo(methodOn(...))` builds the URI from the controller mapping instead of hardcoding a hostname. The processor adds the `help` relation to the model; it does not modify `firstName`, `lastName`, or default association links.
 
-Processor này được áp dụng cho representation có kiểu `EntityModel<Person>`. Nếu cần xử lý collection model hoặc một kiểu representation khác, hãy khai báo processor đúng generic type và xác nhận nó được exporter áp dụng trong response thực tế.
+This processor applies to representations of type `EntityModel<Person>`. If you need to process a collection model or another representation type, declare the processor with the matching generic type and verify the exporter applies it in actual responses.
 
-## 4. Dùng processor có điều kiện
+## 4. Using Conditional Processors
 
-Có thể thêm link tùy theo dữ liệu của entity hoặc trạng thái nghiệp vụ. Đây là biến thể thay cho processor ở ví dụ trước; giả sử `Person` có thuộc tính boolean `active`:
+Links can be added conditionally based on entity data or business state. Here is an alternative version of the previous processor; assume `Person` has a boolean `active` property:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -117,21 +117,21 @@ class PersonRepresentationProcessor
 }
 ```
 
-Điều kiện trong ví dụ chỉ minh họa việc công bố link theo trạng thái. Trong ứng dụng thực tế, nếu việc công bố link phụ thuộc quyền người dùng hiện tại, hãy dùng policy/service chuyên trách để quyết định. Không lưu request-specific state trong field của processor singleton.
+The condition in this example merely illustrates publishing links based on state. In a real application, if publishing a link depends on the current user's permissions, use a dedicated policy/service to decide. Never store request-specific state in fields of a singleton processor.
 
-Link chỉ giúp client khám phá khả năng. Endpoint đích vẫn phải kiểm tra xác thực, quyền và trạng thái nghiệp vụ khi nhận request. Không công bố link không phải là cơ chế bảo vệ endpoint.
+Links only help clients discover capabilities. The target endpoint must still enforce authentication, authorization, and business state when handling requests. Omitting a link is not an endpoint protection mechanism.
 
-## 5. Phân biệt processor với thay đổi payload
+## 5. Distinguishing Processors from Payload Changes
 
-`RepresentationModelProcessor` phù hợp nhất để bổ sung hoặc điều chỉnh hypermedia controls như link. Ví dụ, nó có thể thêm `help`, `orders`, `cart` hoặc affordance phù hợp vào model.
+`RepresentationModelProcessor` is best suited for adding or adjusting hypermedia controls such as links. For example, it can add `help`, `orders`, `cart`, or appropriate affordances to a model.
 
-Nếu mục tiêu là thay đổi dữ liệu trong payload, processor không phải lựa chọn đầu tiên. Với việc chọn hoặc ẩn trường, hãy xem projection. Với việc biến một entity thành DTO có cấu trúc khác, hãy xem custom converter hoặc custom controller.
+If the goal is changing payload data, a processor is not the first choice. For selecting or hiding fields, look at projections. For transforming an entity into a DTO with a different structure, look at custom converters or custom controllers.
 
-Không nên ép processor trở thành tầng mapping DTO. Việc chuyển đổi dữ liệu cần có ranh giới rõ ràng, đặc biệt khi entity có quan hệ JPA hai chiều, trường nhạy cảm hoặc lazy association.
+Avoid forcing a processor into acting as a DTO mapping layer. Data transformation needs clear boundaries, especially when entities have bidirectional JPA relationships, sensitive fields, or lazy associations.
 
-## 6. Chọn tập trường bằng projection
+## 6. Selecting Field Sets with Projections
 
-Projection cho phép Spring Data REST trình bày một tập thuộc tính khác của domain type. Ví dụ:
+Projections allow Spring Data REST to present a different subset of properties for a domain type. Example:
 
 ```java
 @Projection(name = "summary", types = Person.class)
@@ -143,22 +143,22 @@ public interface PersonSummary {
 }
 ```
 
-Client có thể yêu cầu:
+Clients can request:
 
 ```http
 GET /people/1?projection=summary
 Accept: application/hal+json
 ```
 
-Projection phù hợp khi bạn muốn có nhiều view được xác định trước như summary, detail hoặc view dành cho một use case. Excerpt projection có thể dùng làm representation mặc định của item khi item xuất hiện trong collection hoặc quan hệ liên quan.
+Projections fit well when you want predefined views such as summary, detail, or a use-case-specific view. An excerpt projection can serve as the default representation of items when they appear in collections or related resources.
 
-Projection không nhất thiết thay đổi domain entity hoặc repository. Nó thay đổi cách các thuộc tính được đưa vào response. Hãy cân nhắc kỹ những thuộc tính association được inline, vì việc mở rộng projection có thể làm tăng payload hoặc kích hoạt truy cập lazy.
+Projections do not necessarily alter domain entities or repositories. They change which properties are placed into the response. Carefully weigh which association properties are inlined, because expanding a projection can enlarge payloads or trigger lazy fetches.
 
-## 7. Thay conversion mặc định bằng Converter<Entity, EntityModel>
+## 7. Replacing Default Conversion with Converter<Entity, EntityModel>
 
-Khi cần cấu trúc representation khác hẳn cách exporter mặc định tạo model, Spring Data REST cho phép đăng ký `ConversionService` riêng cùng converter từ entity sang `EntityModel`.
+When you need a representation structure completely different from the model created by the default exporter, Spring Data REST lets you register a custom `ConversionService` along with a converter from entity to `EntityModel`.
 
-Converter chịu trách nhiệm chuyển entity thành representation mà client nhận được. Ví dụ, thay vì công bố toàn bộ `Person`, API có thể công bố một view với tên hiển thị và trạng thái:
+The converter is responsible for turning the entity into the representation clients receive. For example, instead of exposing the entire `Person`, the API can publish a view with a display name and status:
 
 ```java
 import org.springframework.hateoas.server.core.Relation;
@@ -198,7 +198,7 @@ class PersonToEntityModelConverter
 }
 ```
 
-Đăng ký converter trong `ConversionService` của ứng dụng:
+Register the converter in the application's `ConversionService`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -218,32 +218,32 @@ class PersonRepresentationConfiguration {
 }
 ```
 
-Nếu ứng dụng đã có một bean `ConversionService` dùng cho Spring MVC hoặc các thành phần khác, hãy kiểm tra cách Spring Data REST lấy conversion service và bổ sung converter vào cấu hình tương ứng thay vì tạo một bean cạnh tranh ngoài ý muốn.
+If the application already has a `ConversionService` bean used by Spring MVC or other components, check how Spring Data REST obtains its conversion service and add the converter to the appropriate configuration instead of accidentally creating a competing bean.
 
-Ví dụ dùng relative URI `/people/{id}` để minh họa. Nếu ứng dụng có base path như `/api`, cần bảo đảm link chứa base path chính xác hoặc tạo link từ controller mapping. Không hard-code host/port của môi trường triển khai.
+The example uses a relative URI `/people/{id}` for illustration. If the application has a base path such as `/api`, ensure links contain the correct base path or build links from controller mappings. Never hardcode deployment environment hosts or ports.
 
-Spring Data REST dùng converter này trong quá trình chuyển entity thành model. Đây là extension point nâng cao: cần xác nhận exporter thực sự sử dụng `ConversionService` đã đăng ký và các converter cần thiết khác vẫn hoạt động. Nếu thay conversion mặc định, bạn chịu trách nhiệm giữ các link mà client cần, bao gồm self link và association link.
+Spring Data REST invokes this converter when turning entities into models. This is an advanced extension point: confirm the exporter actually uses the registered `ConversionService` and other required converters continue working. When replacing default conversion, you are responsible for preserving links clients need, including self links and association links.
 
-## 8. Những gì cần bảo toàn khi thay converter
+## 8. What to Preserve When Replacing a Converter
 
-Default converter của Spring Data REST không chỉ sao chép thuộc tính. Nó còn duyệt entity metadata để tạo link tới những association được quản lý bởi repository. Khi thay conversion mặc định, hãy kiểm tra các phần sau:
+Spring Data REST's default converter does more than copy properties. It also inspects entity metadata to generate links to associations managed by repositories. When replacing default conversion, verify the following:
 
-- Self link của item trỏ tới đúng item resource.
-- Association link trỏ tới đúng association resource.
-- Relation name giữ ổn định theo hợp đồng API.
-- Embedded data chỉ chứa những trường client cần.
-- Collection representation có relation đúng và mỗi item có link riêng khi cần.
-- Pagination response vẫn có page metadata và các link điều hướng.
-- Base path và URI được tạo đúng trong môi trường có context path hoặc reverse proxy.
-- Không đưa dữ liệu nhạy cảm vào DTO hoặc link.
+- Item self links point to the right item resource.
+- Association links point to the right association resource.
+- Relation names remain stable per the API contract.
+- Embedded data contains only the fields clients need.
+- Collection representations have the right relation and each item has its own links when needed.
+- Pagination responses still include page metadata and navigation links.
+- Base paths and URIs are generated accurately behind context paths or reverse proxies.
+- Sensitive data is never placed into DTOs or links.
 
-Nếu chỉ muốn thay đổi vài trường, hãy cân nhắc projection thay vì thay toàn bộ converter. Việc thay converter có thể ảnh hưởng nhiều endpoint dùng cùng domain type.
+If you only want to change a few fields, consider a projection instead of replacing the entire converter. Replacing a converter can affect multiple endpoints sharing the same domain type.
 
-## 9. Dùng @RepositoryRestController cho custom response handler
+## 9. Using @RepositoryRestController for Custom Response Handlers
 
-Khi cần xử lý một request trong URI space của repository, có thể dùng `@RepositoryRestController`. Annotation này giúp controller sử dụng base path, message converters, exception handling và các cấu hình Spring Data REST liên quan.
+When you need to handle a request inside a repository's URI space, you can use `@RepositoryRestController`. This annotation lets the controller use Spring Data REST's base path, message converters, exception handling, and related configuration.
 
-Ví dụ tạo một collection resource tùy chỉnh cho những người đang hoạt động:
+Example creating a custom collection resource for active people:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -278,17 +278,17 @@ class PersonSearchController {
 }
 ```
 
-Mapping `@GetMapping("/people/reports/active")` nằm trong URI space của repository `people`; base path Spring Data REST được áp dụng tự động. Handler có thể lấy dữ liệu từ repository, chuyển sang view và thêm link self cho collection resource tùy chỉnh.
+The mapping `@GetMapping("/people/reports/active")` lies within the `people` repository's URI space; the Spring Data REST base path is applied automatically. The handler can fetch data from the repository, map it to views, and add a self link for the custom collection resource.
 
-`@RepositoryRestController` phù hợp với thao tác gắn với một resource/repository. Nếu cần route tùy chỉnh dưới base path nhưng không gắn với một repository cụ thể, hãy xem `@BasePathAwareController`.
+`@RepositoryRestController` suits operations tied to a resource/repository. If you need a custom route under the base path that is not bound to a specific repository, look at `@BasePathAwareController`.
 
-Khi muốn thay handler ở đúng URI đã được exporter sử dụng, cần kiểm tra mapping thực tế và tránh đăng ký hai handler cạnh tranh cho cùng method/path. Đừng giả định mọi custom mapping sẽ tự động ghi đè handler mặc định chỉ vì cùng tên resource.
+When overriding a handler at the exact URI already used by the exporter, check actual mappings and avoid registering two competing handlers for the same method/path. Do not assume every custom mapping automatically overrides the default handler simply because it shares the resource name.
 
-## 10. Dùng PersistentEntityResourceAssembler khi cần giữ metadata của Spring Data REST
+## 10. Using PersistentEntityResourceAssembler to Preserve Spring Data REST Metadata
 
-Một custom controller đôi khi vẫn muốn trả entity theo representation chuẩn của Spring Data REST. `PersistentEntityResourceAssembler` là `RepresentationModelAssembler` có thể tạo `PersistentEntityResource` từ domain object, giữ metadata persistent entity và các link mà exporter cần.
+A custom controller sometimes still wants to return an entity using Spring Data REST's standard representation. `PersistentEntityResourceAssembler` is a `RepresentationModelAssembler` that builds a `PersistentEntityResource` from a domain object, preserving persistent entity metadata and the links the exporter expects.
 
-Ví dụ custom handler đọc một người và dùng assembler:
+Example custom handler reading a person and using the assembler:
 
 ```java
 @RepositoryRestController
@@ -313,66 +313,66 @@ class PersonDetailController {
 }
 ```
 
-Ví dụ trả representation chuẩn của entity tại route review tùy chỉnh. Nếu cần view hoàn toàn khác, hãy chuyển sang DTO/`EntityModel` riêng và chủ động tạo link. Assembler này hữu ích khi muốn tận dụng metadata và quy tắc link của Spring Data REST trong custom handler.
+This example returns the standard entity representation at a custom review route. If a completely different view is needed, switch to a separate DTO/`EntityModel` and construct links explicitly. This assembler is useful when you want to leverage Spring Data REST metadata and linking rules inside a custom handler.
 
-## 11. Phân biệt @RepositoryRestController và @BasePathAwareController
+## 11. Distinguishing @RepositoryRestController and @BasePathAwareController
 
-Hai annotation đều tạo controller trong namespace base path, nhưng phạm vi tích hợp khác nhau:
+Both annotations register controllers within the base path namespace, but their integration scopes differ:
 
-| Annotation | Khi dùng | Tích hợp bổ sung |
+| Annotation | When to Use | Additional Integration |
 | --- | --- | --- |
-| `@RepositoryRestController` | Custom handler gắn với repository hoặc URI space của repository. | Có cấu hình CORS theo repository tương ứng và `OpenEntityManagerInViewInterceptor` khi dùng JPA. |
-| `@BasePathAwareController` | Custom operation, resource hoặc view dưới base path nhưng không gắn với một entity/repository cụ thể. | Áp dụng base path cho mapping. |
-| `@RestController` | Endpoint MVC độc lập ngoài phạm vi Spring Data REST. | Dùng request handling, message converter và exception handling của MVC thông thường. |
+| `@RepositoryRestController` | Custom handler tied to a repository or a repository's URI space. | Includes CORS configuration from the corresponding repository and `OpenEntityManagerInViewInterceptor` when using JPA. |
+| `@BasePathAwareController` | Custom operation, resource, or view under the base path not tied to a specific entity/repository. | Applies the base path to mappings. |
+| `@RestController` | Standalone MVC endpoint outside Spring Data REST scope. | Uses standard MVC request handling, message converters, and exception handling. |
 
-Nếu muốn tận dụng cấu hình, message converter và exception handling của Spring Data REST, hãy chọn `@RepositoryRestController` cho handler liên quan tới repository. Một `@RestController` thông thường nằm ngoài phạm vi tích hợp đó.
+If you want to leverage Spring Data REST configuration, message converters, and exception handling, choose `@RepositoryRestController` for repository-related handlers. A standard `@RestController` falls outside that integration scope.
 
-## 12. Dùng Jackson serializer khi chỉ cần thay đổi một kiểu dữ liệu
+## 12. Using Jackson Serializers When Only One Data Type Needs Changes
 
-Nếu representation chỉ cần một kiểu con được serialize theo định dạng riêng, hãy dùng Jackson `Module`, `JsonSerializer` hoặc `JsonDeserializer` thay vì thay converter cho toàn entity.
+If a representation only needs one nested type serialized in a custom format, use a Jackson `Module`, `JsonSerializer`, or `JsonDeserializer` rather than replacing the converter for the entire entity.
 
-Ví dụ `Money` cần được biểu diễn thành amount và currency:
+For example, `Money` needs to be represented as an amount and currency:
 
 ```java
 public record Money(BigDecimal amount, String currency) {}
 ```
 
-Serializer có thể ghi object JSON tương ứng, trong khi Spring Data REST tiếp tục tạo `_links` và association link cho entity. Các `Module` bean trong application context được exporter đăng ký với `ObjectMapper` của nó.
+The serializer can write the corresponding JSON object while Spring Data REST continues generating `_links` and association links for the entity. `Module` beans in the application context are registered by the exporter with its `ObjectMapper`.
 
-Đây là lựa chọn phù hợp cho kiểu value object, abstract type hoặc cấu trúc domain khó serialize theo mặc định. Nếu request body cũng cần được đọc theo cấu trúc đặc biệt, cần thêm deserializer hoặc dùng input DTO riêng. Serializer không tự động thay đổi cách deserialize.
+This is a fitting choice for value objects, abstract types, or domain structures that are awkward to serialize by default. If request bodies also need to be parsed in a special format, add a deserializer or use a dedicated input DTO. A serializer does not automatically alter deserialization.
 
-## 13. Giữ ổn định content negotiation và hypermedia
+## 13. Keeping Content Negotiation and Hypermedia Stable
 
-Representation là một phần của HTTP contract. Khi override, hãy kiểm tra response với media type mà API hỗ trợ, thường là `application/hal+json` và `application/json` nếu được cấu hình.
+Representations are part of the HTTP contract. When overriding them, test responses with the media types supported by the API—typically `application/hal+json`, and `application/json` if configured.
 
-Các điểm cần giữ:
+Points to preserve:
 
-- `Accept` header phải được xử lý bởi converter tương ứng.
-- `Content-Type` của response phải phản ánh representation thực tế.
-- HAL response cần giữ `_links`, `_embedded` và `page` nếu endpoint có phân trang.
-- Relation và URI phải nhất quán giữa collection, item và association.
-- Nếu cùng URI trả nhiều representation theo `Accept`, cache cần phân biệt các biến thể phù hợp, thường qua `Vary: Accept`.
-- Custom DTO không được vô tình biến response hypermedia thành JSON thuần khi client yêu cầu HAL.
+- The `Accept` header must be handled by the matching converter.
+- The response `Content-Type` must reflect the actual representation.
+- HAL responses should preserve `_links`, `_embedded`, and `page` if the endpoint is paginated.
+- Relations and URIs must remain consistent across collections, items, and associations.
+- If the same URI returns multiple representations based on `Accept`, caches need to distinguish variants properly, typically via `Vary: Accept`.
+- Custom DTOs must not accidentally turn a hypermedia response into plain JSON when the client requests HAL.
 
-Một custom controller trả `CollectionModel` hoặc `EntityModel` giúp Spring HATEOAS serialize theo media type được chọn. Nếu trả DTO thuần, response không tự có link chỉ vì ứng dụng đã cài Spring HATEOAS.
+A custom controller returning `CollectionModel` or `EntityModel` lets Spring HATEOAS serialize according to the negotiated media type. Returning a plain DTO will not automatically add links merely because Spring HATEOAS is installed.
 
-## 14. Không nhầm override representation với validation hoặc bảo mật
+## 14. Do Not Confuse Overriding Representations with Validation or Security
 
-Thay representation chỉ thay đổi dữ liệu và hypermedia controls được gửi cho client. Nó không thay thế:
+Changing a representation only alters the data and hypermedia controls sent to the client. It does not replace:
 
-- Bean Validation cho request body.
-- Kiểm tra quy tắc nghiệp vụ trong service.
-- Authorization theo người dùng, tenant hoặc từng entity.
-- Kiểm soát HTTP method được export.
-- Bảo vệ dữ liệu nhạy cảm trong domain object.
+- Bean Validation on request bodies.
+- Business rule checks in services.
+- Authorization by user, tenant, or individual entity.
+- Controlling which HTTP methods are exported.
+- Protecting sensitive data on domain objects.
 
-Ví dụ, ẩn link `delete` khỏi response không ngăn client gọi DELETE trực tiếp. Nếu một field không được phép chỉnh sửa, đừng chỉ loại field khỏi representation; hãy kiểm soát binding và cập nhật ở server.
+For example, hiding a `delete` link from a response does not stop a client from calling DELETE directly. If a field must not be editable, do not just omit it from the representation; control binding and updates on the server.
 
-Custom converter cũng có thể vô tình làm lộ field mới. Hãy xem DTO/representation như một allowlist: chỉ đưa vào các thuộc tính cần công bố.
+Custom converters can also accidentally expose new fields. Treat DTOs/representations as an allowlist: include only the properties intended for publication.
 
-## 15. Kiểm thử processor và representation bằng MockMvc
+## 15. Testing Processors and Representations with MockMvc
 
-Kiểm thử HTTP giúp xác nhận exporter thực sự áp dụng processor hoặc converter. Ví dụ kiểm tra link `help` được thêm vào representation người:
+HTTP tests verify that the exporter actually applies your processor or converter. Example checking that a `help` link is added to a person representation:
 
 ```java
 mockMvc.perform(get("/people/{id}", personId)
@@ -382,7 +382,7 @@ mockMvc.perform(get("/people/{id}", personId)
     .andExpect(jsonPath("$._links.help.href").exists());
 ```
 
-Nếu dùng projection, kiểm tra đúng trường được công bố:
+If using a projection, check that the exact expected fields are exposed:
 
 ```java
 mockMvc.perform(get("/people/{id}", personId)
@@ -394,9 +394,9 @@ mockMvc.perform(get("/people/{id}", personId)
     .andExpect(jsonPath("$.email").doesNotExist());
 ```
 
-Test giả định entity `Person` có thuộc tính `email`, còn `PersonSummary` không khai báo getter cho trường đó.
+The test assumes the `Person` entity has an `email` property, while `PersonSummary` does not declare a getter for that field.
 
-Nếu dùng custom controller, kiểm tra content type, payload và self link:
+If using a custom controller, verify content type, payload, and self link:
 
 ```java
 mockMvc.perform(get("/people/reports/active")
@@ -407,55 +407,55 @@ mockMvc.perform(get("/people/reports/active")
     .andExpect(jsonPath("$._embedded.people").isArray());
 ```
 
-`@Relation` đặt tên relation cho item và collection trong HAL. Test cần có fixture ít nhất một người đang hoạt động để xác nhận `_embedded.people` được tạo.
+`@Relation` names the item and collection relations in HAL. The test requires a fixture with at least one active person to verify `_embedded.people` is generated.
 
-Với custom converter, hãy kiểm tra cả payload mới và các link cần bảo toàn:
+With a custom converter, check both the new payload and the links that must be preserved:
 
-- Các trường DTO có giá trị đúng.
-- Self link vẫn trỏ tới item resource.
-- Association link còn tồn tại nếu hợp đồng yêu cầu.
-- Collection và pagination metadata không bị mất.
-- Các trường nhạy cảm không xuất hiện.
-- Cả request `Accept: application/hal+json` và media type khác đều có kết quả đúng.
+- DTO fields hold expected values.
+- Self link still points to the item resource.
+- Association links remain present if required by the contract.
+- Collection and pagination metadata are not lost.
+- Sensitive fields do not appear.
+- Both `Accept: application/hal+json` and other media type requests produce accurate results.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-**Dùng processor để thay toàn bộ payload.** Processor phù hợp với việc hậu xử lý model và thêm link; dùng projection hoặc converter nếu cần đổi cấu trúc dữ liệu.
+**Using a processor to replace the entire payload.** Processors fit post-processing models and adding links; use projections or converters if you need to change the data structure.
 
-**Thay converter chỉ để thêm một link.** Dùng `RepresentationModelProcessor` để tránh phải tự tạo lại toàn bộ relation và association links.
+**Replacing a converter just to add one link.** Use `RepresentationModelProcessor` to avoid rebuilding all relations and association links yourself.
 
-**Quên self link khi tự tạo EntityModel.** Representation tự xây dựng cần công bố link self nếu client cần truy cập lại tài nguyên.
+**Forgetting the self link when manually creating an EntityModel.** Custom-built representations should publish a self link if clients need to revisit the resource.
 
-**Thay ConversionService nhưng mất converter khác.** Kiểm tra exporter đang dùng service nào và bảo đảm các conversion cần thiết vẫn hoạt động.
+**Replacing ConversionService and losing other converters.** Check which service the exporter uses and ensure all needed conversions still work.
 
-**Cho rằng @RepositoryRestController luôn ghi đè handler mặc định.** Mapping phải nằm trong URI space của repository và không được xung đột với handler khác. Kiểm thử mapping thực tế.
+**Assuming @RepositoryRestController always overrides default handlers.** Mappings must lie in the repository's URI space and not conflict with other handlers. Test actual mappings.
 
-**Dùng @RestController cho endpoint cần tích hợp Spring Data REST.** Controller thông thường nằm ngoài phạm vi message converter, exception handling và các tích hợp của exporter.
+**Using @RestController for endpoints needing Spring Data REST integration.** Standard controllers fall outside the exporter's message converters, exception handling, and integrations.
 
-**Trả DTO thuần nhưng kỳ vọng có HAL link.** Dùng `EntityModel`, `CollectionModel` hoặc `RepresentationModel` và thêm link cần thiết.
+**Returning plain DTOs and expecting HAL links.** Use `EntityModel`, `CollectionModel`, or `RepresentationModel` and add the needed links.
 
-**Làm mất association link hoặc pagination metadata.** Khi thay representation, kiểm thử cả item, collection và page response.
+**Dropping association links or pagination metadata.** When overriding representations, test item, collection, and paged responses alike.
 
-**Xem việc ẩn field hoặc link là bảo mật.** Server vẫn phải kiểm soát dữ liệu ghi, quyền truy cập và HTTP method.
+**Treating hidden fields or links as security.** The server must still enforce write data constraints, access permissions, and HTTP method restrictions.
 
-## 17. Bài tập thực hành và tiêu chí hoàn thành
+## 17. Hands-on Exercise and Completion Criteria
 
-Hãy tùy chỉnh API Spring Data REST cho `Person`:
+Customize a Spring Data REST API for `Person`:
 
-1. Tạo repository `PersonRepository` được export tại `/people`.
-2. Viết `RepresentationModelProcessor<EntityModel<Person>>` để thêm link `help`.
-3. Kiểm tra link mới xuất hiện mà self và association links vẫn được giữ.
-4. Tạo projection `PersonSummary` để chỉ công bố tên và họ.
-5. Tạo `PersonView` và converter riêng nếu cần thay đổi hoàn toàn cấu trúc output.
-6. Khi thay converter, tạo lại self link và association link cần thiết.
-7. Viết một `@RepositoryRestController` cho collection resource tùy chỉnh.
-8. Dùng `PersistentEntityResourceAssembler` nếu custom handler cần giữ metadata representation chuẩn của Spring Data REST.
-9. So sánh `@RepositoryRestController`, `@BasePathAwareController` và `@RestController` theo phạm vi tích hợp.
-10. Dùng MockMvc kiểm tra HAL response, content negotiation, trường dữ liệu, link và quyền truy cập.
+1. Create a `PersonRepository` exported at `/people`.
+2. Write a `RepresentationModelProcessor<EntityModel<Person>>` to add a `help` link.
+3. Verify the new link appears while self and association links remain intact.
+4. Create a `PersonSummary` projection to expose only first name and last name.
+5. Create a `PersonView` and custom converter if you need to completely change the output structure.
+6. When replacing the converter, recreate the required self link and association links.
+7. Write a `@RepositoryRestController` for a custom collection resource.
+8. Use `PersistentEntityResourceAssembler` if a custom handler needs to preserve Spring Data REST's standard representation metadata.
+9. Compare `@RepositoryRestController`, `@BasePathAwareController`, and `@RestController` by integration scope.
+10. Use MockMvc to test HAL responses, content negotiation, fields, links, and access permissions.
 
-Bạn đã hiểu cách override representation khi có thể phân biệt việc bổ sung link với việc thay đổi payload, chọn đúng giữa processor, projection, custom converter, controller và Jackson serializer, đồng thời giữ các hypermedia controls cần thiết. Một representation tùy chỉnh tốt phải thể hiện đúng dữ liệu client cần, giữ URI và relation ổn định, tương thích với media type và vẫn tuân thủ validation cùng security ở phía server.
+You understand how to override representations when you can distinguish adding links from altering payloads, choose appropriately among processors, projections, custom converters, controllers, and Jackson serializers, and preserve required hypermedia controls. A good custom representation presents the exact data clients need, keeps URIs and relations stable, remains compatible with negotiated media types, and still respects server-side validation and security.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data REST – Customizing the JSON Output](https://docs.spring.io/spring-data/rest/reference/customizing/customizing-json-output.html)
 - [Spring Data REST – Overriding Response Handlers](https://docs.spring.io/spring-data/rest/reference/customizing/overriding-sdr-response-handlers.html)

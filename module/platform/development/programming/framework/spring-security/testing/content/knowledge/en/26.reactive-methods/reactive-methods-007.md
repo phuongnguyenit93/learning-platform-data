@@ -1,25 +1,25 @@
-# Kiểm tra sau subscribe thay vì chỉ tạo một Publisher
+# Verifying After Subscription Instead of Only Creating a Publisher
 
-Trong Spring WebFlux, một lời gọi phương thức trả về `Mono<T>` hoặc `Flux<T>` thường **chỉ tạo mô tả công việc**. Nó chưa đồng nghĩa với việc truy vấn dữ liệu, ghi trạng thái hay kiểm tra phân quyền đã hoàn tất. Khi kiểm thử **Reactive Method Security** bằng `spring-security-test`, nếu test chỉ gọi phương thức rồi kiểm tra Publisher khác `null` thì test rất dễ “xanh giả”: không ai subscribe, không có tín hiệu hoàn tất hay lỗi để assertion.
+In Spring WebFlux, a method call returning `Mono<T>` or `Flux<T>` typically **only builds a description of work**. It does not automatically mean data queries, state mutations, or authorization checks have completed. When testing **Reactive Method Security** with `spring-security-test`, if a test merely calls a method and asserts the Publisher is non-`null`, the test can easily give a false positive: nobody subscribed, and there are no completion or error signals to assert.
 
-Bài thuộc chương **Phương thức Reactive** trong module `SPRING_SECURITY_TESTING`, nơi người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên Servlet/Reactive bằng `MockMvc`, `WebTestClient`, `@WithMockUser` và các cơ chế tạo `SecurityContext`. Trọng tâm của bài này là cách **thực sự kích hoạt và quan sát kết quả kiểm tra quyền sau khi subscribe**: sử dụng `StepVerifier`, `ReactiveSecurityContextHolder`, xác minh lỗi `AccessDeniedException`, kiểm tra service/dependency có bị gọi và mở rộng lên `WebTestClient`.
+This lesson belongs to the **Reactive Methods** chapter of the `SPRING_SECURITY_TESTING` module, where learners verify authentication, authorization, and HTTP protection on Servlet/Reactive stacks using `MockMvc`, `WebTestClient`, `@WithMockUser`, and `SecurityContext` builders. The focus of this lesson is how to **actually trigger and observe authorization checks after subscription**: using `StepVerifier`, `ReactiveSecurityContextHolder`, asserting `AccessDeniedException`, verifying whether services/dependencies were invoked, and extending to `WebTestClient`.
 
-> **Nguyên tắc cốt lõi:** Kiểm thử một Publisher phải **subscribe và chờ tín hiệu có thể xác minh**. Tạo Publisher, kiểm tra `notNull` hoặc gọi `StepVerifier.create(...)` mà không `verify()` không chứng minh reactive authorization đã chạy.
+> **Core Principle:** Testing a Publisher must **subscribe and await verifiable signals**. Creating a Publisher, asserting `notNull`, or calling `StepVerifier.create(...)` without `verify()` does not prove reactive authorization ran.
 
-## 1. Lời gọi phương thức và lần subscribe là hai thời điểm khác nhau
+## 1. Method Invocation and Subscription Are Two Separate Moments
 
-Một Publisher lạnh (*cold publisher*) thường hoãn việc thực thi cho tới khi có Subscriber. Xét:
+A *cold publisher* usually defers execution until a Subscriber subscribes. Consider:
 
 ```java
 Mono<Void> publisher = reportService.export("R-42");
-// Chưa nhất thiết truy vấn DB, gửi message hay hoàn thành kiểm tra quyền.
+// Has not necessarily queried the DB, sent a message, or finished checking permissions.
 
 StepVerifier.create(publisher)
         .verifyComplete();
-// Có subscription: kiểm tra publisher phát tín hiệu hoàn tất.
+// Subscribed: verifies the publisher emits a completion signal.
 ```
 
-Ở ví dụ thứ hai, `verifyComplete()` tạo subscription, yêu cầu Publisher chạy và xác nhận nó hoàn tất không lỗi. Nếu bị từ chối quyền, test phải **mong đợi lỗi** thay vì mong đợi hoàn tất.
+In the second snippet, `verifyComplete()` subscribes, drives the Publisher, and confirms it finishes without error. When access is denied, the test must **expect an error** instead of completion.
 
 ```mermaid
 sequenceDiagram
@@ -27,37 +27,37 @@ sequenceDiagram
     participant Proxy as Spring method-security proxy
     participant Pub as Mono / Flux
     participant Ctx as Reactor SecurityContext
-    participant Gateway as Dependency nghiệp vụ
+    participant Gateway as Business dependency
     Test->>Proxy: export("R-42")
     Proxy-->>Test: Publisher
-    Note over Test,Pub: Chưa có bằng chứng xác thực/quyền được kiểm tra
+    Note over Test,Pub: No proof yet that authentication/permissions were checked
     Test->>Pub: StepVerifier.create(...).verify()
-    Pub->>Ctx: Đọc Authentication trong Reactor context
-    alt Không có REPORT_EXPORT
+    Pub->>Ctx: Read Authentication from Reactor context
+    alt Missing REPORT_EXPORT
         Pub-->>Test: onError(AccessDeniedException)
-        Note over Gateway: Không được gây tác dụng phụ
-    else Có REPORT_EXPORT
-        Pub->>Gateway: Thực hiện publisher nghiệp vụ
+        Note over Gateway: Must not produce side effects
+    else Has REPORT_EXPORT
+        Pub->>Gateway: Execute business publisher
         Gateway-->>Pub: onComplete
         Pub-->>Test: onComplete
     end
 ```
 
-Đây là sơ đồ nguyên tắc cho một **phương thức reactive được bảo vệ đúng cách**, với nghiệp vụ được trì hoãn bằng `Mono.defer(...)`. Không nên khẳng định rằng *mọi* mã Java luôn được trì hoãn đến subscribe: **phần code tạo Publisher có thể chạy ngay khi gọi phương thức**. Chỉ thao tác bên trong một nguồn reactive lười, chẳng hạn `Mono.defer`, mới được hoãn theo thiết kế. Chính khác biệt này khiến test cần quan sát cả thời điểm subscription lẫn tác dụng phụ.
+This is the conceptual flow for a **properly protected reactive method**, with business logic deferred via `Mono.defer(...)`. Do not claim that *all* Java code is always deferred until subscription: **code that constructs the Publisher can run immediately when the method is called**. Only operations inside a lazy reactive source, such as `Mono.defer`, are deferred by design. This exact distinction makes it necessary for tests to observe both subscription time and side effects.
 
-| Hành động trong test | Có đảm bảo subscribe? | Chứng minh được gì? |
+| Action in Test | Guarantees Subscription? | What Does It Prove? |
 |---|---|---|
-| `Mono<?> p = service.run()` | Không | Phương thức trả về một đối tượng Publisher (nếu không lỗi đồng bộ). |
-| `assertThat(p).isNotNull()` | Không | Chỉ kiểm tra tham chiếu; chưa có kết luận về authorization. |
-| `StepVerifier.create(p)` | Chưa | Chỉ xây dựng kịch bản kiểm tra; chưa gọi `verify`. |
-| `StepVerifier.create(p).verifyComplete()` | **Có** | Publisher được subscribe và hoàn tất không lỗi. |
-| `StepVerifier.create(p).expectError(...).verify()` | **Có** | Publisher được subscribe và phát đúng loại lỗi. |
-| `p.block()` / `p.block(Duration)` | Có đối với Mono lạnh | Có thực thi nhưng assertion lỗi/tín hiệu kém linh hoạt; không dùng `block` trong event loop sản xuất. |
-| `WebTestClient...exchange()` | Có, trên luồng HTTP được WebFlux xử lý | Kiểm tra qua HTTP với SecurityWebFilterChain và handler thực tế nếu client bind đúng. |
+| `Mono<?> p = service.run()` | No | The method returned a Publisher object (if no synchronous error occurred). |
+| `assertThat(p).isNotNull()` | No | Checks reference only; draws no conclusion about authorization. |
+| `StepVerifier.create(p)` | Not yet | Only builds the test script; `verify` has not been called. |
+| `StepVerifier.create(p).verifyComplete()` | **Yes** | The Publisher was subscribed to and completed without error. |
+| `StepVerifier.create(p).expectError(...).verify()` | **Yes** | The Publisher was subscribed to and emitted the expected error type. |
+| `p.block()` / `p.block(Duration)` | Yes for cold Mono | Executes, though error/signal assertions are less flexible; never use `block` on production event loops. |
+| `WebTestClient...exchange()` | Yes, on the HTTP flow handled by WebFlux | Tests end-to-end over HTTP with SecurityWebFilterChain and real handlers if bound properly. |
 
-## 2. Vì sao kiểm thử chỉ tạo Publisher lại xanh sai?
+## 2. Why Do Publisher-Creation-Only Tests Pass Falsely?
 
-Ví dụ **không đủ**:
+An **insufficient** example:
 
 ```java
 @Test
@@ -65,26 +65,26 @@ void deniedUser_testThatProvesNothing() {
     Mono<Void> result = exportService.export("R-42");
 
     assertThat(result).isNotNull();
-    // Không có subscribe -> chưa xác nhận đã bị từ chối.
-    // Test vẫn có thể PASS dù @PreAuthorize bị gỡ.
+    // No subscription -> denial is not verified.
+    // The test can still PASS even if @PreAuthorize is removed.
 }
 ```
 
-Tương tự, đoạn sau thiếu bước quyết định:
+Similarly, the snippet below misses the decisive step:
 
 ```java
 StepVerifier.create(exportService.export("R-42"))
         .expectError(AccessDeniedException.class);
-// Thiếu .verify(): kịch bản được mô tả nhưng không chạy.
+// Missing .verify(): the expectation is described but never executed.
 ```
 
-Thực tế có những interceptor và đoạn mã chạy ở thời điểm khác nhau; test không được suy luận rằng “phương thức đã được gọi” có nghĩa “Spring đã ra quyết định phân quyền và nghiệp vụ đã bị ngăn”. Một test có giá trị phải xác minh **onNext/onComplete/onError sau subscription** và, nếu cần, cả **tương tác với dependency gây tác dụng phụ**.
+In practice, interceptors and code blocks run at different moments; tests must not infer that "the method was called" means "Spring evaluated authorization and blocked business work". A meaningful test must verify **`onNext`/`onComplete`/`onError` after subscription** and, where relevant, **interactions with side-effecting dependencies**.
 
-## 3. Cấu hình Reactive Method Security thực sự
+## 3. Enabling Real Reactive Method Security
 
-Ví dụ áp dụng cho ứng dụng Spring Boot WebFlux, Java 17+ với `spring-boot-starter-webflux`, `spring-boot-starter-security`, `spring-boot-starter-test`, `spring-security-test` và `reactor-test`. `reactor-test` cung cấp `StepVerifier`/`PublisherProbe`; nếu chưa có trên test classpath, thêm dependency với test scope.
+Examples apply to Spring Boot WebFlux, Java 17+ with `spring-boot-starter-webflux`, `spring-boot-starter-security`, `spring-boot-starter-test`, `spring-security-test`, and `reactor-test`. `reactor-test` provides `StepVerifier`/`PublisherProbe`; if missing from the test classpath, add the dependency with test scope.
 
-Để Spring Security tạo interceptor cho annotation bảo mật phương thức, bật `@EnableReactiveMethodSecurity` và gọi qua **bean do Spring quản lý**:
+For Spring Security to create interceptors for method security annotations, enable `@EnableReactiveMethodSecurity` and invoke through a **Spring-managed bean**:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -97,7 +97,7 @@ class ReactiveMethodSecurityConfig {
 }
 ```
 
-Một cổng nghiệp vụ gây tác dụng phụ:
+A business gateway producing side effects:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -107,7 +107,7 @@ public interface ExportGateway {
 }
 ```
 
-Service có annotation phân quyền:
+Service with authorization annotation:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -129,15 +129,15 @@ public class ReportExportService {
 }
 ```
 
-`@PreAuthorize` yêu cầu authority **chính xác** `REPORT_EXPORT`. Nó không tự thêm `ROLE_` như `hasRole("...")`. `Mono.defer` giúp lời gọi `gateway.send(reportId)` diễn ra khi có subscription, không phải ngay lúc tạo Publisher. Cách viết này tạo ranh giới rõ ràng: người thiếu quyền không được khiến dependency gửi dữ liệu/gây tác dụng phụ.
+`@PreAuthorize` requires the **exact** `REPORT_EXPORT` authority. It does not prepend `ROLE_` as `hasRole("...")` does. `Mono.defer` ensures `gateway.send(reportId)` runs upon subscription, not when building the Publisher. This establishes a clean boundary: callers lacking permission cannot make the dependency send data or cause side effects.
 
-**Điều kiện để test có ý nghĩa:** Inject `ReportExportService` từ Spring context, không viết `new ReportExportService(...)`. Nếu tự tạo object hoặc gọi method nội bộ không qua proxy, annotation method security có thể không được áp dụng. Spring cũng cần bật cấu hình method security ở chính test context đang dùng.
+**Condition for tests to be valid:** Inject `ReportExportService` from the Spring context; do not write `new ReportExportService(...)`. Creating the object manually or calling internal methods without going through the proxy can bypass method security annotations. Spring must also have method security configuration enabled in the exact test context in use.
 
-## 4. Gắn Authentication vào Reactor context trong unit/integration test
+## 4. Attaching Authentication to Reactor Context in Unit/Integration Tests
 
-Ở Servlet, nhiều người quen đặt `SecurityContextHolder.getContext().setAuthentication(...)` trước khi gọi method. Trong Reactive, authentication cần đi cùng **Reactor context** qua chuỗi publisher, không chỉ nằm trong ThreadLocal của thread chạy JUnit.
+In Servlet applications, many developers are used to calling `SecurityContextHolder.getContext().setAuthentication(...)` before calling a method. In Reactive, authentication must travel with the **Reactor context** through the publisher chain, rather than residing solely in the JUnit thread's ThreadLocal.
 
-Ta dựng một `Authentication` rồi truyền nó vào publisher bằng `ReactiveSecurityContextHolder.withAuthentication(...)`:
+We construct an `Authentication` and pass it into the publisher using `ReactiveSecurityContextHolder.withAuthentication(...)`:
 
 ```java
 import java.util.List;
@@ -165,13 +165,13 @@ static <T> Mono<T> withUser(
 }
 ```
 
-Đây là hai helper **nằm trong lớp test**. Ta dùng constructor ba tham số của `UsernamePasswordAuthenticationToken` để tạo đối tượng `Authentication` đã được đánh dấu authenticated với danh sách quyền chỉ định. `contextWrite` gắn thông tin cho đoạn Reactive pipeline trong subscription tương ứng; nó không cài vĩnh viễn user cho mọi request hay mọi test.
+These are two helpers **inside the test class**. We use the three-argument constructor of `UsernamePasswordAuthenticationToken` to create an `Authentication` marked as authenticated with the specified authority list. `contextWrite` attaches the info for that subscription's Reactive pipeline; it does not permanently install a user across all requests or tests.
 
-Có thể dùng `@WithMockUser` ở các Spring test được tích hợp `spring-security-test` và listener phù hợp; tuy nhiên việc **chủ động gắn Reactor context** trong ví dụ giúp dễ thấy thời điểm kiểm tra và tránh nhầm với việc đặt `SecurityContextHolder` kiểu ThreadLocal.
+You can use `@WithMockUser` in Spring tests configured with `spring-security-test` and matching listeners; however, **explicitly attaching the Reactor context** in this example makes the verification point clear and avoids confusion with ThreadLocal-style `SecurityContextHolder`.
 
-## 5. Bài test chính: subscribe rồi mới khẳng định bị từ chối
+## 5. Core Test: Subscribe First, Then Assert Denial
 
-Lớp test tích hợp Spring dưới đây giữ `ReportExportService` thật, thay `ExportGateway` bằng Mockito mock. `@MockitoBean` là API Spring Framework 6.2+/Spring Boot 3.4+; với phiên bản cũ dùng cơ chế mock bean tương ứng.
+The Spring integration test class below keeps the real `ReportExportService` and replaces `ExportGateway` with a Mockito mock. `@MockitoBean` is a Spring Framework 6.2+/Spring Boot 3.4+ API; for older versions use the corresponding mock bean mechanism.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -189,10 +189,10 @@ import static org.mockito.Mockito.when;
 @SpringBootTest
 class ReportExportMethodSecurityTest {
     @Autowired
-    ReportExportService exportService; // Bean thật: phải qua proxy
+    ReportExportService exportService; // Real bean: must go through proxy
 
     @MockitoBean
-    ExportGateway gateway; // Chỉ mock dependency phía sau
+    ExportGateway gateway; // Mock only the downstream dependency
 
     @Test
     void deniedAfterSubscribe_andGatewayIsNotCalled() {
@@ -200,8 +200,8 @@ class ReportExportMethodSecurityTest {
                 exportService.export("R-42"),
                 "REPORT_READ");
 
-        // Tạo Publisher không tự động chứng minh phân quyền.
-        // Assertion thật là sau subscribe:
+        // Creating the Publisher does not prove authorization by itself.
+        // The real assertion comes after subscribing:
         StepVerifier.create(result)
                 .expectError(AccessDeniedException.class)
                 .verify();
@@ -226,22 +226,22 @@ class ReportExportMethodSecurityTest {
 }
 ```
 
-Trong mã trên, `withUser(...)` và `authenticationWith(...)` ở mục 4 phải được đặt vào cùng lớp test (hoặc một lớp utility dùng chung). Các phương thức test không tự tạo `ReportExportService`, nên annotation `@PreAuthorize` có cơ hội hoạt động qua proxy.
+In the code above, `withUser(...)` and `authenticationWith(...)` from Section 4 must be placed in the same test class (or a shared utility class). The test methods do not instantiate `ReportExportService` manually, giving `@PreAuthorize` a chance to execute via the proxy.
 
-**Hai nhánh rất quan trọng:**
+**Two crucial branches:**
 
-- Người dùng `REPORT_READ` không có `REPORT_EXPORT`: sau khi subscribe, Publisher phát `AccessDeniedException` (hoặc subtype). Test xác minh dependency **chưa được gọi**.
-- Người dùng `REPORT_EXPORT`: sau khi subscribe, Publisher hoàn tất; dependency đã được gọi đúng với `R-42`.
+- User with `REPORT_READ` lacking `REPORT_EXPORT`: after subscribing, the Publisher emits `AccessDeniedException` (or a subtype). The test verifies the dependency **was never invoked**.
+- User with `REPORT_EXPORT`: after subscribing, the Publisher completes; the dependency was invoked with `R-42`.
 
-Với Reactive method security, lỗi phân quyền được phát dưới dạng tín hiệu `onError` trong pipeline. `StepVerifier` quan sát được lỗi, còn `assertThat(publisher).isNotNull()` thì không. Các assertion về tương tác phải đặt **sau** `verify()`; việc kiểm tra tương tác quá sớm có thể chỉ phản ánh rằng Publisher chưa được subscribe.
+With Reactive method security, authorization errors are emitted as an `onError` signal in the pipeline. `StepVerifier` observes the error, whereas `assertThat(publisher).isNotNull()` does not. Interaction assertions must come **after** `verify()`; checking interactions too early may merely reflect that the Publisher has not yet been subscribed to.
 
-### Vì sao chỉ test nhánh bị từ chối vẫn chưa đủ?
+### Why Is Testing Only the Denied Branch Still Not Enough?
 
-Một cấu hình sai từ chối **tất cả** người dùng vẫn có thể làm test `expectError(AccessDeniedException.class)` xanh. Bắt buộc có ca đủ quyền `verifyComplete()` và xác minh dependency hoạt động; nhờ vậy test có khả năng phát hiện cả **cho phép thừa** lẫn **từ chối thừa**.
+A misconfiguration that denies **all** users would still keep an `expectError(AccessDeniedException.class)` test green. An authorized `verifyComplete()` test that verifies dependency execution is mandatory; together they catch both **over-permissive** and **over-restrictive** policies.
 
-## 6. Kiểm chứng Publisher thật sự được subscribe bằng PublisherProbe
+## 6. Verifying Actual Publisher Subscription with PublisherProbe
 
-`reactor-test` cung cấp `PublisherProbe` để quan sát việc subscribe, request và cancel. Công cụ này đặc biệt hữu ích khi một method security test cần chứng minh một Publisher nghiệp vụ **đã hoặc chưa chạy**, thay vì chỉ biết phương thức Java có được gọi.
+`reactor-test` provides `PublisherProbe` to observe subscription, requests, and cancellation. This tool is especially useful when a method security test must prove whether a downstream business Publisher **ran or did not run**, rather than merely whether a Java method was called.
 
 ```java
 import reactor.test.publisher.PublisherProbe;
@@ -267,30 +267,30 @@ void allowedFlowSubscribesToGatewayPublisher() {
 }
 ```
 
-Ca bị từ chối có thể kiểm tra `verifyNoInteractions(gateway)` như mục 5, hoặc nếu nghiệp vụ cố ý trả một Publisher được dựng sẵn, dùng `PublisherProbe.assertWasNotSubscribed()` để chứng minh **Publisher phía sau không bị subscribe**. Hai loại assertion khác nhau:
+Denied cases can assert `verifyNoInteractions(gateway)` as in Section 5, or if business code intentionally returns a pre-built Publisher, use `PublisherProbe.assertWasNotSubscribed()` to prove **the downstream Publisher was not subscribed to**. The two assertions differ:
 
-| Assertion | Quan sát điều gì? | Giới hạn |
+| Assertion | What It Observes | Limitation |
 |---|---|---|
-| `verify(gateway).send(...)` | Java method của dependency được gọi. | Chưa chắc Publisher trả về đã được subscribe. |
-| `verifyNoInteractions(gateway)` | Không có lời gọi Mockito tới dependency. | Không quan sát side effect nằm ở đối tượng khác. |
-| `probe.assertWasSubscribed()` | Publisher do probe theo dõi đã nhận subscribe. | Không mặc nhiên chứng minh nghiệp vụ ngoài probe thành công. |
-| `probe.assertWasNotSubscribed()` | Publisher đang theo dõi chưa được subscribe. | Không chứng minh mọi publisher khác cũng chưa chạy. |
-| `StepVerifier.verifyComplete()` | Publisher được subscribe và kết thúc thành công. | Không tự chứng minh quyền đúng nếu request/test không đi qua proxy bảo mật. |
+| `verify(gateway).send(...)` | Dependency's Java method was called. | Does not guarantee the returned Publisher was subscribed to. |
+| `verifyNoInteractions(gateway)` | No Mockito calls to the dependency. | Does not observe side effects on other objects. |
+| `probe.assertWasSubscribed()` | The probed Publisher received a subscription. | Does not inherently prove business logic outside the probe succeeded. |
+| `probe.assertWasNotSubscribed()` | The probed Publisher has not been subscribed to. | Does not prove other publishers haven't run. |
+| `StepVerifier.verifyComplete()` | Publisher was subscribed to and completed cleanly. | Does not prove security by itself if requests/tests bypass the security proxy. |
 
-Thử nghiệm tốt thường kết hợp **tín hiệu reactive** với **tương tác/hiệu ứng thực tế**.
+Good tests combine **reactive signals** with **real interactions/effects**.
 
-## 7. Bẫy nguy hiểm: tác dụng phụ xảy ra trước subscribe
+## 7. Dangerous Trap: Side Effects Happening Before Subscription
 
-Đừng giả định mọi method trả `Mono` đều tự động trì hoãn nghiệp vụ. Hãy so sánh:
+Never assume every method returning `Mono` automatically defers work. Compare:
 
 ```java
-// RỦI RO: gửi sự kiện ngay khi phương thức Java chạy.
+// RISK: emits event immediately when the Java method runs.
 public Mono<Void> exportEagerly(String id) {
-    auditLogger.write("EXPORT_REQUESTED", id); // Side effect đồng bộ!
+    auditLogger.write("EXPORT_REQUESTED", id); // Synchronous side effect!
     return gateway.send(id);
 }
 
-// TỐT HƠN: để các tác vụ phụ thuộc được gọi khi subscribe.
+// BETTER: invoke side-effecting tasks only upon subscription.
 public Mono<Void> exportLazily(String id) {
     return Mono.defer(() -> {
         auditLogger.write("EXPORT_REQUESTED", id);
@@ -299,26 +299,26 @@ public Mono<Void> exportLazily(String id) {
 }
 ```
 
-Trong phương thức đầu, `auditLogger.write(...)` có thể chạy **ngay trong lời gọi Java**, trước khi cơ chế reactive quyết định quyền ở subscription; nó làm cho nhận định “không subscribe thì không có tác dụng phụ” sai. Trong phương thức sau, logic được đặt trong `Mono.defer` và có thể bị chặn trước khi thực thi nếu reactive method-security interceptor đúng cách.
+In the first method, `auditLogger.write(...)` can run **right during the Java invocation**, before reactive authorization checks permissions at subscription time; this invalidates the assumption "no subscription means no side effects". In the second method, logic sits inside `Mono.defer` and can be blocked before execution if the reactive method-security interceptor works properly.
 
-Một bẫy tương tự:
+A similar trap:
 
 ```java
-// Nếu remoteService.startNow() khởi động công việc ngay,
-// Mono.fromFuture(...) không tự hoàn tác side effect đã xảy ra.
+// If remoteService.startNow() kicks off work immediately,
+// Mono.fromFuture(...) cannot undo side effects that already started.
 Mono<Result> result =
         Mono.fromFuture(remoteService.startNow());
 
-// Khi cần hoãn khởi tạo future, dùng overload supplier tương ứng:
+// When you need to defer future creation, use the supplier overload:
 Mono<Result> deferred =
         Mono.fromFuture(() -> remoteService.startNow());
 ```
 
-Vì vậy, ngoài assertion `StepVerifier`, các ca nhạy cảm phải kiểm tra **không có ghi DB, không có event, không có request tới hệ thống ngoài** khi thiếu quyền. `Mono.defer` giúp trì hoãn lời gọi, nhưng không phải biện pháp bảo mật độc lập: phương thức vẫn phải được gọi qua bean/proxy có `@PreAuthorize` hoặc chính sách bảo vệ tương đương.
+Therefore, besides `StepVerifier` assertions, sensitive tests must verify **no DB writes, no events, and no external system requests** when permission is missing. `Mono.defer` defers execution, but it is not a standalone security control: the method must still be invoked through a bean/proxy with `@PreAuthorize` or an equivalent protection policy.
 
-## 8. @PostAuthorize: kiểm tra sau khi có giá trị, không thể “quay ngược” side effect
+## 8. @PostAuthorize: Checking After Obtaining a Value Cannot "Undo" Side Effects
 
-`@PreAuthorize` thường là lựa chọn đúng khi cần chặn **trước** nghiệp vụ nhạy cảm. `@PostAuthorize` có mục đích khác: nó có thể cần **giá trị được trả về** để đánh giá quyền, ví dụ chỉ cho phép xem báo cáo thuộc sở hữu người hiện tại.
+`@PreAuthorize` is usually the right choice when you must block **before** sensitive logic runs. `@PostAuthorize` serves a different purpose: it may need the **returned value** to evaluate access, e.g. only allowing users to view reports they own.
 
 ```java
 import org.springframework.security.access.prepost.PostAuthorize;
@@ -357,9 +357,9 @@ class SecuredReportLookup {
 }
 ```
 
-Khi subscribe, upstream có thể cần đọc báo cáo rồi `@PostAuthorize` mới biết `owner` để so sánh với principal. Với người không phải chủ sở hữu, test có thể kỳ vọng `AccessDeniedException` và **không có dữ liệu được phát cho consumer**; tuy nhiên **truy vấn đọc đã có thể xảy ra**. Vì vậy không viết test `@PostAuthorize` rồi khẳng định dependency hoàn toàn không chạy, trừ khi kiến trúc có thêm lớp chặn sớm.
+Upon subscription, upstream may need to read the report before `@PostAuthorize` knows `owner` to compare with the principal. For non-owners, tests can expect `AccessDeniedException` and **no data emitted to the consumer**; however, **the read query may already have executed**. Hence, do not write `@PostAuthorize` tests asserting the dependency never ran, unless the architecture adds an earlier guard layer.
 
-Ví dụ test sau dùng `StepVerifier` (giả định bean `SecuredReportLookup` được inject và repository đã được mock):
+The following test uses `StepVerifier` (assuming `SecuredReportLookup` is injected and the repository is mocked):
 
 ```java
 when(lookup.find("R-42"))
@@ -374,18 +374,18 @@ StepVerifier.create(denied)
         .expectError(AccessDeniedException.class)
         .verify();
 
-verify(lookup).find("R-42"); // Có thể cần đọc trước khi kiểm tra owner.
+verify(lookup).find("R-42"); // May need to read first before checking owner.
 ```
 
-Ở đây helper `authenticationWith` tạo principal tên `lan`, còn `owner="an"`; quyền đơn giản `REPORT_READ` không thay đổi điều kiện ownership. Để có test đối chứng, trả một `ReportView` có `owner="lan"` và dùng `expectNextMatches(...).verifyComplete()`.
+Here the `authenticationWith` helper creates a principal named `lan`, while `owner="an"`; the plain `REPORT_READ` authority does not alter the ownership check. For a control test, return a `ReportView` with `owner="lan"` and use `expectNextMatches(...).verifyComplete()`.
 
-**Cảnh báo:** Không nên dùng `@PostAuthorize` làm hàng rào duy nhất cho một thao tác ghi/chuyển tiền/phát sự kiện, vì tác dụng phụ có thể đã xảy ra trước khi hậu kiểm từ chối. Với mutation, áp dụng `@PreAuthorize` và kiểm tra ownership/tenant trong logic trước khi ghi nếu cần.
+**Warning:** Do not use `@PostAuthorize` as the sole barrier for writes, money transfers, or event emissions, because side effects may already have happened before post-check denial. For mutations, apply `@PreAuthorize` and verify ownership/tenant before writing when needed.
 
-## 9. WebTestClient: kiểm thử đến tận HTTP response
+## 9. WebTestClient: Testing All the Way to the HTTP Response
 
-Kiểm thử service trực tiếp bằng `StepVerifier` giúp xác định chính xác exception của method security. Sau đó, nên có ca tích hợp `WebTestClient` để chứng minh **Reactive SecurityWebFilterChain** chuyển lỗi phân quyền thành HTTP status phù hợp.
+Testing the service directly with `StepVerifier` pinpoints method security exceptions. Afterward, include `WebTestClient` integration tests to prove the **Reactive SecurityWebFilterChain** translates authorization failures into appropriate HTTP statuses.
 
-Với ứng dụng WebFlux, cấu hình URL chỉ yêu cầu user đã đăng nhập; quyền `REPORT_EXPORT` được giữ tại service `@PreAuthorize`. Như vậy một response 403 thực sự có cơ hội đến từ **method security**, thay vì bị HTTP rule chặn từ trước.
+For a WebFlux application, configure URL rules to only require an authenticated user; keep the `REPORT_EXPORT` permission on the service's `@PreAuthorize`. That way a 403 response genuinely originates from **method security**, rather than being blocked earlier by URL rules.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -411,7 +411,7 @@ class ExportHttpSecurityConfig {
 }
 ```
 
-Controller phải **trả lại publisher** thay vì subscribe thủ công:
+The controller must **return the publisher** instead of subscribing manually:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -438,11 +438,11 @@ class ExportController {
 }
 ```
 
-`thenReturn(...)` chỉ phát response sau khi `exportService.export(...)` hoàn tất. Nếu method security từ chối, Publisher phát lỗi và HTTP pipeline xử lý lỗi thay vì luôn trả 202. Đừng gọi `subscribe()` trong controller rồi trả response ngay: đó là fire-and-forget, có thể làm mất tín hiệu lỗi và tách tác dụng phụ khỏi kiểm tra HTTP.
+`thenReturn(...)` only emits the response after `exportService.export(...)` completes. If method security denies access, the Publisher signals an error and the HTTP pipeline handles it instead of always returning 202. Never call `subscribe()` inside a controller and return a response immediately: that is fire-and-forget, dropping error signals and detaching side effects from HTTP verification.
 
-### Mock WebFlux user và CSRF đúng cách
+### Properly Mocking WebFlux Users and CSRF
 
-`spring-security-test` cung cấp `SecurityMockServerConfigurers.mockUser()` và `csrf()` dành cho WebFlux. Không dùng `SecurityMockMvcRequestPostProcessors` của Servlet.
+`spring-security-test` provides `SecurityMockServerConfigurers.mockUser()` and `csrf()` for WebFlux. Do not use Servlet's `SecurityMockMvcRequestPostProcessors`.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -530,13 +530,13 @@ class ReportExportHttpTest {
 }
 ```
 
-Ở ví dụ, `csrf()` giữ request POST đủ điều kiện vượt qua CSRF filter để test **@PreAuthorize**. Nếu bỏ CSRF, kết quả 403 có thể do CSRF chứ không phải thiếu `REPORT_EXPORT`. Vì thế các ca phân quyền phải có **đối chứng đủ quyền + CSRF thành công**. Nếu dự án vô hiệu hóa CSRF cho API stateless một cách có chủ đích, kỳ vọng phải theo SecurityWebFilterChain thực tế.
+In this example, `csrf()` keeps the POST request eligible to pass the CSRF filter so **@PreAuthorize** is tested. Without CSRF, a 403 could come from CSRF rather than missing `REPORT_EXPORT`. Therefore authorization tests must include a **control case with sufficient permission + passing CSRF**. If a project intentionally disables CSRF for stateless APIs, expectations should reflect the actual SecurityWebFilterChain.
 
-`WebTestClient.exchange()` kích hoạt pipeline HTTP và nhận response; assertion sau đó cho biết status của quá trình đã được xử lý. Nếu hệ thống dùng async side effect ngoài Publisher trả về, chỉ kiểm tra HTTP status chưa đủ để kết luận tác dụng phụ đã kết thúc; cần kiểm tra dependency/trạng thái cuối hoặc cơ chế quan sát phù hợp.
+`WebTestClient.exchange()` triggers the HTTP pipeline and receives the response; subsequent assertions reflect the handled outcome's status. If the system runs async side effects outside the returned Publisher, checking HTTP status alone is insufficient to conclude side effects finished; verify final state/dependencies or use proper observability.
 
-## 10. Không để test kết thúc trước reactive signal
+## 10. Never Let Tests Finish Before Reactive Signals
 
-Một lỗi thường gặp là chủ động subscribe nhưng không đợi:
+A common mistake is manually subscribing without waiting:
 
 ```java
 @Test
@@ -545,12 +545,12 @@ void unreliableTest() {
             exportService.export("R-42"),
             "REPORT_READ");
 
-    result.subscribe(); // Không đợi completion/error đúng cách.
-    // Test có thể return trước khi pipeline báo lỗi.
+    result.subscribe(); // Does not properly await completion/error.
+    // The test can return before the pipeline signals an error.
 }
 ```
 
-Đừng dùng `subscribe()` thủ công rồi bỏ qua `Disposable` và error handler trong một bài test bảo mật. Thay bằng:
+Never call manual `subscribe()` and discard `Disposable` and error handlers in a security test. Replace with:
 
 ```java
 StepVerifier.create(
@@ -559,9 +559,9 @@ StepVerifier.create(
         .verify();
 ```
 
-Nếu publisher có asynchronous scheduler, `StepVerifier.verify()` chờ tín hiệu theo kịch bản; thiết lập timeout phù hợp theo chính sách test để tránh treo vô hạn. Với logic thời gian (`delay`, `timeout`), `StepVerifier.withVirtualTime(...)` có thể giúp nhưng phải dựng Publisher **sau khi virtual scheduler được kích hoạt**, thường bằng supplier; nó không thay thế việc kiểm tra security context và quyền.
+If a publisher uses an asynchronous scheduler, `StepVerifier.verify()` awaits signals per the script; set suitable timeouts per test policy to avoid infinite hangs. For time-based logic (`delay`, `timeout`), `StepVerifier.withVirtualTime(...)` helps, but you must construct the Publisher **after the virtual scheduler is activated**, typically via a supplier; it does not replace verifying security context and permissions.
 
-Đối với `Flux`, còn cần kiểm tra tín hiệu từng phần và terminal signal. Ví dụ:
+For `Flux`, you also need to verify individual item signals and the terminal signal. Example:
 
 ```java
 StepVerifier.create(reportQuery.findVisibleReports())
@@ -570,11 +570,11 @@ StepVerifier.create(reportQuery.findVisibleReports())
         .verifyComplete();
 ```
 
-Đoạn trên minh họa một query `Flux<Report>` trong môi trường đã có Reactor authentication context phù hợp, giả định kết quả đúng **ba** phần tử. Nếu `@PreAuthorize` từ chối, dùng `expectError(AccessDeniedException.class).verify()` và kiểm tra không phát dữ liệu nhạy cảm. Cũng cần nhớ **subscription không đồng nghĩa có demand hoặc completion**: một `Flux` có thể chưa phát phần tử vì backpressure hoặc chạy vô hạn. Cần thiết kế `thenRequest`, `thenCancel` hoặc timeout cho các kịch bản ấy.
+This snippet illustrates a `Flux<Report>` query in an environment with an appropriate Reactor authentication context, assuming exactly **three** items. If `@PreAuthorize` denies access, use `expectError(AccessDeniedException.class).verify()` and confirm no sensitive data is emitted. Also remember **subscription does not equal demand or completion**: a `Flux` may not emit items due to backpressure or may be infinite. Design `thenRequest`, `thenCancel`, or timeouts for those scenarios.
 
-## 11. Nhiều subscription, cache và quyền của từng người dùng
+## 11. Multiple Subscriptions, Caching, and Per-User Permissions
 
-Publisher lạnh có thể được subscribe nhiều lần, và mỗi lần có một Reactor context khác nhau. Nếu cùng một Publisher được chia sẻ cho nhiều user, cần đảm bảo quyền được đánh giá trong **subscription đúng người dùng**; không được coi “đã chạy với admin một lần” là giấy phép tái sử dụng kết quả cho user khác.
+A cold Publisher can be subscribed to multiple times, each time with a different Reactor context. If the same Publisher is shared across multiple users, ensure permissions are evaluated within **each user's subscription**; never treat "ran once as admin" as license to reuse results for another user.
 
 ```java
 Mono<Void> sharedDescription = exportService.export("R-42");
@@ -584,54 +584,54 @@ StepVerifier.create(withUser(
         .expectError(AccessDeniedException.class)
         .verify();
 
-// Khi tạo subscription khác với user đủ quyền:
-// stub gateway thích hợp rồi verifyComplete().
+// When creating another subscription with an authorized user:
+// stub the gateway appropriately and verifyComplete().
 ```
 
-Lưu ý khi dùng `cache()`, `share()` hoặc tự memoize Publisher chứa thông tin quyền/tenant: các toán tử này có thể tái sử dụng signal hoặc dữ liệu giữa các subscriber theo ngữ nghĩa của chúng. Nếu cache nằm **sau khi** đã phát kết quả phụ thuộc danh tính người dùng, cần đánh giá nguy cơ rò rỉ dữ liệu qua các request khác nhau. Bảo vệ quyền phải gắn với từng request/tenant và không để cached data bypass kiểm tra cần thiết.
+Be cautious when using `cache()`, `share()`, or manually memoizing Publishers containing user/tenant-specific data: those operators can replay signals or data across subscribers according to their semantics. If caching sits **after** identity-dependent results are emitted, assess cross-request data-leak risks. Permission checks must bind to each request/tenant and never let cached data bypass required checks.
 
-Không suy diễn rằng mọi việc subscribe lần thứ hai chắc chắn gọi lại dependency: đó còn phụ thuộc cold/hot publisher, cache và cấu trúc pipeline. Hãy kiểm tra bằng `PublisherProbe` hoặc bộ đếm side effect nếu hành vi đa subscription là yêu cầu của ứng dụng.
+Do not assume every second subscription necessarily re-invokes the dependency: that depends on cold/hot publishers, caching, and pipeline structure. Verify with `PublisherProbe` or side-effect counters if multi-subscription behavior is an application requirement.
 
-## 12. Ma trận kiểm thử nên có
+## 12. Recommended Test Matrix
 
-| Tình huống | Công cụ | Assertion có giá trị |
+| Scenario | Tool | Meaningful Assertion |
 |---|---|---|
-| User thiếu quyền gọi method `@PreAuthorize` | `StepVerifier` + Reactor context | `expectError(AccessDeniedException.class).verify()`; dependency chưa chạy. |
-| User có quyền gọi method `@PreAuthorize` | `StepVerifier` | `verifyComplete()`; dependency được gọi; publisher nghiệp vụ được subscribe khi cần. |
-| Tạo Publisher nhưng không subscribe | `PublisherProbe`/Mockito | Chỉ quan sát chưa chạy; **không gọi đó là test phân quyền thành công**. |
-| `@PostAuthorize` với kết quả không thuộc user | `StepVerifier` | Không phát kết quả ra ngoài; có thể đã gọi read dependency. |
-| POST qua HTTP với quyền sai | `WebTestClient` + `mockUser()` + `csrf()` | 403 và không có side effect; HTTP rule không được chặn sai tầng. |
-| POST qua HTTP đúng quyền | `WebTestClient` | 202/2xx phù hợp và nghiệp vụ đã hoàn tất hoặc đã được khởi tạo đúng cam kết. |
-| POST thiếu CSRF | `WebTestClient` | 403 do CSRF theo chain được cấu hình, không kết luận từ chối do method security. |
-| Method trả `Flux` không kết thúc | `StepVerifier` với request/cancel/timeout | Xác nhận tín hiệu/demand thực tế, tránh test treo. |
+| Unauthorized user calls `@PreAuthorize` method | `StepVerifier` + Reactor context | `expectError(AccessDeniedException.class).verify()`; dependency did not run. |
+| Authorized user calls `@PreAuthorize` method | `StepVerifier` | `verifyComplete()`; dependency called; business publisher subscribed when needed. |
+| Creating Publisher without subscribing | `PublisherProbe`/Mockito | Only observes non-execution; **do not call this a passing authorization test**. |
+| `@PostAuthorize` with result not owned by user | `StepVerifier` | Emits no result externally; read dependency may have been called. |
+| HTTP POST with wrong authority | `WebTestClient` + `mockUser()` + `csrf()` | 403 with no side effects; HTTP rules must not block at wrong layer. |
+| HTTP POST with right authority | `WebTestClient` | Appropriate 202/2xx and business work completed or initiated as promised. |
+| HTTP POST missing CSRF | `WebTestClient` | 403 due to CSRF per configured chain; do not misattribute to method security. |
+| Method returning non-completing `Flux` | `StepVerifier` with request/cancel/timeout | Confirms actual signals/demand, avoiding test hangs. |
 
-## 13. Những lỗi cần tránh
+## 13. Mistakes to Avoid
 
-1. **Chỉ `assertNotNull(Mono)`**: Không có subscription nên chưa xác nhận đã cho phép/từ chối.
-2. **Thiếu `verify()` của StepVerifier**: Kịch bản được dựng nhưng không chạy.
-3. **Kiểm tra `verifyNoInteractions(...)` trước subscribe rồi báo bảo vệ thành công**: Có thể chỉ do chưa có nguồn reactive nào chạy.
-4. **Dùng `new Service()` thay vì Spring bean**: Bỏ qua proxy `@PreAuthorize`.
-5. **Đặt side effect đồng bộ trước `Mono.defer`**: Có thể chạy ngay khi gọi method, không chờ security check.
-6. **Dùng ThreadLocal `SecurityContextHolder` để mô phỏng Reactive user**: Không đảm bảo authentication được truyền qua Reactor context.
-7. **Chỉ test nhánh 403**: Một cấu hình cấm tất cả cũng làm test xanh; luôn có positive test.
-8. **Nhầm `@PostAuthorize` với chặn side effect từ đầu**: Hậu kiểm có thể chạy sau khi dữ liệu đã được đọc hoặc ghi.
-9. **Mock chính service có `@PreAuthorize`**: Bỏ qua interceptor cần kiểm tra; chỉ mock dependency phía sau.
-10. **Quên CSRF của WebFlux khi gửi POST**: 403 từ CSRF che 403 từ method authorization.
-11. **Dùng Servlet post-processor với `WebTestClient`**: Chọn `SecurityMockServerConfigurers` của Reactive.
-12. **Gọi `subscribe()` thủ công và bỏ qua terminal error**: Test có thể hoàn thành trước kết quả thật.
-13. **Dùng publisher cache chứa kết quả phụ thuộc principal mà không có cơ chế cô lập**: Có thể làm khó xác minh quyền cho từng subscriber và gây rủi ro dữ liệu.
+1. **Only `assertNotNull(Mono)`**: Without subscribing, neither allow nor deny is verified.
+2. **Omitting StepVerifier's `verify()`**: Test expectations are built but never executed.
+3. **Checking `verifyNoInteractions(...)` before subscribing and declaring protection works**: May simply mean no reactive source ran yet.
+4. **Using `new Service()` instead of a Spring bean**: Bypasses the `@PreAuthorize` proxy.
+5. **Placing synchronous side effects before `Mono.defer`**: Can run immediately on method call without waiting for security checks.
+6. **Using ThreadLocal `SecurityContextHolder` to simulate a Reactive user**: Does not guarantee authentication travels through Reactor context.
+7. **Testing only the 403 branch**: A deny-all config would also stay green; always include positive tests.
+8. **Mistaking `@PostAuthorize` for pre-execution side-effect blocking**: Post-checks can run after data has been read or written.
+9. **Mocking the `@PreAuthorize` service itself**: Skips the interceptor under test; mock only downstream dependencies.
+10. **Forgetting WebFlux CSRF when sending POSTs**: A CSRF 403 masks a method-authorization 403.
+11. **Using Servlet post-processors with `WebTestClient`**: Choose Reactive's `SecurityMockServerConfigurers`.
+12. **Calling manual `subscribe()` and ignoring terminal errors**: Tests can finish before real outcomes occur.
+13. **Caching publishers with principal-dependent outputs without isolation**: Makes per-subscriber permission verification hard and risks data leaks.
 
-## 14. Checklist hoàn thành
+## 14. Completion Checklist
 
-- [ ] `@EnableReactiveMethodSecurity` được bật trong test context và bean có `@PreAuthorize` được inject từ Spring.
-- [ ] Method có side effect được thiết kế theo reactive lazy semantics, không chạy việc nhạy cảm ngay lúc tạo Publisher.
-- [ ] Test dùng `StepVerifier.verify()`, `verifyComplete()` hoặc `expectError(...).verify()`, không chỉ kiểm tra non-null.
-- [ ] Reactor context có Authentication/authorities đúng cho **subscription đang test**.
-- [ ] Nhánh thiếu quyền gây lỗi `AccessDeniedException` (hoặc subtype) và không thực thi side effect.
-- [ ] Nhánh đủ quyền hoàn tất thành công và có assertion về dependency/publisher được subscribe.
-- [ ] Với `@PostAuthorize`, phân biệt việc không phát dữ liệu với việc upstream đã có thể chạy.
-- [ ] Với HTTP, `WebTestClient` bind đúng Spring Security Reactive context; POST đủ CSRF khi đang test method authorization.
-- [ ] Có positive/negative test, không nhầm nguyên nhân 401/403, không bỏ qua tín hiệu terminal.
-- [ ] Không dùng cached publisher hoặc ThreadLocal làm đường tắt qua kiểm tra quyền theo request.
+- [ ] `@EnableReactiveMethodSecurity` is enabled in the test context and the `@PreAuthorize` bean is injected from Spring.
+- [ ] Side-effecting methods follow reactive lazy semantics, never running sensitive work when building the Publisher.
+- [ ] Tests use `StepVerifier.verify()`, `verifyComplete()`, or `expectError(...).verify()`, not merely non-null checks.
+- [ ] Reactor context carries the right Authentication/authorities for the **subscription under test**.
+- [ ] Missing-permission branch emits `AccessDeniedException` (or subtype) and executes no side effects.
+- [ ] Authorized branch completes cleanly and asserts downstream dependency/publisher subscription.
+- [ ] For `@PostAuthorize`, non-emission of data is distinguished from upstream potentially having executed.
+- [ ] For HTTP, `WebTestClient` binds the proper Spring Security Reactive context; POSTs supply CSRF when testing method authorization.
+- [ ] Both positive and negative tests exist, without confusing 401/403 causes or ignoring terminal signals.
+- [ ] Cached publishers or ThreadLocals are not used as shortcuts around per-request permission checks.
 
-**Kết luận:** Với Reactive Method Security, **tạo ra một `Mono` hoặc `Flux` chưa đủ để kết luận phân quyền đã được kiểm tra**. Test phải subscribe, quan sát tín hiệu hoàn tất/lỗi và xác minh tác dụng phụ thật. `StepVerifier` kiểm tra trực tiếp Publisher ở tầng service; `WebTestClient` chứng minh kết quả khi pipeline thực sự được chạy qua HTTP.
+**Conclusion:** With Reactive Method Security, **creating a `Mono` or `Flux` is not enough to conclude authorization was enforced**. Tests must subscribe, observe completion/error signals, and verify real side effects. `StepVerifier` directly verifies Publishers at the service layer; `WebTestClient` proves outcomes when the pipeline actually runs over HTTP.

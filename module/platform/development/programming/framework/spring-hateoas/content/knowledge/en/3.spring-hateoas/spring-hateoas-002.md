@@ -1,34 +1,34 @@
-# Vị trí trong Spring
+# Position in Spring
 
-## Mục tiêu
+## Objectives
 
-Spring HATEOAS là thư viện trong hệ sinh thái Spring giúp ứng dụng xây dựng REST API theo hướng hypermedia. Thư viện cung cấp mô hình representation có thể mang liên kết, công cụ tạo URI từ mapping của controller, assembler chuyển dữ liệu miền thành representation và tích hợp để tuần tự hóa các mô hình đó thành định dạng như HAL.
+Spring HATEOAS is a library in the Spring ecosystem that helps applications build REST APIs following the hypermedia approach. The library provides a representation model capable of carrying links, tools to generate URIs from controller mappings, assemblers to convert domain data into representations, and integration to serialize those models into formats such as HAL.
 
-Spring HATEOAS đứng ở ranh giới giữa lớp xử lý HTTP và phần representation mà client nhận được. Nó giúp ứng dụng mô tả tài nguyên và những bước client có thể đi tiếp bằng các liên kết trong response. Nó không thay thế Spring MVC, Spring Boot, tầng nghiệp vụ, tầng truy cập dữ liệu hay Spring Security.
+Spring HATEOAS sits at the boundary between the HTTP handling layer and the representation received by the client. It helps the application describe resources and the next steps a client can take through links in the response. It does not replace Spring MVC, Spring Boot, the business layer, the data access layer, or Spring Security.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định trách nhiệm của Spring HATEOAS trong một ứng dụng Spring REST.
-- Phân biệt Spring HATEOAS với Spring MVC, Spring Boot và Spring Data REST.
-- Tổ chức controller, service, assembler và representation model theo trách nhiệm rõ ràng.
-- Cấu hình hỗ trợ hypermedia và trả representation HAL từ controller.
-- Kiểm thử các liên kết trong response để bảo vệ hợp đồng API.
+- Identify the responsibilities of Spring HATEOAS in a Spring REST application.
+- Distinguish Spring HATEOAS from Spring MVC, Spring Boot, and Spring Data REST.
+- Organize controllers, services, assemblers, and representation models with clear responsibilities.
+- Configure hypermedia support and return HAL representations from a controller.
+- Test links in responses to protect the API contract.
 
-## Spring HATEOAS nằm ở đâu trong kiến trúc ứng dụng?
+## Where Does Spring HATEOAS Fit in Application Architecture?
 
-Một ứng dụng REST trên Spring thường có các phần sau:
+A Spring REST application typically includes the following parts:
 
-| Thành phần | Trách nhiệm chính |
+| Component | Main Responsibility |
 |---|---|
-| Spring Boot | Tạo nền tảng ứng dụng, quản lý cấu hình và tự động cấu hình các thành phần khi có dependency phù hợp. |
-| Spring MVC | Nhận HTTP request, ánh xạ URL và method vào controller, chuyển đổi request/response và quản lý HTTP status, header. |
-| Controller | Điều phối request, gọi use case hoặc service, chọn status và trả kết quả cho tầng web. |
-| Service / domain | Thực hiện quy tắc nghiệp vụ, kiểm tra trạng thái và quyền thực hiện hành động trong phạm vi ứng dụng. |
-| Spring Data / repository | Truy vấn và lưu dữ liệu. |
-| Spring HATEOAS | Biểu diễn tài nguyên, gắn link relation, tạo liên kết từ mapping và hỗ trợ chuyển model thành representation hypermedia. |
-| Spring Security | Xác thực người gọi và thực thi quyền truy cập vào endpoint hoặc dữ liệu. |
+| Spring Boot | Provides the application foundation, manages configuration, and auto-configures components when appropriate dependencies are present. |
+| Spring MVC | Receives HTTP requests, maps URLs and methods to controllers, converts requests/responses, and manages HTTP statuses and headers. |
+| Controller | Orchestrates requests, invokes use cases or services, chooses statuses, and returns results to the web layer. |
+| Service / domain | Executes business rules, checks resource states, and enforces action permissions within application scope. |
+| Spring Data / repository | Queries and persists data. |
+| Spring HATEOAS | Represents resources, attaches link relations, builds links from mappings, and supports converting models into hypermedia representations. |
+| Spring Security | Authenticates callers and enforces access control on endpoints or data. |
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ```mermaid
 flowchart TD
@@ -39,26 +39,26 @@ flowchart TD
     E --> D
     D --> C
     C --> F[Spring HATEOAS assembler]
-    F --> G[RepresentationModel và links]
+    F --> G[RepresentationModel and links]
     G --> H[HTTP message converter]
-    H --> I[HAL hoặc representation hypermedia]
+    H --> I[HAL or hypermedia representation]
     I --> A
-    J[Spring Security] -. kiểm tra request .-> B
+    J[Spring Security] -. checks request .-> B
 ```
 
-Spring Security kiểm soát ai được phép gọi endpoint. Spring HATEOAS giúp response chỉ ra các liên kết phù hợp với representation được tạo. Việc ẩn một link theo trạng thái hoặc quyền có thể cải thiện trải nghiệm điều hướng, nhưng không thay thế kiểm tra quyền ở server. Client có thể tự tạo request đến URI đã biết; endpoint vẫn phải xác thực và phân quyền ở mọi lần gọi.
+Spring Security controls who is allowed to call an endpoint. Spring HATEOAS helps the response indicate the links appropriate for the generated representation. Hiding a link based on state or permissions can improve the navigation experience, but it does not replace server-side authorization checks. A client can still construct a request to a known URI; the endpoint must authenticate and authorize on every call.
 
-### Spring HATEOAS và Spring MVC
+### Spring HATEOAS and Spring MVC
 
-Spring MVC cung cấp cơ chế web: `@RestController`, `@GetMapping`, `@PostMapping`, `ResponseEntity`, `HttpMessageConverter` và các thành phần xử lý request. Spring HATEOAS bổ sung cách xây dựng nội dung hypermedia để controller trả về.
+Spring MVC provides the web mechanism: `@RestController`, `@GetMapping`, `@PostMapping`, `ResponseEntity`, `HttpMessageConverter`, and request-handling components. Spring HATEOAS adds the ability to construct hypermedia content for controllers to return.
 
-Ví dụ, controller có thể trả một DTO thuần, khi đó response chỉ có dữ liệu. Khi trả `EntityModel<OrderResponse>`, response có thể bao gồm DTO cùng `_links`. Với `CollectionModel` hoặc `PagedModel`, ứng dụng có thể mô tả collection và các liên kết điều hướng giữa các trang.
+For example, a controller can return a plain DTO, in which case the response contains only data. When returning `EntityModel<OrderResponse>`, the response can include the DTO along with `_links`. With `CollectionModel` or `PagedModel`, the application can describe collections and navigation links between pages.
 
-Spring HATEOAS tận dụng mapping của Spring MVC để tạo link tới handler method. Vì vậy, khi đường dẫn được thay đổi trong annotation của controller, link được tạo từ mapping có thể tiếp tục phản ánh đường dẫn mới mà code assembler không cần ghép chuỗi URL thủ công.
+Spring HATEOAS leverages Spring MVC mappings to build links to handler methods. Therefore, when a path is changed in a controller annotation, links generated from the mapping continue to reflect the new path without requiring assembler code to manually concatenate URL strings.
 
-### Spring HATEOAS và Spring Boot
+### Spring HATEOAS and Spring Boot
 
-Spring Boot giúp đưa Spring HATEOAS vào ứng dụng thuận tiện hơn thông qua starter và auto-configuration. Với ứng dụng Spring Boot dùng Spring MVC, dependency thường dùng là:
+Spring Boot makes integrating Spring HATEOAS into an application more convenient through starters and auto-configuration. For a Spring Boot application using Spring MVC, the commonly used dependencies are:
 
 ```groovy
 dependencies {
@@ -67,7 +67,7 @@ dependencies {
 }
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```xml
 <dependency>
@@ -76,9 +76,9 @@ Hoặc với Maven:
 </dependency>
 ```
 
-Khi dùng Spring Boot dependency management, nên để BOM của phiên bản Spring Boot quản lý phiên bản tương thích thay vì tự chọn một phiên bản Spring HATEOAS khác. Starter đưa thư viện và các tích hợp cần thiết vào classpath; auto-configuration của Boot thiết lập hỗ trợ hypermedia phù hợp với môi trường ứng dụng.
+When using Spring Boot dependency management, let the Spring Boot version's BOM manage compatible versions rather than choosing a different Spring HATEOAS version manually. The starter brings the library and required integrations onto the classpath; Boot's auto-configuration sets up hypermedia support suited to the application environment.
 
-Trong ứng dụng Spring Framework không dùng Boot, có thể khai báo dependency `org.springframework.hateoas:spring-hateoas` và bật hỗ trợ hypermedia rõ ràng trong cấu hình. Ví dụ cấu hình HAL:
+In a Spring Framework application without Boot, you can declare the `org.springframework.hateoas:spring-hateoas` dependency and explicitly enable hypermedia support in configuration. Example HAL configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -91,29 +91,29 @@ class HypermediaConfiguration {
 }
 ```
 
-Trong ứng dụng Boot đã có auto-configuration cho HATEOAS, thông thường không cần thêm cấu hình này chỉ để bật HAL. Tránh khai báo cấu hình trùng lặp nếu ứng dụng đã được cấu hình theo cách Boot hỗ trợ.
+In a Boot application that already has auto-configuration for HATEOAS, you typically do not need to add this configuration just to enable HAL. Avoid declaring duplicate configuration if the application is already configured in the way Boot supports.
 
-## Các kiểu model mà Spring HATEOAS cung cấp
+## Model Types Provided by Spring HATEOAS
 
-Spring HATEOAS tách dữ liệu ứng dụng khỏi cấu trúc hypermedia bằng các kiểu model chuyên dụng:
+Spring HATEOAS separates application data from hypermedia structure using dedicated model types:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `RepresentationModel<T>` | Lớp cơ sở cho representation có thể mang một tập `Link`. |
-| `EntityModel<T>` | Bọc một đối tượng nội dung cùng các link của tài nguyên đó. |
-| `CollectionModel<T>` | Biểu diễn một collection các representation và các link ở cấp collection. |
-| `PagedModel<T>` | Biểu diễn collection có thông tin phân trang và các link điều hướng trang. |
-| `Link` | Mô tả một liên kết với URI và quan hệ (`rel`) cùng các thuộc tính link liên quan. |
+| `RepresentationModel<T>` | Base class for representations that can carry a set of `Link` instances. |
+| `EntityModel<T>` | Wraps a content object together with that resource's links. |
+| `CollectionModel<T>` | Represents a collection of representations and collection-level links. |
+| `PagedModel<T>` | Represents a collection with pagination metadata and page navigation links. |
+| `Link` | Describes a link with a URI, relation (`rel`), and related link attributes. |
 
-Ví dụ, một `EntityModel<OrderResponse>` có thể chứa thông tin trạng thái đơn hàng và link `self`, `collection`, `cancel`. Một `CollectionModel<EntityModel<OrderResponse>>` có thể chứa danh sách đơn hàng và link tới collection. Một `PagedModel` còn có thể mang các link `first`, `prev`, `self`, `next` và `last` tùy trang hiện tại.
+For example, an `EntityModel<OrderResponse>` can contain order status information and `self`, `collection`, and `cancel` links. A `CollectionModel<EntityModel<OrderResponse>>` can hold a list of orders and a link to the collection. A `PagedModel` can also carry `first`, `prev`, `self`, `next`, and `last` links depending on the current page.
 
-Các link được gắn bằng quan hệ. `self` là quan hệ chuẩn thường dùng cho chính tài nguyên; `collection` biểu thị collection liên quan; `next` và `prev` mô tả điều hướng. Ứng dụng cũng có thể dùng quan hệ tùy chỉnh như `cancel` hoặc `approve`. Tên quan hệ cần ổn định và có ý nghĩa rõ ràng để client có thể dựa vào chúng thay vì phụ thuộc vào đường dẫn cố định.
+Links are attached using relations. `self` is the standard relation commonly used for the resource itself; `collection` denotes the related collection; `next` and `prev` describe navigation. Applications can also use custom relations such as `cancel` or `approve`. Relation names should be stable and clearly meaningful so clients can rely on them instead of depending on fixed paths.
 
-## Phân chia trách nhiệm giữa controller và assembler
+## Dividing Responsibilities Between Controller and Assembler
 
-Một cách tổ chức dễ duy trì là để service xử lý nghiệp vụ, assembler chuyển đối tượng miền thành representation và controller xử lý giao thức HTTP. Assembler không nên trở thành nơi thực hiện nghiệp vụ hoặc truy vấn dữ liệu tùy tiện.
+A maintainable structure is to let services handle business logic, assemblers convert domain objects into representations, and controllers handle the HTTP protocol. Assemblers should not become a place for arbitrary business logic or data querying.
 
-Ví dụ sau minh họa assembler tạo link dựa trên mapping của controller. Các kiểu `Order`, `OrderService` và `OrderResponse` là những thành phần miền/DTO của ứng dụng mẫu.
+The following example illustrates an assembler creating links based on controller mappings. The `Order`, `OrderService`, and `OrderResponse` types are domain/DTO components of the sample application.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -148,11 +148,11 @@ class OrderModelAssembler
 }
 ```
 
-`RepresentationModelAssembler` định nghĩa một cách nhất quán để chuyển domain object thành representation. `linkTo(methodOn(...))` tham chiếu tới handler method của controller; `methodOn` tạo lời gọi giả lập để Spring HATEOAS xác định mapping, chứ không thực thi phương thức controller đó. `withSelfRel()` gắn quan hệ `self`; `withRel("cancel")` gắn quan hệ tùy chỉnh.
+`RepresentationModelAssembler` defines a consistent way to convert a domain object into a representation. `linkTo(methodOn(...))` references a controller handler method; `methodOn` creates a proxy invocation for Spring HATEOAS to determine the mapping rather than executing that controller method. `withSelfRel()` attaches the `self` relation; `withRel("cancel")` attaches a custom relation.
 
-Việc chỉ thêm link `cancel` khi đơn hàng có thể hủy giúp representation phản ánh trạng thái hiện tại của tài nguyên. Tuy nhiên, `cancel` vẫn phải kiểm tra trạng thái và quyền ở service/controller khi client thực hiện request. Link là chỉ dẫn điều hướng, không phải vé thông hành để bỏ qua bảo vệ nghiệp vụ.
+Adding the `cancel` link only when an order can be cancelled helps the representation reflect the resource's current state. However, `cancel` must still verify state and permissions in the service/controller when the client sends a request. A link is a navigation hint, not a pass to bypass business guards.
 
-Controller có thể dùng assembler như sau:
+The controller can use the assembler as follows:
 
 ```java
 import java.util.UUID;
@@ -196,13 +196,13 @@ class OrderController {
 }
 ```
 
-Controller không tự ghép các URL trong JSON. Assembler chịu trách nhiệm gắn liên kết; Spring HATEOAS tạo URL từ mapping; Spring MVC và HTTP message converter chuyển model thành response. Cách chia này cũng cho phép kiểm thử assembler riêng và kiểm thử endpoint qua MockMvc.
+The controller does not assemble URLs manually in JSON. The assembler is responsible for attaching links; Spring HATEOAS generates URLs from mappings; Spring MVC and the HTTP message converter serialize the model into the response. This separation also makes it possible to unit-test the assembler independently and test endpoints via MockMvc.
 
-## HAL là định dạng representation, không phải tầng nghiệp vụ
+## HAL Is a Representation Format, Not a Business Layer
 
-Spring HATEOAS cung cấp mô hình hypermedia và tích hợp với các định dạng representation. HAL là một định dạng phổ biến, biểu diễn liên kết trong thuộc tính `_links` và tài nguyên nhúng trong `_embedded`. Với HAL JSON, media type thường dùng là `application/hal+json`.
+Spring HATEOAS provides hypermedia models and integration with representation formats. HAL is a popular format that represents links in the `_links` property and embedded resources in `_embedded`. For HAL JSON, the commonly used media type is `application/hal+json`.
 
-Ví dụ response cho một đơn hàng:
+Example response for an order:
 
 ```json
 {
@@ -222,26 +222,26 @@ Ví dụ response cho một đơn hàng:
 }
 ```
 
-Client đọc quan hệ `self` để truy cập lại tài nguyên, quan hệ `collection` để điều hướng về danh sách và quan hệ `cancel` để biết hành động hủy đang được cung cấp. Client nên tìm link theo quan hệ thay vì tự suy ra URL từ ID hoặc ghép chuỗi đường dẫn.
+The client reads the `self` relation to re-access the resource, the `collection` relation to navigate back to the list, and the `cancel` relation to know that cancellation is currently offered. Clients should look up links by relation rather than inferring URLs from IDs or concatenating path strings.
 
-Một `Link` thông thường cho biết URI và quan hệ. Nếu API cần mô tả phong phú hơn về thao tác, chẳng hạn HTTP method, trường đầu vào hoặc cấu trúc form, Spring HATEOAS còn hỗ trợ affordance. Định dạng như HAL-FORMS có thể biểu diễn các affordance đó cho client. Hãy chọn định dạng và cấu hình hypermedia tương ứng với hợp đồng mà client cần tiêu thụ; không giả định một link HAL thông thường đã mô tả đầy đủ schema của request.
+A regular `Link` indicates a URI and a relation. If the API needs to describe operations in richer detail—such as the HTTP method, input fields, or form structure—Spring HATEOAS also supports affordances. Formats such as HAL-FORMS can represent those affordances for clients. Choose a hypermedia format and configuration aligned with the contract your clients need to consume; do not assume a plain HAL link describes the full request schema.
 
-## Spring HATEOAS khác gì Spring Data REST?
+## How Does Spring HATEOAS Differ from Spring Data REST?
 
-Hai dự án có liên quan nhưng giải quyết hai mức độ khác nhau:
+The two projects are related but address different levels:
 
 | Spring HATEOAS | Spring Data REST |
 |---|---|
-| Cung cấp API và abstraction để ứng dụng tự xây representation hypermedia. | Tự động xuất bản REST resource từ Spring Data repository theo quy ước. |
-| Thường được dùng trong controller do đội phát triển thiết kế. | Tập trung vào việc đưa repository và tài nguyên liên quan ra HTTP với cấu hình phù hợp. |
-| Cho phép kiểm soát chi tiết DTO, use case, link và cấu trúc response. | Giảm lượng controller cần viết cho các trường hợp CRUD theo repository. |
-| Không quyết định mô hình lưu trữ hoặc tự xuất bản repository. | Dựa trên Spring Data và sử dụng các khả năng hypermedia của Spring HATEOAS. |
+| Provides APIs and abstractions for the application to build hypermedia representations manually. | Automatically exposes REST resources from Spring Data repositories by convention. |
+| Typically used inside controllers designed by the development team. | Focuses on exposing repositories and related resources over HTTP with appropriate configuration. |
+| Allows fine-grained control over DTOs, use cases, links, and response structures. | Reduces the amount of controller boilerplate needed for repository-style CRUD cases. |
+| Does not dictate the persistence model or automatically expose repositories. | Builds on Spring Data and uses Spring HATEOAS hypermedia capabilities. |
 
-Nếu API có quy trình nghiệp vụ riêng, nhiều trạng thái và hành động theo ngữ cảnh, controller kết hợp service và assembler thường đem lại quyền kiểm soát rõ ràng. Nếu mục tiêu là xuất bản nhanh repository theo quy ước, Spring Data REST có thể phù hợp. Có thể kết hợp các cách tiếp cận trong một hệ thống, nhưng cần thiết kế ranh giới endpoint và representation nhất quán.
+If the API has custom business workflows, multiple states, and contextual actions, controllers combined with services and assemblers usually offer clear control. If the goal is to quickly expose repositories by convention, Spring Data REST may fit. Both approaches can be combined in one system, provided endpoint boundaries and representations are designed consistently.
 
-## Kiểm thử vị trí và vai trò của hypermedia
+## Testing the Role and Presence of Hypermedia
 
-Kiểm thử controller nên xác nhận response có media type mong muốn và chứa các link relation cần thiết. Ví dụ với MockMvc:
+Controller tests should verify that responses have the expected media type and contain the required link relations. Example with MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -260,19 +260,19 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Nên có thêm trường hợp đơn hàng không thể hủy để xác nhận link `cancel` không xuất hiện. Nếu client phụ thuộc vào quan hệ link, các kiểm thử này bảo vệ hợp đồng điều hướng khi đường dẫn hoặc cấu trúc controller thay đổi.
+You should also add a test case for an order that cannot be cancelled to verify that the `cancel` link does not appear. When clients rely on link relations, these tests protect the navigation contract when paths or controller structure change.
 
-## Những nhầm lẫn cần tránh
+## Misconceptions to Avoid
 
-- **Xem Spring HATEOAS là framework thay thế Spring MVC:** Spring MVC tiếp nhận và xử lý HTTP request; Spring HATEOAS xây representation hypermedia để trả về.
-- **Đưa nghiệp vụ vào assembler:** assembler chuyển đổi dữ liệu và tạo link. Quy tắc chuyển trạng thái, kiểm tra điều kiện và lưu dữ liệu thuộc service/domain.
-- **Coi link là cơ chế phân quyền:** server vẫn phải xác thực và phân quyền khi endpoint được gọi, kể cả khi client không nhận link tới endpoint đó.
-- **Ghép URL bằng chuỗi:** cách này dễ sai khi mapping đổi, ứng dụng chạy dưới context path hoặc có cấu hình proxy. Dùng link builder gắn với mapping của Spring.
-- **Đồng nhất Spring HATEOAS với Spring Data REST:** một bên là bộ công cụ xây hypermedia; bên kia là cơ chế xuất bản repository thành REST resource theo quy ước.
-- **Cho rằng HAL mô tả mọi chi tiết của thao tác:** link HAL cơ bản chủ yếu cho biết URI và quan hệ. Dùng affordance và định dạng hỗ trợ affordance khi client cần biết thêm về thao tác hoặc form.
+- **Treating Spring HATEOAS as a replacement for Spring MVC:** Spring MVC receives and handles HTTP requests; Spring HATEOAS builds hypermedia representations to return.
+- **Putting business logic in assemblers:** assemblers transform data and attach links. State transition rules, condition checks, and data persistence belong in the service/domain layer.
+- **Treating links as an authorization mechanism:** the server must still authenticate and authorize when an endpoint is called, even when the client did not receive a link to that endpoint.
+- **Concatenating URLs as strings:** this breaks easily when mappings change, the app runs under a context path, or a proxy is configured. Use link builders tied to Spring mappings.
+- **Equating Spring HATEOAS with Spring Data REST:** one is a toolkit for building hypermedia; the other is a convention-based mechanism to expose repositories as REST resources.
+- **Assuming HAL describes every detail of an operation:** a basic HAL link mainly conveys a URI and a relation. Use affordances and an affordance-capable format when clients need more information about operations or forms.
 
-## Cách xác định Spring HATEOAS có phù hợp
+## Determining Whether Spring HATEOAS Fits
 
-Spring HATEOAS phù hợp khi API muốn client khám phá tài nguyên và hành động tiếp theo qua liên kết do server cung cấp, khi URI có thể thay đổi theo quá trình tiến hóa API, hoặc khi representation cần mô tả điều hướng collection và phân trang. Thư viện đặc biệt hữu ích khi ứng dụng muốn duy trì ranh giới rõ giữa domain object, DTO và representation HTTP.
+Spring HATEOAS fits when an API wants clients to discover resources and next actions through server-provided links, when URIs may evolve over the API lifecycle, or when representations need to describe collection navigation and pagination. The library is especially useful when an application wants to maintain a clean boundary between domain objects, DTOs, and HTTP representations.
 
-Nếu API chỉ cần trả JSON đơn giản cho một client nội bộ cố định và không có nhu cầu điều hướng bằng hypermedia, có thể chỉ cần Spring MVC và DTO. Khi chọn HATEOAS, hãy duy trì link relation ổn định, kiểm thử sự hiện diện của các quan hệ quan trọng và bảo đảm mọi endpoint vẫn tự thực thi xác thực, phân quyền cùng quy tắc nghiệp vụ.
+If an API only needs to return simple JSON to a fixed internal client with no need for hypermedia navigation, Spring MVC and DTOs alone may suffice. When choosing HATEOAS, keep link relations stable, test the presence of critical relations, and ensure every endpoint independently enforces authentication, authorization, and business rules.

@@ -1,20 +1,20 @@
-# Luồng từ producer đến consumer
+# Flow from Producer to Consumer
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events là cơ chế để một module công bố sự thật nghiệp vụ và các module khác phản ứng mà không cần gọi trực tiếp implementation nội bộ của nhau. Để thiết kế, triển khai và vận hành đúng, cần hiểu toàn bộ đường đi của event: từ lúc producer thay đổi trạng thái domain, tạo và publish event, qua transaction và Event Publication Registry, đến listener nội bộ hoặc adapter externalization, broker và consumer bên ngoài.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events are a mechanism for one module to publish business facts and for other modules to react without directly calling each other's internal implementations. To design, implement, and operate them properly, you need to understand the entire path of an event: from when the producer changes domain state, creates and publishes the event, through transactions and the Event Publication Registry, to internal listeners or externalization adapters, brokers, and external consumers.
 
-Một event có thể chỉ được xử lý trong cùng Spring application, hoặc được chuyển thành message để hệ thống khác nhận. Hai đường đi có chung ý tưởng về event contract nhưng có ranh giới giao nhận, transaction, retry và acknowledgement khác nhau. Bài này mô tả từng chặng, trách nhiệm của producer/consumer và các điểm cần kiểm soát để giao sự kiện đáng tin cậy.
+An event can be processed solely within the same Spring application, or transformed into a message for another system to receive. Both paths share the concept of an event contract, yet they have different delivery boundaries, transactions, retries, and acknowledgments. This lesson describes each stage, the responsibilities of producer and consumer, and the control points required for reliable event delivery.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Luồng cơ bản gồm các vai trò:
+The basic flow consists of these roles:
 
-- **Producer:** module sở hữu domain transition và phát event mô tả sự thật đã xảy ra.
-- **Application event mechanism:** nhận event và phân phối đến các listener được đăng ký trong ứng dụng.
-- **Event Publication Registry:** theo dõi publication đến từng listener để biết listener nào đã hoàn tất hoặc còn chưa hoàn tất.
-- **Listener:** module consumer trong cùng ứng dụng xử lý event theo trách nhiệm của mình.
-- **Externalization adapter:** chuyển event nội bộ thành message theo contract vận chuyển khi cần giao cho hệ thống khác.
-- **Broker:** lưu/chuyển message theo semantics của transport.
-- **External consumer:** nhận message, xác minh contract và cập nhật dữ liệu hoặc thực hiện tác dụng phụ thuộc quyền sở hữu của nó.
+- **Producer:** the module that owns the domain transition and emits an event describing a fact that occurred.
+- **Application event mechanism:** receives the event and dispatches it to registered listeners within the application.
+- **Event Publication Registry:** tracks publications to each listener to know which listeners have completed or remain incomplete.
+- **Listener:** a consumer module within the same application that handles the event according to its own responsibilities.
+- **Externalization adapter:** converts internal events into messages following a transport contract when delivery to another system is needed.
+- **Broker:** stores/routes messages according to the semantics of the transport.
+- **External consumer:** receives the message, validates the contract, and updates data or performs side effects under its own ownership.
 
 ~~~mermaid
 flowchart LR
@@ -32,24 +32,24 @@ flowchart LR
     L --> M[External consumer]
 ~~~
 
-Sơ đồ thể hiện các thành phần khái niệm. Thứ tự chính xác giữa việc ghi publication, gọi listener và externalization phụ thuộc cấu hình, transaction manager và adapter đang dùng. Không suy ra rằng mọi chặng đều nằm trong một transaction duy nhất.
+The diagram shows the conceptual components. The exact ordering among recording publications, invoking listeners, and externalization depends on configuration, the transaction manager, and the adapter in use. Do not infer that every stage resides within a single transaction.
 
-## 2. Producer sở hữu sự thật nghiệp vụ
+## 2. The Producer Owns Business Truth
 
-Producer là module có thẩm quyền đối với domain state tạo ra event. Ví dụ Orders sở hữu đơn hàng. Khi đơn hàng chuyển từ PAID sang CONFIRMED, Orders quyết định transition có hợp lệ không và công bố `OrderConfirmed`.
+The producer is the module authoritative over the domain state that generates the event. For example, Orders owns orders. When an order transitions from PAID to CONFIRMED, Orders decides whether the transition is valid and publishes `OrderConfirmed`.
 
-Producer chịu trách nhiệm:
+The producer is responsible for:
 
-- Xác thực command và domain invariant.
-- Thực hiện thay đổi trạng thái trong transaction phù hợp.
-- Tạo event mang ý nghĩa nghiệp vụ đã xảy ra.
-- Cung cấp định danh và dữ liệu contract cần thiết cho consumer.
-- Publish event tại điểm được thiết kế trong application flow.
-- Bảo đảm ý định phát event gắn với thay đổi domain theo yêu cầu độ tin cậy.
+- Validating commands and domain invariants.
+- Executing the state change within an appropriate transaction.
+- Creating an event carrying the business meaning of what happened.
+- Providing the identifiers and contract data needed by consumers.
+- Publishing the event at the designed point in the application flow.
+- Ensuring the intent to emit the event is bound to the domain change according to reliability requirements.
 
-Producer không nên phát event chỉ vì một method được gọi. Event phải phản ánh sự thật đã được domain chấp nhận. Nếu đơn hàng chưa commit hoặc transaction có thể rollback, tài liệu phải mô tả rõ listener nào chỉ được phép chạy sau commit.
+A producer should not emit an event merely because a method was called. The event must reflect a fact accepted by the domain. If the order has not yet committed or the transaction may roll back, documentation must clearly specify which listeners are only allowed to run after commit.
 
-Ví dụ domain transition:
+Example domain transition:
 
 ~~~java
 public OrderConfirmed confirm(Instant now) {
@@ -70,13 +70,13 @@ public OrderConfirmed confirm(Instant now) {
 }
 ~~~
 
-Ví dụ này minh họa việc tạo event từ domain transition. Cách publish có thể đặt trong application service sau khi aggregate tạo event, hoặc dùng cơ chế domain event phù hợp với kiến trúc. Điều quan trọng là producer vẫn kiểm soát tính hợp lệ của transition và event không chứa implementation detail của repository hoặc entity ORM.
+This example illustrates creating an event from a domain transition. Publishing can be placed in an application service after the aggregate creates the event, or via a domain event mechanism appropriate to the architecture. What matters is that the producer still controls the validity of the transition and the event does not contain implementation details of repositories or ORM entities.
 
-## 3. Event contract là giao diện giữa producer và consumer
+## 3. The Event Contract as the Interface Between Producer and Consumer
 
-Event contract định nghĩa điều consumer có thể dựa vào. Một contract tốt mô tả tên, ý nghĩa, payload, version và semantics giao nhận.
+The event contract defines what consumers can rely on. A good contract describes its name, semantics, payload, version, and delivery semantics.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderConfirmed(
@@ -88,23 +88,23 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Các trường có mục đích riêng:
+Fields serve specific purposes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| eventId | Nhận diện một lần công bố event |
-| orderId | Xác định aggregate nghiệp vụ |
-| aggregateVersion | Phát hiện event cũ hoặc sai thứ tự |
-| occurredAt | Thời điểm nghiệp vụ xảy ra |
-| items | Dữ liệu consumer cần để thực hiện trách nhiệm của mình |
+| eventId | Identifies a single event publication |
+| orderId | Identifies the business aggregate |
+| aggregateVersion | Detects stale or out-of-order events |
+| occurredAt | Timestamp when the business event occurred |
+| items | Data the consumer needs to fulfill its responsibility |
 
-Không đưa toàn bộ aggregate hoặc entity ORM vào event. Nếu consumer chỉ cần order ID và danh sách mặt hàng, payload nên chứa đúng thông tin đó theo contract đã thống nhất. Event có thể được serialize, lưu hoặc replay sau khi class nội bộ của producer đã thay đổi.
+Do not put the entire aggregate or ORM entity into the event. If a consumer only needs the order ID and the list of items, the payload should contain just that information per the agreed contract. Events may be serialized, stored, or replayed after the producer's internal classes have changed.
 
-Tên event nên mô tả sự thật đã xảy ra, thường ở dạng quá khứ như `OrderConfirmed`, `PaymentAuthorized` hoặc `InventoryReserved`. Tên như `ProcessOrder` hoặc `UpdateInventory` giống command hơn là event.
+Event names should describe a fact that has already occurred, usually in the past tense such as `OrderConfirmed`, `PaymentAuthorized`, or `InventoryReserved`. Names like `ProcessOrder` or `UpdateInventory` resemble commands rather than events.
 
-## 4. Producer publish event trong application
+## 4. Producer Publishing Events in the Application
 
-Trong Spring, producer thường dùng `ApplicationEventPublisher` để công bố event:
+In Spring, a producer typically uses `ApplicationEventPublisher` to publish events:
 
 ~~~java
 @Service
@@ -132,19 +132,19 @@ class OrderApplicationService {
 }
 ~~~
 
-Lời gọi `publishEvent` chuyển event vào application event mechanism. Với transaction đang hoạt động, event có thể được publish trước khi transaction kết thúc. Vì vậy, publish event không đồng nghĩa transaction đã commit.
+Calling `publishEvent` passes the event into the application event mechanism. With an active transaction, the event may be published before the transaction ends. Therefore, publishing an event does not mean the transaction has committed.
 
-Nếu listener cần đọc trạng thái đã commit, dùng transactional event listener ở phase phù hợp hoặc `@ApplicationModuleListener` theo thiết kế. Nếu event cần được externalize bền vững, cần đánh giá transaction và cơ chế outbox/registry để không tạo khoảng trống giữa commit domain và gửi message.
+If a listener needs to read committed state, use a transactional event listener in the appropriate phase or `@ApplicationModuleListener` as designed. If an event needs durable externalization, evaluate transactions and the outbox/registry mechanism so there is no gap between domain commit and message dispatch.
 
-## 5. Transaction boundary và thời điểm listener chạy
+## 5. Transaction Boundaries and When Listeners Run
 
-Có ba ý cần tách biệt:
+Three points must be kept distinct:
 
-1. Producer gọi `publishEvent`.
-2. Transaction chứa thay đổi domain commit hoặc rollback.
-3. Listener bắt đầu và hoàn tất xử lý.
+1. The producer calls `publishEvent`.
+2. The transaction containing the domain change commits or rolls back.
+3. The listener starts and completes processing.
 
-Với listener đồng bộ thông thường, listener có thể được gọi trong thread của publisher khi event được phát. Với `@TransactionalEventListener`, listener được gắn vào transaction phase. Phase mặc định là AFTER_COMMIT; khi transaction commit thành công, callback mới được gọi.
+With a standard synchronous listener, the listener may be invoked on the publisher's thread when the event is emitted. With `@TransactionalEventListener`, the listener is bound to a transaction phase. The default phase is AFTER_COMMIT; only when the transaction commits successfully is the callback invoked.
 
 ~~~java
 @Component
@@ -158,13 +158,13 @@ class OrderAuditListener {
 }
 ~~~
 
-Các phase gồm BEFORE_COMMIT, AFTER_COMMIT, AFTER_ROLLBACK và AFTER_COMPLETION. Chọn phase theo semantics nghiệp vụ. Nếu không có transaction, transactional listener thường không được gọi trừ khi bật fallback execution có chủ đích.
+Phases include BEFORE_COMMIT, AFTER_COMMIT, AFTER_ROLLBACK, and AFTER_COMPLETION. Choose the phase based on business semantics. If there is no active transaction, a transactional listener is normally not invoked unless fallback execution is intentionally enabled.
 
-Với listener sau commit, lỗi listener không thể rollback transaction nghiệp vụ đã commit. Nếu listener cần ghi database, cần transaction riêng thích hợp. Không coi một exception sau commit là bằng chứng producer transaction chưa thành công.
+For post-commit listeners, a listener error cannot roll back the already-committed business transaction. If the listener needs to write to the database, it requires its own appropriate transaction. Do not treat a post-commit exception as proof that the producer transaction failed.
 
-## 6. @ApplicationModuleListener và xử lý trong module consumer
+## 6. @ApplicationModuleListener and Processing in the Consumer Module
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để diễn đạt listener module thường được xử lý bất đồng bộ sau commit và trong transaction riêng theo semantics của annotation ở phiên bản tương ứng.
+Spring Modulith provides `@ApplicationModuleListener` to declare a module listener that is typically processed asynchronously after commit and in its own transaction, according to the annotation's semantics in the corresponding version.
 
 ~~~java
 @Component
@@ -183,74 +183,74 @@ class InventoryEventListener {
 }
 ~~~
 
-Consumer Inventory chỉ chịu trách nhiệm giữ hàng. Nó không cần gọi repository nội bộ của Orders hoặc biết Notification/Shipping đang có listener nào. Event contract là điểm kết nối giữa các module.
+The Inventory consumer is only responsible for reserving stock. It does not need to call internal repositories of Orders or know which listeners Notification/Shipping have. The event contract is the connection point between modules.
 
-Bất đồng bộ không có nghĩa listener bắt đầu ngay sau commit. Task có thể chờ executor queue, thread, database connection hoặc dependency ngoài. Tài liệu cần phân biệt thời điểm được lên lịch, thời điểm listener bắt đầu và thời điểm hoàn tất.
+Asynchronous does not mean the listener starts immediately after commit. The task may wait on an executor queue, threads, database connections, or external dependencies. Documentation should distinguish between scheduled time, listener start time, and completion time.
 
-## 7. Event Publication Registry theo dõi điều gì?
+## 7. What Does the Event Publication Registry Track?
 
-Spring Modulith Event Publication Registry theo dõi việc giao application event đến từng listener trong ứng dụng. Khi event được publish, registry ghi nhận publication cho các listener phù hợp. Khi listener hoàn tất thành công, publication tương ứng được đánh dấu hoàn tất.
+The Spring Modulith Event Publication Registry tracks the delivery of application events to each listener within the application. When an event is published, the registry records publications for matching listeners. When a listener completes successfully, the corresponding publication is marked completed.
 
-Một event có ba listener có thể tạo ba publication độc lập:
+An event with three listeners can create three independent publications:
 
-| Listener | Trạng thái ví dụ |
+| Listener | Example Status |
 |---|---|
 | InventoryListener | COMPLETED |
 | NotificationListener | INCOMPLETE |
 | AnalyticsListener | COMPLETED |
 
-Trạng thái trên cho biết Inventory và Analytics đã hoàn tất publication của mình; Notification còn chưa hoàn tất. Nó không có nghĩa toàn bộ business workflow đã hoàn tất, cũng không phản ánh consumer ngoài broker.
+The status above indicates that Inventory and Analytics have completed their publications; Notification is still incomplete. It does not mean the entire business workflow is finished, nor does it reflect external consumers beyond a broker.
 
-Registry hữu ích để:
-- Biết listener nào còn publication chưa hoàn tất.
-- Phục hồi publication sau lỗi hoặc restart khi dùng cấu hình persistence phù hợp.
-- Theo dõi delivery nội bộ theo từng listener.
-- Phát hiện backlog và publication cũ.
-- Hỗ trợ vận hành resubmit qua API được phiên bản Spring Modulith hỗ trợ.
+The registry is useful for:
+- Knowing which listeners still have incomplete publications.
+- Recovering publications after errors or restarts when configured with appropriate persistence.
+- Tracking internal delivery per listener.
+- Detecting backlogs and aged publications.
+- Supporting operational resubmission via APIs supported by the Spring Modulith version.
 
-Registry không thay thế event store dài hạn, broker, outbox hoặc process manager. Không truy cập trực tiếp schema nội bộ nếu framework cung cấp API phù hợp.
+The registry does not replace a long-term event store, broker, outbox, or process manager. Do not directly access internal schemas if the framework provides an appropriate API.
 
-## 8. Listener thành công, thất bại và publication chưa hoàn tất
+## 8. Listener Success, Failure, and Incomplete Publications
 
-Một publication chỉ nên được xem là hoàn tất khi listener đã thực hiện xong trách nhiệm theo contract. Nếu listener ném exception, tiến trình dừng hoặc không ghi nhận được trạng thái hoàn tất, publication có thể còn ở trạng thái chưa hoàn tất.
+A publication should only be considered completed when the listener has finished executing its responsibilities according to the contract. If the listener throws an exception, the process stops, or completion cannot be recorded, the publication may remain in an incomplete state.
 
-Cần phân biệt:
+You must distinguish between:
 
-- Listener chưa được thực thi.
-- Listener đang chờ executor.
-- Listener đang xử lý.
-- Listener thất bại.
-- Listener đã thực hiện side effect nhưng process dừng trước khi ghi nhận completion.
-- Publication đã hoàn tất.
+- Listener has not been executed yet.
+- Listener is waiting in the executor.
+- Listener is currently processing.
+- Listener failed.
+- Listener performed the side effect, but the process stopped before recording completion.
+- Publication has completed.
 
-Đặc biệt, trường hợp side effect đã xảy ra nhưng completion chưa được ghi nhận có thể dẫn đến listener được gọi lại. Đây là lý do consumer cần idempotency. Không giả định publication chưa hoàn tất đồng nghĩa chắc chắn side effect chưa xảy ra.
+In particular, the case where a side effect already occurred but completion was not recorded can lead to the listener being invoked again. This is why consumers need idempotency. Do not assume an incomplete publication guarantees that no side effect occurred.
 
-Nếu cần phục hồi sau restart, cấu hình registry persistent và quy trình resubmit có kiểm soát. Resubmit không phải một thao tác vô hại: listener có thể được gọi lại và tạo side effect nếu không có bảo vệ duplicate.
+If recovery across restarts is needed, configure a persistent registry and a controlled resubmission procedure. Resubmission is not a harmless operation: listeners may be invoked again and create side effects if duplicate protection is missing.
 
-## 9. Consumer nội bộ thực hiện trách nhiệm của module mình
+## 9. Internal Consumers Fulfilling Their Module's Responsibility
 
-Một consumer nội bộ là listener trong cùng Spring application. Consumer nhận event và cập nhật dữ liệu thuộc module sở hữu.
+An internal consumer is a listener within the same Spring application. The consumer receives the event and updates data owned by its module.
 
-Ví dụ:
+Examples:
 
-- Inventory nhận OrderConfirmed và tạo reservation.
-- Notification nhận OrderConfirmed và tạo yêu cầu gửi thông báo.
-- Analytics nhận OrderConfirmed và cập nhật projection.
+- Inventory receives OrderConfirmed and creates a reservation.
+- Notification receives OrderConfirmed and creates a notification request.
+- Analytics receives OrderConfirmed and updates a projection.
 
-Mỗi consumer nên:
-- Chỉ phụ thuộc vào event contract được công bố.
-- Thực hiện domain logic trong module của mình.
-- Có transaction phù hợp với dữ liệu sở hữu.
-- Chống xử lý trùng.
-- Ghi log/metric có định danh để truy vết.
-- Phát event kết quả nếu có sự thật nghiệp vụ mới.
-- Không điều phối toàn bộ workflow nếu trách nhiệm đó thuộc process manager.
+Each consumer should:
+- Depend only on the published event contract.
+- Execute domain logic within its own module.
+- Use a transaction appropriate for the data it owns.
+- Guard against duplicate processing.
+- Write logs/metrics with identifiers for tracing.
+- Emit a resulting event if a new business fact occurs.
+- Avoid orchestrating the entire workflow if that responsibility belongs to a process manager.
 
-Một event có thể được nhiều consumer xử lý độc lập. Producer không cần biết số lượng hoặc trạng thái từng consumer trừ khi nghiệp vụ yêu cầu workflow đồng bộ có điều phối.
+One event can be processed independently by multiple consumers. The producer does not need to know the count or status of each consumer unless the business requires a coordinated synchronous workflow.
 
-## 10. Từ application event đến broker message
+## 10. From Application Event to Broker Message
 
-Khi hệ thống khác cần nhận event, ứng dụng có thể externalize event qua adapter của Spring Modulith hoặc cơ chế tích hợp tương ứng. Adapter chuyển event nội bộ thành message theo destination và contract được cấu hình.
+When another system needs to receive events, the application can externalize events via a Spring Modulith adapter or a corresponding integration mechanism. The adapter converts internal events into messages according to the configured destination and contract.
 
 ~~~mermaid
 sequenceDiagram
@@ -275,48 +275,48 @@ sequenceDiagram
     C->>C: Validate and process contract
 ~~~
 
-Sơ đồ là góc nhìn khái niệm. Thứ tự cụ thể giữa registry, listener và adapter phụ thuộc integration và transaction configuration. Không giả định việc gửi broker nằm trong cùng transaction với database nếu chưa có cơ chế bảo đảm điều đó.
+The diagram is a conceptual view. The exact ordering between the registry, listeners, and the adapter depends on the integration and transaction configuration. Do not assume broker dispatch shares the same transaction as the database unless a mechanism guarantees it.
 
-Adapter cần xác định:
-- Event type nào được externalize.
-- Destination/queue/topic tương ứng.
-- Payload schema và version.
-- Header metadata như event ID, correlation ID.
-- Serializer và content type.
+The adapter must define:
+- Which event types are externalized.
+- The corresponding destination/queue/topic.
+- Payload schema and version.
+- Metadata headers such as event ID and correlation ID.
+- Serializer and content type.
 - Delivery/confirmation semantics.
-- Retry và dead-letter behavior.
+- Retry and dead-letter behavior.
 
-## 11. Broker đảm nhiệm vận chuyển message
+## 11. The Broker Handles Message Transport
 
-Broker nhận message từ publisher/adapter và chuyển đến consumer theo semantics của công nghệ đang dùng. RabbitMQ thường tổ chức qua exchange, routing key và queue; Kafka tổ chức theo topic, partition và consumer group.
+The broker receives messages from the publisher/adapter and delivers them to consumers according to the semantics of the technology in use. RabbitMQ is commonly organized around exchanges, routing keys, and queues; Kafka is organized around topics, partitions, and consumer groups.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Exchange/topic | Điểm định tuyến hoặc lưu luồng message |
-| Queue/partition | Nơi message được giữ và phân phối |
-| Routing key/key | Chọn đích hoặc partition |
-| Consumer group | Phân chia việc đọc giữa các consumer instance |
-| Acknowledgement/offset | Xác nhận tiến độ xử lý theo transport |
-| Retry/DLQ | Giữ và chuyển message lỗi theo policy |
+| Exchange/topic | Routing point or message stream storage |
+| Queue/partition | Where messages are held and distributed |
+| Routing key/key | Selects the destination or partition |
+| Consumer group | Distributes reading across consumer instances |
+| Acknowledgement/offset | Confirms processing progress at the transport level |
+| Retry/DLQ | Holds and routes failed messages according to policy |
 
-Broker không hiểu toàn bộ semantics domain. Nó vận chuyển bytes và metadata. Consumer vẫn phải xác thực schema, version, event type và quyền xử lý.
+The broker does not understand full domain semantics. It transports bytes and metadata. Consumers still must validate schema, version, event type, and authorization to process.
 
-Broker acceptance cũng không đồng nghĩa consumer đã xử lý xong. Cần tách publisher confirmation, message delivery, consumer acknowledgement và business effect completion.
+Broker acceptance also does not mean consumers have finished processing. Separate publisher confirmation, message delivery, consumer acknowledgment, and business effect completion.
 
-## 12. External consumer xử lý message
+## 12. External Consumer Processing Messages
 
-Consumer bên ngoài thường thực hiện các bước:
+An external consumer typically performs these steps:
 
-1. Nhận message và metadata.
-2. Xác minh event type, schema version và content type.
-3. Deserialize payload.
-4. Kiểm tra event ID, correlation ID và business key.
-5. Kiểm tra duplicate hoặc sequence.
-6. Áp dụng domain logic trong transaction của consumer.
-7. Ghi inbox/idempotency state cùng thay đổi domain.
-8. Acknowledge message theo semantics transport sau khi commit phù hợp.
+1. Receive the message and metadata.
+2. Verify event type, schema version, and content type.
+3. Deserialize the payload.
+4. Inspect event ID, correlation ID, and business keys.
+5. Check for duplicates or sequence.
+6. Apply domain logic within the consumer's transaction.
+7. Write inbox/idempotency state together with domain changes.
+8. Acknowledge the message according to transport semantics after appropriate commit.
 
-Ví dụ pseudo-code:
+Pseudo-code example:
 
 ~~~java
 @Transactional
@@ -330,64 +330,64 @@ public void handle(OrderConfirmed event) {
 }
 ~~~
 
-Trong triển khai thật, `exists` và `claim` cần được bảo vệ concurrency bằng unique constraint hoặc thao tác nguyên tử. Không dùng kiểm tra rồi ghi tách rời nếu hai consumer có thể xử lý đồng thời cùng event.
+In a real implementation, `exists` and `claim` must be protected against concurrency using a unique constraint or an atomic operation. Do not use a separate check-then-insert if two consumers can process the same event concurrently.
 
-Nếu cập nhật domain và inbox nằm trong cùng transaction, duplicate delivery sau commit có thể được nhận diện mà không lặp tác dụng phụ. Acknowledgement phải được phối hợp với transaction để tránh mất message khi process dừng ở giữa.
+If the domain update and inbox write reside in the same transaction, duplicate deliveries after commit can be detected without repeating side effects. Acknowledgments must be coordinated with transactions to avoid losing messages if the process stops mid-way.
 
-## 13. Idempotency và at-least-once delivery
+## 13. Idempotency and At-Least-Once Delivery
 
-Trong hệ thống phân tán, message có thể được giao lại. Một consumer có thể xử lý thành công rồi mất kết nối trước khi broker nhận acknowledgement; broker sẽ giao message lại.
+In distributed systems, messages can be redelivered. A consumer may finish processing successfully and then lose connection before the broker receives the acknowledgment; the broker will redeliver the message.
 
-Vì vậy, hãy thiết kế consumer theo hướng idempotent:
-- Dùng event ID ổn định để deduplicate một event.
-- Dùng business operation ID nếu nhiều event/message có thể đại diện cho cùng một thao tác.
-- Ghi inbox và domain update trong một transaction.
-- Dùng unique constraint để xử lý cạnh tranh.
-- Gửi cùng idempotency key khi gọi external API.
-- Thiết kế state transition để lần xử lý lặp trở thành no-op hợp lệ.
+Therefore, design consumers to be idempotent:
+- Use a stable event ID to deduplicate a single event.
+- Use a business operation ID if multiple events/messages can represent the same operation.
+- Write inbox entries and domain updates in a single transaction.
+- Use unique constraints to handle contention.
+- Send the same idempotency key when calling external APIs.
+- Design state transitions so repeated processing becomes a valid no-op.
 
-Không tuyên bố exactly-once chỉ vì broker có acknowledgement hoặc registry có publication record. End-to-end exactly-once thường không thể suy ra từ một cơ chế đơn lẻ. Thiết kế thực tế thường kết hợp at-least-once delivery với idempotent processing.
+Do not claim exactly-once merely because the broker has acknowledgments or the registry has a publication record. End-to-end exactly-once normally cannot be inferred from a single mechanism. Practical designs combine at-least-once delivery with idempotent processing.
 
-## 14. Ordering và event đến muộn
+## 14. Ordering and Late-Arriving Events
 
-Event được publish trước không nhất thiết được xử lý trước. Async listener, retry, nhiều partition hoặc nhiều consumer instance có thể làm thay đổi thứ tự quan sát.
+An event published earlier is not necessarily processed earlier. Async listeners, retries, multiple partitions, or multiple consumer instances can alter the observed order.
 
-Nếu thứ tự quan trọng:
-- Gắn aggregate version hoặc sequence vào event.
-- Chọn partition key theo aggregate ID khi transport hỗ trợ.
-- Kiểm tra sequence trước khi cập nhật projection.
-- Xử lý duplicate và event đến muộn.
-- Xác định cách giữ event khi phát hiện thiếu sequence.
-- Không dùng timestamp wall-clock làm thứ tự tuyệt đối giữa nhiều máy.
+If order matters:
+- Attach an aggregate version or sequence to the event.
+- Choose a partition key by aggregate ID when the transport supports it.
+- Check sequence before updating projections.
+- Handle duplicates and late-arriving events.
+- Define how to buffer events when a sequence gap is detected.
+- Do not use wall-clock timestamps as an absolute ordering across multiple machines.
 
-Ordering thường chỉ được bảo đảm trong một phạm vi cụ thể, chẳng hạn một queue hoặc một Kafka partition. Tài liệu contract phải ghi rõ phạm vi đó.
+Ordering is typically guaranteed only within a specific scope, such as a queue or a Kafka partition. Contract documentation must state that scope explicitly.
 
-## 15. Retry, backoff và dead-letter
+## 15. Retry, Backoff, and Dead-Lettering
 
-Retry giúp phục hồi lỗi tạm thời như network timeout, database deadlock hoặc downstream 503. Một policy nên xác định:
+Retries recover from transient errors such as network timeouts, database deadlocks, or downstream 503s. A policy should specify:
 
-- Lỗi nào retryable.
-- Timeout cho từng attempt.
-- Số lần thử tối đa hoặc deadline tổng.
-- Exponential backoff và jitter.
-- Retry-After nếu downstream cung cấp.
-- Retry owner ở listener, client, registry hay broker.
-- Nơi giữ message khi hết budget.
-- Ai được phép resubmit/replay.
+- Which errors are retryable.
+- Timeout per attempt.
+- Maximum number of attempts or overall deadline.
+- Exponential backoff and jitter.
+- Retry-After if provided by downstream.
+- Retry owner at the listener, client, registry, or broker level.
+- Where to hold messages when the budget is exhausted.
+- Who is authorized to resubmit/replay.
 
-Không retry lỗi dữ liệu hoặc business rejection một cách mù quáng. Khi retry budget hết, chuyển sang DLQ/quarantine, ghi nguyên nhân và giữ khả năng phục hồi sau khi sửa lỗi.
+Do not blindly retry data errors or business rejections. When the retry budget is exhausted, move to a DLQ/quarantine, record the reason, and preserve the ability to recover after fixing the bug.
 
-Với Spring Modulith, publication nội bộ chưa hoàn tất và message broker ở DLQ là hai boundary khác nhau. Registry theo dõi listener nội bộ; broker/consumer container quản lý delivery bên ngoài. Runbook cần chỉ rõ công cụ và owner cho từng loại.
+With Spring Modulith, incomplete internal publications and broker messages in a DLQ are two different boundaries. The registry tracks internal listeners; the broker/consumer container manages external delivery. Runbooks must specify the tools and owners for each type.
 
-## 16. Outbox và khoảng trống giữa database với broker
+## 16. Outbox and the Gap Between Database and Broker
 
-Nếu producer cập nhật database rồi gửi broker bằng hai thao tác độc lập, có thể xảy ra dual-write failure:
+If a producer updates the database and then sends to the broker as two independent operations, dual-write failures can occur:
 
-- Database commit thành công nhưng process dừng trước khi publish.
-- Broker nhận message nhưng producer không ghi nhận được confirmation và gửi lại.
-- Event bị mất hoặc bị duplicate nếu không có cơ chế phục hồi.
+- The database commit succeeds, but the process stops before publishing.
+- The broker receives the message, but the producer fails to record the confirmation and resends it.
+- Events are lost or duplicated if no recovery mechanism exists.
 
-Transactional outbox ghi domain change và ý định gửi message vào cùng transaction. Relay đọc outbox và publish message sau commit. Nếu relay không chắc message đã được broker nhận, nó có thể gửi lại; consumer vẫn cần idempotency.
+A transactional outbox writes the domain change and the intent to send a message in the same transaction. A relay reads the outbox and publishes messages after commit. If the relay is unsure whether the broker received a message, it can resend; consumers still need idempotency.
 
 ~~~mermaid
 flowchart TD
@@ -401,120 +401,120 @@ flowchart TD
     H --> E
 ~~~
 
-Outbox bảo vệ ý định publish ở phía producer. Nó không tự bảo đảm consumer xử lý đúng một lần. Kết hợp outbox với inbox/idempotency ở consumer khi cần độ tin cậy end-to-end.
+An outbox protects the publish intent on the producer side. It does not by itself guarantee that the consumer processes exactly once. Combine an outbox with an inbox/idempotency on the consumer side when end-to-end reliability is required.
 
-Event Publication Registry và outbox có mục đích khác nhau. Registry theo dõi publication đến listener trong ứng dụng; outbox lưu ý định gửi message ra hệ thống khác. Chọn cơ chế theo boundary cần bảo vệ, không xem chúng là hai tên gọi cho cùng một thành phần.
+The Event Publication Registry and an outbox serve different purposes. The registry tracks publications to listeners within the application; an outbox stores the intent to send messages to external systems. Choose the mechanism based on the boundary being protected rather than treating them as two names for the same component.
 
-## 17. Quan sát luồng từ đầu đến cuối
+## 17. End-to-End Flow Observability
 
-Muốn điều tra một event, cần nối được producer, listener, broker và consumer bằng metadata thống nhất.
+To investigate an event, you need to connect producer, listener, broker, and consumer with consistent metadata.
 
-Nên có:
-- eventId: định danh event.
-- correlationId: liên kết các message trong cùng business flow.
-- causationId: message trực tiếp tạo ra event hiện tại.
-- aggregateId và aggregateVersion: nhận diện đối tượng và thứ tự nghiệp vụ.
-- eventType và schemaVersion: phân loại contract.
-- producerName, listener/consumerName và destination: xác định chặng xử lý.
+Recommended metadata:
+- eventId: identifies the event.
+- correlationId: links messages within the same business flow.
+- causationId: the message that directly generated the current event.
+- aggregateId and aggregateVersion: identifies the business object and business order.
+- eventType and schemaVersion: classifies the contract.
+- producerName, listener/consumerName, and destination: identifies the processing stage.
 
-Metrics hữu ích:
+Useful metrics:
 - Event published/consumed rate.
-- Listener duration và error rate.
-- Incomplete publication count và oldest age.
+- Listener duration and error rate.
+- Incomplete publication count and oldest age.
 - Executor queue depth.
 - Outbox pending count/oldest age.
-- Broker queue depth hoặc consumer lag.
-- Retry rate, DLQ count và duplicate rate.
-- End-to-end processing latency nếu đo được.
+- Broker queue depth or consumer lag.
+- Retry rate, DLQ count, and duplicate rate.
+- End-to-end processing latency if measurable.
 
-Dùng ID có cardinality cao trong logs/traces, không đưa chúng vào metric labels. Không ghi toàn bộ payload hoặc dữ liệu nhạy cảm chỉ để truy vết.
+Use high-cardinality IDs in logs/traces; do not put them into metric labels. Do not log entire payloads or sensitive data solely for tracing.
 
-## 18. Kiểm thử luồng producer đến consumer
+## 18. Testing the Flow from Producer to Consumer
 
-Không có một loại test nào chứng minh toàn bộ pipeline. Chia test theo boundary:
+No single test proves the entire pipeline. Split tests by boundary:
 
-| Test | Xác minh |
+| Test | Verifies |
 |---|---|
-| Producer unit test | Domain transition tạo đúng event |
-| Application event test | Event được publish và listener nhận đúng |
+| Producer unit test | Domain transition creates the right event |
+| Application event test | Event is published and received by listeners |
 | Transaction test | AFTER_COMMIT/rollback semantics |
-| Module test | Module chỉ dùng API/event contract được phép |
-| Registry test | Publication được ghi nhận và phục hồi theo cấu hình |
-| Serialization/contract test | Payload tương thích schema |
-| Broker integration test | Routing, confirm, ack, retry và DLQ |
-| Consumer integration test | Inbox, idempotency và domain update |
-| End-to-end scenario | Luồng nghiệp vụ đạt kết quả mong đợi qua các chặng |
+| Module test | Module uses only permitted APIs/event contracts |
+| Registry test | Publications are recorded and recovered per configuration |
+| Serialization/contract test | Payload is schema-compatible |
+| Broker integration test | Routing, confirm, ack, retry, and DLQ |
+| Consumer integration test | Inbox, idempotency, and domain updates |
+| End-to-end scenario | Business flow reaches the expected outcome across stages |
 
-Với listener bất đồng bộ, dùng điều kiện chờ có timeout thay cho `Thread.sleep`. Test cần matching theo event ID/business ID để tránh một event khác làm test thành công nhầm. Timeout của test không hủy listener; hãy dùng ID riêng và cleanup dữ liệu để event đến muộn không ảnh hưởng test khác.
+For asynchronous listeners, use wait conditions with timeouts instead of `Thread.sleep`. Tests should match on event ID/business ID to avoid another event causing a false pass. A test timeout does not cancel the listener; use unique IDs and clean up data so late-arriving events do not affect other tests.
 
-## 19. Xử lý sự cố theo từng chặng
+## 19. Troubleshooting Stage by Stage
 
-Khi consumer không nhận được event, điều tra từ đầu luồng đến cuối:
+When a consumer does not receive an event, investigate from the start of the flow to the end:
 
-1. **Producer:** command có được chấp nhận và domain transition có commit không?
-2. **Publish:** event có được publish với đúng type/version không?
-3. **Transaction:** listener yêu cầu AFTER_COMMIT có transaction đã commit không?
-4. **Registry:** publication của listener đang hoàn tất hay còn incomplete?
-5. **Executor:** task có đang chờ queue hoặc thread không?
-6. **Adapter:** event có được chọn để externalize và serialize thành công không?
-7. **Broker:** message có được route đến đúng queue/topic không?
-8. **Consumer:** consumer có đang chạy và đọc đúng destination không?
-9. **Contract:** deserialize/version validation có thành công không?
-10. **Processing:** inbox, transaction và business logic có hoàn tất không?
-11. **Acknowledgement:** message đã được ack/offset commit đúng thời điểm chưa?
+1. **Producer:** was the command accepted and did the domain transition commit?
+2. **Publish:** was the event published with the right type/version?
+3. **Transaction:** did the listener requiring AFTER_COMMIT have a committed transaction?
+4. **Registry:** is the listener's publication completed or still incomplete?
+5. **Executor:** is the task waiting in a queue or for a thread?
+6. **Adapter:** was the event selected for externalization and serialized successfully?
+7. **Broker:** was the message routed to the correct queue/topic?
+8. **Consumer:** is the consumer running and reading from the right destination?
+9. **Contract:** did deserialization/version validation succeed?
+10. **Processing:** did inbox, transaction, and business logic complete?
+11. **Acknowledgement:** was the message acked/offset-committed at the right time?
 
-Không kết luận “event bị mất” chỉ từ việc consumer chưa thấy message. Nó có thể đang chờ commit, nằm trong executor queue, bị route sai, nằm trong retry/DLQ hoặc consumer đang xử lý nhưng chưa ack.
+Do not conclude "the event was lost" simply because the consumer has not seen the message yet. It may be waiting for commit, sitting in an executor queue, misrouted, sitting in retry/DLQ, or still being processed by the consumer without an ack.
 
-## 20. Ví dụ luồng OrderConfirmed hoàn chỉnh
+## 20. Complete OrderConfirmed Flow Example
 
-Giả sử Orders xác nhận đơn và Inventory cần giữ hàng, Notification cần gửi thông báo, Analytics cần cập nhật projection.
+Suppose Orders confirms an order and Inventory needs to reserve stock, Notification needs to send a notice, and Analytics needs to update a projection.
 
 **Producer**
-- Orders kiểm tra đơn ở trạng thái PAID.
-- Orders cập nhật trạng thái CONFIRMED trong transaction.
-- Orders tạo OrderConfirmed với event ID, order ID, aggregate version và occurredAt.
-- Orders publish event.
+- Orders checks that the order is in PAID status.
+- Orders updates the status to CONFIRMED within a transaction.
+- Orders creates OrderConfirmed with event ID, order ID, aggregate version, and occurredAt.
+- Orders publishes the event.
 
 **Internal consumers**
-- InventoryListener chạy sau commit và yêu cầu Inventory giữ hàng.
-- NotificationListener tạo notification operation.
-- AnalyticsListener cập nhật projection.
-- Registry theo dõi publication riêng cho từng listener.
+- InventoryListener runs after commit and asks Inventory to reserve stock.
+- NotificationListener creates a notification operation.
+- AnalyticsListener updates the projection.
+- The registry tracks a separate publication for each listener.
 
 **Externalization**
-- Adapter chuyển OrderConfirmed thành message theo contract tích hợp nếu hệ thống ngoài cần biết.
-- Message được serialize, gắn metadata và gửi đến broker.
-- Broker route/lưu message theo cấu hình.
+- The adapter converts OrderConfirmed into a message following the integration contract if external systems need to know.
+- The message is serialized, enriched with metadata, and sent to the broker.
+- The broker routes/stores the message according to configuration.
 
 **External consumer**
-- Consumer xác thực schema version.
-- Consumer kiểm tra inbox/idempotency.
-- Consumer cập nhật dữ liệu trong transaction.
-- Consumer ack message sau khi xử lý theo semantics đã chọn.
+- The consumer validates the schema version.
+- The consumer checks inbox/idempotency.
+- The consumer updates data within a transaction.
+- The consumer acks the message after processing according to the chosen semantics.
 
-Không nên hiểu rằng API confirm order phải chờ cả ba listener và external consumer hoàn tất. Nếu giữ hàng là điều kiện bắt buộc để xác nhận đơn, cần workflow có trạng thái pending hoặc điều phối đồng bộ phù hợp. Nếu notification và analytics là phản ứng độc lập, chúng có thể hoàn tất sau response.
+Do not assume the confirm order API must wait for all three listeners and the external consumer to finish. If reserving stock is a mandatory condition to confirm an order, use a workflow with a pending state or appropriate synchronous coordination. If notification and analytics are independent reactions, they can finish after the response.
 
-## 21. Checklist thiết kế luồng producer đến consumer
+## 21. Design Checklist for the Producer-to-Consumer Flow
 
-- [ ] Producer sở hữu domain transition và chỉ phát sự thật đã xảy ra.
-- [ ] Event contract có tên, semantics, ID, version và payload rõ.
-- [ ] Publish point và transaction boundary được tài liệu hóa.
-- [ ] Listener đồng bộ, AFTER_COMMIT và async được phân biệt.
-- [ ] Event Publication Registry được cấu hình theo yêu cầu phục hồi.
-- [ ] Mỗi listener chỉ thực hiện trách nhiệm của module sở hữu.
-- [ ] Externalization adapter và destination được xác định rõ.
-- [ ] Broker routing, retention, acknowledgement và retry có policy.
-- [ ] Consumer xác thực schema/version và metadata.
-- [ ] Consumer idempotent và có inbox/unique constraint khi cần.
-- [ ] Ordering/sequence được xử lý theo aggregate hoặc partition.
-- [ ] Outbox được cân nhắc cho dual-write producer-to-broker.
-- [ ] Retry có timeout, backoff, jitter, budget và DLQ.
-- [ ] Logs/traces/metrics liên kết được các chặng.
-- [ ] Test bao phủ producer, transaction, listener, registry, broker và consumer.
-- [ ] Runbook phân biệt incomplete publication, outbox backlog và broker lag.
+- [ ] The producer owns the domain transition and only emits facts that have occurred.
+- [ ] The event contract has a clear name, semantics, ID, version, and payload.
+- [ ] The publish point and transaction boundary are documented.
+- [ ] Synchronous, AFTER_COMMIT, and async listeners are distinguished.
+- [ ] The Event Publication Registry is configured according to recovery requirements.
+- [ ] Each listener only executes the responsibility of its owning module.
+- [ ] The externalization adapter and destination are clearly defined.
+- [ ] Broker routing, retention, acknowledgment, and retry have policies.
+- [ ] Consumers validate schema/version and metadata.
+- [ ] Consumers are idempotent and use an inbox/unique constraint when needed.
+- [ ] Ordering/sequencing is handled per aggregate or partition.
+- [ ] An outbox is considered for producer-to-broker dual writes.
+- [ ] Retries have timeouts, backoff, jitter, budget, and DLQ.
+- [ ] Logs/traces/metrics correlate stages across the flow.
+- [ ] Tests cover producer, transaction, listener, registry, broker, and consumer.
+- [ ] Runbooks distinguish incomplete publications, outbox backlog, and broker lag.
 
-## 22. Nguyên tắc giữ luồng event đáng tin cậy
+## 22. Principles for Keeping Event Flows Reliable
 
-Luồng từ producer đến consumer gồm nhiều boundary. Producer sở hữu sự thật nghiệp vụ và event contract; application event mechanism phân phối đến listener; Event Publication Registry theo dõi publication nội bộ; adapter externalization chuyển event thành message; broker vận chuyển; consumer xác thực contract, chống duplicate và cập nhật dữ liệu của mình.
+The flow from producer to consumer crosses multiple boundaries. The producer owns business truth and the event contract; the application event mechanism dispatches to listeners; the Event Publication Registry tracks internal publications; the externalization adapter converts events into messages; the broker transports them; the consumer validates the contract, guards against duplicates, and updates its own data.
 
-Độ tin cậy đến từ việc làm rõ transaction, delivery semantics, idempotency, ordering, retry và observability tại từng boundary. Không một annotation, registry hoặc broker đơn lẻ bảo đảm toàn bộ workflow. Khi mỗi chặng có owner, contract, trạng thái và cách phục hồi rõ ràng, application events có thể kết nối các module Spring Modulith và hệ thống bên ngoài mà vẫn giữ được ranh giới nghiệp vụ.
+Reliability comes from clarifying transactions, delivery semantics, idempotency, ordering, retries, and observability at each boundary. No single annotation, registry, or broker guarantees the entire workflow. When every stage has a clear owner, contract, state, and recovery mechanism, application events can connect Spring Modulith modules and external systems while preserving business boundaries.

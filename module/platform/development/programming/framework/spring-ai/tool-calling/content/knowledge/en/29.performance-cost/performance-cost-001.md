@@ -1,26 +1,26 @@
-# Ước lượng số lượt mô hình cho một tác vụ nhiều công cụ
+# Estimating Model Turns for a Multi-Tool Task
 
-Trong **SPRING_AI_TOOL_CALLING**, một yêu cầu của người dùng có thể khiến mô hình yêu cầu nhiều `@Tool` hoặc `ToolCallback`, ứng dụng thực thi các callback, gửi kết quả qua `ToolResponseMessage`, rồi gọi mô hình tiếp để quyết định bước sau. Khi phân tích hiệu năng và chi phí, câu hỏi quan trọng không phải chỉ là “có bao nhiêu công cụ?”, mà là:
+In **SPRING_AI_TOOL_CALLING**, a user request can cause the model to request multiple `@Tool` or `ToolCallback` instances, the application to execute the callbacks, send the results via `ToolResponseMessage`, and then call the model again to decide the next step. When analyzing performance and cost, the critical question is not simply "how many tools are there?", but:
 
-> **Mô hình phải được gọi bao nhiêu lần để nhận đủ dữ liệu, thực thi các bước phụ thuộc và tạo ra kết quả cuối?**
+> **How many times must the model be called to gather sufficient data, execute dependent steps, and produce the final result?**
 
-Ba lời gọi tool trong cùng một phản hồi của model có thể chỉ làm phát sinh một lần gọi model tiếp theo. Ngược lại, ba tool bắt buộc chạy nối tiếp có thể cần đến bốn lần gọi model. Một tool tự gọi một LLM khác, một vòng retry do lỗi hoặc một bước Tool Search có thể làm tổng số lần gọi model còn cao hơn nữa.
+Three tool calls in a single model response might trigger only one subsequent model call. Conversely, three tools that must run sequentially might require four model calls. A tool that calls another LLM itself, an error retry loop, or a Tool Search step can drive the total number of model calls even higher.
 
-Bài học giải thích cách dựng **ước lượng thấp nhất, dự báo điển hình và giới hạn vận hành**, rồi chuyển chúng thành dự báo token, tiền và độ trễ. Nội dung dựa trên cơ chế `ChatClient`, `ToolCallingAdvisor`, `ToolCallingManager` và `ToolContext` trong **Spring AI 2.x**. Một số đoạn code là ví dụ ứng dụng, không phải API framework được tạo sẵn.
+This lesson explains how to construct **a lower-bound estimate, a typical forecast, and operational limits**, and then translate them into token, cost, and latency projections. The content is based on the mechanisms of `ChatClient`, `ToolCallingAdvisor`, `ToolCallingManager`, and `ToolContext` in **Spring AI 2.x**. Some code snippets are application examples, not built-in framework APIs.
 
-## 1. Thống nhất các đơn vị đếm
+## 1. Standardizing Counting Units
 
-Trước khi tính toán, phải phân biệt ít nhất năm đơn vị.
+Before calculating, you must distinguish at least five units.
 
-| Đơn vị | Ví dụ | Có phải một model call? |
+| Unit | Example | Is it a model call? |
 |---|---|---|
-| **User turn** | Người dùng hỏi “Đơn ORD-8F31A2 giao đến đâu?” | Không; một turn có thể chứa nhiều model calls |
-| **ChatClient exchange** | Một lần gọi `chatClient.prompt().call()` | Không nhất thiết; tool loop có thể gọi model nhiều lần |
-| **Model call / model iteration** | Một request thực sự tới `ChatModel` hoặc provider | **Có** |
-| **Tool call** | Model yêu cầu `lookupInventory` với một bộ arguments | Không; ứng dụng thực thi callback |
-| **Remote API attempt** | Tool gọi REST API, retry một lần | Không, trừ khi tool tự gọi model |
+| **User turn** | User asks "Where is order ORD-8F31A2 being delivered?" | No; one turn can contain multiple model calls |
+| **ChatClient exchange** | A single call to `chatClient.prompt().call()` | Not necessarily; the tool loop can call the model multiple times |
+| **Model call / model iteration** | An actual request to `ChatModel` or the provider | **Yes** |
+| **Tool call** | The model requests `lookupInventory` with a set of arguments | No; the application executes the callback |
+| **Remote API attempt** | The tool calls a REST API and retries once | No, unless the tool itself calls a model |
 
-Ví dụ:
+Example:
 
 ~~~text
 User turn 1
@@ -28,31 +28,31 @@ User turn 1
     Model call #1 -> 2 tool calls
       Tool A -> HTTP request #1
       Tool B -> HTTP request #2, retry #3
-    Model call #2 -> trả lời
+    Model call #2 -> answer
 ~~~
 
-Trong ví dụ có một user turn, một ChatClient exchange, **hai model calls**, **hai tool calls** và **ba HTTP attempts**.
+In this example there is one user turn, one ChatClient exchange, **two model calls**, **two tool calls**, and **three HTTP attempts**.
 
-Đặc biệt, một response streaming có hàng trăm text chunks **không tương đương hàng trăm model calls**. Chunks là các phần của cùng một lần model invocation, trừ khi ứng dụng chủ động khởi tạo một model request mới.
+In particular, a streaming response with hundreds of text chunks **does not equal hundreds of model calls**. Chunks are parts of the same model invocation, unless the application actively initiates a new model request.
 
-## 2. Vòng tool calling cơ bản trong Spring AI
+## 2. The Basic Tool Calling Loop in Spring AI
 
-Trong Spring AI 2.x, `ChatClient` mặc định có `ToolCallingAdvisor` điều phối vòng gọi tool. Quy trình:
+In Spring AI 2.x, `ChatClient` defaults to having `ToolCallingAdvisor` orchestrate the tool-calling loop. Flow:
 
 ~~~mermaid
 flowchart TD
     A[User request + tool definitions] --> B[Model call #1]
-    B --> C{Phản hồi chứa tool calls?}
-    C -- Không --> Z[Trả câu trả lời]
-    C -- Có --> D[ToolCallingManager thực thi ToolCallback]
-    D --> E[Thêm AssistantMessage và ToolResponseMessage vào history]
-    E --> F[Model call tiếp theo]
+    B --> C{Response contains tool calls?}
+    C -- No --> Z[Return answer]
+    C -- Yes --> D[ToolCallingManager executes ToolCallback]
+    D --> E[Append AssistantMessage and ToolResponseMessage to history]
+    E --> F[Next model call]
     F --> C
 ~~~
 
-Mỗi khi model trả một hoặc nhiều tool calls, advisor thực thi những yêu cầu đó, bổ sung kết quả vào lịch sử rồi gọi model tiếp, trừ trường hợp kết thúc sớm như `returnDirect`, chờ xác nhận hoặc dừng do giới hạn/lỗi.
+Whenever the model returns one or more tool calls, the advisor executes those requests, appends the results to history, and then calls the model again, except in early-termination cases such as `returnDirect`, waiting for confirmation, or stopping due to limits/errors.
 
-Ví dụ một tool tra cứu trạng thái:
+Example of a status lookup tool:
 
 ~~~java
 public class OrderTools {
@@ -66,12 +66,12 @@ public class OrderTools {
     @Tool(
         name = "get_order_status",
         description = """
-            Tra cứu trạng thái đơn hàng mà người dùng có quyền xem.
-            Không dùng để hủy đơn hoặc thay đổi thông tin.
+            Look up the order status that the user is authorized to view.
+            Do not use to cancel an order or modify information.
             """
     )
     public OrderStatusResult status(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order number")
             String orderNumber,
             ToolContext toolContext) {
 
@@ -83,77 +83,77 @@ public class OrderTools {
 }
 ~~~
 
-Gọi từ `ChatClient`:
+Calling it from `ChatClient`:
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-    .user("Cho tôi biết ORD-8F31A2 đang ở đâu.")
+    .user("Tell me where ORD-8F31A2 currently is.")
     .tools(orderTools)
     .toolContext(Map.of("actor", serverAuthenticatedActor))
     .call()
     .chatResponse();
 ~~~
 
-Mô hình chỉ thấy tool definition và những arguments nó được phép đề xuất. Danh tính/tenant trong `ToolContext` phải đến từ server, không phải JSON của model. Quyền thực thi được kiểm tra tại `OrderService` ngay cả khi model chọn tool hợp lý.
+The model only sees the tool definition and the arguments it is allowed to propose. Identity/tenant data in `ToolContext` must come from the server, not from model JSON. Execution permissions are checked in `OrderService` even when the model selects a reasonable tool.
 
-Một sơ đồ đơn giản không cho biết chắc chắn số lần gọi: model có thể trả lời luôn, gọi tool một lần, gọi nhiều tool trong một phản hồi hoặc tiếp tục yêu cầu tool khác sau khi nhận kết quả.
+A simple diagram does not tell you the exact number of calls: the model might answer immediately, call a tool once, call multiple tools in one response, or keep requesting additional tools after receiving results.
 
-## 3. Công thức nền: một lần model đầu và các vòng quay lại
+## 3. Baseline Formula: Initial Model Call and Return Rounds
 
-Đặt:
+Let:
 
-- `M`: tổng số **model calls trực tiếp** trong một ChatClient exchange.
-- `B`: số **batch tool result** mà ứng dụng đã gửi trở lại model để tiếp tục.
-- `T`: tổng số tool calls được thực thi trong exchange.
-- `Kᵢ`: số tool calls trong batch thứ `i`.
+- `M`: total **direct model calls** in a ChatClient exchange.
+- `B`: number of **tool result batches** that the application sent back to the model to continue.
+- `T`: total tool calls executed in the exchange.
+- `Kᵢ`: number of tool calls in batch `i`.
 
-Nếu mô hình chỉ tạo tool-call responses trong `B` vòng và cuối cùng trả một phản hồi không còn tool call, không có retry hay model phụ:
+If the model only produces tool-call responses in `B` rounds and finally returns a response with no remaining tool calls, with no retries or auxiliary models:
 
 ~~~text
 M = B + 1
 
-T = Σ Kᵢ, i từ 1 đến B
+T = Σ Kᵢ, i from 1 to B
 ~~~
 
-**Không có công thức chung `M = T + 1`.** Công thức đó chỉ đúng trong trường hợp mỗi vòng model gọi đúng một tool, kết quả luôn được gửi trở lại và cần một model call cuối để tổng hợp.
+**There is no general formula `M = T + 1`.** That formula only holds when the model calls exactly one tool per round, the result is always sent back, and one final model call is needed to synthesize.
 
-Ví dụ:
+Examples:
 
-| Cách diễn ra | T (tool calls) | B (batch quay lại model) | M (model calls) |
+| How it unfolds | T (tool calls) | B (batches returned to model) | M (model calls) |
 |---|---:|---:|---:|
-| Model trả lời không dùng tool | 0 | 0 | 1 |
-| Một tool, rồi trả lời | 1 | 1 | 2 |
-| Hai tool trong **cùng một model response**, rồi trả lời | 2 | 1 | 2 |
-| Ba tool độc lập trong một batch | 3 | 1 | 2 |
-| Ba tool phụ thuộc, mỗi vòng một tool | 3 | 3 | 4 |
-| Năm tool, chia hai batch | 5 | 2 | 3 |
+| Model answers without tools | 0 | 0 | 1 |
+| One tool, then answer | 1 | 1 | 2 |
+| Two tools in the **same model response**, then answer | 2 | 1 | 2 |
+| Three independent tools in one batch | 3 | 1 | 2 |
+| Three dependent tools, one tool per round | 3 | 3 | 4 |
+| Five tools, split into two batches | 5 | 2 | 3 |
 
-Bảng phản ánh **kịch bản giả định** và không cam kết một model/provider luôn tạo được multi-tool response. Khả năng gọi nhiều tool trong cùng phản hồi phụ thuộc provider, model, cấu hình tool calling và nội dung yêu cầu.
+This table reflects **hypothetical scenarios** and does not guarantee that a model/provider will always produce a multi-tool response. The ability to call multiple tools in the same response depends on the provider, model, tool-calling configuration, and request content.
 
-### Khi công thức cần điều chỉnh
+### When the Formula Needs Adjustment
 
-- `returnDirect=true` có thể kết thúc ngay sau tool mà **không cần model call tổng hợp**.
-- Có bước gọi model chỉ để tìm tool, xác thực đầu ra hoặc tự đánh giá: cộng thêm các model calls đó.
-- Có retry ở tầng model/HTTP provider: tính thêm những lần thực sự gửi request.
-- Một tool tự gọi `ChatModel`/embedding model: tính như **model calls lồng nhau**, không nhầm với vòng `ToolCallingAdvisor` bên ngoài.
-- Bị chặn ở bước xác nhận, hạn mức hoặc lỗi: có thể dừng mà không có câu trả lời cuối.
+- `returnDirect=true` can terminate immediately after the tool **without needing a final synthesis model call**.
+- There is a model call step solely to search for tools, validate output, or self-evaluate: add those model calls.
+- There are retries at the model/HTTP provider layer: count the requests actually sent.
+- A tool calls a `ChatModel`/embedding model itself: count these as **nested model calls**, not confused with the outer `ToolCallingAdvisor` loop.
+- Blocked at a confirmation step, quota limit, or error: may stop without a final answer.
 
-Vì vậy, nên biểu diễn M theo **sự kiện thực tế**, còn `B + 1` là ước lượng cấu trúc của vòng bình thường.
+Therefore, M should be expressed in terms of **actual events**, while `B + 1` is the structural estimate of a normal loop.
 
-## 4. Hai tool độc lập: có thể gom vào cùng phản hồi
+## 4. Two Independent Tools: Can Be Batched into the Same Response
 
-Giả sử người dùng hỏi:
+Suppose the user asks:
 
-> “Còn bao nhiêu sản phẩm SKU-100 ở Hà Nội và phí giao đến Đà Nẵng là bao nhiêu?”
+> "How many units of SKU-100 are left in Hanoi and what is the shipping fee to Da Nang?"
 
-Hai tool:
+Two tools:
 
 ~~~text
 lookup_inventory(sku, warehouse)
 estimate_shipping(sku, destination)
 ~~~
 
-Nếu hai đầu vào đều có sẵn và mỗi tool không cần kết quả của tool kia, model **có thể** đề xuất cả hai trong một phản hồi:
+If both inputs are available and neither tool needs the other's result, the model **can** propose both in a single response:
 
 ~~~mermaid
 sequenceDiagram
@@ -163,21 +163,21 @@ sequenceDiagram
     participant I as Inventory tool
     participant S as Shipping tool
 
-    U->>M: Hỏi tồn kho và phí ship
+    U->>M: Ask for inventory and shipping fee
     M-->>A: Model call #1 -> 2 tool calls
     A->>I: lookup_inventory
     A->>S: estimate_shipping
     I-->>A: inventory result
     S-->>A: shipping result
-    A->>M: Model call #2 với cả 2 kết quả
-    M-->>U: Câu trả lời cuối
+    A->>M: Model call #2 with both results
+    M-->>U: Final answer
 ~~~
 
-Khi đó `T=2` nhưng `M=2`.
+In that case `T=2` but `M=2`.
 
-Tuy vậy, **một batch tool call không có nghĩa hai callback chắc chắn chạy song song ở runtime**. Việc thực thi song song/tuần tự còn tùy `ToolCallingManager`, cấu hình executor, khả năng thread-safe của callback và chính sách nghiệp vụ. Về số model calls, hai kết quả vẫn có thể được gộp để đưa vào lần gọi model kế tiếp.
+However, **a batch of tool calls does not mean the two callbacks are guaranteed to run in parallel at runtime**. Parallel/sequential execution still depends on `ToolCallingManager`, executor configuration, callback thread-safety, and business policy. In terms of model call count, both results can still be combined and passed into the next model call.
 
-Nếu model chỉ đề xuất `lookup_inventory` ở lần đầu rồi, sau khi nhận dữ liệu, mới nhớ gọi `estimate_shipping`:
+If the model only proposes `lookup_inventory` on the first turn and then, after receiving the data, remembers to call `estimate_shipping`:
 
 ~~~text
 Model #1 -> lookup_inventory
@@ -185,56 +185,56 @@ Model #2 -> estimate_shipping
 Model #3 -> final answer
 ~~~
 
-Khi đó **hai tool vẫn như cũ nhưng M tăng từ 2 lên 3**. Đây là lý do cần đo trên tập câu hỏi thực tế thay vì suy từ số tool được đăng ký.
+Then **the two tools are unchanged, yet M increases from 2 to 3**. This is why you must measure on a realistic question set rather than inferring from the number of registered tools.
 
-## 5. Công cụ có phụ thuộc: số tầng quyết định số vòng tối thiểu
+## 5. Tools with Dependencies: Layers Determine Minimum Rounds
 
-Một tác vụ có thể chứa các phụ thuộc dữ liệu:
+A task can contain data dependencies:
 
 ~~~text
 A: get_customer_order(orderNumber)
-B: get_shipment_tracking(shipmentId lấy từ A)
-C: estimate_delivery(trackingEvents lấy từ B)
+B: get_shipment_tracking(shipmentId from A)
+C: estimate_delivery(trackingEvents from B)
 ~~~
 
-Không thể gọi B nếu chưa biết `shipmentId`, và không thể gọi C nếu chưa có `trackingEvents`. Dù ba callback đều tồn tại sẵn, mô hình thông thường cần ba batch riêng:
+B cannot be called without knowing `shipmentId`, and C cannot be called without `trackingEvents`. Even though all three callbacks already exist, the model typically needs three separate batches:
 
 ~~~mermaid
 flowchart TD
-    A[Model #1: chọn get_customer_order] --> B[Tool A: trả shipmentId]
-    B --> C[Model #2: chọn get_shipment_tracking]
-    C --> D[Tool B: trả trackingEvents]
-    D --> E[Model #3: chọn estimate_delivery]
-    E --> F[Tool C: trả ETA]
-    F --> G[Model #4: tổng hợp câu trả lời]
+    A[Model #1: choose get_customer_order] --> B[Tool A: returns shipmentId]
+    B --> C[Model #2: choose get_shipment_tracking]
+    C --> D[Tool B: returns trackingEvents]
+    D --> E[Model #3: choose estimate_delivery]
+    E --> F[Tool C: returns ETA]
+    F --> G[Model #4: synthesize answer]
 ~~~
 
-Định nghĩa `D` là số **tầng phụ thuộc tool** trên đường dài nhất trong đồ thị không chu trình, tính theo những tầng cần có vòng model riêng. Với những điều kiện lý tưởng:
+Define `D` as the number of **tool dependency layers** on the longest path in a directed acyclic graph, counted by the layers that require separate model rounds. Under ideal conditions:
 
 ~~~text
 M_min ≈ D + 1
 ~~~
 
-Điều kiện của công thức:
+Conditions for the formula:
 
-1. Model có thể biết trước công cụ cần gọi khi đầu vào tương ứng đã sẵn.
-2. Các công cụ cùng tầng được model yêu cầu trong một phản hồi.
-3. Không có retry, verification call, tool-search round hoặc mô hình phụ.
-4. Tool results được gửi lại cho model sau từng tầng.
-5. Có một model call cuối để trả lời.
+1. The model can identify which tool to call once the corresponding inputs are ready.
+2. Tools in the same layer are requested by the model in a single response.
+3. There are no retries, verification calls, tool-search rounds, or auxiliary models.
+4. Tool results are sent back to the model after each layer.
+5. There is one final model call to answer.
 
-Với ba tool nối tiếp: `D=3` nên `M_min=4`. Với năm tool độc lập: `D=1` nên `M_min=2`.
+With three sequential tools: `D=3`, so `M_min=4`. With five independent tools: `D=1`, so `M_min=2`.
 
-**Đây là giới hạn cấu trúc trong một thiết kế đã biết đồ thị**, không phải bảo đảm model luôn chọn tối ưu. Nếu mô hình chia nhỏ các tool độc lập, số lần gọi có thể cao hơn. Nếu application service tự gộp nhiều thao tác vào một tool nghiệp vụ, số tầng mô hình nhìn thấy có thể giảm, dù số remote API calls phía dưới không giảm.
+**This is a structural bound for a design with a known graph**, not a guarantee that the model will always choose optimally. If the model splits independent tools, the call count can be higher. If an application service consolidates multiple operations into one business tool, the number of layers the model sees can decrease, even though the underlying remote API calls do not decrease.
 
-## 6. Đồ thị fan-out / fan-in: ví dụ thực tế
+## 6. Fan-Out / Fan-In Graph: Practical Example
 
-Xét workflow xác định có nên ưu đãi giao hàng:
+Consider a workflow to determine whether to offer a shipping discount:
 
-- A — `lookupInventory`: lấy số lượng tồn.
-- B — `estimateShipping`: lấy phí giao.
-- C — `evaluateFulfillment`: cần dữ liệu từ cả A và B.
-- D — Model tổng hợp câu trả lời.
+- A — `lookupInventory`: retrieves stock quantity.
+- B — `estimateShipping`: retrieves shipping fee.
+- C — `evaluateFulfillment`: requires data from both A and B.
+- D — Model synthesizes the answer.
 
 ~~~mermaid
 flowchart TD
@@ -247,15 +247,15 @@ flowchart TD
     C --> M3[Model call #3: final answer]
 ~~~
 
-Đồ thị tool có ba node nhưng chỉ hai tầng:
+The tool graph has three nodes but only two layers:
 
 ~~~text
-Tầng tool #1: A và B — độc lập
-Tầng tool #2: C — phụ thuộc cả A và B
-Final: model trả lời
+Tool layer #1: A and B — independent
+Tool layer #2: C — depends on both A and B
+Final: model answers
 ~~~
 
-Do đó dự báo lý tưởng:
+Hence the ideal forecast:
 
 ~~~text
 D = 2
@@ -263,7 +263,7 @@ T = 3
 M_min = D + 1 = 3
 ~~~
 
-Một cách thực thi kém hiệu quả hơn:
+A less efficient execution:
 
 ~~~text
 Model #1 -> A
@@ -272,144 +272,144 @@ Model #3 -> C
 Model #4 -> final
 ~~~
 
-`M=4` dù không có yêu cầu nghiệp vụ mới. Khi thấy số lần gọi tăng, cần điều tra **model không batch tool độc lập** hay **nghiệp vụ thực sự phát sinh dependency mới**.
+`M=4` even though no new business requirement arose. When you see the call count increase, you need to investigate whether **the model failed to batch independent tools** or **the business logic actually introduced a new dependency**.
 
-### Không ép mọi thứ vào một tool khổng lồ
+### Do Not Force Everything into One Giant Tool
 
-Một tool composite như `answer_everything` có thể giảm số vòng model nhưng làm schema lớn, che mờ quyền, khó test và khó retry từng phần. Hợp nhất ở application service khi đó là **một workflow nghiệp vụ có hợp đồng rõ**, không phải endpoint cho phép mô hình gọi API hoặc SQL tùy ý.
+A composite tool such as `answer_everything` can reduce model rounds, but it bloats the schema, obscures permissions, and makes testing and partial retries difficult. Consolidate in the application service when it represents **a business workflow with a clear contract**, not an endpoint that lets the model call arbitrary APIs or SQL.
 
-## 7. Xác lập ba kịch bản ước lượng trước khi triển khai
+## 7. Establish Three Estimation Scenarios Before Deployment
 
-Không nên báo một số “chắc chắn sẽ có 3 model calls” cho một tác vụ model-driven.
+You should not report a fixed number like "there will definitely be 3 model calls" for a model-driven task.
 
-| Kịch bản | Giả định | Ý nghĩa |
+| Scenario | Assumptions | Meaning |
 |---|---|---|
-| **Best case** | Model batch tất cả tool độc lập, không lỗi, không tìm lại tool | Gần `D+1` |
-| **Typical case** | Dựa trên dữ liệu thực tế: một số tool được tách batch, có tỷ lệ retry hợp lý | Dùng cho capacity/cost forecast |
-| **Stress case** | Tool lỗi, model chọn sai, truy vấn lại, catalog lớn hoặc provider chậm | Dùng cho guardrail và cảnh báo |
+| **Best case** | Model batches all independent tools, no errors, no tool re-lookup | Close to `D+1` |
+| **Typical case** | Based on real data: some tools are split across batches, reasonable retry rate | Used for capacity/cost forecast |
+| **Stress case** | Tool failures, wrong tool selection, re-querying, large catalog, or slow provider | Used for guardrails and alerts |
 
-Cho tác vụ có năm tool với hai tầng phụ thuộc:
+For a task with five tools and two dependency layers:
 
 ~~~text
-Best case:     M = 3 (2 batch + final)
-Typical case:  M = 4 hoặc 5 (mô hình tách thêm batch)
-Stress case:   M có thể cao hơn do lỗi, tìm lại, retry
+Best case:     M = 3 (2 batches + final)
+Typical case:  M = 4 or 5 (model splits into extra batches)
+Stress case:   M can be higher due to errors, re-lookups, retries
 ~~~
 
-“Stress case” chỉ trở thành upper bound hữu hạn nếu application layer đặt **giới hạn model iterations**, retry và timeout. Giới hạn số tool calls **không hoàn toàn tương đương** giới hạn model calls: những model request cho validation, routing hoặc retry không có tool vẫn tiêu tiền.
+The "Stress case" only becomes a finite upper bound if the application layer sets **limits on model iterations**, retries, and timeouts. Limiting the number of tool calls **is not strictly equivalent** to limiting model calls: model requests for validation, routing, or retries without tools still cost money.
 
-## 8. Vì sao catalog nhiều tool ảnh hưởng số lần gọi?
+## 8. Why Does a Large Tool Catalog Affect Call Count?
 
-Tool catalog lớn làm tăng số ứng viên mô hình phải lựa chọn:
+A large tool catalog increases the number of candidates the model must choose from:
 
-- Các tool có tên hoặc mô tả gần nhau khiến model chọn sai, sau đó cần tool khác.
-- Schema quá dài chiếm input tokens ở mỗi model iteration.
-- Một tool tổng quát có nhiều arguments khiến model thử nhiều bộ arguments.
-- Nhiều tool cùng tên từ local/MCP có thể gây xung đột.
-- Có thể cần bước discovery/tool search trước khi chọn callback cụ thể.
+- Tools with similar names or descriptions cause the model to pick the wrong one and then need another tool.
+- Overly long schemas consume input tokens on every model iteration.
+- A generic tool with many arguments causes the model to try multiple argument sets.
+- Multiple tools with the same name from local/MCP sources can cause conflicts.
+- A discovery/tool-search step may be needed before choosing a specific callback.
 
-Việc tinh giản catalog có thể giảm cả **chi phí trên mỗi model call** và **số lần gọi do lựa chọn sai**, nhưng không phải công cụ ít nhất luôn tốt nhất: bỏ mất tool cần thiết sẽ khiến task thất bại hoặc lặp tìm kiếm.
+Trimming the catalog can reduce both **cost per model call** and **calls caused by wrong selections**, though fewer tools is not always better: omitting a necessary tool will cause the task to fail or loop in searches.
 
-Trong Spring AI 2.1.x, `ToolSearchToolCallingAdvisor` có thể dùng progressive disclosure: mô hình gọi tool tìm kiếm trước rồi mới thấy các definitions liên quan. Cách này giảm context bloat nhưng **có thể thêm một model/tool-search round**.
+In Spring AI 2.1.x, `ToolSearchToolCallingAdvisor` can use progressive disclosure: the model calls a search tool first and only then sees relevant definitions. This reduces context bloat, though it **may add a model/tool-search round**.
 
-Ví dụ dự báo:
+Forecast example:
 
 ~~~text
-Không dùng Tool Search:
-  Model #1 chọn lookupInventory
-  Model #2 trả lời
+Without Tool Search:
+  Model #1 picks lookupInventory
+  Model #2 answers
   -> M = 2
 
-Dùng Tool Search:
-  Model #1 gọi toolSearchTool
-  Model #2 chọn lookupInventory
-  Model #3 trả lời
+With Tool Search:
+  Model #1 calls toolSearchTool
+  Model #2 picks lookupInventory
+  Model #3 answers
   -> M = 3
 ~~~
 
-Một request khác với 80 tool definitions có thể giảm đáng kể token input khi dùng Tool Search dù thêm một round. Phải đo cả **total input tokens, task completion và latency**, không chỉ `M`.
+Another request with 80 tool definitions might significantly reduce total input tokens when using Tool Search despite adding one round. You must measure **total input tokens, task completion, and latency** together, not just `M`.
 
-## 9. Return-direct có thể bỏ vòng tổng hợp cuối
+## 9. Return-Direct Can Skip the Final Synthesis Round
 
-Mặc định tool result được gửi trở lại model để model tạo câu trả lời. Với tool có output chính là kết quả người dùng cần và đã được kiểm tra an toàn, có thể dùng `returnDirect = true`:
+By default, the tool result is sent back to the model so the model can generate the response. For a tool whose output is already the exact result the user needs and has been safety-checked, `returnDirect = true` can be used:
 
 ~~~java
 @Tool(
     name = "get_public_exchange_rate",
-    description = "Trả kết quả tỷ giá đã chuẩn hóa.",
+    description = "Return normalized exchange rate result.",
     returnDirect = true
 )
 public ExchangeRateResult rate(
-        @ToolParam(description = "Mã tiền tệ gốc")
+        @ToolParam(description = "Base currency code")
         String base,
-        @ToolParam(description = "Mã tiền tệ đích")
+        @ToolParam(description = "Target currency code")
         String target) {
 
     return exchangeRateService.lookup(base, target);
 }
 ~~~
 
-Kịch bản một tool:
+Single-tool scenario:
 
 ~~~text
-Mặc định:
-  Model #1 -> yêu cầu tool
-  Tool -> kết quả
-  Model #2 -> diễn giải
+Default:
+  Model #1 -> requests tool
+  Tool -> result
+  Model #2 -> interprets
   M = 2
 
 returnDirect:
-  Model #1 -> yêu cầu tool
-  Tool -> kết quả trả thẳng caller
+  Model #1 -> requests tool
+  Tool -> result returned directly to caller
   M = 1
 ~~~
 
-Đó là một cách **giảm model round-trip**, nhưng kết quả trực tiếp phải có định dạng mà caller hiểu, không chứa field nhạy cảm, đã qua validation và authorization. Không dùng `returnDirect` để bỏ qua bước kiểm tra nghiệp vụ hoặc xác nhận thao tác rủi ro.
+This is one way to **reduce model round-trips**, but the direct result must be in a format the caller understands, contain no sensitive fields, and have passed validation and authorization. Do not use `returnDirect` to bypass business checks or confirmation for risky operations.
 
-**Lưu ý nhiều tool trong một batch:** Spring AI chỉ xử lý return-direct theo hướng kết thúc nếu **tất cả** những tool được gọi trong cùng iteration đều có metadata return-direct. Nếu batch còn một tool cần mô hình tổng hợp, vòng tiếp tục.
+**Note on multiple tools in one batch:** Spring AI only treats return-direct as terminating if **all** tools called in the same iteration have return-direct metadata. If the batch still includes a tool that requires model synthesis, the loop continues.
 
-## 10. Khi lỗi tool khiến model gọi thêm vòng
+## 10. When Tool Errors Cause the Model to Add Extra Rounds
 
-Tool calling không chỉ gồm đường thành công. Những nhánh phát sinh:
+Tool calling is not just the happy path. Branching events:
 
-| Sự kiện | Có thể ảnh hưởng M thế nào? | Cần kiểm soát |
+| Event | How can it affect M? | What to control |
 |---|---|---|
-| Tool trả kết quả hợp lệ | Mô hình có thể tổng hợp ở vòng kế | Không bắt buộc thêm vòng khác |
-| Arguments model sai schema | Model có thể sửa arguments rồi thử lại | Validation, số lần thử |
-| Tool timeout | Retry ở gateway hoặc model đổi tool | Timeout, backoff, idempotency |
-| Tool trả lỗi nghiệp vụ | Model có thể giải thích ngay hoặc gọi công cụ khác | Phân loại lỗi, giới hạn |
-| Tool không có quyền | Không được thực thi trái quyền; có thể trả từ chối | Authorization theo actor/tài nguyên |
-| Bị rate limit | Có thể chờ hoặc thay phương án | Retry budget, provider quota |
-| Tool name không tồn tại | Model có thể chọn lại nếu app cho phép | Allowlist và catalog quality |
-| Tool result quá dài | Tăng prompt của vòng tiếp theo | Cắt dữ liệu có cấu trúc, pagination |
+| Tool returns valid result | Model can synthesize on the next round | No additional rounds required |
+| Model arguments fail schema | Model may fix arguments and retry | Validation, attempt limits |
+| Tool timeout | Retry in gateway or model switches tool | Timeout, backoff, idempotency |
+| Tool returns business error | Model may explain immediately or call another tool | Error classification, limits |
+| Tool lacks permission | Must not execute without authorization; may return denial | Actor/resource authorization |
+| Rate limited | May wait or switch approach | Retry budget, provider quota |
+| Tool name does not exist | Model may re-select if app allows | Allowlist and catalog quality |
+| Tool result too long | Increases prompt size of next round | Structured truncation, pagination |
 
-Ví dụ một tool bắt buộc nhưng model thử arguments sai:
+Example of a required tool where the model tries invalid arguments:
 
 ~~~text
 Model #1 -> lookupInventory({"sku":"??"})
 Tool result -> INVALID_SKU
 Model #2 -> lookupInventory({"sku":"SKU-100"})
 Tool result -> 18
-Model #3 -> trả lời
+Model #3 -> answer
 ~~~
 
-Một tool nghiệp vụ vẫn có thể bị gọi hai lần, còn `M=3` thay vì `M=2`.
+One business tool still ends up called twice, and `M=3` instead of `M=2`.
 
-Không nên tự động retry mọi lỗi. Với tool có side effect như hủy đơn hoặc hoàn tiền, lặp thực thi có thể gây giao dịch trùng. Hãy đặt kiểm tra quyền tại callback/application service, dùng idempotency khi cần và không gửi stack trace hoặc secrets trở lại model.
+You should not automatically retry every error. For tools with side effects such as canceling an order or issuing a refund, repeated execution can cause duplicate transactions. Place permission checks in the callback/application service, use idempotency when needed, and do not send stack traces or secrets back to the model.
 
-## 11. Phân biệt retry model với retry REST/SDK
+## 11. Distinguishing Model Retries from REST/SDK Retries
 
-Ví dụ:
+Example:
 
 ~~~text
-Model #1 -> gọi calculateShipping
+Model #1 -> calls calculateShipping
   Tool calculateShipping:
     HTTP attempt 1 -> timeout
     HTTP attempt 2 -> 200
-Model #2 -> trả lời
+Model #2 -> answer
 ~~~
 
-Nếu cả hai HTTP attempts đều diễn ra **bên trong một tool execution** và tool cuối cùng trả dữ liệu thành công:
+If both HTTP attempts occur **inside a single tool execution** and the tool eventually returns data successfully:
 
 ~~~text
 Model calls = 2
@@ -417,42 +417,42 @@ Tool calls = 1
 HTTP attempts = 2
 ~~~
 
-Một retry HTTP không tự tạo model call. Ngược lại, nếu lỗi được đóng gói thành tool response rồi model yêu cầu gọi lại:
+An HTTP retry does not create a model call by itself. Conversely, if the error is packaged as a tool response and the model requests another call:
 
 ~~~text
 Model #1 -> calculateShipping
 Tool -> TIMEOUT
 Model #2 -> calculateShipping
 Tool -> OK
-Model #3 -> trả lời
+Model #3 -> answer
 ~~~
 
-Khi đó `M=3` và `T=2`.
+Then `M=3` and `T=2`.
 
-Kế hoạch capacity cần đếm đúng cấp độ. Tại dashboard, dùng tách `model_call_attempt`, `tool_call` và `remote_attempt` để không quy nhầm chi phí vendor hoặc latency sang model.
+Capacity planning needs to count at the right level. On dashboards, separate `model_call_attempt`, `tool_call`, and `remote_attempt` so vendor cost or latency is not misattributed to the model.
 
-## 12. Confirmation và giới hạn có thể dừng vòng giữa chừng
+## 12. Confirmation and Limits Can Stop the Loop Mid-Way
 
-Các tool làm thay đổi trạng thái như `cancel_order` hoặc `refund_payment` có thể yêu cầu xác nhận người dùng. Trong Spring AI 2.1.x, `ToolCallingManager` có cơ chế confirmation trước khi thực thi.
+State-changing tools like `cancel_order` or `refund_payment` may require user confirmation. In Spring AI 2.1.x, `ToolCallingManager` has a confirmation mechanism before execution.
 
-Một luồng ví dụ:
+An example flow:
 
 ~~~text
-Model #1 -> đề xuất cancel_order
-ToolCallingManager -> yêu cầu xác nhận, chưa thực thi
-Ứng dụng -> hiển thị yêu cầu phê duyệt
-Người dùng -> cho phép/từ chối
-Ứng dụng -> hoàn tất quá trình theo policy
-Model có thể được gọi tiếp ở một exchange sau đó
+Model #1 -> proposes cancel_order
+ToolCallingManager -> requests confirmation, has not executed yet
+Application -> displays approval prompt
+User -> approves/rejects
+Application -> completes process according to policy
+Model may be called again in a subsequent exchange
 ~~~
 
-Điểm quan trọng: **thời gian chờ người dùng không phải latency của ChatModel**, và việc resume có thể trở thành một ChatClient exchange mới. Hãy thống nhất `turnId`/workflow attempt để đo tổng quy trình mà không nhầm mỗi resume là một model call của lượt trước.
+Important point: **user wait time is not ChatModel latency**, and resuming may become a new ChatClient exchange. Standardize on a `turnId`/workflow attempt to measure the whole process without miscounting each resume as a model call from the previous turn.
 
-Nếu tool vượt hạn mức, vòng có thể dừng sớm với lỗi; số model calls quan sát được lúc đó nhỏ hơn forecast của đường thành công, nhưng **task đã thất bại**. Vì vậy, mục tiêu tối ưu không phải chỉ giảm số model calls bằng mọi cách.
+If a tool exceeds a limit, the loop can terminate early with an error; the observed model calls will then be lower than the happy-path forecast, but **the task failed**. Therefore, optimization should not aim to minimize model calls at all costs.
 
-## 13. Streaming: nhiều chunk vẫn chỉ là một model iteration
+## 13. Streaming: Many Chunks Are Still One Model Iteration
 
-Hai cách gọi:
+Two ways to invoke:
 
 ~~~java
 String answer = chatClient.prompt()
@@ -468,29 +468,29 @@ Flux<String> chunks = chatClient.prompt()
     .content();
 ~~~
 
-Ở chế độ streaming:
+In streaming mode:
 
-- Một model iteration có thể phát nhiều `ChatClientResponse` chunks.
-- Tool-call arguments có thể được phát từng fragment, chưa phải JSON hoàn chỉnh.
-- `ToolCallingAdvisor` tổng hợp đủ thông tin cần thiết trước khi chạy tool.
-- Sau tool results, advisor có thể mở một model iteration mới để stream nội dung tiếp.
-- Số chunk hoặc số subscription không phải số vòng tool, trừ khi resubscription thực sự tạo request mới.
+- One model iteration can emit many `ChatClientResponse` chunks.
+- Tool-call arguments may be emitted in fragments, not yet complete JSON.
+- `ToolCallingAdvisor` aggregates sufficient information before running the tool.
+- After tool results, the advisor can open a new model iteration to stream further content.
+- The number of chunks or subscriptions is not the number of tool rounds, unless resubscription actually creates a new request.
 
-Không đếm model calls bằng `doOnNext(chunk -> counter.increment())`. Cách đó đo **chunks**, không đo calls.
+Do not count model calls with `doOnNext(chunk -> counter.increment())`. That measures **chunks**, not calls.
 
-Cũng không gọi `collectList().block()` trong advisor chỉ để dễ đếm: nó làm mất streaming, thêm memory usage và có thể block event-loop.
+Also do not call `collectList().block()` inside an advisor just to make counting easier: it defeats streaming, adds memory usage, and can block the event loop.
 
-Khi client hủy stream, model call có thể đã bắt đầu và bị tính phí; tool có side effect có thể đã thực thi xong. Hãy ghi kết quả `cancelled`/`partial` với usage quality phù hợp, không mặc định chi phí bằng 0.
+When a client cancels a stream, the model call may already have started and been billed; a tool with side effects may already have finished executing. Record `cancelled`/`partial` outcomes with appropriate usage quality instead of assuming cost is 0.
 
-## 14. Ước lượng độ trễ từ các tầng phụ thuộc
+## 14. Estimating Latency from Dependency Layers
 
-Gọi:
+Let:
 
-- `L_model,i`: độ trễ model call thứ `i`.
-- `L_toolBatch,j`: thời gian chờ hoàn tất batch tool thứ `j`.
-- `L_overhead`: serialization, network, advisor, queue và xử lý nội bộ khác.
+- `L_model,i`: latency of the `i`-th model call.
+- `L_toolBatch,j`: time waiting for the `j`-th tool batch to complete.
+- `L_overhead`: serialization, network, advisor, queue, and other internal processing.
 
-Nếu các model iterations và các batch tool lần lượt nối tiếp, ước lượng thô:
+If model iterations and tool batches run sequentially one after another, a rough estimate is:
 
 ~~~text
 L_total ≈ Σ L_model,i
@@ -498,60 +498,60 @@ L_total ≈ Σ L_model,i
         + L_overhead
 ~~~
 
-Với một batch gồm các tool độc lập:
+For a batch of independent tools:
 
 ~~~text
-Nếu thực thi song song thật:
+If executed truly in parallel:
 L_toolBatch ≈ max(L_tool_1, ..., L_tool_k) + overhead
 
-Nếu thực thi tuần tự:
+If executed sequentially:
 L_toolBatch ≈ Σ L_tool_i + overhead
 ~~~
 
-**Đừng giả định runtime luôn song song.** Độ trễ phụ thuộc executor, thread pool, giới hạn provider, dependency và transaction. Cần đo trực tiếp `ToolCallingManager`/tool callbacks.
+**Do not assume runtime is always parallel.** Latency depends on the executor, thread pool, provider limits, dependencies, and transactions. You need to measure `ToolCallingManager`/tool callbacks directly.
 
-### Ví dụ giả định
+### Hypothetical Example
 
-Workflow A + B trước C, với:
-
-~~~text
-Model #1: 0,7 giây
-Tool A:   0,3 giây
-Tool B:   0,9 giây
-Model #2: 0,8 giây
-Tool C:   0,4 giây
-Model #3: 0,9 giây
-~~~
-
-Nếu A và B thực sự chạy song song:
+Workflow A + B before C, with:
 
 ~~~text
-L ≈ (0,7 + 0,8 + 0,9)
-  + max(0,3; 0,9)
-  + 0,4
-  = 3,7 giây + overhead
+Model #1: 0.7 seconds
+Tool A:   0.3 seconds
+Tool B:   0.9 seconds
+Model #2: 0.8 seconds
+Tool C:   0.4 seconds
+Model #3: 0.9 seconds
 ~~~
 
-Nếu A và B chạy tuần tự trong cùng batch:
+If A and B actually run in parallel:
 
 ~~~text
-L ≈ 2,4 + (0,3 + 0,9) + 0,4
-  = 4,0 giây + overhead
+L ≈ (0.7 + 0.8 + 0.9)
+  + max(0.3, 0.9)
+  + 0.4
+  = 3.7 seconds + overhead
 ~~~
 
-Số model calls ở cả hai trường hợp vẫn là **3**. Vì vậy, tối ưu song song có thể cải thiện latency nhưng **không nhất thiết giảm số model calls**.
+If A and B run sequentially in the same batch:
 
-## 15. Ước lượng token: prompt tăng sau mỗi tool result
+~~~text
+L ≈ 2.4 + (0.3 + 0.9) + 0.4
+  = 4.0 seconds + overhead
+~~~
 
-Số model calls chỉ là một thành phần chi phí. Ở vòng thứ hai hoặc thứ ba, prompt thường mang thêm:
+The number of model calls in both cases is still **3**. Therefore, parallel optimization can improve latency, but **it does not necessarily reduce the number of model calls**.
 
-- Lịch sử assistant đã yêu cầu tool.
-- `ToolResponseMessage` với dữ liệu từ tool.
-- Các lượt chat trước nếu workflow/memory giữ lại.
-- Tool definitions có thể được gửi lại.
-- System instructions và context chính sách.
+## 15. Estimating Tokens: Prompts Grow After Every Tool Result
 
-Một mô hình token đơn giản:
+Model call count is only one component of cost. By the second or third round, the prompt typically carries additional content:
+
+- Assistant history requesting the tool.
+- `ToolResponseMessage` containing data from the tool.
+- Prior chat turns if preserved by the workflow/memory.
+- Tool definitions that may be resent.
+- System instructions and policy context.
+
+A simple token model:
 
 ~~~text
 InputTokens_i ≈ BasePromptTokens
@@ -561,29 +561,29 @@ InputTokens_i ≈ BasePromptTokens
               + ProviderOverhead_i
 
 OutputTokens_i ≈ ToolCallJsonTokens_i
-               hoặc FinalAnswerTokens_i
+               or FinalAnswerTokens_i
 ~~~
 
-Dấu `≈` nhấn mạnh đây là ước lượng. Tokenizer, nhà cung cấp, định dạng tool call và prompt caching có thể ảnh hưởng số thực tế.
+The `≈` sign emphasizes that this is an estimate. Tokenizers, providers, tool-call formatting, and prompt caching can all affect actual counts.
 
-**Không suy ra tổng token bằng `M × tokens của model call đầu`.** Các vòng sau thường có lịch sử dài hơn.
+**Do not extrapolate total tokens as `M × tokens of the first model call`.** Later rounds usually have longer histories.
 
-### Ví dụ input tăng dần
+### Example of Growing Input
 
-| Model iteration | Input tokens giả định | Output tokens giả định | Ghi chú |
+| Model iteration | Hypothetical input tokens | Hypothetical output tokens | Notes |
 |---|---:|---:|---|
-| #1 | 1.600 | 180 | Chọn hai tool A, B |
-| #2 | 2.400 | 120 | Đọc kết quả A, B rồi chọn tool C |
-| #3 | 3.000 | 480 | Đọc kết quả C và trả lời |
-| **Tổng** | **7.000** | **780** | **7.780 tokens** |
+| #1 | 1,600 | 180 | Selects two tools A, B |
+| #2 | 2,400 | 120 | Reads A, B results and selects tool C |
+| #3 | 3,000 | 480 | Reads C result and answers |
+| **Total** | **7,000** | **780** | **7,780 tokens** |
 
-Nếu mỗi tool trả một document hàng nghìn token, input ở các vòng sau có thể còn tăng mạnh. Tối ưu **kích thước tool result**, danh mục definitions, history compaction và số lần retry có thể tạo lợi ích chi phí lớn tương đương giảm một model call.
+If each tool returns a document of several thousand tokens, input in subsequent rounds can surge much faster. Optimizing **tool result size**, definition catalogs, history compaction, and retry count can yield cost savings comparable to eliminating an entire model call.
 
-`ToolContext` chứa actor/tenant/tokens nội bộ không phải JSON arguments gửi model; dữ liệu đó phải giữ ở ứng dụng, không đưa vào prompt chỉ để tiện điều phối.
+`ToolContext` holds internal actor/tenant/tokens rather than JSON arguments sent to the model; keep that data on the application side instead of putting it into the prompt just for orchestration convenience.
 
-## 16. Từ token sang tiền: tính trên từng model call
+## 16. From Tokens to Money: Calculating Per Model Call
 
-Chi phí mô hình phụ thuộc model, provider, giá input/output và các loại token đặc biệt như cached input hoặc reasoning. Công thức text đơn giản, bỏ qua cache/modality:
+Model cost depends on the model, provider, input/output rates, and special token categories such as cached input or reasoning tokens. A simple text-only formula ignoring cache/modality:
 
 ~~~text
 ModelCost ≈ Σ [
@@ -592,42 +592,42 @@ ModelCost ≈ Σ [
 ]
 ~~~
 
-Đơn giá phải cùng đơn vị với token. Nếu bảng giá theo một triệu token, dùng:
+Unit prices must match token units. If pricing is per million tokens, use:
 
 ~~~text
 ModelCostUsd ≈ Σ [
-    InputTokens_i × InputUsdPerMillion_i / 1.000.000
-  + OutputTokens_i × OutputUsdPerMillion_i / 1.000.000
+    InputTokens_i × InputUsdPerMillion_i / 1,000,000
+  + OutputTokens_i × OutputUsdPerMillion_i / 1,000,000
 ]
 ~~~
 
-Với bảng token ví dụ và **giá giả định** input $2/1M, output $8/1M:
+Using the token table example and **hypothetical pricing** of $2/1M input and $8/1M output:
 
 ~~~text
-Input cost  = 7.000 × $2 / 1.000.000 = $0,014
-Output cost =   780 × $8 / 1.000.000 = $0,00624
+Input cost  = 7,000 × $2 / 1,000,000 = $0.014
+Output cost =   780 × $8 / 1,000,000 = $0.00624
 
-Model cost = $0,02024
+Model cost = $0.02024
 ~~~
 
-Giả sử ba tool có phí ngoài:
+Suppose the three tools have external fees:
 
 ~~~text
-Tool A: $0,002
-Tool B: $0,001
-Tool C: $0,003
+Tool A: $0.002
+Tool B: $0.001
+Tool C: $0.003
 
-External cost = $0,006
-Total direct estimated cost = $0,02624
+External cost = $0.006
+Total direct estimated cost = $0.02624
 ~~~
 
-**Tất cả đơn giá trên là số minh họa**, không phải giá của nhà cung cấp hiện hành. Khi thực tế có cached-read, cache-write, audio hoặc reasoning-specific pricing, phải dùng price adapter đúng provider/model/phiên bản bảng giá và tránh cộng trùng những token đã nằm trong tổng.
+**All unit prices above are illustrative figures**, not current provider pricing. When cached-read, cache-write, audio, or reasoning-specific pricing applies in production, you must use a price adapter matching the exact provider/model/pricing version and avoid double-counting tokens already included in totals.
 
-Tool có thể gọi REST/SDK/DB mà không tiêu thụ token, nhưng vẫn tốn chi phí API/hạ tầng. Nếu tool gọi thêm một `ChatModel` riêng, usage của model phụ phải được ghi riêng và gắn về cùng business task.
+A tool may call REST/SDK/DB without consuming tokens, yet still incur API/infrastructure costs. If a tool invokes a separate `ChatModel`, the auxiliary model's usage must be recorded separately and attributed back to the same business task.
 
-## 17. Cumulative Usage trong ChatClient và lỗi đếm trùng
+## 17. Cumulative Usage in ChatClient and the Double-Counting Bug
 
-Spring AI 2.x có `ChatResponseMetadata.getUsage()`. Khi response cuối đi qua một vòng tool calling, usage nhận từ `ChatClient` là **cộng dồn các model calls trong exchange**, không chỉ của lần cuối.
+Spring AI 2.x provides `ChatResponseMetadata.getUsage()`. When the final response comes out of a tool-calling loop, the usage obtained from `ChatClient` is **cumulative across the model calls in the exchange**, not just the final call.
 
 ~~~java
 ChatResponse response = chatClient.prompt()
@@ -645,19 +645,19 @@ if (accumulated != null) {
 }
 ~~~
 
-Với ba lần gọi ở ví dụ trên, tổng có thể là `7.780` token.
+With the three calls in the example above, the total might be `7,780` tokens.
 
-Nếu đồng thời thu `gen_ai.client.token.usage` từ mỗi model call, **không cộng thêm 7.780** vào các metric per-call. Sẽ đếm cùng usage hai lần. Hãy dùng:
+If you simultaneously collect `gen_ai.client.token.usage` from each model call, **do not add 7,780** on top of the per-call metrics. That counts the same usage twice. Use:
 
-- `ChatClient` cumulative usage để báo cáo tổng exchange.
-- Per-`ChatModel` usage/metrics để phân tích từng model call.
-- Ledger theo `turnId` khi một user task đi qua nhiều exchanges hoặc nhiều model khác nhau.
+- `ChatClient` cumulative usage to report the exchange total.
+- Per-`ChatModel` usage/metrics to analyze each individual model call.
+- A ledger keyed by `turnId` when one user task spans multiple exchanges or different models.
 
-Nếu provider không báo `Usage` ở một số request hoặc streaming bị hủy, ghi `UNKNOWN`/`PARTIAL` thay vì xem là 0. Nếu cần đối soát tiền, lưu provider request ID và rate card version.
+If the provider does not report `Usage` on some requests or streaming is cancelled, record `UNKNOWN`/`PARTIAL` instead of treating it as 0. If financial reconciliation is required, store the provider request ID and rate card version.
 
-## 18. Cấu hình giới hạn tool không phải giới hạn model rounds
+## 18. Tool Limit Configuration Is Not a Model-Round Limit
 
-Spring AI 2.x cho phép giới hạn số lần tool được gọi trong mỗi turn. Ví dụ cấu hình theo yêu cầu sản phẩm:
+Spring AI 2.x lets you limit how many times tools can be called per turn. Example product-policy configuration:
 
 ~~~properties
 spring.ai.tools.limits.max-total-tool-calls=8
@@ -665,17 +665,17 @@ spring.ai.tools.limits.max-calls-per-tool-default=3
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ~~~
 
-Các giá trị là **policy minh họa**, không phải default của framework.
+These values are **illustrative policies**, not framework defaults.
 
-Ý nghĩa:
+Meaning:
 
-- Tối đa 8 lần gọi tool trong một turn.
-- Một tool cụ thể tối đa 3 lần, trừ các override.
-- Khi vượt giới hạn, dùng hành vi `THROW` theo cơ chế advisor/manager.
+- At most 8 tool calls in a single turn.
+- A specific tool at most 3 times, barring overrides.
+- When exceeded, use `THROW` behavior according to the advisor/manager mechanism.
 
-Theo tài liệu Spring AI, `DefaultToolCallingManager` có giới hạn mặc định số tool calls, nhưng chúng **đếm lời gọi tool**, không trực tiếp đảm bảo chỉ có tối đa 4 model iterations. Đặc biệt, tool-search, structured-output retry, external model orchestration hoặc workflow khác có thể dùng thêm calls.
+According to Spring AI documentation, `DefaultToolCallingManager` has default limits on tool calls, but those **count tool invocations** and do not directly guarantee at most 4 model iterations. In particular, tool-search, structured-output retries, external model orchestration, or other workflows can consume extra calls.
 
-Ứng dụng cần đặt giới hạn tách biệt:
+The application should enforce separate limits:
 
 ~~~text
 PerTaskBudget:
@@ -687,13 +687,13 @@ PerTaskBudget:
   maxToolResultBytes: 16 KB
 ~~~
 
-Các con số đều là ví dụ. Với công cụ tài chính hoặc ghi dữ liệu, phải bổ sung authorization, confirmation, idempotency và transaction policy, không dùng ngân sách như một lớp cấp quyền.
+All numbers are examples. For financial or data-mutating tools, add authorization, confirmation, idempotency, and transaction policies; do not treat a budget as an authorization layer.
 
-## 19. Quan sát mỗi model iteration trong advisor chain
+## 19. Observing Each Model Iteration in the Advisor Chain
 
-`ToolCallingAdvisor` mặc định ở order `Ordered.HIGHEST_PRECEDENCE + 300`. Một advisor thường có order **lớn hơn** (ví dụ +400) được đặt **bên trong tool loop** nên chạy mỗi model iteration. Advisor có order nhỏ hơn có thể chỉ thấy toàn exchange.
+`ToolCallingAdvisor` defaults to order `Ordered.HIGHEST_PRECEDENCE + 300`. A regular advisor with a **higher** order (e.g., +400) is placed **inside the tool loop** and therefore runs on every model iteration. An advisor with a lower order may only see the overall exchange.
 
-Ví dụ một observer chỉ đếm iteration **đã bắt đầu**, dùng cho `call()` và `stream()`:
+Example of an observer that only counts **started** iterations, supporting both `call()` and `stream()`:
 
 ~~~java
 public final class ModelIterationCounterAdvisor
@@ -746,7 +746,7 @@ public final class ModelIterationCounterAdvisor
 }
 ~~~
 
-Đăng ký observer thường; `DefaultChatClient` vẫn dùng `ToolCallingAdvisor` mặc định:
+Register it as a standard observer; `DefaultChatClient` still uses the default `ToolCallingAdvisor`:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -756,134 +756,134 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Giải thích:
+Explanation:
 
-- Observer **không** implement `ToolAdvisor` và không thay thế vòng thực thi.
-- Với `call()`, mỗi lần advisor được gọi ghi một event rồi tiếp tục chain.
-- Với `stream()`, `Flux.defer` tính theo subscription chứ không tính ngay khi tạo publisher.
-- Counter đo số iteration **đi vào phía trong chain**, chưa chắc đồng nhất 100% với số request provider đã billed nếu lỗi xảy ra trước transport; đối soát bằng model operation observations/provider IDs.
-- Không gắn `userId`, `turnId`, raw arguments hoặc prompt vào metric tags. Muốn ghép theo task, lưu correlation trong trace/event store có kiểm soát quyền.
+- The observer **does not** implement `ToolAdvisor` and does not replace the execution loop.
+- For `call()`, each time the advisor is invoked it records an event and continues the chain.
+- For `stream()`, `Flux.defer` counts per subscription rather than when creating the publisher.
+- The counter measures iterations **entering the inner chain**, which may not match billed provider requests 100% if an error occurs before transport; reconcile using model operation observations/provider IDs.
+- Do not attach `userId`, `turnId`, raw arguments, or prompts to metric tags. To correlate by task, store correlation in an access-controlled trace/event store.
 
-Khi dùng `ToolSearchToolCallingAdvisor` hoặc tool advisor custom, cần kiểm tra thứ tự thực tế để observer vẫn nằm trong vòng. Nếu có advisor retry/structured-output khác, phải biết iteration nào đang được đếm; không giả định mọi lần observer chạy là một model call duy nhất nếu chain có logic retry phía dưới.
+When using `ToolSearchToolCallingAdvisor` or a custom tool advisor, verify the actual ordering so the observer remains inside the loop. If there is another retry or structured-output advisor, know which iteration is being counted; do not assume every observer invocation is a single model call if the chain below has retry logic.
 
-## 20. Phân biệt model-call metric và tool-call metric
+## 20. Separating Model-Call Metrics from Tool-Call Metrics
 
-Có thể xây dashboard theo ba tầng:
+You can build dashboards across three layers:
 
-| Chỉ số | Nguồn | Công dụng |
+| Metric | Source | Purpose |
 |---|---|---|
-| Business task attempts | Application boundary | Mẫu số của thành công |
-| Model calls per task | Model invocation ledger / advisor đúng vị trí | Phát hiện vòng lặp dài |
-| ChatClient exchanges per task | Controller/workflow | Xem một task có bao nhiêu exchange |
-| Tool calls per task | `ToolCallingManager`/tool callback | Tìm công cụ bị gọi lặp |
-| Tool batches per task | Ghép các tool calls theo assistant response | Đo khả năng batch |
-| Remote attempts/tool call | HTTP/SDK gateway | Phát hiện retry/fan-out |
-| Input/output tokens | `Usage`/Micrometer | Tính token và cost |
-| Tool-result bytes | Result converter/response mapper | Phát hiện context phình |
-| End-to-end latency | Business timer | Trải nghiệm người dùng |
-| Task success rate | Business outcome | Tránh tối ưu số calls nhưng làm hỏng task |
+| Business task attempts | Application boundary | Denominator for success rate |
+| Model calls per task | Model invocation ledger / properly ordered advisor | Detect long loops |
+| ChatClient exchanges per task | Controller/workflow | See how many exchanges a task takes |
+| Tool calls per task | `ToolCallingManager`/tool callback | Identify repeatedly called tools |
+| Tool batches per task | Group tool calls by assistant response | Measure batching effectiveness |
+| Remote attempts/tool call | HTTP/SDK gateway | Detect retries/fan-out |
+| Input/output tokens | `Usage`/Micrometer | Calculate tokens and cost |
+| Tool-result bytes | Result converter/response mapper | Detect context bloat |
+| End-to-end latency | Business timer | User experience |
+| Task success rate | Business outcome | Avoid optimizing call count at the expense of task success |
 
-Số model calls cần được ghép theo `turnId` để phân tích tính phân phối (p50, p90, p95), không chỉ lấy số trung bình.
+Model call counts should be grouped by `turnId` to analyze distributions (p50, p90, p95), not just averages.
 
-Một request trả lời đúng với bốn model calls có thể tốt hơn một request trả lời sai với một model call. **Ước lượng M là đầu vào quyết định hiệu năng, không phải KPI chất lượng độc lập.**
+A request that answers correctly with four model calls may be better than one that answers incorrectly with one model call. **Estimating M is an input for performance decisions, not an independent quality KPI.**
 
-## 21. Dùng dữ liệu thật để hiệu chỉnh ước lượng
+## 21. Using Real Data to Calibrate Estimates
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. **Chọn workflow** như `order_status_lookup`, `shipping_quote`, `support_ticket_create`.
-2. **Vẽ dependency graph** ở mức logic và tìm số tầng tool `D`.
-3. **Tạo best case**: `D+1` trong điều kiện cần phản hồi cuối và không return-direct.
-4. **Tạo synthetic cases**: không có tool, một batch nhiều tool, chuỗi phụ thuộc, tool lỗi, tool result dài.
-5. **Chạy cùng tập câu hỏi trên staging** với model/version/prompt/tool catalog cố định; thu model calls, token, latency, outcome.
-6. **Tính phân phối M thực tế** theo workflow, số tool calls và các lớp phụ thuộc.
-7. **Tách nguyên nhân tăng M**: dependency thật, tool selection sai, retry, missing data hoặc confirmation.
-8. **Cập nhật forecast** cho p50/p95, chi phí và capacity; đo lại sau khi đổi model/tool schema.
-9. **Thiết lập cảnh báo** cho vòng dài bất thường, chi phí/task và task failures; không page chỉ vì một request khó.
+1. **Select workflows** such as `order_status_lookup`, `shipping_quote`, `support_ticket_create`.
+2. **Draw the dependency graph** at the logical level and determine the tool layer count `D`.
+3. **Establish the best case**: `D+1` assuming a final response is needed and no return-direct is used.
+4. **Create synthetic cases**: no tools, one multi-tool batch, dependency chain, failing tool, long tool result.
+5. **Run the same question set in staging** with fixed model/version/prompt/tool catalog; collect model calls, tokens, latency, and outcomes.
+6. **Compute the actual distribution of M** by workflow, tool call count, and dependency classes.
+7. **Separate the causes of increased M**: real dependencies, wrong tool selection, retries, missing data, or confirmation.
+8. **Update forecasts** for p50/p95, cost, and capacity; re-measure after changing models or tool schemas.
+9. **Set up alerts** for abnormally long loops, cost/task, and task failures; do not page just for a single difficult request.
 
-### Dữ liệu ví dụ giả định
+### Hypothetical Example Data
 
-| Workflow | Best-case M | M trung bình đo giả định | p95 M giả định |
+| Workflow | Best-case M | Hypothetical measured mean M | Hypothetical p95 M |
 |---|---:|---:|---:|
-| Một tool đọc đơn | 2 | 2,2 | 3 |
-| Tồn kho + phí giao (độc lập) | 2 | 2,7 | 4 |
-| Tồn kho/phí giao -> quyết định fulfillment | 3 | 3,6 | 5 |
-| Tra cứu + tool search | 3 | 3,4 | 5 |
+| Single order-read tool | 2 | 2.2 | 3 |
+| Inventory + shipping fee (independent) | 2 | 2.7 | 4 |
+| Inventory/shipping fee -> fulfillment decision | 3 | 3.6 | 5 |
+| Lookup + tool search | 3 | 3.4 | 5 |
 
-Các số trung bình/p95 chỉ minh họa cách tổ chức báo cáo, **không phải benchmark về Spring AI hoặc một model cụ thể**.
+Mean/p95 figures only illustrate how to structure the report, **not a benchmark of Spring AI or any specific model**.
 
-Từ dữ liệu phân phối, số calls kỳ vọng:
+From the distribution data, expected calls:
 
 ~~~text
 E[M] = Σ m × P(M = m)
 
-Tổng model calls dự kiến trong ngày
-  ≈ Số business tasks dự kiến × E[M]
+Expected total model calls per day
+  ≈ Expected business tasks × E[M]
 ~~~
 
-Nếu có 10.000 task/ngày và `E[M]=3,2`:
+If there are 10,000 tasks/day and `E[M]=3.2`:
 
 ~~~text
-Model calls/ngày ≈ 10.000 × 3,2 = 32.000
+Model calls/day ≈ 10,000 × 3.2 = 32,000
 ~~~
 
-Cần tách theo workflow và model/provider vì các task có kết cấu và giá khác nhau; số task tăng không đều giữa các nhóm.
+Break this down by workflow and model/provider because tasks differ in structure and price, and task volume does not grow uniformly across groups.
 
-## 22. Capacity planning và ngân sách request đồng thời
+## 22. Capacity Planning and Concurrent Request Budgets
 
-Tổng model calls/ngày giúp tính volume, nhưng chưa đủ để tính concurrency. Phải đo **arrival rate** và độ trễ từng model request.
+Total model calls/day helps estimate volume, but is not enough to calculate concurrency. You must measure **arrival rate** and latency per model request.
 
-Ước lượng mức gọi model/giây:
+Estimate model calls per second:
 
 ~~~text
 ModelCallsPerSecond ≈ BusinessTasksPerSecond × E[M]
 ~~~
 
-Ví dụ vào giờ cao điểm 5 tasks/s và `E[M]=3,2`:
+For example, at peak 5 tasks/s and `E[M]=3.2`:
 
 ~~~text
 Expected model calls/s ≈ 16
 ~~~
 
-Nếu độ trễ model call trung bình 0,8 giây, theo Little's Law, concurrency trung bình ở lớp model có thể gần:
+If average model call latency is 0.8 seconds, by Little's Law, average concurrency at the model layer can be around:
 
 ~~~text
-Concurrent model calls ≈ 16 × 0,8 = 12,8
+Concurrent model calls ≈ 16 × 0.8 = 12.8
 ~~~
 
-Đây là ước lượng cho hệ thống ổn định với cùng arrival rate và average service time. Peak burst, provider rate limits, queueing, retry, token-per-minute và các loại model khác nhau có thể khiến nhu cầu thực tế cao hơn nhiều.
+This is an estimate for a steady-state system with constant arrival rate and average service time. Peak bursts, provider rate limits, queueing, retries, tokens-per-minute, and mixed model types can push actual demand much higher.
 
-Đừng quên:
+Keep in mind:
 
-- Một model request có input/output token khác nhau; TPM không suy từ RPS đơn thuần.
-- Tool execution có concurrency và quota riêng.
-- Khi provider 429, retry có thể làm tăng hàng đợi.
-- Nếu task có budget cá nhân/tenant, reservation phải atomic khi nhiều requests cùng chạy.
-- Những tool có side effect cần giới hạn ghi dữ liệu và cơ chế idempotency riêng.
+- Each model request has different input/output tokens; TPM cannot be derived from RPS alone.
+- Tool execution has its own concurrency and quotas.
+- On provider 429s, retries can enlarge the queue.
+- If a task has a per-user/tenant budget, reservation must be atomic when multiple requests run concurrently.
+- Tools with side effects need separate write-rate limits and idempotency mechanisms.
 
-## 23. Kiểm thử các giả thuyết về số lượt
+## 23. Testing Turn-Count Hypotheses
 
-Unit/integration test có thể dùng fake `ChatModel` với danh sách response được lập sẵn. Đừng dùng một model thật làm oracle duy nhất cho số lượt vì kết quả có xác suất.
+Unit/integration tests can use a fake `ChatModel` with a scripted list of responses. Do not use a real model as the sole oracle for turn counts because its output is probabilistic.
 
-Ma trận:
+Matrix:
 
-| Scenario | Model calls kỳ vọng | Nội dung kiểm tra |
+| Scenario | Expected model calls | What is verified |
 |---|---:|---|
-| Không tool | 1 | Advisor không tự gọi thêm |
-| Một tool, result quay lại model | 2 | Một callback, một final response |
-| Hai tool trong cùng assistant response | 2 | Hai callbacks, cùng một batch |
-| Hai tool có dependency | 3 | Tool B chỉ được gọi sau kết quả A |
-| Ba tool nối tiếp | 4 | Giữ lịch sử và tool call IDs |
-| Một tool return-direct | 1 | Không có model tổng hợp cuối |
-| Batch có tool không return-direct | 2 hoặc hơn | Không bỏ vòng cuối khi còn tool cần tổng hợp |
-| Tool báo lỗi rồi model sửa arguments | 3 | Không lặp vô hạn |
-| HTTP retry bên trong một tool | 2 | Remote attempts tăng nhưng M không tăng |
-| Tool Search trước tool nghiệp vụ | 3 hoặc hơn | Discovery tốn model iteration |
-| Streaming nhiều chunks | Số iteration thiết kế | Chunks không bị đếm thành model calls |
-| Confirmation pause | Theo các exchange thực tế | Không thực thi trước khi được phép |
-| Lỗi/giới hạn kết thúc sớm | Có thể nhỏ hơn forecast | Task failure được báo đúng |
+| No tools | 1 | Advisor does not make extra calls |
+| One tool, result returned to model | 2 | One callback, one final response |
+| Two tools in the same assistant response | 2 | Two callbacks, same batch |
+| Two tools with dependency | 3 | Tool B is only called after A's result |
+| Three sequential tools | 4 | Preserves history and tool call IDs |
+| One return-direct tool | 1 | No final synthesis model call |
+| Batch containing a non-return-direct tool | 2 or more | Does not skip final round when a tool needs synthesis |
+| Tool returns error then model fixes arguments | 3 | No infinite loop |
+| HTTP retry inside a tool | 2 | Remote attempts increase, but M does not |
+| Tool Search before business tool | 3 or more | Discovery costs a model iteration |
+| Streaming many chunks | Designed iteration count | Chunks are not counted as model calls |
+| Confirmation pause | Per actual exchanges | Does not execute before approval |
+| Error/limit early termination | May be lower than forecast | Task failure is reported properly |
 
-### Ví dụ kiểm thử counter advisor (khung minh họa)
+### Example Test for Counter Advisor (Illustrative Skeleton)
 
 ~~~java
 @Test
@@ -914,9 +914,9 @@ void oneAdvisorCallCountsOneIteration() {
 }
 ~~~
 
-Test này xác minh **observer ghi một lần khi được gọi một lần**, chưa chứng minh `ToolCallingAdvisor` đã gọi nó N lần cho một luồng tool. Cần integration test ghép advisor + fake model responses, sau đó assert model invocation count và counter khớp. Với streaming, dùng `StepVerifier` kiểm tra subscription, complete/error/cancel và resubscription.
+This test verifies that **the observer records once when invoked once**; it does not prove that `ToolCallingAdvisor` invoked it N times for a tool flow. You need an integration test combining the advisor + fake model responses, then asserting that the model invocation count and counter match. For streaming, use `StepVerifier` to check subscription, complete/error/cancel, and resubscription.
 
-### Kiểm tra công thức bằng ví dụ thuần Java
+### Checking the Formula with a Pure Java Example
 
 ~~~java
 record PlanEstimate(
@@ -928,90 +928,89 @@ static int idealModelCalls(PlanEstimate plan) {
     if (plan.toolCalls() == 0) {
         return 1;
     }
-    // Giả định mỗi tầng đã được gọi trong một model response.
+    // Assume each layer is requested in a single model response.
     return plan.dependencyLayers()
         + (plan.requiresFinalModelAnswer() ? 1 : 0);
 }
 ~~~
 
-Khi `requiresFinalModelAnswer=false`, kết quả dùng cho nhánh `returnDirect` lý tưởng, không áp dụng cho mọi lỗi/dừng giữa vòng. `dependencyLayers` phải do ứng dụng phân tích đúng; chương trình không thể suy ra nó chỉ bằng cách đếm tổng tool callbacks đăng ký.
+When `requiresFinalModelAnswer=false`, the result applies to the ideal `returnDirect` branch, not to every mid-loop error or stop. `dependencyLayers` must be properly analyzed by the application; the program cannot infer it simply by counting total registered tool callbacks.
 
-## 24. Khi số lượt tăng, nên tối ưu điều gì trước?
+## 24. When Call Counts Rise, What Should You Optimize First?
 
-Một quy trình chẩn đoán:
+A diagnostic guide:
 
-**Trường hợp 1: M tăng vì tool quá giống nhau.** Xem lại tên, description, schema và tool set được công bố cho request. Có thể dùng shortlist theo workflow thay vì gửi toàn catalog.
+**Case 1: M rises because tools are too similar.** Review tool names, descriptions, schemas, and the tool set exposed for the request. Consider a per-workflow shortlist instead of sending the entire catalog.
 
-**Trường hợp 2: M tăng vì mỗi tool chỉ mang một phần dữ liệu cần thiết.** Kiểm tra có thể xây tool nghiệp vụ tổng hợp hợp lệ hay không, hoặc để model batch các tool độc lập. Không gộp các hành động khác quyền chỉ để tiết kiệm round-trip.
+**Case 2: M rises because each tool only returns part of the needed data.** Check whether a valid composite business tool can be built, or let the model batch independent tools. Do not merge actions with different permissions solely to save a round-trip.
 
-**Trường hợp 3: M đúng như dependency graph nhưng latency cao.** Kiểm tra tool batch có thể thực thi song song và backend nào là critical path; tối ưu latency không nhất thiết giảm số model calls.
+**Case 3: M matches the dependency graph, yet latency is high.** Check whether tool batches can run in parallel and which backend is on the critical path; optimizing latency does not necessarily reduce model call counts.
 
-**Trường hợp 4: Input token tăng mạnh qua mỗi vòng.** Giới hạn tool result, phân trang, trả DTO gọn, quản lý chat history và catalog definitions. Đừng chỉ nhìn số lần gọi.
+**Case 4: Input tokens grow sharply across rounds.** Bound tool results, paginate, return lean DTOs, and manage chat history and catalog definitions. Do not look only at call counts.
 
-**Trường hợp 5: Tool lỗi lặp.** Điều tra timeout, rate-limit, JSON schema, dữ liệu đầu vào. Đặt chính sách retry rõ ràng và ngân sách vòng.
+**Case 5: Tools fail repeatedly.** Investigate timeouts, rate limits, JSON schemas, and input data. Set clear retry policies and round budgets.
 
-**Trường hợp 6: M thấp nhưng task thất bại.** Không coi là tối ưu. Kiểm tra model không gọi tool cần thiết, không có quyền hoặc bị giới hạn quá chặt.
+**Case 6: M is low, but the task fails.** Do not treat this as optimal. Check whether the model skipped a required tool, lacked permissions, or hit overly tight limits.
 
-### Một bảng quyết định ngắn
+### A Short Decision Table
 
-| Quan sát | Khả năng | Can thiệp |
+| Observation | Likely cause | Intervention |
 |---|---|---|
-| Tool calls nhiều, model calls ít | Model batch tốt | Kiểm tra runtime concurrency và quota |
-| Tool calls ít, model calls nhiều | Retry/validation/discovery/model phụ | Xem trace từng iteration |
-| M tăng sau thay đổi schema | Model lựa chọn sai hoặc arguments lỗi | Regression test tool selection |
-| M không đổi, token tăng | History/tool result/schema phình | Tối ưu payload/context |
-| M không đổi, latency tăng | Backend hoặc provider chậm | Critical-path tracing |
-| M giảm, task success giảm | Cắt tool/round quá mạnh | Nới policy có kiểm soát |
-| Cost tăng nhưng M giữ nguyên | Giá/model mix, cache, output hoặc external API | Ledger theo provider/tool |
+| Many tool calls, few model calls | Good model batching | Check runtime concurrency and quotas |
+| Few tool calls, many model calls | Retries/validation/discovery/auxiliary models | Inspect per-iteration traces |
+| M increases after schema changes | Wrong model selection or argument errors | Add tool-selection regression tests |
+| M unchanged, tokens increase | History/tool result/schema bloat | Optimize payload/context |
+| M unchanged, latency increases | Slow backend or provider | Critical-path tracing |
+| M drops, task success drops | Overly aggressive tool/round caps | Relax policy in a controlled way |
+| Cost rises while M stays flat | Pricing/model mix, cache, output, or external API | Per-provider/tool ledger |
 
-## 25. Các sai lầm thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Vì sao sai | Thay bằng |
+| Mistake | Why it is wrong | Do this instead |
 |---|---|---|
-| `M = số tool + 1` trong mọi trường hợp | Multi-tool batch gộp nhiều tool vào một lần model response | `M = B + 1` ở vòng bình thường |
-| Đếm mỗi streaming chunk thành model call | Chunk chỉ là phần dữ liệu từ một invocation | Đếm ở model boundary/iteration |
-| Coi một `ChatClient.call()` là một model call | Tool loop có thể lặp nhiều lần | Instrument bên trong `ToolCallingAdvisor` |
-| Cho rằng tool cùng batch luôn song song | Runtime có thể chạy tuần tự | Đo critical path thực tế |
-| Cho rằng tool retry luôn tăng M | Retry REST nội bộ có thể không gọi lại model | Tách model/tool/remote attempts |
-| Giảm M bằng tool composite nhận URL tùy ý | Mở rộng quyền và khó audit | Tool nghiệp vụ với validation/authz |
-| Bật `returnDirect` cho dữ liệu chưa chuẩn hóa | Kết quả rò PII/không đúng format | Chỉ direct khi an toàn và phù hợp |
-| Dùng tool-call limit như hard cap model calls | Có model retries/discovery ngoài tool count | Giới hạn riêng iterations/deadline |
-| Cộng cumulative usage với per-call usage | Đếm trùng token | Ledger có cấp độ và nguồn rõ ràng |
-| Bỏ qua cached tokens/giá model | M ít không có nghĩa chi phí thấp | Pricing theo usage category |
-| Tối ưu chỉ theo số model calls | Có thể làm giảm task success | Theo dõi outcome, latency và cost cùng lúc |
-| Gắn `turnId`/userId vào Prometheus tags | Cardinality lớn, rò dữ liệu | Correlation trong traces/ledger có quyền |
-| Tự động retry tool ghi dữ liệu | Gây side effect trùng | Idempotency, confirmation và retry policy |
-| Tính p95 bằng cách cộng p95 từng tầng | Percentile không có tính chất cộng | Đo end-to-end latency thật |
+| `M = tool count + 1` in all cases | Multi-tool batches group multiple tools into one model response | `M = B + 1` in normal loops |
+| Counting each streaming chunk as a model call | Chunks are merely parts of one invocation | Count at the model boundary/iteration |
+| Treating one `ChatClient.call()` as one model call | The tool loop can iterate multiple times | Instrument inside `ToolCallingAdvisor` |
+| Assuming tools in the same batch always run in parallel | Runtime may execute sequentially | Measure the actual critical path |
+| Assuming tool retries always increase M | Internal REST retries may not call the model again | Separate model/tool/remote attempts |
+| Reducing M via a composite tool accepting arbitrary URLs | Expands permissions and hinders auditing | Use business tools with validation/authz |
+| Enabling `returnDirect` for unnormalized data | Leaks PII or returns wrong format | Only use direct return when safe and appropriate |
+| Using tool-call limits as a hard cap on model calls | Model retries/discovery happen outside tool counts | Set separate iteration/deadline limits |
+| Adding cumulative usage to per-call usage | Double-counts tokens | Maintain a ledger with clear levels and sources |
+| Ignoring cached tokens/model pricing | Fewer M does not mean lower cost | Price by usage category |
+| Optimizing only for model call count | Can degrade task success | Track outcome, latency, and cost together |
+| Putting `turnId`/userId in Prometheus tags | High cardinality, data leakage | Correlate in access-controlled traces/ledgers |
+| Auto-retrying write tools | Causes duplicate side effects | Use idempotency, confirmation, and retry policies |
+| Computing p95 by summing per-layer p95s | Percentiles are not additive | Measure true end-to-end latency |
 
-## 26. Checklist trước khi đưa vào production
+## 26. Pre-Production Checklist
 
-- [ ] Có định nghĩa rõ business turn, ChatClient exchange, model iteration, tool call và remote attempt.
-- [ ] Đã vẽ dependency graph của workflow quan trọng; biết số tầng công cụ `D`.
-- [ ] Dùng `M ≈ D + 1` chỉ trong giả định có final model answer, batching tốt và không có retry.
-- [ ] Đã kiểm tra model/provider có thể yêu cầu nhiều tool calls trong một phản hồi.
-- [ ] Không nhầm batch một phản hồi với thực thi song song backend.
-- [ ] Có kịch bản best/typical/stress thay vì một số dự báo cứng.
-- [ ] Đã tính thêm tool-search, validation, confirmation/resume, lỗi và nested model calls.
-- [ ] Có timeout, max model iterations, max tool calls và ngân sách token/USD.
-- [ ] Tool có side effect được bảo vệ bởi authz, confirmation và idempotency.
-- [ ] Có instrumentation per-model-call ở đúng vị trí trong advisor chain.
-- [ ] Không đếm streaming chunks như model calls.
-- [ ] Không double count `ChatClient` cumulative usage với model usage events.
-- [ ] Có thống kê M, T, batch count, token, latency và outcome theo workflow.
-- [ ] Có dữ liệu benchmark staging theo model/version, prompt, catalog và policy thực tế.
-- [ ] Có regression tests cho no-tool, batch, dependency, return-direct, retry, error và stream.
-- [ ] Dashboard ưu tiên task success, không đặt mục tiêu chỉ “model calls thấp nhất”.
-- [ ] Có cảnh báo vòng bất thường, chi phí/task tăng, token phình và task failures.
+- [ ] Clearly define business turn, ChatClient exchange, model iteration, tool call, and remote attempt.
+- [ ] Draw the dependency graph of key workflows; know the tool layer count `D`.
+- [ ] Use `M ≈ D + 1` only under the assumptions of a final model answer, proper batching, and no retries.
+- [ ] Verify whether the model/provider can request multiple tool calls in a single response.
+- [ ] Do not confuse single-response batching with parallel backend execution.
+- [ ] Prepare best/typical/stress scenarios instead of a single rigid forecast number.
+- [ ] Account for tool-search, validation, confirmation/resume, errors, and nested model calls.
+- [ ] Configure timeouts, max model iterations, max tool calls, and token/USD budgets.
+- [ ] Protect tools with side effects using authz, confirmation, and idempotency.
+- [ ] Place per-model-call instrumentation at the right position in the advisor chain.
+- [ ] Do not count streaming chunks as model calls.
+- [ ] Do not double-count `ChatClient` cumulative usage with model usage events.
+- [ ] Track M, T, batch count, tokens, latency, and outcome per workflow.
+- [ ] Collect staging benchmark data for the actual model/version, prompt, catalog, and policies.
+- [ ] Maintain regression tests for no-tool, batch, dependency, return-direct, retry, error, and stream cases.
+- [ ] Prioritize task success on dashboards rather than aiming solely for "lowest model calls".
+- [ ] Set alerts for abnormal loops, rising cost/task, token bloat, and task failures.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, `ToolCallingManager`, nhiều tool calls trong một phản hồi, return-direct và giới hạn lượt tool.
-- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): vòng đệ quy, hook cho call/stream, thứ tự advisor và quan sát theo iteration.
-- [Spring AI — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `Usage` và cumulative token usage trong multi-step tool loop.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor` và advisor ordering.
-- [Spring AI — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): progressive disclosure có thể giảm input tokens nhưng thêm discovery step.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): model/tool observations, metrics và traces để đo chi phí/latency thật.
-- [Micrometer — Documentation](https://docs.micrometer.io/): timers, counters và phân phối metric.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, `ToolCallingManager`, multiple tool calls in one response, return-direct, and tool turn limits.
+- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): recursive loop, call/stream hooks, advisor ordering, and per-iteration observation.
+- [Spring AI — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `Usage` and cumulative token usage in multi-step tool loops.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor`, and advisor ordering.
+- [Spring AI — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): progressive disclosure can reduce input tokens at the cost of an extra discovery step.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): model/tool observations, metrics, and traces for measuring real cost and latency.
+- [Micrometer — Documentation](https://docs.micrometer.io/): timers, counters, and metric distributions.
 
-**Điểm cần nhớ:** không suy số lần gọi model từ tổng số công cụ. Hãy xác định **bao nhiêu batch tool phải quay lại model**, đặc biệt qua những tầng phụ thuộc dữ liệu: với vòng bình thường có câu trả lời cuối, `M = B + 1`. Dự báo best case từ dependency graph, rồi hiệu chỉnh bằng traces và số liệu thực. Cuối cùng, tối ưu đồng thời **tỷ lệ hoàn thành tác vụ, số lần gọi model, token, chi phí, độ trễ và an toàn thực thi**, thay vì chỉ giảm một chỉ số.
-
+**Key takeaway:** do not infer model call count from the total number of tools. Determine **how many tool batches must return to the model**, especially across data dependency layers: in a normal loop with a final answer, `M = B + 1`. Forecast the best case from the dependency graph, then calibrate with traces and actual metrics. Ultimately, optimize **task completion rate, model call count, tokens, cost, latency, and execution safety** together rather than minimizing a single metric.

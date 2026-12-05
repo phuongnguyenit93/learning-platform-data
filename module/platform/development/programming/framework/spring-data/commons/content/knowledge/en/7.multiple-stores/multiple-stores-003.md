@@ -1,20 +1,20 @@
-# Phân loại theo annotation của kiểu miền
+# Classifying by Domain Type Annotations
 
-Khi nhiều mô-đun Spring Data cùng có mặt, hạ tầng phải xác định repository nào thuộc mô-đun nào. Một interface chỉ kế thừa `CrudRepository<T, ID>` sử dụng contract chung của Spring Data Commons, nên bản thân quan hệ kế thừa đó chưa nói rõ repository dành cho JPA, MongoDB hay một công nghệ khác.
+When multiple Spring Data modules are present, the infrastructure must determine which repository belongs to which module. An interface that extends only `CrudRepository<T, ID>` uses the shared contract from Spring Data Commons, so that inheritance relationship alone does not clarify whether the repository is intended for JPA, MongoDB, or another technology.
 
-Một nguồn thông tin quan trọng là **annotation mà mô-đun nhận diện trên kiểu miền `T`**. Chẳng hạn, entity JPA và document MongoDB mang những tín hiệu mapping khác nhau, giúp hạ tầng đánh giá repository có phù hợp với mô-đun đang xử lý hay không.
+An important source of information is **the annotations recognized by a module on the domain type `T`**. For example, JPA entities and MongoDB documents carry different mapping signals, helping the infrastructure evaluate whether a repository matches the module currently processing it.
 
-Bài học thuộc chương **Nhiều store** của mô-đun **SPRING_DATA_COMMONS**. Chúng ta tập trung vào cách phân loại dựa trên annotation của kiểu miền, giới hạn của tín hiệu này và cách thiết kế mô hình để tránh gán repository mơ hồ.
+This lesson belongs to the **Multiple Stores** chapter of the **SPRING_DATA_COMMONS** module. We focus on classification based on domain type annotations, the limits of this signal, and how to design models to avoid ambiguous repository assignment.
 
-## 1. Vì sao cần phân loại khi dùng nhiều store?
+## 1. Why Is Classification Necessary When Using Multiple Stores?
 
-Giả sử ứng dụng cùng dùng:
+Suppose an application uses both:
 
-- Spring Data JPA để lưu dữ liệu quan hệ.
-- Spring Data MongoDB để lưu tài liệu.
-- Các contract dùng chung như `Repository` và `CrudRepository`.
+- Spring Data JPA for storing relational data.
+- Spring Data MongoDB for storing documents.
+- Shared contracts such as `Repository` and `CrudRepository`.
 
-Với khai báo:
+With the declaration:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -24,33 +24,33 @@ public interface CustomerRepository
 }
 ```
 
-Java biết kiểu miền là `Customer` và kiểu định danh là `Long`. Nhưng `CrudRepository` không tự chọn công nghệ lưu trữ.
+Java knows the domain type is `Customer` and the identifier type is `Long`. However, `CrudRepository` does not select a storage technology on its own.
 
-Khi phát hiện nhiều mô-đun repository, Spring Data có cơ chế cấu hình nghiêm ngặt hơn để nhận diện sự phù hợp của repository với từng mô-đun. Các tín hiệu thường bao gồm:
+When multiple repository modules are detected, Spring Data has a stricter configuration mode to determine a repository's fit for each module. Common signals include:
 
-| Tín hiệu | Ví dụ | Vai trò |
+| Signal | Example | Role |
 | --- | --- | --- |
-| Interface đặc trưng được kế thừa | `JpaRepository`, `MongoRepository` | Thể hiện quan hệ contract với một mô-đun |
-| Annotation được nhận diện trên kiểu miền | `@Entity`, `@Document` của MongoDB | Thể hiện thông tin mapping mà mô-đun biết xử lý |
-| Phạm vi cấu hình repository | Các base package riêng | Giới hạn interface mà mỗi cấu hình xem xét |
+| Extended store-specific interface | `JpaRepository`, `MongoRepository` | Expresses a contract relationship with a module |
+| Recognized annotation on the domain type | `@Entity`, MongoDB's `@Document` | Expresses mapping information that the module knows how to handle |
+| Repository configuration scope | Separate base packages | Bounds the interfaces each configuration inspects |
 
-Bài này đi sâu vào tín hiệu thứ hai. Không nên tách nó khỏi phạm vi quét và các điều kiện tích hợp còn lại.
+This lesson goes deeper into the second signal. Do not separate it from scanning scope and the remaining integration requirements.
 
-“Nhiều mô-đun repository” cũng khác với “nhiều datasource của cùng một mô-đun”. Hai nguồn dữ liệu JPA đều dùng cùng mô hình annotation JPA; annotation không tự phân biệt hai nguồn đó.
+"Multiple repository modules" also differs from "multiple datasources of the same module." Two JPA data sources both use the same JPA annotation model; annotations do not distinguish those two sources on their own.
 
-## 2. Kiểu miền được xét là kiểu nào?
+## 2. Which Type Is Inspected as the Domain Type?
 
-Trong:
+In:
 
 ```java
 CrudRepository<CustomerEntity, Long>
 ```
 
-kiểu miền là `CustomerEntity`, không phải interface repository và cũng không phải `Long`.
+the domain type is `CustomerEntity`, not the repository interface and not `Long`.
 
-Hạ tầng đọc metadata repository, phân giải generic và xác định kiểu miền liên quan. Sau đó, phần cấu hình của mô-đun có thể kiểm tra những annotation mà nó nhận diện trên kiểu đó.
+The infrastructure reads repository metadata, resolves generics, and identifies the relevant domain type. Then, the module's configuration can inspect the annotations it recognizes on that type.
 
-Quá trình vẫn có thể đi qua interface trung gian:
+This process can still go through an intermediate interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -68,61 +68,61 @@ public interface CustomerRepository
 }
 ```
 
-Đối với repository cụ thể, `T` được phân giải thành `CustomerEntity`. `@NoRepositoryBean` chỉ ngăn tạo bean trực tiếp cho interface cơ sở; nó không tự chỉ định store cho các interface con.
+For the concrete repository, `T` is resolved to `CustomerEntity`. `@NoRepositoryBean` only prevents direct bean creation for the base interface; it does not specify a store for sub-interfaces on its own.
 
-Điểm cần giữ rõ:
+Points to keep clear:
 
-- Annotation trên kiểu miền phục vụ phân loại theo metadata miền.
-- Annotation stereotype trên repository không thay thế metadata đó.
-- Tên interface có chữ “Jpa” hoặc “Mongo” chỉ là tên nếu nó không mang thêm quan hệ kiểu hoặc cấu hình tương ứng.
+- Annotations on the domain type serve domain-metadata-based classification.
+- Stereotype annotations on the repository do not replace that metadata.
+- An interface name containing "Jpa" or "Mongo" is just a name if it carries no corresponding type relationship or configuration.
 
-## 3. Ví dụ tín hiệu của JPA và MongoDB
+## 3. Example Signals for JPA and MongoDB
 
-| Mô-đun minh họa | Annotation miền tiêu biểu | Kiểu annotation đầy đủ |
+| Illustrative module | Typical domain annotation | Fully qualified annotation type |
 | --- | --- | --- |
-| Spring Data JPA trong môi trường Jakarta Persistence | `@Entity` | `jakarta.persistence.Entity` |
+| Spring Data JPA in a Jakarta Persistence environment | `@Entity` | `jakarta.persistence.Entity` |
 | Spring Data MongoDB | `@Document` | `org.springframework.data.mongodb.core.mapping.Document` |
 
-Đây là các ví dụ tiêu biểu, không phải danh sách đầy đủ mọi annotation của mọi mô-đun. Tập tín hiệu được nhận diện là quyết định của từng mô-đun và phiên bản tương ứng.
+These are representative examples, not an exhaustive list of every annotation across all modules. The recognized signal set is decided by each module and its corresponding version.
 
-### 3.1. Phải kiểm tra đúng kiểu annotation, không chỉ tên ngắn
+### 3.1. Check the Exact Annotation Type, Not Just the Short Name
 
-Hai annotation có cùng tên đơn giản ở hai package khác nhau vẫn là hai kiểu Java khác nhau.
+Two annotations with the same simple name in two different packages are still two distinct Java types.
 
-Một annotation tên `Document` do công nghệ khác cung cấp không tự trở thành annotation document của MongoDB. Khi chẩn đoán, hãy kiểm tra import và tên đầy đủ thay vì chỉ nhìn chữ `@Document` trên màn hình.
+An annotation named `Document` provided by another technology does not automatically become MongoDB's document annotation. When diagnosing, check the imports and fully qualified names rather than just looking at `@Document` on screen.
 
-Tương tự, các ví dụ Jakarta Persistence dùng `jakarta.persistence`. Dự án cần một bộ phiên bản phù hợp; không trộn ngẫu nhiên annotation của các thế hệ persistence khác nhau.
+Similarly, Jakarta Persistence examples use `jakarta.persistence`. A project needs a compatible version set; do not randomly mix annotations from different persistence generations.
 
-### 3.2. Nội dung tên bảng hoặc collection không chọn mô-đun
+### 3.2. Table or Collection Name Values Do Not Select a Module
 
-Trong:
+In:
 
 ```java
 @Entity(name = "CustomerRecord")
 ```
 
-hoặc:
+or:
 
 ```java
 @Document(collection = "customer_records")
 ```
 
-tên entity hoặc collection có ý nghĩa mapping trong công nghệ tương ứng. Nó không phải tên bean repository và không phải một quy tắc chọn datasource.
+the entity or collection name has mapping meaning within the respective technology. It is not a repository bean name and not a datasource selection rule.
 
-Mô-đun nhận diện kiểu annotation mà nó hỗ trợ, không đoán công nghệ từ chuỗi `customer_records`.
+A module recognizes the annotation type it supports; it does not guess the technology from the string `customer_records`.
 
-## 4. Mỗi mô-đun đánh giá ứng viên của mình
+## 4. Each Module Evaluates Its Candidates
 
-Có thể hình dung cơ chế theo trách nhiệm như sau:
+You can visualize the mechanism by responsibility as follows:
 
 ```mermaid
 flowchart TD
-    A["Interface trong phạm vi repository scan"]
-    B["Phân giải domain type T từ metadata"]
-    C["Cấu hình của mô-đun JPA đánh giá tín hiệu"]
-    D["Cấu hình của mô-đun MongoDB đánh giá tín hiệu"]
-    E["Ứng viên phù hợp với JPA"]
-    F["Ứng viên phù hợp với MongoDB"]
+    A["Interface within repository scan scope"]
+    B["Resolve domain type T from metadata"]
+    C["JPA module configuration evaluates signals"]
+    D["MongoDB module configuration evaluates signals"]
+    E["Candidate matching JPA"]
+    F["Candidate matching MongoDB"]
 
     A --> B
     B --> C
@@ -131,26 +131,26 @@ flowchart TD
     D --> F
 ```
 
-Đây là mô hình giải thích, không phải mô tả một bộ định tuyến trung tâm tự chọn một store thắng cuộc rồi loại bỏ mọi store còn lại.
+This is an explanatory model, not a description of a central router that automatically picks one winning store and excludes all others.
 
-Trong cách nhận diện nghiêm ngặt thông thường, một mô-đun có thể dựa vào interface đặc trưng **hoặc** annotation miền mà nó nhận diện để đánh giá sự phù hợp. Các điều kiện khác của mô-đun và cấu hình vẫn có thể tham gia.
+In typical strict identification, a module can rely on a store-specific interface **or** a domain annotation it recognizes to evaluate suitability. Other module and configuration conditions may still participate.
 
-Hệ quả quan trọng: **có một tín hiệu phù hợp với JPA không tự làm mọi tín hiệu MongoDB biến mất**. Nếu cùng kiểu miền mang annotation được nhiều mô-đun nhận diện và vùng quét chồng nhau, nhiều mô-đun có thể cùng xem repository là ứng viên.
+An important consequence: **having a signal suitable for JPA does not automatically make all MongoDB signals disappear**. If the same domain type carries annotations recognized by multiple modules and scanning scopes overlap, multiple modules can view the repository as a candidate at the same time.
 
-Không dựa vào thứ tự startup để mong một mô-đun “chọn trước” rồi giải quyết hết sự mơ hồ.
+Do not rely on startup order expecting one module to "claim first" and resolve all ambiguity.
 
-## 5. Mô hình thực hành có tín hiệu riêng cho từng store
+## 5. Practical Model with Distinct Signals for Each Store
 
-Ví dụ chọn hai mô hình persistence riêng cho cùng khái niệm khách hàng:
+This example chooses two separate persistence models for the same customer concept:
 
 ```text
 example.multistore.jpa.entity.CustomerEntity
 example.multistore.mongo.document.CustomerDocument
 ```
 
-Các đoạn mã minh họa dùng Jakarta Persistence cho JPA và annotation MongoDB tương ứng. Môi trường phải có các mô-đun, provider/client và cấu hình kết nối phù hợp.
+The illustrative snippets use Jakarta Persistence for JPA and the corresponding MongoDB annotations. The environment must have the appropriate modules, provider/client, and connection configuration.
 
-### 5.1. Mô hình JPA
+### 5.1. JPA Model
 
 ```java
 package example.multistore.jpa.entity;
@@ -187,9 +187,9 @@ public class CustomerEntity {
 }
 ```
 
-Ở đây, `@Entity` là tín hiệu tiêu biểu cho môi trường JPA. `@Table` mô tả bảng theo mapping JPA; nó không tự cung cấp kết nối.
+Here, `@Entity` is the typical signal for a JPA environment. `@Table` describes the table according to JPA mapping; it does not provide a connection on its own.
 
-### 5.2. Mô hình MongoDB
+### 5.2. MongoDB Model
 
 ```java
 package example.multistore.mongo.document;
@@ -222,9 +222,9 @@ public class CustomerDocument {
 }
 ```
 
-`@Document` thể hiện mapping tài liệu MongoDB. Kiểu ID `String` là lựa chọn của mô hình ví dụ, không phải một quy tắc rằng mọi repository MongoDB đều phải dùng String.
+`@Document` expresses MongoDB document mapping. The `String` ID type is a choice for this example model, not a rule that every MongoDB repository must use `String`.
 
-### 5.3. Repository vẫn có thể dùng contract chung
+### 5.3. Repositories Can Still Use the Shared Contract
 
 ```java
 package example.multistore.jpa.repository;
@@ -250,13 +250,13 @@ public interface DocumentCustomerRepository
 }
 ```
 
-Cả hai đều kế thừa `CrudRepository`, không kế thừa trực tiếp `JpaRepository` hoặc `MongoRepository`.
+Both extend `CrudRepository`, not directly `JpaRepository` or `MongoRepository`.
 
-Trong ví dụ này, thông tin annotation trên kiểu miền là tín hiệu phân loại quan trọng. Các tên `RelationalCustomerRepository` và `DocumentCustomerRepository` giúp con người đọc mã; tên gọi không thay thế cơ chế metadata.
+In this example, annotation information on the domain type is the key classification signal. The names `RelationalCustomerRepository` and `DocumentCustomerRepository` help human readers; names do not replace metadata mechanisms.
 
-## 6. Kết hợp annotation với phạm vi cấu hình rõ ràng
+## 6. Combining Annotations with Clear Configuration Scopes
 
-Một cấu trúc package có chủ đích:
+An intentional package structure:
 
 ```text
 example.multistore
@@ -271,7 +271,7 @@ example.multistore.mongo
   repository
 ```
 
-Ví dụ cấu hình trong ứng dụng Spring Boot 3.x:
+Example configuration in a Spring Boot 3.x application:
 
 ```java
 package example.multistore.config;
@@ -297,50 +297,50 @@ public class CustomerStoreConfiguration {
 }
 ```
 
-Cấu hình giả định đã được nạp vào context và ứng dụng có hạ tầng JPA/MongoDB cần thiết. Đây không phải cấu hình hoàn chỉnh để tự tạo mọi kết nối.
+The configuration assumes it is loaded into the context and the application has the necessary JPA/MongoDB infrastructure. This is not a complete configuration to automatically create every connection.
 
-Ba điểm khác nhau:
+Three distinct points:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `@EntityScan` | Chỉ rõ package entity trong môi trường Spring Boot đang minh họa |
-| `@EnableJpaRepositories` | Chỉ rõ vùng interface repository do cấu hình JPA xử lý |
-| `@EnableMongoRepositories` | Chỉ rõ vùng interface repository do cấu hình MongoDB xử lý |
+| `@EntityScan` | Specifies the entity package in the illustrated Spring Boot environment |
+| `@EnableJpaRepositories` | Specifies the repository interface region handled by JPA configuration |
+| `@EnableMongoRepositories` | Specifies the repository interface region handled by MongoDB configuration |
 
-Annotation miền và package scan không thay thế nhau. Phạm vi scan quyết định những interface được xem xét; metadata miền giúp mô-đun nhận diện tính phù hợp và mapping.
+Domain annotations and scan packages do not replace one another. Scanning scope decides which interfaces are inspected; domain metadata helps the module recognize suitability and mapping.
 
-Khi dùng cấu hình tường minh, cũng cần kiểm soát các cấu hình khác để tránh quét chồng. Không chỉ nhìn riêng một class cấu hình rồi kết luận toàn bộ ứng dụng đã có phạm vi tách biệt.
+When using explicit configuration, you must also control other configurations to avoid overlapping scans. Do not inspect a single configuration class in isolation and conclude the entire application has separated scopes.
 
-## 7. Các tình huống phân loại thường gặp
+## 7. Common Classification Scenarios
 
-Bảng dưới giả định môi trường nhiều mô-đun JPA/MongoDB, cơ chế nhận diện thông thường và không có filter hoặc factory tùy chỉnh làm thay đổi quy tắc.
+The table below assumes a typical JPA/MongoDB multi-module environment, standard identification behavior, and no custom filters or factories altering the rules.
 
-| Kiểu miền | Contract repository | Nhận định về tín hiệu |
+| Domain type | Repository contract | Signal assessment |
 | --- | --- | --- |
-| Chỉ có `@Entity` phù hợp | `CrudRepository` | Có tín hiệu miền tiêu biểu cho JPA |
-| Chỉ có `@Document` của MongoDB | `CrudRepository` | Có tín hiệu miền tiêu biểu cho MongoDB |
-| Không có annotation nhận diện phù hợp | `CrudRepository` | Thiếu thông tin rõ ràng để gán theo hai tín hiệu đang xét |
-| Có cả hai annotation | `CrudRepository` | Có thể phù hợp với nhiều mô-đun khi cùng được xem xét |
-| Không có mapping entity JPA hợp lệ | `JpaRepository` | Có tín hiệu từ interface, nhưng chưa chứng minh mapping JPA hợp lệ |
-| Có mapping miền rõ ràng nhưng nằm ngoài scan | Contract phù hợp | Annotation không làm interface tự xuất hiện trong phạm vi quét |
+| Only matching `@Entity` | `CrudRepository` | Has typical domain signal for JPA |
+| Only MongoDB `@Document` | `CrudRepository` | Has typical domain signal for MongoDB |
+| No matching recognized annotation | `CrudRepository` | Lacks clear information to assign under the two signals considered |
+| Has both annotations | `CrudRepository` | May match multiple modules when both evaluate it |
+| No valid JPA entity mapping | `JpaRepository` | Has interface signal, but valid JPA mapping is not yet proven |
+| Clear domain mapping, but outside scan | Matching contract | Annotations do not make an interface appear inside the scan scope automatically |
 
-Bảng giúp xác định điều cần kiểm tra. Nó không cam kết mọi trường hợp sai sẽ phát sinh cùng một exception hoặc tại cùng một thời điểm.
+The table helps identify what to check. It does not guarantee that every invalid case will throw the same exception or fail at the same moment.
 
-### Nhận diện được khác với sử dụng được
+### Identifiable Differs from Usable
 
-Một repository có thể được gán cho mô-đun nhờ interface đặc trưng, nhưng sau đó thất bại vì kiểu miền chưa phải một đối tượng persistence hợp lệ.
+A repository may be assigned to a module via a store-specific interface, yet later fail because the domain type is not yet a valid persistence object.
 
-Ngược lại, một class có `@Entity` hợp lệ không tự tạo repository nếu không có interface tương ứng được đăng ký.
+Conversely, a class with a valid `@Entity` does not create a repository on its own if no corresponding interface is registered.
 
-Cần phân biệt:
+Distinguish between:
 
-1. Tín hiệu để mô-đun nhận diện ứng viên.
-2. Mapping hợp lệ để thực hiện persistence.
-3. Cấu hình runtime để truy cập đúng kho dữ liệu.
+1. Signals for a module to recognize a candidate.
+2. Valid mapping to perform persistence.
+3. Runtime configuration to access the right data store.
 
-## 8. Kiểu miền có nhiều annotation: vì sao dễ mơ hồ?
+## 8. A Domain Type with Multiple Annotations: Why Is It Ambiguous?
 
-Xét mô hình minh họa:
+Consider the illustrative model:
 
 ```java
 package example.multistore.shared;
@@ -359,7 +359,7 @@ public class HybridCustomer {
 }
 ```
 
-Repository chung:
+Shared repository:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -369,169 +369,169 @@ public interface HybridCustomerRepository
 }
 ```
 
-Đoạn mã dùng tên annotation đầy đủ để làm rõ hai hệ mapping. Nó phục vụ quan sát tín hiệu, không phải một mẫu hoàn chỉnh để dùng chung persistence cho hai store.
+This snippet uses fully qualified annotation names to highlight the two mapping systems. It serves to observe signals, not as a complete pattern for sharing persistence across two stores.
 
-Nếu cả cấu hình JPA và MongoDB cùng xem xét interface này:
+If both JPA and MongoDB configurations evaluate this interface:
 
-- Phần JPA thấy annotation miền thuộc hệ JPA.
-- Phần MongoDB thấy annotation miền thuộc hệ MongoDB.
-- Contract CRUD chung không phân biệt một lựa chọn duy nhất.
+- The JPA side sees a domain annotation belonging to the JPA ecosystem.
+- The MongoDB side sees a domain annotation belonging to the MongoDB ecosystem.
+- The shared CRUD contract does not distinguish a single choice.
 
-Kết quả có thể dẫn đến nhiều ứng viên quản lý, xung đột đăng ký hoặc lỗi tích hợp ở bước sau, tùy cấu hình. Không khẳng định mọi môi trường phải báo một thông báo lỗi duy nhất.
+The outcome can lead to multiple managing candidates, registration conflicts, or integration errors at a later step, depending on configuration. Do not assert that every environment must report a single identical error message.
 
-### Đổi sang JpaRepository có tự giải quyết mọi trường hợp không?
+### Does Switching to JpaRepository Automatically Solve Every Case?
 
-Không nên giả định có một thứ tự ưu tiên toàn cục rằng interface đặc trưng sẽ tự vô hiệu hóa mọi annotation của store khác.
+Do not assume a global precedence order where a store-specific interface automatically disables every annotation of another store.
 
-Nếu mô-đun khác vẫn xem xét cùng repository và nhận ra annotation miền của nó, sự chồng tín hiệu vẫn cần được xử lý bằng thiết kế và cấu hình rõ ràng.
+If another module still evaluates the same repository and recognizes its own domain annotation, overlapping signals still require explicit design and configuration handling.
 
-### Một class mang nhiều annotation có bị cấm hoàn toàn không?
+### Is a Class Carrying Multiple Annotations Completely Forbidden?
 
-Java cho phép class mang nhiều annotation. Một hệ thống có thể chủ đích tích hợp một kiểu với nhiều công nghệ nếu quản lý đầy đủ các ngữ cảnh tương ứng.
+Java allows a class to carry multiple annotations. A system can intentionally integrate one type with multiple technologies if it thoroughly manages each respective context.
 
-Nhưng đó là một lựa chọn cần kiểm soát, không phải một lời hứa rằng Spring Data sẽ tự tìm ra nơi lưu đúng cho mọi lời gọi. Với nhiều ứng dụng, tách mô hình persistence là cách dễ theo dõi hơn.
+However, that is a choice requiring strict control, not a promise that Spring Data will automatically find the right place to save on every call. For many applications, separating persistence models is easier to follow.
 
-## 9. Những annotation không tự chọn store thay bạn
+## 9. Annotations That Do Not Choose a Store for You
 
-### 9.1. Annotation định danh dùng chung
+### 9.1. Shared Identifier Annotation
 
-`org.springframework.data.annotation.Id` mô tả vai trò định danh trong các mô-đun hỗ trợ nó. Không nên coi annotation ID dùng chung này là dấu hiệu độc quyền của MongoDB.
+`org.springframework.data.annotation.Id` describes the identifier role in modules that support it. Do not treat this shared ID annotation as an exclusive MongoDB signal.
 
-Đối với JPA, annotation định danh và việc khai báo entity có quy tắc riêng. Chỉ thêm một field ID không thay thế một mô hình JPA hợp lệ.
+For JPA, identifier annotations and entity declarations have their own rules. Merely adding an ID field does not replace a valid JPA model.
 
-Trong chiến lược phân loại đang xét, cần tìm annotation mà mô-đun thực sự dùng để nhận diện, không chỉ bất kỳ annotation liên quan tới dữ liệu.
+In the classification strategy under discussion, look for the annotations a module actually uses for identification, not just any data-related annotation.
 
-### 9.2. @Repository trên interface
+### 9.2. @Repository on the Interface
 
-`org.springframework.stereotype.Repository` là stereotype của Spring. Nó có thể mang ý nghĩa đăng ký/tên component trong những cơ chế hỗ trợ, nhưng không tự tuyên bố domain type thuộc JPA hay MongoDB.
+`org.springframework.stereotype.Repository` is a Spring stereotype. It can carry bean registration/naming significance in supporting mechanisms, but it does not declare whether a domain type belongs to JPA or MongoDB.
 
 ### 9.3. @RepositoryDefinition
 
-`@RepositoryDefinition` có thể mô tả domain class và ID class thay cho việc kế thừa marker. Nó không mặc định chỉ định một mô-đun lưu trữ duy nhất.
+`@RepositoryDefinition` can describe the domain class and ID class instead of extending a marker interface. It does not specify a single storage module by default.
 
-Sau khi biết domain class, hạ tầng vẫn cần cơ chế phân loại và cấu hình phù hợp.
+Once the domain class is known, the infrastructure still needs appropriate classification mechanisms and configuration.
 
-### 9.4. @Qualifier và @Primary
+### 9.4. @Qualifier and @Primary
 
-Qualifier và primary phục vụ lựa chọn dependency trong context theo cơ chế tương ứng. Chúng không làm mapping miền đổi từ JPA sang MongoDB và không sửa một factory đã gán sai.
+Qualifiers and primary markers serve dependency selection in the context according to their respective mechanisms. They do not convert a domain mapping from JPA to MongoDB and do not fix a misbound factory.
 
-Tên bean cũng không phải annotation mapping. Một bean tên `mongoCustomerRepository` chưa chứng minh nó được tạo bởi hạ tầng MongoDB.
+Bean names are not mapping annotations either. A bean named `mongoCustomerRepository` does not prove it was created by MongoDB infrastructure.
 
-### 9.5. Annotation do ứng dụng tự đặt
+### 9.5. Application-Defined Annotations
 
-Không giả định một annotation tự tạo như `@StoredInMongo` sẽ được mô-đun nhận diện chỉ vì tên có ý nghĩa với người đọc.
+Do not assume a custom annotation like `@StoredInMongo` will be recognized by a module solely because its name is meaningful to readers.
 
-Nếu muốn dùng annotation ghép hoặc cơ chế nhận diện tùy chỉnh, phải xác minh sự hỗ trợ của mô-đun và phiên bản. Với cấu hình thông thường, nên dùng các tín hiệu đã được hỗ trợ và có phạm vi rõ ràng.
+If you want to use composed annotations or custom identification mechanisms, you must verify support for your module and version. For standard configurations, use supported signals with clear scopes.
 
-## 10. Tách mô hình persistence khi cùng một khái niệm đi qua nhiều store
+## 10. Separating Persistence Models When the Same Concept Crosses Stores
 
-“Khách hàng” có thể là một khái niệm nghiệp vụ chung, nhưng hai mô hình lưu trữ có mục tiêu khác nhau:
+"Customer" can be a shared business concept, yet the two storage models have different goals:
 
-| Mô hình | Mục tiêu |
+| Model | Goal |
 | --- | --- |
-| `CustomerEntity` | Dữ liệu quan hệ và các ràng buộc theo thiết kế JPA |
-| `CustomerDocument` | Cấu trúc tài liệu phục vụ nhu cầu MongoDB |
-| Kiểu nghiệp vụ hoặc DTO của ứng dụng | Contract không nhất thiết gắn với một mapping cụ thể |
+| `CustomerEntity` | Relational data and constraints according to JPA design |
+| `CustomerDocument` | Document structure serving MongoDB needs |
+| Business type or application DTO | Contract not necessarily tied to a specific mapping |
 
-Việc tách mô hình giúp:
+Separating models helps ensure:
 
-- Annotation trên từng kiểu có ý nghĩa rõ ràng.
-- Kiểu ID được chọn theo thiết kế tương ứng.
-- Quan hệ, cấu trúc tài liệu và cách chuyển đổi không bị trộn.
-- Repository có domain type phản ánh đúng mô hình mà nó lưu.
-- Thay đổi mapping của một store có phạm vi dễ đánh giá hơn.
+- Annotations on each type have clear meaning.
+- ID types are chosen according to each respective design.
+- Relationships, document structures, and conversion rules are not mixed.
+- Repositories have domain types reflecting the exact model they persist.
+- Mapping changes for one store have a clearer impact scope.
 
-Đổi lại, ứng dụng phải duy trì mapping và quyết định nguồn dữ liệu có thẩm quyền. Không tự xuất hiện cơ chế đồng bộ chỉ vì cả hai model cùng nói về khách hàng.
+In return, the application must maintain the mapping and decide the authoritative data source. No synchronization mechanism appears automatically just because both models talk about customers.
 
-### Repository phải khai báo đúng kiểu được quản lý
+### A Repository Must Declare the Exact Type It Manages
 
-Nếu một kiểu nghiệp vụ thuần không có mapping, khai báo:
+If a pure business type has no mapping, declaring:
 
 ```java
 CrudRepository<Customer, Long>
 ```
 
-không tự làm hạ tầng tìm tới `CustomerEntity` chỉ vì hai class có các field gần giống nhau.
+does not automatically make the infrastructure route to `CustomerEntity` just because the two classes have similar fields.
 
-Adapter của ứng dụng có thể chuyển đổi giữa mô hình nghiệp vụ và mô hình persistence. Repository Spring Data bên trong adapter cần quản lý kiểu phù hợp với mapping, trừ khi hệ thống đã chủ đích xây cơ chế tích hợp khác.
+An application adapter can convert between the business model and persistence model. The Spring Data repository inside the adapter must manage a type compatible with the mapping, unless the system has intentionally built another integration mechanism.
 
-## 11. Phân loại theo annotation không phải định tuyến dữ liệu động
+## 11. Annotation-Based Classification Is Not Dynamic Data Routing
 
-Một ngộ nhận là sau khi có đủ annotation, mỗi lời gọi repository sẽ tự chọn store theo giá trị đầu vào.
+One misconception is that once sufficient annotations are present, each repository call will automatically pick a store based on input values.
 
-Cơ chế đang học chủ yếu phục vụ nhận diện và cấu hình repository. Nó không mặc định có các hành vi sau:
+The mechanism being studied primarily serves repository identification and configuration. By default, it does not provide the following behaviors:
 
-- `save` tự ghi đồng thời vào JPA và MongoDB.
-- `findById` thử JPA trước rồi tự tìm tiếp ở MongoDB.
-- Dữ liệu được tự đồng bộ giữa entity và document.
-- Một giao dịch chung tự bao phủ hai store.
-- Một annotation miền quyết định tenant hoặc database vật lý của từng request.
+- `save` automatically writing simultaneously to JPA and MongoDB.
+- `findById` trying JPA first and automatically falling back to MongoDB.
+- Data automatically synchronizing between entities and documents.
+- A shared transaction automatically spanning two stores.
+- A domain annotation deciding the tenant or physical database for each request.
 
-Nếu ứng dụng cần những hành vi đó, phải thiết kế lớp điều phối, đồng bộ, routing hoặc giao dịch theo khả năng thực tế.
+If an application needs those behaviors, you must design orchestration, synchronization, routing, or transaction layers based on actual capabilities.
 
-Tương tự, hai `EntityManagerFactory` JPA cùng hiểu `@Entity` không thể được phân biệt chỉ bằng annotation này. Cần phạm vi repository và tham chiếu hạ tầng tương ứng.
+Similarly, two JPA `EntityManagerFactory` instances that both understand `@Entity` cannot be distinguished by this annotation alone. Separate repository scopes and corresponding infrastructure references are required.
 
-Annotation giúp nhận diện mô hình công nghệ; nó không thay thế mọi quyết định vận hành dữ liệu.
+Annotations help identify the technology model; they do not replace all data-operations decisions.
 
-## 12. Chẩn đoán khi repository bị bỏ qua hoặc bị nhiều mô-đun nhận diện
+## 12. Diagnosing When a Repository Is Skipped or Claimed by Multiple Modules
 
-Có thể kiểm tra theo thứ tự:
+You can check in this order:
 
-1. **Xác định interface cụ thể:** đừng chỉ nhìn interface generic cơ sở.
-2. **Phân giải domain type:** kiểu `T` thực sự của repository là class nào?
-3. **Kiểm tra import annotation:** dùng đúng kiểu đầy đủ của mô-đun mong muốn không?
-4. **Tìm tín hiệu chồng nhau:** domain type có annotation được mô-đun khác nhận diện không?
-5. **Kiểm tra quan hệ interface:** repository có kế thừa contract đặc trưng của mô-đun nào không?
-6. **Kiểm tra các vùng scan:** mô-đun nào đang được cấu hình xem xét interface?
-7. **Kiểm tra mapping và kết nối:** sau phân loại, model có thực thi được persistence không?
+1. **Identify the concrete interface:** do not look only at the generic base interface.
+2. **Resolve the domain type:** which class is the repository's actual `T` type?
+3. **Check annotation imports:** are you using the exact fully qualified types of the intended module?
+4. **Look for overlapping signals:** does the domain type carry annotations recognized by another module?
+5. **Check interface relationships:** does the repository extend any module-specific contract?
+6. **Inspect scan regions:** which modules are configured to evaluate the interface?
+7. **Check mapping and connectivity:** after classification, can the model actually execute persistence?
 
-Bảng định hướng:
+Diagnostic guide table:
 
-| Dấu hiệu | Điều cần xem xét |
+| Symptom | What to examine |
 | --- | --- |
-| Log không thể gán repository an toàn cho store | Contract chung và domain annotation có đủ tín hiệu phù hợp không? |
-| Nhiều mô-đun cùng xem repository là ứng viên | Domain type hoặc vùng scan có chồng tín hiệu không? |
-| Repository được nhận diện nhưng báo entity không được quản lý | Mapping và phạm vi persistence của JPA có đúng không? |
-| Tên có chữ Mongo nhưng vẫn không được nhận diện đúng | Tên chỉ là tên; kiểm tra kiểu, annotation và cấu hình |
-| Đã thêm `@Id` nhưng không giải quyết được phân loại | Annotation định danh có phải tín hiệu chọn store đang được hỗ trợ không? |
-| Repository không xuất hiện dù entity có annotation đúng | Interface có nằm trong scan, bị loại hoặc là `@NoRepositoryBean` không? |
+| Log cannot safely assign repository to a store | Do the shared contract and domain annotations provide sufficient matching signals? |
+| Multiple modules view the repository as a candidate | Do the domain type or scan regions have overlapping signals? |
+| Repository is recognized but reports entity is not managed | Are the JPA mapping and persistence scope correct? |
+| Name contains Mongo but still not recognized properly | Names are just names; inspect types, annotations, and configuration |
+| Added `@Id` but classification is unresolved | Is the identifier annotation a supported store-selection signal? |
+| Repository does not appear despite valid entity annotation | Is the interface inside the scan, excluded, or marked `@NoRepositoryBean`? |
 
-Không sửa bằng cách thêm đồng thời annotation của mọi store lên domain type. Điều đó có thể làm tín hiệu chồng nhiều hơn.
+Do not fix this by adding annotations from every store onto the domain type simultaneously. That can increase signal overlap.
 
-Cũng không chỉ đổi bean name rồi coi như đã giải quyết phân loại. Tên riêng có thể tránh một xung đột đăng ký, nhưng không chứng minh repository được gắn đúng implementation.
+Nor should you merely rename the bean and consider classification solved. Distinct names may avoid a registration collision, but they do not prove the repository is backed by the right implementation.
 
-## 13. Bài tập nhận diện tín hiệu
+## 13. Signal Recognition Exercises
 
-Các tình huống dưới đây dùng cấu hình nhiều mô-đun thông thường và giả định interface nằm trong vùng được xem xét.
+The scenarios below use a typical multi-module configuration and assume the interface lies within the evaluated scope.
 
-### Tình huống A: CrudRepository với CustomerEntity chỉ có mapping JPA
+### Scenario A: CrudRepository with CustomerEntity Having Only JPA Mapping
 
-**Nhận định:** annotation miền cung cấp tín hiệu tiêu biểu cho JPA. Vẫn phải có mapping đầy đủ, persistence unit và hạ tầng thực thi hợp lệ.
+**Assessment:** the domain annotation provides a typical signal for JPA. Complete mapping, persistence unit, and valid execution infrastructure are still required.
 
-### Tình huống B: CrudRepository với CustomerDocument chỉ có mapping MongoDB
+### Scenario B: CrudRepository with CustomerDocument Having Only MongoDB Mapping
 
-**Nhận định:** annotation `@Document` đúng package cung cấp tín hiệu tiêu biểu cho MongoDB. Không suy ra query, chỉ mục hoặc giao dịch đều đã sẵn sàng.
+**Assessment:** `@Document` from the right package provides a typical signal for MongoDB. Do not infer that queries, indexes, or transactions are all ready.
 
-### Tình huống C: CrudRepository với một Customer thuần Java
+### Scenario C: CrudRepository with a Plain Java Customer
 
-**Nhận định:** hai generic chưa tự chọn được JPA hay MongoDB. Cần xem model có mapping phù hợp, contract có tín hiệu đặc trưng và phạm vi cấu hình có rõ ràng hay không.
+**Assessment:** the two generics do not select JPA or MongoDB on their own. You must check whether the model has matching mapping, the contract has a store-specific signal, and the configuration scope is clear.
 
-### Tình huống D: một kiểu mang cả Entity và Document
+### Scenario D: A Type Carrying Both Entity and Document
 
-**Nhận định:** khi nhiều mô-đun cùng xem xét, có thể có nhiều tín hiệu phù hợp. Cần tách model hoặc quản lý ngữ cảnh một cách tường minh, không dựa vào thứ tự khởi tạo.
+**Assessment:** when multiple modules evaluate it, multiple matching signals can appear. You must separate models or manage contexts explicitly rather than relying on initialization order.
 
-### Tình huống E: đổi tên interface thành MongoCustomerRepository
+### Scenario E: Renaming the Interface to MongoCustomerRepository
 
-Interface vẫn chỉ kế thừa `CrudRepository`, trong khi domain type chỉ mang mapping JPA.
+The interface still extends only `CrudRepository`, while the domain type carries only JPA mapping.
 
-**Nhận định:** việc đổi tên không làm annotation hoặc quan hệ kiểu thay đổi. Tên có thể gây hiểu nhầm cho con người mà không cung cấp tín hiệu công nghệ tương ứng cho hạ tầng.
+**Assessment:** renaming does not change annotations or type relationships. The name can mislead human readers without supplying a corresponding technology signal to the infrastructure.
 
-### Tình huống F: hai nguồn JPA cùng dùng CustomerEntity
+### Scenario F: Two JPA Sources Both Using CustomerEntity
 
-**Nhận định:** cả hai đều hiểu mô hình JPA. Annotation không chọn được nguồn vật lý mong muốn; cần cấu hình repository và hạ tầng cho từng vùng.
+**Assessment:** both understand the JPA model. Annotations cannot select the desired physical source; repository and infrastructure configuration is needed for each region.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Phân loại theo annotation dựa trên **kiểu miền mà repository quản lý** và **tập annotation mà từng mô-đun nhận diện**. Đây là một cơ chế quan trọng để dùng contract Commons trong ứng dụng nhiều store.
+Annotation-based classification relies on **the domain type managed by a repository** and **the annotation set recognized by each module**. It is an important mechanism for using Commons contracts in multi-store applications.
 
-Giữ annotation, quan hệ interface và phạm vi scan nhất quán. Khi tín hiệu thiếu hoặc chồng nhau, hãy làm rõ mô hình và cấu hình thay vì trông chờ một bộ chọn store tự động. Nhận diện đúng repository là bước đầu; mapping, kết nối và hành vi dữ liệu vẫn phải phù hợp với từng mô-đun.
+Keep annotations, interface relationships, and scanning scopes consistent. When signals are missing or overlapping, clarify the models and configuration rather than hoping for an automatic store picker. Properly identifying a repository is the first step; mapping, connectivity, and data behavior still must fit each module.

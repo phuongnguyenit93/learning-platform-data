@@ -1,198 +1,198 @@
-# Phân loại lỗi nhà cung cấp thành lỗi OSB phù hợp
+# Classifying Provider Errors into Appropriate OSB Errors
 
-Spring Cloud Service Broker thường đóng vai trò trung gian giữa platform và một hoặc nhiều hệ thống cung cấp tài nguyên. Khi Cloud Foundry, Kubernetes hoặc một platform khác gọi broker để provision, update, bind hay deprovision, broker tiếp tục gọi API của provider phía sau. Provider có thể trả lỗi HTTP, mã lỗi nghiệp vụ, timeout hoặc response không đúng định dạng. Broker phải phân loại các lỗi đó rồi chuyển thành response phù hợp với Open Service Broker API (OSB API).
+Spring Cloud Service Broker typically acts as an intermediary between a platform and one or more resource-providing systems. When Cloud Foundry, Kubernetes, or another platform calls the broker to provision, update, bind, or deprovision, the broker in turn calls downstream provider APIs. A provider may return HTTP errors, business error codes, timeouts, or malformed responses. The broker must classify those errors and translate them into responses conforming to the Open Service Broker API (OSB API).
 
-Việc ánh xạ lỗi không đơn giản là sao chép status code và message từ provider. Broker cần xác định lỗi phát sinh từ request của platform, từ xác thực platform với broker, từ cấu hình tích hợp của broker hay từ provider. Cùng một mã HTTP có thể mang ý nghĩa khác nhau tùy thao tác và trạng thái tài nguyên. Ánh xạ đúng giúp platform biết khi nào cần sửa request, khi nào có thể retry, khi nào operation vẫn đang chạy và khi nào cần người vận hành can thiệp.
+Error mapping is not simply copying the status code and message from the provider. The broker needs to determine whether the error originated from the platform's request, from platform-to-broker authentication, from the broker's integration configuration, or from the provider. The same HTTP status code can mean different things depending on the operation and resource state. Proper mapping tells the platform when to fix the request, when to retry, when an operation is still running, and when operator intervention is required.
 
-## 1. Các lớp lỗi trong một service broker
+## 1. Error Layers in a Service Broker
 
-Một request OSB có thể đi qua nhiều lớp:
+An OSB request can traverse multiple layers:
 
-1. Platform gửi request đến broker.
-2. Broker xác thực caller, kiểm tra phiên bản OSB API và validate dữ liệu.
-3. Broker kiểm tra service instance, plan, binding và trạng thái operation trong database.
-4. Adapter chuyển request thành lệnh phù hợp với provider.
-5. Provider xử lý lệnh và trả response hoặc lỗi.
-6. Broker cập nhật trạng thái, trả response OSB và ghi log.
+1. The platform sends a request to the broker.
+2. The broker authenticates the caller, checks the OSB API version, and validates input.
+3. The broker checks the service instance, plan, binding, and operation state in its database.
+4. The adapter translates the request into provider-appropriate commands.
+5. The provider processes the command and returns a response or error.
+6. The broker updates state, returns an OSB response, and writes logs.
 
-Lỗi cần được phân loại theo nơi phát sinh và nguyên nhân:
+Errors should be classified by origin and root cause:
 
-| Lớp | Ví dụ | Chủ thể có thể khắc phục |
+| Layer | Example | Party Able to Resolve |
 |---|---|---|
-| Request/platform | JSON sai, thiếu service ID, plan không hợp lệ | Platform hoặc người gọi API |
-| Xác thực platform với broker | Credential broker sai, caller không có quyền | Platform administrator hoặc người quản trị broker |
-| Trạng thái nghiệp vụ broker | Instance không tồn tại, operation khác đang chạy | Platform chờ/thử lại hoặc xử lý theo trạng thái instance |
-| Tích hợp broker-provider | Credential provider hết hạn, endpoint cấu hình sai | Người vận hành broker |
-| Provider tạm thời lỗi | Rate limit, service unavailable, timeout | Broker retry hoặc platform retry theo response |
-| Provider từ chối nghiệp vụ | Quota cạn, cấu hình không hỗ trợ, resource conflict | Platform/người dùng hoặc quản trị provider |
-| Lỗi response provider | JSON không hợp lệ, thiếu external resource ID | Người phát triển/vận hành adapter |
+| Request/platform | Malformed JSON, missing service ID, invalid plan | Platform or API caller |
+| Platform-to-broker authentication | Wrong broker credentials, caller lacks permission | Platform administrator or broker administrator |
+| Broker business state | Instance does not exist, another operation is in progress | Platform waits/retries or handles according to instance state |
+| Broker-provider integration | Expired provider credentials, misconfigured endpoint | Broker operator |
+| Transient provider error | Rate limit, service unavailable, timeout | Broker retry or platform retry per response |
+| Provider business rejection | Quota exhausted, unsupported configuration, resource conflict | Platform/user or provider administrator |
+| Provider response error | Invalid JSON, missing external resource ID | Adapter developer/operator |
 
-Điểm quan trọng là phân biệt caller authentication với provider authentication. Ví dụ broker gọi provider bằng service account và nhận HTTP 401. Điều đó không có nghĩa platform đã gửi credential sai khi gọi broker. Nếu broker trả 401 cho platform trong trường hợp này, platform có thể vô tình xoay credential broker mà không giải quyết được lỗi tích hợp thực tế.
+A crucial distinction is between caller authentication and provider authentication. For example, the broker calls a provider using a service account and receives HTTP 401. That does not mean the platform sent wrong credentials when calling the broker. If the broker returns 401 to the platform in this scenario, the platform might mistakenly rotate broker credentials without resolving the real integration error.
 
-## 2. Cấu trúc error response của OSB API
+## 2. OSB API Error Response Structure
 
-OSB API sử dụng response lỗi dạng JSON với hai field chính:
+The OSB API uses JSON error responses with two main fields:
 
     {
       "error": "ProviderUnavailable",
       "description": "The service provider is temporarily unavailable."
     }
 
-Field error là mã lỗi ổn định để client hoặc platform có thể phân loại. Field description là thông tin giải thích an toàn cho người vận hành hoặc người gọi API. Với lỗi do broker tự định nghĩa, tên mã lỗi nên nhất quán và không phụ thuộc trực tiếp vào chuỗi message của provider.
+The `error` field is a stable error code that clients or platforms can classify. The `description` field provides a safe explanation for operators or API callers. For broker-defined errors, error code names should be consistent and not depend directly on provider message strings.
 
-Các nguyên tắc:
+Principles:
 
-- Trả HTTP status phản ánh đúng ngữ nghĩa lỗi theo hợp đồng OSB API và HTTP.
-- Dùng error code ổn định, có tài liệu và không đổi theo ngôn ngữ hoặc message của provider.
-- Description ngắn gọn, không chứa stack trace, token, password, địa chỉ nội bộ hoặc payload nhạy cảm.
-- Không trả nguyên văn response lỗi provider nếu response đó có thể chứa thông tin hạ tầng.
-- Giữ chi tiết kỹ thuật trong log nội bộ, gắn với request ID và provider request ID nếu có.
-- Chỉ trả response lỗi sau khi xác định rõ broker đã tiếp nhận operation hay chưa.
+- Return an HTTP status that accurately reflects error semantics per the OSB API and HTTP contracts.
+- Use stable, documented error codes that do not change with locale or provider messages.
+- Keep `description` concise and free of stack traces, tokens, passwords, internal addresses, or sensitive payloads.
+- Never return raw provider error responses verbatim if they could contain infrastructure details.
+- Keep technical details in internal logs, linked with the request ID and provider request ID if available.
+- Only return an error response after confirming whether the broker accepted the operation.
 
-Một số error code như AsyncRequired, ConcurrencyError, InstanceAlreadyExists, BindingAlreadyExists hoặc PlanChangeNotSupported được dùng trong các tình huống OSB tương ứng. Với lỗi provider riêng, broker có thể định nghĩa mã ổn định như ProviderUnavailable, ProviderTimeout hoặc ProviderConfigurationError. Các mã tùy chỉnh phải được hiểu là quy ước của broker, không phải mã chuẩn được mọi platform OSB biết sẵn.
+Error codes like `AsyncRequired`, `ConcurrencyError`, `InstanceAlreadyExists`, `BindingAlreadyExists`, or `PlanChangeNotSupported` are used in corresponding OSB scenarios. For provider-specific errors, the broker can define stable codes such as `ProviderUnavailable`, `ProviderTimeout`, or `ProviderConfigurationError`. Custom codes must be treated as broker conventions rather than standard codes universally recognized by every OSB platform.
 
-## 3. Bảng ánh xạ HTTP status và OSB error
+## 3. HTTP Status and OSB Error Mapping Table
 
-Bảng sau là hướng dẫn phân loại phổ biến. Cần đối chiếu phiên bản OSB API và khả năng tương thích của platform đích; không tự động chuyển status của provider sang cùng status cho platform.
+The following table provides common classification guidelines. Cross-check against the OSB API version and target platform compatibility; do not blindly forward a provider status code as the same status to the platform.
 
-| Tình huống tại broker | HTTP response gợi ý | Error code gợi ý | Ý nghĩa với platform |
+| Situation at Broker | Suggested HTTP Response | Suggested Error Code | Meaning for Platform |
 |---|---:|---|---|
-| Request thiếu field hoặc sai cấu trúc | 400 | BadRequest | Sửa request trước khi gửi lại |
-| Caller xác thực không thành công | 401 | Unauthorized | Kiểm tra credential gọi broker |
-| Caller không có quyền | 403 | Forbidden | Kiểm tra quyền và phạm vi platform |
-| Service, plan, instance hoặc binding không tồn tại | 404 | Service/Plan/Instance/BindingNotFound theo hợp đồng broker | Kiểm tra ID và phạm vi tài nguyên |
-| Instance hoặc binding đã tồn tại với dữ liệu không tương thích | 409 | InstanceAlreadyExists hoặc BindingAlreadyExists | Xử lý xung đột tài nguyên |
-| Một mutation khác đang chạy trên instance | 409 | ConcurrencyError | Chờ operation hiện tại rồi thử lại |
-| Broker cần async nhưng platform không chấp nhận incomplete operation | 422 | AsyncRequired | Gửi lại với accepts_incomplete=true nếu platform hỗ trợ |
-| Plan update không được hỗ trợ | 422 | PlanChangeNotSupported | Chọn plan hoặc quy trình được hỗ trợ |
-| Request hợp lệ về cú pháp nhưng không đáp ứng chính sách nghiệp vụ | 422 | Mã nghiệp vụ ổn định, ví dụ QuotaExceeded | Điều chỉnh lựa chọn hoặc quota |
-| Provider tạm thời không khả dụng, chưa tiếp nhận operation async | 503 | ProviderUnavailable | Có thể thử lại sau |
-| Provider timeout và broker đóng vai trò gateway | 504 | ProviderTimeout | Kết quả có thể chưa xác định; cần retry an toàn |
-| Provider trả response lỗi hoặc không hợp lệ | 502 | ProviderError | Broker không nhận được phản hồi upstream hợp lệ |
-| Lỗi nội bộ không dự kiến của broker | 500 | InternalError | Broker gặp lỗi nội bộ |
+| Request missing fields or malformed | 400 | BadRequest | Fix request before resending |
+| Caller authentication failed | 401 | Unauthorized | Verify credentials for calling the broker |
+| Caller lacks permission | 403 | Forbidden | Check permissions and platform scope |
+| Service, plan, instance, or binding does not exist | 404 | Service/Plan/Instance/BindingNotFound per broker contract | Verify IDs and resource scope |
+| Instance or binding already exists with incompatible data | 409 | InstanceAlreadyExists or BindingAlreadyExists | Handle resource conflict |
+| Another mutation is running on the instance | 409 | ConcurrencyError | Wait for current operation then retry |
+| Broker requires async but platform disallows incomplete operations | 422 | AsyncRequired | Resend with `accepts_incomplete=true` if platform supports it |
+| Plan update is not supported | 422 | PlanChangeNotSupported | Choose a supported plan or workflow |
+| Request is syntactically valid but violates business policy | 422 | Stable business code, e.g., QuotaExceeded | Adjust selection or quota |
+| Provider temporarily unavailable, async operation not yet accepted | 503 | ProviderUnavailable | May retry later |
+| Provider timed out and broker acts as gateway | 504 | ProviderTimeout | Outcome may be unknown; safe retry required |
+| Provider returned error or invalid response | 502 | ProviderError | Broker did not receive a valid upstream response |
+| Unexpected internal broker error | 500 | InternalError | Broker encountered an internal failure |
 
-502, 503 và 504 là các HTTP status có ngữ nghĩa gateway/service availability; chúng hữu ích khi broker hoạt động như lớp trung gian gọi provider. Nếu platform đích hoặc phiên bản OSB triển khai có giới hạn về status 5xx, cần kiểm tra tính tương thích và có thể dùng 500 với error code broker ổn định. Dù chọn status nào, không được làm sai khác giữa lỗi caller và lỗi tích hợp provider.
+502, 503, and 504 are HTTP statuses with gateway/service availability semantics; they are useful when the broker acts as an intermediary calling providers. If the target platform or OSB implementation version restricts 5xx statuses, verify compatibility and consider returning 500 with a stable broker error code. Regardless of status chosen, never blur caller errors with provider integration errors.
 
-429 có thể phù hợp khi chính broker đang rate limit caller. Khi provider trả 429 vì giới hạn quota hoặc tốc độ gọi của broker, thường nên retry nội bộ và nếu chưa thể tiếp nhận async thì phản hồi platform bằng 503 cùng Retry-After phù hợp. Trả thẳng 429 có thể khiến platform hiểu rằng chính platform đã vượt rate limit của broker.
+429 can be appropriate when the broker itself is rate-limiting callers. When a provider returns 429 due to the broker's quota or call rate, it is usually better to retry internally and, if async acceptance is not possible, respond to the platform with 503 and an appropriate `Retry-After`. Returning 429 directly can mislead the platform into thinking the platform itself exceeded the broker's rate limit.
 
-## 4. Phân loại lỗi 4xx từ provider
+## 4. Classifying 4xx Errors from Providers
 
-Không phải mọi 4xx của provider đều là lỗi do platform gửi. Broker tạo request upstream từ dữ liệu OSB và credential tích hợp; lỗi có thể nằm ở adapter hoặc cấu hình broker.
+Not every provider 4xx is an error caused by the platform. The broker constructs upstream requests from OSB data and integration credentials; the fault may lie in the adapter or broker configuration.
 
-### 4.1. Provider trả 400 Bad Request
+### 4.1. Provider Returns 400 Bad Request
 
-Khi provider trả 400, cần xác định:
+When a provider returns 400, determine:
 
-- Request OSB ban đầu có thiếu hoặc sai dữ liệu theo hợp đồng broker không?
-- Broker có chuyển đổi parameters sai kiểu, sai tên field hoặc sai định dạng không?
-- Provider API có thay đổi version hoặc schema không?
-- Provider có trả mã nghiệp vụ chi tiết cho một giới hạn cụ thể không?
+- Was the original OSB request missing or invalid data according to the broker contract?
+- Did the broker convert parameters to the wrong type, field name, or format?
+- Did the provider API change version or schema?
+- Did the provider return a specific business error code for a concrete limit?
 
-Nếu broker đã xác nhận request OSB sai cú pháp hoặc thiếu field bắt buộc, trả 400 BadRequest là phù hợp. Nếu request OSB hợp lệ nhưng adapter tạo payload provider sai, đó là lỗi tích hợp broker; nên trả 502 hoặc 500 tùy nguyên nhân, đồng thời tạo cảnh báo nội bộ. Không chuyển mọi provider 400 thành OSB 400 vì điều đó có thể yêu cầu platform sửa một request vốn hợp lệ.
+If the broker already verified the OSB request is syntactically invalid or missing required fields, returning 400 `BadRequest` is appropriate. If the OSB request is valid but the adapter built an invalid provider payload, that is a broker integration bug; return 502 or 500 depending on cause, and trigger an internal alert. Never turn every provider 400 into an OSB 400, as that tells the platform to fix an already valid request.
 
-Nếu provider 400 cho biết một parameter người dùng không thể áp dụng cho plan đã chọn, broker có thể ánh xạ thành lỗi nghiệp vụ 422 với error code ổn định như InvalidServiceConfiguration, sau khi xác minh lỗi thực sự xuất phát từ dữ liệu người dùng và mô tả của provider đủ tin cậy.
+If a provider 400 indicates a user parameter cannot apply to the selected plan, the broker can map it to a 422 business error with a stable code like `InvalidServiceConfiguration`, after confirming the error genuinely stems from user input and the provider's error description is reliable.
 
-### 4.2. Provider trả 401 hoặc 403
+### 4.2. Provider Returns 401 or 403
 
-Khi broker gọi provider và nhận 401/403, hãy xem đây trước hết là lỗi credential hoặc quyền của broker đối với provider:
+When the broker calls a provider and receives 401/403, treat this first as a credential or permission failure between the broker and the provider:
 
-- Token provider có thể hết hạn hoặc bị thu hồi.
-- Service account thiếu quyền tạo/xóa resource.
-- Broker đang dùng nhầm account, project, namespace hoặc tenant.
-- Secret reference trỏ đến credential cũ.
-- Policy của provider vừa thay đổi.
+- The provider token may be expired or revoked.
+- The service account lacks permission to create/delete the resource.
+- The broker is targeting the wrong account, project, namespace, or tenant.
+- A secret reference points to stale credentials.
+- The provider's policy recently changed.
 
-Không trả 401/403 cho platform nếu caller đã xác thực thành công với broker. Có thể trả 502 hoặc 500 với mã ProviderAuthenticationFailed/ProviderAuthorizationFailed tùy chính sách, đồng thời cảnh báo đội vận hành. Description gửi platform chỉ nên nói broker không thể thực hiện thao tác với provider; không tiết lộ credential hoặc policy nội bộ.
+Never return 401/403 to the platform if the caller successfully authenticated with the broker. You can return 502 or 500 with `ProviderAuthenticationFailed`/`ProviderAuthorizationFailed` per policy, while alerting the operations team. The description sent to the platform should only state that the broker could not complete the operation with the provider; do not expose internal credentials or policies.
 
-Nếu provider từ chối quyền trên chính resource của tenant do dữ liệu consumer không hợp lệ, cần phân tích xem đó là lỗi request nghiệp vụ hay cấu hình quyền broker. Không tự động gán lỗi cho người dùng.
+If the provider denies permission on a tenant's resource due to invalid consumer-supplied data, analyze whether it is a business request error or a broker permission configuration error. Do not automatically blame the user.
 
-### 4.3. Provider trả 404 Not Found
+### 4.3. Provider Returns 404 Not Found
 
-Ngữ nghĩa 404 phụ thuộc operation:
+404 semantics depend on the operation:
 
-| Operation | Provider 404 có thể có nghĩa | Cách xử lý |
+| Operation | What Provider 404 May Mean | Handling Approach |
 |---|---|---|
-| Provision | Endpoint, API version hoặc account không đúng | Xem là lỗi tích hợp; không coi provision thành công |
-| Update | Resource ID đã lưu không còn tồn tại | Xác minh account/region và trạng thái instance; có thể cần reconciliation |
-| Bind | Service instance hoặc resource phụ thuộc không tồn tại | Xác minh instance trước khi tạo principal/binding |
-| Unbind | Principal/binding resource đã bị xóa trước đó | Có thể coi mục tiêu thu hồi đã đạt nếu đúng resource và đúng tenant |
-| Deprovision | Resource chính không còn tồn tại | Có thể hoàn tất idempotent sau khi xác minh ownership |
-| Retrieve/status check | Resource không tồn tại hoặc mapping sai | Phân biệt resource đã mất với lỗi account/endpoint |
+| Provision | Wrong endpoint, API version, or account | Treat as integration error; do not treat provision as successful |
+| Update | Stored resource ID no longer exists | Verify account/region and instance state; reconciliation may be needed |
+| Bind | Service instance or dependent resource does not exist | Verify instance before creating principal/binding |
+| Unbind | Principal/binding resource was already deleted earlier | Can treat revocation goal as achieved if right resource and right tenant |
+| Deprovision | Primary resource no longer exists | Can complete idempotently after verifying ownership |
+| Retrieve/status check | Resource missing or wrong mapping | Distinguish missing resource from wrong account/endpoint |
 
-Đối với DELETE, nếu provider xác nhận đúng external resource ID trong đúng account và tenant không còn tồn tại, mục tiêu thu hồi đã đạt; broker có thể đánh dấu operation thành công. Nhưng một 404 do sai endpoint hoặc sai account không phải bằng chứng resource đã bị xóa.
+For `DELETE`, if the provider confirms the exact external resource ID in the right account and tenant no longer exists, the revocation goal is achieved; the broker can mark the operation succeeded. However, a 404 caused by a wrong endpoint or wrong account is not proof that the resource was deleted.
 
-### 4.4. Provider trả 409 Conflict
+### 4.4. Provider Returns 409 Conflict
 
-Provider có thể trả 409 vì resource cùng tên đã tồn tại, một thao tác khác đang chạy hoặc trạng thái hiện tại không cho phép thay đổi.
+A provider may return 409 because a resource with the same name already exists, another operation is running, or the current state prohibits changes.
 
-- Nếu resource tồn tại do lần retry trước và metadata/owner khớp với binding hoặc instance đang xử lý, broker có thể tra cứu và tiếp tục idempotently.
-- Nếu resource cùng tên thuộc tenant khác, không được nhận quyền sở hữu hoặc xóa nó; phân loại thành conflict nghiệp vụ hoặc lỗi cấu hình.
-- Nếu provider báo một operation khác đang chạy, lưu provider operation ID nếu có và theo dõi thay vì tạo thao tác cạnh tranh.
-- Nếu conflict là do hai request OSB mutation trên cùng instance, broker trả 409 ConcurrencyError theo trạng thái broker.
+- If the resource exists from a prior retry and its metadata/owner matches the binding or instance being processed, the broker can look it up and proceed idempotently.
+- If a resource with the same name belongs to another tenant, never claim ownership or delete it; classify it as a business conflict or configuration error.
+- If the provider reports another operation in progress, record the provider operation ID if available and track it rather than launching a competing operation.
+- If the conflict is caused by two OSB mutation requests on the same instance, the broker returns 409 `ConcurrencyError` according to broker state.
 
-Không được ánh xạ provider 409 thành ConcurrencyError một cách máy móc. ConcurrencyError của OSB mô tả xung đột thao tác trên service instance trong broker; provider conflict có thể là resource name collision hoặc trạng thái upstream khác.
+Never mechanically map provider 409 to `ConcurrencyError`. OSB `ConcurrencyError` describes conflicting operations on a service instance within the broker; a provider conflict could be a resource name collision or another upstream state.
 
-## 5. Phân loại lỗi 429 và 5xx
+## 5. Classifying 429 and 5xx Errors
 
-### 5.1. Provider rate limit: 429
+### 5.1. Provider Rate Limit: 429
 
-Provider có thể giới hạn số request theo account, project, cluster hoặc API token. Khi nhận 429:
+Providers may rate-limit requests by account, project, cluster, or API token. Upon receiving 429:
 
-1. Đọc Retry-After hoặc metadata rate limit nếu provider cung cấp.
-2. Áp dụng backoff và jitter.
-3. Giới hạn concurrency của worker theo provider account.
-4. Không retry liên tục trong cùng HTTP request.
-5. Nếu platform đã chấp nhận async, giữ operation ở trạng thái in progress và lên lịch retry.
-6. Nếu chưa thể tiếp nhận async, trả 503 với Retry-After phù hợp nếu có thể dự đoán thời điểm thử lại.
+1. Read `Retry-After` or rate-limit metadata if provided.
+2. Apply backoff and jitter.
+3. Bound worker concurrency per provider account.
+4. Do not retry repeatedly within the same HTTP request.
+5. If the platform accepted async, keep the operation `in progress` and schedule a retry.
+6. If async cannot be used, return 503 with an appropriate `Retry-After` if the retry window can be estimated.
 
-Nếu broker tự rate limit platform, trả 429 theo chính sách broker và có thể kèm Retry-After. Cần phân biệt hai lớp rate limit trong log và metric.
+If the broker itself rate-limits the platform, return 429 per broker policy and optionally include `Retry-After`. Distinguish both rate-limit layers in logs and metrics.
 
-### 5.2. Provider trả 500 hoặc 502
+### 5.2. Provider Returns 500 or 502
 
-Provider 500 thường biểu thị lỗi phía provider. Provider 502 có thể cho thấy gateway của provider không nhận được phản hồi hợp lệ từ upstream. Broker cần xác định lỗi có khả năng tạm thời hay là lỗi ổn định do payload hoặc cấu hình.
+Provider 500 typically indicates a provider-side failure. Provider 502 can indicate the provider's gateway did not receive a valid upstream response. The broker needs to determine whether the error is likely transient or persistent due to payload or configuration.
 
-Nếu operation đã được tiếp nhận async, worker có thể retry với exponential backoff và giới hạn số lần thử. Nếu xử lý đồng bộ và provider vẫn lỗi, broker có thể trả 502/503 hoặc 500 tùy việc lỗi thuộc upstream hay nội bộ broker. Không để nguyên văn message provider đi ra ngoài.
+If the operation was accepted asynchronously, the worker can retry with exponential backoff and a bounded attempt count. If handling synchronously and the provider still fails, the broker can return 502/503 or 500 depending on whether the failure is upstream or internal to the broker. Never pass raw provider messages outside verbatim.
 
-### 5.3. Provider trả 503 Service Unavailable
+### 5.3. Provider Returns 503 Service Unavailable
 
-503 thường biểu thị provider tạm thời không thể nhận request, có thể do maintenance hoặc quá tải. Broker nên:
+503 typically indicates the provider is temporarily unable to accept requests, possibly due to maintenance or overload. The broker should:
 
-- Tôn trọng Retry-After nếu có.
-- Mở circuit breaker khi tỷ lệ lỗi vượt ngưỡng.
-- Giảm concurrency và tránh tạo retry storm.
-- Dùng async operation nếu platform đã cho phép và broker có operation store bền vững.
-- Nếu không tiếp nhận operation, trả 503 cho platform để báo lỗi tạm thời.
+- Honor `Retry-After` if present.
+- Open a circuit breaker when the error rate exceeds threshold.
+- Reduce concurrency and avoid causing a retry storm.
+- Use async operations if the platform permits and the broker has a durable operation store.
+- If the operation cannot be accepted, return 503 to the platform to signal a transient failure.
 
-### 5.4. Timeout và 504 Gateway Timeout
+### 5.4. Timeouts and 504 Gateway Timeout
 
-Timeout là tình huống đặc biệt vì kết quả side effect có thể chưa rõ. Broker có thể đã gửi lệnh provision và provider đã tạo database, nhưng response bị mất. Không nên kết luận chắc chắn rằng thao tác chưa xảy ra.
+Timeouts are a special case because whether side effects occurred may be unknown. The broker may have sent a provision command and the provider created the database, yet the response was lost. Never assume with certainty that the operation did not happen.
 
-Broker cần đánh dấu nội bộ là OUTCOME_UNKNOWN, tra cứu resource bằng external ID hoặc idempotency key, sau đó mới quyết định retry. Nếu provider hỗ trợ idempotency key, giữ cùng key qua mọi lần retry của một operation. Nếu không, phải kiểm tra trạng thái trước khi gửi lại lệnh có side effect.
+The broker must mark it internally as `OUTCOME_UNKNOWN`, look up the resource by external ID or idempotency key, and only then decide whether to retry. If the provider supports idempotency keys, keep the same key across all retries of an operation. If not, check state before reissuing any command with side effects.
 
-Khi xử lý đồng bộ và không thể xác minh trong timeout request, broker có thể trả 504 nếu đang đóng vai trò gateway, hoặc 503/500 theo chính sách tương thích. Khi xử lý async, operation tiếp tục ở trạng thái in progress hoặc reconciliation pending; platform không cần nhận một HTTP error mới cho từng lần worker retry.
+When handling synchronously and unable to verify within the request timeout, the broker can return 504 if acting as a gateway, or 503/500 per compatibility policy. When handling asynchronously, the operation stays in `in progress` or pending reconciliation; the platform does not need a new HTTP error for each worker retry.
 
-## 6. Lỗi nghiệp vụ của provider và lỗi tạm thời
+## 6. Provider Business Errors vs. Transient Errors
 
-Một lỗi provider có thể là vĩnh viễn với request hiện tại hoặc chỉ tạm thời:
+A provider error may be permanent for the current request or merely transient:
 
-| Nhóm | Ví dụ | Phân loại |
+| Category | Example | Classification |
 |---|---|---|
-| Dữ liệu không hợp lệ | Tên database chứa ký tự không hỗ trợ | Lỗi nghiệp vụ, không retry tự động |
-| Plan không đáp ứng | Provider không hỗ trợ storage size được yêu cầu | Lỗi validation/422 nếu do lựa chọn người dùng |
-| Quota tenant cạn | Đã vượt số database tối đa trong account | 422 nếu quota gắn với request/tenant và không tự giải phóng; 503 nếu là capacity tạm thời của provider |
-| Capacity toàn provider | Region hết tài nguyên tạm thời | 503 hoặc async retry |
-| Credential hết hạn | Token provider bị thu hồi | Lỗi tích hợp, cần sửa credential; không retry nhanh |
-| Rate limit | Quá nhiều API calls | Retry theo Retry-After |
-| Resource collision | Tên đã được dùng | Conflict hoặc tìm lại resource theo idempotency/ownership |
-| Maintenance | Provider đang bảo trì | 503 hoặc giữ async operation |
+| Invalid data | Database name contains unsupported characters | Business error, do not retry automatically |
+| Plan not satisfied | Provider does not support requested storage size | Validation/422 error if caused by user choice |
+| Tenant quota exhausted | Maximum database count reached in account | 422 if quota is tied to request/tenant and will not self-free; 503 if temporary provider capacity |
+| Provider-wide capacity | Region temporarily out of resources | 503 or async retry |
+| Expired credentials | Provider token revoked | Integration error, fix credentials; do not fast-retry |
+| Rate limit | Too many API calls | Retry per `Retry-After` |
+| Resource collision | Name already taken | Conflict or look up resource via idempotency/ownership |
+| Maintenance | Provider undergoing maintenance | 503 or hold async operation |
 
-Đừng chỉ dựa vào HTTP status. Dùng provider error code, operation type, request parameters, resource state và tài liệu provider để xác định nguyên nhân. Một mã 400 có thể là quota policy, một mã 409 có thể là operation pending, và một mã 404 có thể là resource đã bị xóa.
+Do not rely solely on HTTP status codes. Use provider error codes, operation types, request parameters, resource states, and provider documentation to diagnose root causes. A 400 could be a quota policy, a 409 could be a pending operation, and a 404 could be an already-deleted resource.
 
-## 7. Lỗi khi operation đã được tiếp nhận bất đồng bộ
+## 7. Errors After an Operation Was Accepted Asynchronously
 
-Khi broker trả 202 Accepted, platform đã được thông báo rằng operation đã được tiếp nhận. Những lỗi provider phát sinh sau đó thuộc vòng đời operation, không phải response HTTP ban đầu nữa.
+Once the broker returns 202 Accepted, the platform has been notified that the operation was accepted. Any provider errors occurring afterward belong to the operation lifecycle rather than the initial HTTP response.
 
-Ví dụ:
+Example:
 
     PUT /v2/service_instances/db-prod-17?accepts_incomplete=true
 
@@ -203,62 +203,62 @@ Ví dụ:
       "operation": "provision-2026-000891"
     }
 
-Worker sau đó gọi provider và nhận 503. Broker không đổi response đã gửi. Thay vào đó:
+The worker later calls the provider and receives 503. The broker does not retroactively change the response already sent. Instead:
 
-- Nếu lỗi tạm thời, giữ operation ở trạng thái nội bộ RETRY_WAIT và tiếp tục trả state in progress khi platform polling.
-- Nếu provider nhận lệnh nhưng trả provider operation ID, lưu ID và theo dõi operation phía provider.
-- Nếu lỗi vĩnh viễn hoặc hết retry budget, chuyển operation sang terminal failure.
-- Nếu kết quả chưa rõ, chạy reconciliation trước khi quyết định succeeded hoặc failed.
+- If the error is transient, keep the operation in internal state `RETRY_WAIT` and continue returning state `in progress` when the platform polls.
+- If the provider accepted the command and returned a provider operation ID, persist that ID and track the provider-side operation.
+- If the error is permanent or the retry budget is exhausted, transition the operation to terminal failure.
+- If the outcome is uncertain, run reconciliation before deciding `succeeded` or `failed`.
 
-Endpoint last_operation trả HTTP 200 khi truy vấn được trạng thái operation, kể cả khi state của operation là failed:
+The `last_operation` endpoint returns HTTP 200 when querying operation status, even when the operation state is `failed`:
 
     {
       "state": "failed",
       "description": "The provider rejected the requested configuration."
     }
 
-Các state OSB mà platform hiểu gồm in progress, succeeded và failed. State nội bộ như QUEUED, RETRY_WAIT, PROVIDER_PENDING hoặc RECONCILIATION_REQUIRED cần được ánh xạ sang các giá trị OSB này. Description không nên chứa stack trace hoặc raw provider payload.
+OSB states understood by platforms are `in progress`, `succeeded`, and `failed`. Internal states such as `QUEUED`, `RETRY_WAIT`, `PROVIDER_PENDING`, or `RECONCILIATION_REQUIRED` must be mapped to these OSB values. Descriptions should not contain stack traces or raw provider payloads.
 
-## 8. Ma trận ánh xạ theo thao tác OSB
+## 8. Mapping Matrix by OSB Operation
 
-Cùng một provider error có thể cần cách xử lý khác nhau tùy thao tác:
+The same provider error may require different handling depending on the operation:
 
-| Thao tác | Provider error | Hành động broker | Kết quả OSB có thể dùng |
+| Operation | Provider Error | Broker Action | Possible OSB Outcome |
 |---|---|---|---|
-| Catalog | Provider metadata service timeout | Dùng cache hợp lệ nếu policy cho phép; nếu không, báo upstream unavailable | 503/502 |
-| Provision | Capacity tạm thời cạn | Retry async nếu được chấp nhận | 202 và last_operation in progress; nếu sync thì 503 |
-| Provision | Parameters không được hỗ trợ | Không retry | 422 với error code nghiệp vụ |
-| Provision | Timeout sau khi gửi create | Tra cứu theo idempotency key/resource identity | Giữ async hoặc trả lỗi gateway sau khi đối soát |
-| Update | Provider báo plan không hỗ trợ | Không retry | 422 PlanChangeNotSupported nếu đúng ngữ nghĩa |
-| Update | Provider đang chạy operation khác | Theo dõi hoặc conflict tùy operation ownership | 409 nếu xung đột tại broker; async tiếp tục nếu provider operation thuộc request hiện tại |
-| Bind | Provider principal đã tồn tại do retry trước | Xác minh ownership rồi trả lại binding đã lưu | 200/201 theo trạng thái binding và OSB flow |
-| Bind | Credential provider sai | Cảnh báo tích hợp | 502/500, không trả 401 platform |
-| Unbind | Provider principal không còn tồn tại | Xác minh đúng binding và hoàn tất idempotent | 200/202 theo endpoint contract |
-| Deprovision | Resource không còn tồn tại | Xác minh ownership rồi hoàn tất cleanup | 200/202 theo trạng thái operation |
-| Deprovision | Provider tạm thời unavailable | Giữ deletion intent, retry | 202 + last_operation nếu async được chấp nhận; nếu không thì 503 |
-| Last operation | Provider status endpoint timeout | Giữ operation chưa xác định và retry nội bộ | HTTP 200 với in progress nếu broker còn tin cậy operation; không giả succeeded |
+| Catalog | Provider metadata service timeout | Use valid cache if policy allows; otherwise report upstream unavailable | 503/502 |
+| Provision | Temporary capacity exhaustion | Retry async if accepted | 202 and `last_operation` `in progress`; 503 if sync |
+| Provision | Unsupported parameters | Do not retry | 422 with business error code |
+| Provision | Timeout after sending create | Look up by idempotency key/resource identity | Stay async or return gateway error after reconciliation |
+| Update | Provider reports plan unsupported | Do not retry | 422 `PlanChangeNotSupported` if semantically accurate |
+| Update | Provider running another operation | Track or conflict depending on operation ownership | 409 if conflict at broker; continue async if provider operation belongs to current request |
+| Bind | Provider principal already exists from prior retry | Verify ownership and return persisted binding | 200/201 per binding state and OSB flow |
+| Bind | Invalid provider credentials | Integration alert | 502/500, do not return 401 to platform |
+| Unbind | Provider principal no longer exists | Verify matching binding and complete idempotently | 200/202 per endpoint contract |
+| Deprovision | Resource no longer exists | Verify ownership and finish cleanup | 200/202 per operation state |
+| Deprovision | Provider temporarily unavailable | Retain deletion intent, retry | 202 + `last_operation` if async accepted; otherwise 503 |
+| Last operation | Provider status endpoint timeout | Keep operation indeterminate and retry internally | HTTP 200 with `in progress` if broker still trusts operation; never fake `succeeded` |
 
-Mã response cụ thể phải tuân theo endpoint và phiên bản OSB API. Bảng này mô tả quyết định phân loại, không phải thay thế toàn bộ đặc tả giao thức.
+Exact response codes must follow the endpoint and OSB API version. This table describes classification decisions, not a replacement for the full protocol specification.
 
-## 9. Thiết kế provider error classifier
+## 9. Designing a Provider Error Classifier
 
-Không nên đặt logic ánh xạ lỗi rải rác trong từng controller. Tách adapter provider, error classifier và OSB error mapper giúp cùng một loại lỗi được xử lý nhất quán.
+Do not scatter error-mapping logic across individual controllers. Separating provider adapters, error classifiers, and OSB error mappers ensures consistent handling for the same error types.
 
-Một exception nội bộ có thể chứa:
+An internal exception can contain:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| provider | Tên provider hoặc adapter |
-| providerStatus | HTTP status từ provider nếu có |
-| providerCode | Mã lỗi nghiệp vụ do provider trả |
+| provider | Provider or adapter name |
+| providerStatus | HTTP status from provider if available |
+| providerCode | Business error code returned by provider |
 | operationType | PROVISION, UPDATE, BIND, DEPROVISION... |
-| retryable | Lỗi có thể retry theo policy hay không |
-| outcomeUnknown | Có thể provider đã thực hiện side effect nhưng broker không nhận response |
-| retryAfter | Thời gian provider đề nghị chờ |
-| safeMessage | Mô tả đã lọc để gửi platform |
-| correlationId | Provider request ID hoặc trace reference |
+| retryable | Whether the error is retryable per policy |
+| outcomeUnknown | Provider may have performed side effects but broker missed the response |
+| retryAfter | Wait duration suggested by provider |
+| safeMessage | Filtered description safe to send to platform |
+| correlationId | Provider request ID or trace reference |
 
-Ví dụ mô hình Java:
+Example Java models:
 
     public record ProviderFailure(
             String provider,
@@ -277,7 +277,7 @@ Ví dụ mô hình Java:
             boolean retryable
     ) {}
 
-Classifier nhận provider failure và ngữ cảnh operation, sau đó chọn hướng xử lý. Việc tạo response HTTP được thực hiện ở coordinator/adapter sau khi trạng thái operation đã được bảo đảm:
+The classifier takes a provider failure and operation context, then selects a handling path. Building the HTTP response happens in the coordinator/adapter once operation state is secured:
 
     public sealed interface ProviderHandling {
         record RetryAsync(String reason) implements ProviderHandling {}
@@ -314,22 +314,22 @@ Classifier nhận provider failure và ngữ cảnh operation, sau đó chọn h
                         failure.safeMessage(), false));
     }
 
-Đây là pseudocode minh họa, không phải quy tắc ánh xạ đầy đủ cho mọi provider. Khi nhận RetryAsync, coordinator phải lưu operation và outbox bền vững trước, rồi adapter mới trả 202 Accepted cùng operation ID theo hợp đồng OSB. Nếu chưa tạo operation bền vững, broker không được trả 202 chỉ vì provider timeout. Các lỗi authentication, configuration, conflict và not found cần được phân loại riêng theo operation và resource state.
+This is illustrative pseudocode, not a complete mapping rule set for every provider. When receiving `RetryAsync`, the coordinator must durably persist the operation and outbox first before the adapter returns 202 Accepted with an operation ID per the OSB contract. If no durable operation was created, the broker must not return 202 simply because of a provider timeout. Authentication, configuration, conflict, and not-found errors must be classified individually by operation and resource state.
 
-## 10. Triển khai trong Spring Cloud Service Broker
+## 10. Implementing in Spring Cloud Service Broker
 
-Trong ứng dụng Spring, nên tổ chức luồng xử lý thành các lớp:
+In a Spring application, organize the processing flow into layers:
 
-- Provider client: gọi API provider và chuyển lỗi HTTP/transport thành ProviderFailure.
-- Provider adapter: hiểu mã lỗi và ngữ nghĩa riêng của provider.
-- Provider error classifier: xác định retryability, outcome unknown và loại lỗi nghiệp vụ.
-- OSB error mapper: chuyển lỗi nội bộ thành status và body OSB.
-- Operation service: lưu operation, retry schedule và kết quả khi xử lý async.
-- Observability: ghi log, metric và trace an toàn.
+- Provider client: calls the provider API and turns HTTP/transport errors into `ProviderFailure`.
+- Provider adapter: understands provider-specific error codes and semantics.
+- Provider error classifier: determines retryability, `outcomeUnknown`, and business error category.
+- OSB error mapper: converts internal errors into OSB statuses and bodies.
+- Operation service: persists operations, retry schedules, and results for async processing.
+- Observability: writes safe logs, metrics, and traces.
 
-### 10.1. Chuẩn hóa lỗi tại provider client
+### 10.1. Normalizing Errors in the Provider Client
 
-Không để exception của HTTP client tràn trực tiếp lên controller. Ví dụ:
+Do not let raw HTTP client exceptions bubble straight up to controllers. For example:
 
     public ProviderFailure toProviderFailure(
             HttpStatusCode status,
@@ -353,13 +353,13 @@ Không để exception của HTTP client tràn trực tiếp lên controller. V�
                 "The database provider could not complete the request.");
     }
 
-Ví dụ trên chỉ minh họa bước chuẩn hóa ban đầu. Cần bổ sung phân tích body provider, operation type và khả năng side effect. Không phải mọi 500 đều retry an toàn; cũng không phải mọi 504 đều có outcome unknown nếu timeout xảy ra trước khi request được gửi. Provider client nên ghi nhận giai đoạn lỗi: connect, write, read hoặc parse response.
+The example above only illustrates initial normalization. Augment it with provider body inspection, operation type, and side-effect likelihood. Not every 500 is safe to retry; nor does every 504 have an unknown outcome if the timeout occurred before the request was transmitted. The provider client should capture the failure stage: connect, write, read, or response parsing.
 
-### 10.2. Map sang response OSB
+### 10.2. Mapping to OSB Responses
 
-Có thể dùng exception mapper của Spring Cloud Open Service Broker hoặc cơ chế exception handling tương ứng của ứng dụng. Không nên tự đăng ký một handler chung ghi đè mapping chuẩn của framework mà chưa kiểm tra thứ tự xử lý.
+You can use Spring Cloud Open Service Broker's exception mapper or the application's equivalent exception handling mechanism. Avoid registering a generic handler that overrides the framework's standard mapping without checking handler ordering.
 
-Một hàm mapper minh họa:
+An illustrative mapper method:
 
     ResponseEntity<OsbErrorBody> toResponse(OsbFailure failure) {
         OsbErrorBody body = new OsbErrorBody(
@@ -374,167 +374,167 @@ Một hàm mapper minh họa:
 
     public record OsbErrorBody(String error, String description) {}
 
-Với endpoint async, controller/service phải xử lý operation trước: commit operation và outbox, sau đó mới trả 202 cùng operation ID. Với lỗi xảy ra trong worker sau 202, cập nhật operation state thay vì cố gửi một HTTP response lỗi mới đến request đã kết thúc.
+For async endpoints, the controller/service must handle the operation first: commit the operation and outbox before returning 202 with the operation ID. For errors occurring in a worker after 202, update the operation state rather than trying to send a new HTTP error response to an already-completed request.
 
-### 10.3. Tách lỗi công khai và lỗi nội bộ
+### 10.3. Separating Public and Internal Errors
 
-Nên có hai bản mô tả:
+Maintain two descriptions:
 
-- Safe description: gửi platform, ngắn gọn và không tiết lộ chi tiết provider.
-- Diagnostic detail: ghi nội bộ, có provider code, status, request ID, stack trace đã kiểm soát và operation ID.
+- Safe description: sent to the platform, concise, exposing no provider internals.
+- Diagnostic detail: logged internally with provider code, status, request ID, controlled stack trace, and operation ID.
 
-Không log Authorization header, password, token, binding credentials, raw request body có secret hoặc toàn bộ provider response. Nếu cần lưu raw response để điều tra, phải mask dữ liệu nhạy cảm và áp dụng retention/access policy.
+Never log `Authorization` headers, passwords, tokens, binding credentials, raw request bodies containing secrets, or full provider responses. If raw responses must be stored for investigation, mask sensitive fields and apply retention/access policies.
 
-## 11. Retry, circuit breaker và idempotency
+## 11. Retries, Circuit Breakers, and Idempotency
 
-Ánh xạ lỗi phải nhất quán với cách broker retry. Nếu broker trả 503 cho một lỗi tạm thời nhưng đồng thời vẫn đang chạy một worker cho cùng request mà không có operation ID hoặc idempotency, platform có thể retry và tạo side effect trùng.
+Error mapping must stay consistent with how the broker retries. If the broker returns 503 for a transient error while simultaneously running a background worker for the same request without an operation ID or idempotency, the platform may retry and cause duplicate side effects.
 
-### 11.1. Quyết định retry
+### 11.1. Retry Decisions
 
-| Loại lỗi | Retry nội bộ? | Retry từ platform? |
+| Error Type | Internal Retry? | Platform Retry? |
 |---|---|---|
-| Request OSB sai | Không | Chỉ sau khi sửa request |
-| Caller 401/403 | Không | Sau khi sửa credential/quyền |
-| Provider 429 | Có, theo Retry-After/backoff | Chỉ khi broker chưa nhận async và response cho phép |
-| Provider 503 | Có, giới hạn số lần | Có thể thử lại sau nếu broker trả lỗi tạm thời |
-| Provider 504/outcome unknown | Đối soát trước khi retry side effect | Không retry mù; dùng idempotency hoặc cùng service instance intent |
-| Provider credential invalid | Không retry nhanh | Không; cần sửa cấu hình broker |
-| Quota vĩnh viễn cạn | Không | Chỉ sau khi quota thay đổi |
-| Provider operation pending | Poll provider operation | Platform poll last_operation |
+| Malformed OSB request | No | Only after fixing request |
+| Caller 401/403 | No | After fixing credentials/permissions |
+| Provider 429 | Yes, per `Retry-After`/backoff | Only when broker did not accept async and response allows |
+| Provider 503 | Yes, bounded attempts | May retry later if broker returned transient error |
+| Provider 504/outcome unknown | Reconcile before retrying side effects | Do not blind-retry; use idempotency or same service instance intent |
+| Invalid provider credentials | No fast retry | No; broker configuration must be fixed |
+| Permanently exhausted quota | No | Only after quota changes |
+| Provider operation pending | Poll provider operation | Platform polls `last_operation` |
 
-### 11.2. Exponential backoff và circuit breaker
+### 11.2. Exponential Backoff and Circuit Breakers
 
-Retry nên có initial delay, multiplier, max delay, jitter và retry budget. Khi provider lỗi diện rộng, circuit breaker có thể ngăn broker tiếp tục gửi request gây quá tải. Khi circuit mở, broker có thể:
+Retries should configure initial delay, multiplier, max delay, jitter, and a retry budget. When a provider experiences widespread failures, a circuit breaker prevents the broker from flooding it with requests. When the circuit is open, the broker can:
 
-- Giữ operation async ở trạng thái chờ và lên lịch thử lại.
-- Từ chối request mới bằng 503 nếu chưa thể tiếp nhận operation.
-- Cho phép thao tác đọc từ cache nếu dữ liệu còn hợp lệ và chính sách cho phép.
-- Ghi metric về circuit state và số operation bị trì hoãn.
+- Keep async operations waiting and schedule retries.
+- Reject new requests with 503 if operations cannot be accepted.
+- Serve reads from cache if data remains valid and policy allows.
+- Emit metrics on circuit state and delayed operations.
 
-Không retry vô hạn lỗi vĩnh viễn như credential sai hoặc request không hợp lệ.
+Never infinitely retry permanent errors such as invalid credentials or invalid requests.
 
-### 11.3. Idempotency khi kết quả chưa rõ
+### 11.3. Idempotency When Outcomes Are Unclear
 
-Timeout sau khi gửi create/delete có thể khiến broker không biết provider đã thực hiện hay chưa. Cần giữ idempotency key ổn định qua retry, lưu provider resource ID khi biết, tra cứu resource theo ownership marker và đối soát trước khi gửi lại lệnh có side effect.
+A timeout after sending create/delete can leave the broker unsure whether the provider executed it. Keep idempotency keys stable across retries, persist provider resource IDs once known, look up resources by ownership markers, and reconcile before resending commands with side effects.
 
-Không dùng request identity làm idempotency key nếu platform có thể tạo một request identity mới cho lần retry. Idempotency nên dựa trên service instance, binding ID, operation ID hoặc khóa nghiệp vụ do broker quản lý.
+Do not use request identity as the idempotency key if the platform may generate a new request identity on retries. Idempotency should be anchored to service instance, binding ID, operation ID, or a broker-managed business key.
 
-## 12. Bảo mật và tránh rò rỉ thông tin qua error response
+## 12. Security and Preventing Information Leaks Through Error Responses
 
-Lỗi provider thường chứa nhiều chi tiết hơn mức platform cần biết. Ví dụ response có thể chứa account ID, project name, endpoint nội bộ, tên cluster, SQL statement hoặc token.
+Provider errors often contain far more detail than the platform needs to know. For instance, responses might expose account IDs, project names, internal endpoints, cluster names, SQL statements, or tokens.
 
-Các nguyên tắc:
+Principles:
 
-- Không trả raw provider message nếu chưa được lọc.
-- Không trả stack trace, class name, file path hoặc câu lệnh SQL.
-- Không trả token, password, connection string hoặc secret reference.
-- Không chuyển provider 401/403 thành caller 401/403 khi credential platform vẫn hợp lệ.
-- Dùng error code ổn định và description có thể hiểu được.
-- Gắn request identity, operation ID và provider request ID trong log nội bộ.
-- Giới hạn quyền đọc log và lưu trữ diagnostic payload.
-- Mask resource ID hoặc tenant detail nếu thông tin đó không cần thiết cho platform.
+- Never return raw provider messages unfiltered.
+- Never return stack traces, class names, file paths, or SQL statements.
+- Never return tokens, passwords, connection strings, or secret references.
+- Never translate provider 401/403 into caller 401/403 when platform credentials are valid.
+- Use stable error codes and understandable descriptions.
+- Attach request identity, operation ID, and provider request ID in internal logs.
+- Restrict read access to logs and stored diagnostic payloads.
+- Mask resource IDs or tenant details if that information is unnecessary for the platform.
 
-Ví dụ response an toàn:
+Example safe response:
 
     {
       "error": "ProviderUnavailable",
       "description": "The service provider is temporarily unavailable. Retry later."
     }
 
-Ví dụ nội dung không nên trả:
+Example content that must NOT be returned:
 
     {
       "error": "ProviderError",
       "description": "POST https://internal-db-control.prod.local returned 403 for token eyJ..."
     }
 
-## 13. Quan sát và vận hành
+## 13. Observability and Operations
 
-Để phân tích lỗi, broker cần log có cấu trúc với các trường:
+To analyze failures, the broker needs structured logs with fields such as:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| request_identity | Liên kết request OSB nếu platform gửi |
-| operation_id | Liên kết công việc async |
-| platform_instance_id | Phạm vi platform |
-| service_instance_id / binding_id | Đối tượng nghiệp vụ |
+| request_identity | Correlates OSB requests if sent by the platform |
+| operation_id | Correlates async work |
+| platform_instance_id | Platform scope |
+| service_instance_id / binding_id | Business entity |
 | operation_type | PROVISION, UPDATE, BIND, UNBIND, DEPROVISION |
-| provider_name | Provider được gọi |
-| provider_status | HTTP status upstream |
-| provider_error_code | Mã lỗi provider đã chuẩn hóa |
-| osb_status / osb_error_code | Kết quả broker trả platform |
-| retryable / outcome_unknown | Quyết định xử lý |
-| attempt | Số lần gọi provider |
-| duration_ms | Thời gian provider call |
+| provider_name | Called provider |
+| provider_status | Upstream HTTP status |
+| provider_error_code | Normalized provider error code |
+| osb_status / osb_error_code | Outcome returned by broker to platform |
+| retryable / outcome_unknown | Handling decision |
+| attempt | Provider call attempt number |
+| duration_ms | Provider call duration |
 
-Metric hữu ích:
+Useful metrics:
 
-- Số lỗi provider theo provider, operation type và status.
-- Tỷ lệ provider timeout, 429 và 5xx.
-- Số lần retry trung bình và số operation vượt retry budget.
-- Số operation ở RETRY_WAIT hoặc RECONCILIATION_REQUIRED.
-- Tỷ lệ OSB 4xx/5xx theo endpoint.
-- Circuit breaker state và provider latency.
+- Provider error count by provider, operation type, and status.
+- Rates of provider timeouts, 429s, and 5xxs.
+- Average retry count and operations exhausting retry budgets.
+- Count of operations in `RETRY_WAIT` or `RECONCILIATION_REQUIRED`.
+- OSB 4xx/5xx rate by endpoint.
+- Circuit breaker state and provider latency.
 
-Không đưa service instance ID, binding ID hoặc operation ID có cardinality cao vào metric label. Dùng log/trace để truy vấn từng request; metric nên tổng hợp theo provider, operation type, status class và error category.
+Do not place high-cardinality service instance IDs, binding IDs, or operation IDs into metric labels. Use logs/traces to query individual requests; metrics should aggregate by provider, operation type, status class, and error category.
 
-## 14. Kiểm thử ánh xạ lỗi
+## 14. Testing Error Mapping
 
-Kiểm thử cần xác nhận cả status, error body, trạng thái operation và side effect:
+Tests must verify statuses, error bodies, operation states, and side effects:
 
-1. Request OSB sai JSON trả 400 với error body đúng schema.
-2. Caller không xác thực được trả 401; caller không có quyền trả 403.
-3. Service/plan/instance/binding không tồn tại trả lỗi not found phù hợp.
-4. Provider credential sai không bị ánh xạ nhầm thành caller 401.
-5. Provider trả 429; worker tôn trọng Retry-After và không retry liên tục.
-6. Provider trả 503; request async được lưu operation trước 202 hoặc request sync trả lỗi tạm thời.
-7. Provider timeout sau khi nhận lệnh create; broker đánh dấu outcome unknown và đối soát trước khi tạo lại.
-8. Provider 404 khi deprovision đúng resource được xử lý idempotent sau khi xác minh ownership.
-9. Provider 404 do sai account không bị coi là deprovision thành công.
-10. Provider 409 do operation pending được phân biệt với resource name collision.
-11. Provider 400 do adapter tạo payload sai không bị đổ lỗi thành BadRequest của platform.
-12. Provider lỗi sau khi broker đã trả 202 cập nhật last_operation thành in progress hoặc failed theo kết quả.
-13. last_operation trả HTTP 200 với state failed khi operation kết thúc lỗi.
-14. Description không chứa token, password, stack trace hoặc endpoint nội bộ.
-15. Retry cùng operation không tạo resource hoặc binding trùng.
-16. Circuit breaker mở khi provider lỗi kéo dài và đóng lại sau khi provider phục hồi.
-17. Provider response sai schema được phân loại thành upstream error và ghi diagnostic detail nội bộ.
+1. Malformed OSB JSON requests return 400 with a schema-compliant error body.
+2. Unauthenticated callers receive 401; unauthorized callers receive 403.
+3. Missing service/plan/instance/binding returns the appropriate not-found error.
+4. Invalid provider credentials are not mistakenly mapped to caller 401.
+5. Provider returns 429; worker honors `Retry-After` and does not retry continuously.
+6. Provider returns 503; async requests persist the operation before 202, or sync requests return a transient error.
+7. Provider times out after receiving create; broker marks outcome unknown and reconciles before recreating.
+8. Provider 404 when deprovisioning the right resource is handled idempotently after verifying ownership.
+9. Provider 404 due to wrong account is not treated as a successful deprovision.
+10. Provider 409 from a pending operation is distinguished from a resource name collision.
+11. Provider 400 caused by an adapter building a bad payload is not blamed on the platform as `BadRequest`.
+12. Provider errors after the broker returned 202 update `last_operation` to `in progress` or `failed` based on outcome.
+13. `last_operation` returns HTTP 200 with state `failed` when an operation ends in failure.
+14. Descriptions contain no tokens, passwords, stack traces, or internal endpoints.
+15. Retrying the same operation does not create duplicate resources or bindings.
+16. Circuit breaker opens during sustained provider failures and closes after provider recovery.
+17. Invalid-schema provider responses are classified as upstream errors and logged internally with diagnostic details.
 
-Nên dùng contract test cho error body OSB và integration test với provider giả lập để tạo các tình huống timeout, rate limit, conflict, not found và response lỗi.
+Use contract tests for OSB error bodies and integration tests with simulated providers to exercise timeouts, rate limits, conflicts, not-found responses, and malformed payloads.
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common Mistakes and Remedies
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chuyển nguyên status provider sang platform | Platform hiểu nhầm nguyên nhân hoặc chủ thể lỗi | Phân loại theo lớp lỗi và ngữ nghĩa OSB |
-| Provider 401 bị trả thành OSB 401 | Platform xoay credential sai chỗ | Nhận diện lỗi credential tích hợp broker-provider |
-| Mọi provider 400 đều thành BadRequest | Platform bị yêu cầu sửa request hợp lệ | Kiểm tra payload do broker tạo và mã lỗi nghiệp vụ |
-| Mọi provider 404 đều là thành công | Bỏ sót sai account hoặc sai resource mapping | Xác minh external ID, tenant và operation |
-| Mọi provider 409 đều thành ConcurrencyError | Nhầm collision với operation đang chạy | Phân loại conflict theo resource và operation |
-| Retry tất cả 5xx vô hạn | Tạo retry storm và làm provider quá tải | Backoff, jitter, retry budget và circuit breaker |
-| Retry timeout mà không kiểm tra side effect | Tạo tài nguyên trùng | Outcome unknown, idempotency và reconciliation |
-| Trả 202 trước khi lưu operation | Platform polling nhưng không có công việc | Commit operation và outbox trước response |
-| Trả raw provider body | Rò rỉ secret và topology | Safe description và diagnostic log riêng |
-| Dùng mã lỗi thay đổi theo message provider | Client không thể xử lý ổn định | Dùng error code broker ổn định |
-| Trả 500 cho mọi lỗi | Platform không biết lỗi nào có thể retry | Dùng status và error code có ngữ nghĩa |
+| Forwarding provider status verbatim to platform | Platform misunderstands cause or responsible party | Classify by error layer and OSB semantics |
+| Returning provider 401 as OSB 401 | Platform rotates the wrong credentials | Recognize broker-provider integration credential errors |
+| Turning every provider 400 into BadRequest | Platform is told to fix a valid request | Check broker-built payloads and business error codes |
+| Treating every provider 404 as success | Masks wrong account or broken resource mapping | Verify external ID, tenant, and operation |
+| Turning every provider 409 into ConcurrencyError | Confuses name collisions with in-flight operations | Classify conflicts by resource and operation |
+| Retrying all 5xx infinitely | Causes retry storms and overloads providers | Backoff, jitter, retry budgets, and circuit breakers |
+| Retrying timeouts without checking side effects | Creates duplicate resources | Outcome unknown, idempotency, and reconciliation |
+| Returning 202 before persisting operation | Platform polls with no underlying job | Commit operation and outbox before responding |
+| Returning raw provider bodies | Leaks secrets and topology | Safe descriptions and separate diagnostic logs |
+| Using error codes tied to provider messages | Clients cannot handle errors reliably | Use stable broker error codes |
+| Returning 500 for every error | Platform cannot tell which errors are retryable | Use meaningful status codes and error codes |
 
-## 16. Quy trình quyết định ánh xạ lỗi
+## 16. Error-Mapping Decision Workflow
 
-Khi provider trả lỗi hoặc broker gặp exception, có thể áp dụng trình tự:
+When a provider returns an error or the broker catches an exception, apply this sequence:
 
-1. Xác định request OSB và operation type đang xử lý.
-2. Kiểm tra lỗi phát sinh trước hay sau khi broker gọi provider.
-3. Xác định caller có xác thực và có quyền với broker hay không.
-4. Nếu lỗi từ provider, phân tích status, provider error code, response body đã lọc và giai đoạn request.
-5. Xác định side effect đã xảy ra, chưa xảy ra hay kết quả chưa rõ.
-6. Phân loại lỗi thành validation, authorization, not found, conflict, transient availability, timeout, quota/capacity hoặc integration defect.
-7. Quyết định retry nội bộ, tiếp nhận async, yêu cầu platform sửa request hay chuyển cho người vận hành.
-8. Ánh xạ sang HTTP status và error code OSB phù hợp.
-9. Tạo safe description và ghi diagnostic detail nội bộ.
-10. Nếu đã tiếp nhận async, cập nhật operation state và để platform polling last_operation.
+1. Identify the OSB request and operation type being processed.
+2. Determine whether the error occurred before or after the broker called the provider.
+3. Verify whether the caller is authenticated and authorized with the broker.
+4. If the error came from the provider, inspect the status, provider error code, filtered response body, and request phase.
+5. Determine whether side effects occurred, did not occur, or are unknown.
+6. Classify the error as validation, authorization, not found, conflict, transient availability, timeout, quota/capacity, or integration defect.
+7. Decide whether to retry internally, accept async, ask the platform to fix the request, or escalate to operators.
+8. Map to the appropriate OSB HTTP status and error code.
+9. Construct a safe description and log internal diagnostic details.
+10. If accepted asynchronously, update the operation state and let the platform poll `last_operation`.
 
-Quy trình này nên được đóng gói thành classifier và mapper có thể kiểm thử độc lập. Mỗi provider adapter chỉ cần chuyển lỗi riêng của provider thành mô hình lỗi chuẩn nội bộ; controller OSB không cần hiểu hàng chục mã lỗi upstream.
+Encapsulate this workflow inside independently testable classifiers and mappers. Each provider adapter only needs to translate provider-specific errors into the standard internal error model; OSB controllers do not need to understand dozens of upstream error codes.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Phân loại lỗi provider thành lỗi OSB phù hợp đòi hỏi broker hiểu cả ngữ nghĩa HTTP, hợp đồng OSB API, loại operation và trạng thái side effect ở provider. Hãy phân biệt lỗi caller với lỗi credential tích hợp, phân loại 4xx/429/5xx theo nguyên nhân thay vì sao chép status, xử lý timeout như một kết quả có thể chưa xác định và dùng idempotency/reconciliation trước khi retry. Khi operation đã được tiếp nhận async, lỗi provider phải được phản ánh qua trạng thái operation và last_operation thay vì thay đổi response HTTP ban đầu. Với Spring Cloud Service Broker, tách provider adapter, error classifier, OSB error mapper và operation service sẽ giúp response nhất quán, an toàn và dễ vận hành trên nhiều provider khác nhau.
+Classifying provider errors into appropriate OSB errors requires the broker to understand HTTP semantics, the OSB API contract, operation types, and provider side-effect states. Distinguish caller errors from integration credential errors, classify 4xx/429/5xx by root cause rather than copying status codes, treat timeouts as potentially unknown outcomes, and enforce idempotency/reconciliation before retrying. Once an operation has been accepted asynchronously, provider errors must be reflected through operation states and `last_operation` rather than altering the initial HTTP response. With Spring Cloud Service Broker, separating provider adapters, error classifiers, OSB error mappers, and operation services keeps responses consistent, secure, and maintainable across diverse providers.

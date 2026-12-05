@@ -1,58 +1,58 @@
-# Module method và phương thức được thực thi
+# Module Method and the Executed Method
 
-Trong chương **Module spans**, chúng ta tìm hiểu cách Spring Modulith gắn một lời gọi Java cụ thể với ranh giới application module khi hệ thống Spring Boot đang chạy. Bài tập trung vào thuộc tính **`module.method`** trong module entry span: nó cho biết **phương thức nào đã được thực thi tại điểm vào module đang được quan sát**.
+In the **Module spans** chapter, we examine how Spring Modulith links a concrete Java call to an application module boundary while a Spring Boot system is running. This lesson focuses on the **`module.method`** attribute in a module entry span: it tells you **which method was executed at the observed module entry point**.
 
-Đây là một phần của phạm vi **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: sinh tài liệu và module graph để hiểu ranh giới kiến trúc, rồi dùng Actuator, event metrics, tracing và context propagation để xem những ranh giới ấy được sử dụng thế nào trong vận hành.
+This is part of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** scope: generating documentation and module graphs to understand architectural boundaries, then using Actuator, event metrics, tracing, and context propagation to observe how those boundaries are used at runtime.
 
-Khác biệt cốt lõi:
+Core distinctions:
 
-- **Module graph** cho biết module nào *phụ thuộc* module nào theo mã nguồn.
-- **Module entry observation/span** ghi nhận một *lần gọi đã được instrument và thực sự đi qua điểm vào*.
-- **`module.method`** mô tả phương thức liên quan đến lần gọi đó; nó không phải danh sách mọi phương thức từng được khai báo trong module.
+- **Module graph** shows which module *depends on* which module in source code.
+- **Module entry observation/span** records an *instrumented call that actually crossed an entry point*.
+- **`module.method`** describes the method involved in that call; it is not an inventory of every method declared in the module.
 
-## 1. Mục tiêu và thuật ngữ
+## 1. Objectives and Terminology
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa của `module.method` và các thuộc tính đi cùng (`module.identifier`, `module.name`, `module.invocation-type`).
-2. Chỉ ra phương thức có thể xuất hiện trên module span trong một ví dụ Java cụ thể.
-3. Phân biệt lời gọi **bean API**, method nội bộ, self-invocation và event listener.
-4. Đọc một cây trace và suy luận điểm vào module nào chạy, thời gian tương đối, lỗi và giới hạn của phép đo.
-5. Điều tra vì sao code đã chạy nhưng không thấy `module.method` trên trace, đặc biệt khi xử lý bất đồng bộ.
+1. Explain the meaning of `module.method` and its accompanying attributes (`module.identifier`, `module.name`, `module.invocation-type`).
+2. Identify which methods can appear on a module span in a given Java example.
+3. Distinguish **bean API** calls, internal methods, self-invocation, and event listeners.
+4. Read a trace tree and reason about which module entry points ran, relative durations, errors, and measurement limits.
+5. Investigate why code executed without showing `module.method` in traces, especially under asynchronous processing.
 
-| Thuật ngữ | Diễn giải trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| **Application module** | Đơn vị chức năng logic bên trong ứng dụng Spring Boot, được Spring Modulith phát hiện từ cấu trúc package hoặc cấu hình |
-| **Module API** | Các kiểu/component được module công bố cho phần khác sử dụng |
-| **Module entry** | Điểm một lời gọi đi vào hành vi của module được instrumentation nhận biết |
-| **Micrometer Observation** | Vùng quan sát có vòng đời bắt đầu/kết thúc, có tên và key-value |
-| **Span** | Bản ghi một thao tác có thời điểm bắt đầu, thời lượng, quan hệ trace và các thuộc tính |
-| **`module.method`** | Thuộc tính mô tả phương thức được thực thi trên module tại module entry được ghi nhận |
+| **Application module** | Logical functional unit inside a Spring Boot application, detected by Spring Modulith from package structure or configuration |
+| **Module API** | Types/components exposed by a module for others to use |
+| **Module entry** | Point where a call enters a module's behavior recognized by instrumentation |
+| **Micrometer Observation** | An observed scope with start/stop lifecycle, name, and key-values |
+| **Span** | A record of an operation with start timestamp, duration, trace relationship, and attributes |
+| **`module.method`** | Attribute describing the method executed on the module at a recorded module entry |
 
-Điều kiện quan trọng là **lời gọi được instrument**. Không phải mọi Java method đều tự động sinh span, kể cả khi chúng thuộc một module.
+A critical condition is an **instrumented invocation**. Not every Java method automatically generates a span, even if it belongs to a module.
 
-## 2. `module.method` nằm ở đâu trong module entry span?
+## 2. Where Does `module.method` Live Inside a Module Entry Span?
 
-Spring Modulith công bố bộ thuộc tính cho **Module Entry Span**. Theo tài liệu chính thức, bốn tên cần nhận biết là:
+Spring Modulith defines a set of attributes for a **Module Entry Span**. According to official documentation, the four keys to recognize are:
 
-| Key | Ý nghĩa | Nhóm thông tin |
+| Key | Meaning | Information group |
 | --- | --- | --- |
-| `module.identifier` | Định danh kỹ thuật của module, ví dụ `payment` | Module nào |
-| `module.name` | Tên hiển thị của module, ví dụ `Payment` | Module nào |
-| `module.invocation-type` | Hình thức gọi, điển hình `bean` hoặc `event listener` | Vào module bằng cách nào |
-| **`module.method`** | **Phương thức được thực thi trên module** | **Đã thực thi phương thức nào** |
+| `module.identifier` | Technical identifier of the module, e.g., `payment` | Which module |
+| `module.name` | Display name of the module, e.g., `Payment` | Which module |
+| `module.invocation-type` | Invocation form, typically `bean` or `event listener` | How the module was entered |
+| **`module.method`** | **Method executed on the module** | **Which method was executed** |
 
-API `ModulithObservations.HighKeys.MODULE_METHOD` xác định `module.method` là một **high-cardinality key**. Các thuộc tính `module.identifier`, `module.name` và `module.invocation-type` thuộc nhóm low-cardinality của convention tiêu chuẩn. Điều này tác động đến cách dùng dữ liệu:
+The `ModulithObservations.HighKeys.MODULE_METHOD` API classifies `module.method` as a **high-cardinality key**. Meanwhile, `module.identifier`, `module.name`, and `module.invocation-type` belong to the low-cardinality group of the standard convention. This impacts how data should be used:
 
-- **Trace** phù hợp để xem tên phương thức của từng thao tác, quan hệ cha–con và thời gian thực thi.
-- **Metric tổng hợp** chỉ nên dùng các dimension có số lượng giá trị được kiểm soát. Không tự ý copy tên phương thức động, tham số, `orderId` hoặc `userId` vào metric tags.
-- `module.method` là metadata của observation/span, **không phải một endpoint HTTP**, và cũng không phải tên của một counter event.
+- **Traces** are well suited for inspecting method names per operation, parent–child relationships, and execution times.
+- **Aggregated metrics** should only use dimensions with controlled cardinality. Never copy dynamic method names, arguments, `orderId`, or `userId` into metric tags arbitrarily.
+- `module.method` is observation/span metadata, **not an HTTP endpoint**, and not the name of an event counter.
 
-Một span minh họa trong trace backend có thể được biểu diễn như sau (giá trị phương thức là **ví dụ diễn giải**, không phải định dạng bắt buộc của mọi phiên bản):
+An illustrative span in a trace backend might look like this (the method value is an **explanatory example**, not a mandatory format across all versions):
 
 ```text
 span: module entry - payment
-traceId: 8f...              # Ví dụ rút gọn, không phải trace ID thực.
+traceId: 8f...              # Abbreviated example, not a real trace ID.
 spanId: 13...
 attributes:
   module.identifier = "payment"
@@ -62,38 +62,38 @@ attributes:
 duration = 43 ms
 ```
 
-Tên span thực tế, cách trình bày method (có/không có tên lớp, kiểu tham số), các key có được xuất thành attributes và hiển thị trên UI hay không phụ thuộc **Spring Modulith version, observation convention, tracer/exporter và backend**. Khi viết truy vấn cho production, hãy xem metadata thực tế của span trước rồi mới cố định cú pháp truy vấn.
+Actual span names, method formatting (with or without class name, parameter types), and whether keys are exported as attributes and shown in the UI depend on **Spring Modulith version, observation convention, tracer/exporter, and backend**. Before fixing production query syntax, inspect actual span metadata first.
 
-### `getInvokedMethod` và phương thức thực sự được gọi
+### `getInvokedMethod` and the Actually Invoked Method
 
-Ở tầng API của Spring Modulith, `ObservedModule#getInvokedMethod(MethodInvocation)` trả về **tên phương thức thực sự được gọi** theo thông tin invocation đang bị intercept; `ObservedModule#format(MethodInvocation)` cung cấp một chuỗi định dạng cho invocation. Hai API này cho thấy Modulith không đơn giản lấy tên module hay tên lớp để điền `module.method`: nó làm việc với **invocation cụ thể**.
+At the Spring Modulith API level, `ObservedModule#getInvokedMethod(MethodInvocation)` returns the **actually invoked method name** from the intercepted invocation; `ObservedModule#format(MethodInvocation)` produces a formatted string for the invocation. These two APIs show that Modulith does not simply copy a module name or class name into `module.method`: it works with the **specific invocation**.
 
-Điều đó cũng giải thích vì sao cần chú ý đến Spring proxy, phương thức được intercept và trường hợp interface/implementation. Giá trị `module.method` nên được hiểu là nhận diện **method của entry invocation**; nó không phải một stack trace toàn bộ các method con.
+This also explains why you must pay attention to Spring proxies, intercepted methods, and interface/implementation cases. `module.method` should be read as identifying the **method of the entry invocation**; it is not a full stack trace of every inner method.
 
-## 3. Ví dụ: từ phương thức Java đến module span
+## 3. Example: From Java Method to Module Span
 
-Xét ứng dụng đặt hàng gồm ba application module: `order`, `payment` và `inventory`:
+Consider an ordering application with three application modules: `order`, `payment`, and `inventory`:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── order
-│   ├── OrderFacade.java            # Bean API của order
-│   └── OrderPlaced.java            # Event công khai
+│   ├── OrderFacade.java            # order API bean
+│   └── OrderPlaced.java            # Public event
 ├── payment
-│   ├── PaymentOperations.java      # Bean API của payment
-│   ├── PaymentReceipt.java         # DTO công khai
+│   ├── PaymentOperations.java      # payment API bean
+│   ├── PaymentReceipt.java         # Public DTO
 │   └── internal
-│       └── PaymentAudit.java       # Bean nội bộ
+│       └── PaymentAudit.java       # Internal bean
 └── inventory
-    ├── InventoryListener.java      # Listener event
+    ├── InventoryListener.java      # Event listener
     └── internal
-        └── StockRepository.java    # Phần nội bộ
+        └── StockRepository.java    # Internal component
 ```
 
-Giả sử `@SpringBootApplication` nằm tại `com.acme.shop` và dùng cách phát hiện module mặc định. Các package `order`, `payment` và `inventory` là module; subpackage `internal` không phải API công khai theo cách tổ chức mặc định.
+Assume `@SpringBootApplication` is in `com.acme.shop` using default module detection. Packages `order`, `payment`, and `inventory` are modules; the `internal` sub-package is not public API under the default layout.
 
-### 3.1. Module `payment`: điểm vào và các method nội bộ
+### 3.1. Module `payment`: Entry Point and Internal Methods
 
 ```java
 // com/acme/shop/payment/PaymentReceipt.java
@@ -127,19 +127,19 @@ public class PaymentOperations {
 }
 ```
 
-`PaymentOperations` là Spring bean trong package API của `payment`. Khi module khác gọi `authorize(UUID)` qua bean/proxy được Modulith instrument, một module entry observation có thể ghi nhận **method `authorize`**.
+`PaymentOperations` is a Spring bean in the `payment` API package. When another module calls `authorize(UUID)` via a Modulith-instrumented bean/proxy, a module entry observation can record **method `authorize`**.
 
-Ngược lại, `validateOrderId` là method `private` được gọi **nội bộ trong cùng instance**, không phải một module entry riêng. Nó vẫn chạy và góp phần vào thời gian của `authorize`, nhưng không tự tạo module span `payment` khác chỉ nhờ Spring Modulith.
+By contrast, `validateOrderId` is a `private` method called **internally on the same instance**, not a separate module entry. It still runs and contributes to the duration of `authorize`, yet does not generate another `payment` module span on its own via Spring Modulith.
 
 ```mermaid
 flowchart LR
-    A["order: OrderFacade.place()"] -->|"Gọi qua Spring bean API"| B["payment: PaymentOperations.authorize()"]
-    B -->|"Gọi trực tiếp trong cùng instance"| C["PaymentOperations.validateOrderId()"]
+    A["order: OrderFacade.place()"] -->|"Call via Spring bean API"| B["payment: PaymentOperations.authorize()"]
+    B -->|"Direct call on same instance"| C["PaymentOperations.validateOrderId()"]
     B -.->|"Module entry observation"| S["module.method = authorize(...)"]
-    C -.->|"Không có module entry span riêng mặc định"| N["Phần thời gian nằm trong authorize"]
+    C -.->|"No separate module entry span by default"| N["Time included inside authorize"]
 ```
 
-### 3.2. Module `order`: gọi API ở module khác
+### 3.2. Module `order`: Calling Another Module's API
 
 ```java
 // com/acme/shop/order/OrderFacade.java
@@ -165,7 +165,7 @@ public class OrderFacade {
 }
 ```
 
-Nếu một HTTP controller gọi Spring bean `OrderFacade.place()`, sau đó `OrderFacade` gọi Spring bean `PaymentOperations.authorize()`, ta có thể nhận được **hai module entry spans**, khi instrumentation, tracing và sampling cho phép:
+If an HTTP controller calls the Spring bean `OrderFacade.place()`, and `OrderFacade` then calls the Spring bean `PaymentOperations.authorize()`, you can obtain **two module entry spans**, provided instrumentation, tracing, and sampling allow it:
 
 ```text
 HTTP POST /orders
@@ -173,36 +173,36 @@ HTTP POST /orders
     └── payment [module entry; module.method ~ PaymentOperations.authorize(...)]
 ```
 
-Ký hiệu `~` có nghĩa chuỗi hiển thị là **gần đúng và dùng để minh họa**. Spring Modulith có thể biểu diễn tên method khác nhau tùy convention.
+The `~` symbol indicates the displayed string is **approximate and illustrative**. Spring Modulith may format method names differently depending on conventions.
 
-**Cách diễn giải đúng:**
+**Proper interpretation:**
 
-1. `order` xuất hiện vì đường thực thi đã đi qua bean API của `order`.
-2. `payment` xuất hiện vì `authorize` là điểm vào bean API `payment` được intercept.
-3. Không có node riêng cho `validateOrderId`, dù method này đã chạy.
-4. Nếu `authorize` ném exception, module entry observation vẫn kết thúc; việc backend biểu thị lỗi như thế nào phụ thuộc cấu hình observation/tracing và khả năng ghi nhận lỗi.
+1. `order` appears because execution passed through the `order` bean API.
+2. `payment` appears because `authorize` is an intercepted `payment` API bean entry point.
+3. No separate node exists for `validateOrderId`, even though it ran.
+4. If `authorize` throws an exception, the module entry observation still closes; how the backend renders the error depends on observation/tracing config and error-recording support.
 
-**Không suy ra:** Hai span chứng minh *mọi* phương thức trong `order` hay `payment` đã được gọi. Chúng chỉ thể hiện những điểm vào được quan sát trong lần thực thi tương ứng.
+**Do not infer:** Two spans prove *every* method inside `order` or `payment` was called. They only show the observed entry points in that execution.
 
-## 4. Phân biệt `module.method` với những tên method khác
+## 4. Distinguishing `module.method` from Other Method Names
 
-Trong cùng một hệ thống có nhiều tên phương thức xuất hiện ở các nơi khác nhau:
+In the same system, many method names appear in different places:
 
-| Nơi nhìn | Ví dụ | Ý nghĩa |
+| Where you look | Example | Meaning |
 | --- | --- | --- |
-| Mã Java | `PaymentOperations.authorize(UUID)` | Method được khai báo trong lớp |
-| Module graph | `order → payment`, kiểu `USES_COMPONENT` | Quan hệ phụ thuộc tĩnh giữa module |
-| **Module span** | **`module.method = authorize(...)`** | **Method tại điểm vào được ghi trong lần chạy** |
-| HTTP server span | `POST /orders` | Request vào API HTTP, có thể bao trùm nhiều module |
-| JDBC span | `SELECT ... FROM payment` | Thao tác DB, không phải tên module method |
-| Manual `@Observed` span | `payment.gateway.call` | Điểm đo do người phát triển/công cụ khác tạo |
-| Stack trace exception | `validateOrderId`, `authorize`, `place` | Chuỗi frame khi lỗi xảy ra, không chỉ các module entry |
+| Java source | `PaymentOperations.authorize(UUID)` | Method declared in the class |
+| Module graph | `order → payment`, type `USES_COMPONENT` | Static dependency relationship between modules |
+| **Module span** | **`module.method = authorize(...)`** | **Method at the entry point recorded during the run** |
+| HTTP server span | `POST /orders` | Request entering the HTTP API, may span multiple modules |
+| JDBC span | `SELECT ... FROM payment` | DB operation, not a module method name |
+| Manual `@Observed` span | `payment.gateway.call` | Measurement point created by a developer/another tool |
+| Exception stack trace | `validateOrderId`, `authorize`, `place` | Frame chain when an error occurred, not only module entries |
 
-Một trace có thể chứa cả HTTP span, module spans, SQL spans và span tích hợp ngoại vi. Chúng **không phải cùng một loại thao tác** và thường có quan hệ lồng nhau.
+One trace can contain HTTP spans, module spans, SQL spans, and external integration spans. They are **not the same kind of operation** and typically nest inside one another.
 
-### Trường hợp method overload
+### Method Overloading Case
 
-Ví dụ trong `PaymentOperations` có:
+Suppose `PaymentOperations` has:
 
 ```java
 public PaymentReceipt authorize(UUID orderId) { /* ... */ }
@@ -210,9 +210,9 @@ public PaymentReceipt authorize(UUID orderId) { /* ... */ }
 public PaymentReceipt authorize(UUID orderId, String currency) { /* ... */ }
 ```
 
-Hai method cùng tên nhưng khác tham số. Khi đọc `module.method`, hãy kiểm tra **chuỗi thực tế** do convention sinh ra để biết nó có hiển thị đầy đủ chữ ký hay không. Đừng chỉ dựa vào tên `authorize` để kết luận chính xác overload nào đã chạy nếu metadata không chứa thông tin phân biệt. Nếu cần, bổ sung span/event có chủ đích hoặc kiểm tra log/trace ở nơi thực thi phù hợp.
+Two methods share the same name with different parameters. When reading `module.method`, inspect the **actual string** emitted by the convention to see whether it shows the full signature. Do not rely solely on the name `authorize` to conclude which overload ran if metadata lacks distinguishing details. When necessary, add intentional spans/events or inspect logs/traces at the right execution point.
 
-### Trường hợp interface và implementation
+### Interface and Implementation Case
 
 ```java
 public interface PaymentOperations {
@@ -230,25 +230,25 @@ class DefaultPaymentOperations implements PaymentOperations {
 }
 ```
 
-Đây là **phương án thay thế** cho ví dụ lớp `PaymentOperations` ở trên, không đặt hai khai báo cùng tên vào một dự án. Khi ứng dụng dùng interface proxy (JDK) hoặc class proxy, cách công cụ nhận biết method được invoke có thể chịu ảnh hưởng bởi kiểu proxy. Vì vậy, hãy ưu tiên **quan hệ thật giữa invocation và module** thay vì giả định `module.method` phải chứa tên class implementation.
+This is an **alternative design** to the `PaymentOperations` class example above—do not put two declarations with the same name in one project. When an application uses interface proxies (JDK) or class proxies, how tools identify the invoked method can be affected by proxy style. Therefore, prioritize the **actual relationship between invocation and module** rather than assuming `module.method` must contain the implementation class name.
 
-## 5. Điều kiện để một method được quan sát
+## 5. Conditions for a Method to Be Observed
 
-Spring Modulith dùng hạ tầng observability (trong đó có `ModuleObservabilityBeanPostProcessor` và interception bằng Spring AOP) để trang trí **Spring components thuộc API của application module**. Các điều kiện thực tế cần kiểm tra:
+Spring Modulith uses observability infrastructure (including `ModuleObservabilityBeanPostProcessor` and Spring AOP interception) to decorate **Spring components belonging to an application module's API**. Practical conditions to check:
 
-| Điều kiện | Vì sao quan trọng |
+| Condition | Why it matters |
 | --- | --- |
-| Module được phát hiện đúng | Cần biết bean thuộc module nào |
-| Bean thuộc API đã công bố | Điểm vào có ý nghĩa như giao tiếp giữa module |
-| Bean nằm trong Spring container | Object tạo bằng `new` thủ công không nhận instrumentation của Spring bean |
-| Có Modulith observability trên runtime classpath | Đăng ký thành phần instrument module entry |
-| Method được gọi qua đường Spring AOP có thể intercept | Self-invocation, `private` và một số `final` method không đi qua proxy |
-| Đường code được thực thi thật | Không có invocation thì không có span cho method đó |
-| Tracer/exporter/backend/sampling hoạt động | Observation mới có thể nhìn thấy dưới dạng span trên công cụ truy vết |
+| Module is detected properly | Needed to know which module owns the bean |
+| Bean belongs to the exposed API | Entry point meaningful as inter-module communication |
+| Bean lives in the Spring container | Manually `new`-instantiated objects receive no Spring bean instrumentation |
+| Modulith observability is on the runtime classpath | Registers the module entry instrumentation components |
+| Method is called through interceptable Spring AOP path | Self-invocation, `private`, and some `final` methods bypass proxies |
+| Code path actually executes | Without an invocation there is no span for that method |
+| Tracer/exporter/backend/sampling are active | Otherwise observations will not appear as spans in tracing tools |
 
-### Dependency minh họa cho Spring Boot 4.x và Spring Modulith 2.2.x
+### Illustrative Dependencies for Spring Boot 4.x and Spring Modulith 2.2.x
 
-Một cách bật Modulith Actuator và observability:
+One way to enable Modulith Actuator and observability:
 
 ```groovy
 // build.gradle (Groovy DSL)
@@ -257,17 +257,17 @@ dependencies {
 
     implementation 'org.springframework.modulith:spring-modulith-starter-core'
 
-    // Runtime support: Modulith Actuator và module observability.
+    // Runtime support: Modulith Actuator and module observability.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Ví dụ tracing OpenTelemetry trên Spring Boot 4.x.
+    // OpenTelemetry tracing example on Spring Boot 4.x.
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'
 }
 ```
 
-Nếu chỉ muốn instrumentation, có thể dùng `spring-modulith-observability-core` phù hợp với phiên bản Modulith thay cho starter Insight. Dùng đúng BOM tương thích với phiên bản Spring Boot của dự án; Spring Boot 3.x có bộ starter/tracing exporter khác so với ví dụ Boot 4.x.
+If you only want instrumentation, you can use the version-appropriate `spring-modulith-observability-core` instead of the Insight starter. Use a BOM compatible with your project's Spring Boot version; Spring Boot 3.x uses different tracing starter/exporter artifacts than the Boot 4.x example.
 
-Cấu hình minh họa cho local, giả sử đã có OpenTelemetry collector hoặc backend nhận OTLP HTTP:
+Illustrative local configuration, assuming an OpenTelemetry collector or OTLP HTTP receiver backend is running:
 
 ```yaml
 # src/main/resources/application.yml
@@ -282,37 +282,37 @@ management:
           endpoint: "http://localhost:4318/v1/traces"
 ```
 
-`probability: 1.0` giúp nhìn rõ các request khi học và thử nghiệm; production thường giảm sampling theo khối lượng và chi phí. Bộ xuất trace và hệ thống nhận trace là thành phần **riêng**; chỉ thêm Modulith instrumentation không làm dashboard tự xuất hiện.
+`probability: 1.0` makes requests easy to see while learning and testing; production usually reduces sampling according to volume and cost. The trace exporter and trace backend are **separate** components; merely adding Modulith instrumentation does not make a dashboard appear on its own.
 
-### Khi method không tạo module entry span riêng
+### When a Method Does Not Create a Separate Module Entry Span
 
 ```java
 @Service
 public class PaymentOperations {
 
     public void authorize() {
-        validate();    // Self-invocation trong instance.
+        validate();    // Self-invocation within instance.
     }
 
     public void validate() {
-        // Phương thức này vẫn chạy.
+        // This method still runs.
     }
 }
 ```
 
-Khi gọi `authorize()` qua Spring proxy, interception có thể ghi nhận `authorize`; lời gọi `this.validate()` không tự đi qua proxy, nên không mặc nhiên sinh module entry span thứ hai. Cũng cần lưu ý rằng Java `public` chỉ là mức truy cập của class/method; việc có thuộc **API Spring Modulith** và có được proxy instrument hay không là câu hỏi khác.
+When calling `authorize()` through the Spring proxy, interception can record `authorize`; calling `this.validate()` does not pass through the proxy automatically, so it does not produce a second module entry span by default. Also note that Java `public` is only a class/method visibility modifier; whether it belongs to the **Spring Modulith API** and gets proxied/instrumented is a separate question.
 
-## 6. `module.invocation-type` cho biết method được gọi theo cách nào?
+## 6. How Does `module.invocation-type` Indicate How the Method Was Called?
 
-Theo tài liệu Modulith, `module.invocation-type` phân biệt ít nhất hai dạng: **`bean`** và **`event listener`**.
+According to Modulith documentation, `module.invocation-type` distinguishes at least two forms: **`bean`** and **`event listener`**.
 
-### 6.1. Lời gọi Spring bean
+### 6.1. Spring Bean Call
 
-Với `OrderFacade.place() → PaymentOperations.authorize()` ở phần 3, `module.invocation-type` của điểm vào `payment` thường thuộc nhóm `bean`. `module.method` mô tả method đã được gọi qua bean.
+With `OrderFacade.place() → PaymentOperations.authorize()` in section 3, `module.invocation-type` for the `payment` entry point typically belongs to the `bean` group. `module.method` describes the method called via the bean.
 
-### 6.2. Lời gọi event listener
+### 6.2. Event Listener Call
 
-Giả sử `order` công bố event:
+Suppose `order` publishes an event:
 
 ```java
 // com/acme/shop/order/OrderPlaced.java
@@ -323,7 +323,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-`inventory` nhận event bằng Spring listener:
+`inventory` receives the event via a Spring listener:
 
 ```java
 // com/acme/shop/inventory/InventoryListener.java
@@ -342,12 +342,12 @@ public class InventoryListener {
     }
 
     private void reserveStock(java.util.UUID orderId) {
-        // Logic nghiệp vụ minh họa.
+        // Illustrative business logic.
     }
 }
 ```
 
-Khi Spring dispatch `OrderPlaced` và Modulith nhận diện đây là **event listener invocation**, module entry observation của `inventory` có thể cho biết:
+When Spring dispatches `OrderPlaced` and Modulith recognizes this as an **event listener invocation**, the module entry observation of `inventory` can report:
 
 ```text
 module.identifier  = "inventory"
@@ -355,59 +355,59 @@ module.invocation-type = "event listener"
 module.method       ≈ "InventoryListener.on(OrderPlaced)"
 ```
 
-Giá trị của `module.method` ở đây tiếp tục là **mô tả minh họa**, không phải chuỗi literal bảo đảm. `reserveStock()` chạy bên trong listener nhưng không tự tạo thêm một module entry span.
+The `module.method` value here remains an **illustrative description**, not a guaranteed literal string. `reserveStock()` runs inside the listener without generating an extra module entry span on its own.
 
-Hai loại invocation phục vụ hai ý nghĩa:
+The two invocation types convey two distinct meanings:
 
-| Thuộc tính | `bean` | `event listener` |
+| Attribute | `bean` | `event listener` |
 | --- | --- | --- |
-| Điểm vào | Method trên Spring bean đã instrument | Method được hạ tầng event gọi |
-| Dấu hiệu nghiệp vụ | Module khác yêu cầu một chức năng trực tiếp | Một event kích hoạt xử lý ở module nhận |
-| `module.method` | Method API được gọi | Method listener được gọi |
-| Liên hệ với HTTP request | Thường dễ lồng trong request trace khi đồng bộ | Có thể đồng bộ, bất đồng bộ hoặc retry ở thời điểm khác |
-| Điều không chứng minh | Bean đã được gọi trong mọi request khác | Mỗi event đã được xử lý thành công và không trùng lặp |
+| Entry point | Method on an instrumented Spring bean | Method invoked by the event infrastructure |
+| Business signal | Another module directly requests a capability | An event triggers processing in a receiving module |
+| `module.method` | Invoked API method | Invoked listener method |
+| Relationship to HTTP request | Usually nests cleanly in the request trace when synchronous | May be synchronous, asynchronous, or retried at another time |
+| What it does not prove | The bean was called on every other request | Every event processed successfully without duplication |
 
-Theo API `ObservedModule`, phương thức `isEventListenerInvocation(MethodInvocation)` phục vụ nhận diện kiểu invocation này. Với phiên bản và cơ chế event cụ thể, hãy đối chiếu quan sát thực tế; không phải mọi code xử lý sau event đều tự động trở thành span con trong cùng trace.
+According to the `ObservedModule` API, `isEventListenerInvocation(MethodInvocation)` detects this invocation type. For a specific version and event mechanism, inspect real observations; not every event-triggered piece of code automatically becomes a child span in the same trace.
 
-## 7. Đọc một cây trace đúng cách
+## 7. Reading a Trace Tree Properly
 
-Ví dụ cây trace minh họa:
+Illustrative trace tree example:
 
 ```text
-trace: request đặt hàng số 123 (minh họa)
+trace: order request #123 (illustrative)
 HTTP POST /orders                      220 ms
 └── order.place                      180 ms  [module.method ≈ OrderFacade.place]
     ├── payment.authorize             80 ms  [module.method ≈ PaymentOperations.authorize]
-    │   └── HTTP call payment gateway  60 ms  [span hạ tầng riêng, nếu có]
-    └── SQL INSERT orders              20 ms  [span JDBC, nếu có]
+    │   └── HTTP call payment gateway  60 ms  [separate infra span, if present]
+    └── SQL INSERT orders              20 ms  [JDBC span, if present]
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. **Parent/child** cho thấy quan hệ thực thi có trace context. Nếu `order` gọi `payment` đồng bộ trên cùng trace, module span `payment` có thể nằm bên dưới `order`.
-2. **Duration** của span đo khoảng thời gian observation bao quanh lời gọi, có thể bao gồm lời gọi con và thời gian chờ. Không cộng thẳng duration các span lồng nhau để suy ra thời gian của request vì sẽ **đếm hai lần**.
-3. **`module.method`** giúp tìm chính xác phương thức tại điểm vào module trong trace này, nhưng không hiển thị mọi câu lệnh hoặc method đã chạy bên trong.
-4. **Span hạ tầng** như HTTP client, JDBC hoặc message producer có thể xuất hiện dưới module span nếu có instrumentation của thành phần tương ứng.
-5. **Lỗi và exception** cần đối chiếu trạng thái span, logs và đường xử lý lỗi; riêng `module.method` không chứa kết quả nghiệp vụ thành công/thất bại.
+1. **Parent/child** shows execution relationships carrying trace context. If `order` calls `payment` synchronously on the same trace, the `payment` module span can sit underneath `order`.
+2. **Duration** of a span measures the observation window wrapping the call, which may include child calls and wait times. Never directly sum nested span durations to compute request latency, as that **double-counts** time.
+3. **`module.method`** helps pinpoint the exact method at the module entry point in this trace, without showing every statement or helper method executed inside.
+4. **Infrastructure spans** such as HTTP clients, JDBC, or message producers can appear below module spans if corresponding instrumentation is enabled.
+5. **Errors and exceptions** require cross-checking span status, logs, and error-handling paths; `module.method` alone carries no business success/failure outcome.
 
-### So sánh với module graph
+### Comparing Against the Module Graph
 
 ```mermaid
 flowchart TB
-    subgraph Static["Mô hình tĩnh"]
+    subgraph Static["Static model"]
         O["order"] -->|"USES_COMPONENT"| P["payment"]
     end
-    subgraph Runtime["Trace của một request"]
-        OS["order.place()"] -->|"Lời gọi đã thực thi"| PS["payment.authorize()"]
+    subgraph Runtime["Trace of a request"]
+        OS["order.place()"] -->|"Executed call"| PS["payment.authorize()"]
         PS --> M["module.method"]
     end
 ```
 
-Module graph có cạnh `order → payment` ngay cả khi chưa có request nào gọi `payment`. Trace chỉ xuất hiện khi execution thực sự qua điểm đo và trace được thu thập. Nếu graph có dependency nhưng trace không có module span tương ứng, chưa thể kết luận graph sai.
+The module graph shows the `order → payment` edge even before any request calls `payment`. A trace appears only when execution genuinely crosses an instrumented point and the trace is collected. If the graph shows a dependency while a trace lacks the corresponding module span, you cannot yet conclude the graph is wrong.
 
-## 8. Module method trong xử lý bất đồng bộ và context propagation
+## 8. Module Methods in Asynchronous Processing and Context Propagation
 
-Một ứng dụng nghiệp vụ thường phát event sau khi cập nhật trạng thái. Event có thể được lắng nghe ngay trên thread hiện tại hoặc xử lý bằng executor, transaction khác hay thậm chí chạy lại sau restart.
+A business application often publishes an event after updating state. That event may be handled immediately on the current thread, or run on an executor, in another transaction, or even replay after a restart.
 
 ```mermaid
 sequenceDiagram
@@ -419,18 +419,18 @@ sequenceDiagram
     O->>P: authorize(orderId)
     P-->>O: accepted
     O-->>I: publish OrderPlaced
-    Note over O,I: Listener có thể chạy async, trace context cần được chuyển
+    Note over O,I: Listener may run async, trace context needs propagation
     I->>I: on(OrderPlaced)
 ```
 
-**Một event listener có thể thực thi mà không thấy span của nó bên dưới request gốc.** Nguyên nhân thường không nằm ở `module.method` mà ở vòng đời và ngữ cảnh của công việc:
+**An event listener can execute without showing its span underneath the original request.** The cause usually lies not in `module.method`, but in job lifecycle and context:
 
-- Nếu listener chạy **đồng bộ**, khi instrumentation/tracing phù hợp, span có cơ hội nằm trong trace của publisher.
-- Nếu listener được xử lý **bất đồng bộ**, trace context có thể không được truyền sang thread/executor mới. Cần cấu hình Micrometer Context Propagation hoặc TaskDecorator tương ứng.
-- Nếu dùng `@ApplicationModuleListener`, listener thường được xử lý bất đồng bộ, theo transaction mới sau commit. Trong hệ thống dùng Event Publication Registry, các lần retry hoặc republish sau restart có thể trở thành trace khác.
-- Với công việc xử lý lại sau thời gian dài, dùng **correlation ID nghiệp vụ** (ví dụ mã event/đơn hàng với cơ chế kiểm soát dữ liệu nhạy cảm) để liên kết các trace có vòng đời khác nhau. Không bắt buộc mọi lần retry phải giữ nguyên một trace ID.
+- If the listener runs **synchronously**, with proper instrumentation/tracing, the span has a chance to land inside the publisher's trace.
+- If the listener runs **asynchronously**, trace context may not propagate to the new thread/executor. Configure Micrometer Context Propagation or an appropriate `TaskDecorator`.
+- If using `@ApplicationModuleListener`, the listener usually runs asynchronously in a new after-commit transaction. In systems using the Event Publication Registry, retries or republications after a restart can produce separate traces.
+- For work retried long afterward, use a **business correlation ID** (such as event/order ID subject to sensitive-data controls) to link traces with separate lifecycles. Every retry does not have to preserve one single trace ID.
 
-Ví dụ cách thay listener đồng bộ bằng phương thức của Spring Modulith để xử lý transaction event:
+Example replacing a synchronous listener with Spring Modulith's transactional event handler style:
 
 ```java
 import com.acme.shop.order.OrderPlaced;
@@ -442,61 +442,61 @@ class InventoryEventHandler {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Xử lý event bằng transaction riêng sau transaction nguồn.
+        // Handle event in a separate transaction after source transaction.
     }
 }
 ```
 
-Ví dụ trên chỉ minh họa hình thức listener. Để chạy đầy đủ, cần hạ tầng transaction, async execution và cấu hình event publication theo dự án; publisher nên phát event trong transaction nếu muốn dựa vào ngữ nghĩa sau commit. Đừng nhầm việc có `module.method` của listener với việc event đã xử lý bền vững hoặc thành công.
+The snippet above only illustrates the listener signature. To run completely, it requires transaction infrastructure, async execution, and project-level event publication configuration; the publisher should emit the event inside a transaction if relying on after-commit semantics. Never confuse seeing a listener's `module.method` with proving the event was durably handled or succeeded.
 
-## 9. Quy trình kiểm tra `module.method` trong ứng dụng thực tế
+## 9. Workflow for Verifying `module.method` in a Real Application
 
-Thực hiện trong môi trường local hoặc staging với trace backend được cấu hình và quyền truy cập phù hợp.
+Perform this in a local or staging environment with a configured trace backend and proper access controls.
 
-| Bước | Thao tác | Điều cần xác minh |
+| Step | Action | What to verify |
 | --- | --- | --- |
-| **1** | Xem module graph hoặc `/actuator/modulith` | `order` và `payment` được nhận diện đúng; `order` phụ thuộc bean API của `payment` |
-| **2** | Xem package và Spring bean | `PaymentOperations` thuộc API module, là bean được Spring quản lý |
-| **3** | Kiểm tra dependencies | Có Modulith observability và Micrometer tracer/exporter tương thích |
-| **4** | Tạo một request thử nghiệm đi qua `authorize` | Đường code có thực sự được gọi không; request thành công hay thất bại |
-| **5** | Mở trace trong backend | Có module span `payment`, key `module.identifier` và `module.method` phù hợp |
-| **6** | Xem parent/child và duration | Method `authorize` có nằm dưới `place` không; span con nào chiếm thời gian |
-| **7** | Thử đường xử lý event/async | Listener có module method không; span còn cùng trace hay cần correlation |
-| **8** | Đối chiếu log và event metrics | Không suy ra listener thành công hoặc lượng event chỉ từ `module.method` |
+| **1** | Inspect module graph or `/actuator/modulith` | `order` and `payment` are recognized accurately; `order` depends on `payment` API bean |
+| **2** | Inspect package and Spring bean | `PaymentOperations` sits in the module API and is Spring-managed |
+| **3** | Check dependencies | Compatible Modulith observability and Micrometer tracer/exporter present |
+| **4** | Send a test request passing through `authorize` | Whether the code path actually ran; whether the request succeeded or failed |
+| **5** | Open the trace in the backend | `payment` module span present with matching `module.identifier` and `module.method` |
+| **6** | Inspect parent/child and duration | Is `authorize` nested under `place`; which child spans consume time |
+| **7** | Exercise the event/async path | Does the listener have `module.method`; does the span stay in the same trace or need correlation |
+| **8** | Cross-check logs and event metrics | Never infer listener success or event volume solely from `module.method` |
 
-### Ví dụ điều tra một request
+### Investigation Example for a Request
 
-Giả sử `POST /orders` trả `200` nhưng không thấy span `payment`. Có thể kiểm tra lần lượt:
+Suppose `POST /orders` returns `200`, yet no `payment` span appears. Check sequentially:
 
-1. **Lời gọi thực sự:** Request đã đi qua `payment.authorize` chưa, hay có nhánh bỏ qua thanh toán?
-2. **Đúng bean:** `PaymentOperations` có được lấy từ Spring container hay được tạo thủ công?
-3. **Điểm vào được instrument:** Bean có nằm trong module API, có qua proxy, method có được interceptor chặn không?
-4. **Dependencies:** Có `spring-modulith-observability-core` hoặc `starter-insight` trên runtime classpath?
-5. **Tracing:** Tracer, OTLP exporter, endpoint nhận, sampling và backend có hoạt động?
-6. **Hiển thị UI:** Trace backend có đang lọc attribute sai tên, sai thời gian hoặc sai service?
+1. **Actual invocation:** Did the request actually pass through `payment.authorize`, or did a branch skip payment?
+2. **Proper bean:** Was `PaymentOperations` obtained from the Spring container or instantiated manually?
+3. **Instrumented entry point:** Is the bean in the module API, going through a proxy, and intercepted?
+4. **Dependencies:** Is `spring-modulith-observability-core` or `starter-insight` on the runtime classpath?
+5. **Tracing:** Are the tracer, OTLP exporter, receiver endpoint, sampling, and backend working?
+6. **UI display:** Is the trace backend filtering by the wrong attribute name, time window, or service name?
 
-Đôi khi span tồn tại nhưng UI gom nhóm theo service/operation name khác với `module.method`. Hãy mở **span attributes** trước khi kết luận không có dữ liệu.
+Sometimes the span exists, yet the UI groups by a service/operation name other than `module.method`. Open **span attributes** before concluding data is missing.
 
-## 10. Những giới hạn và lỗi hiểu nhầm phổ biến
+## 10. Common Limitations and Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| “`module.method` liệt kê mọi method trong module.” | **Sai** | Nó mô tả method tại một entry invocation được quan sát |
-| “Có span `authorize` thì `validateOrderId` đã chạy.” | **Tùy đường code** | Với ví dụ phần 3, điều đó đúng theo implementation; bản thân span không mô tả từng câu lệnh hoặc mọi nhánh |
-| “Một Spring bean `@Service` bất kỳ đều có module span.” | **Sai** | Cần xem nó có thuộc API module và có được instrument hay không |
-| “Không thấy method span nghĩa là method chưa chạy.” | **Sai** | Có thể method nội bộ, self-invocation, chưa có tracer/exporter, sampling hoặc lỗi propagation |
-| “`module.method` là metric tag phù hợp để gắn mọi request ID.” | **Sai** | Đây là high-cardinality observation key; thêm ID động vào metric tag gây bùng nổ cardinality |
-| “`module.method` chứng minh transaction thành công.” | **Sai** | Cần đối chiếu exception/status, transaction, log và trạng thái nghiệp vụ |
-| “Module graph có `USES_COMPONENT` thì luôn thấy child span.” | **Sai** | Graph tĩnh; span phụ thuộc execution và instrumentation |
-| “Event listener span luôn nằm trong trace của publisher.” | **Sai** | Async, retry và restart có thể tách traces; cần context propagation/correlation |
+| "`module.method` lists every method in a module." | **False** | It describes the method at an observed entry invocation |
+| "Seeing an `authorize` span proves `validateOrderId` ran." | **Depends on code** | In section 3's example that follows from implementation; the span itself does not trace individual statements or branches |
+| "Any `@Service` Spring bean gets a module span." | **False** | It must belong to the module API and be instrumented |
+| "Missing method span means the method never ran." | **False** | Could be an internal method, self-invocation, missing tracer/exporter, sampling, or propagation failure |
+| "`module.method` is a good metric tag for attaching every request ID." | **False** | It is already a high-cardinality observation key; adding dynamic IDs to metric tags explodes cardinality |
+| "`module.method` proves the transaction committed." | **False** | Must cross-check exceptions/status, transactions, logs, and business state |
+| "If the module graph has `USES_COMPONENT`, a child span always appears." | **False** | Graph is static; spans depend on runtime execution and instrumentation |
+| "Event listener spans always land in the publisher's trace." | **False** | Async execution, retries, and restarts can split traces; context propagation/correlation is needed |
 
-### Cách sử dụng `module.method` có trách nhiệm
+### Using `module.method` Responsibly
 
-Nên ưu tiên giá trị diễn tả method ở cấp ứng dụng, tránh đưa dữ liệu người dùng hay định danh bí mật vào convention. Chẳng hạn, method `authorize(UUID)` có thể là thông tin kỹ thuật hữu ích; việc chèn `orderId=...` vào tên span hoặc metric tags có thể làm lộ dữ liệu hoặc tăng cardinality không cần thiết. Đừng dùng số lượng **distinct `module.method`** để thay thế metrics về tốc độ, lỗi hoặc độ trễ; nên cấu hình metrics riêng cho SLI/SLO.
+Prefer values describing application-level methods, avoiding user data or secret identifiers in conventions. For example, `authorize(UUID)` can be useful technical metadata; embedding `orderId=...` into span names or metric tags risks leaking data or inflating cardinality unnecessarily. Never use **distinct `module.method` counts** as a substitute for rate, error, or latency metrics; configure dedicated metrics for SLIs/SLOs.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-Giả sử ứng dụng gồm:
+Assume an application contains:
 
 ```text
 com.example.booking
@@ -512,40 +512,40 @@ com.example.booking
     └── BookingNotifier.java        # @Component, @EventListener
 ```
 
-Luồng xử lý:
+Execution flow:
 
-1. HTTP controller gọi `BookingFacade.reserve()` qua Spring bean.
-2. `reserve()` gọi `PricingOperations.quote()` qua injected Spring bean.
-3. Bên trong `quote()` gọi `this.checkInput()`.
-4. `BookingFacade` phát event `BookingReserved` và `BookingNotifier.on()` xử lý.
+1. HTTP controller calls `BookingFacade.reserve()` via a Spring bean.
+2. `reserve()` calls `PricingOperations.quote()` via an injected Spring bean.
+3. Inside `quote()`, `this.checkInput()` is called.
+4. `BookingFacade` publishes `BookingReserved`, and `BookingNotifier.on()` handles it.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những method nào có khả năng được ghi thành `module.method` ở các module entry spans?
-2. `this.checkInput()` có tự tạo module span riêng không? Vì sao?
-3. `Quote` là record public API. Có module entry span riêng cho constructor của `Quote` không?
-4. Nếu listener chạy async, phải kiểm tra gì khi `BookingNotifier.on()` xuất hiện ở trace khác?
-5. Hãy nêu một điểm khác biệt giữa cạnh `booking → pricing` trên module graph và span `pricing` trong request.
-6. Một trace có duration `booking.reserve=300 ms` và `pricing.quote=120 ms` nằm lồng bên trong. Có được cộng thành `420 ms` cho request không?
+1. Which methods are likely recorded as `module.method` on module entry spans?
+2. Does `this.checkInput()` create its own separate module span? Why or why not?
+3. `Quote` is a public API record. Is there a separate module entry span for `Quote`'s constructor?
+4. If the listener runs asynchronously, what must you check when `BookingNotifier.on()` appears in another trace?
+5. State one difference between the `booking → pricing` edge in the module graph and a `pricing` span in a request.
+6. A trace shows durations `booking.reserve=300 ms` and nested `pricing.quote=120 ms`. Should you add them to get `420 ms` for the request?
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-1. `BookingFacade.reserve()` và `PricingOperations.quote()` là những ứng viên rõ nhất; `BookingNotifier.on()` cũng có thể được quan sát như event listener khi instrumentation tương ứng hoạt động.
-2. Không mặc nhiên: self-invocation không qua Spring AOP proxy; `checkInput()` vẫn chạy nhưng thường không có module entry span riêng.
-3. Không mặc nhiên: `Quote` là DTO/record, không phải Spring component API có advisor module entry.
-4. Kiểm tra context propagation, async executor, thời điểm listener thực thi, retry và correlation ID.
-5. Graph là dependency được phân tích tĩnh; span là bằng chứng đường gọi xảy ra trong một trace được lấy mẫu.
-6. Không: hai span lồng nhau, duration của `reserve` có thể đã bao gồm `quote`; cộng trực tiếp là đếm hai lần.
+1. `BookingFacade.reserve()` and `PricingOperations.quote()` are the clearest candidates; `BookingNotifier.on()` can also be observed as an event listener when corresponding instrumentation is active.
+2. Not by default: self-invocation bypasses the Spring AOP proxy; `checkInput()` still runs but normally has no separate module entry span.
+3. Not by default: `Quote` is a DTO/record, not an API Spring component with a module entry advisor.
+4. Check context propagation, async executor, listener execution timing, retries, and correlation IDs.
+5. The graph is a statically analyzed dependency; a span is evidence that a call path occurred in a sampled trace.
+6. No: the two spans are nested, so `reserve`'s duration may already include `quote`; adding them directly double-counts time.
 
-## 12. Kết luận kiến thức
+## 12. Key Takeaways
 
-**`module.method` cho biết phương thức được thực thi tại một điểm vào application module đã được Spring Modulith quan sát.** Nó giúp kết nối API/module graph với đường thực thi thực tế, nhưng không đại diện mọi phương thức Java trong module và không tự xác nhận kết quả nghiệp vụ. Khi điều tra một luồng, hãy đọc đồng thời `module.identifier`, `module.invocation-type`, cấu trúc parent/child, thời lượng, trạng thái lỗi và ngữ cảnh async. Muốn kiểm chứng ranh giới, kết hợp **kiểm tra dependency tĩnh**, **Actuator module graph**, **module entry spans**, **event metrics** và **context propagation** đúng vai trò của từng tín hiệu.
+**`module.method` identifies the method executed at an application module entry point observed by Spring Modulith.** It bridges API/module graphs with actual execution paths, without representing every Java method inside a module or confirming business outcomes on its own. When investigating a flow, read `module.identifier`, `module.invocation-type`, parent/child structure, duration, error status, and async context together. To verify boundaries, combine **static dependency verification**, the **Actuator module graph**, **module entry spans**, **event metrics**, and **context propagation** according to each signal's proper role.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith 2.2.0 – Production-ready Features: Observability Spans](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): mô tả `module.method` là “Method executed on a module”, các tag `module.identifier`, `module.invocation-type` và `module.name`.
-2. [Spring Modulith – ModulithObservations.HighKeys](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html): `MODULE_METHOD` là high-cardinality key.
-3. [Spring Modulith – ObservedModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ObservedModule.html): `getInvokedMethod(MethodInvocation)`, `format(MethodInvocation)` và `isEventListenerInvocation(MethodInvocation)`.
-4. [Spring Modulith – ModuleObservabilityBeanPostProcessor](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/support/ModuleObservabilityBeanPostProcessor.html): hỗ trợ intercept các Spring components do API module công bố.
-5. [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): cấu hình tracer, exporter và sampling.
-6. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation và truyền context giữa luồng.
+1. [Spring Modulith 2.2.0 – Production-ready Features: Observability Spans](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): describes `module.method` as "Method executed on a module", along with `module.identifier`, `module.invocation-type`, and `module.name` tags.
+2. [Spring Modulith – ModulithObservations.HighKeys](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html): `MODULE_METHOD` as a high-cardinality key.
+3. [Spring Modulith – ObservedModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ObservedModule.html): `getInvokedMethod(MethodInvocation)`, `format(MethodInvocation)`, and `isEventListenerInvocation(MethodInvocation)`.
+4. [Spring Modulith – ModuleObservabilityBeanPostProcessor](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/support/ModuleObservabilityBeanPostProcessor.html): intercepts Spring components exposed by module APIs.
+5. [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracer, exporter, and sampling configuration.
+6. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation and cross-thread context propagation.

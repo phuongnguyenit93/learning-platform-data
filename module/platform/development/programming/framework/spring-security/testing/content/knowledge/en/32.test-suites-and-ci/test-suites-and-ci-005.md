@@ -1,8 +1,8 @@
-# Phát hiện cấu hình permitAll hoặc thiếu filter làm kết quả đạt sai
+# Detecting `permitAll` or Missing Filters Causing False-Positive Passes
 
-## 1. Khi test xanh nhưng endpoint thực tế không được bảo vệ
+## 1. When a test is green yet the endpoint is actually unprotected
 
-Xét một API báo cáo có quy tắc: chỉ người dùng đã xác thực và có authority `SCOPE_reports:read` mới được đọc tài liệu. Một test chỉ thực hiện:
+Consider a reporting API with the rule: only an authenticated user with authority `SCOPE_reports:read` may read documents. A test that only runs:
 
 ```java
 mvc.perform(get("/api/reports/42")
@@ -11,31 +11,31 @@ mvc.perform(get("/api/reports/42")
     .andExpect(status().isOk());
 ```
 
-Test này có thể **PASS trong cả hai tình huống rất khác nhau**:
+This test can **PASS in two very different situations**:
 
-1. Spring Security thật sự kiểm tra JWT authentication giả lập và quyền `SCOPE_reports:read` rồi cho phép.
-2. Endpoint vô tình được cấu hình `permitAll()`, hoặc `MockMvc` không chạy security filters; controller vẫn trả 200 cho mọi người.
+1. Spring Security genuinely checked the simulated JWT authentication and `SCOPE_reports:read` authority and allowed access.
+2. The endpoint was accidentally configured with `permitAll()`, or `MockMvc` is not running security filters; the controller returns 200 to everyone.
 
-Một kết quả **200 của người được phép không chứng minh rằng người không được phép đã bị chặn**. Nếu nhóm chỉ chạy positive tests trong CI, thay đổi nhầm một matcher, tắt filter hoặc bỏ annotation kiểm tra quyền có thể không làm bộ test đỏ. Đây là một dạng **false positive về bảo mật**: test xanh nhưng tuyên bố “endpoint đã được bảo vệ” không có bằng chứng.
+A **200 result for an authorized caller does not prove that unauthorized callers are blocked**. If the team only runs positive tests in CI, accidentally altering a matcher, disabling filters, or dropping an authorization annotation may fail to turn the suite red. This is a form of **security false positive**: the test is green, yet the claim "the endpoint is protected" has no evidence.
 
-Bài thuộc chương **Bộ kiểm thử và CI**, module **SPRING_SECURITY_TESTING**. Mục tiêu của module là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` ở Servlet lẫn Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép/bị từ chối. Chủ đề này tập trung vào cách dựng **regression suite không bị đánh lừa bởi `permitAll` hoặc thiếu security filter**.
+This lesson belongs to the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module. The module's goal is to verify authentication, authorization, and real HTTP protection using `spring-security-test` on both Servlet and Reactive stacks, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, simulated JWT/OAuth2/OIDC, and allowed/denied cases. This topic focuses on building a **regression suite that cannot be fooled by `permitAll` or missing security filters**.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt **allow được xác nhận** với **deny được xác nhận** ở cùng một endpoint.
-- Thiết lập `MockMvc` có filter chain thực và nhận biết `addFilters = false`, `standaloneSetup` hoặc test slice thiếu cấu hình.
-- Nhận biết thứ tự matcher `permitAll`, `securityMatcher` và nhiều `SecurityFilterChain` tác động ra sao.
-- Thiết lập `WebTestClient` có WebFlux Security và nhận biết controller-only binding.
-- Tạo ma trận `anonymous / thiếu authority / đủ authority`, kèm CSRF hoặc method security khi thích hợp.
-- Thực hiện kiểm tra âm tính có chủ đích (negative control) để phát hiện regression bảo mật.
-- Đưa các bài test quan trọng vào CI, xác minh test thực sự được chạy, và đọc kết quả đúng phạm vi.
-- Phân biệt test có mock authentication với xác minh JWT, OAuth2, OIDC thật qua mạng.
+- Distinguish **confirmed allow** from **confirmed deny** on the same endpoint.
+- Configure `MockMvc` with the real filter chain and recognize `addFilters = false`, `standaloneSetup`, or misconfigured test slices.
+- Recognize how `permitAll` matcher ordering, `securityMatcher`, and multiple `SecurityFilterChain` beans behave.
+- Configure `WebTestClient` with WebFlux Security and recognize controller-only binding.
+- Build an `anonymous / insufficient authority / sufficient authority` matrix, adding CSRF or method security where appropriate.
+- Perform intentional negative checks (negative controls) to catch security regressions.
+- Integrate critical tests into CI, verify tests actually executed, and interpret results within their exact scope.
+- Distinguish tests using mock authentication from real JWT, OAuth2, and OIDC verification over the network.
 
-## 2. Ba cách khiến test trả 200 dù chưa có authorization đúng
+## 2. Three ways a test returns 200 without proper authorization
 
-### 2.1. permitAll: filter vẫn chạy nhưng quyết định cho phép mọi người
+### 2.1. `permitAll`: filters still run, yet the decision allows everyone
 
-Ví dụ cấu hình sai:
+Example of a wrong configuration:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -44,21 +44,21 @@ Ví dụ cấu hình sai:
 )
 ```
 
-`permitAll()` là một rule hợp lệ khi dùng cho trang công khai; nó **sai** khi đặt vào endpoint báo cáo riêng tư. Với rule trên, người gọi anonymous có thể đi tới controller mà không cần authentication. Nếu positive test chỉ gửi `jwt()` hợp lệ và kỳ vọng 200, test vẫn xanh.
+`permitAll()` is a valid rule for public pages; it is **wrong** on a private reporting endpoint. With the rule above, anonymous callers can reach the controller without authentication. If the positive test only sends a valid `jwt()` and expects 200, the test still passes.
 
-**Đặc điểm quan trọng:** `permitAll` không có nghĩa Spring Security filter chain bị vô hiệu hóa. Filter chain có thể vẫn chạy đầy đủ; chính **authorization decision** đang quá rộng. Vì vậy việc kiểm tra “có filter trong chain” cũng chưa đủ để chứng minh endpoint bị chặn đúng.
+**Key characteristic:** `permitAll` does not mean the Spring Security filter chain is disabled. The filter chain may run in full; the **authorization decision** itself is overly broad. Therefore, merely checking "filters exist in the chain" is still insufficient to prove the endpoint denies properly.
 
-### 2.2. Không gắn security filters vào client kiểm thử
+### 2.2. Not attaching security filters to the test client
 
-Một kiểu setup sai mục tiêu:
+A mis-scoped setup:
 
 ```java
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
-`addFilters = false` ngăn việc đăng ký các filter bean từ Spring application context vào `MockMvc` được auto-configure. Controller vẫn chạy; nhiều test HTTP kiểm tra DTO vẫn có thể 200. Nhưng test không còn kiểm chứng chuỗi xử lý request như production.
+`addFilters = false` prevents registering filter beans from the Spring application context onto the auto-configured `MockMvc`. Controllers still execute; many HTTP tests verifying DTOs still return 200. However, the test no longer verifies the production request-processing chain.
 
-Một kiểu khác:
+Another pattern:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -66,55 +66,55 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-`standaloneSetup` hữu ích cho controller unit test, nhưng **không tự gắn** Spring Security filter chain. Nếu bạn không thêm security filters/test configuration, request sẽ đến controller mà không được bảo vệ ở tầng HTTP.
+`standaloneSetup` is useful for controller unit tests, yet **does not automatically attach** the Spring Security filter chain. Unless you explicitly add security filters/test configuration, requests reach the controller with no HTTP-layer protection.
 
-### 2.3. Filter chain có tồn tại nhưng request không đi vào chain bảo vệ đúng
+### 2.3. A filter chain exists, yet requests do not enter the right protective chain
 
-Ví dụ ứng dụng có hai `SecurityFilterChain`:
+Suppose an application has two `SecurityFilterChain` beans:
 
-- Chain A ưu tiên cao cho `/api/**` được cấu hình `permitAll`.
-- Chain B dùng `hasAuthority("SCOPE_reports:read")` cho `/api/reports/**`.
+- High-priority Chain A for `/api/**` configured with `permitAll`.
+- Chain B using `hasAuthority("SCOPE_reports:read")` for `/api/reports/**`.
 
-Nếu chain A là **chain đầu tiên khớp request**, chain B sẽ không được dùng cho request đó. Một test positive vẫn có thể 200.
+If Chain A is **the first chain matching the request**, Chain B will never be used for that request. A positive test can still return 200.
 
-Bài học: phải kiểm tra **chain được chọn, matcher đúng, rule đúng và các kết quả từ chối đúng**, không chỉ kiểm tra có bean `SecurityFilterChain` trong context.
+The lesson: verify **the selected chain, the right matcher, the right rule, and the right denial outcomes**, not merely the presence of a `SecurityFilterChain` bean in the context.
 
-## 3. Thiết kế tiêu chí PASS bằng ma trận hai chiều
+## 3. Designing PASS criteria with a two-dimensional matrix
 
-Giả sử endpoint `GET /api/reports/42` yêu cầu `SCOPE_reports:read` trong bearer token.
+Suppose endpoint `GET /api/reports/42` requires `SCOPE_reports:read` in the bearer token.
 
-| Request | Có authentication? | Authority | Kỳ vọng |
+| Request | Authenticated? | Authority | Expectation |
 |---|---|---|---|
-| Anonymous | Không | Không | **401** (Bearer entry point) |
-| JWT principal của Bob | Có | `SCOPE_profile` | **403** |
-| JWT principal của Alice | Có | `SCOPE_reports:read` | **200** |
-| JWT principal có nhiều authority | Có | Bao gồm `SCOPE_reports:read` | **200** |
-| JWT principal của Carol | Có | `ROLE_ADMIN` nhưng không có scope | **403**, nếu policy chỉ xét scope |
+| Anonymous | No | None | **401** (Bearer entry point) |
+| Bob's JWT principal | Yes | `SCOPE_profile` | **403** |
+| Alice's JWT principal | Yes | `SCOPE_reports:read` | **200** |
+| JWT principal with multiple authorities | Yes | Includes `SCOPE_reports:read` | **200** |
+| Carol's JWT principal | Yes | `ROLE_ADMIN` without scope | **403**, if policy checks scope only |
 
-Ba case đầu là mức kiểm tra tối thiểu.
+The first three cases are the minimum verification bar.
 
-- **200** chứng minh request được phép vẫn có thể xử lý.
-- **401** chứng minh request chưa xác thực bị chặn.
-- **403** chứng minh request đã xác thực nhưng thiếu quyền cũng bị chặn.
+- **200** proves an authorized request can still be processed.
+- **401** proves unauthenticated requests are blocked.
+- **403** proves authenticated requests lacking permission are also blocked.
 
-Nếu cấu hình bị đổi thành `permitAll` hoặc security filter không chạy, ca 401 và 403 **phải đỏ**; nếu bỏ hai ca đó, bộ kiểm thử có lỗ hổng.
+If the configuration is changed to `permitAll` or security filters stop running, the 401 and 403 cases **must turn red**; omitting those two cases leaves a gap in the test suite.
 
-### 3.1. 401 không phải kỳ vọng cho mọi ứng dụng
+### 3.1. 401 is not the expectation for every application
 
-Ma trận trên dành cho **API Resource Server Bearer**, không dùng form/OAuth2 browser login. Với ứng dụng có form login, anonymous có thể nhận **302** đến trang đăng nhập; với security entry point được tùy chỉnh, status cũng có thể khác. Quan trọng là test phải chứng minh anonymous **không được nhận nội dung riêng tư**, thay vì khóa cứng 401 trong mọi kiến trúc.
+The matrix above targets a **Bearer Resource Server API**, not form/OAuth2 browser login. In a form-login app, anonymous callers may receive **302** to the login page; with a customized security entry point, the status may also differ. What matters is that tests prove anonymous callers **never receive private content**, rather than hardcoding 401 across every architecture.
 
-### 3.2. Kiểm tra cả response body và side effect
+### 3.2. Check both response body and side effects
 
-Một test từ chối nên xác minh response không chứa dữ liệu tài nguyên. Với endpoint ghi, chỉ assert 403 là chưa đủ nếu ứng dụng đã cập nhật database trước khi chặn. Cần test repository, event, queue hoặc downstream call để xác nhận **hành động trái phép không diễn ra**.
+A denial test should confirm the response contains no resource data. For write endpoints, asserting 403 alone is insufficient if the application already updated the database before denying. Test the repository, events, queues, or downstream calls to confirm **the unauthorized action never took place**.
 
-## 4. Ứng dụng Servlet mẫu: chính sách đúng để đối chứng
+## 4. Sample Servlet application: correct policy as a control
 
-Dùng Spring Boot 3, Spring Security 6, Java 17+ và JUnit 5. Trong ứng dụng thực, dùng phiên bản Spring Security tương thích với Spring Boot.
+Uses Spring Boot 3, Spring Security 6, Java 17+, and JUnit 5. In real applications, use a Spring Security version compatible with your Spring Boot version.
 
-### 4.1. Dependency liên quan
+### 4.1. Relevant dependencies
 
 ```kotlin
-// build.gradle.kts - minh họa dependency cho Servlet tests
+// build.gradle.kts - illustrative dependencies for Servlet tests
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -125,7 +125,7 @@ dependencies {
 }
 ```
 
-### 4.2. Controller đơn giản nhưng rất dễ lộ khi security vắng mặt
+### 4.2. A simple controller that is easily exposed when security is absent
 
 ```java
 record ReportDto(long id, String title) {}
@@ -140,9 +140,9 @@ class ReportController {
 }
 ```
 
-Controller trên **không tự kiểm tra authentication**. Đây là thiết kế có chủ đích: việc bảo vệ endpoint thuộc `SecurityFilterChain`. Nếu test bỏ filters hoặc có `permitAll`, mọi người sẽ nhận được body. Bởi vậy negative tests có thể trực tiếp phát hiện việc bảo vệ bị mất.
+The controller above **performs no authentication checks itself**. This is intentional: endpoint protection belongs to `SecurityFilterChain`. If a test disables filters or uses `permitAll`, everyone receives the body. Therefore negative tests can directly detect missing protection.
 
-### 4.3. SecurityFilterChain phù hợp với Bearer API
+### 4.3. SecurityFilterChain suited for a Bearer API
 
 ```java
 @Configuration
@@ -169,18 +169,18 @@ class ReportApiSecurity {
 }
 ```
 
-Các import liên quan: `HttpSecurity`, `SecurityFilterChain`, `HttpMethod`, `SessionCreationPolicy`, `AbstractHttpConfigurer`, `Customizer`, `@Configuration`, `@Bean` và `@EnableWebSecurity`.
+Relevant imports: `HttpSecurity`, `SecurityFilterChain`, `HttpMethod`, `SessionCreationPolicy`, `AbstractHttpConfigurer`, `Customizer`, `@Configuration`, `@Bean`, and `@EnableWebSecurity`.
 
-Cấu hình này đưa ra hai lớp bảo vệ:
+This configuration provides two layers of defense:
 
-1. **Authentication:** JWT bearer resource server xác thực token nếu request gửi token qua giao thức thật.
-2. **Authorization:** request `GET /api/reports/**` cần authority `SCOPE_reports:read`.
+1. **Authentication:** JWT bearer resource server verifies tokens when requests send real tokens over the protocol.
+2. **Authorization:** `GET /api/reports/**` requests require the `SCOPE_reports:read` authority.
 
-`csrf(...disable)` chỉ phù hợp ví dụ API **stateless sử dụng bearer header**. Nếu ứng dụng dùng cookie/session, CSRF cần được đánh giá riêng và có test âm tính tương ứng. Không tắt CSRF để làm test POST dễ xanh.
+`csrf(...disable)` only fits a **stateless API using bearer headers**. If an application uses cookies/sessions, CSRF must be evaluated separately with matching negative tests. Never disable CSRF just to make POST tests pass easily.
 
-### 4.4. Cung cấp JwtDecoder chỉ dành cho test
+### 4.4. Providing a test-only JwtDecoder
 
-Vì chain cấu hình JWT Resource Server, Spring Security có thể cần `JwtDecoder` khi khởi tạo context. Các test dùng `jwt()` post-processor **không gọi decoder**, nhưng ta vẫn cung cấp bean test-only minh bạch:
+Because the chain configures a JWT Resource Server, Spring Security may require a `JwtDecoder` bean when starting the context. Tests using the `jwt()` post-processor **do not invoke the decoder**, yet we still provide an explicit test-only bean:
 
 ```java
 @TestConfiguration
@@ -196,11 +196,11 @@ class TestOnlyJwtDecoder {
 }
 ```
 
-Nếu ứng dụng đã có một decoder khác trong test context, cần xử lý bean override theo cấu hình thực tế, không tạo hai bean cạnh tranh ngẫu nhiên. Bean trên **không được mang sang production**. Nó không làm JWT giả lập “hợp lệ về chữ ký”; test authorization ở đây sử dụng authentication được test helper tạo trước.
+If the application already has another decoder in the test context, handle bean overriding according to your real setup instead of creating two competing beans accidentally. The bean above **must not go to production**. It does not make simulated JWTs "cryptographically valid"; authorization tests here use pre-populated authentication from test helpers.
 
-## 5. Bộ test MockMvc đúng: positive và negative cùng kiểm tra một rule
+## 5. Correct MockMvc suite: positive and negative tests checking the same rule
 
-`@AutoConfigureMockMvc` mặc định thêm các filter đã đăng ký (`addFilters = true`). Không chuyển sang `false` trong security regression test.
+`@AutoConfigureMockMvc` attaches registered filters by default (`addFilters = true`). Never switch this to `false` in a security regression test.
 
 ```java
 @SpringBootTest
@@ -256,13 +256,13 @@ class ReportAuthorizationMvcTest {
 }
 ```
 
-Các static imports: `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`, `SecurityMockMvcRequestPostProcessors.jwt`. Các import khác: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@Autowired`, `@Test`, `MockMvc`, `SimpleGrantedAuthority`.
+Static imports: `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`, `SecurityMockMvcRequestPostProcessors.jwt`. Other imports: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@Autowired`, `@Test`, `MockMvc`, `SimpleGrantedAuthority`.
 
-Test này nên chạy với chính `ReportApiSecurity` và `ReportController` được nạp trong application context. Với security filter chain đúng, bốn ca theo bảng ở mục 3 đều PASS.
+This test should run with the actual `ReportApiSecurity` and `ReportController` loaded in the application context. With a proper security filter chain, all four cases from the section 3 table PASS.
 
-### 5.1. Thử thay permitAll để xem test nào phải đỏ
+### 5.1. Try changing to `permitAll` to see which tests must turn red
 
-Nếu một lập trình viên vô tình đổi:
+If a developer accidentally changes:
 
 ```java
 .requestMatchers(
@@ -270,44 +270,44 @@ Nếu một lập trình viên vô tình đổi:
 .permitAll()
 ```
 
-thì `readerScopeCanAccessReport` vẫn có thể PASS. Nhưng:
+then `readerScopeCanAccessReport` can still PASS. However:
 
-- `anonymousCannotReadPrivateReport` phải FAIL vì anonymous có thể nhận 200.
-- `authenticatedWithoutScopeIsForbidden` phải FAIL vì Bob nhận 200.
-- `unrelatedAdminRoleDoesNotReplaceReadScope` phải FAIL vì Carol cũng nhận 200.
+- `anonymousCannotReadPrivateReport` must FAIL because anonymous receives 200.
+- `authenticatedWithoutScopeIsForbidden` must FAIL because Bob receives 200.
+- `unrelatedAdminRoleDoesNotReplaceReadScope` must FAIL because Carol also receives 200.
 
-Chính **các ca từ chối** mới chứng minh hệ thống không mở rộng quyền ngoài dự kiến.
+It is **the deny cases** that prove the system does not unintentionally widen access.
 
-### 5.2. Thử bỏ filters để phát hiện “xanh giả”
+### 5.2. Try removing filters to catch "false green"
 
-Nếu đổi annotation test thành:
+If you change the test annotation to:
 
 ```java
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
-controller vẫn trả JSON bình thường, nên `readerScopeCanAccessReport` có thể tiếp tục PASS. Tuy nhiên các case anonymous và thiếu scope sẽ không còn bị security filter chặn, **phải FAIL** nếu test đã viết đúng.
+the controller still returns normal JSON, so `readerScopeCanAccessReport` may keep PASSING. Yet the anonymous and missing-scope cases are no longer blocked by the security filter and **must FAIL** if the tests were written properly.
 
-Đây là một phép kiểm tra sức mạnh của bộ test theo kiểu **mutation check có chủ đích**. Chỉ thực hiện trong nhánh/phiên thử nghiệm riêng và khôi phục cấu hình đúng ngay sau đó; không đưa cấu hình `permitAll` hoặc `addFilters = false` vào nhánh phát hành.
+This is a strength check for the suite styled as an **intentional mutation check**. Perform it only in a temporary branch/session and restore the proper configuration immediately afterward; never commit `permitAll` or `addFilters = false` to a release branch.
 
-### 5.3. Vì sao @WithMockUser chưa đủ khi controller cần Jwt?
+### 5.3. Why @WithMockUser falls short when a controller needs a Jwt
 
-`@WithMockUser(username = "alice", roles = "USER")` cung cấp một authentication giả kiểu user/password. Nếu controller đọc `@AuthenticationPrincipal Jwt`, loại principal này không phù hợp. Test có thể thất bại ở controller, dù security filter authorization quyết định đúng.
+`@WithMockUser(username = "alice", roles = "USER")` provides a simulated username/password-style authentication. If a controller injects `@AuthenticationPrincipal Jwt`, that principal type does not match. The test may fail inside the controller even though the security filter's authorization decision succeeded.
 
-Ví dụ ở trên chọn `jwt()` vì Resource Server thực tế sử dụng JWT authentication. Nhưng **mock JWT không chứng minh** `JwtDecoder`, chữ ký, issuer, audience, `exp` hoặc converter scope thật. Những trách nhiệm đó phải có kiểm thử bổ sung.
+The example above chooses `jwt()` because the real Resource Server uses JWT authentication. Still, **mock JWTs do not prove** `JwtDecoder`, signatures, issuer, audience, `exp`, or the real scope converter. Those responsibilities require additional tests.
 
-## 6. Anti-pattern: @WebMvcTest, standaloneSetup và test slice
+## 6. Anti-patterns: @WebMvcTest, standaloneSetup, and test slices
 
-`@WebMvcTest` hữu ích khi chỉ muốn tải MVC controller, nhưng tùy cách slice import security/configuration, test có thể:
+`@WebMvcTest` is helpful when loading only MVC controllers, yet depending on how the slice imports security/configuration, the test may:
 
-- Có security auto-configuration nhưng thiếu custom `SecurityFilterChain` của ứng dụng.
-- Có filter chain, nhưng rule khác production.
-- Bị thay đổi bởi các test-specific bean/configuration.
-- Cấu hình MockMvc qua `standaloneSetup` và bỏ qua filters.
+- Have security auto-configuration while missing the application's custom `SecurityFilterChain`.
+- Have a filter chain whose rules differ from production.
+- Be altered by test-specific beans/configurations.
+- Configure MockMvc via `standaloneSetup` and skip filters.
 
-Không khẳng định “`@WebMvcTest` luôn bỏ qua Spring Security” hoặc “`@WebMvcTest` luôn có đủ chính sách production”. Cả hai kết luận đều không đáng tin nếu chưa kiểm tra test context.
+Never claim "`@WebMvcTest` always skips Spring Security" or "`@WebMvcTest` always includes full production policy". Neither claim is reliable without inspecting the test context.
 
-### 6.1. Một controller-only test có phạm vi hợp lệ
+### 6.1. A controller-only test with a valid scope
 
 ```java
 @Test
@@ -322,11 +322,11 @@ void controllerReturnsAReportRepresentation() throws Exception {
 }
 ```
 
-Test này có giá trị để kiểm tra mapping/serialization, nhưng chỉ chứng minh **controller**, không chứng minh authorization. Đặt tên `ReportControllerTest` và không đưa nó vào nhóm bằng chứng “security protected”.
+This test is valuable for checking mapping/serialization, yet proves only the **controller**, not authorization. Name it `ReportControllerTest` and do not count it as "security protected" evidence.
 
-### 6.2. Khi muốn test security trong @WebMvcTest
+### 6.2. When testing security inside @WebMvcTest
 
-Cần nạp chính xác những bean security/decoder cần thiết và áp dụng Spring Security vào `MockMvc`; nếu dùng `MockMvcBuilders.webAppContextSetup(context)` thủ công, có thể:
+You must import the exact security/decoder beans required and apply Spring Security to `MockMvc`; if using `MockMvcBuilders.webAppContextSetup(context)` manually:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -335,15 +335,15 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-`springSecurity()` ở đây là `SecurityMockMvcConfigurers.springSecurity`, **khác** helper Reactive `SecurityMockServerConfigurers.springSecurity`.
+`springSecurity()` here is `SecurityMockMvcConfigurers.springSecurity`, **distinct from** the Reactive helper `SecurityMockServerConfigurers.springSecurity`.
 
-Điểm quyết định vẫn là ba test anonymous/thiếu scope/đủ scope **chạy trên security chain ứng dụng thực sự cần bảo vệ**. Cấu hình test có filter nhưng sai matcher vẫn có thể xanh một phần; do đó đừng thay negative tests bằng việc chỉ kiểm tra bean có tồn tại.
+The decisive factor remains having all three tests — anonymous/insufficient scope/sufficient scope — **run against the real application security chain that needs protection**. A test setup with filters enabled yet wrong matchers can still partially pass; therefore never replace negative tests with mere bean-existence checks.
 
-## 7. permitAll do thứ tự matcher và nhiều SecurityFilterChain
+## 7. `permitAll` from matcher ordering and multiple SecurityFilterChains
 
-### 7.1. Thứ tự rule trong cùng chain
+### 7.1. Rule order within the same chain
 
-Cấu hình dễ sai:
+An error-prone configuration:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -354,9 +354,9 @@ Cấu hình dễ sai:
 )
 ```
 
-Trong kiểu xử lý rule này, matcher đầu tiên phù hợp request có thể quyết định chính sách. `/api/reports/42` đã khớp `/api/**` nên rule cụ thể phía sau không còn hiệu lực.
+In this rule evaluation model, the first matcher fitting the request decides the policy. `/api/reports/42` already matches `/api/**`, so the more specific rule afterward never takes effect.
 
-Cấu hình hợp lý:
+A sound configuration:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -368,11 +368,11 @@ Cấu hình hợp lý:
 )
 ```
 
-Ngay cả khi code đã đảo lại thứ tự cho đúng, test vẫn cần cover các route công khai và route riêng tư để bảo vệ chính sách về sau.
+Even after reordering the rules properly, tests must still cover both public and private routes to protect the policy against future edits.
 
-### 7.2. Nhiều chain được xét theo độ ưu tiên
+### 7.2. Multiple chains evaluated by priority
 
-Ví dụ hai chain Servlet:
+Example with two Servlet chains:
 
 ```java
 @Bean
@@ -404,25 +404,25 @@ SecurityFilterChain browser(HttpSecurity http)
 }
 ```
 
-`FilterChainProxy` chọn **chain khớp đầu tiên theo thứ tự**, không chạy nối tiếp mọi chain cho cùng request. Nếu một chain ưu tiên cao có `securityMatcher("/**")` hoặc `/api/**` rồi `permitAll` quá rộng, nó có thể “nuốt” request cần bảo vệ của chain khác.
+`FilterChainProxy` selects **the first matching chain in order** rather than running every chain sequentially for the same request. If a higher-priority chain has `securityMatcher("/**")` or `/api/**` with an overly broad `permitAll`, it can "swallow" requests meant to be protected by another chain.
 
-Nếu không có chain nào khớp, request có thể không được bảo vệ bởi Spring Security filter chain. Bài test cần xác nhận **đường dẫn thật** `/api/reports/42` được filter và bị từ chối khi thiếu quyền, không chỉ route giả định khác.
+If no chain matches, the request may go unprotected by Spring Security's filter chain. Tests must verify that the **real path** `/api/reports/42` is filtered and denied when lacking authority, not just some other assumed route.
 
-### 7.3. Matcher có thể sai vì method, path hoặc cấu hình proxy
+### 7.3. Matchers can fail due to method, path, or proxy configuration
 
-Một số lỗi cấu hình khác:
+Other configuration pitfalls:
 
-- Chỉ bảo vệ `GET /api/reports/**` nhưng endpoint `POST /api/reports/export` vẫn mở.
-- Test dùng `/api/reports/42`, production có context path hoặc servlet path khác.
-- Có slash cuối, prefix version (`/v2/api/...`), dispatcher type hoặc path variable làm matcher khác điều dự kiến.
-- Endpoint controller đã đổi URI nhưng test chỉ còn dùng URI cũ (404 vẫn có thể bị hiểu nhầm là “từ chối đúng”).
-- Một rule `permitAll` dành cho health-check vô tình trùm sang admin/API.
+- Protecting only `GET /api/reports/**` while leaving `POST /api/reports/export` open.
+- Tests using `/api/reports/42` while production has a different context path or servlet path.
+- Trailing slashes, version prefixes (`/v2/api/...`), dispatcher types, or path variables causing matchers to behave differently than expected.
+- Controller URI changed while tests still call the old URI (a 404 can be mistaken for "properly denied").
+- A `permitAll` rule intended for health checks accidentally covering admin/API paths.
 
-Dùng **positive control** cho endpoint thật, kết hợp negative controls trên cùng path/method. Nếu test anonymous kỳ vọng 404, cần xác nhận endpoint thật sự tồn tại và một người có quyền truy cập được; 404 một mình có thể chỉ vì test gọi nhầm URL.
+Use a **positive control** on the real endpoint paired with negative controls on the exact same path/method. If an anonymous test expects 404, verify that the endpoint genuinely exists and an authorized caller can access it; 404 alone might just mean the test called the wrong URL.
 
-## 8. Kiểm tra filter chain có mặt: chỉ là chứng cứ bổ sung
+## 8. Checking filter chain presence: supplementary evidence only
 
-Có thể dùng Spring Security diagnostics để quan sát chain và filters được chọn. Với Servlet, bean `springSecurityFilterChain` thông thường là `FilterChainProxy`, chứa nhiều `SecurityFilterChain`.
+Spring Security diagnostics can inspect selected chains and filters. On Servlet, the `springSecurityFilterChain` bean is normally a `FilterChainProxy` holding multiple `SecurityFilterChain` instances.
 
 ```java
 @Autowired
@@ -436,9 +436,9 @@ void applicationHasConfiguredSecurityChains() {
 }
 ```
 
-Test trên có thể phát hiện context bất ngờ **không có bean/chain**, nhưng **không đủ** để chứng minh `/api/reports/42` bị bảo vệ. Cần xem matcher và chain áp dụng cho request thực tế, đặc biệt khi có nhiều chain.
+This test can catch a context unexpectedly **missing beans/chains**, yet is **insufficient** to prove `/api/reports/42` is protected. You must inspect matchers and the chain selected for real requests, especially when multiple chains exist.
 
-Một kiểm tra diagnostic có thể tạo mock request phù hợp với URL và xét chain đầu tiên khớp:
+A diagnostic check can build a mock request matching the URL and inspect the first matching chain:
 
 ```java
 MockHttpServletRequest request =
@@ -456,25 +456,25 @@ assertThat(firstMatchingChain.getFilters())
     .anyMatch(filter -> filter instanceof AuthorizationFilter);
 ```
 
-Các import: `FilterChainProxy`, `SecurityFilterChain`, `AuthorizationFilter`, `MockHttpServletRequest` và AssertJ. Cách tạo request diagnostic phải mô phỏng đúng servlet path/context path của ứng dụng; các matcher phụ thuộc MVC infrastructure có thể cần WebApplicationContext thích hợp. Test này chỉ nhằm **phát hiện chain/filter thiếu**, không thay cho HTTP tests 401/403. `AuthorizationFilter` có thể tồn tại nhưng cấu hình `permitAll()` vẫn cho phép anonymous.
+Imports: `FilterChainProxy`, `SecurityFilterChain`, `AuthorizationFilter`, `MockHttpServletRequest`, and AssertJ. Diagnostic request construction must accurately mirror the application's servlet path/context path; matchers relying on MVC infrastructure may need an appropriate `WebApplicationContext`. This test only aims to **detect missing chains/filters**, never replacing HTTP 401/403 tests. `AuthorizationFilter` may be present while a `permitAll()` rule still allows anonymous traffic.
 
-### 8.1. Khi debug, kiểm tra cả ứng dụng lẫn test setup
+### 8.1. When debugging, inspect both application and test setup
 
-Nếu negative test bất ngờ nhận 200, hãy kiểm tra theo thứ tự:
+If a negative test unexpectedly receives 200, check in order:
 
-1. `MockMvc` được tạo bằng `@AutoConfigureMockMvc(addFilters = true)` hay bằng setup nào?
-2. Bean `springSecurityFilterChain` có trong context và được gắn vào MockMvc không?
-3. Matcher nào chọn chain cho URL/method thực tế?
-4. Có `permitAll` hoặc `anyRequest().permitAll()` trước rule bảo vệ không?
-5. Request test có vô tình gắn `@WithMockUser` cấp lớp hoặc authentication mặc định không?
-6. Controller có trả response trước khi policy ở service được áp dụng không?
-7. Test có gọi nhầm endpoint public hoặc đường dẫn không tồn tại không?
+1. Was `MockMvc` created with `@AutoConfigureMockMvc(addFilters = true)` or another setup?
+2. Is the `springSecurityFilterChain` bean in the context and attached to MockMvc?
+3. Which matcher selects the chain for the actual URL/method?
+4. Is there a `permitAll` or `anyRequest().permitAll()` before the protective rule?
+5. Does the test inadvertently carry a class-level `@WithMockUser` or default authentication?
+6. Does the controller return a response before service-level policy is enforced?
+7. Did the test mistakenly call a public endpoint or non-existent path?
 
-Chỉ sau khi xác định các yếu tố này mới nên sửa security rules. Đừng thêm `permitAll` chỉ để làm một test thất bại được PASS.
+Only after identifying these factors should you edit security rules. Never add `permitAll` just to make a failing test PASS.
 
-## 9. Cấu hình permitAll ngoài ý muốn ở method security
+## 9. Unintended `permitAll` in method security
 
-Lớp HTTP không phải nơi duy nhất có kiểm soát quyền. Một service có thể dùng:
+The HTTP layer is not the only place with access control. A service may use:
 
 ```java
 @Service
@@ -487,9 +487,9 @@ class SecureReportService {
 }
 ```
 
-Nếu ứng dụng quên `@EnableMethodSecurity` (Servlet) hoặc `@EnableReactiveMethodSecurity` (Reactive), annotation có thể **không được thực thi**. Nếu test chỉ dùng user đủ quyền, kết quả vẫn 200; cần test người thiếu authority bị từ chối **qua bean Spring đã được proxy**.
+If the application forgets `@EnableMethodSecurity` (Servlet) or `@EnableReactiveMethodSecurity` (Reactive), the annotation may **never be enforced**. If tests only use an authorized user, results stay 200; you must test that an unauthorized caller is denied **through the proxied Spring bean**.
 
-Ví dụ unit/integration test method security Servlet:
+Example Servlet method security unit/integration test:
 
 ```java
 @SpringBootTest
@@ -518,13 +518,13 @@ class ReportMethodSecurityTest {
 }
 ```
 
-Để test này có ý nghĩa, security configuration của ứng dụng phải bật `@EnableMethodSecurity` và lời gọi phải đi qua **bean do Spring quản lý**. Không gọi `new SecureReportService()` hoặc self-invocation rồi kỳ vọng annotation luôn được áp dụng.
+For this test to be meaningful, the application's security configuration must enable `@EnableMethodSecurity` and calls must go through the **Spring-managed bean**. Do not call `new SecureReportService()` or rely on self-invocation and expect annotations to apply.
 
-Nếu HTTP chain đã có cùng rule `hasAuthority`, một request bị 403 ở tầng HTTP **không chứng minh** method security hoạt động. Hãy test service trực tiếp hoặc tạo một đường kiểm tra có chủ đích để xác nhận interceptor thực thi, thay vì suy luận từ status HTTP.
+If the HTTP chain already enforces the same `hasAuthority` rule, an HTTP-layer 403 **does not prove** method security works. Test the service directly or create a dedicated test path to confirm the interceptor executes rather than inferring from HTTP status.
 
-## 10. CSRF: một negative control khác thường bị bỏ quên
+## 10. CSRF: another frequently forgotten negative control
 
-Với ứng dụng browser dùng cookie/session, CSRF có thể bảo vệ các HTTP method thay đổi trạng thái. Một test chỉ gửi POST **đã có CSRF token** và assert 200 sẽ không phát hiện việc CSRF filter bị tắt:
+In browser apps using cookies/sessions, CSRF can protect state-changing HTTP methods. A test that only sends POST **with a CSRF token** and asserts 200 will not detect that the CSRF filter was turned off:
 
 ```java
 mvc.perform(post("/browser/notes")
@@ -533,7 +533,7 @@ mvc.perform(post("/browser/notes")
     .andExpect(status().isOk());
 ```
 
-Muốn chứng minh CSRF thực sự cần thiết, phải có case tương ứng **không gửi token** (hoặc gửi token sai) và kỳ vọng bị từ chối, ví dụ `403`:
+To prove CSRF is actually enforced, there must be matching cases **sending no token** (or an invalid token) that expect denial, such as `403`:
 
 ```java
 mvc.perform(post("/browser/notes")
@@ -546,20 +546,20 @@ mvc.perform(post("/browser/notes")
     .andExpect(status().isForbidden());
 ```
 
-Các ví dụ này giả định ứng dụng thực sự cấu hình endpoint `POST /browser/notes`, user `ROLE_EDITOR` có đủ quyền, security filters được gắn và CSRF **được bật**. Chúng không chạy với API Bearer stateless ở mục 4 vì mẫu đó đã chủ đích tắt CSRF.
+These examples assume the application actually configures `POST /browser/notes`, `ROLE_EDITOR` has sufficient permission, security filters are attached, and CSRF **is enabled**. They do not apply to the stateless Bearer API in section 4 because that sample intentionally disabled CSRF.
 
-**Phân biệt 403 do CSRF và 403 do thiếu quyền:** để test CSRF, authentication phải có quyền tạo ghi chú; nếu thiếu role, 403 không cho biết CSRF có chạy hay không. Khi kiểm tra authorization, cung cấp CSRF token hợp lệ để không bị CSRF filter chặn trước.
+**Distinguishing 403 from CSRF vs. 403 from missing authority:** to test CSRF, the authenticated user must have permission to create notes; without the role, 403 does not tell you whether CSRF ran. When testing authorization, supply a valid CSRF token so the CSRF filter does not block first.
 
-## 11. WebFlux: bỏ lỡ SecurityWebFilterChain cũng tạo kết quả xanh giả
+## 11. WebFlux: missing `SecurityWebFilterChain` also produces false greens
 
-Với Reactive WebFlux, một test `WebTestClient` có thể được bind theo nhiều cách:
+In Reactive WebFlux, a `WebTestClient` can be bound in several ways:
 
-- `bindToApplicationContext(applicationContext)` cùng `apply(springSecurity())`: dùng application context và Spring Security test support.
-- WebTestClient auto-configure trong Spring Boot WebFlux test: tùy setup test, có thể gắn vào context có WebFlux security chain.
-- `bindToController(new ReportController())`: chủ yếu kiểm tra controller và không tự đảm bảo `SecurityWebFilterChain` của ứng dụng được nạp.
-- `bindToServer()`: gửi HTTP tới server thật; mock authentication configurer trong JVM test không thể tự đi qua TCP.
+- `bindToApplicationContext(applicationContext)` with `apply(springSecurity())`: uses the application context and Spring Security test support.
+- Auto-configured `WebTestClient` in Spring Boot WebFlux tests: depending on test setup, binds to the context with the WebFlux security chain.
+- `bindToController(new ReportController())`: mainly tests the controller and does not ensure the application's `SecurityWebFilterChain` is loaded.
+- `bindToServer()`: sends HTTP to a real server; in-JVM mock authentication configurers cannot cross TCP.
 
-### 11.1. Cấu hình Resource Server Reactive tương đương
+### 11.1. Equivalent Reactive Resource Server configuration
 
 ```java
 @Configuration
@@ -587,11 +587,11 @@ class ReactiveReportApiSecurity {
 }
 ```
 
-Ứng dụng mẫu WebFlux cần `spring-boot-starter-webflux`, `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-security-test` và `spring-boot-starter-test`. Không gộp hai class Servlet và Reactive cấu hình cùng một application type rồi giả định cả hai đều hoạt động. Test WebFlux phải thật sự nạp **Reactive WebApplicationContext**.
+The sample WebFlux app needs `spring-boot-starter-webflux`, `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-security-test`, and `spring-boot-starter-test`. Do not mix Servlet and Reactive config classes in the same application type and assume both work. WebFlux tests must genuinely load a **Reactive WebApplicationContext**.
 
-### 11.2. Dùng WebTestClient với các ca được phép và từ chối
+### 11.2. Using `WebTestClient` with allowed and denied cases
 
-Để các ví dụ Reactive tự chứa, dùng controller WebFlux tương đương (thay cho controller Servlet trong ứng dụng test riêng):
+To keep the Reactive examples self-contained, use an equivalent WebFlux controller (replacing the Servlet controller in a separate test app):
 
 ```java
 @RestController
@@ -604,7 +604,7 @@ class ReactiveReportController {
 }
 ```
 
-Đặt `ReactiveReportController` cùng cấu hình `ReactiveReportApiSecurity` trong **một WebFlux application context**, không nạp đồng thời controller Servlet có cùng đường dẫn trong cùng context.
+Place `ReactiveReportController` together with `ReactiveReportApiSecurity` in **one WebFlux application context**, without simultaneously loading the Servlet controller mapped to the same path in that context.
 
 ```java
 @TestConfiguration
@@ -668,11 +668,11 @@ class ReactiveReportSecurityTest {
 }
 ```
 
-Để chạy test, cần dùng phiên bản **Reactive** của controller ở mục 4 (hoặc một controller WebFlux tương đương), nạp `ReactiveReportApiSecurity`, test decoder và bảo đảm application type là reactive. Import static `SecurityMockServerConfigurers.mockJwt`; controller trả `ReportDto` được WebFlux serialize JSON như bình thường.
+To run the test, use the **Reactive** version of the controller from section 4 (or an equivalent WebFlux controller), load `ReactiveReportApiSecurity` and the test decoder, and ensure the application type is reactive. Static import `SecurityMockServerConfigurers.mockJwt`; the controller returns `ReportDto`, serialized to JSON by WebFlux as normal.
 
-Nếu build có cả Spring MVC và WebFlux, Spring Boot có thể ưu tiên loại ứng dụng khác với mong đợi; chỉ annotation `@AutoConfigureWebTestClient` không đủ để khẳng định test đang chạy Reactivity đúng. Cần kiểm tra context và security chain.
+If both Spring MVC and WebFlux are on the classpath, Spring Boot may choose a different application type than expected; `@AutoConfigureWebTestClient` alone does not guarantee the test runs on the Reactive stack. Inspect the context and security chain.
 
-### 11.3. Dựng WebTestClient thủ công cho đúng hạ tầng security
+### 11.3. Manually building `WebTestClient` with security infrastructure
 
 ```java
 WebTestClient client = WebTestClient
@@ -681,7 +681,7 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-`springSecurity()` ở đây từ `SecurityMockServerConfigurers` của `spring-security-test`, không phải `SecurityMockMvcConfigurers`. Nó tạo điều kiện để các helper reactive như `mockUser()`, `mockJwt()`, `mockOAuth2Login()` và `mockOidcLogin()` hoạt động với mock WebFlux exchange.
+`springSecurity()` here comes from `SecurityMockServerConfigurers` in `spring-security-test`, not `SecurityMockMvcConfigurers`. It enables reactive helpers such as `mockUser()`, `mockJwt()`, `mockOAuth2Login()`, and `mockOidcLogin()` to work with the mock WebFlux exchange.
 
 Anti-pattern:
 
@@ -690,15 +690,15 @@ WebTestClient controllerOnly = WebTestClient
     .bindToController(new ReactiveReportController())
     .build();
 
-// Chỉ assert GET 200 ở controllerOnly không chứng minh
-// app đã bật SecurityWebFilterChain.
+// Merely asserting GET 200 on controllerOnly does not prove
+// the app enabled SecurityWebFilterChain.
 ```
 
-Khi dùng setup controller-only, không được gắn nhãn test đó “Reactive Security integration test” nếu filter chain thật không hiện diện. Một negative test trên **chính client cần kiểm chứng** phải phát hiện anonymous không bị từ chối.
+When using a controller-only setup, never label that test a "Reactive Security integration test" if no real filter chain is present. A negative test on **the very client under verification** must catch that anonymous access is not denied.
 
-### 11.4. Khi chạy WebTestClient qua RANDOM_PORT
+### 11.4. Running `WebTestClient` over `RANDOM_PORT`
 
-`@SpringBootTest(webEnvironment = RANDOM_PORT)` gửi request qua HTTP server thật; `mockJwt()`/`mockUser()` là helper cho **mock exchange**, không tạo bearer credential trên remote HTTP connection. Với live HTTP, hãy gửi một JWT thử nghiệm đã ký và decoder test tương ứng:
+`@SpringBootTest(webEnvironment = RANDOM_PORT)` sends requests over a real HTTP server; `mockJwt()`/`mockUser()` are helpers for **mock exchanges**, not generators of bearer credentials on remote HTTP connections. For live HTTP, send a signed test JWT matched by a test decoder:
 
 ```java
 liveClient.get()
@@ -709,21 +709,21 @@ liveClient.get()
     .expectStatus().isOk();
 ```
 
-`signedTestToken` phải là token thực sự được server test tin cậy, không phải chuỗi placeholder. Negative controls cho live HTTP cũng cần: **không token → 401**, token hợp lệ nhưng thiếu scope → 403, token hợp lệ đủ scope → 200. Nếu decoder test `DenyAll` ở mục trên vẫn được dùng, mọi signed bearer token sẽ bị từ chối; phải tách **mock-authorization suite** khỏi **token-verification suite**.
+`signedTestToken` must be a real token trusted by the test server, not a placeholder string. Live HTTP negative controls are also needed: **no token → 401**, valid token lacking scope → 403, valid token with scope → 200. If the `DenyAll` test decoder above is still active, every signed bearer token will be rejected; separate the **mock-authorization suite** from the **token-verification suite**.
 
-## 12. Đừng để kết quả 404 hoặc 302 che lấp việc thiếu filter
+## 12. Do not let 404 or 302 hide missing filters
 
-Một test anonymous chỉ viết “không nhận 200” có thể PASS vì nhiều nguyên nhân khác nhau:
+An anonymous test that only asserts "did not get 200" can PASS for many reasons:
 
-- `404`: controller không được map đến đường dẫn test.
-- `302`: chuyển hướng do chính controller hoặc web server, không phải login entry point.
-- `500`: lỗi ứng dụng khi đọc principal null.
-- `403`: CSRF filter chặn POST, nhưng endpoint GET vẫn mở.
-- Test không chạy gì vì filter tag/Gradle task đã loại bỏ toàn bộ cases.
+- `404`: controller is not mapped to the test path.
+- `302`: redirect issued by a controller or web server rather than the login entry point.
+- `500`: application error reading a null principal.
+- `403`: CSRF filter blocked POST, while GET endpoints remain open.
+- Zero tests ran because a tag filter/Gradle task excluded all cases.
 
-Do đó cần **positive control**: cùng URI/method với một principal đủ quyền phải trả đúng body. Sau đó test anonymous và thiếu authority trên **cùng URI/method**. Nếu app dùng 302 để bắt đầu đăng nhập, phải kiểm tra `Location` thực sự trỏ đến flow được thiết kế, không chỉ assert `status().is3xxRedirection()`.
+Hence you need a **positive control**: the same URI/method with a sufficiently privileged principal must return the expected body. Then test anonymous and insufficient authority on **the same URI/method**. If the app uses 302 to initiate login, verify `Location` actually points to the designed flow rather than only asserting `status().is3xxRedirection()`.
 
-Ví dụ một trang browser riêng tư với form login:
+Example of a private browser page with form login:
 
 ```java
 MvcResult response = mvc.perform(get("/private"))
@@ -737,67 +737,67 @@ assertThat(redirect).isNotBlank();
 assertThat(redirect).contains("/login");
 ```
 
-Dùng assertion cụ thể hơn nếu ứng dụng có quy tắc redirect chính xác. Không sao chép kỳ vọng 302 này sang resource server API.
+Use a stricter assertion if the application has an exact redirect rule. Do not copy this 302 expectation to a resource server API.
 
-### 12.1. Login/OAuth2/OIDC giả lập có thể bỏ qua chính bước cần test
+### 12.1. Simulated Login/OAuth2/OIDC can skip the exact step under test
 
-`with(oauth2Login())`/`with(oidcLogin())` và reactive `mockOAuth2Login()`/`mockOidcLogin()` thường tạo user đã xác thực mà không chạy flow OAuth2/OIDC thực. Vì vậy 200 ở các test đó không chứng minh authorization redirect, `state`, callback, Token Endpoint, ID Token signature, issuer hay nonce đúng.
+`with(oauth2Login())`/`with(oidcLogin())` and reactive `mockOAuth2Login()`/`mockOidcLogin()` normally construct an authenticated user without running the real OAuth2/OIDC flow. Thus 200 in those tests does not prove authorization redirects, `state`, callbacks, Token Endpoint calls, ID Token signatures, issuer, or nonce correctness.
 
-Muốn bảo vệ một endpoint sau login, vẫn cần case chưa xác thực và thiếu quyền, và một suite riêng kiểm tra authorization-code flow/token validation khi đó là yêu cầu.
+To protect a post-login endpoint, you still need unauthenticated and insufficient-authority cases, plus a dedicated suite verifying the authorization-code flow/token validation when required.
 
-## 13. Tách quyền HTTP và quyền cấp đối tượng
+## 13. Separating HTTP permissions from object-level permissions
 
-Một endpoint có thể có HTTP rule đúng nhưng service vẫn trả bản ghi của tenant khác. Test âm tính cho bearer scope chỉ chứng minh tầng **chức năng**, không chứng minh policy cấp dữ liệu.
+An endpoint may have the right HTTP rule while the service still returns another tenant's record. Negative tests for bearer scopes only prove the **functional** layer, not data-level policy.
 
-Ví dụ API `GET /api/documents/{id}` cần:
+For example, `GET /api/documents/{id}` requires:
 
-- Authentication hợp lệ.
+- Valid authentication.
 - `SCOPE_docs:read`.
-- `tenant_id` của request khớp tenant tài liệu.
-- `sub` sở hữu tài liệu, nếu chính sách owner-only.
+- Request's `tenant_id` matches the document's tenant.
+- `sub` owns the document, if an owner-only policy applies.
 
-Ma trận bổ sung:
+Additional matrix:
 
-| Danh tính | Scope | Chủ sở hữu / tenant của bản ghi | Kỳ vọng |
+| Identity | Scope | Record owner / tenant | Expectation |
 |---|---|---|---|
-| Alice alpha | Đủ | Alice alpha | 200 |
-| Alice alpha | Đủ | Bob alpha | 404 hoặc 403 theo policy |
-| Alice alpha | Đủ | Alice beta | 404 hoặc 403 theo policy |
-| Alice alpha | Thiếu | Alice alpha | 403 |
+| Alice alpha | Sufficient | Alice alpha | 200 |
+| Alice alpha | Sufficient | Bob alpha | 404 or 403 per policy |
+| Alice alpha | Sufficient | Alice beta | 404 or 403 per policy |
+| Alice alpha | Insufficient | Alice alpha | 403 |
 | Anonymous | — | Alice alpha | 401 |
 
-Nếu test chỉ dùng một bản ghi Alice alpha, code quên điều kiện tenant có thể vẫn xanh. Cần fixture **Alice ở cả alpha lẫn beta** hoặc dữ liệu chéo owner tương đương. Sau PUT/PATCH/DELETE bị từ chối, kiểm tra trạng thái database thật không đổi. Nếu test bị 404 do dữ liệu chưa seed, đó không phải bằng chứng quyền bị chặn: cần positive control xác nhận chủ sở hữu có thể truy cập cùng bản ghi.
+If tests only include one Alice alpha record, code that forgets the tenant predicate can stay green. You need fixtures for **Alice in both alpha and beta** or equivalent cross-owner data. After denied PUT/PATCH/DELETE, check that real database state is unchanged. If a test gets 404 because data was never seeded, that is not evidence of access control: include a positive control proving the owner can access the same record.
 
-## 14. Xây dựng security regression suite trong CI
+## 14. Building a security regression suite in CI
 
-CI không chỉ chạy một lệnh test, mà phải đảm bảo **những test có tính phân biệt** được thực thi. Một cấu trúc có thể chia thành:
+CI must not just run one test command, but ensure **discriminating tests** are actually executed. A structure can be divided into:
 
-| Nhóm | Kiểm tra | Mức ưu tiên CI |
+| Group | Checks | CI priority |
 |---|---|---|
-| `security-http` | Anonymous, thiếu authority, đúng authority trên mỗi protected endpoint | Bắt buộc cho pull request |
-| `security-method` | `@PreAuthorize` và proxy method security | Bắt buộc khi có method policy |
-| `security-csrf` | POST không token/sai token, POST token hợp lệ | Bắt buộc với cookie/session app |
-| `security-object` | Khác owner/tenant, đọc/ghi trái phép, không side effect | Bắt buộc với dữ liệu riêng tư |
-| `security-authentication` | JWT chữ ký/iss/aud/exp, opaque introspection, login flow thật | Theo risk/khả năng tích hợp |
-| `security-live-http` | RANDOM_PORT, token thực, cookie, headers, reverse proxy behavior | Bắt buộc trước release nếu phụ thuộc hợp đồng HTTP |
-| `security-mutation` | Cố tình permitAll/bỏ filter để xác định negative tests đỏ | Chạy có kiểm soát trên nhánh kiểm chứng suite |
+| `security-http` | Anonymous, insufficient authority, sufficient authority on each protected endpoint | Mandatory on pull requests |
+| `security-method` | `@PreAuthorize` and proxy method security | Mandatory when method policies exist |
+| `security-csrf` | POST missing/wrong token, POST valid token | Mandatory for cookie/session apps |
+| `security-object` | Cross-owner/tenant, unauthorized reads/writes, zero side effects | Mandatory for private data |
+| `security-authentication` | JWT signature/iss/aud/exp, opaque introspection, real login flows | By risk/integration capability |
+| `security-live-http` | RANDOM_PORT, real tokens, cookies, headers, reverse proxy behavior | Mandatory pre-release if relying on HTTP contracts |
+| `security-mutation` | Intentional permitAll/filter removal to verify negative tests fail | Controlled runs on suite-verification branches |
 
-Tên nhóm chỉ là **quy ước ví dụ**, không tự tạo Gradle task hoặc CI job khi chưa cấu hình chúng.
+Group names are **illustrative conventions**; they do not create Gradle tasks or CI jobs until configured.
 
-### 14.1. JUnit 5 tag và Gradle test
+### 14.1. JUnit 5 tags and Gradle test
 
-Có thể gắn một tag cho bộ regression trọng yếu:
+You can tag a critical regression suite:
 
 ```java
 @Tag("security-regression")
 @SpringBootTest
 @AutoConfigureMockMvc
 class ReportAuthorizationMvcTest {
-    // Các test: anonymous 401, thiếu quyền 403, đủ quyền 200...
+    // Tests: anonymous 401, missing scope 403, sufficient scope 200...
 }
 ```
 
-Gradle Kotlin DSL tối thiểu:
+Minimal Gradle Kotlin DSL:
 
 ```kotlin
 tasks.test {
@@ -805,11 +805,11 @@ tasks.test {
 }
 ```
 
-Cấu hình này chạy tests mà Gradle/JUnit discovery tìm thấy, trừ khi có bộ lọc riêng ở nơi khác. Với nhiều test source set, các nhiệm vụ `test`, `integrationTest` hoặc test suites chuyên dụng chỉ chạy những tập được cấu hình tương ứng.
+This configuration runs tests discovered by Gradle/JUnit unless filtered elsewhere. With multiple test source sets, tasks `test`, `integrationTest`, or custom test suites only run their configured sets.
 
-**Rủi ro lớn:** CI gọi `./gradlew test` nhưng security tests nằm trong `integrationTest` không được nối vào pipeline; hoặc CI dùng filter tag sai khiến **0 security tests** được thực thi. Đừng coi exit code 0 của một job là chứng cứ nếu không xác minh số lượng test đã chạy.
+**Major risk:** CI invokes `./gradlew test` while security tests live in `integrationTest` and are never wired into the pipeline; or CI uses a wrong tag filter resulting in **0 security tests** running. Never treat exit code 0 on a job as proof without verifying the count of executed tests.
 
-### 14.2. Một workflow CI minh họa
+### 14.2. Illustrative CI workflow
 
 ```yaml
 name: Security regression
@@ -840,110 +840,110 @@ jobs:
             **/build/reports/tests/test/**
 ```
 
-Đây là **minh họa GitHub Actions**; phiên bản action cần cập nhật theo chuẩn CI của dự án, và `test` chỉ kiểm tra suite mặc định nếu chưa tạo task khác. Nếu có `integrationTest`, pipeline phải gọi rõ task đó và upload đúng thư mục report tương ứng.
+This is a **GitHub Actions illustration**; action versions must follow your project's CI standards, and `test` only covers the default suite unless other tasks are configured. If `integrationTest` exists, the pipeline must invoke it explicitly and upload its corresponding report directories.
 
-Các điểm cần bảo đảm:
+Key safeguards:
 
-1. Job trả lỗi khi security regression test FAIL.
-2. Không bỏ qua exit code bằng `|| true` hoặc `continue-on-error: true` cho job bảo vệ bắt buộc.
-3. Không dùng `@Disabled`, `@Ignore` hoặc tag exclusion để “tạm qua” mà không ghi nhận rủi ro.
-4. Báo cáo JUnit XML chứng minh các ca 401/403/200 thực sự được chạy.
-5. Khi dùng Testcontainers/IdP stub, kiểm tra readiness và cô lập fixtures; infra BLOCKED không được ghi là feature PASS.
-6. Có branch protection/review policy để kết quả bảo mật bắt buộc được xem xét trước merge.
+1. The job fails when any security regression test FAILS.
+2. Never mask exit codes with `|| true` or `continue-on-error: true` on mandatory security jobs.
+3. Never use `@Disabled`, `@Ignore`, or tag exclusions to "temporarily pass" without documenting the risk.
+4. JUnit XML reports prove that the 401/403/200 cases genuinely ran.
+5. When using Testcontainers/IdP stubs, verify readiness and isolate fixtures; infra BLOCKED must never be recorded as feature PASS.
+6. Enforce branch protection/review policies so mandatory security results are reviewed before merge.
 
-### 14.3. Test chỉ xanh vì 0 test được chạy
+### 14.3. Tests passing only because 0 tests ran
 
-Một Gradle job có thể thành công nhưng không có kết quả test security do:
+A Gradle job can succeed with zero security test results due to:
 
-- Class test không được discovery vì package/source set/naming.
-- Test dùng JUnit Jupiter nhưng `useJUnitPlatform()` không được cấu hình đúng.
-- Gradle `--tests` pattern sai hoặc JUnit tag filter loại bỏ tất cả.
-- Bước CI chạy một task khác với task chứa security tests.
-- Test bị `@Disabled` hoặc condition theo environment.
+- Test classes not discovered due to package/source set/naming.
+- Tests written with JUnit Jupiter while `useJUnitPlatform()` is misconfigured.
+- Wrong Gradle `--tests` pattern or JUnit tag filter excluding everything.
+- CI step running a different task than the one containing security tests.
+- Tests marked `@Disabled` or gated by an environment condition.
 
-Cần đọc report và số case executed. Một tiêu chí thực tế: **CI phải chứng minh bộ core regression gồm anonymous, thiếu scope và đủ scope trên endpoint mục tiêu đã chạy thành công**; nếu không có test result tương ứng, xem là thiếu bằng chứng.
+Inspect reports and executed case counts. A practical criterion: **CI must prove that the core regression suite covering anonymous, insufficient scope, and sufficient scope on target endpoints executed and passed**; if no matching test results exist, treat it as missing evidence.
 
-## 15. Mutation check: test có thực sự phát hiện sai cấu hình?
+## 15. Mutation check: do the tests actually catch misconfigurations?
 
-Để đánh giá chất lượng regression suite, có thể thử thay một cấu hình trong **nhánh làm việc cục bộ** và quan sát kết quả dự kiến:
+To evaluate regression suite quality, you can temporarily change one configuration item on a **local working branch** and observe the expected failures:
 
-| Mutation có chủ đích | Kỳ vọng nếu suite mạnh |
+| Intentional mutation | Expected if suite is strong |
 |---|---|
-| Đổi `hasAuthority("SCOPE_reports:read")` thành `permitAll()` | Ca anonymous 401 và thiếu scope 403 FAIL |
-| Đổi `@AutoConfigureMockMvc` sang `addFilters = false` | Ca anonymous/thiếu scope FAIL |
-| Thay client WebFlux bảo vệ bằng controller-only binding | Ca anonymous/thiếu scope FAIL |
-| Đặt rule `/api/** permitAll` trước rule report | Ca anonymous/thiếu scope FAIL |
-| Bỏ `@EnableMethodSecurity` khi policy chỉ nằm ở method | Ca thiếu authority ở service FAIL |
-| Bỏ CSRF trong cookie browser flow | Ca POST không token FAIL |
-| Bỏ điều kiện `tenant_id` ở truy vấn tài liệu | Ca truy cập chéo tenant FAIL |
-| Bỏ điều kiện `ownerSubject` ở truy vấn | Ca truy cập dữ liệu Bob FAIL |
+| Change `hasAuthority("SCOPE_reports:read")` to `permitAll()` | Anonymous 401 and missing-scope 403 cases FAIL |
+| Change `@AutoConfigureMockMvc` to `addFilters = false` | Anonymous/missing-scope cases FAIL |
+| Replace secured WebFlux client with controller-only binding | Anonymous/missing-scope cases FAIL |
+| Place `/api/** permitAll` before the report rule | Anonymous/missing-scope cases FAIL |
+| Remove `@EnableMethodSecurity` when policy is method-only | Insufficient-authority service case FAILS |
+| Remove CSRF in cookie browser flow | Tokenless POST case FAILS |
+| Remove `tenant_id` predicate in document query | Cross-tenant access case FAILS |
+| Remove `ownerSubject` predicate in query | Accessing Bob's data case FAILS |
 
-**Không cần giữ mutation trong codebase.** Đây là phép tự kiểm tra khả năng phát hiện lỗi, không phải thay đổi sản phẩm. Đảm bảo khôi phục code đúng trước khi commit.
+**Never keep mutations in the codebase.** This is a self-check on fault-detection power, not a product change. Make sure to restore the right code before committing.
 
-Nếu sau khi cố tình mở endpoint bằng `permitAll` mà **mọi test vẫn xanh**, bộ test không đủ để bảo đảm chính sách authorization. Hãy bổ sung những ca negative ở đúng request path, method, principal và security layer.
+If after intentionally opening an endpoint with `permitAll` **every test still passes**, the suite is insufficient to guarantee authorization policy. Add negative cases at the exact request path, method, principal, and security layer.
 
-### 15.1. Mutation test cũng có thể đánh lừa nếu fixture yếu
+### 15.1. Mutation checks can also mislead if fixtures are weak
 
-Ví dụ: test chéo tenant kỳ vọng 404 nhưng database không chứa bản ghi cần kiểm tra, nên test vẫn PASS dù đã bỏ filter tenant. Để mutation check có giá trị, cần positive control:
+For example, a cross-tenant test expects 404, yet the database lacks the target record, so the test still PASSES even after removing the tenant filter. For a mutation check to be valid, you need a positive control:
 
-- Bản ghi phải tồn tại.
-- Chủ sở hữu được phép truy cập phải nhận 200.
-- Người khác với cùng ID phải bị từ chối.
+- The record must exist.
+- The authorized owner must receive 200.
+- Another user targeting the same ID must be denied.
 
-Tương tự, một test CSRF kỳ vọng 403 nhưng user thiếu role sẽ vẫn 403 khi tắt CSRF; phải dùng user **đủ quyền** để phân biệt nguyên nhân.
+Similarly, a CSRF test expecting 403 where the user lacks the required role will still return 403 when CSRF is disabled; you must use a user **with sufficient permission** to isolate the cause.
 
-## 16. Kiểm thử token và login thật không được thay thế bằng mock identity
+## 16. Real token and login tests cannot be replaced by mock identities
 
-Những test có `jwt()`, `mockJwt()`, `@WithMockUser`, `oauth2Login()` hoặc `oidcLogin()` được dùng để xác nhận logic ứng dụng **khi authentication đã được tạo**. Chúng không xác minh toàn bộ giao thức.
+Tests using `jwt()`, `mockJwt()`, `@WithMockUser`, `oauth2Login()`, or `oidcLogin()` validate application logic **once authentication has already been created**. They do not verify the full protocol.
 
-| Mục tiêu | Mock phù hợp | Test thực bổ sung |
+| Goal | Appropriate mock | Additional real test |
 |---|---|---|
-| Rule `SCOPE_reports:read` | `jwt()` / `mockJwt()` | JWT Bearer ký thử nghiệm qua decoder nếu cần xác minh token |
-| Role admin | `@WithMockUser` / `mockUser()` | HTTP Basic/form login thật nếu cần xác minh login |
-| OAuth2 login principal | `oauth2Login()` / `mockOAuth2Login()` | Authorization redirect, `state`, callback và token endpoint |
+| `SCOPE_reports:read` rule | `jwt()` / `mockJwt()` | Signed test Bearer JWT through decoder if token verification is needed |
+| Admin role | `@WithMockUser` / `mockUser()` | Real HTTP Basic/form login if login verification is needed |
+| OAuth2 login principal | `oauth2Login()` / `mockOAuth2Login()` | Authorization redirect, `state`, callback, and token endpoint |
 | OIDC ID Token claims | `oidcLogin()` / `mockOidcLogin()` | ID Token signature, issuer/audience/nonce, UserInfo flow |
-| Opaque bearer principal | `opaqueToken()` / `mockOpaqueToken()` | Introspection endpoint, `active=false`, outage và mapping scope |
-| SecurityContext trong task async | `@WithMockUser` và executor wrapper | Context propagation/call từ request thật nếu cần |
+| Opaque bearer principal | `opaqueToken()` / `mockOpaqueToken()` | Introspection endpoint, `active=false`, outage, and scope mapping |
+| SecurityContext in async tasks | `@WithMockUser` and executor wrapper | Context propagation/calls from real requests if needed |
 
-Một suite bảo mật chất lượng thường dùng **nhiều lớp test**: mock nhanh cho quy tắc, test filter/decoder cho authentication thực, và E2E khi phụ thuộc HTTP network/IdP/DB. Đừng chọn một trong các lớp rồi tuyên bố nó chứng minh tất cả.
+A high-quality security suite combines **multiple test layers**: fast mocks for policy rules, filter/decoder tests for real authentication, and E2E where HTTP networking/IdP/DB dependencies matter. Do not pick one layer and claim it proves everything.
 
-## 17. Khi nào lỗi 401, 403 hoặc 200 là bằng chứng chưa đủ?
+## 17. When are 401, 403, or 200 insufficient evidence?
 
-| Quan sát | Có thể đúng | Còn cần xác minh |
+| Observation | May be true | Still needs verification |
 |---|---|---|
-| Anonymous GET trả 401 | API Bearer đã chặn chưa xác thực | Endpoint có tồn tại, người đủ quyền vào được không? |
-| Bob GET trả 403 | Thiếu authority bị chặn | 403 có phải do CSRF/method khác, hay đúng rule cần test? |
-| Alice GET trả 200 | Endpoint cho người đọc hợp lệ | Anonymous và Bob bị chặn không? Dữ liệu có đúng tenant không? |
-| POST thiếu CSRF trả 403 | CSRF được bật | User có đủ role không? Có filter chạy không? |
-| GET private trả 302 | Browser login entry point kích hoạt | `Location` có đúng login flow không? |
-| Test 404 cho tài liệu Bob | Tài liệu có thể bị ẩn đúng policy | Bản ghi Bob có tồn tại và Bob đọc được không? |
-| Test `@PreAuthorize` pass với Alice | Method chạy được cho người có quyền | Bob thiếu quyền có bị chặn qua proxy không? |
-| CI build xanh | Các task được gọi đã thành công | Có đúng security tests được discovery/executed không? |
+| Anonymous GET returns 401 | Bearer API blocked unauthenticated access | Does the endpoint exist and can authorized callers enter? |
+| Bob GET returns 403 | Insufficient authority was blocked | Was 403 caused by CSRF/another method, or the intended rule? |
+| Alice GET returns 200 | Endpoint admits valid readers | Are anonymous and Bob blocked? Is data tenant-scoped? |
+| POST without CSRF returns 403 | CSRF is enabled | Did the user have the role? Do filters run? |
+| Private GET returns 302 | Browser login entry point triggered | Does `Location` point to the right login flow? |
+| 404 test for Bob's document | Document may be hidden per policy | Does Bob's record exist and can Bob read it? |
+| `@PreAuthorize` test passes for Alice | Method runs for authorized user | Is Bob lacking permission blocked through the proxy? |
+| Green CI build | Invoked tasks succeeded | Were the security tests discovered and executed? |
 
-Nếu test không thể phân biệt hai hệ thống “bảo mật đúng” và “bảo mật bị mở”, test đó **không đủ sức chứng minh yêu cầu bảo mật**.
+If a test cannot distinguish a "properly secured" system from an "openly exposed" system, that test is **too weak to prove the security requirement**.
 
-## 18. Checklist chẩn đoán khi negative test không hoạt động
+## 18. Diagnostic checklist when negative tests fail to trigger
 
-1. **Xác định URI và HTTP method:** test có gọi đúng endpoint đang được bảo vệ không? Có positive control của endpoint đó không?
-2. **Kiểm tra client setup:** `MockMvc`/`WebTestClient` đang gắn với ApplicationContext có security chain hay controller-only?
-3. **Kiểm tra filters:** có `addFilters = false`, thiếu `springSecurity()`, hoặc exclude auto-configuration không?
-4. **Kiểm tra chain:** `securityMatcher`, `@Order`, rule đầu tiên khớp có `permitAll` không?
-5. **Kiểm tra danh tính:** có `@WithMockUser` cấp lớp khiến ca anonymous thành authenticated không? Có client mock đã mutate mặc định không?
-6. **Kiểm tra authority:** `hasRole("ADMIN")` cần `ROLE_ADMIN`; `hasAuthority("SCOPE_reports:read")` cần đúng chuỗi đó.
-7. **Kiểm tra method security:** `@EnableMethodSecurity`/`@EnableReactiveMethodSecurity` và bean proxy có thực sự hoạt động không?
-8. **Kiểm tra CSRF:** POST bị 403 do CSRF hay do authorization? Test phải tách bạch.
-9. **Kiểm tra dữ liệu:** với object-level authorization, fixture trái quyền có tồn tại không; có side effect sau request không?
-10. **Kiểm tra CI:** test có chạy, có report, không bị skip/tag filter, không nuốt exit code không?
+1. **Verify URI and HTTP method:** is the test calling the exact protected endpoint? Is there a positive control on that endpoint?
+2. **Check client setup:** is `MockMvc`/`WebTestClient` bound to the `ApplicationContext` with the security chain, or controller-only?
+3. **Check filters:** is `addFilters = false` set, `springSecurity()` missing, or auto-configuration excluded?
+4. **Check chains:** do `securityMatcher`, `@Order`, or the first matching rule have `permitAll`?
+5. **Check identity:** is there a class-level `@WithMockUser` turning an anonymous case into authenticated? Is a pre-mutated client reused?
+6. **Check authorities:** `hasRole("ADMIN")` needs `ROLE_ADMIN`; `hasAuthority("SCOPE_reports:read")` needs that exact string.
+7. **Check method security:** are `@EnableMethodSecurity`/`@EnableReactiveMethodSecurity` and bean proxies actually active?
+8. **Check CSRF:** did POST return 403 due to CSRF or authorization? Tests must separate them.
+9. **Check data:** for object-level authorization, does the unauthorized fixture exist; are there side effects after the request?
+10. **Check CI:** did the tests run, produce reports, avoid skip/tag filters, and preserve exit codes?
 
-### 18.1. Bảo toàn trạng thái khi chạy test song song
+### 18.1. Preserving state under parallel test execution
 
-Khi CI tăng parallel workers, không chia sẻ một `SecurityContextHolder` static tự sửa, client đã mutate vào biến global, user fixture hoặc database schema có thể bị test khác thay đổi. Dùng identity được tạo riêng mỗi ca; nếu test dùng DB, chọn transaction/cleanup và namespace phù hợp.
+When CI increases parallel workers, do not share a mutated static `SecurityContextHolder`, a global pre-mutated client, user fixtures, or a database schema that other tests can alter. Create identities per case; if tests use a database, pick appropriate transactions/cleanup and namespaces.
 
-Không bỏ các negative tests để giảm thời gian CI; thường chúng chạy nhanh hơn E2E và có giá trị phát hiện regression lớn.
+Do not drop negative tests to shave CI time; they normally run faster than E2E and carry high regression-detection value.
 
-### 18.2. Thông điệp failure nên chỉ ra đúng hợp đồng bị phá
+### 18.2. Failure messages should pinpoint the broken contract
 
-Một tên test như `testSecurity()` khó giúp chẩn đoán. Ưu tiên tên mô tả:
+A test name like `testSecurity()` hampers diagnostics. Prefer descriptive names:
 
 - `anonymousCannotReadPrivateReport()`
 - `authenticatedWithoutScopeIsForbidden()`
@@ -951,37 +951,37 @@ Một tên test như `testSecurity()` khó giúp chẩn đoán. Ưu tiên tên m
 - `postWithoutCsrfIsForbidden()`
 - `crossTenantDocumentIsNotVisible()`
 
-Nếu CI đỏ do đổi `permitAll`, tên test sẽ giúp người review thấy rõ **cam kết bảo mật nào đã bị vi phạm**, thay vì chỉ thấy expected=401 actual=200.
+If CI turns red from a `permitAll` change, the test name immediately shows reviewers **which security commitment was violated**, rather than just `expected=401 actual=200`.
 
-## 19. Bài thực hành và tiêu chí đánh giá
+## 19. Practice exercises and evaluation criteria
 
-Cho ứng dụng có `GET /api/reports/{id}` yêu cầu `SCOPE_reports:read` và `POST /browser/notes` có CSRF:
+Given an application with `GET /api/reports/{id}` requiring `SCOPE_reports:read` and `POST /browser/notes` with CSRF:
 
-1. Viết ba test MockMvc cho reports: anonymous 401, Bob thiếu scope 403, Alice đủ scope 200 với body hợp lệ.
-2. Viết test Carol chỉ có `ROLE_ADMIN` nhưng không có scope và xác nhận 403 theo policy minh họa.
-3. Tạo một `standaloneSetup` chỉ test DTO report; giải thích vì sao 200 của nó không có giá trị làm bằng chứng authorization.
-4. Thử bật `@AutoConfigureMockMvc(addFilters = false)` trong nhánh tạm; ghi nhận ít nhất hai negative tests đỏ.
-5. Thử đổi rule report thành `permitAll()`; xác nhận positive 200 vẫn xanh nhưng các ca từ chối đỏ.
-6. Thử thêm `requestMatchers("/api/**").permitAll()` trước matcher report; xác nhận suite phát hiện.
-7. Nếu dùng nhiều filter chains, tạo test cho đường dẫn được chain ưu tiên cao nhất chọn.
-8. Với cookie browser flow, test POST có CSRF hợp lệ thành công, POST không token/invalid token bị 403 **khi user đủ role**.
-9. Với method security, test `@PreAuthorize` trên Spring-managed bean bằng Alice và Bob; thử tắt method security trong nhánh tạm rồi xác nhận Bob không còn bị từ chối.
-10. Viết các test Reactive `WebTestClient` tương đương: anonymous 401, thiếu scope 403, đủ scope 200; phải đi qua `SecurityWebFilterChain` thật.
-11. Bổ sung một test bảo mật cấp đối tượng: Alice alpha đọc được bản ghi của mình nhưng không được đọc bản ghi Bob alpha hoặc Alice beta.
-12. Cấu hình CI chạy đầy đủ các test trên, lưu JUnit report và xác minh không có security test bị skip.
-13. Thêm một suite token Bearer HTTP thật với decoder test, để phân biệt mock authentication với xác minh chữ ký.
-14. Ghi rõ test nào chạy mock exchange, test nào chạy server thật, test nào vẫn phụ thuộc IdP hoặc DB test.
+1. Write three MockMvc tests for reports: anonymous 401, Bob missing scope 403, Alice with scope 200 and valid body.
+2. Write a test where Carol has only `ROLE_ADMIN` without the scope and confirm 403 per the illustrative policy.
+3. Create a `standaloneSetup` test checking only the report DTO; explain why its 200 has no value as authorization evidence.
+4. Temporarily set `@AutoConfigureMockMvc(addFilters = false)` on a scratch branch; observe at least two negative tests turn red.
+5. Temporarily change the report rule to `permitAll()`; confirm positive 200 stays green while the deny cases turn red.
+6. Temporarily add `requestMatchers("/api/**").permitAll()` before the report matcher; confirm the suite catches it.
+7. If using multiple filter chains, create a test for a path selected by the highest-priority chain.
+8. For the cookie browser flow, test POST with valid CSRF succeeds and POST missing/invalid token returns 403 **when the user has sufficient role**.
+9. For method security, test `@PreAuthorize` on a Spring-managed bean with Alice and Bob; temporarily disable method security on a scratch branch and verify Bob is no longer denied.
+10. Write the equivalent Reactive `WebTestClient` tests: anonymous 401, missing scope 403, sufficient scope 200; must traverse the real `SecurityWebFilterChain`.
+11. Add an object-level security test: Alice alpha reads her own record yet cannot read Bob alpha's or Alice beta's record.
+12. Configure CI to run all the above tests, archive JUnit reports, and confirm no security tests are skipped.
+13. Add a real HTTP Bearer token suite with a test decoder to distinguish mock authentication from signature verification.
+14. Document which tests run on mock exchanges, which run against a real server, and which still depend on a test IdP or DB.
 
-### Bảng đánh giá cuối
+### Final evaluation table
 
-| Cấu hình | Positive 200 | Anonymous bị chặn | Thiếu scope bị chặn | Được kết luận security PASS? |
+| Configuration | Positive 200 | Anonymous blocked | Missing scope blocked | Can conclude security PASS? |
 |---|---|---|---|---|
-| Đúng `hasAuthority`, filter hoạt động | Có | Có | Có | **Có**, trong phạm vi rule HTTP đã test |
-| `permitAll` trên endpoint private | Có | Không | Không | **Không** |
-| MockMvc `addFilters = false` | Có | Không | Không | **Không** |
-| Controller-only standalone test | Có | Không có bằng chứng | Không có bằng chứng | **Không**, chỉ PASS controller |
-| Rule đúng nhưng test anonymous gọi URL sai | Có thể | 404 không chứng minh | Chưa rõ | **Không đủ bằng chứng** |
-| Mock JWT tests PASS nhưng live JWT verifier fail | Có trong mock | Có thể đúng ở mock | Có thể đúng ở mock | Chỉ PASS authorization với mock; cần test decoder riêng |
-| CI chỉ chạy positive test | Có | Chưa test | Chưa test | **Không đủ bằng chứng** |
+| Correct `hasAuthority`, active filters | Yes | Yes | Yes | **Yes**, within the scope of tested HTTP rules |
+| `permitAll` on private endpoint | Yes | No | No | **No** |
+| MockMvc `addFilters = false` | Yes | No | No | **No** |
+| Controller-only standalone test | Yes | No evidence | No evidence | **No**, only controller PASSED |
+| Rule correct but anonymous test calls wrong URL | Possibly | 404 proves nothing | Unclear | **Insufficient evidence** |
+| Mock JWT tests PASS while live JWT verifier fails | Yes in mock | Possibly right in mock | Possibly right in mock | Only mock authorization PASSED; needs separate decoder test |
+| CI runs only positive tests | Yes | Untested | Untested | **Insufficient evidence** |
 
-**Tiêu chí hoàn thành:** Bộ kiểm thử và CI phải phát hiện được ít nhất hai thay đổi sai: **đổi endpoint riêng tư sang `permitAll`** và **bỏ security filters khỏi client kiểm thử**. Điều này đòi hỏi trên **cùng URI/method** phải có ca **được phép (200)**, **chưa xác thực bị chặn** và **đã xác thực nhưng thiếu quyền bị chặn**; thêm CSRF, method security và kiểm tra cấp tài nguyên khi hợp đồng yêu cầu. Test chỉ xanh với `@WithMockUser`, `jwt()`, `mockJwt()` hoặc `oauth2Login()` chưa bảo đảm authentication thực hoạt động. CI chỉ được xem là bằng chứng khi **đúng test đã được thực thi và kết quả được kiểm tra**, không phải khi mọi job đều xanh nhưng các ca âm tính vắng mặt.
+**Completion criteria:** The test suite and CI must detect at least two misconfigurations: **switching a private endpoint to `permitAll`** and **omitting security filters from the test client**. This requires having **allow (200)**, **unauthenticated deny**, and **authenticated insufficient-authority deny** cases on the **same URI/method**; adding CSRF, method security, and resource-level checks when required by the contract. Tests passing only with `@WithMockUser`, `jwt()`, `mockJwt()`, or `oauth2Login()` do not guarantee real authentication works. CI counts as evidence only when **the right tests executed and their results were inspected**, not when jobs are green simply because negative cases are absent.

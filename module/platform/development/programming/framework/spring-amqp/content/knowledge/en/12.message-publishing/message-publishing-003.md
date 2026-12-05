@@ -1,25 +1,25 @@
-# MessagePostProcessor và bổ sung properties trước khi gửi
+# MessagePostProcessor and Adding Properties Before Sending
 
-Một message không chỉ có phần **body**. Khi ứng dụng gửi sự kiện `orders.created` qua RabbitMQ, consumer thường cần thêm định danh sự kiện, mã liên kết request, phiên bản schema, loại sự kiện hoặc thời gian hết hạn. Trong **Spring AMQP**, `MessagePostProcessor` giúp bổ sung hay điều chỉnh các thông tin đó **sau khi đối tượng được chuyển đổi thành message và trước khi publish**.
+A message does not consist of only a **body**. When an application publishes an `orders.created` event through RabbitMQ, consumers often need an event identifier, a request correlation ID, a schema version, an event type, or an expiration time. In **Spring AMQP**, `MessagePostProcessor` lets you add or modify such metadata **after the object is converted into a message and before it is published**.
 
-Bài học thuộc chương **Gửi thông điệp** của module **SPRING_AMQP**. Ta sẽ dùng `RabbitTemplate`, `convertAndSend()`, `send()`, `MessageProperties` và `MessagePostProcessor` trong một topology exchange–queue–binding thực tế. Đồng thời, bài phân biệt metadata ứng dụng với những cơ chế RabbitMQ như publisher confirms, consumer acknowledgement, retry, dead-letter, transaction và quan sát hệ thống để xây xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Message Publishing** chapter of the **SPRING_AMQP** module. We will use `RabbitTemplate`, `convertAndSend()`, `send()`, `MessageProperties`, and `MessagePostProcessor` within a concrete exchange–queue–binding topology. We will also distinguish application metadata from RabbitMQ mechanisms such as publisher confirms, consumer acknowledgements, retries, dead-lettering, transactions, and observability to build reliable asynchronous processing.
 
-## 1. MessagePostProcessor nằm ở đâu trong quá trình publish?
+## 1. Where does MessagePostProcessor sit in the publishing pipeline?
 
-Với `RabbitTemplate.convertAndSend(exchange, routingKey, object, processor)`, trình tự khái quát là:
+With `RabbitTemplate.convertAndSend(exchange, routingKey, object, processor)`, the general sequence is:
 
 ```mermaid
 flowchart LR
-    A["DTO Java"] --> B["MessageConverter.toMessage"]
+    A["Java DTO"] --> B["MessageConverter.toMessage"]
     B --> C["Message: body byte[] + properties"]
-    C --> D["MessagePostProcessor tùy chọn"]
-    D --> E["Các before-publish processors trên RabbitTemplate, nếu có"]
+    C --> D["Optional MessagePostProcessor"]
+    D --> E["Before-publish processors on RabbitTemplate, if any"]
     E --> F["RabbitMQ exchange"]
     F -->|"routing key + binding"| G[("Queue")]
     G --> H["@RabbitListener"]
 ```
 
-`MessagePostProcessor` là giao diện thuộc package `org.springframework.amqp.core`, có một phương thức:
+`MessagePostProcessor` is an interface in package `org.springframework.amqp.core` with a single method:
 
 ```java
 @FunctionalInterface
@@ -28,54 +28,54 @@ public interface MessagePostProcessor {
 }
 ```
 
-Đoạn trên là **chữ ký rút gọn** để giải thích; import giao diện từ Spring AMQP khi lập trình. Hàm nhận một `org.springframework.amqp.core.Message` đã có `byte[]` và `MessageProperties`, sau đó trả lại message để gửi. Cách sử dụng phổ biến là bổ sung thuộc tính rồi **`return message;`**.
+The snippet above is an **abbreviated signature** for illustration; import the interface from Spring AMQP when coding. The method receives an `org.springframework.amqp.core.Message` already holding `byte[]` and `MessageProperties`, and returns the message to be sent. The standard usage is to add properties and **`return message;`**.
 
-| Thời điểm | Thành phần xử lý | Việc thực hiện |
+| Stage | Processing component | What happens |
 | --- | --- | --- |
-| Trước conversion | Mã producer | Tạo DTO và quyết định eventId, schemaVersion, routing key |
-| Conversion | `MessageConverter` | Serialize object thành bytes, thiết lập metadata định dạng |
-| Sau conversion | **`MessagePostProcessor`** truyền cho `convertAndSend` | Thêm `messageId`, `correlationId`, `type`, headers, expiration... |
-| Ngay trước publish | **Before-publish post-processors** đã đăng ký trên template (nếu có) | Xử lý chung cho nhiều lần gửi, ví dụ bổ sung metadata/biến đổi có kiểm soát |
-| Tại broker | RabbitMQ exchange và bindings | Quyết định queue đích; không chạy Java `MessagePostProcessor` |
-| Sau khi nhận | Converter / listener / error handler | Deserialize, xác thực payload, xử lý nghiệp vụ và ack/reject |
+| Before conversion | Producer code | Creates DTO and decides `eventId`, `schemaVersion`, and routing key |
+| Conversion | `MessageConverter` | Serializes the object to bytes and sets format metadata |
+| After conversion | **`MessagePostProcessor`** passed to `convertAndSend` | Adds `messageId`, `correlationId`, `type`, headers, expiration, etc. |
+| Right before publish | **Before-publish post-processors** registered on the template (if any) | Shared handling across publishes, such as controlled metadata injection/transformation |
+| At the broker | RabbitMQ exchange and bindings | Decides destination queues; does not run Java `MessagePostProcessor` |
+| After delivery | Converter / listener / error handler | Deserializes, validates payload, runs business logic, and acks/rejects |
 
-**MessagePostProcessor chạy trong tiến trình producer**, không phải một consumer, broker plugin hay một bước định tuyến. Sửa `MessageProperties` có thể ảnh hưởng cách consumer hiểu message, nhưng **exchange vẫn định tuyến chủ yếu theo exchange, routing key và binding**. Không thể thay một `DirectExchange` thành fanout chỉ bằng cách thêm header `eventType`.
+**`MessagePostProcessor` runs inside the producer process**, not as a consumer, broker plugin, or routing step. Modifying `MessageProperties` can affect how a consumer interprets the message, but **the exchange still routes primarily by exchange, routing key, and bindings**. You cannot turn a `DirectExchange` into a fanout exchange just by adding an `eventType` header.
 
-## 2. Phân biệt body, properties và headers
+## 2. Distinguishing body, properties, and headers
 
-Mô hình message thường được hình dung như sau:
+A message is typically modeled as follows:
 
 ```text
 AMQP Message
-├── body: byte[]                  <- JSON, text, protobuf, v.v.
+├── body: byte[]                  <- JSON, text, protobuf, etc.
 └── MessageProperties
     ├── contentType               <- "application/json"
     ├── contentEncoding           <- "UTF-8"
     ├── deliveryMode              <- PERSISTENT / NON_PERSISTENT
-    ├── messageId                 <- ID sự kiện/message
-    ├── correlationId             <- ID liên kết luồng xử lý
-    ├── type                      <- Loại event theo hợp đồng
-    ├── timestamp                 <- Dấu thời gian publisher cung cấp
-    ├── expiration                <- Thời gian sống của message (milliseconds dạng chuỗi)
+    ├── messageId                 <- Event/message ID
+    ├── correlationId             <- Processing-flow correlation ID
+    ├── type                      <- Event type per contract
+    ├── timestamp                 <- Timestamp supplied by publisher
+    ├── expiration                <- Message TTL (milliseconds as a string)
     └── headers                   <- schemaVersion, tenantId, eventSource...
 ```
 
-| Property | Ý nghĩa | Điều **không** được ngầm suy ra |
+| Property | Meaning | What must **not** be assumed |
 | --- | --- | --- |
-| `messageId` | Định danh message, hữu ích cho log và idempotency ở ứng dụng | Broker không mặc định tự loại message trùng ID |
-| `correlationId` | Liên hệ một message với request hoặc workflow | Không tự bật distributed tracing hay publisher confirm |
-| `type` | Mô tả loại message, ví dụ `orders.created` | Không tự chọn một routing key hoặc queue |
-| `contentType` / `contentEncoding` | Mô tả cách diễn giải bytes | Không biến body sai format thành JSON hợp lệ |
-| `deliveryMode` | Yêu cầu chế độ lưu message | Không thay durable queue, confirms hoặc replication |
-| `expiration` | TTL riêng cho message, dạng chuỗi biểu thị mili-giây | Không phải độ trễ bắt buộc trước khi consumer nhận |
-| `priority` | Mức ưu tiên nếu queue type và cấu hình hỗ trợ | Không bảo đảm ưu tiên tuyệt đối trong mọi queue |
-| `headers` | Key–value metadata nghiệp vụ/kỹ thuật | Không tự xác thực dữ liệu hoặc bảo mật message |
+| `messageId` | Message identifier, useful for logging and application idempotency | Broker does not automatically deduplicate messages by ID by default |
+| `correlationId` | Associates a message with a request or workflow | Does not automatically enable distributed tracing or publisher confirms |
+| `type` | Describes the message type, e.g., `orders.created` | Does not select a routing key or queue by itself |
+| `contentType` / `contentEncoding` | Describes how to interpret the bytes | Does not turn a malformed body into valid JSON |
+| `deliveryMode` | Requests message persistence mode | Does not replace durable queues, confirms, or replication |
+| `expiration` | Per-message TTL, as a string representing milliseconds | Not a guaranteed minimum delay before a consumer receives the message |
+| `priority` | Priority level if supported by queue type and configuration | Does not guarantee strict priority in every queue |
+| `headers` | Business/technical key–value metadata | Does not automatically validate data or secure the message |
 
-**Application headers** là các cặp key–value bạn định nghĩa, chẳng hạn `schemaVersion=1`. Chúng khác các thuộc tính AMQP chuẩn như `messageId` hoặc `correlationId`. Các header do RabbitMQ/Spring dùng cho retry, dead-letter và conversion (ví dụ `x-death`, `x-delivery-count` hoặc header type mapping) nên được xử lý đúng giao thức, không tùy tiện ghi đè.
+**Application headers** are key–value pairs you define, such as `schemaVersion=1`. They are distinct from standard AMQP properties like `messageId` or `correlationId`. Headers used by RabbitMQ or Spring for retries, dead-lettering, and conversion (for example, `x-death`, `x-delivery-count`, or type-mapping headers) should be handled according to protocol rules and not arbitrarily overwritten.
 
-## 3. Chuẩn bị Spring Boot và topology để thực hành
+## 3. Preparing Spring Boot and topology for practice
 
-Ứng dụng dùng dependency do Spring Boot parent/BOM quản lý:
+The application uses the dependency managed by the Spring Boot parent/BOM:
 
 ```xml
 <dependency>
@@ -84,7 +84,7 @@ AMQP Message
 </dependency>
 ```
 
-Ví dụ cấu hình local trong `application-local.yml`, với giả định broker đã có user và virtual host phù hợp:
+Example local configuration in `application-local.yml`, assuming the broker already has the corresponding user and virtual host:
 
 ```yaml
 spring:
@@ -96,9 +96,9 @@ spring:
     virtual-host: orders_local
 ```
 
-Đây là **credential minh họa**, chỉ sử dụng trên RabbitMQ test/local. Môi trường production cần quản lý secret riêng, TLS khi phù hợp và quyền tối thiểu trên virtual host.
+These are **illustrative credentials** for local/test RabbitMQ only. Production environments require proper secret management, TLS where appropriate, and least-privilege permissions on the virtual host.
 
-Để thấy rõ message đến queue nào, khai báo một `DirectExchange`, một queue và binding:
+To clearly observe which queue receives the message, declare a `DirectExchange`, a queue, and a binding:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -135,13 +135,13 @@ public class OrderPublishTopology {
 }
 ```
 
-Spring Boot có thể tự cấu hình `RabbitAdmin` để khai báo các bean topology trên broker khi có kết nối và quyền phù hợp. Kiểm tra RabbitMQ Management trước khi publish; **tạo Java bean `Queue` không đồng nghĩa queue đã tồn tại trên broker**.
+Spring Boot can auto-configure `RabbitAdmin` to declare these topology beans on the broker once connected with sufficient permissions. Check RabbitMQ Management before publishing; **creating a Java `Queue` bean does not mean the queue already exists on the broker**.
 
-## 4. convertAndSend() với MessagePostProcessor theo từng message
+## 4. convertAndSend() with a per-message MessagePostProcessor
 
-### 4.1. Gửi DTO JSON
+### 4.1. Sending a JSON DTO
 
-Giả sử producer phát một sự kiện:
+Suppose the producer emits an event:
 
 ```java
 public record OrderCreatedEvent(
@@ -152,7 +152,7 @@ public record OrderCreatedEvent(
 ) {}
 ```
 
-Nếu dùng **Spring AMQP 3.x và Jackson 2**, có thể khai báo converter:
+If using **Spring AMQP 3.x and Jackson 2**, you can declare the converter:
 
 ```java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -169,9 +169,9 @@ public class RabbitJsonConverterConfig {
 }
 ```
 
-Các dòng Spring AMQP mới hơn có thể dùng API converter **Jackson 3** (chẳng hạn `JacksonJsonMessageConverter`). Chọn class phù hợp với **phiên bản Spring Boot/Spring AMQP thực tế**, đảm bảo dependency JSON có sẵn và converter được dùng ở cả producer/consumer. Ví dụ không ngụ ý rằng `SimpleMessageConverter` mặc định sẽ tự serialize record Java thành JSON.
+Newer Spring AMQP releases may use **Jackson 3** converter APIs (such as `JacksonJsonMessageConverter`). Choose the class matching your **actual Spring Boot/Spring AMQP version**, ensure the JSON dependency is present, and ensure the converter is used on both producer and consumer. The example does not imply that the default `SimpleMessageConverter` will automatically serialize a Java record to JSON.
 
-Producer thêm metadata bằng lambda `MessagePostProcessor`:
+The producer adds metadata using a `MessagePostProcessor` lambda:
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -206,7 +206,7 @@ public class OrderEventPublisher {
 }
 ```
 
-Giả sử `event` có dữ liệu:
+Suppose `event` has the following data:
 
 ```json
 {
@@ -217,25 +217,25 @@ Giả sử `event` có dữ liệu:
 }
 ```
 
-Với JSON converter hoạt động đúng, body sau chuyển đổi là JSON và `contentType` thường là `application/json`. Lambda **không cần serialize lại body**: nó bổ sung metadata lên `Message` mà converter đã tạo.
+With a properly working JSON converter, the converted body is JSON and `contentType` is typically `application/json`. The lambda **does not need to re-serialize the body**: it attaches metadata to the `Message` already built by the converter.
 
-Lưu ý:
+Notes:
 
-- `eventId` nên được tạo **một lần cho sự kiện nghiệp vụ** và giữ ổn định nếu ứng dụng phải gửi lại. Đừng tạo UUID mới mỗi khi callback thực hiện lại, nếu mục tiêu là chống xử lý trùng.
-- `requestId` giúp liên kết log, nhưng không mặc nhiên là trace context chuẩn; nếu ứng dụng có Micrometer tracing, hãy tuân theo cơ chế propagation thay vì tự ghi đè những header tracing.
-- `setDeliveryMode(PERSISTENT)` là yêu cầu lưu bền; **không** tự đảm bảo message sống sót trước mọi sự cố và **không** thay publisher confirms.
-- `schemaVersion` trong headers giúp consumer chọn quy tắc đọc payload; việc nâng schema vẫn cần chính sách tương thích.
-- MPP ở đây chạy **mỗi lần gửi thông qua overload trên**. Nếu producer khác gọi `convertAndSend` không có MPP, headers bổ sung không tự xuất hiện.
+- `eventId` should be generated **once for the business event** and kept stable if the application has to resend. Do not generate a new UUID on every retry callback if the goal is duplicate prevention.
+- `requestId` helps correlate logs, though it is not automatically a standard trace context; if your application uses Micrometer tracing, follow its propagation mechanism instead of overwriting tracing headers manually.
+- `setDeliveryMode(PERSISTENT)` requests durable storage; it does **not** by itself guarantee message survival against every failure and does **not** replace publisher confirms.
+- `schemaVersion` in headers helps consumers pick the right payload-reading rules; schema evolution still requires a compatibility policy.
+- This MPP runs **only on sends going through this overload**. If another producer calls `convertAndSend` without an MPP, the extra headers will not appear automatically.
 
-### 4.2. Tránh vô tình thay đổi contentType
+### 4.2. Avoiding accidental changes to contentType
 
-Giả sử JSON converter đặt `contentType=application/json`. Nếu sau đó MPP đổi thành `text/plain` nhưng không sửa body, consumer có thể chọn sai converter hoặc giải mã sai. Tương tự, không nên ghi `contentEncoding=UTF-8` khi body thật là một định dạng nhị phân khác.
+Suppose the JSON converter sets `contentType=application/json`. If an MPP later changes it to `text/plain` without changing the body, the consumer may pick the wrong converter or fail to decode. Similarly, do not set `contentEncoding=UTF-8` when the actual body is another binary format.
 
-**Quy tắc:** Converter chịu trách nhiệm bytes và metadata định dạng; MPP bổ sung **thông tin nghiệp vụ**. Chỉ đổi `contentType`, `contentEncoding`, body hoặc header type mapping khi đã thiết kế lại hợp đồng wire format và có kiểm thử producer–consumer.
+**Rule:** The converter is responsible for bytes and format metadata; the MPP adds **business metadata**. Only modify `contentType`, `contentEncoding`, body, or type-mapping headers when you intentionally redesign the wire format contract and test both producer and consumer.
 
-## 5. Dùng send() với Message đã được chuẩn bị
+## 5. Using send() with a pre-built Message
 
-`RabbitTemplate.send(exchange, routingKey, Message)` nhận một **`org.springframework.amqp.core.Message` hoàn chỉnh**. Không có bước `MessageConverter.toMessage(object)` như `convertAndSend`. Khi đã có bytes JSON từ một serializer, bạn có thể đặt properties trực tiếp:
+`RabbitTemplate.send(exchange, routingKey, Message)` accepts a complete **`org.springframework.amqp.core.Message`**. There is no `MessageConverter.toMessage(object)` step as in `convertAndSend`. When you already have JSON bytes from a serializer, you can set properties directly:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -260,7 +260,7 @@ public void publishRaw(RabbitTemplate template, String json, String eventId) {
 }
 ```
 
-Với `send()`, việc thiết lập metadata có thể nằm trước khi gọi template. Nếu muốn **tái sử dụng một `MessagePostProcessor`**, có thể gọi nó trực tiếp:
+With `send()`, metadata setup can happen before calling the template. If you want to **reuse a `MessagePostProcessor`**, you can invoke it directly:
 
 ```java
 import org.springframework.amqp.core.MessagePostProcessor;
@@ -277,27 +277,27 @@ rabbitTemplate.send(
         preparedMessage);
 ```
 
-Đoạn sau là **mảnh mã minh họa**, giả định `message` và `rabbitTemplate` đã được tạo trong cùng phạm vi. Đừng gọi một `send(..., Message)` rồi kỳ vọng overload đó tự chạy một MPP truyền riêng nếu API bạn gọi không nhận tham số MPP; hãy xử lý message trước hoặc dùng cơ chế processor toàn cục trên template.
+The second snippet is an **illustrative code fragment**, assuming `message` and `rabbitTemplate` are already in scope. Do not call `send(..., Message)` expecting it to automatically run a separate MPP if the overload you call takes no MPP argument; process the message beforehand or use a template-wide processor.
 
-### MessagePostProcessor theo message và processor toàn cục khác gì?
+### How does a per-message MessagePostProcessor differ from a global processor?
 
-`RabbitTemplate` còn có cơ chế **before-publish post-processors** được cấu hình trên template để chạy cho nhiều thao tác publish, gồm các luồng gửi `Message` đã chuẩn bị. Điều này phù hợp với metadata hoặc xử lý chung, nhưng có một số ranh giới:
+`RabbitTemplate` also supports **before-publish post-processors** configured on the template to run across many publish operations, including flows sending a pre-built `Message`. This fits shared metadata or cross-cutting processing, with a few boundaries:
 
-| Cách cấu hình | Phạm vi | Ưu điểm | Lưu ý |
+| Configuration style | Scope | Pros | Caveats |
 | --- | --- | --- | --- |
-| Truyền MPP trực tiếp cho `convertAndSend(..., processor)` | **Một lần gửi** | Biết rõ properties phụ thuộc sự kiện nào | Phải truyền ở từng call site cần metadata |
-| Xử lý message trước `send(..., Message)` | **Một message cụ thể** | Toàn quyền chủ động với body/properties | Ứng dụng chịu trách nhiệm đảm bảo bytes đúng format |
-| Đăng ký before-publish processors trên `RabbitTemplate` | **Các lần publish dùng template đó** | Áp dụng quy tắc chung, giảm lặp mã | Phải xét thứ tự processors, tránh ghi đè header và không phá cấu hình sẵn có |
+| Pass MPP directly to `convertAndSend(..., processor)` | **Single send** | Clear which properties belong to which event | Must be passed at each call site needing metadata |
+| Process message before `send(..., Message)` | **One specific message** | Full control over body/properties | Application is responsible for keeping bytes and format valid |
+| Register before-publish processors on `RabbitTemplate` | **All publishes using that template** | Applies shared rules, reduces duplication | Must consider processor order, avoid overwriting headers, and preserve existing config |
 
-Một số phiên bản Spring AMQP có API `setBeforePublishPostProcessors(...)` và thao tác thêm processor tương ứng. Khi tự quản lý `RabbitTemplate`, hãy kiểm tra API đúng phiên bản dự án; tránh gọi `set...` chỉ để thêm một processor rồi vô tình thay toàn bộ processor đã được framework hoặc code khác đăng ký.
+Some Spring AMQP versions provide `setBeforePublishPostProcessors(...)` and corresponding add operations. When managing `RabbitTemplate` yourself, check the API for your exact version; avoid calling `set...` just to add one processor and accidentally replacing processors already registered by the framework or other code.
 
-**Phạm vi chỉ là template hiện tại:** nếu có nhiều `RabbitTemplate`, producer dùng API raw client, hoặc một ứng dụng khác gửi message, processor trên template A không tự áp dụng cho chúng.
+**Scope is only the current template:** if there are multiple `RabbitTemplate` beans, producers using raw client APIs, or another application publishing messages, a processor on template A will not automatically apply to them.
 
-## 6. Những thuộc tính đặc biệt: expiration, priority và correlation
+## 6. Special properties: expiration, priority, and correlation
 
-### 6.1. TTL riêng cho message
+### 6.1. Per-message TTL
 
-`MessageProperties.setExpiration(String)` nhận **số mili-giây dạng chuỗi**, ví dụ `"30000"` cho 30 giây:
+`MessageProperties.setExpiration(String)` takes **milliseconds as a string**, for example `"30000"` for 30 seconds:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -310,32 +310,32 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-RabbitMQ có thể áp dụng TTL theo message hoặc theo queue/policy. Message hết hạn có thể bị loại bỏ hoặc dead-letter nếu đã cấu hình DLX phù hợp. **TTL không phải cơ chế trì hoãn gửi message đúng 30 giây** và không cam kết message sẽ luôn được tiêu thụ trước khi hết hạn. Với nhiều TTL và cấu trúc queue, thời điểm message thực sự được loại ra còn phụ thuộc cách queue xử lý expiration.
+RabbitMQ can apply TTL per message or per queue/policy. Expired messages can be discarded or dead-lettered if a suitable DLX is configured. **TTL is not a mechanism for delaying message delivery by exactly 30 seconds** and does not promise a message will always be consumed before expiring. With mixed TTLs and queue structures, when a message is actually evicted also depends on how the queue handles expiration.
 
-### 6.2. Priority chỉ có ý nghĩa khi queue hỗ trợ
+### 6.2. Priority only matters when the queue supports it
 
 ```java
 message.getMessageProperties().setPriority(5);
 ```
 
-Priority cần queue hỗ trợ và đã được khai báo cấu hình tương ứng, ví dụ `x-max-priority` cho classic queue ở phiên bản RabbitMQ phù hợp. **Không giả định** quorum/stream queue hỗ trợ cơ chế priority của classic, hay priority làm message luôn đi trước message đã được giao cho consumer.
+Priority requires queue support and corresponding configuration, such as `x-max-priority` on a classic queue in a supported RabbitMQ version. **Do not assume** quorum or stream queues support classic queue priority mechanics, or that priority makes a message overtake messages already delivered to consumers.
 
-### 6.3. Correlation ID là metadata ứng dụng
+### 6.3. Correlation ID is application metadata
 
-`correlationId` trong AMQP properties thường giúp ghép message với workflow hoặc request. Trong khi đó, **`CorrelationData` của Spring Rabbit** được dùng để liên hệ publisher confirm/return callback với một lần publish theo cơ chế template. Hai khái niệm có thể sử dụng cùng giá trị để quan sát, nhưng **không tự đồng nhất và không tự thiết lập lẫn nhau**.
+`correlationId` in AMQP properties usually links a message to a workflow or request. Meanwhile, Spring Rabbit's **`CorrelationData`** links a publisher confirm/return callback to a publish call through the template mechanism. Both concepts can share the same value for observability, but they **are not automatically identical and do not populate each other**.
 
-| Giá trị | Nơi sử dụng | Trả lời câu hỏi |
+| Value | Where used | Question answered |
 | --- | --- | --- |
-| `messageId` | Trong AMQP message properties | “Message/sự kiện này là gì?” |
-| `correlationId` | Trong AMQP message properties | “Message này liên quan đến request/workflow nào?” |
-| `CorrelationData` | Đối tượng Spring Rabbit ở phía producer khi dùng confirms | “Broker đã xác nhận lần publish nào?” |
-| `traceId`/context tracing | Hệ thống observability theo cấu hình | “Những thao tác nào thuộc cùng một trace?” |
+| `messageId` | In AMQP message properties | "What is this message/event?" |
+| `correlationId` | In AMQP message properties | "Which request/workflow does this message relate to?" |
+| `CorrelationData` | Spring Rabbit object on the producer side when using confirms | "Which publish call did the broker confirm?" |
+| `traceId`/tracing context | Configured observability system | "Which operations belong to the same trace?" |
 
-Không viết code nghiệp vụ theo giả định **có `correlationId` tức publisher confirm thành công**. Việc xác nhận publish phải bật cấu hình và nhận kết quả qua cơ chế riêng.
+Do not write business logic assuming that **having a `correlationId` means the publisher confirm succeeded**. Publish confirmation must be configured and its result observed through its own mechanism.
 
-## 7. Consumer đọc properties như thế nào?
+## 7. How does a consumer read properties?
 
-Để kiểm chứng metadata được bổ sung, một consumer demo có thể nhận **message thô**:
+To verify the added metadata, a demo consumer can receive the **raw message**:
 
 ```java
 import org.slf4j.Logger;
@@ -363,15 +363,15 @@ public class OrderMetadataConsumer {
                 properties.getContentType(),
                 message.getBody().length);
 
-        // Tại đây parse/validate payload theo content type và schemaVersion.
-        // Không log toàn bộ nội dung có thể chứa dữ liệu cá nhân.
+        // Parse/validate payload here according to contentType and schemaVersion.
+        // Do not log entire payloads that may contain personal data.
     }
 }
 ```
 
-Listener nhận `org.springframework.amqp.core.Message` để quan sát `MessageProperties`. Nếu muốn nhận `OrderCreatedEvent` trực tiếp, phải cấu hình converter bên nhận và đảm bảo contract JSON tương thích. Một số consumer còn sử dụng các header trong phương thức listener qua `@Header`, nhưng không nên giả định header tùy chọn luôn tồn tại; cần validation và chính sách mặc định rõ.
+The listener receives `org.springframework.amqp.core.Message` to inspect `MessageProperties`. If you want to receive `OrderCreatedEvent` directly, configure a converter on the consumer side and ensure a compatible JSON contract. Some consumers also read headers in listener methods via `@Header`, but you should not assume optional headers are always present; provide explicit validation and default policies.
 
-Ví dụ kết quả log hợp lệ:
+Example valid log output:
 
 ```text
 eventId=f037cb75-c4ce-40aa-9baa-96ca09447cfb,
@@ -379,39 +379,39 @@ type=orders.created, correlationId=req-20261126-001,
 schemaVersion=1, contentType=application/json, bodyBytes=143
 ```
 
-**Body size chỉ là ví dụ**; kích thước thực thay đổi theo converter và giá trị dữ liệu. Nếu producer gửi theo đường raw `send()`, consumer vẫn đọc được properties tương tự khi chúng được thiết lập trên `Message`.
+**Body size is only an example**; actual size varies by converter and field values. If the producer uses raw `send()`, the consumer still reads the same properties when they are set on the `Message`.
 
-### Cẩn trọng với header do broker bổ sung
+### Be careful with broker-added headers
 
-Khi message bị retry hoặc dead-letter, broker có thể bổ sung metadata như `x-death` hay những header liên quan redelivery. Header đó **khác metadata producer gắn trước khi gửi**. Không tự tạo `x-death` để “giả vờ” message đã dead-letter; consumer chỉ nên dùng thông tin này theo đặc tả RabbitMQ, đồng thời giữ idempotency riêng.
+When a message is retried or dead-lettered, the broker can add metadata such as `x-death` or redelivery-related headers. Those headers are **different from metadata attached by the producer before sending**. Do not manually fabricate `x-death` to "pretend" a message was dead-lettered; consumers should only interpret these headers per RabbitMQ specification while maintaining independent idempotency.
 
-## 8. Những lỗi sử dụng MessagePostProcessor thường gặp
+## 8. Common mistakes when using MessagePostProcessor
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical cause | How to resolve |
 | --- | --- | --- |
-| `NullPointerException`/message không được publish | Processor trả `null` hoặc làm hỏng message | Luôn trả lại `Message` hợp lệ; kiểm tra logic |
-| DTO JSON bị consumer coi là text | MPP ghi đè `contentType` do converter tạo | Giữ metadata định dạng nhất quán với body |
-| Consumer nhận header cũ từ lần publish trước | Dùng chung `Message`/properties có thể bị mutate không an toàn giữa các lần gửi | Tạo message/properties theo lần gửi; không chia sẻ trạng thái mutable tùy tiện |
-| Nhiều lần retry có `messageId` khác nhau | Sinh ID mới trong MPP ở mỗi lần gọi | Sinh `eventId` một lần từ nghiệp vụ; dùng lại cho cùng sự kiện |
-| Thêm `expiration=30` nhưng không thấy delay 30s | Giá trị TTL được hiểu là **30 mili-giây**, không phải 30 giây | Dùng `"30000"`; không dùng TTL như delay đảm bảo |
-| Message có priority nhưng xử lý không đúng thứ tự kỳ vọng | Queue không hỗ trợ priority hoặc consumer đã nhận message khác | Kiểm tra queue type và `x-max-priority` |
-| Correlation ID có nhưng không nhận confirm callback | AMQP property không bật publisher confirms | Bật confirm type, sử dụng `CorrelationData`/callback phù hợp |
-| Gắn header nhưng consumer không thấy | Producer dùng template khác, MPP chưa được truyền, hoặc converter/header mapper thay đổi metadata | Kiểm tra call site, template, before-publish processors, message raw |
-| Tốn CPU hoặc publish bị treo | Processor gọi API/DB đồng bộ, serialize lại hoặc xử lý nặng | Giữ processor gọn, không thực hiện I/O chậm; tính toán trước ở tầng service |
-| Lộ dữ liệu nhạy cảm qua properties/log | Đưa password, token, thông tin khách hàng vào header | Chỉ gắn metadata tối thiểu; redaction và chính sách bảo mật phù hợp |
+| `NullPointerException`/message not published | Processor returns `null` or corrupts the message | Always return a valid `Message`; check processor logic |
+| JSON DTO treated as plain text by consumer | MPP overwrote `contentType` set by converter | Keep format metadata consistent with the body |
+| Consumer sees stale headers from a previous publish | Reusing a shared `Message`/properties mutated unsafely across sends | Create message/properties per publish; never share mutable state carelessly |
+| Multiple retries have different `messageId`s | Generating a new ID inside the MPP on every call | Generate `eventId` once in business logic; reuse it for the same event |
+| Added `expiration=30` but no 30s delay observed | TTL value is interpreted as **30 milliseconds**, not 30 seconds | Use `"30000"`; do not rely on TTL as a guaranteed delay |
+| Message has priority but is not processed in expected order | Queue does not support priority or consumer already prefetched others | Check queue type and `x-max-priority` |
+| Correlation ID is present but no confirm callback fires | AMQP property does not enable publisher confirms | Enable confirm type and use `CorrelationData`/callbacks properly |
+| Header attached but consumer does not see it | Producer used another template, MPP wasn't passed, or converter/header mapper altered metadata | Check call site, template, before-publish processors, and raw message |
+| High CPU usage or publishing stalls | Processor makes synchronous API/DB calls, re-serializes, or does heavy work | Keep processor lightweight with no slow I/O; precompute in service layer |
+| Sensitive data leaked in properties/logs | Putting passwords, tokens, or customer PII into headers | Attach only minimal metadata; apply redaction and security policies |
 
-### Có nên thay đổi body ngay trong processor?
+### Should you modify the body directly inside a processor?
 
-Có thể trả về một `Message` mới với body đã được biến đổi, nhưng lúc này phải **đồng bộ lại content type, encoding và type metadata**; consumer phải hiểu đúng wire format. Nếu cần chuyển DTO thành JSON/Avro/Protobuf, phần lớn trường hợp nên dùng `MessageConverter` thích hợp hoặc một bước serialize chuyên trách. Đừng dùng MPP để âm thầm thay đổi hợp đồng dữ liệu mà những consumer khác không biết.
+You can return a new `Message` with a transformed body, but then you must **re-synchronize content type, encoding, and type metadata**; the consumer must also understand the exact wire format. If you need to convert DTOs into JSON/Avro/Protobuf, in most cases use a proper `MessageConverter` or a dedicated serialization step. Do not use an MPP to silently change the data contract without downstream consumers knowing.
 
-## 9. Tính tin cậy: metadata không thay acknowledgements
+## 9. Reliability: metadata does not replace acknowledgements
 
-Một message có `messageId`, `correlationId`, `PERSISTENT` và headers đầy đủ **vẫn có thể không đến queue**, hoặc đến queue nhưng consumer xử lý lỗi. Cần phân biệt các mốc:
+A message with `messageId`, `correlationId`, `PERSISTENT`, and complete headers **can still fail to reach the queue**, or reach the queue and fail in the consumer. Distinguish these milestones:
 
 ```text
 DTO -> converter -> MPP -> RabbitTemplate publish
                               |
-                              +--> publisher confirm/return (nếu cấu hình)
+                              +--> publisher confirm/return (if configured)
                               |
                               v
                         RabbitMQ exchange
@@ -427,14 +427,14 @@ DTO -> converter -> MPP -> RabbitTemplate publish
                               +--> ack / reject / retry / DLQ
 ```
 
-- **Publisher confirms** cho producer biết broker xác nhận publish ở mức broker. Nếu chưa rõ kết quả sau mất kết nối, gửi lại có thể tạo bản sao; nên có eventId ổn định và consumer idempotent.
-- **Publisher returns** (khi bật `mandatory` và cấu hình phù hợp) giúp nhận biết message không được route đến queue. Message có header `eventType` đúng **không cứu được** routing key sai của direct exchange.
-- **Consumer ack/nack** phản ánh việc xử lý delivery ở phía consumer theo cấu hình listener container; không tự chứng minh database transaction đã commit đúng một lần.
-- **Retry/dead-letter** cần được cấu hình tại listener, queue/policy, exchange/binding hoặc hệ xử lý lỗi. MPP không thay thế retry interceptor hay DLX/DLQ.
-- **Transaction boundary** giữa DB và RabbitMQ cần thiết kế riêng. Với yêu cầu ghi DB rồi phát event một cách nhất quán, có thể cân nhắc transactional outbox.
-- **Observability** cần ghi eventId/correlationId, kết quả publish, queue depth, lỗi conversion, redelivery và DLQ; không chỉ in log “đã gọi convertAndSend”.
+- **Publisher confirms** tell the producer whether the broker confirmed the publish at the broker level. If the outcome is unknown after a disconnect, resending can create duplicates; keep a stable `eventId` and idempotent consumers.
+- **Publisher returns** (with `mandatory` and appropriate config enabled) detect messages that could not be routed to any queue. A message with the right `eventType` header **cannot rescue** a wrong routing key on a direct exchange.
+- **Consumer ack/nack** reflects delivery processing on the consumer side per listener container configuration; it does not by itself prove a database transaction committed exactly once.
+- **Retry/dead-letter** must be configured at the listener, queue/policy, exchange/binding, or error-handler level. An MPP does not replace a retry interceptor or DLX/DLQ.
+- **Transaction boundaries** between DB and RabbitMQ require separate design. When DB writes and event publishing must remain consistent, consider the transactional outbox pattern.
+- **Observability** should record `eventId`/`correlationId`, publish outcomes, queue depth, conversion errors, redeliveries, and DLQ counts; do not merely log "called convertAndSend".
 
-Với Spring Boot hỗ trợ các thuộc tính tương ứng, một cấu hình minh họa bật confirms và returns:
+With Spring Boot supporting the corresponding properties, an illustrative configuration enabling confirms and returns is:
 
 ```yaml
 spring:
@@ -445,55 +445,55 @@ spring:
       mandatory: true
 ```
 
-Sau đó cần cấu hình callback/API xử lý confirm/return tương ứng với phiên bản Spring AMQP. Chỉ bật ba thuộc tính trên **chưa tự động bảo đảm** ứng dụng đã xử lý đúng những lần publish thất bại.
+You must then configure the confirm/return callbacks/APIs matching your Spring AMQP version. Enabling those three properties alone **does not automatically ensure** the application handles failed publishes properly.
 
-## 10. Kiểm tra MessagePostProcessor bằng thí nghiệm có kiểm soát
+## 10. Testing MessagePostProcessor with controlled experiments
 
-### 10.1. Thử các đường gửi
+### 10.1. Test the publishing paths
 
-Trong local/test:
+In local/test:
 
-1. Khởi chạy RabbitMQ, xác minh exchange `orders.publish.events`, queue `orders.publish.created`, binding `orders.created` trong đúng virtual host.
-2. Publish `OrderCreatedEvent` bằng `convertAndSend(..., processor)`. Quan sát log consumer thấy `messageId`, `correlationId`, `type`, `schemaVersion` và `contentType`.
-3. Dùng `send(Message)` với JSON bytes đã chuẩn bị và properties tương đương. So sánh phần body và các thuộc tính trong consumer.
-4. Bỏ tạm MPP khỏi một lần `convertAndSend` để quan sát những metadata tùy chỉnh không xuất hiện, trong khi converter vẫn cung cấp các thuộc tính định dạng.
-5. Tạo một MPP không được dùng trong call site và xác minh nó **không tự động áp dụng** chỉ vì có class trong ứng dụng. Nếu muốn dùng chung, phải đăng ký đúng lên template hoặc gọi trực tiếp.
-6. Đổi `contentType` sai một cách có kiểm soát, thử consumer đọc DTO, ghi nhận lỗi conversion và khôi phục cấu hình đúng.
+1. Start RabbitMQ and verify exchange `orders.publish.events`, queue `orders.publish.created`, and binding `orders.created` in the right virtual host.
+2. Publish `OrderCreatedEvent` using `convertAndSend(..., processor)`. Inspect consumer logs for `messageId`, `correlationId`, `type`, `schemaVersion`, and `contentType`.
+3. Use `send(Message)` with pre-built JSON bytes and equivalent properties. Compare the body and properties seen by the consumer.
+4. Temporarily omit the MPP from one `convertAndSend` call to observe that custom metadata disappears while the converter still sets format properties.
+5. Create an MPP that is not passed at any call site and verify it **is not applied automatically** simply because the class exists in the application. To share it, register it on the template or invoke it explicitly.
+6. Intentionally set an incorrect `contentType`, try having a consumer deserialize a DTO, observe the conversion failure, and restore the correct configuration.
 
-### 10.2. Thử TTL, routing key và tình huống lỗi
+### 10.2. Test TTL, routing key, and failure scenarios
 
-1. Tạo event với `expiration="30000"` qua MPP và quan sát hành vi trên queue test; không coi 30 giây là một thời gian delay gửi cố định.
-2. Thử gửi cùng payload tới exchange đúng nhưng routing key **không khớp binding**, bật publisher returns/mandatory để phân biệt lỗi định tuyến với lỗi metadata.
-3. Thử consumer throw exception sau khi nhận message; theo dõi requeue, retry hoặc DLQ theo chính sách đã thiết lập, không để vòng lặp vô hạn.
-4. Gửi lại cùng `eventId` để xác minh consumer chống trùng bằng logic nghiệp vụ; chỉ có `messageId` không tự kích hoạt RabbitMQ deduplication.
+1. Emit an event with `expiration="30000"` via MPP and observe behavior on a test queue; do not treat 30 seconds as a fixed delivery delay.
+2. Send the same payload to the right exchange with an **unmatched** routing key while publisher returns/mandatory are enabled, to distinguish routing failures from metadata errors.
+3. Have the consumer throw an exception after receiving a message; observe requeue, retry, or DLQ behavior per your configured policy without creating an infinite loop.
+4. Resend the same `eventId` to verify consumer deduplication in business logic; `messageId` alone does not activate RabbitMQ deduplication.
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
-- [ ] Quyết định rõ thuộc tính do converter gán và thuộc tính do MPP bổ sung.
-- [ ] Giữ `messageId`/eventId ổn định cho cùng một sự kiện, dùng `correlationId` khi có workflow liên quan.
-- [ ] Có `schemaVersion` và hợp đồng payload tương thích giữa producer và consumer.
-- [ ] Không ghi đè `contentType`/encoding/type mapping một cách tùy tiện.
-- [ ] Không đưa secret/PII không cần thiết vào headers hoặc application logs.
-- [ ] Hiểu TTL, priority và delivery mode chỉ phát huy hiệu lực theo tính năng/configuration của broker.
-- [ ] Đã kiểm chứng exchange, queue, binding, routing key và virtual host thật.
-- [ ] Có publisher confirms/returns, consumer ack, retry/DLQ, idempotency và metric riêng cho từng mốc.
+- [ ] Clearly separate properties set by the converter from properties added by the MPP.
+- [ ] Keep `messageId`/`eventId` stable for the same event; use `correlationId` for related workflows.
+- [ ] Include `schemaVersion` and maintain a compatible payload contract between producer and consumer.
+- [ ] Do not arbitrarily overwrite `contentType`/encoding/type-mapping headers.
+- [ ] Do not put unnecessary secrets/PII into headers or application logs.
+- [ ] Understand that TTL, priority, and delivery mode only take effect as supported by broker features/configuration.
+- [ ] Verify the actual exchange, queue, binding, routing key, and virtual host.
+- [ ] Implement publisher confirms/returns, consumer acks, retry/DLQ, idempotency, and per-stage metrics.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Vì sao `MessagePostProcessor` trong `convertAndSend` thường được chạy sau `MessageConverter`, và điều gì xảy ra nếu đổi `contentType` sai?
-2. `messageId`, `correlationId` và `CorrelationData` khác nhau ở điểm nào? Broker có mặc định khử trùng lặp theo `messageId` không?
-3. Nếu muốn mọi publish từ một `RabbitTemplate` có cùng header nguồn, nên dùng MPP từng lần hay before-publish processor dùng chung? Vì sao phải cân nhắc các processor đã được đăng ký?
-4. Với `send(Message)`, phần nào phải do ứng dụng tự chuẩn bị? Nó có dùng `MessageConverter.toMessage` lần nữa không?
-5. `expiration="5000"` nghĩa là bao lâu? TTL có bảo đảm message sẽ đến consumer sau đúng khoảng đó không?
-6. Làm sao chứng minh một message vừa được publish **đã route vào queue**, thay vì chỉ có log thông báo producer đã gửi?
-7. Một consumer có thể nhận lại cùng sự kiện sau khi DB commit nhưng trước ack; MPP nên cung cấp metadata nào và ứng dụng phải làm gì để xử lý an toàn?
+1. Why does `MessagePostProcessor` in `convertAndSend` normally run after `MessageConverter`, and what happens if you set an incorrect `contentType`?
+2. How do `messageId`, `correlationId`, and `CorrelationData` differ? Does the broker deduplicate by `messageId` by default?
+3. If you want every publish from a `RabbitTemplate` to carry the same source header, should you use a per-call MPP or a shared before-publish processor? Why must you consider already-registered processors?
+4. With `send(Message)`, what must the application prepare itself? Does it call `MessageConverter.toMessage` again?
+5. How long is `expiration="5000"`? Does TTL guarantee the message arrives at the consumer after exactly that duration?
+6. How can you prove a newly published message **was routed into a queue**, rather than relying solely on a producer log saying it was sent?
+7. A consumer may receive the same event again after committing to the DB but before acking; which metadata should the MPP supply, and what must the application do to handle it safely?
 
-## 12. Tài liệu để tra cứu API
+## 12. API reference documentation
 
-- [Spring AMQP Reference – Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `convertAndSend`, `MessagePostProcessor` và publish.
-- [Spring AMQP API – RabbitTemplate](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): những overload của `send`, `convertAndSend` và các processor.
-- [Spring AMQP API – MessageProperties](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/core/MessageProperties.html): `contentType`, `correlationId`, `expiration`, `messageId`, headers và delivery mode.
-- [RabbitMQ – Publishers and Message Properties](https://www.rabbitmq.com/docs/publishers): publish, routing và tính chất message.
-- [RabbitMQ – TTL](https://www.rabbitmq.com/docs/ttl): message expiration, queue TTL và dead-lettering do hết hạn.
+- [Spring AMQP Reference – Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `convertAndSend`, `MessagePostProcessor`, and publishing.
+- [Spring AMQP API – RabbitTemplate](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): `send`, `convertAndSend`, and processor overloads.
+- [Spring AMQP API – MessageProperties](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/core/MessageProperties.html): `contentType`, `correlationId`, `expiration`, `messageId`, headers, and delivery mode.
+- [RabbitMQ – Publishers and Message Properties](https://www.rabbitmq.com/docs/publishers): publishing, routing, and message properties.
+- [RabbitMQ – TTL](https://www.rabbitmq.com/docs/ttl): message expiration, queue TTL, and expiration-based dead-lettering.
 
-**Ghi nhớ:** `MessagePostProcessor` là điểm mở rộng **sau conversion, trước publish** để bổ sung `MessageProperties` và headers có kiểm soát. Dùng overload `convertAndSend(..., processor)` khi metadata phụ thuộc từng sự kiện; dùng `send(Message)` khi đã chuẩn bị bytes/properties; cân nhắc before-publish processors nếu muốn áp dụng chung trên template. Bổ sung metadata chính xác giúp truy vết, tương thích schema và xử lý trùng, nhưng độ tin cậy của Spring AMQP vẫn đòi hỏi xác nhận publish, ack, retry/dead-letter, transaction boundary và quan sát riêng.
+**Key takeaway:** `MessagePostProcessor` is the **post-conversion, pre-publish** extension point for adding `MessageProperties` and headers in a controlled manner. Use the `convertAndSend(..., processor)` overload when metadata varies per event; use `send(Message)` when bytes/properties are already prepared; consider before-publish processors for template-wide rules. Accurate metadata supports tracing, schema compatibility, and deduplication, while Spring AMQP reliability still requires publisher confirms, acks, retry/dead-lettering, explicit transaction boundaries, and dedicated observability.

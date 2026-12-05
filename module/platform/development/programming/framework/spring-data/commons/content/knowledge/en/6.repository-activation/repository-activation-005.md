@@ -1,46 +1,46 @@
-# Bean name, repository trùng tên và phạm vi cấu hình
+# Bean Names, Duplicate Repository Names, and Configuration Scope
 
-Hai interface repository nằm ở hai package khác nhau vẫn có thể tạo ra các bean trùng tên. Ngược lại, hai repository đã có tên khác nhau vẫn có thể khiến Spring không biết chọn bean nào khi inject.
+Two repository interfaces placed in two different packages can still produce beans with the same name. Conversely, two repositories with distinct names can still leave Spring unable to pick one during injection.
 
-Đây là hai vấn đề khác nhau: **xung đột tên trong lúc đăng ký bean** và **có nhiều ứng viên phù hợp trong lúc giải quyết dependency**. Cần xác định đúng giai đoạn để chọn cách sửa.
+These are two distinct problems: **a name collision during bean registration** and **multiple matching candidates during dependency resolution**. You must identify the exact stage to choose the right fix.
 
-Bài học thuộc chương **Kích hoạt repository** của mô-đun **SPRING_DATA_COMMONS**. Chúng ta tìm hiểu cách đặt tên repository bean, tác dụng của qualifier và giới hạn của phạm vi quét/cấu hình, đặc biệt khi ứng dụng có nhiều mô-đun hoặc nhiều vùng dữ liệu.
+This lesson belongs to the **Repository Activation** chapter of the **SPRING_DATA_COMMONS** module. We examine how repository beans are named, the effect of qualifiers, and the boundaries of scan/configuration scopes—especially when an application has multiple modules or multiple data regions.
 
-## 1. Bốn khái niệm cần tách riêng
+## 1. Four Concepts to Keep Separate
 
-| Khái niệm | Ví dụ | Trả lời câu hỏi |
+| Concept | Example | Question it answers |
 | --- | --- | --- |
-| Tên kiểu Java đầy đủ | `example.accounts.jpa.UserRepository` | Đây là interface nào trong mã nguồn? |
-| Bean name | `userRepository` | Bean được đăng ký dưới tên nào trong context? |
-| Kiểu dùng để inject | `UserRepository`, `CrudRepository<User, Long>` | Những bean nào tương thích với dependency này? |
-| Phạm vi cấu hình | Package scan và application context | Cấu hình nào tạo bean và tạo nó ở đâu? |
+| Fully qualified Java type name | `example.accounts.jpa.UserRepository` | Which interface is this in the source code? |
+| Bean name | `userRepository` | Under what name is the bean registered in the context? |
+| Type used for injection | `UserRepository`, `CrudRepository<User, Long>` | Which beans are compatible with this dependency? |
+| Configuration scope | Package scan and application context | Which configuration creates the bean and where does it register it? |
 
-Tên package giúp Java phân biệt hai interface. Nó không tự bảo đảm tên bean mặc định cũng chứa toàn bộ package đó.
+Package names help Java distinguish two interfaces. They do not automatically guarantee that the default bean name includes the full package path.
 
-Tương tự, tên bean không tự quyết định kho dữ liệu. Một bean tên `archiveRepository` chỉ thực sự truy cập kho lưu trữ mong muốn khi được tạo bởi hạ tầng đã nối đúng client, persistence unit hoặc transaction manager.
+Similarly, a bean name does not determine the data store. A bean named `archiveRepository` only accesses the intended store when created by infrastructure wired to the right client, persistence unit, or transaction manager.
 
-Trong bài, “phạm vi cấu hình” nói đến vùng repository được một cấu hình quản lý và context nơi bean được đăng ký. Nó khác với việc lựa chọn bean scope như singleton hoặc prototype.
+In this lesson, “configuration scope” refers to the repository region managed by a configuration and the context where beans are registered. It is distinct from choosing a bean scope such as singleton or prototype.
 
-## 2. Repository bean thường được đặt tên như thế nào?
+## 2. How Are Repository Beans Typically Named?
 
-Với quy ước mặc định thông dụng, tên bean được suy ra từ tên interface theo cách đặt tên component của Spring.
+Under the common default convention, the bean name is derived from the interface name following Spring's component naming rules.
 
-Ví dụ:
+Examples:
 
-| Interface | Tên bean thường gặp |
+| Interface | Common bean name |
 | --- | --- |
 | `ProductRepository` | `productRepository` |
 | `OrderRepository` | `orderRepository` |
 | `JpaUserRepository` | `jpaUserRepository` |
 | `MongoUserRepository` | `mongoUserRepository` |
 
-Đây là quy ước mặc định, không phải cam kết mọi ứng dụng phải dùng đúng tên đó. Tên khai báo tường minh hoặc cơ chế sinh tên được cấu hình có thể thay đổi kết quả.
+This is a default convention, not a guarantee that every application must use that exact name. Explicitly declared names or configured name generators can alter the result.
 
-Cũng không nên tự viết quy tắc “chuyển toàn bộ tên interface thành chữ thường”. Quy tắc đặt tên của framework có xử lý tên kiểu; bên gọi nên dùng tên thực tế đã đăng ký.
+Nor should you invent a rule like “lowercase the entire interface name.” The framework's naming rules handle type names specifically; callers should rely on the actual registered name.
 
-### Interface không tự thành bean chỉ vì có tên đẹp
+### An Interface Does Not Become a Bean Just Because It Has a Good Name
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -50,53 +50,53 @@ public interface ProductRepository
 }
 ```
 
-Bean chỉ được tạo khi interface được hạ tầng repository phù hợp phát hiện và xử lý. Commons cung cấp contract, nhưng mô-đun lưu trữ, mapping và cấu hình vẫn cần đầy đủ.
+A bean is created only when the interface is discovered and processed by the appropriate repository infrastructure. Commons supplies the contract, while the store module, mappings, and configuration must still be complete.
 
-Không có bean tên `productRepository` nếu không có cơ chế đăng ký thành công.
+There is no bean named `productRepository` without a successful registration mechanism.
 
-## 3. Hai package khác nhau vẫn có thể trùng bean name
+## 3. Two Different Packages Can Still Share the Same Bean Name
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
 ```text
 example.accounts.jpa.UserRepository
 example.accounts.mongo.UserRepository
 ```
 
-Đối với Java, đây là hai kiểu khác nhau. Nhưng nếu cả hai được đặt tên mặc định theo tên đơn giản, chúng đều có thể yêu cầu tên bean:
+To Java, these are two distinct types. Yet if both receive default names from their simple names, both may request the bean name:
 
 ```text
 userRepository
 ```
 
-Nếu cả hai được đăng ký trong cùng context, đây là một xung đột namespace bean.
+If both are registered into the same context, this causes a bean namespace collision.
 
 ```mermaid
 flowchart TD
     A["example.accounts.jpa.UserRepository"]
     B["example.accounts.mongo.UserRepository"]
-    C["Tên mặc định: userRepository"]
-    D["Cùng application context"]
+    C["Default name: userRepository"]
+    D["Same application context"]
 
     A --> C
     B --> C
     C --> D
-    D --> E["Xung đột đăng ký hoặc thay thế definition nếu được cho phép"]
+    D --> E["Registration conflict or definition replacement if allowed"]
 ```
 
-Việc mỗi mô-đun quét đúng một package không tự giải quyết xung đột tên. Hai cấu hình vẫn có thể đăng ký kết quả vào cùng context.
+Having each module scan its own package does not automatically resolve name collisions. Two configurations can still register their results into the same context.
 
-### Điều gì xảy ra khi trùng tên?
+### What Happens When Names Collide?
 
-Khi cấu hình không cho ghi đè bean definition, quá trình khởi tạo có thể bị chặn bởi lỗi đăng ký trùng.
+When configuration disallows bean definition overriding, startup can be blocked by a duplicate registration error.
 
-Nếu cho phép ghi đè, một definition có thể thay definition khác theo quá trình đăng ký. Điều này không biến hai repository thành hai bean độc lập có cùng tên để qualifier chọn sau.
+If overriding is allowed, one definition can replace the other according to registration order. That does not turn the two repositories into two independent beans sharing one name for a qualifier to choose later.
 
-Do đó, bật khả năng ghi đè không phải cách thích hợp để giữ đồng thời hai repository khác nhau.
+Therefore, enabling bean overriding is not an appropriate way to keep two distinct repositories alive side by side.
 
-## 4. Cách thứ nhất: đặt tên interface thể hiện vai trò
+## 4. First Approach: Name Interfaces to Reflect Their Roles
 
-Một cách dễ đọc là dùng tên interface riêng:
+A readable approach is using distinct interface names:
 
 ```java
 package example.accounts.jpa;
@@ -122,30 +122,30 @@ public interface MongoUserRepository
 }
 ```
 
-Các kiểu `UserEntity` và `UserDocument` là những mô hình đã được mapping phù hợp cho từng công nghệ. Ví dụ tập trung vào tên và cấu hình repository, không trình bày toàn bộ môi trường kết nối.
+`UserEntity` and `UserDocument` are models properly mapped for their respective technologies. The example focuses on repository names and configuration, not the full connection environment.
 
-Với quy ước mặc định, hai tên bean dự kiến là:
+Under default conventions, the two expected bean names are:
 
 ```text
 jpaUserRepository
 mongoUserRepository
 ```
 
-Ưu điểm:
+Advantages:
 
-- Phân biệt được ngay trong mã Java và log.
-- Không cần nhập hai interface có cùng tên đơn giản.
-- Contract thể hiện rõ lựa chọn công nghệ trong ví dụ này.
+- Immediately distinguishable in Java code and logs.
+- No need to import two interfaces with the same simple name.
+- Contracts clearly convey the technology choice in this example.
 
-Tên theo công nghệ không phải lựa chọn duy nhất. Bạn có thể đặt tên theo vai trò như `UserProfileRepository` và `UserDirectoryRepository` nếu điều đó phản ánh chính xác mô hình.
+Technology-based naming is not the only option. You can name them by role—such as `UserProfileRepository` and `UserDirectoryRepository`—if that accurately reflects the model.
 
-Điều quan trọng là hai contract có ý nghĩa rõ ràng và không vô tình tranh cùng tên bean.
+What matters is that the two contracts have clear meanings and do not accidentally compete for the same bean name.
 
-## 5. Cách thứ hai: khai báo bean name tường minh trên interface
+## 5. Second Approach: Declare Explicit Bean Names on the Interfaces
 
-Nếu muốn giữ cùng tên đơn giản ở các package khác nhau, có thể khai báo tên component tường minh mà cơ chế đăng ký repository của Spring Data nhận diện.
+If you want to keep the same simple name across different packages, you can declare an explicit component name recognized by Spring Data's repository registration mechanism.
 
-Ví dụ phương án JPA:
+JPA example:
 
 ```java
 package example.accounts.jpa;
@@ -161,7 +161,7 @@ public interface UserRepository
 }
 ```
 
-Phương án MongoDB:
+MongoDB example:
 
 ```java
 package example.accounts.mongo;
@@ -177,27 +177,27 @@ public interface UserRepository
 }
 ```
 
-Hai bean có tên khác nhau dù các interface có cùng tên đơn giản.
+The two beans receive distinct names even though the interfaces share the same simple name.
 
-### Hiểu đúng vai trò của @Repository trong ví dụ
+### Understanding the Exact Role of @Repository in This Example
 
-Annotation được dùng để cung cấp tên tường minh. Nó không thay thế:
+The annotation is used to supply an explicit name. It does not replace:
 
-- Quan hệ contract repository.
-- Quét repository của mô-đun.
-- Mapping kiểu miền.
-- Cấu hình kết nối.
-- Hạ tầng tạo implementation.
+- Repository contract inheritance.
+- Module repository scanning.
+- Domain type mapping.
+- Connection configuration.
+- Implementation-creation infrastructure.
 
-Một interface bất kỳ được gắn `@Repository("someName")` không tự có implementation chỉ nhờ component scanning thông thường.
+An arbitrary interface annotated with `@Repository("someName")` does not gain an implementation solely from regular component scanning.
 
-Với interface Spring Data được cấu hình đúng, không cần annotation này nếu tên mặc định đã phù hợp. Sử dụng nó ở đây là một lựa chọn đặt tên có chủ đích.
+For a properly configured Spring Data interface, this annotation is unnecessary when the default name already works. Using it here is an intentional naming choice.
 
-Các phương án đổi tên interface và khai báo tên tường minh là những lựa chọn thay thế; không bắt buộc làm cả hai cho cùng một nhu cầu.
+Renaming the interfaces and declaring explicit names are alternative options; you do not have to do both for the same requirement.
 
-## 6. Tên duy nhất chưa đủ: còn phải chia đúng phạm vi repository
+## 6. Unique Names Are Not Enough: Repository Scopes Must Still Be Separated
 
-Với hai interface `UserRepository` đã có tên tường minh ở phần trước, cấu hình có thể xác định vùng quản lý riêng:
+With the two explicitly named `UserRepository` interfaces from the previous section, configuration can define separate management regions:
 
 ```java
 package example.accounts.config;
@@ -219,60 +219,60 @@ public class AccountRepositoryConfiguration {
 }
 ```
 
-Ví dụ giả định:
+The example assumes:
 
-- Configuration class được nạp vào application context.
-- Hạ tầng JPA và MongoDB đã được cấu hình tương ứng.
-- Mapping entity/document hợp lệ.
-- Không có một cấu hình khác vô tình quét chồng cùng vùng repository.
+- The configuration class is loaded into the application context.
+- JPA and MongoDB infrastructure are configured accordingly.
+- Entity/document mappings are valid.
+- No other configuration accidentally scans overlapping repository regions.
 
-`basePackageClasses` chọn package của kiểu làm mốc và vùng package con phù hợp; nó không chỉ đăng ký một interface duy nhất.
+`basePackageClasses` selects the anchor type's package and matching subpackages; it does not register only that single interface.
 
-### Hai bài toán được giải quyết ở hai nơi
+### Two Problems Solved in Two Places
 
-| Bài toán | Cơ chế trong ví dụ |
+| Problem | Mechanism in the example |
 | --- | --- |
-| Interface nào thuộc vùng JPA hoặc MongoDB? | Cấu hình package và metadata theo mô-đun |
-| Bean được đăng ký dưới tên nào? | Tên tường minh trên interface |
-| Bean nào được chọn khi inject? | Kiểu dependency và qualifier khi cần |
-| Dữ liệu thực tế đi tới đâu? | Client, persistence unit và cấu hình kết nối của mô-đun |
+| Which interface belongs to JPA or MongoDB? | Package configuration and module metadata |
+| Under what name is the bean registered? | Explicit name on the interface |
+| Which bean is chosen upon injection? | Dependency type and qualifier when needed |
+| Where does the actual data go? | Module's client, persistence unit, and connection config |
 
-Chỉ sửa bean name không đủ nếu một repository vẫn bị hai cấu hình quét chồng lấn hoặc được gắn nhầm mô-đun.
+Fixing only the bean name is not enough if a repository is still scanned by two overlapping configurations or assigned to the wrong module.
 
-Ngược lại, chỉ tách package không bảo đảm hai tên mặc định khác nhau khi kết quả được đưa vào cùng context.
+Conversely, separating packages alone does not guarantee two distinct default names when the results land in the same context.
 
-## 7. Phân biệt xung đột đăng ký với nhiều ứng viên inject
+## 7. Distinguishing Registration Conflicts from Multiple Injection Candidates
 
-Đây là điểm cần chẩn đoán trước khi sửa.
+This is the key diagnostic point before making edits.
 
-| Trường hợp | Giai đoạn | Ví dụ | Hướng xử lý chính |
+| Case | Stage | Example | Main direction to fix |
 | --- | --- | --- | --- |
-| Hai definition cùng tên | Đăng ký bean | Cả hai đều muốn tên `userRepository` | Đổi tên hoặc sửa vùng đăng ký |
-| Nhiều bean khác tên cùng phù hợp một dependency | Giải quyết injection | Hai bean cùng tương thích một contract chung | Thu hẹp kiểu hoặc dùng qualifier/primary phù hợp |
-| Không có bean phù hợp | Giải quyết injection hoặc khởi tạo | Repository không được phát hiện hoặc qualifier sai | Kiểm tra registration, kiểu và tên |
-| Bean đúng tên nhưng nối sai hạ tầng | Thực thi | Repository ghi vào datasource ngoài ý định | Sửa cấu hình factory và kết nối |
+| Two definitions with the same name | Bean registration | Both want the name `userRepository` | Rename or fix registration scope |
+| Multiple differently named beans match one dependency | Injection resolution | Two beans both satisfy a shared contract | Narrow the type or use appropriate qualifier/primary |
+| No matching bean | Injection resolution or initialization | Repository not detected or wrong qualifier | Check registration, type, and name |
+| Right bean name, wrong infrastructure | Execution | Repository writes to an unintended datasource | Fix factory and connection configuration |
 
-### Vì sao @Qualifier không sửa được lỗi trùng tên?
+### Why Can't @Qualifier Fix a Duplicate Name Error?
 
-Nếu context chưa thể hoàn tất đăng ký vì hai definition cùng tên, chưa có hai bean độc lập để injection chọn.
+If the context cannot complete registration because two definitions share a name, there are not yet two independent beans for injection to choose between.
 
-`@Qualifier` tác động đến việc lọc ứng viên dependency. Nó không đổi tên bean definition và không tự tách một tên thành hai bean.
+`@Qualifier` affects candidate filtering during dependency resolution. It does not rename a bean definition or split one name into two beans.
 
-### Vì sao @Primary không sửa được lỗi trùng tên?
+### Why Can't @Primary Fix a Duplicate Name Error?
 
-Primary là tín hiệu ưu tiên giữa các ứng viên đã được đăng ký phù hợp. Nó không tạo namespace riêng và không ngăn một definition trùng tên.
+Primary is a priority signal among already registered matching candidates. It does not create a separate namespace or prevent duplicate definition names.
 
-Khi muốn có một lựa chọn mặc định cho nhiều bean tương thích, cần cấu hình primary bằng cơ chế đăng ký được hỗ trợ. Nhưng trước đó, các bean vẫn phải có thể cùng tồn tại dưới những tên hợp lệ.
+When you want a default choice among multiple compatible beans, configure primary through a supported registration mechanism. Before that, however, the beans must still be able to coexist under valid names.
 
-## 8. Dùng qualifier khi cần chọn một bean cụ thể
+## 8. Using Qualifiers When Selecting a Specific Bean
 
-Giả sử có hai repository khác tên nhưng cùng có thể được nhìn qua contract:
+Suppose two differently named repositories can both be viewed through the contract:
 
 ```java
 CrudRepository<Product, Long>
 ```
 
-Nếu service yêu cầu kiểu chung đó, cả hai có thể trở thành ứng viên. Có thể chọn theo bean name:
+If a service requests that shared type, both can become candidates. You can select by bean name:
 
 ```java
 package example.products.application;
@@ -300,30 +300,30 @@ public class ProductMaintenanceService {
 }
 ```
 
-Đoạn mã giả định một bean phù hợp đã được đăng ký dưới tên `productMaintenanceRepository`.
+The snippet assumes a matching bean was registered under the name `productMaintenanceRepository`.
 
-Qualifier không chỉ có thể mang ý nghĩa tên bean; Spring còn hỗ trợ metadata qualifier. Trong ví dụ này, chuỗi được dùng để chọn bean đã có tên tương ứng.
+Qualifiers do not only carry bean-name semantics; Spring also supports qualifier metadata. In this example, the string is used to pick the bean with the corresponding name.
 
-### Ưu tiên kiểu cụ thể khi nó diễn đạt đúng nhu cầu
+### Prefer Specific Types When They Express the Exact Need
 
-Nếu service thật sự cần contract `ProductMaintenanceRepository`, constructor có thể nhận chính kiểu đó thay vì contract CRUD tổng quát.
+If the service actually needs the `ProductMaintenanceRepository` contract, the constructor can accept that specific type instead of the generic CRUD contract.
 
-Điều này thường làm ý định rõ hơn và giảm số ứng viên. Tuy nhiên, nếu có nhiều bean cùng kiểu interface cụ thể, vẫn cần phân biệt bằng cấu hình hoặc qualifier phù hợp.
+This usually makes intent clearer and reduces the number of candidates. Still, if multiple beans share that concrete interface type, you still need to distinguish them via appropriate configuration or qualifiers.
 
-Không nên đổi kiểu dependency thành một abstraction quá rộng rồi dựa vào tên tham số constructor để đoán lựa chọn. Tên bean hoặc qualifier tường minh giúp ý định ổn định hơn khi refactor và thay đổi cách biên dịch.
+Avoid widening a dependency type to an overly broad abstraction and relying on constructor parameter names to guess the selection. Explicit bean names or qualifiers keep intent stable across refactoring and compiler changes.
 
-## 9. Hai interface cùng tên trong mã Java cũng cần được phân biệt
+## 9. Two Interfaces with the Same Name in Java Code Must Also Be Distinguished
 
-Với:
+With:
 
 ```text
 example.accounts.jpa.UserRepository
 example.accounts.mongo.UserRepository
 ```
 
-không thể import cả hai bằng cùng tên đơn giản rồi dùng `UserRepository` mà không phân biệt.
+you cannot import both by the same simple name and use `UserRepository` without disambiguation.
 
-Một service minh họa có thể dùng tên đầy đủ:
+An illustrative service can use fully qualified names:
 
 ```java
 package example.accounts.application;
@@ -348,15 +348,15 @@ public class UserLookupService {
 }
 ```
 
-Hai field có kiểu Java khác nhau. Nếu mỗi kiểu chỉ có một bean phù hợp thì type-based injection đã có thể phân biệt; qualifier ở đây làm rõ lựa chọn tên đã khai báo.
+The two fields have different Java types. If only one matching bean exists for each type, type-based injection can already distinguish them; the qualifier here makes the declared name choice explicit.
 
-Tên đầy đủ giải quyết sự mơ hồ của kiểu trong source code. Qualifier giải quyết lựa chọn bean trong context. Chúng không phải cùng một cơ chế.
+Fully qualified names resolve type ambiguity in source code. Qualifiers resolve bean selection in the context. They are not the same mechanism.
 
-Nếu tên đầy đủ làm mã khó đọc ở nhiều nơi, đổi tên interface theo vai trò có thể là thiết kế dễ duy trì hơn.
+If fully qualified names make code harder to read in many places, renaming interfaces by role may yield a more maintainable design.
 
-## 10. Nhiều cấu hình JPA: tên bean không quyết định persistence unit
+## 10. Multiple JPA Configurations: Bean Names Do Not Decide the Persistence Unit
 
-Giả sử ứng dụng có hai vùng repository JPA cho hai nguồn dữ liệu. Mỗi vùng cần được nối đúng hạ tầng:
+Suppose an application has two JPA repository regions for two data sources. Each region must be wired to the right infrastructure:
 
 ```java
 package example.sales.config;
@@ -390,70 +390,70 @@ public class BillingRepositoryConfiguration {
 }
 ```
 
-Đây là phần cấu hình gán repository cho hạ tầng đã có. Các bean `EntityManagerFactory`, transaction manager, datasource và mapping cần được tạo đúng tên và đúng quan hệ trong ứng dụng.
+This is the configuration binding repositories to existing infrastructure. The `EntityManagerFactory`, transaction manager, datasource, and mapping beans must be created with the exact names and relationships in the application.
 
-Không chỉ đổi repository bean name thành `sales...` hoặc `billing...` rồi coi như đã chọn được datasource.
+Do not simply rename repository beans to `sales...` or `billing...` and assume the datasource has been selected.
 
-### Phạm vi quét cần tránh chồng lấn
+### Avoid Overlapping Scan Scopes
 
-Nếu cấu hình sales quét `example` còn billing quét `example.billing.repository`, vùng billing vẫn nằm trong cả hai phạm vi.
+If the sales configuration scans `example` while billing scans `example.billing.repository`, the billing region still falls inside both scopes.
 
-Ngay cả khi giải quyết được một xung đột tên, ý định gắn repository với persistence unit vẫn mơ hồ hoặc sai. Cần chia lại phạm vi theo các tập repository có chủ đích.
+Even if a naming conflict happens to be avoided, the binding between repositories and persistence units remains ambiguous or wrong. Partition scopes around intentional repository sets.
 
-Entity scan và mô hình của từng persistence unit cũng là vấn đề riêng. Một repository đã có đúng tên chưa chứng minh entity của nó thuộc đúng mô hình persistence.
+Entity scanning and each persistence unit's model are also separate concerns. A repository having the right name does not prove its entity belongs to the right persistence model.
 
-## 11. ApplicationContext là ranh giới của namespace bean
+## 11. ApplicationContext Is the Boundary of the Bean Namespace
 
-Trong một application context, mỗi bean name dùng để nhận diện một đăng ký tương ứng; alias có thể cung cấp thêm tên cho cùng một bean.
+Within a single application context, each bean name identifies one corresponding registration; aliases can provide additional names for that same bean.
 
-Đổi sang alias không tự tạo ra một repository thứ hai với implementation hoặc nguồn dữ liệu khác.
+Switching to an alias does not create a second repository with a different implementation or data source.
 
-### Context cha và context con
+### Parent and Child Contexts
 
-Trong ứng dụng có context phân cấp, một bean ở context con có thể che khuất bean cùng tên ở context cha khi tra cứu theo tên.
+In an application with hierarchical contexts, a bean in a child context can shadow a bean with the same name in the parent context during name lookup.
 
-Vì vậy, “cùng tên” giữa hai context không hoàn toàn giống hai definition tranh cùng tên trong một context. Khi chẩn đoán, cần xác định:
+Thus, “same name” across two contexts is not identical to two definitions competing for the same name in one context. When diagnosing, determine:
 
-- Bean được đăng ký ở context nào.
-- Thành phần cần injection thuộc context nào.
-- Có context cha hay không.
-- Việc tra cứu đang hướng tới vùng nào.
+- Which context registered the bean.
+- Which context owns the component requesting injection.
+- Whether a parent context exists.
+- Which region the lookup targets.
 
-Không dùng tên package như một namespace context tự động. Các context chỉ khác nhau khi kiến trúc ứng dụng thực sự tạo và cấu hình chúng như vậy.
+Do not treat package names as automatic context namespaces. Contexts are distinct only when application architecture actually creates and configures them that way.
 
-### Test cũng có phạm vi cấu hình riêng
+### Tests Also Have Their Own Configuration Scope
 
-Một lớp test có thể import thêm configuration hoặc kích hoạt profile khiến hai vùng repository cùng được đăng ký, trong khi ứng dụng chạy theo cấu hình khác.
+A test class may import extra configurations or activate profiles that register two repository regions together, while the main application runs with a different configuration.
 
-Khi lỗi chỉ xuất hiện trong test, hãy xem tập cấu hình test đang nạp. Không vội đổi tên repository toàn hệ thống trước khi biết có phải test đã quét hoặc import trùng hay không.
+When errors appear only in tests, inspect the configuration set loaded by the test. Do not rush to rename repositories system-wide before checking whether the test caused duplicate scanning or imports.
 
-## 12. Repository bean, factory và fragment implementation không cùng một tên khái niệm
+## 12. Repository Bean, Factory, and Fragment Implementation Are Different Concepts
 
-Repository được Spring Data cung cấp thường liên quan tới một `FactoryBean`.
+A repository provided by Spring Data usually involves a `FactoryBean`.
 
-Khi được đăng ký theo cơ chế đó:
+When registered through that mechanism:
 
 ```text
 context.getBean("productRepository")
 ```
 
-trả về đối tượng repository mà ứng dụng sử dụng.
+returns the repository object used by the application.
 
-Cú pháp tên có tiền tố `&`, chẳng hạn:
+Name syntax with an `&` prefix, such as:
 
 ```text
 context.getBean("&productRepository")
 ```
 
-được Spring dùng để yêu cầu chính factory, không phải sản phẩm repository. Đây là chi tiết hạ tầng; không thêm `&` vào qualifier chỉ để “chỉ rõ hơn” repository cho service nghiệp vụ.
+is used by Spring to request the factory itself, not the produced repository. This is an infrastructure detail; do not put `&` inside a qualifier just to “be more specific” about a repository for a business service.
 
-Một fragment implementation như `ProductQueriesImpl` lại là thành phần khác. Tên và quy ước dò fragment không tự đổi tên repository chính.
+A fragment implementation such as `ProductQueriesImpl` is yet another component. Fragment names and lookup conventions do not rename the main repository.
 
-Nếu có nhiều implementation fragment trùng quy ước ở những package khác nhau, cần xử lý theo cơ chế phát hiện và ghép fragment. Không nên sửa tên repository bean mà mặc định mọi xung đột fragment cũng đã biến mất.
+If multiple fragment implementations follow colliding conventions in different packages, resolve it through fragment detection and composition configuration. Do not rename the repository bean and assume every fragment conflict disappears too.
 
-## 13. Quan sát những bean đã được đăng ký
+## 13. Inspecting Registered Beans
 
-Trong một configuration class đã được nạp, có thể dùng đoạn kiểm tra:
+Inside a loaded configuration class, you can use this verification snippet:
 
 ```java
 import java.util.Arrays;
@@ -478,11 +478,11 @@ ApplicationRunner listRepositoryBeans(
 }
 ```
 
-Đây là method đặt trong configuration class, không phải một file Java độc lập. Ví dụ sử dụng `ApplicationRunner` trong ứng dụng Spring Boot.
+This is a method placed inside a configuration class, not a standalone Java file. The example uses `ApplicationRunner` in a Spring Boot application.
 
-Đoạn mã lọc theo kiểu repository mà context cung cấp. Kết quả phản ánh các bean đã được đăng ký trong phạm vi context được hỏi, không phải danh sách mọi interface repository có trong source hoặc trong các dependency.
+The snippet filters by the repository type provided in the context. The output reflects beans registered in the queried context scope, not a list of every repository interface present in source code or dependencies.
 
-Nếu muốn kiểm tra một repository cụ thể, có thể yêu cầu cả tên lẫn kiểu:
+To inspect a specific repository, you can request both name and type:
 
 ```java
 example.accounts.jpa.UserRepository repository =
@@ -492,61 +492,61 @@ example.accounts.jpa.UserRepository repository =
     );
 ```
 
-Không dựa vào tên class proxy sinh ở runtime để đặt qualifier. Contract interface và bean name đã đăng ký mới là các mốc phù hợp.
+Do not rely on runtime-generated proxy class names when setting qualifiers. The contract interface and registered bean name are the appropriate anchors.
 
-### Khi context chưa khởi tạo được
+### When the Context Fails to Start
 
-Nếu xung đột đăng ký đã chặn startup, runner phía trên chưa thể chạy để liệt kê bean. Khi đó cần đọc lỗi đăng ký và tìm:
+If a registration conflict blocks startup, the runner above cannot execute to list beans. In that case, read the registration error and look for:
 
-- Bean name bị trùng.
-- Hai interface hoặc bean definition liên quan.
-- Configuration class hoặc registrar nào tạo chúng.
-- Các base package có chồng nhau hay không.
-- Tên tường minh có bị sao chép giống nhau hay không.
+- The duplicated bean name.
+- The two interfaces or bean definitions involved.
+- Which configuration classes or registrars created them.
+- Whether base packages overlap.
+- Whether explicit names were copied identically.
 
-Những đoạn mã trên phục vụ việc tự quan sát trong môi trường thực hành; bài viết không ghi nhận rằng ứng dụng đã được chạy.
+The snippets above are for self-observation in a practice environment; this article does not claim that the application has already been executed.
 
-## 14. Chọn cách sửa theo nguyên nhân
+## 14. Choosing Fixes by Root Cause
 
-| Nguyên nhân | Hướng sửa có cơ sở |
+| Root cause | Well-founded fix |
 | --- | --- |
-| Hai interface khác package có cùng tên mặc định | Đổi tên interface theo vai trò hoặc khai báo bean name riêng |
-| Cùng một repository bị hai cấu hình đăng ký | Sửa phạm vi quét/import, tránh đăng ký chồng |
-| Hai bean khác tên cùng phù hợp một dependency | Dùng kiểu cụ thể hơn, qualifier hoặc một lựa chọn primary hợp lý |
-| Qualifier trỏ tới tên không có | Đối chiếu tên thực tế và cơ chế đặt tên |
-| Tên bean đúng nhưng truy cập sai datasource | Sửa liên kết factory/persistence unit/transaction manager |
-| Test nạp thêm một cấu hình ngoài ý định | Sửa tập cấu hình test hoặc profile |
-| Context con che khuất bean cha | Xem lại ranh giới context và ý định tra cứu |
-| Fragment implementation bị nhận diện mơ hồ | Sửa tên, phạm vi hoặc cấu hình ghép fragment tương ứng |
+| Two interfaces in different packages share default name | Rename interfaces by role or declare distinct bean names |
+| Same repository registered by two configurations | Fix scan/import scopes to avoid overlapping registration |
+| Two differently named beans both match one dependency | Use a more specific type, qualifier, or sensible primary choice |
+| Qualifier points to a nonexistent name | Verify actual registered names and naming mechanism |
+| Bean name is right, but accesses wrong datasource | Fix factory/persistence unit/transaction manager binding |
+| Test loads an extra unintended configuration | Fix the test configuration set or profile |
+| Child context shadows parent bean | Review context boundaries and lookup intent |
+| Fragment implementation detected ambiguously | Fix names, scopes, or corresponding fragment composition config |
 
-Một số cấu hình cho phép tùy chỉnh bộ sinh tên bean. Khả năng và thuộc tính cấu hình cụ thể phụ thuộc mô-đun, phiên bản. Nếu lựa chọn hướng đó, cần kiểm tra cơ chế thực sự áp dụng cho repository registration; thay bộ sinh tên của component scan thông thường không tự chứng minh repository scan cũng đã đổi.
+Some configurations allow customizing the bean name generator. Exact capabilities and configuration attributes depend on the module and version. If choosing that route, verify the mechanism actually applies to repository registration; changing component scan's bean name generator does not prove repository scanning changed too.
 
-Với nhiều trường hợp, tên interface hoặc tên tường minh rõ ràng đã đủ và dễ theo dõi hơn một cơ chế sinh tên tùy chỉnh.
+In many cases, clear interface names or explicit names are sufficient and easier to trace than a custom name generator.
 
-## 15. Tình huống tự kiểm tra
+## 15. Self-Check Scenarios
 
-### Tình huống A: đã tách package JPA và MongoDB nhưng vẫn lỗi userRepository
+### Scenario A: JPA and MongoDB packages were separated, yet userRepository still fails
 
-**Giải thích:** phạm vi quét riêng không bảo đảm tên mặc định riêng. Hai kết quả vẫn có thể được đăng ký vào cùng context với một tên. Cần giải quyết namespace bean và kiểm tra mỗi vùng đã thuộc đúng mô-đun.
+**Explanation:** separate scan scopes do not guarantee separate default names. Both results can still register into the same context under one name. Resolve the bean namespace and confirm each region belongs to the right module.
 
-### Tình huống B: thêm @Qualifier nhưng startup vẫn báo trùng definition
+### Scenario B: @Qualifier was added, yet startup still reports duplicate definitions
 
-**Giải thích:** qualifier lọc ứng viên ở bước injection. Nó không sửa xung đột trước đó khi đăng ký hai definition cùng tên.
+**Explanation:** qualifiers filter candidates at the injection step. They do not fix the earlier conflict when registering two definitions with the same name.
 
-### Tình huống C: hai bean có tên khác nhưng service nhận contract chung bị mơ hồ
+### Scenario C: two beans have different names, yet a service taking a shared contract is ambiguous
 
-**Giải thích:** đây là bài toán nhiều ứng viên theo kiểu. Thu hẹp contract hoặc chọn bean rõ ràng, thay vì tiếp tục đổi tên mà không thay tiêu chí injection.
+**Explanation:** this is a multiple-type-candidates problem. Narrow the contract or select the bean explicitly instead of renaming beans further without changing injection criteria.
 
-### Tình huống D: đặt tên archiveUserRepository nhưng vẫn đọc nguồn dữ liệu chính
+### Scenario D: named archiveUserRepository, yet it still reads the primary data source
 
-**Giải thích:** tên chỉ định danh bean. Cần xem repository được factory nào tạo và được nối với client hoặc persistence unit nào.
+**Explanation:** the name only identifies the bean. Check which factory creates the repository and which client or persistence unit it is wired to.
 
-### Tình huống E: bật override làm lỗi biến mất
+### Scenario E: enabling override makes the error disappear
 
-**Giải thích:** điều đó không chứng minh cả hai repository còn tồn tại đúng như mong muốn. Một definition có thể đã bị thay. Cần xác nhận lại các đăng ký, kiểu và liên kết hạ tầng.
+**Explanation:** that does not prove both repositories still exist as intended. One definition may have been replaced. Re-verify registrations, types, and infrastructure bindings.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Tên kiểu Java, bean name, tiêu chí injection và phạm vi cấu hình là bốn lớp thông tin khác nhau. Hai package khác nhau không tự tạo tên bean khác nhau; tên bean khác nhau không tự làm một dependency chỉ còn một ứng viên.
+Java type names, bean names, injection criteria, and configuration scopes are four distinct layers of information. Two different packages do not automatically yield different bean names; different bean names do not automatically narrow a dependency down to one candidate.
 
-Hãy xử lý đúng giai đoạn: **đăng ký tên duy nhất, phân chia vùng repository rõ ràng, chọn dependency có chủ đích và nối đúng hạ tầng lưu trữ**. Commons cung cấp mô hình repository chung; việc đặt tên và cấu hình cần giúp mô hình đó thể hiện đúng ý định của ứng dụng.
+Address the right stage: **register unique names, partition repository regions clearly, declare dependencies intentionally, and wire the right store infrastructure**. Commons provides the shared repository model; naming and configuration must express the application's intent accurately.

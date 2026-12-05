@@ -1,14 +1,14 @@
-# Phân trang entity gốc và tránh nhân bản kết quả do relationship
+# Paginating Root Entities and Avoiding Result Multiplication from Relationships
 
-Khi phân trang một danh sách entity có nhiều relationship, hãy phân trang các node gốc trước rồi mới tải các node và relationship liên quan. Nếu đặt `SKIP` và `LIMIT` sau một `MATCH` mở rộng collection relationship, Cypher phân trang các dòng kết quả chứ không phân trang entity gốc. Một người có nhiều đơn hàng có thể xuất hiện nhiều lần trong một trang, đồng thời relationship của người đó bị chia sang các trang khác nhau.
+When paginating a list of entities that have multiple relationships, paginate the root nodes first and then load the related nodes and relationships. If you place `SKIP` and `LIMIT` after a `MATCH` that expands a collection relationship, Cypher paginates result rows rather than root entities. A person with multiple orders may appear multiple times on a single page, while that person's relationships get split across different pages.
 
-Spring Data Neo4j (SDN) ánh xạ kết quả custom query theo record. Mỗi entity gốc cần có đủ dữ liệu graph trong một record để SDN dựng association đúng. Vì vậy, khi query có nhiều dòng cho cùng root node, hãy gom relationship và node liên quan bằng `collect()` hoặc subquery tổng hợp trước khi trả kết quả.
+Spring Data Neo4j (SDN) maps custom query results record by record. Each root entity needs sufficient graph data inside one record for SDN to assemble associations properly. Therefore, when a query yields multiple rows for the same root node, collect relationships and related nodes with `collect()` or an aggregating subquery before returning.
 
-Trong module `SPRING_DATA_NEO4J`, kỹ thuật này giúp repository trả `Page<Person>` hoặc `Slice<Person>` với số lượng entity gốc đúng, quan hệ được hydrate đầy đủ và truy vấn có thể mở rộng khi graph lớn. Bài học cũng giải thích cách viết `countQuery`, chọn thứ tự ổn định, tránh Cartesian product và cân nhắc keyset pagination khi offset quá sâu.
+In the `SPRING_DATA_NEO4J` module, this technique enables repositories to return `Page<Person>` or `Slice<Person>` with accurate root entity counts, fully hydrated relationships, and queries that scale as the graph grows. This lesson also explains how to write `countQuery`, pick deterministic sorting, avoid Cartesian products, and consider keyset pagination when offsets get deep.
 
-## 1. Vì sao phân trang sau MATCH relationship bị sai?
+## 1. Why Does Paginating After MATCHing Relationships Break?
 
-Giả sử domain có `Person` và `Order`. Một người có thể đặt nhiều đơn hàng:
+Suppose the domain has `Person` and `Order`. One person can place multiple orders:
 
 ```cypher
 CREATE (p1:Person {id: 'P-01'}),
@@ -32,7 +32,7 @@ CREATE (p1)-[:PLACED]->(o1),
        (p2)-[:PLACED]->(o6);
 ```
 
-Query ngây thơ:
+Naive query:
 
 ```cypher
 MATCH (p:Person)-[r:PLACED]->(o:Order)
@@ -42,7 +42,7 @@ SKIP $skip
 LIMIT $limit;
 ```
 
-Nếu `P-01` có năm đơn hàng, kết quả trung gian có năm dòng cho cùng một `Person`. Với `LIMIT 3`, trang đầu có thể chứa ba dòng của `P-01`, mặc dù ứng dụng mong muốn ba người khác nhau. Trang tiếp theo có thể bắt đầu bằng hai đơn còn lại của `P-01` rồi mới tới `P-02`.
+If `P-01` has five orders, the intermediate result has five rows for the same `Person`. With `LIMIT 3`, the first page can contain three rows for `P-01`, even though the application expects three distinct people. The next page could start with the remaining two orders of `P-01` before moving on to `P-02`.
 
 ```mermaid
 flowchart TD
@@ -52,30 +52,30 @@ flowchart TD
     A --> B4[Order O-04]
     A --> B5[Order O-05]
     C[Person P-02] --> D[Order O-06]
-    E[MATCH tạo 6 dòng] --> F[SKIP / LIMIT trên dòng]
-    F --> G[Trang có thể chứa P-01 nhiều lần]
+    E[MATCH produces 6 rows] --> F[SKIP / LIMIT on rows]
+    F --> G[Page can contain P-01 multiple times]
 ```
 
-Đây là vấn đề ở cấp record, không phải lỗi của `Pageable`. Neo4j trả một record cho mỗi cặp relationship/node khớp. SDN nhận nhiều record chứa cùng root node, nên kết quả có thể lặp entity hoặc chỉ hydrate được một phần association tùy cấu trúc query. Tài liệu SDN khuyến nghị custom query không xây dựng result set có nhiều record cho cùng root node.
+This is a record-level issue, not a bug in `Pageable`. Neo4j returns one record per matching relationship/node pair. SDN receives multiple records containing the same root node, so results can duplicate entities or hydrate only part of an association depending on query structure. SDN documentation recommends that custom queries do not construct result sets with multiple records for the same root node.
 
-## 2. Phân biệt entity gốc, record và relationship
+## 2. Distinguishing Root Entity, Record, and Relationship
 
-Khi phân trang, cần xác định rõ đơn vị mà API muốn trả về:
+When paginating, define clearly which unit the API is meant to return:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Entity gốc (root entity) | Một `Person` | Đơn vị được tính là một phần tử trong trang |
-| Record Cypher | Một dòng `p, r, o` | Một hàng trong result set của query |
-| Relationship | Một cạnh `PLACED` | Có thể làm một root entity sinh nhiều record |
-| Node liên quan | Một `Order` | Dữ liệu cần gom cùng relationship để hydrate association |
+| Root entity | One `Person` | The unit counted as one item in a page |
+| Cypher record | One `p, r, o` row | One row in the query's result set |
+| Relationship | One `PLACED` edge | Can cause one root entity to generate multiple records |
+| Related node | One `Order` | Data to collect alongside the relationship to hydrate the association |
 
-Nếu API trả danh sách người, `pageSize = 20` phải có nghĩa là tối đa 20 `Person`, không phải 20 relationship hoặc 20 dòng sau khi join. Số phần tử tổng (`totalElements`) cũng phải đếm `Person` thỏa điều kiện, không đếm số đơn hàng.
+If an API returns a list of people, `pageSize = 20` must mean at most 20 `Person` items, not 20 relationships or 20 joined rows. `totalElements` must also count matching `Person` nodes, not orders.
 
-`RETURN DISTINCT p` không phải cách đầy đủ để sửa query trên. Nó có thể loại các dòng trùng root node, nhưng khi chỉ trả `p`, các relationship và node liên quan không còn trong record để SDN hydrate. Nếu trả `DISTINCT p, r, o`, mỗi relationship khác nhau vẫn tạo một record riêng. Cần gom dữ liệu quan hệ thành collection.
+`RETURN DISTINCT p` is not a complete fix for the query above. It removes duplicate root-node rows, but returning only `p` leaves out the relationships and related nodes needed by SDN for hydration. Returning `DISTINCT p, r, o` still emits a separate record for each distinct relationship. Relationship data must be collected into collections.
 
-## 3. Mô hình entity minh họa
+## 3. Illustrative Entity Model
 
-Ví dụ sử dụng ID nghiệp vụ dạng `String` để câu Cypher dễ đọc. Các accessor và constructor không liên quan đến truy vấn được lược bớt:
+The example uses `String` business IDs to keep Cypher queries readable. Unrelated accessors and constructors are omitted:
 
 ```java
 import java.time.Instant;
@@ -114,11 +114,11 @@ public class Order {
 }
 ```
 
-`Person.orders` là collection relationship. Khi đọc một `Person`, SDN cần node `Person`, relationship `PLACED` và các node `Order` liên quan để dựng danh sách `orders`.
+`Person.orders` is a collection relationship. When reading a `Person`, SDN needs the `Person` node, `PLACED` relationships, and related `Order` nodes to build the `orders` list.
 
-## 4. Quy tắc đúng: phân trang root trước, mở rộng graph sau
+## 4. The Right Rule: Paginate Roots First, Expand the Graph After
 
-Đầu tiên chỉ tìm và sắp xếp các node gốc. Sau đó áp dụng `SKIP`/`LIMIT`. Khi đã xác định xong trang root node, mới tìm các relationship và node con rồi gom chúng thành collection:
+First locate and sort only the root nodes. Next apply `SKIP`/`LIMIT`. Once the page of root nodes is selected, fetch related relationships and child nodes and gather them into collections:
 
 ```cypher
 MATCH (p:Person)
@@ -137,22 +137,22 @@ RETURN p, placedRelationships, orders
 ORDER BY p.createdAt DESC, p.id ASC;
 ```
 
-Query thực hiện theo thứ tự:
+The query executes in order:
 
-1. `MATCH (p:Person)` tìm các node gốc.
-2. `WHERE` lọc theo thuộc tính của `Person`.
-3. `WITH p` chuyển tập root node sang giai đoạn tiếp theo.
-4. `ORDER BY`, `SKIP`, `LIMIT` chọn đúng trang `Person`.
-5. `CALL { ... }` mở rộng từng `Person` trong trang và gom relationship cùng node `Order`.
-6. `RETURN` tạo một record cho mỗi `Person`, gồm root node và các collection liên quan.
+1. `MATCH (p:Person)` locates root nodes.
+2. `WHERE` filters by `Person` properties.
+3. `WITH p` passes the root node set to the next stage.
+4. `ORDER BY`, `SKIP`, `LIMIT` select the exact page of `Person` nodes.
+5. `CALL { ... }` expands each `Person` on the page and collects relationships and `Order` nodes.
+6. `RETURN` emits one record per `Person`, containing the root node and related collections.
 
-`OPTIONAL MATCH` giữ lại người chưa có đơn hàng. Khi không có relationship phù hợp, `collect()` trả collection rỗng thay vì loại root node khỏi kết quả. Nếu nghiệp vụ chỉ muốn người đã có đơn, hãy lọc điều kiện đó ở giai đoạn root trước khi phân trang.
+`OPTIONAL MATCH` preserves people who have no orders yet. When no relationships match, `collect()` returns an empty collection rather than dropping the root node. If business logic only wants people who already have orders, apply that filter at the root stage before paginating.
 
-Điều kiện quan trọng là `SKIP` và `LIMIT` phải nằm trước phần mở rộng collection. Nếu chuyển chúng xuống cuối query, lỗi phân trang theo relationship sẽ quay trở lại.
+Crucially, `SKIP` and `LIMIT` must appear before collection expansion. Moving them to the end of the query brings back relationship-level pagination bugs.
 
-## 5. Lọc root entity theo điều kiện relationship mà không nhân dòng
+## 5. Filtering Root Entities by Relationship Criteria Without Row Multiplication
 
-Đôi khi danh sách người được lọc theo trạng thái đơn hàng, ví dụ chỉ lấy người có ít nhất một đơn `PAID`. Nếu viết trực tiếp:
+Sometimes a list of people is filtered by order status—for instance, selecting only people with at least one `PAID` order. Written directly:
 
 ```cypher
 MATCH (p:Person)-[:PLACED]->(o:Order)
@@ -160,7 +160,7 @@ WHERE o.status = $status
 RETURN p;
 ```
 
-thì người có nhiều đơn `PAID` vẫn tạo nhiều dòng. Có thể thêm `WITH DISTINCT p`, nhưng với điều kiện tồn tại, `EXISTS` subquery diễn đạt đúng ý định hơn và không mở rộng tập root thành nhiều dòng:
+a person with multiple `PAID` orders still produces multiple rows. You could add `WITH DISTINCT p`, but for existence checks an `EXISTS` subquery expresses intent more cleanly and avoids expanding the root set into multiple rows:
 
 ```cypher
 MATCH (p:Person)
@@ -184,13 +184,13 @@ RETURN p, placedRelationships, orders
 ORDER BY p.createdAt DESC, p.id ASC;
 ```
 
-`EXISTS` chỉ kiểm tra có ít nhất một đơn phù hợp, không tạo thêm record cho mỗi đơn. Sau khi đã chọn trang người, subquery tải những đơn phù hợp để hydrate collection. Nếu muốn hiển thị tất cả đơn của người được chọn, bỏ điều kiện `o.status` trong subquery nhưng giữ điều kiện `EXISTS` ở phần root.
+`EXISTS` only checks whether at least one matching order exists, without emitting extra records per order. Once the page of people is chosen, the subquery loads matching orders to hydrate the collection. If you want to show all orders for the selected people, drop the `o.status` filter inside the subquery while keeping `EXISTS` in the root phase.
 
-Với điều kiện quan hệ phức tạp hơn, hãy cố gắng biểu diễn điều kiện lọc bằng `EXISTS` hoặc subquery trả về một giá trị tổng hợp cho mỗi root node. Chỉ dùng `MATCH` mở rộng trực tiếp khi đã gom kết quả về một record cho mỗi root trước khi phân trang.
+For more complex relationship filters, express the condition via `EXISTS` or a subquery returning a single summary value per root node. Only use a direct expanding `MATCH` if you aggregate back to one record per root before paginating.
 
-## 6. Gọi custom query qua repository với Slice
+## 6. Calling Custom Queries Through a Repository with Slice
 
-SDN hỗ trợ `Pageable`, `Slice` và `Page` trong query method. Với custom query trả `Slice<T>`, Cypher phải tự sử dụng cả hai tham số `$skip` và `$limit`. `Slice` cho biết có trang tiếp theo hay không, không yêu cầu tổng số phần tử.
+SDN supports `Pageable`, `Slice`, and `Page` on query methods. For a custom query returning `Slice<T>`, the Cypher itself must use both `$skip` and `$limit` parameters. `Slice` tells whether a next page exists without requiring the total element count.
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -224,7 +224,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Khi gọi custom `Slice` query, truyền `Pageable` không có sort vì thứ tự đã được khai báo tường minh trong Cypher:
+When invoking a custom `Slice` query, pass an unsorted `Pageable` because ordering is explicitly declared in Cypher:
 
 ```java
 Pageable pageable = PageRequest.of(0, 20);
@@ -233,16 +233,16 @@ Slice<Person> firstSlice = personRepository.findActivePeople(true, pageable);
 boolean hasMore = firstSlice.hasNext();
 ```
 
-Các lưu ý quan trọng:
+Important notes:
 
-- Query phải chứa cả `$skip` và `$limit`; nếu thiếu, SDN sẽ cảnh báo và phân trang không hoạt động như mong đợi.
-- Custom query phải có thứ tự ổn định. Ở đây `createdAt DESC, id ASC` dùng ID làm tie-breaker khi nhiều người có cùng thời điểm tạo.
-- SDN không tự áp dụng sort trong `Pageable` vào custom query này. Hãy để `Pageable` ở trạng thái unsorted hoặc chủ động dùng cơ chế `orderBy` của SDN nếu thực sự cần sort động.
-- `Slice` không cung cấp `totalElements` hoặc `totalPages`; nó chỉ cho biết có thể lấy tiếp hay không.
+- The query must include both `$skip` and `$limit`; otherwise SDN warns and pagination will not work as expected.
+- Custom queries must define deterministic ordering. Here `createdAt DESC, id ASC` uses ID as a tie-breaker when multiple people share a creation timestamp.
+- SDN does not automatically inject sorting from `Pageable` into this custom query. Leave `Pageable` unsorted or explicitly use SDN's `orderBy` support if dynamic sorting is genuinely needed.
+- `Slice` does not provide `totalElements` or `totalPages`; it only indicates whether more data can be fetched.
 
-## 7. Dùng Page khi cần tổng số entity gốc
+## 7. Using Page When You Need the Total Root Entity Count
 
-`Page<T>` có metadata về tổng phần tử và tổng số trang. Vì vậy, SDN cần chạy thêm một count query. Với custom query, hãy khai báo `countQuery` và bảo đảm query này đếm root entity theo cùng điều kiện lọc.
+`Page<T>` carries metadata for total elements and total pages. Consequently, SDN must execute an additional count query. With custom queries, declare `countQuery` and make sure it counts root entities using the exact same filter conditions.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -292,11 +292,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Count query không cần tải `Order` hoặc `PLACED` vì chúng chỉ được dùng để kiểm tra điều kiện tồn tại. Mỗi `Person` chỉ tạo một dòng trong count query, nên `count(p)` chính là tổng số root entity thỏa điều kiện.
+The count query does not need to fetch `Order` or `PLACED` because they are only used for the existence condition. Each `Person` produces only one row in the count query, so `count(p)` equals the exact total number of matching root entities.
 
-Giống custom `Slice`, custom `Page` cũng cần query tự chứa `SKIP`/`LIMIT` và thứ tự ổn định. Vì Cypher đã khai báo `ORDER BY`, hãy truyền `Pageable` không có sort; `countQuery` được thực thi riêng để tạo metadata tổng số phần tử.
+Like custom `Slice`, custom `Page` queries also need explicit `SKIP`/`LIMIT` and deterministic ordering. Because Cypher already declares `ORDER BY`, pass an unsorted `Pageable`; `countQuery` executes separately to populate total-element metadata.
 
-Nếu count query buộc phải `MATCH` qua collection relationship, hãy đếm distinct root node:
+If a count query must `MATCH` across a collection relationship, count distinct root nodes:
 
 ```cypher
 MATCH (p:Person)-[:PLACED]->(o:Order)
@@ -304,28 +304,28 @@ WHERE o.status = $status
 RETURN count(DISTINCT p);
 ```
 
-Không dùng `count(*)` hoặc `count(o)` nếu API cần tổng số người. Những biểu thức đó đếm dòng hoặc đơn hàng, không đếm root entity. Count query phải giữ nguyên logic lọc của query nội dung; nếu hai query dùng điều kiện khác nhau, `totalElements` sẽ không khớp dữ liệu thực tế.
+Do not use `count(*)` or `count(o)` if the API needs the total number of people. Those expressions count rows or orders rather than root entities. The count query must preserve the exact filtering logic of the content query; if the two queries differ, `totalElements` will not match the actual data.
 
-## 8. Khi nào dùng derived finder thay vì @Query?
+## 8. When to Use a Derived Finder Instead of @Query?
 
-Nếu điều kiện chỉ dựa trên property của root entity, derived finder thường ngắn gọn hơn và SDN tự xử lý `Pageable`:
+If filtering relies solely on properties of the root entity, a derived finder is usually more concise and SDN handles `Pageable` automatically:
 
 ```java
 Page<Person> findByActiveTrue(Pageable pageable);
 ```
 
-Đây là lựa chọn phù hợp khi không cần kiểm soát Cypher và query không cần tùy biến cách hydrate graph. Nếu chỉ cần biết còn trang tiếp theo hay không, có thể dùng `Slice<Person>` làm kiểu trả về cho finder tương ứng; khai báo một trong hai kiểu trả về cho mỗi method. Dùng custom `@Query` khi cần:
+This is a good fit when you do not need custom Cypher control or custom graph hydration. If you only need to know whether another page exists, you can use `Slice<Person>` as the return type for the corresponding finder; declare one of the two return types per method. Use custom `@Query` when you need to:
 
-- Lọc root node theo điều kiện relationship phức tạp.
-- Chọn các relationship/node cụ thể cần hydrate.
-- Dùng `EXISTS`, subquery hoặc phép tổng hợp đặc thù.
-- Điều khiển thứ tự, phân trang root và count query rõ ràng.
+- Filter root nodes using complex relationship conditions.
+- Choose specific relationships/nodes to hydrate.
+- Use `EXISTS`, subqueries, or specialized aggregations.
+- Explicitly control sorting, root pagination, and count queries.
 
-Với query custom, SDN giả định kết quả trả về đã được định hình để ánh xạ domain model. Tránh trả một entity chỉ được hydrate một phần rồi dùng chính object đó làm đầu vào cho thao tác ghi, vì những relationship không có trong query có thể bị xem như không tồn tại khi persistence.
+With custom queries, SDN assumes the returned shape is tailored to map the domain model. Avoid returning a partially hydrated entity and then passing that same object into a write operation, as relationships omitted from the query may be treated as nonexistent during persistence.
 
-## 9. Tránh Cartesian product khi có nhiều collection relationship
+## 9. Avoiding Cartesian Products with Multiple Collection Relationships
 
-Một root node có thể có nhiều loại collection, ví dụ `Person` có `PLACED` orders và `REVIEWED` books. Nếu mở rộng cả hai nhánh trong cùng query:
+A root node may have multiple collection types, such as a `Person` with `PLACED` orders and `REVIEWED` books. Expanding both branches in the same query:
 
 ```cypher
 MATCH (p:Person)
@@ -334,9 +334,9 @@ OPTIONAL MATCH (p)-[reviewRel:REVIEWED]->(b:Book)
 RETURN p, orderRel, o, reviewRel, b;
 ```
 
-Một người có 4 đơn hàng và 3 sách đã đánh giá sẽ tạo tối đa 12 dòng do tích Descartes giữa hai nhánh. Nếu gom trực tiếp, mỗi order và review có thể xuất hiện lặp nhiều lần trong collection.
+a person with 4 orders and 3 reviewed books produces up to 12 rows from the Cartesian product of the two branches. If collected directly, each order and review can appear repeated multiple times in the collections.
 
-Hãy tổng hợp từng nhánh độc lập bằng correlated subquery:
+Aggregate each branch independently using correlated subqueries:
 
 ```cypher
 MATCH (p:Person)
@@ -364,22 +364,22 @@ RETURN p,
 ORDER BY p.createdAt DESC, p.id ASC;
 ```
 
-Mỗi subquery trả một record tổng hợp cho một `Person`; các nhánh không nhân số dòng của nhau. SDN nhận một record chứa root và từng collection relationship/node, do đó có thể hydrate các association tương ứng.
+Each subquery returns one aggregated record per `Person`; the branches do not multiply each other's rows. SDN receives a single record holding the root and each relationship/node collection, allowing it to hydrate the respective associations.
 
-`collect(DISTINCT value)` có thể hữu ích nếu một nhánh tự tạo ra dòng trùng, nhưng không nên dùng nó để che giấu query có cấu trúc sai. Hãy xác định vì sao mỗi relationship bị lặp và ưu tiên tách nhánh tổng hợp độc lập. `DISTINCT` trên relationship vẫn giữ các relationship khác nhau, nhưng nó không sửa được việc phân trang đã xảy ra trên dòng nhân bản trước đó.
+`collect(DISTINCT value)` can help if a single branch produces duplicates on its own, but it should not be used to mask a structurally flawed query. Identify why relationships repeat and prefer splitting independent aggregations into separate branches. `DISTINCT` on relationships preserves distinct relationships, yet cannot undo pagination that already occurred over multiplied rows earlier.
 
-## 10. Giới hạn kích thước graph được hydrate
+## 10. Bounding the Size of the Hydrated Graph
 
-Phân trang root entity chỉ giới hạn số người trong trang. Nó không giới hạn số relationship của mỗi người. Nếu một `Person` có hàng trăm nghìn đơn hàng, `collect()` toàn bộ đơn hàng vẫn tạo record rất lớn dù trang chỉ có 10 người.
+Paginating root entities only limits the number of people per page. It does not limit how many relationships each person has. If a `Person` has hundreds of thousands of orders, `collect()`ing all orders still builds a massive record even when the page size is 10.
 
-Hãy chọn dữ liệu theo nhu cầu màn hình hoặc use case:
+Select data based on what the screen or use case requires:
 
-- Nếu màn hình chỉ cần số lượng đơn, trả `count(o)` dưới dạng DTO thay vì hydrate toàn bộ `Order`.
-- Nếu chỉ cần vài đơn gần nhất, dùng subquery có `ORDER BY` và `LIMIT` riêng cho từng root.
-- Nếu cần danh sách đơn đầy đủ, phân trang `Order` trong một endpoint hoặc repository riêng.
-- Nếu cần graph đầy đủ cho một thao tác domain, tải graph trong một use case cụ thể thay vì dùng query list tổng quát.
+- If the screen only needs order counts, return `count(o)` as a DTO rather than hydrating every `Order`.
+- If only the most recent few orders are needed, use a subquery with `ORDER BY` and `LIMIT` per root.
+- If a full order list is needed, paginate `Order` in a dedicated endpoint or repository.
+- If a full graph is needed for a domain operation, load it in that specific use case instead of a general list query.
 
-Ví dụ trả số đơn theo từng người:
+Example returning order count per person:
 
 ```cypher
 MATCH (p:Person)
@@ -398,25 +398,25 @@ RETURN p.id AS personId,
 ORDER BY p.createdAt DESC, p.id ASC;
 ```
 
-Kết quả này phù hợp với DTO/read model, không phải entity `Person` đầy đủ. Nếu muốn SDN hydrate relationship collection, hãy trả root node cùng các relationship và node tương ứng như các ví dụ trước.
+This output fits a DTO/read model, not a full `Person` entity. If you want SDN to hydrate relationship collections, return the root node together with the corresponding relationships and nodes as shown earlier.
 
-## 11. Thứ tự ổn định và offset pagination
+## 11. Deterministic Ordering and Offset Pagination
 
-Một query phân trang cần thứ tự xác định. Nếu chỉ `ORDER BY p.createdAt DESC` mà nhiều người có cùng timestamp, thứ tự giữa họ không được bảo đảm. Khi chuyển từ trang này sang trang khác, một node có thể đổi vị trí và xuất hiện lặp hoặc bị bỏ qua.
+A paginated query needs deterministic ordering. If you only specify `ORDER BY p.createdAt DESC` and multiple people share the same timestamp, their relative order is not guaranteed. Moving from page to page, a node may shift positions and appear twice or be skipped.
 
-Thêm một khóa duy nhất làm tie-breaker:
+Add a unique key as a tie-breaker:
 
 ```cypher
 ORDER BY p.createdAt DESC, p.id ASC
 ```
 
-Nếu `id` là property nghiệp vụ duy nhất của `Person`, nó tạo thứ tự toàn phần ổn định. Hãy bảo đảm có uniqueness constraint cho property này nếu domain yêu cầu tính duy nhất.
+If `id` is a unique business property of `Person`, it establishes a stable total order. Ensure a uniqueness constraint exists on that property when uniqueness is required by the domain.
 
-Offset pagination dùng `SKIP`/`LIMIT` dễ tích hợp với `Pageable`, nhưng offset càng lớn thì Neo4j càng phải duyệt và bỏ qua nhiều dòng trước khi trả trang. Với trang rất sâu hoặc dữ liệu thay đổi liên tục, hãy cân nhắc keyset pagination.
+Offset pagination with `SKIP`/`LIMIT` integrates cleanly with `Pageable`, though larger offsets force Neo4j to traverse and discard more rows before returning a page. For very deep pages or rapidly changing data, consider keyset pagination.
 
-### Keyset pagination theo cursor
+### Cursor-Based Keyset Pagination
 
-Với thứ tự `createdAt DESC, id ASC`, cursor lưu timestamp và ID của phần tử cuối trang trước. Trang kế tiếp chỉ lấy các node đứng sau cursor:
+With `createdAt DESC, id ASC` ordering, the cursor stores the timestamp and ID of the last element from the previous page. The next page fetches only nodes after that cursor:
 
 ```cypher
 MATCH (p:Person)
@@ -438,15 +438,15 @@ RETURN p, placedRelationships, orders
 ORDER BY p.createdAt DESC, p.id ASC;
 ```
 
-Trang đầu tiên không có cursor nên dùng query riêng hoặc điều kiện cursor tùy chọn được thiết kế cẩn thận. Keyset không cần `SKIP`, thường ổn định và hiệu quả hơn với tập dữ liệu lớn. Đổi lại, API thường trả `Slice`/cursor thay vì số trang tuyệt đối; client cần gửi lại cursor từ phần tử cuối trang trước.
+The first page has no cursor, so use a separate query or a carefully designed optional cursor condition. Keyset pagination avoids `SKIP` and is typically steadier and faster on large datasets. In return, the API normally returns a `Slice`/cursor rather than absolute page numbers; the client must send back the cursor from the previous page's final item.
 
-Keyset cũng không tự tạo snapshot bất biến giữa nhiều request. Nếu dữ liệu sắp xếp bị sửa trong khi người dùng duyệt, vị trí của record vẫn có thể thay đổi. Dùng trường sort ổn định, bất biến nếu có thể, và xác định rõ nghiệp vụ có chấp nhận thay đổi trong lúc phân trang hay không.
+Keyset pagination also does not create an immutable snapshot across requests. If sorted data is modified while a user pages through, record positions can still shift. Use stable, immutable sort fields where possible and clarify whether mid-pagination edits are acceptable in the business flow.
 
-## 12. Index và cách đo hiệu năng
+## 12. Indexes and Measuring Performance
 
-Phân trang root-first giảm sai lệch kết quả, nhưng query vẫn cần tìm và sắp xếp root node hiệu quả. Hãy tạo index phù hợp với điều kiện lọc và thứ tự truy vấn.
+Root-first pagination fixes result distortion, yet the query still needs to locate and sort root nodes efficiently. Create indexes tailored to your filter predicates and sort order.
 
-Ví dụ index cho `active` và `createdAt`:
+Example index for `active` and `createdAt`:
 
 ```cypher
 CREATE RANGE INDEX person_active_created_idx IF NOT EXISTS
@@ -454,7 +454,7 @@ FOR (p:Person)
 ON (p.active, p.createdAt);
 ```
 
-Nếu `id` là business key, tạo uniqueness constraint riêng:
+If `id` is a business key, create a separate uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -462,39 +462,39 @@ FOR (p:Person)
 REQUIRE p.id IS UNIQUE;
 ```
 
-Index composite có thể hỗ trợ truy vấn theo equality predicate rồi sort/range trên các property phù hợp. Hiệu quả thực tế phụ thuộc thứ tự property trong index, loại predicate, cardinality và phiên bản Neo4j. Đừng tạo index chỉ vì property xuất hiện trong `ORDER BY`; hãy xác minh query plan.
+Composite indexes can support queries with equality predicates followed by sorting/ranges on matching properties. Actual effectiveness depends on property order in the index, predicate types, cardinality, and Neo4j version. Do not create an index merely because a property appears in `ORDER BY`; verify with the query plan.
 
-Đo query bằng `EXPLAIN` để xem kế hoạch thực thi và `PROFILE` trong môi trường phù hợp để quan sát số row, DB hits và operator thực tế. Kiểm tra:
+Inspect queries with `EXPLAIN` to view the execution plan and `PROFILE` in an appropriate environment to observe actual rows, DB hits, and operators. Verify:
 
-- Root node có được tìm bằng index/constraint phù hợp không.
-- `SKIP`/`LIMIT` có áp dụng trước khi mở rộng collection không.
-- Có operator tạo nhiều dòng do Cartesian product không.
-- Số record cuối cùng có bằng số root entity trong trang không.
-- Các subquery có chỉ tải relationship cần thiết không.
-- Count query có quét relationship không cần thiết hoặc đếm nhầm child node không.
+- Root nodes are located using appropriate indexes/constraints.
+- `SKIP`/`LIMIT` are applied before expanding collections.
+- No operators multiply rows via Cartesian products.
+- Final record count equals the number of root entities on the page.
+- Subqueries load only required relationships.
+- The count query does not scan unnecessary relationships or mistakenly count child nodes.
 
-Đừng chỉ đo thời gian query trên graph rất nhỏ. Hãy dùng dữ liệu có phân bố fan-out thực tế, bao gồm root có rất nhiều relationship và các root không có relationship.
+Do not benchmark queries solely on tiny graphs. Use datasets with realistic fan-out distributions, including roots with very many relationships and roots with none.
 
-## 13. Kiểm thử tính đúng của phân trang
+## 13. Testing Pagination Correctness
 
-Một kiểm thử hữu ích nên tạo dữ liệu có số lượng relationship không đồng đều, chẳng hạn:
+A useful test should construct data with uneven relationship counts, such as:
 
-- `P-01` có 5 đơn hàng.
-- `P-02` có 1 đơn hàng.
-- `P-03` không có đơn hàng.
-- `P-04` có 3 đơn hàng.
+- `P-01` has 5 orders.
+- `P-02` has 1 order.
+- `P-03` has 0 orders.
+- `P-04` has 3 orders.
 
-Với page size bằng 2, kiểm tra:
+With page size 2, verify:
 
-1. Mỗi trang chứa tối đa hai `Person` khác nhau.
-2. Không có `Person` xuất hiện lặp giữa các trang khi dữ liệu không đổi.
-3. `totalElements` bằng số `Person` thỏa điều kiện, không phải tổng số đơn hàng.
-4. `Person` có nhiều đơn vẫn có đủ relationship/node cần hydrate trong trang.
-5. `Person` không có đơn vẫn xuất hiện nếu query dùng `OPTIONAL MATCH` và nghiệp vụ cho phép.
-6. Các relationship không bị lặp do Cartesian product giữa hai collection độc lập.
-7. Thứ tự trang ổn định khi nhiều `Person` có cùng `createdAt`.
+1. Each page contains at most two distinct `Person` entities.
+2. No `Person` repeats across pages when data is unchanged.
+3. `totalElements` equals the number of matching `Person` entities, not total orders.
+4. A `Person` with many orders still receives all needed relationships/nodes hydrated on its page.
+5. A `Person` with no orders still appears when using `OPTIONAL MATCH` and permitted by business rules.
+6. Relationships are not duplicated by a Cartesian product across two independent collections.
+7. Page ordering remains stable when multiple `Person` nodes share `createdAt`.
 
-Ví dụ assertion với repository:
+Example repository assertion:
 
 ```java
 import java.util.Set;
@@ -527,43 +527,43 @@ Set<String> secondIds = secondPage.getContent().stream()
 assertThat(firstIds).doesNotContainAnyElementsOf(secondIds);
 ```
 
-Đây là đoạn minh họa cho test có database fixture cố định; cần bổ sung imports và setup dữ liệu của project. Nếu dữ liệu được cập nhật giữa hai request trang, offset pagination có thể dịch chuyển kết quả; test tính duy nhất giữa trang nên chạy trên dataset không đổi.
+This snippet illustrates a test with a fixed database fixture; add your project's imports and data setup. If data is updated between two page requests, offset pagination can shift results; cross-page uniqueness tests should run against an unchanged dataset.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Một `Person` xuất hiện nhiều lần trong một trang | `SKIP`/`LIMIT` chạy sau `MATCH` collection relationship | Phân trang root node trước khi mở rộng relationship |
-| Relationship của một người bị chia giữa hai trang | Mỗi relationship tạo một record trước khi phân trang | Dùng `collect()` để trả một record cho mỗi root |
-| `totalElements` lớn hơn số người thực tế | Count query đếm dòng join hoặc child node | Đếm `count(p)` khi mỗi root một dòng hoặc `count(DISTINCT p)` |
-| Root node không có relationship biến mất | Dùng `MATCH` bắt buộc với collection | Dùng `OPTIONAL MATCH` nếu cần giữ root không có child |
-| Relationship bị lặp nhiều lần trong collection | Nhiều collection được mở rộng trong cùng query tạo Cartesian product | Tách từng nhánh bằng correlated subquery và tổng hợp riêng |
-| `Page` báo tổng số sai | `countQuery` không có cùng điều kiện lọc với query nội dung | Đồng bộ predicate và đếm root entity |
-| Custom `Slice` không phân trang | Query thiếu `$skip` hoặc `$limit` | Đưa cả hai tham số vào Cypher |
-| Trang thay đổi thứ tự giữa các lần gọi | `ORDER BY` không có tie-breaker duy nhất | Thêm ID ổn định vào cuối thứ tự |
-| Trang sâu ngày càng chậm | Offset lớn với `SKIP` | Cân nhắc keyset pagination |
-| Query trả entity nhưng association rỗng | Chỉ trả root node hoặc query không trả đủ relationship/node | Trả root cùng `collect(relationship)` và `collect(node)` |
-| Hydrate một trang vẫn tốn nhiều bộ nhớ | Mỗi root có quá nhiều child và `collect()` toàn bộ | Trả projection/DTO hoặc phân trang child riêng |
-| Dữ liệu bị ghi mất sau custom query | Dùng entity được hydrate một phần làm đầu vào save | Không dùng partial read model làm write model; tải graph đầy đủ hoặc dùng DTO |
+| Same `Person` appears multiple times on one page | `SKIP`/`LIMIT` runs after `MATCH`ing a collection relationship | Paginate root nodes before expanding relationships |
+| A person's relationships split across two pages | Each relationship emits a separate record prior to pagination | Use `collect()` to emit one record per root |
+| `totalElements` exceeds actual people count | Count query counts joined rows or child nodes | Count `count(p)` when one row per root or `count(DISTINCT p)` |
+| Root nodes with no relationships disappear | Mandatory `MATCH` used on collection | Use `OPTIONAL MATCH` if roots without children should remain |
+| Relationships repeat in collections | Multiple collections expanded in one query causing a Cartesian product | Split branches with correlated subqueries and aggregate separately |
+| `Page` reports wrong total count | `countQuery` filters differ from the content query | Synchronize predicates and count root entities |
+| Custom `Slice` does not paginate | Query missing `$skip` or `$limit` | Include both parameters in Cypher |
+| Page order shifts between calls | `ORDER BY` lacks a unique tie-breaker | Append a stable ID to the sort order |
+| Deep pages get progressively slower | Large offsets with `SKIP` | Consider keyset pagination |
+| Query returns entities with empty associations | Only root node returned or insufficient relationships/nodes returned | Return root along with `collect(relationship)` and `collect(node)` |
+| Hydrating one page still consumes high memory | Roots have huge child counts and `collect()` loads all | Return projections/DTOs or paginate children separately |
+| Data lost after write following custom query | Partially hydrated entity passed to save | Never pass partial read models as write models; load full graph or use DTOs |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao `MATCH (p)-[r]->(o) ... SKIP ... LIMIT ...` phân trang dòng thay vì phân trang `Person`?
-2. Vì sao SDN khuyến nghị một record cho mỗi root node trong custom query?
-3. `RETURN DISTINCT p` giải quyết được vấn đề nào và còn thiếu điều gì để hydrate relationship?
-4. `collect(r)` và `collect(o)` giúp SDN dựng association ra sao?
-5. Vì sao nên lọc root bằng `EXISTS` khi điều kiện chỉ yêu cầu có ít nhất một relationship phù hợp?
-6. Custom `Slice` query cần những tham số phân trang nào?
-7. Vì sao custom `Page` query cần `countQuery` và count query phải đếm root entity?
-8. Cartesian product xuất hiện thế nào khi một root có hai collection relationship?
-9. Correlated subquery giúp tránh nhân dòng giữa các collection như thế nào?
-10. Vì sao cần tie-breaker duy nhất trong `ORDER BY`?
-11. Khi nào nên chuyển từ offset pagination sang keyset pagination?
-12. Vì sao page size nhỏ vẫn có thể tạo kết quả rất lớn nếu mỗi root có quá nhiều relationship?
+1. Why does `MATCH (p)-[r]->(o) ... SKIP ... LIMIT ...` paginate rows instead of `Person` entities?
+2. Why does SDN recommend one record per root node in custom queries?
+3. What problem does `RETURN DISTINCT p` solve, and what does it still lack for relationship hydration?
+4. How do `collect(r)` and `collect(o)` help SDN assemble associations?
+5. Why filter roots with `EXISTS` when the condition only requires at least one matching relationship?
+6. Which pagination parameters does a custom `Slice` query require?
+7. Why does a custom `Page` query need `countQuery`, and why must it count root entities?
+8. How does a Cartesian product occur when one root has two collection relationships?
+9. How do correlated subqueries avoid multiplying rows across collections?
+10. Why is a unique tie-breaker needed in `ORDER BY`?
+11. When should you switch from offset pagination to keyset pagination?
+12. Why can a small page size still produce huge results if each root has too many relationships?
 
-Phân trang đúng trong SDN bắt đầu từ việc xác định root entity là đơn vị của trang. Hãy lọc và sắp xếp root node, áp dụng `SKIP`/`LIMIT`, sau đó mới mở rộng graph và gom relationship/node thành một record cho mỗi root. Dùng `countQuery` để đếm đúng root, `EXISTS` để lọc theo relationship mà không nhân dòng, subquery riêng cho từng collection và thứ tự có tie-breaker ổn định. Với tập dữ liệu lớn hoặc trang sâu, cân nhắc keyset pagination và chỉ hydrate lượng relationship mà use case thực sự cần.
+Correct pagination in SDN begins by treating the root entity as the unit of a page. Filter and sort root nodes, apply `SKIP`/`LIMIT`, and only then expand the graph and collect relationships/nodes into one record per root. Use `countQuery` to count roots accurately, `EXISTS` to filter by relationships without multiplying rows, separate subqueries per collection, and deterministic tie-breakers in sorting. For large datasets or deep pages, consider keyset pagination and hydrate only the relationships the use case truly requires.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 — Custom queries and relationship mapping](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Spring Data Neo4j — FAQ: Pages and Slices in custom queries](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

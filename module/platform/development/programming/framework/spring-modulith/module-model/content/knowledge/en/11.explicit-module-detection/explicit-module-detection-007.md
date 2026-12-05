@@ -1,20 +1,20 @@
-# Phân biệt module được đánh dấu với package thông thường
+# Distinguishing annotated modules from regular packages
 
-Khi sử dụng detection strategy `explicitly-annotated`, Spring Modulith chỉ chọn những package được đánh dấu tường minh làm package gốc của application module. Package được đánh dấu bằng `@ApplicationModule` của Spring Modulith hoặc `@Module` của jMolecules có thể trở thành module; package không được đánh dấu không tự trở thành module chỉ vì nó nằm trực tiếp dưới package gốc ứng dụng.
+When using the `explicitly-annotated` detection strategy, Spring Modulith only selects explicitly annotated packages as application module root packages. A package annotated with Spring Modulith's `@ApplicationModule` or jMolecules' `@Module` can become a module; an unannotated package does not automatically become a module simply because it sits directly under the application root package.
 
-Điều này tạo ra hai khái niệm cần phân biệt: **module được đánh dấu** là một ranh giới kiến trúc mà Spring Modulith quản lý; **package thông thường** chỉ là một phần của cây package Java và không tự có danh tính module. Nếu package thông thường nằm bên trong một module đã được nhận diện, nó thuộc module đó. Nếu nó nằm ngang hàng với các module dưới package gốc và không được đánh dấu, nó không thuộc một application module nào.
+This creates two concepts that need to be distinguished: an **annotated module** is an architectural boundary managed by Spring Modulith; a **regular package** is merely part of the Java package tree and has no module identity of its own. If a regular package lies inside a detected module, it belongs to that module. If it sits alongside modules under the root package and is unannotated, it does not belong to any application module.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, phân biệt đúng hai trường hợp này giúp xác định quyền sở hữu mã nguồn, API công khai và phạm vi mà `ApplicationModules.verify()` có thể kiểm soát.
+In `SPRING_MODULITH_MODULE_MODEL`, distinguishing these two cases properly helps clarify source code ownership, public APIs, and the scope that `ApplicationModules.verify()` can enforce.
 
-## 1. Nhắc lại chiến lược `explicitly-annotated`
+## 1. Recap of the `explicitly-annotated` strategy
 
-Để chỉ nhận diện những package được đánh dấu, cấu hình:
+To detect only annotated packages, configure:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Hoặc trong `application.yml`:
+Or in `application.yml`:
 
 ```yaml
 spring:
@@ -22,33 +22,33 @@ spring:
     detection-strategy: explicitly-annotated
 ```
 
-Với chiến lược này, Spring Modulith tìm các package có metadata module phù hợp. Hai annotation được hỗ trợ là:
+With this strategy, Spring Modulith searches for packages with matching module metadata. The two supported annotations are:
 
-- `org.springframework.modulith.ApplicationModule` — annotation của Spring Modulith, có thể khai báo thêm metadata như `displayName`, `type` và `allowedDependencies`.
-- `org.jmolecules.ddd.annotation.Module` — annotation module thuộc jMolecules DDD.
+- `org.springframework.modulith.ApplicationModule` — Spring Modulith's annotation, which can declare additional metadata such as `displayName`, `type`, and `allowedDependencies`.
+- `org.jmolecules.ddd.annotation.Module` — the module annotation from jMolecules DDD.
 
-Các package con trực tiếp không được đánh dấu sẽ không tự động trở thành module như khi dùng chiến lược mặc định `direct-sub-packages`.
+Unannotated direct sub-packages will not automatically become modules as they do when using the default `direct-sub-packages` strategy.
 
-## 2. Module được đánh dấu là gì?
+## 2. What is an annotated module?
 
-Module được đánh dấu là package được chọn làm package gốc của application module nhờ annotation module. Với Java, cách phổ biến là đặt annotation trong `package-info.java` của package đó.
+An annotated module is a package selected as the root package of an application module via a module annotation. In Java, the common approach is placing the annotation in that package's `package-info.java`.
 
-Ví dụ, đánh dấu module `inventory`:
+For example, annotating the `inventory` module:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.example.shop.inventory;
 ```
 
-Vị trí file:
+File location:
 
 ```text
 src/main/java/com/example/shop/inventory/package-info.java
 ```
 
-Với cấu hình `explicitly-annotated`, package `com.example.shop.inventory` được nhận diện thành module có logical name mặc định là `inventory`. Module đó có ranh giới riêng để Spring Modulith phân tích API, package nội bộ và dependency.
+With the `explicitly-annotated` configuration, the `com.example.shop.inventory` package is detected as a module with the default logical name `inventory`. That module has its own boundary for Spring Modulith to analyze APIs, internal packages, and dependencies.
 
-Bạn cũng có thể khai báo metadata trên annotation:
+You can also declare metadata on the annotation:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -58,17 +58,17 @@ Bạn cũng có thể khai báo metadata trên annotation:
 package com.example.shop.inventory;
 ```
 
-Trong trường hợp này, `inventory` vẫn là module được đánh dấu; `displayName` cung cấp tên hiển thị, còn `allowedDependencies` mô tả các module mà `inventory` được phép phụ thuộc khi áp dụng whitelist.
+In this case, `inventory` is still an annotated module; `displayName` supplies a display name, while `allowedDependencies` describes the modules `inventory` is allowed to depend on when applying the whitelist.
 
-## 3. Package thông thường là gì?
+## 3. What is a regular package?
 
-Package thông thường là package không được chọn làm package gốc module bởi detection strategy hiện tại. Với `explicitly-annotated`, có hai tình huống phổ biến.
+A regular package is a package not selected as a module root package by the current detection strategy. Under `explicitly-annotated`, there are two common situations.
 
-**Package thông thường nằm bên trong một module đã đánh dấu.** Ví dụ `com.example.shop.inventory.internal` không có annotation module riêng. Nó vẫn thuộc module `inventory`, vì nó nằm trong cây package của module đó và không tạo một ranh giới module mới.
+**A regular package lying inside an annotated module.** For example, `com.example.shop.inventory.internal` does not have its own module annotation. It still belongs to the `inventory` module, because it lies within that module's package tree and does not create a new module boundary.
 
-**Package thông thường nằm ngang hàng với các module dưới root package.** Ví dụ `com.example.shop.common` không được đánh dấu trong khi `inventory` và `order` được đánh dấu. `common` không trở thành module độc lập và cũng không tự thuộc module `inventory` hoặc `order`; đó là code không được gán vào application module.
+**A regular package lying alongside modules under the root package.** For example, `com.example.shop.common` is unannotated while `inventory` and `order` are annotated. `common` does not become an independent module, nor does it belong to `inventory` or `order`; it is code not assigned to any application module.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 com.example.shop
@@ -76,116 +76,116 @@ com.example.shop
 ├── inventory                         // @ApplicationModule
 │   ├── package-info.java
 │   ├── InventoryManagement.java
-│   └── internal                      // package thông thường thuộc inventory
+│   └── internal                      // regular package belonging to inventory
 │       └── InventoryRepository.java
 ├── order                             // @ApplicationModule
 │   ├── package-info.java
 │   └── OrderManagement.java
-└── common                            // package thông thường, không được gán module
+└── common                            // regular package, not assigned to a module
     └── DateTimeProvider.java
 ```
 
-Kết quả có thể tóm tắt như sau:
+The outcome can be summarized as follows:
 
-| Package | Có annotation module? | Vai trò với `explicitly-annotated` |
+| Package | Has module annotation? | Role under `explicitly-annotated` |
 |---|---:|---|
-| `com.example.shop.inventory` | Có | Module `inventory` |
-| `com.example.shop.inventory.internal` | Không | Package nội bộ thuộc `inventory` |
-| `com.example.shop.order` | Có | Module `order` |
-| `com.example.shop.common` | Không | Package không được gán vào module |
+| `com.example.shop.inventory` | Yes | `inventory` module |
+| `com.example.shop.inventory.internal` | No | Internal package belonging to `inventory` |
+| `com.example.shop.order` | Yes | `order` module |
+| `com.example.shop.common` | No | Package not assigned to a module |
 
-Điểm mấu chốt: package thông thường không tự trở thành module, nhưng vẫn có thể chứa lớp Java và được các phần khác của ứng dụng sử dụng theo các quy tắc tương ứng.
+The key point: a regular package does not automatically become a module, yet it can still contain Java classes and be used by other parts of the application according to the corresponding rules.
 
-## 4. Cây package và quyền sở hữu module
+## 4. Package tree and module ownership
 
-Hãy xem module được đánh dấu như một ranh giới sở hữu. Các package con nằm dưới module đó thuộc cây package của module, trừ khi một package con được đánh dấu riêng để tạo nested application module theo phiên bản Spring Modulith hỗ trợ.
+Think of an annotated module as an ownership boundary. Sub-packages underneath that module belong to the module's package tree, unless a sub-package is annotated separately to create a nested application module where supported by the Spring Modulith version.
 
 ```mermaid
 flowchart TD
     Root["com.example.shop"]
     Root --> Inventory["inventory\n@ApplicationModule"]
     Root --> Order["order\n@ApplicationModule"]
-    Root --> Common["common\npackage thường"]
-    Inventory --> Internal["inventory.internal\npackage thường thuộc inventory"]
-    Inventory --> Spi["inventory.spi\n@NamedInterface (nếu được khai báo)"]
+    Root --> Common["common\nregular package"]
+    Inventory --> Internal["inventory.internal\nregular package in inventory"]
+    Inventory --> Spi["inventory.spi\n@NamedInterface (if declared)"]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-- `inventory` và `order` là các module riêng vì được đánh dấu.
-- `inventory.internal` là package nội bộ của `inventory`, không phải module mới.
-- `inventory.spi` cũng thuộc module `inventory`; nếu được đánh dấu `@NamedInterface`, nó trở thành một nhóm API được expose chứ không phải module độc lập.
-- `common` không được gán vào module nào vì nó nằm ngoài các package module được đánh dấu.
+- `inventory` and `order` are separate modules because they are annotated.
+- `inventory.internal` is an internal package of `inventory`, not a new module.
+- `inventory.spi` also belongs to the `inventory` module; if annotated with `@NamedInterface`, it becomes an exposed API group rather than an independent module.
+- `common` is not assigned to any module because it lies outside the annotated module packages.
 
-## 5. Package không được gán vào module có ý nghĩa gì?
+## 5. What does a package unassigned to any module mean?
 
-Một package không được gán vào module vẫn là code Java bình thường trên classpath. Tuy nhiên, nó không có ranh giới module riêng để Spring Modulith áp dụng các quy tắc encapsulation như với một application module.
+A package not assigned to any module is still ordinary Java code on the classpath. However, it has no separate module boundary for Spring Modulith to enforce encapsulation rules on as it does for an application module.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Module có thể tham chiếu code không được gán vào module. Tài liệu Spring Modulith mô tả rằng khi module khai báo `allowedDependencies`, code của module đó được phép tham chiếu module được liệt kê và code không thuộc module nào.
-2. Code không được gán vào module không có API package hoặc internal package theo mô hình module. Nếu nhiều module cùng sử dụng nó, trách nhiệm và mức ổn định của hợp đồng cần được quản lý bằng quy ước thiết kế khác.
+1. Modules can reference code not assigned to any module. Spring Modulith documentation states that when a module declares `allowedDependencies`, that module's code is permitted to reference the listed modules as well as code belonging to no module.
+2. Code not assigned to a module has no API package or internal package in the module model. If multiple modules use it, ownership and contract stability must be governed by other design conventions.
 
-Vì vậy, không nên đặt tùy tiện các kiểu nghiệp vụ quan trọng trong package ngang hàng không được đánh dấu rồi xem chúng như một module dùng chung. Nếu `common` có trách nhiệm nghiệp vụ độc lập, hãy đánh dấu nó thành module và công bố API rõ ràng. Nếu nó chỉ chứa tiện ích kỹ thuật nhỏ, hãy cân nhắc đặt nó trong module sở hữu hoặc giữ phạm vi sử dụng thật hẹp.
+Therefore, do not arbitrarily place important business types in an unannotated sibling package and treat them as a shared module. If `common` has an independent business responsibility, annotate it as a module and expose a clear API. If it only holds small technical utilities, consider placing it inside an owning module or keeping its usage scope very narrow.
 
-## 6. So sánh với chiến lược `direct-sub-packages`
+## 6. Comparison with the `direct-sub-packages` strategy
 
-Cùng một cây package có thể tạo ra mô hình khác nhau tùy detection strategy.
+The same package tree can produce different models depending on the detection strategy.
 
 ```text
 com.example.shop
 ├── inventory        // @ApplicationModule
 ├── order            // @ApplicationModule
-├── common           // không đánh dấu
-└── configuration    // không đánh dấu
+├── common           // not annotated
+└── configuration    // not annotated
 ```
 
 | Package | `direct-sub-packages` | `explicitly-annotated` |
 |---|---|---|
-| `inventory` | Module do nằm trực tiếp dưới root | Module do có annotation |
-| `order` | Module do nằm trực tiếp dưới root | Module do có annotation |
-| `common` | Module do nằm trực tiếp dưới root | Không phải module vì không được đánh dấu |
-| `configuration` | Module do nằm trực tiếp dưới root | Không phải module vì không được đánh dấu |
+| `inventory` | Module because it is directly under root | Module because it has an annotation |
+| `order` | Module because it is directly under root | Module because it has an annotation |
+| `common` | Module because it is directly under root | Not a module because it is unannotated |
+| `configuration` | Module because it is directly under root | Not a module because it is unannotated |
 
-Sự khác biệt nằm ở điều kiện chọn package gốc module. Với `direct-sub-packages`, vị trí package quyết định. Với `explicitly-annotated`, annotation module quyết định.
+The difference lies in the condition for selecting module root packages. With `direct-sub-packages`, package location decides. With `explicitly-annotated`, the module annotation decides.
 
-## 7. Dùng `@Module` của jMolecules
+## 7. Using jMolecules' `@Module`
 
-Ngoài annotation của Spring Modulith, package cũng có thể được đánh dấu bằng `@Module` của jMolecules:
+Besides Spring Modulith's annotation, a package can also be marked with jMolecules' `@Module`:
 
 ```java
 @org.jmolecules.ddd.annotation.Module
 package com.example.shop.customer;
 ```
 
-Khi cấu hình `explicitly-annotated`, package này được xem là package gốc module. Annotation thuộc artifact `org.jmolecules:jmolecules-ddd`; dự án cần dependency đó nếu sử dụng cách đánh dấu này.
+When configured with `explicitly-annotated`, this package is treated as a module root package. The annotation belongs to the `org.jmolecules:jmolecules-ddd` artifact; the project needs that dependency if using this annotation style.
 
-`@Module` của jMolecules là từ vựng DDD tổng quát. `@ApplicationModule` của Spring Modulith phù hợp khi cần khai báo thêm metadata riêng của Spring Modulith, ví dụ `allowedDependencies`, `displayName` hoặc `type`.
+jMolecules' `@Module` is a general DDD vocabulary. Spring Modulith's `@ApplicationModule` is suitable when you need to declare additional Spring Modulith-specific metadata, such as `allowedDependencies`, `displayName`, or `type`.
 
-## 8. Nested application module khác package thường
+## 8. Nested application modules differ from regular packages
 
-Từ Spring Modulith 1.3, có thể tạo nested application module bằng cách đánh dấu package con bên trong một module hiện có. Khi package con không được đánh dấu, nó vẫn thuộc module cha.
+Since Spring Modulith 1.3, you can create nested application modules by annotating a sub-package inside an existing module. When a sub-package is not annotated, it continues to belong to the parent module.
 
-Ví dụ:
+For example:
 
 ```text
 com.example.shop
 └── inventory                         // @ApplicationModule
     ├── package-info.java
     ├── InventoryManagement.java
-    ├── internal                      // package thường thuộc inventory
+    ├── internal                      // regular package belonging to inventory
     └── replenishment                 // @ApplicationModule
         ├── package-info.java
         └── ReplenishmentManagement.java
 ```
 
-Trong ví dụ, `inventory.replenishment` được đánh dấu riêng nên trở thành nested module. `inventory.internal` không được đánh dấu, vì vậy tiếp tục thuộc module cha `inventory`.
+In the example, `inventory.replenishment` is annotated separately so it becomes a nested module. `inventory.internal` is not annotated, so it continues to belong to the parent `inventory` module.
 
-Không nên nhầm `@NamedInterface` với nested module. `@NamedInterface` expose một package như nhóm API của module hiện tại; `@ApplicationModule` trên package con tạo một ranh giới module lồng nhau.
+Do not confuse `@NamedInterface` with a nested module. `@NamedInterface` exposes a package as an API group of the current module; `@ApplicationModule` on a sub-package creates a nested module boundary.
 
-## 9. Kiểm tra module nào được nhận diện
+## 9. Checking which modules are detected
 
-Sau khi bật `explicitly-annotated`, hãy tạo mô hình và in các module được phát hiện:
+After enabling `explicitly-annotated`, build the model and print the detected modules:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -194,7 +194,7 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Nếu muốn xác nhận một module cụ thể tồn tại:
+If you want to confirm a specific module exists:
 
 ```java
 var inventory = modules.getModuleByName("inventory")
@@ -204,17 +204,17 @@ System.out.println(inventory.getIdentifier());
 System.out.println(inventory.getBasePackage());
 ```
 
-Để điều tra một package không xuất hiện như module, hãy xác định:
+To investigate why a package does not appear as a module, determine:
 
-- Package có annotation module được hỗ trợ không?
-- Annotation có nằm đúng package gốc mong muốn không?
-- Package có nằm trong root package mà `ApplicationModules` phân tích không?
-- Package có phải package con bên trong một module khác nên được xem là package thuộc module cha không?
-- Detection strategy có thực sự là `explicitly-annotated` không?
+- Does the package have a supported module annotation?
+- Is the annotation on the exact intended root package?
+- Is the package within the root package analyzed by `ApplicationModules`?
+- Is the package a sub-package inside another module and therefore treated as belonging to the parent module?
+- Is the detection strategy actually set to `explicitly-annotated`?
 
-## 10. Kiểm tra dependency và package không được gán module
+## 10. Verifying dependencies and unassigned packages
 
-Bạn có thể kiểm tra các ranh giới bằng `ApplicationModules.verify()`:
+You can verify boundaries with `ApplicationModules.verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -229,42 +229,42 @@ class ModularityTests {
 }
 ```
 
-Khi module khai báo `allowedDependencies`, Spring Modulith kiểm tra các phụ thuộc tới module khác theo whitelist. Code không được gán vào module nào được xem là code ngoài các module trong mô hình và có thể được module tham chiếu. Vì vậy, việc đặt một lớp vào package `common` không được đánh dấu không tương đương với việc tạo một module `common` có ranh giới và API được kiểm soát.
+When a module declares `allowedDependencies`, Spring Modulith checks dependencies on other modules against the whitelist. Code not assigned to any module is treated as code outside the modules in the model and can be referenced by modules. Therefore, putting a class in an unannotated `common` package is not equivalent to creating a `common` module with enforced boundaries and APIs.
 
-Nếu muốn `common` trở thành một module thực sự, hãy đánh dấu package đó bằng `@ApplicationModule` hoặc jMolecules `@Module`, sau đó xác định API và dependency mà các module khác được phép sử dụng.
+If you want `common` to become a true module, annotate that package with `@ApplicationModule` or jMolecules' `@Module`, then define the APIs and dependencies other modules are allowed to use.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Mọi package con trực tiếp đều là module khi bật `explicitly-annotated` | Chỉ package được đánh dấu bằng annotation module được hỗ trợ mới được chọn. |
-| Package không đánh dấu không chứa code hợp lệ | Nó vẫn là package Java bình thường; chỉ là không có danh tính application module. |
-| Package con `inventory.internal` cần annotation để thuộc `inventory` | Không cần; nó thuộc module cha nếu không được đánh dấu thành nested module. |
-| Package `common` ngang hàng tự thuộc `inventory` | Không; nó không thuộc module nào nếu không nằm dưới module đã nhận diện hoặc không được đánh dấu riêng. |
-| Package không gán module tương đương module dùng chung | Code không gán module không có ranh giới, API và quy tắc phụ thuộc riêng như một application module. |
-| `@NamedInterface` tạo module mới | Nó chỉ expose package như một nhóm API của module sở hữu. |
-| `@Module` và `@ApplicationModule` hoàn toàn giống nhau | Cả hai có thể đánh dấu module cho detection; `@ApplicationModule` còn cung cấp metadata riêng của Spring Modulith. |
+| All direct sub-packages are modules when `explicitly-annotated` is enabled | Only packages annotated with a supported module annotation are selected. |
+| Unannotated packages do not contain valid code | They are still normal Java packages; they simply have no application module identity. |
+| Sub-package `inventory.internal` needs an annotation to belong to `inventory` | Not needed; it belongs to the parent module unless annotated as a nested module. |
+| Sibling package `common` automatically belongs to `inventory` | No; it belongs to no module if it is not under a detected module or annotated separately. |
+| A package unassigned to a module is equivalent to a shared module | Unassigned code lacks the boundaries, APIs, and dependency rules of an application module. |
+| `@NamedInterface` creates a new module | It only exposes a package as an API group of the owning module. |
+| `@Module` and `@ApplicationModule` are completely identical | Both can mark modules for detection; `@ApplicationModule` also provides Spring Modulith-specific metadata. |
 
-## 12. Checklist phân biệt module và package thường
+## 12. Checklist for distinguishing modules and regular packages
 
-- [ ] Kiểm tra detection strategy đang dùng là `explicitly-annotated`.
-- [ ] Xác định package nào được đánh dấu `@ApplicationModule` hoặc jMolecules `@Module`.
-- [ ] Xem các package con không đánh dấu nằm bên trong module nào.
-- [ ] Phân biệt package ngang hàng không được đánh dấu với package nội bộ thuộc module cha.
-- [ ] Không xem package không được gán module là một module dùng chung có ranh giới.
-- [ ] Đánh dấu `common` thành module nếu nó thực sự có trách nhiệm và hợp đồng riêng.
-- [ ] Dùng `@NamedInterface` khi chỉ cần expose một package con.
-- [ ] Dùng `@ApplicationModule` trên package con khi cần nested module và phiên bản hỗ trợ.
-- [ ] Quan sát mô hình bằng `ApplicationModules.of(...).forEach(...)`.
-- [ ] Chạy `ApplicationModules.verify()` để kiểm tra dependency và encapsulation.
+- [ ] Check that the active detection strategy is `explicitly-annotated`.
+- [ ] Identify which packages are annotated with `@ApplicationModule` or jMolecules' `@Module`.
+- [ ] Check which module each unannotated sub-package resides inside.
+- [ ] Distinguish unannotated sibling packages from internal packages belonging to a parent module.
+- [ ] Do not treat a package unassigned to a module as a bounded shared module.
+- [ ] Annotate `common` as a module if it genuinely has its own responsibility and contract.
+- [ ] Use `@NamedInterface` when you only need to expose a sub-package.
+- [ ] Use `@ApplicationModule` on a sub-package when a nested module is needed and supported by your version.
+- [ ] Inspect the model with `ApplicationModules.of(...).forEach(...)`.
+- [ ] Run `ApplicationModules.verify()` to check dependencies and encapsulation.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Với detection strategy `explicitly-annotated`, module được nhận diện là package được đánh dấu tường minh bằng `@ApplicationModule` hoặc jMolecules `@Module`. Package không được đánh dấu không tự trở thành module. Nếu nó nằm dưới package gốc của một module đã nhận diện, nó thuộc module cha; nếu nó nằm ngang hàng dưới root ứng dụng và không được đánh dấu, nó là code không được gán vào module.
+With the `explicitly-annotated` detection strategy, a detected module is a package explicitly annotated with `@ApplicationModule` or jMolecules' `@Module`. An unannotated package does not automatically become a module. If it lies under the root package of a detected module, it belongs to the parent module; if it sits as a sibling under the application root without annotation, it is code unassigned to any module.
 
-Sự phân biệt này giúp nhóm phát triển hiểu rõ phần nào có ranh giới module được Spring Modulith quản lý và phần nào vẫn là package thông thường. Hãy đánh dấu các module có trách nhiệm nghiệp vụ rõ ràng, giữ package triển khai bên trong module sở hữu và quản lý code dùng chung bằng một hợp đồng có chủ đích. Dùng `ApplicationModules` để quan sát mô hình và `verify()` để kiểm tra các phụ thuộc theo ranh giới đã thiết kế.
+This distinction helps the development team clearly understand which parts have module boundaries managed by Spring Modulith and which remain regular packages. Annotate modules with clear business responsibilities, keep implementation packages inside their owning module, and govern shared code with an intentional contract. Use `ApplicationModules` to inspect the model and `verify()` to verify dependencies against the designed boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Application Module Verification](https://docs.spring.io/spring-modulith/reference/verification.html)

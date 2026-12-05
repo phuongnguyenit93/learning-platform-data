@@ -1,24 +1,24 @@
-# Định dạng giá trị cache và tương thích giữa phiên bản ứng dụng
+# Cache Value Formats and Cross-Version Application Compatibility
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **logical cache key**, **physical document ID**, **cache value**, **serialized bytes** và cờ định dạng mà Couchbase Java SDK lưu/trả về.
-2. Giải thích chuỗi **Spring Cache interceptor → CouchbaseCacheManager → CouchbaseCacheConfiguration → Transcoder/Serializer → Couchbase KV**; biết điểm khác biệt với Spring Data entity converter.
-3. Chọn read model DTO phù hợp để cache; tránh lưu entity có CAS, object mutable, object chứa secret hoặc Java type khó giải mã khi ứng dụng nâng cấp.
-4. Nhận biết các thay đổi tương thích và không tương thích của JSON: thêm/xóa/đổi tên field, thay kiểu, `enum`, thời gian, tiền tệ, collection/generic và class package.
-5. Dùng `CouchbaseCacheConfiguration.valueTranscoder(…)` có chủ đích, nhất quán giữa các instance; hiểu phạm vi JSON/nhị phân và rủi ro của Java native serialization.
-6. Thiết kế **schema version** cho cache name, payload và key; lập kế hoạch rolling/blue-green deployment, invalidation, TTL và fallback khi không thể đọc cache entry cũ.
-7. Kiểm thử round-trip với serializer thật, đọc chéo phiên bản cũ/mới, multi-instance, lỗi deserialization, security và thống kê vận hành.
+1. Distinguish **logical cache key**, **physical document ID**, **cache value**, **serialized bytes**, and the format flags stored and returned by the Couchbase Java SDK.
+2. Explain the chain **Spring Cache interceptor → CouchbaseCacheManager → CouchbaseCacheConfiguration → Transcoder/Serializer → Couchbase KV**, and how it differs from Spring Data entity converters.
+3. Choose appropriate read-model DTOs for caching; avoid storing entities carrying CAS, mutable objects, objects containing secrets, or Java types that break decoding across upgrades.
+4. Recognize compatible vs. incompatible JSON changes: adding/removing/renaming fields, type changes, `enum`, timestamps, monetary amounts, collections/generics, and class packages.
+5. Configure `CouchbaseCacheConfiguration.valueTranscoder(...)` intentionally and consistently across instances; understand JSON/binary tradeoffs and the risks of Java native serialization.
+6. Design **schema versions** for cache names, payloads, and keys; plan rolling/blue-green deployments, invalidation, TTLs, and fallbacks when older cache entries cannot be read.
+7. Test round-trips with the real serializer, cross-version reads between old and new releases, multi-instance behavior, deserialization errors, security, and operational telemetry.
 
-**Bối cảnh:** Module `SPRING_DATA_COUCHBASE` dạy document mapping, repository, `CouchbaseTemplate` và SQL++, cùng thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, transaction và API reactive. Trong chương **Bộ nhớ đệm**, ta dùng Spring Cache abstraction để lưu **kết quả tính toán/đọc dữ liệu** trên Couchbase. Khi ứng dụng thay đổi, dữ liệu cache có thể sống lâu hơn một process, nên **định dạng giá trị cache là một hợp đồng giữa các phiên bản**, không phải chi tiết nội bộ của class Java hiện tại.
+**Context:** The `SPRING_DATA_COUCHBASE` module teaches document mapping, repositories, `CouchbaseTemplate`, and SQL++, along with bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs. In the **Caching** chapter, we use the Spring Cache abstraction to store **computed or read results** in Couchbase. Because cached entries can outlive a single application process across upgrades, **the cache value format is a cross-version contract**, not a private detail of current Java classes.
 
-> **Nguyên tắc cốt lõi:** Một cache hit chỉ có ích khi entry **đúng danh tính, đọc/giải mã được, đúng quyền truy cập và còn có giá trị nghiệp vụ**. Cache entry không phải nguồn sự thật: khi schema không tương thích, cách an toàn thường là dùng cache name/version mới và tái tạo từ nguồn, thay vì ép dữ liệu cũ thành object sai kiểu.
+> **Core principle:** A cache hit is only useful when the entry **has the right identity, decodes cleanly, passes authorization, and remains valid for business use**. Cache entries are not the source of truth: when schemas diverge incompatibly, the safest path is a new cache name/version recomputed from source rather than coercing old bytes into the wrong type.
 
-## 1. Cache entry có cả định danh và giá trị
+## 1. A Cache Entry Has Both Identity and Value
 
-Giả sử một dịch vụ danh mục lưu sản phẩm nguồn:
+Suppose a catalog service stores source products in:
 
 ```text
 Bucket: appdata
@@ -27,7 +27,7 @@ Collection: products
 Source ID: product::tenant-42::P1001
 ```
 
-Method `getCard("tenant-42", "P1001")` trả về DTO:
+Method `getCard("tenant-42", "P1001")` returns a DTO:
 
 ```java
 public record ProductCardV1(
@@ -37,7 +37,7 @@ public record ProductCardV1(
 }
 ```
 
-Spring Cache sử dụng:
+Spring Cache applies:
 
 ```java
 @Cacheable(
@@ -45,37 +45,37 @@ Spring Cache sử dụng:
     key = "#p0 + '::' + #p1")
 public ProductCardV1 getCard(
         String tenantId, String sku) {
-    // Đọc nguồn, map sang DTO.
+    // Read source, map to DTO.
     return loadFromSource(tenantId, sku);
 }
 ```
 
-Couchbase-backed cache có thể đặt bản sao trong `appdata.cache.entries`. Entry này có:
+A Couchbase-backed cache can store this copy in `appdata.cache.entries`. That entry comprises:
 
-| Thành phần | Ví dụ | Ai quyết định? |
+| Component | Example | Who Determines It? |
 | --- | --- | --- |
-| Cache name | `catalog.product-card.v1` | Kiến trúc read model |
-| Logical key | `tenant-42::P1001` | SpEL/`KeyGenerator` |
-| Physical ID | `catalog.product-card.v1::tenant-42::P1001` | Cache provider, prefix và key conversion |
+| Cache name | `catalog.product-card.v1` | Read model architecture |
+| Logical key | `tenant-42::P1001` | SpEL / `KeyGenerator` |
+| Physical ID | `catalog.product-card.v1::tenant-42::P1001` | Cache provider, prefix, and key conversion |
 | Value object | `ProductCardV1` | Application service |
-| Encoded bytes | JSON hoặc định dạng nhị phân | `Transcoder`/serializer được chọn |
-| Common flags | Đánh dấu JSON/binary/non-JSON | SDK transcoder |
-| Expiry | Ví dụ 5 phút | Cache configuration + Couchbase expiry policy |
-| Source CAS | CAS ở document `catalog.products` | Couchbase source document, **không tự đi kèm cache entry** |
+| Encoded bytes | JSON or binary format | Configured `Transcoder`/serializer |
+| Common flags | Marks JSON/binary/non-JSON | SDK transcoder |
+| Expiry | e.g., 5 minutes | Cache configuration + Couchbase expiry policy |
+| Source CAS | CAS on the `catalog.products` document | Couchbase source document, **not automatically included in cache entries** |
 
-**Không đánh đồng:** `@Document`/`@Field`/`@Version` là metadata dùng khi Spring Data ánh xạ **entity nguồn**. Spring Cache value không mặc nhiên được mapping bằng đúng converter của repository. Ngay cả khi cả hai cùng nằm trong một Couchbase cluster, chúng có thể dùng các serialization pipeline khác nhau.
+**Do not conflate them:** `@Document`/`@Field`/`@Version` are metadata used by Spring Data when mapping **source entities**. Spring Cache values are not automatically mapped by your repository's entity converter. Even inside the same Couchbase cluster, they can use distinct serialization pipelines.
 
-### 1.1. Một cache hit không nhất thiết là một JSON object dễ xem
+### 1.1. A Cache Hit Is Not Necessarily a Human-Readable JSON Object
 
-Couchbase Server có thể lưu giá trị JSON và cả non-JSON/binary. Trình quản trị database có thể hiển thị một số giá trị JSON ở giao diện, nhưng điều đó không bảo đảm mọi cache entry đọc được như document JSON hay có cùng layout với `ProductDocument`.
+Couchbase Server can store both JSON and non-JSON/binary values. The database UI may display JSON entries neatly, yet that does not guarantee every cache entry is readable as a JSON document or shares the layout of `ProductDocument`.
 
-Đặc biệt, dữ liệu được ghi với custom `Transcoder` có thể mang cờ định dạng khác. Không đọc một cache entry bằng SDK raw rồi tùy tiện `contentAs(ProductDocument.class)`, hoặc sửa JSON của cache entry bằng repository nghiệp vụ.
+In particular, entries written with a custom `Transcoder` can carry different format flags. Never read a cache entry with the raw SDK and blindly call `contentAs(ProductDocument.class)`, or edit cache entries through a business repository.
 
-### 1.2. Sơ đồ encoding và decoding
+### 1.2. Encoding and Decoding Diagram
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng gọi @Cacheable"] --> B["Spring CacheInterceptor"]
+    A["App invokes @Cacheable"] --> B["Spring CacheInterceptor"]
     B --> C["CacheManager.getCache(name)"]
     C --> D["CouchbaseCache"]
     D --> E["Key conversion + cache-name prefix"]
@@ -83,31 +83,31 @@ flowchart TD
     F --> G["Bytes + common flags"]
     G --> H["Transcoder"]
     H --> I["Java object / DTO"]
-    I --> J{"Đọc được, đúng schema?"}
-    J -- "Có" --> K["Trả cached result"]
-    J -- "Không" --> L["Xử lý decode error / version policy"]
-    L --> M["Có kiểm soát: evict/reload từ nguồn"]
+    I --> J{"Decodable and valid schema?"}
+    J -- "Yes" --> K["Return cached result"]
+    J -- "No" --> L["Handle decode error / version policy"]
+    L --> M["Controlled: evict/reload from source"]
 ```
 
-Cần tách **cache miss** (không có entry) khỏi **deserialization failure** (entry tồn tại nhưng không đọc thành object mong muốn). Trường hợp thứ hai là lỗi compatibility hoặc dữ liệu, không nên được âm thầm giả dạng 404 nghiệp vụ.
+Always separate a **cache miss** (no entry exists) from a **deserialization failure** (an entry exists but fails decoding into the expected object). The latter indicates a compatibility or data issue and should never be silently masked as a business 404.
 
-## 2. Key conversion khác value transcoding
+## 2. Key Conversion vs. Value Transcoding
 
-`CouchbaseCacheConfiguration` có hai nhóm tùy chọn riêng:
+`CouchbaseCacheConfiguration` separates two distinct option groups:
 
-| Nhóm | API / thành phần | Trách nhiệm |
+| Group | API / Component | Responsibility |
 | --- | --- | --- |
-| **Key** | `getConversionService()`, default converters, `prefixCacheNameWith(…)`, `computePrefixWith(…)` | Tạo physical document ID từ logical key và cache name |
-| **Value** | `getValueTranscoder()`, `valueTranscoder(Transcoder)` | Mã hóa/giải mã **value bytes và format flags** |
-| **Keyspace** | `collection("entries")`, factory scope | Địa chỉ collection chứa cache entry |
-| **Expiry** | `entryExpiry(Duration)` | Thời hạn tồn tại của cache entry |
-| **Null** | `disableCachingNullValues()` | Có cho cache null hay không |
+| **Key** | `getConversionService()`, default converters, `prefixCacheNameWith(...)`, `computePrefixWith(...)` | Builds the physical document ID from logical key and cache name |
+| **Value** | `getValueTranscoder()`, `valueTranscoder(Transcoder)` | Encodes/decodes **value bytes and format flags** |
+| **Keyspace** | `collection("entries")`, factory scope | Target collection storing cache entries |
+| **Expiry** | `entryExpiry(Duration)` | Cache entry retention window |
+| **Null** | `disableCachingNullValues()` | Whether null values may be cached |
 
-Javadoc Spring Data Couchbase nêu default key converters cho `String` và `SimpleKey`. Nhưng converter cho key **không phải** serializer của DTO. Đổi format key có thể tạo miss hàng loạt; đổi value transcoder có thể tạo lỗi decode ngay với **cùng key**.
+Spring Data Couchbase Javadoc documents default key converters for `String` and `SimpleKey`. However, key converters are **not** DTO value serializers. Changing key formatting causes mass misses; changing value transcoders causes decode errors on the **exact same key**.
 
-### 2.1. Spring Data entity converter không phải cache transcoder
+### 2.1. Spring Data Entity Converters Are Not Cache Transcoders
 
-Một entity có mapping:
+Consider a mapped entity:
 
 ```java
 @Document
@@ -126,13 +126,13 @@ public class ProductDocument {
 }
 ```
 
-Khi lưu bằng repository/Template, Spring Data dùng mapping cho `display_name`, ID và CAS. Nhưng khi service cache một `ProductCardV1`, phải xác nhận cache transcoder/serializer **thực sự** ghi tên trường nào; không suy đoán annotation `@Field("display_name")` trên entity nguồn sẽ điều khiển JSON của DTO cache.
+When saving via repository/Template, Spring Data honors `@Field("display_name")`, ID mapping, and CAS. When caching `ProductCardV1`, verify which field names the cache transcoder/serializer **actually** writes; never assume `@Field("display_name")` on the source entity controls the cached DTO's JSON.
 
-Ngược lại, `@JsonProperty("title")` trên DTO (khi dùng Jackson) ảnh hưởng Jackson JSON serialization; nó không tự đổi schema document nguồn hay CAS.
+Conversely, `@JsonProperty("title")` on a DTO (with Jackson) controls Jackson JSON serialization without changing the source document schema or CAS.
 
-### 2.2. Generic types cần kiểm thử riêng
+### 2.2. Generic Return Types Require Dedicated Testing
 
-Một method có thể trả:
+A method might return:
 
 ```java
 List<ProductCardV1>
@@ -141,50 +141,50 @@ Optional<ProductCardV1>
 Page<ProductCardV1>
 ```
 
-Khi biên dịch, Java type erasure làm mất một số thông tin generic ở runtime. Một serializer có thể đọc lại `List<Map>` thay vì `List<ProductCardV1>` nếu không có type metadata hoặc target type đủ rõ. Đừng nghĩ `List<ProductCardV1>` tự được round-trip chính xác chỉ vì cache put không báo lỗi.
+At compile time, Java type erasure removes generic parameters at runtime. Without sufficient type metadata or an explicit target type, a serializer may decode `List<Map>` instead of `List<ProductCardV1>`. Never assume `List<ProductCardV1>` round-trips cleanly merely because `put` succeeded without errors.
 
-Ưu tiên một **wrapper DTO có type ổn định**, ví dụ `ProductCardPageV2` chứa danh sách và thông tin paging, thay vì cache nguyên đối tượng framework `PageImpl` với những field nội bộ có thể khác giữa phiên bản.
+Prefer a **stable typed wrapper DTO**, such as `ProductCardPageV2` holding the list and pagination metadata, instead of caching framework types like `PageImpl` whose internal fields can shift across framework versions.
 
-## 3. Transcoder/serializer của Couchbase Java SDK
+## 3. Couchbase Java SDK Transcoders and Serializers
 
-Couchbase Java SDK dùng `Transcoder` để chuyển object thành `byte[]` và common flags khi gửi KV, và để dựng object khi nhận lại. Với JSON, transcoder thường gọi `JsonSerializer` bên dưới.
+The Couchbase Java SDK uses a `Transcoder` to convert objects to `byte[]` plus common flags on KV writes, and back into objects on reads. For JSON, transcoders typically delegate to an underlying `JsonSerializer`.
 
-Các loại phổ biến trong SDK:
+Common SDK transcoders:
 
-| Kiểu | Mục đích | Chú ý |
+| Type | Purpose | Notes |
 | --- | --- | --- |
-| `JsonTranscoder` | JSON object/string/number và POJO | Phụ thuộc JSON serializer, Jackson config, kiểu đích khi decode |
-| `RawJsonTranscoder` | Byte hoặc String đã là JSON hợp lệ | Không tự map POJO; caller chịu trách nhiệm nội dung JSON |
-| `RawStringTranscoder` | Giá trị chuỗi dạng non-JSON | Không tương đương JSON string (JSON có dấu ngoặc kép) |
-| `RawBinaryTranscoder` | Dữ liệu binary thô | Không thể tùy tiện query field bằng SQL++ |
-| `SerializableTranscoder` | Java object triển khai `Serializable` | Nhạy với Java class, `serialVersionUID` và rủi ro deserialization |
+| `JsonTranscoder` | JSON objects/strings/numbers and POJOs | Depends on JSON serializer, Jackson config, and target decode type |
+| `RawJsonTranscoder` | Bytes or Strings that are already valid JSON | Does not map POJOs; caller owns JSON content |
+| `RawStringTranscoder` | Non-JSON string values | Not identical to JSON strings (JSON includes quotes) |
+| `RawBinaryTranscoder` | Raw binary payloads | Fields cannot be queried arbitrarily via SQL++ |
+| `SerializableTranscoder` | Java objects implementing `Serializable` | Sensitive to Java classes, `serialVersionUID`, and deserialization risks |
 
-SDK thường có default transcoder JSON ở `ClusterEnvironment`. Tuy nhiên, `CouchbaseCacheConfiguration.valueTranscoder(…)` có thể override cho **cache cụ thể**; khi không override, hành vi thực tế phụ thuộc writer/SDK environment của phiên bản đang chạy.
+The SDK typically defines a default JSON transcoder in `ClusterEnvironment`. However, `CouchbaseCacheConfiguration.valueTranscoder(...)` can override it **per cache**; when left unset, exact behavior depends on the running writer and SDK environment version.
 
-**Không kết luận tất cả cache entry đều JSON hoặc mặc định luôn Java serialization.** Kiểm tra `getValueTranscoder()`, SDK environment, cách writer gọi transcoder và một integration test ghi–đọc thực. Tài liệu SDK phân biệt rõ `JsonTranscoder` với `SerializableTranscoder`; hai wire format không thể trao đổi tùy tiện.
+**Never assume every cache entry is JSON or that Java serialization is always the default.** Inspect `getValueTranscoder()`, your SDK environment, how the writer invokes the transcoder, and run real read–write integration tests. SDK documentation clearly distinguishes `JsonTranscoder` from `SerializableTranscoder`; their wire formats are not interchangeable.
 
-### 3.1. Vì sao thay transcoder gây lỗi cho entry cũ?
+### 3.1. Why Switching Transcoders Breaks Older Entries
 
-Giả sử phiên bản A ghi cache bằng Java binary serialization, phiên bản B đổi sang JSON transcoder nhưng giữ **cùng cache name và logical key**:
+Suppose version A wrote cache entries with Java binary serialization, and version B switches to a JSON transcoder while keeping the **same cache name and logical key**:
 
 ```text
 A: cache[key] = Java-serialized bytes + binary flags
-B: cache[key] -> JSON decode bằng serializer mới
+B: cache[key] -> JSON decode via new serializer
                    |
                    +-> format mismatch / decode exception
 ```
 
-Dù DTO Java trông giống nhau, cách ghi byte đã thay. Cách an toàn là tách cache name/prefix hoặc có dual-reader rõ ràng được kiểm thử. Không thay transcoder cùng keyspace trong rolling deployment mà không có chiến lược migration.
+Even when Java DTO classes look identical, the byte layout changed. Stay safe by separating cache names/prefixes or building a tested dual-reader. Never swap transcoders in the same keyspace during a rolling deployment without a migration plan.
 
-### 3.2. Không dùng Java native serialization làm hợp đồng công khai lâu dài
+### 3.2. Avoid Java Native Serialization as a Long-Term Wire Contract
 
-Java object serialization có những ràng buộc về class name, `serialVersionUID`, classpath, kiểu trường và tương thích JVM. Nếu dữ liệu serialized bytes bị thao túng, deserialization còn có thể gây rủi ro bảo mật.
+Java object serialization binds tightly to class names, `serialVersionUID`, classpath contents, field types, and JVM compatibility. Furthermore, deserializing tampered bytes poses security risks.
 
-Trong một distributed cache chia sẻ giữa nhiều dịch vụ/ngôn ngữ, JSON có schema rõ hoặc định dạng schema-first thường dễ quản lý hơn. Nếu kế thừa cache binary cũ, cần quyền truy cập chặt, TTL ngắn, và kế hoạch bỏ dần; tránh deserialize bytes không đáng tin.
+In a distributed cache shared across services or languages, explicit-schema JSON or a schema-first format is much easier to govern. If you inherit legacy binary caches, enforce strict access controls, short TTLs, and a retirement plan; never deserialize untrusted bytes.
 
-## 4. Spring Boot và CouchbaseCacheManager: thiết lập value contract
+## 4. Spring Boot and `CouchbaseCacheManager`: Establishing the Value Contract
 
-Bật Spring Cache và Spring Data Couchbase:
+Enable Spring Cache and Spring Data Couchbase:
 
 ```groovy
 dependencies {
@@ -194,9 +194,9 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-web` chỉ dành cho ví dụ REST. Spring Cache dùng được trong service không có HTTP.
+`spring-boot-starter-web` is only for REST examples; Spring Cache works in non-HTTP services.
 
-Cấu hình kết nối:
+Connection configuration:
 
 ```yaml
 spring:
@@ -214,7 +214,7 @@ spring:
       expiration: 5m
 ```
 
-Bật interception:
+Enable interception:
 
 ```java
 package com.example.catalog;
@@ -228,11 +228,11 @@ public class CacheEnablementConfiguration {
 }
 ```
 
-Spring Boot có thể auto-configure `CouchbaseCacheManager` khi dependency và cấu hình Couchbase phù hợp. Đừng kết luận provider đang là Couchbase chỉ vì có Couchbase database; hãy kiểm tra bean `CacheManager` thực tế và path gọi đi qua Spring proxy.
+Spring Boot auto-configures `CouchbaseCacheManager` when dependencies and Couchbase properties are valid. Never assume Couchbase is the active cache provider solely because Couchbase is your database; verify the active `CacheManager` bean and Spring proxy call paths.
 
-### 4.1. Khai báo CacheManager thủ công với valueTranscoder
+### 4.1. Manual `CacheManager` Configuration with `valueTranscoder`
 
-Khi muốn cố định contract JSON qua custom Jackson serializer, có thể cấu hình trên **cache configuration**:
+When you want to pin the JSON contract via a custom Jackson serializer, configure it on the **cache configuration**:
 
 ```java
 package com.example.catalog.cache;
@@ -288,18 +288,18 @@ public class CatalogCacheValueConfiguration {
 }
 ```
 
-**Phạm vi:** Ví dụ dùng Couchbase Java SDK có `JsonTranscoder.create(JsonSerializer)` và `JacksonJsonSerializer.create(ObjectMapper)`, với Jackson 2 hiện diện. Nếu dự án dùng Jackson 3/Spring Boot nhánh mới, cần lựa chọn serializer tương ứng theo SDK; không copy mù import Jackson 2.
+**Scope note:** This example uses Couchbase Java SDK `JsonTranscoder.create(JsonSerializer)` and `JacksonJsonSerializer.create(ObjectMapper)` with Jackson 2 present. If your project uses Jackson 3 / newer Spring Boot branches, select the matching SDK serializer rather than copying Jackson 2 imports blindly.
 
-Các lưu ý quan trọng:
+Key considerations:
 
-1. `valueTranscoder(jsonTranscoder)` ảnh hưởng **encoding và decoding cache value** của cache name này. Nó không thay converter của entity repository.
-2. `FAIL_ON_UNKNOWN_PROPERTIES=false` giúp reader v1 bỏ qua field bổ sung từ v2; nó **không** tự giải quyết rename, thay kiểu hay trường bắt buộc bị thiếu.
-3. Mapper dùng cho SDK trong cache config không nhất thiết là `ObjectMapper` của Spring MVC; không mặc nhiên có `JavaTimeModule` hay các module riêng. Khi DTO dùng `Instant`/`LocalDateTime`, thêm module và test tương ứng.
-4. Không thay cả cache key prefix, value transcoder và DTO schema cùng lúc mà không có rollout/version plan.
-5. Scope `cache` và collection `entries` phải tồn tại; tài khoản cần RBAC phù hợp. `withScope` không đổi bucket.
-6. Đây là **đường khai báo CacheManager thủ công**, thay thế việc Boot tạo một bean manager tương đương. Nếu dùng builder customizer của Boot, áp dụng cùng chính sách tại đó và kiểm tra đúng version.
+1. `valueTranscoder(jsonTranscoder)` governs **encoding and decoding cache values** for this cache name. It does not change repository entity converters.
+2. `FAIL_ON_UNKNOWN_PROPERTIES=false` lets v1 readers ignore fields added by v2; it **does not** automatically handle renames, type changes, or missing required fields.
+3. The `ObjectMapper` passed to the SDK cache config is not automatically Spring MVC's `ObjectMapper`; it does not include `JavaTimeModule` or custom modules unless registered. Register and test modules when DTOs use `Instant`/`LocalDateTime`.
+4. Never change key prefixes, value transcoders, and DTO schemas simultaneously without a rollout/versioning plan.
+5. Scope `cache` and collection `entries` must pre-exist with proper RBAC permissions; `withScope` does not change buckets.
+6. This is a **manual `CacheManager` declaration**, replacing Boot's auto-configured manager. If using a Boot builder customizer instead, apply the same policy there for your Boot version.
 
-### 4.2. Kiểm tra cấu hình trước khi ghi dữ liệu thật
+### 4.2. Verifying Configuration Before Writing Live Data
 
 ```java
 var config = CouchbaseCacheConfiguration.defaultCacheConfig()
@@ -310,15 +310,15 @@ assert config.getValueTranscoder() == jsonTranscoder;
 assert "entries".equals(config.getCollectionName());
 ```
 
-Đoạn trên là kiểm tra cấu hình Java; nó **chưa** chứng minh một `ProductCardV2` sẽ được decode đúng bởi cache reader. Cần unit test serializer và integration test cache manager thực ở phần sau.
+This only checks the Java configuration object; it **does not** prove `ProductCardV2` decodes properly through the cache reader. Add serializer unit tests and real `CacheManager` integration tests as shown later.
 
-### 4.3. Key transcoder và value transcoder không hoán đổi
+### 4.3. Key Transcoding and Value Transcoding Are Not Interchangeable
 
-Việc chọn `JsonTranscoder` cho cache value không thay `SimpleKeyGenerator` hay tiền tố `cacheName::`. Khi cache miss do đổi key, bạn phải sửa key contract. Khi key không đổi nhưng lỗi decode, bạn cần sửa value contract/version. Hai lỗi có triệu chứng khác nhau và không nên che bằng một `catch (Exception) { return null; }`.
+Choosing `JsonTranscoder` for cache values does not alter `SimpleKeyGenerator` or `cacheName::` prefixes. When misses result from key changes, fix the key contract. When keys match yet decoding fails, fix the value contract/version. Both produce distinct symptoms and should never be hidden behind `catch (Exception) { return null; }`.
 
-## 5. Model hóa DTO cache: đơn giản, bất biến, ít phụ thuộc framework
+## 5. Modeling Cache DTOs: Simple, Immutable, Minimal Framework Coupling
 
-Một nguồn nghiệp vụ ví dụ:
+Example business source entity:
 
 ```java
 package com.example.catalog;
@@ -398,7 +398,7 @@ public interface ProductRepository
 }
 ```
 
-Read DTO cho cache version 2:
+Version 2 read DTO for caching:
 
 ```java
 package com.example.catalog.cache;
@@ -415,11 +415,11 @@ public record ProductCardV2(
 }
 ```
 
-DTO không chứa `@Id`/`@Version` vì không phải entity nguồn. Với Java 17+ và Jackson bản hỗ trợ record, DTO immutable có schema rõ. Dùng tên JSON `price_cents` cố định giúp đổi tên property Java có chủ đích mà không vô tình thay wire field.
+The DTO omits `@Id` and `@Version` because it is not a source entity. With Java 17+ and record-capable Jackson, immutable DTOs declare explicit schemas. Pinning wire names like `price_cents` lets you refactor Java property names intentionally without silently altering JSON field names.
 
-**Đừng cache nguyên `ProductDocument` mutable rồi dùng nó cho lệnh `save`:** khi entry có TTL hoặc bị cache hit từ nhiều phiên bản, CAS `@Version` có thể stale và dữ liệu còn thiếu field đã thêm. Luồng mutation phải đọc source mới với CAS/transaction phù hợp.
+**Never cache mutable `ProductDocument` entities and pass cached instances back to `save`:** across TTL windows or version hits, `@Version` CAS can be stale and fields may be missing. Mutations must reload fresh source documents with CAS/transactions.
 
-### 5.1. @Cacheable cache DTO, không cache “nguồn sự thật”
+### 5.1. `@Cacheable` Caches DTOs, Not the "Source of Truth"
 
 ```java
 package com.example.catalog;
@@ -449,15 +449,15 @@ public class ProductCardReader {
         ProductDocument doc = repository
                 .findById("product::" + tenantId + "::" + sku)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Không tìm thấy sản phẩm"));
+                        "Product not found"));
 
         if (!tenantId.equals(doc.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Tenant mismatch");
         }
 
         if (!doc.isPublished()) {
             throw new NoSuchElementException(
-                    "Sản phẩm chưa công bố");
+                    "Product is not published");
         }
 
         return new ProductCardV2(
@@ -469,57 +469,57 @@ public class ProductCardReader {
 }
 ```
 
-Cần lưu ý:
+Remember:
 
-- Cache hit có thể **không chạy method body**, kể cả kiểm tra tenant/published. Phải có authorization guard trước cache proxy và chính sách invalidation khi trạng thái published thay đổi.
-- Key ví dụ `tenantId + "::" + sku` chỉ an toàn khi hai thành phần được validate không gây va chạm dấu phân tách; production nên dùng key encoder canonical.
-- `ProductCardV2` là read model có thể tái tạo; nếu decode cache lỗi, đường phục hồi phải dùng source document, không sửa trực tiếp document nguồn từ cache.
-- Phương thức có `@Cacheable` phải được gọi qua Spring bean/proxy, không self-invoke.
+- Cache hits **skip the method body**, including tenant and published checks. Place authorization guards before the cache proxy and invalidate whenever `published` changes.
+- Key example `tenantId + "::" + sku` is only safe if both components are validated against delimiter collisions; production code should use canonical key encoding.
+- `ProductCardV2` is a recomputable read model; if cache decoding fails, recover from the source document—never repair source documents from cached data.
+- Methods with `@Cacheable` must be invoked via the Spring bean/proxy, never self-invoked.
 
-## 6. Quy tắc tương thích dữ liệu: không chỉ là Java class name
+## 6. Data Compatibility Rules: Beyond Java Class Names
 
-Xét cache value JSON v1:
+Consider cache JSON value v1:
 
 ```json
 {
   "sku": "P1001",
-  "title": "Bàn phím cơ",
+  "title": "Mechanical keyboard",
   "price_cents": 159900
 }
 ```
 
-Phiên bản v2 thêm currency:
+Version 2 adds currency:
 
 ```json
 {
   "sku": "P1001",
-  "title": "Bàn phím cơ",
+  "title": "Mechanical keyboard",
   "price_cents": 159900,
   "currency": "VND"
 }
 ```
 
-Bảng hướng dẫn đọc chéo:
+Cross-read compatibility matrix:
 
-| Thay đổi từ V1 sang V2 | Reader V1 đọc V2? | Reader V2 đọc V1? | Phân tích |
+| Change from V1 to V2 | V1 Reader Reads V2? | V2 Reader Reads V1? | Analysis |
 | --- | --- | --- | --- |
-| Thêm optional field `subtitle` | Có thể, nếu bỏ qua unknown | Có thể, nếu optional/default | Chỉ sau khi test serializer |
-| Thêm field `currency` bắt buộc | V1 có thể bỏ qua | **Không an toàn** nếu V1 thiếu currency | Cần default có ý nghĩa hoặc cache v2 riêng |
-| Đổi `price_cents` thành `price` | Có thể mất dữ liệu | Có thể lấy 0/null sai | Tách version hoặc bridge converter |
-| Đổi đơn vị cents → major | Cả hai có thể đọc number | **Sai nghiệp vụ** dù decode thành công | Version bắt buộc; không chỉ test syntax |
-| `long` sang `String` | Tùy coercion serializer | Tùy coercion serializer | Không dựa coercion ngầm |
-| Thêm giá trị enum mới | V1 có thể ném exception | V2 có thể đọc | Dùng fallback rõ nếu business cho phép |
-| Đổi tên package Java | JSON thuần có thể không ảnh hưởng | Binary Java serialization có thể vỡ | Không lưu class name như wire contract trừ khi cần |
-| Đổi `List<ProductCard>` thành `Map<String, …>` | Không tương thích | Không tương thích | Đổi schema/cache name |
-| Đổi JSON transcoder sang binary transcoder | Lỗi format/flags | Lỗi format/flags | Tách namespace hoặc migration |
+| Add optional field `subtitle` | Possible if unknowns ignored | Possible if optional/defaulted | Only after serializer testing |
+| Add required field `currency` | V1 can ignore it | **Unsafe** if V1 lacks currency | Needs meaningful default or separate v2 cache |
+| Rename `price_cents` to `price` | Can lose data | Can read wrong 0/null | Bump version or write bridge converter |
+| Change units cents → major | Both may parse numbers | **Semantically broken** despite valid decode | Mandatory version bump; syntax tests aren't enough |
+| `long` to `String` | Depends on serializer coercion | Depends on serializer coercion | Never rely on implicit coercion |
+| Add new enum constant | V1 may throw exception | V2 can read | Use explicit unknown fallback if business allows |
+| Rename Java package | Pure JSON usually unaffected | Binary Java serialization can break | Do not put class names in wire contract unless needed |
+| Change `List<ProductCard>` to `Map<String, ...>` | Incompatible | Incompatible | Bump schema/cache name |
+| Switch JSON transcoder to binary transcoder | Format/flags error | Format/flags error | Separate namespace or migrate |
 
-**Tương thích là hai chiều:** Đường deploy có instance cũ và mới cùng tồn tại. Không chỉ hỏi “code mới đọc cache cũ được không?” mà còn hỏi “code cũ có đọc entry mới do code mới ghi được không?”.
+**Compatibility is bidirectional:** During deployments, old and new instances coexist. Ask not only "can new code read old cache entries?" but also "can old code read new entries written by new code?".
 
-### 6.1. Unknown field khác missing required field
+### 6.1. Unknown Fields vs. Missing Required Fields
 
-`@JsonIgnoreProperties(ignoreUnknown = true)` chỉ xử lý trường **thừa** khi reader gặp. Nó không thể tự tạo ra `currency="VND"` đúng nếu payload thiếu trường bắt buộc.
+`@JsonIgnoreProperties(ignoreUnknown = true)` only handles **extra** fields encountered by a reader. It cannot synthesize `currency="VND"` when a payload omits a required field.
 
-Với Java record:
+With a Java record:
 
 ```java
 public record ProductCardV2(
@@ -527,50 +527,50 @@ public record ProductCardV2(
         long priceCents, String currency) {}
 ```
 
-Tùy Jackson config, khi field `priceCents` thiếu, một primitive `long` có thể mang giá trị mặc định 0. Điều này nguy hiểm: **decode thành công nhưng giá sai**. Nên validate invariant sau decode hoặc dùng immutable DTO có validation, explicit required fields, versioned cache name; tránh đối xử “giá 0” như dữ liệu hợp lệ khi wire field bị mất.
+Depending on Jackson settings, if `priceCents` is missing, a primitive `long` can default to `0`. That is dangerous: **decoding succeeds yet serves a zero price**. Validate invariants after decoding or use immutable DTOs with explicit required-field validation and versioned cache names; never accept a missing wire field as a valid "0 price".
 
-### 6.2. Thay tên Java field cần giữ wire key ổn định
+### 6.2. Renaming Java Fields While Keeping Wire Keys Stable
 
-Khi refactor property `priceCents` thành `amountInMinorUnits`, giữ JSON property tương ứng bằng `@JsonProperty("price_cents")` nếu schema vẫn đúng nghĩa. Nhưng nếu business semantics thực sự đổi, dù wire key còn như cũ vẫn cần version/schema mới.
+When refactoring `priceCents` to `amountInMinorUnits`, preserve the JSON property with `@JsonProperty("price_cents")` if the underlying semantics did not change. Conversely, if business semantics changed, bump the version/schema even if the wire key stayed the same.
 
-**Độ ổn định của tên field ≠ độ ổn định của ý nghĩa field.**
+**Field name stability ≠ field meaning stability.**
 
-### 6.3. Tiền tệ, số thực, thời gian và múi giờ
+### 6.3. Money, Floating-Point, Timestamps, and Timezones
 
-- Tiền: dùng số nguyên `priceCents` hoặc minor units kèm `currency`. Không đổi sang `double` tùy ý rồi mất độ chính xác.
-- Thời gian: chọn timestamp ISO-8601/epoch rõ timezone và độ chính xác; không lưu `LocalDateTime` không timezone rồi giả định mọi node hiểu giống nhau.
-- Enum: cân nhắc unknown/fallback; không gắn mọi nghiệp vụ vào ordinal như `status=2` nếu thứ tự enum có thể đổi.
-- Decimal: nếu dùng `BigDecimal`, kiểm tra biểu diễn string/number, scale/rounding và so sánh semantics ở hai serializer.
-- Boolean/nullable: phân biệt false với “field không tồn tại”, tránh default silent.
-- Collections: thứ tự list có ý nghĩa hay không? Loại key/element trong Map có được serializer hỗ trợ không?
+- Money: store integer `priceCents` or minor units paired with `currency`. Never convert casually to `double` and lose precision.
+- Timestamps: use ISO-8601 strings or epoch values with explicit timezone and precision; never store timezone-less `LocalDateTime` assuming every node interprets it identically.
+- Enums: plan unknown-value fallbacks; never encode business state as numeric ordinals like `status=2` when enum declaration order can shift.
+- Decimals: with `BigDecimal`, verify string vs. numeric representation, scale/rounding, and equality semantics across serializers.
+- Booleans/nullables: distinguish `false` from "field absent" to prevent silent defaults.
+- Collections: clarify whether list order matters and whether serializers support your `Map` key/value types.
 
-Tất cả điều này cần kiểm thử **byte/value round-trip với đúng serializer**, không chỉ unit test getter Java.
+Verify all of these with **byte/value round-trip tests using the real serializer**, not merely Java getter unit tests.
 
-## 7. Schema version nằm ở đâu và dùng thế nào?
+## 7. Where Do Schema Versions Live and How Are They Used?
 
-Có ba lớp version với phạm vi khác nhau:
+Three versioning layers serve distinct scopes:
 
-1. **Cache name version:** `catalog.product-card.v1` → `catalog.product-card.v2`. Đây là cách dễ nhất để cô lập các entry không tương thích khi chạy hai bản ứng dụng.
-2. **Logical key version:** ví dụ `v2.t.<tenant>.s.<sku>`. Cần khi thay thuật toán canonicalization hoặc các chiều ảnh hưởng result.
-3. **Payload schema version:** một field dữ liệu như `"schemaVersion": 2` hoặc envelope riêng. Giúp reader phát hiện/validate format khi một adapter có logic đọc nhiều schema.
+1. **Cache name version:** `catalog.product-card.v1` → `catalog.product-card.v2`. Simplest way to isolate incompatible entries while two app releases run concurrently.
+2. **Logical key version:** e.g., `v2.t.<tenant>.s.<sku>`. Needed when changing key canonicalization or adding output-affecting dimensions.
+3. **Payload schema version:** a data field like `"schemaVersion": 2` or an explicit envelope. Helps readers detect/validate formats when one adapter handles multiple schemas.
 
-Không nhất thiết mọi thay đổi đều cần đổi cả ba. Thường:
+Not every change requires bumping all three:
 
-| Thay đổi | Cache name | Logical key | Payload version |
+| Change | Cache Name | Logical Key | Payload Version |
 | --- | --- | --- | --- |
-| Thêm optional field backward/forward compatible đã test | Có thể giữ | Giữ | Tăng nếu quy ước yêu cầu |
-| Đổi DTO không tương thích | **Tăng** | Có thể giữ | **Tăng** |
-| Đổi tenant canonicalization | Thường tăng để isolation | **Tăng** | Tùy |
-| Đổi TTL từ 5m sang 2m, schema giữ nguyên | Có thể giữ | Giữ | Không nhất thiết |
-| Đổi JSON ↔ binary transcoder | **Tăng** | Có thể giữ | **Tăng** nếu dùng envelope |
-| Thay currency minor units thành major units | **Tăng** | Xem xét | **Tăng** |
-| Đổi Java package nhưng JSON wire schema ổn định | Có thể giữ nếu test đầy đủ | Giữ | Tùy |
+| Tested backward/forward-compatible optional field | May keep | Keep | Bump if convention requires |
+| Incompatible DTO change | **Bump** | May keep | **Bump** |
+| Change in tenant canonicalization | Usually bump for isolation | **Bump** | Optional |
+| TTL change 5m → 2m, schema unchanged | May keep | Keep | Not required |
+| Switch JSON ↔ binary transcoder | **Bump** | May keep | **Bump** if using envelope |
+| Change currency minor units to major units | **Bump** | Consider | **Bump** |
+| Java package move with identical JSON wire schema | May keep if fully tested | Keep | Optional |
 
-**Khuyến nghị mặc định:** Khi có nghi ngờ khả năng tương thích, tăng **cache name version** để reader cũ và mới không đọc nhầm dữ liệu nhau. Tái tạo cache từ nguồn là chi phí có thể kiểm soát; mất tính đúng của giá/tenant là chi phí khó chấp nhận.
+**Default recommendation:** Whenever compatibility is uncertain, bump the **cache name version** so old and new readers never misinterpret each other's payloads. Refilling a cold cache from the source is a bounded cost; serving wrong prices or cross-tenant data is unacceptable.
 
-### 7.1. Envelope tự mô tả cho read model dùng chung
+### 7.1. Self-Describing Envelope for Shared Read Models
 
-Nếu nhiều ứng dụng cần đọc cùng cache hoặc một serializer có logic migration, có thể tạo một envelope với schema version và source metadata rõ nghĩa:
+When multiple apps read the same cache or an adapter handles migrations, wrap values in an envelope carrying schema version and source metadata:
 
 ```json
 {
@@ -580,16 +580,16 @@ Nếu nhiều ứng dụng cần đọc cùng cache hoặc một serializer có 
   "cachedAtEpochMillis": 1795587600000,
   "sourceRevision": "opaque-revision-token",
   "value": {
-    "title": "Bàn phím cơ",
+    "title": "Mechanical keyboard",
     "price_cents": 159900,
     "currency": "VND"
   }
 }
 ```
 
-Đây là **một wire schema minh họa**. `sourceRevision` là token theo domain; nếu lấy từ Couchbase CAS, không được xem số CAS như timestamp hoặc một counter phiên bản đơn điệu. Dùng CAS để so khớp điều kiện ghi/đọc theo contract, không sắp xếp nó như revision tuần tự.
+This is an **illustrative wire schema**. `sourceRevision` is a domain token; if populated from Couchbase CAS, never treat CAS numbers as timestamps or monotonic counters. Use CAS strictly for equality comparisons per contract rather than ordering revisions numerically.
 
-Một model Java tương ứng có thể là:
+Matching Java model:
 
 ```java
 package com.example.catalog.cache;
@@ -615,19 +615,19 @@ record ProductCardPayloadV2(
 }
 ```
 
-**Chú ý Java:** Trong ví dụ cùng package, `CachedProductCardV2` là public record và `ProductCardPayloadV2` package-private; khi áp dụng thật nên đặt các type public vào file riêng và bảo đảm Jackson có thể dùng record constructors theo version. Model này **không tự thay đổi Spring Cache writer**: muốn lưu envelope, method `@Cacheable` phải trả envelope, hoặc adapter chuyển DTO sang envelope trước khi `Cache.put`.
+**Java note:** Here `CachedProductCardV2` is a `public record` and `ProductCardPayloadV2` is package-private; in real projects place public types in separate files and ensure your Jackson version supports record constructors. This model **does not change Spring Cache's writer automatically**: to store the envelope, `@Cacheable` must return the envelope, or an adapter must wrap the DTO before `Cache.put`.
 
-### 7.2. Validator ở boundary đọc cache
+### 7.2. Validators at the Cache Read Boundary
 
-Chỉ kiểm tra JSON decode thành công chưa đủ. Nên validate:
+Succeeding at JSON decoding is not enough. Validate:
 
-- `schemaVersion` thuộc những version reader đã hỗ trợ.
-- `tenantId` và `sku` trong payload **khớp** danh tính đã xác thực và key yêu cầu.
-- `value` khác null, giá là giá trị hợp lệ, currency thuộc danh sách được phép.
-- `cachedAtEpochMillis` không nằm bất thường trong tương lai hoặc quá cũ so với policy.
-- Nếu source revision bắt buộc mới nhất, xác minh với source (chấp nhận chi phí đọc source) hoặc cơ chế invalidation có bảo đảm phù hợp.
+- `schemaVersion` belongs to versions supported by the reader.
+- `tenantId` and `sku` in the payload **match** the authenticated identity and requested key.
+- `value` is non-null, prices are valid, and currency is allowed.
+- `cachedAtEpochMillis` is neither absurdly in the future nor older than policy permits.
+- If exact source revision freshness is mandatory, compare against the source (accepting the extra read cost) or rely on stronger invalidation guarantees.
 
-Ví dụ validator thuần Java:
+Plain Java validator example:
 
 ```java
 public final class ProductCardValidator {
@@ -641,38 +641,38 @@ public final class ProductCardValidator {
 
         if (cached == null || cached.schemaVersion() != 2) {
             throw new IllegalArgumentException(
-                    "Schema cache không được hỗ trợ");
+                    "Unsupported cache schema");
         }
         if (!tenantId.equals(cached.tenantId())
                 || !sku.equals(cached.sku())) {
             throw new SecurityException(
-                    "Định danh cache khác request");
+                    "Cache identity does not match request");
         }
         if (cached.value() == null
                 || cached.value().priceCents() < 0
                 || cached.value().currency() == null
                 || cached.value().currency().isBlank()) {
             throw new IllegalArgumentException(
-                    "Payload cache không hợp lệ");
+                    "Invalid cache payload");
         }
         return cached;
     }
 }
 ```
 
-*Validator này dành cho một adapter chủ động nhận `CachedProductCardV2`, không phải tính năng `@Cacheable` mặc định tự gọi. Với số tiền bằng 0 hợp lệ hay không, cần thêm quy tắc nghiệp vụ. Định dạng cache value không tự bảo vệ authorization; identity/permission vẫn phải được xác nhận trước khi cache hit.*
+*This validator targets an explicit adapter consuming `CachedProductCardV2`, not an automatic hook invoked by `@Cacheable`. Define business rules for whether zero prices are allowed. Cache value formatting does not enforce authorization; verify identity and permissions before cache hits.*
 
-### 7.3. Payload version không tự động khiến Spring Cache decode nhiều bản
+### 7.3. Payload Version Fields Do Not Make Spring Cache Decode Multiple Schemas Automatically
 
-Nếu transcoder luôn decode vào `ProductCardV2.class` nhưng bytes là format v1 không tương thích, quá trình giải mã có thể thất bại **trước khi** application nhìn thấy field `schemaVersion`. Muốn dual-reader thật sự, cần adapter đọc representation trung gian như `JsonObject`/tree hoặc raw bytes, phân nhánh schema, rồi convert thành DTO phù hợp. Việc này phức tạp hơn một `@Cacheable` thông thường.
+If the transcoder always decodes into `ProductCardV2.class` while stored bytes follow an incompatible v1 layout, decoding can fail **before** application code ever sees `schemaVersion`. A true dual-reader requires an adapter reading an intermediate representation like `JsonObject`/tree or raw bytes, branching on schema, and converting to the target DTO—far more complex than standard `@Cacheable`.
 
-Vì vậy, **tách cache name khi breaking change** thường đáng tin và dễ kiểm thử hơn cố làm một cache tự hiểu mọi payload đời trước.
+Therefore, **bumping the cache name on breaking changes** is usually more reliable and testable than teaching one cache to parse every legacy payload.
 
-## 8. Nullable, Optional, collections và những kiểu dễ gây bất ngờ
+## 8. Nullables, `Optional`, Collections, and Surprising Types
 
-### 8.1. Null không đồng nghĩa cache miss
+### 8.1. Null Is Not the Same as a Cache Miss
 
-Spring Cache phân biệt **không có entry** với **có entry chứa null** theo khả năng của provider. Spring Data Couchbase có tùy chọn:
+Spring Cache distinguishes **no entry** from **an entry holding null** when supported by the provider. Spring Data Couchbase offers:
 
 ```java
 CouchbaseCacheConfiguration config =
@@ -680,9 +680,9 @@ CouchbaseCacheConfiguration config =
                 .disableCachingNullValues();
 ```
 
-Javadoc nêu rõ: khi disable caching null, gọi `Cache.put(key, null)` có thể báo lỗi; nó **không** xóa entry cũ. Muốn xóa, dùng `Cache.evict(key)`.
+Javadoc notes that when null caching is disabled, calling `Cache.put(key, null)` can raise an error without deleting any prior entry. Use `Cache.evict(key)` to delete.
 
-Trong annotation:
+In annotations:
 
 ```java
 @Cacheable(
@@ -691,16 +691,16 @@ Trong annotation:
     unless = "#result == null")
 public ProductCardV2 findCardOrNull(
         String tenantId, String sku) {
-    // Nếu không có nguồn thì trả null.
+    // Return null if source is absent.
     return findFromSourceOrNull(tenantId, sku);
 }
 ```
 
-`findFromSourceOrNull` là helper giả định. Nếu nghiệp vụ luôn ném exception 404 khi không tìm thấy, method không có result để cache. Đừng biến một timeout Couchbase thành null rồi lưu cache như “sản phẩm không tồn tại”.
+`findFromSourceOrNull` is a hypothetical helper. If business logic throws 404 when absent, no value is returned to cache. Never convert a Couchbase timeout into null and cache it as "product does not exist".
 
-### 8.2. Optional và giá trị đã unwrap
+### 8.2. `Optional` and Unwrapped Values
 
-Spring Cache xử lý `Optional<T>` theo contract riêng; với `@Cacheable`, `#result` trong `unless` thường là **nội dung** của Optional, không phải wrapper khi có dữ liệu. `Optional.empty()` có thể được coi như null cho mục đích cache.
+Spring Cache applies special handling to `Optional<T>`; in `@Cacheable.unless`, `#result` typically represents the **unwrapped contents** when present, while `Optional.empty()` maps to null for caching purposes.
 
 ```java
 @Cacheable(
@@ -713,18 +713,18 @@ public java.util.Optional<ProductCardV2> findCard(
 }
 ```
 
-*`lookupSource` do ứng dụng định nghĩa.* Kiểm thử thực tế nên xác nhận:
+*`lookupSource` is application-defined.* Integration tests should verify:
 
-1. Cache miss và source có data → Optional có giá trị.
-2. Cache hit và source có data → vẫn trả đúng Optional theo contract method.
-3. Source không có data → không cache null/empty nếu policy yêu cầu.
-4. Cache value serializer không làm `Optional` biến thành một POJO lạ hoặc `LinkedHashMap`.
+1. Cache miss with source data → populated `Optional`.
+2. Cache hit with source data → matching `Optional` per method contract.
+3. Missing source data → null/empty is not cached when policy forbids it.
+4. Value serializer does not turn `Optional` into an unexpected POJO or `LinkedHashMap`.
 
-### 8.3. Không cache trực tiếp object framework phức tạp khi không cần
+### 8.3. Avoid Caching Complex Framework Objects Directly
 
-Những kiểu như `PageImpl<ProductDocument>`, `ResponseEntity<?>`, `Flux<T>`, `InputStream`, domain object có lazy reference hoặc resource handle có vòng đời riêng thường không phải cache payload tốt.
+Types like `PageImpl<ProductDocument>`, `ResponseEntity<?>`, `Flux<T>`, `InputStream`, domain objects with lazy references, or lifecycle-bound resource handles rarely make good cache payloads.
 
-Hướng an toàn:
+Safer alternative:
 
 ```java
 public record ProductCardPageV2(
@@ -736,275 +736,275 @@ public record ProductCardPageV2(
 }
 ```
 
-Đây là DTO độc lập với implementation Spring Data paging. Nếu chỉ cần `Slice` không có total, không cache trường total giả. Việc chọn DTO giảm rủi ro version framework làm đổi serializable fields và giữ hợp đồng cache nhỏ.
+This DTO is independent of Spring Data's pagination implementation. If you only need a `Slice` without total count, do not fabricate a fake `total`. Explicit DTOs shield caches from framework upgrades shifting internal fields and keep contracts small.
 
-### 8.4. Tránh cache mutable object có reference được chia sẻ trong JVM
+### 8.4. Avoid Caching Mutable Objects Shared by JVM Reference
 
-Với cache in-memory, một caller có thể sửa object đang cache nếu cache trả reference. Với Couchbase-backed cache, mỗi lượt có thể deserialize thành instance mới, nhưng không nên dựa vào điều đó làm đảm bảo mọi provider. DTO immutable/record và defensive copies vẫn là lựa chọn tốt.
+With in-memory caches, callers mutating a returned object can corrupt cached state for other callers. While a Couchbase-backed cache typically deserializes a fresh instance per read, never rely on that as a universal provider guarantee. Immutable DTOs/records and defensive copies remain best practice.
 
-## 9. Quy trình rolling deployment khi dữ liệu cache sống dài hơn một process
+## 9. Rolling Deployment Workflow When Cached Data Outlives One Process
 
-Bài toán thực tế: bản A đang chạy, bản B thêm field và đổi JSON mapping. Cả hai có thể cùng phục vụ trong vài phút hoặc vài giờ, nhưng dùng chung Couchbase cache collection.
+Real scenario: release A is running; release B adds fields and updates JSON mapping. Both may serve traffic concurrently for minutes or hours while sharing one Couchbase cache collection.
 
 ```mermaid
 flowchart TD
-    A["Đang chạy V1<br/>cache: product-card.v1"] --> B["Định nghĩa DTO/Wire V2"]
-    B --> C{"V1 đọc value do V2 ghi an toàn?"}
-    C -- "Không hoặc chưa test" --> D["Tách cache name .v2"]
-    C -- "Có, đã test hai chiều" --> E["Có thể giữ namespace nếu SLA cho phép"]
-    D --> F["Deploy canary V2"]
+    A["Running V1<br/>cache: product-card.v1"] --> B["Define DTO/Wire V2"]
+    B --> C{"Can V1 safely read values written by V2?"}
+    C -- "No or untested" --> D["Split cache name .v2"]
+    C -- "Yes, tested bidirectionally" --> E["Can keep namespace if SLA permits"]
+    D --> F["Deploy V2 canary"]
     E --> F
-    F --> G["Theo dõi decode errors, hit/miss"]
-    G --> H{"Rollback V1 có đọc nhầm cache?"}
-    H -- "Không, v1/v2 tách" --> I["Tăng traffic V2"]
-    H -- "Có nguy cơ" --> J["Quay lại thiết kế namespace"]
-    I --> K["V1 hết reader → TTL/cleanup V1"]
+    F --> G["Monitor decode errors, hit/miss"]
+    G --> H{"Will V1 rollback misread cache?"}
+    H -- "No, v1/v2 isolated" --> I["Ramp up V2 traffic"]
+    H -- "Risk exists" --> J["Revisit namespace design"]
+    I --> K["No V1 readers left → TTL/cleanup V1"]
 ```
 
-### 9.1. Ma trận đọc chéo A/B
+### 9.1. A/B Cross-Read Matrix
 
-| Writer → Reader | V1 reader | V2 reader |
+| Writer → Reader | V1 Reader | V2 Reader |
 | --- | --- | --- |
-| **V1 writer** | Baseline phải PASS | Kiểm thử v1 payload dưới decoder v2 |
-| **V2 writer** | Kiểm thử v2 payload dưới decoder v1 | Baseline phải PASS |
+| **V1 Writer** | Baseline must PASS | Test V1 payload under V2 decoder |
+| **V2 Writer** | Test V2 payload under V1 decoder | Baseline must PASS |
 
-Với breaking change, thường hai ô chéo không đều PASS. Đó là lý do cần version namespace, không nên cố giữ một key/cache name chung chỉ để giảm cache cold start.
+On breaking changes, the two cross-version cells rarely both pass. That is why versioned namespaces exist—never reuse one key/cache name across incompatible schemas merely to reduce cold starts.
 
-### 9.2. Ví dụ rollout theo cache name versioned
+### 9.2. Versioned Cache-Name Rollout Example
 
 ```text
-Bản A:
+Release A:
   @Cacheable("catalog.product-card.v1")
   key: tenant-42::P1001
   value: ProductCardV1
 
-Bản B:
+Release B:
   @Cacheable("catalog.product-card.v2")
   key: tenant-42::P1001
   value: ProductCardV2
 
-Cùng collection "cache.entries", prefix có cache name.
-Kết quả: hai physical entry tách biệt.
+Same "cache.entries" collection, prefixed with cache name.
+Result: two isolated physical entries.
 ```
 
-Chi phí: trong lúc rollout, cache lưu hai bản sao, hit ratio mới thấp hơn ban đầu và tải nguồn có thể tăng. Lợi ích: không phải giải mã payload lẫn nhau. Hãy đo khả năng chịu tải khi cold cache và prewarm key quan trọng nếu phù hợp.
+Cost: during rollout, two copies live in the cache, new hit ratios start cold, and source load can increase temporarily. Benefit: zero cross-version payload decode crashes. Size source capacity for cold caches and prewarm hot keys if appropriate.
 
-### 9.3. Rollback phải được thiết kế từ đầu
+### 9.3. Rollback Must Be Planned Up Front
 
-Nếu B triển khai thất bại và chuyển traffic lại A, A phải tiếp tục đọc cache v1 hoặc có khả năng nạp lại từ source. Nếu B đã overwrite cache v1 bằng format nhị phân/JSON không tương thích, rollback A có thể tiếp tục lỗi dù code A không thay đổi.
+If B fails in production and traffic shifts back to A, A must still read v1 entries cleanly or reload from the source. If B overwrote v1 keys with incompatible JSON or binary payloads, rolling back to A will continue failing even though A's code never changed.
 
-**Điều kiện rollback an toàn:** Không có writer mới được phép ghi payload không tương thích vào namespace cũ vẫn có reader.
+**Safe rollback invariant:** A new writer must never write incompatible payloads into an old namespace that active readers still consume.
 
-### 9.4. Dual-write/dual-read: chỉ khi có lý do rõ
+### 9.4. Dual-Write / Dual-Read: Only with Clear Justification
 
-Đôi khi một service cần cung cấp cả v1/v2 cho nhiều consumer. Có thể chủ động ghi hai cache name hoặc dual-read từ namespace cũ để warm up namespace mới, nhưng điều này có thêm phức tạp:
+Occasionally a service supports both v1 and v2 during transition. You can write both cache names or dual-read the old namespace to warm the new one, at the cost of extra complexity:
 
-- Hai entry có thể mang snapshot khác nhau.
-- Invalidating source update phải xóa cả v1/v2.
-- Dual-write chưa tạo transaction nguyên tử giữa hai cache entries.
-- Cần giới hạn thời gian chạy dual-read/dual-write.
-- Không tạo vòng lặp “đọc cache cũ → convert → ghi v2” khi v1 thiếu field bắt buộc; trong trường hợp đó phải lấy source.
+- The two entries can hold slightly different snapshots.
+- Source updates must invalidate both v1 and v2.
+- Dual-write does not create an atomic transaction across both cache entries.
+- Dual-read/dual-write windows must be strictly time-boxed.
+- Never build a "read old cache → convert → write v2" loop when v1 lacks required fields; load from the source instead.
 
-**Không đặt `@Cacheable` và `@CachePut` mâu thuẫn trên cùng method** chỉ để cố dual-write. Nên dùng orchestration/service riêng có test, hoặc giữ cache mới ở chế độ miss→load source.
+**Never stack conflicting `@Cacheable` and `@CachePut` annotations on the same method** to fake dual-writes. Use explicit, tested orchestration or let the new cache warm naturally via miss → source load.
 
-## 10. Migration: thêm field, đổi tên, đổi định dạng
+## 10. Migration: Adding Fields, Renaming, Switching Formats
 
-Có ba chiến lược chính:
+Three primary strategies:
 
-| Chiến lược | Khi dùng | Ưu/nhược |
+| Strategy | When to Use | Pros / Cons |
 | --- | --- | --- |
-| **Versioned cache name + cold refill** | Mặc định cho breaking changes | Dễ đúng, không cần migrate entry, có tải source |
-| **Backward-compatible reader** | Thêm optional field hoặc đổi nhỏ | Giữ hit ratio; phải test hai chiều và validate |
-| **Adapter migrate-on-read** | Cache rất đắt để tái tạo, data schema có thể transform tin cậy | Phức tạp, lỗi dữ liệu khó xử lý, cần metrics |
+| **Versioned cache name + cold refill** | Default for breaking changes | Simple, safe, no entry migration; adds source load |
+| **Backward-compatible reader** | Adding optional fields or minor tweaks | Preserves hit ratio; requires bidirectional tests and validation |
+| **Migrate-on-read adapter** | Source is extremely costly to recompute and schema transforms cleanly | Complex, error-prone on corrupt data, needs metrics |
 
-### 10.1. Thêm field optional
+### 10.1. Adding an Optional Field
 
 V1:
 
 ```json
-{"sku":"P1001","title":"Bàn phím cơ"}
+{"sku":"P1001","title":"Mechanical keyboard"}
 ```
 
 V2:
 
 ```json
-{"sku":"P1001","title":"Bàn phím cơ","subtitle":null}
+{"sku":"P1001","title":"Mechanical keyboard","subtitle":null}
 ```
 
-Nếu reader v1 bỏ qua field lạ và reader v2 cho phép thiếu `subtitle`, hai version có thể tương thích. Nhưng điều này **phụ thuộc mapper/serializer**; phải test bằng bytes của đúng writer.
+If v1 readers ignore unknown fields and v2 readers tolerate missing `subtitle`, both versions can interoperate. Still, compatibility **depends on your mapper/serializer**; test with bytes produced by the actual writer.
 
-### 10.2. Đổi tên field: dùng bridge chỉ khi tương đương
+### 10.2. Renaming Fields: Bridge Only When Equivalent
 
 V1:
 
 ```json
-{"sku":"P1001","displayName":"Bàn phím cơ"}
+{"sku":"P1001","displayName":"Mechanical keyboard"}
 ```
 
 V2:
 
 ```json
-{"sku":"P1001","title":"Bàn phím cơ"}
+{"sku":"P1001","title":"Mechanical keyboard"}
 ```
 
-Một adapter có thể thử `title`, nếu thiếu thì đọc `displayName` trong giai đoạn migration. Tuy nhiên, nếu cả hai cùng tồn tại mà khác giá trị, phải có quy tắc ưu tiên và log metric; không âm thầm chọn tùy ý.
+During migration, an adapter can check `title` and fall back to `displayName` if absent. If both appear with conflicting values, define an explicit precedence rule and emit metrics—never pick arbitrarily in silence.
 
-Với một cache có thể tái tạo từ source, giải pháp tách namespace v2 thường đơn giản hơn viết migration adapter phức tạp.
+For caches easily recomputed from source, bumping to namespace v2 is almost always simpler than maintaining migration adapters.
 
-### 10.3. Đổi format JSON sang binary
+### 10.3. Switching from JSON to Binary Formats
 
-Nếu quyết định chuyển sang binary vì kích thước hoặc tốc độ, phải version cache namespace; không ghi binary bytes lên cùng physical key vẫn có JSON reader. Đánh giá chi phí vận hành như khả năng debug, observability, tương thích giữa ngôn ngữ và nâng cấp thư viện.
+If you switch to binary for payload size or speed, version the cache namespace; never write binary bytes to physical keys still read by JSON readers. Weigh operational costs including debugging visibility, tooling, cross-language interoperability, and library upgrades.
 
-### 10.4. Đổi Jackson 2 sang Jackson 3
+### 10.4. Migrating from Jackson 2 to Jackson 3
 
-Một ứng dụng có thể nâng Spring Boot/SDK và chuyển phiên bản Jackson. Đừng đánh đồng tên Java class của serializer với JSON wire contract. Hai serializer khác nhau có thể ghi **JSON tương đương** nếu cùng quy tắc, nhưng cũng có thể thay:
+Upgrading Spring Boot/SDKs can switch Jackson major versions. Do not equate serializer Java class names with identical JSON wire contracts. Two serializers can produce **equivalent JSON** under matching rules, yet can also alter:
 
-- Record constructor/deserialization.
-- Enum representation.
-- Java Time module và timezone.
-- Unknown fields/required null policy.
-- Number precision, polymorphic metadata.
-- Naming strategy và custom annotations.
+- Record constructor/deserialization behavior.
+- Enum representations.
+- Java Time modules and timezone formatting.
+- Unknown-field / required-null handling.
+- Numeric precision and polymorphic metadata.
+- Naming strategies and custom annotations.
 
-Lập bộ **golden JSON fixtures** v1/v2 và kiểm tra đọc chéo trước khi rollout; khi không chắc, dùng cache name version mới.
+Maintain **golden JSON fixtures** for v1/v2 and run cross-read tests prior to rollout; when in doubt, bump the cache name version.
 
-## 11. Lỗi giải mã cache: có nên coi là miss?
+## 11. Cache Decode Errors: Should They Be Treated as Misses?
 
-Một lỗi decode từ cache **khác với không có entry** và khác với một exception đọc nguồn. Quy trình an toàn:
+A cache decode failure **differs from an absent entry** and from a source-read exception. Safe handling steps:
 
-1. Ghi nhận cache name, schema version dự kiến, loại lỗi và request ID an toàn; không log raw value nếu nhạy cảm.
-2. Xác định đó là lỗi deserialization, không phải lỗi quyền hoặc lỗi nghiệp vụ.
-3. Chỉ với read model **có thể tái tạo**, cân nhắc evict entry lỗi rồi đọc lại source; giới hạn concurrency/retry.
-4. Nếu source cũng không khả dụng, trả lỗi phù hợp hoặc fallback đã được phê duyệt; không trả DTO đoán mò.
-5. Không nuốt lỗi cache `put/evict` không giới hạn: evict thất bại sau source update có thể để lại stale value.
-6. Theo dõi metric để phát hiện storm do rolling deployment nhiều node cùng đọc cache cũ.
+1. Log cache name, expected schema version, error type, and a safe request ID; never log sensitive raw payloads.
+2. Confirm the failure is deserialization, not an authorization or business error.
+3. Only for **recomputable** read models, consider evicting the corrupt entry and reloading from source with bounded concurrency/retries.
+4. If the source is also unavailable, return an appropriate error or approved fallback—never guess a DTO.
+5. Never swallow `put`/`evict` errors unchecked: failed eviction after a source update leaves stale data behind.
+6. Monitor metrics to spot decode storms caused by rolling deployments mixing incompatible nodes.
 
-### 11.1. Spring CacheErrorHandler
+### 11.1. Spring `CacheErrorHandler`
 
-Spring có `CacheErrorHandler` để xử lý lỗi trong get/put/evict/clear của cache interception. Chính sách có thể khác nhau theo operation:
+Spring provides `CacheErrorHandler` to handle exceptions across `get`/`put`/`evict`/`clear` interception. Policies should match each operation:
 
-| Cache operation | Policy thường cần cân nhắc |
+| Cache Operation | Policy to Consider |
 | --- | --- |
-| `get` lỗi trong read-only, có thể tải lại | Có thể fail-open sang method, ghi metric |
-| `put` lỗi sau method đã trả DTO đúng | Có thể ghi metric và cho request trả result đúng |
-| `evict` lỗi sau mutation source | Cần cảnh báo/retry/invalidation phục hồi; không âm thầm bỏ qua |
-| `clear` lỗi | Không giả định toàn bộ cache đã được xóa; đối soát phạm vi |
-| `get` lỗi với dữ liệu nhạy cảm | Không tự bỏ qua kiểm tra quyền; phải fail theo security policy |
+| `get` error on reloadable read-only data | May fail open to the method, emitting metrics |
+| `put` error after method returned valid DTO | Emit metrics and let request return the valid result |
+| `evict` error after source mutation | Alert/retry/reconcile; never silently ignore |
+| `clear` error | Do not assume the entire cache cleared; verify scope |
+| `get` error on sensitive data | Never bypass permission checks; fail per security policy |
 
-**Thận trọng:** Không phải mọi lỗi decode đều chắc chắn được bọc như cache GET error đúng chỗ trong mọi framework/provider. Một exception có thể xảy ra khi interceptor ép kiểu kết quả hoặc khi consumer dùng value. Cần integration test với phiên bản đang chạy trước khi tuyên bố fail-open là hoàn chỉnh.
+**Caution:** Not every decode failure is guaranteed to surface cleanly inside `CacheErrorHandler.handleCacheGetError` across all frameworks/providers; exceptions can occur during interceptor type casting or consumer usage. Run integration tests on your target stack before claiming complete fail-open coverage.
 
-### 11.2. Phân biệt retry từ cache lỗi với retry ghi nguồn
+### 11.2. Distinguish Cache Recovery Retries from Source Write Retries
 
-Nếu cache get không đọc được nhưng source read thành công, việc tái tạo DTO là tương đối đơn giản. Nhưng nếu một mutation nguồn có timeout, không thể tự retry ghi chỉ vì cache có lỗi: transaction/CAS/idempotency là bài toán riêng.
+When cache `get` fails to decode yet reading the source succeeds, rebuilding the DTO is straightforward. Conversely, if a source mutation times out, never retry writes blindly just because a cache step failed—transaction/CAS/idempotency rules govern source retries separately.
 
-Đừng dùng một `catch (RuntimeException e) { return null; }` chung cho cache và repository; làm vậy che lỗi infrastructure thành “không có sản phẩm”.
+Never wrap both cache and repository calls in one `catch (RuntimeException e) { return null; }`, turning infrastructure failures into "product not found".
 
-## 12. Bảo mật serialization và cache multi-tenant
+## 12. Serialization Security and Multi-Tenant Caching
 
-Giá trị cache có thể chứa dữ liệu từ nhiều tenant và nhiều mức quyền khác nhau. Một số rủi ro:
+Cached values can span multiple tenants and privilege levels. Key risks include:
 
-1. **Key thiếu tenant** hoặc tenant lấy từ raw input, khiến cache hit chéo người dùng.
-2. **Validation/authorization chỉ nằm trong body `@Cacheable`**, bị bỏ qua khi hit.
-3. DTO cache giữ các trường nhạy cảm không cần cho response (giá nhập, email cá nhân, token, role nội bộ).
-4. Serialized bytes lưu kiểu dữ liệu quá tin cậy vào class metadata của payload.
-5. Sử dụng Java native object deserialization trên dữ liệu có thể bị thay thế/tamper.
-6. Bật Jackson polymorphic default typing thiếu kiểm soát cho mọi subtype; tăng attack surface.
-7. Log toàn bộ payload hoặc physical cache key có PII; thay đổi code/mapping khiến trường không còn được redacted.
+1. **Missing tenant in keys** or unverified client-supplied tenant IDs causing cross-tenant hits.
+2. **Validation/authorization placed solely inside `@Cacheable` bodies**, skipped on cache hits.
+3. Cached DTOs retaining sensitive fields unnecessary for the response (cost price, personal email, tokens, internal roles).
+4. Serialized bytes over-trusting class metadata embedded in payloads.
+5. Using Java native object deserialization on potentially tampered data.
+6. Enabling unrestricted Jackson polymorphic default typing across arbitrary subtypes, expanding attack surface.
+7. Logging full payloads or physical cache keys containing PII, or losing redaction after refactors.
 
-### 12.1. Không dùng default typing thiếu kiểm soát
+### 12.1. Avoid Unrestricted Default Typing
 
-Với JSON, việc cho phép payload tự khai báo class cần deserialize có thể gây nguy cơ khi cache entry bị thao túng. Nên dùng DTO cụ thể và allowlist subtype/schema được code xác định, không bật polymorphic default typing cho mọi kiểu theo dữ liệu do client cung cấp.
+With JSON, allowing payloads to specify arbitrary Java classes to instantiate poses security risks if cache entries can be tampered with. Bind deserialization to concrete DTOs or explicit code-defined subtype allowlists—never enable unrestricted polymorphic default typing on untrusted inputs.
 
-Couchbase KV flags cho biết **định dạng dữ liệu**, không phải một chữ ký bảo đảm dữ liệu đáng tin hoặc hợp lệ theo business. RBAC ở collection cache và các guard trước cache hit vẫn là lớp bảo vệ thiết yếu.
+Couchbase KV flags indicate **data format**, not a cryptographic signature guaranteeing authenticity or business validity. Cache-collection RBAC and pre-hit authorization guards remain essential defenses.
 
-### 12.2. Cách ly key và value theo tenant
+### 12.2. Isolating Keys and Values by Tenant
 
-Một cache key nên được xây từ tenant đã được xác thực và những input ảnh hưởng result. Nếu payload có `tenantId`, adapter có thể đối chiếu thêm khi nhận về; nhưng Spring annotation không tự gọi validator payload trừ khi bạn thiết kế explicit layer.
+Build cache keys from an authenticated tenant and all output-affecting parameters. When payloads also carry `tenantId`, adapters can cross-check it on read; however, Spring annotations do not invoke payload validators automatically unless you wrap them in an explicit layer.
 
-**Key tách tenant là cần thiết, nhưng không đủ thay thế authorization.** Đặt guard trong HTTP filter/authorized facade/service **trước bean `@Cacheable`**.
+**Tenant-isolated keys are necessary, yet insufficient to replace authorization.** Place guards in HTTP filters or authorized facades/services **in front of `@Cacheable` beans**.
 
-### 12.3. Minimize cache payload
+### 12.3. Minimize Cached Payloads
 
-- Chỉ cache field UI/query cần dùng.
-- Không chứa mật khẩu, access token, khóa mã hóa, số thẻ, hay bí mật từ nguồn.
-- Dữ liệu PII chỉ cache khi có mục đích, TTL, RBAC và quy trình xóa rõ ràng.
-- Không dựa vào `Base64` của logical key như một hình thức encryption.
-- Với cache entry bị rò, có thể cần rotate namespace, invalidate và xử lý sự cố theo quy định, không chỉ đợi TTL.
+- Cache only fields required by the UI/query consumer.
+- Exclude passwords, access tokens, encryption keys, card numbers, and internal secrets.
+- Cache PII only with explicit purpose, TTLs, RBAC, and deletion workflows.
+- Never treat `Base64` encoding of logical keys as encryption.
+- If a cache entry leaks cross-tenant data, rotate namespaces, invalidate, and follow incident response procedures rather than waiting out TTL.
 
-## 13. TTL, CAS và consistency: schema đúng không có nghĩa value mới
+## 13. TTL, CAS, and Consistency: Valid Schema Does Not Mean Fresh Value
 
-Định dạng value có version đúng mà không được invalidation vẫn có thể stale.
+A properly versioned cache value still goes stale without invalidation:
 
 ```text
 10:00  Source price=159900
-10:01  Cache ProductCardV2(price=159900), TTL=5 phút
-10:02  Writer dùng CAS cập nhật source price=149900
-10:03  Reader hit cache V2 -> vẫn trả 159900 nếu chưa evict
+10:01  Cache ProductCardV2(price=159900), TTL=5 minutes
+10:02  Writer uses CAS to update source price=149900
+10:03  Reader hits V2 cache -> still returns 159900 if not evicted
 ```
 
-Các cơ chế có phạm vi khác nhau:
+Each mechanism covers a distinct boundary:
 
-| Cơ chế | Bảo đảm | Không bảo đảm |
+| Mechanism | Guarantees | Does Not Guarantee |
 | --- | --- | --- |
-| Value schema version | Đọc đúng cấu trúc/ý nghĩa version | Cache mới nhất so với source |
-| Cache name/key version | Tách namespace khi breaking change | Không có stale do source update |
-| Cache TTL | Entry hết hạn sau khoảng thời gian được cấu hình | Đọc sau update lập tức có giá mới |
-| `@CacheEvict` | Xóa cache key theo chính sách | Atomicity tuyệt đối với source |
-| Source `@Version`/CAS | Phát hiện mutation dựa trên CAS cũ | Tự evict các cache liên quan |
-| SQL++ `REQUEST_PLUS` | Query nguồn có thể chờ index đạt mức nhất quán được yêu cầu | Không refresh cache hit |
-| Transaction-aware cache | Hoãn put/evict theo transaction Spring phù hợp | Đóng gói cache và source thành một transaction duy nhất |
+| Value schema version | Decodes matching structure and semantics | Freshness relative to source |
+| Cache name/key version | Isolates breaking changes across namespaces | Immunity to staleness after source updates |
+| Cache TTL | Entry expires after configured duration | Immediate visibility of updates on subsequent reads |
+| `@CacheEvict` | Deletes cache key per policy | Strict atomicity with source writes |
+| Source `@Version`/CAS | Detects concurrent updates using stale CAS | Auto-eviction of dependent cache entries |
+| SQL++ `REQUEST_PLUS` | Source query waits for indexes to reach consistency | Refreshing cache hits |
+| Transaction-aware cache | Defers puts/evicts to match active Spring transactions | Wrapping cache and source into one atomic transaction |
 
-Một race thường gặp: reader cache miss bắt đầu đọc giá cũ; writer cập nhật source rồi evict; reader sau đó put giá cũ vào cache. **Key đúng và schema đúng vẫn stale.** Vì vậy, schema version không thay thế TTL/invalidation/chiến lược consistency của use case.
+A classic race: reader misses and begins loading old price; writer updates source and evicts; reader finishes and writes old price back into the cache. **Right key and right schema can still be stale.** Schema versioning never replaces TTLs, invalidation, or consistency design.
 
-### 13.1. Cẩn thận với sourceRevision và CAS
+### 13.1. Be Careful with `sourceRevision` and CAS
 
-Nếu cache envelope chứa CAS của source, bạn có thể so sánh CAS hiện tại bằng một KV read để phát hiện mismatch; nhưng việc này tốn thêm lượt truy cập và giảm lợi ích cache. Không giả định CAS là đồng hồ hay số tuần tự có thể so lớn/nhỏ để quyết định version mới hơn.
+If an envelope records the source document's CAS, you could compare it against a KV read to detect mismatches—though doing so adds an extra KV trip and erodes caching gains. Never treat Couchbase CAS numbers as wall-clock timestamps or monotonically ordered counters to decide which value is "newer".
 
-Nếu cần thứ tự version nghiệp vụ, hãy thiết kế một field version/domain sequence được cập nhật đúng transaction, hoặc dùng event sequence có contract rõ. Đừng tự suy diễn tính đơn điệu từ token CAS.
+If you need business version ordering, maintain an explicit domain version/sequence field updated transactionally or via a well-defined event sequence—never infer ordering from CAS tokens.
 
-## 14. Hiệu năng và khả năng vận hành của value format
+## 14. Performance and Operability of Value Formats
 
-Format ảnh hưởng hơn mỗi khả năng decode:
+Format choices affect far more than deserialization:
 
-| Tiêu chí | JSON | Binary/native |
+| Criterion | JSON | Binary / Native |
 | --- | --- | --- |
-| Khả năng debug | Thường dễ kiểm tra nội dung JSON | Có thể cần tooling/decoder riêng |
-| Tương thích đa ngôn ngữ | Tương đối thuận lợi nếu schema rõ | Phụ thuộc format và thư viện |
-| Size | Thường lớn hơn một số binary schema-first | Có thể nhỏ, nhưng đo thực tế |
-| CPU serialization | Phụ thuộc Jackson modules/config | Phụ thuộc codec, có thể nhẹ hoặc nặng hơn |
-| Schema evolution | Có thể linh hoạt với optional field, cần validator | Phụ thuộc định dạng; Java serialization khá ràng buộc |
-| Security | Cần tránh unsafe polymorphism, PII | Cần tránh unsafe deserialization và raw payload |
-| SQL++ introspection | Khả thi với JSON khi có quyền/index phù hợp | Không thể query field như JSON |
-| Rolling upgrade | Có thể quản lý bằng named fields/schema version | Cần version wire format và thư viện |
+| Debuggability | Easy to inspect JSON payloads | May require dedicated tooling/decoders |
+| Cross-language support | Strong with explicit schemas | Depends on format and libraries |
+| Size | Often larger than compact schema-first binary | Can be smaller; verify empirically |
+| Serialization CPU | Depends on Jackson modules/config | Depends on codec; can be faster or heavier |
+| Schema evolution | Flexible with optional fields + validators | Format-dependent; Java serialization is brittle |
+| Security | Avoid unsafe polymorphism and PII | Avoid unsafe deserialization and raw tampering |
+| SQL++ introspection | Possible on JSON with proper permissions/indexes | Fields cannot be queried like JSON |
+| Rolling upgrades | Manageable via named fields and schema versions | Requires versioned wire format and libraries |
 
-**Đừng chọn binary chỉ vì đoán nó nhanh hơn.** Benchmark trên payload thật: bytes trên network, encode/decode latency, p95/p99, memory, throughput KV, khả năng nạp lại từ nguồn và công cụ vận hành.
+**Never choose binary merely on a hunch that it is faster.** Benchmark real payloads: network bytes, encode/decode latency, p95/p99, memory, KV throughput, source reload cost, and operational tooling.
 
-Cache result có thể được truy cập nhiều lần nhưng source document chỉ được đọc một lần theo KV; nếu cả cache và source nằm cùng Couchbase cluster, cache hit vẫn tốn KV. Cache có ích rõ nhất khi nó loại bỏ query SQL++/aggregate/remote call đắt, không phải vì JSON đã đổi sang binary.
+Cached results may be read many times while a KV source document is only read once; if both cache and source live in the same Couchbase cluster, cache hits still execute KV operations. Caching delivers real value by eliminating expensive SQL++ queries, multi-document aggregations, or remote calls—not by switching JSON to binary.
 
-### 14.1. Kích thước và giới hạn
+### 14.1. Size Limits and Boundaries
 
-Couchbase có giới hạn kích thước document/value và document ID. Không cache một response cực lớn, unbounded `List<ProductDocument>` hoặc toàn bộ `PageImpl` nếu chỉ cần vài field.
+Couchbase enforces limits on document/value sizes and document IDs. Never cache giant responses, unbounded `List<ProductDocument>`, or entire `PageImpl` objects when callers only need a handful of fields.
 
-- Đặt limit/pagination và cache DTO gọn.
-- Xem xét nén nếu payload lớn, nhưng compression gây CPU cost và cần version codec rõ.
-- Theo dõi bytes/entry và tổng số entries theo cache name.
-- Không log nguyên serialized body để debug trong production.
-- Với stream/reactive type, tránh serialize resource handle hoặc publisher chưa được subscribe; cache giá trị đã materialize theo contract của Spring version/provider.
+- Enforce pagination/limits and keep cached DTOs compact.
+- Consider compression only for large payloads, factoring in CPU overhead and explicit codec versioning.
+- Track bytes/entry and total entry counts per cache name.
+- Never dump raw serialized payloads into production logs.
+- For streams/reactive types, avoid serializing resource handles or unsubscribed publishers; cache materialized values per your Spring/provider contract.
 
-## 15. Kiểm thử format và compatibility
+## 15. Testing Formats and Compatibility
 
-Chất lượng cache cần được xác minh theo **nhiều tầng**:
+Verify cache quality across **multiple layers**:
 
-1. **Serializer unit test:** Java object → bytes/JSON → object; kiểm tra field và invariant.
-2. **Cross-version fixture:** reader v1 đọc payload do writer v2 tạo và ngược lại khi contract yêu cầu.
-3. **Spring Cache integration test:** CacheManager thật với đúng transcoder, keyspace và TTL; put/get đúng type.
-4. **Annotation/proxy test:** Gọi `@Cacheable` qua Spring bean hai lần, xác nhận hit trả DTO đúng.
-5. **Rolling deployment test:** Hai app version dùng cùng cluster nhưng namespace tách/không tách theo thiết kế.
-6. **Failure test:** Entry có format sai, unknown field, thiếu currency, incompatible enum, timeout.
-7. **Security test:** Cache hit của tenant khác không được trả dữ liệu; payload không chứa secret.
-8. **Performance test:** Đo serialization time, value bytes, source query reduction và resource cluster.
+1. **Serializer unit tests:** Java object → bytes/JSON → object; assert fields and invariants.
+2. **Cross-version fixtures:** v1 reader reading v2 writer payloads and vice versa when compatibility is claimed.
+3. **Spring Cache integration tests:** real `CacheManager` with production-like transcoder, keyspace, and TTL; typed put/get.
+4. **Annotation/proxy tests:** invoke `@Cacheable` twice via the Spring bean and verify the hit returns the expected DTO.
+5. **Rolling deployment tests:** two app versions sharing a cluster with separated or shared namespaces per design.
+6. **Failure tests:** malformed entries, unknown fields, missing currency, incompatible enums, timeouts.
+7. **Security tests:** cross-tenant hits rejected; payloads free of secrets.
+8. **Performance tests:** measure serialization overhead, value bytes, source query reduction, and cluster load.
 
-### 15.1. Unit test Jackson JSON round-trip
+### 15.1. Jackson JSON Round-Trip Unit Test
 
 ```java
 package com.example.catalog.cache;
@@ -1025,7 +1025,7 @@ class CacheValueJsonTest {
     @Test
     void productCardV2RoundTrips() throws Exception {
         ProductCardV2 original = new ProductCardV2(
-                "P1001", "Bàn phím cơ", 159900, "VND");
+                "P1001", "Mechanical keyboard", 159900, "VND");
 
         byte[] json = mapper.writeValueAsBytes(original);
         ProductCardV2 restored =
@@ -1039,23 +1039,23 @@ class CacheValueJsonTest {
             throws Exception {
 
         String v1Json =
-                "{\"sku\":\"P1001\",\"title\":\"Bàn phím cơ\","
+                "{\"sku\":\"P1001\",\"title\":\"Mechanical keyboard\","
                 + "\"price_cents\":159900}";
 
         ProductCardV2 decoded =
                 mapper.readValue(v1Json, ProductCardV2.class);
 
-        // Decode thành công không có nghĩa dữ liệu hợp lệ!
+        // Successful decode does not mean valid data!
         assertThat(decoded.currency()).isNull();
     }
 }
 ```
 
-Trong test thứ hai, assertion nhấn mạnh **vấn đề cần xử lý**: nếu v2 yêu cầu currency, không được trả payload đó ra API. Có thể thêm validator hoặc tách cache namespace. Bản thân test này không nên bị hiểu là “v1 tương thích hoàn toàn với v2”.
+In the second test, the assertion highlights **what must be caught**: if v2 requires `currency`, never return that payload via the API. Add domain validation or isolate cache namespaces. This test must not be mistaken as proving "v1 is fully compatible with v2".
 
-### 15.2. Golden fixtures hai phiên bản
+### 15.2. Golden Fixtures Across Two Versions
 
-Lưu các mẫu JSON vào **test resources của dự án thật** (không phải yêu cầu tạo file mới trong bài STEP 4 này):
+Store JSON fixtures in your **real project's test resources** (no need to create extra files inside this STEP 4 lesson):
 
 ```text
 fixtures/cache/product-card-v1.json
@@ -1064,17 +1064,17 @@ fixtures/cache/product-card-v2-missing-currency.json
 fixtures/cache/product-card-v2-extra-field.json
 ```
 
-Cho mỗi fixture, test:
+For each fixture, verify:
 
-- Deserialize với object reader tương ứng.
-- Validate schema version và field bắt buộc.
-- Encode → decode giữ nguyên semantics (currency và minor units).
-- Reader cũ gặp field mới xử lý theo contract, không đoán.
-- Không chấp nhận payload chưa khai báo class/type không nằm trong allowlist.
+- Deserialization with the target object reader.
+- Schema version and required-field validation.
+- Encode → decode preserves semantics (currency and minor units).
+- Older readers handle new fields per contract without guessing.
+- Payloads declaring unallowlisted classes/types are rejected.
 
-Tài liệu fixture phải đi kèm version của codec/Jackson khi thay đổi dependency, vì sự tương thích thực tế là của **byte-level representation**, không chỉ record fields.
+Update fixture documentation whenever codec or Jackson versions change, since compatibility applies to the **byte-level wire representation**, not just record declarations.
 
-### 15.3. Integration test cache value qua CacheManager thật
+### 15.3. Integration Test for Cache Values via Real `CacheManager`
 
 ```java
 package com.example.catalog.cache;
@@ -1105,7 +1105,7 @@ class CouchbaseCacheValueIntegrationTest {
 
         String key = "test-tenant::test-sku";
         ProductCardV2 expected = new ProductCardV2(
-                "test-sku", "Bàn phím", 125000, "VND");
+                "test-sku", "Keyboard", 125000, "VND");
 
         cache.put(key, expected);
 
@@ -1118,139 +1118,139 @@ class CouchbaseCacheValueIntegrationTest {
 }
 ```
 
-Chạy trên một Couchbase **test cluster**, với collection và transcoder đúng như production. Test có thể phát hiện provider decode sang `Map` thay vì `ProductCardV2`. Nếu test thất bại, không sửa bằng ép kiểu mù; phải điều chỉnh codec/value contract hoặc adapter có type information rõ ràng.
+Run against a Couchbase **test cluster** matching production's collection and transcoder settings. This catches cases where the provider decodes a `Map` instead of `ProductCardV2`. If it fails, never paper over it with blind casts—fix the codec/value contract or use a strongly typed adapter.
 
-Test `Cache.get(key, Class<T>)` còn chưa thay thế test **annotation hit** vì cache interceptor có thể dùng cách truy cập không typed giống hệt. Cần gọi `ProductCardReader.readCard` qua Spring bean và kiểm tra kết quả lần hit có đúng class và các trường không.
+Passing `Cache.get(key, Class<T>)` still does not replace **annotation hit testing**, because the cache interceptor may invoke untyped lookups. Invoke `ProductCardReader.readCard` through the Spring bean and verify the cached hit returns the expected class and fields.
 
-### 15.4. Kiểm thử lỗi format có kiểm soát
+### 15.4. Controlled Format Fault Testing
 
-Trong môi trường thử nghiệm, có thể cố ý ghi một entry không tương thích vào **cache collection riêng** rồi thử cache get:
+In a test environment, you can intentionally insert a malformed entry into a **dedicated test cache collection** and test `Cache.get`:
 
 ```text
-1. Bằng SDK/test helper, ghi bytes/JSON không đúng contract.
-2. Truy cập cache qua Spring CacheManager.
-3. Ghi nhận exception type và xử lý lỗi của CacheErrorHandler.
-4. Nếu fail-open được phép, xác minh method nguồn chạy và tạo DTO hợp lệ.
-5. Xác minh entry lỗi được evict/không tồn tại lâu; không retry vô hạn.
+1. Using SDK/test helper, write bytes/JSON violating the contract.
+2. Access the cache via Spring CacheManager.
+3. Record the exception type and CacheErrorHandler behavior.
+4. If fail-open is permitted, verify the source method runs and returns a valid DTO.
+5. Verify the corrupt entry is evicted/does not linger; never retry infinitely.
 ```
 
-**Không làm thử nghiệm làm hỏng cache trên production.** Với raw SDK, phải nhớ physical key đã được prefix và codec flags có thể khác; đây là bài kiểm thử fault injection, không phải hướng dẫn ghi cache entry thủ công cho nghiệp vụ bình thường.
+**Never run cache-corruption tests in production.** When using the raw SDK, remember physical keys are prefixed and codec flags may differ; this is fault-injection testing, not normal application usage.
 
-### 15.5. Matrix deploy nên chạy trong CI hoặc canary
+### 15.5. Deployment Matrix to Run in CI or Canary
 
-| Phép thử | Mục tiêu |
+| Test Case | Goal |
 | --- | --- |
 | Writer A → Reader A | Baseline A |
-| Writer A → Reader B | B có đọc được giá trị cũ không? |
-| Writer B → Reader A | A có chịu được value mới khi rollback không? |
+| Writer A → Reader B | Can B read old entries? |
+| Writer B → Reader A | Can A survive B's entries on rollback? |
 | Writer B → Reader B | Baseline B |
-| B cùng cluster nhưng cache name v2 | Đảm bảo không đọc v1 nhầm |
-| A/B khác mapper, cùng JSON schema | Kiểm tra bytes/đối tượng giống semantics |
-| A/B khác transcoder | Phát hiện lỗi flags/format; bắt buộc namespace tách |
-| Hỏng cache value | Nạp lại từ nguồn được khi policy cho phép |
-| Two-tenant keys | Không trả value tenant khác |
-| TTL/migration | Entry v1 được cleanup hoặc hết hạn, không xóa source |
+| B on same cluster using v2 cache name | Ensures v1 entries are never misread |
+| A/B different mappers, same JSON schema | Verifies byte/object semantic equivalence |
+| A/B different transcoders | Catches flags/format mismatches; enforces separate namespaces |
+| Corrupt cache value | Reloads cleanly from source when policy permits |
+| Two-tenant keys | Zero cross-tenant value leakage |
+| TTL/migration | v1 entries expire or clean up without touching source |
 
-## 16. Observability và quy trình xử lý sự cố
+## 16. Observability and Incident Runbook
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
-| Metric/event | Mục đích |
+| Metric / Event | Purpose |
 | --- | --- |
-| `cache_get_total{cache_name, outcome=hit/miss/error}` | Phân biệt miss và decode error |
-| `cache_decode_error_total{cache_name, expected_schema}` | Phát hiện schema/wire format mismatch |
-| `cache_put_error_total`, `cache_evict_error_total` | Phát hiện lỗi ghi/xóa |
-| `cache_value_bytes` histogram | Theo dõi kích thước và growth |
-| `cache_entry_age_seconds` khi có metadata hợp lệ | Theo dõi stale/lifecycle |
-| `cache_hit_ratio` theo app version | Canary/rollout và cache warmup |
-| `source_load_total` khi cache miss | Đánh giá tải nguồn sau migration |
-| `cache_codec_version` theo deployment | Kiểm tra consistency giữa instance |
-| p95/p99 encode/decode/get/put | Tìm bottleneck performance |
-| Security regression cross-tenant | Không có cache hit vượt quyền |
+| `cache_get_total{cache_name, outcome=hit/miss/error}` | Distinguish misses from decode errors |
+| `cache_decode_error_total{cache_name, expected_schema}` | Detect schema/wire format mismatches |
+| `cache_put_error_total`, `cache_evict_error_total` | Detect write/eviction failures |
+| `cache_value_bytes` histogram | Track payload size and growth |
+| `cache_entry_age_seconds` when metadata available | Monitor staleness/lifecycle |
+| `cache_hit_ratio` by app version | Track canary/rollout warmup |
+| `source_load_total` on cache misses | Measure source impact post-migration |
+| `cache_codec_version` by deployment | Verify codec consistency across instances |
+| p95/p99 encode/decode/get/put | Identify serialization bottlenecks |
+| Cross-tenant security regressions | Verify zero unauthorized cache hits |
 
-Đừng tạo metric label bằng raw SKU/tenant/user ID; cardinality có thể bùng nổ và làm lộ dữ liệu. Log loại lỗi, tên cache, schema, app version và request correlation ID an toàn, không log payload JSON nhạy cảm.
+Never put raw SKUs, tenant IDs, or user IDs into metric labels; cardinality explodes and data leaks. Log error types, cache names, schemas, app versions, and safe correlation IDs—never sensitive JSON payloads.
 
-### 16.1. Một playbook khi tăng đột biến decode errors
+### 16.1. Playbook for Spiking Decode Errors
 
-1. Kiểm tra thay đổi deploy gần nhất: DTO, package name, Jackson, `Transcoder`, cache name/prefix.
-2. Kiểm tra cache name/keyspace đang được cả A/B dùng và xem có phiên bản writer trộn lẫn.
-3. So sánh một fixture lỗi trên cluster test với serializer/decoder của reader (không copy PII production vào debug môi trường công khai).
-4. Nếu breaking change: chuyển reader/writer mới sang namespace v2, hạn chế đọc value cũ.
-5. Đảm bảo nguồn vẫn đọc được và backend đủ capacity cho cold cache.
-6. Invalidate entry lỗi có chọn lọc hoặc chờ TTL; `cache.clear()` cần cân nhắc index/quyền/stampede.
-7. Khi ổn định, thêm regression test và rule review để tránh lặp lại.
+1. Inspect recent deployment changes: DTOs, package names, Jackson versions, `Transcoder`, cache names/prefixes.
+2. Check which cache names/keyspaces both A and B touch and whether mixed writer versions coexist.
+3. Reproduce a failing fixture on a test cluster against the reader's serializer/decoder (never copy production PII into public debug environments).
+4. On breaking changes, move new readers/writers to namespace v2 and stop reading old payloads.
+5. Verify the source remains healthy and has capacity for a cold cache.
+6. Selectively invalidate corrupt entries or wait out TTL; weigh indexes/permissions/stampedes before using `cache.clear()`.
+7. Once stabilized, add regression tests and review rules to prevent recurrence.
 
-### 16.2. Fail-open có chi phí
+### 16.2. Fail-Open Has a Cost
 
-Nếu mọi cache get gặp decode error rồi service tải lại nguồn, cluster có thể bị stampede đúng lúc deploy. Cần rate limit/controlled concurrency, TTL, backpressure và kế hoạch rollback. Đừng vô hiệu hóa mọi error logging để dashboard “xanh” khi compatibility thật ra đã hỏng.
+If every cache `get` hits a decode error and falls back to the source, the cluster can experience a stampede right in the middle of deployment. Apply rate limiting/bounded concurrency, TTLs, backpressure, and a rollback plan. Never silence error logs just to keep dashboards "green" while compatibility is broken.
 
-## 17. Checklist thiết kế cache value contract
+## 17. Cache Value Contract Checklist
 
-- [ ] Read model cache là DTO có thể tái tạo; source vẫn lưu bằng repository/Template riêng.
-- [ ] Cache name chứa schema version khi value format thay đổi không tương thích.
-- [ ] Logical key phân biệt tenant/locale/currency/permission khi cần, không va chạm dấu phân tách.
-- [ ] Physical prefix, collection và value transcoder được quản lý từ một cấu hình chung.
-- [ ] Đã xác minh actual `CouchbaseCacheConfiguration.getValueTranscoder()` và codec trên SDK environment, không đoán.
-- [ ] DTO không chứa resource handle, password, access token, thông tin riêng tư không cần thiết.
-- [ ] JSON field names và semantics được định nghĩa rõ; số tiền là minor units + currency.
-- [ ] Field mới/đổi tên/đổi kiểu và unknown/required/null handling có bảng compatibility.
-- [ ] Có golden fixtures và round-trip test serializer của phiên bản đang dùng.
-- [ ] Có test `CacheManager.put/get` thật và test annotation hit qua Spring proxy.
-- [ ] Generic list/page/Optional có test riêng nếu được cache.
-- [ ] Có validation schema và tenant ở ranh giới phù hợp; auth chạy trước cache hit.
-- [ ] Transcoder mới không ghi đè namespace cũ khi reader cũ còn hoạt động.
-- [ ] Rolling deployment/rollback được kiểm tra hai chiều; versioned cache name được ưu tiên khi breaking change.
-- [ ] TTL và invalidation cho các phiên bản coexist được xác định; không dùng `@Version`/CAS như cache refresh tự động.
-- [ ] Cache decode error được phân biệt cache miss, có metrics, fail-open/fail-closed policy.
-- [ ] Có kế hoạch cold cache capacity, canary, rollback và cleanup v1.
-- [ ] Đã đo payload bytes, p95/p99 serialization và cluster load.
+- [ ] Cached read models are recomputable DTOs; source data remains in dedicated repositories/Templates.
+- [ ] Cache names embed schema versions whenever value formats change incompatibly.
+- [ ] Logical keys isolate tenant/locale/currency/permissions as needed without delimiter collisions.
+- [ ] Physical prefixes, collections, and value transcoders are managed from unified configuration.
+- [ ] Actual `CouchbaseCacheConfiguration.getValueTranscoder()` and SDK codec are verified rather than guessed.
+- [ ] DTOs exclude resource handles, passwords, access tokens, and unnecessary private fields.
+- [ ] JSON field names and semantics are explicitly defined; monetary amounts use minor units + currency.
+- [ ] Compatibility matrix covers added/renamed/retyped fields and unknown/required/null handling.
+- [ ] Golden fixtures and round-trip tests exist for the exact pinned serializer version.
+- [ ] Real `CacheManager.put/get` tests and Spring-proxy `@Cacheable` hit tests pass.
+- [ ] Generic lists/pages/`Optional` have dedicated tests if cached.
+- [ ] Schema and tenant validation run at appropriate boundaries; auth runs before cache hits.
+- [ ] New transcoders never overwrite old namespaces while old readers remain active.
+- [ ] Rolling deployment and rollback are tested bidirectionally; versioned cache names are used for breaking changes.
+- [ ] TTLs and invalidation for coexisting versions are defined; `@Version`/CAS is never treated as auto-refresh.
+- [ ] Cache decode errors are separated from misses, tracked via metrics, and governed by fail-open/fail-closed policies.
+- [ ] Cold-cache capacity, canary checks, rollback, and v1 cleanup plans are ready.
+- [ ] Payload bytes, serialization p95/p99, and cluster load are measured.
 
-## 18. Bài thực hành
+## 18. Hands-On Lab
 
-Chuẩn bị môi trường test độc lập với bucket `appdata`, source `catalog.products`, cache `cache.entries` và Spring Boot có `@EnableCaching`, `CouchbaseCacheManager`. Không chạy fault injection hay `cache.clear()` trên dữ liệu production.
+Set up an isolated test environment with bucket `appdata`, source `catalog.products`, cache `cache.entries`, and Spring Boot with `@EnableCaching` and `CouchbaseCacheManager`. Never run fault injection or `cache.clear()` against production data.
 
-1. **Pipeline:** Vẽ riêng key conversion, value transcoder, JSON serializer, Couchbase KV flags, TTL và source document mapping.
-2. **Nguồn:** Tạo `ProductDocument` với `@Id`, `@Version` và repository; xác minh document key và field nguồn khác cache value DTO.
-3. **Cache value v1:** Tạo `ProductCardV1`, cache bằng `@Cacheable`; kiểm tra hit/miss và typed result.
-4. **Cache value v2:** Thêm field `currency`; xây `ProductCardV2` với `@JsonProperty("price_cents")`.
-5. **Serializer:** Dùng custom Jackson2 `ObjectMapper`/`JacksonJsonSerializer` trong `JsonTranscoder` với cache config riêng; xác minh serializer và decoder thực.
-6. **Round-trip:** Tạo test JSON bytes ↔ DTO cho price, currency, Unicode title, null/unknown properties và Java Time (nếu dùng).
-7. **Breaking change:** Đổi `price_cents` thành `price` nhưng giữ cache name để quan sát lỗi; sau đó sửa bằng v2 namespace.
-8. **Semantic break:** Đổi đơn vị tiền mà giữ JSON number hợp lệ; kiểm tra validator phát hiện lỗi nghiệp vụ không thể nhận biết chỉ bằng decode.
-9. **Generics:** Cache `List<ProductCardV2>` và `ProductCardPageV2`, kiểm tra không bị trả `List<Map>` ngoài dự kiến.
-10. **Null/Optional:** Kiểm tra cache null disabled và `Optional.empty()`; không gộp provider error thành 404.
-11. **Rolling A/B:** Ghi cache bằng version A, đọc bằng B và ngược lại; ghi rõ PASS/FAIL cho hai ô chéo.
-12. **Versioned name:** Cùng source SKU, V1 và V2 dùng cache name khác nhưng cùng collection; chứng minh không overwrite physical entry.
-13. **Rollback:** Khi tắt B và quay lại A, xác minh A không phải đọc payload V2 không tương thích.
-14. **Decode fault:** Ghi một entry lỗi ở cache collection thử nghiệm, đo error handler/fallback, xóa entry lỗi và nạp lại từ source.
-15. **Security:** Dùng hai tenant cùng SKU, thử cache hit với caller không đủ quyền; đảm bảo guard chạy trước proxy.
-16. **TTL:** Đặt TTL cache ngắn, quan sát v1 entry hết hạn mà source document vẫn tồn tại.
-17. **Performance:** Đo JSON encode/decode, payload bytes, cache hit p95/p99 và source load khi version migration gây cold cache.
-18. **Vận hành:** Viết playbook cho decode storm, canary rollback, namespace migration và cleanup cache cũ.
+1. **Pipeline:** Diagram key conversion, value transcoder, JSON serializer, Couchbase KV flags, TTL, and source document mapping separately.
+2. **Source:** Create `ProductDocument` with `@Id`, `@Version`, and a repository; verify source document keys and fields differ from cached DTOs.
+3. **Cache value v1:** Build `ProductCardV1`, cache it via `@Cacheable`, and verify hit/miss behavior and typed returns.
+4. **Cache value v2:** Add `currency`; build `ProductCardV2` with `@JsonProperty("price_cents")`.
+5. **Serializer:** Configure a custom Jackson 2 `ObjectMapper`/`JacksonJsonSerializer` inside `JsonTranscoder` on the cache config; verify the active serializer and decoder.
+6. **Round-trip:** Write JSON bytes ↔ DTO tests covering prices, currency, Unicode titles, null/unknown properties, and Java Time (if used).
+7. **Breaking change:** Rename `price_cents` to `price` while keeping the same cache name to observe the failure, then fix it with a v2 namespace.
+8. **Semantic break:** Change monetary units while keeping JSON numbers valid; verify a domain validator catches semantic bugs that decoding alone misses.
+9. **Generics:** Cache `List<ProductCardV2>` and `ProductCardPageV2`, confirming you do not accidentally receive `List<Map>`.
+10. **Null/Optional:** Test disabled null caching and `Optional.empty()`; ensure provider errors are never collapsed into 404.
+11. **Rolling A/B:** Write cache entries with version A, read with B, and vice versa; record PASS/FAIL for both cross-version cells.
+12. **Versioned names:** For the same source SKU, configure V1 and V2 with separate cache names in the same collection; prove physical entries do not overwrite each other.
+13. **Rollback:** Shut down B and fall back to A; confirm A never reads incompatible V2 payloads.
+14. **Decode fault:** Write a corrupt entry into the test cache collection, verify error handler/fallback behavior, evict the corrupt entry, and reload from source.
+15. **Security:** Test two tenants sharing an SKU with an unauthorized caller against a warmed cache; confirm the guard executes before the proxy.
+16. **TTL:** Set a short cache TTL and verify v1 entries expire while the source document persists.
+17. **Performance:** Measure JSON encode/decode time, payload bytes, cache hit p95/p99, and source load when a version migration creates a cold cache.
+18. **Operations:** Draft a runbook for decode storms, canary rollback, namespace migration, and legacy cache cleanup.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Cache key conversion khác value transcoding ở đối tượng nào?
-- Vì sao document nguồn có `@Field`/`@Version` không đồng nghĩa DTO cache được serialize bằng converter đó?
-- Common flags giúp SDK nhận biết điều gì? Chúng có bảo đảm JSON an toàn về schema hoặc quyền không?
-- Dùng `JsonTranscoder`, `RawBinaryTranscoder` và `SerializableTranscoder` khác nhau ra sao?
-- `valueTranscoder(…)` có sửa JSON của `ProductDocument` trong repository không?
-- Vì sao `@JsonIgnoreProperties(ignoreUnknown=true)` không sửa được trường `currency` bị thiếu?
-- Tại sao một decoder có thể đọc được `price_cents` nhưng vẫn trả sai giá khi business đổi đơn vị?
-- Khi thêm field bắt buộc, tại sao phải test cả Writer V1 → Reader V2 và Writer V2 → Reader V1?
-- Với breaking change, vì sao cache name v2 thường đơn giản hơn dual-read/dual-write?
-- `Cache.get(key, Class<T>)` pass có đủ chứng minh `@Cacheable` hit trả đúng class không?
-- `Optional.empty()`/null cache khác cache miss và cache get error như thế nào?
-- Khi đổi Jackson2/Jackson3, cần kiểm tra những yếu tố gì ngoài class name?
-- Cache hit có chạy authorization đặt trong method body không?
-- Source CAS thay đổi có tự evict một cache entry JSON đúng schema không?
-- Vì sao không nên cache `PageImpl<ProductDocument>` hoặc serialized Java object làm wire contract giữa nhiều service?
-- Nếu một canary làm tăng decode errors và source load, thứ tự các bước rollback/migration nên như thế nào?
+- What different targets do cache key conversion and value transcoding operate on?
+- Why does `@Field`/`@Version` on a source document not mean cached DTOs use that same converter?
+- What do common flags tell the SDK? Do they guarantee schema safety or authorization?
+- How do `JsonTranscoder`, `RawBinaryTranscoder`, and `SerializableTranscoder` differ?
+- Does `valueTranscoder(...)` change the JSON stored for `ProductDocument` via the repository?
+- Why can `@JsonIgnoreProperties(ignoreUnknown=true)` not fix a missing `currency` field?
+- Why can a decoder successfully parse `price_cents` yet still return the wrong price when business units change?
+- When adding a required field, why must you test both Writer V1 → Reader V2 and Writer V2 → Reader V1?
+- For breaking changes, why is a v2 cache name usually simpler than dual-read/dual-write?
+- Does passing `Cache.get(key, Class<T>)` prove `@Cacheable` hits return the exact expected class?
+- How do `Optional.empty()`/null caches differ from cache misses and cache get errors?
+- When upgrading Jackson 2 to Jackson 3, what must be checked beyond class names?
+- Do cache hits run authorization checks placed inside the method body?
+- Does a change in source CAS automatically evict a schema-valid JSON cache entry?
+- Why should you avoid caching `PageImpl<ProductDocument>` or serialized Java objects as a multi-service wire contract?
+- If a canary spikes decode errors and source load, what order of rollback/migration steps should you take?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Caching](https://docs.spring.io/spring-data/couchbase/reference/couchbase/caching.html).
-- [Spring Data Couchbase — CouchbaseCacheConfiguration Javadoc (getValueTranscoder/valueTranscoder)](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheConfiguration.html).
+- [Spring Data Couchbase — CouchbaseCacheConfiguration Javadoc (`getValueTranscoder`/`valueTranscoder`)](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheConfiguration.html).
 - [Spring Data Couchbase — CouchbaseCacheWriter Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheWriter.html).
 - [Spring Data Couchbase — CouchbaseCacheManager Builder Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/cache/CouchbaseCacheManager.CouchbaseCacheManagerBuilder.html).
 - [Spring Framework — Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html).
@@ -1262,4 +1262,4 @@ Chuẩn bị môi trường test độc lập với bucket `appdata`, source `ca
 - [Couchbase Java SDK — JacksonJsonSerializer Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/codec/JacksonJsonSerializer.html).
 - [Couchbase Java SDK — SerializableTranscoder Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/codec/SerializableTranscoder.html).
 
-> **Lưu ý về phiên bản và phạm vi:** Mã minh họa dùng các API Spring Data Couchbase, Spring Cache và Couchbase Java SDK hiện đại; cách chọn transcoder mặc định, target type khi đọc cache, hỗ trợ Jackson 2/3, behavior null/Optional và cách Spring Cache interceptor lấy value có thể khác theo dependency version. Trước khi dùng production, đối chiếu Javadoc của phiên bản đang khóa và thực thi unit/integration tests trên cluster đại diện. Bài này hoàn thành bước biên soạn Knowledge **STEP 4**; chưa thay thế đánh giá chuyên môn **Content QA STEP 6**, kiểm thử bảo mật hoặc kiểm thử khả năng tương thích trong rollout thực tế.
+> **Version and scope note:** Code examples use modern Spring Data Couchbase, Spring Cache, and Couchbase Java SDK APIs; default transcoder selection, target types on cache reads, Jackson 2/3 support, null/`Optional` handling, and how Spring Cache interceptors retrieve values may vary across dependency versions. Before production use, check Javadoc for your pinned versions and run unit/integration tests on a representative cluster. This lesson completes the **STEP 4** Knowledge authoring stage and does not replace specialized **Content QA STEP 6**, security testing, or live rollout compatibility testing.

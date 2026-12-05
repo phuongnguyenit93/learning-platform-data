@@ -1,27 +1,27 @@
-# Viết hướng dẫn vận hành cùng bằng chứng cấu hình không lộ bí mật
+# Writing an Operations Runbook with Secret-Safe Configuration Evidence
 
-Một hệ thống Spring Cloud Configuration chỉ vận hành tốt khi đội phát triển và đội vận hành có thể trả lời được ba câu hỏi: ứng dụng đang nhận cấu hình từ đâu, phiên bản cấu hình nào đang có hiệu lực, và secret có được sử dụng đúng mà không bị lộ trong log hoặc bằng chứng vận hành hay không. Một runbook tốt phải giúp kiểm tra các câu hỏi đó bằng dữ liệu có thể chia sẻ, đồng thời giữ nguyên bí mật của hệ thống.
+A Spring Cloud Configuration system operates reliably only when development and operations teams can answer three questions: where is the application receiving its configuration from, which configuration version is active, and are secrets being used properly without leaking into logs or operational evidence. A solid runbook lets operators verify those questions using shareable data while keeping system secrets intact.
 
-Bài thực hành này xây dựng một hướng dẫn vận hành cho ứng dụng Spring Boot dùng Spring Cloud Config Server, Git làm nguồn cấu hình và một secret store hoặc Kubernetes Secret để cấp credential. Bạn sẽ tạo quy trình kiểm tra trước/sau thay đổi, xác minh application/profile/label/revision, kiểm tra refresh và health, chứng minh secret được nạp mà không in giá trị, rồi lưu một evidence pack đã làm sạch để phục vụ audit và xử lý sự cố.
+This lab builds an operations runbook for a Spring Boot application using Spring Cloud Config Server, Git as the configuration source, and a secret store or Kubernetes Secret to supply credentials. You will establish pre-/post-change verification steps, verify application/profile/label/revision, check refresh and health, prove secrets are loaded without printing their values, and store a sanitized evidence pack for auditing and incident response.
 
-## 1. Kết quả cần bàn giao
+## 1. Deliverables
 
-Sau khi hoàn thành, runbook cần có:
+Upon completion, the runbook should include:
 
-1. Sơ đồ luồng cấu hình và ranh giới trách nhiệm giữa Config Server, Config Client và secret store.
-2. Các bước kiểm tra application, profile, label và revision đang được Config Server phục vụ.
-3. Cách xác nhận client đã nạp đúng cấu hình và áp dụng thay đổi.
-4. Cách xác nhận secret tồn tại, đúng nguồn và được consumer sử dụng thành công mà không hiển thị plaintext.
-5. Quy tắc thu thập log, metric, HTTP response và metadata theo nguyên tắc redaction.
-6. Kiểm thử âm tính để phát hiện secret xuất hiện trong log, response, artifact hoặc bằng chứng.
-7. Mẫu evidence pack có thể lưu trong change record hoặc ticket.
-8. Quy trình rollback và checklist đóng thay đổi.
+1. A configuration flow diagram and responsibility boundaries among Config Server, Config Client, and the secret store.
+2. Steps to verify the application, profile, label, and revision served by Config Server.
+3. How to confirm clients loaded the expected configuration and applied changes.
+4. How to confirm secrets exist, originate from the right source, and are successfully used by consumers without displaying plaintext.
+5. Rules for collecting logs, metrics, HTTP responses, and metadata under redaction principles.
+6. Negative tests to detect secrets appearing in logs, responses, artifacts, or evidence.
+7. An evidence pack template suitable for storing in a change record or ticket.
+8. A rollback procedure and change-closure checklist.
 
-Runbook phải giúp người trực ca thao tác được mà không cần mở file secret, dump toàn bộ Spring `Environment` hoặc sao chép raw response chứa giá trị cấu hình nhạy cảm.
+The runbook must enable on-call operators to work without opening secret files, dumping the entire Spring `Environment`, or copying raw responses containing sensitive configuration values.
 
-## 2. Kiến trúc tham chiếu và ranh giới dữ liệu
+## 2. Reference Architecture and Data Boundaries
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ```mermaid
 flowchart LR
@@ -36,77 +36,77 @@ flowchart LR
     CC --> OBS[Health / safe diagnostics]
 ```
 
-Luồng thực tế phụ thuộc cách triển khai secret:
+The actual flow depends on how secrets are delivered:
 
-- Config Server có thể trả cấu hình nghiệp vụ từ Git.
-- Config Client có thể tự đọc Vault bằng Spring Cloud Vault hoặc nhận secret qua một integration riêng.
-- Kubernetes có thể mount Secret thành file và Spring Boot đọc bằng `configtree:`.
-- Spring Cloud Bus có thể phát sự kiện refresh để client fetch lại cấu hình.
+- Config Server can serve business configuration from Git.
+- Config Client can read Vault itself via Spring Cloud Vault or receive secrets through a separate integration.
+- Kubernetes can mount a Secret as files, and Spring Boot reads it via `configtree:`.
+- Spring Cloud Bus can emit refresh events so clients re-fetch configuration.
 
-Không mặc định rằng Config Server luôn nhìn thấy hoặc giải mã mọi secret của client. Ghi rõ secret được phân phối theo đường nào và thành phần nào chịu trách nhiệm xác thực.
+Do not assume Config Server always sees or decrypts every client secret. Document explicitly which path delivers secrets and which component is responsible for authentication.
 
-| Dữ liệu | Nguồn có thẩm quyền | Bằng chứng được phép lưu |
+| Data | Authoritative Source | Permitted Evidence |
 |---|---|---|
-| Timeout, retry, feature flag | Git Config Repository | Key allowlist, giá trị không nhạy cảm, label và commit. |
-| Database password | Vault/Secret Manager/Kubernetes Secret | Tên secret đã làm sạch, version/rotation metadata, trạng thái tồn tại và kết quả kết nối. |
-| OAuth client secret | Secret Manager hoặc workload identity | Secret reference, identity/role và kết quả token acquisition; không lưu token. |
-| TLS private key | Secret Manager hoặc mounted Secret | Certificate metadata cần thiết, expiry và handshake result; không lưu private key. |
-| Application/profile/label | Deployment và Config Client | Tên application, profile, label và revision đã được phê duyệt. |
+| Timeouts, retries, feature flags | Git Config Repository | Allowlisted keys, non-sensitive values, label, and commit. |
+| Database password | Vault/Secret Manager/Kubernetes Secret | Sanitized secret name, version/rotation metadata, presence status, and connection check result. |
+| OAuth client secret | Secret Manager or workload identity | Secret reference, identity/role, and token acquisition outcome; never store tokens. |
+| TLS private key | Secret Manager or mounted Secret | Necessary certificate metadata, expiry, and handshake result; never store private keys. |
+| Application/profile/label | Deployment and Config Client | Approved application name, profile, label, and revision. |
 
-## 3. Nguyên tắc tạo bằng chứng không lộ bí mật
+## 3. Principles for Producing Secret-Safe Evidence
 
-Trước khi thu thập evidence, phân loại dữ liệu thành ba nhóm:
+Before collecting evidence, classify data into three tiers:
 
-- **Có thể công bố trong change record:** application name, profile, label, commit SHA, timestamp, HTTP status, health status và kết quả kiểm thử.
-- **Chỉ công bố sau khi làm sạch:** property source names, tên key, secret path, namespace, service account, host nội bộ và thông tin hạ tầng. Các giá trị này có thể tiết lộ topology hoặc quy ước nội bộ.
-- **Không được ghi vào evidence:** password, token, API key, private key, decrypted property value, Authorization header, cookie, raw secret payload hoặc toàn bộ Environment dump.
+- **Shareable in change records:** application name, profile, label, commit SHA, timestamp, HTTP status, health status, and test outcomes.
+- **Shareable only after sanitization:** property source names, key names, secret paths, namespaces, service accounts, internal hosts, and infrastructure details. These can reveal internal topology or naming conventions.
+- **Never recorded in evidence:** passwords, tokens, API keys, private keys, decrypted property values, `Authorization` headers, cookies, raw secret payloads, or full Environment dumps.
 
-Áp dụng các quy tắc sau:
+Apply these rules:
 
-1. Chỉ thu thập field nằm trong allowlist đã được phê duyệt.
-2. Ưu tiên trạng thái boolean, metadata version và kết quả kiểm tra thay cho giá trị bí mật.
-3. Redact trước khi ghi file, gửi ticket hoặc đính kèm CI artifact.
-4. Không dựa hoàn toàn vào masking mặc định của Actuator; kiểm tra cấu hình sanitization của phiên bản đang chạy.
-5. Không đưa secret vào command-line argument, shell history, URL query, log hoặc tên metric.
-6. Không dùng hash của password/token ngắn hoặc có entropy thấp làm bằng chứng; hash có thể bị dò từ điển.
-7. Lưu evidence trong nơi có access control và retention phù hợp.
+1. Collect only fields on an approved allowlist.
+2. Prefer boolean flags, version metadata, and verification outcomes over secret values.
+3. Redact before writing files, posting to tickets, or attaching CI artifacts.
+4. Do not rely solely on default Actuator masking; verify sanitization behavior on your running version.
+5. Never put secrets in command-line arguments, shell history, URL queries, logs, or metric names.
+6. Never use hashes of short or low-entropy passwords/tokens as evidence; hashes can be dictionary-attacked.
+7. Store evidence in locations with appropriate access controls and retention policies.
 
-Ví dụ một bằng chứng tốt: “property `spring.datasource.password` tồn tại từ nguồn `mounted-secret`; kết nối database thành công; không ghi giá trị vào log”. Bằng chứng này chứng minh luồng hoạt động mà không tiết lộ password.
+Example of good evidence: "property `spring.datasource.password` is present from source `mounted-secret`; database connection succeeded; no value logged". This proves the flow works without exposing the password.
 
-## 4. Chuẩn bị trước khi thao tác
+## 4. Pre-Operation Preparation
 
-Người vận hành cần có:
+The operator needs:
 
-- Quyền đọc metadata của Config Server và quyền gọi health endpoint được phê duyệt.
-- Danh tính workload hoặc cơ chế xác thực được cấp sẵn; không yêu cầu người trực sao chép token vào command line.
-- Application, profile, label và revision dự kiến.
-- Change ID, người chịu trách nhiệm, cửa sổ triển khai và điều kiện dừng.
-- Secret reference/version hoặc Kubernetes Secret name đã được phép hiển thị trong nội bộ.
-- Danh sách property key được phép xuất hiện trong evidence.
-- Runbook rollback và artifact/revision cấu hình đã biết là tốt.
+- Permission to read Config Server metadata and call approved health endpoints.
+- Pre-provisioned workload identity or authentication mechanism; operators must not copy tokens onto the command line.
+- Expected application, profile, label, and revision.
+- Change ID, owner, deployment window, and halt conditions.
+- Secret reference/version or Kubernetes Secret name approved for internal display.
+- Allowlist of property keys permitted in evidence.
+- Rollback runbook and known-good configuration artifact/revision.
 
-### Bảng preflight biến môi trường và danh tính
+### Environment Variable and Identity Preflight Table
 
-Điền các biến định danh trước khi chạy lệnh. Chúng chỉ chứa URL không có credential, tên tài nguyên, version ID hoặc đường dẫn file; không chứa password, token hay private key.
+Populate identifier variables before running commands. They contain only credential-free URLs, resource names, version IDs, or file paths — never passwords, tokens, or private keys.
 
-| Biến | Bắt buộc ở bước | Giá trị cần cung cấp |
+| Variable | Required At Step | Value to Provide |
 |---|---|---|
-| `AUTH_CONTEXT` | Mọi lệnh cần xác thực | Tên context workload identity/mTLS/credential helper đã được phê duyệt và đăng nhập sẵn; không phải token. |
-| `HTTP_AUTH_MODE`, `HTTP_CURL_CONFIG` | Mọi HTTP request cần xác thực | Chế độ mtls, credential-helper hoặc workload-identity; file curl config do cơ chế được duyệt tạo, quyền 0600. |
-| `MTLS_CERT_FILE`, `MTLS_KEY_FILE`, `MTLS_CA_FILE` | Khi HTTP_AUTH_MODE=mtls | Đường dẫn certificate, private key và CA; key file chỉ đọc bởi operator/service account. |
-| `CONFIG_SERVER_URL` | Kiểm tra Config Server | Base URL HTTPS, không có userinfo, query hoặc token. |
-| `CONFIG_LABEL` | Kiểm tra revision | Branch/tag/label đã được duyệt. |
-| `CONFIG_REPOSITORY_ID`, `RELEASE_INVENTORY_FILE`, `CONFIG_REPO_CHECKOUT` | Đối chiếu Git revision | Alias do controlled release inventory/pipeline binding cung cấp, inventory đã xác thực và checkout read-only; operator không tự nhập alias. |
-| `APP_URL` | Kiểm tra client health | Base URL của client hoặc cohort được kiểm tra. |
-| `POD_NAME`, `NAMESPACE` | Chỉ khi kiểm tra Kubernetes | Pod và namespace đã được duyệt. |
-| `VAULT_ADDR`, `VAULT_MOUNT`, `VAULT_PATH`, `VAULT_TOKEN_FILE` | Chỉ khi kiểm tra Vault KV v2 metadata | HTTPS endpoint không chứa credential, mount/path đã được phân loại và file 0600 chứa token metadata-reader ngắn hạn; không dùng Config Server data token cho metadata API. |
-| `APP_NAME`, `APP_PROFILE`, `CLIENT_COHORT` | Refresh/rollback | Application, profile và cohort đích. |
-| `SECRET_REF`, `SECRET_ACTIVE_ALIAS` | Rollback secret | Secret reference và alias đang được workload sử dụng; không phải secret value. |
-| `FAULTY_VERSION`, `KNOWN_GOOD_VERSION` | Rollback secret | Version ID lỗi và version tốt đã xác minh; `KNOWN_GOOD_VERSION` chỉ cần khi không nghi ngờ compromise. |
-| `SECRET_COMPROMISED` | Rollback secret | Bắt buộc đúng literal `true` hoặc `false`; giá trị khác phải dừng trước mọi thao tác rollback. |
-| `SECRET_ALIAS_SUPPORTED`, `SECRET_REISSUE_POLICY` | Rollback secret | `SECRET_ALIAS_SUPPORTED` cũng phải đúng literal `true` hoặc `false`; policy cấp credential mới khi rotate-forward. |
+| `AUTH_CONTEXT` | Any command needing authentication | Name of an approved, pre-authenticated workload identity/mTLS/credential helper context; not a token. |
+| `HTTP_AUTH_MODE`, `HTTP_CURL_CONFIG` | Any authenticated HTTP request | Mode `mtls`, `credential-helper`, or `workload-identity`; curl config file generated by an approved mechanism with mode `0600`. |
+| `MTLS_CERT_FILE`, `MTLS_KEY_FILE`, `MTLS_CA_FILE` | When `HTTP_AUTH_MODE=mtls` | Paths to certificate, private key, and CA; key file readable only by the operator/service account. |
+| `CONFIG_SERVER_URL` | Checking Config Server | HTTPS base URL with no userinfo, query, or token. |
+| `CONFIG_LABEL` | Checking revision | Approved branch/tag/label. |
+| `CONFIG_REPOSITORY_ID`, `RELEASE_INVENTORY_FILE`, `CONFIG_REPO_CHECKOUT` | Verifying Git revision | Alias supplied by controlled release inventory/pipeline binding, verified inventory file, and read-only checkout; operators do not enter aliases manually. |
+| `APP_URL` | Checking client health | Base URL of the client or cohort under check. |
+| `POD_NAME`, `NAMESPACE` | Only when checking Kubernetes | Approved Pod and namespace. |
+| `VAULT_ADDR`, `VAULT_MOUNT`, `VAULT_PATH`, `VAULT_TOKEN_FILE` | Only when checking Vault KV v2 metadata | Credential-free HTTPS endpoint, classified mount/path, and `0600` file holding a short-lived `metadata-reader` token; never use Config Server's data token for metadata APIs. |
+| `APP_NAME`, `APP_PROFILE`, `CLIENT_COHORT` | Refresh/rollback | Target application, profile, and cohort. |
+| `SECRET_REF`, `SECRET_ACTIVE_ALIAS` | Secret rollback | Secret reference and alias used by the workload; never the secret value. |
+| `FAULTY_VERSION`, `KNOWN_GOOD_VERSION` | Secret rollback | Faulty version ID and verified good version; `KNOWN_GOOD_VERSION` is used only when compromise is not suspected. |
+| `SECRET_COMPROMISED` | Secret rollback | Must be the exact literal `true` or `false`; any other value must abort before any rollback action. |
+| `SECRET_ALIAS_SUPPORTED`, `SECRET_REISSUE_POLICY` | Secret rollback | `SECRET_ALIAS_SUPPORTED` must also be the exact literal `true` or `false`; policy for issuing new credentials on rotate-forward. |
 
-Ví dụ kiểm tra biến trước khi thao tác:
+Example pre-flight variable check before operating:
 
 ```bash
 : "${AUTH_CONTEXT:?Activate the approved workload identity or mTLS context first}"
@@ -158,36 +158,36 @@ test "$HTTP_AUTH_STATUS" = "200" || {
 printf 'Approved HTTP auth context: PASS\n'
 ```
 
-approved-http-auth là wrapper do tổ chức cung cấp; thay bằng tên helper đã được phê duyệt tại môi trường triển khai. Hợp đồng của helper là gắn AUTH_CONTEXT với audience CONFIG_SERVER_URL, ghi file curl config quyền 0600 và không bao giờ in token/credential ra stdout hoặc log. Với mTLS, HTTP_CURL_CONFIG chứa các chỉ thị cert, key, cacert trỏ tới ba file đã kiểm tra ở trên. Với credential-helper/workload-identity, helper tạo file này với header xác thực ngắn hạn; không tạo thủ công, đọc, in hoặc đính kèm file. Ví dụ file mTLS chỉ chứa các đường dẫn cert/key/CA; file do workload identity helper tạo có thể chứa một header Authorization ngắn hạn nhưng không được hiển thị. Mọi HTTP request cần xác thực phải dùng curl --config "$HTTP_CURL_CONFIG"; phép thử ở trên kiểm tra trực tiếp Config API và chỉ ghi status, không in Environment body. Request âm tính cố ý không xác thực (AUTH-01) sẽ bỏ --config. Không đặt bearer token, Basic password hoặc private-key content vào command line, URL hay shell variable được echo.
+`approved-http-auth` is an organization-supplied wrapper; replace it with the helper approved in your deployment environment. Its contract is to bind `AUTH_CONTEXT` to audience `CONFIG_SERVER_URL`, write a `0600` curl config file, and never print tokens/credentials to stdout or logs. With mTLS, `HTTP_CURL_CONFIG` holds `cert`, `key`, and `cacert` directives pointing to the three checked files above. With `credential-helper`/`workload-identity`, the helper generates this file with a short-lived authentication header; never create, read, print, or attach the file manually. For instance, an mTLS file contains only cert/key/CA paths; a file generated by a workload identity helper may contain a short-lived `Authorization` header that must never be displayed. Every authenticated HTTP request must use `curl --config "$HTTP_CURL_CONFIG"`; the probe above queries the Config API directly and logs only the status without printing the Environment body. Deliberately unauthenticated negative tests (`AUTH-01`) omit `--config`. Never place bearer tokens, Basic passwords, or private-key contents in command lines, URLs, or echoed shell variables.
 
-Không chạy lệnh có `set -x`, `bash -x`, PowerShell transcription không kiểm soát hoặc debug HTTP client khi đang xử lý secret. Những chế độ này có thể ghi lại command, header và payload.
+Do not run commands with `set -x`, `bash -x`, uncontrolled PowerShell transcription, or HTTP client debug logging while handling secrets. Those modes can record commands, headers, and payloads.
 
-Nếu cần xác thực HTTP, dùng workload identity, mTLS hoặc credential helper được tổ chức quản lý. Tránh truyền token trực tiếp trong URL hoặc đối số dòng lệnh vì chúng có thể xuất hiện trong shell history, process listing hoặc log của công cụ.
+When HTTP authentication is needed, use workload identity, mTLS, or an organization-managed credential helper. Avoid passing tokens directly in URLs or command-line arguments since they can surface in shell history, process listings, or tool logs.
 
-## 5. Ghi nhận baseline trước thay đổi
+## 5. Record the Pre-Change Baseline
 
-Trước khi refresh hoặc rollout, ghi lại metadata baseline:
+Before refreshing or rolling out, record baseline metadata:
 
-| Trường | Ví dụ | Lý do |
+| Field | Example | Purpose |
 |---|---|---|
-| Change ID | `CHG-2026-0421` | Liên kết evidence với thay đổi được duyệt. |
-| Application | `orders-service` | Xác định client. |
-| Profile | `prod` | Xác định môi trường cấu hình. |
-| Label | `release-stable` | Xác định selector Git/backend. |
-| Repository identity | `config-repo-prod` (alias đã duyệt) | Xác định Git repository mà không ghi raw remote URL. |
-| Revision | Full Git object ID (40 ký tự hex với SHA-1 hoặc 64 với SHA-256) | Định danh commit chính xác; không dùng SHA rút gọn làm bằng chứng authoritative. |
-| Config Server | Alias đã làm sạch | Ghi nhận endpoint logic mà không cần hostname nhạy cảm. |
-| Client cohort | `orders-prod-canary` | Xác định nhóm instance được kiểm tra. |
-| Timestamp | UTC ISO-8601 | So sánh trước và sau thay đổi. |
-| Operator | User/team ID nội bộ | Truy vết trách nhiệm. |
+| Change ID | `CHG-2026-0421` | Ties evidence to an approved change. |
+| Application | `orders-service` | Identifies the client. |
+| Profile | `prod` | Identifies the configuration environment. |
+| Label | `release-stable` | Identifies the Git/backend selector. |
+| Repository identity | `config-repo-prod` (approved alias) | Identifies the Git repository without recording raw remote URLs. |
+| Revision | Full Git object ID (40 hex chars for SHA-1 or 64 for SHA-256) | Identifies the exact commit; never use abbreviated SHAs as authoritative evidence. |
+| Config Server | Sanitized alias | Records the logical endpoint without sensitive hostnames. |
+| Client cohort | `orders-prod-canary` | Identifies the instance group being checked. |
+| Timestamp | UTC ISO-8601 | Compares before and after the change. |
+| Operator | Internal user/team ID | Establishes accountability. |
 
-Không đưa giá trị secret vào baseline. Nếu cần xác định credential version, dùng version ID do secret manager cấp hoặc rotation timestamp, không dùng plaintext hay hash tự tạo.
+Do not include secret values in the baseline. If you must identify a credential version, use the version ID issued by the secret manager or a rotation timestamp, never plaintext or self-computed hashes.
 
-## 6. Kiểm tra Config Server mà không in property values
+## 6. Inspect Config Server Without Printing Property Values
 
-Config Server Environment API trả application, profile, label, version và các property source. Raw response có thể chứa secret hoặc giá trị nhạy cảm; vì vậy, không dùng `curl` trực tiếp để in toàn bộ JSON ra terminal hoặc dán response vào ticket.
+Config Server's Environment API returns `application`, `profiles`, `label`, `version`, and property sources. Raw responses may contain secrets or sensitive values; therefore, never run `curl` directly to print the full JSON to a terminal or paste raw responses into tickets.
 
-Một cách an toàn hơn là pipe response qua bộ lọc chỉ xuất metadata và một danh sách key không nhạy cảm đã cho phép:
+A safer approach is piping the response through a filter that outputs only metadata and a list of permitted non-sensitive keys:
 
 ```bash
 : "${CONFIG_REPOSITORY_ID:?Must be injected by the controlled release pipeline}"
@@ -237,9 +237,9 @@ curl --fail --silent --show-error \
     }'
 ```
 
-Lệnh này chỉ xuất metadata, alias repository đã duyệt, category nguồn và tên một số key allowlist; nó không xuất raw propertySources[].name hoặc giá trị property. CONFIG_REPOSITORY_ID phải được inject từ controlled release inventory/pipeline binding, không do operator tự nhập. Release pipeline phải xác thực chữ ký/nguồn gốc inventory trước khi cấp RELEASE_INVENTORY_FILE; không chấp nhận file do operator tự tạo hoặc sửa. Script so sánh alias với inventory đã xác thực, rồi so sánh canonical remote của checkout với canonical URI trong inventory mà không in URI. Chạy trong môi trường đã xác thực bằng curl --config HTTP_CURL_CONFIG; không thêm token vào URL hoặc command line.
+This command outputs only metadata, the approved repository alias, source categories, and allowlisted key names; it does not print raw `propertySources[].name` or property values. `CONFIG_REPOSITORY_ID` must be injected by the controlled release inventory/pipeline binding, never typed manually by an operator. The release pipeline must verify the inventory's signature/provenance before supplying `RELEASE_INVENTORY_FILE`; never accept operator-created or edited files. The script compares the alias against the verified inventory, then compares the checkout's canonical remote against the inventory's canonical URI without printing the URI. Run in an authenticated environment using `curl --config "$HTTP_CURL_CONFIG"`; never add tokens to the URL or command line.
 
-Với Git backend, đối chiếu `version` trả về với full object ID từ checkout read-only của release pipeline. Lệnh dưới đây chỉ in alias repository và full commit ID:
+For Git backends, compare the returned `version` against the full object ID from the release pipeline's read-only checkout. The command below prints only the repository alias and full commit ID:
 
 ```bash
 : "${CONFIG_REPOSITORY_ID:?Set the approved repository alias}"
@@ -264,29 +264,29 @@ printf 'repository_id=%s\nfull_git_object_id=%s\n' \
   "$CONFIG_REPOSITORY_ID" "$FULL_GIT_OBJECT_ID"
 ```
 
-Lưu cặp `repositoryId` + full Git object ID làm bằng chứng revision authoritative. Checkout phải là bản read-only đã fetch label cần kiểm tra; với annotated tag, `^{commit}` phân giải về commit được tag trỏ tới. Nếu repository dùng object format SHA-256, full ID dài 64 ký tự; SHA-1 thường dài 40 ký tự. Không cắt ngắn ID trong manifest/evidence. Với backend không phải Git, dùng version identifier riêng của backend thay cho Git object ID.
+Store the `repositoryId` + full Git object ID pair as authoritative revision evidence. The checkout must be a read-only clone that has fetched the target label; for annotated tags, `^{commit}` resolves to the tagged commit. If the repository uses the SHA-256 object format, the full ID is 64 characters; SHA-1 is 40 characters. Never truncate IDs in manifests or evidence. For non-Git backends, use that backend's own version identifier instead of a Git object ID.
 
-Nếu `jq` hoặc bộ lọc lỗi, không chuyển sang in raw response để “xem thử”. Hãy dừng, sửa bộ lọc trong môi trường test với dữ liệu giả rồi chạy lại. HTTP `4xx`/`5xx` cũng cần được ghi nhận bằng status và correlation ID; không đính kèm error body chưa được làm sạch.
+If `jq` or a filter fails, do not fall back to printing the raw response "just to look". Stop, fix the filter in a test environment with dummy data, and re-run. HTTP `4xx`/`5xx` errors should likewise be recorded by status and correlation ID; never attach unsanitized error bodies.
 
-### Những metadata cần xác nhận
+### Metadata to Confirm
 
-- `application` đúng với client.
-- `profiles` đúng profile đang chạy.
-- `label` đúng branch/tag/commit selector.
-- `version` khớp full Git object ID trong repository identity đã duyệt; không dùng SHA rút gọn làm bằng chứng authoritative.
-- Danh sách property source phù hợp với layout dự kiến.
-- Các key không nhạy cảm cần thiết có mặt trong source được kỳ vọng.
+- `application` matches the client.
+- `profiles` matches the running profile.
+- `label` matches the branch/tag/commit selector.
+- `version` matches the full Git object ID in the approved repository identity; never use abbreviated SHAs as authoritative evidence.
+- Property source list matches the expected layout.
+- Required non-sensitive keys are present in the expected sources.
 
-Không dùng việc một key xuất hiện trong response làm bằng chứng rằng bean đã áp dụng nó. Đây mới là bằng chứng Config Server đã trả dữ liệu.
+Do not use a key's presence in the response as proof that beans applied it. That proves only that Config Server served the data.
 
-## 7. Xác minh client đã nạp đúng cấu hình
+## 7. Verify Clients Loaded the Expected Configuration
 
-Kiểm tra ở phía client theo hai lớp:
+Verify on the client side in two layers:
 
-1. **Nạp cấu hình:** client khởi động thành công, chọn đúng application/profile/label và fetch đúng revision.
-2. **Áp dụng cấu hình:** Environment hoặc bean liên quan đã nhận giá trị mới; nếu property cần restart, instance mới đã được tạo và trở nên ready.
+1. **Configuration loading:** the client starts cleanly, selects the right application/profile/label, and fetches the right revision.
+2. **Configuration application:** the Environment or target beans received the new values; if a property requires a restart, new instances were created and became ready.
 
-Có thể dùng Actuator `health` để xác nhận trạng thái tổng quát:
+You can use Actuator `health` to confirm overall status:
 
 ```bash
 curl --fail --silent --show-error --config "$HTTP_CURL_CONFIG" \
@@ -294,32 +294,32 @@ curl --fail --silent --show-error --config "$HTTP_CURL_CONFIG" \
   | jq -e '{status: .status}'
 ```
 
-Chỉ xuất `status`; không xuất toàn bộ component details nếu chúng chứa hostname, username, endpoint hoặc metadata nhạy cảm. Health `UP` là tín hiệu cần thiết nhưng không chứng minh đúng revision cấu hình.
+Output only `status`; do not print full component details if they include hostnames, usernames, endpoints, or sensitive metadata. Health `UP` is a necessary signal, though it does not prove the right configuration revision is active.
 
-Đối với cấu hình quan trọng, nên có safe diagnostic do ứng dụng cung cấp, chỉ trả về:
+For critical configuration, provide safe application-level diagnostics returning only:
 
-- Application/profile/label hoặc config revision đã được nạp.
-- Property key có tồn tại hay không.
-- Nhóm nguồn cấu hình đã cung cấp key, ví dụ `config-server`, `vault` hoặc `mounted-secret`.
-- Kết quả kiểm tra consumer, ví dụ database connection thành công.
+- Loaded application/profile/label or config revision.
+- Whether the property key exists.
+- The configuration source category providing the key, such as `config-server`, `vault`, or `mounted-secret`.
+- Consumer check outcomes, such as a successful database connection.
 
-Diagnostic không được trả property value, secret path đầy đủ nếu path nhạy cảm, token, credential hoặc raw `PropertySource`.
+Diagnostics must never return property values, full secret paths if paths are sensitive, tokens, credentials, or raw `PropertySource` objects.
 
-## 8. Xác minh secret source mà không đọc secret
+## 8. Verify Secret Sources Without Reading Secrets
 
-Để xác minh secret được phân phối đúng, kiểm tra metadata và hành vi consumer:
+To verify secrets are distributed properly, check metadata and consumer behavior:
 
-| Cơ chế | Bằng chứng an toàn |
+| Mechanism | Safe Evidence |
 |---|---|
-| Vault | Auth method/role alias, secret version hoặc lease metadata đã làm sạch, trạng thái renewal và kết quả consumer. |
-| Kubernetes Secret volume | Secret object name đã được duyệt, Pod volume reference, file tồn tại/đọc được và consumer thành công. |
-| `configtree:` | Property tồn tại trong Environment, source category là mounted secret và bean bind thành công; không đọc/print value. |
-| Spring Cloud Kubernetes API | Application identity, namespace/resource name đã làm sạch, RBAC check và kết quả property binding. |
-| Secret Manager API | Secret version ID, access audit event và consumer health; không lưu response payload. |
+| Vault | Auth method/role alias, sanitized secret version or lease metadata, renewal status, and consumer result. |
+| Kubernetes Secret volume | Approved Secret object name, Pod volume reference, file exists/is readable, and consumer succeeds. |
+| `configtree:` | Property exists in Environment, source category is mounted secret, and bean binding succeeds; never read/print the value. |
+| Spring Cloud Kubernetes API | Application identity, sanitized namespace/resource name, RBAC check, and property binding outcome. |
+| Secret Manager API | Secret version ID, access audit event, and consumer health; never store response payloads. |
 
-### Vault KV v2: kiểm tra version metadata, không đọc data
+### Vault KV v2: Check Version Metadata Without Reading Data
 
-Trước mọi lệnh metadata, chạy preflight dưới đây trong cùng shell. Nó kiểm tra đủ VAULT_ADDR, VAULT_MOUNT, VAULT_PATH và token file, chỉ cho phép HTTPS (hoặc Vault dev loopback), nạp identity metadata-reader từ file 0600 và xác thực token bằng một projection không chứa token ID/value:
+Before any metadata command, run the preflight below in the same shell. It validates `VAULT_ADDR`, `VAULT_MOUNT`, `VAULT_PATH`, and the token file, permits only HTTPS (or the local Vault dev listener), loads the `metadata-reader` identity from a `0600` file, and validates the token using a projection containing no token ID or value:
 
 ```bash
 vault_metadata_preflight() {
@@ -358,9 +358,9 @@ vault_metadata_preflight() {
 vault_metadata_preflight
 ```
 
-Lệnh auth check chỉ in trạng thái PASS/FAIL; không in token ID, token value hoặc raw lookup response. Token file phải thuộc identity metadata-reader được phê duyệt và có TTL ngắn; không dùng Config Server data token hoặc dev/root token cho metadata API. Sau khi đổi VAULT_ADDR/MOUNT/PATH hoặc token file, chạy lại preflight.
+The auth check prints only PASS/FAIL status; it never prints the token ID, token value, or raw lookup response. The token file must belong to an approved `metadata-reader` identity with a short TTL; never use Config Server's data token or a dev/root token for metadata APIs. After changing `VAULT_ADDR`/`MOUNT`/`PATH` or the token file, re-run preflight.
 
-Với KV v2, dùng metadata endpoint để xác nhận version hiện hành và trạng thái các version. Lệnh dưới đây không gọi `vault kv get` và chỉ xuất các trường metadata đã allowlist:
+For KV v2, use the metadata endpoint to verify the current version and version states. The command below never calls `vault kv get` and outputs only allowlisted metadata fields:
 
 ```bash
 vault_metadata_preflight
@@ -378,9 +378,9 @@ vault kv metadata get -format=json -mount="$VAULT_MOUNT" "$VAULT_PATH" \
     }'
 ```
 
-Không truyền Vault token trên command line. Không thêm `custom_metadata` hoặc secret data vào projection nếu chưa được phân loại. KV v2 version không phải lease: với dynamic secret có lease, dùng runbook lifecycle đã được phê duyệt của nền tảng để kiểm tra TTL/renewable state qua metadata-only API; không đưa lease ID hoặc secret value vào terminal/evidence.
+Never pass Vault tokens on the command line. Never add `custom_metadata` or secret data to the projection unless classified safe. KV v2 versions are not leases: for dynamic secrets with leases, use your platform's approved lifecycle runbook to check TTL/renewable state via a metadata-only API; never put lease IDs or secret values into the terminal or evidence.
 
-Với Kubernetes, có thể xác nhận Pod đã sẵn sàng và file secret tồn tại mà không in nội dung:
+For Kubernetes, you can confirm the Pod is ready and the secret file exists without printing its contents:
 
 ```bash
 kubectl get pod "$POD_NAME" -n "$NAMESPACE" \
@@ -390,11 +390,11 @@ kubectl exec -n "$NAMESPACE" "$POD_NAME" -- \
   sh -c 'test -s /run/secrets/spring.datasource.password && printf "secret_file_present=true\n"'
 ```
 
-Lệnh thứ hai chỉ xuất trạng thái file có tồn tại và không rỗng. Nó không chứng minh giá trị hợp lệ; bước kiểm tra kết nối database ở phần sau mới xác nhận consumer sử dụng được credential.
+The second command outputs only whether the file exists and is non-empty. It does not prove the value is valid; the database connection check in the next section confirms the consumer can use the credential.
 
-### Khai báo configtree và ánh xạ Secret vào Pod
+### Declare `configtree` and Mount Secrets into a Pod
 
-Với Spring Boot, import thư mục secret bằng Config Data. Tên file trong thư mục trở thành property key; ví dụ file `/run/secrets/spring.datasource.password` cung cấp property `spring.datasource.password`:
+With Spring Boot, import the secret directory via Config Data. Filenames inside the directory become property keys; for example, `/run/secrets/spring.datasource.password` supplies the `spring.datasource.password` property:
 
 ```yaml
 spring:
@@ -402,7 +402,7 @@ spring:
     import: "configtree:/run/secrets/"
 ```
 
-Secret object `orders-db-credentials` phải được provision trước trong cùng namespace bởi External Secrets Operator, Secrets Store integration hoặc quy trình secret manager đã được phê duyệt. Object có key tên `spring.datasource.password`; manifest dưới đây chỉ ánh xạ key đó, không chứa secret value:
+The Secret object `orders-db-credentials` must already be provisioned in the same namespace by External Secrets Operator, a Secrets Store integration, or an approved secret manager workflow. The object has a key named `spring.datasource.password`; the manifest below maps only that key and contains no secret value:
 
 ```yaml
 apiVersion: v1
@@ -425,21 +425,21 @@ spec:
             path: spring.datasource.password
 ```
 
-Ánh xạ `key` sang `path` giữ nguyên tên property mà `configtree:` đọc. Không tạo Secret bằng lệnh `kubectl create secret --from-literal` trong terminal dùng chung vì giá trị có thể lọt vào shell history/process arguments; hãy để secret controller hoặc pipeline bảo mật provision object. Giới hạn RBAC đọc Secret, mount read-only và xác minh quyền file theo UID/GID của container.
+Mapping `key` to `path` preserves the exact property name read by `configtree:`. Never create Secrets with `kubectl create secret --from-literal` in shared terminals because values can leak into shell history or process arguments; let a secret controller or secure pipeline provision the object. Restrict RBAC read access to Secrets, mount read-only, and verify file permissions against container UID/GID.
 
-Không dùng `kubectl get secret -o yaml`, `kubectl get secret -o json`, `kubectl describe secret` hoặc `cat /run/secrets/...` làm evidence. Các thao tác đó có thể hiển thị hoặc làm lộ metadata/giá trị không cần thiết.
+Never use `kubectl get secret -o yaml`, `kubectl get secret -o json`, `kubectl describe secret`, or `cat /run/secrets/...` as evidence. Those operations can display or leak unnecessary metadata or values.
 
-## 9. Chứng minh secret được consumer sử dụng thành công
+## 9. Prove Secrets Are Successfully Used by Consumers
 
-Một secret có thể tồn tại nhưng sai, hết hạn hoặc không có quyền. Thay vì in giá trị, kiểm tra thao tác cần credential:
+A secret may exist yet be wrong, expired, or lack permissions. Instead of printing the value, test an operation requiring the credential:
 
-- Database: pool tạo được connection và truy vấn health như `SELECT 1` thành công.
-- Broker: client xác thực thành công và thực hiện health check không gây side effect.
-- OAuth2: workload lấy được access token và gọi endpoint kiểm tra quyền; không ghi token ra log.
-- TLS: handshake và hostname verification thành công; chỉ lưu certificate metadata cần thiết, không lưu private key.
-- External API: request kiểm tra có quyền tối thiểu thành công; response đã được lọc.
+- Database: the pool opens a connection and a health query such as `SELECT 1` succeeds.
+- Broker: the client authenticates and runs a side-effect-free health check.
+- OAuth2: the workload acquires an access token and calls a permission-check endpoint; never log the token.
+- TLS: handshake and hostname verification succeed; store only required certificate metadata, never private keys.
+- External API: a least-privilege probe request succeeds; response is filtered.
 
-Ví dụ evidence database:
+Example database evidence:
 
 ```json
 {
@@ -452,35 +452,35 @@ Ví dụ evidence database:
 }
 ```
 
-Các giá trị trong JSON là metadata minh họa. Không ghi password, JDBC URL có credential nhúng, username nếu policy yêu cầu ẩn, hoặc exception chứa connection string. Với OAuth, không lưu access token hay refresh token để chứng minh xác thực thành công.
+The JSON values are illustrative metadata. Never record passwords, JDBC URLs with embedded credentials, usernames if policy requires hiding them, or exceptions containing connection strings. For OAuth, never save access tokens or refresh tokens to prove authentication succeeded.
 
-## 10. Kiểm tra refresh và rollout
+## 10. Verify Refresh and Rollout
 
-Sau khi thay đổi Git config hoặc secret reference, xác định loại property:
+After changing Git config or a secret reference, classify the property type:
 
-| Loại thay đổi | Hành động |
+| Change Type | Action |
 |---|---|
-| Runtime property được hỗ trợ rebind | Refresh client hoặc gửi Spring Cloud Bus event theo phạm vi. |
-| Bean `@RefreshScope` | Refresh target và xác nhận lần gọi sau dùng cấu hình mới. |
-| Startup-only property | Rollout/restart instance để khởi tạo lại bean/tài nguyên. |
-| Environment variable trong container | Tạo Pod/container mới để nhận giá trị mới. |
-| Secret volume/configtree | Xác minh volume propagation, sau đó dùng reload được hỗ trợ hoặc restart; file đổi không tự đồng nghĩa Environment đã đổi. |
+| Runtime property supporting rebinding | Refresh the client or send a scoped Spring Cloud Bus event. |
+| `@RefreshScope` bean | Refresh the target and verify subsequent calls use the new configuration. |
+| Startup-only property | Roll out/restart instances to reinitialize beans/resources. |
+| Container environment variable | Create a new Pod/container to pick up the new value. |
+| Secret volume/configtree | Verify volume propagation, then use a supported reload mechanism or restart; file changes do not automatically update the Environment. |
 
-Khi dùng Spring Cloud Bus, lưu evidence về:
+When using Spring Cloud Bus, record evidence of:
 
-- Event ID/correlation ID nếu có.
-- Destination/Bus ID đã làm sạch.
-- Thời điểm publish và số client mục tiêu xác nhận đã xử lý.
-- Revision sau refresh.
-- Health và consumer check sau refresh.
+- Event ID/correlation ID if available.
+- Sanitized destination/Bus ID.
+- Publish timestamp and number of target clients confirming processing.
+- Revision after refresh.
+- Health and consumer checks after refresh.
 
-HTTP response thành công từ endpoint `busrefresh` chỉ chứng minh event đã được chấp nhận/phát đi theo cơ chế endpoint. Nó không chứng minh mọi client đã nhận và áp dụng. Theo dõi từng cohort và chờ xác nhận bất đồng bộ.
+An HTTP success response from `busrefresh` proves only that the event was accepted/emitted by the endpoint. It does not prove every client received and applied it. Monitor each cohort and wait for asynchronous confirmation.
 
-## 11. Safe diagnostics trong ứng dụng
+## 11. Safe Diagnostics Inside the Application
 
-Nếu runbook cần biết property đến từ đâu, xây dựng diagnostic có allowlist thay vì expose toàn bộ Actuator `env`.
+If the runbook needs to know where a property came from, build an allowlisted diagnostic instead of exposing Actuator `env` in full.
 
-Ví dụ Java dạng pseudocode (minh họa logic, không phải đoạn mã biên dịch độc lập):
+Pseudocode Java example (illustrates logic only, not standalone compilable code):
 
 ```java
 record ConfigEvidence(
@@ -503,28 +503,28 @@ ConfigEvidence inspectSecretProperty(Environment environment) {
 }
 ```
 
-`classifyToApprovedCategory` là helper giả định trong pseudocode; khi triển khai thật, helper phải ánh xạ tên source nội bộ sang một nhãn đã duyệt, ví dụ `config-server`, `vault` hoặc `mounted-secret`. Không trả nguyên source name nếu nó chứa đường dẫn, tenant hoặc namespace nhạy cảm. Không gọi `environment.getProperty(key)` trong diagnostic chỉ để in ra; mục tiêu là xác minh sự hiện diện và nguồn, không xuất value.
+`classifyToApprovedCategory` is a hypothetical helper in the pseudocode; in real implementations, it must map internal source names to an approved label such as `config-server`, `vault`, or `mounted-secret`. Never return raw source names if they contain sensitive paths, tenants, or namespaces. Never call `environment.getProperty(key)` in diagnostics just to print it; the goal is verifying presence and origin, not exposing values.
 
-Đặt endpoint diagnostic sau authentication/authorization, chỉ expose trong mạng quản trị và audit mỗi lần truy cập. Nếu không có nhu cầu vận hành rõ ràng, ưu tiên test/metric nội bộ thay vì tạo endpoint mới.
+Place diagnostic endpoints behind authentication/authorization, expose them only on the management network, and audit every access. Unless there is a clear operational need, prefer internal tests/metrics over adding new endpoints.
 
-## 12. Không dùng Actuator env/configprops như bản dump bằng chứng
+## 12. Do Not Use Actuator `env`/`configprops` as an Evidence Dump
 
-Actuator `env` và `configprops` hữu ích khi debug, nhưng response có thể chứa tên nguồn, origin, giá trị hoặc metadata nhạy cảm. Cơ chế sanitization/masking thay đổi theo phiên bản Spring Boot và cấu hình `show-values`/sanitization.
+Actuator `env` and `configprops` are useful for debugging, yet their responses can contain source names, origins, values, or sensitive metadata. Sanitization/masking behavior varies across Spring Boot versions and `show-values`/sanitization settings.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Không expose `env` hoặc `configprops` công khai.
-- Nếu buộc phải dùng, chỉ truy cập qua kênh quản trị có kiểm soát và chỉ lấy key cần thiết.
-- Xác minh redaction trên đúng phiên bản đang chạy trước khi chụp màn hình hoặc lưu response.
-- Không giả định chuỗi `******` chứng minh giá trị thật đã được che ở mọi nested structure.
-- Không gửi raw response vào ticket, chat, CI log hoặc observability platform.
-- Xóa/thu hồi evidence đã lỡ chứa secret theo quy trình incident và rotate credential nếu có khả năng bị lộ.
+- Never expose `env` or `configprops` publicly.
+- If you must use them, access them only over a controlled management channel and extract only the required keys.
+- Verify redaction on the exact running version before taking screenshots or saving responses.
+- Never assume `******` proves real values are masked across all nested structures.
+- Never paste raw responses into tickets, chat, CI logs, or observability platforms.
+- Delete/purge evidence that accidentally captured a secret per incident policy and rotate potentially exposed credentials.
 
-## 13. Kiểm thử âm tính: secret không xuất hiện trong log hoặc artifact
+## 13. Negative Testing: Secrets Must Not Appear in Logs or Artifacts
 
-Một quy trình bảo vệ secret cần kiểm tra cả điều không được xảy ra. Trong môi trường test cô lập, tạo một secret canary giả, không dùng credential production. Chạy ứng dụng và kiểm tra toàn bộ ranh giới có thể lưu hoặc phát tán dữ liệu: application log; raw HTTP response và Actuator response; exception message/stack trace; diagnostic/report; CI artifact; terminal transcript; distributed trace attributes; metric names/labels; và evidence pack. Xác nhận canary không xuất hiện trong bất kỳ đầu ra nào được phép chia sẻ.
+A secret-protection process must also test what must never happen. In an isolated test environment, create a dummy canary secret — never a production credential. Run the application and inspect every boundary capable of storing or emitting data: application logs; raw HTTP and Actuator responses; exception messages/stack traces; diagnostics/reports; CI artifacts; terminal transcripts; distributed trace attributes; metric names/labels; and the evidence pack. Confirm the canary does not appear in any shareable output.
 
-Ví dụ JUnit dạng pseudocode (các fixture và capture helper là placeholder của test harness, không phải mã biên dịch độc lập):
+Pseudocode JUnit example (fixtures and capture helpers are test-harness placeholders, not standalone compilable code):
 
 ```java
 @Test
@@ -551,13 +551,13 @@ void secretCanaryIsNotWrittenToOperationalOutputs() {
 }
 ```
 
-Test không được in `canary` trong assertion message hoặc khi thất bại. Chỉ xuất kết quả `PASS/FAIL` và test case ID. Secret canary chỉ tồn tại trong fixture test và phải được xóa sau test.
+Tests must never print `canary` in assertion messages or on failure. Output only `PASS/FAIL` and the test case ID. The canary secret exists only inside the test fixture and must be deleted after the test.
 
-Ngoài canary test, chạy secret scanner trên diff, log bundle và evidence directory với chế độ redact. Pipeline chỉ nên công bố trạng thái scan, số finding và reference bảo mật; không in matched value hoặc dòng chứa secret ra CI log.
+In addition to the canary test, run a secret scanner across diffs, log bundles, and the evidence directory in redacted mode. The pipeline should publish only scan status, finding counts, and security references; never print matched values or secret-bearing lines into CI logs.
 
-## 14. Evidence pack: lưu gì và không lưu gì
+## 14. Evidence Pack: What to Keep and What to Exclude
 
-Một evidence pack có thể tổ chức như sau:
+An evidence pack can be structured as follows:
 
 ```text
 evidence-CHG-2026-0421/
@@ -571,9 +571,9 @@ evidence-CHG-2026-0421/
 └── operator-approval.txt
 ```
 
-Đây là tên file gợi ý; chỉ tạo những artifact cần thiết theo quy trình nội bộ. Không lưu raw Config Server Environment response, Secret YAML, Actuator dump, Authorization header, token, private key hoặc shell transcript không được làm sạch.
+These are suggested filenames; generate only the artifacts required by internal process. Never save raw Config Server Environment responses, Secret YAML, Actuator dumps, `Authorization` headers, tokens, private keys, or unsanitized shell transcripts.
 
-### Mẫu evidence tổng hợp
+### Sample Consolidated Evidence
 
 ```json
 {
@@ -609,76 +609,76 @@ evidence-CHG-2026-0421/
 }
 ```
 
-Chỉ đưa giá trị không nhạy cảm đã được duyệt vào `approvedPropertyChecks`. Nếu key, source category hoặc revision có thể tiết lộ thông tin nội bộ, áp dụng cách làm sạch theo phân loại dữ liệu của tổ chức. Mẫu JSON không chứa password/token và không dùng hash secret.
+Include only approved non-sensitive values in `approvedPropertyChecks`. If a key, source category, or revision could reveal internal details, apply sanitization per organizational data classification rules. The JSON sample contains no passwords/tokens and uses no secret hashes.
 
-## 15. Runbook mẫu cho một thay đổi cấu hình production
+## 15. Sample Runbook for a Production Configuration Change
 
-Ví dụ thay timeout của payment client và xác minh database secret rotation trong cùng cửa sổ thay đổi. Nếu hai việc không có quan hệ vận hành, nên tách thành hai change record để dễ xác định nguyên nhân khi rollback.
+Example: changing the payment client timeout and verifying database secret rotation in the same change window. If the two tasks are operationally unrelated, separate them into two change records so root cause is clear during rollback.
 
-### Trước thay đổi
+### Pre-Change
 
-1. Xác nhận change record, owner, reviewer và cửa sổ triển khai.
-2. Ghi application, profile, label và revision hiện tại.
-3. Kiểm tra Config Server health và Environment metadata bằng bộ lọc an toàn.
-4. Ghi client health, config revision và consumer checks hiện tại.
-5. Xác nhận secret reference/version hiện tại bằng metadata đã làm sạch.
-6. Kiểm tra evidence directory không chứa file raw hoặc transcript cũ.
+1. Confirm change record, owner, reviewer, and deployment window.
+2. Record current application, profile, label, and revision.
+3. Verify Config Server health and Environment metadata using safe filters.
+4. Record current client health, config revision, and consumer checks.
+5. Verify current secret reference/version using sanitized metadata.
+6. Confirm the evidence directory contains no raw files or old transcripts.
 
-### Phát hành cấu hình
+### Configuration Release
 
-1. Merge PR đã được review vào branch/tag theo release policy.
-2. Ghi commit SHA và label phát hành.
-3. Xác nhận Config Server trả đúng application/profile/label/revision.
-4. Xác minh các key không nhạy cảm trong allowlist có mặt và giá trị đúng.
-5. Không tải hoặc lưu property values nhạy cảm trong evidence.
+1. Merge the reviewed PR into the branch/tag per release policy.
+2. Record the commit SHA and release label.
+3. Confirm Config Server returns the expected application/profile/label/revision.
+4. Verify non-sensitive keys on the allowlist are present with expected values.
+5. Never download or save sensitive property values in evidence.
 
-### Phát hành secret
+### Secret Release
 
-1. Tạo/rotate secret trong secret manager theo quy trình được duyệt.
-2. Ghi secret version ID hoặc rotation event ID, không ghi value.
-3. Xác minh workload identity/RBAC hoặc volume reference.
-4. Xác minh file/property có mặt mà không đọc nội dung.
-5. Thực hiện consumer check, ví dụ database connection thành công.
-6. Chỉ revoke credential cũ sau khi mọi replica đã chuyển sang version mới và có bằng chứng sử dụng thành công.
+1. Create/rotate the secret in the secret manager per approved procedure.
+2. Record the secret version ID or rotation event ID — never the value.
+3. Verify workload identity/RBAC or volume references.
+4. Verify file/property presence without reading contents.
+5. Run the consumer check, such as a successful database connection.
+6. Revoke the old credential only after all replicas have switched to the new version and shown successful usage evidence.
 
-### Áp dụng và xác minh
+### Apply and Verify
 
-1. Chọn refresh, Bus refresh hoặc restart theo loại property.
-2. Thực hiện trên canary/cohort đầu tiên nếu thay đổi có phạm vi rộng.
-3. Xác nhận từng client nhận revision dự kiến.
-4. Kiểm tra health, error rate, latency và consumer operation.
-5. Chạy secret leak scan trên log/evidence đã làm sạch.
-6. Mở rộng rollout khi tiêu chí chấp nhận đạt.
+1. Choose refresh, Bus refresh, or restart based on property type.
+2. Execute on the canary/first cohort when the change has broad scope.
+3. Confirm each client receives the expected revision.
+4. Check health, error rate, latency, and consumer operations.
+5. Run a secret leak scan on sanitized logs/evidence.
+6. Expand rollout once acceptance criteria are met.
 
-### Đóng thay đổi
+### Close the Change
 
-1. Lưu evidence pack đã redacted trong nơi được phê duyệt.
-2. Ghi người phê duyệt, timestamp, commit, label và client cohort.
-3. Xác nhận không có secret trong artifact, ticket hoặc log chia sẻ.
-4. Đóng change record hoặc ghi rõ blocker/rollback.
+1. Archive the redacted evidence pack in an approved location.
+2. Record approver, timestamp, commit, label, and client cohort.
+3. Confirm no secrets exist in artifacts, tickets, or shared logs.
+4. Close the change record or document blockers/rollback explicitly.
 
-## 16. Phương án rollback
+## 16. Rollback Plan
 
-Rollback phải khôi phục được cả cấu hình và khả năng xác thực của client:
+Rollback must restore both configuration and client authentication capability:
 
-1. Dừng rollout và giữ lại revision hiện tại để điều tra.
-2. Chuyển Config Server về commit/tag đã biết là tốt hoặc tạo commit revert.
-3. Xác minh Environment metadata trả đúng revision rollback.
-4. Phát refresh hoặc restart tùy loại property.
-5. Nếu secret đã rotate, giữ credential cũ trong giai đoạn overlap cho đến khi client rollback đã xác thực thành công.
-6. Không khôi phục secret cũ nếu nó đã bị nghi ngờ lộ; trong trường hợp đó cần incident response và rotation mới.
-7. Xác minh client health, consumer check và revision sau rollback.
-8. Lưu evidence rollback không chứa plaintext secret.
+1. Halt the rollout and preserve the current revision for investigation.
+2. Point Config Server to the known-good commit/tag or create a revert commit.
+3. Confirm Environment metadata returns the rollback revision.
+4. Issue refresh or restart depending on property type.
+5. If a secret was rotated, keep the old credential during the overlap window until rolled-back clients authenticate successfully.
+6. Never restore an old secret if compromise is suspected; in that case trigger incident response and rotate to a fresh secret.
+7. Verify client health, consumer checks, and revision after rollback.
+8. Save rollback evidence without plaintext secrets.
 
-Không force-push để viết lại lịch sử config production. Không revoke credential cũ chỉ vì candidate đã được deploy; chờ mọi client mục tiêu được xác nhận. Với thay đổi không thể đảo ngược, đánh giá roll-forward và giữ phạm vi ảnh hưởng nhỏ.
+Never force-push to rewrite production config history. Never revoke old credentials solely because a candidate was deployed; wait until all target clients are confirmed. For irreversible changes, evaluate rolling forward while keeping blast radius small.
 
-### Rollback Config Client đang ghim label
+### Rolling Back Label-Pinned Config Clients
 
-Một Config Client có thể đặt label tường minh bằng `spring.cloud.config.label` hoặc biến môi trường `SPRING_CLOUD_CONFIG_LABEL`. Revert branch `main` hoặc đổi `spring.cloud.config.server.git.default-label` không thay đổi label mà client đã ghim; client đó vẫn yêu cầu tag/commit cũ cho đến khi deployment của chính client được cập nhật.
+A Config Client can pin an explicit label via `spring.cloud.config.label` or `SPRING_CLOUD_CONFIG_LABEL`. Reverting branch `main` or changing `spring.cloud.config.server.git.default-label` does not change a client's pinned label; that client continues requesting the old tag/commit until its own deployment is updated.
 
-1. Liệt kê từng application/cohort và xác định label đến từ manifest, Helm values, ConfigMap hay environment variable.
-2. Chọn immutable tag hoặc full commit ID đã biết là tốt trong đúng repository; không di chuyển hoặc ghi đè tag cũ.
-3. Cập nhật label ở nguồn deployment của từng cohort. Ví dụ:
+1. List each application/cohort and identify whether its label comes from a manifest, Helm values, ConfigMap, or environment variable.
+2. Select a known-good immutable tag or full commit ID in the right repository; never move or overwrite existing tags.
+3. Update the label in each cohort's deployment source. For example:
 
    ```yaml
    env:
@@ -686,30 +686,30 @@ Một Config Client có thể đặt label tường minh bằng `spring.cloud.co
        value: "release-stable-previous"
    ```
 
-4. Rolling restart/rollout client để Config Data import đọc label mới lúc khởi động. Chỉ dùng refresh thay cho restart nếu phiên bản client và cách cung cấp label hỗ trợ nạp lại label; không mặc định `/actuator/refresh` sẽ đổi selector đã dùng trong bootstrap.
-5. Sau khi client khởi động với label mới, refresh runtime property nếu cần và được hỗ trợ.
-6. Với từng cohort, kiểm tra Config Server response theo application/profile/label, đối chiếu repository identity + full Git object ID, rồi xác nhận từng client instance báo release ID mong muốn và consumer check đạt.
-7. Chỉ kết thúc rollback khi mọi cohort mục tiêu đã được xác minh; ghi rõ instance offline hoặc chưa hội tụ.
+4. Rolling-restart/roll out clients so Config Data import reads the new label at startup. Use refresh instead of restart only if your client version and label injection method support reloading labels; never assume `/actuator/refresh` changes the selector used during bootstrap.
+5. After clients boot with the new label, refresh runtime properties if needed and supported.
+6. For each cohort, inspect Config Server's response by application/profile/label, cross-check repository identity + full Git object ID, and verify every client instance reports the expected release ID and passes consumer checks.
+7. Conclude rollback only when every target cohort is verified; document any offline or unconverged instances.
 
-Nếu client không ghim label và dùng default label của server, việc revert branch/default-label có thể đủ để đổi selector ở lần fetch tiếp theo. Vẫn phải xác nhận request thực tế và revision trên từng client; không suy luận từ cấu hình server.
+If clients do not pin a label and rely on the server's default label, reverting the branch/default-label may suffice to switch the selector on the next fetch. You must still verify actual requests and revisions on every client; never infer from server config alone.
 
-### Rollback/reissue secret theo giao diện provider-neutral
+### Provider-Neutral Secret Rollback/Reissue Interface
 
-Secret provider không có một API rollback chung. Để runbook có thể dùng cùng một quy trình với Vault, cloud secret manager hoặc hệ thống đồng bộ Kubernetes Secret, tổ chức cần cung cấp adapter nội bộ `ops-secret`, `ops-config` và `ops-consumer`. Đây là giao diện vận hành chuẩn hóa của tổ chức, không phải lệnh có sẵn của Spring hay của mọi nhà cung cấp. Adapter chỉ nhận secret reference/version ID, thực hiện thao tác bên trong provider và chỉ trả metadata/status; tuyệt đối không in secret value.
+Secret providers lack a universal rollback API. To let the runbook use one workflow across Vault, cloud secret managers, or Kubernetes Secret sync systems, the organization should provide internal adapters `ops-secret`, `ops-config`, and `ops-consumer`. These are standardized organizational operational interfaces, not built-in commands from Spring or every provider. Adapters accept only secret references/version IDs, execute actions inside the provider, and return only metadata/status; they must never print secret values.
 
-| Adapter command | Hợp đồng bắt buộc |
+| Adapter Command | Required Contract |
 |---|---|
-| `ops-secret auth check` | Xác nhận `AUTH_CONTEXT` hợp lệ; chỉ trả trạng thái. |
-| `ops-secret version verify` | Xác nhận version tồn tại, có thể dùng và không bị revoke; chỉ trả metadata. |
-| `ops-secret alias set` | Chuyển alias tới version đã biết tốt một cách atomic, không xuất value. |
-| `ops-secret version restore` | Nếu provider không hỗ trợ alias, copy provider-side version tốt thành version current mới và cập nhật current pointer/alias do adapter quản lý; không xuất value và không sửa lịch sử. |
-| `ops-secret version reissue` | Cấp credential mới theo policy/issuer và kích hoạt alias; chỉ trả version ID. |
-| `ops-secret version revoke` / `retire` | Revoke khi compromise hoặc retire version lỗi sau khi mọi consumer đã chuyển. |
-| `ops-secret alias show` | Chỉ trả version ID hiện được alias trỏ tới. |
-| `ops-config refresh` | Refresh/restart đúng application/profile/cohort theo runbook triển khai. |
-| `ops-consumer verify` | Thử kết nối/xác thực bằng secret đang được workload sử dụng; chỉ trả PASS/FAIL và metadata. |
+| `ops-secret auth check` | Confirms `AUTH_CONTEXT` is valid; returns status only. |
+| `ops-secret version verify` | Confirms version exists, is usable, and is not revoked; returns metadata only. |
+| `ops-secret alias set` | Atomically switches alias to a known-good version without printing values. |
+| `ops-secret version restore` | If the provider lacks aliases, copies the good version server-side into a new current version and updates the adapter-managed current pointer/alias; never prints values or rewrites history. |
+| `ops-secret version reissue` | Issues a new credential per policy/issuer and activates the alias; returns only the version ID. |
+| `ops-secret version revoke` / `retire` | Revokes on compromise or retires a faulty version after all consumers transition. |
+| `ops-secret alias show` | Returns only the version ID currently targeted by the alias. |
+| `ops-config refresh` | Refreshes/restarts the specified application/profile/cohort per deployment runbook. |
+| `ops-consumer verify` | Tests connection/authentication using the workload's active secret; returns only PASS/FAIL and metadata. |
 
-Đặt các biến định danh trong bảng preflight ở trên. Chạy bằng shell không bật tracing; adapter phải lấy quyền từ `AUTH_CONTEXT`/workload identity, không nhận token hoặc secret value qua argument:
+Set the identifier variables from the preflight table above. Run in a shell without tracing enabled; adapters must obtain authority from `AUTH_CONTEXT`/workload identity, never accepting tokens or secret values as arguments:
 
 ```bash
 set -euo pipefail
@@ -777,79 +777,79 @@ if [ "$SECRET_COMPROMISED" = "false" ]; then
 fi
 ```
 
-Với version lỗi nhưng không bị nghi ngờ compromise, quy trình chuyển alias về version tốt hoặc tạo một version current mới từ version tốt, refresh cohort, xác minh consumer rồi mới retire version lỗi. Nếu nghi ngờ secret bị lộ, không chạy nhánh restore: cấp credential mới, chuyển alias, revoke credential bị nghi ngờ theo chính sách incident, refresh client và xác minh kết nối. Việc revoke sớm có thể làm gián đoạn instance chưa chuyển đổi; trong incident compromise, ưu tiên containment và tuân theo quyết định incident commander thay vì giữ credential có nguy cơ để duy trì overlap.
+For a faulty version without suspected compromise, the workflow switches the alias back to the good version or creates a new current version from the good version, refreshes the cohort, verifies consumers, and only then retires the faulty version. If secret exposure is suspected, skip the restore branch: issue a new credential, switch the alias, revoke the suspected credential per incident policy, refresh clients, and verify connectivity. Early revocation may disrupt instances that have not yet transitioned; during a compromise incident, prioritize containment and follow the incident commander's decision rather than keeping a risky credential active for overlap.
 
-Nếu tổ chức chưa có các adapter với hợp đồng trên, dừng ở bước chuẩn bị và dùng runbook/provider CLI đã được phê duyệt; không thay bằng lệnh vendor tự đoán hoặc copy secret qua terminal. Ghi lại version ID cũ/mới, alias, cohort, consumer result và thời điểm, không ghi secret value.
+If your organization does not yet have adapters implementing this contract, stop at preparation and use the approved runbook/provider CLI; never improvise vendor commands or copy secrets through a terminal. Record old/new version IDs, alias, cohort, consumer result, and timestamp — never the secret value.
 
-## 17. Lưu trữ, chia sẻ và xử lý evidence
+## 17. Storing, Sharing, and Handling Evidence
 
-Evidence vẫn có thể tiết lộ topology, tên ứng dụng, namespace, repository hoặc secret path dù không có plaintext. Vì vậy:
+Evidence can still reveal topology, application names, namespaces, repositories, or secret paths even without plaintext. Therefore:
 
-- Gắn classification và owner cho evidence pack.
-- Lưu trong hệ thống change management/audit có access control.
-- Chỉ chia sẻ link có quyền truy cập tối thiểu; không gửi file qua kênh công khai.
-- Áp dụng retention và deletion policy.
-- Kiểm tra file trước khi upload, đặc biệt screenshot, terminal transcript và raw JSON.
-- Nếu phát hiện secret, ngừng chia sẻ, thu hồi quyền truy cập, xử lý artifact và rotate credential theo incident policy.
+- Assign a classification and owner to the evidence pack.
+- Store it in an access-controlled change management/audit system.
+- Share links with least-privilege access; never send files in public channels.
+- Enforce retention and deletion policies.
+- Inspect files before uploading, especially screenshots, terminal transcripts, and raw JSON.
+- If a secret is discovered, stop sharing immediately, revoke access, purge the artifact, and rotate the credential per incident policy.
 
-Không chụp màn hình terminal nếu command trước đó có thể đã in token/secret. Khi cần ảnh minh chứng, tạo màn hình riêng chỉ chứa output đã lọc.
+Never screenshot a terminal where an earlier command could have printed a token or secret. When visual evidence is needed, open a clean terminal containing only filtered output.
 
-## 18. Checklist vận hành
+## 18. Operations Checklist
 
-### Trước thao tác
+### Pre-Operation
 
-- [ ] Có change ID, owner, reviewer và rollback plan.
-- [ ] Đã xác định application/profile/label/revision.
-- [ ] Đã xác định nguồn có thẩm quyền cho từng nhóm property.
-- [ ] Authentication dùng identity/credential helper được duyệt.
-- [ ] Không bật shell tracing hoặc debug payload.
+- [ ] Change ID, owner, reviewer, and rollback plan exist.
+- [ ] Application/profile/label/revision are identified.
+- [ ] Authoritative source for each property group is identified.
+- [ ] Authentication uses an approved identity/credential helper.
+- [ ] Shell tracing and debug payloads are disabled.
 
-### Khi xác minh cấu hình
+### When Verifying Configuration
 
-- [ ] Config Server response chỉ được lọc thành metadata/allowlisted keys.
-- [ ] Client đã fetch đúng revision.
-- [ ] Property source precedence đúng.
-- [ ] Refresh/restart đã được chọn đúng với lifecycle của property.
-- [ ] Health và consumer checks đạt.
+- [ ] Config Server response is filtered to metadata/allowlisted keys only.
+- [ ] Client fetched the expected revision.
+- [ ] Property source precedence is correct.
+- [ ] Refresh/restart choice matches the property's lifecycle.
+- [ ] Health and consumer checks pass.
 
-### Khi xác minh secret
+### When Verifying Secrets
 
-- [ ] Secret reference/version đã được xác minh mà không đọc value.
-- [ ] Workload identity/RBAC đúng phạm vi.
-- [ ] Secret file/property có mặt nếu dùng mount/configtree.
-- [ ] Consumer xác thực thành công.
-- [ ] Không có plaintext trong log, response, ticket hoặc evidence.
-- [ ] Rotation chỉ revoke credential cũ sau khi chuyển đổi hoàn tất.
+- [ ] Secret reference/version is verified without reading the value.
+- [ ] Workload identity/RBAC is properly scoped.
+- [ ] Secret file/property is present when using mounts/`configtree`.
+- [ ] Consumer authenticates successfully.
+- [ ] No plaintext appears in logs, responses, tickets, or evidence.
+- [ ] Rotation revokes the old credential only after transition completes.
 
-### Trước khi đóng thay đổi
+### Before Closing the Change
 
-- [ ] Evidence pack chỉ chứa field đã duyệt.
-- [ ] Secret leak scan đạt và chỉ lưu summary.
-- [ ] Commit, label, revision, cohort và timestamp được ghi nhận.
-- [ ] Rollback/recovery status được ghi rõ.
-- [ ] Evidence được lưu đúng nơi và đúng retention.
+- [ ] Evidence pack contains only approved fields.
+- [ ] Secret leak scan passes and only the summary is saved.
+- [ ] Commit, label, revision, cohort, and timestamp are recorded.
+- [ ] Rollback/recovery status is clearly documented.
+- [ ] Evidence is stored in the proper location with proper retention.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Config Server trả đúng revision nhưng ứng dụng dùng giá trị cũ | Client chưa refresh/restart hoặc source khác có precedence cao hơn. | Kiểm tra Environment/source order và lifecycle consumer. |
-| Health `UP` nhưng database connection fail | Secret sai/hết hạn, network hoặc datasource chưa được tạo lại. | Kiểm tra secret version metadata, connectivity và restart/rebind behavior. |
-| Secret file tồn tại nhưng consumer không xác thực | File rỗng, sai format, permission hoặc credential đã revoke. | Chỉ kiểm tra metadata/consumer result; rotate hoặc remount theo runbook. |
-| Secret xuất hiện trong Actuator response | Sanitization chưa bật/không áp dụng cho source đó. | Ngừng chia sẻ response, siết endpoint và kiểm thử redaction. |
-| Evidence JSON có field nhạy cảm | Bộ lọc allowlist quá rộng hoặc raw response bị lưu. | Xóa khỏi luồng chia sẻ, tạo lại evidence từ metadata đã lọc. |
-| Bus endpoint trả thành công nhưng client không đổi | Event bất đồng bộ chưa tới hoặc client fetch lỗi. | Theo dõi từng Bus ID, revision và client health. |
-| Secret scanner báo finding | Có thể là secret thật, fixture hoặc false positive. | Xử lý trong kênh bảo mật; không paste finding chứa matched value vào ticket. |
-| Rollback cấu hình nhưng kết nối vẫn lỗi | Client chưa áp dụng revision cũ hoặc credential cũ không còn hợp lệ. | Xác minh revision, restart/reload và kiểm tra chính sách credential. |
+| Config Server returns the right revision but the application uses old values | Client has not refreshed/restarted or another source has higher precedence. | Check Environment/source order and consumer lifecycle. |
+| Health is `UP` yet database connection fails | Incorrect/expired secret, network issue, or datasource not recreated. | Check secret version metadata, connectivity, and restart/rebind behavior. |
+| Secret file exists yet consumer fails authentication | Empty file, wrong format, permissions, or revoked credential. | Inspect metadata/consumer result only; rotate or remount per runbook. |
+| Secret appears in Actuator response | Sanitization not enabled or does not cover that source. | Stop sharing response, lock down endpoint, and test redaction. |
+| Evidence JSON contains sensitive fields | Allowlist filter too broad or raw response was saved. | Remove from sharing channels and regenerate evidence from filtered metadata. |
+| Bus endpoint returns success yet client stays unchanged | Asynchronous event not delivered yet or client fetch failed. | Track individual Bus IDs, revisions, and client health. |
+| Secret scanner reports a finding | Real secret, test fixture, or false positive. | Handle in a security channel; never paste findings containing matched values into tickets. |
+| Config rolled back yet connections still fail | Client has not applied the old revision or old credential is no longer valid. | Verify revision, restart/reload, and check credential policy. |
 
-## 20. Tổng kết
+## 20. Summary
 
-- Runbook phải xác định nguồn có thẩm quyền, application/profile/label/revision và người chịu trách nhiệm.
-- Bằng chứng Config Server nên chỉ chứa metadata và key allowlist; không in raw Environment response.
-- Xác minh secret bằng source category, version metadata, file presence và consumer operation thay vì đọc hoặc hash plaintext.
-- `configtree:`, Vault, Kubernetes Secret và Spring Cloud Config là các đường phân phối khác nhau; runbook phải ghi đúng đường thực tế.
-- Refresh event không chứng minh mọi bean hoặc client đã áp dụng; xác nhận từng cohort và phân biệt refresh với restart.
-- Actuator `env`/`configprops`, log, terminal transcript và CI artifact đều có thể làm lộ dữ liệu nếu không được lọc.
-- Dùng secret canary trong test cô lập để kiểm tra âm tính; chỉ công bố PASS/FAIL, không in canary.
-- Evidence pack cần redaction, access control, retention và liên kết với change ID/commit/revision.
-- Rollback phải khôi phục cả revision cấu hình lẫn khả năng xác thực, đồng thời giữ overlap credential khi an toàn.
+- The runbook must identify authoritative sources, application/profile/label/revision, and accountable owners.
+- Config Server evidence should contain only metadata and allowlisted keys; never print raw Environment responses.
+- Verify secrets via source category, version metadata, file presence, and consumer operations rather than reading or hashing plaintext.
+- `configtree:`, Vault, Kubernetes Secrets, and Spring Cloud Config are distinct delivery paths; the runbook must document the actual path used.
+- A refresh event does not prove every bean or client applied the update; verify per cohort and distinguish refresh from restart.
+- Actuator `env`/`configprops`, logs, terminal transcripts, and CI artifacts can all leak data if left unfiltered.
+- Use canary secrets in isolated tests for negative testing; publish only PASS/FAIL, never the canary itself.
+- Evidence packs require redaction, access control, retention, and links to change IDs/commits/revisions.
+- Rollbacks must restore both configuration revisions and authentication capability, maintaining credential overlap when safe to do so.

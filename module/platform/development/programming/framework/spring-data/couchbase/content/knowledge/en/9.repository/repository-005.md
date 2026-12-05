@@ -1,23 +1,23 @@
-# Phân biệt thao tác theo khóa với thao tác được thực hiện bằng SQL++
+# Distinguishing Key-Based Operations from SQL++ Operations
 
-Trong chương **Repository** của **SPRING_DATA_COUCHBASE**, cùng một interface `CouchbaseRepository` có thể cung cấp hai nhóm thao tác với **đường thực thi khác nhau**: truy cập document qua **key-value (KV)** khi đã biết document key, và truy vấn **SQL++** khi cần lọc, sắp xếp, phân trang hoặc tổng hợp theo các trường dữ liệu.
+In the **Repository** chapter of **SPRING_DATA_COUCHBASE**, the same `CouchbaseRepository` interface can expose two groups of operations with **different execution paths**: accessing documents via **key-value (KV)** when the document key is known, and running **SQL++** queries when filtering, sorting, paginating, or aggregating by data fields.
 
-Phân biệt hai nhóm này giúp chọn API đúng, thiết kế document key hợp lý, tạo chỉ mục phù hợp cho bucket/scope/collection, hiểu độ trễ và tính nhất quán sau ghi, đồng thời biết khi nào nên chuyển sang `CouchbaseTemplate`, truy vấn tùy chỉnh hoặc API reactive.
+Distinguishing these two groups helps you pick the right API, design sensible document keys, create appropriate indexes for your bucket/scope/collection, understand latency and read-after-write consistency, and know when to move to `CouchbaseTemplate`, custom queries, or reactive APIs.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định phương thức repository nào dùng **KV lookup theo document key** và phương thức nào thường thực hiện **SQL++ query**.
-- Phân biệt `@Id`/document key với trường JSON như `customerCode`, kể cả khi chúng chứa giá trị gần giống nhau.
-- Viết ví dụ Spring Data Couchbase truy cập bằng `findById` và truy vấn bằng phương thức suy diễn tên (`derived query`) hoặc `@Query`.
-- Giải thích vì sao truy vấn SQL++ cần chỉ mục và vì sao một truy vấn có thể chưa thấy thay đổi mới ghi khi dùng mức scan consistency thấp.
-- Đọc dấu hiệu từ `EXPLAIN`, chọn chỉ mục thứ cấp và tránh lỗi hiệu năng thường gặp.
-- Chọn phương pháp phù hợp với TTL, CAS, phân quyền tenant và API đồng bộ/reactive.
+- Identify which repository methods use **KV lookup by document key** and which ones typically execute **SQL++ queries**.
+- Distinguish `@Id`/document key from JSON fields such as `customerCode`, even when they contain similar values.
+- Write Spring Data Couchbase examples accessing data via `findById` and querying via derived query methods or `@Query`.
+- Explain why SQL++ queries require indexes and why a query may not immediately see newly written changes when using low scan consistency.
+- Read signals from `EXPLAIN`, select secondary indexes, and avoid common performance pitfalls.
+- Choose the appropriate approach considering TTL, CAS, tenant authorization, and synchronous/reactive APIs.
 
-## 2. Document key và trường JSON khác nhau
+## 2. Document Keys and JSON Fields Are Different
 
-Giả sử ứng dụng lưu khách hàng trong:
+Suppose the application stores customers in:
 
 ```text
 Bucket:       appdata
@@ -27,7 +27,7 @@ Collection:   customers
 Document key: customer::tenant-a::C102
 ```
 
-Giá trị JSON minh họa:
+Illustrative JSON value:
 
 ```json
 {
@@ -38,46 +38,46 @@ Giá trị JSON minh họa:
 }
 ```
 
-Document key thuộc **metadata định danh của Couchbase**, có tính duy nhất trong **collection**. Các trường `tenantId`, `customerCode`, `displayName` và `status` là nội dung JSON. Hai hình thức truy cập trả lời hai câu hỏi khác nhau:
+The document key belongs to **Couchbase identifying metadata** and is unique within a **collection**. The `tenantId`, `customerCode`, `displayName`, and `status` fields are JSON payload content. The two access paths answer different questions:
 
-- **KV theo key:** “Document có key chính xác `customer::tenant-a::C102` là gì?”
-- **SQL++ theo dữ liệu:** “Có những customer nào thuộc tenant A, đang ACTIVE và tên bắt đầu bằng ‘Lan’?”
+- **KV by key:** "What is the document with exact key `customer::tenant-a::C102`?"
+- **SQL++ by data:** "Which customers belong to tenant A, are ACTIVE, and have names starting with 'Lan'?"
 
-Couchbase không tự biến `customerCode = "C102"` thành key `customer::tenant-a::C102`. Quy tắc ghép key do ứng dụng định nghĩa và phải được thực hiện nhất quán.
+Couchbase does not automatically turn `customerCode = "C102"` into key `customer::tenant-a::C102`. Key composition rules are defined by the application and must be applied consistently.
 
-Một truy vấn SQL++ có thể sử dụng `META(c).id` để làm việc với key trong câu truy vấn; điều đó **không biến** lệnh `SELECT` thành lời gọi KV của repository. Trình tối ưu SQL++ có thể chọn kế hoạch phù hợp với điều kiện và chỉ mục, nhưng ứng dụng vẫn đi qua đường truy vấn SQL++.
+A SQL++ query can use `META(c).id` to work with keys inside a query; that **does not convert** a `SELECT` statement into a repository KV call. The SQL++ optimizer may select a plan suited to the predicate and indexes, but the application still goes through the SQL++ query path.
 
-## 3. Hai đường truy cập nhìn từ repository
+## 3. Two Access Paths Seen from the Repository
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Data Couchbase"] --> B{"Đã biết document key?"}
-    B -->|"Có key chính xác"| C["findById / existsById / deleteById"]
-    B -->|"Chỉ có điều kiện JSON"| D["findByTenantId / @Query / findAll"]
-    C --> E["KV API tới collection"]
+    A["Spring Data Couchbase application"] --> B{"Document key known?"}
+    B -->|"Exact key available"| C["findById / existsById / deleteById"]
+    B -->|"Only JSON conditions available"| D["findByTenantId / @Query / findAll"]
+    C --> E["KV API to collection"]
     D --> F["SQL++ Query Service"]
-    F --> G["Optimizer và index scan"]
-    G --> H["Fetch document nếu cần"]
-    E --> I["Kết quả KV"]
-    H --> J["Các hàng kết quả truy vấn"]
+    F --> G["Optimizer and index scan"]
+    G --> H["Fetch document if needed"]
+    E --> I["KV result"]
+    H --> J["Query result rows"]
 ```
 
-| Tiêu chí | Thao tác KV theo key | Truy vấn SQL++ |
+| Criterion | Key-based KV operation | SQL++ query |
 | --- | --- | --- |
-| Đầu vào chính | **Document key chính xác** | Điều kiện trên JSON, metadata, biểu thức hoặc các khóa liên quan |
-| Ví dụ repository | `findById(id)`, `existsById(id)`, `deleteById(id)` | `findByTenantId(...)`, `findByStatus(...)`, `findAll()`, `@Query` |
-| Cần index SQL++ để tìm theo key? | **Không** | Thường **cần index phù hợp** cho truy vấn |
-| Loại kết quả | Một document, trạng thái tồn tại hoặc kết quả ghi/xóa | Một hoặc nhiều hàng; có thể lọc, phân trang, sắp xếp, tổng hợp |
-| Bộ phận thực thi | Đường KV của Couchbase | Query Service và optimizer |
-| Nhất quán sau ghi | Đọc theo key qua KV có cơ chế truy cập trực tiếp | Kết quả có thể phụ thuộc **scan consistency** của index |
-| Khi phù hợp | CRUD đối tượng đã biết key | Tìm theo thuộc tính, tra cứu danh sách, báo cáo |
-| Điểm cần tối ưu | Key, payload, CAS, timeout, kết nối | Index, predicate, ORDER BY, LIMIT, projection, execution plan |
+| Primary input | **Exact document key** | Predicates on JSON, metadata, expressions, or related keys |
+| Repository examples | `findById(id)`, `existsById(id)`, `deleteById(id)` | `findByTenantId(...)`, `findByStatus(...)`, `findAll()`, `@Query` |
+| Needs a SQL++ index to look up by key? | **No** | Usually **needs a suitable index** for the query |
+| Result type | A single document, existence flag, or write/delete result | One or more rows; supports filtering, pagination, sorting, aggregation |
+| Execution engine | Couchbase KV path | Query Service and optimizer |
+| Read-after-write consistency | Key reads via KV use direct access semantics | Results may depend on index **scan consistency** |
+| Best fit | CRUD on objects whose key is already known | Searching by attributes, listing views, reporting |
+| Optimization focus | Key, payload, CAS, timeouts, connections | Indexes, predicates, ORDER BY, LIMIT, projections, execution plan |
 
-**Lưu ý:** `save(entity)` là thao tác ghi theo key, nhưng việc chọn insert/upsert/replace và kiểm tra CAS có thể phụ thuộc trạng thái entity, `@Version` và phiên bản Spring Data. Không suy luận từ tên `save` rằng nó luôn bảo đảm chỉ chèn mới.
+**Note:** `save(entity)` is a key-based write operation, but choosing insert/upsert/replace and checking CAS can depend on entity state, `@Version`, and the Spring Data version. Do not infer from the name `save` that it always guarantees insert-only semantics.
 
-## 4. Khai báo entity và repository cho cả hai kiểu truy cập
+## 4. Declaring Entity and Repository for Both Access Patterns
 
-### 4.1. Entity `Customer`
+### 4.1. The `Customer` Entity
 
 ```java
 package com.example.customer;
@@ -148,11 +148,11 @@ public class Customer {
 }
 ```
 
-`@Id String id` ánh xạ sang **document key**. `@Version Long version` tham gia optimistic locking dựa trên CAS khi ghi; version không phải thuộc tính nghiệp vụ để tìm kiếm customer.
+`@Id String id` maps to the **document key**. `@Version Long version` participates in CAS-based optimistic locking on writes; version is not a business field for searching customers.
 
-`@Scope` và `@Collection` chỉ định đích ánh xạ. Chúng không tự tạo scope/collection trên Couchbase. Ứng dụng cần cấu hình kết nối, bucket mặc định, scope/collection đã tồn tại và quyền truy cập tương ứng.
+`@Scope` and `@Collection` specify the mapping target. They do not create the scope/collection on Couchbase automatically. The application needs connection configuration, a default bucket, an existing scope/collection, and appropriate access permissions.
 
-### 4.2. Repository chứa cả hai kiểu phương thức
+### 4.2. Repository Containing Both Kinds of Methods
 
 ```java
 package com.example.customer;
@@ -164,7 +164,7 @@ import org.springframework.data.couchbase.repository.CouchbaseRepository;
 public interface CustomerRepository
         extends CouchbaseRepository<Customer, String> {
 
-    // Truy vấn SQL++ theo trường JSON:
+    // SQL++ queries by JSON fields:
     List<Customer> findByTenantId(String tenantId);
 
     Optional<Customer> findByTenantIdAndCustomerCode(
@@ -175,32 +175,32 @@ public interface CustomerRepository
 }
 ```
 
-Các phương thức kế thừa như `findById` nhận kiểu `String`, đúng với `@Id String id`. Các phương thức tự khai báo `findByTenantId`, `findByTenantIdAndCustomerCode` và `findByTenantIdAndStatus` là **derived queries**: Spring Data phân tích tên để sinh truy vấn trên các trường của entity, thường thực thi bằng SQL++.
+Inherited methods like `findById` accept `String`, matching `@Id String id`. Custom-declared methods `findByTenantId`, `findByTenantIdAndCustomerCode`, and `findByTenantIdAndStatus` are **derived queries**: Spring Data parses their names to generate queries on entity fields, typically executed via SQL++.
 
-**Cùng nằm trong một interface không có nghĩa mọi phương thức dùng cùng đường truy cập.**
+**Being inside the same interface does not mean every method uses the same access path.**
 
-## 5. Thao tác theo key: truy cập KV
+## 5. Key-Based Operations: KV Access
 
-### 5.1. Đọc, kiểm tra tồn tại và xóa
+### 5.1. Reading, Checking Existence, and Deleting
 
 ```java
 String key = "customer::tenant-a::C102";
 
-// Đọc đúng document key:
+// Read exact document key:
 Optional<Customer> customer = repository.findById(key);
 
-// Kiểm tra sự tồn tại của key:
+// Check key existence:
 boolean exists = repository.existsById(key);
 
-// Xóa đúng document key (trong môi trường thử nghiệm):
+// Delete exact document key (in test environment):
 repository.deleteById(key);
 ```
 
-Đây là nhóm thao tác theo key, vì đã biết **định danh chính xác**. Không cần tạo index SQL++ trên `tenantId` hay `customerCode` để thực hiện các lời gọi này.
+This is the group of key-based operations, because the **exact identifier** is known. No SQL++ index on `tenantId` or `customerCode` is required to execute these calls.
 
-Nếu gọi `repository.findById("C102")` trong khi key thật là `customer::tenant-a::C102`, lời gọi sẽ không tìm đúng document. Spring Data không tự ghép prefix hay tra cứu theo `customerCode`.
+If you call `repository.findById("C102")` when the actual key is `customer::tenant-a::C102`, the call will not find the document. Spring Data does not prepend prefixes or look up by `customerCode` automatically.
 
-Hàm tạo key tập trung giúp tránh lỗi:
+A centralized key-builder helper prevents mistakes:
 
 ```java
 public final class CustomerKeys {
@@ -212,20 +212,20 @@ public final class CustomerKeys {
         if (tenantId == null || tenantId.isBlank()
                 || customerCode == null || customerCode.isBlank()) {
             throw new IllegalArgumentException(
-                    "tenantId/customerCode không được rỗng");
+                    "tenantId/customerCode must not be blank");
         }
         if (tenantId.contains("::") || customerCode.contains("::")) {
             throw new IllegalArgumentException(
-                    "Thành phần key không được chứa '::'");
+                    "Key component must not contain '::'");
         }
         return "customer::" + tenantId + "::" + customerCode;
     }
 }
 ```
 
-Với khóa như ví dụ, nếu có đủ `tenantId` và `customerCode` thì ứng dụng **đã biết key** và nên cân nhắc `findById(CustomerKeys.of(...))`. Truy vấn theo hai trường JSON vẫn hợp lệ nhưng có thêm yêu cầu về index và scan consistency.
+With a key like the example, if the application already has both `tenantId` and `customerCode`, it **already knows the key** and should consider `findById(CustomerKeys.of(...))`. Querying by the two JSON fields is still valid, but carries additional index and scan consistency requirements.
 
-### 5.2. Ghi theo key
+### 5.2. Writing by Key
 
 ```java
 Customer customer = new Customer(
@@ -238,17 +238,17 @@ Customer customer = new Customer(
 Customer stored = repository.save(customer);
 ```
 
-`save` ghi document được xác định bằng `@Id`. Với entity có `@Version`, việc ghi còn chịu ảnh hưởng của trạng thái mới/cũ và CAS. Lựa chọn tạo mới hay cập nhật phải được xác định ở tầng nghiệp vụ:
+`save` writes the document identified by `@Id`. For entities with `@Version`, the write is also influenced by new/existing state and CAS. Choosing create vs. update must be decided at the business layer:
 
-- **Chỉ chèn mới:** dùng insert-only nguyên tử, chẳng hạn `insertById` trên `CouchbaseTemplate` hoặc KV SDK.
-- **Sửa phiên bản đã đọc:** đọc entity hiện hành, đổi trường cần sửa rồi lưu có `@Version`/CAS.
-- **Cho phép tạo hoặc ghi đè:** cân nhắc upsert tường minh.
+- **Insert-only:** use an atomic insert-only operation, such as `insertById` on `CouchbaseTemplate` or the KV SDK.
+- **Edit a previously read version:** read the current entity, change the required fields, and save with `@Version`/CAS.
+- **Allow create or overwrite:** consider explicit upsert.
 
-Không dùng `existsById(key)` rồi `save(entity)` làm bảo đảm chống trùng key: hai request có thể cùng thấy key chưa tồn tại trước lúc ghi.
+Do not use `existsById(key)` followed by `save(entity)` as a duplicate-key guarantee: two requests can both see the key as absent before writing.
 
-### 5.3. KV theo key không tự tìm kiếm theo prefix
+### 5.3. Key-Based KV Does Not Automatically Search by Prefix
 
-Cho dù key có dạng:
+Even when keys look like:
 
 ```text
 customer::tenant-a::C101
@@ -256,11 +256,11 @@ customer::tenant-a::C102
 customer::tenant-a::C103
 ```
 
-`findById("customer::tenant-a::")` **không** có nghĩa “trả về mọi customer của tenant A”. API KV cần một key hoàn chỉnh. Để lấy tập document theo điều kiện, dùng SQL++ hoặc cấu trúc tra cứu khác do ứng dụng quản lý.
+`findById("customer::tenant-a::")` does **not** mean "return all customers of tenant A". The KV API requires a complete key. To fetch a set of documents by criteria, use SQL++ or an application-managed lookup structure.
 
-## 6. Truy vấn SQL++: tìm theo trường dữ liệu
+## 6. SQL++ Queries: Searching by Data Fields
 
-### 6.1. Derived query trong Spring Data
+### 6.1. Derived Queries in Spring Data
 
 ```java
 List<Customer> active =
@@ -271,13 +271,13 @@ Optional<Customer> byBusinessCode =
                 "tenant-a", "C102");
 ```
 
-Ở đây `tenantId`, `status` và `customerCode` là **thuộc tính JSON**. Spring Data xây dựng điều kiện truy vấn, Couchbase Query Service xử lý SQL++ trên collection tương ứng.
+Here `tenantId`, `status`, and `customerCode` are **JSON properties**. Spring Data constructs the query predicates, and the Couchbase Query Service executes SQL++ against the corresponding collection.
 
-Truy vấn có thể trả về **nhiều document**. Khi khai báo `Optional<Customer>` cho tổ hợp `tenantId` và `customerCode`, nghiệp vụ phải bảo đảm tổ hợp này duy nhất. Chỉ khai báo `Optional` **không tự tạo unique constraint** trên các trường JSON; Couchbase bảo đảm tính duy nhất cho **document key trong collection**.
+A query can return **multiple documents**. When declaring `Optional<Customer>` for the `tenantId` and `customerCode` combination, business logic must ensure that combination is unique. Merely declaring `Optional` **does not create a unique constraint** on JSON fields; Couchbase enforces uniqueness for **document keys within a collection**.
 
-### 6.2. SQL++ tương đương trong Query Workbench
+### 6.2. Equivalent SQL++ in Query Workbench
 
-Ví dụ tìm khách hàng mã `C102` tại tenant A:
+Example finding customer code `C102` in tenant A:
 
 ```sql
 SELECT
@@ -291,9 +291,9 @@ WHERE c.tenantId = $tenantId
   AND c.customerCode = $customerCode;
 ```
 
-Trong Query Workbench hoặc SDK cần cung cấp tham số `tenantId` và `customerCode`. Câu SQL++ minh họa **logic lọc dữ liệu**, không phải chuỗi mà Spring Data nhất thiết sinh y hệt. Truy vấn do Spring Data Couchbase tạo có thể thêm điều kiện phân biệt kiểu entity, projection và metadata cần thiết cho mapping.
+In Query Workbench or the SDK, you need to supply parameters `tenantId` and `customerCode`. The SQL++ statement illustrates **the data filtering logic**, not necessarily the exact string generated by Spring Data. Queries generated by Spring Data Couchbase may include entity type discrimination predicates, projections, and metadata required for mapping.
 
-Ví dụ tìm customer ACTIVE có tên phù hợp mẫu:
+Example finding ACTIVE customers whose name matches a pattern:
 
 ```sql
 SELECT
@@ -308,11 +308,11 @@ ORDER BY c.displayName
 LIMIT 20;
 ```
 
-SQL++ hỗ trợ biểu thức, sắp xếp, phân trang, gom nhóm và join phù hợp. Đây là các nhu cầu mà `findById` đơn lẻ không giải quyết.
+SQL++ supports expressions, sorting, pagination, grouping, and appropriate joins. These are requirements that a single `findById` call cannot address.
 
-### 6.3. `@Query` tùy chỉnh khi tên phương thức không đủ
+### 6.3. Custom `@Query` When Method Names Are Not Enough
 
-Spring Data Couchbase hỗ trợ `@Query` với các biểu thức SpEL của framework, ví dụ:
+Spring Data Couchbase supports `@Query` with framework SpEL expressions, for example:
 
 ```java
 package com.example.customer;
@@ -335,7 +335,7 @@ public interface CustomerSearchRepository
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Customer> result =
@@ -343,17 +343,17 @@ List<Customer> result =
                 "tenant-a", "Lan%");
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` hỗ trợ dựng phần chọn entity và điều kiện ánh xạ phù hợp trong các phiên bản Spring Data Couchbase hỗ trợ cú pháp này. Khả năng sử dụng macro và cách bind tham số cần kiểm tra theo phiên bản. `$1` và `$2` là tham số vị trí, không nên ghép dữ liệu người dùng trực tiếp vào chuỗi SQL++.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` help construct the entity selection and mapping filter in Spring Data Couchbase versions supporting this syntax. Macro availability and parameter binding syntax must be verified per version. `$1` and `$2` are positional parameters; never concatenate user input directly into SQL++ strings.
 
-Dấu `%` trong `LIKE` là wildcard; nếu nghiệp vụ yêu cầu tìm kiếm chuỗi nguyên văn, cần xử lý escape đúng quy tắc SQL++.
+`%` in `LIKE` is a wildcard; if business logic requires literal string matching, escape characters according to SQL++ rules.
 
-## 7. Chỉ mục: yếu tố quyết định của SQL++
+## 7. Indexes: The Deciding Factor for SQL++
 
-### 7.1. Vì sao `findById` chạy được nhưng `findByTenantId` có thể thất bại?
+### 7.1. Why Does `findById` Work While `findByTenantId` Can Fail?
 
-`findById` dùng key để truy cập KV nên không cần **SQL++ secondary index**. SQL++ phải có con đường truy cập dữ liệu mà optimizer có thể chọn. Nếu không có index phù hợp, truy vấn có thể báo lỗi “no index available” hoặc dùng kế hoạch kém hiệu quả.
+`findById` uses the key for KV access and needs no **SQL++ secondary index**. SQL++ must have a data access path that the optimizer can choose. Without a suitable index, the query may fail with "no index available" or use an inefficient plan.
 
-Ví dụ tạo index phục vụ lọc theo tenant và mã khách hàng:
+Example creating an index for filtering by tenant and customer code:
 
 ```sql
 CREATE INDEX ix_customers_tenant_code
@@ -363,7 +363,7 @@ ON `appdata`.`sales`.`customers`(
 );
 ```
 
-Đối với truy vấn danh sách theo tenant, trạng thái và tên:
+For listing queries by tenant, status, and name:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status_name
@@ -374,9 +374,9 @@ ON `appdata`.`sales`.`customers`(
 );
 ```
 
-Đây là **hai ví dụ index cho hai mẫu truy vấn**, không phải yêu cầu tạo cả hai trong mọi hệ thống. Index tiêu tốn tài nguyên lưu trữ, bộ nhớ và chi phí duy trì khi ghi; cần quan sát workload thực tế trước khi bổ sung.
+These are **two example indexes for two query patterns**, not a requirement to create both in every system. Indexes consume storage, memory, and write maintenance overhead; observe actual workloads before adding them.
 
-### 7.2. Dùng `EXPLAIN` kiểm tra kế hoạch
+### 7.2. Using `EXPLAIN` to Inspect the Plan
 
 ```sql
 EXPLAIN
@@ -391,27 +391,27 @@ ORDER BY c.displayName
 LIMIT 20;
 ```
 
-Trong plan, kiểm tra:
+In the plan, inspect:
 
-- **Index được chọn:** optimizer có dùng index dự kiến hay quét phạm vi rộng?
-- **Predicate pushdown:** điều kiện `tenantId`/`status` có được áp dụng sớm ở index không?
-- **Fetch:** có cần đọc document đầy đủ hay index đủ trường để trả kết quả (*covering index*)?
-- **Sort và limit:** có phải sắp xếp nhiều hàng trước khi giới hạn?
-- **Chi phí thực tế:** đo thời gian, số document được đọc và tải Query Service trên dữ liệu đại diện.
+- **Chosen index:** does the optimizer use the expected index or scan a wide range?
+- **Predicate pushdown:** are the `tenantId`/`status` predicates pushed down into the index scan?
+- **Fetch:** does it need to fetch the full document or does the index contain enough fields (*covering index*)?
+- **Sort and limit:** does it have to sort many rows before limiting?
+- **Actual cost:** measure latency, documents scanned/fetched, and Query Service load on representative data.
 
-Không phỏng đoán thời gian chỉ từ tên phương thức repository. Truy vấn SQL++ với index phù hợp có thể nhanh, nhưng truy vấn qua index thiếu phù hợp có thể tốn chi phí lớn dù chỉ trả về một document.
+Do not guess latency from repository method names alone. A SQL++ query with a good index can be fast, whereas a query with a poorly matched index can be expensive even when returning a single document.
 
-### 7.3. Tránh lạm dụng primary index
+### 7.3. Avoid Overusing Primary Indexes
 
-Primary index hữu ích cho một số trường hợp thử nghiệm, nhưng không nên mặc định sử dụng cho mọi truy vấn production. Với mẫu WHERE và ORDER BY đã biết, secondary index phù hợp thường giảm khối lượng quét.
+A primary index is useful for some testing scenarios, but should not be relied upon by default for production queries. When WHERE and ORDER BY patterns are known, a targeted secondary index typically reduces scan volume.
 
-### 7.4. Index thuộc đúng collection
+### 7.4. Indexes Belong to the Right Collection
 
-`sales.customers` và `sales.archived` là hai collection khác nhau. Index tạo trên collection này không tự phục vụ collection kia. Cùng một document key cũng có thể tồn tại trong cả hai collection. Khi kết quả khác dự kiến, kiểm tra **bucket, scope và collection** trước.
+`sales.customers` and `sales.archived` are two separate collections. An index created on one collection does not automatically serve the other. The same document key can also exist in both collections. When results differ from expectations, check **bucket, scope, and collection** first.
 
-## 8. Tính nhất quán: KV lookup và SQL++ index scan
+## 8. Consistency: KV Lookup vs. SQL++ Index Scan
 
-Giả sử ứng dụng vừa lưu customer bằng `save` rồi đọc ngay:
+Suppose the application just saved a customer with `save` and immediately reads it:
 
 ```java
 Customer saved = repository.save(customer);
@@ -423,20 +423,20 @@ List<Customer> query =
         repository.findByTenantId("tenant-a");
 ```
 
-Hai cách đọc không nhất thiết nhìn thấy dữ liệu theo cùng một cách tại cùng một thời điểm:
+The two reads do not necessarily observe the data identically at the exact same moment:
 
-- **KV lookup** theo key truy cập trực tiếp trạng thái document qua đường KV.
-- **SQL++** phụ thuộc vào chỉ mục và mức **scan consistency**. Index có thể cập nhật bất đồng bộ với thao tác ghi; với consistency thấp, document vừa ghi có thể chưa xuất hiện ngay trong kết quả.
+- **KV lookup** by key accesses document state directly via the KV path.
+- **SQL++** depends on indexes and the **scan consistency** level. Indexes can update asynchronously relative to writes; with low consistency, a newly written document may not yet appear in query results.
 
-Các mức nhất quán truy vấn:
+Query consistency modes:
 
-| Chế độ | Ý nghĩa | Đánh đổi |
+| Mode | Meaning | Trade-off |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không chờ index bắt kịp một mốc mutation cụ thể; thường là mặc định cho query thông thường | Độ trễ thấp hơn nhưng có thể tạm chưa thấy ghi mới |
-| `REQUEST_PLUS` | Chờ index xử lý các thay đổi trước thời điểm yêu cầu theo ngữ nghĩa chế độ này | Có thể tăng độ trễ và tài nguyên |
-| `AT_PLUS` / theo mutation state | Chờ index theo trạng thái mutation được ghi nhận | Phù hợp khi cần read-your-own-writes và có metadata hỗ trợ |
+| `NOT_BOUNDED` | Does not wait for indexes to catch up to a specific mutation point; often the default for regular queries | Lower latency, but may temporarily miss recent writes |
+| `REQUEST_PLUS` | Waits for indexes to process changes up to the request timestamp per this mode's semantics | Can increase latency and resource usage |
+| `AT_PLUS` / mutation state | Waits for indexes up to a recorded mutation token/state | Suitable when read-your-own-writes is required and mutation metadata is available |
 
-Cách cấu hình qua SDK hoặc Spring Data phụ thuộc phiên bản đang dùng. Ví dụ với Couchbase Java SDK:
+How to configure this via SDK or Spring Data depends on the version in use. Example with the Couchbase Java SDK:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -446,7 +446,7 @@ import com.couchbase.client.java.query.QueryScanConsistency;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// cluster là đối tượng đã cấu hình và được quản lý vòng đời.
+// cluster is an already-configured and lifecycle-managed object.
 QueryResult rows = cluster.query(
         "SELECT META(c).id AS documentKey, c.displayName " +
         "FROM `appdata`.`sales`.`customers` AS c " +
@@ -457,15 +457,15 @@ QueryResult rows = cluster.query(
                 .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
 ```
 
-Đoạn mã minh họa cách chọn consistency khi **truy vấn trực tiếp bằng SDK**; không có nghĩa derived query repository tự sử dụng `REQUEST_PLUS`. Muốn dùng consistency đó qua Spring Data cần cấu hình đường truy vấn phù hợp và kiểm tra trên phiên bản thực tế.
+This snippet illustrates selecting consistency when **querying directly via the SDK**; it does not mean repository derived queries automatically use `REQUEST_PLUS`. To apply that consistency through Spring Data, configure the appropriate query path and verify on your exact version.
 
-**Nguyên tắc:** nếu đã biết key của document vừa ghi và chỉ cần đọc document đó, dùng `findById`. Nếu cần lọc theo thuộc tính và phải nhìn thấy ghi mới ngay, xác định yêu cầu scan consistency và đánh đổi hiệu năng.
+**Rule of thumb:** if you already know the key of a recently written document and only need to read that document, use `findById`. If you need to filter by attributes and must immediately observe recent writes, determine your scan consistency requirements and performance trade-offs.
 
-## 9. Phân trang và số lượng kết quả
+## 9. Pagination and Result Size
 
-Khi tìm nhiều document, tránh gọi `findAll()` rồi lọc trong Java. Tận dụng WHERE, ORDER BY và giới hạn kết quả tại server.
+When fetching multiple documents, avoid calling `findAll()` and filtering in Java. Leverage WHERE, ORDER BY, and result limits on the server.
 
-Ví dụ repository hỗ trợ phân trang:
+Example repository supporting pagination:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -482,7 +482,7 @@ public interface CustomerPageRepository
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -497,13 +497,13 @@ Page<Customer> page =
                         0, 20, Sort.by("displayName").ascending()));
 ```
 
-Với dữ liệu lớn, cần xem xét index phục vụ WHERE/ORDER BY, chi phí truy vấn đếm của `Page` và độ sâu phân trang. Với nhu cầu duyệt sâu, phân trang theo con trỏ/keyset có thể hiệu quả hơn offset lớn, nhưng phải thiết kế thứ tự ổn định và phù hợp API.
+For large datasets, evaluate indexes serving WHERE/ORDER BY, the count query cost of `Page`, and pagination depth. For deep browsing, cursor/keyset pagination can be more efficient than large offsets, provided a stable ordering and API contract are designed.
 
-Với nhiều tenant, phải đặt bộ lọc tenant phù hợp: `findByCustomerCode("C102")` có nguy cơ trả về dữ liệu của tenant khác nếu thiếu kiểm soát. Tiền tố tenant trong document key **không thay thế phân quyền** của service/controller.
+In multi-tenant systems, always include the appropriate tenant filter: `findByCustomerCode("C102")` risks returning another tenant's data if unchecked. A tenant prefix in the document key **does not replace authorization** in the service/controller.
 
-## 10. SQL++ có thể tìm theo key, nhưng không đồng nghĩa KV
+## 10. SQL++ Can Look Up by Key, but It Is Not KV
 
-Có thể viết:
+You can write:
 
 ```sql
 SELECT META(c).id AS documentKey, c.*
@@ -511,27 +511,27 @@ FROM `appdata`.`sales`.`customers` AS c
 WHERE META(c).id = "customer::tenant-a::C102";
 ```
 
-Đây vẫn là **SQL++**. Optimizer có thể nhận ra điều kiện theo key và chọn kế hoạch thuận lợi, nhưng yêu cầu vẫn đi qua Query Service, cú pháp và quyền truy vấn tương ứng. Nếu ứng dụng chỉ đọc một document đã biết key, `repository.findById(key)` thể hiện ý định trực tiếp và không cần thiết kế index chỉ để định vị key.
+This is still **SQL++**. The optimizer may recognize the key predicate and pick a favorable plan, yet the request still passes through the Query Service, its syntax, and query permissions. If the application only needs to read one document with a known key, `repository.findById(key)` expresses the intent directly and requires no index just to locate the key.
 
-Ngược lại, nếu chỉ biết `status`, `tenantId`, một khoảng thời gian hoặc tên gần đúng, không thể "đoán" đầy đủ key. SQL++ hoặc cấu trúc tra cứu nghiệp vụ là phù hợp.
+Conversely, if you only know `status`, `tenantId`, a date range, or a partial name, you cannot "guess" the full key. SQL++ or a business lookup structure is appropriate.
 
-## 11. TTL, CAS, giao dịch và reactive
+## 11. TTL, CAS, Transactions, and Reactive
 
-### 11.1. TTL có thể làm document biến mất
+### 11.1. TTL Can Make a Document Disappear
 
-Document có TTL có thể hết hạn giữa hai request. Sau đó `findById(key)` có thể trả `Optional.empty()`. SQL++ cũng không còn trả document đã hết hiệu lực; kết quả tại từng thời điểm có thể chịu thêm ảnh hưởng tiến độ index/consistency. "Query chưa thấy" không tự chứng minh thao tác ghi thất bại.
+A document with TTL can expire between two requests. Afterward, `findById(key)` may return `Optional.empty()`. SQL++ will also stop returning expired documents; results at a given instant may additionally be affected by index lag/consistency. "Query didn't see it" does not by itself prove the write failed.
 
-### 11.2. CAS kiểm soát ghi, không phải điều kiện tìm kiếm
+### 11.2. CAS Controls Writes, Not Search Predicates
 
-`@Version` ánh xạ với CAS giúp bảo vệ cập nhật đồng thời. Dù entity được đọc qua `findById` hay SQL++, khi ghi lại một bản cũ, vẫn cần cơ chế kiểm tra CAS ở **thời điểm ghi** để tránh lost update. Một `SELECT` theo JSON không tự tạo optimistic locking cho lần `save` tiếp theo.
+`@Version` mapped to CAS protects concurrent updates. Regardless of whether an entity was read via `findById` or SQL++, writing back a stale copy still requires CAS validation at **write time** to prevent lost updates. A `SELECT` by JSON fields does not automatically create optimistic locking for a subsequent `save`.
 
-### 11.3. Nhiều document cần chiến lược nhất quán riêng
+### 11.3. Multiple Documents Need Their Own Consistency Strategy
 
-Một chuỗi `findById`, `save` và derived queries không mặc nhiên tạo thành giao dịch. Khi nghiệp vụ cần cập nhật nhiều document nguyên tử, xem xét Couchbase transactions, cấu hình và giới hạn phiên bản đang dùng. Đường KV hay SQL++ ở bước đọc không tự giải quyết vấn đề giao dịch.
+A sequence of `findById`, `save`, and derived queries does not implicitly form a transaction. When business rules require updating multiple documents atomically, evaluate Couchbase transactions, their configuration, and version limits. Whether reads used KV or SQL++ does not solve multi-document atomicity on its own.
 
-### 11.4. Reactive đổi mô hình xử lý, không đổi cơ chế truy cập
+### 11.4. Reactive Changes Execution Model, Not Access Mechanics
 
-Với `ReactiveCouchbaseRepository`:
+With `ReactiveCouchbaseRepository`:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -544,7 +544,7 @@ public interface ReactiveCustomerRepository
     Flux<Customer> findByTenantId(String tenantId);
 }
 
-// Giả sử reactiveCustomerRepository đã được inject:
+// Assume reactiveCustomerRepository is already injected:
 Mono<Customer> one = reactiveCustomerRepository.findById(
         "customer::tenant-a::C102");
 
@@ -552,58 +552,58 @@ Flux<Customer> many =
         reactiveCustomerRepository.findByTenantId("tenant-a");
 ```
 
-`Mono<Customer>` từ `findById` thể hiện đọc theo key; `Flux<Customer>` từ `findByTenantId` là truy vấn theo điều kiện. Reactive không tự tạo index, không thay đổi consistency và không xóa bỏ yêu cầu CAS/TTL. Tránh gọi `block()` tùy tiện trong pipeline reactive.
+`Mono<Customer>` from `findById` represents a key-based read; `Flux<Customer>` from `findByTenantId` is a predicate-based query. Reactive does not create indexes automatically, alter scan consistency, or remove CAS/TTL requirements. Avoid calling `block()` arbitrarily inside a reactive pipeline.
 
-## 12. Chẩn đoán lỗi theo đúng đường truy cập
+## 12. Diagnosing Issues by Access Path
 
-| Dấu hiệu | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First thing to check | Resolution |
 | --- | --- | --- |
-| `findById("C102")` trả trống | Định dạng key thật sự | Truyền key đầy đủ, kiểm tra đúng collection |
-| `findById(key)` chạy được nhưng `findByTenantId(...)` báo lỗi | Collection có index SQL++ phù hợp? | Tạo/điều chỉnh secondary index, xem `EXPLAIN` |
-| Derived query trả thiếu bản vừa tạo | Scan consistency và tiến độ index | Chọn consistency phù hợp hoặc đọc theo key |
-| SQL++ chậm dù chỉ trả ít hàng | Index, số hàng scan/fetch, ORDER BY | Tối ưu predicate/index/projection, đo plan |
-| Query Workbench có dữ liệu nhưng repository query không có | Khác keyspace, type discriminator, mapping? | So sánh query Spring Data sinh và cấu hình entity |
-| `save` ghi đè cập nhật của request khác | Có `@Version`/CAS chưa? | Dùng optimistic locking, xử lý conflict |
-| Hai tenant truy cập nhầm dữ liệu | Điều kiện tenant và quyền service | Ràng buộc tenant cho cả hai đường đọc |
-| Document biến mất sau một thời gian | TTL/expiration | Kiểm tra chính sách hết hạn |
-| Query timeout | Query Service, index, consistency, tải | Xem plan/metric; không quy timeout thành "không có dữ liệu" |
-| `findAll()` dùng nhiều tài nguyên | Tập kết quả không giới hạn | Thêm điều kiện, phân trang hoặc xử lý hàng loạt |
+| `findById("C102")` returns empty | Actual key format | Pass the full key; verify the right collection |
+| `findById(key)` works but `findByTenantId(...)` fails | Does the collection have a suitable SQL++ index? | Create/adjust secondary index; inspect `EXPLAIN` |
+| Derived query misses a newly created record | Scan consistency and index progress | Choose appropriate consistency or read by key |
+| SQL++ is slow despite returning few rows | Index, scanned/fetched row count, ORDER BY | Optimize predicates/index/projection; measure the plan |
+| Query Workbench shows data but repository query returns none | Different keyspace, type discriminator, mapping? | Compare the query generated by Spring Data with entity config |
+| `save` overwrites another request's update | Is `@Version`/CAS present? | Use optimistic locking and handle conflicts |
+| Two tenants see each other's data | Tenant predicate and service authorization | Enforce tenant filtering on both read paths |
+| Document vanishes after some time | TTL/expiration | Check expiration policy |
+| Query timeout | Query Service, index, consistency, load | Inspect plans/metrics; do not treat timeout as "no data" |
+| `findAll()` consumes excessive resources | Unbounded result set | Add filters, pagination, or batch processing |
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Dùng Couchbase thử nghiệm với bucket `appdata`, scope `sales` và collection `customers`. Tạo ít nhất bốn document:
+Use a test Couchbase environment with bucket `appdata`, scope `sales`, and collection `customers`. Create at least four documents:
 
 | Document key | tenantId | customerCode | status | displayName |
 | --- | --- | --- | --- | --- |
 | `customer::tenant-a::C101` | tenant-a | C101 | ACTIVE | Anh |
 | `customer::tenant-a::C102` | tenant-a | C102 | ACTIVE | Lan |
 | `customer::tenant-a::C103` | tenant-a | C103 | INACTIVE | Minh |
-| `customer::tenant-b::C102` | tenant-b | C102 | ACTIVE | Bình |
+| `customer::tenant-b::C102` | tenant-b | C102 | ACTIVE | Binh |
 
-Thực hiện:
+Perform:
 
-1. Gọi `findById("customer::tenant-a::C102")`; xác nhận trả đúng khách hàng Lan.
-2. Gọi `findById("C102")`; giải thích vì sao không tìm được document ở bước 1.
-3. Gọi `findByTenantIdAndStatus("tenant-a", "ACTIVE")`; xác nhận chỉ nhận C101 và C102 của tenant A.
-4. Kiểm tra derived query trước/sau khi tạo index phù hợp; dùng `EXPLAIN` quan sát kế hoạch quét.
-5. Ghi document mới, đọc ngay bằng `findById`, rồi tìm lại bằng SQL++ với consistency mặc định; quan sát và giải thích nếu kết quả khác nhau. Thử `REQUEST_PLUS` khi cần.
-6. Chạy `SELECT META(c).id ... WHERE META(c).id = ...`; so sánh ý định và đường thực thi với `findById`.
-7. Dùng truy vấn giới hạn 20 hàng với ORDER BY; so sánh số hàng được scan khi thay đổi index.
+1. Call `findById("customer::tenant-a::C102")`; verify it returns customer Lan.
+2. Call `findById("C102")`; explain why the document from step 1 is not found.
+3. Call `findByTenantIdAndStatus("tenant-a", "ACTIVE")`; verify only C101 and C102 of tenant A are returned.
+4. Test the derived query before/after creating a suitable index; use `EXPLAIN` to observe the scan plan.
+5. Write a new document, immediately read via `findById`, then search via SQL++ with default consistency; observe and explain if results differ. Try `REQUEST_PLUS` when needed.
+6. Run `SELECT META(c).id ... WHERE META(c).id = ...`; compare intent and execution path with `findById`.
+7. Run a query limited to 20 rows with ORDER BY; compare scanned row counts as you change the index.
 
-Kết quả độ trễ tùy dữ liệu, topology, phiên bản Couchbase, index và tải hệ thống. Chỉ kết luận về hiệu năng sau khi kiểm tra trên môi trường đại diện.
+Latency depends on data, topology, Couchbase version, indexes, and system load. Only draw performance conclusions after testing in a representative environment.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `findById("customer::tenant-a::C102")` không cần index SQL++?
-2. Vì sao `findByTenantIdAndCustomerCode("tenant-a", "C102")` thường cần index dù chỉ trả một document?
-3. Khi nào có thể thay truy vấn SQL++ bằng `findById`?
-4. Vì sao gọi `findAll()` rồi lọc trong Java kém hiệu quả khi collection lớn?
-5. `REQUEST_PLUS` giải quyết vấn đề gì và có đánh đổi nào?
-6. `@Version` có phụ thuộc đường đọc KV hay SQL++ không?
-7. `SELECT ... WHERE META(c).id = ...` có trở thành `findById` của repository không?
+1. Why does `findById("customer::tenant-a::C102")` not require a SQL++ index?
+2. Why does `findByTenantIdAndCustomerCode("tenant-a", "C102")` usually require an index even though it returns only one document?
+3. When can a SQL++ query be replaced by `findById`?
+4. Why is calling `findAll()` and filtering in Java inefficient when a collection is large?
+5. What problem does `REQUEST_PLUS` solve and what are its trade-offs?
+6. Does `@Version` depend on whether the read path was KV or SQL++?
+7. Does `SELECT ... WHERE META(c).id = ...` become repository `findById`?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Trong Spring Data Couchbase, **truy cập theo document key** và **truy vấn theo nội dung JSON** là hai cơ chế khác nhau dù cùng được cung cấp qua repository. `findById`, `existsById` và `deleteById` làm việc trực tiếp với key; các derived queries, `@Query` và thao tác truy vấn tập document thường đi qua SQL++ và cần index phù hợp.
+In Spring Data Couchbase, **access by document key** and **querying by JSON content** are two distinct mechanisms even though both are exposed through a repository. `findById`, `existsById`, and `deleteById` operate directly on keys; derived queries, `@Query`, and collection-wide query operations typically go through SQL++ and require appropriate indexes.
 
-Thiết kế key ổn định giúp CRUD đơn giản. Thiết kế index theo mẫu truy vấn giúp SQL++ hiệu quả. Khi phối hợp hai đường truy cập, cần chú ý scope/collection, cập nhật bất đồng bộ của index, scan consistency, CAS/optimistic locking, TTL và phân quyền tenant. Các nguyên tắc này tiếp tục áp dụng khi mở rộng sang `CouchbaseTemplate`, giao dịch và `ReactiveCouchbaseRepository`.
+Designing stable keys keeps CRUD simple. Designing indexes for query patterns keeps SQL++ efficient. When combining both access paths, pay attention to scope/collection, asynchronous index updates, scan consistency, CAS/optimistic locking, TTL, and tenant authorization. These principles continue to apply when scaling out to `CouchbaseTemplate`, transactions, and `ReactiveCouchbaseRepository`.

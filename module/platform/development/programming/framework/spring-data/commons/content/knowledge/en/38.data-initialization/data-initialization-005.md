@@ -1,21 +1,21 @@
-# Giới hạn dùng populator cho migration hoặc dữ liệu production
+# Limitations of using populators for migrations or production data
 
-Repository populator của Spring Data thuận tiện khi cần nạp một tập dữ liệu mẫu nhỏ vào repository. Với migration hoặc dữ liệu production, yêu cầu còn bao gồm lịch sử thay đổi, chạy lại an toàn, kiểm soát đồng thời, xử lý lỗi và bảo vệ dữ liệu đang tồn tại. Populator cơ bản không tự cung cấp đầy đủ những cơ chế đó.
+Spring Data's repository populator is convenient when you need to load a small sample dataset into repositories. For migrations or production data, requirements also include change history, safe re-runs, concurrency control, error handling, and protecting existing data. A basic populator does not provide all of those mechanisms out of the box.
 
-Bài học thuộc chương **Khởi tạo dữ liệu** của module **SPRING_DATA_COMMONS**. Trọng tâm là nhận biết phạm vi của cơ chế nạp dữ liệu qua Repository/CRUD, phân biệt fixture với migration và lựa chọn cách tổ chức phù hợp với khả năng transaction, mapping và metadata của từng store.
+This lesson belongs to the **Data Initialization** chapter of the **SPRING_DATA_COMMONS** module. The focus is recognizing the scope of loading data via Repository/CRUD, distinguishing fixtures from migrations, and choosing an approach aligned with each store's transaction, mapping, and metadata capabilities.
 
-## 1. Populator thực hiện công việc gì?
+## 1. What does a populator do?
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
-Resource JSON hoặc XML
-    -> ResourceReader chuyển thành đối tượng Java
-    -> Xác định repository quản lý kiểu đối tượng
-    -> Gọi thao tác save qua RepositoryInvoker
+JSON or XML resource
+    -> ResourceReader converts into Java objects
+    -> Identify repository managing the object type
+    -> Invoke save operation via RepositoryInvoker
 ```
 
-Ví dụ một fixture JSON:
+Example JSON fixture:
 
 ```json
 [
@@ -23,88 +23,88 @@ Ví dụ một fixture JSON:
     "_class": "com.example.catalog.Category",
     "id": "demo-books",
     "code": "DEMO_BOOKS",
-    "name": "Sách mẫu"
+    "name": "Sample Books"
   }
 ]
 ```
 
-Giả định domain Category, cách mapping ID và repository đã được cấu hình phù hợp. `_class` giúp cơ chế đọc xác định kiểu đối tượng; fixture không tự định nghĩa schema, index hay chính sách cập nhật.
+This assumes the Category domain, ID mapping, and repository are properly configured. `_class` lets the reader resolve the object type; the fixture does not define schemas, indexes, or update policies.
 
-Spring Data mô tả populator ở tầng repository, với JSON hoặc XML thay cho việc gắn chặt dữ liệu đầu vào vào SQL. Xem phần **Repository Populators** trong [Spring Data Extensions](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html).
+Spring Data describes populators at the repository layer, using JSON or XML instead of tying input data to SQL. See **Repository Populators** in [Spring Data Extensions](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html).
 
-Một đặc điểm quan trọng là dữ liệu được đưa qua thao tác repository. Điều này giúp tận dụng mapping tương ứng, nhưng cũng kéo theo ngữ nghĩa save và lifecycle của store.
+An important characteristic is that data flows through repository operations. This leverages the corresponding mappings, but also pulls in the store's save semantics and lifecycle.
 
-## 2. Phân biệt fixture, bootstrap, migration và import
+## 2. Distinguishing fixtures, bootstraps, migrations, and imports
 
-| Công việc | Mục tiêu | Đặc điểm cần quan tâm |
+| Task | Goal | Key characteristics to consider |
 | --- | --- | --- |
-| Fixture cho demo/test | Có dữ liệu mẫu để thao tác | Nhỏ, tái tạo được, môi trường được kiểm soát |
-| Bootstrap dữ liệu tham chiếu | Thiết lập một số giá trị hệ thống ban đầu | Khóa ổn định, chính sách khi đã tồn tại, phạm vi sở hữu |
-| Migration | Đưa dữ liệu/schema từ trạng thái đã biết sang trạng thái mới | Phiên bản, điều kiện trước/sau, lịch sử thực thi |
-| Import hoặc backfill | Nạp hay chuyển đổi nhiều dữ liệu đang vận hành | Batch, checkpoint, retry, báo cáo lỗi và khả năng tiếp tục |
+| Demo/test fixtures | Have sample data to exercise | Small, reproducible, controlled environment |
+| Reference data bootstrap | Establish a few initial system values | Stable keys, already-exists policy, field ownership |
+| Migration | Move data/schema from a known state to a new state | Versioning, pre/postconditions, execution history |
+| Import or backfill | Load or transform large operational datasets | Batching, checkpoints, retries, error reporting, resumability |
 
-Một file JSON không tự cho biết nó thuộc loại nào. Cùng một resource có thể được dùng làm fixture hoặc làm đầu vào cho một job có kiểm soát, nhưng yêu cầu vận hành của hai trường hợp khác nhau.
+A JSON file does not declare on its own which category it belongs to. The same resource can serve as a fixture or as input to a controlled job, yet the operational requirements of the two cases differ.
 
-Ví dụ:
-
-```text
-Thêm 5 danh mục giả vào database demo
-    -> Phù hợp với fixture populator
-
-Chuyển trạng thái của 5 triệu đơn hàng đang tồn tại
-    -> Cần một quy trình migration/backfill có thiết kế riêng
-```
-
-Tên resource như `initial-data.json` cũng không làm nội dung trở thành dữ liệu “chỉ chạy một lần”.
-
-## 3. Những cơ chế migration mà populator cơ bản không tự bổ sung
-
-Populator không tự tạo một hợp đồng đầy đủ cho các việc sau:
-
-- Ghi lịch sử phiên bản thay đổi đã áp dụng trong database.
-- Phát hiện resource cũ bị chỉnh sửa bằng checksum đã lưu.
-- Khóa việc thực thi giữa nhiều instance của ứng dụng.
-- Quyết định cách xử lý bản ghi đã tồn tại theo business key.
-- Tạo checkpoint để tiếp tục một lần import lớn bị gián đoạn.
-- Bảo đảm toàn bộ nhiều resource hoặc nhiều store cùng commit/rollback.
-- Quản lý tương thích schema giữa phiên bản ứng dụng cũ và mới.
-- Cung cấp kế hoạch khôi phục những field đã bị ghi đè.
-
-Đây là giới hạn của cơ chế cơ bản, không phải khẳng định không thể xây thêm hạ tầng xung quanh nó. Nếu ứng dụng tự bổ sung các phần trên, trách nhiệm bảo đảm thuộc quy trình do ứng dụng thiết kế.
-
-Các công cụ migration có mục đích riêng. Chẳng hạn Flyway lưu lịch sử, checksum và trạng thái thay đổi trong [schema history table](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/flyway-schema-history-table). Liquibase có cơ chế khóa thực thi đồng thời qua [DATABASECHANGELOGLOCK](https://docs.liquibase.com/community/user-guide-5-0/what-is-the-database-changelog-lock-table). Không suy ra những tính năng đó từ việc một bean populator được tạo thành công.
-
-## 4. save không có nghĩa là một migration có thể chạy lại tùy ý
-
-### 4.1. ID được sinh tự động có thể làm dữ liệu mẫu bị nhân đôi
-
-Giả sử fixture không có ID và domain dùng cơ chế sinh ID:
+Example:
 
 ```text
-Khởi động lần 1 -> tạo Category với ID mới
-Khởi động lần 2 -> có thể tạo thêm Category với ID khác
+Add 5 dummy categories into a demo database
+    -> Suitable for a fixture populator
+
+Transition status across 5 million existing orders
+    -> Requires a dedicated migration/backfill process
 ```
 
-Nếu không có khóa nghiệp vụ và ràng buộc phù hợp, cùng một mục trong fixture có thể trở thành nhiều bản ghi.
+Even a resource name like `initial-data.json` does not turn its contents into "run-once" data.
 
-Populator không tự nhận ra hai đối tượng có cùng tên hiển thị là cùng một thực thể nghiệp vụ.
+## 3. Migration mechanisms a basic populator does not supply
 
-### 4.2. ID cố định chưa bảo đảm không ghi đè
+A populator does not provide a complete contract for:
 
-Giả sử fixture có ID ổn định:
+- Recording applied change-version history in the database.
+- Detecting edited historical resources via stored checksums.
+- Locking execution across multiple application instances.
+- Deciding how to handle existing records by business key.
+- Creating checkpoints to resume an interrupted large import.
+- Guaranteeing all resources or multiple stores commit/roll back together.
+- Managing schema compatibility between old and new application versions.
+- Providing a recovery plan for overwritten fields.
+
+These are limits of the basic mechanism, not a claim that supporting infrastructure cannot be built around it. If the application adds those pieces itself, responsibility for guarantees rests with the application-designed process.
+
+Migration tools exist for dedicated purposes. For example, Flyway stores history, checksums, and change state in a [schema history table](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/flyway-schema-history-table). Liquibase coordinates concurrent execution locks via [DATABASECHANGELOGLOCK](https://docs.liquibase.com/community/user-guide-5-0/what-is-the-database-changelog-lock-table). Do not infer such features from a populator bean being created successfully.
+
+## 4. save does not mean an arbitrarily re-runnable migration
+
+### 4.1. Auto-generated IDs can duplicate sample data
+
+Suppose a fixture omits IDs and the domain uses ID generation:
+
+```text
+Startup 1 -> creates Category with a new ID
+Startup 2 -> may create another Category with a different ID
+```
+
+Without a business key and matching constraints, the same item in a fixture can become multiple records.
+
+The populator does not automatically recognize two objects with the same display name as the same business entity.
+
+### 4.2. Fixed IDs do not guarantee no overwrites
+
+Suppose a fixture has a stable ID:
 
 ```text
 id   = demo-books
-name = Sách mẫu
+name = Sample Books
 ```
 
-Sau khi chạy lần đầu, một người vận hành đổi name thành “Sách và tài liệu”. Một lần nạp lại có thể đưa giá trị cũ trở lại, hoặc gặp lỗi, tùy cách store nhận biết trạng thái entity và thực hiện save.
+After the first run, an operator changes name to "Books & Documents". A subsequent load may revert the old value or fail, depending on how the store detects entity state and executes save.
 
-Không mô tả save như một lệnh luôn “chèn nếu thiếu, bỏ qua nếu có”. Nó có thể dẫn đến insert, update, merge hoặc lỗi do ràng buộc/trạng thái. ID, version và mapping ảnh hưởng đến hành vi thực tế.
+Do not describe save as an instruction that always "inserts if missing, skips if present." It can result in insert, update, merge, or constraint/state errors. IDs, versions, and mappings govern actual behavior.
 
-### 4.3. Kiểm tra tồn tại rồi lưu chưa giải quyết cạnh tranh
+### 4.3. Checking existence then saving does not solve concurrency
 
-Một ý tưởng thường gặp:
+A common idea:
 
 ```java
 if (!repository.existsByCode(code)) {
@@ -112,131 +112,131 @@ if (!repository.existsByCode(code)) {
 }
 ```
 
-Đây chỉ là minh họa một thao tác đọc rồi ghi, không phải một bảo đảm nguyên tử.
+This only illustrates a read-then-write operation, not an atomic guarantee.
 
-Hai instance có thể cùng đọc “chưa tồn tại” rồi cùng lưu. Cần ràng buộc duy nhất và cơ chế ghi/khóa/transaction tương ứng với store, đồng thời có chính sách xử lý xung đột.
+Two instances can both read "not found" and then both save. You need unique constraints and store-appropriate write/lock/transaction mechanisms, along with a conflict-handling policy.
 
-Cũng không dùng `repository.count() == 0` để kết luận một tập dữ liệu cụ thể đã được nạp đúng. Kho dữ liệu có thể có sẵn một phần dữ liệu khác hoặc lần nạp trước chỉ hoàn thành một phần.
+Nor should you use `repository.count() == 0` to conclude a specific dataset was properly loaded. The store might already hold unrelated data or a previous run might have finished only partially.
 
-### 4.4. Idempotency phải được định nghĩa theo kết quả mong muốn
+### 4.4. Idempotency must be defined by desired outcome
 
-“Chạy lại không tạo thêm hàng” chỉ là một khía cạnh. Một quy trình còn có thể thay đổi:
+"Re-running does not create extra rows" is only one aspect. A run can also alter:
 
 ```text
 lastModifiedAt
 version
-Sự kiện phát sinh
-Thông báo gửi ra ngoài
-Field người dùng đã chỉnh sửa
+Emitted events
+Outbound notifications
+User-edited fields
 ```
 
-Cần nêu rõ khi dữ liệu đã tồn tại thì bỏ qua, cập nhật những field hệ thống sở hữu, báo xung đột hay áp dụng một chuyển đổi có phiên bản. Populator không tự chọn chính sách đó.
+Explicitly specify whether existing data should be skipped, system-owned fields updated, conflicts reported, or a versioned transition applied. The populator does not pick that policy for you.
 
-## 5. Transaction và lỗi giữa chừng
+## 5. Transactions and mid-run failures
 
-### 5.1. Không mặc định một resource là một transaction
+### 5.1. Do not assume one resource equals one transaction
 
-Trong implementation cơ bản, populator đọc đối tượng từ resource rồi gọi save cho từng phần tử. Không có một cam kết transaction bao toàn bộ tập chỉ vì các phần tử cùng nằm trong một file.
+In the basic implementation, the populator reads objects from a resource and calls save for each item. There is no transaction guarantee spanning the entire set merely because items sit in the same file.
 
-Giả sử lần lưu thứ 7 thất bại:
+Suppose the 7th save fails:
 
 ```text
-save 1 -> thành công
-save 2 -> thành công
+save 1 -> succeeds
+save 2 -> succeeds
 ...
-save 6 -> thành công
-save 7 -> lỗi ràng buộc
+save 6 -> succeeds
+save 7 -> constraint violation
 ```
 
-Nếu các lần lưu trước đã commit theo transaction riêng của repository/store, sáu bản ghi đó có thể vẫn còn. Dừng startup không tự chứng minh database đã trở về trạng thái trước khi nạp.
+If prior saves committed under the repository/store's own transactions, those six records may remain. Halting startup does not prove the database returned to its pre-load state.
 
-Cách lặp resource và gọi `invokeSave` có thể xem trong [ResourceReaderRepositoryPopulator](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java).
+The resource loop and `invokeSave` calls can be seen in [ResourceReaderRepositoryPopulator](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java).
 
-### 5.2. Lỗi đọc và lỗi ghi là hai thời điểm khác nhau
+### 5.2. Read errors and write errors occur at different times
 
-Cần phân biệt:
+Distinguish carefully:
 
-| Lỗi | Điều cần xem xét |
+| Error | What to consider |
 | --- | --- |
-| JSON không parse được | Resource đó có thể chưa tạo được collection đối tượng để lưu |
-| Không tìm được repository cho kiểu dữ liệu | Những resource hoặc phần tử đã xử lý trước đó có thể đã được ghi |
-| Lưu một phần tử thất bại | Những lần save trước có thể đã commit |
-| Resource sau lỗi | Resource trước có thể đã hoàn tất |
-| Sau ghi có sự kiện hoặc thao tác bên ngoài | Transaction database không tự rollback mọi hệ thống khác |
+| JSON fails to parse | That resource may not yet have produced an object collection to save |
+| No repository found for data type | Earlier resources or items may have already been written |
+| Saving one item fails | Prior saves may have already committed |
+| Later resource fails | Earlier resources may have already completed |
+| Post-write events or external calls | A database transaction does not roll back external systems |
 
-Không khẳng định “JSON lỗi ở dòng sau nên những dòng trước chắc chắn đã được lưu”, vì cách reader deserialize có thể đọc toàn bộ resource trước khi vòng lưu bắt đầu. Cũng không suy ra “file chưa hoàn tất nên không có bản ghi nào được lưu”.
+Do not claim "JSON failed on a later line so earlier lines must have been saved," because the reader may deserialize the entire resource before the save loop starts. Nor conclude "the file did not finish so no records were saved."
 
-### 5.3. Đặt Transactional sai chỗ không tạo transaction mong muốn
+### 5.3. Placing Transactional in the wrong place will not create the desired transaction
 
-Đặt `@Transactional` trên phương thức `@Bean` tạo factory không tự chứng minh transaction đó bao lần populate được kích hoạt sau này theo lifecycle.
+Putting `@Transactional` on the `@Bean` method creating the factory does not ensure that transaction wraps the population pass triggered later by the lifecycle.
 
-Transaction phải bao đúng thao tác thực thi, dùng đúng transaction manager và được cơ chế gọi của Spring áp dụng thực sự. Với nhiều repository thuộc nhiều store, còn phải xác định phạm vi transaction hỗ trợ.
+Transactions must wrap the actual execution operation, use the right transaction manager, and actually be intercepted by Spring's invocation mechanism. Across repositories belonging to multiple stores, also check supported transaction scope.
 
-Nếu cần atomicity toàn bộ một thay đổi nhỏ, thiết kế và xác nhận transaction đó. Với import lớn, có thể cần commit theo batch cùng checkpoint, thay vì giữ một transaction dài cho tất cả dữ liệu.
+If full atomicity is needed for a small change, design and verify that transaction. For large imports, you may need chunked commits with checkpoints rather than holding one long transaction over all data.
 
-## 6. Khởi động ứng dụng không phải lịch sử migration toàn hệ thống
+## 6. Application startup is not system-wide migration history
 
-Factory populator gắn với sự kiện refresh của ApplicationContext được cấu hình. Implementation kiểm tra context của sự kiện rồi mới gọi populate; xem [AbstractRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java).
+The populator factory attaches to the configured ApplicationContext's refresh event. The implementation checks the event's context before calling populate; see [AbstractRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java).
 
-Điều này không tạo ra một dấu “migration đã chạy” bền vững trong database.
+This does not create a durable "migration already ran" marker in the database.
 
-Ví dụ có ba instance:
+Example with three instances:
 
 ```text
-Instance A tạo context -> có thể chạy populator
-Instance B tạo context -> có thể chạy populator
-Instance C tạo context -> có thể chạy populator
+Instance A creates context -> may run populator
+Instance B creates context -> may run populator
+Instance C creates context -> may run populator
 ```
 
-Các context thuộc những tiến trình khác nhau không tự chia sẻ một cờ hoàn thành trong bộ nhớ.
+Contexts in separate processes do not automatically share an in-memory completion flag.
 
-Một lần restart, triển khai lại hoặc tạo context mới cũng không tự biết dữ liệu đã được nạp bởi bản triển khai trước. Nếu ứng dụng cần “áp dụng thay đổi này một lần cho database”, phải có cơ chế định danh thay đổi và phối hợp thực thi ở đúng phạm vi.
+A restart, redeployment, or new context creation also does not know data was already loaded by a prior deployment. If the application needs "apply this change once to the database," it needs change identification and execution coordination at the right scope.
 
-Không đổi populator sang một callback startup khác rồi coi vấn đề đã được giải quyết. `ApplicationRunner` hay một listener khác vẫn cần cùng chính sách chạy lại và đồng thời nếu được dùng cho dữ liệu production.
+Do not swap the populator for another startup callback and consider the issue solved. An `ApplicationRunner` or another listener still requires the same re-run and concurrency policies if used for production data.
 
-## 7. Repository lifecycle không thay thế application service
+## 7. Repository lifecycle does not replace application services
 
-Populator đi tới repository tương ứng, không tự đi qua một service nghiệp vụ chỉ vì service đó đang tồn tại.
+The populator targets the matching repository; it does not automatically pass through a business service just because one exists.
 
-So sánh:
+Comparison:
 
 ```text
-Use case thông thường:
+Typical use case:
 Request -> Validation -> Application service -> Repository
 
-Populator cơ bản:
+Basic populator:
 Resource -> Deserialize -> Repository invoker -> Save
 ```
 
-Hệ quả cần xét theo ứng dụng:
+Consequences to evaluate per application:
 
-- Validation được khai báo ở controller không tự được gọi.
-- Quy tắc phân quyền ở một service riêng không tự được áp dụng.
-- Các bước nhiều aggregate hoặc thao tác ngoài database không tự được phối hợp.
-- Callback persistence, auditing hoặc listener có thể được kích hoạt theo store và cấu hình.
-- Side effect nếu có cần được xét khi chạy lại.
+- Controller-declared validation is not automatically invoked.
+- Authorization rules in a dedicated service are not automatically applied.
+- Multi-aggregate steps or external side effects are not automatically coordinated.
+- Persistence callbacks, auditing, or listeners may fire depending on store and configuration.
+- Side effects, if any, must be accounted for on re-runs.
 
-Không nói tuyệt đối rằng populator bỏ qua mọi validation: provider, entity lifecycle hoặc repository tùy chỉnh có thể có kiểm tra riêng. Điểm quan trọng là phải xác định đúng cơ chế nào thực sự chạy.
+Do not state absolutely that populators skip all validation: providers, entity lifecycles, or custom repositories may enforce their own checks. What matters is identifying accurately which mechanisms actually execute.
 
-### 7.1. Auditing và version không nên được sao chép tùy ý
+### 7.1. Auditing and versions should not be copied arbitrarily
 
-Fixture chứa createdAt, createdBy, lastModifiedBy hoặc version có thể không phù hợp với quy tắc persistence hiện tại.
+Fixtures containing createdAt, createdBy, lastModifiedBy, or version may clash with current persistence rules.
 
-Cần quyết định:
+Clarify decisions for each field:
 
-| Field | Quyết định cần làm rõ |
+| Field | Decision to clarify |
 | --- | --- |
-| ID | Khóa do nguồn dữ liệu hay store quản lý? |
-| Business key | Dùng gì để nhận diện cùng một mục? |
-| Version | Được provider quản lý hay có quy trình nhập lịch sử riêng? |
-| Metadata auditing | Giữ dữ liệu lịch sử hay để auditing của lần ghi hiện tại tạo? |
-| Field người dùng sở hữu | Có được cập nhật bởi một lần bootstrap không? |
+| ID | Key managed by data source or store? |
+| Business key | What identifies the same item? |
+| Version | Managed by provider or part of a dedicated history import? |
+| Auditing metadata | Preserve historical data or let current write auditing populate it? |
+| User-owned fields | Allowed to be updated by a bootstrap run? |
 
-Khởi tạo dữ liệu và nhập lịch sử nghiệp vụ là hai hợp đồng khác nhau. Không để giá trị mặc định trong một file mẫu quyết định ngầm việc ghi đè production.
+Data initialization and business-history import are two different contracts. Do not let defaults in a sample file silently dictate production overwrites.
 
-## 8. Ví dụ giới hạn populator vào dữ liệu demo
+## 8. Example scoping the populator to demo data
 
-Với Spring Data Commons 4.0 trở lên và hạ tầng Jackson tương thích, có thể đặt cấu hình fixture trong một profile được bật tường minh:
+With Spring Data Commons 4.0 or higher and compatible Jackson infrastructure, fixture configuration can sit behind an explicitly enabled profile:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -266,123 +266,123 @@ class DemoFixtureConfiguration {
 }
 ```
 
-Giả định resource tồn tại, nội dung phù hợp với domain, mapper đọc được dữ liệu và repository đã được cấu hình. Đoạn mã minh họa cấu hình trong bài, không phải một quy trình migration production hoàn chỉnh.
+This assumes the resource exists, its contents match the domain, the mapper can read the data, and repositories are already configured. The snippet illustrates configuration in the lesson, not a complete production migration pipeline.
 
-`JacksonRepositoryPopulatorFactoryBean` có từ Commons 4.0; API sử dụng hạ tầng Jackson tương ứng với thế hệ này. Xem [factory API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.html).
+`JacksonRepositoryPopulatorFactoryBean` was introduced in Commons 4.0; the API uses Jackson infrastructure matching that generation. See [factory API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.html).
 
-Ở thế hệ cũ có `Jackson2RepositoryPopulatorFactoryBean`. API đó được đánh dấu deprecated từ 4.0 để thay bằng factory mới; không trộn tên lớp và ObjectMapper giữa hai thế hệ mà không đối chiếu phiên bản. Xem [Jackson2 factory API](https://docs.spring.io/spring-data/commons/reference/4.0/api/java/org/springframework/data/repository/init/Jackson2RepositoryPopulatorFactoryBean.html).
+Older generations have `Jackson2RepositoryPopulatorFactoryBean`. That API was deprecated starting in 4.0 in favor of the new factory; do not mix class names and ObjectMappers across generations without checking version compatibility. See [Jackson2 factory API](https://docs.spring.io/spring-data/commons/reference/4.0/api/java/org/springframework/data/repository/init/Jackson2RepositoryPopulatorFactoryBean.html).
 
-Profile opt-in giúp thể hiện mục đích của cấu hình. Nó không tự xác nhận database đang kết nối là database demo. Hệ thống triển khai vẫn phải bảo đảm profile, tài khoản kết nối và resource phù hợp với môi trường.
+An opt-in profile expresses the configuration's intent. It does not verify on its own that the connected database is a demo database. Deployment systems must still ensure profiles, credentials, and resources match the environment.
 
-Không bật profile này trong production rồi dựa vào tên “demo” để kết luận dữ liệu thật sẽ không bị tác động.
+Do not enable this profile in production and rely on the word "demo" to assume real data will stay untouched.
 
-## 9. Dữ liệu production cần một quy trình có định danh
+## 9. Production data requires an identified process
 
-### 9.1. Migration schema hoặc dữ liệu nhỏ có phiên bản
+### 9.1. Schema migrations or small versioned data changes
 
-Với các thay đổi phù hợp, dùng cơ chế migration quản lý phiên bản và lịch sử. Trong ứng dụng Spring Boot dùng SQL database, tài liệu có phần riêng về Flyway và Liquibase; xem [Database Initialization](https://docs.spring.io/spring-boot/how-to/data-initialization.html).
+For appropriate changes, use a migration mechanism managing versions and history. In Spring Boot applications using SQL databases, documentation covers Flyway and Liquibase; see [Database Initialization](https://docs.spring.io/spring-boot/how-to/data-initialization.html).
 
-Cần lựa chọn theo loại store và khả năng của công cụ, không mặc định một công cụ SQL là giải pháp trực tiếp cho mọi kho dữ liệu.
+Choose based on store type and tool capabilities; do not assume a SQL tool directly solves every kind of data store.
 
-Không để nhiều cơ chế độc lập cùng sở hữu một thay đổi mà không có thứ tự rõ ràng: migration tạo dữ liệu, populator ghi đè dữ liệu đó, rồi startup hook lại cập nhật lần nữa.
+Avoid letting multiple independent mechanisms own the same data without explicit ordering: migration creates data, populator overwrites it, and a startup hook updates it yet again.
 
-Một thay đổi có phiên bản cần mô tả:
-
-```text
-Định danh thay đổi
-Điều kiện trước khi chạy
-Thao tác thay đổi dự kiến
-Điều kiện xác nhận sau khi chạy
-Chính sách khi đã áp dụng hoặc gặp xung đột
-Cách xử lý khi thất bại
-```
-
-Sửa fixture cũ rồi triển khai lại không cho biết database nào đã nhận nội dung trước đó. Với thay đổi đã áp dụng, cần quản lý lịch sử và tạo thay đổi tiếp theo theo quy trình công cụ sử dụng.
-
-### 9.2. Import hoặc backfill lớn
-
-Một tập hàng triệu bản ghi cần được thiết kế khác với một collection fixture nhỏ:
-
-- Đọc theo cách phù hợp với kích thước dữ liệu.
-- Chia batch hoặc chunk có ranh giới commit.
-- Ghi nhận tiến độ để tiếp tục.
-- Phân loại lỗi và chính sách retry/skip rõ ràng.
-- Kiểm tra tổng số đã đọc, đã thay đổi và bị từ chối.
-- Kiểm soát tác động lên workload đang vận hành.
-
-Spring Batch có mô hình [chunk-oriented processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html) và metadata thực thi như JobExecution, StepExecution, ExecutionContext trong [batch domain](https://docs.spring.io/spring-batch/reference/domain.html).
-
-Việc dùng framework batch không tự giải quyết mọi yêu cầu nghiệp vụ. Reader, writer, transaction và checkpoint vẫn phải được cấu hình đúng với store và tính chất dữ liệu.
-
-Không coi vòng lặp save của populator là một pipeline streaming/bulk có khả năng khởi động lại từ checkpoint. Driver hoặc provider có thể tối ưu một số thao tác, nhưng đó không phải cùng một hợp đồng vận hành.
-
-## 10. Một kế hoạch bootstrap dữ liệu tham chiếu có kiểm soát
-
-Giả sử production cần thêm danh mục hệ thống `BOOKS`, nhưng không được thay tên do người vận hành đã chỉnh sửa.
-
-Một kế hoạch có thể là:
+A versioned change should describe:
 
 ```text
-1. Xác định BOOKS bằng business key có ràng buộc phù hợp.
-2. Xác định đây là tạo mới khi thiếu, không reset toàn bộ bản ghi.
-3. Giành quyền thực thi thay đổi ở phạm vi hệ thống.
-4. Kiểm tra điều kiện và thực hiện thao tác ghi theo cơ chế store.
-5. Xác nhận dữ liệu đáp ứng điều kiện sau.
-6. Ghi trạng thái hoàn thành của thay đổi.
+Change identifier
+Pre-run preconditions
+Intended change operations
+Post-run verification conditions
+Policy when already applied or on conflict
+Failure handling
 ```
 
-Nếu đã tồn tại BOOKS, hành vi phải theo chính sách: giữ nguyên tên người dùng sở hữu, bổ sung field hệ thống được phép hoặc báo xung đột. Không save lại toàn bộ object từ fixture nếu điều đó sẽ reset những field ngoài phạm vi.
+Editing an old fixture and redeploying does not tell you which databases received earlier contents. For already-applied changes, manage history and create subsequent changes following your chosen tool's workflow.
 
-Nếu ứng dụng tự xây một job thay đổi dữ liệu, metadata có thể cần gồm:
+### 9.2. Large imports or backfills
 
-| Metadata | Mục đích |
+A dataset of millions of records must be designed differently from a small fixture collection:
+
+- Read in a manner suited to data volume.
+- Split into batches or chunks with commit boundaries.
+- Record progress to support resuming.
+- Define clear error classification and retry/skip policies.
+- Reconcile counts read, modified, and rejected.
+- Control impact on live operational workloads.
+
+Spring Batch offers [chunk-oriented processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html) and execution metadata such as JobExecution, StepExecution, and ExecutionContext in the [batch domain](https://docs.spring.io/spring-batch/reference/domain.html).
+
+Using a batch framework does not automatically solve every business requirement. Readers, writers, transactions, and checkpoints must still be configured for the store and data properties.
+
+Do not treat the populator's save loop as a streaming/bulk pipeline capable of resuming from checkpoints. Drivers or providers may optimize certain writes, yet that is not the same operational contract.
+
+## 10. A controlled reference-data bootstrap plan
+
+Suppose production needs to add system category `BOOKS`, without altering the display name if an operator has edited it.
+
+A plan might look like:
+
+```text
+1. Identify BOOKS by a business key with appropriate constraints.
+2. Treat this as create-when-missing, without resetting the whole record.
+3. Acquire system-wide execution coordination for the change.
+4. Check preconditions and perform write via the store mechanism.
+5. Verify data meets postconditions.
+6. Record the completion status of the change.
+```
+
+If `BOOKS` already exists, behavior must follow policy: keep user-owned names intact, supplement allowed system fields, or report a conflict. Do not re-save the entire object from a fixture if doing so resets out-of-scope fields.
+
+If the application builds its own data-change job, metadata may need to include:
+
+| Metadata | Purpose |
 | --- | --- |
-| Change ID | Nhận diện thay đổi logic |
-| Phiên bản/checksum đầu vào | Biết nội dung nào đã được áp dụng |
-| Trạng thái thực thi | Phân biệt chưa chạy, đang chạy, thành công, thất bại |
-| Số bản ghi theo từng kết quả | Đối chiếu tác động |
-| Checkpoint nếu cần | Tiếp tục sau gián đoạn |
-| Thời gian và thông tin lỗi phù hợp | Hỗ trợ chẩn đoán, vận hành |
+| Change ID | Identify the logical change |
+| Input version/checksum | Know which content was applied |
+| Execution state | Distinguish unstarted, running, succeeded, failed |
+| Record counts by outcome | Reconcile impact |
+| Checkpoint if needed | Resume after interruption |
+| Timestamps and error details | Support diagnostics and operations |
 
-Đây là thiết kế minh họa cho một quy trình tùy chỉnh, không phải các field mà populator mặc định tự sinh.
+This is an illustrative design for a custom process, not fields generated automatically by the default populator.
 
-Quan trọng hơn, việc ghi dữ liệu và trạng thái hoàn thành phải có quan hệ nhất quán. Nếu dữ liệu đã commit nhưng bước ghi “đã hoàn tất” thất bại, lần chạy lại vẫn cần xử lý đúng. Một bảng trạng thái tự tạo chưa đủ để tuyên bố exactly-once.
+More importantly, writing data and recording completion status must maintain a consistent relationship. If data committed yet recording "completed" failed, a subsequent run still needs to handle that safely. A custom status table alone is not enough to claim exactly-once semantics.
 
-## 11. Phục hồi, tương thích và nguồn dữ liệu
+## 11. Recovery, compatibility, and data sources
 
-### 11.1. Chạy fixture cũ không phải rollback
+### 11.1. Running an old fixture is not a rollback
 
-Nếu một lần nạp ghi đè tên, trạng thái hoặc quan hệ, fixture trước đó không nhất thiết chứa giá trị thực tế ngay trước thay đổi.
+If a load overwrites names, statuses, or relationships, the prior fixture does not necessarily contain the actual values immediately before the change.
 
-Phương án phục hồi cần dựa trên thiết kế thay đổi: transaction được hỗ trợ, dữ liệu trước thay đổi đã được giữ phù hợp, corrective migration hoặc quy trình khôi phục đã xác định. Không suy ra thao tác đảo tự động từ việc có file JSON.
+Recovery plans must rely on change design: supported transactions, properly preserved pre-change data, corrective migrations, or defined restore procedures. Do not infer automatic reversal merely from having a JSON file.
 
-Side effect bên ngoài database cũng cần chính sách riêng. Một lần rollback dữ liệu không tự thu hồi được thông báo hoặc thao tác đã hoàn tất ở hệ thống khác.
+Side effects outside the database also need dedicated policies. A database rollback does not retract notifications or actions already completed in external systems.
 
-### 11.2. JSON gắn với class Java có độ kết dính phiên bản
+### 11.2. JSON tied to Java classes carries version coupling
 
-Fixture dùng tên class và cấu trúc domain hiện tại. Đổi package, constructor, kiểu ID hoặc field bắt buộc có thể làm resource cũ không còn deserialize hoặc lưu được.
+Fixtures reference current class names and domain structures. Changing packages, constructors, ID types, or required fields can prevent older resources from deserializing or saving.
 
-Migration sống qua nhiều phiên bản ứng dụng cần một hợp đồng đầu vào và thao tác ổn định hơn việc mặc định mọi entity hiện tại đọc được dữ liệu của mọi phiên bản cũ.
+Migrations spanning multiple application versions need a more stable input and operation contract than assuming every current entity can read every historical version's data.
 
-### 11.3. Nguồn fixture phải được kiểm soát
+### 11.3. Fixture sources must be controlled
 
-Resource chứa thông tin kiểu và dữ liệu sẽ đi tới repository. Không xem populator như một cổng import tổng quát nhận tùy ý payload người dùng rồi ghi thẳng.
+Resources contain type metadata and data headed straight to repositories. Do not treat a populator as a general import gateway accepting arbitrary user payloads and writing them directly.
 
-Với import có đầu vào bên ngoài, cần một hợp đồng nhận dữ liệu, kiểm tra kiểu/field, phạm vi dữ liệu và chính sách ghi rõ ràng. Tài khoản hoặc process thực thi cũng cần đúng quyền cho nhiệm vụ.
+For imports with external input, establish an explicit input contract, type/field validation, data scope, and write policy. The executing account or process should also hold least-privilege permissions suited to the task.
 
-Điểm này trực tiếp liên quan đến việc ghi production: sự tin cậy của nguồn đầu vào không được suy ra chỉ từ việc nó có cú pháp JSON hợp lệ.
+This directly concerns production writes: trustworthiness of an input source cannot be inferred merely from valid JSON syntax.
 
-## 12. Chọn công cụ theo yêu cầu thực sự
+## 12. Choosing tools by actual requirements
 
-| Yêu cầu | Cách tiếp cận cần xem xét |
+| Requirement | Approach to evaluate |
 | --- | --- |
-| Dữ liệu mẫu nhỏ cho demo/test | Repository populator với phạm vi môi trường rõ ràng |
-| Dữ liệu tham chiếu production nhỏ | Bootstrap có chính sách chạy lại, khóa và lịch sử phù hợp |
-| Thay đổi schema hoặc dữ liệu theo phiên bản | Công cụ migration tương thích với store |
-| Nạp/chuyển đổi dữ liệu lớn | Job import/backfill có batch, checkpoint và kiểm soát lỗi |
-| Thao tác phải đi qua use case nghiệp vụ | Quy trình gọi service/domain đúng hợp đồng |
-| Thay đổi nhiều store hoặc hệ thống ngoài | Thiết kế điều phối và phục hồi tương ứng |
+| Small sample data for demos/tests | Repository populator with clear environment scope |
+| Small production reference data | Bootstrap with re-run policy, locking, and appropriate history |
+| Versioned schema or data changes | Store-compatible migration tool |
+| Large data load/transformation | Import/backfill job with batching, checkpoints, and error control |
+| Actions requiring business use cases | Workflow calling services/domain per contract |
+| Changes across multiple stores or external systems | Corresponding orchestration and recovery design |
 
-Các tình huống có giá trị để xác nhận gồm: chạy lại, khởi động hai instance cùng lúc, lỗi ở lần save giữa tập, resource sau bị lỗi, dữ liệu đã được người dùng chỉnh sửa và domain đổi phiên bản.
+Valuable scenarios to verify include: re-runs, two instances starting concurrently, a mid-set save failure, a malformed subsequent resource, user-edited records, and domain version changes.
 
-Populator giải quyết phần đọc dữ liệu rồi đưa đối tượng vào repository. Khi yêu cầu chuyển thành migration hoặc thay đổi production, cần có thêm một hợp đồng thực thi và vận hành đủ rõ để bảo toàn dữ liệu đang tồn tại.
+The populator handles reading data and passing objects into repositories. Once requirements shift toward migrations or production changes, add an explicit execution and operational contract capable of safeguarding existing data.

@@ -1,35 +1,35 @@
-# X-Frame-Options với chính sách DENY
+# X-Frame-Options with the DENY Policy
 
-## 1. Mục tiêu và tình huống cần bảo vệ
+## 1. Goal and Protected Scenarios
 
-Trong nhóm chủ đề **Chống nhúng trang** của module `SPRING_SECURITY_HTTP_PROTECTION`, một cách phòng vệ trực tiếp trước **clickjacking** là gửi HTTP response header:
+Within the **Clickjacking Protection** topic group of the `SPRING_SECURITY_HTTP_PROTECTION` module, a direct defense against **clickjacking** is sending the HTTP response header:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-Header này yêu cầu trình duyệt **không hiển thị tài liệu được trả về bên trong một frame**, kể cả khi trang cha và trang con thuộc cùng một origin. Đây là chính sách phù hợp với các trang không có nhu cầu nhúng như đăng nhập, đổi mật khẩu, xác nhận thanh toán, quản trị người dùng hoặc thay đổi thông tin tài khoản.
+This header instructs the browser **not to render the returned document inside a frame**, even when the parent and child pages share the same origin. It is the right policy for pages that have no embedding requirement, such as login, password change, payment confirmation, user administration, or account settings pages.
 
-### Một kịch bản cụ thể
+### A Concrete Scenario
 
-Giả sử người dùng đã đăng nhập tại `https://bank.example`. Một trang do kẻ tấn công kiểm soát cố nhúng trang xác nhận chuyển khoản vào iframe trong suốt, đặt chồng lên nút “Xem ưu đãi”. Nếu trình duyệt được phép hiển thị iframe, nhấp chuột vào nút mồi có thể được chuyển đến giao diện ngân hàng. Kẻ tấn công không nhất thiết phải đọc được DOM của iframe: họ khai thác **vị trí nhấp** và bối cảnh đăng nhập của người dùng.
+Suppose a user is logged in at `https://bank.example`. An attacker-controlled page tries to embed the transfer confirmation page inside a transparent iframe overlaid on top of a "View Offer" button. If the browser is allowed to render the iframe, clicking the decoy button can be routed to the banking UI. The attacker does not necessarily need to read the iframe's DOM: they exploit the **click position** and the user's authenticated context.
 
-Khi response của trang ngân hàng chứa `X-Frame-Options: DENY` và trình duyệt thực thi chính sách này, nội dung trang ngân hàng **không được render trong iframe**. Kẻ tấn công không còn giao diện ngân hàng bên dưới để nhận cú nhấp theo cách đó.
+When the bank page's response includes `X-Frame-Options: DENY` and the browser enforces it, the bank page's content **is not rendered inside the iframe**. The attacker no longer has the target UI underneath to capture the click that way.
 
 ```mermaid
 flowchart TD
-    A["Trang bất kỳ tạo iframe<br/>trỏ tới trang được bảo vệ"] --> B["Trình duyệt gửi request<br/>và nhận HTTP response"]
-    B --> C{"Response có<br/>X-Frame-Options: DENY?"}
-    C -- "Có" --> D["Từ chối render<br/>tài liệu trong frame"]
-    C -- "Không" --> E["Xét tiếp các chính sách khác<br/>và điều kiện trình duyệt"]
-    D --> F["Không có giao diện đích<br/>để chuyển cú nhấp trong iframe"]
+    A["Any page creates an iframe<br/>pointing to the protected page"] --> B["Browser sends request<br/>and receives HTTP response"]
+    B --> C{"Does response have<br/>X-Frame-Options: DENY?"}
+    C -- "Yes" --> D["Refuse to render<br/>document inside frame"]
+    C -- "No" --> E["Evaluate other policies<br/>and browser conditions"]
+    D --> F["No target UI exists<br/>to receive iframe click"]
 ```
 
-**Phạm vi bảo vệ:** `DENY` ngăn cách hiển thị tài liệu trong khung nhúng. Nó **không** biến URL thành tài nguyên bí mật, không thay thế xác thực/phân quyền, không tự chặn request mạng, không phải kiểm soát CSRF và không ngăn người dùng mở trực tiếp URL trong tab bình thường.
+**Protection scope:** `DENY` prevents rendering the document inside an embedded frame. It does **not** turn the URL into a secret resource, replace authentication/authorization, block network requests by itself, serve as a CSRF control, or prevent users from opening the URL directly in a normal tab.
 
-## 2. Header hoạt động như thế nào?
+## 2. How Does the Header Work?
 
-Một response HTML điển hình:
+A typical HTML response:
 
 ```http
 HTTP/1.1 200 OK
@@ -37,48 +37,48 @@ Content-Type: text/html; charset=UTF-8
 X-Frame-Options: DENY
 
 <!doctype html>
-<html lang="vi">
-  <head><title>Tài khoản</title></head>
-  <body><h1>Thông tin tài khoản</h1></body>
+<html lang="en">
+  <head><title>Account</title></head>
+  <body><h1>Account Information</h1></body>
 </html>
 ```
 
-Khi một trang cố tải response này qua phần tử `<iframe>` hoặc `<frame>`, trình duyệt hỗ trợ sẽ kiểm tra chính sách và từ chối hiển thị tài liệu trong khung. Việc gửi header chỉ có ý nghĩa khi nó xuất hiện trên **response của trang bị nhúng**; gửi header từ trang cha không thể thay người quản trị của trang đích quyết định ai được nhúng trang đích.
+When a page attempts to load this response through an `<iframe>` or `<frame>` element, a supporting browser checks the policy and refuses to render the document inside the frame. Sending the header only matters when it appears on the **response of the embedded page**; sending the header from the parent page cannot decide on behalf of the target page's administrator who is allowed to embed the target page.
 
-Đặt cạnh hai lựa chọn chính:
+Comparing the main options side by side:
 
-| Chính sách | Trang cha khác origin | Trang cha cùng origin | Trường hợp điển hình |
+| Policy | Cross-origin parent | Same-origin parent | Typical use case |
 | --- | --- | --- | --- |
-| `X-Frame-Options: DENY` | Bị từ chối | **Bị từ chối** | Trang không cần nhúng dưới bất kỳ hình thức nào. |
-| `X-Frame-Options: SAMEORIGIN` | Bị từ chối | Có thể được phép | Widget hoặc chức năng cần iframe nội bộ cùng origin. |
-| Không có `X-Frame-Options` | Không bị header này chặn | Không bị header này chặn | Chỉ chấp nhận nếu có cơ chế phù hợp khác, đặc biệt CSP `frame-ancestors`. |
+| `X-Frame-Options: DENY` | Denied | **Denied** | Pages that never need to be embedded in any form. |
+| `X-Frame-Options: SAMEORIGIN` | Denied | May be allowed | Widgets or features requiring internal same-origin iframes. |
+| No `X-Frame-Options` | Not blocked by this header | Not blocked by this header | Acceptable only if another appropriate mechanism exists, especially CSP `frame-ancestors`. |
 
-**Origin** được xác định bởi bộ ba `scheme + host + port`:
+An **origin** is defined by the tuple `scheme + host + port`:
 
-- `https://app.example.com/account` và `https://app.example.com/dashboard`: cùng origin.
-- `http://app.example.com` và `https://app.example.com`: khác origin do khác scheme.
-- `http://localhost:8080` và `http://localhost:9090`: khác origin do khác port.
+- `https://app.example.com/account` and `https://app.example.com/dashboard`: same origin.
+- `http://app.example.com` and `https://app.example.com`: different origins due to different schemes.
+- `http://localhost:8080` and `http://localhost:9090`: different origins due to different ports.
 
-Với `DENY`, những khác biệt này không ảnh hưởng đến kết quả: **mọi trang cha đều bị từ chối**.
+With `DENY`, these differences do not affect the outcome: **every parent page is denied**.
 
-Không sử dụng giá trị `ALLOW-FROM` để cấu hình nhúng cho origin đối tác: giá trị cũ này không được hỗ trợ nhất quán bởi các trình duyệt hiện đại. Nếu cần danh sách origin cụ thể, sử dụng CSP `frame-ancestors`.
+Do not use the `ALLOW-FROM` value to configure embedding for a partner origin: this legacy value is not consistently supported by modern browsers. When an explicit origin list is needed, use CSP `frame-ancestors`.
 
-## 3. Vì sao DENY thường là mặc định an toàn?
+## 3. Why Is DENY Usually a Safe Default?
 
-Áp dụng `DENY` không yêu cầu người phát triển biết trước kẻ tấn công đặt trang ở origin nào. Đối với trang không phải thành phần nhúng, ứng dụng giảm một lớp rủi ro với cấu hình ngắn gọn và dễ kiểm tra.
+Applying `DENY` does not require developers to know in advance which origin an attacker will host their page on. For pages that are not embeddable components, the application eliminates a class of risk with concise, easily verifiable configuration.
 
-Lợi ích chính:
+Key benefits:
 
-1. **Chặn cả iframe khác origin lẫn cùng origin**: hữu ích ngay cả khi ứng dụng có trang con hoặc nội dung do người dùng tải lên tại cùng origin.
-2. **Do trình duyệt thực thi**: không phụ thuộc vào JavaScript phòng vệ được tải và chạy đúng thời điểm.
-3. **Gắn với response**: có thể kiểm tra từ tab Network hoặc kiểm thử HTTP header.
-4. **Phù hợp mặc định của Spring Security**: ở cấu hình HTTP security tiêu chuẩn với bộ security headers chưa bị tắt, Spring Security đã gửi `X-Frame-Options: DENY`.
+1. **Blocks both cross-origin and same-origin iframes**: helpful even if the application has subpages or user-uploaded content on the same origin.
+2. **Enforced by the browser**: does not depend on defensive JavaScript loading and executing at the right moment.
+3. **Attached to the response**: easily inspected in the Network tab or HTTP header tests.
+4. **Matches Spring Security's default**: in a standard HTTP security configuration where default security headers have not been disabled, Spring Security already sends `X-Frame-Options: DENY`.
 
-Đánh đổi quan trọng nhất: `DENY` cũng chặn iframe **hợp lệ**. Ví dụ, nếu dashboard cùng origin cần nhúng `/widgets/chart`, thì chart trả `DENY` sẽ không hiển thị trong iframe. Khi sản phẩm thực sự cần nhúng, phải xác định đúng phạm vi URL được mở nhúng và lựa chọn chính sách phù hợp.
+The most important trade-off: `DENY` also blocks **legitimate** iframes. For instance, if a same-origin dashboard needs to embed `/widgets/chart`, a chart returning `DENY` will fail to render in the iframe. When the product truly needs embedding, identify the exact URL scope to open and choose the appropriate policy.
 
-## 4. Spring Security Servlet: giữ mặc định hoặc cấu hình DENY tường minh
+## 4. Spring Security Servlet: Keep the Default or Configure DENY Explicitly
 
-Spring Security bổ sung các security header thông qua `SecurityFilterChain`. Trong cấu hình thông thường, bộ header mặc định bao gồm `X-Frame-Options: DENY`. Có thể viết lại ý định một cách tường minh:
+Spring Security adds security headers via `SecurityFilterChain`. In a typical configuration, the default header set includes `X-Frame-Options: DENY`. You can state this intent explicitly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -103,30 +103,30 @@ public class SecurityConfig {
 }
 ```
 
-Đối với các request đi qua chain này, Spring Security ghi header `X-Frame-Options: DENY` vào response theo cơ chế header writer. `authorizeHttpRequests` trong ví dụ chỉ thể hiện yêu cầu đăng nhập: ứng dụng thực tế còn phải phân quyền theo endpoint và cấu hình đăng nhập thích hợp. Việc đặt `DENY` không làm thay đổi ý nghĩa của xác thực hoặc CSRF.
+For requests passing through this chain, Spring Security writes the `X-Frame-Options: DENY` header to the response via its header writer mechanism. `authorizeHttpRequests` in the example only expresses requiring authentication: a real application must also configure endpoint authorization and appropriate login handling. Setting `DENY` does not alter the semantics of authentication or CSRF.
 
-Nếu không cần cấu hình tùy biến, có thể **bỏ hoàn toàn phần `.headers(...)`** ở ví dụ mà vẫn nhận `DENY` mặc định, miễn là bộ security headers của Spring Security còn được bật. Việc viết `.frameOptions(frame -> frame.deny())` hữu ích khi muốn chủ động ghi rõ quy tắc trong mã nguồn và regression test.
+If no customization is needed, you can **omit the entire `.headers(...)` section** in the example and still receive the default `DENY`, as long as Spring Security's security headers remain enabled. Writing `.frameOptions(frame -> frame.deny())` is useful when you want to document the rule explicitly in source code and regression tests.
 
-### Một cấu hình dễ làm mất lớp bảo vệ
+### A Configuration That Easily Drops Protection
 
 ```java
-// Ví dụ cần tránh nếu toàn bộ website vẫn cần bảo vệ chống nhúng.
+// Example to avoid if the entire website still needs anti-embedding protection.
 .headers(headers -> headers.disable())
 ```
 
-Lệnh trên tắt **toàn bộ** việc viết security headers do Spring Security quản lý, không riêng `X-Frame-Options`. Tương tự, `.frameOptions(frame -> frame.disable())` tắt riêng header `X-Frame-Options` cho chain đang cấu hình. Chỉ dùng khi có chính sách chống nhúng thay thế được thiết kế, thử nghiệm kỹ và áp dụng đúng nhóm endpoint.
+The statement above disables **all** security header writing managed by Spring Security, not just `X-Frame-Options`. Likewise, `.frameOptions(frame -> frame.disable())` disables the `X-Frame-Options` header specifically for the chain being configured. Use it only when a replacement anti-embedding policy has been designed, thoroughly tested, and scoped to the exact endpoint group.
 
-### Nhiều SecurityFilterChain có thể gây lệch chính sách
+### Multiple SecurityFilterChain Beans Can Cause Policy Drift
 
-Trong ứng dụng có nhiều chain, một request được xử lý bởi chain khớp theo thứ tự ưu tiên. Ví dụ, chain cho `/api/**`, chain cho `/admin/**`, chain còn lại cho website. Nếu chỉ cấu hình header trong một chain, các endpoint được xử lý bởi chain khác cần được kiểm tra riêng.
+In an application with multiple chains, a request is handled by the first matching chain in priority order—for example, a chain for `/api/**`, a chain for `/admin/**`, and a fallback chain for the website. If headers are customized in only one chain, endpoints handled by other chains must be verified separately.
 
-Với một trang HTML `/admin/settings`, hãy đảm bảo response thực sự đi qua chain được cấu hình và giữ `DENY`. Một route không khớp bất cứ chain nào hoặc response được phục vụ ở thành phần nằm ngoài Spring Security có thể không nhận được header như kỳ vọng.
+For an HTML page like `/admin/settings`, ensure the response actually passes through the configured chain and keeps `DENY`. A route that matches no chain or a response served by a component outside Spring Security may not receive the expected header.
 
-## 5. Spring Security Reactive / WebFlux: DENY trên ServerHttpSecurity
+## 5. Spring Security Reactive / WebFlux: DENY on ServerHttpSecurity
 
-Ứng dụng Reactive dùng `ServerHttpSecurity` và `SecurityWebFilterChain` thay vì `HttpSecurity` và `SecurityFilterChain`. Khi bật bộ security headers thông thường, Spring Security WebFlux cũng dùng `X-Frame-Options: DENY` mặc định.
+Reactive applications use `ServerHttpSecurity` and `SecurityWebFilterChain` instead of `HttpSecurity` and `SecurityFilterChain`. With standard security headers enabled, Spring Security WebFlux also uses `X-Frame-Options: DENY` by default.
 
-Ví dụ chỉ định `DENY` tường minh:
+Example specifying `DENY` explicitly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -153,7 +153,7 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Khác biệt cú pháp cần nhớ:
+Syntax differences to keep in mind:
 
 | Servlet | Reactive / WebFlux |
 | --- | --- |
@@ -162,18 +162,18 @@ Khác biệt cú pháp cần nhớ:
 | `authorizeHttpRequests(...)` | `authorizeExchange(...)` |
 | `frameOptions(frame -> frame.deny())` | `frameOptions(frame -> frame.mode(...Mode.DENY))` |
 
-Cả hai dùng cùng **header HTTP ở response**. Khi kiểm thử, đừng suy luận rằng hành vi khác nhau chỉ vì Servlet dùng filter còn WebFlux dùng web filter.
+Both produce the same **HTTP response header**. When testing, do not assume behavior differs merely because Servlet uses filters while WebFlux uses web filters.
 
-## 6. Cấu hình DENY cùng CSP frame-ancestors
+## 6. Configuring DENY Together with CSP frame-ancestors
 
-`X-Frame-Options` là cơ chế bảo vệ chống nhúng đã có từ lâu. CSP `frame-ancestors` cho phép khai báo các nguồn tổ tiên được phép nhúng trang:
+`X-Frame-Options` is a long-standing anti-embedding defense. CSP `frame-ancestors` lets you declare which ancestor sources are allowed to embed the page:
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Hai chính sách ở ví dụ cùng mang ý nghĩa **không ai được nhúng trang này**. Để bổ sung CSP mà vẫn giữ `DENY` mặc định trên Servlet:
+Both policies in this example mean **no one may embed this page**. To add CSP while keeping the default `DENY` on Servlet:
 
 ```java
 .headers(headers -> headers
@@ -182,7 +182,7 @@ Hai chính sách ở ví dụ cùng mang ý nghĩa **không ai được nhúng t
         .policyDirectives("frame-ancestors 'none'")))
 ```
 
-Trên Reactive / WebFlux:
+On Reactive / WebFlux:
 
 ```java
 .headers(headers -> headers
@@ -192,54 +192,54 @@ Trên Reactive / WebFlux:
         .policyDirectives("frame-ancestors 'none'")))
 ```
 
-Đây là các **đoạn thay thế cho phần `headers(...)`** của cấu hình ở mục trước; chúng không phải Java độc lập. Spring Security không tự thêm CSP tổng quát theo mặc định, vì chính sách CSP phụ thuộc cách ứng dụng tải tài nguyên và nhúng nội dung.
+These are **replacements for the `headers(...)` section** of the previous configuration; they are not standalone Java files. Spring Security does not automatically add a general CSP policy by default, because CSP policies depend on how each application loads resources and embeds content.
 
-### Phân biệt các trường hợp khi có cả hai header
+### Distinguishing Cases When Both Headers Are Present
 
-| Response trang đích | Kết quả và điều cần lưu ý |
+| Target page response | Result and notes |
 | --- | --- |
-| Chỉ có `X-Frame-Options: DENY` | Trình duyệt hỗ trợ XFO sẽ từ chối nhúng. |
-| `DENY` cùng `frame-ancestors 'none'` | Hai chính sách nhất quán: từ chối mọi tổ tiên. |
-| `DENY` cùng `frame-ancestors 'self'` | **Mâu thuẫn về ý định**: CSP cho phép tổ tiên cùng origin trong khi XFO từ chối. Với CSP enforced có `frame-ancestors`, trình duyệt hiện đại ưu tiên CSP; cách xử lý có thể khác ở trình duyệt cũ. |
-| Không có XFO, có `frame-ancestors 'none'` | Trình duyệt hỗ trợ CSP `frame-ancestors` sẽ từ chối nhúng; cần cân nhắc khả năng hỗ trợ trình duyệt mục tiêu. |
+| Only `X-Frame-Options: DENY` | Browsers supporting XFO refuse embedding. |
+| `DENY` with `frame-ancestors 'none'` | Consistent policies: deny all ancestors. |
+| `DENY` with `frame-ancestors 'self'` | **Conflicting intent**: CSP allows same-origin ancestors while XFO denies them. With an enforced CSP containing `frame-ancestors`, modern browsers prioritize CSP; behavior may differ in older browsers. |
+| No XFO, has `frame-ancestors 'none'` | Browsers supporting CSP `frame-ancestors` refuse embedding; consider target browser support requirements. |
 
-**Không đặt `frame-ancestors` trong `<meta http-equiv="Content-Security-Policy">`**: directive này chỉ có hiệu lực qua HTTP response header. Cũng không nhầm `frame-ancestors` với `frame-src`: `frame-ancestors` xác định **ai được nhúng response hiện tại**, còn `frame-src` xác định **response hiện tại được nhúng những nguồn nào**.
+**Do not place `frame-ancestors` inside `<meta http-equiv="Content-Security-Policy">`**: this directive only takes effect via an HTTP response header. Also do not confuse `frame-ancestors` with `frame-src`: `frame-ancestors` specifies **who may embed the current response**, whereas `frame-src` specifies **which sources the current response may embed**.
 
-Nếu sản phẩm cần cho phép iframe từ một origin đối tác bên ngoài, `DENY` không đáp ứng được yêu cầu. Khi đó phải thiết kế CSP `frame-ancestors` dành riêng cho endpoint nhúng và quản lý `X-Frame-Options` để tránh chính sách mâu thuẫn; vẫn áp dụng `DENY` cho phần lớn trang còn lại.
+If the product needs to allow an iframe from an external partner origin, `DENY` cannot satisfy that requirement. In that case, design a CSP `frame-ancestors` policy specifically for the embeddable endpoint and manage `X-Frame-Options` to avoid conflicting policies, while continuing to apply `DENY` to most remaining pages.
 
-## 7. Thực hành trên trình duyệt: kiểm tra chặn nhúng từ cả hai origin
+## 7. Hands-On in the Browser: Verifying Blocking from Both Origins
 
-Thực hành này dùng **ứng dụng do bạn kiểm soát**, không cần tài khoản hoặc hệ thống của bên thứ ba.
+This exercise uses **an application you control**, without needing any third-party accounts or systems.
 
-### Bước 1: Chuẩn bị trang đích
+### Step 1: Prepare the Target Page
 
-Trong ứng dụng Spring Boot Servlet hoặc WebFlux chạy tại `http://localhost:8080`, tạo trang HTML `/demo/target` và bật `X-Frame-Options: DENY` cho response. Trang có thể chỉ chứa:
+In a Spring Boot Servlet or WebFlux application running at `http://localhost:8080`, create an HTML page `/demo/target` and enable `X-Frame-Options: DENY` for its response. The page can simply contain:
 
 ```html
 <!doctype html>
-<html lang="vi">
-<head><meta charset="utf-8"><title>Trang đích thử nghiệm</title></head>
+<html lang="en">
+<head><meta charset="utf-8"><title>Test Target Page</title></head>
 <body>
-  <h1>Chức năng thử nghiệm</h1>
-  <button type="button">Xác nhận mô phỏng</button>
+  <h1>Test Feature</h1>
+  <button type="button">Confirm Simulation</button>
 </body>
 </html>
 ```
 
-Nếu ứng dụng yêu cầu đăng nhập, xác thực bằng tài khoản thử nghiệm trước khi quan sát. Không cần xây dựng thao tác nhạy cảm thật.
+If the application requires authentication, sign in with a test account before observing. There is no need to build an actual sensitive action.
 
-### Bước 2: Tạo trang nhúng thử nghiệm
+### Step 2: Create the Test Embedding Page
 
-Đặt trang sau ở `http://localhost:9090/test-frame.html`:
+Place the following page at `http://localhost:9090/test-frame.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
-<head><meta charset="utf-8"><title>Thử nghiệm X-Frame-Options</title></head>
+<html lang="en">
+<head><meta charset="utf-8"><title>X-Frame-Options Test</title></head>
 <body>
-  <h1>Kiểm tra iframe</h1>
+  <h1>iframe Check</h1>
   <iframe
-    title="Trang đích có header DENY"
+    title="Target page with DENY header"
     src="http://localhost:8080/demo/target"
     width="800"
     height="400"></iframe>
@@ -247,29 +247,29 @@ Nếu ứng dụng yêu cầu đăng nhập, xác thực bằng tài khoản th�
 </html>
 ```
 
-Mở trang cha trong trình duyệt. Nội dung `/demo/target` không được render trong iframe. Tab **Console** thường cho biết trình duyệt từ chối hiển thị tài liệu do `X-Frame-Options: DENY` hoặc do CSP có hiệu lực.
+Open the parent page in a browser. The `/demo/target` content is not rendered inside the iframe. The **Console** tab typically indicates that the browser refused to display the document due to `X-Frame-Options: DENY` or an active CSP.
 
-### Bước 3: Kiểm tra cả trường hợp cùng origin
+### Step 3: Check the Same-Origin Case as Well
 
-Tạo cùng nội dung trang nhúng nhưng phục vụ từ chính `http://localhost:8080` (ví dụ `/demo/test-frame`). Với `DENY`, iframe vẫn bị chặn dù cả hai tài liệu cùng origin. Đây là phép thử phân biệt rõ `DENY` và `SAMEORIGIN`.
+Create the same embedding page content served from `http://localhost:8080` itself (for example `/demo/test-frame`). With `DENY`, the iframe is still blocked even though both documents share the same origin. This test clearly distinguishes `DENY` from `SAMEORIGIN`.
 
-### Bước 4: Xác minh HTTP response
+### Step 4: Verify the HTTP Response
 
 ```bash
 curl -i http://localhost:8080/demo/target
 ```
 
-Tìm `X-Frame-Options: DENY` trong response. Nếu ứng dụng yêu cầu đăng nhập, `curl` có thể nhận `302` chuyển hướng hoặc `401` thay vì trang HTML mong muốn: cần kiểm tra **response của đúng trang đích** bằng tài khoản thử nghiệm, tab Network hoặc request có xác thực thích hợp. Khi có reverse proxy/CDN, hãy kiểm tra response thật qua địa chỉ người dùng truy cập.
+Look for `X-Frame-Options: DENY` in the response. If the application requires login, `curl` may receive a `302` redirect or `401` instead of the expected HTML page: verify the **actual target page response** using a test account, the Network tab, or an appropriately authenticated request. When a reverse proxy/CDN is present, verify the real response through the address users access.
 
-**Giới hạn của `curl`:** nhìn thấy header chứng tỏ máy chủ đã gửi nó ở request đó, nhưng không xác nhận trình duyệt có từ chối render iframe. Ngược lại, iframe trống cũng không tự chứng minh do XFO: trang có thể bị chặn bởi CSP, thiếu phiên, lỗi HTTPS/mixed content hoặc lỗi ứng dụng.
+**Limitation of `curl`:** seeing the header proves the server sent it on that request, but does not confirm the browser refused to render the iframe. Conversely, a blank iframe alone does not prove XFO caused it: the page might be blocked by CSP, missing a session, failing HTTPS/mixed content checks, or encountering an application error.
 
-## 8. Kiểm thử tự động trong Spring Security
+## 8. Automated Testing in Spring Security
 
-Kiểm thử header giúp phát hiện trường hợp ai đó tắt bộ security headers, thay đổi chain hoặc ghi đè cấu hình.
+Testing headers helps catch cases where someone disables default security headers, alters chains, or overrides configuration.
 
 ### 8.1. Servlet: MockMvc
 
-Với dependency kiểm thử `spring-security-test`, endpoint `/demo/target` có thể được kiểm tra như sau:
+With the `spring-security-test` dependency, `/demo/target` can be tested as follows:
 
 ```java
 mockMvc.perform(get("/demo/target").with(user("tester")))
@@ -277,11 +277,11 @@ mockMvc.perform(get("/demo/target").with(user("tester")))
     .andExpect(header().string("X-Frame-Options", "DENY"));
 ```
 
-Đoạn trên là **phần thân kiểm thử**: cần cấu hình `MockMvc`, controller trả `200 OK`, các static import từ `MockMvcRequestBuilders`, `SecurityMockMvcRequestPostProcessors` và `MockMvcResultMatchers`. Nếu chỉ cần xác nhận header có mặt trên response bảo mật, có thể kiểm tra trực tiếp status phù hợp mà không bắt buộc `200`.
+The snippet above is the **test body**: you need `MockMvc` setup, a controller returning `200 OK`, and static imports from `MockMvcRequestBuilders`, `SecurityMockMvcRequestPostProcessors`, and `MockMvcResultMatchers`. If you only need to confirm the header is present on a protected response, you can assert the appropriate status directly without requiring `200`.
 
 ### 8.2. Reactive: WebTestClient
 
-Với WebFlux và `spring-security-test`:
+With WebFlux and `spring-security-test`:
 
 ```java
 webTestClient.mutateWith(mockUser("tester"))
@@ -292,49 +292,49 @@ webTestClient.mutateWith(mockUser("tester"))
     .expectHeader().valueEquals("X-Frame-Options", "DENY");
 ```
 
-`mockUser` có thể import tĩnh từ `SecurityMockServerConfigurers`. Endpoint cần thực sự tồn tại và quyền tài khoản thử nghiệm phải phù hợp. Nếu ứng dụng có nhiều security chain, chọn ít nhất một URL đại diện cho **mỗi nhóm route phục vụ HTML nhạy cảm**.
+`mockUser` can be statically imported from `SecurityMockServerConfigurers`. The endpoint must actually exist and the test user's authorities must be appropriate. If the application has multiple security chains, pick at least one representative URL for **each route group serving sensitive HTML**.
 
-### 8.3. Ma trận kiểm chứng hồi quy
+### 8.3. Regression Verification Matrix
 
-| Trường hợp | Mong đợi khi trang đích dùng `DENY` |
+| Case | Expectation when target page uses `DENY` |
 | --- | --- |
-| Nhúng từ trang khác origin | Không render nội dung đích. |
-| Nhúng từ trang cùng origin | Không render nội dung đích. |
-| Mở trang đích trực tiếp trong tab | Có thể hiển thị nếu người dùng được phép truy cập. |
-| Response 200 của trang HTML nhạy cảm | Chứa `X-Frame-Options: DENY`. |
-| Đường dẫn nằm trong chain bảo mật thứ hai | Vẫn có header theo chính sách dự kiến. |
-| Phân phối qua gateway hoặc CDN | Header đến trình duyệt đúng như chính sách đã thiết kế. |
-| Có thêm CSP `frame-ancestors 'none'` | Cả hai header nhất quán trong response cuối. |
+| Embedded from cross-origin page | Target content does not render. |
+| Embedded from same-origin page | Target content does not render. |
+| Opening target page directly in a tab | Renders if the user is authorized to access it. |
+| 200 response of sensitive HTML page | Contains `X-Frame-Options: DENY`. |
+| Path matched by a second security chain | Still has the header per the intended policy. |
+| Served via gateway or CDN | Header reaching the browser matches the designed policy. |
+| Also includes CSP `frame-ancestors 'none'` | Both headers are consistent in the final response. |
 
-## 9. Chẩn đoán khi DENY không có tác dụng hoặc chặn nhầm
+## 9. Diagnosing When DENY Fails to Apply or Blocks Unintentionally
 
-**Vấn đề 1: Đã cấu hình `DENY` nhưng response không có header.** Kiểm tra URL thực sự được gọi, chain phù hợp, thứ tự matcher và liệu `headers().disable()` hoặc `frameOptions().disable()` có được áp dụng ở nơi khác hay không. Với proxy hoặc CDN, kiểm tra header trên response của từng tầng. Một endpoint không đi qua Spring Security sẽ không tự nhận header của chain khác.
+**Issue 1: `DENY` is configured, but the response lacks the header.** Check the exact URL called, matching chain, matcher order, and whether `headers().disable()` or `frameOptions().disable()` is applied elsewhere. With a proxy or CDN, inspect response headers at each layer. An endpoint that does not pass through Spring Security will not automatically receive headers from another chain.
 
-**Vấn đề 2: Header xuất hiện trên trang cha nhưng trang đích vẫn bị nhúng.** Header chống nhúng phải có trên **response của trang đích**, không phải chỉ trên response của trang cha. Hãy mở tab Network, chọn request iframe và kiểm tra `Response Headers` của URL trả về HTML cuối cùng.
+**Issue 2: The header appears on the parent page, yet the target page still gets embedded.** The anti-embedding header must be on the **target page's response**, not merely on the parent page's response. Open the Network tab, select the iframe request, and inspect `Response Headers` of the URL returning the final HTML.
 
-**Vấn đề 3: Dashboard nội bộ không tải được widget cùng origin.** `DENY` từ chối cả iframe cùng origin. Nếu widget thực sự cần nhúng, cân nhắc `SAMEORIGIN` hoặc CSP `frame-ancestors 'self'` trên **endpoint widget**, giữ `DENY` ở các trang không cần iframe. Tránh mở quyền nhúng toàn bộ ứng dụng chỉ để sửa một widget.
+**Issue 3: An internal dashboard fails to load a same-origin widget.** `DENY` rejects same-origin iframes as well. If the widget truly needs embedding, consider `SAMEORIGIN` or CSP `frame-ancestors 'self'` on the **widget endpoint**, keeping `DENY` on pages that do not need iframes. Avoid opening embedding application-wide just to fix one widget.
 
-**Vấn đề 4: Đã cấu hình CORS đúng nhưng iframe vẫn bị chặn.** CORS không kiểm soát quyền hiển thị response trong iframe. Việc thiết lập `Access-Control-Allow-Origin` không gỡ bỏ tác động của `X-Frame-Options: DENY`.
+**Issue 4: CORS is configured properly, yet the iframe is still blocked.** CORS does not control permission to render a response inside an iframe. Setting `Access-Control-Allow-Origin` does not remove the effect of `X-Frame-Options: DENY`.
 
-**Vấn đề 5: Trên localhost hoạt động khác khi triển khai.** So sánh response cuối qua HTTPS, thay đổi route, cookie/phiên, redirect tới trang đăng nhập, CSP bổ sung và header do gateway ghi đè. Kiểm tra thông báo cụ thể trên Console thay vì kết luận từ một iframe trắng.
+**Issue 5: Works differently on localhost than when deployed.** Compare the final response over HTTPS, route changes, cookies/sessions, redirects to a login page, additional CSP headers, and headers overwritten by a gateway. Check the specific Console message rather than guessing from a blank iframe.
 
-**Vấn đề 6: Có cả `DENY` và CSP nhưng một trình duyệt vẫn nhúng được.** Xác định liệu CSP `frame-ancestors` đang cho phép tổ tiên hay không, CSP có được gửi trong enforced header hay chỉ ở chế độ Report-Only, và trình duyệt có ưu tiên CSP hay không. Để cấm tuyệt đối, dùng **hai chính sách thống nhất**: `DENY` và `frame-ancestors 'none'`.
+**Issue 6: Both `DENY` and CSP are present, yet a browser still embeds the page.** Check whether CSP `frame-ancestors` allows ancestors, whether CSP is sent as an enforced header or only in Report-Only mode, and whether the browser prioritizes CSP. To forbid embedding completely, use **two consistent policies**: `DENY` and `frame-ancestors 'none'`.
 
-## 10. Quy tắc triển khai trong hệ thống thực tế
+## 10. Implementation Rules in Production Systems
 
-Khi áp dụng chống nhúng trang trong Spring Security ở cả Servlet và Reactive:
+When applying clickjacking protection in Spring Security for both Servlet and Reactive:
 
-1. **Mặc định `DENY` cho HTML nhạy cảm**, nhất là trang quản trị, tài khoản và thao tác thay đổi dữ liệu.
-2. **Giữ security headers mặc định** nếu không có nhu cầu tùy biến; nếu thêm cấu hình, tránh tắt toàn bộ header writer.
-3. **Đánh giá nhu cầu iframe theo endpoint** trước khi mở ngoại lệ. Nếu phải mở, xác định origin/trang cha và dùng CSP `frame-ancestors` chính xác.
-4. **Bảo vệ bằng nhiều lớp**: phân quyền phía server, CSRF cho thao tác thay đổi trạng thái, xác nhận thao tác nguy hiểm, cookie/session thích hợp. `DENY` chỉ xử lý hướng tấn công qua nhúng giao diện.
-5. **Kiểm thử từ cả hai phía**: unit/integration test xác minh response header; trình duyệt kiểm tra hành vi iframe; staging/production xác nhận proxy không thay đổi policy.
-6. **Giải quyết xung đột CSP/XFO có chủ đích**: nếu đặt CSP `frame-ancestors 'none'` thì chính sách phải được gửi qua HTTP header và thống nhất với `DENY`.
+1. **Default to `DENY` for sensitive HTML**, especially admin, account, and data-modifying screens.
+2. **Keep default security headers** when no customization is needed; if customizing, avoid disabling all header writers.
+3. **Evaluate iframe needs per endpoint** before granting exceptions. When opening an exception, identify parent origins and use exact CSP `frame-ancestors`.
+4. **Defend in depth:** server-side authorization, CSRF for state-changing actions, explicit confirmation for dangerous operations, and appropriate cookies/sessions. `DENY` only addresses the UI-embedding attack vector.
+5. **Test from both sides:** unit/integration tests verify response headers; browsers verify iframe behavior; staging/production verifies proxies do not alter the policy.
+6. **Resolve CSP/XFO conflicts intentionally:** if setting CSP `frame-ancestors 'none'`, ensure it is sent as an HTTP header and aligns with `DENY`.
 
-### Ví dụ quyết định chính sách
+### Policy Decision Example
 
-Một nền tảng học trực tuyến có các URL `/profile/security`, `/admin/users` và `/lesson/view`. Nếu cả ba chỉ được mở như trang thông thường, chính sách `DENY` là phù hợp. Nếu sau này `/lesson/view` cần xuất hiện bên trong iframe của chính nền tảng, có thể chọn `SAMEORIGIN` hoặc CSP `frame-ancestors 'self'` **chỉ trên trang bài học**, đồng thời tiếp tục từ chối nhúng ở `/profile/security` và `/admin/users`. Quyết định này dựa trên nhu cầu nhúng thực tế chứ không chỉ dựa trên việc URL có cùng domain.
+An online learning platform has the URLs `/profile/security`, `/admin/users`, and `/lesson/view`. If all three are opened only as regular pages, `DENY` is appropriate. If `/lesson/view` later needs to appear inside an iframe within the platform itself, you can choose `SAMEORIGIN` or CSP `frame-ancestors 'self'` **only on the lesson page**, while continuing to deny embedding on `/profile/security` and `/admin/users`. This decision is driven by actual embedding requirements rather than merely whether the URLs share the same domain.
 
-## 11. Tổng kết kiến thức
+## 11. Summary
 
-`X-Frame-Options: DENY` là lựa chọn chống clickjacking rõ ràng nhất khi một trang **không cần được nhúng**: trình duyệt từ chối render tài liệu đó trong iframe, kể cả iframe cùng origin. Spring Security cung cấp `DENY` trong bộ security headers mặc định cho cả Servlet và WebFlux. Cấu hình tường minh, kiểm thử response cuối cùng và giữ CSP `frame-ancestors` nhất quán giúp hạn chế sai lệch khi ứng dụng có nhiều security chain hoặc proxy. Với trang thực sự cần được nhúng, phải thiết kế ngoại lệ riêng theo URL thay vì tắt bảo vệ trên toàn bộ ứng dụng.
+`X-Frame-Options: DENY` is the clearest clickjacking defense when a page **does not need to be embedded**: the browser refuses to render that document in an iframe, even a same-origin iframe. Spring Security provides `DENY` in its default security headers for both Servlet and WebFlux. Explicit configuration, testing the final response, and keeping CSP `frame-ancestors` consistent help prevent drift when applications have multiple security chains or proxies. For pages that truly must be embedded, design per-URL exceptions rather than disabling protection across the entire application.

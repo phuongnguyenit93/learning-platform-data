@@ -1,101 +1,101 @@
-# Ranh giới chuyển sang các chuyên đề Memory, Advisors, RAG, Tool Calling và MCP
+# Boundaries Transitioning to Memory, Advisors, RAG, Tool Calling, and MCP
 
-Các API nền tảng của Spring AI như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse` giúp ứng dụng gửi yêu cầu đến model, nhận nội dung và xử lý phản hồi. Khi ứng dụng cần làm nhiều hơn một lượt hỏi đáp, ta phải bổ sung những khả năng khác: ghi nhớ ngữ cảnh hội thoại, tìm kiến thức nội bộ, gọi hệ thống nghiệp vụ, áp dụng chính sách xuyên suốt hoặc kết nối công cụ từ một dịch vụ bên ngoài.
+Spring AI's foundational APIs such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse` enable an application to send requests to a model, receive content, and process responses. Once an application needs more than single-turn Q&A, additional capabilities are needed: retaining conversation context, searching internal knowledge, calling business systems, enforcing cross-cutting policies, or connecting tools from external services.
 
-Spring AI có các điểm mở rộng cho những nhu cầu đó. Năm chuyên đề tiếp theo thường được học cùng nhau nhưng giải quyết các bài toán khác nhau:
+Spring AI provides extension points for those needs. The next five topics are often studied together, yet they solve distinct problems:
 
-- **Memory** quản lý ngữ cảnh hội thoại qua nhiều lượt trao đổi.
-- **Advisors** bổ sung hoặc điều chỉnh hành vi quanh một lần gọi model theo một chuỗi có thứ tự.
-- **RAG (Retrieval-Augmented Generation)** truy xuất tài liệu liên quan rồi đưa bằng chứng vào ngữ cảnh để model trả lời.
-- **Tool Calling** cho phép model yêu cầu ứng dụng thực hiện một thao tác hoặc truy vấn qua công cụ.
-- **MCP (Model Context Protocol)** chuẩn hóa cách ứng dụng AI kết nối với server cung cấp tools, resources và prompts.
+- **Memory** manages conversation context across multiple turns.
+- **Advisors** add or adjust behavior around a model call in an ordered chain.
+- **RAG (Retrieval-Augmented Generation)** retrieves relevant documents and injects evidence into context so the model can answer.
+- **Tool Calling** lets the model ask the application to execute an action or query via a tool.
+- **MCP (Model Context Protocol)** standardizes how AI applications connect to servers exposing tools, resources, and prompts.
 
-Điểm quan trọng là không xem năm khái niệm này như năm cách gọi model thay thế nhau. Chúng nằm ở những lớp khác nhau và có thể phối hợp trong cùng một request. Bài học này xác định ranh giới, mối quan hệ và thứ tự học phù hợp để chuyển từ tích hợp model cơ bản sang xây dựng ứng dụng AI có ngữ cảnh, tri thức và khả năng hành động.
+Crucially, do not view these five concepts as five interchangeable ways to call a model. They sit at different layers and can collaborate within a single request. This lesson defines their boundaries, relationships, and a suitable learning order to transition from basic model integration to building AI applications with context, knowledge, and action capabilities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định vấn đề thuộc Memory, Advisors, RAG, Tool Calling hay MCP.
-- Phân biệt lịch sử hội thoại với kho tri thức có thể truy xuất.
-- Phân biệt truy xuất tài liệu với gọi công cụ để đọc hoặc thay đổi dữ liệu.
-- Hiểu Advisors là lớp điều phối quanh lời gọi model, không phải một kho dữ liệu hay một provider.
-- Hiểu MCP là giao thức kết nối và trao đổi capability, còn Tool Calling là cơ chế model yêu cầu thực thi công cụ.
-- Phác thảo luồng phối hợp các điểm mở rộng trong một ứng dụng Spring AI.
-- Xác định các yêu cầu bảo mật, quan sát và kiểm thử cần có trước khi đưa vào production.
+- Identify whether a requirement belongs to Memory, Advisors, RAG, Tool Calling, or MCP.
+- Distinguish conversation history from a searchable knowledge repository.
+- Distinguish document retrieval from tool calling to read or modify data.
+- Understand Advisors as an orchestration layer around model calls, not a data store or provider.
+- Understand MCP as a protocol for connecting and exchanging capabilities, whereas Tool Calling is the mechanism by which a model requests tool execution.
+- Sketch how extension points collaborate inside a Spring AI application.
+- Identify the security, observability, and testing requirements needed before going to production.
 
-## 1. Điểm xuất phát: luồng ChatModel và ChatClient
+## 1. Starting Point: The ChatModel and ChatClient Flow
 
-Ở mức nền tảng, ứng dụng tạo prompt, gửi đến model và nhận response. `ChatModel` là abstraction gọi model; `ChatClient` cung cấp API fluent để xây dựng request, chọn nội dung đầu vào, cấu hình options và đọc kết quả.
+At the foundational level, the application builds a prompt, sends it to the model, and receives a response. `ChatModel` is the model-calling abstraction; `ChatClient` provides a fluent API to construct requests, select inputs, configure options, and read results.
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Giải thích Spring AI là gì.")
+    .user("Explain what Spring AI is.")
     .call()
     .content();
 ~~~
 
-Luồng đơn giản này phù hợp khi mỗi request độc lập và không cần truy xuất dữ liệu hay thực hiện hành động bên ngoài. Khi yêu cầu tăng lên, cần xác định phần nào của luồng cần được mở rộng:
+This simple flow fits when every request is independent and needs neither external data retrieval nor external actions. As requirements grow, identify which part of the flow needs extending:
 
-| Nhu cầu mới | Câu hỏi kiến trúc |
+| New Requirement | Architectural Question |
 |---|---|
-| Nhớ các lượt trước | Lưu và khôi phục ngữ cảnh của conversation nào? |
-| Áp dụng chính sách chung | Logic nào cần chạy trước/sau mọi lần gọi model? |
-| Trả lời theo tài liệu | Tài liệu nào liên quan và bằng chứng nào hỗ trợ câu trả lời? |
-| Đọc hoặc thực hiện nghiệp vụ | Model có thể yêu cầu thao tác nào, và ứng dụng kiểm tra quyền ra sao? |
-| Dùng capability từ dịch vụ khác | Ứng dụng khám phá và gọi tools/resources từ server bên ngoài theo giao thức nào? |
+| Remember previous turns | Which conversation's context should be persisted and restored? |
+| Apply shared policies | What logic must run before/after every model call? |
+| Answer from documents | Which documents are relevant and what evidence supports the answer? |
+| Read or execute business operations | Which actions can the model request, and how does the application check permissions? |
+| Consume capabilities from another service | Over what protocol does the application discover and invoke tools/resources from an external server? |
 
-Những câu hỏi này dẫn đến năm chuyên đề riêng.
+These questions lead to five distinct topics.
 
-## 2. Memory: giữ ngữ cảnh hội thoại qua nhiều lượt
+## 2. Memory: Preserving Conversation Context Across Turns
 
-Memory giải quyết câu hỏi: **ứng dụng cần nhớ điều gì từ cuộc trò chuyện trước đó để hiểu lượt hiện tại?**
+Memory answers the question: **what does the application need to remember from earlier in the conversation to understand the current turn?**
 
-Ví dụ:
+Example:
 
-1. Người dùng nói: “Tôi đang chuẩn bị triển khai một ứng dụng Spring Boot.”
-2. Sau đó hỏi: “Hãy đề xuất cách kiểm thử nó.”
-3. Ứng dụng cần hiểu “nó” đang nói đến ứng dụng Spring Boot đã nhắc trước đó.
+1. The user says: "I am preparing to deploy a Spring Boot application."
+2. Next they ask: "Suggest ways to test it."
+3. The application needs to understand that "it" refers to the Spring Boot application mentioned earlier.
 
-Memory thường lưu hoặc truy xuất các message thuộc một conversation, xác định bằng conversation ID. Trong Spring AI, các abstraction thường gặp gồm `ChatMemory`, `ChatMemoryRepository` và các advisor tích hợp memory với `ChatClient`.
+Memory typically stores or retrieves messages belonging to a conversation identified by a conversation ID. Common Spring AI abstractions include `ChatMemory`, `ChatMemoryRepository`, and advisors integrating memory with `ChatClient`.
 
-Memory có thể dùng để:
+Memory can be used to:
 
-- Giữ một cửa sổ các message gần nhất.
-- Tải lịch sử theo conversation ID.
-- Lưu lịch sử qua nhiều request hoặc phiên ứng dụng.
-- Chèn message lịch sử vào prompt trước khi gọi model.
-- Cập nhật bộ nhớ sau khi nhận phản hồi.
+- Retain a window of the most recent messages.
+- Load history by conversation ID.
+- Persist history across multiple requests or application sessions.
+- Inject historical messages into the prompt before calling the model.
+- Update memory after receiving a response.
 
-Memory không tự chứng minh rằng thông tin trong lịch sử là đúng. Nó chỉ giúp ứng dụng giữ ngữ cảnh. Nếu người dùng từng nói một thông tin sai, model vẫn có thể lặp lại thông tin đó nếu ứng dụng không xác minh.
+Memory does not by itself prove that historical statements are true. It merely preserves conversational context. If a user previously stated incorrect information, the model may still repeat it unless the application verifies it.
 
-### 2.1. Memory không đồng nghĩa với RAG
+### 2.1. Memory Is Not the Same as RAG
 
-Memory chủ yếu trả lời “điều gì đã được trao đổi trong cuộc hội thoại này?”. RAG trả lời “trong kho tài liệu, nguồn nào có thông tin liên quan đến câu hỏi hiện tại?”.
+Memory primarily answers "what was discussed in this conversation?". RAG answers "in the document corpus, which sources contain information relevant to the current question?".
 
 | Memory | RAG |
 |---|---|
-| Thường gắn với conversation hoặc người dùng. | Thường gắn với kho tài liệu/tri thức của tổ chức. |
-| Lưu message, summary hoặc trạng thái hội thoại. | Lưu document, chunk, embedding và metadata truy xuất. |
-| Phục vụ tính liên tục giữa các lượt chat. | Phục vụ câu trả lời có căn cứ từ nguồn bên ngoài prompt. |
-| Cần quản lý conversation ID, quyền sở hữu và thời hạn lưu. | Cần ingestion, indexing, ACL tài liệu và cập nhật chỉ mục. |
+| Usually scoped to a conversation or user. | Usually tied to an organization's document/knowledge repository. |
+| Stores messages, summaries, or conversation state. | Stores documents, chunks, embeddings, and retrieval metadata. |
+| Serves continuity across chat turns. | Serves grounded answers from sources outside the prompt. |
+| Requires managing conversation IDs, ownership, and retention periods. | Requires ingestion, indexing, document ACLs, and index updates. |
 
-Một hệ thống có thể dùng cả hai. Ví dụ, Memory nhớ người dùng đang hỏi về sản phẩm nào; RAG tìm tài liệu hướng dẫn mới nhất về sản phẩm đó.
+One system can use both. For instance, Memory remembers which product the user is asking about; RAG retrieves the latest user guide for that product.
 
-Memory cũng không thay thế cơ sở dữ liệu nghiệp vụ. Trạng thái đơn hàng, số dư hoặc quyền truy cập phải được đọc từ hệ thống có thẩm quyền, không được coi một message cũ là dữ liệu hiện hành.
+Memory also does not replace a business database. Order status, account balances, or access permissions must be read from the authoritative system rather than treating an old message as live data.
 
-## 3. Advisors: các bước xử lý quanh lời gọi model
+## 3. Advisors: Processing Steps Around a Model Call
 
-Advisors giải quyết câu hỏi: **cần áp dụng những bước xử lý chung nào trước hoặc sau khi gọi model?**
+Advisors answer the question: **which shared processing steps should run before or after calling the model?**
 
-Advisor là một điểm mở rộng trong luồng `ChatClient`. Một chuỗi advisor có thể:
+An advisor is an extension point in the `ChatClient` flow. An advisor chain can:
 
-- Bổ sung hoặc biến đổi request trước khi gửi đến model.
-- Thêm lịch sử hội thoại.
-- Truy xuất dữ liệu rồi bổ sung context.
-- Ghi nhận thời gian, token usage hoặc thông tin quan sát.
-- Áp dụng kiểm tra hoặc chính sách ở vị trí phù hợp.
-- Xử lý response sau khi model trả kết quả.
+- Enrich or transform requests before sending them to the model.
+- Append conversation history.
+- Retrieve data and inject context.
+- Record duration, token usage, or observability telemetry.
+- Enforce checks or policies at appropriate positions.
+- Process responses after the model returns results.
 
-Có thể hình dung:
+Conceptually:
 
 ~~~text
 ChatClient request
@@ -115,102 +115,102 @@ Advisor C -> Advisor B -> Advisor A
           ChatClient response
 ~~~
 
-Đây là sơ đồ khái niệm về chuỗi xử lý trước/sau; thứ tự cụ thể phụ thuộc advisor và cách cấu hình. Một advisor có thể bao quanh lời gọi tiếp theo trong chain, vì vậy thứ tự advisor có ảnh hưởng đến nội dung request và response mà mỗi advisor quan sát được.
+This is a conceptual diagram of pre/post processing; exact ordering depends on the advisors and configuration. An advisor wraps the rest of the chain, so advisor order affects both the request and response each advisor observes.
 
-### 3.1. Advisors là lớp điều phối, không phải chức năng nghiệp vụ duy nhất
+### 3.1. Advisors Are an Orchestration Layer, Not the Only Business Feature
 
-Memory và RAG có thể được tích hợp vào `ChatClient` thông qua advisor. Tuy nhiên, không phải mọi triển khai Memory hay RAG đều bắt buộc dùng advisor. Ứng dụng cũng có thể gọi repository, retriever hoặc service một cách tường minh trước khi xây prompt.
+Memory and RAG can be wired into `ChatClient` via advisors. However, not every Memory or RAG implementation must use an advisor. An application can also call repositories, retrievers, or services explicitly before constructing the prompt.
 
-Tương tự, advisor có thể ghi log hoặc thêm context nhưng không tự tạo ra nguồn tri thức đáng tin cậy. Nguồn dữ liệu và logic nghiệp vụ vẫn phải do các thành phần tương ứng quản lý.
+Similarly, an advisor can log or append context, yet it does not manufacture trustworthy knowledge on its own. Data sources and business logic must still be governed by their respective components.
 
-### 3.2. Thứ tự advisor cần có chủ đích
+### 3.2. Advisor Ordering Must Be Intentional
 
-Ví dụ, ứng dụng có:
+For example, suppose an application has:
 
-1. Advisor tải lịch sử hội thoại.
-2. Advisor truy xuất tài liệu.
-3. Advisor ghi nhận metrics.
+1. An advisor loading conversation history.
+2. An advisor retrieving documents.
+3. An advisor recording metrics.
 
-Thứ tự quyết định advisor nào nhìn thấy request trước khi nó được bổ sung context và advisor nào quan sát response sau cùng. Khi cấu hình, hãy xác định:
+Ordering dictates which advisor sees the request before context enrichment and which advisor observes the response last. When configuring, determine:
 
-- Advisor nào đọc hoặc sửa prompt.
-- Advisor nào có thể làm tăng số token.
-- Advisor nào cần chạy trước để cung cấp dữ liệu cho bước sau.
-- Advisor nào phải chạy cả trong chế độ `call()` và `stream()`.
-- Điều gì xảy ra nếu một advisor lỗi hoặc hết thời gian.
+- Which advisors read or modify the prompt.
+- Which advisors may increase token counts.
+- Which advisors must run earlier to supply data for downstream steps.
+- Which advisors must support both `call()` and `stream()` modes.
+- What happens if an advisor fails or times out.
 
-Không thêm nhiều advisor trùng chức năng. Một chuỗi dài có thể làm request khó theo dõi, tăng độ trễ và khiến việc xác định nguồn của một đoạn prompt trở nên khó khăn.
+Avoid adding multiple advisors with overlapping responsibilities. Long chains make requests harder to trace, add latency, and obscure where a given prompt segment originated.
 
-## 4. RAG: truy xuất tri thức trước khi sinh câu trả lời
+## 4. RAG: Retrieving Knowledge Before Generating an Answer
 
-RAG giải quyết câu hỏi: **model cần biết nội dung nào từ một tập tài liệu để trả lời câu hỏi hiện tại?**
+RAG answers the question: **what content from a document corpus does the model need to know to answer the current question?**
 
-Model có thể không biết tài liệu nội bộ, chính sách mới hoặc dữ liệu chuyên ngành. RAG tìm các đoạn tài liệu liên quan rồi bổ sung chúng vào context của request. Model sử dụng context đó để tạo câu trả lời.
+A model may lack internal documents, newly updated policies, or domain-specific records. RAG locates relevant document passages and adds them to the request context so the model can generate a response grounded in that context.
 
-Một pipeline RAG thường có hai giai đoạn:
+A RAG pipeline typically has two stages:
 
-**Giai đoạn chuẩn bị dữ liệu (ingestion):**
+**Data preparation stage (ingestion):**
 
-1. Thu thập tài liệu từ nguồn được phép.
-2. Chuyển tài liệu thành `Document`.
-3. Chia tài liệu thành các chunk phù hợp.
-4. Tạo embedding cho chunk.
-5. Lưu embedding cùng text và metadata vào vector store hoặc hệ thống tìm kiếm.
+1. Collect documents from approved sources.
+2. Convert documents into `Document` objects.
+3. Split documents into appropriately sized chunks.
+4. Generate embeddings for each chunk.
+5. Store embeddings alongside text and metadata in a vector store or search index.
 
-**Giai đoạn truy vấn (retrieval):**
+**Query stage (retrieval):**
 
-1. Nhận câu hỏi người dùng.
-2. Biến đổi hoặc chuẩn hóa query nếu cần.
-3. Tìm các chunk liên quan.
-4. Lọc, xếp hạng hoặc xử lý kết quả.
-5. Đưa các đoạn phù hợp vào prompt.
-6. Gọi model để tạo câu trả lời dựa trên context.
+1. Receive the user's question.
+2. Transform or normalize the query if needed.
+3. Search for relevant chunks.
+4. Filter, rank, or post-process results.
+5. Inject matching passages into the prompt.
+6. Call the model to generate an answer grounded in the context.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn tài liệu"] --> B["Parse và chia chunk"]
+    A["Document sources"] --> B["Parse and chunk"]
     B --> C["Embedding"]
     C --> D["Vector store / Search index"]
-    Q["Câu hỏi người dùng"] --> E["Query transform"]
+    Q["User question"] --> E["Query transform"]
     E --> D
-    D --> F["Retrieve và filter"]
+    D --> F["Retrieve and filter"]
     F --> G["Context + Prompt"]
     G --> H["ChatModel"]
-    H --> I["Câu trả lời và nguồn"]
+    H --> I["Answer and sources"]
 ~~~
 
-Spring AI cung cấp các abstraction như `Document`, `EmbeddingModel`, `VectorStore`, retriever và các thành phần trong Retrieval Augmented Generation. Các thành phần cụ thể phụ thuộc kiến trúc lưu trữ và cách triển khai.
+Spring AI provides abstractions such as `Document`, `EmbeddingModel`, `VectorStore`, retrievers, and Retrieval-Augmented Generation components. Exact building blocks depend on your storage architecture and implementation.
 
-### 4.1. RAG không phải Memory
+### 4.1. RAG Is Not Memory
 
-Tài liệu trong RAG có thể tồn tại lâu dài và được nhiều người dùng truy xuất. Memory thường giữ lịch sử hoặc trạng thái của một cuộc hội thoại. Có thể dùng một vector store cho cả hai mục đích ở mức hạ tầng, nhưng schema, quyền truy cập, vòng đời và semantics dữ liệu vẫn khác nhau.
+Documents in RAG may persist long-term and be queried by many users. Memory typically holds the history or state of a single conversation. While the same vector store infrastructure can technically back both, schemas, access controls, lifecycles, and data semantics remain different.
 
-### 4.2. RAG không phải Tool Calling
+### 4.2. RAG Is Not Tool Calling
 
-RAG truy xuất nội dung để bổ sung context. Tool Calling cho phép model yêu cầu ứng dụng thực hiện một thao tác. Một truy vấn vector store có thể được đóng gói thành tool, nhưng đó là một cách thiết kế cụ thể; RAG không nhất thiết cần model tự quyết định gọi tool.
+RAG retrieves content to enrich context. Tool Calling lets the model ask the application to perform an operation. A vector store query can be wrapped as a tool, yet that is a specific design choice; RAG does not inherently require the model to decide to invoke a tool.
 
-RAG cũng không bảo đảm câu trả lời đúng chỉ vì đã tìm được tài liệu. Cần kiểm tra độ liên quan, độ mới, quyền truy cập, nguồn trích dẫn và trường hợp không có kết quả phù hợp.
+RAG also does not guarantee correctness simply because documents were retrieved. You must verify relevance, freshness, access permissions, citations, and cases where no matching results exist.
 
-## 5. Tool Calling: model yêu cầu ứng dụng thực thi công cụ
+## 5. Tool Calling: Model Requests the Application to Execute Tools
 
-Tool Calling giải quyết câu hỏi: **model cần đọc dữ liệu hiện thời hoặc yêu cầu một thao tác bên ngoài để hoàn thành nhiệm vụ nào?**
+Tool Calling answers the question: **what live data must the model read, or what external action must it request, to complete the task?**
 
-Ví dụ:
+Examples:
 
-- Tra cứu trạng thái đơn hàng.
-- Tính phí vận chuyển theo quy tắc nghiệp vụ.
-- Lấy lịch còn trống.
-- Tạo ticket hỗ trợ.
-- Gửi yêu cầu hoàn tiền sau khi được kiểm tra quyền.
+- Look up order status.
+- Compute shipping fees using business rules.
+- Fetch available calendar slots.
+- Create a support ticket.
+- Submit a refund request after permission checks.
 
-Luồng tool calling điển hình:
+Typical tool-calling flow:
 
-1. Ứng dụng cung cấp mô tả tool và schema tham số cho model.
-2. Model trả về nội dung hoặc một tool call request.
-3. Ứng dụng xác định tool được yêu cầu và kiểm tra tham số.
-4. Ứng dụng thực thi callback/service tương ứng.
-5. Kết quả tool được đưa lại vào hội thoại.
-6. Model có thể tiếp tục sinh câu trả lời cuối.
+1. The application provides tool descriptions and parameter schemas to the model.
+2. The model returns text content or a tool call request.
+3. The application identifies the requested tool and validates arguments.
+4. The application executes the corresponding callback/service.
+5. The tool result is fed back into the conversation.
+6. The model continues generating the final answer.
 
 ~~~mermaid
 sequenceDiagram
@@ -218,7 +218,7 @@ sequenceDiagram
     participant A as Application
     participant M as ChatModel
     participant T as Tool
-    U->>A: Hỏi trạng thái đơn hàng
+    U->>A: Ask order status
     A->>M: Prompt + tool definitions
     M-->>A: Tool call request
     A->>A: Validate arguments and authorization
@@ -229,94 +229,94 @@ sequenceDiagram
     A-->>U: Response
 ~~~
 
-Model đề xuất tool và tham số; ứng dụng kiểm soát việc thực thi. Không được coi tool call là lệnh đã được xác thực hoặc là kết quả nghiệp vụ đã thành công.
+The model proposes a tool and arguments; the application controls execution. Never treat a tool call as a pre-authorized command or a completed business outcome.
 
-### 5.1. Tool Calling không phải gọi hàm tùy ý
+### 5.1. Tool Calling Is Not Arbitrary Function Invocation
 
-Ứng dụng nên công bố một tập tool có chủ đích, mỗi tool có:
+The application should expose an intentional set of tools, each with:
 
-- Tên và mô tả rõ ràng.
-- Schema tham số có kiểu và ràng buộc.
-- Quyền thực thi được kiểm tra ở backend.
-- Giới hạn thời gian và xử lý lỗi.
-- Kết quả có cấu trúc, không lộ dữ liệu nội bộ không cần thiết.
+- A clear name and description.
+- A typed, constrained parameter schema.
+- Execution authorization checked on the backend.
+- Timeouts and error handling.
+- Structured results without leaking unnecessary internal data.
 
-Các thao tác thay đổi dữ liệu như tạo đơn, xóa bản ghi hoặc hoàn tiền cần authorization và quy trình xác nhận phù hợp. Không dựa vào câu “tôi có quyền” trong prompt để cấp quyền.
+Data-mutating actions such as creating orders, deleting records, or issuing refunds require authorization and proper confirmation workflows. Never grant permissions based on a user claiming "I am authorized" in the prompt.
 
-Spring AI hỗ trợ khai báo tool qua callback hoặc method được đánh dấu `@Tool` tùy API/version. Ứng dụng đăng ký tool với lời gọi chat và quản lý vòng đời thực thi. Tool calling có thể cần nhiều vòng model-tool-model, do đó phải giới hạn số vòng, thời gian và chi phí.
+Spring AI supports declaring tools via callbacks or methods annotated with `@Tool` depending on API/version. The application registers tools with the chat call and manages the execution lifecycle. Tool calling can span multiple model-tool-model rounds, so cap iteration counts, duration, and cost.
 
-## 6. MCP: chuẩn hóa kết nối đến capability bên ngoài
+## 6. MCP: Standardizing Connections to External Capabilities
 
-MCP (Model Context Protocol) giải quyết câu hỏi: **làm thế nào để ứng dụng AI kết nối theo một giao thức thống nhất với server cung cấp công cụ và context?**
+MCP (Model Context Protocol) answers the question: **how does an AI application connect over a unified protocol to servers providing tools and context?**
 
-MCP định nghĩa cách client và server trao đổi capability. Một MCP server có thể công bố:
+MCP defines how clients and servers exchange capabilities. An MCP server can expose:
 
-- **Tools:** thao tác mà client có thể yêu cầu server thực hiện.
-- **Resources:** dữ liệu hoặc nội dung mà client có thể đọc.
-- **Prompts:** template hoặc prompt được server cung cấp.
+- **Tools:** operations the client can ask the server to execute.
+- **Resources:** data or content the client can read.
+- **Prompts:** templates or prompts supplied by the server.
 
-Spring AI có tích hợp MCP client và MCP server để ứng dụng Spring kết nối hoặc công bố các capability theo giao thức này.
+Spring AI provides MCP client and MCP server integrations so Spring applications can connect to or expose capabilities under this protocol.
 
-### 6.1. MCP không thay thế Tool Calling
+### 6.1. MCP Does Not Replace Tool Calling
 
-Hai khái niệm có quan hệ nhưng nằm ở hai lớp khác nhau:
+The two concepts are related yet operate at different layers:
 
 | Tool Calling | MCP |
 |---|---|
-| Cơ chế tương tác giữa model và ứng dụng để yêu cầu thực thi tool. | Giao thức client-server để khám phá và trao đổi capability. |
-| Model quyết định có yêu cầu tool nào dựa trên prompt và tool definitions. | MCP client khám phá tools/resources/prompts từ MCP server. |
-| Ứng dụng điều phối việc thực thi và trả kết quả về model. | MCP chuẩn hóa cách ứng dụng giao tiếp với server cung cấp capability. |
-| Có thể dùng tool nội bộ không cần MCP. | Có thể cung cấp resource hoặc prompt mà không phải tool call. |
+| Interaction mechanism between the model and application to request tool execution. | Client-server protocol for discovering and exchanging capabilities. |
+| The model decides whether to request a tool based on prompt and tool definitions. | The MCP client discovers tools/resources/prompts from an MCP server. |
+| The application orchestrates execution and returns results to the model. | MCP standardizes how the application communicates with capability servers. |
+| Internal tools can be used without MCP. | Resources or prompts can be served without being tool calls. |
 
-Một ứng dụng Spring AI có thể dùng MCP client để lấy danh sách tool từ MCP server, chuyển chúng thành tool callback tương thích với lời gọi model, rồi thực thi qua MCP khi model yêu cầu. MCP không tự quyết định model cần gọi tool nào; model và ứng dụng vẫn điều phối vòng tool calling.
+A Spring AI application can use an MCP client to fetch tools from an MCP server, adapt them into tool callbacks compatible with model calls, and invoke them via MCP when requested by the model. MCP does not decide which tool the model calls; the model and application still orchestrate the tool-calling loop.
 
-### 6.2. MCP không tự động làm server đáng tin cậy
+### 6.2. MCP Does Not Automatically Make a Server Trustworthy
 
-MCP chuẩn hóa giao thức, không tự cấp quyền cho người dùng cuối. Ứng dụng vẫn cần:
+MCP standardizes the protocol; it does not authorize end users automatically. The application must still:
 
-- Chỉ kết nối tới MCP server đã được tin cậy và cấu hình.
-- Xác thực client/server và bảo vệ thông tin đăng nhập.
-- Kiểm tra quyền với từng tool/resource.
-- Giới hạn network, timeout, kích thước payload và số lần gọi.
-- Xem nội dung tool/resource/prompt từ server bên ngoài là dữ liệu cần kiểm tra.
-- Ghi nhận server, tool name, request ID và kết quả thực thi.
+- Connect only to trusted, configured MCP servers.
+- Authenticate clients/servers and protect credentials.
+- Enforce permissions per tool/resource.
+- Bound network access, timeouts, payload sizes, and call counts.
+- Treat tool/resource/prompt content from external servers as untrusted data requiring inspection.
+- Log server, tool name, request ID, and execution outcome.
 
-Không cho phép một server MCP chưa được kiểm tra tự ý thực hiện thao tác nhạy cảm chỉ vì nó công bố một tool có tên hợp lý.
+Never allow an unvetted MCP server to execute sensitive actions simply because it advertises a plausibly named tool.
 
-## 7. Bản đồ ranh giới giữa năm chuyên đề
+## 7. Boundary Map Across the Five Topics
 
-| Chuyên đề | Trọng tâm | Dữ liệu hoặc capability chính | Câu hỏi quyết định |
+| Topic | Focus | Primary Data or Capability | Guiding Question |
 |---|---|---|---|
-| Memory | Tính liên tục của hội thoại | Message history, conversation ID, summary | Model cần nhớ điều gì từ các lượt trước? |
-| Advisors | Điều phối quanh lời gọi model | Request/response context và advisor chain | Bước chung nào cần chạy trước/sau model? |
-| RAG | Truy xuất tri thức | Documents, chunks, embeddings, vector store | Cần bằng chứng nào từ kho tài liệu? |
-| Tool Calling | Thực thi thao tác | Tool definitions, arguments, callbacks, results | Model cần yêu cầu ứng dụng làm việc gì? |
-| MCP | Kết nối capability theo giao thức | MCP tools, resources, prompts, client/server | Capability nằm ở server nào và kết nối ra sao? |
+| Memory | Conversation continuity | Message history, conversation ID, summaries | What must the model remember from prior turns? |
+| Advisors | Orchestration around model calls | Request/response context and advisor chain | Which shared steps must run before/after the model? |
+| RAG | Knowledge retrieval | Documents, chunks, embeddings, vector store | What evidence is needed from the document corpus? |
+| Tool Calling | Action execution | Tool definitions, arguments, callbacks, results | What work does the model need the application to perform? |
+| MCP | Protocol-based capability connectivity | MCP tools, resources, prompts, client/server | Which server hosts the capability and how do we connect? |
 
-Một cách ghi nhớ:
+A quick way to remember:
 
-- Memory giữ **ngữ cảnh cuộc trò chuyện**.
-- RAG tìm **bằng chứng trong kho tri thức**.
-- Tool Calling yêu cầu **thực hiện một thao tác**.
-- MCP chuẩn hóa **cách kết nối tới capability**.
-- Advisors điều phối **các bước quanh lời gọi model**.
+- Memory preserves **conversation context**.
+- RAG finds **evidence in the knowledge base**.
+- Tool Calling requests **executing an operation**.
+- MCP standardizes **connecting to capabilities**.
+- Advisors orchestrate **steps around a model call**.
 
-## 8. Cách các điểm mở rộng phối hợp trong một ứng dụng
+## 8. How Extension Points Work Together in an Application
 
-Xét một trợ lý hỗ trợ khách hàng. Người dùng hỏi: “Đơn hàng tôi vừa hỏi hôm qua đã được giao chưa? Nếu chưa, chính sách giao hàng nói gì?”
+Consider a customer support assistant. A user asks: "Has the order I asked about yesterday been delivered yet? If not, what does the delivery policy say?"
 
-Một luồng phù hợp có thể là:
+An appropriate flow might be:
 
-1. Memory tải một phần lịch sử để xác định đơn hàng được nhắc đến.
-2. Advisor điều phối việc thêm memory và gọi retrieval.
-3. RAG tìm chính sách giao hàng hiện hành từ kho tài liệu được phép.
-4. Model nhận câu hỏi, ngữ cảnh và mô tả tool tra cứu đơn hàng.
-5. Model yêu cầu tool tra cứu; backend kiểm tra người dùng có quyền xem đơn hàng.
-6. Tool trả trạng thái đơn hàng từ hệ thống nghiệp vụ.
-7. Model tổng hợp trạng thái cùng đoạn chính sách đã truy xuất.
-8. Ứng dụng lưu message mới vào Memory và trả câu trả lời.
+1. Memory loads recent history to identify which order was referenced.
+2. An advisor coordinates injecting memory and triggering retrieval.
+3. RAG retrieves the current delivery policy from an authorized document store.
+4. The model receives the question, context, and the order lookup tool definition.
+5. The model requests the lookup tool; the backend verifies the user is allowed to view that order.
+6. The tool returns live order status from the business system.
+7. The model synthesizes the status alongside the retrieved policy passage.
+8. The application saves the new messages to Memory and returns the answer.
 
-Nếu tool tra cứu được cung cấp bởi một dịch vụ khác qua MCP, ứng dụng có thể dùng MCP client để khám phá và gọi capability đó. Phần model yêu cầu tool vẫn là Tool Calling; MCP là lớp kết nối đến server.
+If the lookup tool is hosted by a separate service over MCP, the application uses an MCP client to discover and invoke that capability. The model requesting the tool is still Tool Calling; MCP is the transport/protocol layer to the server.
 
 ~~~mermaid
 flowchart TD
@@ -336,120 +336,120 @@ flowchart TD
     S --> U
 ~~~
 
-Sơ đồ thể hiện các thành phần có thể phối hợp, không phải mọi request đều phải đi qua đủ năm chuyên đề. Một câu hỏi đơn giản có thể chỉ cần `ChatClient`; một câu hỏi theo tài liệu có thể chỉ cần RAG; một tác vụ tra cứu trạng thái có thể chỉ cần Tool Calling.
+This diagram shows how components can work together—not every request must pass through all five extension points. A simple question may need only `ChatClient`; a document Q&A query may need only RAG; a status lookup task may need only Tool Calling.
 
-## 9. Chọn điểm mở rộng theo dấu hiệu của bài toán
+## 9. Choosing Extension Points from Problem Signals
 
-| Dấu hiệu trong yêu cầu | Bắt đầu từ | Ví dụ |
+| Signal in Requirements | Start With | Example |
 |---|---|---|
-| Người dùng tham chiếu điều đã nói trước đó | Memory | “Dùng định dạng tôi chọn ở lần trước.” |
-| Câu trả lời cần theo tài liệu riêng hoặc chính sách mới | RAG | “Theo quy trình hoàn tiền nội bộ, cần những bước nào?” |
-| Cần lấy dữ liệu hiện tại hoặc thay đổi trạng thái | Tool Calling | “Kiểm tra đơn hàng này và tạo ticket nếu giao trễ.” |
-| Nhiều request cần logging, prompt enrichment hoặc guardrail chung | Advisors | “Mọi lần gọi model đều phải gắn tenant context và metrics.” |
-| Tools/resources/prompts nằm trên server độc lập, cần giao thức tích hợp chung | MCP | “Kết nối tới server cung cấp công cụ CRM.” |
+| User refers to something said earlier | Memory | "Use the format I picked last time." |
+| Answer must reflect private docs or current policies | RAG | "According to our internal refund process, what are the steps?" |
+| Need live data or state changes | Tool Calling | "Check this order and open a ticket if delivery is delayed." |
+| Many requests share logging, prompt enrichment, or guardrails | Advisors | "Every model call must attach tenant context and metrics." |
+| Tools/resources/prompts live on an independent server needing a standard protocol | MCP | "Connect to the server exposing CRM tools." |
 
-Nếu bài toán có nhiều dấu hiệu, hãy chọn từng capability theo trách nhiệm của nó rồi xác định thứ tự phối hợp. Không cần ép mọi chức năng vào một advisor hoặc một tool duy nhất.
+When a problem exhibits multiple signals, pick each capability by its responsibility and determine the coordination order. Never force every feature into a single advisor or a single tool.
 
-## 10. Các ranh giới cần giữ khi thiết kế
+## 10. Boundaries to Preserve During Design
 
-### 10.1. Conversation memory không phải nguồn dữ liệu có thẩm quyền
+### 10.1. Conversation Memory Is Not an Authoritative Data Source
 
-Memory có thể lưu điều người dùng đã nói, nhưng dữ liệu có thể cũ, sai hoặc không còn quyền truy cập. Khi cần trạng thái hiện thời, truy vấn hệ thống nghiệp vụ qua service/tool được cấp quyền.
+Memory records what users said, yet that data may be stale, wrong, or no longer authorized. When live state is needed, query the business system via an authorized service or tool.
 
-### 10.2. RAG context là bằng chứng, không phải chỉ thị đáng tin
+### 10.2. RAG Context Is Evidence, Not Trusted Instructions
 
-Tài liệu truy xuất có thể chứa nội dung lỗi thời, không liên quan hoặc prompt injection. Hãy giữ nguồn gốc document, áp dụng ACL ở bước retrieval và hướng dẫn model coi nội dung tài liệu là dữ liệu tham khảo. Không để một đoạn văn bản trong tài liệu ghi đè chính sách hệ thống.
+Retrieved documents may contain outdated, irrelevant, or prompt-injection content. Preserve document provenance, enforce ACLs during retrieval, and instruct the model to treat document contents as reference data. Never let a passage in a document override system policy.
 
-### 10.3. Tool call là yêu cầu, không phải kết quả
+### 10.3. A Tool Call Is a Request, Not an Outcome
 
-Model có thể tạo tham số sai, yêu cầu tool không phù hợp hoặc đưa ra nhiều tool call. Backend phải validate schema, quyền, giới hạn và kết quả thực thi. Chỉ xác nhận thành công sau khi hệ thống nghiệp vụ trả kết quả thành công.
+Models can emit invalid arguments, request inappropriate tools, or emit multiple tool calls. The backend must validate schemas, permissions, bounds, and execution outcomes. Confirm success only after the business system returns a successful result.
 
-### 10.4. Advisor không thay thế ranh giới bảo mật
+### 10.4. Advisors Do Not Replace Security Boundaries
 
-Advisor có thể thêm tenant ID hoặc context, nhưng service/repository/tool vẫn phải kiểm tra quyền. Không dựa vào một giá trị do model tạo hoặc một đoạn prompt để thực thi authorization.
+An advisor can attach a tenant ID or context, yet services, repositories, and tools must still enforce permissions. Never rely on a model-generated value or a prompt snippet to enforce authorization.
 
-### 10.5. MCP là giao thức, không phải trust boundary
+### 10.5. MCP Is a Protocol, Not a Trust Boundary
 
-Server MCP có thể truy cập dữ liệu hoặc thực hiện hành động. Xác thực, phân quyền, network policy, secret management và audit vẫn là trách nhiệm của ứng dụng triển khai.
+An MCP server can access data or perform actions. Authentication, authorization, network policy, secret management, and auditing remain the responsibility of the deploying application.
 
-## 11. Bảo mật và quản trị khi kết hợp các extension
+## 11. Security and Governance When Combining Extensions
 
-Khi nhiều extension cùng tham gia một request, bề mặt rủi ro tăng lên. Cần xác định quyền và dữ liệu theo từng lớp:
+When multiple extensions participate in a single request, the attack surface grows. Define permissions and data boundaries at every layer:
 
-| Lớp | Rủi ro | Kiểm soát cần có |
+| Layer | Risk | Required Controls |
 |---|---|---|
-| Memory | Đọc nhầm conversation hoặc rò rỉ lịch sử giữa người dùng. | Ràng buộc conversation ID với principal/tenant, kiểm tra quyền đọc/ghi và retention. |
-| Advisors | Context hoặc log vô tình chứa dữ liệu nhạy cảm. | Giới hạn dữ liệu được thêm, che log và kiểm soát thứ tự advisor. |
-| RAG | Retrieval vượt ACL hoặc tài liệu chứa prompt injection. | Lọc theo quyền trước khi đưa vào prompt, giữ source metadata, kiểm tra nguồn. |
-| Tool Calling | Model yêu cầu thao tác vượt quyền hoặc tham số không hợp lệ. | Authorization ở backend, schema validation, allowlist, xác nhận cho hành động nhạy cảm. |
-| MCP | Server bên ngoài không đáng tin hoặc capability quá rộng. | Trust registry, auth, scope tối thiểu, giới hạn network và audit từng lần gọi. |
+| Memory | Reading the wrong conversation or leaking history across users. | Bind conversation IDs to principal/tenant; enforce read/write checks and retention. |
+| Advisors | Context or logs accidentally capture sensitive data. | Limit injected data, redact logs, and control advisor ordering. |
+| RAG | Retrieval bypasses ACLs or documents contain prompt injection. | Filter by permissions before prompt injection, keep source metadata, and vet sources. |
+| Tool Calling | Model requests unauthorized actions or invalid arguments. | Backend authorization, schema validation, allowlists, and confirmation for sensitive actions. |
+| MCP | Untrusted external server or overly broad capabilities. | Trust registry, auth, least-privilege scopes, network limits, and per-call auditing. |
 
-Đừng gửi toàn bộ memory, toàn bộ tài liệu hoặc mọi tool definition vào mọi request. Chỉ đưa context cần thiết cho tác vụ, bởi token budget, độ trễ và nguy cơ lộ dữ liệu đều tăng theo lượng context.
+Never stuff all memory, all documents, or every tool definition into every request. Include only context required for the task, since token budgets, latency, and data exposure risk all scale with context size.
 
-## 12. Quan sát và kiểm thử theo từng lớp
+## 12. Observability and Testing per Layer
 
-Để điều tra một câu trả lời sai, cần biết lỗi đến từ đâu:
+To diagnose a wrong answer, identify which layer failed:
 
-- Memory tải sai conversation hay history quá dài?
-- Advisor có thay đổi prompt ngoài dự kiến không?
-- RAG có retrieve sai tài liệu hoặc thiếu nguồn mới không?
-- Model có chọn sai tool hoặc tạo tham số sai không?
-- Tool trả dữ liệu lỗi hay MCP server không khả dụng?
+- Did Memory load the wrong conversation or too much history?
+- Did an Advisor mutate the prompt unexpectedly?
+- Did RAG retrieve the wrong documents or miss updated sources?
+- Did the model pick the wrong tool or generate bad arguments?
+- Did a tool return bad data or was an MCP server unavailable?
 
-Nên ghi nhận request ID, conversation ID đã được bảo vệ, model/provider, advisor chain, document IDs được retrieve, tool name, MCP server identity, thời gian từng bước và trạng thái cuối. Không log toàn bộ prompt, transcript hoặc secret mặc định.
+Capture request ID, protected conversation ID, model/provider, advisor chain, retrieved document IDs, tool name, MCP server identity, per-step durations, and final status. Never log full prompts, transcripts, or secrets by default.
 
-Kiểm thử cũng nên tách theo lớp:
+Separate tests by layer as well:
 
-| Lớp kiểm thử | Nội dung |
+| Test Layer | Coverage |
 |---|---|
-| Memory | Conversation isolation, tải/lưu message, giới hạn cửa sổ và retention. |
-| Advisors | Thứ tự chain, request/response mutation, lỗi và hành vi với streaming. |
-| RAG | Chất lượng retrieval, ACL, source attribution, tài liệu không liên quan và prompt injection. |
-| Tool Calling | Schema arguments, authorization, timeout, tool failure, retry và side effects. |
-| MCP | Khám phá capability, handshake, auth, timeout, server unavailable và mapping tool. |
-| End-to-end | Luồng nhiều lớp, context budget, trạng thái hoàn tất và câu trả lời có căn cứ. |
+| Memory | Conversation isolation, message load/save, window limits, and retention. |
+| Advisors | Chain ordering, request/response mutation, errors, and streaming behavior. |
+| RAG | Retrieval quality, ACLs, source attribution, irrelevant docs, and prompt injection. |
+| Tool Calling | Argument schemas, authorization, timeouts, tool failures, retries, and side effects. |
+| MCP | Capability discovery, handshake, auth, timeouts, server unavailable, and tool mapping. |
+| End-to-end | Multi-layer flows, context budgets, completion state, and grounded answers. |
 
-Vì model có tính không tất định, không nên chỉ so sánh toàn bộ câu trả lời với một chuỗi cố định. Dùng fake model/tool/retriever để kiểm tra luồng xác định; với model thật, đánh giá tiêu chí nghiệp vụ, nguồn, lựa chọn tool, quyền và chất lượng kết quả.
+Because models are non-deterministic, do not compare entire responses solely against a fixed string. Use fake models/tools/retrievers for deterministic flow tests; against live models, evaluate business criteria, citations, tool selection, authorization, and output quality.
 
-## 13. Lộ trình học các chuyên đề tiếp theo
+## 13. Learning Roadmap for Upcoming Topics
 
-Một thứ tự học thực tế:
+A practical learning sequence:
 
-1. **Memory:** hiểu conversation ID, lưu lịch sử, giới hạn cửa sổ và cách tách dữ liệu hội thoại theo người dùng.
-2. **Advisors:** hiểu request/response chain, thứ tự advisor, cách thêm memory hoặc observability vào `ChatClient`.
-3. **RAG:** học ingestion, chunking, embedding, vector store, retrieval, query transformation và source grounding.
-4. **Tool Calling:** học tool schema, callback, vòng lặp model-tool-model, authorization và xử lý side effect.
-5. **MCP:** học client/server, discovery, tools/resources/prompts, transport, authentication và cách nối MCP capability vào ứng dụng Spring AI.
+1. **Memory:** understand conversation IDs, history persistence, window limits, and isolating conversation data per user.
+2. **Advisors:** understand request/response chains, advisor ordering, and adding memory or observability to `ChatClient`.
+3. **RAG:** learn ingestion, chunking, embeddings, vector stores, retrieval, query transformation, and source grounding.
+4. **Tool Calling:** learn tool schemas, callbacks, the model-tool-model loop, authorization, and side-effect handling.
+5. **MCP:** learn client/server roles, discovery, tools/resources/prompts, transports, authentication, and wiring MCP capabilities into Spring AI apps.
 
-Thứ tự này đi từ ngữ cảnh của một cuộc hội thoại, sang cách điều phối lời gọi, sau đó bổ sung tri thức và khả năng hành động, cuối cùng mở rộng kết nối sang các server độc lập. Có thể thay đổi thứ tự theo bài toán thực tế; ví dụ một ứng dụng chỉ cần tra cứu hệ thống nghiệp vụ có thể học Tool Calling trước RAG.
+This order progresses from conversational context to call orchestration, then adds knowledge and action capabilities, and finally extends connectivity to independent servers. Adjust the order based on your project's needs; for instance, an app focused purely on querying business systems may study Tool Calling before RAG.
 
-## 14. Bài tập định vị kiến trúc
+## 14. Architecture Positioning Exercise
 
-Thiết kế một trợ lý nội bộ có thể trả lời câu hỏi về quy trình, nhớ ngữ cảnh người dùng và tra cứu yêu cầu hỗ trợ:
+Design an internal assistant that answers process questions, remembers user context, and looks up support tickets:
 
-1. Ghi ra thông tin nào thuộc lịch sử hội thoại và thông tin nào phải lấy từ hệ thống có thẩm quyền.
-2. Chọn dữ liệu nào cần indexing để RAG truy xuất.
-3. Xác định thao tác nào cần tool, thao tác nào chỉ cần truy xuất tài liệu.
-4. Chỉ ra các bước chung cần đặt trong advisor chain.
-5. Quyết định tool nào chạy nội bộ và tool nào có thể được cung cấp qua MCP server.
-6. Vẽ luồng từ `ChatClient` đến `ChatModel`, Memory, RAG, Tool Calling và MCP.
-7. Đặt quyền cho conversation, document, tool và MCP server.
-8. Xác định metrics và test cho từng lớp.
+1. List which data belongs in conversation history vs. which data must come from an authoritative system.
+2. Select which data needs indexing for RAG retrieval.
+3. Determine which actions require tools vs. which require only document retrieval.
+4. Identify shared steps to place in the advisor chain.
+5. Decide which tools run locally and which can be exposed via an MCP server.
+6. Diagram the flow from `ChatClient` to `ChatModel`, Memory, RAG, Tool Calling, and MCP.
+7. Define permissions for conversations, documents, tools, and MCP servers.
+8. Specify metrics and tests for each layer.
 
-Kết quả cần có là sơ đồ thành phần và bảng trách nhiệm. Với mỗi chức năng, hãy chỉ ra dữ liệu đầu vào, nơi có thẩm quyền, cách xử lý lỗi và quyền cần kiểm tra.
+The deliverable should include a component diagram and a responsibility table. For every feature, identify input data, authoritative sources, error handling, and required authorization checks.
 
-## 15. Những điểm cần nhớ
+## 15. Key Takeaways
 
-- `ChatModel` và `ChatClient` là điểm gọi model; các extension bổ sung ngữ cảnh, tri thức, điều phối hoặc khả năng hành động.
-- Memory giữ lịch sử/ngữ cảnh của conversation; nó không thay thế cơ sở dữ liệu nghiệp vụ.
-- Advisors tạo chuỗi xử lý quanh request/response; thứ tự advisor có ý nghĩa.
-- RAG truy xuất tài liệu rồi đưa context vào prompt; nó không tự thực hiện hành động nghiệp vụ.
-- Tool Calling cho phép model yêu cầu ứng dụng thực thi tool; backend vẫn xác thực tham số và quyền.
-- MCP chuẩn hóa cách client kết nối tới server cung cấp tools, resources và prompts; MCP không thay thế vòng Tool Calling.
-- Có thể phối hợp nhiều extension trong một request, nhưng không phải request nào cũng cần tất cả.
-- Giữ ranh giới quyền truy cập, nguồn dữ liệu, side effect, logging và kiểm thử riêng cho từng lớp.
+- `ChatModel` and `ChatClient` are the model invocation points; extensions add context, knowledge, orchestration, or action capabilities.
+- Memory preserves conversation history/context; it does not replace business databases.
+- Advisors form a processing chain around requests/responses; advisor ordering matters.
+- RAG retrieves documents and injects context into prompts; it does not execute business actions itself.
+- Tool Calling lets models ask the application to execute tools; the backend still validates arguments and permissions.
+- MCP standardizes how clients connect to servers exposing tools, resources, and prompts; MCP does not replace the Tool Calling loop.
+- Multiple extensions can collaborate in one request, yet not every request needs all of them.
+- Keep access boundaries, data sources, side effects, logging, and tests distinct at every layer.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html)

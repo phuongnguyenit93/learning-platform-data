@@ -1,59 +1,59 @@
-# Cơ chế đọc và ghi entity của `MappingCouchbaseConverter`
+# Entity Reading and Writing Mechanism of `MappingCouchbaseConverter`
 
-## 1. Vì sao cần một tầng chuyển đổi?
+## 1. Why Is a Conversion Layer Needed?
 
-Trong Spring Data Couchbase, ứng dụng làm việc với **entity Java** còn Couchbase lưu **document JSON** trong bucket, scope và collection. Hai biểu diễn này không tương đương hoàn toàn: Java có class, enum, object lồng nhau, kiểu thời gian, constructor và các thuộc tính nghiệp vụ; JSON chủ yếu có object, array, string, number, boolean và `null`. `MappingCouchbaseConverter` là thành phần ánh xạ qua lại giữa hai thế giới đó.
+In Spring Data Couchbase, the application works with **Java entities**, whereas Couchbase stores **JSON documents** in buckets, scopes, and collections. These two representations are not completely equivalent: Java has classes, enums, nested objects, temporal types, constructors, and business properties; JSON primarily has objects, arrays, strings, numbers, booleans, and `null`. `MappingCouchbaseConverter` is the component that maps back and forth between those two worlds.
 
-Khi sử dụng `CouchbaseRepository`, `CouchbaseTemplate` hoặc các API tương ứng trong luồng reactive để lưu và đọc **entity được mapping**, Spring Data dựa trên cơ chế chuyển đổi này. Lập trình viên thường không cần tự gọi converter cho mỗi thao tác. Tuy nhiên, hiểu đường đi của dữ liệu giúp giải thích vì sao tên field trong JSON khác tên thuộc tính Java, vì sao có trường `_class`, vì sao ID/CAS không nằm trong JSON và tại sao một document đọc được bằng SQL++ vẫn có thể không dựng được entity.
+When using `CouchbaseRepository`, `CouchbaseTemplate`, or the corresponding APIs in reactive flows to save and read **mapped entities**, Spring Data relies on this conversion mechanism. Developers usually do not need to call the converter manually for each operation. However, understanding the data path helps explain why field names in JSON differ from Java property names, why there is a `_class` field, why ID/CAS do not reside in JSON, and why a document readable via SQL++ can still fail to instantiate an entity.
 
-**Mục tiêu của bài**: theo dõi một entity từ Java sang biểu diễn Couchbase và ngược lại; nhận diện vai trò của metadata ánh xạ, conversion, type information và metadata của document; chẩn đoán lỗi đọc/ghi phổ biến.
+**Lesson objectives**: trace an entity from Java to its Couchbase representation and back; recognize the roles of mapping metadata, conversion, type information, and document metadata; and diagnose common read/write errors.
 
-## 2. `MappingCouchbaseConverter` nằm ở đâu?
+## 2. Where Does `MappingCouchbaseConverter` Sit?
 
-`MappingCouchbaseConverter` là implementation của `CouchbaseConverter`, đồng thời cung cấp hai thao tác lõi:
+`MappingCouchbaseConverter` is an implementation of `CouchbaseConverter`, and it provides two core operations:
 
-- `write(Object source, CouchbaseDocument target)`: đọc dữ liệu từ object Java và ghi thành biểu diễn document.
-- `read(Class<R> clazz, CouchbaseDocument source)`: dựng object thuộc kiểu yêu cầu từ biểu diễn document.
+- `write(Object source, CouchbaseDocument target)`: reads data from a Java object and writes it into a document representation.
+- `read(Class<R> clazz, CouchbaseDocument source)`: constructs an object of the requested type from a document representation.
 
-`CouchbaseDocument` là **đối tượng trung gian trong Spring Data**, chứa các field có thể chuyển thành JSON cùng metadata như ID và thời hạn hết hạn. Nó không đồng nghĩa với chuỗi JSON thô. Bước mã hóa/giải mã với Couchbase Java SDK diễn ra ở lớp tích hợp thấp hơn.
+`CouchbaseDocument` is an **intermediate object in Spring Data** that holds JSON-convertible fields along with metadata such as ID and expiration time. It is not synonymous with a raw JSON string. The encoding/decoding step with the Couchbase Java SDK takes place at a lower integration layer.
 
-`CouchbaseMappingContext` cung cấp metadata về entity và từng thuộc tính; converter dùng metadata này để quyết định đọc field nào, tên lưu trữ của chúng và cách khởi tạo object. `CouchbaseCustomConversions` và `ConversionService` hỗ trợ chuyển đổi kiểu khi giá trị Java không thể biểu diễn trực tiếp trong JSON.
+`CouchbaseMappingContext` supplies metadata about entities and individual properties; the converter uses this metadata to decide which fields to read, their stored names, and how to instantiate objects. `CouchbaseCustomConversions` and `ConversionService` assist with type conversion when a Java value cannot be represented directly in JSON.
 
 ```mermaid
 flowchart LR
-    A["Entity Java"] -->|"write"| B["MappingCouchbaseConverter"]
+    A["Java Entity"] -->|"write"| B["MappingCouchbaseConverter"]
     B --> C["CouchbaseDocument"]
-    C -->|"mã hóa qua tầng SDK"| D["JSON trong Couchbase"]
-    D -->|"đọc qua tầng SDK"| E["CouchbaseDocument"]
-    E -->|"read"| F["Entity Java"]
+    C -->|"encoded via SDK layer"| D["JSON in Couchbase"]
+    D -->|"read via SDK layer"| E["CouchbaseDocument"]
+    E -->|"read"| F["Java Entity"]
     M["MappingContext + CustomConversions"] -.-> B
     M -.-> E
 ```
 
-Ở đây, **converter xử lý ánh xạ dữ liệu**, còn chọn bucket/scope/collection, gọi KV hay SQL++, chỉ mục, độ bền ghi, transaction và điều phối reactive thuộc các tầng khác. Converter không tự tạo index và không tự bảo đảm tính nhất quán của truy vấn.
+Here, **the converter handles data mapping**, while selecting the bucket/scope/collection, invoking KV or SQL++, indexing, write durability, transactions, and reactive orchestration belong to other layers. The converter does not create indexes on its own and does not guarantee query consistency by itself.
 
-## 3. Metadata nào quyết định cách mapping?
+## 3. Which Metadata Controls Mapping?
 
-| Thành phần | Ý nghĩa khi đọc và ghi |
+| Component | Meaning During Reading and Writing |
 | --- | --- |
-| `@Document` | Đánh dấu kiểu dữ liệu miền là một document Couchbase; có thể khai báo expiry và một số thiết lập document. |
-| `@Id` | Ánh xạ khóa định danh document. Khóa được quản lý như metadata của document, không phải một field JSON thông thường. |
-| `@Field` | Khai báo property được lưu và có thể đổi tên field bằng `@Field("stored_name")`. Có thể mapping một số property không gắn annotation, nhưng khai báo tường minh giúp rõ hợp đồng dữ liệu. |
-| `@Transient` | Loại property khỏi quá trình lưu/đọc của Spring Data. |
-| `@TypeAlias` | Cho phép dùng alias cho thông tin kiểu khi converter ghi type discriminator; cần quản lý tương thích khi thay đổi alias. |
-| `@Version` | Gắn property với giá trị CAS phục vụ optimistic locking khi đi qua template/repository; không phải bộ đếm phiên bản phải tự tăng trong JSON. |
-| Constructor, factory, record | Quy định Spring Data tạo instance khi đọc document, nhất là với entity bất biến. |
+| `@Document` | Marks a domain type as a Couchbase document; can declare expiry and certain document settings. |
+| `@Id` | Maps the document identifier key. The key is managed as document metadata, not as an ordinary JSON field. |
+| `@Field` | Declares a persisted property and can rename the field using `@Field("stored_name")`. Some unannotated properties can still be mapped, but explicit declaration clarifies the data contract. |
+| `@Transient` | Excludes a property from Spring Data persistence/reading. |
+| `@TypeAlias` | Allows using an alias for type information when the converter writes a type discriminator; compatibility must be managed when changing the alias. |
+| `@Version` | Binds a property to the CAS value for optimistic locking when going through template/repository; it is not an auto-incrementing version counter inside JSON. |
+| Constructor, factory, record | Determines how Spring Data creates instances when reading documents, especially for immutable entities. |
 
-Lưu ý hai cấp thông tin khác nhau:
+Note the two different levels of information:
 
-1. **Field nằm trong body JSON**, ví dụ `customer_name`, `status`, `lines` và, theo cấu hình mặc định, `_class`.
-2. **Metadata Couchbase**, gồm document key (ID), CAS và expiry/TTL. Chúng gắn với document trên server nhưng không phải các field nghiệp vụ trong body JSON.
+1. **Fields inside the JSON body**, such as `customer_name`, `status`, `lines`, and, by default configuration, `_class`.
+2. **Couchbase metadata**, including the document key (ID), CAS, and expiry/TTL. These are attached to the document on the server but are not business fields in the JSON body.
 
-Một property Java tên `customerName` được đánh dấu `@Field("customer_name")` sẽ xuất hiện dưới khóa `customer_name`. Các lệnh SQL++ và index trên field này cần dùng **tên đã lưu**. Không nên xem mọi annotation của Jackson, như `@JsonProperty`, là tương đương với annotation mapping của Spring Data Couchbase; đây là các cơ chế có phạm vi riêng.
+A Java property named `customerName` annotated with `@Field("customer_name")` will appear under the key `customer_name`. SQL++ statements and indexes on this field must use the **stored name**. Do not treat every Jackson annotation, such as `@JsonProperty`, as equivalent to Spring Data Couchbase mapping annotations; they are mechanisms with separate scopes.
 
-## 4. Ví dụ xuyên suốt: lưu một đơn hàng
+## 4. End-to-End Example: Persisting an Order
 
-Giả sử hệ thống có đơn hàng gồm mã document, người mua, trạng thái và danh sách dòng hàng. Dùng Java record để thể hiện một entity bất biến; Spring Data hỗ trợ constructor chuẩn của record để dựng lại object.
+Suppose a system has an order consisting of a document key, customer, status, and list of order lines. Use a Java record to represent an immutable entity; Spring Data supports the record's canonical constructor to reconstruct the object.
 
 ```java
 import java.util.List;
@@ -74,7 +74,7 @@ public record OrderDocument(
 }
 ```
 
-Một instance minh họa:
+An illustrative instance:
 
 ```java
 OrderDocument order = new OrderDocument(
@@ -88,7 +88,7 @@ OrderDocument order = new OrderDocument(
 );
 ```
 
-Body JSON dự kiến, với type key mặc định và giả sử class có package `com.example.orders`:
+Expected JSON body, with the default type key and assuming the class is in package `com.example.orders`:
 
 ```json
 {
@@ -102,54 +102,54 @@ Body JSON dự kiến, với type key mặc định và giả sử class có pac
 }
 ```
 
-Khóa Couchbase là `order::42` và **không cần** một field `"id": "order::42"` trong body. Tên `_class` và giá trị class minh họa hành vi mặc định; ứng dụng có thể đổi cấu hình type key hoặc dùng alias. Thứ tự các key JSON không có ý nghĩa nghiệp vụ.
+The Couchbase key is `order::42` and there **does not need to be** an `"id": "order::42"` field in the body. The `_class` key name and class value illustrate the default behavior; an application can change the type key configuration or use an alias. The order of JSON keys has no business significance.
 
-Đọc/ghi ở mức converter có thể hình dung trực tiếp như sau:
+Reading and writing at the converter level can be visualized directly as follows:
 
 ```java
-// converter là bean MappingCouchbaseConverter do Spring cấu hình.
+// converter is a Spring-configured MappingCouchbaseConverter bean.
 CouchbaseDocument stored = new CouchbaseDocument();
 converter.write(order, stored);
 
-Object documentKey = stored.getId();       // metadata document key
-var jsonReady = stored.export();            // payload có cấu trúc map/list
+Object documentKey = stored.getId();       // document key metadata
+var jsonReady = stored.export();            // map/list-structured payload
 
 OrderDocument restored =
     converter.read(OrderDocument.class, stored);
 ```
 
-Đoạn trên minh họa **mapping trong bộ nhớ**, không gọi server, không thực hiện `upsert` và không chứng minh document đã được lưu bền vững. Trong ứng dụng thực tế, `repository.save(order)` hoặc `CouchbaseTemplate` sẽ phối hợp converter với thao tác Couchbase tương ứng.
+The snippet above demonstrates **in-memory mapping**; it does not call the server, does not perform an `upsert`, and does not prove that the document has been persisted durably. In a real application, `repository.save(order)` or `CouchbaseTemplate` coordinates the converter with the corresponding Couchbase operation.
 
-## 5. Luồng ghi: từ entity Java đến Couchbase
+## 5. Write Flow: From Java Entity to Couchbase
 
-Khi ghi một entity, quá trình về mặt khái niệm gồm:
+When writing an entity, the conceptual process consists of:
 
-1. **Xác định entity và metadata**: converter tra `CouchbaseMappingContext` để biết kiểu gốc, thuộc tính persist, tên field và các annotation.
-2. **Lấy ID và thông tin document**: giá trị từ `@Id` trở thành document key. Cấu hình expiry (chẳng hạn `@Document(expiry = 3600)`) được chuyển thành metadata hết hạn; nó không tạo field JSON `expiry`.
-3. **Duyệt các property cần lưu**: property có `@Transient` bị bỏ qua; `@Field` quyết định tên JSON. Giá trị `null` theo quy tắc mapping mặc định thường không được ghi thành field trong document.
-4. **Chuyển giá trị**: kiểu đơn giản dùng biểu diễn JSON tương ứng; enum, ngày giờ và value object có thể đi qua converter mặc định hoặc custom converter. Object con được duyệt đệ quy, collection và map trở thành array/object.
-5. **Ghi thông tin kiểu khi cần**: type mapper có thể đưa discriminator, thường là `_class`, vào body để hỗ trợ xác định kiểu trong lúc đọc, nhất là trường hợp đa hình.
-6. **Tạo biểu diễn trung gian**: kết quả được đặt vào `CouchbaseDocument`; tầng tích hợp tiếp theo mã hóa payload và thực hiện thao tác ghi phù hợp.
+1. **Resolving entity and metadata**: the converter consults `CouchbaseMappingContext` to determine the root type, persisted properties, field names, and annotations.
+2. **Extracting ID and document information**: the value from `@Id` becomes the document key. Expiry configuration (such as `@Document(expiry = 3600)`) is converted into expiration metadata; it does not create an `expiry` JSON field.
+3. **Iterating over properties to persist**: properties with `@Transient` are skipped; `@Field` determines the JSON name. `null` values under default mapping rules are typically not written as fields in the document.
+4. **Converting values**: simple types use their corresponding JSON representations; enums, dates/times, and value objects may go through default converters or custom converters. Nested objects are traversed recursively, and collections and maps become arrays/objects.
+5. **Writing type information when needed**: the type mapper may insert a discriminator, usually `_class`, into the body to assist type resolution during reads, especially in polymorphic scenarios.
+6. **Building the intermediate representation**: the result is placed into a `CouchbaseDocument`; the next integration layer encodes the payload and executes the appropriate write operation.
 
-Ví dụ `List<OrderLine>` được chuyển thành JSON array chứa các object con; Java enum `PAID` được thể hiện bằng giá trị chuỗi tương ứng. Những biến đổi này có thể thay đổi nếu ứng dụng đã đăng ký custom converter.
+For example, `List<OrderLine>` is converted into a JSON array containing nested objects; the Java enum `PAID` is represented by its corresponding string value. These transformations can change if the application has registered custom converters.
 
-**Điểm dễ nhầm**: gọi `write` không tương đương gọi `save`. Nó chưa giao tiếp với cluster, chưa xử lý retry, durability hay điều kiện CAS; các mối quan tâm đó thuộc pipeline lưu trữ.
+**Common misconception**: calling `write` is not equivalent to calling `save`. It has not communicated with the cluster, nor handled retries, durability, or CAS conditions; those concerns belong to the persistence pipeline.
 
-## 6. Luồng đọc: từ Couchbase trở lại entity
+## 6. Read Flow: From Couchbase Back to Entity
 
-Ở chiều đọc, tầng truy cập dữ liệu lấy JSON cùng metadata trả về rồi xây dựng biểu diễn `CouchbaseDocument`. Sau đó converter:
+On the read path, the data access layer retrieves the JSON along with returned metadata and constructs a `CouchbaseDocument` representation. Then the converter:
 
-1. **Xác định kiểu đích** từ kiểu Java được yêu cầu và metadata kiểu trong document (nếu có). Discriminator có thể ảnh hưởng tới kiểu cụ thể được dựng trong một quan hệ kế thừa/đa hình.
-2. **Giải quyết constructor/factory**: Spring Data ưu tiên cách khởi tạo được xác định bởi metadata persistence, ví dụ constructor duy nhất, constructor đánh dấu `@PersistenceCreator` hoặc constructor chuẩn của Java record.
-3. **Ghép tham số và property** theo tên thuộc tính Java và cấu hình `@Field`; các field có mặt trong JSON được chuyển thành giá trị Java phù hợp.
-4. **Đọc đệ quy object lồng nhau và collection**; enum, thời gian và kiểu miền đặc biệt được chuyển bằng đường đọc tương ứng.
-5. **Đưa metadata trở lại entity**: ID được phục hồi từ document key. Khi đọc bằng repository/template có hỗ trợ versioning, trường `@Version` được điền bằng giá trị CAS mà server trả về.
+1. **Determines the target type** from the requested Java type and the type metadata in the document (if present). The discriminator can influence the concrete type instantiated in an inheritance/polymorphic hierarchy.
+2. **Resolves the constructor/factory**: Spring Data prioritizes the instantiation method defined by persistence metadata, such as a single constructor, a constructor annotated with `@PersistenceCreator`, or the canonical constructor of a Java record.
+3. **Matches parameters and properties** by Java property name and `@Field` configuration; fields present in JSON are converted into appropriate Java values.
+4. **Recursively reads nested objects and collections**; enums, temporal types, and special domain types are converted via their corresponding read paths.
+5. **Populates metadata back onto the entity**: the ID is restored from the document key. When reading via a repository/template with versioning support, the `@Version` field is populated with the CAS value returned by the server.
 
-Việc tạo instance và điền property là hai bước logic khác nhau. Với Java class có constructor rỗng, Spring Data thường tạo instance rồi gán field. Với class bất biến hoặc record, các tham số cần có trong constructor, và hệ thống có thể cần cơ chế tạo bản sao để điền property ngoài constructor.
+Creating an instance and populating properties are two logical steps. For a Java class with a no-arg constructor, Spring Data typically instantiates it and then assigns fields. For an immutable class or record, parameters must be supplied to the constructor, and the framework may need a copy-creator mechanism to populate properties outside the constructor.
 
-### Constructor của entity bất biến
+### Constructors of Immutable Entities
 
-Ví dụ dạng record ở mục 4 thuận lợi vì tên component gắn trực tiếp với dữ liệu cần đọc. Nếu viết class có nhiều constructor, hãy chọn constructor persistence một cách tường minh khi cần:
+The record example in Section 4 is convenient because component names bind directly to the data being read. If writing a class with multiple constructors, explicitly mark the persistence constructor when needed:
 
 ```java
 @PersistenceCreator
@@ -159,34 +159,34 @@ public Customer(String id, String name) {
 }
 ```
 
-Khi dùng class immutable, cần chú ý tên tham số constructor, thông tin tên được giữ lúc biên dịch, khả năng mapping các field bắt buộc và cách xử lý document cũ thiếu trường. Constructor với kiểu nguyên thủy `int` không thể nhận `null` như kiểu tham chiếu `Integer`; nếu dữ liệu lịch sử có thể thiếu field, phải có chiến lược default/migration rõ ràng.
+When using immutable classes, pay attention to constructor parameter names, preserving parameter name information at compile time, the ability to map required fields, and how to handle legacy documents missing fields. A constructor with a primitive `int` cannot accept `null` like a reference type `Integer`; if historical data might omit the field, a clear default/migration strategy is required.
 
-### Thiếu field, `null` và thay đổi schema
+### Missing Fields, `null`, and Schema Evolution
 
-Một document JSON thiếu `customer_name` khác về mặt cấu trúc với document có `"customer_name": null`, nhưng cả hai có thể đưa tới giá trị Java `null` khi đọc. Nếu đối tượng cần constructor nghiêm ngặt hoặc một quy tắc kiểm tra không cho phép `null`, lỗi có thể xảy ra lúc dựng entity. Vì vậy, tránh giả định rằng thêm một property `non-null` vào class sẽ tự tương thích với tất cả document đã lưu.
+A JSON document missing `customer_name` differs structurally from a document containing `"customer_name": null`, though both can produce a Java `null` value when read. If the object requires a strict constructor or a validation rule that forbids `null`, an error can occur during entity instantiation. Therefore, avoid assuming that adding a `non-null` property to a class will automatically remain compatible with all previously stored documents.
 
-Thay đổi tên Java property nhưng giữ nguyên `@Field("customer_name")` thường giúp bảo toàn hợp đồng lưu trữ; thay đổi cả tên JSON phải đi kèm quá trình đọc tương thích, chuyển dữ liệu hoặc migration.
+Renaming a Java property while keeping `@Field("customer_name")` intact generally preserves the storage contract; changing the JSON field name itself must be accompanied by compatible reads, data transformation, or migration.
 
-## 7. Bảng quy tắc chuyển đổi thường gặp
+## 7. Table of Common Conversion Rules
 
-| Giá trị Java | Biểu diễn lưu trữ thường thấy | Điểm cần kiểm soát |
+| Java Value | Typical Stored Representation | Points to Verify |
 | --- | --- | --- |
-| `String`, `boolean` | JSON string, boolean | Bảo đảm tên field nhất quán. |
-| `byte`, `short`, `int`, `long`, `float`, `double` | JSON number | Chú ý phạm vi giá trị, độ chính xác và kiểu số thu được khi đọc qua SQL++. |
-| `enum` | Thường là tên hằng enum dưới dạng string | Đổi tên enum có thể làm document cũ không đọc được. |
-| `List<T>`, mảng, `Map<String,T>` | JSON array, object | Kiểu của phần tử và cấu trúc lồng nhau phải tương thích. |
-| Entity/POJO lồng nhau | JSON object lồng nhau | Constructor và metadata của kiểu con vẫn có vai trò. |
-| `Date`, `Calendar` và các kiểu `java.time` | Dạng số hoặc chuỗi qua converter tương ứng | Quy ước đơn vị thời gian, timezone và converter mặc định phụ thuộc kiểu/phiên bản; cần kiểm chứng bằng round-trip. |
-| Value object như `EmailAddress` | Kiểu JSON đơn giản hoặc cấu trúc tùy custom converter | Đăng ký cả chiều ghi lẫn chiều đọc nếu muốn round-trip ổn định. |
-| `null` | Thường bị bỏ qua khi ghi | Cần quy ước phân biệt thiếu field, `null` và giá trị mặc định. |
+| `String`, `boolean` | JSON string, boolean | Ensure consistent field naming. |
+| `byte`, `short`, `int`, `long`, `float`, `double` | JSON number | Watch value ranges, precision, and numeric types returned when querying via SQL++. |
+| `enum` | Usually the enum constant name as a string | Renaming an enum constant can make old documents unreadable. |
+| `List<T>`, arrays, `Map<String,T>` | JSON array, object | Element types and nested structures must remain compatible. |
+| Nested entity/POJO | Nested JSON object | Constructors and metadata of the nested type still apply. |
+| `Date`, `Calendar`, and `java.time` types | Number or string via the corresponding converter | Unit conventions, timezones, and default converters depend on type/version; verify via round-trip tests. |
+| Value objects like `EmailAddress` | Simple JSON type or structure depending on custom converter | Register both write and read directions for a stable round-trip. |
+| `null` | Usually omitted when writing | Establish conventions distinguishing missing fields, `null`, and default values. |
 
-**Với tiền và thời gian**, tránh suy ra độ chính xác, đơn vị mili giây/giây hay múi giờ từ tên kiểu Java. Hãy định nghĩa hợp đồng lưu trữ cụ thể và kiểm tra chính xác output thực tế của phiên bản đang sử dụng. Một giá trị ngày giờ được ghi bằng số có thể gây sai lệch lớn nếu phía đọc diễn giải sai đơn vị.
+**For money and date/time**, avoid inferring precision, millisecond/second units, or timezones solely from the Java type name. Define an explicit storage contract and verify the exact output produced by the version in use. A date/time value written as a number can cause major discrepancies if the reader misinterprets the unit.
 
-## 8. `_class`, type alias và khả năng đọc ngược
+## 8. `_class`, Type Aliases, and Backward Compatibility
 
-Thông tin kiểu giúp converter phục hồi class cụ thể khi Java type khai báo là một class cha/interface hoặc một giá trị lồng nhau có thể thuộc nhiều subtype. Trong cấu hình thông dụng, type mapper dùng khóa `_class`; giá trị có thể là tên class đầy đủ hoặc alias.
+Type information helps the converter reconstruct the concrete class when the declared Java type is a superclass/interface or a nested value that may belong to multiple subtypes. In common configurations, the type mapper uses the `_class` key; the value can be a fully qualified class name or an alias.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.TypeAlias;
@@ -194,17 +194,17 @@ import org.springframework.data.annotation.TypeAlias;
 @TypeAlias("order")
 @Document
 public class OrderDocument {
-    // Các property được mapping.
+    // Mapped properties.
 }
 ```
 
-Khi type mapper hỗ trợ alias và entity đã được nhận biết trong mapping context, type hint có thể dùng `"order"` thay cho tên class dài. Điều này giúp giảm phụ thuộc trực tiếp vào tên package, nhưng **alias cũng là một phần của hợp đồng dữ liệu**: đổi alias cần xét đến document đã lưu. Không tự xóa `_class` nếu ứng dụng dựa vào nó để đọc đa hình hoặc tạo truy vấn phân biệt loại entity.
+When the type mapper supports aliases and the entity is already known in the mapping context, the type hint can use `"order"` instead of a long class name. This reduces direct coupling to package names, yet **an alias is also part of the data contract**: changing an alias requires considering previously stored documents. Do not strip `_class` arbitrarily if the application relies on it for polymorphic reads or entity-type-filtered queries.
 
-Type key là thông tin do Spring Data quản lý ở **body JSON**, khác với document key trong Couchbase metadata. Một truy vấn SQL++ tự xây cần bảo đảm giữ các thông tin mà pipeline mapping yêu cầu; nếu chỉ lấy vài field rời rạc hay `SELECT RAW`, kết quả có thể phù hợp với DTO/projection hơn là một entity đầy đủ.
+The type key is managed by Spring Data in the **JSON body**, unlike the document key in Couchbase metadata. A custom SQL++ query must ensure it retains the information required by the mapping pipeline; if it selects only a few loose fields or uses `SELECT RAW`, the result may suit a DTO/projection better than a full entity.
 
-## 9. Custom converter can thiệp ở bước nào?
+## 9. Where Do Custom Converters Intervene?
 
-Khi một kiểu miền không có biểu diễn JSON phù hợp, có thể đăng ký converter theo **hai chiều**. Ví dụ đối tượng giá trị `SkuCode` luôn được lưu bằng một string:
+When a domain type has no suitable JSON representation, you can register **bidirectional** converters. For example, a `SkuCode` value object is always stored as a string:
 
 ```java
 public record SkuCode(String value) {}
@@ -226,7 +226,7 @@ public class SkuReadConverter implements Converter<String, SkuCode> {
 }
 ```
 
-Các import cần thiết: `org.springframework.core.convert.converter.Converter`, `org.springframework.data.convert.ReadingConverter` và `org.springframework.data.convert.WritingConverter`. Trong cấu hình dựa trên `AbstractCouchbaseConfiguration`, có thể đăng ký theo API bổ sung converter của phiên bản đang dùng, ví dụ:
+Required imports: `org.springframework.core.convert.converter.Converter`, `org.springframework.data.convert.ReadingConverter`, and `org.springframework.data.convert.WritingConverter`. In configuration based on `AbstractCouchbaseConfiguration`, converters can be registered via the converter-extension API of the version in use, for example:
 
 ```java
 @Override
@@ -236,21 +236,21 @@ protected void additionalConverters(List<Object> converters) {
 }
 ```
 
-Một cấu hình khác có thể cung cấp `CouchbaseCustomConversions` trực tiếp. Điều quan trọng là converter **phải được đăng ký**; chỉ gắn annotation lên class converter hoặc đặt nó trong classpath chưa đủ. Dùng `@WritingConverter` và `@ReadingConverter` giúp loại bỏ nhập nhằng hướng xử lý, nhất là khi cả hai kiểu nguồn/đích đều là kiểu đơn giản.
+Another configuration style may provide `CouchbaseCustomConversions` directly. What matters is that the converter **must be registered**; merely annotating the converter class or placing it on the classpath is not enough. Using `@WritingConverter` and `@ReadingConverter` removes directional ambiguity, especially when both source and target types are simple types.
 
-Không nên đăng ký converter quá rộng làm mọi giá trị `String` hoặc `Map` bị biến đổi ngoài ý muốn. Chuyển đổi toàn entity cũng cần thận trọng vì có thể ảnh hưởng tới mapping field, type discriminator và xử lý các thuộc tính metadata. Khi chỉ một field cần định dạng đặc biệt, hãy xem xét property converter hoặc value object chuyên biệt thay vì thay thế cách ghi cả entity.
+Avoid registering overly broad converters that unintentionally transform every `String` or `Map` value. Whole-entity conversion also requires caution because it can affect field mapping, type discriminators, and metadata property handling. When only a single field requires special formatting, consider a property converter or a dedicated value object instead of replacing how the entire entity is written.
 
-## 10. ID, TTL và CAS liên quan tới converter như thế nào?
+## 10. How Do ID, TTL, and CAS Relate to the Converter?
 
-Ba thứ này dễ bị nhầm với field JSON:
+These three are easily confused with JSON fields:
 
-| Thành phần | Nguồn dữ liệu | Ảnh hưởng thực tế |
+| Component | Data Source | Practical Impact |
 | --- | --- | --- |
-| ID | `@Id` / Couchbase document key | Định danh duy nhất document trong collection; sử dụng ở thao tác KV và khi materialize entity. |
-| TTL / expiry | Cấu hình `@Document` hoặc tùy chọn thao tác lưu | Xác định thời gian tồn tại document do Couchbase quản lý; không phải mặc định một field tên `ttl`. |
-| CAS | Metadata phiên bản từ server | Hỗ trợ compare-and-swap và `@Version` để tránh ghi đè cập nhật đồng thời. |
+| ID | `@Id` / Couchbase document key | Uniquely identifies the document in the collection; used in KV operations and when materializing the entity. |
+| TTL / expiry | `@Document` configuration or save operation options | Determines document lifetime managed by Couchbase; not a default field named `ttl`. |
+| CAS | Version metadata from server | Supports compare-and-swap and `@Version` to prevent overwriting concurrent updates. |
 
-Ví dụ, với entity có:
+For example, with an entity having:
 
 ```java
 @Id
@@ -260,57 +260,57 @@ private String id;
 private long version;
 ```
 
-`version` nhận CAS khi đọc entity qua template/repository và được dùng khi lưu lại với kiểm tra optimistic locking. Khi một tác vụ khác đã cập nhật document, thao tác lưu dựa trên CAS cũ có thể thất bại với `OptimisticLockingFailureException`. Cách xử lý thường là đọc lại, áp dụng lại thay đổi nghiệp vụ và thử lưu lại có kiểm soát; tuyệt đối không coi CAS là một counter có thể tự tăng.
+`version` receives the CAS when reading the entity through template/repository and is used when saving back with optimistic locking checks. When another task has updated the document, a save based on the stale CAS can fail with `OptimisticLockingFailureException`. The typical handling is to re-read, reapply the business change, and retry saving in a controlled manner; never treat CAS as a self-incrementing counter.
 
-Với `@Document(expiry = 3600)`, đơn vị của tham số ví dụ là giây; expiry là trách nhiệm của Couchbase. Việc thiết lập expiry trên từng lần ghi, cách cập nhật TTL và các chính sách giữ TTL còn phụ thuộc API thao tác và phiên bản SDK, vì thế cần kiểm thử riêng nếu đây là yêu cầu nghiệp vụ.
+With `@Document(expiry = 3600)`, the unit of the example parameter is seconds; expiry is Couchbase's responsibility. Setting per-write expiry, how TTL is updated, and TTL preservation policies also depend on the operation API and SDK version, so test them separately if required by business rules.
 
-## 11. Cùng một converter, nhưng các đường đọc dữ liệu có khác biệt
+## 11. Same Converter, Different Behavior Across Data Access Paths
 
-- **Repository** cung cấp API làm việc với entity và khai thác metadata mapping. Phương thức dẫn xuất truy vấn thường cần index phù hợp cho SQL++.
-- **CouchbaseTemplate** cho phép kiểm soát trực tiếp hơn các thao tác truy cập, trong khi các phép đọc/ghi entity được mapping vẫn sử dụng converter của Spring Data.
-- **ReactiveCouchbaseTemplate / ReactiveRepository** thay đổi cách điều phối bất đồng bộ và backpressure; nguyên tắc chuyển entity sang document và ngược lại về cơ bản vẫn tương tự.
-- **Câu SQL++ tùy biến** có thể trả một document đầy đủ, một projection hoặc scalar. Converter không thể tự khôi phục các field đã bị loại khỏi kết quả hay tự bổ sung metadata mà truy vấn không mang theo.
-- **SDK `JsonObject` / raw JSON** làm việc trực tiếp với payload; khi dùng SDK thuần, không nên mặc định các annotation `@Field`, `@Id`, `@TypeAlias` sẽ được áp dụng như trong Spring Data.
+- **Repository** provides an entity-centric API and leverages mapping metadata. Derived query methods typically require appropriate indexes for SQL++.
+- **CouchbaseTemplate** gives more direct control over access operations, while mapped entity reads/writes still use the Spring Data converter.
+- **ReactiveCouchbaseTemplate / ReactiveRepository** change asynchronous orchestration and backpressure; the principles of converting entities to documents and back remain fundamentally similar.
+- **Custom SQL++ queries** may return a full document, a projection, or a scalar. The converter cannot reconstruct fields excluded from the result or synthesize metadata that the query did not carry along.
+- **SDK `JsonObject` / raw JSON** works directly with the payload; when using the raw SDK, do not assume `@Field`, `@Id`, or `@TypeAlias` annotations will be applied as in Spring Data.
 
-Chẳng hạn, nếu `customerName` được ánh xạ sang `customer_name`, truy vấn tự viết theo `customerName` có thể không khớp dữ liệu. Nếu chỉ cần một báo cáo tổng hợp số đơn hàng, dùng projection/DTO phù hợp sẽ rõ ràng hơn là cố dựng đầy đủ `OrderDocument` từ một hàng chỉ chứa `COUNT(*)`.
+For instance, if `customerName` is mapped to `customer_name`, a hand-written query filtering on `customerName` may fail to match data. If you only need an aggregate count report of orders, using an appropriate projection/DTO is clearer than trying to materialize a full `OrderDocument` from a row containing only `COUNT(*)`.
 
-## 12. Các lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| Field đọc lên thành `null` | Sai tên field đã lưu, field bị bỏ khỏi projection, document cũ thiếu dữ liệu, hoặc converter đọc không phù hợp | So sánh JSON thực với `@Field`; kiểm tra hình dạng kết quả query và converter đã đăng ký. |
-| Không dựng được entity | Constructor không phù hợp; tên tham số không khớp; thiếu field bắt buộc; kiểu bất biến không có đường khởi tạo hợp lệ | Chọn constructor persistence rõ ràng, xem xét record/default và khả năng tương thích document cũ. |
-| Lỗi chuyển số/ngày giờ | Sai biểu diễn, sai đơn vị thời gian, overflow hoặc tùy biến converter một chiều | Ghi rõ định dạng lưu trữ; kiểm thử cả dữ liệu cũ và mới theo hai chiều. |
-| Không giải được type từ `_class` | Đổi package/class, đổi alias, kiểu chưa được nhận biết hoặc discriminator sai | Kiểm tra type mapper, alias và chiến lược migration; tránh sửa hàng loạt `_class` thiếu kiểm soát. |
-| Ghi đè đồng thời bị từ chối | CAS của entity không còn hợp lệ | Đọc lại và thực hiện lại logic cập nhật hoặc trả xung đột cho lớp gọi. |
-| SQL++ không thấy field / query chậm | Query dùng tên property Java thay tên JSON; index chưa phục vụ predicate | Kiểm tra field name thực; bổ sung index theo truy vấn, tránh quy lỗi cho converter. |
-| Kết quả SDK khác kết quả repository | SDK thao tác trực tiếp JSON, bỏ qua pipeline mapping Spring Data | Định nghĩa rõ tầng chịu trách nhiệm chuyển đổi và dùng API nhất quán. |
+| Field reads back as `null` | Wrong stored field name, field omitted from projection, legacy document missing data, or unsuitable read converter | Compare actual JSON against `@Field`; inspect query result shape and registered converters. |
+| Cannot instantiate entity | Unsuitable constructor; parameter name mismatch; missing required field; immutable type lacks a valid instantiation path | Explicitly choose the persistence constructor, review record/default strategies and legacy document compatibility. |
+| Number/date conversion error | Wrong representation, wrong time unit, overflow, or one-way custom converter | Specify the storage format clearly; test both old and new data bidirectionally. |
+| Cannot resolve type from `_class` | Package/class rename, alias change, unknown type, or wrong discriminator | Check type mapper, alias, and migration strategy; avoid uncontrolled bulk edits to `_class`. |
+| Concurrent overwrite rejected | Entity CAS is no longer valid | Re-read and reapply update logic or return a conflict to the caller. |
+| SQL++ cannot find field / slow query | Query uses Java property name instead of JSON name; index does not cover predicate | Check actual field name; add appropriate indexes for the query rather than blaming the converter. |
+| SDK results differ from repository results | SDK operates directly on JSON, bypassing the Spring Data mapping pipeline | Define clearly which layer owns conversion and use APIs consistently. |
 
-Một quy trình debug hữu ích là đối chiếu **bốn lớp dữ liệu**: (1) entity Java đầu vào, (2) `CouchbaseDocument.export()` ở chiều ghi, (3) body JSON cộng metadata thật trên server và (4) entity Java sau đọc. Khi chỉ sai ở bước (2), xem mapping/custom conversion; khi sai giữa (2) và (3), xem thao tác lưu/SDK; khi chỉ sai ở bước (4), xem constructor, type hint và dữ liệu truy vấn trả về.
+A useful debugging workflow is to compare **four data layers**: (1) the input Java entity, (2) `CouchbaseDocument.export()` on the write path, (3) the actual JSON body plus metadata on the server, and (4) the Java entity after reading. When only step (2) is wrong, check mapping/custom conversion; when the discrepancy is between (2) and (3), check the save operation/SDK; when only step (4) fails, check constructors, type hints, and the returned query data.
 
-## 13. Bài thực hành tự kiểm chứng
+## 13. Self-Verification Practice
 
-1. Tạo `OrderDocument` trong mục 4 với hai dòng hàng, ghi qua converter vào một `CouchbaseDocument` mới và kiểm tra `getId()` cùng `export()`.
-2. Xác nhận JSON chứa `customer_name` nhưng không chứa field `customerName`; so sánh `status` và mảng `lines` với entity gốc.
-3. Dùng `read(OrderDocument.class, stored)` rồi kiểm tra ID, tên khách hàng, trạng thái, số lượng dòng hàng. Đây là phép kiểm tra **round-trip mapping**, không yêu cầu cluster.
-4. Thêm một field mới vào entity. Thử đọc một `CouchbaseDocument` cũ không có field đó, ghi nhận hành vi với kiểu tham chiếu và kiểu nguyên thủy.
-5. Thử đổi tên lưu trữ bằng `@Field("buyer")`, rồi đối chiếu document trước/sau. Nhận xét vì sao đổi field lưu trữ là một thay đổi schema dù class Java vẫn có thể biên dịch.
-6. Với môi trường Couchbase thử nghiệm, kiểm tra thêm `@Version`/CAS và expiry qua repository hoặc template, vì những tính năng này cần có metadata và thao tác thực trên server.
+1. Create the `OrderDocument` from Section 4 with two order lines, write it through the converter into a new `CouchbaseDocument`, and inspect `getId()` and `export()`.
+2. Confirm that the JSON contains `customer_name` and does not contain a `customerName` field; compare `status` and the `lines` array with the original entity.
+3. Call `read(OrderDocument.class, stored)` and verify the ID, customer name, status, and number of order lines. This is a **round-trip mapping** check and does not require a cluster.
+4. Add a new field to the entity. Try reading an old `CouchbaseDocument` lacking that field, and observe the behavior with reference types versus primitive types.
+5. Try changing the stored name with `@Field("buyer")`, then compare the document before and after. Note why renaming a stored field is a schema change even though the Java class still compiles.
+6. Against a test Couchbase environment, also test `@Version`/CAS and expiry via repository or template, because those features require actual server metadata and operations.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `CouchbaseDocument` không thể được hiểu đơn giản là một chuỗi JSON?
-2. Khi lưu `@Id String id`, vì sao ID có thể không xuất hiện trong body JSON?
-3. `@Field("customer_name")` tác động như thế nào tới cả ghi dữ liệu và đọc truy vấn?
-4. Khi nào type hint `_class` quan trọng và rủi ro khi đổi package hoặc alias là gì?
-5. Vì sao custom converter cần bảo đảm chiều `write` lẫn `read`?
-6. Tại sao `MappingCouchbaseConverter.write` không thể thay thế hoàn toàn `repository.save`?
+1. Why cannot `CouchbaseDocument` simply be understood as a JSON string?
+2. When persisting `@Id String id`, why might the ID not appear in the JSON body?
+3. How does `@Field("customer_name")` affect both writing data and querying?
+4. When is the `_class` type hint important, and what is the risk of renaming packages or aliases?
+5. Why must custom converters ensure both `write` and `read` directions?
+6. Why cannot `MappingCouchbaseConverter.write` completely replace `repository.save`?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): mapping entity, constructor, `@Field`, JSON types, converter và `@Version`.
-- [`MappingCouchbaseConverter` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): chữ ký `read`/`write` và các điểm mở rộng.
-- [`CouchbaseDocument` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/CouchbaseDocument.html): payload, ID, expiry và phương thức `export`.
-- [Spring Data — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): đăng ký converter và phân biệt chiều đọc/ghi.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping, constructors, `@Field`, JSON types, converters, and `@Version`.
+- [`MappingCouchbaseConverter` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): `read`/`write` signatures and extension points.
+- [`CouchbaseDocument` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/CouchbaseDocument.html): payload, ID, expiry, and the `export` method.
+- [Spring Data — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): registering converters and distinguishing read/write directions.
 
-> Nội dung tập trung vào cơ chế đọc/ghi entity của Spring Data Couchbase. Các lựa chọn riêng về bucket, scope, collection, chỉ mục SQL++, TTL/CAS, giao dịch và API reactive cần được kiểm tra thêm ở tầng truy cập tương ứng.
+> This content focuses on the entity read/write mechanism of Spring Data Couchbase. Specific choices regarding buckets, scopes, collections, SQL++ indexes, TTL/CAS, transactions, and reactive APIs should be verified further at the corresponding access layer.

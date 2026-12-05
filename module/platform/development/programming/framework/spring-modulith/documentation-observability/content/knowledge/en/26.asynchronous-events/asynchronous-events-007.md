@@ -1,26 +1,26 @@
-# Event listener lỗi và trạng thái span
+# Event Listener Failures and Span Status
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong hệ thống Spring Boot chia thành nhiều application module, một sự kiện nghiệp vụ được phát ra ở mô-đun này có thể được xử lý bất đồng bộ tại mô-đun khác. Khi listener gặp lỗi, câu hỏi quan trọng không chỉ là *“Có exception hay không?”* mà còn là:
+In a Spring Boot system split into multiple application modules, a business event emitted in one module can be handled asynchronously in another. When a listener encounters an error, the critical questions go beyond *"Was an exception thrown?"*:
 
-- Giao dịch gốc đã hoàn tất chưa? Dữ liệu nghiệp vụ của listener đã commit hay rollback?
-- Spring Modulith đã ghi nhận lần phát sự kiện cho listener đó ở trạng thái nào? Có thể gửi lại không?
-- Trace có span cho lượt xử lý lỗi không? Span đó ghi `ERROR`, `UNSET` hay không xuất hiện?
-- Context (trace ID, MDC) có đi qua thread bất đồng bộ và còn tồn tại khi retry sau khi khởi động lại ứng dụng không?
+- Did the source transaction finish? Did the listener's business data commit or roll back?
+- In what state did Spring Modulith record the event publication for that listener? Can it be redelivered?
+- Does the trace include a span for the failed attempt? Is that span marked `ERROR`, `UNSET`, or missing altogether?
+- Did context (trace ID, MDC) propagate across the async thread, and does it still exist when retrying after an application restart?
 
-Bài **Event listener lỗi và trạng thái span** thuộc chương **Sự kiện bất đồng bộ** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Học phần dùng Spring Modulith để tài liệu hóa ranh giới application module, xem module graph và quan sát tương tác khi Spring Boot chạy thông qua Actuator, event metrics, tracing và context propagation. Trọng tâm bài này là **xác định chính xác trạng thái lỗi của một listener từ ba nguồn độc lập: event publication registry, transaction và tracing**.
+This lesson, **Event Listener Failures and Span Status**, belongs to the **Asynchronous Events** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. The module uses Spring Modulith to document application module boundaries, inspect the module graph, and observe runtime interactions in Spring Boot via Actuator, event metrics, tracing, and context propagation. The focus here is **accurately determining a listener's failure state from three independent sources: the event publication registry, transactions, and tracing**.
 
-Sau bài học, bạn có thể viết listener ném lại lỗi đúng cách, giải thích một trace thành công có đồng nghĩa với event xử lý xong hay không, truy vết các lượt xử lý/retry và xây dựng kiểm thử có chủ ý cho trường hợp lỗi.
+After this lesson, you will be able to write listeners that rethrow failures properly, explain whether a successful trace implies an event finished processing, trace attempts/retries, and build deliberate failure tests.
 
-## 2. Kịch bản: một sự kiện đi qua hai module
+## 2. Scenario: An Event Crossing Two Modules
 
-Giả sử ứng dụng có hai application module:
+Suppose the application has two application modules:
 
-- `orders`: xác nhận đơn hàng và phát sự kiện `OrderCompleted`.
-- `invoicing`: nhận sự kiện để ghi bản chiếu dữ liệu phục vụ lập hóa đơn.
+- `orders`: confirms an order and emits an `OrderCompleted` event.
+- `invoicing`: receives the event to write a data projection for billing.
 
-Phần xử lý hóa đơn có thể lỗi vì database tạm thời không truy cập được. Đó là lỗi **sau khi** đơn hàng đã được xác nhận, nên không mong rollback giao dịch đặt hàng chỉ vì một listener bất đồng bộ thất bại.
+Invoicing processing might fail because the database is temporarily unreachable. That error happens **after** the order was confirmed, so we do not want to roll back the order transaction merely because an asynchronous listener failed.
 
 ```mermaid
 sequenceDiagram
@@ -30,31 +30,31 @@ sequenceDiagram
     participant A as Async executor
     participant I as invoicing
     participant T as Trace exporter
-    U->>O: Xác nhận đơn hàng
-    O->>R: Ghi publication cho listener
-    O-->>U: Giao dịch gốc commit / HTTP thành công
-    R->>A: Gửi OrderCompleted sau commit
-    A->>I: Chạy @ApplicationModuleListener
-    I->>I: Ghi bản chiếu -> ném exception
-    I-->>R: Lượt xử lý thất bại
-    I-->>T: Span có thông tin lỗi (nếu đã instrument)
-    Note over R,I: Registry giữ publication để phục hồi
-    R->>A: Resubmit theo chính sách
-    A->>I: Xử lý lại cùng eventId
-    I->>I: Lần này thành công
-    I-->>R: Publication hoàn tất
+    U->>O: Confirm order
+    O->>R: Record publication for listener
+    O-->>U: Source transaction commits / HTTP succeeds
+    R->>A: Dispatch OrderCompleted after commit
+    A->>I: Run @ApplicationModuleListener
+    I->>I: Write projection -> throw exception
+    I-->>R: Processing attempt failed
+    I-->>T: Span records error (if instrumented)
+    Note over R,I: Registry retains publication for recovery
+    R->>A: Resubmit per policy
+    A->>I: Reprocess same eventId
+    I->>I: Succeeds this time
+    I-->>R: Publication completed
 ```
 
-Điều kiện then chốt: ứng dụng phải **bật event publication registry với kho lưu trữ bền vững** phù hợp. Riêng `@Async` hoặc `@ApplicationModuleListener` không làm cho sự kiện tự động an toàn sau crash nếu cơ chế lưu publication chưa được cấu hình đúng.
+Key prerequisite: the application must **enable the event publication registry with a suitable durable store**. `@Async` or `@ApplicationModuleListener` alone will not make events crash-safe if publication persistence is not configured properly.
 
-### 2.1. Ví dụ sự kiện và publisher
+### 2.1. Event and Publisher Example
 
 ```java
 package com.example.orders;
 
 import java.util.UUID;
 
-// Payload bất biến, có eventId để nhận diện cùng một sự kiện qua nhiều lần thử.
+// Immutable payload with eventId to identify the same event across retries.
 public record OrderCompleted(UUID eventId, UUID orderId) {}
 ```
 
@@ -69,7 +69,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OrderService {
 
-    private final OrderRepository orders; // Repository do ứng dụng cung cấp
+    private final OrderRepository orders; // Provided by the application
     private final ApplicationEventPublisher events;
 
     public OrderService(OrderRepository orders, ApplicationEventPublisher events) {
@@ -87,108 +87,108 @@ public class OrderService {
 }
 ```
 
-Khi dùng cơ chế transactional event listener mặc định, listener chạy trong pha `AFTER_COMMIT` của transaction gốc. Nếu transaction gốc rollback, không có lượt xử lý sau commit như ở sơ đồ. Mỗi sự kiện có `eventId` riêng và `eventId` **không đổi khi gửi lại**, giúp nhận ra yêu cầu bị xử lý lặp.
+With the default transactional event listener behavior, the listener runs in the `AFTER_COMMIT` phase of the source transaction. If the source transaction rolls back, no post-commit execution occurs as shown in the diagram. Each event has its own `eventId` and that `eventId` **stays unchanged upon redelivery**, enabling duplicate detection.
 
-## 3. Ba trạng thái khác nhau cần quan sát
+## 3. Three Distinct States to Observe
 
-Không nên dùng một trường `status` duy nhất để kết luận tất cả. Các trạng thái trả lời những câu hỏi khác nhau:
+Never use a single `status` field to conclude everything. Each state answers a different question:
 
-| Nguồn | Câu hỏi được trả lời | Giá trị ví dụ |
+| Source | Question Answered | Example Values |
 |---|---|---|
-| Transaction của publisher | Thay đổi đơn hàng ban đầu đã commit chưa? | `COMMITTED`, `ROLLED_BACK` (khái niệm nghiệp vụ) |
-| Transaction của listener | Thay đổi bản chiếu do listener thực hiện đã commit chưa? | `COMMITTED`, `ROLLED_BACK` |
-| Event publication registry | Publication dành cho listener đã hoàn tất hay cần khôi phục? | `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED`… |
-| Trace span | *Lượt thực thi đang quan sát* có được ghi nhận là lỗi không? | OpenTelemetry `UNSET`, `ERROR`, đôi khi `OK` |
+| Publisher's transaction | Did the initial order mutation commit? | `COMMITTED`, `ROLLED_BACK` (business concept) |
+| Listener's transaction | Did the listener's projection mutation commit? | `COMMITTED`, `ROLLED_BACK` |
+| Event publication registry | Is the listener's publication completed or awaiting recovery? | `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED`… |
+| Trace span | Was the *observed execution attempt* recorded as an error? | OpenTelemetry `UNSET`, `ERROR`, occasionally `OK` |
 
-**Điểm dễ nhầm:** `FAILED` trong event registry là trạng thái của một publication; `ERROR` trên span là trạng thái của một **lần thực thi**. Một event có thể có một lượt `ERROR` rồi một lượt xử lý sau `UNSET` và cuối cùng publication trở thành `COMPLETED`. Hai lượt có thể thuộc hai trace khác nhau.
+**Common pitfall:** `FAILED` in the event registry is a publication's state; `ERROR` on a span is the state of **one execution attempt**. An event can have one `ERROR` attempt followed by an `UNSET` retry attempt, after which the publication becomes `COMPLETED`. The two attempts may belong to two separate traces.
 
-### 3.1. Vòng đời publication theo phiên bản Spring Modulith
+### 3.1. Publication Lifecycle Across Spring Modulith Versions
 
-Từ **Spring Modulith 2.0**, event publication có vòng đời tường minh:
+Starting with **Spring Modulith 2.0**, event publications follow an explicit lifecycle:
 
 ```mermaid
 flowchart TD
     P[PUBLISHED] --> X[PROCESSING]
-    X -->|Listener hoàn tất| C[COMPLETED]
-    X -->|Listener ném lỗi| F[FAILED]
+    X -->|Listener succeeds| C[COMPLETED]
+    X -->|Listener throws| F[FAILED]
     F -->|Resubmit| R[RESUBMITTED]
     R --> X
-    X -->|Bị treo / crash / stale| F
+    X -->|Hung / crash / stale| F
 ```
 
-Từ **Spring Modulith 2.2**, có thêm `ABANDONED` khi chính sách quyết định ngừng gửi lại một publication lỗi. Với Spring Modulith **1.x**, tài liệu và API chú trọng phân biệt *completed* với *incomplete*; không áp dụng máy móc các enum trạng thái 2.x cho phiên bản 1.x.
+From **Spring Modulith 2.2** onward, `ABANDONED` was added when a policy decides to stop retrying a failed publication. In Spring Modulith **1.x**, documentation and APIs focus on distinguishing *completed* from *incomplete*; do not mechanically apply 2.x status enums to 1.x.
 
-Cần chú ý ba trường hợp:
+Watch three scenarios carefully:
 
-1. **Listener ném exception:** publication có thể chuyển sang `FAILED` (2.x); bản ghi lỗi được giữ để phục hồi theo chính sách.
-2. **Process chết giữa lượt chạy:** không nhất thiết có span hoàn chỉnh hoặc exception được bắt. Publication có thể mắc ở `PROCESSING`; phiên bản 2.x có cơ chế đánh dấu stale khi được cấu hình.
-3. **Listener hoàn tất thành công:** publication trở thành `COMPLETED`, hoặc bị xóa/chuyển sang archive tùy completion mode. Không thấy bản ghi ở bảng “chưa hoàn tất” không đủ để kết luận thành công nếu chưa biết cấu hình lưu trữ.
+1. **Listener throws an exception:** the publication can transition to `FAILED` (2.x); the failure record is retained for policy-based recovery.
+2. **Process crashes mid-run:** there may be no finished span or caught exception. The publication can get stuck in `PROCESSING`; 2.x provides a staleness monitor when configured.
+3. **Listener finishes successfully:** the publication becomes `COMPLETED`, or is deleted/archived depending on the completion mode. Not seeing a row in an "incomplete" table is insufficient proof of completion without knowing the storage configuration.
 
-Event Publication Registry theo dõi publication **cho từng listener đích**. Một event được hai listener tiêu thụ có thể có một publication `COMPLETED` và một publication `FAILED`.
+The Event Publication Registry tracks publications **per target listener**. One event consumed by two listeners can have one `COMPLETED` publication and one `FAILED` publication.
 
-### 3.2. Trạng thái của một span OpenTelemetry
+### 3.2. OpenTelemetry Span Status
 
-Một span đại diện cho thao tác có mốc bắt đầu/kết thúc, trace ID, span ID và thuộc tính. Với OpenTelemetry:
+A span represents an operation with start/end timestamps, trace ID, span ID, and attributes. In OpenTelemetry:
 
-| Trạng thái | Ý nghĩa | Diễn giải |
+| Status | Meaning | Interpretation |
 |---|---|---|
-| `UNSET` | Chưa đặt trạng thái tường minh | Thường là kết quả bình thường của thao tác hoàn tất, **không có nghĩa chưa chạy** |
-| `ERROR` | Thao tác được ghi nhận lỗi | Phải có instrumentation báo lỗi cho span tương ứng |
-| `OK` | Thành công được đặt tường minh | Không phải mọi instrumentation đều đặt `OK`; việc không có `OK` không chứng minh thất bại |
+| `UNSET` | No explicit status set | Usually the normal outcome of a completed operation; **does not mean it did not run** |
+| `ERROR` | Operation recorded an error | Requires instrumentation reporting the error to the span |
+| `OK` | Success explicitly set | Not all instrumentation sets `OK`; absence of `OK` does not prove failure |
 
-**Một exception không tự động biến mọi span thành `ERROR`.** Hành vi phụ thuộc phạm vi instrumentation, exception có được quan sát hay bị bắt nuốt, và việc exporter/bridge chuyển dữ liệu sang backend. Với Micrometer Observation, gọi `observation.error(ex)` là cách rõ ràng để báo lỗi cho vòng đời Observation, sau đó `stop()` để kết thúc. Trong một số hệ thống, instrumentation tự nhận biết exception thoát khỏi method; cần kiểm tra thay vì suy đoán.
+**An exception does not automatically turn every span into `ERROR`.** Behavior depends on instrumentation scope, whether the exception was observed or swallowed, and how the exporter/bridge forwards data to the backend. With Micrometer Observation, calling `observation.error(ex)` explicitly signals an error in the Observation lifecycle before calling `stop()`. In some setups, instrumentation automatically detects uncaught exceptions leaving a method; verify rather than guessing.
 
-Span `ERROR` cũng không đồng nghĩa HTTP request ban đầu lỗi: nếu HTTP đã trả 200 trước khi listener bất đồng bộ thất bại thì có thể **HTTP span bình thường** nhưng **listener span lỗi**.
+An `ERROR` span also does not mean the initial HTTP request failed: if HTTP already returned 200 before the async listener failed, you can have a **normal HTTP span** paired with an **`ERROR` listener span**.
 
-## 4. Thiết lập Spring Modulith và observability
+## 4. Setting Up Spring Modulith and Observability
 
-### 4.1. Các thành phần cần có
+### 4.1. Required Components
 
-Đối với ứng dụng Spring Boot dùng Spring Modulith, nhóm phụ thuộc có thể gồm:
+For a Spring Boot application using Spring Modulith, typical dependencies include:
 
-| Mục đích | Dependency/điều kiện |
+| Purpose | Dependency / Requirement |
 |---|---|
-| Cấu trúc module và event | `spring-modulith-starter-core` |
-| Publication bền vững | Chọn starter tương ứng như `spring-modulith-starter-jdbc` hoặc `spring-modulith-starter-jpa` và cấu hình database |
-| Module graph tại runtime + observability | `spring-modulith-starter-insight`; hoặc `spring-modulith-actuator` và `spring-modulith-observability-core` |
-| Micrometer & monitoring | Spring Boot Actuator, Micrometer Tracing bridge (OpenTelemetry hoặc Brave), exporter tương ứng |
-| Qua ranh giới thread | Micrometer Context Propagation và `TaskDecorator` cho executor đã chọn |
-| Kiểm thử | `spring-modulith-starter-test`, Spring Test, một tracing/test registry phù hợp |
+| Module structure and events | `spring-modulith-starter-core` |
+| Durable publications | Choose matching starter such as `spring-modulith-starter-jdbc` or `spring-modulith-starter-jpa` and configure a database |
+| Runtime module graph + observability | `spring-modulith-starter-insight`; or `spring-modulith-actuator` and `spring-modulith-observability-core` |
+| Micrometer & monitoring | Spring Boot Actuator, Micrometer Tracing bridge (OpenTelemetry or Brave), matching exporter |
+| Across thread boundaries | Micrometer Context Propagation and a `TaskDecorator` on the chosen executor |
+| Testing | `spring-modulith-starter-test`, Spring Test, and an appropriate tracing/test registry |
 
-Chọn **các phiên bản tương thích với Spring Boot** theo BOM được sử dụng; không trộn các phiên bản 1.x và 2.x tùy ý. Ví dụ cấu hình ở phần sau mô tả API có trong Spring Framework 6.1+ và Spring Modulith 2.x; với stack cũ hơn, cần điều chỉnh theo API của phiên bản thực tế.
+Select **Spring Boot–compatible versions** from your BOM; do not mix 1.x and 2.x artifacts arbitrarily. Configuration examples below reflect APIs available in Spring Framework 6.1+ and Spring Modulith 2.x; on older stacks, adjust for your actual version's APIs.
 
-Nếu chưa có tracing bridge, `ObservationRegistry` vẫn có thể hoạt động và tạo metric, nhưng không bảo đảm xuất hiện span ở Zipkin/Tempo/Jaeger. Nếu thiếu event registry bền vững, không có bằng chứng đáng tin cậy rằng event lỗi còn có thể phục hồi sau restart.
+Without a tracing bridge, `ObservationRegistry` can still operate and emit metrics, yet spans are not guaranteed to appear in Zipkin/Tempo/Jaeger. Without a durable event registry, there is no reliable guarantee that failed events can recover across restarts.
 
-### 4.2. Đọc module graph và metric
+### 4.2. Reading the Module Graph and Metrics
 
-Spring Modulith Insight/Actuator có thể cung cấp `GET /actuator/modulith` để xem module và dependencies. Loại phụ thuộc `EVENT_LISTENER` chỉ ra tương tác kiến trúc qua sự kiện; nó **không thể hiện trạng thái thành công của từng event**.
+Spring Modulith Insight/Actuator can expose `GET /actuator/modulith` to inspect modules and dependencies. The `EVENT_LISTENER` dependency type indicates architectural interaction via events; it **does not show the success state of individual events**.
 
-Khi bật observability, Spring Modulith có thể phát span cho lời gọi đi qua module API; module entry span thường có những key như:
+When observability is enabled, Spring Modulith can emit spans for calls crossing module APIs; module entry spans typically carry keys such as:
 
 - `module.identifier`
 - `module.name`
 - `module.method`
-- `module.invocation-type` (ví dụ `event listener`)
+- `module.invocation-type` (for example `event listener`)
 
-Metric `module.events.published` và các metric dạng `module.events.published.<module>.<event-type>` đếm **lượt phát sự kiện**. Chúng không phải là counter của listener thành công. Muốn theo dõi tỷ lệ thất bại, thời gian xử lý hay hàng đợi chưa hoàn tất cần thêm Observation/metric cho lượt xử lý và theo dõi event registry.
+The `module.events.published` metric and `module.events.published.<module>.<event-type>` metrics count **event publications**. They are not counters of successful listeners. To track failure rates, processing duration, or incomplete queues, add processing Observations/metrics and monitor the event registry.
 
-Actuator phải được cho phép expose theo cấu hình Spring Boot và được bảo vệ quyền truy cập phù hợp; không coi một endpoint quản trị là endpoint công khai bắt buộc.
+Actuator exposure must be configured via Spring Boot settings and protected with appropriate access controls; never treat an administrative endpoint as public by default.
 
-## 5. Cài đặt listener có instrumentation lỗi
+## 5. Implementing a Listener with Failure Instrumentation
 
-### 5.1. `@ApplicationModuleListener` hoạt động như thế nào?
+### 5.1. How Does `@ApplicationModuleListener` Work?
 
-Annotation `org.springframework.modulith.events.ApplicationModuleListener` kết hợp cách tiếp cận:
+The `org.springframework.modulith.events.ApplicationModuleListener` annotation combines:
 
-- `@TransactionalEventListener`: xử lý sự kiện ở pha sau commit theo mặc định.
-- `@Async`: đưa việc xử lý sang executor khác.
-- `@Transactional(propagation = REQUIRES_NEW)`: mỗi lượt xử lý có transaction độc lập.
+- `@TransactionalEventListener`: processes the event in the post-commit phase by default.
+- `@Async`: dispatches processing onto another executor.
+- `@Transactional(propagation = REQUIRES_NEW)`: gives each attempt an independent transaction.
 
-Điều này tách vòng đời xử lý của `invoicing` ra khỏi transaction của `orders`. Transaction gốc thành công **không bảo đảm** listener sẽ thành công sau đó.
+This decouples `invoicing`'s execution lifecycle from `orders`'s transaction. The source transaction succeeding **does not guarantee** the listener will succeed afterward.
 
-### 5.2. Mẫu listener ghi nhận exception và ném lại
+### 5.2. Listener Pattern Recording and Rethrowing Exceptions
 
-Ví dụ dùng Java 17+, Spring Boot, Micrometer Observation và Spring Modulith. Giả định ứng dụng có `InvoiceProjectionService` và đã cấu hình `ObservationRegistry` cùng tracing handler phù hợp:
+Example using Java 17+, Spring Boot, Micrometer Observation, and Spring Modulith. Assumes the application provides `InvoiceProjectionService` and has configured `ObservationRegistry` with a suitable tracing handler:
 
 ```java
 package com.example.invoicing;
@@ -225,8 +225,8 @@ public class InvoiceEventListener {
                               observationRegistry)
             .lowCardinalityKeyValue("listener", "invoice-projection")
             .lowCardinalityKeyValue("event.type", "OrderCompleted")
-            // eventId có giá trị riêng cho từng event: chỉ log/tracing,
-            // không đưa làm low-cardinality tag của metric.
+            // eventId is unique per event: logs/tracing only,
+            // do not add as a low-cardinality metric tag.
             .start();
 
         try (Observation.Scope ignored = observation.openScope()) {
@@ -234,12 +234,12 @@ public class InvoiceEventListener {
             log.info("Invoice projection applied, eventId={}", event.eventId());
 
         } catch (RuntimeException ex) {
-            // Báo lỗi cho Micrometer; tracing handler có thể đặt span ERROR.
+            // Signal error to Micrometer; tracing handler may set span ERROR.
             observation.error(ex);
             log.error("Invoice projection failed, eventId={}",
                       event.eventId(), ex);
 
-            // BẮT BUỘC cho cơ chế registry thấy lượt xử lý thất bại.
+            // REQUIRED so the registry observes the processing attempt failed.
             throw ex;
 
         } finally {
@@ -249,13 +249,13 @@ public class InvoiceEventListener {
 }
 ```
 
-**Phạm vi ví dụ:** Observation thủ công đo **thân method `on(…)`**. Transaction interceptor của `@ApplicationModuleListener` có thể commit sau khi body của method trả về; nếu commit thất bại ở lớp transaction phía ngoài, custom span ở đây có thể đã kết thúc mà chưa thấy lỗi commit. Tương tự, lỗi xảy ra trước khi method được gọi (deserialize/dispatch/executor) không nằm trong span này. Khi cần định nghĩa “listener thành công” bao gồm cả commit, hãy quan sát transaction/registry và instrument ở ranh giới bao trùm transaction phù hợp với thứ tự AOP advisor.
+**Scope of the example:** The manual `Observation` measures **the body of `on(…)`**. `@ApplicationModuleListener`'s transaction interceptor may commit after the method body returns; if commit fails in the outer transaction layer, the custom span here may already have stopped without seeing the commit failure. Likewise, failures before the method is entered (deserialization/dispatch/executor) fall outside this span. When defining "listener success" to include commit, monitor transactions/registry and instrument at a boundary wrapping the transaction according to AOP advisor ordering.
 
-Với `spring-modulith-observability-core`, có thể đã tồn tại module entry span; custom span chỉ nên thêm khi thật sự cần thời gian và thông tin của công đoạn cụ thể. Có thể giữ span module entry làm span cha của custom span nếu tracing context hiện hành được đưa vào đúng luồng.
+With `spring-modulith-observability-core`, a module entry span may already exist; add a custom span only when you truly need timing and attributes for a specific sub-step. The module entry span can serve as the custom span's parent when current tracing context flows properly into the thread.
 
-### 5.3. Tránh nuốt lỗi
+### 5.3. Avoid Swallowing Exceptions
 
-Đoạn sau là một lỗi thiết kế:
+The following is a design bug:
 
 ```java
 @ApplicationModuleListener
@@ -264,18 +264,18 @@ public void on(OrderCompleted event) {
         projections.applyOnce(event.eventId(), event.orderId());
     } catch (Exception ex) {
         log.error("Cannot process {}", event.eventId(), ex);
-        // Không ném lại: framework có thể coi listener xử lý thành công.
+        // Not rethrown: framework may treat listener as succeeded.
     }
 }
 ```
 
-Kết quả nguy hiểm: log chứa lỗi nhưng method trả về bình thường; registry có thể đánh dấu `COMPLETED`, còn publication không được chọn để retry. Nếu phía application tự đặt span `ERROR` nhưng nuốt exception, càng có khả năng xuất hiện **span lỗi + registry hoàn tất**. Mối quan hệ giữa các tín hiệu phải được hiểu theo phạm vi của chúng, không suy ra trạng thái này từ trạng thái kia.
+Dangerous outcome: logs contain an error yet the method returns normally; the registry may mark `COMPLETED`, and the publication will not be eligible for retry. If application code sets span `ERROR` yet swallows the exception, you are even more likely to end up with an **`ERROR` span + completed registry**. Relationships among signals must be interpreted within each signal's own scope, never inferring one state from another.
 
-Nếu lỗi đã được khắc phục ngay trong method bằng fallback thực sự và nghiệp vụ **được chấp nhận là hoàn tất**, việc không ném lại có thể đúng; cần chủ động thiết kế rõ điều kiện thành công, phân biệt lỗi tạm thời với tình huống nghiệp vụ từ chối có chủ đích.
+If an error is truly resolved inside the method by a real fallback and the business outcome **is legitimately considered complete**, not rethrowing may be valid; explicitly define completion criteria and distinguish transient errors from intentional business rejections.
 
-### 5.4. Bảo đảm xử lý lặp an toàn
+### 5.4. Ensuring Safe Reprocessing
 
-Retry thường có thể gọi lại cùng event nhiều lần. Áp dụng **idempotency** trong cùng transaction với tác động nghiệp vụ:
+Retries can invoke the same event multiple times. Enforce **idempotency** inside the same transaction as the business mutation:
 
 ```java
 @Service
@@ -291,10 +291,10 @@ public class InvoiceProjectionService {
         this.invoices = invoices;
     }
 
-    // Được gọi trong transaction REQUIRES_NEW của @ApplicationModuleListener.
+    // Invoked inside @ApplicationModuleListener's REQUIRES_NEW transaction.
     public void applyOnce(UUID eventId, UUID orderId) {
         if (processedEvents.existsByEventId(eventId)) {
-            return; // Retry trùng: không áp dụng nghiệp vụ lần nữa.
+            return; // Duplicate retry: do not apply business logic again.
         }
 
         invoices.upsertFromOrder(orderId);
@@ -303,19 +303,19 @@ public class InvoiceProjectionService {
 }
 ```
 
-Repository và entity `ProcessedEvent` ở đây là thành phần tự xây dựng; database cần **unique constraint** trên `eventId` để tránh hai lượt xử lý đồng thời vượt qua kiểm tra `exists`. Việc ghi “đã xử lý” và cập nhật projection cần nằm trong cùng một transaction. Đối với tác động ngoài database (gửi email, gọi hệ thống thanh toán), cần cơ chế chống trùng ở phía đích, inbox/outbox hoặc idempotency key thích hợp.
+The `ProcessedEvent` entity and repositories here are application-defined components; the database needs a **unique constraint** on `eventId` to prevent two concurrent executions from both passing the `exists` check. Recording "processed" and updating the projection must live in the same transaction. For external non-database side effects (sending emails, calling payment systems), use target-side deduplication, inbox/outbox patterns, or an appropriate idempotency key.
 
-## 6. Propagate trace context qua `@Async`
+## 6. Propagating Trace Context Across `@Async`
 
-### 6.1. Vì sao listener mất trace cha?
+### 6.1. Why Do Listeners Lose the Parent Trace?
 
-Thread xử lý HTTP request thường có trace/span hiện hành trong ThreadLocal. Khi `@Async` đưa listener vào pool khác, context không tự xuất hiện trên worker thread nếu executor không được cấu hình. Hậu quả:
+The HTTP request thread typically holds the current trace/span in `ThreadLocal`. When `@Async` moves the listener onto another pool, context does not automatically appear on the worker thread unless the executor is configured. Consequences:
 
-- Listener tạo ra **root span** mới hoặc không có trace context, khó ghép với request gốc.
-- Log của listener thiếu `traceId`/`spanId` do MDC không được đưa qua thread.
-- Span lỗi của listener vẫn có thể tồn tại, nhưng không nằm trong trace của thao tác phát sự kiện.
+- The listener creates a new **root span** or lacks trace context, making it hard to attach to the original request.
+- Listener logs lack `traceId`/`spanId` because MDC was not transferred across threads.
+- The listener's error span may still exist, yet sit outside the publishing operation's trace.
 
-Spring Framework 6.1+ cung cấp `ContextPropagatingTaskDecorator` hỗ trợ việc mang Observation/ThreadLocal logging context vào task. Ví dụ cấu hình một executor được Spring `@Async` sử dụng:
+Spring Framework 6.1+ provides `ContextPropagatingTaskDecorator` to carry Observation/ThreadLocal logging context into tasks. Example configuring an executor used by Spring `@Async`:
 
 ```java
 package com.example.config;
@@ -345,13 +345,13 @@ public class AsyncEventConfiguration {
 }
 ```
 
-Cần xác minh **executor thực tế** mà `@ApplicationModuleListener` đang dùng; nếu dự án khai báo nhiều executor hoặc có `AsyncConfigurer`, bean tên `taskExecutor` có thể không phải executor được chọn. Context propagation cũng cần các context accessor tương ứng được đăng ký và Micrometer Context Propagation có mặt trên classpath.
+Verify the **actual executor** used by `@ApplicationModuleListener`; if the project declares multiple executors or an `AsyncConfigurer`, a bean named `taskExecutor` might not be the one chosen. Context propagation also requires matching context accessors registered and Micrometer Context Propagation on the classpath.
 
-**Giới hạn:** decorator chụp context khi task được submit; nếu event được gửi lại nhiều giờ sau hoặc sau khi ứng dụng restart, trace context gốc trong bộ nhớ không còn. Khi đó tạo trace mới cho lượt retry và dùng `eventId` trong log/span attribute để nối các lần thực thi. Không hứa hẹn một trace liên tục xuyên qua crash/restart.
+**Limitation:** the decorator snapshots context when the task is submitted; if an event is redelivered hours later or after an application restart, the original in-memory trace context is gone. At that point, start a new trace for the retry and use `eventId` in logs/span attributes to link executions. Never promise a single continuous trace across a crash/restart.
 
-### 6.2. Minh họa trace có lỗi rồi retry
+### 6.2. Illustrating a Failed Trace Followed by Retry
 
-Ví dụ hai lượt xử lý cùng `eventId=ev-42`:
+Example of two attempts for the same `eventId=ev-42`:
 
 ```text
 traceId = T-100
@@ -360,26 +360,26 @@ traceId = T-100
       exception.type=DataAccessResourceFailureException
       eventId=ev-42
 
-[event publication: FAILED; lần xử lý 1]
+[event publication: FAILED; attempt 1]
 
-traceId = T-900   // lượt retry sau khi khôi phục, có trace mới
+traceId = T-900   // retry attempt after recovery, with a new trace
   invoicing.order-completed.process  status=UNSET
     eventId=ev-42
 
-[event publication: COMPLETED; lần xử lý 2]
+[event publication: COMPLETED; attempt 2]
 ```
 
-Đây là **dữ liệu mô phỏng**, không phải định dạng xuất mặc định của tracing backend. Trên giao diện quan sát, span thành công có thể hiển thị “success”, “unset” hoặc không có nhãn status. Không nên lấy việc mọi span đều “OK” làm yêu cầu nghiệm thu.
+This is **simulated data**, not a default export format of any tracing backend. In UI backends, a successful span may appear as "success," "unset," or carry no status label. Do not require every span to display `OK` as an acceptance criterion.
 
-Nếu cần làm rõ liên hệ giữa các trace, dùng `eventId`/`publicationId` trong structured log và span attribute (high cardinality) theo chính sách bảo mật và giới hạn lưu trữ; **không** dùng từng `eventId` làm nhãn của counter/timer.
+When you need to clarify relationships across traces, put `eventId`/`publicationId` in structured logs and span attributes (high cardinality) under security and storage limits; **never** use individual `eventId`s as counter/timer tags.
 
-## 7. Retry publication và ý nghĩa đối với span
+## 7. Publication Retries and What They Mean for Spans
 
-### 7.1. Hai cơ chế có vai trò khác nhau
+### 7.1. Two Mechanisms with Different Roles
 
-**Event Publication Registry** lưu trạng thái để còn có thể gửi lại cho listener. **Trace exporter** thu thập bằng chứng cho từng lượt thực thi. Việc lưu được một span `ERROR` không làm event tự retry; ngược lại registry có thể retry thành công ngay cả khi tracing sampling không xuất span nào.
+The **Event Publication Registry** stores state so events can be redelivered to listeners. The **trace exporter** collects evidence for each execution attempt. Storing an `ERROR` span does not trigger a retry; conversely, the registry can retry successfully even when trace sampling drops spans.
 
-Trong Spring Modulith 2.x, ví dụ thao tác resubmit thủ công các publication `FAILED`:
+In Spring Modulith 2.x, example of manually resubmitting `FAILED` publications:
 
 ```java
 import java.time.Duration;
@@ -396,7 +396,7 @@ public class FailedEventRecovery {
         this.failed = failed;
     }
 
-    // Gọi từ công cụ vận hành / job có kiểm soát và phân quyền.
+    // Invoked from a controlled, authorized ops tool or scheduled job.
     public void resubmitEligible() {
         failed.resubmit(
             ResubmissionOptions.defaults()
@@ -408,37 +408,37 @@ public class FailedEventRecovery {
 }
 ```
 
-API `FailedEventPublications` và `ResubmissionOptions` được đưa vào Spring Modulith 2.0. Với Spring Modulith 1.x, dùng API `IncompleteEventPublications` và các overload phù hợp version. Không coi lệnh này là “retry đúng một lần”: mỗi lần resubmit có thể phát sinh execution khác và vẫn có thể gặp lỗi.
+The `FailedEventPublications` and `ResubmissionOptions` APIs were introduced in Spring Modulith 2.0. On Spring Modulith 1.x, use `IncompleteEventPublications` and its version-appropriate overloads. Do not treat this call as "retry at most once": each resubmission creates another execution and can still fail.
 
-Có thể bật:
+You can enable:
 
 ```properties
 spring.modulith.events.republish-outstanding-events-on-restart=true
 ```
 
-Nhưng **mặc định là `false`**. Tự động phát lại khi restart thường không phù hợp nếu nhiều instance đang cùng chạy: một instance có thể vẫn đang xử lý publication mà instance kia muốn gửi lại. Hãy xây dựng chính sách chọn publication đủ cũ, giới hạn số việc chạy đồng thời và kiểm tra tính idempotent.
+However, **the default is `false`**. Automatic republishing on restart is often unsafe in multi-instance deployments: one instance may still be processing a publication that another restarting instance tries to resend. Build a policy selecting sufficiently aged publications, capping concurrency, and enforcing idempotency.
 
-Đối với Spring Modulith 2.x, staleness monitor có thể đánh dấu `PUBLISHED`/`PROCESSING`/`RESUBMITTED` quá hạn thành `FAILED` nếu cấu hình duration khác 0. Với phiên bản 2.2+, một số publication có thể trở thành `ABANDONED` theo chính sách. Không đặt thời gian stale ngắn hơn thời gian xử lý hợp lệ của listener.
+In Spring Modulith 2.x, the staleness monitor can mark overdue `PUBLISHED`/`PROCESSING`/`RESUBMITTED` records as `FAILED` if configured with a non-zero duration. In 2.2+, publications can become `ABANDONED` per policy. Never set the staleness threshold shorter than a valid listener's normal processing duration.
 
-### 7.2. Lỗi có thể xuất hiện ở nhiều điểm
+### 7.2. Failures Can Occur at Many Points
 
-| Điểm xảy ra lỗi | Registry | Span thường quan sát được | Việc cần làm |
+| Failure Point | Registry | Typical Observed Span | Action Needed |
 |---|---|---|---|
-| Publisher rollback trước commit | Không có lượt sau commit tương ứng | HTTP/publisher span có thể báo lỗi | Kiểm tra transaction gốc |
-| Listener ném exception trong body | Publication lỗi/chưa hoàn tất | Span listener `ERROR` nếu được ghi nhận đúng | Giữ exception, chuẩn bị retry |
-| Listener nuốt exception | Có thể `COMPLETED` dù nghiệp vụ chưa xong | Có thể `ERROR` hoặc `UNSET` | Sửa ngữ nghĩa thành công/lỗi |
-| Commit transaction của listener thất bại | Publication vẫn có thể chưa hoàn tất | Span custom bao quanh *method body* có thể đã kết thúc bình thường | Quan sát transaction + registry |
-| Process chết trước khi span kết thúc | Publication có thể dở dang/stale | Span có thể không xuất hiện | Kiểm tra stale/khôi phục sau crash |
-| Retry thành công | `COMPLETED` hoặc được lưu theo completion mode | Một lượt span mới, thường `UNSET` | Kiểm tra idempotency và lịch sử retry |
-| Không có trace do sampling/exporter | Registry vẫn ghi nhận trạng thái | Không thấy span | Kiểm tra cấu hình sampling/exporter |
+| Publisher rolls back before commit | No post-commit attempt exists | HTTP/publisher span may show error | Inspect source transaction |
+| Listener throws exception in body | Publication failed/incomplete | Listener span `ERROR` if recorded properly | Rethrow exception, prepare retry |
+| Listener swallows exception | May mark `COMPLETED` despite unfinished work | May show `ERROR` or `UNSET` | Fix success/failure semantics |
+| Listener transaction commit fails | Publication may stay incomplete | Custom span around *method body* may have finished normally | Observe transaction + registry |
+| Process crashes before span finishes | Publication left dangling/stale | Span may be missing | Check staleness/post-crash recovery |
+| Retry succeeds | `COMPLETED` or handled per completion mode | New span, typically `UNSET` | Verify idempotency and retry history |
+| Span dropped by sampling/exporter | Registry still records state | No span visible | Check sampling/exporter config |
 
-Đặc biệt, khi listener chỉ là một method trong transaction advice, *thành công của thân method* không chắc là *thành công của commit*. Đừng chỉ đo thời gian đến lúc method return để kết luận toàn bộ event đã hoàn tất.
+Especially when a listener is just a method wrapped by transaction advice, *method body success* does not guarantee *commit success*. Never measure only until method return and conclude the whole event completed.
 
-## 8. Quan sát lỗi bằng log, metrics và span
+## 8. Observing Failures with Logs, Metrics, and Spans
 
-### 8.1. Mã định danh và phân loại dữ liệu
+### 8.1. Identifiers and Data Classification
 
-Log cấu trúc nên chứa:
+Structured logs should include:
 
 ```json
 {
@@ -454,41 +454,41 @@ Log cấu trúc nên chứa:
 }
 ```
 
-Dữ liệu chỉ là ví dụ. `attempt` cần lấy từ registry hoặc ứng dụng quản lý thử lại; không tự suy từ số thứ tự log nếu có nhiều instance.
+These values are illustrative. `attempt` should come from the registry or retry manager; do not infer it from local log counts across multiple instances.
 
-| Giá trị | Phù hợp làm metric tag? | Vị trí phù hợp |
+| Value | Suitable as Metric Tag? | Appropriate Location |
 |---|---|---|
-| `module`, `listener`, `eventType` | Có, nếu tập giá trị được kiểm soát | Low-cardinality metric tags/span attributes |
-| `outcome=success|error` | Có | Metric tag/structured log |
-| `exceptionType` | Có điều kiện (loại exception hữu hạn) | Metric tag, span/log |
-| `eventId`, `orderId` | Không | Structured log / trace attribute có kiểm soát |
-| `traceId`, `spanId` | Không | Log correlation / tracing |
-| Nội dung payload đầy đủ | Không | Chỉ khi đã che dữ liệu nhạy cảm và có mục đích rõ ràng |
+| `module`, `listener`, `eventType` | Yes, if value set is bounded | Low-cardinality metric tags/span attributes |
+| `outcome=success|error` | Yes | Metric tag / structured log |
+| `exceptionType` | Conditionally (bounded exception types) | Metric tag, span/log |
+| `eventId`, `orderId` | No | Structured log / controlled trace attribute |
+| `traceId`, `spanId` | No | Log correlation / tracing |
+| Full payload contents | No | Only when scrubbed of sensitive data for a clear purpose |
 
-### 8.2. Những chỉ số vận hành hữu ích
+### 8.2. Useful Operational Indicators
 
-- **Tốc độ phát event:** `module.events.published` từ Spring Modulith; metric này tự nó chưa nói listener xử lý thành công.
-- **Thời gian xử lý listener:** timer từ Observation `invoicing.order-completed.process` nếu đăng ký meter ObservationHandler phù hợp.
-- **Tỷ lệ xử lý lỗi:** đếm số lượt `outcome=error` trên tổng lượt xử lý, hoặc metric `error` do Micrometer Observation tạo.
-- **Tồn đọng registry:** số publication đang `FAILED` hoặc chưa hoàn tất, tuổi của publication cũ nhất, số lần xử lý lặp.
-- **Độ trễ nghiệp vụ:** thời gian từ khi event được phát đến lúc publication `COMPLETED`, tính từ persisted timestamps nếu có.
-- **Tỷ lệ trace bị thiếu:** kiểm tra sampling và lỗi exporter trước khi dùng số trace để kết luận tổng event.
+- **Event publication rate:** `module.events.published` from Spring Modulith; on its own, this does not tell you listeners succeeded.
+- **Listener processing time:** timer from the `invoicing.order-completed.process` Observation when a suitable meter `ObservationHandler` is registered.
+- **Processing failure ratio:** ratio of `outcome=error` attempts over total attempts, or `error`-tagged metrics emitted by Micrometer Observation.
+- **Registry backlog:** count of `FAILED` or incomplete publications, age of oldest publication, and repeat processing counts.
+- **Business latency:** time from event publication to `COMPLETED` publication, computed from persisted timestamps if available.
+- **Missing trace rate:** verify sampling and exporter errors before using trace counts to estimate event totals.
 
-Trong Micrometer, `DefaultMeterObservationHandler` có thể tạo timer gắn tag `error` dựa trên `observation.error(ex)`. Khi đặt alert, ghép metric lỗi với tồn đọng registry để phân biệt một lỗi được phục hồi nhanh với sự cố kéo dài.
+In Micrometer, `DefaultMeterObservationHandler` can produce timers tagged with `error` based on `observation.error(ex)`. When alerting, pair error metrics with registry backlog to distinguish a quickly recovered glitch from a sustained outage.
 
-### 8.3. Đọc trace để kiểm chứng ranh giới mô-đun
+### 8.3. Reading Traces to Verify Module Boundaries
 
-Khi mở trace, tìm module entry span có `module.invocation-type=event listener`, xác định mô-đun phát và mô-đun nhận. Đối chiếu với module graph của Spring Modulith: graph cho biết **phụ thuộc ở mức kiến trúc** còn trace cho biết **đường thực thi thực tế**.
+When opening a trace, look for a module entry span with `module.invocation-type=event listener`, identifying the publishing and receiving modules. Cross-check against Spring Modulith's module graph: the graph states **architectural dependencies**, while traces show **actual runtime execution paths**.
 
-Nếu thấy span listener mang tên mô-đun sai hoặc thiếu module identifier, kiểm tra phạm vi package được Spring Modulith nhận diện là application module, việc instrument method có qua Spring proxy hay không, và cấu hình observability. Nếu span xuất hiện nhưng không nối với HTTP span, kiểm tra executor/task decorator và thời điểm context được submit.
+If a listener span carries the wrong module name or lacks a module identifier, check the package scope Spring Modulith recognizes as an application module, whether the method call goes through a Spring proxy, and observability configuration. If the span exists but does not connect to the HTTP span, check the executor/task decorator and when context was submitted.
 
-## 9. Kiểm thử có chủ đích các trạng thái lỗi
+## 9. Deliberately Testing Failure States
 
-Các bài test chỉ assert “đã publish sự kiện” chưa chứng minh được listener thất bại đã được giữ lại hoặc span đã được đặt `ERROR`. Cần kiểm thử từng lớp:
+Tests that merely assert "event was published" do not prove failed listeners were retained or spans were marked `ERROR`. Test each layer:
 
-### 9.1. Kiểm thử đơn vị: listener không nuốt exception
+### 9.1. Unit Test: Listener Does Not Swallow Exceptions
 
-Đây là một kiểm thử logic đơn giản, không chạy AOP/async/registry:
+This is a simple logic test, without AOP/async/registry running:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -522,97 +522,97 @@ class InvoiceEventListenerTest {
 }
 ```
 
-Nếu test này vẫn pass sau khi listener bắt lỗi rồi bỏ qua, test đang có vấn đề; mục tiêu là chứng minh exception đi ra khỏi method. `ObservationRegistry.create()` chưa có tracing handler nên **không kiểm tra được span status**.
+If this test still passes when the listener catches and ignores the error, the test is broken; its purpose is proving the exception escapes the method. `ObservationRegistry.create()` has no tracing handler attached, so **it cannot verify span status**.
 
-### 9.2. Kiểm thử tích hợp: publication thất bại rồi phục hồi
+### 9.2. Integration Test: Publication Fails Then Recovers
 
-Dùng `@ApplicationModuleTest` hoặc `@SpringBootTest` với một registry repository thực/embedded phù hợp, service giả lập có thể ép lỗi lần đầu và thành công lần thứ hai.
+Use `@ApplicationModuleTest` or `@SpringBootTest` with a real/embedded registry repository and a service stub configured to fail on the first attempt and succeed on the second.
 
-1. Gọi publisher qua một Spring bean đã được proxy bằng `@Transactional`. Transaction phải **commit thật**; test mặc định rollback có thể khiến `@TransactionalEventListener` không bao giờ chạy. Có thể dùng `TransactionTemplate` hoặc tổ chức test không bọc rollback.
-2. Ép `InvoiceProjectionService.applyOnce` ném exception ở lượt đầu; dùng cơ chế chờ có timeout (`Awaitility`/`Scenario` của Spring Modulith) vì listener chạy bất đồng bộ.
-3. Quan sát rằng transaction gốc đã commit; listener thất bại; publication còn ở registry (với 2.x, trạng thái `FAILED` sau khi xử lý lỗi hoàn tất), và projection chưa được ghi.
-4. Gỡ lỗi, gọi API resubmit phù hợp; chờ publication chuyển `COMPLETED` và projection xuất hiện **đúng một lần**.
-5. Đọc các span mà in-memory tracer/exporter ghi nhận: lượt đầu có error được record; lượt sau hoàn tất bình thường; ghi nhận việc trace ID có thể khác nhau.
-6. Gửi cùng `eventId` thêm lần nữa và kiểm tra unique constraint/idempotency chặn tác động lặp.
+1. Invoke the publisher through a `@Transactional`-proxied Spring bean. The transaction must **genuinely commit**; default test rollback can prevent `@TransactionalEventListener` from ever running. Use `TransactionTemplate` or configure the test without automatic rollback.
+2. Force `InvoiceProjectionService.applyOnce` to throw an exception on the first attempt; use bounded waiting (`Awaitility` or Spring Modulith `Scenario`) since the listener runs asynchronously.
+3. Observe that the source transaction committed, the listener failed, the publication remains in the registry (in 2.x, `FAILED` after error handling completes), and no projection row was written.
+4. Clear the fault, invoke the appropriate resubmit API, and wait for the publication to turn `COMPLETED` and the projection to appear **exactly once**.
+5. Inspect spans recorded by an in-memory tracer/exporter: the first attempt recorded an error; the second finished normally; note that trace IDs may differ.
+6. Replay the same `eventId` once more and verify unique constraints/idempotency block duplicate writes.
 
-**Không dùng `Thread.sleep` với thời gian đoán mò để kết luận async xử lý xong.** Chờ điều kiện cụ thể có giới hạn thời gian và đọc trạng thái registry sau khi kết thúc transaction listener.
+**Do not use `Thread.sleep` with guessed delays to assume async processing finished.** Wait on concrete conditions with a timeout and inspect registry state after the listener transaction ends.
 
-### 9.3. Kiểm thử span status
+### 9.3. Testing Span Status
 
-Với hệ thống dùng OpenTelemetry, có thể sử dụng in-memory span exporter (trong test dependency của OpenTelemetry SDK), cấu hình tỷ lệ sampling đủ để ghi nhận các span test, rồi assert:
+In an OpenTelemetry-based setup, you can use an in-memory span exporter (from OpenTelemetry SDK test dependencies), configure sampling high enough to capture test spans, and assert:
 
-- Span cho lượt listener bị lỗi có `ERROR` **khi instrumentation được cấu hình đặt trạng thái lỗi**.
-- Exception được record thành event/attribute phù hợp; log có `eventId` và trace ID.
-- Lượt retry có span riêng và kết thúc bình thường (thường `UNSET`; không bắt buộc `OK`).
-- Nếu dùng custom Observation như mục 5.2, tên `invoicing.order-completed.process` phải tồn tại đúng một lần mỗi lượt, được `stop()` trong cả thành công và lỗi.
+- The span for the failed listener attempt has `ERROR` **when instrumentation is configured to set error status**.
+- The exception is recorded as an event/attribute appropriately; logs include `eventId` and trace ID.
+- The retry attempt gets its own span and finishes normally (typically `UNSET`; `OK` is not required).
+- When using a custom `Observation` like Section 5.2, `invoicing.order-completed.process` exists once per attempt and has `stop()` called on both success and failure.
 
-Nếu tracer chưa nối vào `ObservationRegistry` hoặc trace bị sampling loại bỏ, test không nên suy rằng method không chạy. Kiểm tra cài đặt instrumentation riêng và trạng thái nghiệp vụ bằng registry.
+If no tracer is wired into `ObservationRegistry` or traces are dropped by sampling, tests must not conclude the method never ran. Verify instrumentation setup separately and verify business state via the registry.
 
-### 9.4. Ma trận kiểm thử tổng hợp
+### 9.4. Comprehensive Test Matrix
 
-| Trường hợp | Publisher | Listener | Registry kỳ vọng | Span kỳ vọng |
+| Case | Publisher | Listener | Expected Registry State | Expected Span |
 |---|---|---|---|---|
-| Bình thường | Commit | Thành công | `COMPLETED` | Listener kết thúc, thường `UNSET` |
-| Listener lỗi | Commit | Ném exception | `FAILED` hoặc incomplete tùy phiên bản | `ERROR` nếu ghi nhận lỗi |
-| Bắt lỗi rồi nuốt | Commit | Method trả bình thường | Có thể `COMPLETED` | Không suy ra từ registry |
-| Publisher rollback | Rollback | Không chạy sau commit | Không có publication được commit cho lượt này | Không có listener span tương ứng |
-| Retry thành công | Đã commit từ trước | Thành công ở lần 2 | `COMPLETED` | Span mới; có thể trace mới |
-| App crash khi đang xử lý | Commit | Bị dừng giữa chừng | Incomplete/stale theo policy | Span có thể thiếu |
-| Context không propagate | Commit | Vẫn có thể chạy | Không bị đổi bởi trace | Span mồ côi/root mới |
-| Span không export | Commit | Có thể thành công/lỗi | Registry phản ánh trạng thái riêng | Không có bản ghi để xem |
-| Commit listener bị lỗi | Commit | Method đã return | Chưa thể coi là hoàn tất | Body span có thể không `ERROR` |
-| Publication được đánh dấu `ABANDONED` (2.2+) | Commit | Đã lỗi và hết cơ hội retry theo policy | `ABANDONED` | Lịch sử span lỗi có thể tồn tại |
+| Normal | Commit | Succeeds | `COMPLETED` | Listener ends, typically `UNSET` |
+| Listener fails | Commit | Throws exception | `FAILED` or incomplete per version | `ERROR` if error recorded |
+| Error caught & swallowed | Commit | Method returns normally | May mark `COMPLETED` | Do not infer from registry |
+| Publisher rolls back | Rollback | Does not run after commit | No committed publication for this attempt | No corresponding listener span |
+| Retry succeeds | Already committed | Succeeds on attempt 2 | `COMPLETED` | New span; possibly new trace |
+| App crashes mid-processing | Commit | Killed mid-flight | Incomplete/stale per policy | Span may be missing |
+| Context not propagated | Commit | Can still execute | Unaffected by trace | Orphaned/new root span |
+| Span not exported | Commit | Can succeed or fail | Registry reflects actual state | No trace record visible |
+| Listener commit fails | Commit | Method returned | Cannot be treated as complete | Body span may not show `ERROR` |
+| Marked `ABANDONED` (2.2+) | Commit | Failed and exhausted policy retries | `ABANDONED` | Historical error spans may exist |
 
-Thực nghiệm phải xác nhận **phiên bản Spring Modulith**, completion mode và loại kho registry trước khi assert tên trạng thái cụ thể.
+Experiments must confirm the **Spring Modulith version**, completion mode, and registry store type before asserting specific status enum names.
 
-## 10. Những lỗi chẩn đoán thường gặp
+## 10. Common Diagnostic Pitfalls
 
-### “Listener log exception nhưng registry ghi COMPLETED”
+### "Listener Logged an Exception, Yet Registry Shows `COMPLETED`"
 
-Kiểm tra `catch` có bỏ qua exception không; có fallback đã xử lý xong theo tiêu chí nghiệp vụ không; listener có thực sự chạy thông qua proxy `@ApplicationModuleListener` không; registry có đăng ký đúng listener đó không. Lỗi được ghi log mà không ném lại thường bị framework coi là method thành công.
+Check whether a `catch` block swallowed the exception, whether a fallback legitimately completed the business criteria, whether the listener truly runs through the `@ApplicationModuleListener` proxy, and whether the registry tracks that exact listener. An exception that is logged without rethrowing is generally treated by the framework as method success.
 
-### “Trace có ERROR nhưng đơn hàng trả 200”
+### "Trace Shows `ERROR`, Yet Order Endpoint Returned 200"
 
-Đây có thể là đúng theo thiết kế: giao dịch publisher commit và phản hồi HTTP trước khi listener bất đồng bộ lỗi. Theo dõi trạng thái projection và registry để xác định tác động nghiệp vụ, không đổi HTTP 200 của transaction trước thành 500 hồi tố.
+This can be by design: the publisher's transaction committed and returned HTTP 200 before the asynchronous listener failed. Track projection and registry state to determine business impact rather than retroactively turning the earlier transaction's HTTP 200 into a 500.
 
-### “Listener lỗi nhưng không thấy ERROR span”
+### "Listener Failed, Yet No `ERROR` Span Appears"
 
-Quan sát có thể chưa bật, tracing bridge/exporter bị thiếu, sampling loại bỏ span, exception xảy ra ngoài phạm vi instrumentation, hoặc exception đã được xử lý và không được báo bằng `observation.error(ex)`. Cần xác minh chỗ gọi `error()`, `stop()` và bộ xuất trace.
+Observability may be disabled, tracing bridge/exporter missing, sampling dropping spans, exception occurring outside instrumentation scope, or the exception caught without calling `observation.error(ex)`. Verify `error()`, `stop()`, and trace exporter configuration.
 
-### “Span SUCCESS/UNSET nhưng registry FAILED”
+### "Span Shows `SUCCESS`/`UNSET`, Yet Registry Shows `FAILED`"
 
-Method body có thể hoàn tất rồi transaction commit thất bại, hoặc span chỉ bao một bước thành công trong khi lớp ngoài lỗi. Kiểm tra thời điểm span kết thúc, transaction advice, sự kiện listener được bao bọc và log từ Event Publication Registry.
+The method body may have finished before transaction commit failed, or the span only wrapped a successful inner step while an outer layer failed. Check when the span stopped, transaction advice ordering, wrapped listener beans, and Event Publication Registry logs.
 
-### “Sau khi restart, listener có traceId khác”
+### "After Restart, Listener Has a Different `traceId`"
 
-Một lượt retry qua registry sau restart là một lần thực thi mới, không thể tự khôi phục ThreadLocal trace context cũ. Dùng `eventId` hoặc một khóa tương quan được lưu bền vững để ghép lịch sử nhiều trace.
+A registry-driven retry after restart is a fresh execution and cannot automatically restore an old `ThreadLocal` trace context. Use `eventId` or a persistently stored correlation key to join multi-trace histories.
 
-### “Một sự kiện chạy hai lần hoặc hai instance cùng xử lý”
+### "Event Ran Twice or Two Instances Processed It Simultaneously"
 
-Kiểm tra resubmission policy, việc bật tự gửi lại khi restart trong môi trường nhiều replica, và idempotency ở database. Bảo đảm tác động nghiệp vụ là idempotent ngay cả khi registry có cơ chế đánh dấu đang xử lý.
+Check resubmission policies, whether republish-on-restart is enabled in a multi-replica setup, and database idempotency. Ensure business effects are idempotent even when the registry tracks in-flight status.
 
-## 11. Bài thực hành và tiêu chí nghiệm thu
+## 11. Hands-On Lab and Acceptance Criteria
 
-**Bài tập:** Tạo hai module `orders` và `invoicing`. Khi xác nhận đơn hàng, phát `OrderCompleted(eventId, orderId)`; listener ghi projection vào database. Trong lần đầu, cố ý tạo lỗi tạm thời từ repository của `invoicing`.
+**Exercise:** Create two modules `orders` and `invoicing`. On order confirmation, publish `OrderCompleted(eventId, orderId)`; the listener writes a projection to the database. On the first attempt, intentionally inject a transient error from `invoicing`'s repository.
 
-Các kết quả cần thu thập:
+Artifacts to collect:
 
-1. Một bản đồ module hoặc dữ liệu `/actuator/modulith` cho thấy phụ thuộc qua `EVENT_LISTENER`.
-2. Bằng chứng transaction `orders` đã commit trong khi listener lỗi.
-3. Log có `eventId`, trace ID và stack trace của listener; span lượt lỗi được quan sát với `ERROR` khi instrumentation đã bật.
-4. Bằng chứng publication còn khả năng phục hồi trong registry; sử dụng trạng thái `FAILED` nếu triển khai Spring Modulith 2.x phù hợp.
-5. Sau resubmit, projection được tạo **một lần**, publication hoàn tất và có span lượt thử mới.
-6. Thử tắt context propagation trên executor rồi bật lại để so sánh cấu trúc trace; xác nhận việc kết nối trace qua `@Async` phụ thuộc cấu hình.
-7. Giả lập commit lỗi hoặc crash giữa chừng để nhận ra vì sao thành công của method/span không đủ khẳng định publication hoàn tất.
+1. A module map or `/actuator/modulith` output showing the `EVENT_LISTENER` dependency.
+2. Evidence that `orders`'s transaction committed while the listener failed.
+3. Logs showing `eventId`, trace ID, and listener stack trace; the failed attempt's span observed with `ERROR` when instrumentation is active.
+4. Evidence the publication remains recoverable in the registry; verify `FAILED` status when running an appropriate Spring Modulith 2.x release.
+5. After resubmission, the projection is created **once**, the publication completes, and a new attempt span exists.
+6. Toggle executor context propagation off and back on to compare trace structures; confirm trace linkage across `@Async` depends on configuration.
+7. Simulate a commit failure or mid-flight crash to see why method/span success alone cannot prove publication completion.
 
-**Tiêu chí đạt:** giải thích được sự khác nhau giữa `FAILED` của publication với `ERROR` của span; không nuốt exception ngoài ý muốn; có chính sách retry/idempotency; đọc được log, metric và trace theo đúng phạm vi; tái lập được ít nhất một tình huống thành công sau retry.
+**Acceptance criteria:** explain the difference between registry `FAILED` and span `ERROR`; never swallow exceptions unintentionally; implement retry/idempotency policies; read logs, metrics, and traces within their true scope; and reproduce at least one post-retry recovery scenario.
 
-## 12. Nguồn tài liệu chính thức
+## 12. Official Documentation
 
-- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, trạng thái và resubmission.
-- [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module actuator, module entry spans, event publication metrics.
-- [Spring Modulith – Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): cấu hình completion, restart republish và staleness.
-- [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): vòng đời Observation và `observation.error(ex)`.
-- [Spring Framework – Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): event listeners và context propagation.
-- [Spring Framework – ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): decorator cho task chạy trên thread khác.
-- [OpenTelemetry – Tracing API](https://opentelemetry.io/docs/specs/otel/trace/api/): ý nghĩa `UNSET`, `ERROR` và `OK`.
+- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, lifecycle states, and resubmission.
+- [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module actuator, module entry spans, and event publication metrics.
+- [Spring Modulith – Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): completion mode, restart republish, and staleness settings.
+- [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Observation lifecycle and `observation.error(ex)`.
+- [Spring Framework – Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): event listeners and context propagation.
+- [Spring Framework – ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): decorator for tasks running on other threads.
+- [OpenTelemetry – Tracing API](https://opentelemetry.io/docs/specs/otel/trace/api/): meaning of `UNSET`, `ERROR`, and `OK`.

@@ -1,48 +1,48 @@
-# Nạp JSON qua Jackson hoặc XML qua Spring OXM
+# Loading JSON via Jackson or XML via Spring OXM
 
-Một ứng dụng học tập, môi trường demo hoặc bộ kiểm thử có thể cần một tập sản phẩm ban đầu. Spring Data Commons cung cấp cơ chế repository populator để đọc object từ resource rồi lưu chúng qua repository tương ứng. JSON có thể được đọc bằng tích hợp Jackson; XML có thể được chuyển thành object qua abstraction `Unmarshaller` của Spring OXM.
+A learning application, demo environment, or test suite may need an initial set of products. Spring Data Commons provides a repository populator mechanism to read objects from resources and save them through the corresponding repositories. JSON can be read using Jackson integration; XML can be converted into objects via Spring OXM's `Unmarshaller` abstraction.
 
-Trong chương **Khởi tạo dữ liệu** của **Spring Data Commons**, bài học này tập trung vào đường đi từ tài liệu đến domain object và thao tác lưu. Cơ chế dùng repository thay cho việc mã hóa trực tiếp tên bảng/collection trong file seed, nhưng mapping, khả năng CRUD, transaction, callbacks và auditing vẫn phụ thuộc module lưu trữ.
+In the **Data Initialization** chapter of **Spring Data Commons**, this lesson focuses on the path from documents to domain objects and the save operation. The mechanism uses repositories instead of hardcoding table/collection names in seed files, yet mapping, CRUD capabilities, transactions, callbacks, and auditing still depend on the storage module.
 
-## 1. Repository populator thực hiện việc gì?
+## 1. What does a repository populator do?
 
-Đường xử lý khái niệm:
+Conceptual pipeline:
 
 ```text
-Resource JSON hoặc XML
-    → ResourceReader phù hợp
-    → domain object hoặc collection object
-    → xác định repository cho domain type
-    → gọi thao tác lưu qua repository invoker
-    → module thực hiện persistence
+JSON or XML resource
+    → appropriate ResourceReader
+    → domain object or object collection
+    → resolve repository for domain type
+    → invoke save operation via repository invoker
+    → module performs persistence
 ```
 
-Những thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Resource` | Xác định nguồn tài liệu, ví dụ resource trên classpath |
-| Jackson reader | Đọc JSON và tạo object theo thông tin kiểu cần thiết |
-| OXM `Unmarshaller` | Chuyển XML thành object theo mapping XML |
-| Repository populator | Điều phối việc đọc và lưu qua repository |
-| Repository của module | Cung cấp thao tác persistence cho domain type |
-| Schema/index và mapping | Điều kiện nền để lưu và đọc dữ liệu đúng |
+| `Resource` | Identifies the document source, such as a classpath resource |
+| Jackson reader | Reads JSON and instantiates objects using the required type information |
+| OXM `Unmarshaller` | Converts XML into objects according to XML mapping |
+| Repository populator | Coordinates reading and saving through repositories |
+| Module repository | Provides persistence operations for the domain type |
+| Schema/indexes and mapping | Underlying prerequisites for saving and reading data accurately |
 
-Đọc được một JSON/XML chưa chứng minh object đã được lưu. Ngược lại, một lần lưu thành công chưa chứng minh toàn bộ tập seed đã hoàn tất nếu quá trình gồm nhiều object hoặc resource.
+Successfully reading JSON/XML does not prove objects have been persisted. Conversely, a single successful save does not prove the entire seed set completed if the process spans multiple objects or resources.
 
-Populator không tự định nghĩa schema, sinh mọi index, sắp xếp phụ thuộc nghiệp vụ hoặc tạo chính sách cập nhật dữ liệu cũ.
+The populator does not automatically define schemas, generate all indexes, order business dependencies, or establish an update policy for existing data.
 
-## 2. Điều kiện để nạp dữ liệu qua repository
+## 2. Prerequisites for loading data through repositories
 
-Các ví dụ giả định:
+The examples assume:
 
-1. Domain type có mapping persistence hợp lệ cho module đang dùng.
-2. Repository tương ứng đã được tạo thành bean trong application context.
-3. Hợp đồng repository có thao tác lưu mà cơ chế invoker sử dụng được.
-4. Kho dữ liệu, schema/index cần thiết và kết nối đã sẵn sàng.
-5. Bộ thư viện JSON hoặc XML tương thích với cấu hình Spring Data của ứng dụng.
+1. The domain type has valid persistence mapping for the active module.
+2. The corresponding repository is registered as a bean in the application context.
+3. The repository contract exposes a save operation usable by the invoker mechanism.
+4. The data store, required schema/indexes, and connection are ready.
+5. The JSON or XML library stack is compatible with the application's Spring Data configuration.
 
-Một hợp đồng repository minh họa:
+An illustrative repository contract:
 
 ```java
 package example.catalog;
@@ -53,15 +53,15 @@ public interface ProductRepository extends CrudRepository<Product, String> {
 }
 ```
 
-Interface cung cấp CRUD và metadata domain/ID. Nó vẫn cần được module Spring Data phù hợp phát hiện và triển khai.
+The interface provides CRUD operations and domain/ID metadata. It still needs to be discovered and implemented by the appropriate Spring Data module.
 
-Không suy ra một DAO tùy ý hoặc một interface chỉ có vài phương thức đọc sẽ được populator tự chọn để lưu object. Trong ứng dụng nhiều module, cần xác định đúng repository của domain và cách module nhận diện mapping.
+Do not assume an arbitrary DAO or an interface with only a few read methods will be picked automatically by the populator to save objects. In a multi-module application, verify which repository owns the domain and how the module recognizes its mapping.
 
-Các ví dụ minh họa đường repository đồng bộ. Không coi reactive hoặc coroutine repository là một thay thế tự động cho mọi factory/invoker đồng bộ được trình bày.
+The examples illustrate the synchronous repository path. Do not treat reactive or coroutine repositories as an automatic drop-in replacement for every synchronous factory/invoker shown.
 
-## 3. Mô hình Product dùng cho ví dụ
+## 3. Product model used for the examples
 
-Giả sử domain `example.catalog.Product` có ID kiểu chuỗi và tiêu đề:
+Assume domain `example.catalog.Product` has a string ID and a title:
 
 ```java
 package example.catalog;
@@ -98,53 +98,53 @@ public class Product {
 }
 ```
 
-Đoạn mã trình bày phần cấu trúc Java và mapping XML cần cho bài học. Mapping persistence nhận diện ID, aggregate/entity, tên bảng/collection và các yêu cầu khác phải được cấu hình theo module của ứng dụng; annotation JAXB không thay annotation persistence.
+This snippet shows the Java structure and XML mapping needed for the lesson. Persistence mapping identifying IDs, aggregates/entities, table/collection names, and other requirements must be configured according to your application's module; JAXB annotations do not replace persistence annotations.
 
-Ví dụ XML dùng namespace Jakarta XML Binding cùng bộ Spring OXM tương thích. Một bộ phiên bản cũ dùng namespace khác cần cấu hình tương ứng; không trộn tùy ý `javax` và `jakarta`.
+The XML example uses the Jakarta XML Binding namespace with a compatible Spring OXM stack. An older version using a different namespace requires corresponding configuration; do not arbitrarily mix `javax` and `jakarta`.
 
-Nếu chỉ nạp JSON, không bắt buộc thêm mapping JAXB vào domain. Có thể chọn riêng một phương án reader mà không kéo theo mọi dependency của phương án còn lại.
+If you only load JSON, adding JAXB mappings to the domain is not required. You can choose a single reader option without pulling in dependencies for the other.
 
-## 4. Nạp JSON qua Jackson repository populator
+## 4. Loading JSON via the Jackson repository populator
 
-### 4.1. Resource JSON có thông tin domain type
+### 4.1. JSON resource with domain type information
 
-Một fixture minh họa, chẳng hạn resource `seed/products.json`:
+An illustrative fixture, such as classpath resource `seed/products.json`:
 
 ```json
 [
   {
     "_class": "example.catalog.Product",
     "id": "SEED-PRODUCT-001",
-    "title": "Spring Data cơ bản"
+    "title": "Spring Data Basics"
   },
   {
     "_class": "example.catalog.Product",
     "id": "SEED-PRODUCT-002",
-    "title": "Repository và phân trang"
+    "title": "Repositories and Pagination"
   }
 ]
 ```
 
-Trong quy ước JSON repository reader tương ứng, `_class` cung cấp tên lớp domain cần tạo. Nó không phải tên repository bean và không phải tên bảng/collection.
+In the corresponding JSON repository reader convention, `_class` supplies the domain class name to instantiate. It is neither a repository bean name nor a table/collection name.
 
-Quá trình khái niệm:
+Conceptual flow:
 
 ```text
 _class = example.catalog.Product
-    → tạo Product từ JSON
-    → tìm repository cho Product
-    → lưu qua ProductRepository
+    → instantiate Product from JSON
+    → locate repository for Product
+    → save via ProductRepository
 ```
 
-Một tài liệu có thể chứa nhiều object và có thể gồm nhiều domain type nếu reader, metadata và repository tương ứng hỗ trợ. Mỗi loại phải được tạo đúng và có đường persistence hợp lệ.
+A document can contain multiple objects and may include multiple domain types if the reader, metadata, and corresponding repositories support it. Each type must be instantiated properly and have a valid persistence path.
 
-Tên lớp trong fixture tạo liên kết với package/class của ứng dụng. Đổi package hoặc đổi tên domain có thể làm fixture không còn đọc được dù dữ liệu nhìn vẫn giống nhau.
+Class names in fixtures create coupling to application packages and classes. Renaming packages or domain classes can break fixtures even though the data looks unchanged.
 
-`_class` là quy ước của đường reader này, không phải yêu cầu chung của mọi JSON trong ứng dụng. Một request DTO thông thường không tự phải có field đó.
+`_class` is a convention of this reader path, not a general requirement for all JSON in the application. An ordinary request DTO does not need this field.
 
-### 4.2. Cấu hình Java với API Jackson 2 tương ứng
+### 4.2. Java configuration with the corresponding Jackson 2 API
 
-Ở bộ phiên bản cung cấp API tích hợp Jackson 2, có thể dùng factory bean:
+In versions providing the Jackson 2 integration API, you can use the factory bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -172,48 +172,48 @@ class JsonSeedConfiguration {
 }
 ```
 
-Đây là cấu hình minh họa cho API có tên `Jackson2RepositoryPopulatorFactoryBean`, không phải cam kết mọi dòng Spring Data/Jackson đều có cùng tên lớp. Nếu dự án dùng bộ tích hợp Jackson khác, cần dùng factory/reader được bộ phiên bản đó hỗ trợ, thay vì suy đoán một import mới.
+This is an illustrative configuration for the API named `Jackson2RepositoryPopulatorFactoryBean`, not a guarantee that all Spring Data/Jackson lines share the same class name. If your project uses a different Jackson integration line, use the factory/reader supported by that version instead of guessing a new import.
 
-`ClassPathResource` đọc resource được đóng gói trong classpath; không yêu cầu tài liệu phải là một file hệ thống có thể lấy bằng `getFile()`. Điều này phù hợp cả trường hợp ứng dụng được đóng gói.
+`ClassPathResource` reads resources packaged on the classpath; it does not require the document to be a filesystem file accessible via `getFile()`. This works even when the application is packaged.
 
-Profile `local-seed` là điều kiện đăng ký cấu hình trong ví dụ. Nó không tự bảo đảm datasource là dữ liệu thử nghiệm; cấu hình môi trường vẫn phải trỏ đến kho dữ liệu mong muốn.
+The `local-seed` profile controls configuration registration in the example. It does not guarantee the datasource points to test data; environment configuration must still target the intended store.
 
-## 5. Jackson cần ánh xạ được chính domain object
+## 5. Jackson must be able to map the actual domain object
 
-Metadata `_class` chỉ xác định kiểu cần tạo. Các điều kiện deserialize vẫn phải được đáp ứng:
+`_class` metadata only identifies the type to instantiate. Deserialization requirements must still be met:
 
-| Yêu cầu | Ví dụ vấn đề |
+| Requirement | Example issue |
 |---|---|
-| Cách tạo object | Constructor, creator hoặc cơ chế hỗ trợ kiểu immutable |
-| Ánh xạ thuộc tính | Tên JSON khác tên Java mà không có cấu hình phù hợp |
-| Kiểu dữ liệu | Chuỗi không chuyển được sang số, enum hoặc ID mong muốn |
-| Module bổ sung | Date/time, Kotlin hoặc kiểu giá trị tùy biến cần cấu hình tương ứng |
-| Chính sách thuộc tính phụ | Reader có metadata riêng và ObjectMapper có cấu hình xử lý phù hợp |
+| Object instantiation | Constructors, creators, or support for immutable types |
+| Property mapping | JSON names differing from Java names without matching configuration |
+| Data types | Strings that cannot convert to expected numbers, enums, or IDs |
+| Extra modules | Date/time, Kotlin, or custom value types needing corresponding setup |
+| Extra property policy | The reader has its own metadata and ObjectMapper must be configured accordingly |
 
-Không mặc định ObjectMapper mà populator dùng luôn là cùng instance với ObjectMapper của HTTP controller. Nếu ứng dụng tùy biến mapper, cần xác định cách factory/reader của phiên bản đang dùng nhận cấu hình ấy.
+Do not assume the ObjectMapper used by the populator is always the same instance as the HTTP controller's ObjectMapper. If the application customizes mappers, verify how your version's factory/reader receives that configuration.
 
-Cũng không bật cấu hình đa hình rộng cho toàn bộ hệ thống chỉ để một fixture có `_class` đọc được. Fixture và reader là một hợp đồng riêng cần được giới hạn ở nguồn dữ liệu khởi tạo mà ứng dụng quản lý.
+Nor should you enable broad polymorphic typing system-wide just so a fixture with `_class` can be read. Fixtures and readers form a separate contract that should be restricted to application-managed initialization sources.
 
-Nếu domain immutable, Java record hoặc Kotlin data class, phải bảo đảm đường Jackson hiện tại hiểu đúng constructor và tên thuộc tính. Khả năng tạo object trong persistence không tự đồng nghĩa JSON reader cũng tạo object theo cùng cách.
+If the domain uses immutable objects, Java records, or Kotlin data classes, ensure the active Jackson path understands the constructors and property names. Persistence's ability to instantiate an object does not automatically mean the JSON reader creates it the same way.
 
-## 6. Nạp XML qua Spring OXM
+## 6. Loading XML via Spring OXM
 
-Spring OXM cung cấp abstraction `Unmarshaller`. Repository populator không buộc ứng dụng phải tự viết parser XML trong từng lần nạp.
+Spring OXM provides the `Unmarshaller` abstraction. A repository populator avoids forcing the application to write custom XML parsers for each load.
 
-### 6.1. Resource XML cho một Product
+### 6.1. XML resource for a single Product
 
-Ví dụ `seed/product-spring.xml`:
+Example `seed/product-spring.xml`:
 
 ```xml
 <product>
     <id>SEED-PRODUCT-001</id>
-    <title>Spring Data cơ bản</title>
+    <title>Spring Data Basics</title>
 </product>
 ```
 
-Với JAXB mapping ở phần 3, tài liệu có thể được chuyển thành một `Product`. Kiểu Java đến từ mapping XML và unmarshaller, không phải từ `_class` như ví dụ JSON.
+With the JAXB mapping from section 3, this document can be unmarshalled into a `Product`. The Java type comes from XML mapping and the unmarshaller, not from `_class` as in the JSON example.
 
-### 6.2. Cấu hình Jaxb2Marshaller và populator
+### 6.2. Configuring Jaxb2Marshaller and the populator
 
 ```java
 import example.catalog.Product;
@@ -254,204 +254,204 @@ class XmlSeedConfiguration {
 }
 ```
 
-`Jaxb2Marshaller` có thể thực hiện vai trò `Unmarshaller` của OXM. Cần có dependency Spring OXM cùng API/runtime JAXB tương thích; không giả định mọi JDK đều đã chứa sẵn toàn bộ runtime XML Binding.
+`Jaxb2Marshaller` can serve as the OXM `Unmarshaller`. You need the Spring OXM dependency along with compatible JAXB API/runtime artifacts; do not assume every JDK bundles the full XML Binding runtime.
 
-Cấu hình này là phương án XML thay thế cho phương án JSON. Nếu đồng thời kích hoạt hai cấu hình cùng nạp cùng ID, ứng dụng phải có chính sách cho hai lần lưu; không bật cả hai chỉ để so sánh định dạng mà bỏ qua dữ liệu đích.
+This configuration is the XML alternative to the JSON option. If both configurations are enabled simultaneously loading the same IDs, the application must have a policy for the duplicate saves; do not enable both just to compare formats while ignoring the target data.
 
-Nếu chỉ cần một định dạng, chọn một cấu hình giúp đường khởi tạo dễ theo dõi hơn.
+If only one format is needed, picking a single configuration keeps the initialization path easier to follow.
 
-## 7. Một XML chứa nhiều phần tử không tự là nhiều domain object
+## 7. An XML document with multiple elements is not automatically multiple domain objects
 
-Tài liệu sau có một root bao ngoài:
+The following document has an outer root element:
 
 ```xml
 <products>
     <product>
         <id>SEED-PRODUCT-001</id>
-        <title>Spring Data cơ bản</title>
+        <title>Spring Data Basics</title>
     </product>
     <product>
         <id>SEED-PRODUCT-002</id>
-        <title>Repository và phân trang</title>
+        <title>Repositories and Pagination</title>
     </product>
 </products>
 ```
 
-Cần biết chính xác unmarshaller và resource reader trả về object gì. Nếu kết quả là một wrapper `Products`, không được mặc định populator sẽ tự hiểu mọi thuộc tính `products` bên trong như một collection cần lưu qua `ProductRepository`.
+You must know exactly what the unmarshaller and resource reader return. If the result is a `Products` wrapper, do not assume the populator will automatically treat an inner `products` property as a collection to save via `ProductRepository`.
 
-Việc resource reader xử lý collection cần đi cùng kiểu object thực tế mà nó nhận. Một wrapper nghiệp vụ không tự trở thành domain `Product` chỉ vì có các phần tử `<product>` ở bên trong.
+Collection handling by the resource reader depends on the actual object type it receives. A business wrapper does not automatically become domain `Product` instances merely because it contains `<product>` elements inside.
 
-Các lựa chọn có thể gồm:
+Possible options include:
 
-- Mỗi XML resource biểu diễn một domain object như ví dụ phần 6.
-- Cấu hình unmarshaller/reader để trả về cấu trúc collection mà đường populator hỗ trợ.
-- Đọc wrapper trong một initializer riêng rồi chuyển từng mục sang service hoặc repository theo chính sách cần thiết.
+- Representing one domain object per XML resource, as in section 6.
+- Configuring the unmarshaller/reader to return a collection structure supported by the populator path.
+- Reading the wrapper in a dedicated initializer and passing each item to a service or repository under the required policy.
 
-Nếu dùng nhiều resource, có thể khai báo thêm `ClassPathResource` trong mảng được truyền vào `setResources`. Cần tổ chức thứ tự dữ liệu có phụ thuộc rõ ràng thay vì kỳ vọng XML wrapper tự giải quyết mọi quan hệ.
+If using multiple resources, you can list additional `ClassPathResource` entries in the array passed to `setResources`. Organize dependent data ordering explicitly rather than expecting an XML wrapper to resolve every relationship automatically.
 
-## 8. Lúc nào quá trình nạp chạy?
+## 8. When does the loading process run?
 
-Các factory repository populator tương ứng tích hợp với vòng đời application context; quá trình populate được kích hoạt theo cơ chế lifecycle của chúng, gắn với việc context được khởi tạo/refresh.
+The repository populator factories integrate with the application context lifecycle; population is triggered by their lifecycle mechanism tied to context initialization/refresh.
 
-Điều cần hiểu là cấu hình bean không chỉ tạo một đối tượng reader để ứng dụng cất đó. Khi được đăng ký đúng, đường populator sẽ thực hiện công việc đọc và lưu theo lifecycle của hạ tầng.
+Note that configuring the bean does not merely create a reader object for the application to hold onto. When properly registered, the populator path performs reading and saving according to the infrastructure lifecycle.
 
-Cần bảo đảm repository và điều kiện persistence sẵn sàng tại thời điểm đó. Nếu ứng dụng còn có migration, schema initializer hoặc một cơ chế khởi tạo khác, phải thiết kế thứ tự phù hợp.
+Ensure repositories and persistence prerequisites are ready at that moment. If the application also runs migrations, schema initializers, or another startup loader, design the execution order carefully.
 
-Không suy ra rằng việc inject được repository vào một bean khác chứng minh mọi resource seed đã được nạp xong. Thứ tự tạo bean, callback lifecycle và các công cụ khởi tạo không phải cùng một sự kiện.
+Do not infer that being able to inject a repository into another bean proves all seed resources have finished loading. Bean creation order, lifecycle callbacks, and initialization tools are not the same event.
 
-Cũng không xem mỗi lần refresh hoặc restart là một migration chỉ được chạy đúng một lần. Nếu cơ chế nạp được kích hoạt lại, khả năng chạy lặp phải được giải quyết ở chính sách dữ liệu.
+Nor should you treat every refresh or restart as a migration that runs only once. If the loader is triggered again, repeated execution must be handled by the data policy.
 
-Một log báo reader đã mở tài liệu không phải bằng chứng mọi object đã được commit thành công.
+A log line saying the reader opened a document is not proof that every object was successfully committed.
 
-## 9. save không tự bảo đảm idempotent
+## 9. save does not guarantee idempotency
 
-Một fixture có ID cố định giúp nhận diện dữ liệu, nhưng không đủ để bảo đảm chạy nhiều lần luôn không đổi kết quả.
+A fixture with fixed IDs helps identify records, but it is not enough to guarantee repeated runs yield identical results.
 
-Khi gọi `save`, module có thể quyết định insert/update/merge theo metadata, trạng thái newness, version, `Persistable` hoặc cách triển khai cụ thể. Cùng một ID có thể dẫn đến cập nhật, xung đột, lỗi ràng buộc hoặc một hành vi khác tùy cấu hình.
+When `save` is called, the module may choose insert, update, or merge based on metadata, newness state, version, `Persistable`, or its specific implementation. The same ID can lead to an update, a conflict, a constraint error, or another outcome depending on configuration.
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-| Chiến lược dữ liệu | Hệ quả cần kiểm soát |
+| Data strategy | Consequence to control |
 |---|---|
-| ID được sinh mới mỗi lần | Có thể tạo thêm bản ghi khi nạp lại |
-| ID cố định | Giúp định danh nhưng vẫn cần chính sách lưu/cập nhật |
-| Seed chỉ khi chưa có | Cần xử lý cả khả năng chạy đồng thời |
-| Seed cập nhật bản ghi đã có | Có thể ghi đè thay đổi của người dùng nếu không có quy tắc |
-| Seed có version | Phải hiểu optimistic locking và trạng thái mới của entity |
+| Newly generated IDs on every run | Can create duplicate records on reload |
+| Fixed IDs | Aids identification but still needs a save/update policy |
+| Seed only when absent | Must also handle concurrent startup execution |
+| Seed updates existing records | Can overwrite user changes without explicit rules |
+| Seed with version | Must understand optimistic locking and entity newness state |
 
-Không gọi `deleteAll()` trước khi seed chỉ để tránh trùng trong một ứng dụng có dữ liệu cần giữ. Việc dọn toàn bộ dữ liệu là một quyết định khác với việc nạp một fixture.
+Do not call `deleteAll()` before seeding just to avoid duplicates in an application whose data needs to be preserved. Wiping all data is a separate decision from loading a fixture.
 
-Nếu cần hành vi “tạo nếu thiếu, giữ nguyên nếu đã được sửa”, một initializer/service có chính sách tường minh thường phù hợp hơn việc dựa hoàn toàn vào save của populator.
+If you need "create if missing, preserve if modified" behavior, an initializer/service with an explicit policy is usually a better fit than relying solely on populator saves.
 
-Kiểm tra `existsById` rồi lưu cũng không tự loại bỏ race khi nhiều instance cùng khởi động. Cần dựa vào ràng buộc dữ liệu, cơ chế điều phối hoặc chiến lược khởi tạo phù hợp với môi trường thực tế.
+Checking `existsById` then saving does not eliminate race conditions when multiple instances start concurrently. Rely on data constraints, coordination mechanisms, or an initialization strategy suited to your environment.
 
-## 10. Transaction và lỗi giữa chừng
+## 10. Transactions and mid-run failures
 
-Giả sử resource A đã được lưu, sau đó resource B lỗi parse hoặc object tiếp theo vi phạm ràng buộc. Không được mặc định toàn bộ dữ liệu từ A đã được rollback.
+Suppose resource A has already been saved, then resource B fails to parse or a subsequent object violates a constraint. Do not assume all data from A was rolled back.
 
-Repository populator điều phối các thao tác lưu; phạm vi transaction của từng thao tác và khả năng giao dịch phụ thuộc module/cấu hình. Một loạt lệnh `save` không tự trở thành một transaction bao trọn mọi file và mọi kho dữ liệu.
+The repository populator coordinates save calls; each operation's transaction scope and transactional capability depend on the module and configuration. A series of `save` calls does not automatically become a single transaction spanning all files and all data stores.
 
-Những câu hỏi cần xác định:
+Questions to determine:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Implication |
 |---|---|
-| Mỗi lần lưu có transaction riêng không? | Một phần dữ liệu có thể đã commit trước lỗi |
-| Có transaction bao toàn bộ đợt không? | Cần cơ chế thực thi đúng và manager phù hợp |
-| Có nhiều datasource/kho dữ liệu không? | Không tự có giao dịch phân tán |
-| Tài liệu được đọc trước hay xen kẽ lưu? | Ảnh hưởng điểm có thể thất bại và trạng thái đã ghi |
-| Lần khởi động sau gặp dữ liệu dang dở thì làm gì? | Cần chính sách phục hồi/chạy lặp |
+| Does each save run in its own transaction? | Part of the data may already be committed before a failure |
+| Is there a transaction covering the entire batch? | Requires the right execution mechanism and matching manager |
+| Are multiple datasources/stores involved? | Distributed transactions are not automatic |
+| Are documents read upfront or interleaved with saves? | Affects failure points and already-written state |
+| What happens on the next startup after partial data? | Requires a recovery/re-run policy |
 
-Đặt `@Transactional` trên phương thức `@Bean` không tự chứng minh callback populate chạy sau đó đã nằm trong transaction ấy. Cần đặt ranh giới transaction tại đường thực thi thật sự làm công việc và đi qua cơ chế Spring phù hợp.
+Putting `@Transactional` on the `@Bean` factory method does not ensure the populate callback running later executes within that transaction. Transaction boundaries must sit on the actual execution path performing the work and pass through the appropriate Spring proxy/mechanism.
 
-Với yêu cầu atomicity hoặc báo cáo từng mục phức tạp, có thể đọc fixture thành dữ liệu đầu vào, kiểm tra trước rồi gọi một service import có ranh giới transaction được thiết kế riêng.
+For strict atomicity or detailed per-item reporting, you can read the fixture as input data, validate upfront, and invoke an import service with a dedicated transaction boundary.
 
-Không bắt mọi exception rồi tiếp tục khởi động với thông báo thành công. Nếu dữ liệu seed là điều kiện để ứng dụng hoạt động đúng, lỗi cần được biểu diễn theo chính sách khởi động có chủ đích.
+Do not swallow all exceptions and continue startup with a success message. If seed data is required for the application to function properly, errors should surface according to an intentional startup policy.
 
-## 11. Quan hệ, thứ tự nạp và business logic
+## 11. Relationships, loading order, and business logic
 
-Populator chọn repository theo domain type; nó không tự giải toàn bộ đồ thị phụ thuộc giữa các object.
+The populator selects a repository by domain type; it does not automatically resolve a full dependency graph across objects.
 
-Ví dụ sản phẩm tham chiếu một danh mục đã tồn tại. Việc JSON chứa một ID danh mục không tự chứng minh converter đã tạo được quan hệ domain đúng hoặc repository sẽ tra danh mục đó theo business key.
+For example, a product references an existing category. Putting a category ID in JSON does not prove a converter constructed the right domain relationship or that the repository will look up that category by business key.
 
-Cần xác định:
+Verify:
 
-- Dữ liệu phụ thuộc được tạo trước hay được cascade theo mapping.
-- ID tham chiếu là scalar, object lồng nhau hay quan hệ persistence.
-- Module có cùng ngữ nghĩa cascade/aggregate như thiết kế giả định hay không.
-- Các ràng buộc bắt buộc được đáp ứng tại thời điểm lưu.
+- Whether dependent data is created beforehand or cascaded by mapping.
+- Whether referenced IDs are scalars, nested objects, or persistence relationships.
+- Whether the module shares the aggregate/cascade semantics your design assumes.
+- Whether required constraints are satisfied at save time.
 
-Nếu service tạo sản phẩm còn kiểm tra quy tắc giá, trạng thái, tenant hoặc sự tồn tại của danh mục, lưu trực tiếp qua repository không tự gọi lại toàn bộ logic service đó.
+If the product-creation service also checks pricing rules, status, tenant, or category existence, saving directly via the repository does not automatically invoke all of that service logic.
 
-Callbacks, converters, entity listeners hoặc domain events của module có thể tham gia theo đường persistence thực tế, nhưng không nên đồng nhất chúng với một lời gọi đầy đủ qua use case nghiệp vụ.
+Module callbacks, converters, entity listeners, or domain events may participate along the actual persistence path, but they should not be equated with a full invocation through a business use case.
 
-Auditing cũng cần được xem xét: khởi tạo lúc startup có thể không có danh tính request. Nguồn auditor hoặc danh tính hệ thống phải được cấu hình phù hợp nếu dữ liệu yêu cầu metadata này. Timestamp trong fixture có thể tương tác với chính sách auditing; không mặc định nó luôn được giữ nguyên.
+Auditing must also be considered: startup initialization may lack a request identity. An auditor provider or system identity must be configured appropriately if the data requires that metadata. Timestamps in fixtures may interact with auditing policies; do not assume they are always preserved verbatim.
 
-## 12. Repository population khác migration và import lớn
+## 12. Repository population differs from migrations and large imports
 
-| Bài toán | Đặc điểm cần có |
+| Problem | Required characteristics |
 |---|---|
-| Fixture cho demo/test | Tập object tương đối nhỏ, dễ hiểu, môi trường được kiểm soát |
-| Bootstrap dữ liệu tham chiếu | Cần định danh ổn định và quy tắc chạy lặp |
-| Migration dữ liệu | Cần quản lý phiên bản, lịch sử và chiến lược nâng cấp |
-| Import lớn | Cần batching/streaming, theo dõi tiến độ và phục hồi phù hợp |
+| Demo/test fixtures | Relatively small, understandable object set in a controlled environment |
+| Reference data bootstrap | Needs stable identifiers and idempotent re-run rules |
+| Data migration | Needs version management, history, and upgrade strategy |
+| Large import | Needs batching/streaming, progress tracking, and proper recovery |
 
-Repository populator hữu ích cho việc nạp object ban đầu, nhưng không tự cung cấp mọi đặc tính của một migration engine hoặc pipeline import.
+Repository populators are useful for initial object loading, yet they do not provide every feature of a migration engine or import pipeline.
 
-Một JSON array lớn có thể cần được giữ và xử lý theo cách reader của thư viện thực hiện; không suy ra cơ chế streaming hoặc batching chỉ vì nguồn là file.
+A large JSON array may need to be held and processed however the underlying library's reader implements it; do not infer streaming or batching merely because the source is a file.
 
-Tương tự, việc nhiều object đi qua repository không bảo đảm chúng được gửi xuống backend trong một lệnh batch duy nhất. Cách tối ưu ghi phải được thiết kế theo module nếu khối lượng dữ liệu đòi hỏi.
+Likewise, passing many objects through a repository does not guarantee they are sent to the backend in a single batch statement. Write optimization must be designed per module if data volume demands it.
 
-Đối với dữ liệu cần quản lý thay đổi qua nhiều lần phát hành, cần có chiến lược version và chính sách cập nhật rõ ràng. Không dùng việc sửa một fixture rồi khởi động lại làm bằng chứng mọi môi trường đã chuyển sang cùng trạng thái.
+For data requiring change management across releases, use an explicit versioning strategy and update policy. Do not treat editing a fixture and restarting as proof that every environment has transitioned to the same state.
 
-## 13. Đối chiếu hai định dạng
+## 13. Comparing the two formats
 
-| Khía cạnh | JSON qua Jackson | XML qua Spring OXM |
+| Aspect | JSON via Jackson | XML via Spring OXM |
 |---|---|---|
-| Cách xác định domain type trong ví dụ | Metadata `_class` của reader | Mapping của unmarshaller |
-| Cấu trúc tài liệu | Object/array JSON | XML root, phần tử và namespace |
-| Điều kiện ánh xạ | Cấu hình Jackson và kiểu Java | Cấu hình OXM cùng implementation như JAXB |
-| Nhiều object | Reader hỗ trợ cấu trúc collection tương ứng | Phụ thuộc object/collection mà unmarshaller-reader tạo ra |
-| Lưu dữ liệu | Qua repository phù hợp | Qua repository phù hợp |
-| Transaction/chạy lặp | Cần chính sách riêng | Cần chính sách riêng |
+| How domain type is determined in examples | Reader `_class` metadata | Unmarshaller mapping |
+| Document structure | JSON objects/arrays | XML root, elements, and namespaces |
+| Mapping prerequisites | Jackson configuration and Java types | OXM configuration with an implementation like JAXB |
+| Multiple objects | Reader supports corresponding collection structures | Depends on the object/collection returned by unmarshaller-reader |
+| Saving data | Via matching repository | Via matching repository |
+| Transactions/re-runs | Requires separate policy | Requires separate policy |
 
-Chọn định dạng dựa trên cách dữ liệu được quản lý và nhu cầu mapping. Đổi JSON thành XML không tự sửa một repository thiếu khả năng lưu hoặc một fixture không có chính sách chạy lặp.
+Choose the format based on how data is managed and mapping needs. Switching JSON to XML does not fix a repository lacking save support or a fixture without a re-run policy.
 
-Nếu hai định dạng biểu diễn cùng dữ liệu, nên đối chiếu domain object và trạng thái persistence mong muốn, không chỉ so số dòng hoặc số trường trong tài liệu.
+If both formats represent the same data, compare the resulting domain objects and desired persistence state rather than merely counting lines or fields in the documents.
 
-## 14. Chẩn đoán theo từng ranh giới
+## 14. Diagnosing by boundary
 
-| Hiện tượng | Ranh giới cần xem xét |
+| Symptom | Boundary to inspect |
 |---|---|
-| Không tìm thấy resource | Vị trí classpath, tên resource và cách đóng gói |
-| JSON không tạo được domain | `_class`, tên lớp, constructor và cấu hình mapper |
-| XML không unmarshal được | Root, namespace, lớp được bind và runtime OXM/JAXB |
-| Không có repository cho object | Domain type thực tế và repository scanning |
-| Lưu thất bại | Mapping, schema, constraint, ID/version và module |
-| Restart tạo trùng hoặc ghi đè | Chính sách chạy lặp và newness của entity |
-| Chỉ một phần dữ liệu có mặt | Transaction và lỗi giữa chừng |
-| Metadata audit thiếu | Nguồn auditor và vòng đời startup |
-| Log thành công nhưng dữ liệu không như mong muốn | Đối chiếu đúng datasource và readback theo ID/nội dung |
+| Resource not found | Classpath location, resource name, and packaging |
+| JSON fails to instantiate domain object | `_class`, class name, constructors, and mapper setup |
+| XML fails to unmarshal | Root element, namespace, bound classes, and OXM/JAXB runtime |
+| No repository for object | Actual domain type and repository scanning |
+| Save fails | Mapping, schema, constraints, ID/version, and module behavior |
+| Restart creates duplicates or overwrites | Re-run policy and entity newness detection |
+| Only part of the data is present | Transactions and mid-run failures |
+| Audit metadata missing | Auditor source and startup lifecycle |
+| Logs succeed but data is unexpected | Verify target datasource and read back by ID/content |
 
-Khi xác minh một đợt nạp, chỉ `count()` bằng một con số mong muốn có thể chưa đủ: dữ liệu trùng, dữ liệu cũ hoặc bản ghi sai nội dung vẫn có thể làm tổng số giống nhau. Cần đối chiếu các ID ổn định và thuộc tính quan trọng theo hợp đồng seed.
+When verifying a load pass, simply checking that `count()` equals an expected number may not suffice: duplicate data, stale data, or records with wrong content can still yield the same total. Verify stable IDs and key properties against the seed contract.
 
-Trong môi trường có nhiều kho dữ liệu, cần xác nhận readback đang đi qua đúng repository/datasource đã được populate. Việc một ứng dụng kết nối được nhiều kho không chứng minh mọi resource đã được phân phối đúng nơi.
+In multi-store environments, confirm read-back goes through the exact repository/datasource that was populated. An application connecting to multiple stores does not prove every resource was routed to the intended place.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-### Tình huống 1: JSON có _class nhưng không có repository bean
+### Scenario 1: JSON has _class but no repository bean
 
-Object `Product` được tạo thành công nhưng quá trình nạp không tìm được đường lưu.
+The `Product` object is created successfully, yet loading cannot find a save path.
 
-**Phân tích:** deserialize và persistence là hai bước khác nhau. Cần repository phù hợp được module tạo và phát hiện, cùng metadata domain đúng.
+**Analysis:** Deserialization and persistence are separate steps. You need an appropriate repository created and discovered by the module, along with valid domain metadata.
 
-### Tình huống 2: XML có root products nhưng chỉ bind Product
+### Scenario 2: XML has a products root but only binds Product
 
-Nhóm phát triển kỳ vọng mọi phần tử product bên trong tự được lưu riêng.
+The development team expects every inner product element to be saved individually.
 
-**Phân tích:** phải xác định object mà unmarshaller-reader tạo ra. Wrapper không tự là collection domain được populator xử lý; có thể dùng resource riêng, cấu hình reader phù hợp hoặc initializer tường minh.
+**Analysis:** Determine the exact object produced by the unmarshaller-reader. A wrapper is not automatically a domain collection handled by the populator; you can use separate resources, an appropriate reader configuration, or an explicit initializer.
 
-### Tình huống 3: ID cố định nên cho rằng chạy lại chắc chắn không đổi dữ liệu
+### Scenario 3: Fixed IDs assumed to guarantee unchanged data on reload
 
-Một bản ghi người dùng đã sửa bị cập nhật theo fixture, hoặc lần lưu sau gặp lỗi version.
+A user-modified record gets overwritten by the fixture, or a subsequent save hits a version error.
 
-**Phân tích:** ID ổn định không định nghĩa đầy đủ ngữ nghĩa save. Cần chính sách chạy lặp dựa trên module, trạng thái entity và yêu cầu giữ/cập nhật dữ liệu cũ.
+**Analysis:** Stable IDs do not fully define save semantics. You need a re-run policy grounded in the module, entity state, and requirements for preserving or updating existing data.
 
-### Tình huống 4: Gắn Transactional lên phương thức tạo factory
+### Scenario 4: Putting Transactional on the factory bean method
 
-Đợt populate sau đó vẫn để lại dữ liệu một phần khi có lỗi.
+A subsequent populate pass still leaves partial data when an error occurs.
 
-**Phân tích:** transaction tại lúc tạo bean không tự bao callback lifecycle về sau. Ranh giới cần nằm trên đường thực thi thật sự và dùng đúng transaction manager.
+**Analysis:** A transaction around bean creation does not automatically wrap later lifecycle callbacks. The boundary must sit on the actual execution path and use the right transaction manager.
 
-### Tình huống 5: Seed gọi save nên cho rằng mọi kiểm tra trong service đều chạy
+### Scenario 5: Seed calls save so all service checks are assumed to run
 
-Một quy tắc nghiệp vụ chỉ được viết ở service không được áp dụng.
+A business rule written only in the service layer is not enforced.
 
-**Phân tích:** populator lưu qua repository không tự gọi use case service. Nếu seed cần đầy đủ logic nghiệp vụ, nên có đường import/service được thiết kế tương ứng.
+**Analysis:** A populator saves through repositories without calling business-service use cases. If seeding needs full business logic, design a corresponding import/service path.
 
-### Tình huống 6: Cả JSON và XML seed được bật với cùng ID
+### Scenario 6: Both JSON and XML seeds enabled with the same IDs
 
-Ứng dụng nạp hai nguồn biểu diễn cùng dữ liệu.
+The application loads two sources representing the same data.
 
-**Phân tích:** hai nguồn vẫn tạo hai lần xử lý lưu. Cần chọn một nguồn hoặc định nghĩa rõ chính sách phối hợp, thứ tự và chạy lặp; khác định dạng không làm thao tác tự trở nên duy nhất.
+**Analysis:** Two sources still trigger two save passes. Pick one source or explicitly define coordination, ordering, and re-run policies; differing formats do not make the operation inherently unique.
 
-Nạp JSON bằng Jackson hoặc XML bằng Spring OXM giúp đưa dữ liệu khởi tạo đi qua abstraction repository chung. Để trạng thái sau khởi tạo đúng và có thể kiểm soát, hãy giữ rõ cách tạo domain object, repository được chọn, thời điểm nạp, ranh giới transaction và chính sách cho lần chạy tiếp theo.
+Loading JSON with Jackson or XML with Spring OXM routes initialization data through the common repository abstraction. To keep post-initialization state accurate and controllable, stay explicit about how domain objects are created, which repository is selected, when loading runs, where transaction boundaries sit, and what policy governs subsequent runs.

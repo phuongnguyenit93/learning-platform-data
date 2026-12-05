@@ -1,37 +1,37 @@
-# Tổ chức thuộc tính Spring Shell trong cấu hình ứng dụng
+# Organizing Spring Shell Properties in Application Configuration
 
-Một ứng dụng Spring Shell có nhiều loại cấu hình: chế độ chạy interactive hay non-interactive, xử lý script, lịch sử lệnh, help, theme và các tùy chọn nghiệp vụ như thư mục export, giới hạn bản ghi hoặc thời gian chờ. Nếu rải các giá trị này trong code, biến môi trường và nhiều file không có quy ước, ứng dụng sẽ khó triển khai và khó chẩn đoán khi chạy ở môi trường khác nhau.
+A Spring Shell application has many kinds of configuration: interactive or non-interactive execution mode, script handling, command history, help, themes, and business options such as export directories, record limits, or timeouts. Scattering these values across code, environment variables, and multiple files without conventions makes the application difficult to deploy and hard to diagnose across different environments.
 
-Spring Shell 3.x sử dụng cơ chế externalized configuration của Spring Boot. Các thuộc tính riêng của shell nằm dưới prefix `spring.shell`; thuộc tính do ứng dụng định nghĩa nên có prefix riêng như `app.export` hoặc `inventory.cli`. Spring Boot đọc cấu hình từ YAML, properties, environment variable, system property và command-line argument, sau đó bind vào bean hoặc cho phép truy cập qua `Environment`.
+Spring Shell 3.x uses Spring Boot's externalized configuration mechanism. Shell-specific properties live under the `spring.shell` prefix; application-defined properties should have their own prefix such as `app.export` or `inventory.cli`. Spring Boot reads configuration from YAML, properties files, environment variables, system properties, and command-line arguments, then binds them into beans or exposes them via `Environment`.
 
-Bài này tập trung vào cách tổ chức thuộc tính theo nhóm chức năng, chọn nguồn cấu hình phù hợp và kiểm tra giá trị trước khi command sử dụng. Một điểm cần chú ý khi làm việc với Spring Shell 3.3 là chỉ `NonInteractiveShellRunner` được bật mặc định; muốn mở REPL hoặc chạy script phải cấu hình runner tương ứng.
+This lesson focuses on organizing properties by functional group, choosing the right configuration source, and validating values before commands use them. One important detail when working with Spring Shell 3.3 is that only `NonInteractiveShellRunner` is enabled by default; to open a REPL or run scripts, you must configure the corresponding runner.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết các nhóm thuộc tính phổ biến dưới `spring.shell`.
-- Tổ chức `application.yaml` theo nhóm shell và nhóm nghiệp vụ.
-- Phân biệt cấu hình Spring Shell với cấu hình nạp file của Spring Boot.
-- Dùng profile để tách cấu hình development, test và production.
-- Ghi đè thuộc tính bằng environment variable và command-line argument.
-- Bind cấu hình nghiệp vụ vào object có kiểu bằng `@ConfigurationProperties`.
-- Xác thực cấu hình ngay khi khởi động và cung cấp giá trị mặc định hợp lý.
-- Quản lý history, đường dẫn cấu hình và secret an toàn.
-- Kiểm tra cấu hình thực tế khi ứng dụng chạy sai môi trường.
+- Recognize common property groups under `spring.shell`.
+- Organize `application.yaml` into shell and business groups.
+- Distinguish Spring Shell configuration from Spring Boot config file loading.
+- Use profiles to separate development, test, and production configuration.
+- Override properties using environment variables and command-line arguments.
+- Bind business configuration to typed objects with `@ConfigurationProperties`.
+- Validate configuration at startup and provide sensible defaults.
+- Manage history, configuration paths, and secrets safely.
+- Inspect the effective configuration when an application runs in the wrong environment.
 
-> Ví dụ dùng Spring Shell 3.3.x và Spring Boot 3.3.x. Các tên thuộc tính Spring Shell được minh họa theo `SpringShellProperties` của Spring Shell 3.3.0 và tài liệu tham chiếu 3.3.4.
+> Examples use Spring Shell 3.3.x and Spring Boot 3.3.x. Spring Shell property names are illustrated according to `SpringShellProperties` in Spring Shell 3.3.0 and the 3.3.4 reference documentation.
 
-## 1. Hai nhóm thuộc tính: shell và nghiệp vụ
+## 1. Two Property Groups: Shell and Business
 
-Hãy chia cấu hình thành hai nhóm:
+Divide configuration into two groups:
 
-| Nhóm | Prefix ví dụ | Nội dung |
+| Group | Example Prefix | Contents |
 |---|---|---|
-| Spring Shell | `spring.shell` | Runner, history, help, command tích hợp, theme và cấu hình riêng của shell |
-| Ứng dụng | `app`, `inventory`, `report` | Thư mục export, giới hạn dữ liệu, timeout, endpoint dịch vụ và chính sách nghiệp vụ |
+| Spring Shell | `spring.shell` | Runners, history, help, built-in commands, themes, and shell-specific settings |
+| Application | `app`, `inventory`, `report` | Export directory, data limits, timeouts, service endpoints, and business policies |
 
-Không đặt mọi thuộc tính dưới `spring.shell`. Prefix này thuộc về Spring Shell và được bind vào `SpringShellProperties`. Các giá trị do ứng dụng sở hữu nên có namespace riêng để tránh xung đột và giúp người đọc biết component nào chịu trách nhiệm.
+Do not place every property under `spring.shell`. This prefix belongs to Spring Shell and is bound to `SpringShellProperties`. Values owned by the application should have their own namespace to avoid conflicts and help readers know which component is responsible.
 
-Sơ đồ tổ chức:
+Organization diagram:
 
 ~~~text
 application.yaml
@@ -55,21 +55,21 @@ application.yaml
     +-- connection
 ~~~
 
-`spring.application.name` là thuộc tính Spring Boot. Spring Shell có thể dùng tên ứng dụng để xác định tên file history mặc định.
+`spring.application.name` is a Spring Boot property. Spring Shell can use the application name to determine the default history filename.
 
-## 2. Cấu hình runner trong Spring Shell 3.3
+## 2. Configuring Runners in Spring Shell 3.3
 
-Spring Shell 3.3 cung cấp ba runner:
+Spring Shell 3.3 provides three runners:
 
-| Runner | Mục đích | Thuộc tính bật |
+| Runner | Purpose | Enable Property |
 |---|---|---|
-| `InteractiveShellRunner` | Mở REPL để người dùng nhập nhiều command | `spring.shell.interactive.enabled` |
-| `NonInteractiveShellRunner` | Chạy command được truyền khi khởi động rồi kết thúc | `spring.shell.noninteractive.enabled` |
-| `ScriptShellRunner` | Đọc và thực thi một chuỗi command từ script | `spring.shell.script.enabled` |
+| `InteractiveShellRunner` | Opens a REPL for users to enter multiple commands | `spring.shell.interactive.enabled` |
+| `NonInteractiveShellRunner` | Runs a command passed at startup and exits | `spring.shell.noninteractive.enabled` |
+| `ScriptShellRunner` | Reads and executes a sequence of commands from a script | `spring.shell.script.enabled` |
 
-Từ phiên bản 3.3, chỉ `NonInteractiveShellRunner` được bật mặc định. Các phiên bản đến 3.2.x từng bật tất cả runner theo mặc định, vì vậy không nên sao chép cấu hình cũ mà không kiểm tra phiên bản đang dùng.
+Since version 3.3, only `NonInteractiveShellRunner` is enabled by default. Versions up to 3.2.x enabled all runners by default, so do not copy old configurations without checking the version in use.
 
-Ví dụ bật REPL và giữ khả năng chạy command non-interactive:
+Example enabling the REPL while keeping non-interactive command execution available:
 
 ~~~yaml
 spring:
@@ -82,9 +82,9 @@ spring:
       enabled: false
 ~~~
 
-Khi triển khai một công cụ dành cho người vận hành, có thể bật interactive runner để họ làm việc theo phiên. Trong pipeline tự động, có thể giữ non-interactive runner và tắt interactive runner để chương trình không chờ prompt.
+When deploying a tool for operators, you can enable the interactive runner so they can work in sessions. In automated pipelines, you can keep the non-interactive runner and disable the interactive runner so the program does not wait on a prompt.
 
-Nếu cần chỉ định command chính cho non-interactive mode, có thể cấu hình:
+If you need to specify a primary command for non-interactive mode, you can configure:
 
 ~~~yaml
 spring:
@@ -94,11 +94,11 @@ spring:
       primary-command: "orders list"
 ~~~
 
-Chỉ dùng `primary-command` khi thiết kế khởi động của ứng dụng thực sự cần một command mặc định. Thông thường, command nên được truyền rõ ràng từ script hoặc hệ thống gọi để hành vi dễ dự đoán.
+Only use `primary-command` when the application's startup design truly requires a default command. Normally, commands should be passed explicitly from scripts or callers so behavior stays predictable.
 
-## 3. Tổ chức cấu hình Spring Shell theo chức năng
+## 3. Organizing Spring Shell Configuration by Function
 
-Một file `application.yaml` có thể gom các thuộc tính shell vào cùng một nhánh:
+An `application.yaml` file can group shell properties into a single branch:
 
 ~~~yaml
 spring:
@@ -131,68 +131,68 @@ spring:
       close: false
 ~~~
 
-Ví dụ trên minh họa cách nhóm thuộc tính. Giá trị `history.enabled: false` được chọn để tránh lưu các command có thể chứa thông tin nhạy cảm; ứng dụng không cần history thì nên giữ trạng thái tắt. Nếu history là tính năng cần thiết, bật nó sau khi đã xác định thư mục lưu, quyền truy cập và chính sách dữ liệu.
+The example above illustrates how to group properties. `history.enabled: false` is chosen to avoid storing commands that might contain sensitive information; applications that do not need history should keep it disabled. If history is a required feature, enable it after defining the storage directory, access permissions, and data retention policy.
 
-### Runner và execution mode
+### Runners and Execution Mode
 
-`spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled` và `spring.shell.script.enabled` điều khiển runner. Chúng ảnh hưởng đến cách ứng dụng bắt đầu xử lý command, không phải option của từng command.
+`spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled`, and `spring.shell.script.enabled` control the runners. They affect how the application starts processing commands, not options of individual commands.
 
-Với annotation legacy, `@ShellMethod` còn có thuộc tính `interactionMode` để giới hạn command phù hợp với interactive hoặc non-interactive mode. Cấu hình runner và giới hạn command là hai quyết định liên quan nhưng khác nhau.
+With legacy annotations, `@ShellMethod` also has an `interactionMode` attribute to restrict a command to interactive or non-interactive mode. Configuring runners and restricting commands are two related but distinct decisions.
 
-### History và vị trí file cấu hình shell
+### History and Shell Configuration File Location
 
-Các thuộc tính history:
+History properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.shell.history.enabled` | Bật/tắt ghi lịch sử command; mặc định là bật |
-| `spring.shell.history.name` | Tên file history |
-| `spring.shell.config.location` | Vị trí cấu hình shell được dùng để xác định nơi lưu history |
+| `spring.shell.history.enabled` | Enables/disables command history recording; enabled by default |
+| `spring.shell.history.name` | History filename |
+| `spring.shell.config.location` | Shell configuration location used to determine where history is stored |
 
-Nếu không đặt tên history, Spring Shell dùng `spring.application.name` để tạo tên file và mặc định là `spring-shell.log` khi không có tên ứng dụng. Theo mặc định, file được tạo trong working directory. `spring.shell.config.location` có thể thay đổi vị trí này; giá trị `{userconfig}` được phân giải thành thư mục cấu hình dùng chung phù hợp với hệ điều hành.
+If no history name is set, Spring Shell uses `spring.application.name` to generate the filename and defaults to `spring-shell.log` when no application name is set. By default, the file is created in the working directory. `spring.shell.config.location` can change this location; the `{userconfig}` placeholder resolves to the standard shared configuration directory appropriate for the operating system.
 
-Lưu ý: `spring.shell.config.location` không phải thuộc tính để Spring Boot tìm `application.yaml`. Nó là cấu hình của Spring Shell, được dùng trong ngữ cảnh history. Phần nạp file cấu hình của Spring Boot sử dụng `spring.config.location` hoặc `spring.config.additional-location`, được giải thích ở phần sau.
+Note: `spring.shell.config.location` is not the property Spring Boot uses to locate `application.yaml`. It is a Spring Shell configuration property used in the context of history. Spring Boot's config file loading uses `spring.config.location` or `spring.config.additional-location`, explained in the next section.
 
-History có thể chứa command và argument người dùng đã nhập. Không truyền password, access token hoặc secret trực tiếp trên command line nếu chúng có thể bị lưu trong history hoặc process listing. Nếu không cần lưu lịch sử, tắt `spring.shell.history.enabled`; nếu cần, hãy giới hạn quyền file và đặt chính sách lưu giữ.
+History may contain commands and arguments entered by users. Do not pass passwords, access tokens, or secrets directly on the command line if they could be saved in history or process listings. If you do not need to save history, disable `spring.shell.history.enabled`; if you do, restrict file permissions and establish a retention policy.
 
-### Hai nhóm thuộc tính liên quan đến help
+### Two Property Groups Related to Help
 
-Spring Shell 3.3 có hai nhánh dễ bị nhầm:
+Spring Shell 3.3 has two branches that are easily confused:
 
-| Prefix | Vai trò |
+| Prefix | Role |
 |---|---|
-| `spring.shell.help` | Cấu hình các option trợ giúp tự động như `--help`, `-h`, tên option và command trợ giúp |
-| `spring.shell.command.help` | Cấu hình built-in command `help`, cách nhóm command và template hiển thị |
+| `spring.shell.help` | Configures automatic help options such as `--help`, `-h`, option names, and the help command |
+| `spring.shell.command.help` | Configures the built-in `help` command, command grouping, and display templates |
 
-Ví dụ, `spring.shell.command.help.grouping-mode` nhận `group` hoặc `flat`. Chọn `flat` để hiển thị danh sách command không chia theo group. `command-template` và `commands-template` cho phép thay template của phần trợ giúp chi tiết và danh sách command.
+For example, `spring.shell.command.help.grouping-mode` accepts `group` or `flat`. Choose `flat` to display the command list without grouping by group. `command-template` and `commands-template` allow replacing templates for detailed command help and the commands list.
 
-Không nhầm `spring.shell.command.help.enabled=false` với `spring.shell.help.enabled=false`: thuộc tính thứ nhất tắt built-in help command; thuộc tính thứ hai điều khiển việc thêm help option tự động.
+Do not confuse `spring.shell.command.help.enabled=false` with `spring.shell.help.enabled=false`: the first disables the built-in help command; the second controls adding automatic help options.
 
-### Theme và đóng application context
+### Theme and Closing the Application Context
 
-`spring.shell.theme.name` chọn tên theme được dùng bởi shell. Giá trị phải tương ứng với theme mà ứng dụng cung cấp hoặc theme đã được cấu hình.
+`spring.shell.theme.name` selects the theme name used by the shell. The value must match a theme provided by the application or an already configured theme.
 
-`spring.shell.context.close` điều khiển việc yêu cầu đóng Spring `ApplicationContext` sau khi logic shell đã hoàn tất. Thuộc tính này hữu ích với ứng dụng chạy command theo batch nhưng còn thread nền không daemon khiến JVM chưa thoát. Không bật tùy tiện cho REPL cần duy trì phiên làm việc.
+`spring.shell.context.close` controls requesting the Spring `ApplicationContext` to close after the shell logic completes. This property is useful for batch-mode command applications that have non-daemon background threads preventing the JVM from exiting. Do not enable it indiscriminately for a REPL that needs to stay open for a session.
 
-## 4. Phân biệt spring.config.location và spring.shell.config.location
+## 4. Distinguishing spring.config.location and spring.shell.config.location
 
-Hai thuộc tính có tên gần giống nhau nhưng tác dụng khác nhau:
+Two properties have similar names but different effects:
 
-| Thuộc tính | Chủ sở hữu | Tác dụng |
+| Property | Owner | Effect |
 |---|---|---|
-| `spring.config.location` | Spring Boot | Chỉ định vị trí nạp file cấu hình; thay thế các vị trí tìm kiếm mặc định |
-| `spring.config.additional-location` | Spring Boot | Bổ sung vị trí nạp file, giữ các vị trí mặc định |
-| `spring.shell.config.location` | Spring Shell | Xác định vị trí cấu hình shell, trong đó có vị trí lưu history |
+| `spring.config.location` | Spring Boot | Specifies config file loading locations; replaces default search locations |
+| `spring.config.additional-location` | Spring Boot | Adds extra file loading locations while keeping default locations |
+| `spring.shell.config.location` | Spring Shell | Determines the shell configuration location, including where history is stored |
 
-Ví dụ yêu cầu Spring Boot nạp thêm file bên ngoài:
+Example telling Spring Boot to load additional external files:
 
 ~~~text
 java -jar inventory-cli.jar --spring.config.additional-location=optional:file:./deploy/
 ~~~
 
-Spring Boot tiếp tục tìm cấu hình theo vị trí mặc định và nạp thêm cấu hình trong `./deploy/`. Nếu dùng `spring.config.location`, các vị trí mặc định bị thay thế bởi danh sách đã chỉ định; cần cân nhắc trước khi dùng.
+Spring Boot continues searching default locations and loads additional configuration in `./deploy/`. If you use `spring.config.location`, default locations are replaced by the specified list; consider carefully before using it.
 
-Ví dụ cấu hình vị trí history của Spring Shell:
+Example configuring Spring Shell's history location:
 
 ~~~yaml
 spring:
@@ -201,11 +201,11 @@ spring:
       location: "{userconfig}/inventory-cli"
 ~~~
 
-Đừng dùng `spring.shell.config.location` để cố gắng nạp một file `application-prod.yaml`. Hãy dùng cơ chế config data của Spring Boot cho việc đó.
+Do not use `spring.shell.config.location` to try to load an `application-prod.yaml` file. Use Spring Boot's config data mechanism for that.
 
-## 5. Dùng profile để tách development, test và production
+## 5. Using Profiles to Separate Development, Test, and Production
 
-Đặt giá trị dùng chung trong `application.yaml`, sau đó ghi đè những thuộc tính khác nhau trong file profile:
+Put shared values in `application.yaml`, then override values that differ in profile-specific files:
 
 `application.yaml`:
 
@@ -262,27 +262,27 @@ app:
     timeout: 2m
 ~~~
 
-Kích hoạt profile bằng environment variable:
+Activate a profile via an environment variable:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=prod
 ~~~
 
-Hoặc dùng system property:
+Or using a system property:
 
 ~~~text
 java -Dspring.profiles.active=prod -jar inventory-cli.jar
 ~~~
 
-File `application-{profile}.yaml` ghi đè các giá trị tương ứng trong file chung khi profile đó hoạt động. Nếu bật nhiều profile, profile được xét sau có thể ghi đè profile trước. Nên giữ cấu hình dùng chung ở file cơ sở và chỉ đặt phần khác biệt vào file profile để tránh sao chép toàn bộ cấu hình.
+`application-{profile}.yaml` overrides the corresponding values in the base file when that profile is active. If multiple profiles are active, profiles evaluated later can override earlier ones. Keep shared configuration in the base file and put only the differences in profile files to avoid duplicating the entire configuration.
 
-## 6. Ghi đè cấu hình bằng environment variable và command-line argument
+## 6. Overriding Configuration with Environment Variables and Command-Line Arguments
 
-Spring Boot hỗ trợ relaxed binding để một thuộc tính có thể được biểu diễn trong nhiều dạng.
+Spring Boot supports relaxed binding so a single property can be represented in multiple forms.
 
-Ví dụ cùng một thuộc tính:
+Example of the same property:
 
-| Nguồn | Cách viết |
+| Source | Syntax |
 |---|---|
 | YAML | `app.export.max-rows: 5000` |
 | Properties | `app.export.max-rows=5000` |
@@ -290,34 +290,34 @@ Ví dụ cùng một thuộc tính:
 | System property | `-Dapp.export.max-rows=5000` |
 | Command-line property | `--app.export.max-rows=5000` |
 
-Quy tắc chuyển tên property sang environment variable:
+Rules for converting a property name to an environment variable:
 
-1. Thay dấu chấm `.` bằng dấu gạch dưới `_`.
-2. Bỏ dấu gạch ngang `-`.
-3. Chuyển toàn bộ thành chữ hoa.
+1. Replace dots `.` with underscores `_`.
+2. Remove hyphens `-`.
+3. Convert everything to uppercase.
 
-Ví dụ `spring.shell.interactive.enabled` trở thành `SPRING_SHELL_INTERACTIVE_ENABLED`; `app.export.max-rows` trở thành `APP_EXPORT_MAXROWS`.
+For example, `spring.shell.interactive.enabled` becomes `SPRING_SHELL_INTERACTIVE_ENABLED`; `app.export.max-rows` becomes `APP_EXPORT_MAXROWS`.
 
-Trong một số môi trường, có thể dùng command-line property để ghi đè giá trị một lần:
+In some environments, you can use a command-line property for a one-off override:
 
 ~~~text
 java -jar inventory-cli.jar --app.export.max-rows=2000
 ~~~
 
-Spring Boot chuyển các argument bắt đầu bằng `--` thành property trong `Environment`. Command-line property có độ ưu tiên cao hơn cấu hình file. Khi chạy Spring Shell, hãy phân biệt argument dành cho Spring Boot lúc khởi động với option của command được thực thi; đặt property ở startup chỉ khi muốn thay đổi cấu hình của application context.
+Spring Boot converts arguments starting with `--` into properties in `Environment`. Command-line properties have higher precedence than file configuration. When running Spring Shell, distinguish arguments intended for Spring Boot at startup from options for the command being executed; specify properties at startup only when you want to change the application context configuration.
 
-### Thứ tự ưu tiên tổng quát
+### General Precedence Order
 
-Spring Boot có nhiều nguồn property. Với các nguồn thường gặp trong ứng dụng CLI, thứ tự từ ưu tiên thấp đến cao có thể hình dung như sau:
+Spring Boot has many property sources. For sources commonly seen in CLI applications, the order from lowest to highest precedence can be pictured as follows:
 
 ~~~text
 application.yaml
     ↓
 application-{profile}.yaml
     ↓
-application.yaml bên ngoài JAR
+application.yaml outside JAR
     ↓
-application-{profile}.yaml bên ngoài JAR
+application-{profile}.yaml outside JAR
     ↓
 OS environment variables
     ↓
@@ -328,13 +328,13 @@ SPRING_APPLICATION_JSON
 command-line properties (--key=value)
 ~~~
 
-Đây là sơ đồ rút gọn để dễ nhớ. Thứ tự đầy đủ còn có default properties, `@PropertySource`, JNDI, test properties và một số nguồn khác. Khi có hai nguồn cùng khai báo một key, nguồn có độ ưu tiên cao hơn quyết định giá trị cuối cùng.
+This is a simplified diagram for easy reference. The full order also includes default properties, `@PropertySource`, JNDI, test properties, and several other sources. When two sources declare the same key, the source with higher precedence determines the final value.
 
-## 7. Bind thuộc tính nghiệp vụ bằng @ConfigurationProperties
+## 7. Binding Business Properties with @ConfigurationProperties
 
-`@Value` phù hợp với một vài giá trị đơn lẻ. Khi một nhóm thuộc tính có quan hệ với nhau, dùng `@ConfigurationProperties` để bind thành một object có kiểu. Cách này giúp gom cấu hình, dễ kiểm tra, dễ inject và dễ viết test.
+`@Value` works well for a few standalone values. When a group of properties is related, use `@ConfigurationProperties` to bind them to a typed object. This keeps configuration grouped, easy to validate, easy to inject, and easy to test.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 app:
@@ -345,7 +345,7 @@ app:
     overwrite: false
 ~~~
 
-Tạo record:
+Create a record:
 
 ~~~java
 import java.nio.file.Path;
@@ -368,7 +368,7 @@ public record ExportProperties(
 }
 ~~~
 
-Kích hoạt scan cấu hình trong ứng dụng:
+Enable configuration scanning in the application:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -385,7 +385,7 @@ public class InventoryShellApplication {
 }
 ~~~
 
-Nếu dùng Bean Validation như `@NotNull`, `@Min` hoặc `@Max`, thêm dependency validation tương thích với Spring Boot:
+If you use Bean Validation annotations such as `@NotNull`, `@Min`, or `@Max`, add the validation dependency compatible with Spring Boot:
 
 ~~~xml
 <dependency>
@@ -394,9 +394,9 @@ Nếu dùng Bean Validation như `@NotNull`, `@Min` hoặc `@Max`, thêm depende
 </dependency>
 ~~~
 
-Spring Boot bind các giá trị từ `Environment` vào record. `Duration` nhận chuỗi có đơn vị như `30s`, `2m`; `Path` được chuyển thành kiểu đường dẫn. Khi cấu hình thiếu hoặc không hợp lệ theo constraint, ứng dụng báo lỗi trong quá trình khởi tạo thay vì để command gặp lỗi muộn.
+Spring Boot binds values from `Environment` into the record. `Duration` accepts strings with units such as `30s`, `2m`; `Path` is converted to a path type. When configuration is missing or violates a constraint, the application fails during initialization rather than letting a command fail later.
 
-### Inject cấu hình vào service
+### Injecting Configuration into a Service
 
 ~~~java
 import java.nio.file.Path;
@@ -417,16 +417,16 @@ public class ExportService {
         int maxRows = properties.maxRows();
         Duration timeout = properties.timeout();
 
-        // Dùng cấu hình đã được bind và validate.
+        // Use configuration that has already been bound and validated.
     }
 }
 ~~~
 
-Service không cần tự đọc file YAML hoặc gọi `System.getenv()`. Spring Boot đã giải quyết nguồn cấu hình và bind vào bean. Điều này cũng giúp test có thể truyền property khác nhau mà không sửa code nghiệp vụ.
+The service does not need to read YAML files itself or call `System.getenv()`. Spring Boot has already resolved the configuration sources and bound them into the bean. This also lets tests pass different properties without modifying business code.
 
-## 8. Dùng Environment khi cần đọc một giá trị linh hoạt
+## 8. Using Environment When Flexible Property Lookup Is Needed
 
-`Environment` hữu ích khi một thành phần cần đọc thuộc tính theo tên, chẳng hạn một integration tùy chọn hoặc một giá trị có thể không tồn tại:
+`Environment` is useful when a component needs to read a property by name, such as an optional integration or a value that may not exist:
 
 ~~~java
 import org.springframework.core.env.Environment;
@@ -457,31 +457,31 @@ public class ShellDiagnostics {
 }
 ~~~
 
-Khi cần bind một nhóm thuộc tính ổn định, ưu tiên `@ConfigurationProperties`. Khi cần truy vấn linh hoạt theo tên hoặc kiểm tra profile đang hoạt động, `Environment` là lựa chọn phù hợp. Tránh gọi `System.getenv()` trực tiếp trong service vì như vậy bỏ qua cơ chế precedence và relaxed binding của Spring Boot.
+When you need to bind a stable group of properties, prefer `@ConfigurationProperties`. When you need dynamic lookup by name or need to check active profiles, `Environment` is the right choice. Avoid calling `System.getenv()` directly in services because doing so bypasses Spring Boot's precedence and relaxed binding mechanisms.
 
-## 9. Giá trị mặc định, validation và cấu hình bắt buộc
+## 9. Defaults, Validation, and Required Configuration
 
-Một cấu hình tốt cần phân biệt:
+Good configuration distinguishes between:
 
-- **Giá trị mặc định:** ứng dụng có thể chạy an toàn nếu người triển khai không cung cấp.
-- **Giá trị bắt buộc:** thiếu giá trị thì ứng dụng nên dừng với thông báo rõ ràng.
-- **Giá trị theo môi trường:** khác nhau giữa dev, test và prod.
-- **Secret:** phải lấy từ nguồn bảo mật, không commit vào file cấu hình.
+- **Default values:** the application can run safely if the deployer does not provide them.
+- **Required values:** if missing, the application should stop with a clear message.
+- **Environment-specific values:** differ across dev, test, and prod.
+- **Secrets:** must come from secure sources and never be committed to configuration files.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Cách xử lý |
+| Property | Handling |
 |---|---|
-| `app.export.max-rows` | Có thể có mặc định hợp lý và giới hạn bằng `@Min`/`@Max` |
-| `app.export.directory` | Có thể có mặc định trong dev; production nên chỉ định rõ |
-| `app.export.timeout` | Đặt mặc định có đơn vị, ví dụ `30s` |
-| `app.connection.api-token` | Không commit giá trị thật vào repository; lấy từ secret store hoặc environment được quản lý |
+| `app.export.max-rows` | Can have a sensible default and be bounded with `@Min`/`@Max` |
+| `app.export.directory` | Can have a default in dev; production should specify it explicitly |
+| `app.export.timeout` | Set a default with units, e.g., `30s` |
+| `app.connection.api-token` | Do not commit real values to the repository; obtain from a secret store or managed environment |
 
-Không dùng giá trị mặc định giả như `admin/admin` hoặc token mẫu có thể bị dùng nhầm ở production. Với thuộc tính bắt buộc, validation nên làm ứng dụng fail fast ngay khi khởi động và nêu rõ key nào cần cấu hình.
+Do not use dummy defaults such as `admin/admin` or sample tokens that could accidentally be used in production. For required properties, validation should make the application fail fast at startup and clearly state which key needs to be configured.
 
-### Dùng placeholder để tái sử dụng giá trị
+### Using Placeholders to Reuse Values
 
-Spring Boot cho phép tham chiếu thuộc tính khác bằng cú pháp placeholder:
+Spring Boot lets you reference other properties using placeholder syntax:
 
 ~~~yaml
 app:
@@ -490,18 +490,18 @@ app:
     directory: ${app.export.base-directory}/exports
 ~~~
 
-Placeholder `${APP_DATA_DIR:./var}` dùng giá trị environment nếu có, nếu không thì dùng `./var`. Khi nhiều thuộc tính phụ thuộc nhau, hãy giữ tên và quan hệ rõ ràng để người vận hành biết thay đổi một key sẽ ảnh hưởng đến đâu.
+The placeholder `${APP_DATA_DIR:./var}` uses the environment value if present, otherwise `./var`. When multiple properties depend on one another, keep names and relationships clear so operators know what changing a key affects.
 
-## 10. Quản lý secret và dữ liệu nhạy cảm
+## 10. Managing Secrets and Sensitive Data
 
-Không lưu password, access token, private key hoặc credential thật trong `application.yaml` được commit vào Git. Các lựa chọn thường dùng:
+Do not store passwords, access tokens, private keys, or real credentials in an `application.yaml` committed to Git. Common options include:
 
-- Environment variable được quản lý bởi hệ thống triển khai.
-- Secret manager hoặc vault của nền tảng.
-- Spring Boot config tree khi secret được mount thành file.
-- File cấu hình ngoài JAR có permission giới hạn, nếu môi trường triển khai yêu cầu.
+- Environment variables managed by the deployment system.
+- A platform secret manager or vault.
+- Spring Boot config trees when secrets are mounted as files.
+- External configuration files outside the JAR with restricted permissions, if the deployment environment requires them.
 
-Ví dụ nạp secret từ config tree:
+Example loading secrets from a config tree:
 
 ~~~yaml
 spring:
@@ -509,23 +509,23 @@ spring:
     import: "optional:configtree:/run/secrets/"
 ~~~
 
-Nếu thư mục `/run/secrets/` có file tên `app.connection.password`, nội dung file có thể được bind thành property tương ứng. Cơ chế này là của Spring Boot; Spring Shell không tự quản lý secret.
+If the `/run/secrets/` directory contains a file named `app.connection.password`, the file's content can be bound to the corresponding property. This mechanism belongs to Spring Boot; Spring Shell does not manage secrets on its own.
 
-Ngoài nơi lưu cấu hình, cần xem xét dữ liệu bị lộ qua history và log. Một command như `connect --password ...` có thể làm secret xuất hiện trong history, process arguments hoặc log debug. Nên dùng cơ chế nhập secret an toàn, prompt không echo hoặc credential provider thay vì truyền secret như option thông thường.
+Besides where configuration is stored, consider data exposed through history and logs. A command like `connect --password ...` can cause the secret to appear in history, process arguments, or debug logs. Use secure secret input mechanisms, non-echoing prompts, or credential providers instead of passing secrets as regular options.
 
-## 11. Kiểm tra cấu hình khi ứng dụng chạy
+## 11. Inspecting Configuration at Runtime
 
-Khi một command chạy sai hành vi, hãy kiểm tra theo thứ tự:
+When a command behaves unexpectedly, check in this order:
 
-1. Profile nào đang hoạt động?
-2. Thuộc tính có được khai báo trong `application.yaml` hoặc file profile đúng không?
-3. Environment variable hoặc system property có đang ghi đè không?
-4. Command-line argument có cung cấp giá trị khác không?
-5. Bean `@ConfigurationProperties` đã bind đúng kiểu và qua validation chưa?
-6. Có nhầm `spring.shell.config.location` với `spring.config.location` không?
-7. Runner tương ứng đã được bật chưa?
+1. Which profile is active?
+2. Is the property declared in `application.yaml` or the right profile file?
+3. Is an environment variable or system property overriding it?
+4. Did a command-line argument supply a different value?
+5. Has the `@ConfigurationProperties` bean bound the right types and passed validation?
+6. Was `spring.shell.config.location` confused with `spring.config.location`?
+7. Is the corresponding runner enabled?
 
-Có thể log profile và các giá trị không nhạy cảm khi khởi động:
+You can log active profiles and non-sensitive values at startup:
 
 ~~~java
 import java.util.Arrays;
@@ -562,13 +562,13 @@ public class ConfigurationSummary implements ApplicationRunner {
 }
 ~~~
 
-Đây là phần thân minh họa; trong ứng dụng thực tế cần khai báo logger phù hợp. Không log toàn bộ `Environment`, mọi property hoặc credential. Chỉ ghi những giá trị vận hành an toàn và hữu ích để chẩn đoán.
+This is an illustrative body; in a real application, declare an appropriate logger. Do not log the entire `Environment`, all properties, or credentials. Log only safe operational values useful for diagnostics.
 
-Nếu ứng dụng có Spring Boot Actuator, endpoint `env` và `configprops` có thể giúp kiểm tra nguồn và giá trị đã bind. Chỉ bật và bảo vệ các endpoint chẩn đoán trong môi trường phù hợp; không công khai chúng cho người dùng shell hoặc mạng không tin cậy.
+If the application includes Spring Boot Actuator, the `env` and `configprops` endpoints can help inspect property sources and bound values. Only enable and secure diagnostic endpoints in appropriate environments; do not expose them to shell users or untrusted networks.
 
-## 12. Kiểm thử cấu hình
+## 12. Testing Configuration
 
-Có thể kiểm tra binding bằng test Spring context với property được cung cấp trực tiếp:
+You can test binding with a Spring context test supplying properties directly:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -601,74 +601,74 @@ class ExportPropertiesTest {
 }
 ~~~
 
-Test này kiểm tra Spring Boot bind chuỗi cấu hình thành kiểu Java đúng. Có thể viết thêm test context khởi động thất bại khi `max-rows` bằng 0 hoặc thiếu `directory` bắt buộc. Nếu chỉ kiểm tra một lớp nghiệp vụ, không cần khởi động shell runner hoặc terminal.
+This test verifies that Spring Boot binds configuration strings into the right Java types. You can also write context tests verifying startup failure when `max-rows` is 0 or a required `directory` is missing. If you are only testing a business class, you do not need to start a shell runner or terminal.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ứng dụng chỉ chạy command rồi thoát, không hiện prompt | Spring Shell 3.3 chỉ bật non-interactive runner mặc định | Bật `spring.shell.interactive.enabled=true` |
-| Script không chạy | `spring.shell.script.enabled` đang tắt | Bật script runner trong profile phù hợp |
-| History không xuất hiện | `spring.shell.history.enabled=false` hoặc thư mục không ghi được | Kiểm tra cờ history và quyền thư mục |
-| History nằm ở thư mục không mong muốn | Nhầm working directory hoặc `spring.shell.config.location` | Kiểm tra vị trí cấu hình history và placeholder `{userconfig}` |
-| File `application-prod.yaml` không được nạp | Profile chưa active hoặc tên file sai | Kiểm tra `SPRING_PROFILES_ACTIVE` và tên profile |
-| Biến môi trường không ghi đè property | Tên biến không theo quy tắc relaxed binding | Thay dấu chấm bằng `_`, bỏ dấu `-`, viết hoa |
-| `APP_EXPORT_MAX_ROWS` không bind như dự kiến | Dấu gạch ngang được chuyển đổi không đúng theo quy tắc environment variable | Dùng `APP_EXPORT_MAXROWS` cho `app.export.max-rows` |
-| Help command biến mất | Đã tắt `spring.shell.command.help.enabled` | Bật lại built-in help command |
-| Option `--help` không xuất hiện | Nhầm `spring.shell.help.enabled` với `spring.shell.command.help.enabled` | Kiểm tra đúng nhánh cấu hình |
-| `spring.shell.config.location` không nạp file YAML | Dùng nhầm thuộc tính của Spring Shell thay cho Spring Boot | Dùng `spring.config.location` hoặc `spring.config.additional-location` |
-| Giá trị cấu hình có kiểu sai | Bind thủ công hoặc dùng chuỗi ở nhiều nơi | Dùng `@ConfigurationProperties` và kiểu Java phù hợp |
-| Ứng dụng khởi động nhưng command lỗi muộn | Thiếu validation cho property bắt buộc | Dùng Bean Validation và fail fast |
-| Secret xuất hiện trong history | Người dùng truyền secret trực tiếp trong command | Tắt history khi cần, dùng prompt hoặc secret provider |
-| Test context bị ảnh hưởng bởi profile máy phát triển | Test dựa vào environment bên ngoài | Truyền property và profile rõ ràng trong test |
+| Application only runs a command and exits, no prompt appears | Spring Shell 3.3 only enables the non-interactive runner by default | Enable `spring.shell.interactive.enabled=true` |
+| Scripts do not run | `spring.shell.script.enabled` is disabled | Enable the script runner in the appropriate profile |
+| History does not appear | `spring.shell.history.enabled=false` or directory is not writable | Check the history flag and directory permissions |
+| History is stored in an unexpected directory | Confusion between working directory and `spring.shell.config.location` | Check history config location and the `{userconfig}` placeholder |
+| `application-prod.yaml` is not loaded | Profile is not active or filename is wrong | Check `SPRING_PROFILES_ACTIVE` and profile name |
+| Environment variable does not override property | Variable name does not follow relaxed binding rules | Replace dots with `_`, remove `-`, and uppercase |
+| `APP_EXPORT_MAX_ROWS` does not bind as expected | Hyphen was not converted according to environment variable rules | Use `APP_EXPORT_MAXROWS` for `app.export.max-rows` |
+| Help command disappears | `spring.shell.command.help.enabled` was disabled | Re-enable the built-in help command |
+| `--help` option does not appear | Confusing `spring.shell.help.enabled` with `spring.shell.command.help.enabled` | Check the right configuration branch |
+| `spring.shell.config.location` does not load YAML files | Used Spring Shell's property instead of Spring Boot's | Use `spring.config.location` or `spring.config.additional-location` |
+| Configuration value has wrong type | Manual binding or using strings everywhere | Use `@ConfigurationProperties` and appropriate Java types |
+| Application starts but commands fail late | Missing validation for required properties | Use Bean Validation and fail fast |
+| Secrets appear in history | User passes secrets directly in commands | Disable history when needed; use prompts or secret providers |
+| Test context is affected by developer machine profile | Test relies on external environment | Pass properties and profiles explicitly in tests |
 
-## 14. Checklist tổ chức cấu hình
+## 14. Configuration Organization Checklist
 
-- Giữ thuộc tính Spring Shell dưới `spring.shell`.
-- Đặt thuộc tính nghiệp vụ dưới prefix riêng của ứng dụng.
-- Chia cấu hình theo runner, history, help, theme và command tích hợp.
-- Kiểm tra thay đổi mặc định giữa Spring Shell 3.2 và 3.3.
-- Dùng `application.yaml` cho cấu hình chung và `application-{profile}.yaml` cho khác biệt môi trường.
-- Chọn profile qua environment hoặc system property.
-- Dùng environment variable theo relaxed binding của Spring Boot.
-- Dùng command-line property cho ghi đè một lần, có chủ đích.
-- Dùng `@ConfigurationProperties` cho nhóm thuộc tính có cấu trúc.
-- Validate giá trị bắt buộc và giới hạn ngay khi khởi động.
-- Phân biệt `spring.config.location` với `spring.shell.config.location`.
-- Xác định vị trí, quyền và chính sách lưu history.
-- Không commit secret hoặc ghi secret vào history/log.
-- Log một phần cấu hình vận hành an toàn để chẩn đoán.
-- Viết test cho binding, profile và validation.
+- Keep Spring Shell properties under `spring.shell`.
+- Place business properties under an application-specific prefix.
+- Group configuration by runner, history, help, theme, and built-in commands.
+- Check default changes between Spring Shell 3.2 and 3.3.
+- Use `application.yaml` for shared configuration and `application-{profile}.yaml` for environment differences.
+- Select profiles via environment variables or system properties.
+- Use environment variables following Spring Boot's relaxed binding rules.
+- Use command-line properties for intentional one-off overrides.
+- Use `@ConfigurationProperties` for structured property groups.
+- Validate required values and bounds at startup.
+- Distinguish `spring.config.location` from `spring.shell.config.location`.
+- Define history location, permissions, and retention policy.
+- Never commit secrets or write secrets into history/logs.
+- Log a safe subset of operational configuration for diagnostics.
+- Write tests for binding, profiles, and validation.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Tạo ứng dụng `inventory-cli` với cấu hình development và production:
+Create an `inventory-cli` application with development and production configurations:
 
-1. Đặt `spring.application.name` thành `inventory-cli`.
-2. Trong `application.yaml`, cấu hình `spring.shell.noninteractive.enabled=true`.
-3. Trong `application-dev.yaml`, bật interactive runner và script runner.
-4. Trong `application-prod.yaml`, tắt interactive và script runner, giữ non-interactive runner.
-5. Cấu hình history file trong thư mục user config; thử tắt history khi command có thể nhận dữ liệu nhạy cảm.
-6. Tùy chỉnh `spring.shell.command.help.grouping-mode` giữa `group` và `flat`.
-7. Tạo `ExportProperties` với `directory`, `maxRows`, `timeout` và `overwrite`.
-8. Dùng `@ConfigurationPropertiesScan` để đăng ký record cấu hình.
-9. Dùng Bean Validation để từ chối `maxRows` bằng 0 hoặc âm.
-10. Ghi đè `app.export.max-rows` bằng environment variable `APP_EXPORT_MAXROWS`.
-11. Chạy ứng dụng với profile `dev`, sau đó `prod`; xác nhận runner và thư mục export thay đổi.
-12. Thử `spring.config.additional-location` để nạp cấu hình triển khai từ thư mục bên ngoài.
-13. Kiểm tra sự khác nhau giữa `spring.config.location` và `spring.shell.config.location`.
-14. Viết test xác nhận `Duration` và `Path` được bind đúng kiểu.
-15. Kiểm tra log khởi động không in token hoặc password.
+1. Set `spring.application.name` to `inventory-cli`.
+2. In `application.yaml`, configure `spring.shell.noninteractive.enabled=true`.
+3. In `application-dev.yaml`, enable the interactive runner and script runner.
+4. In `application-prod.yaml`, disable the interactive and script runners while keeping the non-interactive runner.
+5. Configure the history file in the user config directory; try disabling history when commands may accept sensitive data.
+6. Customize `spring.shell.command.help.grouping-mode` between `group` and `flat`.
+7. Create `ExportProperties` with `directory`, `maxRows`, `timeout`, and `overwrite`.
+8. Use `@ConfigurationPropertiesScan` to register the configuration record.
+9. Use Bean Validation to reject `maxRows` equal to 0 or negative.
+10. Override `app.export.max-rows` using the environment variable `APP_EXPORT_MAXROWS`.
+11. Run the application with the `dev` profile, then `prod`; verify that the runners and export directory change.
+12. Try `spring.config.additional-location` to load deployment configuration from an external directory.
+13. Verify the difference between `spring.config.location` and `spring.shell.config.location`.
+14. Write tests verifying that `Duration` and `Path` are bound to the proper types.
+15. Check startup logs to ensure tokens or passwords are not printed.
 
-Khi hoàn thành, hãy giải thích thuộc tính nào thuộc Spring Shell, thuộc tính nào thuộc nghiệp vụ ứng dụng và vì sao profile, environment variable cùng command-line property có thể tạo ra giá trị cuối khác với `application.yaml`.
+When finished, explain which properties belong to Spring Shell, which belong to application business logic, and why profiles, environment variables, and command-line properties can produce a final value different from `application.yaml`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive và script runner; thay đổi mặc định từ 3.3.
-- [Spring Shell 3.3 – History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html): cấu hình history, tên file và `spring.shell.config.location`.
-- [Spring Shell 3.3 – Help](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): built-in help, grouping mode và template.
-- [Spring Shell 3.3 – Help Options](https://docs.spring.io/spring-shell/reference/3.3/commands/helpoptions.html): cấu hình option trợ giúp `--help` và `-h`.
-- [Spring Shell 3.3 – SpringShellProperties API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellProperties.html): prefix `spring.shell` và các nhóm thuộc tính.
-- [Spring Boot 3.3 – Externalized Configuration](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html): YAML, profile, environment variable, system property, command-line argument và precedence.
-- [Spring Boot 3.3 – Configuration Metadata](https://docs.spring.io/spring-boot/3.3/specification/configuration-metadata/index.html): metadata hỗ trợ IDE và tài liệu thuộc tính cấu hình.
-- [Spring Boot 3.3 – @ConfigurationProperties](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html#features.external-config.typesafe-configuration-properties): bind cấu hình có kiểu và validation.
+- [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive, and script runners; default changes since 3.3.
+- [Spring Shell 3.3 – History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html): history configuration, filename, and `spring.shell.config.location`.
+- [Spring Shell 3.3 – Help](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): built-in help, grouping mode, and templates.
+- [Spring Shell 3.3 – Help Options](https://docs.spring.io/spring-shell/reference/3.3/commands/helpoptions.html): configuring `--help` and `-h` help options.
+- [Spring Shell 3.3 – SpringShellProperties API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellProperties.html): `spring.shell` prefix and property groups.
+- [Spring Boot 3.3 – Externalized Configuration](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html): YAML, profiles, environment variables, system properties, command-line arguments, and precedence.
+- [Spring Boot 3.3 – Configuration Metadata](https://docs.spring.io/spring-boot/3.3/specification/configuration-metadata/index.html): metadata supporting IDEs and configuration property documentation.
+- [Spring Boot 3.3 – @ConfigurationProperties](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html#features.external-config.typesafe-configuration-properties): typed configuration binding and validation.

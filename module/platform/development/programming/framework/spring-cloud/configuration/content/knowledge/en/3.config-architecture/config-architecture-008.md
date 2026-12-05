@@ -1,14 +1,14 @@
-# Chọn Config Server hay nạp trực tiếp từ Consul, Zookeeper hoặc Vault
+# Choosing Config Server vs. Loading Directly from Consul, Zookeeper, or Vault
 
-Khi nhiều ứng dụng Spring Boot cần cấu hình, nhóm phát triển có thể đặt một Spring Cloud Config Server ở giữa các ứng dụng và kho cấu hình, hoặc để từng ứng dụng nạp thuộc tính trực tiếp từ Consul, Zookeeper hay Vault. Hai cách tổ chức đều có thể hoạt động tốt; lựa chọn phù hợp phụ thuộc vào loại dữ liệu, khả năng của backend, cách phân quyền, yêu cầu quản trị phiên bản và mức độ phức tạp mà đội vận hành sẵn sàng đảm nhận.
+When multiple Spring Boot applications require configuration, development teams can either place a Spring Cloud Config Server between the applications and the configuration repository, or let each application load properties directly from Consul, Zookeeper, or Vault. Both approaches can work well; the right choice depends on the data type, backend capabilities, authorization model, version governance requirements, and the level of operational complexity the team is prepared to manage.
 
-Spring Cloud Config Server tạo một điểm truy cập cấu hình thống nhất cho Config Client. Consul và Zookeeper có thể cung cấp cấu hình qua tích hợp trực tiếp của Spring Cloud. Vault chủ yếu giải quyết bài toán quản lý bí mật và cũng có thể được tích hợp trực tiếp vào ứng dụng hoặc làm backend cho Config Server. Vì vậy, trước khi chọn kiến trúc, cần phân biệt cấu hình ứng dụng thông thường với bí mật và hiểu mỗi hệ thống chịu trách nhiệm gì.
+Spring Cloud Config Server establishes a unified configuration access point for Config Clients. Consul and Zookeeper can supply configuration via direct Spring Cloud integrations. Vault primarily solves secret management and can also be integrated directly into applications or used as a backend for Config Server. Therefore, before selecting an architecture, distinguish ordinary application configuration from secrets and understand what each system is responsible for.
 
-## 1. Hai mô hình phân phối cấu hình
+## 1. Two Configuration Distribution Models
 
-### Mô hình A: Ứng dụng lấy cấu hình qua Config Server
+### Model A: Applications Fetch Configuration via Config Server
 
-Config Client yêu cầu cấu hình từ Config Server bằng tên ứng dụng, profile và label. Config Server đọc backend được cấu hình, tổng hợp các property source rồi trả kết quả cho client.
+Config Client requests configuration from Config Server using application name, profile, and label. Config Server reads the configured backend, assembles the property sources, and returns the result to the client.
 
 ```mermaid
 flowchart LR
@@ -17,9 +17,9 @@ flowchart LR
     CS --> G[(Git repository)]
 ```
 
-Trong mô hình phổ biến dùng Git, repository lưu cấu hình dùng chung và cấu hình riêng theo ứng dụng. Config Server cung cấp API HTTP thống nhất; client không cần biết chi tiết cách repository được tổ chức hoặc cách server truy cập Git.
+In the common Git-backed model, the repository stores shared configuration and application-specific configuration. Config Server exposes a unified HTTP API; clients do not need to know how the repository is structured or how the server accesses Git.
 
-Ví dụ cấu hình client theo Spring Boot Config Data:
+Example client configuration using Spring Boot Config Data:
 
 ```yaml
 spring:
@@ -31,11 +31,11 @@ spring:
     active: production
 ```
 
-Khai báo `spring.config.import` giúp Config Data tải cấu hình từ Config Server. Nếu dùng `optional:configserver:` thì client có thể tiếp tục khi Config Server không sẵn sàng; chỉ chọn cách này khi cấu hình cục bộ dự phòng đủ để ứng dụng khởi động đúng. Với cấu hình bắt buộc cho vận hành an toàn, hãy để việc không kết nối được Config Server làm quá trình khởi động thất bại rõ ràng.
+Declaring `spring.config.import` tells Config Data to load configuration from Config Server. Using `optional:configserver:` allows the client to continue when Config Server is unavailable; choose this only when local fallback configuration is sufficient for the application to start properly. For configuration mandatory for safe operation, let inability to connect to Config Server fail startup clearly.
 
-### Mô hình B: Ứng dụng nạp trực tiếp từ backend
+### Model B: Applications Load Directly from the Backend
 
-Trong mô hình này, mỗi ứng dụng tích hợp thư viện client tương ứng và kết nối tới backend để đọc cấu hình hoặc bí mật.
+In this model, each application integrates the corresponding client library and connects directly to the backend to read configuration or secrets.
 
 ```mermaid
 flowchart TD
@@ -46,40 +46,40 @@ flowchart TD
     P --> V
 ```
 
-Ứng dụng chịu trách nhiệm biết địa chỉ backend, cách xác thực, cấu trúc đường dẫn hoặc key và cách chuyển dữ liệu thành thuộc tính Spring. Cách này giảm một lớp trung gian nhưng khiến từng ứng dụng phụ thuộc trực tiếp vào giao thức và chính sách của backend tương ứng.
+The application is responsible for knowing the backend address, authentication method, path or key structure, and how to convert data into Spring properties. This reduces an intermediate layer but couples each application directly to the protocol and policies of its corresponding backend.
 
-Hai mô hình không loại trừ nhau. Một hệ thống có thể dùng Config Server cho cấu hình vận hành thông thường, Consul cho Service Discovery và Vault cho mật khẩu hoặc token. Việc phân chia này thường phù hợp hơn khi mỗi hệ thống có một nhiệm vụ rõ ràng.
+The two models are not mutually exclusive. A system can use Config Server for ordinary operational configuration, Consul for Service Discovery, and Vault for passwords or tokens. This separation often works better when each system has a clear responsibility.
 
-## 2. Vai trò và đặc điểm của từng lựa chọn
+## 2. Roles and Characteristics of Each Option
 
-| Thành phần | Vai trò chính | Phù hợp với | Điểm cần cân nhắc |
+| Component | Primary Role | Best Suited For | Considerations |
 |---|---|---|---|
-| Spring Cloud Config Server | Cung cấp API cấu hình tập trung cho nhiều client | Cấu hình ứng dụng dùng chung, cấu hình theo app/profile/label, quản trị thay đổi qua Git | Thêm một dịch vụ cần triển khai, bảo vệ, giám sát và duy trì tính sẵn sàng |
-| Consul | Service Registry, health check và KV store | Service Discovery và các giá trị cấu hình có thể đọc từ Consul KV | Cần phân quyền ACL, tổ chức key, đồng bộ thay đổi và hiểu rõ cơ chế watch |
-| Zookeeper | Coordination service và cây dữ liệu znodes | Cấu hình và điều phối cho hệ thống đã vận hành Zookeeper | Cần quản trị quorum, session, ACL, giới hạn kích thước dữ liệu và vòng đời node |
-| Vault | Quản lý bí mật, chính sách truy cập và credential động | Password, token, certificate, khóa và bí mật có thời hạn | Cần thiết kế xác thực workload, policy, lease, renewal và khả năng sẵn sàng |
+| Spring Cloud Config Server | Provides a centralized configuration API for many clients | Shared application configuration, per-app/profile/label configuration, Git-based change governance | Adds another service to deploy, secure, monitor, and keep highly available |
+| Consul | Service Registry, health checks, and KV store | Service Discovery and configuration values readable from Consul KV | Requires ACL authorization, key organization, change synchronization, and understanding the watch mechanism |
+| Zookeeper | Coordination service and znode data tree | Configuration and coordination for systems already operating Zookeeper | Requires managing quorum, sessions, ACLs, data size limits, and node lifecycles |
+| Vault | Secret management, access policies, and dynamic credentials | Passwords, tokens, certificates, keys, and time-bound secrets | Requires designing workload authentication, policies, leases, renewals, and high availability |
 
-Consul và Zookeeper có thể được dùng làm nguồn cấu hình trực tiếp, nhưng không vì vậy mà mọi tính năng của chúng giống Config Server. Consul có thêm service catalog và health check; Zookeeper có mô hình cây dữ liệu và primitive điều phối. Vault tập trung vào bảo vệ bí mật, cấp phát credential động và kiểm soát quyền truy cập. Không nên dùng Vault như một kho Git thay thế cho toàn bộ cấu hình ứng dụng nếu nhu cầu chính là quản lý lịch sử và phiên bản cấu hình thông thường.
+Consul and Zookeeper can be used as direct configuration sources, though that does not make all their features identical to Config Server. Consul additionally provides a service catalog and health checks; Zookeeper provides a data-tree model and coordination primitives. Vault focuses on protecting secrets, issuing dynamic credentials, and enforcing access control. Do not use Vault as a Git replacement for all application configuration when the primary need is version and change history management for ordinary settings.
 
-## 3. Khi nào nên chọn Spring Cloud Config Server?
+## 3. When to Choose Spring Cloud Config Server
 
-Config Server phù hợp khi nhiều ứng dụng cần một hợp đồng truy cập cấu hình giống nhau và đội vận hành muốn quản lý thay đổi ở một nơi.
+Config Server fits well when multiple applications need a uniform configuration access contract and operators want to manage changes in one place.
 
-**Cấu hình dùng chung cho nhiều dịch vụ.** Các thuộc tính như mức log, timeout mặc định, giới hạn retry hoặc endpoint dịch vụ có thể được tổ chức thành cấu hình dùng chung và cấu hình riêng theo tên ứng dụng. Config Server cung cấp cùng một API cho các client, giảm việc mỗi dịch vụ phải tự tích hợp một backend khác nhau.
+**Shared configuration across multiple services.** Properties such as log levels, default timeouts, retry limits, or service endpoints can be organized into shared configuration and application-named overrides. Config Server provides the same API to clients, reducing the need for every service to integrate directly with different backends.
 
-**Cần lịch sử thay đổi và khả năng quay lại phiên bản.** Khi backend là Git, mỗi thay đổi có thể được review qua pull request, gắn với commit, tag hoặc branch. Client có thể yêu cầu cấu hình theo label. Nhóm vận hành có thể xác định phiên bản cấu hình nào được phân phối cho một đợt triển khai và điều tra thay đổi đã gây ra sự cố.
+**Need for change history and version rollback.** When the backend is Git, every change can be reviewed via pull request and tied to a commit, tag, or branch. Clients can request configuration by label. Operations teams can identify which configuration version was distributed to a deployment and investigate changes that caused an incident.
 
-**Muốn tách ứng dụng khỏi backend.** Client chỉ biết Config Server. Nhóm nền tảng có thể thay đổi cách lưu trữ hoặc cấu trúc backend trong phạm vi Config Server hỗ trợ mà không phải cập nhật tích hợp backend trong mọi ứng dụng. Sự tách biệt này có giá trị khi số lượng client lớn hoặc backend có thể thay đổi theo thời gian.
+**Decoupling applications from the backend.** Clients only know about Config Server. Platform teams can change storage or backend structure within what Config Server supports without updating backend integrations across every application. This decoupling is valuable when the client count is large or backends may evolve over time.
 
-**Cần chính sách phân phối thống nhất.** Config Server là vị trí thuận tiện để thiết lập xác thực, TLS, kiểm soát truy cập và giám sát các yêu cầu lấy cấu hình. Tuy nhiên, quyền truy cập vẫn phải được phân chia theo ứng dụng và môi trường; một endpoint chung không đồng nghĩa mọi client được phép đọc mọi cấu hình.
+**Need for a unified distribution policy.** Config Server is a convenient place to enforce authentication, TLS, access control, and auditing of configuration requests. Still, access permissions must be scoped by application and environment; a shared endpoint does not mean every client should be allowed to read all configuration.
 
-Config Server cũng có chi phí. Đây là dịch vụ runtime mà client có thể cần truy cập lúc khởi động hoặc refresh. Cần triển khai đủ replica, quản lý kết nối backend, đặt timeout hợp lý, giám sát độ trễ và xác định hành vi khi server không sẵn sàng. Nếu Config Server là điểm phụ thuộc bắt buộc mà chỉ có một instance, nó có thể trở thành điểm lỗi tập trung.
+Config Server also carries operational cost. It is a runtime service clients may need to reach at startup or refresh. You must deploy sufficient replicas, manage backend connections, configure sensible timeouts, monitor latency, and define behavior when the server is unavailable. If Config Server is a mandatory dependency running as a single instance, it can become a single point of failure.
 
-## 4. Khi nào nên nạp trực tiếp từ Consul?
+## 4. When to Load Directly from Consul
 
-Consul có hai khả năng thường được dùng trong kiến trúc Spring Cloud: Service Discovery và KV store. Nếu hệ thống đã vận hành Consul, ứng dụng có thể dùng Spring Cloud Consul Config để nạp cấu hình từ KV, đồng thời dùng tích hợp discovery nếu cần tra cứu dịch vụ.
+Consul offers two capabilities commonly used in Spring Cloud architectures: Service Discovery and a KV store. If a system already runs Consul, applications can use Spring Cloud Consul Config to load configuration from KV while also using the discovery integration for service lookup.
 
-Ví dụ cấu hình khái quát cho client Consul Config trên Spring Boot Config Data:
+General example configuration for a Consul Config client using Spring Boot Config Data:
 
 ```yaml
 spring:
@@ -98,22 +98,22 @@ spring:
         default-context: application
 ```
 
-Ứng dụng cần dependency tích hợp Consul Config tương ứng với release train Spring Cloud đang sử dụng. Ví dụ trên minh họa điểm cấu hình chính; cấu trúc key trong KV, cách lưu YAML và profile separator cần được thống nhất giữa các dịch vụ. Tùy phiên bản, các tùy chọn mặc định và cách phân giải context có thể khác nhau, vì vậy cần kiểm tra tài liệu đúng phiên bản trước khi triển khai.
+The application needs the Consul Config integration dependency matching the active Spring Cloud release train. The example above illustrates key configuration points; KV key structure, YAML storage format, and profile separators must be standardized across services. Depending on version, defaults and context resolution may differ, so check documentation for your exact version before deploying.
 
-Nạp trực tiếp từ Consul có lợi khi:
+Loading directly from Consul is advantageous when:
 
-- Consul đã là dịch vụ hạ tầng được vận hành ổn định và ứng dụng cần dùng KV store.
-- Muốn một backend hỗ trợ cả tra cứu dịch vụ và một số giá trị cấu hình.
-- Cấu hình tương đối nhỏ, cấu trúc key đơn giản và không cần API trung gian riêng.
-- Đội nền tảng có thể cấp ACL riêng cho từng workload, theo dõi thay đổi KV và bảo đảm Consul sẵn sàng.
+- Consul is already an established infrastructure service and applications need to use its KV store.
+- You want a single backend supporting both service lookup and selected configuration values.
+- Configuration is relatively small, key structures are simple, and a separate intermediary API is unnecessary.
+- The platform team can issue per-workload ACLs, monitor KV changes, and ensure Consul high availability.
 
-Consul KV không tự động thay thế quy trình quản trị thay đổi kiểu Git. Nếu cần review, phê duyệt, lịch sử, rollback và promotion giữa môi trường, cần xây dựng quy trình xung quanh thao tác cập nhật KV hoặc dùng Config Server với backend phù hợp. Cũng cần phân biệt service catalog với KV: catalog cung cấp thông tin đăng ký và trạng thái dịch vụ; KV lưu dữ liệu cấu hình do hệ thống ghi vào.
+Consul KV does not automatically replace a Git-style change governance workflow. If you require code review, approvals, history, rollbacks, and environment promotion, build processes around KV updates or use Config Server with an appropriate backend. Also distinguish the service catalog from KV: the catalog provides service registration and health status; KV stores configuration data written by the system.
 
-## 5. Khi nào nên nạp trực tiếp từ Zookeeper?
+## 5. When to Load Directly from Zookeeper
 
-Zookeeper lưu dữ liệu theo cây znodes và cung cấp các cơ chế điều phối phân tán. Spring Cloud Zookeeper Config cho phép ứng dụng nạp thuộc tính từ cấu trúc node đã quy ước.
+Zookeeper stores data in a tree of znodes and provides distributed coordination primitives. Spring Cloud Zookeeper Config allows applications to load properties from a conventional node hierarchy.
 
-Ví dụ cấu hình khái quát:
+General example configuration:
 
 ```yaml
 spring:
@@ -131,17 +131,17 @@ spring:
         profile-separator: ","
 ```
 
-Ứng dụng cần dependency Spring Cloud Zookeeper Config tương ứng. Các thuộc tính ví dụ cho biết cách khai báo kết nối và vùng cấu hình; cấu trúc znodes, quyền ACL và cách phân chia theo ứng dụng/profile phải được thống nhất trong toàn hệ thống. Hãy xác minh thuộc tính hỗ trợ trong phiên bản Spring Cloud đang dùng trước khi áp dụng.
+The application requires the corresponding Spring Cloud Zookeeper Config dependency. The example properties show how to declare the connection and configuration root; znode structure, ACL permissions, and application/profile partitioning must be consistent system-wide. Verify supported properties in your Spring Cloud version before applying them.
 
-Nạp trực tiếp từ Zookeeper phù hợp khi Zookeeper đã là thành phần nền tảng của hệ thống, dữ liệu cấu hình nhỏ, đội vận hành đã có kinh nghiệm quản trị quorum và client cần tận dụng mô hình watch hoặc coordination sẵn có.
+Loading directly from Zookeeper fits when Zookeeper is already a core platform component, configuration data is small, operations teams are experienced in managing quorum, and clients need to leverage existing watch or coordination mechanisms.
 
-Không nên bổ sung Zookeeper chỉ để lưu vài giá trị cấu hình nếu hệ thống chưa có nhu cầu coordination. Một cluster Zookeeper cần số lượng node phù hợp, quorum khỏe mạnh, quản trị session và ACL. Client kết nối trực tiếp làm tăng số workload có quyền truy cập vào cụm; cần giới hạn quyền đọc theo namespace hoặc node phù hợp. Zookeeper cũng không cung cấp trải nghiệm review và lịch sử thay đổi cấu hình theo kiểu Git một cách tự động.
+Do not introduce Zookeeper solely to store a few configuration values if the system has no coordination needs. A Zookeeper cluster requires an appropriate node count, healthy quorum, session management, and ACL administration. Direct client connections increase the number of workloads accessing the cluster; restrict read permissions by namespace or node appropriately. Zookeeper also does not natively provide Git-style review workflows and configuration change history.
 
-## 6. Khi nào nên nạp trực tiếp từ Vault?
+## 6. When to Load Directly from Vault
 
-Vault chuyên quản lý bí mật. Ứng dụng có thể dùng Spring Cloud Vault để nạp các thuộc tính nhạy cảm từ Vault vào Spring Environment, thường thông qua Config Data import.
+Vault specializes in secret management. Applications can use Spring Cloud Vault to load sensitive properties from Vault into the Spring Environment, typically through Config Data import.
 
-Ví dụ khai báo nguồn Vault:
+Example Vault source declaration:
 
 ```yaml
 spring:
@@ -155,84 +155,84 @@ spring:
         role: order-service
 ```
 
-Ví dụ này minh họa phương thức xác thực workload bằng Kubernetes. Pod cần có service account và cấu hình xác thực phù hợp với Vault; token hoặc thông tin xác thực không nên được ghi cứng trong file cấu hình hoặc image. Cần bật TLS và thiết lập policy chỉ cho phép workload đọc đúng secret path cần thiết.
+This example illustrates Kubernetes workload authentication. The pod needs a service account and authentication configuration matching Vault; tokens or credentials should never be hardcoded in configuration files or images. Enable TLS and define policies allowing each workload to read only the exact secret paths it needs.
 
-Vault trực tiếp phù hợp khi ứng dụng cần:
+Direct Vault integration fits when an application needs:
 
-- Mật khẩu database, API token hoặc credential cho dịch vụ bên ngoài.
-- Credential động có thời hạn, có thể thu hồi và gia hạn theo lease.
-- Chứng thư hoặc khóa được cấp phát theo policy.
-- Audit việc truy cập bí mật và giới hạn quyền theo danh tính workload.
+- Database passwords, API tokens, or credentials for external services.
+- Dynamic, time-bound credentials that can be revoked and renewed by lease.
+- Certificates or keys issued according to policy.
+- Auditing of secret access and scoping permissions by workload identity.
 
-Vault không nên trở thành nơi chứa mọi tham số thông thường như mức log, timeout hay feature flag nếu không có lý do rõ ràng. Những giá trị đó thường dễ quản trị hơn trong Git/Config Server hoặc một nguồn cấu hình phù hợp. Tách cấu hình thông thường khỏi bí mật giúp policy Vault tập trung vào dữ liệu có rủi ro cao và giảm số lần workload phải xin quyền đọc secret.
+Vault should not become the store for ordinary parameters like log levels, timeouts, or feature flags without clear reason. Those values are usually easier to govern in Git/Config Server or an appropriate configuration source. Separating ordinary configuration from secrets keeps Vault policies focused on high-risk data and reduces how often workloads must request secret read permissions.
 
-Một ứng dụng có thể dùng cả Config Server và Vault: Config Server cung cấp tham số không nhạy cảm; Vault cung cấp password hoặc token. Nếu dùng Vault làm backend cho Spring Cloud Config Server, cần phân biệt server truy cập Vault rồi phân phối property source với client tự xác thực và đọc Vault trực tiếp. Hai cách có ranh giới tin cậy, nơi lưu credential và mô hình phân quyền khác nhau.
+An application can use both Config Server and Vault: Config Server supplies non-sensitive parameters; Vault supplies passwords or tokens. If using Vault as a backend for Spring Cloud Config Server, distinguish between the server accessing Vault and distributing property sources versus clients authenticating and reading Vault directly. The two approaches have different trust boundaries, credential storage locations, and authorization models.
 
-## 7. So sánh theo tiêu chí kiến trúc
+## 7. Comparison by Architectural Criteria
 
-| Tiêu chí | Config Server | Nạp trực tiếp Consul/Zookeeper | Nạp trực tiếp Vault |
+| Criterion | Config Server | Direct Consul/Zookeeper Loading | Direct Vault Loading |
 |---|---|---|---|
-| API cho client | API cấu hình HTTP thống nhất | Client tích hợp theo backend | Client tích hợp Vault và phương thức xác thực |
-| Cấu hình dùng chung | Phù hợp, có thể chia sẻ theo application/profile | Có thể làm qua key/context và quy ước namespace | Có thể chia sẻ secret theo policy, không phải mục tiêu chính cho cấu hình thông thường |
-| Phiên bản cấu hình | Label có thể trỏ branch, tag hoặc commit khi backend hỗ trợ | Phụ thuộc cách quản lý KV/znodes và quy trình xung quanh | Versioning tùy secrets engine và cấu hình Vault; bí mật động có lease riêng |
-| Phân quyền | Tập trung tại server và backend; cần phân quyền client theo tài nguyên | Mỗi workload cần quyền backend phù hợp | Policy theo path và danh tính; hỗ trợ audit, lease và thu hồi |
-| Tích hợp discovery | Không phải registry; có thể phối hợp với discovery riêng | Consul có service catalog; Zookeeper có tích hợp discovery riêng | Không phải service registry |
-| Thành phần vận hành | Thêm Config Server ngoài backend | Không thêm server cấu hình trung gian nhưng client phụ thuộc trực tiếp backend | Không thêm server cấu hình trung gian nhưng client phụ thuộc trực tiếp Vault |
-| Phù hợp nhất | Cấu hình ứng dụng có quản trị và phân phối tập trung | Hệ thống đã dùng Consul/Zookeeper và cần nạp cấu hình từ đó | Bí mật, credential động và dữ liệu cần policy bảo mật |
+| Client API | Unified HTTP configuration API | Backend-specific client integration | Vault client integration and authentication method |
+| Shared configuration | Well-suited; can share by application/profile | Possible via key/context and namespace conventions | Can share secrets by policy; not intended for ordinary configuration |
+| Configuration versioning | Labels can point to branches, tags, or commits when backend supports it | Depends on KV/znode management and surrounding processes | Versioning depends on secrets engine and Vault setup; dynamic secrets have leases |
+| Authorization | Centralized at server and backend; requires per-resource client authorization | Each workload requires appropriate backend permissions | Path- and identity-based policies; supports audit, leases, and revocation |
+| Discovery integration | Not a registry; can pair with separate discovery | Consul includes a service catalog; Zookeeper has separate discovery integration | Not a service registry |
+| Operational footprint | Adds Config Server alongside the backend | No intermediary config server, though clients couple directly to backend | No intermediary config server, though clients couple directly to Vault |
+| Best fit | Application configuration with centralized governance and distribution | Systems already using Consul/Zookeeper that want to load config from them | Secrets, dynamic credentials, and data requiring strict security policies |
 
-Không có lựa chọn thắng ở mọi tiêu chí. Hãy đánh giá theo yêu cầu thực tế: số lượng ứng dụng, số môi trường, nhu cầu audit, rollback, khả năng phân quyền, mức độ sẵn sàng của backend và kỹ năng vận hành hiện có.
+No single option wins on every criterion. Evaluate against actual requirements: number of applications, number of environments, audit and rollback needs, authorization capabilities, backend availability, and existing operational skills.
 
-## 8. Mô hình kết hợp thường gặp
+## 8. Common Hybrid Architecture
 
-Với một nền tảng Spring Boot có nhiều dịch vụ, cách phân chia sau thường dễ quản trị:
+For a multi-service Spring Boot platform, the following division of responsibilities is often easier to govern:
 
 ```mermaid
 flowchart TD
     O[order-service]
     I[inventory-service]
     P[payment-service]
-    O -->|Cấu hình app/profile/label| CS[Spring Cloud Config Server]
-    I -->|Cấu hình app/profile/label| CS
-    P -->|Cấu hình app/profile/label| CS
+    O -->|App/profile/label config| CS[Spring Cloud Config Server]
+    I -->|App/profile/label config| CS
+    P -->|App/profile/label config| CS
     CS --> G[(Git repository)]
-    O -->|Tra cứu instance| C[Consul Service Catalog]
-    I -->|Tra cứu instance| C
-    O -->|Lấy DB password/token| V[Vault]
-    P -->|Lấy payment credential| V
+    O -->|Instance lookup| C[Consul Service Catalog]
+    I -->|Instance lookup| C
+    O -->|Fetch DB password/token| V[Vault]
+    P -->|Fetch payment credentials| V
 ```
 
-Trong mô hình này:
+In this model:
 
-1. Git lưu cấu hình thông thường như timeout, retry, feature flag và endpoint logic. Config Server cung cấp cấu hình theo ứng dụng, profile và label.
-2. Consul quản lý đăng ký dịch vụ và health check. Ứng dụng tra cứu instance qua discovery client khi cần.
-3. Vault lưu bí mật và cấp quyền theo danh tính workload. Credential có thể được cấp ngắn hạn, gia hạn hoặc thu hồi theo policy.
+1. Git stores ordinary configuration such as timeouts, retries, feature flags, and logical endpoints. Config Server serves configuration by application, profile, and label.
+2. Consul manages service registration and health checks. Applications look up instances via a discovery client when needed.
+3. Vault stores secrets and grants permissions by workload identity. Credentials can be short-lived, renewed, or revoked by policy.
 
-Nếu nền tảng đã dùng Kubernetes Service/DNS để discovery, có thể không cần Consul chỉ cho mục đích tìm dịch vụ. Nếu đã dùng Consul KV cho cấu hình và quy trình cập nhật đơn giản, có thể nạp trực tiếp từ Consul mà không cần thêm Config Server. Nếu chỉ có một vài bí mật, Vault vẫn có thể được dùng độc lập mà không cần đưa toàn bộ cấu hình ứng dụng vào Vault.
+If the platform already uses Kubernetes Service/DNS for discovery, Consul may not be needed solely for service lookup. If Consul KV is already used for configuration with a simple update workflow, loading directly from Consul avoids adding Config Server. If there are only a few secrets, Vault can still be used independently without placing all application configuration inside Vault.
 
-## 9. Các câu hỏi cần trả lời trước khi quyết định
+## 9. Questions to Answer Before Deciding
 
-Trước khi chốt kiến trúc, hãy làm rõ các câu hỏi sau:
+Before finalizing the architecture, clarify the following questions:
 
-1. **Dữ liệu cần quản lý là gì?** Timeout, feature flag và endpoint thuộc cấu hình ứng dụng; mật khẩu, token và private key thuộc bí mật; danh sách instance đang hoạt động thuộc Service Discovery.
-2. **Có cần một API cấu hình thống nhất không?** Nếu nhiều ứng dụng cần cùng cách truy cập và cần che giấu backend, Config Server có lợi thế.
-3. **Có cần review, lịch sử và rollback theo Git không?** Nếu có, dùng Git làm backend của Config Server thường phù hợp hơn việc ghi trực tiếp KV/znodes.
-4. **Backend đã tồn tại và được vận hành tốt chưa?** Tận dụng Consul hoặc Zookeeper hiện có có thể giảm số thành phần mới, nhưng cần tính cả chi phí phân quyền và kết nối trực tiếp từ từng workload.
-5. **Có cần bí mật động hoặc rotation không?** Nếu có, Vault thường phù hợp hơn việc lưu credential lâu dài trong repository cấu hình.
-6. **Ứng dụng phải làm gì khi backend không sẵn sàng?** Xác định fail-fast, cache, cấu hình cục bộ dự phòng, retry và timeout cho cả lúc khởi động lẫn refresh.
-7. **Ai được đọc hoặc thay đổi cấu hình?** Thiết kế quyền theo workload, ứng dụng, môi trường và loại dữ liệu; không dùng profile như một ranh giới bảo mật.
+1. **What data needs to be managed?** Timeouts, feature flags, and endpoints belong to application configuration; passwords, tokens, and private keys belong to secrets; active instance lists belong to Service Discovery.
+2. **Is a unified configuration API needed?** If many applications need uniform access and backend hiding, Config Server provides an advantage.
+3. **Are Git-based reviews, history, and rollbacks needed?** If yes, using Git as a Config Server backend is usually more suitable than writing directly to KV/znodes.
+4. **Does the backend already exist and run reliably?** Leveraging existing Consul or Zookeeper reduces new components, but weigh the cost of authorization and direct connections from every workload.
+5. **Are dynamic secrets or rotation required?** If yes, Vault is usually far more suitable than storing long-lived credentials in a configuration repository.
+6. **What must applications do when the backend is unavailable?** Define fail-fast, caching, local fallback configuration, retries, and timeouts for both startup and refresh.
+7. **Who can read or modify configuration?** Design permissions by workload, application, environment, and data classification; never use profiles as a security boundary.
 
-Một quyết định tốt cần nêu được nguồn có thẩm quyền cho từng loại dữ liệu, luồng xác thực, cách cập nhật, cách quay lại phiên bản cũ và hành vi khi hệ thống nguồn bị lỗi. Việc có thêm một tầng trung gian chỉ đáng giá khi nó giải quyết được nhu cầu về chuẩn hóa, quản trị và kiểm soát truy cập.
+A sound decision specifies the authoritative source for each data category, authentication flows, update procedures, rollback mechanisms, and failure behavior when an upstream source breaks. Adding an intermediary tier is only worthwhile when it solves needs for standardization, governance, and access control.
 
-## 10. Mục tiêu cần đạt sau bài học
+## 10. Learning Outcomes
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích được luồng lấy cấu hình qua Spring Cloud Config Server và luồng nạp trực tiếp từ backend.
-- So sánh được vai trò của Config Server, Consul KV, Zookeeper và Vault.
-- Chọn được trường hợp nên dùng Config Server để quản trị cấu hình theo application, profile và label.
-- Nhận diện được trường hợp phù hợp để nạp trực tiếp từ Consul hoặc Zookeeper.
-- Giải thích vì sao Vault phù hợp với bí mật và credential động hơn các tham số cấu hình thông thường.
-- Thiết kế được mô hình kết hợp Config Server, Service Discovery và Vault với ranh giới trách nhiệm rõ ràng.
-- Đánh giá được tác động của lựa chọn kiến trúc tới bảo mật, tính sẵn sàng, lịch sử thay đổi và vận hành.
+- Explain the flow of fetching configuration through Spring Cloud Config Server versus loading directly from a backend.
+- Compare the roles of Config Server, Consul KV, Zookeeper, and Vault.
+- Identify scenarios where Config Server should be chosen to govern configuration by application, profile, and label.
+- Recognize scenarios suited for loading directly from Consul or Zookeeper.
+- Explain why Vault is better suited for secrets and dynamic credentials than ordinary configuration parameters.
+- Design a combined architecture of Config Server, Service Discovery, and Vault with clear responsibility boundaries.
+- Evaluate the impact of architectural choices on security, availability, change history, and operations.
 
-**Tự kiểm tra:** Một hệ thống có 20 dịch vụ Spring Boot, cấu hình timeout cần review và rollback qua Git, Consul đã được vận hành cho Service Discovery, còn password database cần rotation tự động. Một phương án hợp lý là dùng Config Server với Git cho timeout và các thuộc tính thông thường, Consul cho discovery, Vault cho password động. Nếu nhóm quyết định nạp trực tiếp từ Consul KV thay Config Server, cần giải thích cách thay thế quy trình review, lịch sử, phân quyền và rollback cấu hình trước khi chọn phương án đó.
+**Self-check:** A system has 20 Spring Boot services, timeout configuration requires review and rollback via Git, Consul is already operated for Service Discovery, and database passwords require automatic rotation. A reasonable approach is using Config Server with Git for timeouts and ordinary properties, Consul for discovery, and Vault for dynamic passwords. If the team decides to load directly from Consul KV instead of Config Server, they must explain how they will replace configuration review, history, authorization, and rollback before choosing that option.

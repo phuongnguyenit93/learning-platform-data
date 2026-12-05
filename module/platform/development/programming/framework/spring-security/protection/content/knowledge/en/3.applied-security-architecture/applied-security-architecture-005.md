@@ -1,24 +1,24 @@
-# Lớp ghi header trước khi phản hồi được gửi hoàn tất
+# Header-Writing Layer Before Response Commit
 
-> **Chương:** Kiến trúc áp dụng  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session trên Servlet lẫn Reactive WebFlux.  
-> **Trọng tâm:** Cách Spring Security thêm security headers **trong lúc phản hồi vẫn có thể chỉnh sửa**, kể cả response do security filter trả sớm, và cách xác minh các header thật sự đến trình duyệt qua proxy, TLS và error handling.
+> **Chapter:** Applied Security Architecture  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection on both Servlet and Reactive WebFlux.  
+> **Focus:** How Spring Security adds security headers **while the response is still mutable**, including responses returned early by security filters, and how to verify those headers actually reach the browser across proxies, TLS, and error handling.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thiết lập header**, **ghi header xuống HTTP response** và **response đã commit**; xác định lúc nào còn có thể sửa status, header hoặc cookie.
-2. Giải thích vai trò của `HeaderWriterFilter` và các `HeaderWriter` trên Servlet; đối chiếu với `HttpHeaderWriterWebFilter` và `ServerHttpHeadersWriter` trên WebFlux.
-3. Dự đoán header có xuất hiện trên các response `200`, `204`, `302`, `401`, `403`, CORS preflight và lỗi hay không dựa trên **đường đi qua security chain**, không chỉ mã trạng thái.
-4. Cấu hình CSP, HSTS và các security headers phù hợp cho browser và API; phân biệt chúng với header CORS, cookie và CSRF token.
-5. Giải thích tác động của `sendError`, `sendRedirect`, `flushBuffer`, streaming response, reverse proxy và header bị ghi đè.
-6. Viết kiểm thử MockMvc/WebTestClient cho response bình thường và response bị chặn sớm, đồng thời chỉ rõ phần phải kiểm tra qua HTTPS và trình duyệt thật.
-7. Chẩn đoán trường hợp header thiếu, không đúng policy hoặc không được browser thực thi dù code cấu hình đã chạy.
+1. Distinguish between **setting a header**, **writing headers to the HTTP response**, and a **committed response**; identify when status, headers, or cookies can still be modified.
+2. Explain the role of `HeaderWriterFilter` and `HeaderWriter` implementations on Servlet; compare them with `HttpHeaderWriterWebFilter` and `ServerHttpHeadersWriter` on WebFlux.
+3. Predict whether headers appear on `200`, `204`, `302`, `401`, `403`, CORS preflight, and error responses based on **the path through the security chain**, not the status code alone.
+4. Configure CSP, HSTS, and other security headers appropriately for browsers and APIs; distinguish them from CORS headers, cookies, and CSRF tokens.
+5. Explain the impact of `sendError`, `sendRedirect`, `flushBuffer`, streaming responses, reverse proxies, and overwritten headers.
+6. Write MockMvc/WebTestClient tests for normal responses and early-blocked responses, while identifying what must be verified over real HTTPS and browsers.
+7. Diagnose cases where headers are missing, misconfigured, or not enforced by the browser even when configuration code ran.
 
-## 2. HTTP response được “commit” nghĩa là gì?
+## 2. What Does "Committing" an HTTP Response Mean?
 
-Một HTTP response gồm status, header và body. Khi server **commit response**, status và các header đã được chốt để gửi; ứng dụng không còn được trông đợi có thể sửa chúng cho response đó nữa.
+An HTTP response consists of a status, headers, and a body. When the server **commits the response**, the status and headers are locked in for transmission; the application can no longer expect to modify them for that response.
 
 ```http
 HTTP/1.1 200 OK
@@ -31,141 +31,141 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains
 <html>...</html>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `Content-Type` mô tả body; `X-Content-Type-Options` giúp giảm MIME sniffing.
-- `Content-Security-Policy` (CSP) giới hạn các nguồn nội dung trình duyệt được phép tải/thực thi.
-- `Strict-Transport-Security` (HSTS) yêu cầu trình duyệt sử dụng HTTPS cho những lần kết nối tiếp theo sau khi nhận header qua HTTPS hợp lệ.
-- Header **phải có trước khi response commit** để được truyền đáng tin cậy đến client. Việc gọi `setHeader(...)` sau khi response đã commit không thể sửa HTTP headers đã đi trên mạng.
+- `Content-Type` describes the body; `X-Content-Type-Options` reduces MIME sniffing.
+- `Content-Security-Policy` (CSP) restricts content sources the browser may load/execute.
+- `Strict-Transport-Security` (HSTS) instructs the browser to use HTTPS on subsequent connections after receiving the header over valid HTTPS.
+- Headers **must be present before the response commits** to be reliably delivered to the client. Calling `setHeader(...)` after commit cannot alter HTTP headers already sent over the wire.
 
-### 2.1. Các mốc thời gian của một response
+### 2.1. Milestones in a Response's Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Request đi vào chuỗi filter"] --> B["Chọn SecurityFilterChain / SecurityWebFilterChain"]
-    B --> C["Đăng ký hoặc chuẩn bị header writers"]
-    C --> D["Các filter và handler xử lý request"]
-    D --> E{"Response được commit?"}
-    E -- "Chưa" --> F["Có thể set status / header / cookie"]
-    F --> G["Ghi security headers trước mốc commit"]
-    G --> H["Commit: status và header được chốt"]
-    E -- "Rồi" --> I["Không thể chỉnh header đã được gửi"]
-    H --> J["Body/stream tiếp tục hoặc kết thúc"]
+    A["Request enters filter chain"] --> B["Select SecurityFilterChain / SecurityWebFilterChain"]
+    B --> C["Register or prepare header writers"]
+    C --> D["Filters and handler process request"]
+    D --> E{"Response committed?"}
+    E -- "No" --> F["Can set status / header / cookie"]
+    F --> G["Write security headers before commit point"]
+    G --> H["Commit: status and headers finalized"]
+    E -- "Yes" --> I["Cannot alter headers already sent"]
+    H --> J["Body/stream continues or completes"]
     I --> J
 ```
 
-Một số thao tác có thể dẫn đến commit, tùy Servlet container, response wrapper hoặc reactive HTTP server: `flushBuffer()`; gửi đủ body làm buffer tràn; `sendError()`; `sendRedirect()`; flush output stream; hoặc pipeline WebFlux bắt đầu viết response. Không nên coi tất cả thao tác này có cùng hành vi trên mọi container/phiên bản.
+Several operations can trigger commit depending on the Servlet container, response wrapper, or reactive HTTP server: `flushBuffer()`; writing enough body bytes to overflow the buffer; `sendError()`; `sendRedirect()`; flushing the output stream; or a WebFlux pipeline beginning to write the response. Do not assume all of these behave identically across every container or version.
 
-**Cần phân biệt hai hành động:**
+**Distinguish two actions:**
 
-- **Đặt giá trị header** vào response object: ví dụ `response.setHeader("X-Content-Type-Options", "nosniff")`. Giá trị này có thể còn nằm trong buffer, chưa ra mạng.
-- **Commit response**: server chốt status/header và bắt đầu truyền response. Sau mốc này, code bổ sung header không thể làm thay đổi header đã được truyền.
+- **Setting a header value** on the response object: e.g., `response.setHeader("X-Content-Type-Options", "nosniff")`. This value may still sit in a buffer, not yet on the wire.
+- **Committing the response**: the server finalizes status/headers and begins transmitting the response. After this point, header-adding code cannot alter transmitted headers.
 
-### 2.2. Phản hồi “hoàn tất” khác thời điểm “commit”
+### 2.2. Response "Completion" Differs from "Commit"
 
-Response có thể **commit trước khi body hoàn tất**; điều này đặc biệt phổ biến khi stream dữ liệu lớn hoặc gửi `Flux`/SSE trên WebFlux. Cụm “lớp ghi header trước khi phản hồi được gửi hoàn tất” cần hiểu chính xác hơn: **header phải được ghi trước mốc commit**, vốn thường xảy ra **trước cả lúc body hoàn tất**.
+A response can **commit before the body finishes**; this is especially common when streaming large payloads or sending `Flux`/SSE on WebFlux. The phrase "header-writing layer before the response finishes sending" is more accurately understood as: **headers must be written before the commit point**, which often occurs **before the body completes**.
 
 ```text
-Tạo response  ──────► thiết lập headers ──────► COMMIT ──────► ghi body ──────► hoàn tất
+Create response  ──────► set headers ──────► COMMIT ──────► write body ──────► complete
                                                ^
-                                 Mốc cuối để sửa headers
+                                 Last point to modify headers
 ```
 
-Không đặt logic thêm CSP/HSTS ở callback `onComplete` hoặc trong code chạy sau khi body đã flush; khi đó quá muộn.
+Never place logic adding CSP/HSTS inside an `onComplete` callback or in code running after the body has flushed; by then it is too late.
 
-## 3. Servlet: `HeaderWriterFilter` làm nhiệm vụ gì?
+## 3. Servlet: What Does `HeaderWriterFilter` Do?
 
-Trong Spring Security Servlet, `HeaderWriterFilter` là security filter chịu trách nhiệm áp dụng các `HeaderWriter` được cấu hình bởi `HttpSecurity.headers(...)`. Một writer xử lý một hoặc nhiều header theo policy.
+In Spring Security Servlet, `HeaderWriterFilter` is the security filter responsible for applying the `HeaderWriter` instances configured by `HttpSecurity.headers(...)`. Each writer sets one or more headers according to policy.
 
-Ví dụ về trách nhiệm:
+Summary of responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `HttpSecurity.headers(...)` | Cấu hình chính sách header khi xây `SecurityFilterChain`. |
-| `HeaderWriterFilter` | Chạy trong security chain, phối hợp ghi header lúc response còn sửa được. |
-| `HeaderWriter` | Đặt các header cụ thể, như cache control, nosniff, frame protection, HSTS hoặc CSP. |
-| Servlet `HttpServletResponse` | Lưu status/header/body buffer; cung cấp `setHeader`, `addHeader`, `sendError`, `sendRedirect`, `isCommitted`. |
-| Servlet container | Quản lý thời điểm commit và truyền bytes của response ra client. |
+| `HttpSecurity.headers(...)` | Configures header policies when building `SecurityFilterChain`. |
+| `HeaderWriterFilter` | Runs in the security chain, coordinating header writes while the response is still mutable. |
+| `HeaderWriter` | Sets specific headers such as cache control, nosniff, frame protection, HSTS, or CSP. |
+| Servlet `HttpServletResponse` | Buffers status/headers/body; exposes `setHeader`, `addHeader`, `sendError`, `sendRedirect`, `isCommitted`. |
+| Servlet container | Manages commit timing and transmits response bytes to the client. |
 
-Spring Security không phụ thuộc vào việc controller phải tự gọi từng header writer. Khi `HeaderWriterFilter` có mặt và request đi đến filter này, nó có thể bảo vệ cả response do controller tạo ra **lẫn** response được filter phía sau kết thúc sớm.
+Spring Security does not depend on controllers manually invoking each header writer. When `HeaderWriterFilter` is present and the request reaches it, it can protect both controller-generated responses **and** responses terminated early by downstream filters.
 
-### 3.1. Vị trí tương đối của filter ghi header
+### 3.1. Relative Position of the Header-Writing Filter
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart TD
     A["Servlet container"] --> B["DelegatingFilterProxy"]
     B --> C["FilterChainProxy"]
-    C --> D{"HTTP firewall + chọn SecurityFilterChain"}
-    D -- "Không cho qua" --> X["Rejected response trước header filter"]
-    D -- "Chọn chain" --> E["SecurityContext / HeaderWriterFilter / ..."]
+    C --> D{"HTTP firewall + select SecurityFilterChain"}
+    D -- "Rejected" --> X["Rejected response before header filter"]
+    D -- "Chain selected" --> E["SecurityContext / HeaderWriterFilter / ..."]
     E --> F["CorsFilter"]
     F --> G["CsrfFilter"]
     G --> H["Authentication filters"]
     H --> I["ExceptionTranslationFilter + AuthorizationFilter"]
     I --> J["DispatcherServlet / controller"]
-    F --> K["Có thể trả preflight response"]
-    G --> L["Có thể trả CSRF 403"]
-    H --> M["Có thể trả auth 401/302"]
-    I --> N["Có thể trả access denied 403"]
-    J --> P["Ghi header trước khi response commit"]
+    F --> K["May return preflight response"]
+    G --> L["May return CSRF 403"]
+    H --> M["May return auth 401/302"]
+    I --> N["May return access denied 403"]
+    J --> P["Write headers before response commit"]
     K --> P
     L --> P
     M --> P
     N --> P
 ```
 
-**Giới hạn sơ đồ:** Các security filters thực tế khác nhau theo phiên bản và tính năng bật/tắt. `HeaderWriterFilter` thường nằm trước các filter CORS/CSRF/authentication/authorization trong filter chain chuẩn, nhưng không phải thành phần đầu tiên của mọi HTTP request. HTTP firewall và custom filters bên ngoài security chain có thể kết thúc request trước khi `HeaderWriterFilter` chạy.
+**Diagram limitations:** Actual security filters vary by version and enabled features. `HeaderWriterFilter` typically sits ahead of CORS/CSRF/authentication/authorization filters in a standard filter chain, yet it is not the very first component for every HTTP request. The HTTP firewall and custom filters outside the security chain can terminate requests before `HeaderWriterFilter` runs.
 
-### 3.2. Ghi header ngay lập tức hay ghi khi commit?
+### 3.2. Write Immediately or Write on Commit?
 
-Ở Servlet, `HeaderWriterFilter` phối hợp với response wrapper để header có thể được ghi **khi response sắp commit** hoặc ở điểm thích hợp khi xử lý đi ra khỏi filter. Một số phiên bản có tùy chọn ghi header sớm, nhưng không nên phụ thuộc vào cờ nội bộ để sửa lỗi thiết kế.
+On Servlet, `HeaderWriterFilter` coordinates with a response wrapper so headers can be written **right as the response is about to commit** or at an appropriate exit point of the filter. Some versions provide an option to write headers eagerly, though you should not rely on internal flags to paper over design issues.
 
-Mô hình cần nhớ:
+Mental model to remember:
 
 ```text
-HeaderWriterFilter nhận request
-   ├─ Chuẩn bị các HeaderWriter/response wrapper
-   ├─ Gọi các filter tiếp theo trong chain
-   │     ├─ CORS có thể kết thúc bằng preflight
-   │     ├─ CSRF có thể kết thúc bằng 403
-   │     ├─ Authentication có thể redirect/401
-   │     ├─ Authorization có thể từ chối 403
-   │     └─ Controller có thể trả 200/204 hoặc lỗi
-   └─ Đảm bảo writers được áp dụng trước commit trong đường đi hỗ trợ
+HeaderWriterFilter receives request
+   ├─ Prepares HeaderWriters / response wrapper
+   ├─ Invokes subsequent filters in chain
+   │     ├─ CORS may terminate with preflight
+   │     ├─ CSRF may terminate with 403
+   │     ├─ Authentication may redirect / 401
+   │     ├─ Authorization may deny with 403
+   │     └─ Controller may return 200/204 or error
+   └─ Ensures writers are applied before commit along supported paths
 ```
 
-Nội bộ chính xác cần kiểm chứng theo phiên bản Spring Security đang sử dụng. Hành vi quan sát được quan trọng hơn việc giả định wrapper sẽ luôn ghi header trên mọi response.
+Exact internals should be verified against your Spring Security version. Observable behavior matters more than assuming a wrapper will always write headers on every response.
 
-### 3.3. Vì sao `sendError()` và `sendRedirect()` đáng chú ý?
+### 3.3. Why Are `sendError()` and `sendRedirect()` Notable?
 
-Một filter authentication có thể gọi redirect tới trang login hoặc trả lỗi. Nếu lớp ghi header chỉ cố sửa response **sau** một lệnh commit, nó có thể quá muộn. Lớp `HeaderWriterFilter` được thiết kế để tích hợp với thời điểm ghi response nhằm áp dụng header cho những phản hồi như vậy, miễn là request đã đi qua filter và container cho phép.
+An authentication filter may invoke a redirect to the login page or send an error. If a header-writing layer only attempts to alter the response **after** a committing call, it can be too late. `HeaderWriterFilter` is designed to hook into response-writing lifecycle points to apply headers to such responses, provided the request passed through the filter and the container permits it.
 
-Tuy nhiên:
+However:
 
-- Nếu request bị reverse proxy/Servlet container từ chối **trước** Spring Security, header writer của ứng dụng không có cơ hội chạy.
-- Nếu custom filter **đứng trước** `HeaderWriterFilter` tự gửi response, các header do Spring Security quản lý có thể không xuất hiện.
-- Nếu response hoặc error dispatch được một thành phần khác xử lý/ghi đè sau đó, header cuối cùng cần được kiểm tra lại.
-- Nếu header chỉ được thêm sau khi response đã commit, `isCommitted()` giúp nhận diện nhưng **không** giúp hồi phục response đã gửi.
+- If a request is rejected by a reverse proxy/Servlet container **before** Spring Security, the application's header writer never runs.
+- If a custom filter **ahead of** `HeaderWriterFilter` sends a response itself, Spring Security-managed headers may be absent.
+- If the response or an error dispatch is subsequently handled/overwritten by another component, re-check the final headers.
+- If headers are only added after the response is committed, `isCommitted()` helps detect the condition but **cannot** undo an already-transmitted response.
 
-## 4. WebFlux: `HttpHeaderWriterWebFilter` và `beforeCommit`
+## 4. WebFlux: `HttpHeaderWriterWebFilter` and `beforeCommit`
 
-Trong Spring Security Reactive WebFlux, thành phần tương ứng là `HttpHeaderWriterWebFilter`. Nó sử dụng các `ServerHttpHeadersWriter` và tương tác với `ServerHttpResponse`.
+In Spring Security Reactive WebFlux, the counterpart is `HttpHeaderWriterWebFilter`. It uses `ServerHttpHeadersWriter` implementations and interacts with `ServerHttpResponse`.
 
-Điểm trọng tâm WebFlux là API:
+The core WebFlux API hook is:
 
 ```java
 ServerHttpResponse response = exchange.getResponse();
 response.beforeCommit(() -> {
-    // Chạy ngay trước khi HTTP response được commit.
+    // Runs immediately before the HTTP response is committed.
     return Mono.empty();
 });
 ```
 
-`beforeCommit(...)` đăng ký một callback bất đồng bộ, được thực thi trước khi commit response. Callback cần **trả publisher** để hệ thống chờ công việc thích hợp hoàn tất trước commit; không nên tạo subscription rời bằng cách gọi `subscribe()` bên trong callback.
+`beforeCommit(...)` registers an asynchronous callback executed before the response commits. The callback must **return a publisher** so the runtime awaits the required work before committing; never spawn a detached subscription by calling `.subscribe()` inside the callback.
 
-### 4.1. Một sơ đồ cho response WebFlux
+### 4.1. A Diagram for WebFlux Responses
 
 ```mermaid
 sequenceDiagram
@@ -174,34 +174,34 @@ sequenceDiagram
     participant Other as CORS / CSRF / Authentication / Authorization
     participant Handler as WebFlux handler
     participant Response as ServerHttpResponse
-    Client->>Header: HTTP request qua WebFilterChainProxy
-    Header->>Response: Đăng ký/định hướng ghi headers trước commit
-    Header->>Other: Tiếp tục reactive chain
-    alt Security filter trả response sớm
-        Other->>Response: Đặt status 401/403/302...
-    else Cho phép
-        Other->>Handler: Chuyển request
-        Handler->>Response: Đặt status, body hoặc stream
+    Client->>Header: HTTP request via WebFilterChainProxy
+    Header->>Response: Register/schedule pre-commit header writes
+    Header->>Other: Continue reactive chain
+    alt Security filter returns early response
+        Other->>Response: Set status 401/403/302...
+    else Permitted
+        Other->>Handler: Forward request
+        Handler->>Response: Set status, body, or stream
     end
-    Response->>Header: Trước khi commit: áp header writers
-    Response-->>Client: Status + Headers, sau đó body nếu có
+    Response->>Header: Before commit: apply header writers
+    Response-->>Client: Status + Headers, then body if any
 ```
 
-Sơ đồ mô tả thời điểm ở mức kiến trúc; cách triển khai thực tế của `HttpHeaderWriterWebFilter` và các writer được quyết định bởi phiên bản Spring Security. Không cần assume mọi writer luôn được thực thi chỉ sau khi handler hoàn tất.
+This diagram shows architectural timing; exact implementations of `HttpHeaderWriterWebFilter` and its writers depend on the Spring Security version. Do not assume every writer always runs only after the handler finishes.
 
-### 4.2. Reactivity thay đổi điểm cần quan sát
+### 4.2. Reactivity Changes What You Need to Watch
 
-Trong WebFlux, một filter trả `Mono<Void>`. `chain.filter(exchange)` mô tả phần xử lý được nối trong reactive pipeline. Cần tránh ba lỗi:
+In WebFlux, a filter returns `Mono<Void>`. `chain.filter(exchange)` represents downstream processing chained into the reactive pipeline. Avoid three mistakes:
 
-1. **Đăng ký header quá muộn:** chỉ thêm `beforeCommit` bên trong callback chạy khi response đã commit.
-2. **Tạo subscription riêng:** gọi `somePublisher.subscribe()` trong filter thay vì trả publisher có thể tách công việc ra khỏi pipeline và Reactor Context.
-3. **Blocking trong beforeCommit:** thực hiện I/O chặn thread event loop để tính header sẽ gây nghẽn; nếu cần dữ liệu cho policy, thiết kế lấy trước theo pipeline không blocking và dùng callback đúng cách.
+1. **Registering headers too late:** only adding `beforeCommit` inside a callback that runs after the response has committed.
+2. **Creating detached subscriptions:** calling `somePublisher.subscribe()` inside a filter instead of returning the publisher detaches work from the pipeline and Reactor Context.
+3. **Blocking inside `beforeCommit`:** performing blocking I/O on the event-loop thread to compute headers stalls the loop; if policy data is needed, fetch it upstream non-blockingly and wire the callback properly.
 
-Với streaming `Flux`, những chunk dữ liệu về sau không thể thay đổi header của response đã commit khi chunk đầu tiên được gửi.
+With streaming `Flux` responses, later chunks cannot alter headers of a response already committed when the first chunk was sent.
 
-### 4.3. Một WebFilter minh họa `beforeCommit`
+### 4.3. A WebFilter Illustrating `beforeCommit`
 
-Ví dụ dưới đây chỉ thêm một header quan sát custom, **không thay thế** security header writer của Spring Security:
+The example below adds only a custom observability header and **does not replace** Spring Security's header writers:
 
 ```java
 import org.springframework.web.server.WebFilter;
@@ -230,174 +230,174 @@ final class ResponsePhaseWebFilter implements WebFilter {
 }
 ```
 
-Nếu đăng ký filter này **toàn cục**, nó chỉ ảnh hưởng các request đi qua WebFilter; thứ tự đăng ký quyết định nó có bao quanh Spring Security hay không. Nếu thêm vào `SecurityWebFilterChain`, nó chỉ áp dụng cho chain đó. Không vừa đăng ký global bean vừa add cùng filter vào security chain nếu không kiểm soát nguy cơ chạy hai lần.
+If registered **globally**, it affects only requests traversing the `WebFilter` chain; registration order determines whether it wraps Spring Security. If added to a `SecurityWebFilterChain`, it applies only to that chain. Never register it both as a global bean and inside a security chain unless you intentionally guard against double execution.
 
-**Trong production:** Với các header bảo mật có sẵn như CSP, HSTS, nosniff, frame options, nên dùng DSL chính thức `ServerHttpSecurity.headers(...)`. Đoạn `beforeCommit` là công cụ học thuật để hiểu thời điểm chốt response, không phải lời mời tự cài lại các tính năng bảo mật đã có.
+**In production:** For built-in security headers like CSP, HSTS, nosniff, and frame options, use the official `ServerHttpSecurity.headers(...)` DSL. The `beforeCommit` snippet is a learning tool for understanding response commit timing, not an invitation to re-implement built-in security features.
 
-## 5. Header nào được ghi bởi lớp nào?
+## 5. Which Layer Writes Which Header?
 
-Không phải mọi header HTTP đều đến từ `HeaderWriterFilter` hoặc `HttpHeaderWriterWebFilter`. Những lớp khác nhau có trách nhiệm khác nhau:
+Not every HTTP header originates from `HeaderWriterFilter` or `HttpHeaderWriterWebFilter`. Different layers own different responsibilities:
 
-| Header / dữ liệu | Lớp quản lý thường gặp | Ý nghĩa và điểm cần lưu ý |
+| Header / data | Typical owning layer | Meaning and caveats |
 |---|---|---|
-| `X-Content-Type-Options: nosniff` | Security header writer | Giảm rủi ro trình duyệt suy đoán MIME type. |
-| `X-Frame-Options` | Security header writer | Hạn chế iframe theo chính sách; kết hợp CSP `frame-ancestors` ở browser hiện đại. |
-| `Content-Security-Policy` | CSP header writer khi được cấu hình | Giới hạn nguồn script/style/object/frame; không mặc nhiên có policy phù hợp mọi app. |
-| `Content-Security-Policy-Report-Only` | CSP report-only policy tùy cấu hình | Quan sát vi phạm CSP trước khi enforce; không thay header CSP enforce. |
-| `Strict-Transport-Security` | HSTS header writer hoặc reverse proxy | Browser chỉ tin header nhận qua HTTPS hợp lệ. |
-| `Cache-Control`, `Pragma`, `Expires` | Cache-control headers/policy | Giảm cache nội dung nhạy cảm; cần cân nhắc tài nguyên tĩnh public. |
-| `Referrer-Policy` | Security header writer / proxy / ứng dụng | Giới hạn thông tin URL referrer được gửi đi. |
-| `Permissions-Policy` | Header policy ứng dụng/proxy | Giới hạn quyền dùng tính năng trình duyệt theo policy phù hợp. |
-| `Access-Control-Allow-Origin` | CORS filter/gateway | Được sinh theo request Origin và allowlist; không phải security header writer chung cho mọi response. |
-| `Vary: Origin` (và các header preflight) | CORS/filter/cache layer | Giúp cache phân biệt response phụ thuộc Origin/method/headers. |
-| `Set-Cookie` | Session/login/CSRF/cookie handling | Thuộc tính `Secure`, `HttpOnly`, `SameSite` tùy thiết kế; phải đặt trước commit. |
-| `WWW-Authenticate` | Authentication entry point | Gợi ý/challenge khi trả 401 theo cơ chế Basic/Bearer. |
-| `Location` | Redirect handler/controller | Chỉ hướng chuyển hướng 3xx; không phải CSP/HSTS. |
+| `X-Content-Type-Options: nosniff` | Security header writer | Reduces risk of browser MIME-type sniffing. |
+| `X-Frame-Options` | Security header writer | Restricts iframe embedding per policy; combine with CSP `frame-ancestors` in modern browsers. |
+| `Content-Security-Policy` | CSP header writer when configured | Restricts script/style/object/frame sources; no universal default policy fits every app. |
+| `Content-Security-Policy-Report-Only` | Optional CSP report-only policy | Observes CSP violations before enforcement; does not replace enforcing CSP. |
+| `Strict-Transport-Security` | HSTS header writer or reverse proxy | Browsers only trust it when received over valid HTTPS. |
+| `Cache-Control`, `Pragma`, `Expires` | Cache-control headers/policy | Limits caching of sensitive content; review public static asset requirements. |
+| `Referrer-Policy` | Security header writer / proxy / app | Limits referrer URL information leaked on navigation/requests. |
+| `Permissions-Policy` | App/proxy header policy | Restricts access to browser features per policy. |
+| `Access-Control-Allow-Origin` | CORS filter/gateway | Emitted per request Origin and allowlist; not a generic header writer for every response. |
+| `Vary: Origin` (and preflight headers) | CORS/filter/cache layer | Helps caches distinguish responses varying by Origin/method/headers. |
+| `Set-Cookie` | Session/login/CSRF/cookie handling | Attributes `Secure`, `HttpOnly`, `SameSite` depend on design; must be set before commit. |
+| `WWW-Authenticate` | Authentication entry point | Challenge header on 401 responses for Basic/Bearer schemes. |
+| `Location` | Redirect handler/controller | Target URL for 3xx redirects; not CSP/HSTS. |
 
-**Điểm cần phân biệt:** Header CORS có thể được ghi trước và dùng để quyết định preflight có dừng không. Header CSP/HSTS là chính sách **phản hồi** dành cho browser, được ghi qua lớp header writer hoặc proxy. CSRF token là dữ liệu bảo vệ **request thay đổi trạng thái** và có thể cần được cung cấp từ server, nhưng không phải một security header response đơn giản áp cho mọi URL.
+**Key distinction:** CORS headers can be written early and govern preflight termination. CSP/HSTS headers are **response** policies for browsers written by the header writer or proxy. CSRF tokens protect **state-changing requests** and may be supplied by the server, yet are not a simple static security response header applied to every URL.
 
-### 5.1. Một số security headers mặc định và giới hạn
+### 5.1. Default Security Headers and Their Limits
 
-Spring Security cung cấp bộ security headers mặc định tương ứng phiên bản; các giá trị phổ biến có thể gồm nosniff, frame protection, cache-control và HSTS khi HTTPS. Tuy nhiên:
+Spring Security provides version-appropriate default security headers; common defaults include nosniff, frame protection, cache-control, and HSTS over HTTPS. However:
 
-- **CSP cần được thiết kế/cấu hình chủ động**; không giả định policy an toàn đầy đủ đã bật mặc định.
-- Header lỗi thời như `X-XSS-Protection` không thay thế CSP và không nên coi là trọng tâm bảo vệ XSS.
-- Mặc định ở Spring Security 6, 7 hoặc bản vá cụ thể có thể thay đổi. Hãy đọc header của **response thực tế** thay vì chép nguyên một danh sách từ tài liệu phiên bản khác.
-- Security header writer có thể **không ghi đè** một header đã tồn tại hoặc có thể áp quy tắc theo request; không nên giả định mọi response luôn có cùng giá trị.
-- Proxy/CDN có thể thêm, sửa, gộp hoặc loại bỏ header sau khi backend đã ghi.
+- **CSP must be actively designed and configured**; never assume a complete safe policy is enabled by default.
+- Legacy headers like `X-XSS-Protection` do not replace CSP and should not be relied upon as a primary XSS defense.
+- Defaults in Spring Security 6, 7, or patch releases can evolve. Inspect headers on **actual responses** rather than copying a list from another version's docs.
+- Security header writers may **not overwrite** an existing header or may apply rules conditionally per request; never assume every response carries identical values.
+- Proxies/CDNs can add, modify, merge, or strip headers after the backend emits them.
 
-## 6. Ghi CSP trước commit: điều browser thực thi
+## 6. Writing CSP Before Commit: What Browsers Enforce
 
-CSP giúp giới hạn nguồn nội dung mà một document được phép tải và thực thi. Ví dụ:
+CSP restricts the sources of content a document may load and execute. Example:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Ý nghĩa chính:
+Primary meanings:
 
-- `default-src 'self'` đặt nguồn mặc định cùng origin.
-- `object-src 'none'` chặn đối tượng nhúng dạng object/plugin.
-- `base-uri 'self'` giới hạn URL base của document.
-- `frame-ancestors 'none'` không cho trang bị nhúng bởi frame/iframe khác.
+- `default-src 'self'` sets the default allowed source to same-origin.
+- `object-src 'none'` blocks embedded objects/plugins.
+- `base-uri 'self'` constrains the document's base URL.
+- `frame-ancestors 'none'` prevents embedding inside frames/iframes.
 
-**CSP là policy áp cho document theo cách browser xử lý response.** Gửi CSP trên JSON response có thể không tạo tác dụng bảo vệ các script của trang gọi API như một HTML document CSP. Cần ưu tiên kiểm trang HTML, trang login, trang lỗi và vùng SPA shell.
+**CSP is a document-level policy enforced according to how browsers render responses.** Attaching CSP to a JSON API response will not govern scripts running on an HTML page that calls the API the way an HTML document's CSP does. Prioritize verifying HTML pages, login pages, error pages, and the SPA shell.
 
-### 6.1. CSP được gửi ở đúng thời điểm nhưng vẫn có thể phá giao diện
+### 6.1. CSP Sent at the Right Time Can Still Break the UI
 
-Giả sử ứng dụng có inline script hoặc tải thư viện từ CDN. Policy chặt như trên có thể chặn JavaScript/style hợp lệ. Việc header xuất hiện đúng trước commit chỉ xác minh **lớp truyền policy hoạt động**; nó chưa chứng minh **policy phù hợp**.
+Suppose an application uses inline scripts or loads libraries from a CDN. A strict policy like the one above can block legitimate JavaScript or styles. Seeing the header arrive before commit proves only that **the header-delivery layer works**; it does not prove **the policy fits the app**.
 
-Quy trình an toàn:
+Safe rollout workflow:
 
-1. Thống kê các nguồn script, style, image, font, connect, frame cần thiết.
-2. Thiết kế các directive rõ ràng như `script-src`, `style-src`, `connect-src`, `img-src`, `frame-ancestors`.
-3. Dùng `Content-Security-Policy-Report-Only` để quan sát vi phạm trong staging khi phù hợp.
-4. Ưu tiên nonce/hash được sinh đúng cách cho script hợp lệ; tránh nới `unsafe-inline` tràn lan.
-5. Test browser console và asset thực tế, rồi mới chuyển sang enforce.
+1. Inventory required script, style, image, font, connect, and frame sources.
+2. Design explicit directives such as `script-src`, `style-src`, `connect-src`, `img-src`, and `frame-ancestors`.
+3. Use `Content-Security-Policy-Report-Only` to observe violations in staging where appropriate.
+4. Prefer properly generated nonces/hashes for legitimate scripts; avoid sprawling `unsafe-inline`.
+5. Verify in the browser console against real assets before switching to enforce mode.
 
-Khi dùng nonce per-request, nonce phải được tạo/đưa vào response **trước commit** và giá trị trong header phải khớp với thuộc tính `nonce` trên script được phép. Không tạo nonce độc lập ở filter và template khiến hai phía lệch nhau.
+When using per-request nonces, the nonce must be generated and injected into the response **before commit**, and the header value must match the `nonce` attribute on authorized script tags. Never generate separate nonces in the filter and the template so that they mismatch.
 
-### 6.2. CSP của response lỗi và redirect
+### 6.2. CSP on Error Responses and Redirects
 
-Nếu login page hoặc trang 403 trả HTML, CSP của các document này cũng cần chính sách hợp lý. Một response redirect 302 có thể mang CSP/header bảo mật, nhưng browser thường điều hướng tới response tiếp theo; **policy của document đích** mới quyết định script của document đó.
+If login pages or 403 pages return HTML, those documents also need sensible CSP policies. A 302 redirect response can carry CSP/security headers, yet the browser navigates to the next response; **the target document's policy** governs that document's scripts.
 
-Đừng kiểm CSP chỉ bằng URL đầu tiên khi browser đã tự follow redirect. Quan sát từng entry trong Network tab: 302, URL đích 200, trang lỗi 4xx và response được gateway tạo.
+Never validate CSP using only the initial URL when the browser automatically follows a redirect. Inspect every entry in the Network tab: the 302, the target 200 document, 4xx error pages, and gateway-generated responses.
 
-## 7. HSTS: có header đúng chưa đủ, phải là HTTPS đúng
+## 7. HSTS: Having the Right Header Isn't Enough—It Must Be Valid HTTPS
 
-HSTS gửi:
+HSTS emits:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Browser chỉ ghi nhận HSTS từ response nhận qua **kết nối HTTPS hợp lệ**. HSTS không làm cho một HTTP response chưa bảo mật tự trở thành HTTPS trong cùng request đầu tiên.
+Browsers record HSTS only from responses received over a **valid HTTPS connection**. HSTS does not turn an insecure HTTP response into HTTPS during that initial request.
 
-Điều kiện cần kiểm:
+Conditions to verify:
 
-1. Website có HTTPS hợp lệ tại domain mà browser truy cập.
-2. Chính sách HSTS được gửi trên response HTTPS cuối cùng (tại backend hoặc reverse proxy).
-3. `max-age` phù hợp với chiến lược triển khai; cân nhắc kỹ `includeSubDomains` nếu mọi subdomain chưa sẵn sàng HTTPS.
-4. Nếu TLS kết thúc tại reverse proxy, backend nhận diện scheme HTTPS đúng khi dựa vào request security; chỉ tin `Forwarded`/`X-Forwarded-*` từ proxy tin cậy.
-5. Nếu proxy quản lý HSTS thay backend, bảo đảm không có policy trùng lặp/mâu thuẫn.
+1. The site serves valid HTTPS at the domain accessed by the browser.
+2. The HSTS policy is present on the final HTTPS response (from backend or reverse proxy).
+3. `max-age` fits your rollout plan; consider `includeSubDomains` carefully if not all subdomains are HTTPS-ready.
+4. If TLS terminates at a reverse proxy, the backend recognizes the HTTPS scheme properly for request security; trust `Forwarded`/`X-Forwarded-*` only from trusted proxies.
+5. If the proxy manages HSTS instead of the backend, ensure there are no duplicate or conflicting policies.
 
-### 7.1. HTTP, HTTPS và reverse proxy
+### 7.1. HTTP, HTTPS, and Reverse Proxies
 
 ```mermaid
 flowchart LR
     Browser["Browser HTTPS"] --> Proxy["Trusted reverse proxy - TLS termination"]
-    Proxy --> App["Spring Boot HTTP nội bộ"]
+    Proxy --> App["Internal Spring Boot HTTP"]
     App --> Writer["Security header writer"]
     Writer --> Proxy
     Proxy --> Browser
 ```
 
-Nếu backend nhìn request là HTTP do thông tin scheme không được xử lý đúng, Spring Security có thể không thêm HSTS theo điều kiện mặc định. Đây là một lý do lỗi “header HSTS mất” dù `headers()` vẫn được bật. Cách xử lý phải dựa vào topology: cấu hình forwarded header từ proxy đáng tin cậy hoặc cấu hình HSTS ở điểm TLS termination.
+If the backend sees the request as HTTP because scheme information is not handled properly, Spring Security may omit HSTS under its default HTTPS condition. This is a common cause of "missing HSTS header" even when `headers()` is enabled. Fix it according to topology: configure trusted forwarded headers from the proxy, or set HSTS at the TLS termination point.
 
-**Không** cho phép mọi client bên ngoài tự đặt header `X-Forwarded-Proto: https` rồi được backend tin như một kết nối HTTPS; đó là phá ranh giới tin cậy.
+**Never** allow arbitrary external clients to send `X-Forwarded-Proto: https` and be trusted as HTTPS by the backend; that breaks the trust boundary.
 
-### 7.2. HSTS và response trạng thái lỗi
+### 7.2. HSTS and Error Status Responses
 
-Khi browser đã kết nối HTTPS, response 302, 401 hoặc 403 cũng có thể mang HSTS nếu đường đi qua header writer hoặc proxy. Tuy nhiên, nếu lỗi được tạo ngay tại gateway hoặc do TLS handshake thất bại **trước HTTP**, ứng dụng không thể ghi HSTS cho response đó.
+When the browser connects over HTTPS, 302, 401, or 403 responses can also carry HSTS if they pass through the header writer or proxy. However, if an error originates at a gateway or from a TLS handshake failure **before HTTP**, the application cannot attach HSTS to that response.
 
-Test HSTS phải dùng HTTPS thật và kiểm **hostname/domain cuối cùng** mà browser thấy, không chỉ fake request flag trong unit test.
+HSTS tests must use real HTTPS and check the **final public hostname/domain** seen by the browser, not just a mocked request flag in unit tests.
 
-## 8. CSRF, CORS, authentication và authorization có ảnh hưởng đến header không?
+## 8. Do CSRF, CORS, Authentication, and Authorization Affect Headers?
 
-Có. Các lớp này có thể trả response sớm, vì vậy việc đặt header writer trước chúng trong chain chuẩn có ý nghĩa.
+Yes. These layers can return responses early, which is why placing the header writer ahead of them in the standard chain matters.
 
 ```mermaid
 flowchart TD
-    P["Request vào security chain"] --> HW["Header writer sẵn sàng trước commit"]
+    P["Request enters security chain"] --> HW["Header writer prepared before commit"]
     HW --> COR{"CORS preflight?"}
-    COR -- "Hợp lệ" --> PRE["CORS trả preflight"]
-    COR -- "Không / cần tiếp tục" --> CS{"CSRF hợp lệ nếu cần?"}
-    CS -- "Không" --> ERR1["403 CSRF"]
-    CS -- "Có" --> AUTH{"Authentication hợp lệ?"}
-    AUTH -- "Không" --> ERR2["401 API / 302 form login"]
-    AUTH -- "Có" --> ACL{"Authorization cho phép?"}
-    ACL -- "Không" --> ERR3["403 access denied"]
-    ACL -- "Có" --> OK["Handler trả 200/204 hoặc lỗi nghiệp vụ"]
-    PRE --> COMMIT["Ghi headers đã áp dụng trước commit"]
+    COR -- "Valid" --> PRE["CORS returns preflight"]
+    COR -- "No / continue" --> CS{"Valid CSRF if required?"}
+    CS -- "No" --> ERR1["403 CSRF"]
+    CS -- "Yes" --> AUTH{"Valid authentication?"}
+    AUTH -- "No" --> ERR2["401 API / 302 form login"]
+    AUTH -- "Yes" --> ACL{"Authorization permitted?"}
+    ACL -- "No" --> ERR3["403 access denied"]
+    ACL -- "Yes" --> OK["Handler returns 200/204 or business error"]
+    PRE --> COMMIT["Write applicable headers before commit"]
     ERR1 --> COMMIT
     ERR2 --> COMMIT
     ERR3 --> COMMIT
     OK --> COMMIT
 ```
 
-**Sơ đồ biểu diễn đường đi phổ biến**. CORS không có mặt trong mọi chain; HTTP firewall có thể chặn trước; authentication filter có thể xử lý trực tiếp login; và filter header phải thật sự nằm trên đường đi thì security headers mới được ghi.
+**This diagram illustrates a common path.** CORS is not present in every chain; the HTTP firewall can block earlier; authentication filters can handle login directly; and the header filter must actually be on the execution path for security headers to be written.
 
-### 8.1. Ma trận response cần kiểm thử
+### 8.1. Response Matrix to Test
 
-| Kịch bản | Filter/handler có thể kết thúc request | Headers nên quan sát |
+| Scenario | Filter/handler that may end request | Headers to inspect |
 |---|---|---|
-| `GET /public` trả 200 | Controller/handler | CSP trên HTML, nosniff, frame policy, HSTS nếu HTTPS và đã cấu hình |
-| `GET /api/items` trả 200 JSON | API handler | nosniff và các security headers áp cho API |
-| `POST /profile` không có CSRF | CSRF filter → 403 | Các headers từ chain browser nếu header writer đã chạy |
-| `GET /profile` anonymous | Authentication entry point → 302 | Header browser và `Location` |
-| `GET /api/orders` không Bearer | API entry point → 401 | Header API và có thể `WWW-Authenticate` |
-| `GET /admin` đã login nhưng thiếu role | Authorization/access denied → 403 | Header browser nếu có chain |
-| OPTIONS preflight được phép | CORS filter | Header CORS phù hợp; một số security headers nếu header writer đã chạy trước |
-| OPTIONS preflight bị từ chối | CORS filter | Không có allow-origin cho origin lạ; security headers phụ thuộc đường đi |
-| Request có URL bất thường | Proxy/container/firewall có thể chặn | Không thể mặc định có header của Spring Security |
-| Response do reverse proxy tạo | Proxy | Chỉ những header mà proxy tự thêm hoặc giữ được từ upstream |
-| `204 No Content` | Handler/filter | Không có body vẫn cần kiểm các headers có liên quan |
-| `304 Not Modified` | Cache/server | Quy tắc header riêng, có thể phụ thuộc cache/proxy; không suy từ 200 |
-| SSE/stream response | WebFlux handler hoặc Servlet async | Header phải được xác lập trước khi stream commit |
+| `GET /public` returning 200 | Controller/handler | CSP on HTML, nosniff, frame policy, HSTS if HTTPS and configured |
+| `GET /api/items` returning 200 JSON | API handler | nosniff and security headers configured for API |
+| `POST /profile` missing CSRF | CSRF filter → 403 | Browser chain headers if header writer ran |
+| `GET /profile` anonymous | Authentication entry point → 302 | Browser headers and `Location` |
+| `GET /api/orders` no Bearer | API entry point → 401 | API headers and possibly `WWW-Authenticate` |
+| `GET /admin` logged in, missing role | Authorization/access denied → 403 | Browser headers if inside chain |
+| Allowed OPTIONS preflight | CORS filter | Appropriate CORS headers; security headers if header writer ran earlier |
+| Rejected OPTIONS preflight | CORS filter | No allow-origin for untrusted origin; security headers depend on path |
+| Request with abnormal URL | Proxy/container/firewall may block | Cannot assume Spring Security headers are present |
+| Response created by reverse proxy | Proxy | Only headers added by proxy or preserved from upstream |
+| `204 No Content` | Handler/filter | Still verify relevant headers despite empty body |
+| `304 Not Modified` | Cache/server | Separate header rules, may depend on cache/proxy; do not infer from 200 |
+| SSE/streaming response | WebFlux handler or Servlet async | Headers must be established before the stream commits |
 
-**Kết luận kiểm thử:** Không cần áp một bộ header y hệt cho mọi response. Cần chứng minh **những header bắt buộc theo policy của từng loại response** luôn có ở thời điểm client thật nhận, kể cả đường đi lỗi quan trọng.
+**Testing takeaway:** You do not need an identical header set on every response. Prove that **the policy-mandated headers for each response category** are present when real clients receive them, including key error paths.
 
-### 8.2. Khi 403 có security headers nhưng 400 lại không
+### 8.2. Why a 403 Has Security Headers While a 400 Does Not
 
-Giả sử browser `POST /profile` thiếu token CSRF: request được chọn vào browser chain, đi qua header writer rồi `CsrfFilter` trả 403. Headers vẫn có thể được ghi trước commit.
+Suppose a browser sends `POST /profile` without a CSRF token: the request enters the browser chain, passes through the header writer, and `CsrfFilter` returns 403. Headers can still be written before commit.
 
-Một URL đáng ngờ khác bị `StrictHttpFirewall` từ chối ngay trong `FilterChainProxy` **trước** khi security chain được chạy. Khi đó `HeaderWriterFilter` không có cơ hội áp headers. Đây không mâu thuẫn với cấu hình `headers(...)`; phạm vi bảo vệ của lớp ghi header bắt đầu sau khi filter được gọi.
+Another suspicious URL gets rejected by `StrictHttpFirewall` directly inside `FilterChainProxy` **before** any security chain executes. In that case `HeaderWriterFilter` never runs. This does not contradict `headers(...)` configuration; the header writer's scope begins only after that filter is entered.
 
-Nếu policy cần header trên cả response lỗi do gateway/container tạo ra, phải cấu hình tại lớp tạo response hoặc một lớp chung bao phủ response đó.
+If policy requires headers even on gateway- or container-generated error responses, configure them at the response-producing layer or a common edge layer covering those responses.
 
-## 9. Cấu hình Spring Security Servlet với lớp ghi header
+## 9. Spring Security Servlet Configuration with the Header-Writing Layer
 
-Ví dụ dành cho ứng dụng Spring MVC trên Spring Boot 3 / Spring Security 6 tương thích. Browser dùng form login/session và CSRF; API nhận JWT Bearer. **Đây là cấu hình mẫu**, cần JWT decoder, user store và handler thực tế.
+Example for a Spring MVC application compatible with Spring Boot 3 / Spring Security 6. Browser routes use form login/sessions and CSRF; the API accepts Bearer JWTs. **This is a sample configuration** requiring a real JWT decoder, user store, and handlers.
 
 ```java
 package example.security;
@@ -423,8 +423,8 @@ public class ServletHeadersConfig {
         return http
             .securityMatcher("/api/**")
             .cors(Customizer.withDefaults())
-            // Chỉ tắt CSRF khi API thực sự dùng header Bearer
-            // và không dùng browser cookie làm credential.
+            // Disable CSRF only when the API truly uses Bearer headers
+            // and does not use browser cookies as credentials.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -434,7 +434,7 @@ public class ServletHeadersConfig {
                 .anyRequest().authenticated())
             .oauth2ResourceServer(oauth2 -> oauth2
                 .jwt(Customizer.withDefaults()))
-            // Có thể để bộ security headers mặc định hoạt động.
+            // Let the default security headers set operate.
             .headers(Customizer.withDefaults())
             .build();
     }
@@ -443,7 +443,7 @@ public class ServletHeadersConfig {
     @Order(2)
     SecurityFilterChain browser(HttpSecurity http) throws Exception {
         return http
-            // Fallback: bảo vệ URL không thuộc /api/**.
+            // Fallback: protects URLs outside /api/**.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/assets/**").permitAll()
                 .requestMatchers("/admin/**").hasRole("ADMIN")
@@ -462,23 +462,23 @@ public class ServletHeadersConfig {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- API chain có bộ security headers mặc định và bảo vệ JWT nhưng không dùng CSP riêng của HTML browser chain; nếu API trả HTML, phải xác định policy phù hợp.
-- Browser chain là fallback. `/login` và `/assets/**` được `permitAll()` nên vẫn đi qua security filters, bao gồm header writer.
-- CSP được cấu hình tường minh; HSTS chỉ có hiệu lực khi browser nhận qua HTTPS.
-- Thứ tự gọi `headers(...)` trong DSL không phải thứ tự chạy filter. Spring Security xây chain theo thứ tự filter được quy định.
-- Nếu cần CORS ở API, phải cung cấp cấu hình `CorsConfigurationSource` phù hợp path/origin/method/headers (hoặc cấu hình tương thích mà `cors(Customizer.withDefaults())` tìm được).
-- Không tắt CSRF browser để “sửa” lỗi response headers; CSRF và header writer là hai lớp độc lập.
+- The API chain keeps default security headers and JWT protection without the HTML browser chain's CSP; if an API returns HTML, define an appropriate policy.
+- The browser chain serves as fallback. `/login` and `/assets/**` use `permitAll()` so they still pass through security filters, including the header writer.
+- CSP is explicitly configured; HSTS takes effect only when received by the browser over HTTPS.
+- The call order of `headers(...)` in the DSL is not the filter execution order. Spring Security constructs the chain using its defined filter order.
+- If CORS is needed on the API, supply a `CorsConfigurationSource` matching the path/origin/method/headers (or compatible configuration picked up by `cors(Customizer.withDefaults())`).
+- Never disable browser CSRF to "fix" missing response headers; CSRF and header writing are independent layers.
 
-### 9.1. Kiểm soát một header custom trên Servlet
+### 9.1. Controlling a Custom Header on Servlet
 
-Khi cần thêm header ứng dụng, có thể dùng `HeaderWriter` qua DSL:
+When you need an application header, use `HeaderWriter` via the DSL:
 
 ```java
 .headers(headers -> headers
     .addHeaderWriter((request, response) -> {
-        // Ví dụ header cố định; không đưa secret vào header.
+        // Fixed header example; never put secrets in headers.
         response.setHeader(
             "X-Application-Policy", "browser-v1");
     })
@@ -486,15 +486,15 @@ Khi cần thêm header ứng dụng, có thể dùng `HeaderWriter` qua DSL:
         "default-src 'self'; object-src 'none'; base-uri 'self'")))
 ```
 
-Đoạn này là **thành phần của cấu hình `HttpSecurity`**, có thể gắn vào browser chain. Đừng dùng nó để tự triển khai CSP/HSTS khi builder Spring Security đã hỗ trợ. Nếu response đã có giá trị header từ gateway, chính sách ghi đè cần được thống nhất; `setHeader` thay giá trị hiện có, `addHeader` có thể tạo nhiều giá trị.
+This is **part of the `HttpSecurity` configuration** and can be attached to the browser chain. Do not use it to hand-roll CSP/HSTS when Spring Security builders already support them. If the response already carries a header from a gateway, align on overwrite policy; `setHeader` replaces existing values, whereas `addHeader` can append multiple values.
 
-Không dùng header custom để tiết lộ stack trace, user ID nhạy cảm, token, session ID hoặc khóa bí mật.
+Never use custom headers to expose stack traces, sensitive user IDs, tokens, session IDs, or secret keys.
 
-### 9.2. Vì sao `web.ignoring()` dễ làm mất headers?
+### 9.2. Why Does `web.ignoring()` Easily Drop Headers?
 
-Servlet `web.ignoring()` khiến request khớp điều kiện **bỏ qua Spring Security filter chain**. Tài nguyên static có thể được server khác trả, nhưng `HeaderWriterFilter` của Spring Security không chạy cho request đó.
+Servlet `web.ignoring()` causes matching requests to **bypass the Spring Security filter chain**. Static assets may still be served, but Spring Security's `HeaderWriterFilter` will not run for those requests.
 
-Thường dùng:
+Normally prefer:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -502,11 +502,11 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().authenticated());
 ```
 
-thay cho bỏ qua toàn bộ chain. Anonymous vẫn tải asset được, các HTTP security filter vẫn có cơ hội xử lý.
+instead of skipping the entire chain. Anonymous users can still fetch assets while HTTP security filters still execute.
 
-## 10. Cấu hình WebFlux: security headers trong reactive pipeline
+## 10. WebFlux Configuration: Security Headers in the Reactive Pipeline
 
-WebFlux sử dụng `ServerHttpSecurity`, `SecurityWebFilterChain` và `HttpHeaderWriterWebFilter`. Ví dụ tách browser/API tương đương về ý định bảo vệ; đặt trong **ứng dụng WebFlux riêng**, không copy trộn với cấu hình Servlet.
+WebFlux uses `ServerHttpSecurity`, `SecurityWebFilterChain`, and `HttpHeaderWriterWebFilter`. This example mirrors the same protection intent; place it in a **separate WebFlux application** rather than mixing with Servlet config.
 
 ```java
 package example.security;
@@ -565,36 +565,36 @@ public class ReactiveHeadersConfig {
 }
 ```
 
-Lưu ý WebFlux:
+WebFlux notes:
 
-- Spring Security WebFlux tạo header filter cho chain khi cấu hình headers phù hợp; khi response sắp commit, header writers cần hoàn tất theo hợp đồng reactive.
-- `ServerWebExchange` chứa `ServerHttpResponse`; `ReactiveSecurityContextHolder` dùng Reactor Context để truyền danh tính, khác `SecurityContextHolder` dựa trên thread của Servlet.
-- HSTS và các security headers mặc định cần được xác minh trên HTTPS thật; tùy phiên bản, API cấu hình HSTS trên Reactive khác Servlet, nên không sao chép `httpStrictTransportSecurity(...)` của Servlet sang `ServerHttpSecurity`.
-- CORS Reactive sử dụng `org.springframework.web.cors.reactive.CorsConfigurationSource`. Nếu có nhiều cấu hình CORS/gateway, chỉ định source rõ ràng và test preflight.
-- `NoOpServerSecurityContextRepository` không tự ngăn mọi WebSession/cookie ngoài security, và việc tắt CSRF API chỉ hợp lý theo threat model Bearer header đã nêu.
+- Spring Security WebFlux adds the header filter to the chain when headers are configured; when the response is about to commit, header writers complete per the reactive contract.
+- `ServerWebExchange` holds `ServerHttpResponse`; `ReactiveSecurityContextHolder` uses Reactor Context to propagate identity, unlike Servlet's thread-bound `SecurityContextHolder`.
+- HSTS and default security headers must be verified over real HTTPS; depending on version, Reactive HSTS configuration APIs differ from Servlet, so do not copy Servlet's `httpStrictTransportSecurity(...)` blindly onto `ServerHttpSecurity`.
+- Reactive CORS uses `org.springframework.web.cors.reactive.CorsConfigurationSource`. With multiple CORS/gateway configurations, specify the source explicitly and test preflights.
+- `NoOpServerSecurityContextRepository` does not prevent non-security components from creating a `WebSession`/cookie, and disabling API CSRF is valid only under the stated Bearer-header threat model.
 
-### 10.1. Chọn chain đúng thì header policy mới đúng
+### 10.1. Header Policy Is Only Right When Chain Selection Is Right
 
 ```text
-@Order(1)  /api/**  → JWT + security headers API
-@Order(2)  fallback → form login + CSRF + CSP/headers browser
+@Order(1)  /api/**  → JWT + API security headers
+@Order(2)  fallback → form login + CSRF + browser CSP/headers
 ```
 
-Nếu fallback nằm trước API, request `/api/orders` có thể nhận redirect login cùng CSP browser thay vì Bearer 401. Nếu chỉ có API chain mà không có fallback, những URL ngoài `/api/**` có thể không đi qua header writer của Spring Security.
+If the fallback precedes the API chain, `/api/orders` requests may receive a login redirect along with browser CSP instead of a Bearer 401. If only the API chain exists with no fallback, URLs outside `/api/**` may miss Spring Security's header writer.
 
-**Header xuất hiện đúng không đồng nghĩa authorization đúng.** Một request có thể nhận nosniff và CSP nhưng vẫn bị route sai quyền; cần test cả header và kết quả authentication/authorization.
+**Correct headers do not imply correct authorization.** A request can receive nosniff and CSP yet still be routed with the wrong permissions; test both headers and authentication/authorization outcomes.
 
-## 11. Kiểm thử Servlet với MockMvc
+## 11. Testing Servlet with MockMvc
 
-Giả định ứng dụng có endpoint demo:
+Assume the app exposes demo endpoints:
 
-- `GET /page` trả HTML/200 khi user đã được xác thực.
-- `POST /profile` trả 204 khi user đã xác thực và CSRF hợp lệ.
-- `GET /api/public/items` trả JSON/200.
-- `GET /api/orders` là tài nguyên riêng tư.
-- `GET /assets/app.css` được public.
+- `GET /page` returns HTML/200 when authenticated.
+- `POST /profile` returns 204 when authenticated with valid CSRF.
+- `GET /api/public/items` returns JSON/200.
+- `GET /api/orders` is a private resource.
+- `GET /assets/app.css` is public.
 
-Khi dùng `@SpringBootTest` + `@AutoConfigureMockMvc`, đảm bảo Spring Security Test được tích hợp vào MockMvc (Spring Boot cấu hình thông thường hỗ trợ) và app context có JWT decoder/user store phù hợp.
+When using `@SpringBootTest` + `@AutoConfigureMockMvc`, ensure Spring Security Test is integrated with MockMvc (standard Spring Boot configuration provides this) and the application context has an appropriate JWT decoder/user store.
 
 ```java
 @SpringBootTest
@@ -663,7 +663,7 @@ class ServletResponseHeadersTest {
 }
 ```
 
-Các imports tĩnh cần dùng:
+Required static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -671,31 +671,31 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Các imports khác: `org.junit.jupiter.api.Test`, `org.springframework.beans.factory.annotation.Autowired`, `org.springframework.boot.test.context.SpringBootTest`, `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`, `org.springframework.test.web.servlet.MockMvc`.
+Other imports: `org.junit.jupiter.api.Test`, `org.springframework.beans.factory.annotation.Autowired`, `org.springframework.boot.test.context.SpringBootTest`, `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`, and `org.springframework.test.web.servlet.MockMvc`.
 
-**Ý nghĩa kiểm thử HSTS:** `.secure(true)` giả lập request HTTPS **trong MockMvc** để kiểm tính năng có ghi header ở phía app khi request được đánh dấu secure. Nó **không chứng minh** browser sẽ chấp nhận HSTS từ triển khai thật, hay reverse proxy truyền scheme đúng. Phải có integration test qua HTTPS ở mục 13.
+**Meaning of the HSTS test:** `.secure(true)` simulates an HTTPS request **inside MockMvc** to verify the app writes the header when the request is flagged secure. It **does not prove** browsers will accept HSTS from a real deployment or that a reverse proxy forwards the scheme correctly. Pair it with real HTTPS integration tests as described in section 13.
 
-**Giới hạn ví dụ:** Các endpoint và status được giả định; nếu không có controller hoặc static asset, cần tạo chúng hoặc sửa assertion để phù hợp dự án. Kỳ vọng CSP trên asset phản ánh cấu hình mẫu; trên ứng dụng thật có thể chủ ý chỉ đặt CSP cho HTML, khi đó test cần theo policy thực thay vì ép mọi asset có CSP.
+**Example limitations:** Endpoints and statuses are assumed; if no controllers or static assets exist, create them or adjust assertions to match your project. Expecting CSP on an asset reflects the sample configuration; a real application may intentionally apply CSP only to HTML, in which case tests should match real policy rather than forcing CSP onto every asset.
 
-### 11.1. Kiểm header trên response do CSRF tạo
+### 11.1. Verifying Headers on CSRF-Generated Responses
 
-Một test rất hữu ích kiểm tra:
+A very useful test verifies:
 
 ```text
-POST /profile + authenticated user + không có CSRF
+POST /profile + authenticated user + missing CSRF
            ↓
-HeaderWriterFilter đã tham gia browser chain
+HeaderWriterFilter joined the browser chain
            ↓
-CsrfFilter từ chối
+CsrfFilter rejects
            ↓
-HTTP 403 + header bảo vệ browser (theo cấu hình)
+HTTP 403 + browser protection headers (as configured)
 ```
 
-Nếu test trả 403 nhưng thiếu CSP, kiểm xem request có thật sự vào browser chain chưa, HeaderWriterFilter có ở đó không, hoặc có filter ngoài chain trả 403 trước không. Chỉ test `status().isForbidden()` chưa đủ để biết security headers đã áp dụng.
+If the test returns 403 without CSP, check whether the request actually entered the browser chain, whether `HeaderWriterFilter` is present, or whether an external filter returned 403 beforehand. Asserting `status().isForbidden()` alone does not confirm security headers were applied.
 
-## 12. Kiểm thử WebFlux với WebTestClient
+## 12. Testing WebFlux with WebTestClient
 
-Với WebFlux, bind `WebTestClient` vào Spring application context và áp `springSecurity()` để chạy security WebFilters.
+On WebFlux, bind `WebTestClient` to the Spring application context and apply `springSecurity()` to run security WebFilters.
 
 ```java
 @SpringBootTest
@@ -754,7 +754,7 @@ class ReactiveResponseHeadersTest {
 }
 ```
 
-Imports thường dùng:
+Common imports:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -766,11 +766,11 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.*;
 ```
 
-Đây là mẫu kiểm tra hành vi security filter chain. Cần Spring Security Test, WebFlux Test, các controller/handler demo và cấu hình authentication/JWT tương ứng để khởi tạo context. `mockUser()` giả lập authentication, **không kiểm mật khẩu hay lưu session thật**.
+This pattern tests security filter chain behavior. It requires Spring Security Test, WebFlux Test, demo controllers/handlers, and corresponding authentication/JWT config so the context boots. `mockUser()` mocks authentication and **does not test passwords or real session persistence**.
 
-### 12.1. Test “trước commit” bằng WebFilter minh họa
+### 12.1. Testing "Before Commit" with the Illustrative WebFilter
 
-Nếu đưa `ResponsePhaseWebFilter` ở mục 4.3 vào pipeline test theo đúng scope, một assertion:
+If `ResponsePhaseWebFilter` from section 4.3 is wired into the test pipeline in scope, an assertion:
 
 ```java
 client.get().uri("/api/public/items")
@@ -780,157 +780,157 @@ client.get().uri("/api/public/items")
         "X-Response-Phase", "before-commit");
 ```
 
-chứng minh callback đã kịp ghi header trong đường đi đó. Nó không chứng minh mọi response đều chạy qua filter: hãy thêm test 403 và redirect, đồng thời có test đường đi bị server/gateway từ chối để xác định phạm vi.
+proves the callback wrote the header in time on that path. It does not prove every response passes through the filter: add 403 and redirect tests, plus tests for server/gateway-rejected paths to establish scope.
 
-### 12.2. Kiểm tra hành vi 204 và streaming
+### 12.2. Checking 204 and Streaming Behavior
 
-Response `204 No Content` không có body vẫn có thể mang security headers. Một test cần assert status `isNoContent()` **và** header phù hợp. Đối với SSE/Flux, kiểm header trước chunk đầu tiên; callback hoàn thành của stream không phải điểm phù hợp để thêm headers. Đừng chờ stream vô hạn kết thúc mới kiểm CSP/HSTS.
+A `204 No Content` response has no body yet can still carry security headers. A test should assert both `isNoContent()` **and** the relevant headers. For SSE/Flux, verify headers before the first chunk; stream completion callbacks are the wrong place to add headers. Never wait for an infinite stream to complete before inspecting CSP/HSTS.
 
-## 13. Kiểm thử triển khai thật qua HTTPS và browser
+## 13. Real Deployment Testing Over HTTPS and Browsers
 
-Unit/integration tests trong application context chứng minh phần lớn **logic Spring Security**, nhưng response cuối cùng có thể bị thay đổi khi qua reverse proxy, CDN, TLS termination hoặc browser.
+Unit/integration tests inside the application context verify most **Spring Security logic**, yet the final response can still be altered across reverse proxies, CDNs, TLS termination, or browsers.
 
-### 13.1. Kiểm tra response cuối bằng HTTP client
+### 13.1. Checking the Final Response with an HTTP Client
 
-Ví dụ lệnh minh họa với một host thử nghiệm đã có DNS/HTTPS:
+Illustrative commands against a test host with DNS/HTTPS ready:
 
 ```bash
-# Kiểm tra HEADERS trên trang browser:
+# Check HEADERS on browser page:
 curl -I https://app.example.com/page
 
-# Kiểm tra redirect và từng bước; không follow tự động:
+# Check redirect step-by-step; do not follow automatically:
 curl -i https://app.example.com/profile
 
-# Kiểm tra anonymous API 401:
+# Check anonymous API 401:
 curl -i https://app.example.com/api/orders
 
-# Kiểm tra preflight:
+# Check preflight:
 curl -i -X OPTIONS 'https://app.example.com/api/orders' \
   -H 'Origin: https://client.example.com' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ```
 
-**Lưu ý:** `curl -I` gửi HEAD thay vì GET; một ứng dụng có thể có policy khác cho HEAD hoặc không hỗ trợ route đó. Khi cần kiểm chính xác GET, dùng `curl -sS -D - -o /dev/null https://app.example.com/page` hoặc kiểm Network tab. Các tên miền ở đây chỉ là ví dụ, không phải endpoint chạy sẵn.
+**Note:** `curl -I` sends HEAD rather than GET; an application may enforce a different policy for HEAD or omit support on that route. To test exact GET responses, use `curl -sS -D - -o /dev/null https://app.example.com/page` or inspect the Network tab. Domain names here are illustrative only, not live endpoints.
 
-Kiểm thêm response `403` do CSRF và authorization bằng request test thích hợp, đồng thời bảo vệ credential thật trong log/terminal.
+Also verify `403` responses from CSRF and authorization with appropriate test requests while protecting real credentials in logs/terminals.
 
-### 13.2. Chứng minh CSP được browser thực thi
+### 13.2. Proving the Browser Enforces CSP
 
-Trên trang HTML thử nghiệm:
+On a test HTML page:
 
-1. Mở DevTools → Network, chọn response **document**.
-2. Kiểm tra `Content-Security-Policy` trên chính document (không chỉ trên asset).
-3. Dùng Console/Reporting để tìm CSP violation.
-4. Kiểm script, style, fonts, iframe, WebSocket/fetch endpoints cần cho ứng dụng.
-5. Thử policy report-only khi sửa cấu hình lớn, sau đó xác minh enforce thực.
+1. Open DevTools → Network and select the **document** response.
+2. Verify `Content-Security-Policy` on the document itself (not only on an asset).
+3. Use Console/Reporting to spot CSP violations.
+4. Exercise every script, style, font, iframe, and WebSocket/fetch endpoint needed by the app.
+5. Use report-only policy during major changes, then confirm actual enforcement.
 
-Nếu header được ghi **sau commit** thì client sẽ không nhận; nếu header được gửi nhưng vi phạm directive, browser vẫn có thể chặn asset. Hai nguyên nhân cần phân biệt.
+If a header is written **after commit**, the client never receives it; if the header is sent yet violates a directive, the browser still blocks the asset. Distinguish these two causes.
 
-### 13.3. Chứng minh HSTS trên HTTPS và proxy
+### 13.3. Proving HSTS Over HTTPS and Proxies
 
-Lấy response HTTPS tại **domain công khai**. Kiểm `Strict-Transport-Security` cùng certificate/scheme hợp lệ. Nếu thiếu:
+Fetch the HTTPS response from the **public domain**. Verify `Strict-Transport-Security` along with a valid certificate/scheme. If missing:
 
-- Backend nhận request là HTTP do proxy chưa khai báo scheme một cách tin cậy?
-- Header do proxy thêm nhưng lại bị tầng CDN xóa?
-- HSTS chỉ bật trong một security chain khác?
-- Truy cập nhầm HTTP, IP, subdomain hoặc management port?
-- Response lỗi do proxy tạo trước khi đi tới backend?
+- Does the backend see the request as HTTP because the proxy did not forward the scheme reliably?
+- Did the proxy add the header only for a CDN layer to strip it?
+- Is HSTS enabled only in a different security chain?
+- Did the request hit plain HTTP, an IP address, a subdomain, or a management port by mistake?
+- Was the error response generated by the proxy before reaching the backend?
 
-Chỉ sau khi kiểm đường đi HTTP thực mới kết luận filter của Spring Security có lỗi.
+Only conclude a Spring Security filter bug after inspecting the real HTTP path.
 
-## 14. Chẩn đoán khi header thiếu hoặc xuất hiện không đúng lúc
+## 14. Diagnosing Missing or Mistimed Headers
 
-| Triệu chứng | Nguyên nhân nên kiểm trước | Cách xác minh |
+| Symptom | Cause to check first | How to verify |
 |---|---|---|
-| CSP có trên 200 nhưng thiếu ở 403 CSRF | 403 được tạo trước header writer hoặc response bị thay đổi | Theo dõi chain/CSRF filter, log và headers response thô |
-| API 401 không có nosniff | Request không qua đúng API chain/header writer | Kiểm matcher, `@Order` và filter list |
-| 404 do gateway không có CSP | Response không tới Spring Security | Kiểm access logs gateway/backend và policy gateway |
-| Login 302 thiếu CSP nhưng trang login 200 có | Hai response đi qua các đường khác nhau | Xem response từng bước, redirect filter và chain |
-| Trình duyệt thấy “CSP blocked script” | Policy hiện hữu nhưng directive quá chặt | Xem CSP violation và asset, cân nhắc nonce/hash |
-| HSTS vắng mặt sau TLS termination | Backend không nhận diện HTTPS hoặc proxy xử lý header | Kiểm trusted forwarded headers và response cuối |
-| HSTS có nhưng browser không lưu | Header nhận trên HTTP hoặc HTTPS không hợp lệ | Kiểm URL, certificate và behavior browser |
-| Cache-control làm asset chậm | Cache policy mặc định không phù hợp tài nguyên tĩnh | Tách policy tài nguyên public, kiểm CDN/cache headers |
-| Preflight thiếu allow-origin | CORS filter/source sai chứ không phải CSP writer | Kiểm `Origin`, method, request headers, chain |
-| Header bị ghi hai giá trị | App và gateway cùng thêm header hoặc nhiều writers | Kiểm headers ở backend rồi tại edge; chuẩn hóa owner |
-| Header custom không xuất hiện trên SSE | Ghi sau khi streaming đã commit | Đăng ký `beforeCommit` trước khi bắt đầu stream |
-| WebFlux bị lỗi event loop/timeout lúc commit | Callback beforeCommit chặn hoặc publisher không hoàn tất | Kiểm reactive publisher, blocking code, log/metrics |
-| Header chỉ mất trên URL bypass | `web.ignoring` hoặc không có chain khớp | Dùng `permitAll`/fallback phù hợp và negative tests |
-| Header không ghi được sau `sendError` | Response đã commit hoặc container xử lý error khác | Quan sát `isCommitted` và error dispatch |
-| Header trên API public nhưng handler không chạy | Authentication token hỏng hoặc firewall chặn trước | Tách test public không token và public token sai |
+| CSP present on 200 but missing on CSRF 403 | 403 generated before header writer or response altered | Trace chain/CSRF filter, logs, and raw response headers |
+| API 401 lacks nosniff | Request missed the right API chain/header writer | Check matchers, `@Order`, and filter list |
+| Gateway 404 lacks CSP | Response never reached Spring Security | Check gateway/backend access logs and gateway policy |
+| Login 302 lacks CSP while login page 200 has it | Two responses took different paths | Inspect each response step, redirect filter, and chain |
+| Browser shows "CSP blocked script" | Header is present, directive is too strict | Inspect CSP violation and asset, consider nonce/hash |
+| HSTS absent after TLS termination | Backend unaware of HTTPS or proxy handles headers | Check trusted forwarded headers and final response |
+| HSTS present yet ignored by browser | Received over HTTP or invalid HTTPS | Verify URL, certificate, and browser behavior |
+| Cache-control slows down assets | Default cache policy unsuitable for static files | Separate public asset policy, check CDN/cache headers |
+| Preflight lacks allow-origin | Misconfigured CORS filter/source, not CSP writer | Check `Origin`, method, request headers, chain |
+| Header written twice with two values | Both app and gateway emit header, or multiple writers | Check headers at backend then at edge; standardize owner |
+| Custom header missing on SSE | Written after stream committed | Register `beforeCommit` before starting the stream |
+| WebFlux event loop/commit timeout error | `beforeCommit` callback blocked or publisher never completed | Inspect reactive publishers, blocking code, logs/metrics |
+| Header missing only on bypassed URL | `web.ignoring` or no matching chain | Use `permitAll`/fallback properly and add negative tests |
+| Header not written after `sendError` | Response already committed or container error dispatch | Inspect `isCommitted` and error dispatch |
+| Headers appear on public API but handler didn't run | Invalid auth token or firewall blocked first | Separate tokenless public test from bad-token public test |
 
-### 14.1. Quy trình điều tra từng tầng
+### 14.1. Layer-by-Layer Investigation Workflow
 
-**Bước 1 — Xác định response thật.** Ghi method, URL sau gateway rewrite, status, response headers **tại edge** và có follow redirect không. Phân biệt GET với HEAD.
+**Step 1 — Capture the real response.** Record method, post-gateway URL, status, response headers **at the edge**, and whether redirects were followed. Distinguish GET from HEAD.
 
-**Bước 2 — Xác định tầng đã tạo response.** HTTP server, reverse proxy, `FilterChainProxy`/`WebFilterChainProxy`, CSRF/authentication/authorization filter hay controller?
+**Step 2 — Identify the response-producing layer.** HTTP server, reverse proxy, `FilterChainProxy`/`WebFilterChainProxy`, CSRF/authentication/authorization filter, or controller?
 
-**Bước 3 — Xác định chain và header filter.** Servlet: `HeaderWriterFilter` có trong `SecurityFilterChain` đã chọn không? WebFlux: `HttpHeaderWriterWebFilter` và `ServerHttpHeadersWriter` có được cấu hình không?
+**Step 3 — Check the chain and header filter.** Servlet: is `HeaderWriterFilter` inside the selected `SecurityFilterChain`? WebFlux: are `HttpHeaderWriterWebFilter` and `ServerHttpHeadersWriter` configured?
 
-**Bước 4 — Xác định thời điểm commit.** Header được thiết lập trước response commit chưa? Có `sendRedirect`, `sendError`, `flushBuffer` hoặc streaming bắt đầu quá sớm không?
+**Step 4 — Check commit timing.** Were headers set before response commit? Did `sendRedirect`, `sendError`, `flushBuffer`, or streaming start too early?
 
-**Bước 5 — Kiểm tra giá trị và hiệu lực.** CSP directive có đúng page không? HSTS có thực sự đến browser qua HTTPS? CORS có thuộc đúng origin? Một gateway khác có ghi đè header không?
+**Step 5 — Verify values and enforcement.** Do CSP directives fit the page? Does HSTS reach the browser over valid HTTPS? Does CORS match the right origin? Does another gateway overwrite headers?
 
-**Bước 6 — Tạo test hồi quy.** Bao gồm ít nhất một response thành công và một response bị bảo mật từ chối sớm, cùng kiểm tra trên HTTPS staging.
+**Step 6 — Add regression tests.** Include at least one success response and one security-rejected early response, plus HTTPS staging verification.
 
-Không nên chữa lỗi header thiếu bằng cách bỏ `CsrfFilter`, bỏ authorization hoặc cho mọi URL `permitAll`. Hãy sửa đúng vị trí ghi header hay phạm vi chain.
+Never fix missing headers by removing `CsrfFilter`, removing authorization, or marking every URL `permitAll`. Fix the header-writing point or chain scope directly.
 
-## 15. Những giới hạn bảo vệ cần nêu rõ
+## 15. Protection Limits to State Clearly
 
-### 15.1. Không phải security writer nào cũng tác động mọi response
+### 15.1. Not Every Security Writer Affects Every Response
 
-Các request bị firewall/container/gateway chặn trước khi vào security chain hoặc URL chủ động bỏ qua proxy có thể không nhận headers do Spring Security viết. Các response static được CDN phục vụ cũng có thể không đi vào ứng dụng. Nếu yêu cầu policy trên toàn bộ edge, cấu hình cần bao phủ response do edge tự tạo.
+Requests stopped by a firewall/container/gateway before entering the security chain, or URLs intentionally bypassing the proxy, may not receive Spring Security-written headers. Static responses served by a CDN may also bypass the application. If policy is required across the entire edge, configure edge-generated responses too.
 
-### 15.2. Security headers không thay CSRF hay authorization
+### 15.2. Security Headers Do Not Replace CSRF or Authorization
 
-CSP, HSTS, nosniff, frame protection làm giảm những rủi ro phía browser/transport. Chúng không xác thực user, không cấp quyền truy cập và không thay thế CSRF token cho request dùng credential browser tự gửi. Tương tự CORS không chứng minh user có quyền tạo giao dịch.
+CSP, HSTS, nosniff, and frame protection mitigate browser/transport risks. They do not authenticate users, grant authorization, or replace CSRF tokens for requests using browser-attached credentials. Likewise, CORS does not prove a user is authorized to perform a transaction.
 
-### 15.3. Chỉ có header không chứng minh chính sách an toàn
+### 15.3. Having a Header Does Not Prove a Safe Policy
 
-CSP `default-src *` có thể hợp cú pháp nhưng quá rộng. HSTS `max-age=0` có ý nghĩa tắt chính sách hiện hành. Một header giá trị sai không biến thành an toàn chỉ vì được ghi trước commit.
+CSP `default-src *` is syntactically valid yet overly permissive. HSTS `max-age=0` disables an active policy. A flawed header value does not become secure simply because it was written before commit.
 
-### 15.4. Response có header chưa chắc trang đã nhận hoặc browser đã dùng
+### 15.4. A Header on a Response Doesn't Guarantee the Page or Browser Used It
 
-Cache, proxy và redirect có thể làm người quan sát xem nhầm response. Browser áp CSP cho document nhận được, HSTS cho origin qua HTTPS hợp lệ. Test headers ở backend phải được bổ sung bằng test tại edge và browser.
+Caches, proxies, and redirects can mislead an observer into inspecting the wrong response. Browsers apply CSP to the received document and HSTS to origins over valid HTTPS. Backend header tests must be paired with edge and browser verification.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập A — Dự đoán thời điểm commit
+### Exercise A — Predict Commit Timing
 
-Cho bốn tình huống:
+Consider four cases:
 
-1. Controller gọi `response.setHeader(...)` rồi trả HTML.
-2. Controller flush output stream, sau đó mới gọi `setHeader(...)`.
-3. Authentication filter redirect 302 đến `/login`.
-4. WebFlux handler bắt đầu stream `Flux`, sau chunk đầu mới cố thêm CSP.
+1. A controller calls `response.setHeader(...)` and then returns HTML.
+2. A controller flushes the output stream and calls `setHeader(...)` afterward.
+3. An authentication filter sends a 302 redirect to `/login`.
+4. A WebFlux handler starts streaming a `Flux` and attempts to add CSP after the first chunk.
 
-**Yêu cầu:** xác định trường hợp nào header còn có cơ hội đến client và trường hợp nào đã quá muộn. Gợi ý: trường hợp 1 thường còn kịp; 2 và 4 thường quá muộn sau commit; trường hợp 3 phụ thuộc header writer nằm trước filter redirect và cách nó xử lý thời điểm commit.
+**Task:** Determine in which cases headers still have a chance to reach the client and in which it is too late. Hint: case 1 is usually in time; cases 2 and 4 are usually too late after commit; case 3 depends on the header writer preceding the redirecting filter and hooking into commit timing.
 
-### Bài tập B — Hai response 403 khác nhau
+### Exercise B — Two Different 403 Responses
 
-Tạo một POST browser thiếu CSRF token (403) và một GET trang admin bởi user thiếu quyền (403). Kiểm response headers ở cả hai. Nếu một response mất CSP, xác định filter chain nào đã được chọn, lớp nào tạo 403 và header writer có thực sự chạy trước commit không.
+Trigger a browser POST missing a CSRF token (403) and an unauthorized user GET to an admin page (403). Inspect response headers on both. If one response lacks CSP, identify which filter chain was selected, which layer produced the 403, and whether the header writer ran before commit.
 
-### Bài tập C — So sánh `permitAll` với bỏ qua security chain
+### Exercise C — Compare `permitAll` with Bypassing the Security Chain
 
-Trên Servlet, cho `GET /assets/app.css` qua `permitAll()`, kiểm CSP/nosniff. Sau đó thử `web.ignoring()` cho cùng URL trong môi trường thử nghiệm. So sự khác nhau về security headers và giải thích rủi ro của việc bypass chain.
+On Servlet, route `GET /assets/app.css` via `permitAll()` and inspect CSP/nosniff. Then test `web.ignoring()` for the same URL in a test environment. Compare security header differences and explain the risk of bypassing the chain.
 
-### Bài tập D — CSP report-only và assets thực tế
+### Exercise D — CSP Report-Only and Real Assets
 
-Bật CSP report-only có `default-src 'self'` và nguồn cụ thể cần cho ứng dụng. Mở trang WebFlux hoặc MVC trong browser, thu violation reports, điều chỉnh policy. Xác nhận khi bật enforce, các script/font cần thiết vẫn hoạt động và nguồn không mong muốn bị chặn.
+Enable CSP report-only with `default-src 'self'` and specific sources needed by the app. Open a WebFlux or MVC page in a browser, collect violation reports, and refine the policy. Verify that when switching to enforce mode, required scripts/fonts continue working while unwanted sources are blocked.
 
-### Bài tập E — HSTS sau reverse proxy
+### Exercise E — HSTS Behind a Reverse Proxy
 
-Cho HTTPS public kết thúc tại proxy, backend chạy HTTP. Xác minh HSTS có trên response public HTTPS khi proxy truyền trusted scheme phù hợp hoặc proxy tự quản lý HSTS. Kiểm cả 200, 302 và 403; xác nhận kết quả qua browser và response raw, không chỉ qua mock request.
+Terminate public HTTPS at a proxy while the backend runs HTTP. Verify HSTS appears on public HTTPS responses when the proxy forwards a trusted scheme or manages HSTS itself. Test 200, 302, and 403; confirm results in the browser and raw responses, not only mocked requests.
 
-### Bài tập F — Streaming WebFlux
+### Exercise F — WebFlux Streaming
 
-Viết một SSE endpoint trả `Flux<ServerSentEvent<String>>`. Đặt header custom bằng `beforeCommit` trong một WebFilter đã được đăng ký đủ sớm. Kiểm header tồn tại ở response ngay khi stream bắt đầu; thử ghi header sau first chunk để thấy vì sao không nên dùng điểm đó cho CSP/HSTS.
+Write an SSE endpoint returning `Flux<ServerSentEvent<String>>`. Set a custom header using `beforeCommit` in a WebFilter registered early enough. Confirm the header exists as soon as the stream begins; try writing a header after the first chunk to observe why that point cannot be used for CSP/HSTS.
 
-## 17. Tóm tắt kiến trúc cần nhớ
+## 17. Architectural Summary to Remember
 
-- **Servlet `HeaderWriterFilter`** và **WebFlux `HttpHeaderWriterWebFilter`** phối hợp các header writers để áp policy cho response đi qua security chain.
-- **Mốc quan trọng là response commit.** Status và header phải được xác định **trước commit**; body có thể tiếp tục sau đó, nhất là streaming.
-- **Header writer cần nằm trên đường đi.** Response do CSRF/authentication/authorization chặn sớm vẫn có thể có headers; response bị proxy/container/firewall chặn trước security chain có thể không.
-- **CSP, HSTS, nosniff, frame options, cache-control, CORS headers và Set-Cookie thuộc các trách nhiệm khác nhau.** Cần biết lớp nào ghi header nào, khi nào, và liệu browser có áp dụng policy không.
-- **HSTS đòi HTTPS hợp lệ và xử lý proxy tin cậy; CSP cần policy phù hợp document/asset.** Có header không đủ để kết luận an toàn.
-- **Kiểm thử theo response thật:** 200, 204, 302, 401, 403, CORS preflight, lỗi từ proxy, HTTPS và stream. Luôn xem security chain được chọn, thời điểm commit và header cuối cùng tới client.
+- **Servlet `HeaderWriterFilter`** and **WebFlux `HttpHeaderWriterWebFilter`** coordinate header writers to enforce policies on responses traversing a security chain.
+- **The critical milestone is response commit.** Status and headers must be set **before commit**; body transmission can continue afterward, especially during streaming.
+- **The header writer must sit on the execution path.** Responses terminated early by CSRF/authentication/authorization can still carry headers; responses blocked by a proxy/container/firewall before the security chain may not.
+- **CSP, HSTS, nosniff, frame options, cache-control, CORS headers, and `Set-Cookie` serve distinct responsibilities.** Know which layer writes each header, when it happens, and whether the browser enforces the policy.
+- **HSTS requires valid HTTPS and trusted proxy handling; CSP requires policies tailored to documents/assets.** Presence of a header alone is not proof of safety.
+- **Test real responses:** 200, 204, 302, 401, 403, CORS preflight, proxy errors, HTTPS, and streams. Always check the selected security chain, commit timing, and final headers reaching the client.

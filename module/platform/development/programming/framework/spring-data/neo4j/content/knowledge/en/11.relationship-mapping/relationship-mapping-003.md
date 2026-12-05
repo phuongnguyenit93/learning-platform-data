@@ -1,12 +1,12 @@
-# Ánh xạ quan hệ đơn bằng một thuộc tính entity
+# Mapping a single relationship with an entity property
 
-Trong Neo4j, relationship nối hai node và thể hiện cách các thực thể liên quan với nhau. Với Spring Data Neo4j (SDN), khi một entity chỉ cần tham chiếu đến một node ở đầu kia của relationship, ta có thể khai báo một thuộc tính entity đơn và đánh dấu bằng `@Relationship`. SDN dùng metadata này để đọc và ghi liên kết trong graph.
+In Neo4j, a relationship connects two nodes and expresses how entities relate to one another. With Spring Data Neo4j (SDN), when an entity only needs to reference a single node at the other end of a relationship, we can declare a single entity property and annotate it with `@Relationship`. SDN uses this metadata to read and write the link in the graph.
 
-Ví dụ, mỗi nhân viên trong mô hình ứng dụng thuộc về một phòng ban. Entity `Employee` có thuộc tính `Department department`; relationship `WORKS_IN` nối node nhân viên với node phòng ban. Cách ánh xạ này phù hợp khi mô hình nghiệp vụ kỳ vọng một nhân viên có tối đa một phòng ban tại một thời điểm.
+For example, each employee in the application model belongs to one department. The `Employee` entity has a `Department department` property; the `WORKS_IN` relationship connects the employee node to the department node. This mapping approach fits when the business model expects an employee to have at most one department at a time.
 
-## 1. Relationship trong graph và thuộc tính entity
+## 1. Relationships in the graph and entity properties
 
-Neo4j lưu relationship độc lập với property của node. Một relationship có type, hướng và có thể có các property riêng. Ví dụ:
+Neo4j stores relationships independently of node properties. A relationship has a type, a direction, and can have its own properties. For example:
 
 ```cypher
 CREATE (e:Employee {employeeId: 'E-101', name: 'Lan'})
@@ -14,24 +14,24 @@ CREATE (d:Department {departmentId: 'D-01', name: 'Platform'})
 CREATE (e)-[:WORKS_IN]->(d);
 ```
 
-Graph có hai node và một relationship `WORKS_IN` hướng từ `Employee` đến `Department`:
+The graph has two nodes and a `WORKS_IN` relationship directed from `Employee` to `Department`:
 
 ```mermaid
 graph LR
     E[Employee E-101] -->|WORKS_IN| D[Department D-01]
 ```
 
-Trong Java, ta có thể biểu diễn đầu còn lại của relationship bằng một thuộc tính entity:
+In Java, we can represent the other end of the relationship with an entity property:
 
 ```java
 private Department department;
 ```
 
-Thuộc tính `department` không phải property được lưu trực tiếp trên node `Employee`. Nó là tham chiếu đến node `Department` mà SDN tìm qua relationship đã khai báo. Relationship type `WORKS_IN` vẫn là một relationship riêng trong Neo4j.
+The `department` property is not a property stored directly on the `Employee` node. It is a reference to the `Department` node that SDN resolves through the declared relationship. The `WORKS_IN` relationship type remains a separate relationship in Neo4j.
 
-## 2. Dùng `@Relationship` cho thuộc tính đơn
+## 2. Using `@Relationship` for a single property
 
-Annotation `@Relationship` thuộc package `org.springframework.data.neo4j.core.schema`. Thuộc tính `type` chỉ định relationship type trong graph; `direction` chỉ định hướng relationship so với node của entity đang khai báo thuộc tính.
+The `@Relationship` annotation belongs to the `org.springframework.data.neo4j.core.schema` package. The `type` attribute specifies the relationship type in the graph; `direction` specifies the relationship direction relative to the entity's node that declares the property.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -68,7 +68,7 @@ public class Employee {
 }
 ```
 
-Node ở đầu kia cũng được ánh xạ thành entity:
+The node at the other end is also mapped as an entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -92,42 +92,42 @@ public class Department {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@Node("Employee")` và `@Node("Department")` xác định label của hai loại node.
-- `@Id` xác định thuộc tính định danh của từng entity. Các mã định danh trong ví dụ do ứng dụng cấp.
-- `@Relationship(type = "WORKS_IN")` ánh xạ thuộc tính `department` qua relationship type `WORKS_IN`.
-- `Direction.OUTGOING` nghĩa là relationship đi từ node `Employee` hiện tại đến node `Department`.
-- Kiểu Java `Department` là một entity đơn, vì vậy thuộc tính thể hiện một đích liên kết duy nhất theo mô hình đối tượng.
+- `@Node("Employee")` and `@Node("Department")` define the labels of the two node types.
+- `@Id` identifies the ID property of each entity. The identifiers in the example are application-assigned.
+- `@Relationship(type = "WORKS_IN")` maps the `department` property via the `WORKS_IN` relationship type.
+- `Direction.OUTGOING` means the relationship goes from the current `Employee` node to the `Department` node.
+- The Java type `Department` is a single entity, so the property represents a single target link according to the object model.
 
-Khi không khai báo `direction`, SDN mặc định dùng `Direction.OUTGOING`. Nên khai báo tường minh khi đọc code hoặc khi graph có nhiều loại relationship để tránh hiểu sai hướng.
+When `direction` is omitted, SDN uses `Direction.OUTGOING` by default. It should be declared explicitly to improve readability or when the graph has many relationship types to avoid misunderstanding the direction.
 
-## 3. Hướng relationship được tính từ entity sở hữu thuộc tính
+## 3. Relationship direction is calculated from the property-owning entity
 
-`direction` được hiểu tương đối với node của entity chứa thuộc tính `@Relationship`. Với `Employee.department` và `Direction.OUTGOING`, pattern tương ứng là:
+`direction` is interpreted relative to the node of the entity containing the `@Relationship` property. With `Employee.department` and `Direction.OUTGOING`, the corresponding pattern is:
 
 ```cypher
 (employee:Employee)-[:WORKS_IN]->(department:Department)
 ```
 
-Nếu dữ liệu graph được lưu theo chiều ngược lại, thuộc tính trên `Employee` phải khai báo `Direction.INCOMING`:
+If the graph data is stored in the opposite direction, the property on `Employee` must declare `Direction.INCOMING`:
 
 ```java
 @Relationship(type = "WORKS_IN", direction = Direction.INCOMING)
 private Department department;
 ```
 
-Pattern khi đó là:
+The pattern is then:
 
 ```cypher
 (department:Department)-[:WORKS_IN]->(employee:Employee)
 ```
 
-Đổi `direction` không đổi tên relationship type và cũng không tự đảo dữ liệu đã có trong Neo4j. Nó thay đổi hướng mà SDN dùng để tìm và quản lý relationship khi ánh xạ thuộc tính. Hãy đối chiếu annotation với hướng mũi tên thực tế trong graph.
+Changing `direction` does not change the relationship type name and does not automatically reverse existing data in Neo4j. It changes the direction SDN uses to locate and manage the relationship when mapping the property. Match the annotation against the actual arrow direction in the graph.
 
-## 4. Đọc và lưu entity có quan hệ đơn
+## 4. Reading and saving an entity with a single relationship
 
-Repository của entity vẫn kế thừa `Neo4jRepository` như bình thường:
+Entity repositories still extend `Neo4jRepository` as usual:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -141,7 +141,7 @@ public interface DepartmentRepository
 }
 ```
 
-Khi cần gán nhân viên vào một phòng ban đã tồn tại, service có thể tải hai entity, gán tham chiếu và lưu aggregate root:
+When assigning an employee to an existing department, the service can load both entities, assign the reference, and save the aggregate root:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -173,13 +173,13 @@ public class EmployeeService {
 }
 ```
 
-Ví dụ minh họa cách điều phối ở tầng service: tải entity cần thiết, cập nhật thuộc tính quan hệ trên `Employee`, sau đó lưu `Employee` trong transaction. Cấu hình transaction manager Neo4j của ứng dụng để `@Transactional` quản lý các thao tác repository cùng transaction.
+The example illustrates orchestration in the service layer: loading the required entities, updating the relationship property on `Employee`, and then saving `Employee` within a transaction. Configure the application's Neo4j transaction manager so `@Transactional` manages the repository operations within the same transaction.
 
-Khi đọc entity qua repository, SDN sử dụng mapping metadata để nạp các relationship được khai báo theo cơ chế truy vấn của repository và phiên bản SDN. Nếu use case cần bảo đảm một quan hệ đã được nạp, hãy kiểm tra truy vấn thực tế hoặc dùng truy vấn tùy chỉnh trả về đầy đủ dữ liệu cần thiết; không giả định một projection chỉ có vài trường tương đương với aggregate đầy đủ.
+When reading an entity via a repository, SDN uses mapping metadata to load the declared relationships according to the repository's query mechanism and SDN version. If a use case must guarantee that a relationship is loaded, inspect the actual query or use a custom query returning the full required data; do not assume a projection with only a few fields is equivalent to a full aggregate.
 
-## 5. Cập nhật hoặc thay thế quan hệ đơn
+## 5. Updating or replacing a single relationship
 
-Với mô hình một nhân viên chỉ thuộc một phòng ban, khi đổi phòng ban cần thay thế relationship cũ. Nếu thao tác trực tiếp bằng Cypher, hãy tìm được cả hai node trước, sau đó xóa relationship cũ cùng type và tạo relationship mới trong cùng câu lệnh:
+In a model where an employee belongs to only one department, changing departments requires replacing the old relationship. If operating directly with Cypher, match both nodes first, then delete old relationships of the same type and create the new relationship in the same statement:
 
 ```cypher
 MATCH (e:Employee {employeeId: $employeeId}),
@@ -191,15 +191,15 @@ CREATE (e)-[:WORKS_IN]->(d)
 RETURN e, d;
 ```
 
-Vì hai node được khớp trước bước xóa, nếu nhân viên hoặc phòng ban không tồn tại thì truy vấn không đi đến phần thay đổi. `collect(old)` bỏ qua giá trị null khi chưa có relationship cũ; `FOREACH` khi đó không xóa gì. Câu lệnh xóa các relationship `WORKS_IN` đi ra từ nhân viên và tạo một liên kết mới đến phòng ban đã chọn.
+Because both nodes are matched before the deletion step, if the employee or department does not exist, the query does not proceed to the modification part. `collect(old)` ignores null values when no old relationship exists; `FOREACH` then deletes nothing. The statement deletes `WORKS_IN` relationships leaving the employee and creates a new link to the selected department.
 
-Trong ứng dụng SDN, có thể thực hiện thay đổi qua thuộc tính `department` của entity rồi lưu root, miễn là entity được tải đủ dữ liệu và save semantics của phiên bản SDN đang dùng phù hợp. Khi dùng Cypher tùy chỉnh để thay đổi relationship, cần cân nhắc đồng bộ trạng thái entity trong persistence context và không tiếp tục lưu một object graph cũ sau khi graph đã được cập nhật trực tiếp.
+In an SDN application, the change can be performed through the entity's `department` property and saving the root, provided the entity is loaded with sufficient data and the save semantics of the SDN version in use are suitable. When using custom Cypher to modify relationships, consider synchronizing entity state in the persistence context and avoid continuing to save a stale object graph after the graph has been updated directly.
 
-## 6. Thuộc tính đơn không tự áp đặt cardinality trong Neo4j
+## 6. A single property does not automatically enforce cardinality in Neo4j
 
-Đây là điểm quan trọng khi mô hình hóa. Java field `Department department` biểu diễn một đích liên kết trong object model, nhưng Neo4j vẫn cho phép một node `Employee` có nhiều relationship `WORKS_IN` hướng ra nhiều node `Department`.
+This is an important modeling point. The Java field `Department department` represents a single link target in the object model, yet Neo4j still allows an `Employee` node to have multiple `WORKS_IN` relationships pointing to multiple `Department` nodes.
 
-Ví dụ, dữ liệu sau vẫn hợp lệ ở cấp graph:
+For example, the following data is still valid at the graph level:
 
 ```cypher
 MATCH (e:Employee {employeeId: 'E-101'})
@@ -209,22 +209,22 @@ CREATE (e)-[:WORKS_IN]->(d1)
 CREATE (e)-[:WORKS_IN]->(d2);
 ```
 
-Nhưng dữ liệu này mâu thuẫn với giả định một thuộc tính `department` đơn. SDN mapping không phải là constraint cardinality ở database. Ứng dụng cần bảo vệ quy tắc một phòng ban bằng service/domain logic hoặc các câu lệnh ghi có kiểm soát; đồng thời cần làm sạch dữ liệu cũ nếu đã tồn tại nhiều liên kết.
+However, this data contradicts the assumption of a single `department` property. SDN mapping is not a database cardinality constraint. The application must protect the single-department rule using service/domain logic or controlled write statements, and clean up stale data if multiple links already exist.
 
-Nếu một nhân viên có thể làm việc ở nhiều phòng ban, hãy mô hình hóa đúng cardinality bằng collection:
+If an employee can work in multiple departments, model the cardinality properly with a collection:
 
 ```java
 @Relationship(type = "WORKS_IN", direction = Direction.OUTGOING)
 private List<Department> departments;
 ```
 
-Hoặc dùng `Set<Department>` nếu cần biểu diễn tập đích không trùng theo equality của entity. Chọn collection dựa trên quy tắc nghiệp vụ và cách ứng dụng cần xử lý thứ tự hoặc trùng lặp.
+Or use `Set<Department>` if you need to represent a set of distinct targets based on entity equality. Choose the collection type based on business rules and how the application needs to handle ordering or duplicates.
 
-## 7. Khi relationship có thuộc tính riêng
+## 7. When the relationship has its own properties
 
-Một thuộc tính entity đơn phù hợp khi cần tham chiếu node đích và relationship không có dữ liệu nghiệp vụ cần ánh xạ. Nếu relationship có các property như `startDate`, `role`, `allocationPercent` hoặc `status`, hãy dùng `@RelationshipProperties` cùng `@TargetNode`.
+A single entity property is appropriate when you need to reference the target node and the relationship has no business data to map. If the relationship has properties such as `startDate`, `role`, `allocationPercent`, or `status`, use `@RelationshipProperties` together with `@TargetNode`.
 
-Ví dụ, quan hệ nhân viên làm việc trong phòng ban có thể cần lưu ngày bắt đầu:
+For example, the relationship of an employee working in a department may need to store the start date:
 
 ```java
 import java.time.LocalDate;
@@ -246,7 +246,7 @@ public class DepartmentAssignment {
 }
 ```
 
-Sau đó entity sở hữu relationship dùng thuộc tính kiểu wrapper:
+Then the entity owning the relationship uses a property of the wrapper type:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Direction;
@@ -256,11 +256,11 @@ import org.springframework.data.neo4j.core.schema.Relationship;
 private DepartmentAssignment assignment;
 ```
 
-Trong trường hợp này, `assignment` đại diện cho relationship object có property và node đích. Đây là mô hình khác với `Department department` trực tiếp. Không cần tạo wrapper nếu relationship chỉ có nhiệm vụ nối hai node và không có thuộc tính riêng.
+In this case, `assignment` represents a relationship object with properties and a target node. This is a different model from a direct `Department department`. Do not create a wrapper if the relationship only serves to connect two nodes and has no properties of its own.
 
-## 8. Kiểm tra mapping bằng Cypher
+## 8. Verifying the mapping with Cypher
 
-Khi entity không được nạp như mong đợi, hãy kiểm tra dữ liệu graph độc lập với Java mapping. Với ví dụ `Employee` và `Department`, có thể chạy:
+When an entity is not loaded as expected, inspect the graph data independently of the Java mapping. With the `Employee` and `Department` example, you can run:
 
 ```cypher
 MATCH (e:Employee {employeeId: $employeeId})-[r:WORKS_IN]->(d:Department)
@@ -270,30 +270,30 @@ RETURN e.employeeId AS employeeId,
        d.name AS departmentName;
 ```
 
-Truy vấn xác nhận bốn điểm:
+The query confirms four points:
 
-1. Node nguồn có label và định danh đúng.
-2. Relationship có type đúng là `WORKS_IN`.
-3. Hướng relationship đi từ `Employee` đến `Department`.
-4. Node đích có label và định danh như mong đợi.
+1. The source node has the correct label and identifier.
+2. The relationship has the exact type `WORKS_IN`.
+3. The relationship direction goes from `Employee` to `Department`.
+4. The target node has the expected label and identifier.
 
-Nếu truy vấn không trả về kết quả, kiểm tra dữ liệu đã được tạo chưa, type có khớp chữ hoa/chữ thường không và annotation `direction` có trùng với hướng trong graph không. Nếu trả về nhiều dòng cho cùng nhân viên, kiểm tra quy tắc cardinality của mô hình đơn.
+If the query returns no results, check whether the data was created, whether the type matches case sensitivity, and whether the `direction` annotation matches the direction in the graph. If it returns multiple rows for the same employee, check the cardinality rules of the single-property model.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Nhầm thuộc tính entity với property của node | Tìm `department` như một property trên `Employee` trong Cypher nhưng dữ liệu thực nằm ở relationship | Truy vấn theo pattern relationship |
-| Đặt sai `direction` | SDN không tìm thấy liên kết theo mapping đã khai báo | Đối chiếu `OUTGOING`/`INCOMING` với hướng mũi tên trong graph |
-| Dùng field đơn trong khi graph có nhiều node đích | Object model không phản ánh cardinality thực tế | Dọn dữ liệu hoặc đổi sang collection |
-| Cho rằng field đơn tạo constraint database | Dữ liệu khác vẫn có thể tạo nhiều relationship | Bảo vệ cardinality trong logic ghi và kiểm tra dữ liệu |
-| Dùng `@RelationshipProperties` khi không có relationship property | Mapping phức tạp không cần thiết | Dùng trực tiếp thuộc tính entity đích |
-| Dùng entity chỉ nạp một phần để lưu toàn bộ aggregate | Có nguy cơ làm sai trạng thái relationship khi đồng bộ | Nạp đủ dữ liệu cần ghi hoặc dùng command Cypher có phạm vi rõ ràng |
-| Cập nhật Cypher trực tiếp rồi lưu object graph cũ | Trạng thái trong bộ nhớ có thể không còn đồng bộ với graph | Tải lại entity hoặc kết thúc transaction/context phù hợp trước lần ghi tiếp theo |
+| Confusing an entity property with a node property | Searching for `department` as a property on `Employee` in Cypher while the actual data is on a relationship | Query using a relationship pattern |
+| Setting the wrong `direction` | SDN fails to find the link according to the declared mapping | Match `OUTGOING`/`INCOMING` against the arrow direction in the graph |
+| Using a single field when the graph has multiple target nodes | The object model does not reflect the actual cardinality | Clean up data or switch to a collection |
+| Assuming a single field creates a database constraint | Other data writes can still create multiple relationships | Enforce cardinality in write logic and data validation |
+| Using `@RelationshipProperties` when there are no relationship properties | Unnecessary mapping complexity | Use the target entity property directly |
+| Using a partially loaded entity to save an entire aggregate | Risk of corrupting relationship state during synchronization | Load sufficient data needed for writing or use explicitly scoped Cypher commands |
+| Updating with Cypher directly and then saving a stale object graph | In-memory state may no longer be in sync with the graph | Reload the entity or end the appropriate transaction/context before the next write |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-Tạo một nhân viên và một phòng ban, sau đó nối chúng bằng relationship `WORKS_IN`:
+Create an employee and a department, then connect them with a `WORKS_IN` relationship:
 
 ```cypher
 CREATE (e:Employee {employeeId: 'E-201', name: 'Minh'})
@@ -301,18 +301,18 @@ CREATE (d:Department {departmentId: 'D-10', name: 'Engineering'})
 CREATE (e)-[:WORKS_IN]->(d);
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Viết entity `Employee` với một thuộc tính `Department department` được đánh dấu `@Relationship(type = "WORKS_IN", direction = Direction.OUTGOING)`.
-2. Viết entity `Department` và repository cho cả hai entity.
-3. Dùng repository tải nhân viên và kiểm tra phòng ban được ánh xạ vào thuộc tính `department`.
-4. Thay đổi phòng ban của nhân viên bằng service có `@Transactional`.
-5. Chạy Cypher kiểm tra type và hướng relationship sau khi cập nhật.
-6. Tạo thêm một relationship `WORKS_IN` thứ hai để quan sát vì sao graph cardinality có thể mâu thuẫn với thuộc tính Java đơn.
-7. Nếu nghiệp vụ cho phép nhiều phòng ban, đổi field thành `List<Department>` và đánh giá lại mapping.
+1. Write the `Employee` entity with a `Department department` property annotated with `@Relationship(type = "WORKS_IN", direction = Direction.OUTGOING)`.
+2. Write the `Department` entity and repositories for both entities.
+3. Use the repository to load the employee and verify the department is mapped to the `department` property.
+4. Change the employee's department using a service with `@Transactional`.
+5. Run Cypher to verify the relationship type and direction after the update.
+6. Create a second `WORKS_IN` relationship to observe why graph cardinality can conflict with a single Java property.
+7. If the business allows multiple departments, change the field to `List<Department>` and re-evaluate the mapping.
 
-Sau bài tập, hãy giải thích được `@Relationship` xác định cách SDN duyệt graph từ entity, `direction` được tính tương đối với entity chứa field, và kiểu field đơn chỉ thể hiện giả định cardinality của object model.
+After the exercise, explain how `@Relationship` determines how SDN traverses the graph from an entity, how `direction` is evaluated relative to the entity containing the field, and how a single field type only expresses an object-model cardinality assumption.
 
-## Kết luận
+## Conclusion
 
-Một thuộc tính entity đơn được đánh dấu `@Relationship` giúp Spring Data Neo4j ánh xạ một node đích qua relationship type và hướng đã khai báo. `Direction.OUTGOING` và `Direction.INCOMING` luôn được hiểu tương đối với node của entity sở hữu thuộc tính. Field đơn thể hiện kỳ vọng một đích liên kết trong mô hình Java, nhưng không tự tạo ràng buộc cardinality trong Neo4j. Hãy chọn kiểu entity đơn hay collection theo nghiệp vụ, dùng `@RelationshipProperties` khi relationship có dữ liệu riêng và kiểm tra graph bằng Cypher khi cần xác minh mapping.
+A single entity property annotated with `@Relationship` allows Spring Data Neo4j to map one target node via the declared relationship type and direction. `Direction.OUTGOING` and `Direction.INCOMING` are always interpreted relative to the node of the entity owning the property. A single field expresses the expectation of one link target in the Java model, but does not automatically create a cardinality constraint in Neo4j. Choose a single entity type or a collection based on business rules, use `@RelationshipProperties` when the relationship has its own data, and inspect the graph with Cypher whenever you need to verify the mapping.

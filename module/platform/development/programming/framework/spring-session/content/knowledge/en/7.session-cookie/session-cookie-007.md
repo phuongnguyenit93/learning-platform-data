@@ -1,71 +1,71 @@
-# Cookie tồn tại theo phiên trình duyệt và cookie có Max-Age
+# Session Cookies (Browser-Session Scoped) and Cookies with Max-Age
 
-Spring Session thường nhận diện phiên của người dùng thông qua một cookie chứa session ID. Cookie này được gửi lại trong các request tiếp theo để `SessionRepositoryFilter` tìm dữ liệu phiên trong Redis, JDBC hoặc repository khác. Cách trình duyệt lưu cookie ảnh hưởng việc cookie còn được gửi sau khi đóng cửa sổ hoặc khởi động lại trình duyệt, nhưng không thay thế thời hạn hiệu lực của session ở phía máy chủ.
+Spring Session typically identifies a user's session via a cookie containing the session ID. This cookie is sent back on subsequent requests so `SessionRepositoryFilter` can look up the session data in Redis, JDBC, or another repository. How the browser stores the cookie affects whether the cookie continues to be sent after closing a window or restarting the browser, but it does not replace server-side session expiration.
 
-Hai dạng cookie thường gặp là **session cookie** (cookie không có `Max-Age` hoặc `Expires`) và **persistent cookie** (cookie có thời hạn, thường được thiết lập bằng `Max-Age`). Cần hiểu rõ sự khác biệt giữa vòng đời cookie ở trình duyệt và idle timeout/TTL của session trong repository để tránh cấu hình bảo mật sai.
+Two common cookie forms are **session cookies** (cookies without `Max-Age` or `Expires`) and **persistent cookies** (cookies with a lifetime, typically set via `Max-Age`). Understanding the difference between browser-side cookie lifetime and server-side idle timeout/TTL in the repository is essential to avoid security misconfigurations.
 
-## 1. Session cookie là gì?
+## 1. What Is a Session Cookie?
 
-Session cookie là cookie không khai báo thời điểm hết hạn `Expires` và cũng không khai báo thời lượng `Max-Age`. Theo mô hình cookie HTTP, user agent giữ cookie này trong phiên trình duyệt hiện tại và thường loại bỏ khi phiên trình duyệt kết thúc.
+A session cookie is a cookie that declares neither an `Expires` timestamp nor a `Max-Age` duration. Under the HTTP cookie model, the user agent holds this cookie for the current browser session and typically discards it when the browser session ends.
 
-Ví dụ một response có thể gửi:
+Example of a response that may be sent:
 
 ```http
 Set-Cookie: SESSION=abc123; Path=/; HttpOnly; Secure; SameSite=Lax
 ```
 
-Trong ví dụ này, cookie `SESSION` không có `Max-Age` hoặc `Expires`, nên nó là session cookie. Trình duyệt thường giữ cookie cho đến khi phiên trình duyệt kết thúc. Tuy nhiên, hành vi “kết thúc phiên trình duyệt” do trình duyệt định nghĩa. Một số trình duyệt có chức năng khôi phục phiên hoặc khôi phục tab có thể khôi phục cả session cookie sau khi mở lại. Vì vậy, không nên coi việc người dùng đóng cửa sổ trình duyệt là cơ chế bảo đảm xóa credential.
+In this example, the `SESSION` cookie has neither `Max-Age` nor `Expires`, so it is a session cookie. The browser usually keeps the cookie until the browser session ends. However, what constitutes "ending the browser session" is defined by the browser. Some browsers feature session restore or tab restore that can even restore session cookies after reopening. Therefore, closing the browser window should not be treated as a guaranteed credential-deletion mechanism.
 
-Session cookie phù hợp khi ứng dụng muốn trình duyệt không lưu cookie như một cookie bền vững qua nhiều phiên sử dụng. Nó không tự động làm session phía máy chủ hết hạn ngay khi trình duyệt đóng. Nếu cookie bị mất, dữ liệu session trong repository có thể vẫn còn cho đến khi idle timeout hoặc quy trình cleanup loại bỏ nó.
+Session cookies are appropriate when the application wants the browser not to persist the cookie across multiple usage sessions. They do not automatically expire the server-side session immediately when the browser closes. If the cookie is lost, session data in the repository may still remain until idle timeout or a cleanup process removes it.
 
-## 2. Persistent cookie và thuộc tính Max-Age
+## 2. Persistent Cookies and the Max-Age Attribute
 
-Persistent cookie là cookie có thời hạn lưu ở phía trình duyệt. Thuộc tính `Max-Age` quy định số giây cookie được phép tồn tại kể từ thời điểm user agent nhận cookie.
+A persistent cookie is a cookie with a browser-side storage lifetime. The `Max-Age` attribute specifies the number of seconds the cookie is allowed to exist from the moment the user agent receives it.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: SESSION=abc123; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax
 ```
 
-`Max-Age=3600` yêu cầu trình duyệt giữ cookie trong khoảng một giờ. Khi thời hạn này kết thúc, trình duyệt không nên gửi cookie trong các request tiếp theo. Cookie cũng có thể dùng thuộc tính `Expires` để chỉ ra ngày giờ hết hạn tuyệt đối. Nếu response có cả `Max-Age` và `Expires`, `Max-Age` được ưu tiên bởi các user agent hiện đại.
+`Max-Age=3600` instructs the browser to keep the cookie for about one hour. Once this period ends, the browser should stop sending the cookie on subsequent requests. A cookie can also use the `Expires` attribute to specify an absolute expiration date and time. If a response includes both `Max-Age` and `Expires`, `Max-Age` takes precedence in modern user agents.
 
-Các giá trị cần phân biệt:
+Values to distinguish:
 
-| Cấu hình | Ý nghĩa ở phía trình duyệt |
+| Configuration | Browser-Side Meaning |
 |---|---|
-| Không có `Max-Age` và `Expires` | Session cookie; được giữ theo phiên trình duyệt |
-| `Max-Age` là số dương | Persistent cookie; hết hạn sau số giây đã chỉ định |
-| `Max-Age=0` | Xóa cookie ngay lập tức |
-| `Expires` là thời điểm trong quá khứ | Cookie đã hết hạn và được yêu cầu xóa |
+| Neither `Max-Age` nor `Expires` | Session cookie; kept for the browser session |
+| Positive `Max-Age` | Persistent cookie; expires after the specified number of seconds |
+| `Max-Age=0` | Delete the cookie immediately |
+| `Expires` in the past | Cookie has expired and is instructed to be deleted |
 
-Ví dụ `Max-Age=86400` tạo cookie có thời hạn một ngày. Thời hạn này chỉ điều khiển việc trình duyệt lưu và gửi cookie; nó không tự đặt TTL của bản ghi session trong Redis hoặc JDBC.
+For example, `Max-Age=86400` creates a cookie with a one-day lifetime. This lifetime only controls how long the browser stores and sends the cookie; it does not set the TTL of the session record in Redis or JDBC.
 
-## 3. Phân biệt thời hạn cookie với thời hạn session phía máy chủ
+## 3. Distinguishing Cookie Lifetime from Server-Side Session Lifetime
 
-Cookie chứa session ID là phương tiện để trình duyệt gửi định danh phiên. Dữ liệu phiên thực tế được lưu ở phía máy chủ. Vì vậy, có hai đồng hồ độc lập:
+A cookie carrying a session ID is merely the transport for the browser to send the session identifier. Actual session data is stored on the server side. Thus, there are two independent clocks:
 
-1. **Cookie lifetime:** thời gian trình duyệt giữ cookie và có thể gửi session ID.
-2. **Session lifetime:** thời gian repository chấp nhận dữ liệu session, thường được kiểm soát bằng idle timeout và TTL/expiry của backend.
+1. **Cookie lifetime:** how long the browser keeps the cookie and can send the session ID.
+2. **Session lifetime:** how long the repository accepts the session data, typically controlled by idle timeout and backend TTL/expiry.
 
-Ví dụ, cookie có `Max-Age=7 ngày` nhưng session trong Spring Session có idle timeout 30 phút. Nếu người dùng không gửi request trong 30 phút, repository có thể xem session đã hết hạn. Trình duyệt vẫn có thể giữ cookie trong bảy ngày, nhưng khi gửi ID cũ, server không tìm thấy session hợp lệ và ứng dụng sẽ yêu cầu tạo phiên mới hoặc xác thực lại.
+For example, a cookie has `Max-Age=7 days` while the session in Spring Session has an idle timeout of 30 minutes. If the user sends no requests for 30 minutes, the repository may consider the session expired. The browser may still retain the cookie for seven days, but when it sends the old ID, the server finds no valid session and the application will require creating a new session or re-authenticating.
 
-Ngược lại, nếu cookie là session cookie nhưng server session có idle timeout bảy ngày, việc đóng trình duyệt thường làm mất cookie ở client, nhưng dữ liệu session có thể còn trên server cho đến khi hết hạn hoặc được dọn dẹp. Không nên dựa vào việc cookie biến mất để thu hồi dữ liệu session tức thời.
+Conversely, if the cookie is a session cookie while the server session has a seven-day idle timeout, closing the browser usually removes the cookie on the client, yet the session data may stay on the server until expiration or cleanup. Do not rely on cookie disappearance for immediate revocation of session data.
 
-| Cookie ở trình duyệt | Session ở repository | Kết quả thường thấy |
+| Browser Cookie | Repository Session | Typical Outcome |
 |---|---|---|
-| Hết hạn trước | Còn hợp lệ | Trình duyệt không gửi ID; người dùng có thể phải đăng nhập lại dù session server còn tồn tại |
-| Còn hạn | Hết hạn | Trình duyệt gửi ID cũ nhưng repository không trả session hợp lệ |
-| Còn hạn | Còn hợp lệ | Filter có thể nạp lại session bình thường |
-| Bị xóa | Còn dữ liệu | Cookie không còn được gửi từ trình duyệt đó; dữ liệu server chờ timeout/cleanup |
+| Expires first | Still valid | Browser does not send the ID; user may have to log in again even though the server session still exists |
+| Still valid | Expired | Browser sends old ID, but repository does not return a valid session |
+| Still valid | Still valid | Filter can reload the session normally |
+| Deleted | Data remains | Cookie is no longer sent from that browser; server data waits for timeout/cleanup |
 
-Cookie `Max-Age` không phải một cơ chế bảo mật thay thế idle timeout hoặc absolute timeout. Server phải kiểm tra session và chính sách xác thực trên mỗi request. Nếu cần giới hạn tổng thời gian đăng nhập, ứng dụng cần absolute timeout riêng.
+Cookie `Max-Age` is not a security mechanism that replaces idle timeout or absolute timeout. The server must check the session and authentication policy on every request. If you need to cap total login duration, the application needs a separate absolute timeout.
 
-## 4. Cấu hình cookie trong Spring Session
+## 4. Configuring Cookies in Spring Session
 
-Spring Session dùng `HttpSessionIdResolver` để đọc và ghi session ID. Với cookie, serializer thường dùng là `DefaultCookieSerializer`. Có thể cung cấp bean `CookieSerializer` để tùy chỉnh tên cookie, đường dẫn, thuộc tính bảo mật và thời hạn.
+Spring Session uses `HttpSessionIdResolver` to read and write the session ID. For cookies, the commonly used serializer is `DefaultCookieSerializer`. You can provide a `CookieSerializer` bean to customize the cookie name, path, security attributes, and lifetime.
 
-Ví dụ cấu hình cookie session không có `Max-Age`:
+Example configuring a session cookie without `Max-Age`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -84,15 +84,15 @@ class SessionCookieConfiguration {
         serializer.setUseHttpOnlyCookie(true);
         serializer.setUseSecureCookie(true);
         serializer.setSameSite("Lax");
-        // Không đặt cookieMaxAge: cookie là session cookie.
+        // Do not set cookieMaxAge: the cookie is a session cookie.
         return serializer;
     }
 }
 ```
 
-Ví dụ trên bật `Secure`, vì vậy trình duyệt chỉ gửi cookie qua HTTPS. Trong production, đây thường là lựa chọn phù hợp. Nếu chạy local HTTP, hãy dùng cấu hình riêng cho môi trường phát triển thay vì hạ cấu hình bảo mật của production. Khi ứng dụng chạy sau reverse proxy, cần cấu hình forwarded headers và proxy tin cậy đúng cách để ứng dụng nhận biết request HTTPS.
+The example above enables `Secure`, so the browser sends the cookie only over HTTPS. In production, this is usually the right choice. If running local HTTP, use a separate configuration for development instead of weakening production security settings. When the application runs behind a reverse proxy, configure forwarded headers and trusted proxies properly so the application recognizes HTTPS requests.
 
-Để tạo persistent cookie một giờ, cấu hình `cookieMaxAge` theo giây:
+To create a one-hour persistent cookie, configure `cookieMaxAge` in seconds:
 
 ```java
 @Bean
@@ -103,35 +103,35 @@ CookieSerializer persistentCookieSerializer() {
     serializer.setUseHttpOnlyCookie(true);
     serializer.setUseSecureCookie(true);
     serializer.setSameSite("Lax");
-    serializer.setCookieMaxAge(60 * 60); // 1 giờ, đơn vị giây
+    serializer.setCookieMaxAge(60 * 60); // 1 hour, in seconds
     return serializer;
 }
 ```
 
-Trong một ứng dụng, chỉ khai báo một bean serializer phù hợp. Hai ví dụ trên là hai lựa chọn cấu hình thay thế nhau, không phải hai bean cần đăng ký đồng thời. `DefaultCookieSerializer` cũng hỗ trợ cấu hình domain hoặc domain pattern khi cần chia sẻ cookie giữa các subdomain. Chỉ đặt domain khi kiến trúc thực sự cần; cookie host-only thường giới hạn phạm vi gửi cookie tốt hơn.
+Within one application, declare only one appropriate serializer bean. The two examples above are alternative configuration choices, not two beans to register simultaneously. `DefaultCookieSerializer` also supports configuring a domain or domain pattern when cookies need to be shared across subdomains. Only set a domain when the architecture genuinely requires it; host-only cookies generally restrict cookie transmission scope better.
 
-Nếu ứng dụng dùng Spring Boot, hãy kiểm tra phiên bản và cơ chế auto-configuration của Spring Session. Thuộc tính cookie của Servlet container không nhất thiết điều khiển cookie do Spring Session tự ghi; khi dùng `DefaultCookieSerializer`, cấu hình serializer là nơi trực tiếp quyết định thuộc tính cookie.
+If the application uses Spring Boot, verify the version and Spring Session auto-configuration behavior. Servlet container cookie properties do not necessarily control cookies written by Spring Session; when using `DefaultCookieSerializer`, the serializer configuration directly determines cookie attributes.
 
-## 5. Các thuộc tính cookie quan trọng khác
+## 5. Other Important Cookie Attributes
 
-Thời hạn chỉ là một phần của cấu hình cookie. Những thuộc tính sau cũng ảnh hưởng bảo mật và phạm vi gửi cookie:
+Lifetime is only one part of cookie configuration. The following attributes also affect security and cookie transmission scope:
 
-| Thuộc tính | Vai trò | Khuyến nghị chung |
+| Attribute | Role | General Recommendation |
 |---|---|---|
-| `HttpOnly` | Ngăn JavaScript phía trình duyệt đọc cookie qua API như `document.cookie` | Bật cho cookie session để giảm khả năng đánh cắp cookie qua XSS; không ngăn mọi tác động của XSS |
-| `Secure` | Chỉ gửi cookie qua kết nối HTTPS | Bật trong production dùng HTTPS |
-| `SameSite` | Hạn chế cookie được gửi trong request cross-site | Chọn `Lax`, `Strict` hoặc `None` theo luồng đăng nhập và tích hợp; `None` cần `Secure` trên trình duyệt hiện đại |
-| `Path` | Giới hạn đường dẫn request gửi cookie | Chọn phạm vi nhỏ nhất vẫn đáp ứng ứng dụng; thường là `/` khi cookie dùng toàn ứng dụng |
-| `Domain` | Xác định host/domain được phép nhận cookie | Ưu tiên host-only; chỉ mở rộng domain khi cần chia sẻ giữa subdomain |
-| `Max-Age` | Thời gian cookie tồn tại ở client | Chọn theo chính sách lưu cookie; không dùng thay session timeout phía server |
+| `HttpOnly` | Prevents browser-side JavaScript from reading the cookie via APIs like `document.cookie` | Enable for session cookies to reduce cookie theft via XSS; does not stop all XSS impacts |
+| `Secure` | Sends cookie only over HTTPS connections | Enable in production using HTTPS |
+| `SameSite` | Restricts cookies sent in cross-site requests | Choose `Lax`, `Strict`, or `None` based on login and integration flows; `None` requires `Secure` on modern browsers |
+| `Path` | Restricts request paths sending the cookie | Choose the narrowest scope that still satisfies the application; typically `/` for app-wide cookies |
+| `Domain` | Determines hosts/domains allowed to receive the cookie | Prefer host-only; widen domain only when sharing across subdomains is needed |
+| `Max-Age` | How long the cookie exists on the client | Choose per cookie storage policy; do not use in place of server-side session timeout |
 
-`SameSite` có thể ảnh hưởng luồng đăng nhập qua nhà cung cấp danh tính bên ngoài, callback cross-site hoặc ứng dụng nhúng. Hãy kiểm thử luồng xác thực thực tế trước khi chọn `Strict`. Nếu bắt buộc cookie được gửi trong ngữ cảnh cross-site, `SameSite=None; Secure` có thể cần thiết, đồng thời phải có biện pháp chống CSRF phù hợp.
+`SameSite` can affect login flows via external identity providers, cross-site callbacks, or embedded applications. Test real authentication flows before choosing `Strict`. If cookies must be sent in cross-site contexts, `SameSite=None; Secure` may be required, paired with appropriate CSRF defenses.
 
-## 6. Đăng xuất và xóa cookie
+## 6. Logout and Cookie Deletion
 
-Đăng xuất cần kết thúc session ở phía server và yêu cầu trình duyệt xóa cookie. Chỉ xóa cookie ở trình duyệt mà không xóa session trong repository có thể để lại session còn hiệu lực nếu session ID đã bị sao chép ở nơi khác. Ngược lại, chỉ xóa session trong repository mà không hết hạn cookie có thể khiến trình duyệt tiếp tục gửi ID cũ trong các request tiếp theo.
+Logout must end the session on the server side and instruct the browser to delete the cookie. Deleting only the browser cookie without deleting the session in the repository can leave an active session behind if the session ID was copied elsewhere. Conversely, deleting only the session in the repository without expiring the cookie can cause the browser to keep sending the old ID on subsequent requests.
 
-Với Servlet API, có thể kết thúc phiên hiện tại bằng:
+With the Servlet API, the current session can be ended with:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -140,82 +140,82 @@ if (session != null) {
 }
 ```
 
-Khi đi qua `SessionRepositoryFilter`, `invalidate()` yêu cầu Spring Session xóa session thông qua repository. Resolver sẽ xử lý việc xóa session ID khỏi cookie/header theo cơ chế của nó. Với Spring Security, nên dùng logout flow chuẩn để dọn `SecurityContext`, session và cookie theo cấu hình bảo mật.
+When passing through `SessionRepositoryFilter`, `invalidate()` instructs Spring Session to delete the session via the repository. The resolver handles removing the session ID from the cookie/header per its mechanism. With Spring Security, use the standard logout flow to clear `SecurityContext`, session, and cookies according to security configuration.
 
-Nếu tự gửi header xóa cookie, thuộc tính `Path` và `Domain` phải khớp với cookie đã tạo. Ví dụ cookie được tạo với `Path=/app` thì một cookie xóa có `Path=/` có thể không xóa đúng cookie cũ. Tương tự, cookie host-only và cookie có `Domain` là hai phạm vi khác nhau.
+If manually sending a cookie-deletion header, the `Path` and `Domain` attributes must match the cookie that was created. For example, if a cookie was created with `Path=/app`, a deletion cookie with `Path=/` may fail to remove the old cookie. Likewise, a host-only cookie and a cookie with `Domain` are two different scopes.
 
-Ví dụ HTTP để xóa cookie:
+HTTP example for deleting a cookie:
 
 ```http
 Set-Cookie: SESSION=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax
 ```
 
-Việc hết hạn cookie không thay thế việc invalidate session ở repository. Hãy để Spring Session/Spring Security thực hiện cả hai bước theo cùng cấu hình cookie.
+Expiring the cookie does not replace invalidating the session in the repository. Let Spring Session/Spring Security perform both steps using the same cookie configuration.
 
-## 7. Cookie persistent có đồng nghĩa với “Remember Me” không?
+## 7. Does a Persistent Cookie Equal "Remember Me"?
 
-Không. Persistent session cookie chỉ khiến trình duyệt lưu session ID lâu hơn. Nếu session server hết hạn sau 30 phút không hoạt động, cookie tồn tại bảy ngày cũng không làm session sống lại. Ngược lại, tính năng “Remember Me” thường dùng một credential riêng để khôi phục xác thực hoặc tạo session mới sau khi session hiện tại hết hạn.
+No. A persistent session cookie merely makes the browser store the session ID longer. If the server session expires after 30 minutes of inactivity, a cookie lasting seven days does not revive the session. By contrast, a "Remember Me" feature typically uses a separate credential to restore authentication or create a new session after the current session expires.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish among:
 
-- **Persistent session cookie:** lưu session ID ở trình duyệt qua nhiều phiên trình duyệt cho đến thời hạn cookie.
-- **Remember-me credential:** credential riêng có thể cho phép tái xác thực hoặc khôi phục đăng nhập theo chính sách riêng.
-- **Idle timeout:** giới hạn thời gian session không hoạt động ở phía server.
-- **Absolute timeout:** giới hạn tuổi tối đa của phiên đăng nhập, không được kéo dài chỉ vì có request mới.
+- **Persistent session cookie:** stores the session ID in the browser across browser sessions until the cookie's lifetime expires.
+- **Remember-me credential:** a separate credential that may allow re-authentication or login restoration under a separate policy.
+- **Idle timeout:** limits how long a session can remain inactive on the server side.
+- **Absolute timeout:** caps the maximum age of a login session, not extended merely because a new request arrives.
 
-Nếu ứng dụng triển khai remember-me, hãy đặt thời hạn, khả năng thu hồi, vòng đời token và cơ chế bảo vệ riêng. Không dùng `Max-Age` của cookie session để mô phỏng một hệ thống remember-me an toàn.
+If the application implements remember-me, define separate lifetimes, revocation capabilities, token lifecycles, and protections. Do not use `Max-Age` on a session cookie to simulate a secure remember-me system.
 
-## 8. Cookie và kiến trúc nhiều instance
+## 8. Cookies and Multi-Instance Architectures
 
-Trong môi trường có load balancer, cookie session ID thường được gửi đến bất kỳ instance nào xử lý request. Vì vậy, các instance phải thống nhất:
+In an environment with a load balancer, the session ID cookie can be sent to any instance handling a request. Therefore, instances must agree on:
 
-- Tên cookie, path, domain, SameSite và cách resolver đọc/ghi ID.
-- Cấu hình serializer và cách mã hóa session ID nếu có.
-- Repository dùng chung, Redis namespace hoặc JDBC schema.
-- Chính sách idle timeout và absolute timeout.
-- Cấu hình HTTPS/reverse proxy để thuộc tính `Secure` được phát hành đúng.
+- Cookie name, path, domain, SameSite, and how the resolver reads/writes the ID.
+- Serializer configuration and session ID encoding if applicable.
+- Shared repository, Redis namespace, or JDBC schema.
+- Idle timeout and absolute timeout policies.
+- HTTPS/reverse proxy configuration so the `Secure` attribute is issued consistently.
 
-Nếu instance A phát hành cookie tên `SESSION` nhưng instance B lại tìm cookie tên khác, request chuyển sang B có thể bị xem như không có session. Nếu domain hoặc path không phù hợp, trình duyệt có thể không gửi cookie tới một số URL. Nếu các instance dùng repository khác nhau, cùng một session ID có thể không được tìm thấy.
+If instance A issues a cookie named `SESSION` but instance B looks for a different cookie name, requests routed to B may be treated as having no session. If domain or path mismatches, the browser may withhold the cookie on certain URLs. If instances point to different repositories, the same session ID may not be found.
 
-Sticky session ở load balancer không thay thế repository dùng chung. Nó chỉ cố gắng đưa request về cùng instance; khi instance khởi động lại hoặc load balancer chuyển hướng, session cục bộ vẫn có thể mất. Spring Session cùng Redis/JDBC giúp các instance truy cập dữ liệu session chung.
+Sticky sessions at the load balancer do not replace a shared repository. They only attempt to route requests back to the same instance; when an instance restarts or the load balancer reroutes, local sessions can still be lost. Spring Session with Redis/JDBC lets all instances access shared session data.
 
-## 9. Kiểm thử session cookie và Max-Age
+## 9. Testing Session Cookies and Max-Age
 
-Kiểm thử cần xem cả header `Set-Cookie`, hành vi client và trạng thái repository.
+Testing needs to inspect `Set-Cookie` headers, client behavior, and repository state.
 
-1. **Session cookie:** phát hành session ID và xác nhận header không có `Max-Age` hoặc `Expires`.
-2. **Persistent cookie:** cấu hình `cookieMaxAge` dương và xác nhận `Set-Cookie` chứa `Max-Age` tương ứng.
-3. **Xóa cookie:** logout và xác nhận response phát hành cookie hết hạn với đúng path/domain.
-4. **Server timeout trước cookie:** đặt cookie Max-Age dài nhưng idle timeout ngắn; xác nhận server từ chối session sau idle timeout dù client còn cookie.
-5. **Cookie hết hạn trước session:** đặt Max-Age ngắn hơn server timeout; xác nhận trình duyệt ngừng gửi cookie, trong khi dữ liệu session có thể còn trong repository cho đến cleanup.
-6. **Bảo mật cookie:** xác nhận `HttpOnly`, `Secure`, `SameSite`, `Path` và `Domain` đúng theo môi trường.
-7. **Nhiều instance:** nhận cookie từ instance A và gửi request tới instance B; xác nhận resolver và repository nhận diện cùng session.
-8. **Trình duyệt:** kiểm tra cookie trong developer tools và thử luồng khởi động lại/khôi phục phiên trên các trình duyệt mục tiêu nếu hành vi đó quan trọng với sản phẩm.
+1. **Session cookie:** issue a session ID and confirm the header has neither `Max-Age` nor `Expires`.
+2. **Persistent cookie:** configure a positive `cookieMaxAge` and confirm `Set-Cookie` contains the corresponding `Max-Age`.
+3. **Cookie deletion:** log out and confirm the response issues an expired cookie with the exact path/domain.
+4. **Server timeout before cookie:** set a long cookie Max-Age but a short idle timeout; confirm the server rejects the session after idle timeout even though the client still holds the cookie.
+5. **Cookie expires before session:** set Max-Age shorter than server timeout; confirm the browser stops sending the cookie while session data may remain in the repository until cleanup.
+6. **Cookie security:** confirm `HttpOnly`, `Secure`, `SameSite`, `Path`, and `Domain` match the environment.
+7. **Multiple instances:** obtain a cookie from instance A and send a request to instance B; confirm resolver and repository recognize the same session.
+8. **Browsers:** inspect cookies in developer tools and test browser restart/session-restore behavior on target browsers if that behavior matters to the product.
 
-Trong kiểm thử backend, có thể dùng `MockMvc` để kiểm tra header `Set-Cookie`, nhưng kiểm thử trình duyệt thật hoặc công cụ HTTP client có cookie jar mới thể hiện chính xác cách client lưu và gửi cookie. Không dựa vào `Thread.sleep()` dài để kiểm tra thời hạn; có thể kiểm tra header `Max-Age` trực tiếp và dùng clock/test repository để kiểm tra session expiry.
+In backend tests, `MockMvc` can verify `Set-Cookie` headers, but real browser tests or HTTP client tools with a cookie jar accurately reflect how clients store and send cookies. Do not rely on long `Thread.sleep()` calls to test expiration; inspect the `Max-Age` header directly and use clocks/test repositories to verify session expiry.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Cookie biến mất khi đóng trình duyệt | Cookie không có `Max-Age`/`Expires` và trình duyệt kết thúc phiên | Xác nhận đây có phải session cookie theo thiết kế hay không; xem xét hành vi khôi phục phiên của browser |
-| Cookie còn nhưng người dùng bị đăng xuất | Session phía server đã hết idle timeout hoặc bị invalidate | Kiểm tra repository, timeout hiệu lực và log sự kiện session |
-| Người dùng vẫn đăng nhập sau khi đóng rồi mở browser | Browser khôi phục session cookie hoặc cookie có Max-Age dài | Không dựa vào đóng browser để thu hồi; áp dụng timeout server và logout đúng cách |
-| Cookie không được gửi tới subdomain | Domain/host-only hoặc Path không phù hợp | Kiểm tra thuộc tính cookie và host/path của request |
-| Cookie Secure không xuất hiện trên HTTP local | Trình duyệt không gửi cookie Secure qua HTTP | Dùng HTTPS trong môi trường kiểm thử tương ứng hoặc cấu hình phát triển riêng |
-| Logout xong cookie cũ vẫn còn | Cookie xóa sai Path/Domain hoặc logout chưa đi qua resolver | Kiểm tra header `Set-Cookie` khi logout và dùng cùng phạm vi cookie |
-| Cookie persistent nhưng session mất sớm | Max-Age dài hơn TTL/idle timeout server | Điều chỉnh hai thời hạn theo chính sách và giải thích rõ cho người dùng |
-| Session tồn tại server nhưng browser không còn ID | Cookie đã hết hạn hoặc bị xóa | Để repository cleanup theo TTL; không coi dữ liệu còn lại là phiên client có thể sử dụng |
+| Cookie disappears when closing browser | Cookie lacks `Max-Age`/`Expires` and browser ends the session | Confirm whether this is a session cookie by design; review browser session-restore behavior |
+| Cookie remains but user is logged out | Server-side session hit idle timeout or was invalidated | Inspect repository, effective timeouts, and session event logs |
+| User stays logged in after closing and reopening browser | Browser restored session cookies or cookie has a long Max-Age | Do not rely on closing browser for revocation; enforce server timeouts and proper logout |
+| Cookie not sent to subdomain | Domain/host-only or Path does not match | Inspect cookie attributes and request host/path |
+| Secure cookie missing on local HTTP | Browser does not send Secure cookies over HTTP | Use HTTPS in corresponding test environments or separate dev configuration |
+| Old cookie remains after logout | Deletion cookie used wrong Path/Domain or logout bypassed resolver | Inspect `Set-Cookie` header on logout and use the exact cookie scope |
+| Persistent cookie but session lost early | Max-Age is longer than server TTL/idle timeout | Align both lifetimes with policy and communicate clearly to users |
+| Session exists on server but browser no longer has ID | Cookie expired or was deleted | Let repository clean up via TTL; do not treat remaining data as a usable client session |
 
-Khi điều tra, có thể ghi log tên instance, mã tương quan request, tên cookie và kết quả tìm session. Không ghi giá trị session ID hoặc toàn bộ header Cookie. Nếu cần đối chiếu phiên, dùng fingerprint đã băm và giới hạn quyền truy cập log.
+When investigating, you can log the instance name, request correlation ID, cookie name, and session lookup result. Do not log the session ID value or the full Cookie header. If session correlation is needed, use a hashed fingerprint and restrict access to logs.
 
-## 11. Nguyên tắc cấu hình
+## 11. Configuration Principles
 
-- Session cookie không khai báo `Max-Age` hoặc `Expires`; persistent cookie có thời hạn lưu ở trình duyệt.
-- `Max-Age` tính bằng giây; `Max-Age=0` yêu cầu xóa cookie.
-- Cookie lifetime và server session lifetime là hai cơ chế độc lập.
-- Dùng `DefaultCookieSerializer` để cấu hình cookie Spring Session; xác nhận đúng bean serializer được ứng dụng sử dụng.
-- Bật `HttpOnly` và `Secure` trong production HTTPS; chọn `SameSite`, `Path`, `Domain` theo luồng ứng dụng.
-- Logout phải invalidate session phía server và hết hạn cookie theo đúng path/domain.
-- Persistent session cookie không phải tính năng Remember Me và không thay thế idle/absolute timeout.
-- Đồng bộ cấu hình cookie và repository giữa các instance; kiểm thử header thực tế và luồng request qua nhiều node.
+- Session cookies declare neither `Max-Age` nor `Expires`; persistent cookies have a browser-side storage lifetime.
+- `Max-Age` is measured in seconds; `Max-Age=0` instructs cookie deletion.
+- Cookie lifetime and server session lifetime are two independent mechanisms.
+- Use `DefaultCookieSerializer` to configure Spring Session cookies; verify the right serializer bean is used by the application.
+- Enable `HttpOnly` and `Secure` in HTTPS production; choose `SameSite`, `Path`, and `Domain` according to application flows.
+- Logout must invalidate the server-side session and expire the cookie with matching path/domain.
+- A persistent session cookie is not a Remember Me feature and does not replace idle/absolute timeouts.
+- Synchronize cookie and repository configuration across instances; test real headers and request flows across multiple nodes.

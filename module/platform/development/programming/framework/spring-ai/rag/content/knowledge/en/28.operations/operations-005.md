@@ -1,93 +1,93 @@
-# Theo dõi tài liệu lỗi, hàng đợi xử lý lại và khả năng chạy tiếp
+# Tracking Failed Documents, Retry Queues, and Resumability
 
-## Vì sao ingestion cần cơ chế phục hồi?
+## Why Does Ingestion Need Recovery Mechanisms?
 
-Pipeline RAG không chỉ chạy khi người dùng đặt câu hỏi. Hệ thống còn phải nạp tài liệu từ file, object storage, website, hệ thống nghiệp vụ hoặc nguồn tri thức nội bộ; trích xuất nội dung; chuẩn hóa; chia chunk; tạo embedding; ghi vào VectorStore và xác nhận tài liệu đã sẵn sàng cho truy xuất. Một lỗi ở bất kỳ bước nào cũng có thể khiến tài liệu biến mất khỏi kết quả tìm kiếm hoặc chỉ được lập chỉ mục một phần.
+A RAG pipeline does not only run when a user asks a question. The system must also ingest documents from files, object storage, websites, business systems, or internal knowledge bases; extract content; normalize; chunk; generate embeddings; write to a VectorStore; and confirm documents are ready for retrieval. A failure at any step can cause documents to vanish from search results or become only partially indexed.
 
-Một batch ingest có thể xử lý hàng nghìn tài liệu. Nếu tiến trình dừng giữa chừng vì mạng mất kết nối, provider trả rate limit hoặc máy chủ khởi động lại, hệ thống cần biết tài liệu nào đã hoàn tất, tài liệu nào đang lỗi, bước nào có thể tiếp tục và bước nào phải chạy lại. Nếu chỉ dựa vào log hoặc chạy lại toàn bộ batch, có thể tạo chunk trùng, ghi đè phiên bản mới bằng dữ liệu cũ hoặc tiêu tốn chi phí embedding nhiều lần.
+An ingestion batch can process thousands of documents. If the process stops midway due to a dropped network connection, a provider rate limit, or a server restart, the system needs to know which documents finished, which failed, which steps can resume, and which steps must rerun. Relying solely on logs or re-running the entire batch can create duplicate chunks, overwrite newer versions with stale data, or incur repeated embedding costs.
 
-Trong module **SPRING_AI_RAG**, vận hành ingestion cần ba năng lực:
+In the **SPRING_AI_RAG** module, ingestion operations require three capabilities:
 
-- **Theo dõi lỗi:** biết tài liệu nào thất bại, ở bước nào, do nguyên nhân gì và có thể tự thử lại hay cần người xử lý.
-- **Hàng đợi xử lý lại:** giữ công việc cần retry một cách bền vững, có lịch chạy, giới hạn số lần thử và cơ chế chuyển lỗi kéo dài sang vùng cách ly.
-- **Khả năng chạy tiếp (resume):** tiếp tục từ checkpoint đã lưu khi tiến trình bị gián đoạn, đồng thời bảo đảm các bước chạy lặp không tạo dữ liệu sai hoặc trùng.
+- **Failure tracking:** knowing which documents failed, at which step, for what reason, and whether they can auto-retry or need operator intervention.
+- **Retry queues:** durably holding jobs needing retry with scheduling, attempt limits, and escalation of persistent failures to quarantine.
+- **Resumability:** continuing from a saved checkpoint when execution is interrupted, while ensuring repeated steps never produce corrupt or duplicate data.
 
-Các năng lực này cần được thiết kế cùng nhau. Retry mà không idempotency có thể nhân đôi dữ liệu; checkpoint mà không lưu phiên bản nguồn có thể tiếp tục trên nội dung đã thay đổi; log lỗi mà không có trạng thái công việc sẽ không tạo được quy trình phục hồi đáng tin cậy.
+These capabilities must be designed together. Retries without idempotency can duplicate data; checkpoints without source version binding can resume onto changed content; error logs without job state do not establish a reliable recovery workflow.
 
-## Phân biệt trạng thái tài liệu, trạng thái lần chạy và trạng thái queue
+## Distinguishing Document State, Run State, and Queue State
 
-Một tài liệu có thể trải qua nhiều lần xử lý. Vì vậy, cần phân biệt trạng thái hiện tại của tài liệu với trạng thái của từng lần ingest và trạng thái message trong queue.
+A document can go through multiple processing runs. Therefore, distinguish the document's current state from the state of each ingestion run and the state of queue messages.
 
-- **Document state:** tài liệu đã được phát hiện, lập chỉ mục, xuất bản, vô hiệu hóa hoặc cách ly như thế nào.
-- **Ingestion run/job:** một lần xử lý một phiên bản nguồn với một pipeline version cụ thể.
-- **Queue message:** tín hiệu yêu cầu worker thực hiện hoặc thử lại job. Message có thể được giao lại nhiều lần, vì vậy không phải nguồn sự thật duy nhất của tiến độ.
+- **Document state:** how the document has been discovered, indexed, published, invalidated, or quarantined.
+- **Ingestion run/job:** one execution of processing a source version with a specific pipeline version.
+- **Queue message:** a signal instructing a worker to execute or retry a job. Messages may be redelivered multiple times, so they are not the sole source of truth for progress.
 
-Ví dụ, tài liệu policy-42 đã được publish ở phiên bản v3. Nguồn cập nhật thành v4; hệ thống tạo một ingestion job mới. Job v4 có thể retry do embedding provider timeout, trong khi bản v3 vẫn phục vụ truy vấn. Không nên đổi trạng thái của tài liệu đang hoạt động thành FAILED chỉ vì lần cập nhật mới thất bại.
+For example, document policy-42 is already published at version v3. The source updates to v4; the system creates a new ingestion job. The v4 job might retry due to an embedding provider timeout while v3 continues serving queries. Never flip the active document's state to FAILED simply because a newer update job failed.
 
-Một mô hình trạng thái cho từng job có thể gồm:
+A state model for each job may include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| DISCOVERED | Đã phát hiện phiên bản nguồn cần ingest |
-| QUEUED | Job đã sẵn sàng chờ worker |
-| PROCESSING | Worker đang giữ lease và xử lý |
-| RETRY_WAIT | Lỗi tạm thời; chờ thời điểm retry |
-| CHECKPOINTED | Đã lưu checkpoint của một stage hoặc batch |
-| READY_TO_PUBLISH | Các chunk cần thiết đã được ghi và xác minh |
-| COMPLETED | Phiên bản đã được publish thành công |
-| FAILED_PERMANENT | Lỗi không thể tự retry theo policy |
-| QUARANTINED | Job đã vượt giới hạn hoặc cần người vận hành xem xét |
-| CANCELLED | Job bị hủy theo yêu cầu hoặc policy |
+| DISCOVERED | Source version needing ingestion has been detected |
+| QUEUED | Job is ready and waiting for a worker |
+| PROCESSING | Worker holds a lease and is processing |
+| RETRY_WAIT | Transient failure; waiting for retry time |
+| CHECKPOINTED | Checkpoint saved for a stage or batch |
+| READY_TO_PUBLISH | Required chunks have been written and verified |
+| COMPLETED | Version has been published successfully |
+| FAILED_PERMANENT | Unretryable error per policy |
+| QUARANTINED | Job exceeded limits or requires operator review |
+| CANCELLED | Job cancelled by request or policy |
 
-Không nhất thiết phải lưu tất cả trạng thái trên như enum riêng. Có thể biểu diễn một số trạng thái bằng các trường next_attempt_at, lease_expires_at hoặc published_at. Điều quan trọng là chuyển trạng thái có quy tắc và có lịch sử.
+You do not necessarily have to store all of these states as separate enum values. Some states can be represented via fields such as next_attempt_at, lease_expires_at, or published_at. What matters is enforced state transitions and a recorded history.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DISCOVERED
     DISCOVERED --> QUEUED
     QUEUED --> PROCESSING
-    PROCESSING --> CHECKPOINTED: stage/batch hoàn tất
-    CHECKPOINTED --> PROCESSING: tiếp tục
-    PROCESSING --> READY_TO_PUBLISH: đã xác minh index
+    PROCESSING --> CHECKPOINTED: stage/batch completed
+    CHECKPOINTED --> PROCESSING: resume
+    PROCESSING --> READY_TO_PUBLISH: index verified
     READY_TO_PUBLISH --> COMPLETED: publish
-    PROCESSING --> RETRY_WAIT: lỗi tạm thời
-    RETRY_WAIT --> QUEUED: đến hạn retry
-    PROCESSING --> FAILED_PERMANENT: lỗi không retry
-    RETRY_WAIT --> QUARANTINED: vượt giới hạn
-    FAILED_PERMANENT --> QUEUED: replay có kiểm soát
-    QUARANTINED --> QUEUED: được duyệt xử lý lại
-    PROCESSING --> CANCELLED: hủy hợp lệ
+    PROCESSING --> RETRY_WAIT: transient error
+    RETRY_WAIT --> QUEUED: retry due
+    PROCESSING --> FAILED_PERMANENT: non-retryable error
+    RETRY_WAIT --> QUARANTINED: limit exceeded
+    FAILED_PERMANENT --> QUEUED: controlled replay
+    QUARANTINED --> QUEUED: approved for reprocess
+    PROCESSING --> CANCELLED: valid cancellation
 ~~~
 
-Một job đã COMPLETED không nên tự quay lại PROCESSING chỉ vì queue giao message trùng. Worker phải kiểm tra trạng thái và idempotency trước khi thực hiện.
+A COMPLETED job must never revert to PROCESSING simply because the queue redelivered a duplicate message. Workers must check state and idempotency before executing.
 
-## Thiết kế bản ghi ingestion job
+## Designing the Ingestion Job Record
 
-Cần có một nơi lưu trạng thái bền vững, thường là database nghiệp vụ hoặc metadata store. Queue dùng để đánh thức worker; database giữ trạng thái có thẩm quyền để điều phối, retry và resume.
+You need durable state storage, typically a business database or metadata store. The queue wakes workers; the database holds authoritative state for coordination, retries, and resumption.
 
-Một bản ghi job có thể gồm:
+A job record may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| job_id | Định danh duy nhất của lần ingest |
-| source_id | Định danh ổn định của tài liệu gốc |
-| source_version | Phiên bản hoặc revision nguồn |
-| content_hash | Hash nội dung đã lấy về để phát hiện thay đổi |
-| pipeline_version | Phiên bản parser, splitter, embedding và quy tắc metadata |
-| tenant_scope | Phạm vi dữ liệu được xác thực |
-| status | Trạng thái job hiện tại |
-| stage | Stage gần nhất đang xử lý |
-| checkpoint | Cursor, page, chunk hoặc batch đã hoàn tất |
-| attempt_count | Số lần xử lý hoặc retry |
-| next_attempt_at | Thời điểm retry tiếp theo |
-| lease_owner | Worker đang giữ quyền xử lý |
-| lease_expires_at | Thời điểm lease hết hạn |
-| last_error_code | Mã lỗi đã phân loại |
-| last_error_at | Thời điểm lỗi gần nhất |
-| index_generation | Generation index đang được xây dựng |
-| created_at, updated_at | Dấu thời gian phục vụ audit và vận hành |
+| job_id | Unique identifier of the ingestion run |
+| source_id | Stable identifier of the original document |
+| source_version | Source version or revision |
+| content_hash | Hash of fetched content to detect changes |
+| pipeline_version | Version of parser, splitter, embedding, and metadata rules |
+| tenant_scope | Verified data scope |
+| status | Current job status |
+| stage | Most recent stage being processed |
+| checkpoint | Completed cursor, page, chunk, or batch |
+| attempt_count | Number of executions or retries |
+| next_attempt_at | Next eligible retry timestamp |
+| lease_owner | Worker currently holding processing rights |
+| lease_expires_at | Lease expiration timestamp |
+| last_error_code | Classified error code |
+| last_error_at | Most recent error timestamp |
+| index_generation | Index generation being built |
+| created_at, updated_at | Timestamps for audit and operations |
 
-Ví dụ kiểu dữ liệu nội bộ:
+Example internal data type:
 
 ~~~java
 import java.time.Instant;
@@ -112,48 +112,48 @@ public record IngestionJob(
 }
 ~~~
 
-Đây là DTO minh họa do ứng dụng định nghĩa, không phải model bắt buộc của Spring AI. Không đưa toàn bộ nội dung tài liệu, credential, URL có token hoặc raw exception vào queue message. Message thường chỉ cần jobId; worker đọc job và scope từ nơi lưu trữ tin cậy.
+This is an illustrative application-defined DTO, not a required Spring AI model. Do not put full document content, credentials, tokenized URLs, or raw exceptions into queue messages. Messages typically only need jobId; the worker reads the job and scope from trusted storage.
 
-Nên lưu thêm lịch sử sự kiện hoặc bảng attempt riêng nếu cần biết mỗi lần chạy đã bắt đầu, hoàn tất, retry hay thất bại như thế nào. Không chỉ ghi đè last_error_code, vì khi điều tra sự cố cần thấy chuỗi nguyên nhân theo thời gian.
+Also record an event history or a separate attempt table if you need to see how each run started, completed, retried, or failed. Do not merely overwrite last_error_code, because incident investigations require a chronological chain of causes.
 
-## Phân loại lỗi trước khi retry
+## Classifying Errors Before Retrying
 
-Không phải lỗi nào cũng nên thử lại. Retry lỗi vĩnh viễn chỉ làm queue tốn tài nguyên và trì hoãn việc xử lý đúng.
+Not every error should be retried. Retrying permanent errors only wastes queue capacity and delays proper remediation.
 
-| Nhóm lỗi | Ví dụ | Hành động |
+| Error category | Examples | Action |
 |---|---|---|
-| Tạm thời | Network timeout, connection reset, HTTP 502/503 | Retry với backoff |
-| Rate limit | HTTP 429, quota tạm thời | Tôn trọng Retry-After, giảm concurrency |
-| Quá tải nội bộ | Queue hoặc database tạm unavailable | Retry có giới hạn |
-| Lỗi nguồn có thể thay đổi | File chưa đồng bộ xong, object tạm chưa tồn tại | Retry trong cửa sổ thời gian phù hợp |
-| Lỗi nội dung | File hỏng, định dạng không hỗ trợ, encoding không thể giải mã | Failed permanent hoặc quarantine |
-| Lỗi cấu hình | Sai parser, sai model ID, thiếu cấu hình | Dừng và báo vận hành |
-| Lỗi quyền | Không có quyền đọc nguồn hoặc tenant scope không hợp lệ | Không retry mù; xử lý authorization |
-| Lỗi dữ liệu | Metadata bắt buộc thiếu hoặc schema không hợp lệ | Cách ly để sửa nguồn hoặc mapping |
+| Transient | Network timeout, connection reset, HTTP 502/503 | Retry with backoff |
+| Rate limit | HTTP 429, temporary quota | Respect Retry-After, reduce concurrency |
+| Internal overload | Queue or database temporarily unavailable | Bounded retry |
+| Eventually consistent source | File not finished syncing, temporary object not yet present | Retry within an appropriate window |
+| Content error | Corrupted file, unsupported format, undecodable encoding | Failed permanent or quarantine |
+| Configuration error | Wrong parser, wrong model ID, missing config | Stop and alert operations |
+| Permission error | No read access to source or invalid tenant scope | Do not retry blindly; resolve authorization |
+| Data error | Missing mandatory metadata or invalid schema | Quarantine to fix source or mapping |
 
-Phân loại theo mã lỗi và ngữ cảnh, không chỉ theo loại exception tổng quát. Ví dụ, HTTP 404 có thể là lỗi vĩnh viễn nếu tài liệu đã bị xóa, nhưng có thể tạm thời nếu hệ thống nguồn có độ trễ đồng bộ đã được xác định. Policy cần hiểu semantics của từng connector.
+Classify by error code and context, not solely by broad exception class. For instance, HTTP 404 may be permanent if a document was deleted, yet transient if the source system has a known synchronization lag. Policies must understand each connector's semantics.
 
-Không retry lỗi authorization bằng một service account rộng quyền hơn. Không bỏ filter tenant khi retry. Nếu lỗi do thiếu quyền, cần cập nhật quyền hoặc xác nhận nguồn hợp lệ trước khi replay.
+Never retry an authorization error using a broader-privileged service account. Never drop tenant filters on retry. If an error stems from missing permissions, update permissions or confirm valid source access before replaying.
 
-## Retry có backoff, jitter và giới hạn
+## Retries with Backoff, Jitter, and Limits
 
-Retry liên tục ngay sau lỗi có thể làm provider hoặc database quá tải hơn. Dùng exponential backoff để tăng khoảng chờ theo số lần thử, thêm jitter để nhiều worker không đồng loạt retry cùng lúc.
+Immediate retries after an error can further overload providers or databases. Use exponential backoff to increase wait intervals across attempts, and add jitter so multiple workers do not retry in lockstep.
 
-Một lịch minh họa:
+An illustrative schedule:
 
-| Attempt | Khoảng chờ cơ sở |
+| Attempt | Base wait interval |
 |---:|---:|
-| 1 | 5 giây |
-| 2 | 15 giây |
-| 3 | 45 giây |
-| 4 | 2 phút |
-| 5 | 5 phút |
+| 1 | 5 seconds |
+| 2 | 15 seconds |
+| 3 | 45 seconds |
+| 4 | 2 minutes |
+| 5 | 5 minutes |
 
-Giá trị thực tế phụ thuộc loại nguồn, SLA và provider. Công thức đơn giản:
+Actual values depend on source type, SLAs, and providers. A simple formula:
 
 delay = min(maxDelay, baseDelay × 2^(attempt - 1))
 
-Sau đó áp dụng full jitter trong khoảng từ 0 đến delay. Nếu provider trả Retry-After, ưu tiên thời điểm hợp lệ đó trong giới hạn policy. Cần giới hạn tổng thời gian retry và số attempt để job không nằm trong vòng lặp vô hạn.
+Then apply full jitter between 0 and delay. If the provider returns Retry-After, honor that valid timestamp within policy bounds. Cap total retry duration and attempt count so jobs never spin in infinite loops.
 
 ~~~java
 import java.time.Duration;
@@ -187,28 +187,28 @@ public class RetryPolicy {
 }
 ~~~
 
-Đây là policy minh họa. Production cần kiểm tra overflow, xử lý Retry-After, clock injection để test ổn định và giới hạn retry theo từng nhóm lỗi. Không dùng Thread.sleep để giữ worker trong thời gian chờ; cập nhật next_attempt_at rồi đưa job trở lại hàng đợi khi đến hạn.
+This is an illustrative policy. Production needs overflow checks, Retry-After handling, clock injection for deterministic testing, and per-error-category retry limits. Never block a worker thread with Thread.sleep while waiting; update next_attempt_at and re-enqueue the job when due.
 
-Khi đạt max attempts, chuyển job sang QUARANTINED hoặc FAILED_PERMANENT tùy loại lỗi. Lưu mã lỗi, attempt history và hướng dẫn xử lý; không xóa job khỏi hệ thống.
+When max attempts are reached, transition the job to QUARANTINED or FAILED_PERMANENT depending on error category. Retain the error code, attempt history, and remediation guidance; do not delete the job from the system.
 
-## Hàng đợi retry bền vững và xử lý message giao lại
+## Durable Retry Queues and Handling Redelivered Messages
 
-Queue thường có semantics at-least-once: một message có thể được giao nhiều lần nếu worker chết trước khi ACK hoặc ACK bị mất. Vì vậy, không thể giả định mỗi job chỉ chạy đúng một lần.
+Queues typically have at-least-once semantics: a message can be delivered multiple times if a worker crashes before ACK or the ACK is lost. Consequently, never assume a job runs only once.
 
-Một worker nên thực hiện theo thứ tự:
+A worker should follow this sequence:
 
-1. Nhận message chứa jobId.
-2. Đọc trạng thái job từ database.
-3. Bỏ qua message nếu job đã hoàn tất hoặc đã bị hủy.
-4. Claim job bằng thao tác nguyên tử và tạo lease.
-5. Kiểm tra scope, phiên bản nguồn và checkpoint.
-6. Xử lý một stage hoặc batch có giới hạn.
-7. Lưu checkpoint và trạng thái mới.
-8. ACK message hoặc phát message tiếp theo theo cơ chế queue.
+1. Receive a message containing jobId.
+2. Read job state from the database.
+3. Ignore the message if the job is already completed or cancelled.
+4. Claim the job atomically and create a lease.
+5. Verify scope, source version, and checkpoint.
+6. Process a bounded stage or batch.
+7. Persist the checkpoint and new state.
+8. ACK the message or emit the next message per queue mechanics.
 
-Nếu worker chết sau khi ghi vector nhưng trước khi cập nhật database, message có thể được giao lại. Bước ghi index phải idempotent để lần chạy tiếp không tạo chunk trùng. Nếu worker chết sau khi cập nhật job nhưng trước ACK, worker tiếp theo phải đọc trạng thái và biết job đã tiến thêm đến đâu.
+If a worker crashes after writing vectors but before updating the database, the message may be redelivered. Index writes must be idempotent so the next run does not create duplicate chunks. If a worker crashes after updating the job but before ACK, the next worker must read the state and see how far the job progressed.
 
-Một interface queue có thể được định nghĩa ở tầng ứng dụng:
+A queue interface can be defined at the application layer:
 
 ~~~java
 public interface IngestionQueue {
@@ -223,11 +223,11 @@ public interface IngestionQueue {
 }
 ~~~
 
-Đây là abstraction do ứng dụng định nghĩa; RabbitMQ, Kafka, SQS hoặc database-backed queue có cơ chế ACK/visibility timeout khác nhau. Không trộn lẫn semantics của các backend. Với queue có visibility timeout, worker cần gia hạn visibility khi xử lý lâu; với consumer group, cần commit offset sau khi trạng thái job đã được lưu bền vững theo đúng thứ tự.
+This is an application-defined abstraction; RabbitMQ, Kafka, SQS, or database-backed queues differ in ACK/visibility-timeout mechanics. Never conflate semantics across backends. For queues with visibility timeouts, workers must extend visibility during long processing; for consumer groups, commit offsets only after job state has been durably saved in proper order.
 
-### Claim job bằng lease
+### Claiming Jobs via Leases
 
-Nếu nhiều worker cùng đọc một job, cần cơ chế claim nguyên tử. Một lease có thời hạn cho phép worker khác tiếp tục khi worker hiện tại chết.
+When multiple workers read from the same job pool, atomic claiming is required. A time-bounded lease lets another worker take over if the current worker dies.
 
 ~~~java
 public record JobLease(
@@ -260,30 +260,30 @@ public interface IngestionJobRepository {
 }
 ~~~
 
-fencingToken là số tăng đơn điệu do repository cấp khi claim. Khi worker cũ bị treo và lease hết hạn, worker mới có token lớn hơn. Mọi cập nhật trạng thái và thao tác publish cần kiểm tra token hiện hành để worker cũ không ghi đè kết quả mới.
+fencingToken is a monotonically increasing number issued by the repository on claim. When an old worker stalls and its lease expires, the new worker receives a higher token. Every state update and publish operation must validate the current token so an old worker cannot overwrite newer results.
 
-Lease phải được gia hạn nếu công việc dài hơn thời lượng ban đầu. Nếu không thể renew, worker cần dừng ghi kết quả hoặc bỏ qua bước publish. Chỉ kiểm tra lease_owner là chưa đủ nếu worker cũ vẫn tiếp tục chạy sau khi lease đã được cấp cho worker khác.
+Leases must be renewed if work takes longer than the initial duration. If renewal fails, the worker must stop writing results or skip publishing. Checking lease_owner alone is insufficient if an old worker keeps running after the lease was granted to another worker.
 
-## Idempotency khi ghi Document vào VectorStore
+## Idempotency When Writing Documents to VectorStore
 
-Retry và resume chỉ an toàn khi các thao tác có thể chạy lặp mà không tạo dữ liệu sai. Với RAG, rủi ro thường gặp là cùng một tài liệu bị chia chunk và add nhiều lần, hoặc job cũ ghi đè phiên bản mới.
+Retries and resumption are safe only when operations can be re-executed without producing corrupt data. For RAG, common risks are chunking and adding the same document multiple times, or an older job overwriting a newer version.
 
-Cần định nghĩa định danh ổn định cho tài liệu và chunk:
+Define stable identifiers for documents and chunks:
 
-- source_id: định danh tài liệu gốc.
-- source_version: revision hoặc content hash của phiên bản nguồn.
-- pipeline_version: phiên bản parser, splitter, metadata mapping và embedding model.
-- chunk_id: định danh duy nhất của chunk trong phiên bản đó.
+- source_id: original document identifier.
+- source_version: revision or content hash of the source version.
+- pipeline_version: version of parser, splitter, metadata mapping, and embedding model.
+- chunk_id: unique identifier of the chunk within that version.
 
-Ví dụ logic:
+Example logic:
 
 chunk_id = hash(tenant + source_id + source_version + pipeline_version + chunk_position + chunk_content_hash)
 
-Đây là công thức minh họa; chọn thành phần phù hợp với khả năng cập nhật và truy nguyên. Nếu splitter thay đổi, chunk position có thể đổi; pipeline version giúp tránh coi chunk mới là dữ liệu cũ. Nếu nội dung không đổi nhưng embedding model thay đổi, cần tạo generation mới hoặc version mới để tránh trộn vector không cùng không gian embedding.
+This is an illustrative formula; choose components aligned with update and traceability needs. If the splitter changes, chunk positions may shift; pipeline version prevents treating new chunks as old data. If content is unchanged but the embedding model changes, create a new generation or version to avoid mixing vectors from incompatible embedding spaces.
 
-Spring AI cung cấp Document với ID, text và metadata, cùng VectorStore để thêm, tìm và xóa Document. Cách backend xử lý ID trùng có thể khác nhau: có nơi upsert, có nơi tạo bản ghi mới hoặc báo lỗi. Không mặc định add luôn có semantics upsert. Hãy xác minh adapter thực tế và bọc nó bằng một chiến lược idempotent do ứng dụng kiểm soát.
+Spring AI provides Document with ID, text, and metadata, along with VectorStore to add, search, and delete Documents. How backends handle duplicate IDs varies: some upsert, some create new records, and some throw errors. Never assume add always carries upsert semantics. Verify the actual adapter and wrap it in an application-controlled idempotent strategy.
 
-Ví dụ chuẩn hóa chunk trước khi ghi:
+Example normalizing a chunk before writing:
 
 ~~~java
 import java.util.List;
@@ -317,28 +317,28 @@ public class ChunkDocumentFactory {
 }
 ~~~
 
-Khi retry một batch, dùng cùng chunk ID cho cùng nội dung và pipeline version. Trước khi ghi, kiểm tra hoặc upsert theo semantics backend. Nếu backend không hỗ trợ upsert an toàn, có thể dùng generation mới và publish sau khi xác minh hoàn tất, thay vì xóa dữ liệu đang phục vụ trước khi bản mới sẵn sàng.
+When retrying a batch, use the same chunk ID for the same content and pipeline version. Before writing, check or upsert according to backend semantics. If the backend lacks safe upserts, build a new generation and publish once verified, rather than deleting serving data before the replacement is ready.
 
-Không dùng ID ngẫu nhiên mới mỗi lần retry; điều đó biến retry thành ingest bản sao.
+Never generate a new random ID on each retry; that turns retries into duplicate ingestion.
 
-## Checkpoint để chạy tiếp từ stage đã hoàn tất
+## Checkpoints for Resuming from Completed Stages
 
-Checkpoint ghi nhận tiến độ đủ chi tiết để worker tiếp tục sau gián đoạn. Checkpoint chỉ có ý nghĩa khi gắn với phiên bản nguồn và pipeline version cụ thể.
+Checkpoints record progress in enough detail for a worker to continue after an interruption. A checkpoint is meaningful only when bound to a specific source version and pipeline version.
 
-Một pipeline ingest có thể chia thành các stage:
+An ingestion pipeline can be divided into stages:
 
-1. FETCH_SOURCE: lấy snapshot hoặc revision nguồn.
-2. EXTRACT: đọc PDF, HTML, Office hoặc dữ liệu cấu trúc.
-3. NORMALIZE: chuẩn hóa text và metadata.
-4. SPLIT: chia Document thành chunk.
-5. EMBED: tạo vector cho batch chunk.
-6. INDEX: ghi Document/vector vào VectorStore.
-7. VERIFY: xác nhận số chunk và metadata đã ghi.
-8. PUBLISH: chuyển generation mới thành phiên bản truy xuất được.
+1. FETCH_SOURCE: fetch the source snapshot or revision.
+2. EXTRACT: read PDF, HTML, Office, or structured data.
+3. NORMALIZE: normalize text and metadata.
+4. SPLIT: split Documents into chunks.
+5. EMBED: generate vectors for chunk batches.
+6. INDEX: write Documents/vectors into VectorStore.
+7. VERIFY: confirm written chunk counts and metadata.
+8. PUBLISH: switch the new generation to be retrievable.
 
-Checkpoint có thể là page number, byte offset, cursor nguồn, chunk index hoặc batch ID. Không chỉ lưu một chuỗi last_step=EMBED nếu stage đó xử lý hàng nghìn chunk; cần biết batch nào đã hoàn tất và batch nào đang dở.
+A checkpoint can be a page number, byte offset, source cursor, chunk index, or batch ID. Do not store merely a string like last_step=EMBED if that stage processes thousands of chunks; you need to know which batches completed and which are in flight.
 
-Ví dụ checkpoint:
+Example checkpoint:
 
 ~~~json
 {
@@ -352,23 +352,23 @@ Ví dụ checkpoint:
 }
 ~~~
 
-Checkpoint cần được ghi sau khi side effect của batch đã hoàn tất và được xác nhận. Nếu ghi checkpoint trước khi index thành công, resume có thể bỏ qua dữ liệu chưa được ghi. Nếu ghi index xong nhưng checkpoint chưa lưu, batch có thể chạy lại; idempotency xử lý trường hợp này.
+Checkpoints must be persisted after a batch's side effects have completed and been confirmed. Writing a checkpoint before indexing succeeds can cause resume to skip unwritten data. Writing the index before saving the checkpoint causes a batch to rerun; idempotency handles that case.
 
-Khi job được tiếp tục, kiểm tra:
+When resuming a job, verify:
 
-- Source version và content hash còn khớp không?
-- Pipeline version có giống lần trước không?
-- Embedding model và vector dimension có còn tương thích không?
-- Generation index có còn tồn tại và chưa bị cleanup không?
-- Lease/fencing token hiện hành có hợp lệ không?
+- Do source version and content hash still match?
+- Is the pipeline version identical to the previous run?
+- Are the embedding model and vector dimensions still compatible?
+- Does the index generation still exist and remain uncleaned?
+- Is the current lease/fencing token valid?
 
-Nếu nội dung nguồn đã đổi, không tiếp tục checkpoint cũ trên nội dung mới. Tạo job/version mới hoặc quay lại stage phù hợp theo policy. Nếu pipeline version đổi, có thể cần chạy lại từ extraction, splitting hoặc embedding tùy thành phần thay đổi; không tái sử dụng checkpoint mà không xác định dependency.
+If source content changed, do not resume an old checkpoint onto new content. Create a new job/version or rewind to the appropriate stage per policy. If the pipeline version changed, you may need to rerun from extraction, splitting, or embedding depending on what changed; never reuse checkpoints without verifying dependencies.
 
-## Tổ chức ingest thành batch có thể tiếp tục
+## Structuring Ingestion into Resumable Batches
 
-Xử lý batch giúp giới hạn bộ nhớ, giảm tác động khi lỗi và tạo checkpoint nhỏ. Một tài liệu lớn có thể được chia thành các page hoặc chunk batch; nhiều tài liệu có thể được xử lý theo partition.
+Batch processing bounds memory, limits failure blast radius, and creates granular checkpoints. A large document can be split into pages or chunk batches; multiple documents can be processed by partition.
 
-Ví dụ orchestrator khái quát:
+Illustrative high-level orchestrator:
 
 ~~~java
 import java.util.List;
@@ -434,190 +434,190 @@ public class ResumableIngestionWorker {
 }
 ~~~
 
-SourceLoader, DocumentProcessor, ChunkStore, SourceSnapshot, IngestionJobRepository, JobLease và exception là kiểu do ứng dụng định nghĩa. upsertIdempotently biểu thị hợp đồng cần có ở adapter; không phải phương thức mặc định của Spring AI VectorStore. Trong triển khai thực tế, việc tạo chunk cũng cần checkpoint riêng nếu tài liệu rất lớn, thay vì giữ toàn bộ danh sách trong bộ nhớ.
+SourceLoader, DocumentProcessor, ChunkStore, SourceSnapshot, IngestionJobRepository, JobLease, and the exception are application-defined types. upsertIdempotently expresses the contract required of the adapter; it is not a default Spring AI VectorStore method. In real implementations, chunk generation also needs its own checkpoints if documents are huge, rather than holding the full list in memory.
 
-Đoạn code dùng startBatch * batchSize để minh họa. Production nên lưu batch cursor ổn định và xử lý batch cuối, số lượng chunk thay đổi, lease hết hạn và checkpoint không hợp lệ một cách tường minh. Nếu splitter không tạo kết quả xác định giữa các lần chạy, hãy lưu manifest chunk hoặc đảm bảo splitter/version được cố định.
+The code uses startBatch * batchSize for illustration. Production should persist stable batch cursors and explicitly handle the final batch, changing chunk counts, expired leases, and invalid checkpoints. If the splitter is non-deterministic across runs, persist a chunk manifest or ensure the splitter/version is pinned.
 
-## Publish phiên bản mới mà không làm mất phiên bản đang hoạt động
+## Publishing New Versions Without Losing the Active Version
 
-Một job có thể ghi thành công một phần chunk rồi thất bại. Nếu truy vấn production nhìn thấy ngay các chunk đó, người dùng có thể nhận context thiếu hoặc trộn phiên bản.
+A job may write some chunks successfully and then fail. If production queries immediately see those chunks, users may receive incomplete context or mixed versions.
 
-Một chiến lược an toàn là dùng **index generation**:
+A safe strategy uses an **index generation**:
 
-1. Tạo generation mới cho source version và pipeline version.
-2. Ghi tất cả chunk vào generation mới.
-3. Xác minh số chunk, metadata, tenant scope và trạng thái index.
-4. Trong database, chuyển active generation pointer sang generation mới.
-5. Sau khi publish thành công, cleanup generation cũ theo retention policy.
+1. Create a new generation for the source version and pipeline version.
+2. Write all chunks into the new generation.
+3. Verify chunk count, metadata, tenant scope, and index status.
+4. In the database, switch the active generation pointer to the new generation.
+5. After publishing succeeds, clean up the old generation per retention policy.
 
-Query retrieval chỉ đọc generation đang active. Nếu backend không hỗ trợ transaction bao trùm vector store và database, pointer trong metadata store có thể là nguồn quyết định generation nào được phép dùng. Adapter truy xuất cần áp dụng filter generation đã được xác thực.
+Query retrieval reads only the active generation. If the backend does not support transactions spanning both vector store and database, a pointer in the metadata store can decide which generation is allowed in queries. The retrieval adapter must apply the verified generation filter.
 
-Không xóa generation đang hoạt động trước khi generation mới sẵn sàng. Nếu publish pointer thất bại, generation mới vẫn ở trạng thái staging và có thể tiếp tục hoặc cleanup sau. Nếu publish thành công nhưng queue ACK thất bại, worker được giao lại cần thấy job đã COMPLETED và không publish một lần nữa.
+Never delete the active generation before the new generation is ready. If updating the publish pointer fails, the new generation stays in staging and can be resumed or cleaned up later. If publishing succeeds but the queue ACK fails, a redelivered worker must see the job is already COMPLETED and avoid publishing again.
 
-Generation strategy cần được thiết kế theo khả năng filter và delete của vector store. Nếu backend không hỗ trợ metadata filter đáng tin cậy hoặc thao tác đổi active pointer, cần một cách quản lý version phù hợp khác; không giả định mọi VectorStore cung cấp transaction hay alias index giống nhau.
+The generation strategy must fit the vector store's filter and delete capabilities. If the backend lacks reliable metadata filters or active-pointer swaps, choose an alternative versioning approach; do not assume every VectorStore provides identical transactions or index aliases.
 
-## Quản lý tài liệu lỗi và dead-letter queue
+## Managing Failed Documents and Dead-Letter Queues
 
-Sau số lần retry tối đa, job cần chuyển sang vùng cách ly để không chiếm queue chính. Dead-letter queue (DLQ) hoặc bảng quarantine giữ message/job thất bại cùng mã lỗi và lịch sử attempt.
+After maximum retry attempts, jobs should move to quarantine so they do not clog the main queue. A dead-letter queue (DLQ) or quarantine table retains failed messages/jobs along with error codes and attempt histories.
 
-Một bản ghi quarantine nên có:
+A quarantine record should include:
 
-- Job ID và source ID/version.
+- Job ID and source ID/version.
 - Pipeline version.
-- Stage xảy ra lỗi.
-- Error code đã phân loại.
-- Attempt count và thời điểm lỗi.
-- Nội dung chẩn đoán đã được redact.
-- Hành động tiếp theo được đề xuất.
-- Người hoặc quy trình đã quyết định replay, bỏ qua hoặc sửa nguồn.
+- Stage where the error occurred.
+- Classified error code.
+- Attempt count and error timestamps.
+- Redacted diagnostic details.
+- Recommended next action.
+- Operator or workflow decision to replay, skip, or fix the source.
 
-Không lưu raw stack trace chứa secret hoặc nội dung tài liệu vào DLQ mà không có kiểm soát. Thông tin chẩn đoán cần đủ để vận hành nhưng phải tuân thủ retention và access policy.
+Do not store raw stack traces containing secrets or document content in the DLQ without controls. Diagnostics must suffice for operations while complying with retention and access policies.
 
-| Hành động | Khi dùng | Điều kiện |
+| Action | When to use | Conditions |
 |---|---|---|
-| Retry now | Lỗi tạm thời đã hết | Kiểm tra dependency và giới hạn concurrency |
-| Replay after fix | Parser, metadata hoặc cấu hình đã được sửa | Tạo attempt mới, giữ lịch sử cũ |
-| Reprocess from stage | Stage sau vẫn dùng được | Xác minh checkpoint và dependency version |
-| Restart from source | Nội dung hoặc pipeline version thay đổi | Tạo generation/job mới |
-| Skip/quarantine | Tài liệu không được hỗ trợ hoặc không còn hợp lệ | Có lý do và audit |
-| Cancel | Job không còn cần thiết | Kiểm tra không ảnh hưởng generation đang publish |
+| Retry now | Transient error resolved | Check dependencies and cap concurrency |
+| Replay after fix | Parser, metadata, or config fixed | Create new attempt, preserve prior history |
+| Reprocess from stage | Earlier stages remain valid | Verify checkpoints and dependency versions |
+| Restart from source | Content or pipeline version changed | Create new generation/job |
+| Skip/quarantine | Document unsupported or no longer valid | Document rationale and audit |
+| Cancel | Job no longer needed | Verify no impact on published generation |
 
-Không sửa trực tiếp trạng thái database bằng SQL tùy tiện để đẩy job qua bước lỗi. Dùng thao tác quản trị có validation, audit và kiểm tra quyền. Replay phải tạo sự kiện có thể truy vết và không xóa lịch sử lỗi trước đó.
+Never edit database states directly with ad-hoc SQL to push a job past a failed step. Use administrative operations with validation, auditing, and permission checks. Replays must emit traceable events and preserve prior failure history.
 
-## Transactional outbox để không mất công việc
+## Transactional Outbox to Avoid Losing Work
 
-Có thể xảy ra tình huống ứng dụng ghi job vào database thành công nhưng gửi message vào queue thất bại. Ngược lại, message được gửi nhưng transaction tạo job rollback. Transactional outbox giúp đồng bộ hai thao tác theo một transaction database.
+A failure mode occurs when the application writes a job to the database successfully but fails to send the queue message. Conversely, the message is sent yet the job creation transaction rolls back. A transactional outbox aligns both operations under one database transaction.
 
-Luồng:
+Flow:
 
-1. Trong một transaction, tạo ingestion job và outbox event.
-2. Một publisher đọc outbox event chưa gửi và phát message.
-3. Khi broker xác nhận, đánh dấu event đã gửi.
-4. Nếu publisher chết trước khi đánh dấu, event có thể được phát lại; consumer phải idempotent.
-5. Job repository vẫn là nguồn trạng thái có thẩm quyền.
+1. Within a single transaction, create the ingestion job and an outbox event.
+2. A publisher reads unsent outbox events and emits messages.
+3. Upon broker confirmation, mark the event as sent.
+4. If the publisher crashes before marking, the event may be re-emitted; consumers must be idempotent.
+5. The job repository remains the authoritative source of state.
 
-Outbox không làm queue thành exactly-once. Nó giảm nguy cơ mất sự kiện giữa database và broker; xử lý trùng vẫn cần idempotency và claim job nguyên tử.
+An outbox does not turn a queue into exactly-once. It closes the gap of losing events between database and broker; handling duplicates still requires idempotency and atomic job claiming.
 
-Với hệ thống nhỏ, database-backed queue hoặc polling job table có thể đủ. Không cần thêm broker chỉ để có retry nếu lưu lượng thấp và cơ chế polling đáp ứng SLA. Chọn giải pháp theo throughput, yêu cầu ordering, thời gian xử lý và khả năng vận hành.
+For smaller systems, a database-backed queue or job table polling may suffice. Do not introduce a message broker solely for retries if throughput is low and polling meets SLAs. Choose the solution based on throughput, ordering requirements, processing duration, and operational capability.
 
-## Theo dõi lỗi, backlog và khả năng phục hồi
+## Monitoring Failures, Backlogs, and Recoverability
 
-Dashboard ingestion cần thể hiện cả trạng thái hiện tại lẫn xu hướng:
+Ingestion dashboards must reflect both current status and trends:
 
-| Metric | Ý nghĩa vận hành |
+| Metric | Operational meaning |
 |---|---|
-| ingestion.jobs.pending | Số job đang chờ |
-| ingestion.jobs.processing | Số job đang được worker giữ lease |
-| ingestion.jobs.retry_wait | Số job đang chờ retry |
-| ingestion.jobs.quarantined | Số job cần xử lý thủ công |
-| ingestion.job.duration | Thời gian xử lý từ đầu đến cuối |
-| ingestion.stage.duration | Thời gian từng stage |
-| ingestion.retry.count | Số lần retry theo nhóm lỗi |
-| ingestion.oldest.pending.age | Tuổi job chờ lâu nhất |
-| ingestion.lease.expired | Số lease hết hạn hoặc worker mất heartbeat |
-| ingestion.resume.success | Tỷ lệ job tiếp tục từ checkpoint thành công |
-| ingestion.chunk.write.failure | Lỗi ghi chunk vào index |
-| ingestion.publish.failure | Lỗi khi kích hoạt generation |
+| ingestion.jobs.pending | Number of waiting jobs |
+| ingestion.jobs.processing | Number of jobs with active worker leases |
+| ingestion.jobs.retry_wait | Number of jobs waiting for retry |
+| ingestion.jobs.quarantined | Number of jobs needing manual intervention |
+| ingestion.job.duration | End-to-end processing time |
+| ingestion.stage.duration | Per-stage duration |
+| ingestion.retry.count | Retry count by error category |
+| ingestion.oldest.pending.age | Age of oldest waiting job |
+| ingestion.lease.expired | Count of expired leases or lost heartbeats |
+| ingestion.resume.success | Rate of jobs successfully resuming from checkpoints |
+| ingestion.chunk.write.failure | Failures writing chunks to the index |
+| ingestion.publish.failure | Failures activating a generation |
 
-Metrics nên gắn tag có cardinality thấp như stage, source type, error category và outcome. Không dùng source ID, job ID, tenant ID hoặc nội dung exception làm metric label. Khi cần điều tra một job, dùng job ID trong log/trace có kiểm soát.
+Metrics should carry low-cardinality tags such as stage, source type, error category, and outcome. Never use source ID, job ID, tenant ID, or raw exception text as metric labels. When investigating a specific job, use job ID in controlled logs/traces.
 
-Alert có thể được thiết kế cho:
+Alerts can be configured for:
 
-- Tuổi job pending vượt SLA.
-- Retry rate tăng đột biến ở một stage.
-- DLQ tăng liên tục hoặc có tài liệu quan trọng bị quarantine.
-- Lease expired tăng, cho thấy worker chết hoặc xử lý quá lâu.
-- Embedding/index write backlog tăng.
-- Tỷ lệ resume thất bại hoặc job phải chạy lại từ đầu tăng.
-- Generation staging tồn tại quá lâu mà không publish hoặc cleanup.
+- Pending job age exceeding SLA.
+- Sudden spike in retry rate at a stage.
+- Growing DLQ or critical documents entering quarantine.
+- Rising lease expirations, indicating worker crashes or overly slow runs.
+- Growing embedding/index write backlog.
+- Rising resume failures or jobs forced to restart from scratch.
+- Staging generations lingering too long without publishing or cleanup.
 
-Không chỉ alert theo số lượng job lỗi. Một lỗi parser ảnh hưởng một định dạng ít dùng có thể ít job nhưng chặn tài liệu quan trọng; ngược lại, một đợt ingest lớn có thể tạo nhiều retry tạm thời nhưng vẫn nằm trong SLA. Kết hợp số lượng, tuổi job, source tier và mức độ ảnh hưởng.
+Do not alert solely on failed job counts. A parser bug affecting a rare format may affect few jobs yet block critical documents; conversely, a large ingest wave may cause many transient retries while staying within SLA. Combine counts, job age, source tier, and impact severity.
 
-## Runbook xử lý một tài liệu bị lỗi
+## Runbook for Handling a Failed Document
 
-Một runbook giúp người vận hành xử lý nhất quán:
+A runbook helps operators respond consistently:
 
-1. Tìm job bằng job ID hoặc source ID trong giao diện quản trị có quyền.
-2. Xem source version, pipeline version, stage lỗi và attempt history.
-3. Phân loại lỗi: tạm thời, nội dung, cấu hình, quyền hoặc backend.
-4. Kiểm tra dependency tương ứng như source connector, parser, embedding provider hoặc VectorStore.
-5. Xác minh tài liệu hiện tại có còn đúng version và người xử lý có quyền xem.
-6. Chọn retry, replay từ checkpoint, restart từ source hoặc quarantine.
-7. Theo dõi attempt mới và xác minh số chunk, metadata cùng generation.
-8. Xác nhận generation được publish và tài liệu xuất hiện trong truy vấn kiểm thử.
-9. Ghi lại nguyên nhân gốc và biện pháp ngăn tái diễn.
+1. Locate the job by job ID or source ID in an authorized admin interface.
+2. Inspect source version, pipeline version, failed stage, and attempt history.
+3. Classify the error: transient, content, configuration, permission, or backend.
+4. Check the corresponding dependency such as source connector, parser, embedding provider, or VectorStore.
+5. Verify the current document still has the expected version and the operator is authorized to view it.
+6. Choose retry, replay from checkpoint, restart from source, or quarantine.
+7. Monitor the new attempt and verify chunk counts, metadata, and generation.
+8. Confirm the generation publishes and the document appears in test queries.
+9. Document root cause and preventive actions.
 
-Nếu job lỗi vì 429, kiểm tra Retry-After, quota và concurrency trước khi replay hàng loạt. Nếu lỗi do file hỏng, yêu cầu nguồn cung cấp bản hợp lệ thay vì retry vô hạn. Nếu lỗi do ACL, sửa quyền qua quy trình quản trị rồi tạo attempt mới; không nới quyền worker để vượt qua lỗi.
+If a job failed with 429, check Retry-After, quotas, and concurrency before bulk replaying. If it failed due to a corrupted file, request a valid copy from the source rather than retrying endlessly. If it failed due to ACLs, fix permissions through administrative procedures and start a new attempt; never widen worker permissions to bypass errors.
 
-## Kiểm thử retry, resume và idempotency
+## Testing Retries, Resumption, and Idempotency
 
-Các kiểm thử quan trọng không chỉ xác nhận worker hoàn tất một lần. Cần mô phỏng điểm dừng và message giao lại:
+Critical tests must do more than verify a worker succeeds on the happy path. Simulate interruption points and message redeliveries:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Worker chết trước khi ghi batch | Batch được xử lý ở lần chạy tiếp |
-| Worker chết sau khi ghi batch nhưng trước checkpoint | Batch chạy lại nhưng không tạo chunk trùng |
-| Worker chết sau checkpoint | Resume từ batch tiếp theo |
-| Message được giao hai lần | Chỉ một worker claim được lease hợp lệ |
-| Lease hết hạn khi worker cũ còn chạy | Fencing token ngăn worker cũ publish |
-| Provider trả 429 | Job chuyển retry wait theo Retry-After/backoff |
-| File sai định dạng | Job chuyển failed permanent hoặc quarantine |
-| Nguồn đổi version khi đang retry | Không tiếp tục checkpoint cũ trên nội dung mới |
-| Pipeline version đổi | Tạo generation/job phù hợp, không trộn embedding |
-| Publish thất bại | Generation cũ tiếp tục phục vụ truy vấn |
-| Queue ACK thất bại sau khi hoàn tất | Message giao lại được bỏ qua theo trạng thái job |
-| ACL bị thu hồi trước replay | Job không tiếp tục truy xuất hoặc publish ngoài scope |
+| Worker crashes before writing batch | Batch processed on next run |
+| Worker crashes after writing batch but before checkpoint | Batch reruns without creating duplicate chunks |
+| Worker crashes after checkpoint | Resumes from next batch |
+| Message delivered twice | Only one worker claims a valid lease |
+| Lease expires while old worker is still running | Fencing token prevents old worker from publishing |
+| Provider returns 429 | Job enters retry wait per Retry-After/backoff |
+| Invalid file format | Job transitions to failed permanent or quarantine |
+| Source changes version during retry | Does not resume old checkpoint onto new content |
+| Pipeline version changes | Creates appropriate generation/job without mixing embeddings |
+| Publish fails | Old generation continues serving queries |
+| Queue ACK fails after completion | Redelivered message is ignored based on job state |
+| ACL revoked before replay | Job does not resume out-of-scope retrieval or publishing |
 
-Một test idempotency nên chạy cùng một batch hai lần rồi xác minh tập chunk ID và số bản ghi cuối không đổi. Một test resume nên làm worker dừng sau batch thứ hai, tạo worker mới và xác minh batch đầu không bị xử lý sai, các batch còn lại được hoàn tất.
+An idempotency test should run the same batch twice and verify the set of chunk IDs and final record count remain unchanged. A resume test should stop the worker after the second batch, spawn a new worker, and verify earlier batches are not misprocessed while remaining batches complete.
 
-Với test retry, dùng clock giả và random source có thể kiểm soát để không phải chờ thời gian thực. Với queue, dùng broker test hoặc fake có semantics giao lại rõ ràng. Không dùng Thread.sleep dài trong test để đợi retry; kiểm tra next_attempt_at và kích hoạt scheduler với thời gian giả.
+For retry tests, use a fake clock and controllable random source instead of waiting in real time. For queues, use a test broker or fake with explicit redelivery semantics. Never use long Thread.sleep calls in tests to wait for retries; inspect next_attempt_at and trigger the scheduler with simulated time.
 
-## Bảo vệ dữ liệu trong hàng đợi và trạng thái lỗi
+## Protecting Data in Queues and Error States
 
-Job metadata và DLQ có thể tiết lộ tên file, tenant, đường dẫn nguồn hoặc nội dung lỗi. Queue message nên chứa định danh tối thiểu. Worker lấy nội dung nguồn qua connector đã xác thực, áp dụng scope từ server và không tin tenant ID trong message nếu nó không được ràng buộc với job đã lưu.
+Job metadata and DLQs can leak filenames, tenants, source paths, or error content. Queue messages should contain minimal identifiers. Workers fetch source content through authenticated connectors, apply server-derived scopes, and distrust tenant IDs in messages unless bound to a persisted job.
 
-Các nguyên tắc:
+Principles:
 
-- Không đưa API key, access token, signed URL hoặc raw document text vào queue message.
-- Xác minh tenant/source ownership khi worker claim job.
-- Không dùng error message nguyên bản làm metric tag hoặc log công khai.
-- Redact thông tin nhạy cảm trong error detail và DLQ.
-- Bảo vệ dashboard, thao tác replay và download tài liệu lỗi bằng authorization.
-- Audit retry/replay/skip/cancel và người thực hiện.
-- Giới hạn retention của nội dung tạm, checkpoint và quarantine theo policy.
-- Khi người dùng yêu cầu xóa tài liệu, xử lý cả job chờ, retry, generation staging, vector index và cache liên quan.
+- Never put API keys, access tokens, signed URLs, or raw document text into queue messages.
+- Verify tenant/source ownership when a worker claims a job.
+- Never use raw error messages as metric tags or public logs.
+- Redact sensitive details in error descriptions and DLQs.
+- Protect dashboards, replay actions, and failed-document downloads with authorization.
+- Audit retry/replay/skip/cancel actions and who triggered them.
+- Bound retention of temporary content, checkpoints, and quarantine records per policy.
+- When a user requests document deletion, handle pending jobs, retries, staging generations, vector indexes, and related caches.
 
-Một job được tạo khi người dùng còn quyền không đồng nghĩa worker có thể tiếp tục mãi sau khi quyền bị thu hồi. Kiểm tra quyền ở thời điểm fetch, xử lý và publish theo policy. Nếu tài liệu bị xóa hoặc không còn được phép lập chỉ mục, hủy job và cleanup dữ liệu staging liên quan.
+A job created while a user held permission does not mean a worker may proceed indefinitely after permission is revoked. Re-verify permissions at fetch, processing, and publish time per policy. If a document is deleted or no longer permitted for indexing, cancel the job and clean up related staging data.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Chỉ ghi lỗi vào log.** Không có trạng thái để retry hoặc biết tài liệu nào còn thiếu. Lưu job state và attempt history bền vững.
+**Logging errors only.** Leaves no state to retry or identify missing documents. Persist durable job state and attempt history.
 
-**Retry mọi exception.** Lỗi nội dung hoặc quyền không tự hết. Phân loại lỗi và đặt policy riêng.
+**Retrying every exception.** Content or permission errors do not heal themselves. Classify errors and apply targeted policies.
 
-**Retry ngay lập tức.** Có thể làm provider quá tải. Dùng backoff, jitter, Retry-After và giới hạn attempt.
+**Retrying immediately.** Can overwhelm providers. Use backoff, jitter, Retry-After, and attempt caps.
 
-**Giả định queue giao message đúng một lần.** Worker có thể nhận lại message. Claim job nguyên tử và thiết kế thao tác idempotent.
+**Assuming queues deliver messages exactly once.** Workers can receive redelivered messages. Claim jobs atomically and design idempotent operations.
 
-**Ghi checkpoint trước side effect.** Resume có thể bỏ qua batch chưa được index. Chỉ checkpoint sau khi side effect đã được xác nhận.
+**Saving checkpoints before side effects.** Resumption may skip unindexed batches. Checkpoint only after side effects are confirmed.
 
-**Dùng checkpoint mà không khóa source version.** Job có thể tiếp tục trên nội dung mới với cursor cũ. Gắn checkpoint với content hash và pipeline version.
+**Using checkpoints without locking source versions.** Jobs may resume onto new content with stale cursors. Bind checkpoints to content hashes and pipeline versions.
 
-**Dùng ID ngẫu nhiên mỗi lần retry.** VectorStore có thể chứa nhiều bản chunk giống nhau. Dùng ID ổn định và xác minh semantics upsert của backend.
+**Using random IDs on each retry.** VectorStore may accumulate duplicate chunk copies. Use stable IDs and verify backend upsert semantics.
 
-**Xóa index cũ trước khi bản mới sẵn sàng.** Tài liệu có thể biến mất hoặc chỉ hiển thị một phần. Dùng generation staging và publish có kiểm soát.
+**Deleting the old index before the replacement is ready.** Documents can disappear or appear partially. Use staging generations and controlled publishing.
 
-**Cho worker cũ tiếp tục ghi sau khi lease hết hạn.** Hai worker có thể tranh quyền publish. Dùng lease, fencing token và kiểm tra token ở mỗi side effect quan trọng.
+**Letting old workers keep writing after lease expiration.** Two workers can race to publish. Use leases, fencing tokens, and validate tokens at every critical side effect.
 
-**Đưa raw exception và tài liệu vào DLQ.** Có thể làm lộ dữ liệu nhạy cảm. Lưu mã lỗi và chẩn đoán đã redact, giới hạn quyền truy cập.
+**Putting raw exceptions and documents into the DLQ.** Can expose sensitive data. Store error codes and redacted diagnostics with restricted access.
 
-**Replay bằng cách sửa database thủ công.** Mất audit và có thể bỏ qua invariant. Dùng thao tác quản trị có kiểm tra, quyền và lịch sử.
+**Replaying by manually editing the database.** Loses audit trails and risks violating invariants. Use administrative actions with validation, authorization, and history.
 
-## Ghi nhớ
+## Key Takeaways
 
-Vận hành ingestion RAG cần một job state bền vững, retry queue có backoff và khả năng resume dựa trên checkpoint. Phân loại lỗi trước khi retry; dùng lease và fencing token để điều phối nhiều worker; dùng ID ổn định cùng thao tác upsert idempotent để message giao lại không tạo chunk trùng. Checkpoint phải gắn với source version, content hash và pipeline version, đồng thời chỉ được lưu sau khi batch đã ghi thành công. Với tài liệu cập nhật, xây generation mới, xác minh rồi mới publish để bản đang hoạt động tiếp tục phục vụ trong lúc ingest lỗi. Dashboard, DLQ, runbook và audit giúp nhóm vận hành phát hiện, xử lý và phục hồi tài liệu lỗi mà vẫn giữ quyền truy cập và provenance.
+RAG ingestion operations require durable job state, backoff-enabled retry queues, and checkpoint-based resumability. Classify errors before retrying; use leases and fencing tokens to coordinate multiple workers; use stable IDs and idempotent upserts so redelivered messages never create duplicate chunks. Checkpoints must be bound to source version, content hash, and pipeline version, and persisted only after a batch writes successfully. For document updates, build a new generation, validate it, and then publish so the active version keeps serving during ingestion failures. Dashboards, DLQs, runbooks, and audits enable operations teams to detect, resolve, and recover failed documents while preserving access control and provenance.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring AI Reference – Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)

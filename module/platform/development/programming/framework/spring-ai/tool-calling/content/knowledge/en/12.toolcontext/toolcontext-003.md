@@ -1,66 +1,66 @@
-# Đọc ToolContext trong phương thức hoặc callback
+# Reading ToolContext in a Method or Callback
 
-`ToolContext` cho phép một công cụ Spring AI nhận thêm dữ liệu do ứng dụng cung cấp khi thực thi, chẳng hạn tenant hiện tại, mã người dùng đã xác thực, request ID hoặc múi giờ. Những giá trị này phục vụ logic nội bộ của ứng dụng và không cần trở thành tham số JSON mà mô hình phải tự tạo.
+`ToolContext` allows a Spring AI tool to receive additional application-provided data during execution, such as the current tenant, authenticated user ID, request ID, or time zone. These values serve internal application logic and do not need to become JSON parameters that the model must generate itself.
 
-Trong một phương thức được đánh dấu `@Tool`, có thể khai báo `ToolContext` như một tham số đặc biệt. Với function-based tool, dùng `BiFunction<I, ToolContext, O>`. Với callback tự triển khai, ghi đè `call(String toolInput, ToolContext toolContext)`. Cả ba cách đều tách dữ liệu do mô hình đề xuất khỏi ngữ cảnh thực thi do ứng dụng kiểm soát.
+In a method annotated with `@Tool`, you can declare `ToolContext` as a special parameter. For function-based tools, use `BiFunction<I, ToolContext, O>`. For custom callbacks, override `call(String toolInput, ToolContext toolContext)`. All three approaches separate model-suggested data from application-controlled execution context.
 
-`ToolContext` không tự xác thực người dùng và không tự cấp quyền. Ứng dụng phải tạo context từ nguồn tin cậy, truyền nó cho đúng request, rồi kiểm tra quyền và phạm vi tài nguyên trong service nghiệp vụ khi callback chạy.
+`ToolContext` does not authenticate the user or grant permissions on its own. The application must construct the context from a trusted source, pass it for the appropriate request, and then check permissions and resource scope in the business service when the callback runs.
 
-## ToolContext chứa gì và được truyền khi nào?
+## What Does ToolContext Contain and When Is It Passed?
 
-`ToolContext` là đối tượng Spring AI dùng để mang một map dữ liệu bổ sung đến phần thực thi tool. Mỗi giá trị có một khóa và một giá trị Java tương ứng. Callback đọc map thông qua `getContext()`.
+`ToolContext` is the object Spring AI uses to carry an additional data map to tool execution. Each entry has a key and a corresponding Java value. The callback reads the map via `getContext()`.
 
-| Dữ liệu | Nguồn phù hợp | Dùng trong callback để làm gì? |
+| Data | Appropriate source | Used in callback for what? |
 | --- | --- | --- |
-| `tenantId` | Tenant đã được xác định từ phiên đăng nhập hoặc access token hợp lệ | Giới hạn truy vấn trong tenant hiện tại. |
-| `userId` | Principal đã xác thực | Kiểm tra quyền trên tài nguyên hoặc ghi nhận người thực hiện. |
-| `requestId` / `correlationId` | Middleware hoặc tầng điều phối | Liên kết log giữa request, tool call và service. |
-| `locale` / `timeZone` | Thiết lập người dùng đã được ứng dụng xác minh | Định dạng ngày giờ hoặc nội dung theo ngữ cảnh. |
-| `traceId` | Hệ thống tracing | Theo dõi lời gọi qua các service. |
+| `tenantId` | Tenant resolved from the login session or valid access token | Scoping queries to the current tenant. |
+| `userId` | Authenticated principal | Checking resource permissions or recording the actor. |
+| `requestId` / `correlationId` | Middleware or orchestration layer | Correlating logs across request, tool call, and service. |
+| `locale` / `timeZone` | Application-verified user settings | Formatting dates/times or content according to context. |
+| `traceId` | Tracing system | Following calls across services. |
 
-Luồng truyền dữ liệu diễn ra như sau:
+The data flow proceeds as follows:
 
-1. Ứng dụng xác thực request và thu thập các giá trị ngữ cảnh cần thiết.
-2. Ứng dụng truyền map qua `.toolContext(...)` trong request `ChatClient`.
-3. Spring AI gửi prompt và định nghĩa tool đến mô hình. Map context không trở thành arguments của mô hình.
-4. Mô hình trả về tên công cụ cùng JSON arguments.
-5. Spring AI điều phối callback và chuyển cả JSON arguments lẫn `ToolContext` đến phần thực thi.
-6. Phương thức hoặc callback đọc context, kiểm tra dữ liệu rồi gọi service nghiệp vụ.
+1. The application authenticates the request and collects the required context values.
+2. The application passes the map via `.toolContext(...)` on the `ChatClient` request.
+3. Spring AI sends the prompt and tool definitions to the model. The context map does not become model arguments.
+4. The model returns the tool name along with JSON arguments.
+5. Spring AI dispatches the callback and passes both JSON arguments and `ToolContext` to the execution step.
+6. The method or callback reads the context, validates the data, and calls the business service.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant App as Ứng dụng
+    actor User as User
+    participant App as Application
     participant Client as ChatClient
     participant Model as ChatModel
     participant Tool as Tool method / callback
-    participant Service as Service nghiệp vụ
+    participant Service as Business service
 
-    User->>App: Gửi yêu cầu
-    App->>App: Xác thực, xác định tenant và user
+    User->>App: Send request
+    App->>App: Authenticate, resolve tenant and user
     App->>Client: prompt + ToolContext
     Client->>Model: Prompt + tool definition/schema
-    Note over Client,Model: Context không được gửi thành tool arguments
-    Model-->>Client: Tool call với JSON arguments
+    Note over Client,Model: Context is not sent as tool arguments
+    Model-->>Client: Tool call with JSON arguments
     Client->>Tool: Arguments + ToolContext
-    Tool->>Tool: Đọc context và xác thực đầu vào
-    Tool->>Service: Gọi nghiệp vụ với tenant/user tin cậy
-    Service-->>Tool: Kết quả hoặc lỗi nghiệp vụ
+    Tool->>Tool: Read context and validate input
+    Tool->>Service: Call business logic with trusted tenant/user
+    Service-->>Tool: Result or business error
     Tool-->>Client: Tool result
-    Client->>Model: Tool result trong hội thoại
-    Model-->>Client: Câu trả lời cuối cùng
-    Client-->>App: Nội dung trả lời
+    Client->>Model: Tool result in conversation
+    Model-->>Client: Final answer
+    Client-->>App: Response content
 ```
 
-## Truyền context từ ChatClient
+## Passing Context from ChatClient
 
-Trong Spring AI, `ChatClient` cho phép đính kèm map context cho một request bằng `.toolContext(Map<String, Object>)`. Nên tạo map ngay tại tầng điều phối sau khi đã xác thực người dùng và xác định phạm vi request.
+In Spring AI, `ChatClient` lets you attach a context map to a request using `.toolContext(Map<String, Object>)`. Build the map right at the orchestration layer after authenticating the user and determining the request scope.
 
 ```java
 import java.util.Map;
 
 String answer = chatClient.prompt()
-        .user("Liệt kê các đơn hàng đang chờ xử lý của tôi.")
+        .user("List my pending orders.")
         .tools(orderTools)
         .toolContext(Map.of(
                 "tenantId", authenticatedTenantId,
@@ -70,17 +70,17 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Trong ví dụ, `authenticatedTenantId` và `authenticatedUserId` phải được lấy từ `Authentication`, principal hoặc dịch vụ xác thực phía máy chủ. Không lấy các giá trị này từ nội dung prompt, tham số query tùy ý hoặc JSON do mô hình tạo ra.
+In the example, `authenticatedTenantId` and `authenticatedUserId` must be obtained from `Authentication`, the principal, or a server-side authentication service. Do not take these values from prompt content, arbitrary query parameters, or model-generated JSON.
 
-Map được gắn vào request cụ thể. Điều này phù hợp với `ChatClient` dùng chung trong ứng dụng: mỗi request có thể truyền một context khác nhau mà không cần thay đổi field của bean `ChatClient` hay callback singleton.
+The map is bound to the specific request. This works well with a shared `ChatClient` in the application: each request can pass a different context without mutating fields on the `ChatClient` bean or singleton callbacks.
 
-`ToolContext` là dữ liệu bổ sung cho lúc thực thi. Nếu mô hình cần một thông tin nghiệp vụ để quyết định cách gọi tool, thông tin đó phải nằm trong mô tả công cụ hoặc schema đầu vào phù hợp. Không dùng context để giấu một tham số nghiệp vụ mà mô hình thực sự cần lựa chọn.
+`ToolContext` is supplementary execution-time data. If the model needs a business piece of information to decide how to call the tool, that information must be in the tool description or an appropriate input schema. Do not use context to hide a business parameter that the model genuinely needs to select.
 
-## Đọc ToolContext trong phương thức `@Tool`
+## Reading ToolContext in a `@Tool` Method
 
-Khi một phương thức được đánh dấu `@Tool` khai báo tham số kiểu `ToolContext`, Spring AI cung cấp context lúc gọi phương thức. Tham số này là tham số đặc biệt của framework; nó không được đưa vào JSON Schema mà mô hình nhìn thấy và mô hình không cần gửi trường tương ứng.
+When a method annotated with `@Tool` declares a parameter of type `ToolContext`, Spring AI supplies the context when invoking the method. This parameter is a framework special parameter; it is not included in the JSON Schema seen by the model and the model does not need to send a corresponding field.
 
-Ví dụ công cụ tra cứu đơn hàng theo tenant:
+Example of a tenant-scoped order lookup tool:
 
 ```java
 import java.util.List;
@@ -100,10 +100,10 @@ public class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Liệt kê đơn hàng trong tenant hiện tại, có thể lọc theo trạng thái")
+    @Tool(description = "List orders in the current tenant, optionally filtered by status")
     public List<OrderSummary> findOrders(
             @ToolParam(
-                    description = "Trạng thái đơn hàng cần lọc; bỏ qua để lấy mọi trạng thái",
+                    description = "Order status to filter by; omit to retrieve all statuses",
                     required = false)
             String status,
             ToolContext toolContext) {
@@ -120,34 +120,34 @@ public class OrderTools {
             String key) {
         Object value = context.get(key);
         if (!(value instanceof String text) || text.isBlank()) {
-            throw new IllegalStateException("Thiếu context hợp lệ: " + key);
+            throw new IllegalStateException("Missing valid context: " + key);
         }
         return text;
     }
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `status` là tham số do mô hình cung cấp. Nó được mô tả bằng `@ToolParam` và xuất hiện trong schema.
-- `toolContext` là tham số do Spring AI cung cấp khi thực thi. Nó không xuất hiện trong schema.
-- `tenantId` và `userId` được đọc từ map context và truyền vào service để giới hạn dữ liệu.
-- `requireContextString(...)` từ chối thực thi nếu thiếu dữ liệu ngữ cảnh bắt buộc.
+- `status` is a model-provided parameter. It is described with `@ToolParam` and appears in the schema.
+- `toolContext` is a Spring AI-provided parameter at execution time. It does not appear in the schema.
+- `tenantId` and `userId` are read from the context map and passed to the service to scope the data.
+- `requireContextString(...)` refuses execution if required context data is missing.
 
-`OrderService.findVisibleOrders(...)` vẫn phải kiểm tra quyền và phạm vi từng đơn hàng. Việc nhận được `tenantId` từ context không tự chứng minh người dùng có quyền đọc mọi đơn hàng trong tenant.
+`OrderService.findVisibleOrders(...)` must still check permissions and per-order scope. Receiving `tenantId` from context does not by itself prove the user is allowed to read all orders in the tenant.
 
-### Phân biệt tham số của mô hình và tham số đặc biệt
+### Distinguishing Model Parameters from Special Parameters
 
-| Tham số trong method | Nguồn dữ liệu | Có trong tool schema? | Ví dụ |
+| Method parameter | Data source | Present in tool schema? | Example |
 | --- | --- | --- | --- |
-| `String status` có `@ToolParam` | JSON arguments do mô hình tạo | Có | `{"status":"PENDING"}` |
-| `ToolContext toolContext` | Map do ứng dụng truyền qua request | Không | `toolContext.getContext().get("tenantId")` |
+| `String status` with `@ToolParam` | JSON arguments generated by the model | Yes | `{"status":"PENDING"}` |
+| `ToolContext toolContext` | Map passed by the application via the request | No | `toolContext.getContext().get("tenantId")` |
 
-Không khai báo `tenantId` thành tham số thông thường rồi yêu cầu mô hình gửi lại. Cách đó cho phép mô hình đề xuất một tenant tùy ý và làm mờ ranh giới giữa dữ liệu người dùng với dữ liệu xác thực.
+Do not declare `tenantId` as a regular parameter and expect the model to send it back. That allows the model to propose an arbitrary tenant and blurs the boundary between user data and authentication data.
 
-## Đọc ToolContext trong FunctionToolCallback
+## Reading ToolContext in FunctionToolCallback
 
-Nếu công cụ được biểu diễn bằng hàm Java thay vì method `@Tool`, có thể dùng `BiFunction<I, ToolContext, O>`. Tham số thứ nhất là DTO đầu vào từ mô hình; tham số thứ hai là context của ứng dụng.
+If the tool is expressed as a Java function instead of a `@Tool` method, you can use `BiFunction<I, ToolContext, O>`. The first parameter is the input DTO from the model; the second parameter is the application context.
 
 ```java
 import java.util.function.BiFunction;
@@ -164,7 +164,7 @@ BiFunction<OrderLookupRequest, ToolContext, OrderSummary> lookupOrder =
             String userId = ToolContextValues.requiredString(toolContext, "userId");
 
             if (request.orderId() == null || request.orderId().isBlank()) {
-                throw new IllegalArgumentException("orderId không được để trống");
+                throw new IllegalArgumentException("orderId must not be blank");
             }
 
             return orderService.findVisibleOrder(
@@ -173,20 +173,20 @@ BiFunction<OrderLookupRequest, ToolContext, OrderSummary> lookupOrder =
 
 ToolCallback lookupOrderCallback = FunctionToolCallback
         .builder("orders_lookup", lookupOrder)
-        .description("Tra cứu một đơn hàng trong phạm vi người dùng hiện tại")
+        .description("Look up an order within the current user's scope")
         .inputType(OrderLookupRequest.class)
         .build();
 ```
 
-Trong ví dụ, `orderService` là service được inject vào cấu hình tạo callback; `ToolContextValues` là helper đọc context có kiểm tra kiểu được định nghĩa ở phần sau.
+In the example, `orderService` is injected into the callback configuration; `ToolContextValues` is a type-checked context reader helper defined in a later section.
 
-Đăng ký callback và context cho request:
+Registering the callback and context for the request:
 
 ```java
 import java.util.Map;
 
 String answer = chatClient.prompt()
-        .user("Tra cứu đơn hàng ORD-2026-001.")
+        .user("Look up order ORD-2026-001.")
         .toolCallbacks(lookupOrderCallback)
         .toolContext(Map.of(
                 "tenantId", authenticatedTenantId,
@@ -195,11 +195,11 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`inputType(OrderLookupRequest.class)` xác định kiểu dữ liệu dùng để tạo schema đầu vào. `ToolContext` là tham số thứ hai của `BiFunction`, không phải một field của `OrderLookupRequest`. Vì vậy mô hình chỉ tạo `orderId`; ứng dụng chịu trách nhiệm cung cấp tenant và user.
+`inputType(OrderLookupRequest.class)` specifies the data type used to generate the input schema. `ToolContext` is the second parameter of `BiFunction`, not a field of `OrderLookupRequest`. Thus the model only generates `orderId`; the application is responsible for providing tenant and user.
 
-## Đọc ToolContext trong custom ToolCallback
+## Reading ToolContext in a Custom ToolCallback
 
-Khi cần kiểm soát hoàn toàn việc parse JSON hoặc schema, có thể triển khai `ToolCallback`. Interface cung cấp overload `call(String toolInput, ToolContext toolContext)` để callback nhận cả arguments và context. Nếu công cụ bắt buộc phải có context, nên từ chối lời gọi không có context thay vì tự gán giá trị mặc định.
+When you need full control over JSON parsing or the schema, you can implement `ToolCallback`. The interface provides the `call(String toolInput, ToolContext toolContext)` overload so the callback receives both arguments and context. If a tool strictly requires context, reject contextless calls instead of assigning default values.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -221,14 +221,14 @@ public final class OrderLookupCallback implements ToolCallback {
         this.objectMapper = objectMapper;
         this.definition = ToolDefinition.builder()
                 .name("orders_lookup")
-                .description("Tra cứu đơn hàng theo mã trong phạm vi người dùng hiện tại")
+                .description("Look up an order by ID within the current user's scope")
                 .inputSchema("""
                         {
                           "type": "object",
                           "properties": {
                             "orderId": {
                               "type": "string",
-                              "description": "Mã đơn hàng cần tra cứu"
+                              "description": "Order ID to look up"
                             }
                           },
                           "required": ["orderId"],
@@ -245,13 +245,13 @@ public final class OrderLookupCallback implements ToolCallback {
 
     @Override
     public String call(String toolInput) {
-        throw new IllegalStateException("orders_lookup cần ToolContext của request");
+        throw new IllegalStateException("orders_lookup requires the request ToolContext");
     }
 
     @Override
     public String call(String toolInput, ToolContext toolContext) {
         if (toolContext == null) {
-            throw new IllegalStateException("Thiếu ToolContext");
+            throw new IllegalStateException("Missing ToolContext");
         }
 
         try {
@@ -265,26 +265,26 @@ public final class OrderLookupCallback implements ToolCallback {
             return this.objectMapper.writeValueAsString(result);
         }
         catch (JsonProcessingException ex) {
-            throw new IllegalArgumentException("Arguments của orders_lookup không hợp lệ", ex);
+            throw new IllegalArgumentException("Invalid arguments for orders_lookup", ex);
         }
     }
 }
 ```
 
-Ví dụ trên giả định `ToolContextValues`, `OrderLookupRequest` và các kiểu nghiệp vụ được khai báo trong cùng module hoặc được import phù hợp. `call(String)` từ chối lời gọi contextless vì callback cần tenant và user; overload có context mới thực hiện nghiệp vụ. Nếu công cụ không cần context, implementation có thể chỉ cần `call(String)`.
+The example above assumes `ToolContextValues`, `OrderLookupRequest`, and the business types are declared in the same module or imported appropriately. `call(String)` rejects contextless calls because the callback requires tenant and user; only the context-aware overload executes the business logic. If a tool does not need context, the implementation may only need `call(String)`.
 
-## Đọc context an toàn và có kiểu
+## Reading Context Safely and with Type Checking
 
-`getContext()` trả về map `Map<String, Object>`. Vì giá trị có kiểu `Object`, không nên ép kiểu trực tiếp mà không kiểm tra:
+`getContext()` returns a `Map<String, Object>`. Because the values have type `Object`, do not cast directly without checking:
 
 ```java
 Object rawTenantId = toolContext.getContext().get("tenantId");
 if (!(rawTenantId instanceof String tenantId) || tenantId.isBlank()) {
-    throw new IllegalStateException("tenantId không hợp lệ trong ToolContext");
+    throw new IllegalStateException("Invalid tenantId in ToolContext");
 }
 ```
 
-Với context có cấu trúc phức tạp, nên định nghĩa các hàm đọc tập trung hoặc một lớp adapter riêng. Điều này tránh việc mỗi callback tự ép kiểu và diễn giải khóa theo cách khác nhau.
+For contexts with complex structures, define centralized reader functions or a dedicated adapter class. This avoids having each callback cast and interpret keys differently.
 
 ```java
 public final class ToolContextValues {
@@ -293,19 +293,19 @@ public final class ToolContextValues {
 
     public static String requiredString(ToolContext context, String key) {
         if (context == null) {
-            throw new IllegalStateException("Thiếu ToolContext");
+            throw new IllegalStateException("Missing ToolContext");
         }
 
         Object value = context.getContext().get(key);
         if (!(value instanceof String text) || text.isBlank()) {
-            throw new IllegalStateException("Context '" + key + "' phải là chuỗi không rỗng");
+            throw new IllegalStateException("Context '" + key + "' must be a non-blank string");
         }
         return text;
     }
 }
 ```
 
-Nếu một khóa là tùy chọn, hãy xử lý rõ trường hợp không có giá trị:
+If a key is optional, handle the missing-value case explicitly:
 
 ```java
 Object rawTimeZone = toolContext.getContext().get("timeZone");
@@ -314,73 +314,73 @@ String timeZone = rawTimeZone instanceof String value && !value.isBlank()
         : "UTC";
 ```
 
-Chỉ dùng mặc định khi nghiệp vụ đã quy định rõ. Với tenant, principal hoặc quyền, thiếu context thường phải làm thao tác thất bại an toàn thay vì dùng một giá trị mặc định.
+Only use a default when business rules explicitly specify it. For tenant, principal, or permissions, missing context should usually make the operation fail safely instead of using a default value.
 
-## Context không phải tool arguments
+## Context Is Not Tool Arguments
 
-Đây là ranh giới quan trọng nhất khi thiết kế công cụ:
+This is the most important boundary when designing tools:
 
-| Đặc điểm | Tool arguments | ToolContext |
+| Characteristic | Tool arguments | ToolContext |
 | --- | --- | --- |
-| Ai tạo? | Mô hình tạo theo schema từ prompt và tool definition | Ứng dụng tạo từ request, phiên đăng nhập hoặc cấu hình tin cậy |
-| Được gửi cho mô hình? | Có | Không được đưa vào tool arguments |
-| Mục đích | Thể hiện dữ liệu nghiệp vụ mà mô hình cần chọn hoặc suy ra | Cung cấp ngữ cảnh thực thi nội bộ |
-| Ví dụ | `orderId`, `status`, `pageSize` | `tenantId`, `authenticatedUserId`, `requestId` |
-| Cách kiểm tra | Schema, validate dữ liệu và quy tắc nghiệp vụ | Kiểm tra nguồn gốc, kiểu dữ liệu, vòng đời và quyền |
+| Who creates it? | Generated by the model per schema from the prompt and tool definition | Created by the application from the request, login session, or trusted configuration |
+| Sent to the model? | Yes | Not included in tool arguments |
+| Purpose | Represents business data the model needs to choose or infer | Provides internal execution context |
+| Examples | `orderId`, `status`, `pageSize` | `tenantId`, `authenticatedUserId`, `requestId` |
+| How to validate | Schema, data validation, and business rules | Verify origin, data type, lifecycle, and permissions |
 
-Không chuyển thông tin xác thực thành một phần của prompt với hy vọng mô hình giữ nguyên giá trị. Prompt là nội dung gửi đến provider và mô hình có thể diễn giải hoặc tạo lại arguments. Context được truyền ngoài schema giúp ứng dụng giữ dữ liệu nội bộ ở đúng ranh giới.
+Do not turn authentication details into part of the prompt hoping the model will preserve the value. The prompt is sent to the provider, and the model can reinterpret or regenerate arguments. Context passed outside the schema helps the application keep internal data at the proper boundary.
 
-## Vòng đời context và xử lý nhiều tool call
+## Context Lifecycle and Handling Multiple Tool Calls
 
-Context nên có phạm vi bằng request hoặc lần gọi `ChatClient` đã tạo nó. Không lưu context người dùng vào field của callback singleton, static map hoặc biến dùng chung có thể bị request khác ghi đè.
+Context should be scoped to the request or `ChatClient` invocation that created it. Do not store user context in fields of a singleton callback, static maps, or shared variables that could be overwritten by another request.
 
-Nếu một phản hồi mô hình yêu cầu nhiều tool call, các callback trong cùng request có thể nhận cùng context được ứng dụng đính kèm. Vì vậy:
+If a model response requests multiple tool calls, callbacks within the same request may receive the same context attached by the application. Therefore:
 
-- Không sửa map context trong callback.
-- Không đặt trạng thái thay đổi của một lần gọi vào object callback dùng chung.
-- Không giả định thứ tự thực thi giữa nhiều tool call nếu nghiệp vụ không quy định.
-- Với xử lý bất đồng bộ, bảo đảm dữ liệu context được truyền qua API tool calling; không phụ thuộc vào `ThreadLocal` hoặc `SecurityContextHolder` tự động tồn tại trên thread khác.
-- Nếu mỗi công cụ cần dữ liệu khác nhau, dùng tên khóa rõ ràng hoặc adapter callback riêng; không để callback tự đọc khóa tùy ý ngoài hợp đồng đã thống nhất.
+- Do not mutate the context map inside a callback.
+- Do not store per-call mutable state on a shared callback object.
+- Do not assume an execution order among multiple tool calls unless business logic enforces it.
+- For asynchronous processing, ensure context data is passed through the tool calling API; do not rely on `ThreadLocal` or `SecurityContextHolder` automatically existing on another thread.
+- If different tools need different data, use clear key names or dedicated callback adapters; do not let callbacks read arbitrary keys outside the agreed contract.
 
-`ToolContext` là dữ liệu đầu vào của lần thực thi, không phải nơi lưu session lâu dài. Nếu cần giữ trạng thái hội thoại qua nhiều request HTTP, ứng dụng phải lưu và khôi phục trạng thái đó bằng cơ chế conversation/session phù hợp, sau đó xác minh lại quyền theo request hiện tại.
+`ToolContext` is execution input data, not long-lived session storage. If conversational state needs to be kept across multiple HTTP requests, the application must store and restore that state using an appropriate conversation/session mechanism, then re-verify permissions on the current request.
 
-## Bảo mật khi sử dụng ToolContext
+## Security When Using ToolContext
 
-Việc context không được gửi như tool arguments không có nghĩa mọi giá trị đưa vào map đều tự động đáng tin. Mức độ tin cậy phụ thuộc vào nơi ứng dụng lấy giá trị và cách nó được kiểm tra.
+The fact that context is not sent as tool arguments does not mean every value put into the map is automatically trustworthy. Trust depends on where the application obtains the value and how it is verified.
 
-1. **Tạo context phía máy chủ:** lấy `tenantId` và `userId` từ principal đã xác thực hoặc dịch vụ định danh. Không sao chép giá trị do mô hình đề xuất.
-2. **Chỉ truyền dữ liệu cần thiết:** ưu tiên ID, request ID và locale; tránh truyền toàn bộ `Authentication`, session object hoặc entity lớn.
-3. **Kiểm tra quyền tại service:** callback phải gọi service có kiểm tra authority và quyền trên tài nguyên cụ thể. Có `tenantId` không đồng nghĩa người dùng được phép đọc mọi bản ghi trong tenant.
-4. **Không truyền secret:** không đưa mật khẩu, API key, access token hoặc credential vào context nếu callback có thể dùng cơ chế bảo mật riêng.
-5. **Giới hạn nội dung log:** không log toàn bộ map; chỉ log khóa không nhạy cảm hoặc correlation ID cần thiết.
-6. **Tách context giữa người dùng:** không tái sử dụng map của request trước cho request sau; kiểm thử hai request đồng thời với tenant khác nhau.
-7. **Xử lý thiếu context theo nguyên tắc từ chối:** nếu công cụ cần tenant hoặc user ID mà không nhận được, dừng trước khi truy cập dữ liệu.
+1. **Build context server-side:** get `tenantId` and `userId` from the authenticated principal or identity service. Never copy values suggested by the model.
+2. **Pass only necessary data:** prefer IDs, request IDs, and locale; avoid passing the entire `Authentication`, session object, or large entities.
+3. **Enforce permissions in the service:** callbacks must invoke services that check authorities and resource-level permissions. Having `tenantId` does not mean the user is permitted to read every record in the tenant.
+4. **Do not pass secrets:** do not put passwords, API keys, access tokens, or credentials into the context if the callback can use a separate security mechanism.
+5. **Limit log contents:** do not log the entire map; only log non-sensitive keys or necessary correlation IDs.
+6. **Isolate context across users:** never reuse a previous request's map for a subsequent request; test two concurrent requests with different tenants.
+7. **Fail closed on missing context:** if a tool requires a tenant or user ID and does not receive it, stop before accessing data.
 
-Ví dụ, `orders_lookup` cần `tenantId` và `userId`. Callback đọc hai giá trị này rồi gọi `OrderService.findVisibleOrder(...)`. Service vẫn phải kiểm tra quyền xem đúng `orderId` đó và bảo đảm nó thuộc phạm vi người dùng được phép. Không được dùng `orderId` làm bằng chứng rằng tài nguyên thuộc về người gọi.
+For example, `orders_lookup` requires `tenantId` and `userId`. The callback reads both values and calls `OrderService.findVisibleOrder(...)`. The service must still check permission to view that specific `orderId` and ensure it falls within the user's allowed scope. Never use `orderId` as proof that the resource belongs to the caller.
 
-## Xử lý lỗi khi context thiếu hoặc sai
+## Handling Errors When Context Is Missing or Invalid
 
-Hãy phân biệt lỗi đầu vào mô hình và lỗi ngữ cảnh ứng dụng:
+Distinguish model input errors from application context errors:
 
-| Tình huống | Nguồn lỗi | Cách xử lý |
+| Scenario | Error source | Handling |
 | --- | --- | --- |
-| JSON thiếu `orderId` | Tool arguments | Từ chối arguments trước khi gọi service. |
-| `tenantId` không có trong context | Cấu hình request hoặc xác thực | Dừng thực thi và ghi nhận lỗi cấu hình/an ninh. |
-| `userId` sai kiểu | Tạo context không nhất quán | Từ chối; chuẩn hóa kiểu tại tầng điều phối. |
-| Người dùng không có quyền xem đơn hàng | Authorization | Service từ chối truy cập. |
-| Đơn hàng thuộc tenant khác | Resource scope | Service từ chối dù context có tenant hợp lệ. |
-| Context không được truyền qua tác vụ bất đồng bộ | Context propagation | Truyền context rõ ràng qua luồng thực thi thay vì dựa vào thread-local. |
-| Kết quả service có dữ liệu nhạy cảm | Thiết kế output | Lọc DTO kết quả trước khi trả lại mô hình. |
+| JSON missing `orderId` | Tool arguments | Reject arguments before calling the service. |
+| `tenantId` absent from context | Request configuration or authentication | Halt execution and record a configuration/security error. |
+| `userId` has wrong type | Inconsistent context construction | Reject; standardize types at the orchestration layer. |
+| User lacks permission to view order | Authorization | Service denies access. |
+| Order belongs to another tenant | Resource scope | Service denies access even though context has a valid tenant. |
+| Context not propagated across async task | Context propagation | Pass context explicitly across execution flows instead of relying on thread-locals. |
+| Service result contains sensitive data | Output design | Filter the result DTO before returning it to the model. |
 
-Không trả stack trace, câu truy vấn, thông tin kết nối hoặc nội dung nhạy cảm của context vào kết quả tool. Có thể trả thông báo lỗi nghiệp vụ đã được chuẩn hóa để mô hình giải thích cho người dùng.
+Do not return stack traces, query statements, connection details, or sensitive context contents in tool results. You may return standardized business error messages so the model can explain them to the user.
 
-## Kiểm thử việc đọc ToolContext
+## Testing Reading ToolContext
 
-Nên kiểm tra riêng việc ứng dụng truyền context, callback đọc đúng khóa và service thực thi trong đúng phạm vi.
+Separately test that the application passes context, the callback reads the right keys, and the service executes within the right scope.
 
-### Unit test cho method `@Tool`
+### Unit test for a `@Tool` method
 
-Tạo `ToolContext` với map xác định rồi gọi phương thức trực tiếp:
+Create a `ToolContext` with a specific map and invoke the method directly:
 
 ```java
 var context = new ToolContext(Map.of(
@@ -392,9 +392,9 @@ List<OrderSummary> result = orderTools.findOrders("PENDING", context);
 verify(orderService).findVisibleOrders("tenant-a", "user-01", "PENDING");
 ```
 
-Kiểm tra thêm khi thiếu `tenantId`, thiếu `userId`, giá trị sai kiểu và khi service từ chối truy cập. Unit test này không cần gọi mô hình thật.
+Also test missing `tenantId`, missing `userId`, wrong-type values, and service access denials. This unit test does not need to call a real model.
 
-### Unit test cho BiFunction
+### Unit test for BiFunction
 
 ```java
 var context = new ToolContext(Map.of("tenantId", "tenant-b", "userId", "user-02"));
@@ -406,47 +406,47 @@ verify(orderService).findVisibleOrder(
         "tenant-b", "user-02", "ORD-2026-001");
 ```
 
-Kiểm tra cả trường hợp `ToolContext` null hoặc thiếu khóa bắt buộc. Nếu hàm được gọi qua `FunctionToolCallback`, kiểm tra thêm rằng callback chuyển context đến `BiFunction` và JSON input được ánh xạ thành đúng DTO.
+Also test null `ToolContext` or missing required keys. If the function is invoked through `FunctionToolCallback`, verify additionally that the callback forwards the context to the `BiFunction` and maps JSON input to the right DTO.
 
-### Integration test qua ChatClient
+### Integration test via ChatClient
 
-Mock model hoặc dùng phản hồi tool call có kiểm soát để xác nhận:
+Mock the model or use controlled tool call responses to verify:
 
-- Request được gắn đúng tập callback.
-- `toolContext(...)` nhận giá trị từ principal đã xác thực.
-- Tool method hoặc callback nhận được cùng giá trị context khi thực thi.
-- Giá trị context không xuất hiện trong JSON arguments gửi từ mô hình.
-- Hai request với tenant khác nhau không dùng nhầm context của nhau.
-- Callback thiếu context không truy cập service.
+- The request has the right set of callbacks attached.
+- `toolContext(...)` receives values from the authenticated principal.
+- The tool method or callback receives the same context values at execution time.
+- Context values do not appear in JSON arguments sent by the model.
+- Two requests with different tenants do not mix up each other's context.
+- A callback missing context does not access the service.
 
-Không chỉ kiểm tra câu trả lời cuối cùng của mô hình. Cần xác minh service được gọi với đúng tenant/user để phát hiện trường hợp câu trả lời nghe có vẻ đúng nhưng truy vấn sai phạm vi.
+Do not check only the model's final answer. Verify that the service was called with the right tenant/user to catch cases where the answer sounds right but queried the wrong scope.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `ToolContext` trong method luôn rỗng | Request không gọi `.toolContext(...)` hoặc tạo map thiếu khóa | Kiểm tra nơi tạo request và map trước khi gọi `ChatClient`. |
-| Mô hình được yêu cầu cung cấp `tenantId` | Tenant bị khai báo thành tham số thông thường trong tool schema | Chuyển tenant sang `ToolContext` và giữ schema chỉ chứa dữ liệu nghiệp vụ cần thiết. |
-| Callback nhận context nhưng sai tenant | Context được lấy từ nguồn không tin cậy hoặc bị dùng chung giữa request | Tạo map riêng từ principal đã xác thực cho từng request. |
-| `ClassCastException` khi đọc context | Ép kiểu trực tiếp mà không kiểm tra giá trị | Dùng hàm đọc có kiểm tra `instanceof` và báo lỗi rõ ràng. |
-| Callback chạy trên thread khác không thấy SecurityContext | Dựa vào thread-local thay vì truyền context rõ ràng | Truyền `ToolContext` hoặc cấu hình SecurityContext propagation có chủ đích. |
-| Callback sửa map context và gặp lỗi | Map context được cung cấp để đọc, không phải nơi lưu trạng thái mutable | Tạo object/map riêng cho dữ liệu tính toán của callback. |
-| Dữ liệu nhạy cảm xuất hiện trong log | Log toàn bộ context hoặc arguments | Chỉ log metadata an toàn và correlation ID. |
+| `ToolContext` in method is always empty | Request omitted `.toolContext(...)` or created a map missing keys | Check request creation and map construction before calling `ChatClient`. |
+| Model is asked to provide `tenantId` | Tenant was declared as a normal parameter in the tool schema | Move tenant to `ToolContext` and keep the schema limited to required business data. |
+| Callback receives context but wrong tenant | Context was taken from an untrusted source or shared across requests | Create a separate map from the authenticated principal for each request. |
+| `ClassCastException` when reading context | Direct cast without checking the value | Use a reader helper that checks `instanceof` and throws a clear error. |
+| Callback on another thread cannot see SecurityContext | Relied on thread-local instead of passing context explicitly | Pass `ToolContext` or deliberately configure SecurityContext propagation. |
+| Callback mutates context map and errors | Context map is provided for reading, not mutable state | Create a separate object/map for callback computation data. |
+| Sensitive data appears in logs | Logged the entire context or arguments | Log only safe metadata and correlation IDs. |
 
-## Quy trình triển khai
+## Implementation Workflow
 
-1. Xác định dữ liệu nào do mô hình lựa chọn và dữ liệu nào phải do ứng dụng cung cấp.
-2. Khai báo các trường nghiệp vụ trong schema; không đưa principal hoặc tenant vào schema.
-3. Tạo `ToolContext` từ request đã xác thực bằng `.toolContext(Map<String, Object>)`.
-4. Đọc context trong method `@Tool`, `BiFunction<I, ToolContext, O>` hoặc `ToolCallback.call(...)` phù hợp với cách xây dựng công cụ.
-5. Kiểm tra kiểu và sự hiện diện của các khóa context bắt buộc.
-6. Truyền tenant/user tin cậy đến service và kiểm tra quyền trên tài nguyên cụ thể.
-7. Không lưu context theo trạng thái mutable trong callback dùng chung; bảo đảm context đúng phạm vi request.
-8. Kiểm thử context hợp lệ, thiếu/sai khóa, hai request đồng thời và truy cập trái phép.
+1. Determine which data is chosen by the model and which must be provided by the application.
+2. Declare business fields in the schema; do not include principal or tenant in the schema.
+3. Build `ToolContext` from the authenticated request via `.toolContext(Map<String, Object>)`.
+4. Read context in `@Tool` methods, `BiFunction<I, ToolContext, O>`, or `ToolCallback.call(...)` depending on how the tool is constructed.
+5. Check types and presence of required context keys.
+6. Pass trusted tenant/user to the service and verify permissions on the specific resource.
+7. Do not store context as mutable state in shared callbacks; ensure context is request-scoped.
+8. Test valid context, missing/invalid keys, two concurrent requests, and unauthorized access.
 
-Khi đọc `ToolContext` đúng cách, phương thức hoặc callback nhận được ngữ cảnh cần thiết để thực thi nghiệp vụ trong phạm vi ứng dụng đã xác định. Mô hình chỉ tạo arguments theo schema; ứng dụng vẫn giữ quyền quyết định danh tính, tenant, quyền truy cập và hành động nào thực sự được phép.
+When reading `ToolContext` properly, the method or callback receives the context needed to execute business logic within the application-defined scope. The model only generates arguments according to the schema; the application retains authority over identity, tenant, access rights, and which actions are actually permitted.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 1.0.x API — ToolContext](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/chat/model/ToolContext.html)

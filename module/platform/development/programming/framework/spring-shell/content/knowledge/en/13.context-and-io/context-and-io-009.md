@@ -1,65 +1,65 @@
-# Phân biệt stdout, stderr và đầu ra phục vụ tương tác
+# Distinguishing stdout, stderr, and Interactive Output
 
-Một ứng dụng Spring Shell có thể chạy như REPL để người dùng nhập nhiều lệnh, hoặc chạy một command rồi kết thúc để script và CI nhận kết quả. Cùng một thông báo có thể được hiển thị trên terminal, ghi vào standard output, hoặc được gửi vào standard error. Chọn sai kênh có thể làm hỏng JSON/CSV, khiến log chen vào bảng đang hiển thị hoặc làm automation hiểu nhầm command đã thành công.
+A Spring Shell application can run as a REPL where users enter multiple commands, or execute a single command and exit so scripts and CI can consume the result. The same message might be displayed on a terminal, written to standard output, or sent to standard error. Choosing the wrong channel can corrupt JSON/CSV, mix logs into displayed tables, or mislead automation into treating a failed command as successful.
 
-Khi thiết kế đầu ra, cần phân biệt ba khái niệm:
+When designing output, distinguish three concepts:
 
-- **stdout (standard output):** luồng dữ liệu chính mà caller có thể đọc, lưu vào file hoặc nối vào pipeline.
-- **stderr (standard error):** luồng dành cho lỗi, cảnh báo và thông tin chẩn đoán.
-- **Đầu ra tương tác:** nội dung được hiển thị trong terminal như prompt, câu hỏi, trạng thái, bảng, thông báo và kết quả mà người dùng đọc trong phiên shell.
+- **stdout (standard output):** the primary data stream that callers can read, redirect to a file, or pipe into a pipeline.
+- **stderr (standard error):** the stream dedicated to errors, warnings, and diagnostic information.
+- **Interactive output:** content rendered in the terminal such as prompts, questions, status updates, tables, notifications, and results read by a human user during a shell session.
 
-Spring Shell 3.1.6 sử dụng JLine Terminal và cơ chế ResultHandler để trình bày kết quả command. Bài học dùng phiên bản này làm mốc API, đồng thời giải thích cách tách dữ liệu máy đọc được khỏi phần hiển thị tương tác.
+Spring Shell 3.1.6 uses JLine Terminal and the ResultHandler mechanism to present command results. This lesson uses that version as its API baseline while explaining how to keep machine-readable data separate from interactive presentation.
 
-## 1. Vì sao phải phân biệt các kênh đầu ra?
+## 1. Why Must Output Channels Be Distinguished?
 
-Xét command xuất danh sách dự án ở dạng JSON:
+Consider a command that exports a list of projects in JSON format:
 
 ~~~text
 project list --format json
 ~~~
 
-Một script có thể lưu stdout thành file rồi parse:
+A script may save stdout to a file and parse it:
 
 ~~~bash
 project-cli project list --format json > projects.json
 jq '.[] | .name' projects.json
 ~~~
 
-Nếu ứng dụng in banner Spring Boot, log khởi động hoặc dòng “Loading projects...” vào cùng stdout, file JSON không còn hợp lệ. Script thất bại dù command đã truy vấn dữ liệu đúng.
+If the application prints the Spring Boot banner, startup logs, or a line like "Loading projects..." to the same stdout, the JSON file becomes invalid. The script fails even though the command queried the data properly.
 
-Ở chiều ngược lại, nếu mọi kết quả đều ghi vào stderr, người dùng có thể nhìn thấy chúng trên terminal nhưng pipeline không nhận được dữ liệu như mong đợi.
+Conversely, if all results are written to stderr, a human user can see them on the terminal, yet a pipeline fails to receive the expected data.
 
-Với REPL, người dùng cần prompt, câu hỏi xác nhận và thông báo tiến trình. Các nội dung này cần được vẽ trong terminal theo cách phối hợp với JLine, thay vì tùy tiện ghi ra một stream toàn cục.
+In a REPL, users need prompts, confirmation questions, and progress messages. That content should be drawn in the terminal in coordination with JLine rather than written arbitrarily to a global stream.
 
-Do đó, đầu ra cần được thiết kế theo **mục đích của caller**:
+Therefore, output must be designed around the **caller's intent**:
 
-| Mục đích | Kênh phù hợp |
+| Intent | Appropriate Channel |
 |---|---|
-| Kết quả chính để script xử lý | stdout |
-| JSON hoặc CSV thuần | stdout |
-| Lỗi cú pháp, lỗi nghiệp vụ trong CLI một lệnh | stderr hoặc result handler được cấu hình phù hợp |
-| Log chẩn đoán | File log hoặc hệ thống logging |
-| Prompt và câu hỏi trong REPL | Terminal/JLine |
-| Bảng, tiến trình và thông báo tương tác | Terminal/JLine |
-| Mã thoát | Exit status của process trong non-interactive mode |
+| Primary results for script processing | stdout |
+| Pure JSON or CSV | stdout |
+| Syntax or business errors in a single-command CLI | stderr or a suitably configured result handler |
+| Diagnostic logs | Log file or logging system |
+| Prompts and questions in a REPL | Terminal/JLine |
+| Tables, progress, and interactive notices | Terminal/JLine |
+| Exit code | Process exit status in non-interactive mode |
 
-Không nên quyết định kênh chỉ dựa trên việc nội dung “trông giống lỗi” hay “trông giống kết quả”. Hãy xem caller cần đọc nó bằng cách nào.
+Do not choose a channel solely because content "looks like an error" or "looks like a result." Look at how the caller needs to consume it.
 
-## 2. stdout và stderr của tiến trình Java
+## 2. Java Process stdout and stderr
 
-JDK cung cấp hai stream toàn cục:
+The JDK provides two global streams:
 
 - **System.out:** standard output.
 - **System.err:** standard error.
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println("Project created: 101");
 System.err.println("Cannot connect to database");
 ~~~
 
-Khi chạy từ shell hệ điều hành, caller có thể chuyển hướng từng stream:
+When launched from an OS shell, callers can redirect each stream independently:
 
 ~~~bash
 project-cli project create --name inventory-api \
@@ -67,32 +67,32 @@ project-cli project create --name inventory-api \
   2> diagnostics.log
 ~~~
 
-Trong ví dụ này, kết quả chính đi vào result.txt, còn lỗi và diagnostic đi vào diagnostics.log.
+In this example, primary results go to result.txt, while errors and diagnostics go to diagnostics.log.
 
-Có thể nối stdout vào pipeline trong khi vẫn để stderr hiển thị trên terminal:
+You can pipe stdout while keeping stderr visible on the terminal:
 
 ~~~bash
 project-cli project list --format json | jq '.[]'
 ~~~
 
-Hoặc gộp hai stream:
+Or merge both streams:
 
 ~~~bash
 project-cli project list > combined.log 2>&1
 ~~~
 
-Khi dùng 2>&1, stderr được chuyển vào cùng đích với stdout. Đây là lựa chọn hữu ích khi lưu toàn bộ output để điều tra, nhưng không phù hợp nếu stdout cần giữ JSON/CSV thuần.
+With 2>&1, stderr is redirected to the same destination as stdout. This is helpful when saving all output for investigation, but unsuitable if stdout must remain clean JSON/CSV.
 
-### 2.1. Hai stream không tự quyết định command thành công hay thất bại
+### 2.1. The Streams Do Not Determine Command Success or Failure
 
-Việc một dòng được ghi vào stderr không tự làm process trả mã khác 0. Tương tự, ghi thông báo lỗi vào stdout không làm process tự động thất bại.
+Writing a line to stderr does not automatically make a process return a non-zero exit code. Similarly, writing an error message to stdout does not automatically fail the process.
 
-Caller thường kiểm tra cả hai:
+Callers typically inspect both:
 
-- Nội dung stdout/stderr để hiểu kết quả.
-- Exit code để xác định command thành công hay không.
+- stdout/stderr contents to understand the outcome.
+- Exit code to determine whether the command succeeded.
 
-Trong shell script:
+In a shell script:
 
 ~~~bash
 project-cli project show --id 999 > result.txt 2> error.txt
@@ -104,13 +104,13 @@ if [ "$status" -ne 0 ]; then
 fi
 ~~~
 
-Không dùng việc có hay không có text trong stderr làm quy tắc duy nhất để xác định thành công.
+Do not rely on the presence or absence of text in stderr as the sole rule for determining success.
 
-## 3. Spring Shell xử lý kết quả command như thế nào?
+## 3. How Does Spring Shell Handle Command Results?
 
-Trong Spring Shell, command method có thể trả về một giá trị. Kết quả đó đi qua cơ chế xử lý kết quả của shell, thường được điều phối bởi **ResultHandlerService** và các implementation của **ResultHandler**.
+In Spring Shell, a command method can return a value. That result goes through the shell's result-handling mechanism, typically coordinated by **ResultHandlerService** and implementations of **ResultHandler**.
 
-Ví dụ annotation legacy:
+Legacy annotation example:
 
 ~~~java
 @ShellComponent
@@ -140,17 +140,17 @@ public class ProjectCommands {
 }
 ~~~
 
-Method trả về nội dung. Spring Shell nhận kết quả và chuyển tới result handler phù hợp để hiển thị. Cách này phù hợp khi command tạo ra một kết quả có thể trình bày sau khi xử lý xong.
+The method returns the content. Spring Shell receives the result and passes it to an appropriate result handler for display. This fits when a command produces a result ready to present after processing completes.
 
-Spring Shell 3.1.x cũng có **DefaultResultHandler**. Đây là handler dự phòng cho object chưa có handler chuyên biệt; nó in giá trị **Object.toString()** ra standard output. Những handler khác có thể sử dụng JLine Terminal để render nội dung theo kiểu terminal.
+Spring Shell 3.1.x also includes **DefaultResultHandler**. This is the fallback handler for objects without a dedicated handler; it prints **Object.toString()** to standard output. Other handlers may use JLine Terminal to render terminal-styled content.
 
-Điều quan trọng là **return value và ghi trực tiếp stream là hai cách xuất kết quả khác nhau**. Nếu vừa return một chuỗi vừa ghi cùng nội dung qua Terminal writer, người dùng có thể thấy kết quả bị lặp.
+Crucially, **returning a value and writing directly to a stream are two distinct ways of emitting results**. If you both return a string and write the same content via the Terminal writer, the user may see duplicated output.
 
-## 4. Dùng Terminal.writer() cho đầu ra tương tác
+## 4. Using Terminal.writer() for Interactive Output
 
-Spring Shell 3.1.6 khuyến nghị dùng JLine **Terminal** để ghi nội dung vào console khi command cần chủ động điều khiển việc hiển thị. **Terminal.writer()** trả về **PrintWriter**.
+Spring Shell 3.1.6 recommends using JLine **Terminal** to write content to the console when a command needs direct control over display. **Terminal.writer()** returns a **PrintWriter**.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.PrintWriter;
@@ -177,7 +177,7 @@ public class MaintenanceCommands {
         writer.println("Refreshing application data...");
         writer.flush();
 
-        // Thực hiện công việc cần thiết.
+        // Perform required work.
         // ...
 
         writer.println("Refresh completed.");
@@ -186,19 +186,19 @@ public class MaintenanceCommands {
 }
 ~~~
 
-Dùng Terminal khi command cần:
+Use Terminal when a command needs to:
 
-- Ghi nhiều dòng trong lúc xử lý.
-- Hiển thị trạng thái trước khi công việc hoàn tất.
-- Cập nhật nội dung tương tác.
-- Phối hợp với prompt hoặc component của Spring Shell.
-- Chủ động flush để nội dung xuất hiện ngay.
+- Write multiple lines during processing.
+- Display status before work completes.
+- Update interactive content.
+- Coordinate with Spring Shell prompts or components.
+- Flush explicitly so content appears immediately.
 
-**Terminal.writer()** là writer của terminal do JLine quản lý. Nó là kênh hiển thị cho shell, **không phải một API riêng để ghi stderr**. Không nên giả định mọi nội dung ghi qua writer này sẽ được chuyển vào standard error.
+**Terminal.writer()** is the writer of the JLine-managed terminal. It is the shell's display channel, **not a dedicated API for writing stderr**. Do not assume everything written to this writer will be routed to standard error.
 
-### 4.1. Ghi qua CommandContext trong programmatic registration
+### 4.1. Writing via CommandContext in Programmatic Registration
 
-Với command đăng ký bằng **CommandRegistration**, target dạng consumer nhận **CommandContext**. Context cung cấp Terminal:
+For commands registered with **CommandRegistration**, a consumer target receives **CommandContext**. The context provides the Terminal:
 
 ~~~java
 @Bean
@@ -217,34 +217,34 @@ CommandRegistration statusCommand() {
 }
 ~~~
 
-Consumer không trả về kết quả. Nó chủ động ghi nội dung qua Terminal writer.
+A consumer returns no result. It writes content directly through the Terminal writer.
 
-Nếu dùng target dạng function, giá trị return được dùng làm kết quả command và đi qua result handling. Chọn function khi muốn trả dữ liệu; chọn consumer khi cần tự điều khiển output hoặc thực hiện một hành động không có return value.
+If you use a function target, the return value becomes the command result and goes through result handling. Choose a function when returning data; choose a consumer when you need direct output control or perform an action with no return value.
 
-## 5. Khi nào nên dùng System.out và System.err?
+## 5. When Should You Use System.out and System.err?
 
-Spring Shell 3.1.6 cho phép dùng trực tiếp **System.out**, vì đó là standard stream của JDK. Tuy nhiên, tài liệu khuyến nghị JLine Terminal writer khi cần ghi vào console của shell.
+Spring Shell 3.1.6 allows using **System.out** directly since it is a standard JDK stream. However, the documentation recommends the JLine Terminal writer when writing to the shell console.
 
-Có thể áp dụng quy tắc sau:
+You can apply the following guidelines:
 
-| Cách ghi | Trường hợp phù hợp |
+| Output Mechanism | Appropriate Use Case |
 |---|---|
-| Return value từ command | Kết quả command được xử lý bởi Spring Shell |
-| Terminal.writer() | Output tương tác hoặc nội dung command cần ghi trực tiếp lên terminal |
-| System.out | Dữ liệu chính của process trong CLI đơn giản/non-interactive, khi đã kiểm soát result handling |
-| System.err | Diagnostic hoặc lỗi process-level trong non-interactive mode |
-| Logging framework | Log kỹ thuật, trace, debug và thông tin vận hành |
-| Custom ResultHandler | Kiểu kết quả cần format hoặc route riêng |
+| Command return value | Command results processed by Spring Shell |
+| Terminal.writer() | Interactive output or command content written directly to the terminal |
+| System.out | Primary process data in simple/non-interactive CLIs, with result handling accounted for |
+| System.err | Diagnostics or process-level errors in non-interactive mode |
+| Logging framework | Technical logs, traces, debug, and operational telemetry |
+| Custom ResultHandler | Result types needing custom formatting or routing |
 
-Trong một REPL đang chạy, ghi trực tiếp System.out hoặc System.err có thể chen vào prompt, bảng hoặc màn hình do JLine quản lý. Khi đó, ưu tiên Terminal writer hoặc result handling.
+Inside a running REPL, writing directly to System.out or System.err can interfere with prompts, tables, or screens managed by JLine. In that environment, prefer the Terminal writer or result handling.
 
-Trong một command chạy một lần, System.out và System.err có thể hữu ích vì caller hệ điều hành chuyển hướng chúng độc lập. Nhưng cần kiểm tra cách Spring Shell render return value để tránh output trùng.
+In a one-shot command, System.out and System.err can be useful because the OS caller redirects them independently. Still, verify how Spring Shell renders return values to avoid duplicate output.
 
-## 6. Giữ stdout thuần cho JSON và CSV
+## 6. Keeping stdout Clean for JSON and CSV
 
-Khi một command hỗ trợ output máy đọc được, stdout nên chỉ chứa payload đã công bố.
+When a command supports machine-readable output, stdout should contain only the published payload.
 
-Ví dụ command trả JSON:
+Example command returning JSON:
 
 ~~~java
 @ShellComponent
@@ -265,23 +265,23 @@ public class ProjectExportCommands {
 }
 ~~~
 
-Caller có thể lưu kết quả:
+Callers can save the result:
 
 ~~~bash
 project-cli project export > projects.json
 ~~~
 
-Một số nội dung không nên chen vào JSON stdout:
+Content that must not leak into JSON stdout:
 
-- Banner Spring Boot.
-- Log startup.
-- Dòng “Starting export...”.
-- Spinner hoặc progress bar.
-- Warning không thuộc schema.
-- Stack trace.
-- Prompt tương tác.
+- Spring Boot banner.
+- Startup logs.
+- Lines like "Starting export...".
+- Spinners or progress bars.
+- Warnings outside the schema.
+- Stack traces.
+- Interactive prompts.
 
-Nếu cần thông báo tiến trình, hãy đưa nó vào logging hoặc stderr theo contract. Nếu cần ghi log, có thể chuyển log sang file:
+If progress notices are needed, send them to logging or stderr per contract. If logging is needed, redirect logs to a file:
 
 ~~~yaml
 logging:
@@ -289,7 +289,7 @@ logging:
     name: logs/project-cli.log
 ~~~
 
-Nếu cần tắt console logging để bảo vệ stdout, Spring Shell 3.1.6 hướng dẫn cấu hình:
+To disable console logging and protect stdout, Spring Shell 3.1.6 recommends configuring:
 
 ~~~yaml
 logging:
@@ -299,7 +299,7 @@ logging:
     name: logs/project-cli.log
 ~~~
 
-Có thể tắt banner Spring Boot khi command cần output máy đọc thuần:
+You can disable the Spring Boot banner when commands require pure machine-readable output:
 
 ~~~yaml
 spring:
@@ -307,13 +307,13 @@ spring:
     banner-mode: "off"
 ~~~
 
-Sau khi cấu hình, vẫn phải chạy process thật và kiểm tra stdout. Không kết luận stdout thuần chỉ từ việc đã thêm property.
+After configuring, still run the real process and inspect stdout. Do not assume stdout is clean merely from adding properties.
 
-## 7. Dùng stderr cho diagnostic của non-interactive command
+## 7. Using stderr for Diagnostics in Non-Interactive Commands
 
-Trong CLI một lệnh, stderr thường phù hợp với thông báo lỗi dành cho caller hoặc người vận hành.
+In single-command CLIs, stderr is generally right for error messages aimed at the caller or operator.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void reportFailure(String message) {
@@ -321,31 +321,31 @@ public void reportFailure(String message) {
 }
 ~~~
 
-Tuy nhiên, với command Spring Shell, nên ưu tiên exception handling/result handling khi lỗi thuộc quá trình xử lý command. Cách này giúp message và exit code được quản lý cùng nhau. Lưu ý: message trong kết quả resolver được chuyển qua result handling để hiển thị trên console; nó không tự động được gửi vào stderr. Nếu contract yêu cầu tách stderr, cần định tuyến diagnostic rõ ràng như ví dụ ở mục 8.2.
+However, with Spring Shell commands, prefer exception handling/result handling when errors belong to command processing. This keeps messages and exit codes managed together. Note that messages in resolver results go through result handling for console display; they are not automatically sent to stderr. If the contract requires separate stderr, explicitly route diagnostics as shown in section 8.2.
 
-Nếu tự ghi stderr, cần quyết định rõ:
+If writing to stderr yourself, decide clearly:
 
-- Command có tiếp tục chạy hay kết thúc?
-- Process sẽ trả exit code nào?
-- Có cần giữ stdout trống khi thất bại không?
-- Có cần ghi stack trace hay chỉ thông báo ngắn?
-- Có cần log đầy đủ cause vào file không?
+- Does the command continue running or terminate?
+- Which exit code will the process return?
+- Should stdout stay empty on failure?
+- Should a stack trace be printed or only a brief message?
+- Should the full cause be logged to a file?
 
-Ví dụ một lỗi validation có thể chỉ cần một dòng:
+For example, a validation error might need only a single line:
 
 ~~~text
 ERROR: Project name is required
 ~~~
 
-Còn stack trace đầy đủ có thể dành cho log hoặc chế độ debug. Không nên bắt người dùng CLI đọc một stack trace dài cho lỗi nhập liệu thông thường.
+Full stack traces belong in log files or debug mode. Do not force CLI users to read a long stack trace for ordinary input mistakes.
 
-Trong interactive REPL, dùng stderr trực tiếp có thể làm hỏng bố cục màn hình. Hãy dùng exception resolver hoặc Terminal-aware result handler để trình bày lỗi theo cách nhất quán với shell.
+In an interactive REPL, writing directly to stderr can break screen layout. Use an exception resolver or a Terminal-aware result handler to present errors consistently with the shell.
 
-## 8. Xử lý exception bằng ResultHandler và CommandExceptionResolver
+## 8. Handling Exceptions with ResultHandler and CommandExceptionResolver
 
-Spring Shell 3.1.6 chuyển exception chưa được xử lý qua **ResultHandlerService**, sau đó tới **ResultHandler**. Có thể dùng **CommandExceptionResolver** để ánh xạ exception thành message và exit code.
+Spring Shell 3.1.6 passes unhandled exceptions through **ResultHandlerService** and then to **ResultHandler**. You can use **CommandExceptionResolver** to map exceptions to messages and exit codes.
 
-Ví dụ resolver:
+Example resolver:
 
 ~~~java
 import org.springframework.shell.command.CommandExceptionResolver;
@@ -367,7 +367,7 @@ public class ProjectExceptionResolver
 }
 ~~~
 
-Đăng ký resolver thành bean:
+Register the resolver as a bean:
 
 ~~~java
 @Bean
@@ -376,18 +376,18 @@ ProjectExceptionResolver projectExceptionResolver() {
 }
 ~~~
 
-**CommandHandlingResult** có thể chứa message và exit code:
+**CommandHandlingResult** can carry a message and an exit code:
 
 ~~~java
 CommandHandlingResult result =
         CommandHandlingResult.of("Project not found", 3);
 ~~~
 
-Exit code trong CommandHandlingResult chỉ có ý nghĩa khi shell chạy ở non-interactive mode. Trong REPL, người dùng có thể nhận thông báo lỗi rồi tiếp tục nhập command khác.
+The exit code in CommandHandlingResult only takes effect when the shell runs in non-interactive mode. In a REPL, the user receives the error message and can continue entering other commands.
 
-### 8.1. @ExceptionResolver trong mô hình annotation legacy
+### 8.1. @ExceptionResolver in the Legacy Annotation Model
 
-Với command khai báo bằng **@ShellComponent**, có thể đặt method **@ExceptionResolver** trong component:
+For commands declared with **@ShellComponent**, you can place an **@ExceptionResolver** method inside the component:
 
 ~~~java
 @ShellComponent
@@ -409,17 +409,17 @@ public class ProjectCommands {
 }
 ~~~
 
-Resolver có thể trả về:
+A resolver can return:
 
-- **String:** message được ghi ra console; Spring Shell 3.1.6 dùng exit code 1.
-- **CommandHandlingResult:** message và exit code được xác định rõ.
-- **void:** exception được xem là đã xử lý xong; mặc định exit code là 0, trừ khi có cấu hình exit code riêng.
+- **String:** the message is printed to the console; Spring Shell 3.1.6 uses exit code 1.
+- **CommandHandlingResult:** both message and exit code are specified explicitly.
+- **void:** the exception is considered handled; the default exit code is 0 unless a separate exit code configuration applies.
 
-Điểm cuối rất quan trọng: nếu resolver bắt lỗi thất bại rồi trả về void mà không đặt mã lỗi, automation có thể nhận exit code 0 và hiểu nhầm command đã thành công.
+The last point is crucial: if a resolver catches a failure and returns void without setting an error code, automation may receive exit code 0 and mistakenly assume the command succeeded.
 
-### 8.2. Khi contract yêu cầu stderr riêng trong non-interactive mode
+### 8.2. When the Contract Requires Separate stderr in Non-Interactive Mode
 
-`CommandHandlingResult` chứa message được gửi qua result handling của Spring Shell, không phải một cam kết rằng message sẽ nằm ở stderr. Nếu CLI một lệnh cần giữ stdout trống và gửi diagnostic vào stderr, có thể chủ động ghi `System.err` trong resolver rồi trả về kết quả chỉ có exit code:
+`CommandHandlingResult` holds a message sent through Spring Shell's result handling, not a guarantee that the message goes to stderr. If a single-command CLI must keep stdout empty and emit diagnostics to stderr, you can explicitly write to `System.err` inside the resolver and return a result containing only the exit code:
 
 ~~~java
 @Bean
@@ -435,45 +435,45 @@ CommandExceptionResolver projectExceptionResolver() {
 }
 ~~~
 
-Cách này dành cho non-interactive mode, nơi process stream được caller chuyển hướng độc lập. Trong REPL, ưu tiên để Spring Shell hiển thị lỗi qua Terminal/result handler; ghi trực tiếp stderr có thể chen vào màn hình do JLine quản lý. Khi dùng resolver ghi stderr, không đồng thời trả lại cùng message trong `CommandHandlingResult`, nếu không nội dung có thể xuất hiện hai lần hoặc sai stream.
+This pattern is intended for non-interactive mode, where process streams are redirected independently by the caller. In a REPL, prefer letting Spring Shell render errors through the Terminal/result handler; writing straight to stderr can intrude on the JLine-managed screen. When a resolver writes to stderr directly, do not also return the same message inside `CommandHandlingResult`, or the text may appear twice or on the wrong stream.
 
-## 9. Phân biệt lỗi hiển thị với exit code
+## 9. Distinguishing Displayed Errors from Exit Codes
 
-Một lỗi có thể được trình bày bằng màu đỏ, nhưng màu sắc không quyết định process thất bại. Exit code được xác định bởi result/exception handling và chỉ được dùng làm kết quả tiến trình trong non-interactive mode.
+An error may be styled in red, yet color does not determine process failure. Exit codes are determined by result/exception handling and only serve as the process outcome in non-interactive mode.
 
-Spring Shell 3.1.6 có mapping mặc định:
+Spring Shell 3.1.6 has default mappings:
 
-| Tình huống | Exit code mặc định |
+| Situation | Default Exit Code |
 |---|---:|
-| Parse option thất bại | 2 |
-| Lỗi chung | 1 |
-| Thành công | 0 |
+| Option parsing failure | 2 |
+| General error | 1 |
+| Success | 0 |
 
-Có thể tùy chỉnh mapping qua CommandRegistration hoặc dùng ExitCodeGenerator theo tích hợp Spring Boot.
+You can customize mappings via CommandRegistration or use ExitCodeGenerator with Spring Boot integration.
 
-Không nên dựa vào message để đoán exit code. Hãy kiểm tra cả message lẫn process status.
+Do not rely on message text to guess exit codes. Inspect both messages and process exit status.
 
-Một quy ước tốt cho CLI:
+A good CLI convention:
 
-- 0: command hoàn tất thành công.
-- Khác 0: command thất bại, input không hợp lệ hoặc điều kiện nghiệp vụ không được đáp ứng.
-- stdout: kết quả chính.
-- stderr: diagnostic hoặc lỗi process-level.
-- Log: thông tin kỹ thuật chi tiết.
+- 0: command completed successfully.
+- Non-zero: command failed, invalid input, or unmet business precondition.
+- stdout: primary result.
+- stderr: diagnostics or process-level errors.
+- Logs: detailed technical information.
 
-## 10. Đầu ra trong interactive mode
+## 10. Output in Interactive Mode
 
-Trong REPL, output hướng đến người đang tương tác. Nó có thể bao gồm:
+In a REPL, output targets the human user interacting with the shell. It may include:
 
-- Prompt hiện tại.
-- Câu hỏi nhập dữ liệu.
-- Lựa chọn menu.
-- Trạng thái đang xử lý.
-- Kết quả command.
-- Cảnh báo và thông báo lỗi.
-- Bảng và nội dung có màu.
+- Current prompt.
+- Input questions.
+- Menu selections.
+- Processing status.
+- Command results.
+- Warnings and error messages.
+- Tables and colored content.
 
-Ví dụ một phiên:
+Example session:
 
 ~~~text
 project-cli:> project create
@@ -486,62 +486,62 @@ Created project 101: inventory-api
 project-cli:>
 ~~~
 
-Các prompt và component tương tác thuộc UI của shell. Khi cần nhập dữ liệu, dùng component hoặc input abstraction của Spring Shell thay vì tự đọc System.in trong command. Cách này giúp shell kiểm soát input, phím điều hướng và terminal state.
+Prompts and interactive components belong to the shell UI. When gathering input, use Spring Shell's components or input abstractions rather than reading System.in directly in a command. This keeps input, navigation keys, and terminal state under shell control.
 
-Không nên in progress bằng nhiều dòng System.out.println() trong khi JLine đang điều khiển prompt. Nếu cần hiển thị trạng thái, dùng Terminal writer hoặc component UI phù hợp.
+Do not print progress using multiple System.out.println() calls while JLine controls the prompt. If status display is needed, use the Terminal writer or appropriate UI components.
 
-### 10.1. Đầu ra tương tác không phải output máy đọc
+### 10.1. Interactive Output Is Not Machine-Readable Output
 
-Một bảng được thiết kế để người dùng đọc có thể có border, màu, căn cột và header. Đây không phải schema ổn định cho script parse.
+A table formatted for human readers may include borders, colors, aligned columns, and headers. That is not a stable schema for script parsing.
 
-Nếu command cần hỗ trợ cả người dùng và automation, cung cấp lựa chọn format:
+If a command must support both human users and automation, offer a format option:
 
 ~~~text
 project list --format table
 project list --format json
 ~~~
 
-- **table:** dành cho người dùng terminal.
-- **json:** dành cho script và công cụ khác.
+- **table:** for terminal users.
+- **json:** for scripts and other tools.
 
-Không cố gắng dùng cùng một chuỗi output vừa đẹp cho terminal vừa bảo đảm là JSON/CSV hợp lệ.
+Do not try to make a single output string both look pretty in a terminal and serve as valid JSON/CSV.
 
-## 11. Prompt và input phải phù hợp execution mode
+## 11. Prompts and Input Must Match the Execution Mode
 
-Spring Shell phân biệt interactive và non-interactive mode. Một prompt có thể hợp lý trong REPL nhưng khiến script bị treo vì không có người trả lời.
+Spring Shell distinguishes interactive and non-interactive modes. A prompt may make sense in a REPL yet hang a script because nobody is there to answer.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellMethod("Delete a project.")
 public String delete(@ShellOption("--id") Long id) {
-    // Hỏi người dùng xác nhận trong REPL.
+    // Ask user for confirmation in REPL.
     // ...
     return "Deleted";
 }
 ~~~
 
-Nếu command được gọi từ script, nên yêu cầu option xác nhận tường minh:
+If the command is invoked from a script, require an explicit confirmation option:
 
 ~~~text
 project delete --id 101 --force
 ~~~
 
-Thiết kế cần xác định:
+The design must clarify:
 
-- Interactive mode có hỏi xác nhận không?
-- Non-interactive mode có yêu cầu --force không?
-- Nếu thiếu option thì trả lỗi hay từ chối thao tác?
-- Prompt có thể được vô hiệu hóa không?
-- Output khi từ chối có message và exit code nào?
+- Does interactive mode ask for confirmation?
+- Does non-interactive mode require --force?
+- If the option is missing, does it return an error or reject the operation?
+- Can prompting be disabled?
+- What message and exit code are produced on rejection?
 
-Không dùng prompt như một cách thay thế validation. Caller non-interactive cần biết chính xác phải truyền option nào.
+Do not use prompts as a substitute for validation. Non-interactive callers need to know exactly which options to pass.
 
-## 12. Logging có thể làm nhiễu output shell
+## 12. Logging Can Clutter Shell Output
 
-Spring Boot logging trên console có thể xen vào output command. Trong một shell tương tác, log startup hoặc log từ service có thể chen giữa prompt và kết quả.
+Spring Boot console logging can interleave with command output. In an interactive shell, startup logs or service logs can appear between prompts and results.
 
-Spring Shell 3.1.6 khuyến nghị điều chỉnh logging cho shell application. Có thể tắt console logging bằng logging.pattern.console rỗng và ghi log vào file:
+Spring Shell 3.1.6 recommends tuning logging for shell applications. You can disable console logging with an empty logging.pattern.console and write logs to a file:
 
 ~~~yaml
 logging:
@@ -553,7 +553,7 @@ logging:
     root: INFO
 ~~~
 
-Khi cần debug Spring Shell:
+When debugging Spring Shell:
 
 ~~~yaml
 logging:
@@ -563,21 +563,21 @@ logging:
     org.springframework.shell: DEBUG
 ~~~
 
-Các nguyên tắc:
+Guidelines:
 
-- Dùng logger cho log kỹ thuật, không dùng logger thay output command.
-- Không log payload JSON/CSV vào console nếu stdout là dữ liệu chính.
-- Không ghi credential, token hoặc dữ liệu nhạy cảm vào log.
-- Tách mức INFO/WARN/ERROR theo mục đích vận hành.
-- Bật debug trong môi trường chẩn đoán, không mặc định trong mọi lần chạy.
+- Use loggers for technical logs, never as a substitute for command output.
+- Never log JSON/CSV payloads to the console when stdout carries primary data.
+- Never write credentials, tokens, or sensitive data to logs.
+- Separate INFO/WARN/ERROR levels according to operational purpose.
+- Enable debug logging in diagnostic environments, not by default on every run.
 
-Nếu logging vẫn xuất hiện trên console, kiểm tra cấu hình logging thực tế và process output; đừng giả định logger luôn ghi vào stderr hoặc stdout theo một quy tắc cố định.
+If logs still appear on the console, inspect the actual logging configuration and process output; never assume loggers always write to stderr or stdout by a fixed rule.
 
-## 13. Flush và buffering
+## 13. Flushing and Buffering
 
-**PrintWriter** và các stream có thể buffer dữ liệu. Nếu command ghi trạng thái trong khi xử lý lâu, người dùng có thể không nhìn thấy dòng vừa ghi cho đến khi buffer được flush.
+**PrintWriter** and streams may buffer data. If a command writes status during a long operation, the user might not see the line just written until the buffer is flushed.
 
-Ví dụ:
+Example:
 
 ~~~java
 PrintWriter writer = terminal.writer();
@@ -585,81 +585,81 @@ PrintWriter writer = terminal.writer();
 writer.println("Starting export...");
 writer.flush();
 
-// Thực hiện export.
+// Perform export.
 
 writer.println("Export completed.");
 writer.flush();
 ~~~
 
-Flush đặc biệt hữu ích khi:
+Flushing is especially useful when:
 
-- Hiển thị trạng thái trước tác vụ dài.
-- Ghi prompt hoặc câu hỏi cần phản hồi.
-- Gửi output qua pipe mà caller đang chờ.
-- Command sẽ kết thúc ngay sau khi ghi.
+- Displaying status before a long task.
+- Writing prompts or questions awaiting a response.
+- Sending output over a pipe a caller is actively waiting on.
+- The command is about to finish right after writing.
 
-Không cần flush sau từng ký tự hoặc mọi thao tác nhỏ. Flush quá thường xuyên có thể làm giảm hiệu năng. Hãy flush tại ranh giới có ý nghĩa với người dùng.
+Do not flush after every character or tiny write. Over-flushing can degrade performance. Flush at boundaries meaningful to the user.
 
-## 14. Newline, encoding và output ổn định
+## 14. Newlines, Encoding, and Stable Output
 
-Output là một contract. Với script, cần quan tâm:
+Output is a contract. For scripts, pay attention to:
 
-- Encoding, thường là UTF-8.
-- Newline cuối dòng.
-- Cách biểu diễn null và chuỗi rỗng.
-- Decimal separator và locale.
-- Timezone của ngày giờ.
-- Thứ tự field trong JSON hoặc cột CSV.
-- ANSI color có được bật hay không.
-- Ký tự Unicode và độ rộng hiển thị.
+- Encoding, usually UTF-8.
+- Trailing newlines.
+- Representation of null and empty strings.
+- Decimal separator and locale.
+- Date/time timezone.
+- Field order in JSON or CSV columns.
+- Whether ANSI colors are enabled.
+- Unicode characters and display widths.
 
-Nếu command xuất JSON, dùng JSON serializer thay vì tự nối chuỗi. Điều này tránh lỗi escape dấu nháy, newline, backslash và Unicode.
+If a command emits JSON, use a JSON serializer instead of manual string concatenation. This avoids bugs escaping quotes, newlines, backslashes, and Unicode.
 
-Ví dụ không nên:
+Do not do this:
 
 ~~~java
 return "{\"name\":\"" + project.getName() + "\"}";
 ~~~
 
-Nên dùng serializer đã có trong ứng dụng:
+Use the serializer already available in the application:
 
 ~~~java
 return objectMapper.writeValueAsString(projectSummary);
 ~~~
 
-Với CSV, dùng thư viện hoặc writer có quy tắc quote và escape rõ ràng. Không giả định dấu phẩy trong một trường dữ liệu sẽ luôn an toàn nếu chỉ nối chuỗi thủ công.
+For CSV, use a library or writer with clear quoting and escaping rules. Do not assume commas inside a data field are safe with manual string concatenation.
 
-## 15. ANSI color và terminal rendering
+## 15. ANSI Colors and Terminal Rendering
 
-Màu sắc có thể giúp người dùng nhận biết trạng thái, nhưng mã điều khiển ANSI có thể làm output khó parse khi redirect vào file.
+Colors help users spot status, but ANSI control codes can break parsing when output is redirected to a file.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Màu và style chỉ dùng cho output hướng người dùng.
-- JSON/CSV không chứa ANSI escape sequence.
-- Không tự ghép ANSI code vào dữ liệu nghiệp vụ.
-- Dùng API styling của JLine/Spring Shell khi cần màu.
-- Kiểm tra output khi stdout được redirect vào file.
-- Có chế độ plain text nếu automation cần output không màu.
+- Use colors and styling only for human-oriented output.
+- JSON/CSV must contain no ANSI escape sequences.
+- Never embed raw ANSI codes into business data.
+- Use JLine/Spring Shell styling APIs when color is needed.
+- Check output when stdout is redirected to a file.
+- Provide a plain-text mode if automation needs uncolored output.
 
-Một file log hoặc JSON chứa chuỗi ESC[31m có thể gây lỗi parser hoặc hiển thị ký tự lạ. Hãy test cả trường hợp terminal tương tác và trường hợp output được chuyển hướng.
+A log file or JSON payload containing sequences like ESC[31m can break parsers or show garbage characters. Test both interactive terminals and redirected output.
 
-## 16. Kiểm thử từng kênh đầu ra
+## 16. Testing Each Output Channel
 
-Một unit test gọi trực tiếp method command không đủ để xác minh output stream. Nên chia kiểm thử thành các lớp:
+A unit test calling a command method directly is not enough to verify output streams. Split testing into layers:
 
-| Loại test | Điều cần xác minh |
+| Test Type | What to Verify |
 |---|---|
-| Unit test command/service | Giá trị trả về và quy tắc xử lý |
-| Shell test | Command registration, kết quả và màn hình tương tác |
-| Process integration test | stdout, stderr và exit code thật |
-| Script test | Chuyển hướng stream, pipeline và hành vi khi lỗi |
+| Command/service unit test | Return values and business rules |
+| Shell test | Command registration, results, and interactive screen |
+| Process integration test | Real stdout, stderr, and exit code |
+| Script test | Stream redirection, pipelines, and failure behavior |
 
-**ShellTestClient** và **ShellAssertions** phù hợp để kiểm tra output được render trong shell giả lập. Nhưng để xác minh stdout/stderr của process hệ điều hành, hãy chạy executable thật và redirect hai stream riêng biệt.
+**ShellTestClient** and **ShellAssertions** are suitable for verifying output rendered inside the simulated shell. However, to verify OS-level process stdout/stderr, run the real executable and redirect the two streams separately.
 
-### 16.1. Kiểm thử process bằng ProcessBuilder
+### 16.1. Testing Processes with ProcessBuilder
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -695,94 +695,94 @@ void commandWritesDataAndDiagnosticToSeparateStreams() throws Exception {
 }
 ~~~
 
-Ví dụ giả định test đã cung cấp tempDir, javaExecutable, cliJar, JUnit và AssertJ imports. Exit code 3 là contract minh họa, cần thay bằng mã thực tế của ứng dụng.
+The example assumes the test provides tempDir, javaExecutable, cliJar, and JUnit/AssertJ imports. Exit code 3 is an illustrative contract; replace it with your application's actual code.
 
-Để assertion stdout rỗng và stderr có message khớp với ví dụ, process test cần chạy cùng resolver định tuyến stderr ở mục 8.2, đồng thời tắt banner và console logging như các cấu hình ở trên. Nếu dùng resolver trả message trong CommandHandlingResult, message sẽ đi qua result handling và test phải kiểm tra kênh console thực tế của cấu hình đó.
+For the assertions of empty stdout and stderr containing the message to match the example, the tested process must run with the stderr-routing resolver from section 8.2, along with banner and console logging disabled as configured above. If using a resolver that returns a message inside CommandHandlingResult, the message flows through result handling and the test must inspect that configuration's actual console channel.
 
-Test này kiểm tra ba điều độc lập:
+This test verifies three independent things:
 
-1. stdout có đúng payload hay không.
-2. stderr có diagnostic đúng hay không.
-3. Process có trả đúng exit code hay không.
+1. Whether stdout holds the expected payload.
+2. Whether stderr holds the expected diagnostics.
+3. Whether the process returns the expected exit code.
 
-Dùng timeout để tránh test treo nếu command không thoát. Nếu process tạo nhiều output, dùng redirect file hoặc đọc hai stream đồng thời để tránh pipe bị đầy.
+Use a timeout so the test does not hang if the command fails to exit. If the process generates substantial output, redirect to files or consume both streams concurrently so pipes do not fill up.
 
-## 17. Các anti-pattern thường gặp
+## 17. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách tổ chức tốt hơn |
+| Anti-Pattern | Consequence | Better Structure |
 |---|---|---|
-| Dùng System.out.println() cho mọi output | Không kiểm soát được UI của REPL | Return result hoặc dùng Terminal writer |
-| Ghi lỗi vào stdout | Script parse output thất bại | Dùng error handling hoặc stderr theo contract |
-| Ghi mọi thứ vào stderr | Pipeline không nhận kết quả chính | Giữ dữ liệu chính ở stdout |
-| Dùng Terminal writer như stderr | Nhầm terminal output với error stream | Xác định rõ process stream cần dùng |
-| Return chuỗi rồi ghi cùng chuỗi qua Terminal | Output bị lặp | Chọn một đường xuất |
-| Log vào console khi xuất JSON | JSON không còn hợp lệ | Ghi log vào file hoặc tách stream |
-| In stack trace cho mọi lỗi nhập liệu | Output khó đọc | Thông báo ngắn, giữ cause trong log |
-| Prompt trong non-interactive mode | Script có thể treo | Dùng option bắt buộc hoặc --force |
-| Không flush output trạng thái | Người dùng tưởng command bị treo | Flush tại mốc cần hiển thị |
-| Gắn ANSI vào JSON/CSV | Caller không parse được | Tách format terminal và machine-readable |
-| Dùng void exception resolver cho lỗi thất bại | Có thể nhận exit code 0 | Trả CommandHandlingResult có mã lỗi |
+| Using System.out.println() for all output | Cannot control REPL UI | Return results or use the Terminal writer |
+| Writing errors to stdout | Scripts fail to parse output | Use error handling or stderr per contract |
+| Writing everything to stderr | Pipelines never receive primary results | Keep primary data on stdout |
+| Treating Terminal writer as stderr | Confuses terminal output with error stream | Distinguish process streams explicitly |
+| Returning a string and also writing it via Terminal | Duplicated output | Pick one output path |
+| Logging to console while exporting JSON | JSON becomes invalid | Log to files or separate streams |
+| Printing stack traces for every input error | Hard-to-read output | Show concise messages, keep causes in logs |
+| Prompting in non-interactive mode | Scripts may hang | Require explicit options or --force |
+| Not flushing status output | Users think the command hung | Flush at display checkpoints |
+| Embedding ANSI into JSON/CSV | Callers fail to parse | Separate terminal format from machine-readable format |
+| Using a void exception resolver on failure | May return exit code 0 | Return CommandHandlingResult with an error code |
 
-## 18. Quy trình thiết kế output cho một command mới
+## 18. Output Design Workflow for a New Command
 
-Trước khi triển khai command, trả lời các câu hỏi:
+Before implementing a command, answer these questions:
 
-1. Command chạy trong REPL, non-interactive hay cả hai?
-2. Caller chính là người dùng hay script?
-3. Kết quả chính là text, table, JSON, CSV hay file?
-4. Kết quả được trả về qua ResultHandler hay ghi trực tiếp?
-5. Có cần Terminal writer để hiển thị trạng thái hoặc prompt không?
-6. Lỗi nào cần hiển thị cho người dùng?
-7. Diagnostic nào nên ghi vào stderr hoặc log file?
-8. Exit code nào đại diện thành công và từng loại lỗi?
-9. Có banner/log/progress nào làm nhiễu stdout không?
-10. Output có ổn định khi redirect vào file hoặc pipe không?
-11. Có cần tắt prompt, color hoặc interactive UI trong script không?
-12. Test nào sẽ kiểm tra màn hình, stream và exit code?
+1. Does the command run in REPL, non-interactive mode, or both?
+2. Is the primary caller a human user or a script?
+3. Is the primary result plain text, table, JSON, CSV, or a file?
+4. Is the result returned through ResultHandler or written directly?
+5. Is the Terminal writer needed to display status or prompts?
+6. Which errors should be shown to the user?
+7. Which diagnostics belong in stderr or log files?
+8. Which exit codes represent success and each failure category?
+9. Could any banner, log, or progress output pollute stdout?
+10. Does output stay stable when redirected to a file or piped?
+11. Should prompts, color, or interactive UI be disabled in scripts?
+12. Which tests will verify screen output, streams, and exit codes?
 
-Sau đó ghi contract ngắn cho command:
+Then write a brief contract for the command:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Command | project export |
 | Mode | Non-interactive |
 | Input | --format json |
 | stdout | JSON array |
-| stderr | Lỗi kết nối và diagnostic |
-| Exit code | 0 thành công, 1 lỗi chung |
-| Prompt | Không |
+| stderr | Connection errors and diagnostics |
+| Exit code | 0 success, 1 general error |
+| Prompt | No |
 | Logging | File |
-| Color | Không |
-| Test | Process test với redirect hai stream |
+| Color | No |
+| Test | Process test with both streams redirected |
 
-## 19. Bài thực hành: tách kết quả và diagnostic
+## 19. Hands-On Exercise: Separating Results and Diagnostics
 
-Tạo command project export có hai trường hợp:
+Create a project export command covering two cases:
 
-- Thành công: xuất JSON ra stdout.
-- Thất bại: không xuất JSON dở dang, ghi thông báo lỗi ra stderr và trả exit code khác 0.
+- Success: emit JSON to stdout.
+- Failure: emit no partial JSON, write the error message to stderr, and return a non-zero exit code.
 
-Yêu cầu:
+Requirements:
 
-1. Dùng service trả DTO hoặc dữ liệu có cấu trúc.
-2. Serialize dữ liệu bằng ObjectMapper.
-3. Để command trả kết quả qua result handling hoặc dùng output writer theo thiết kế đã chọn.
-4. Cấu hình logging để không chen vào stdout.
-5. Không in banner trong chế độ machine-readable.
-6. Ánh xạ exception sang message và exit code bằng CommandExceptionResolver.
-7. Viết shell test để xác minh command được đăng ký và output hiển thị.
-8. Viết process test để redirect stdout/stderr riêng.
-9. Kiểm tra exit code khi thành công và thất bại.
-10. Chạy command qua pipe và xác minh JSON parse được.
+1. Use a service returning DTOs or structured data.
+2. Serialize data using ObjectMapper.
+3. Have the command return results via result handling or use an output writer per your design.
+4. Configure logging so it never intrudes on stdout.
+5. Disable the banner in machine-readable mode.
+6. Map exceptions to messages and exit codes using CommandExceptionResolver.
+7. Write a shell test verifying command registration and displayed output.
+8. Write a process test redirecting stdout/stderr separately.
+9. Verify exit codes on success and failure.
+10. Run the command through a pipe and verify the JSON parses cleanly.
 
-Kịch bản thành công:
+Success scenario:
 
 ~~~bash
 project-cli project export > projects.json 2> diagnostics.log
 jq 'length' projects.json
 ~~~
 
-Kịch bản thất bại:
+Failure scenario:
 
 ~~~bash
 project-cli project export > projects.json 2> diagnostics.log
@@ -794,36 +794,36 @@ if [ "$status" -ne 0 ]; then
 fi
 ~~~
 
-Đừng chỉ kiểm tra rằng terminal có hiển thị dòng “Export completed”. Hãy xác minh payload, diagnostic và exit code đúng kênh.
+Do not merely assert that the terminal displays "Export completed." Verify payload, diagnostics, and exit codes on their proper channels.
 
-## 20. Checklist trước khi phát hành
+## 20. Pre-Release Checklist
 
-- [ ] Đã xác định output dành cho người dùng hay máy đọc.
-- [ ] Đã phân biệt stdout, stderr và JLine Terminal writer.
-- [ ] Command return value được xử lý qua result handling.
-- [ ] Không vừa return vừa ghi lặp cùng một nội dung.
-- [ ] JSON/CSV stdout không chứa banner, log, prompt hoặc ANSI.
-- [ ] Diagnostic và lỗi có kênh được quy định rõ.
-- [ ] Logging không chen vào output command.
-- [ ] Prompt chỉ xuất hiện trong mode phù hợp.
-- [ ] Non-interactive command không phụ thuộc stdin tương tác.
-- [ ] Terminal writer được flush tại các mốc cần thiết.
-- [ ] Encoding, newline và format output ổn định.
-- [ ] Exception resolver trả exit code đúng khi thất bại.
-- [ ] Không dùng void resolver khiến lỗi bị coi là thành công.
-- [ ] Có shell test cho nội dung hiển thị.
-- [ ] Có process test cho stdout, stderr và exit code.
-- [ ] Đã kiểm tra output khi redirect và khi dùng pipeline.
+- [ ] Determined whether output targets human readers or machine parsers.
+- [ ] Distinguished stdout, stderr, and JLine Terminal writer.
+- [ ] Command return values flow through result handling.
+- [ ] No duplicate returning and writing of the same content.
+- [ ] JSON/CSV stdout contains no banner, logs, prompts, or ANSI codes.
+- [ ] Diagnostics and errors have clearly defined channels.
+- [ ] Logging does not pollute command output.
+- [ ] Prompts appear only in appropriate modes.
+- [ ] Non-interactive commands do not depend on interactive stdin.
+- [ ] Terminal writer is flushed at needed checkpoints.
+- [ ] Encoding, newlines, and output format are stable.
+- [ ] Exception resolvers return proper exit codes on failure.
+- [ ] No void resolver accidentally treats errors as success.
+- [ ] Shell tests cover displayed content.
+- [ ] Process tests verify stdout, stderr, and exit codes.
+- [ ] Tested output under redirection and pipelines.
 
-## 21. Kết luận
+## 21. Conclusion
 
-stdout, stderr và đầu ra tương tác phục vụ những caller khác nhau. stdout mang dữ liệu chính để script hoặc pipeline xử lý; stderr dành cho diagnostic và lỗi process-level; JLine Terminal writer phục vụ nội dung hiển thị trong shell đang chạy.
+stdout, stderr, and interactive output serve different callers. stdout carries primary data for scripts or pipelines; stderr is for diagnostics and process-level errors; JLine Terminal writer handles content rendered inside an active shell.
 
-Trong Spring Shell 3.1.6, command có thể trả kết quả qua result-handling pipeline hoặc ghi chủ động qua Terminal.writer(). Dùng System.out và System.err khi cần làm việc với stream của tiến trình, nhưng tránh ghi tùy tiện vào các stream toàn cục trong REPL. Đưa log kỹ thuật ra file hoặc cấu hình riêng để không làm nhiễu output.
+In Spring Shell 3.1.6, commands can return results through the result-handling pipeline or write proactively via Terminal.writer(). Use System.out and System.err when working directly with process streams, but avoid arbitrary writes to global streams inside a REPL. Route technical logs to files or dedicated configuration so they do not clutter output.
 
-Với non-interactive mode, kiểm tra message, stdout, stderr và exit code cùng nhau. Với interactive mode, kiểm tra prompt, bảng, trạng thái và cách terminal render nội dung. Khi tách đúng các kênh, command vừa dễ dùng với con người vừa đáng tin cậy trong script và CI.
+In non-interactive mode, verify messages, stdout, stderr, and exit codes together. In interactive mode, verify prompts, tables, status updates, and terminal rendering. Separating these channels cleanly makes commands pleasant for humans and reliable in scripts and CI.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.6 Reference: Writing to the Console](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
 - [Spring Shell 3.1.6 Reference: Exception Handling and Exit Codes](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
@@ -833,4 +833,3 @@ Với non-interactive mode, kiểm tra message, stdout, stderr và exit code cù
 - [Spring Shell 3.1 API: CommandExceptionResolver](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/command/CommandExceptionResolver.html)
 - [Spring Shell 3.1 API: DefaultResultHandler](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/result/DefaultResultHandler.html)
 - [Spring Shell 3.1 API: ResultHandler](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/ResultHandler.html)
-

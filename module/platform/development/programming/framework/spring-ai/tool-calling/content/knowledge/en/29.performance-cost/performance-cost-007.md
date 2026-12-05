@@ -1,26 +1,26 @@
-# Đặt ngân sách thời gian, token và số hành động
+# Setting Time, Token, and Action Budgets
 
-Trong Spring AI Tool Calling, một lượt người dùng không nhất thiết tương ứng với một lần gọi mô hình. `ChatClient` có thể nhận yêu cầu, gọi mô hình lần một, thực thi `ToolCallback`, đưa kết quả công cụ trở lại mô hình rồi tiếp tục nhiều vòng. Một chuỗi hợp lệ nhưng không bị giới hạn có thể tạo hàng chục lượt model, hàng trăm API calls, nhiều truy vấn đắt tiền và độ trễ vượt xa khả năng chịu đựng của người dùng.
+In Spring AI Tool Calling, one user turn does not necessarily equal one model call. `ChatClient` can receive a request, call the model once, execute a `ToolCallback`, return the tool result to the model, and continue for multiple rounds. A valid yet unbounded sequence can generate dozens of model rounds, hundreds of API calls, expensive queries, and latency far beyond what users tolerate.
 
-Ví dụ yêu cầu “kiểm tra tồn kho, so sánh ba phương án giao hàng và lập đơn giúp tôi”: một mô hình có thể gọi lặp `inventory_check`, `shipping_quote` hoặc `orders_create`. Nếu mỗi vòng lại thử một phương án mà không có điều kiện dừng, vấn đề không chỉ là chi phí token; thao tác ghi dữ liệu có thể xảy ra ngoài dự kiến. Trong dự án Spring AI, **ứng dụng sở hữu việc thực thi tool** và phải quyết định trước một yêu cầu được tiêu tốn tối đa bao nhiêu thời gian, token và hành động.
+For example, take the request "check inventory, compare three shipping options, and place an order for me": a model might repeatedly call `inventory_check`, `shipping_quote`, or `orders_create`. If each round tries another option without a stopping condition, the problem is not just token cost; data mutations can occur unexpectedly. In a Spring AI project, **the application owns tool execution** and must decide upfront how much time, how many tokens, and how many actions a single request may consume.
 
-Bài học xây dựng một **budget policy** cho từng request/turn và workflow, phân biệt quota của provider với hạn mức của ứng dụng, hướng dẫn dùng giới hạn `ToolCallingManager` trong các phiên bản hỗ trợ, bổ sung deadline/usage guard và kiểm thử các trường hợp vượt ngân sách. Các con số trong ví dụ là **số minh họa**, không phải mặc định hay khuyến nghị cố định cho mọi sản phẩm.
+This lesson builds a **budget policy** per request/turn and workflow, distinguishes provider quotas from application limits, guides using `ToolCallingManager` limits in supported versions, adds deadline/usage guards, and tests budget-exceeded scenarios. The numbers in examples are **illustrative figures**, not fixed defaults or recommendations for every product.
 
-## Ba ngân sách khác nhau nhưng liên quan với nhau
+## Three Distinct Yet Related Budgets
 
-| Trục ngân sách | Câu hỏi cần trả lời | Đơn vị | Điểm kiểm soát chính |
+| Budget axis | Question to answer | Unit | Main control points |
 | --- | --- | --- | --- |
-| **Thời gian** | Người dùng có thể chờ đến lúc nào? | ms, giây, deadline | Entry point, từng lần gọi model, HTTP tool/SDK, retry và queue. |
-| **Token** | Một lượt được tiêu thụ bao nhiêu input/output tokens? | tokens hoặc chi phí ước tính | Trước mỗi model call, sau khi nhận `Usage`, tổng qua các vòng. |
-| **Số hành động** | Cho phép bao nhiêu model/tool invocations và side effects? | Lượt gọi, weighted units | `ToolCallingManager`, request guard, gateway nghiệp vụ. |
+| **Time** | How long can the user wait? | ms, seconds, deadline | Entry point, each model call, HTTP tool/SDK, retries, and queues. |
+| **Tokens** | How many input/output tokens may a turn consume? | tokens or estimated cost | Before each model call, after receiving `Usage`, summed across rounds. |
+| **Action count** | How many model/tool invocations and side effects are permitted? | Call counts, weighted units | `ToolCallingManager`, request guards, business gateways. |
 
-Không dùng số tool calls để thay thế thời gian: một công cụ có thể mất 20 giây dù chỉ gọi một lần. Không dùng `maxTokens` của model để thay thế tổng ngân sách token: nó thường là giới hạn **output của một lần gọi**, trong khi vòng tool calling có nhiều lần gọi với lịch sử tăng dần. Không dùng giới hạn tool calls để quyết định giao dịch được thực hiện: một lần `capturePayment` đã đủ gây side effect.
+Never substitute tool-call count for time: a single tool call can take 20 seconds. Never substitute the model's `maxTokens` for a total token budget: it is usually an **output cap for one call**, whereas a tool-calling loop spans multiple calls with growing history. Never rely on tool-call limits to govern executed transactions: a single `capturePayment` call is already enough to cause a side effect.
 
-Một chính sách có thể bổ sung ngân sách **chi phí tiền**, **số lần thử retry**, **lưu lượng đồng thời** và **quota theo tenant/user**. Các giới hạn đó được kiểm soát ở nhiều tầng, không phải tất cả nằm trong `ChatOptions`.
+A policy can also add budgets for **monetary cost**, **retry attempts**, **concurrent traffic**, and **per-tenant/user quotas**. Those limits are enforced across multiple layers, not all inside `ChatOptions`.
 
-### Ví dụ policy cho một yêu cầu tra cứu
+### Example Policy for a Lookup Request
 
-Giả sử endpoint trợ lý tra đơn hàng sử dụng profile `standard-read`:
+Suppose an order-lookup assistant endpoint uses a `standard-read` profile:
 
 ```yaml
 app:
@@ -37,78 +37,78 @@ app:
         max-parallel-tool-calls: 2
 ```
 
-Đây là **cấu hình của ứng dụng** (`app.ai.budgets.*`), **không phải property có sẵn của Spring AI**. Bạn phải viết policy binder/validation và các guard tương ứng. `max-side-effect-actions=0` phù hợp luồng chỉ đọc; một luồng hủy đơn cần profile riêng, quyền riêng và cơ chế approval/idempotency.
+This is **application configuration** (`app.ai.budgets.*`), **not built-in Spring AI properties**. You must write the policy binder/validation and corresponding guards. `max-side-effect-actions=0` fits a read-only flow; an order-cancellation flow needs its own profile, permissions, and approval/idempotency mechanisms.
 
-Một request có thể dừng trước khi dùng hết budget. Budget là **trần**, không phải mục tiêu để mô hình cố sử dụng đủ. Prompt nên khuyến khích chỉ gọi tool khi cần, nhưng kiểm soát cuối cùng phải ở backend, không dựa vào lời nhắc “hãy dừng sau ba lần”.
+A request may stop before exhausting its budget. A budget is a **ceiling**, not a target for the model to try to spend completely. Prompts should encourage calling tools only when needed, yet ultimate enforcement must sit in the backend rather than relying on instructions like "stop after three times".
 
-## Xác định đúng phạm vi ngân sách
+## Scoping Budgets Properly
 
-Từ “một lượt” có thể mang nhiều nghĩa. Hãy định nghĩa rõ phạm vi trước khi đặt ngưỡng:
+"One turn" can mean several things. Define the scope clearly before setting thresholds:
 
-| Phạm vi | Ví dụ | Lưu trữ và đặt giới hạn |
+| Scope | Example | Storage and limit enforcement |
 | --- | --- | --- |
-| **Một model call** | Lượt suy luận trước một lần tool execution | `maxTokens` / request timeout / response `Usage`. |
-| **Một ChatClient turn** | Một `.prompt().call()` có nhiều model/tool iterations | Deadline, tổng model calls, tokens, tool calls. |
-| **Một conversation/session** | Nhiều lần người dùng hỏi trong cùng cuộc hội thoại | Tổng token/cost theo session, làm mới theo cửa sổ rõ ràng. |
-| **Một workflow nghiệp vụ** | Chuỗi hủy đơn/hoàn tiền qua nhiều request và restart | Tổng side effects/retries, operation ledger, deadline dài hơn HTTP request. |
-| **User/tenant/project** | Quota theo ngày/tháng của tổ chức | Shared/distributed quota store, rate limit, billing/audit. |
-| **Provider/account** | Rate limit hoặc credit từ nhà cung cấp model | Cơ chế rate limiter, theo dõi quota và response headers. |
+| **One model call** | One reasoning step prior to tool execution | `maxTokens` / request timeout / response `Usage`. |
+| **One ChatClient turn** | One `.prompt().call()` with multiple model/tool iterations | Deadline, total model calls, tokens, tool calls. |
+| **One conversation/session** | Multiple user questions within the same conversation | Cumulative session tokens/cost, refreshed on clear windows. |
+| **One business workflow** | Order cancellation/refund flow across requests and restarts | Total side effects/retries, operation ledger, deadline longer than an HTTP request. |
+| **User/tenant/project** | Daily/monthly organizational quota | Shared/distributed quota store, rate limits, billing/audit. |
+| **Provider/account** | Rate limits or credits from the model provider | Rate limiters, quota tracking, and response headers. |
 
-Một `ToolCallingManager` dùng chung có thể tính số tool calls trong **turn hiện tại**, nhưng không tự duy trì ngân sách theo tháng cho tenant, không đảm bảo deadline và không thay thế operation ledger cho workflow nhiều bước. Nếu người dùng tạo hai request song song, mỗi request có thể tuân thủ `maxTotalToolCalls=5` mà tổng tenant vẫn vượt 5. Muốn giới hạn toàn tenant, cần quota store có phép cập nhật nguyên tử.
+A shared `ToolCallingManager` can count tool calls within the **current turn**, yet it does not maintain monthly tenant quotas, enforce deadlines, or replace an operation ledger for multi-step workflows. If a user fires two concurrent requests, each request can obey `maxTotalToolCalls=5` while the tenant total exceeds 5. To enforce tenant-wide limits, use a quota store supporting atomic updates.
 
-Không dùng `conversationId` làm `traceId` hay dùng tool call ID của provider làm idempotency key. Khi việc thực thi kéo dài qua restart, `workflowId` mới là định danh nghiệp vụ bền vững; ngân sách còn lại của workflow phải được đọc từ nơi lưu bền vững.
+Never use `conversationId` as a `traceId` or a provider's tool call ID as an idempotency key. When execution spans restarts, `workflowId` is the durable business identifier; remaining workflow budget must be read from durable storage.
 
-## Hard limit, soft limit và cách xử lý khi hết ngân sách
+## Hard Limits, Soft Limits, and Exhaustion Handling
 
-Một hệ thống cần phân biệt các mức:
+A system should distinguish these levels:
 
-| Loại | Mục đích | Cách hành xử |
+| Type | Purpose | Behavior |
 | --- | --- | --- |
-| **Soft threshold** | Cảnh báo trước khi đến trần | Thu gọn context/tool result, giảm tìm kiếm, ưu tiên câu trả lời tóm tắt. |
-| **Hard limit** | Không cho phép một hoạt động mới vượt budget | Kiểm tra trước khi gọi model/tool hoặc bắt đầu side effect, từ chối/hoãn. |
-| **Safety limit** | Bảo vệ dữ liệu và quyền bất kể budget còn bao nhiêu | Luôn kiểm tra authorization, tenant, approval và trạng thái nghiệp vụ. |
-| **Provider limit** | Nhà cung cấp từ chối do quota/rate limit | Xử lý 429, retry sau hạn phù hợp, circuit breaker; không coi là toàn bộ policy của ứng dụng. |
+| **Soft threshold** | Warn before hitting the ceiling | Shrink context/tool results, reduce searches, prefer concise answers. |
+| **Hard limit** | Prevent any new operation from exceeding the budget | Check before calling model/tool or starting a side effect; reject/defer. |
+| **Safety limit** | Protect data and permissions regardless of remaining budget | Always verify authorization, tenant, approval, and business state. |
+| **Provider limit** | Provider rejects due to quota/rate limit | Handle 429, retry after appropriate wait, circuit-break; never treat as the entire app policy. |
 
-Đến hard limit, không được cho mô hình thêm một vòng chỉ để “giải thích rằng đã hết token” nếu vòng đó lại vi phạm cùng budget. Một số sản phẩm có thể dành trước một khoản output nhỏ cho câu trả lời kết thúc; khi khoản đó không còn, trả một kết quả định trước từ ứng dụng như “Chưa thể hoàn tất trong giới hạn hiện tại” kèm trạng thái đã xác minh.
+Upon reaching a hard limit, never give the model an extra round just to "explain that tokens ran out" if that round violates the same budget. Some products reserve a small output allowance for a closing reply; once even that is gone, return a deterministic application message like "Unable to complete within current limits" alongside verified state.
 
-Không tự động coi **đã hết ngân sách** là **tác vụ đã thất bại và cần chạy lại toàn bộ**. Nếu trước đó đã tạo yêu cầu hủy đơn hoặc giữ tồn kho, hãy đọc operation ledger và báo trạng thái đang xử lý; không lặp side effect chỉ vì vòng model không kịp kết luận.
+Never automatically treat **budget exhausted** as **the task failed and the whole flow must rerun**. If an earlier step already created a cancellation request or inventory hold, read the operation ledger and report in-progress status; never repeat side effects simply because the model loop ran out of time to conclude.
 
-## Vòng tool calling và những điểm tiêu ngân sách
+## The Tool-Calling Loop and Budget Consumption Points
 
 ```mermaid
 flowchart TD
-    A[HTTP request: xác thực + policy] --> B[Khởi tạo deadline và quotas]
-    B --> C{Đủ budget cho model call?}
-    C -->|Không| Z[Trả kết quả giới hạn / tạm dừng]
-    C -->|Có| D[Model call và ghi token usage]
-    D --> E{Mô hình yêu cầu công cụ?}
-    E -->|Không| F[Kiểm tra kết quả và trả lời]
-    E -->|Có| G{Đủ tool/action budget và quyền?}
-    G -->|Không| Z
-    G -->|Có| H[Reserve công cụ trước khi chạy]
-    H --> I[ToolCallback → service → API ngoài]
-    I --> J[Ghi kết quả / side effect]
+    A[HTTP request: authenticate + policy] --> B[Initialize deadline and quotas]
+    B --> C{Enough budget for model call?}
+    C -->|No| Z[Return bounded result / pause]
+    C -->|Yes| D[Model call and record token usage]
+    D --> E{Model requests tools?}
+    E -->|No| F[Validate result and answer]
+    E -->|Yes| G{Enough tool/action budget and permission?}
+    G -->|No| Z
+    G -->|Yes| H[Reserve tool before running]
+    H --> I[ToolCallback → service → external API]
+    I --> J[Record result / side effect]
     J --> C
 ```
 
-Giả sử model trả **ba tool calls trong cùng phản hồi**: không được chỉ tăng biến đếm “model iteration” một lần rồi cho rằng đã dùng một hành động. Mỗi callback được thực thi là một tool invocation riêng. Nếu chỉ cho phép thêm hai tool calls, hệ thống phải quyết định xử lý batch thế nào, giữ các kết quả đã thực thi và không âm thầm mất trạng thái side effect.
+Suppose the model returns **three tool calls in a single response**: you must not increment only a "model iteration" counter once and assume only one action was spent. Each executed callback is a separate tool invocation. If only two more tool calls are permitted, the system must decide how to handle the batch, preserve already-executed results, and never silently lose side-effect state.
 
-Với streaming, `ToolCallPart` dạng partial arguments không phải một lần chạy tool. Chỉ tính tool execution khi callback thực sự được invoke; có thể đếm requested tool calls riêng để phát hiện model yêu cầu vượt hạn. Nếu model dừng streaming giữa chừng, cần đóng/cancel tài nguyên và xử lý đúng trạng thái tool đã chạy.
+With streaming, partial-argument `ToolCallPart` fragments do not count as tool executions. Count a tool execution only when the callback is actually invoked; you may count requested tool calls separately to detect when the model asks past the limit. If the model aborts streaming mid-way, close/cancel resources and reconcile the state of any tool that already ran.
 
-## Giới hạn số tool calls có sẵn trong Spring AI 2.x
+## Built-In Tool Call Limits in Spring AI 2.x
 
-**Spring AI từ 2.0.1** cung cấp hạn mức trong `DefaultToolCallingManager`. Tài liệu Spring AI 2.0.2/2.1 nêu hai giá trị mặc định khá rộng: **40 lần cho mỗi tên tool trong một turn** và **150 lần cho tất cả tool trong turn**. Các giá trị này nhằm ngăn vòng runaway, không nên xem là ngân sách sản phẩm đã được phê duyệt.
+**Spring AI starting from 2.0.1** provides limits inside `DefaultToolCallingManager`. Spring AI 2.0.2/2.1 documentation notes two fairly generous defaults: **40 calls per tool name in a turn** and **150 calls across all tools in a turn**. These exist to prevent runaway loops and should not be treated as an approved product budget.
 
-| Dòng phiên bản | Điều cần xác minh trước khi cấu hình |
+| Version line | What to verify before configuring |
 | --- | --- |
-| **1.x** | Vòng tool execution nằm trong `ChatModel`; không sao chép `ToolCallingAdvisor`/property mới của 2.x. Hạn mức tổng thời gian, token và hành động cần có guard riêng theo phiên bản. |
-| **2.0.0** | `ToolCallingAdvisor` quản lý vòng qua `ChatClient`; không giả định các tool-call limits mới đã có đầy đủ. |
-| **2.0.1 / 2.0.2** | Hỗ trợ tool-call limits với manager và `spring.ai.tools.limits.*`; default 40/tool và 150/turn, có lựa chọn xử lý vượt hạn. |
-| **2.1.x** | Tiếp tục có giới hạn tool; tài liệu 2.1 cũng mô tả cumulative `Usage` qua tool loop, hữu ích để tính tổng tokens sau lượt. |
+| **1.x** | Tool execution loop lives in `ChatModel`; do not copy `ToolCallingAdvisor` or 2.x properties. Total time, token, and action limits need version-appropriate guards. |
+| **2.0.0** | `ToolCallingAdvisor` manages the loop via `ChatClient`; do not assume all newer tool-call limits exist. |
+| **2.0.1 / 2.0.2** | Supports tool-call limits via manager and `spring.ai.tools.limits.*`; defaults 40/tool and 150/turn, with limit-exceeded behaviors. |
+| **2.1.x** | Continues supporting tool limits; 2.1 docs also describe cumulative `Usage` across the tool loop, helpful for post-turn token accounting. |
 
-Khi dùng một `ToolCallingManager` **tự tạo**, phải bảo đảm builder được cấu hình đúng giới hạn mong muốn; đừng giả định các property của auto-configuration sẽ luôn override một manager custom. Khóa BOM và kiểm tra hành vi thực tế bằng test trước khi dựa vào một default để bảo vệ môi trường production.
+When creating a **custom `ToolCallingManager`**, ensure the builder configures the desired limits explicitly; never assume auto-configuration properties override a custom manager. Lock your BOM and test actual behavior before relying on a default to protect production.
 
-Khi muốn hạn mức nhỏ hơn, có thể dùng các property có sẵn (áp dụng cho các phiên bản hỗ trợ):
+To enforce tighter limits, use the built-in properties (on supported versions):
 
 ```yaml
 spring:
@@ -123,9 +123,9 @@ spring:
         on-limit-exceeded: THROW
 ```
 
-Ở đây, `max-calls-per-tool-default` là giới hạn theo **tên tool**; `max-calls-per-tool.local_inventory_check` là override cụ thể; `max-total-tool-calls` tính tổng tool invocations trong turn. Giá trị tên phải khớp `ToolDefinition.name()` cuối cùng sau khi đặt prefix local/MCP. Nếu tên MCP đổi sau reconnect, override cũ có thể không còn áp dụng.
+Here `max-calls-per-tool-default` limits by **tool name**; `max-calls-per-tool.local_inventory_check` is a per-tool override; `max-total-tool-calls` caps total tool invocations in a turn. Names must match the final `ToolDefinition.name()` after applying local/MCP prefixes. If an MCP tool name changes on reconnect, the old override may stop matching.
 
-Cũng có thể tạo manager bằng builder trong cấu hình Java:
+You can also build the manager in Java configuration:
 
 ```java
 import org.springframework.ai.model.tool.ToolCallLimitBehavior;
@@ -140,7 +140,7 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ```
 
-Nếu tự xây `ToolCallingAdvisor`, truyền manager này vào advisor:
+If constructing `ToolCallingAdvisor` manually, pass this manager into the advisor:
 
 ```java
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
@@ -149,52 +149,52 @@ ToolCallingAdvisor toolAdvisor = ToolCallingAdvisor.builder()
         .toolCallingManager(manager)
         .build();
 
-// Trong cấu hình ChatClient, đăng ký đúng một ToolAdvisor.
+// Register exactly one ToolAdvisor in ChatClient configuration.
 ChatClient chatClient = ChatClient.builder(chatModel)
         .defaultAdvisors(toolAdvisor)
         .build();
 ```
 
-Đoạn code minh họa cần được đặt trong cấu hình ứng dụng với `manager` và `chatModel` đã tạo. Spring AI 2.x yêu cầu **chỉ một `ToolAdvisor`** trong chain; không đăng ký thêm một advisor khác điều phối cùng vòng tool calling. Khi tự tạo manager, cần bảo đảm observation registry, exception processor và các cấu hình mặc định cần thiết không vô tình bị bỏ qua; kiểm tra điều này bằng integration test.
+This illustrative snippet belongs in application configuration with an already-created `manager` and `chatModel`. Spring AI 2.x requires **only one `ToolAdvisor`** in the chain; do not register a second advisor orchestrating the same tool loop. When creating a manager manually, make sure the observation registry, exception processor, and required defaults are not accidentally omitted; verify with an integration test.
 
-### Phạm vi đếm và xử lý khi vượt giới hạn
+### Counting Scope and Limit-Exceeded Handling
 
-Giới hạn tích hợp tính các `ToolResponseMessage` của **turn hiện tại**, từ `UserMessage` gần nhất về sau. Nó không cần giữ counter chung trên `ToolCallingManager` và có thể dùng một manager cho nhiều request đồng thời. Memory của turn cũ không tự tăng bộ đếm turn mới.
+Built-in limits count `ToolResponseMessage` entries in the **current turn**, from the most recent `UserMessage` onward. This avoids holding mutable shared counters on `ToolCallingManager`, allowing one manager to serve concurrent requests. Prior turns in memory do not increment the new turn's counter.
 
-Khi đặt `on-limit-exceeded: THROW`, manager phát `ToolCallLimitExceededException`; nó mang thông tin vi phạm và **các tool results đã hoàn tất trước đó trong batch**. Trong vòng tự động, `ToolCallingAdvisor` xử lý exception này thành final response có finish reason chuyên biệt (`ToolCallLimitExceededException.FINISH_REASON`) và lưu partial tool responses trong metadata khi có. Vì vậy, **không mặc định mong chờ caller luôn bắt được exception trực tiếp** từ `.call()`; hãy kiểm tra metadata/finish reason theo API phiên bản sử dụng.
+With `on-limit-exceeded: THROW`, the manager throws `ToolCallLimitExceededException`, carrying violation details and **any tool results already completed in that batch**. In the automatic loop, `ToolCallingAdvisor` turns this exception into a final response with a dedicated finish reason (`ToolCallLimitExceededException.FINISH_REASON`) and stores partial tool responses in metadata when available. Thus, **never assume callers will always catch an exception directly** from `.call()`; check metadata/finish reason per your version's API.
 
-`RETURN_ERROR_RESPONSE` là lựa chọn khác: manager không thực thi callback vượt hạn mà tạo tool response báo lỗi cho mô hình; mô hình có thể tiếp tục xử lý. Đây là lựa chọn hữu ích nếu ứng dụng cần hướng dẫn model rút gọn kế hoạch, nhưng **không phải điểm dừng hard toàn lượt** vì nó vẫn có thể tiêu token ở các model calls sau. Với ngân sách cứng hoặc side effect, ưu tiên dừng ở tầng orchestrator và đưa ra kết quả cuối do ứng dụng kiểm soát.
+`RETURN_ERROR_RESPONSE` is an alternative: the manager skips executing the over-limit callback and returns an error tool response to the model so the model can continue. This helps if the application wants the model to scale back its plan, yet **it is not a hard full-turn stop** since subsequent model calls can still consume tokens. For hard budgets or side effects, prefer stopping at the orchestrator layer and returning an application-controlled final result.
 
-Hãy đặc biệt chú ý `ToolCallLimitExceededException` trong batch song song: có tool trước đó đã thành công dù tool sau bị chặn. Không phát lại toàn bộ batch mà không dùng idempotency và operation ledger.
+Pay special attention to `ToolCallLimitExceededException` in multi-call batches: earlier tools may already have succeeded even though a later tool was blocked. Never replay the whole batch without idempotency and an operation ledger.
 
-### Đừng vô hiệu hóa giới hạn mà không có policy thay thế
+### Never Disable Limits Without a Replacement Policy
 
-Spring AI cũng có `unlimitedCallsPerTool()`, `unlimitedTotalToolCalls()`, thuộc tính `-1` và danh sách công cụ miễn giới hạn per-tool. Đây là những tùy chọn kỹ thuật, không phải chế độ an toàn mặc định. Một tool được loại khỏi **per-tool limit** vẫn đếm vào **total tool calls**, trừ khi tổng hạn mức cũng bị tắt.
+Spring AI also offers `unlimitedCallsPerTool()`, `unlimitedTotalToolCalls()`, `-1` property values, and per-tool exemptions. These are technical escape hatches, not safe defaults. A tool excluded from **per-tool limits** still counts toward **total tool calls**, unless the total cap is also disabled.
 
-Nếu một công cụ thực sự cần phân trang nhiều lần, đặt override riêng có căn cứ và giới hạn các trang/kết quả ở service, không nâng tổng hạn mức lên vô hạn chỉ để làm một test đi qua. Với tool nhạy cảm như hoàn tiền, quota per-tool nên nhỏ và phải có approval/authorization/idempotency độc lập.
+If a tool genuinely needs multiple pagination rounds, add a justified per-tool override and cap pages/records inside the service rather than raising total limits to unlimited just to pass a test. For sensitive tools like refunds, per-tool quotas should stay small and be paired with independent approval, authorization, and idempotency.
 
-## Số tool calls khác số hành động nghiệp vụ
+## Tool Call Count Differs From Business Action Count
 
-Một tool invocation có thể chỉ đọc cache, nhưng cũng có thể đặt hàng hoặc phát nhiều HTTP requests. Vì vậy, dùng thêm một **action budget** ở application layer:
+One tool invocation might only read cache, or it might place an order or issue multiple HTTP requests. Therefore, add an **action budget** at the application layer:
 
-| Hành động | Có tính vào tool-call count? | Có thể có trọng số nghiệp vụ? | Hạn mức bổ sung |
+| Action | Counts toward tool-call count? | Can carry business weight? | Additional limits |
 | --- | --- | --- | --- |
-| `local_orders_find` | Có | 1 đơn vị đọc | Max số lần tra cứu và thời gian HTTP. |
-| `local_inventory_check` | Có | 1 đơn vị đọc | Max SKU/page/calls. |
-| `mcp_catalog_search` | Có | 1–2 đơn vị tùy chi phí remote | Max kết quả, timeout, rate limit. |
-| `local_orders_cancel_request` | Có | 5 đơn vị rủi ro | Approval, max một operation logic, idempotency. |
-| `local_payments_refund_request` | Có | 10 đơn vị rủi ro | Quyền, approval, hạn mức số tiền và số giao dịch. |
-| `sendNotification` | Có | 3 đơn vị | Giới hạn người nhận, deduplication, quota bên ngoài. |
+| `local_orders_find` | Yes | 1 read unit | Max lookups and HTTP duration. |
+| `local_inventory_check` | Yes | 1 read unit | Max SKUs/pages/calls. |
+| `mcp_catalog_search` | Yes | 1–2 units depending on remote cost | Max results, timeout, rate limit. |
+| `local_orders_cancel_request` | Yes | 5 risk units | Approval, max one logical operation, idempotency. |
+| `local_payments_refund_request` | Yes | 10 risk units | Permissions, approval, monetary and transaction caps. |
+| `sendNotification` | Yes | 3 units | Recipient limits, deduplication, external quota. |
 
-Trọng số chỉ là cách minh họa cho admission control nội bộ; **không thay thế giới hạn số lượng thật**, hạn mức tiền, quyền hoặc business invariant. Hãy lưu ít nhất hai counter: `toolAttempts` và `sideEffectOperations`. Cùng một tool có thể gọi lại vì retry, nhưng operation logic nghiệp vụ chỉ nên được tạo một lần nếu idempotency key giống nhau.
+Weights merely illustrate internal admission control; **they never replace real quantity caps**, monetary limits, permissions, or business invariants. Maintain at least two counters: `toolAttempts` and `sideEffectOperations`. The same tool may be retried, yet the logical business operation must be created at most once for the same idempotency key.
 
-Đối với action có side effect, ngân sách cần áp dụng **trước khi chạy** và có cơ chế chống thực thi trùng. Không đợi callback hoàn tất rồi mới phát hiện đã dùng quá số lần gửi email.
+For side-effecting actions, budgets must be enforced **before execution** alongside duplicate-execution protection. Never wait until a callback finishes to discover you exceeded the email-send limit.
 
-## Budget guard theo từng request và kiểm soát đồng thời
+## Per-Request Budget Guards and Concurrency Control
 
-Một cách triển khai thực tế là tạo **một budget state riêng cho mỗi request**, truyền tham chiếu này cho các callback wrapper được tạo tại thời điểm request. Tránh lưu counter người dùng vào singleton `@Component`: hai request chạy đồng thời có thể dùng nhầm quota của nhau.
+A practical pattern is creating **a dedicated budget state per request** and passing it to callback wrappers constructed at request time. Avoid storing user counters in a singleton `@Component`: concurrent requests could consume each other's quotas.
 
-Guard phải dùng phép cập nhật nguyên tử. Đoạn code sau thể hiện ý tưởng với Java 17+, giới hạn thời gian bằng `System.nanoTime()` và đếm model calls/tool-action units:
+Guards must update atomically. The following Java 17+ snippet demonstrates elapsed-time tracking with `System.nanoTime()` alongside model-call and tool-action unit counters:
 
 ```java
 import java.time.Duration;
@@ -213,7 +213,7 @@ public final class RequestBudget {
     public RequestBudget(Duration maxDuration, int maxModelCalls, int maxActionUnits) {
         if (maxDuration.isZero() || maxDuration.isNegative()
                 || maxModelCalls < 1 || maxActionUnits < 0) {
-            throw new IllegalArgumentException("Ngân sách phải có giá trị hợp lệ");
+            throw new IllegalArgumentException("Budget must have valid values");
         }
         this.maxElapsedNanos = maxDuration.toNanos();
         this.maxModelCalls = maxModelCalls;
@@ -221,7 +221,7 @@ public final class RequestBudget {
     }
 
     public boolean expired() {
-        // Đồng hồ monotonic; không bị thay đổi bởi chỉnh clock hệ thống.
+        // Monotonic clock; unaffected by system clock adjustments.
         return System.nanoTime() - startedNanos >= maxElapsedNanos;
     }
 
@@ -235,7 +235,7 @@ public final class RequestBudget {
 
     public boolean reserveAction(int weight) {
         if (weight <= 0) {
-            throw new IllegalArgumentException("Action weight phải dương");
+            throw new IllegalArgumentException("Action weight must be positive");
         }
         return reserve(actionUnits, weight, maxActionUnits);
     }
@@ -260,13 +260,13 @@ public final class RequestBudget {
 }
 ```
 
-`reserve(...)` cố ý **không hoàn lại** quota nếu callback thất bại: quota đang tính **attempts**, bao gồm lần thử đã thực sự bắt đầu. Một reservation có thể được ghi nhận dù deadline vừa hết ngay sau phép CAS; đây là cách fail closed, ưu tiên không cho thêm hành động. Nếu cần quota theo số giao dịch hoàn tất, hãy lưu một counter riêng với operation ledger thay vì trừ lại counter attempts theo kết quả HTTP.
+`reserve(...)` intentionally **does not refund** quota if a callback fails: the quota tracks **attempts**, including attempts that actually started. A reservation might commit right before the deadline elapses after the CAS; failing closed here prefers blocking further actions. If you need quotas counted by completed transactions, maintain a separate counter tied to the operation ledger instead of decrementing the attempt counter on HTTP failures.
 
-Guard ở trên minh họa ngân sách trong một JVM. Nó **không** thay thế quota phân tán nhiều instance, không đảm bảo timeout của IO đang chạy và không giải quyết idempotency. Với workload nhiều node, token/action quota dùng Redis transaction/Lua, database conditional update hoặc một quota service để reserve nguyên tử trên khóa `tenantId + window` hoặc `workflowId`.
+The guard above illustrates budgeting within one JVM. It **does not** replace distributed multi-instance quotas, terminate in-flight I/O on timeout, or solve idempotency. For multi-node workloads, implement token/action quotas using Redis transactions/Lua, conditional database updates, or a quota service performing atomic reservations keyed by `tenantId + window` or `workflowId`.
 
-### Bọc ToolCallback để chặn trước khi thực thi
+### Wrapping `ToolCallback` to Block Before Execution
 
-Một `ToolCallback` decorator có thể đọc tên công cụ và gọi `reserveAction()` trước khi delegate chạy. Ví dụ sau tách hoàn toàn danh tính/counter theo request:
+A `ToolCallback` decorator can inspect the tool name and invoke `reserveAction()` before running the delegate. The example below cleanly isolates identity and counters per request:
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -322,9 +322,9 @@ final class BudgetExceededException extends RuntimeException {
 }
 ```
 
-Ở đây `weight` phải do **ứng dụng** quyết định từ catalog công cụ, không được lấy từ JSON arguments do model sinh. Ví dụ catalog gán `orders_find=1`, `inventory_check=1`, `orders_cancel_request=5`. Nếu tool mới được phát hiện từ MCP mà chưa có policy weight, hãy từ chối đăng ký hoặc áp dụng mức an toàn theo chính sách, không mặc định weight bằng 0.
+Here `weight` must be determined by the **application** from the tool catalog, never read from model-generated JSON arguments. For example, the catalog assigns `orders_find=1`, `inventory_check=1`, `orders_cancel_request=5`. If a new MCP tool is discovered without a policy weight, refuse to register it or assign a conservative policy default—never default weight to 0.
 
-Tạo wrapper mới cho mỗi request, và đặt chúng vào đúng danh sách tool gửi model:
+Create fresh wrappers per request and pass them in the tool list sent to the model:
 
 ```java
 RequestBudget budget = new RequestBudget(Duration.ofSeconds(12), 4, 6);
@@ -342,11 +342,11 @@ String response = chatClient.prompt()
         .content();
 ```
 
-`allowedCallbacks`, `actionWeightFor(...)`, `chatClient` và `question` do ứng dụng cung cấp. Danh sách phải được lọc theo role/tenant trước bước này. `ChatClient` **không được có default tools đặc quyền** chạy ngoài danh sách đã bọc; trong Spring AI 2.x, `.tools(...)` cộng vào `.defaultTools(...)`, không xóa defaults. Nếu có nhiều nguồn callback (local, MCP, resolver), kiểm tra tất cả đều qua quota/authorization.
+`allowedCallbacks`, `actionWeightFor(...)`, `chatClient`, and `question` are application-supplied. The list must already be filtered by role/tenant before this step. `ChatClient` **must not carry privileged default tools** running outside the wrapped list; in Spring AI 2.x, `.tools(...)` adds to `.defaultTools(...)` rather than clearing defaults. If combining multiple callback sources (local, MCP, resolvers), verify every one passes through quota and authorization checks.
 
-### Exception budget phải thật sự dừng vòng lặp
+### Budget Exceptions Must Actually Stop the Loop
 
-`ToolExecutionException` được Spring AI xử lý theo `ToolExecutionExceptionProcessor`. Với cấu hình mặc định, một số runtime tool errors được chuyển thành thông điệp gửi lại mô hình, khiến mô hình có thể tiếp tục gọi tool khác và tiêu token. Để dùng budget exceed làm điểm dừng cứng, ứng dụng phải cấu hình **rethrow** cho loại lỗi này hoặc dùng một processor riêng có chính sách fail-closed. Có thể chọn hành vi toàn cục:
+`ToolExecutionException` is handled in Spring AI via `ToolExecutionExceptionProcessor`. By default, certain runtime tool errors are turned into messages sent back to the model, letting the model keep calling other tools and spending tokens. To make budget exhaustion a hard stop, configure **rethrow** for this error type or use a custom fail-closed processor. Global behavior can be configured as:
 
 ```yaml
 spring:
@@ -355,23 +355,23 @@ spring:
       throw-exception-on-error: true
 ```
 
-Property này tác động đến **mọi** tool errors, không chỉ `BudgetExceededException`; cần thiết kế API error handling phù hợp. Nếu không muốn đổi hành vi chung, dùng `ToolExecutionExceptionProcessor` tùy chỉnh nhận biết nguyên nhân budget và ném ra caller, còn các lỗi nghiệp vụ khác xử lý theo policy. Đừng chỉ dựa vào prompt hoặc exception text để kết luận vòng đã dừng.
+This property affects **all** tool errors, not just `BudgetExceededException`; design API error handling accordingly. If you prefer not to alter global behavior, implement a custom `ToolExecutionExceptionProcessor` that recognizes budget errors and rethrows them to the caller while handling other business errors per policy. Never rely solely on prompts or exception text to assume the loop stopped.
 
-Một wrapper giới hạn số action units cũng không thay thế `ToolCallingManager.maxTotalToolCalls`, vì hai số đo có mục tiêu khác nhau: một bên giới hạn số lần gọi/tên tool, bên kia giới hạn tổng rủi ro hoặc chi phí theo capability. Có thể dùng cả hai, với thông điệp lỗi riêng để biết hạn mức nào chạm trước.
+An action-unit wrapper also does not replace `ToolCallingManager.maxTotalToolCalls`, as the two metrics target different goals: one limits calls per tool name/total, while the other caps total capability risk or cost. Both can work together with distinct error codes so you know which cap triggered first.
 
-## Ngân sách model calls và số vòng suy luận
+## Model Call Budgets and Reasoning Rounds
 
-Một request có thể dùng 1 tool nhưng 3 lần gọi model. Vì vậy, giới hạn `maxTotalToolCalls` không phải `maxModelCalls`. Các trường hợp làm tăng model calls gồm:
+A request may invoke 1 tool yet make 3 model calls. Thus, `maxTotalToolCalls` is not `maxModelCalls`. Factors that increase model calls include:
 
-- Model gọi tool rồi đọc kết quả và tiếp tục trả lời.
-- Model yêu cầu thêm tool ở vòng sau.
-- Advisor retry một response không hợp lệ hoặc structured-output validation.
-- Retry HTTP/model provider do timeout, rate limit hoặc lỗi tạm thời.
-- Một workflow có bước phân nhánh cần model quyết định lại.
+- The model calls a tool, reads the result, and continues answering.
+- The model requests additional tools in subsequent rounds.
+- An advisor retries an invalid response or structured-output validation failure.
+- HTTP/model provider retries due to timeouts, rate limits, or transient faults.
+- Branching workflows requiring the model to re-decide.
 
-Trong Spring AI 2.x, `ToolCallingAdvisor` có các extension hook `doBeforeCall` và `doAfterCall` (cùng biến thể streaming) để quan sát từng iteration. Với một custom subclass, `doBeforeCall` có thể gọi `reserveModelCall()` trước mỗi lượt; `doAfterCall` có thể ghi token usage của response lượt đó. Các hook cần được triển khai theo **chữ ký chính xác của minor version** và cần đăng ký **chỉ một `ToolAdvisor`**. Nếu không cần custom advisor, có thể dùng user-controlled execution và điều phối `ChatModel` trực tiếp để kiểm soát từng vòng.
+In Spring AI 2.x, `ToolCallingAdvisor` provides extension hooks `doBeforeCall` and `doAfterCall` (plus streaming variants) to observe each iteration. In a custom subclass, `doBeforeCall` can invoke `reserveModelCall()` before each round, and `doAfterCall` can record that round's response token usage. Hooks must match the **exact signatures of your minor version**, and **only one `ToolAdvisor`** may be registered. If you do not want a custom advisor, use user-controlled execution and orchestrate `ChatModel` directly to control each round.
 
-Logic minh họa của orchestrator (pseudocode, không phải Java API đầy đủ):
+Illustrative orchestrator logic (pseudocode, not full Java API):
 
 ```text
 while (true):
@@ -395,21 +395,21 @@ while (true):
     promptWithTools = nextPromptFromHistory()
 ```
 
-Nếu dùng user-controlled loop, ứng dụng phải giữ đúng chuỗi `AssistantMessage` tool-call request và `ToolResponseMessage`, tránh gửi response sai cấu trúc đến model. Với tool có nhiều calls trong một batch, phải validate **tất cả** tên/arguments và lên kế hoạch reserve/execute phù hợp trước khi chạy side effects.
+When using a user-controlled loop, the application must preserve the exact sequence of `AssistantMessage` tool-call requests and `ToolResponseMessage` responses so malformed structures are never sent to the model. When a batch contains multiple calls, validate **all** names/arguments and plan reservations/execution properly before running side effects.
 
-### Reserve trước khác kiểm tra sau
+### Reserving Beforehand Differs From Checking Afterward
 
-Nếu chỉ gọi `usage.getTotalTokens()` sau khi model trả lời rồi kiểm tra vượt budget, chi phí đã xảy ra. Đây là **post-hoc accounting**, hữu ích để báo cáo nhưng **không phải hard cap**. Muốn ngăn vượt trần, trước model call tiếp theo cần ước lượng input (bao gồm history, system prompt, tool definitions và tool responses), dự trữ output allowance và chặn nếu không đủ.
+Merely checking `usage.getTotalTokens()` after the model replies means the cost has already been incurred. That is **post-hoc accounting**—useful for reporting, yet **not a hard cap**. To prevent exceeding the ceiling, estimate input (including history, system prompt, tool definitions, and tool responses) before the next model call, reserve an output allowance, and block if insufficient.
 
-Các model calls đồng thời phải reserve token capacity nguyên tử trước khi gửi. Nếu cả ba cùng thấy “còn 1000 tokens” rồi mỗi call tự sử dụng 800 tokens, budget toàn tenant sẽ bị vượt. Đây là lý do quota phân tán cần cơ chế reservation/settlement, không chỉ đọc một biến số.
+Concurrent model calls must reserve token capacity atomically before sending. If three calls all observe "1,000 tokens remaining" and each spends 800 tokens, the tenant budget gets blown. This is why shared quotas need reservation/settlement rather than reading a plain counter.
 
-## Ngân sách token: giới hạn output khác tổng chi phí
+## Token Budgets: Output Limits Differ From Total Cost
 
-Model xử lý **input tokens** (system/user messages, history, JSON schemas, tool results) và sinh **output tokens**. Ở vòng tool calling, lịch sử gửi lại model thường dài hơn ở mỗi vòng vì nó chứa thêm assistant tool-call request và tool responses. Một chuỗi có 4 lượt model không chỉ nhân 4 lần output; cùng một tool result dài có thể nằm trong input của nhiều lượt tiếp theo.
+Models process **input tokens** (system/user messages, history, JSON schemas, tool results) and generate **output tokens**. In a tool-calling loop, the resent history grows on each round because it adds assistant tool-call requests and tool responses. A 4-round loop does not merely multiply output by 4; the same long tool result can appear in the input of multiple subsequent rounds.
 
-Spring AI có `ChatOptions.maxTokens()` như một tùy chọn chat tương đối phổ biến, thường dùng để giới hạn **số token có thể sinh ở một lần gọi**. Cách mapping thực tế (`max_tokens`, `max_completion_tokens`, giới hạn reasoning tokens...) thay đổi theo provider và model, nên cần kiểm tra adapter cụ thể.
+Spring AI provides `ChatOptions.maxTokens()` as a common chat option, generally used to cap **output tokens generated in a single call**. Exact provider mapping (`max_tokens`, `max_completion_tokens`, reasoning token caps, etc.) varies by provider and model, so verify your specific adapter.
 
-Ví dụ giới hạn response theo model call:
+Example limiting response size per model call:
 
 ```java
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -419,25 +419,25 @@ ChatOptions options = ChatOptions.builder()
         .build();
 
 ChatResponse result = chatClient.prompt()
-        .user("Tra cứu và tóm tắt trạng thái ORD-1042")
+        .user("Look up and summarize status of ORD-1042")
         .tools(allowedTools)
         .options(options)
         .call()
         .chatResponse();
 ```
 
-`maxTokens(600)` **không** bảo đảm toàn lượt chỉ dùng 600 tokens: các model calls sau tool execution cũng có output riêng, trong khi input tokens, tool definitions, history và retries đều tiếp tục tiêu tài nguyên. Với model có reasoning nội bộ, output allowance còn có thể gồm token không xuất hiện trong câu trả lời cuối. Không dùng độ dài String theo ký tự làm số token chính xác.
+`maxTokens(600)` **does not** guarantee the whole turn uses only 600 tokens: post-tool model calls generate their own output, while input tokens, tool definitions, history, and retries all consume resources too. For models with internal reasoning, the output allowance may also cover tokens absent from the final reply. Never use string character length as an exact token count.
 
-### Đọc Usage do provider trả về
+### Reading Provider-Returned `Usage`
 
-Spring AI cung cấp metadata qua `ChatResponse.getMetadata().getUsage()`:
+Spring AI exposes metadata via `ChatResponse.getMetadata().getUsage()`:
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.metadata.Usage;
 
 ChatResponse response = chatClient.prompt()
-        .user("Kiểm tra tồn kho SKU-A")
+        .user("Check inventory for SKU-A")
         .tools(allowedTools)
         .call()
         .chatResponse();
@@ -447,44 +447,44 @@ Usage usage = response == null || response.getMetadata() == null
 
 if (usage != null && usage.getTotalTokens() != null) {
     int totalTokens = usage.getTotalTokens();
-    // Ghi token usage đã lọc vào metrics/billing ledger.
+    // Record sanitized token usage into metrics/billing ledger.
 }
 ```
 
-Đây là kế toán **sau khi hoàn tất**. `getPromptTokens()`, `getCompletionTokens()` và `getTotalTokens()` là các trường phổ biến; mức độ đầy đủ còn phụ thuộc provider, model và streaming mode. Không coi số `null`, `0` mặc định hoặc usage thiếu là số lượng token thực tế bằng 0.
+This is **post-completion** accounting. `getPromptTokens()`, `getCompletionTokens()`, and `getTotalTokens()` are common fields; completeness depends on the provider, model, and streaming mode. Never treat `null`, default `0`, or missing usage as zero actual tokens.
 
-**Khác biệt phiên bản:** tài liệu Spring AI 2.1 nêu `ToolCallingAdvisor` cộng dồn `Usage` qua **tất cả model calls của tool loop** trong final `ChatResponse`, thay vì chỉ thấy usage của lượt cuối như một số phiên bản trước. Khi cộng dồn, `getNativeUsage()` có thể là `null` vì các cấu trúc usage đặc thù provider không thể ghép an toàn. Do đó:
+**Version difference:** Spring AI 2.1 documentation notes that `ToolCallingAdvisor` accumulates `Usage` across **all model calls in the tool loop** into the final `ChatResponse`, rather than showing only the last call's usage as in some earlier versions. When accumulated, `getNativeUsage()` may be `null` because provider-specific structures cannot be safely merged. Therefore:
 
-- Nếu đọc final `ChatResponse` sau vòng 2.1 đã cộng gộp, **không cộng thêm** từng model call usage lần nữa.
-- Nếu instrument ở mỗi iteration, ghi mỗi model call usage **đúng một lần** và tự quản lý tổng trong budget ledger.
-- Không giả định final `Usage` của Spring AI 1.x/2.0.x luôn có cùng ý nghĩa; xác minh version và test một vòng có ít nhất hai model calls.
-- Với streaming, đóng/cancel và final usage event có thể khác nhau theo provider; thiếu số liệu phải được đánh dấu unknown và đối soát với billing khi cần.
+- If reading the final accumulated 2.1 `ChatResponse`, **do not add** individual model call usages on top again.
+- If instrumenting per iteration, record each model call's usage **exactly once** and sum totals in your budget ledger.
+- Do not assume final `Usage` in Spring AI 1.x/2.0.x carries identical semantics; verify your version and test a loop with at least two model calls.
+- With streaming, close/cancel behavior and final usage events vary by provider; mark missing figures as unknown and reconcile against billing when necessary.
 
-### Input estimate và headroom
+### Input Estimation and Headroom
 
-Trước khi gửi model call, ứng dụng có thể dùng tokenizer tương ứng model, API đếm token nếu provider hỗ trợ hoặc một estimator đã hiệu chuẩn. Ước lượng phải tính:
+Before sending a model call, the application can use a model-matching tokenizer, a provider token-counting API if supported, or a calibrated estimator. Estimates must include:
 
-1. System instructions và các developer/application prompts.
-2. User message và conversation history còn giữ.
-3. Tool names, descriptions và JSON Schema được gửi model.
-4. Tool call requests/results ở các vòng trước.
-5. Kết quả RAG, tài liệu và dữ liệu khác được đưa vào prompt.
-6. Token overhead của message formatting, provider wrappers và reasoning/output allowance.
+1. System instructions and developer/application prompts.
+2. User messages and retained conversation history.
+3. Tool names, descriptions, and JSON Schemas sent to the model.
+4. Tool call requests and results from earlier rounds.
+5. RAG results, documents, and other prompt context.
+6. Token overhead from message formatting, provider wrappers, and reasoning/output allowances.
 
-Ước lượng bằng `chars / 4` hoặc một tỷ lệ tương tự chỉ thích hợp cho **sizing thô**; không phải hard cap an toàn cho tiếng Việt, JSON hoặc đa ngôn ngữ. Hãy giữ biên dự phòng và chặn trước khi model call nếu `estimatedInput + reservedOutput > remainingTokenBudget`.
+Rough rules like `chars / 4` are suitable only for **coarse sizing**, not safe hard caps for Vietnamese, JSON, or multilingual text. Keep safety headroom and block before the model call if `estimatedInput + reservedOutput > remainingTokenBudget`.
 
-Nếu prompt vượt giới hạn, các cách giảm chi phí có kiểm soát gồm rút gọn history bằng summary có nguồn gốc, lọc công cụ ít liên quan, giới hạn `topK` của RAG, cắt kết quả tool theo field allowlist, phân trang và chỉ giữ dữ liệu cần thiết. Không xóa ngẫu nhiên tool responses đang ghép với tool calls trong conversation history; nhiều provider yêu cầu cặp message hợp lệ.
+When prompts exceed limits, controlled cost-reduction options include summarizing history with provenance, filtering less relevant tools, capping RAG `topK`, pruning tool outputs via field allowlists, paginating, and keeping only essential data. Never randomly delete tool responses paired with tool calls in conversation history; many providers require valid pairs.
 
-### Reservation và settlement cho token quota
+### Reservation and Settlement for Token Quotas
 
-Một token ledger có thể vận hành theo cơ chế sau:
+A token ledger can operate like this:
 
 ```text
 totalBudget = 6000
 usedActual = 0
 reservedInFlight = 0
 
-Trước mỗi model call:
+Before each model call:
     estimatedInput = estimate(fullPromptAndTools)
     reservedOutput = configuredOutputAllowance
     required = estimatedInput + reservedOutput
@@ -492,56 +492,56 @@ Trước mỗi model call:
         stopBeforeSendingRequest()
     reserveAtomically(required)
 
-Sau mỗi model call:
+After each model call:
     if providerUsageKnown:
         settleReservation(required, providerUsageTotal)
     else:
         markUnknownAndReconcile()
 
-Trước iteration kế tiếp:
+Before next iteration:
     check remaining token budget and deadline again
 ```
 
-Nếu usage thực tế cao hơn reservation, ledger phải phản ánh phần vượt và chặn các calls tiếp theo; không thể thu hồi token đã tính phí. Nếu request timeout sau khi provider nhận request, kết quả usage có thể **không rõ**, vì vậy không nên lập tức hoàn lại toàn bộ reservation rồi gửi yêu cầu mới như thể chưa tốn gì. Có thể giữ phần dự phòng đến khi đối soát hoặc áp dụng chính sách bảo thủ.
+If actual usage exceeds the reservation, the ledger must reflect the overrun and block further calls; billed tokens cannot be reclaimed. If a request times out after reaching the provider, actual usage may be **unknown**, so do not immediately refund the full reservation and send a new request as if nothing was spent. Hold the reserve until reconciliation or apply a conservative policy.
 
-Với nhiều tenant dùng chung tài khoản provider, nên có hai lớp: per-request token budget và per-tenant/provider spend ledger. Reservation cho quota chia sẻ phải là thao tác atomic ở store có tính nhất quán cần thiết; `AtomicLong` trong một instance không bảo vệ nhiều replica.
+When multiple tenants share a provider account, maintain two layers: a per-request token budget and a per-tenant/provider spend ledger. Reservations for shared quotas must be atomic in a store with sufficient consistency; an `AtomicLong` in one instance does not protect multiple replicas.
 
-## Từ token sang chi phí tiền
+## From Tokens to Monetary Cost
 
-Chi phí provider không nhất thiết tỷ lệ tuyến tính với **tổng token**; input/output có đơn giá khác nhau, cached input và các modality có thể được tính riêng. Vì vậy, nếu hệ thống phải đặt **cost budget**, lưu bảng giá theo model, vùng, thời điểm và loại token phù hợp.
+Provider billing is not strictly linear in **total tokens**: input and output have different unit prices, and cached input or other modalities may be billed separately. Therefore, if the system enforces a **cost budget**, store pricing tables by model, region, effective date, and token category.
 
-Với một model giả định có giá **0,002 USD/1.000 input tokens** và **0,006 USD/1.000 output tokens**, bốn model calls dùng tổng 8.000 input và 2.000 output sẽ có chi phí tham khảo:
+For a hypothetical model priced at **0.002 USD per 1,000 input tokens** and **0.006 USD per 1,000 output tokens**, four model calls consuming 8,000 input and 2,000 output tokens in total have an illustrative cost of:
 
 ```text
-Input:  8.000 / 1.000 × 0,002 USD = 0,016 USD
-Output: 2.000 / 1.000 × 0,006 USD = 0,012 USD
-Tổng:                              0,028 USD
+Input:  8,000 / 1,000 × 0.002 USD = 0.016 USD
+Output: 2,000 / 1,000 × 0.006 USD = 0.012 USD
+Total:                              0.028 USD
 ```
 
-Các đơn giá này chỉ để minh họa phép tính, **không phản ánh bảng giá hiện hành của bất kỳ provider nào**. Không tính giá từ số token của câu trả lời cuối nếu model còn sinh reasoning tokens hoặc dùng cache. Với provider trả chi tiết cache tokens, phải đọc usage metadata tương ứng và chính sách giá thực tế, thay vì lấy `getTotalTokens()` nhân với một đơn giá duy nhất.
+These prices merely illustrate the arithmetic and **do not reflect current pricing from any provider**. Never compute cost solely from final-answer tokens if the model also generates reasoning tokens or uses caching. When providers report cached token breakdowns, read the corresponding usage metadata and actual pricing tiers instead of multiplying `getTotalTokens()` by a flat rate.
 
-Ngoài model token cost, phải đo phí tìm kiếm/vector database, MCP/partner API, storage và nhân công approval/reconciliation nếu đó là phần đáng kể của nghiệp vụ. Một tool rẻ về token có thể phát sinh phí dịch vụ ngoài cao; action budget và monetary budget vì thế là hai lớp khác nhau.
+Beyond model token costs, measure search/vector-database fees, MCP/partner API charges, storage, and human approval/reconciliation effort when significant to the business. A token-cheap tool can incur steep external API fees; action budgets and monetary budgets are therefore separate layers.
 
-## Ngân sách thời gian: deadline toàn lượt và timeout từng chặng
+## Time Budgets: Turn-Wide Deadlines and Per-Hop Timeouts
 
-Một request HTTP có ngân sách 12 giây không có nghĩa được đặt timeout **12 giây cho model + 12 giây cho mỗi tool + 12 giây cho retry**. Nếu nối tiếp như vậy, độ trễ có thể vượt xa 12 giây.
+An HTTP request with a 12-second budget must not configure **12 seconds for the model + 12 seconds per tool + 12 seconds per retry**. Chained sequentially, latency can far exceed 12 seconds.
 
-Hãy xác định deadline toàn lượt trước, rồi phân bổ phần thời gian còn lại theo từng chặng:
+Establish the end-to-end deadline first, then allocate remaining time across hops:
 
-| Chặng | Timeout tối đa minh họa | Vai trò |
+| Stage | Illustrative max timeout | Role |
 | --- | ---: | --- |
-| Xác thực, đọc policy, xây prompt | 0,5 s | Cần hoàn tất trước model. |
-| Model call đầu | 4,0 s | Định tuyến hoặc trả lời. |
-| Tool HTTP đọc dữ liệu | 2,0 s | Không giữ request quá lâu trên dịch vụ ngoài. |
-| Model call sau tool | 3,0 s | Tạo final answer. |
-| Headroom, truyền dữ liệu và xử lý lỗi | 2,5 s | Dự phòng biến động, cleanup, serialization. |
-| **Tổng** | **12,0 s** | Giới hạn tổng đầu-cuối. |
+| Auth, policy check, prompt build | 0.5 s | Must finish before model. |
+| First model call | 4.0 s | Routing or direct answer. |
+| HTTP data-read tool | 2.0 s | Prevent holding requests too long on external services. |
+| Post-tool model call | 3.0 s | Generate final answer. |
+| Headroom, transport, and error handling | 2.5 s | Buffer for variance, cleanup, serialization. |
+| **Total** | **12.0 s** | End-to-end cap. |
 
-Đây là một **phương án phân bổ giả định**, không phải số timeout của Spring AI. Với workload có model lớn, tool nhiều nguồn hoặc streaming, hãy đo P50/P95/P99 thực tế rồi điều chỉnh. Headroom nên đủ cho các chặng không dự đoán trước, thay vì dùng hết toàn bộ thời gian cho lần gọi model đầu.
+This is a **hypothetical allocation plan**, not Spring AI default timeouts. For workloads with large models, multi-source tools, or streaming, measure real P50/P95/P99 latency and tune accordingly. Headroom should cover unpredictable stages rather than letting the first model call spend the entire budget.
 
-### Dùng đồng hồ monotonic thay vì wall-clock
+### Use a Monotonic Clock Instead of Wall-Clock Time
 
-`System.nanoTime()` đo **thời gian trôi qua** và không bị ảnh hưởng bởi điều chỉnh NTP/wall clock. Đối với code trong một process, `RequestBudget` đã tính `remainingNanos()` theo cách này. Ở mỗi chặng:
+`System.nanoTime()` measures **elapsed time** unaffected by NTP or wall-clock jumps. Within a single process, `RequestBudget` calculates `remainingNanos()` this way. At each hop:
 
 ```java
 long remainingMillis = Duration.ofNanos(budget.remainingNanos()).toMillis();
@@ -553,23 +553,23 @@ if (remainingMillis < 200) {
 long operationTimeoutMillis = Math.min(2000, remainingMillis - 150);
 ```
 
-Ví dụ chừa 150 ms cho response/cleanup. Không dùng giá trị âm hoặc bằng 0 làm timeout vì nhiều API coi 0 là “không giới hạn”. Trong cấu hình HTTP client cần clamp về khoảng hợp lệ của SDK và cộng thêm buffer phù hợp cho kết nối/serialization.
+For example, leave 150 ms for response/cleanup. Never pass negative or zero values as timeouts since many APIs interpret 0 as "unlimited". Clamp HTTP client timeouts to valid SDK bounds and reserve buffer for connection/serialization overhead.
 
-Với workflow có thể sống sau restart, không thể lưu `System.nanoTime()` vào database để worker khác dùng lại: giá trị đó chỉ có nghĩa trong process hiện tại. Hãy lưu `deadlineAt` là **thời điểm tuyệt đối UTC** trong workflow ledger, khi worker nhận việc thì tính ngân sách còn lại từ đồng hồ hệ thống và thêm cơ chế chống clock skew phù hợp. Dùng monotonic time cho timeout khi worker đang thực thi.
+For workflows surviving restarts, never persist `System.nanoTime()` to a database for another worker: that value is meaningful only inside the originating process. Persist `deadlineAt` as an **absolute UTC timestamp** in the workflow ledger; when a worker picks up the job, compute remaining budget from the system clock with clock-skew safeguards, then use monotonic time during active worker execution.
 
-### Timeout ở nhiều tầng
+### Multi-Layer Timeouts
 
-| Tầng | Vì sao cần timeout | Cảnh báo |
+| Layer | Why a timeout is needed | Warning |
 | --- | --- | --- |
-| HTTP endpoint/gateway | Không giữ connection quá lâu | Timeout của proxy không tự dừng tool ở backend. |
-| Model provider SDK | Giới hạn kết nối/đọc dữ liệu model | Client timeout không bảo đảm model chưa tiêu token. |
-| Tool callback | Chặn công việc mới khi hết deadline | Không thay thế timeout của HTTP/DB/SDK bên trong. |
-| `RestClient`/`WebClient` | Ngăn phụ thuộc ngoài treo vô hạn | Tách connect timeout và response/read timeout. |
-| DB query | Ngăn truy vấn quá lâu | Có thể dùng statement timeout hoặc query timeout. |
-| Retry | Chỉ thử khi còn thời gian | Retry + backoff phải nằm trong tổng deadline. |
-| Workflow worker | Dừng/hoãn trước side effect mới | Lease và idempotency cần được xử lý độc lập. |
+| HTTP endpoint/gateway | Avoid holding connections too long | Proxy timeouts do not stop backend tools automatically. |
+| Model provider SDK | Cap model connect/read wait | Client timeout does not guarantee the model spent zero tokens. |
+| Tool callback | Stop starting new work once deadline expires | Does not replace inner HTTP/DB/SDK timeouts. |
+| `RestClient`/`WebClient` | Prevent hung external dependencies | Separate connect timeout from response/read timeout. |
+| DB query | Prevent runaway queries | Use statement timeouts or query timeouts. |
+| Retries | Retry only while time remains | Retries + backoff must fit inside the overall deadline. |
+| Workflow worker | Stop/defer before new side effects | Handle leases and idempotency independently. |
 
-Với `RestClient` trong Spring Boot, thường nên inject auto-configured `RestClient.Builder` để giữ observability và cấu hình request factory/timeout của integration. Ví dụ dùng một request factory độc lập:
+With `RestClient` in Spring Boot, generally inject the auto-configured `RestClient.Builder` to preserve observability and integration factory/timeout settings. Example configuring an independent request factory:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -593,23 +593,23 @@ class PartnerClientConfig {
 }
 ```
 
-Ví dụ sử dụng host giả và timeout cố định; trong production nên cấu hình từ properties và phù hợp deadline còn lại. `ReadTimeout` của một HTTP client không nhất thiết bao phủ toàn bộ thời gian model-tool loop. Với client hỗ trợ per-request timeout/deadline, truyền thời gian còn lại của lượt vào lớp gateway; với client không hỗ trợ, cần profile timeout đủ nhỏ và dừng trước khi gọi nếu không còn headroom.
+This example uses a placeholder host and fixed timeouts; in production, configure from properties and align with remaining deadlines. An HTTP client's `ReadTimeout` does not necessarily cover the full model–tool loop duration. For clients supporting per-request timeouts/deadlines, pass the turn's remaining time into the gateway layer; for clients without it, keep profile timeouts tight and abort before calling if headroom is exhausted.
 
-**Không coi `CompletableFuture.orTimeout(...)`, Reactor `.timeout(...)` hoặc HTTP client abort là rollback nghiệp vụ.** Chúng có thể làm caller dừng chờ nhưng callback hoặc API bên ngoài đã thực hiện side effect. Với payment/email/order update, phải có idempotency key, trạng thái operation và reconciliation khi kết quả không rõ.
+**Never treat `CompletableFuture.orTimeout(...)`, Reactor `.timeout(...)`, or an HTTP client abort as a business rollback.** They may stop the caller from waiting while the callback or external API already executed the side effect. For payments, emails, or order updates, enforce idempotency keys, operation state tracking, and reconciliation when outcomes are uncertain.
 
-### Retry phải “ăn” ngân sách chung
+### Retries Must Consume the Shared Budget
 
-Giả sử còn 1,2 giây trước deadline; HTTP tool bị 503 và retry policy đang chờ backoff 2 giây. Không lên lịch retry trong lượt hiện tại, vì chắc chắn không còn đủ thời gian để hoàn tất. Công thức kiểm tra:
+Suppose 1.2 seconds remain before the deadline; an HTTP tool receives 503 and the retry policy waits 2 seconds of backoff. Do not schedule a retry in the current turn, since it certainly cannot finish in time. Check formula:
 
 ```text
 remainingTime >= nextBackoff + estimatedNextAttemptTimeout + responseHeadroom
 ```
 
-Ngoài deadline, kiểm tra cả `remainingToolCalls`, `remainingActionUnits`, rate limit và quota provider trước khi retry. Một attempt thứ hai là **một outbound call mới**, ngay cả khi nó thuộc cùng tool invocation logic. Tách `ToolCallback` invocation count khỏi HTTP retry attempts count để không bỏ sót chi phí ở tầng gateway.
+Alongside the deadline, check `remainingToolCalls`, `remainingActionUnits`, rate limits, and provider quotas before retrying. A second attempt is **a new outbound call**, even if it belongs to the same logical tool invocation. Track `ToolCallback` invocation counts separately from HTTP retry attempt counts so gateway costs are never overlooked.
 
-## Giới hạn concurrency và áp lực từ nhiều request
+## Concurrency Limits and Multi-Request Pressure
 
-Một request có ngân sách hợp lệ vẫn có thể gây quá tải khi hàng trăm người cùng gọi tool. Do đó cần giới hạn **in-flight model calls**, **in-flight tool calls** và kết nối đến từng phụ thuộc ngoài, song song với budget per-request.
+Even requests obeying per-request budgets can overload the system when hundreds of users invoke tools simultaneously. Therefore, enforce limits on **in-flight model calls**, **in-flight tool calls**, and connections to each external dependency alongside per-request budgets.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -632,24 +632,24 @@ public final class ToolConcurrencyLimiter {
 }
 ```
 
-Đoạn code dùng **8 permits trong một JVM** để minh họa bulkhead không chờ. Ứng dụng production cần chọn cách xử lý khi hết permits: trả `429/503`, xếp hàng có thời hạn hoặc shed load theo ưu tiên. Với nhiều instance, `Semaphore` cục bộ không tạo concurrency cap toàn tenant; cần kết hợp global quota/rate limiter hoặc quy hoạch tổng connection pools.
+This snippet uses **8 permits within one JVM** to illustrate a fail-fast bulkhead. Production applications must choose how to handle exhaustion: return `429/503`, queue with a deadline, or shed load by priority. Across multiple instances, a local `Semaphore` does not create a tenant-wide concurrency cap; combine with global quotas/rate limiters or size aggregate connection pools accordingly.
 
-Nếu tool có thể chạy song song, kiểm tra quota trước khi submit, không để mọi task cùng đọc một counter rồi tự kết luận còn quota. Khi model yêu cầu 10 tool calls trong một phản hồi mà budget chỉ cho phép 3, có thể **từ chối batch từ đầu** để không chạy nửa chừng nếu nghiệp vụ yêu cầu tính nguyên tử về mặt hành vi. Với tool độc lập chỉ đọc, có thể thực thi một tập được cho phép và báo rõ phần còn lại bị bỏ qua; không trình bày dữ liệu thiếu như kết quả đầy đủ.
+When tools can run concurrently, check quotas before submitting rather than letting every task read a counter and assume quota remains. When the model requests 10 tool calls in one response yet the budget permits only 3, you may **reject the batch upfront** to avoid half-executing when business rules require behavioral atomicity. For independent read-only tools, you may run the permitted subset and clearly report what was skipped—never present partial data as complete.
 
-Concurrency limiter khác rate limiter: rate limiter giới hạn số yêu cầu trong cửa sổ thời gian, bulkhead giới hạn số việc đang chạy đồng thời, còn budget giới hạn mức tiêu thụ của một request/workflow. Cả ba có thể cần thiết với MCP/HTTP/DB và model provider.
+A concurrency limiter differs from a rate limiter: rate limiters cap requests per time window, bulkheads cap simultaneously running work, and budgets cap total consumption of one request/workflow. All three may be needed across MCP/HTTP/DB and model providers.
 
-## Ngân sách side effect phải gắn với operation ledger
+## Side-Effect Budgets Must Bind to an Operation Ledger
 
-Tool `refund_request`, `orders_cancel_request` hoặc `send_notification` không nên dựa vào counter trong memory như cơ chế bảo vệ duy nhất. Khi JVM restart, counter mất đi, nhưng payment/email đã được gửi. Một workflow bền vững cần lưu:
+Tools like `refund_request`, `orders_cancel_request`, or `send_notification` must not rely on in-memory counters as their sole protection. On JVM restart, in-memory counters vanish while the payment or email already went out. Durable workflows must store:
 
-- `workflowId` và `operationId` do ứng dụng tạo.
-- `idempotencyKey` ổn định cho một hành động logic.
-- Số action được chấp nhận, đang chạy, hoàn tất hoặc chưa rõ kết quả.
-- Hạn mức retry và `nextAttemptAt` của từng step.
-- External reference và trạng thái đối soát từ hệ thống đích.
-- Deadline/expiration của workflow và quyền/approval liên quan.
+- Application-generated `workflowId` and `operationId`.
+- A stable `idempotencyKey` per logical action.
+- Counts of accepted, running, completed, or unknown-outcome actions.
+- Retry limits and `nextAttemptAt` per step.
+- External references and reconciliation state from the target system.
+- Workflow deadline/expiration and related permissions/approvals.
 
-Ví dụ transaction database ở tầng nghiệp vụ:
+Business-layer database transaction example:
 
 ```sql
 UPDATE workflow_budget
@@ -660,74 +660,74 @@ WHERE workflow_id = :workflowId
   AND version = :expectedVersion;
 ```
 
-Chỉ khi update ảnh hưởng đúng một row mới được tạo operation mới. **Nhưng update quota và tạo operation phải nằm trong cùng transaction** để tránh trường hợp đã trừ quota nhưng không có record hành động, hoặc có record hành động nhưng quota chưa được reserve. Với operation trùng `idempotencyKey`, transaction phải trả về operation đã tồn tại thay vì tăng budget hai lần.
+Create a new operation only when the update modifies exactly one row. **Moreover, updating the quota and inserting the operation record must occur in the same transaction** to prevent deducting quota without recording the action or recording the action without reserving quota. For a duplicate `idempotencyKey`, the transaction must return the existing operation rather than charging the budget twice.
 
-Đừng xóa số lần đã dùng chỉ vì HTTP timeout. Có thể tool đã hoàn tất side effect ở remote service nhưng response bị mất; workflow phải đánh dấu `UNKNOWN_OUTCOME` và đối soát trước khi quyết định retry. Nếu budget bị cạn sau khi một số step thành công, trả trạng thái **partial/pending** có dẫn chiếu operation IDs thay vì phát lại toàn bộ chuỗi.
+Never refund attempt counts just because of an HTTP timeout. The tool may have completed its side effect on the remote service while the response was lost; mark the workflow `UNKNOWN_OUTCOME` and reconcile before deciding whether to retry. If budget runs out after some steps succeeded, return a **partial/pending** status referencing operation IDs rather than replaying the whole chain.
 
-### Budget theo tenant không được phụ thuộc vào ToolContext do mô hình chọn
+### Tenant Budgets Must Never Depend on Model-Chosen `ToolContext`
 
-`tenantId` và `subjectId` phải đến từ principal đã xác thực. Ứng dụng dùng chúng để tạo khóa quota, nhưng không để model sinh tenant hoặc giá trị quota qua arguments. `ToolContext` có thể chuyển dữ liệu không dành cho model đến local tools, nhưng khi tích hợp MCP, converter mặc định có thể chuyển một số mục context sang metadata `_meta` gửi tới server từ xa. Vì vậy, không đặt secret, số dư tài khoản, token ủy quyền hoặc nguyên trạng đối tượng `RequestBudget` vào `ToolContext` rồi cho rằng chúng không bao giờ rời JVM.
+`tenantId` and `subjectId` must come from the authenticated principal. The application uses them to build quota keys, never letting the model supply tenant or quota values via arguments. `ToolContext` passes non-model data to local tools, yet when integrating MCP, default converters may forward certain context entries into `_meta` sent to remote servers. Therefore, never place secrets, account balances, authorization tokens, or raw `RequestBudget` instances into `ToolContext` assuming they never leave the JVM.
 
-Trong ví dụ wrapper ở trên, `RequestBudget` được giữ trong closure của callback theo request. Nếu cần chia sẻ state giữa nhiều thành phần, có thể chỉ truyền một `requestId` mờ (opaque) và tra state trong service/server-side store có phân quyền; không biến `requestId` thành bearer credential. Với workflow chạy qua queue, dùng `workflowId` và quota ledger bền vững, không truyền Java object từ thread-local.
+In the wrapper example earlier, `RequestBudget` stays inside the per-request callback closure. If state must be shared across components, pass only an opaque `requestId` and look up state in an access-controlled server-side store—never turn `requestId` into a bearer credential. For queue-backed workflows, use `workflowId` and a durable quota ledger rather than passing Java objects from thread-locals.
 
-## Provider rate limit và quota ứng dụng là hai chuyện khác nhau
+## Provider Rate Limits and Application Quotas Are Different Things
 
-Nhà cung cấp mô hình có thể giới hạn requests/minute, tokens/minute hoặc concurrency theo API key/project. Spring AI có `RateLimit` metadata từ `ChatResponse` khi provider hỗ trợ, ví dụ `getRequestsRemaining()`, `getTokensRemaining()` và khoảng thời gian reset.
+Model providers may enforce requests/minute, tokens/minute, or concurrency limits per API key/project. Spring AI exposes `RateLimit` metadata from `ChatResponse` when supported by the provider, such as `getRequestsRemaining()`, `getTokensRemaining()`, and reset intervals.
 
-Không nhầm các con số này với **budget của sản phẩm**:
+Do not confuse these numbers with **product budgets**:
 
 | Provider quota | Application budget |
 | --- | --- |
-| Có thể chia sẻ bởi nhiều ứng dụng hoặc tenant dùng cùng key | Được xác định theo role, user, tenant, workflow và mục tiêu chi phí. |
-| Có thể reset theo phút hoặc khung tính phí của provider | Có thể reset theo request, ngày, tháng hoặc vòng đời workflow. |
-| Provider trả 429 khi vượt hạn | Ứng dụng có thể chặn trước để đảm bảo fairness và không tạo quá tải. |
-| Thông tin trong response không phải lúc nào cũng đầy đủ | Ứng dụng phải tự quản lý trạng thái quota chính thức. |
+| May be shared across multiple apps or tenants using the same key | Defined by role, user, tenant, workflow, and cost targets. |
+| May reset per minute or provider billing window | May reset per request, day, month, or workflow lifecycle. |
+| Provider returns 429 when exceeded | Application may block early to preserve fairness and prevent overload. |
+| Response metadata is not always complete | Application must maintain its own authoritative quota state. |
 
-Khi bị 429, đọc `Retry-After` hoặc rate-limit reset khi có, song vẫn phải kiểm tra **deadline và số attempts còn lại** trước khi chờ và retry. Nếu thời gian chờ dài hơn budget hiện tại, dừng turn hoặc chuyển sang workflow bất đồng bộ. Không retry không giới hạn để “chờ đến khi provider phục hồi”.
+On a 429, read `Retry-After` or rate-limit reset headers if available, yet still verify **remaining deadline and attempt budget** before waiting and retrying. If the wait exceeds the current budget, terminate the turn or transition to an asynchronous workflow. Never retry indefinitely "waiting for the provider to recover".
 
-Chú ý một số implementation Spring AI trả `EmptyRateLimit` khi provider không hỗ trợ metadata; các accessor có thể là 0 mặc dù không có dữ liệu. Hãy phân biệt **không có thông tin** với quota thực sự còn 0, tránh tự động đóng toàn hệ thống do diễn giải sai.
+Note that some Spring AI implementations return `EmptyRateLimit` when the provider does not supply metadata; accessors may return 0 despite having no data. Distinguish **no information available** from a genuine remaining quota of 0 so you do not shut down the whole system by misinterpretation.
 
-## Chiến lược giảm chi phí mà không làm sai nghiệp vụ
+## Cost-Reduction Strategies Without Breaking Business Correctness
 
-Budget không chỉ là công tắc dừng. Trong vùng soft threshold, ứng dụng có thể thay đổi cách làm **trước khi** chạm trần:
+A budget is not only a kill switch. Within the soft threshold zone, the application can adapt **before** hitting the ceiling:
 
-| Biện pháp | Tác động kỳ vọng | Rủi ro cần kiểm soát |
+| Measure | Expected impact | Risks to control |
 | --- | --- | --- |
-| Chỉ công bố tool cần thiết theo intent/role | Giảm token tool schema và chọn nhầm công cụ | Không ẩn tool thực sự cần cho tác vụ. |
-| Tóm tắt conversation history | Giảm input tokens ở các vòng tiếp | Không làm mất ràng buộc quyền, tham số hoặc tool-call pairing. |
-| Giới hạn tool result DTO | Giảm token gửi lại model | Giữ đủ trường để model trả lời đúng. |
-| Cache kết quả chỉ đọc có TTL | Giảm HTTP calls, độ trễ, chi phí | Tenant-aware key, freshness và invalidation. |
-| Phân trang và `topK` hợp lý | Tránh một truy vấn trả dữ liệu khổng lồ | Kiểm tra completeness khi user yêu cầu toàn bộ. |
-| Chọn model rẻ/nhanh cho bước định tuyến | Giảm cost trước tool call | Cần đo sai số routing và quality regression. |
-| `returnDirect` cho tool phù hợp | Bớt một model round-trip | Chỉ dùng khi tool output đã là final answer an toàn. |
-| Dừng khi đủ thông tin | Tránh model/tool iterations vô ích | Không bỏ qua kiểm tra bắt buộc hoặc approval. |
+| Expose only tools needed for intent/role | Cuts tool schema tokens and mis-selections | Never hide a tool actually required for the task. |
+| Summarize conversation history | Reduces input tokens in later rounds | Never drop permission constraints, parameters, or tool-call pairing. |
+| Trim tool result DTOs | Reduces tokens fed back to the model | Keep enough fields for accurate answers. |
+| Cache read-only results with TTL | Cuts HTTP calls, latency, and cost | Tenant-aware keys, freshness, and invalidation. |
+| Pagination and sensible `topK` | Avoids single queries returning huge payloads | Verify completeness when users ask for everything. |
+| Use cheaper/faster model for routing | Reduces pre-tool-call cost | Measure routing error and quality regressions. |
+| `returnDirect` for suitable tools | Saves one model round-trip | Use only when tool output is already a safe final answer. |
+| Stop once enough info is gathered | Avoids wasted model/tool iterations | Never skip mandatory checks or approvals. |
 
-`returnDirect=true` trong metadata tool có thể làm `ToolCallingAdvisor` trả thẳng output của tool mà không gọi model lần nữa khi điều kiện áp dụng được đáp ứng. Tuy nhiên, nếu một phản hồi model chứa **nhiều tool calls**, return-direct chỉ phát huy khi mọi call tương ứng đều có `returnDirect=true`. Không dùng `returnDirect` cho dữ liệu thô chứa PII, secret hoặc nội dung cần hậu xử lý/kiểm tra quyền.
+`returnDirect=true` in tool metadata lets `ToolCallingAdvisor` return the tool output directly without calling the model again when applicability rules are met. However, if a model response contains **multiple tool calls**, return-direct applies only when every corresponding call has `returnDirect=true`. Never use `returnDirect` for raw data containing PII, secrets, or content requiring post-processing or permission checks.
 
-Cache là tối ưu hóa cho **tool đọc**. Không cache “thành công” của một hành động ghi rồi phát lại như side effect mới; dùng idempotency ledger cho điều đó. Cache của dữ liệu tenant A không được phục vụ tenant B, và TTL không thay thế freshness requirement của yêu cầu “ngay lúc này”.
+Caching is an optimization for **read tools**. Never cache "success" of a write action and replay it as a new side effect; use an idempotency ledger for that. Tenant A's cached data must never serve tenant B, and TTLs never replace real-time freshness requirements for "right now" queries.
 
-## Quan sát mức tiêu thụ theo từng chặng
+## Observing Consumption Across Every Stage
 
-Để biết budget nào bị tiêu thụ, cần đo được model, tool, HTTP và orchestration trong cùng trace. Spring AI phát Micrometer observations cho `ChatClient`, `ChatModel` và tool execution. Một số metric/attribute hữu ích:
+To see where budgets are spent, measure model, tool, HTTP, and orchestration inside the same trace. Spring AI emits Micrometer observations for `ChatClient`, `ChatModel`, and tool execution. Useful metrics/attributes include:
 
-| Nhóm | Metric/field có thể dùng | Ý nghĩa |
+| Group | Usable metric/field | Meaning |
 | --- | --- | --- |
-| ChatClient | `spring.ai.chat.client` | Thời gian đầu-cuối của `.call()`/`.stream()`. |
-| ChatModel | `gen_ai.client.operation` | Độ trễ từng lượt model, provider/model. |
-| Token | `gen_ai.client.token.usage` | Input/output/total token usage khi provider trả dữ liệu. |
-| Tool | `spring.ai.tool` | Thời gian và tên công cụ được thực thi. |
-| Application | `budget.remaining_ms`, `budget.action_units_used`, `budget.exceeded` | Các số đo tự bổ sung trong application code. |
-| Dependency | HTTP client/server spans, timeout, retry attempts | Thời gian bị tiêu thụ ở service ngoài. |
+| ChatClient | `spring.ai.chat.client` | End-to-end duration of `.call()`/`.stream()`. |
+| ChatModel | `gen_ai.client.operation` | Latency per model round, provider/model. |
+| Tokens | `gen_ai.client.token.usage` | Input/output/total token usage when reported by provider. |
+| Tool | `spring.ai.tool` | Execution time and name of executed tool. |
+| Application | `budget.remaining_ms`, `budget.action_units_used`, `budget.exceeded` | Custom measurements added in application code. |
+| Dependency | HTTP client/server spans, timeouts, retry attempts | Time consumed in external services. |
 
-Các tên ở bảng là tên observation/metric khái niệm; tên xuất trong Prometheus có thể được chuyển đổi, chẳng hạn `gen_ai_client_token_usage_total`. Các trường `budget.*` là **do ứng dụng tạo**, không phải metric chuẩn có sẵn của Spring AI.
+Table names represent conceptual observation/metric names; exported Prometheus names may be normalized, such as `gen_ai_client_token_usage_total`. The `budget.*` fields are **application-defined**, not built-in Spring AI meters.
 
-Metric tags nên có cardinality thấp: `budgetType=time|token|action|model_call`, `toolName` ổn định, `outcome=allowed|denied|exceeded`, `modelTier` và `dependency`. Không dùng `traceId`, `requestId`, `userId`, `tenantId`, raw tool arguments hoặc prompt làm low-cardinality tags. Dùng trace/audit được bảo vệ khi cần tìm một request cụ thể.
+Keep metric tags low-cardinality: `budgetType=time|token|action|model_call`, stable `toolName`, `outcome=allowed|denied|exceeded`, `modelTier`, and `dependency`. Never use `traceId`, `requestId`, `userId`, `tenantId`, raw tool arguments, or prompts as metric tags. Use access-controlled traces/audits when investigating a specific request.
 
-Ngoài số request vượt limit, cần theo dõi **mức sử dụng trước khi dừng**: thường xuyên dùng 95% ngân sách token có thể cho thấy context/tool result quá dài; thường xuyên hết deadline vì HTTP tool cho thấy cần tối ưu dependency, chứ không phải tăng `maxTokens`.
+Beyond limit-exceeded counts, track **utilization before stopping**: routinely hitting 95% of the token budget suggests oversized context/tool results; routinely hitting deadlines on HTTP tools points to optimizing dependencies rather than raising `maxTokens`.
 
-### Trả kết quả rõ ràng khi dừng
+### Returning a Clear Status When Stopped
 
-Khi đã chạm hard limit, API cần trả một trạng thái có thể xử lý:
+Once a hard limit is hit, the API should return an actionable state:
 
 ```json
 {
@@ -740,38 +740,38 @@ Khi đã chạm hard limit, API cần trả một trạng thái có thể xử l
 }
 ```
 
-Đây là payload **của ứng dụng**, không phải kiểu response mặc định từ Spring AI. Nếu chưa lưu workflow bền vững, không tự khẳng định bước đã hoàn tất dựa vào lời model. Với workflow đang chạy có side effect, `retryable=false` có thể chỉ có nghĩa không nên retry **toàn bộ yêu cầu y nguyên**, chứ không có nghĩa không thể resume từ trạng thái đã lưu.
+This is an **application payload**, not a default Spring AI response type. Without durable workflow persistence, never claim steps completed based purely on model text. For in-flight workflows with side effects, `retryable=false` may simply mean do not blindly replay **the exact full request**, not that it cannot resume from saved state.
 
-Không lộ nội dung prompt, tool arguments chứa PII, API key hoặc thông tin quota nội bộ nhạy cảm trong thông điệp lỗi gửi model/người dùng. Một error code ngắn cho biết trần nào đã chạm sẽ hữu ích hơn stack trace dài.
+Never expose prompt text, PII-laden tool arguments, API keys, or sensitive internal quota details in error messages sent to the model or user. A concise error code naming which cap was reached is far better than a long stack trace.
 
-## Kiểm thử giới hạn bằng fake model và fake tools
+## Testing Limits With Fake Models and Fake Tools
 
-Các bài test budget nên chạy được **không cần model/provider thật** để tránh chi phí và tính không xác định. Dùng fake `ChatModel` có chuỗi phản hồi tool calls cố định, fake `ToolCallback` đếm execution, fake `RestClient`/HTTP server và dữ liệu side effect ghi vào bộ nhớ riêng của test.
+Budget tests should run **without a live model/provider** to avoid cost and non-determinism. Use a fake `ChatModel` returning scripted tool-call sequences, fake `ToolCallback` counters, a fake `RestClient`/HTTP server, and in-memory side-effect records scoped to each test.
 
-| Test case | Cấu hình/điều kiện | Kết quả mong đợi |
+| Test case | Configuration/condition | Expected result |
 | --- | --- | --- |
-| `T01` | Turn có 2 calls, limit tổng 2 | Cả 2 có thể chạy; call thứ 3 bị từ chối. |
-| `T02` | Per-tool limit `orders_find=1`, model gọi lại cùng tool | Chỉ call đầu được chạy, call thứ hai bị chặn. |
-| `T03` | Global 5, per-tool 3, tool A gọi 4 lần | Dừng tại per-tool trước khi chạm global. |
-| `T04` | `THROW`, batch 3 calls, call thứ 3 vượt hạn | Có finish reason đặc biệt và partial results của calls đã hoàn tất. |
-| `T05` | `RETURN_ERROR_RESPONSE`, tool vượt limit | Tool không thực thi; model thấy error response, các vòng sau vẫn có thể tiêu token. |
-| `T06` | Model không gọi tool, chỉ trả lời | Tool count = 0; vẫn có 1 model call và token usage. |
-| `T07` | Model lặp request tool vô hạn | `maxModelCalls`/tool cap dừng trong ngân sách, không treo. |
-| `T08` | Parallel calls cùng dùng một request budget | Tổng CAS reservation không vượt max action units. |
-| `T09` | Tool trả 503 rồi retry HTTP 3 lần | 1 callback invocation nhưng 3 outbound attempts, đều được đo. |
-| `T10` | Trước model call còn quá ít tokens | Không gửi thêm request model; trả kết quả budget exhausted. |
-| `T11` | Usage provider không có hoặc timeout | Đánh dấu `unknown`, không ghi usage = 0 và không giải phóng reservation bừa bãi. |
-| `T12` | Final `Usage` cộng dồn trong Spring AI 2.1 | Không double count khi tổng hợp metrics/billing. |
-| `T13` | Deadline hết giữa HTTP tool | Caller dừng phù hợp, không tự khẳng định side effect chưa xảy ra. |
-| `T14` | Tool write thành công trước khi hết budget | Resume/retry không tạo operation thứ hai nhờ idempotency. |
-| `T15` | Hai request/tenant cùng chạy | Counter request độc lập; quota tenant dùng store nguyên tử. |
-| `T16` | Application restart giữa workflow | Quota/operation ledger bền vững; không reset số hành động đã dùng. |
-| `T17` | Local/MCP tool mới không có policy weight | Fail closed; không được mặc định không giới hạn. |
-| `T18` | Role không có quyền nhưng budget còn đầy | Không expose/execute tool đặc quyền. |
-| `T19` | Tool result 2 MB dù còn tool-call budget | Kích thước response bị giới hạn/lọc trước khi gửi model. |
-| `T20` | Partial tool-call arguments trong streaming | Không đếm partial chunks thành nhiều callback invocations. |
+| `T01` | Turn with 2 calls, total limit 2 | Both run; a 3rd call is rejected. |
+| `T02` | Per-tool limit `orders_find=1`, model repeats same tool | Only the 1st call runs; 2nd is blocked. |
+| `T03` | Global 5, per-tool 3, tool A called 4 times | Stops at per-tool limit before hitting global. |
+| `T04` | `THROW`, batch of 3 calls, 3rd exceeds limit | Dedicated finish reason and partial results from completed calls. |
+| `T05` | `RETURN_ERROR_RESPONSE`, tool over limit | Tool skipped; model sees error response, later rounds may still spend tokens. |
+| `T06` | Model calls no tools, answers directly | Tool count = 0; still incurs 1 model call and token usage. |
+| `T07` | Model loops tool requests infinitely | `maxModelCalls`/tool cap stops within budget without hanging. |
+| `T08` | Parallel calls sharing one request budget | Total CAS reservations never exceed max action units. |
+| `T09` | Tool gets 503 then retries HTTP 3 times | 1 callback invocation but 3 outbound attempts, both tracked. |
+| `T10` | Too few tokens remain before model call | No further model request sent; returns budget-exhausted outcome. |
+| `T11` | Missing provider usage or timeout | Marked `unknown`; never logged as 0 or recklessly refunded. |
+| `T12` | Final `Usage` accumulated in Spring AI 2.1 | No double-counting when aggregating metrics/billing. |
+| `T13` | Deadline expires mid-HTTP tool | Caller stops properly without claiming side effect never happened. |
+| `T14` | Write tool succeeds before budget exhaustion | Resume/retry does not create a second operation due to idempotency. |
+| `T15` | Two concurrent requests/tenants | Request counters stay isolated; tenant quotas use an atomic store. |
+| `T16` | Application restarts mid-workflow | Durable quota/operation ledger; spent action counts do not reset. |
+| `T17` | New local/MCP tool lacks a policy weight | Fails closed; never defaults to unlimited. |
+| `T18` | Unauthorized role with plenty of budget | Privileged tools are neither exposed nor executed. |
+| `T19` | 2 MB tool result despite remaining tool-call budget | Response size capped/filtered before reaching the model. |
+| `T20` | Partial tool-call arguments during streaming | Partial chunks never counted as multiple callback invocations. |
 
-### Unit test atomic reservation
+### Unit Testing Atomic Reservations
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -800,9 +800,9 @@ void concurrentReservationsCannotExceedActionBudget() {
 }
 ```
 
-Test này chứng minh bộ đếm trong **một process** không vượt 3 dù có 20 request đồng thời. Nó không chứng minh tool external không bị thực thi trùng do retry hoặc nhiều node; cần integration test với quota store/operation ledger riêng.
+This test proves the counter in **a single process** cannot exceed 3 across 20 concurrent attempts. It does not prove an external tool cannot execute twice due to retries or multiple nodes; write separate integration tests against the quota store and operation ledger.
 
-### Unit test chặn tool trước khi delegate chạy
+### Unit Testing Tool Blocking Before Delegate Execution
 
 ```java
 @Test
@@ -820,71 +820,71 @@ void budgetWrapperRejectsBeforeDelegateExecution() {
 }
 ```
 
-Trong ví dụ, `fakeCallbackNamed(...)` phải tạo hoặc trả một Mockito spy/mock callback có `getToolDefinition()` ổn định; `verify(...)` minh họa phép đếm. Không dùng một fake callback có exception không mong muốn rồi nhầm kết quả test với budget enforcement. Khi chạy integration test với `ChatClient`, xác minh tool exception processor thực sự **dừng loop theo policy**, không chỉ tạo một error message rồi tiếp tục.
+In this example, `fakeCallbackNamed(...)` must create or return a Mockito spy/mock callback with a stable `getToolDefinition()`; `verify(...)` demonstrates invocation counting. Never confuse an unintended exception from a fake callback with real budget enforcement. In integration tests with `ChatClient`, verify the tool exception processor genuinely **stops the loop per policy** rather than turning it into an error message and continuing.
 
-### Kiểm thử deadline bằng thời gian giả
+### Testing Deadlines With Simulated Time
 
-Để tránh test ngủ 12 giây và dễ flake, nên đóng gói monotonic time source vào một abstraction có thể giả lập khi cần kiểm thử deadline. `RequestBudget` phía trên gọi thẳng `System.nanoTime()` để minh họa nhanh; nếu muốn test chính xác các ranh giới `remainingNanos == 0`, `remainingNanos == 1` hoặc leap/overflow, refactor thành `NanoTimeSource` được inject.
+To avoid 12-second test sleeps and flakiness, wrap the monotonic time source behind an abstraction that can be mocked when testing deadlines. `RequestBudget` above calls `System.nanoTime()` directly for brevity; to test exact boundaries like `remainingNanos == 0`, `remainingNanos == 1`, or wraparound/overflow, refactor to an injected `NanoTimeSource`.
 
-Trong integration test thật, đặt timeout của fake HTTP service ở vài trăm mili giây, theo dõi rằng request không tiếp tục model/tool calls khi deadline hết và resource được cleanup. Với tool side effect, xác minh operation ledger cho trường hợp timeout nhưng provider đã thực hiện xong; chỉ một timeout exception không chứng minh không có tác động.
+In true integration tests, configure the fake HTTP service delay to a few hundred milliseconds, assert that the request stops issuing model/tool calls once the deadline expires, and verify resources are cleaned up. For side-effecting tools, verify the operation ledger handles timeouts where the provider actually finished; a timeout exception alone never proves zero impact.
 
-## Khi nào cần custom ToolAdvisor thay vì chỉ cấu hình manager?
+## When Do You Need a Custom `ToolAdvisor` Instead of Just Manager Configuration?
 
-| Yêu cầu | Lớp nên xử lý |
+| Requirement | Layer that should handle it |
 | --- | --- |
-| Chặn tool name gọi quá nhiều lần trong turn | `spring.ai.tools.limits.*` / `ToolCallingManager`. |
-| Chặn tổng tool calls trong turn | `max-total-tool-calls`. |
-| Chặn action risk-weighted theo role/request | `BudgetedToolCallback` + service/operation ledger. |
-| Chặn tổng model iterations | Custom `ToolCallingAdvisor` hook hoặc user-controlled loop. |
-| Chặn tổng token qua nhiều model calls trước khi gửi request mới | Token reservation ledger + iteration guard. |
-| Chặn HTTP tool vượt deadline | Per-service timeout và deadline propagation. |
-| Hạn mức ngày/tháng theo tenant | Distributed quota service/store. |
-| Resume workflow sau restart với quota còn lại | Durable workflow/operation ledger. |
+| Stop a tool name called too often in one turn | `spring.ai.tools.limits.*` / `ToolCallingManager`. |
+| Cap total tool calls in a turn | `max-total-tool-calls`. |
+| Cap risk-weighted actions per role/request | `BudgetedToolCallback` + service/operation ledger. |
+| Cap total model iterations | Custom `ToolCallingAdvisor` hook or user-controlled loop. |
+| Block total tokens across model calls before sending next request | Token reservation ledger + iteration guard. |
+| Stop HTTP tools exceeding deadlines | Per-service timeouts and deadline propagation. |
+| Daily/monthly per-tenant quotas | Distributed quota service/store. |
+| Resume workflow after restart with remaining quota | Durable workflow/operation ledger. |
 
-Không cần tự viết lại toàn bộ `ToolCallingAdvisor` chỉ để đổi `maxTotalToolCalls`. Ngược lại, việc đặt giới hạn công cụ trong manager sẽ không tự tạo ra hard token/time budget; lúc đó cần một guard được gọi tại các điểm thích hợp. Custom advisor phải xử lý cả `.call()` và `.stream()` nếu sản phẩm hỗ trợ cả hai, đồng thời giữ đúng advisor order và quan hệ với memory advisor.
+You do not need to rewrite all of `ToolCallingAdvisor` just to change `maxTotalToolCalls`. Conversely, setting tool limits on the manager does not create a hard token or time budget; that requires guards invoked at the right boundaries. Any custom advisor must support both `.call()` and `.stream()` if the product uses both, while maintaining correct advisor ordering and memory-advisor placement.
 
-## Lỗi vận hành thường gặp
+## Common Operational Failures
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Request bị treo dù tool count thấp | Một tool hoặc provider HTTP không có timeout | Đặt deadline toàn lượt và timeout từng phụ thuộc. |
-| Model hết output allowance nhưng vẫn có nhiều vòng | `maxTokens` chỉ giới hạn mỗi model call | Thêm max model calls và total-token ledger. |
-| Token usage cuối thấp bất thường sau nhiều vòng | Dùng phiên bản trước khi cumulative usage được hỗ trợ hoặc chỉ đọc lượt cuối | Đo từng iteration/đối chiếu version, tránh double counting ở 2.1. |
-| Provider trả 429 liên tục | Rate limiter/provider quota không gắn budget của ứng dụng | Backoff theo reset và kiểm tra deadline, concurrency, quota. |
-| Tool cap mặc định vẫn cho hàng chục calls | Default 40/tool và 150/turn khá rộng | Hạ limits theo use case. |
-| Vượt limit nhưng model vẫn trả lời thêm | Dùng `RETURN_ERROR_RESPONSE` | Dùng stop policy cứng ở orchestrator nếu muốn chấm dứt. |
-| Callback vượt action budget nhưng vẫn chạy | Guard đặt sau delegate hoặc tool không qua wrapper | Reserve trước khi gọi; kiểm tra default tools/MCP/resolver. |
-| Hai người dùng dùng chung budget | Counter lưu ở singleton hoặc global variable | State theo request; quota chia sẻ qua store nguyên tử. |
-| Tool result lớn khiến model call sau tốn nhiều token | Không giới hạn kích thước output và history | Tạo DTO tối thiểu, phân trang, summarize. |
-| Dừng vì timeout rồi chạy lại thao tác ghi | Không có idempotency/operation ledger | Resume/đối soát thay vì replay nguyên chuỗi. |
-| Tăng unlimited để tránh lỗi test | Che vòng lặp runaway hoặc thiết kế tool sai | Sửa điều kiện dừng, chỉ nâng quota có căn cứ. |
-| Metric nổ cardinality | Gắn user/tenant/trace ID làm metric labels | Dùng loại budget/tool/outcome, đưa ID vào audit. |
+| Request hangs despite low tool count | A tool or provider HTTP call has no timeout | Set end-to-end deadline and per-dependency timeouts. |
+| Model hits output limit yet still loops many times | `maxTokens` caps only a single model call | Add max model calls and a total-token ledger. |
+| Final token usage looks unusually low after many rounds | Older version without cumulative usage or reading only last round | Measure per iteration / verify version; avoid double-counting in 2.1. |
+| Provider returns 429s continuously | Rate limiter/provider quota decoupled from app budgets | Back off per reset header and check deadlines, concurrency, and quotas. |
+| Default tool cap still allows dozens of calls | Defaults of 40/tool and 150/turn are quite wide | Lower limits per use case. |
+| Limit exceeded yet model keeps replying | Using `RETURN_ERROR_RESPONSE` | Use hard stop policy in orchestrator when termination is required. |
+| Callback exceeds action budget yet still runs | Guard placed after delegate or tool bypassed wrapper | Reserve before calling; audit default tools, MCP, and resolvers. |
+| Two users share a budget | Counter stored in singleton or global variable | Scope state per request; store shared quotas in atomic backend. |
+| Large tool results make later model calls expensive | Unbounded output and history sizes | Use minimal DTOs, pagination, and summarization. |
+| Stopped on timeout then replayed write operation | Missing idempotency/operation ledger | Resume/reconcile instead of replaying the whole chain. |
+| Set limits to unlimited to fix failing tests | Masking runaway loops or flawed tool design | Fix stopping conditions; raise quotas only with justification. |
+| Metric cardinality explodes | Using user/tenant/trace IDs as metric labels | Tag by budget type/tool/outcome; keep IDs in audits. |
 
-## Checklist triển khai
+## Deployment Checklist
 
-1. Xác định SLO/P95 latency, token spend mục tiêu, mức rủi ro và loại workflow trước khi chọn ngưỡng.
-2. Tách các profile: read-only, analyst multi-read, side-effect workflow; kiểm tra role/tenant trước khi gắn tools.
-3. Đặt một deadline đầu-cuối bằng monotonic clock, giữ headroom cho response và cleanup.
-4. Dùng timeout cho model provider, HTTP tools, database và retries; không chỉ timeout ở HTTP gateway.
-5. Cấu hình `ToolCallingManager.maxCallsPerTool` và `maxTotalToolCalls` theo phiên bản; tránh vô hạn khi chưa có guard khác.
-6. Đặt thêm giới hạn **model calls** và tính toán token theo **toàn bộ loop**, không coi `maxTokens` là total-token cap.
-7. Trước model call, ước lượng prompt/tools/history, reserve input + output allowance; sau response, settle bằng provider usage nếu có.
-8. Trước mỗi tool action, reserve atomic action budget, kiểm tra quyền/approval và thực thi qua gateway có timeout.
-9. Giữ action quota theo workflow/tenant trong ledger bền vững nếu có nhiều request, nhiều node hoặc khả năng restart.
-10. Khi vượt limit, ghi mã lỗi an toàn, giữ partial results đã xác nhận, không tự động replay side effects.
-11. Thiết lập bulkhead/rate limiter, retry/backoff trong deadline, theo dõi P95/P99 và metric usage/cost.
-12. Kiểm thử runaway loops, parallel batch, timeout, thiếu usage, streaming, duplicate side effect và recovery trước khi triển khai.
+1. Define SLO/P95 latency, target token spend, risk tier, and workflow type before choosing thresholds.
+2. Separate profiles: read-only, multi-read analyst, and side-effect workflows; verify role/tenant before attaching tools.
+3. Set one end-to-end deadline using a monotonic clock, leaving headroom for responses and cleanup.
+4. Configure timeouts across model providers, HTTP tools, databases, and retries—not only at the HTTP gateway.
+5. Configure `ToolCallingManager.maxCallsPerTool` and `maxTotalToolCalls` for your version; avoid unlimited settings without alternative guards.
+6. Add a **model-call** limit and account for tokens across the **entire loop**; never mistake `maxTokens` for a total token cap.
+7. Before each model call, estimate prompt/tools/history and reserve input + output allowance; after the response, settle using provider usage when available.
+8. Before each tool action, atomically reserve action budget, verify permissions/approvals, and execute via timeout-protected gateways.
+9. Persist workflow/tenant action quotas in a durable ledger when requests span concurrency, multiple nodes, or restarts.
+10. On limit exhaustion, return safe error codes, preserve confirmed partial results, and never auto-replay side effects.
+11. Configure bulkheads/rate limiters and retries/backoff within deadlines; monitor P95/P99 and usage/cost metrics.
+12. Test runaway loops, parallel batches, timeouts, missing usage, streaming, duplicate side effects, and recovery before rollout.
 
-Ngân sách hiệu quả không chỉ là đặt một số tối đa rồi hy vọng mô hình dừng đúng lúc. Nó là **hợp đồng thực thi** ở phía ứng dụng: trước một model call hoặc tool call mới, hệ thống phải biết còn bao nhiêu thời gian, token capacity và quyền hành động; sau khi call hoàn tất, nó cập nhật ledger và quyết định có tiếp tục hay không. Kết hợp giới hạn sẵn có của Spring AI với deadline, token accounting, atomic action reservations và idempotency giúp kiểm soát chi phí mà không đánh đổi an toàn nghiệp vụ.
+Effective budgeting is not merely setting a maximum number and hoping the model stops in time. It is an **execution contract** owned by the application: before any new model call or tool call, the system checks how much time, token capacity, and action authority remain; after each call finishes, it updates the ledger and decides whether to continue. Combining Spring AI's built-in limits with deadlines, token accounting, atomic action reservations, and idempotency controls cost without sacrificing business safety.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling: giới hạn per-tool và tổng tool calls](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1 — ToolCallingAdvisor: vòng lặp và các extension hooks](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 2.1 — Chat Response Metadata: Usage và RateLimit](https://docs.spring.io/spring-ai/reference/api/usage-handling.html)
-- [Spring AI 2.1 — Chat Model API và ChatOptions](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)
-- [Spring AI 2.1 — Observability và token metrics](https://docs.spring.io/spring-ai/reference/observability/)
-- [Spring AI 2.1 — Tool Call Confirmation và giới hạn khi resume](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
-- [Spring AI 2.1 — Upgrading notes: tool limits và cumulative usage](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
+- [Spring AI 2.1 — Tool Calling: per-tool and total tool call limits](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1 — ToolCallingAdvisor: loop and extension hooks](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1 — Chat Response Metadata: Usage and RateLimit](https://docs.spring.io/spring-ai/reference/api/usage-handling.html)
+- [Spring AI 2.1 — Chat Model API and ChatOptions](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)
+- [Spring AI 2.1 — Observability and token metrics](https://docs.spring.io/spring-ai/reference/observability/)
+- [Spring AI 2.1 — Tool Call Confirmation and resume limits](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
+- [Spring AI 2.1 — Upgrading notes: tool limits and cumulative usage](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
-- [Spring Boot — Observability và HTTP client](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
+- [Spring Boot — Observability and HTTP client](https://docs.spring.io/spring-boot/reference/actuator/observability.html)

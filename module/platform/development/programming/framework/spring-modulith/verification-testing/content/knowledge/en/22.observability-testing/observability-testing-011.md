@@ -1,111 +1,111 @@
-# Bằng chứng cấu trúc, hành vi và vận hành
+# Structural, Behavioral, and Operational Evidence
 
-Khi một pull request sửa module `orders` của ứng dụng Spring Modulith, nhóm phát triển có thể nhận được ba tín hiệu đều màu xanh: `ApplicationModules.verify()` không báo lỗi, bài test tạo đơn PASS và log ghi “Event published”. Ba tín hiệu đó có đủ để khẳng định **module không bị phụ thuộc sai**, **nghiệp vụ hoạt động đúng**, và **hệ thống vận hành đáng tin cậy** không?
+When a pull request modifies the `orders` module of a Spring Modulith application, the team might get three green signals: `ApplicationModules.verify()` reports no errors, the order-creation test PASSES, and logs state `"Event published"`. Are those three signals enough to claim **the module has no invalid dependencies**, **business logic works properly**, and **the system operates reliably**?
 
-**Không.** Mỗi nguồn thông tin chỉ hỗ trợ một **loại kết luận** trong một **phạm vi** nhất định. Một dependency graph hợp lệ không chứng minh transaction đã commit. Một test ghi nhận event không chứng minh listener đã xử lý. Một dòng log `SUCCESS` không chứng minh dữ liệu thật được lưu. Một latency metric đẹp của một instance cũng không chứng minh mọi request trong hệ thống đều đáp ứng SLO.
+**No.** Each information source supports only one **type of conclusion** within a specific **scope**. A valid dependency graph does not prove a transaction committed. An event-recording test does not prove a listener handled it. A `SUCCESS` log line does not prove real data was persisted. A clean latency metric on one instance does not prove every request in the system meets its SLO.
 
-**Bằng chứng cấu trúc, hành vi và vận hành** là phương pháp kiểm tra các tuyên bố về phần mềm bằng những nguồn phù hợp và có thể kiểm chứng lại. Trong chương **Observability tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta xây dựng chuỗi bằng chứng từ **mô hình module** → **test module/event/database** → **log, metrics, tracing và publication lifecycle**, rồi đưa các kiểm tra bắt buộc vào **CI quality gate**.
+**Structural, behavioral, and operational evidence** is a method for testing claims about software using appropriate, verifiable sources. In the **Observability tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track, we build an evidence chain from **the module model** → **module/event/database tests** → **logs, metrics, tracing, and publication lifecycles**, and then enforce mandatory checks inside **CI quality gates**.
 
-> **Tư tưởng cốt lõi:** Đừng hỏi chung chung “có test/log không?”. Hãy hỏi: **“Tôi đang khẳng định điều gì? Bằng chứng nào đo đúng điều đó, trong môi trường nào, ở thời điểm nào, và phép kiểm tra có thất bại khi tôi cố ý phá điều ấy không?”**
+> **Core idea:** Do not ask vaguely "do we have tests/logs?" Ask: **"What exact claim am I making? Which evidence directly measures it, in which environment, at which point in time, and does the check fail if I intentionally break that property?"**
 
-## 1. Ba nhóm bằng chứng trả lời ba loại câu hỏi
+## 1. Three Evidence Groups Answering Three Question Types
 
-| Nhóm | Câu hỏi trọng tâm | Công cụ phù hợp trong Spring Modulith | Không thể tự kết luận |
+| Group | Core question | Appropriate Spring Modulith tools | Cannot conclude on its own |
 | --- | --- | --- | --- |
-| **Cấu trúc (structural)** | Các module phụ thuộc đúng ranh giới đã khai báo không? | `ApplicationModules.of(...)`, `verify()`, `@ApplicationModule`, `@NamedInterface` | Bean hoạt động, event được xử lý, dữ liệu commit |
-| **Hành vi (behavioral)** | Đầu vào cụ thể tạo ra kết quả và tác dụng phụ đúng không? | JUnit, `@ApplicationModuleTest`, `@RecordApplicationEvents`, `ApplicationEvents`, `Scenario`, database/integration tests | Mọi phụ thuộc tĩnh hợp lệ; production luôn đạt SLO |
-| **Vận hành (operational)** | Khi chạy thực, event/request/transaction/worker đang diễn biến thế nào? | Structured logs, correlation ID, Micrometer metrics, tracing, DB/executor metrics, Event Publication Registry | Một câu log tự nó chứng minh hợp đồng nghiệp vụ; không có sự cố trong mọi khoảng thời gian |
+| **Structural** | Do modules obey declared boundaries? | `ApplicationModules.of(...)`, `verify()`, `@ApplicationModule`, `@NamedInterface` | Beans work, events are processed, data commits |
+| **Behavioral** | Do concrete inputs produce expected outputs and side effects? | JUnit, `@ApplicationModuleTest`, `@RecordApplicationEvents`, `ApplicationEvents`, `Scenario`, database/integration tests | All static dependencies are valid; production always meets SLO |
+| **Operational** | In live execution, how are events/requests/transactions/workers behaving? | Structured logs, correlation IDs, Micrometer metrics, tracing, DB/executor metrics, Event Publication Registry | A log line proves a business contract; zero incidents across all time |
 
-Ba nhóm **bổ sung nhau, không thay thế nhau**.
+These three groups **complement one another without replacing one another**.
 
-Ví dụ: test `@ApplicationModuleTest` có thể PASS dù module tiêu thụ đã tham chiếu lớp nội bộ của module khác ở một nhánh chưa được thực thi. `verify()` có thể phát hiện phụ thuộc đó. Nhưng `verify()` cũng có thể PASS khi listener không tạo hóa đơn do thiếu cấu hình transaction. Cuối cùng, các test trong CI có thể PASS trên một request nhỏ trong khi production bị nghẽn connection pool dưới tải cao.
+For instance, an `@ApplicationModuleTest` can PASS even when a consuming module references an internal class of another module in an unexecuted branch. `verify()` catches that dependency. Yet `verify()` can also PASS when a listener fails to create invoices due to missing transaction configuration. Finally, CI tests can PASS for one small request while production hits connection-pool exhaustion under high load.
 
-### Phân biệt “đúng trong test” và “đúng trong production”
+### Distinguishing "True in Tests" from "True in Production"
 
-Một test có thể xác nhận:
+A test can confirm:
 
-- Với **mã tại commit X**;
-- trên **JDK, dependency, cấu hình và dữ liệu test Y**;
-- khi chạy **stimulus Z**;
-- thì **assertion A** đạt.
+- With **code at commit X**;
+- on **JDK, dependencies, configuration, and test data Y**;
+- when running **stimulus Z**;
+- **assertion A** holds.
 
-Điều đó không tự chứng minh một kết luận rộng hơn như “mọi request production luôn nhanh”, “không bao giờ mất event” hay “mọi lỗi mạng đều được xử lý”. Khi cần khẳng định mức vận hành, phải có **quan sát ở môi trường và cửa sổ thời gian thích hợp** cùng test lỗi/retry tương ứng.
+That does not automatically prove broader claims such as "every production request is always fast," "events are never lost," or "all network errors are handled." When making operational claims, collect **observations in the right environment and time window** alongside corresponding fault/retry tests.
 
-## 2. Chọn bằng chứng theo *claim*, không theo công cụ đang có
+## 2. Choosing Evidence by *Claim*, Not by Whichever Tool Is Handy
 
-Một *claim* là tuyên bố muốn bảo vệ. Ví dụ: “Module `billing` chỉ phụ thuộc `orders::events`”. Claim này khác hoàn toàn “Mỗi đơn thành công tạo đúng một hóa đơn”.
+A *claim* is a statement you want to protect. For example: "The `billing` module depends only on `orders::events`." That claim is completely different from "Every successful order creates exactly one invoice."
 
-| Mã claim | Tuyên bố cần chứng minh | Bằng chứng chính | Phép thử âm giúp xác nhận gate hoạt động |
+| Claim ID | Claim to prove | Primary evidence | Negative test confirming the gate works |
 | --- | --- | --- | --- |
-| **S1** | Không có dependency cycle bị cấm | `ApplicationModules.verify()` | Cố ý tạo chu trình và thấy test FAIL |
-| **S2** | `billing` không dùng `orders.internal` | `verify()` và review API | Tham chiếu kiểu public ở subpackage internal |
-| **S3** | `billing` chỉ dùng named interface được cấp phép | `allowedDependencies` + `verify()` | Tham chiếu API công bố nhưng chưa được cho phép |
-| **B1** | Tạo đơn phát event đúng payload | `ApplicationEvents` hoặc `Scenario` | Bỏ publish hoặc đổi `orderId`/`correlationId` |
-| **B2** | Listener tạo hóa đơn đúng đơn | Module/integration test + truy vấn trạng thái | Listener không ghi hoặc ghi sai correlation ID |
-| **B3** | Xử lý lại event không tạo hóa đơn trùng | Idempotency/integration/concurrency test | Giao lại một event hoặc gây xử lý đồng thời |
-| **O1** | Có thể truy vết một luồng nghiệp vụ | Log/trace có correlation ID, schema ổn định | Cắt truyền ID qua async listener |
-| **O2** | Hệ thống không tích lũy publication chưa xử lý quá giới hạn | Registry/backend + metrics/alert trong một khoảng thời gian | Gây lỗi listener và xác minh thấy backlog |
-| **O3** | Độ trễ hoàn tất hóa đơn đạt SLO đã định nghĩa | Histogram/trace từ tải và thời gian quan sát phù hợp | Tạo tải hoặc nghẽn có kiểm soát để kiểm tra phép đo |
+| **S1** | No forbidden dependency cycles | `ApplicationModules.verify()` | Intentionally add a cycle and see the test FAIL |
+| **S2** | `billing` avoids `orders.internal` | `verify()` and API review | Reference a public type inside the internal subpackage |
+| **S3** | `billing` uses only allowed named interfaces | `allowedDependencies` + `verify()` | Reference an exposed yet unauthorized API |
+| **B1** | Order creation emits event with right payload | `ApplicationEvents` or `Scenario` | Omit publish or change `orderId`/`correlationId` |
+| **B2** | Listener creates invoice for right order | Module/integration test + state query | Listener skips writing or writes wrong correlation ID |
+| **B3** | Event reprocessing creates no duplicate invoices | Idempotency/integration/concurrency test | Redeliver an event or trigger concurrent processing |
+| **O1** | A business flow is traceable | Logs/traces with correlation ID, stable schema | Break ID propagation across async listener |
+| **O2** | System does not accumulate incomplete publications beyond limits | Registry/backend + metrics/alerts over a time window | Trigger listener failure and verify backlog appears |
+| **O3** | Invoice completion latency meets defined SLO | Histograms/traces under realistic load and window | Inject controlled load or bottleneck to verify measurement |
 
-**Không chọn bằng chứng phụ chỉ vì nó tiện hơn.** Chẳng hạn, một log `invoice created` không phải bằng chứng chính cho B2 nếu transaction còn có thể rollback. Ngược lại, không phải lúc nào test B2 cũng cần production trace; state assertion sau commit mới là phép đo trọng tâm.
+**Never pick secondary evidence purely out of convenience.** For instance, an `invoice created` log is not primary evidence for B2 if the transaction can still roll back. Conversely, testing B2 does not always require a production trace; post-commit state assertions are the core check.
 
-## 3. Ba đặc tính của bằng chứng đáng tin cậy
+## 3. Three Properties of Trustworthy Evidence
 
-### 3.1. Có phạm vi rõ ràng
+### 3.1. Clearly Scoped
 
-Viết “test PASS” là quá mơ hồ. Nên nói rõ: “`OrdersPublicationTest` PASS khi gọi `placeOrder` với correlation ID duy nhất, trong Spring Modulith standalone module test, sử dụng một event publisher in-process”.
+Saying "tests PASS" is too vague. Be specific: "`OrdersPublicationTest` PASSES when calling `placeOrder` with a unique correlation ID, in a Spring Modulith standalone module test using an in-process event publisher."
 
-Đối với vận hành, luôn ghi **môi trường, khoảng thời gian, traffic, cấu hình instrumentation** và mức độ đầy đủ của dữ liệu. Một tracing sample không phủ 100% traffic nếu hệ thống lấy mẫu.
+For operational metrics, always note **environment, time window, traffic, instrumentation config**, and data completeness. A sampled trace does not cover 100% of traffic when sampling is enabled.
 
-### 3.2. Có thể bị bác bỏ
+### 3.2. Falsifiable
 
-Một bài test chỉ in ra danh sách module hoặc log `success` nhưng không bao giờ thất bại là **tư liệu quan sát**, không phải quality gate.
+A test that merely prints a module list or logs `success` without ever failing is **observational material**, not a quality gate.
 
-Ví dụ:
+For example:
 
 ```java
-// Chỉ có ý nghĩa chẩn đoán, không phải assertion kiến trúc.
+// Diagnostic utility only, not an architectural assertion.
 System.out.println(
         ApplicationModules.of(ShopApplication.class)
 );
 ```
 
-Trong khi đó:
+Whereas:
 
 ```java
-// Có khả năng FAIL khi quy tắc kiến trúc bị vi phạm.
+// Can FAIL when architectural rules are violated.
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Với bài test event, hãy thử **tắt lời gọi publish** và xác nhận test thực sự FAIL. Với integration test, thử cho listener ghi sai ID và xác nhận assertion về dữ liệu phát hiện được.
+For event tests, try **removing the publish call** and confirm the test actually FAILS. For integration tests, make the listener write the wrong ID and confirm data assertions catch it.
 
-### 3.3. Có nguồn gốc và khả năng tái lập
+### 3.3. Traceable and Reproducible
 
-Khi lưu bằng chứng trong CI, nên gắn **commit SHA, tên job/test, JDK/dependency version, profile, thời điểm, test report và trạng thái PASS/FAIL**. Đối với test có database, cần ghi nhận schema migration, test configuration và nguồn fixture. Không cần ghi bí mật hoặc sao chép dữ liệu thật để đạt khả năng tái lập.
+When archiving evidence in CI, attach **commit SHA, job/test name, JDK/dependency versions, profile, timestamp, test report, and PASS/FAIL status**. For database tests, record schema migrations, test configuration, and fixture sources. Reproducibility does not require logging secrets or copying production user data.
 
-Bằng chứng vận hành từ production có thể cần cùng version/deployment ID và cửa sổ metrics; **không ghép một p95 của tuần trước với bản build mới** rồi coi là kết luận của bản build ấy.
+Operational evidence from production needs matching version/deployment IDs and metric windows; **never pair last week's p95 with a new build** and treat it as a conclusion about that build.
 
-## 4. Mô hình thực hành: `orders` và `billing`
+## 4. Practice Model: `orders` and `billing`
 
-Giả sử ứng dụng `com.example.shop.ShopApplication` gồm hai application module được phát hiện theo quy ước package con trực tiếp:
+Suppose `com.example.shop.ShopApplication` has two application modules detected via direct subpackage conventions:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
-├── orders/                                  ← module phát sự kiện
-│   ├── OrderService.java                   ← API đặt đơn
+├── orders/                                  ← event-emitting module
+│   ├── OrderService.java                   ← order placement API
 │   └── events/
 │       ├── package-info.java              ← @NamedInterface("events")
 │       └── OrderPlaced.java
-└── billing/                                 ← module nhận sự kiện
+└── billing/                                 ← event-consuming module
     ├── package-info.java                  ← allowedDependencies: orders::events
-    ├── InvoiceQueries.java                ← API quan sát trạng thái hóa đơn
+    ├── InvoiceQueries.java                ← invoice state query API
     └── internal/
         ├── InMemoryInvoiceLedger.java
         └── OrderPlacedListener.java
 ```
 
-Chiều **luồng nghiệp vụ** là `orders → billing` khi event được phát cho listener. Chiều **phụ thuộc mã Java** là `billing → orders::events`, vì listener phải import kiểu event do `orders` sở hữu.
+The **business flow** direction is `orders → billing` as events travel to the listener. The **Java code dependency** direction is `billing → orders::events`, because the listener imports the event type owned by `orders`.
 
 ```mermaid
 flowchart LR
@@ -124,7 +124,7 @@ flowchart LR
     Listener -->|"allowedDependencies = orders::events"| Event
 ```
 
-### 4.1. Lớp gốc
+### 4.1. Root Class
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -142,16 +142,16 @@ public class ShopApplication {
 }
 ```
 
-Spring Modulith sẽ tạo mô hình application module dựa trên package và cấu hình phát hiện module thực tế. Nếu dự án dùng cơ chế phát hiện tùy biến, phải xác minh danh sách module tìm được; **`verify()` PASS trên mô hình nhận diện sai phạm vi không phải bằng chứng đầy đủ**.
+Spring Modulith builds the application module model from actual packages and detection settings. If a project uses custom detection, verify the discovered module list; **`verify()` PASSING on a mis-scoped model is not sufficient evidence**.
 
-### 4.2. Công bố `orders::events`
+### 4.2. Exposing `orders::events`
 
 File `src/main/java/com/example/shop/orders/events/package-info.java`:
 
 ```java
 /**
- * Event contract được công bố cho module bên ngoài orders.
- * Không để lộ entity, repository hoặc implementation nội bộ.
+ * Event contract exposed to modules outside orders.
+ * Do not expose internal entities, repositories, or implementations.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
@@ -189,16 +189,16 @@ public record OrderPlaced(
 }
 ```
 
-Trong contract này:
+In this contract:
 
-- `eventId` định danh riêng một event.
-- `orderId` định danh đơn hàng.
-- `correlationId` liên kết stimulus, event, listener và log.
-- `occurredAt` là timestamp nghiệp vụ, **không phải** phép đo duration của listener.
+- `eventId` uniquely identifies one event.
+- `orderId` identifies the order.
+- `correlationId` links stimulus, event, listener, and logs.
+- `occurredAt` is a business timestamp, **not** a measurement of listener duration.
 
-Từng trường có mục đích rõ ràng; **không thay mọi ID bằng một UUID duy nhất** nếu hệ thống có thể phát nhiều event trong cùng một luồng.
+Each field has a distinct purpose; **never replace all IDs with a single UUID** when a flow can emit multiple events.
 
-### 4.3. Publisher đơn giản cho phép kiểm thử E1
+### 4.3. Simple Publisher Allowing E1 Tests
 
 ```java
 // src/main/java/com/example/shop/orders/OrderService.java
@@ -243,9 +243,9 @@ public class OrderService {
 }
 ```
 
-**Giới hạn của ví dụ:** `OrderService` hiện chỉ phát event; **chưa lưu đơn vào database và không có transaction**. Do đó, các test trước tiên chỉ chứng minh **event in-process được phát**. Không suy luận từ chúng rằng transaction của ứng dụng production đã commit hoặc publication được lưu bền vững.
+**Example limitation:** `OrderService` currently only publishes the event; **it does not persist orders to a database and has no transaction**. Thus, initial tests only prove **an in-process event was published**. Never infer from them that a production transaction committed or a publication was durably saved.
 
-### 4.4. Consumer có state quan sát được
+### 4.4. Consumer with Observable State
 
 File `billing/package-info.java`:
 
@@ -256,7 +256,7 @@ File `billing/package-info.java`:
 package com.example.shop.billing;
 ```
 
-API đọc trạng thái của module `billing`:
+State query API of `billing`:
 
 ```java
 // src/main/java/com/example/shop/billing/InvoiceQueries.java
@@ -269,7 +269,7 @@ public interface InvoiceQueries {
 }
 ```
 
-Implementation nội bộ:
+Internal implementation:
 
 ```java
 // billing/internal/InMemoryInvoiceLedger.java
@@ -306,7 +306,7 @@ class InMemoryInvoiceLedger implements InvoiceQueries {
 }
 ```
 
-Listener đồng bộ:
+Synchronous listener:
 
 ```java
 // billing/internal/OrderPlacedListener.java
@@ -335,13 +335,13 @@ class OrderPlacedListener {
 }
 ```
 
-**Tại sao dùng `@EventListener`?** Ví dụ mở đầu không có transaction, nên một listener Spring đồng bộ mặc định giúp kiểm tra chuỗi hành vi mà không cần giả lập commit. **Đây chưa phải ví dụ về transactional event publication hoặc khả năng khôi phục sau lỗi**. Khi chuyển sang `@ApplicationModuleListener` và JPA thật, phải bổ sung transaction và backend publication phù hợp.
+**Why `@EventListener`?** The introductory example has no transactions, so a default synchronous Spring listener tests the behavior chain without faking commits. **This is not yet an example of transactional event publication or failure recovery.** When switching to `@ApplicationModuleListener` and real JPA, add transactions and a matching publication backend.
 
-`ConcurrentHashMap` ở đây chỉ chứng minh state **trong một JVM** và giúp test chạy độc lập với database. Nó không bảo đảm dữ liệu bền vững, không thay thế unique constraint hoặc idempotency giữa nhiều instance.
+The `ConcurrentHashMap` here proves state **within one JVM** and keeps tests independent of databases. It does not provide durable storage or replace unique constraints and multi-instance idempotency.
 
-## 5. Bằng chứng cấu trúc: JUnit gọi `ApplicationModules.verify()`
+## 5. Structural Evidence: JUnit Calling `ApplicationModules.verify()`
 
-Đặt test trong package gốc của ứng dụng:
+Place the test in the application's root package:
 
 ```java
 // src/test/java/com/example/shop/ModulithArchitectureTest.java
@@ -359,31 +359,31 @@ class ModulithArchitectureTest {
 }
 ```
 
-Đây là **architecture gate**. Nếu Spring Modulith phát hiện một phụ thuộc bị cấm, test JUnit sẽ FAIL. `ApplicationModules.verify()` kiểm chứng các ràng buộc cấu trúc trọng yếu, gồm chu trình phụ thuộc, truy cập API không công bố của closed module và quy tắc `allowedDependencies`.
+This is the **architecture gate**. If Spring Modulith detects a forbidden dependency, the JUnit test FAILS. `ApplicationModules.verify()` enforces core structural constraints, including dependency cycles, access to unexposed APIs of closed modules, and `allowedDependencies` rules.
 
-Phép kiểm tra này thường **không cần dựng toàn bộ Spring ApplicationContext**, kết nối database hoặc đợi listener xử lý để phân tích dependency graph. Nhưng nó phụ thuộc vào **mô hình các module được phát hiện**, classpath và cấu hình thực tế.
+This check typically **does not need to boot the full Spring `ApplicationContext`**, connect to a database, or wait for listeners to analyze the dependency graph. However, it relies on **the detected module model**, classpath, and actual configuration.
 
-### Log và sơ đồ là bằng chứng hỗ trợ, không phải assertion
+### Logs and Diagrams Are Supporting Evidence, Not Assertions
 
 ```java
 ApplicationModules modules =
         ApplicationModules.of(ShopApplication.class);
 
-// Hỗ trợ đọc topology trong CI, không phải phép kiểm chứng:
+// Helps inspect topology in CI, not a verification step:
 System.out.println(modules.toString());
 
-// Điều kiện PASS/FAIL:
+// PASS/FAIL condition:
 modules.verify();
 ```
 
-Có thể sinh tài liệu/sơ đồ từ `Documenter` khi đã có `spring-modulith-docs`, nhưng một file PlantUML đẹp **không thay cho** `verify()`. Đừng snapshot nguyên chuỗi `toString()` rồi coi mọi thay đổi format là lỗi kiến trúc.
+You can generate docs/diagrams with `Documenter` when `spring-modulith-docs` is present, yet a clean PlantUML file **never replaces** `verify()`. Do not snapshot `toString()` verbatim and treat formatting changes as architectural bugs.
 
-### Thí nghiệm âm: truy cập API nội bộ
+### Negative Experiment: Internal API Access
 
-Giả sử module `orders` có class `public` trong `orders.internal`:
+Suppose `orders` has a `public` class in `orders.internal`:
 
 ```java
-// Chỉ dùng cho thí nghiệm, không giữ lại.
+// For experiment only; do not keep.
 package com.example.shop.orders.internal;
 
 public class TemporaryOrderDiagnostic {
@@ -393,17 +393,17 @@ public class TemporaryOrderDiagnostic {
 }
 ```
 
-Nếu `billing` tham chiếu thật kiểu đó qua field/chữ ký trong mã, Java có thể vẫn biên dịch nhưng **closed module** không công bố subpackage `internal`. `verify()` cần phát hiện phụ thuộc vượt ranh giới.
+If `billing` genuinely references that type via a field or method signature in code, Java may compile, yet **a closed module** does not expose the `internal` subpackage. `verify()` must flag the boundary-crossing dependency.
 
-**Không chỉ thêm một import thừa** rồi mong công cụ phân tích báo lỗi: import không sử dụng có thể không để lại dependency trong bytecode. Nếu class là package-private, Java có thể từ chối biên dịch trước cả bước kiểm chứng Modulith.
+**Do not merely add an unused import** and expect the analyzer to fail: unused imports may leave no dependency in bytecode. If the class is package-private, Java rejects compilation before Modulith verification runs.
 
-### Một “PASS giả” ở tầng cấu trúc
+### A "False PASS" at the Structural Layer
 
-Nếu ai đó **di chuyển repository sang package công bố** hoặc nới `allowedDependencies`, `verify()` có thể PASS vì **chính quy tắc được khai báo đã thay đổi**. Vì vậy CI vẫn cần review bề mặt public API và mọi thay đổi `package-info.java` có tác động tới hợp đồng module.
+If someone **moves a repository into an exposed package** or widens `allowedDependencies`, `verify()` may PASS because **the declared rule itself changed**. Hence CI still needs review of public API surfaces and any `package-info.java` changes affecting module contracts.
 
-## 6. Bằng chứng hành vi ở publisher: `@ApplicationModuleTest`
+## 6. Behavioral Evidence on the Publisher: `@ApplicationModuleTest`
 
-Test trong package `orders` dùng `@ApplicationModuleTest` và cơ chế Spring Test ghi nhận event:
+A test in `orders` uses `@ApplicationModuleTest` and Spring Test's event recorder:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersPublicationTest.java
@@ -470,42 +470,42 @@ class OrdersPublicationTest {
 }
 ```
 
-### Những gì test thực sự xác nhận
+### What the Test Actually Confirms
 
-- Service nhận stimulus và trả một `orderId`.
-- Một event `OrderPlaced` có **đúng correlation ID** được publish.
-- Event mang đúng SKU, số lượng và order ID.
-- Yêu cầu sai được từ chối, không phát event thuộc correlation ID đó.
+- The service receives the stimulus and returns an `orderId`.
+- One `OrderPlaced` event with the **exact correlation ID** is published.
+- The event carries the right SKU, quantity, and order ID.
+- Invalid input is rejected without emitting an event for that correlation ID.
 
-### Những gì test không xác nhận
+### What the Test Does Not Confirm
 
-- Database của `orders` đã commit (ví dụ này **không có DB**).
-- Listener `billing` đã chạy, vì test module `orders` thường bootstrap phạm vi module đích.
-- Event được giao bền vững hoặc Event Publication Registry đã completed.
-- Dưới tải production, không có event nào bị xử lý chậm.
+- That `orders`'s database committed (this example **has no DB**).
+- That the `billing` listener ran, because an `orders` module test usually bootstraps only the target module scope.
+- That the event was durably delivered or completed in the Event Publication Registry.
+- That under production load, no events suffer slow processing.
 
-`ApplicationEvents` thuộc **Spring Test**, phục vụ ghi nhận event **được publish trong test context**. Nó không phải broker, không phải publication store, không thay thế integration test.
+`ApplicationEvents` belongs to **Spring Test**, recording events **published inside the test context**. It is not a broker, not a publication store, and no substitute for integration tests.
 
-### Tránh nguồn bằng chứng sai
+### Avoiding the Wrong Source of Evidence
 
 ```java
-// KHÔNG ĐỦ:
+// INSUFFICIENT:
 assertThat(logOutput).contains("OrderPlaced published");
 
-// ĐÚNG MỤC TIÊU E1:
+// RIGHT E1 TARGET:
 assertThat(recordedEvents.stream(OrderPlaced.class)
         .filter(e -> correlationId.equals(e.correlationId()))
         .count()).isEqualTo(1);
 ```
 
-Một dòng `published` có thể xuất hiện trước khi transaction rollback hoặc trước khi event payload được xử lý. **Assertion trên chính event** giữ hợp đồng rõ ràng hơn.
+A `published` line can print before a transaction rolls back or before payloads are verified. **Asserting directly on the event** keeps the contract clear.
 
-## 7. `Scenario`: bằng chứng đúng cho “stimulus → event”
+## 7. `Scenario`: The Right Evidence for "Stimulus → Event"
 
-Spring Modulith cung cấp DSL `Scenario` để mô tả một stimulus và điều kiện chờ event. Ví dụ trích trong một test `@ApplicationModuleTest` thuộc `orders`:
+Spring Modulith provides the `Scenario` DSL to express a stimulus and event wait condition. Snippet inside an `@ApplicationModuleTest` in `orders`:
 
 ```java
-// Đoạn trích: orders là field đã được inject.
+// Snippet: orders is an injected field.
 @Test
 void scenarioWaitsForMatchingEvent(Scenario scenario) {
     UUID correlationId = UUID.randomUUID();
@@ -524,15 +524,15 @@ void scenarioWaitsForMatchingEvent(Scenario scenario) {
 }
 ```
 
-Cần import `org.springframework.modulith.test.Scenario`, `OrderPlaced`, `UUID` và AssertJ trong class chứa đoạn trích. Phiên bản Spring Modulith cụ thể có thể có những tùy chọn timeout khác nhau; đối chiếu reference/Javadoc của phiên bản đang dùng.
+Import `org.springframework.modulith.test.Scenario`, `OrderPlaced`, `UUID`, and AssertJ in the enclosing class. Specific Spring Modulith versions may offer different timeout options; consult your version's reference/Javadoc.
 
-**Bằng chứng của test:** có event loại `OrderPlaced` **với correlation ID của stimulus này** được quan sát và payload đúng. **Không** kết luận listener bên ngoài module đã xử lý xong.
+**Evidence provided:** an `OrderPlaced` event **with this stimulus's correlation ID** was observed with a valid payload. Do **not** conclude an external module's listener finished handling it.
 
-Không thay `.matching(...)` bằng việc “có một event đúng loại” khi nhiều stimulus có thể chạy gần nhau: test có thể PASS nhờ event khác.
+Never replace `.matching(...)` with "some event of that type arrived" when multiple stimuli can overlap: the test could PASS thanks to a different event.
 
-## 8. Bằng chứng hành vi ở consumer: kiểm tra tác dụng phụ
+## 8. Behavioral Evidence on the Consumer: Verifying Side Effects
 
-Với listener đồng bộ, dữ liệu in-memory ở ví dụ đã được cập nhật khi `OrderService.place(...)` trả về. Integration test có thể assert qua **API đọc của module billing** thay vì import implementation nội bộ:
+With a synchronous listener, in-memory state in the example is already updated when `OrderService.place(...)` returns. An integration test can assert via **`billing`'s read API** instead of importing internal implementations:
 
 ```java
 // src/test/java/com/example/shop/OrderBillingIntegrationTest.java
@@ -570,23 +570,23 @@ class OrderBillingIntegrationTest {
 }
 ```
 
-Đây là bằng chứng B2 **trong phạm vi Spring context in-memory**, không phải bằng chứng dữ liệu tồn tại sau khi JVM chết. Test không cần log `"Invoice created successfully"` hay truy cập `billing.internal.InMemoryInvoiceLedger`.
+This is B2 evidence **within an in-memory Spring context**, not proof that data survives JVM shutdown. The test needs neither `"Invoice created successfully"` logs nor access to `billing.internal.InMemoryInvoiceLedger`.
 
-### Nếu listener chuyển sang bất đồng bộ?
+### What If the Listener Becomes Asynchronous?
 
-Giả sử ứng dụng thực sử dụng `@ApplicationModuleListener` và luồng transactional. Một assertion ngay sau `placeOrder` có thể chạy **trước listener**, gây flaky test. Khi đó cần:
+Suppose the real app uses `@ApplicationModuleListener` and transactional flows. Asserting right after `placeOrder` can run **before the listener**, creating flaky tests. You then need:
 
-1. Publisher có **transaction thực** và `@Transactional` được áp dụng qua Spring proxy.
-2. Listener được bootstrap trong test tích hợp và có hạ tầng mà nó cần.
-3. Test không vô tình giữ transaction ngoài rồi rollback khiến `AFTER_COMMIT` không được kích hoạt.
-4. Chờ **tác dụng phụ đã commit** với timeout hữu hạn.
-5. Kiểm tra correlation ID để tránh nhận dữ liệu của stimulus khác.
+1. A publisher with a **real transaction** where `@Transactional` applies via Spring proxy.
+2. The listener bootstrapped in the integration test with its required infrastructure.
+3. No outer rolling-back test transaction suppressing `AFTER_COMMIT`.
+4. Waiting for **committed side effects** with a bounded timeout.
+5. Checking correlation ID to avoid picking up another stimulus's data.
 
-Một ví dụ kiểm chứng sau commit, **chỉ dùng khi đã có database và schema của ứng dụng**:
+An example post-commit check, **for use only once the application has a database and schema**:
 
 ```java
-// Trong @SpringBootTest có JdbcTemplate jdbc,
-// OrderService transactional và các bảng đã được migration.
+// Inside @SpringBootTest with JdbcTemplate jdbc,
+// transactional OrderService, and migrated tables.
 UUID correlationId = UUID.randomUUID();
 UUID orderId = orders.place(
         "SKU-101", 2, correlationId
@@ -605,37 +605,37 @@ await()
     });
 ```
 
-**Không ghép đoạn code này vào bản in-memory rồi tuyên bố đã test commit.** Nó là **biến thể triển khai** khi service lưu đơn thật, listener ghi hóa đơn, schema `billing_invoices` tồn tại và có Awaitility/JDBC test dependencies. Trong dự án thật, tạo fixture và dọn dữ liệu để tránh giao thoa giữa các lần chạy.
+**Never drop this snippet into the in-memory version and claim you tested commits.** This is an **implementation variant** when the service genuinely saves orders, the listener writes invoices, the `billing_invoices` schema exists, and Awaitility/JDBC test dependencies are present. In real projects, seed and clean up fixtures to keep runs isolated.
 
-### Idempotency và consistency cần bài test riêng
+### Idempotency and Consistency Need Dedicated Tests
 
-Kiểm tra “đã có một hóa đơn” chưa đủ chứng minh “không thể tạo hai hóa đơn”. Với JPA/JDBC, cần ràng buộc unique theo khóa nghiệp vụ và test sự kiện được giao lại/cạnh tranh, ví dụ **một `orderId` chỉ có một invoice**. Nếu listener xử lý lại event sau lỗi, tác dụng phụ phải an toàn.
+Checking "one invoice exists" does not prove "two invoices cannot be created." With JPA/JDBC, enforce unique business constraints and test duplicate/concurrent delivery—e.g., **one `orderId` yields at most one invoice**. If a listener reprocesses an event after a failure, side effects must remain safe.
 
-Bằng chứng hành vi càng tốt khi chỉ ra **nhánh thất bại**: đầu vào sai, transaction rollback, duplicate delivery, database unavailable, listener retry và xử lý lỗi.
+Behavioral evidence grows stronger when it also covers **failure paths**: invalid inputs, transaction rollbacks, duplicate delivery, unavailable databases, listener retries, and error handling.
 
-## 9. Tách rõ `@ApplicationModuleTest` và `@SpringBootTest`
+## 9. Clearly Separating `@ApplicationModuleTest` and `@SpringBootTest`
 
-Hai annotation đều liên quan Spring test context nhưng phục vụ mục tiêu khác nhau:
+Both annotations involve Spring test contexts yet serve distinct goals:
 
-| Mục tiêu | Phạm vi gợi ý | Bằng chứng nhận được |
+| Goal | Recommended scope | Evidence obtained |
 | --- | --- | --- |
-| Kiểm tra một module độc lập | `@ApplicationModuleTest` mặc định/ `STANDALONE` | Bean và contract của module |
-| Kiểm tra module cùng dependency trực tiếp | `DIRECT_DEPENDENCIES` | Wiring và tương tác trong phạm vi phụ thuộc trực tiếp |
-| Kiểm tra module và dependency bắc cầu | `ALL_DEPENDENCIES` | Behavior trong tập module phụ thuộc được nạp |
-| Kiểm tra cả publisher và consumer không nằm trong cùng dependency graph chọn lọc | `@SpringBootTest` hoặc test context được cấu hình rõ | Tương tác end-to-end trong ứng dụng test |
-| Kiểm tra môi trường production thực | Observability/metrics/traces cùng SLO và kiểm soát phát hành | Bằng chứng tại môi trường vận hành, không thay cho CI |
+| Test a single module in isolation | `@ApplicationModuleTest` default / `STANDALONE` | Module beans and contracts |
+| Test a module with direct dependencies | `DIRECT_DEPENDENCIES` | Wiring and interaction within direct-dependency scope |
+| Test a module and transitive dependencies | `ALL_DEPENDENCIES` | Behavior across the loaded dependency chain |
+| Test publisher and consumer outside the same selective dependency graph | `@SpringBootTest` or explicitly configured context | End-to-end interaction in a test application |
+| Verify real production environment | Observability/metrics/traces with SLOs and release controls | Operational evidence, never a substitute for CI |
 
-`ALL_DEPENDENCIES` **không đồng nghĩa toàn bộ các module**. Nó mở rộng theo dependency graph của module mục tiêu. Một module **nhận event** không mặc nhiên là dependency của module **phát**; vì vậy test `orders` độc lập có thể không nạp `billing`.
+`ALL_DEPENDENCIES` **does not mean every module in the application**. It expands along the target module's dependency graph. An event-**receiving** module is not automatically a dependency of the **publishing** module; hence an isolated `orders` test may not load `billing`.
 
-Khi test thiếu bean, cần xem bootstrap mode, test doubles và cấu hình. **Không sửa mọi lỗi bằng cách mở module thành open hoặc nới `allowedDependencies`**: các thay đổi ấy che giấu sai phạm thiết kế thay vì làm bằng chứng đáng tin hơn.
+When a test lacks a bean, inspect bootstrap mode, test doubles, and configuration. **Never fix every error by opening modules or relaxing `allowedDependencies`**: those edits hide design flaws instead of producing more trustworthy evidence.
 
-## 10. Bằng chứng vận hành: logs, metrics, traces và publication registry
+## 10. Operational Evidence: Logs, Metrics, Traces, and Publication Registry
 
-Bằng chứng vận hành giúp giải thích **tại sao một luồng chạy chậm, bị lỗi hoặc kẹt**, và giúp theo dõi hệ thống sau khi triển khai. Nhưng nó phải được diễn giải đúng.
+Operational evidence explains **why a flow runs slowly, errors out, or stalls**, and monitors systems after deployment. Yet it must be interpreted accurately.
 
-### 10.1. Structured logs có correlation ID
+### 10.1. Structured Logs with Correlation IDs
 
-Ví dụ log do ứng dụng định nghĩa:
+Example application-defined logs:
 
 ```text
 stage=EVENT_PUBLISHED correlationId=C1 orderId=O1
@@ -643,28 +643,28 @@ stage=LISTENER_STARTED correlationId=C1 orderId=O1
 stage=INVOICE_COMMITTED correlationId=C1 orderId=O1
 ```
 
-Đây là **ví dụ định dạng**, không phải log đã chạy. Ba dòng đó có giá trị khi điều tra luồng C1. Nhưng:
+This is a **format illustration**, not executed logs. Those three lines are valuable when investigating flow C1. However:
 
-- Log `PUBLISHED` không chứng minh transaction commit.
-- Log `LISTENER_STARTED` không chứng minh listener hoàn tất.
-- Log `INVOICE_COMMITTED` không bảo đảm câu chữ luôn khớp thực tế nếu được ghi trước commit.
-- Nếu ứng dụng tắt mức log hoặc đổi format, **contract nghiệp vụ không nhất thiết thay đổi**.
+- `PUBLISHED` logs do not prove transaction commit.
+- `LISTENER_STARTED` logs do not prove listener completion.
+- `INVOICE_COMMITTED` logs do not guarantee reality matches wording if logged pre-commit.
+- If the app changes log levels or formatting, **the business contract does not necessarily change**.
 
-Hãy assert trên **event/DB/state**, dùng log để xác định mốc và nguyên nhân lỗi.
+Assert on **events/DB/state**; use logs to locate timestamps and failure causes.
 
-### 10.2. Correlation ID, trace ID và event ID
+### 10.2. Correlation ID, Trace ID, and Event ID
 
-| ID | Dùng để | Sai lầm cần tránh |
+| ID | Used for | Pitfall to avoid |
 | --- | --- | --- |
-| `correlationId` | Nối stimulus → event → listener → state | Để listener tự sinh ID mới |
-| `orderId` | Định danh aggregate và kiểm tra dữ liệu | Dùng mỗi SKU như định danh đơn |
-| `eventId` | Định danh riêng event, hữu ích cho duplicate detection | Coi mọi event của một luồng có cùng eventId |
-| `traceId` | Nối telemetry spans/traces | Giả định trace không bị sampling hoặc tự truyền qua mọi executor |
+| `correlationId` | Linking stimulus → event → listener → state | Letting listeners mint new IDs |
+| `orderId` | Identifying aggregates and verifying data | Using SKU alone as order identity |
+| `eventId` | Uniquely identifying an event, helpful for deduplication | Assuming every event in a flow shares one `eventId` |
+| `traceId` | Linking telemetry spans/traces | Assuming zero sampling or automatic cross-executor propagation |
 
-`MDC` của SLF4J thường gắn với thread. Listener bất đồng bộ có thể chạy ở thread khác, nên **không mặc nhiên nhận MDC từ publisher**. Cách rõ ràng là đặt correlation ID trong **event payload** rồi tái tạo MDC ở listener:
+SLF4J's `MDC` is normally thread-bound. Asynchronous listeners may run on another thread and **do not automatically inherit MDC from the publisher**. The clear approach is carrying the correlation ID in **the event payload** and restoring MDC inside the listener:
 
 ```java
-// Trích đoạn trong listener, đã có event và service invoices.
+// Snippet inside the listener, assuming event and service invoices exist.
 try (org.slf4j.MDC.MDCCloseable ignored =
         org.slf4j.MDC.putCloseable(
                 "correlationId",
@@ -676,15 +676,15 @@ try (org.slf4j.MDC.MDCCloseable ignored =
 }
 ```
 
-Đây là trích đoạn cho biến thể persistence, không phải phần thay thế trực tiếp vào `InMemoryInvoiceLedger` nếu `issueOnce` chưa được cài đặt. `try-with-resources` giúp dọn giá trị MDC trong phạm vi xử lý. Không đưa secrets hoặc toàn bộ entity khách hàng vào log chỉ để theo dõi.
+This snippet fits the persistence variant rather than dropping directly into `InMemoryInvoiceLedger` if `issueOnce` is not implemented. `try-with-resources` cleans up MDC on the active thread. Never dump secrets or full customer entities into logs just for tracing.
 
-### 10.3. Metrics trả lời câu hỏi phân phối theo thời gian
+### 10.3. Metrics Answer Distribution-Over-Time Questions
 
-Khi có Micrometer, một `Timer` có thể đo thời gian lời gọi service:
+When Micrometer is configured, a `Timer` can measure service call durations:
 
 ```java
-// Trích đoạn trong một adapter có MeterRegistry meters
-// và OrderService orders đã được inject.
+// Snippet inside an adapter with injected MeterRegistry meters
+// and OrderService orders.
 io.micrometer.core.instrument.Timer.Sample sample =
         io.micrometer.core.instrument.Timer.start(meters);
 
@@ -700,47 +700,47 @@ try {
 }
 ```
 
-`Timer` ở đây đo **lời gọi từ adapter**, không bao gồm toàn bộ HTTP request, queue, listener hoặc hóa đơn đã commit. `finally` ghi duration ngay cả khi lỗi; nếu metric yêu cầu phân biệt thành công/thất bại, bổ sung nhãn outcome có tập giá trị nhỏ.
+This `Timer` measures **the call from the adapter**, excluding the full HTTP request, queues, listeners, or committed invoices. `finally` records duration even on errors; if metrics must distinguish success/failure, add a low-cardinality `outcome` tag.
 
-**Không làm tag metrics bằng `correlationId`, `orderId` hoặc email.** Những giá trị gần như duy nhất sẽ tạo high cardinality. Đặt ID trong log/tracing; tags phù hợp hơn là `operation`, `outcome`, `component` với tập giá trị hữu hạn.
+**Never use `correlationId`, `orderId`, or email as metric tags.** Near-unique values create high cardinality. Put IDs in logs/traces; reserve bounded sets like `operation`, `outcome`, and `component` for metric tags.
 
-Một lần test `Timer.count()==1` chỉ chứng minh instrumentation hoạt động, **không chứng minh production p95/p99**. Những chỉ số ấy cần nhiều mẫu dưới tải, thời gian và cách tổng hợp phù hợp.
+A single test where `Timer.count()==1` proves only that instrumentation runs, **not production p95/p99**. Those metrics require many samples under load over defined windows and proper aggregation.
 
-### 10.4. Tracing phải có phạm vi và tỷ lệ lấy mẫu
+### 10.4. Tracing Depends on Scope and Sampling Rates
 
-Một trace có thể cho thấy request tạo đơn, transaction, việc publish event và quá trình listener xử lý hóa đơn. Nhưng việc nối span xuyên executor hoặc messaging cần instrumentation/context propagation đúng, và trace sampling có thể bỏ sót một số yêu cầu.
+A trace can reveal the order request, transaction, event emission, and invoice-handling listener. Yet connecting spans across executors or messaging requires proper instrumentation/context propagation, and sampling may drop some requests.
 
-Không kết luận “không thấy span nên listener không chạy” trước khi kiểm tra **sampling, cấu hình và correlation ID**. Nếu cần kiểm chứng nghiệp vụ, trạng thái database hay event publication vẫn là bằng chứng chính.
+Do not conclude "no span means the listener never ran" before checking **sampling, configuration, and correlation IDs**. When verifying business behavior, database state or event publications remain primary evidence.
 
-### 10.5. Event Publication Registry chứng minh trạng thái khác recorder
+### 10.5. Event Publication Registry Proves Different States from the Recorder
 
-Khi ứng dụng cấu hình **Spring Modulith Event Publication Registry** và backend publication store phù hợp, registry có thể theo dõi các publication cho transactional listeners, trạng thái chưa hoàn tất và việc xử lý thành công.
+When configured with the **Spring Modulith Event Publication Registry** and a suitable publication store backend, the registry tracks publications to transactional listeners, incomplete states, and successful completions.
 
 ```mermaid
 flowchart TD
-    P["Event published"] --> R["Publication được ghi cho target listener phù hợp"]
-    R --> L{"Listener xử lý thành công?"}
-    L -->|"Có"| C["Completed theo registry/backend"]
-    L -->|"Lỗi"| N["Incomplete / pending"]
-    N --> RECOVERY["Retry hoặc republication theo cấu hình"]
+    P["Event published"] --> R["Publication recorded for eligible target listener"]
+    R --> L{"Listener handles successfully?"}
+    L -->|"Yes"| C["Completed per registry/backend"]
+    L -->|"Error"| N["Incomplete / pending"]
+    N --> RECOVERY["Configured retry or republication"]
     RECOVERY --> L
 ```
 
-**Không đồng nhất các mốc:**
+**Never conflate milestones:**
 
-| Mốc | Bằng chứng phù hợp |
+| Milestone | Appropriate evidence |
 | --- | --- |
-| `OrderPlaced` được publish vào Spring context | `ApplicationEvents` hoặc `Scenario` |
-| Transaction tạo đơn đã commit | DB/transaction integration test |
-| Listener tạo hóa đơn | Query trạng thái hóa đơn sau commit |
-| Publication đã được đánh dấu completed | API/backend registry tương ứng |
-| Retry không tạo hóa đơn trùng | Idempotency + DB concurrency/integration test |
+| `OrderPlaced` published in Spring context | `ApplicationEvents` or `Scenario` |
+| Order-creation transaction committed | DB/transaction integration test |
+| Listener created invoice | Post-commit invoice state query |
+| Publication marked completed | Matching registry API/backend |
+| Retries create no duplicate invoices | Idempotency + DB concurrency/integration test |
 
-Registry không được kích hoạt chỉ bởi `@RecordApplicationEvents`. Việc có bản ghi publication, cơ chế retry, thời điểm completed và schema phụ thuộc **phiên bản Spring Modulith, transactional listener và backend lưu trữ**. Không tự suy đoán tên bảng/cột hoặc method để “chứng minh” một mốc chưa được quan sát.
+The registry is not enabled merely by `@RecordApplicationEvents`. Publication records, retry mechanics, completion timing, and schemas depend on **the Spring Modulith version, transactional listeners, and persistence backend**. Never guess table/column names or methods to "prove" an unobserved milestone.
 
-## 11. Một luồng nghiệp vụ có nhiều bằng chứng ở nhiều thời điểm
+## 11. One Business Flow Has Multiple Pieces of Evidence at Multiple Moments
 
-Đối với biến thể transactional và bất đồng bộ, timeline khái niệm là:
+For the transactional and asynchronous variant, the conceptual timeline is:
 
 ```mermaid
 sequenceDiagram
@@ -750,128 +750,128 @@ sequenceDiagram
     participant B as billing listener
     participant D as Database / registry
     T->>O: T0 stimulus(correlationId=C1)
-    O->>D: lưu đơn trong transaction
+    O->>D: save order inside transaction
     O->>E: publish OrderPlaced(C1)
-    Note over E: E1: event được publish
-    O-->>T: response sau phạm vi transaction
-    Note over T,D: E2: commit phải được kiểm chứng riêng
-    E-->>B: dispatch theo cấu hình
-    B->>D: tạo invoice(orderId, C1)
-    D-->>T: E3: side effect có thể được quan sát
-    Note over B,D: E4: registry completion có phép kiểm tra riêng
+    Note over E: E1: event published
+    O-->>T: response past transaction boundary
+    Note over T,D: E2: commit must be verified separately
+    E-->>B: dispatched per config
+    B->>D: create invoice(orderId, C1)
+    D-->>T: E3: side effect becomes observable
+    Note over B,D: E4: registry completion has its own check
 ```
 
-Sơ đồ chỉ thể hiện **các loại bằng chứng**; thứ tự và timing chính xác phụ thuộc transaction, listener và backend. Trong phiên bản in-memory `@EventListener` đồng bộ ở phần 4, không có bước commit/order persistence hoặc publication registry; đừng áp semantics của biến thể transactional lên baseline đó.
+The diagram shows **types of evidence**; exact ordering and timing depend on transactions, listeners, and backends. In the synchronous in-memory `@EventListener` version from section 4, there is no commit/order persistence or publication registry; do not project transactional variant semantics onto that baseline.
 
-### Bảng phân định trách nhiệm
+### Responsibility Breakdown Table
 
-| Nhóm | Quan sát sau stimulus | Bài test/metrics chịu trách nhiệm |
+| Group | Observation after stimulus | Responsible test/metric |
 | --- | --- | --- |
-| Structural | Graph dependency hợp lệ | `ModulithArchitectureTest` |
-| Behavior E1 | Một event đúng ID/payload | `OrdersPublicationTest`, `Scenario` |
-| Behavior E3 | Hóa đơn tồn tại đúng ID | `OrderBillingIntegrationTest` hoặc DB test |
-| Behavior duplicate | Không có hai hóa đơn cùng đơn | Concurrency/idempotency test |
-| Operational | Correlation logs/traces có thể tìm được | Instrumentation/smoke test chuyên biệt |
-| Operational | P95 time-to-invoice trong cửa sổ quan sát | Metrics/histogram trên môi trường phù hợp |
-| Reliability | Không còn publication pending quá ngưỡng | Registry state + monitoring/alert |
+| Structural | Dependency graph valid | `ModulithArchitectureTest` |
+| Behavioral E1 | One event with matching ID/payload | `OrdersPublicationTest`, `Scenario` |
+| Behavioral E3 | Invoice exists with matching ID | `OrderBillingIntegrationTest` or DB test |
+| Behavioral duplicate | No two invoices for one order | Concurrency/idempotency test |
+| Operational | Correlated logs/traces searchable | Instrumentation/dedicated smoke test |
+| Operational | P95 time-to-invoice within observation window | Metrics/histograms in appropriate environment |
+| Reliability | Pending publications stay within bounds | Registry state + monitoring/alerts |
 
-**Điểm then chốt:** operational metric có thể là **bằng chứng vận hành sau triển khai**, nhưng không biến thành `assertTrue` đơn giản trong một unit test. Tuyên bố về SLO cần định nghĩa độ trễ, tỷ lệ thành công, cửa sổ thời gian và khối lượng traffic.
+**Key takeaway:** operational metrics provide **post-deployment operational evidence**, rather than turning into a naive `assertTrue` inside a unit test. SLO claims require defined latency, success rate, time window, and traffic volume.
 
-## 12. Không biến log thành oracle của test
+## 12. Never Turn Logs into the Test Oracle
 
-Bốn phản ví dụ đáng nhớ:
+Four counterexamples worth remembering:
 
 ```java
-// 1. Không kiểm tra quy tắc module:
+// 1. Does not check module rules:
 assertThat(capturedLogs).contains("Modules verified");
 
-// 2. Không kiểm tra payload event:
+// 2. Does not check event payload:
 assertThat(capturedLogs).contains("Publishing OrderPlaced");
 
-// 3. Không xác nhận hóa đơn sau commit:
+// 3. Does not confirm post-commit invoice:
 assertThat(capturedLogs).contains("Invoice created");
 
-// 4. Không xác nhận latency production:
+// 4. Does not confirm production latency:
 assertThat(capturedLogs).contains("completed in 25ms");
 ```
 
-Các chuỗi trên có thể đổi theo phiên bản framework, logger level, format, locale, thread hoặc thời điểm log. Chúng cũng có thể tồn tại dù bước nghiệp vụ phía sau thất bại.
+Those strings can change across framework versions, logger levels, formats, locales, threads, or log timing. They can also print even when downstream business steps fail.
 
-**Ngoại lệ:** nếu một mã audit hoặc schema structured logging **được tuyên bố là contract chính thức**, có thể viết logging contract test riêng để kiểm tra **event code/field ổn định**. Ví dụ, `eventCode=ORDER_REJECTED` là contract vận hành do ứng dụng sở hữu; vẫn tránh snapshot toàn bộ timestamp, thread và câu thông báo. Với audit quan trọng, một `AuditRecord` có kiểu và `AuditSink` dễ kiểm chứng hơn một câu `LOG.info` tự do.
+**Exception:** if an audit code or structured logging schema **is declared an official contract**, write a dedicated logging contract test checking **stable event codes/fields**. For example, `eventCode=ORDER_REJECTED` is an application-owned operational contract; still avoid snapshotting timestamps, threads, and prose messages. For critical auditing, a typed `AuditRecord` and `AuditSink` are far easier to test reliably than free-form `LOG.info` prose.
 
-Không assert thứ tự log giữa nhiều async threads trừ khi chính thứ tự là một **hợp đồng nghiệp vụ** và test kiểm soát được cơ chế đồng bộ.
+Never assert log ordering across multiple async threads unless ordering itself is a **business contract** and the test controls synchronization.
 
-## 13. Bằng chứng âm quan trọng hơn một lần PASS
+## 13. Negative Evidence Matters More Than One Passing Run
 
-Giả sử toàn bộ test hiện tại đều PASS. Để đánh giá chất lượng của chúng, có thể làm **mutation thủ công có kiểm soát** trên nhánh thực hành rồi khôi phục:
+Suppose all current tests PASS. To evaluate their quality, perform **controlled manual mutations** on a practice branch and revert afterward:
 
-| Thí nghiệm | Điều cố ý phá | Gate đúng phải FAIL |
+| Experiment | Deliberately broken behavior | Right gate must FAIL |
 | --- | --- | --- |
-| **A** | `billing` import kiểu public ở `orders.internal` | Structural |
-| **B** | Thêm vòng phụ thuộc module | Structural |
-| **C** | Xóa `@NamedInterface("events")` nhưng consumer vẫn dùng package con | Structural |
-| **D** | Bỏ `publishEvent` | Producer behavior |
-| **E** | Phát `OrderPlaced` với `correlationId` khác stimulus | Producer behavior |
-| **F** | Không gọi `createOnce` trong listener | Consumer behavior |
-| **G** | Listener tạo hóa đơn của đơn khác | Consumer behavior |
-| **H** | Duplicate delivery tạo thêm dữ liệu trùng | Idempotency/integration |
-| **I** | Transaction rollback sau publish | Test commit/state; recorder E1 có thể vẫn thấy event |
-| **J** | Lỗi publication completion | Registry/integration khi cấu hình backend |
-| **K** | Tắt INFO, đổi câu log nhưng giữ hành vi đúng | Business/structural tests **phải tiếp tục PASS** |
-| **L** | Làm listener chậm dưới tải | Performance/operational observability cần ghi nhận |
+| **A** | `billing` imports public type in `orders.internal` | Structural |
+| **B** | Add module dependency cycle | Structural |
+| **C** | Remove `@NamedInterface("events")` while consumer keeps using subpackage | Structural |
+| **D** | Remove `publishEvent` | Producer behavior |
+| **E** | Emit `OrderPlaced` with wrong `correlationId` | Producer behavior |
+| **F** | Skip `createOnce` inside listener | Consumer behavior |
+| **G** | Listener creates invoice for wrong order | Consumer behavior |
+| **H** | Duplicate delivery creates duplicate rows | Idempotency/integration |
+| **I** | Transaction rolls back after publish | Commit/state test; E1 recorder may still see event |
+| **J** | Publication completion fails | Registry/integration when backend configured |
+| **K** | Disable `INFO`, change log text while keeping behavior right | Business/structural tests **must keep PASSING** |
+| **L** | Listener slows down under load | Performance/operational observability must reflect it |
 
-Các kết quả là **kỳ vọng thiết kế của bài thực hành**, không phải thông báo đã chạy code trên repository hiện tại.
+Results reflect **exercise design expectations**, not code runs executed in the current repository.
 
-Không giữ lại mutation sau khi thử. Đối với JUnit architecture test, luôn chắc rằng class test thực sự được chạy trong CI; một bài test không được test runner phát hiện sẽ cho **gate xanh giả**.
+Never leave mutations behind after testing. For JUnit architecture tests, confirm the test class actually runs in CI; a test skipped by the runner yields a **false green gate**.
 
-## 14. Khi bằng chứng mâu thuẫn nhau, xử lý thế nào?
+## 14. How to Handle Conflicting Evidence
 
-### Case A — `verify()` PASS, listener test FAIL
+### Case A — `verify()` PASSES, Listener Test FAILS
 
-Đây không phải mâu thuẫn. Mô hình phụ thuộc hợp lệ theo quy tắc nhưng **behavior runtime** có thể sai. Kiểm tra listener có được bootstrap không, transaction đã commit chưa, correlation ID có khớp không, database/bean có thiếu không.
+This is not a contradiction. The dependency model satisfies rules while **runtime behavior** may be broken. Check whether the listener was bootstrapped, whether transactions committed, whether correlation IDs match, or whether beans/DB config are missing.
 
-**Không sửa** bằng cách nới `allowedDependencies` hoặc chuyển module thành open nếu kiến trúc đã hợp lệ.
+**Do not fix** by widening `allowedDependencies` or opening modules if the architecture is already sound.
 
-### Case B — Event recorder PASS, invoice không xuất hiện
+### Case B — Event Recorder PASSES, Invoice Never Appears
 
-`@RecordApplicationEvents` chỉ chứng minh event được publish. Điều tra transaction rollback, `@ApplicationModuleListener` sau commit, executor, lỗi listener, publication registry, schema hoặc điều kiện test chờ sai.
+`@RecordApplicationEvents` only proves the event was published. Investigate transaction rollbacks, post-commit `@ApplicationModuleListener`, executors, listener errors, publication registry, schemas, or faulty wait conditions.
 
-Dùng **correlation ID** để nối stimulus đến event và invoice; đừng chấp nhận một bản ghi hóa đơn bất kỳ trong database.
+Use **correlation IDs** to connect stimulus to event and invoice; never accept just any invoice row in the database.
 
-### Case C — Test integration PASS, `verify()` FAIL
+### Case C — Integration Test PASSES, `verify()` FAILS
 
-Một luồng hoàn toàn có thể chạy đúng trong khi phụ thuộc code sai. Ví dụ consumer dùng repository nội bộ của module phát; integration test PASS vì DI vẫn hoạt động, nhưng ranh giới bị vi phạm.
+A flow can work at runtime while code dependencies violate boundaries. For instance, a consumer uses the publisher's internal repository; integration tests PASS because DI resolves beans, yet boundaries were broken.
 
-Chỉnh thiết kế để dùng **API đã công bố hoặc event contract**; không tắt `verify()` chỉ vì hệ thống “vẫn chạy”.
+Refactor the design to use **exposed APIs or event contracts**; never disable `verify()` simply because the app "still runs."
 
-### Case D — CI PASS, production có publication pending tăng
+### Case D — CI PASSES, Production Shows Growing Pending Publications
 
-Không có gì đảm bảo test một stimulus không lỗi ở CI mô phỏng đủ lỗi database, retry và tải đồng thời của production. Cần kiểm tra **metrics trong cửa sổ thời gian, trạng thái registry, lỗi listener và cấu hình recovery**, rồi xây dựng bài test hồi quy mới cho nguyên nhân đã tìm thấy.
+Testing one error-free stimulus in CI does not guarantee simulation of production database errors, retries, and concurrent load. Inspect **windowed metrics, registry states, listener errors, and recovery settings**, then add a new regression test for the discovered root cause.
 
-Đừng kết luận production ổn chỉ từ JUnit PASS; cũng đừng quy trách nhiệm ngay cho Spring Modulith nếu chưa có dấu vết transaction/DB/executor.
+Never declare production healthy solely from passing JUnit tests; likewise, do not blame Spring Modulith before inspecting transaction/DB/executor traces.
 
-### Case E — Log nói completed, DB không có invoice
+### Case E — Logs Say Completed, DB Has No Invoice
 
-Log có thể được ghi trước commit, từ một request khác hoặc bởi nhánh code thiếu xử lý lỗi. Dùng trạng thái DB sau commit và ID đúng làm bằng chứng chính; log dùng để tìm chỗ ghi sai hoặc nguyên nhân rollback.
+The log may have printed before commit, from another request, or on a branch missing error handling. Trust post-commit DB state and matching IDs as primary evidence; use logs to find the misplaced log statement or rollback cause.
 
-## 15. Xây quality gate CI theo ba nhóm bằng chứng
+## 15. Building CI Quality Gates Around the Three Evidence Groups
 
-Một CI pipeline phải phân biệt **kết quả chặn merge** và **hiện vật quan sát bổ trợ**.
+A CI pipeline must separate **merge-blocking verdicts** from **supporting observational artifacts**.
 
-| Bước | Cần PASS/FAIL? | Hiện vật phù hợp |
+| Step | Requires PASS/FAIL? | Appropriate artifacts |
 | --- | --- | --- |
-| Biên dịch | Có | Compiler/build report |
-| `ApplicationModules.verify()` | Có | JUnit XML, lỗi dependency/chu trình |
-| `@ApplicationModuleTest` và event contract | Có | JUnit XML, test logs |
-| Consumer/database/integration tests | Có nếu thuộc phạm vi phát hành | JUnit XML, migrations/test DB setup |
-| Publication/retry/idempotency tests | Có khi nghiệp vụ yêu cầu | Test reports, failure diagnostics |
-| Metrics/log/traces của CI test | Thường là bằng chứng hỗ trợ | Structured logs, diagnostics |
-| Production SLO/alert sau triển khai | Thuộc release/operations policy riêng | Dashboards, traces, alert history |
-| Tài liệu module/sơ đồ | Dùng cho review, không thay verifier | PlantUML/documentation artifacts |
+| Compilation | Yes | Compiler/build reports |
+| `ApplicationModules.verify()` | Yes | JUnit XML, dependency/cycle errors |
+| `@ApplicationModuleTest` and event contracts | Yes | JUnit XML, test logs |
+| Consumer/database/integration tests | Yes if in release scope | JUnit XML, migrations/test DB setup |
+| Publication/retry/idempotency tests | Yes when business requires | Test reports, failure diagnostics |
+| CI test metrics/logs/traces | Usually supporting evidence | Structured logs, diagnostics |
+| Post-deploy production SLOs/alerts | Belongs to separate release/ops policy | Dashboards, traces, alert history |
+| Module docs/diagrams | Used for review, never replaces verifier | PlantUML/documentation artifacts |
 
-### Ví dụ GitHub Actions
+### GitHub Actions Example
 
-Workflow minh họa cho repository có Gradle wrapper và **task `integrationTest` đã được cấu hình**:
+Illustrative workflow for a repository with a Gradle wrapper and a configured **`integrationTest` task**:
 
 ```yaml
 name: Modulith evidence gates
@@ -917,127 +917,127 @@ jobs:
           if-no-files-found: warn
 ```
 
-**Đây không phải workflow đã chạy trên workspace.** Muốn dùng cần Gradle wrapper tại root, JDK tương thích, task `integrationTest` thật sự tồn tại và database/container test đã được cấu hình. Với Maven, chọn Surefire/Failsafe và các phase phù hợp với dự án.
+**This workflow has not been executed in the workspace.** Using it requires a Gradle wrapper at the root, compatible JDK, an existing `integrationTest` task, and configured test databases/containers. For Maven, choose Surefire/Failsafe and project-appropriate phases.
 
-`if: always()` giúp **lưu báo cáo khi test FAIL**, nhưng không biến job FAIL thành PASS. Để chặn merge, phải cấu hình branch protection/ruleset yêu cầu job `architecture-behavior` thành công.
+`if: always()` preserves **reports when tests FAIL**, without turning a FAILED job into a PASS. To block merges, configure branch protection/rulesets requiring the `architecture-behavior` job to succeed.
 
-### Tránh “CI xanh giả”
+### Avoiding "False Green CI"
 
-- Không chạy `./gradlew build -x test` hoặc `mvn -DskipTests package` thay cho quality gate.
-- Không dùng filter test bỏ sót `ModulithArchitectureTest`.
-- Không nới module scope/allowed dependencies chỉ để đi qua lỗi.
-- Không coi một CI log chứa từ “success” là bằng chứng nghiệp vụ.
-- Không bỏ các integration tests yêu cầu database mà không ghi rõ scope và hệ quả.
-- Không đặt ngưỡng latency production dựa trên một test đơn lẻ trên CI runner dùng chung.
-- Không lưu secrets, access token hay dữ liệu khách hàng trong test reports hoặc uploaded logs.
+- Never run `./gradlew build -x test` or `mvn -DskipTests package` instead of a quality gate.
+- Never apply test filters that skip `ModulithArchitectureTest`.
+- Never widen module scopes or `allowedDependencies` just to bypass errors.
+- Never treat a CI log containing `"success"` as business evidence.
+- Never omit database-backed integration tests without explicitly documenting scope and consequences.
+- Never set production latency thresholds from a single test on a shared CI runner.
+- Never store secrets, access tokens, or customer data inside test reports or uploaded logs.
 
-## 16. Bộ hồ sơ bằng chứng tối thiểu cho một pull request
+## 16. Minimum Evidence Bundle for a Pull Request
 
-Để reviewer hiểu rõ một thay đổi quan trọng, có thể dùng bảng *claim → evidence → scope → result* trong mô tả PR.
+To help reviewers evaluate a significant change, include a *claim → evidence → scope → result* table in the PR description.
 
-| Claim | Phép kiểm tra/nguồn dữ liệu | Scope | Trạng thái minh họa |
+| Claim | Verification check / data source | Scope | Illustrative status |
 | --- | --- | --- | --- |
-| Không có phụ thuộc module trái phép | `ModulithArchitectureTest` | Toàn application module model của commit | PASS |
-| Producer phát event đúng contract | `OrdersPublicationTest` | `orders`, stimulus ID riêng | PASS |
-| Consumer tạo invoice đúng ID | `OrderBillingIntegrationTest` | ApplicationContext test, in-memory | PASS |
-| JPA transaction/commit hoạt động | DB integration suite nếu đã triển khai | Test database và schema được khai báo | CHƯA KIỂM TRA |
-| Retry không tạo invoice trùng | Idempotency test nếu đã triển khai | Duplicate delivery/concurrency | CHƯA KIỂM TRA |
-| Time-to-invoice production đạt SLO | Metrics/histogram tương ứng | Deployment và cửa sổ giám sát xác định | KHÔNG KẾT LUẬN TỪ CI |
+| No unauthorized module dependencies | `ModulithArchitectureTest` | Entire application module model of the commit | PASS |
+| Producer emits event matching contract | `OrdersPublicationTest` | `orders`, isolated stimulus ID | PASS |
+| Consumer creates invoice with matching ID | `OrderBillingIntegrationTest` | Test `ApplicationContext`, in-memory | PASS |
+| JPA transaction/commit works | DB integration suite if implemented | Declared test database and schema | NOT VERIFIED |
+| Retries create no duplicate invoices | Idempotency test if implemented | Duplicate delivery/concurrency | NOT VERIFIED |
+| Production time-to-invoice meets SLO | Matching metrics/histograms | Defined deployment and monitoring window | INCONCLUSIVE FROM CI |
 
-**Đây là mẫu báo cáo minh họa, không phải kết quả đã thực thi.** Không tự điền PASS cho các hàng chỉ vì artifact/test code tồn tại; chỉ có kết quả chạy thật mới là bằng chứng cho trạng thái PASS.
+**This is an illustrative report template, not executed results.** Never fill in PASS for rows solely because artifacts/test code exist; only actual execution outcomes support a PASS status.
 
-### Metadata nên gắn với bằng chứng
+### Metadata to Attach to Evidence
 
-- Commit/revision, branch và phiên bản build/dependency.
-- Tên test/job, PASS/FAIL và error report.
-- JDK/OS/test profile, datasource/test container nếu có.
-- Thời gian chạy và cửa sổ quan sát khi so metrics.
-- Correlation ID của ca lỗi, **không** bao gồm secrets/PII.
-- Phạm vi được kiểm chứng và các giả định chưa được kiểm tra.
+- Commit/revision, branch, and build/dependency versions.
+- Test/job name, PASS/FAIL status, and error report.
+- JDK/OS/test profile, datasource/test container if applicable.
+- Run duration and observation window when comparing metrics.
+- Correlation ID of failing cases, **excluding** secrets/PII.
+- Verified scope and unverified assumptions.
 
-Không cần phơi bày những thông tin nhạy cảm vào PR công khai. Với dữ liệu production, phải tuân thủ phân quyền, retention và chính sách log/trace của tổ chức.
+Do not expose sensitive internal details in public PRs. For production data, comply with organizational access controls, retention, and log/trace policies.
 
-## 17. Ngăn nhầm lẫn giữa *evidence*, *diagnostic* và *policy*
+## 17. Preventing Confusion Between *Evidence*, *Diagnostics*, and *Policy*
 
-Ba khái niệm này có vai trò khác nhau:
+These three concepts play distinct roles:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| **Evidence — bằng chứng** | Assertion `verify()` PASS; invoice tồn tại đúng ID | Hỗ trợ một kết luận đã xác định |
-| **Diagnostic — chẩn đoán** | Thread dump, JDBC logs, trace của request lỗi | Giúp tìm nguyên nhân khi điều kiện không đạt |
-| **Policy — chính sách** | “PR không được merge khi architecture test FAIL” | Quy định hành động dựa trên bằng chứng |
+| **Evidence** | `verify()` assertion PASSES; invoice exists with right ID | Supports a defined conclusion |
+| **Diagnostics** | Thread dumps, JDBC logs, traces of failing requests | Helps find root causes when conditions fail |
+| **Policy** | "PRs cannot merge when architecture tests FAIL" | Governs actions based on evidence |
 
-Một log đầy đủ có thể rất hữu ích nhưng không tự tạo chính sách chặn merge. Ngược lại, policy “required status check” chỉ có ý nghĩa khi job thực sự chạy **test có assertion** và báo lỗi đúng cách.
+Rich logs are helpful yet do not enforce a merge-blocking policy on their own. Conversely, a "required status check" policy is meaningful only when the job executes **tests with real assertions** and fails properly on errors.
 
-Một dashboard với đường latency tăng không tự biết đâu là lỗi nghiệp vụ nếu chưa có SLO/threshold. Một quality gate trên p95 cũng không có giá trị nếu metrics thiếu traffic đại diện hoặc không được cấu hình thu thập.
+A dashboard showing rising latency cannot automatically tell which business flow broke without defined SLOs/thresholds. Likewise, a p95 quality gate has no value if metrics lack representative traffic or proper collection configuration.
 
-## 18. Bài thực hành: dựng chuỗi bằng chứng cho một module event-driven
+## 18. Exercise: Building an Evidence Chain for an Event-Driven Module
 
-### Bối cảnh
+### Context
 
-Ứng dụng có hai module `orders` và `billing`. Trong một pull request, nhóm refactor `OrderPlaced` và listener lập hóa đơn. Reviewer cần kiểm tra ba tuyên bố:
+An application has `orders` and `billing`. In a pull request, the team refactors `OrderPlaced` and the invoicing listener. Reviewers must verify three claims:
 
-- **Cấu trúc:** `billing` chỉ phụ thuộc vào `orders::events`.
-- **Hành vi:** event mang đúng đơn, listener tạo invoice đúng và tránh xử lý trùng.
-- **Vận hành:** khi event xử lý lỗi hoặc chậm, có thể truy vết và biết publication nào cần khôi phục (nếu hệ thống dùng registry).
+- **Structural:** `billing` depends only on `orders::events`.
+- **Behavioral:** the event carries the right order, the listener creates the right invoice, and duplicates are avoided.
+- **Operational:** when event handling fails or slows down, flows remain traceable and incomplete publications needing recovery are visible (if using the registry).
 
-### Các bước thực hiện
+### Steps
 
-1. **Định nghĩa mô hình:** tạo hai application module và giữ `OrderPlaced` trong `orders.events` được đánh dấu `@NamedInterface("events")`.
-2. **Giới hạn phụ thuộc:** khai báo `allowedDependencies = "orders::events"` cho `billing`. Repository, entity và adapter ở subpackage nội bộ.
-3. **Viết architecture test:** dùng `ApplicationModules.of(ShopApplication.class).verify()`; không assert văn bản `toString()`.
-4. **Viết publisher:** `OrderService.place` trả `orderId`, phát `OrderPlaced` mang `eventId`, `orderId`, `correlationId`, SKU và quantity.
-5. **Kiểm tra E1:** dùng `@ApplicationModuleTest` và `@RecordApplicationEvents`, lọc `ApplicationEvents` theo correlation ID, assert toàn bộ payload có ý nghĩa.
-6. **Kiểm tra negative path:** truyền input không hợp lệ, xác nhận exception và không có event tương ứng.
-7. **Kiểm tra consumer:** dùng `@SpringBootTest` và `InvoiceQueries` kiểm tra invoice đúng ID; không phụ thuộc log của listener.
-8. **Chuyển sang database thật nếu bài tập có phần persistence:** bổ sung transaction, schema, listener và integration test với commit thật. Dùng Awaitility chờ trạng thái DB, tránh test transaction rollback.
-9. **Thử duplicate delivery:** gửi lại cùng `OrderPlaced`; xác nhận unique constraint/idempotency không tạo side effect trùng.
-10. **Bật observability:** log có correlation ID ở publisher và listener, metric duration có tag ít giá trị, trace theo cấu hình instrumentation.
-11. **Nếu có Event Publication Registry:** thiết lập backend phù hợp, thử listener lỗi một lần và kiểm chứng pending → recovery → completed bằng API/state thực tế.
-12. **Tạo vi phạm cấu trúc:** dùng kiểu public giả lập ở `orders.internal` từ `billing`; xác nhận `verify()` FAIL rồi khôi phục.
-13. **Thử PASS giả:** giữ log `"Invoice created"` nhưng bỏ tác dụng phụ; integration test vẫn phải FAIL. Đổi text log khi hành vi đúng và đảm bảo test nghiệp vụ vẫn PASS.
-14. **Đưa vào CI:** chạy architecture, module, event và database/integration suites đúng task; lưu JUnit reports, cấu hình required status check.
-15. **Lập bảng chứng cứ PR:** ghi rõ claim, test/source, commit và phạm vi. Đánh dấu **CHƯA KIỂM TRA** cho những hàng chưa có kết quả chạy thực tế.
+1. **Define the model:** create both application modules and keep `OrderPlaced` in `orders.events` annotated with `@NamedInterface("events")`.
+2. **Restrict dependencies:** declare `allowedDependencies = "orders::events"` on `billing`. Keep repositories, entities, and adapters in internal subpackages.
+3. **Write architecture test:** call `ApplicationModules.of(ShopApplication.class).verify()`; never assert on `toString()` text.
+4. **Write publisher:** `OrderService.place` returns `orderId` and emits `OrderPlaced` with `eventId`, `orderId`, `correlationId`, SKU, and quantity.
+5. **Verify E1:** use `@ApplicationModuleTest` and `@RecordApplicationEvents`, filter `ApplicationEvents` by correlation ID, and assert every meaningful payload field.
+6. **Verify negative path:** pass invalid input, confirming exception type and zero matching events.
+7. **Verify consumer:** use `@SpringBootTest` and `InvoiceQueries` to verify the invoice by ID without relying on listener logs.
+8. **Move to a real database if the exercise includes persistence:** add transactions, schemas, listeners, and committing integration tests. Use Awaitility to await DB state while avoiding rolling-back test transactions.
+9. **Test duplicate delivery:** replay the same `OrderPlaced`; confirm unique constraints/idempotency prevent duplicate side effects.
+10. **Enable observability:** add correlation-ID logs in publisher and listener, low-cardinality duration metrics, and tracing per instrumentation setup.
+11. **If using Event Publication Registry:** configure a suitable backend, force the listener to fail once, and verify pending → recovery → completed via real APIs/state.
+12. **Introduce structural violation:** reference a dummy public type in `orders.internal` from `billing`; confirm `verify()` FAILS, then revert.
+13. **Test false PASS:** keep the `"Invoice created"` log while removing the side effect; integration tests must still FAIL. Change log wording while keeping behavior intact and confirm business tests still PASS.
+14. **Integrate into CI:** run architecture, module, event, and database/integration suites in the proper tasks; preserve JUnit reports and configure required status checks.
+15. **Draft PR evidence table:** document claim, test/source, commit, and scope. Mark **NOT VERIFIED** for rows lacking real execution results.
 
-### Ma trận kết quả kỳ vọng
+### Expected Result Matrix
 
-| Thay đổi | Structural gate | Behavioral gate | Operational evidence |
+| Change | Structural gate | Behavioral gate | Operational evidence |
 | --- | --- | --- | --- |
-| Baseline hợp lệ, invoice đúng | PASS | PASS | Có thể quan sát nếu instrumentation bật |
-| `billing` dùng `orders.internal` | **FAIL** | Có thể PASS | Log không sửa được dependency |
-| Event `correlationId` sai | Có thể PASS | **FAIL** | Log hỗ trợ tìm ID sai |
-| Event được publish nhưng listener không chạy | Có thể PASS | Producer E1 có thể PASS; consumer E3 **FAIL** | Kiểm tra commit, registration, executor |
-| Transaction rollback sau publish | Có thể PASS | E1 có thể PASS; commit/state test **FAIL** | Log không chứng minh DB commit |
-| Listener xử lý trùng khi retry | Có thể PASS | Idempotency test **FAIL** | Registry/retry metrics giúp điều tra |
-| Chỉ thay câu log `INFO` | PASS | PASS | Logging contract riêng có thể cần cập nhật |
-| Production có backlog publication | Có thể PASS | Test happy path có thể PASS | Registry/metrics/alerts phải phản ánh |
-| Chuyển module thành open để hợp thức hóa lỗi | Có thể PASS theo luật mới | Có thể PASS | Cần architecture/API policy review |
+| Valid baseline, right invoice | PASS | PASS | Observable if instrumentation enabled |
+| `billing` uses `orders.internal` | **FAIL** | May PASS | Logs cannot fix bad dependencies |
+| Event has wrong `correlationId` | May PASS | **FAIL** | Logs help trace the wrong ID |
+| Event published yet listener never runs | May PASS | Producer E1 may PASS; consumer E3 **FAILS** | Check commits, registration, executor |
+| Transaction rolls back after publish | May PASS | E1 may PASS; commit/state test **FAILS** | Logs do not prove DB commit |
+| Listener creates duplicates on retry | May PASS | Idempotency test **FAILS** | Registry/retry metrics aid investigation |
+| Only `INFO` log text changed | PASS | PASS | Dedicated logging contract may need update |
+| Production has publication backlog | May PASS | Happy-path tests may PASS | Registry/metrics/alerts must reflect it |
+| Module turned open to legitimize fault | May PASS under new rule | May PASS | Needs architecture/API policy review |
 
-Bảng này ghi **kỳ vọng thiết kế**, không phải kết quả đã đo ở workspace thực tế.
+This table states **design expectations**, not live workspace measurements.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. `ApplicationModules.verify()` PASS chứng minh được điều gì?** Mô hình module được Spring Modulith phát hiện thỏa các quy tắc kiến trúc đã cấu hình; không chứng minh dữ liệu commit hay listener đã xử lý.
+**1. What does a passing `ApplicationModules.verify()` prove?** That the module model detected by Spring Modulith satisfies configured architectural rules; it does not prove data committed or listeners ran.
 
-**2. `@RecordApplicationEvents` nhìn thấy `OrderPlaced` thì có thể kết luận invoice tồn tại không?** Không. Nó ghi nhận event đã publish trong test context, không phải trạng thái DB hay publication completion.
+**2. If `@RecordApplicationEvents` sees `OrderPlaced`, can you conclude an invoice exists?** No. It records published events inside the test context, not DB state or publication completion.
 
-**3. Khi nào dùng `@ApplicationModuleTest` và khi nào dùng `@SpringBootTest`?** Module test dùng để kiểm tra phạm vi module và dependency được chọn; integration test rộng hơn dùng khi cần cả producer, consumer và hạ tầng liên quan.
+**3. When do you use `@ApplicationModuleTest` vs. `@SpringBootTest`?** Module tests verify a selected module and dependency scope; broader integration tests are used when producer, consumer, and shared infrastructure are all needed.
 
-**4. Log có `LISTENER_COMPLETED` nhưng DB không có invoice, nên tin nguồn nào?** Truy vấn trạng thái sau commit và contract nghiệp vụ là bằng chứng chính; log giúp điều tra lý do ghi sai mốc hoặc transaction rollback.
+**4. Logs show `LISTENER_COMPLETED` yet the DB lacks an invoice—which source do you trust?** Post-commit state queries and business contracts are primary evidence; logs help trace misplaced log statements or transaction rollbacks.
 
-**5. Micrometer Timer một mẫu có chứng minh production p95 không?** Không. Cần nhiều mẫu dưới tải và cửa sổ quan sát được xác định, với histogram/percentile đủ chất lượng.
+**5. Does a single-sample Micrometer `Timer` prove production p95?** No. You need many samples under load over defined observation windows with proper histograms/percentiles.
 
-**6. Registry completed có tự chứng minh listener không tạo dữ liệu trùng không?** Không. Cần test idempotency và ràng buộc dữ liệu, nhất là trường hợp xử lý lại.
+**6. Does a completed registry entry prove the listener created no duplicate data?** No. You need idempotency tests and data constraints, especially for reprocessing scenarios.
 
-**7. Vì sao cần tạo vi phạm có kiểm soát khi kiểm tra CI?** Để chứng minh assertion và runner thực sự FAIL với loại lỗi mà gate tuyên bố bảo vệ.
+**7. Why inject controlled violations when testing CI?** To prove assertions and runners genuinely FAIL on the exact defect categories the gate claims to prevent.
 
-**8. Có thể báo release an toàn chỉ vì ba job CI xanh không?** Không nên tuyên bố quá mức. Phải xem phạm vi test, còn thiếu DB/retry/concurrency nào và các điều kiện vận hành hoặc SLO của đợt phát hành.
+**8. Can you declare a release safe just because three CI jobs turned green?** Do not overclaim. Inspect test scope, uncovered DB/retry/concurrency paths, and operational conditions or release SLOs.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Bằng chứng cấu trúc, hành vi và vận hành cần được phân định theo claim.** Dùng **`ApplicationModules.verify()`** để kiểm tra ranh giới tĩnh; dùng **`@ApplicationModuleTest`**, **`ApplicationEvents`/`Scenario`**, database và integration tests để kiểm chứng kết quả cụ thể; dùng **logs, metrics, traces, correlation ID và Event Publication Registry** để quan sát/điều tra vòng đời runtime. Không thay assertion bằng câu log, không lấy một event được publish làm bằng chứng listener completed, không suy production SLO từ một lần chạy CI. Mỗi kết luận cần có **phạm vi, nguồn, thời điểm, môi trường và khả năng bị bác bỏ**. Khi đưa vào **CI quality gate**, để các phép kiểm chứng thật quyết định PASS/FAIL, lưu reports cho việc truy nguyên, và ghi rõ những điều **chưa được kiểm tra**.
+**Structural, behavioral, and operational evidence must be matched to each claim.** Use **`ApplicationModules.verify()`** to test static boundaries; use **`@ApplicationModuleTest`**, **`ApplicationEvents`/`Scenario`**, database, and integration tests to verify concrete outcomes; use **logs, metrics, traces, correlation IDs, and the Event Publication Registry** to observe and diagnose runtime lifecycles. Never replace assertions with log sentences, never treat a published event as proof of listener completion, and never extrapolate production SLOs from one CI run. Every conclusion needs **scope, source, timing, environment, and falsifiability**. When wiring **CI quality gates**, let real verifications decide PASS/FAIL, preserve reports for traceability, and explicitly document what remains **unverified**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

@@ -1,91 +1,91 @@
-# Ghi header theo matcher hoặc theo dữ liệu của yêu cầu
+# Writing Headers by Matcher or Request Data
 
-## 1. Bài toán: cùng một ứng dụng, không phải response nào cũng cần cùng header
+## 1. The Problem: Within One Application, Not Every Response Needs the Same Headers
 
-Trong chương **Kiến trúc HTTP header** thuộc module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security cung cấp các lớp phòng vệ HTTP và trình duyệt như CSRF, CORS, security headers, Content Security Policy (CSP), HTTP Strict Transport Security (HSTS), HTTP firewall và bảo vệ session. Một ứng dụng thực tế thường có nhiều loại response: trang đăng nhập, trang quản trị, API JSON, báo cáo, tài nguyên tĩnh và nội dung từ CDN. Chính sách HTTP header cần phản ánh **đúng đường đi và loại dữ liệu** của từng response.
+In the **HTTP Header Architecture** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security provides HTTP and browser defense layers such as CSRF, CORS, security headers, Content Security Policy (CSP), HTTP Strict Transport Security (HSTS), the HTTP firewall, and session protection. A real-world application usually serves many response types: login pages, admin pages, JSON APIs, reports, static assets, and CDN-hosted content. HTTP header policies should reflect **the exact path and data type** of each response.
 
-Ví dụ, endpoint `GET /reports/annual.pdf` trả một tài nguyên nội bộ không muốn trang từ origin khác nhúng/tải trong một số ngữ cảnh browser. Ta có thể phát:
+For instance, `GET /reports/annual.pdf` serves an internal resource that should not be embedded/loaded by pages from another origin in certain browser contexts. We can emit:
 
 ```http
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Nếu cùng header đó được thêm trên toàn bộ ảnh công khai phục vụ cho đối tác, có thể làm hỏng tích hợp hợp lệ. Vì vậy cần **ghi header có điều kiện**.
+If that same header were added to all public images served to partners, it could break legitimate integrations. Thus, we need **conditional header writing**.
 
-Một nhu cầu khác: CSP cho trang `/catalog/**` cần cho phép ảnh từ CDN đã phê duyệt, còn trang `/admin/**` chỉ dùng ảnh cùng origin. Ta cần **tạo giá trị header theo dữ liệu yêu cầu đã được phân loại đáng tin cậy**:
+Another requirement: CSP for `/catalog/**` pages needs to allow images from an approved CDN, while `/admin/**` pages should only load same-origin images. We need to **choose or build header values from reliably classified request data**:
 
 ```http
-# Trang quản trị
+# Admin pages
 Content-Security-Policy: default-src 'self'; script-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 
-# Trang catalog
+# Catalog pages
 Content-Security-Policy: default-src 'self'; script-src 'self'; img-src 'self' https://images.example.test; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Hai cơ chế liên quan nhưng không đồng nhất:
+These two mechanisms are related but distinct:
 
-- **Matcher** quyết định writer **có chạy hay không** trên request; header có thể giữ nguyên giá trị tĩnh.
-- **Writer dựa trên dữ liệu request** chọn hoặc xây dựng **giá trị header** theo thông tin đã kiểm tra của request/ứng dụng. Dữ liệu đó có thể được chuẩn bị bởi một filter, security context hoặc bộ phân loại route phía server.
+- **A matcher** decides **whether the writer runs** on a request; the header value itself can remain static.
+- **A request-data-driven writer** selects or constructs the **header value** based on validated request/application information. That data may be prepared by a filter, security context, or server-side route classifier.
 
-Bài này dùng **Servlet** và **Reactive/WebFlux**, giải thích cách chọn writer có sẵn, xây dựng writer tùy biến, kiểm thử phạm vi và xử lý các xung đột bảo mật khi triển khai.
+This lesson covers **Servlet** and **Reactive/WebFlux**, explaining how to pick built-in writers, build custom writers, test scopes, and handle security conflicts during deployment.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt phạm vi của security chain, matcher của writer và dữ liệu đầu vào dùng để dựng header.
-2. Dùng `DelegatingRequestMatcherHeaderWriter` trên Servlet và `ServerWebExchangeDelegatingServerHttpHeadersWriter` trên WebFlux.
-3. Cài đặt `HeaderWriter`/`ServerHttpHeadersWriter` để chọn chính sách từ một tập giá trị đã phê duyệt.
-4. Xử lý các trường hợp nâng cao như nonce CSP theo response, HTTPS/HSTS và cache khi policy thay đổi.
-5. Viết kiểm thử chứng minh header chỉ xuất hiện ở URL cần thiết và các mặc định khác còn được giữ.
-6. Nhận diện dữ liệu không đáng tin cậy như `Origin`, `Host`, `X-Forwarded-*`, query parameter và ngăn chúng làm yếu chính sách bảo mật.
+1. Distinguish the scopes of the security chain, the writer's matcher, and the input data used to construct headers.
+2. Use `DelegatingRequestMatcherHeaderWriter` on Servlet and `ServerWebExchangeDelegatingServerHttpHeadersWriter` on WebFlux.
+3. Implement `HeaderWriter`/`ServerHttpHeadersWriter` to select a policy from an approved set of values.
+4. Handle advanced cases such as per-response CSP nonces, HTTPS/HSTS, and caching when policies vary.
+5. Write tests proving a header appears only on intended URLs while other defaults stay intact.
+6. Recognize untrusted inputs such as `Origin`, `Host`, `X-Forwarded-*`, and query parameters, and prevent them from weakening security policies.
 
-## 2. Ba tầng quyết định: chọn chain, chọn writer, chọn giá trị
+## 2. Three Decision Layers: Selecting Chain, Selecting Writer, Selecting Value
 
-Một request có thể trải qua ba mức quyết định:
+A request can pass through three decision levels:
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B{SecurityFilterChain / SecurityWebFilterChain khớp?}
-    B -->|Không| X[Không chạy header writer của chain đó]
-    B -->|Có| C{Matcher riêng của writer khớp?}
-    C -->|Không| Y[Writer này bỏ qua response]
-    C -->|Có hoặc không đặt matcher| D[Writer chọn giá trị từ policy đã định nghĩa]
-    D --> E[Thêm header trước khi response commit]
-    E --> F[Gateway / CDN có thể thay đổi header]
-    F --> G[Browser nhận và thực thi header được hỗ trợ]
+    A[HTTP request] --> B{SecurityFilterChain / SecurityWebFilterChain matches?}
+    B -->|No| X[Do not run header writers of that chain]
+    B -->|Yes| C{Writer's own matcher matches?}
+    C -->|No| Y[This writer skips the response]
+    C -->|Yes or no matcher set| D[Writer picks value from defined policies]
+    D --> E[Add header before response commit]
+    E --> F[Gateway / CDN may alter header]
+    F --> G[Browser receives and enforces supported headers]
 ```
 
-| Tầng | Servlet | Reactive/WebFlux | Ý nghĩa |
+| Layer | Servlet | Reactive/WebFlux | Meaning |
 | --- | --- | --- | --- |
-| Chọn security chain | `SecurityFilterChain` và `FilterChainProxy` | `SecurityWebFilterChain` và `WebFilterChainProxy` | Request có đi qua cơ chế ghi security headers của chain hay không. |
-| Chọn writer theo request | `RequestMatcher` | `ServerWebExchangeMatcher` | Writer được gọi trên những request phù hợp. |
-| Chọn giá trị header | `HeaderWriter.writeHeaders(...)` | `ServerHttpHeadersWriter.writeHttpHeaders(...)` trả `Mono<Void>` | Policy cụ thể được đặt vào response. |
-| Ghi response | `HttpServletResponse` | `ServerHttpResponse` qua `ServerWebExchange` | Header phải được hoàn tất trước commit. |
+| Select security chain | `SecurityFilterChain` and `FilterChainProxy` | `SecurityWebFilterChain` and `WebFilterChainProxy` | Whether the request enters the chain's security header-writing mechanism. |
+| Select writer per request | `RequestMatcher` | `ServerWebExchangeMatcher` | Writer is invoked only on matching requests. |
+| Select header value | `HeaderWriter.writeHeaders(...)` | `ServerHttpHeadersWriter.writeHttpHeaders(...)` returning `Mono<Void>` | Specific policy is placed on the response. |
+| Write response | `HttpServletResponse` | `ServerHttpResponse` via `ServerWebExchange` | Header must be finalized before commit. |
 
-**Một request được `permitAll` vẫn đi qua security chain** có rule đó, nên có thể nhận header. Ngược lại, tài nguyên bị bỏ qua security chain hoặc do gateway/CDN phục vụ trực tiếp sẽ không tự nhận header của chain backend.
+**A `permitAll` request still passes through the security chain** holding that rule, so it can receive headers. Conversely, resources bypassed from the security chain or served directly by a gateway/CDN will not automatically receive headers from the backend chain.
 
-### 2.1. Chọn matcher hay writer động?
+### 2.1. Matcher or Dynamic Writer?
 
-| Nhu cầu | Cách triển khai phù hợp |
+| Need | Suitable implementation |
 | --- | --- |
-| Chỉ `GET /reports/**` cần CORP `same-origin` | Matcher + static writer. |
-| Trang admin và catalog có CSP từ hai policy cố định | Writer chọn policy theo loại route đã được server phân loại; cũng có thể tách thành các matcher + writer tĩnh. |
-| Trang HTML cần nonce CSP mới mỗi response | Tạo nonce ngẫu nhiên trước render; writer đọc đúng nonce của request. |
-| `X-Frame-Options` đổi `DENY` thành `SAMEORIGIN` | Dùng DSL `frameOptions(...)` chuyên biệt; tránh thêm writer trùng tên. |
-| HSTS tùy HTTPS | Dùng HSTS writer/DSL có sẵn, không tự phản chiếu `X-Forwarded-Proto`. |
-| CORS tùy `Origin` và credentials | Dùng cơ chế CORS chuẩn; không tự thêm `Access-Control-Allow-Origin` từ dữ liệu client. |
-| `Cache-Control` khác nhau giữa HTML có session và asset công khai | Cấu hình cache theo response và kiểm tra proxy; tránh để writer mặc định và controller mâu thuẫn. |
+| Only `GET /reports/**` needs CORP `same-origin` | Matcher + static writer. |
+| Admin and catalog pages have CSPs from two fixed policies | Writer selects policy by server-classified route type; can also be split into matchers + static writers. |
+| HTML pages need a fresh CSP nonce per response | Generate random nonce before rendering; writer reads that request's exact nonce. |
+| Change `X-Frame-Options` from `DENY` to `SAMEORIGIN` | Use dedicated `frameOptions(...)` DSL; avoid adding a duplicate-named writer. |
+| HSTS based on HTTPS | Use built-in HSTS writer/DSL; never blindly reflect `X-Forwarded-Proto`. |
+| CORS based on `Origin` and credentials | Use standard CORS configuration; never set `Access-Control-Allow-Origin` directly from client input. |
+| Different `Cache-Control` between session HTML and public assets | Configure caching per response and check proxies; avoid conflict between default writer and controllers. |
 
-Một header có cùng tên nhưng giá trị thay đổi không nhất thiết phải tạo từ chuỗi nối trực tiếp. Khi số policy hợp lệ ít, **chọn từ một tập policy định sẵn** thường dễ kiểm soát và kiểm thử hơn.
+A header with a shared name whose value varies does not have to be built by direct string concatenation. When the valid policies are few, **selecting from a predefined policy set** is usually easier to control and test.
 
-## 3. Servlet: chỉ phát header khi `RequestMatcher` khớp
+## 3. Servlet: Emitting Headers Only When `RequestMatcher` Matches
 
-### 3.1. Dùng writer có sẵn
+### 3.1. Using the Built-in Writer
 
-Spring Security Servlet cung cấp `DelegatingRequestMatcherHeaderWriter`, nhận `RequestMatcher` và một `HeaderWriter` được ủy quyền. Nếu matcher trả `true`, writer bên trong được gọi; ngược lại, writer này không sửa response.
+Spring Security Servlet provides `DelegatingRequestMatcherHeaderWriter`, accepting a `RequestMatcher` and a delegated `HeaderWriter`. If the matcher returns `true`, the inner writer runs; otherwise, this writer leaves the response untouched.
 
-Ví dụ giới hạn `Cross-Origin-Resource-Policy` cho các request GET dưới `/reports/**`, sử dụng API Spring Security 6.x:
+Example restricting `Cross-Origin-Resource-Policy` to GET requests under `/reports/**`, using Spring Security 6.x APIs:
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -103,25 +103,25 @@ HeaderWriter reportsPolicy = new DelegatingRequestMatcherHeaderWriter(
     new StaticHeadersWriter("Cross-Origin-Resource-Policy", "same-origin")
 );
 
-// Đặt bên trong phương thức đang cấu hình HttpSecurity:
+// Place inside the method configuring HttpSecurity:
 http.headers(headers -> headers.addHeaderWriter(reportsPolicy));
 ```
 
-Đoạn trên là **phần cấu hình** trong một phương thức có biến `HttpSecurity http`, không phải class Java hoàn chỉnh. Nhiều phiên bản Spring Security mới đánh dấu `AntPathRequestMatcher` là deprecated; hãy đối chiếu `PathPatternRequestMatcher` hoặc matcher tương ứng của phiên bản thực tế. Không trộn class `javax.servlet.*` của Spring Security 5 với `jakarta.servlet.*` của Spring Security 6.
+The snippet above is a **configuration fragment** inside a method with `HttpSecurity http`, not a complete Java class. Many newer Spring Security releases mark `AntPathRequestMatcher` as deprecated; check `PathPatternRequestMatcher` or the matcher appropriate for your actual version. Do not mix Spring Security 5's `javax.servlet.*` classes with Spring Security 6's `jakarta.servlet.*`.
 
-Phạm vi thực tế:
+Actual scope:
 
-| Request | Matcher `/reports/**` và GET | Header từ writer này |
+| Request | Matcher `/reports/**` and GET | Header from this writer |
 | --- | --- | --- |
-| `GET /reports/annual.pdf` | Khớp | `Cross-Origin-Resource-Policy: same-origin` |
-| `GET /reports/2026/chart.png` | Khớp | Có |
-| `POST /reports/annual.pdf` | Không khớp method | Không |
-| `GET /public/logo.svg` | Không khớp path | Không |
-| `GET /reports-archive/old.pdf` | Không khớp pattern | Không |
+| `GET /reports/annual.pdf` | Matches | `Cross-Origin-Resource-Policy: same-origin` |
+| `GET /reports/2026/chart.png` | Matches | Yes |
+| `POST /reports/annual.pdf` | Method mismatch | No |
+| `GET /public/logo.svg` | Path mismatch | No |
+| `GET /reports-archive/old.pdf` | Pattern mismatch | No |
 
-**Lưu ý:** đây là phạm vi của **writer được giới hạn**, không phải bảo đảm rằng header đó không thể có từ controller hoặc CDN. CORP chỉ phù hợp khi tài nguyên thực sự không cần được dùng trong ngữ cảnh cross-origin mà chính sách chặn; nó không thay authorization hoặc CORS.
+**Note:** this is the scope of the **scoped writer**, not a guarantee that the header cannot also come from a controller or CDN. CORP is only appropriate when the resource truly should not be used in cross-origin contexts blocked by the policy; it does not replace authorization or CORS.
 
-### 3.2. Đặt vào `SecurityFilterChain` đang có
+### 3.2. Placing Inside an Existing `SecurityFilterChain`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -156,24 +156,24 @@ class ServletConditionalHeadersConfig {
 }
 ```
 
-Trong dự án đã có chain, chỉ thêm phần header cần thiết vào **chain đang quản lý route đó**. Không tạo nhiều chain với matcher chồng lấn chỉ để thêm một response header. Đoạn code tập trung vào header; authentication, CSRF, CORS và session cần giữ theo yêu cầu ứng dụng.
+In a project with existing chains, add the needed header config only to the **chain already managing that route**. Never create multiple chains with overlapping matchers just to add one response header. The snippet focuses on headers; authentication, CSRF, CORS, and session rules must be retained per application needs.
 
-### 3.3. Matcher không phải policy về quyền truy cập
+### 3.3. A Matcher Is Not an Access Control Policy
 
-`DelegatingRequestMatcherHeaderWriter` quyết định **có phát header không**. Nó không kiểm tra người dùng có quyền tải báo cáo hay không, cũng không chặn phương thức POST. Quyền truy cập thuộc về authorization; CSRF kiểm tra token trong những trường hợp phù hợp; CORS quyết định browser có được JavaScript ở origin khác đọc response hay không.
+`DelegatingRequestMatcherHeaderWriter` decides **whether to emit a header**. It does not check whether a user is authorized to download a report, nor does it block POST methods. Access control belongs to authorization; CSRF checks tokens where appropriate; CORS decides whether browsers allow cross-origin JavaScript to read responses.
 
-Vì thế, khi cần `GET /reports/**` chỉ cho một nhóm nhân viên truy cập, vẫn phải có rule authorization thích hợp. Việc phát CORP không thay thế rule này.
+Therefore, if `GET /reports/**` must be restricted to a specific staff group, proper authorization rules are still required. Emitting CORP does not replace those rules.
 
-## 4. Servlet: chọn giá trị header từ dữ liệu request đáng tin cậy
+## 4. Servlet: Selecting Header Values from Trusted Request Data
 
-Giả sử ứng dụng có hai loại tài liệu HTML:
+Suppose an application has two HTML document types:
 
-- `strict`: trang quản trị, chỉ tải ảnh từ cùng origin.
-- `catalog`: trang danh mục, được phép tải ảnh từ **CDN đã phê duyệt** `https://images.example.test`.
+- `strict`: admin pages, loading images only from the same origin.
+- `catalog`: catalog pages, allowed to load images from an **approved CDN** `https://images.example.test`.
 
-Thay vì nhận tên miền CDN do client tự gửi, một filter ở phía server **phân loại route** và gắn một thuộc tính vào request. Writer đọc thuộc tính này, rồi chọn **một trong hai chuỗi CSP cố định**.
+Instead of accepting a CDN domain sent by the client, a server-side filter **classifies the route** and attaches an attribute to the request. The writer reads that attribute and chooses **one of two fixed CSP strings**.
 
-### 4.1. Một writer dùng tập policy có kiểm soát
+### 4.1. A Writer Using a Controlled Policy Set
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -204,11 +204,11 @@ public final class ApprovedCspProfileHeaderWriter implements HeaderWriter {
 }
 ```
 
-Các chuỗi `STRICT` và `CATALOG` đều đã định nghĩa ở server. Nếu thuộc tính vắng mặt hoặc không thuộc tập hợp đã duyệt, writer dùng policy `STRICT`. Không có đường nào để client tự thêm `https://untrusted.example` vào `script-src` hoặc `img-src` qua query parameter.
+Both `STRICT` and `CATALOG` are server-defined strings. If the attribute is absent or outside the approved set, the writer falls back to `STRICT`. There is no way for a client to inject `https://untrusted.example` into `script-src` or `img-src` via a query parameter.
 
-**Dữ liệu để writer tin cậy phải được tạo bởi code phía server.** Request attribute không tự động an toàn nếu ứng dụng đã lấy nó trực tiếp từ `X-Tenant`, cookie hay query parameter chưa xác minh rồi gán vào đó. Việc đặt tên `PROFILE` không tự tạo ra tính đáng tin cậy.
+**Data trusted by the writer must be produced by server-side code.** A request attribute is not automatically safe if the app copied it straight from `X-Tenant`, a cookie, or an unvalidated query parameter. Naming it `PROFILE` does not confer trustworthiness on its own.
 
-### 4.2. Chuẩn bị profile trước khi header được ghi
+### 4.2. Preparing the Profile Before Headers Are Written
 
 ```java
 import java.io.IOException;
@@ -240,7 +240,7 @@ public final class TrustedCspProfileFilter extends OncePerRequestFilter {
 }
 ```
 
-Với `HttpSecurity` đang được cấu hình:
+Inside `HttpSecurity` configuration:
 
 ```java
 import org.springframework.security.web.header.HeaderWriterFilter;
@@ -250,42 +250,42 @@ http.headers(headers -> headers
     .addHeaderWriter(new ApprovedCspProfileHeaderWriter()));
 ```
 
-Đây là **hai đoạn chèn vào security chain hiện hữu**. Filter chuẩn bị dữ liệu trước khi handler chạy; `HeaderWriterFilter` sẽ gọi writer ở thời điểm thích hợp trước khi response commit. Nếu route bị bỏ qua security chain, cả hai thành phần có thể không chạy.
+These are **two snippets inserted into the existing security chain**. The filter prepares the data before the handler runs; `HeaderWriterFilter` invokes the writer at the right moment before response commit. If a route bypasses the security chain, neither component may run.
 
-Ví dụ này dùng **path của request do server xử lý** để phân loại profile. Với proxy rewrite path, servlet context path hoặc nhiều servlet mappings, phải kiểm tra matcher thực sự khớp URL mà ứng dụng thấy. Với các version mới, nên chuyển sang matcher được hỗ trợ thay vì phụ thuộc mãi vào `AntPathRequestMatcher` deprecated.
+This example uses the **server-processed request path** to classify the profile. With proxy path rewrites, servlet context paths, or multiple servlet mappings, verify the matcher actually matches the URL seen by the app. On newer versions, migrate to supported matchers rather than relying indefinitely on deprecated `AntPathRequestMatcher`.
 
-### 4.3. Những trường hợp cần tránh
+### 4.3. Cases to Avoid
 
 ```java
-// ANTI-PATTERN: xây CSP từ header Origin bất kỳ của client.
+// ANTI-PATTERN: building CSP from an arbitrary client Origin header.
 String origin = request.getHeader("Origin");
 response.setHeader("Content-Security-Policy",
     "script-src 'self' " + origin);
 ```
 
-`Origin` có thể bị giả mạo bởi HTTP client, có thể thiếu và không phải nguồn ủy quyền để quyết định script nào đáng tin cậy. Tương tự, không nối trực tiếp `request.getParameter("cdn")`, `Host` hay `Referer` vào CSP hoặc `Location`.
+`Origin` can be spoofed by an HTTP client, may be absent, and is not an authoritative source for deciding which scripts are trustworthy. Likewise, never concatenate `request.getParameter("cdn")`, `Host`, or `Referer` directly into CSP or `Location`.
 
-Nếu ứng dụng đa tenant cần chọn nguồn CDN, phải xác thực tenant ở server, ánh xạ tenant sang **cấu hình đã kiểm duyệt**, chuẩn hóa nguồn và kiểm thử chống lẫn tenant. Việc xem một chuỗi có “giống URL” không chưa đủ để cho phép nó vào một security header.
+If a multi-tenant app needs to select a CDN origin, authenticate the tenant server-side, map the tenant to a **vetted configuration**, normalize the origin, and test against cross-tenant confusion. Checking whether a string "looks like a URL" is not enough to admit it into a security header.
 
-## 5. Trường hợp động đặc biệt: CSP nonce mới cho mỗi response
+## 5. Special Dynamic Case: A Fresh CSP Nonce per Response
 
-CSP nonce là ví dụ điển hình cho giá trị **không thể viết tĩnh** nếu ứng dụng cần cho phép một số inline script đáng tin cậy. Một policy có thể có dạng:
+A CSP nonce is a classic example of a value that **cannot be written statically** if an application must permit certain trusted inline scripts. A policy might look like:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-dGhpc0lzQW5FeGFtcGxlTm9uY2U='; object-src 'none'; base-uri 'self'
 ```
 
-Giá trị trên chỉ **minh họa cú pháp**. Nonce thật cần được tạo mới bằng bộ sinh ngẫu nhiên mật mã, đủ khó đoán, cho **mỗi response HTML**, và giá trị trong HTTP header phải **khớp đúng** thuộc tính `nonce` của script được phép chạy:
+The value above is only a **syntax illustration**. A real nonce must be freshly generated using a cryptographic random generator, unpredictable, for **every HTML response**, and the value in the HTTP header must **match** the `nonce` attribute on allowed scripts:
 
 ```html
 <script nonce="{{serverGeneratedNonce}}">
-  // Script do server kiểm soát, được cho phép bởi nonce cùng response
+  // Server-controlled script, permitted by the same response's nonce
 </script>
 ```
 
-`{{serverGeneratedNonce}}` là biến template phải được điền từ **dữ liệu server tạo**, có encode/escape thuộc tính HTML phù hợp. Không dùng nonce cố định trong config hoặc lưu toàn cục cho mọi request.
+`{{serverGeneratedNonce}}` is a template variable populated from **server-generated data**, with proper HTML attribute encoding/escaping. Never use a fixed nonce in config or store one globally across requests.
 
-### 5.1. Sinh nonce ở Servlet trước khi render
+### 5.1. Generating a Nonce in Servlet Before Rendering
 
 ```java
 import java.security.SecureRandom;
@@ -297,26 +297,26 @@ public final class CspNonceGenerator {
     private CspNonceGenerator() {}
 
     public static String newNonce() {
-        byte[] bytes = new byte[16]; // 128 bit
+        byte[] bytes = new byte[16]; // 128 bits
         RANDOM.nextBytes(bytes);
         return Base64.getEncoder().encodeToString(bytes);
     }
 }
 ```
 
-Filter đặt nonce vào request attribute **trước handler/template**:
+A filter places the nonce into a request attribute **before the handler/template**:
 
 ```java
-// Trong doFilterInternal(...) của một OncePerRequestFilter
+// Inside doFilterInternal(...) of a OncePerRequestFilter
 String nonce = CspNonceGenerator.newNonce();
 request.setAttribute("app.security.cspNonce", nonce);
 chain.doFilter(request, response);
 ```
 
-Một CSP writer đọc cùng attribute và phát:
+A CSP writer reads the same attribute and emits:
 
 ```java
-// Trong writeHeaders(...) của HeaderWriter, trước khi response commit:
+// Inside writeHeaders(...) of HeaderWriter, before response commit:
 String nonce = (String) request.getAttribute("app.security.cspNonce");
 
 String policy = nonce == null
@@ -327,22 +327,22 @@ String policy = nonce == null
 response.setHeader("Content-Security-Policy", policy);
 ```
 
-Tất cả các đoạn này phải được **tích hợp nhất quán** trong ứng dụng: filter chuẩn bị nonce, template dùng đúng attribute, writer phát header và test xác minh nonce trùng nhau. Các ví dụ riêng lẻ là thành phần minh họa, không phải một giải pháp CSP hoàn chỉnh chỉ bằng sao chép vào controller.
+All of these pieces must be **integrated consistently** in the application: the filter prepares the nonce, templates use the exact attribute, the writer emits the header, and tests verify matching nonces. The isolated snippets are illustrative building blocks, not a complete CSP solution just by pasting into a controller.
 
-Những điều cần đặc biệt chú ý:
+Things to pay special attention to:
 
-- Không đặt **hai** writer CSP cưỡng chế có chính sách xung đột trên cùng response. Nếu dùng writer nonce, tránh vô tình đăng ký đồng thời CSP DSL tĩnh cho cùng đường đi.
-- Không để reverse proxy cache dùng chung HTML có nonce và phát sai header cho người dùng khác; chọn `Cache-Control` phù hợp và xem xét variation theo người dùng/response.
-- Không đưa nonce vào URL, log công khai, cookie chia sẻ hoặc JavaScript không đáng tin cậy.
-- Nonce giúp giới hạn script được phép, nhưng vẫn cần escape dữ liệu, tránh DOM sink nguy hiểm, kiểm soát thư viện và xử lý XSS từ gốc.
+- Never attach **two** enforcing CSP writers with conflicting policies on the same response. When using a nonce writer, avoid accidentally registering a static CSP DSL for the same path.
+- Never let a reverse proxy cache shared HTML containing a nonce and serve mismatched headers to another user; choose an appropriate `Cache-Control` and consider per-user/response variation.
+- Never place nonces in URLs, public logs, shared cookies, or untrusted JavaScript.
+- Nonces restrict which scripts are permitted, but you still need proper data escaping, avoiding dangerous DOM sinks, vetting libraries, and eliminating XSS at the root.
 
-## 6. Reactive/WebFlux: matcher dựa trên `ServerWebExchange`
+## 6. Reactive/WebFlux: Matchers Based on `ServerWebExchange`
 
-Trên WebFlux, Spring Security sử dụng `ServerWebExchangeMatcher`; kết quả matching được biểu diễn bằng `Mono<ServerWebExchangeMatcher.MatchResult>`. Framework có **`ServerWebExchangeDelegatingServerHttpHeadersWriter`** để chỉ gọi một writer khi matcher khớp.
+In WebFlux, Spring Security uses `ServerWebExchangeMatcher`; match results are represented as `Mono<ServerWebExchangeMatcher.MatchResult>`. The framework provides **`ServerWebExchangeDelegatingServerHttpHeadersWriter`** to invoke a writer only when the matcher matches.
 
-### 6.1. Giới hạn CORP bằng built-in delegating writer
+### 6.1. Restricting CORP Using the Built-in Delegating Writer
 
-Ví dụ tương đương Servlet, dùng API có trong Spring Security Reactive 6.5.x:
+Equivalent Servlet example using APIs present in Spring Security Reactive 6.5.x:
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -360,15 +360,15 @@ ServerHttpHeadersWriter reportsPolicy =
             .build()
     );
 
-// Đặt trong phương thức cấu hình ServerHttpSecurity:
+// Place inside the ServerHttpSecurity configuration method:
 http.headers(headers -> headers.addHeaderWriter(reportsPolicy));
 ```
 
-**Chi tiết API:** ở nhiều phiên bản Spring Security Reactive, `StaticServerHttpHeadersWriter` nhận `HttpHeaders` trong constructor hoặc được tạo qua `builder().header(...).build()`; không nên giả định có constructor `(String, String)` giống `StaticHeadersWriter` Servlet.
+**API detail:** in many Spring Security Reactive releases, `StaticServerHttpHeadersWriter` accepts `HttpHeaders` in its constructor or is built via `builder().header(...).build()`; do not assume it has a `(String, String)` constructor like Servlet's `StaticHeadersWriter`.
 
-Trên Reactive, có thể sử dụng `PathPatternParserServerWebExchangeMatcher` cho pattern path và HTTP method. Các API này có thể thay đổi giữa phiên bản; đối chiếu thư viện đang dùng. Matcher `/reports/**` xét đường dẫn được WebFlux nhận sau những biến đổi của gateway/context path.
+On Reactive, `PathPatternParserServerWebExchangeMatcher` can match both path pattern and HTTP method. These APIs can vary across versions; check your active library. The `/reports/**` matcher evaluates the path WebFlux receives after gateway/context-path transformations.
 
-### 6.2. Đăng ký trong một `SecurityWebFilterChain`
+### 6.2. Registering in a `SecurityWebFilterChain`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -405,17 +405,17 @@ class ReactiveConditionalHeadersConfig {
 }
 ```
 
-Đây là ví dụ về header trong chain; không thay thế authentication, CORS, CSRF, session hoặc matcher production. Một request vào chain `permitAll` vẫn chạy security web filters; một request không khớp chain sẽ không nhận writer từ chain này.
+This is an example of headers inside a chain; do not replace production authentication, CORS, CSRF, sessions, or matchers. A request hitting a `permitAll` chain still runs security web filters; a request not matching the chain will not receive writers from this chain.
 
-## 7. Reactive/WebFlux: policy động từ thuộc tính exchange
+## 7. Reactive/WebFlux: Dynamic Policy from Exchange Attributes
 
-Mẫu tương đương với Servlet ở mục 4 là:
+The pattern equivalent to Servlet section 4 is:
 
-1. Một `WebFilter` phía server phân loại request và gán profile vào `ServerWebExchange.getAttributes()`.
-2. Một `ServerHttpHeadersWriter` đọc profile và chọn policy từ tập cấu hình cố định.
-3. `HttpHeaderWriterWebFilter` điều phối writer **trước khi response commit**.
+1. A server-side `WebFilter` classifies the request and stores a profile in `ServerWebExchange.getAttributes()`.
+2. A `ServerHttpHeadersWriter` reads the profile and selects a policy from a fixed configuration set.
+3. `HttpHeaderWriterWebFilter` coordinates the writer **before response commit**.
 
-### 7.1. Writer chọn CSP theo profile
+### 7.1. Writer Selecting CSP by Profile
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
@@ -448,9 +448,9 @@ public final class ApprovedCspServerHttpHeadersWriter
 }
 ```
 
-`Mono.fromRunnable` gắn thao tác sửa header vào publisher mà Spring Security có thể quản lý. **Không tự gọi `subscribe()` hoặc `block()` trong writer.** Nếu response đã commit từ trước, việc sửa `HttpHeaders` không còn bảo đảm đến client.
+`Mono.fromRunnable` wraps the header mutation in a publisher managed by Spring Security. **Do not manually call `subscribe()` or `block()` inside the writer.** If the response has already committed earlier, mutating `HttpHeaders` is no longer guaranteed to reach the client.
 
-### 7.2. Chuẩn bị profile trước writer bằng security WebFilter
+### 7.2. Preparing the Profile Before the Writer via a Security WebFilter
 
 ```java
 import org.springframework.security.web.server.util.matcher.PathPatternParserServerWebExchangeMatcher;
@@ -477,7 +477,7 @@ public final class TrustedCspProfileWebFilter implements WebFilter {
 }
 ```
 
-Đăng ký filter **trước** web filter ghi headers và thêm writer trong security chain:
+Register the filter **before** the header-writing web filter and add the writer to the security chain:
 
 ```java
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
@@ -490,28 +490,28 @@ http.headers(headers -> headers
     .addHeaderWriter(new ApprovedCspServerHttpHeadersWriter()));
 ```
 
-`SecurityWebFiltersOrder.HTTP_HEADERS_WRITER` là tên hằng được dùng trong các bản Spring Security Reactive 6.x. Đối chiếu phiên bản dự án trước khi sao chép. Filter chuẩn bị profile trước khi pipeline có khả năng commit response; writer chọn policy khi được thực thi. **Không cần tự tạo một `HttpHeaderWriterWebFilter` bổ sung.**
+`SecurityWebFiltersOrder.HTTP_HEADERS_WRITER` is the constant name used in Spring Security Reactive 6.x releases. Verify your project's version before copying. The filter prepares the profile before the pipeline can commit the response; the writer chooses the policy when executed. **Do not manually instantiate an extra `HttpHeaderWriterWebFilter`.**
 
-### 7.3. Vì sao không nối dữ liệu request trực tiếp vào CSP?
+### 7.3. Why Not Concatenate Request Data Directly into CSP?
 
-Một đoạn dễ mắc lỗi là:
+An error-prone snippet:
 
 ```java
-// ANTI-PATTERN: tuyệt đối không dùng Origin bất kỳ làm nguồn script.
+// ANTI-PATTERN: never use an arbitrary Origin as a script source.
 String origin = exchange.getRequest().getHeaders().getOrigin();
 String policy = "script-src 'self' " + origin;
 exchange.getResponse().getHeaders()
     .set("Content-Security-Policy", policy);
 ```
 
-`Origin` do phía gửi request kiểm soát và không nói lên rằng nguồn script đáng tin cậy. Kể cả khi response có CSP đúng cú pháp, cho phép origin tùy ý sẽ phá vỡ mục tiêu chính sách. Với ứng dụng nhiều tenant, dùng danh tính tenant đã được xác thực tại server và ánh xạ sang allowlist policy bất biến hoặc được quản trị, không phản chiếu chuỗi từ request.
+`Origin` is controlled by the sender and does not prove a script source is trustworthy. Even when the response has syntactically valid CSP, permitting arbitrary origins defeats the policy's goal. For multi-tenant apps, use server-authenticated tenant identity mapped to an immutable or curated policy allowlist—never reflect raw strings from the request.
 
-### 7.4. CSP nonce trong WebFlux
+### 7.4. CSP Nonces in WebFlux
 
-Ứng dụng WebFlux cũng có thể tạo nonce mới trong `WebFilter` trước khi handler/template dựng HTML, lưu vào `exchange.getAttributes()` rồi phát CSP từ một `ServerHttpHeadersWriter`:
+A WebFlux application can likewise generate a fresh nonce in a `WebFilter` before the handler/template builds HTML, store it in `exchange.getAttributes()`, and emit CSP from a `ServerHttpHeadersWriter`:
 
 ```java
-// Trong WebFilter đã được chạy trước handler và header writer:
+// Inside a WebFilter running before the handler and header writer:
 byte[] random = new byte[16];
 secureRandom.nextBytes(random);
 String nonce = Base64.getEncoder().encodeToString(random);
@@ -519,38 +519,38 @@ exchange.getAttributes().put("app.security.cspNonce", nonce);
 return chain.filter(exchange);
 ```
 
-Cần khai báo và quản lý `SecureRandom`, `Base64`/imports phù hợp và đảm bảo template Reactive đọc đúng nonce **cùng request**. Đây là đoạn minh họa cơ chế; chưa phải file WebFilter hoàn chỉnh. Header writer cần ghép `'nonce-' + nonce` vào CSP bằng dữ liệu server tạo, và template dùng chính nonce đó. Không lưu nonce vào field chung của singleton writer hay khởi tạo một nonce cố định khi ứng dụng startup.
+Ensure `SecureRandom`, `Base64`/imports are declared and managed properly, and that the Reactive template reads the exact nonce **for that same request**. This snippet illustrates the mechanism and is not a complete WebFilter file. The header writer must include `'nonce-' + nonce` in CSP using the server-generated value, and the template must use that exact nonce. Never store a nonce in a shared field on a singleton writer or initialize a static nonce at app startup.
 
-## 8. Những trường request không nên tin để chọn chính sách
+## 8. Request Fields You Should Not Trust for Choosing Policies
 
-| Dữ liệu | Rủi ro nếu dùng trực tiếp | Cách xử lý phù hợp |
+| Data | Risk if used directly | Proper handling |
 | --- | --- | --- |
-| `Origin` | Client có thể chỉ định Origin; không quyết định nguồn script đáng tin. | Dùng cấu hình CORS chuẩn; với CSP, lấy nguồn từ allowlist server. |
-| `Host`, `Forwarded`, `X-Forwarded-Host` | Host-header injection, spoofing qua proxy không tin cậy. | Chỉ tin proxy được cấu hình và validate host theo allowlist. |
-| `X-Forwarded-Proto` | Dễ giả mạo nếu backend nhận trực tiếp từ client. | Chỉ nhận forwarding headers từ proxy tin cậy; ưu tiên HSTS writer có điều kiện HTTPS. |
-| Query parameter `?cdn=...` | Client tự chọn nguồn ngoài trong CSP. | Chỉ dùng key đã validate ánh xạ đến policy cố định. |
-| Cookie `tenantId` | Có thể sửa hoặc không đại diện tenant được cấp quyền. | Kiểm tra tenant từ authentication/authorization phía server. |
-| `Referer` | Có thể thiếu, bị thay đổi, không phải nguồn phân quyền. | Không cấp quyền hoặc nới CSP dựa vào Referer. |
-| User-Agent | Có thể giả; hỗ trợ browser khác nhau. | Kiểm thử browser; tránh tắt bảo mật chỉ theo User-Agent. |
-| Header `X-Role` | Client có thể tự khai nhận vai trò. | Dùng security context server xác thực để xác định quyền. |
-| URI path | Có thể khác sau proxy rewrite, context path, encoding. | Dùng matcher phù hợp với framework và test đường đi thực tế. |
-| `Accept` | Client chủ động điều khiển định dạng mong muốn. | Chỉ dùng để chọn representation hợp lệ; không cấp quyền theo Accept. |
+| `Origin` | Clients can specify any Origin; does not establish trusted script sources. | Use standard CORS config; for CSP, pull sources from a server allowlist. |
+| `Host`, `Forwarded`, `X-Forwarded-Host` | Host-header injection, spoofing through untrusted proxies. | Trust only configured proxies and validate hosts against an allowlist. |
+| `X-Forwarded-Proto` | Easily spoofed if backend accepts directly from clients. | Accept forwarding headers only from trusted proxies; prefer HSTS writers with HTTPS checks. |
+| Query parameter `?cdn=...` | Client picks arbitrary external sources in CSP. | Accept only validated keys mapped to fixed policies. |
+| Cookie `tenantId` | Can be tampered with or fail to represent authorized tenant. | Verify tenant from server-side authentication/authorization. |
+| `Referer` | May be missing or forged; not an authorization source. | Never grant access or relax CSP based on Referer. |
+| User-Agent | Easily spoofed; browser support varies. | Test in browsers; avoid turning off security solely based on User-Agent. |
+| Header `X-Role` | Client can self-assert any role. | Use authenticated server security context to determine permissions. |
+| URI path | May differ after proxy rewrites, context paths, or encoding. | Use framework-appropriate matchers and test actual paths. |
+| `Accept` | Client controls desired media format. | Use only to pick valid representations; never authorize by Accept. |
 
-**Chống header injection:** khi giá trị bắt buộc được tạo từ một phần dữ liệu bên ngoài, phải xác thực chặt định dạng và loại bỏ khả năng đưa ký tự xuống dòng CR/LF, dấu phân cách/chỉ thị không hợp lệ hoặc URL ngoài allowlist vào header. Mức bảo vệ của servlet container/framework không thay thế thiết kế đúng trust boundary.
+**Preventing header injection:** whenever a value must incorporate part of any external input, strictly validate its format and block CR/LF newline characters, invalid delimiters/directives, or off-allowlist URLs from entering headers. Container/framework-level protections do not replace sound trust-boundary design.
 
-### 8.1. Chính sách theo người dùng và nguy cơ cache
+### 8.1. Per-User Policies and Cache Risks
 
-Giả sử CSP có giá trị khác nhau theo tenant hoặc theo người dùng đã đăng nhập. Nếu CDN/cache phục vụ chung response HTML của người dùng A cho người dùng B, policy có thể không còn tương ứng với nội dung và tenant. Hãy xem xét `Cache-Control: private, no-store` cho HTML nhạy cảm và kiểm tra toàn bộ cache pipeline.
+Suppose CSP differs per tenant or per logged-in user. If a CDN/cache serves user A's cached HTML response to user B, the policy may no longer match the content and tenant. Consider `Cache-Control: private, no-store` for sensitive HTML and review the entire caching pipeline.
 
-`Vary` chỉ thích hợp khi response thực sự thay đổi theo các **request header đã định nghĩa** và cơ chế cache hiểu đúng; nó không tự xử lý sự khác nhau theo session hoặc security context. Không dùng `Vary: Cookie` như một cách thay thế mặc định cho thiết kế bảo vệ dữ liệu cá nhân ở cache.
+`Vary` is only appropriate when responses genuinely vary by **well-defined request headers** understood properly by caches; it does not automatically isolate differences by session or security context. Never use `Vary: Cookie` as a default substitute for proper personal-data cache protection.
 
-### 8.2. Header có điều kiện không thay thế kiểm tra phân quyền
+### 8.2. Conditional Headers Do Not Replace Authorization Checks
 
-Ngay cả khi một route không phát `Cross-Origin-Resource-Policy` cho người không đăng nhập, dữ liệu vẫn phải được bảo vệ bằng authentication/authorization. Header chính sách browser không có khả năng xác định tài nguyên nào người dùng được quyền tải; CSRF, CORS, session và HTTP firewall vẫn cần cấu hình riêng.
+Even if a route does not emit `Cross-Origin-Resource-Policy` for unauthenticated callers, data must still be protected with authentication/authorization. Browser policy headers cannot control which resources a user is allowed to fetch; CSRF, CORS, sessions, and the HTTP firewall still require separate configuration.
 
-## 9. Kiểm thử Servlet: matcher khớp, không khớp và chọn profile
+## 9. Testing Servlet: Matching, Non-Matching, and Profile Selection
 
-### 9.1. Unit test `DelegatingRequestMatcherHeaderWriter`
+### 9.1. Unit Testing `DelegatingRequestMatcherHeaderWriter`
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -602,9 +602,9 @@ class ConditionalHeaderWriterTest {
 }
 ```
 
-Test này dùng `spring-test`. Nó kiểm tra matcher và writer độc lập với filter chain; cần thêm integration test để khẳng định đúng chain của ứng dụng.
+This test uses `spring-test`. It verifies the matcher and writer independently of the filter chain; add integration tests to verify the application's actual chain.
 
-### 9.2. Unit test writer chọn CSP từ server attribute
+### 9.2. Unit Testing the Writer Selecting CSP from a Server Attribute
 
 ```java
 @Test
@@ -631,11 +631,11 @@ void selectsOnlyApprovedCspProfiles() {
 }
 ```
 
-Đoạn trên là **một test method thêm vào class JUnit có imports phù hợp**, gồm `assertTrue`, `assertFalse` và `assertEquals`. Dù request attribute trong unit test được gán trực tiếp, ứng dụng thực phải bảo đảm chỉ logic server đáng tin cậy có quyền quyết định profile.
+The snippet above is a **test method added to a JUnit class with appropriate imports**, including `assertTrue`, `assertFalse`, and `assertEquals`. Even though the request attribute is set directly in the unit test, the real application must ensure only trusted server logic decides the profile.
 
-### 9.3. Kiểm thử integration bằng MockMvc
+### 9.3. Integration Testing with MockMvc
 
-Giả sử ứng dụng có `GET /reports/annual.pdf` và `GET /public/info`, nằm trong cùng security chain, hai route trả status phù hợp và test có authentication hợp lệ nếu cần:
+Assuming the app has `GET /reports/annual.pdf` and `GET /public/info` in the same security chain, both return appropriate statuses, and the test provides valid authentication if needed:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -672,11 +672,11 @@ class ConditionalHeaderServletIntegrationTest {
 }
 ```
 
-Ví dụ test giả định các endpoint và policy mặc định tồn tại; trong ứng dụng thực cần bổ sung expected status/body và cấu hình test đúng dependency/phiên bản Spring Boot. Kiểm tra cả `nosniff` giúp phát hiện việc vô tình tắt các writer mặc định trong quá trình thêm conditional writer.
+The example test assumes the endpoints and default policies exist; in a real application, add status/body assertions and match your Spring Boot dependencies/version. Also asserting `nosniff` helps detect accidentally disabling default writers when adding conditional writers.
 
-## 10. Kiểm thử Reactive với WebFlux
+## 10. Testing Reactive with WebFlux
 
-### 10.1. Unit test matcher Reactive
+### 10.1. Unit Testing the Reactive Matcher
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -723,9 +723,9 @@ class ReactiveConditionalHeaderWriterTest {
 }
 ```
 
-`StepVerifier` thuộc `reactor-test`; các mock exchange thuộc `spring-test`. Nếu policy chỉ được phép với GET, nên thêm ca POST không có header để xác minh matcher kết hợp method/path đúng ý định.
+`StepVerifier` belongs to `reactor-test`; mock exchanges belong to `spring-test`. If the policy is only allowed for GET, add a POST case without the header to verify the matcher enforces both method and path as intended.
 
-### 10.2. Unit test giá trị động
+### 10.2. Unit Testing Dynamic Values
 
 ```java
 @Test
@@ -749,11 +749,11 @@ void reactiveWriterRejectsUnapprovedProfile() {
 }
 ```
 
-Đây là method mở rộng của test JUnit đã có các imports `assertNotNull`, `assertFalse`, `assertTrue` và mock exchange. Kết quả cho thấy giá trị không thuộc profile được phê duyệt sẽ không làm header bị mở rộng theo chuỗi do request cung cấp.
+This is an extension method for a JUnit test already importing `assertNotNull`, `assertFalse`, `assertTrue`, and mock exchanges. The result shows that an unapproved profile value will not expand the header with a request-supplied string.
 
-### 10.3. Integration test với WebTestClient
+### 10.3. Integration Testing with WebTestClient
 
-Giả định các route `/reports/annual.pdf` và `/public/info` thực sự được phục vụ bởi WebFlux, và `ReactiveConditionalHeadersConfig` đã được nạp:
+Assuming `/reports/annual.pdf` and `/public/info` are actually served by WebFlux and `ReactiveConditionalHeadersConfig` is loaded:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -786,106 +786,106 @@ class ConditionalHeaderReactiveIntegrationTest {
 }
 ```
 
-Với những phiên bản Spring Boot khác nhau, package auto-configuration test có thể đổi; cần đối chiếu runtime và test dependencies đang sử dụng. Test này kiểm tra header ở chuỗi WebFlux giả lập; không tự xác minh TLS, gateway hoặc browser có áp CORP/CSP hay không.
+Across Spring Boot versions, test auto-configuration packages may change; check your active runtime and test dependencies. This test verifies headers in a mocked WebFlux chain; it does not verify TLS, gateways, or whether browsers enforce CORP/CSP.
 
-## 11. Kiểm chứng ngoài môi trường test
+## 11. Verification Outside the Test Environment
 
-### 11.1. Quan sát HTTP response cuối cùng
+### 11.1. Observing the Final HTTP Response
 
 ```bash
-# Các URL và domain dưới đây là ví dụ cần thay bằng môi trường thật.
+# The URLs and domains below are examples to replace with your real environment.
 curl -sS -D - -o /dev/null https://app.example.test/reports/annual.pdf
 curl -sS -D - -o /dev/null https://app.example.test/public/info
 
-# Khi được phép, so sánh với backend trực tiếp.
+# When permitted, compare directly with the backend.
 curl -sS -D - -o /dev/null http://localhost:8080/reports/annual.pdf
 ```
 
-Trên Windows PowerShell có thể dùng `curl.exe` và `-o NUL`. Nếu endpoint cần đăng nhập, sử dụng tài khoản thử nghiệm hoặc endpoint public tương đương; không đưa cookie/token thật vào tài liệu hoặc lệnh được chia sẻ.
+On Windows PowerShell, use `curl.exe` and `-o NUL`. If the endpoint requires authentication, use a test account or an equivalent public endpoint; never put real cookies/tokens in shared docs or commands.
 
-**So sánh cần có:** request method, URL, scheme, status, header mới, các header mặc định như `nosniff`, CSP, Cache-Control, HSTS nếu HTTPS và policy tại proxy. Một request `GET` khác `HEAD` có thể đi qua code khác, vì vậy không nên chỉ dùng `curl -I` để suy kết quả cho mọi response.
+**Compare:** request method, URL, scheme, status, new header, default headers like `nosniff`, CSP, Cache-Control, HSTS if HTTPS, and proxy policies. A `GET` request can take a different code path than `HEAD`, so do not use `curl -I` alone to infer behavior for every response.
 
-### 11.2. Kiểm tra browser thực thi
+### 11.2. Verifying Browser Enforcement
 
-- Trong **DevTools → Network**, chọn tài nguyên thuộc `/reports/**` và đọc `Cross-Origin-Resource-Policy` trong Response Headers.
-- Nếu muốn xác minh CORP, thử nhúng/tải tài nguyên từ một origin test được kiểm soát trong bối cảnh browser áp dụng CORP. Đừng coi `curl` là phép thử hành vi chặn.
-- Với CSP động, chọn response HTML thực, đọc `Content-Security-Policy` rồi kiểm tra script/ảnh được cho phép và bị chặn theo `img-src`/`script-src`. Quan sát Console để xác định directive.
-- Nếu dùng nonce CSP, xác minh **header nonce khớp script nonce trong chính response HTML đó**, đồng thời nonce khác khi tải response HTML mới.
-- Khi có iframe, lưu ý `X-Frame-Options` và CSP `frame-ancestors` phải nhất quán; một policy có thể chặn dù policy còn lại cho phép.
+- In **DevTools → Network**, select a resource under `/reports/**` and read `Cross-Origin-Resource-Policy` in Response Headers.
+- To verify CORP, attempt to embed/load the resource from a controlled test origin in a browser context that enforces CORP. Never treat `curl` as a blocking behavior test.
+- For dynamic CSP, select the real HTML response, read `Content-Security-Policy`, and test allowed vs. blocked scripts/images under `img-src`/`script-src`. Watch Console to identify the directive.
+- If using CSP nonces, verify **the header nonce matches the script nonce in that exact HTML response**, and that the nonce changes on a fresh HTML response load.
+- When iframes are involved, ensure `X-Frame-Options` and CSP `frame-ancestors` agree; either policy can block even if the other permits.
 
-### 11.3. Kiểm tra nhiều loại response
+### 11.3. Testing Across Multiple Response Types
 
-| Tình huống | Điểm cần kiểm tra |
+| Scenario | What to check |
 | --- | --- |
-| `GET /reports/**` | Writer matcher phát đúng CORP. |
-| `POST /reports/**` | Writer chỉ-GET không phát; CSRF/auth xử lý riêng. |
-| `GET /public/**` | Không nhận CORP từ conditional writer. |
-| HTML catalog/admin | CSP được chọn đúng từ profile phía server. |
-| Origin/Host/query giả mạo | Header không mở rộng theo dữ liệu chưa được xác thực. |
-| `302`/`401`/`403` | Response có đi qua chain/writer không; không suy chỉ từ status `200`. |
-| `404`/`500` | Lỗi do ứng dụng, firewall, container hay gateway tạo? |
-| HTTP so với HTTPS | HSTS phải được đánh giá trên HTTPS hợp lệ. |
-| HTML được cache | CSP/nonce và nội dung có khớp cùng request và đúng user/tenant? |
-| Streaming/SSE | Header được ghi trước khi response commit/đẩy chunk đầu tiên. |
-| Nhiều security chain | Mỗi URL chọn chain và writer đúng chính sách. |
+| `GET /reports/**` | Matcher writer emits CORP accurately. |
+| `POST /reports/**` | GET-only writer does not emit; CSRF/auth handled separately. |
+| `GET /public/**` | Does not receive CORP from the conditional writer. |
+| Catalog/admin HTML | Correct CSP selected from server-side profile. |
+| Spoofed Origin/Host/query | Header does not expand with unvalidated input. |
+| `302`/`401`/`403` | Does the response pass through the chain/writer? Never infer only from `200`. |
+| `404`/`500` | Is the error generated by app, firewall, container, or gateway? |
+| HTTP vs. HTTPS | HSTS must be evaluated over valid HTTPS. |
+| Cached HTML | Do CSP/nonce and content match the same request and right user/tenant? |
+| Streaming/SSE | Headers written before response commit / first chunk. |
+| Multiple security chains | Each URL picks the chain and writer matching its policy. |
 
-## 12. Chẩn đoán xung đột thực tế
+## 12. Diagnosing Real-World Conflicts
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Header xuất hiện trên mọi route | Thêm static writer trực tiếp, quên delegating matcher. | Giới hạn bằng matcher hoặc chain có phạm vi phù hợp. |
-| `/reports/**` không nhận CORP | Chain không khớp, method sai, path rewrite, writer chưa đăng ký. | Kiểm tra URL thực, matcher và chain order. |
-| CSP theo tenant mở quá rộng | Cho phép nguồn từ `Origin`/`Host`/query chưa kiểm tra. | Ánh xạ server-side profile sang allowlist bất biến. |
-| Nonce CSP thay đổi nhưng script bị chặn | Nonce trong header và template không trùng; cached HTML cũ. | Tạo một nonce mỗi response, dùng chung trong header/template và điều chỉnh cache. |
-| Nonce không thay đổi giữa hai request | Lưu nonce ở singleton/static state. | Dùng `SecureRandom` tạo nonce mới cho từng response. |
-| Browser chặn iframe dù đã sửa CSP | `X-Frame-Options: DENY` hoặc `frame-ancestors` khác vẫn còn. | Đồng bộ chính sách, kiểm tra response cuối. |
-| Hai CSP policy cùng tồn tại | Writer tùy biến và DSL CSP/proxy đều phát. | Xác định nguồn phát, tránh vô tình nhân đôi chính sách. |
-| HSTS thiếu ở backend | Backend nhận HTTP sau TLS termination. | Kiểm tra HTTPS public và proxy forwarding đáng tin cậy. |
-| CORS vẫn lỗi dù CSP đúng | CORS allowlist/preflight không hợp lệ. | Cấu hình CORS riêng, kiểm tra `OPTIONS`/credentials. |
-| POST trả `403` với security headers đúng | CSRF token hoặc authorization không hợp lệ. | Kiểm tra CSRF/session/auth riêng, không bỏ header. |
-| Writer Reactive dùng `subscribe()` và header mất ngẫu nhiên | Công việc chạy ngoài pipeline trước commit. | Trả publisher cho framework, không subscribe thủ công. |
-| Header chỉ biến mất sau deploy | Gateway/CDN, container hoặc phiên bản Spring Security khác. | So response backend/public và dependency runtime. |
-| API JSON có policy nhưng HTML không | Writer gắn vào API, document được tải từ URL khác. | Cấu hình theo response HTML thực và test browser. |
+| Header appears on every route | Added static writer directly, forgot delegating matcher. | Scope via matcher or a suitably scoped chain. |
+| `/reports/**` lacks CORP | Chain mismatch, wrong method, path rewrite, unregistered writer. | Check actual URL, matcher, and chain order. |
+| Per-tenant CSP is overly permissive | Allowed origins from unvalidated `Origin`/`Host`/query. | Map server-side profile to an immutable allowlist. |
+| CSP nonce rotates yet script is blocked | Header and template nonces mismatch; stale cached HTML. | Generate one nonce per response, share across header/template, and tune caching. |
+| Nonce never changes across requests | Nonce stored in singleton/static state. | Use `SecureRandom` to create a fresh nonce per response. |
+| Browser blocks iframe despite CSP update | `X-Frame-Options: DENY` or another `frame-ancestors` remains. | Synchronize policies and check the final response. |
+| Two CSP policies coexist | Custom writer and CSP DSL/proxy both emit CSP. | Identify emitters and avoid accidentally duplicating policies. |
+| HSTS missing at backend | Backend sees HTTP after TLS termination. | Check public HTTPS and trusted proxy forwarding. |
+| CORS still fails despite valid CSP | Invalid CORS allowlist/preflight. | Configure CORS separately; inspect `OPTIONS`/credentials. |
+| POST returns `403` with valid security headers | Invalid CSRF token or authorization. | Check CSRF/session/auth separately; do not drop headers. |
+| Reactive writer uses `subscribe()` and headers vanish randomly | Work runs outside pipeline before commit. | Return the publisher to the framework; never subscribe manually. |
+| Headers disappear only after deploy | Gateway/CDN, container, or different Spring Security version. | Compare backend/public responses and runtime dependencies. |
+| JSON API has policy while HTML does not | Writer attached to API while document loads from another URL. | Target the real HTML response and test in a browser. |
 
-### Trình tự điều tra
+### Investigation Order
 
-1. Xác định **URL, method, status, HTTPS/HTTP và response type**.
-2. Xác định chain nào xử lý request; kiểm tra cả matcher của chain và matcher của writer.
-3. Xác nhận dữ liệu động được tạo **trước khi writer chạy**, có nguồn tin cậy và chỉ chọn giá trị đã cho phép.
-4. Kiểm tra response backend, sau đó response public qua reverse proxy/CDN.
-5. Mở Network/Console để xác minh browser nhận và thực thi đúng policy.
-6. Sửa matcher, profile, policy hoặc forwarding/proxy theo nguyên nhân; chạy lại test cả nhánh khớp lẫn nhánh không khớp.
+1. Identify **URL, method, status, HTTPS/HTTP, and response type**.
+2. Identify which chain handles the request; inspect both the chain matcher and the writer's matcher.
+3. Confirm dynamic data is produced **before the writer runs**, comes from a trusted source, and selects only approved values.
+4. Check the backend response, then the public response through reverse proxy/CDN.
+5. Open Network/Console to verify the browser receives and enforces the expected policy.
+6. Fix the matcher, profile, policy, or forwarding/proxy per root cause; re-run both matching and non-matching tests.
 
-## 13. Bài thực hành vận dụng
+## 13. Applied Practice Exercises
 
-**Bài A — matcher theo cả path và method.** Chỉ `GET /reports/**` nhận CORP `same-origin`, còn `POST /reports/**` không nhận từ writer này. Dùng `DelegatingRequestMatcherHeaderWriter` (Servlet) và `ServerWebExchangeDelegatingServerHttpHeadersWriter` (Reactive), rồi test hai method.
+**Exercise A — Matcher on both path and method.** Only `GET /reports/**` receives CORP `same-origin`, while `POST /reports/**` does not from this writer. Use `DelegatingRequestMatcherHeaderWriter` (Servlet) and `ServerWebExchangeDelegatingServerHttpHeadersWriter` (Reactive), then test both methods.
 
-**Bài B — tài liệu HTML thực của SPA.** Ứng dụng SPA tải `/index.html`, sau đó client router chuyển sang `/admin` và gọi API `/api/admin/**`. Nếu `Permissions-Policy` chỉ được phát tại API, nó có điều khiển camera của document SPA không? **Không thể giả định như vậy**; cần đặt policy trên response document thực và kiểm tra browser.
+**Exercise B — Actual HTML document of an SPA.** An SPA loads `/index.html`, then client-side routing switches to `/admin` and calls `/api/admin/**`. If `Permissions-Policy` is emitted only on the API, does it restrict camera access on the SPA document? **You cannot assume that**; place the policy on the real document response and verify in a browser.
 
-**Bài C — dữ liệu CDN từ tenant.** Người dùng gửi `?cdn=https://attacker.example`. Tại sao không được nối chuỗi này vào `img-src`? Vì client tự điều khiển nguồn tài nguyên được CSP cho phép. Giải pháp là xác thực tenant, chọn từ các CDN đã đăng ký ở server và có fallback an toàn.
+**Exercise C — CDN input from a tenant.** A user sends `?cdn=https://attacker.example`. Why must this string never be concatenated into `img-src`? Because the client would control which resource origins CSP allows. The fix is authenticating the tenant, picking from server-registered CDNs, and maintaining a safe fallback.
 
-**Bài D — policy nghiêm ngặt khi thiếu profile.** Writer nhận một profile không rõ tên hoặc không có thuộc tính. Kết quả nên là gì? Chọn policy an toàn định trước, không bật mặc định `'unsafe-inline'` hoặc cho phép mọi nguồn. Unit test cả profile hợp lệ và giả mạo.
+**Exercise D — Strict policy when profile is missing.** The writer receives an unknown profile name or missing attribute. What should the outcome be? Choose a predefined safe policy—never default to `'unsafe-inline'` or allow all origins. Unit test both valid and forged profiles.
 
-**Bài E — nonce không khớp.** CSP trong header có nonce A nhưng HTML script có nonce B. Trình duyệt sẽ xử lý ra sao? Script có thể bị chặn vì không khớp. Cần một nonce mới cho **mỗi response**, được dùng đồng nhất giữa header và template của response ấy.
+**Exercise E — Mismatched nonce.** CSP in the header has nonce A while the HTML script tag has nonce B. How will the browser react? The script will likely be blocked for mismatching. Generate one fresh nonce per **response**, used consistently in both the header and template of that response.
 
-**Bài F — gateway rewrite path.** Người dùng gọi `/portal/reports/annual.pdf`; gateway chuyển đến backend thành `/reports/annual.pdf`. Matcher bên backend nên so khớp URL nào? URL mà backend/framework **thực sự nhận**, với context path và servlet mapping được tính đúng, rồi kiểm thử cả URL public.
+**Exercise F — Gateway path rewrite.** Users call `/portal/reports/annual.pdf`; the gateway forwards `/reports/annual.pdf` to the backend. Which URL should the backend matcher match? The URL the backend/framework **actually receives**, accounting properly for context paths and servlet mappings, then test the public URL too.
 
-**Bài G — hai writer tạo cùng CSP.** Backend có policy động và gateway thêm một CSP tĩnh “rộng hơn”. Có chắc browser cho phép thêm nguồn theo CSP rộng hơn không? Không. Nhiều policy cưỡng chế có thể đồng thời hạn chế nội dung; phải thống nhất nguồn phát chính sách thay vì thêm chính sách thứ hai.
+**Exercise G — Two writers emitting CSP.** The backend has a dynamic policy and the gateway adds a "broader" static CSP. Will the browser definitely allow additional origins from the broader CSP? No. Multiple enforcing policies can restrict content cumulatively; unify policy emission at one source instead of adding a second policy.
 
-**Bài H — phân biệt bảo vệ browser và quyền API.** `Cross-Origin-Resource-Policy: same-origin` có ngăn một HTTP client trực tiếp lấy báo cáo bí mật không? Không. Phải bảo vệ bằng authorization và session/token phù hợp; CORP chỉ điều khiển một số cách browser sử dụng tài nguyên liên origin.
+**Exercise H — Distinguishing browser protection from API authorization.** Does `Cross-Origin-Resource-Policy: same-origin` stop a direct HTTP client from fetching a confidential report? No. Protect it with proper authorization and session/token checks; CORP only governs certain cross-origin browser resource usages.
 
-## 14. Nguyên tắc triển khai production
+## 14. Production Deployment Principles
 
-1. **Sử dụng matcher để quyết định phạm vi**, writer để quyết định nội dung. Chọn đúng security chain trước khi xem xét matcher con.
-2. **Ưu tiên writer có sẵn**: `DelegatingRequestMatcherHeaderWriter` cho Servlet và `ServerWebExchangeDelegatingServerHttpHeadersWriter` cho WebFlux.
-3. **Tin dữ liệu đã được server xác thực và phân loại**. Không phản chiếu `Origin`, `Host`, query hoặc header client vào CSP/HSTS/CORS.
-4. **Dùng các giá trị được phê duyệt**, đặc biệt khi chọn nguồn CSP theo tenant; giá trị thiếu hoặc không hợp lệ phải có fallback an toàn.
-5. **Nonce CSP phải mới theo response** và được đồng bộ với template; chú ý HTML caching và streaming.
-6. **Tránh header trùng lặp và policy mâu thuẫn**: dùng DSL chuyên biệt cho HSTS, CSP, frame options khi phù hợp và kiểm tra gateway.
-7. **Giữ các lớp bảo vệ độc lập**: CSRF, CORS, HTTP firewall, authentication, session/cookie không được thay bằng response security header.
-8. **Kiểm thử cả trường hợp có và không áp dụng** trên Servlet/Reactive, thêm kiểm tra HTTPS public và browser để chứng minh chính sách thực sự có tác dụng.
+1. **Use matchers to decide scope**, and writers to decide content. Pick the right security chain before considering sub-matchers.
+2. **Prefer built-in writers**: `DelegatingRequestMatcherHeaderWriter` for Servlet and `ServerWebExchangeDelegatingServerHttpHeadersWriter` for WebFlux.
+3. **Trust only server-authenticated and classified data**. Never reflect `Origin`, `Host`, query params, or client headers into CSP/HSTS/CORS.
+4. **Use approved values**, especially when picking per-tenant CSP origins; missing or invalid inputs must fall back safely.
+5. **CSP nonces must be fresh per response** and synchronized with templates; watch HTML caching and streaming.
+6. **Avoid duplicate headers and conflicting policies**: use dedicated DSLs for HSTS, CSP, and frame options where appropriate, and inspect gateways.
+7. **Keep defense layers independent**: CSRF, CORS, the HTTP firewall, authentication, and sessions/cookies must never be replaced by security response headers.
+8. **Test both matching and non-matching cases** on Servlet/Reactive, plus public HTTPS and browsers to prove the policy genuinely takes effect.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
 - [Spring Security Reference — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
@@ -897,4 +897,3 @@ Trên Windows PowerShell có thể dùng `curl.exe` và `-o NUL`. Nếu endpoint
 - [Spring Security API — StaticServerHttpHeadersWriter (6.5)](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/server/header/StaticServerHttpHeadersWriter.html)
 - [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP)
 - [MDN — Cross-Origin-Resource-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Resource-Policy)
-

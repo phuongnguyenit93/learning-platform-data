@@ -1,25 +1,25 @@
-# Access token, scope và thời điểm hết hạn trong dữ liệu giả lập
+# Access Token, Scopes, and Expiration in Mock Data
 
-Trong kiểm thử **OAuth2 Client**, một access token giả lập không chỉ là chuỗi `"fake-token"`. Dữ liệu token còn bao gồm **loại token**, **tập quyền được cấp (scope)**, **thời điểm phát hành (`issuedAt`)** và **thời điểm hết hạn (`expiresAt`)**. Những thuộc tính đó quyết định cách ứng dụng kiểm tra token trước khi gọi API bên ngoài, cách Spring Security quản lý `OAuth2AuthorizedClient`, và cách ta phân biệt các ca sử dụng được phép với ca thiếu quyền hoặc cần cấp lại token.
+In **OAuth2 Client** testing, a mock access token is more than just the string `"fake-token"`. Token data also includes the **token type**, **granted permissions (scopes)**, **issued timestamp (`issuedAt`)**, and **expiration timestamp (`expiresAt`)**. These properties determine how the application inspects the token before calling an external API, how Spring Security manages `OAuth2AuthorizedClient`, and how we distinguish permitted use cases from cases that lack permissions or require token renewal.
 
-Bài học thuộc chương **Ứng dụng khách OAuth2** của module **SPRING_SECURITY_TESTING**. Mục tiêu là kiểm thử xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trong ứng dụng Servlet lẫn Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các dữ liệu OAuth2/OIDC giả lập. Trọng tâm ở đây là **làm chủ nội dung của `OAuth2AccessToken` trong fixture**, xác nhận scope và thời hạn được ứng dụng sử dụng đúng ý nghĩa, đồng thời hiểu rõ phần nào vẫn cần bài test tích hợp với `OAuth2AuthorizedClientManager` hoặc authorization server giả lập.
+This lesson belongs to the **OAuth2 Clients** chapter of the **SPRING_SECURITY_TESTING** module. The goal is to test real authentication, authorization, and HTTP protection using `spring-security-test` in both Servlet and Reactive applications, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock OAuth2/OIDC data. The focus here is **controlling the contents of `OAuth2AccessToken` in test fixtures**, verifying that scopes and expiration are used accurately by the application, and understanding which parts still require integration tests with `OAuth2AuthorizedClientManager` or a mock authorization server.
 
-> **Nguyên tắc:** Có token trong test chưa đồng nghĩa token đó hợp lệ hoặc còn hạn trong hệ thống thực. Công cụ `oauth2Client()` giúp chuẩn bị một `OAuth2AuthorizedClient`; nó không tự chứng minh rằng authorization server đã cấp token, refresh token đã chạy hoặc resource server đã chấp nhận các scope ấy.
+> **Principle:** Having a token in a test does not mean that the token is valid or unexpired in a real system. The `oauth2Client()` tool prepares an `OAuth2AuthorizedClient`; it does not by itself prove that the authorization server issued the token, that token refresh ran, or that the resource server accepted those scopes.
 
-## 1. OAuth2 Client lưu token ở đâu?
+## 1. Where Does OAuth2 Client Store Tokens?
 
-Trong Spring Security OAuth2 Client, ba kiểu dữ liệu thường xuất hiện cùng nhau:
+In Spring Security OAuth2 Client, three data types commonly appear together:
 
-- `ClientRegistration`: định danh một ứng dụng khách được đăng ký với authorization server, gồm `registrationId`, `clientId`, grant type, token endpoint và các scope **được cấu hình/yêu cầu**.
-- `OAuth2AccessToken`: một access token cụ thể, gồm `tokenValue`, `tokenType`, `issuedAt`, `expiresAt` và các scope **thực tế gắn với token**.
-- `OAuth2AuthorizedClient`: gắn `ClientRegistration` với một principal name, access token và, nếu có, refresh token. Đây là dữ liệu mà repository/service và authorized-client manager sử dụng.
+- `ClientRegistration`: identifies a client application registered with an authorization server, including `registrationId`, `clientId`, grant type, token endpoint, and **configured/requested** scopes.
+- `OAuth2AccessToken`: a specific access token, including `tokenValue`, `tokenType`, `issuedAt`, `expiresAt`, and the scopes **actually attached to the token**.
+- `OAuth2AuthorizedClient`: binds a `ClientRegistration` to a principal name, access token, and, if present, a refresh token. This is the object used by repositories/services and authorized-client managers.
 
 ```mermaid
 flowchart TB
     R["ClientRegistration: reports"] --> A["OAuth2AuthorizedClient"]
     P["Principal name: alice / service-account"] --> A
     A --> T["OAuth2AccessToken"]
-    A --> RT["OAuth2RefreshToken (tùy grant)"]
+    A --> RT["OAuth2RefreshToken (depends on grant)"]
     T --> V["tokenValue"]
     T --> S["scopes"]
     T --> I["issuedAt"]
@@ -28,24 +28,24 @@ flowchart TB
     C --> RS["Resource Server"]
 ```
 
-Ví dụ một cấu hình client xin `reports.read` và `reports.write` chưa bảo đảm token được cấp có đủ hai scope: authorization server có thể chỉ cấp `reports.read`.
+For example, a client configuration requesting `reports.read` and `reports.write` does not guarantee that the issued token contains both scopes: the authorization server might grant only `reports.read`.
 
-| Thuộc tính | Vị trí | Ý nghĩa | Điều cần assert |
+| Property | Location | Meaning | What to Assert |
 |---|---|---|---|
-| `registrationId` | `ClientRegistration` | Tên định danh client trong Spring | Đúng client được chọn cho request |
-| `getScopes()` của registration | `ClientRegistration` | Scope cấu hình để yêu cầu | Đúng cấu hình phía client |
-| `getScopes()` của access token | `OAuth2AccessToken` | Scope mà token đại diện | Đúng quyền thực sự dùng khi gọi API |
-| `tokenValue` | `OAuth2AccessToken` | Chuỗi bearer credential gửi tới resource server | Header Bearer chính xác; không ghi token vào response/log |
-| `issuedAt` | `OAuth2AccessToken` | Mốc token được phát hành | Mốc có ý nghĩa, không nằm sau `expiresAt` |
-| `expiresAt` | `OAuth2AccessToken` | Mốc token hết hạn | Ca chưa hết hạn, gần hết hạn và đã hết hạn |
-| `principalName` | `OAuth2AuthorizedClient` | Danh tính liên kết authorized client | Không trộn token giữa các principal/registration |
-| `refreshToken` | `OAuth2AuthorizedClient` | Credential có thể dùng để xin token mới ở grant phù hợp | Có hay không có refresh token theo flow |
+| `registrationId` | `ClientRegistration` | Client identifier name in Spring | Correct client is selected for the request |
+| `getScopes()` on registration | `ClientRegistration` | Configured scopes to request | Correct client-side configuration |
+| `getScopes()` on access token | `OAuth2AccessToken` | Scopes represented by the token | Actual permissions used when calling the API |
+| `tokenValue` | `OAuth2AccessToken` | Bearer credential string sent to the resource server | Accurate Bearer header; do not expose token in response/logs |
+| `issuedAt` | `OAuth2AccessToken` | Time when the token was issued | Meaningful timestamp, not after `expiresAt` |
+| `expiresAt` | `OAuth2AccessToken` | Time when the token expires | Unexpired, near-expiry, and expired cases |
+| `principalName` | `OAuth2AuthorizedClient` | Identity linked to the authorized client | No mixing tokens across principals/registrations |
+| `refreshToken` | `OAuth2AuthorizedClient` | Credential usable to request a new token under supported grants | Presence or absence of refresh token according to flow |
 
-**Hai khái niệm scope khác nhau:** `ClientRegistration.getScopes()` trả về phạm vi đăng ký/yêu cầu; `OAuth2AuthorizedClient.getAccessToken().getScopes()` trả về phạm vi nằm trên access token hiện được lưu. Khi kiểm tra hành vi theo scope được cấp, dùng tập scope trên **access token**, không lấy tập scope cấu hình làm bằng chứng.
+**Two distinct scope concepts:** `ClientRegistration.getScopes()` returns the registered/requested scopes; `OAuth2AuthorizedClient.getAccessToken().getScopes()` returns the scopes present on the currently stored access token. When testing behavior based on granted scopes, use the scopes on the **access token**, not the configured registration scopes as proof.
 
-## 2. Một fixture token có đầy đủ metadata
+## 2. A Token Fixture with Complete Metadata
 
-Spring Security biểu diễn bearer token bằng `OAuth2AccessToken`, không yêu cầu token giả lập phải là JWT đúng cú pháp khi bài test chỉ đọc metadata. Constructor nhận các tham số:
+Spring Security represents a bearer token with `OAuth2AccessToken`, and does not require a mock token to be a syntactically valid JWT when the test only reads metadata. Its constructor accepts:
 
 ```java
 new OAuth2AccessToken(
@@ -56,7 +56,7 @@ new OAuth2AccessToken(
         Set.of("reports.read"));
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import java.time.Instant;
@@ -65,7 +65,7 @@ import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import static org.springframework.security.oauth2.core.OAuth2AccessToken.TokenType.BEARER;
 ```
 
-Ví dụ fixture dùng thời điểm cố định để minh họa:
+Example fixture using fixed timestamps for illustration:
 
 ```java
 Instant issuedAt =
@@ -81,9 +81,9 @@ OAuth2AccessToken token = new OAuth2AccessToken(
         Set.of("reports.read", "reports.export"));
 ```
 
-Ở thời điểm 09:20 UTC theo đồng hồ giả lập, token chưa đến `expiresAt`; tại 10:10 UTC, token đã quá hạn. **Chuỗi `not-a-real-jwt` vẫn là fixture hợp lệ cho lớp kiểm thử chỉ đọc `OAuth2AccessToken` metadata**. Nhưng không thể gửi chuỗi này đến một resource server thật rồi kỳ vọng decoder JWT xác minh thành công.
+At 09:20 UTC on a mock clock, the token has not reached `expiresAt`; at 10:10 UTC, the token is past expiration. **The string `not-a-real-jwt` is still a valid fixture for tests that only read `OAuth2AccessToken` metadata**. However, you cannot send this string to a real resource server and expect a JWT decoder to verify it successfully.
 
-Các assertion cơ bản:
+Basic assertions:
 
 ```java
 assertThat(token.getTokenType()).isEqualTo(BEARER);
@@ -95,9 +95,9 @@ assertThat(token.getIssuedAt()).isEqualTo(issuedAt);
 assertThat(token.getExpiresAt()).isEqualTo(expiresAt);
 ```
 
-Nếu cần nhiều trường hợp, nên tạo factory có tham số rõ ràng thay vì lặp chuỗi thời gian ở nhiều test.
+When multiple scenarios are needed, create a factory with clear parameters instead of repeating timestamp strings across many tests.
 
-### 2.1. Factory fixture nhỏ, dễ đọc và tái sử dụng
+### 2.1. Small, readable, reusable fixture factory
 
 ```java
 final class AccessTokenFixtures {
@@ -147,31 +147,31 @@ final class AccessTokenFixtures {
 }
 ```
 
-Trong code thật, có thể đặt lớp này ở `src/test/java` để tránh fixture test đi vào production. Đây là helper **dữ liệu**, không phải nơi quyết định token hợp lệ hay bị làm mới. Quy tắc làm mới thuộc về client provider/manager và cấu hình clock skew tương ứng.
+In real code, place this class under `src/test/java` so test fixtures do not leak into production. This is a **data** helper, not the place that decides whether a token is valid or gets refreshed. Renewal rules belong to the client provider/manager and its corresponding clock skew configuration.
 
-## 3. Dùng `oauth2Client()` để nạp authorized client trong MockMvc
+## 3. Using `oauth2Client()` to Load an Authorized Client in MockMvc
 
-Spring Security Test cung cấp request post-processor:
+Spring Security Test provides the request post-processor:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.oauth2Client;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 mockMvc.perform(get("/demo/client-info")
         .with(oauth2Client("reports")));
 ```
 
-Kỹ thuật này chuẩn bị một `OAuth2AuthorizedClient` trong repository giả lập của request để các thành phần như `@RegisteredOAuth2AuthorizedClient` có thể lấy nó. Cách dùng phù hợp khi endpoint đang được kiểm tra **phụ thuộc vào authorized client**, không cần thực hiện toàn bộ authorization-code redirect, token endpoint hoặc client-credentials grant.
+This technique prepares an `OAuth2AuthorizedClient` in the request's mock repository so components such as `@RegisteredOAuth2AuthorizedClient` can retrieve it. This approach is appropriate when the endpoint under test **depends on an authorized client** without needing to execute the full authorization-code redirect, token endpoint, or client-credentials grant.
 
-Giá trị mặc định của `oauth2Client("reports")` phục vụ ví dụ cơ bản: client registration giản lược, principal mặc định, access token với scope mặc định `read`. **Khi chủ đề test là scope hoặc hết hạn, phải chủ động truyền token của mình**; không để mặc định che đi nhánh nghiệp vụ cần kiểm chứng.
+The default values of `oauth2Client("reports")` serve basic examples: a simplified client registration, a default principal, and an access token with default scope `read`. **When the test subject is scopes or expiration, actively supply your own token**; do not let defaults mask the business branch you need to verify.
 
-### 3.1. Controller minh họa chỉ trả metadata an toàn
+### 3.1. Demo controller returning only safe metadata
 
-Ứng dụng dùng OAuth2 Client có thể inject authorized client vào controller:
+An application using OAuth2 Client can inject an authorized client into a controller:
 
 ```java
 @RestController
@@ -202,7 +202,7 @@ class ClientInfoController {
 }
 ```
 
-Các import:
+Imports:
 
 ```java
 import java.util.Map;
@@ -214,11 +214,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Endpoint này tồn tại để trình diễn cách đọc metadata, **không trả `tokenValue`**. Khi xây dựng API production, cũng cần xem xét metadata nào nên được công khai; việc nhận thấy scope trong một token không tự thay thế kiểm tra quyền tại resource server.
+This endpoint exists to demonstrate reading metadata, and **does not return `tokenValue`**. When building production APIs, also evaluate which metadata should be exposed; observing a scope in a token does not by itself replace authorization checks on the resource server.
 
-### 3.2. MockMvc test một token chưa hết hạn, có scope đọc
+### 3.2. MockMvc test for an unexpired token with read scope
 
-Ví dụ sau giả định dự án Spring Boot Servlet đã bật `spring-boot-starter-oauth2-client`, cấu hình OAuth2 Client và Security phù hợp, còn `/demo/client-info` cho phép principal của test truy cập:
+The following example assumes a Spring Boot Servlet project with `spring-boot-starter-oauth2-client` enabled, matching OAuth2 Client and Security configurations, and `/demo/client-info` allowing the test principal access:
 
 ```groovy
 dependencies {
@@ -281,7 +281,7 @@ class OAuth2ClientMetadataIT {
 }
 ```
 
-Static import cho ví dụ:
+Static imports for the example:
 
 ```java
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -293,20 +293,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Các import khác đến từ JUnit Jupiter, AssertJ, Spring Boot Test, `java.time.Instant`, `java.util.Set` và `org.springframework.security.oauth2.core.OAuth2AccessToken`.
+Other imports come from JUnit Jupiter, AssertJ, Spring Boot Test, `java.time.Instant`, `java.util.Set`, and `org.springframework.security.oauth2.core.OAuth2AccessToken`.
 
-Fixture có mốc 2035 chỉ để minh họa metadata ổn định, **không dùng giá trị cố định đó để khẳng định token còn hạn tại ngày CI thực thi**. Khi test qua cơ chế tự làm mới thật, phải dùng đồng hồ test tương ứng hoặc tạo các mốc tương đối với thời gian kiểm soát được. Tùy cấu hình ứng dụng, `@RegisteredOAuth2AuthorizedClient` có thể đi qua authorized-client manager; để quan sát metadata thuần túy, bảo đảm provider không vô tình làm mới fixture.
+The fixture with the 2035 timestamp is only for illustrating stable metadata; **do not rely on a hardcoded date to assert a token is unexpired on the day CI runs**. When testing through a real auto-refresh mechanism, use an appropriate test clock or generate timestamps relative to controlled time. Depending on application configuration, `@RegisteredOAuth2AuthorizedClient` may go through the authorized-client manager; to observe pure metadata, ensure the provider does not inadvertently refresh the fixture.
 
-### 3.3. Tạo token với scope thiếu
+### 3.3. Creating a token with a missing scope
 
-Có thể thay fixture bằng:
+You can swap in the fixture:
 
 ```java
 OAuth2AccessToken accessToken = AccessTokenFixtures.validAt(
         Instant.now(), "reports.export");
 ```
 
-Sau đó:
+Then:
 
 ```java
 mockMvc.perform(get("/demo/client-info")
@@ -321,17 +321,17 @@ mockMvc.perform(get("/demo/client-info")
                 containsInAnyOrder("reports.export")));
 ```
 
-`200 OK` ở đây là **kết quả hợp lệ của endpoint xem metadata**; field `canReadReport=false` cho thấy token không có scope đọc. Nếu endpoint nghiệp vụ của client chọn từ chối yêu cầu khi thiếu scope, phải viết riêng test cho nhánh trả `403`/lỗi nghiệp vụ. **Đừng tự suy luận rằng Spring OAuth2 Client sẽ tự động từ chối mọi request HTTP của người dùng chỉ vì access token dùng để gọi API ngoài thiếu một scope**.
+`200 OK` here is the **valid outcome of the metadata-inspection endpoint**; the `canReadReport=false` field shows the token lacks the read scope. If a business endpoint in the client chooses to reject requests when a scope is missing, write a separate test for the branch returning `403` or a business error. **Do not assume Spring OAuth2 Client will automatically reject every user HTTP request simply because the access token used for an external API call lacks a scope**.
 
-## 4. Phân biệt ba “bộ quyền” thường bị trộn trong test
+## 4. Distinguishing Three "Permission Sets" Often Mixed Up in Tests
 
-Có ba nơi liên quan đến quyền nhưng không đồng nhất:
+There are three places related to permissions that are not identical:
 
-1. **`ClientRegistration.getScopes()`**: danh sách scope ứng dụng khách dự định yêu cầu khi xin token.
-2. **`OAuth2AccessToken.getScopes()`**: scope gắn với token đã cấp cho client.
-3. **`Authentication.getAuthorities()`**: authorities của principal đang có trong `SecurityContext`, thường do đăng nhập/method security/resource server xây dựng.
+1. **`ClientRegistration.getScopes()`**: the list of scopes the client application intends to request when obtaining a token.
+2. **`OAuth2AccessToken.getScopes()`**: the scopes attached to the token issued to the client.
+3. **`Authentication.getAuthorities()`**: the authorities of the principal currently in `SecurityContext`, usually built by login, method security, or a resource server.
 
-Ví dụ:
+Example:
 
 ```java
 mockMvc.perform(get("/demo/client-info")
@@ -345,26 +345,26 @@ mockMvc.perform(get("/demo/client-info")
                                 Instant.now(), "reports.read"))));
 ```
 
-Trong request này:
+In this request:
 
-- `Authentication` của Alice có `ROLE_USER`.
-- `OAuth2AuthorizedClient` có token với `reports.read`.
-- Token scope **không tự biến thành** `SCOPE_reports.read` trong `Authentication` của Alice.
-- `hasAuthority("SCOPE_reports.read")` ở inbound `SecurityFilterChain` không tự thành công chỉ vì outbound client token chứa `reports.read`.
-- Resource server nhận **outbound Bearer token** mới có trách nhiệm áp dụng chính sách scope trên API được gọi.
+- Alice's `Authentication` has `ROLE_USER`.
+- `OAuth2AuthorizedClient` has a token with `reports.read`.
+- The token scope **does not automatically become** `SCOPE_reports.read` in Alice's `Authentication`.
+- `hasAuthority("SCOPE_reports.read")` in the inbound `SecurityFilterChain` does not succeed just because the outbound client token contains `reports.read`.
+- The resource server receiving the **outbound Bearer token** is responsible for enforcing scope policies on the called API.
 
-| Kiểm tra | Nguồn dữ liệu đúng |
+| Check | Correct Data Source |
 |---|---|
-| Người dùng đang truy cập endpoint của ứng dụng có role `USER`? | `SecurityContext` / `Authentication` |
-| Ứng dụng khách `reports` xin những scope gì? | `ClientRegistration.getScopes()` |
-| Token đã cấp cho `reports` có `reports.read` không? | `OAuth2AuthorizedClient.getAccessToken().getScopes()` |
-| API báo cáo có chấp nhận token và quyền đọc không? | Resource server xác minh token và authorization |
-| Client có cần token mới không? | `OAuth2AuthorizedClientManager`/provider theo thời hạn và cấu hình |
+| Does the user accessing the application's endpoint have role `USER`? | `SecurityContext` / `Authentication` |
+| Which scopes does the `reports` client request? | `ClientRegistration.getScopes()` |
+| Does the token issued to `reports` contain `reports.read`? | `OAuth2AuthorizedClient.getAccessToken().getScopes()` |
+| Does the reports API accept the token and read permission? | Resource server token verification and authorization |
+| Does the client need a new token? | `OAuth2AuthorizedClientManager`/provider based on expiration and configuration |
 
-Ví dụ lỗi thường gặp:
+Common mistake example:
 
 ```java
-// SAI nếu muốn kiểm tra scope của access token outbound:
+// WRONG if you want to check the scope of the outbound access token:
 boolean canCallReportApi =
         authentication.getAuthorities().stream()
                 .anyMatch(a ->
@@ -372,7 +372,7 @@ boolean canCallReportApi =
                                 .equals("SCOPE_reports.read"));
 ```
 
-Nếu ứng dụng thực muốn biết token dùng để gọi API ngoài có scope đọc, cần kiểm tra token tương ứng:
+If the application actually wants to check whether the token used to call an external API has read scope, inspect the corresponding token:
 
 ```java
 boolean canCallReportApi =
@@ -380,48 +380,48 @@ boolean canCallReportApi =
                 .getScopes().contains("reports.read");
 ```
 
-Đây là phép **kiểm tra sơ bộ tại client**. Không dùng nó như bằng chứng cuối cùng của quyền truy cập tài nguyên: phía resource server còn phải xác minh Bearer token, issuer, audience, thời hạn và chính sách truy cập tài nguyên.
+This is a **preliminary client-side check**. Do not treat it as final proof of resource access permission: the resource server must still verify the Bearer token, issuer, audience, expiration, and resource access policy.
 
-## 5. Thời hạn access token: issuedAt, expiresAt và clock skew
+## 5. Access Token Lifetime: issuedAt, expiresAt, and Clock Skew
 
-`OAuth2AccessToken` mang hai mốc kiểu `Instant`:
+`OAuth2AccessToken` carries two `Instant` timestamps:
 
-- `issuedAt`: thời điểm token được cấp.
-- `expiresAt`: thời điểm token hết hạn.
+- `issuedAt`: when the token was issued.
+- `expiresAt`: when the token expires.
 
-Ví dụ:
+Example:
 
 ```text
 09:00 UTC                09:59:30 UTC       10:00 UTC
-|--- token đang dùng ---------|-- vùng skew --| hết hạn
-     issuedAt                  30 giây trước    expiresAt
+|--- active token ------------|-- skew zone --| expired
+     issuedAt                   30s before      expiresAt
 ```
 
-Hệ thống quản lý authorized client có thể coi token **cần làm mới sớm** dựa trên `clockSkew`. Ví dụ provider có skew 30 giây có thể coi token gần hạn là cần xin lại, kể cả tại thời điểm `now` vẫn nhỏ hơn `expiresAt`. Vì vậy, test chỉ kiểm tra `expiresAt.isAfter(Instant.now())` chưa mô phỏng hết chính sách làm mới token của Spring Security.
+The authorized client management system may consider a token **in need of early refresh** based on `clockSkew`. For example, a provider with a 30-second skew may treat a nearly expired token as needing renewal, even when `now` is still earlier than `expiresAt`. Therefore, a test that only checks `expiresAt.isAfter(Instant.now())` does not simulate Spring Security's token renewal policy.
 
-Đừng trộn lẫn:
+Do not confuse:
 
-- `accessToken.getExpiresAt()`: **metadata được lưu**.
-- `Clock` và `clockSkew` của provider: cách provider **diễn giải** metadata tại thời điểm authorize/re-authorize.
-- `exp` trong JWT: claim của token (nếu token là JWT). Với OAuth2 Client test giả lập, chuỗi token có thể không phải JWT; test metadata không cần parse `exp` từ chuỗi.
+- `accessToken.getExpiresAt()`: **stored metadata**.
+- Provider's `Clock` and `clockSkew`: how the provider **interprets** that metadata during authorize/re-authorize.
+- `exp` inside a JWT: a claim inside the token (if the token is a JWT). In mock OAuth2 Client tests, the token string need not be a JWT; metadata tests do not parse `exp` from the string.
 
-### 5.1. Bảng ca kiểm thử thời hạn
+### 5.1. Lifetime test case table
 
-| Fixture | `issuedAt` | `expiresAt` so với đồng hồ test | Mục tiêu |
+| Fixture | `issuedAt` | `expiresAt` relative to test clock | Goal |
 |---|---|---|---|
-| Còn hạn xa | `now - 1 phút` | `now + 30 phút` | Provider giữ token hiện có nếu không cần authorize lại |
-| Gần hết hạn | `now - 1 giờ` | `now + 15 giây` | Với skew 30 giây, provider chủ động refresh/renew |
-| Hết hạn | `now - 1 giờ` | `now - 5 phút` | Provider không tiếp tục coi token là còn hạn |
-| Chưa có token | Không có | Không có | Provider áp dụng grant phù hợp để xin token lần đầu |
-| Hết hạn, có refresh token | Trong quá khứ | Trong quá khứ | Refresh-token provider có thể xin token mới |
-| Hết hạn, không có refresh token | Trong quá khứ | Trong quá khứ | Refresh-token provider riêng không thể refresh; client-credentials provider có thể cấp mới tùy grant |
-| Token hết hạn và token endpoint từ chối | Trong quá khứ | Trong quá khứ | Quản lý lỗi cấp lại; không âm thầm coi token cũ hợp lệ |
+| Well within lifetime | `now - 1 minute` | `now + 30 minutes` | Provider keeps existing token if re-authorization is not needed |
+| Nearly expired | `now - 1 hour` | `now + 15 seconds` | With 30-second skew, provider proactively refreshes/renews |
+| Expired | `now - 1 hour` | `now - 5 minutes` | Provider no longer considers the token valid |
+| No token yet | None | None | Provider applies the appropriate grant to acquire an initial token |
+| Expired, with refresh token | In the past | In the past | Refresh-token provider can request a new token |
+| Expired, no refresh token | In the past | In the past | Refresh-token provider alone cannot refresh; client-credentials provider may issue a new one depending on grant |
+| Expired token and token endpoint rejects | In the past | In the past | Handle renewal error; do not silently treat the old token as valid |
 
-**Quy tắc fixture:** Đặt `issuedAt` trước `expiresAt`, dùng `Instant`/UTC và chọn khoảng cách thời gian đủ xa ranh giới khi chỉ thử trường hợp hết hạn hay chưa hết hạn. Dùng `Clock.fixed` nếu đang kiểm chứng hành vi nhạy với thời gian.
+**Fixture rules:** Set `issuedAt` before `expiresAt`, use `Instant`/UTC, and choose time margins well away from boundaries when simply testing expired vs. unexpired cases. Use `Clock.fixed` when verifying time-sensitive behavior.
 
-### 5.2. Unit test thuần metadata
+### 5.2. Pure metadata unit test
 
-Không cần tạo ApplicationContext để kiểm tra factory:
+No ApplicationContext is needed to test the factory:
 
 ```java
 @Test
@@ -444,49 +444,49 @@ void expiredFixtureKeepsExplicitTimeAndScope() {
 }
 ```
 
-Test này chứng minh **fixture có dữ liệu đúng**, không chứng minh Spring tự refresh token. Để kiểm tra hành vi làm mới, phải gọi provider/manager thực sự.
+This test proves **the fixture has the expected data**, not that Spring refreshes the token automatically. To test renewal behavior, invoke the actual provider/manager.
 
-## 6. `OAuth2AuthorizedClientManager` quyết định việc cấp lại token
+## 6. `OAuth2AuthorizedClientManager` Decides Token Renewal
 
-Trong ứng dụng Servlet, `OAuth2AuthorizedClientManager` quản lý việc authorize và re-authorize thông qua một hoặc nhiều `OAuth2AuthorizedClientProvider`. Provider có thể hỗ trợ `authorization_code`, `refresh_token`, `client_credentials` hoặc các grant khác theo cấu hình.
+In Servlet applications, `OAuth2AuthorizedClientManager` manages authorization and re-authorization through one or more `OAuth2AuthorizedClientProvider` instances. Providers can support `authorization_code`, `refresh_token`, `client_credentials`, or other configured grants.
 
-Ví dụ luồng:
+Example flow:
 
 ```mermaid
 flowchart TD
-    A["Tìm OAuth2AuthorizedClient hiện có"] --> B{"Token đủ hạn theo provider?"}
-    B -->|Có| C["Dùng token hiện có"]
-    B -->|Không| D{"Grant và credential nào khả dụng?"}
+    A["Find existing OAuth2AuthorizedClient"] --> B{"Token still valid per provider?"}
+    B -->|Yes| C["Use existing token"]
+    B -->|No| D{"Which grant and credentials are available?"}
     D -->|Refresh token| E["RefreshToken provider"]
-    D -->|Client credentials| F["ClientCredentials provider cấp token mới"]
-    D -->|Không hỗ trợ| G["Không tự làm mới; xử lý lỗi / yêu cầu cấp quyền"]
-    E --> H["Gọi token endpoint"]
+    D -->|Client credentials| F["ClientCredentials provider requests new token"]
+    D -->|Not supported| G["Cannot auto-refresh; handle error / request authorization"]
+    E --> H["Call token endpoint"]
     F --> H
-    H --> I{"Token response thành công?"}
-    I -->|Có| J["Lưu OAuth2AuthorizedClient cập nhật"]
-    I -->|Không| K["Xử lý lỗi, không mặc định gửi token cũ"]
+    H --> I{"Token response succeeded?"}
+    I -->|Yes| J["Save updated OAuth2AuthorizedClient"]
+    I -->|No| K["Handle error; do not fall back to sending old token"]
 ```
 
-Sơ đồ là mô hình hành vi; `OAuth2AuthorizedClientProvider` cụ thể có thể trả `null` nếu không thể/không cần authorize lại. `OAuth2AuthorizedClientManager` quyết định cách lấy/lưu authorized client và xử lý kết quả. Không suy luận rằng chỉ cần đặt `expiresAt` trong `oauth2Client()` thì Spring sẽ luôn gọi token endpoint.
+This diagram is a behavioral model; a specific `OAuth2AuthorizedClientProvider` may return `null` if it cannot or does not need to re-authorize. `OAuth2AuthorizedClientManager` decides how to retrieve/save the authorized client and handle the outcome. Do not assume that merely setting `expiresAt` in `oauth2Client()` causes Spring to always call a token endpoint.
 
-### 6.1. Đúng vai trò của `oauth2Client()`
+### 6.1. The exact role of `oauth2Client()`
 
-Post-processor:
+The post-processor:
 
 ```java
 .with(oauth2Client("reports")
         .accessToken(expiredAccessToken))
 ```
 
-**chỉ cung cấp dữ liệu đã được tạo**. Nó không phải một bản mô phỏng đầy đủ của token endpoint/refresh provider. Muốn biết hệ thống sẽ làm gì khi token hết hạn, test phải nạp `OAuth2AuthorizedClientManager`/provider thật và có token-response client giả lập để quan sát việc cấp lại.
+**only supplies pre-built data**. It is not a full simulation of a token endpoint or refresh provider. To know what the system does when a token expires, the test must load a real `OAuth2AuthorizedClientManager`/provider with a mock token-response client to observe token renewal.
 
-Điều này đặc biệt quan trọng khi `@RegisteredOAuth2AuthorizedClient` hoặc `WebClient` có tích hợp manager: một số đường đi có thể gọi manager, còn một số đường đi chỉ chuyển tiếp chính authorized client được cung cấp. Kết quả phải được assert theo đường gọi **thực sự** của hệ thống.
+This is especially important when `@RegisteredOAuth2AuthorizedClient` or `WebClient` integrates a manager: some paths may invoke the manager, while others simply forward the provided authorized client directly. Outcomes must be asserted against the system's **actual** execution path.
 
-## 7. Kiểm thử refresh bằng provider thật, token endpoint giả lập
+## 7. Testing Refresh with a Real Provider and Mock Token Endpoint
 
-Đây là ví dụ unit/integration nhỏ dùng **provider thật** và `OAuth2AccessTokenResponseClient` giả lập. Nó cho phép kiểm tra hết hạn, scope của token mới và số lần gọi cổng phát token mà không cần authorization server ngoài mạng.
+Here is a small unit/integration example using a **real provider** and a mock `OAuth2AccessTokenResponseClient`. It lets you verify expiration, the new token's scopes, and the number of token-endpoint calls without an external authorization server over the network.
 
-Giả sử client sử dụng grant `authorization_code`, trước đó đã có `OAuth2RefreshToken`. Dùng một `ClientRegistration` phù hợp:
+Suppose the client uses the `authorization_code` grant and already has an `OAuth2RefreshToken`. Use an appropriate `ClientRegistration`:
 
 ```java
 ClientRegistration registration =
@@ -505,9 +505,9 @@ ClientRegistration registration =
                 .build();
 ```
 
-Không có yêu cầu gọi HTTP thật tới domain `.invalid`; đó chỉ là metadata của `ClientRegistration` trong test provider. Token-response client sẽ được stub.
+No real HTTP call is made to the `.invalid` domain; that is only `ClientRegistration` metadata in the test provider. The token-response client will be stubbed.
 
-### 7.1. Test token đã hết hạn được làm mới
+### 7.1. Testing that an expired token is refreshed
 
 ```java
 @Test
@@ -587,7 +587,7 @@ void expiredTokenWithRefreshTokenGetsReauthorized() {
 }
 ```
 
-Import chính:
+Key imports:
 
 ```java
 import java.time.Clock;
@@ -612,21 +612,21 @@ import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResp
 import org.springframework.security.oauth2.client.endpoint.OAuth2RefreshTokenGrantRequest;
 ```
 
-`registration` trong test cần được dựng trước từ đoạn trên hoặc nằm trong một factory fixture. Spring Security cung cấp `OAuth2AuthorizedClientProviderBuilder` và phần lớn các provider hỗ trợ clock/clock skew để test hành vi thời gian có kiểm soát; kiểm tra API theo phiên bản thư viện mà dự án đang dùng.
+`registration` in the test needs to be built beforehand from the snippet above or reside in a fixture factory. Spring Security provides `OAuth2AuthorizedClientProviderBuilder`, and most providers support clock/clock skew for controlled time testing; check the API for the library version your project uses.
 
-**Ý nghĩa của test:**
+**What this test proves:**
 
-1. Access token cũ đã hết hạn rõ ràng.
-2. Authorized client có refresh token.
-3. Provider thật nhìn thấy thời điểm hết hạn theo `clock` được cố định.
-4. Fake token endpoint chỉ đóng vai trò phản hồi một token mới, không thay logic quyết định refresh.
-5. Assertion chứng minh token đã đổi và scope mới được lưu trong kết quả, đồng thời cổng phát token được gọi đúng một lần.
+1. The old access token is clearly expired.
+2. The authorized client has a refresh token.
+3. The real provider observes expiration relative to the fixed `clock`.
+4. The fake token endpoint only returns a new token and does not replace the refresh-decision logic.
+5. Assertions prove the token changed, the new scopes are recorded in the result, and the token endpoint was called exactly once.
 
-Nếu muốn kiểm tra **manager lưu lại** token vừa cấp trong `OAuth2AuthorizedClientRepository` hoặc `OAuth2AuthorizedClientService`, bổ sung test ở mức `OAuth2AuthorizedClientManager` với repository/service test thật hoặc spy và đọc lại dữ liệu lưu. Test provider ở trên chưa tự chứng minh persistence.
+If you want to verify that **the manager persists** the newly issued token into `OAuth2AuthorizedClientRepository` or `OAuth2AuthorizedClientService`, add a test at the `OAuth2AuthorizedClientManager` level with a real test repository/service or spy and read back the stored data. The provider test above does not by itself prove persistence.
 
-### 7.2. Token còn hạn: không gọi refresh endpoint
+### 7.2. Unexpired token: refresh endpoint is not called
 
-Với cùng registration, principal, clock và fake endpoint, thay `oldAccess` bằng:
+Using the same registration, principal, clock, and fake endpoint, replace `oldAccess` with:
 
 ```java
 OAuth2AccessToken stillValid =
@@ -638,18 +638,18 @@ OAuth2AccessToken stillValid =
                 Set.of("reports.read"));
 ```
 
-Tạo authorized client và `OAuth2AuthorizationContext` từ token mới. Khi chỉ dùng refresh-token provider, token còn hạn xa thì `provider.authorize(context)` không tạo bản cấp lại và `tokenEndpointCalls` phải giữ `0`:
+Build the authorized client and `OAuth2AuthorizationContext` from the new token. When using only the refresh-token provider, an unexpired token means `provider.authorize(context)` produces no re-authorized client and `tokenEndpointCalls` must remain `0`:
 
 ```java
 assertThat(provider.authorize(context)).isNull();
 assertThat(tokenEndpointCalls.get()).isZero();
 ```
 
-`null` ở đây biểu thị provider **không thực hiện re-authorization**; không được hiểu là access token hiện có đã biến mất. Khi dùng `OAuth2AuthorizedClientManager`, manager còn xử lý authorized client hiện tại và persistence theo contract của nó.
+`null` here means the provider **did not perform re-authorization**; it must not be interpreted as the existing access token having disappeared. When using `OAuth2AuthorizedClientManager`, the manager also handles the existing authorized client and persistence according to its contract.
 
-### 7.3. Gần hết hạn: kiểm chứng clock skew
+### 7.3. Nearly expired: verifying clock skew
 
-Giả sử `clockSkew=30 giây`, còn `expiresAt=now + 15 giây`. Khi provider đánh giá token, nó có thể xem token là cần refresh **trước thời điểm hết hạn tuyệt đối**. Fixture:
+Suppose `clockSkew=30 seconds` and `expiresAt=now + 15 seconds`. When the provider evaluates the token, it can treat the token as needing refresh **before the absolute expiration time**. Fixture:
 
 ```java
 OAuth2AccessToken almostExpired =
@@ -657,43 +657,43 @@ OAuth2AccessToken almostExpired =
                 now, "reports.read");
 ```
 
-Dựng lại authorized client/context với token này và refresh token hợp lệ, sau đó assert fake endpoint được gọi để lấy token mới. Không khẳng định một con số skew mặc định cho mọi Spring Security version; test luôn đặt skew tường minh nếu muốn kiểm tra ranh giới.
+Rebuild the authorized client/context with this token and a valid refresh token, then assert that the fake endpoint is called to obtain a new token. Do not assume a single default skew number across all Spring Security versions; always configure skew explicitly in tests when checking boundaries.
 
-### 7.4. Không có refresh token thì sao?
+### 7.4. What if there is no refresh token?
 
-Nếu grant là `authorization_code` nhưng authorized client không có refresh token, chỉ riêng `RefreshTokenOAuth2AuthorizedClientProvider` sẽ không thể thực hiện refresh. Khi test trong điều kiện ấy, đừng tự nhận rằng Spring sẽ tự động có token mới. Ứng dụng có thể cần khởi động lại authorization flow hoặc có cơ chế khác.
+If the grant is `authorization_code` but the authorized client has no refresh token, `RefreshTokenOAuth2AuthorizedClientProvider` alone cannot perform a refresh. When testing under that condition, do not assume Spring will automatically obtain a new token. The application may need to restart the authorization flow or use another mechanism.
 
-Với grant `client_credentials`, thông thường không có refresh token; khi access token hết hạn, `ClientCredentialsOAuth2AuthorizedClientProvider` có thể **xin access token mới** bằng client credentials, nếu được cấu hình. Hai cơ chế **refresh token** và **client credentials cấp mới** không giống nhau. Hãy tạo fixture/response client phù hợp cho từng grant và kiểm tra request đến đúng token endpoint.
+With the `client_credentials` grant, there is typically no refresh token; when the access token expires, `ClientCredentialsOAuth2AuthorizedClientProvider` can **request a new access token** using client credentials, if configured. The **refresh token** mechanism and **client credentials re-issuance** are not the same. Create fixtures and response clients suited to each grant and verify requests hit the expected token endpoint.
 
-## 8. Thử nghiệm scope tối thiểu và từ chối đúng nguyên nhân
+## 8. Testing Minimal Scopes and Rejecting for the Right Reason
 
-Giả sử ứng dụng cần gọi API báo cáo yêu cầu `reports.read`. Bốn tình huống nên được tách biệt:
+Suppose the application needs to call a reports API requiring `reports.read`. Four scenarios should be kept distinct:
 
-| Tình huống | Dữ liệu token giả lập | Kỳ vọng ở client | Kỳ vọng ở resource server |
+| Scenario | Mock Token Data | Client Expectation | Resource Server Expectation |
 |---|---|---|---|
-| Có scope đọc, còn hạn | `reports.read`, `expiresAt` tương lai | Chuẩn bị/gửi token theo policy | Nếu token thực hợp lệ và đủ quyền: cho phép |
-| Thiếu scope đọc, còn hạn | Chỉ `reports.export` | Nhánh kiểm tra scope tại client (nếu có) không cho gọi; hoặc gửi và nhận lỗi từ API ngoài | Bị từ chối vì thiếu quyền |
-| Có scope đọc nhưng hết hạn | `reports.read`, `expiresAt` quá khứ | Manager cấp lại nếu provider/grant hỗ trợ | Không chấp nhận token hết hạn |
-| Token mới đã làm mới nhưng scope thu hẹp | Chỉ `reports.export` | Đọc lại scope **của token mới**, không giữ kết luận từ token cũ | Từ chối thao tác đọc |
+| Has read scope, unexpired | `reports.read`, future `expiresAt` | Prepare/send token according to policy | If real token is valid and authorized: allow |
+| Missing read scope, unexpired | Only `reports.export` | Client-side scope check (if any) blocks the call; or sends and receives downstream error | Rejected due to missing permission |
+| Has read scope but expired | `reports.read`, past `expiresAt` | Manager re-issues if provider/grant supports it | Rejects expired token |
+| Renewed token has narrowed scopes | Only `reports.export` | Re-read scopes **of the new token**, do not retain conclusions from the old token | Rejects read operation |
 
-**Scope của access token mới có thể khác scope cũ**. Đừng viết helper chỉ sao chép `oldAccessToken.getScopes()` vào token mới rồi kết luận hệ thống đã xử lý kết quả cấp lại đúng. Trong test refresh, scope phải đến từ fake token response để đo hành vi thực của provider.
+**The scopes of a new access token can differ from the old scopes**. Do not write a helper that simply copies `oldAccessToken.getScopes()` into the new token and conclude the system handled renewal properly. In refresh tests, scopes must come from the mock token response to measure the provider's real behavior.
 
-### 8.1. Mã trạng thái ở hai HTTP boundary khác nhau
+### 8.1. Status codes at two different HTTP boundaries
 
-Có hai request cần phân biệt:
+Two requests must be distinguished:
 
-1. **Inbound:** Trình duyệt/người dùng gọi controller của ứng dụng OAuth2 Client.
-2. **Outbound:** OAuth2 Client gửi Bearer token đến resource server ngoài.
+1. **Inbound:** Browser/user calls a controller of the OAuth2 Client application.
+2. **Outbound:** The OAuth2 Client sends a Bearer token to an external resource server.
 
-Một test `MockMvc` trả `200` cho controller metadata **không chứng minh** resource server sẽ chấp nhận token. Tương tự, việc client thiếu scope outbound không tự có nghĩa inbound controller phải trả `403`: chính sách nội bộ có thể chọn trả lỗi nghiệp vụ khác, hiển thị trạng thái bị hạn chế hoặc chuyển lỗi downstream thành response phù hợp.
+A `MockMvc` test returning `200` for a metadata controller **does not prove** the resource server will accept the token. Similarly, a client missing an outbound scope does not automatically mean the inbound controller must return `403`: internal policy may choose to return a different business error, display a restricted state, or translate a downstream error into an appropriate response.
 
-Khi cần chứng minh resource server từ chối scope thiếu, hãy test resource server với token/`Authentication` phù hợp, hoặc dựng một stub HTTP cho outbound call và assert response xử lý đúng. Nếu test cả hai ứng dụng, phải làm rõ status thuộc boundary nào.
+When you need to prove the resource server rejects a missing scope, test the resource server with an appropriate token/`Authentication`, or set up a local HTTP stub for the outbound call and assert the response is handled properly. When testing both applications, make clear which boundary a status belongs to.
 
-## 9. Kiểm thử `WebClient` gửi Bearer token nào
+## 9. Testing Which Bearer Token `WebClient` Sends
 
-OAuth2 Client thường gọi dịch vụ ngoài bằng `WebClient`. Trên Servlet, Spring Security hỗ trợ `ServletOAuth2AuthorizedClientExchangeFilterFunction`; trên Reactive có `ServerOAuth2AuthorizedClientExchangeFilterFunction`.
+An OAuth2 Client commonly calls external services using `WebClient`. On Servlet, Spring Security provides `ServletOAuth2AuthorizedClientExchangeFilterFunction`; on Reactive, `ServerOAuth2AuthorizedClientExchangeFilterFunction`.
 
-Ví dụ cấu hình Servlet:
+Servlet configuration example:
 
 ```java
 @Bean
@@ -710,7 +710,7 @@ WebClient reportsWebClient(
 }
 ```
 
-Khi service có authorized client và muốn dùng nó cho một outbound request:
+When a service has an authorized client and wants to use it for an outbound request:
 
 ```java
 String response = reportsWebClient.get()
@@ -723,33 +723,33 @@ String response = reportsWebClient.get()
         .block();
 ```
 
-Domain trong ví dụ là placeholder, không phải endpoint cần gọi trong test. Khi viết integration test, thay URL downstream bằng **HTTP stub cục bộ**, rồi xác nhận request nhận được:
+The domain in this example is a placeholder, not an endpoint to call in tests. When writing integration tests, replace the downstream URL with a **local HTTP stub**, then verify the received request:
 
 ```http
 GET /api/summary HTTP/1.1
 Authorization: Bearer access-valid
 ```
 
-Trong bài test, nên đặt các kỳ vọng:
+In the test, set expectations such as:
 
-- Header Bearer chứa đúng **tokenValue** của authorized client được chọn.
-- Khi đổi `registrationId`/principal, không vô tình gửi token của client khác.
-- Nếu token hết hạn và luồng dùng manager để re-authorize, phải xác minh token **sau khi được cấp mới** mới được gửi theo chính sách.
-- Lỗi cấp token/refresh không được âm thầm dùng lại token đã hết hạn nếu chính sách yêu cầu token mới.
-- Không in nguyên Bearer token vào log test hoặc response HTTP của ứng dụng.
+- The Bearer header contains the exact **tokenValue** of the selected authorized client.
+- When changing `registrationId`/principal, another client's token is not sent by mistake.
+- If the token is expired and the flow uses the manager to re-authorize, verify that the **newly issued** token is the one sent per policy.
+- Token/refresh failures do not silently reuse an expired token when policy requires a fresh token.
+- Do not print full Bearer tokens into test logs or application HTTP responses.
 
-**Cảnh báo ranh giới:** Truyền một `OAuth2AuthorizedClient` trực tiếp qua thuộc tính request có thể làm khác đường manager tự lựa chọn/re-authorize so với trường hợp chỉ cung cấp `clientRegistrationId`. Nếu mục tiêu là kiểm tra tự làm mới, hãy dùng đúng cách cấu hình/đường gọi của ứng dụng và assert token-response client lẫn HTTP downstream; đừng chỉ assert metadata của object do test tự tạo.
+**Boundary warning:** Passing an `OAuth2AuthorizedClient` directly via a request attribute can follow a different path from the manager selecting/re-authorizing automatically when only `clientRegistrationId` is supplied. If the goal is to test automatic renewal, use the application's actual configuration and call path, and assert both the token-response client and downstream HTTP; do not assert only metadata on a test-constructed object.
 
-## 10. `mockOAuth2Client()` trên WebFlux và WebTestClient
+## 10. `mockOAuth2Client()` on WebFlux and WebTestClient
 
-Ứng dụng Reactive có thể dùng một `OAuth2AuthorizedClient` giống về kiểu dữ liệu, nhưng repository/manager và cách gắn dữ liệu test phù hợp với WebFlux:
+Reactive applications can use the same `OAuth2AuthorizedClient` data type, while repositories/managers and test attachment follow WebFlux conventions:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
         .SecurityMockServerConfigurers.mockOAuth2Client;
 ```
 
-Giả sử có controller Reactive:
+Suppose there is a Reactive controller:
 
 ```java
 @RestController
@@ -776,7 +776,7 @@ class ReactiveClientInfoController {
 }
 ```
 
-Ví dụ kiểm thử:
+Test example:
 
 ```java
 @SpringBootTest
@@ -810,94 +810,94 @@ class ReactiveClientInfoIT {
 }
 ```
 
-Ví dụ giả định test bind vào ứng dụng WebFlux đã tích hợp Spring Security Test và cấu hình OAuth2 Client phù hợp; có thể cần áp dụng `springSecurity()` khi tự xây dựng `WebTestClient` bằng `bindToController`. Trong integration test đi qua server chạy cổng ngẫu nhiên, việc gắn mock security context từ client ngoài mạng không có tác dụng như cùng một mock server; khi đó cần gửi credentials thực trên HTTP.
+This example assumes the test binds to a WebFlux application with Spring Security Test integrated and an appropriate OAuth2 Client configuration; you may need to apply `springSecurity()` when building `WebTestClient` manually with `bindToController`. In integration tests hitting a server on a random port, attaching a mock security context from an external network client does not behave like an in-process mock server; in that case, send real credentials over HTTP.
 
-`mockOAuth2Client()` tạo authorized client trong **mock server-side repository**. Nó không thực hiện token endpoint, không kiểm tra chữ ký JWT và không bảo đảm refresh token tự chạy. Để thử renewal trên Reactive, dùng `ReactiveOAuth2AuthorizedClientManager`/`ReactiveOAuth2AuthorizedClientProvider` thực, một token-response client reactive giả lập và `StepVerifier` với clock được kiểm soát.
+`mockOAuth2Client()` creates an authorized client in a **mock server-side repository**. It does not invoke a token endpoint, verify JWT signatures, or guarantee refresh tokens run automatically. To test renewal in Reactive applications, use a real `ReactiveOAuth2AuthorizedClientManager`/`ReactiveOAuth2AuthorizedClientProvider`, a reactive mock token-response client, and `StepVerifier` with a controlled clock.
 
-### 10.1. Đồng hồ và refresh provider trong Reactive
+### 10.1. Clock and refresh provider in Reactive
 
-API Reactive cung cấp `ReactiveOAuth2AuthorizedClientProviderBuilder`/provider chuyên biệt với cấu hình `clock` và `clockSkew` trên những phiên bản hỗ trợ. Khi thiết kế test:
+The Reactive API provides `ReactiveOAuth2AuthorizedClientProviderBuilder` and dedicated providers supporting `clock` and `clockSkew` on supported versions. When designing tests:
 
-1. Dựng `OAuth2AuthorizedClient` có thời hạn cụ thể.
-2. Tạo `ReactiveOAuth2AuthorizedClientProvider` tương ứng grant.
-3. Cấp một response client Reactive giả lập trả token mới.
-4. Gọi `authorize(context)` và quan sát `Mono`.
-5. Assert token/scopes mới và số lần gọi cổng cấp token; dùng `StepVerifier` khi cần kiểm chứng hoàn tất/lỗi.
+1. Construct an `OAuth2AuthorizedClient` with specific expiration timestamps.
+2. Build the `ReactiveOAuth2AuthorizedClientProvider` matching the grant.
+3. Supply a reactive mock response client returning a new token.
+4. Call `authorize(context)` and observe the `Mono`.
+5. Assert the new token/scopes and token-endpoint call count; use `StepVerifier` when verifying completion or errors.
 
-Đừng dùng `Thread.sleep()` để chờ token hết hạn. Chọn mốc `Instant` với `Clock.fixed` hoặc sử dụng một test clock có thể điều khiển để test ổn định và nhanh.
+Do not use `Thread.sleep()` to wait for a token to expire. Choose `Instant` timestamps with `Clock.fixed` or use a controllable test clock so tests stay fast and deterministic.
 
-## 11. Ma trận test có thể áp dụng ngay
+## 11. Ready-to-Use Test Matrix
 
-Một bộ test có ý nghĩa nên chủ động thay từng thuộc tính độc lập thay vì cố gắng gộp hết vào một case:
+A meaningful test suite should vary each attribute independently rather than trying to cram everything into a single case:
 
-| Case | `scopes` token | Thời hạn | Refresh token | Điều cần quan sát |
+| Case | Token `scopes` | Lifetime | Refresh Token | What to Observe |
 |---|---|---|---|---|
-| C1 — có quyền đọc | `reports.read` | Còn hạn | Không quan trọng cho ca này | Client đọc đúng scope, gửi token đúng |
-| C2 — thiếu quyền đọc | `reports.export` | Còn hạn | Không quan trọng | Nhánh thiếu scope/response downstream đúng |
-| C3 — nhiều quyền | `reports.read`, `reports.export` | Còn hạn | Không quan trọng | Không mất hoặc thêm scope khi qua repository |
-| C4 — không có scope | `[]` | Còn hạn | Không quan trọng | Không tự gán `read` từ defaults/config |
-| C5 — đã hết hạn | `reports.read` | `expiresAt` đã qua | Có | Có hành vi refresh khi provider hỗ trợ |
-| C6 — gần hết hạn | `reports.read` | Còn 15 giây | Có | Hành vi theo skew được cấu hình |
-| C7 — chưa hết hạn | `reports.read` | Còn 30 phút | Có | Không gọi token endpoint vô ích |
-| C8 — hết hạn, không thể refresh | `reports.read` | Đã qua | Không | Không ngầm dùng token lỗi thời |
-| C9 — cấp lại đổi scope | `reports.read` → `reports.export` | Token mới còn hạn | Có | Hành vi xét scope **mới** |
-| C10 — hai principal | Cùng scope | Còn hạn | Có thể có | Không lấy nhầm authorized client của principal khác |
-| C11 — hai registration | Cùng scope | Còn hạn | Có thể có | Chọn đúng token theo `registrationId` |
-| C12 — lỗi token endpoint | Scope cũ | Đã hết hạn | Có | Lỗi được xử lý, không rò rỉ credential |
+| C1 — has read permission | `reports.read` | Unexpired | Not relevant for this case | Client reads the right scope and sends the right token |
+| C2 — missing read permission | `reports.export` | Unexpired | Not relevant | Missing-scope branch / downstream response is handled properly |
+| C3 — multiple permissions | `reports.read`, `reports.export` | Unexpired | Not relevant | No scopes lost or added through the repository |
+| C4 — no scopes | `[]` | Unexpired | Not relevant | Does not auto-assign `read` from defaults/config |
+| C5 — expired | `reports.read` | `expiresAt` in the past | Present | Refresh occurs when provider supports it |
+| C6 — nearly expired | `reports.read` | 15 seconds remaining | Present | Behavior matches configured skew |
+| C7 — still valid | `reports.read` | 30 minutes remaining | Present | No unnecessary token endpoint call |
+| C8 — expired, cannot refresh | `reports.read` | In the past | Absent | Does not silently use an outdated token |
+| C9 — renewal changes scopes | `reports.read` → `reports.export` | New token unexpired | Present | Behavior evaluates the **new** scopes |
+| C10 — two principals | Same scope | Unexpired | Optional | Does not pick up another principal's authorized client |
+| C11 — two registrations | Same scope | Unexpired | Optional | Selects the right token by `registrationId` |
+| C12 — token endpoint error | Old scope | Expired | Present | Error is handled without leaking credentials |
 
-Dùng **đối chứng dương** cho ca âm tính: nếu test thiếu scope trả `403`, cũng phải có test scope đúng trả thành công. Nếu test hết hạn bị lỗi cấp lại, cũng nên có test còn hạn không cần gọi token endpoint. Các đối chứng này giúp phân biệt nguyên nhân thay vì chỉ nhìn status.
+Use **positive controls** alongside negative cases: if a missing-scope test returns `403`, also include a valid-scope test that succeeds. If an expired-token renewal failure test exists, also include an unexpired-token test that does not call the token endpoint. These controls distinguish causes instead of relying only on status codes.
 
-## 12. Lỗi thường gặp khi thiết kế fixture OAuth2 Client
+## 12. Common Mistakes When Designing OAuth2 Client Fixtures
 
-| Dấu hiệu | Nguyên nhân / rủi ro | Cách sửa |
+| Symptom | Cause / Risk | How to Fix |
 |---|---|---|
-| Chỉ để mặc định `.with(oauth2Client())` | Default scope `read` che tình huống thiếu scope | Tự tạo `OAuth2AccessToken` có scope theo kịch bản |
-| Dùng `ClientRegistration.getScopes()` để kết luận token đã được cấp quyền | Trộn scope cấu hình với scope được cấp | Assert `authorizedClient.getAccessToken().getScopes()` |
-| Dùng `@WithMockUser(authorities = ...)` để mô phỏng quyền token outbound | Trộn principal inbound với authorized client outbound | Gắn token qua `oauth2Client().accessToken(...)` |
-| Dùng `"fake-token"` nhưng tuyên bố JWT đã được xác minh | Fixture metadata không phải chữ ký JWT thật | Tách bài test Resource Server với Bearer JWT ký thật |
-| Token hết hạn nhưng test vẫn chỉ đọc `getExpiresAt()` | Không chạy logic reauthorization | Test provider/manager với response client giả lập |
-| Token hết hạn nhưng không có refresh token, test lại mong refresh | Fixture không khớp grant | Chọn đúng grant và refresh token nếu cần |
-| Test chỉ đo `expiresAt > now` | Bỏ qua clock skew | Test provider với `Clock`/skew tường minh |
-| Dùng timestamp cố định trong quá khứ rồi kỳ vọng còn hạn | Test phụ thuộc ngày chạy CI | Chọn thời điểm từ clock test |
-| Gộp sai scope, sai principal, hết hạn cùng một fixture | Không biết lý do từ chối | Mỗi case thay một điều kiện |
-| Tự sao chép scope cũ vào token mới | Che lỗi làm mới token bị thu hẹp quyền | Lấy scope từ token response giả lập |
-| Mock trọn `OAuth2AuthorizedClientManager` khi muốn kiểm tra refresh | Logic làm mới đã bị loại khỏi test | Giữ provider/manager thật; mock token-response client |
-| Ghi `tokenValue` ra controller/log | Lộ Bearer credential | Test bằng marker và assert header, tránh công khai token |
-| `WebTestClient` chạy qua mạng nhưng dùng `mockOAuth2Client()` | Mock context không được gửi sang server thật | Dùng server-bound test hoặc credentials qua HTTP |
-| Chỉ assert HTTP status từ controller client | Không xác minh API downstream thực sự nhận Bearer token | Dùng HTTP stub và kiểm tra `Authorization` header |
+| Leaving only default `.with(oauth2Client())` | Default `read` scope masks missing-scope scenarios | Build `OAuth2AccessToken` with scenario-specific scopes |
+| Using `ClientRegistration.getScopes()` to conclude a token has permission | Confuses configured scopes with granted scopes | Assert `authorizedClient.getAccessToken().getScopes()` |
+| Using `@WithMockUser(authorities = ...)` to simulate outbound token permissions | Confuses inbound principal with outbound authorized client | Attach token via `oauth2Client().accessToken(...)` |
+| Using `"fake-token"` while claiming JWT verification passed | Metadata fixture is not a real signed JWT | Separate Resource Server tests with genuinely signed Bearer JWTs |
+| Token is expired but test only reads `getExpiresAt()` | Reauthorization logic never ran | Test real provider/manager with a mock response client |
+| Token is expired with no refresh token, yet test expects refresh | Fixture does not match the grant | Choose the right grant and add a refresh token if needed |
+| Test only checks `expiresAt > now` | Ignores clock skew | Test provider with explicit `Clock`/skew |
+| Using a fixed past timestamp and expecting it to be valid | Test depends on the date CI runs | Derive timestamps from a test clock |
+| Combining wrong scope, wrong principal, and expiry in one fixture | Unclear which condition caused rejection | Vary one condition per case |
+| Copying old scopes into the new token | Masks bugs where token renewal narrows permissions | Take scopes from the mock token response |
+| Mocking all of `OAuth2AuthorizedClientManager` when testing refresh | Renewal logic was removed from the test | Keep real provider/manager; mock the token-response client |
+| Writing `tokenValue` to controller output/logs | Exposes Bearer credential | Test with markers and header assertions; avoid exposing tokens |
+| `WebTestClient` over network using `mockOAuth2Client()` | Mock context is not sent to a real server | Use server-bound tests or send credentials over HTTP |
+| Only asserting HTTP status from the client controller | Does not verify the downstream API actually received the Bearer token | Use an HTTP stub and inspect the `Authorization` header |
 
-### 12.1. Cẩn trọng với dữ liệu token nhạy cảm
+### 12.1. Be careful with sensitive token data
 
-Ngay cả trong test, Bearer token đại diện cho credential. Dùng chuỗi vô hại, không dùng token cấp từ tenant production hoặc copy token thật từ browser/network panel vào fixture. Tránh ghi `Authorization` đầy đủ vào log CI. Khi cần xác nhận request outbound, có thể dùng token thử nghiệm cố định chỉ trong test và xóa/che thông tin trước khi lưu bản ghi thử nghiệm.
+Even in tests, a Bearer token represents a credential. Use harmless dummy strings; never use tokens issued from a production tenant or copy real tokens from browser/network panels into fixtures. Avoid printing full `Authorization` headers into CI logs. When verifying outbound requests, use fixed test-only tokens and scrub or mask sensitive data before saving test recordings.
 
-### 12.2. Cẩn trọng với tên principal
+### 12.2. Be careful with principal names
 
-`OAuth2AuthorizedClient` được liên kết với `registrationId` và `principalName`. Principal có thể là **người dùng** trong authorization-code flow hoặc là một danh tính **ứng dụng/service** trong client-credentials flow. Không mặc định `principalName` luôn là `sub` của JWT hoặc username đang đăng nhập; hãy tạo fixture khớp cơ chế mà `OAuth2AuthorizedClientManager`/repository của ứng dụng dùng. Nếu test phân quyền theo chủ thể thực, thêm hai principal khác nhau và assert client không trộn token.
+`OAuth2AuthorizedClient` is bound to a `registrationId` and `principalName`. The principal may be a **user** in an authorization-code flow or an **application/service** identity in a client-credentials flow. Do not assume `principalName` is always the JWT `sub` or the logged-in username; create fixtures matching the mechanism your `OAuth2AuthorizedClientManager`/repository uses. When testing per-subject isolation, add two distinct principals and assert the client does not mix tokens.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-Giả sử ứng dụng quản lý báo cáo sử dụng OAuth2 Client registration `reports`. Người dùng Alice đăng nhập vào ứng dụng, còn ứng dụng phải dùng một access token để đọc API báo cáo từ server khác.
+Suppose a report management application uses the OAuth2 Client registration `reports`. User Alice logs into the application, and the application must use an access token to read the reports API from another server.
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Tạo `OAuth2AccessToken` có `issuedAt=now-1 phút`, `expiresAt=now+30 phút`, `scopes=["reports.read"]`.
-2. Dùng `MockMvc` với `.with(user("alice"))` và `.with(oauth2Client("reports").principalName("alice").accessToken(token))` để gọi endpoint đọc metadata.
-3. Assert `registrationId`, principal, scope, `issuedAt` và `expiresAt`; endpoint không được trả `tokenValue`.
-4. Thay scope token thành `reports.export`: kiểm tra ứng dụng không tự biến nó thành `reports.read` và đường kiểm tra quyền đọc trả kết quả thiếu quyền.
-5. Thay thời hạn thành `expiresAt=now-5 phút`: kiểm tra **fixture** và sau đó dùng provider/manager thật để kiểm tra re-authorization. Không dùng riêng status của MockMvc làm bằng chứng refresh.
-6. Tạo refresh token và fake token-response client: xác nhận provider gọi một lần, trả token mới và đọc đúng scope mới.
-7. Tạo token còn hạn xa: xác nhận provider không gọi token endpoint.
-8. Lặp lại phần nạp authorized client bằng `mockOAuth2Client()` nếu ứng dụng dùng WebFlux; dùng `WebTestClient` có tích hợp Spring Security Test.
-9. Khi có outbound WebClient, sử dụng HTTP stub để kiểm tra header Bearer và lỗi từ downstream; không kết luận từ metadata nếu chưa kiểm chứng request được gửi.
+1. Create an `OAuth2AccessToken` with `issuedAt=now-1 minute`, `expiresAt=now+30 minutes`, `scopes=["reports.read"]`.
+2. Use `MockMvc` with `.with(user("alice"))` and `.with(oauth2Client("reports").principalName("alice").accessToken(token))` to call the metadata-reading endpoint.
+3. Assert `registrationId`, principal, scopes, `issuedAt`, and `expiresAt`; the endpoint must not return `tokenValue`.
+4. Change the token scope to `reports.export`: verify the application does not turn it into `reports.read` and the read-permission check branch returns a missing-permission result.
+5. Change the expiration to `expiresAt=now-5 minutes`: verify the **fixture** first and then use a real provider/manager to test re-authorization. Do not use MockMvc status alone as proof of refresh.
+6. Create a refresh token and a mock token-response client: verify the provider calls it once, returns a new token, and reads the new scopes accurately.
+7. Create a token well within its lifetime: verify the provider does not call the token endpoint.
+8. Repeat loading the authorized client using `mockOAuth2Client()` if the application uses WebFlux; use `WebTestClient` integrated with Spring Security Test.
+9. When an outbound `WebClient` is used, use an HTTP stub to verify the Bearer header and downstream error handling; do not draw conclusions from metadata without verifying the outbound request was sent.
 
-Câu hỏi tự kiểm tra: Nếu `ClientRegistration` xin `reports.read` nhưng `OAuth2AccessToken.getScopes()` chỉ có `reports.export`, ứng dụng nên dùng scope nào để quyết định token hiện được cấp có quyền đọc? **Scope trên access token**. Nếu `expiresAt` còn 15 giây nhưng provider có `clockSkew=30 giây`, có thể provider xử lý ra sao? **Coi token là cần làm mới sớm**. Nếu `@WithMockUser(roles="ADMIN")` nhưng access token outbound không có scope đọc, resource server có tự cấp quyền đọc không? **Không**; role inbound của người dùng và scope outbound của token là hai lớp quyền riêng biệt.
+Self-check questions: If `ClientRegistration` requests `reports.read` but `OAuth2AccessToken.getScopes()` only contains `reports.export`, which scopes should the application use to decide whether the currently issued token has read access? **The scopes on the access token**. If `expiresAt` has 15 seconds remaining while the provider has `clockSkew=30 seconds`, how can the provider handle it? **Treat the token as needing early renewal**. If `@WithMockUser(roles="ADMIN")` is set but the outbound access token lacks read scope, does the resource server automatically grant read access? **No**; the user's inbound role and the token's outbound scope are two separate authorization layers.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring Security — Testing OAuth 2.0 với MockMvc, bao gồm OAuth2 Client](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
+- [Spring Security — Testing OAuth 2.0 with MockMvc, including OAuth2 Client](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
 - [Spring Security — OAuth2 Client Core Interfaces and Classes](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html)
 - [Spring Security — Authorized Client Features (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorized-clients.html)
-- [Spring Security — Testing OAuth 2.0 với WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html)
+- [Spring Security — Testing OAuth 2.0 with WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html)
 - [Spring Security — Reactive Authorized Client Features](https://docs.spring.io/spring-security/reference/reactive/oauth2/client/authorized-clients.html)
 
-Khi tự tạo `OAuth2AccessToken` trong test, hãy đặt **scope được cấp** và **thời hạn** một cách có chủ đích. `oauth2Client()`/`mockOAuth2Client()` giúp nạp đúng dữ liệu giả lập để kiểm tra request và controller; khi cần chứng minh quyết định làm mới, hãy chạy provider/manager thật với clock và cổng trả token kiểm soát được. Như vậy, các bài test vừa nhanh, vừa có bằng chứng rõ về quyền của token hiện tại, thời điểm nó còn dùng được và hành vi của hệ thống khi token hết hạn.
+When constructing `OAuth2AccessToken` instances in tests, set **granted scopes** and **expiration timestamps** intentionally. `oauth2Client()`/`mockOAuth2Client()` loads the right mock data to test requests and controllers; when renewal decisions need to be proven, run a real provider/manager with a controlled clock and token-response client. That way, tests stay fast while providing clear evidence of current token permissions, validity windows, and system behavior upon token expiration.

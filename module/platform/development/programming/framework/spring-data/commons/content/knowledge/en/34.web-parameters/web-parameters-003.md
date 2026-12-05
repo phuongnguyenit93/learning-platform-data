@@ -1,99 +1,99 @@
-# page, size, sort và quy ước tham số HTTP
+# page, size, sort, and HTTP Parameter Conventions
 
-Một màn hình danh sách thường cần ba quyết định: lấy đoạn dữ liệu nào, lấy tối đa bao nhiêu phần tử và đặt chúng theo thứ tự nào. Trong Spring Data, các quyết định đó được biểu diễn bằng `Pageable` và `Sort`. Ở biên HTTP, Spring Data Web Support có thể chuyển query parameter thành những đối tượng này để controller nhận trực tiếp.
+A list screen typically requires three decisions: which slice of data to retrieve, at most how many elements to return, and in what order to arrange them. In Spring Data, those decisions are represented by `Pageable` and `Sort`. At the HTTP boundary, Spring Data Web Support can convert query parameters into these objects so controllers can accept them directly.
 
-Bài học thuộc chương **Tham số web** của module **SPRING_DATA_COMMONS**. Trọng tâm là hợp đồng HTTP dùng chung cho phân trang và sắp xếp. Commons cung cấp abstraction; khả năng thực thi trên repository, derived query, Query by Example hoặc projection còn phụ thuộc store, loại truy vấn và driver đang sử dụng. Tham số phân trang không tự tạo điều kiện lọc, quyền truy cập hay auditing.
+This lesson belongs to the **Web Parameters** chapter of the **SPRING_DATA_COMMONS** module. The focus is the shared HTTP contract for pagination and sorting. Commons provides the abstraction; execution capabilities across repositories, derived queries, Query by Example, or projections also depend on the store, query type, and driver in use. Pagination parameters do not automatically create filter conditions, access permissions, or auditing.
 
-## 1. Từ URL đến repository
+## 1. From URL to Repository
 
-Xét yêu cầu:
+Consider the request:
 
 ```http
 GET /orders?page=2&size=10&sort=createdAt,desc&sort=id,asc
 ```
 
-Với quy ước bắt đầu từ 0, client đang yêu cầu trang thứ ba, tối đa 10 đơn hàng, ưu tiên ngày tạo giảm dần rồi mã đơn hàng tăng dần.
+With the 0-based convention, the client is requesting the third page, up to 10 orders, sorted primarily by creation date descending and then by order ID ascending.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```text
-Query parameter trong HTTP
+Query parameters in HTTP
         |
         v
-Argument resolver của Spring Data Web
+Spring Data Web argument resolver
         |
         v
-Pageable chứa số trang, kích thước trang và Sort
+Pageable containing page number, page size, and Sort
         |
         v
-Controller -> kiểm tra chính sách -> application service
+Controller -> policy validation -> application service
         |
         v
-Repository/query của store cụ thể
+Repository/query of the specific store
         |
         v
-Dữ liệu và metadata trả về cho client
+Data and metadata returned to client
 ```
 
-`PageableHandlerMethodArgumentResolver` xử lý thông tin phân trang; resolver dành cho `Sort` xử lý thứ tự. Với cấu hình MVC phù hợp, controller có thể nhận `Pageable` mà không cần tự tách chuỗi query. Đây là chức năng được mô tả trong [API của PageableHandlerMethodArgumentResolver](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableHandlerMethodArgumentResolver.html).
+`PageableHandlerMethodArgumentResolver` handles pagination information; the resolver for `Sort` handles ordering. With proper MVC configuration, a controller can accept `Pageable` without manually splitting query strings. This functionality is described in the [PageableHandlerMethodArgumentResolver API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableHandlerMethodArgumentResolver.html).
 
-Có Spring Data Commons trên classpath chưa đủ để kết luận ứng dụng đã đăng ký tích hợp web. Một ứng dụng MVC phải có Spring Data Web Support được bật, chẳng hạn qua `@EnableSpringDataWebSupport`, hoặc qua cơ chế cấu hình tự động phù hợp của ứng dụng. Ví dụ dưới đây dùng Spring MVC; không chuyển nguyên cấu hình servlet này sang WebFlux rồi mặc định mọi resolver giống nhau.
+Having Spring Data Commons on the classpath is not enough to conclude the application has registered web integration. An MVC application must have Spring Data Web Support enabled, such as via `@EnableSpringDataWebSupport`, or via the application's appropriate auto-configuration mechanism. The examples below use Spring MVC; do not copy this servlet configuration as-is to WebFlux and assume all resolvers behave identically.
 
-## 2. Ý nghĩa của page và size
+## 2. Meaning of page and size
 
-### 2.1. Số trang bắt đầu từ đâu?
+### 2.1. Where Does Page Numbering Start?
 
-Theo cấu hình web mặc định:
+Under the default web configuration:
 
-| Tham số | Vai trò | Khi không truyền |
+| Parameter | Role | When omitted |
 | --- | --- | --- |
-| `page` | Chỉ số trang, bắt đầu từ 0 | `0` |
-| `size` | Kích thước trang được yêu cầu | `20` |
-| `sort` | Thuộc tính và hướng sắp xếp | Không yêu cầu thứ tự cụ thể |
+| `page` | Page index, 0-based | `0` |
+| `size` | Requested page size | `20` |
+| `sort` | Property and sort direction | No specific order requested |
 
-Các giá trị này là mặc định của resolver khi không có annotation hoặc cấu hình khác ghi đè. Chúng được công bố trong [tài liệu Spring Data Web Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
+These values are resolver defaults when no annotation or other configuration overrides them. They are documented in the [Spring Data Web Support documentation](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
 
-Ví dụ với `size=10`:
+Examples with `size=10`:
 
-| URL | Trang theo cách gọi của người dùng | Offset logic |
+| URL | Page in user terminology | Logical offset |
 | --- | --- | --- |
-| `/orders?page=0&size=10` | Trang thứ nhất | 0 |
-| `/orders?page=1&size=10` | Trang thứ hai | 10 |
-| `/orders?page=2&size=10` | Trang thứ ba | 20 |
+| `/orders?page=0&size=10` | First page | 0 |
+| `/orders?page=1&size=10` | Second page | 10 |
+| `/orders?page=2&size=10` | Third page | 20 |
 
-Với phân trang bằng offset:
+With offset-based pagination:
 
 ```text
 offset = pageNumber * pageSize
 ```
 
-Đây là cách xác định vị trí logic, không phải lời khẳng định mọi store sẽ phát sinh một câu SQL có cú pháp giống nhau. Một store phi quan hệ có thể dùng cơ chế thực thi khác; repository không hỗ trợ dạng phân trang này cũng không tự có thêm khả năng chỉ vì controller nhận được `Pageable`.
+This is how the logical position is determined, not a claim that every store generates an SQL statement with identical syntax. A non-relational store may use a different execution mechanism; a repository that does not support this form of pagination does not automatically gain it just because the controller receives `Pageable`.
 
-Giao diện hiển thị “trang 1” có thể gửi `page=0`. Việc cộng hoặc trừ 1 phải được thống nhất tại ranh giới giao tiếp, tránh frontend và backend cùng chuyển đổi khiến lệch hai lần.
+A UI displaying "page 1" may send `page=0`. Adding or subtracting 1 must be agreed upon at the communication boundary so the frontend and backend do not both convert and shift twice.
 
-### 2.2. size là giới hạn yêu cầu, không phải số phần tử chắc chắn nhận được
+### 2.2. size Is a Requested Limit, Not a Guaranteed Item Count
 
-Giả sử có 23 đơn hàng thỏa điều kiện, `size=10` thì một trang cuối có thể chỉ có 3 phần tử. Vì vậy:
+Suppose 23 orders match the condition and `size=10`; then the last page will only have 3 items. Therefore:
 
-- `pageSize` diễn tả kích thước trang.
-- Số phần tử thực tế là độ dài danh sách trả về.
-- Tổng số phần tử là số bản ghi thỏa toàn bộ điều kiện truy vấn, nếu loại kết quả có cung cấp thông tin đó.
+- `pageSize` expresses the page size.
+- The actual item count is the length of the returned list.
+- The total item count is the number of records matching the entire query condition, if the result type provides that information.
 
-Không dùng `items.length == size` làm bằng chứng chắc chắn còn trang tiếp theo. Đúng 10 phần tử có thể là trang cuối của một tập dữ liệu có đúng 10 phần tử. Cần dựa vào hợp đồng metadata như `hasNext`, `totalPages` hoặc cơ chế lấy thêm dữ liệu mà endpoint đã chọn.
+Do not use `items.length == size` as proof that a next page definitely exists. Exactly 10 items could be the last page of a dataset with exactly 10 items. Rely on the metadata contract such as `hasNext`, `totalPages`, or whichever mechanism for fetching more data the endpoint chose.
 
-### 2.3. Không nhầm quy tắc của PageRequest với xử lý đầu vào HTTP
+### 2.3. Do Not Confuse PageRequest Rules with HTTP Input Handling
 
-Khi tự tạo `PageRequest`, số trang phải không âm và kích thước trang phải lớn hơn 0. Ví dụ sau yêu cầu trang đầu có 25 phần tử:
+When constructing `PageRequest` manually, the page number must be non-negative and the page size must be greater than 0. The following example requests the first page with 25 items:
 
 ```java
 Pageable pageable = PageRequest.of(0, 25);
 ```
 
-Đây là ràng buộc của [PageRequest API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/PageRequest.html). Nó không có nghĩa mọi query parameter sai đều làm HTTP trả 400, vì resolver có thể chuẩn hóa đầu vào trước khi gọi constructor.
+This is a constraint of the [PageRequest API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/PageRequest.html). It does not mean every invalid query parameter causes HTTP to return 400, because the resolver may normalize the input before invoking the constructor.
 
-## 3. sort mô tả thứ tự như thế nào?
+## 3. How Does sort Describe Ordering?
 
-### 3.1. Một thuộc tính và một hướng
+### 3.1. One Property and One Direction
 
 ```http
 GET /orders?sort=createdAt,desc
@@ -101,27 +101,27 @@ GET /orders?sort=id,asc
 GET /orders?sort=customerName
 ```
 
-Khi không chỉ định hướng, quy ước mặc định là tăng dần. Không truyền sort có nghĩa không yêu cầu một thứ tự cụ thể, trừ khi endpoint đã đặt sort mặc định. Thứ tự quan sát được từ cơ sở dữ liệu trong vài lần thử không thay thế cho một hợp đồng sắp xếp.
+When no direction is specified, the default convention is ascending. Omitting `sort` means no specific order is requested, unless the endpoint has set a default sort. The order observed from the database across a few test runs does not substitute for a sorting contract.
 
-Tránh tự thêm khoảng trắng vào biểu thức như `sort=createdAt, desc`. Client nên sinh giá trị chuẩn `createdAt,desc` và dùng thư viện xây dựng URL để encode các ký tự cần thiết.
+Avoid manually adding spaces to expressions like `sort=createdAt, desc`. Clients should produce the standard value `createdAt,desc` and use a URL-building library to encode necessary characters.
 
-### 3.2. Nhiều thuộc tính và thứ tự ưu tiên
+### 3.2. Multiple Properties and Precedence Order
 
-Hai thuộc tính có cùng hướng có thể biểu diễn:
+Two properties sharing the same direction can be expressed as:
 
 ```http
 GET /orders?sort=customerName,id,asc
 ```
 
-Nếu mỗi thuộc tính cần một hướng riêng, lặp lại tham số:
+If each property needs its own direction, repeat the parameter:
 
 ```http
 GET /orders?sort=createdAt,desc&sort=id,asc
 ```
 
-Trong hợp đồng này, `createdAt` có ưu tiên cao hơn; `id` phân định khi giá trị ngày tạo bằng nhau. Không diễn đạt hai hướng riêng bằng `sort=createdAt,desc,id,asc` rồi kỳ vọng parser hiểu thành hai cặp.
+In this contract, `createdAt` has higher priority; `id` breaks ties when creation dates are equal. Do not express two separate directions as `sort=createdAt,desc,id,asc` and expect the parser to interpret them as two pairs.
 
-Frontend phải giữ các giá trị lặp. Ví dụ với API URL của JavaScript:
+The frontend must preserve repeated values. For example, with the JavaScript URL API:
 
 ```javascript
 const params = new URLSearchParams();
@@ -133,23 +133,23 @@ params.append("sort", "id,asc");
 const url = "/orders?" + params.toString();
 ```
 
-Gọi `set("sort", ...)` hai lần sẽ thay giá trị trước đó. Với công cụ kiểm thử HTTP, cũng cần kiểm tra client có giữ nguyên query parameter trùng tên hay không.
+Calling `set("sort", ...)` twice replaces the previous value. With HTTP testing tools, also check whether the client preserves duplicate query parameter names.
 
-### 3.3. IgnoreCase là yêu cầu sắp xếp
+### 3.3. IgnoreCase Is a Sorting Request
 
-Một biểu thức có thể mang tùy chọn không phân biệt hoa thường:
+An expression can carry a case-insensitive option:
 
 ```http
 GET /customers?sort=name,asc,ignorecase
 ```
 
-Cú pháp nhiều thuộc tính, hướng và `IgnoreCase` được mô tả trong [quy ước sort của Spring Data Web](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html). Resolver diễn đạt yêu cầu; store quyết định khả năng áp dụng.
+Syntax for multiple properties, directions, and `IgnoreCase` is described in the [Spring Data Web sort conventions](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html). The resolver expresses the request; the store decides applicability.
 
-Không suy ra rằng tùy chọn này tự bỏ dấu tiếng Việt, thay collation của database hoặc làm bộ lọc tìm kiếm trở thành không phân biệt hoa thường. Những hành vi đó phải có thiết kế và hỗ trợ riêng.
+Do not infer that this option automatically strips Vietnamese diacritics, changes database collation, or makes search filters case-insensitive. Those behaviors require separate design and support.
 
-## 4. Ví dụ controller có hợp đồng đầu ra rõ ràng
+## 4. Controller Example with an Explicit Output Contract
 
-Ví dụ sau dùng Java 17 trở lên, Spring MVC và Spring Data Web Support đã được đăng ký. `OrderQueryService` là cổng truy vấn do ứng dụng tự cài đặt bằng store phù hợp; đoạn mã không giả định Commons tự cung cấp implementation.
+The following example uses Java 17 or later with Spring MVC and Spring Data Web Support registered. `OrderQueryService` is a query port implemented by the application using a suitable store; the snippet does not assume Commons provides an implementation automatically.
 
 ```java
 import java.util.List;
@@ -206,9 +206,9 @@ record PageResponse<T>(
 }
 ```
 
-Đoạn controller minh họa binding và biểu diễn kết quả; ứng dụng thực tế cần bổ sung chính sách kiểm tra sort như phần 7 trước khi gọi repository.
+This controller snippet illustrates binding and result representation; a real application needs to add a sort validation policy like Section 7 before calling the repository.
 
-Một phản hồi hợp lệ theo DTO trên có thể là:
+A valid response matching the DTO above might be:
 
 ```json
 {
@@ -223,32 +223,32 @@ Một phản hồi hợp lệ theo DTO trên có thể là:
 }
 ```
 
-Trường `page` trong DTO này vẫn bắt đầu từ 0. Hai phần tử thực tế không làm `size` đổi thành 2.
+The `page` field in this DTO still starts at 0. Having two actual items does not change `size` to 2.
 
-`Page` cung cấp thông tin tổng phần tử và tổng trang; xem [Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html). DTO trên là hợp đồng do ứng dụng chủ động định nghĩa, tránh buộc client phụ thuộc vào toàn bộ cấu trúc serialize của implementation phân trang.
+`Page` provides total element and total page counts; see the [Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html). The DTO above is an application-defined contract that avoids forcing clients to depend on the entire serialized structure of a pagination implementation.
 
-Nếu endpoint chỉ cần biết còn trang tiếp hay không, có thể thiết kế kết quả theo `Slice`. Khi đó cần đổi cả cổng truy vấn và metadata phản hồi; không tự điền tổng số phần tử khi chưa thực sự có dữ liệu đó. Cách lấy tổng số bản ghi và chi phí truy vấn phụ thuộc store, không phải hệ quả miễn phí của việc thêm `size` vào URL.
+If the endpoint only needs to know whether a next page exists, you can design the result around `Slice`. In that case, update both the query port and response metadata; do not fill in total element counts when you do not actually have that data. How total record counts are obtained and the query cost depend on the store, not a free side effect of adding `size` to the URL.
 
-## 5. Giá trị mặc định, giá trị client và giới hạn tối đa
+## 5. Defaults, Client Values, and Maximum Limits
 
-### 5.1. Annotation là fallback, không phải khóa cố định
+### 5.1. Annotations Are Fallbacks, Not Fixed Locks
 
-Trong ví dụ controller:
+In the controller example:
 
 ```java
 @PageableDefault(page = 0, size = 20, sort = "id")
 Pageable pageable
 ```
 
-Client không truyền thông tin tương ứng thì endpoint có mặc định rõ ràng. Khi client gửi `size=5`, annotation không buộc kích thước phải luôn là 20.
+When the client omits the corresponding information, the endpoint has a clear default. When the client sends `size=5`, the annotation does not force the size to always be 20.
 
-Một điểm dễ nhầm: chỉ viết `@PageableDefault` mà không đặt `size` thì mặc định của annotation là **10**. Đây là một nguồn mặc định khác với fallback **20** của resolver. Xem khai báo [PageableDefault](https://docs.spring.io/spring-data/rest/reference/data-commons/api/java/org/springframework/data/web/PageableDefault.html).
+One easy point of confusion: writing only `@PageableDefault` without specifying `size` uses the annotation's default of **10**. That is a different default source from the resolver's fallback of **20**. See the [PageableDefault declaration](https://docs.spring.io/spring-data/rest/reference/data-commons/api/java/org/springframework/data/web/PageableDefault.html).
 
-Sort mặc định cũng không phải một danh sách luôn được nối thêm vào sort của client. Nếu bắt buộc mọi truy vấn phải có khóa phân định như `id`, hãy bổ sung bằng chính sách riêng sau khi nhận đầu vào.
+A default sort is also not a list that is always appended to the client's sort. If every query must have a tie-breaker key such as `id`, add it via a separate policy after receiving the input.
 
-### 5.2. Giới hạn size ở cấu hình dùng chung
+### 5.2. Capping Size in Shared Configuration
 
-Ví dụ cấu hình MVC độc lập:
+Standalone MVC configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -272,59 +272,59 @@ class PagingWebConfiguration {
 }
 ```
 
-Nếu ứng dụng đã có một cơ chế đăng ký Spring Data Web Support, cần tích hợp customizer vào cơ chế đó thay vì tạo thêm các cấu hình cạnh tranh. Trong ví dụ, 100 là quyết định của ứng dụng, không phải lời khẳng định đó là giới hạn mặc định của mọi phiên bản Spring Data.
+If the application already has a mechanism registering Spring Data Web Support, integrate the customizer into that mechanism instead of creating competing configurations. In the example, 100 is an application decision, not a claim that it is the default limit across all Spring Data versions.
 
-Các setter cấu hình kích thước tối đa, fallback và cách đánh chỉ số được công bố trong [PageableHandlerMethodArgumentResolverSupport API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.html).
+Setters for maximum size, fallback, and indexing mode are documented in the [PageableHandlerMethodArgumentResolverSupport API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.html).
 
-Giới hạn size bảo vệ một lần lấy dữ liệu. Nó không thay thế việc giới hạn chi phí của bộ lọc, quan hệ cần tải hoặc offset quá lớn.
+Capping size protects a single fetch. It does not replace bounding the cost of filters, associations to load, or overly deep offsets.
 
-### 5.3. HTTP bắt đầu từ 1 vẫn có thể dùng mô hình nội bộ bắt đầu từ 0
+### 5.3. 1-Based HTTP Can Still Use a 0-Based Internal Model
 
-Nếu ứng dụng chọn:
+If the application chooses:
 
 ```java
 resolver.setOneIndexedParameters(true);
 ```
 
-thì `page=1` trong request được hiểu là trang đầu. Điều này không đổi quy tắc của `PageRequest` thành bắt đầu từ 1. DTO phản hồi tự tạo bằng `result.getNumber()` vẫn cần chuyển đổi riêng nếu hợp đồng đầu ra cũng muốn đánh số từ 1.
+then `page=1` in the request is interpreted as the first page. This does not change `PageRequest`'s rule to 1-based indexing. A response DTO built with `result.getNumber()` still needs explicit conversion if the output contract also wants 1-based numbering.
 
-Phải công bố nhất quán quy ước request, metadata và đường dẫn chuyển trang. Không để API nhận trang đầu là 1 nhưng frontend lại coi `page=0` trong phản hồi là trang không hợp lệ.
+Publish the conventions for requests, metadata, and page navigation links consistently. Do not let the API accept page 1 as the first page while the frontend treats `page=0` in the response as an invalid page.
 
-## 6. Đầu vào sai không tự động đồng nghĩa HTTP 400
+## 6. Invalid Input Does Not Automatically Mean HTTP 400
 
-Cần phân biệt **chuẩn hóa bằng resolver** với **kiểm tra hợp đồng API nghiêm ngặt**.
+Distinguish **resolver normalization** from **strict API contract validation**.
 
-Với hành vi chuẩn hóa của resolver, các trường hợp như số trang âm, size bằng 0, chuỗi không phải số hoặc size vượt mức có thể được đưa về biên, fallback hoặc mức tối đa. Không giả định tất cả đều phát sinh lỗi HTTP.
+With resolver normalization behavior, cases such as negative page numbers, size 0, non-numeric strings, or sizes exceeding the limit may be coerced to bounds, fallbacks, or the maximum. Do not assume all of them produce HTTP errors.
 
-[Mã nguồn của resolver support](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.java) thể hiện việc parse và giới hạn trước khi tạo `PageRequest`. Khi xây dựng hợp đồng cho một ứng dụng cụ thể, cần đối chiếu phiên bản dependency thực tế.
+The [resolver support source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.java) shows parsing and clamping before creating `PageRequest`. When building a contract for a specific application, cross-check your actual dependency version.
 
-Ví dụ ứng dụng có thể chọn một trong hai chính sách:
+For example, an application can choose one of two policies:
 
-| Trường hợp | Chính sách chuẩn hóa | Chính sách từ chối |
+| Case | Normalization policy | Rejection policy |
 | --- | --- | --- |
-| `size=1000`, mức tối đa 100 | Xử lý với size 100 | Trả 400 và mô tả giới hạn |
-| `page=-1` | Xử lý theo biên dưới | Trả 400 vì page không hợp lệ |
-| `size=abc` | Xử lý theo fallback | Trả 400 vì sai kiểu |
+| `size=1000`, max 100 | Processes with size 100 | Returns 400 describing the limit |
+| `page=-1` | Processes at the lower bound | Returns 400 because page is invalid |
+| `size=abc` | Processes using fallback | Returns 400 because of invalid type |
 
-Bảng trên mô tả hai lựa chọn thiết kế, không khẳng định cả hai đều là hành vi mặc định.
+The table above describes two design options, not claiming both are default behavior.
 
-Nếu yêu cầu là từ chối giá trị thô sai, cần kiểm tra raw request hoặc dùng cơ chế binding/validation do ứng dụng kiểm soát trước khi mất thông tin ban đầu. Chỉ nhìn `Pageable` đã chuẩn hóa có thể không còn biết client đã gửi `size=1000` hay `size=100`.
+If the requirement is to reject invalid raw values, inspect the raw request or use an application-controlled binding/validation mechanism before the original information is lost. Looking only at the normalized `Pageable` may no longer tell whether the client sent `size=1000` or `size=100`.
 
-Đừng trông chờ `@Valid` đặt cạnh một tham số `Pageable` sẽ tự thực thi mọi quy tắc nghiệp vụ. Khi API định nghĩa `page` và `size` là đơn trị, cũng nên quyết định cách xử lý request như `page=1&page=2`; không để các thành phần trung gian và backend chọn giá trị khác nhau ngoài ý muốn.
+Do not expect `@Valid` placed next to a `Pageable` parameter to automatically enforce all business rules. When the API defines `page` and `size` as single-valued, also decide how to handle requests like `page=1&page=2`; do not let intermediaries and the backend pick different values unintentionally.
 
-## 7. Tên thuộc tính sort là một phần của hợp đồng
+## 7. Sort Property Names Are Part of the Contract
 
-### 7.1. Không đồng nhất tên thuộc tính với tên cột hoặc tên JSON
+### 7.1. Do Not Equate Property Names with Column Names or JSON Names
 
-Giả sử domain có property `createdAt`, database có cột `created_at`, còn DTO dùng trường `createdTime`. Resolver không tự biết ba tên này tương đương.
+Suppose the domain has property `createdAt`, the database has column `created_at`, and the DTO uses field `createdTime`. The resolver does not automatically know these three names are equivalent.
 
-Khi truyền sort xuống repository, cần dùng tên hoặc đường dẫn mà loại truy vấn và store đó hỗ trợ. Đổi tên trường JSON không tự đổi ngôn ngữ sort của repository. Nếu muốn công khai một tên khác, ứng dụng phải ánh xạ và kiểm tra trước khi thực thi.
+When passing sort down to a repository, use the name or path supported by that query type and store. Renaming a JSON field does not automatically change the repository's sort language. If you want to expose a different name publicly, the application must map and validate it before execution.
 
-Projection cũng không bảo đảm mọi field hiển thị đều có thể dùng làm khóa sort. Một giá trị tính toán trên DTO có thể không tương ứng với một thuộc tính truy vấn được.
+Projections also do not guarantee every displayed field can be used as a sort key. A computed value on a DTO may not correspond to a queryable property.
 
-### 7.2. Kiểm tra thuộc tính được phép và thêm khóa phân định
+### 7.2. Validating Allowed Properties and Adding a Tie-Breaker Key
 
-Chính sách ví dụ cho domain có `id` và `customerName`:
+Example policy for a domain with `id` and `customerName`:
 
 ```java
 import java.util.Set;
@@ -335,7 +335,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-// Có thể đặt trong lớp chính sách truy vấn của ứng dụng.
+// Can be placed in the application's query policy class.
 static Pageable checkedPageable(Pageable input) {
     Set<String> allowed = Set.of("id", "customerName");
 
@@ -360,36 +360,36 @@ static Pageable checkedPageable(Pageable input) {
 }
 ```
 
-Hàm này giả định nhận `Pageable` có phân trang từ cấu hình trong bài; nếu ứng dụng cho phép `unpaged`, cần xử lý nhánh đó trước khi đọc số trang và kích thước. Thay lời gọi service bằng `queries.find(checkedPageable(pageable))` để áp dụng chính sách cho controller minh họa.
+This function assumes it receives a paged `Pageable` from the configuration in this lesson; if the application allows `unpaged`, handle that branch before reading page number and size. Replace the service call with `queries.find(checkedPageable(pageable))` to apply the policy to the illustrative controller.
 
-Đây là kiểm tra tên thuộc tính và bổ sung thứ tự, chưa phải toàn bộ chính sách truy vấn. Ứng dụng còn cần xác định có cho phép `ignorecase`, đường dẫn lồng nhau hay những tổ hợp sort tốn kém không. Các phương thức ghép thứ tự và tra cứu order được mô tả trong [Sort API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.html).
+This only validates property names and appends ordering; it is not the entire query policy. The application also needs to decide whether to allow `ignorecase`, nested paths, or expensive sort combinations. Methods for combining orders and looking up orders are described in the [Sort API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Sort.html).
 
-Với nhiều bản ghi có cùng `customerName`, khóa `id` duy nhất giúp phân định thứ tự. Tuy nhiên, thứ tự xác định không tạo ra một snapshot dữ liệu giữa nhiều request. Nếu bản ghi được thêm hoặc cập nhật trong lúc người dùng chuyển trang, phân trang offset vẫn có thể gặp dữ liệu dịch chuyển.
+When multiple records share the same `customerName`, the unique `id` key helps break ordering ties. However, deterministic ordering does not create a data snapshot across multiple requests. If records are inserted or updated while a user pages through results, offset pagination can still experience shifting data.
 
-Không nối trực tiếp giá trị sort chưa kiểm tra vào SQL hoặc một ngôn ngữ truy vấn tự xây dựng. Tham số sort không cấp quyền truy cập vào mọi thuộc tính domain, và khả năng parse thành `Sort` không chứng minh truy vấn hợp lệ.
+Do not concatenate unvalidated sort values directly into SQL or a custom-built query language. The sort parameter does not grant access to every domain property, and being parseable into `Sort` does not prove the query is valid.
 
-## 8. Tham số phân trang không phải điều kiện lọc hay cấu hình tính năng
+## 8. Pagination Parameters Are Not Filter Conditions or Feature Configuration
 
-Với request:
+With the request:
 
 ```http
 GET /orders?status=PAID&page=0&size=20&sort=id,asc
 ```
 
-`Pageable` chỉ mang thông tin phân trang và sắp xếp. Để lọc đơn hàng đã thanh toán, controller hoặc service phải tiếp nhận `status` và đưa nó vào derived query, Query by Example hoặc cơ chế truy vấn được store hỗ trợ.
+`Pageable` only carries pagination and sorting information. To filter paid orders, the controller or service must accept `status` and pass it into a derived query, Query by Example, or a query mechanism supported by the store.
 
-Tương tự:
+Similarly:
 
-- Điều kiện tenant và quyền truy cập phải được áp dụng khi truy vấn dữ liệu.
-- Chọn projection phải được endpoint và repository hỗ trợ rõ ràng.
-- Đọc một trường auditing như ngày tạo để sắp xếp đòi hỏi trường đó tồn tại và truy vấn được; `sort=createdAt` không tự bật auditing.
-- Không bỏ qua lỗi sort rồi trả dữ liệu không sắp xếp như thể yêu cầu đã được đáp ứng.
+- Tenant conditions and access permissions must be enforced when querying data.
+- Selecting a projection must be explicitly supported by the endpoint and repository.
+- Reading an auditing field such as creation date for sorting requires that the field exists and is queryable; `sort=createdAt` does not automatically enable auditing.
+- Do not ignore sort errors and return unsorted data as though the request were fulfilled.
 
-Tổng số phần tử trong metadata phải tương ứng với cùng phạm vi lọc và quyền truy cập của danh sách trả về. Một count trên toàn bộ bảng trong khi nội dung chỉ lấy tenant hiện tại sẽ tạo hợp đồng sai và có thể tiết lộ thông tin ngoài phạm vi.
+The total element count in metadata must match the same filter scope and access permissions as the returned list. Counting the whole table while content only fetches the current tenant produces a broken contract and can leak out-of-scope information.
 
-## 9. Hai tập phân trang trong cùng một request
+## 9. Two Pagination Sets in the Same Request
 
-Một trang dashboard có thể hiển thị danh sách đơn hàng và khách hàng độc lập. Khi có nhiều tham số `Pageable`, dùng qualifier để phân biệt:
+A dashboard page can display independent lists of orders and customers. When there are multiple `Pageable` parameters, use qualifiers to distinguish them:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -398,39 +398,39 @@ import org.springframework.data.domain.Pageable;
 void loadDashboard(
         @Qualifier("orders") Pageable orders,
         @Qualifier("customers") Pageable customers) {
-    // Mỗi đối tượng được chuyển đến truy vấn tương ứng.
+    // Each object is passed to its corresponding query.
 }
 ```
 
-Đây là chữ ký minh họa cho một handler; cần thêm mapping và kiểu trả về thích hợp trong ứng dụng thực tế.
+This is an illustrative handler signature; add appropriate mappings and return type in a real application.
 
-Với quy ước qualifier mặc định, client có thể gửi:
+With the default qualifier convention, the client can send:
 
 ```http
 GET /dashboard?orders_page=0&orders_size=10&orders_sort=id,desc&customers_page=1&customers_size=5
 ```
 
-Tiền tố qualifier phải được frontend, tài liệu API và backend thống nhất. Chỉ đổi tên biến Java từ `orders` thành tên khác không thay thế cho annotation phân biệt hai đối tượng. Nếu đổi dấu phân cách hay tên tham số ở cấu hình, các ví dụ URL cũng phải theo cấu hình đó.
+Qualifier prefixes must be agreed upon by the frontend, API documentation, and backend. Merely renaming the Java variable from `orders` to something else does not replace the annotation distinguishing the two objects. If you change the delimiter or parameter names in configuration, the URL examples must follow that configuration as well.
 
-## 10. Các tình huống cần xác nhận trong ứng dụng
+## 10. Scenarios to Verify in the Application
 
-Một hợp đồng HTTP có thể được mô tả bằng những trường hợp sau:
+An HTTP contract can be described using the following cases:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Không truyền query parameter | Trang, size và sort mặc định của endpoint |
-| `page=0&size=5` | Trang đầu với giới hạn 5 |
-| `page=1&size=5` | Trang tiếp theo theo quy ước bắt đầu từ 0 |
-| Hai tham số sort | Giữ đủ khóa và đúng thứ tự ưu tiên |
-| Không truyền hướng sort | Áp dụng quy ước hướng mặc định |
-| Size vượt mức | Chuẩn hóa hoặc trả lỗi đúng hợp đồng đã công bố |
-| Property sort không được phép | Từ chối có kiểm soát trước khi gọi query |
-| Nhiều bản ghi có cùng giá trị ở khóa sort đầu tiên | Có khóa phụ duy nhất để phân định |
-| Không có bản ghi phù hợp | Danh sách rỗng và metadata nhất quán |
-| Thay đổi dữ liệu giữa hai request | Nhận biết giới hạn nhất quán của offset |
-| Store không hỗ trợ yêu cầu | Thể hiện giới hạn thay vì hứa cùng hành vi ở mọi store |
+| No query parameters passed | Endpoint's default page, size, and sort |
+| `page=0&size=5` | First page with a limit of 5 |
+| `page=1&size=5` | Next page under the 0-based convention |
+| Two `sort` parameters | Preserves all keys and the right precedence order |
+| No sort direction passed | Applies default direction convention |
+| Size exceeds limit | Normalizes or returns an error per the published contract |
+| Disallowed sort property | Controlled rejection before calling query |
+| Multiple records sharing the first sort key value | Unique secondary key breaks ties |
+| No matching records | Empty list and consistent metadata |
+| Data changes between two requests | Recognizes consistency limits of offset pagination |
+| Store does not support request | Exposes limitation rather than promising identical behavior across all stores |
 
-Có thể thử trực tiếp cách truyền nhiều sort:
+You can test passing multiple sort parameters directly:
 
 ```bash
 curl --get "http://localhost:8080/orders" \
@@ -440,4 +440,4 @@ curl --get "http://localhost:8080/orders" \
   --data-urlencode "sort=id,asc"
 ```
 
-Khi hoàn thiện một endpoint, hãy công bố rõ điểm bắt đầu của page, size mặc định và tối đa, danh sách sort được phép, thứ tự mặc định, cách xử lý đầu vào sai và ý nghĩa metadata. Những quyết định này giúp client sử dụng abstraction phân trang của Spring Data mà vẫn tôn trọng giới hạn của repository và kho dữ liệu thực tế.
+When finalizing an endpoint, clearly publish where page numbering starts, default and maximum sizes, allowed sort list, default order, how invalid inputs are handled, and metadata semantics. These decisions help clients use Spring Data's pagination abstraction while respecting the limits of actual repositories and data stores.

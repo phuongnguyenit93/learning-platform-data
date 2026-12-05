@@ -1,63 +1,63 @@
-# Mở rộng nhận diện tệp thay đổi qua PropertyPathNotificationExtractor
+# Extending Changed File Detection via PropertyPathNotificationExtractor
 
-Khi Config Server nhận webhook từ Git provider, payload thường chứa nhiều thông tin: repository, commit, branch, người đẩy và danh sách file được thêm, sửa hoặc xóa. Các provider không dùng chung một định dạng. Spring Cloud Config cung cấp **PropertyPathNotificationExtractor** như một extension point để chuyển headers và payload của webhook thành danh sách đường dẫn file đã thay đổi.
+When Config Server receives a webhook from a Git provider, the payload typically contains a wealth of information: repository, commit, branch, pusher, and lists of added, modified, or deleted files. Providers do not share a single format. Spring Cloud Config provides **PropertyPathNotificationExtractor** as an extension point to convert webhook headers and payloads into a list of changed file paths.
 
-Extractor tùy chỉnh hữu ích khi webhook đến từ CI/CD nội bộ, một Git provider chưa có extractor tích hợp hoặc một hệ thống quản lý cấu hình có payload riêng. Nó chuẩn hóa đầu vào trước khi Config Server xác định ứng dụng cần refresh. Extractor trả về **file paths**, không trực tiếp trả về danh sách application; bước suy ra destination vẫn do endpoint monitor thực hiện theo quy tắc của Spring Cloud Config.
+A custom extractor is useful when webhooks come from an internal CI/CD system, a Git provider without a built-in extractor, or a configuration management system with a proprietary payload. It normalizes input before Config Server determines which applications need refreshing. The extractor returns **file paths**, not an application list directly; inferring destinations is still performed by the monitor endpoint according to Spring Cloud Config's rules.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vai trò của PropertyPathNotificationExtractor trong luồng webhook.
-- Hiểu hợp đồng giữa headers, payload và PropertyPathNotification.
-- Viết extractor cho payload CI/CD hoặc Git provider tùy chỉnh.
-- Đăng ký extractor như một Spring bean và điều khiển thứ tự ưu tiên.
-- Phân biệt trả về null với trả về một notification rỗng.
-- Chuẩn hóa, lọc, khử trùng lặp và giới hạn danh sách file path.
-- Xử lý file được thêm, sửa, xóa và đổi tên.
-- Kiểm thử extractor độc lập và kiểm thử tích hợp qua /monitor.
-- Nhận biết giới hạn của việc suy ra application từ tên file.
+- Describe the role of `PropertyPathNotificationExtractor` in the webhook flow.
+- Understand the contract between headers, payload, and `PropertyPathNotification`.
+- Write an extractor for custom CI/CD or Git provider payloads.
+- Register an extractor as a Spring bean and control priority ordering.
+- Distinguish returning `null` from returning an empty notification.
+- Normalize, filter, deduplicate, and bound the list of file paths.
+- Handle added, modified, removed, and renamed files.
+- Unit-test an extractor in isolation and integration-test it via `/monitor`.
+- Recognize the limitations of inferring application names from filenames.
 
-## 1. Vị trí của extractor trong luồng refresh
+## 1. Where the Extractor Sits in the Refresh Flow
 
-Với Git webhook và Spring Cloud Bus, luồng tổng quát như sau:
+With Git webhooks and Spring Cloud Bus, the overall flow is as follows:
 
 ```mermaid
 flowchart TD
-    A[Commit cấu hình vào Git] --> B[Git provider hoặc CI gửi webhook]
-    B --> C[Config Server nhận POST /monitor]
+    A[Commit configuration to Git] --> B[Git provider or CI sends webhook]
+    B --> C[Config Server receives POST /monitor]
     C --> D[PropertyPathNotificationExtractor]
-    D --> E[PropertyPathNotification chứa các file path]
-    E --> F[PropertyPathEndpoint suy ra application destination]
+    D --> E[PropertyPathNotification containing file paths]
+    E --> F[PropertyPathEndpoint infers application destination]
     F --> G[RefreshRemoteApplicationEvent]
     G --> H[Spring Cloud Bus broker]
-    H --> I[Config Client phù hợp]
-    I --> J[Tải lại Environment và refresh bean]
+    H --> I[Matching Config Client]
+    I --> J[Reload Environment and refresh beans]
 ```
 
-Mỗi thành phần có một trách nhiệm:
+Each component has a specific responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Git provider/CI | Gửi thông báo về repository và các file thay đổi. |
-| /monitor | Nhận HTTP request, headers và body. |
-| PropertyPathNotificationExtractor | Đọc định dạng webhook cụ thể và trích xuất file paths. |
-| PropertyPathNotification | Đóng gói danh sách path đã trích xuất. |
-| PropertyPathEndpoint | Chuyển file paths thành destination service/application và phát refresh event. |
-| Spring Cloud Bus | Phân phối event đến các Config Client tham gia Bus. |
-| Config Client | Tải lại cấu hình từ Config Server và áp dụng theo lifecycle của ứng dụng. |
+| Git provider/CI | Sends notification about the repository and changed files. |
+| /monitor | Receives the HTTP request, headers, and body. |
+| PropertyPathNotificationExtractor | Reads a specific webhook format and extracts file paths. |
+| PropertyPathNotification | Wraps the list of extracted paths. |
+| PropertyPathEndpoint | Converts file paths into destination services/applications and publishes refresh events. |
+| Spring Cloud Bus | Distributes events to participating Config Clients on the Bus. |
+| Config Client | Reloads configuration from Config Server and applies it according to the application lifecycle. |
 
-Extractor không tải Git repository, không đọc nội dung file và không trực tiếp refresh bean. Nó chỉ chuẩn hóa thông tin thay đổi thành danh sách path để bước tiếp theo xử lý.
+The extractor does not clone the Git repository, read file contents, or directly refresh beans. It only normalizes change information into a list of paths for the next step to process.
 
-## 2. Hợp đồng của PropertyPathNotificationExtractor
+## 2. The PropertyPathNotificationExtractor Contract
 
-Trong API hiện hành, interface nằm trong package:
+In the current API, the interface resides in package:
 
 ```java
 org.springframework.cloud.config.monitor
 ```
 
-Phần cốt lõi của interface có dạng:
+The core of the interface looks like this:
 
 ```java
 public interface PropertyPathNotificationExtractor {
@@ -74,12 +74,12 @@ public interface PropertyPathNotificationExtractor {
 }
 ```
 
-Hai đầu vào có ý nghĩa:
+The two inputs represent:
 
-- `headers`: các HTTP headers của webhook, chẳng hạn event type, delivery ID hoặc chữ ký.
-- `payload`: request body đã được deserialize thành map, thường từ JSON.
+- `headers`: HTTP headers of the webhook, such as event type, delivery ID, or signature.
+- `payload`: request body deserialized into a map, typically from JSON.
 
-Kết quả là `PropertyPathNotification`, một đối tượng chứa mảng đường dẫn:
+The result is `PropertyPathNotification`, an object wrapping an array of paths:
 
 ```java
 public class PropertyPathNotification {
@@ -96,26 +96,26 @@ public class PropertyPathNotification {
 }
 ```
 
-Một extractor có thể trả về nhiều path trong cùng một request. Ví dụ một push thay đổi ba file có thể tạo notification gồm ba đường dẫn. Config Server sau đó suy ra các application destination từ từng path và loại bỏ destination trùng lặp trong quá trình xử lý.
+One extractor can return multiple paths in a single request. For example, a push modifying three files can produce a notification containing three paths. Config Server then infers application destinations from each path and deduplicates destinations during processing.
 
-Chữ ký phương thức có thể khác giữa các release train cũ và mới. Khi triển khai, hãy dùng interface từ đúng phiên bản dependency `spring-cloud-config-monitor` mà Config Server đang chạy; không sao chép chữ ký từ một ví dụ thuộc release train khác.
+Method signatures may differ between older and newer release trains. When implementing, use the interface from the exact version of the `spring-cloud-config-monitor` dependency that Config Server is running; do not copy signatures from an example belonging to a different release train.
 
-## 3. Extractor mặc định và CompositePropertyPathNotificationExtractor
+## 3. Default Extractors and CompositePropertyPathNotificationExtractor
 
-Spring Cloud Config đã có extractor cho các webhook provider phổ biến như GitHub, GitLab, Gitea, Gitee, Gogs và Bitbucket. Khi nhận webhook, hệ thống dùng một composite extractor để thử các strategy theo thứ tự.
+Spring Cloud Config ships extractors for popular webhook providers such as GitHub, GitLab, Gitea, Gitee, Gogs, and Bitbucket. When a webhook arrives, the system uses a composite extractor to try strategies in order.
 
-Cơ chế hoạt động:
+How it works:
 
-1. Composite giữ danh sách các bean `PropertyPathNotificationExtractor`.
-2. Các extractor được sắp xếp theo thứ tự Spring `@Order`.
-3. Composite gọi từng extractor với cùng headers và payload.
-4. Extractor trả về `null` nếu không nhận diện hoặc không xử lý request.
-5. Kết quả khác `null` đầu tiên được chọn và quá trình thử dừng lại.
-6. Nếu không extractor nào xử lý, notification không được tạo.
+1. The composite holds a list of `PropertyPathNotificationExtractor` beans.
+2. Extractors are ordered according to Spring `@Order`.
+3. The composite calls each extractor with the same headers and payload.
+4. An extractor returns `null` if it does not recognize or handle the request.
+5. The first non-`null` result is selected and evaluation stops.
+6. If no extractor handles it, no notification is created.
 
-Composite còn có extractor đơn giản cho payload chứa field `path`. Field này có thể là một chuỗi hoặc collection chuỗi, phù hợp với webhook nội bộ tối giản.
+The composite also includes a simple extractor for payloads containing a `path` field. This field can be a string or a collection of strings, suited for minimal internal webhooks.
 
-Ví dụ payload đơn giản:
+Simple payload example:
 
 ```json
 {
@@ -126,26 +126,26 @@ Ví dụ payload đơn giản:
 }
 ```
 
-Một extractor tùy chỉnh nên tuân theo hợp đồng `null` nói trên. Nếu request không thuộc định dạng của mình, trả `null` để extractor khác có cơ hội xử lý. Không trả một notification rỗng cho mọi request không nhận diện được, vì kết quả khác `null` có thể khiến composite dừng trước khi đến extractor mặc định.
+A custom extractor should obey the `null` contract described above. If the request does not match its format, return `null` so other extractors get a chance to process it. Do not return an empty notification for every unrecognized request, because a non-`null` result stops the composite before reaching the default extractors.
 
-## 4. Khi nào nên viết extractor riêng?
+## 4. When Should You Write a Custom Extractor?
 
-Nên mở rộng khi payload hiện tại không thể được xử lý đúng bởi extractor tích hợp hoặc extractor đơn giản. Các tình huống điển hình:
+You should extend when existing payloads cannot be handled properly by built-in extractors or the simple extractor. Typical scenarios:
 
-| Tình huống | Ví dụ payload | Lý do cần extractor riêng |
+| Scenario | Payload Example | Reason a Custom Extractor Is Needed |
 |---|---|---|
-| CI/CD nội bộ | `changes[].path` | Pipeline tự phát webhook sau khi publish cấu hình. |
-| Git provider tùy chỉnh | `commits[].files[].filename` | Tên trường khác với schema provider đã hỗ trợ. |
-| Hệ thống quản lý cấu hình | `artifacts[].relativePath` | File được lưu trong một kho cấu hình riêng. |
-| Nhiều repository trong một payload | `repositories[].changes[]` | Cần hợp nhất path từ nhiều repository hoặc project. |
-| Thay đổi theo batch | `changedFiles` là mảng | Cần khử trùng lặp và giới hạn số lượng path. |
-| Payload chứa cả metadata và file | `release.files[]` | Cần chỉ chọn file cấu hình, bỏ log, tài liệu và artifact khác. |
+| Internal CI/CD | `changes[].path` | Pipeline emits custom webhooks after publishing configuration. |
+| Custom Git provider | `commits[].files[].filename` | Field names differ from supported provider schemas. |
+| Configuration management system | `artifacts[].relativePath` | Files are stored in a proprietary configuration store. |
+| Multiple repositories in one payload | `repositories[].changes[]` | Need to aggregate paths from multiple repositories or projects. |
+| Batch changes | `changedFiles` as an array | Need to deduplicate and bound the number of paths. |
+| Payload mixing metadata and files | `release.files[]` | Need to select only configuration files and skip logs, docs, and other artifacts. |
 
-Không nên viết extractor riêng chỉ để đổi tên một header nếu extractor mặc định đã xử lý được payload. Mỗi strategy bổ sung làm tăng số nhánh cần kiểm thử và bảo trì.
+Do not write a custom extractor solely to rename a header if a default extractor already handles the payload. Each additional strategy increases the branches that must be tested and maintained.
 
-## 5. Ví dụ payload của CI/CD nội bộ
+## 5. Internal CI/CD Payload Example
 
-Giả sử pipeline gửi webhook đến Config Server với header `X-Config-Event: config.push` và body:
+Suppose a pipeline sends a webhook to Config Server with header `X-Config-Event: config.push` and body:
 
 ```json
 {
@@ -168,21 +168,21 @@ Giả sử pipeline gửi webhook đến Config Server với header `X-Config-Ev
 }
 ```
 
-Extractor cần:
+The extractor needs to:
 
-- Chỉ nhận event có header `X-Config-Event` đúng định dạng.
-- Đọc mảng `changes`.
-- Lấy trường `path` của mỗi phần tử hợp lệ.
-- Chuẩn hóa dấu phân cách đường dẫn.
-- Chỉ giữ các file cấu hình nằm trong phạm vi cho phép.
-- Khử trùng lặp.
-- Trả về một `PropertyPathNotification`.
+- Accept only events with the properly formatted `X-Config-Event` header.
+- Read the `changes` array.
+- Extract the `path` field of each valid item.
+- Normalize path separators.
+- Keep only configuration files within the allowed scope.
+- Deduplicate paths.
+- Return a `PropertyPathNotification`.
 
-Kết quả mong đợi là hai path cấu hình; file Markdown trong `docs/` bị bỏ qua.
+The expected result is two configuration paths; the Markdown file under `docs/` is ignored.
 
-## 6. Viết extractor tùy chỉnh
+## 6. Writing a Custom Extractor
 
-Ví dụ sau dùng Java và API hiện hành nhận `HttpHeaders` cùng `Map<String, Object>`. Class được đăng ký như một Spring bean bằng `@Component`.
+The following example uses Java and the current API accepting `HttpHeaders` and `Map<String, Object>`. The class is registered as a Spring bean via `@Component`.
 
 ```java
 package com.example.configserver.monitor;
@@ -280,25 +280,25 @@ public class InternalCiNotificationExtractor
 }
 ```
 
-Ví dụ minh họa các quyết định quan trọng:
+The example illustrates several key decisions:
 
-- Header khác `config.push`: trả `null`, cho extractor khác xử lý.
-- Header đúng nhưng body không có collection `changes`: payload sai schema và bị từ chối bằng exception để lớp HTTP có thể chuyển thành phản hồi lỗi.
-- Path tuyệt đối hoặc có segment `.`/`..`: loại bỏ.
-- File không phải YAML, YML hoặc Properties: loại bỏ.
-- `LinkedHashSet` giữ thứ tự xuất hiện và loại path trùng.
-- Giới hạn số path giúp tránh một webhook tạo lượng refresh không kiểm soát.
-- Khi có path hợp lệ, tạo `PropertyPathNotification` bằng mảng chuỗi; event hợp lệ nhưng không có file cấu hình phù hợp trả notification rỗng để composite không chuyển sang extractor khác.
+- Header other than `config.push`: returns `null`, letting another extractor handle it.
+- Matching header but body lacks a `changes` collection: malformed schema payload is rejected with an exception so the HTTP layer can translate it into an error response.
+- Absolute paths or paths with `.`/`..` segments: rejected.
+- Files that are not YAML, YML, or Properties: rejected.
+- `LinkedHashSet` preserves encounter order and removes duplicate paths.
+- Capping the path count prevents a single webhook from triggering uncontrolled refreshes.
+- When valid paths exist, constructs `PropertyPathNotification` with a string array; a valid event with no matching configuration files returns an empty notification so the composite does not fall through to another extractor.
 
-Trong production, chính sách xử lý payload sai định dạng cần được thống nhất. Có thể từ chối request ở lớp controller/security hoặc chuyển exception thành HTTP 400 qua exception handler phù hợp. Không nên âm thầm coi một webhook đã xác thực nhưng sai schema là một lần cập nhật thành công.
+In production, the policy for handling malformed payloads must be consistent. You can reject requests at the controller/security layer or translate exceptions into HTTP 400 via an appropriate exception handler. Never silently treat an authenticated webhook with a broken schema as a successful update.
 
-## 7. Đăng ký bean và điều khiển thứ tự ưu tiên
+## 7. Registering Beans and Controlling Priority Ordering
 
-Auto-configuration của Config Monitor thu thập các bean có kiểu `PropertyPathNotificationExtractor` và đưa vào composite. Vì vậy, có thể đăng ký class bằng `@Component` hoặc khai báo bean trong `@Configuration`.
+Config Monitor's auto-configuration collects beans of type `PropertyPathNotificationExtractor` and registers them into the composite. Therefore, you can register the class via `@Component` or declare a bean inside `@Configuration`.
 
-Chọn một cách đăng ký cho mỗi extractor. Nếu vừa giữ `@Component` trên class vừa khai báo thêm một `@Bean` tạo instance của class đó, composite có thể nhận cùng logic hai lần và gây khó hiểu khi kiểm tra thứ tự.
+Choose one registration approach per extractor. Keeping `@Component` on the class while also declaring a `@Bean` creating an instance of that class can cause the composite to receive the same logic twice and create confusion when inspecting ordering.
 
-Ví dụ khai báo bean:
+Bean declaration example:
 
 ```java
 @Configuration
@@ -312,49 +312,49 @@ public class MonitorExtractorConfiguration {
 }
 ```
 
-Thứ tự `@Order` quan trọng khi nhiều extractor có thể nhận cùng một payload. Composite gọi extractor có độ ưu tiên cao hơn trước và dừng khi nhận được kết quả khác `null`.
+`@Order` priority matters when multiple extractors might accept the same payload. The composite calls higher-priority extractors first and stops upon receiving a non-`null` result.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Dùng order cao cho extractor chuyên biệt của tổ chức nếu nó cần được thử trước extractor mặc định.
-- Chỉ nhận event type mà extractor thực sự hỗ trợ.
-- Trả `null` cho các event không thuộc phạm vi.
-- Không khai báo nhiều bean cùng xử lý một payload theo cách không xác định.
-- Kiểm tra component scan để chắc chắn Config Server thực sự phát hiện bean.
-- Kiểm thử thứ tự bằng một test composite thay vì chỉ test class extractor riêng.
+- Assign high order to an organization-specific extractor if it needs to be evaluated before default extractors.
+- Accept only event types that the extractor genuinely supports.
+- Return `null` for out-of-scope events.
+- Do not declare multiple beans handling the same payload in a nondeterministic manner.
+- Verify component scanning so Config Server actually discovers the bean.
+- Test ordering with a composite test rather than testing only the extractor class in isolation.
 
-Không cần thay thế `PropertyPathEndpoint` chỉ để đọc một schema webhook mới. Extension point này được thiết kế để bổ sung parser mà vẫn giữ luồng monitor và event routing mặc định.
+You do not need to replace `PropertyPathEndpoint` just to parse a new webhook schema. This extension point is designed to add parsers while preserving the default monitor and event routing pipeline.
 
-## 8. Phân biệt null, notification rỗng và danh sách path
+## 8. Distinguishing null, Empty Notification, and Path Lists
 
-Ba kết quả sau có ý nghĩa khác nhau:
+These three outcomes carry distinct meanings:
 
-| Kết quả extractor | Ý nghĩa | Composite xử lý |
+| Extractor Result | Meaning | Composite Handling |
 |---|---|---|
-| `null` | Extractor không nhận diện hoặc không xử lý request | Tiếp tục thử extractor kế tiếp. |
-| `new PropertyPathNotification()` | Extractor nhận request nhưng không có path để xử lý | Đây là kết quả khác `null`; composite dừng. |
-| Notification có path | Extractor nhận request và tìm được file đã thay đổi | Composite dừng và endpoint xử lý các path đó. |
+| `null` | Extractor does not recognize or handle the request | Continues trying the next extractor. |
+| `new PropertyPathNotification()` | Extractor accepted the request but has no paths to process | This is a non-`null` result; composite stops. |
+| Notification with paths | Extractor accepted the request and found changed files | Composite stops and the endpoint processes those paths. |
 
-Nếu request không thuộc provider của bạn, luôn trả `null`. Nếu request thuộc provider của bạn nhưng không có file cấu hình cần refresh, có thể trả notification rỗng để đánh dấu đã xử lý; tuy nhiên, chỉ làm vậy khi đã xác định rõ semantics của phiên bản đang dùng.
+If a request does not belong to your provider, always return `null`. If the request belongs to your provider but has no configuration files needing refresh, you can return an empty notification to mark it handled; however, do so only after confirming the exact semantics of the version in use.
 
-Không trả `null` cho một payload hợp lệ chỉ vì file không thuộc phạm vi cấu hình nếu một extractor khác có thể diễn giải cùng payload theo cách không mong muốn. Trong trường hợp đó, cân nhắc trả notification rỗng sau khi xác nhận request thuộc provider của mình.
+Do not return `null` for a valid payload simply because files fall outside configuration scope if another extractor might misinterpret that same payload. In that situation, consider returning an empty notification after verifying the request belongs to your provider.
 
-## 9. Chuẩn hóa và bảo vệ file path
+## 9. Normalizing and Protecting File Paths
 
-Webhook là đầu vào bên ngoài. Không nên đưa mọi chuỗi trong payload trực tiếp vào `PropertyPathNotification`.
+Webhooks are external inputs. Never feed arbitrary strings from a payload directly into `PropertyPathNotification`.
 
-Một path an toàn cần có các đặc điểm:
+A safe path should have these properties:
 
-- Là đường dẫn tương đối với repository.
-- Không bắt đầu bằng `/` hoặc ký tự ổ đĩa Windows.
-- Không chứa segment `.` hoặc `..`.
-- Dùng một quy ước dấu phân cách `/`.
-- Không chứa query string, URL scheme hoặc thông tin credential.
-- Nằm trong các thư mục cấu hình được cho phép.
-- Có phần mở rộng mà Config Server thực sự sử dụng.
-- Có độ dài và số lượng path trong giới hạn.
+- Relative to the repository.
+- Does not start with `/` or a Windows drive letter.
+- Contains no `.` or `..` segments.
+- Uses a uniform `/` separator convention.
+- Contains no query strings, URL schemes, or credential info.
+- Resides within permitted configuration directories.
+- Has an extension that Config Server actually consumes.
+- Within length and path-count bounds.
 
-Ví dụ allowlist theo thư mục:
+Directory allowlist example:
 
 ```java
 private boolean isAllowedConfigPath(String path) {
@@ -369,22 +369,22 @@ private boolean isAllowedConfigPath(String path) {
 }
 ```
 
-Allowlist này chỉ là ví dụ. Thay bằng cấu trúc repository thực tế của tổ chức. Không dùng regex quá rộng như `.*` nếu repository chứa tài liệu, script hoặc artifact không liên quan đến cấu hình runtime.
+This allowlist is merely an example. Replace it with your organization's actual repository structure. Avoid overly broad regexes like `.*` if the repository holds documentation, scripts, or artifacts unrelated to runtime configuration.
 
-Việc lọc path trong extractor giúp hạn chế refresh không cần thiết. Nó không thay thế kiểm tra chữ ký webhook, xác thực caller hoặc giới hạn mạng cho `/monitor`.
+Filtering paths inside the extractor helps curb unnecessary refreshes. It does not replace webhook signature verification, caller authentication, or network restrictions on `/monitor`.
 
-## 10. Xử lý added, modified, removed và renamed
+## 10. Handling Added, Modified, Removed, and Renamed
 
-Một commit có thể chứa nhiều loại thay đổi. Extractor nên hợp nhất các path theo semantics của provider.
+A single commit can contain multiple change types. The extractor should aggregate paths according to provider semantics.
 
-| Loại thay đổi | Path cần đưa vào notification | Lý do |
+| Change Type | Path to Include in Notification | Reason |
 |---|---|---|
-| Added | Path mới | Ứng dụng có thể bắt đầu nhận cấu hình từ file mới. |
-| Modified | Path hiện tại | Ứng dụng cần tải lại giá trị đã thay đổi. |
-| Removed | Path đã bị xóa | Ứng dụng cần tải lại Environment để loại bỏ nguồn cũ hoặc dùng nguồn ưu tiên thấp hơn. |
-| Renamed | Cả path cũ và path mới nếu payload cung cấp | Ứng dụng gắn với file cũ có thể cần refresh, ứng dụng gắn với file mới cũng có thể bị ảnh hưởng. |
+| Added | New path | Applications can start receiving configuration from the new file. |
+| Modified | Existing path | Applications need to reload modified values. |
+| Removed | Deleted path | Applications must reload Environment to drop the old source or fall back to lower-priority sources. |
+| Renamed | Both old path and new path if provided by payload | Applications tied to the old file may need refreshing, and applications tied to the new file may also be affected. |
 
-Ví dụ payload có trường `oldPath` và `newPath`:
+Payload example with `oldPath` and `newPath` fields:
 
 ```json
 {
@@ -398,42 +398,42 @@ Ví dụ payload có trường `oldPath` và `newPath`:
 }
 ```
 
-Extractor nên đưa cả hai path vào tập kết quả nếu quy ước tên file của hệ thống dùng chúng để xác định application/profile. Nếu chỉ giữ path mới, ứng dụng từng nhận cấu hình từ file cũ có thể không được thông báo.
+The extractor should include both paths in the result set if the system's filename conventions use them to determine application/profile. Keeping only the new path can prevent applications previously reading the old file from being notified.
 
-Nếu provider chỉ gửi danh sách path mới mà không gửi path đã xóa/đổi tên, cần lấy thêm dữ liệu diff từ API của provider hoặc điều chỉnh pipeline để gửi đủ thông tin. Không thể suy ra chính xác path cũ chỉ từ path mới.
+If a provider only sends new paths without deleted/renamed paths, fetch full diff data from the provider's API or adjust the pipeline to send complete information. You cannot reliably deduce the old path from the new path alone.
 
-## 11. Từ file path đến application destination
+## 11. From File Path to Application Destination
 
-Đây là ranh giới quan trọng khi thiết kế extractor:
+This is a critical boundary when designing an extractor:
 
-**Extractor trả về path; PropertyPathEndpoint suy ra application destination từ path đó.** Extractor không trả trực tiếp `catalog-service` hay `inventory-service`.
+**The extractor returns paths; `PropertyPathEndpoint` infers application destinations from those paths.** The extractor does not directly return `catalog-service` or `inventory-service`.
 
-Theo quy ước mặc định, file có tên khớp application thường nhắm đến application đó. Ví dụ:
+By default convention, a file whose name matches an application usually targets that application. For example:
 
-| File path | Ý nghĩa định tuyến thường gặp |
+| File Path | Common Routing Meaning |
 |---|---|
-| `catalog-service.yml` | Cấu hình của `catalog-service`. |
-| `inventory-service.properties` | Cấu hình của `inventory-service`. |
-| `application.yml` | Cấu hình dùng chung, có thể tác động đến mọi ứng dụng. |
-| `catalog-service-prod.yml` | Cấu hình profile-specific của Catalog; endpoint suy ra destination theo quy tắc tên file/profile. |
+| `catalog-service.yml` | Configuration for `catalog-service`. |
+| `inventory-service.properties` | Configuration for `inventory-service`. |
+| `application.yml` | Shared configuration, potentially affecting every application. |
+| `catalog-service-prod.yml` | Profile-specific configuration for Catalog; endpoint infers destinations by filename/profile rules. |
 
-Với file profile-specific, endpoint có thể tạo các candidate destination từ các phần tên file được phân tách bằng dấu gạch ngang. Ví dụ `foo-local-dev.yml` có thể tạo nhiều candidate như `foo:local-dev`, `foo-local:dev` và `foo-local-dev`. Cách suy luận này phụ thuộc phiên bản và naming convention.
+For profile-specific files, the endpoint may generate candidate destinations from hyphen-separated filename segments. For example, `foo-local-dev.yml` may generate multiple candidates such as `foo:local-dev`, `foo-local:dev`, and `foo-local-dev`. This inference logic depends on the version and naming conventions.
 
-Vì vậy:
+Therefore:
 
-- Thống nhất cách đặt tên application và profile.
-- Tránh tên có dấu gạch ngang gây mơ hồ nếu không có quy ước rõ.
-- Kiểm tra response của `/monitor` để biết destination thực tế được tạo.
-- Kiểm thử file chung vì `application.yml` có thể kích hoạt refresh diện rộng.
-- Không giả định path nằm trong thư mục `services/catalog/` tự động có nghĩa destination là `catalog-service`.
+- Standardize application and profile naming conventions.
+- Avoid ambiguous hyphenated names without explicit conventions.
+- Inspect `/monitor` responses to see the actual generated destinations.
+- Test shared files carefully since `application.yml` can trigger broad refreshes.
+- Do not assume a path inside `services/catalog/` automatically resolves destination to `catalog-service`.
 
-Nếu repository dùng tên file chung như `services/catalog/application.yml`, extractor vẫn chỉ trả path đó. Logic mặc định có thể xem basename `application.yml` là cấu hình dùng chung. Nếu cần ánh xạ thư mục `services/catalog/` thành riêng application `catalog-service`, chỉ extractor có thể không đủ; cần một cơ chế định tuyến bổ sung hoặc quy ước file mà `PropertyPathEndpoint` hiểu được. Không nên tạo path giả mà không kiểm tra tác động đến cách định tuyến.
+If a repository uses shared filenames like `services/catalog/application.yml`, the extractor still returns only that path. Default logic may treat the basename `application.yml` as shared configuration. If you need to map directory `services/catalog/` exclusively to application `catalog-service`, an extractor alone may not suffice; you may need an additional routing mechanism or file conventions understood by `PropertyPathEndpoint`. Do not fabricate fake paths without verifying their impact on routing.
 
-## 12. Hợp nhất nhiều commit và khử trùng lặp
+## 12. Merging Multiple Commits and Deduplication
 
-Một webhook push có thể chứa nhiều commit. Cùng một file có thể xuất hiện nhiều lần trong các commit liên tiếp. Extractor nên hợp nhất path thành một tập hợp duy nhất trước khi trả notification.
+A push webhook may contain multiple commits. The same file can appear repeatedly across consecutive commits. The extractor should merge paths into a unique set before returning the notification.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -452,7 +452,7 @@ Ví dụ:
 }
 ```
 
-Tập path sau khi hợp nhất:
+Merged path set:
 
 ```text
 catalog-service.yml
@@ -460,18 +460,18 @@ application.yml
 inventory-service.yml
 ```
 
-Dùng `LinkedHashSet` để giữ thứ tự lần xuất hiện đầu tiên và loại trùng. Với payload lớn, đặt giới hạn path và có chiến lược xử lý khi vượt giới hạn:
+Use `LinkedHashSet` to preserve first-seen order and eliminate duplicates. For large payloads, enforce a path limit and define a handling strategy when exceeded:
 
-- Từ chối webhook hoặc yêu cầu pipeline chia batch.
-- Ghi nhận delivery ID và commit SHA để điều tra.
-- Không âm thầm cắt danh sách mà không cảnh báo, vì một số application có thể không được refresh.
-- Nếu thay đổi cấu hình chung, cân nhắc gộp thành một notification có chủ đích thay vì tạo nhiều event trùng lặp.
+- Reject the webhook or require the pipeline to split into batches.
+- Record the delivery ID and commit SHA for investigation.
+- Do not silently truncate the list without warning, as some applications might miss refreshes.
+- When changing shared configuration, consider coalescing into an intentional notification instead of firing duplicate events.
 
-Nếu provider chỉ gửi một phần commit trong payload do giới hạn kích thước, hãy lấy danh sách thay đổi đầy đủ qua API provider hoặc để CI tạo manifest path riêng.
+If a provider sends only partial commits in the payload due to size limits, fetch the complete change list via the provider API or have CI generate a dedicated path manifest.
 
-## 13. Tương tác với ignored-paths và max-paths
+## 13. Interaction with ignored-paths and max-paths
 
-Config Server còn có các thuộc tính monitor để kiểm soát path:
+Config Server also provides monitor properties to govern paths:
 
 ```yaml
 spring:
@@ -485,25 +485,25 @@ spring:
           max-paths: 50
 ```
 
-- `ignored-paths` là danh sách regex dùng để bỏ qua các path không cần refresh.
-- `max-paths` giới hạn số path được xử lý trong một notification; tài liệu hiện hành đặt mặc định là 20.
-- Extractor tùy chỉnh có thể lọc sớm các file không liên quan; monitor vẫn có thể áp dụng bộ lọc và giới hạn chung sau đó.
+- `ignored-paths` is a list of regexes used to skip paths that do not require refreshing.
+- `max-paths` limits how many paths are processed in a single notification; current documentation sets the default to 20.
+- A custom extractor can pre-filter irrelevant files early; monitor can still apply global filters and limits afterward.
 
-Nên chia trách nhiệm:
+Split responsibilities cleanly:
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Extractor | Hiểu schema webhook, chuẩn hóa path và chỉ trả file path hợp lệ. |
-| Monitor properties | Áp dụng chính sách chung như ignored paths và giới hạn số path. |
-| Endpoint routing | Suy ra application destination từ các path được chấp nhận. |
+| Extractor | Understands webhook schema, normalizes paths, and returns only valid file paths. |
+| Monitor properties | Enforces global policies such as ignored paths and path count limits. |
+| Endpoint routing | Infers application destinations from accepted paths. |
 
-Không dùng `ignored-paths` để thay thế parser. Regex bỏ qua không thể khôi phục path bị mất hoặc đọc được một payload tùy chỉnh.
+Do not use `ignored-paths` as a substitute for a parser. Exclusion regexes cannot recover dropped paths or parse a custom payload.
 
-## 14. Kiểm thử extractor độc lập
+## 14. Testing the Extractor in Isolation
 
-Extractor là một strategy nhỏ, nên có thể kiểm thử trực tiếp mà không cần khởi động Config Server hoặc broker.
+An extractor is a small strategy, so it can be tested directly without starting Config Server or a broker.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -559,41 +559,41 @@ class InternalCiNotificationExtractorTests {
 }
 ```
 
-Các test quan trọng khác:
+Other important test cases:
 
-- Payload không có `changes`.
-- `changes` không phải collection.
-- Event type đúng nhưng schema sai phải bị từ chối và được ánh xạ thành HTTP 400 theo exception handler của ứng dụng.
-- Phần tử trong collection không phải map.
-- Path null, rỗng hoặc sai kiểu.
-- Path tuyệt đối, path có `..` hoặc dấu phân cách Windows.
-- Path không thuộc allowlist.
-- Path bị lặp.
-- Payload chứa cả added, modified và removed.
-- Một request có số path vượt giới hạn.
-- Extractor tùy chỉnh không nhận event và phải trả `null`.
+- Payload missing `changes`.
+- `changes` is not a collection.
+- Matching event type with malformed schema must be rejected and mapped to HTTP 400 per the application's exception handler.
+- Collection items that are not maps.
+- Null, empty, or wrong-typed paths.
+- Absolute paths, paths with `..`, or Windows separators.
+- Paths outside the allowlist.
+- Duplicate paths.
+- Payloads containing added, modified, and removed together.
+- A single request exceeding the path limit.
+- Custom extractor ignoring non-matching events and returning `null`.
 
-Không chỉ kiểm tra số lượng path; hãy kiểm tra chính xác nội dung và thứ tự path để tránh refresh nhầm ứng dụng.
+Do not verify only the path count; verify the exact contents and order of paths to avoid refreshing the wrong applications.
 
-## 15. Kiểm thử composite và endpoint monitor
+## 15. Testing Composite and Monitor Endpoint
 
-Unit test chứng minh parser hoạt động, nhưng chưa chứng minh Config Server chọn đúng extractor hoặc tạo đúng destination. Cần thêm kiểm thử tích hợp.
+Unit tests prove the parser works, but do not prove Config Server picks the right extractor or produces the right destinations. Integration tests are needed.
 
-Các trường hợp nên có:
+Cases to cover:
 
-| Bài kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Custom header và payload hợp lệ | Custom extractor được chọn. |
-| Header không thuộc custom provider | Custom extractor trả `null`, extractor khác có thể xử lý. |
-| Payload có `path` theo định dạng đơn giản | Simple extractor mặc định vẫn hoạt động. |
-| Payload provider tích hợp | Extractor mặc định tương ứng vẫn được sử dụng. |
-| Nhiều extractor cùng có thể nhận request | Extractor có `@Order` cao hơn được thử trước. |
-| File application-specific | Response `/monitor` chứa destination của application đó. |
-| File `application.yml` | Destination có thể là wildcard cho tất cả client. |
-| File profile-specific | Destination phản ánh quy tắc application/profile của phiên bản đang dùng. |
-| Path không hợp lệ hoặc không liên quan | Không phát refresh event ngoài dự kiến. |
+| Valid custom header and payload | Custom extractor is selected. |
+| Header not matching custom provider | Custom extractor returns `null`; another extractor can handle it. |
+| Simple `path`-formatted payload | Default simple extractor still works. |
+| Built-in provider payload | Corresponding default extractor is still used. |
+| Multiple extractors could accept the request | Extractor with higher `@Order` is tried first. |
+| Application-specific file | `/monitor` response contains that application's destination. |
+| `application.yml` file | Destination may be a wildcard for all clients. |
+| Profile-specific file | Destination reflects application/profile rules of the version in use. |
+| Invalid or unrelated path | No unintended refresh events are published. |
 
-Có thể gửi request thử đến endpoint monitor trong môi trường test:
+You can send a test request to the monitor endpoint in a test environment:
 
 ```bash
 curl --fail-with-body -X POST \
@@ -607,25 +607,25 @@ curl --fail-with-body -X POST \
   https://config-server-test.internal/monitor
 ```
 
-Kiểm tra response để xem danh sách destination mà endpoint suy ra. Sau đó quan sát event Bus hoặc ACK của client. Không dùng payload giả để gọi endpoint production nếu chưa có quy trình kiểm soát và phê duyệt.
+Inspect the response to see the list of destinations inferred by the endpoint. Then observe Bus events or client ACKs. Do not send synthetic payloads to production endpoints without controlled change management and approval.
 
-## 16. Bảo mật webhook và giới hạn của extractor
+## 16. Webhook Security and Extractor Boundaries
 
-Headers và payload đều là dữ liệu do caller gửi. Việc extractor kiểm tra `X-Config-Event` chỉ giúp phân loại schema; header này không chứng minh request thực sự đến từ Git provider.
+Both headers and payload are caller-supplied data. Having the extractor inspect `X-Config-Event` only classifies the schema; that header does not prove the request genuinely originated from the Git provider.
 
-Cần bảo vệ riêng:
+Protect separately:
 
-- Xác minh chữ ký HMAC hoặc secret token theo cơ chế của provider.
-- Thực hiện xác thực request ở security filter, gateway hoặc lớp webhook validation phù hợp.
-- Giới hạn mạng có thể truy cập `/monitor`.
-- Dùng HTTPS.
-- Áp dụng rate limit và giới hạn kích thước request body.
-- Kiểm tra repository/branch được phép phát thông báo.
-- Allowlist path và giới hạn số lượng file.
-- Không log raw payload, webhook secret hoặc dữ liệu cấu hình.
-- Theo dõi phiên bản Spring Cloud Config và áp dụng bản vá bảo mật được hỗ trợ.
+- Verify HMAC signatures or secret tokens according to provider mechanisms.
+- Authenticate requests in a security filter, gateway, or appropriate webhook validation layer.
+- Restrict network access to `/monitor`.
+- Use HTTPS.
+- Enforce rate limits and request body size limits.
+- Validate permitted repositories/branches allowed to emit notifications.
+- Allowlist paths and bound file counts.
+- Do not log raw payloads, webhook secrets, or configuration data.
+- Track Spring Cloud Config releases and apply supported security patches.
 
-Với provider tích hợp sẵn, Config Monitor có webhook secret validation riêng. Ví dụ GitHub:
+For built-in providers, Config Monitor provides dedicated webhook secret validation. For example, GitHub:
 
 ```yaml
 spring:
@@ -637,86 +637,85 @@ spring:
             webhook-secret: ${CONFIG_GITHUB_WEBHOOK_SECRET}
 ```
 
-Các provider khác có thuộc tính secret và header xác thực riêng. Tài liệu hiện hành bật validation filter mặc định; nếu chưa cấu hình secret cho provider, request webhook có thể bị từ chối. Với CI nội bộ không thuộc provider được hỗ trợ, extractor tùy chỉnh chỉ giải mã payload chứ không tự được công nhận là validator. Hãy đặt một lớp xác thực tương thích ở gateway/filter và chỉ tắt validation filter tích hợp khi đã có lớp bảo vệ thay thế, được kiểm thử và giới hạn network rõ ràng.
+Other providers have their own secret properties and verification headers. Current documentation enables the validation filter by default; if no provider secret is configured, webhook requests may be rejected. For internal CI not belonging to a supported provider, a custom extractor only decodes the payload and is not automatically recognized as a validator. Place a compatible authentication layer at the gateway/filter and disable the built-in validation filter only when an alternative protection layer is in place, tested, and explicitly network-restricted.
 
-Không đặt logic xác thực chỉ trong extractor rồi cho rằng mọi đường gọi endpoint đều được bảo vệ. Parser và authenticator là hai trách nhiệm riêng; một extractor có thể được gọi sau khi request đã vào endpoint.
+Do not place authentication logic solely inside the extractor and assume every endpoint path is protected. Parsing and authentication are separate responsibilities; an extractor can be invoked after the request has already entered the endpoint.
 
-## 17. Quan sát và chẩn đoán
+## 17. Observability and Diagnostics
 
-Khi một file thay đổi nhưng client không refresh, theo dõi theo thứ tự:
+When a file changes but clients do not refresh, trace in order:
 
-1. Git provider/CI có gửi webhook không?
-2. `/monitor` có nhận request và xác thực thành công không?
-3. Extractor nào đã được chọn?
-4. Extractor trả những path nào?
-5. Monitor suy ra những application destination nào?
-6. Config Server có phát `RefreshRemoteApplicationEvent` không?
-7. Broker có chuyển event đến client không?
-8. Client có nhận event và tải lại Environment không?
+1. Did the Git provider/CI send a webhook?
+2. Did `/monitor` receive the request and authenticate it successfully?
+3. Which extractor was selected?
+4. Which paths did the extractor return?
+5. Which application destinations did Monitor infer?
+6. Did Config Server publish `RefreshRemoteApplicationEvent`?
+7. Did the broker deliver the event to clients?
+8. Did clients receive the event and reload Environment?
 
-Thông tin nên ghi ở mức metadata:
+Metadata worth logging:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Delivery ID | Đối chiếu webhook retry hoặc duplicate. |
-| Repository và commit SHA | Xác định revision tạo ra thay đổi. |
-| Extractor class | Biết parser nào đã xử lý payload. |
-| Số lượng path | Phát hiện payload rỗng hoặc vượt giới hạn. |
-| Path đã chuẩn hóa | Xác định file nào được nhận diện; có thể che tên nhạy cảm nếu cần. |
-| Destination | Xác định application nào sẽ nhận refresh. |
-| Event ID | Đối chiếu publish và ACK trên Bus. |
+| Delivery ID | Correlate webhook retries or duplicates. |
+| Repository and commit SHA | Identify the revision that introduced the change. |
+| Extractor class | Know which parser handled the payload. |
+| Path count | Detect empty payloads or exceeded limits. |
+| Normalized paths | Identify recognized files; mask sensitive names if required. |
+| Destinations | Identify which applications will receive refreshes. |
+| Event ID | Correlate publish and ACK across the Bus. |
 
-Không ghi toàn bộ payload nếu chứa thông tin nhạy cảm. Có thể ghi danh sách path đã lọc hoặc hash/path category theo chính sách log.
+Do not log full payloads if they contain sensitive data. You can log filtered path lists or hashes/path categories according to logging policy.
 
-## 18. Các lỗi thường gặp
+## 18. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Custom extractor không được gọi | Bean không được component scan hoặc chưa đăng ký | Kiểm tra package scan và application context. |
-| Extractor trả `null` với webhook hợp lệ | Header hoặc payload key không khớp schema | Kiểm tra event header và cấu trúc body thực tế. |
-| Extractor tùy chỉnh không được chọn | Một extractor khác trả kết quả trước | Điều chỉnh `@Order` và kiểm tra composite. |
-| Mọi ứng dụng đều refresh | Path được suy ra là `application.yml` hoặc destination wildcard | Kiểm tra path trả về và quy tắc `guessServiceName`. |
-| Ứng dụng mục tiêu không refresh | Tên file không khớp application naming convention | Kiểm tra basename, profile suffix và destination response. |
-| File đổi tên nhưng client cũ không refresh | Payload chỉ chứa path mới | Bao gồm cả old path và new path. |
-| Một số file trong batch không refresh | Payload bị cắt hoặc vượt max-paths | Kiểm tra giới hạn, chia batch và cảnh báo. |
-| Webhook trùng tạo nhiều refresh | Provider retry hoặc pipeline gửi lặp | Deduplicate path và theo dõi delivery ID/commit SHA. |
-| Extractor nhận payload không tin cậy | Endpoint thiếu xác thực hoặc network restriction | Bảo vệ `/monitor` ở lớp security riêng. |
+| Custom extractor is never called | Bean not component-scanned or not registered | Check package scanning and application context. |
+| Extractor returns `null` for valid webhook | Header or payload keys do not match schema | Inspect actual event headers and body structure. |
+| Custom extractor is not chosen | Another extractor returned a result first | Adjust `@Order` and inspect the composite. |
+| Every application refreshes | Returned path resolved as `application.yml` or wildcard destination | Check returned paths and `guessServiceName` rules. |
+| Target application does not refresh | Filename does not match application naming convention | Check basename, profile suffix, and destination response. |
+| File renamed but old client does not refresh | Payload includes only the new path | Include both old path and new path. |
+| Some files in batch do not refresh | Payload truncated or exceeds `max-paths` | Check limits, batch changes, and alert. |
+| Duplicate webhooks trigger multiple refreshes | Provider retries or pipeline sends duplicates | Deduplicate paths and track delivery ID/commit SHA. |
+| Extractor receives untrusted payloads | Endpoint lacks authentication or network restrictions | Protect `/monitor` in a dedicated security layer. |
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Đã xác định payload thực tế và event header của provider.
-- [ ] Extractor implement đúng interface của release train.
-- [ ] Bean được đăng ký và có thứ tự `@Order` phù hợp.
-- [ ] Request không thuộc provider được hỗ trợ trả `null`.
-- [ ] Path được chuẩn hóa và kiểm tra traversal.
-- [ ] Chỉ file cấu hình trong allowlist được giữ lại.
-- [ ] Path trùng được loại bỏ.
-- [ ] Added, modified, removed và renamed được xử lý đúng.
-- [ ] Có giới hạn số path và kích thước payload.
-- [ ] Đã kiểm thử composite extractor và fallback mặc định.
-- [ ] Đã xác minh destination thực tế qua `/monitor`.
-- [ ] Đã bảo vệ webhook bằng xác thực/chữ ký ở lớp riêng.
-- [ ] Đã theo dõi Bus event và client ACK sau khi phát hành.
+- [ ] Verified actual provider payload and event headers.
+- [ ] Extractor implements the exact interface of the release train.
+- [ ] Bean is registered and has appropriate `@Order` precedence.
+- [ ] Requests not belonging to the supported provider return `null`.
+- [ ] Paths are normalized and checked against traversal.
+- [ ] Only configuration files in the allowlist are retained.
+- [ ] Duplicate paths are removed.
+- [ ] Added, modified, removed, and renamed are handled accurately.
+- [ ] Path counts and payload sizes are bounded.
+- [ ] Tested composite extractor and default fallbacks.
+- [ ] Verified actual destinations via `/monitor`.
+- [ ] Protected webhooks with authentication/signatures in a separate layer.
+- [ ] Monitored Bus events and client ACKs after release.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key Takeaways
 
-- `PropertyPathNotificationExtractor` chuyển headers và payload thành danh sách file path đã thay đổi.
-- `PropertyPathNotification` đóng gói các path dưới dạng mảng chuỗi.
-- Composite extractor gọi các strategy theo `@Order` và chọn kết quả khác `null` đầu tiên.
-- Trả `null` nghĩa là không xử lý request để extractor tiếp theo có thể thử.
-- Extractor trả path; `PropertyPathEndpoint` mới suy ra application destination và phát `RefreshRemoteApplicationEvent`.
-- `application.yml` có thể dẫn đến refresh diện rộng; cần kiểm soát file chung.
-- Tên file profile-specific và dấu gạch ngang ảnh hưởng cách suy ra destination.
-- Path cần được chuẩn hóa, allowlist, deduplicate và giới hạn số lượng.
-- Đổi tên file cần xét cả path cũ và path mới.
-- Extractor không thay thế webhook authentication, network restriction hoặc rate limit.
-- Unit test parser cần đi cùng integration test composite, `/monitor` và Bus routing.
+- `PropertyPathNotificationExtractor` translates webhook headers and payloads into a list of changed file paths.
+- `PropertyPathNotification` wraps those paths as a string array.
+- Composite extractor calls strategies in `@Order` sequence and selects the first non-`null` result.
+- Returning `null` declines the request so the next extractor can try.
+- The extractor returns paths; `PropertyPathEndpoint` infers application destinations and publishes `RefreshRemoteApplicationEvent`.
+- `application.yml` can trigger broad refreshes; shared files must be carefully controlled.
+- Profile-specific filenames and hyphens affect destination inference.
+- Paths must be normalized, allowlisted, deduplicated, and bounded in count.
+- File renames require considering both old and new paths.
+- An extractor does not replace webhook authentication, network restrictions, or rate limiting.
+- Parser unit tests must be paired with integration tests for composite, `/monitor`, and Bus routing.
 
-Khi payload webhook được chuẩn hóa thành danh sách file path có kiểm soát, Config Server có thể nhận nhiều định dạng thông báo mà vẫn dùng chung cơ chế định tuyến và Spring Cloud Bus. Thiết kế tốt cần giữ rõ ranh giới giữa parse payload, xác thực webhook, suy ra application destination và refresh client; nhờ vậy một thay đổi cấu hình chỉ tác động đến các ứng dụng thực sự liên quan.
+When webhook payloads are normalized into a controlled list of file paths, Config Server can accept diverse notification formats while sharing the same routing and Spring Cloud Bus mechanisms. Good design preserves clear boundaries between payload parsing, webhook authentication, application destination inference, and client refresh; as a result, a configuration change affects only the truly relevant applications.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html)
 - [PropertyPathNotificationExtractor – Spring Cloud Config source](https://github.com/spring-cloud/spring-cloud-config/blob/main/spring-cloud-config-monitor/src/main/java/org/springframework/cloud/config/monitor/PropertyPathNotificationExtractor.java)
 - [PropertyPathNotification – Spring Cloud Config API](https://www.javadoc.io/doc/org.springframework.cloud/spring-cloud-config-monitor/latest/org/springframework/cloud/config/monitor/PropertyPathNotification.html)
-

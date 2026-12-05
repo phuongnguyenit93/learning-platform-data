@@ -1,46 +1,46 @@
-# InsertOptions, UpdateOptions, DeleteOptions và QueryOptions trong Spring Data Cassandra
+# InsertOptions, UpdateOptions, DeleteOptions, and QueryOptions in Spring Data Cassandra
 
-Khi dùng **Spring Data Cassandra**, phương thức `CassandraTemplate.insert(...)`, `update(...)`, `delete(...)` hay `select(...)` cho phép ứng dụng thao tác với entity và truy vấn CQL mà không phải tự quản lý từng kết nối. Nhưng một yêu cầu thực tế thường cần nhiều hơn việc “ghi” hoặc “đọc”: **ghi tồn tại bao lâu, cần chờ bao nhiêu replica, có dùng timestamp cụ thể không, mỗi lần đọc lấy bao nhiêu hàng?**
+When using **Spring Data Cassandra**, `CassandraTemplate.insert(...)`, `update(...)`, `delete(...)`, and `select(...)` allow an application to work with entities and CQL queries without manually managing every connection. However, real-world requirements often demand more than just "write" or "read": **how long should the data live, how many replicas must acknowledge, should a specific timestamp be used, and how many rows should each fetch return?**
 
-Nhóm cấu hình **`InsertOptions`, `UpdateOptions`, `DeleteOptions` và `QueryOptions`** giúp thể hiện các lựa chọn theo thao tác. Bài học thuộc chương **CassandraTemplate** giải thích vai trò, hành vi ở Cassandra, ví dụ Java/CQL, tác động tới tính nhất quán và hiệu năng, cùng các sai lầm cần tránh khi làm việc với mô hình dữ liệu phân tán.
+The **`InsertOptions`, `UpdateOptions`, `DeleteOptions`, and `QueryOptions`** configuration types express these per-operation choices. This lesson belongs to the **CassandraTemplate** chapter and explains their roles, Cassandra-side behavior, Java/CQL examples, impacts on consistency and performance, and pitfalls to avoid in a distributed data model.
 
-> **Phạm vi:** Các ví dụ minh họa Spring Data Cassandra hiện đại, Java driver 4.x và Cassandra thông dụng. Những phương thức builder/overload cụ thể có thể khác giữa các phiên bản Spring Data; cần đối chiếu API của phiên bản đang chạy trước khi sao chép vào dự án. Các quy tắc CQL về partition key, TTL, timestamp và consistency vẫn là cơ sở để đánh giá hành vi.
+> **Scope:** The examples illustrate modern Spring Data Cassandra, Java Driver 4.x, and standard Cassandra behavior. Specific builder methods and overloads may vary across Spring Data versions; verify the API for your running version before copying into a project. CQL rules regarding partition keys, TTL, timestamps, and consistency remain the baseline for evaluating behavior.
 
-## 1. Vì sao cần options nếu đã có CassandraTemplate?
+## 1. Why Are Options Needed If We Already Have CassandraTemplate?
 
-`CassandraTemplate` thực hiện thao tác theo mapping của entity; **options** mô tả các yêu cầu bổ sung của từng câu lệnh. Ví dụ:
+`CassandraTemplate` executes operations using entity mapping; **options** describe additional per-statement requirements. For example:
 
-- Thông báo chỉ cần tồn tại 12 giờ → ghi với **time to live (TTL)**.
-- Trạng thái đơn hàng cần ghi ở mức `LOCAL_QUORUM` → yêu cầu **consistency level** tương ứng.
-- Một đợt nhập dữ liệu cần bảo toàn timestamp gốc → cân nhắc **write timestamp**, với đầy đủ rủi ro cạnh tranh phiên bản.
-- API đọc 50 sự kiện mỗi lần → giới hạn câu truy vấn và điều chỉnh **page size** phù hợp.
+- A notification only needs to exist for 12 hours → write with **time to live (TTL)**.
+- An order status must be written at `LOCAL_QUORUM` → require the corresponding **consistency level**.
+- A data import needs to preserve original timestamps → consider **write timestamp**, understanding version-conflict risks.
+- An API reads 50 events at a time → bound the query and tune **page size** appropriately.
 
-Các lớp options **không thay thế schema CQL** và cũng không biến truy vấn thiếu partition key thành truy vấn tối ưu. Chúng thay đổi cách một câu lệnh được gửi hoặc thực thi trong phạm vi Cassandra hỗ trợ.
+Options classes **do not replace the CQL schema** and do not turn a query missing a partition key into an optimal query. They alter how a statement is sent or executed within what Cassandra supports.
 
-| Nhóm options | Loại thao tác | Mục đích chính | Không tự giải quyết |
+| Options Group | Operation Type | Primary Purpose | Does Not Solve Automatically |
 | --- | --- | --- | --- |
-| `InsertOptions` | Ghi entity bằng `insert` | Thuộc tính ghi, ví dụ TTL, consistency hoặc timestamp khi API hỗ trợ | Uniqueness và kiểm tra dữ liệu nghiệp vụ |
-| `UpdateOptions` | Cập nhật entity | Thuộc tính ghi, ví dụ TTL/timestamp/consistency | Transaction nhiều partition, khóa cạnh tranh tự động |
-| `DeleteOptions` | Xóa dữ liệu | Thuộc tính thao tác xóa, ví dụ consistency/timestamp | Dọn SSTable ngay lập tức hoặc phục hồi dữ liệu |
-| `QueryOptions` | Truy vấn/đọc CQL | Thuộc tính truy vấn, ví dụ consistency, kích thước trang, timeout theo API | Điều kiện `WHERE`, phân trang `OFFSET` kiểu RDBMS |
+| `InsertOptions` | Writing entities via `insert` | Write attributes such as TTL, consistency, or timestamp where supported | Uniqueness and business data validation |
+| `UpdateOptions` | Updating entities | Write attributes such as TTL/timestamp/consistency | Multi-partition transactions, automatic contention locking |
+| `DeleteOptions` | Deleting data | Delete attributes such as consistency/timestamp | Immediate SSTable cleanup or data recovery |
+| `QueryOptions` | Querying/reading CQL | Query attributes such as consistency, fetch page size, timeouts per API | `WHERE` conditions, RDBMS-style `OFFSET` pagination |
 
-`InsertOptions`, `UpdateOptions`, `DeleteOptions` biểu đạt **ngữ nghĩa khác nhau của từng câu lệnh ghi**; không nên hoán đổi chúng chỉ vì cùng có một số lựa chọn như consistency. `QueryOptions` không phải câu `SELECT` hoàn chỉnh: muốn đọc đúng dữ liệu vẫn cần `Query`/`Criteria` hoặc CQL có partition key hợp lệ.
+`InsertOptions`, `UpdateOptions`, and `DeleteOptions` express **different semantics for each write statement**; do not interchange them simply because they share choices like consistency. `QueryOptions` is not a complete `SELECT` statement: reading the right data still requires `Query`/`Criteria` or CQL with valid partition keys.
 
 ```mermaid
 flowchart TB
-    A["Service Spring"] --> T["CassandraTemplate"]
+    A["Spring Service"] --> T["CassandraTemplate"]
     I["InsertOptions"] --> T
     U["UpdateOptions"] --> T
     D["DeleteOptions"] --> T
     Q["QueryOptions / Query"] --> T
     T --> M["Spring Data mapping"]
     M --> S["CqlSession / Java driver"]
-    S --> C["Apache Cassandra: CQL + replica + consistency"]
+    S --> C["Apache Cassandra: CQL + replicas + consistency"]
 ```
 
-## 2. Chuẩn bị bảng và entity để thực hành
+## 2. Preparing the Table and Entity for Practice
 
-Giả sử keyspace `commerce` đã tồn tại với replication strategy phù hợp. Ứng dụng muốn lưu thông báo theo ID; mỗi thông báo có thể hết hạn sau một khoảng thời gian:
+Assume the keyspace `commerce` already exists with an appropriate replication strategy. The application wants to store notifications by ID, where each notification can expire after a period of time:
 
 ```sql
 CREATE TABLE commerce.notifications_by_id (
@@ -52,9 +52,9 @@ CREATE TABLE commerce.notifications_by_id (
 );
 ```
 
-Bảng dùng `notification_id` làm **partition key đơn** và full primary key. Mọi thao tác theo `notification_id` được định tuyến tới các replica chịu trách nhiệm cho partition đó.
+The table uses `notification_id` as its **single partition key** and full primary key. Every operation targeting `notification_id` is routed to the replicas responsible for that partition.
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import java.time.Instant;
@@ -100,7 +100,7 @@ public class NotificationRow {
 }
 ```
 
-Một service Spring nhận `CassandraTemplate` bằng constructor injection:
+A Spring service receives `CassandraTemplate` via constructor injection:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -114,25 +114,25 @@ public class NotificationStore {
         this.template = template;
     }
 
-    // Các thao tác trong bài sẽ được đặt tại đây.
+    // Operations in this lesson will be placed here.
 }
 ```
 
-Tùy dự án, có thể khai báo dependency bằng interface `CassandraOperations` thay cho implementation `CassandraTemplate`. Session phía dưới được Spring quản lý; không nên tạo hoặc đóng `CqlSession` cho từng lời gọi của template.
+Depending on the project, you can declare the dependency using the `CassandraOperations` interface instead of the `CassandraTemplate` implementation. The underlying session is managed by Spring; do not create or close `CqlSession` per template call.
 
-## 3. InsertOptions: điều khiển lúc ghi dữ liệu mới
+## 3. InsertOptions: Controlling Writes of New Data
 
-`InsertOptions` dùng với thao tác `insert` để cung cấp tùy chọn của câu lệnh ghi. Trong Cassandra, `INSERT` thông thường mang tính chất **upsert**: nếu full primary key đã tồn tại, Cassandra có thể ghi/cập nhật các cột của hàng tương ứng. Vì vậy, từ “insert” **không có nghĩa tự động từ chối ID trùng**.
+`InsertOptions` is passed to `insert` operations to supply write-statement options. In Cassandra, a standard `INSERT` has **upsert** semantics: if the full primary key already exists, Cassandra writes/updates the columns of that row. Thus, the word "insert" **does not imply automatic rejection of duplicate IDs**.
 
-### 3.1. Ghi thông báo có TTL
+### 3.1. Writing a Notification with TTL
 
-Giả sử thông báo chỉ có giá trị trong 12 giờ kể từ lúc ghi:
+Suppose a notification is valid only for 12 hours from the time it is written:
 
 ```java
 import java.time.Duration;
 import org.springframework.data.cassandra.core.InsertOptions;
 
-// notification là NotificationRow có notificationId hợp lệ.
+// notification is a NotificationRow with a valid notificationId.
 InsertOptions options = InsertOptions.builder()
     .ttl(Duration.ofHours(12))
     .build();
@@ -140,7 +140,7 @@ InsertOptions options = InsertOptions.builder()
 template.insert(notification, options);
 ```
 
-Ý nghĩa CQL tương đương về TTL:
+Equivalent CQL semantics for TTL:
 
 ```sql
 INSERT INTO commerce.notifications_by_id (
@@ -148,25 +148,25 @@ INSERT INTO commerce.notifications_by_id (
 ) VALUES (
     11111111-1111-1111-1111-111111111111,
     22222222-2222-2222-2222-222222222222,
-    'Đơn hàng đã giao',
+    'Order delivered',
     'NEW',
     '2026-11-25T09:00:00Z'
 ) USING TTL 43200;
 ```
 
-**TTL là thời gian sống của dữ liệu**, đo bằng giây ở CQL; khi hết hạn, giá trị liên quan được coi là đã bị xóa. Trong Cassandra, TTL hoạt động trên các giá trị ô được ghi, không phải một bộ hẹn giờ tự xóa ngay toàn bộ SSTable. TTL hết hạn sinh ra tình trạng dữ liệu phải được dọn khi compaction phù hợp; việc xóa vật lý không xảy ra tức thời.
+**TTL is the time-to-live of data**, measured in seconds in CQL; once expired, the associated value is treated as deleted. In Cassandra, TTL operates on the written cell values—it is not a timer that immediately deletes entire SSTables. Expired TTL values become tombstones/expired data cleaned up during compaction when eligible; physical removal is not instantaneous.
 
-Đừng dựa vào “hàng sẽ chắc chắn biến mất khỏi mọi truy vấn đúng sau 12 giờ đến từng mili giây” như một bộ lập lịch nghiệp vụ. Độ trễ, consistency, độ phân tán replica và thời điểm đọc cần được đánh giá riêng. Nếu yêu cầu hết hạn tuyệt đối ở tầng API, cân nhắc kiểm tra thêm thời điểm hết hạn trong nghiệp vụ.
+Do not rely on "the row will definitely disappear from every query down to the exact millisecond after 12 hours" as a business scheduler. Latency, consistency, replica skew, and read timing must be evaluated separately. If strict expiration is required at the API layer, consider checking an explicit expiration timestamp in business logic as well.
 
-### 3.2. TTL không đồng nghĩa thay đổi partition key
+### 3.2. TTL Does Not Change the Partition Key
 
-TTL không giúp dữ liệu tự phân tán đều. Nếu bảng có partition key ít giá trị và lượng ghi lớn, thêm TTL có thể giới hạn vòng đời lưu trữ nhưng **không bảo đảm tránh hot partition**.
+TTL does not automatically distribute data evenly. If a table has a low-cardinality partition key and heavy write volume, adding TTL bounds storage lifetime but **does not prevent hot partitions**.
 
-Với `PRIMARY KEY (notification_id)`, mỗi ID định vị một partition. Nhưng nếu dùng bảng lưu thông báo theo `recipient_id` kèm clustering columns và một khách nhận quá nhiều thông báo, cần cân nhắc bucket/thời gian khi thiết kế bảng. `InsertOptions` không sửa được schema chọn sai khóa.
+With `PRIMARY KEY (notification_id)`, each ID targets one partition. However, if you use a table storing notifications by `recipient_id` with clustering columns and one user receives huge volumes of notifications, consider time/shard bucketing in the schema design. `InsertOptions` cannot fix a poor partition key choice.
 
-### 3.3. Consistency level khi insert
+### 3.3. Consistency Level on Insert
 
-Tùy version API, options ghi có thể cho phép chỉ định consistency, chẳng hạn `LOCAL_QUORUM` cho một thao tác quan trọng:
+Depending on the API version, write options allow specifying consistency, such as `LOCAL_QUORUM` for an important operation:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -179,13 +179,13 @@ InsertOptions options = InsertOptions.builder()
 template.insert(notification, options);
 ```
 
-Ví dụ với RF = 3 tại local DC, một yêu cầu ghi `LOCAL_QUORUM` thường cần hai replica trong DC đó xác nhận. **Không bảo đảm cả ba replica, hoặc mọi datacenter khác, đều đã cập nhật tại thời điểm trả kết quả**.
+For example, with RF = 3 in the local DC, a `LOCAL_QUORUM` write normally requires acknowledgment from two replicas in that DC. **It does not guarantee that all three replicas, or remote datacenters, are already updated when the call returns.**
 
-Các giá trị consistency phù hợp phụ thuộc loại request, số replica và topology của cluster. Chỉ định consistency theo request có thể ghi đè cấu hình mặc định của driver; cần quy định rõ ở tầng ứng dụng để tránh mỗi code path dùng một mức khác nhau vô tình.
+Appropriate consistency values depend on request type, replica count, and cluster topology. Setting consistency per request overrides driver defaults; define a clear policy at the application layer to prevent different code paths from drifting unintentionally.
 
-### 3.4. “Chỉ tạo nếu chưa tồn tại” cần ghi điều kiện
+### 3.4. "Create Only If Not Exists" Requires Conditional Writes
 
-Nếu nghiệp vụ yêu cầu chống tạo trùng, CQL hỗ trợ:
+If business rules require duplicate prevention, CQL supports:
 
 ```sql
 INSERT INTO commerce.notifications_by_id (
@@ -193,21 +193,21 @@ INSERT INTO commerce.notifications_by_id (
 ) VALUES (
     11111111-1111-1111-1111-111111111111,
     22222222-2222-2222-2222-222222222222,
-    'Đơn hàng đã giao',
+    'Order delivered',
     'NEW',
     '2026-11-25T09:00:00Z'
 ) IF NOT EXISTS;
 ```
 
-`IF NOT EXISTS` dùng **lightweight transaction (LWT)**; không tương đương một `INSERT` thường. Nó có thêm phối hợp giữa replica và thường tốn độ trễ hơn. Một số phiên bản Spring Data cung cấp khả năng thể hiện conditional insert trong options hoặc API tương ứng; cần kiểm tra **cách đọc kết quả [applied]** thay vì mặc định không ném exception thì chắc chắn đã tạo mới.
+`IF NOT EXISTS` uses a **lightweight transaction (LWT)**; it is not equivalent to a normal `INSERT`. It involves extra replica coordination and typically higher latency. Some Spring Data versions support conditional inserts via options or dedicated APIs; verify **how to inspect the `[applied]` result** instead of assuming "no exception means a new row was created."
 
-**Không làm `existsById(id)` rồi `insert` để mô phỏng điều kiện tạo duy nhất**: giữa hai request đó, một client khác có thể ghi cùng ID.
+**Do not do `existsById(id)` followed by `insert` to simulate create-only semantics**: between those two requests, another client can insert the same ID.
 
-## 4. UpdateOptions: kiểm soát cập nhật dữ liệu
+## 4. UpdateOptions: Controlling Data Updates
 
-`UpdateOptions` dùng cùng thao tác `update`. Một thao tác cập nhật ở Cassandra thường mang nghĩa **ghi mutation lên những cột được chỉ định theo khóa**; nó không tự đọc bản ghi, kiểm tra version rồi khóa hàng như nhiều ORM quan hệ.
+`UpdateOptions` is used with `update` operations. In Cassandra, an update generally means **writing a mutation to the specified columns for a key**; it does not read the row, check a version, and lock the row like many relational ORMs.
 
-Ví dụ cập nhật trạng thái của một thông báo:
+Example updating a notification's state:
 
 ```java
 import org.springframework.data.cassandra.core.UpdateOptions;
@@ -218,7 +218,7 @@ UpdateOptions options = UpdateOptions.builder().build();
 template.update(notification, options);
 ```
 
-CQL biểu diễn cập nhật một cột:
+CQL representing a single-column update:
 
 ```sql
 UPDATE commerce.notifications_by_id
@@ -226,11 +226,11 @@ SET state = 'READ'
 WHERE notification_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-**Khác biệt quan trọng:** `template.update(entity, options)` là thao tác dựa trên mapping của entity. CQL chính xác và cách xử lý trường `null` phụ thuộc Spring Data version và conversion settings. Nếu chỉ muốn cập nhật duy nhất `state` mà tuyệt đối không đụng các cột khác, nên dùng API update theo field hoặc CQL có `SET state = ...` rõ ràng, rồi kiểm chứng CQL thực tế.
+**Important distinction:** `template.update(entity, options)` operates based on entity mapping. Exact CQL and `null`-field handling depend on the Spring Data version and conversion settings. If you want to update strictly `state` without touching any other column, use a field-level update API or explicit `SET state = ...` CQL and verify the generated statement.
 
-### 4.1. TTL của giá trị được cập nhật
+### 4.1. TTL on Updated Values
 
-Với cột chỉ cần tồn tại thêm 30 phút, có thể dùng TTL khi phiên bản API hỗ trợ:
+For a column that should persist only another 30 minutes, you can set TTL when supported by the API version:
 
 ```java
 import java.time.Duration;
@@ -243,7 +243,7 @@ UpdateOptions options = UpdateOptions.builder()
 template.update(notification, options);
 ```
 
-CQL tương ứng cho **một cột cụ thể**:
+Corresponding CQL for **one specific column**:
 
 ```sql
 UPDATE commerce.notifications_by_id USING TTL 1800
@@ -251,13 +251,13 @@ SET state = 'READ'
 WHERE notification_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-TTL được áp dụng cho các giá trị được viết bởi mutation, **không có nghĩa toàn bộ hàng có một bộ đếm thời gian chung**, và không tự cộng 30 phút vào mọi dữ liệu chưa được cập nhật. Nếu cần thời điểm hết hạn nghiệp vụ của cả đối tượng, hãy mô hình hóa rõ các trường có TTL và tác động của mỗi lần ghi lại.
+TTL applies to the values written by that mutation; **it does not mean the whole row shares a single countdown timer**, nor does it extend expiration by 30 minutes for untouched columns. If an entire business object needs an expiration time, explicitly model which fields carry TTL and how re-writes affect them.
 
-Ví dụ một hàng có `message` không TTL, sau đó chỉ `state` được cập nhật với TTL: khi hết TTL, `state` có thể vắng mặt trong khi `message` còn đó. Đừng dùng TTL của một cột để suy ra toàn bộ đối tượng đã bị xóa.
+For example, if a row has `message` without TTL and only `state` is later updated with TTL, when TTL expires `state` may disappear while `message` remains. Never infer that an entire object was deleted simply because one column's TTL expired.
 
-### 4.2. Timestamp và xung đột ghi
+### 4.2. Timestamps and Write Conflicts
 
-Cassandra áp dụng cơ chế hòa giải phiên bản dựa trên **timestamp của mutation/ô**. CQL cho phép chỉ định timestamp khi ghi:
+Cassandra resolves versions using **mutation/cell timestamps**. CQL allows specifying a timestamp on writes:
 
 ```sql
 UPDATE commerce.notifications_by_id
@@ -266,13 +266,13 @@ SET state = 'READ'
 WHERE notification_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Đối với CQL, timestamp được tính theo **microseconds kể từ Unix epoch** (không phải milliseconds). Giá trị trên chỉ minh họa định dạng số. Với `InsertOptions`/`UpdateOptions`, nếu API cho truyền timestamp thì cần dùng đúng đơn vị và version tương ứng.
+In CQL, timestamps are expressed in **microseconds since the Unix epoch** (not milliseconds). The value above only illustrates the numeric format. With `InsertOptions`/`UpdateOptions`, if the API accepts a timestamp, ensure the units match your version's contract.
 
-**Không tự gán timestamp trong tương lai** để “ưu tiên bản ghi”: một giá trị timestamp lớn bất thường có thể làm những lần ghi sau với timestamp bình thường không thể thắng phiên bản cũ. Nếu nhiều writer hoặc nhiều region cùng ghi một key, cần định nghĩa chiến lược đồng bộ thời gian, tránh ghi đè ngoài ý muốn.
+**Never supply far-future timestamps** to "prioritize a record": an abnormally large timestamp can prevent later writes with normal timestamps from ever overwriting the old version. If multiple writers or regions update the same key, define a clear clock/timestamp strategy to avoid unintended overwrites.
 
-### 4.3. Conditional update không phải update thông thường
+### 4.3. Conditional Updates Are Not Standard Updates
 
-CQL cho phép ghi có điều kiện:
+CQL supports conditional writes:
 
 ```sql
 UPDATE commerce.notifications_by_id
@@ -281,13 +281,13 @@ WHERE notification_id = 11111111-1111-1111-1111-111111111111
 IF state = 'NEW';
 ```
 
-Đây là LWT với điều kiện dựa trên giá trị hiện tại. Nếu điều kiện không đúng, Cassandra trả kết quả cho biết mutation **không được áp dụng**. Tùy Spring Data/driver, có thể dùng options hoặc API CQL chuyên biệt để thể hiện điều kiện; cần đọc trạng thái áp dụng và xử lý nhánh từ chối.
+This is an LWT conditioned on the current value. If the condition is false, Cassandra returns a result indicating the mutation **was not applied**. Depending on Spring Data/driver versions, options or specialized CQL APIs express conditions; read the applied status and handle the rejected branch.
 
-Một lần `update` thông thường không tự tạo optimistic locking nghiệp vụ. Không nên đưa giả định “chỉ trạng thái NEW mới được đổi thành READ” vào code Java mà không có cơ chế concurrency thực thi được.
+A standard `update` does not create business-level optimistic locking. Do not encode assumptions like "only `NEW` can transition to `READ`" in Java without an actual concurrency-enforced mechanism.
 
-## 5. DeleteOptions: cấu hình xóa và hiểu tombstone
+## 5. DeleteOptions: Configuring Deletes and Understanding Tombstones
 
-`DeleteOptions` áp dụng cho lệnh xóa. Một lần xóa ở Cassandra ghi **tombstone** để các replica hiểu giá trị đã bị loại bỏ; nó không nhất thiết xóa ngay dữ liệu vật lý khỏi mọi SSTable.
+`DeleteOptions` applies to delete operations. Deleting in Cassandra writes a **tombstone** so replicas agree the value was removed; it does not immediately erase physical data from every SSTable.
 
 ```java
 import org.springframework.data.cassandra.core.DeleteOptions;
@@ -296,28 +296,28 @@ DeleteOptions options = DeleteOptions.builder().build();
 template.delete(notification, options);
 ```
 
-Với ví dụ bảng `notifications_by_id`, thao tác xóa theo full primary key tương ứng:
+For `notifications_by_id`, deleting by full primary key corresponds to:
 
 ```sql
 DELETE FROM commerce.notifications_by_id
 WHERE notification_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Cần phân biệt:
+Key distinctions:
 
-| Khái niệm | Hành vi |
+| Concept | Behavior |
 | --- | --- |
-| `DeleteOptions` | Tùy chọn cho yêu cầu xóa (ví dụ consistency và timestamp theo API). |
-| `WHERE`/primary key | Chọn hàng hoặc partition được xóa; không thể bỏ điều kiện khóa tùy ý. |
-| **Tombstone** | Dấu đánh dấu dữ liệu đã xóa để replica đồng bộ đúng. |
-| **Compaction/repair** | Cơ chế xử lý dữ liệu và xóa vật lý về sau, theo điều kiện phù hợp. |
-| **TTL** | Quy tắc hết hạn của dữ liệu **được ghi**; không phải một option có ý nghĩa thông thường cho lệnh `DELETE`. |
+| `DeleteOptions` | Options for the delete request (such as consistency and timestamp per API). |
+| `WHERE` / primary key | Selects which row or partition is deleted; required key predicates cannot be omitted arbitrarily. |
+| **Tombstone** | Marker recording deleted data so replicas synchronize properly. |
+| **Compaction / repair** | Mechanisms that reconcile and physically purge expired tombstones later under safe conditions. |
+| **TTL** | Expiration rule for **written** data; not a meaningful standard option on a `DELETE` statement. |
 
-**Không đặt TTL cho `DeleteOptions`** như thể nó là “đợi 30 phút rồi mới xóa”. Nếu muốn thông báo tự hết hạn sau 30 phút, đặt TTL trên giá trị được ghi hoặc có chiến lược dọn dữ liệu nghiệp vụ độc lập.
+**Do not set TTL on `DeleteOptions`** as if it meant "wait 30 minutes and then delete." To expire a notification after 30 minutes, set TTL on the written values or build an independent scheduled cleanup workflow.
 
-### 5.1. Consistency cho delete
+### 5.1. Consistency for Deletes
 
-Việc xóa cũng là một mutation phân tán; mức consistency ảnh hưởng đến số replica cần phản hồi. Ví dụ:
+Deletion is also a distributed mutation; consistency level determines how many replicas must respond. Example:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -330,29 +330,29 @@ DeleteOptions options = DeleteOptions.builder()
 template.delete(notification, options);
 ```
 
-Nếu một replica tạm thời không nhận được tombstone, **anti-entropy repair** và cơ chế đồng bộ thích hợp vẫn cần vận hành để tránh các replica sai lệch. Không xem một request `DELETE` thành công ở `LOCAL_QUORUM` là bằng chứng dữ liệu đã biến mất khỏi tất cả replica ngay tức khắc.
+If a replica temporarily misses a tombstone, **anti-entropy repair** and synchronization mechanisms are still needed to prevent replicas from diverging. Do not treat a successful `LOCAL_QUORUM` `DELETE` as proof that the data vanished from every replica instantaneously.
 
-Vì Cassandra giữ tombstone trong khoảng grace period và chỉ loại bỏ vật lý khi đủ điều kiện, một cluster có nhiều xóa/TTL có thể bị tăng chi phí đọc và compaction. Cần thiết kế số lượng bản ghi, TTL, lịch repair và kích thước partition một cách tổng thể.
+Because Cassandra retains tombstones during the grace period and purges them physically only when eligible, clusters with heavy deletes/TTLs can face increased read and compaction overhead. Plan record counts, TTLs, repair schedules, and partition sizes holistically.
 
-### 5.2. Định danh hàng khi xóa
+### 5.2. Identifying Rows When Deleting
 
-`template.delete(entity, options)` dựa trên primary key của entity. Với **composite primary key**, phải xác định đầy đủ những thành phần cần thiết cho thao tác. Nếu yêu cầu xóa tất cả sự kiện của một tenant trong một ngày, đây là thao tác **xóa partition/range theo điều kiện CQL thích hợp**, không thể thay bằng việc tạo entity giả với clustering columns bằng `null` rồi gọi `delete`.
+`template.delete(entity, options)` relies on the entity's primary key. With a **composite primary key**, you must specify all required components for the operation. If you need to delete all events for a tenant on a given day, that is a **partition/range delete using matching CQL conditions**, not something achieved by creating a dummy entity with `null` clustering columns and calling `delete`.
 
-Tương tự, muốn xóa thông báo của một recipient khi chỉ có `recipient_id` thì bảng `notifications_by_id` không hỗ trợ định vị thông báo bằng khóa đó. Không cố xóa “theo một trường thường” nếu chưa có bảng/đường truy cập đáp ứng truy vấn.
+Similarly, trying to delete notifications for a recipient when you only have `recipient_id` is unsupported by `notifications_by_id`. Do not attempt to delete "by a regular column" without a table or access path built for that query.
 
-## 6. QueryOptions: tùy chọn khi truy vấn và đọc dữ liệu
+## 6. QueryOptions: Options When Querying and Reading Data
 
-`QueryOptions` biểu diễn những tham số của request đọc, thường liên quan đến **consistency**, **page size** và các thiết lập request được phiên bản framework hỗ trợ. Nó **không thay thế** `Query` hoặc CQL.
+`QueryOptions` represents read-request parameters, typically involving **consistency**, **page size**, and request settings supported by the framework version. It **does not replace** `Query` or CQL.
 
-Có ba thành phần cần tách:
+Separate three components:
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question It Answers |
 | --- | --- |
-| `Query`/`Criteria` hoặc CQL `SELECT` | **Đọc gì?** Bảng nào, cột nào, điều kiện `WHERE`, thứ tự, `LIMIT`. |
-| `QueryOptions` hoặc cấu hình request driver | **Đọc như thế nào?** Consistency, quy mô mỗi trang truyền dữ liệu, giới hạn thời gian khi API hỗ trợ. |
-| Schema keyspace/bảng | **Đọc ở đâu, có hiệu quả không?** Partition key, clustering, index và replica placement. |
+| `Query`/`Criteria` or CQL `SELECT` | **What to read?** Which table, columns, `WHERE` conditions, ordering, and `LIMIT`. |
+| `QueryOptions` or driver request config | **How to read?** Consistency, per-page transfer size, timeouts where supported by the API. |
+| Keyspace/table schema | **Where to read, and is it efficient?** Partition key, clustering, indexes, and replica placement. |
 
-Ví dụ truy vấn theo ID bằng `CassandraTemplate`:
+Example querying by ID with `CassandraTemplate`:
 
 ```java
 import java.util.UUID;
@@ -368,9 +368,9 @@ Query query = Query.query(
 NotificationRow row = template.selectOne(query, NotificationRow.class);
 ```
 
-Ở ví dụ trên, `Criteria.where(...)` tạo điều kiện theo partition key, vì thế câu truy vấn có thể được định tuyến hiệu quả. Khi cần điều chỉnh request-level options, tạo `QueryOptions` theo API của phiên bản Spring Data đang dùng và **gắn vào request/truy vấn thông qua phương thức được phiên bản đó cung cấp**; không nhầm việc tạo object options với việc đã tự động áp dụng nó lên mọi truy vấn.
+Above, `Criteria.where(...)` filters on the partition key, allowing efficient query routing. When tuning request-level options, build `QueryOptions` using your Spring Data version's API and **attach it to the request/query via the method provided by that version**; do not mistake creating an options object for automatically applying it to every query.
 
-Cách nhìn tương đương ở tầng **Java driver 4.x** cho một truy vấn đọc cụ thể:
+The equivalent view at the **Java Driver 4.x** layer for a specific read query:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -378,7 +378,7 @@ import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import java.util.UUID;
 
-// session được Spring quản lý trong ứng dụng thực tế.
+// session is managed by Spring in a real application.
 SimpleStatement statement = SimpleStatement.builder(
     "SELECT notification_id, message, state " +
     "FROM commerce.notifications_by_id WHERE notification_id = ?")
@@ -391,69 +391,69 @@ SimpleStatement statement = SimpleStatement.builder(
 session.execute(statement);
 ```
 
-Đoạn này minh họa **hành vi statement**: `LOCAL_QUORUM` xác định điều kiện đọc, `pageSize(50)` là số hàng mục tiêu được fetch trong một page ở driver. Đây là API của **Java driver**, không phải cách truyền `QueryOptions` trực tiếp vào `CassandraTemplate`; tránh nhầm hai tầng API khi đọc ví dụ.
+This illustrates **statement behavior**: `LOCAL_QUORUM` defines the read requirement, and `pageSize(50)` is the target number of rows fetched per driver page. This is the **Java Driver** API, not passing `QueryOptions` directly into `CassandraTemplate`; avoid conflating the two API layers when reading examples.
 
-### 6.1. Page size không phải LIMIT
+### 6.1. Page Size Is Not LIMIT
 
-Một truy vấn có `LIMIT 50` yêu cầu Cassandra trả về tối đa 50 hàng trong kết quả; **page size = 50** là kích thước trang trao đổi dự kiến giữa driver và server. Hai khái niệm khác nhau:
+A query with `LIMIT 50` instructs Cassandra to return at most 50 rows total; **page size = 50** is the expected page chunk size exchanged between driver and server. They are distinct concepts:
 
-- Truy vấn có thể có hàng nghìn kết quả nhưng driver fetch từng page để giới hạn bộ nhớ mỗi đợt.
-- `LIMIT 50` chặn tổng số hàng được trả về của truy vấn, còn page size không nhất thiết chặn tổng kết quả.
-- Cassandra dùng **paging state** để tiếp tục truy vấn; không có `OFFSET` dạng tùy ý như nhiều hệ SQL quan hệ.
-- Phân trang nhiều request **không tự tạo snapshot nhất quán** nếu dữ liệu đang thay đổi.
-- Page size quá lớn có thể gây áp lực bộ nhớ/mạng/latency; quá nhỏ tăng số round-trip. Cần đo trên tập dữ liệu thực.
+- A query may match thousands of rows while the driver fetches them page-by-page to bound memory per round-trip.
+- `LIMIT 50` caps the total rows returned by the query, whereas page size does not cap the overall result count.
+- Cassandra uses **paging state** to resume queries; there is no arbitrary `OFFSET` like in many relational SQL systems.
+- Paginating across multiple requests **does not create a consistent snapshot** if underlying data is changing.
+- Too large a page size stresses memory/network/latency; too small increases round-trips. Measure on realistic datasets.
 
-Đừng mặc định một method `template.select(query, Entity.class)` trả về `List` lớn sẽ tiết kiệm bộ nhớ chỉ vì driver có page size nhỏ: nếu toàn bộ kết quả được thu thập về `List`, ứng dụng vẫn có thể giữ nhiều dữ liệu trong bộ nhớ. Khi cần tải lớn, dùng API streaming/paging thích hợp và giới hạn phạm vi truy vấn.
+Do not assume a `template.select(query, Entity.class)` call returning a large `List` saves memory simply because the driver uses a small page size: if all pages are collected into one `List`, the application still holds the entire dataset in memory. For large reads, use streaming/paging APIs and bound the query scope.
 
-### 6.2. QueryOptions không cứu được truy vấn thiếu partition key
+### 6.2. QueryOptions Cannot Rescue a Query Missing the Partition Key
 
-Bảng `notifications_by_id` có primary key là `notification_id`. Truy vấn sau **không** phải đường đọc một partition:
+`notifications_by_id` has `notification_id` as its primary key. The following query is **not** a single-partition read path:
 
 ```sql
--- Không có bảng/index chuyên biệt phù hợp:
+-- Without a suitable dedicated table/index:
 SELECT * FROM commerce.notifications_by_id
 WHERE recipient_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Dù request đặt `LOCAL_QUORUM`, tăng page size hay timeout, Cassandra vẫn thiếu đường định tuyến theo `recipient_id`, và có thể từ chối truy vấn. Muốn lấy thông báo theo người nhận, nên thiết kế bảng **`notifications_by_recipient_day`** hoặc access pattern phù hợp, với partition key gồm recipient và bucket ngày nếu cần.
+Even if the request specifies `LOCAL_QUORUM`, increases page size, or raises timeouts, Cassandra lacks a routing path by `recipient_id` and may reject the query. To retrieve notifications by recipient, design a **`notifications_by_recipient_day`** table or matching access pattern with recipient and a date bucket in the partition key if needed.
 
-## 7. TTL, timestamp, consistency và LWT: bốn khái niệm không thể hoán đổi
+## 7. TTL, Timestamp, Consistency, and LWT: Four Non-Interchangeable Concepts
 
-| Khái niệm | Thuộc request/đối tượng nào? | Ý nghĩa | Ví dụ |
+| Concept | Applies To | Meaning | Example |
 | --- | --- | --- | --- |
-| **TTL** | Các giá trị được ghi | Thời gian tồn tại của dữ liệu theo CQL; thường dùng cho insert/update | `USING TTL 43200` |
-| **Write timestamp** | Mutation ghi/xóa | Cơ chế ưu tiên phiên bản trong reconciliation | `USING TIMESTAMP ...` |
-| **Consistency level** | Request đọc hoặc ghi | Số replica cần xác nhận để request được coi là thành công | `LOCAL_QUORUM` |
-| **LWT condition** | Ghi có điều kiện | Chỉ áp dụng mutation nếu điều kiện nhất quán được thỏa | `IF NOT EXISTS` hoặc `IF state = ...` |
+| **TTL** | Written values | Data lifetime in CQL; commonly used on insert/update | `USING TTL 43200` |
+| **Write timestamp** | Write/delete mutation | Version precedence in reconciliation | `USING TIMESTAMP ...` |
+| **Consistency level** | Read or write request | Replica acknowledgments required for the request to succeed | `LOCAL_QUORUM` |
+| **LWT condition** | Conditional write | Applies the mutation only if the consistency condition holds | `IF NOT EXISTS` or `IF state = ...` |
 
-Một số điểm phải nhớ:
+Key points to remember:
 
-1. **TTL không bảo đảm uniqueness** và không phải thời gian chờ trước khi xử lý câu lệnh.
-2. **Timestamp không phải optimistic lock**; tăng timestamp không thay cho `IF` điều kiện.
-3. **Consistency không đồng nghĩa isolation/transaction**; `LOCAL_QUORUM` là quy tắc xác nhận request, không bảo đảm thao tác nhiều partition là ACID.
-4. **LWT không miễn phí**; cần đánh giá chi phí điều phối và xử lý kết quả điều kiện không thỏa.
-5. **Delete dùng tombstone**, không phải “ngay lập tức xóa vật lý trên mọi replica”.
-6. **Page size không phải LIMIT**; cả hai không tạo snapshot khi đọc các trang trong thời gian dài.
+1. **TTL does not guarantee uniqueness** and is not a delay before executing a statement.
+2. **Timestamp is not an optimistic lock**; bumping a timestamp does not replace a conditional `IF`.
+3. **Consistency is not transaction isolation**; `LOCAL_QUORUM` is a request acknowledgment rule, not an ACID guarantee across partitions.
+4. **LWT is not free**; evaluate coordination overhead and handle rejected conditions (`[applied] = false`).
+5. **Delete uses tombstones**, not "instant physical erasure on all replicas."
+6. **Page size is not LIMIT**; neither creates a snapshot when reading pages over time.
 
-### Một ví dụ tránh hiểu sai về consistency
+### An Example Avoiding Consistency Misunderstandings
 
-Với RF = 3 tại `dc1`, giả sử ứng dụng ghi `state = 'READ'` ở `LOCAL_QUORUM` và nhận hai ACK. Một đọc `LOCAL_ONE` ngay sau đó vẫn có thể gặp replica chưa nhận được mutation và trả giá trị cũ. Nếu nghiệp vụ cần đọc ngay sau ghi trong cùng DC, cân nhắc quorum cho cả đọc và ghi, hiểu cách driver chọn local DC và cách Cassandra xử lý timestamp/xung đột.
+With RF = 3 in `dc1`, suppose an application writes `state = 'READ'` at `LOCAL_QUORUM` and receives two ACKs. An immediate `LOCAL_ONE` read may still hit the third replica that has not received the mutation yet and return the stale value. If business logic needs read-after-write within the same DC, consider quorum for both reads and writes, understand how the driver selects the local DC, and account for Cassandra timestamp conflict resolution.
 
-Quorum của Cassandra **không mặc nhiên cung cấp linearizability cho mọi trường hợp ghi đồng thời**. Yêu cầu có điều kiện nên dùng LWT khi đúng bài toán.
+Cassandra quorums **do not automatically provide linearizability for all concurrent writes**. Conditional invariants should use LWT when appropriate for the problem.
 
-## 8. Tổ chức options trong ứng dụng cho dễ bảo trì
+## 8. Organizing Options in an Application for Maintainability
 
-Đừng rải các timeout/TTL/CL tùy ý trong controller. Hãy định nghĩa chính sách dữ liệu theo use case:
+Do not scatter arbitrary timeouts/TTLs/CLs inside controllers. Define data policies by use case:
 
-| Use case | Tùy chọn cần xem xét | Câu hỏi thiết kế |
+| Use Case | Options to Consider | Design Questions |
 | --- | --- | --- |
-| Thông báo tự hết hạn | TTL khi insert | Hết hạn có chấp nhận mất cả nội dung không, có cần lưu audit riêng không? |
-| Cập nhật trạng thái | Consistency khi update | Có đọc lại ngay, có nhiều writer tranh chấp, có cần LWT? |
-| Xóa thông báo | Consistency/timestamp khi delete | Có cần lưu sự kiện audit, repair đã được vận hành đúng chưa? |
-| Danh sách thông báo | QueryOptions/page size, `LIMIT`, partition key | Đọc theo recipient và ngày nào; cần paging state ra sao? |
-| Backfill/migration | Timestamp, batch size, retry | Có nguy cơ ghi cũ đè dữ liệu mới, cần bảo toàn nguyên timestamp không? |
+| Self-expiring notification | TTL on insert | Is losing content upon expiration acceptable, or is separate audit storage needed? |
+| Status update | Consistency on update | Will it be read immediately, are multiple writers competing, is LWT needed? |
+| Notification deletion | Consistency/timestamp on delete | Should an audit event be kept, and is repair operating properly? |
+| Notification listing | QueryOptions/page size, `LIMIT`, partition key | Which recipient and day are queried; how is paging state handled? |
+| Backfill/migration | Timestamp, batch size, retries | Is there risk of old data overwriting new data; should original timestamps be preserved? |
 
-### Ví dụ phương pháp đóng gói
+### Encapsulation Pattern Example
 
 ```java
 import java.time.Duration;
@@ -479,70 +479,70 @@ public class ExpiringNotificationWriter {
 }
 ```
 
-Lớp service thể hiện chính sách **12 giờ** ở một nơi dễ tìm, thay vì để controller quyết định ngẫu nhiên. Trong dự án lớn có thể tạo factory/options policy dùng chung nhưng không cần phức tạp hóa sớm. Cần document rõ nơi cấu hình CL mặc định nếu option không chỉ định.
+The service encapsulates the **12-hour** policy in one discoverable place instead of letting controllers pick arbitrary values. In larger projects, you can introduce a shared options factory/policy without over-engineering early. Clearly document where default CL is configured when options omit it.
 
-### Khi nào nên dùng trực tiếp CqlSession?
+### When Should You Use CqlSession Directly?
 
-`CassandraTemplate` tốt cho thao tác theo mapping entity. Với yêu cầu CQL nâng cao như conditional writes phức tạp, thao tác CAS, truy vấn đặc biệt hoặc kiểm soát statement-level attributes không được API template ở phiên bản đang dùng phơi bày, có thể sử dụng **CqlSession/driver** được Spring quản lý:
+`CassandraTemplate` is great for entity-mapped operations. For advanced CQL needs—such as complex conditional writes, CAS operations, specialized queries, or statement-level attributes not exposed by your Spring Data version's template API—use the Spring-managed **`CqlSession`/driver**:
 
-- Bind giá trị đúng kiểu, không nối input vào CQL.
-- Đặt consistency, timeout, page size ở statement khi cần.
-- Xử lý kết quả và trạng thái `[applied]` cho LWT.
-- Không tạo `CqlSession` mới cho mỗi request và không đóng session đang được nhiều repository/template dùng chung.
+- Bind values with proper types; never concatenate input into CQL strings.
+- Set consistency, timeouts, and page size on statements when needed.
+- Inspect results and `[applied]` status for LWTs.
+- Do not create a new `CqlSession` per request, and never close a session shared by repositories/templates.
 
-Đây là hai tầng API bổ trợ nhau, không phải yêu cầu chuyển toàn bộ dự án sang viết CQL tay.
+These two API layers complement each other; using `CqlSession` for edge cases does not mean rewriting an entire project in raw CQL.
 
-## 9. Các lỗi thường gặp
+## 9. Common Errors
 
-| Triệu chứng | Khả năng gây lỗi | Hướng kiểm tra |
+| Symptom | Likely Cause | How to Investigate |
 | --- | --- | --- |
-| Thông báo “biến mất” sau một thời gian | Insert/update đã đặt TTL lên các cột được ghi | Kiểm tra TTL, dữ liệu nào được ghi lại, yêu cầu lưu audit. |
-| Một số cột còn, một số cột hết hạn | TTL theo ô được ghi, không theo toàn bộ object | Kiểm tra CQL cụ thể của từng mutation. |
-| Gọi `insert` hai lần cùng ID nhưng không báo trùng | Cassandra insert thông thường là upsert | Nếu cần create-only, dùng `IF NOT EXISTS`/LWT phù hợp. |
-| Update vô tình ảnh hưởng cột khác | Ghi cả entity hoặc mapping xử lý `null` khác mong đợi | Dùng update theo field/CQL tường minh và kiểm chứng request. |
-| Một bản ghi mới không thắng dữ liệu cũ | Timestamp thủ công sai đơn vị/quá lớn | So sánh write timestamp và clock của các writer. |
-| Xóa thành công nhưng tài nguyên chưa được giải phóng | Cassandra tạo tombstone và dọn vật lý theo compaction | Theo dõi tombstone, repair, compaction và retention. |
-| Read-after-write đôi lúc thấy giá trị cũ | CL đọc thấp hơn kỳ vọng, replica chưa bắt kịp | Kiểm tra RF, local DC, write CL và read CL. |
-| Đọc 50 hàng mỗi trang nhưng API trả hàng nghìn | Nhầm page size với `LIMIT` | Giới hạn kết quả hoặc dùng API paging/streaming. |
-| Truy vấn quá chậm dù tăng timeout | Thiếu partition key hoặc hot partition | Thiết kế bảng theo truy vấn và đánh giá token distribution. |
-| LWT không áp dụng nhưng code vẫn báo thành công | Không kiểm tra kết quả điều kiện `[applied]` | Đọc trạng thái apply và xử lý nhánh không thỏa. |
+| Notification "disappears" after a while | Insert/update set a TTL on written columns | Check TTLs, which values were rewritten, and audit requirements. |
+| Some columns remain while others expire | TTL applies per written cell, not to the whole object | Inspect the exact CQL of each mutation. |
+| Calling `insert` twice with the same ID raises no duplicate error | Standard Cassandra inserts are upserts | If create-only is required, use `IF NOT EXISTS`/LWT appropriately. |
+| Update unexpectedly affects other columns | Full-entity write or unexpected `null` mapping | Use explicit field updates/CQL and verify generated requests. |
+| Newer record loses to older data | Manual timestamp in wrong units or too large | Compare write timestamps and writer clocks. |
+| Delete succeeds yet disk space is not freed | Cassandra writes tombstones and cleans physically via compaction | Monitor tombstones, repair, compaction, and retention. |
+| Read-after-write occasionally sees stale values | Read CL lower than expected, replica lagging | Check RF, local DC, write CL, and read CL. |
+| Reading 50 rows per page but API returns thousands | Confusing page size with `LIMIT` | Bound results or use proper paging/streaming APIs. |
+| Query remains slow despite increasing timeout | Missing partition key or hot partition | Design tables around queries and check token distribution. |
+| LWT did not apply yet code reports success | Ignored `[applied]` condition status | Read the applied flag and handle rejected branches. |
 
-## 10. Quy trình kiểm tra options trước khi đưa lên production
+## 10. Pre-Production Checklist for Options
 
-1. **Xác minh version:** ứng dụng đang dùng Spring Data Cassandra/Java driver nào? Builder/overload nào được hỗ trợ?
-2. **Xác minh schema:** partition key, clustering, kiểu cột, TTL trên bảng và replication strategy đã đúng với truy vấn chưa?
-3. **Xác minh hành vi ghi:** `insert`/`update` thực tế sinh mutation như thế nào; có cột `null`, TTL hoặc timestamp bất ngờ không?
-4. **Xác minh quyền và auth:** role kết nối có `SELECT`/`MODIFY` đúng bảng không; có TLS và secret phù hợp không?
-5. **Xác minh consistency:** CL mặc định của driver và CL override từ options có nhất quán với SLA không?
-6. **Xác minh điều kiện nghiệp vụ:** có yêu cầu tạo mới duy nhất, CAS hoặc đọc ngay sau ghi không? Nếu có, cần chứng minh cơ chế đáp ứng.
-7. **Xác minh pagination:** `LIMIT`, page size và paging state có phù hợp với API, bộ nhớ và lưu lượng không?
-8. **Đo trong môi trường tích hợp:** ghi/đọc/xóa với dữ liệu đại diện; kiểm tra TTL qua thời gian, latency và lỗi retry.
-9. **Quan sát vận hành:** ghi nhận timeout, failed reads/writes, tombstone, compaction, repair, request throughput theo use case.
-10. **Kiểm tra tài liệu bảo trì:** option nào thuộc logic nghiệp vụ, option nào là driver policy, khi nào có quyền thay đổi.
+1. **Verify versions:** which Spring Data Cassandra/Java Driver versions are used? Which builders/overloads are supported?
+2. **Verify schema:** do partition keys, clustering, column types, table default TTLs, and replication strategy match the queries?
+3. **Verify write behavior:** what exact mutations do `insert`/`update` emit; are there unexpected `null`s, TTLs, or timestamps?
+4. **Verify permissions and auth:** does the connecting role have `SELECT`/`MODIFY` on the right tables, with proper TLS and credentials?
+5. **Verify consistency:** are driver default CLs and option-level CL overrides aligned with the SLA?
+6. **Verify business invariants:** are create-only semantics, CAS, or immediate read-after-write required? If so, prove the mechanism satisfies them.
+7. **Verify pagination:** do `LIMIT`, page size, and paging state fit the API, memory budget, and traffic?
+8. **Measure in integration:** test insert/read/delete with representative data; verify TTL expiration over time, latency, and retry errors.
+9. **Operational observability:** track timeouts, failed reads/writes, tombstones, compaction, repair, and request throughput per use case.
+10. **Maintainability docs:** document which options are business policies vs. driver defaults, and who owns changes.
 
-Không nên chỉ kiểm tra một đoạn code “compile được”. Đúng API mà sai partition key, sai timestamp hoặc sai consistency vẫn có thể tạo lỗi nghiệp vụ khó phát hiện.
+Never stop at checking whether code "compiles." Calling the right API with the wrong partition key, wrong timestamp units, or wrong consistency still causes subtle business bugs.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-**Bài 1 — TTL:** Một app gọi `insert(notification, options)` với TTL 10 phút. Sau 5 phút, app chỉ cập nhật `state` bằng CQL không TTL. Sau phút thứ 10, trạng thái và nội dung có nhất thiết biến mất đồng thời không? Vì sao?
+**Scenario 1 — TTL:** An app calls `insert(notification, options)` with a 10-minute TTL. Five minutes later, the app updates only `state` using CQL without a TTL. After minute 10, do `state` and `message` necessarily disappear at the same time? Why?
 
-**Bài 2 — CL:** Keyspace có RF = 3 trong local DC. App ghi ở `LOCAL_QUORUM` nhưng đọc ở `LOCAL_ONE` ngay sau ghi và thỉnh thoảng thấy dữ liệu cũ. Đây có nhất thiết là lỗi repository không? Nên cân nhắc gì?
+**Scenario 2 — CL:** A keyspace has RF = 3 in the local DC. The app writes at `LOCAL_QUORUM` but reads at `LOCAL_ONE` immediately afterward and occasionally sees stale data. Is this necessarily a repository bug? What should be evaluated?
 
-**Bài 3 — Uniqueness:** Hai request đồng thời cùng tạo một thông báo với ID cố định. Một developer dùng `existsById` rồi `insert`; tại sao cách này vẫn có race condition? CQL nào có thể xử lý yêu cầu create-only?
+**Scenario 3 — Uniqueness:** Two concurrent requests try to create a notification with a fixed ID. A developer uses `existsById` followed by `insert`; why does this still have a race condition? Which CQL handles create-only semantics?
 
-**Bài 4 — Paging:** API muốn trả chính xác 30 thông báo trong mỗi response. Có thể chỉ tăng `pageSize(30)` rồi trả kết quả `select` không giới hạn không? Cần phân biệt điều gì?
+**Scenario 4 — Paging:** An API wants to return exactly 30 notifications per response. Can you simply set `pageSize(30)` and return the result of an unbounded `select`? What distinction must be made?
 
-**Bài 5 — Delete:** Vì sao `DELETE` thành công không đồng nghĩa dữ liệu đã biến mất khỏi SSTable và mọi replica ngay lập tức? Những cơ chế Cassandra nào liên quan?
+**Scenario 5 — Delete:** Why does a successful `DELETE` not mean the data has disappeared from SSTables and every replica immediately? Which Cassandra mechanisms are involved?
 
-**Bài 6 — Timestamp:** Một nhóm muốn đặt write timestamp cho mọi update bằng `System.currentTimeMillis()`, không chuyển đơn vị. Sai ở đâu? Hệ quả có thể là gì khi các writer khác dùng timestamp chuẩn?
+**Scenario 6 — Timestamp:** A team decides to set the write timestamp for every update using `System.currentTimeMillis()`, without unit conversion. What is wrong? What happens when other writers use standard timestamps?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Không. TTL áp dụng lên các giá trị được ghi; update `state` mới có thể có timestamp/TTL riêng và sống khác với `message`.
-2. Không nhất thiết. `LOCAL_ONE` có thể đọc replica chưa cập nhật. Đánh giá quorum đọc/ghi cùng DC, độ trễ và semantics mong muốn.
-3. Hai lần kiểm tra/ghi không nguyên tử. Dùng `INSERT ... IF NOT EXISTS`/LWT khi cần chống trùng thực sự.
-4. Không. Page size là kích thước trao đổi trang của driver; dùng `LIMIT`/query và paging API đúng để giới hạn response.
-5. Cassandra ghi tombstone, và dữ liệu được đối soát/dọn trong repair/compaction theo điều kiện phù hợp.
-6. CQL timestamp dùng microseconds, còn `currentTimeMillis()` trả milliseconds. Sai đơn vị có thể dẫn tới thứ tự phiên bản bất thường và ghi không thắng các mutation khác.
+1. No. TTL applies to the written values; the updated `state` has its own timestamp/TTL (none here) and outlives `message`.
+2. Not necessarily. `LOCAL_ONE` may read a replica that has not yet received the write. Evaluate quorum reads/writes in the same DC, latency, and desired semantics.
+3. Checking and writing in two steps is not atomic. Use `INSERT ... IF NOT EXISTS`/LWT when strict deduplication is needed.
+4. No. Page size controls driver chunk transfer size; use `LIMIT`/query bounds and proper paging APIs to limit the response.
+5. Cassandra writes a tombstone, and data is reconciled/purged during repair/compaction when eligible.
+6. CQL timestamps use microseconds, whereas `currentTimeMillis()` returns milliseconds. The unit mismatch causes abnormal version ordering where writes fail to win against other mutations.
 
-**Ghi nhớ:** `InsertOptions`, `UpdateOptions`, `DeleteOptions` và `QueryOptions` giúp mô tả **cách thực hiện** một thao tác Cassandra, nhưng không quyết định thay **mô hình dữ liệu và điều kiện CQL**. Hãy dùng TTL đúng phạm vi, timestamp đúng đơn vị, consistency theo SLA, LWT khi cần điều kiện thực sự, và paging phù hợp. Khi dùng Spring Data Cassandra, luôn kiểm chứng các options theo phiên bản framework, schema và cách driver xử lý request.
+**Key Takeaway:** `InsertOptions`, `UpdateOptions`, `DeleteOptions`, and `QueryOptions` specify **how** a Cassandra operation executes, but they do not replace **data modeling and CQL conditions**. Apply TTL within the right scope, timestamps in the right units, consistency aligned with SLAs, LWT when conditional invariants truly require it, and proper paging. When using Spring Data Cassandra, always verify options against your framework version, schema, and driver execution behavior.

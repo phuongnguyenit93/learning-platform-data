@@ -1,42 +1,42 @@
-# Che bí mật trong Actuator `env`, `configprops`, log và thông báo lỗi
+# Masking Secrets in Actuator `env`, `configprops`, Logs, and Error Responses
 
-Spring Cloud Config tập trung nhiều thuộc tính nhạy cảm như mật khẩu database, API token, client secret và thông tin kết nối dịch vụ. Config Server có thể giải mã giá trị `{cipher}` trước khi trả cho Config Client, vì vậy plaintext có thể xuất hiện trong `Environment` và các bean đã bind của ứng dụng đang chạy. Nếu Actuator, log hoặc thông báo lỗi hiển thị những giá trị này, người không có quyền đọc repository vẫn có thể lấy được bí mật từ bề mặt vận hành.
+Spring Cloud Config centralizes many sensitive properties such as database passwords, API tokens, client secrets, and service connection details. Config Server can decrypt `{cipher}` values before returning them to a Config Client, meaning plaintext can appear in the `Environment` and bound beans of the running application. If Actuator, logs, or error messages expose these values, someone without permission to read the repository can still retrieve secrets from operational surfaces.
 
-Spring Boot Actuator có cơ chế sanitize cho một số endpoint, nhưng cơ chế này không thay thế việc giới hạn endpoint và không tự lọc log hay response lỗi tùy chỉnh. Cần bảo vệ theo từng bề mặt: `env` và `configprops`, quyền truy cập management, log ứng dụng và nền tảng thu thập log, cùng error response gửi ra client.
+Spring Boot Actuator provides sanitization for certain endpoints, but sanitization does not replace endpoint restrictions and does not automatically filter application logs or custom error responses. Protection must cover each surface: `env` and `configprops`, management access permissions, application logs and log aggregation platforms, and error responses sent to clients.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu nhạy cảm có thể xuất hiện trong `/actuator/env` và `/actuator/configprops`.
-- Cấu hình `show-values` để giữ giá trị được sanitize và giới hạn quyền xem khi cần chẩn đoán.
-- Mở rộng quy tắc sanitize bằng `SanitizingFunction` cho các key riêng của ứng dụng.
-- Phân biệt sanitize của Actuator với việc lọc log và thông báo lỗi.
-- Giới hạn endpoint management bằng exposure, endpoint access, Spring Security và mạng nội bộ.
-- Tránh ghi secret trong log, request/response body, stack trace và validation error.
-- Kiểm thử để chứng minh một giá trị canary không xuất hiện trên các bề mặt vận hành.
+- Identify sensitive data that can appear in `/actuator/env` and `/actuator/configprops`.
+- Configure `show-values` to keep values sanitized and restrict visibility when diagnostics are required.
+- Extend sanitization rules using `SanitizingFunction` for application-specific keys.
+- Distinguish Actuator sanitization from filtering logs and error messages.
+- Restrict management endpoints via exposure, endpoint access, Spring Security, and internal networking.
+- Avoid writing secrets in logs, request/response bodies, stack traces, and validation errors.
+- Test to prove a canary value does not appear across operational surfaces.
 
-## Những bề mặt có thể làm lộ bí mật
+## Surfaces That Can Leak Secrets
 
-Một secret không chỉ có thể lộ từ repository. Khi ứng dụng đã nạp cấu hình, nhiều thành phần có thể đọc hoặc sao chép giá trị đó:
+A secret does not only leak from a repository. Once an application loads configuration, multiple components can read or copy that value:
 
-| Bề mặt | Nội dung có thể lộ | Ví dụ |
+| Surface | Content That Can Leak | Examples |
 |---|---|---|
-| Actuator `env` | Property source, tên key, origin và giá trị trong `Environment` | `spring.datasource.password`, `payment.api-token` |
-| Actuator `configprops` | Các bean `@ConfigurationProperties` sau binding | `DataSourceProperties`, `PaymentProperties` |
-| Log ứng dụng | Nội dung object, header, request body, URL, exception message và stack trace | `Authorization`, JDBC URL có credential, token trong query string |
-| Error response | Message, exception class, binding errors, rejected value và stack trace | Lỗi kết nối có URL nội bộ hoặc validation echo password |
-| Log/access log/APM tập trung | Bản sao log, HTTP exchange, trace attribute và context field | Log đã bị đẩy sang SIEM hoặc dịch vụ quan sát bên ngoài |
+| Actuator `env` | Property sources, key names, origins, and values in `Environment` | `spring.datasource.password`, `payment.api-token` |
+| Actuator `configprops` | Bound `@ConfigurationProperties` beans | `DataSourceProperties`, `PaymentProperties` |
+| Application logs | Object contents, headers, request bodies, URLs, exception messages, and stack traces | `Authorization`, JDBC URL with credentials, token in query string |
+| Error responses | Messages, exception classes, binding errors, rejected values, and stack traces | Connection error with internal URL or validation echoing password |
+| Centralized logs / access logs / APM | Log copies, HTTP exchanges, trace attributes, and context fields | Logs shipped to SIEM or external observability services |
 
-Với Spring Cloud Config, cần rà soát cả Config Server lẫn Config Client. Server có thể giữ khóa mã hóa và credential truy cập Git; client có thể nhận plaintext sau khi server giải mã. Bảo vệ một phía không ngăn endpoint hoặc log của phía còn lại tiết lộ giá trị.
+With Spring Cloud Config, audit both Config Server and Config Clients. The server may hold encryption keys and Git credentials; clients may receive plaintext after server decryption. Protecting one side does not stop the other side's endpoints or logs from exposing values.
 
-## Hiểu `env` và `configprops`
+## Understanding `env` and `configprops`
 
-`/actuator/env` hiển thị các property source trong Spring `Environment`, cùng thông tin về nguồn và thứ tự ưu tiên. Endpoint có thể giúp tìm giá trị đến từ Config Server, biến môi trường, system property hay file cục bộ.
+`/actuator/env` displays property sources in the Spring `Environment`, along with origin and precedence details. This endpoint helps trace whether a value came from Config Server, environment variables, system properties, or local files.
 
-`/actuator/configprops` hiển thị các bean được bind bằng `@ConfigurationProperties`. Nó giúp kiểm tra cấu hình ứng dụng đã được bind ra sao, nhưng cũng có thể chứa các trường như username, password, API key hoặc endpoint nội bộ.
+`/actuator/configprops` displays beans bound via `@ConfigurationProperties`. It helps inspect how application configuration bound, yet can also contain fields like usernames, passwords, API keys, or internal endpoints.
 
-Ví dụ một Config Client nhận cấu hình sau từ Config Server:
+Example of a Config Client receiving this configuration from Config Server:
 
 ```yaml
 spring:
@@ -50,17 +50,17 @@ payment:
     api-token: ${PAYMENT_GATEWAY_TOKEN}
 ```
 
-Sau khi placeholder được phân giải và cấu hình được bind, các giá trị thật có thể nằm trong `Environment` hoặc bean cấu hình. Vì vậy, việc không commit plaintext vào Git không đủ để bảo vệ chúng khi runtime.
+Once placeholders are resolved and configuration binds, real values can reside in the `Environment` or configuration beans. Therefore, keeping plaintext out of Git alone is not enough to protect them at runtime.
 
-## Sanitize giá trị trong Actuator
+## Sanitizing Values in Actuator
 
-Tài liệu Spring Boot hiện hành cho các dòng 3.4/3.5 và 4.x quy định giá trị của các endpoint sanitize như `env`, `configprops` và `quartz` được che mặc định bằng `******`. Có thể kiểm soát bằng thuộc tính `show-values`:
+Current Spring Boot documentation for 3.4/3.5 and 4.x specifies that values on sanitized endpoints such as `env`, `configprops`, and `quartz` are masked by default with `******`. Behavior is controlled via `show-values`:
 
-- `never`: luôn che giá trị.
-- `always`: hiển thị giá trị cho mọi người gọi, nếu không có `SanitizingFunction` áp dụng.
-- `when-authorized`: chỉ hiển thị giá trị cho người gọi đã xác thực và có role được cấu hình, nếu không có `SanitizingFunction` áp dụng.
+- `never`: always mask values.
+- `always`: display values to all callers, unless a `SanitizingFunction` applies.
+- `when-authorized`: display values only to authenticated callers holding a configured role, unless a `SanitizingFunction` applies.
 
-Trong production, nên khai báo rõ `never` cho cả `env` và `configprops`, kể cả khi phiên bản hiện tại đã sanitize mặc định. Cấu hình tường minh giúp chính sách dễ đọc và giảm nguy cơ thay đổi ngoài ý muốn khi nâng cấp hoặc thay security configuration.
+In production, explicitly set `never` for both `env` and `configprops`, even when the current version sanitizes by default. Explicit configuration makes policies clear and lowers the risk of unintended behavior changes during upgrades or security configuration edits.
 
 ```yaml
 management:
@@ -71,7 +71,7 @@ management:
       show-values: never
 ```
 
-Nếu nhóm vận hành cần xem một số giá trị không nhạy cảm khi chẩn đoán, cân nhắc chỉ cấp quyền theo role và vẫn giữ quy tắc sanitize tùy chỉnh cho key nhạy cảm:
+If operations need to inspect certain non-sensitive values during diagnostics, consider restricting by role while retaining custom sanitization rules for sensitive keys:
 
 ```yaml
 management:
@@ -84,13 +84,13 @@ management:
       roles: ACTUATOR_ADMIN
 ```
 
-Ở đây chỉ người dùng đã xác thực và có role `ACTUATOR_ADMIN` mới được phép xem các giá trị không bị quy tắc sanitize khác che. Hãy cấp role này cho nhóm vận hành có trách nhiệm, không cấp rộng cho tài khoản ứng dụng hoặc người dùng cuối.
+Here, only authenticated users with the `ACTUATOR_ADMIN` role can view values not masked by another sanitization rule. Grant this role strictly to responsible operations teams, never broadly to application accounts or end users.
 
-Lưu ý: với JMX, Spring Boot xem mọi người gọi là đã được authorize cho `when-authorized`. Nếu không có nhu cầu đọc giá trị qua JMX, hãy không expose các endpoint này qua JMX hoặc bảo vệ JMX bằng cơ chế truy cập riêng. Đừng giả định role HTTP cũng giới hạn được JMX.
+Note: over JMX, Spring Boot treats all callers as authorized for `when-authorized`. If there is no need to read values via JMX, do not expose these endpoints over JMX or protect JMX with a separate access mechanism. Do not assume HTTP roles also restrict JMX.
 
-## Chỉ expose endpoint thực sự cần thiết
+## Expose Only Necessary Endpoints
 
-Mặc định, Spring Boot chỉ expose `health` qua HTTP. Không nên bật `env` và `configprops` chỉ để tiện quan sát thường xuyên. Nếu dashboard chỉ cần health và info, hãy giới hạn exposure:
+By default, Spring Boot exposes only `health` over HTTP. Do not enable `env` and `configprops` merely for routine convenience. If dashboards only need health and info, restrict exposure:
 
 ```yaml
 management:
@@ -100,7 +100,7 @@ management:
         include: health,info
 ```
 
-Nếu một quy trình chẩn đoán cần `env` hoặc `configprops`, bật tạm thời trong môi trường được bảo vệ, giữ `show-values: never`, giới hạn quyền và tắt lại sau khi hoàn tất. Có thể loại trừ rõ các endpoint nhạy cảm khi danh sách include rộng hơn:
+If a diagnostic procedure requires `env` or `configprops`, enable them temporarily in a protected environment, keep `show-values: never`, restrict permissions, and turn them back off afterward. You can explicitly exclude sensitive endpoints when the include list is broader:
 
 ```yaml
 management:
@@ -111,9 +111,9 @@ management:
         exclude: env,configprops,heapdump,logfile
 ```
 
-`*` có ý nghĩa đặc biệt trong YAML nên phải đặt trong dấu nháy. Danh sách exclude có ưu tiên cao hơn include.
+`*` has special meaning in YAML and must be quoted. The exclude list takes precedence over include.
 
-Từ Spring Boot 3.4, có thể áp dụng endpoint access theo hướng opt-in. Ví dụ chỉ cho phép health read-only và vô hiệu hóa env/configprops:
+Starting with Spring Boot 3.4, you can enforce opt-in endpoint access. For example, allowing only read-only health and disabling `env`/`configprops`:
 
 ```yaml
 management:
@@ -129,11 +129,11 @@ management:
       access: none
 ```
 
-Endpoint có access `none` bị loại khỏi application context. Nếu cần dùng `env` trong một đợt điều tra, có thể thay đổi cấu hình triển khai có kiểm soát rồi hoàn nguyên sau đó. Với Spring Boot cũ chưa hỗ trợ endpoint access, sử dụng `exposure.include`/`exclude` và Spring Security để kiểm soát.
+An endpoint with `none` access is omitted from the application context. If `env` is needed during an investigation, apply a controlled deployment configuration change and revert it afterward. On older Spring Boot versions lacking endpoint access properties, use `exposure.include`/`exclude` and Spring Security for control.
 
-## Giới hạn management bằng mạng và cổng riêng
+## Restricting Management via Dedicated Network and Port
 
-Có thể tách management endpoint khỏi cổng nghiệp vụ:
+Management endpoints can be separated from the business API port:
 
 ```yaml
 management:
@@ -142,15 +142,15 @@ management:
     address: 10.20.0.15
 ```
 
-Địa chỉ trên chỉ là ví dụ mạng nội bộ; chọn interface thực tế của môi trường triển khai. Cổng riêng không tự làm endpoint an toàn. Cần thêm firewall, network policy, security group hoặc ingress rule để chỉ monitoring/operations network được kết nối. Nếu dùng reverse proxy hoặc service mesh, không route management port ra Internet và không cho người dùng bên ngoài truy cập qua một đường dẫn phụ.
+The address above is merely an internal network example; choose the actual interface for your deployment environment. A separate port does not automatically make endpoints secure. Add firewalls, network policies, security groups, or ingress rules so only the monitoring/operations network can connect. If using a reverse proxy or service mesh, never route the management port to the Internet or let external users reach it via a secondary path.
 
-Nếu management endpoint dùng chung cổng với API nghiệp vụ, bảo đảm gateway và security filter không tạo route bỏ qua xác thực. Kiểm tra cả HTTP lẫn JMX; chỉ chặn `/actuator/env` ở ingress nhưng để JMX mở vẫn có thể làm lộ cùng dữ liệu.
+If management endpoints share a port with business APIs, ensure gateways and security filters create no unauthenticated bypass routes. Check both HTTP and JMX; blocking `/actuator/env` at ingress while leaving JMX open can still expose the same data.
 
-## Bảo vệ endpoint bằng Spring Security
+## Protecting Endpoints with Spring Security
 
-Khi Spring Security có trên classpath và ứng dụng chưa khai báo `SecurityFilterChain` tùy chỉnh, Spring Boot tự bảo vệ các Actuator endpoint ngoài health. Nếu định nghĩa một `SecurityFilterChain`, auto-configuration bảo mật Actuator sẽ lùi lại; ứng dụng phải tự cấu hình quy tắc cho các endpoint và phần còn lại của ứng dụng.
+When Spring Security is on the classpath and the application defines no custom `SecurityFilterChain`, Spring Boot automatically protects Actuator endpoints other than health. Defining a custom `SecurityFilterChain` causes Actuator's security auto-configuration to back off; the application must explicitly configure rules for Actuator endpoints and the rest of the application.
 
-Ví dụ một filter chain dành cho Actuator:
+Example filter chain for Actuator:
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -175,15 +175,15 @@ public class ActuatorSecurityConfiguration {
 }
 ```
 
-Đây chỉ là chain dành cho Actuator. Khi ứng dụng có chain tùy chỉnh, cần thêm chain riêng với matcher và rule phù hợp cho API nghiệp vụ; không để các request không khớp chain nào rơi vào cấu hình cho phép ngoài ý muốn. Trong môi trường production, ưu tiên cơ chế xác thực của tổ chức như OAuth2 Resource Server, mTLS hoặc identity-aware proxy thay cho tài khoản dùng chung.
+This chain covers Actuator only. When the application uses custom chains, add dedicated chains with appropriate matchers and rules for business APIs; never allow unmatched requests to fall into an unintended permissive setup. In production, prefer organizational authentication mechanisms such as OAuth2 Resource Server, mTLS, or an identity-aware proxy over shared accounts.
 
-Role trong ví dụ là `ACTUATOR_ADMIN`; Spring Security `hasRole` sẽ kiểm tra authority theo quy ước `ROLE_ACTUATOR_ADMIN`. Nếu cấu hình `management.endpoint.env.roles`, dùng cùng tên role theo quy tắc của Actuator.
+The role in the example is `ACTUATOR_ADMIN`; Spring Security's `hasRole` checks for the `ROLE_ACTUATOR_ADMIN` authority by convention. If configuring `management.endpoint.env.roles`, use the matching role name following Actuator rules.
 
-## Mở rộng quy tắc sanitize bằng `SanitizingFunction`
+## Extending Sanitization Rules with `SanitizingFunction`
 
-Các quy tắc mặc định nhận diện nhiều tên key phổ biến như password hoặc secret, nhưng ứng dụng có thể dùng tên riêng như `partner.access-code`, `signingMaterial`, `tenantCredential` hoặc `x-api-token`. Không nên giả định mọi key nhạy cảm đều được tự động nhận diện.
+Default rules recognize many common key names like `password` or `secret`, yet applications may use custom names such as `partner.access-code`, `signingMaterial`, `tenantCredential`, or `x-api-token`. Never assume every sensitive key is detected automatically.
 
-Từ Spring Boot 3.5, có thể khai báo `SanitizingFunction` bằng helper `sanitizeValue()` và điều kiện `ifKeyContains()`:
+Starting in Spring Boot 3.5, you can declare a `SanitizingFunction` using the `sanitizeValue()` helper and `ifKeyContains()` condition:
 
 ```java
 import org.springframework.boot.actuate.endpoint.SanitizingFunction;
@@ -212,9 +212,9 @@ public class ActuatorSanitizationConfiguration {
 }
 ```
 
-`ifKeyContains()` so khớp không phân biệt chữ hoa/chữ thường. Khi key phù hợp, giá trị được thay bằng giá trị đã sanitize. Các `SanitizingFunction` được gọi theo thứ tự cho đến khi một function thay đổi giá trị. Tên key trong danh sách cần được điều chỉnh theo quy ước đặt tên thực tế của module và các thư viện tích hợp.
+`ifKeyContains()` matches case-insensitively. When a key matches, its value is replaced with the sanitized value. `SanitizingFunction` beans are invoked in order until one modifies the value. Adjust the key list to match your module's and integrated libraries' actual naming conventions.
 
-Với Spring Boot trước 3.5, `SanitizingFunction` đã có từ các phiên bản trước, nhưng một số helper tiện dụng như `ifKeyContains()` chưa có. Có thể triển khai bằng lambda dựa trên `SanitizableData`:
+Before Spring Boot 3.5, `SanitizingFunction` already existed in prior versions, though convenience helpers like `ifKeyContains()` were absent. You can implement it with a lambda over `SanitizableData`:
 
 ```java
 @Bean
@@ -232,45 +232,45 @@ SanitizingFunction redactLegacyKeys() {
 }
 ```
 
-Ví dụ này dùng `withSanitizedValue()` để giữ cơ chế che giá trị của Spring Boot. Cần kiểm thử danh sách key riêng của ứng dụng; bộ lọc theo tên không thể nhận ra một secret được lưu dưới tên vô hại như `partner.value`.
+This example uses `withSanitizedValue()` to preserve Spring Boot's masking mechanism. Test against your application's custom keys; name-based filters cannot recognize a secret stored under an innocuous name like `partner.value`.
 
-`SanitizingFunction` áp dụng cho các endpoint có hỗ trợ sanitize như `env`, `configprops` và `quartz`. Nó không tự động sửa nội dung log, HTTP response nghiệp vụ, message broker hoặc exception message. Không dùng nó như một bộ lọc dữ liệu toàn hệ thống.
+`SanitizingFunction` applies to sanitization-capable endpoints such as `env`, `configprops`, and `quartz`. It does not automatically redact logs, business HTTP responses, message brokers, or exception messages. Do not treat it as a system-wide data filter.
 
-## Không để secret đi vào log
+## Keeping Secrets Out of Logs
 
-Actuator sanitization không tác động đến SLF4J, Logback, Log4j2 hoặc log do thư viện ghi. Ứng dụng phải kiểm soát nội dung log ngay tại nơi phát sinh.
+Actuator sanitization does not affect SLF4J, Logback, Log4j2, or library-emitted logs. Applications must control log contents at the source.
 
-### Tránh log object cấu hình và giá trị nhạy cảm
+### Avoid Logging Configuration Objects and Sensitive Values
 
-Không log toàn bộ `Environment`, `Binder`, bean `@ConfigurationProperties`, request DTO hoặc object chứa credential. Một câu lệnh `toString()` tưởng như tiện lợi có thể in mọi field:
+Never log an entire `Environment`, `Binder`, `@ConfigurationProperties` bean, request DTO, or object containing credentials. A seemingly convenient `toString()` call can print every field:
 
 ```java
-// Không nên: object có thể chứa apiToken hoặc clientSecret
+// Avoid: the object may contain apiToken or clientSecret
 log.debug("Payment configuration: {}", paymentProperties);
 
-// Nên: chỉ ghi metadata không nhạy cảm
+// Recommended: log only non-sensitive metadata
 log.info("Payment gateway configured; provider={}, timeout={}",
         paymentProperties.getProvider(),
         paymentProperties.getTimeout());
 ```
 
-Với cấu hình chứa secret, không sinh `toString()` tự động có tất cả field. Có thể loại field nhạy cảm khỏi Lombok `@ToString`, record log, debugger renderer và diagnostic dump. Không truyền password hoặc token làm tham số log kể cả ở level DEBUG/TRACE vì production có thể bật level đó trong quá trình điều tra.
+For configuration holding secrets, do not auto-generate a `toString()` containing all fields. Exclude sensitive fields from Lombok `@ToString`, log records, debugger renderers, and diagnostic dumps. Never pass passwords or tokens as log arguments even at DEBUG/TRACE levels, because production may enable those levels during investigations.
 
-### Không ghi header, body và URL có credential
+### Never Log Credentials in Headers, Bodies, or URLs
 
-Các dữ liệu sau không nên được log nguyên dạng:
+The following data must not be logged raw:
 
-- Header `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` và header API key riêng.
-- Request/response body có password, access token, thông tin cá nhân hoặc payload thanh toán.
-- URL có user-info hoặc token trong query string.
-- JDBC URL, connection string hoặc cloud endpoint có embedded credential.
-- Form validation object có `rejectedValue` là password/token.
+- `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and custom API key headers.
+- Request/response bodies containing passwords, access tokens, personal data, or payment payloads.
+- URLs with userinfo or tokens in query strings.
+- JDBC URLs, connection strings, or cloud endpoints with embedded credentials.
+- Form validation objects whose `rejectedValue` is a password or token.
 
-Nếu cần log HTTP exchange, chỉ chọn allowlist các trường như method, route template, status, duration, request ID và service name. Không log body mặc định. Nếu bắt buộc debug body, chỉ thực hiện trong môi trường cô lập với dữ liệu giả, thời gian ngắn và cơ chế xóa sau kiểm thử.
+If HTTP exchange logging is required, log only an allowlist of fields such as method, route template, status, duration, request ID, and service name. Do not log bodies by default. If body debugging is unavoidable, run it strictly in an isolated environment with fake data, for a short duration, and delete logs afterward.
 
-### Log lỗi có kiểm soát
+### Controlled Error Logging
 
-Không ghép `exception.getMessage()` vào response hoặc log nếu exception có thể chứa URL, header hay payload nhạy cảm. Có thể ghi loại lỗi, service đích, operation, status và correlation ID; giữ stack trace trong hệ thống nội bộ chỉ khi đã đánh giá dữ liệu exception.
+Never concatenate `exception.getMessage()` into responses or logs if the exception might contain URLs, headers, or sensitive payloads. Log the error type, target service, operation, status, and correlation ID; retain stack traces in internal systems only after evaluating exception contents.
 
 ```java
 try {
@@ -284,17 +284,17 @@ try {
 }
 ```
 
-Nếu cần stack trace để điều tra, hãy bảo đảm exception không chứa secret hoặc dùng exception wrapper đã loại bỏ thông tin nhạy cảm. Không log nguyên request command. Log nội bộ vẫn phải được bảo vệ bằng quyền truy cập, retention, mã hóa và audit; “chỉ log nội bộ” không đồng nghĩa dữ liệu an toàn.
+If stack traces are required for investigation, ensure exceptions carry no secrets or wrap them to strip sensitive details. Never log the raw request command. Internal logs must still be protected with access controls, retention limits, encryption, and auditing; "internal logs only" does not mean data is safe.
 
-### Kiểm soát structured logging và hệ thống thu thập log
+### Controlling Structured Logging and Log Aggregation Systems
 
-Spring Boot hỗ trợ structured logging JSON. Có thể loại bỏ một số field khỏi JSON output bằng `logging.structured.json.exclude`, nhưng tùy chọn này lọc member theo đường dẫn JSON; nó không tự tìm và che secret được nhúng trong chuỗi message. Vì vậy, không xem cấu hình exclude là giải pháp thay cho việc không log dữ liệu nhạy cảm ngay từ đầu.
+Spring Boot supports JSON structured logging. Specific fields can be omitted from JSON output via `logging.structured.json.exclude`, yet that option filters members by JSON path; it does not locate and mask secrets embedded inside message strings. Therefore, do not treat exclude settings as a substitute for never logging sensitive data in the first place.
 
-Kiểm tra toàn bộ đường đi của log: console/stdout, file, rolling archive, container runtime, sidecar, log forwarder, APM, trace, SIEM và bản backup. Một giá trị bị loại khỏi dashboard vẫn có thể còn trong raw event hoặc archive. Đặt retention phù hợp, hạn chế quyền đọc và có quy trình xóa/điều tra khi phát hiện rò rỉ.
+Audit the entire log pipeline: console/stdout, files, rolling archives, container runtimes, sidecars, log forwarders, APM, traces, SIEM, and backups. A value hidden in a dashboard may still sit in raw events or archives. Set appropriate retention, restrict read access, and establish deletion/investigation procedures when leaks are discovered.
 
-## Che thông tin trong error response
+## Masking Information in Error Responses
 
-Spring Boot có thể trả thông tin lỗi qua `/error`, bao gồm message, exception, binding errors hoặc stack trace tùy cấu hình. Trong production, không trả những chi tiết này cho client. Với Spring Boot 3.x, có thể cấu hình:
+Spring Boot can return error details via `/error`, including messages, exceptions, binding errors, or stack traces depending on configuration. In production, never return those details to clients. With Spring Boot 3.x, configure:
 
 ```yaml
 server:
@@ -305,7 +305,7 @@ server:
     include-stacktrace: never
 ```
 
-Trong Spring Boot 4.x, nhóm thuộc tính error được chuyển sang prefix `spring.web.error`:
+In Spring Boot 4.x, error properties moved under the `spring.web.error` prefix:
 
 ```yaml
 spring:
@@ -317,9 +317,9 @@ spring:
       include-stacktrace: never
 ```
 
-Các giá trị `never` ngăn default error response đưa message, binding errors và stack trace ra ngoài. `include-exception: false` không thêm tên exception vào response. Hãy xác nhận prefix theo major version Spring Boot đang dùng; không chép cấu hình Boot 3 sang Boot 4 mà không kiểm tra metadata của phiên bản.
+Setting `never` prevents the default error response from exposing messages, binding errors, and stack traces. `include-exception: false` omits the exception class name from responses. Verify the property prefix for your Spring Boot major version; never copy Boot 3 properties to Boot 4 without checking version metadata.
 
-Với API do ứng dụng tự xử lý, dùng `@RestControllerAdvice` hoặc cơ chế Problem Details để trả mã lỗi ổn định và nội dung an toàn:
+For application-handled API errors, use `@RestControllerAdvice` or Problem Details to return stable error codes and safe messages:
 
 ```java
 @RestControllerAdvice
@@ -337,28 +337,28 @@ public class ApiExceptionHandler {
 }
 ```
 
-Không dùng `ex.getMessage()` làm `detail`, không trả stack trace và không thêm request body vào extension property. Nếu cần hỗ trợ, thêm correlation ID để đội vận hành tìm log nội bộ. Với validation error, chỉ trả tên field và mã lỗi đã chuẩn hóa; không trả `rejectedValue` vì nó có thể là password hoặc token.
+Never use `ex.getMessage()` as `detail`, never return stack traces, and never add request bodies to extension properties. If support correlation is needed, include a correlation ID so operations can inspect internal logs. For validation errors, return only the field name and standardized error code; never return `rejectedValue` as it may be a password or token.
 
-## Kiểm tra các endpoint và log có liên quan
+## Reviewing Related Endpoints and Logs
 
-Ngoài `env` và `configprops`, hãy rà soát các endpoint và thành phần có thể làm lộ dữ liệu:
+Beyond `env` and `configprops`, review all endpoints and components capable of leaking data:
 
-| Endpoint/thành phần | Rủi ro | Cách xử lý |
+| Endpoint / Component | Risk | Mitigation |
 |---|---|---|
-| `/actuator/env` | Giá trị Environment và property source | Giữ `show-values: never`, không expose mặc định |
-| `/actuator/configprops` | Giá trị bean đã bind | Giữ `show-values: never`, giới hạn role/exposure |
-| `/actuator/logfile` | Đọc toàn bộ log file | Không expose nếu không cần; bảo vệ như kho log |
-| `/actuator/httpexchanges` | Request/response metadata, có thể chứa URI/header tùy repository/filter | Không ghi header/body nhạy cảm vào repository |
-| `/actuator/heapdump` | Heap có thể chứa plaintext, token và object runtime | Không expose công khai; giới hạn truy cập và lưu trữ an toàn |
-| `/actuator/threaddump` | Có thể lộ thông tin thread, argument và trạng thái nội bộ | Chỉ cấp quyền cho nhóm vận hành |
-| `/actuator/info` | Có thể hiển thị `info.*` và metadata tùy chỉnh | Không đặt secret trong `info.*` |
-| JMX | Có thể truy cập endpoint ngoài HTTP | Kiểm soát JMX riêng hoặc tắt exposure không cần thiết |
+| `/actuator/env` | `Environment` values and property sources | Keep `show-values: never`, do not expose by default |
+| `/actuator/configprops` | Bound bean values | Keep `show-values: never`, restrict role/exposure |
+| `/actuator/logfile` | Reads the entire log file | Do not expose unless needed; protect like log storage |
+| `/actuator/httpexchanges` | Request/response metadata, may hold URIs/headers depending on repository/filter | Never record sensitive headers/bodies in repository |
+| `/actuator/heapdump` | Heap may hold plaintext secrets, tokens, and runtime objects | Never expose publicly; restrict access and store securely |
+| `/actuator/threaddump` | May reveal thread details, arguments, and internal state | Grant only to operations teams |
+| `/actuator/info` | May display `info.*` and custom metadata | Never place secrets in `info.*` |
+| JMX | Can access endpoints outside HTTP | Control JMX separately or disable unnecessary exposure |
 
-Heap dump đặc biệt nhạy cảm: dù response không hiển thị password, dump có thể chứa object và chuỗi plaintext trong bộ nhớ. Cần hạn chế quyền tạo/tải, mã hóa nơi lưu và xóa bản dump theo retention.
+Heap dumps are especially sensitive: even when HTTP responses omit passwords, memory dumps can contain plaintext objects and strings. Restrict dump creation/download permissions, encrypt storage, and delete dumps per retention policy.
 
-## Kiểm thử để chứng minh không rò rỉ
+## Testing to Prove Zero Leakage
 
-Không chỉ dựa vào việc cấu hình có vẻ đúng. Tạo một giá trị canary giả, không phải secret thật, rồi kiểm tra toàn bộ bề mặt:
+Do not rely merely on configuration looking right. Create a fake canary value—never a real secret—and test every surface:
 
 ```yaml
 app:
@@ -366,66 +366,66 @@ app:
     api-token: ACTUATOR_SECRET_CANARY_7f3d9a
 ```
 
-Checklist kiểm thử:
+Testing checklist:
 
-1. Gọi `/actuator/env` và `/actuator/configprops` bằng tài khoản thường; xác nhận endpoint không expose hoặc giá trị canary được che.
-2. Gọi lại bằng tài khoản vận hành; xác nhận role và `show-values` hoạt động đúng chính sách.
-3. Nếu có JMX, kiểm tra đường truy cập JMX và bảo đảm không lộ canary ngoài dự kiến.
-4. Gọi API nghiệp vụ gây lỗi validation và lỗi upstream; xác nhận response không chứa canary, message nội bộ hoặc stack trace.
-5. Tạo request có header/body giả lập; kiểm tra application log, access log, HTTP exchange, trace và log tập trung không chứa canary.
-6. Bật DEBUG/TRACE trong môi trường thử nghiệm và chạy lại; bảo đảm log vẫn không ghi giá trị nhạy cảm.
-7. Kiểm tra log archive, backup và công cụ tìm kiếm log, không chỉ console hiện tại.
-8. Thử với key có tên riêng của ứng dụng để xác nhận `SanitizingFunction` bắt được các trường hợp không nằm trong mặc định.
-9. Xác nhận endpoint management không thể truy cập từ mạng người dùng cuối.
-10. Xóa canary và dữ liệu thử nghiệm sau khi hoàn tất.
+1. Call `/actuator/env` and `/actuator/configprops` with a standard account; confirm endpoints are not exposed or the canary value is masked.
+2. Repeat with an operations account; verify roles and `show-values` behave per policy.
+3. If JMX is enabled, test JMX access paths and ensure no unintended canary exposure.
+4. Trigger validation errors and upstream errors on business APIs; confirm responses contain no canary, internal messages, or stack traces.
+5. Send requests with simulated headers/bodies; verify application logs, access logs, HTTP exchanges, traces, and centralized logs contain no canary.
+6. Enable DEBUG/TRACE in a test environment and rerun; verify logs still record no sensitive values.
+7. Check log archives, backups, and log search tools, not only live console output.
+8. Test custom application key names to confirm `SanitizingFunction` catches keys omitted by defaults.
+9. Confirm management endpoints are unreachable from end-user networks.
+10. Remove the canary and test artifacts once finished.
 
-Có thể dùng tìm kiếm chuỗi canary trong log thử nghiệm:
+You can search test logs for the canary string:
 
 ```bash
 grep -R "ACTUATOR_SECRET_CANARY_7f3d9a" ./logs
 ```
 
-Trong môi trường Windows, có thể dùng `Select-String` trên thư mục log thử nghiệm. Không chạy tìm kiếm trên kho log production bằng một lệnh có thể vô tình in secret thật ra terminal hoặc lưu vào history.
+On Windows, you can use `Select-String` against the test log directory. Never run searches across production log stores with a command that might accidentally print real secrets to the terminal or save them in shell history.
 
-## Khi phát hiện bí mật đã bị lộ
+## When a Secret Leak Is Detected
 
-Nếu secret xuất hiện trong Actuator response, log, trace hoặc error response, hãy xử lý như một sự cố credential:
+If a secret appears in an Actuator response, log, trace, or error response, treat it as a credential incident:
 
-1. Thu hồi hoặc rotate credential ở hệ thống đích trước khi dọn bản sao dữ liệu.
-2. Xác định key, giá trị, thời điểm, instance, endpoint và nhóm người có thể đã truy cập.
-3. Kiểm tra access log, reverse proxy, JMX, log pipeline, APM, archive và backup.
-4. Gỡ hoặc giới hạn endpoint gây lộ; sửa sanitizer, logging code hoặc error handler.
-5. Làm sạch bản sao log theo chính sách retention và quy trình incident response; giữ lại bằng chứng cần thiết đã được bảo vệ.
-6. Kiểm thử lại bằng canary mới và xác nhận các instance đã nhận cấu hình bảo vệ.
-7. Ghi nhận nguyên nhân gốc và bổ sung regression test để ngăn tái diễn.
+1. Revoke or rotate the credential on the target system before scrubbing data copies.
+2. Identify the key, value, timestamp, instance, endpoint, and who may have accessed it.
+3. Inspect access logs, reverse proxies, JMX, log pipelines, APM, archives, and backups.
+4. Disable or restrict the leaking endpoint; fix sanitizers, logging code, or error handlers.
+5. Scrub log copies per retention policies and incident response procedures while preserving protected forensic evidence.
+6. Retest with a new canary and confirm all instances received the protective configuration.
+7. Document root cause and add regression tests to prevent recurrence.
 
-Chỉ xóa dòng log hoặc che endpoint sau sự cố không làm credential đã lộ trở nên an toàn. Nếu secret có thể đã được đọc, phải rotate/revoke và đánh giá phạm vi ảnh hưởng.
+Simply deleting log lines or hiding an endpoint after an incident does not make an exposed credential safe. If the secret could have been read, rotate/revoke it and assess the blast radius.
 
-## Checklist cấu hình production
+## Production Configuration Checklist
 
-- [ ] Chỉ expose endpoint Actuator thực sự cần thiết.
-- [ ] `env.show-values` và `configprops.show-values` được đặt `never` theo mặc định production.
-- [ ] Nếu dùng `when-authorized`, endpoint có role cụ thể và chỉ cấp cho nhóm được ủy quyền.
-- [ ] JMX không vô tình mở giá trị cho người gọi không được phép.
-- [ ] Có `SanitizingFunction` cho tên key riêng của ứng dụng.
-- [ ] Management port/address chỉ truy cập từ mạng quản trị.
-- [ ] Spring Security bảo vệ endpoint; custom `SecurityFilterChain` đã cấu hình cả actuator và API nghiệp vụ.
-- [ ] Không log object cấu hình, secret, authorization header, cookie, body hoặc URL chứa token.
-- [ ] Error response không bao gồm message, exception, binding value hay stack trace.
-- [ ] Log, trace, HTTP exchange, archive và backup có quyền truy cập/retention phù hợp.
-- [ ] Heap dump và logfile endpoint không được expose rộng.
-- [ ] Có kiểm thử canary xác nhận không rò rỉ trên tất cả bề mặt.
-- [ ] Có quy trình rotate/revoke khi phát hiện lộ secret.
+- [ ] Expose only strictly necessary Actuator endpoints.
+- [ ] `env.show-values` and `configprops.show-values` default to `never` in production.
+- [ ] If using `when-authorized`, assign specific roles strictly to authorized groups.
+- [ ] JMX does not inadvertently reveal values to unauthorized callers.
+- [ ] `SanitizingFunction` covers custom application key names.
+- [ ] Management port/address is reachable only from management networks.
+- [ ] Spring Security protects endpoints; custom `SecurityFilterChain` covers both Actuator and business APIs.
+- [ ] Never log configuration objects, secrets, authorization headers, cookies, bodies, or tokenized URLs.
+- [ ] Error responses omit messages, exceptions, binding values, and stack traces.
+- [ ] Logs, traces, HTTP exchanges, archives, and backups enforce appropriate access controls and retention.
+- [ ] Heap dump and logfile endpoints are not broadly exposed.
+- [ ] Canary testing confirms zero leakage across all surfaces.
+- [ ] Rotation/revocation procedures are ready when a secret leak is detected.
 
-## Kết luận
+## Conclusion
 
-Actuator `env` và `configprops` có thể hiển thị giá trị đã được Config Client nạp và bind, bao gồm secret được Config Server giải mã. Spring Boot hỗ trợ sanitize và `show-values`, nhưng cần giữ `never` trong production, giới hạn exposure, bảo vệ bằng role và mạng, đồng thời mở rộng `SanitizingFunction` cho các tên key riêng.
+Actuator `env` and `configprops` can expose values loaded and bound by Config Client, including secrets decrypted by Config Server. Spring Boot supports sanitization and `show-values`, yet production should keep `never`, restrict exposure, protect with roles and network boundaries, and extend `SanitizingFunction` for custom key names.
 
-Sanitize của Actuator không lọc log hay error response. Ứng dụng phải chủ động không ghi secret, header, body hoặc exception message nhạy cảm; response lỗi cần trả mã lỗi và correlation ID thay vì chi tiết nội bộ. Kiểm thử bằng canary trên Actuator, log, trace và response là cách xác nhận chính sách thực sự hoạt động.
+Actuator sanitization does not filter logs or error responses. Applications must proactively avoid logging secrets, sensitive headers, bodies, or exception messages; error responses should return error codes and correlation IDs rather than internal details. Testing with a canary across Actuator, logs, traces, and responses is how you verify the policy actually works.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot – Actuator Endpoints và Sanitization](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+- [Spring Boot – Actuator Endpoints and Sanitization](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 - [Spring Boot – Customizing Sanitization](https://docs.spring.io/spring-boot/how-to/actuator.html#actuator.endpoints.customizing-sanitization)
 - [Spring Boot – Logging](https://docs.spring.io/spring-boot/reference/features/logging.html)
 - [Spring Boot – Servlet Error Handling](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.spring-mvc.error-handling)

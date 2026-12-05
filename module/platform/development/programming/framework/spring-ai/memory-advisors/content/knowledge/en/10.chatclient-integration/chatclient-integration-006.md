@@ -1,58 +1,58 @@
-# Chia sẻ ChatClient an toàn giữa nhiều người dùng
+# Sharing a ChatClient Safely Across Multiple Users
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objective and Real-World Scenario
 
-Một dịch vụ chatbot Spring Boot có thể phục vụ hàng nghìn người dùng bằng **một bean `ChatClient`**. Lợi ích là dùng chung cấu hình mô hình, system prompt và chuỗi advisor, thay vì tạo một client mới cho từng HTTP request. Điều quan trọng là **lịch sử hội thoại phải thuộc đúng người dùng và đúng cuộc hội thoại**, ngay cả khi nhiều request chạy đồng thời trên cùng ứng dụng.
+A Spring Boot chatbot service can serve thousands of users with **a single `ChatClient` bean**. The benefit is sharing model configuration, system prompts, and the advisor chain instead of creating a new client for every HTTP request. What matters is that **conversation history must belong to the right user and the right conversation**, even when many requests run concurrently on the same application.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chương **Tích hợp ChatClient** này tập trung vào ranh giới giữa cấu hình dùng chung và trạng thái riêng của từng request. Sau bài học, bạn có thể:
+In the **SPRING_AI_MEMORY_ADVISORS** module, this **ChatClient Integration** chapter focuses on the boundary between shared configuration and per-request state. After this lesson, you will be able to:
 
-- Giải thích vì sao có thể dùng chung một `ChatClient` được cấu hình sẵn cho nhiều người dùng.
-- Đưa câu hỏi, `conversationId` và các tham số advisor vào **từng lần gọi `prompt()`**, tránh giữ thông tin người dùng trong cấu hình toàn cục.
-- Gắn một conversation với danh tính đã xác thực và kiểm tra quyền sở hữu trước khi đọc hoặc ghi memory.
-- Phân biệt tính độc lập giữa các conversation với vấn đề **hai request đồng thời cập nhật cùng một conversation**.
-- Kết hợp `MessageChatMemoryAdvisor`, `ChatMemoryRepository`, bộ nhớ theo cửa sổ và bộ nhớ ngữ nghĩa mà không làm lộ dữ liệu giữa các tenant.
-- Chọn repository dùng chung khi scale nhiều instance, đồng thời thiết kế kiểm thử quyền riêng tư, chi phí và độ nhất quán.
+- Explain why a single pre-configured `ChatClient` can be shared across multiple users.
+- Pass the question, `conversationId`, and advisor parameters into **each `prompt()` call**, avoiding user-specific info in global configuration.
+- Bind a conversation to an authenticated identity and verify ownership before reading or writing memory.
+- Distinguish independence between conversations from the problem of **two concurrent requests updating the same conversation**.
+- Combine `MessageChatMemoryAdvisor`, `ChatMemoryRepository`, windowed memory, and semantic memory without leaking data across tenants.
+- Choose a shared repository when scaling across multiple instances, and design tests for privacy, cost, and consistency.
 
-**Lưu ý phiên bản:** Ví dụ chính dùng `ChatMemory`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` theo Spring AI 1.1.x/2.0.x. Từ **Spring AI 2.1.0**, nhóm `ChatMemory` và các advisor liên quan bị đánh dấu *deprecated* và dự kiến bỏ ở 3.0.0; Spring AI hướng đến **Session Memory**. Cách xác thực người dùng, cấp phát conversation và phân quyền vẫn cần thiết khi chuyển API.
+**Version note:** The main examples use `ChatMemory`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` from Spring AI 1.1.x/2.0.x. Starting in **Spring AI 2.1.0**, `ChatMemory` and its related advisors are marked *deprecated* and scheduled for removal in 3.0.0; Spring AI moves toward **Session Memory**. User authentication, conversation provisioning, and authorization remain equally necessary when migrating APIs.
 
-## 2. Thành phần nào dùng chung và thành phần nào thuộc request?
+## 2. Which Components Are Shared and Which Belong to a Request?
 
-Một `ChatClient` được tạo qua `ChatClient.Builder` chủ yếu mang **cấu hình dùng chung**. Spring AI tự cấu hình `ChatClient.Builder` dạng *prototype* khi có `ChatModel` phù hợp; mỗi điểm inject có thể nhận một builder riêng. Ứng dụng thông thường có thể gọi `build()` một lần trong bean `@Configuration` và inject `ChatClient` đó vào service/controller.
+A `ChatClient` created via `ChatClient.Builder` primarily holds **shared configuration**. Spring AI auto-configures a *prototype*-scoped `ChatClient.Builder` when a suitable `ChatModel` exists; each injection point can receive its own builder. A typical application calls `build()` once in a `@Configuration` bean and injects that `ChatClient` into services/controllers.
 
-| Thành phần | Phạm vi nên dùng | Lưu ý |
+| Component | Recommended Scope | Notes |
 | --- | --- | --- |
-| `ChatModel`, `ChatClient` đã build | Dùng chung trong ứng dụng khi cấu hình và dependency phù hợp | Client có thể khởi tạo một request spec mới mỗi lần `prompt()`. |
-| `ChatClient.Builder` | Dùng để tạo/cấu hình client, thường ở startup | Builder thay đổi cấu hình; không đặt logic thay đổi builder cho từng người dùng trên một biến dùng chung. |
-| `MessageChatMemoryAdvisor` | Có thể đăng ký trong `defaultAdvisors` của client dùng chung | Advisor đọc ID từ context của **từng lần gọi**, không cố định một ID cho mọi người. |
-| `ChatMemory`, `ChatMemoryRepository` | Bean dùng chung để phục vụ nhiều ID | Dữ liệu tách theo `conversationId` và khả năng của repository; tự nó không kiểm tra chủ sở hữu. |
-| `ChatClient.ChatClientRequestSpec` từ `prompt()` | Một yêu cầu cụ thể | Chứa text, options, advisor parameters và tool registrations của request đó. |
-| `conversationId` nội bộ | Một cuộc hội thoại cụ thể | Phải được máy chủ gắn với người dùng/tenant đã xác thực. |
-| Danh tính, quyền truy cập và câu hỏi | Một HTTP request | Lấy từ security context đã xác thực, không từ một trường có thể giả mạo trong body. |
+| `ChatModel`, built `ChatClient` | Shared across the application when config and dependencies fit | Client initializes a new request spec on each `prompt()`. |
+| `ChatClient.Builder` | Used to create/configure the client, typically at startup | Builder mutates configuration; never run per-user builder mutations on a shared instance. |
+| `MessageChatMemoryAdvisor` | Can be registered in `defaultAdvisors` of a shared client | Advisor reads the ID from **each call's** context, never hardcoding one ID for everyone. |
+| `ChatMemory`, `ChatMemoryRepository` | Shared beans serving many IDs | Data is partitioned by `conversationId` and repository capabilities; it does not check ownership itself. |
+| `ChatClient.ChatClientRequestSpec` from `prompt()` | A single specific request | Holds that request's text, options, advisor parameters, and tool registrations. |
+| Internal `conversationId` | A single specific conversation | Must be bound by the server to an authenticated user/tenant. |
+| Identity, access rights, and question | A single HTTP request | Derived from the authenticated security context, never from a forgeable body field. |
 
-Sơ đồ tổng quan:
+Overview diagram:
 
 ```mermaid
 flowchart TD
-  A["User A: request / conversation A"] --> G["Xác thực + kiểm tra quyền"]
+  A["User A: request / conversation A"] --> G["Authenticate + check permission"]
   B["User B: request / conversation B"] --> G
-  G --> R["Chọn memory key nội bộ theo chủ sở hữu"]
-  R --> C["Cùng một ChatClient bean"]
+  G --> R["Select internal memory key by owner"]
+  R --> C["Same ChatClient bean"]
   C --> D["MessageChatMemoryAdvisor"]
   D --> M["ChatMemory"]
-  M --> K[("ChatMemoryRepository dùng chung")]
-  K --> A1["Lịch sử conversation A"]
-  K --> B1["Lịch sử conversation B"]
+  M --> K[("Shared ChatMemoryRepository")]
+  K --> A1["Conversation A history"]
+  K --> B1["Conversation B history"]
   C --> L["ChatModel"]
 ```
 
-**Dùng chung `ChatClient` không tự động có nghĩa là dùng chung lịch sử.** Việc tách biệt phụ thuộc vào ID được truyền vào advisor, backend lưu trữ và kiểm tra quyền của ứng dụng. Ngược lại, tạo một `ChatClient` riêng cho mỗi người dùng **không thay thế** được phân quyền nếu các client vẫn ghi vào cùng một memory key.
+**Sharing a `ChatClient` does not automatically mean sharing history.** Isolation depends on the ID passed into the advisor, the storage backend, and application-level authorization checks. Conversely, creating a separate `ChatClient` per user **does not replace** authorization if those clients still write to the same memory key.
 
-## 3. Hai cách thiết kế dễ làm lẫn dữ liệu
+## 3. Two Designs That Easily Mix Up Data
 
-### Lỗi 1: Dùng một ID cho mọi người
+### Mistake 1: Using One ID for Everyone
 
 ```java
-// SAI: tất cả người dùng cùng đọc/ghi một luồng lịch sử.
+// WRONG: all users read/write the same history stream.
 String answer = chatClient.prompt()
         .user(userQuestion)
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "default"))
@@ -60,14 +60,14 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Nếu user A nói “Mã đơn của tôi là A123” rồi user B hỏi “Mã đơn tôi là gì?”, advisor có thể nạp lịch sử của A vào prompt của B. Đây là lỗi **rò rỉ ngữ cảnh**, không chỉ là giảm chất lượng câu trả lời.
+If user A says “My order ID is A123” and user B then asks “What is my order ID?”, the advisor could inject A's history into B's prompt. That is a **context leakage** bug, not merely degraded answer quality.
 
-Các bản Spring AI mới **không còn** `ChatMemory.DEFAULT_CONVERSATION_ID`: `MessageChatMemoryAdvisor` yêu cầu `ChatMemory.CONVERSATION_ID` tường minh và sẽ báo lỗi nếu thiếu. Tuy nhiên, tự truyền chuỗi hằng `"default"` vẫn là sai về bảo mật dù code có thể chạy.
+Recent Spring AI releases **no longer have** `ChatMemory.DEFAULT_CONVERSATION_ID`: `MessageChatMemoryAdvisor` requires an explicit `ChatMemory.CONVERSATION_ID` and fails if it is missing. Still, hardcoding `"default"` yourself remains a security bug even if the code runs.
 
-### Lỗi 2: Ghi thông tin người dùng vào biến dùng chung
+### Mistake 2: Storing User Data in a Shared Field
 
 ```java
-// SAI: biến trạng thái request nằm trong một singleton service.
+// WRONG: request state stored on a singleton service.
 @Service
 class UnsafeChatService {
     private final ChatClient chatClient;
@@ -90,13 +90,13 @@ class UnsafeChatService {
 }
 ```
 
-Hai thread có thể xen kẽ như sau: A gán `currentConversationId = "A"`, B gán `"B"`, rồi A đọc biến sau khi B đã thay đổi. Kết quả là request A vô tình dùng ID B. Việc gắn `volatile` hay dùng `AtomicReference` **không** sửa lỗi thiết kế: vẫn chỉ có một ô nhớ chứa ID cuối cùng cho tất cả request.
+Two threads can interleave as follows: A sets `currentConversationId = "A"`, B sets `"B"`, and then A reads the field after B overwrote it. Consequently, request A accidentally uses B's ID. Adding `volatile` or using `AtomicReference` **does not** fix this design flaw: there is still only one shared slot holding the latest ID for all requests.
 
-Giải pháp là để `conversationId` trong **biến cục bộ** của lời gọi và chỉ truyền nó vào request spec vừa tạo. Tránh lưu request spec, `Authentication` hoặc dữ liệu theo user trong field mutable của singleton advisor/service.
+The solution is keeping `conversationId` in a **local variable** of the call and passing it only to the newly created request spec. Avoid storing request specs, `Authentication`, or per-user data in mutable fields of singleton advisors/services.
 
-## 4. Cấu hình một `ChatClient` dùng chung
+## 4. Configuring a Shared `ChatClient`
 
-Giả sử ứng dụng Spring Boot đã có starter `ChatModel` và `ChatClient.Builder` được tự cấu hình. Khai báo một `ChatClient` và một `ChatMemory` rõ ràng:
+Assume the Spring Boot app has a `ChatModel` starter and an auto-configured `ChatClient.Builder`. Declare a `ChatClient` and a `ChatMemory` explicitly:
 
 ```java
 package com.example.multiuser;
@@ -124,7 +124,7 @@ public class ChatConfiguration {
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
                 .defaultSystem(
-                        "Bạn là trợ lý học Java. Trả lời rõ và đúng phạm vi.")
+                        "You are a Java learning assistant. Answer clearly and within scope.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build())
                 .build();
@@ -132,23 +132,23 @@ public class ChatConfiguration {
 }
 ```
 
-Các bean trên được chia sẻ cho tất cả request. Trong cấu hình Spring AI có starter memory phù hợp, `ChatMemoryRepository` in-memory có thể được cung cấp mặc định nếu chưa khai báo repository khác. Nó phù hợp để học và kiểm thử nhưng không bền qua restart và không được chia sẻ giữa nhiều instance. Khi triển khai thật, thay bằng repository dùng chung như JDBC nếu cần giữ lịch sử qua deployment.
+These beans are shared across all requests. In a Spring AI setup with the corresponding memory starter, an in-memory `ChatMemoryRepository` may be provided by default when no other repository is declared. It is handy for learning and testing, yet does not survive restarts and is not shared across instances. In real deployments, switch to a shared repository such as JDBC if history must persist across deployments.
 
-Những gì **có thể dùng chung** là system prompt chung và cấu hình advisor. Những gì **không được cố định** trong bean là `conversationId`, câu hỏi, token đăng nhập, định danh tenant, tham số lọc Vector Store và các quyền riêng của request.
+What **can be shared** is the general system prompt and advisor setup. What **must never be hardcoded** in beans is `conversationId`, questions, login tokens, tenant identifiers, Vector Store filter parameters, or per-request permissions.
 
-## 5. Bảo vệ conversation: ID công khai và memory key nội bộ
+## 5. Protecting Conversations: Public ID vs. Internal Memory Key
 
-`ChatMemoryRepository` nhận `conversationId` như một khóa lưu/đọc; nó **không biết** ID đó thuộc user nào. Nếu HTTP client tự gửi một ID bất kỳ và server chuyển thẳng ID đó vào advisor, một người có thể đoán hoặc lấy được ID người khác và yêu cầu hệ thống đọc lịch sử không thuộc quyền.
+`ChatMemoryRepository` accepts `conversationId` as a read/write key; it **does not know** which user owns that ID. If an HTTP client supplies an arbitrary ID and the server passes it straight to the advisor, someone could guess or obtain another user's ID and make the system read unauthorized history.
 
-Một thiết kế an toàn sử dụng hai loại định danh:
+A secure design uses two kinds of identifiers:
 
-| Định danh | Ai tạo / quản lý? | Mục đích |
+| Identifier | Who Creates / Manages It? | Purpose |
 | --- | --- | --- |
-| `publicConversationId` | Máy chủ cấp phát và gửi cho ứng dụng khách; nên khó đoán như UUID ngẫu nhiên | Chọn hội thoại trong API và giao diện. |
-| `memoryKey` | Máy chủ sinh và lưu cùng bản ghi conversation | Khóa nội bộ dùng với `ChatMemory.CONVERSATION_ID`, không cần lộ ra ngoài. |
-| `ownerSubject`, `tenantId` | Lấy từ danh tính đã xác thực và bản ghi server-side | Kiểm tra quyền trước khi trả `memoryKey`. |
+| `publicConversationId` | Issued by server and sent to client; should be unpredictable like a random UUID | Selects the conversation in the API and UI. |
+| `memoryKey` | Generated by server and stored with the conversation record | Internal key used with `ChatMemory.CONVERSATION_ID`, never needing to leave the server. |
+| `ownerSubject`, `tenantId` | Taken from verified identity and server-side records | Verifies ownership before returning `memoryKey`. |
 
-Ví dụ một bảng **PostgreSQL** dùng để ánh xạ chủ sở hữu:
+Example **PostgreSQL** table for mapping ownership:
 
 ```sql
 CREATE TABLE ai_conversation (
@@ -163,39 +163,39 @@ CREATE INDEX idx_ai_conversation_owner
     ON ai_conversation (tenant_id, owner_subject);
 ```
 
-Khi tạo conversation, server sinh `id = UUID.randomUUID()` và `memory_key = UUID.randomUUID().toString()` rồi insert bản ghi với `tenant_id` và `owner_subject` lấy từ identity hợp lệ. Mỗi cuộc hội thoại có **memory key khác nhau**, kể cả khi cùng một user tạo nhiều conversation.
+When creating a conversation, the server generates `id = UUID.randomUUID()` and `memory_key = UUID.randomUUID().toString()`, then inserts the row with `tenant_id` and `owner_subject` from a validated identity. Each conversation has a **distinct memory key**, even when the same user creates multiple conversations.
 
-Khi truy cập, server tìm khóa bằng **cả ba điều kiện**: `id`, `tenant_id`, `owner_subject`. Không tìm theo `id` rồi mới hy vọng logic ở tầng model phân quyền. Bản ghi không có hoặc không thuộc người dùng nên trả `404 Not Found` hoặc thông báo từ chối thích hợp theo chính sách của hệ thống, tránh để lộ sự tồn tại của conversation người khác.
+On access, the server looks up the key using **all three conditions**: `id`, `tenant_id`, and `owner_subject`. Do not look up by `id` alone and hope model-layer logic enforces permissions. Missing or unauthorized records should return `404 Not Found` or an appropriate denial per system policy, avoiding leaking whether someone else's conversation exists.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as API + Spring Security
     participant O as Conversation ownership DB
     participant C as Shared ChatClient
     participant M as Memory repository
     U->>S: POST publicConversationId + message
-    S->>S: Kiểm tra token / user / tenant
-    S->>O: Tìm id AND tenant AND owner
-    alt Không có quyền
-        O-->>S: Không có kết quả
+    S->>S: Verify token / user / tenant
+    S->>O: Query id AND tenant AND owner
+    alt Unauthorized
+        O-->>S: No result
         S-->>U: 404/403
-    else Được phép
-        O-->>S: memoryKey nội bộ
+    else Authorized
+        O-->>S: Internal memoryKey
         S->>C: prompt().user().advisors(memoryKey)
-        C->>M: Đọc/ghi theo memoryKey
-        M-->>C: Lịch sử đúng conversation
-        C-->>U: Nội dung trả lời
+        C->>M: Read/write by memoryKey
+        M-->>C: Right conversation history
+        C-->>U: Answer content
     end
 ```
 
-Thiết kế này cần **database ánh xạ chủ sở hữu** bên cạnh kho chat memory. Có thể dùng một database cho cả hai loại dữ liệu với schema/bảng riêng; `ChatMemoryRepository` không tự cung cấp chức năng quản lý hội thoại và phân quyền.
+This design requires **an ownership-mapping database** alongside the chat memory store. One database can host both datasets under separate schemas/tables; `ChatMemoryRepository` does not itself provide conversation management and authorization.
 
-## 6. Ví dụ REST API nhận danh tính đã xác thực
+## 6. REST API Example Accepting Verified Identity
 
-Ví dụ dưới đây minh họa ứng dụng sử dụng Spring Security OAuth2 Resource Server, JWT đã được xác minh chữ ký/issuer/audience theo cấu hình của dự án và một `ChatMemoryRepository` đã được cấu hình. Giả sử identity provider có claim `tenant_id`; đây là **quy ước của ứng dụng**, không phải claim bắt buộc của mọi JWT.
+The example below illustrates an application using Spring Security OAuth2 Resource Server, a JWT verified for signature/issuer/audience per project configuration, and a configured `ChatMemoryRepository`. Assume the identity provider includes a `tenant_id` claim; this is **an application convention**, not a mandatory claim in every JWT.
 
-Với Gradle Groovy DSL, các dependency thường cần (phiên bản do Spring Boot BOM và Spring AI BOM tương thích quản lý):
+With Gradle Groovy DSL, typical dependencies needed (versions managed by compatible Spring Boot BOM and Spring AI BOM):
 
 ```groovy
 dependencies {
@@ -210,7 +210,7 @@ dependencies {
 }
 ```
 
-`application.yml` (lấy tất cả bí mật qua environment/secret manager):
+`application.yml` (pulling all secrets from environment/secret manager):
 
 ```yaml
 spring:
@@ -228,9 +228,9 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Trong môi trường thật, phải kiểm tra **audience**, phạm vi token, cách ánh xạ tenant đáng tin cậy và các quy tắc truy cập bằng cấu hình Spring Security/authorization server. Phần code dưới đây chỉ tập trung vào chọn conversation trước khi gọi `ChatClient`; nó **không thay thế toàn bộ cấu hình bảo mật** của dự án.
+In production, you must verify **audience**, token scopes, trusted tenant mapping, and access rules via Spring Security/authorization server configuration. The code below focuses only on selecting the conversation before calling `ChatClient`; it **does not replace your project's full security configuration**.
 
-### 6.1. Đọc `memoryKey` từ bản ghi mà user được quyền sử dụng
+### 6.1. Reading `memoryKey` from a Record the User Owns
 
 ```java
 package com.example.multiuser;
@@ -267,16 +267,16 @@ public class ConversationAccess {
 
         if (key == null) {
             throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND, "Không tìm thấy hội thoại");
+                    HttpStatus.NOT_FOUND, "Conversation not found");
         }
         return key;
     }
 }
 ```
 
-Câu SQL này lấy `tenantId` và `ownerSubject` từ danh tính **đã xác thực**, không từ body. Nếu UUID tồn tại nhưng thuộc về user khác, truy vấn vẫn không trả `memoryKey`. `JdbcTemplate` dùng tham số bind, tránh nối chuỗi SQL từ đầu vào.
+This SQL query takes `tenantId` and `ownerSubject` from the **authenticated** identity, not the request body. Even if the UUID exists but belongs to another user, the query still returns no `memoryKey`. `JdbcTemplate` uses bound parameters, avoiding SQL string concatenation from input.
 
-### 6.2. Service dùng chung `ChatClient`, truyền ID theo lời gọi
+### 6.2. Service Sharing `ChatClient`, Passing ID Per Call
 
 ```java
 package com.example.multiuser;
@@ -302,11 +302,11 @@ public class ChatService {
             String tenantId, String ownerSubject, UUID publicId,
             String question) {
 
-        // Phân quyền trước khi advisor có thể đọc hoặc ghi memory.
+        // Authorize before the advisor can read or write memory.
         String memoryKey = access.requireMemoryKey(
                 tenantId, ownerSubject, publicId);
 
-        // Mỗi lần prompt() có request spec và context riêng.
+        // Each prompt() has its own request spec and context.
         return chatClient.prompt()
                 .user(question)
                 .advisors(a -> a.param(
@@ -317,9 +317,9 @@ public class ChatService {
 }
 ```
 
-Không có biến `currentUser`, `currentTenant` hay `currentConversationId` trong field của `ChatService`. Hai HTTP request có thể cùng dùng `chatClient` nhưng truyền **hai `memoryKey` khác nhau** vào hai request spec khác nhau.
+There is no `currentUser`, `currentTenant`, or `currentConversationId` field on `ChatService`. Two HTTP requests can share `chatClient` while passing **two different `memoryKey` values** into two separate request specs.
 
-### 6.3. Controller lấy user và tenant từ JWT
+### 6.3. Controller Extracting User and Tenant from JWT
 
 ```java
 package com.example.multiuser;
@@ -361,7 +361,7 @@ public class ChatController {
         String tenantId = jwt.getClaimAsString("tenant_id");
         if (tenantId == null || tenantId.isBlank()) {
             throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN, "Thiếu tenant hợp lệ");
+                    HttpStatus.FORBIDDEN, "Missing valid tenant");
         }
 
         if (input == null || input.conversationId() == null
@@ -369,7 +369,7 @@ public class ChatController {
                 || input.message().isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "conversationId và message không được để trống");
+                    "conversationId and message must not be empty");
         }
 
         return new AskReply(chats.ask(
@@ -379,9 +379,9 @@ public class ChatController {
 }
 ```
 
-Endpoint `/api/chat/messages` phải được bảo vệ bởi Spring Security Resource Server với JWT đã xác thực; `@AuthenticationPrincipal` không tự cấu hình cơ chế xác thực. Tên claim `tenant_id` và quyền tương ứng phải được chuẩn hóa ở identity provider/ứng dụng. Không chấp nhận trường `tenantId` hay `userId` do client tự thêm vào JSON để thay thế identity.
+The `/api/chat/messages` endpoint must be protected by Spring Security Resource Server with a validated JWT; `@AuthenticationPrincipal` does not configure authentication by itself. The `tenant_id` claim name and associated permissions must be standardized in your identity provider/application. Never accept client-supplied `tenantId` or `userId` fields in JSON as a substitute for verified identity.
 
-Ví dụ HTTP:
+HTTP example:
 
 ```http
 POST /api/chat/messages
@@ -390,75 +390,75 @@ Content-Type: application/json
 
 {
   "conversationId": "0252722f-8e88-4ad5-ab23-f4572794b82c",
-  "message": "Tôi đang học Spring AI. Hãy ghi nhớ điều đó."
+  "message": "I am learning Spring AI. Please remember that."
 }
 ```
 
-Chỉ dùng ID đã được **server tạo trước đó** cho người dùng hiện tại; endpoint tạo conversation và chính sách xác thực không nằm trong phạm vi ví dụ. Câu truy vấn quyền sở hữu sẽ từ chối UUID chưa tồn tại hoặc không thuộc user/tenant hiện hành.
+Only use an ID **previously created by the server** for the current user; conversation creation endpoints and auth setup are outside this example's scope. The ownership query rejects nonexistent UUIDs or UUIDs belonging to another user/tenant.
 
-## 7. Tính độc lập giữa người dùng và rủi ro khi ghi đồng thời
+## 7. User Independence and Concurrent Write Risks
 
-Có hai kiểu đồng thời cần phân biệt:
+Two kinds of concurrency must be distinguished:
 
-| Tình huống | `ChatClient` dùng chung | Memory cần xử lý |
+| Scenario | Shared `ChatClient` | Memory Handling Needed |
 | --- | --- | --- |
-| User A và user B hỏi cùng lúc, ID khác nhau | Có thể tạo hai request spec riêng và xử lý độc lập | Repository trả lịch sử của từng ID; không để advisor tùy chỉnh dùng biến mutable chung. |
-| User A mở hai conversation cùng lúc | Một client dùng chung | Mỗi conversation có memory key riêng; không gom hai hội thoại chỉ vì cùng chủ sở hữu. |
-| Hai tab cùng cập nhật **một** conversation | Một client dùng chung | Nguy cơ hai lượt đọc cùng snapshot rồi ghi đè; cần quy tắc tuần tự hóa hoặc kiểm soát xung đột. |
-| Hai pod phục vụ cùng conversation | Mỗi pod có client riêng, không sao | Repository phải dùng chung và có chiến lược consistency cho cùng ID. |
+| User A and user B ask at the same time, different IDs | Safely creates two separate request specs and runs independently | Repository returns each ID's history; ensure custom advisors hold no shared mutable fields. |
+| User A opens two conversations at the same time | One shared client | Each conversation has its own memory key; never merge two threads just because they share an owner. |
+| Two tabs update **one** conversation simultaneously | One shared client | Risk of both turns reading the same snapshot and overwriting each other; needs serialization or conflict control. |
+| Two pods serve the same conversation | Each pod has its own client, no issue | Repository must be shared and enforce a consistency strategy for the same ID. |
 
-**`ChatClient` dùng chung không bảo đảm hai request ghi cùng một conversation sẽ có thứ tự hợp lý.** Với `MessageWindowChatMemory`, thao tác thêm thường gồm đọc danh sách hiện tại, thêm message, cắt cửa sổ, rồi gọi `ChatMemoryRepository.saveAll`. Hai request đồng thời có thể xảy ra:
+**A shared `ChatClient` does not guarantee that two requests writing to the same conversation are ordered safely.** With `MessageWindowChatMemory`, adding messages typically reads the current list, appends messages, trims the window, and calls `ChatMemoryRepository.saveAll`. Two concurrent requests can interleave:
 
 ```text
 T0: Memory ID X = [U1, A1]
-T1: Request R2 đọc [U1, A1]
-T2: Request R3 đọc [U1, A1]
-T3: R2 ghi [U1, A1, U2, A2]
-T4: R3 ghi [U1, A1, U3, A3]
-=> R2 có thể bị mất trong snapshot cuối dù đã nhận phản hồi.
+T1: Request R2 reads [U1, A1]
+T2: Request R3 reads [U1, A1]
+T3: R2 writes [U1, A1, U2, A2]
+T4: R3 writes [U1, A1, U3, A3]
+=> R2 may be lost from the final snapshot despite already receiving a reply.
 ```
 
-Thậm chí nếu database đảm bảo mỗi `saveAll` chạy trong transaction, **tổng chuỗi đọc–sửa–ghi** tại tầng memory vẫn có thể không nguyên tử. Có thể giải quyết bằng:
+Even if the database runs each `saveAll` inside a transaction, **the full read–modify–write sequence** at the memory layer can still be non-atomic. This can be solved by:
 
-1. Tuần tự hóa các lượt theo `memoryKey`, không chặn conversation của người dùng khác.
-2. Khi có nhiều pod, dùng queue hoặc cơ chế lock/version phân tán; `synchronized` trong một JVM không đủ.
-3. Xác định thứ tự trước khi gọi LLM, kiểm soát retry và timeout để tránh một lượt được ghi hai lần.
-4. Đặt giới hạn số lượt cùng lúc cho một conversation; trả trạng thái đang xử lý hoặc xếp hàng theo thiết kế giao diện.
+1. Serializing turns per `memoryKey`, without blocking other users' conversations.
+2. With multiple pods, using queues or distributed locks/versioning; an in-JVM `synchronized` block is not enough.
+3. Establishing ordering before calling the LLM, and controlling retries and timeouts so one turn is not recorded twice.
+4. Limiting concurrent in-flight turns per conversation; returning a busy status or queuing according to UI design.
 
-Không dùng một lock toàn cục cho mọi conversation nếu không cần thiết, vì nó khiến các user độc lập phải chờ nhau.
+Never use a single global lock across all conversations unnecessarily, as that forces independent users to wait on one another.
 
-## 8. Một repository cho nhiều instance và giới hạn của memory window
+## 8. One Repository Across Multiple Instances and Memory Window Limits
 
-`InMemoryChatMemoryRepository` giữ dữ liệu trong RAM của từng tiến trình. Khi ứng dụng khởi động lại hoặc load balancer chuyển request sang pod khác, một `conversationId` có thể trả về lịch sử rỗng hoặc khác nhau.
+`InMemoryChatMemoryRepository` keeps data in each process's RAM. When the app restarts or a load balancer routes a request to another pod, a `conversationId` can return empty or divergent history.
 
 ```mermaid
 flowchart TD
-    U["User với conversation đã xác thực"] --> LB["Load balancer"]
+    U["User with verified conversation"] --> LB["Load balancer"]
     LB --> P1["Pod A: ChatClient + Advisor"]
     LB --> P2["Pod B: ChatClient + Advisor"]
-    P1 --> D[("JDBC ChatMemoryRepository dùng chung")]
+    P1 --> D[("Shared JDBC ChatMemoryRepository")]
     P2 --> D
 ```
 
-Với JDBC repository chia sẻ, cả hai pod đọc cùng kho và có thể giữ ngữ cảnh qua restart của một pod. Cần cùng schema, connection credentials và quy tắc memory key; đồng thời thử các tình huống cập nhật đồng thời. JDBC Chat Memory API cũ **không lưu đầy đủ tool-call/tool-response messages**; nếu cần transcript công cụ đầy đủ, nên đánh giá Session Memory với `JdbcSessionRepository`.
+With a shared JDBC repository, both pods read the same store and can preserve context across a pod restart. Ensure identical schema, connection credentials, and memory key rules, and test concurrent updates. The legacy JDBC Chat Memory API **does not store full tool-call/tool-response messages**; if full tool transcripts are required, evaluate Session Memory with `JdbcSessionRepository`.
 
-`MessageWindowChatMemory.maxMessages(12)` chỉ giới hạn **số message của một conversation**, không giới hạn token, không bảo đảm lưu toàn bộ lịch sử và không đặt trần cho số conversation trong kho. Một user gửi tài liệu dài có thể khiến prompt rất lớn dù chỉ có vài message. Nên giới hạn độ dài request, số lượt đồng thời, dữ liệu được khôi phục và ngân sách token; theo dõi usage từ provider.
+`MessageWindowChatMemory.maxMessages(12)` only limits **the number of messages in one conversation**; it does not limit tokens, does not guarantee storing full history, and does not cap total conversations in the store. A single user sending a long document can produce a huge prompt even with few messages. Cap request lengths, concurrent turns, restored history, and token budgets, and track provider usage.
 
-## 9. Kết hợp bộ nhớ ngữ nghĩa mà vẫn tách đúng tenant
+## 9. Combining Semantic Memory While Maintaining Tenant Separation
 
-`VectorStoreChatMemoryAdvisor` có thể truy xuất những thông điệp hoặc nội dung liên quan theo ngữ nghĩa, bổ sung cho bộ nhớ ngắn hạn. Nhưng truy vấn vector thường **không hoạt động tự động theo quyền sở hữu của `ChatMemoryRepository`**. Khi dùng vector store chung:
+`VectorStoreChatMemoryAdvisor` can retrieve semantically relevant messages or content to supplement short-term memory. However, vector queries normally **do not automatically follow `ChatMemoryRepository` ownership rules**. When sharing a vector store:
 
-- Mỗi document/chunk cần gắn metadata đáng tin cậy như `tenantId`, `ownerSubject`, `conversationId` nội bộ, chính sách thời hạn lưu.
-- Mọi truy vấn similarity phải có **bộ lọc quyền ở phía server** và chỉ trả lại các chunk nằm trong phạm vi được phép. Không lấy `tenantId` hay filter từ văn bản prompt của người dùng.
-- Không cho dữ liệu của tenant A vào prompt của tenant B, kể cả kết quả vector có score cao.
-- Phân biệt kết quả tìm kiếm tương đồng với lịch sử chính xác theo thứ tự. Vector store không thay thế cơ chế truy xuất đầy đủ của chat repository hoặc nguồn dữ liệu nghiệp vụ.
-- Xử lý xóa đồng bộ giữa chat repository, vector index, cache và các bản sao dữ liệu theo chính sách lưu trữ.
+- Every document/chunk must carry trusted metadata such as `tenantId`, `ownerSubject`, internal `conversationId`, and retention policy.
+- Every similarity query must apply a **server-side authorization filter** and return only chunks within the authorized scope. Never take `tenantId` or filters from user prompt text.
+- Never let tenant A's data enter tenant B's prompt, even if a vector result has a high similarity score.
+- Distinguish similarity search results from strictly ordered conversation history. A vector store does not replace full retrieval from a chat repository or business data source.
+- Synchronize deletions across the chat repository, vector index, caches, and data replicas per retention policy.
 
-Một bài kiểm thử quan trọng: user A lưu thông tin chỉ dành cho tenant A; user B hỏi câu có embedding rất giống. Kết quả truy xuất cho B **không được chứa** tài liệu của A. Chỉ kiểm tra `ChatMemory.get(id)` trong trường hợp này là chưa đủ.
+A critical test: user A stores information exclusive to tenant A; user B asks a question with a very similar embedding. Retrieval results for B **must never contain** A's documents. Checking `ChatMemory.get(id)` alone is insufficient in this case.
 
-## 10. Streaming, tool calling và dữ liệu người dùng
+## 10. Streaming, Tool Calling, and User Data
 
-Với `.stream()`, ứng dụng vẫn dùng chung `ChatClient` và đặt `memoryKey` trên từng request:
+With `.stream()`, the application still shares `ChatClient` and sets `memoryKey` per request:
 
 ```java
 Flux<String> reply = chatClient.prompt()
@@ -469,43 +469,43 @@ Flux<String> reply = chatClient.prompt()
         .content();
 ```
 
-Trước khi trả `Flux` cho controller, phải xác thực quyền sở hữu cuộc hội thoại. Nếu có các thao tác bất đồng bộ bên trong stream, không dựa vào `ThreadLocal` của request HTTP để tự tìm tenant sau khi luồng đã chuyển thread; hãy truyền identity/context theo cơ chế reactive phù hợp.
+Before returning the `Flux` from the controller, conversation ownership must be verified. If asynchronous work happens inside the stream, do not rely on HTTP request `ThreadLocal` values to find the tenant after switching threads; propagate identity/context via reactive context mechanisms.
 
-Khi client ngắt kết nối giữa chừng, luồng có thể bị `cancel`. Không giả định advisor đã lưu câu trả lời đầy đủ. Kiểm tra hành vi đối với `onComplete`, `onError`, `cancel` và quy định lượt nào được phép dùng làm ngữ cảnh cho lần sau. Với tool calling, các kết quả tool cũng phải được phân quyền: không truyền một tool handle, token hoặc dữ liệu user A sang request của user B qua shared mutable field.
+When a client disconnects mid-stream, the stream can receive a `cancel`. Do not assume the advisor saved a complete answer. Verify behavior for `onComplete`, `onError`, and `cancel`, and define which turns are eligible as context for subsequent calls. With tool calling, tool outputs must also be authorized: never pass a tool handle, token, or user A's data into user B's request via shared mutable fields.
 
-Đăng ký một công cụ như `tools(new UserSpecificTools(...))` tại **từng request** có thể phù hợp nếu đối tượng tool được tạo cho identity hợp lệ. Cần kiểm soát vòng đời và quyền ở tầng tool, không coi memory advisor là hệ thống phân quyền đối với các API mà tool sẽ gọi.
+Registering a tool like `tools(new UserSpecificTools(...))` **per request** can be appropriate if the tool instance is built for a verified identity. Enforce lifecycle and authorization at the tool layer; do not treat the memory advisor as an authorization system for APIs invoked by tools.
 
-## 11. Trình tự kiểm thử an toàn đa người dùng
+## 11. Multi-User Security Testing Sequence
 
-Một bộ kiểm thử tối thiểu nên mô phỏng hai người dùng A và B, mỗi người có ít nhất hai hội thoại, và một tenant thứ hai:
+A minimal test suite should simulate two users A and B, each with at least two conversations, plus a second tenant:
 
-| Kịch bản | Hành động | Kết quả cần đạt |
+| Scenario | Action | Expected Outcome |
 | --- | --- | --- |
-| A tiếp tục cùng hội thoại | A gửi tên mình rồi hỏi lại qua cùng ID | Memory của A được khôi phục đúng phạm vi cửa sổ. |
-| A tạo hội thoại mới | Dùng ID mới của A | Không tự nạp lịch sử của hội thoại trước. |
-| B dùng ID công khai của A | B gửi request mang ID của A | API trả 404/403 trước khi gọi ChatClient; không đọc/ghi memory A. |
-| Tenant khác có user subject trùng | Truy vấn với tenant khác | Không nhận `memoryKey` của tenant trước. |
-| Hai request khác user cùng lúc | Gửi đồng thời tới một `ChatClient` bean | Mỗi response có ngữ cảnh đúng, không lẫn user ID. |
-| Hai tab cùng một hội thoại | Gửi đồng thời hai lượt vào một ID | Thứ tự và quy tắc xung đột được thực thi, không âm thầm mất lượt. |
-| Hai pod + restart | Gửi lần lượt qua hai pod rồi restart một pod | Với repository bền vững dùng chung, lịch sử vẫn truy xuất được. |
-| Vector search đa tenant | B hỏi nội dung rất giống dữ liệu riêng của A | Filter ACL chặn kết quả của A. |
-| Xóa hội thoại | A yêu cầu xóa conversation đã được xác thực | Chỉ dữ liệu được phép xóa mất, cả trong memory lẫn kho phụ theo chính sách. |
+| A continues same conversation | A sends their name, then asks again with the same ID | A's memory is restored within window bounds. |
+| A starts a new conversation | Use A's new ID | Does not automatically load history from the previous conversation. |
+| B uses A's public ID | B sends a request carrying A's ID | API returns 404/403 before calling `ChatClient`; never reads/writes A's memory. |
+| Another tenant with matching user subject | Query under another tenant | Never receives `memoryKey` from the first tenant. |
+| Two concurrent requests from different users | Send simultaneously to one `ChatClient` bean | Each response has the right context; user IDs never mix. |
+| Two tabs on the same conversation | Send two concurrent turns to one ID | Ordering and conflict rules are enforced; no turn silently lost. |
+| Two pods + restart | Send alternating requests across two pods, then restart one pod | With a shared persistent repository, history remains retrievable. |
+| Multi-tenant vector search | B asks content closely matching A's private data | ACL filter blocks A's results. |
+| Delete conversation | A requests deletion of an authorized conversation | Only permitted data is deleted across both memory and secondary stores per policy. |
 
-Khi kiểm tra thông tin không bị lẫn, đừng chỉ hỏi LLM “Tôi là ai?” rồi tin câu trả lời. Mô hình có thể đoán đúng hoặc sai ngẫu nhiên. Hãy quan sát bản ghi chủ sở hữu, `memoryKey` được chọn, `chatMemory.get(id)` và danh sách metadata đã lọc (không log raw transcript trong môi trường thật).
+When checking for data isolation, do not just ask the LLM “Who am I?” and trust its reply. The model might guess right or wrong by chance. Inspect ownership records, the selected `memoryKey`, `chatMemory.get(id)`, and filtered metadata lists (never log raw transcripts in production).
 
-### Checklist trước khi triển khai
+### Pre-Deployment Checklist
 
-- Bean `ChatClient` và advisor chỉ chứa cấu hình dùng chung, không giữ state của request/user trong field mutable.
-- Mỗi `prompt()` truyền `ChatMemory.CONVERSATION_ID` từ **memory key đã được xác thực quyền**.
-- Client chỉ biết ID công khai; server kiểm tra `tenant + owner + conversation` trước mọi thao tác đọc/ghi/xóa/liệt kê.
-- Có chiến lược tuần tự hóa khi cùng một conversation nhận request đồng thời.
-- Repository lưu bền, được mọi instance truy cập, có migration/backup/retention nếu dữ liệu cần sống qua restart.
-- Vector retrieval và tool execution có bộ lọc ACL độc lập với việc phân vùng `ChatMemoryRepository`.
-- Quan sát token, latency, tỷ lệ lỗi, số request cùng lúc và hành vi khi stream bị hủy; tránh đưa PII/secrets vào metrics/log.
+- `ChatClient` and advisor beans hold only shared config, never request/user state in mutable fields.
+- Every `prompt()` passes `ChatMemory.CONVERSATION_ID` from an **ownership-verified memory key**.
+- Clients know only public IDs; the server verifies `tenant + owner + conversation` before any read/write/delete/list operation.
+- A serialization strategy exists when one conversation receives concurrent requests.
+- Repository is persistent, accessible to all instances, and backed by migrations/backups/retention if data must survive restarts.
+- Vector retrieval and tool execution enforce ACL filters independent of `ChatMemoryRepository` partitioning.
+- Monitor tokens, latency, error rates, concurrency, and stream cancellation behavior; avoid placing PII/secrets in metrics/logs.
 
-## 12. Chuyển sang Session Memory ở Spring AI 2.1.0+
+## 12. Moving to Session Memory in Spring AI 2.1.0+
 
-Từ Spring AI 2.1.0, **Session Memory** giữ lịch sử dưới dạng event log và dùng các advisor dựng ngữ cảnh. Khi triển khai dự án mới, có thể dùng `spring-ai-starter-model-session-jdbc` với `DataSource` và một `SessionService` dùng chung:
+Starting in Spring AI 2.1.0, **Session Memory** stores history as an event log and uses advisors to build context. For new projects, you can use `spring-ai-starter-model-session-jdbc` with a `DataSource` and a shared `SessionService`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -521,7 +521,7 @@ ChatClient chatClient(ChatModel model, SessionService sessions) {
             .build();
 }
 
-// Ở mỗi request, sau khi đã xác thực quyền sở hữu:
+// On each request, after verifying ownership:
 String reply = chatClient.prompt()
         .user(question)
         .advisors(SessionAdvisors.session(memoryKey))
@@ -529,20 +529,20 @@ String reply = chatClient.prompt()
         .content();
 ```
 
-Đây là hai đoạn minh họa thuộc hai vị trí khác nhau (bean config và xử lý request), không phải một file Java hoàn chỉnh. Khi có nhiều `ChatModel`, Spring AI khuyên giữ builder được tự cấu hình hoặc dùng `ChatClientBuilderConfigurer` để không đánh mất observability và các customizer. Session Memory vẫn **yêu cầu ID tường minh cho từng request**, vẫn cần xác thực chủ sở hữu và vẫn có nguy cơ race khi các lượt cùng session chạy song song nếu ứng dụng không điều phối.
+These are two illustrative snippets belonging to two separate places (bean config and request handling), not a single complete Java file. When multiple `ChatModel` beans exist, Spring AI recommends keeping the auto-configured builder or using `ChatClientBuilderConfigurer` so observability and customizers are not lost. Session Memory still **requires an explicit ID per request**, still requires ownership verification, and still faces race risks if turns in the same session run concurrently without application coordination.
 
-`InMemorySessionRepository` cũng mất dữ liệu khi restart và không dùng chung giữa các pod. Với môi trường production cần lưu bền, xem `JdbcSessionRepository`. Dữ liệu trong bảng JDBC Chat Memory cũ **không tự động được đọc** bởi JDBC Session Repository mới; migration là công việc riêng.
+`InMemorySessionRepository` also loses data on restart and is not shared across pods. For production persistence, check `JdbcSessionRepository`. Data in legacy JDBC Chat Memory tables **is not automatically read** by the new JDBC Session Repository; migration is a separate task.
 
-## 13. Tóm tắt và bài tập
+## 13. Summary and Exercise
 
-Bạn có thể **chia sẻ một bean `ChatClient` giữa nhiều người dùng** vì cấu hình chung và dữ liệu request được đưa vào các đối tượng khác nhau. Điều kiện an toàn là memory được chọn bằng khóa của conversation **đã kiểm tra quyền**, các advisor/custom tools không lưu state dùng chung sai phạm vi và repository quản lý đúng dữ liệu trong môi trường nhiều instance.
+You can **share a single `ChatClient` bean across multiple users** because shared configuration and per-request data live in separate objects. The safety requirement is selecting memory via an **authorized** conversation key, ensuring advisors/custom tools never store improperly scoped mutable state, and using a repository that manages data reliably across instances.
 
-**Bài tập:** Dùng hai tài khoản test và một bảng `ai_conversation`. Tạo một conversation cho mỗi tài khoản, gửi thông tin khác nhau, rồi hoán đổi `publicConversationId` giữa hai tài khoản. API phải trả về lỗi quyền trước khi gọi mô hình. Tiếp tục thử hai request đồng thời vào cùng một ID và đề xuất cơ chế tuần tự hóa; cuối cùng kiểm tra vector search có lọc tenant nếu hệ thống bật bộ nhớ ngữ nghĩa.
+**Exercise:** Use two test accounts and an `ai_conversation` table. Create one conversation per account, send distinct facts, and then swap `publicConversationId` between the two accounts. The API must return an authorization error before invoking the model. Next, fire two concurrent requests to the same ID and propose a serialization mechanism; finally, test tenant-filtered vector search if semantic memory is enabled.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient.Builder` dạng prototype, `ChatClient` dùng trong controller, default advisors và request-spec.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): memory theo `conversationId`, cách dùng `MessageChatMemoryAdvisor`, repository và migration.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): yêu cầu `ChatMemory.CONVERSATION_ID` tường minh; loại bỏ ID mặc định.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, session advisor, lưu sự kiện và kho JDBC.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác thực JWT và ánh xạ principal.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): prototype-scoped `ChatClient.Builder`, `ChatClient` in controllers, default advisors, and request-spec.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): memory by `conversationId`, using `MessageChatMemoryAdvisor`, repositories, and migration.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): mandatory explicit `ChatMemory.CONVERSATION_ID`; removal of default IDs.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, session advisors, event storage, and JDBC store.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT validation and principal mapping.

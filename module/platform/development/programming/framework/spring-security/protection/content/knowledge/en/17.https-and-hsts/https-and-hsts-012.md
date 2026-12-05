@@ -1,113 +1,113 @@
-# Phối hợp HSTS, cookie Secure và địa chỉ redirect
+# Coordinating HSTS, Secure Cookies, and Redirect Targets
 
-> **Chương:** HTTPS và HSTS  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session trên Servlet lẫn Reactive WebFlux.  
-> **Chủ đề trực tiếp:** ba cơ chế **HSTS**, **thuộc tính cookie `Secure`** và **đích redirect `Location`** phải phối hợp thế nào để login/session/callback hoạt động đúng, không lộ bí mật, không sinh vòng lặp hoặc open redirect khi HTTPS terminate ở ứng dụng hay proxy.
+> **Chapter:** HTTPS and HSTS  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defenses in Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection on both Servlet and Reactive WebFlux.  
+> **Direct topic:** how three mechanisms — **HSTS**, the **cookie `Secure` attribute**, and **redirect `Location` targets** — must work together so that login, sessions, and callbacks work properly without leaking secrets, creating redirect loops, or introducing open redirects when HTTPS terminates at the application or a proxy.
 
-## 1. Tình huống: HTTPS và HSTS đều “xanh” nhưng login vẫn lỗi
+## 1. Scenario: HTTPS and HSTS are both "green," yet login still fails
 
-Một Spring MVC shop triển khai sau HTTPS ingress:
+A Spring MVC shop deployed behind an HTTPS ingress:
 
 ```text
 Browser -> https://shop.example.com/login
-Ingress --HTTP nội bộ--> Spring Boot :8080
+Ingress --internal HTTP--> Spring Boot :8080
 ```
 
-Scanner thấy response 200 có:
+A scanner sees the 200 response includes:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Nhưng người dùng vẫn gặp ba hiện tượng:
+Yet users still hit three symptoms:
 
-1. `Set-Cookie: JSESSIONID=...; Path=/; HttpOnly` **thiếu `Secure`**. Nếu client chưa biết HSTS và mở HTTP URL, cookie có thể bị gửi trên HTTP theo domain/path matching.
-2. Login thành công, server trả `Location: http://shop.example.com/account` hoặc `Location: http://internal-shop:8080/account`. Browser có thể downgrade, lộ metadata, mất session hoặc lặp redirect.
-3. Một URL `?continue=https://attacker.example.net/` được phản chiếu thẳng vào `Location` sau login: user bị đưa sang site không tin cậy. Dù request đầu dùng TLS, redirect có thể dẫn tới phishing hoặc làm rò thông tin nếu ứng dụng đưa secrets trong URL.
+1. `Set-Cookie: JSESSIONID=...; Path=/; HttpOnly` **is missing `Secure`**. If a client has not learned HSTS yet and opens an HTTP URL, the cookie can be sent over HTTP according to domain/path matching.
+2. After login succeeds, the server returns `Location: http://shop.example.com/account` or `Location: http://internal-shop:8080/account`. The browser may downgrade, leak metadata, lose the session, or hit a redirect loop.
+3. A URL `?continue=https://attacker.example.net/` is reflected verbatim into `Location` after login: the user is sent to an untrusted site. Even though the first request used TLS, the redirect can lead to phishing or leak information if the app places secrets in the URL.
 
-Tất cả đều có thể cùng tồn tại với **HSTS header hợp lệ**. HSTS không tự thêm `Secure` cho cookie, không sửa URL chuyển hướng không đáng tin và không biến một website khác thành cùng origin.
+All of these can coexist with a **valid HSTS header**. HSTS does not add `Secure` to cookies, does not fix untrusted redirect URLs, and does not turn another website into the same origin.
 
-> **Câu hỏi trọng tâm:** Khi browser nhận STS, cookie và response 302/303/307/308, cơ chế nào quyết định scheme, cookie nào được gửi, hostname nào được phép tới, và ai chịu trách nhiệm nếu request được đi qua TLS proxy?
+> **Core question:** When a browser receives STS, cookies, and a 302/303/307/308 response, which mechanism determines the scheme, which cookies get sent, which hostnames are permitted as targets, and who is responsible when traffic passes through a TLS proxy?
 
-### 1.1. Mục tiêu sau bài
+### 1.1. Goals after this lesson
 
-Người học có thể:
+You will be able to:
 
-1. Phân biệt chính xác **HSTS host policy**, **cookie sending rules** và **redirect target resolution** theo browser, hostname, scheme, path và port.
-2. Trình bày được giới hạn của HSTS dynamic ở lần đầu, của `Secure` cookie và của HTTP redirect.
-3. Thiết kế login success, logout, payment, SSO/OIDC redirects không vô tình hạ HTTP hay open redirect.
-4. Biết khi nào `SameSite=Lax/Strict/None`, `HttpOnly`, host-only cookie và `__Host-` prefix hữu ích; không coi chúng là thay thế CSRF.
-5. Dùng Servlet Spring Security `HttpSecurity`, Spring Boot cookie configuration và form-login success behavior an toàn.
-6. Dùng Reactive `ServerHttpSecurity`, `WebSession`/`CookieWebSessionIdResolver` hoặc Spring Boot Reactive cookie settings phù hợp.
-7. Chọn **edge** hoặc **application** làm owner cho HTTPS redirect/HSTS, tránh duplicate headers, sai external scheme, host spoofing và redirect loops.
-8. Kiểm thử browser mới và đã HSTS, cookies theo network request, `Location` ở từng 3xx hop, TLS/forwarded metadata và các kịch bản CSRF/CORS.
-9. Xây ma trận test bao gồm HTTP first visit, host/domain/path/port, OAuth callback, CDN và logout.
-10. Chẩn đoán bằng bằng chứng, không tắt một lớp bảo mật để che lỗi của lớp khác.
+1. Accurately distinguish **HSTS host policy**, **cookie sending rules**, and **redirect target resolution** across browser, hostname, scheme, path, and port.
+2. Explain the limits of dynamic HSTS on first visit, of `Secure` cookies, and of HTTP redirects.
+3. Design login success, logout, payment, and SSO/OIDC redirects without accidental HTTP downgrades or open redirects.
+4. Know when `SameSite=Lax/Strict/None`, `HttpOnly`, host-only cookies, and the `__Host-` prefix help; never treat them as a CSRF replacement.
+5. Use Servlet Spring Security `HttpSecurity`, Spring Boot cookie configuration, and safe form-login success behavior.
+6. Use Reactive `ServerHttpSecurity`, `WebSession`/`CookieWebSessionIdResolver`, or appropriate Spring Boot Reactive cookie settings.
+7. Choose either the **edge** or the **application** as the owner of HTTPS redirects/HSTS, avoiding duplicate headers, wrong external schemes, host spoofing, and redirect loops.
+8. Test fresh vs. HSTS-primed browsers, cookies per network request, `Location` at every 3xx hop, TLS/forwarded metadata, and CSRF/CORS scenarios.
+9. Build a test matrix covering HTTP first visit, host/domain/path/port, OAuth callbacks, CDN, and logout.
+10. Diagnose using observed evidence instead of disabling one security layer to mask a bug in another.
 
-## 2. Ba cơ chế giải ba câu hỏi khác nhau
+## 2. Three mechanisms answering three different questions
 
-| Cơ chế | Browser/server hỏi gì? | Đầu vào | Tác dụng chính | Không làm được |
+| Mechanism | What does the browser/server ask? | Inputs | Primary effect | What it cannot do |
 | --- | --- | --- | --- | --- |
-| **HSTS** | “URL HTTP tới hostname này phải dùng HTTPS không?” | Browser HSTS store, HTTPS `Strict-Transport-Security` | Nâng HTTP URL thành HTTPS **trước network** khi policy đã biết | Không phát hành TLS certificate; không đổi cookie attributes; không validate redirect target |
-| **Cookie `Secure`** | “Có được gửi cookie này qua request transport hiện tại không?” | Cookie attributes, request URL, domain/path rules | Hạn chế cookie tới secure transport theo user-agent rules | Không ép document dùng HTTPS; không bảo vệ HTML HTTP; không hạn chế redirect domain |
-| **Redirect `Location`** | “Response 3xx yêu cầu client điều hướng tới URL nào?” | Status 301/302/303/307/308, `Location`, client policies | Khởi tạo request mới tới URL đích nếu client follow | HTTP response gốc không có integrity; không tự xác minh đích là trusted |
-| **TLS certificate** | “Endpoint đang kết nối có danh tính đúng không?” | TLS handshake, chain, SAN/hostname | Xác minh server và bảo vệ hop TLS | Không xác định user có quyền, cookie scope hay CSRF token |
+| **HSTS** | "Must HTTP URLs to this hostname use HTTPS?" | Browser HSTS store, HTTPS `Strict-Transport-Security` | Upgrades HTTP URLs to HTTPS **before network** once policy is known | Does not issue TLS certificates; does not alter cookie attributes; does not validate redirect targets |
+| **Cookie `Secure`** | "May this cookie be sent over the current request transport?" | Cookie attributes, request URL, domain/path rules | Restricts cookie transmission to secure transport per user-agent rules | Does not force documents to use HTTPS; does not protect HTTP HTML; does not restrict redirect domains |
+| **Redirect `Location`** | "Which URL is the 3xx response telling the client to navigate to?" | Status 301/302/303/307/308, `Location`, client policies | Initiates a new request to the target URL if the client follows | Original HTTP response lacks integrity; does not verify the destination is trusted |
+| **TLS certificate** | "Does the connected endpoint have the right identity?" | TLS handshake, chain, SAN/hostname | Verifies the server and protects the TLS hop | Does not determine user permissions, cookie scope, or CSRF tokens |
 
-Ba chính sách có thể bảo vệ **những mốc khác nhau trong cùng một điều hướng**. Chúng không tự động thiết lập lẫn nhau.
+These three policies protect **different stages within the same navigation**. They do not automatically configure one another.
 
-### 2.1. Sơ đồ vòng đời một lần login
+### 2.1. Lifecycle diagram of a login flow
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant E as HTTPS edge
     participant A as Spring Security
-    B->>B: Xem HSTS store cho shop.example.com
+    B->>B: Check HSTS store for shop.example.com
     B->>E: TLS GET https://shop.example.com/login
-    E->>A: HTTP/TLS nội bộ theo topology
+    E->>A: Internal HTTP/TLS per topology
     A-->>E: Login page, security headers
     E-->>B: HTTPS response + STS
-    B->>B: Cập nhật dynamic HSTS nếu hợp lệ
+    B->>B: Update dynamic HSTS if valid
     B->>E: HTTPS POST /login + session/CSRF data
-    E->>A: Xác thực request
+    E->>A: Authenticate request
     A-->>E: 303/302 Location: /account<br/>Set-Cookie: SESSION=...; Secure; HttpOnly; SameSite=Lax
     E-->>B: HTTPS 3xx + Set-Cookie + Location
-    B->>B: Lưu cookie theo attributes
-    B->>B: Resolve Location tới HTTPS public origin
-    B->>E: HTTPS GET /account + cookie nếu matching
+    B->>B: Store cookie per attributes
+    B->>B: Resolve Location against HTTPS public origin
+    B->>E: HTTPS GET /account + cookie if matching
 ```
 
-**Lưu ý về sơ đồ:** đoạn text trong một mũi tên Mermaid chỉ mô tả response; ngoài thực tế có thể là 302 thay vì 303, `Set-Cookie` có thể được phát trước/sau login tùy session strategy. Một response có thể đồng thời mang `Location`, `Set-Cookie` và `Strict-Transport-Security`, nhưng ba phần có semantics độc lập.
+**Note on the diagram:** the text inside a single Mermaid arrow merely summarizes the response; in practice the status may be 302 rather than 303, and `Set-Cookie` may be issued before or after login depending on the session strategy. A single response can carry `Location`, `Set-Cookie`, and `Strict-Transport-Security` simultaneously, yet the three have independent semantics.
 
-### 2.2. Ba trạng thái quan trọng trong browser
+### 2.2. Three important browser states
 
 ```text
-HSTS store:  hostname -> max-age/includeSubDomains, có thể preload
+HSTS store:  hostname -> max-age/includeSubDomains, optional preload
 Cookie jar:  name/value + Domain/Path/Secure/HttpOnly/SameSite/expiry
-Navigation:  URL hiện tại + 3xx status/Location + redirect policy
+Navigation:  current URL + 3xx status/Location + redirect policy
 ```
 
-- Xóa session cookie **không tự xóa** HSTS.
-- Browser hết hạn HSTS **không tự xóa** cookie.
-- `Set-Cookie` không đưa tên miền vào HSTS preload list.
-- `Location` đổi host có thể khiến cookie host-only **không được gửi** dù HSTS vẫn có hiệu lực ở cả hai host.
-- Chữ “HTTPS” trong `Location` không tự xác minh domain đó thuộc ứng dụng.
+- Deleting a session cookie **does not automatically delete** HSTS.
+- An expired HSTS entry in the browser **does not automatically delete** cookies.
+- `Set-Cookie` does not enroll a domain into the HSTS preload list.
+- A `Location` switching hosts can prevent a host-only cookie from being **sent**, even when HSTS is active on both hosts.
+- Seeing "HTTPS" in `Location` does not prove that the target domain belongs to your application.
 
-## 3. HSTS: policy của browser theo hostname, không phải cookie policy
+## 3. HSTS: a per-hostname browser policy, not a cookie policy
 
-Một HTTPS response hợp lệ có thể chứa:
+A valid HTTPS response can include:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Browser hỗ trợ HSTS ghi nhớ hostname đã phát policy trong thời hạn động. `includeSubDomains` khiến những hậu duệ của host đó cũng thuộc phạm vi nâng HTTPS.
+HSTS-capable browsers remember the hostname that issued the policy for its dynamic lifetime. `includeSubDomains` extends HTTPS upgrading to descendants of that host as well.
 
-### 3.1. Chỉ học từ HTTPS hợp lệ
+### 3.1. Only learned from valid HTTPS
 
-`Strict-Transport-Security` trên **HTTP response** không được user agent tin để thêm/xóa HSTS. Lý do: attacker trên HTTP đường truyền có thể giả mạo policy.
+`Strict-Transport-Security` on an **HTTP response** is ignored by user agents for adding or removing HSTS. Why: an on-path HTTP attacker could forge the policy.
 
-Ví dụ HTTP 308:
+For example, an HTTP 308:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -115,155 +115,155 @@ Location: https://shop.example.com/
 Strict-Transport-Security: max-age=31536000
 ```
 
-Nếu response trên đi qua **HTTP**, STS header bị bỏ qua cho HSTS processing. Browser theo 308 sang HTTPS rồi mới có thể học STS từ **HTTPS response**.
+If this response arrives over **HTTP**, the STS header is ignored for HSTS processing. The browser follows the 308 to HTTPS and only then learns STS from the **HTTPS response**.
 
-### 3.2. Lần truy cập đầu vẫn là điểm yếu
+### 3.2. First visit remains a weak spot
 
-Browser mới chưa ghé `shop.example.com` và chưa có HSTS parent/preload/HTTPS-first có thể gửi HTTP request đầu:
+A fresh browser that has never visited `shop.example.com` and has no parent HSTS, preload, or HTTPS-first setting can send an initial HTTP request:
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser mới
-    participant N as Mạng không tin cậy
+    participant B as Fresh browser
+    participant N as Untrusted network
     participant E as Server
     B->>N: GET http://shop.example.com/login
-    Note over N: Request/redirect HTTP chưa được TLS bảo vệ
-    N->>E: HTTP GET nếu không bị can thiệp
+    Note over N: Initial HTTP request/redirect lacks TLS protection
+    N->>E: HTTP GET if unmolested
     E-->>B: 301/308 Location https://shop.example.com/login
     B->>E: TLS HTTPS GET
-    E-->>B: HTTPS STS response hợp lệ
-    Note over B: Lần sau HSTS mới có thể tự nâng
+    E-->>B: Valid HTTPS STS response
+    Note over B: Next time HSTS can upgrade automatically
 ```
 
-Redirect HTTP giúp tương thích với link cũ **nếu client thực sự nhận response gốc**. Nó không loại bỏ first-visit downgrade/SSL stripping risk. Giải pháp chủ động: phát **HTTPS links/forms/API URLs ngay từ đầu**; preload hay browser HTTPS-first là cơ chế bổ sung có điều kiện.
+HTTP redirects help compatibility with legacy links **if the client actually receives the authentic response**. They do not eliminate first-visit downgrade/SSL stripping risks. The proactive solution is to distribute **HTTPS links, forms, and API URLs from the start**; preload or browser HTTPS-first modes are conditional supplementary defenses.
 
-### 3.3. Host matching khác cookie Domain matching
+### 3.3. Host matching differs from cookie Domain matching
 
-`https://shop.example.com` phát HSTS `includeSubDomains`: bảo vệ `cart.shop.example.com`, **không** tự bảo vệ `api.example.com`, vì api là sibling của shop. Ngược lại, `example.com` phát includeSubDomains có thể bao cả shop/api **nếu browser đã học parent policy**.
+`https://shop.example.com` emitting HSTS `includeSubDomains` protects `cart.shop.example.com`, **not** `api.example.com`, because `api` is a sibling of `shop`. Conversely, `example.com` emitting `includeSubDomains` covers both `shop` and `api` **once the browser has learned the parent policy**.
 
-HSTS là chính sách chọn HTTPS **theo hostname**, không phải cookie Domain attribute. Một cookie host-only ở shop không được gửi tới api chỉ vì cả hai có HSTS.
+HSTS is an HTTPS selection policy **per hostname**, not the cookie `Domain` attribute. A host-only cookie on `shop` is not sent to `api` merely because both use HSTS.
 
-### 3.4. `max-age=0` không phải logout
+### 3.4. `max-age=0` is not logout
 
-HTTPS `Strict-Transport-Security: max-age=0` có thể xóa **dynamic HSTS entry của chính hostname** trong browser. Nó không xóa session cookie, không làm user logout, không hủy session server và không tắt static preload entry đã được browser phân phối. Nếu parent có HSTS `includeSubDomains`, child không thoát parent bằng entry `0` riêng.
+HTTPS `Strict-Transport-Security: max-age=0` can clear the **dynamic HSTS entry for that exact hostname** in the browser. It does not clear session cookies, log the user out, invalidate the server session, or disable a static preload entry shipped with the browser. If a parent has HSTS `includeSubDomains`, a child cannot escape the parent merely by emitting its own `0` entry.
 
-### 3.5. HSTS có thể làm lỗi redirect nặng hơn
+### 3.5. HSTS can mask redirect bugs
 
-Nếu server trả `Location: http://shop.example.com/account` nhưng browser **đã HSTS**, URL HTTP có thể bị nâng thành HTTPS trước network, khiến lỗi cấu hình bị che trên máy QA. Browser **chưa HSTS** hoặc API client không hỗ trợ HSTS vẫn có thể gửi HTTP. Đừng coi “máy mình vẫn chạy” là bằng chứng redirect an toàn.
+If the server returns `Location: http://shop.example.com/account` while a browser **already has HSTS**, the HTTP URL can be upgraded to HTTPS before hitting the network, hiding the misconfiguration on a QA machine. A browser **without HSTS** or an API client lacking HSTS support can still send HTTP. Never treat "it works on my machine" as proof that redirects are safe.
 
-## 4. Cookie Secure: phạm vi theo request transport, không theo quá khứ truy cập
+## 4. Cookie `Secure`: scoped to request transport, not past visits
 
-Một session cookie minh họa:
+An illustrative session cookie:
 
 ```http
 Set-Cookie: SESSION=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`Secure` yêu cầu cookie chỉ được gửi trong **kết nối an toàn** theo quy tắc browser, với ngoại lệ/chi tiết implementation cho localhost. `HttpOnly` hạn chế JavaScript truy cập qua `document.cookie`. `SameSite` giới hạn ngữ cảnh cross-site, `Path`/`Domain` ảnh hưởng nơi cookie được gửi.
+`Secure` requires the cookie to be transmitted only over a **secure connection** per browser rules, subject to implementation exceptions/details for `localhost`. `HttpOnly` restricts JavaScript access via `document.cookie`. `SameSite` constrains cross-site contexts, and `Path`/`Domain` govern where the cookie is sent.
 
-**Không** có nguyên tắc “đã bật HSTS rồi thì không cần Secure”. Browser mới hoặc HTTP clients có thể không có HSTS; cookie Secure vẫn là một ràng buộc riêng. <https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie>
+**There is no rule** stating "once HSTS is enabled, `Secure` is unnecessary." Fresh browsers or non-HSTS HTTP clients may lack HSTS; cookie `Secure` remains an independent constraint. <https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie>
 
-### 4.1. Secure không tự nâng HTTPS
+### 4.1. `Secure` does not upgrade HTTP requests
 
-Browser có thể mở `http://shop.example.com/` lần đầu và gửi request HTTP **không mang cookie Secure**. Sau đó HTML HTTP response vẫn có thể bị attacker thay. Cookie an toàn hơn không làm **trang HTML HTTP** đáng tin.
+A browser can open `http://shop.example.com/` on first visit and send an HTTP request **without the `Secure` cookie**. However, the returned HTTP HTML response can still be replaced by an attacker. Safer cookie transport does not make an **HTTP HTML page** trustworthy.
 
-### 4.2. Secure cookie có thể được gửi sau redirect hợp lệ
+### 4.2. A `Secure` cookie can still be sent after a valid redirect
 
-Ví dụ browser có cookie `SESSION; Secure` của shop:
+Suppose the browser holds a `SESSION; Secure` cookie for `shop`:
 
-1. User mở `http://shop.example.com/account`.
-2. Khi request HTTP thật được tạo, browser **không gửi SESSION Secure** theo quy tắc thông thường.
-3. Edge trả 308 tới `https://shop.example.com/account`.
-4. Browser tạo **request HTTPS mới** và có thể gửi SESSION vì scheme/domain/path matching cho phép.
+1. The user opens `http://shop.example.com/account`.
+2. When the actual HTTP request is issued, the browser **does not send `SESSION` `Secure`** under standard rules.
+3. The edge returns 308 to `https://shop.example.com/account`.
+4. The browser issues a **new HTTPS request** and sends `SESSION` because scheme, domain, and path match.
 
-Nhưng điểm (2) vẫn tạo một HTTP request đầu có thể lộ path/query, header không bí mật và có thể bị AitM can thiệp. Cookie Secure chỉ giảm rủi ro rò giá trị session, không bảo vệ toàn bộ navigation.
+Yet step (2) still exposes an initial HTTP request revealing the path/query and non-secret headers, and remains vulnerable to AitM tampering. `Secure` cookies only reduce the exposure of the session value—they do not protect the whole navigation.
 
-### 4.3. Trường hợp redirect HTTP làm mất cookie
+### 4.3. When an HTTP redirect drops the cookie
 
-Nếu login response từ HTTPS trang A chuyển sang **HTTP** trang B cùng host/khác host, `Secure` cookie có thể **không được gửi** tới HTTP URL. Người dùng gặp vòng login, redirect về sign-in hoặc 401. Sửa **đích `Location` về HTTPS**, không bỏ `Secure` để “fix session”.
+If an HTTPS login response on page A redirects to **HTTP** page B on the same or another host, the `Secure` cookie **will not be sent** to the HTTP URL. The user hits a login loop, returns to sign-in, or gets 401. Fix the **`Location` target to HTTPS**—do not remove `Secure` to "fix sessions."
 
-### 4.4. Cookie Secure không đồng nghĩa end-to-end HTTPS
+### 4.4. Cookie `Secure` does not imply end-to-end HTTPS
 
-Nếu browser gửi cookie Secure qua HTTPS tới CDN, CDN giải mã request. CDN có thể chuyển cookie plaintext qua HTTP tới backend. `Secure` quy định browser gửi cookie qua **browser→edge**, không mã hóa hop proxy→app. Nếu threat model yêu cầu, dùng TLS/mTLS hoặc network isolation cho upstream hop.
+When the browser sends a `Secure` cookie over HTTPS to a CDN, the CDN decrypts the request. The CDN might then forward the cookie in plaintext over HTTP to the backend. `Secure` governs browser transmission on **browser→edge**, not encryption on the proxy→app hop. If your threat model requires it, use TLS/mTLS or network isolation on the upstream hop.
 
-### 4.5. HSTS không cấp hoặc sửa cookie attributes
+### 4.5. HSTS does not grant or repair cookie attributes
 
-Ngay cả browser có static HSTS preload entry, response:
+Even in a browser with a static HSTS preload entry, the response:
 
 ```http
 Set-Cookie: SESSION=abc; Path=/; HttpOnly
 ```
 
-vẫn là cookie **không `Secure`**. HSTS có thể khiến browser dùng HTTPS trong một số điều hướng, nhưng cookie vẫn có attribute thiếu; QA phải đánh giá cookie independently và thiết lập `Secure`.
+still sets a **non-`Secure`** cookie. HSTS may steer browser navigations to HTTPS, yet the cookie itself still lacks the attribute; QA must inspect cookies independently and enforce `Secure`.
 
-## 5. HttpOnly, SameSite, Domain, Path: “Secure” chưa đủ
+## 5. `HttpOnly`, `SameSite`, `Domain`, `Path`: "`Secure`" alone is not enough
 
-`Secure` chỉ xử lý transport constraint. Các thuộc tính còn lại kiểm soát những rủi ro khác.
+`Secure` only addresses transport constraints. The remaining attributes mitigate different risks.
 
-| Thuộc tính | Ý nghĩa | Dễ nhầm với gì? |
+| Attribute | Meaning | Commonly confused with |
 | --- | --- | --- |
-| `Secure` | Hạn chế gửi cookie qua insecure transport | HSTS |
-| `HttpOnly` | Giảm khả năng JavaScript đọc giá trị qua `document.cookie` | CSP/XSS defense đầy đủ |
-| `SameSite=Strict` | Hạn chế cookie trong bối cảnh cross-site mạnh | “An toàn cho mọi OAuth callback” |
-| `SameSite=Lax` | Cho nhiều same-site requests và một số cross-site top-level navigations an toàn | CSRF token thay thế |
-| `SameSite=None; Secure` | Cho phép cookie trong bối cảnh cross-site khi hợp lệ; Secure bắt buộc với browser hiện đại | CORS wildcard hoặc bypass chống theo dõi của browser |
-| `Domain` | Phạm vi domain-match: cookie host-only nếu bỏ | HSTS `includeSubDomains` |
-| `Path` | Giới hạn paths cookie được gửi; không phải security isolation mạnh | Spring Security path matcher |
-| `Max-Age`/`Expires` | Vòng đời cookie | HSTS `max-age` |
-| `Partitioned` (khi dùng) | Phân vùng cookie theo top-level site theo browser hỗ trợ | Cơ chế CORS hay tenant authorization |
+| `Secure` | Restricts sending cookie over insecure transport | HSTS |
+| `HttpOnly` | Reduces ability of JavaScript to read value via `document.cookie` | Full CSP/XSS defense |
+| `SameSite=Strict` | Strongly restricts cookies in cross-site contexts | "Safe for every OAuth callback" |
+| `SameSite=Lax` | Allows many same-site requests and certain safe cross-site top-level navigations | CSRF token replacement |
+| `SameSite=None; Secure` | Allows cookie in valid cross-site contexts; `Secure` required by modern browsers | Wildcard CORS or bypassing browser anti-tracking |
+| `Domain` | Domain-match scope: cookie is host-only if omitted | HSTS `includeSubDomains` |
+| `Path` | Limits paths where cookie is sent; not a strong security isolation boundary | Spring Security path matcher |
+| `Max-Age`/`Expires` | Cookie lifetime | HSTS `max-age` |
+| `Partitioned` (when used) | Partitions cookies by top-level site per browser support | CORS or tenant authorization |
 
-### 5.1. Same-site khác same-origin
+### 5.1. Same-site is not same-origin
 
-`https://shop.example.com` và `https://api.example.com` là **khác origin** (host khác), nhưng thường là **cùng site** nếu cùng registrable domain và scheme theo schemeful SameSite rules.
+`https://shop.example.com` and `https://api.example.com` are **cross-origin** (different hostnames), yet generally **same-site** if they share a registrable domain and scheme under schemeful SameSite rules.
 
-Hệ quả:
+Consequences:
 
-- SameSite không tự cho JavaScript đọc response API khác origin. CORS vẫn cần đúng.
-- `SameSite=Lax` của một cookie có thể được gửi trong ngữ cảnh same-site cross-origin nếu domain/path/transport matching và các điều kiện browser fetch/credentials cho phép.
-- Một subdomain không tin cậy có thể là **same-site** với ứng dụng chính, vì vậy SameSite **không đủ thay CSRF token** và host-only cookies ở mọi tình huống.
-- Khi đổi HTTP→HTTPS, schemeful same-site classification có thể thay đổi; cần test browser flow thật.
+- `SameSite` does not allow JavaScript to read cross-origin API responses. Proper CORS is still needed.
+- A `SameSite=Lax` cookie may be sent on same-site cross-origin requests if domain/path/transport matching and browser fetch/credentials conditions permit.
+- An untrusted subdomain can be **same-site** with the main application, so `SameSite` **cannot replace CSRF tokens** and host-only cookies in all scenarios.
+- Moving from HTTP to HTTPS can change schemeful same-site classification; test real browser flows.
 
-### 5.2. Host-only cookie an toàn hơn Domain rộng khi không cần chia phiên
+### 5.2. Host-only cookies are safer than a broad `Domain` when session sharing is unneeded
 
-Đặt cookie không có `Domain`:
+Setting a cookie without `Domain`:
 
 ```http
 Set-Cookie: SESSION=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Khi được phát từ `shop.example.com`, cookie được ràng buộc cho hostname này theo browser host-only rules; không tự gửi tới `api.example.com` hoặc `tenant-a.example.com`.
+When issued by `shop.example.com`, the cookie is scoped to that exact hostname under browser host-only rules; it is not sent to `api.example.com` or `tenant-a.example.com`.
 
-Ngược lại:
+By contrast:
 
 ```http
 Set-Cookie: SESSION=<opaque>; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-có phạm vi các hosts phù hợp dưới `example.com`. Điều này có thể tăng nguy cơ cookie collision/tossing, chia sẻ không chủ ý giữa vendor/tenant/delegated subdomains. **Không** đặt `Domain=example.com` chỉ vì `example.com` đã bật HSTS includeSubDomains.
+matches all hosts under `example.com`. That widens exposure to cookie collisions/tossing and unintended sharing across vendor, tenant, or delegated subdomains. **Do not** set `Domain=example.com` just because `example.com` has HSTS `includeSubDomains`.
 
-### 5.3. Prefix `__Host-` cho session host-only
+### 5.3. The `__Host-` prefix for host-only sessions
 
-Với browsers hỗ trợ cookie prefixes, một cookie kiểu:
+In browsers supporting cookie prefixes, a cookie like:
 
 ```http
 Set-Cookie: __Host-SESSION=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-phải đáp ứng: `Secure`, `Path=/` và **không có `Domain`**; phải được thiết lập trong ngữ cảnh HTTPS hợp lệ theo browser rules. Prefix hỗ trợ ngăn một số cấu hình cookie scope sai.
+must satisfy: `Secure`, `Path=/`, **no `Domain`**, and must be set in a valid HTTPS context per browser rules. The prefix helps block certain cookie-scoping misconfigurations.
 
-`__Secure-` yêu cầu `Secure` nhưng không buộc host-only/Path=/ như `__Host-`. Prefix không thay session rotation/invalidation và không cấm một XSS thực hiện hành động thay mặt user khi có quyền origin.
+`__Secure-` requires `Secure` but does not enforce host-only/`Path=/` like `__Host-`. Prefixes do not replace session rotation/invalidation and do not stop an XSS payload from acting as the user within the origin.
 
-### 5.4. `SameSite=None` trong SSO/iframe
+### 5.4. `SameSite=None` in SSO/iframes
 
-Khi embedded app hoặc cross-site flow thực sự cần cookies, `SameSite=None; Secure` có thể là điều kiện cần nhưng không đủ. Browser có chính sách third-party cookies/partitioning/anti-tracking khác; app phải thiết kế và test flow, không cố “sửa” bằng `SameSite=None` ở mọi cookie.
+When an embedded app or cross-site flow legitimately needs cookies, `SameSite=None; Secure` may be necessary but not sufficient. Browsers enforce varying third-party cookie, partitioning, and anti-tracking policies; design and test the flow rather than defaulting every cookie to `SameSite=None`.
 
-### 5.5. Cookies không phải ranh giới phân quyền
+### 5.5. Cookies are not an authorization boundary
 
-Cookie gửi được tới một route không chứng minh user có quyền truy cập resource. Spring Security authentication xác định principal; authorization ở route/service/tenant phải chặn IDOR. HTTPS+Secure cookie không thể thay ACL.
+Sending a valid cookie to a route does not prove the user is authorized for that resource. Spring Security authentication identifies the principal; authorization at the route, service, and tenant layers must stop IDOR. HTTPS plus `Secure` cookies cannot replace ACLs.
 
-## 6. Redirect Location: đích URL là dữ liệu bảo mật nhạy cảm
+## 6. Redirect `Location`: the target URL is security-sensitive data
 
-Response redirect phổ biến:
+A common redirect response:
 
 ```http
 HTTP/1.1 302 Found
@@ -271,75 +271,75 @@ Location: /account
 Set-Cookie: SESSION=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`Location` chỉ nơi client nên điều hướng. Nó có thể là URI reference tương đối hoặc URI tuyệt đối theo HTTP semantics. Client quyết định việc follow theo context/method/redirect policy.
+`Location` tells the client where to navigate. It can be a relative URI reference or an absolute URI per HTTP semantics. The client decides how to follow it based on context, method, and redirect policy.
 
-### 6.1. Relative redirect thường giảm lỗi scheme/host
+### 6.1. Relative redirects reduce scheme/host mistakes
 
-`Location: /account` được browser resolve theo origin hiện tại. Nếu response đến từ `https://shop.example.com/login`, đích là `https://shop.example.com/account`.
+`Location: /account` is resolved by the browser relative to the current origin. If the response came from `https://shop.example.com/login`, the target is `https://shop.example.com/account`.
 
-Ưu điểm: không cần app biết external host/port cho một điều hướng nội bộ đơn giản; giảm nguy cơ trả `http://internal:8080` khi TLS offload.
+Advantage: the app does not need to know the external host/port for simple internal navigation, reducing the chance of returning `http://internal:8080` behind TLS offload.
 
-**Giới hạn:** tương đối không tự validate path, không thay authorization và có thể bị lợi dụng nếu cho client kiểm soát path hoặc encode sai. Nếu dùng relative target từ input, vẫn cần validate.
+**Limitations:** relative targets do not automatically validate paths, replace authorization, or prevent abuse if user input controls the path or encoding is mishandled. If deriving a relative target from input, still validate it.
 
-### 6.2. Absolute redirect cần public HTTPS canonical URL
+### 6.2. Absolute redirects require a canonical public HTTPS URL
 
 ```http
 HTTP/1.1 303 See Other
 Location: https://shop.example.com/account
 ```
 
-Dùng absolute URL khi cần host/port cụ thể (OIDC callback/links/cross-origin flow) nhưng phải lấy từ **cấu hình tin cậy hoặc allowlist**, không lắp từ `Host` hay `X-Forwarded-Host` do client tùy ý gửi.
+Use an absolute URL when a specific host/port is required (OIDC callbacks/links/cross-origin flows), sourced from **trusted configuration or an allowlist**—never assembled from arbitrary client-supplied `Host` or `X-Forwarded-Host` headers.
 
-### 6.3. HTTP redirect sai scheme tạo downgrade hoặc loop
+### 6.3. Wrong HTTP scheme in redirects causes downgrades or loops
 
 ```http
 HTTP/1.1 302 Found
 Location: http://shop.example.com/account
 ```
 
-Nếu browser đã học HSTS của shop, nó có thể nâng đích về HTTPS nên lỗi bị che. Nếu client chưa có HSTS hoặc không hỗ trợ, nó có thể gửi HTTP request. Nếu cookie Secure không được gửi tới HTTP, user bị mất session hoặc quay lại login. **Không giảm bảo mật cookie/HSTS để chữa một `Location` sai.**
+If the browser has learned HSTS for `shop`, it may upgrade the target to HTTPS and hide the bug. A fresh client or non-HSTS library may issue an HTTP request instead. If the `Secure` cookie is withheld over HTTP, the user loses the session or bounces back to login. **Never weaken cookies or HSTS to work around a broken `Location`.**
 
-### 6.4. Hostname sai làm cookie host-only không được gửi
+### 6.4. Wrong hostname prevents host-only cookies from being sent
 
-`https://shop.example.com/login` đặt cookie host-only, rồi trả:
+`https://shop.example.com/login` sets a host-only cookie, then returns:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://www.example.com/account
 ```
 
-Dù cả hai dùng HTTPS và certificate hợp lệ, cookie của **shop** không tự gửi cho **www**. Nếu SSO cần chuyển host, nên dùng flow giao đổi bằng authorization code/state và session riêng từng origin, không mở rộng cookie Domain toàn apex một cách tùy tiện.
+Even though both use HTTPS with valid certificates, **shop**'s cookie is not sent to **www**. If SSO needs to cross hosts, use an authorization code/state exchange flow with per-origin sessions instead of broadening the cookie `Domain` across the apex.
 
-### 6.5. Open redirect: HTTPS không đồng nghĩa trusted destination
+### 6.5. Open redirects: HTTPS does not imply a trusted destination
 
 ```text
 https://shop.example.com/login?next=https://attacker.example.net/phishing
 ```
 
-Nếu server trả nguyên `next` vào `Location`, client có thể rời trusted site sang phishing origin. Đích ngoài này có thể dùng HTTPS hợp lệ của attacker: HSTS/TLS của shop **không chặn** việc điều hướng.
+If the server copies `next` straight into `Location`, users can be sent off the trusted site to a phishing origin. That external target may have its own valid HTTPS certificate: `shop`'s HSTS/TLS **does not block** navigation there.
 
-Thiết kế đúng:
+Proper design:
 
-- Ưu tiên **relative same-origin paths** trong một tập route được phép.
-- Nếu phải cho external redirects (payment provider/OIDC), dùng **exact allowlist** cho scheme, host, port/path được đăng ký; không dựa vào hậu tố chuỗi đơn giản.
-- Reject `javascript:`, `data:`, protocol-relative `//evil.example`, URL userinfo/encoding tricks, backslashes và ký tự điều khiển tùy parser.
-- Normalize/canonicalize **một cách nhất quán** rồi so đích final theo URI parser phù hợp, không dùng `startsWith("https://shop.example.com")`.
-- Không đưa token/session/OAuth codes vào query của một URL không tin cậy.
-- Không tự động redirect mọi lỗi authentication sang `next` do client cung cấp.
+- Prefer **relative same-origin paths** from a fixed set of allowed routes.
+- If external redirects are unavoidable (payment providers/OIDC), enforce an **exact allowlist** of scheme, host, and registered port/path—never simple string suffix checks.
+- Reject `javascript:`, `data:`, protocol-relative `//evil.example`, URL userinfo/encoding tricks, backslashes, and control characters depending on parser behavior.
+- Normalize/canonicalize **consistently** and inspect the parsed URI components—never `startsWith("https://shop.example.com")`.
+- Never embed tokens, session IDs, or OAuth codes in query parameters sent to untrusted URLs.
+- Never redirect all authentication errors blindly to a client-supplied `next` parameter.
 
-## 7. Phân biệt HTTP status 301, 302, 303, 307, 308 trong login/payment
+## 7. Distinguishing HTTP status 301, 302, 303, 307, and 308 in login/payment flows
 
-| Mã | Ý nghĩa thường dùng | Method/body khi follow | Lưu ý |
+| Code | Typical meaning | Method/body when followed | Notes |
 | --- | --- | --- | --- |
-| `301 Moved Permanently` | Redirect permanent | Clients lịch sử có thể chuyển POST thành GET | Cache/SEO và permanent semantics, không tùy tiện dùng cho login |
-| `302 Found` | Redirect tạm | Một số clients chuyển POST thành GET | Thường thấy sau login form theo framework |
-| `303 See Other` | Xem response bằng GET (đặc biệt POST→GET) | POST→GET theo semantics | Phù hợp Post/Redirect/Get sau form thành công |
-| `307 Temporary Redirect` | Redirect tạm bảo toàn method | Bảo toàn method/body | Không dùng để “cứu” POST secret đã gửi HTTP |
-| `308 Permanent Redirect` | Redirect vĩnh viễn bảo toàn method | Bảo toàn method/body | Thận trọng với caches/client compatibility và unsafe methods |
+| `301 Moved Permanently` | Permanent redirect | Historical clients may change POST to GET | Cache/SEO and permanent semantics; do not use casually for login |
+| `302 Found` | Temporary redirect | Some clients rewrite POST to GET | Common after form login depending on framework |
+| `303 See Other` | Retrieve result via GET (especially POST→GET) | POST→GET by specification | Ideal for Post/Redirect/Get after successful form submission |
+| `307 Temporary Redirect` | Temporary redirect preserving method | Preserves method/body | Cannot "rescue" secret-bearing POSTs already sent over HTTP |
+| `308 Permanent Redirect` | Permanent redirect preserving method | Preserves method/body | Watch out for caches, client compatibility, and unsafe methods |
 
-### 7.1. Trường hợp POST credentials qua HTTP
+### 7.1. POSTing credentials over HTTP
 
-Nếu client đã gửi:
+If a client already sent:
 
 ```http
 POST /login HTTP/1.1
@@ -349,132 +349,132 @@ Content-Type: application/x-www-form-urlencoded
 username=alice&password=<redacted>
 ```
 
-qua **HTTP**, request này có thể đã bị quan sát trước khi server phản hồi 307/308. Chuyển sang HTTPS sau đó không xóa rủi ro. Thiết kế: form/action/API clients **luôn gửi POST HTTPS trực tiếp**; HTTP ingress không xử lý secret-bearing unsafe requests.
+over **HTTP**, that request may already have been observed before the server responded with 307/308. Redirecting to HTTPS afterward does not erase the exposure. Design rule: forms, actions, and API clients **must always POST directly to HTTPS**; HTTP ingress must not accept secret-bearing unsafe requests.
 
-### 7.2. Post/Redirect/Get không thay authorization
+### 7.2. Post/Redirect/Get does not replace authorization
 
-Sau khi xử lý `POST /checkout` thành công, server có thể trả `303 Location: /orders/42`, browser GET trang kết quả. Nhưng GET `/orders/42` vẫn cần kiểm **đơn hàng thuộc principal/tenant nào**. Redirect chỉ thay navigation/method; không tạo quyền.
+After handling `POST /checkout`, the server may return `303 Location: /orders/42`, and the browser GETs the result page. Yet `GET /orders/42` must still check **which principal/tenant owns that order**. Redirects govern navigation/method semantics only—they confer no permissions.
 
-### 7.3. Browser redirect policy và API clients có thể khác nhau
+### 7.3. Browser redirect policies and API clients can differ
 
-`fetch`, Java HTTP clients, OAuth libraries, proxies có thể khác behavior khi follow redirects, giữ headers hay cookies, chuyển phương thức. Không phụ thuộc một behavior ngầm khi thiết kế API chứa credentials; test từng client được hỗ trợ.
+`fetch`, Java HTTP clients, OAuth libraries, and proxies differ in how they follow redirects, preserve headers or cookies, and rewrite methods. Do not rely on implicit behavior for credential-bearing APIs; test every supported client.
 
-### 7.4. Permanent redirect cache có thể kéo dài lỗi
+### 7.4. Permanent redirect caches can prolong bugs
 
-Một `301` hoặc `308` sai sang HTTP/internal host có thể được caches ghi nhớ. Sau khi sửa server, một số clients vẫn theo redirect cũ tùy caching semantics. Trong rollout login/payment, chọn redirect status có chủ đích và test freshness/cache headers; đừng xem việc “đổi config là xong” đủ để sửa mọi client.
+An erroneous `301` or `308` pointing to HTTP or an internal host can be cached by clients and intermediaries. Even after fixing the server, some clients follow the cached redirect depending on cache semantics. During login/payment rollouts, pick redirect status codes deliberately and inspect caching/freshness headers—changing server config alone may not immediately fix every client.
 
-## 8. Cây hostname: HSTS scope, cookie scope và Location đích
+## 8. Hostname tree: HSTS scope, cookie scope, and `Location` targets
 
 ```mermaid
 flowchart TD
-    ROOT["example.com\nHSTS includeSubDomains nếu browser đã học"] --> SHOP["shop.example.com\nhost-only SESSION"]
-    ROOT --> API["api.example.com\nJWT/bearer hoặc API session"]
+    ROOT["example.com\nHSTS includeSubDomains if browser learned it"] --> SHOP["shop.example.com\nhost-only SESSION"]
+    ROOT --> API["api.example.com\nJWT/bearer or API session"]
     ROOT --> AUTH["auth.example.com\nOIDC/SSO"]
-    ROOT --> TENANT["tenant-a.example.com\nkhông được share SESSION bừa"]
-    SHOP --> CART["cart.shop.example.com\nHSTS của shop có thể bao"]
-    OUT["pay.partner.example.net\nngoài cây example.com"] -. "Không được HSTS example.com tự bao" .- ROOT
+    ROOT --> TENANT["tenant-a.example.com\nmust not share SESSION casually"]
+    SHOP --> CART["cart.shop.example.com\ncovered by shop's HSTS"]
+    OUT["pay.partner.example.net\noutside example.com tree"] -. "Not covered by example.com HSTS" .- ROOT
 ```
 
-### 8.1. So sánh bốn tình huống
+### 8.1. Comparing four scenarios
 
-| Thao tác | HSTS ảnh hưởng | Cookie gửi? | Redirect cần làm gì? |
+| Action | HSTS impact | Cookie sent? | Redirect requirement |
 | --- | --- | --- | --- |
-| `http://shop.example.com/cart` khi đã học HSTS shop | Nâng tới HTTPS | Secure host-only shop cookie có thể gửi trên HTTPS | Không cần server HTTP 3xx cho browser đã nâng |
-| `http://api.example.com` khi chỉ shop có HSTS | Không tự nâng do policy shop | Shop host-only cookie không gửi | API links phải là HTTPS; không tin redirect HTTP |
-| Login shop `302 /account` | Không đổi hostname/scheme đã HTTPS | Shop cookie gửi nếu Domain/Path/Secure/SameSite match | Internal relative Location an toàn hơn |
-| Shop `302 https://auth.example.com` | HSTS từng host có thể áp | Shop host-only cookie không gửi auth | Cần SSO/OIDC flow và cookie/session riêng |
-| Shop `302 https://pay.partner.example.net` | HSTS example.com không bao partner | Shop host-only cookie không gửi | External allowlist, signed state và callback đúng |
-| Apex `example.com` HSTS includeSubDomains | Sau khi browser học parent, các descendants nâng | Không tự mở rộng cookie scope | Vẫn phải bảo vệ từng redirect target và từng host |
+| `http://shop.example.com/cart` after learning `shop` HSTS | Upgraded to HTTPS | `Secure` host-only `shop` cookie can be sent over HTTPS | No server HTTP 3xx needed once browser upgrades |
+| `http://api.example.com` when only `shop` has HSTS | Not upgraded by `shop` policy | `shop` host-only cookie not sent | API links must be HTTPS; never rely on HTTP redirects |
+| `shop` login `302 /account` | Keeps existing HTTPS hostname/scheme | `shop` cookie sent if Domain/Path/Secure/SameSite match | Internal relative `Location` is safer |
+| `shop` `302 https://auth.example.com` | Per-host HSTS may apply | `shop` host-only cookie not sent to `auth` | Requires SSO/OIDC flow and separate session/cookie |
+| `shop` `302 https://pay.partner.example.net` | `example.com` HSTS does not cover partner | `shop` host-only cookie not sent | External allowlist, signed state, and valid callback |
+| Apex `example.com` HSTS `includeSubDomains` | Once browser learns parent, descendants upgrade | Does not broaden cookie scope | Still must protect every redirect target and host |
 
-### 8.2. Không dùng wildcard certificate để suy cookie hoặc HSTS scope
+### 8.2. Do not infer cookie or HSTS scope from a wildcard certificate
 
-Certificate `*.example.com` phục vụ TLS hostname verification cho một cấp host phù hợp; nó **không** mặc định mở rộng cookie Domain và cũng không tạo HSTS state. Deep child `a.b.example.com` cần certificate đúng dù browser có parent HSTS includeSubDomains.
+A `*.example.com` certificate handles TLS hostname verification for matching single-level hosts; it **does not** widen cookie `Domain` or establish HSTS state. Deep children like `a.b.example.com` still need matching certificates even when the browser enforces parent HSTS `includeSubDomains`.
 
-### 8.3. Tenant subdomains làm cookie Domain rộng nguy hiểm hơn
+### 8.3. Tenant subdomains make broad cookie Domains more dangerous
 
-Nhiều multi-tenant platforms cấp `tenant-X.example.com`. Nếu session cookie của `admin.example.com` được phát với `Domain=example.com`, tenant-controlled subdomains có thể trở thành một phần bề mặt tấn công cookie, tùy browser/provider controls. Ưu tiên host-only cookies, tách trust domains và kiểm tenant isolation ở backend.
+Many multi-tenant platforms issue `tenant-X.example.com`. If `admin.example.com` sets session cookies with `Domain=example.com`, tenant-controlled subdomains can enter the cookie attack surface depending on browser/provider controls. Prefer host-only cookies, separate trust domains, and enforce backend tenant isolation.
 
-## 9. HSTS, Secure cookie và first-visit: ma trận hành vi
+## 9. HSTS, `Secure` cookies, and first visit: behavior matrix
 
-| Browser state | URL ban đầu | Cookie `Secure` cho host | Hành vi/giới hạn |
+| Browser state | Initial URL | `Secure` cookie for host | Behavior / limitation |
 | --- | --- | --- | --- |
-| Chưa HSTS/preload/HTTPS-first | `http://shop.example.com` | Không gửi qua plaintext HTTP theo rules | Request HTTP đầu vẫn có thể bị AitM |
-| Chưa HSTS | `https://shop.example.com` | Có thể gửi nếu matching | TLS được bảo vệ trực tiếp, browser học HSTS nếu HTTPS STS hợp lệ |
-| Đã học HSTS shop | `http://shop.example.com` | Có thể gửi trên request sau khi browser nâng HTTPS | Không phát HTTP request đầu do HSTS host match |
-| Chỉ học HSTS api | `http://shop.example.com` | Không được api policy nâng shop | Phải dùng HTTPS direct link/shop HSTS riêng |
-| Parent example.com include và đã học | `http://shop.example.com` | Sau khi browser nâng HTTPS, cookie có thể gửi | Child TLS/cert phải hợp lệ |
-| Browser có static preload parent | HTTP URL child lần đầu | Có thể gửi trên HTTPS sau client upgrade | Không cần đã ghé child/parent trước |
-| Browser không hỗ trợ HSTS | HTTP URL | Cookie Secure vẫn hạn chế gửi HTTP | HTTPS direct URLs/strict TLS client cần thiết |
-| Redirect từ HTTPS về HTTP | `Location: http://shop...` | Cookie Secure không gửi trên HTTP nếu client không nâng | Có thể mất session/downgrade |
-| Redirect sang unrelated HTTPS host | `Location: https://other...` | Shop host-only cookie không gửi | Open redirect/phishing vẫn có thể xảy ra |
+| No HSTS/preload/HTTPS-first | `http://shop.example.com` | Withheld on plaintext HTTP per rules | Initial HTTP request still vulnerable to AitM |
+| No HSTS | `https://shop.example.com` | Sent if matching | TLS protects directly; browser learns HSTS if valid HTTPS STS is present |
+| Learned `shop` HSTS | `http://shop.example.com` | Sent after browser upgrades to HTTPS | No initial HTTP request emitted due to HSTS host match |
+| Learned only `api` HSTS | `http://shop.example.com` | Not upgraded by `api` policy | Must use direct HTTPS links or `shop`'s own HSTS |
+| Parent `example.com` `include` learned | `http://shop.example.com` | Cookie sent after browser upgrades to HTTPS | Child TLS/certificate must be valid |
+| Browser has static parent preload | First-visit child HTTP URL | Sent over HTTPS after client upgrade | Requires no prior visit to child or parent |
+| Client without HSTS support | HTTP URL | `Secure` cookie still withheld over HTTP | Direct HTTPS URLs and strict TLS clients required |
+| Redirect from HTTPS back to HTTP | `Location: http://shop...` | `Secure` cookie withheld on HTTP if client does not upgrade | Session loss / downgrade |
+| Redirect to unrelated HTTPS host | `Location: https://other...` | `shop` host-only cookie not sent | Open redirect / phishing still possible |
 
-### 9.1. Browser HSTS state độc lập cookie jar
+### 9.1. Browser HSTS state is independent of the cookie jar
 
-Trong testing, profile đã nhận STS khác profile chưa từng vào host. Một browser đã logout vẫn có thể HSTS; một cookie đã được đặt từ app không chứng minh HSTS đã học. Vì vậy phải đo **ba tầng riêng**: HSTS store, cookie attributes/send behavior, và redirect chain.
+In testing, a profile that has received STS differs from one that has never visited the host. A logged-out browser may retain HSTS; a cookie set by the app does not prove HSTS was learned. Measure **three separate layers**: the HSTS store, cookie acceptance/transmission behavior, and the redirect chain.
 
-### 9.2. HSTS nâng HTTP URL nhưng không sửa scheme ban đầu trong mã nguồn
+### 9.2. HSTS upgrades HTTP URLs without fixing the source code's scheme
 
-Nếu app ghi `http://shop.example.com/account` vào email, browser có HSTS có thể nâng. Nhưng email clients, link previewers, bots hoặc HTTP libraries có thể không áp HSTS giống browser; về nguyên tắc **phát HTTPS URL từ nguồn** thay vì dựa vào HSTS sửa lỗi cấu hình.
+If the app puts `http://shop.example.com/account` in an email, an HSTS-primed browser can upgrade it. However, email clients, link previewers, bots, and HTTP libraries may not enforce HSTS like a browser; as a rule, **emit HTTPS URLs at the source** rather than relying on HSTS to mask bad URL generation.
 
-## 10. HSTS preload: tăng bảo vệ lần đầu nhưng không thay Secure/Location
+## 10. HSTS preload: strengthens first visits, does not replace `Secure`/`Location`
 
-Một HTTPS response:
+An HTTPS response:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-không tự đưa domain vào static browser preload list. Cần thỏa điều kiện, chủ domain đăng ký, được đưa vào danh sách và phân phối qua browser builds. Trang [hstspreload.org](https://hstspreload.org/) khuyến nghị xem xét cẩn thận bởi việc preload/gỡ rất chậm và mọi descendants phải có HTTPS.
+does not automatically place a domain into static browser preload lists. Eligibility criteria must be met, the domain owner must submit it, and it must be accepted and shipped in browser releases. [hstspreload.org](https://hstspreload.org/) advises careful evaluation because preloading and removal are very slow and every descendant must serve HTTPS.
 
-Kể cả browser đã có static preload policy:
+Even when a browser ships a static preload entry:
 
-- Cookie thiếu `Secure` **vẫn thiếu attribute đó**.
-- `Location: https://attacker.example.net` vẫn là redirect tới attacker domain.
-- `Location: /account` vẫn cần authorization.
-- `Domain=example.com` vẫn có phạm vi cookie rộng nếu server đặt như vậy.
-- App vẫn phải đặt `SameSite`/CSRF/CORS/CSP đúng threat model.
-- Bảo mật TLS/PKI và certificate renewal vẫn bắt buộc ở mọi HTTPS hostname.
-- `max-age=0` qua HTTPS không xóa ngay static preload entry, và không xóa cookies.
+- A cookie lacking `Secure` **still lacks that attribute**.
+- `Location: https://attacker.example.net` still redirects to the attacker's domain.
+- `Location: /account` still requires authorization.
+- `Domain=example.com` still gives the cookie broad scope if the server sets it.
+- The app must still set `SameSite`, CSRF, CORS, and CSP per its threat model.
+- TLS/PKI security and certificate renewal remain mandatory for every HTTPS hostname.
+- `max-age=0` over HTTPS does not immediately remove a static preload entry, nor does it clear cookies.
 
-## 11. HTTPS terminate ở reverse proxy: chỗ phối hợp dễ hỏng nhất
+## 11. Terminating HTTPS at a reverse proxy: where coordination breaks most often
 
-Topology production:
+Production topology:
 
 ```mermaid
 flowchart LR
     B["Browser\nhttps://shop.example.com"] -->|"TLS #1"| EDGE["CDN/WAF/Nginx\nTerminate TLS"]
-    EDGE -->|"HTTP :8080 private\nhoặc verified TLS #2"| APP["Spring MVC / WebFlux"]
+    EDGE -->|"private HTTP :8080\nor verified TLS #2"| APP["Spring MVC / WebFlux"]
     APP --> SEC["Spring Security\nHSTS, redirect, session"]
     APP --> DATA["DB / Redis session store"]
 ```
 
-Nếu edge chuyển HTTP nội bộ, Servlet backend có thể thấy:
+If the edge forwards internal HTTP, a Servlet backend may observe:
 
 ```text
-request.isSecure()   = false
-request.getScheme()  = "http"
+request.isSecure()      = false
+request.getScheme()     = "http"
 request.getServerName() = "shop-internal"
 request.getServerPort() = 8080
 ```
 
-Dù **browser** ở `https://shop.example.com`. Kéo theo:
+even though the **browser** is at `https://shop.example.com`. Consequences follow:
 
-1. `HstsHeaderWriter` không phát STS mặc định vì request không được xem secure.
-2. Logic session cookie phụ thuộc scheme có thể bỏ `Secure`.
-3. Redirect builder tạo `Location: http://shop-internal:8080/...`.
-4. `redirectToHttps` nghĩ HTTPS public là HTTP, có thể lặp redirect.
-5. OAuth callback URL sai scheme/host/port; IdP từ chối.
-6. CORS origin checks có thể so sai scheme/host nếu dựa internal URL.
+1. `HstsHeaderWriter` skips STS by default because the request is not seen as secure.
+2. Scheme-dependent session cookie logic may omit `Secure`.
+3. Redirect builders emit `Location: http://shop-internal:8080/...`.
+4. `redirectToHttps` treats public HTTPS as HTTP and can loop redirects.
+5. OAuth callback URLs use the wrong scheme/host/port; the IdP rejects them.
+6. CORS origin checks may compare against the wrong scheme/host if derived from internal URLs.
 
-### 11.1. Phải chọn owner cho HSTS và HTTPS redirects
+### 11.1. Choose an explicit owner for HSTS and HTTPS redirects
 
-**A — Edge sở hữu:** edge terminate public TLS, trả HTTP→HTTPS redirect cho port 80 và phát STS trên public HTTPS responses; app có thể không cần HSTS writer riêng. App vẫn cần đúng public base URL/cookie Secure/callback handling.
+**A — Edge owns it:** the edge terminates public TLS, returns HTTP→HTTPS redirects on port 80, and emits STS on public HTTPS responses; the app may not need its own HSTS writer. The app still needs the right public base URL, `Secure` cookies, and callback handling.
 
-**B — App sở hữu:** cần trusted forwarded metadata được xử lý trước Spring Security hoặc app trực tiếp terminate HTTPS. Edge không thêm duplicate/conflicting STS. Nếu edge sinh 502 mà không vào app, chính edge phải quyết định chính sách STS/errors.
+**B — App owns it:** requires trusted forwarded metadata processed before Spring Security, or the app directly terminating HTTPS. The edge must not emit duplicate or conflicting STS headers. If the edge generates 502s without reaching the app, the edge must decide its own STS/error header policy.
 
-**C — TLS bridging:** edge terminate TLS #1 rồi thiết lập TLS #2 tới backend. App có thể thấy secure cho hop #2, nhưng external host/port/prefix vẫn có thể khác internal; cần canonical public URLs hoặc trusted forwarding khi tạo Location.
+**C — TLS bridging:** the edge terminates TLS #1 and establishes TLS #2 to the backend. The app sees secure transport for hop #2, yet external host/port/prefix may still differ from internal; canonical public URLs or trusted forwarding are still needed when building `Location`.
 
-### 11.2. Không tin raw `Forwarded`/`X-Forwarded-*` từ client
+### 11.2. Never trust raw `Forwarded`/`X-Forwarded-*` from clients
 
 ```http
 Forwarded: for=198.51.100.5;proto=https;host=shop.example.com
@@ -484,28 +484,28 @@ X-Forwarded-Port: 443
 X-Forwarded-Prefix: /store
 ```
 
-Đây chỉ là HTTP metadata. Chỉ tin khi:
+These are merely HTTP metadata. Trust them only when:
 
-- Public proxy **xóa/ghi đè** forwarded headers do Internet client tự gửi.
-- App backend **không truy cập trực tiếp** từ Internet/clients ngoài trusted proxies.
-- Proxy xác định external HTTPS scheme từ TLS termination thực, không từ raw header.
-- Hostnames được validate/allowlist và không cho attacker điều khiển `X-Forwarded-Host`.
-- Native web server/framework chỉ parse forwarding theo một strategy đúng version.
-- Logs/test đủ để chứng minh spoofed header không dẫn tới open redirect/bypass.
+- The public proxy **strips/overwrites** forwarded headers sent by Internet clients.
+- The app backend **is unreachable directly** from the Internet or clients outside trusted proxies.
+- The proxy derives the external HTTPS scheme from real TLS termination, not from raw headers.
+- Hostnames are validated/allowlisted and attackers cannot control `X-Forwarded-Host`.
+- Only one strategy matching your version parses forwarding between the native web server and framework.
+- Logs and tests prove spoofed headers cannot trigger open redirects or bypasses.
 
-Spring Boot 3.x thường có `server.forward-headers-strategy: framework`; các version Boot mới có thể dùng tên khác. Phải xem đúng configuration metadata của dependency đang sử dụng, không sao chép property mù quáng.
+Spring Boot 3.x commonly uses `server.forward-headers-strategy: framework`; newer Boot versions may use a different property name. Check the exact configuration metadata of your dependency version rather than copying properties blindly.
 
-### 11.3. Relative Location giảm phụ thuộc scheme nhưng không xóa mọi vấn đề
+### 11.3. Relative `Location` reduces scheme dependency but does not solve everything
 
-Khi app dùng `Location: /account`, browser nhận redirect từ HTTPS edge sẽ resolve về HTTPS public host, dù app thấy internal HTTP. Đây thường là lựa chọn tốt cho redirect nội bộ, nhưng OAuth external callbacks/signed links vẫn cần cấu hình public canonical URL; cookies vẫn phải mang `Secure`.
+When the app returns `Location: /account`, a browser receiving the redirect from an HTTPS edge resolves it against the public HTTPS host, even if the app saw internal HTTP. This is usually good for internal redirects, yet external OAuth callbacks and signed links still require a configured public canonical URL, and cookies still need `Secure`.
 
-### 11.4. Public TLS không chứng minh backend hop có TLS
+### 11.4. Public TLS does not prove the backend hop uses TLS
 
-Cookie `Secure` đi từ browser qua TLS #1 và được edge giải mã; nếu edge→app dùng HTTP, hop ấy cần network isolation hoặc TLS/mTLS theo threat model. Đừng gọi toàn tuyến là end-to-end encryption nếu có plaintext hop.
+A `Secure` cookie travels from the browser over TLS #1 and is decrypted by the edge; if edge→app uses HTTP, that hop requires network isolation or TLS/mTLS per your threat model. Never call the path end-to-end encrypted if a plaintext hop exists.
 
-## 12. Spring Security Servlet: HTTPS redirect, HSTS, authentication và session
+## 12. Spring Security Servlet: HTTPS redirects, HSTS, authentication, and sessions
 
-Một cấu hình `SecurityFilterChain` minh họa chính sách app-owned. Ví dụ chỉ nên dùng nếu app trực tiếp terminate TLS hoặc đã nhận **trusted external scheme**. Nếu edge là redirect/HSTS owner, điều chỉnh hai tính năng để tránh xung đột.
+A `SecurityFilterChain` illustrating an app-owned policy. Use this only if the app terminates TLS directly or already receives a **trusted external scheme**. If the edge owns redirects/HSTS, adjust those two features to prevent conflicts.
 
 ```java
 package example.security;
@@ -543,19 +543,19 @@ class ServletTransportAndSessionSecurity {
 }
 ```
 
-### 12.1. Bảo vệ nào từ cấu hình này?
+### 12.1. What protections does this configuration provide?
 
-- `redirectToHttps(...)`: server-side redirect cho requests ứng dụng coi là HTTP, **nếu có listener/port mapping/proxy topology hỗ trợ**.
-- HSTS writer: thêm `Strict-Transport-Security` cho requests được nhận là secure và đi qua chain.
-- `csrf(...)`: giữ CSRF defense cho cookie-session form requests theo mặc định/thiết kế.
-- `formLogin(...)`: cho flow xác thực; cụ thể `302 Location`/session strategy do framework và cấu hình quyết định.
-- `authorizeHttpRequests(...)`: vẫn yêu cầu authentication cho routes còn lại, nhưng object-level ACL phải đặt ở service.
+- `redirectToHttps(...)`: server-side redirect for requests the app sees as HTTP, **provided listeners, port mappings, or proxy topology support it**.
+- HSTS writer: adds `Strict-Transport-Security` to requests seen as secure that pass through the chain.
+- `csrf(...)`: retains CSRF defense for cookie-session form requests by default/design.
+- `formLogin(...)`: enables authentication flow; exact `302 Location` and session strategy depend on framework configuration.
+- `authorizeHttpRequests(...)`: still enforces authentication on remaining routes, while object-level ACLs belong at the service layer.
 
-**Cảnh báo:** `redirectToHttps` không tự tạo TLS listener, và **không** sửa first HTTP request đã đi ra mạng. Spring Security versions cũ có `requiresChannel(...requiresSecure())`; xác minh DSL theo dependency đang chạy.
+**Warning:** `redirectToHttps` does not create a TLS listener, and **cannot** protect the initial HTTP request already sent over the wire. Older Spring Security versions used `requiresChannel(...requiresSecure())`; verify the DSL against your active dependency version.
 
-### 12.2. Nếu edge sở hữu redirect/HSTS
+### 12.2. When the edge owns redirects/HSTS
 
-Trong `SecurityFilterChain` của app, tránh duplicate HSTS:
+In the app's `SecurityFilterChain`, prevent duplicate HSTS:
 
 ```java
 .headers(headers -> headers
@@ -563,19 +563,19 @@ Trong `SecurityFilterChain` của app, tránh duplicate HSTS:
 )
 ```
 
-và **không bật app HTTPS redirect** trong môi trường luôn nhận HTTP từ trusted edge, trừ khi external scheme đã được xử lý đúng. Nhưng chỉ disable riêng HSTS writer khi edge thực sự phát STS trên public HTTPS responses; **không tắt toàn bộ security headers/CSRF**.
+and **do not enable app HTTPS redirects** in an environment that always receives internal HTTP from a trusted edge unless external scheme restoration is active. Disable only the HSTS writer when the edge reliably emits STS on public HTTPS responses; **never disable all security headers or CSRF**.
 
-### 12.3. Mặc định writer không phát HSTS trên HTTP request
+### 12.3. By default the writer does not emit HSTS on HTTP requests
 
-`HstsHeaderWriter` mặc định kiểm `HttpServletRequest.isSecure()`. Đừng ép `requestMatcher(req -> true)` chỉ để thấy STS header trên HTTP: browser bỏ qua HSTS qua HTTP và bảo mật không tăng.
+`HstsHeaderWriter` checks `HttpServletRequest.isSecure()` by default. Never force `requestMatcher(req -> true)` just to see an STS header over HTTP: browsers ignore HSTS over HTTP and security does not improve.
 
-### 12.4. permitAll và ignoring không tương đương
+### 12.4. `permitAll` vs. `ignoring`
 
-`permitAll()` vẫn chạy `SecurityFilterChain` và header writers, trong khi `web.ignoring()` hoặc route không match bất kỳ chain nào có thể bỏ qua security headers. Nếu app sở hữu STS cho một hostname, phải xác minh static/error paths có header phù hợp; nếu edge sở hữu, test public responses cuối.
+`permitAll()` still runs the `SecurityFilterChain` and header writers, whereas `web.ignoring()` or unmatched routes can skip security headers. If the app owns STS for a hostname, verify static and error paths include the expected header; if the edge owns it, test the final public responses.
 
-## 13. Spring Boot Servlet: cấu hình cookie Secure rõ ràng
+## 13. Spring Boot Servlet: configuring `Secure` cookies explicitly
 
-Khi ứng dụng dùng servlet session cookie, Spring Boot hỗ trợ thuộc tính theo version:
+When using servlet session cookies, Spring Boot supports version-appropriate properties:
 
 ```yaml
 server:
@@ -588,26 +588,26 @@ server:
         path: /
 ```
 
-Tên cookie mặc định thường `JSESSIONID` trong servlet container, nhưng Spring Session có thể thay. **Đo `Set-Cookie` thực tế**, vì framework/session library/custom cookie writer khác có thể tạo cookies riêng.
+The default cookie name in a servlet container is typically `JSESSIONID`, though Spring Session can change it. **Inspect the actual `Set-Cookie` header**, since other session libraries or custom cookie writers may produce different cookies.
 
-### 13.1. Secure không nên chỉ dựa trên backend `isSecure()`
+### 13.1. `Secure` should not rely solely on backend `isSecure()`
 
-Sau TLS offload, container có thể nghĩ request HTTP nội bộ. Đặt `secure: true` giúp session cookie do container quản lý được đánh dấu `Secure` nhất quán khi public app là HTTPS-only.
+Behind TLS offload, the container may view requests as internal HTTP. Setting `secure: true` ensures container-managed session cookies consistently include `Secure` when the public app is HTTPS-only.
 
-Cần cùng lúc đảm bảo:
+Ensure at the same time:
 
-- Public TLS endpoint thực sự HTTPS.
-- Không có public HTTP login route thiết lập session không an toàn.
-- Canonical URLs/callbacks dùng HTTPS.
-- HSTS owner đúng.
-- Proxy sanitizes forwarded headers.
-- Backend port không bị public bypass.
+- The public TLS endpoint genuinely serves HTTPS.
+- No public HTTP login route establishes an insecure session.
+- Canonical URLs and callbacks use HTTPS.
+- HSTS ownership is consistent.
+- The proxy sanitizes forwarded headers.
+- The backend port cannot be bypassed publicly.
 
-### 13.2. Cookie riêng của ứng dụng cần tự thêm attributes
+### 13.2. Application-created cookies must set their own attributes
 
-`server.servlet.session.cookie.secure` áp cho **session cookie** do container/auto-configured session manager quản lý; nó không tự nâng mọi `ResponseCookie` hoặc `Set-Cookie` do business code viết.
+`server.servlet.session.cookie.secure` applies to the **session cookie** managed by the container or auto-configured session manager; it does not automatically update every `ResponseCookie` or `Set-Cookie` written by application code.
 
-Ví dụ một non-session cookie tạm thời qua Servlet:
+Example of a temporary non-session cookie in Servlet:
 
 ```java
 import jakarta.servlet.http.HttpServletResponse;
@@ -627,19 +627,19 @@ void addShortLivedPreferenceCookie(HttpServletResponse response) {
 }
 ```
 
-Đây **không phải** ví dụ đặt session ID. Phiên đăng nhập nên do Spring Security/session store quản lý, với ID ngẫu nhiên và rotation/invalidation. Không in secrets trong cookie value của code mẫu.
+This is **not** an example of issuing a session ID. Login sessions should be managed by Spring Security/the session store with random IDs and proper rotation/invalidation. Never put secrets into example cookie values.
 
-### 13.3. Có nên đặt `Domain=example.com` để sửa login giữa subdomains?
+### 13.3. Should you set `Domain=example.com` to fix login across subdomains?
 
-Không mặc định. Nếu login tại shop redirect sang auth, host-only cookie của shop không gửi cho auth là **đúng isolation**. Với SSO, dùng OIDC/code flow để establish session riêng trên từng hostname thay vì mở rộng tất cả session cookies cho parent. Chia cookie rộng chỉ sau đánh giá về subdomain ownership/CSRF/cookie tossing.
+Not by default. If login on `shop` redirects to `auth`, keeping `shop`'s host-only cookie from going to `auth` is **proper isolation**. For SSO, use an OIDC/code flow to establish separate per-host sessions rather than exposing all session cookies to the parent domain. Broaden cookie `Domain` only after evaluating subdomain ownership, CSRF, and cookie tossing risks.
 
-### 13.4. Cookie Prefix với Spring Session
+### 13.4. Cookie prefixes with Spring Session
 
-Nếu muốn `__Host-SESSION`, phải đảm bảo **không có Domain**, `Path=/` và `Secure`; tên cookie, path, CookieSerializer/session resolver config phải khớp. Với Servlet và Spring Session có `DefaultCookieSerializer` hoặc config tương ứng theo version; không giả định property cho container cookie tự áp lên mọi Spring Session cookie.
+If you want `__Host-SESSION`, guarantee **no `Domain`**, `Path=/`, and `Secure`; cookie name, path, and `CookieSerializer`/session resolver settings must align. Servlet and Spring Session provide `DefaultCookieSerializer` or version-specific settings; do not assume container cookie properties automatically cover every Spring Session cookie.
 
-## 14. Reactive WebFlux: HSTS, HTTPS redirect và WebSession cookies
+## 14. Reactive WebFlux: HSTS, HTTPS redirects, and `WebSession` cookies
 
-Trong WebFlux, dùng `ServerHttpSecurity` và `SecurityWebFilterChain`, không copy `HttpSecurity` hoặc Servlet `HstsHeaderWriter`.
+In WebFlux, use `ServerHttpSecurity` and `SecurityWebFilterChain`—never copy `HttpSecurity` or Servlet `HstsHeaderWriter`.
 
 ```java
 package example.security;
@@ -676,11 +676,11 @@ class ReactiveTransportAndSessionSecurity {
 }
 ```
 
-`redirectToHttps(spec -> { })` biểu thị sử dụng default redirect settings của Reactive API trong những phiên bản hỗ trợ; có thể dùng `redirectToHttps(Customizer.withDefaults())` theo version. WebFlux có CSRF enabled by default trong cấu hình thông thường nhưng cần test flow cụ thể; nếu API dùng bearer tokens không kèm browser cookies, threat model khác.
+`redirectToHttps(spec -> { })` applies the default redirect settings of the Reactive API in supporting versions; `redirectToHttps(Customizer.withDefaults())` may be used depending on version. WebFlux enables CSRF by default in standard setups, though specific flows should be tested; if an API uses bearer tokens without browser cookies, the threat model differs.
 
-### 14.1. Cookie configuration của WebFlux
+### 14.1. WebFlux cookie configuration
 
-Tài liệu Spring Boot hiện có nhóm properties `server.reactive.session.cookie.*`, gồm `secure`, `http-only`, `same-site`, `path` và `name`. Ví dụ cho những versions hỗ trợ:
+Current Spring Boot documentation provides `server.reactive.session.cookie.*` properties, including `secure`, `http-only`, `same-site`, `path`, and `name`. Example for supporting versions:
 
 ```yaml
 server:
@@ -693,7 +693,7 @@ server:
         path: /
 ```
 
-Với project dùng Spring Session Reactive, `CookieWebSessionIdResolver` có thể được tùy biến để đặt cookies:
+For projects using Reactive Spring Session, `CookieWebSessionIdResolver` can be customized to configure cookies:
 
 ```java
 package example.security;
@@ -723,56 +723,56 @@ class ReactiveSessionCookieConfig {
 }
 ```
 
-**Không áp cả hai đường config một cách máy móc**: tùy stack và Boot/Spring Session version, một bean tùy chỉnh có thể thay behavior auto-configuration. Chọn đúng resolver/session manager của app và quan sát `Set-Cookie` của real HTTPS response.
+**Do not blindly combine both approaches**: depending on your stack and Boot/Spring Session version, a custom bean can alter or replace auto-configuration behavior. Pick the right resolver/session manager for your app and inspect `Set-Cookie` on real HTTPS responses.
 
-### 14.2. Cookie host-only là lựa chọn mặc định thường phù hợp
+### 14.2. Host-only cookies are usually the right default
 
-Trong Reactive session config, không khai báo cookie `Domain` nếu không cần chia sẻ phiên giữa hosts. Khi session dùng tên `SESSION` không có `__Host-` prefix, các attributes `Secure`/`HttpOnly`/`SameSite` vẫn cần kiểm. Nếu dùng prefix, bắt buộc đáp ứng `Secure`, `Path=/` và không Domain.
+In Reactive session configuration, omit cookie `Domain` unless cross-host session sharing is genuinely required. When naming the session `SESSION` without the `__Host-` prefix, still verify `Secure`/`HttpOnly`/`SameSite`. If using the prefix, enforce `Secure`, `Path=/`, and no `Domain`.
 
-### 14.3. Reactive redirect cũng có thể sai external scheme
+### 14.3. Reactive redirects can also get the external scheme wrong
 
-Khi public HTTPS terminate ở proxy nhưng `ServerWebExchange` thấy internal HTTP, `ServerHttpSecurity.redirectToHttps` có thể tạo loop hoặc URL sai. Dùng trusted `ForwardedHeaderTransformer`/container integration theo version hoặc giao redirect cho edge, không tắt session Secure vì lỗi này.
+When public HTTPS terminates at a proxy while `ServerWebExchange` sees internal HTTP, `ServerHttpSecurity.redirectToHttps` can loop or emit wrong URLs. Use a trusted `ForwardedHeaderTransformer`/version-appropriate container integration or delegate redirects to the edge—never disable `Secure` cookies because of this error.
 
-### 14.4. Servlet và Reactive API khác nhau
+### 14.4. Differences between Servlet and Reactive APIs
 
-| Ý định | Servlet | Reactive |
+| Intent | Servlet | Reactive |
 | --- | --- | --- |
 | HTTPS/HSTS builder | `HttpSecurity` | `ServerHttpSecurity` |
 | Chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | HSTS writer | `HstsHeaderWriter` | `StrictTransportSecurityServerHttpHeadersWriter` |
 | Max age DSL | `maxAgeInSeconds(long)` | `maxAge(Duration)` |
 | Include domains | `includeSubDomains(boolean)` | `includeSubdomains(boolean)` |
-| HTTPS redirect | `redirectToHttps(...)` hoặc older `requiresChannel(...)` | `redirectToHttps(...)` |
+| HTTPS redirect | `redirectToHttps(...)` or older `requiresChannel(...)` | `redirectToHttps(...)` |
 | Session | Servlet `HttpSession`/Spring Session | `WebSession`/Reactive Spring Session |
 | Session cookie config | `server.servlet.session.cookie.*` | `server.reactive.session.cookie.*` (supported versions) |
 | Test | `MockMvc` | `WebTestClient` |
 | Trust metadata | Servlet `ForwardedHeaderFilter`/container | `ForwardedHeaderTransformer`/web server |
-| Browser HSTS/cookie semantics | Browser tự xử lý | Browser tự xử lý, không tùy backend stack |
+| Browser HSTS/cookie semantics | Handled by browser | Handled by browser, regardless of backend stack |
 
-## 15. Form login redirect: không nhận user-supplied absolute next URL bừa bãi
+## 15. Form login redirects: never accept arbitrary user-supplied absolute `next` URLs
 
-Một người dùng truy cập route yêu cầu đăng nhập; Spring Security có thể lưu original request trong `RequestCache` và sau authentication trả về trang user muốn đến thông qua success handler.
+When a user visits a protected route, Spring Security can save the original request in `RequestCache` and return the user to the desired page after authentication via a success handler.
 
-### 15.1. SavedRequest cần đúng external host
+### 15.1. `SavedRequest` needs the right external host
 
-Khi reverse proxy làm app thấy `http://internal:8080`, saved request có thể lưu absolute URL/port không đúng public; sau login redirect sai, hoặc loop. Trusted forwarding/canonical public URL và URL validation phải được đặt trước hoặc trong success flow.
+When a reverse proxy makes the app see `http://internal:8080`, the saved request may capture an internal URL/port, leading to broken post-login redirects or loops. Trusted forwarding/canonical public URL setup and URL validation must occur before or within the success flow.
 
-Trong Servlet, `DefaultSavedRequest` lưu thông tin của `HttpServletRequest` và cung cấp `getRedirectUrl()` cho cơ chế trở về request ban đầu. URL đó phản ánh request metadata mà app nhận; nếu scheme/host/port bị proxy làm sai hoặc bị giả mạo, không được mặc nhiên coi saved URL là một đích điều hướng đã được xác minh. Tham khảo [DefaultSavedRequest Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/savedrequest/DefaultSavedRequest.html).
+In Servlet apps, `DefaultSavedRequest` captures details from `HttpServletRequest` and exposes `getRedirectUrl()` to return to the original request. That URL reflects whatever request metadata the app received; if scheme/host/port was distorted by a proxy or spoofed, never assume the saved URL is automatically verified. See [DefaultSavedRequest Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/savedrequest/DefaultSavedRequest.html).
 
-### 15.2. Không phản chiếu query param không kiểm tra
+### 15.2. Never reflect unvalidated query parameters
 
-Không làm:
+Do not do this:
 
 ```java
-// ANTI-PATTERN: next được lấy trực tiếp từ query param của client.
+// ANTI-PATTERN: next is taken straight from a client query parameter.
 // response.sendRedirect(request.getParameter("next"));
 ```
 
-`next` có thể là `https://attacker.example.net/`, `//attacker.example.net` hoặc các chuỗi encode/phân tích URL khó lường. Hãy dùng allowlist route nội bộ, hoặc config cụ thể cho một external partner đã tin và kiểm exact scheme/host/port.
+`next` could be `https://attacker.example.net/`, `//attacker.example.net`, or tricky encoded/parsed URI forms. Use an allowlist of internal routes, or explicit config for a trusted external partner checking exact scheme, host, and port.
 
-### 15.3. Ví dụ success handler redirect cố định
+### 15.3. Example fixed-target success handler
 
-Một lựa chọn đơn giản khi ứng dụng chỉ cho phép một route sau login:
+A simple option when the application only sends users to one route after login:
 
 ```java
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
@@ -788,15 +788,15 @@ SimpleUrlAuthenticationSuccessHandler successHandler() {
 }
 ```
 
-Khi gắn handler vào `formLogin(form -> form.successHandler(successHandler()))`, request success sẽ đi tới route cố định, không chấp nhận `next` tùy ý. Đây là một **trade-off UX**: nó bỏ behavior quay lại `SavedRequest` trước đó. Chỉ nên dùng nếu product flow có landing page cố định.
+When attached via `formLogin(form -> form.successHandler(successHandler()))`, successful logins go to a fixed route instead of honoring arbitrary `next` parameters. This is a **UX trade-off**: it discards returning to the prior `SavedRequest`. Use it when the product has a fixed landing page.
 
-### 15.4. Nếu cần quay về trang trước login
+### 15.4. When returning to the pre-login page is needed
 
-Dùng request cache/success handler của Spring Security với **validation** cho URL/host/scheme từ trusted request metadata. Đừng trộn user-supplied return URL không kiểm vào `SavedRequest`. Nếu phải hỗ trợ nhiều paths, thiết kế allowlist nội bộ, kiểm authorization trên path đích, URL parse/normalize nhất quán và chặn redirect chains ra external host không tin cậy.
+Combine Spring Security's request cache/success handler with **validation** of the URL, host, and scheme built from trusted request metadata. Never mix unvalidated user-supplied return URLs into `SavedRequest`. If supporting multiple targets, maintain an internal allowlist, enforce authorization on the target path, parse/normalize consistently, and block redirect chains out to untrusted external hosts.
 
-## 16. OIDC, OAuth và SSO: redirect hợp lệ thường đi ra host khác
+## 16. OIDC, OAuth, and SSO: valid redirects often cross hosts
 
-Một login flow hợp lệ có thể cần:
+A valid login flow often involves:
 
 ```mermaid
 sequenceDiagram
@@ -808,43 +808,43 @@ sequenceDiagram
     B->>IDP: HTTPS GET /authorize + state
     IDP-->>B: 302 Location https://shop.example.com/login/oauth2/code/idp?...
     B->>APP: HTTPS callback
-    APP->>APP: Verify state, authorization code, nonce etc.
+    APP->>APP: Verify state, authorization code, nonce, etc.
     APP-->>B: 302 Location /account, Secure session cookie
     B->>APP: HTTPS GET /account
 ```
 
-### 16.1. Vì sao external redirect không tự là open redirect?
+### 16.1. Why isn't an external redirect automatically an open redirect?
 
-External redirect tới một **IdP/payment provider đã được cấu hình và allowlist** là phần hợp lệ của protocol. Sự khác biệt với open redirect là **đích được tin cậy và có cơ chế protocol (state, nonce, redirect URI, code binding) được kiểm** chứ không phải `Location` tự sinh từ user input tùy ý.
+An external redirect to a **configured and allowlisted IdP or payment provider** is a legitimate part of the protocol. What separates it from an open redirect is that **the destination is trusted and bound by protocol checks (state, nonce, redirect URI, code binding)** rather than building `Location` from arbitrary user input.
 
-### 16.2. Redirect URI phải được IdP đăng ký chính xác
+### 16.2. Redirect URIs must match exact IdP registrations
 
-Nếu app nhận HTTP nội bộ rồi sinh:
+If the app receives internal HTTP and builds:
 
 ```text
 redirect_uri=http://shop-internal:8080/login/oauth2/code/idp
 ```
 
-IdP sẽ không khớp URI `https://shop.example.com/login/oauth2/code/idp`. Cần external URL đúng scheme/host/port/prefix, trusted forwarding hoặc cấu hình canonical public URI. Không tắt OAuth state/redirect URI validation để che lỗi proxy.
+the IdP will fail to match `https://shop.example.com/login/oauth2/code/idp`. You need an external URL with the correct scheme/host/port/prefix via trusted forwarding or canonical public URI settings. Never disable OAuth state or redirect URI validation to hide a proxy issue.
 
-### 16.3. SameSite có thể ảnh hưởng cookie correlation
+### 16.3. `SameSite` can affect cookie correlation
 
-OAuth/OIDC callbacks thường có cross-site top-level navigation. `SameSite=Strict` có thể làm browser không gửi session/correlation cookie, dẫn đến state validation fail dù TLS và redirect URL chính xác. `SameSite=Lax` thường phù hợp cho callback top-level GET, nhưng tùy flow (form_post/iframe) có thể cần chiến lược khác; không mặc định `None` cho mọi cookie và phải xét browser third-party cookie policies.
+OAuth/OIDC callbacks typically involve cross-site top-level navigations. `SameSite=Strict` can prevent the browser from sending the session/correlation cookie, causing state validation to fail even when TLS and redirect URLs are valid. `SameSite=Lax` generally fits top-level GET callbacks, while other flows (`form_post`/iframes) may need a different strategy; do not default every cookie to `None`, and account for browser third-party cookie restrictions.
 
-### 16.4. Không leak code/state qua redirect URL bên ngoài
+### 16.4. Never leak codes or state via external redirects
 
-OAuth authorization code và state là dữ liệu nhạy cảm theo protocol. Trước khi tạo `Location`, ứng dụng phải kiểm registered exact URI và state/PKCE/nonce theo protocol; không chuyển code/token sang một hostname không tin qua open redirect.
+OAuth authorization codes and `state` values are protocol-sensitive data. Before generating `Location`, verify exact registered URIs, `state`, PKCE, and `nonce` per the protocol; never forward codes or tokens to untrusted hostnames via an open redirect.
 
-### 16.5. Logout đa origin phải có chính sách riêng
+### 16.5. Cross-origin logout needs its own policy
 
-Sau logout ở shop, IdP session có thể vẫn tồn tại; một redirect sang IdP end-session endpoint là protocol-specific. HSTS không xóa cookies, `Secure` không invalidate server session; logout cần invalidate local server session, clear phù hợp cookies (đúng Domain/Path) và thực hiện end-session protocol khi cần.
+After logging out of `shop`, the IdP session may remain active; redirecting to the IdP end-session endpoint is protocol-specific. HSTS does not delete cookies, and `Secure` does not invalidate server sessions; logout must invalidate the local server session, clear appropriate cookies (matching `Domain`/`Path`), and execute the end-session protocol when required.
 
-## 17. Nginx mẫu: canonical HTTPS redirect, STS và forwarding có owner
+## 17. Sample Nginx: canonical HTTPS redirect, STS, and owned forwarding
 
-Giả sử public hostname duy nhất `shop.example.com`; Nginx terminate TLS, Spring Boot nhận HTTP nội bộ. Edge sở hữu HTTP→HTTPS redirect và HSTS, app giữ session cookie Secure/CSRF/authz.
+Assume a single public hostname `shop.example.com`; Nginx terminates TLS and Spring Boot receives internal HTTP. The edge owns HTTP→HTTPS redirects and HSTS, while the app retains `Secure` session cookies, CSRF, and authorization.
 
 ```nginx
-# Mẫu minh họa, không phải TLS hardening production hoàn chỉnh.
+# Illustrative sample, not complete production TLS hardening.
 server {
     listen 80;
     server_name shop.example.com;
@@ -874,31 +874,31 @@ server {
 }
 ```
 
-### 17.1. Điều mẫu này chưa bảo đảm
+### 17.1. What this sample does not guarantee by itself
 
-- Không có đầy đủ TLS protocols/ciphers, HTTP/2, limit/rate, WAF hay monitor certificate.
-- `add_header ... always` có inheritance rules tùy Nginx context/version; đo HTTPS response cuối.
-- Nếu có CDN phía trước, CDN có thể tạo 502 hoặc cache responses không đi qua Nginx.
-- Backend `127.0.0.1` chỉ hợp lý khi colocated; nếu đi qua mạng phải có ACL/NetworkPolicy/TLS tùy threat model.
-- Nếu upstream tạo `Location: http://internal...`, Nginx có thể cần rewrite/canonical config, nhưng **sửa nguồn tạo redirect** và trusted scheme tốt hơn cố ghép các replace không an toàn.
-- `X-Forwarded-For $remote_addr` là peer IP của Nginx; sau CDN có thể là IP proxy, cần trusted client-IP chain riêng.
-- Cấu hình ví dụ một host không xử lý multi-tenant wildcard hostnames.
-- Response `Set-Cookie` do app tạo phải có `Secure`/`HttpOnly`/`SameSite`; Nginx HSTS không tự thêm chúng.
-- Không kiểm được redirect open target từ một dòng `return 308`; login return URLs phải validate tại app.
+- Lacks complete TLS protocol/cipher hardening, HTTP/2, rate limiting, WAF, and certificate monitoring.
+- `add_header ... always` obeys Nginx context/version inheritance rules; inspect final HTTPS responses.
+- If a CDN sits in front, the CDN can emit 502s or serve cached responses bypassing Nginx.
+- Backend `127.0.0.1` only fits co-located setups; across a network, ACL/NetworkPolicy/TLS is needed per threat model.
+- If the upstream generates `Location: http://internal...`, Nginx might be tempted to rewrite it, yet **fixing the redirect source** and trusted scheme is far better than fragile header replacements.
+- `X-Forwarded-For $remote_addr` captures Nginx's peer IP; behind a CDN that can be the CDN IP, requiring a separate trusted client-IP chain.
+- A single-host config does not handle multi-tenant wildcard hostnames.
+- `Set-Cookie` emitted by the app must include `Secure`/`HttpOnly`/`SameSite`; Nginx HSTS does not add them.
+- A `return 308` line does not stop open redirect targets; login return URLs must be validated in the app.
 
-### 17.2. Vì sao không viết `return 308 https://$host$request_uri` bừa bãi?
+### 17.2. Why avoid writing `return 308 https://$host$request_uri` blindly?
 
-`$host` có thể bắt nguồn từ client-supplied Host trong tình huống vhost không kiểm rõ. Nếu Host không được validate, redirect có thể phản chiếu tên miền attacker. Với single public host, fixed canonical hostname dễ kiểm hơn. Với multi-host apps, implement hostname allowlist/tenant registry.
+`$host` can originate from a client-supplied `Host` header in misconfigured vhost setups. If `Host` is unvalidated, the redirect can reflect an attacker domain. For a single public host, a fixed canonical hostname is safer and easier to verify. For multi-host apps, enforce a hostname allowlist or tenant registry.
 
-### 17.3. HTTP 80 không phải nơi phát STS
+### 17.3. HTTP 80 is not where STS is learned
 
-Edge có thể gửi `Location` qua HTTP 80, nhưng browser không dùng HSTS header từ HTTP. Nếu HSTS owner là edge, phải bảo đảm **HTTPS 200/3xx/4xx/5xx** phù hợp có `Strict-Transport-Security` (theo policy) để browser học/refresh.
+The edge can send `Location` over HTTP 80, but browsers ignore HSTS headers received over HTTP. When the edge owns HSTS, verify that relevant **HTTPS 200/3xx/4xx/5xx** responses emit `Strict-Transport-Security` (per policy) so browsers learn and refresh it.
 
-## 18. Tránh open redirect: một mẫu allowlist an toàn hơn nhận URL bất kỳ
+## 18. Preventing open redirects: an allowlist pattern safer than arbitrary URLs
 
-Một ứng dụng hỗ trợ redirect user sau login theo tham số `next`. Nếu product chỉ cần một vài màn hình hợp lệ, hãy dùng **tên route logic** thay vì nhận URL/path tự do.
+An app redirects users after login using a `next` parameter. If the product only needs a few valid destinations, use **logical route keys** instead of accepting freeform URLs or paths.
 
-### 18.1. Dùng bảng ánh xạ route từ server
+### 18.1. Using a server-side route mapping table
 
 ```java
 package example.security;
@@ -921,36 +921,36 @@ final class SafeNavigationTargets {
 }
 ```
 
-Với `next=orders`, server trả `Location: /orders`. Với `next=https://attacker.example.net`, không tìm thấy key nên trả `/account`.
+For `next=orders`, the server returns `Location: /orders`. For `next=https://attacker.example.net`, the key misses and falls back to `/account`.
 
-**Vì sao cách này phù hợp?**
+**Why does this work well?**
 
-- Không chấp nhận arbitrarily encoded URLs hoặc protocol-relative `//evil`.
-- Không lắp đích từ untrusted `Host`/`X-Forwarded-Host`.
-- Không phụ thuộc string prefix check dễ bị lừa bởi hostname lookalikes.
-- Đích luôn relative path được product phê duyệt.
-- Mỗi route đích vẫn phải có authorization riêng.
+- Rejects arbitrarily encoded URLs and protocol-relative `//evil` paths.
+- Never constructs destinations from untrusted `Host`/`X-Forwarded-Host` headers.
+- Does not rely on fragile string-prefix checks vulnerable to hostname lookalikes.
+- Destinations are always product-approved relative paths.
+- Each target route still enforces its own authorization.
 
-### 18.2. Nếu bắt buộc external destinations
+### 18.2. When external destinations are mandatory
 
-Một hệ thống thanh toán có thể cần redirect sang payment provider hoặc IdP. Khi đó:
+A payment system may have to redirect to a payment provider or IdP. In that case:
 
-1. Chỉ định providers trong server-side configuration, không cho client cung cấp absolute base URL tùy ý.
-2. Xác nhận scheme **HTTPS**, exact hostname và port theo allowlist.
-3. Nếu có dynamic path/query, dựng URI bằng API encode chuẩn, không nối raw user input.
-4. Với signed callbacks, xác minh `state`/`nonce`/signature/PKCE theo giao thức.
-5. Không gửi session cookie của shop sang provider (cookie host-only không tự gửi).
-6. Kiểm toàn bộ redirect chain không dẫn qua HTTP hoặc qua một bước open redirect khác.
-7. Không tin “domain kết thúc bằng `example.com`” theo string suffix nếu không có DNS label boundary.
-8. Không dùng `Location: //provider...` nếu policy yêu cầu HTTPS rõ ràng và exact authority.
+1. Define providers in server-side configuration; never let clients supply arbitrary absolute base URLs.
+2. Enforce **HTTPS** scheme and exact hostname/port matching an allowlist.
+3. For dynamic paths or query strings, construct URIs with a proper encoding API rather than raw string concatenation.
+4. For signed callbacks, verify `state`, `nonce`, signatures, and PKCE per protocol.
+5. Never transmit the shop's session cookie to the provider (host-only cookies stay scoped away).
+6. Confirm the full redirect chain never passes through HTTP or another open redirect step.
+7. Never trust "domain ends with `example.com`" suffix checks lacking DNS label boundaries.
+8. Never emit `Location: //provider...` when policy mandates explicit HTTPS and exact authority.
 
-### 18.3. Không coi một redirect “an toàn” chỉ vì là cùng site
+### 18.3. Never consider a redirect "safe" just because it is same-site
 
-`https://tenant-a.example.com` và `https://admin.example.com` có thể cùng registrable site nhưng thuộc trust boundaries khác. Một redirect từ admin tới tenant-controlled host không mặc nhiên trusted. Dùng origin/hostname allowlist theo ownership, không dùng same-site làm chứng cứ danh tính.
+`https://tenant-a.example.com` and `https://admin.example.com` may be same-site under registrable domain rules while occupying separate trust boundaries. Redirecting from `admin` to a tenant-controlled host is not inherently trusted. Enforce origin/hostname allowlists based on ownership, not same-site status.
 
-## 19. Các redirect chains cần đo, không chỉ response cuối
+## 19. Inspect entire redirect chains, not only the final response
 
-Một login/checkout flow có thể gồm nhiều 3xx responses:
+A login or checkout flow can span multiple 3xx responses:
 
 ```mermaid
 flowchart LR
@@ -960,43 +960,43 @@ flowchart LR
     D -->|"303 Location https://shop.example.com/orders/42"| E["HTTPS /orders/42"]
 ```
 
-Ở **mỗi hop** cần kiểm:
+At **every hop**, verify:
 
-- Status code có phù hợp method/body hay không.
-- `Location` đã encode đúng, không chứa CR/LF, không tạo open redirect.
-- Scheme là HTTPS hoặc relative nội bộ resolving về HTTPS.
-- Đích hostname/port/path được phép và TLS certificate hợp lệ.
-- Cookies nào được browser gửi ở request **sau redirect** theo Domain/Path/Secure/SameSite.
-- Response có tạo/rotate/session cookie hay không, `Set-Cookie` attributes nào.
-- HSTS header thuộc HTTPS hostname phát **response đó**; HSTS từ shop không bảo vệ partner hostname ngoài cây.
-- Có bị cache một permanent redirect sai và kéo dài tác động không.
-- OAuth state/PKCE/nonce còn đúng và không leak query secrets sang external hop.
+- The status code matches method/body semantics.
+- `Location` is properly encoded, contains no CR/LF, and introduces no open redirect.
+- The scheme is HTTPS or an internal relative reference resolving to HTTPS.
+- Target hostname, port, and path are permitted and the TLS certificate is valid.
+- Which cookies the browser sends on the **post-redirect request** per `Domain`/`Path`/`Secure`/`SameSite`.
+- Whether the response creates or rotates session cookies and with which `Set-Cookie` attributes.
+- That HSTS belongs to the HTTPS hostname returning **that response**; HSTS on `shop` does not protect a partner host outside its tree.
+- That an erroneous permanent redirect is not cached and extending the bug.
+- That OAuth `state`/PKCE/`nonce` remain intact and query secrets are not leaked across external hops.
 
-### 19.1. Đừng chỉ dùng `curl -L` rồi nhìn response cuối
+### 19.1. Do not rely solely on `curl -L` to inspect the final response
 
-`curl -L` giúp follow redirect, nhưng khi điều tra `Set-Cookie` và `Location` của từng hop, cần nhìn **ngay response 3xx đầu**. Nếu thiếu, lỗi “cookie được đặt ở hop nào?” khó phân biệt với “cookie không được gửi ở hop sau”.
+`curl -L` follows redirects automatically, yet investigating `Set-Cookie` and `Location` hop-by-hop requires inspecting **the very first 3xx response**. Otherwise, "which hop set the cookie?" gets conflated with "why wasn't the cookie sent on the next hop?".
 
-### 19.2. `Set-Cookie` có thể tồn tại trên response redirect
+### 19.2. `Set-Cookie` can appear on redirect responses
 
-Một response 302/303 có thể đồng thời phát `Set-Cookie` và `Location`. Browser xử lý cookie theo policy rồi follow redirect. Nhưng liệu cookie được gửi ở đích hay không còn do target hostname/scheme/path/SameSite/expiry, không phải vì “cookie đặt trước redirect nên chắc được gửi”.
+A 302/303 response can emit `Set-Cookie` alongside `Location`. The browser processes the cookie per policy before following the redirect. Whether that cookie is sent to the destination depends on the target hostname, scheme, path, `SameSite`, and expiry—not merely because it was set prior to redirecting.
 
-### 19.3. Không dùng redirect để di chuyển session giữa hosts
+### 19.3. Never use redirects to transfer sessions across hosts
 
-Một cookie host-only ở `auth.example.com` không được copy một cách có thẩm quyền sang `shop.example.com` chỉ bằng 302. Một SSO flow đúng có protocol authentication/state/code exchange và session riêng. Domain-wide cookie chia sẻ quá rộng có thể khiến tenant-controlled subdomains trở thành attack surface.
+A host-only cookie on `auth.example.com` cannot be authoritatively copied to `shop.example.com` via a 302. Proper SSO uses protocol authentication, state/code exchange, and distinct local sessions. Broad domain-wide cookies turn tenant-controlled subdomains into an attack surface.
 
-## 20. Servlet logout: HSTS không xóa session hoặc cookies
+## 20. Servlet logout: HSTS does not clear sessions or cookies
 
-Logout gồm ít nhất:
+Logout involves at minimum:
 
-1. Invalidate authenticated session phía server.
-2. Xóa/expire cookie mà browser đang giữ (đúng cookie name/Domain/Path).
-3. Xóa/điều chỉnh các authentication-related tokens/cookies khác nếu app dùng.
-4. Điều hướng về public HTTPS endpoint được phép.
-5. Nếu dùng OIDC SSO, có thể cần end-session ở IdP theo giao thức.
+1. Invalidating the authenticated server-side session.
+2. Clearing/expiring browser cookies (matching cookie name, `Domain`, and `Path`).
+3. Clearing or revoking other authentication-related tokens/cookies if used.
+4. Redirecting to an allowed public HTTPS endpoint.
+5. Executing IdP end-session if OIDC SSO is in use.
 
-HSTS không tham gia việc xóa cookie/session; nó chỉ có thể khiến `http://` logout redirect bị browser nâng thành HTTPS khi policy đã biết.
+HSTS plays no role in deleting cookies or sessions; it only upgrades an `http://` logout redirect to HTTPS once the policy has been learned.
 
-### 20.1. Một ví dụ cấu hình logout Servlet
+### 20.1. Example Servlet logout configuration
 
 ```java
 .logout(logout -> logout
@@ -1007,55 +1007,55 @@ HSTS không tham gia việc xóa cookie/session; nó chỉ có thể khiến `ht
 )
 ```
 
-Đây là ví dụ cho ứng dụng Servlet dùng session cookie tên `JSESSIONID`. Nếu dùng Spring Session với cookie `SESSION` hoặc `__Host-SESSION`, phải đổi đúng tên và kiểm cookie Domain/Path. Spring Security logout handling/version và CSRF semantics (mặc định logout thường yêu cầu POST khi CSRF enabled) cần được kiểm trong dự án.
+This example targets a Servlet app whose session cookie is `JSESSIONID`. If using Spring Session with `SESSION` or `__Host-SESSION`, update the name and verify cookie `Domain`/`Path`. Check Spring Security logout handling and CSRF rules (POST is typically required for logout when CSRF is enabled) in your project.
 
-### 20.2. Vì sao `deleteCookies(...)` có thể không xóa cookie như mong đợi?
+### 20.2. Why might `deleteCookies(...)` fail to clear a cookie?
 
-Cookie xóa cần khớp name/Domain/Path và các quy tắc browser liên quan. Nếu cookie lúc tạo có `Path=/shop` nhưng lúc xóa `Path=/`, browser có thể giữ cookie cũ; tương tự host-only vs Domain cookie. Không giải quyết bằng `max-age=0` của HSTS.
+Deleting a cookie requires matching name, `Domain`, and `Path` under browser rules. If created with `Path=/shop` and deleted with `Path=/`, the browser retains the old cookie; the same holds for host-only vs. `Domain` cookies. Do not try to fix this with HSTS `max-age=0`.
 
-### 20.3. Logout redirect có thể thành open redirect
+### 20.3. Logout redirects can become open redirects
 
-Nếu `logoutSuccessUrl` lấy từ `?post_logout_redirect_uri=...` mà không verify registry, attacker có thể biến logout thành phishing link. Với OIDC end-session, `post_logout_redirect_uri` phải đúng allowlist/provider rules; đừng phản chiếu raw query.
+If `logoutSuccessUrl` accepts `?post_logout_redirect_uri=...` without validating against a registry, attackers can turn logout into a phishing link. For OIDC end-session, `post_logout_redirect_uri` must obey exact allowlists and provider rules—never reflect raw query values.
 
-### 20.4. Session fixation và cookie rotation
+### 20.4. Session fixation and cookie rotation
 
-Sau authentication, session fixation protection cần được bật/đánh giá để không tái sử dụng session ID không đáng tin. Bằng chứng bảo mật là session/token rotation, cookies mới có `Secure` và server từ chối session cũ khi logout; không phải việc browser vẫn có HSTS entry.
+Upon authentication, ensure session fixation protection is enabled/verified so untrusted session IDs are never reused. Security evidence consists of session/token rotation, `Secure` attributes on new cookies, and server rejection of logged-out sessions—not whether the browser still keeps an HSTS entry.
 
-## 21. CSRF: cookie được gửi qua HTTPS không chứng minh ý định người dùng
+## 21. CSRF: sending cookies over HTTPS does not prove user intent
 
-Một ứng dụng cookie-session có `Secure`/`SameSite=Lax` có thể vẫn nhận unsafe requests từ nhiều bối cảnh, bao gồm những trường hợp cùng site nhưng khác origin. CSRF protection đánh giá liệu request thay đổi state có được người dùng/ứng dụng hợp lệ chủ động gửi hay không.
+A cookie-session app using `Secure`/`SameSite=Lax` can still receive unsafe requests from various contexts, including same-site cross-origin scenarios. CSRF protection verifies that a state-changing request was intentionally submitted by the user via the legitimate application.
 
-### 21.1. Test phải nhìn state thay đổi
+### 21.1. Tests must verify state transitions
 
-Ví dụ:
+For instance:
 
-- POST `/api/payments` từ authenticated user với đúng CSRF token và đủ quyền → thành công.
-- POST cùng user/cookie nhưng thiếu/sai token → từ chối.
-- POST có token nhưng user không đủ quyền → từ chối theo authorization.
-- Sau mọi negative test, database/payment state **không thay đổi**.
+- POST `/api/payments` from an authenticated user with a valid CSRF token and proper permissions → succeeds.
+- POST with the same user/cookie but a missing or invalid token → rejected.
+- POST with a valid token but an unauthorized user → rejected by authorization.
+- After every negative test, database/payment state **remains unchanged**.
 
-HSTS không sinh CSRF token, `Secure` không xác minh user intent và `Location: /success` không đảm bảo operation trước đó được authorized.
+HSTS does not generate CSRF tokens, `Secure` does not prove user intent, and `Location: /success` does not guarantee the prior operation was authorized.
 
-### 21.2. SameSite không bảo vệ mọi same-site cross-origin
+### 21.2. `SameSite` does not stop all same-site cross-origin requests
 
-`https://evil-tenant.example.com` và `https://shop.example.com` có thể cùng site theo schemeful rules, dù khác origin/trust boundary. Nếu tenant-controlled host có khả năng phát HTML, một số SameSite cookie restrictions không chặn mọi cross-origin same-site requests. Cần CSRF tokens/origin checks theo threat model và không mở `Domain` rộng.
+`https://evil-tenant.example.com` and `https://shop.example.com` can be same-site under schemeful rules despite having separate origins and trust boundaries. If a tenant-controlled host can serve HTML, some `SameSite` cookie restrictions will not block all cross-origin same-site requests. Keep CSRF tokens and origin checks per your threat model, and avoid broad `Domain` attributes.
 
-### 21.3. Các request bị redirect sau login phải có token lifecycle rõ
+### 21.3. Requests after post-login redirects need clear token lifecycles
 
-Nếu một browser vừa đăng nhập, session ID/token có thể rotate. CSRF token có thể cũng cần được cập nhật tùy strategy. Một SPA redirect đến `/account` rồi gửi POST ngay có thể nhận 403 nếu vẫn giữ token cũ. Sửa CSRF token refresh và cookie/session coordination, **không tắt CSRF hoặc bỏ Secure** chỉ để POST trả 200.
+When a user logs in, the session ID/token can rotate, and the CSRF token may also refresh depending on strategy. An SPA redirected to `/account` that immediately POSTs may get 403 if holding a stale token. Fix CSRF token refresh and cookie/session coordination—**never turn off CSRF or drop `Secure`** just to get a 200 on POST.
 
-## 22. CORS: redirect qua hai origins không được coi là cùng origin
+## 22. CORS: redirecting across two origins does not make them same-origin
 
-Một SPA ở `https://portal.example.com` gọi API `https://api.example.com`. Đây là cross-origin vì hostname khác, kể cả:
+An SPA at `https://portal.example.com` calling `https://api.example.com` is cross-origin because hostnames differ, even if:
 
-- Cả hai có HSTS.
-- Cả hai nằm dưới parent `example.com`.
-- Cả hai dùng cùng CDN/backend.
-- Cookie `Domain=example.com` có thể được gửi tới cả hai theo browser rules.
+- Both have HSTS.
+- Both sit under parent `example.com`.
+- Both share the same CDN or backend.
+- A `Domain=example.com` cookie can reach both under browser rules.
 
-### 22.1. Credentialed fetch cần rõ allowlist
+### 22.1. Credentialed fetches need explicit allowlists
 
-Trên frontend có thể dùng:
+Frontend code may execute:
 
 ```javascript
 fetch("https://api.example.com/account", {
@@ -1063,33 +1063,33 @@ fetch("https://api.example.com/account", {
 });
 ```
 
-API cần cấu hình CORS cho origin cụ thể, methods/headers/credentials đúng. Không dùng `Access-Control-Allow-Origin: *` với credentialed CORS. Một cookie `SameSite=Lax` có thể được gửi ở một số same-site cross-origin fetches nếu browser cho phép, nhưng CORS kiểm **JS có được đọc response hay không**.
+The API must configure CORS for exact allowed origins, methods, headers, and credentials. Never use `Access-Control-Allow-Origin: *` with credentialed CORS. A `SameSite=Lax` cookie may be sent on certain same-site cross-origin fetches if allowed by browser rules, while CORS governs **whether JS can read the response**.
 
-### 22.2. CORS preflight và redirects
+### 22.2. CORS preflight and redirects
 
-Một `OPTIONS` preflight có thể bị security chain, gateway redirect hoặc origin routing xử lý khác request GET/POST thật. Không giải quyết bằng cách tắt CSRF/CORS chung. Thiết kế API HTTPS URL trực tiếp, cho preflight đúng chain và kiểm CDN rules; hạn chế redirects với preflight/cross-origin APIs nếu không cần.
+An `OPTIONS` preflight can be handled differently from real GET/POST requests by security chains, gateway redirects, or origin routing. Never fix preflight failures by disabling CSRF/CORS globally. Call direct HTTPS API URLs, allow preflight through the right chain, verify CDN rules, and avoid redirects on preflight/cross-origin API endpoints when unnecessary.
 
-### 22.3. Redirect từ API sang login HTML gây lỗi khó hiểu
+### 22.3. Redirecting API calls to login HTML causes confusing errors
 
-SPA gọi `/api/account` nhưng unauthenticated backend trả `302 /login`. Browser fetch có thể follow đến HTML trang login, rồi JS gặp CORS/content-type lỗi thay vì nhận JSON 401. Hãy tách **browser navigation login** và **API authentication failure contract**, ví dụ API trả 401/403 phù hợp, SPA chủ động điều hướng người dùng tới login route trusted.
+When an SPA fetches `/api/account` unauthenticated and the backend responds with `302 /login`, browser `fetch` may follow to login HTML and fail in JS with CORS or content-type errors rather than receiving JSON 401. Separate the **browser navigation login contract** from the **API authentication failure contract**: return 401/403 as appropriate for APIs and let the SPA navigate users to a trusted login route.
 
-`Secure` cookie và HSTS không quyết định API nên trả JSON 401 hay HTML 302.
+`Secure` cookies and HSTS do not decide whether an API returns JSON 401 or HTML 302.
 
-## 23. CSP và browser navigation policies vẫn là lớp riêng
+## 23. CSP and browser navigation policies remain a separate layer
 
-CSP có thể hạn chế scripts, frames, form submissions và network destinations theo document origin. Nhưng:
+CSP restricts scripts, frames, form submissions, and network endpoints per document origin. However:
 
-- CSP trên document không thay HSTS trước khi browser tải HTML document đầu.
-- HSTS không cấm redirect tới một HTTPS domain phishing.
-- `form-action` trong CSP (khi dùng) có thể ràng buộc nơi form được submit; không phải replacement cho server-side redirect allowlist.
-- `navigate-to` CSP directive có mức hỗ trợ/đặc tả thay đổi theo browser, không nên coi là defense duy nhất cho open redirect.
-- Output encoding, URL validation và XSS defenses vẫn phải có.
+- Document CSP does not replace HSTS before the browser loads the initial HTML document.
+- HSTS does not block redirects to a phishing HTTPS domain.
+- `form-action` in CSP (when used) restricts where forms submit; it is not a replacement for server-side redirect allowlists.
+- The `navigate-to` CSP directive has evolving browser support/specification status and should not be relied on as the sole defense against open redirects.
+- Output encoding, URL validation, and XSS defenses remain mandatory.
 
-Đối với SPA có login forms và payment redirects, test CSP `form-action`, `connect-src` và frame policies **trên HTML response public**, không chỉ API JSON ở backend.
+For SPAs with login forms and payment redirects, test CSP `form-action`, `connect-src`, and framing policies **on the public HTML response**, not only backend JSON APIs.
 
-## 24. HTTP firewall và redirect URL parsing
+## 24. HTTP firewall and redirect URL parsing
 
-Một URL trông giống path nội bộ có thể chứa:
+A URL resembling an internal path can actually contain:
 
 ```text
 //attacker.example.net
@@ -1101,62 +1101,62 @@ https://shop.example.com@attacker.invalid
 https:\attacker.invalid\path
 ```
 
-Tùy URI parser, browser, proxy, servlet container và framework, một số dạng có cách canonicalize khác nhau. Đừng cho phép arbitrary targets rồi dùng:
+Different URI parsers, browsers, proxies, servlet containers, and frameworks canonicalize these edge cases differently. Never accept arbitrary targets and check them with:
 
 ```java
-// KHÔNG an toàn: tên hostname attacker có prefix giống host thật.
+// UNSAFE: an attacker hostname shares the legitimate host as a prefix.
 if (next.startsWith("https://shop.example.com")) {
     response.sendRedirect(next);
 }
 ```
 
-### 24.1. Hai hệ phân tích URL phải nhất quán
+### 24.1. Two URL parsers must stay aligned
 
-Ingress có thể normalize percent-encoding hoặc slash khác backend. Spring Security Servlet có `StrictHttpFirewall` (WebFlux có firewall/routing components riêng), nhưng firewall request URL **không bảo đảm** user-supplied redirect target được validate tự động.
+Ingress may normalize percent-encoding or slashes differently from the backend. Spring Security Servlet provides `StrictHttpFirewall` (WebFlux has its own firewall/routing checks), yet a request URL firewall **does not automatically validate** user-supplied redirect parameters.
 
-Thiết kế an toàn là allowlist server-side route keys/registered external providers, và tập trung URI construction/encoding vào một abstraction được kiểm thử.
+Safe design uses server-side allowlists of route keys or registered external providers, centralizing URI construction and encoding in one tested abstraction.
 
-### 24.2. Host spoof qua forwarded metadata
+### 24.2. Host spoofing via forwarded metadata
 
-Nếu `X-Forwarded-Host` từ client được tin, app có thể sinh redirect hoặc password-reset link tới host attacker, ngay cả `Location` được tạo bằng Spring helper. Phải đặt trust ở edge: sanitize headers, validate hostnames, chặn direct backend access.
+If client-supplied `X-Forwarded-Host` is trusted, the app can emit redirects or password-reset links pointing to an attacker's host—even when `Location` is built using Spring helpers. Enforce trust at the edge: strip/overwrite headers, validate hostnames, and block direct backend access.
 
-## 25. Chiến lược kiểm thử: tách ba lớp bằng chứng
+## 25. Testing strategy: separate three layers of evidence
 
-Để gọi phối hợp **HSTS + cookie Secure + redirect Location** là đúng, phải có bằng chứng ở cả ba lớp:
+To claim **HSTS + `Secure` cookies + redirect `Location`** are properly coordinated, collect evidence across all three layers:
 
-### Lớp A — Ứng dụng/Java code
+### Layer A — Application / Java code
 
-- Servlet `MockMvc` hoặc reactive `WebTestClient` kiểm HSTS writer và redirect behavior.
-- Test cookie builder/config tạo attributes mong đợi.
-- Test redirect target validation từ user input và saved request.
-- Test CSRF/authorization positive/negative cases.
+- Servlet `MockMvc` or reactive `WebTestClient` testing the HSTS writer and redirect behavior.
+- Cookie builder/config tests verifying expected attributes.
+- Redirect target validation tests for user input and saved requests.
+- Positive and negative CSRF and authorization tests.
 
-**Không chứng minh** public TLS/certificate/edge forwarding.
+**Does not prove** public TLS, certificates, or edge forwarding.
 
-### Lớp B — Public HTTPS và proxy
+### Layer B — Public HTTPS and proxy
 
-- TLS certificate/hostname validation.
-- Public `Set-Cookie`, `Location`, `Strict-Transport-Security` trên HTTPS 200/3xx/401/403/500/edge error.
-- HTTP :80 policy, HTTPS redirects và no downgrade.
-- Proxy sanitization, canonical host, trusted external scheme.
-- Không duplicate STS hoặc insecure cookies bị edge rewrite sai.
+- TLS certificate and hostname validation.
+- Public `Set-Cookie`, `Location`, and `Strict-Transport-Security` across HTTPS 200/3xx/401/403/500/edge error responses.
+- HTTP `:80` policy, HTTPS redirects, and absence of downgrades.
+- Proxy header sanitization, canonical host enforcement, and trusted external scheme.
+- No duplicate STS headers or cookies stripped of `Secure` by edge rewrites.
 
-**Không chứng minh** browser đã nhớ HSTS hoặc cookies thực được gửi theo rules.
+**Does not prove** browsers stored HSTS or transmitted cookies under browser policies.
 
-### Lớp C — Browser state và E2E
+### Layer C — Browser state and E2E
 
-- Browser profile mới vs đã học HSTS/preloaded.
-- Cookies thực được browser lưu/gửi hay block (reason trong DevTools nếu có).
-- Redirect chain có thật sự rời origin hoặc lặp.
-- OIDC cross-site state/callback và SameSite behavior.
-- Không có HTTP request chứa secrets.
-- Login/logout/session rotation/CSRF/authorization và cache regression.
+- Fresh browser profile vs. HSTS-learned/preloaded profile.
+- Actual cookies stored, sent, or blocked by the browser (check DevTools rejection reasons where available).
+- Whether redirect chains actually leave the origin or loop.
+- OIDC cross-site state/callback and `SameSite` behavior.
+- Zero HTTP requests carrying secrets.
+- Login, logout, session rotation, CSRF, authorization, and cache regressions.
 
-Một bài test chỉ kiểm có `Set-Cookie` trong raw response **không** chứng minh browser chấp nhận/lưu cookie; một bài test chỉ kiểm `Location` **không** chứng minh browser theo và gửi cookie.
+A test checking `Set-Cookie` in a raw response **does not** prove a browser will accept or send that cookie; checking `Location` **does not** prove the browser follows it and attaches the cookie.
 
-## 26. Unit test HSTS Servlet: đúng header cho secure request
+## 26. Servlet HSTS unit test: verifying headers on secure requests
 
-Dùng `HstsHeaderWriter` để cô lập behavior của header writer:
+Use `HstsHeaderWriter` to isolate header writer behavior:
 
 ```java
 package example.security;
@@ -1203,9 +1203,9 @@ class HstsSecureCookieCoordinationTest {
 }
 ```
 
-**PASS ở đây chứng minh** Java writer tạo/không tạo header theo mock `isSecure()`. Không có TLS handshake, browser HSTS store, session cookie hoặc redirect target trong test này.
+**A PASS here proves** the Java writer emits or omits the header given mocked `isSecure()`. There is no TLS handshake, browser HSTS store, session cookie, or redirect target tested here.
 
-### 26.1. Test Secure cookie builder riêng
+### 26.1. Unit testing `Secure` cookie builders separately
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1235,15 +1235,15 @@ class CookieAttributeTest {
 }
 ```
 
-Đây là test **builder output**, không phải browser cookie acceptance. Session cookie thực được phát theo session manager và phải kiểm ở public HTTPS endpoint.
+This tests **builder output**, not browser cookie acceptance. Real session cookies are emitted by the session manager and must be verified on public HTTPS endpoints.
 
-### 26.2. Tại sao không assert `Set-Cookie` chỉ từ MockMvc `getSession()`?
+### 26.2. Why not assert `Set-Cookie` solely from MockMvc `getSession()`?
 
-`MockMvc` không chạy một Servlet container hoàn chỉnh như production. Tùy cách mock/session manager hoạt động, `request.getSession()` có thể không khiến response có actual `Set-Cookie: JSESSIONID` theo cùng lifecycle. Nếu cần kiểm end-to-end cookie, chạy embedded server và HTTP client/browser nhận raw response với port/TLS thật, hoặc integration test được thiết kế cùng session stack.
+`MockMvc` does not run a full production Servlet container. Depending on how mocks/session managers work, `request.getSession()` may not produce a real `Set-Cookie: JSESSIONID` header following production lifecycles. To verify end-to-end cookies, run an embedded server with an HTTP client/browser possessing a cookie jar over real ports/TLS, or run integration tests wired with your full session stack.
 
-## 27. MockMvc: kiểm HTTPS redirect và an toàn đích sau login
+## 27. MockMvc: testing HTTPS redirects and post-login target safety
 
-Giả sử app dùng `SecurityFilterChain` ở mục 12 và có endpoint `GET /health` trả 200:
+Assume the app uses the `SecurityFilterChain` from Section 12 and has a `GET /health` endpoint returning 200:
 
 ```java
 package example.security;
@@ -1284,11 +1284,11 @@ class TransportRedirectServletTest {
 }
 ```
 
-### 27.1. Bẫy của status 3xx mock
+### 27.1. Pitfalls of mocking 3xx status
 
-Spring Security `redirectToHttps` chỉ tạo 3xx nếu app là redirect owner và request scheme/port mapper/test fixture phù hợp. Nếu Nginx sở hữu HTTP redirect, MockMvc không nhất thiết phải assert app HTTP redirect. Test contract **theo kiến trúc thực**, không ép hai owners cùng làm.
+Spring Security's `redirectToHttps` only returns 3xx when the app owns redirects and the request scheme, port mapper, and test fixture align. If Nginx owns HTTP redirects, MockMvc should not necessarily assert app-side HTTP redirects. Test the contract **matching your real architecture** rather than forcing two layers to own it simultaneously.
 
-### 27.2. Negative tests cho target allowlist
+### 27.2. Negative tests for target allowlists
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1318,11 +1318,11 @@ class SafeNavigationTargetsTest {
 }
 ```
 
-Sau đó integration test login success handler dùng `SafeNavigationTargets` trong application wiring, và assert response `Location` thật. Unit test mapping không chứng minh actual handler đã gắn vào Spring Security config.
+Follow this with an integration test verifying the login success handler actually uses `SafeNavigationTargets` inside application wiring and asserting the resulting `Location` header. Unit-testing the mapping class alone does not prove it is wired into Spring Security.
 
-## 28. Reactive WebTestClient: header, redirect và cookies
+## 28. Reactive WebTestClient: headers, redirects, and cookies
 
-Một `WebTestClient` đã bind với WebFlux app có `SecurityWebFilterChain` và route `GET /health`:
+A `WebTestClient` bound to a WebFlux app with `SecurityWebFilterChain` and route `GET /health`:
 
 ```java
 @Test
@@ -1336,7 +1336,7 @@ void reactiveHttpsHasHsts() {
 }
 ```
 
-Một test HTTP redirect (chỉ khi app sở hữu redirect):
+An HTTP redirect test (only when the app owns redirects):
 
 ```java
 @Test
@@ -1349,28 +1349,28 @@ void reactiveHttpRedirectsToHttps() {
 }
 ```
 
-Với `WebTestClient` bind-to-application, URI scheme có thể chỉ là metadata test, không có TLS handshake. Nếu cần test browser cookie `Secure`, dùng public HTTPS E2E hoặc embedded server thật và browser/HTTP client có cookie jar phù hợp.
+With `WebTestClient` bound directly to the application, the URI scheme is only test metadata with no TLS handshake. To verify browser `Secure` cookies, use public HTTPS E2E tests or a real embedded server with a browser/cookie-capable HTTP client.
 
-### 28.1. Reactive `CookieWebSessionIdResolver` test riêng
+### 28.1. Testing Reactive `CookieWebSessionIdResolver` separately
 
-Unit test bean cần kiểm initializer config (hoặc một `WebSession` exchange có `Set-Cookie`) nhưng không được suy browser đã chấp nhận. Nếu app dùng custom `WebSessionIdResolver`, xác minh không có hai beans/session strategies ghi cookies mâu thuẫn.
+Unit/slice tests should inspect the initializer configuration (or a `WebSession` exchange emitting `Set-Cookie`), without assuming browser acceptance. If the app uses a custom `WebSessionIdResolver`, confirm two beans/session strategies are not emitting conflicting cookies.
 
-### 28.2. Cookie attributes trên `302` cũng phải được kiểm
+### 28.2. Cookie attributes on `302` responses must also be verified
 
-Một Reactive login flow có thể phát `302 Location` và `Set-Cookie` cùng response. Browser sẽ cân nhắc cookie theo Domain/Path/Secure/SameSite rồi follow redirect. Đừng chỉ kiểm STS của trang 200 cuối.
+A Reactive login flow can emit `302 Location` and `Set-Cookie` on the same response. The browser evaluates the cookie against `Domain`/`Path`/`Secure`/`SameSite` before following the redirect. Do not inspect only STS on the final 200 page.
 
-## 29. Công cụ HTTP/TLS: quan sát từng response mà không làm rò credentials
+## 29. HTTP/TLS tools: inspecting each response without leaking credentials
 
-Các lệnh minh họa dùng hostname thuộc quyền sở hữu/được phép kiểm tra. Dùng routes GET vô hại; **không chuyển password, session cookie hoặc bearer token qua HTTP**.
+The sample commands target authorized hostnames you own or have permission to test. Use harmless GET routes; **never send passwords, session cookies, or bearer tokens over HTTP**.
 
-### 29.1. Public HTTPS response và headers
+### 29.1. Public HTTPS response and headers
 
 ```bash
 curl -v -D - -o /dev/null \
   https://shop.example.com/health
 ```
 
-Kiểm TLS verification, hostname/cert, STS, Cache-Control, Location nếu 3xx. Không dùng `-k` khi kết luận TLS hợp lệ.
+Inspect TLS verification, hostname/cert, STS, `Cache-Control`, and `Location` on 3xx. Never use `-k` when declaring TLS valid.
 
 ### 29.2. Public HTTP redirect
 
@@ -1379,27 +1379,27 @@ curl -sS -D - -o /dev/null \
   http://shop.example.com/health
 ```
 
-Nếu HTTP :80 có redirect, xác minh `Location` trỏ HTTPS canonical host. Không gọi đây là bằng chứng browser đã học HSTS; một client mới vẫn phải gửi HTTP đầu nếu không có HTTPS-first/preload.
+If HTTP `:80` redirects, verify `Location` points to the canonical HTTPS host. Never treat this as proof browsers already learned HSTS; a fresh client still sends the initial HTTP request unless HTTPS-first/preload applies.
 
-### 29.3. Xem 3xx hop đầu của một redirect
+### 29.3. Inspecting the first 3xx hop of a redirect
 
 ```bash
 curl -sS -D - -o /dev/null \
   https://shop.example.com/safe-redirect-test
 ```
 
-Không thêm `-L` cho bước này, vì cần xem `Location` và `Set-Cookie` của **redirect response đầu**. Dùng endpoint test an toàn, không login thật.
+Omit `-L` in this step so you inspect `Location` and `Set-Cookie` on **the first redirect response**. Use a safe test endpoint rather than a live login flow.
 
-### 29.4. Follow chuỗi redirect bằng GET vô hại
+### 29.4. Following a redirect chain with a harmless GET
 
 ```bash
 curl -sS -L --max-redirs 8 -D - -o /dev/null \
   https://shop.example.com/safe-redirect-test
 ```
 
-Không dùng `curl -L` với HTTP credential-bearing requests khi chưa có chính sách rõ về authentication headers, chuyển hostname và method. `curl` không tự mô phỏng browser HSTS store, cookie jar hay SameSite policies khi không cấu hình phù hợp.
+Do not run `curl -L` with credential-bearing requests without explicit rules on forwarding auth headers across hosts and method changes. `curl` does not simulate browser HSTS stores, full cookie jars, or `SameSite` policies out of the box.
 
-### 29.5. TLS certificate/hostname
+### 29.5. TLS certificate and hostname
 
 ```bash
 openssl s_client \
@@ -1409,521 +1409,521 @@ openssl s_client \
   -verify_hostname shop.example.com
 ```
 
-Phải kiểm certificate chain/hostname; chỉ thấy TCP `CONNECTED` không đủ. Một certificate hợp lệ của `attacker.example.net` không biến attacker site thành trusted redirect destination.
+Verify the certificate chain and hostname; merely seeing TCP `CONNECTED` is insufficient. A valid certificate for `attacker.example.net` does not make the attacker's site a trusted redirect destination.
 
-### 29.6. Header có Set-Cookie không phải bằng chứng browser đã lưu
+### 29.6. Seeing `Set-Cookie` in headers does not prove the browser saved it
 
-`curl -D -` có thể thấy `Set-Cookie: ...` nhưng `curl` không nhất thiết áp toàn bộ browser SameSite/third-party cookie/partitioning policies. Dùng browser DevTools Storage/Network và E2E cookie jar tests để chứng minh accept/send/block.
+`curl -D -` can print `Set-Cookie: ...`, yet `curl` does not enforce all browser `SameSite`, third-party cookie, or partitioning policies. Use browser DevTools Storage/Network and E2E cookie-jar tests to verify storage, transmission, and blocking.
 
-## 30. Browser E2E: xác định lỗi ở HSTS, Secure cookie hay Location
+## 30. Browser E2E: isolating faults across HSTS, `Secure` cookies, or `Location`
 
-Dùng một lab hostname do team quản lý, ví dụ `shop-lab.example.net`, không dùng production apex để đổi HSTS state.
+Use a team-managed lab hostname such as `shop-lab.example.net`—never change HSTS state on a production apex.
 
-### 30.1. Chuẩn bị ba profiles
+### 30.1. Prepare three profiles
 
-- **P0 — Fresh:** browser profile chưa biết dynamic HSTS của host/ancestor và không có preload entry; ghi HTTPS-first settings.
-- **P1 — Primed:** profile đã nhận HSTS từ HTTPS response với `max-age=300` trên lab host.
-- **P2 — Browser đang có policy khác:** preload/HTTPS-first/enterprise settings; chỉ dùng khi đã xác minh nguồn behavior.
+- **P0 — Fresh:** a clean browser profile with no learned dynamic HSTS for the host or ancestors and no preload entry; record HTTPS-first settings.
+- **P1 — Primed:** a profile that already received HSTS from an HTTPS response with `max-age=300` on the lab host.
+- **P2 — Browser with distinct policies:** preload/HTTPS-first/enterprise policies; use only once the source of behavior is verified.
 
-Không dùng profile của nhân viên có cookies thật; không đặt session IDs/token thật trong HTTP lab logs.
+Never use an employee profile holding real cookies, and never log real session IDs or tokens into HTTP lab logs.
 
-### 30.2. Kịch bản A: HTTPS link + Secure cookie
+### 30.2. Scenario A: HTTPS link + `Secure` cookie
 
-1. P0 mở `https://shop-lab.example.net/login` trực tiếp.
-2. TLS cert hợp lệ.
-3. App/edge trả STS ngắn và `Set-Cookie` session theo thiết kế.
-4. DevTools xác nhận cookie có `Secure`, `HttpOnly`, `SameSite`, `Path` và host-only scope.
-5. Browser submit form HTTPS, redirect `Location: /account`.
-6. Request theo redirect là HTTPS và có cookie matching.
-7. Không có HTTP request hay external open redirect.
+1. P0 opens `https://shop-lab.example.net/login` directly.
+2. TLS cert validates cleanly.
+3. App/edge returns a short STS header and session `Set-Cookie` per design.
+4. DevTools confirms the cookie has `Secure`, `HttpOnly`, `SameSite`, `Path`, and host-only scope.
+5. Browser submits the form over HTTPS and receives `Location: /account`.
+6. The follow-up request goes over HTTPS and attaches the matching cookie.
+7. Zero HTTP requests and zero external open redirects occur.
 
-### 30.3. Kịch bản B: P0 mở HTTP URL trước khi học HSTS
+### 30.3. Scenario B: P0 opens an HTTP URL before learning HSTS
 
-1. Chỉ thử URL GET vô hại `http://shop-lab.example.net/ping`.
-2. Quan sát có HTTP request tới edge hay browser HTTPS-first đã nâng trước network.
-3. Nếu có HTTP request, kiểm response 308/Location; **không gửi credential**.
-4. Sau HTTPS response hợp lệ, browser có thể học STS.
-5. Không coi HTTP STS header là nguồn HSTS.
-6. Lặp lại với P1 để xem browser HSTS tự nâng.
+1. Test only a harmless GET URL `http://shop-lab.example.net/ping`.
+2. Observe whether an HTTP request reaches the edge or whether browser HTTPS-first upgrades before the network.
+3. If an HTTP request occurs, verify the 308/`Location` response; **send no credentials**.
+4. After the valid HTTPS response, confirm the browser learns STS.
+5. Do not treat an HTTP STS header as an HSTS source.
+6. Repeat with P1 to confirm HSTS client-side upgrade.
 
-### 30.4. Kịch bản C: HSTS che Location sai HTTP
+### 30.4. Scenario C: HSTS masking a broken HTTP `Location`
 
-1. Trong lab, app có response `302 Location: http://shop-lab.example.net/account` (chỉ endpoint test).
-2. P1 có HSTS, có thể tự nâng URL HTTP nên không tạo HTTP request thực.
-3. P0 chưa học HSTS hoặc client library không hỗ trợ sẽ có behavior khác.
-4. Khi sửa, `Location` phải được tạo đúng HTTPS/relative từ server.
-5. Không lấy việc P1 tải thành công làm lý do giữ `Location` HTTP.
+1. In the lab, configure a test endpoint returning `302 Location: http://shop-lab.example.net/account` (test endpoint only).
+2. Primed P1 upgrades the HTTP URL and makes no real HTTP request.
+3. Fresh P0 or a non-HSTS client library behaves differently.
+4. Fix the server so `Location` is generated directly as HTTPS or relative.
+5. Never keep an HTTP `Location` simply because P1 succeeded.
 
-### 30.5. Kịch bản D: Cookie host-only và chuyển host
+### 30.5. Scenario D: Host-only cookie across host hops
 
-1. Tạo host-only cookie ở `https://shop-lab.example.net`.
-2. Redirect sang `https://auth-lab.example.net` trong một flow test được phép.
-3. Cookie shop **không** được gửi sang auth chỉ vì cùng `example.net`.
-4. Auth tạo session riêng qua protocol hợp lệ.
-5. Callback HTTPS về shop phải bảo vệ state/nonce và tạo/tiếp tục session đúng.
+1. Set a host-only cookie on `https://shop-lab.example.net`.
+2. Redirect to `https://auth-lab.example.net` in an authorized test flow.
+3. Verify `shop`'s cookie is **not** sent to `auth` just for sharing `example.net`.
+4. `auth` creates its own session via proper protocol steps.
+5. The HTTPS callback to `shop` validates `state`/`nonce` and establishes/resumes the right session.
 
-### 30.6. Kịch bản E: SameSite và POST callback
+### 30.6. Scenario E: `SameSite` and POST callbacks
 
-1. Kiểm luồng OIDC top-level GET callback với `SameSite=Lax` trong môi trường được phép.
-2. Nếu dùng `response_mode=form_post`/embedded iframe, kiểm cookie có được browser gửi theo policy không.
-3. Không suy thay `SameSite=None` luôn an toàn; browser third-party cookie restrictions và CSRF threat model cần được đánh giá.
-4. Test state/nonce validation cả lúc cookie có và vắng mặt.
+1. Test an OIDC top-level GET callback with `SameSite=Lax` in an authorized environment.
+2. If using `response_mode=form_post` or embedded iframes, check whether the browser sends cookies under current policy.
+3. Never assume switching to `SameSite=None` is always safe; assess third-party cookie restrictions and your CSRF threat model.
+4. Test `state`/`nonce` validation both with and without cookies present.
 
-### 30.7. Kịch bản F: Logout rồi redirect
+### 30.7. Scenario F: Logout then redirect
 
-1. Browser đã login, có HSTS dynamic và cookie session.
-2. Gửi logout với method/CSRF hợp lệ; server invalidate session.
-3. `Set-Cookie` xóa đúng name/Domain/Path nếu policy cần.
-4. `Location` dẫn tới HTTPS same-origin route hoặc IdP end-session đã allowlist.
-5. Browser không còn dùng session cũ.
-6. HSTS entry **vẫn có thể còn**; đây không phải logout bug.
+1. Browser is logged in with dynamic HSTS and a session cookie.
+2. Submit logout using a valid method and CSRF token; server invalidates the session.
+3. `Set-Cookie` clears matching name/`Domain`/`Path` if required by policy.
+4. `Location` targets an HTTPS same-origin route or allowlisted IdP end-session URL.
+5. Verify the browser can no longer use the old session.
+6. The HSTS entry **may remain**—that is not a logout bug.
 
-### 30.8. Kịch bản G: Forwarded/Host spoof
+### 30.8. Scenario G: Forwarded/Host spoofing
 
-1. Client gửi `X-Forwarded-Proto: https` trên public HTTP lab request.
-2. Edge vẫn xử lý theo transport HTTP thật; không cho forged header bypass redirect.
-3. Client gửi `X-Forwarded-Host: attacker.invalid` trên HTTPS lab endpoint.
-4. Response `Location`/Set-Cookie domain không chứa host attacker.
-5. Direct backend port từ outside proxy boundary bị từ chối.
-6. Nếu test không đạt, sửa edge trust/canonical hostname, không dựa vào HSTS.
+1. Client sends `X-Forwarded-Proto: https` on a public HTTP lab request.
+2. The edge processes real HTTP transport and prevents forged headers from bypassing redirects.
+3. Client sends `X-Forwarded-Host: attacker.invalid` to an HTTPS lab endpoint.
+4. Response `Location` and `Set-Cookie` domains do not contain the attacker host.
+5. Direct backend port connections from outside the proxy trust boundary are rejected.
+6. If any check fails, fix edge trust and canonical hostname validation—do not rely on HSTS.
 
-## 31. Ma trận kiểm thử toàn diện
+## 31. Comprehensive test matrix
 
-Các ca sau là **đề xuất kiểm thử**, không phải kết quả đã chạy. Để đánh dấu PASS, cần ghi browser/client/version, hostname, expected vs observed headers/requests và state effects.
+These cases are **proposed tests**, not executed results. To mark PASS, record browser/client/version, hostname, expected vs. observed headers/requests, and state changes.
 
-| ID | Nhóm | Điều kiện | Expected evidence |
+| ID | Category | Condition | Expected evidence |
 | --- | --- | --- | --- |
-| HCR-01 | HSTS | HTTPS request với STS hợp lệ | Browser học dynamic policy đúng host |
-| HCR-02 | HSTS | HTTP response kèm STS | Browser bỏ qua STS |
-| HCR-03 | HSTS | Browser P0 HTTP URL | Có thể HTTP first hop; ghi HTTPS-first settings |
-| HCR-04 | HSTS | Browser P1 HTTP URL | HSTS nâng HTTPS trước network |
-| HCR-05 | HSTS | Parent có `includeSubDomains` đã học | Child HTTPS-only |
-| HCR-06 | HSTS | Parent chưa được học | Child không được dynamic parent tự bao |
-| HCR-07 | HSTS | Child `max-age=0`, parent còn | Parent vẫn có thể ép child HTTPS |
-| HCR-08 | HSTS | `preload` token nhưng chưa submit | Không suy có static browser entry |
-| HCR-09 | Cookie | Session `Secure` trên HTTPS | Browser có thể lưu/gửi qua HTTPS |
-| HCR-10 | Cookie | Secure cookie với HTTP URL chưa HSTS | Không gửi cookie trên plaintext HTTP |
-| HCR-11 | Cookie | Secure cookie sau HTTP→HTTPS redirect | Gửi ở HTTPS request đích nếu matching |
-| HCR-12 | Cookie | Session thiếu Secure | Test phát hiện attributes không đạt |
-| HCR-13 | Cookie | Cookie host-only shop→auth | Không tự gửi cookie shop tới auth |
-| HCR-14 | Cookie | Cookie `Domain=example.com` | Scope rộng được review và chứng minh cần |
-| HCR-15 | Cookie | Cookie `__Host-SESSION` | Secure, Path=/, không Domain |
-| HCR-16 | Cookie | Cookie `HttpOnly` | JS không đọc cookie qua document.cookie |
-| HCR-17 | Cookie | `SameSite=Lax` cross-site GET | Test top-level callback behavior |
-| HCR-18 | Cookie | `SameSite=Strict` cross-site callback | Có thể mất session; behavior được ghi |
-| HCR-19 | Cookie | `SameSite=None; Secure` | Browser xử lý theo policies, không suy allow third-party |
-| HCR-20 | Cookie | Cookie Path không khớp | Browser không gửi cookie ngoài path |
-| HCR-21 | Cookie | Cookie expiry vs HSTS expiry | Hai vòng đời độc lập |
-| HCR-22 | Redirect | `Location: /account` từ HTTPS | Resolve HTTPS same-origin |
-| HCR-23 | Redirect | Absolute Location HTTPS canonical | Host/port/path đúng |
-| HCR-24 | Redirect | `Location: http://shop.example.com` | Fail check; sửa nguồn Location |
-| HCR-25 | Redirect | Location tới internal:8080 | Fail check; trusted scheme/canonical URL |
-| HCR-26 | Redirect | User-supplied external `next` | Fallback/reject, không open redirect |
+| HCR-01 | HSTS | HTTPS request with valid STS | Browser learns dynamic policy for exact host |
+| HCR-02 | HSTS | HTTP response carrying STS | Browser ignores STS |
+| HCR-03 | HSTS | Browser P0 HTTP URL | Possible HTTP first hop; record HTTPS-first settings |
+| HCR-04 | HSTS | Browser P1 HTTP URL | HSTS upgrades to HTTPS before network |
+| HCR-05 | HSTS | Learned parent with `includeSubDomains` | Child is HTTPS-only |
+| HCR-06 | HSTS | Parent not yet learned | Child not automatically covered dynamically by parent |
+| HCR-07 | HSTS | Child `max-age=0`, parent remains | Parent still forces child HTTPS |
+| HCR-08 | HSTS | `preload` token present, unsubmitted | Do not assume static browser preload entry exists |
+| HCR-09 | Cookie | `Secure` session over HTTPS | Browser accepts/sends over HTTPS |
+| HCR-10 | Cookie | `Secure` cookie with non-HSTS HTTP URL | Not sent over plaintext HTTP |
+| HCR-11 | Cookie | `Secure` cookie after HTTP→HTTPS redirect | Sent on destination HTTPS request if matching |
+| HCR-12 | Cookie | Session missing `Secure` | Test flags attribute deficiency |
+| HCR-13 | Cookie | Host-only cookie shop→auth | `shop` cookie withheld from `auth` |
+| HCR-14 | Cookie | Cookie `Domain=example.com` | Broad scope reviewed and proven necessary |
+| HCR-15 | Cookie | Cookie `__Host-SESSION` | `Secure`, `Path=/`, no `Domain` |
+| HCR-16 | Cookie | Cookie `HttpOnly` | JS cannot read cookie via `document.cookie` |
+| HCR-17 | Cookie | `SameSite=Lax` cross-site GET | Top-level callback behavior verified |
+| HCR-18 | Cookie | `SameSite=Strict` cross-site callback | May drop session; behavior documented |
+| HCR-19 | Cookie | `SameSite=None; Secure` | Browser policy behavior observed; third-party access not assumed |
+| HCR-20 | Cookie | Non-matching cookie Path | Browser withholds cookie outside path |
+| HCR-21 | Cookie | Cookie expiry vs. HSTS expiry | Two independent lifecycles |
+| HCR-22 | Redirect | `Location: /account` from HTTPS | Resolves HTTPS same-origin |
+| HCR-23 | Redirect | Canonical HTTPS absolute `Location` | Host/port/path accurate |
+| HCR-24 | Redirect | `Location: http://shop.example.com` | Fails check; fix `Location` source |
+| HCR-25 | Redirect | `Location` pointing to internal:8080 | Fails check; fix trusted scheme/canonical URL |
+| HCR-26 | Redirect | User-supplied external `next` | Fallback/reject; no open redirect |
 | HCR-27 | Redirect | Protocol-relative `//attacker` | Fallback/reject |
-| HCR-28 | Redirect | Lookalike hostname | Không pass allowlist |
-| HCR-29 | Redirect | `https://trusted@attacker` | Không pass domain parsing |
-| HCR-30 | Redirect | 302 POST login | Method/Location theo framework contract |
-| HCR-31 | Redirect | 303 after successful POST | GET trang kết quả, authz vẫn kiểm |
-| HCR-32 | Redirect | 307/308 unsafe POST HTTP | Không truyền secrets trước TLS |
-| HCR-33 | Redirect | 301/308 cache | Test tránh cache permanent target sai |
-| HCR-34 | Redirect | Redirect chain nhiều hops | Mọi scheme/host/Set-Cookie/Location được đo |
-| HCR-35 | Servlet | Mock secure(true) | HSTS writer có STS |
-| HCR-36 | Servlet | Mock secure(false) | HSTS writer mặc định bỏ qua |
-| HCR-37 | Servlet | App `redirectToHttps` owner | 3xx khi request HTTP |
-| HCR-38 | Servlet | Edge-owned redirect | App không bị redirect loop |
-| HCR-39 | Servlet | Boot servlet session cookie | `Secure`/`HttpOnly`/`SameSite` public response |
-| HCR-40 | Servlet | Custom ResponseCookie | Có attributes rõ; không suy session config áp |
-| HCR-41 | Reactive | Secure WebFlux exchange | Reactive HSTS writer đúng |
-| HCR-42 | Reactive | Reactive HTTP redirect | 3xx theo policy owner |
-| HCR-43 | Reactive | `CookieWebSessionIdResolver` | Cookie attributes đúng, no conflict |
-| HCR-44 | Proxy | Browser HTTPS→backend HTTP | External scheme/host đúng hoặc edge owner |
-| HCR-45 | Proxy | Forwarded client spoof | Proxy overwrite/remove, không bypass |
-| HCR-46 | Proxy | `X-Forwarded-Host` spoof | Không tạo attacker Location |
-| HCR-47 | Proxy | Backend port exposed | Network control từ chối direct bypass |
-| HCR-48 | Proxy | TLS bridge upstream | Certificate/hostname verified |
-| HCR-49 | CDN | Edge-generated 502 | HSTS và cookie/error handling theo owner |
-| HCR-50 | CSRF | POST thiếu CSRF token | 403/denied; DB không đổi |
-| HCR-51 | Authz | User B đọc dữ liệu A | Denied dù HTTPS/cookie valid |
-| HCR-52 | CORS | Portal khác API origin | Exact allowlist, credentials correct |
-| HCR-53 | CORS | API unauth redirect login HTML | API contract 401/403 phù hợp |
-| HCR-54 | CSP | HTML public route có CSP | Script/form/connect restrictions đúng |
-| HCR-55 | Firewall | Encoded/path anomaly | Không bypass handler/security chain |
-| HCR-56 | Session | Login session rotation | Old ID unusable/new Secure cookie |
-| HCR-57 | Session | Logout | Invalidate + delete cookies matching path |
-| HCR-58 | SSO | OIDC redirect URI | HTTPS exact allowlist, state/PKCE đúng |
-| HCR-59 | SSO | POST callback with Strict cookie | Test failure/strategy đúng |
-| HCR-60 | Cross-tenant | Domain-wide cookie scope | Không tạo trust/authorization leakage |
-| HCR-61 | Cache | Private data CDN response | Không cross-user/tenant cache |
-| HCR-62 | Logging | Redirect/query/cookie | Không ghi PII/secret/session token |
-| HCR-63 | Multi-client | Browser vs Java SDK redirect | HTTPS-only, no unexpected HTTP fallback |
-| HCR-64 | State | Logout nhưng HSTS còn | Expected: independent stores |
-| HCR-65 | First visit | HTTPS direct link | TLS xác minh được ngay, không cần HSTS đã học |
-| HCR-66 | Rollback | Change STS max-age/cookie/Location | Kiểm tác động riêng từng lớp |
+| HCR-28 | Redirect | Lookalike hostname | Rejected by allowlist |
+| HCR-29 | Redirect | `https://trusted@attacker` | Rejected by URI parsing |
+| HCR-30 | Redirect | 302 POST login | Method/Location per framework contract |
+| HCR-31 | Redirect | 303 after successful POST | Result page GET still enforces authorization |
+| HCR-32 | Redirect | 307/308 unsafe POST over HTTP | No secrets transmitted prior to TLS |
+| HCR-33 | Redirect | 301/308 caching | Verified against stale wrong-target caching |
+| HCR-34 | Redirect | Multi-hop redirect chain | Every hop's scheme/host/`Set-Cookie`/`Location` measured |
+| HCR-35 | Servlet | Mock `secure(true)` | HSTS writer emits STS |
+| HCR-36 | Servlet | Mock `secure(false)` | Default HSTS writer omits STS |
+| HCR-37 | Servlet | App-owned `redirectToHttps` | 3xx on HTTP request |
+| HCR-38 | Servlet | Edge-owned redirect | App avoids redirect loops |
+| HCR-39 | Servlet | Boot servlet session cookie | `Secure`/`HttpOnly`/`SameSite` on public response |
+| HCR-40 | Servlet | Custom `ResponseCookie` | Explicit attributes; does not rely on session properties |
+| HCR-41 | Reactive | Secure WebFlux exchange | Reactive HSTS writer matches policy |
+| HCR-42 | Reactive | Reactive HTTP redirect | 3xx matches owner policy |
+| HCR-43 | Reactive | `CookieWebSessionIdResolver` | Accurate cookie attributes, no conflicts |
+| HCR-44 | Proxy | Browser HTTPS→backend HTTP | External scheme/host accurate or edge-owned |
+| HCR-45 | Proxy | Spoofed forwarded headers from client | Proxy overwrites/strips; no bypass |
+| HCR-46 | Proxy | `X-Forwarded-Host` spoof | Attacker host never appears in `Location` |
+| HCR-47 | Proxy | Exposed backend port | Network control rejects direct bypass |
+| HCR-48 | Proxy | TLS-bridged upstream | Certificate/hostname verified |
+| HCR-49 | CDN | Edge-generated 502 | HSTS and cookie/error handling match owner |
+| HCR-50 | CSRF | POST without CSRF token | 403/denied; DB unchanged |
+| HCR-51 | Authz | User B reads A's data | Denied even with valid HTTPS/cookie |
+| HCR-52 | CORS | Portal cross-origin from API | Exact allowlist and credentials accurate |
+| HCR-53 | CORS | Unauth API redirect to login HTML | Clean 401/403 API contract |
+| HCR-54 | CSP | Public HTML route carries CSP | Script/form/connect rules enforced |
+| HCR-55 | Firewall | Encoded/path anomaly | Cannot bypass handler/security chain |
+| HCR-56 | Session | Login session rotation | Old ID rejected / new `Secure` cookie issued |
+| HCR-57 | Session | Logout | Server invalidated + cookies deleted with matching path |
+| HCR-58 | SSO | OIDC redirect URI | Exact HTTPS allowlist, state/PKCE verified |
+| HCR-59 | SSO | POST callback with `Strict` cookie | Failure mode / strategy verified |
+| HCR-60 | Cross-tenant | Domain-wide cookie scope | No cross-tenant trust or authorization leakage |
+| HCR-61 | Cache | Private data CDN response | No cross-user/tenant cache sharing |
+| HCR-62 | Logging | Redirects/queries/cookies | No PII/secrets/session tokens logged |
+| HCR-63 | Multi-client | Browser vs. Java SDK redirects | HTTPS-only, no unexpected HTTP fallback |
+| HCR-64 | State | Logout leaves HSTS active | Expected: independent browser stores |
+| HCR-65 | First visit | Direct HTTPS link | TLS verifies immediately without prior learned HSTS |
+| HCR-66 | Rollback | Adjust STS `max-age`/cookie/`Location` | Impact verified independently per layer |
 
-### 31.1. Những test “PASS” nào vẫn chưa đủ?
+### 31.1. Which "PASS" results are still insufficient?
 
-- **HSTS unit test PASS** chưa chứng minh public certificate, browser state và STS trên CDN error.
-- **Set-Cookie header test PASS** chưa chứng minh browser lưu hoặc gửi cookie qua redirects.
-- **Location string test PASS** chưa chứng minh eventual target không có redirect chain ra attacker.
-- **HTTPS 200 PASS** chưa chứng minh session fixation protection, CSRF, authorization.
-- **E2E login PASS trên một profile đã HSTS** không chứng minh client mới không bị HTTP downgrade.
-- **CORS preflight PASS** không chứng minh cookie session bị chặn/được gửi đúng SameSite trong mọi browser.
-- **Logout 302 PASS** chưa chứng minh session server bị invalidate và cookie bị xóa đúng Domain/Path.
+- **HSTS unit test PASS** does not prove public certs, browser state, or STS on CDN errors.
+- **`Set-Cookie` header test PASS** does not prove the browser stores or transmits cookies across redirects.
+- **`Location` string test PASS** does not prove subsequent redirect hops won't send users to an attacker.
+- **HTTPS 200 PASS** does not prove session fixation protection, CSRF, or authorization.
+- **E2E login PASS in an HSTS-primed profile** does not prove fresh clients won't suffer an HTTP downgrade.
+- **CORS preflight PASS** does not prove session cookies obey `SameSite` rules across all browsers.
+- **Logout 302 PASS** does not prove the server invalidated the session or cleared cookies with the right `Domain`/`Path`.
 
-## 32. Chẩn đoán nhanh khi có lỗi
+## 32. Quick symptom-based diagnosis
 
-| Triệu chứng | Nguyên nhân cần điều tra | Sửa đúng lớp |
+| Symptom | Root cause to investigate | Fix at the right layer |
 | --- | --- | --- |
-| Browser mới bị HTTP hop dù scanner HSTS PASS | Chưa học dynamic HSTS, link nguồn HTTP | Phát HTTPS links, đánh giá preload/client mode |
-| Session cookie bị gửi HTTP | Thiếu Secure hoặc client-specific behavior | Đặt Secure; sửa public HTTPS |
-| Login thành công rồi mất session | Redirect sang HTTP/host/path khác | Sửa `Location`, cookie scope, SameSite |
-| QA profile chạy, client mới lỗi | HSTS state/HTTPS-first khác | Test fresh + primed profiles |
-| Redirect sang `http://internal:8080` | Proxy scheme/host chưa được trust đúng | Canonical URL/trusted forwarding |
-| HTTPS redirect loop | Backend nghĩ public HTTPS là HTTP | Chọn redirect owner/external scheme |
-| HSTS vắng nhưng login cookie Secure có | Hai policies độc lập, HSTS writer/edge thiếu | Sửa HSTS owner |
-| HSTS có nhưng cookie thiếu Secure | Cookie manager/config khác header writer | Fix session cookie properties |
-| OAuth state mismatch | SameSite/cookie Domain/Path hoặc callbacks sai | Test protocol + browser cookies |
-| Logout xong cookie còn | Cookie delete Path/Domain/name sai | Xóa đúng cookie scope, invalidate server |
-| `next=evil` được follow | Open redirect target chưa validate | Route key/external allowlist |
-| Location host attacker do forwarded spoof | Edge tin untrusted X-Forwarded-Host | Sanitize/allowlist/chặn backend |
-| SPA fetch nhận HTML login thay JSON | API 302 entry point sai contract | API 401/403, SPA tự chuyển UX |
-| POST HTTPS bị 403 CSRF | Token/session lifecycle sai | Sửa token/side effects, không disable CSRF |
-| Cookie `SameSite=None` vẫn không được gửi | Third-party cookie/partition policies | Design cross-site flow/browser-specific |
-| `__Host-` cookie bị browser từ chối | Có Domain hoặc thiếu Secure/Path=/ | Sửa prefix invariants |
-| HSTS parent gây outage child | Child thiếu TLS/cert hợp lệ | Khôi phục TLS, đánh giá parent policy |
-| Redirect chain có 301 cached cũ | Permanent cache | Kiểm cache/client state, remediation URL |
-| Cookie Domain quá rộng | Shared session trong tenant subdomains | Host-only session/SSO token exchange |
-| API dữ liệu A xuất hiện cho B | Broken authz/CDN cache | ACL/Cache-Control regression tests |
+| Fresh browser hits HTTP hop despite HSTS scanner PASS | Dynamic HSTS not yet learned; HTTP source link | Emit HTTPS links; evaluate preload/client mode |
+| Session cookie sent over HTTP | Missing `Secure` or client-specific behavior | Set `Secure`; fix public HTTPS |
+| Login succeeds, then session is lost | Redirect to HTTP or different host/path | Fix `Location`, cookie scope, `SameSite` |
+| QA profile works, fresh users fail | Different HSTS state or HTTPS-first mode | Test fresh + primed profiles |
+| Redirects to `http://internal:8080` | Proxy scheme/host not properly trusted | Canonical URL / trusted forwarding |
+| HTTPS redirect loop | Backend thinks public HTTPS is HTTP | Clarify redirect owner / restore external scheme |
+| HSTS absent while login cookie has `Secure` | Independent policies; HSTS writer/edge misconfigured | Fix HSTS owner |
+| HSTS present while cookie lacks `Secure` | Cookie manager differs from header writer | Fix session cookie properties |
+| OAuth state mismatch | `SameSite`/cookie `Domain`/`Path` or wrong callback | Test protocol + browser cookies |
+| Cookie remains after logout | Wrong deletion `Path`/`Domain`/name | Clear matching cookie scope; invalidate server |
+| `next=evil` is followed | Open redirect target unvalidated | Route key / external allowlist |
+| `Location` has attacker host via forwarded spoof | Edge trusts untrusted `X-Forwarded-Host` | Sanitize/allowlist/block direct backend |
+| SPA fetch receives login HTML instead of JSON | Wrong API 302 entry point contract | Return 401/403 from API; SPA navigates UX |
+| HTTPS POST returns 403 CSRF | Broken token/session lifecycle | Fix token/side effects; never disable CSRF |
+| `SameSite=None` cookie still withheld | Third-party cookie/partitioning policies | Design cross-site flow / browser-specific handling |
+| `__Host-` cookie rejected by browser | Includes `Domain`, or lacks `Secure`/`Path=/` | Enforce prefix invariants |
+| Parent HSTS breaks child subdomain | Child lacks valid TLS/certificate | Restore TLS; review parent policy |
+| Redirect chain hits stale cached 301 | Permanent caching | Inspect cache/client state; remediate URL |
+| Cookie `Domain` too broad | Session shared across tenant subdomains | Host-only sessions / SSO token exchange |
+| User A's API data shown to B | Broken authz or CDN cache leak | ACL / `Cache-Control` regression tests |
 
-### 32.1. Quy trình xử lý theo bốn câu hỏi
+### 32.1. Four-question troubleshooting workflow
 
-1. **Client đang ở trạng thái nào?** Browser version/profile/HSTS/preload/HTTPS-first, cookie jar và SameSite settings?
-2. **Public HTTPS response có gì?** Cert, `Strict-Transport-Security`, `Set-Cookie`, `Location`, CSP/CORS và status?
-3. **Redirect chain đi qua đâu?** Scheme/hostname/port của từng hop, cookies thực gửi/nhận, method/body và external allowlist?
-4. **Ứng dụng đã xác minh gì?** CSRF, principal/tenant authorization, session rotation/invalidation và trusted forwarding?
+1. **What state is the client in?** Browser version/profile/HSTS/preload/HTTPS-first, cookie jar, and `SameSite` settings?
+2. **What is in the public HTTPS response?** Certificate, `Strict-Transport-Security`, `Set-Cookie`, `Location`, CSP/CORS, and status?
+3. **Where does the redirect chain go?** Scheme/hostname/port at each hop, actual cookies sent/received, method/body, and external allowlists?
+4. **What has the application verified?** CSRF, principal/tenant authorization, session rotation/invalidation, and trusted forwarding?
 
-Sau khi trả lời mới sửa đúng lớp: không tự tắt Secure, HSTS hoặc CSRF để che bug ở Location.
+Only after answering these should you fix the proper layer: never disable `Secure`, HSTS, or CSRF to mask a bug in `Location`.
 
-## 33. Case study: checkout, redirect partner và session mất sau TLS offload
+## 33. Case study: checkout, partner redirects, and lost sessions after TLS offload
 
-### 33.1. Kiến trúc giả định
+### 33.1. Hypothetical architecture
 
-- `https://shop.example.com`: Spring MVC web app với cookie-session.
-- `https://api.example.com`: Spring WebFlux API phục vụ SPA.
-- `https://idp.partner.example.net`: IdP cho SSO.
+- `https://shop.example.com`: cookie-session Spring MVC web app.
+- `https://api.example.com`: Spring WebFlux API serving an SPA.
+- `https://idp.partner.example.net`: IdP for SSO.
 - `https://pay.partner.example.net`: hosted checkout.
-- Nginx public HTTPS terminate TLS; backend Spring Boot HTTP 8080.
-- Shop có dynamic HSTS một năm nhưng chưa được browser preload.
-- Session cookie mới có `HttpOnly`, không có `Secure`; login success handler đọc query `next`.
+- Nginx terminates public HTTPS; Spring Boot runs on internal HTTP 8080.
+- `shop` has one-year dynamic HSTS but is not in browser preload lists.
+- Session cookies currently have `HttpOnly` without `Secure`; the login success handler reads query parameter `next`.
 
-### 33.2. Triệu chứng sau deploy
+### 33.2. Post-deployment symptoms
 
-1. Scanner HTTPS thấy HSTS ⇒ báo xanh.
-2. Một số users mở email HTTP link ⇒ HTTP first request có thể bị can thiệp.
-3. Backend tạo `Location: http://shop-internal:8080/account`.
-4. Browser có HSTS từ trước tự nâng external HTTP URL; browser mới nhận Location sai.
-5. Session cookie thiếu `Secure`; một số HTTP requests gửi cookie plaintext.
-6. `next` có thể trỏ tới một domain ngoài không được phép.
-7. Người dùng vào payment provider qua redirect nhưng quay về shop bị 403 CSRF/state mismatch.
-8. API fetch cross-origin nhận 302 login HTML thay vì JSON 401.
+1. HTTPS scanner sees HSTS ⇒ reports green.
+2. Some users click HTTP links in emails ⇒ initial HTTP requests are vulnerable to interception.
+3. Backend emits `Location: http://shop-internal:8080/account`.
+4. Primed HSTS browsers auto-upgrade external HTTP URLs, whereas fresh browsers hit the broken `Location`.
+5. Session cookies lack `Secure`; some HTTP requests send cookies in plaintext.
+6. `next` can point to an unauthorized external domain.
+7. Users redirect out to the payment provider and return to the shop with 403 CSRF/state mismatch.
+8. Cross-origin API fetches receive 302 login HTML instead of JSON 401.
 
-### 33.3. Phân tích ranh giới
+### 33.3. Boundary analysis
 
-| Lớp | Điều sai | Không nên sửa bằng |
+| Layer | What is wrong | Wrong "fix" to avoid |
 | --- | --- | --- |
-| Source links | Email phát HTTP URL | Chỉ tăng `max-age` HSTS |
-| Redirect | Dùng internal scheme/host, tin raw next | Tắt Secure cookie |
-| Cookie | Thiếu `Secure`, SameSite chưa đánh giá | Tắt HSTS |
-| Proxy | External scheme/host trust sai | Tin mọi `X-Forwarded-Proto` |
-| SSO | State/callback/cookie flow chưa đúng | Tắt CSRF/state |
-| API | Redirect HTML cho AJAX caller | Mở CORS wildcard |
-| Authorization | Chưa có negative tenant tests | Tin HTTPS là đủ |
+| Source links | Emails contain HTTP URLs | Simply increasing HSTS `max-age` |
+| Redirects | Uses internal scheme/host; trusts raw `next` | Disabling `Secure` cookies |
+| Cookies | Missing `Secure`; `SameSite` unevaluated | Turning off HSTS |
+| Proxy | Wrong external scheme/host trust | Trusting every `X-Forwarded-Proto` |
+| SSO | Broken state/callback/cookie flow | Disabling CSRF/state checks |
+| API | Returning HTML redirects to AJAX callers | Opening wildcard CORS |
+| Authorization | No negative tenant tests | Assuming HTTPS is enough |
 
-### 33.4. Phương án sửa
+### 33.4. Remediation plan
 
-1. Sửa email/SMS/QR templates và SPA API base URL thành **HTTPS trực tiếp**.
-2. Nginx sở hữu HTTP→HTTPS redirect và STS trên HTTPS public responses; tránh duplicate backend HSTS.
-3. Backend chỉ nhận trusted Nginx traffic, proxy rewrite `Forwarded`/`X-Forwarded-*` an toàn.
-4. Khôi phục external URL hoặc cấu hình canonical public base URL cho tuyệt đối/callback; internal redirects dùng relative `Location` khi hợp lý.
-5. Bắt buộc session cookie `Secure; HttpOnly; SameSite` theo flow; không mở Domain cho sibling hosts nếu không cần.
-6. Chuyển user-supplied `next` sang server-side route key map; external IdP/payment targets exact allowlist.
-7. Kiểm OIDC state/nonce/PKCE và payment state; test cross-site callback với cookie SameSite thực.
-8. Đưa API authentication failures về 401/403 JSON theo contract; SPA điều hướng UX riêng.
-9. Chạy CSRF/service authorization/tenant isolation/cache regression tests.
-10. Kiểm public TLS, HSTS browser state, cookies và redirect chain trên fresh/primed profiles.
+1. Update email/SMS/QR templates and SPA API base URLs to use **direct HTTPS**.
+2. Have Nginx own HTTP→HTTPS redirects and STS on public HTTPS responses; avoid duplicate backend HSTS.
+3. Restrict the backend to accept only trusted Nginx traffic, and safely rewrite `Forwarded`/`X-Forwarded-*` at the proxy.
+4. Restore the external URL or configure a canonical public base URL for absolute URLs/callbacks; use relative `Location` for internal redirects where sensible.
+5. Enforce `Secure; HttpOnly; SameSite` on session cookies per flow; avoid broadening `Domain` to sibling hosts unnecessarily.
+6. Replace user-supplied `next` with a server-side route key map, and use exact allowlists for external IdP/payment targets.
+7. Verify OIDC `state`/`nonce`/PKCE and payment state; test cross-site callbacks under real `SameSite` cookie behavior.
+8. Return 401/403 JSON for API auth failures per contract; let the SPA manage UI login navigation.
+9. Run CSRF, service authorization, tenant isolation, and cache regression tests.
+10. Verify public TLS, HSTS browser state, cookies, and redirect chains across both fresh and primed profiles.
 
-### 33.5. Bằng chứng nghiệm thu
+### 33.5. Acceptance evidence
 
 | Invariant | Evidence |
 | --- | --- |
-| Entry links HTTPS | Email/template/API config tests |
-| HTTP first hop không chứa secrets | Public HTTP edge logs an toàn |
-| TLS public cert đúng hostname | TLS client verification |
-| HSTS trên HTTPS đúng owner | Public response inspection |
-| Cookie session Secure và host-only | Browser Network/Storage |
-| Redirect Location không HTTP/internal/evil | 3xx chain + negative tests |
-| Không redirect loop | Browser/curl safe GET trace |
-| CSRF và session rotation | Integration test + DB assertions |
-| SSO callback correct state | Browser OIDC E2E |
-| Tenant B không đọc object A | Service ACL negative test |
-| CDN không cross-user cache | Two-user test |
-| Header spoof không bypass edge | Network/trust boundary negative test |
+| HTTPS entry links | Email/template/API config tests |
+| No secrets on HTTP first hop | Clean public HTTP edge logs |
+| Valid public TLS cert matching hostname | TLS client verification |
+| HSTS on HTTPS with clear owner | Public response inspection |
+| Session cookie `Secure` and host-only | Browser Network/Storage |
+| Redirect `Location` never HTTP/internal/evil | 3xx chain + negative tests |
+| No redirect loops | Browser/curl safe GET trace |
+| CSRF and session rotation | Integration tests + DB assertions |
+| Correct SSO callback state | Browser OIDC E2E |
+| Tenant B cannot read A's objects | Service ACL negative tests |
+| No cross-user CDN caching | Two-user tests |
+| Spoofed headers cannot bypass edge | Network/trust boundary negative tests |
 
-## 34. Bài tập thực hành
+## 34. Hands-on exercises
 
-### Bài 1 — HSTS có nhưng cookie thiếu Secure
+### Exercise 1 — HSTS present, cookie lacks `Secure`
 
-HTTPS response có `Strict-Transport-Security` một năm và `Set-Cookie: SESSION=...; HttpOnly`.
+An HTTPS response carries one-year `Strict-Transport-Security` and `Set-Cookie: SESSION=...; HttpOnly`.
 
-**Câu hỏi:** Có thể bỏ qua vì HSTS đã bật không?
+**Question:** Can you ignore the missing `Secure` flag because HSTS is enabled?
 
-**Gợi ý:** Không. Thêm `Secure` và kiểm session cookie public response; browser mới/clients khác có thể chưa học HSTS.
+**Hint:** No. Add `Secure` and verify public session cookies; fresh browsers or non-HSTS clients may lack HSTS.
 
-### Bài 2 — Mất cookie sau redirect
+### Exercise 2 — Cookie lost after redirect
 
-Shop tạo host-only cookie `SESSION; Secure` rồi trả `Location: https://auth.example.com`.
+`shop` sets a host-only `SESSION; Secure` cookie, then returns `Location: https://auth.example.com`.
 
-**Câu hỏi:** Tại sao auth không có SESSION? Có nên thêm `Domain=example.com`?
+**Question:** Why doesn't `auth` receive `SESSION`? Should you add `Domain=example.com`?
 
-**Gợi ý:** Host-only cookie không gửi sang sibling. Dùng SSO/protocol flow với session riêng, không mở Domain chỉ để “sửa” triệu chứng.
+**Hint:** Host-only cookies are never sent to siblings. Use an SSO/protocol flow with separate sessions instead of widening `Domain` to mask the symptom.
 
-### Bài 3 — Redirect HTTP sai
+### Exercise 3 — Broken HTTP redirect
 
-App sau TLS ingress trả `302 Location: http://shop.example.com/account`.
+An app behind TLS ingress returns `302 Location: http://shop.example.com/account`.
 
-**Câu hỏi:** Vì sao browser QA đã học HSTS vẫn chạy? Người dùng mới có rủi ro gì?
+**Question:** Why does QA's HSTS-primed browser still work? What risk do new users face?
 
-**Gợi ý:** QA browser nâng HTTP URL trước network. Browser mới hoặc SDK không hỗ trợ HSTS có thể gửi HTTP. Sửa external scheme/Location.
+**Hint:** QA's browser upgrades the HTTP URL before touching the network. Fresh browsers or non-HSTS SDKs can issue HTTP requests. Fix external scheme/`Location` generation.
 
-### Bài 4 — SameSite và CORS
+### Exercise 4 — `SameSite` and CORS
 
-`https://portal.example.com` gọi `https://api.example.com`. Hai host có HSTS từ parent và cookie `SameSite=Lax`.
+`https://portal.example.com` calls `https://api.example.com`. Both inherit parent HSTS and use `SameSite=Lax` cookies.
 
-**Câu hỏi:** Có thể bỏ CORS vì same-site không?
+**Question:** Can you drop CORS since they are same-site?
 
-**Gợi ý:** Không. Chúng là khác origin; cần CORS exact allowlist và credentials policy.
+**Hint:** No. They are cross-origin; configure exact CORS allowlists and credentials policies.
 
-### Bài 5 — POST/Redirect/Get
+### Exercise 5 — POST/Redirect/Get
 
-Sau POST payment thành công, app trả `303 Location: /orders/42`.
+After a successful payment POST, the app returns `303 Location: /orders/42`.
 
-**Câu hỏi:** Phương thức theo redirect là gì, và user khác có thể GET order không?
+**Question:** Which HTTP method follows the redirect, and can another user GET that order?
 
-**Gợi ý:** GET theo 303; route phải kiểm owner/tenant, không dựa vào redirect status.
+**Hint:** `GET` follows 303; the route must still check owner/tenant authorization rather than relying on redirect status codes.
 
-### Bài 6 — XSS/phishing qua next
+### Exercise 6 — XSS/phishing via `next`
 
-`next=https://shop.example.com.attacker.invalid/login` vượt qua `startsWith("https://shop.example.com")`.
+`next=https://shop.example.com.attacker.invalid/login` passes `startsWith("https://shop.example.com")`.
 
-**Câu hỏi:** Thiết kế thay thế?
+**Question:** What design should replace this?
 
-**Gợi ý:** Server-side route keys/URI parser và exact external allowlist; không phản chiếu absolute URL user nhập.
+**Hint:** Server-side route keys, proper URI parsing, and exact external allowlists; never echo arbitrary user-entered absolute URLs.
 
-### Bài 7 — OAuth callback mất state
+### Exercise 7 — OAuth callback loses state
 
-`SameSite=Strict` trên session cookie; IdP top-level redirect về callback nhưng session không được gửi.
+The session cookie uses `SameSite=Strict`; a top-level redirect from the IdP returns to the callback, yet the session cookie is missing.
 
-**Câu hỏi:** Có nên tắt state validation?
+**Question:** Should you disable state validation?
 
-**Gợi ý:** Không. Đánh giá callback method, SameSite strategy và session correlation, giữ OAuth state/nonce/PKCE.
+**Hint:** No. Reassess callback method, `SameSite` strategy, and session correlation while keeping OAuth `state`/`nonce`/PKCE enabled.
 
-### Bài 8 — Parent HSTS và cookie Domain
+### Exercise 8 — Parent HSTS and cookie `Domain`
 
-`example.com` phát `includeSubDomains`. App shop cần session riêng.
+`example.com` emits `includeSubDomains`. The `shop` app needs its own isolated session.
 
-**Câu hỏi:** Cookie nên là host-only hay `Domain=example.com`?
+**Question:** Should the cookie be host-only or `Domain=example.com`?
 
-**Gợi ý:** Host-only nếu không cần chia, `Secure; HttpOnly; SameSite` phù hợp. HSTS scope không quyết định cookie scope.
+**Hint:** Host-only unless sharing is required, with `Secure; HttpOnly; SameSite` as appropriate. HSTS scope does not dictate cookie scope.
 
-### Bài 9 — Boot session config không áp custom cookie
+### Exercise 9 — Boot session config does not cover custom cookies
 
-`server.servlet.session.cookie.secure=true` nhưng một controller tự phát `Set-Cookie: PREF=abc` thiếu Secure.
+`server.servlet.session.cookie.secure=true` is set, yet a controller manually emits `Set-Cookie: PREF=abc` without `Secure`.
 
-**Câu hỏi:** Bug ở đâu?
+**Question:** Where is the bug?
 
-**Gợi ý:** Cấu hình session cookie không tự áp mọi business cookie; thêm attributes khi tạo `ResponseCookie`.
+**Hint:** Session cookie configuration does not apply automatically to every business cookie; add the attributes explicitly when building `ResponseCookie`.
 
-### Bài 10 — Open redirect sau logout
+### Exercise 10 — Open redirect after logout
 
-Server cho `post_logout_redirect_uri` bất kỳ. Một phishing link chuyển user sau logout tới `https://attacker...`.
+The server accepts arbitrary `post_logout_redirect_uri` values. A phishing link redirects logged-out users to `https://attacker...`.
 
-**Câu hỏi:** HSTS có giúp không?
+**Question:** Does HSTS prevent this?
 
-**Gợi ý:** Không. Dùng exact allowlist/registered logout redirect URIs; logout invalidate session, xóa cookies đúng scope.
+**Hint:** No. Enforce an exact allowlist of registered logout redirect URIs alongside invalidating sessions and clearing scoped cookies.
 
-### Bài 11 — Test ba browser profiles
+### Exercise 11 — Testing three browser profiles
 
-Thiết kế fresh profile, primed HSTS profile và browser HTTPS-first mode. So behavior khi server trả `Location: http://...` với cookie Secure.
+Set up a fresh profile, a primed HSTS profile, and a browser in HTTPS-first mode. Compare behavior when the server returns `Location: http://...` alongside a `Secure` cookie.
 
-**Gợi ý:** Đo network/edge HTTP logs, cookie sent flags và redirect chain; không suy từ một screenshot.
+**Hint:** Measure network/edge HTTP logs, cookie-sent flags, and redirect chains; never infer behavior from a single screenshot.
 
-### Bài 12 — Proxy spoof
+### Exercise 12 — Proxy spoofing
 
-Client gửi `X-Forwarded-Host: attacker.invalid` tới ingress. Backend dùng nó để sinh Location sau login.
+A client sends `X-Forwarded-Host: attacker.invalid` to ingress, and the backend uses it to build a post-login `Location`.
 
-**Câu hỏi:** Cách sửa lớp nào?
+**Question:** Which layer needs fixing?
 
-**Gợi ý:** Proxy sanitize/validate host, chặn backend direct access, canonical public origin; không chỉ thêm `Secure`.
+**Hint:** Sanitize and validate hosts at the proxy, block direct backend access, and enforce canonical public origins—merely adding `Secure` is insufficient.
 
-### Bài 13 — Reactive WebSession
+### Exercise 13 — Reactive `WebSession`
 
-WebFlux app dùng `CookieWebSessionIdResolver`, browser session bị mất sau login chuyển host.
+A WebFlux app uses `CookieWebSessionIdResolver`, and users lose their session after a cross-host login redirect.
 
-**Câu hỏi:** Cần test gì?
+**Question:** What should you verify?
 
-**Gợi ý:** `Set-Cookie` attributes, host-only scope, location scheme/host, callback flow và resolver registration; không mặc định chia cookie toàn parent.
+**Hint:** `Set-Cookie` attributes, host-only scope, `Location` scheme/host, callback flow, and resolver registration—never default to sharing cookies across the parent domain.
 
-### Bài 14 — HSTS max-age vs cookie Max-Age
+### Exercise 14 — HSTS `max-age` vs. cookie `Max-Age`
 
-HSTS `max-age=31536000`, session cookie hết hạn sau 30 phút.
+HSTS `max-age=31536000`, while the session cookie expires after 30 minutes.
 
-**Câu hỏi:** Sau 31 phút browser còn bắt HTTPS không? User còn login không?
+**Question:** At minute 31, does the browser still enforce HTTPS? Is the user still logged in?
 
-**Gợi ý:** Có thể vẫn HSTS trong thời hạn; session có thể hết. Hai state độc lập.
+**Hint:** Yes, HSTS remains within its lifetime; the session cookie expires. The two lifecycles are independent.
 
-### Bài 15 — HTTP 308 với password POST
+### Exercise 15 — HTTP 308 on password POST
 
-Một HTTP client gửi POST login qua HTTP, edge trả 308 sang HTTPS.
+An HTTP client sends a login POST over HTTP, and the edge returns 308 to HTTPS.
 
-**Câu hỏi:** Có thể xem password được bảo vệ không?
+**Question:** Can the password be considered protected?
 
-**Gợi ý:** Không. Password có thể đã bị gửi plaintext trước response 308; client phải POST HTTPS trực tiếp.
+**Hint:** No. The password was transmitted in plaintext before the 308 response; clients must POST directly over HTTPS.
 
-### Bài 16 — Cookie `__Host-SESSION` bị browser từ chối
+### Exercise 16 — `__Host-SESSION` cookie rejected by browser
 
-Set-Cookie có `__Host-SESSION=...; Domain=example.com; Path=/; Secure`.
+`Set-Cookie` specifies `__Host-SESSION=...; Domain=example.com; Path=/; Secure`.
 
-**Câu hỏi:** Tại sao browser từ chối và sửa thế nào?
+**Question:** Why does the browser reject it, and how do you fix it?
 
-**Gợi ý:** `__Host-` prefix cấm Domain; giữ Path=/ và Secure, không có Domain.
+**Hint:** The `__Host-` prefix forbids `Domain`; keep `Path=/` and `Secure`, and remove `Domain`.
 
-## 35. Checklist triển khai phối hợp ba cơ chế
+## 35. Implementation checklist for coordinating all three mechanisms
 
-- [ ] HTTP public endpoint chỉ redirect/reject, không phục vụ login/credential/plaintext session.
-- [ ] Email/SMS/QR, OAuth callbacks, API base URLs và form action sử dụng HTTPS trực tiếp.
-- [ ] Certificate TLS/hostname/SNI/trust chain hợp lệ trên public ingress và các hosts liên quan.
-- [ ] HSTS được phát **qua HTTPS response hợp lệ**, không chỉ HTTP 301/308.
-- [ ] Hiểu dynamic HSTS first-visit gap; không coi 3xx HTTP là chống AitM tuyệt đối.
-- [ ] `includeSubDomains` chỉ mở phạm vi khi host con đã HTTPS-ready.
-- [ ] `preload` token không được nhầm với static preload list browser.
-- [ ] HSTS/redirect có owner rõ ràng ở edge hoặc app; không duplicate/conflict.
-- [ ] Browser fresh/primed/HTTPS-first profiles được test và nguồn upgrade được phân biệt.
-- [ ] Session cookie có `Secure` cả khi app sau TLS proxy thấy HTTP nội bộ.
-- [ ] Session cookie có `HttpOnly` và `SameSite` phù hợp theo flow.
-- [ ] Không dùng HSTS làm lý do bỏ `Secure`.
-- [ ] Cookies custom được đặt attributes riêng, không dựa vào session properties.
-- [ ] Không đặt `Domain` rộng nếu không cần chia session giữa subdomains.
-- [ ] `Path`/Domain/expiry khi xóa cookie tương thích với lúc tạo.
-- [ ] Cookie `__Host-` có Secure, Path=/, không Domain và đúng HTTPS context.
-- [ ] XSS/CSRF/session fixation/authorization vẫn được bảo vệ độc lập.
-- [ ] Post-login redirect dùng relative path hoặc canonical HTTPS public URL.
-- [ ] Không sinh `Location` từ raw `Host`, `X-Forwarded-Host` hoặc arbitrary user input.
-- [ ] Chặn `next` absolute URLs không allowlist, protocol-relative URLs, host lookalikes.
-- [ ] External IdP/payment providers chỉ có registered/allowlisted HTTPS targets.
-- [ ] Redirect 301/302/303/307/308 được chọn theo method/body và cache semantics.
-- [ ] Không chuyển unsafe requests chứa secrets qua HTTP rồi mong redirect cứu.
-- [ ] Full redirect chain được kiểm theo từng `Location`/`Set-Cookie`/status.
-- [ ] Không có `Location: http://internal:8080` hoặc HTTPS redirect loop.
-- [ ] Proxy overwrite/remove `Forwarded`/`X-Forwarded-*` từ Internet.
-- [ ] Backend port không thể bị bypass trực tiếp từ untrusted networks.
-- [ ] Forwarded parsing strategy đúng Spring Boot/Spring Framework version.
-- [ ] Upstream HTTP có network isolation hoặc TLS/mTLS nếu threat model yêu cầu.
-- [ ] Logout invalidate server session, rotate/clear session/cookies và dùng redirect trusted.
-- [ ] OIDC state/nonce/PKCE/callbacks được test qua real browser/cookie policies.
-- [ ] CORS exact origins/credentials policy chính xác cho SPA/API khác origin.
-- [ ] CSRF unsafe cookie-session requests có negative tests đảm bảo DB không đổi.
-- [ ] `SameSite` không bị coi là thay CSRF đối với same-site untrusted subdomain.
-- [ ] CSP trên HTML public document, không chỉ API responses.
-- [ ] HTTP firewall không bị bypass bởi encoded paths/path rewrite.
-- [ ] Object-level authorization/tenant isolation có positive/negative tests.
-- [ ] CDN cache không chia sẻ responses chứa private user data.
-- [ ] Edge errors (401/403/502/503) được kiểm headers/cookie behavior theo owner.
-- [ ] Test Servlet `MockMvc`, Reactive `WebTestClient` nhưng không suy thành public TLS/browser PASS.
-- [ ] Dùng verified TLS clients (không `curl -k`) và browser cookie/redirect evidence.
-- [ ] Không log session IDs/password/bearer token/OAuth code/state ở proxy hoặc test.
-- [ ] Mọi lỗi được phân loại: HSTS state, cookie acceptance/sending, `Location`, TLS hoặc authz.
-- [ ] Báo cáo PASS có browser/client version, hostname, state và observed evidence.
+- [ ] Public HTTP endpoints only redirect or reject—never serve login, credentials, or plaintext sessions.
+- [ ] Emails/SMS/QR codes, OAuth callbacks, API base URLs, and form actions use HTTPS directly.
+- [ ] TLS certificates, hostnames, SNI, and trust chains validate cleanly on public ingress and related hosts.
+- [ ] HSTS is emitted **over valid HTTPS responses**, not solely on HTTP 301/308.
+- [ ] The dynamic HSTS first-visit gap is understood; HTTP 3xx is never treated as absolute AitM protection.
+- [ ] `includeSubDomains` expands scope only when child hosts are HTTPS-ready.
+- [ ] The `preload` token is never confused with inclusion in static browser preload lists.
+- [ ] HSTS and redirects have one clear owner (edge or app) with no duplicates or conflicts.
+- [ ] Fresh, primed, and HTTPS-first browser profiles are tested and upgrade sources distinguished.
+- [ ] Session cookies include `Secure` even when the backend receives internal HTTP behind a TLS proxy.
+- [ ] Session cookies include `HttpOnly` and flow-appropriate `SameSite`.
+- [ ] HSTS is never used as an excuse to omit `Secure`.
+- [ ] Custom cookies specify their own attributes rather than relying on session properties.
+- [ ] Broad `Domain` attributes are avoided unless cross-subdomain session sharing is strictly needed.
+- [ ] Cookie deletion `Path`/`Domain`/expiry aligns with creation attributes.
+- [ ] `__Host-` cookies specify `Secure`, `Path=/`, no `Domain`, and a valid HTTPS context.
+- [ ] XSS, CSRF, session fixation, and authorization remain independently enforced.
+- [ ] Post-login redirects use relative paths or canonical public HTTPS URLs.
+- [ ] `Location` is never constructed from raw `Host`, `X-Forwarded-Host`, or arbitrary user input.
+- [ ] Unallowlisted `next` absolute URLs, protocol-relative URLs, and lookalike hosts are blocked.
+- [ ] External IdP/payment providers use registered/allowlisted HTTPS targets only.
+- [ ] Redirect codes 301/302/303/307/308 match method/body and cache semantics.
+- [ ] Unsafe secret-bearing requests are never sent over HTTP expecting redirects to save them.
+- [ ] Complete redirect chains are inspected hop-by-hop for `Location`, `Set-Cookie`, and status.
+- [ ] Zero `Location: http://internal:8080` leaks and zero HTTPS redirect loops occur.
+- [ ] Proxies overwrite/strip `Forwarded` and `X-Forwarded-*` from the Internet.
+- [ ] Backend ports cannot be reached directly bypassing untrusted-network boundaries.
+- [ ] Forwarded header parsing strategy matches the exact Spring Boot/Spring Framework version.
+- [ ] Upstream HTTP uses network isolation, or TLS/mTLS if required by the threat model.
+- [ ] Logout invalidates server sessions, rotates/clears cookies properly, and uses trusted redirects.
+- [ ] OIDC `state`/nonce/PKCE/callbacks are tested under real browser cookie policies.
+- [ ] CORS exact origins and credential policies match cross-origin SPA/API architectures.
+- [ ] CSRF unsafe cookie-session requests have negative tests verifying DB state remains unchanged.
+- [ ] `SameSite` is not treated as replacing CSRF when same-site untrusted subdomains exist.
+- [ ] CSP is delivered on public HTML documents, not solely on API responses.
+- [ ] HTTP firewalls cannot be bypassed via encoded paths or path rewrites.
+- [ ] Object-level authorization and tenant isolation have positive and negative tests.
+- [ ] CDN caching never shares responses containing private user data.
+- [ ] Edge errors (401/403/502/503) are verified for owner-compliant headers and cookie handling.
+- [ ] Servlet `MockMvc` and Reactive `WebTestClient` tests are not mistaken for public TLS/browser PASS evidence.
+- [ ] Verified TLS clients (no `curl -k`) and browser cookie/redirect traces provide E2E proof.
+- [ ] Session IDs, passwords, bearer tokens, OAuth codes, and state are never logged by proxies or tests.
+- [ ] Failures are classified accurately: HSTS state, cookie acceptance/sending, `Location`, TLS, or authz.
+- [ ] PASS reports record browser/client version, hostname, state, and observed evidence.
 
-## 36. Câu hỏi tự đánh giá
+## 36. Self-assessment questions
 
-**1. HSTS đã bật có thể tự gắn Secure cho JSESSIONID không?**  
-Không. HSTS và cookie attributes là hai cơ chế độc lập; session manager/container phải phát `Secure` đúng.
+**1. Does enabling HSTS automatically add `Secure` to `JSESSIONID`?**  
+No. HSTS and cookie attributes are independent mechanisms; the session manager/container must emit `Secure`.
 
-**2. Secure cookie có buộc browser mở HTTPS cho HTML document đầu tiên không?**  
-Không. Nó hạn chế cookie transport, nhưng HTML HTTP vẫn có thể bị sửa.
+**2. Does a `Secure` cookie force the browser to load the first HTML document over HTTPS?**  
+No. It restricts cookie transport, whereas HTTP HTML documents can still be tampered with.
 
-**3. Browser mới chưa học HSTS vào HTTP URL thì sao?**  
-Có thể gửi HTTP request đầu nếu không có preload/HTTPS-first; redirect HTTP không có TLS integrity.
+**3. What happens when a fresh browser lacking HSTS opens an HTTP URL?**  
+It can send the initial HTTP request unless preload or HTTPS-first applies; HTTP redirects lack TLS integrity.
 
-**4. HSTS có làm `Location: https://attacker.example.net` thành an toàn không?**  
-Không. HTTPS xác thực attacker hostname, không chứng minh đích được ứng dụng cho phép.
+**4. Does HSTS make `Location: https://attacker.example.net` safe?**  
+No. HTTPS authenticates the attacker's hostname—it does not authorize the destination for your application.
 
-**5. Vì sao `Location: /account` thường tốt cho redirect nội bộ?**  
-Browser resolve cùng scheme/host từ response HTTPS, ít phụ thuộc internal proxy hostname. Vẫn phải validate path/authorization.
+**5. Why is `Location: /account` often preferable for internal redirects?**  
+The browser resolves it against the existing HTTPS scheme and host, avoiding reliance on internal proxy hostnames. Path validation and authorization are still required.
 
-**6. `Location: http://shop.example.com` có thể bị HSTS che lỗi không?**  
-Có. Browser đã HSTS nâng HTTPS, nhưng client mới/SDK vẫn có thể gửi HTTP.
+**6. Can HSTS mask a broken `Location: http://shop.example.com`?**  
+Yes. HSTS-primed browsers upgrade to HTTPS, yet fresh clients or SDKs can still transmit HTTP.
 
-**7. Cookie host-only shop có gửi sang auth sibling không?**  
-Không. Host-only cookie ràng buộc hostname phát cookie, khác HSTS includeSubDomains.
+**7. Are host-only cookies on `shop` sent to a sibling `auth` subdomain?**  
+No. Host-only cookies bind to the issuing hostname, unlike HSTS `includeSubDomains`.
 
-**8. SameSite=Lax có thay CORS không?**  
-Không. SameSite điều khiển cookie gửi theo site context; CORS điều khiển JS đọc response giữa origins.
+**8. Does `SameSite=Lax` replace CORS?**  
+No. `SameSite` governs cookie inclusion by site context; CORS governs whether JS can read cross-origin responses.
 
-**9. SameSite=Lax có thay CSRF token không?**  
-Không trong mọi threat models, nhất là same-site untrusted subdomains/các requests không bị SameSite chặn.
+**9. Does `SameSite=Lax` replace CSRF tokens?**  
+Not across all threat models—especially with same-site untrusted subdomains or requests not blocked by `SameSite`.
 
-**10. `__Host-SESSION` yêu cầu gì?**  
-Secure, Path=/, không Domain và HTTPS context phù hợp theo browser rules.
+**10. What does `__Host-SESSION` require?**  
+`Secure`, `Path=/`, no `Domain`, and an appropriate HTTPS context per browser rules.
 
-**11. `server.servlet.session.cookie.secure=true` có tự áp cho mọi ResponseCookie custom không?**  
-Không. Cấu hình session cookie không tự cấu hình mọi business cookie.
+**11. Does `server.servlet.session.cookie.secure=true` cover custom `ResponseCookie` instances?**  
+No. Session cookie configuration does not automatically configure application-built cookies.
 
-**12. WebFlux có dùng HttpServletRequest và HstsHeaderWriter không?**  
-Không. WebFlux dùng `ServerWebExchange`, `ServerHttpSecurity` và Reactive HSTS writer.
+**12. Does WebFlux use `HttpServletRequest` and `HstsHeaderWriter`?**  
+No. WebFlux uses `ServerWebExchange`, `ServerHttpSecurity`, and the Reactive HSTS writer.
 
-**13. Vì sao proxy HTTPS→HTTP nội bộ có thể khiến login Location sai?**  
-App thấy internal scheme/host/port nếu không có canonical public URL/trusted forwarded processing.
+**13. Why can an internal HTTPS→HTTP proxy break login `Location` headers?**  
+The app sees internal scheme/host/port unless canonical public URLs or trusted forwarded processing are configured.
 
-**14. Có nên tin `X-Forwarded-Proto=https` của client không?**  
-Không. Header có thể giả; edge phải sanitize và backend chỉ tin trusted proxies.
+**14. Should client-supplied `X-Forwarded-Proto=https` be trusted?**  
+No. Headers can be forged; the edge must sanitize them and the backend must trust only known proxies.
 
-**15. 303 sau POST thường yêu cầu browser theo phương thức nào?**  
-GET tới Location theo semantics Post/Redirect/Get.
+**15. Which HTTP method does 303 after POST typically instruct browsers to follow with?**  
+`GET` to `Location` per Post/Redirect/Get semantics.
 
-**16. 307/308 có bảo vệ password POST đã gửi HTTP ban đầu không?**  
-Không. Payload có thể đã lộ trong request đầu trước redirect.
+**16. Do 307/308 protect passwords already POSTed over HTTP initially?**  
+No. The payload was already exposed in the initial plaintext request before the redirect.
 
-**17. Logout xóa HSTS không?**  
-Không. Logout xử lý session/cookies/SSO state, HSTS browser store có vòng đời khác.
+**17. Does logout clear HSTS?**  
+No. Logout clears sessions, cookies, and SSO state; the browser HSTS store follows its own lifecycle.
 
-**18. Vì sao cookie không gửi sau redirect sang www khác host?**  
-Host-only cookie của shop không match www, dù cùng parent và đều HTTPS.
+**18. Why aren't cookies sent after redirecting to a different host like `www`?**  
+Host-only cookies from `shop` do not match `www`, even under the same parent domain and HTTPS.
 
-**19. Trình duyệt thấy Set-Cookie trong Network có chắc lưu cookie không?**  
-Không. Browser có thể block do prefix/SameSite/Secure/domain/third-party policy; phải kiểm acceptance/sending.
+**19. Does seeing `Set-Cookie` in browser Network headers guarantee the browser stored it?**  
+No. Browsers can reject cookies due to prefix, `SameSite`, `Secure`, `Domain`, or third-party policies; verify actual storage and sending.
 
-**20. Một tiêu chuẩn nghiệm thu đầy đủ là gì?**  
-HTTPS entry URLs và cert valid, HSTS đúng hostname, cookie Secure/HttpOnly/SameSite/Domain/Path đúng, redirect chain HTTPS/allowlisted, trusted forwarding, CSRF/CORS/CSP/session/authz tests và browser fresh-vs-primed evidence.
+**20. What constitutes a complete acceptance bar?**  
+HTTPS entry URLs and valid certs, per-host HSTS, accurate `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` cookies, HTTPS/allowlisted redirect chains, trusted forwarding, passing CSRF/CORS/CSP/session/authz tests, and fresh-vs-primed browser evidence.
 
-## 37. Nguồn học và giới hạn của các ví dụ
+## 37. Learning resources and scope of examples
 
-Các snippets minh họa hành vi và API theo Spring Security/Spring Framework/Spring Boot hiện đại; **chưa build/test trên codebase thực**. Tên method/properties có thể thay đổi theo phiên bản. Khi triển khai phải kiểm dependencies, public TLS topology, session manager và browser versions cụ thể.
+Snippets illustrate behavior and APIs for modern Spring Security, Spring Framework, and Spring Boot; **they have not been built or run against a live codebase**. Method and property names vary by version. Before deploying, verify exact dependencies, public TLS topology, session managers, and supported browser versions.
 
-### 37.1. Browser semantics và HTTP standards
+### 37.1. Browser semantics and HTTP standards
 
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): HSTS host policy, HTTPS-only header acceptance, includeSubDomains và URL upgrade.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): first-visit gap, browser dynamic policy và preload.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): `Secure`, `HttpOnly`, `SameSite`, cookie Domain/Path, prefixes, Partitioned.
-- [RFC 6265bis draft — Cookies](https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/): modern cookie matching/storage semantics; draft revision phụ thuộc thời điểm.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Location` và 301/302/303/307/308.
-- [MDN — HTTP Redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): redirect patterns, methods/caching.
-- [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy): scheme/host/port khác site concept.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight/credentials/cross-origin.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): HSTS host policy, HTTPS-only header acceptance, `includeSubDomains`, and URL upgrades.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): first-visit gap, browser dynamic policy, and preload.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): `Secure`, `HttpOnly`, `SameSite`, cookie `Domain`/`Path`, prefixes, `Partitioned`.
+- [RFC 6265bis draft — Cookies](https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/): modern cookie matching/storage semantics; draft revisions evolve over time.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Location` and 301/302/303/307/308.
+- [MDN — HTTP Redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): redirect patterns, methods, and caching.
+- [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy): scheme/host/port vs. site concept.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, credentials, and cross-origin rules.
 - [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy).
-- [HSTS Preload List Submission](https://hstspreload.org/): enrollment/preload risks và browser list propagation.
+- [HSTS Preload List Submission](https://hstspreload.org/): enrollment/preload risks and browser list propagation.
 
-### 37.2. Spring Security Servlet và Reactive
+### 37.2. Spring Security Servlet and Reactive
 
 - [Spring Security — Servlet Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): HSTS security headers.
 - [Spring Security — Reactive Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): WebFlux HSTS.
@@ -1939,11 +1939,11 @@ Các snippets minh họa hành vi và API theo Spring Security/Spring Framework/
 - [Spring Security — SavedRequestAwareAuthenticationSuccessHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/authentication/SavedRequestAwareAuthenticationSuccessHandler.html).
 - [Spring Security — Logout](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html).
 
-### 37.3. Spring Boot, Spring Session và reverse proxy
+### 37.3. Spring Boot, Spring Session, and reverse proxies
 
-- [Spring Boot — Servlet Web Applications](https://docs.spring.io/spring-boot/reference/web/servlet.html): session cookie SameSite.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `server.servlet.session.cookie.*` và `server.reactive.session.cookie.*` theo version.
-- [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html): `CookieWebSessionIdResolver` và cookie initializer.
+- [Spring Boot — Servlet Web Applications](https://docs.spring.io/spring-boot/reference/web/servlet.html): session cookie `SameSite`.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `server.servlet.session.cookie.*` and `server.reactive.session.cookie.*` by version.
+- [Spring Session — Common Configurations](https://docs.spring.io/spring-session/reference/configuration/common.html): `CookieWebSessionIdResolver` and cookie initializers.
 - [Spring Framework — Forwarded Headers Servlet](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
 - [Spring Framework — Forwarded Headers WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html#webflux-filters-forwarded-headers).
 - [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239).
@@ -1953,7 +1953,6 @@ Các snippets minh họa hành vi và API theo Spring Security/Spring Framework/
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 - [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-**Kết luận:** **HSTS**, **cookie `Secure`** và **địa chỉ redirect `Location`** bảo vệ các khía cạnh khác nhau và phải được kiểm chứng **cùng trên hành trình browser thực**. HSTS giúp browser đã biết hostname nâng HTTP URL sang HTTPS, nhưng không tự thêm `Secure` hay sửa đích redirect. `Secure` hạn chế session cookie đi qua HTTP, nhưng không làm HTTP document đầu đáng tin hoặc chuyển session sang host khác. `Location` có thể hướng trình duyệt tới HTTPS nội bộ hợp lệ, nhưng cũng có thể sai scheme/host hoặc thành open redirect nếu tin dữ liệu client. Với Spring Security Servlet/WebFlux sau TLS proxy, giải pháp an toàn là **public HTTPS/certificate đúng, một owner HSTS/redirect, trusted external scheme/host, session cookies có Secure/HttpOnly/SameSite và host-only scope phù hợp, redirect destinations allowlisted, CSRF/CORS/CSP/HTTP firewall và object authorization vẫn hoạt động**. Chỉ tuyên bố đạt sau khi đã quan sát HSTS state, cookie acceptance/sending và từng bước redirect trên public browser/edge, không chỉ từ một scanner báo có header.
-
+**Conclusion:** **HSTS**, **`Secure` cookies**, and **redirect `Location` targets** protect distinct aspects and must be verified **together along the real browser journey**. HSTS upgrades HTTP URLs to HTTPS for browsers that have already learned the hostname, yet it never adds `Secure` to cookies or fixes redirect targets. `Secure` restricts session cookies over HTTP, yet it does not make an initial HTTP HTML document trustworthy or carry sessions across hosts. `Location` can steer browsers cleanly along internal HTTPS flows, yet it can also leak wrong schemes/hosts or become an open redirect if client input is trusted. For Spring Security Servlet/WebFlux behind a TLS proxy, a sound architecture relies on **valid public HTTPS/certificates, a single HSTS/redirect owner, trusted external scheme/host resolution, `Secure`/`HttpOnly`/`SameSite` host-only session cookies, allowlisted redirect targets, and intact CSRF, CORS, CSP, HTTP firewall, and object authorization**. Declare success only after observing HSTS state, cookie acceptance/transmission, and every redirect hop through the public browser/edge—not merely from a scanner reporting a header.
 
 

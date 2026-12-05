@@ -1,49 +1,49 @@
-# Stream bị đóng sớm hoặc reactive mất phạm vi ngữ cảnh
+# Stream closed prematurely or reactive losing context scope
 
-## 1. Đối tượng còn tồn tại không có nghĩa tài nguyên còn hợp lệ
+## 1. An object still existing does not mean the resource is still valid
 
-Một service trả về `Stream<Customer>` nhưng controller chỉ đọc được khi đang debug. Một API reactive tạo được `Mono`, nhưng lúc thực thi lại thiếu tenant, auditor hoặc transaction. Hai tình huống có điểm chung: công việc thực sự diễn ra ở thời điểm hoặc phạm vi khác với nơi mã được viết.
+A service returns `Stream<Customer>`, yet the controller can only read it while debugging. A reactive API builds a `Mono`, yet at execution time it is missing the tenant, auditor, or transaction. Both scenarios share a root pattern: the actual work runs at a time or scope different from where the code was written.
 
-Tuy nhiên, cần phân biệt hai mô hình:
+However, two models must be distinguished:
 
-- **Java Stream từ repository imperative** có thể gắn với cursor, connection hoặc session. Việc tiêu thụ cần nằm trong vòng đời tài nguyên và giao dịch phù hợp.
-- **Reactive publisher** như `Mono` hoặc `Flux` mô tả công việc được thực hiện khi subscribe. Transaction reactive và ngữ cảnh nghiệp vụ phải thuộc pipeline/subscription mà công việc sử dụng.
+- **Java `Stream` from an imperative repository** can be backed by a cursor, connection, or session. Consumption must stay within an appropriate resource and transaction lifecycle.
+- **Reactive publishers** such as `Mono` or `Flux` describe work executed upon subscription. Reactive transactions and business context must belong to the pipeline/subscription used by that work.
 
-Spring Data Commons cung cấp các abstraction repository dùng chung, nhưng không bảo đảm mọi store hỗ trợ streaming hoặc reactive transaction giống nhau. Cần xác định Spring Data module, driver và transaction manager thực tế trước khi suy luận về lỗi.
+Spring Data Commons provides shared repository abstractions, yet does not guarantee every store supports streaming or reactive transactions identically. Identify the actual Spring Data module, driver, and transaction manager before reasoning about the error.
 
-## 2. Nhận diện đúng triệu chứng
+## 2. Identify the symptom accurately
 
-| Triệu chứng | Nguyên nhân cần phân biệt |
+| Symptom | Causes to distinguish |
 | --- | --- |
-| Stream báo đã được sử dụng hoặc đóng | Stream đã có terminal operation, đã close hoặc bị tái sử dụng |
-| Cursor, result set hoặc connection không còn dùng được | Phạm vi tài nguyên kết thúc, timeout, lỗi mạng hoặc đóng bởi thành phần khác |
-| Lỗi truy cập quan hệ lazy | Entity cần persistence context ở thời điểm truy cập, không nhất thiết stream Java đã bị close |
-| Thiếu tenant hoặc auditor trong reactive | Đọc sai nguồn ngữ cảnh, đọc quá sớm hoặc công việc tách khỏi subscription |
-| Không có transaction reactive như mong muốn | Sai manager, sai ranh giới pipeline hoặc tạo một subscription riêng |
-| Không có query thực thi dù method đã được gọi | Publisher chưa được subscribe hoặc nhánh thực thi không được ghép vào kết quả |
-| Query chạy hai lần | Nhiều subscription, retry/repeat hoặc nhiều nhánh kích hoạt lại nguồn |
+| Stream reports already operated upon or closed | Stream already ran a terminal operation, was closed, or was reused |
+| Cursor, result set, or connection no longer usable | Resource scope ended, timeout, network failure, or closed by another component |
+| Lazy-relationship access error | Entity needs a persistence context when accessed, not necessarily that the Java stream was closed |
+| Missing tenant or auditor in reactive code | Reading the wrong context source, reading too early, or work detached from subscription |
+| Expected reactive transaction missing | Wrong manager, wrong pipeline boundary, or spawning a separate subscription |
+| No query executes even though method was called | Publisher was never subscribed to, or execution branch was not wired into the result |
+| Query runs twice | Multiple subscriptions, retry/repeat, or multiple branches re-triggering the source |
 
-Không phải mọi lỗi cursor đều do `try-with-resources` đóng sớm. Cần đối chiếu thời điểm mở/đóng, timeout và lỗi driver. Tương tự, đổi thread không tự chứng minh Reactor Context đã mất.
+Not every cursor error is caused by `try-with-resources` closing early. Cross-check open/close timing, timeouts, and driver errors. Likewise, switching threads does not by itself prove Reactor `Context` was lost.
 
-## 3. Java Stream có nhiều mốc vòng đời khác nhau
+## 3. Java `Stream` has distinct lifecycle milestones
 
-### 3.1. Nhận stream, duyệt stream và đóng stream
+### 3.1. Obtaining, iterating, and closing a stream
 
-Một phương thức repository có thể trả một stream mà phần dữ liệu còn lại được đọc khi duyệt. Tùy module, một phần công việc cũng có thể bắt đầu ngay khi gọi method.
+A repository method can return a stream whose remaining rows are read as it is iterated. Depending on the module, part of the work may also start right when the method is called.
 
 ```text
-Gọi repository
-    -> nhận Stream
-    -> thêm filter/map
-    -> terminal operation tiêu thụ dữ liệu
-    -> đóng Stream
+Call repository
+    -> receive Stream
+    -> attach filter/map
+    -> terminal operation consumes data
+    -> close Stream
 ```
 
-Các thao tác trung gian không đồng nghĩa toàn bộ kết quả đã được materialize. Các terminal operation cũng không tự bảo đảm stream tài nguyên được đóng.
+Intermediate operations do not mean all results have been materialized. Terminal operations also do not automatically guarantee underlying stream resources are closed.
 
-Ví dụ, `findFirst()` có thể dừng sau một phần kết quả. Tài nguyên phía dưới vẫn cần được giải phóng theo hợp đồng của stream. Dùng `try-with-resources` để xác định rõ chủ sở hữu thay vì chờ garbage collector.
+For example, `findFirst()` can stop after part of the results. Underlying resources still must be released under the stream contract. Use `try-with-resources` to make ownership explicit rather than waiting for the garbage collector.
 
-### 3.2. Bẫy trả stream khỏi khối `try`
+### 3.2. Trap of returning a stream out of a `try` block
 
 ```java
 public Stream<Customer> openCustomers(String tenantId) {
@@ -53,24 +53,24 @@ public Stream<Customer> openCustomers(String tenantId) {
 }
 ```
 
-Khi method trả về, khối `try` đã đóng stream. Caller nhận đúng một tham chiếu Java, nhưng tham chiếu đó không còn đại diện cho nguồn có thể tiêu thụ hợp lệ.
+When the method returns, the `try` block has already closed the stream. The caller receives a valid Java reference, yet that reference no longer represents a consumable source.
 
-Xóa `try` có thể tránh lỗi đóng ngay tại đây nhưng lại làm trách nhiệm đóng không rõ. Cần sửa hợp đồng sở hữu, không chỉ xóa câu lệnh gây triệu chứng.
+Deleting the `try` avoids immediate closure here while leaving closing responsibility unclear. Fix the ownership contract rather than merely deleting the statement causing the symptom.
 
-### 3.3. Một stream không phải nguồn có thể chạy lại tùy ý
+### 3.3. A stream is not a source you can replay arbitrarily
 
 ```java
 long count = stream.count();
 stream.forEach(this::process);
 ```
 
-Stream đã được tiêu thụ ở terminal operation đầu tiên không được dùng lại theo cách trên. Nếu cần nhiều kết quả, có thể tính trong một lần duyệt, materialize dữ liệu có giới hạn hoặc thực hiện truy vấn riêng theo yêu cầu.
+A stream already consumed by the first terminal operation cannot be reused this way. If multiple results are needed, compute them in a single pass, materialize bounded data, or run separate queries as required.
 
-Retry trên cùng một stream đã được sử dụng cũng không tạo ra nguồn mới. Việc mở lại phải thuộc một lần thử mới có vòng đời tài nguyên phù hợp.
+Retrying on an already-consumed stream also does not create a fresh source. Re-opening must belong to a new attempt with a suitable resource lifecycle.
 
-## 4. Transaction imperative có thể kết thúc trước khi caller duyệt
+## 4. Imperative transactions may end before the caller iterates
 
-Ví dụ sau thường có hợp đồng không đầy đủ khi method tự mở transaction:
+The following example often has an incomplete contract when the method opens its own transaction:
 
 ```java
 @Transactional(readOnly = true)
@@ -79,22 +79,22 @@ public Stream<Customer> customersForReport(String tenantId) {
 }
 ```
 
-Trong quản lý transaction imperative qua proxy, transaction do method mở thường hoàn tất khi method trả về. Controller hoặc serializer tiêu thụ stream sau đó có thể đã ở ngoài phạm vi tài nguyên cần thiết.
+In proxy-based imperative transaction management, the transaction opened by the method usually completes when the method returns. A controller or serializer consuming the stream afterward may already be outside the required resource scope.
 
-Nếu có transaction ngoài bao quanh cả lời gọi và việc tiêu thụ, kết quả có thể khác. Điểm cần xác định là transaction nào thực sự sở hữu tài nguyên, không chỉ method nào có annotation.
+If an outer transaction wraps both the call and consumption, behavior may differ. What needs determining is which transaction actually owns the resource, not merely which method carries an annotation.
 
-Một số yếu tố khác cần kiểm tra:
+Other factors to check:
 
-- Lời gọi có đi qua transaction proxy không?
-- Có gọi nội bộ trong cùng đối tượng khiến annotation không được áp dụng theo cơ chế proxy thông thường không?
-- Transaction manager được chọn có quản lý đúng tài nguyên của repository không?
-- Getter hoặc serializer có truy cập dữ liệu lazy sau khi method đã trả về không?
+- Does the call go through the transaction proxy?
+- Is there self-invocation within the same object preventing normal proxy annotation handling?
+- Does the chosen transaction manager manage the repository's resource?
+- Does a getter or serializer access lazy data after the method has returned?
 
-`readOnly = true` không kéo dài transaction đến khi caller đóng stream. Nó thể hiện mục đích và có thể được manager/provider sử dụng theo khả năng tương ứng.
+`readOnly = true` does not extend the transaction until the caller closes the stream. It expresses intent and may be used by the manager/provider according to their capabilities.
 
-## 5. Tiêu thụ trong phạm vi sở hữu rồi trả dữ liệu độc lập
+## 5. Consume within the owning scope and return independent data
 
-Ví dụ sau dành cho một ứng dụng JPA có repository streaming được hỗ trợ. Mã dùng Java có `record` và `Stream.toList()`, lược bỏ import cùng entity mapping:
+The following example targets a JPA application with supported repository streaming. The code uses Java `record` and `Stream.toList()`, omitting imports and entity mapping:
 
 ```java
 record CustomerView(String id, String displayName) {
@@ -129,15 +129,15 @@ class CustomerBatchReader {
 }
 ```
 
-Giả định method được gọi qua bean proxy và transaction manager đúng. Dữ liệu được đọc và chuyển thành các giá trị DTO trong phạm vi method; stream được đóng trước khi method kết thúc.
+This assumes the method is invoked through the bean proxy with the right transaction manager. Data is read and converted into DTO values within the method scope; the stream is closed before the method exits.
 
-Giới hạn Java `limit(100)` trong ví dụ không cam kết datastore chỉ xử lý 100 bản ghi. Trong ứng dụng thực, nếu cần một lô có thứ tự và giới hạn tại store, nên chọn query/phân trang phù hợp với module rồi xác nhận query thực tế.
+Java's `limit(100)` in the example does not guarantee the datastore processes only 100 rows. In a real application, if you need an ordered batch bounded at the store, pick a module-appropriate query/pagination API and inspect the actual query.
 
-DTO cũng chỉ độc lập nếu các field đã là giá trị cần thiết. Đặt nguyên một entity hoặc lazy collection vào bên trong DTO không tự loại bỏ phụ thuộc persistence context.
+A DTO is also independent only if its fields are already standalone values. Placing an entity or lazy collection inside a DTO does not remove persistence context dependencies.
 
-Nếu thiết kế cố ý trả stream ra ngoài, hợp đồng phải chỉ rõ caller giữ tài nguyên nào, transaction nào bao quanh việc duyệt và ai đóng stream ở mọi đường thành công/lỗi. Đây là một API quản lý tài nguyên, không chỉ một kiểu trả về tiện dụng.
+If a design intentionally returns a stream outward, the contract must specify which resource the caller holds, which transaction wraps iteration, and who closes the stream on every success/error path. That is a resource-management API, not just a convenient return type.
 
-## 6. Thread khác không tự giữ được tài nguyên imperative
+## 6. Another thread does not automatically hold imperative resources
 
 ```java
 try (Stream<Customer> stream = customers.streamByTenantId(tenantId)) {
@@ -147,33 +147,33 @@ try (Stream<Customer> stream = customers.streamByTenantId(tenantId)) {
 }
 ```
 
-Các tác vụ có thể chưa chạy xong khi khối `try` kết thúc. Nếu `process()` truy cập quan hệ lazy hoặc tài nguyên gắn với transaction của thread gọi, lỗi có thể chỉ xuất hiện ngẫu nhiên theo lịch thực thi.
+Tasks may not have finished when the `try` block exits. If `process()` accesses lazy relationships or resources bound to the calling thread's transaction, failures may appear intermittently depending on scheduling.
 
-Không mặc định connection, cursor hoặc persistence context là thread-safe. Trong mô hình imperative phổ biến, transaction context gắn với thread và không tự lan sang executor.
+Do not assume connections, cursors, or persistence contexts are thread-safe. In typical imperative models, transaction context is thread-bound and does not propagate automatically to executors.
 
-Khi cần song song, có thể đọc ID hoặc DTO độc lập rồi để mỗi tác vụ truy cập dữ liệu trong phạm vi riêng nếu cần. Phải giới hạn số tác vụ theo tài nguyên và giữ rõ điều kiện nghiệp vụ. Đổi sang `.parallel()` trên stream repository không phải cách sửa chung cho vấn đề này.
+When parallelism is needed, read IDs or independent DTOs and let each task access data within its own scope if needed. Bound task count to resources and keep business conditions explicit. Switching to `.parallel()` on a repository stream is not a general fix for this problem.
 
-## 7. Reactive có ba thời điểm cần tách biệt
+## 7. Reactive has three moments to separate
 
-| Thời điểm | Điều đang xảy ra |
+| Moment | What is happening |
 | --- | --- |
-| Assembly | Xây dựng mô tả pipeline và các operator |
-| Subscription | Subscriber bắt đầu thực hiện nguồn và cung cấp ngữ cảnh tương ứng |
-| Termination hoặc cancellation | Pipeline hoàn tất, lỗi hoặc bị hủy; tài nguyên cần được xử lý theo cơ chế quản lý |
+| Assembly | Building the pipeline description and operators |
+| Subscription | Subscriber starts executing the source and supplies corresponding context |
+| Termination or cancellation | Pipeline completes, errors, or is cancelled; resources must be handled by the management mechanism |
 
-Một giá trị lấy ở assembly time có thể không còn đúng với subscriber thực sự sử dụng pipeline. Đặc biệt, một pipeline được tái sử dụng cho nhiều request không nên chụp tenant hoặc actor của request đầu tiên vào một field dùng chung.
+A value captured at assembly time may no longer be valid for the subscriber actually running the pipeline. In particular, a pipeline reused across requests must not capture the first request's tenant or actor into a shared field.
 
-### Reactor Context không phải ThreadLocal
+### Reactor `Context` is not `ThreadLocal`
 
-Trong Reactor, Context gắn với subscription và được truyền qua chuỗi operator theo quy tắc của nó. Việc chuyển scheduler bằng `publishOn` hoặc `subscribeOn` trong một pipeline Reactor thông thường không tự làm Context biến mất.
+In Reactor, `Context` is tied to the subscription and propagated along the operator chain per its rules. Switching schedulers with `publishOn` or `subscribeOn` within a normal Reactor pipeline does not by itself make `Context` vanish.
 
-Nếu một giá trị chỉ được đặt vào thread-local imperative, việc xử lý trên thread khác có thể không nhìn thấy nó. Đây là khác biệt giữa hai nguồn ngữ cảnh, không phải bằng chứng rằng Reactor Context bị scheduler xóa.
+If a value was placed only into an imperative thread-local, processing on another thread may not see it. That is a difference between two context sources, not evidence that Reactor `Context` was wiped by a scheduler.
 
-Các cơ chế tích hợp có thể hỗ trợ truyền ngữ cảnh trong những cấu hình nhất định, nhưng không nên mặc định mọi thread-local, thư viện hoặc executor đều được tự động nối vào Reactor Context.
+Integration mechanisms can bridge context propagation in specific setups, yet you should not assume every thread-local, library, or executor is automatically bridged into Reactor `Context`.
 
-## 8. Đọc ngữ cảnh khi subscribe bằng `deferContextual`
+## 8. Read context on subscription with `deferContextual`
 
-Ví dụ sau dùng một repository reactive của module hỗ trợ derived query tương ứng:
+The following example uses a reactive repository from a module supporting the corresponding derived query:
 
 ```java
 interface ReactiveCustomerRepository
@@ -199,7 +199,7 @@ class ReactiveCustomerReader {
 
             if (tenantId.isBlank()) {
                 return Mono.error(
-                    new IllegalStateException("Thiếu tenant trong ngữ cảnh")
+                    new IllegalStateException("Missing tenant in context")
                 );
             }
 
@@ -213,20 +213,20 @@ class ReactiveCustomerReader {
 }
 ```
 
-Caller cung cấp ngữ cảnh cho subscription:
+The caller supplies context for the subscription:
 
 ```java
 return reader.loadView(customerId)
     .contextWrite(context -> context.put("tenantId", authenticatedTenant));
 ```
 
-`authenticatedTenant` phải đến từ ngữ cảnh đã được xác thực/ủy quyền theo thiết kế ứng dụng. Không dùng một tenant tùy ý do client gửi để thay thế kiểm tra quyền.
+`authenticatedTenant` must come from an authenticated/authorized context per application design. Never use an arbitrary client-supplied tenant as a substitute for authorization checks.
 
-Ví dụ thiếu tenant thì trả lỗi rõ ràng. Không nên tự chuyển sang query không có tenant chỉ để pipeline chạy được.
+The example fails explicitly when tenant is missing. Do not fall back to an unfiltered query without tenant just to keep the pipeline running.
 
-### Vị trí `contextWrite` có ý nghĩa
+### `contextWrite` placement matters
 
-Context được cung cấp cho các operator upstream theo phạm vi subscription tương ứng. Nó không phải một biến toàn cục mà mọi operator ở mọi nhánh đều thấy.
+`Context` is provided to upstream operators within the corresponding subscription scope. It is not a global variable visible to every operator across every branch.
 
 ```java
 Mono.deferContextual(context ->
@@ -235,13 +235,13 @@ Mono.deferContextual(context ->
     .contextWrite(context -> context.put("tenantId", "tenant-a"));
 ```
 
-Ví dụ này đặt giá trị cho nguồn đọc ở phía upstream. Nếu đặt phần ghi context trong một nhánh con, không nên suy ra nó tự thay đổi context của toàn bộ pipeline bên ngoài.
+This example sets the value for the upstream reader. If `contextWrite` is placed inside a sub-branch, do not assume it alters the context of the entire outer pipeline.
 
-Khi chẩn đoán, vẽ vị trí nguồn đọc context, vị trí ghi context và các nhánh được tạo. Không chỉ kiểm tra xem trong mã có xuất hiện `contextWrite` hay không.
+When diagnosing, map out where context is read, where `contextWrite` occurs, and which branches are created. Do not merely check whether `contextWrite` appears somewhere in the code.
 
-## 9. `subscribe()` thủ công có thể tách công việc khỏi phạm vi dự kiến
+## 9. Manual `subscribe()` can detach work from the intended scope
 
-Mẫu dễ sai:
+Error-prone pattern:
 
 ```java
 public Mono<Void> updateCustomer(Customer customer) {
@@ -250,9 +250,9 @@ public Mono<Void> updateCustomer(Customer customer) {
 }
 ```
 
-Caller nhận một publisher đã hoàn tất độc lập với thao tác lưu bên trong. Lỗi, cancellation, transaction và ngữ cảnh của thao tác lưu không còn được ghép vào hợp đồng mà caller đang chờ theo cách mong muốn.
+The caller receives a publisher that completes independently of the inner save operation. Errors, cancellation, transactions, and context of the save operation are no longer composed into the contract the caller expects.
 
-Nếu framework ở biên ứng dụng quản lý subscription, service nên trả pipeline để công việc được compose:
+When the framework at the application boundary manages subscription, the service should return the pipeline so work composes:
 
 ```java
 public Mono<Void> updateCustomer(Customer customer) {
@@ -260,15 +260,15 @@ public Mono<Void> updateCustomer(Customer customer) {
 }
 ```
 
-Điều này không tự bổ sung kiểm tra tenant hoặc transaction, nhưng giữ thao tác lưu trong cùng đường kết quả và lỗi mà caller quan sát.
+This does not automatically add tenant checks or transactions, yet it keeps the save operation in the same result and error path observed by the caller.
 
-Những nơi cần kiểm tra tương tự gồm callback tạo subscription riêng, `CompletableFuture` chạy trên executor ngoài, custom publisher hoặc thư viện callback chưa được tích hợp ngữ cảnh. Không khẳng định mọi adapter đều mất context; cần xem chính đoạn nối giữa các mô hình.
+Similar places to check include callbacks creating separate subscriptions, `CompletableFuture` running on external executors, custom publishers, or callback libraries without context integration. Do not claim every adapter loses context; inspect the exact seam between models.
 
-## 10. Transaction reactive phải bao quanh pipeline thực sự chạy
+## 10. Reactive transactions must wrap the pipeline that actually runs
 
-Với reactive transaction manager phù hợp, một phương thức trả publisher có thể được quản lý transaction theo vòng đời reactive. Không áp nguyên kết luận “method trả về là transaction kết thúc” của mô hình imperative cho trường hợp này.
+With a suitable reactive transaction manager, a method returning a publisher can have its transaction managed over the reactive lifecycle. Do not apply the imperative rule "method returns means transaction ends" to this case.
 
-Một cấu trúc dùng `TransactionalOperator` có thể là:
+A structure using `TransactionalOperator` might look like:
 
 ```java
 return Mono.deferContextual(context -> {
@@ -276,7 +276,7 @@ return Mono.deferContextual(context -> {
 
     Mono<Customer> work = customers.findByIdAndTenantId(id, tenantId)
         .switchIfEmpty(Mono.error(
-            new IllegalArgumentException("Không tìm thấy khách hàng")
+            new IllegalArgumentException("Customer not found")
         ))
         .flatMap(customer -> {
             customer.setDisplayName(newName);
@@ -287,19 +287,19 @@ return Mono.deferContextual(context -> {
 });
 ```
 
-Ví dụ lược bỏ phần khai báo service và giả định `Customer` mutable, repository cùng operator dùng đúng store, tenant đã được kiểm tra ở biên phù hợp. Không phải mọi datastore hoặc deployment đều hỗ trợ cùng phạm vi transaction.
+This example omits service boilerplate and assumes mutable `Customer`, repository and operator targeting the right store, and tenant already verified at an appropriate boundary. Not every datastore or deployment supports identical transaction scopes.
 
-Nếu lấy `work` ra để gọi `subscribe()` riêng, phạm vi transaction ở pipeline khác không tự bao phủ nó. Nếu dùng manager imperative cho một đường truy cập reactive hoặc ngược lại, annotation cùng tên cũng không khắc phục được sự không tương thích.
+If `work` is pulled out and subscribed to separately with `subscribe()`, a transaction scope on another pipeline will not cover it automatically. If an imperative manager is used on a reactive path or vice versa, similarly named annotations will not resolve the incompatibility.
 
-Cancellation và lỗi cần được xét theo semantics của operator, manager và driver. Không dùng một `onNext` hay log “đã gọi save” làm bằng chứng chung rằng toàn bộ transaction đã commit.
+Cancellation and errors must be evaluated against the semantics of operators, manager, and driver. Do not use a single `onNext` or a "called save" log as general proof that the entire transaction committed.
 
-Khi retry, cần bảo đảm lần thử mới thực sự đọc lại và có phạm vi transaction phù hợp, thay vì tiếp tục một phạm vi đã lỗi hoặc tái dùng mutable state từ lần trước. Tác dụng phụ ngoài store vẫn cần chính sách idempotency riêng.
+When retrying, ensure the new attempt genuinely re-reads and gets an appropriate transaction scope, rather than continuing a failed scope or reusing mutable state from the prior attempt. Side effects outside the store still need their own idempotency policies.
 
-## 11. Auditing có thể mất actor dù query vẫn chạy
+## 11. Auditing can lose the actor even while the query still runs
 
-Nếu code reactive lấy actor từ một thread-local chỉ được đặt ở thread nhận request, auditing có thể không thấy actor khi thực thi trên thread khác. Query vẫn có thể chạy nên triệu chứng đôi khi chỉ là field audit thiếu hoặc sai.
+If reactive code reads the actor from a thread-local set only on the request-receiving thread, auditing may miss the actor when executing on another thread. The query can still run, so the symptom may simply be a missing or wrong audit field.
 
-Với module hỗ trợ auditing reactive, có thể cung cấp `ReactiveAuditorAware` theo nguồn ngữ cảnh phù hợp:
+For modules supporting reactive auditing, you can supply `ReactiveAuditorAware` from an appropriate context source:
 
 ```java
 @Bean
@@ -310,15 +310,15 @@ ReactiveAuditorAware<String> auditorAware() {
 }
 ```
 
-Ví dụ dùng `org.springframework.data.domain.ReactiveAuditorAware`, giả định field auditor là `String`. Module phải được bật auditing và đi qua đường lifecycle hỗ trợ; một bean riêng chưa đủ để mọi store tự dùng nó.
+This example uses `org.springframework.data.domain.ReactiveAuditorAware`, assuming the auditor field is `String`. Auditing must be enabled for the module and pass through a supported lifecycle path; a standalone bean does not cause every store to use it automatically.
 
-Ví dụ trả rỗng khi actor không có trong context. Nếu nghiệp vụ bắt buộc actor, cần đặt chính sách lỗi hoặc chủ thể kỹ thuật rõ ràng cho các tác vụ tương ứng. Không âm thầm gán một người dùng mặc định cho mọi request.
+The example returns empty when the actor is absent from context. If business rules require an actor, set an explicit error policy or technical principal for corresponding tasks. Never silently assign a default user to every request.
 
-Nếu ứng dụng dùng hệ thống bảo mật reactive, nguồn actor nên được tích hợp với ngữ cảnh bảo mật tương ứng. Dùng một key Context tùy chỉnh chỉ là ví dụ cơ chế, không tự xác nhận danh tính.
+If the application uses a reactive security system, the actor source should integrate with that security context. Using a custom `Context` key is merely an illustration of the mechanism, not identity verification itself.
 
-## 12. Nối repository imperative sang reactive cần giữ phạm vi đọc riêng
+## 12. Bridging imperative repositories to reactive requires keeping read scope isolated
 
-Một mẫu nguy hiểm là:
+A risky pattern:
 
 ```java
 public Flux<Customer> loadCustomers(String tenantId) {
@@ -328,9 +328,9 @@ public Flux<Customer> loadCustomers(String tenantId) {
 }
 ```
 
-Khi subscriber bắt đầu duyệt, stream đã bị đóng ở method trên. Đổi sang một supplier có thể giúp tạo nguồn cho từng subscription, nhưng vẫn chưa tự bảo đảm transaction imperative bao quanh toàn bộ việc duyệt.
+By the time a subscriber starts iterating, the stream was already closed by the method above. Switching to a supplier can create a fresh source per subscription, yet still does not automatically guarantee an imperative transaction wraps the entire iteration.
 
-Nếu cần tích hợp một thành phần blocking có sẵn, một hướng dễ kiểm soát là materialize một lô DTO có giới hạn trong service imperative, rồi đưa kết quả độc lập vào pipeline:
+When integrating an existing blocking component, a more controllable approach is to materialize a bounded DTO batch inside an imperative service and feed the independent result into the pipeline:
 
 ```java
 return Mono.fromCallable(() ->
@@ -340,60 +340,60 @@ return Mono.fromCallable(() ->
     .flatMapMany(Flux::fromIterable);
 ```
 
-`blockingReader` ở đây là bean có ranh giới transaction imperative phù hợp, tiêu thụ và đóng stream bên trong method, như ví dụ trước. Toàn bộ dữ liệu của lô phải độc lập với lazy resource khi trả về.
+Here `blockingReader` is a bean with an appropriate imperative transaction boundary, consuming and closing the stream inside the method, as in the earlier example. All batch data must be independent of lazy resources upon return.
 
-Scheduler này chuyển công việc blocking sang nơi phù hợp hơn để thực thi, không biến driver blocking thành non-blocking. Cần giới hạn kích thước lô và mức đồng thời theo pool/tài nguyên.
+This scheduler moves blocking work to a better-suited execution pool; it does not turn a blocking driver into a non-blocking one. Bound batch size and concurrency according to pool and resource limits.
 
-Tenant được truyền tường minh trong ví dụ. Nếu logic blocking còn cần actor hoặc ngữ cảnh khác, phải thiết kế việc chuyển thông tin đó có chủ đích; Reactor Context không tự trở thành mọi thread-local mà service imperative sử dụng.
+The tenant is passed explicitly in the example. If blocking logic also needs an actor or other context, design the transfer of that information intentionally; Reactor `Context` does not automatically populate every thread-local used by imperative services.
 
-## 13. Cache và nhiều subscription có thể làm ngữ cảnh sai mà không ném lỗi
+## 13. Caching and multiple subscriptions can corrupt context without throwing errors
 
-Một publisher cold thường thực hiện lại công việc cho mỗi subscription. Nếu nó đọc tenant qua `deferContextual`, các subscriber có thể cung cấp tenant riêng.
+A cold publisher typically re-executes its work for each subscription. If it reads the tenant via `deferContextual`, each subscriber can supply its own tenant.
 
-Nếu cache một publisher hoặc kết quả phụ thuộc tenant rồi tái sử dụng toàn cục, subscriber sau có thể nhận dữ liệu của subscriber trước. Đây có thể là lỗi cách ly dữ liệu dù pipeline không báo “mất context”.
+If a tenant-dependent publisher or result is cached and reused globally, a later subscriber can receive the earlier subscriber's data. This can be a data-isolation bug even though the pipeline reports no "lost context."
 
-Cần kiểm tra:
+Check:
 
-- Publisher được tạo cho mỗi request hay lưu trong một field dùng chung?
-- Có `cache`, replay hoặc chia sẻ nguồn không?
-- Cache key có bao phủ tenant, quyền và các tham số liên quan không?
-- Kết quả đang được tái sử dụng hay công việc thực sự được thực hiện lại?
+- Is the publisher created per request or stored in a shared field?
+- Is there `cache`, replay, or source sharing?
+- Does the cache key cover tenant, permissions, and relevant parameters?
+- Are results being reused or is the work genuinely re-executed?
 
-Tương tự, cache một `Stream` đã mở không tạo nguồn dữ liệu tái sử dụng an toàn. Cache giá trị đã materialize với phạm vi đúng và chia sẻ tài nguyên đang mở là hai thiết kế khác nhau.
+Similarly, caching an open `Stream` does not produce a safely reusable data source. Caching materialized values with the right scope and sharing open resources are two completely different designs.
 
-## 14. Cách truy vết vòng đời và phạm vi
+## 14. How to trace lifecycle and scope
 
-### Đối với stream imperative
+### For imperative streams
 
-Ghi nhận nơi mở stream, nơi thực hiện terminal operation, nơi đóng stream và transaction thực sự bao quanh từng mốc. Đối chiếu thread nếu có executor hoặc xử lý song song.
+Record where the stream opens, where the terminal operation runs, where the stream closes, and which transaction actually wraps each milestone. Cross-check threads if executors or parallel processing are involved.
 
-Nếu lỗi xuất hiện trong serializer, kiểm tra getter nào kích hoạt truy cập lazy. Nếu lỗi là cursor timeout, cần xem thời gian giữ nguồn, tốc độ tiêu thụ và cấu hình driver/store thay vì chỉ tìm câu lệnh `close()`.
+If an error happens in a serializer, check which getter triggers lazy access. If the error is a cursor timeout, inspect hold duration, consumption rate, and driver/store configuration rather than merely hunting for a `close()` call.
 
-### Đối với reactive
+### For reactive pipelines
 
-Đánh dấu assembly, subscription, nguồn đọc context, vị trí `contextWrite` và mọi subscription thủ công. Các hook như `doOnSubscribe`, `doOnError` hoặc `doFinally` có thể giúp quan sát đường chạy.
+Mark assembly, subscription, context read sites, `contextWrite` positions, and any manual subscriptions. Hooks such as `doOnSubscribe`, `doOnError`, or `doFinally` can help observe the execution path.
 
-`doFinally` cho biết một dạng kết thúc của chuỗi tại vị trí được gắn, không tự chứng minh commit thành công. Nếu cần đọc context trong instrumentation, đặt việc đọc ở nguồn có khả năng truy cập Context, chẳng hạn bên trong `deferContextual`.
+`doFinally` signals pipeline termination at the attached point, not a successful commit. If instrumentation needs to read context, place the read inside a `Context`-accessible source such as `deferContextual`.
 
-Không chỉ log tên thread rồi suy ra ngữ cảnh. Cùng thread chưa chắc cùng subscriber; khác thread chưa chắc mất Reactor Context. Nên ghi định danh tương quan và trạng thái ngữ cảnh tối thiểu, tránh đưa thông tin xác thực hoặc dữ liệu cá nhân đầy đủ vào log.
+Do not log only the thread name and infer context from it. Same thread does not guarantee same subscriber; different thread does not mean Reactor `Context` was lost. Log correlation identifiers and minimal context state, avoiding credentials or full personal data in logs.
 
-## 15. Kiểm thử đường thành công, lỗi và hủy
+## 15. Test success, error, and cancellation paths
 
-### 15.1. Stream cần được đóng ở mọi đường kết thúc
+### 15.1. Streams must close on every exit path
 
-Các tình huống hữu ích gồm:
+Useful scenarios include:
 
-- Duyệt hết dữ liệu.
-- Dừng sớm bằng thao tác như `findFirst()`.
-- Exception trong hàm xử lý phần tử.
-- Caller trả về trước khi công việc ở executor hoàn tất.
-- Cố tái dùng stream sau terminal operation.
+- Consuming all data.
+- Stopping early with an operation like `findFirst()`.
+- An exception inside an element-processing function.
+- Caller returning before executor work finishes.
+- Attempting to reuse a stream after a terminal operation.
 
-Có thể dùng nguồn test với callback đóng hoặc spy để xác nhận trách nhiệm close. Test bằng stream trong bộ nhớ chỉ chứng minh cấu trúc quản lý nguồn của fixture; cần integration test để kiểm tra transaction, cursor và lazy access của module thực tế.
+You can use a test source with a close callback or spy to verify close responsibility. Tests with in-memory streams prove only the fixture's resource-management structure; integration tests are needed to verify transactions, cursors, and lazy access of the real module.
 
-### 15.2. Reactive cần được subscribe trong test
+### 15.2. Reactive pipelines must be subscribed in tests
 
-Ví dụ dùng Reactor Test, giả định fixture có khách hàng `c-a` thuộc `tenant-a`:
+Example using Reactor Test, assuming a fixture with customer `c-a` belonging to `tenant-a`:
 
 ```java
 StepVerifier.create(
@@ -408,48 +408,48 @@ StepVerifier.create(
 StepVerifier.create(reader.loadView("c-a"))
     .expectErrorMatches(error ->
         error instanceof IllegalStateException
-            && error.getMessage().contains("Thiếu tenant")
+            && error.getMessage().contains("Missing tenant")
     )
     .verify();
 ```
 
-Ví dụ đầu cần fixture và repository/adapter tương ứng. Ví dụ sau kiểm tra chính sách thiếu ngữ cảnh của service, không tự chứng minh transaction của datastore.
+The first example needs matching fixtures and repository/adapter. The second verifies the service's missing-context policy, without by itself proving datastore transactions.
 
-Nên kiểm thử cùng một pipeline được subscribe với các tenant khác nhau khi thiết kế cho phép tái sử dụng. Chẳng hạn, khách hàng thuộc tenant A không được xuất hiện khi subscriber cung cấp tenant B. Test này giúp phát hiện việc chụp giá trị ở assembly time hoặc cache sai scope.
+Test subscribing the same pipeline with different tenants when the design permits reuse. For example, a customer belonging to tenant A must not appear when the subscriber supplies tenant B. This test catches assembly-time value capture or wrongly scoped caches.
 
-Với luồng giữ tài nguyên, bổ sung tình huống cancellation và lỗi giữa chừng, rồi xác nhận giải phóng theo cơ chế driver/transaction manager. Không dùng thời gian chờ tùy ý làm bằng chứng duy nhất rằng tác vụ đã kết thúc.
+For resource-holding flows, add cancellation and mid-stream error scenarios, and verify cleanup via the driver/transaction manager mechanism. Do not use arbitrary sleeps as sole proof that a task finished.
 
-## 16. Những cách sửa chỉ chuyển lỗi đi nơi khác
+## 16. Fixes that merely shift the error elsewhere
 
-| Cách sửa | Điều vẫn chưa được giải quyết |
+| Fix | What remains unsolved |
 | --- | --- |
-| Xóa `try-with-resources` để stream không đóng sớm | Ai đóng tài nguyên khi thành công, lỗi hoặc dừng sớm? |
-| Thêm `@Transactional` lên method trả stream | Transaction có còn mở lúc caller duyệt không? |
-| Thêm `.parallel()` hoặc executor | Tài nguyên và transaction có dùng được giữa thread không? |
-| Gọi `subscribe()` để “chắc chắn query chạy” | Caller có còn quan sát đúng lỗi, context và completion không? |
-| Đổi mọi thao tác sang `block()` | Có phá mô hình reactive, giới hạn thread và ranh giới transaction không? |
-| Bỏ `publishOn` vì thấy thread thay đổi | Nguồn ngữ cảnh thật sự là Reactor Context hay thread-local? |
-| Khi thiếu tenant thì dùng query không lọc | Cách ly dữ liệu đã bị phá vỡ |
-| Cache publisher để tránh chạy lại | Kết quả có phụ thuộc tenant, actor hoặc quyền không? |
+| Removing `try-with-resources` so the stream does not close early | Who closes the resource on success, error, or early stop? |
+| Adding `@Transactional` to a stream-returning method | Is the transaction still open when the caller iterates? |
+| Adding `.parallel()` or an executor | Can the resource and transaction be used across threads? |
+| Calling `subscribe()` to "make sure the query runs" | Does the caller still observe errors, context, and completion properly? |
+| Switching everything to `block()` | Does it break the reactive model, thread limits, and transaction boundaries? |
+| Removing `publishOn` because the thread changed | Is the real context source Reactor `Context` or a thread-local? |
+| Running an unfiltered query when tenant is missing | Data isolation has been broken |
+| Caching the publisher to avoid re-running | Do results depend on tenant, actor, or permissions? |
 
-Cách sửa phải làm rõ chủ sở hữu tài nguyên và subscription, không chỉ khiến một lần gọi hết ném exception.
+Fixes must clarify resource and subscription ownership, not merely stop one call from throwing an exception.
 
-## 17. Bài tập vận dụng
+## 17. Practice exercise
 
-Một service JPA trả `Stream<Customer>` từ bên trong khối `try`. Controller chuyển nó thành `Flux` và subscribe sau khi method kết thúc. Một service reactive khác lấy tenant từ thread-local, gọi `save().subscribe()` bên trong method có annotation transaction, rồi trả `Mono.empty()`.
+A JPA service returns `Stream<Customer>` from inside a `try` block. The controller turns it into a `Flux` and subscribes after the method ends. Another reactive service reads the tenant from a thread-local, calls `save().subscribe()` inside a transaction-annotated method, and returns `Mono.empty()`.
 
-Hãy phân tích:
+Analyze:
 
-1. Stream bị đóng tại mốc nào và transaction nào thực sự bao quanh việc duyệt?
-2. Vì sao chuyển stream sang `Flux` không tự sửa vòng đời tài nguyên?
-3. Công việc lưu reactive đã bị tách khỏi kết quả trả cho caller ở đâu?
-4. Cách đọc tenant tại subscription time và giữ chính sách khi thiếu tenant.
-5. Cách kiểm thử lỗi, cancellation, actor auditing và việc không trả dữ liệu chéo tenant.
+1. At which point is the stream closed and which transaction actually wraps iteration?
+2. Why does converting the stream to `Flux` not fix the resource lifecycle?
+3. Where was the reactive save work detached from the result returned to the caller?
+4. How to read the tenant at subscription time and preserve the missing-tenant policy.
+5. How to test errors, cancellation, actor auditing, and absence of cross-tenant data leaks.
 
-Một phương án tốt cần nêu rõ cả đường thành công lẫn đường thất bại. Chỉ thêm annotation hoặc đổi scheduler chưa đủ nếu phạm vi sở hữu vẫn không rõ.
+A solid solution must specify both success and failure paths. Simply adding annotations or changing schedulers is insufficient if ownership scope remains unclear.
 
-## 18. Điểm cần nhớ
+## 18. Key takeaways
 
-Stream Java có thể sống lâu hơn tài nguyên phía dưới, nên việc tiêu thụ và đóng phải nằm trong phạm vi truy cập store phù hợp. Reactive publisher cần được compose vào subscription mà caller quản lý, với ngữ cảnh được đọc tại thời điểm và vị trí đúng.
+Java `Stream`s can outlive underlying resources, so consumption and closing must reside within an appropriate store-access scope. Reactive publishers must be composed into the subscription managed by the caller, with context read at the right time and place.
 
-Reactor Context khác thread-local, transaction reactive khác transaction imperative và không phải mọi đổi thread đều làm mất ngữ cảnh. Chẩn đoán đúng cần nối vòng đời tài nguyên, pipeline và khả năng của module/datastore thực tế trước khi thay đổi cách xử lý.
+Reactor `Context` differs from thread-locals, reactive transactions differ from imperative transactions, and not every thread hop loses context. Accurate diagnosis connects resource lifecycles, pipelines, and actual module/datastore capabilities before changing implementation details.

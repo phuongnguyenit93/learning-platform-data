@@ -1,19 +1,19 @@
-# save, saveAll và ý nghĩa đối tượng trả về
+# save, saveAll, and the Meaning of the Returned Object
 
-Trong Spring Data Neo4j (SDN), `save` và `saveAll` là hai thao tác repository cơ bản để ghi entity vào Neo4j. `save` nhận một entity và trả về entity đã lưu; `saveAll` nhận một tập entity và trả về các entity tương ứng sau khi lưu. Giá trị trả về rất quan trọng vì SDN có thể tạo một instance mới, đặc biệt khi entity bất biến cần nhận ID được sinh tự động.
+In Spring Data Neo4j (SDN), `save` and `saveAll` are the two basic repository operations for writing entities into Neo4j. `save` takes one entity and returns the saved entity; `saveAll` takes a collection of entities and returns the corresponding entities after saving. The return value is crucial because SDN may create a new instance, especially when an immutable entity needs to receive an automatically generated ID.
 
-Vì vậy, hãy luôn giữ kết quả của `save` hoặc `saveAll`. Đừng giả định object đầu vào luôn được sửa tại chỗ, và cũng đừng hiểu `saveAll` là cam kết rằng toàn bộ dữ liệu được ghi bằng một câu Cypher duy nhất. Muốn kiểm soát tính nguyên tử, hãy xác định ranh giới transaction ở tầng service; muốn tối ưu lô lớn, hãy đo truy vấn thực tế và chọn cách ghi phù hợp.
+Therefore, always keep the result of `save` or `saveAll`. Do not assume the input object is always mutated in place, and do not interpret `saveAll` as a guarantee that all data is written in a single Cypher statement. To control atomicity, define transaction boundaries at the service layer; to optimize large batches, measure actual queries and choose an appropriate write strategy.
 
-## 1. Repository cung cấp save và saveAll
+## 1. Repositories Provide save and saveAll
 
-Repository imperative thường kế thừa `Neo4jRepository`:
+Imperative repositories typically extend `Neo4jRepository`:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-`Neo4jRepository<Movie, Long>` khai báo repository quản lý entity `Movie` với kiểu ID `Long`. Các phương thức ghi phổ biến được kế thừa từ Spring Data repository:
+`Neo4jRepository<Movie, Long>` declares a repository managing the `Movie` entity with ID type `Long`. Common write methods are inherited from Spring Data's repository interfaces:
 
 ```java
 <S extends T> S save(S entity);
@@ -21,18 +21,18 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 <S extends T> Iterable<S> saveAll(Iterable<S> entities);
 ```
 
-Với repository trên, `T` là `Movie`. `save` trả về một entity cùng kiểu cụ thể `S`; `saveAll` trả về `Iterable<S>`. Đây là các entity đã qua quá trình lưu và có thể là những instance khác với object đầu vào.
+With the repository above, `T` is `Movie`. `save` returns an entity of the same concrete type `S`; `saveAll` returns `Iterable<S>`. These are the entities after the save operation and may be different instances from the input objects.
 
-| Phương thức | Đầu vào | Kết quả | Trường hợp dùng |
+| Method | Input | Result | Use case |
 |---|---|---|---|
-| `save(entity)` | Một entity | Entity đã lưu | Tạo hoặc cập nhật một đối tượng miền |
-| `saveAll(entities)` | Một `Iterable` entity | `Iterable` các entity đã lưu | Ghi một nhóm entity cùng loại |
+| `save(entity)` | A single entity | The saved entity | Creating or updating a single domain object |
+| `saveAll(entities)` | An `Iterable` of entities | An `Iterable` of saved entities | Writing a group of entities of the same type |
 
-Hai phương thức này là API ghi theo entity. Chúng không thay thế câu truy vấn Cypher chuyên biệt khi cần cập nhật một vài property, tổng hợp dữ liệu hoặc ghi khối lượng lớn theo một cấu trúc riêng.
+These two methods are entity-based write APIs. They do not replace dedicated Cypher queries when you need to update a few properties, aggregate data, or write large volumes with a custom structure.
 
-## 2. save: giữ lại entity được trả về
+## 2. save: Keeping the Returned Entity
 
-Ví dụ entity dùng ID nội bộ Neo4j được sinh tự động:
+Example of an entity using an automatically generated Neo4j internal ID:
 
 ```java
 @Node("Movie")
@@ -58,7 +58,7 @@ public class Movie {
 }
 ```
 
-Ghi entity mới:
+Writing a new entity:
 
 ```java
 Movie input = new Movie("The Graph Journey");
@@ -69,31 +69,31 @@ Long movieId = saved.getId();
 System.out.println("Saved movie ID: " + movieId);
 ```
 
-`@Id` đánh dấu property định danh và `@GeneratedValue` yêu cầu SDN sinh giá trị ID theo cấu hình. `saved` là kết quả cần dùng cho các bước tiếp theo. Với entity mutable, SDN có thể gán ID vào instance đầu vào. Với entity immutable, SDN có thể trả về instance mới chứa ID; `input.getId()` khi đó vẫn có thể là `null`.
+`@Id` marks the identifier property and `@GeneratedValue` instructs SDN to generate an ID value as configured. `saved` is the result to use for subsequent steps. For mutable entities, SDN may assign the ID on the input instance. For immutable entities, SDN may return a new instance containing the ID; `input.getId()` may still be `null` in that case.
 
-Có thể dùng ID từ entity trả về để truy vấn lại:
+You can use the ID from the returned entity to query it back:
 
 ```java
 Movie loaded = movieRepository.findById(saved.getId())
         .orElseThrow(() -> new IllegalArgumentException("Movie not found"));
 ```
 
-Không viết theo kiểu bỏ kết quả:
+Do not write code that discards the result:
 
 ```java
 movieRepository.save(input);
-Long movieId = input.getId(); // Không an toàn với entity immutable
+Long movieId = input.getId(); // Unsafe with immutable entities
 ```
 
-Thói quen gán kết quả vào biến giúp code hoạt động đúng với cả entity mutable lẫn immutable, đồng thời làm rõ rằng ID và trạng thái mapping cần đọc từ đối tượng đã lưu.
+Making it a habit to assign the result to a variable ensures your code works properly with both mutable and immutable entities, and clarifies that the ID and mapping state must be read from the saved object.
 
-## 3. save có nghĩa là tạo mới hay cập nhật?
+## 3. Does save Mean Create or Update?
 
-Tên `save` bao hàm cả việc tạo entity mới và cập nhật entity đã tồn tại. SDN cần xác định trạng thái mới/cũ của entity trước khi chọn cách ghi.
+The name `save` encompasses both creating a new entity and updating an existing entity. SDN must determine the entity's new/existing state before choosing how to write it.
 
-Với ID được sinh và chưa có giá trị, entity thường được nhận diện là mới. Sau khi lưu, entity có ID và lần lưu tiếp theo có thể được xử lý như thao tác cập nhật. Nếu ứng dụng tự gán ID trước khi lưu, cần đặc biệt chú ý cách Spring Data nhận diện trạng thái mới.
+When an ID is generated and has no value yet, the entity is typically recognized as new. After saving, the entity has an ID, and subsequent saves can be handled as update operations. If the application assigns the ID itself before saving, pay special attention to how Spring Data detects newness.
 
-### Entity dùng ID được sinh
+### Entity Using a Generated ID
 
 ```java
 @Node("Movie")
@@ -107,9 +107,9 @@ public class Movie {
 }
 ```
 
-Khi `id` chưa có, SDN có thể xem entity là mới và tạo node. Khi entity đã có ID, thao tác `save` ghi trạng thái entity theo mapping của SDN.
+When `id` is absent, SDN can treat the entity as new and create a node. When the entity already has an ID, `save` writes the entity state according to SDN's mapping.
 
-### Entity dùng business ID do ứng dụng cấp
+### Entity Using an Application-Assigned Business ID
 
 ```java
 @Node("Movie")
@@ -125,11 +125,11 @@ public class Movie {
 }
 ```
 
-Nếu ID đã được gán trước khi gọi `save`, chỉ nhìn vào ID sẽ không đủ để phân biệt entity mới với entity đã tồn tại. Trường `@Version` nullable cho phép Spring Data nhận diện trạng thái mới thông qua version chưa được khởi tạo; SDN quản lý việc gán và tăng version. Không tự gán hoặc tăng `version` trong code nghiệp vụ.
+If the ID is already assigned before calling `save`, looking at the ID alone is not enough to distinguish a new entity from an existing one. A nullable `@Version` field lets Spring Data detect newness through an uninitialized version; SDN manages assigning and incrementing the version. Do not assign or increment `version` yourself in business code.
 
-Sau khi entity đã tồn tại, version được dùng cho optimistic locking. Nếu một transaction khác cập nhật entity trước, thao tác lưu dựa trên version cũ có thể thất bại thay vì âm thầm ghi đè dữ liệu mới.
+Once the entity already exists, the version is used for optimistic locking. If another transaction updates the entity first, a save based on an outdated version can fail rather than silently overwriting newer data.
 
-Nếu dùng business ID, nên tạo unique constraint tương ứng trong Neo4j:
+If you use a business ID, create a corresponding unique constraint in Neo4j:
 
 ```cypher
 CREATE CONSTRAINT movie_id IF NOT EXISTS
@@ -137,11 +137,11 @@ FOR (m:Movie)
 REQUIRE m.id IS UNIQUE;
 ```
 
-Unique constraint bảo vệ tính duy nhất ở tầng database. Nó không thay thế cơ chế nhận diện entity mới/cũ của SDN.
+A unique constraint enforces uniqueness at the database layer. It does not replace SDN's mechanism for detecting whether an entity is new or existing.
 
-## 4. Ý nghĩa đối tượng trả về với entity bất biến
+## 4. Meaning of the Returned Object with Immutable Entities
 
-Entity bất biến không cho phép thay đổi field sau khi khởi tạo. Khi SDN sinh ID, nó cần một cách tạo instance mới có ID vừa nhận. Một class có thể cung cấp wither:
+An immutable entity does not allow field mutation after construction. When SDN generates an ID, it needs a way to create a new instance with the newly assigned ID. A class can provide a wither:
 
 ```java
 @Node("Movie")
@@ -177,19 +177,19 @@ public class Movie {
 }
 ```
 
-`withId` trả về một instance mới, giữ nguyên `title` và nhận ID mới. `@PersistenceCreator` chỉ rõ constructor được dùng để khởi tạo entity từ dữ liệu đọc. Khi lưu:
+`withId` returns a new instance, preserving `title` and receiving the new ID. `@PersistenceCreator` explicitly specifies the constructor used to instantiate the entity from read data. When saving:
 
 ```java
 Movie input = new Movie("The Graph Journey");
 Movie saved = movieRepository.save(input);
 
 Long id = saved.getId();
-// input vẫn có thể giữ id == null
+// input may still hold id == null
 ```
 
-Nếu tiếp tục truyền `input` vào một thao tác khác, ứng dụng có thể làm mất ID vừa sinh hoặc khiến SDN xem object như một entity mới. Dùng `saved` hoặc ID lấy từ `saved`.
+If you continue passing `input` into another operation, the application could lose the newly generated ID or cause SDN to treat the object as a new entity. Use `saved` or the ID obtained from `saved`.
 
-Với Java record, nguyên tắc tương tự nhưng accessor là tên component:
+With a Java record, the principle is the same, except accessors use component names:
 
 ```java
 @Node("Movie")
@@ -208,11 +208,11 @@ Movie saved = movieRepository.save(new Movie(null, "The Graph Journey"));
 Long id = saved.id();
 ```
 
-Điểm cốt lõi của `save` không phải object đầu vào có bị sửa hay không; đó là repository trả về entity biểu diễn kết quả lưu. Luôn sử dụng giá trị trả về để code không phụ thuộc vào cách SDN tạo object.
+The key point of `save` is not whether the input object is modified; it is that the repository returns the entity representing the save result. Always use the returned value so your code does not depend on how SDN instantiates objects.
 
-## 5. saveAll: ghi một nhóm entity
+## 5. saveAll: Writing a Group of Entities
 
-Khi có nhiều phim cần lưu, dùng `saveAll`:
+When you have multiple movies to save, use `saveAll`:
 
 ```java
 List<Movie> input = List.of(
@@ -228,9 +228,9 @@ for (Movie movie : savedMovies) {
 }
 ```
 
-`saveAll` trả về `Iterable<Movie>`, vì vậy có thể duyệt kết quả để lấy ID, ghi log hoặc tạo DTO. Đừng giả định từng phần tử trả về luôn chính là cùng object tham chiếu trong danh sách `input`; quy tắc dùng entity trả về cũng áp dụng cho từng phần tử.
+`saveAll` returns `Iterable<Movie>`, so you can iterate over the result to get IDs, log them, or build DTOs. Do not assume each returned element is always the exact same object reference as in the `input` list; the rule of using the returned entity applies to every element as well.
 
-Nếu cần danh sách để xử lý tiếp, có thể chuyển kết quả thành `List`:
+If you need a list for further processing, you can convert the result into a `List`:
 
 ```java
 List<Movie> savedList = StreamSupport
@@ -238,17 +238,17 @@ List<Movie> savedList = StreamSupport
         .toList();
 ```
 
-Ví dụ dùng `StreamSupport` của Java và `toList()` của các phiên bản Java hỗ trợ phương thức này. Với phiên bản Java cũ hơn, có thể thu thập bằng `Collectors.toList()`.
+This example uses Java's `StreamSupport` and `toList()` from Java versions that support it. On older Java versions, you can collect using `Collectors.toList()`.
 
-### Kiểm tra đầu vào và kết quả
+### Checking Inputs and Results
 
-- `entities` phải là một `Iterable` hợp lệ; không truyền `null`.
-- Không đưa phần tử `null` vào iterable.
-- Iterable rỗng không có entity nào để lưu; ứng dụng có thể xử lý kết quả rỗng như một trường hợp hợp lệ.
-- Kết quả là `Iterable` entity đã lưu, không phải danh sách ID.
-- Nếu cần ID, hãy duyệt các entity trả về và đọc ID theo accessor hoặc getter tương ứng.
+- `entities` must be a valid `Iterable`; do not pass `null`.
+- Do not include `null` elements in the iterable.
+- An empty iterable has no entities to save; the application can handle an empty result as a valid case.
+- The result is an `Iterable` of saved entities, not a list of IDs.
+- If you need IDs, iterate over the returned entities and read the ID via the corresponding accessor or getter.
 
-Ví dụ tạo danh sách ID:
+Example of building a list of IDs:
 
 ```java
 Iterable<Movie> saved = movieRepository.saveAll(input);
@@ -258,22 +258,22 @@ List<Long> ids = StreamSupport.stream(saved.spliterator(), false)
         .toList();
 ```
 
-Nếu entity dùng UUID kiểu `String`, đổi kiểu danh sách thành `List<String>` và dùng `Movie::getId` tương ứng.
+If the entity uses a `String` UUID, change the list type to `List<String>` and use `Movie::getId` accordingly.
 
-## 6. saveAll không đồng nghĩa một câu lệnh bulk Cypher
+## 6. saveAll Does Not Mean a Single Bulk Cypher Statement
 
-`saveAll` là abstraction của Spring Data cho việc lưu nhiều entity. Tên phương thức không cam kết rằng SDN sẽ tạo một câu Cypher duy nhất, một round-trip mạng duy nhất hoặc một cơ chế bulk insert cụ thể. Cách triển khai và số câu lệnh phụ thuộc phiên bản SDN, cấu trúc entity, relationship cần ghi và driver.
+`saveAll` is a Spring Data abstraction for saving multiple entities. The method name does not promise that SDN will generate a single Cypher query, a single network round-trip, or a specific bulk insert mechanism. The implementation and statement count depend on the SDN version, entity structure, relationships to write, and driver.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Gọi `saveAll` | Gửi một nhóm entity qua API repository |
-| Bulk query | Một truy vấn Cypher xử lý nhiều hàng dữ liệu, thường dùng `UNWIND` |
-| Batch/chunk | Chia dữ liệu lớn thành nhiều nhóm có kích thước kiểm soát |
-| Transaction | Xác định phạm vi các thao tác cùng commit hoặc rollback |
+| Calling `saveAll` | Sending a group of entities through the repository API |
+| Bulk query | A single Cypher query processing many rows of data, typically using `UNWIND` |
+| Batch/chunk | Splitting large datasets into multiple controlled-size groups |
+| Transaction | Defining the scope of operations that commit or roll back together |
 
-Nếu dữ liệu có vài chục entity và cần mapping quan hệ theo mô hình miền, `saveAll` thường là API dễ dùng. Nếu cần ghi hàng trăm nghìn hoặc hàng triệu dòng, hãy đo thời gian, bộ nhớ, số round-trip và kích thước transaction trên dữ liệu đại diện. Có thể dùng `Neo4jClient` hoặc driver để thực thi Cypher dạng `UNWIND`:
+If the dataset has a few dozen entities and needs relationship mapping according to the domain model, `saveAll` is usually an easy API to use. If you need to write hundreds of thousands or millions of rows, measure execution time, memory, round-trips, and transaction size on representative data. You can use `Neo4jClient` or the driver to execute `UNWIND`-based Cypher:
 
 ```cypher
 UNWIND $rows AS row
@@ -282,13 +282,13 @@ SET m.title = row.title,
     m.releaseYear = row.releaseYear;
 ```
 
-Truy vấn này nhận danh sách map qua tham số `$rows`, rồi xử lý từng map trong một lần thực thi Cypher. `MERGE` được chọn theo business ID; cần unique constraint trên `Movie.id` để bảo vệ tính duy nhất. Cách ghi này phù hợp với dữ liệu phẳng và có thể kiểm soát trực tiếp, nhưng ứng dụng phải tự chịu trách nhiệm mapping, validation, quan hệ và semantics cập nhật.
+This query receives a list of maps via the `$rows` parameter and processes each map in a single Cypher execution. `MERGE` is chosen by business ID; a unique constraint on `Movie.id` is needed to protect uniqueness. This write style works well for flat data and offers direct control, but the application becomes responsible for mapping, validation, relationships, and update semantics itself.
 
-Không nên thay repository bằng bulk Cypher chỉ vì muốn giảm số lời gọi. Hãy chọn theo nhu cầu: mapping entity và relationship phong phú, hay kiểm soát trực tiếp một phép ghi tập trung.
+Do not replace repositories with bulk Cypher merely to reduce method call count. Choose based on your needs: rich entity and relationship mapping, or direct control over a focused write operation.
 
-## 7. Transaction khi dùng save và saveAll
+## 7. Transactions When Using save and saveAll
 
-Các thao tác CRUD của Spring Data Neo4j được thực thi trong transaction do transaction manager quản lý. Khi một nghiệp vụ gồm nhiều thao tác repository và cần tất cả cùng thành công hoặc cùng thất bại, đặt `@Transactional` ở service để tạo ranh giới nghiệp vụ rõ ràng.
+Spring Data Neo4j CRUD operations run inside transactions managed by the transaction manager. When a business use case consists of multiple repository operations that must all succeed or all fail together, place `@Transactional` on the service to establish a clear business boundary.
 
 ```java
 @Service
@@ -312,22 +312,22 @@ public class CatalogService {
                 .stream(saved.spliterator(), false)
                 .toList();
 
-        // Các thao tác repository tiếp theo trong service
-        // có thể tham gia cùng transaction.
+        // Subsequent repository operations in the service
+        // can participate in the same transaction.
         return result;
     }
 }
 ```
 
-Ví dụ cho thấy ranh giới transaction ở service. Nếu trong cùng phương thức có thêm thao tác lưu diễn viên, các thao tác repository dùng cùng transaction manager có thể tham gia cùng transaction đó. Khi một lỗi làm transaction rollback, thay đổi trong transaction cũng bị rollback.
+This example shows the transaction boundary at the service layer. If the same method also saves actors, repository operations using the same transaction manager can participate in that same transaction. When an error causes the transaction to roll back, changes within the transaction are also rolled back.
 
-Một lời gọi `saveAll` có thể tự chạy theo transaction cấu hình cho phương thức repository. Tuy nhiên, nếu nghiệp vụ gồm nhiều lời gọi repository hoặc cập nhật thêm dữ liệu khác, không nên để mỗi thao tác có ranh giới commit độc lập. Hãy đặt `@Transactional` ở service để thể hiện rõ toàn bộ đơn vị công việc.
+A single `saveAll` call can run under the transaction configured for the repository method. However, if a business operation involves multiple repository calls or updates other data as well, do not let each operation have an independent commit boundary. Place `@Transactional` on the service to clearly define the entire unit of work.
 
-ID đã được gán trong object trước khi transaction commit không chứng minh dữ liệu đã bền vững. Nếu commit thất bại, caller không nên trả response thành công chỉ vì đã đọc được ID từ object trong bộ nhớ.
+An ID assigned on an object before the transaction commits does not prove the data is durable. If the commit fails, the caller must not return a success response just because it read an ID from an in-memory object.
 
-### Lô lớn và thời gian transaction
+### Large Batches and Transaction Duration
 
-Một transaction quá lớn có thể giữ tài nguyên lâu, tăng lượng dữ liệu phải rollback và ảnh hưởng các thao tác đồng thời. Với nhập dữ liệu lớn, cân nhắc chia thành chunk:
+An overly large transaction can hold resources for too long, increase the volume of data to roll back, and affect concurrent operations. For large imports, consider splitting into chunks:
 
 ```java
 for (List<Movie> chunk : partition(movies, 500)) {
@@ -335,13 +335,13 @@ for (List<Movie> chunk : partition(movies, 500)) {
 }
 ```
 
-`partition` là hàm minh họa chia danh sách thành các nhóm có tối đa 500 phần tử; cần triển khai theo thư viện hoặc tiện ích của ứng dụng. Mỗi lời gọi `importMovieChunk` có thể là một transaction riêng nếu được đặt `@Transactional` ở service proxy. Chọn kích thước chunk dựa trên benchmark và giới hạn tài nguyên, không mặc định 500 là tối ưu cho mọi hệ thống.
+`partition` is an illustrative helper that splits a list into groups of at most 500 elements; implement it using a library or an application utility. Each call to `importMovieChunk` can run as a separate transaction if `@Transactional` is placed on the service proxy. Choose chunk size based on benchmarks and resource limits rather than assuming 500 is optimal for every system.
 
-## 8. saveAll và relationship trong entity graph
+## 8. saveAll and Relationships in the Entity Graph
 
-SDN ánh xạ không chỉ property của node mà còn relationship được khai báo trong entity. Khi lưu entity có trường `@Relationship`, SDN xử lý phần đồ thị thuộc mapping của entity đó theo trạng thái object.
+SDN maps not only node properties but also relationships declared on the entity. When saving an entity with `@Relationship` fields, SDN processes the portion of the graph belonging to that entity's mapping according to the object's state.
 
-Ví dụ `Movie` có danh sách diễn viên:
+Example of a `Movie` with a collection of actors:
 
 ```java
 @Node("Movie")
@@ -358,13 +358,13 @@ public class Movie {
 }
 ```
 
-Khi lưu nhiều phim bằng `saveAll`, SDN cần xử lý các node và relationship được mô hình hóa trong từng entity. Điều đó không có nghĩa mọi node có thể đi tới trong toàn graph đều tự động được tải hoặc ghi. Kết quả phụ thuộc vào entity mapping và dữ liệu có trong object.
+When saving multiple movies with `saveAll`, SDN must process the nodes and relationships modeled in each entity. That does not mean every reachable node across the entire graph is automatically loaded or written. The outcome depends on the entity mapping and the data present in the objects.
 
-Đặc biệt, tránh lấy một projection hoặc entity chỉ được tải một phần, rồi dùng `save`/`saveAll` như thể nó là toàn bộ aggregate. Các relationship không có trong object có thể dẫn đến kết quả đồng bộ không như mong muốn. Dùng projection cho truy vấn chỉ đọc; khi cập nhật aggregate, tải đủ phần dữ liệu mà thao tác cần quản lý.
+In particular, avoid fetching a projection or a partially loaded entity and then calling `save`/`saveAll` as if it were the complete aggregate. Missing relationships in the object can lead to unintended synchronization results. Use projections for read-only queries; when updating an aggregate, load the full portion of data the write operation needs to manage.
 
-## 9. save và saveAll trong reactive SDN
+## 9. save and saveAll in Reactive SDN
 
-Reactive repository có chữ ký trả về publisher thay vì kết quả đồng bộ. Thường gặp:
+Reactive repositories have signatures returning publishers instead of synchronous results. Common ones are:
 
 ```java
 Mono<Movie> save(Movie entity);
@@ -372,7 +372,7 @@ Mono<Movie> save(Movie entity);
 <S extends Movie> Flux<S> saveAll(Iterable<S> entities);
 ```
 
-Ví dụ đọc ID từ entity sau khi lưu:
+Example of reading the ID from an entity after saving:
 
 ```java
 public Mono<Long> createMovie(String title) {
@@ -381,7 +381,7 @@ public Mono<Long> createMovie(String title) {
 }
 ```
 
-Với nhiều entity:
+For multiple entities:
 
 ```java
 public Flux<Long> createMovies(List<Movie> movies) {
@@ -390,45 +390,45 @@ public Flux<Long> createMovies(List<Movie> movies) {
 }
 ```
 
-Publisher chỉ thực thi khi có subscriber. Hãy nối xử lý ID bằng `map`, `flatMap` hoặc toán tử reactive phù hợp. Không gọi `.block()` hay tự `subscribe()` trong service reactive thông thường chỉ để lấy ID; điều đó làm đứt chuỗi non-blocking và có thể gây lỗi trên event loop.
+Publishers only execute when subscribed to. Chain ID handling using `map`, `flatMap`, or another suitable reactive operator. Do not call `.block()` or manually `subscribe()` inside a standard reactive service just to extract an ID; doing so breaks the non-blocking chain and can cause errors on the event loop.
 
-Reactive transaction sử dụng `ReactiveNeo4jTransactionManager` và transaction context của Reactor. Không trộn imperative repository với reactive flow nếu chưa thiết kế rõ cách chuyển đổi và ranh giới transaction.
+Reactive transactions use `ReactiveNeo4jTransactionManager` and Reactor's transaction context. Do not mix imperative repositories with reactive flows without clearly designing conversion and transaction boundaries.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Gọi `save` nhưng bỏ qua giá trị trả về | Mất ID hoặc state mới của entity immutable | Gán và dùng entity trả về |
-| Dùng object đầu vào để lấy ID | Có thể đọc `null` với entity bất biến | Đọc ID trên kết quả `save` |
-| Nghĩ `save` chỉ tạo mới | Không hiểu đúng thao tác lưu entity hiện hữu | Nắm cơ chế xác định newness và `@Version` |
-| Gán business ID nhưng không thiết kế newness | Entity mới có thể bị xử lý như entity đã tồn tại | Dùng `@Version` nullable và unique constraint phù hợp |
-| Cho rằng `saveAll` trả về danh sách ID | Sai kiểu kết quả và bỏ qua entity đã lưu | Duyệt `Iterable` rồi lấy ID từ từng entity |
-| Cho rằng `saveAll` luôn là một bulk query | Kỳ vọng hiệu năng không có trong hợp đồng API | Đo thực tế; dùng `UNWIND` khi cần bulk Cypher có kiểm soát |
-| Lưu aggregate chỉ được tải một phần | Có thể làm sai property hoặc relationship | Dùng projection cho đọc và tải đủ aggregate khi ghi |
-| Chia một nghiệp vụ thành nhiều transaction độc lập | Một phần nghiệp vụ có thể commit khi phần khác thất bại | Đặt `@Transactional` ở service |
-| Gọi `.block()` trong reactive service | Chặn luồng xử lý | Dùng pipeline `Mono`/`Flux` |
+| Calling `save` and ignoring the return value | Losing the ID or updated state of immutable entities | Assign and use the returned entity |
+| Using the input object to read the ID | May read `null` with immutable entities | Read the ID from the `save` result |
+| Assuming `save` only creates new records | Misunderstanding saves of existing entities | Understand newness detection and `@Version` |
+| Assigning a business ID without designing newness | New entities may be treated as existing ones | Use nullable `@Version` and an appropriate unique constraint |
+| Assuming `saveAll` returns a list of IDs | Wrong result type and ignoring saved entities | Iterate over the `Iterable` and extract the ID from each entity |
+| Assuming `saveAll` is always a single bulk query | Performance expectations not guaranteed by the API contract | Measure in practice; use `UNWIND` when controlled bulk Cypher is needed |
+| Saving a partially loaded aggregate | Can corrupt properties or relationships | Use projections for reads and load the full aggregate for writes |
+| Splitting one business operation into independent transactions | One part may commit while another fails | Place `@Transactional` at the service layer |
+| Calling `.block()` in a reactive service | Blocks execution threads | Use a `Mono`/`Flux` pipeline |
 
-## 11. Checklist trước khi dùng save hoặc saveAll
+## 11. Checklist Before Using save or saveAll
 
-1. Repository đã khai báo đúng entity type và ID type chưa?
-2. Entity dùng ID được sinh hay business ID do ứng dụng cấp?
-3. Nếu entity bất biến, đã có wither phù hợp và code có giữ kết quả `save` chưa?
-4. Nếu dùng business ID, SDN có đủ thông tin để nhận diện entity mới/cũ, chẳng hạn `@Version` nullable, chưa?
-5. `saveAll` có nhận iterable không chứa `null` và kết quả đã được xử lý đúng chưa?
-6. Nghiệp vụ có cần nhiều thao tác cùng commit hoặc rollback không? Nếu có, transaction đã đặt ở service chưa?
-7. Entity graph có chứa đầy đủ các property và relationship mà thao tác ghi cần quản lý không?
-8. Với lô lớn, đã đo số truy vấn, thời gian, bộ nhớ và kích thước transaction chưa?
-9. Nếu dùng reactive repository, xử lý kết quả có giữ nguyên pipeline non-blocking không?
+1. Does the repository declare the correct entity type and ID type?
+2. Does the entity use a generated ID or an application-assigned business ID?
+3. If the entity is immutable, is there an appropriate wither and does the code retain the `save` result?
+4. If using a business ID, does SDN have enough information to distinguish new vs. existing entities, such as a nullable `@Version`?
+5. Does `saveAll` receive an iterable free of `null` elements, and is the result handled properly?
+6. Does the business operation require multiple actions to commit or roll back together? If so, is the transaction placed on the service?
+7. Does the entity graph contain all properties and relationships the write operation needs to manage?
+8. For large batches, have you measured query count, execution time, memory, and transaction size?
+9. If using a reactive repository, does result handling preserve the non-blocking pipeline?
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. `save` trả về entity hay ID? Vì sao nên giữ đối tượng trả về?
-2. Khác biệt trong việc nhận ID giữa entity mutable và immutable là gì?
-3. Vì sao `@Version` hữu ích khi entity dùng business ID được gán trước?
-4. `saveAll` nhận kiểu đầu vào và trả về kiểu kết quả nào?
-5. Có thể suy ra `saveAll` luôn thực thi một câu Cypher duy nhất không? Vì sao?
-6. Khi nào cần đặt `@Transactional` ở service thay vì chỉ dựa vào transaction của repository?
-7. Vì sao không nên lưu một entity được tạo từ projection chỉ đọc một phần?
-8. Cách lấy ID từ kết quả `saveAll` trong reactive repository khác gì so với repository imperative?
+1. Does `save` return the entity or the ID? Why should you keep the returned object?
+2. What is the difference in obtaining the ID between mutable and immutable entities?
+3. Why is `@Version` useful when an entity uses a pre-assigned business ID?
+4. What input type does `saveAll` accept and what result type does it return?
+5. Can you assume `saveAll` always executes a single Cypher query? Why or why not?
+6. When should you place `@Transactional` on the service instead of relying solely on the repository transaction?
+7. Why should you avoid saving an entity constructed from a partial read-only projection?
+8. How does extracting IDs from a `saveAll` result in a reactive repository differ from an imperative repository?
 
-Khi hiểu đúng `save`, `saveAll` và ý nghĩa của entity trả về, người học có thể ghi một hoặc nhiều node qua repository, nhận đúng ID được sinh, kiểm soát transaction và chọn cách ghi phù hợp với kích thước dữ liệu trong ứng dụng Spring Data Neo4j.
+Once you properly understand `save`, `saveAll`, and the meaning of the returned entity, you can write one or multiple nodes through repositories, reliably retrieve generated IDs, control transactions, and select write approaches suited to data scale in Spring Data Neo4j applications.

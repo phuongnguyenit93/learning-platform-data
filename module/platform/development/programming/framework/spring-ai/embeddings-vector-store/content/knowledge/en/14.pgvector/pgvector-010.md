@@ -1,29 +1,29 @@
-# Quản lý thay đổi schema và tách bước chuyển đổi khỏi khởi động ứng dụng
+# Managing Schema Changes and Separating Migrations from Application Startup
 
-PGvector lưu embedding trong PostgreSQL, vì vậy ứng dụng Spring AI phụ thuộc vào schema, extension, kiểu cột vector và index đã được tạo đúng cách. Trong môi trường phát triển, có thể để `PgVectorStore` tự khởi tạo schema khi ứng dụng chạy. Với môi trường dùng chung hoặc production, thay đổi cấu trúc database nên được quản lý như một quy trình migration có phiên bản, được review và triển khai có kiểm soát.
+PGvector stores embeddings in PostgreSQL, so the Spring AI application depends on the schema, extensions, vector column type, and indexes being properly created. In development environments, `PgVectorStore` can automatically initialize the schema when the application starts. In shared or production environments, database structural changes should be managed as a versioned migration workflow that is reviewed and deployed in a controlled manner.
 
-Spring AI yêu cầu bật rõ ràng tính năng khởi tạo schema của PGvector; mặc định `initialize-schema` là `false`. Điều này cho phép nhóm phát triển quản lý DDL bằng Flyway, Liquibase hoặc công cụ migration của tổ chức, rồi để ứng dụng chỉ kết nối và sử dụng bảng đã có. Tách migration khỏi startup giúp quyền DDL không cần nằm trong tài khoản runtime và tránh nhiều instance cùng cố thay đổi schema khi khởi động.
+Spring AI requires explicitly enabling PGvector schema initialization; `initialize-schema` defaults to `false`. This lets development teams manage DDL using Flyway, Liquibase, or their organization's migration tooling, and have the application simply connect to and use the pre-existing table. Separating migrations from startup keeps DDL privileges out of the runtime account and prevents multiple instances from concurrently attempting schema changes on startup.
 
-## 1. Những thành phần schema PGvector cần quản lý
+## 1. PGvector schema components to manage
 
-Một cấu hình PGvector tiêu chuẩn của Spring AI cần PostgreSQL có các extension:
+A standard Spring AI PGvector setup requires PostgreSQL to have these extensions:
 
-- `vector`: cung cấp kiểu dữ liệu vector và các phép toán khoảng cách.
-- `hstore`: extension được Spring AI PGvector yêu cầu trong cấu hình schema tiêu chuẩn.
-- `uuid-ossp`: cung cấp hàm tạo UUID mặc định cho khóa document trong schema mẫu.
+- `vector`: provides the vector data type and distance operations.
+- `hstore`: extension required by Spring AI PGvector in standard schema setups.
+- `uuid-ossp`: provides the default UUID generation function for document keys in the sample schema.
 
-Bảng vector mặc định thường có các cột:
+The default vector table typically contains these columns:
 
-| Cột | Kiểu | Vai trò |
+| Column | Type | Role |
 |---|---|---|
-| `id` | `uuid` | Định danh document, khóa chính |
-| `content` | `text` | Nội dung của `Document` |
-| `metadata` | `json` | Metadata dùng cho filter và truy vết |
-| `embedding` | `vector(n)` | Vector embedding với số chiều `n` |
+| `id` | `uuid` | Document identifier, primary key |
+| `content` | `text` | `Document` content |
+| `metadata` | `json` | Metadata used for filtering and traceability |
+| `embedding` | `vector(n)` | Embedding vector with dimensionality `n` |
 
-Ngoài bảng, cần quản lý index cho truy vấn láng giềng gần nhất. HNSW và IVFFlat là hai lựa chọn thường dùng; lựa chọn index phụ thuộc quy mô dữ liệu, yêu cầu độ trễ, recall và tài nguyên database.
+Beyond the table, manage indexes for nearest-neighbor queries. HNSW and IVFFlat are two common options; index selection depends on data scale, latency targets, recall requirements, and database resources.
 
-Ví dụ schema mẫu dùng 1.536 chiều và cosine distance:
+Sample schema using 1,536 dimensions and cosine distance:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -44,31 +44,31 @@ CREATE INDEX vector_store_embedding_hnsw_idx
     USING hnsw (embedding vector_cosine_ops);
 ```
 
-`1536` phải khớp với số chiều embedding model đang dùng. Ví dụ này là DDL minh họa cho một bảng mới; nếu database đã có bảng do Spring AI tạo, cần kiểm tra schema thực tế và đưa database vào quy trình migration bằng baseline hoặc migration chuyển đổi phù hợp, không chạy lại DDL khởi tạo một cách mù quáng.
+`1536` must match the active embedding model's dimensionality. This DDL illustrates a brand-new table; if the database already contains a table created by Spring AI, inspect the live schema and bring the database under migration management via a baseline or appropriate transition migration rather than blindly re-running initialization DDL.
 
-## 2. Vì sao nên tách schema migration khỏi ứng dụng runtime?
+## 2. Why separate schema migrations from the runtime application?
 
-Trong Spring AI, `initialize-schema` cho phép `PgVectorStore` tạo extension, bảng và index cần thiết. Đây là cách tiện lợi cho local development hoặc một môi trường thử nghiệm dùng riêng. Trong production, để mọi instance ứng dụng tự khởi tạo schema có thể gây ra một số vấn đề:
+In Spring AI, `initialize-schema` lets `PgVectorStore` create required extensions, tables, and indexes. This is convenient for local development or an isolated sandbox. In production, letting every application instance initialize schemas can cause several problems:
 
-- Tài khoản ứng dụng phải có quyền DDL hoặc quyền cài extension, vượt quá quyền cần thiết để đọc/ghi document.
-- Nhiều instance có thể cùng khởi động và cùng kiểm tra hoặc thực hiện thay đổi cấu trúc database.
-- Việc thay đổi bảng hoặc index gắn với vòng đời deploy ứng dụng, khó review, phê duyệt và rollback độc lập.
-- Một thay đổi dimensions hoặc index có thể tốn thời gian, khóa tài nguyên hoặc cần backfill dữ liệu; không phù hợp để chạy bất ngờ trong startup.
-- Nếu schema chưa sẵn sàng, các instance có thể khởi động không đồng nhất hoặc thất bại theo thời điểm.
+- The application account must hold DDL or extension-installation privileges, exceeding what is needed to read/write documents.
+- Multiple instances may start concurrently and race to inspect or modify database structures.
+- Table or index changes become coupled to the application deployment lifecycle, making independent review, approval, and rollback difficult.
+- Dimension or index changes can take significant time, lock resources, or require data backfills—unsuitable to run unexpectedly during startup.
+- If the schema is not ready yet, instances may start inconsistently or fail depending on timing.
 
-Tách migration thành một bước triển khai riêng cho phép phân chia trách nhiệm:
+Separating migrations into a dedicated deployment step establishes clear boundaries of responsibility:
 
-| Thành phần | Trách nhiệm | Quyền database điển hình |
+| Component | Responsibility | Typical database privileges |
 |---|---|---|
-| DBA hoặc migration job | Cài extension, tạo schema/table/index và nâng cấp cấu trúc | Quyền DDL cần thiết; quyền cài extension nếu được phép |
-| Ứng dụng Spring AI | Thêm, tìm kiếm và xóa document theo nghiệp vụ | Quyền DML trên bảng vector; không cần quyền tạo extension/schema |
-| Pipeline kiểm thử | Kiểm tra migration trên database thử nghiệm | Quyền tương đương migration job trên môi trường test |
+| DBA or migration job | Install extensions, create schemas/tables/indexes, and apply structural upgrades | Required DDL privileges; extension-installation privilege if permitted |
+| Spring AI application | Add, search, and delete documents per business logic | DML privileges on the vector table; no extension/schema creation privileges |
+| Testing pipeline | Validate migrations against test databases | Equivalent to migration job privileges in test environments |
 
-Migration phải hoàn tất trước khi phiên bản ứng dụng cần schema mới nhận traffic. Nếu dùng nhiều instance, migration nên được điều phối một lần ở pipeline hoặc một migration job riêng, không chạy cạnh tranh trong từng instance.
+Migrations must complete before the application version needing the new schema receives traffic. When running multiple instances, coordinate migrations once in the pipeline or a dedicated migration job rather than racing inside every instance.
 
-## 3. Tắt schema initialization trong Spring AI
+## 3. Disabling schema initialization in Spring AI
 
-Với Spring Boot auto-configuration, đặt rõ `initialize-schema: false` trong `application.yml`:
+With Spring Boot auto-configuration, explicitly set `initialize-schema: false` in `application.yml`:
 
 ```yaml
 spring:
@@ -89,17 +89,17 @@ spring:
         schema-validation: true
 ```
 
-Các thuộc tính quan trọng:
+Key properties:
 
-- `schema-name` và `table-name` phải trỏ đúng schema/table do migration quản lý.
-- `dimensions` phải tương thích với embedding model và kiểu vector trong bảng.
-- `distance-type` phải phù hợp với phép toán/index đã tạo, ví dụ cosine distance với `vector_cosine_ops`.
-- `index-type` phải khớp chiến lược index mà ứng dụng mong đợi.
-- `initialize-schema: false` ngăn PgVectorStore tự thực hiện khởi tạo schema khi startup.
-- `remove-existing-vector-store-table: false` giữ an toàn cho bảng hiện có; không bật thuộc tính xóa bảng trong cấu hình production.
-- `schema-validation: true` yêu cầu Spring AI xác thực tên schema/table và sự tồn tại của các đối tượng được cấu hình.
+- `schema-name` and `table-name` must point to the migration-managed schema/table.
+- `dimensions` must be compatible with the embedding model and the table's vector type.
+- `distance-type` must match the created index/operator class, e.g., cosine distance with `vector_cosine_ops`.
+- `index-type` must match the index strategy expected by the application.
+- `initialize-schema: false` prevents PgVectorStore from attempting schema initialization on startup.
+- `remove-existing-vector-store-table: false` keeps existing tables safe; never enable table deletion in production configs.
+- `schema-validation: true` instructs Spring AI to validate configured schema/table names and verify that those objects exist.
 
-Trong cấu hình Java thủ công, cũng cần giữ `initializeSchema(false)`:
+In manual Java configuration, likewise keep `initializeSchema(false)`:
 
 ```java
 @Bean
@@ -117,15 +117,15 @@ VectorStore vectorStore(
 }
 ```
 
-Tên enum và builder API cần khớp phiên bản Spring AI đang sử dụng. Nếu dùng auto-configuration, không cần khai báo bean này lần nữa.
+Enum names and builder APIs must match your Spring AI version. When using auto-configuration, do not define this bean a second time.
 
-`initialize-schema` mặc định là `false` trong các dòng Spring AI hiện hành. Dù vậy, nên khai báo tường minh trong cấu hình production để người vận hành dễ nhận ra ứng dụng không sở hữu bước DDL.
+`initialize-schema` defaults to `false` in current Spring AI lines. Even so, declare it explicitly in production configs so operators immediately see the application does not own DDL steps.
 
-## 4. Quản lý migration bằng Flyway
+## 4. Managing migrations with Flyway
 
-Flyway lưu lịch sử các migration đã áp dụng trong bảng `flyway_schema_history`. Mỗi migration versioned có tên phiên bản và mô tả, ví dụ `V1__create_pgvector_schema.sql`. Flyway chỉ áp dụng migration chưa được ghi nhận trong lịch sử, theo thứ tự phiên bản.
+Flyway tracks applied migrations in the `flyway_schema_history` table. Each versioned migration has a version number and description, such as `V1__create_pgvector_schema.sql`. Flyway executes only migrations not yet recorded in history, in version order.
 
-Một cấu trúc thư mục thường dùng:
+A common directory layout:
 
 ```text
 src/main/resources/
@@ -136,9 +136,9 @@ src/main/resources/
         └── V3__create_vector_store_hnsw_index.sql
 ```
 
-Tách migration theo trách nhiệm giúp xác định rõ bước nào cần quyền cài extension, bước nào tạo bảng và bước nào tạo index. Trong tổ chức có DBA quản lý extension, migration cài extension có thể được thực hiện trước bởi tài khoản được cấp quyền; các migration tạo schema/table vẫn được quản lý theo quy trình release.
+Splitting migrations by responsibility clarifies which step requires extension privileges, which creates tables, and which builds indexes. In organizations where DBAs manage extensions, the extension migration can run beforehand via a privileged account, while schema/table migrations follow the standard release workflow.
 
-Ví dụ migration `V1__install_pgvector_extensions.sql`:
+Example `V1__install_pgvector_extensions.sql` migration:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -146,7 +146,7 @@ CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 ```
 
-Ví dụ migration `V2__create_vector_store_table.sql`:
+Example `V2__create_vector_store_table.sql` migration:
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS ai;
@@ -159,7 +159,7 @@ CREATE TABLE ai.vector_store (
 );
 ```
 
-Ví dụ migration `V3__create_vector_store_hnsw_index.sql`:
+Example `V3__create_vector_store_hnsw_index.sql` migration:
 
 ```sql
 CREATE INDEX vector_store_embedding_hnsw_idx
@@ -167,11 +167,11 @@ CREATE INDEX vector_store_embedding_hnsw_idx
     USING hnsw (embedding vector_cosine_ops);
 ```
 
-Tên và cấu trúc bảng phải tương thích với các property của `PgVectorStore`. Nếu dùng schema khác `public`, cần bảo đảm migration tạo bảng trong schema đó và ứng dụng cấu hình cùng tên.
+Table names and structures must align with `PgVectorStore` properties. When using a schema other than `public`, ensure migrations create the table in that schema and the application configures the exact same name.
 
-### Dependency Flyway
+### Flyway dependencies
 
-Nếu pipeline chạy Flyway qua Maven hoặc Spring Boot, dependency cần tương thích với phiên bản Spring Boot và Flyway được dự án quản lý. Với Flyway 10 trở lên, PostgreSQL database support được tách thành module riêng:
+If the pipeline runs Flyway via Maven or Spring Boot, dependencies must align with the project's managed Spring Boot and Flyway versions. From Flyway 10 onward, PostgreSQL database support lives in a dedicated module:
 
 ```xml
 <dependencies>
@@ -186,30 +186,30 @@ Nếu pipeline chạy Flyway qua Maven hoặc Spring Boot, dependency cần tư�
 </dependencies>
 ```
 
-Nếu chỉ chạy migration bằng Flyway CLI hoặc một job độc lập, ứng dụng runtime không nhất thiết phải đóng gói Flyway dependency. Hãy để pipeline migration và ứng dụng dùng cùng bộ migration artifact hoặc cùng thư mục migration đã được version control.
+If migrations run solely via the Flyway CLI or a standalone job, the runtime application does not necessarily need to bundle Flyway dependencies. Ensure the migration pipeline and application reference the same version-controlled migration artifacts or directory.
 
-## 5. Chạy migration thành bước riêng trong pipeline triển khai
+## 5. Running migrations as a separate step in the deployment pipeline
 
-Có thể tổ chức pipeline theo thứ tự:
+You can structure the pipeline in sequence:
 
 ```mermaid
 flowchart TD
-    A["Build artifact ứng dụng"] --> B["Kiểm tra migration trên database test"]
-    B --> C["Review và phê duyệt thay đổi schema"]
-    C --> D["Migration job chạy Flyway migrate"]
-    D --> E["Kiểm tra schema, table và index"]
-    E --> F["Deploy ứng dụng với initialize-schema=false"]
-    F --> G["Health check và smoke test truy xuất"]
+    A["Build application artifact"] --> B["Test migration on test database"]
+    B --> C["Review and approve schema changes"]
+    C --> D["Migration job runs Flyway migrate"]
+    D --> E["Verify schema, table, and index"]
+    E --> F["Deploy application with initialize-schema=false"]
+    F --> G["Health check and retrieval smoke test"]
 ```
 
-Migration job dùng credentials có quyền DDL phù hợp. Ứng dụng runtime dùng credentials riêng chỉ có quyền thao tác dữ liệu. Nếu migration thất bại, pipeline dừng trước khi deploy phiên bản ứng dụng phụ thuộc vào schema mới.
+The migration job uses credentials with appropriate DDL privileges. The runtime application uses separate credentials holding only data manipulation privileges. If the migration fails, the pipeline halts before deploying an application version dependent on the new schema.
 
-Có hai cách triển khai thường gặp:
+Two common deployment patterns exist:
 
-1. **Migration job riêng:** dùng Flyway CLI, container migration hoặc một job trong hệ thống CI/CD. Đây là cách tách biệt rõ nhất giữa DDL và startup của service.
-2. **Flyway chạy khi ứng dụng khởi động:** phù hợp với hệ thống nhỏ hoặc môi trường kiểm soát được, nhưng migration vẫn nằm trong vòng đời startup. Nếu yêu cầu bắt buộc tách riêng, hãy chạy migration từ pipeline/job và không để mỗi instance tự chạy Flyway.
+1. **Dedicated migration job:** uses the Flyway CLI, a migration container, or a CI/CD pipeline job. This cleanly separates DDL from service startup.
+2. **Flyway running on application startup:** suits small systems or tightly controlled environments, though migrations still live inside startup. When strict separation is required, run migrations from the pipeline/job and prevent individual instances from running Flyway automatically.
 
-Nếu ứng dụng có Flyway dependency nhưng pipeline ngoài đã chịu trách nhiệm migration, có thể tắt auto-migrate trong runtime profile:
+If the application includes Flyway on the classpath while an external pipeline owns migrations, disable auto-migration in the runtime profile:
 
 ```yaml
 spring:
@@ -217,13 +217,13 @@ spring:
     enabled: false
 ```
 
-Thuộc tính này chỉ cần khi Flyway auto-configuration có mặt trong ứng dụng. Với migration job độc lập, job phải kiểm tra exit code, lịch sử migration và trạng thái database trước khi cho phép deploy tiếp.
+This property is only needed when Flyway auto-configuration is present in the application. With a standalone migration job, the job must verify exit codes, migration history, and database state before permitting deployment to proceed.
 
-## 6. Phân tách quyền migration và quyền runtime
+## 6. Separating migration privileges from runtime privileges
 
-Tài khoản migration có thể cần quyền tạo schema, bảng, index và cài extension. Tài khoản runtime thường chỉ cần kết nối database, dùng schema và đọc/ghi bảng vector.
+The migration account may need permission to create schemas, tables, indexes, and install extensions. The runtime account typically only needs database connection, schema usage, and read/write access on the vector table.
 
-Ví dụ cấp quyền DML cho role ứng dụng:
+Example granting DML privileges to the application role:
 
 ```sql
 GRANT CONNECT ON DATABASE knowledge TO rag_app;
@@ -232,17 +232,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON TABLE ai.vector_store TO rag_app;
 ```
 
-Role `rag_app` không nên là owner của schema/table, không được cấp quyền `CREATE` trên schema hoặc quyền quản trị extension. Tạo role và cấu hình credentials theo chính sách quản lý danh tính của PostgreSQL; không đặt password trực tiếp trong migration đã commit.
+The `rag_app` role should not own the schema/table, nor receive `CREATE` on the schema or extension-admin privileges. Create roles and manage credentials per PostgreSQL identity policies; never embed passwords directly in committed migrations.
 
-Nếu migration tạo thêm bảng hoặc sequence trong tương lai, cần cấp quyền tương ứng qua migration hoặc default privileges được quản trị viên cấu hình. Không nên cấp `ALL PRIVILEGES` trên toàn database chỉ để ứng dụng có thể ghi vector.
+If future migrations add tables or sequences, grant corresponding privileges via migrations or administrator-configured default privileges. Avoid granting `ALL PRIVILEGES` across the entire database merely so the application can write vectors.
 
-Các extension PostgreSQL có thể yêu cầu quyền cao hơn quyền của migration user thông thường. `CREATE EXTENSION` chỉ nên chạy bằng role được DBA cho phép; nếu không thể cấp quyền này cho pipeline, DBA cài extension trước và migration còn lại chỉ quản lý schema/table/index.
+PostgreSQL extensions may require higher privileges than a standard migration user holds. `CREATE EXTENSION` should only run under a DBA-approved role; if the pipeline cannot be granted that privilege, have a DBA install extensions first and keep remaining migrations focused on schemas, tables, and indexes.
 
-## 7. Kiểm tra schema sau migration
+## 7. Verifying the schema after migration
 
-Sau khi migration hoàn tất, cần xác nhận extension, schema, cột vector và index đã đúng với cấu hình ứng dụng.
+Once migrations finish, confirm that extensions, schema, vector column, and indexes match application configuration.
 
-Kiểm tra extension:
+Check extensions:
 
 ```sql
 SELECT extname, extversion
@@ -251,7 +251,7 @@ WHERE extname IN ('vector', 'hstore', 'uuid-ossp')
 ORDER BY extname;
 ```
 
-Kiểm tra cột của bảng:
+Check table columns:
 
 ```sql
 SELECT column_name, data_type, udt_name
@@ -261,7 +261,7 @@ WHERE table_schema = 'ai'
 ORDER BY ordinal_position;
 ```
 
-Kiểm tra index:
+Check indexes:
 
 ```sql
 SELECT indexname, indexdef
@@ -270,7 +270,7 @@ WHERE schemaname = 'ai'
   AND tablename = 'vector_store';
 ```
 
-Kiểm tra số chiều của vector đã lưu:
+Check stored vector dimensions:
 
 ```sql
 SELECT vector_dims(embedding) AS dimensions, count(*) AS rows
@@ -278,13 +278,13 @@ FROM ai.vector_store
 GROUP BY vector_dims(embedding);
 ```
 
-Lệnh kiểm tra cuối chỉ chạy khi bảng có dữ liệu và các vector có kiểu tương thích. Nếu có vector rỗng/null hoặc dữ liệu chưa được backfill, cần bổ sung điều kiện lọc phù hợp.
+This last check runs only when the table contains data and vectors have compatible types. If empty/null vectors or unbackfilled rows exist, add appropriate filter predicates.
 
-Sau kiểm tra DDL, chạy smoke test từ ứng dụng bằng tài khoản runtime: tạo một document thử nghiệm, thêm vào vector store, truy vấn và xóa đúng document thử. Điều này xác nhận quyền DML, embedding model và cấu hình schema/table cùng hoạt động.
+After DDL checks, run an application smoke test using runtime credentials: create a test document, add it to the vector store, query for it, and delete that test document. This confirms DML permissions, the embedding model, and schema/table configuration all work together.
 
-## 8. Thay đổi schema theo nguyên tắc versioned migration
+## 8. Changing schemas using versioned migration principles
 
-Khi schema đã được triển khai, không sửa lại migration versioned đã chạy ở môi trường dùng chung. Thay đổi mới cần có migration version tiếp theo, ví dụ:
+Once a schema is deployed, never edit a versioned migration that has already executed in shared environments. New changes require a new sequential migration version, for example:
 
 ```text
 V1__create_vector_store_table.sql
@@ -293,27 +293,27 @@ V3__add_source_version_metadata.sql
 V4__prepare_new_embedding_table.sql
 ```
 
-Flyway ghi checksum của migration. Nếu sửa nội dung migration đã áp dụng, checksum có thể không khớp và pipeline sẽ báo lỗi validation. Cách xử lý thông thường là tạo migration mới để chuyển schema từ trạng thái cũ sang trạng thái mới; không sửa lịch sử đã chạy chỉ để làm mất lỗi checksum.
+Flyway records a checksum for each migration. Editing an already-applied migration causes checksum mismatches and fails pipeline validation. The proper remedy is writing a new migration to transition the schema from the old state to the new state; never tamper with applied history merely to silence checksum errors.
 
-Mỗi migration nên có phạm vi nhỏ, tên rõ ràng và được kiểm tra trên database có dữ liệu đại diện. Các thay đổi có thể ảnh hưởng nhiều dữ liệu cần có bước kiểm tra trước/sau và phương án phục hồi.
+Keep each migration small in scope, clearly named, and tested on databases holding representative data. Changes impacting large volumes of data need pre/post verification steps and a recovery plan.
 
-## 9. Thay đổi dimensions hoặc embedding model
+## 9. Changing dimensions or embedding models
 
-Số chiều embedding được gắn với kiểu cột `vector(n)` khi tạo bảng. Spring AI có thể suy ra dimensions từ `EmbeddingModel` nếu không cấu hình tường minh; nhưng khi đổi dimensions, bảng vector hiện tại cần được tạo lại hoặc chuyển sang cấu trúc mới tương thích.
+Embedding dimensionality is bound to the `vector(n)` column type at table creation. Spring AI can infer dimensions from `EmbeddingModel` if unspecified; however, changing dimensions requires recreating the vector table or transitioning to a new compatible structure.
 
-Không thể chỉ đổi property `spring.ai.vectorstore.pgvector.dimensions` rồi tiếp tục dùng vector cũ như thể chúng cùng không gian embedding. Khi model hoặc dimensions thay đổi:
+You cannot merely change `spring.ai.vectorstore.pgvector.dimensions` and continue querying old vectors as if they shared the same embedding space. When the model or dimensions change:
 
-1. Xác định model mới, dimensions và phép đo khoảng cách.
-2. Tạo bảng mới hoặc collection/schema mới có cột vector đúng kích thước.
-3. Giữ nguyên nguồn tài liệu gốc và metadata cần thiết để tái tạo embedding.
-4. Chạy batch job tạo embedding mới và ghi vào bảng mới.
-5. Đánh giá recall, ranking, filter và latency trên dữ liệu đã backfill.
-6. Chuyển ứng dụng đọc sang bảng mới sau khi xác nhận kết quả.
-7. Giữ bảng cũ trong khoảng thời gian rollback; chỉ xóa sau khi hoàn tất đối soát và hết thời hạn giữ.
+1. Identify the new model, dimensions, and distance metric.
+2. Create a new table or collection/schema with the properly sized vector column.
+3. Retain source documents and metadata required to regenerate embeddings.
+4. Run a batch job to generate new embeddings and populate the new table.
+5. Evaluate recall, ranking, filters, and latency on the backfilled data.
+6. Switch application reads to the new table after verifying results.
+7. Retain the old table through the rollback window; drop it only after reconciliation completes and the retention period expires.
 
-Không trộn vector từ hai model khác nhau trong cùng một chỉ mục chỉ vì chúng có cùng số chiều. Không gian embedding có thể khác nhau ngay cả khi dimensions giống nhau.
+Never mix vectors from two different models in the same index merely because they share the same dimensionality. Embedding spaces differ even when dimension counts match.
 
-Ví dụ migration chuẩn bị bảng mới:
+Example migration preparing a new table:
 
 ```sql
 CREATE TABLE ai.vector_store_v2 (
@@ -324,15 +324,15 @@ CREATE TABLE ai.vector_store_v2 (
 );
 ```
 
-Ứng dụng có thể cấu hình một `PgVectorStore` mới với `table-name: vector_store_v2` trong giai đoạn backfill. Chỉ chuyển traffic sau khi dữ liệu và index mới đã sẵn sàng. Bảng cũ vẫn phục vụ phiên bản ứng dụng trước trong giai đoạn chuyển đổi.
+The application can configure a new `PgVectorStore` pointing to `table-name: vector_store_v2` during backfill. Cut over traffic only after data and indexes are ready. The old table continues serving the prior application version during the transition.
 
-## 10. Thay đổi index mà không gây gián đoạn không cần thiết
+## 10. Changing indexes without unnecessary disruption
 
-HNSW và IVFFlat có đặc tính khác nhau. Việc đổi loại index hoặc tham số có thể cần tạo index mới, tốn CPU, bộ nhớ và I/O. Với bảng lớn, cần lập kế hoạch thời gian, tài nguyên và ảnh hưởng đến truy vấn.
+HNSW and IVFFlat have distinct operational profiles. Switching index types or parameters can require building a new index, consuming CPU, memory, and I/O. On large tables, plan timing, resources, and query impact carefully.
 
-PostgreSQL hỗ trợ `CREATE INDEX CONCURRENTLY` để giảm chặn thao tác ghi trong quá trình tạo index. Lệnh này không chạy trong transaction block; nếu dùng Flyway, cần cấu hình migration tương ứng không chạy trong transaction theo cách mà phiên bản Flyway đang dùng hỗ trợ. Không đặt lệnh này trong một migration transaction thông thường rồi giả định PostgreSQL sẽ chấp nhận.
+PostgreSQL supports `CREATE INDEX CONCURRENTLY` to minimize write blocking during index builds. This statement cannot run inside a transaction block; when using Flyway, configure the migration not to execute in a transaction according to your Flyway version's mechanism. Never place it in a standard transactional migration assuming PostgreSQL will accept it.
 
-Ví dụ tạo index HNSW mới với tên riêng:
+Example creating a new HNSW index with a distinct name:
 
 ```sql
 CREATE INDEX CONCURRENTLY vector_store_embedding_hnsw_v2_idx
@@ -340,101 +340,101 @@ CREATE INDEX CONCURRENTLY vector_store_embedding_hnsw_v2_idx
     USING hnsw (embedding vector_cosine_ops);
 ```
 
-Sau khi index mới được xác nhận hợp lệ và query plan sử dụng đúng index, mới xóa index cũ bằng migration riêng. Kiểm tra `pg_index.indisvalid` hoặc `pg_indexes` sau khi chạy; một lần tạo index concurrent thất bại có thể để lại index invalid cần được xử lý trước lần thử tiếp theo.
+Drop the old index in a separate migration only after confirming the new index is valid and query plans use it. Check `pg_index.indisvalid` or `pg_indexes` after running; a failed concurrent index build can leave behind an invalid index that must be cleaned up before retrying.
 
-Nếu bảng còn nhỏ hoặc môi trường có thể dừng ghi trong maintenance window, tạo index theo cách thông thường có thể đơn giản hơn. Lựa chọn phải dựa trên kích thước dữ liệu và SLA thực tế.
+If the table is still small or the environment permits pausing writes during a maintenance window, standard index creation may be simpler. Base the choice on data size and actual SLAs.
 
-## 11. Expand-contract để deploy an toàn
+## 11. Expand-contract for safe deployments
 
-Với thay đổi không tương thích, nên dùng chiến lược expand-contract để phiên bản ứng dụng cũ và mới có thể cùng hoạt động trong giai đoạn chuyển tiếp.
+For incompatible changes, use an expand-contract strategy so old and new application versions can coexist during transition.
 
-**Expand:** thêm bảng/cột/index mới mà không xóa cấu trúc cũ. Deploy ứng dụng có thể ghi dữ liệu theo cách tương thích hoặc dual-write trong giai đoạn backfill.
+**Expand:** add the new table/column/index without removing the old structure. Deploy applications capable of writing compatibly or dual-writing during backfill.
 
-**Migrate:** chuyển dữ liệu và embedding theo batch, đối soát số lượng bản ghi, lỗi và chất lượng truy xuất. Giữ log tiến độ để có thể tiếp tục sau lỗi.
+**Migrate:** backfill data and embeddings in batches, reconciling record counts, errors, and retrieval quality. Maintain progress logs to resume cleanly after failures.
 
-**Switch:** chuyển đọc sang cấu trúc mới bằng cấu hình hoặc feature flag. Theo dõi lỗi, latency, recall và chênh lệch kết quả.
+**Switch:** route reads to the new structure via configuration or feature flags. Monitor error rates, latency, recall, and result differences.
 
-**Contract:** sau khi hết thời gian rollback và xác nhận không còn phiên bản cũ sử dụng bảng cũ, xóa cấu trúc cũ bằng một migration riêng.
+**Contract:** once the rollback window closes and no older version reads the old table, drop the old structure in a dedicated migration.
 
 ```mermaid
 flowchart LR
-    A["Schema cũ đang phục vụ"] --> B["Expand: tạo schema/index mới"]
-    B --> C["Backfill và đối soát"]
-    C --> D["Switch: đọc từ cấu trúc mới"]
-    D --> E["Theo dõi và giữ rollback window"]
-    E --> F["Contract: xóa cấu trúc cũ"]
+    A["Old schema actively serving"] --> B["Expand: create new schema/index"]
+    B --> C["Backfill and reconcile"]
+    C --> D["Switch: read from new structure"]
+    D --> E["Monitor and retain rollback window"]
+    E --> F["Contract: remove old structure"]
 ```
 
-Không gộp tạo bảng mới, chuyển toàn bộ dữ liệu và xóa bảng cũ vào một lần deploy duy nhất. Khi migration dữ liệu lớn thất bại, cần có khả năng tiếp tục hoặc rollback mà không làm mất nguồn tài liệu.
+Never combine creating a new table, migrating all data, and dropping the old table in a single deployment. When a large data migration fails, you must be able to resume or roll back without losing source documents.
 
-## 12. Rollback và phục hồi
+## 12. Rollback and recovery
 
-Không phải mọi DDL đều có thể rollback an toàn sau khi ứng dụng đã ghi dữ liệu vào schema mới. Flyway hỗ trợ versioned migrations và có thể tổ chức script undo ở một số edition/cách triển khai, nhưng quy trình production thường nên ưu tiên migration tiến về phía trước (roll-forward) với một migration sửa lỗi mới.
+Not every DDL change can be safely rolled back once the application has written data into the new schema. Flyway supports versioned migrations and offers undo scripts in certain editions/setups, yet production workflows generally favor forward-fixing migrations (roll-forward) via a new corrective migration.
 
-Trước thay đổi lớn:
+Before major changes:
 
-- Chụp backup database hoặc snapshot phù hợp với RPO/RTO.
-- Thử restore backup trên môi trường riêng, không chỉ xác nhận file backup tồn tại.
-- Lưu lại phiên bản schema, extension và embedding model hiện hành.
-- Giữ bảng/index cũ trong giai đoạn chuyển đổi khi dung lượng cho phép.
-- Xác định rõ điều kiện dừng, cách chuyển traffic về phiên bản cũ và cách đối soát dữ liệu mới.
+- Take a database backup or snapshot aligned with RPO/RTO.
+- Test restoring backups in an isolated environment rather than merely checking that backup files exist.
+- Record current schema, extension, and embedding model versions.
+- Retain old tables/indexes during transition when storage permits.
+- Define clear stop conditions, traffic rollback steps, and data reconciliation procedures.
 
-Nếu migration thất bại giữa chừng, kiểm tra `flyway_schema_history`, trạng thái transaction và đối tượng database thực tế trước khi repair. Không xóa lịch sử migration hoặc chạy `repair` một cách tự động để che giấu schema chưa đúng.
+If a migration fails mid-way, inspect `flyway_schema_history`, transaction state, and live database objects before repairing. Never delete migration history or blindly run `repair` to mask an inconsistent schema.
 
-## 13. Kiểm thử migration trong CI/CD
+## 13. Testing migrations in CI/CD
 
-Migration cần được kiểm tra trên PostgreSQL có cài đúng phiên bản pgvector gần với production. Có thể dùng Testcontainers với image pgvector để:
+Test migrations on a PostgreSQL instance running the same pgvector version as production. You can use Testcontainers with a pgvector image to:
 
-1. Khởi tạo database rỗng.
-2. Chạy toàn bộ migration từ V1 đến phiên bản hiện tại.
-3. Xác nhận extension, schema, table, columns và index.
-4. Khởi tạo `PgVectorStore` với `initialize-schema=false`.
-5. Ghi document và tìm kiếm thử qua `VectorStore`.
-6. Tạo database từ một phiên bản cũ có dữ liệu, sau đó chạy migration nâng cấp.
-7. Kiểm tra quyền của migration user và runtime user riêng biệt.
+1. Initialize an empty database.
+2. Run all migrations from V1 through the current version.
+3. Verify extensions, schema, table, columns, and indexes.
+4. Initialize `PgVectorStore` with `initialize-schema=false`.
+5. Write documents and run test searches via `VectorStore`.
+6. Restore a database from an older version containing data, then run upgrade migrations.
+7. Verify migration user and runtime user permissions separately.
 
-Không chỉ test đường đi từ database rỗng. Nhiều lỗi chỉ xuất hiện khi nâng cấp một schema đã có dữ liệu, ví dụ cột cũ sai dimensions, index tên khác, extension được cài ở schema khác hoặc bảng đã có metadata kiểu khác.
+Do not test only from an empty database. Many bugs surface only when upgrading a populated schema—such as an old column with different dimensions, differently named indexes, extensions installed in another schema, or metadata columns with differing types.
 
-Một số kiểm tra có thể tự động hóa:
+Automated checks to include:
 
-| Kiểm tra | Điều cần xác nhận |
+| Check | What to verify |
 |---|---|
-| Migration sạch | Database rỗng có thể nâng lên schema mới nhất |
-| Migration nâng cấp | Database phiên bản cũ giữ được dữ liệu cần thiết |
-| Schema validation | `schema-name`, `table-name` và các cột cấu hình khớp |
-| Vector dimensions | Cột vector và model có cùng số chiều |
-| Index validity | Index tồn tại, hợp lệ và đúng operator class |
-| Runtime privileges | App đọc/ghi được nhưng không thể tạo hoặc xóa schema/table |
-| Rollback/restore | Có thể phục hồi theo quy trình đã định nghĩa |
+| Clean migration | Empty database upgrades cleanly to latest schema |
+| Upgrade migration | Older database preserves required data |
+| Schema validation | Configured `schema-name`, `table-name`, and columns match |
+| Vector dimensions | Vector column and model share the same dimensionality |
+| Index validity | Index exists, is valid, and uses the right operator class |
+| Runtime privileges | App can read/write but cannot create or drop schemas/tables |
+| Rollback/restore | Recovery works following documented procedures |
 
-## 14. Lỗi thường gặp
+## 14. Common issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Ứng dụng startup nhưng không tìm thấy bảng | Migration chưa chạy hoặc cấu hình schema/table sai | Kiểm tra pipeline migration và `schema-name`/`table-name` |
-| `CREATE EXTENSION` bị permission denied | Migration user không có quyền cài extension | Nhờ DBA cài extension hoặc cấp quyền đúng quy định |
-| `initialize-schema=false` nhưng ứng dụng vẫn cố tạo bảng | Một bean/configuration khác bật schema init | Kiểm tra cấu hình profile và builder của PgVectorStore |
-| Lỗi dimension mismatch khi insert/search | Model, property dimensions và cột vector không khớp | Đối chiếu model và schema; backfill sang bảng đúng dimensions |
-| Flyway báo checksum mismatch | Migration đã áp dụng bị chỉnh sửa | Khôi phục nội dung migration cũ và tạo version migration mới |
-| Index tạo lâu hoặc ảnh hưởng truy vấn | Bảng lớn, index build tốn tài nguyên hoặc khóa ghi | Đánh giá maintenance window hoặc tạo index concurrently |
-| App không ghi được sau khi tách role | Runtime role thiếu quyền DML hoặc USAGE schema | Cấp quyền tối thiểu trên đúng schema/table |
-| Schema validation thất bại | Tên schema/table sai hoặc đối tượng chưa tồn tại | Chạy migration trước, kiểm tra tên và bật schema validation |
+| App starts up but cannot find table | Migrations did not run or schema/table config is wrong | Check migration pipeline and `schema-name`/`table-name` |
+| `CREATE EXTENSION` gets permission denied | Migration user lacks extension privilege | Have DBA install extensions or grant approved privileges |
+| `initialize-schema=false` yet app still tries creating table | Another bean/configuration enables schema init | Check active profiles and PgVectorStore builder configs |
+| Dimension mismatch error on insert/search | Model, dimensions property, and vector column disagree | Align model and schema; backfill to a properly sized table |
+| Flyway reports checksum mismatch | Already-applied migration was edited | Restore original migration content and add a new versioned migration |
+| Index build takes too long or impacts queries | Large table, resource-heavy build, or write locks | Plan a maintenance window or build the index concurrently |
+| App cannot write after separating roles | Runtime role lacks DML or schema USAGE privileges | Grant least-privilege access on the exact schema/table |
+| Schema validation fails | Wrong schema/table name or object does not exist yet | Run migrations first, verify names, and keep schema validation enabled |
 
-## 15. Quy trình triển khai đề xuất
+## 15. Recommended deployment workflow
 
-1. Chốt schema/table, dimensions, metadata column và index type theo embedding model và yêu cầu truy vấn.
-2. Viết migration có phiên bản cho extension, schema, table và index; review DDL trước khi triển khai.
-3. Chạy migration bằng job riêng với credentials DDL; xử lý extension cần quyền DBA theo quy trình quản trị.
-4. Xác minh schema, cột vector, index và quyền sau migration.
-5. Cấu hình Spring AI `initialize-schema=false`, `remove-existing-vector-store-table=false` và `schema-validation=true` trong runtime.
-6. Cấp cho ứng dụng runtime chỉ quyền cần thiết để đọc/ghi bảng vector.
-7. Deploy ứng dụng sau khi migration thành công, rồi chạy health check và smoke test truy xuất.
-8. Khi đổi dimensions hoặc embedding model, tạo cấu trúc mới, backfill và chuyển traffic theo expand-contract.
-9. Chỉ xóa cấu trúc cũ sau khi hoàn tất đối soát và hết thời gian rollback.
+1. Lock in schema/table, dimensions, metadata column, and index type based on the embedding model and query requirements.
+2. Author versioned migrations for extensions, schema, table, and index; review DDL before rollout.
+3. Run migrations in a dedicated job with DDL credentials; handle DBA-level extensions via governance processes.
+4. Verify schema, vector column, indexes, and permissions after migration.
+5. Configure Spring AI with `initialize-schema=false`, `remove-existing-vector-store-table=false`, and `schema-validation=true` at runtime.
+6. Grant the runtime application only the privileges needed to read/write the vector table.
+7. Deploy the application after migrations succeed, then run health checks and retrieval smoke tests.
+8. When changing dimensions or embedding models, create new structures, backfill, and shift traffic via expand-contract.
+9. Remove old structures only after reconciliation finishes and the rollback window expires.
 
-Quản lý schema PGvector bằng migration có phiên bản giúp thay đổi database có thể review, kiểm thử và triển khai độc lập với vòng đời ứng dụng. Khi kết hợp `initialize-schema=false`, quyền runtime tối thiểu và quy trình expand-contract, Spring AI service có thể khởi động trên schema đã được chuẩn bị sẵn, còn các thay đổi DDL được thực hiện có kiểm soát.
+Managing PGvector schemas through versioned migrations keeps database changes reviewable, testable, and deployable independently of the application lifecycle. Combining `initialize-schema=false`, least-privilege runtime access, and expand-contract rollouts lets Spring AI services boot against a pre-built schema while DDL evolves under strict control.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – PGvector Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [Spring AI 2.1.0 – Vector Store Schema Initialization](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)

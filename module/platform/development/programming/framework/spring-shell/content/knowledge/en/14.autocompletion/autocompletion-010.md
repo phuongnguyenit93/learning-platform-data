@@ -1,62 +1,62 @@
-# Phân biệt gợi ý đầu vào với kiểm tra giá trị hợp lệ
+# Distinguishing Input Suggestions from Value Validation
 
-Khi người dùng nhập một command Spring Shell, phím Tab có thể đưa ra danh sách giá trị để họ chọn. Ví dụ, khi nhập `deploy --environment st`, shell có thể gợi ý `staging`. Tuy nhiên, một giá trị xuất hiện trong danh sách gợi ý chưa chắc còn hợp lệ khi command được thực thi; ngược lại, người dùng cũng có thể tự nhập một giá trị không xuất hiện trong danh sách.
+When a user types a Spring Shell command, pressing Tab can offer a list of values to choose from. For example, when typing `deploy --environment st`, the shell can suggest `staging`. However, a value appearing in the suggestion list is not guaranteed to remain valid when the command runs; conversely, the user can also manually type a value that does not appear in the list.
 
-Đây là hai trách nhiệm khác nhau: **autocompletion giúp người dùng khám phá và nhập giá trị nhanh hơn**, còn **validation quyết định dữ liệu có được chấp nhận hay không**. Một ứng dụng CLI tốt cần cả hai: gợi ý hữu ích trong lúc nhập và kiểm tra chắc chắn trước khi thay đổi dữ liệu.
+These are two distinct responsibilities: **autocompletion helps users discover and enter values faster**, whereas **validation decides whether the data is accepted**. A well-built CLI application needs both: helpful suggestions while typing and firm checks before changing data.
 
-## 1. Completion và validation trả lời hai câu hỏi khác nhau
+## 1. Completion and Validation Answer Two Different Questions
 
-Giả sử ứng dụng có command triển khai một bản phát hành:
+Suppose an application has a command to deploy a release:
 
 ```text
 deploy --environment staging --version 2.5.0
 ```
 
-Completion trả lời: “Với phần văn bản người dùng đang nhập, những giá trị nào có thể gợi ý để hoàn thành?”. Validation trả lời: “Giá trị cuối cùng người dùng gửi có thỏa mãn quy tắc của command và nghiệp vụ không?”.
+Completion answers: "Given the text the user is typing, which values can be suggested to complete it?". Validation answers: "Does the final value submitted by the user satisfy the command and business rules?".
 
-| Cơ chế | Thời điểm | Mục tiêu | Ví dụ |
+| Mechanism | Timing | Goal | Example |
 | --- | --- | --- | --- |
-| Autocompletion | Khi người dùng đang gõ và nhấn Tab | Đề xuất các lựa chọn phù hợp | Gợi ý `staging`, `production` |
-| Parsing | Khi shell phân tích dòng lệnh | Tách command, option và token | Nhận diện `--environment` và `staging` |
-| Type conversion | Khi bind token vào tham số Java | Chuyển văn bản sang kiểu đích | Chuyển `2` thành `Integer`, `JSON` thành enum |
-| Validation | Trước khi gọi command hoặc trong tầng nghiệp vụ | Từ chối giá trị vi phạm quy tắc | Tên môi trường không đúng định dạng |
-| Authorization | Khi thực hiện hành động có bảo vệ | Xác nhận người gọi có quyền | Người dùng không có quyền deploy production |
+| Autocompletion | While the user is typing and presses Tab | Suggest appropriate choices | Suggests `staging`, `production` |
+| Parsing | When the shell parses the command line | Split command, options, and tokens | Recognizes `--environment` and `staging` |
+| Type conversion | When binding tokens to Java parameters | Convert text to the target type | Converts `2` to `Integer`, `JSON` to enum |
+| Validation | Before calling the command or in the business layer | Reject values violating rules | Environment name has invalid format |
+| Authorization | When performing a protected action | Verify the caller has permission | User lacks permission to deploy to production |
 
-Completion không khóa tập giá trị được nhập. Người dùng có thể bỏ qua gợi ý, dán văn bản từ nơi khác hoặc gọi command từ script. Do đó, tuyệt đối không dùng danh sách completion làm cơ chế bảo vệ dữ liệu hay quyền truy cập.
+Completion does not lock down the enterable set of values. Users can ignore suggestions, paste text from elsewhere, or invoke the command from a script. Therefore, never use a completion list as a mechanism to protect data or access rights.
 
-## 2. Autocompletion hoạt động trong Spring Shell
+## 2. How Autocompletion Works in Spring Shell
 
-Trong shell tương tác dựa trên JLine, người dùng nhấn Tab để yêu cầu các gợi ý dựa trên phần command line đã nhập. Spring Shell có thể gợi ý tên command, option, giá trị enum, file và thư mục; ứng dụng cũng có thể cung cấp các gợi ý động theo dữ liệu nghiệp vụ. <Link url="https://docs.spring.io/spring-shell/reference/commands/completion.html" title="Spring Shell 4.0.3 — Command Completion"/>.
+In a JLine-based interactive shell, users press Tab to request suggestions based on the command line entered so far. Spring Shell can suggest command names, options, enum values, files, and directories; applications can also supply dynamic suggestions driven by business data. <Link url="https://docs.spring.io/spring-shell/reference/commands/completion.html" title="Spring Shell 4.0.3 — Command Completion"/>.
 
-Ví dụ trải nghiệm:
+Example experience:
 
 ```text
 shell:>deploy --environment st<Tab>
 staging
 ```
 
-Khi danh sách có nhiều kết quả, JLine có thể hiển thị các lựa chọn để người dùng chọn hoặc tiếp tục gõ thêm tiền tố. Completion provider nhận ngữ cảnh hiện tại và trả về các proposal. Provider không thực thi command, không triển khai ứng dụng và không ghi thay đổi vào hệ thống.
+When the list contains multiple matches, JLine can display choices for the user to select or continue typing a longer prefix. The completion provider receives the current context and returns proposals. The provider does not execute commands, deploy applications, or persist changes to the system.
 
-Completion bằng Tab của shell tương tác cần được phân biệt với completion của shell hệ điều hành. Một ứng dụng được gọi trực tiếp như `java -jar app.jar deploy ...` trong script không có phiên nhập lệnh tương tác để nhấn Tab. Tích hợp completion cho Bash/Zsh/PowerShell là một cơ chế riêng của từng shell; không nên giả định provider Tab trong JLine tự động tạo script completion cho mọi shell hệ điều hành.
+Interactive shell Tab completion must be distinguished from OS shell completion. An application invoked directly such as `java -jar app.jar deploy ...` in a script has no interactive input session for pressing Tab. Completion integration for Bash/Zsh/PowerShell is a separate mechanism per shell; do not assume Tab providers in JLine automatically generate completion scripts for every OS shell.
 
-## 3. Completion proposal chứa gì?
+## 3. What Does a Completion Proposal Contain?
 
-Một gợi ý cơ bản là chuỗi sẽ được chèn vào dòng lệnh. Spring Shell biểu diễn gợi ý bằng `CompletionProposal`; ngoài giá trị, proposal có thể mang metadata giúp người dùng phân biệt các lựa chọn.
+A basic suggestion is the string inserted into the command line. Spring Shell represents suggestions with `CompletionProposal`; beyond the value, a proposal can carry metadata helping users distinguish choices.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `value` | Nội dung được chèn vào dòng lệnh |
-| `displayText` | Văn bản hiển thị trong danh sách gợi ý |
-| `description` | Mô tả ngắn về lựa chọn |
-| `category` | Nhóm của lựa chọn |
-| `complete` | Cờ trạng thái hoàn tất của proposal |
-| `dontQuote` | Điều khiển việc tự thêm dấu nháy cho giá trị |
+| `value` | Text inserted into the command line |
+| `displayText` | Text displayed in the suggestion list |
+| `description` | Short description of the choice |
+| `category` | Group/category of the choice |
+| `complete` | Proposal completion status flag |
+| `dontQuote` | Controls auto-quoting for the value |
 
-Không cần điền mọi thuộc tính cho mọi gợi ý. Với tên môi trường, `value` có thể là `staging`, còn `description` là `Môi trường kiểm thử trước khi phát hành`. Với file path chứa dấu cách, cách quote giá trị cần phù hợp với parser và quy tắc escaping của shell.
+You do not need to populate every property for every suggestion. For an environment name, `value` might be `staging` while `description` is `Pre-release testing environment`. For file paths containing spaces, value quoting must match the parser and shell escaping rules.
 
-## 4. Gợi ý tĩnh và gợi ý động
+## 4. Static Suggestions vs. Dynamic Suggestions
 
-Gợi ý tĩnh phù hợp khi tập giá trị ít thay đổi và đã biết tại thời điểm biên dịch, ví dụ enum định dạng output:
+Static suggestions fit when the value set rarely changes and is known at compile time, such as an output format enum:
 
 ```java
 public enum OutputFormat {
@@ -66,15 +66,15 @@ public enum OutputFormat {
 }
 ```
 
-Spring Shell 4 có `EnumCompletionProvider` để gợi ý các hằng enum. `FileNameCompletionProvider` gợi ý file và thư mục theo thư mục làm việc hiện tại; `CompositeCompletionProvider` kết hợp nhiều provider. `DefaultCompletionProvider` xử lý gợi ý mặc định cho option enum và prefix của option. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/EnumCompletionProvider.html" title="EnumCompletionProvider API"/>.
+Spring Shell 4 provides `EnumCompletionProvider` to suggest enum constants. `FileNameCompletionProvider` suggests files and directories relative to the current working directory; `CompositeCompletionProvider` combines multiple providers. `DefaultCompletionProvider` handles default suggestions for enum options and option prefixes. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/EnumCompletionProvider.html" title="EnumCompletionProvider API"/>.
 
-Gợi ý động phù hợp khi dữ liệu đến từ cấu hình, project catalog, danh sách môi trường hoặc tài nguyên mà người dùng hiện tại được phép truy cập. Ví dụ, môi trường có thể được tạo hoặc ngừng hoạt động trong lúc ứng dụng đang chạy; vì vậy danh sách nên được lấy từ một service thay vì hard-code.
+Dynamic suggestions fit when data comes from configuration, a project catalog, an environment list, or resources the current user is allowed to access. For instance, environments may be created or deactivated while the application is running; hence the list should be fetched from a service rather than hard-coded.
 
-## 5. Tạo `CompletionProvider` trong Spring Shell 4.x
+## 5. Creating a `CompletionProvider` in Spring Shell 4.x
 
-Trong Spring Shell 4, `CompletionProvider` là functional interface nhận `CompletionContext` và trả về `List<CompletionProposal>`. Có thể đăng ký provider thành Spring bean rồi tham chiếu tên bean từ thuộc tính `completionProvider` của `@Command`.
+In Spring Shell 4, `CompletionProvider` is a functional interface accepting `CompletionContext` and returning `List<CompletionProposal>`. You can register the provider as a Spring bean and reference the bean name from the `completionProvider` attribute of `@Command`.
 
-Giả sử ứng dụng có service cung cấp danh sách môi trường đang hoạt động:
+Suppose the application has a service supplying the list of active environments:
 
 ```java
 import java.util.List;
@@ -87,7 +87,7 @@ public interface EnvironmentCatalog {
 }
 ```
 
-Provider lọc các môi trường theo tiền tố người dùng đang nhập:
+Provider filtering environments by the prefix the user is typing:
 
 ```java
 import java.util.List;
@@ -120,15 +120,15 @@ public class EnvironmentCompletionProvider implements CompletionProvider {
                         true, 0, prefix, 0, prefix.length()))
                 .sorted()
                 .map(name -> new CompletionProposal(name)
-                        .description("Môi trường đang hoạt động"))
+                        .description("Active environment"))
                 .toList();
     }
 }
 ```
 
-Trong một command thực tế có nhiều option, provider nên xem thêm `context.getCommandOption()` để biết option nào đang được hoàn thành và chọn danh sách gợi ý tương ứng. Ví dụ, `--environment` cần tên môi trường, còn `--region` cần mã vùng. Nếu dùng một provider chung ở cấp command, phải phân biệt hai ngữ cảnh đó để không đưa gợi ý sai cho option.
+In a real command with multiple options, the provider should also inspect `context.getCommandOption()` to determine which option is being completed and select the corresponding suggestion list. For example, `--environment` needs environment names while `--region` needs region codes. If using a single shared command-level provider, distinguish those two contexts so you do not emit wrong suggestions for an option.
 
-Gắn provider vào command:
+Attaching the provider to the command:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -153,24 +153,24 @@ public class DeploymentCommands {
             @Pattern(regexp = "[a-z][a-z0-9-]*") String environment) {
 
         deploymentService.deploy(environment);
-        return "Đã gửi yêu cầu triển khai tới " + environment;
+        return "Sent deployment request to " + environment;
     }
 }
 ```
 
-`@Command` trỏ tới bean completion ở cấp command. Khi command có nhiều tham số cần gợi ý khác nhau, provider cần xét ngữ cảnh hiện tại để chỉ trả về proposal phù hợp. Các annotation validation ở ví dụ là lớp kiểm tra định dạng; `DeploymentService` vẫn phải kiểm tra môi trường còn hoạt động và người gọi có quyền triển khai.
+`@Command` points to the command-level completion bean. When a command has multiple parameters needing different suggestions, the provider must inspect the current context to return only matching proposals. The validation annotations in the example serve as the format-checking layer; `DeploymentService` must still verify that the environment is active and the caller is permitted to deploy.
 
-## 6. Completion trong Spring Shell 3.x
+## 6. Completion in Spring Shell 3.x
 
-Spring Shell 3.x có các cách cấu hình completion tùy mô hình đăng ký command.
+Spring Shell 3.x has different ways to configure completion depending on the command registration model.
 
-**Programmatic registration** cho phép cấu hình completion ngay trên option:
+**Programmatic registration** allows configuring completion directly on an option:
 
 ```java
 import java.util.List;
 import org.springframework.shell.command.CommandRegistration;
 import org.springframework.shell.CompletionProposal;
-// EnvironmentCatalog và DeploymentService là các kiểu nghiệp vụ của ứng dụng.
+// EnvironmentCatalog and DeploymentService are business types of the application.
 
 CommandRegistration.builder()
         .command("deploy")
@@ -184,13 +184,13 @@ CommandRegistration.builder()
             .function(context -> {
                 String environment = context.getOptionValue("environment");
                 deploymentService.deploy(environment);
-                return "Đã gửi yêu cầu triển khai tới " + environment;
+                return "Sent deployment request to " + environment;
             })
             .and()
         .build();
 ```
 
-**Legacy annotation model** sử dụng `ValueProvider` cùng `@ShellOption(valueProvider = ...)`:
+**The legacy annotation model** uses `ValueProvider` together with `@ShellOption(valueProvider = ...)`:
 
 ```java
 import java.util.List;
@@ -220,7 +220,7 @@ public class EnvironmentValueProvider implements ValueProvider {
 }
 ```
 
-Command legacy tham chiếu provider theo class:
+Legacy command referencing the provider by class:
 
 ```java
 @ShellComponent
@@ -232,18 +232,18 @@ public class LegacyDeploymentCommands {
         this.deploymentService = deploymentService;
     }
 
-    @ShellMethod("Triển khai tới môi trường")
+    @ShellMethod("Deploy to environment")
     public String deploy(
             @ShellOption(value = "--environment",
                     valueProvider = EnvironmentValueProvider.class)
             String environment) {
         deploymentService.deploy(environment);
-        return "Đã gửi yêu cầu triển khai tới " + environment;
+        return "Sent deployment request to " + environment;
     }
 }
 ```
 
-**Annotation model mới** của 3.x có `@OptionValues` để tham chiếu bean `CompletionProvider` theo tên:
+**The newer annotation model** in 3.x provides `@OptionValues` to reference a `CompletionProvider` bean by name:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -265,12 +265,12 @@ public class AnnotationDeploymentCommands {
             @Option(longNames = "environment")
             @OptionValues(provider = "environmentCompletion") String environment) {
         deploymentService.deploy(environment);
-        return "Đã gửi yêu cầu triển khai tới " + environment;
+        return "Sent deployment request to " + environment;
     }
 }
 ```
 
-Bean cung cấp completion được khai báo trong lớp cấu hình:
+Completion bean declared in a configuration class:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -290,11 +290,11 @@ CompletionProvider environmentCompletion(EnvironmentCatalog catalog) {
 }
 ```
 
-Spring Shell 3.x cũng có `CompletionResolver` để đăng ký resolver dùng chung. Cần chọn API theo đúng model command đang dùng; không trộn `ValueProvider` của legacy model với annotation hoặc package của Spring Shell 4. <Link url="https://docs.spring.io/spring-shell/reference/completion.html" title="Spring Shell 3.4.1 — Completion"/>.
+Spring Shell 3.x also includes `CompletionResolver` for registering shared resolvers. Choose APIs matching the command model in use; do not mix `ValueProvider` from the legacy model with annotations or packages from Spring Shell 4. <Link url="https://docs.spring.io/spring-shell/reference/completion.html" title="Spring Shell 3.4.1 — Completion"/>.
 
-## 7. Completion không phải validation
+## 7. Completion Is Not Validation
 
-Giả sử provider gợi ý ba môi trường:
+Suppose a provider suggests three environments:
 
 ```text
 development
@@ -302,29 +302,29 @@ staging
 production
 ```
 
-Danh sách đó chỉ là những giá trị được đề xuất tại thời điểm người dùng nhấn Tab. Người dùng vẫn có thể nhập:
+That list is merely the set of values suggested when the user pressed Tab. The user can still type:
 
 ```text
 deploy --environment preproduction
 ```
 
-Nếu `preproduction` không hợp lệ, command phải từ chối khi validation hoặc service kiểm tra. Không được giả định rằng vì người dùng không chọn từ danh sách completion nên parser sẽ tự động chặn giá trị đó.
+If `preproduction` is invalid, the command must reject it during validation or service checks. Never assume that because a user did not pick from the completion list, the parser will automatically block that value.
 
-Các lý do khiến completion không thể bảo đảm tính hợp lệ:
+Reasons completion cannot guarantee validity:
 
-- Người dùng có thể nhập hoặc dán giá trị mà không dùng Tab.
-- Script và CI gọi command trực tiếp, không có thao tác completion.
-- Dữ liệu có thể thay đổi sau khi provider tạo danh sách gợi ý.
-- Provider có thể chỉ đưa ra một tập con để tránh danh sách quá dài.
-- Completion có thể cố ý bỏ qua giá trị hiếm hoặc giá trị chỉ người dùng khác được phép thấy.
+- Users can type or paste values without using Tab.
+- Scripts and CI call commands directly without any completion step.
+- Data may change after the provider generates suggestions.
+- A provider may return only a subset to avoid an overly long list.
+- Completion may intentionally omit rare values or values only other users may see.
 
-Completion nên giúp người dùng chọn nhanh; validation và nghiệp vụ phải quyết định cuối cùng.
+Completion should help users select quickly; validation and business logic must make the final decision.
 
-## 8. Kiểm tra định dạng bằng Bean Validation
+## 8. Format Checking with Bean Validation
 
-Spring Shell tích hợp Bean Validation để áp dụng các constraint trên tham số command trước khi gọi phương thức. Ví dụ, `@NotBlank` từ chối chuỗi rỗng hoặc chỉ có khoảng trắng; `@Pattern` giới hạn cú pháp; `@Size` giới hạn độ dài. <Link url="https://docs.spring.io/spring-shell/reference/commands/validation.html" title="Spring Shell 4.0.3 — Option Validation"/>.
+Spring Shell integrates Bean Validation to enforce constraints on command parameters before invoking the method. For example, `@NotBlank` rejects empty or whitespace-only strings; `@Pattern` restricts syntax; `@Size` limits length. <Link url="https://docs.spring.io/spring-shell/reference/commands/validation.html" title="Spring Shell 4.0.3 — Option Validation"/>.
 
-Ví dụ kiểm tra tên môi trường theo định dạng:
+Example validating environment name format:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -341,15 +341,15 @@ public String deploy(
         @Pattern(regexp = "[a-z][a-z0-9-]*") String environment) {
 
     deploymentService.deploy(environment);
-    return "Đã gửi yêu cầu triển khai tới " + environment;
+    return "Sent deployment request to " + environment;
 }
 ```
 
-Các constraint này chỉ xác nhận hình dạng của chuỗi. Chúng không biết môi trường `staging` có đang hoạt động trong catalog hay người dùng hiện tại có được deploy tới đó hay không. Với Spring Shell, cần có implementation Bean Validation tương ứng trên classpath để constraint được thực thi.
+These constraints only verify the shape of the string. They do not know whether the `staging` environment is currently active in the catalog or whether the current user is allowed to deploy there. With Spring Shell, a matching Bean Validation implementation must be on the classpath for constraints to be enforced.
 
-## 9. Kiểm tra giá trị động trong service
+## 9. Checking Dynamic Values in the Service
 
-Danh sách giá trị động thường phụ thuộc dữ liệu lưu trữ hoặc quyền hiện tại. Một môi trường được gợi ý lúc 10 giờ có thể đã bị vô hiệu hóa lúc 10 giờ 05. Vì vậy, service cần kiểm tra lại trước khi thay đổi trạng thái hệ thống.
+Dynamic value lists often depend on stored data or current permissions. An environment suggested at 10:00 might be disabled at 10:05. Therefore, the service must re-check before mutating system state.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -373,7 +373,7 @@ public class DeploymentService {
     public void deploy(String environment) {
         if (!catalog.isActive(environment)) {
             throw new IllegalArgumentException(
-                    "Môi trường không tồn tại hoặc đã ngừng hoạt động: " + environment);
+                    "Environment does not exist or is inactive: " + environment);
         }
         authorization.requireDeployPermission(environment);
         client.deploy(environment);
@@ -381,13 +381,13 @@ public class DeploymentService {
 }
 ```
 
-Service kiểm tra trạng thái hiện tại và quyền truy cập ngay tại ranh giới nghiệp vụ. Nếu dữ liệu có thể thay đổi đồng thời, thao tác triển khai cũng cần xử lý lỗi phát sinh giữa lúc kiểm tra và lúc gọi hệ thống đích. Không dùng completion provider để thực hiện kiểm tra quyền thay service.
+The service verifies current state and access rights right at the business boundary. If data can change concurrently, the deployment operation must also handle errors occurring between the check and calling the target system. Never use a completion provider to perform authorization checks in place of the service.
 
-## 10. Chuyển đổi kiểu cũng là một bước riêng
+## 10. Type Conversion Is Also a Separate Step
 
-Sau parsing, Spring Shell chuyển token thành kiểu tham số. Nếu option có kiểu enum, giá trị phải chuyển đổi được thành một hằng enum; nếu option có kiểu số, chuỗi phải chuyển đổi được thành số. Đây là type conversion, không phải completion.
+After parsing, Spring Shell converts tokens into parameter types. If an option has an enum type, the value must convert to an enum constant; if an option is numeric, the string must convert to a number. This is type conversion, not completion.
 
-Ví dụ:
+Example:
 
 ```java
 public enum OutputFormat {
@@ -398,101 +398,101 @@ public enum OutputFormat {
 
 @Command(name = "export")
 public String export(@Option(longName = "format") OutputFormat format) {
-    return "Định dạng: " + format;
+    return "Format: " + format;
 }
 ```
 
-`EnumCompletionProvider` có thể gợi ý `TABLE`, `JSON` và `YAML`. Converter enum sẽ từ chối một chuỗi không ánh xạ được sang hằng enum. Tuy nhiên, nếu ứng dụng chỉ cho phép `JSON` ở chế độ batch, quy tắc đó vẫn cần validation hoặc kiểm tra trong service. Một kiểu Java chuyển đổi thành công không chứng minh giá trị phù hợp với trạng thái nghiệp vụ.
+`EnumCompletionProvider` can suggest `TABLE`, `JSON`, and `YAML`. The enum converter will reject a string that cannot map to an enum constant. However, if the application only allows `JSON` in batch mode, that rule still requires validation or a service check. Successful conversion to a Java type does not prove the value fits business state.
 
-## 11. Thiết kế completion hữu ích và an toàn
+## 11. Designing Helpful and Safe Completion
 
-Một provider tốt nên:
+A good provider should:
 
-- Lọc theo phần tiền tố đang nhập, không trả toàn bộ catalog lớn.
-- Chỉ gợi ý giá trị mà người dùng hiện tại có thể sử dụng hoặc nhìn thấy.
-- Sắp xếp kết quả ổn định và giới hạn số proposal khi dữ liệu nhiều.
-- Trả danh sách rỗng khi không có kết quả, thay vì đưa ra giá trị không liên quan.
-- Dùng mô tả để phân biệt những giá trị có tên gần giống nhau.
-- Không gọi mạng chậm hoặc truy vấn nặng mỗi lần nhấn Tab; cân nhắc cache có thời hạn nếu dữ liệu phù hợp.
-- Không đưa secret, token, mật khẩu hoặc tài nguyên không được phép xem vào proposal.
+- Filter by the typed prefix instead of returning an entire large catalog.
+- Suggest only values the current user can use or view.
+- Sort results consistently and limit proposal counts when data is large.
+- Return an empty list when there are no matches instead of emitting unrelated values.
+- Use descriptions to distinguish values with similar names.
+- Avoid slow network calls or heavy queries on every Tab press; consider time-bounded caching when data fits.
+- Never include secrets, tokens, passwords, or unauthorized resources in proposals.
 
-Nếu một provider cần trạng thái hiện tại của project, region hoặc người dùng, hãy lấy từ context/service phù hợp. Đừng dựa vào biến static toàn cục có thể trộn dữ liệu giữa các phiên. Cũng không nên ghi log toàn bộ dòng lệnh nếu trong đó có thể chứa bí mật.
+If a provider needs the current project, region, or user state, retrieve it from an appropriate context/service. Do not rely on global static variables that can leak data across sessions. Also avoid logging entire command lines if they may contain secrets.
 
-## 12. Completion trong interactive và non-interactive mode
+## 12. Completion in Interactive and Non-Interactive Modes
 
-| Môi trường | Cách nhập | Vai trò của completion |
+| Environment | Input style | Role of completion |
 | --- | --- | --- |
-| JLine interactive shell | Người dùng nhập từng dòng và nhấn Tab | Completion provider đề xuất command, option và giá trị |
-| IDE console | Phụ thuộc console có chuyển tiếp phím Tab và hỗ trợ terminal hay không | Có thể bị giới hạn; cần thử trên terminal thực |
-| Chạy một lệnh từ terminal | Command và tham số được truyền ngay khi khởi chạy | Không có vòng lặp nhập lệnh để nhấn Tab |
-| Script/CI | Tham số được tạo từ script hoặc pipeline | Không dựa vào completion; validation phải hoạt động độc lập |
+| JLine interactive shell | User types line by line and presses Tab | Completion provider proposes commands, options, and values |
+| IDE console | Depends on whether the console forwards Tab and supports terminal features | May be restricted; test in a real terminal |
+| Single command run from terminal | Command and arguments passed directly at launch | No command-input loop to press Tab |
+| Script/CI | Arguments generated by script or pipeline | Does not rely on completion; validation must work independently |
 
-Vì vậy, command cần có thông báo lỗi rõ ràng khi chạy không tương tác. Người dùng script cần biết option nào sai, giá trị nào được chấp nhận và mã thoát nào được trả về. Completion là tiện ích cho quá trình nhập liệu trong shell tương tác.
+Accordingly, commands need clear error messages when run non-interactively. Script users need to know which option failed, which values are accepted, and which exit code is returned. Completion is a convenience for interactive shell input.
 
-## 13. Kiểm thử completion và validation riêng biệt
+## 13. Testing Completion and Validation Separately
 
-Không nên dùng một test duy nhất để khẳng định cả completion và validation đều đúng. Hai cơ chế có đầu vào, thời điểm và kết quả khác nhau.
+Do not use a single test to claim both completion and validation are correct. The two mechanisms have different inputs, timing, and outcomes.
 
-**Unit test cho provider** kiểm tra:
+**Provider unit tests** verify:
 
-- Tiền tố rỗng trả về các lựa chọn được phép.
-- Tiền tố `st` chỉ trả về giá trị bắt đầu bằng `st`.
-- Không có kết quả thì trả danh sách rỗng.
-- Proposal có `value` và mô tả đúng.
-- Người dùng không được phép không xuất hiện trong gợi ý.
-- Provider không thực hiện thao tác ghi hoặc triển khai.
+- An empty prefix returns permitted choices.
+- The `st` prefix returns only values starting with `st`.
+- No matches returns an empty list.
+- Proposals have accurate `value` and description.
+- Unauthorized items do not appear in suggestions.
+- The provider performs no writes or deployments.
 
-**Integration test cho validation** nhập trực tiếp giá trị vào command, không dùng danh sách completion. Kiểm tra chuỗi rỗng, sai pattern, giá trị không tồn tại và giá trị hợp lệ. Xác nhận command không gọi service khi Bean Validation thất bại.
+**Validation integration tests** pass values directly into the command without using the completion list. Test empty strings, invalid patterns, non-existent values, and valid values. Confirm the command does not invoke the service when Bean Validation fails.
 
-**Integration test cho service** xác nhận môi trường bị vô hiệu hóa sau khi gợi ý vẫn bị từ chối, và người dùng không có quyền không thể triển khai dù họ biết tên môi trường.
+**Service integration tests** verify that an environment deactivated after suggestion is still rejected, and an unauthorized user cannot deploy even if they know the environment name.
 
-**End-to-end test** dùng JLine/terminal tương tác để xác nhận phím Tab hiển thị proposal. Với script, chạy JAR bằng tham số gõ tay và xác nhận validation hoạt động mà không cần completion.
+**End-to-end tests** use an interactive JLine/terminal to confirm Tab displays proposals. For scripts, run the JAR with hand-typed arguments and confirm validation works without completion.
 
-Spring Shell 4 cung cấp `ShellTestClient`, `ShellScreen` và `ShellAssertions` để mô phỏng input command và kiểm tra output. Chúng hữu ích cho hành vi thực thi; trải nghiệm phím Tab vẫn nên được kiểm tra trong môi trường terminal có JLine phù hợp. <Link url="https://docs.spring.io/spring-shell/reference/testing.html" title="Spring Shell 4.0.3 — Testing"/>.
+Spring Shell 4 provides `ShellTestClient`, `ShellScreen`, and `ShellAssertions` to simulate command input and assert output. They are useful for execution behavior; Tab key behavior should still be verified in an environment with an appropriate JLine terminal. <Link url="https://docs.spring.io/spring-shell/reference/testing.html" title="Spring Shell 4.0.3 — Testing"/>.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Tab không hiển thị gợi ý | Ứng dụng không chạy bằng JLine shell hoặc provider chưa được gắn | Kiểm tra runner/dependency và cấu hình command |
-| Gợi ý không lọc theo tiền tố | Provider bỏ qua `CompletionContext` | Dùng từ hiện tại đến vị trí con trỏ để lọc |
-| Người dùng nhập giá trị ngoài danh sách vẫn chạy | Chỉ triển khai completion, chưa có validation | Thêm Bean Validation và kiểm tra trong service |
-| Gợi ý chứa tài nguyên người dùng không được xem | Provider lấy catalog toàn cục, không lọc quyền | Lọc theo người dùng/session hiện tại |
-| Giá trị gợi ý đã cũ | Dữ liệu thay đổi sau lần completion | Kiểm tra trạng thái lại khi command thực thi |
-| Provider làm shell chậm | Truy vấn mạng hoặc tải toàn bộ dữ liệu mỗi lần Tab | Lọc ở nguồn dữ liệu, giới hạn kết quả, dùng cache phù hợp |
-| API completion không biên dịch sau nâng cấp | Trộn `ValueProvider` 3.x với `CompletionProvider` 4.x | Chuyển package và cách gắn provider theo phiên bản |
-| Script không có gợi ý | Completion Tab chỉ dành cho shell tương tác | Viết script với giá trị rõ ràng và dựa vào validation |
+| Tab shows no suggestions | Application is not running with a JLine shell or provider is not attached | Check runner/dependencies and command configuration |
+| Suggestions not filtered by prefix | Provider ignores `CompletionContext` | Filter using the current word up to the cursor |
+| Users can still run values outside the list | Only completion was implemented, without validation | Add Bean Validation and service-level checks |
+| Suggestions include resources user cannot view | Provider pulls global catalog without permission filtering | Filter by current user/session |
+| Suggested values are stale | Data changed after completion ran | Re-check state when the command executes |
+| Provider slows down the shell | Network queries or full data loads on every Tab press | Filter at source, cap results, use appropriate caching |
+| Completion API fails to compile after upgrade | Mixing 3.x `ValueProvider` with 4.x `CompletionProvider` | Update packages and provider attachment for the version |
+| Script gets no suggestions | Tab completion is only for interactive shells | Write scripts with explicit values and rely on validation |
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Lab
 
-Xây dựng command `deploy` có completion cho tên môi trường và validation độc lập:
+Build a `deploy` command with environment name completion and independent validation:
 
-1. Tạo `EnvironmentCatalog` trả về danh sách môi trường đang hoạt động.
-2. Tạo completion provider lọc tên môi trường theo tiền tố người dùng nhập.
-3. Gắn provider vào command theo API Spring Shell của phiên bản dự án.
-4. Thêm `@NotBlank`, `@Size` hoặc `@Pattern` để kiểm tra định dạng tên môi trường.
-5. Trong `DeploymentService`, kiểm tra môi trường vẫn hoạt động và người dùng có quyền triển khai.
-6. Nhấn Tab để xem gợi ý `development`, `staging`, `production`.
-7. Gõ thủ công một tên sai định dạng và một tên đúng định dạng nhưng không tồn tại; xác nhận cả hai đều bị từ chối ở lớp phù hợp.
-8. Chạy command trong script với một giá trị hợp lệ và một giá trị sai, xác nhận validation vẫn hoạt động khi không có Tab.
-9. Viết unit test cho provider, integration test cho validation và service, cùng end-to-end test cho shell tương tác.
+1. Create `EnvironmentCatalog` returning the list of active environments.
+2. Create a completion provider filtering environment names by the prefix the user types.
+3. Attach the provider to the command using the Spring Shell API of your project version.
+4. Add `@NotBlank`, `@Size`, or `@Pattern` to validate environment name format.
+5. In `DeploymentService`, check that the environment is still active and the user has deploy permission.
+6. Press Tab to see suggestions `development`, `staging`, `production`.
+7. Manually type an invalid-format name and a valid-format but non-existent name; confirm both are rejected at the appropriate layer.
+8. Run the command in a script with one valid value and one invalid value, confirming validation still works without Tab.
+9. Write unit tests for the provider, integration tests for validation and the service, plus end-to-end tests for the interactive shell.
 
-Sau bài thực hành, bạn cần giải thích được vì sao gợi ý không phải danh sách cho phép, vì sao validation phải chạy dù người dùng đã chọn gợi ý, và vì sao service vẫn phải kiểm tra quyền cùng trạng thái hiện tại.
+After this lab, you should be able to explain why suggestions are not an allowlist, why validation must run even when the user picks a suggestion, and why the service must still verify permissions and current state.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Khái niệm | Phân biệt completion, parsing, conversion, validation và authorization |
-| Completion provider | Đọc ngữ cảnh và trả proposal phù hợp với tiền tố |
-| Phiên bản | Dùng đúng `ValueProvider`/per-option completion ở 3.x hoặc `CompletionProvider` ở 4.x |
-| Gợi ý động | Lọc theo catalog và quyền của người dùng hiện tại |
-| Validation | Từ chối đầu vào sai dù người dùng không dùng Tab hoặc tự nhập giá trị |
-| Nghiệp vụ | Kiểm tra lại trạng thái và quyền ngay trong service |
-| Chế độ chạy | Phân biệt JLine interactive với command/script non-interactive |
-| Kiểm thử | Có test riêng cho provider, validation và service |
+| Concepts | Distinguish completion, parsing, conversion, validation, and authorization |
+| Completion provider | Read context and return proposals matching the prefix |
+| Versions | Use `ValueProvider`/per-option completion properly in 3.x or `CompletionProvider` in 4.x |
+| Dynamic suggestions | Filter by catalog and current user's permissions |
+| Validation | Reject invalid input even when the user skips Tab or types manually |
+| Business logic | Re-check state and permissions inside the service |
+| Execution mode | Distinguish JLine interactive mode from non-interactive command/script runs |
+| Testing | Maintain separate tests for provider, validation, and service |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.1 — Completion](https://docs.spring.io/spring-shell/reference/completion.html)
 - [Spring Shell 3.4.3 — `ValueProvider` API](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/api/java/org/springframework/shell/standard/ValueProvider.html)

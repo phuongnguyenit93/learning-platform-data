@@ -1,102 +1,102 @@
-# Không đưa context đã bị đóng trở lại pool
+# Do Not Return a Closed Context to the Pool
 
-## 1. Vấn đề và mục tiêu
+## 1. Problem and Objective
 
-Trong **Spring LDAP**, ứng dụng Java thường dùng `LdapTemplate`, `LdapClient` hoặc Object-Directory Mapping (ODM) để tìm kiếm, xác thực và sửa entry trong dịch vụ thư mục. Các thao tác này cần một context LDAP do `ContextSource` cung cấp. Việc tạo context mới có thể phải mở kết nối TCP, thương lượng TLS, bind và khởi tạo phiên mạng, nên **pooling** giúp tái sử dụng các kết nối còn khỏe để giảm độ trễ và chi phí hệ thống.
+In **Spring LDAP**, Java applications typically use `LdapTemplate`, `LdapClient`, or Object-Directory Mapping (ODM) to search, authenticate, and modify entries in a directory service. These operations require an LDAP context provided by `ContextSource`. Creating a new context may require opening a TCP connection, negotiating TLS, binding, and initializing a network session, so **pooling** helps reuse healthy connections to reduce latency and system overhead.
 
-Pool chỉ có ích khi mỗi context được trả lại vẫn **có thể sử dụng an toàn**. Nếu một context thực đã bị đóng, socket đã bị ngắt hoặc phiên TLS/LDAP không còn hợp lệ mà vẫn được đưa vào danh sách rảnh, yêu cầu tiếp theo có thể mượn phải kết nối chết, gặp `CommunicationException` hoặc mất thời gian chờ rồi mới thử lại. Trong hệ thống xác thực và truy cập thư mục, lỗi tái sử dụng context còn có thể ảnh hưởng trạng thái bind hoặc danh tính truy cập.
+A pool is only beneficial when every returned context remains **safe to use**. If a real context has already been closed, its socket dropped, or its TLS/LDAP session invalidated, yet it is still placed back into the idle list, the next request may borrow a dead connection, encounter a `CommunicationException`, or waste time waiting before retrying. In authentication and directory access systems, improper context reuse can also affect bind state or access identity.
 
-**Điểm cần phân biệt ngay:** trong pool, lời gọi `close()` có thể mang **hai ý nghĩa khác nhau**:
+**A distinction to make immediately:** inside a pool, calling `close()` can carry **two different meanings**:
 
-- Đối với **proxy/context được pool cho mượn**, `close()` thường là thao tác **trả quyền sử dụng (logical close/release)** cho pool. Đối tượng vật lý phía dưới vẫn mở nếu còn khỏe; đó là hành vi bình thường.
-- Đối với **context JNDI vật lý**, `close()` đóng tài nguyên mà nó quản lý. Sau khi đóng thực sự hoặc khi context đã hỏng, **không được** đưa nó vào nhóm tài nguyên có thể mượn lại; phải loại bỏ/hủy (*invalidate/destroy*).
+- On a **proxy/context lent by the pool**, `close()` is typically an operation that **returns usage rights (logical close/release)** to the pool. The underlying physical object remains open if healthy; that is normal behavior.
+- On a **physical JNDI context**, `close()` closes the resource it manages. Once physically closed or broken, it **must not** be placed back into the pool of reusable resources; it must be removed/destroyed (*invalidate/destroy*).
 
-Vì vậy, câu “**Không đưa context đã bị đóng trở lại pool**” áp dụng cho **context vật lý đã đóng hoặc không còn hợp lệ**. Nó không có nghĩa cấm client gọi `close()` trên một proxy đang được mượn: trong cơ chế pool phù hợp, chính thao tác đó là cách trả proxy về pool. Bài học hướng dẫn cách quản lý ranh giới này, từ mã Spring LDAP đến xử lý lỗi và kiểm thử.
+Therefore, the rule "**Do not return a closed context to the pool**" applies to **physical contexts that are already closed or no longer valid**. It does not mean forbidding clients from calling `close()` on a borrowed proxy: in an appropriate pooling mechanism, that very call is how the proxy is returned to the pool. This lesson shows how to manage this boundary, from Spring LDAP code through error handling and testing.
 
-Sau bài học, bạn có thể nhận diện các trạng thái context, phân biệt `return` với `invalidate`, xử lý lỗi kết nối, tránh dùng context sau khi trả, và xây dựng kiểm thử phát hiện context đã đóng lọt vào pool.
+After this lesson, you will be able to identify context states, distinguish `return` from `invalidate`, handle connection errors, avoid using a context after returning it, and build tests that catch closed contexts slipping back into a pool.
 
-## 2. Vòng đời một LDAP context trong pool
+## 2. Lifecycle of an LDAP Context in a Pool
 
-Một pool quản lý nhiều **tài nguyên vật lý** và trao cho bên sử dụng một **handle** tạm thời. Với pool có proxy, handle thường có thể được đóng theo ngữ nghĩa “trả lại” mà không đóng socket vật lý ngay. Khi context vật lý bị lỗi, pool phải loại nó thay vì tái sử dụng.
+A pool manages multiple **physical resources** and hands callers a temporary **handle**. With a proxy-based pool, the handle can usually be closed with "return" semantics without closing the physical socket right away. When a physical context fails, the pool must discard it rather than reuse it.
 
 ~~~mermaid
 flowchart LR
-    NEW["Tạo context vật lý"] --> IDLE["Rảnh trong pool"]
-    IDLE --> BORROW["Được mượn"]
-    BORROW -->|Trả handle còn hợp lệ| CHECK["Kiểm tra theo chính sách pool"]
-    CHECK -->|Hợp lệ| IDLE
-    CHECK -->|Hỏng hoặc đã đóng vật lý| DESTROY["Invalidate / destroy"]
-    BORROW -->|Kết nối hỏng hoặc chủ động hủy| DESTROY
-    IDLE -->|Hết hạn / eviction / shutdown| DESTROY
-    DESTROY --> CLOSED["Đóng tài nguyên vật lý"]
+    NEW["Create physical context"] --> IDLE["Idle in pool"]
+    IDLE --> BORROW["Borrowed"]
+    BORROW -->|Return valid handle| CHECK["Check per pool policy"]
+    CHECK -->|Valid| IDLE
+    CHECK -->|Broken or physically closed| DESTROY["Invalidate / destroy"]
+    BORROW -->|Broken connection or explicitly discarded| DESTROY
+    IDLE -->|Expired / eviction / shutdown| DESTROY
+    DESTROY --> CLOSED["Close physical resource"]
 ~~~
 
-Sơ đồ mô tả vòng đời khái niệm. Tên trạng thái và thời điểm validation phụ thuộc **pool implementation**. Không phải pool nào cũng kiểm tra trên mọi lần mượn/trả: các cơ chế như `testOnBorrow`, `testOnReturn` hoặc kiểm tra khi rảnh (*idle validation*) cần được cấu hình riêng nếu pool hỗ trợ.
+The diagram illustrates a conceptual lifecycle. State names and validation timing depend on the **pool implementation**. Not every pool validates on every borrow/return: mechanisms such as `testOnBorrow`, `testOnReturn`, or *idle validation* must be configured separately if supported by the pool.
 
-### 2.1. Ba trạng thái không được nhầm lẫn
+### 2.1. Three States Never to Confuse
 
-| Trạng thái | Context vật lý | Handle của bên gọi | Hành động đúng |
+| State | Physical context | Caller's handle | Correct action |
 | --- | --- | --- | --- |
-| Đang được mượn, khỏe | Kết nối hợp lệ | Được phép sử dụng | Thực hiện nghiệp vụ trong phạm vi mượn |
-| Handle đã `close()` theo giao ước pool | Có thể vẫn mở và khỏe trong pool | **Không còn được sử dụng** | Pool tiếp nhận lại tài nguyên, nếu hợp lệ |
-| Context vật lý đã `close()` hoặc bị hỏng | Không dùng được hoặc không đáng tin | Không thể tiếp tục dùng | Hủy/invalidate, tạo context vật lý mới khi cần |
+| Borrowed, healthy | Valid connection | Permitted for use | Execute business operation within borrow scope |
+| Handle had `close()` called per pool contract | May remain open and healthy in the pool | **No longer usable** | Pool reclaims the resource if valid |
+| Physical context had `close()` called or is broken | Unusable or untrustworthy | Cannot continue using | Invalidate/destroy; create a new physical context as needed |
 
-Một proxy đã được trả về pool **không được giữ lại để tái sử dụng** trong biến của service, field singleton hoặc luồng khác. Pool có thể đã cấp kết nối vật lý đó cho request kế tiếp. Điều này đúng ngay cả khi đối tượng Java chứa handle vẫn còn được tham chiếu.
+A proxy already returned to the pool **must not be retained for reuse** in a service variable, singleton field, or another thread. The pool may already have issued that physical connection to the next request. This holds true even when the Java object reference for the handle still exists.
 
-### 2.2. “Đóng” có thể là return; “hủy” phải chấm dứt tái sử dụng
+### 2.2. "Close" Can Mean Return; "Destroy" Must End Reuse
 
-Giả sử pool trả về `DirContext` dạng wrapper. Bên gọi thực hiện truy vấn rồi gọi `close()`. Pool có thể chặn lời gọi này để đánh dấu handle đã được release và trả context vật lý khỏe vào pool. Khi pool thực sự loại context (vì hỏng, quá tuổi hoặc shutdown), nó mới đóng kết nối bên dưới.
+Suppose a pool returns a wrapped `DirContext`. The caller executes a query and calls `close()`. The pool can intercept this call to mark the handle released and return the healthy physical context to the pool. Only when the pool genuinely discards the context (due to failure, age, or shutdown) does it close the underlying connection.
 
-Ngược lại, nếu code tự đóng **delegate vật lý** rồi gọi `returnObject(...)` vào một pool tự xây, pool có thể giữ tham chiếu không còn hoạt động. Một lỗi tương tự xảy ra khi network socket hỏng, StartTLS thất bại hoặc LDAP server đã ngắt phiên nhưng logic vẫn đánh dấu đối tượng là rảnh.
+Conversely, if code directly closes the **physical delegate** and then calls `returnObject(...)` on a custom pool, the pool may hold an inoperable reference. A similar bug occurs when a network socket breaks, StartTLS fails, or the LDAP server closes the session, yet logic still marks the object idle.
 
-Quy tắc thiết kế: **bên mượn kết thúc quyền sử dụng handle một lần; pool quyết định context vật lý được tái sử dụng hay phải tiêu hủy**.
+Design rule: **the borrower ends handle ownership once; the pool decides whether the physical context is reused or destroyed**.
 
-## 3. Những lỗi dễ mắc trong ứng dụng Spring LDAP
+## 3. Common Mistakes in Spring LDAP Applications
 
-### 3.1. Trả một context vật lý đã đóng vào pool tùy biến
+### 3.1. Returning a Closed Physical Context to a Custom Pool
 
-Đây là **mã giả minh họa lỗi**, không phải API của Spring LDAP:
+This is **bug-illustrating pseudocode**, not a Spring LDAP API:
 
 ~~~text
 ctx = pool.borrowPhysicalContext()
 try:
     use(ctx)
 finally:
-    ctx.close()          # Đóng thật kết nối JNDI/TCP
-    pool.return(ctx)     # SAI: pool có thể giữ context đã đóng
+    ctx.close()          # Physically closes the JNDI/TCP connection
+    pool.return(ctx)     # WRONG: pool may retain a closed context
 ~~~
 
-Nếu một pool sở hữu tài nguyên vật lý, thì **pool/factory** phải chịu trách nhiệm đóng chúng khi destroy. Bên dùng không được vừa tự đóng delegate vừa đưa lại nó vào nhóm context hợp lệ. Ngoài nguy cơ kết nối chết, đoạn mã trên còn dễ làm phát sinh thao tác đóng lặp hoặc lỗi quản lý trạng thái.
+If a pool owns physical resources, the **pool/factory** must be responsible for closing them on destroy. Callers must never both close the delegate themselves and push it back into the valid context pool. Beyond the risk of dead connections, the snippet above easily causes double-close operations or state-management bugs.
 
-### 3.2. Giữ một DirContext đã trả về pool
+### 3.2. Retaining a `DirContext` Already Returned to the Pool
 
-Đây cũng là mã giả minh họa hành vi sai:
+This is also pseudocode illustrating incorrect behavior:
 
 ~~~text
 sharedField = poolingContextSource.getReadOnlyContext()
 sharedField.search(...)
-sharedField.close()      # Handle được trả về pool
+sharedField.close()      # Handle is returned to the pool
 ...
-sharedField.search(...)  # SAI: sử dụng handle sau khi release
+sharedField.search(...)  # WRONG: using the handle after release
 ~~~
 
-`DirContext` mang trạng thái kết nối và bind, nên không lưu nó trong field của singleton Spring service để dùng chung giữa request/luồng. Service nên giữ **`LdapTemplate` hoặc `ContextSource`**, còn việc lấy và trả context thuộc phạm vi từng thao tác.
+`DirContext` carries connection and bind state, so never store it in a singleton Spring service field to share across requests or threads. Services should hold **`LdapTemplate` or `ContextSource`**, keeping context acquisition and release scoped to each operation.
 
-### 3.3. Không phân loại lỗi mạng và lỗi nghiệp vụ
+### 3.3. Failing to Separate Network Errors from Business Errors
 
-Không phải ngoại lệ LDAP nào cũng chứng minh kết nối vật lý đã hỏng:
+Not every LDAP exception proves the physical connection is broken:
 
-- `NameNotFoundException` có thể chỉ là base DN/entry không tồn tại.
-- `NoSuchAttributeException` có thể là thuộc tính chưa được lưu trên entry.
-- Lỗi LDAP ACL hoặc filter hợp lệ không đồng nghĩa socket không sử dụng được.
-- `CommunicationException` hoặc `ServiceUnavailableException` thường là tín hiệu kết nối/network có vấn đề và cần được đánh giá để **loại context khỏi pool**.
-- TLS handshake thất bại, socket đóng, hoặc xác thực context bị thay đổi ngoài dự kiến là lý do không nên coi context đó là một phiên khỏe để tái sử dụng.
+- `NameNotFoundException` may simply mean the base DN/entry does not exist.
+- `NoSuchAttributeException` may mean the attribute is not stored on the entry.
+- An LDAP ACL error or valid filter rejection does not mean the socket is unusable.
+- `CommunicationException` or `ServiceUnavailableException` usually signals a connection/network issue and should be evaluated to **evict the context from the pool**.
+- Failed TLS handshakes, closed sockets, or unexpected changes to context authentication state are reasons not to treat that context as a healthy session for reuse.
 
-Không nên “invalidate tất cả khi có bất kỳ exception”, vì sẽ làm tăng churn, tốn kết nối và che giấu lỗi nghiệp vụ. Ngược lại, không được mù quáng `return` khi kết nối bị hỏng.
+Do not "invalidate everything on any exception," as that increases churn, wastes connections, and masks business errors. Conversely, never blindly `return` a broken connection.
 
-## 4. Cách viết ứng dụng với LdapTemplate để giữ vòng đời ngắn
+## 4. Writing Applications with `LdapTemplate` to Keep Lifecycles Short
 
-Với nghiệp vụ thông thường, **ưu tiên `LdapTemplate` hoặc `LdapClient`**. Chúng che bớt công việc mượn, sử dụng và giải phóng LDAP context. Việc pool có hoạt động hay không phụ thuộc `ContextSource` được cấp cho chúng.
+For standard business logic, **prefer `LdapTemplate` or `LdapClient`**. They encapsulate borrowing, using, and releasing the LDAP context. Whether pooling is active depends on the `ContextSource` provided to them.
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -124,13 +124,13 @@ public class DirectoryLookupService {
 }
 ~~~
 
-Code nghiệp vụ chỉ giữ `LdapTemplate` dưới dạng dependency, không nắm giữ `DirContext` dùng chung. `LdapTemplate` lấy context cần thiết cho thao tác và dọn dẹp theo giao ước `ContextSource`. Khi nguồn kết nối là **pooling context source**, thao tác kết thúc quyền dùng context trả handle về pool theo cơ chế do wrapper cung cấp.
+Business code holds only `LdapTemplate` as a dependency, not a shared `DirContext`. `LdapTemplate` acquires the needed context for the operation and cleans up under the `ContextSource` contract. When the connection source is a **pooling context source**, finishing context usage returns the handle to the pool via the wrapper's mechanism.
 
-Điều này không thay thế việc cấu hình **validation, timeout, eviction và hủy context lỗi** ở pool. Một `LdapTemplate` dùng cùng nguồn pool cấu hình thiếu validation vẫn có thể gặp context chết.
+This does not replace configuring **validation, timeouts, eviction, and broken-context destruction** on the pool. An `LdapTemplate` backed by a pooled source without validation configured can still encounter dead contexts.
 
-### 4.1. Nếu phải làm việc trực tiếp với ContextSource
+### 4.1. If You Must Work Directly with `ContextSource`
 
-Một tác vụ đặc biệt có thể cần `DirContext`. Khi đó, giới hạn phạm vi mượn và luôn gọi phương thức đóng theo **giao ước của context được trả về**:
+A special task might require `DirContext`. In that case, limit borrow scope and always call the close method according to the **contract of the returned context**:
 
 ~~~java
 import javax.naming.NamingException;
@@ -154,40 +154,40 @@ public final class DirectContextLookup {
                 context.getAttributes(relativeDn, new String[] {"cn"});
             return (String) attributes.get("cn").get();
         } finally {
-            // Đóng handle. Nếu đây là proxy pool, pool quyết định release.
+            // Close the handle. If this is a pool proxy, the pool decides release.
             LdapUtils.closeContext(context);
         }
     }
 }
 ~~~
 
-Đây là ví dụ tối giản cho phạm vi sử dụng handle. `LdapUtils.closeContext(...)` giúp dọn context và không nên bị hiểu là thao tác tự động bảo đảm một **kết nối vật lý hỏng** đã được invalidate. Nếu xảy ra lỗi đường truyền, cần dựa vào cơ chế phát hiện/huỷ context hỏng của pooling implementation hoặc xử lý invalidate phù hợp với pool được chọn.
+This is a minimal example for handle usage scope. `LdapUtils.closeContext(...)` helps clean up the context and should not be assumed to automatically guarantee that a **broken physical connection** has been invalidated. If a transport error occurs, rely on the pooling implementation's broken-context detection/destruction mechanism or handle invalidation appropriately for the chosen pool.
 
-Một điều cần tránh là gọi `close()` trên context, sau đó vẫn tiếp tục dùng chính handle đó; cũng không giữ handle trong callback bất đồng bộ để chạy sau khi method trả về.
+One thing to avoid is calling `close()` on a context and then continuing to use that same handle; likewise, never capture the handle inside an asynchronous callback to run after the method returns.
 
-### 4.2. Không xem DirContext là thread-safe
+### 4.2. Do Not Treat `DirContext` as Thread-Safe
 
-LDAP context có thể chứa trạng thái xác thực và phiên giao tiếp. Không truyền một `DirContext` được mượn cho nhiều luồng dùng đồng thời trừ khi có tài liệu chính thức đảm bảo cách sử dụng ấy. Cách thiết kế quen thuộc là để các request độc lập mượn handle độc lập, còn `LdapTemplate` được cấu hình dùng `ContextSource` và quản lý truy cập trong phạm vi mỗi lời gọi.
+An LDAP context can hold authentication and communication session state. Never pass a single borrowed `DirContext` to multiple threads concurrently unless official documentation explicitly guarantees such usage. The standard design is for independent requests to borrow independent handles, while `LdapTemplate` is configured with `ContextSource` and manages access per call.
 
-Nếu xác thực người dùng bằng cách bind trên một context, không để đối tượng đó được tái sử dụng dưới danh tính khác khi pool chưa reset hoặc phân biệt chính xác các loại context. Pool phải bảo toàn ranh giới danh tính và quyền truy cập.
+If authenticating a user by binding on a context, do not allow that object to be reused under another identity before the pool resets or properly separates context types. The pool must preserve identity and access boundaries.
 
-## 5. Phân biệt return, invalidate và destroy ở pool
+## 5. Distinguishing `return`, `invalidate`, and `destroy` in a Pool
 
-Những thao tác này phải có ý nghĩa nhất quán:
+These operations must carry consistent meanings:
 
-| Thao tác | Ý nghĩa | Khi nào dùng |
+| Operation | Meaning | When to use |
 | --- | --- | --- |
-| **Borrow** | Nhận quyền dùng một context được pool quản lý | Bắt đầu thao tác LDAP |
-| **Return/release** | Trả context **còn hợp lệ** để có thể cấp phát lần sau | Thao tác hoàn tất và kết nối vẫn khỏe |
-| **Invalidate** | Đánh dấu đối tượng không thể tái sử dụng | Kết nối chết, socket lỗi, phiên TLS hỏng, trạng thái không tin cậy |
-| **Destroy** | Pool/factory đóng kết nối vật lý và giải phóng tài nguyên | Sau invalidate, eviction, hết vòng đời hoặc shutdown |
-| **Validate** | Kiểm tra đối tượng có đáp ứng điều kiện sử dụng không | Theo chính sách khi mượn, trả hoặc kiểm tra idle |
+| **Borrow** | Acquire usage rights to a pool-managed context | Starting an LDAP operation |
+| **Return/release** | Return a **still-valid** context so it can be issued again | Operation finished and connection remains healthy |
+| **Invalidate** | Mark an object as unusable for reuse | Dead connection, socket error, broken TLS session, untrusted state |
+| **Destroy** | Pool/factory closes the physical connection and releases resources | After invalidate, eviction, end of lifetime, or shutdown |
+| **Validate** | Verify whether an object meets usage requirements | Per policy on borrow, return, or idle check |
 
-Một lỗi thiết kế hay gặp là coi `close()` vật lý như `return`. Ngược lại, khi dùng Spring LDAP pooled wrapper, **`close()` ở handle thường là bước release được pool quản lý**, không có lý do tự truy cập delegate để đóng rồi lại return.
+A common design mistake is equating physical `close()` with `return`. Conversely, when using a Spring LDAP pooled wrapper, **`close()` on the handle is typically the pool-managed release step**—there is no reason to reach into the delegate to close it and then return it.
 
-### 5.1. Ví dụ điều phối pool thủ công
+### 5.1. Example of Manual Pool Orchestration
 
-Nếu thật sự phải tự quản lý Apache Commons Pool thay vì dùng wrapper Spring LDAP, cần phân nhánh **return hoặc invalidate đúng một lần**. Mã dưới đây chỉ minh họa phần mượn/trả; factory và cấu hình `GenericObjectPool` không được trình bày ở đây:
+If you genuinely must manage Apache Commons Pool yourself instead of using a Spring LDAP wrapper, branch to **return or invalidate exactly once**. The code below illustrates only the borrow/return part; the factory and `GenericObjectPool` configuration are omitted:
 
 ~~~java
 import javax.naming.CommunicationException;
@@ -224,166 +224,166 @@ public final class PhysicalContextBorrower {
 }
 ~~~
 
-Ở ví dụ này, bên mượn **không gọi `context.close()`** trước `pool.returnObject(context)`. Factory của pool phải đóng context vật lý trong bước destroy, còn validator phải phát hiện đối tượng đóng/hỏng. Cần mở rộng phân loại lỗi theo nhà cung cấp JNDI/LDAP và thử nghiệm lỗi thực tế; `CommunicationException` và `ServiceUnavailableException` chỉ là hai trường hợp minh họa, không phải danh sách đầy đủ mọi tình huống phải invalidate.
+In this example, the borrower **does not call `context.close()`** before `pool.returnObject(context)`. The pool's factory must close the physical context during the destroy step, and the validator must detect closed/broken objects. Error classification should be extended for the actual JNDI/LDAP provider and tested with real failures; `CommunicationException` and `ServiceUnavailableException` are only two illustrative cases, not an exhaustive list of every condition requiring invalidation.
 
-Đoạn mã dùng `GenericObjectPool` nhằm giải thích ngữ nghĩa của một pool **tự xây**, không phải hướng dẫn thay thế `PoolingContextSource` của Spring LDAP. Nếu dùng wrapper Spring LDAP, tuân theo API mượn/đóng của wrapper đó; **không tự gọi `returnObject(...)` trên handle từ pooling context source**.
+The `GenericObjectPool` snippet explains the semantics of a **custom-built** pool, not a recommendation to replace Spring LDAP's `PoolingContextSource`. When using a Spring LDAP wrapper, follow that wrapper's borrow/close API; **never manually call `returnObject(...)` on a handle from a pooling context source**.
 
-### 5.2. Validation không thể sửa một context đã đóng
+### 5.2. Validation Cannot Repair a Closed Context
 
-Một validator có thể kiểm tra khả năng hoạt động bằng thao tác LDAP nhẹ (ví dụ kiểm tra root DSE hoặc một mục thử nghiệm phù hợp quyền). Nếu phát hiện context đã đóng hoặc không phản hồi, validator phải báo **không hợp lệ** để pool hủy nó; không thể “hồi sinh” cùng đối tượng vật lý bằng cách đặt lại cờ trạng thái.
+A validator can verify health with a lightweight LDAP operation (such as checking the root DSE or a permission-appropriate test entry). If it detects that the context is closed or unresponsive, the validator must report **invalid** so the pool destroys it; you cannot "revive" the same physical object by resetting a status flag.
 
-Không được xem một context là khỏe chỉ vì object Java còn tham chiếu hoặc socket trước đó từng hoạt động. Sau thời gian nhàn rỗi, server có thể đóng session; firewall/NAT có thể hết hạn bảng trạng thái; chứng chỉ hoặc danh tính xác thực có thể thay đổi.
+Never assume a context is healthy just because the Java object is still referenced or the socket worked previously. After idle periods, the server may close sessions; firewalls/NATs may expire state tables; certificates or authentication identities may change.
 
-## 6. Spring LDAP pooling và JNDI pooling
+## 6. Spring LDAP Pooling and JNDI Pooling
 
-Trong hệ sinh thái Spring LDAP có thể gặp hai lớp pooling khác nhau:
+In the Spring LDAP ecosystem, two different layers of pooling exist:
 
-1. **Native JNDI LDAP connection pooling:** cơ chế ở phía JNDI provider, có liên quan `LdapContextSource#setPooled(...)`. Việc bật nó không cung cấp toàn bộ khả năng kiểm tra sức khỏe/quan sát như một pool wrapper của ứng dụng.
-2. **Spring LDAP pooling support:** pool bao quanh một `ContextSource` và cung cấp các handle được mượn, hỗ trợ cấu hình lifecycle/validation tùy phiên bản và implementation, chẳng hạn các implementation dựa trên Apache Commons Pool.
+1. **Native JNDI LDAP connection pooling:** a mechanism inside the JNDI provider, controlled via `LdapContextSource#setPooled(...)`. Enabling it does not provide the full health-checking and observability features of an application-level pool wrapper.
+2. **Spring LDAP pooling support:** a pool wrapping a `ContextSource` and issuing borrowed handles, supporting lifecycle/validation configuration depending on version and implementation, such as implementations based on Apache Commons Pool.
 
-Với Spring LDAP, nên dùng đúng lớp hỗ trợ pooling tương ứng **phiên bản thư viện thực tế** và cấu hình dựa trên tài liệu phiên bản đó. Không tự giả định tên class, gói thư viện hoặc thuộc tính của `PoolingContextSource` giống hệt giữa mọi thế hệ Spring LDAP.
+With Spring LDAP, use the pooling support class matching your **actual library version** and configure it based on that version's documentation. Do not assume class names, packages, or `PoolingContextSource` properties are identical across every Spring LDAP generation.
 
-### 6.1. Đặt validation ở những thời điểm thích hợp
+### 6.1. Placing Validation at the Right Times
 
-Một pooling implementation có thể hỗ trợ:
+A pooling implementation may support:
 
-| Cơ chế | Mục đích | Chi phí/giới hạn |
+| Mechanism | Purpose | Cost/limitation |
 | --- | --- | --- |
-| Kiểm tra khi mượn (*test on borrow*) | Ngăn cấp context chết cho request mới | Thêm một lần kiểm tra hoặc round trip, tăng độ trễ |
-| Kiểm tra khi trả (*test on return*) | Phát hiện một số lỗi trước khi đưa về idle | Thêm chi phí khi kết thúc thao tác; không thay logic invalidate rõ ràng |
-| Kiểm tra idle định kỳ | Loại kết nối chết do timeout mạng/server | Cần evictor/validation scheduler; phát hiện không tức thời |
-| Giới hạn idle lifetime | Giảm tỷ lệ giữ kết nối quá lâu | Có thể làm tăng số lần mở kết nối |
-| Giới hạn kích thước pool và thời gian chờ mượn | Tránh cạn tài nguyên hoặc treo vô hạn | Cần sizing theo tải và số kết nối server cho phép |
+| Check on borrow (*test on borrow*) | Prevent handing a dead context to a new request | Adds a check or round trip, increasing latency |
+| Check on return (*test on return*) | Catch some errors before moving to idle | Adds overhead at operation completion; does not replace explicit invalidation logic |
+| Periodic idle check | Evict dead connections caused by network/server timeouts | Requires an evictor/validation scheduler; detection is not instantaneous |
+| Idle lifetime limit | Reduce holding connections too long | May increase connection-opening frequency |
+| Pool size and borrow wait limits | Avoid resource exhaustion or indefinite hangs | Requires sizing based on load and server connection limits |
 
-Validator cần kiểm tra bằng thao tác đủ nhẹ, có timeout và không làm thay đổi dữ liệu. Tránh health check dựa vào DN/entry chưa chắc tồn tại hoặc cần quyền cao, vì có thể loại nhầm context khỏe.
+A validator should test using an operation that is lightweight enough, has a timeout, and does not mutate data. Avoid health checks relying on DNs/entries that may not exist or require high privileges, as they can falsely evict healthy contexts.
 
-### 6.2. Lưu ý với StartTLS
+### 6.2. Notes on StartTLS
 
-**StartTLS** khởi tạo bằng `ldap://`, nâng cấp lên TLS rồi mới bind. Việc tái sử dụng một kết nối vật lý yêu cầu pool giữ nguyên tính hợp lệ của phiên TLS, trạng thái xác thực và cách đóng context. Vì vậy:
+**StartTLS** initializes over `ldap://`, upgrades to TLS, and only then binds. Reusing a physical connection requires the pool to preserve TLS session validity, authentication state, and proper context closure. Therefore:
 
-- Không bật **native JNDI pooling** cho StartTLS chỉ để giảm thời gian handshake nếu chưa có bằng chứng tương thích.
-- Nếu dùng pool wrapper, kiểm chứng cách tạo context mới, chiến lược TLS, validation, close/release và destroy.
-- Khi StartTLS handshake thất bại, phải hủy kết nối đang ở trạng thái chưa bảo vệ; **không đưa nó vào pool để xử lý request kế tiếp**.
-- Khi chứng chỉ server/CA hoặc thông tin xác thực thay đổi, quản lý vòng đời pool để context cũ không tiếp tục dùng trạng thái không còn được chấp nhận.
+- Do not enable **native JNDI pooling** for StartTLS solely to save handshake time without verified compatibility.
+- If using a pool wrapper, verify how new contexts are created, along with the TLS strategy, validation, close/release, and destroy behavior.
+- When a StartTLS handshake fails, destroy the unprotected connection; **do not place it into the pool to serve subsequent requests**.
+- When server/CA certificates or credentials change, manage pool lifecycle so old contexts do not continue using obsolete security state.
 
-Với LDAPS, kết nối cũng có thể chết do network, server restart hoặc thay đổi chính sách TLS. LDAPS không làm mất yêu cầu validation; nó chỉ khác thời điểm bắt tay TLS.
+With LDAPS, connections can also die due to network issues, server restarts, or TLS policy changes. LDAPS does not eliminate the need for validation; it only changes when the TLS handshake occurs.
 
-### 6.3. Không nhầm đóng handle với đóng socket
+### 6.3. Do Not Confuse Closing a Handle with Closing a Socket
 
-Giả sử `LdapTemplate` đã hoàn tất tìm kiếm và release context. Nếu pool trả context vật lý này về trạng thái idle thì **đúng**. Chỉ khi lỗi ở dưới đã khiến kết nối vật lý không hợp lệ, pool mới phải destroy.
+Suppose `LdapTemplate` finishes a search and releases the context. If the pool returns that physical context to the idle state, that is **correct**. Only when an underlying error has invalidated the physical connection must the pool destroy it.
 
-Để kiểm thử chính xác, log/metric nên phân biệt **release của handle**, **validation failure**, **invalidate** và **physical close**. Đếm mọi lời gọi `close()` như “đã đóng socket” sẽ tạo kết luận sai về tỷ lệ tái sử dụng.
+For accurate testing, logs and metrics should distinguish **handle release**, **validation failure**, **invalidate**, and **physical close**. Counting every `close()` call as "closed a socket" leads to false conclusions about reuse rates.
 
-## 7. Khi nào không được return một context?
+## 7. When Must a Context Not Be Returned?
 
-| Tình huống quan sát được | Đánh giá | Hành động hợp lý |
+| Observed situation | Assessment | Appropriate action |
 | --- | --- | --- |
-| Search hợp lệ, context vẫn kết nối và xác thực đúng | Có thể tái sử dụng | Release qua pool wrapper/return theo hợp đồng |
-| Không tìm thấy entry, LDAP server trả lỗi nghiệp vụ bình thường | Context có thể vẫn khỏe | Không mặc định invalidate; phân loại lỗi |
-| Socket bị đóng, connection reset, server ngắt phiên | Kết nối vật lý không còn tin cậy | Invalidate/destroy |
-| `CommunicationException` hoặc lỗi mạng nghiêm trọng | Có khả năng context hỏng | Invalidate hoặc kiểm tra cụ thể theo hợp đồng pool |
-| TLS handshake/StartTLS thất bại | Kênh chưa được xác lập an toàn | Đóng và hủy, không bind hay return |
-| Context vật lý đã bị gọi `close()` trực tiếp | Không thể dùng lại | Không return; destroy/loại bỏ |
-| Handle pooled proxy đã release bằng `close()` | Bên mượn không còn quyền dùng | Không dùng handle lần nữa; pool tự quyết định tài nguyên vật lý |
-| Lỗi xác thực làm thay đổi trạng thái bind hoặc nghi ngờ rò rỉ danh tính | Trạng thái context không bảo đảm đúng quyền | Không trả vào pool dùng chung; xử lý theo chính sách pool/danh tính |
-| Pool shutdown hoặc object bị evict | Không còn thuộc pool hoạt động | Đóng vật lý qua factory |
+| Valid search, context remains connected and properly authenticated | Safe to reuse | Release via pool wrapper/return per contract |
+| Entry not found, LDAP server returns normal business error | Context may still be healthy | Do not invalidate by default; classify the error |
+| Socket closed, connection reset, server terminated session | Physical connection no longer trustworthy | Invalidate/destroy |
+| `CommunicationException` or severe network error | Context likely broken | Invalidate or inspect specifically per pool contract |
+| TLS handshake/StartTLS failed | Secure channel not established | Close and destroy; do not bind or return |
+| Physical context had `close()` called directly | Cannot be reused | Do not return; destroy/discard |
+| Pooled proxy handle already released via `close()` | Borrower no longer owns it | Do not use handle again; pool decides physical resource fate |
+| Auth failure altered bind state or identity leak suspected | Context state no longer guarantees right permissions | Do not return to shared pool; handle per pool/identity policy |
+| Pool shutdown or object evicted | No longer part of active pool | Close physically via factory |
 
-Nếu lỗi không rõ đã làm mất trạng thái kết nối hay chưa, ưu tiên **không cấp lại** context đó trước khi có validation phù hợp. Việc loại bỏ một kết nối có chi phí, nhưng cấp lại một kết nối không an toàn có thể kéo theo lỗi liên tiếp hoặc lẫn quyền truy cập.
+If it is unclear whether an error broke the connection state, prefer **not re-issuing** that context before proper validation. Discarding one connection has a cost, whereas re-issuing an unsafe connection can cause cascading errors or permission mix-ups.
 
-### 7.1. Tránh double close và double return
+### 7.1. Avoiding Double Close and Double Return
 
-Với wrapper pooled:
+With a pooled wrapper:
 
 ~~~text
 handle = poolingContextSource.getReadOnlyContext()
 try:
     performSearch(handle)
 finally:
-    handle.close()     # Một lần, theo hợp đồng release của pool
-    # Không gọi thêm pool.returnObject(handle)
-    # Không gọi handle.search(...) sau khi close
+    handle.close()     # Once, per the pool's release contract
+    # Do not additionally call pool.returnObject(handle)
+    # Do not call handle.search(...) after close
 ~~~
 
-Đoạn trên là **mã giả**. Nếu dùng API `LdapTemplate`, chính template đã xử lý việc kết thúc context; không thêm một lớp `close()` do service gọi. Nếu tự dùng `ContextSource`, có thể dùng `LdapUtils.closeContext(...)` theo kiểu ví dụ ở mục 4.1.
+The snippet above is **pseudocode**. When using the `LdapTemplate` API, the template itself handles ending the context; do not add an extra `close()` in the service. When using `ContextSource` directly, you can use `LdapUtils.closeContext(...)` as shown in section 4.1.
 
-Trong một pool tự viết, cần đảm bảo mỗi lần borrow dẫn đến **một** trong hai nhánh kết thúc: return hoặc invalidate. Gọi cả hai, gọi lặp, hoặc return sau physical close sẽ làm hỏng kế toán pool, cạn connection hoặc gây lỗi tái sử dụng.
+In a custom-written pool, ensure every borrow leads to **exactly one** of two terminal branches: return or invalidate. Calling both, calling repeatedly, or returning after physical close corrupts pool accounting, exhausts connections, or causes reuse errors.
 
-## 8. Chẩn đoán và quan sát lỗi context chết
+## 8. Diagnosing and Observing Dead-Context Errors
 
-Các triệu chứng thường gặp của việc context đã đóng bị đưa trở lại pool:
+Common symptoms of closed contexts being returned to the pool:
 
-- Request đầu tiên sau thời gian idle gặp lỗi như `javax.naming.CommunicationException` hoặc `javax.naming.NamingException` liên quan kết nối đã đóng.
-- Lỗi xuất hiện thành đợt sau khi LDAP server restart, load balancer reset hoặc firewall timeout.
-- Pool ghi số context idle cao nhưng tỷ lệ mượn thành công thấp, kéo theo retry nhiều lần.
-- Một context mượn lại báo “context is closed” hoặc lỗi socket dù vừa được trả về.
-- Thao tác qua `LdapTemplate` bị timeout hoặc nhiều request đồng thời chờ vì pool bị lấp đầy tài nguyên chết.
+- The first request after an idle period hits errors like `javax.naming.CommunicationException` or `javax.naming.NamingException` related to a closed connection.
+- Errors arrive in bursts after an LDAP server restart, load balancer reset, or firewall timeout.
+- The pool reports many idle contexts, yet borrow success is low, triggering repeated retries.
+- A borrowed context reports "context is closed" or a socket error despite just having been returned.
+- `LdapTemplate` operations time out or concurrent requests queue up because the pool is filled with dead resources.
 
-Không kết luận tất cả lỗi kể trên đều do pool; DNS, TLS, chứng chỉ, ACL và thông tin bind cũng có thể gây lỗi. Cần liên kết thời điểm pool **borrow → validate → operation → return/invalidate → destroy** với triệu chứng từ LDAP server và network.
+Do not conclude all such errors are caused by the pool; DNS, TLS, certificates, ACLs, and bind credentials can also fail. Correlate pool lifecycle timestamps (**borrow → validate → operation → return/invalidate → destroy**) with symptoms from the LDAP server and network.
 
-### 8.1. Các chỉ số nên thu thập
+### 8.1. Metrics to Collect
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Active / borrowed contexts | Số context đang được sử dụng |
-| Idle contexts | Số context rảnh và có thể được mượn |
-| Wait time khi mượn | Tín hiệu pool thiếu tài nguyên, leak hoặc hoạt động quá tải |
-| Validation failures | Context được phát hiện không hợp lệ khi mượn/trả/idle |
-| Invalidations / destroys | Tần suất tài nguyên bị loại bỏ |
-| Physical connection creations | Chi phí tạo kết nối mới |
-| LDAP operation latency/errors | Tác động tới request và phân biệt lỗi mạng/nghiệp vụ |
+| Active / borrowed contexts | Number of contexts currently in use |
+| Idle contexts | Number of spare contexts available to borrow |
+| Borrow wait time | Signal of resource starvation, leaks, or overload |
+| Validation failures | Contexts detected invalid on borrow/return/idle |
+| Invalidations / destroys | Rate at which resources are discarded |
+| Physical connection creations | Cost of establishing new connections |
+| LDAP operation latency/errors | Impact on requests and separation of network vs. business errors |
 
-Tần suất destroy tăng đột biến sau mỗi đợt server restart có thể là hợp lý. Nếu hầu hết request đều phải tạo lại kết nối và nhiều context chết bị mượn, cần kiểm tra giới hạn idle, validation và cách phân loại lỗi.
+A spike in destroys right after a server restart can be expected. If nearly every request has to recreate connections and many dead contexts are borrowed, inspect idle limits, validation, and error classification.
 
-### 8.2. Xử lý khi server hoặc proxy tự đóng kết nối idle
+### 8.2. Handling Server- or Proxy-Initiated Idle Disconnects
 
-Server LDAP thường có giới hạn kết nối, timeout không hoạt động hoặc có thể khởi động lại. Network intermediary cũng có thể đóng phiên idle. Cơ chế pool không nhận được thông báo trước trong mọi trường hợp.
+LDAP servers often enforce connection limits, inactivity timeouts, or undergo restarts. Network intermediaries can also close idle sessions. The pool does not receive advance notice in every case.
 
-Một cách ứng phó là cấu hình thời gian giữ idle phù hợp, bật validation khi mượn hoặc kiểm tra idle, giới hạn thời gian chờ kết nối và retry **có kiểm soát**. Nếu một request thất bại do kết nối chết, context lỗi phải được loại bỏ trước khi lấy context mới. Với thao tác ghi LDAP, chỉ retry tự động nếu có thể xác định ngữ nghĩa thực thi và **tránh lặp thay đổi** ngoài ý muốn.
+One response is configuring appropriate idle retention times, enabling validation on borrow or idle checks, bounding connection wait times, and applying **controlled** retries. If a request fails due to a dead connection, the broken context must be discarded before obtaining a fresh one. For LDAP write operations, only retry automatically if execution semantics can be determined and **unintended duplicate mutations are avoided**.
 
-## 9. Kiểm thử vòng đời trong môi trường thực hành
+## 9. Testing Lifecycle in a Lab Environment
 
-### 9.1. Kịch bản tối thiểu
+### 9.1. Minimum Scenarios
 
-Một môi trường lab có LDAP server thử nghiệm, Spring LDAP và pool được cấu hình nên kiểm tra:
+A lab environment with a test LDAP server, Spring LDAP, and a configured pool should verify:
 
-1. **Borrow/return bình thường:** liên tục gọi `LdapTemplate.search(...)` rồi xác minh số context active trở về mức ban đầu; không tăng leak.
-2. **Đóng handle:** sau `close()` trên pooled proxy, cố dùng handle cũ phải không được phép theo hợp đồng; request mới phải nhận context được cấp phát hợp lệ.
-3. **Đóng vật lý:** ép đóng một context delegate ở môi trường test rồi bảo đảm nó **không** được cấp phát lại như context khỏe.
-4. **Server restart:** restart LDAP server khi pool có idle connections; các context chết phải bị loại bỏ, kết nối mới phải được xác thực lại.
-5. **Idle timeout:** để kết nối lâu hơn timeout của server/proxy; kiểm tra validation và eviction trước khi cấp cho request.
-6. **Network failure:** ngắt đường truyền giữa client và server; lỗi mạng không được khiến context hỏng được đánh dấu idle hợp lệ.
-7. **Nhiều request đồng thời:** không dùng chung một context đã mượn giữa các luồng; active count, wait time và borrow/return cân bằng sau khi tải giảm.
-8. **TLS failure:** với LDAPS/StartTLS, chứng chỉ sai hoặc handshake lỗi không được đưa context vào pool an toàn; không fallback xuống LDAP rõ.
+1. **Normal borrow/return:** repeatedly call `LdapTemplate.search(...)` and verify active contexts return to baseline with no leak growth.
+2. **Closing the handle:** after calling `close()` on a pooled proxy, attempting to use the old handle must be disallowed by contract; new requests must receive validly issued contexts.
+3. **Physical close:** force-close a delegate context in a test setup and ensure it is **never** re-issued as a healthy context.
+4. **Server restart:** restart the LDAP server while the pool holds idle connections; dead contexts must be evicted and new connections re-authenticated.
+5. **Idle timeout:** leave connections idle longer than the server/proxy timeout; verify validation and eviction before issuing to requests.
+6. **Network failure:** sever the path between client and server; network failures must never leave a broken context marked validly idle.
+7. **Concurrent requests:** never share a borrowed context across threads; active counts, wait times, and borrow/return balance after load subsides.
+8. **TLS failure:** with LDAPS/StartTLS, invalid certificates or handshake errors must not place a context into a healthy pool; never fall back to cleartext LDAP.
 
-### 9.2. Bảng kiểm thử kỳ vọng
+### 9.2. Expected Verification Matrix
 
-| Thử nghiệm | Kết quả cần khẳng định |
+| Test | Assertion to verify |
 | --- | --- |
-| 100 lần search hợp lệ qua pool | Không giữ context active vô hạn; không có lỗi “closed” |
-| Context còn khỏe được release qua wrapper | Pool có thể tái sử dụng tài nguyên vật lý sau validation |
-| Context vật lý đã đóng bị đưa vào nhánh return của pool tự xây | Validator phát hiện và loại bỏ; bài test phải thất bại nếu object chết được mượn lại |
-| Thử dùng handle sau release | Bị từ chối theo hợp đồng của wrapper, không tạo truy vấn LDAP tiếp theo từ handle cũ |
-| Socket reset trong lúc query | Context lỗi bị invalidate/destroy, không trở thành idle khỏe |
-| LDAP search trả `NameNotFoundException` | Được xử lý như lỗi nội dung; không mặc định hủy cả pool |
-| StartTLS handshake thất bại | Không có simple bind trên kết nối rõ, không return phiên thiếu TLS |
-| Pool shutdown | Mọi context idle/active được xử lý theo lifecycle, không cấp phát mới |
+| 100 valid searches through the pool | Active contexts do not stay held indefinitely; no "closed" errors |
+| Healthy context released via wrapper | Pool can reuse the physical resource after validation |
+| Closed physical context sent to custom pool return branch | Validator catches and discards it; test must fail if the dead object is re-borrowed |
+| Attempting to use handle after release | Rejected per wrapper contract; no subsequent LDAP query runs on the old handle |
+| Socket reset during query | Broken context is invalidated/destroyed, never becomes healthy idle |
+| LDAP search returns `NameNotFoundException` | Handled as content error; does not wipe out the entire pool by default |
+| StartTLS handshake fails | No simple bind on cleartext connection; no TLS-less session returned |
+| Pool shutdown | All idle/active contexts handled per lifecycle; no new allocations |
 
-Không chạy kiểm thử lỗi mạng và certificate trên tài khoản sản xuất. Nếu cần bắt gói tin để kiểm chứng, chỉ dùng dữ liệu giả trong môi trường có thẩm quyền.
+Never run network fault injection or certificate failure tests against production accounts. If packet capture is needed for verification, use dummy data only in an authorized environment.
 
-### 9.3. Một thử nghiệm có giá trị hơn kiểm tra riêng hàm return
+### 9.3. A More Valuable Test Than Mocking `returnObject`
 
-Thay vì chỉ mock `pool.returnObject(...)` và khẳng định nó được gọi, hãy chạy bài test tích hợp với **một LDAP server thử nghiệm** hoặc fake context có trạng thái `open/closed`:
+Instead of only mocking `pool.returnObject(...)` and asserting it was called, run an integration test against a **test LDAP server** or a fake context tracking `open/closed` state:
 
-- Mượn context thứ nhất, đóng vật lý để mô phỏng lỗi, chạy nhánh invalidate.
-- Mượn context thứ hai và thực hiện một `search` thực tế.
-- Đảm bảo context thứ hai **khác** context vật lý đã bị hủy; không có truy vấn nào chạy qua đối tượng đã đóng.
-- Kiểm tra số lần destroy và số tài nguyên active/idle cuối bài test.
+- Borrow the first context, close it physically to simulate failure, and execute the invalidate branch.
+- Borrow a second context and execute a real `search`.
+- Ensure the second context is **distinct** from the destroyed physical context; no query runs through the closed object.
+- Check destroy counts and final active/idle counts at the end of the test.
 
-Nhờ đó, kiểm thử chứng minh **hành vi quan sát được** thay vì chỉ lặp lại câu lệnh trong implementation.
+This proves **observable behavior** rather than merely echoing implementation statements.
 
-## 10. Tình huống thực tế: lỗi sau khi LDAP server restart
+## 10. Real-World Scenario: Errors After an LDAP Server Restart
 
-**Bối cảnh:** Một ứng dụng nội bộ dùng `LdapTemplate` để tìm người dùng và kiểm tra `memberOf` trên LDAPS. Để giảm độ trễ, nhóm phát triển tự xây pool `DirContext` với kích thước tối đa 20. Sau mỗi thao tác, code gọi:
+**Context:** An internal application uses `LdapTemplate` to look up users and check `memberOf` over LDAPS. To reduce latency, the dev team built a custom `DirContext` pool of max size 20. After every operation, the code calls:
 
 ~~~text
 finally:
@@ -391,33 +391,33 @@ finally:
     pool.returnObject(context)
 ~~~
 
-Sau khi LDAP server restart vào ban đêm, các truy vấn sáng hôm sau xuất hiện nhiều `CommunicationException`. Nhóm vận hành thấy pool vẫn báo có 15 context idle nên nghĩ server đang thiếu tài nguyên.
+After the LDAP server restarts overnight, queries the next morning throw numerous `CommunicationException` errors. Operations sees the pool still reporting 15 idle contexts and assumes the server is short on resources.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Hai dòng xử lý `finally` có vấn đề gì nếu `context` là **context vật lý** do pool tự xây quản lý?
-2. Nếu `context` thực chất là một proxy của pooling context source, ý nghĩa của `context.close()` thay đổi ra sao?
-3. Nên thay đổi cách phân nhánh return/invalidate như thế nào sau lỗi mạng?
-4. Những cấu hình validation và eviction nào giúp loại context đã bị server đóng trong thời gian idle?
-5. Làm sao chứng minh bản sửa hoạt động qua bài kiểm thử tích hợp?
+1. What is wrong with those two `finally` lines if `context` is a **physical context** managed by a custom pool?
+2. If `context` is actually a proxy from a pooling context source, how does the meaning of `context.close()` change?
+3. How should the return/invalidate branching be changed after network errors?
+4. Which validation and eviction settings help discard contexts closed by the server while idle?
+5. How can you prove the fix works through an integration test?
 
-**Gợi ý giải:**
+**Solution hints:**
 
-1. `context.close()` đóng tài nguyên vật lý, nhưng `returnObject(context)` vẫn đưa đối tượng đã đóng vào pool; khi mượn lại sẽ gặp lỗi. Pool/factory phải quyết định đóng vật lý khi destroy.
-2. Với pooled wrapper, `close()` thường là **release handle** theo hợp đồng pool, không đồng nghĩa socket vật lý bị đóng. Không gọi thêm `returnObject(...)` thủ công cho proxy này.
-3. Đánh giá lỗi: khi có bằng chứng connection/TLS bị hỏng, invalidate để pool destroy; chỉ return context hợp lệ. Mỗi lần borrow đi tới một nhánh kết thúc.
-4. Cấu hình validation khi mượn, khi idle hoặc khi trả theo nhu cầu, idle timeout thích hợp, kết nối và read timeout có giới hạn; tránh health check gây tải lớn.
-5. Dùng LDAP server lab: thực hiện search, tạo idle context, restart server, kiểm tra context chết bị loại, và lần mượn tiếp theo chỉ dùng kết nối mới hợp lệ. Thu thập metric active/idle và destroy/validation failure.
+1. `context.close()` closes the physical resource, yet `returnObject(context)` still places the closed object back into the pool; borrowing it again triggers errors. The pool/factory must control physical closing during destroy.
+2. With a pooled wrapper, `close()` is typically a **handle release** under the pool contract, not closing the physical socket. Do not additionally call `returnObject(...)` manually on this proxy.
+3. Evaluate errors: when there is evidence of broken connection/TLS state, invalidate so the pool destroys it; only return valid contexts. Each borrow ends in a single terminal branch.
+4. Configure validation on borrow, while idle, or on return as needed, appropriate idle timeouts, and bounded connect/read timeouts; avoid heavy health checks.
+5. Use a lab LDAP server: run searches, create idle contexts, restart the server, verify dead contexts are evicted, and confirm subsequent borrows use only fresh valid connections. Collect active/idle metrics and destroy/validation failure counts.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Xác định rõ pool đang quản lý **context vật lý** hay cung cấp **pooled proxy** có `close()` nghĩa là release.
-- [ ] Đảm bảo service chỉ giữ `LdapTemplate`/`ContextSource`, không giữ `DirContext` đã mượn qua nhiều request hoặc luồng.
-- [ ] Mỗi lần borrow được kết thúc **đúng một lần** bằng return hoặc invalidate; không vừa physical close vừa return.
-- [ ] Context lỗi mạng, socket đóng, TLS hỏng hoặc trạng thái xác thực không tin cậy phải bị **invalidate/destroy**.
-- [ ] Lỗi nghiệp vụ LDAP được phân loại riêng, không phá hủy hàng loạt context khỏe.
-- [ ] Pool có validation thích hợp, timeout, eviction, kích thước tối đa và metric để phát hiện stale connection.
-- [ ] Các đường StartTLS, LDAPS, endpoint dự phòng, referral và phân biệt danh tính bind đã được kiểm thử cùng cơ chế pooling.
-- [ ] Bài test tích hợp chứng minh context vật lý đã đóng **không thể xuất hiện lại** trong lần borrow sau.
+- [ ] Clearly identify whether the pool manages **physical contexts** or issues **pooled proxies** where `close()` means release.
+- [ ] Ensure services hold only `LdapTemplate`/`ContextSource`, never retaining a borrowed `DirContext` across requests or threads.
+- [ ] Every borrow terminates **exactly once** via return or invalidate; never both physical close and return.
+- [ ] Contexts with network errors, closed sockets, broken TLS, or untrusted authentication state must be **invalidated/destroyed**.
+- [ ] LDAP business errors are classified separately without wiping out healthy contexts en masse.
+- [ ] The pool has appropriate validation, timeouts, eviction, max size, and metrics to detect stale connections.
+- [ ] StartTLS, LDAPS, failover endpoints, referrals, and bind identity isolation are all tested alongside pooling.
+- [ ] Integration tests prove a closed physical context **can never reappear** in a subsequent borrow.
 
-**Ghi nhớ:** `close()` trên một **pooled handle** có thể là hành vi release bình thường, trong khi `close()` trên **context vật lý** khiến nó không còn khả năng tái sử dụng. Điều cần bảo đảm trong Spring LDAP là **không bao giờ cấp lại một context vật lý đã đóng, lỗi hoặc không còn trạng thái xác thực/TLS hợp lệ**, đồng thời không dùng lại handle đã được trả về pool.
+**Remember:** `close()` on a **pooled handle** can be normal release behavior, whereas `close()` on a **physical context** renders it non-reusable. What must be guaranteed in Spring LDAP is **never re-issuing a physical context that is closed, broken, or no longer holds valid authentication/TLS state**, and never reusing a handle already returned to the pool.

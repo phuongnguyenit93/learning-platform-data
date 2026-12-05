@@ -1,39 +1,39 @@
-# Tạo, đọc, lưu, xóa và thay đổi định danh trên Redis
+# Creating, Reading, Saving, Deleting, and Changing Session IDs in Redis
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Redis là kho dữ liệu key-value trong bộ nhớ, thường được dùng làm repository chia sẻ cho session khi ứng dụng Spring chạy trên nhiều instance. Để vận hành Spring Session với Redis, cần hiểu các thao tác cơ bản trên Redis và cách Spring Session ánh xạ vòng đời của một phiên vào repository.
+Redis is an in-memory key-value data store commonly used as a shared session repository when a Spring application runs across multiple instances. To operate Spring Session with Redis, you need to understand basic Redis operations and how Spring Session maps a session's lifecycle onto the repository.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách Redis tổ chức key, value, hash và TTL.
-- Phân biệt thao tác Redis trực tiếp với thao tác session qua Spring Session.
-- Mô tả cách tạo, đọc, cập nhật, lưu và xóa session trong Redis.
-- Hiểu vì sao dữ liệu session có thể được ghi ở cuối request hoặc ngay khi thay đổi.
-- Thay đổi Session ID an toàn qua Servlet API.
-- Kiểm tra key, kiểu dữ liệu và TTL bằng redis-cli mà không làm hỏng dữ liệu phiên.
-- Nhận diện rủi ro khi tự sửa hoặc xóa key nội bộ của Spring Session.
+- Explain how Redis organizes keys, values, hashes, and TTLs.
+- Distinguish direct Redis operations from session operations through Spring Session.
+- Describe how sessions are created, read, updated, saved, and deleted in Redis.
+- Understand why session data can be written at the end of a request or immediately upon change.
+- Safely change the Session ID through the Servlet API.
+- Inspect keys, data types, and TTLs with `redis-cli` without corrupting session data.
+- Recognize the risks of manually modifying or deleting Spring Session's internal keys.
 
-## 1. Redis lưu dữ liệu theo key
+## 1. Redis Stores Data by Key
 
-Redis là một data store dạng key-value. Mỗi giá trị được truy cập thông qua một key. Key có thể đại diện cho string, hash, list, set, sorted set hoặc kiểu dữ liệu khác được Redis hỗ trợ.
+Redis is a key-value data store. Each value is accessed via a key. A key can represent a string, hash, list, set, sorted set, or another data type supported by Redis.
 
-Một số lệnh cơ bản:
+Some basic commands:
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 |---|---|
-| `SET key value` | Tạo hoặc ghi đè giá trị kiểu string |
-| `GET key` | Đọc giá trị kiểu string |
-| `DEL key` | Xóa một hoặc nhiều key |
-| `EXPIRE key seconds` | Đặt thời hạn tồn tại tính bằng giây |
-| `TTL key` | Xem số giây còn lại trước khi key hết hạn |
-| `PTTL key` | Xem thời gian còn lại theo mili giây |
-| `TYPE key` | Xem kiểu dữ liệu của key |
-| `HSET key field value` | Ghi một field vào hash |
-| `HGET key field` | Đọc một field trong hash |
-| `HGETALL key` | Đọc các field và value của hash |
+| `SET key value` | Creates or overwrites a string value |
+| `GET key` | Reads a string value |
+| `DEL key` | Deletes one or more keys |
+| `EXPIRE key seconds` | Sets a time to live in seconds |
+| `TTL key` | Views remaining seconds before the key expires |
+| `PTTL key` | Views remaining time in milliseconds |
+| `TYPE key` | Views the data type of a key |
+| `HSET key field value` | Writes a field into a hash |
+| `HGET key field` | Reads a field from a hash |
+| `HGETALL key` | Reads all fields and values of a hash |
 
-Ví dụ tạo một key độc lập cho dữ liệu ứng dụng:
+Example of creating a standalone key for application data:
 
 ~~~text
 SET demo:cart:42 "cart-2026"
@@ -43,25 +43,25 @@ TTL demo:cart:42
 DEL demo:cart:42
 ~~~
 
-Ví dụ trên minh họa các thao tác Redis cơ bản. Key `demo:cart:42` là dữ liệu ứng dụng do ví dụ tạo ra, không phải key nội bộ của Spring Session.
+This example illustrates basic Redis operations. The `demo:cart:42` key is application data created by the example, not an internal Spring Session key.
 
-### Key namespace
+### Key Namespace
 
-Key nên có namespace để phân biệt ứng dụng, môi trường và loại dữ liệu. Ví dụ:
+Keys should have a namespace to distinguish applications, environments, and data types. For example:
 
 - `shop:dev:cart:42`
 - `shop:prod:cache:product:1001`
 - `shop:session:sessions:<session-id>`
 
-Spring Session có namespace riêng. Namespace mặc định thường bắt đầu bằng `spring:session`; có thể cấu hình namespace khác theo môi trường và phiên bản Spring Boot.
+Spring Session has its own namespace. The default namespace typically starts with `spring:session`; you can configure a different namespace depending on your environment and Spring Boot version.
 
-Không nên để nhiều ứng dụng dùng chung một namespace nếu chúng có cấu trúc dữ liệu hoặc chính sách session khác nhau. Namespace giúp tránh trùng key, nhưng không thay thế quyền truy cập Redis và phân tách dữ liệu giữa các ứng dụng.
+Avoid letting multiple applications share a namespace if they have different data structures or session policies. Namespaces prevent key collisions, but they do not replace Redis access permissions or data separation across applications.
 
-## 2. Redis hash và TTL
+## 2. Redis Hashes and TTL
 
-Spring Session Redis thường lưu dữ liệu session dưới dạng hash hoặc cấu trúc key phụ trợ do repository quản lý. Một hash có thể chứa nhiều field, ví dụ thời điểm tạo, lần truy cập gần nhất, thời hạn không hoạt động và các thuộc tính session đã serialize.
+Spring Session Redis typically stores session data as a hash and auxiliary key structures managed by the repository. A hash can hold multiple fields, such as creation time, last accessed time, inactivity timeout, and serialized session attributes.
 
-Ví dụ hash độc lập để minh họa Redis:
+Standalone hash example illustrating Redis:
 
 ~~~text
 HSET demo:profile:42 name "An" locale "vi"
@@ -70,13 +70,13 @@ HGETALL demo:profile:42
 TYPE demo:profile:42
 ~~~
 
-Kết quả của `HGETALL` phụ thuộc dữ liệu đã lưu. Với session thật, một số giá trị có thể được serialize thành byte array hoặc định dạng mà redis-cli không hiển thị thành văn bản dễ đọc.
+`HGETALL` output depends on the stored data. For real sessions, some values may be serialized as byte arrays or formats that `redis-cli` does not display as human-readable text.
 
-### TTL là gì?
+### What Is TTL?
 
-TTL (time to live) là thời gian còn lại trước khi key hết hạn. Redis có thể tự loại bỏ key khi TTL kết thúc.
+TTL (time to live) is the remaining time before a key expires. Redis can automatically remove a key when its TTL reaches zero.
 
-Ví dụ:
+Example:
 
 ~~~text
 SET demo:temporary "value"
@@ -84,32 +84,32 @@ EXPIRE demo:temporary 60
 TTL demo:temporary
 ~~~
 
-Một số kết quả thường gặp của `TTL`:
+Common return values of `TTL`:
 
-- Số dương: key còn tồn tại và còn số giây tương ứng.
-- `-1`: key tồn tại nhưng không có thời hạn hết hạn.
-- `-2`: key không tồn tại.
+- A positive number: the key exists and has that many seconds remaining.
+- `-1`: the key exists but has no expiration set.
+- `-2`: the key does not exist.
 
-Đối với session, thời hạn không hoạt động được cấu hình ở Spring Session. Repository chuyển chính sách này thành thời hạn lưu trữ trên Redis. Việc key vật lý bị xóa và thời điểm repository phát hiện session hết hạn có thể có chi tiết riêng theo implementation.
+For sessions, the inactivity timeout is configured in Spring Session. The repository translates this policy into retention lifetimes in Redis. Exact details of when physical keys are deleted and when the repository detects session expiration depend on the implementation.
 
-Không nên tự đặt TTL tùy tiện cho từng key nội bộ của Spring Session. Nếu TTL không còn khớp với metadata của session, repository có thể đọc, xóa hoặc phát sự kiện vòng đời không như mong đợi.
+Do not arbitrarily set TTLs manually on individual internal Spring Session keys. If a key's TTL falls out of sync with session metadata, the repository may read, delete, or emit lifecycle events unexpectedly.
 
-## 3. Spring Session ánh xạ session vào Redis như thế nào?
+## 3. How Spring Session Maps Sessions to Redis
 
-Trong ứng dụng Servlet, controller thường thao tác qua `HttpSession`. Spring Session tích hợp vào Servlet filter chain và chuyển các thao tác session sang repository Redis.
+In Servlet applications, controllers typically interact via `HttpSession`. Spring Session plugs into the Servlet filter chain and translates session operations to the Redis repository.
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `HttpSession` | API Servlet mà controller và filter sử dụng |
-| `SessionRepositoryFilter` | Bọc request/response và thay cách quản lý session |
-| `RedisIndexedSessionRepository` | Repository Redis phổ biến có hỗ trợ index session |
-| `RedisConnectionFactory` | Cung cấp kết nối đến Redis |
-| `CookieHttpSessionIdResolver` | Đọc và gửi Session ID qua cookie |
-| Session ID | Định danh để repository tìm đúng dữ liệu phiên |
+| `HttpSession` | Servlet API used by controllers and filters |
+| `SessionRepositoryFilter` | Wraps request/response and replaces session management |
+| `RedisIndexedSessionRepository` | Common Redis repository supporting session indexing |
+| `RedisConnectionFactory` | Provides connections to Redis |
+| `CookieHttpSessionIdResolver` | Reads and sends Session IDs via cookies |
+| Session ID | Identifier used by the repository to locate the session data |
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -118,29 +118,29 @@ sequenceDiagram
     participant R as Redis Session Repository
     participant D as Redis
 
-    B->>F: Request + Cookie SESSION
+    B->>F: Request + SESSION Cookie
     F->>R: findById(sessionId)
-    R->>D: Đọc dữ liệu session
-    D-->>R: Hash và metadata
+    R->>D: Read session data
+    D-->>R: Hash and metadata
     R-->>F: Session
-    F->>F: Bọc request thành HttpSession
+    F->>F: Wrap request as HttpSession
     F-->>B: Response
-    F->>R: Lưu thay đổi session
-    R->>D: Ghi dữ liệu và thời hạn
+    F->>R: Save session changes
+    R->>D: Write data and expiration
 ~~~
 
-Redis là nơi lưu trạng thái chia sẻ. Mỗi instance ứng dụng có thể đọc cùng session nếu dùng cùng Redis endpoint, namespace, serializer và cấu hình tương thích.
+Redis acts as the shared state store. Each application instance can read the same session provided it uses the same Redis endpoint, namespace, serializer, and compatible configuration.
 
-Spring Session quản lý key và dữ liệu nội bộ. Ứng dụng không nên tự đoán toàn bộ schema Redis rồi ghi hoặc xóa trực tiếp những key đó.
+Spring Session manages internal keys and data. Applications should not guess the full Redis schema to write or delete those keys directly.
 
-## 4. Tạo session trên Redis
+## 4. Creating a Session in Redis
 
-Thông thường, session được tạo khi ứng dụng hoặc framework yêu cầu session mới. Với Servlet API:
+Typically, a session is created when the application or framework requests a new session. With the Servlet API:
 
-- `request.getSession()` trả session hiện có hoặc tạo mới nếu chưa có.
-- `request.getSession(false)` chỉ trả session hiện có; nếu không có thì trả `null`.
+- `request.getSession()` returns the existing session or creates a new one if none exists.
+- `request.getSession(false)` returns only an existing session; otherwise it returns `null`.
 
-Ví dụ controller tạo session khi thêm một mặt hàng:
+Example controller creating a session when adding an item:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -165,17 +165,17 @@ public class CartController {
 }
 ~~~
 
-Nếu request chưa có session, Spring Session tạo session thông qua repository. Khi response được hoàn tất theo luồng filter, repository lưu dữ liệu và resolver gửi Session ID về client, thường qua cookie.
+If the request does not already have a session, Spring Session creates one through the repository. As the response completes through the filter chain, the repository saves the data and the resolver sends the Session ID back to the client, usually via a cookie.
 
-Tùy cấu hình flush, một số thay đổi có thể được đẩy xuống Redis ngay trong quá trình xử lý. Với chế độ lưu ở cuối request, repository ghi các thay đổi khi request kết thúc.
+Depending on flush settings, some changes may be pushed to Redis immediately during processing. Under end-of-request save mode, the repository writes changes when the request finishes.
 
-Không nên tạo session cho mọi endpoint nếu endpoint không cần trạng thái. Dùng `getSession(false)` để kiểm tra phiên hiện có mà không vô tình tạo session mới.
+Do not create a session on every endpoint if the endpoint does not need state. Use `getSession(false)` to check for an existing session without inadvertently creating a new one.
 
-## 5. Đọc session từ Redis
+## 5. Reading a Session from Redis
 
-Client gửi lại Session ID trong cookie hoặc header theo resolver đã cấu hình. Spring Session dùng ID đó để tra cứu session trong Redis repository.
+The client sends back the Session ID in a cookie or header according to the configured resolver. Spring Session uses that ID to look up the session in the Redis repository.
 
-Ví dụ đọc thuộc tính mà không tạo session mới:
+Example reading an attribute without creating a new session:
 
 ~~~java
 @GetMapping("/cart")
@@ -192,27 +192,27 @@ public String readCart(HttpServletRequest request) {
 }
 ~~~
 
-Quy trình đọc:
+Read sequence:
 
-1. Client gửi cookie chứa Session ID.
-2. `SessionRepositoryFilter` đọc ID qua resolver.
-3. Repository tìm session trong Redis.
-4. Nếu tìm thấy, session được gắn vào request wrapper.
-5. Controller đọc thuộc tính qua `getAttribute`.
+1. Client sends a cookie containing the Session ID.
+2. `SessionRepositoryFilter` reads the ID via the resolver.
+3. The repository looks up the session in Redis.
+4. If found, the session is attached to the request wrapper.
+5. The controller reads the attribute via `getAttribute`.
 
-Nếu Redis không có session tương ứng, session đã hết hạn hoặc ID không hợp lệ, `getSession(false)` trả `null`. Nếu controller gọi `getSession()`, một session mới có thể được tạo.
+If Redis does not have a matching session, the session has expired, or the ID is invalid, `getSession(false)` returns `null`. If the controller calls `getSession()`, a new session may be created.
 
-### Kiểm tra dữ liệu bằng redis-cli
+### Inspecting Data with `redis-cli`
 
-Có thể dùng `SCAN` để tìm key theo namespace:
+You can use `SCAN` to find keys by namespace:
 
 ~~~text
 SCAN 0 MATCH spring:session:* COUNT 100
 ~~~
 
-Lệnh `SCAN` trả cursor và một nhóm key. Tiếp tục gọi `SCAN` với cursor mới cho đến khi cursor bằng `0`. Kết quả có thể thay đổi khi dữ liệu đang được thêm hoặc xóa.
+`SCAN` returns a cursor and a batch of keys. Continue calling `SCAN` with the new cursor until the cursor becomes `0`. Results may shift as keys are added or deleted concurrently.
 
-Khi đã có key cụ thể, có thể kiểm tra:
+Once you have a specific key, you can inspect:
 
 ~~~text
 TYPE <key>
@@ -221,15 +221,15 @@ PTTL <key>
 HGETALL <key>
 ~~~
 
-Cấu trúc key và field nội bộ phụ thuộc repository và phiên bản Spring Session. Hãy xem các lệnh trên là công cụ quan sát. Không giả định mọi key session đều là hash hoặc mọi thuộc tính đều đọc được thành văn bản.
+Internal key and field structures depend on the repository and Spring Session version. Treat these commands as inspection tools. Do not assume every session key is a hash or every attribute is readable as plain text.
 
-Trong môi trường production, tránh dùng `KEYS` với pattern rộng vì lệnh này có thể chặn Redis khi số lượng key lớn. `SCAN` phù hợp hơn cho việc duyệt key theo từng đợt.
+In production environments, avoid `KEYS` with broad patterns because it can block Redis when key counts are high. `SCAN` is better suited for iterating over keys in batches.
 
-## 6. Cập nhật và lưu thay đổi session
+## 6. Updating and Saving Session Changes
 
-Khi controller gọi `setAttribute`, Spring Session đánh dấu thuộc tính được cập nhật theo cơ chế lưu của repository.
+When a controller calls `setAttribute`, Spring Session marks the attribute as updated according to the repository's save mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpSession session = request.getSession();
@@ -237,22 +237,22 @@ session.setAttribute("cartId", "cart-100");
 session.setAttribute("locale", "vi");
 ~~~
 
-Có hai khái niệm cần phân biệt:
+Two concepts should be distinguished:
 
-- `SaveMode` xác định nhóm thuộc tính nào cần được lưu khi session được ghi.
-- `FlushMode` xác định thời điểm thay đổi được đẩy xuống repository.
+- `SaveMode` determines which set of attributes should be saved when the session is written.
+- `FlushMode` determines when changes are pushed down to the repository.
 
-Các chế độ cụ thể và giá trị mặc định phụ thuộc phiên bản Spring Session và repository. Với cấu hình phổ biến:
+Specific modes and defaults depend on the Spring Session version and repository. Under common configurations:
 
-| Chế độ | Hành vi khái quát |
+| Mode | General Behavior |
 |---|---|
-| `SaveMode.ON_SET_ATTRIBUTE` | Lưu các thuộc tính được đặt hoặc đánh dấu thay đổi |
-| `SaveMode.ON_GET_ATTRIBUTE` | Bao gồm cả thuộc tính được đọc trong tập cần lưu |
-| `SaveMode.ALWAYS` | Lưu tất cả thuộc tính khi session được lưu |
-| `FlushMode.ON_SAVE` | Gom thay đổi và ghi khi session được lưu, thường cuối request |
-| `FlushMode.IMMEDIATE` | Ghi thay đổi sớm ngay khi có thể sau thao tác cập nhật |
+| `SaveMode.ON_SET_ATTRIBUTE` | Saves attributes that were set or marked as changed |
+| `SaveMode.ON_GET_ATTRIBUTE` | Also includes attributes that were read in the set to be saved |
+| `SaveMode.ALWAYS` | Saves all attributes whenever the session is saved |
+| `FlushMode.ON_SAVE` | Batches changes and writes when the session is saved, typically at request end |
+| `FlushMode.IMMEDIATE` | Writes changes as early as possible after update operations |
 
-Ví dụ cấu hình qua properties:
+Example configuration via properties:
 
 ~~~properties
 spring.session.redis.namespace=shop:session
@@ -261,13 +261,13 @@ spring.session.redis.save-mode=on-set-attribute
 spring.session.timeout=30m
 ~~~
 
-Hãy kiểm tra tên property và giá trị được hỗ trợ trong đúng phiên bản Spring Boot/Spring Session của dự án. Khi đã có auto-configuration, không nên thêm cấu hình thủ công chồng lấn.
+Check the property names and supported values in your project's exact Spring Boot/Spring Session versions. When auto-configuration is already active, avoid adding overlapping manual configuration.
 
-### Thay đổi object khả biến
+### Mutating Mutable Objects
 
-Nếu session chứa một `List`, `Map` hoặc object có thể thay đổi, việc sửa object tại chỗ có thể không được dirty tracking nhận biết theo cách bạn mong muốn.
+If a session holds a `List`, `Map`, or mutable object, modifying the object in place might not be detected by dirty tracking the way you expect.
 
-Ví dụ:
+Example:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -276,17 +276,17 @@ List<String> items =
 
 items.add("BOOK-01");
 
-// Đặt lại để biểu đạt rõ thuộc tính đã thay đổi.
+// Re-set to explicitly indicate the attribute changed.
 session.setAttribute("items", items);
 ~~~
 
-Cách dễ kiểm soát hơn là tạo object mới rồi gọi `setAttribute`. Điều này đặc biệt hữu ích với repository dùng chung và nhiều request.
+An easier-to-reason-about approach is to create a new object and call `setAttribute`. This is especially helpful with a shared repository and concurrent requests.
 
-Không nên xem `FlushMode.IMMEDIATE` là cơ chế transaction. Nó điều khiển thời điểm ghi, không tự giải quyết lost update khi nhiều request cùng sửa một thuộc tính.
+Do not treat `FlushMode.IMMEDIATE` as a transaction mechanism. It controls write timing; it does not prevent lost updates when concurrent requests modify the same attribute.
 
-## 7. Xóa session trên Redis
+## 7. Deleting a Session in Redis
 
-Khi người dùng đăng xuất hoặc ứng dụng cần hủy phiên, có thể gọi `invalidate()`:
+When a user logs out or the application needs to destroy a session, it can call `invalidate()`:
 
 ~~~java
 @PostMapping("/logout")
@@ -301,23 +301,23 @@ public String logout(HttpServletRequest request) {
 }
 ~~~
 
-Spring Session xử lý việc xóa session qua repository. Resolver cũng có thể gửi chỉ thị để client xóa cookie hoặc ngừng gửi Session ID.
+Spring Session handles deleting the session through the repository. The resolver can also emit instructions for the client to clear the cookie or stop sending the Session ID.
 
-Các bước khái quát:
+High-level steps:
 
-1. Ứng dụng lấy session hiện có.
-2. Ứng dụng gọi `invalidate()`.
-3. Spring Session đánh dấu phiên đã kết thúc.
-4. Repository xóa dữ liệu phiên và cập nhật các cấu trúc phụ trợ cần thiết.
-5. Resolver gửi response expire cookie hoặc định danh theo cơ chế đang dùng.
+1. The application retrieves the existing session.
+2. The application calls `invalidate()`.
+3. Spring Session marks the session as terminated.
+4. The repository deletes the session data and updates any necessary auxiliary structures.
+5. The resolver sends a response expiring the cookie or identifier per the active mechanism.
 
-Không nên dùng `DEL` trực tiếp lên một key session trong Redis để thay cho `invalidate()`. Một session có thể liên quan đến nhiều key, index hoặc metadata. Xóa một key bằng tay có thể để lại dữ liệu phụ hoặc làm mất event cần thiết.
+Do not use `DEL` directly on a Redis session key as a substitute for `invalidate()`. A session can involve multiple keys, indexes, or metadata. Deleting one key manually can leave orphaned auxiliary data or suppress necessary events.
 
-Nếu cần thao tác quản trị xóa một phiên cụ thể, hãy dùng API repository hoặc chức năng quản trị được ứng dụng cung cấp, không tự sửa cấu trúc Redis nội bộ.
+If an administrative operation needs to delete a specific session, use the repository API or an application-provided admin feature rather than modifying internal Redis structures directly.
 
-### Xóa một key Redis độc lập
+### Deleting an Independent Redis Key
 
-Với dữ liệu ứng dụng do chính bạn quản lý, có thể dùng `StringRedisTemplate`:
+For application-managed data that you own yourself, you can use `StringRedisTemplate`:
 
 ~~~java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -346,28 +346,28 @@ public class TemporaryValueService {
 }
 ~~~
 
-Đây là thao tác với key nghiệp vụ riêng. Không dùng service này để ghi trực tiếp key nội bộ mà Spring Session quản lý.
+This operates on your own business keys. Do not use this service to write directly to internal keys managed by Spring Session.
 
-## 8. Thay đổi Session ID
+## 8. Changing the Session ID
 
-Session ID là định danh được client gửi lại trong request. Khi người dùng đăng nhập hoặc thay đổi mức đặc quyền, ứng dụng nên thay ID để phòng chống session fixation.
+The Session ID is the identifier sent back by the client in requests. When a user logs in or changes privilege levels, the application should rotate the ID to protect against session fixation.
 
-Trong Servlet API, có thể dùng:
+In the Servlet API, you can call:
 
 ~~~java
 request.changeSessionId();
 ~~~
 
-Spring Session tích hợp với request wrapper để thay ID và cập nhật repository. Resolver gửi định danh mới về client.
+Spring Session integrates with the request wrapper to swap the ID and update the repository. The resolver sends the new identifier back to the client.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @PostMapping("/login/complete")
 public String completeLogin(HttpServletRequest request) {
     HttpSession session = request.getSession();
 
-    // Thực tế phải xác thực người dùng trước thao tác này.
+    // In practice, the user must be authenticated before this operation.
     request.changeSessionId();
 
     session.setAttribute("authenticated", true);
@@ -375,61 +375,61 @@ public String completeLogin(HttpServletRequest request) {
 }
 ~~~
 
-Ví dụ trên chỉ mô tả thời điểm đổi ID. Không đặt thuộc tính xác thực dựa trên input client. Trong ứng dụng dùng Spring Security, nên dùng session fixation protection có sẵn của framework và tránh triển khai cơ chế đổi ID thủ công chồng lấn.
+This example only illustrates when to rotate the ID. Never set authentication attributes based on client input. In applications using Spring Security, use the framework's built-in session fixation protection and avoid implementing overlapping manual ID rotation logic.
 
-### Điều gì thay đổi trong Redis?
+### What Changes in Redis?
 
-Khi Session ID thay đổi, repository cần làm cho định danh mới trỏ đến trạng thái phiên hiện tại và bảo đảm ID cũ không còn được dùng như phiên hợp lệ theo luồng đổi ID. Chi tiết thao tác key, index và thứ tự lưu phụ thuộc repository.
+When the Session ID changes, the repository must make the new identifier point to the current session state and ensure the old ID can no longer be used as a valid session under the ID-change flow. Exact key operations, index updates, and save ordering depend on the repository.
 
-Không nên tự thực hiện:
+Do not manually execute:
 
 ~~~text
 RENAME spring:session:sessions:old-id spring:session:sessions:new-id
 ~~~
 
-Lệnh này chỉ đổi tên một key. Nó không cập nhật toàn bộ index, metadata, expiration key hoặc trạng thái mà Spring Session quản lý. Dùng `request.changeSessionId()` hoặc cơ chế Spring Security là cách an toàn hơn.
+This command only renames a single key. It does not update all indexes, metadata, expiration keys, or state managed by Spring Session. Using `request.changeSessionId()` or Spring Security's built-in mechanism is much safer.
 
-### Phân biệt thay ID và tạo session mới
+### Distinguishing ID Rotation from Creating a New Session
 
-- Thay ID giữ ngữ cảnh phiên hiện tại nhưng đổi định danh mà client sử dụng.
-- Tạo session mới có thể bắt đầu một ngữ cảnh mới và không nhất thiết giữ toàn bộ thuộc tính phiên cũ.
-- Invalidate hủy phiên hiện tại và khiến ID cũ không còn tải được phiên đó.
+- Changing the ID preserves the current session context while swapping the identifier the client uses.
+- Creating a new session starts a fresh context and does not necessarily retain all attributes from the old session.
+- Invalidating destroys the current session and makes the old ID unable to load it.
 
-Chọn đúng thao tác theo mục tiêu nghiệp vụ. Sau khi đổi ID, kiểm thử rằng ID mới tải được session và ID cũ không còn được chấp nhận.
+Choose the operation matching your business objective. After changing the ID, test that the new ID loads the session and the old ID is no longer accepted.
 
-## 9. TTL và thời hạn session
+## 9. TTL and Session Lifetime
 
-Spring Session thường cấu hình thời gian không hoạt động tối đa của phiên. Ví dụ:
+Spring Session typically configures a session's maximum inactivity interval. For example:
 
 ~~~properties
 spring.session.timeout=30m
 ~~~
 
-Thời hạn này thường được ánh xạ sang TTL trong Redis repository. Khi session được truy cập, thời điểm truy cập gần nhất và thời hạn có thể được cập nhật theo cấu hình.
+This duration is generally mapped to TTLs in the Redis repository. When the session is accessed, the last accessed time and expiration can be updated per configuration.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Session timeout**: chính sách thời gian không hoạt động của phiên.
-- **Redis key TTL**: thời gian còn lại của key vật lý.
-- **Cookie Max-Age**: thời gian trình duyệt giữ cookie.
-- **Thời điểm phát event hết hạn**: có thể phụ thuộc Redis notification và cách repository phát hiện expiration.
+- **Session timeout**: The server-side session inactivity policy.
+- **Redis key TTL**: The remaining lifetime of a physical key.
+- **Cookie Max-Age**: How long the browser retains the cookie.
+- **Expiration event firing time**: May depend on Redis notifications and how the repository detects expiration.
 
-Các giá trị có liên quan nhưng không đồng nhất. Một cookie còn tồn tại không bảo đảm repository còn session. Một key hết hạn cũng không có nghĩa listener được gọi đúng mili giây timeout.
+These values are related but not identical. A surviving cookie does not guarantee the repository still holds the session. Nor does a key expiring mean listeners fire on the exact millisecond of the timeout.
 
-Khi kiểm tra TTL, hãy dùng `TTL` hoặc `PTTL` trên key cụ thể và hiểu key đó thuộc cấu trúc nào. Không tự gia hạn key nội bộ bằng `EXPIRE` để kéo dài phiên; hãy cập nhật thời hạn qua cấu hình hoặc API session phù hợp.
+When checking TTL, run `TTL` or `PTTL` on a specific key and understand which structure that key belongs to. Do not extend internal keys manually with `EXPIRE` to prolong a session; update lifetimes through configuration or the appropriate session APIs.
 
-## 10. Namespace và kiểm tra Redis trong môi trường nhiều instance
+## 10. Namespaces and Checking Redis in Multi-Instance Environments
 
-Các instance của ứng dụng cần thống nhất:
+Application instances must agree on:
 
-- Redis endpoint hoặc cluster.
-- Namespace của Spring Session.
-- Cấu hình serialization.
-- Chính sách timeout, save mode và flush mode.
-- Cấu hình resolver và cookie/header.
-- Phiên bản tương thích trong quá trình rolling deployment.
+- The Redis endpoint or cluster.
+- The Spring Session namespace.
+- Serialization configuration.
+- Timeout, save mode, and flush mode policies.
+- Resolver and cookie/header configuration.
+- Compatible versions during rolling deployments.
 
-Ví dụ hai instance cùng cấu hình:
+Example of two instances sharing the same configuration:
 
 ~~~properties
 spring.data.redis.host=redis.internal
@@ -438,11 +438,11 @@ spring.session.redis.namespace=shop:session
 spring.session.timeout=30m
 ~~~
 
-Nếu App A ghi session vào namespace `shop:session`, còn App B đọc namespace khác, App B sẽ không tìm thấy phiên dù cùng kết nối một Redis server.
+If App A writes sessions to the `shop:session` namespace while App B reads a different namespace, App B will not find the session even when connected to the same Redis server.
 
-### Các lệnh quan sát hữu ích
+### Useful Inspection Commands
 
-Với namespace đã cấu hình, có thể dùng:
+With a configured namespace, you can use:
 
 ~~~text
 SCAN 0 MATCH shop:session:* COUNT 100
@@ -450,67 +450,67 @@ INFO keyspace
 DBSIZE
 ~~~
 
-Các lệnh này giúp quan sát key và thống kê Redis. `DBSIZE` đếm key trong database hiện tại, không chỉ riêng session. `INFO keyspace` cung cấp số liệu theo database. Không dùng kết quả tổng này để kết luận chính xác số phiên nếu Redis còn chứa dữ liệu khác.
+These commands help inspect keys and Redis statistics. `DBSIZE` counts keys in the current database, not solely sessions. `INFO keyspace` provides per-database counts. Do not use these totals to deduce the exact session count if Redis also stores other data.
 
-Không nên chạy `FLUSHDB` hoặc `FLUSHALL` để dọn session trong môi trường dùng chung. Các lệnh này có thể xóa dữ liệu của nhiều ứng dụng và gây gián đoạn diện rộng.
+Do not run `FLUSHDB` or `FLUSHALL` to clear sessions in a shared environment. Those commands can wipe data for multiple applications and cause widespread outages.
 
-## 11. Serialization và tương thích dữ liệu
+## 11. Serialization and Data Compatibility
 
-Redis lưu byte hoặc chuỗi; object Java phải được serialize trước khi lưu. Spring Session sử dụng serializer theo cấu hình của repository và phiên bản thư viện.
+Redis stores bytes or strings; Java objects must be serialized before saving. Spring Session uses a serializer determined by repository configuration and library version.
 
-Khi lưu thuộc tính session:
+When storing session attributes:
 
-- Object phải tương thích với serializer.
-- Các instance cần dùng serializer tương thích.
-- Không nên lưu object phụ thuộc request, connection, thread hoặc persistence context.
-- DTO trong session nên có cấu trúc ổn định.
-- Rolling deployment cần xem xét khả năng instance cũ đọc dữ liệu do instance mới ghi.
+- Objects must be compatible with the serializer.
+- Instances must use compatible serializers.
+- Avoid storing objects tied to requests, connections, threads, or persistence contexts.
+- DTOs in sessions should have stable schemas.
+- Rolling deployments must account for older instances reading data written by newer instances.
 
-Nếu một instance không deserialize được thuộc tính, request có thể lỗi dù Redis vẫn còn key. Hãy xem log serialization, kiểm tra phiên bản class và serializer trước khi xóa dữ liệu.
+If an instance cannot deserialize an attribute, requests may fail even though the key still exists in Redis. Inspect serialization logs, class versions, and serializer settings before deleting data.
 
-Khi đổi cấu trúc DTO, nên duy trì tương thích trong giai đoạn các phiên bản cùng chạy hoặc dùng versioning để chuyển đổi dữ liệu. Tránh dựa vào việc xóa toàn bộ session để che giấu lỗi không tương thích nếu điều đó làm mất trạng thái người dùng ngoài ý muốn.
+When changing a DTO structure, maintain compatibility while both versions run concurrently or use versioning to convert data. Avoid relying on wiping all sessions to mask incompatibility errors if that unexpectedly destroys user state.
 
-## 12. Các thao tác Redis trực tiếp cần tránh
+## 12. Direct Redis Operations to Avoid
 
-Redis cho phép thao tác trực tiếp lên key, nhưng key nội bộ Spring Session là một phần của cấu trúc repository.
+Redis permits direct key manipulation, yet internal Spring Session keys are part of the repository's structure.
 
-Tránh:
+Avoid:
 
-- Dùng `SET` để ghi đè key session hash bằng chuỗi.
-- Dùng `DEL` một key mà không biết các key phụ trợ liên quan.
-- Dùng `RENAME` để tự đổi Session ID.
-- Dùng `EXPIRE` để kéo dài TTL mà không cập nhật metadata session.
-- Dùng `KEYS *` trên Redis production có nhiều key.
-- Dùng `FLUSHDB` hoặc `FLUSHALL` để đăng xuất người dùng.
-- Đọc hoặc ghi toàn bộ session attributes vào log.
+- Using `SET` to overwrite a session hash key with a string.
+- Using `DEL` on a single key without accounting for related auxiliary keys.
+- Using `RENAME` to manually rotate a Session ID.
+- Using `EXPIRE` to extend TTL without updating session metadata.
+- Using `KEYS *` on production Redis with large keysets.
+- Using `FLUSHDB` or `FLUSHALL` to log users out.
+- Reading or writing full session attributes into logs.
 
-Nên:
+Prefer:
 
-- Dùng `HttpSession` trong controller hoặc service web.
-- Dùng Spring Session repository API cho thao tác quản trị được hỗ trợ.
-- Dùng RedisTemplate cho key nghiệp vụ do ứng dụng sở hữu.
-- Dùng `SCAN`, `TYPE`, `TTL`, `PTTL` để quan sát dữ liệu.
-- Dùng metric và log đã che dữ liệu nhạy cảm để vận hành.
-- Kiểm thử thao tác xóa, expire và đổi ID trên repository tích hợp.
+- Using `HttpSession` in controllers or web services.
+- Using the Spring Session repository API for supported administrative operations.
+- Using `RedisTemplate` for business keys owned by the application.
+- Using `SCAN`, `TYPE`, `TTL`, and `PTTL` for data inspection.
+- Using metrics and scrubbed logs without sensitive data for operations.
+- Testing delete, expire, and ID rotation operations against an integrated repository.
 
-## 13. Kiểm thử vòng đời session trên Redis
+## 13. Testing the Session Lifecycle in Redis
 
-Kiểm thử nên xác minh session có thể được tạo, tải, cập nhật, xóa và đổi ID qua nhiều request.
+Tests should verify that sessions can be created, loaded, updated, deleted, and ID-rotated across multiple requests.
 
-Một quy trình integration test:
+An integration test workflow:
 
-1. Khởi động Redis test instance hoặc Testcontainers.
-2. Khởi động Spring application context có Spring Session Redis.
-3. Gửi request tạo session và lưu thuộc tính.
-4. Lấy cookie hoặc header chứa Session ID từ response.
-5. Gửi request tiếp theo với cùng định danh và xác minh thuộc tính được khôi phục.
-6. Cập nhật thuộc tính rồi gửi request mới để xác minh dữ liệu đã lưu.
-7. Đổi Session ID và xác minh ID mới tải được phiên.
-8. Gửi request với ID cũ và xác minh không còn khôi phục được phiên.
-9. Invalidate session và xác minh repository không còn trả phiên.
-10. Kiểm tra TTL theo cấu hình và xác minh hết hạn trong điều kiện test được kiểm soát.
+1. Start a test Redis instance or Testcontainers.
+2. Start the Spring application context with Spring Session Redis.
+3. Send a request that creates a session and stores an attribute.
+4. Capture the cookie or header containing the Session ID from the response.
+5. Send a follow-up request with the same identifier and verify the attribute is restored.
+6. Update the attribute and send a new request to verify the saved data.
+7. Rotate the Session ID and verify the new ID loads the session.
+8. Send a request with the old ID and verify it can no longer restore the session.
+9. Invalidate the session and verify the repository no longer returns it.
+10. Check TTL per configuration and verify expiration under controlled test conditions.
 
-### Ví dụ kiểm thử qua MockMvc
+### Example Test via MockMvc
 
 ~~~java
 MvcResult created = mockMvc.perform(post("/cart")
@@ -525,68 +525,67 @@ mockMvc.perform(get("/cart")
     .andExpect(status().isOk());
 ~~~
 
-Ví dụ chỉ minh họa việc giữ cookie giữa hai request. Tên cookie phải khớp cấu hình serializer. Để xác minh Redis thật, test cần chạy repository Redis thực tế; mock session trong bộ nhớ không kiểm tra serialization, TTL hoặc keyspace.
+This example only illustrates preserving the cookie across two requests. The cookie name must match the serializer/resolver configuration. To verify real Redis behavior, tests must run against an actual Redis repository; in-memory mock sessions do not test serialization, TTLs, or keyspaces.
 
-### Kiểm thử TTL
+### Testing TTLs
 
-Không nên phụ thuộc vào một lần `Thread.sleep` cố định rồi giả định event hoặc key expiration xuất hiện đúng thời điểm. Nên dùng timeout ngắn, polling có giới hạn và kiểm tra trạng thái repository. Redis expiration được xử lý theo cơ chế của server nên thời điểm quan sát có thể lệch so với con số TTL ban đầu.
+Do not rely on a single fixed `Thread.sleep` assuming events or key expiration happen at the exact moment. Use short timeouts, bounded polling, and repository state checks. Redis expiration follows server mechanics, so observed timing can lag slightly behind the nominal TTL figure.
 
-### Kiểm thử nhiều instance
+### Testing Multiple Instances
 
-Khởi động hai application context dùng cùng Redis, namespace và serializer. Tạo session ở App A, lấy ID, gửi request đến App B và xác minh thuộc tính. Sau đó cập nhật ở B và đọc lại ở A. Test này chứng minh session được chia sẻ qua Redis thay vì chỉ nằm trong bộ nhớ một tiến trình.
+Start two application contexts sharing the same Redis, namespace, and serializer. Create a session in App A, capture the ID, send a request to App B, and verify the attribute. Then update it on B and read it back on A. This test proves the session is shared via Redis rather than living only in one process's memory.
 
-## 14. Những lỗi thường gặp
+## 14. Common Issues
 
-**Tạo session nhưng không thấy key trong Redis.**  
-Kiểm tra Redis connection, repository auto-configuration, namespace, filter và việc request có thực sự gọi `getSession()` hay không. Với chế độ flush cuối request, kiểm tra sau khi response đã hoàn tất.
+**Session is created but no key appears in Redis.**  
+Check Redis connectivity, repository auto-configuration, namespace, filter registration, and whether the request actually called `getSession()`. Under end-of-request flush mode, check after the response completes.
 
-**Key tồn tại nhưng controller không đọc được session.**  
-Kiểm tra Session ID client gửi, cookie/header resolver, namespace, serializer và TTL.
+**Key exists but the controller cannot read the session.**  
+Check the Session ID sent by the client, cookie/header resolver, namespace, serializer, and TTL.
 
-**TTL là -1.**  
-Key có thể không có expiration. Kiểm tra key đó có phải key session hay dữ liệu khác, rồi kiểm tra cấu hình timeout và repository. Không tự áp TTL bằng tay lên key nội bộ.
+**TTL is -1.**  
+The key may lack an expiration. Check whether the key is actually a session key or other data, then inspect timeout and repository settings. Do not apply TTL manually to internal keys.
 
-**Đổi ID nhưng ID cũ vẫn tải được.**  
-Kiểm tra luồng `request.changeSessionId()`, Spring Security session fixation configuration và repository. Không tự rename key Redis để sửa.
+**ID rotated but the old ID still loads the session.**  
+Check the `request.changeSessionId()` flow, Spring Security session fixation configuration, and repository. Do not manually rename Redis keys as a fix.
 
-**Xóa một key nhưng session vẫn tồn tại.**  
-Session có thể dùng nhiều key và index. Hãy invalidate hoặc xóa qua repository API thay vì chỉ xóa một key.
+**Deleted a key but the session still exists.**  
+A session may span multiple keys and indexes. Invalidate or delete through the repository API instead of deleting a single key.
 
-**App A thấy session nhưng App B không thấy.**  
-Kiểm tra endpoint Redis, namespace, serializer, cookie name, cấu hình resolver và phiên bản ứng dụng.
+**App A sees the session but App B does not.**  
+Check Redis endpoint, namespace, serializer, cookie name, resolver configuration, and application versions.
 
-**Session mất dữ liệu sau rolling deployment.**  
-Kiểm tra thay đổi class DTO, serializer và khả năng đọc dữ liệu giữa các phiên bản. Giữ định dạng session tương thích trong giai đoạn chuyển tiếp.
+**Session loses data after a rolling deployment.**  
+Check DTO class changes, serializer settings, and cross-version data compatibility. Keep session formats compatible during transitions.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Redis key và value có vai trò gì?
-2. `TTL` trả về những giá trị đặc biệt nào khi key không tồn tại hoặc không có expiration?
-3. Spring Session sử dụng `HttpSession` và Redis repository thông qua thành phần nào?
-4. Vì sao không nên dùng `DEL` trực tiếp để logout một session?
-5. `SaveMode` khác `FlushMode` ở điểm nào?
-6. Vì sao thay đổi Session ID nên dùng `request.changeSessionId()`?
-7. Session timeout, Redis TTL và cookie Max-Age có giống nhau không?
-8. Vì sao hai instance cần dùng cùng namespace và serializer?
-9. Khi nào nên dùng `SCAN` thay cho `KEYS`?
-10. Cần kiểm thử những gì để xác minh session được chia sẻ qua Redis giữa hai instance?
+1. What roles do Redis keys and values serve?
+2. What special values does `TTL` return when a key does not exist or has no expiration?
+3. Through which component does Spring Session connect `HttpSession` and the Redis repository?
+4. Why should you not use `DEL` directly to log out a session?
+5. How does `SaveMode` differ from `FlushMode`?
+6. Why should changing the Session ID use `request.changeSessionId()`?
+7. Are session timeout, Redis TTL, and cookie Max-Age the same?
+8. Why must two instances use the same namespace and serializer?
+9. When should you use `SCAN` instead of `KEYS`?
+10. What should you test to verify a session is shared via Redis between two instances?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Key là định danh dùng để truy cập dữ liệu; value là dữ liệu được lưu dưới key.
-2. `TTL` trả `-1` khi key tồn tại nhưng không có expiration và `-2` khi key không tồn tại.
-3. `SessionRepositoryFilter` bọc request và chuyển thao tác session đến repository.
-4. Vì một session có thể có nhiều key, index và metadata; `DEL` một key có thể để lại dữ liệu phụ không nhất quán.
-5. `SaveMode` chọn thuộc tính được lưu; `FlushMode` chọn thời điểm ghi xuống repository.
-6. Vì Spring Session tích hợp với Servlet request và repository để cập nhật định danh cùng dữ liệu liên quan.
-7. Không. Timeout là chính sách session phía server, TTL là thời hạn key Redis, Max-Age là thời hạn cookie ở client.
-8. Nếu namespace hoặc serializer khác nhau, instance có thể không tìm thấy hoặc không đọc được session.
-9. `SCAN` duyệt key theo từng đợt và tránh thao tác chặn lớn như `KEYS` trên production.
-10. Tạo session ở A, gửi cùng ID đến B, xác minh thuộc tính, cập nhật ở B và đọc lại ở A.
+1. A key is the identifier used to access data; a value is the data stored under that key.
+2. `TTL` returns `-1` when a key exists without an expiration and `-2` when the key does not exist.
+3. `SessionRepositoryFilter` wraps the request and delegates session operations to the repository.
+4. Because a session can involve multiple keys, indexes, and metadata; calling `DEL` on one key can leave inconsistent auxiliary data behind.
+5. `SaveMode` selects which attributes are saved; `FlushMode` selects when changes are written to the repository.
+6. Because Spring Session integrates with the Servlet request and repository to update the identifier together with related data.
+7. No. Timeout is the server-side session policy, TTL is the Redis key lifetime, and Max-Age is the client-side cookie lifetime.
+8. If namespaces or serializers differ, an instance may fail to locate or read the session.
+9. `SCAN` iterates through keys in batches and avoids large blocking operations like `KEYS` in production.
+10. Create a session on A, send the same ID to B, verify the attribute, update it on B, and read it back on A.
 
-## Kết luận
+## Conclusion
 
-Redis cung cấp các thao tác key-value, hash và TTL để lưu dữ liệu có thời hạn. Spring Session sử dụng repository Redis để tạo, tìm, cập nhật và xóa session, trong khi ứng dụng Servlet tiếp tục thao tác qua `HttpSession`. Session ID được truyền qua cookie hoặc header; khi thay ID, ứng dụng nên dùng `request.changeSessionId()` để repository và resolver phối hợp cập nhật đúng.
+Redis provides key-value, hash, and TTL primitives for storing expiring data. Spring Session uses a Redis repository to create, find, update, and delete sessions, while Servlet applications continue interacting through `HttpSession`. The Session ID is transmitted via cookies or headers; when rotating the ID, applications should use `request.changeSessionId()` so the repository and resolver coordinate the update properly.
 
-Các key nội bộ Spring Session có thể gồm dữ liệu phiên, index và metadata expiration. Vì vậy, nên quan sát Redis bằng `SCAN`, `TYPE`, `TTL` và `PTTL`, còn thao tác vòng đời phải đi qua Spring Session API. Khi nhiều instance cùng dùng Redis, namespace, serializer, timeout và resolver cần tương thích; integration test phải xác minh cả tạo, đọc, lưu, xóa và thay đổi định danh.
-
+Internal Spring Session keys may include session data, indexes, and expiration metadata. Therefore, inspect Redis using `SCAN`, `TYPE`, `TTL`, and `PTTL`, while lifecycle operations must go through the Spring Session API. When multiple instances share Redis, namespaces, serializers, timeouts, and resolvers must align; integration tests should verify create, read, save, delete, and ID rotation end to end.

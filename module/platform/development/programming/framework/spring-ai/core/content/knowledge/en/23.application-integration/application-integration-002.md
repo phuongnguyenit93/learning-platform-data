@@ -1,39 +1,39 @@
-# Xây dựng tác vụ CLI, lịch chạy hoặc xử lý nền
+# Building CLI Tasks, Scheduled Jobs, or Background Processing
 
-Không phải mọi lời gọi AI đều phù hợp để chạy trực tiếp trong một request HTTP. Một số tác vụ cần xử lý hàng nghìn bản ghi, chạy theo lịch, tạo báo cáo định kỳ hoặc tiếp tục sau khi người dùng đã rời trang. Spring Boot có thể tích hợp Spring AI trong các dạng chương trình này bằng `CommandLineRunner`/`ApplicationRunner` cho tác vụ CLI, `@Scheduled` cho lịch chạy và một worker/job pipeline cho xử lý nền.
+Not every AI call is suitable to run directly inside an HTTP request. Some tasks must process thousands of records, run on a schedule, generate periodic reports, or continue after the user has left the page. Spring Boot can integrate Spring AI into these kinds of workloads using `CommandLineRunner`/`ApplicationRunner` for CLI tasks, `@Scheduled` for scheduled jobs, and a worker/job pipeline for background processing.
 
-Điểm quan trọng là tách nghiệp vụ AI khỏi cách kích hoạt tác vụ. Service gọi `ChatClient` hoặc `ChatModel` nên được tái sử dụng từ CLI, scheduler, queue consumer hoặc API. Lớp kích hoạt chịu trách nhiệm nhận tham số, tạo job, theo dõi trạng thái và giới hạn tải; lớp xử lý chịu trách nhiệm chuẩn bị prompt, gọi model, kiểm tra output và ghi kết quả.
+The key principle is separating AI business logic from how the task is triggered. The service calling `ChatClient` or `ChatModel` should be reusable across CLI, scheduler, queue consumer, or API. The trigger layer handles accepting parameters, creating jobs, tracking state, and throttling load; the processing layer prepares prompts, calls the model, validates outputs, and persists results.
 
-## 1. Chọn hình thức chạy phù hợp
+## 1. Choosing the Right Execution Mode
 
-Ba cách kích hoạt thường gặp có mục tiêu khác nhau:
+The three common triggers serve different goals:
 
-| Hình thức | Cách kích hoạt | Trường hợp phù hợp |
+| Mode | Trigger Mechanism | Suitable Use Cases |
 |---|---|---|
-| CLI/command runner | Khi tiến trình Spring Boot khởi động hoặc nhận tham số dòng lệnh | Import dữ liệu, chạy đánh giá prompt, tạo báo cáo một lần, tác vụ vận hành |
-| Scheduled task | Theo cron, fixed delay hoặc fixed rate | Tóm tắt dữ liệu hằng ngày, phân loại hàng đợi định kỳ, tổng hợp báo cáo |
-| Background worker/job | Khi có job được ghi nhận hoặc message được đưa vào queue | Tác vụ dài, cần retry, theo dõi trạng thái, xử lý song song hoặc tiếp tục sau restart |
+| CLI/command runner | When the Spring Boot process starts or receives command-line arguments | Data imports, prompt evaluations, one-off report generation, operational tasks |
+| Scheduled task | On a cron expression, fixed delay, or fixed rate | Daily data summaries, periodic queue triage, report aggregation |
+| Background worker/job | When a job is recorded or a message is placed on a queue | Long-running tasks needing retries, status tracking, parallel processing, or resumption after restart |
 
-Không nên dùng `@Scheduled` để thay thế một job queue nếu cần theo dõi từng yêu cầu, retry độc lập hoặc xử lý nhiều instance. Tương tự, không cần dựng queue phức tạp cho một script CLI chạy một lần trên vài bản ghi.
+Do not use `@Scheduled` as a substitute for a job queue when you need per-request tracking, independent retries, or multi-instance processing. Likewise, do not build a complex queue for a one-off CLI script operating on a handful of records.
 
 ```mermaid
 flowchart TD
-    A[Trigger] --> B{Loại tác vụ?}
-    B -->|Chạy một lần / vận hành| C[CLI Runner]
-    B -->|Theo lịch| D[Scheduler]
-    B -->|Yêu cầu dài / cần trạng thái| E[Job API hoặc Queue]
+    A[Trigger] --> B{Task type?}
+    B -->|One-off / operational| C[CLI Runner]
+    B -->|Scheduled| D[Scheduler]
+    B -->|Long-running / stateful| E[Job API or Queue]
     C --> F[Application Service]
     D --> F
     E --> G[Background Worker]
     G --> F
     F --> H[Spring AI ChatClient / ChatModel]
     H --> I[Validate output]
-    I --> J[Persist result và trạng thái]
+    I --> J[Persist result and status]
 ```
 
-## 2. Tách AI service khỏi trigger
+## 2. Separating the AI Service from the Trigger
 
-Service nghiệp vụ nên nhận dữ liệu đã được xác thực, tạo prompt, gọi model và chuyển output thành kết quả ứng dụng. Service không nên tự quyết định nó được gọi từ CLI hay scheduler.
+The business service should accept validated data, build the prompt, call the model, and convert the output into an application result. The service should not decide for itself whether it was called from a CLI or a scheduler.
 
 ```java
 @Service
@@ -46,11 +46,11 @@ class DocumentSummaryService {
 
     String summarize(String documentText) {
         if (documentText == null || documentText.isBlank()) {
-            throw new IllegalArgumentException("Nội dung tài liệu không được để trống");
+            throw new IllegalArgumentException("Document content must not be blank");
         }
 
         return chatClient.prompt()
-                .system("Tóm tắt tài liệu bằng tiếng Việt, giữ lại dữ kiện quan trọng.")
+                .system("Summarize the document in English, preserving key facts.")
                 .user(documentText)
                 .call()
                 .content();
@@ -58,13 +58,13 @@ class DocumentSummaryService {
 }
 ```
 
-Ví dụ lược bỏ giới hạn token, kiểm tra quyền truy cập tài liệu, xử lý lỗi provider và validation chất lượng. Trong ứng dụng thực tế, `summarize()` nên nhận một ID hoặc DTO đã được kiểm tra thay vì tin văn bản tùy ý có thể vượt giới hạn context.
+This example omits token limits, document access-control checks, provider error handling, and quality validation. In a real application, `summarize()` should accept a verified ID or DTO instead of trusting arbitrary text that may exceed context limits.
 
-Tách service như vậy giúp cùng một logic được gọi từ `CommandLineRunner`, `@Scheduled`, REST API hoặc worker. Mỗi trigger chỉ điều phối công việc và không sao chép prompt/model invocation.
+Separating the service in this way lets the same logic be invoked from `CommandLineRunner`, `@Scheduled`, a REST API, or a worker. Each trigger only coordinates the work and does not duplicate prompt/model invocation.
 
-## 3. Chạy tác vụ CLI bằng CommandLineRunner
+## 3. Running CLI Tasks with CommandLineRunner
 
-`CommandLineRunner` được Spring Boot gọi sau khi application context khởi tạo. Nó phù hợp với tác vụ cần nhận các tham số chuỗi từ command line.
+`CommandLineRunner` is invoked by Spring Boot after the application context initializes. It fits tasks that accept string arguments from the command line.
 
 ```java
 @Component
@@ -79,7 +79,7 @@ class SummaryCommand implements CommandLineRunner {
     @Override
     public void run(String... args) {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Cần truyền đường dẫn tài liệu");
+            throw new IllegalArgumentException("Document path is required");
         }
 
         String documentText = loadDocument(args[0]);
@@ -88,44 +88,44 @@ class SummaryCommand implements CommandLineRunner {
     }
 
     private String loadDocument(String path) {
-        // Đọc từ nguồn được phép và kiểm tra kích thước.
-        throw new UnsupportedOperationException("Triển khai theo ứng dụng");
+        // Read from an allowed source and check size.
+        throw new UnsupportedOperationException("Implement per application");
     }
 
     private void saveSummary(String summary) {
-        // Lưu kết quả theo chính sách ứng dụng.
+        // Persist results per application policy.
     }
 }
 ```
 
-`loadDocument()` và `saveSummary()` là phần minh họa cần được triển khai theo hệ thống. Không nhận một đường dẫn tùy ý rồi đọc mọi file trên máy; giới hạn thư mục, quyền truy cập, kích thước và loại file. Với tác vụ CLI chạy trên production, dùng profile riêng để tránh runner vô tình thực thi mỗi khi ứng dụng web khởi động.
+`loadDocument()` and `saveSummary()` are illustrative stubs to be implemented according to your system. Never accept an arbitrary path and read any file on disk; restrict allowed directories, permissions, sizes, and file types. For CLI tasks in a production codebase, use a dedicated profile so the runner does not accidentally execute every time the web application starts.
 
-Chạy profile và truyền tham số theo cách triển khai của dự án, ví dụ:
+Run the profile and pass arguments according to your project's deployment method, for example:
 
 ```bash
 java -jar app.jar --spring.profiles.active=ai-cli /data/input.txt
 ```
 
-Ứng dụng cũng có thể dùng `ApplicationRunner` nếu cần nhận `ApplicationArguments`, hỗ trợ phân biệt option dạng `--name=value` với tham số không có tên. Chọn runner theo cách cần parse arguments; cả hai đều chạy trong giai đoạn khởi động.
+An application can also use `ApplicationRunner` if it needs `ApplicationArguments`, which distinguishes `--name=value` options from non-option arguments. Choose the runner based on how arguments need to be parsed; both execute during startup.
 
-## 4. Thiết kế CLI có kết quả và exit code rõ ràng
+## 4. Designing CLIs with Clear Results and Exit Codes
 
-Tác vụ CLI nên có hợp đồng vận hành rõ:
+A CLI task should have a clear operational contract:
 
-- Kiểm tra tham số trước khi gọi model.
-- In thông tin tiến độ vừa đủ, không in API key hoặc toàn bộ dữ liệu nhạy cảm.
-- Trả exit code khác 0 khi tác vụ thất bại.
-- Có thể ghi kết quả vào file/database theo định dạng ổn định.
-- Có giới hạn thời gian, số bản ghi và chi phí.
-- Cho phép chạy lại an toàn hoặc ghi rõ khi nào cần tạo job mới.
+- Validate arguments before calling the model.
+- Print concise progress without printing API keys or full sensitive data.
+- Return a non-zero exit code when the task fails.
+- Write results to a file/database in a stable format when needed.
+- Enforce limits on execution time, record count, and cost.
+- Support safe re-runs or clearly state when a new job must be created.
 
-Spring Boot hỗ trợ `ExitCodeGenerator` hoặc cơ chế thoát ứng dụng để biểu diễn kết quả cho script/CI. Tránh gọi `System.exit()` rải rác trong service; hãy để lớp điều phối tổng hợp trạng thái rồi trả mã thoát tại biên tiến trình.
+Spring Boot supports `ExitCodeGenerator` and application exit mechanisms to report status to scripts/CI. Avoid scattering `System.exit()` calls inside services; let the orchestration layer aggregate status and return the exit code at the process boundary.
 
-Với batch CLI nhiều bản ghi, nên ghi nhận số thành công, thất bại, bỏ qua và retry. Nếu một bản ghi lỗi, quyết định rõ dừng cả batch hay tiếp tục các bản ghi còn lại. Không nuốt exception rồi kết thúc với exit code 0.
+For multi-record batch CLIs, record counts of successes, failures, skips, and retries. If a single record fails, decide explicitly whether to abort the entire batch or continue with the remaining records. Never swallow exceptions and exit with code 0.
 
-## 5. Chạy tác vụ theo lịch với @Scheduled
+## 5. Running Scheduled Tasks with @Scheduled
 
-Spring Scheduling cho phép gọi phương thức theo lịch. Bật scheduler bằng `@EnableScheduling` và khai báo phương thức có `@Scheduled`:
+Spring Scheduling invokes methods on a schedule. Enable scheduling with `@EnableScheduling` and declare methods with `@Scheduled`:
 
 ```java
 @Configuration
@@ -147,17 +147,17 @@ class DailySummaryJob {
 }
 ```
 
-Ví dụ chạy lúc 02:00 mỗi ngày theo múi giờ Việt Nam. `@Scheduled` chỉ kích hoạt phương thức; logic lấy dữ liệu, gọi AI và lưu báo cáo nên nằm trong service riêng. Nếu phương thức thực hiện nhiều lời gọi model, cân nhắc chuyển từng phần thành job để kiểm soát retry và tiến độ.
+This example runs daily at 02:00 in the Vietnam time zone. `@Scheduled` only triggers the method; logic to fetch data, call AI, and persist reports should live in a separate service. If the method performs multiple model calls, consider splitting each piece into a job to control retries and progress.
 
-### 5.1. Cron, fixedDelay và fixedRate
+### 5.1. Cron, fixedDelay, and fixedRate
 
-| Cấu hình | Ý nghĩa | Khi phù hợp |
+| Configuration | Meaning | When Appropriate |
 |---|---|---|
-| `cron` | Chạy theo biểu thức lịch | Công việc cần giờ/ngày cụ thể |
-| `fixedDelay` | Chờ một khoảng sau khi lần chạy trước kết thúc rồi mới chạy tiếp | Không muốn lần chạy mới bắt đầu quá sớm sau lần trước |
-| `fixedRate` | Lập lịch theo khoảng cách giữa thời điểm bắt đầu các lần chạy | Tác vụ ngắn, có nhịp chạy đều và scheduler được cấu hình phù hợp |
+| `cron` | Runs according to a cron expression | Work tied to a specific time/day |
+| `fixedDelay` | Waits a fixed interval after the previous run finishes before starting the next | When you do not want a new run starting too soon after the last one |
+| `fixedRate` | Schedules by interval between run start times | Short tasks with a steady cadence and an appropriately configured scheduler |
 
-Ví dụ:
+Example:
 
 ```java
 @Scheduled(fixedDelayString = "${jobs.ai-summary.delay:60000}")
@@ -166,89 +166,89 @@ void processPendingSummaries() {
 }
 ```
 
-Đặt lịch bằng property giúp thay đổi cấu hình mà không sửa code. Cần hiểu scheduler thread và thời gian chạy thực tế: nếu tác vụ blocking lâu, nó có thể chiếm thread scheduler. Không giả định `fixedRate` sẽ tạo vô hạn thread hoặc tự động xử lý song song.
+Configuring the schedule via properties lets you adjust cadence without changing code. Understand scheduler threads and actual runtime: if a task blocks for a long time, it can tie up the scheduler thread. Do not assume `fixedRate` spawns unbounded threads or automatically parallelizes work.
 
-### 5.2. Múi giờ và thay đổi giờ hệ thống
+### 5.2. Time Zones and System Clock Changes
 
-Với cron theo lịch nghiệp vụ, chỉ rõ `zone` để tránh phụ thuộc timezone mặc định của máy chủ/container. Nếu chạy trên nhiều vùng hoặc lịch liên quan đến người dùng, lưu timezone theo cấu hình nghiệp vụ và kiểm tra các thời điểm chuyển ngày. Lịch chạy cần được quan sát sau khi deploy, đổi cấu hình hoặc restart.
+For business-schedule cron jobs, specify `zone` explicitly to avoid relying on the host/container default time zone. If running across multiple regions or on user-specific schedules, store the time zone in business configuration and test day-boundary transitions. Observe scheduled runs after deployments, config changes, and restarts.
 
-## 6. Tránh chạy trùng khi có nhiều instance
+## 6. Preventing Duplicate Execution Across Multiple Instances
 
-`@Scheduled` trong một ứng dụng nhiều instance có thể chạy trên từng instance. Nếu ba pod cùng bật scheduler, cùng một lịch có thể được kích hoạt ba lần. Cần một chiến lược điều phối:
+`@Scheduled` in a multi-instance deployment can run on every instance. If three pods enable the scheduler, the same schedule may trigger three times. You need a coordination strategy:
 
-- Dùng distributed lock để chỉ một instance thực hiện một lần chạy.
-- Dùng scheduler bên ngoài hoặc hệ thống orchestration làm nguồn kích hoạt duy nhất.
-- Tạo bản ghi job có khóa duy nhất cho kỳ chạy, sau đó worker claim job bằng cơ chế atomic.
-- Thiết kế idempotency để nhiều lần kích hoạt không tạo side effect trùng.
+- Use a distributed lock so only one instance executes a given run.
+- Use an external scheduler or orchestration platform as the single trigger source.
+- Insert a job record with a unique key for the run period, then let workers claim the job atomically.
+- Design idempotency so multiple triggers do not produce duplicate side effects.
 
-Không dùng `synchronized` hoặc lock trong heap để giải quyết trùng lặp giữa các process/container. Lock cục bộ chỉ có tác dụng trong một JVM.
+Do not use `synchronized` or in-heap locks to prevent duplication across processes/containers. Local locks only apply within a single JVM.
 
-Với báo cáo ngày, có thể định danh job bằng `(jobType, businessDate, tenantId)` và đặt unique constraint trong database. Nếu scheduler kích hoạt lại cùng ngày, ứng dụng nhận ra job đã tồn tại thay vì tạo thêm một lần xử lý.
+For daily reports, you can key a job by `(jobType, businessDate, tenantId)` with a unique constraint in the database. If the scheduler fires again on the same day, the application detects the existing job instead of creating a duplicate run.
 
-## 7. Khi nào cần background job/worker?
+## 7. When Do You Need a Background Job/Worker?
 
-Nên dùng job/worker khi tác vụ:
+Use a job/worker when a task:
 
-- Có thể mất nhiều giây/phút hoặc xử lý số lượng bản ghi lớn.
-- Cần retry riêng cho từng yêu cầu.
-- Cần hiển thị trạng thái `PENDING`, `RUNNING`, `COMPLETED` hoặc `FAILED`.
-- Cần xử lý song song có giới hạn.
-- Phải tiếp tục sau khi web request kết thúc hoặc ứng dụng restart.
-- Cần lưu lịch sử, audit hoặc kết quả từng bước.
+- May take many seconds/minutes or process a large number of records.
+- Requires independent retries per request.
+- Needs to expose statuses such as `PENDING`, `RUNNING`, `COMPLETED`, or `FAILED`.
+- Requires bounded parallel processing.
+- Must continue after the web request finishes or the application restarts.
+- Needs execution history, auditing, or per-step results persisted.
 
-Kiến trúc cơ bản:
+Basic architecture:
 
-1. API/CLI/scheduler tạo một job record với trạng thái `PENDING`.
-2. Worker lấy job chưa xử lý và claim bằng thao tác atomic.
-3. Worker đọc dữ liệu nguồn và kiểm tra quyền.
-4. Worker gọi Spring AI service.
-5. Worker validate kết quả và lưu output.
-6. Worker cập nhật trạng thái, thời gian, số lần thử và lỗi đã làm sạch.
-7. Client hoặc hệ thống vận hành truy vấn trạng thái job.
+1. An API/CLI/scheduler creates a job record in `PENDING` state.
+2. A worker fetches an unprocessed job and claims it atomically.
+3. The worker loads source data and checks permissions.
+4. The worker calls the Spring AI service.
+5. The worker validates the result and saves the output.
+6. The worker updates status, timestamps, attempt count, and sanitized error code.
+7. Clients or operations systems query job status.
 
-Queue có thể là database polling, message broker hoặc một hệ thống job scheduler. Chọn theo throughput, yêu cầu durability, ordering và vận hành; không cần thêm broker nếu database-backed worker đáp ứng tải.
+The queue can be database polling, a message broker, or a job scheduler system. Choose based on throughput, durability, ordering, and operational needs; do not add a broker if a database-backed worker handles the load.
 
-## 8. Mô hình trạng thái job
+## 8. Job State Model
 
-Một state machine giúp tránh các trạng thái mơ hồ:
+A state machine prevents ambiguous states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> RUNNING: Worker claim
-    RUNNING --> COMPLETED: Output hợp lệ và lưu thành công
-    RUNNING --> RETRY_WAIT: Lỗi tạm thời còn lượt thử
-    RETRY_WAIT --> PENDING: Đến thời điểm retry
-    RUNNING --> FAILED: Lỗi không thể retry hoặc hết lượt
-    RUNNING --> REVIEW_REQUIRED: Cần người xác nhận
-    PENDING --> CANCELLED: Hủy trước khi chạy
+    PENDING --> RUNNING: Worker claims
+    RUNNING --> COMPLETED: Output valid and saved
+    RUNNING --> RETRY_WAIT: Transient error with retries left
+    RETRY_WAIT --> PENDING: Retry time reached
+    RUNNING --> FAILED: Non-retryable error or retries exhausted
+    RUNNING --> REVIEW_REQUIRED: Human confirmation required
+    PENDING --> CANCELLED: Cancelled before running
     COMPLETED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ```
 
-Không nhất thiết dùng tất cả trạng thái cho mọi ứng dụng. Nhưng cần phân biệt lỗi tạm thời, lỗi cuối cùng, hủy và cần review. Không đánh dấu `COMPLETED` trước khi output được validate và lưu thành công.
+Not every application needs every state. However, you must distinguish transient errors, terminal failures, cancellations, and items needing review. Never mark `COMPLETED` before the output has been validated and persisted successfully.
 
-Các trường job thường có:
+Common job fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `jobId` | Định danh yêu cầu |
-| `jobType` | Loại tác vụ AI |
-| `status` | Trạng thái hiện tại |
-| `payloadRef` | Tham chiếu đến dữ liệu đầu vào đã lưu an toàn |
-| `attemptCount` | Số lần xử lý |
-| `nextAttemptAt` | Thời điểm retry tiếp theo |
-| `leaseUntil`/`lockedBy` | Theo dõi worker đang giữ job |
-| `resultRef` | Tham chiếu kết quả đã lưu |
-| `errorCode` | Mã lỗi đã chuẩn hóa, không chứa secret |
-| `createdAt`/`updatedAt` | Thời điểm tạo và cập nhật |
+| `jobId` | Identifies the request |
+| `jobType` | Type of AI task |
+| `status` | Current state |
+| `payloadRef` | Reference to securely stored input data |
+| `attemptCount` | Number of processing attempts |
+| `nextAttemptAt` | Timestamp for the next retry |
+| `leaseUntil`/`lockedBy` | Tracks which worker holds the job |
+| `resultRef` | Reference to persisted result |
+| `errorCode` | Standardized error code containing no secrets |
+| `createdAt`/`updatedAt` | Creation and update timestamps |
 
-Không lưu toàn bộ prompt/output nhạy cảm trong bảng job nếu chỉ cần tham chiếu đến bản ghi dữ liệu được kiểm soát.
+Do not store full sensitive prompts/outputs inside the job table if a reference to a controlled data record is sufficient.
 
-## 9. Claim job và tránh xử lý trùng
+## 9. Claiming Jobs and Preventing Duplicate Processing
 
-Nhiều worker có thể cùng đọc một job `PENDING`. Việc claim cần atomic, ví dụ cập nhật trạng thái có điều kiện trong transaction hoặc dùng cơ chế lock phù hợp của database/queue.
+Multiple workers may read the same `PENDING` job concurrently. Claiming must be atomic, such as a conditional update inside a transaction or an appropriate database/queue locking mechanism.
 
 ```sql
 UPDATE ai_job
@@ -257,27 +257,27 @@ SET status = 'RUNNING', locked_by = :workerId, lease_until = :leaseUntil,
 WHERE job_id = :jobId AND status = 'PENDING';
 ```
 
-Worker chỉ tiếp tục nếu số dòng được cập nhật bằng 1. Câu SQL minh họa cần được điều chỉnh theo database, isolation level và chiến lược claim thực tế. Có thể dùng `SELECT ... FOR UPDATE SKIP LOCKED` nếu database hỗ trợ và mô hình phù hợp.
+The worker proceeds only if the updated row count equals 1. Adapt this illustrative SQL to your database, isolation level, and actual claim strategy. You can use `SELECT ... FOR UPDATE SKIP LOCKED` if your database supports it and the model fits.
 
-Nếu worker chết sau khi claim, lease có thể hết hạn để job được thu hồi. Trước khi xử lý lại, kiểm tra trạng thái và idempotency của side effect. Không giả định một message queue hoặc database job luôn cung cấp exactly-once processing.
+If a worker crashes after claiming a job, the lease can expire so the job can be reclaimed. Before reprocessing, check current state and side-effect idempotency. Never assume a message queue or database job automatically guarantees exactly-once processing.
 
-## 10. Idempotency cho lời gọi AI và lưu kết quả
+## 10. Idempotency for AI Calls and Persisting Results
 
-Lời gọi model có thể tốn chi phí và tạo kết quả khác nhau giữa các lần gọi. Khi worker retry hoặc client gửi request trùng, ứng dụng cần xác định liệu đây là cùng một tác vụ hay một yêu cầu mới.
+Model calls can incur costs and yield different outputs across invocations. When a worker retries or a client sends duplicate requests, the application must determine whether it is the same task or a new request.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- Client gửi idempotency key; backend lưu key cùng job đã tạo.
-- Unique constraint cho loại job và đối tượng/kỳ nghiệp vụ.
-- Lưu trạng thái trước và sau lời gọi model để tránh gọi lại không cần thiết.
-- Ghi kết quả theo `jobId` và version, không tạo bản ghi trùng khi worker nhận lại.
-- Tách side effect nghiệp vụ khỏi bước sinh nội dung.
+- Client provides an idempotency key; the backend stores the key alongside the created job.
+- Unique constraint on job type and target entity/business period.
+- Persist state before and after model calls to avoid redundant invocations.
+- Write results keyed by `jobId` and version so redelivered jobs do not create duplicate records.
+- Separate business side effects from the content-generation step.
 
-Idempotency không thể làm output model trở nên tất định. Nó giúp một yêu cầu được nhận diện và xử lý theo cùng một định danh. Nếu cần tái lập chính xác kết quả, hãy lưu output đã tạo và metadata model/prompt thay vì gọi model lại.
+Idempotency cannot make model output deterministic. It ensures a request is recognized and tracked under a single identity. If you need exact reproducibility of a result, store the generated output and model/prompt metadata rather than calling the model again.
 
-## 11. Gọi Spring AI từ worker
+## 11. Calling Spring AI from a Worker
 
-Worker nên gọi một service AI giống service được dùng bởi CLI hoặc scheduler. Ví dụ:
+A worker should invoke the same AI service used by the CLI or scheduler. For example:
 
 ```java
 @Component
@@ -310,7 +310,7 @@ class SummaryJobWorker {
 
     private void validateSummary(String summary) {
         if (summary == null || summary.isBlank()) {
-            throw new IllegalStateException("Model trả về summary rỗng");
+            throw new IllegalStateException("Model returned an empty summary");
         }
     }
 
@@ -320,56 +320,56 @@ class SummaryJobWorker {
 }
 ```
 
-`SummaryJobRepository`, `TransientProviderException` và các method repository là thành phần minh họa do ứng dụng định nghĩa. Trong triển khai thật, phân loại exception theo provider, bảo đảm `markRunning` chỉ thành công khi worker đã claim job, và không bắt mọi exception rồi coi chúng là lỗi tạm thời.
+`SummaryJobRepository`, `TransientProviderException`, and repository methods are illustrative application-defined components. In production, classify exceptions by provider, ensure `markRunning` succeeds only when the worker has claimed the job, and do not catch every exception and treat it as transient.
 
-### 11.1. Không giữ transaction database trong lúc gọi model
+### 11.1. Do Not Hold a Database Transaction Open During Model Calls
 
-Lời gọi AI có thể mất nhiều giây và phụ thuộc mạng. Tránh mở transaction database dài bao quanh toàn bộ lời gọi model. Một pattern tốt hơn:
+AI calls can take many seconds and depend on the network. Avoid wrapping the entire model call in a long-running database transaction. A better pattern:
 
-1. Transaction ngắn để claim job và ghi trạng thái `RUNNING`.
-2. Đọc dữ liệu cần thiết và gọi provider ngoài transaction dài.
-3. Validate kết quả.
-4. Transaction ngắn để lưu output và chuyển trạng thái `COMPLETED`.
+1. Short transaction to claim the job and record `RUNNING` status.
+2. Read needed data and call the provider outside any long transaction.
+3. Validate the result.
+4. Short transaction to persist the output and transition to `COMPLETED`.
 
-Nếu cần đảm bảo nhất quán giữa job và message queue, cân nhắc transactional outbox hoặc cơ chế publish/claim có bảo đảm phù hợp. Không giả định transaction database có thể rollback lời gọi provider đã thực hiện.
+If consistency between jobs and a message queue is required, consider the transactional outbox pattern or appropriate publish/claim guarantees. Do not assume a database transaction can roll back an already-executed provider call.
 
-## 12. Giới hạn concurrency, batch size và rate limit
+## 12. Limiting Concurrency, Batch Size, and Rate Limits
 
-Chạy nhiều tác vụ song song có thể tăng throughput nhưng cũng tăng số request, token, chi phí và nguy cơ rate limit. Cần kiểm soát:
+Running many tasks in parallel increases throughput but also raises request counts, token usage, costs, and rate-limit risk. Control:
 
-- Số worker hoạt động đồng thời.
-- Số request đồng thời theo provider/model.
-- Batch size và kích thước dữ liệu mỗi prompt.
-- Token đầu vào/đầu ra ước lượng.
-- Timeout và thời gian lease.
-- Quota theo tenant hoặc loại tác vụ.
-- Số lần retry và thời gian backoff.
+- Number of concurrently active workers.
+- Concurrent requests per provider/model.
+- Batch size and data size per prompt.
+- Estimated input/output tokens.
+- Timeouts and lease durations.
+- Quotas per tenant or task type.
+- Retry counts and backoff durations.
 
-Không tăng concurrency chỉ dựa trên số CPU core; AI call thường bị giới hạn bởi network, provider quota và thời gian phản hồi. Theo dõi throughput, latency, queue depth và tỷ lệ rate limit để điều chỉnh.
+Do not scale concurrency solely by CPU core count; AI calls are typically constrained by network latency, provider quotas, and response times. Monitor throughput, latency, queue depth, and rate-limit rates to tune limits.
 
-Với batch lớn, chia dữ liệu thành đơn vị nhỏ có thể retry độc lập. Không gom hàng nghìn tài liệu vào một prompt nếu vượt context hoặc khó xác định lỗi thuộc bản ghi nào.
+For large batches, split data into small units that can be retried independently. Do not pack thousands of documents into a single prompt if it risks exceeding context limits or makes it hard to tell which record failed.
 
-## 13. Retry có giới hạn và phân loại lỗi
+## 13. Bounded Retries and Error Classification
 
-Không phải lỗi nào cũng nên retry:
+Not every error should be retried:
 
-| Nhóm lỗi | Hành động thường phù hợp |
+| Error Category | Usually Appropriate Action |
 |---|---|
-| Timeout, mất kết nối, một số lỗi 5xx | Retry có backoff và giới hạn |
-| Rate limit | Tôn trọng `Retry-After` nếu có, giảm concurrency |
-| Credential sai hoặc thiếu quyền | Dừng và sửa cấu hình |
-| Input sai, vượt giới hạn context | Không retry nguyên trạng; sửa hoặc chia nhỏ dữ liệu |
-| Moderation/policy refusal | Không fallback để né policy |
-| Structured output không parse được | Có thể thử lại có giới hạn với prompt sửa lỗi nếu policy cho phép |
-| Output không đạt nghiệp vụ | Đưa review hoặc xử lý theo quy tắc; không lặp vô hạn |
+| Timeout, connection drop, certain 5xx errors | Retry with backoff and a cap |
+| Rate limit | Honor `Retry-After` if present, reduce concurrency |
+| Invalid credentials or insufficient permissions | Stop and fix configuration |
+| Invalid input or exceeded context limit | Do not retry as-is; fix or split the data |
+| Moderation/policy refusal | Do not fall back to bypass policy |
+| Unparseable structured output | May retry within limits using a repair prompt if policy allows |
+| Output fails business rules | Route to review or handle by rule; do not loop indefinitely |
 
-Backoff thường kết hợp tăng thời gian chờ và jitter để nhiều worker không retry cùng lúc. Đặt `maxAttempts`, deadline tổng và trạng thái cuối `FAILED`/`REVIEW_REQUIRED`. Ghi mã lỗi đã chuẩn hóa, không lưu exception message chứa URL, prompt hoặc credential.
+Backoff typically combines increasing delays with jitter so multiple workers do not retry simultaneously. Set `maxAttempts`, an overall deadline, and terminal states `FAILED`/`REVIEW_REQUIRED`. Log standardized error codes without storing exception messages that contain URLs, prompts, or credentials.
 
-## 14. Lập lịch cho batch AI và xử lý dữ liệu lớn
+## 14. Scheduling AI Batches and Large-Scale Processing
 
-Với dữ liệu lớn, scheduler có thể chỉ làm nhiệm vụ tìm bản ghi đủ điều kiện và tạo job theo lô. Worker xử lý từng job hoặc một batch nhỏ. Cách này giúp scheduler hoàn thành nhanh và tránh giữ một scheduled thread trong suốt thời gian gọi model.
+For large datasets, a scheduler can simply find eligible records and enqueue jobs in batches. Workers process individual jobs or small batches. This keeps the scheduler fast and avoids tying up a scheduled thread for the entire duration of model calls.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -387,104 +387,104 @@ class PendingDocumentScheduler {
 }
 ```
 
-Scheduler tạo tối đa 100 job mỗi 15 phút theo múi giờ đã chọn. `enqueueNextBatch` cần dùng cursor/limit, idempotency và điều kiện lọc để không tạo lại job cho bản ghi đã xử lý. Không thực hiện 100 lời gọi model trực tiếp trong scheduled method nếu chúng có thể kéo dài và làm nghẽn scheduler.
+The scheduler creates at most 100 jobs every 15 minutes in the selected time zone. `enqueueNextBatch` should use cursors/limits, idempotency, and filtering so it does not recreate jobs for already-processed records. Do not make 100 model calls directly inside the scheduled method if they could run long and stall the scheduler.
 
-Với pipeline nhiều bước, Spring Batch hoặc một nền tảng workflow có thể phù hợp hơn một scheduler tự viết. Chọn công cụ dựa trên checkpoint, restartability, partitioning, transaction và khả năng vận hành thực tế.
+For multi-step pipelines, Spring Batch or a workflow platform may fit better than a custom scheduler. Choose tools based on checkpointing, restartability, partitioning, transactions, and real operational needs.
 
-## 15. Quản lý context và prompt trong tác vụ nền
+## 15. Managing Context and Prompts in Background Tasks
 
-Tác vụ nền thường xử lý dữ liệu không còn nằm trong request hiện tại. Prompt phải được tạo từ dữ liệu nguồn đã được xác thực và phiên bản template được quản lý.
+Background tasks often process data outside any live request. Prompts must be built from verified source data and managed template versions.
 
-Các lưu ý:
+Keep in mind:
 
-- Chỉ nạp phần dữ liệu cần cho tác vụ.
-- Chia nhỏ tài liệu theo giới hạn context của model.
-- Giữ nguồn gốc/ID bản ghi để đối chiếu output.
-- Gắn prompt version, model ID và option profile vào job metadata.
-- Validate structured output trước khi ghi dữ liệu.
-- Không để nội dung tài liệu được xử lý ghi đè system instruction.
-- Xác định cách xử lý tài liệu rỗng, quá dài hoặc chứa dữ liệu nhạy cảm.
+- Load only the data slices needed for the task.
+- Split documents to fit the model's context limit.
+- Preserve source references/record IDs to correlate outputs.
+- Attach prompt version, model ID, and option profile to job metadata.
+- Validate structured output before writing data.
+- Prevent processed document content from overriding system instructions.
+- Define how to handle empty, oversized, or sensitive documents.
 
-Với hội thoại nền, nạp history theo conversation ID đã được backend xác minh. Với batch độc lập, không dùng chung ChatMemory giữa các bản ghi nếu không có yêu cầu hội thoại rõ ràng.
+For background conversations, load history using a backend-verified conversation ID. For independent batch items, do not share `ChatMemory` across records unless there is an explicit conversational requirement.
 
-## 16. Quan sát và vận hành CLI/scheduler/worker
+## 16. Observing and Operating CLIs, Schedulers, and Workers
 
-Các metric và log hữu ích:
+Useful metrics and logs:
 
-- Số job được tạo, hoàn thành, thất bại, retry và review.
-- Queue depth, tuổi của job cũ nhất và thời gian chờ trước khi xử lý.
-- Thời gian model call, time to first token nếu streaming và tổng thời gian job.
-- Provider/model ID, prompt version và option profile.
-- Token usage/cost nếu provider trả metadata.
-- Số lần rate limit, timeout, circuit breaker và fallback.
-- Worker ID, lease expiration và số job bị claim lại.
+- Counts of created, completed, failed, retried, and review-required jobs.
+- Queue depth, age of the oldest job, and wait time before processing.
+- Model call duration, time to first token when streaming, and total job duration.
+- Provider/model ID, prompt version, and option profile.
+- Token usage/cost when the provider returns metadata.
+- Rate limit, timeout, circuit breaker, and fallback counts.
+- Worker ID, lease expirations, and reclaimed job counts.
 
-Không đưa prompt, output nhạy cảm, API key hoặc dữ liệu cá nhân vào metric label. Dùng `jobId`/correlation ID có kiểm soát trong log, tránh cardinality cao trong metric. Tạo cảnh báo cho queue backlog, job quá hạn và tỷ lệ lỗi tăng.
+Do not place prompts, sensitive outputs, API keys, or personal data in metric labels. Use controlled `jobId`/correlation IDs in logs and avoid high-cardinality metric labels. Set up alerts for queue backlogs, overdue jobs, and rising error rates.
 
-Với CLI, ghi exit code và summary cuối cùng. Với scheduler, ghi thời điểm bắt đầu/kết thúc, business date và số job tạo. Với worker, ghi chuyển trạng thái và attempt count để có thể điều tra một job cụ thể.
+For CLIs, log the exit code and final summary. For schedulers, log start/end times, business date, and number of jobs created. For workers, log state transitions and attempt counts so individual jobs can be investigated.
 
-## 17. Bảo mật và quyền truy cập
+## 17. Security and Access Control
 
-Tác vụ nền thường chạy bằng service account, nhưng không có nghĩa được phép đọc mọi dữ liệu. Cần:
+Background tasks often run under a service account, which does not mean they should be allowed to read all data. You should:
 
-- Kiểm tra tenant và quyền dữ liệu trước khi tạo/claim job.
-- Lưu actor hoặc nguồn yêu cầu để audit.
-- Giới hạn thư mục/file mà CLI được phép đọc.
-- Lấy credential từ secret manager/environment.
-- Không để người dùng gửi model ID, provider URL hoặc option không giới hạn.
-- Kiểm duyệt input/output theo policy của tác vụ.
-- Kiểm tra tool arguments và authorization trước side effect.
-- Đặt retention và quyền truy cập cho prompt, output, log và artifact.
+- Verify tenant and data permissions before creating/claiming a job.
+- Record the actor or request source for auditing.
+- Restrict the directories/files a CLI is permitted to read.
+- Load credentials from a secret manager/environment variables.
+- Prevent users from supplying arbitrary model IDs, provider URLs, or unbounded options.
+- Moderate inputs/outputs according to task policy.
+- Validate tool arguments and authorization before side effects.
+- Enforce retention and access controls on prompts, outputs, logs, and artifacts.
 
-Nếu job được tạo bởi người dùng, worker cần lưu ngữ cảnh owner/tenant và kiểm tra quyền tại thời điểm thực thi. Quyền của người tạo có thể đã bị thu hồi sau khi job được enqueue; quyết định xử lý theo policy nghiệp vụ, không tự động dùng quyền rộng của service account.
+If a job was created by a user, the worker should preserve the owner/tenant context and verify permissions at execution time. The creator's permissions may have been revoked after the job was enqueued; handle that per business policy instead of blindly using broad service-account privileges.
 
-## 18. Kiểm thử CLI, scheduler và worker
+## 18. Testing CLIs, Schedulers, and Workers
 
-Chia test theo từng lớp để không cần gọi provider thật trong mọi test:
+Split tests by layer so not every test needs a live provider call:
 
-1. **AI service unit test:** mock/fake `ChatClient` hoặc `ChatModel`, kiểm tra prompt và validation output.
-2. **CLI runner test:** kiểm tra tham số thiếu/sai, profile, exit code và cách tổng hợp lỗi batch.
-3. **Scheduler test:** gọi trực tiếp service enqueue và kiểm tra điều kiện kỳ chạy; không phụ thuộc chờ cron thật trong unit test.
-4. **Job state test:** xác minh transition hợp lệ, claim atomic, lease và idempotency.
-5. **Worker test:** kiểm tra thành công, lỗi tạm thời, lỗi cuối cùng, retry và lưu kết quả.
-6. **Concurrency test:** nhiều worker không xử lý cùng job đồng thời ngoài chính sách.
-7. **Persistence test:** restart/recovery và trạng thái job còn nhất quán.
-8. **Integration test:** gọi provider thật có kiểm soát, quota giới hạn và dữ liệu giả lập.
+1. **AI service unit test:** mock/fake `ChatClient` or `ChatModel`, verifying prompts and output validation.
+2. **CLI runner test:** verify missing/invalid arguments, profiles, exit codes, and batch error aggregation.
+3. **Scheduler test:** invoke the enqueue service directly and check period conditions; do not wait on real cron triggers in unit tests.
+4. **Job state test:** verify valid transitions, atomic claiming, leases, and idempotency.
+5. **Worker test:** test success, transient errors, terminal failures, retries, and result persistence.
+6. **Concurrency test:** verify multiple workers do not process the same job simultaneously outside policy.
+7. **Persistence test:** verify restart/recovery and consistent job state.
+8. **Integration test:** call a real provider under controlled conditions, bounded quota, and synthetic data.
 
-Không kiểm tra câu trả lời model bằng so khớp chuỗi cố định nếu output không tất định. Với structured output, kiểm tra schema, trường, miền giá trị và rubric. Unit test cần deterministic bằng fake response; integration/evaluation test đánh giá model riêng.
+Do not assert model replies with exact string matching when output is non-deterministic. For structured outputs, validate schemas, fields, value ranges, and rubrics. Keep unit tests deterministic with fake responses; evaluate real model behavior in separate integration/evaluation tests.
 
-## 19. Bài thực hành: tạo báo cáo AI chạy nền mỗi ngày
+## 19. Hands-On Exercise: Building a Daily Background AI Report
 
-Xây dựng một chức năng tổng hợp phản hồi khách hàng hằng ngày:
+Build a daily customer feedback aggregation feature:
 
-1. Tạo `FeedbackSummaryService` dùng `ChatClient` để tóm tắt một batch phản hồi.
-2. Tạo bảng job gồm `jobId`, `businessDate`, `status`, `attemptCount`, `resultRef` và error code.
-3. Dùng `@Scheduled` để tạo job cho ngày trước đó theo timezone nghiệp vụ.
-4. Đặt unique key theo loại job, ngày và tenant để tránh tạo trùng.
-5. Worker claim job bằng cập nhật atomic/lease.
-6. Chia phản hồi thành batch vừa context và gọi AI service.
-7. Validate summary và lưu kết quả vào storage/database.
-8. Retry lỗi tạm thời có giới hạn; đưa lỗi không thể xử lý sang `FAILED` hoặc `REVIEW_REQUIRED`.
-9. Thêm endpoint truy vấn trạng thái job và kết quả theo quyền người dùng.
-10. Viết test cho scheduler, job state, worker, retry, concurrency và integration provider.
-11. Theo dõi queue depth, thời gian xử lý, token usage và chi phí theo ngày.
+1. Create `FeedbackSummaryService` using `ChatClient` to summarize a batch of feedback.
+2. Create a job table containing `jobId`, `businessDate`, `status`, `attemptCount`, `resultRef`, and error code.
+3. Use `@Scheduled` to create jobs for the previous day in the business time zone.
+4. Add a unique key on job type, date, and tenant to prevent duplicate creation.
+5. Have workers claim jobs using atomic updates/leases.
+6. Split feedback into context-sized batches and call the AI service.
+7. Validate the summary and persist results to storage/database.
+8. Retry transient errors within limits; route unprocessable errors to `FAILED` or `REVIEW_REQUIRED`.
+9. Add an endpoint to query job status and results subject to user permissions.
+10. Write tests for the scheduler, job state, worker, retries, concurrency, and provider integration.
+11. Monitor queue depth, processing duration, token usage, and daily cost.
 
-Bài thực hành hoàn thành khi lịch chạy không tạo job trùng, worker có thể tiếp tục sau restart, lỗi được phân loại, output được kiểm tra và trạng thái có thể truy vấn/audit.
+The exercise is complete when the schedule creates no duplicate jobs, workers can resume after restarts, errors are classified, outputs are validated, and status can be queried/audited.
 
-## 20. Checklist tự đánh giá
+## 20. Self-Assessment Checklist
 
-- [ ] Tôi chọn đúng giữa CLI, scheduled task và background worker.
-- [ ] Tôi tách AI service khỏi lớp kích hoạt tác vụ.
-- [ ] Tôi biết dùng `CommandLineRunner` hoặc `ApplicationRunner` cho CLI.
-- [ ] Tôi cấu hình `@EnableScheduling`, cron, fixedDelay/fixedRate và timezone.
-- [ ] Tôi hiểu scheduler có thể chạy trên nhiều instance và cần chống trùng.
-- [ ] Tôi thiết kế job state, claim atomic, lease và idempotency.
-- [ ] Tôi không giữ transaction database dài trong lúc gọi provider.
-- [ ] Tôi giới hạn batch size, concurrency, context, timeout và quota.
-- [ ] Tôi retry có giới hạn theo loại lỗi và không retry policy refusal.
-- [ ] Tôi quản lý prompt/model version và validate output trước khi lưu.
-- [ ] Tôi có log/metric cho job, provider, latency, usage và trạng thái.
-- [ ] Tôi kiểm tra quyền dữ liệu, secret và retention trong tác vụ nền.
-- [ ] Tôi có unit test riêng cho runner, scheduler, worker và job state.
+- [ ] I choose appropriately between CLI, scheduled tasks, and background workers.
+- [ ] I separate the AI service from the task trigger layer.
+- [ ] I know how to use `CommandLineRunner` or `ApplicationRunner` for CLI tasks.
+- [ ] I configure `@EnableScheduling`, cron, fixedDelay/fixedRate, and time zones properly.
+- [ ] I understand that schedulers can run across multiple instances and need deduplication.
+- [ ] I design job states, atomic claiming, leases, and idempotency.
+- [ ] I do not hold long database transactions open while calling the provider.
+- [ ] I bound batch size, concurrency, context size, timeouts, and quotas.
+- [ ] I retry within limits by error category and never retry policy refusals.
+- [ ] I manage prompt/model versions and validate outputs before saving.
+- [ ] I collect logs/metrics for jobs, providers, latency, usage, and status.
+- [ ] I enforce data permissions, secret hygiene, and retention in background tasks.
+- [ ] I have dedicated unit tests for runners, schedulers, workers, and job states.
 
-Khi hoàn thành checklist, người học có thể đưa Spring AI vào tác vụ CLI, lịch chạy hoặc worker nền, tổ chức trạng thái và retry an toàn, giới hạn tài nguyên và vận hành pipeline AI có thể theo dõi sau khi request ban đầu đã kết thúc.
+After completing this checklist, you can integrate Spring AI into CLI tasks, scheduled jobs, or background workers, manage state and retries safely, bound resources, and run observable AI pipelines beyond the lifecycle of an initial request.

@@ -1,61 +1,61 @@
-# Chạy ứng dụng trong cluster với ServiceAccount
+# Running an Application Inside the Cluster with a ServiceAccount
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Phát triển cục bộ** của module `SPRING_CLOUD_KUBERNETES`, đưa một ứng dụng Spring Boot vào cluster cục bộ giúp kiểm tra đúng môi trường thực thi: Pod dùng danh tính nào, client lấy thông tin xác thực ở đâu và Kubernetes cho phép ứng dụng đọc những tài nguyên nào.
+In the **Local Development** chapter of the `SPRING_CLOUD_KUBERNETES` module, running a Spring Boot application inside a local cluster lets you test the actual execution environment: which identity a Pod uses, where the client gets credentials, and which resources Kubernetes permits the application to read.
 
-Bài học dùng một dịch vụ `catalog-app` với hai replica trong namespace `sck-lab`. Ứng dụng dùng Spring Cloud Kubernetes `DiscoveryClient` để đọc danh sách Service và instance qua Kubernetes API. Một ConfigMap cung cấp thông điệp qua biến môi trường. Hai cơ chế này được đặt cạnh nhau để thấy rõ khi nào ServiceAccount cần quyền API.
+This lesson uses a `catalog-app` service with two replicas in the `sck-lab` namespace. The application uses Spring Cloud Kubernetes `DiscoveryClient` to read the list of Services and instances via the Kubernetes API. A ConfigMap supplies a message via an environment variable. Both mechanisms are placed side by side to make clear when a ServiceAccount requires API permissions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Gắn một ServiceAccount riêng vào Pod do Deployment tạo ra.
-- Phân biệt xác thực bằng token, phân quyền bằng RBAC và khả năng kết nối mạng.
-- Viết Role/RoleBinding chỉ phục vụ chức năng discovery trong một namespace.
-- Triển khai image cục bộ, quan sát readiness/liveness và xác minh kết quả discovery.
-- Chọn cách nạp ConfigMap, Secret và cập nhật cấu hình phù hợp, thay vì bật mọi tính năng Spring Cloud Kubernetes.
+- Attach a dedicated ServiceAccount to Pods created by a Deployment.
+- Distinguish token authentication, RBAC authorization, and network connectivity.
+- Write a Role and RoleBinding scoped solely to discovery within a single namespace.
+- Deploy a local image, observe readiness/liveness, and verify discovery results.
+- Choose the appropriate approach for loading ConfigMaps, Secrets, and configuration updates instead of enabling every Spring Cloud Kubernetes feature.
 
-Các đoạn mã minh họa dùng Java 21 và cấu hình Fabric8 thuộc dòng Spring Cloud Kubernetes 3.3.x, đi cùng Spring Boot 3.5.x và Spring Cloud 2025.0.x. Đây là phạm vi phiên bản của ví dụ; khi tạo dự án triển khai mới, chọn bộ phiên bản còn được hỗ trợ theo [bảng tương thích và chính sách Spring Cloud](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions). Không tự gán một phiên bản Spring Cloud Kubernetes khác với phiên bản BOM quản lý.
+The illustrative code uses Java 21 and Fabric8 configuration from the Spring Cloud Kubernetes 3.3.x line, alongside Spring Boot 3.5.x and Spring Cloud 2025.0.x. This is the version scope of the examples; when creating a new project for deployment, pick a still-supported version set per the [Spring Cloud release compatibility and support policy](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions). Do not manually override a Spring Cloud Kubernetes version that differs from the BOM-managed version.
 
-## 1. Ba lớp cần kiểm tra riêng
+## 1. Three Layers to Verify Separately
 
-Khi ứng dụng gọi Kubernetes API, có ba câu hỏi độc lập:
+When an application calls the Kubernetes API, there are three independent questions:
 
-| Lớp | Câu hỏi | Thành phần liên quan |
+| Layer | Question | Related components |
 | --- | --- | --- |
-| Kết nối và TLS | Pod có đến được API server và xác minh chứng chỉ không? | DNS, định tuyến, NetworkPolicy, CA |
-| Xác thực | Request đại diện cho danh tính nào? | Token của ServiceAccount |
-| Phân quyền | Danh tính đó được làm gì với tài nguyên nào, ở đâu? | Role, RoleBinding và các quyền RBAC khác đang có |
+| Connectivity and TLS | Can the Pod reach the API server and verify its certificate? | DNS, routing, NetworkPolicy, CA |
+| Authentication | Which identity does the request represent? | ServiceAccount token |
+| Authorization | What is that identity allowed to do, on which resources, and where? | Role, RoleBinding, and any other active RBAC permissions |
 
-Một ServiceAccount tên `catalog-app` trong namespace `sck-lab` được biểu diễn bằng danh tính:
+A ServiceAccount named `catalog-app` in the `sck-lab` namespace is represented by the identity:
 
 ```text
 system:serviceaccount:sck-lab:catalog-app
 ```
 
-ServiceAccount không tự cấp quyền đọc Service, ConfigMap hay Secret. Việc tạo tài khoản, gắn tài khoản vào Pod và cấp quyền là các thao tác khác nhau. Pod không chỉ định tài khoản sẽ dùng ServiceAccount `default` của namespace; điều đó không có nghĩa nó có quyền quản trị. Xem [mô hình ServiceAccount của Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/).
+A ServiceAccount does not automatically grant permission to read Services, ConfigMaps, or Secrets. Creating the account, attaching it to a Pod, and granting permissions are separate steps. Pods that do not specify an account use the namespace's `default` ServiceAccount; that does not mean they have administrative privileges. See the [Kubernetes ServiceAccount model](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng trong Pod
+    participant App as App in Pod
     participant Client as Fabric8 client
     participant API as Kubernetes API server
-    participant RBAC as Bộ kiểm tra quyền
+    participant RBAC as RBAC authorizer
     App->>Client: DiscoveryClient.getServices()
-    Client->>API: HTTPS, token của catalog-app
-    API->>API: Xác thực token
-    API->>RBAC: Được list services trong sck-lab?
-    RBAC-->>API: Cho phép hoặc từ chối
-    API-->>Client: Dữ liệu hoặc mã lỗi
-    Client-->>App: Kết quả discovery
+    Client->>API: HTTPS, catalog-app token
+    API->>API: Authenticate token
+    API->>RBAC: Allowed to list services in sck-lab?
+    RBAC-->>API: Allow or deny
+    API-->>Client: Data or error code
+    Client-->>App: Discovery result
 ```
 
-ServiceAccount cũng không thay thế tài khoản người dùng của ứng dụng. Người gọi REST API của `catalog-app` vẫn cần cơ chế bảo vệ riêng khi ứng dụng được công khai.
+A ServiceAccount also does not replace application user accounts. Callers of `catalog-app`'s REST API still need separate security controls when the application is exposed.
 
-## 2. Thông tin xác thực bên trong Pod đến từ đâu?
+## 2. Where Do Credentials Inside a Pod Come From?
 
-Với cơ chế mặc định trên Kubernetes hiện đại, Pod được gắn một projected volume chứa token có thời hạn, CA và namespace. Kubelet quản lý việc gia hạn token; không cần tạo một Secret chứa token tĩnh để bắt đầu bài thực hành. Các thành phần được mô tả trong [cơ chế bound ServiceAccount token volume](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+With the default mechanism in modern Kubernetes, a Pod receives a projected volume containing a time-bound token, CA certificate, and namespace. Kubelet manages token rotation; you do not need to create a static-token Secret to start this lab. These components are described in [bound ServiceAccount token volumes](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
 
-Các đường dẫn thường gặp bên trong container là:
+Common paths inside the container are:
 
 ```text
 /var/run/secrets/kubernetes.io/serviceaccount/token
@@ -63,22 +63,22 @@ Các đường dẫn thường gặp bên trong container là:
 /var/run/secrets/kubernetes.io/serviceaccount/namespace
 ```
 
-Client hỗ trợ cấu hình trong cluster dùng các dữ liệu này cùng địa chỉ API server do môi trường cluster cung cấp. Không chép kubeconfig của máy phát triển vào image, không hard-code bearer token và không tắt xác minh TLS để chữa lỗi chứng chỉ.
+Clients supporting in-cluster configuration use this data together with the API server address provided by the cluster environment. Do not copy your development machine's `kubeconfig` into the image, hard-code bearer tokens, or disable TLS verification to work around certificate errors.
 
-Token có thể thay đổi trong vòng đời Pod. Giữ cơ chế quản lý thông tin xác thực của phiên bản client được BOM chọn; tránh tự đọc token một lần rồi lưu cố định trong biến cấu hình của ứng dụng.
+Tokens can rotate during a Pod's lifetime. Keep the credential management mechanism provided by the BOM-selected client version; avoid reading the token once at startup and caching it statically in an application configuration variable.
 
-Khi Pod thực sự cần gọi Kubernetes API, cho phép tự động mount token. Nếu Pod chỉ chạy HTTP thông thường và không cần danh tính này cho chức năng khác, cân nhắc `automountServiceAccountToken: false`. Giá trị trong Pod spec có ưu tiên hơn giá trị trong ServiceAccount. Quy tắc này được nêu trong [hướng dẫn cấu hình ServiceAccount cho Pod](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+When a Pod genuinely needs to call the Kubernetes API, allow automatic token mounting. If a Pod only serves regular HTTP traffic and does not need this identity for anything else, consider `automountServiceAccountToken: false`. The value on the Pod spec takes precedence over the value on the ServiceAccount. This rule is stated in [configuring ServiceAccounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-## 3. Chuẩn bị bài thực hành
+## 3. Preparing the Lab
 
-Bạn cần:
+You need:
 
-- Docker đang hoạt động, JDK 21, Maven hoặc Maven Wrapper.
-- `kubectl` và một cluster cục bộ có RBAC; ví dụ dưới đây dùng kind với tên cluster `sck-lab`.
-- Tài khoản triển khai có quyền tạo namespace, ServiceAccount, Role, RoleBinding, ConfigMap, Deployment và Service trong môi trường lab.
-- Một dự án Maven Spring Boot có parent/plugin Spring Boot và Spring Cloud BOM tương thích như phạm vi phiên bản đã nêu.
+- Working Docker, JDK 21, and Maven or Maven Wrapper.
+- `kubectl` and a local RBAC-enabled cluster; the examples below use kind with cluster name `sck-lab`.
+- A deployment account permitted to create namespaces, ServiceAccounts, Roles, RoleBindings, ConfigMaps, Deployments, and Services in the lab environment.
+- A Maven Spring Boot project with a compatible Spring Boot parent/plugin and Spring Cloud BOM within the version scope stated above.
 
-Các tên tệp sau chỉ là cấu trúc dự án thực hành mà người học tạo; các đoạn cấu hình trong bài không tự tạo tài nguyên cluster:
+The filenames below are simply the practice project structure that you create; the configuration snippets in this lesson do not create cluster resources on their own:
 
 ```text
 pom.xml
@@ -91,7 +91,7 @@ lab-access.yaml
 lab-workload.yaml
 ```
 
-Nếu chưa có cluster kind, tạo cluster và kiểm tra context bằng PowerShell:
+If you do not have a kind cluster yet, create one and check the context in PowerShell:
 
 ```powershell
 kind create cluster --name sck-lab
@@ -99,13 +99,13 @@ kubectl config current-context
 kubectl cluster-info
 ```
 
-Với cluster vừa tạo, context thường là `kind-sck-lab`. Nếu đã có cluster thì chỉ kiểm tra context, không cần tạo lại. Mọi lệnh triển khai phía dưới phải nhắm đúng cluster lab.
+With the newly created cluster, the context is typically `kind-sck-lab`. If the cluster already exists, just verify the context rather than recreating it. All deployment commands below must target the right lab cluster.
 
-## 4. Ứng dụng Spring dùng DiscoveryClient
+## 4. Spring Application Using DiscoveryClient
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Trong dự án đã được quản lý phiên bản bằng Spring Boot parent và Spring Cloud BOM, thêm các dependency sau vào `pom.xml`:
+In a project whose versions are managed by the Spring Boot parent and Spring Cloud BOM, add these dependencies to `pom.xml`:
 
 ```xml
 <dependencies>
@@ -124,7 +124,7 @@ Trong dự án đã được quản lý phiên bản bằng Spring Boot parent v
 </dependencies>
 ```
 
-Đặt tên executable JAR cố định và dùng plugin Spring Boot trong phần build:
+Set a fixed executable JAR name and use the Spring Boot plugin in the build section:
 
 ```xml
 <build>
@@ -138,11 +138,11 @@ Trong dự án đã được quản lý phiên bản bằng Spring Boot parent v
 </build>
 ```
 
-Starter Fabric8 trên cung cấp discovery trực tiếp qua Kubernetes API. Starter `spring-cloud-starter-kubernetes-discoveryclient` là lựa chọn khác, dành cho mô hình có Discovery Server HTTP; không thay thế tùy tiện hai starter. Bài này không thêm starter ConfigMap/Secret vì cấu hình minh họa được Kubernetes đưa vào biến môi trường. Xem [các lựa chọn DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+The Fabric8 starter above provides discovery directly via the Kubernetes API. `spring-cloud-starter-kubernetes-discoveryclient` is a different choice intended for an HTTP Discovery Server architecture; do not swap the two starters arbitrarily. This lesson does not add a ConfigMap/Secret starter because the sample configuration is injected into environment variables by Kubernetes. See [DiscoveryClient options](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-### 4.2. Mã Java
+### 4.2. Java Code
 
-Tệp `CatalogApplication.java`:
+`CatalogApplication.java`:
 
 ```java
 package example.catalog;
@@ -160,7 +160,7 @@ public class CatalogApplication {
 }
 ```
 
-Tệp `LabController.java`:
+`LabController.java`:
 
 ```java
 package example.catalog;
@@ -222,11 +222,11 @@ public class LabController {
 }
 ```
 
-Các endpoint `/lab` chỉ phục vụ quan sát bài thực hành và được truy cập bằng port-forward. Chúng không trả token, toàn bộ biến môi trường hay dữ liệu Secret.
+The `/lab` endpoints exist strictly for lab observation and are accessed via `port-forward`. They do not return tokens, the full environment, or Secret data.
 
-### 4.3. Cấu hình cơ sở và profile trong cluster
+### 4.3. Base Configuration and In-Cluster Profile
 
-Tệp `application.yml`:
+`application.yml`:
 
 ```yaml
 spring:
@@ -248,7 +248,7 @@ management:
       show-details: never
 ```
 
-Tệp `application-k8s.yml`:
+`application-k8s.yml`:
 
 ```yaml
 spring:
@@ -270,13 +270,13 @@ spring:
         enabled: false
 ```
 
-Profile `k8s` sẽ được kích hoạt trong Deployment. Namespace lấy từ Downward API, không gắn cứng vào JAR. Discovery chỉ đọc namespace hiện tại và sử dụng EndpointSlice. Vì thế Role phải có quyền với `endpointslices` trong API group `discovery.k8s.io`; quyền với `endpoints` trong core API không thay thế được quyền đó. Xem [thuộc tính discovery và lựa chọn EndpointSlice](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
+The `k8s` profile will be activated in the Deployment. The namespace comes from the Downward API rather than being hard-coded in the JAR. Discovery reads only the current namespace and uses EndpointSlices. Therefore, the Role must grant permissions for `endpointslices` in the `discovery.k8s.io` API group; permissions on `endpoints` in the core API do not substitute for it. See [discovery properties and EndpointSlice selection](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
 
-Giữ `include-not-ready-addresses: false` để kết quả discovery thông thường không đưa instance chưa sẵn sàng vào danh sách. Không bật tùy chọn này chỉ để làm cho một danh sách instance rỗng có dữ liệu.
+Keep `include-not-ready-addresses: false` so normal discovery results exclude instances that are not ready. Do not enable this option just to make an empty instance list appear populated.
 
-## 5. Tạo danh tính và quyền discovery trong namespace
+## 5. Creating the Identity and Discovery Permissions in the Namespace
 
-Lưu nội dung sau thành `lab-access.yaml` trong dự án thực hành:
+Save the following as `lab-access.yaml` in your practice project:
 
 ```yaml
 apiVersion: v1
@@ -327,24 +327,24 @@ data:
   LAB_MESSAGE: catalog-v1
 ```
 
-Cách đọc manifest:
+How to read the manifest:
 
-- `Role` giới hạn quyền trong `sck-lab`; `RoleBinding` nối quyền đó với đúng ServiceAccount.
-- `apiGroups: [""]` biểu thị core API. EndpointSlice thuộc một API group khác nên nằm ở rule riêng.
-- `get` đọc một đối tượng, `list` lấy tập đối tượng, `watch` theo dõi thay đổi. Một client dùng cache/informer có thể cần `list` và `watch` ngay từ lúc khởi động.
-- Bộ quyền đọc này phục vụ discovery và việc tra thông tin Pod của client. Nó không có quyền sửa Deployment, xóa Pod hay đọc Secret.
+- `Role` restricts permissions to `sck-lab`; `RoleBinding` binds those permissions to the exact ServiceAccount.
+- `apiGroups: [""]` denotes the core API. EndpointSlice belongs to a different API group, so it sits in a separate rule.
+- `get` reads a single object, `list` retrieves a collection, and `watch` streams updates. A client using a cache/informer can require `list` and `watch` right at startup.
+- This read-only permission set supports discovery and client Pod inspection. It does not grant permission to modify Deployments, delete Pods, or read Secrets.
 
-Đây là bộ quyền đọc theo chức năng và namespace, không phải khẳng định mọi phiên bản client đều dùng đủ từng verb trên từng tài nguyên. Có thể thu hẹp tiếp dựa trên hành vi của đúng phiên bản và cấu hình đang chạy. Khi chuyển sang chế độ Endpoints, phải điều chỉnh tài nguyên RBAC tương ứng; không thêm đồng thời mọi tài nguyên để che giấu cấu hình sai.
+This is a functional, namespace-scoped read permission set, not a claim that every client version uses every verb on every resource. You can narrow it further based on the exact version and configuration you are running. When switching to Endpoints mode, adjust the RBAC resources accordingly; do not add all resources at once to mask a misconfiguration.
 
-RBAC có tính cộng dồn: một Role hẹp không thu hồi quyền rộng đã cấp từ binding khác. `resourceNames` cũng không phải giải pháp chung cho một client cần list/watch nhiều đối tượng; việc giới hạn list/watch bằng tên đòi hỏi request phù hợp với bộ lọc tên. Các nguyên tắc này được giải thích trong [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC is additive: a narrow Role does not revoke broader permissions granted by another binding. `resourceNames` is also not a general-purpose solution for a client that needs to list/watch multiple objects; restricting list/watch by name requires requests matching the name filter. These principles are explained in [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-ConfigMap ở trên không xuất hiện trong Role vì ứng dụng không đọc nó qua API. Kubelet đưa giá trị vào container theo Pod spec ở bước tiếp theo. Cũng không cần cấp `get secrets` cho ứng dụng chỉ để nó dùng token projected của chính Pod.
+The ConfigMap above does not appear in the Role because the application does not read it through the API. Kubelet injects the value into the container per the Pod spec in the next step. Nor do you need to grant `get secrets` to the application just so it can use the Pod's own projected token.
 
-## 6. Đóng gói và chạy Pod với đúng ServiceAccount
+## 6. Packaging and Running Pods with the Right ServiceAccount
 
-### 6.1. Tạo image cho cluster cục bộ
+### 6.1. Building an Image for the Local Cluster
 
-Tệp `Dockerfile`:
+`Dockerfile`:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -355,7 +355,7 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Đóng gói bằng Maven Wrapper trên Windows, build image rồi nạp vào kind:
+Package with Maven Wrapper on Windows, build the image, and load it into kind:
 
 ```powershell
 .\mvnw.cmd clean package
@@ -368,13 +368,13 @@ kind load docker-image catalog-app:sa-lab-v1 --name sck-lab
 if ($LASTEXITCODE -ne 0) { throw 'kind image load failed' }
 ```
 
-Nếu dự án không có Wrapper, dùng `mvn clean package` với Maven đã cài. Kiểm tra rằng build tạo executable JAR `target/catalog-app.jar` trước khi build image.
+If the project has no Wrapper, use `mvn clean package` with an installed Maven. Verify the build produces the executable JAR `target/catalog-app.jar` before building the image.
 
-Image trong Docker của máy phát triển chưa chắc có trong container runtime của node Kubernetes. Lệnh `kind load` giải quyết việc đó cho kind; minikube hoặc cluster dùng registry cần quy trình tương ứng. Dùng tag cụ thể và `imagePullPolicy: IfNotPresent` giúp node dùng image đã nạp. Xem [hướng dẫn nạp image của kind](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster).
+An image in your development machine's Docker daemon is not automatically present in the Kubernetes node's container runtime. `kind load` handles this for kind; minikube or registry-backed clusters require their respective workflows. Using a specific tag and `imagePullPolicy: IfNotPresent` ensures the node uses the loaded image. See [kind image loading guide](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster).
 
-### 6.2. Deployment và Service
+### 6.2. Deployment and Service
 
-Tệp `lab-workload.yaml`:
+`lab-workload.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -471,11 +471,11 @@ spec:
   type: ClusterIP
 ```
 
-Điểm quyết định danh tính là `spec.template.spec.serviceAccountName`, không phải nhãn của Deployment, tên image hay `spring.application.name`. ServiceAccount phải tồn tại trong namespace của Pod. Khi cần thay ServiceAccount, thay Pod template và tạo Pod mới; không xem việc sửa đối tượng ServiceAccount là thao tác đổi danh tính của Pod đang chạy.
+What determines the identity is `spec.template.spec.serviceAccountName`, not the Deployment's labels, image name, or `spring.application.name`. The ServiceAccount must exist in the Pod's namespace. When you need to change the ServiceAccount, update the Pod template and recreate Pods; do not treat editing the ServiceAccount object itself as changing the identity of an already-running Pod.
 
-Các nhãn trong selector của Deployment, template và Service phải khớp nhau. `spring.application.name: catalog-app` không tự tạo Service Kubernetes; manifest Service thực hiện việc đó.
+Labels in the Deployment selector, Pod template, and Service selector must match. `spring.application.name: catalog-app` does not automatically create a Kubernetes Service; the Service manifest does that.
 
-### 6.3. Triển khai theo thứ tự
+### 6.3. Deploying in Order
 
 ```powershell
 kubectl apply -f .\lab-access.yaml
@@ -491,13 +491,13 @@ kubectl -n sck-lab rollout status deployment/catalog-app --timeout=300s
 kubectl -n sck-lab get pods -l app=catalog-app
 ```
 
-Namespace, ServiceAccount, binding và ConfigMap được tạo trước workload. `--dry-run=server` giúp phát hiện lỗi schema/admission; nó không chạy ứng dụng, không chứng minh image có sẵn và không kiểm tra mọi quyền mà ứng dụng sẽ dùng lúc chạy.
+The Namespace, ServiceAccount, bindings, and ConfigMap are created before the workload. `--dry-run=server` catches schema/admission errors; it does not run the application, prove the image is available, or verify every runtime permission the application will need.
 
-Kết quả mong đợi là Deployment có hai replica sẵn sàng. Nếu rollout hết thời gian chờ, xem sự kiện và log trước khi tăng timeout.
+Expected result: the Deployment has two ready replicas. If the rollout times out, inspect events and logs before increasing the timeout.
 
-## 7. Xác minh quyền và hành vi thực tế
+## 7. Verifying Actual Permissions and Behavior
 
-### 7.1. Kiểm tra tài khoản được gắn vào Pod
+### 7.1. Checking the Account Attached to the Pod
 
 ```powershell
 kubectl -n sck-lab get pods -l app=catalog-app -o custom-columns='NAME:.metadata.name,SA:.spec.serviceAccountName,PHASE:.status.phase'
@@ -506,18 +506,18 @@ $catalogPod = kubectl -n sck-lab get pods -l app=catalog-app -o jsonpath='{.item
 kubectl -n sck-lab describe pod $catalogPod
 ```
 
-Cột `SA` phải là `catalog-app`. Trong mô tả Pod, kiểm tra Service Account và volume/mount thông tin xác thực. Có thể kiểm tra khả năng đọc tệp mà không in token:
+The `SA` column must be `catalog-app`. In the Pod description, check the Service Account and credential volume/mount. You can verify file readability without printing the token:
 
 ```powershell
 kubectl -n sck-lab exec $catalogPod -- sh -c 'test -r /var/run/secrets/kubernetes.io/serviceaccount/token && echo token-readable'
 kubectl -n sck-lab exec $catalogPod -- cat /var/run/secrets/kubernetes.io/serviceaccount/namespace
 ```
 
-Hai lệnh lần lượt phải cho thấy token đọc được và namespace `sck-lab`. Chúng chỉ kiểm tra mount và quyền đọc tệp trong container, chưa chứng minh API đã chấp nhận token.
+These two commands should show that the token is readable and the namespace is `sck-lab`. They only verify the mount and file read permissions inside the container; they do not prove the API has accepted the token.
 
-### 7.2. Kiểm tra các quyền được phép và bị từ chối
+### 7.2. Checking Allowed and Denied Permissions
 
-Chạy các lệnh sau bằng danh tính ServiceAccount cần kiểm tra:
+Run the following commands impersonating the ServiceAccount under test:
 
 ```powershell
 kubectl auth can-i list services -n sck-lab --as=system:serviceaccount:sck-lab:catalog-app
@@ -530,21 +530,21 @@ kubectl auth can-i delete pods -n sck-lab --as=system:serviceaccount:sck-lab:cat
 kubectl auth can-i list services -n default --as=system:serviceaccount:sck-lab:catalog-app
 ```
 
-Trong cluster lab không có binding bổ sung, ba lệnh đầu trả `yes`; bốn lệnh sau trả `no`. `no` là kết quả đúng của các phép kiểm tra giới hạn quyền, dù lệnh có thể trả exit code khác 0.
+In a lab cluster with no extra bindings, the first three commands return `yes` and the last four return `no`. `no` is the expected outcome of these boundary checks, even though the command may exit with a non-zero status code.
 
-Tùy chọn `--as` yêu cầu người đang chạy `kubectl` có quyền impersonate danh tính đó. Nếu bị từ chối impersonation, chưa thể kết luận ServiceAccount thiếu quyền discovery. Nhờ người quản trị môi trường lab thực hiện phép kiểm tra này; không cấp quyền impersonate hay `cluster-admin` cho ứng dụng để khắc phục. Xem [cách dùng kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+The `--as` option requires the user running `kubectl` to have permission to impersonate that identity. If impersonation is denied, you cannot conclude the ServiceAccount lacks discovery permissions. Ask the lab administrator to run this check; do not grant impersonation or `cluster-admin` to the application to work around it. See [kubectl auth can-i usage](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-`kubectl get services` thành công trên máy phát triển chỉ chứng minh quyền của tài khoản trong kubeconfig. Nó không chứng minh quyền của Pod. Ngược lại, `can-i` cho biết quyết định phân quyền, không kiểm tra đường mạng hay token đang mount trong container.
+`kubectl get services` succeeding on your development machine only proves the permissions of the account in your `kubeconfig`. It does not prove the Pod's permissions. Conversely, `can-i` reports the authorization decision without testing the network path or the token mounted in the container.
 
-### 7.3. Kiểm tra ứng dụng thật sự discovery được instance
+### 7.3. Verifying the Application Actually Discovers Instances
 
-Mở một cửa sổ PowerShell và giữ lệnh sau chạy:
+Open a PowerShell window and keep this command running:
 
 ```powershell
 kubectl -n sck-lab port-forward service/catalog-app 18080:8080
 ```
 
-Trong cửa sổ khác:
+In another window:
 
 ```powershell
 Invoke-RestMethod http://localhost:18080/actuator/health/readiness
@@ -553,18 +553,18 @@ Invoke-RestMethod http://localhost:18080/lab/services
 Invoke-RestMethod http://localhost:18080/lab/instances/catalog-app
 ```
 
-Kỳ vọng:
+Expected:
 
-| Request | Dữ liệu cần quan sát |
+| Request | Data to observe |
 | --- | --- |
-| `/actuator/health/readiness` | `status` là `UP` sau khi ứng dụng sẵn sàng |
-| `/lab/context` | Namespace `sck-lab`, tên một Pod và message `catalog-v1` |
-| `/lab/services` | Có Service `catalog-app` |
-| `/lab/instances/catalog-app` | Sau khi cả hai Pod Ready và cache cập nhật, có hai instance với địa chỉ Pod và cổng `8080` |
+| `/actuator/health/readiness` | `status` is `UP` once the application is ready |
+| `/lab/context` | Namespace `sck-lab`, a Pod name, and message `catalog-v1` |
+| `/lab/services` | Includes Service `catalog-app` |
+| `/lab/instances/catalog-app` | Once both Pods are Ready and cache updates, two instances with Pod IPs and port `8080` |
 
-Địa chỉ IP là dữ liệu động; không dùng IP ví dụ làm điều kiện cố định. Trong lúc rollout hoặc cache đang đồng bộ, số instance có thể thay đổi. Port-forward chọn một Pod để chuyển tiếp lưu lượng và không phải phép thử cân bằng tải giữa hai replica.
+IP addresses are dynamic data; do not hard-code example IPs as fixed assertions. During a rollout or while the cache is syncing, the instance count may fluctuate. `port-forward` picks one Pod to forward traffic to and is not a load-balancing test across the two replicas.
 
-Đối chiếu dữ liệu Kubernetes:
+Cross-check Kubernetes state:
 
 ```powershell
 kubectl -n sck-lab get service catalog-app
@@ -573,76 +573,76 @@ kubectl -n sck-lab get endpointslices -l kubernetes.io/service-name=catalog-app 
 kubectl -n sck-lab logs $catalogPod --tail=150
 ```
 
-EndpointSlice chứa địa chỉ, cổng và trạng thái của các endpoint. Danh sách instance rỗng cần được đối chiếu với selector, readiness và quyền API, thay vì kết luận ngay rằng ServiceAccount sai. Xem [mô hình EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+EndpointSlices contain endpoint addresses, ports, and readiness state. An empty instance list should be cross-checked against selectors, readiness, and API permissions rather than immediately blaming the ServiceAccount. See the [EndpointSlice model](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-## 8. Hiểu đúng sức khỏe Pod
+## 8. Understanding Pod Health Properly
 
-`Running`, `Ready` và discovery thành công là ba tín hiệu khác nhau:
+`Running`, `Ready`, and successful discovery are three distinct signals:
 
-- `Running` cho biết Pod đã vào giai đoạn chạy; container vẫn có thể đang khởi động hoặc lỗi chức năng.
-- Readiness quyết định Pod đã sẵn sàng nhận lưu lượng qua Service hay chưa.
-- Liveness giúp phát hiện tình trạng ứng dụng không thể tự phục hồi và cần khởi động lại.
-- Startup probe cho ứng dụng thời gian khởi động trước khi các probe còn lại hoạt động.
+- `Running` indicates the Pod has entered the running phase; the container may still be starting up or functionally broken.
+- Readiness determines whether the Pod is ready to receive traffic through a Service.
+- Liveness detects unrecoverable application states that require a container restart.
+- Startup probes give the application time to boot before the remaining probes take effect.
 
-Ví dụ dùng các nhóm sức khỏe liveness/readiness của Actuator. Không lấy endpoint `/lab/services` làm liveness probe: một lỗi tạm thời ở control plane không nên tự động gây vòng lặp restart hàng loạt. Khi nghiệp vụ yêu cầu discovery phải hoạt động mới được nhận request, thiết kế readiness phù hợp và hiểu rõ tác động khi API server gián đoạn. Xem [Actuator health và Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+The example uses Actuator's liveness/readiness health groups. Do not use `/lab/services` as a liveness probe: a transient control-plane hiccup should not automatically trigger mass restart loops. When business logic requires discovery to work before serving requests, design an appropriate readiness check and understand the impact if the API server is disrupted. See [Actuator health and Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Hai probe mặc định trong bài không phải bằng chứng đầy đủ về quyền discovery; vẫn phải gọi endpoint `/lab/instances/catalog-app`. Ngược lại, discovery lấy được danh sách Pod cũng không chứng minh những Pod đó xử lý đúng mọi nghiệp vụ.
+The two default probes in this lesson are not sufficient proof of discovery permissions; you must still call `/lab/instances/catalog-app`. Conversely, discovery returning a list of Pods does not prove those Pods handle all business operations properly.
 
-## 9. ConfigMap, Secret và quyền của ứng dụng
+## 9. ConfigMaps, Secrets, and Application Permissions
 
-### 9.1. Vì sao không có quyền đọc ConfigMap mà ứng dụng vẫn nhận cấu hình?
+### 9.1. Why Does the App Receive Config Without ConfigMap Read Permissions?
 
-Trong Deployment, `configMapKeyRef` yêu cầu Kubernetes đưa `LAB_MESSAGE` vào môi trường của container. Chính mã Java không gửi request đọc ConfigMap. Vì vậy, kết quả `can-i get configmaps = no` vẫn phù hợp với việc `/lab/context` trả `catalog-v1`.
+In the Deployment, `configMapKeyRef` tells Kubernetes to inject `LAB_MESSAGE` into the container's environment. The Java code itself sends no request to read ConfigMaps. Therefore, `can-i get configmaps = no` is completely consistent with `/lab/context` returning `catalog-v1`.
 
-Nếu chuyển sang Spring Cloud Kubernetes đọc cấu hình qua API, đường đi thay đổi: cần starter config tương ứng, lựa chọn import như `spring.config.import: "kubernetes:"`, namespace/name nguồn cấu hình và quyền API phù hợp. Không sao chép cơ chế bootstrap cũ rồi đồng thời bật Config Data import. Xem [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+If you switch to Spring Cloud Kubernetes reading configuration via the API, the path changes: you need the matching config starter, an import setting such as `spring.config.import: "kubernetes:"`, the source namespace/name, and appropriate API permissions. Do not copy legacy bootstrap configuration while also enabling Config Data import. See [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-| Cách cung cấp dữ liệu | Ứng dụng có tự gọi API để đọc dữ liệu không? | Hệ quả đối với RBAC của ứng dụng |
+| How data is provided | Does the app call the API itself to read data? | RBAC implication for the app |
 | --- | --- | --- |
-| ConfigMap/Secret qua `env` hoặc volume của Pod | Không, nếu chỉ dùng dữ liệu Kubernetes đã cung cấp | Không cấp quyền đọc API chỉ vì đang dùng cách này |
-| Spring Cloud Kubernetes đọc ConfigMap qua API | Có | Cấp quyền tương ứng cách tra cứu và theo dõi thực tế |
-| Đọc Secret qua Kubernetes API | Có | Cần quyền Secret; phải giới hạn cẩn thận phạm vi và thao tác |
-| Configuration Watcher chạy riêng | Watcher gọi API để quan sát cấu hình | Dùng danh tính/quyền cho Watcher riêng với ứng dụng |
+| ConfigMap/Secret via Pod `env` or volume | No, if only consuming data already injected by Kubernetes | Do not grant API read permissions just because you use this method |
+| Spring Cloud Kubernetes reading ConfigMap via API | Yes | Grant permissions matching actual lookup and watch behavior |
+| Reading Secrets via Kubernetes API | Yes | Requires Secret permissions; scope and verbs must be tightly restricted |
+| Standalone Configuration Watcher | Watcher calls the API to watch config | Use a separate identity/permissions for the Watcher apart from the app |
 
-Không nên thêm `secrets: [get, list, watch]` vào mọi Role discovery. `list` Secret có thể trả về nội dung nhạy cảm của nhiều Secret. Base64 trong trường `data` không phải cơ chế mã hóa bảo vệ bí mật. Secret dùng làm mật khẩu dịch vụ và token ServiceAccount dùng gọi API có mục đích khác nhau; xem [tài liệu Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Do not add `secrets: [get, list, watch]` to every discovery Role. `list` on Secrets can return sensitive payloads for multiple Secrets. Base64 in the `data` field is not encryption protecting secrets. Secrets holding service passwords and ServiceAccount tokens used to call the API serve different purposes; see the [Kubernetes Secrets documentation](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-### 9.2. Thay đổi ConfigMap không đổi biến môi trường của tiến trình đang chạy
+### 9.2. Changing a ConfigMap Does Not Change a Running Process's Environment Variables
 
-Thử cập nhật ConfigMap bằng tài khoản triển khai:
+Try updating the ConfigMap using the deployment account:
 
 ```powershell
 kubectl -n sck-lab create configmap catalog-settings --from-literal=LAB_MESSAGE=catalog-v2 --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Gọi lại `/lab/context` trên Pod cũ: message vẫn là `catalog-v1`. Biến môi trường được xác lập khi container được tạo; việc cập nhật ConfigMap không sửa môi trường của tiến trình đang sống. Xem [các cách dùng và cập nhật ConfigMap trong Pod](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
+Call `/lab/context` on an existing Pod: the message is still `catalog-v1`. Environment variables are fixed when the container is created; updating the ConfigMap does not modify the environment of a live process. See [using and updating ConfigMaps in Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
 
-Tạo Pod mới để nhận giá trị mới:
+Create new Pods to pick up the new value:
 
 ```powershell
 kubectl -n sck-lab rollout restart deployment/catalog-app
 kubectl -n sck-lab rollout status deployment/catalog-app --timeout=300s
 ```
 
-Sau rollout, lệnh port-forward cũ có thể dừng vì Pod đích bị thay thế. Chạy lại port-forward rồi gọi `/lab/context`; kết quả mong đợi là `catalog-v2`.
+After the rollout, the old `port-forward` command may stop because the target Pod was replaced. Restart `port-forward` and call `/lab/context`; the expected result is `catalog-v2`.
 
-Nếu dùng ConfigMap dạng volume, việc tệp được Kubernetes cập nhật và việc Spring nạp lại giá trị là hai bước riêng; mount bằng `subPath` còn có giới hạn cập nhật riêng. Configuration Watcher hoặc `/actuator/refresh` không thể sửa biến môi trường của tiến trình. Muốn refresh trực tiếp, phải thiết kế nguồn cấu hình và cơ chế binding/reload có hỗ trợ việc đó. Bài thực hành hiện tại dùng rollout, không bật Watcher hay mở endpoint refresh.
+If using ConfigMap volumes, Kubernetes updating the mounted files and Spring reloading values are two separate steps; `subPath` mounts also have specific update limitations. Configuration Watcher or `/actuator/refresh` cannot alter a process's environment variables. For live refresh, you must design configuration sources and binding/reload mechanisms that support it. This lab uses a rollout and neither enables Watcher nor exposes the refresh endpoint.
 
-## 10. Chẩn đoán theo triệu chứng
+## 10. Troubleshooting by Symptom
 
-| Triệu chứng | Điều cần kiểm tra trước | Hướng xử lý |
+| Symptom | Check first | Remediation |
 | --- | --- | --- |
-| `ImagePullBackOff` hoặc `ErrImagePull` | Tag image, node đã có image chưa, chính sách pull | Nạp image vào đúng cluster hoặc kiểm tra registry; chưa liên quan đến Role discovery |
-| `CreateContainerConfigError` | ConfigMap/key có tồn tại trong đúng namespace không? | Xem Events, sửa tham chiếu `catalog-settings`/`LAB_MESSAGE` |
-| Pod không được tạo, báo ServiceAccount không tồn tại | Tên và namespace ServiceAccount | Apply phần access trước, đối chiếu `serviceAccountName` trong Pod template |
-| HTTP `401 Unauthorized` từ API | Token thiếu, sai audience, hết hạn hoặc bị cấu hình ghi đè | Kiểm tra mount và cách client lấy credential; bỏ token/kubeconfig gắn cứng |
-| HTTP `403 Forbidden` từ API | Danh tính, verb, resource, API group và namespace trong lỗi | Sửa đúng Role/RoleBinding cho thao tác cần thiết, không cấp quyền quản trị toàn cluster |
-| Timeout, lỗi DNS hoặc TLS | Kết nối tới API server, NetworkPolicy, CA, proxy | Sửa đường mạng/chứng chỉ; thêm quyền RBAC không sửa được lỗi kết nối |
-| Discovery cache không khởi tạo hoặc ứng dụng thoát khi khởi động | Log list/watch, phạm vi namespace, quyền EndpointSlice | Giải quyết request bị lỗi; tăng startup probe không chữa được ứng dụng tự thoát |
-| Có Service nhưng instance rỗng | Selector, Pod Ready, EndpointSlice, chế độ discovery | Sửa selector/probe hoặc cấu hình tài nguyên đang đọc; chờ cache đồng bộ |
-| Pod Running nhưng không Ready | Log ứng dụng và HTTP status của readiness probe | Kiểm tra cấu hình Actuator, đường dẫn/cổng probe và thời gian khởi động |
-| `can-i` trả `yes` nhưng Pod vẫn lỗi | Đang kiểm tra đúng tài khoản chưa, Pod có dùng token đó không? | Đối chiếu Pod thật, config client, namespace và kết nối; `can-i` không kiểm tra toàn bộ đường đi |
-| `can-i` trả `yes` cho thao tác lẽ ra bị cấm | Có binding khác cấp thêm quyền không? | Rà quyền cộng dồn của danh tính trong môi trường lab |
+| `ImagePullBackOff` or `ErrImagePull` | Image tag, whether the node has the image, pull policy | Load the image into the right cluster or check the registry; unrelated to the discovery Role |
+| `CreateContainerConfigError` | Does the ConfigMap/key exist in the right namespace? | Check Events, fix the `catalog-settings`/`LAB_MESSAGE` reference |
+| Pod not created, reports ServiceAccount does not exist | ServiceAccount name and namespace | Apply the access manifest first; check `serviceAccountName` in the Pod template |
+| HTTP `401 Unauthorized` from API | Missing token, wrong audience, expired, or overridden by config | Check volume mount and client credential resolution; remove hard-coded tokens/`kubeconfig` |
+| HTTP `403 Forbidden` from API | Identity, verb, resource, API group, and namespace in the error | Fix the Role/RoleBinding for the exact operation needed; do not grant cluster-wide admin |
+| Timeout, DNS, or TLS errors | API server connectivity, NetworkPolicy, CA, proxy | Fix network path/certificates; adding RBAC permissions will not fix connectivity errors |
+| Discovery cache fails to initialize or app exits on startup | List/watch logs, namespace scope, EndpointSlice permissions | Fix the failing request; increasing startup probe thresholds will not fix an exiting app |
+| Service exists, but instances are empty | Selector, Pod Ready state, EndpointSlice, discovery mode | Fix selector/probe or queried resource config; wait for cache sync |
+| Pod Running, but not Ready | Application logs and readiness probe HTTP status | Check Actuator config, probe path/port, and startup duration |
+| `can-i` returns `yes`, but Pod still fails | Are you checking the right account, and is the Pod using that token? | Inspect the actual Pod, client config, namespace, and network; `can-i` does not check the entire path |
+| `can-i` returns `yes` for an action that should be forbidden | Is another binding granting extra permissions? | Audit cumulative permissions on that identity in the lab environment |
 
-Các lệnh quan sát thường đủ để xác định bước bị lỗi:
+Observation commands are usually enough to pinpoint the failing step:
 
 ```powershell
 kubectl -n sck-lab get pods -l app=catalog-app
@@ -652,47 +652,47 @@ kubectl -n sck-lab get role catalog-discovery -o yaml
 kubectl -n sck-lab get rolebinding catalog-discovery -o yaml
 ```
 
-Nếu container đã restart, chọn lại tên Pod và xem log của lần chạy trước:
+If a container has restarted, pick a Pod name and inspect logs from the previous run:
 
 ```powershell
 $catalogPod = kubectl -n sck-lab get pods -l app=catalog-app -o jsonpath='{.items[0].metadata.name}'
 kubectl -n sck-lab logs $catalogPod --previous --tail=150
 ```
 
-`--previous` chỉ có dữ liệu khi container trong Pod đó đã có lần chạy trước. Trong thông báo `Forbidden`, ghi lại chính xác resource, verb, API group, namespace và danh tính; chúng là đầu vào để sửa quyền, không phải lý do thêm wildcard.
+`--previous` only has data if the container in that Pod had a prior run. In `Forbidden` errors, record the exact resource, verb, API group, namespace, and identity; those are inputs for fixing permissions, not a reason to add wildcards.
 
-## 11. Chọn tính năng thực sự cần cho triển khai
+## 11. Choosing Only the Features Actually Needed for Deployment
 
-ServiceAccount phục vụ các thao tác cần danh tính Kubernetes API. Việc một ứng dụng chạy trong Kubernetes không tự động tạo nhu cầu dùng mọi starter Spring Cloud Kubernetes.
+A ServiceAccount serves operations that require a Kubernetes API identity. Running an application inside Kubernetes does not automatically mean you need every Spring Cloud Kubernetes starter.
 
-| Nhu cầu | Lựa chọn phù hợp | Điều cần đánh giá |
+| Requirement | Appropriate choice | What to evaluate |
 | --- | --- | --- |
-| Chỉ gọi một dịch vụ qua tên DNS ổn định | Kubernetes Service/DNS | Thường không cần ứng dụng đọc danh sách Pod qua API |
-| Cần danh sách ServiceInstance trong mô hình Spring | Spring Cloud Kubernetes DiscoveryClient | Danh tính, RBAC, namespace và cache discovery |
-| Cần thuật toán chọn instance ở phía ứng dụng | Spring Cloud LoadBalancer với nguồn instance phù hợp | Discovery chỉ cung cấp danh sách; nó không tự thực hiện mọi HTTP request |
-| Chỉ nạp cấu hình khi tạo container | ConfigMap/Secret qua env hoặc volume | Cách cập nhật và vòng đời tiến trình |
-| Cần đọc cấu hình bằng Kubernetes API | Starter config và nguồn cấu hình được cấu hình rõ | Quyền đọc, xử lý thiếu cấu hình và chính sách cập nhật |
-| Cần phát hiện thay đổi cấu hình tập trung | Configuration Watcher riêng | Quyền của Watcher, đường gọi ứng dụng và bảo vệ endpoint quản trị |
+| Only call a service via a stable DNS name | Kubernetes Service/DNS | Usually does not require the app to list Pods via the API |
+| Need a `ServiceInstance` list in the Spring programming model | Spring Cloud Kubernetes `DiscoveryClient` | Identity, RBAC, namespace, and discovery cache |
+| Need client-side instance selection algorithms | Spring Cloud LoadBalancer with an appropriate instance source | Discovery only supplies the list; it does not execute HTTP requests itself |
+| Only load configuration at container creation | ConfigMap/Secret via env or volume | Update mechanism and process lifecycle |
+| Need to read configuration via the Kubernetes API | Config starter and explicitly configured sources | Read permissions, missing-config handling, and update policy |
+| Need centralized configuration change detection | Standalone Configuration Watcher | Watcher permissions, path to call apps, and securing management endpoints |
 
-Bài này chọn DiscoveryClient để thực hành quyền API, ConfigMap qua env để minh họa cấp dữ liệu và rollout để cập nhật cấu hình. Không cần thêm LoadBalancer hay Configuration Watcher để hoàn thành mục tiêu đó.
+This lesson chooses `DiscoveryClient` to practice API permissions, ConfigMap via env to illustrate data injection, and rollout to update configuration. You do not need to add LoadBalancer or Configuration Watcher to achieve these goals.
 
-Với một ứng dụng chỉ dùng DNS và dữ liệu đã inject, có thể bỏ phần discovery, bỏ các endpoint phụ thuộc `DiscoveryClient`, bỏ Role/RoleBinding không còn cần và tắt tự mount token nếu không có nhu cầu danh tính khác. Với ứng dụng cần discovery nhiều namespace, mở rộng cấu hình và binding có chủ đích; bật `all-namespaces` không tự cấp quyền truy cập toàn cluster.
+For an application that only uses DNS and injected data, you can remove discovery, remove endpoints depending on `DiscoveryClient`, remove the unneeded Role/RoleBinding, and disable automatic token mounting if no other identity use case exists. For an application needing multi-namespace discovery, expand configuration and bindings intentionally; enabling `all-namespaces` does not automatically grant cluster-wide access permissions.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Exercise
 
-1. Chứng minh hai Pod dùng ServiceAccount `catalog-app`, thay vì chỉ nhìn YAML nguồn.
-2. Ghi lại một phép kiểm tra `can-i` được phép và một phép bị từ chối; giải thích vì sao cả hai kết quả đều cần thiết.
-3. Đối chiếu `/lab/instances/catalog-app` với EndpointSlice sau khi cả hai replica Ready.
-4. Giải thích vì sao ứng dụng nhận `LAB_MESSAGE` dù không có quyền `get configmaps`.
-5. Cập nhật message thành `catalog-v2`, quan sát Pod cũ rồi rollout và kiểm tra Pod mới.
-6. Nêu những thành phần có thể bỏ nếu ứng dụng chỉ cần gọi dịch vụ bằng DNS.
+1. Prove that both Pods use the `catalog-app` ServiceAccount rather than just looking at the source YAML.
+2. Record one `can-i` check that succeeds and one that is denied; explain why both results matter.
+3. Cross-check `/lab/instances/catalog-app` against the EndpointSlice after both replicas are Ready.
+4. Explain why the application receives `LAB_MESSAGE` even without `get configmaps` permission.
+5. Update the message to `catalog-v2`, observe the old Pod, then roll out and inspect the new Pod.
+6. List which components can be removed if the application only needs to call services via DNS.
 
-Kết quả đạt yêu cầu gồm: image chạy được trong cluster lab, đúng danh tính ở Pod thật, discovery hoạt động trong `sck-lab`, các thao tác ngoài phạm vi bị từ chối và cách cập nhật cấu hình được giải thích đúng theo nguồn dữ liệu đang dùng.
+Passing criteria include: the image runs in the lab cluster, the live Pods carry the right identity, discovery works in `sck-lab`, out-of-scope operations are denied, and configuration updates are explained accurately for the data source in use.
 
-Khi kết thúc thực hành, dừng cửa sổ port-forward bằng `Ctrl+C`. Nếu namespace `sck-lab` chỉ chứa tài nguyên của bài này, có thể dọn toàn bộ tài nguyên lab:
+When finished practicing, stop the `port-forward` window with `Ctrl+C`. If the `sck-lab` namespace contains only resources for this lesson, you can clean up all lab resources:
 
 ```powershell
 kubectl delete namespace sck-lab
 ```
 
-Lệnh trên xóa cả namespace và tài nguyên bên trong. Nó không xóa cluster kind hay image trong Docker của máy phát triển.
+This command deletes the namespace and the resources inside it. It does not delete the kind cluster or images in Docker on your development machine.

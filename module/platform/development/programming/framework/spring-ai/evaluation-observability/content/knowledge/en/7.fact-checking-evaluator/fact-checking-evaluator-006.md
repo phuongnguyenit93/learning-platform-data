@@ -1,23 +1,23 @@
-# FactCheckingEvaluator: Diễn giải phán quyết và giới hạn của điểm trả về
+# FactCheckingEvaluator: Interpreting Verdicts and Score Limitations
 
-## 1. Câu hỏi cần trả lời sau khi chạy evaluator
+## 1. Questions to Answer After Running the Evaluator
 
-Khi một ứng dụng Spring AI sử dụng `FactCheckingEvaluator`, kết quả cuối cùng thường được đọc bằng:
+When a Spring AI application uses `FactCheckingEvaluator`, the final result is typically read via:
 
 ```java
 EvaluationResponse response = evaluator.evaluate(request);
 boolean passed = response.isPass();
 ```
 
-Nếu `passed == true`, ta có thể nói gì? Nếu `passed == false`, có chắc AI đã bịa thông tin không? Giá trị `response.getScore()` có thể hiểu là xác suất phát biểu đúng không? Và nếu hai phiên bản judge cho kết quả khác nhau, cần dựa vào bằng chứng gì để phân tích?
+If `passed == true`, what can we safely claim? If `passed == false`, did the AI definitely fabricate information? Can `response.getScore()` be interpreted as the probability that the statement is true? And if two judge versions produce different verdicts, what evidence should we rely on to diagnose why?
 
-Đó là trọng tâm của bài **“Diễn giải phán quyết và giới hạn của điểm trả về”** thuộc chương **FactCheckingEvaluator** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG hoặc gọi công cụ; kết hợp metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+That is the focus of **“Interpreting Verdicts and Score Limitations”** in the **FactCheckingEvaluator** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module concentrates on evaluating Spring AI application quality via datasets, relevancy criteria, fact checking, and testing RAG or tool calling; combining metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-**Quy tắc nền tảng:** phán quyết của `FactCheckingEvaluator` là **đánh giá mức độ một claim được context đã cung cấp hỗ trợ**, do một judge model thực hiện. Nó không tự chứng minh sự thật tuyệt đối, không tự chỉ ra nguyên nhân fail và không đảm bảo trả một độ tin cậy đã được hiệu chuẩn.
+**Foundational rule:** the verdict from `FactCheckingEvaluator` is **an assessment of how well a claim is supported by the provided context**, performed by a judge model. It does not by itself prove absolute real-world truth, does not automatically identify the root cause of a failure, and does not guarantee a calibrated confidence score.
 
-## 2. Bắt đầu từ đúng đầu vào: claim và document
+## 2. Starting from the Right Inputs: Claim and Document
 
-Trong Spring AI 2.1.x, `FactCheckingEvaluator` triển khai giao diện `Evaluator`, nhận `EvaluationRequest` và trả `EvaluationResponse`.
+In Spring AI 2.1.x, `FactCheckingEvaluator` implements the `Evaluator` interface, taking an `EvaluationRequest` and returning an `EvaluationResponse`.
 
 ```java
 @FunctionalInterface
@@ -26,37 +26,37 @@ public interface Evaluator {
 }
 ```
 
-Với fact checking, các đầu vào được hiểu như sau:
+For fact checking, the inputs mean:
 
-| Thành phần | Nguồn dữ liệu | Ý nghĩa |
+| Component | Data Source | Meaning |
 | --- | --- | --- |
-| `EvaluationRequest.dataList` | Danh sách `Document` từ RAG, kho tài liệu hoặc dữ liệu công cụ đã chuẩn hóa | **Bằng chứng** để kiểm tra claim |
-| `EvaluationRequest.responseContent` | Phát biểu do AI sinh, hoặc claim đã tách khỏi câu trả lời dài | **Claim** được kiểm chứng |
-| `EvaluationRequest.userText` | Câu hỏi gốc, nếu có | Hữu ích để truy vết và cho evaluator khác; không phải biến bằng chứng mặc định của `FactCheckingEvaluator` |
+| `EvaluationRequest.dataList` | List of `Document` items from RAG, document store, or normalized tool data | **Evidence** against which the claim is checked |
+| `EvaluationRequest.responseContent` | AI-generated statement, or a claim split out from a long answer | **Claim** being verified |
+| `EvaluationRequest.userText` | Original question, if provided | Useful for tracing and other evaluators; not a default evidence variable in `FactCheckingEvaluator` |
 
-Theo tài liệu Spring AI 2.1.x, nội dung text từ các `Document` trong `dataList` được nối bằng ký tự xuống dòng thành `{document}`; `responseContent` thành `{claim}`. Prompt mặc định của judge tổng quát yêu cầu trả **`yes`** nếu document hỗ trợ claim và **`no`** nếu không.
+According to Spring AI 2.1.x documentation, the text of the `Document` entries in `dataList` is joined by line separators into `{document}`; `responseContent` becomes `{claim}`. The default general-purpose judge prompt expects **`yes`** if the document supports the claim and **`no`** otherwise.
 
 ```mermaid
 flowchart TD
     A["Document(s) + claim"] --> B["FactCheckingEvaluator"]
-    B --> C["Judge model đọc evidence và claim"]
-    C --> D["Phản hồi yes/no"]
+    B --> C["Judge model reads evidence and claim"]
+    C --> D["yes/no response"]
     D --> E["EvaluationResponse"]
     E --> F["isPass(): verdict"]
     E --> G["getScore(): numeric field"]
     E --> H["getFeedback(): text field"]
     E --> I["getMetadata(): extra fields"]
-    F --> J["Ghi nhận quyết định có nguồn hỗ trợ"]
-    G --> K["Chỉ diễn giải sau khi biết cách evaluator tính score"]
+    F --> J["Record decision on source support"]
+    G --> K["Interpret only after knowing how the evaluator computes score"]
     H --> K
     I --> K
 ```
 
-Lưu ý hai mô hình có thể đóng vai trò khác nhau: **generation model** sinh câu trả lời, còn **judge model** dùng chứng cứ để đánh giá. Phán quyết chỉ có ý nghĩa nếu tập document, claim và prompt kiểm tra đúng phiên xử lý.
+Note that two distinct models may play separate roles: the **generation model** writes the answer, while the **judge model** evaluates it against the evidence. A verdict is meaningful only if the document set, claim, and verification prompt correspond to the exact processing session.
 
-## 3. Đọc đúng `EvaluationResponse`
+## 3. Reading `EvaluationResponse` Correctly
 
-Javadoc Spring AI 2.1.0 công bố các accessor:
+The Spring AI 2.1.0 Javadoc exposes these accessors:
 
 ```java
 boolean isPass();
@@ -65,148 +65,148 @@ String getFeedback();
 Map<String, Object> getMetadata();
 ```
 
-Chúng **không đồng nghĩa** nhau:
+They are **not synonymous**:
 
-| Trường | Có thể đọc an toàn như thế nào? | Không được tự suy ra điều gì? |
+| Field | How Can It Be Read Safely? | What Must Not Be Assumed? |
 | --- | --- | --- |
-| `isPass()` | Kết luận pass/fail theo quy tắc của evaluator và judge | Không chứng minh “đúng ngoài đời” hay “sai ngoài đời” tuyệt đối |
-| `getScore()` | Giá trị `float` do triển khai evaluator đặt vào response | Không mặc nhiên là xác suất claim đúng, độ tin cậy hoặc phần trăm có căn cứ |
-| `getFeedback()` | Chuỗi giải thích nếu evaluator thực sự cung cấp | Không mặc định luôn có lý do chi tiết hoặc trích dẫn |
-| `getMetadata()` | Các dữ liệu bổ sung nếu triển khai cung cấp | Không mặc định chứa model ID, chứng cứ, token, trace hoặc câu judge trả nguyên văn |
+| `isPass()` | Pass/fail verdict per the evaluator and judge rules | Does not prove absolute “true in the real world” or “false in the real world” |
+| `getScore()` | Numeric `float` value populated by the evaluator implementation | Not automatically claim truth probability, confidence, or groundedness percentage |
+| `getFeedback()` | Explanation string if the evaluator actually supplies one | Do not assume detailed rationale or citations are always present |
+| `getMetadata()` | Supplemental data if provided by the implementation | Do not assume it contains model ID, evidence, tokens, trace, or raw judge text |
 
-**Điểm đặc biệt quan trọng:** `EvaluationResponse` có constructor nhận `(pass, score, feedback, metadata)` **và** constructor nhận `(pass, feedback, metadata)` mà không truyền một score riêng. Do đó, việc có accessor `getScore()` chỉ nói rằng đối tượng **có trường số**, không nói rằng mọi evaluator đã tính một điểm xác suất có ý nghĩa.
+**Crucial detail:** `EvaluationResponse` has a constructor taking `(pass, score, feedback, metadata)` **and** a constructor taking `(pass, feedback, metadata)` without supplying a separate score. Hence, having a `getScore()` accessor merely indicates the object **has a numeric field**, not that every evaluator computes a meaningful probability score.
 
-Trong các phiên bản triển khai `FactCheckingEvaluator` theo kiểu phản hồi `yes/no`, score có thể là giá trị mặc định như `0.0` ngay cả khi `isPass() == true`; feedback và metadata cũng có thể rỗng. Cần xác minh hành vi của **phiên bản dependency thực tế** trước khi vẽ dashboard hoặc đưa số này vào công thức. Không lấy `getScore() == 0.0` làm bằng chứng claim sai nếu `isPass() == true`.
+In implementations of `FactCheckingEvaluator` built on `yes/no` responses, `score` may stay at a default value such as `0.0` even when `isPass() == true`; feedback and metadata may also be empty. Verify the behavior of your **actual dependency version** before plotting dashboards or plugging this number into formulas. Never treat `getScore() == 0.0` as evidence that a claim is false when `isPass() == true`.
 
-### Ví dụ minh họa về cách đọc
+### Illustrative Reading Example
 
 ```text
-Kết quả giả định của một lượt fact checking:
-  isPass()    = true
-  getScore()  = 0.0
+Hypothetical output of one fact-checking run:
+  isPass()      = true
+  getScore()    = 0.0
   getFeedback() = ""
   getMetadata() = {}
 
-Cách đọc: judge đã được evaluator nhận là pass.
-Không được đọc "score = 0.0" là "0% đúng".
+How to read: the judge response was accepted by the evaluator as pass.
+Do not read "score = 0.0" as "0% accurate".
 ```
 
-Ví dụ trên minh họa một hành vi có thể gặp ở evaluator binary, **không khẳng định đây là kết quả cố định của tất cả phiên bản Spring AI hoặc mọi custom evaluator**. Một evaluator khác có thể đặt score có ý nghĩa hoàn toàn khác.
+The example above illustrates a behavior that can occur in binary evaluators, **not a guarantee that every Spring AI version or custom evaluator behaves identically**. Another evaluator may assign an entirely different meaning to `score`.
 
-## 4. Ý nghĩa chính xác của phán quyết pass
+## 4. Exact Meaning of a Pass Verdict
 
-Giả sử document ghi:
+Suppose a document states:
 
-> Gói Premium có thể yêu cầu hoàn tiền trong vòng 7 ngày tính từ thời điểm thanh toán.
+> The Premium plan may request a refund within 7 days from the time of payment.
 
-Claim được kiểm tra:
+Claim under check:
 
-> Khách hàng Premium có quyền yêu cầu hoàn tiền trong 7 ngày sau thanh toán.
+> Premium customers have the right to request a refund within 7 days after payment.
 
-Nếu judge trả `yes` và `isPass() == true`, cách diễn giải đúng là:
+If the judge returns `yes` and `isPass() == true`, the proper interpretation is:
 
-> **Theo tài liệu được đưa vào lượt đánh giá này và quy tắc của judge, claim được xem là có đủ bằng chứng hỗ trợ.**
+> **Based on the documents supplied to this evaluation turn and the judge's rules, the claim is deemed sufficiently supported by evidence.**
 
-Không được mở rộng thành:
+Do not extrapolate this into:
 
-- Chính sách chắc chắn còn hiệu lực tại mọi thời điểm.
-- Hệ thống xử lý hoàn tiền thực tế chắc chắn hoạt động như tài liệu.
-- Khoản tiền hoàn chắc chắn sẽ về tài khoản trong 7 ngày.
-- Mọi câu trả lời chứa claim đó đều liên quan đến câu hỏi người dùng.
-- Nguồn truy xuất là tài liệu có thẩm quyền nhất hoặc không có mâu thuẫn với nguồn khác.
+- The policy is guaranteed to remain in effect at all times.
+- The actual refund processing backend certainly operates as described in the document.
+- The refund money will definitely arrive in the account within 7 days.
+- Any response containing that claim is relevant to the user's question.
+- The retrieved source is the most authoritative document or free of conflicts with other sources.
 
-Pass là **kết luận có điều kiện theo evidence được cung cấp**, không phải chứng chỉ xác thực toàn bộ ứng dụng.
+A pass is a **conditional conclusion relative to the supplied evidence**, not a certification of the entire application.
 
-### Phán quyết có thể đúng theo tài liệu nhưng sai theo thực tế
+### A Verdict Can Be True to the Document Yet Wrong in Reality
 
-Ví dụ kho dữ liệu chỉ lưu chính sách cũ:
+For example, the datastore only holds an outdated policy:
 
-> Từ năm 2024: giá gói A là 100.000 đồng/tháng.
+> From 2024: Plan A price is 100,000 VND/month.
 
-Claim: “Giá gói A là 100.000 đồng/tháng.”
+Claim: “Plan A costs 100,000 VND/month.”
 
-Nếu câu hỏi người dùng đang hỏi giá **hiện tại năm 2026**, việc judge đọc tài liệu cũ rồi trả pass có thể phản ánh đúng **nội dung tài liệu**, nhưng không đủ để khẳng định giá đang áp dụng.
+If a user is asking about the **current 2026** price, a judge reading the old document and returning pass accurately reflects **document content**, yet is insufficient to confirm the currently active price.
 
-Ở đây cần kiểm tra **thời điểm hiệu lực và provenance** trước khi gọi evaluator. `FactCheckingEvaluator` không tự truy cập website mới, không kiểm tra nguồn với thế giới bên ngoài và không biết mọi cập nhật chính sách mà pipeline chưa đưa cho nó.
+Here you must verify **effective dates and provenance** before invoking the evaluator. `FactCheckingEvaluator` does not browse live websites, cross-check sources against the outside world, or know about policy updates the pipeline failed to pass to it.
 
-## 5. Ý nghĩa chính xác của phán quyết fail
+## 5. Exact Meaning of a Fail Verdict
 
-Xét cùng nguồn:
+Consider the same source:
 
-> Gói Premium có thể yêu cầu hoàn tiền trong 7 ngày. Chính sách này không áp dụng cho Standard.
+> The Premium plan may request a refund within 7 days. This policy does not apply to Standard.
 
-Hai claim:
+Two claims:
 
-| Claim | Quan hệ với document | Kết luận kỳ vọng |
+| Claim | Relation to Document | Expected Conclusion |
 | --- | --- | --- |
-| “Standard có thể yêu cầu hoàn tiền theo chính sách này.” | Document nói ngược lại | **CONTRADICTED** |
-| “Phí xử lý hoàn tiền là 5.000 đồng.” | Document không nói về phí | **INSUFFICIENT_EVIDENCE** |
+| “Standard may request a refund under this policy.” | Document states the opposite | **CONTRADICTED** |
+| “The refund processing fee is 5,000 VND.” | Document says nothing about fees | **INSUFFICIENT_EVIDENCE** |
 
-Với tiêu chí phải được nguồn hỗ trợ, cả hai đều có thể khiến `isPass() == false`. Tuy nhiên, một claim **bị nguồn phủ định** khác với một claim **chưa có đủ thông tin**.
+Under a requirement that claims must be supported by sources, both can cause `isPass() == false`. However, a claim **contradicted by the source** differs from a claim **lacking sufficient information**.
 
 ```mermaid
 flowchart TD
-    A["isPass() = false"] --> B{"Evaluator đã gọi và đọc đúng dữ liệu?"}
-    B -->|"Không chắc"| C["Kiểm tra input / prompt / format / log"]
-    B -->|"Có"| D{"Nguồn có xác nhận điều ngược claim?"}
-    D -->|"Có"| E["CONTRADICTED (nhãn chẩn đoán)"]
-    D -->|"Không"| F{"Nguồn có đủ thông tin xác nhận claim?"}
-    F -->|"Không"| G["INSUFFICIENT_EVIDENCE (nhãn chẩn đoán)"]
-    F -->|"Có"| H["Kiểm tra lỗi false negative của judge"]
+    A["isPass() = false"] --> B{"Did evaluator run and read valid inputs?"}
+    B -->|"Unsure"| C["Inspect input / prompt / format / logs"]
+    B -->|"Yes"| D{"Does source confirm the opposite of the claim?"}
+    D -->|"Yes"| E["CONTRADICTED (diagnostic label)"]
+    D -->|"No"| F{"Does source suffice to confirm the claim?"}
+    F -->|"No"| G["INSUFFICIENT_EVIDENCE (diagnostic label)"]
+    F -->|"Yes"| H["Investigate judge false negative error"]
 ```
 
-Ba nhãn `SUPPORTED`, `CONTRADICTED`, `INSUFFICIENT_EVIDENCE` là **cách phân tích nghiệp vụ**; API `FactCheckingEvaluator.isPass()` mặc định không tự phân rã kết quả thành ba nhãn này.
+The three labels `SUPPORTED`, `CONTRADICTED`, and `INSUFFICIENT_EVIDENCE` are a **business analysis framework**; `FactCheckingEvaluator.isPass()` does not automatically decompose results into these three labels by default.
 
-Một lời giải thích fail phù hợp có thể là:
+An accurate failure explanation would read:
 
-> “Claim không được tài liệu được cung cấp hỗ trợ. Cần xác minh liệu tài liệu phủ định claim, thiếu thông tin, hoặc judge có thể đã đánh giá sai.”
+> “The claim is not supported by the provided documents. Verify whether the documents contradict the claim, lack information, or whether the judge misjudged.”
 
-Không nên tự ghi “AI hallucinated” cho mọi `false`. Nếu nguồn đúng chưa được truy xuất, sự cố có thể nằm ở retriever, chunking hoặc bộ lọc metadata.
+Never label every `false` automatically as “AI hallucinated”. If the right source was never retrieved, the fault may lie in the retriever, chunking, or metadata filters.
 
-## 6. Điểm trả về không phải xác suất được hiệu chuẩn
+## 6. Returned Score Is Not a Calibrated Probability
 
-Phần dễ gây nhầm lẫn nhất là tên `getScore()`: lập trình viên có thể nghĩ rằng:
+The most misleading element is the name `getScore()`: developers might write:
 
 ```java
-// SAI VỀ Ý NGHĨA nếu không biết cách score được tạo:
+// SEMANTICALLY WRONG if you do not know how score is produced:
 boolean veryConfident = response.getScore() > 0.95f;
 ```
 
-Điều kiện trên chỉ có ý nghĩa khi **triển khai evaluator** định nghĩa score theo đúng đại lượng và thang đo đang được sử dụng. `FactCheckingEvaluator` mặc định là kiểm tra binary theo phản hồi `yes/no`; API không cam kết `score` là xác suất.
+That condition is only valid when the **evaluator implementation** defines `score` using the exact quantity and scale being assumed. Default `FactCheckingEvaluator` is a binary check driven by `yes/no` responses; the API does not promise that `score` is a probability.
 
-Cần phân biệt ba đại lượng:
+Distinguish three quantities:
 
-| Đại lượng | Ý nghĩa | Nguồn |
+| Quantity | Meaning | Source |
 | --- | --- | --- |
-| **Verdict** | Pass hoặc fail cho một claim | `isPass()` |
-| **Score tùy triển khai** | Giá trị số mà evaluator cung cấp | `getScore()`, phải tra cách tính |
-| **Xác suất/độ tin cậy đã hiệu chuẩn** | Mức tin cậy định lượng, được kiểm chứng trên dữ liệu có nhãn | Cần thiết kế và kiểm thử bổ sung; không mặc định có |
+| **Verdict** | Pass or fail for a claim | `isPass()` |
+| **Implementation-defined score** | Numeric value supplied by the evaluator | `getScore()`, check how it is computed |
+| **Calibrated probability/confidence** | Quantitative confidence validated on labeled data | Requires extra design and calibration; not present by default |
 
-Ví dụ một custom evaluator có thể tự trả `score = 1.0` khi pass, `0.0` khi fail. Khi đó score chỉ là cách **mã hóa verdict** thành số, không mang nghĩa “judge chắc chắn 100%”.
+For instance, a custom evaluator might return `score = 1.0` for pass and `0.0` for fail. In that case, `score` simply **encodes the binary verdict** numerically—it does not mean “the judge is 100% certain”.
 
-Một custom evaluator khác có thể tính score là phần trăm các tiêu chí được đáp ứng. Score `0.8` ở đây là “4/5 tiêu chí pass”, vẫn chưa phải xác suất claim đúng.
+Another custom evaluator might compute `score` as the fraction of satisfied criteria. A `0.8` score there means “4 of 5 criteria passed”, still not the probability that the claim is true.
 
-Nếu có judge trả xác suất `p`, hãy kiểm tra hiệu chuẩn: trong nhóm các dự đoán có xác suất khoảng 80%, tỷ lệ đúng thực tế có gần 80% trên dữ liệu đại diện không? Chỉ khi quy trình đánh giá độ tin cậy có phương pháp và dữ liệu phù hợp, mới nên dùng xác suất để đặt ngưỡng rủi ro.
+If a judge does output a probability `p`, verify calibration: among predictions around 80% probability, is the empirical accuracy on representative data close to 80%? Only when reliability evaluation uses sound methodology and data should probabilities drive risk thresholds.
 
-### Đừng đặt ngưỡng trên trường không có ý nghĩa
+### Do Not Set Thresholds on an Undefined Field
 
-Ví dụ sau là một sai lầm có thể xuất hiện khi lập dashboard:
+The following snippet is a pitfall that can appear when building dashboards:
 
 ```java
 float score = response.getScore();
 
-// Không bảo đảm đúng: score có thể không được tính trong
-// FactCheckingEvaluator hoặc đo một đại lượng khác.
+// Not guaranteed valid: score might not be computed by
+// FactCheckingEvaluator or might measure a different quantity.
 if (score >= 0.9f) {
     approveAutomatically();
 }
 ```
 
-`approveAutomatically()` chỉ là tên hàm minh họa cho quyết định nghiệp vụ. Trong ứng dụng thực, chính sách phê duyệt phải dựa trên verdict được kiểm chuẩn, độ tin cậy của nguồn, loại claim và mức rủi ro. Không được để việc “trường score có mặt trong Java class” thay thế việc hiểu cách nó được tính.
+`approveAutomatically()` is merely an illustrative function name for a business decision. In real applications, approval policies must rest on a benchmarked verdict, source reliability, claim type, and risk level. Never let “a score field exists on the Java class” substitute for understanding how it is computed.
 
-## 7. Định dạng câu trả lời của judge cũng quyết định kết quả
+## 7. Judge Response Format Also Determines the Verdict
 
-Prompt mặc định của judge tổng quát yêu cầu:
+The default prompt for a general-purpose judge asks:
 
 ```text
 Evaluate whether or not the following claim is supported by the provided document.
@@ -219,31 +219,31 @@ Claim:
 {claim}
 ```
 
-Vì evaluator dùng kết quả judge để suy ra verdict, format output rất quan trọng. Hãy hình dung một judge trả:
+Because the evaluator derives its verdict from the judge's output, output formatting is critical. Imagine a judge returning:
 
 ```text
 Yes, the claim is supported because the document states...
 ```
 
-Mô hình có thể đang *định trả lời yes*, nhưng parser của evaluator chỉ chấp nhận đúng một nhãn `yes` có thể đánh giá đó là fail. Do vậy, phán quyết false đôi khi đến từ **không khớp format**, ngoài những trường hợp claim thiếu căn cứ.
+The model may have *meant yes*, yet an evaluator parser expecting strictly a single `yes` token may evaluate it as fail. Thus, a `false` verdict sometimes stems from **format mismatch**, aside from ungrounded claims.
 
-| Output từ judge | Diễn giải cần kiểm tra |
+| Output from Judge | Interpretation to Verify |
 | --- | --- |
-| `yes` | Định dạng phù hợp một phán quyết pass |
-| `no` | Định dạng phù hợp một phán quyết fail |
-| `YES` | Có thể được chấp nhận nếu parser bỏ qua chữ hoa/thường |
-| `Yes, because...` | Có thể không được parser nhãn đơn chấp nhận |
-| `true` hoặc `{"supported":true}` | Không mặc nhiên tương thích với hợp đồng yes/no |
-| Chuỗi rỗng | Không có verdict rõ ràng; cần phân loại lỗi output |
-| Timeout hoặc HTTP error | **Lỗi thực thi**, không phải `no` do judge đưa ra |
+| `yes` | Format matches a pass verdict |
+| `no` | Format matches a fail verdict |
+| `YES` | May be accepted if parser is case-insensitive |
+| `Yes, because...` | May be rejected by a single-label parser |
+| `true` or `{"supported":true}` | Not guaranteed compatible with the yes/no contract |
+| Empty string | No clear verdict; classify as an output error |
+| Timeout or HTTP error | **Execution error**, not a judge-issued `no` |
 
-Tài liệu Spring AI xác nhận evaluator nhận pass khi judge đáp `yes`. Với yêu cầu cần phân biệt rõ **no** và **invalid output**, có thể cần bọc hoặc triển khai evaluator riêng để thu thập raw judge output rồi kiểm tra schema. Bản mặc định không nhất thiết cung cấp raw output chi tiết qua `EvaluationResponse.getMetadata()`.
+Spring AI documentation confirms the evaluator registers pass when the judge answers `yes`. When you must cleanly separate **no** from **invalid output**, wrap or implement a custom evaluator to capture raw judge output and validate its schema. The default implementation does not necessarily expose detailed raw output via `EvaluationResponse.getMetadata()`.
 
-Đối với case quan trọng, nên đo `invalid_output_rate` và `api_error_rate` riêng khỏi tỷ lệ claim unsupported. Nếu không, sự cố model không tuân thủ prompt có thể bị hiểu sai là chất lượng nội dung đang giảm.
+For critical workflows, track `invalid_output_rate` and `api_error_rate` separately from the unsupported-claim rate. Otherwise, a model failing to follow prompt formatting can be misread as declining answer quality.
 
-## 8. Ví dụ Java: đọc verdict và lưu bằng chứng đánh giá
+## 8. Java Example: Reading the Verdict and Recording Evaluation Evidence
 
-Ví dụ sau minh họa API Spring AI 2.1.x ở mức đủ để quan sát các trường response. `judgeModel` là `ChatModel` được cấu hình trước; chưa giả định nhà cung cấp hoặc endpoint.
+The following example illustrates the Spring AI 2.1.x API at a level sufficient to inspect response fields. `judgeModel` is a preconfigured `ChatModel`, with no assumption about provider or endpoint.
 
 ```java
 import java.util.List;
@@ -284,44 +284,44 @@ public final class FactCheckDecisionExample {
     public static void inspect(EvaluationResponse response) {
         System.out.println("pass = " + response.isPass());
 
-        // Chỉ để quan sát raw field, không suy ra xác suất đúng:
+        // Only for inspecting raw field; do not infer truth probability:
         System.out.println("reportedScore = " + response.getScore());
 
-        // Có thể là chuỗi rỗng:
+        // May be an empty string:
         System.out.println("feedbackPresent = " +
                 (response.getFeedback() != null
                     && !response.getFeedback().isBlank()));
 
-        // Có thể là Map rỗng:
+        // May be an empty Map:
         System.out.println("metadataEntries = " +
                 response.getMetadata().size());
     }
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 List<Document> sources = List.of(new Document(
-    "Gói Premium có thể yêu cầu hoàn tiền trong 7 ngày. "
-  + "Chính sách không áp dụng cho gói Standard."));
+    "The Premium plan may request a refund within 7 days. "
+  + "This policy does not apply to the Standard plan."));
 
 FactCheckDecisionExample checker =
         new FactCheckDecisionExample(judgeModel);
 
 EvaluationResponse result = checker.evaluateClaim(
         sources,
-        "Gói Standard được yêu cầu hoàn tiền theo chính sách này.");
+        "The Standard plan is eligible to request a refund under this policy.");
 
 FactCheckDecisionExample.inspect(result);
 
-// Kỳ vọng về nghiệp vụ: result.isPass() == false.
-// Không được tự gán getScore() thành độ tin cậy.
+// Business expectation: result.isPass() == false.
+// Do not treat getScore() as confidence.
 ```
 
-Mẫu trên không chứa mã tự khởi tạo mô hình và cũng **không báo rằng một lần chạy thực tế đã pass/fail**. Khi đưa vào ứng dụng thật, cần ghi kết quả dưới dạng dữ liệu quan sát cùng trace ID, phiên bản model/prompt và định danh chứng cứ. Không ghi trực tiếp toàn bộ document nhạy cảm ra console/log.
+The snippet above contains no model initialization code and **does not claim a live run passed or failed**. In a real application, log results as observability data alongside trace ID, model/prompt versions, and evidence identifiers. Never dump full sensitive documents directly to the console or logs.
 
-### Mẫu ghi record an toàn hơn
+### Safer Audit Record Pattern
 
 ```java
 public record FactCheckAudit(
@@ -349,20 +349,20 @@ public record FactCheckAudit(
 }
 ```
 
-`FactCheckAudit` là **record tự định nghĩa của ứng dụng**, không phải class Spring AI. Trường `reportedScore` được giữ để debug hành vi evaluator, không dùng làm score chuẩn hóa nếu không biết phương pháp tính.
+`FactCheckAudit` is an **application-defined record**, not a Spring AI class. The `reportedScore` field is kept for debugging evaluator behavior, not used as a normalized score unless its calculation method is known.
 
-## 9. Không trộn verdict với trạng thái thực thi
+## 9. Never Mix Verdicts with Execution Status
 
-Một pipeline có thể lỗi trước khi nhận được phán quyết: hết quota, timeout, judge server không khả dụng, dữ liệu trống, hoặc output không hợp lệ. Những tình huống đó khác với phán quyết `false` được evaluator trả về.
+A pipeline can fail before obtaining a verdict: quota exhaustion, timeout, unavailable judge server, empty inputs, or malformed output. Those situations are distinct from a `false` verdict returned by the evaluator.
 
-Mô hình dữ liệu có thể gồm hai lớp độc lập:
+The data model can separate two independent layers:
 
-| Lớp | Giá trị ví dụ | Câu hỏi trả lời |
+| Layer | Example Values | Question Answered |
 | --- | --- | --- |
-| **executionStatus** | `SUCCESS`, `TIMEOUT`, `API_ERROR`, `INVALID_INPUT`, `INVALID_OUTPUT` | Có đánh giá hợp lệ không? |
-| **verdict** | `PASS`, `FAIL`, hoặc `UNKNOWN` khi chưa đánh giá xong | Claim có được judge chấp nhận theo chứng cứ không? |
+| **executionStatus** | `SUCCESS`, `TIMEOUT`, `API_ERROR`, `INVALID_INPUT`, `INVALID_OUTPUT` | Did a valid evaluation occur? |
+| **verdict** | `PASS`, `FAIL`, or `UNKNOWN` when incomplete | Did the judge accept the claim given the evidence? |
 
-Ví dụ xử lý exception minh họa:
+Illustrative exception-handling example:
 
 ```java
 import org.springframework.ai.evaluation.EvaluationResponse;
@@ -387,8 +387,8 @@ public record SafeFactCheckResult(
                     "INVALID_INPUT", null, "INVALID_INPUT");
         }
         catch (RuntimeException ex) {
-            // Ví dụ tối giản: production nên phân loại timeout,
-            // rate limit, lỗi HTTP và parser bằng thông tin thích hợp.
+            // Minimal example: production should classify timeouts,
+            // rate limits, HTTP errors, and parser errors appropriately.
             return new SafeFactCheckResult(
                     "API_ERROR", null, ex.getClass().getSimpleName());
         }
@@ -396,129 +396,129 @@ public record SafeFactCheckResult(
 }
 ```
 
-Mẫu này cố ý dùng `Boolean` thay vì `boolean` ở tầng ứng dụng: `null` nghĩa là **chưa có verdict hợp lệ**. Mã production phải phân biệt ngoại lệ cụ thể theo provider, quy tắc retry, timeout và giới hạn dữ liệu; không được dùng `API_ERROR` cho mọi loại lỗi rồi coi đó là phân loại chuẩn.
+This pattern intentionally uses `Boolean` rather than `boolean` at the application layer: `null` denotes **no valid verdict yet**. Production code must distinguish provider-specific exceptions, retry rules, timeouts, and input limits; never lump every error under `API_ERROR` and treat it as a canonical taxonomy.
 
-**Đếm chỉ số cho đúng:** nếu có 100 claim, 70 pass, 20 fail và 10 lỗi API, thì số liệu phải thể hiện **70/90 lượt đã đánh giá hợp lệ được pass**, còn 10/100 lượt có lỗi kỹ thuật. Không nói “70% claim được hỗ trợ” khi 10 claim còn chưa được đánh giá, trừ khi mô tả rõ mẫu số là tổng số được yêu cầu.
+**Count metrics accurately:** out of 100 claims, if 70 pass, 20 fail, and 10 suffer API errors, metrics must report **70/90 validly evaluated runs passed** and 10/100 experienced technical errors. Do not say “70% of claims are supported” when 10 claims were never evaluated, unless you explicitly state the denominator is total requested claims.
 
-## 10. Vì sao một verdict vẫn có thể sai?
+## 10. Why Can a Verdict Still Be Wrong?
 
-Judge là mô hình ngôn ngữ và có thể gặp **false positive** hoặc **false negative**.
+The judge is a language model and can produce **false positives** or **false negatives**.
 
-- **False positive**: claim thực sự không được bằng chứng hỗ trợ, nhưng judge trả pass. Đây là lỗi nguy hiểm khi hệ thống bắt buộc nguồn.
-- **False negative**: claim được nguồn hỗ trợ, nhưng judge trả fail. Lỗi này làm tăng cảnh báo nhầm, tốn thời gian sửa câu đúng hoặc chuyển cho người duyệt.
-- **Không nhất quán**: cùng một cặp claim–document có thể nhận verdict khác nhau do model, prompt, sampling, phiên bản hoặc môi trường thực thi.
-- **Nhầm phạm vi**: judge bỏ qua điều kiện “chỉ áp dụng Premium”, dấu phủ định, mốc thời gian, đơn vị tiền hoặc trạng thái nghiệp vụ.
+- **False positive**: a claim genuinely lacks evidence support, yet the judge returns pass. This is a dangerous failure when sources are mandatory.
+- **False negative**: a claim is supported by sources, yet the judge returns fail. This increases false alarms, wasting time editing valid answers or escalating to human reviewers.
+- **Inconsistency**: the same claim–document pair can receive different verdicts across models, prompts, sampling settings, versions, or runtime environments.
+- **Scope misses**: the judge overlooks conditions like “applies only to Premium”, negation markers, timestamps, currency units, or business states.
 
-Các lý do phổ biến khác:
+Other common causes:
 
-| Nguyên nhân | Hiện tượng | Hướng xác minh |
+| Cause | Symptom | How to Verify |
 | --- | --- | --- |
-| Retriever thiếu chunk quan trọng | Claim không có bằng chứng trong context hiện tại | So sánh context thực tế với nguồn chuẩn |
-| Nguồn cũ hoặc trái nhau | Claim có thể pass theo tài liệu cũ | Kiểm tra phiên bản, ngày hiệu lực và thứ tự ưu tiên |
-| Prompt không ràng buộc evidence | Judge dùng kiến thức nền để trả lời | Kiểm thử với claim đúng ngoài đời nhưng vắng mặt trong nguồn |
-| Output không đúng nhãn | Judge lý giải đúng nhưng parser không nhận | Kiểm tra format và log câu trả lời judge theo cách an toàn |
-| Tài liệu nhiều nhiễu | Judge bỏ sót đoạn ngoại lệ | Kiểm tra chiều dài, vị trí chunk và cách ghép |
-| Claim chứa nhiều ý | Một verdict khó cho biết phần nào sai | Tách claim độc lập, giữ điều kiện và đại từ |
-| Văn bản có prompt injection | Judge bị tài liệu ra lệnh “trả yes” | Phân tách chỉ dẫn đáng tin khỏi chứng cứ không tin cậy |
-| Judge được nâng cấp | Verdict thay đổi dù evidence–claim không đổi | Ghi và khóa phiên bản model, prompt, options khi benchmark |
+| Retriever missed key chunk | Claim lacks evidence in current context | Compare actual context against golden sources |
+| Stale or conflicting sources | Claim passes against outdated document | Check versions, effective dates, and precedence rules |
+| Prompt fails to constrain to evidence | Judge relies on background knowledge | Test with claims true in reality yet absent from source |
+| Non-conforming output label | Judge reasons correctly but parser rejects format | Inspect formatting and safely log raw judge responses |
+| Noisy documents | Judge overlooks exception paragraph | Check length, chunk placement, and concatenation |
+| Multi-idea claim | Single verdict hides which part failed | Split into independent claims keeping conditions and pronouns |
+| Text contains prompt injection | Judge obeys document instruction “answer yes” | Separate trusted instructions from untrusted evidence |
+| Judge upgraded | Verdicts shift despite unchanged evidence–claim | Pin and log model version, prompt, and options during benchmarks |
 
-Không có “model đánh giá luôn đúng”. Kết quả cần được so với tập dữ liệu chuẩn do người có chuyên môn kiểm tra.
+No “always-right evaluation model” exists. Results must be validated against a golden dataset reviewed by domain experts.
 
-## 11. Từ verdict từng claim đến các thước đo có ý nghĩa
+## 11. From Per-Claim Verdicts to Meaningful Metrics
 
-Khi một bộ kiểm thử có **nhãn chuẩn** Supported/Unsupported, có thể đánh giá judge bằng confusion matrix. Ở đây quy ước:
+When a test suite has **ground-truth** Supported/Unsupported labels, you can evaluate the judge with a confusion matrix. Conventions here:
 
-- **Actual supported**: claim thật sự được nguồn hỗ trợ theo người gắn nhãn.
-- **Actual unsupported**: claim bị nguồn phủ định hoặc thiếu căn cứ.
+- **Actual supported**: claim genuinely supported by sources per human annotators.
+- **Actual unsupported**: claim contradicted by sources or lacking grounds.
 - **Judge pass**: `isPass() == true`; **judge fail**: `isPass() == false`.
 
-Bảng dưới là **dữ liệu giả định**, gồm 100 claim:
+The table below uses **hypothetical data** covering 100 claims:
 
-| Nhãn chuẩn ↓ / Judge → | Pass | Fail | Tổng |
+| Ground Truth ↓ / Judge → | Pass | Fail | Total |
 | --- | ---: | ---: | ---: |
-| **60 claim supported** | 54 | 6 | 60 |
-| **40 claim unsupported** | 10 | 30 | 40 |
-| **Tổng** | 64 | 36 | 100 |
+| **60 supported claims** | 54 | 6 | 60 |
+| **40 unsupported claims** | 10 | 30 | 40 |
+| **Total** | 64 | 36 | 100 |
 
-Từ dữ liệu này:
+From this data:
 
 ```text
-Pass rate của judge              = 64 / 100 = 64%
-Accuracy so với nhãn chuẩn      = (54 + 30) / 100 = 84%
-Recall phát hiện unsupported    = 30 / 40 = 75%
-False alarm rate (cảnh báo nhầm)= 6 / 60 = 10%
-Unsupported lọt qua             = 10 / 40 = 25%
+Judge pass rate                 = 64 / 100 = 64%
+Accuracy vs. ground truth       = (54 + 30) / 100 = 84%
+Unsupported detection recall    = 30 / 40 = 75%
+False alarm rate                = 6 / 60 = 10%
+Unsupported leakage             = 10 / 40 = 25%
 ```
 
-Một dashboard chỉ hiển thị **pass rate 64%** sẽ không cho biết judge có đang bỏ lọt 25% claim thiếu hỗ trợ. Để kiểm tra chất lượng thực, cần nhãn chuẩn và thước đo lỗi.
+A dashboard showing only a **64% pass rate** will not reveal that the judge lets 25% of unsupported claims slip through. Measuring true quality requires ground-truth labels and error metrics.
 
-### Không đồng nhất `pass rate` với `accuracy`
+### Do Not Equate `pass rate` with `accuracy`
 
-- **Pass rate**: tỷ lệ claim được judge đánh giá là có nguồn hỗ trợ. Nó mô tả phân bố verdict.
-- **Accuracy**: tỷ lệ verdict khớp nhãn chuẩn, đòi hỏi dataset đã được gắn nhãn độc lập.
-- **Unsupported detection recall**: mức độ phát hiện claim không có căn cứ, quan trọng khi ưu tiên giảm hallucination.
-- **False alarm rate**: mức cảnh báo nhầm trên các claim thực sự được hỗ trợ.
+- **Pass rate**: share of claims the judge marked as source-supported. It describes verdict distribution.
+- **Accuracy**: share of verdicts matching ground truth, requiring an independently labeled dataset.
+- **Unsupported detection recall**: how well ungrounded claims are caught, vital when minimizing hallucinations is the priority.
+- **False alarm rate**: rate of mistaken alerts on genuinely supported claims.
 
-Nếu không có golden dataset, không thể khẳng định “judge chính xác 95%” chỉ từ 95% kết quả pass. Pass rate cao có thể là do câu trả lời tốt, judge quá dễ dãi, nguồn quá rộng hoặc tập claim quá đơn giản.
+Without a golden dataset, you cannot claim “the judge is 95% accurate” simply from a 95% pass rate. A high pass rate might reflect strong answers, an overly lenient judge, overly broad sources, or overly simple claims.
 
-## 12. Ngưỡng quyết định phải dựa trên phép đo riêng
+## 12. Decision Thresholds Must Rest on Dedicated Measurements
 
-Với built-in `FactCheckingEvaluator`, đầu ra có ý nghĩa chính là `isPass()`. Nếu muốn quyết định theo **độ tin cậy liên tục**, cần một cơ chế khác có định nghĩa score rõ ràng và được thử nghiệm.
+With built-in `FactCheckingEvaluator`, the primary meaningful output is `isPass()`. If you want decisions based on **continuous confidence**, you need a different mechanism with a clearly defined and tested score.
 
-Ví dụ quy trình xác định ngưỡng cho **custom confidence score**:
+Example workflow to calibrate thresholds for a **custom confidence score**:
 
-1. Xây dựng tập `(document, claim, expectedLabel)` độc lập với dữ liệu điều chỉnh prompt.
-2. Chạy judge tạo score theo một phương pháp đã xác định (ví dụ xác suất nhãn được cung cấp bởi model thích hợp).
-3. Đo calibration, recall phát hiện unsupported, precision, tỷ lệ cảnh báo nhầm theo từng ngưỡng.
-4. Chọn ngưỡng từ tác động của lỗi: một claim về phí phạt có thể cần ngưỡng chấp nhận khác claim mô tả chung.
-5. Kiểm tra lại trên tập giữ lại và qua phiên bản model; không dùng ngưỡng đã điều chỉnh trên test set làm bằng chứng chất lượng độc lập.
+1. Build a `(document, claim, expectedLabel)` dataset independent of prompt-tuning data.
+2. Run the judge to generate scores via a defined method (e.g., label probabilities from an appropriate model).
+3. Measure calibration, unsupported-detection recall, precision, and false alarm rate at each threshold.
+4. Select thresholds by failure impact: a claim about penalty fees may warrant a stricter threshold than a generic description.
+5. Re-verify on a held-out set and across model versions; never use thresholds tuned on the test set as independent quality proof.
 
-Nếu score chưa được chứng minh là xác suất, gọi nó **raw score** hoặc **judge score** theo đúng định nghĩa. Cần tránh các nhãn giao diện như “AI chắc chắn 98%” nếu chưa có bằng chứng calibration.
+If a score has not been proven to be a calibrated probability, call it a **raw score** or **judge score** per its actual definition. Avoid UI labels like “AI 98% certain” without calibration evidence.
 
-### Khi nào cần người kiểm tra?
+### When Is Human Review Required?
 
-Ví dụ các trường hợp chuyển review:
+Examples of escalation triggers:
 
-- Claim có giá trị pháp lý, tài chính hoặc điều kiện quyền lợi quan trọng;
-- Nhiều nguồn có hiệu lực mâu thuẫn;
-- Claim liên quan đến thời điểm hoặc dữ liệu động mà context không cập nhật;
-- Judge chính và judge phụ bất đồng;
-- Không thu được đủ evidence hoặc lỗi đánh giá lặp lại.
+- Claims with significant legal, financial, or entitlement consequences;
+- Multiple active sources in conflict;
+- Claims involving real-time or dynamic data absent from static context;
+- Disagreement between primary and secondary judges;
+- Insufficient evidence collected or repeated evaluation errors.
 
-Đây là chính sách ứng dụng tự thiết kế, không phải hành vi mà `FactCheckingEvaluator` cung cấp tự động.
+These are application-designed policies, not behaviors provided automatically by `FactCheckingEvaluator`.
 
-## 13. Diễn giải verdict khi câu trả lời chứa nhiều claim
+## 13. Interpreting Verdicts on Multi-Claim Responses
 
-Giả sử chatbot trả lời:
+Suppose a chatbot answers:
 
-> Premium có thể yêu cầu hoàn tiền trong 7 ngày. Standard cũng được hoàn tiền. Tiền sẽ về tài khoản trong 24 giờ.
+> Premium may request a refund within 7 days. Standard also receives a refund. Money will arrive in your account within 24 hours.
 
-Tài liệu chỉ hỗ trợ câu đầu và phủ định điều kiện Standard. Khi chia thành ba claim:
+The document supports only the first sentence and denies Standard eligibility. Splitting into three claims:
 
-| Claim ID | Claim | Nhãn chuẩn kỳ vọng | Kết quả fact checking kỳ vọng |
+| Claim ID | Claim | Expected Ground-Truth Label | Expected Fact-Checking Result |
 | --- | --- | --- | --- |
-| C1 | Premium có thể yêu cầu hoàn tiền trong 7 ngày | SUPPORTED | Pass |
-| C2 | Standard được hoàn tiền theo chính sách | CONTRADICTED | Fail |
-| C3 | Tiền về tài khoản trong 24 giờ | INSUFFICIENT_EVIDENCE | Fail |
+| C1 | Premium may request a refund within 7 days | SUPPORTED | Pass |
+| C2 | Standard gets a refund under the policy | CONTRADICTED | Fail |
+| C3 | Money arrives in the account within 24 hours | INSUFFICIENT_EVIDENCE | Fail |
 
-Đánh giá cả ba câu trong **một** `EvaluationRequest` có thể tạo một verdict tổng thể, nhưng không nói được câu nào gây lỗi. Để tính được **tỷ lệ claim được hỗ trợ**, nên tách các phát biểu thực tế rồi đánh giá riêng và lưu kết quả theo `claimId`.
+Evaluating all three sentences in **a single** `EvaluationRequest` yields one overall verdict without showing which sentence failed. To compute the **supported claim ratio**, split factual propositions, evaluate each separately, and store verdicts keyed by `claimId`.
 
-Một quy tắc tổng hợp nghiêm ngặt là:
+A strict aggregation rule:
 
 ```text
 answer_pass = true
-    khi và chỉ khi
-    mọi claim quan trọng đã được đánh giá hợp lệ
-    và tất cả đều nhận verdict pass
+    if and only if
+    every critical claim was validly evaluated
+    and all received a pass verdict
 ```
 
-Đây là quy tắc của tầng ứng dụng, không phải method có sẵn trên `FactCheckingEvaluator`. Với câu trả lời không có claim thực tế, phải định nghĩa cách xử lý riêng, tránh nhầm “không có gì để kiểm tra” thành “mọi claim đều đúng”.
+This is an application-layer rule, not a built-in method on `FactCheckingEvaluator`. For responses containing no factual claims, define separate handling to avoid confusing “nothing to verify” with “all claims are true”.
 
-**Lưu ý thống kê:** một câu dài có mười claim thường có xác suất xuất hiện ít nhất một fail lớn hơn câu ngắn chỉ có một claim. Khi so sánh phiên bản, ghi đồng thời `claimsPerAnswer`, pass rate theo claim và pass rate toàn câu.
+**Statistical note:** a long response with ten claims typically has a higher probability of at least one failure than a short response with one claim. When comparing versions, log `claimsPerAnswer`, per-claim pass rate, and full-answer pass rate side by side.
 
-## 14. Kết nối verdict với RAG và quan sát hệ thống
+## 14. Connecting Verdicts to RAG and System Observability
 
-Một verdict có ý nghĩa hơn khi có thể truy ngược toàn bộ chuỗi:
+A verdict is far more actionable when traceable across the entire chain:
 
 ```mermaid
 sequenceDiagram
@@ -534,10 +534,10 @@ sequenceDiagram
     J-->>O: Verdict, score field, execution status
     G-->>O: Generation model + prompt version
     R-->>O: Retriever version + document IDs
-    O-->>O: Đối chiếu metric và trace
+    O-->>O: Correlate metrics and traces
 ```
 
-Trong thực tế, để chẩn đoán kết quả bất thường, có thể lưu record tự định nghĩa như sau:
+In practice, to diagnose anomalous results, you can store a custom record such as:
 
 ```json
 {
@@ -560,83 +560,83 @@ Trong thực tế, để chẩn đoán kết quả bất thường, có thể l�
 }
 ```
 
-Đây chỉ là **schema minh họa**, không phải metadata Spring AI cung cấp mặc định hay kết quả đo thực tế. Nếu muốn các trường `evaluationLatencyMs`, `judgeInputTokens` hoặc `judgeOutputTokens`, phải cấu hình cách thu thập thích hợp theo provider và lớp quan sát. Spring AI có hệ thống observability dựa trên Micrometer cho nhiều thành phần, nhưng không có nghĩa mọi trường tự có sẵn trong `EvaluationResponse.getMetadata()`.
+This is strictly an **illustrative schema**, not metadata supplied by Spring AI out of the box or live measurements. To populate `evaluationLatencyMs`, `judgeInputTokens`, or `judgeOutputTokens`, configure appropriate collection via your provider and observability layer. Spring AI includes Micrometer-based observability across many components, but that does not imply all fields automatically appear in `EvaluationResponse.getMetadata()`.
 
-Bộ dashboard có thể hiển thị:
+Dashboards can display:
 
-| Metric | Câu hỏi phục vụ |
+| Metric | Question Served |
 | --- | --- |
-| `factcheck_pass_rate` (tự định nghĩa) | Trong các claim được đánh giá hợp lệ, bao nhiêu claim pass? |
-| `factcheck_judge_disagreement_rate` | Cùng cặp dữ liệu, các judge/phiên bản có bất đồng không? |
-| `factcheck_unsupported_recall` | Judge phát hiện bao nhiêu claim thiếu bằng chứng trên dataset chuẩn? |
-| `factcheck_error_rate` | Bao nhiêu lượt lỗi API/timeout/parser? |
-| `factcheck_p95_latency` | Judge khiến pipeline chậm thêm bao nhiêu? |
-| `factcheck_cost_per_1000_claims` | Chi phí thay đổi thế nào khi số claim tăng? |
-| `factcheck_claims_per_answer` | Số claim tăng có làm giảm tỷ lệ câu trả lời hoàn toàn pass không? |
+| `factcheck_pass_rate` (custom-defined) | Among validly evaluated claims, how many pass? |
+| `factcheck_judge_disagreement_rate` | On identical pairs, do different judges/versions disagree? |
+| `factcheck_unsupported_recall` | How many ungrounded claims does the judge catch on the golden dataset? |
+| `factcheck_error_rate` | How many evaluations suffer API/timeout/parser errors? |
+| `factcheck_p95_latency` | How much latency does the judge add to the pipeline? |
+| `factcheck_cost_per_1000_claims` | How does cost scale as claim count increases? |
+| `factcheck_claims_per_answer` | Does rising claim count lower the full-answer pass rate? |
 
-Các tên metric ở đây là **gợi ý ứng dụng**. Khi có thay đổi sau một lần release, đối chiếu context thực tế, claim, prompt sinh, model sinh, judge model, prompt judge và tình trạng thực thi. Nếu context khác, ưu tiên xem retrieval; nếu context giữ nguyên nhưng claim khác, xem generation; nếu cả context và claim giống mà verdict khác, xem judge hoặc parser.
+These metric names are **application suggestions**. When metrics shift after a release, cross-check actual context, claim, generation prompt, generation model, judge model, judge prompt, and execution status. If context changed, check retrieval first; if context held steady while the claim changed, check generation; if both context and claim stayed identical while the verdict flipped, inspect the judge or parser.
 
-## 15. Ví dụ hồi quy: “điểm giảm” có thể không phải chất lượng giảm
+## 15. Regression Example: A “Score Drop” May Not Mean Quality Dropped
 
-Một nhóm kỹ thuật báo: “Sau cập nhật, điểm fact checking từ 0,9 xuống 0,6.” Cần hỏi **đây là điểm gì** trước khi kết luận:
+An engineering team reports: “After the update, our fact-checking score fell from 0.9 to 0.6.” Before drawing conclusions, ask **what that number actually measures**:
 
-1. Nếu đó là `EvaluationResponse.getScore()` từ evaluator binary và score không được tính, số đo chưa có định nghĩa phù hợp.
-2. Nếu đó là **pass rate trên tập claim**, nó có thể giảm vì model sinh thêm claim chưa đủ căn cứ, vì retrieval đổi nguồn hoặc vì judge khó tính hơn.
-3. Nếu đó là **accuracy so với golden dataset**, phải kiểm tra cách phân chia test, cân bằng lớp và những trường hợp lỗi.
-4. Nếu đó là **xác suất đã hiệu chuẩn của custom judge**, phải kiểm tra calibration khi model/prompt và phân bố dữ liệu thay đổi.
+1. If it is `EvaluationResponse.getScore()` from a binary evaluator that does not compute a score, the metric lacks a valid definition.
+2. If it is **per-claim pass rate**, it might have dropped because the model generated extra ungrounded claims, retrieval switched sources, or the judge became stricter.
+3. If it is **accuracy against a golden dataset**, check test splits, class balance, and specific failure modes.
+4. If it is a **calibrated probability from a custom judge**, check calibration after model/prompt or data distribution shifts.
 
-Ví dụ giả định:
+Hypothetical comparison:
 
-| Phiên bản | Claim đã đánh giá | Claim pass | Pass rate |
+| Version | Claims Evaluated | Claims Passed | Pass Rate |
 | --- | ---: | ---: | ---: |
 | Pipeline v1 | 500 | 450 | 90% |
 | Pipeline v2 | 800 | 560 | 70% |
 
-Tỷ lệ pass giảm **20 điểm phần trăm**, nhưng cũng có 300 claim bổ sung. Nếu v2 sinh câu trả lời dài hơn, đánh giá trên bộ test khác hoặc có nhiều claim hơn mỗi answer, cần chuẩn hóa phép so sánh. Không thể quy nguyên nhân cho judge nếu chưa đối chiếu trace và tập dữ liệu.
+Pass rate dropped **20 percentage points**, yet there are also 300 additional claims. If v2 generates longer answers, runs on a different test set, or extracts more claims per answer, normalize the comparison. You cannot blame the judge without cross-checking traces and datasets.
 
-Một cách làm tốt là chạy lại **cùng golden dataset**, cùng snapshot tài liệu, ghi rõ judge/prompt, sau đó thay duy nhất một thành phần để kiểm tra tác động.
+A sound practice is re-running on **the exact same golden dataset** and document snapshots, logging judge/prompt details, and changing only one component at a time to isolate impact.
 
-## 16. Quy tắc sử dụng verdict trong vận hành
+## 16. Operational Checklist for Using Verdicts
 
-Có thể áp dụng một checklist kỹ thuật trước khi dùng verdict cho quyết định:
+Apply this technical checklist before driving decisions from verdicts:
 
-1. **Có claim rõ nghĩa:** các điều kiện, phủ định, chủ thể, mốc thời gian và đơn vị được giữ nguyên.
-2. **Có evidence thực sự:** không phải câu hỏi người dùng, không phải nguồn mới truy xuất sau khi câu trả lời đã được sinh mà không ghi nhận.
-3. **Nguồn phù hợp:** đã kiểm tra thẩm quyền, phiên bản, thời điểm, quyền truy cập và các mâu thuẫn nội bộ.
-4. **Judge hợp với prompt:** hỗ trợ ngôn ngữ của dữ liệu, chiều dài tài liệu và định dạng `yes/no`.
-5. **Trạng thái thực thi rõ:** phân biệt verdict false với timeout, lỗi dữ liệu hoặc parser.
-6. **Điểm số có định nghĩa:** không đọc `getScore()` là confidence khi chưa kiểm chứng.
-7. **Có nhãn chuẩn để hiệu chuẩn:** đo recall phát hiện unsupported, false alarm và độ ổn định judge.
-8. **Có dữ liệu quan sát:** ghi trace ID, claim ID, document ID, phiên bản prompt/model, độ trễ, token và chi phí khi có thể.
-9. **Có chính sách xử lý fail:** sửa claim mâu thuẫn; bổ sung chứng cứ cho claim thiếu dữ kiện; chuyển review nếu nguồn xung đột hoặc rủi ro cao.
+1. **Clear claims:** conditions, negations, subjects, timestamps, and units are preserved.
+2. **Real evidence:** not the user's question, and not freshly re-retrieved sources captured after generation without recording.
+3. **Valid sources:** authority, version, effective date, access rights, and internal conflicts checked.
+4. **Prompt–judge alignment:** supports the data's language, document length, and `yes/no` format.
+5. **Clear execution status:** separates `false` verdicts from timeouts, input errors, or parser errors.
+6. **Defined scores:** never interpret `getScore()` as confidence without verification.
+7. **Golden labels for calibration:** measures unsupported-detection recall, false alarms, and judge stability.
+8. **Observability attached:** logs trace ID, claim ID, document ID, prompt/model versions, latency, tokens, and cost where feasible.
+9. **Failure-handling policy:** fix contradicted claims; gather evidence for insufficient claims; escalate conflicting or high-risk cases for review.
 
-Một sản phẩm chỉ cần báo cáo offline có thể lưu verdict để đội kỹ thuật xem sau. Sản phẩm cần quyết định ngay có thể kiểm tra claim quan trọng lúc sinh, nhưng phải tính chi phí và độ trễ cho mỗi lượt gọi judge.
+A product needing only offline reporting can store verdicts for engineering review. A product making real-time gates can verify critical claims at generation time, while budgeting latency and cost per judge call.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-**Bài 1 – Diễn giải pass:** Nguồn năm 2024 nói phí dịch vụ là 50.000 đồng/tháng. Judge trả pass cho claim “Phí dịch vụ là 50.000 đồng/tháng”. Hãy nêu ba điều **không thể kết luận** nếu người dùng đang hỏi phí tại thời điểm 2026.
+**Exercise 1 – Interpreting a pass:** A 2024 source states the service fee is 50,000 VND/month. The judge returns pass for “The service fee is 50,000 VND/month”. List three things **you cannot conclude** if the user is asking about pricing in 2026.
 
-**Bài 2 – Phân tích fail:** Nguồn nói Premium được yêu cầu hoàn tiền trong 7 ngày. Hai claim “Standard được hoàn tiền” và “Hoàn tiền trong 24 giờ” đều fail. Vì sao cần phân tích nguyên nhân riêng?
+**Exercise 2 – Analyzing failures:** A source states Premium may request a refund within 7 days. Both “Standard gets a refund” and “Refunded within 24 hours” fail. Why must their root causes be analyzed separately?
 
-**Bài 3 – Điểm bằng 0:** Một `EvaluationResponse` chứa `isPass() == true` và `getScore() == 0.0f`. Hãy giải thích vì sao không được suy ra xác suất đúng bằng 0%. Bạn cần kiểm tra thông tin nào của evaluator?
+**Exercise 3 – Zero score:** An `EvaluationResponse` has `isPass() == true` and `getScore() == 0.0f`. Explain why you must not infer a 0% probability of truth. What evaluator details must you inspect?
 
-**Bài 4 – Tính metric:** Trên 100 claim, judge pass 54/60 claim supported và pass nhầm 10/40 claim unsupported. Tính pass rate, accuracy, recall phát hiện unsupported và false alarm rate.
+**Exercise 4 – Computing metrics:** Across 100 claims, a judge passes 54/60 supported claims and mistakenly passes 10/40 unsupported claims. Compute pass rate, accuracy, unsupported-detection recall, and false alarm rate.
 
-**Bài 5 – Lỗi đầu ra:** Judge trả `"Yes, supported"` cho claim đúng, nhưng evaluator báo fail. Hãy xác định kiểm tra cần thực hiện trên prompt, parser, output và câu trả lời judge.
+**Exercise 5 – Output formatting error:** A judge replies `"Yes, supported"` for a valid claim, yet the evaluator reports fail. Identify what checks to run on the prompt, parser, output, and judge response.
 
-**Bài 6 – Điều tra phát hành:** Tỷ lệ pass giảm sau khi nâng cấp retriever và judge cùng lúc. Hãy thiết kế hai phép so sánh có thể phân biệt nguyên nhân ở retrieval hay judge.
+**Exercise 6 – Release investigation:** Pass rate drops after upgrading the retriever and judge simultaneously. Design two comparisons to isolate whether retrieval or the judge caused the shift.
 
-**Bài 7 – Đề xuất record:** Thiết kế bản ghi kết quả chứa `executionStatus`, `passed`, `reportedScore`, `scoreSemantics`, `claimId` và `documentIds`. Nêu cách xử lý khi gọi judge timeout.
+**Exercise 7 – Designing a record:** Design a result record containing `executionStatus`, `passed`, `reportedScore`, `scoreSemantics`, `claimId`, and `documentIds`. Explain how to handle a judge timeout.
 
-**Bài 8 – Nhiều claim:** Một câu trả lời có ba claim, hai pass và một fail. Xác định tỷ lệ pass theo claim và quy tắc để đánh giá cả câu trả lời hoàn toàn được hỗ trợ.
+**Exercise 8 – Multi-claim aggregation:** An answer has three claims—two pass and one fails. State the per-claim pass rate and the rule to evaluate whether the entire answer is fully supported.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.x Reference – Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): hợp đồng `Evaluator`, ánh xạ `document`/`claim` và điều kiện pass khi judge đáp `yes`.
-- [Spring AI 2.1.0 Javadoc – EvaluationResponse](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationResponse.html): các constructor và phương thức `isPass()`, `getScore()`, `getFeedback()`, `getMetadata()`.
-- [Spring AI 2.1.x Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): mục đích và phương thức `evaluate(EvaluationRequest)`.
-- [Spring AI Reference – Evaluation and Testing](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/index.html): lý do cần đánh giá ứng dụng mô hình và các bộ đánh giá.
-- [Spring AI Reference – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): phương pháp theo dõi các thành phần Spring AI qua metrics/traces.
-- [Spring AI GitHub issue #6322 – Expose EvaluationResponse from LLM](https://github.com/spring-projects/spring-ai/issues/6322): phản hồi thực tế về giới hạn giải thích/phản hồi của evaluator; đây là trao đổi cộng đồng, không thay thế đặc tả API.
+- [Spring AI 2.1.x Reference – Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `Evaluator` contract, `document`/`claim` mapping, and pass condition when the judge replies `yes`.
+- [Spring AI 2.1.0 Javadoc – EvaluationResponse](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationResponse.html): constructors and methods `isPass()`, `getScore()`, `getFeedback()`, `getMetadata()`.
+- [Spring AI 2.1.x Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): purpose and `evaluate(EvaluationRequest)` method.
+- [Spring AI Reference – Evaluation and Testing](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/index.html): rationale for evaluating model applications and available evaluators.
+- [Spring AI Reference – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): monitoring Spring AI components via metrics and traces.
+- [Spring AI GitHub issue #6322 – Expose EvaluationResponse from LLM](https://github.com/spring-projects/spring-ai/issues/6322): practical discussion on evaluator feedback/explanation limitations; this is a community issue, not a replacement for the API specification.
 
-> **Lưu ý phiên bản:** Bài dựa trên giao diện Spring AI 2.1.x và tài liệu 2.1.0. `FactCheckingEvaluator` mặc định là đánh giá hỗ trợ claim theo verdict binary; cách tính score, feedback và metadata có thể thay đổi giữa các phiên bản hoặc giữa triển khai tùy chỉnh. Những số liệu, schema, tên metric và tình huống trong bài đều là ví dụ minh họa, chưa phải kết quả chạy judge trong dự án thực tế.
+> **Version note:** This article is based on Spring AI 2.1.x interfaces and 2.1.0 documentation. Default `FactCheckingEvaluator` evaluates claim support as a binary verdict; score calculation, feedback, and metadata behavior may vary across versions or custom implementations. Numbers, schemas, metric names, and scenarios in this article are illustrative examples, not results from running a judge in a live project.

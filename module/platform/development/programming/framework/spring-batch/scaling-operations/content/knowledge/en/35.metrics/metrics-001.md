@@ -1,55 +1,55 @@
-# Job duration và step duration trong Spring Batch
+# Job Duration and Step Duration in Spring Batch
 
-Trong Spring Batch, một job xử lý khối lượng dữ liệu lớn có thể chậm vì truy vấn database, ghi qua mạng, chờ kết nối, retry hoặc phân phối công việc không đều giữa các worker. **`Job duration`** cho biết toàn bộ một lần thực thi job mất bao lâu; **`step duration`** giúp khoanh vùng phần việc nào tiêu tốn thời gian. Đây là hai chỉ số thời gian nền tảng khi đánh giá hiệu quả **multi-threaded step**, **parallel steps**, **partitioning** và xử lý phân tán trong module `SPRING_BATCH_SCALING_OPERATIONS`.
+In Spring Batch, a job processing large data volumes can be slow due to database queries, network writes, connection waits, retries, or uneven work distribution across workers. **`Job duration`** tells you how long an entire job execution takes; **`step duration`** helps pinpoint which part of the work is consuming time. These are the two foundational timing metrics when evaluating the effectiveness of **multi-threaded steps**, **parallel steps**, **partitioning**, and distributed processing in the `SPRING_BATCH_SCALING_OPERATIONS` module.
 
-Không nên kết luận rằng nhiều thread hơn luôn khiến job nhanh hơn. Ta phải đo thời gian thực tế, nhận biết các phần chạy đồng thời, xác định nút thắt và so sánh trên khối lượng dữ liệu tương đương.
+Do not assume that more threads always make a job faster. You must measure actual elapsed time, recognize which parts run concurrently, identify bottlenecks, and compare across equivalent data volumes.
 
-## 1. Định nghĩa và đơn vị đo
+## 1. Definitions and Units of Measurement
 
-Một lần chạy job trong Spring Batch được biểu diễn bằng `JobExecution`; mỗi lần chạy step được biểu diễn bằng `StepExecution`. Các đối tượng này có thông tin thời điểm bắt đầu, kết thúc, trạng thái và các bộ đếm xử lý.
+A single job run in Spring Batch is represented by a `JobExecution`; each step run is represented by a `StepExecution`. These objects hold the start time, end time, status, and processing counters.
 
-| Chỉ số | Phạm vi | Công thức khi đã kết thúc | Ý nghĩa |
+| Metric | Scope | Formula when finished | Meaning |
 | --- | --- | --- | --- |
-| **Job duration** | Một `JobExecution` | `jobEndTime - jobStartTime` | Thời gian thực trôi qua từ lúc job bắt đầu chạy đến lúc kết thúc |
-| **Step duration** | Một `StepExecution` | `stepEndTime - stepStartTime` | Thời gian thực trôi qua trong một lần thực thi step |
-| **Worker/partition duration** | Một worker `StepExecution` | `workerEndTime - workerStartTime` | Phân vùng cụ thể đã mất bao lâu |
-| **Job end-to-end latency** | Từ khi yêu cầu chạy được tiếp nhận đến khi có kết quả | `resultTime - requestedTime` | Có thể bao gồm thời gian chờ scheduler, message queue và khởi động ứng dụng |
-| **Throughput** | Job hoặc step trong khoảng đo | `số bản ghi hoàn tất / số giây` | Khối lượng công việc trên một đơn vị thời gian |
+| **Job duration** | One `JobExecution` | `jobEndTime - jobStartTime` | Elapsed wall-clock time from when the job starts running until it ends |
+| **Step duration** | One `StepExecution` | `stepEndTime - stepStartTime` | Elapsed wall-clock time during one step execution |
+| **Worker/partition duration** | One worker `StepExecution` | `workerEndTime - workerStartTime` | How long a specific partition took |
+| **Job end-to-end latency** | From when the run request is accepted until the result is produced | `resultTime - requestedTime` | May include scheduler wait, message queue wait, and application startup time |
+| **Throughput** | Job or step within the measurement window | `completed records / seconds` | Amount of work completed per unit of time |
 
-`Job duration` và `step duration` là **wall-clock time** (*thời gian thực trôi qua*), không phải CPU time. Nếu worker chờ JDBC connection 20 giây, ngủ 5 giây do backoff và xử lý CPU 3 giây, duration có thể gần 28 giây dù CPU chỉ sử dụng khoảng 3 giây. Chính sự khác biệt này giúp phát hiện nút thắt ngoài CPU.
+`Job duration` and `step duration` are **wall-clock time**, not CPU time. If a worker waits 20 seconds for a JDBC connection, sleeps 5 seconds for backoff, and uses 3 seconds of CPU processing, the duration can be nearly 28 seconds even though only about 3 seconds of CPU were used. This very discrepancy helps detect non-CPU bottlenecks.
 
-Nên thống nhất đơn vị khi hiển thị: giây cho số liệu kỹ thuật, phút cho dashboard vận hành. Ví dụ, `75000 ms = 75 s = 1 phút 15 giây`. Khi báo cáo nhiều lần chạy, dùng p50, p95 hoặc p99 theo cửa sổ thời gian; một giá trị trung bình đơn lẻ dễ che giấu các lần chạy rất chậm.
+Use consistent units when displaying metrics: seconds for technical figures, minutes for operational dashboards. For example, `75000 ms = 75 s = 1 minute 15 seconds`. When reporting multiple runs, use p50, p95, or p99 over a time window; a single average easily hides very slow runs.
 
-### Không nhầm `JobInstance` và `JobExecution`
+### Do Not Confuse `JobInstance` and `JobExecution`
 
-- **`JobInstance`** định danh một lần xử lý logic theo tên job và bộ *identifying job parameters*.
-- **`JobExecution`** là một lần thử chạy của `JobInstance`. Một `JobInstance` có thể có nhiều `JobExecution` nếu job thất bại rồi được restart.
-- **`StepExecution`** thuộc về một `JobExecution`. Step có thể chạy lại khi restart; mỗi lần chạy là một execution khác.
+- **`JobInstance`** identifies a logical processing run by job name and its *identifying job parameters*.
+- **`JobExecution`** is a single execution attempt of a `JobInstance`. A `JobInstance` can have multiple `JobExecution`s if the job fails and is then restarted.
+- **`StepExecution`** belongs to a `JobExecution`. A step may run again on restart; each run is a separate execution.
 
-Ví dụ: job xử lý dữ liệu ngày 20/11 thất bại sau 4 phút, sau đó restart thành công sau 3 phút. Đây có thể là **hai job duration riêng: 4 phút và 3 phút**, không phải một lần chạy 7 phút. Nếu nghiệp vụ muốn đo *thời gian hoàn thành từ lần chạy đầu đến khi cuối cùng thành công*, cần định nghĩa thêm một metric ở cấp `JobInstance` hoặc quy trình xử lý; không dùng nhầm duration của lần `JobExecution` cuối.
+For example, a job processing data for November 20 fails after 4 minutes, and then succeeds on restart in 3 minutes. These may be **two separate job durations: 4 minutes and 3 minutes**, not one 7-minute run. If the business wants to measure *the completion time from the first attempt until final success*, define an additional metric at the `JobInstance` or workflow level; do not mistakenly use the duration of the final `JobExecution`.
 
-## 2. Cách hiểu duration khi có nhiều step
+## 2. Interpreting Duration with Multiple Steps
 
-### Job chạy tuần tự
+### Sequential Jobs
 
-Với các step tuần tự `extract -> transform -> load`, ta có:
+For sequential steps `extract -> transform -> load`, we have:
 
 ```text
 JobExecution:          |----------------------------- 110 s -----------------------------|
 extract:               |---- 30 s ----|
 transform:                             |----------- 55 s -----------|
 load:                                                                |--- 20 s ---|
-overhead / chuyển bước: tổng khoảng 5 s
+overhead / transition: ~5 s total
 ```
 
-Thời gian job thường **xấp xỉ** tổng duration các step tuần tự cộng overhead (khởi tạo, chuyển step, cập nhật metadata, listener...). Không mặc định bằng nhau tuyệt đối. Hơn nữa, `startTime` của job không phải thời điểm yêu cầu được đưa vào hàng đợi; muốn đo từ lúc nhận yêu cầu phải thu thập thời điểm đó riêng.
+Job duration is usually **approximately** the sum of sequential step durations plus overhead (initialization, step transitions, metadata updates, listeners, etc.). Do not assume exact equality. Moreover, a job's `startTime` is not the time the request was enqueued; to measure from request receipt, capture that timestamp separately.
 
-### Parallel steps: không cộng tất cả step duration
+### Parallel Steps: Do Not Add All Step Durations Together
 
-Giả sử job có `extract` 30 giây, hai step `transform-A` và `transform-B` chạy đồng thời trong 70 và 55 giây, rồi `publish` 12 giây. Thêm tổng cộng 8 giây overhead/chờ giữa các giai đoạn:
+Suppose a job has a 30-second `extract` step, two steps `transform-A` and `transform-B` running concurrently for 70 and 55 seconds, and then a 12-second `publish` step. Add a total of 8 seconds of overhead/waiting between phases:
 
 ```text
-Trục thời gian:  0         30                    100      108     120 (giây)
+Timeline:        0         30                    100      108     120 (seconds)
 Job             |--------------------------------------------------------|
 extract         |--- 30s --|
 transform-A                |---------- 70s ----------|
@@ -57,29 +57,29 @@ transform-B                |------- 55s ------|
 publish                                                   |-- 12s --|
 ```
 
-Tổng `step duration = 30 + 70 + 55 + 12 = 167 giây`, trong khi **job duration chỉ là 120 giây**. Hai step transform chồng lên nhau, nên cộng các duration sẽ tính trùng thời gian. Đường thực thi chi phối thời điểm hoàn thành (*critical path*) đi qua `transform-A` dài hơn. Tăng tốc `transform-B` khi nó đã kết thúc sớm hơn A thường không làm job kết thúc sớm hơn.
+The sum of `step duration = 30 + 70 + 55 + 12 = 167 seconds`, whereas the **job duration is only 120 seconds**. Because the two transform steps overlap, adding their durations double-counts time. The execution path that determines the completion time (*critical path*) runs through the longer `transform-A`. Speeding up `transform-B` when it already finishes earlier than A generally will not make the job finish any sooner.
 
-### Partitioned step: manager và worker có khoảng thời gian lồng nhau
+### Partitioned Steps: Manager and Workers Have Overlapping Time Intervals
 
-Một manager step giao ba partition cho worker. Giả sử các worker chạy cùng lúc:
+A manager step assigns three partitions to workers. Suppose the workers run concurrently:
 
-| Thành phần | Duration | Ghi chú |
+| Component | Duration | Notes |
 | --- | ---: | --- |
-| Worker `partition-000` | 90 s | Partition chậm nhất |
-| Worker `partition-001` | 45 s | Hoàn tất trước |
-| Worker `partition-002` | 30 s | Hoàn tất trước |
-| Manager step | 100 s | Bao gồm điều phối, chờ và thu thập kết quả |
-| Toàn job | 104 s | Bao gồm thời gian ngoài manager step |
+| Worker `partition-000` | 90 s | Slowest partition |
+| Worker `partition-001` | 45 s | Finished earlier |
+| Worker `partition-002` | 30 s | Finished earlier |
+| Manager step | 100 s | Includes coordination, waiting, and result aggregation |
+| Entire job | 104 s | Includes time outside the manager step |
 
-Tổng duration của ba worker là **165 giây**, nhưng manager chỉ mất 100 giây vì worker chạy chồng thời gian lên nhau. **Không cộng duration của manager với duration của các worker:** manager đang chờ các worker và các khoảng này lồng nhau. Thay vào đó, xem riêng thời gian manager, phân bố duration giữa các worker và thời gian chờ điều phối.
+The total duration of the three workers is **165 seconds**, but the manager only took 100 seconds because the workers overlapped in time. **Do not add the manager's duration to the workers' durations:** the manager is waiting for the workers, and these intervals overlap. Instead, inspect the manager time, the distribution of worker durations, and coordination wait time separately.
 
-`gridSize` chỉ là số partition mục tiêu/được đề xuất. Nếu có 20 partition nhưng pool chỉ chạy 4 worker đồng thời thì thời gian manager còn bao gồm các đợt worker tiếp theo phải chờ. Với remote partitioning, thêm thời gian truyền message, chờ worker nhận việc, xử lý và trả kết quả. Không suy ra mức song song từ số partition được tạo.
+`gridSize` is only the target/suggested number of partitions. If there are 20 partitions but the pool only runs 4 workers concurrently, the manager time also includes subsequent waves of workers waiting their turn. With remote partitioning, add message transmission time, time waiting for a worker to pick up work, processing, and returning results. Do not infer concurrency level from the number of partitions created.
 
-## 3. Đo duration từ metadata của Spring Batch
+## 3. Measuring Duration from Spring Batch Metadata
 
-`JobRepository` lưu thông tin execution; `JobExplorer` hỗ trợ truy xuất metadata để kiểm tra các lần chạy. Với một execution **đã kết thúc**, có thể lấy thời gian bắt đầu và kết thúc từ `JobExecution`/`StepExecution`.
+`JobRepository` stores execution information; `JobExplorer` helps retrieve metadata to inspect runs. For a **finished** execution, you can obtain the start and end times from `JobExecution`/`StepExecution`.
 
-Ví dụ dưới đây dùng API thời gian của **Spring Batch 5.x** (`LocalDateTime`):
+The example below uses the **Spring Batch 5.x** time API (`LocalDateTime`):
 
 ```java
 import java.time.Duration;
@@ -110,13 +110,13 @@ public final class BatchDurationReader {
 }
 ```
 
-Một job/step đang chạy thường **chưa có `endTime`**. Không biến trường hợp này thành duration bằng `0` vì sẽ làm sai thống kê; dùng đồng hồ quan trắc cho *in-flight elapsed time* hoặc lấy `now - startTime` khi hiển thị tình trạng hiện tại. Để đo thời gian chính xác xuyên qua thay đổi múi giờ hoặc chỉnh đồng hồ, nên dùng timer/đồng hồ đơn điệu của hệ thống giám sát; phép trừ `LocalDateTime` trong metadata hữu ích để đối chiếu các execution đã ghi, với điều kiện thời gian lưu được quản lý nhất quán.
+A running job/step usually **does not have an `endTime` yet**. Do not turn this case into a duration of `0`, as that will skew statistics; use an observation timer for *in-flight elapsed time* or compute `now - startTime` when displaying current status. To measure time accurately across timezone changes or clock adjustments, use a monotonic clock/timer from your monitoring system; subtracting `LocalDateTime` values in metadata is useful for comparing recorded executions, provided stored timestamps are managed consistently.
 
-Trong Spring Batch 4.x, một số API thời gian dùng kiểu `Date`; ví dụ trên cần điều chỉnh tương ứng. Không mặc định một đoạn mã đúng cho mọi dòng phiên bản.
+In Spring Batch 4.x, some time APIs use `Date`; the example above needs to be adjusted accordingly. Do not assume a single snippet works across all version lines.
 
-### Truy vấn metadata để điều tra các lần chạy
+### Querying Metadata to Investigate Runs
 
-Spring Batch thường có các bảng metadata `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION` và `BATCH_STEP_EXECUTION`. Ví dụ SQL **PostgreSQL** sau tìm thời gian của những lần chạy đã kết thúc:
+Spring Batch typically uses the metadata tables `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, and `BATCH_STEP_EXECUTION`. The following **PostgreSQL** SQL example finds the duration of finished runs:
 
 ```sql
 SELECT
@@ -134,7 +134,7 @@ WHERE je.START_TIME IS NOT NULL
 ORDER BY je.START_TIME DESC;
 ```
 
-Tương tự, tra cứu step theo từng `JobExecution`:
+Similarly, look up steps for a given `JobExecution`:
 
 ```sql
 SELECT
@@ -154,15 +154,15 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.START_TIME, se.STEP_EXECUTION_ID;
 ```
 
-`:jobExecutionId` là tham số bind của ứng dụng/trình truy vấn, không phải cú pháp biến bắt buộc của PostgreSQL. Với database khác, đổi biểu thức tính chênh lệch thời gian theo dialect tương ứng. Trong hệ thống chạy lâu dài, ưu tiên phân trang/lọc theo khoảng thời gian và index phù hợp thay vì liên tục quét toàn bộ metadata.
+`:jobExecutionId` is an application/query-tool bind parameter, not mandatory PostgreSQL variable syntax. For other databases, replace the time-difference expression according to the corresponding SQL dialect. In long-running systems, prefer pagination/time-range filtering and appropriate indexes rather than continuously scanning all metadata.
 
-**Chú ý trạng thái:** một execution `FAILED` có duration hợp lệ nhưng chưa hoàn thành nghiệp vụ. Đừng gộp các job thất bại rất nhanh với các job `COMPLETED` khi đánh giá SLA thời gian hoàn tất thành công. Nên hiển thị riêng duration theo `BatchStatus` và tỷ lệ thành công.
+**Watch the status:** a `FAILED` execution has a valid duration, yet it did not complete the business task. Do not lump fast-failing jobs together with `COMPLETED` jobs when evaluating completion-time SLAs. Break down duration separately by `BatchStatus` and success rate.
 
-## 4. Thu thập duration qua Micrometer và Spring Boot Actuator
+## 4. Collecting Duration via Micrometer and Spring Boot Actuator
 
-Metadata trong `JobRepository` phù hợp điều tra một lần chạy. Để nhìn xu hướng nhiều ngày, nhiều phiên bản ứng dụng hoặc nhiều worker, có thể dùng **Micrometer**, **Spring Boot Actuator** và hệ thống metrics như Prometheus/Grafana. Trong các phiên bản Spring Batch có tích hợp Micrometer, các timer liên quan thường mang tên **`spring.batch.job`** và **`spring.batch.step`** ở tầng Micrometer; cách hiển thị/export tên metric và các tag phụ thuộc phiên bản Spring Batch, Micrometer và registry đang dùng.
+Metadata in `JobRepository` is suitable for investigating a single run. To see trends across multiple days, application instances, or workers, you can use **Micrometer**, **Spring Boot Actuator**, and metrics systems such as Prometheus/Grafana. In Spring Batch versions with Micrometer integration, the relevant timers at the Micrometer layer are typically named **`spring.batch.job`** and **`spring.batch.step`**; how metric names and tags are exposed/exported depends on the Spring Batch version, Micrometer version, and registry in use.
 
-Ví dụ khai báo các dependency trong ứng dụng Spring Boot (cú pháp Gradle):
+Example dependency declaration in a Spring Boot application (Gradle syntax):
 
 ```groovy
 dependencies {
@@ -171,7 +171,7 @@ dependencies {
 }
 ```
 
-Cho phép các endpoint dùng để kiểm tra và thu thập metrics:
+Enable the endpoints used for inspecting and scraping metrics:
 
 ```yaml
 management:
@@ -181,15 +181,15 @@ management:
         include: health,info,metrics,prometheus
 ```
 
-Đây là cấu hình tối thiểu mang tính minh họa. Cần bảo vệ endpoint bằng cấu hình mạng/xác thực tương ứng môi trường triển khai. Tùy phiên bản, metrics chỉ xuất hiện sau khi job/step được đo và hệ thống metrics đã được đăng ký; hãy xem danh sách tại `/actuator/metrics`, kiểm tra `/actuator/metrics/spring.batch.job` hoặc dữ liệu thực tại `/actuator/prometheus` trước khi viết truy vấn dashboard. Không giả định mọi phiên bản tự sinh cùng tên tag hoặc cùng các loại histogram.
+This is a minimal illustrative configuration. Secure the endpoints using network/authentication controls appropriate for your deployment environment. Depending on the version, metrics only appear after a job/step has been measured and the metrics system is registered; check the list at `/actuator/metrics`, inspect `/actuator/metrics/spring.batch.job`, or inspect the actual output at `/actuator/prometheus` before writing dashboard queries. Do not assume every version auto-generates the same tag names or histogram types.
 
-### Timer khác gì đồng hồ theo dõi job đang chạy?
+### How Does a Timer Differ from an In-Flight Job Tracker?
 
-- **Timer cho các execution kết thúc**: cung cấp số lần đo (`count`), tổng thời gian (`totalTime`/`sum`) và thường có `max` theo chính sách registry. Có thể dùng để tính trung bình theo cửa sổ thời gian.
-- **Long task timer hoặc gauge cho execution đang chạy**: cho biết có bao nhiêu job/step đang hoạt động và chúng đã chạy bao lâu, giúp phát hiện job treo trước khi nó kết thúc.
-- **Histogram / percentile**: phục vụ câu hỏi “95% các job thành công kết thúc trong bao lâu?”. Histogram có thể cần bật riêng; không thấy chuỗi `_bucket` không có nghĩa là không có timer.
+- **Timer for completed executions**: provides measurement count (`count`), total time (`totalTime`/`sum`), and often `max` depending on registry policy. Can be used to compute averages over a time window.
+- **Long task timer or gauge for running executions**: shows how many jobs/steps are active and how long they have been running, helping detect hung jobs before they finish.
+- **Histogram / percentile**: answers "how long do 95% of successful jobs take to finish?". Histograms may need to be enabled explicitly; not seeing `_bucket` series does not mean there is no timer.
 
-Ví dụ dạng truy vấn PromQL, **chỉ khi exporter thực tế phát metric** `spring_batch_job_seconds_bucket` và đã cấu hình histogram:
+Example PromQL query pattern, **only if the exporter actually emits the metric** `spring_batch_job_seconds_bucket` and histograms are configured:
 
 ```promql
 histogram_quantile(
@@ -200,68 +200,68 @@ histogram_quantile(
 )
 ```
 
-Truy vấn mẫu này gộp tất cả job/status trong dữ liệu đầu vào. Trong dashboard thực tế, **lọc đúng job và trạng thái thành công** theo các label thực sự được exporter cung cấp, sau đó mới tính percentile. Không dùng nó nguyên xi để báo cáo SLA của một job cụ thể khi hệ thống có nhiều loại job với kích thước khác nhau. Với job chỉ chạy vài lần mỗi ngày, một cửa sổ một giờ có thể quá ít mẫu để p95 có ý nghĩa; dùng cửa sổ dài hơn hoặc hiển thị duration từng lần chạy.
+This sample query aggregates all jobs/statuses in the input data. In a real dashboard, **filter for the right job and successful status** using the labels actually provided by the exporter before calculating percentiles. Do not use it verbatim to report the SLA of a specific job when the system has many job types of different sizes. For jobs that only run a few times per day, a one-hour window may contain too few samples for p95 to be meaningful; use a longer window or display per-run durations.
 
-### Đặt tag sao cho metric sử dụng được
+### Choosing Tags So Metrics Remain Usable
 
-Những tag thường có ích là tên job/step ở **mức nhóm ổn định**, trạng thái (`COMPLETED`, `FAILED`...) và môi trường triển khai. Hạn chế biến `jobExecutionId`, partition name động, `orderId`, tên file, tenant ID hoặc exception message thành tag của timer tổng hợp vì tạo **cardinality cao** và tốn tài nguyên hệ thống giám sát.
+Useful tags are usually job/step names at a **stable grouping level**, status (`COMPLETED`, `FAILED`, etc.), and deployment environment. Avoid turning `jobExecutionId`, dynamic partition names, `orderId`, file names, tenant IDs, or exception messages into tags on aggregated timers, as this creates **high cardinality** and consumes monitoring system resources.
 
-Để điều tra một partition riêng lẻ, lưu `jobExecutionId`, `stepExecutionId`, `stepName`, phạm vi partition và duration vào log có cấu trúc hoặc báo cáo truy vấn từ `JobRepository`. Nếu cần dashboard chi tiết theo partition, thiết kế nhóm tên ổn định hoặc chỉ mở độ chi tiết trong khoảng thời gian điều tra thay vì ghi một time series mới cho mọi execution.
+To investigate an individual partition, record `jobExecutionId`, `stepExecutionId`, `stepName`, partition range, and duration in structured logs or query reports from `JobRepository`. If you need a detailed per-partition dashboard, design a stable group naming scheme or only enable high granularity during investigation windows rather than emitting a new time series for every execution.
 
-## 5. Dùng duration để xác định nút thắt
+## 5. Using Duration to Identify Bottlenecks
 
-Một duration lớn chỉ nói “mất nhiều thời gian”; phải so sánh với lượng dữ liệu và các tín hiệu tài nguyên để biết **vì sao**.
+A large duration alone only says "it took a long time"; you must compare it against data volume and resource signals to know **why**.
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Dữ liệu nên đo thêm |
+| Symptom | Hypothesis to check | Additional data to measure |
 | --- | --- | --- |
-| Job duration tăng, step đọc chậm | Database scan, thiếu index, query plan đổi, nguồn quá tải | Query latency, I/O, DB CPU, rows/sec |
-| Step xử lý lâu, CPU cao | Xử lý CPU-bound hoặc GC | CPU utilization, GC pause, heap, throughput |
-| Writer lâu, rollback nhiều | Lock contention, transaction lớn, deadlock, hệ thống đích chậm | Commit/rollback count, lock wait, pool wait |
-| Step duration tăng chủ yếu khi lỗi tạm thời | Retry/backoff làm tăng thời gian chờ | Số retry, loại lỗi, backoff time, HTTP 429/503 |
-| Một worker partition kéo dài hơn phần còn lại | Chia dữ liệu không đều, partition có bản ghi “nặng” | Duration + item count/bytes mỗi partition |
-| Worker đều ngắn nhưng manager job lâu | Chờ lịch, chờ thread, giới hạn pool, message queue/handshake | Queue wait, active thread, queue depth, pool utilization |
-| Tăng số worker nhưng job không nhanh hơn | Bottleneck chuyển sang DB/API/network hoặc tranh chấp | Concurrency, CPU, DB throughput, connection/lock wait |
+| Job duration increases, read step is slow | Database scan, missing index, query plan change, overloaded source | Query latency, I/O, DB CPU, rows/sec |
+| Step processing takes long, high CPU | CPU-bound processing or GC | CPU utilization, GC pause, heap, throughput |
+| Writer is slow, many rollbacks | Lock contention, large transactions, deadlocks, slow target system | Commit/rollback count, lock wait, pool wait |
+| Step duration increases mainly on transient errors | Retry/backoff increases wait time | Retry count, error type, backoff time, HTTP 429/503 |
+| One partition worker lags behind the rest | Uneven data split, partition contains "heavy" records | Duration + item count/bytes per partition |
+| All workers are short, but manager job takes long | Scheduling wait, thread wait, pool limits, message queue/handshake | Queue wait, active threads, queue depth, pool utilization |
+| Increasing worker count does not speed up job | Bottleneck shifted to DB/API/network or contention | Concurrency, CPU, DB throughput, connection/lock wait |
 
-Đặc biệt với partitioning, nên xem **max worker duration**, p50/p95 worker duration, số bản ghi trên mỗi partition và khoảng thời gian manager chờ. Trong ví dụ trước, tăng tốc worker 30 giây không cải thiện mốc hoàn thành nếu worker 90 giây vẫn là phần chậm nhất.
+With partitioning in particular, look at **max worker duration**, p50/p95 worker duration, item count per partition, and manager wait time. In the earlier example, speeding up the 30-second worker does not improve completion time if the 90-second worker remains the slowest part.
 
-### Duration cần đặt cạnh throughput
+### Duration Must Be Placed Alongside Throughput
 
-Giả sử hai ngày có số liệu:
+Suppose two days have the following numbers:
 
-| Ngày | Bản ghi đã xử lý | Job duration | Throughput xấp xỉ |
+| Day | Records processed | Job duration | Approximate throughput |
 | --- | ---: | ---: | ---: |
-| A | 1.000.000 | 10 phút | 1.667 bản ghi/giây |
-| B | 3.000.000 | 20 phút | 2.500 bản ghi/giây |
+| A | 1,000,000 | 10 minutes | 1,667 records/sec |
+| B | 3,000,000 | 20 minutes | 2,500 records/sec |
 
-Ngày B có duration dài hơn, nhưng throughput tốt hơn khoảng 50%. Không kết luận hệ thống xuống cấp khi khối lượng công việc đã tăng gấp ba. Khi so sánh các lần chạy, còn phải xét độ phức tạp mỗi bản ghi, kích thước file, số lần retry và tải của hệ thống đích. Nếu workload không đồng nhất, có thể dùng số byte, số item được chuẩn hóa theo loại hoặc các nhóm dữ liệu có chi phí tương tự.
+Day B has a longer duration, yet throughput is roughly 50% better. Do not conclude the system degraded when the workload tripled. When comparing runs, also account for per-record complexity, file size, retry count, and target system load. If the workload is heterogeneous, you can use byte count, type-normalized item counts, or data groups with similar processing cost.
 
-### Tốc độ tăng khi mở rộng không phải tuyến tính
+### Speedup When Scaling Is Not Linear
 
-Gọi `T(1)` là duration với một worker và `T(N)` là duration với `N` worker hoạt động đồng thời trên **cùng workload**:
+Let `T(1)` be the duration with one worker and `T(N)` be the duration with `N` workers running concurrently on the **same workload**:
 
 ```text
 Speedup(N)    = T(1) / T(N)
 Efficiency(N) = Speedup(N) / N
 ```
 
-Ví dụ `T(1) = 40 phút`, `T(4) = 15 phút` thì `speedup = 40 / 15 ≈ 2,67 lần`, `efficiency ≈ 66,7%`. Phần thời gian tuần tự, việc điều phối, truy cập tài nguyên chung và lệch tải giữa các partition khiến speedup thấp hơn số worker. Đây là lý do cần đo cả job duration và step/partition duration khi tinh chỉnh `gridSize`, thread pool và số worker từ xa.
+For example, if `T(1) = 40 minutes` and `T(4) = 15 minutes`, then `speedup = 40 / 15 ≈ 2.67x` and `efficiency ≈ 66.7%`. Sequential portions, coordination overhead, shared resource access, and load skew across partitions keep speedup below the worker count. That is why you need to measure both job duration and step/partition duration when tuning `gridSize`, thread pools, and remote worker counts.
 
-## 6. Dashboard và cảnh báo vận hành
+## 6. Dashboards and Operational Alerting
 
-Dashboard phục vụ job dữ liệu lớn nên trả lời nhanh ba câu hỏi: **Job có hoàn thành đúng hạn không? Step nào đang kéo dài? Có dấu hiệu nghẽn tài nguyên hoặc thử lại quá nhiều không?**
+A dashboard for large-data jobs should quickly answer three questions: **Did the job finish on time? Which step is dragging on? Are there signs of resource contention or excessive retries?**
 
-| Nhóm hiển thị | Metric/biểu đồ đề xuất | Cách sử dụng |
+| Display group | Suggested metrics/charts | How to use |
 | --- | --- | --- |
-| Tổng quan job | Duration từng lần chạy, p50/p95 theo job và trạng thái | Theo dõi SLA, xu hướng chậm dần |
-| Tính sẵn sàng | Số job chạy, `FAILED`, `STOPPED`, tỷ lệ hoàn thành | Tránh tình trạng job fail nhanh làm trung bình duration thấp đi |
-| Phân tích step | Top step duration theo lần chạy; step read/write count | Xác định giai đoạn chiếm thời gian |
-| Partitioning | Phân bố worker duration, max/min và item count/worker | Phát hiện worker kéo dài, phân phối dữ liệu lệch |
-| Hạ tầng | CPU, RAM, GC, connection pool, DB wait, message queue | Phân biệt giới hạn tài nguyên với vấn đề thiết kế job |
-| Phục hồi | Retry count, rollback count, restart count, backlog | Phát hiện lỗi tạm thời/đứt gãy trước khi ảnh hưởng SLA |
+| Job overview | Per-run duration, p50/p95 by job and status | Track SLAs and gradual slowdown trends |
+| Availability | Running job count, `FAILED`, `STOPPED`, completion rate | Avoid fast-failing jobs pulling average duration down |
+| Step breakdown | Top step durations per run; step read/write counts | Identify time-consuming stages |
+| Partitioning | Worker duration distribution, max/min, and item count/worker | Detect lagging workers and skewed data distribution |
+| Infrastructure | CPU, RAM, GC, connection pool, DB wait, message queue | Distinguish resource limits from job design issues |
+| Recovery | Retry count, rollback count, restart count, backlog | Detect transient errors/disruptions before SLAs are breached |
 
-Một ngưỡng cảnh báo nên gắn với nhu cầu thực tế. Ví dụ, nếu job báo cáo sáng phải **hoàn thành trước 07:00**, chỉ cảnh báo `job duration > 20 phút` có thể bỏ sót trường hợp job bắt đầu muộn. Nên kết hợp deadline tuyệt đối, trạng thái hoàn thành và elapsed time của job đang chạy. Với job chạy lâu, cảnh báo khi duration đang chạy vượt **thời gian dự kiến có điều kiện theo khối lượng dữ liệu**; đừng chờ đến khi timer của lần chạy đã kết thúc mới phát hiện sự cố.
+Alert thresholds should align with actual business needs. For example, if a morning reporting job must **finish before 07:00**, alerting only on `job duration > 20 minutes` can miss cases where the job started late. Combine an absolute deadline, completion status, and elapsed time of running jobs. For long-running jobs, alert when in-flight duration exceeds the **expected duration conditioned on data volume**; do not wait until the run's completion timer finishes to detect an incident.
 
-Để xác định nguyên nhân, một log hữu ích có thể chứa:
+To identify root causes, a useful log entry can include:
 
 ```text
 job=nightlyOrders jobExecutionId=812 step=workerStep:partition-007
@@ -269,46 +269,46 @@ status=COMPLETED start=2026-11-26T01:00:00 end=2026-11-26T01:03:45
 durationMs=225000 readCount=45000 writeCount=45000 rollbackCount=3
 ```
 
-Các giá trị chỉ minh họa. Trong môi trường phân tán, đồng bộ thời gian giữa các máy, chuẩn hóa timezone trong log và thêm correlation ID để so sánh lịch sử manager/worker. Chỉ đưa định danh dữ liệu hoặc log chi tiết vào nơi được cấp quyền phù hợp.
+Values are illustrative only. In distributed environments, synchronize clocks across machines, standardize timezones in logs, and include a correlation ID to compare manager/worker histories. Only expose data identifiers or detailed logs in appropriately authorized locations.
 
-## 7. Những sai lầm hay gặp khi đọc duration
+## 7. Common Mistakes When Reading Duration
 
-1. **Cộng mọi step duration rồi so với job duration:** sai khi các step chạy song song hoặc manager chứa thời gian worker. Cần xem critical path và các đoạn chồng nhau.
-2. **Cộng duration của manager với partition worker:** bị đếm kép. Dùng manager duration để theo dõi tổng phân phối và từng worker duration để phát hiện skew.
-3. **Chỉ đo execution thành công:** bỏ lỡ thời gian thất bại/retry và số job bị treo. Phân tách `COMPLETED`/`FAILED`/`STOPPED` và active executions.
-4. **Gán `duration = 0` cho job đang chạy:** làm trung bình sai và che mất job đang chờ vô hạn. In-flight job cần một phép đo elapsed hiện tại riêng.
-5. **Nhầm duration một lần restart với tổng thời gian giải quyết công việc:** nhiều `JobExecution` có thể thuộc một `JobInstance`.
-6. **So sánh duration mà không kiểm soát kích thước workload:** khó phân biệt chậm do nhiều bản ghi với giảm năng suất xử lý.
-7. **Chỉ nhìn duration mà không theo dõi rollback, retry, pool wait và độ dài hàng đợi:** có thể xử lý nhầm nguyên nhân. Thêm worker khi database đã nghẽn đôi khi làm job chậm hơn.
-8. **Gắn ID động lên mọi metric:** dễ làm tăng cardinality, giảm hiệu quả lưu trữ và truy vấn. Dùng log/metadata cho điều tra từng execution.
+1. **Summing all step durations and comparing to job duration:** wrong when steps run in parallel or a manager wraps worker durations. Inspect the critical path and overlapping segments.
+2. **Adding manager duration to partition worker durations:** causes double-counting. Use manager duration to track total coordination and individual worker durations to spot skew.
+3. **Measuring only successful executions:** misses failure/retry time and hung jobs. Separate `COMPLETED`/`FAILED`/`STOPPED` and active executions.
+4. **Setting `duration = 0` for running jobs:** skews averages and hides infinitely stalled jobs. In-flight jobs need a separate current-elapsed measurement.
+5. **Confusing one restart's duration with total time to solve the work:** multiple `JobExecution`s can belong to a single `JobInstance`.
+6. **Comparing durations without controlling for workload size:** makes it hard to tell more records apart from lower processing throughput.
+7. **Looking only at duration without tracking rollbacks, retries, pool waits, and queue depth:** can lead to fixing the wrong cause. Adding workers when the database is already saturated sometimes makes a job slower.
+8. **Attaching dynamic IDs to every metric:** easily blows up cardinality, hurting storage and query efficiency. Use logs/metadata for per-execution investigation.
 
-## 8. Bài tập phân tích duration
+## 8. Duration Analysis Exercise
 
-Một job chạy bốn worker partition với số liệu sau:
+A job runs four partition workers with the following metrics:
 
-| Partition | Bản ghi | Worker duration |
+| Partition | Records | Worker duration |
 | --- | ---: | ---: |
-| P0 | 100.000 | 50 s |
-| P1 | 100.000 | 55 s |
-| P2 | 100.000 | 52 s |
-| P3 | 100.000 | 140 s |
+| P0 | 100,000 | 50 s |
+| P1 | 100,000 | 55 s |
+| P2 | 100,000 | 52 s |
+| P3 | 100,000 | 140 s |
 
-Manager step mất 150 giây; cả job mất 155 giây. Hãy trả lời:
+The manager step takes 150 seconds; the entire job takes 155 seconds. Answer:
 
-- Có thể lấy `50 + 55 + 52 + 140` để nói job mất 297 giây không?
-- Partition nào đang quyết định thời điểm hoàn tất?
-- Nên tăng số worker ngay, hay điều tra đặc điểm dữ liệu, truy vấn và retry ở P3 trước?
+- Can you take `50 + 55 + 52 + 140` to say the job took 297 seconds?
+- Which partition is determining the completion time?
+- Should you increase the worker count immediately, or investigate data characteristics, queries, and retries on P3 first?
 
-**Gợi ý lời giải:** 297 giây là tổng duration worker nên có chồng lấn, không phải job duration. P3 kéo dài 140 giây khiến các worker khác chờ kết quả; cần xem số byte thực, loại bản ghi, retry/rollback, query plan và tranh chấp tại P3 trước khi tăng concurrency. Việc tăng từ 4 lên 8 worker không đảm bảo giảm duration nếu P3 tiếp tục xử lý một partition lớn/chậm mà không được chia lại.
+**Suggested solution:** 297 seconds is the sum of worker durations and therefore includes overlap, not job duration. P3 takes 140 seconds, forcing the other workers' results to wait; check actual byte count, record types, retries/rollbacks, query plan, and contention on P3 before increasing concurrency. Increasing from 4 to 8 workers is not guaranteed to reduce duration if P3 continues processing a large/slow partition that has not been split further.
 
-## 9. Checklist trước khi kết luận cải thiện hiệu năng
+## 9. Checklist Before Concluding Performance Improvements
 
-- Xác nhận mọi phép so sánh dùng cùng **định nghĩa duration**, cùng phiên bản/cấu hình phù hợp và workload tương đương.
-- Phân biệt duration của **một `JobExecution`**, nhiều lần restart và end-to-end latency theo lịch nghiệp vụ.
-- Đọc duration theo `BatchStatus`, cả job đã hoàn thành và đang chạy.
-- Với parallel steps/partitioning, xác định **critical path**, worker chậm nhất và thời gian chờ manager.
-- Đặt duration cạnh read/write counts, throughput, rollback/retry, CPU, I/O, DB locks và connection pool.
-- Đo lại sau khi đổi `gridSize`, thread pool hoặc chiến lược chia dữ liệu; xác nhận speedup và chi phí tài nguyên cùng thay đổi.
-- Kiểm tra tên metric và tag trên hệ thống thực tế trước khi tạo biểu đồ/alert; lưu chi tiết từng execution trong metadata và log.
+- Confirm all comparisons use the same **duration definition**, compatible version/configuration, and equivalent workload.
+- Distinguish the duration of a **single `JobExecution`**, multiple restarts, and business-schedule end-to-end latency.
+- Read duration by `BatchStatus`, covering both completed and currently running jobs.
+- For parallel steps/partitioning, identify the **critical path**, slowest worker, and manager wait time.
+- Place duration alongside read/write counts, throughput, rollbacks/retries, CPU, I/O, DB locks, and connection pools.
+- Re-measure after changing `gridSize`, thread pools, or data splitting strategies; verify how speedup and resource costs change together.
+- Verify metric names and tags on the actual system before creating charts/alerts; keep per-execution details in metadata and logs.
 
-> **Ghi nhớ:** `Job duration` trả lời **“một lần chạy job hoàn thành trong bao lâu?”**; `step duration` trả lời **“phần nào đang mất thời gian?”**. Trong hệ thống Spring Batch mở rộng bằng chạy song song và partitioning, hãy phân tích duration theo *đường thực thi quyết định thời điểm hoàn thành*, kết hợp throughput và metric tài nguyên để chọn kiến trúc, mức đồng thời và chiến lược tối ưu phù hợp.
+> **Key takeaway:** `Job duration` answers **"how long did one job run take to finish?"**; `step duration` answers **"which part is taking time?"**. In Spring Batch systems scaled via parallel execution and partitioning, analyze duration along the *critical path that governs completion time*, combining throughput and resource metrics to choose the right architecture, concurrency level, and optimization strategy.

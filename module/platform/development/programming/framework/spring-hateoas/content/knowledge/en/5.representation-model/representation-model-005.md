@@ -1,16 +1,16 @@
-# Model generic
+# Generic models
 
-Spring HATEOAS dùng generic type trong các representation model để giữ an toàn kiểu khi ứng dụng thêm liên kết hypermedia và chuyển đổi tài nguyên. Điểm cần hiểu rõ là tham số generic của `RepresentationModel<T>` biểu thị kiểu model cụ thể, còn tham số generic của `EntityModel<T>` biểu thị kiểu nội dung được bọc. Hai ý nghĩa này khác nhau, dù cùng được viết bằng ký hiệu `T`.
+Spring HATEOAS uses generic types in its representation models to preserve type safety when an application adds hypermedia links and transforms resources. A key point to understand clearly is that the generic parameter of `RepresentationModel<T>` denotes the concrete model type, whereas the generic parameter of `EntityModel<T>` denotes the wrapped content type. These two meanings are different, even though both are written with the symbol `T`.
 
-Bài học này giải thích cấu trúc generic tự tham chiếu của `RepresentationModel`, cách khai báo model riêng, cách phân biệt generic của `EntityModel`, `CollectionModel` và `PagedModel`, cũng như cách dùng generic trong assembler và phương thức tiện ích. Các ví dụ dùng tài nguyên đơn hàng để minh họa cách compiler giữ đúng kiểu trong quá trình tạo representation.
+This lesson explains the self-referential generic structure of `RepresentationModel`, how to declare custom models, how to distinguish the generics of `EntityModel`, `CollectionModel`, and `PagedModel`, and how to use generics in assemblers and utility methods. The examples use an order resource to illustrate how the compiler preserves the exact type while building representations.
 
-## 1. Vì sao Spring HATEOAS dùng generic?
+## 1. Why does Spring HATEOAS use generics?
 
-Một representation thường gồm dữ liệu công khai và các liên kết. Ví dụ, biểu diễn đơn hàng có thể chứa mã đơn, trạng thái, tổng tiền cùng các link `self` và `cancel`.
+A representation typically consists of public data and links. For example, an order representation may contain the order ID, status, and total amount along with `self` and `cancel` links.
 
-Spring HATEOAS cung cấp nhiều lớp model để biểu diễn những hình dạng tài nguyên khác nhau. Các lớp này có API chung để thêm, đọc và xóa link. Khi thêm link vào model, ứng dụng thường muốn tiếp tục làm việc với đúng kiểu model ban đầu.
+Spring HATEOAS provides multiple model classes to represent different resource shapes. These classes share a common API for adding, reading, and removing links. When adding a link to a model, an application usually wants to keep working with the exact original model type.
 
-Xét một model tùy chỉnh:
+Consider a custom model:
 
 ~~~java
 public class OrderModel {
@@ -32,37 +32,37 @@ public class OrderModel {
 }
 ~~~
 
-Nếu model kế thừa một lớp cơ sở không giữ thông tin kiểu con, các phương thức fluent của lớp cơ sở thường chỉ có thể trả về kiểu cơ sở. Khi đó, chuỗi lời gọi dễ mất kiểu cụ thể hoặc cần ép kiểu.
+If a model extends a base class that does not retain subtype information, fluent methods on the base class can usually return only the base type. In that case, chained calls easily lose the concrete type or require casting.
 
-Spring HATEOAS giải quyết vấn đề này bằng generic tự tham chiếu. Model khai báo kiểu của chính nó khi kế thừa `RepresentationModel`. Nhờ vậy, phương thức thêm link có thể trả về đúng kiểu model con và compiler kiểm tra được kiểu ở thời điểm biên dịch.
+Spring HATEOAS solves this problem with self-referential generics. A model declares its own type when extending `RepresentationModel`. Consequently, link-adding methods can return the exact subclass type and the compiler checks types at compile time.
 
-## 2. Cấu trúc generic tự tham chiếu của RepresentationModel
+## 2. The self-referential generic structure of RepresentationModel
 
-Khai báo khái quát của `RepresentationModel` có dạng:
+The general declaration of `RepresentationModel` has the form:
 
 ~~~java
 public class RepresentationModel<T extends RepresentationModel<T>> {
-    // Các phương thức quản lý Link
+    // Link management methods
 }
 ~~~
 
-Phần `T extends RepresentationModel<T>` là một ràng buộc generic tự tham chiếu, thường được gọi là *F-bounded polymorphism*. Nó yêu cầu kiểu truyền vào `T` phải là một kiểu `RepresentationModel` có tham số generic chính là kiểu đó.
+The `T extends RepresentationModel<T>` part is a self-referential generic bound, often called *F-bounded polymorphism*. It requires the type argument `T` to be a `RepresentationModel` whose generic parameter is that very type itself.
 
-Với một model cụ thể, khai báo thường là:
+For a concrete model, the declaration is typically:
 
 ~~~java
 public class OrderModel extends RepresentationModel<OrderModel> {
-    // Các trường và phương thức của đơn hàng
+    // Order fields and methods
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `OrderModel` là kiểu model cụ thể.
-- `RepresentationModel<OrderModel>` là lớp cơ sở của model đó.
-- Tham số `OrderModel` nói rằng các thao tác fluent của lớp cơ sở sẽ làm việc với chính `OrderModel`.
+- `OrderModel` is the concrete model type.
+- `RepresentationModel<OrderModel>` is that model's base class.
+- The `OrderModel` argument states that fluent operations on the base class operate on `OrderModel` itself.
 
-Có thể hình dung mối quan hệ kiểu như sau:
+You can visualize the type relationship as follows:
 
 ~~~text
 OrderModel
@@ -72,11 +72,11 @@ OrderModel
                                   +-- T = OrderModel
 ~~~
 
-Tham số generic không phải kiểu dữ liệu nghiệp vụ như `OrderDto`, `Order` hoặc `String`. Nó mô tả kiểu model kế thừa `RepresentationModel`.
+The generic parameter is not a business data type such as `OrderDto`, `Order`, or `String`. It describes the model type extending `RepresentationModel`.
 
-### 2.1. Thêm liên kết và giữ kiểu model
+### 2.1. Adding links and preserving the model type
 
-Ví dụ model đơn hàng:
+Order model example:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -110,7 +110,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Khi thêm link, kiểu trả về vẫn là `OrderModel`:
+When adding a link, the return type remains `OrderModel`:
 
 ~~~java
 OrderModel model = new OrderModel(orderId, "PROCESSING", total);
@@ -118,9 +118,9 @@ OrderModel model = new OrderModel(orderId, "PROCESSING", total);
 OrderModel linkedModel = model.add(selfLink);
 ~~~
 
-Vì `add(...)` trả về tham số self type, biến `linkedModel` có kiểu `OrderModel`. Không cần ép kiểu từ `RepresentationModel` về `OrderModel`.
+Because `add(...)` returns the self-type parameter, the `linkedModel` variable has type `OrderModel`. No cast from `RepresentationModel` back to `OrderModel` is needed.
 
-Có thể tiếp tục gọi các phương thức của model con sau khi thêm link:
+You can continue calling methods of the subclass after adding links:
 
 ~~~java
 model.add(selfLink)
@@ -128,40 +128,40 @@ model.add(selfLink)
      .getTotal();
 ~~~
 
-Chuỗi lời gọi này minh họa lợi ích của generic tự tham chiếu: các thao tác quản lý link vẫn giữ kiểu model cụ thể, nên những phương thức như `getTotal()` tiếp tục được compiler nhận diện.
+This call chain illustrates the benefit of self-referential generics: link-management operations preserve the concrete model type, so methods such as `getTotal()` continue to be recognized by the compiler.
 
-`RepresentationModel` còn cung cấp các thao tác để đọc và quản lý link, chẳng hạn `getLinks()`, `getLink(rel)`, `getRequiredLink(rel)`, `hasLink(rel)` và `removeLinks()`. Các thao tác này làm việc với tập link của model; chúng không thay thế dữ liệu nghiệp vụ của tài nguyên.
+`RepresentationModel` also provides operations to read and manage links, such as `getLinks()`, `getLink(rel)`, `getRequiredLink(rel)`, `hasLink(rel)`, and `removeLinks()`. These operations work on the model's link set; they do not replace the resource's business data.
 
-### 2.2. Khai báo sai tham số generic
+### 2.2. Declaring the wrong generic parameter
 
-Một lỗi thường gặp là dùng kiểu nội dung làm tham số cho `RepresentationModel`:
+A common mistake is using the content type as the type argument for `RepresentationModel`:
 
 ~~~java
-// Không hợp lệ nếu OrderDto không kế thừa RepresentationModel<OrderDto>
+// Invalid if OrderDto does not extend RepresentationModel<OrderDto>
 public class OrderModel extends RepresentationModel<OrderDto> {
 }
 ~~~
 
-Compiler từ chối khai báo này vì `OrderDto` không thỏa ràng buộc `T extends RepresentationModel<T>`. Tham số generic phải là kiểu model tự tham chiếu phù hợp, ví dụ `OrderModel`.
+The compiler rejects this declaration because `OrderDto` does not satisfy the `T extends RepresentationModel<T>` bound. The generic parameter must be an appropriate self-referential model type, such as `OrderModel`.
 
-Nếu mục tiêu là bọc một DTO làm nội dung, hãy cân nhắc `EntityModel<OrderDto>`. Đây là kiểu model được thiết kế cho trường hợp đó.
+If the goal is to wrap a DTO as content, consider `EntityModel<OrderDto>`. That is the model type designed for that scenario.
 
-## 3. Phân biệt generic của các model Spring HATEOAS
+## 3. Distinguishing generics across Spring HATEOAS models
 
-Các lớp model có thể cùng kế thừa `RepresentationModel` nhưng tham số generic của từng lớp có ý nghĩa riêng. Cần đọc kiểu khai báo của lớp đang dùng, không suy luận rằng mọi `T` đều là kiểu DTO.
+Model classes may all extend `RepresentationModel`, yet each class's generic parameter has its own meaning. Always check the declaration of the class being used rather than assuming every `T` is a DTO type.
 
-| Kiểu model | Ý nghĩa của tham số generic | Ví dụ |
+| Model type | Meaning of the generic parameter | Example |
 |---|---|---|
-| `RepresentationModel<T>` | Kiểu model tự tham chiếu | `OrderModel extends RepresentationModel<OrderModel>` |
-| `EntityModel<T>` | Kiểu nội dung được bọc | `EntityModel<OrderDto>` |
-| `CollectionModel<T>` | Kiểu của mỗi phần tử trong tập hợp | `CollectionModel<EntityModel<OrderDto>>` |
-| `PagedModel<T>` | Kiểu của mỗi phần tử trong trang | `PagedModel<EntityModel<OrderDto>>` |
+| `RepresentationModel<T>` | Self-referential model type | `OrderModel extends RepresentationModel<OrderModel>` |
+| `EntityModel<T>` | Wrapped content type | `EntityModel<OrderDto>` |
+| `CollectionModel<T>` | Type of each element in the collection | `CollectionModel<EntityModel<OrderDto>>` |
+| `PagedModel<T>` | Type of each element in the page | `PagedModel<EntityModel<OrderDto>>` |
 
-Sự khác biệt này quan trọng khi đọc chữ ký phương thức hoặc thiết kế kiểu trả về cho controller.
+This distinction matters when reading method signatures or designing return types for controllers.
 
-### 3.1. EntityModel<T>: T là kiểu nội dung
+### 3.1. EntityModel<T>: T is the content type
 
-`EntityModel<T>` dùng để bọc một đối tượng nội dung và gắn link cho tài nguyên đơn. Ví dụ:
+`EntityModel<T>` wraps a single content object and attaches links for a single resource. For example:
 
 ~~~java
 public record OrderDto(
@@ -176,21 +176,21 @@ EntityModel<OrderDto> model = EntityModel.of(dto);
 model.add(selfLink);
 ~~~
 
-Trong `EntityModel<OrderDto>`, `OrderDto` là kiểu của nội dung được bọc. `EntityModel` tự triển khai phần self type của lớp cơ sở, vì vậy ứng dụng không cần khai báo `EntityModel<EntityModel<OrderDto>>`.
+In `EntityModel<OrderDto>`, `OrderDto` is the type of the wrapped content. `EntityModel` implements the base class's self type internally, so the application does not need to declare `EntityModel<EntityModel<OrderDto>>`.
 
-Có thể lấy nội dung bằng `getContent()`:
+You can retrieve the content with `getContent()`:
 
 ~~~java
 OrderDto content = model.getContent();
 ~~~
 
-Đây là điểm phân biệt quan trọng: `RepresentationModel<T>` dùng `T` để mô tả kiểu model con; `EntityModel<T>` dùng `T` để mô tả nội dung.
+This is an essential distinction: `RepresentationModel<T>` uses `T` to describe the subclass model type; `EntityModel<T>` uses `T` to describe the content.
 
-### 3.2. CollectionModel<T>: T là kiểu phần tử
+### 3.2. CollectionModel<T>: T is the element type
 
-`CollectionModel<T>` biểu diễn một tập hợp. Mỗi phần tử có thể là DTO hoặc một model có link, tùy cách API muốn công bố nội dung.
+`CollectionModel<T>` represents a collection. Each element can be a DTO or a linked model, depending on how the API wants to expose its content.
 
-Ví dụ tập hợp các tài nguyên đơn hàng đã được bọc:
+Example of a collection of wrapped order resources:
 
 ~~~java
 List<EntityModel<OrderDto>> orders = List.of(
@@ -204,15 +204,15 @@ CollectionModel<EntityModel<OrderDto>> collection =
 collection.add(ordersLink);
 ~~~
 
-Ở đây, kiểu phần tử là `EntityModel<OrderDto>`. Tập hợp có thể có link ở cấp collection, trong khi từng phần tử có các link riêng.
+Here, the element type is `EntityModel<OrderDto>`. The collection can have collection-level links, while each individual item has its own links.
 
-Một cách khác là dùng `CollectionModel<OrderDto>` nếu muốn tập hợp chứa trực tiếp DTO. Lựa chọn phụ thuộc vào cấu trúc hypermedia mong muốn và cách serializer biểu diễn các phần tử. Với HAL, nếu mỗi phần tử cần relation và link riêng, bọc từng phần tử bằng `EntityModel` thường làm ý định rõ ràng hơn.
+An alternative is using `CollectionModel<OrderDto>` if you want the collection to hold DTOs directly. The choice depends on the desired hypermedia structure and how the serializer renders elements. With HAL, if each element needs its own relations and links, wrapping each element in `EntityModel` usually makes the intent clearer.
 
-### 3.3. PagedModel<T>: T là kiểu phần tử của trang
+### 3.3. PagedModel<T>: T is the page element type
 
-`PagedModel<T>` mở rộng mô hình tập hợp để biểu diễn metadata phân trang. Tham số `T` vẫn là kiểu phần tử, không phải kiểu metadata.
+`PagedModel<T>` extends the collection model to represent pagination metadata. The parameter `T` is still the element type, not the metadata type.
 
-Ví dụ về mặt cấu trúc:
+Structural example:
 
 ~~~java
 List<EntityModel<OrderDto>> items = loadPageItems();
@@ -224,18 +224,18 @@ PagedModel<EntityModel<OrderDto>> page =
     PagedModel.of(items, metadata);
 ~~~
 
-Metadata ví dụ mô tả kích thước trang, chỉ số trang, tổng số phần tử và tổng số trang. Ứng dụng cần tạo các link điều hướng như `next` hoặc `prev` dựa trên kết quả truy vấn thực tế. Kiểu generic chỉ đảm bảo mỗi phần tử trong trang có kiểu nhất quán; nó không tự tạo logic phân trang hoặc link điều hướng.
+The example metadata describes the page size, page number, total elements, and total pages. The application still needs to build navigation links such as `next` or `prev` based on actual query results. The generic type only ensures each item in the page has a consistent type; it does not generate pagination logic or navigation links on its own.
 
-## 4. Generic trong RepresentationModelAssembler
+## 4. Generics in RepresentationModelAssembler
 
-Generic cũng xuất hiện trong `RepresentationModelAssembler<S, D>`. Interface này chuyển một đối tượng nguồn thành representation model.
+Generics also appear in `RepresentationModelAssembler<S, D>`. This interface converts a source object into a representation model.
 
-Hai tham số có ý nghĩa:
+The two parameters mean:
 
-- `S` là kiểu đối tượng nguồn, thường là entity hoặc domain object.
-- `D` là kiểu representation được trả về, phải là một kiểu `RepresentationModel`.
+- `S` is the source object type, typically an entity or domain object.
+- `D` is the returned representation type, which must be a `RepresentationModel` subtype.
 
-Ví dụ dùng DTO được bọc bằng `EntityModel`:
+Example using a DTO wrapped with `EntityModel`:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -266,15 +266,15 @@ public class OrderAssembler
 }
 ~~~
 
-Trong khai báo:
+In the declaration:
 
 `RepresentationModelAssembler<Order, EntityModel<OrderDto>>`
 
-- `Order` là đầu vào mà assembler nhận.
-- `EntityModel<OrderDto>` là kiểu đầu ra.
-- `toModel(Order order)` trả về đúng kiểu đã khai báo.
+- `Order` is the input accepted by the assembler.
+- `EntityModel<OrderDto>` is the output type.
+- `toModel(Order order)` returns the exact declared type.
 
-Khi controller gọi assembler, compiler biết kiểu kết quả:
+When the controller invokes the assembler, the compiler knows the result type:
 
 ~~~java
 @GetMapping("/{id}")
@@ -284,7 +284,7 @@ public EntityModel<OrderDto> one(@PathVariable UUID id) {
 }
 ~~~
 
-Nếu dùng model riêng `OrderModel`, kiểu assembler tương ứng là:
+If using a custom `OrderModel`, the corresponding assembler type is:
 
 ~~~java
 public class OrderAssembler
@@ -308,11 +308,11 @@ public class OrderAssembler
 }
 ~~~
 
-Việc chọn `EntityModel<OrderDto>` hay `OrderModel` phụ thuộc cách tổ chức representation. `EntityModel` phù hợp khi cần bọc một DTO; model riêng hữu ích khi biểu diễn có cấu trúc chuyên biệt, hành vi hoặc trường dữ liệu được đóng gói trong một kiểu rõ ràng.
+Choosing between `EntityModel<OrderDto>` and `OrderModel` depends on how representations are organized. `EntityModel` fits when you just need to wrap a DTO; a custom model is useful when the representation has a specialized structure, behavior, or data fields encapsulated in an explicit type.
 
-## 5. Tạo model generic có kiểu nội dung riêng
+## 5. Creating a generic model with a custom content type
 
-Trong một số ứng dụng, nhiều tài nguyên cần cùng một cấu trúc wrapper nhưng nội dung khác kiểu. Có thể tạo lớp generic riêng. Khi đó, lớp wrapper dùng một tham số cho nội dung và vẫn truyền chính kiểu wrapper làm self type cho `RepresentationModel`.
+In some applications, multiple resources share the same wrapper structure while differing in content type. You can create a custom generic class. In that case, the wrapper class uses one type parameter for the content and still passes the wrapper type itself as the self type to `RepresentationModel`.
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -332,7 +332,7 @@ public class ResourceModel<C>
 }
 ~~~
 
-Có thể tạo wrapper cho nhiều loại nội dung:
+You can create wrappers for multiple content types:
 
 ~~~java
 ResourceModel<OrderDto> orderResource =
@@ -342,24 +342,24 @@ ResourceModel<CustomerDto> customerResource =
     new ResourceModel<>(customerDto);
 ~~~
 
-Trong `ResourceModel<C>`:
+In `ResourceModel<C>`:
 
-- `C` là kiểu nội dung.
-- `ResourceModel<C>` là kiểu model cụ thể.
-- `RepresentationModel<ResourceModel<C>>` giữ self type cho các phương thức quản lý link.
+- `C` is the content type.
+- `ResourceModel<C>` is the concrete model type.
+- `RepresentationModel<ResourceModel<C>>` preserves the self type for link-management methods.
 
-Có thể thêm link và vẫn giữ kiểu wrapper:
+Links can be added while preserving the wrapper type:
 
 ~~~java
 ResourceModel<OrderDto> linkedOrder =
     orderResource.add(orderLink);
 ~~~
 
-Kiểu wrapper generic hữu ích khi nhiều tài nguyên thực sự có cùng cấu trúc biểu diễn. Tuy nhiên, không nên tạo wrapper chung chỉ để giảm số lớp nếu mỗi tài nguyên có hợp đồng, quan hệ hoặc quy tắc hiển thị khác nhau. Model riêng có tên nghiệp vụ thường giúp API dễ đọc và dễ tiến hóa hơn.
+A generic wrapper type is useful when multiple resources genuinely share the same representation structure. However, do not create a generic wrapper just to reduce class count if each resource has a different contract, relations, or display rules. Dedicated models with business names usually make the API easier to read and evolve.
 
-## 6. Dùng wildcard khi làm việc với nhiều kiểu model
+## 6. Using wildcards when working with multiple model types
 
-Khi một phương thức chỉ cần đọc thông tin chung của nhiều model, có thể nhận `RepresentationModel<?>`. Dấu `?` nói rằng kiểu self cụ thể không cần biết tại vị trí đó.
+When a method only needs to read common information across different models, it can accept `RepresentationModel<?>`. The `?` wildcard indicates that the specific self type does not need to be known at that call site.
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -369,9 +369,9 @@ public void printLinks(RepresentationModel<?> model) {
 }
 ~~~
 
-Phương thức có thể nhận `OrderModel`, `EntityModel<OrderDto>` hoặc một representation model khác. Nó chỉ thao tác trên API chung của lớp cơ sở.
+The method can accept `OrderModel`, `EntityModel<OrderDto>`, or another representation model. It only operates on the common API of the base class.
 
-Nếu phương thức cần thêm link và trả lại đúng kiểu model đầu vào, hãy dùng generic method để giữ self type:
+If a method needs to add a link and return the exact input model type, use a generic method to preserve the self type:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -383,7 +383,7 @@ public static <M extends RepresentationModel<M>> M addLink(
 }
 ~~~
 
-Cách gọi:
+How to call it:
 
 ~~~java
 OrderModel orderModel = new OrderModel(orderId, "PROCESSING", total);
@@ -391,48 +391,48 @@ OrderModel orderModel = new OrderModel(orderId, "PROCESSING", total);
 OrderModel result = addLink(orderModel, selfLink);
 ~~~
 
-Kiểu `M` được suy luận từ đối số truyền vào, vì vậy phương thức trả lại đúng kiểu model cụ thể. Đây là cách viết helper an toàn kiểu hơn so với nhận `RepresentationModel<?>` rồi ép kiểu kết quả.
+The type `M` is inferred from the passed argument, so the method returns the exact concrete model type. This is a more type-safe way to write helpers than accepting `RepresentationModel<?>` and casting the result.
 
-### 6.1. Wildcard và tính bất biến của generic
+### 6.1. Wildcards and generic invariance
 
-Generic trong Java có tính bất biến. Ví dụ, `EntityModel<OrderDto>` không phải subtype của `EntityModel<Object>`, dù `OrderDto` có thể là subtype của `Object`.
+Generics in Java are invariant. For example, `EntityModel<OrderDto>` is not a subtype of `EntityModel<Object>`, even though `OrderDto` is a subtype of `Object`.
 
-Tương tự, không thể gán một `CollectionModel<EntityModel<OrderDto>>` trực tiếp vào biến có kiểu `CollectionModel<RepresentationModel<?>>`. Hai kiểu tham số khác nhau và generic không tự chuyển thành quan hệ kế thừa.
+Similarly, you cannot assign a `CollectionModel<EntityModel<OrderDto>>` directly to a variable of type `CollectionModel<RepresentationModel<?>>`. The two type arguments differ and generics do not automatically translate into an inheritance relationship.
 
-Nếu cần chấp nhận nhiều loại phần tử model, hãy cân nhắc wildcard có giới hạn phù hợp, ví dụ:
+If you need to accept multiple element model types, consider an appropriately bounded wildcard, for example:
 
 ~~~java
 CollectionModel<? extends RepresentationModel<?>> resources;
 ~~~
 
-Kiểu wildcard cho biết collection chứa một kiểu cụ thể nào đó kế thừa `RepresentationModel<?>`, nhưng người gọi không cần biết chính xác kiểu đó. Vì không biết kiểu phần tử cụ thể, khả năng thêm phần tử mới vào collection bị giới hạn; wildcard thường thích hợp cho việc đọc hoặc truyền dữ liệu hơn là sửa đổi collection.
+The wildcard type indicates that the collection holds some specific type extending `RepresentationModel<?>`, without the caller needing to know that exact type. Because the exact element type is unknown, adding new elements to the collection is restricted; wildcards are generally better suited for reading or passing data rather than mutating the collection.
 
-## 7. Generic bảo vệ kiểu ở thời điểm biên dịch, không quyết định JSON
+## 7. Generics enforce compile-time type safety, not JSON structure
 
-Generic giúp compiler kiểm tra cách chương trình sử dụng model. Chúng không tự quyết định tên trường, cấu trúc JSON hoặc relation HAL.
+Generics help the compiler check how the program uses models. They do not automatically determine field names, JSON structure, or HAL relations.
 
-Ví dụ:
+For example:
 
 ~~~java
 EntityModel<OrderDto> model = EntityModel.of(orderDto);
 ~~~
 
-Compiler đảm bảo `getContent()` trả về `OrderDto` trong mã nguồn có kiểu cụ thể. Khi tuần tự hóa, Jackson và cấu hình hypermedia của Spring HATEOAS đọc đối tượng nội dung cùng các link để tạo response theo media type đã chọn.
+The compiler ensures `getContent()` returns `OrderDto` in strongly typed code. During serialization, Jackson and Spring HATEOAS's hypermedia configuration inspect the content object and links to produce a response in the selected media type.
 
-Các điểm sau cần được thiết kế riêng:
+The following aspects must be designed explicitly:
 
-- Tên trường JSON phụ thuộc thuộc tính/getter, annotation Jackson và cấu hình serializer.
-- Quan hệ link như `self`, `orders` hoặc `cancel` đến từ các `Link` đã thêm vào model.
-- Tên relation trong phần tử nhúng của HAL có thể cần cấu hình bằng `@Relation` hoặc relation provider.
-- Media type quyết định định dạng hypermedia được trả về, ví dụ HAL JSON.
+- JSON field names depend on properties/getters, Jackson annotations, and serializer configuration.
+- Link relations such as `self`, `orders`, or `cancel` come from the `Link` instances added to the model.
+- Relation names in HAL embedded elements may need configuration via `@Relation` or a relation provider.
+- The media type determines the returned hypermedia format, such as HAL JSON.
 
-Do Java dùng type erasure, tham số generic không tồn tại như một đối tượng kiểu riêng trong mọi thao tác runtime. Vì vậy, không nên dựa vào `T` để mong serializer tự suy ra quy tắc JSON. Hãy khai báo rõ DTO, getter, annotation và cấu hình media type theo hợp đồng API.
+Because Java uses type erasure, generic type arguments do not exist as separate runtime type objects in every operation. Therefore, do not rely on `T` expecting the serializer to infer JSON rules automatically. Declare DTOs, getters, annotations, and media type configuration explicitly according to the API contract.
 
-## 8. Kiểm thử kiểu model và biểu diễn
+## 8. Testing generic models and representations
 
-Generic được compiler kiểm tra trong lúc biên dịch, nhưng kiểm thử vẫn cần xác nhận response thực tế có nội dung và link đúng. Với controller Spring MVC, có thể dùng MockMvc; với WebFlux, dùng WebTestClient.
+Generics are checked by the compiler at compile time, yet tests still need to confirm that actual responses contain the right content and links. With Spring MVC controllers, use MockMvc; with WebFlux, use WebTestClient.
 
-Ví dụ kiểm tra response HAL:
+Example testing a HAL response:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -442,47 +442,46 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Có thể kiểm tra riêng assembler bằng unit test để xác nhận:
+You can unit test the assembler separately to verify:
 
-1. Đối tượng nguồn `Order` được chuyển thành đúng kiểu model.
-2. Nội dung DTO giữ đúng các trường công khai.
-3. Link `self` được tạo cho tài nguyên.
-4. Link hành động chỉ xuất hiện khi điều kiện nghiệp vụ cho phép.
-5. Collection assembler trả về đúng kiểu phần tử và link ở cấp tập hợp.
+1. The source `Order` object is converted into the expected model type.
+2. The DTO content retains the expected public fields.
+3. The `self` link is generated for the resource.
+4. Action links appear only when business conditions allow.
+5. The collection assembler returns the expected element type and collection-level links.
 
-Nếu model dùng `EntityModel<OrderDto>`, kiểm tra `getContent()` chứa DTO dự kiến. Nếu dùng `OrderModel`, kiểm tra các getter của model con và tập link kế thừa. Cách kiểm tra này xác nhận cả cấu trúc kiểu trong ứng dụng lẫn hợp đồng JSON mà client nhìn thấy.
+If the model uses `EntityModel<OrderDto>`, assert that `getContent()` contains the expected DTO. If it uses `OrderModel`, check the subclass getters and inherited links. This testing verifies both the internal type structure and the JSON contract visible to clients.
 
-## 9. Lỗi thường gặp khi khai báo generic model
+## 9. Common mistakes when declaring generic models
 
-| Lỗi | Vì sao sai hoặc gây khó khăn | Cách xử lý |
+| Mistake | Why it is wrong or problematic | How to handle |
 |---|---|---|
-| Dùng `RepresentationModel<OrderDto>` | `OrderDto` không thỏa ràng buộc self type nếu không kế thừa `RepresentationModel<OrderDto>` | Dùng `RepresentationModel<OrderModel>` cho model con |
-| Nghĩ `T` trong `RepresentationModel<T>` là payload | Tham số này mô tả kiểu model tự tham chiếu | Dùng `EntityModel<OrderDto>` khi cần bọc DTO |
-| Dùng raw type như `EntityModel` | Mất kiểm tra kiểu nội dung và có thể phát sinh ép kiểu không an toàn | Khai báo `EntityModel<OrderDto>` |
-| Nhầm generic assembler | Đảo kiểu nguồn và kiểu representation | Dùng `RepresentationModelAssembler<Order, EntityModel<OrderDto>>` |
-| Gán các collection generic khác tham số | Generic Java là bất biến | Dùng wildcard có giới hạn khi cần đọc đa hình |
-| Tạo wrapper generic cho mọi tài nguyên | Có thể che khuất ý nghĩa nghiệp vụ và làm hợp đồng khó hiểu | Chỉ dùng wrapper chung khi cấu trúc biểu diễn thực sự giống nhau |
-| Mong generic quyết định cấu trúc HAL | Generic là kiểm tra kiểu compile time | Thiết kế DTO, Link, relation và media type rõ ràng |
+| Using `RepresentationModel<OrderDto>` | `OrderDto` does not satisfy the self-type bound unless it extends `RepresentationModel<OrderDto>` | Use `RepresentationModel<OrderModel>` for subclasses |
+| Thinking `T` in `RepresentationModel<T>` is the payload | This parameter describes the self-referential model type | Use `EntityModel<OrderDto>` when wrapping a DTO |
+| Using raw types like `EntityModel` | Loses content type checking and can introduce unsafe casts | Declare `EntityModel<OrderDto>` |
+| Swapping assembler generics | Reverses source type and representation type | Use `RepresentationModelAssembler<Order, EntityModel<OrderDto>>` |
+| Assigning generic collections with different type arguments | Java generics are invariant | Use bounded wildcards when polymorphic reading is needed |
+| Creating a generic wrapper for every resource | Can obscure business semantics and make contracts harder to understand | Only use a common wrapper when representation structures are genuinely identical |
+| Expecting generics to determine HAL structure | Generics are a compile-time type check | Design DTOs, Links, relations, and media types explicitly |
 
-## 10. Quy trình chọn kiểu generic
+## 10. Process for choosing generic types
 
-Khi thiết kế một representation bằng Spring HATEOAS, có thể đi theo các bước sau:
+When designing a representation with Spring HATEOAS, you can follow these steps:
 
-1. Xác định response đại diện cho một tài nguyên, một tập hợp hay một trang.
-2. Nếu chỉ cần bọc DTO, chọn `EntityModel<Dto>`.
-3. Nếu cần lớp biểu diễn riêng, tạo `MyModel extends RepresentationModel<MyModel>`.
-4. Nếu cần tập hợp, chọn `CollectionModel<ElementModel>`; nếu có metadata phân trang, cân nhắc `PagedModel<ElementModel>`.
-5. Khi viết assembler, đặt kiểu nguồn ở tham số generic thứ nhất và kiểu representation ở tham số thứ hai.
-6. Dùng `RepresentationModel<?>` cho thao tác chung chỉ cần đọc model; dùng generic method có self bound khi cần trả lại đúng kiểu cụ thể.
-7. Kiểm tra response JSON/HAL để xác nhận nội dung và các relation được công bố đúng hợp đồng.
+1. Determine whether the response represents a single resource, a collection, or a page.
+2. If you only need to wrap a DTO, choose `EntityModel<Dto>`.
+3. If you need a custom representation class, create `MyModel extends RepresentationModel<MyModel>`.
+4. If you need a collection, choose `CollectionModel<ElementModel>`; if pagination metadata is present, consider `PagedModel<ElementModel>`.
+5. When writing an assembler, place the source type in the first generic parameter and the representation type in the second.
+6. Use `RepresentationModel<?>` for general operations that only read a model; use a self-bounded generic method when you need to return the exact concrete type.
+7. Verify the JSON/HAL response to ensure content and advertised relations match the contract.
 
-Hiểu đúng generic giúp thiết kế model rõ ràng, giảm ép kiểu và để compiler phát hiện sớm các lỗi không tương thích. Trong Spring HATEOAS, quy tắc dễ nhớ nhất là: `RepresentationModel<T>` dùng `T` cho kiểu model tự tham chiếu; `EntityModel<T>` dùng `T` cho kiểu nội dung; `CollectionModel<T>` và `PagedModel<T>` dùng `T` cho kiểu phần tử.
+Understanding generics properly leads to clearer model designs, fewer casts, and earlier compile-time detection of incompatible types. In Spring HATEOAS, the easiest rule to remember is: `RepresentationModel<T>` uses `T` for the self-referential model type; `EntityModel<T>` uses `T` for the content type; `CollectionModel<T>` and `PagedModel<T>` use `T` for the element type.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [RepresentationModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html)
 - [EntityModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/EntityModel.html)
 - [CollectionModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/CollectionModel.html)
 - [RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)
-

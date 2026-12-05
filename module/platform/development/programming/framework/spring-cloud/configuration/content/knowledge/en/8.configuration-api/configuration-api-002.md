@@ -1,22 +1,22 @@
-# Đọc propertySources, profiles, label, version và state trong phản hồi
+# Reading propertySources, profiles, label, version, and state in the Response
 
-Khi gọi Config Server, HTTP response cho biết nhiều hơn các giá trị cấu hình. Đối tượng `Environment` còn mô tả ứng dụng được truy vấn, các profile đã áp dụng, Git label và thông tin phiên bản của nguồn cấu hình. Danh sách `propertySources` cho biết từng tệp hoặc nguồn đã đóng góp thuộc tính nào và thứ tự ưu tiên của chúng. Đọc được các trường này giúp xác nhận client đang lấy đúng cấu hình, tìm nguồn của một giá trị và điều tra vì sao một khóa bị ghi đè.
+When calling Config Server, the HTTP response provides more than configuration values. The `Environment` object also describes the queried application, the applied profiles, the Git label, and version information for the configuration source. The `propertySources` list indicates which file or source contributed each property and their precedence order. Reading these fields helps confirm the client is fetching the right configuration, locate the source of a value, and investigate why a key is overridden.
 
-## 1. Gọi API và nhận đối tượng Environment
+## 1. Calling the API and Receiving the Environment Object
 
-Endpoint chính của Config Server có dạng:
+The main Config Server endpoint has the form:
 
 ```text
 GET /{application}/{profile}/{label}
 ```
 
-Ví dụ truy vấn cấu hình production của `billing-api` tại Git label `release-2026`:
+Example querying production configuration of `billing-api` at Git label `release-2026`:
 
 ```bash
 curl -i "http://localhost:8888/billing-api/prod/release-2026"
 ```
 
-Server trả về một đối tượng `Environment` ở định dạng JSON. Cấu trúc rút gọn thường có các trường:
+The server returns an `Environment` object in JSON format. The condensed structure typically has the following fields:
 
 ```json
 {
@@ -50,45 +50,45 @@ Server trả về một đối tượng `Environment` ở định dạng JSON. C
 }
 ```
 
-Đây là ví dụ minh họa; tên nguồn, kiểu giá trị và metadata thực tế phụ thuộc repository, backend và phiên bản Spring Cloud Config. Không phải backend nào cũng cung cấp đủ `version` hoặc `state`.
+This is an illustrative example; actual source names, value types, and metadata depend on the repository, backend, and Spring Cloud Config version. Not every backend provides `version` or `state`.
 
-## 2. Ý nghĩa của các trường metadata
+## 2. Meaning of the Metadata Fields
 
-| Trường | Ý nghĩa | Cách sử dụng khi kiểm tra |
+| Field | Meaning | How to Use When Inspecting |
 | --- | --- | --- |
-| `name` | Tên application mà server xử lý | Xác nhận client truy vấn đúng dịch vụ |
-| `profiles` | Danh sách profile được áp dụng cho yêu cầu | Xác nhận môi trường và thứ tự các profile |
-| `label` | Label cấu hình được yêu cầu hoặc được server giải quyết | Xác nhận nhánh, tag hoặc revision mà server đã dùng |
-| `version` | Thông tin phiên bản của nguồn cấu hình; với Git thường là commit ID | Ghi nhận revision để truy vết và tái lập |
-| `state` | Metadata trạng thái do repository/backend cung cấp | Xem như dấu hiệu bổ sung nếu backend hỗ trợ; không mặc định nó là commit ID |
-| `propertySources` | Danh sách nguồn cấu hình cùng các thuộc tính mỗi nguồn cung cấp | Xác định nguồn gốc và thứ tự ưu tiên của từng khóa |
+| `name` | Application name processed by the server | Confirm the client is querying the right service |
+| `profiles` | List of profiles applied to the request | Confirm the environment and profile order |
+| `label` | Configuration label requested or resolved by the server | Confirm the branch, tag, or revision used by the server |
+| `version` | Version information of the configuration source; with Git, typically the commit ID | Record the revision for traceability and reproduction |
+| `state` | Status metadata provided by the repository/backend | Treat as an additional indicator if supported by the backend; do not assume it is the commit ID |
+| `propertySources` | List of configuration sources along with the properties each source provides | Identify the origin and precedence order of each key |
 
-`name`, `profiles` và `label` giúp kiểm tra bộ ba truy vấn. `version` và `state` cung cấp thông tin về trạng thái backend. Các trường metadata này không thay thế việc kiểm tra giá trị cuối cùng đã được bind trong Config Client.
+`name`, `profiles`, and `label` help verify the query tuple. `version` and `state` provide information about backend state. These metadata fields do not replace checking the final bound values in the Config Client.
 
 ### Profiles
 
-`profiles` là một mảng vì client có thể yêu cầu nhiều profile, ví dụ `prod,cloud`. Giá trị này cho biết các profile liên quan đến phản hồi. Thứ tự profile có thể ảnh hưởng đến kết quả khi nhiều profile cùng định nghĩa một khóa. Khi điều tra, hãy so sánh mảng `profiles` trong response với `spring.profiles.active` và `spring.cloud.config.profile` ở client.
+`profiles` is an array because the client can request multiple profiles, such as `prod,cloud`. This value indicates the profiles involved in the response. Profile order can affect the outcome when multiple profiles define the same key. When investigating, compare the `profiles` array in the response with `spring.profiles.active` and `spring.cloud.config.profile` on the client.
 
 ### Label
 
-`label` xác định revision được dùng để tìm các tệp cấu hình trong backend hỗ trợ versioning, thường là Git branch, tag hoặc commit. Nếu client không gửi label, Config Server có thể dùng label mặc định được cấu hình ở server. Vì vậy, hãy đọc giá trị trả về thay vì chỉ dựa vào giả định về mặc định. Nếu label không như mong đợi, kiểm tra `spring.cloud.config.label` ở client và `spring.cloud.config.server.git.default-label` ở server.
+`label` identifies the revision used to locate configuration files in a versioned backend, typically a Git branch, tag, or commit. If the client does not send a label, Config Server may use the default label configured on the server. Therefore, read the returned value rather than relying on assumptions about the default. If the label is not as expected, check `spring.cloud.config.label` on the client and `spring.cloud.config.server.git.default-label` on the server.
 
-### Version và state
+### Version and state
 
-Với Git backend, `version` thường chứa mã commit mà Config Server đã đọc. Lưu giá trị này cùng metadata triển khai để có thể xác định chính xác revision cấu hình. Nếu `version` là `null`, có thể backend không cung cấp thông tin phiên bản hoặc server không lấy được metadata version theo cách backend đó hỗ trợ.
+With a Git backend, `version` typically contains the commit hash that Config Server read. Store this value alongside deployment metadata to pinpoint the exact configuration revision. If `version` is `null`, the backend may not provide version information or the server could not obtain version metadata in a way supported by that backend.
 
-`state` là trường metadata bổ sung do repository implementation có thể sử dụng để cung cấp thông tin trạng thái. Giá trị có thể là `null`, trống hoặc mang ý nghĩa riêng theo backend. Không nên suy luận rằng `state` luôn bằng branch, tag hay commit SHA. Khi cần dùng trường này trong tự động hóa, hãy xác minh semantics của backend và phiên bản đang triển khai; nếu không có hợp đồng cụ thể, chỉ ghi nhận nó như metadata quan sát được.
+`state` is an optional metadata field that a repository implementation may use to provide status information. Its value may be `null`, empty, or carry backend-specific meaning. Do not infer that `state` always equals a branch, tag, or commit SHA. When relying on this field in automation, verify the semantics of the specific backend and deployed version; if there is no explicit contract, treat it purely as observed metadata.
 
-## 3. Đọc propertySources và thứ tự ưu tiên
+## 3. Reading propertySources and Precedence Order
 
-`propertySources` là mảng các nguồn cấu hình. Mỗi phần tử thường có:
+`propertySources` is an array of configuration sources. Each element typically contains:
 
-- `name`: tên hoặc vị trí nguồn, thường giúp nhận diện tệp trong Git hay nguồn cấu hình khác.
-- `source`: map các khóa và giá trị được cung cấp bởi nguồn đó.
+- `name`: the name or location of the source, usually helping identify the file in Git or another configuration source.
+- `source`: a map of keys and values provided by that source.
 
-Các nguồn trong phản hồi Config Server được sắp theo thứ tự ưu tiên: nguồn đứng trước có độ ưu tiên cao hơn nguồn đứng sau. Trong ví dụ trên, `billing-api-prod.yml` được xét trước `billing-api.yml`, rồi đến `application.yml`. Nếu cả ba tệp cùng khai báo `acme.billing.connect-timeout`, giá trị từ nguồn ưu tiên cao nhất sẽ được chọn trong kết quả hợp nhất.
+The sources in the Config Server response are ordered by precedence: an earlier source has higher priority than a later one. In the example above, `billing-api-prod.yml` is evaluated before `billing-api.yml`, followed by `application.yml`. If all three files declare `acme.billing.connect-timeout`, the value from the highest-precedence source will be selected in the merged result.
 
-Ví dụ các tệp trong Git:
+Example files in Git:
 
 ```yaml
 # application.yml
@@ -112,13 +112,13 @@ acme:
     connect-timeout: 4s
 ```
 
-Với truy vấn `/billing-api/prod/release-2026`, giá trị `connect-timeout` từ tệp profile-specific có thể ghi đè giá trị của tệp ứng dụng và tệp dùng chung. Thuộc tính `currency` chỉ được khai báo trong `application.yml`, vì vậy vẫn được cung cấp từ nguồn dùng chung.
+For the query `/billing-api/prod/release-2026`, the `connect-timeout` value from the profile-specific file can override the values in the application file and the shared file. The `currency` property is declared only in `application.yml`, so it is still provided from the shared source.
 
-Thứ tự này giải thích cách các nguồn mà Config Server trả về được hợp nhất. Khi Config Client nạp response vào Spring `Environment`, các nguồn cục bộ, biến môi trường, system property hoặc tham số dòng lệnh vẫn có thể có độ ưu tiên cao hơn tùy cơ chế nạp và phiên bản. Do đó, đừng kết luận giá trị cuối cùng của ứng dụng chỉ từ một tệp Git; cần kiểm tra cả response và môi trường của client.
+This ordering explains how the sources returned by Config Server are merged. When the Config Client loads the response into Spring `Environment`, local sources, environment variables, system properties, or command-line arguments may still have higher precedence depending on the loading mechanism and version. Therefore, do not deduce the application's final value from a single Git file; check both the response and the client environment.
 
-## 4. Nhiều profile và nhiều nguồn
+## 4. Multiple Profiles and Multiple Sources
 
-Client có thể yêu cầu nhiều profile:
+A client can request multiple profiles:
 
 ```yaml
 spring:
@@ -126,9 +126,9 @@ spring:
     active: prod,cloud
 ```
 
-Config Server sẽ tìm các nguồn phù hợp với application và tập profile đó. Nếu hai profile cùng khai báo một khóa, thứ tự profile và thứ tự property source trong response giúp giải thích giá trị được chọn. Không nên đoán thứ tự bằng tên tệp; hãy đọc chính mảng `propertySources` mà server trả về.
+Config Server will locate sources matching the application and that set of profiles. If two profiles declare the same key, the profile order and the property source order in the response help explain which value was chosen. Do not guess the order from file names; read the actual `propertySources` array returned by the server.
 
-Ví dụ repository có thể gồm:
+For example, the repository might contain:
 
 ```text
 application.yml
@@ -139,84 +139,84 @@ billing-api-prod.yml
 billing-api-cloud.yml
 ```
 
-Một response có thể có nhiều property source hơn khi client yêu cầu nhiều profile. Mỗi nguồn có thể cung cấp một phần thuộc tính; không nhất thiết mọi tệp đều định nghĩa cùng một khóa. Khi có khóa trùng, vị trí của nguồn trong danh sách là manh mối quan trọng để xác định giá trị thắng tại tầng Config Server.
+A response may include more property sources when the client requests multiple profiles. Each source can supply a subset of properties; not every file necessarily defines the same key. When duplicate keys exist, the source's position in the list is an important clue for determining the winning value at the Config Server layer.
 
-## 5. Kiểm tra response bằng công cụ dòng lệnh
+## 5. Inspecting the Response with Command-Line Tools
 
-Có thể dùng `curl` để lấy toàn bộ JSON:
+You can use `curl` to fetch the full JSON:
 
 ```bash
 curl -s "http://localhost:8888/billing-api/prod/release-2026"
 ```
 
-Nếu có `jq`, lọc metadata trước:
+If `jq` is available, filter the metadata first:
 
 ```bash
 curl -s "http://localhost:8888/billing-api/prod/release-2026" \
   | jq '{name, profiles, label, version, state}'
 ```
 
-Liệt kê tên và khóa của từng property source:
+List the name and keys of each property source:
 
 ```bash
 curl -s "http://localhost:8888/billing-api/prod/release-2026" \
   | jq '.propertySources[] | {name, keys: (.source | keys)}'
 ```
 
-Tìm các nguồn khai báo một khóa cụ thể:
+Find the sources declaring a specific key:
 
 ```bash
 curl -s "http://localhost:8888/billing-api/prod/release-2026" \
   | jq '.propertySources[] | select(.source["acme.billing.connect-timeout"] != null)'
 ```
 
-Những lệnh này giúp biết khóa xuất hiện ở nguồn nào và giá trị từng nguồn cung cấp. Không nên đưa toàn bộ response có bí mật vào ticket, log chia sẻ hoặc terminal ghi hình. Nếu response chứa dữ liệu nhạy cảm, chỉ trích xuất metadata và tên khóa cần thiết, đồng thời che giá trị trước khi chia sẻ.
+These commands help determine which source defines a key and what value each source provides. Avoid pasting full responses containing secrets into tickets, shared logs, or recorded terminals. If the response contains sensitive data, extract only the necessary metadata and key names, and mask values before sharing.
 
-## 6. So sánh response giữa hai lần triển khai
+## 6. Comparing Responses Across Two Deployments
 
-Khi một ứng dụng nhận cấu hình khác với lần trước, hãy lưu metadata của hai response và so sánh:
+When an application receives different configuration than before, save the metadata from both responses and compare:
 
-| Trường | Dấu hiệu cần chú ý |
+| Field | Sign to Watch For |
 | --- | --- |
-| `name` | Application có bị đổi do cấu hình triển khai không? |
-| `profiles` | Có profile mới, thiếu profile hoặc thay đổi thứ tự không? |
-| `label` | Client có chuyển từ branch sang tag hoặc commit khác không? |
-| `version` | Git commit có thay đổi giữa hai lần lấy cấu hình không? |
-| `state` | Backend có cung cấp state marker khác không? |
-| `propertySources` | Có tệp mới, tệp mất đi, khóa mới hoặc thứ tự nguồn thay đổi không? |
+| `name` | Did the application name change due to deployment configuration? |
+| `profiles` | Are there new profiles, missing profiles, or a changed order? |
+| `label` | Did the client switch from a branch to a tag or another commit? |
+| `version` | Did the Git commit change between the two configuration fetches? |
+| `state` | Did the backend provide a different state marker? |
+| `propertySources` | Are there new files, missing files, new keys, or a changed source order? |
 
-Nếu `version` thay đổi, nội dung Git mà server đọc có thể đã thay đổi. Nếu `version` không đổi nhưng `profiles` khác, tập tệp được chọn có thể khác dù revision Git giống nhau. Nếu metadata giống nhau nhưng ứng dụng vẫn dùng giá trị khác, kiểm tra các property source khác ở phía client và trạng thái refresh của bean.
+If `version` changed, the Git content read by the server may have changed. If `version` did not change but `profiles` differs, the selected set of files can differ even with the same Git revision. If the metadata matches yet the application still uses a different value, check other property sources on the client side and bean refresh state.
 
-## 7. Chẩn đoán lỗi theo từng trường
+## 7. Diagnosing Issues Field by Field
 
-| Triệu chứng trong response hoặc ứng dụng | Kiểm tra tiếp |
+| Symptom in Response or Application | Check Next |
 | --- | --- |
-| `name` không đúng | `spring.application.name` và `spring.cloud.config.name` |
-| `profiles` không đúng | `spring.profiles.active`, `spring.cloud.config.profile` và cách kích hoạt profile theo môi trường |
-| `label` khác dự kiến | `spring.cloud.config.label`, label mặc định server và label có tồn tại trong repository |
-| `version` là `null` hoặc không đổi | Backend có hỗ trợ metadata version không, Git fetch/clone có cập nhật đúng revision không |
-| `state` trống hoặc khác dự kiến | Kiểm tra tài liệu của `EnvironmentRepository`/backend cụ thể; không diễn giải theo quy tắc Git nếu backend không cam kết |
-| Thiếu property source | Tên tệp, profile, search paths, label, quyền đọc và trạng thái repository |
-| Giá trị trùng khóa không đúng | Thứ tự `propertySources` và các nguồn ưu tiên cao hơn ở Config Client |
+| Incorrect `name` | `spring.application.name` and `spring.cloud.config.name` |
+| Incorrect `profiles` | `spring.profiles.active`, `spring.cloud.config.profile`, and how profiles are activated per environment |
+| Unexpected `label` | `spring.cloud.config.label`, the server default label, and whether the label exists in the repository |
+| `version` is `null` or unchanged | Whether the backend supports version metadata, and whether Git fetch/clone updated to the right revision |
+| `state` is empty or unexpected | Check the documentation for the specific `EnvironmentRepository`/backend; do not interpret using Git rules if the backend does not guarantee it |
+| Missing property source | File name, profile, search paths, label, read permissions, and repository state |
+| Wrong value for duplicate key | Order of `propertySources` and higher-precedence sources on the Config Client |
 
-Nên bắt đầu từ response của Config Server. Nếu metadata và property source đã đúng, tiếp tục kiểm tra cách Config Client nạp response, thứ tự `Environment` và bean `@ConfigurationProperties` đã bind. Cách tách lớp này giúp phân biệt lỗi truy vấn nguồn với lỗi ghi đè hoặc chuyển đổi giá trị trong ứng dụng.
+Start with the Config Server response. If the metadata and property sources are already correct, proceed to check how the Config Client loads the response, the `Environment` order, and bound `@ConfigurationProperties` beans. This layered approach helps separate source query errors from application-level override or value conversion issues.
 
-## 8. Ghi nhận metadata và bảo vệ dữ liệu
+## 8. Recording Metadata and Protecting Data
 
-Trong mỗi lần triển khai, nên ghi nhận `name`, `profiles`, `label`, `version` và thời điểm client tải cấu hình. Những trường này giúp liên hệ instance ứng dụng với tập cấu hình và revision Git đã dùng. Có thể ghi `state` nếu backend cung cấp và nhóm đã xác định ý nghĩa của nó.
+For every deployment, record `name`, `profiles`, `label`, `version`, and the timestamp when the client loaded configuration. These fields link an application instance to the exact configuration set and Git revision used. You may also record `state` if the backend provides it and the team has confirmed its meaning.
 
-`propertySources` có thể chứa endpoint nội bộ, tên người dùng, khóa hoặc dữ liệu nhạy cảm. Hãy giới hạn quyền truy cập Config Server, dùng TLS và xác thực, bảo vệ log, đồng thời không công khai Actuator hay endpoint cấu hình cho người dùng không được phép. Khi chia sẻ kết quả điều tra, chỉ lưu tên nguồn và các khóa cần thiết; che hoặc loại bỏ giá trị bí mật.
+`propertySources` can contain internal endpoints, usernames, keys, or sensitive data. Restrict access to the Config Server, use TLS and authentication, protect logs, and do not expose Actuator or configuration endpoints to unauthorized users. When sharing investigation findings, retain only source names and necessary keys; mask or remove secret values.
 
-## 9. Quy trình đọc một response
+## 9. Workflow for Reading a Response
 
-Khi kiểm tra một yêu cầu cấu hình, thực hiện theo thứ tự:
+When inspecting a configuration request, follow this sequence:
 
-1. Gọi endpoint đúng `/{application}/{profile}/{label}` và kiểm tra HTTP status.
-2. Đọc `name`, `profiles` và `label` để xác nhận server đã xử lý đúng bộ ba truy vấn.
-3. Ghi nhận `version` và `state` nếu backend cung cấp; với Git, dùng `version` để truy vết commit khi có giá trị.
-4. Duyệt `propertySources` từ đầu đến cuối, kiểm tra `name`, các khóa và thứ tự ưu tiên.
-5. Với khóa bị ghi đè, xác định nguồn đầu tiên cung cấp khóa đó.
-6. Nếu giá trị trong ứng dụng khác response, kiểm tra property source phía client, relaxed binding, conversion và refresh.
-7. Che dữ liệu nhạy cảm trước khi lưu hoặc chia sẻ kết quả kiểm tra.
+1. Call the `/{application}/{profile}/{label}` endpoint and check the HTTP status.
+2. Read `name`, `profiles`, and `label` to confirm the server processed the right query tuple.
+3. Record `version` and `state` if provided by the backend; with Git, use `version` to trace the commit when available.
+4. Traverse `propertySources` from start to finish, checking `name`, keys, and precedence order.
+5. For overridden keys, identify the first source providing that key.
+6. If the value inside the application differs from the response, inspect client-side property sources, relaxed binding, conversion, and refresh.
+7. Mask sensitive data before storing or sharing inspection results.
 
-Đọc đúng metadata cùng danh sách `propertySources` cho phép nhóm biết Config Server đã trả về cấu hình nào, từ đâu và theo revision nào. Khi kết hợp với việc kiểm tra `Environment` ở Config Client, quá trình điều tra cấu hình trở nên rõ ràng và có thể lặp lại.
+Reading metadata alongside the `propertySources` list lets the team know which configuration Config Server returned, where it came from, and from which revision. Combined with inspecting the `Environment` on the Config Client, configuration troubleshooting becomes clear and repeatable.

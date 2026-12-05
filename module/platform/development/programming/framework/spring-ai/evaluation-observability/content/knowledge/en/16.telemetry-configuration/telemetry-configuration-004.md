@@ -1,60 +1,60 @@
-# Lựa chọn OTLP hoặc hệ thu thập được hỗ trợ
+# Choosing OTLP or a Supported Collection System
 
-## 1. Tại sao phải lựa chọn hệ thu thập telemetry trước khi viết cấu hình?
+## 1. Why Choose a Telemetry Collection System Before Writing Configuration?
 
-Một ứng dụng Spring AI phục vụ hỏi đáp chính sách doanh nghiệp có thể sử dụng chat model, retriever/vector store, nhiều công cụ nghiệp vụ và các vòng gọi lại model. Khi thay prompt hoặc phiên bản pipeline, nhóm muốn biết chất lượng **relevance**, **fact checking**, tính chính xác của RAG/tool calling có thay đổi không; đồng thời muốn tìm nguyên nhân nếu **độ trễ, token hoặc chi phí** tăng.
+A Spring AI application serving enterprise policy Q&A may use a chat model, a retriever/vector store, multiple business tools, and iterative model call loops. When changing a prompt or pipeline version, the team wants to know whether **relevance**, **fact checking**, and RAG/tool-calling accuracy changed—while also diagnosing why **latency, tokens, or cost** increased.
 
-Để theo dõi, nhóm cần gửi dữ liệu quan sát từ ứng dụng đến nơi có thể truy vấn. Nhưng các nền tảng không dùng cùng một kiểu thu thập:
+To monitor this, the team must send observability data from the application to a queryable destination. However, platforms do not share a single collection model:
 
-- **Prometheus** thường lấy metrics định kỳ qua HTTP (*pull/scrape*).
-- **OTLP** là giao thức truyền telemetry của OpenTelemetry, có thể mang traces, metrics và logs tới receiver phù hợp.
-- **Zipkin** có giao thức nhận spans riêng, hữu ích khi tổ chức đã vận hành hạ tầng Zipkin.
-- **OpenTelemetry Collector** đứng giữa ứng dụng và backend để nhận, xử lý và phân tuyến nhiều loại tín hiệu.
-- **Backend quan sát** như hệ lưu traces hoặc time series mới là nơi dữ liệu được lưu, tìm kiếm và hiển thị lâu dài.
+- **Prometheus** typically fetches metrics periodically over HTTP (*pull/scrape*).
+- **OTLP** is OpenTelemetry's telemetry transport protocol, capable of carrying traces, metrics, and logs to compatible receivers.
+- **Zipkin** has its own span ingestion protocol, useful when an organization already operates Zipkin infrastructure.
+- **OpenTelemetry Collector** sits between applications and backends to receive, process, and route multiple signal types.
+- **Observability backends** such as trace stores or time-series databases are where data is stored, searched, and visualized long-term.
 
-Việc lựa chọn sai có thể gây những hiểu nhầm nguy hiểm: metric xuất thành công nhưng trace không có, app gửi spans tới cổng metrics, collector nhận dữ liệu nhưng không có backend lưu, hoặc Actuator được mở ra Internet chỉ để một dashboard hoạt động.
+Making the wrong choice leads to dangerous misconceptions: metrics export succeeds while traces are absent, the app sends spans to the metrics port, the collector receives data with no backend storing it, or Actuator is exposed to the public Internet just to make a dashboard show numbers.
 
-Trong chương **Cấu hình telemetry** của module `SPRING_AI_EVALUATION_OBSERVABILITY`, bài học này hướng dẫn chọn **giao thức, hệ thu thập và đường truyền phù hợp với từng môi trường**, rồi kiểm tra hoạt động từ ứng dụng Spring AI đến nơi truy vấn cuối cùng.
+In the **Telemetry Configuration** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module, this lesson guides selecting **the right protocol, collection system, and delivery path for each environment**, then verifying end-to-end operation from the Spring AI application to the final query interface.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt *instrumentation*, *bridge*, *exporter*, *receiver*, *collector* và *backend*.
-2. Hiểu OTLP/HTTP, OTLP/gRPC và đường dẫn của từng loại tín hiệu.
-3. Chọn OTLP, Prometheus scrape hoặc Zipkin theo mục tiêu và hệ thống đang có.
-4. Biết vì sao cách cấu hình Spring Boot 3.5 và 4.x không được trộn lẫn.
-5. Thiết kế luồng metrics, traces và logs có bảo vệ secrets/PII.
-6. Kiểm tra sampling, propagation, mất dữ liệu, tên service, phiên bản và cardinality.
-7. Liên kết trace với ca đánh giá để phân tích hồi quy chất lượng, chi phí và độ trễ.
+1. Distinguish *instrumentation*, *bridge*, *exporter*, *receiver*, *collector*, and *backend*.
+2. Understand OTLP/HTTP, OTLP/gRPC, and the paths for each signal type.
+3. Choose OTLP, Prometheus scraping, or Zipkin based on objectives and existing infrastructure.
+4. Explain why Spring Boot 3.5 and 4.x configuration styles must not be mixed.
+5. Design metrics, traces, and logs pipelines that protect secrets/PII.
+6. Verify sampling, propagation, data loss, service naming, versioning, and cardinality.
+7. Link traces with evaluation cases to analyze quality, cost, and latency regressions.
 
-## 2. Thuật ngữ nền tảng: giao thức khác nơi lưu trữ
+## 2. Foundational Terminology: Protocol vs. Storage Destination
 
-| Thành phần | Nhiệm vụ | Điều **không** nên hiểu nhầm |
+| Component | Responsibility | What **Not** to Confuse It With |
 |---|---|---|
-| **Instrumentation** | Đánh dấu các operation, ghi timer/counter/span | Không tự bảo đảm dữ liệu đã được export |
-| **Micrometer Observation** | Ghi nhận một operation để metrics/tracing handlers sử dụng | Không tự chấm chất lượng câu trả lời |
-| **MeterRegistry** | Quản lý và xuất metrics theo registry cụ thể | Không phải trace backend |
-| **Micrometer Tracing bridge** | Nối observations với OpenTelemetry hoặc Brave | Không phải chính hệ lưu spans |
-| **Exporter/reporter** | Truyền telemetry đến receiver | Gửi thành công không bảo đảm backend đã lưu |
-| **Receiver** | Điểm nhận dữ liệu theo protocol | Chưa chắc cung cấp giao diện truy vấn |
-| **OpenTelemetry Collector** | Nhận → xử lý → xuất nhiều tín hiệu qua pipeline | Không mặc nhiên là kho lưu lâu dài |
-| **Backend** | Lưu, lập chỉ mục, truy vấn, alert và hiển thị dữ liệu | Cần đúng receiver/giao thức hoặc một collector trung gian |
-| **OTLP** | Giao thức trao đổi telemetry | Không phải sản phẩm backend hay dashboard |
+| **Instrumentation** | Marks operations and records timers/counters/spans | Does not guarantee data has been exported |
+| **Micrometer Observation** | Records an operation for metrics/tracing handlers | Does not score answer quality itself |
+| **MeterRegistry** | Manages and exports metrics via a specific registry | Not a trace backend |
+| **Micrometer Tracing bridge** | Connects observations to OpenTelemetry or Brave | Not the span storage engine itself |
+| **Exporter/reporter** | Transports telemetry to a receiver | Send success does not guarantee backend storage |
+| **Receiver** | Protocol-specific ingestion endpoint | May not provide a query UI |
+| **OpenTelemetry Collector** | Receives → processes → exports signals via pipelines | Not inherently a long-term store |
+| **Backend** | Stores, indexes, queries, alerts, and visualizes data | Needs a matching receiver/protocol or collector intermediary |
+| **OTLP** | Telemetry wire protocol | Not a backend product or dashboard |
 
-Ba loại tín hiệu cũng không đồng nghĩa:
+The three signal types are also not interchangeable:
 
-| Tín hiệu | Đơn vị điển hình | Mục tiêu phân tích | Nguồn phù hợp trong Spring AI |
+| Signal | Typical Unit | Analysis Goal | Suitable Spring AI Source |
 |---|---|---|---|
-| **Metrics** | Counter, timer, histogram, gauge | Xu hướng lỗi, throughput, p95 latency | Micrometer meters, model/tool timings khi được instrument |
-| **Traces** | Trace, span, event, attributes | Bước nào của một request chậm hoặc lỗi? | HTTP → retriever → model → tool |
-| **Logs** | Dòng sự kiện có timestamp và severity | Sự kiện/exceptions và thông điệp đã lọc | Log ứng dụng/SDK và hệ thống |
+| **Metrics** | Counter, timer, histogram, gauge | Error trends, throughput, p95 latency | Micrometer meters, model/tool timings when instrumented |
+| **Traces** | Trace, span, event, attributes | Which step in a request was slow or failed? | HTTP → retriever → model → tool |
+| **Logs** | Event lines with timestamp and severity | Events/exceptions and redacted messages | App/SDK and system logs |
 
-Ví dụ `/actuator/prometheus` là endpoint **expose metrics** để server scrape. Nó không phải endpoint tiếp nhận spans và không tự làm xuất hiện trang tra cứu trace. Tương tự, khi ứng dụng cấu hình OTLP metrics, chưa chắc đã có một tracing bridge nào hoạt động.
+For example, `/actuator/prometheus` is an endpoint that **exposes metrics** for a server to scrape. It is not a span ingestion endpoint and does not magically produce a trace lookup UI. Likewise, configuring OTLP metrics in an application does not imply any tracing bridge is active.
 
-## 3. Kiến trúc tổng thể: luồng Spring AI đến công cụ quan sát
+## 3. Overall Architecture: Flow from Spring AI to Observability Tools
 
-Một kiến trúc có cả metrics và traces:
+An architecture supporting both metrics and traces:
 
 ```mermaid
 flowchart LR
@@ -77,69 +77,69 @@ flowchart LR
     ZIP --> BACK
     PM --> BACK
     APP --> EV["Evaluation runner + reference / rubric"]
-    EV --> RES["Kết quả PASS/FAIL + traceId"]
+    EV --> RES["PASS/FAIL results + traceId"]
     BACK --> DASH["Dashboard / investigation"]
     RES --> DASH
 ```
 
-Đây là sơ đồ **các đường lựa chọn**, không phải yêu cầu bật tất cả exporter cùng lúc. Ví dụ triển khai thực tế có thể chỉ dùng Prometheus cho metrics và OTLP cho traces, hoặc cùng OTLP cho cả hai nếu stack nhận hỗ trợ.
+This diagram illustrates **candidate pathways**, not a requirement to enable every exporter simultaneously. A real deployment might use Prometheus for metrics and OTLP for traces, or OTLP for both if the receiving stack supports it.
 
-**Tách hai câu hỏi:**
+**Separate two questions:**
 
-1. *Ứng dụng tạo tín hiệu gì?* Phụ thuộc Spring AI/Boot version, instrumentation và provider.
-2. *Tín hiệu đó đi đến đâu?* Phụ thuộc registry, exporter, đường mạng, receiver và backend.
+1. *What signals does the application produce?* Depends on Spring AI/Boot versions, instrumentation, and providers.
+2. *Where do those signals go?* Depends on registries, exporters, network paths, receivers, and backends.
 
-Một ứng dụng có traces không có nghĩa traces có đủ spans của từng tool hoặc retriever. Một backend có dữ liệu không chứng minh đã thu đủ mọi request nếu sampling hay hàng đợi export đang loại bớt.
+Having traces does not mean every tool or retriever span is present. Seeing data in a backend does not prove every request was captured if sampling or export queues are dropping items.
 
-## 4. Lập yêu cầu trước khi chọn giao thức
+## 4. Defining Requirements Before Choosing a Protocol
 
-Hãy viết một **telemetry contract** ngắn cho ứng dụng:
+Write a short **telemetry contract** for the application:
 
-| Câu hỏi quyết định | Ví dụ yêu cầu |
+| Decision Question | Example Requirement |
 |---|---|
-| Muốn quan sát tín hiệu nào? | HTTP/model/tool latency, RAG retrieval, spans và lỗi; logs đã lọc |
-| Hạ tầng đã có gì? | Prometheus, OpenTelemetry Collector, Zipkin hoặc nền tảng SaaS |
-| Mạng cho phép chiều kết nối nào? | Scraper vào app hay app đẩy ra collector? |
-| Mức độ chi tiết cần giữ? | p95 mỗi route; trace của các ca QA đã được phép |
-| Chi phí/retention? | Số series, spans/giây, ngày giữ và sampling budget |
-| Dữ liệu nào nhạy cảm? | Prompt, completion, tool payload, thông tin người dùng |
-| Có điều kiện truy nguyên nào? | `service.name`, environment, version, `traceId` và run metadata |
-| Ràng buộc phiên bản? | Spring Boot 3.5 hay 4.x? Spring AI và provider nào? |
-| Có yêu cầu độc lập backend? | Muốn đổi vendor mà không sửa code nhiều lần? |
+| Which signals must be observed? | HTTP/model/tool latency, RAG retrieval, spans and errors; redacted logs |
+| What infrastructure already exists? | Prometheus, OpenTelemetry Collector, Zipkin, or SaaS platform |
+| Which network direction is allowed? | Scraper pulls from app, or app pushes to collector? |
+| What granularity must be kept? | p95 per route; traces for authorized QA cases |
+| Cost/retention budget? | Series count, spans/sec, retention days, and sampling budget |
+| What data is sensitive? | Prompts, completions, tool payloads, user information |
+| What traceability is required? | `service.name`, environment, version, `traceId`, and run metadata |
+| Version constraints? | Spring Boot 3.5 or 4.x? Which Spring AI and provider? |
+| Backend independence needed? | Ability to switch vendors without rewriting app code repeatedly? |
 
-Khi chưa có các câu trả lời ấy, việc chọn OTLP chỉ vì “hiện đại” hoặc chọn Zipkin chỉ vì “dễ chạy” chưa chắc mang lại dữ liệu hữu ích.
+Without answers to these questions, picking OTLP simply because it sounds "modern" or Zipkin because it is "easy to run" will not guarantee useful observability.
 
-### Ma trận chọn nhanh
+### Quick Selection Matrix
 
-| Điều kiện thực tế | Lựa chọn thường hợp lý | Điều phải xác minh |
+| Real-World Condition | Usually Sensible Choice | Must Verify |
 |---|---|---|
-| Chỉ test unit/logic meter | Registry in-memory | Không cần backend mạng |
-| Đã có Prometheus và chỉ cần metrics | Prometheus registry + scrape | Exposure, auth, targets, series |
-| Cần traces và đã có Collector | OTel bridge + OTLP traces | Receiver traces, exporter, backend |
-| Cần metrics + traces đi qua Collector | OTLP registry metrics + OTLP trace exporter | Hai pipeline có hoạt động riêng |
-| Đã có Zipkin/Brave | Brave bridge + Zipkin reporter | Compatibility, propagation, sampling |
-| Stack vendor hỗ trợ OTLP | OTLP tới collector hoặc endpoint chính thức vendor | Các tín hiệu/transport thật sự hỗ trợ |
-| Ràng buộc mạng chỉ cho outbound | Push tới receiver được phép (thí dụ OTLP) | TLS/auth và egress policy |
-| Staging muốn quan sát đầy đủ | Collector local/staging + sampling có kiểm soát | Không dùng raw production data |
+| Unit/meter logic testing only | In-memory registry | No network backend required |
+| Prometheus exists and only metrics needed | Prometheus registry + scrape | Exposure, auth, targets, series |
+| Need traces and Collector exists | OTel bridge + OTLP traces | Traces receiver, exporter, backend |
+| Need metrics + traces via Collector | OTLP metrics registry + OTLP trace exporter | Both pipelines operate independently |
+| Zipkin/Brave already deployed | Brave bridge + Zipkin reporter | Compatibility, propagation, sampling |
+| Vendor stack supports OTLP | OTLP to collector or vendor's official endpoint | Which signals/transports are truly supported |
+| Network allows outbound only | Push to an authorized receiver (e.g., OTLP) | TLS/auth and egress policies |
+| Staging needs full visibility | Local/staging Collector + controlled sampling | No raw production data |
 
-Đây là những **khuyến nghị kiến trúc theo nhu cầu**, không phải tuyên bố mọi backend tương thích với mọi exporter. Kiểm tra giao thức ingest của **phiên bản backend hoặc distribution** đang chạy.
+These are **needs-based architectural recommendations**, not a claim that every backend works with every exporter. Verify ingestion protocols against the **running backend or distribution version**.
 
-## 5. OTLP là gì và điểm khác nhau giữa OTLP/HTTP và OTLP/gRPC
+## 5. What OTLP Is and How OTLP/HTTP Differs from OTLP/gRPC
 
-OTLP là **OpenTelemetry Protocol**. Hai phương thức truyền thông dụng:
+OTLP stands for **OpenTelemetry Protocol**. Two common transport modes exist:
 
-| Thuộc tính | OTLP/HTTP | OTLP/gRPC |
+| Property | OTLP/HTTP | OTLP/gRPC |
 |---|---|---|
-| Cổng quy ước | `4318` | `4317` |
-| Kiểu giao tiếp | HTTP request tới endpoint theo tín hiệu | gRPC service/method |
-| Path thường gặp cho traces | `/v1/traces` | Không dùng HTTP path này như REST |
-| Path thường gặp cho metrics | `/v1/metrics` | Không dùng HTTP path này như REST |
-| Path thường gặp cho logs | `/v1/logs` | Không dùng HTTP path này như REST |
-| Điểm kiểm tra | URL/path, TLS, content type, auth, HTTP status | Channel/port, TLS, gRPC status, auth |
+| Standard port | `4318` | `4317` |
+| Communication style | HTTP request to signal-specific endpoint | gRPC service/method |
+| Typical traces path | `/v1/traces` | Does not use this HTTP path like REST |
+| Typical metrics path | `/v1/metrics` | Does not use this HTTP path like REST |
+| Typical logs path | `/v1/logs` | Does not use this HTTP path like REST |
+| Verification checks | URL/path, TLS, content type, auth, HTTP status | Channel/port, TLS, gRPC status, auth |
 
-**4317 và 4318 chỉ là cổng quy ước**, không phải bắt buộc. Kết nối thực tế tùy ingress, proxy, collector và cấu hình exporter. Không đổi mỗi `:4318` thành `:4317` mà giữ nguyên cấu hình HTTP rồi kỳ vọng gRPC hoạt động.
+**4317 and 4318 are conventions only**, not mandatory. Actual connectivity depends on ingress, proxies, collectors, and exporter settings. Never change `:4318` to `:4317` while keeping HTTP config and expect gRPC to work.
 
-Ví dụ URL cho **OTLP/HTTP** khi dùng các thuộc tính định nghĩa endpoint **riêng cho tín hiệu**:
+Example URLs for **OTLP/HTTP** when using **signal-specific** endpoint properties:
 
 ```text
 https://otel.example.invalid:4318/v1/traces
@@ -147,48 +147,48 @@ https://otel.example.invalid:4318/v1/metrics
 https://otel.example.invalid:4318/v1/logs
 ```
 
-`example.invalid` là host minh họa, không phải dịch vụ thật.
+`example.invalid` is an illustrative host, not a live service.
 
-### Base URL khác endpoint riêng của tín hiệu
+### Base URL vs. Signal-Specific Endpoint
 
-Đặc biệt khi dùng biến môi trường OpenTelemetry hoặc cấu hình chung của Spring Boot mới, cần phân biệt:
+Especially when using OpenTelemetry environment variables or newer Spring Boot unified settings, distinguish:
 
-- **Base OTLP endpoint**: ví dụ `https://collector.example.invalid:4318`. Một số cơ chế sẽ **tự thêm** `/v1/traces`, `/v1/metrics`, `/v1/logs` khi dùng HTTP.
-- **Signal-specific endpoint**: ví dụ `https://collector.example.invalid:4318/v1/traces`. Giá trị này thường được dùng **nguyên vẹn**.
+- **Base OTLP endpoint:** e.g., `https://collector.example.invalid:4318`. Some mechanisms **automatically append** `/v1/traces`, `/v1/metrics`, or `/v1/logs` over HTTP.
+- **Signal-specific endpoint:** e.g., `https://collector.example.invalid:4318/v1/traces`. This value is usually used **verbatim**.
 
-Nếu đưa `/v1/traces` vào base URL rồi framework tự nối thêm path, có thể sinh đường dẫn sai. Ngược lại, chỉ đặt hostname cho thuộc tính signal-specific có thể làm thiếu path. **Phải kiểm tra semantics của property trong phiên bản Spring Boot/OTel đang dùng**.
+Putting `/v1/traces` into a base URL that the framework appends to can produce a malformed path. Conversely, putting only a hostname into a signal-specific property can leave off the required path. **Always verify property semantics in your Spring Boot/OTel version.**
 
-### OTLP không đồng nghĩa mọi backend nhận cả ba tín hiệu
+### OTLP Does Not Mean Every Backend Ingests All Three Signals
 
-Một nhà cung cấp có thể nhận OTLP traces nhưng không nhận logs, hoặc dùng URL/auth khác cho metrics. Collector có thể có receiver cho cả ba nhưng chỉ bật `traces` pipeline. Hãy kiểm tra **receiver + pipeline + exporter/backend** riêng cho metrics, traces, logs.
+A provider might accept OTLP traces but not logs, or use a different URL/auth scheme for metrics. A Collector might declare receivers for all three yet only enable the `traces` pipeline. Verify **receiver + pipeline + exporter/backend** individually for metrics, traces, and logs.
 
-## 6. Chọn Collector hay gửi thẳng tới backend?
+## 6. Choosing a Collector vs. Sending Directly to a Backend
 
-| Tiêu chí | Ứng dụng gửi trực tiếp backend nhận OTLP | Ứng dụng gửi qua Collector |
+| Criterion | App Sends Directly to OTLP Backend | App Sends via Collector |
 |---|---|---|
-| Đơn giản ở hệ nhỏ | Ít thành phần | Thêm một dịch vụ/config |
-| Đổi backend | Có thể phải sửa endpoint/auth trên nhiều app | Có thể đổi exporter trung tâm |
-| Chuyển đổi/filter dữ liệu | Phụ thuộc khả năng SDK và vendor | Processors có thể chuẩn hóa/giảm dữ liệu |
-| Chống bùng nổ traffic | Phụ thuộc exporter/client | Có thể cấu hình batch/queue/limits theo component |
-| Theo dõi lỗi ingest | Phân tán trên mỗi app | Collector có telemetry pipeline riêng |
-| Cô lập secrets backend | Ứng dụng có thể cần quyền vendor | Collector có thể giữ credential ở trung tâm |
-| Vận hành | Ít hop, ít điểm lỗi | Thêm hop, cần sizing/HA/monitoring |
+| Simplicity in small setups | Fewer components | Adds a service/config |
+| Switching backends | May require editing endpoint/auth across many apps | Can swap exporter centrally |
+| Data transformation/filtering | Depends on SDK and vendor capabilities | Processors can normalize/redact data |
+| Traffic burst protection | Depends on client exporter | Configurable batch/queue/limits per component |
+| Tracking ingest errors | Scattered per app | Collector exposes dedicated pipeline telemetry |
+| Isolating backend secrets | Apps may need vendor credentials | Collector can hold credentials centrally |
+| Operations | Fewer hops, fewer failure points | Extra hop requiring sizing/HA/monitoring |
 
-**Lựa chọn gửi trực tiếp** có thể phù hợp dịch vụ nhỏ khi backend hỗ trợ protocol chuẩn, auth an toàn và lưu lượng ít. **Collector** có ích khi nhiều dịch vụ/nhóm cần một tuyến trung tâm, nhiều backend, chuẩn hóa tags hoặc chính sách thu dữ liệu.
+**Direct export** can suit small services when the backend speaks the standard protocol, auth is secure, and volume is modest. A **Collector** shines when multiple services/teams need central routing, multiple backends, tag normalization, or data-collection policies.
 
-Collector không tự làm dữ liệu an toàn: nếu cấu hình `debug` exporter ra log, dữ liệu trong spans có thể bị sao chép không kiểm soát; nếu không giới hạn receiver, nó có thể nhận traffic từ bên ngoài. Cần có quyền mạng, TLS/auth, memory limits, queue, retention và đường theo dõi lỗi của collector.
+A Collector does not make data safe automatically: enabling the `debug` exporter to logs can copy sensitive span contents uncontrollably; leaving receivers unrestricted exposes them to external traffic. Enforce network policies, TLS/auth, memory limits, queues, retention, and collector health monitoring.
 
-### Các mô hình triển khai Collector
+### Collector Deployment Topologies
 
-- **Agent/sidecar/node-local**: ứng dụng gửi tới collector gần mình, collector tiếp tục gửi lên gateway; thích hợp giảm độ phụ thuộc vào kết nối trực tiếp đến vendor.
-- **Gateway tập trung**: nhiều app gửi tới một nhóm Collector, có thể scale và kiểm soát centrally; phải tránh single point of failure.
-- **Collector ở staging**: dùng dữ liệu giả và exporter debug/trace backend nhỏ để xác minh pipeline trước production.
+- **Agent/sidecar/node-local:** apps send to a nearby collector, which forwards to a gateway; reduces direct dependency on vendor connectivity.
+- **Centralized gateway:** multiple apps send to a Collector tier that scales and enforces policies centrally; avoid single points of failure.
+- **Staging collector:** uses synthetic data and a debug exporter or small trace backend to validate pipelines before production.
 
-Không có một topology mặc định tốt cho mọi hệ. Bảo đảm endpoint `localhost` đúng **network namespace**: nếu app và collector ở hai containers khác nhau, `localhost` của app không trỏ tới collector.
+No single topology fits every system. Ensure `localhost` endpoints match the **network namespace**: if app and collector run in separate containers, the app's `localhost` does not reach the collector.
 
-## 7. Cấu hình Collector tối thiểu nhận OTLP để thử nghiệm
+## 7. Minimal Collector Configuration Receiving OTLP for Testing
 
-Ví dụ sau minh họa **collector local, không phải production**. Nó nhận **traces** và **metrics** qua OTLP/HTTP, xử lý batch, rồi đưa tới `debug` exporter để kiểm tra rằng dữ liệu đã đến. Không cấu hình logs pipeline vì bài thử chưa phát logs:
+The following example illustrates a **local collector, not for production**. It receives **traces** and **metrics** over OTLP/HTTP, batches them, and sends them to the `debug` exporter to confirm data arrived. No logs pipeline is configured since this test does not emit logs:
 
 ```yaml
 receivers:
@@ -216,25 +216,25 @@ service:
       exporters: [debug]
 ```
 
-Ý nghĩa: khai báo `otlp` receiver, `batch` processor, `debug` exporter và **tham chiếu chúng trong từng pipeline**. Một component được khai báo mà không nằm trong `service.pipelines` tương ứng sẽ không tự tham gia xử lý tín hiệu đó.
+Meaning: you declare the `otlp` receiver, `batch` processor, and `debug` exporter, and **reference them inside each pipeline**. A declared component omitted from `service.pipelines` does not automatically participate in processing that signal.
 
-**Giới hạn của ví dụ:** địa chỉ `127.0.0.1:4318` chỉ hoạt động khi client nằm cùng network namespace với Collector. Nếu app và Collector chạy ở hai containers khác nhau, phải bind trên interface phù hợp và giới hạn bằng Docker/Kubernetes network policy. Không đổi sang `0.0.0.0` trên máy có cổng công khai mà thiếu firewall/ACL.
+**Limitations of this example:** `127.0.0.1:4318` only works when the client shares the Collector's network namespace. If the app and Collector run in separate containers, bind on an appropriate interface and lock down access with Docker/Kubernetes network policies. Never switch to `0.0.0.0` on a publicly reachable host without firewalls/ACLs.
 
-`debug` exporter ghi dữ liệu quan sát vào log, không phải kho lưu truy vấn lâu dài. **Chỉ dùng dữ liệu giả được phép**, không dùng để in raw prompt/tool payload thật. Với production, thay bằng exporter/backend đã được phê duyệt, kiểm tra loại component hiện diện trong collector distribution và xác minh metric/traces được **lưu ở backend cuối**.
+The `debug` exporter writes telemetry to logs, not a long-term query store. **Use only approved synthetic data**, never real raw prompts or tool payloads. For production, swap in approved exporters/backends, check which components are bundled in your collector distribution, and verify metrics/traces are **stored in the final backend**.
 
-### Collector không phải một file cấu hình “tự chạy”
+### A Collector YAML File Does Not Run by Itself
 
-YAML trên chỉ là nội dung để cấu hình một bản OpenTelemetry Collector tương thích. Muốn chạy cần binary/container tương ứng, port nội bộ, quyền mạng và process được quản lý. Các receiver/exporter/processor có thể thay đổi giữa **core** và **contrib distribution**; kiểm tra danh sách component mà bản triển khai thực tế hỗ trợ.
+The YAML above merely configures a compatible OpenTelemetry Collector binary/container. Running it requires the runtime artifact, internal ports, network permissions, and process management. Available receivers/exporters/processors vary between **core** and **contrib distributions**; verify the component list supported by your deployed build.
 
-### Dấu hiệu pipeline đã chạy
+### Signs the Pipeline Is Running
 
-Khi ứng dụng gọi model hoặc retriever với instrumentation, collector local có thể in những thông tin về spans/meter đã nhận. Tuy nhiên `debug` không xác nhận rằng Jaeger/Tempo/Prometheus đã lưu dữ liệu, vì chưa có exporter tới các backend ấy. **Thử đầy đủ phải kết thúc ở truy vấn backend thực**.
+When the application calls an instrumented model or retriever, the local collector should log summaries of received spans/meters. However, `debug` does not confirm Jaeger/Tempo/Prometheus persisted anything, since no backend exporter is wired yet. **Full verification must end with querying the real backend.**
 
-## 8. Tích hợp với Spring Boot 3.5: OTLP traces qua Micrometer Tracing
+## 8. Integrating with Spring Boot 3.5: OTLP Traces via Micrometer Tracing
 
-**Cấu hình Spring Boot phụ thuộc phiên bản.** Đừng lấy dependency Spring Boot 4.x ghép với property Spring Boot 3.5 mà chưa kiểm tra version compatibility. Ví dụ sau nhắm tới **Spring Boot 3.5** với cấu hình Micrometer Tracing và OTLP exporter thông dụng.
+**Spring Boot configuration is version-dependent.** Do not mix Spring Boot 4.x dependencies with Spring Boot 3.5 properties without checking version compatibility. The example below targets **Spring Boot 3.5** with standard Micrometer Tracing and OTLP exporter configuration.
 
-### Dependencies Gradle Groovy
+### Gradle Groovy Dependencies
 
 ```groovy
 dependencies {
@@ -244,7 +244,7 @@ dependencies {
 }
 ```
 
-### Dependencies Maven
+### Maven Dependencies
 
 ```xml
 <dependency>
@@ -262,9 +262,9 @@ dependencies {
 </dependency>
 ```
 
-Đây là những dependency dùng cùng **Spring Boot dependency management/BOM tương thích**; không cố định phiên bản ngẫu nhiên cho Micrometer và OpenTelemetry.
+These dependencies rely on **compatible Spring Boot dependency management/BOMs**; avoid pinning arbitrary versions of Micrometer and OpenTelemetry manually.
 
-### Ví dụ application-local.yml — Boot 3.5
+### Example `application-local.yml` — Boot 3.5
 
 ```yaml
 spring:
@@ -284,17 +284,17 @@ management:
         include: health,metrics
 ```
 
-`management.otlp.tracing.endpoint` là property thuộc mô hình Spring Boot 3.x ở ví dụ này; `management.tracing.sampling.probability=1.0` giúp local có tỷ lệ lấy mẫu cao khi kiểm tra bằng dữ liệu giả. **Đừng copy sampling 100% lên production** khi chưa tính lượng spans, quyền riêng tư và ngân sách.
+`management.otlp.tracing.endpoint` follows the Spring Boot 3.x property model in this example; `management.tracing.sampling.probability=1.0` provides high local sampling when testing with synthetic data. **Do not copy 100% sampling to production** without calculating span volume, privacy impact, and budget.
 
-Nếu chuyển sang Collector không cùng container, thay `localhost` bằng tên service nội bộ thích hợp, thêm bảo mật transport/identity theo hạ tầng.
+If moving the Collector to a separate container, replace `localhost` with the internal service name and add infrastructure-appropriate transport security and identity.
 
-### Làm sao biết đã dùng đúng bridge?
+### How to Tell the Right Bridge Is Active
 
-Thực hiện một request AI giả lập rồi truy vấn Collector/trace backend. Phải thấy ít nhất span HTTP khi instrumentation có mặt, sau đó kiểm tra spans model/retrieval/tool **thực có**. Không tuyên bố setup hoàn thành chỉ vì app khởi động thành công.
+Trigger a simulated AI request, then query the Collector/trace backend. You should see at least the HTTP span when web instrumentation is active, then inspect **actual** model/retrieval/tool spans. Never declare setup complete merely because the app started cleanly.
 
-## 9. Tích hợp với Spring Boot 4.x: dependency và thuộc tính đã thay đổi
+## 9. Integrating with Spring Boot 4.x: Changed Dependencies and Properties
 
-Spring Boot 4.0 cung cấp một hướng cấu hình khác cho OpenTelemetry/OTLP traces. Theo tài liệu của dòng 4.0, có thể dùng **dedicated starter**:
+Spring Boot 4.0 introduces a different configuration model for OpenTelemetry/OTLP traces. Per 4.0 documentation, a **dedicated starter** can be used:
 
 ```groovy
 dependencies {
@@ -302,7 +302,7 @@ dependencies {
 }
 ```
 
-Một ví dụ cấu hình **dành riêng cho Boot 4.0**:
+An example configuration **specific to Boot 4.0**:
 
 ```yaml
 spring:
@@ -320,21 +320,21 @@ management:
           endpoint: http://localhost:4318/v1/traces
 ```
 
-Ở đây thuộc tính traces là `management.opentelemetry.tracing.export.otlp.endpoint`, **khác** `management.otlp.tracing.endpoint` được dùng trong ví dụ Boot 3.5. Trước khi áp dụng cho Boot 4.1/4.2 hoặc dòng tương lai, kiểm tra property metadata và tài liệu **của chính version project**.
+Here the trace property is `management.opentelemetry.tracing.export.otlp.endpoint`, which **differs** from `management.otlp.tracing.endpoint` used in the Boot 3.5 example. Before applying to Boot 4.1/4.2 or future lines, check property metadata and documentation **for your exact project version**.
 
-### Có thể dùng endpoint chung cho nhiều tín hiệu?
+### Can a Shared Endpoint Be Used Across Multiple Signals?
 
-Một số dòng Spring Boot mới hỗ trợ cấu hình chung như `management.opentelemetry.otlp.endpoint` để dùng làm fallback. Nếu dùng HTTP, đường dẫn tín hiệu có thể được nối tự động khi dùng cấu hình chung, còn URL signal-specific có thể được dùng nguyên vẹn. Vì vậy:
+Some newer Spring Boot releases support a shared fallback property such as `management.opentelemetry.otlp.endpoint`. Over HTTP, signal paths may be appended automatically when using the shared property, whereas a signal-specific URL is typically used verbatim. Therefore:
 
-- Nếu đặt `management.opentelemetry.otlp.endpoint=http://collector:4318`, phải hiểu quy tắc tự thêm path của phiên bản.
-- Nếu đặt `management.opentelemetry.tracing.export.otlp.endpoint=http://collector:4318/v1/traces`, đã chỉ rõ đích của traces.
-- Không khai báo cả hai một cách mâu thuẫn rồi đoán property nào thắng; kiểm tra ưu tiên cấu hình và endpoint thực.
+- If setting `management.opentelemetry.otlp.endpoint=http://collector:4318`, understand your version's path-appending rules.
+- If setting `management.opentelemetry.tracing.export.otlp.endpoint=http://collector:4318/v1/traces`, the traces destination is explicit.
+- Never declare both inconsistently and guess which wins; check property precedence and the effective endpoint.
 
-**Không hiểu rằng starter tracing tự động xuất toàn bộ metrics và logs.** Dòng metrics của Spring Boot vẫn dựa trên Micrometer `MeterRegistry`; logs export có dependency/config riêng nếu được hỗ trợ. Cần kiểm tra từng tín hiệu.
+**Do not assume the tracing starter automatically exports all metrics and logs.** Spring Boot metrics still rely on Micrometer `MeterRegistry`; log export requires its own supported dependency/config. Verify each signal separately.
 
-## 10. Xuất metrics: Prometheus hay OTLP MeterRegistry?
+## 10. Exporting Metrics: Prometheus or OTLP MeterRegistry?
 
-### 10.1. Khi dùng Prometheus
+### 10.1. When Using Prometheus
 
 Gradle:
 
@@ -345,7 +345,7 @@ dependencies {
 }
 ```
 
-Cấu hình HTTP exposure ở môi trường **đã giới hạn mạng/quyền truy cập**:
+HTTP exposure configuration in an environment **already restricted by network/access controls**:
 
 ```yaml
 management:
@@ -355,10 +355,10 @@ management:
         include: health,metrics,prometheus
 ```
 
-Sau đó Prometheus server có thể scrape:
+The Prometheus server can then scrape:
 
 ```yaml
-# Ví dụ prometheus.yml trên mạng nội bộ
+# Example prometheus.yml on internal network
 scrape_configs:
   - job_name: spring-ai
     scrape_interval: 15s
@@ -367,9 +367,9 @@ scrape_configs:
       - targets: ["spring-ai.internal:8080"]
 ```
 
-Prometheus dùng kiểu **pull**; app không cần gửi request OTLP chỉ để hệ thống này lấy metrics. Endpoint scrape phải được bảo vệ bằng network policy, xác thực hoặc proxy phù hợp, không mở công khai chỉ để dashboard có dữ liệu.
+Prometheus uses **pull**; the app does not need to send OTLP requests for Prometheus to collect metrics. Protect the scrape endpoint with network policies, authentication, or proxies—never expose it publicly just to populate a dashboard.
 
-### 10.2. Khi dùng Micrometer OTLP metrics registry
+### 10.2. When Using the Micrometer OTLP Metrics Registry
 
 Gradle:
 
@@ -380,7 +380,7 @@ dependencies {
 }
 ```
 
-Cấu hình thường dùng với Spring Boot hỗ trợ OTLP metrics registry:
+Common configuration when Spring Boot supports the OTLP metrics registry:
 
 ```yaml
 management:
@@ -395,19 +395,19 @@ management:
         include: health
 ```
 
-Trên thực tế, URL và transport cần phù hợp Collector; production nên dùng TLS/auth, không để `localhost` nếu không cùng network namespace. `step` là chu kỳ xuất ví dụ, không phải thời gian mỗi request AI. Đừng nhầm `management.otlp.metrics.export.url` với **traces endpoint**.
+In practice, URL and transport must match the Collector; production should use TLS/auth and never use `localhost` unless sharing a network namespace. `step` is an illustrative export interval, not per-request AI timing. Do not confuse `management.otlp.metrics.export.url` with the **traces endpoint**.
 
-### 10.3. Tại sao không nên luôn bật cả hai?
+### 10.3. Why You Should Not Always Enable Both
 
-Spring Boot/Micrometer có thể quản lý nhiều registry. Nhưng khi Prometheus scrape và OTLP cùng gửi tới các nơi sau đó được hợp nhất, dữ liệu có thể bị đếm trùng hoặc tăng chi phí mà không cải thiện chẩn đoán. Chỉ bật song song khi migration hoặc yêu cầu cụ thể đã có chiến lược làm rõ nguồn chính.
+Spring Boot/Micrometer can manage multiple registries. However, if both Prometheus scrapes and OTLP exports feed destinations that are later merged, data can be double-counted or inflate costs without aiding diagnostics. Enable both concurrently only during migrations or targeted trials with a clear primary source of truth.
 
-**Nhắc lại:** metrics registry không tự bảo đảm có spans. Để có traces, vẫn cần tracing bridge/exporter và backend hỗ trợ.
+**Reminder:** a metrics registry does not guarantee spans exist. To get traces, you still need a tracing bridge/exporter and a compatible backend.
 
-## 11. Trường hợp đã có Zipkin: dùng hệ thu thập được hỗ trợ thay OTLP
+## 11. When Zipkin Already Exists: Using a Supported Collector Instead of OTLP
 
-Nếu tổ chức hiện dùng Zipkin và muốn giữ giao thức ingest hiện tại, có thể cấu hình Brave/Zipkin mà không bắt buộc phải cài OpenTelemetry Collector.
+If the organization already runs Zipkin and wants to preserve its current ingestion protocol, you can configure Brave/Zipkin without deploying an OpenTelemetry Collector.
 
-### Spring Boot 3.5 — Brave bridge + Zipkin reporter
+### Spring Boot 3.5 — Brave Bridge + Zipkin Reporter
 
 ```groovy
 dependencies {
@@ -417,7 +417,7 @@ dependencies {
 }
 ```
 
-Ví dụ cấu hình 3.5:
+Boot 3.5 configuration example:
 
 ```yaml
 management:
@@ -429,7 +429,7 @@ management:
       endpoint: http://localhost:9411/api/v2/spans
 ```
 
-### Spring Boot 4.0 — starter chuyên dụng cho Zipkin
+### Spring Boot 4.0 — Dedicated Zipkin Starter
 
 ```groovy
 dependencies {
@@ -437,7 +437,7 @@ dependencies {
 }
 ```
 
-Tên property Zipkin của dòng 4.0 được tổ chức dưới `management.tracing.export.zipkin.*`; kiểm tra metadata/version trước khi cấu hình URL:
+In 4.0, Zipkin properties live under `management.tracing.export.zipkin.*`; verify metadata/version before setting the URL:
 
 ```yaml
 management:
@@ -449,112 +449,112 @@ management:
         endpoint: http://localhost:9411/api/v2/spans
 ```
 
-Đây là **hai biến thể theo version**, không phải hai cấu hình cần gộp vào một ứng dụng.
+These are **two version variants**, not two configurations to combine in one application.
 
-### Zipkin không thay cho metrics registry
+### Zipkin Does Not Replace a Metrics Registry
 
-Zipkin tập trung vào spans/traces, không thay thế Prometheus cho p95 HTTP hoặc bộ meter JVM. Dùng Zipkin cho traces và Prometheus cho metrics là một kiến trúc hoàn toàn hợp lý.
+Zipkin focuses on spans/traces and does not replace Prometheus for HTTP p95 or JVM meters. Using Zipkin for traces and Prometheus for metrics is a completely valid architecture.
 
-Nếu có backend như Jaeger hoặc Tempo, kiểm tra **cổng ingest và protocol được phiên bản đó hỗ trợ**. Có backend quản lý traces không có nghĩa endpoint của nó chấp nhận Zipkin, OTLP/HTTP và OTLP/gRPC cùng lúc. Collector có thể làm lớp trung gian khi cần chuyển đổi.
+If using backends like Jaeger or Tempo, check **which ingestion ports and protocols that version supports**. Supporting trace management does not guarantee an endpoint accepts Zipkin, OTLP/HTTP, and OTLP/gRPC simultaneously. A Collector can translate between them when needed.
 
-## 12. Ba phương án kiến trúc thực tế cho Spring AI
+## 12. Three Practical Architecture Options for Spring AI
 
-**Phương án A — Prometheus + Zipkin**
+**Option A — Prometheus + Zipkin**
 
-- App → `/actuator/prometheus` → Prometheus cho metrics.
-- App với Brave tracing → Zipkin reporter → Zipkin cho traces.
-- Evaluation runner lưu reference, PASS/FAIL và trace reference ở kho riêng.
+- App → `/actuator/prometheus` → Prometheus for metrics.
+- App with Brave tracing → Zipkin reporter → Zipkin for traces.
+- Evaluation runner stores references, PASS/FAIL, and trace references in a separate store.
 
-Phù hợp khi hệ thống đã có Zipkin, không cần chuyển toàn bộ sang OTel ngay. Nhược điểm là hai đường telemetry và bảo mật/giám sát cần quản lý độc lập.
+Best when Zipkin is already running and immediate OTel migration is unnecessary. Trade-off: two independent telemetry pipelines and security configurations to maintain.
 
-**Phương án B — Prometheus + OTLP traces qua Collector**
+**Option B — Prometheus + OTLP Traces via Collector**
 
-- App → Prometheus scrape cho metrics.
+- App → Prometheus scrape for metrics.
 - App → OTLP trace exporter → Collector → trace backend.
-- Logs đi theo pipeline log hiện có; không tự ép logs vào metrics/traces.
+- Logs follow the existing log pipeline rather than being forced into metrics/traces.
 
-Phù hợp khi dashboard metrics đã vận hành bằng Prometheus nhưng muốn tăng khả năng truy vết xuyên dịch vụ. Đây là lựa chọn thường giúp chuyển đổi từng phần mà không thay đổi meter hiện có.
+Best when Prometheus metrics dashboards already exist and you want cross-service tracing. This enables incremental adoption without altering existing meters.
 
-**Phương án C — OTLP metrics và traces qua Collector**
+**Option C — OTLP Metrics and Traces via Collector**
 
-- App với Micrometer OTLP registry → Collector metrics receiver.
-- App với OTel tracing exporter → Collector traces receiver.
-- Collector route mỗi loại tới backend được cấp phép; kết quả evaluation lưu độc lập.
+- App with Micrometer OTLP registry → Collector metrics receiver.
+- App with OTel tracing exporter → Collector traces receiver.
+- Collector routes each signal to its authorized backend; evaluation results are stored independently.
 
-Phù hợp khi tổ chức có Collector tập trung và muốn quản trị endpoint, auth, routing tại một nơi. Cần bảo đảm **hai pipeline** hoạt động, không chỉ một.
+Best when the organization operates a centralized Collector and wants unified endpoint, auth, and routing governance. Ensure **both pipelines** work, not just one.
 
-### Không bắt buộc logs phải đi cùng OTLP
+### Logs Do Not Have to Travel Over OTLP
 
-Logs có thể được thu bằng agent logging hoặc hệ thống hiện có. Nếu muốn xuất logs qua OTLP, phải xác minh library/appender/exporter, receiver và pipeline logs tương ứng; tránh gửi thừa raw prompt, user messages hoặc API secrets.
+Logs can still be collected by a log agent or existing platform. If exporting logs via OTLP, verify the logger/appender/exporter, receiver, and logs pipeline explicitly—and avoid dumping raw prompts, user messages, or API secrets.
 
-## 13. Bảo mật đường truyền, receiver và dữ liệu AI
+## 13. Securing Transport, Receivers, and AI Data
 
-Một Collector có thể nhận rất nhiều dữ liệu nhạy cảm nếu cấu hình instrumentation quá rộng. Với Spring AI, các nội dung đáng bảo vệ bao gồm:
+A Collector can ingest highly sensitive information if instrumentation is overly permissive. In Spring AI, data requiring protection includes:
 
-| Bề mặt | Dữ liệu có thể xuất hiện | Cách hạn chế |
+| Surface | Potential Sensitive Data | Restriction Strategy |
 |---|---|---|
-| Prompt/user message | Thông tin cá nhân, câu hỏi nhạy cảm | Không thu raw mặc định, giảm dữ liệu |
-| Retrieval chunks | Tài liệu nội bộ, nội dung có quyền | Ghi source ID/version an toàn thay vì full text |
-| Model completion | Dữ liệu do model tái tạo hoặc suy diễn | Chỉ lưu khi cần và có quyền/retention |
-| Tool arguments/results | Mã đơn, địa chỉ, token, dữ liệu giao dịch | Chỉ ghi tool family/status/duration |
-| HTTP headers | Cookie, Authorization, API key | Không cho vào span attributes/logs |
-| Metrics labels | User ID, request ID, prompt text | Dùng tags cardinality thấp |
-| Trace baggage | Metadata truyền qua nhiều service | Không truyền secrets hoặc thông tin riêng |
-| Collector debug exporter | Span/event in ra stdout | Chỉ local dữ liệu giả |
-| Backend/dashboards | Người xem quá rộng, lưu quá lâu | RBAC, TLS, audit, retention |
+| Prompt/user message | Personal info, sensitive questions | Do not capture raw by default; minimize data |
+| Retrieval chunks | Internal docs, access-controlled content | Log safe source ID/version rather than full text |
+| Model completion | Reconstructed or inferred data | Persist only when needed with access control and retention |
+| Tool arguments/results | Order IDs, addresses, tokens, transaction data | Record only tool family/status/duration |
+| HTTP headers | `Authorization`, `Cookie`, API keys | Never copy into span attributes/logs |
+| Metrics labels | User ID, request ID, prompt text | Use low-cardinality tags |
+| Trace baggage | Metadata propagated across services | Never carry secrets or private info |
+| Collector debug exporter | Spans/events printed to stdout | Local synthetic data only |
+| Backend/dashboards | Overly broad viewer access, long retention | RBAC, TLS, auditing, retention limits |
 
-**OTLP không tự mã hóa hay ẩn danh tất cả dữ liệu**. Đường truyền phải dùng TLS khi phù hợp, receiver cần xác thực khi ở ranh giới không tin cậy, backend phải có quyền truy cập đúng và dữ liệu phải được giảm thiểu **trước khi xuất**.
+**OTLP does not automatically encrypt or anonymize everything.** Transport must use TLS where appropriate, receivers need authentication across untrusted boundaries, backends need proper authorization, and payloads must be minimized **before export**.
 
-Trong production, không nhúng bearer token trực tiếp trong YAML nguồn. Dùng secret manager, workload identity, mTLS hoặc cơ chế credential đã được tổ chức phê duyệt.
+In production, never embed bearer tokens directly in source YAML. Use secret managers, workload identities, mTLS, or organization-approved credential mechanisms.
 
-### Sampling không phải biện pháp bảo mật
+### Sampling Is Not a Security Measure
 
-Thu 10% traces thay vì 100% giúp giảm volume nhưng những spans được giữ vẫn có thể chứa dữ liệu riêng. Cần kiểm tra chính sách thu raw prompt, tool output và error strings; đồng thời điều tra xem dữ liệu đã bị sao chép vào log, cache hoặc exporter khác chưa.
+Sampling 10% instead of 100% reduces volume, yet retained spans can still contain private data. Audit raw prompt capture, tool output recording, and error strings—and check whether data was already copied into logs, caches, or secondary exporters.
 
-## 14. Sampling, cardinality, retention và độ tin cậy của số đo
+## 14. Sampling, Cardinality, Retention, and Measurement Reliability
 
-| Yếu tố | Ảnh hưởng | Khuyến nghị thiết kế |
+| Factor | Impact | Design Recommendation |
 |---|---|---|
-| **Head sampling** | Giảm lượng span từ đầu, có thể bỏ lỡ lỗi hiếm | Chọn xác suất theo traffic và nhu cầu điều tra |
-| **Tail sampling** | Có thể ưu tiên trace lỗi/chậm nếu Collector nhận đủ spans | Cần tài nguyên, routing và chính sách phù hợp |
-| **Metrics aggregation** | Tạo count/rate/latency distribution | Đo ổn định với tags thấp cardinality |
-| **Histogram buckets** | Giúp tính phân vị từ time series | Chỉ bật cho timers cần theo dõi, giới hạn series |
-| **High-cardinality tags** | Tăng số series và chi phí backend | Không dùng raw IDs, request URLs hoặc prompts |
-| **Retention** | Quyết định thời gian có thể xem lịch sử | Phân biệt metrics, traces, audit và results |
-| **Exporter batching/queue** | Hấp thụ burst, có thể drop khi quá tải | Giám sát dropped/failed export và queue |
+| **Head sampling** | Cuts span volume upfront; may miss rare errors | Choose rate based on traffic and investigation needs |
+| **Tail sampling** | Can prioritize error/slow traces if Collector sees all spans | Needs adequate sizing, routing, and policies |
+| **Metrics aggregation** | Produces counts/rates/latency distributions | Measure reliably with low-cardinality tags |
+| **Histogram buckets** | Enables percentile calculation from time series | Enable only on needed timers; bound series count |
+| **High-cardinality tags** | Multiplies series count and backend cost | Never use raw IDs, request URLs, or prompts |
+| **Retention** | Controls how long history stays queryable | Differentiate retention for metrics, traces, audit, and results |
+| **Exporter batching/queue** | Absorbs bursts; can drop under overload | Monitor dropped/failed exports and queue depth |
 
-**Không dùng sampled traces để ước lượng trực tiếp p95 của toàn bộ traffic**, nhất là khi sampling ưu tiên request chậm/lỗi. Thay vào đó dùng metrics đã được thiết kế để phản ánh phân phối vận hành, rồi dùng traces để giải thích.
+**Never use sampled traces to estimate overall traffic p95 directly**, especially when sampling favors slow/error requests. Instead, use properly instrumented metrics for operational distributions and traces for root-cause explanation.
 
-### Lỗi hiếm và chất lượng AI
+### Rare Failures and AI Quality
 
-Một lỗi tool ghi trái quyền có thể chỉ xuất hiện một lần trong hàng nghìn request. Không nên phụ thuộc vào xác suất trace được sample để phát hiện hard gate. Evaluation runner cần ghi **tool events và trạng thái fixture** cho mọi ca quan trọng, độc lập với exporter trace.
+An unauthorized write tool call might occur once in thousands of requests. Never rely on trace sampling odds to catch hard-gate violations. The evaluation runner must record **tool events and fixture state** for every critical case, independent of the trace exporter.
 
-Một ca FAIL trên test suite không tương đương “tỷ lệ lỗi production” nếu tập ca được chọn có chủ đích từ các sự cố. Cần công bố loại dataset và số ca để diễn giải đúng.
+A FAIL case in an evaluation suite is not equivalent to a "production error rate" if the suite was curated around edge incidents. Always report dataset type and sample size when interpreting results.
 
-## 15. Resource attributes, correlation ID và truy nguyên phiên bản
+## 15. Resource Attributes, Correlation IDs, and Version Traceability
 
-Khi dữ liệu đến backend, cần phân biệt **dịch vụ nào**, **môi trường nào** và **phiên bản nào** sinh số đo.
+When telemetry arrives at the backend, you must distinguish **which service**, **which environment**, and **which version** emitted it.
 
-| Metadata | Mục đích | Ví dụ giả |
+| Metadata | Purpose | Synthetic Example |
 |---|---|---|
-| `service.name` | Xác định dịch vụ | `spring-ai-quality-service` |
-| `deployment.environment` / biến thể theo convention backend | Phân biệt local/staging/prod | `staging` |
-| `service.version` | Xác định bản deploy | `2026.11.27-rc1` |
-| `operation` | Nhóm bước được đo | `rag.retrieve`, `tool.read` |
-| `traceId` | Truy dấu một request đã sample | Opaque ID, không phải token xác thực |
-| `runId, caseId, attemptId` | Liên kết tới evaluation result | Chỉ trong kho có quyền, không làm metric labels |
+| `service.name` | Identifies the service | `spring-ai-quality-service` |
+| `deployment.environment` / backend variant | Distinguishes local/staging/prod | `staging` |
+| `service.version` | Identifies the deployed build | `2026.11.27-rc1` |
+| `operation` | Groups measured step | `rag.retrieve`, `tool.read` |
+| `traceId` | Locates a sampled request | Opaque ID, not an auth token |
+| `runId, caseId, attemptId` | Links to evaluation result | Stored only in permissioned store, never metric labels |
 
-Tên và cách đặt resource attributes phải khớp semantic conventions, framework/version và quy ước của backend. Tránh dùng nhãn tùy ý gần giống nhau ở nhiều dịch vụ khiến dashboard phải xử lý nhiều tên tương đương.
+Resource attribute names and placement should align with semantic conventions, framework/version behavior, and backend expectations. Avoid ad-hoc near-duplicate labels across services that force dashboards to reconcile inconsistent names.
 
-### Trace propagation
+### Trace Propagation
 
-Nếu một request từ service A gọi service B để tra trạng thái đơn, trace có giá trị khi hai spans giữ được quan hệ cha–con. Các client HTTP được framework instrument thích hợp có thể mang `traceparent` (W3C Trace Context) hoặc định dạng như B3 theo cấu hình.
+If Service A calls Service B to check order status, the trace is valuable when both spans preserve parent–child links. Framework-instrumented HTTP clients carry `traceparent` (W3C Trace Context) or configured formats such as B3.
 
-Nếu tool HTTP client tự tạo không được instrument, có thể thấy hai trace tách biệt. Kiểm tra client builder, propagation headers, async/thread context và quy tắc xuyên proxy. **Không dùng trace ID làm bằng chứng quyền truy cập đơn hàng.**
+If a custom HTTP client lacks instrumentation, two disconnected traces will appear. Inspect client builders, propagation headers, async/thread contexts, and proxy header handling. **Never treat a trace ID as proof of order-access authorization.**
 
-### Gắn với kết quả đánh giá
+### Linking with Evaluation Results
 
-Một kết quả đánh giá có thể có cấu trúc minh họa:
+An evaluation result might use this illustrative structure:
 
 ```yaml
 evaluationResult:
@@ -578,41 +578,41 @@ evaluationResult:
     estimatedCost: null
 ```
 
-Schema và số liệu chỉ là **minh họa**, không phải output có thật của Spring AI. `null` cho token/cost nghĩa là chưa đủ nguồn đo; không tự điền giá hoặc số token đoán từ độ dài chuỗi.
+This schema and its figures are **illustrative only**, not actual Spring AI output. `null` for tokens/cost indicates insufficient measurement sources; never fill in prices or token counts guessed from string lengths.
 
-Lưu `traceId` trong result store được phân quyền có thể giúp mở trace để xem retrieval, model, tool. Nếu trace bị sampling loại, kết quả evaluation vẫn tồn tại và hard gate vẫn phải được chấm từ dữ liệu runner quan sát.
+Storing `traceId` in an access-controlled result store allows opening the trace to inspect retrieval, model, and tool steps. If sampling dropped the trace, the evaluation result remains intact and hard gates are still scored from runner-observed data.
 
-## 16. Kiểm chứng đầu-cuối: một checklist theo từng tầng
+## 16. End-to-End Verification: A Layer-by-Layer Checklist
 
-Đừng chỉ chạy app rồi kết luận “OTLP đã hoạt động”. Với request AI giả lập, cần kiểm chứng:
+Never start the app and assume "OTLP works." Using a simulated AI request, verify:
 
-**Bước 1 — Xác định nhu cầu.** Đã chọn metrics/traces/logs nào, đang dùng Prometheus hay OTLP, có backend nào nhận chúng?
+**Step 1 — Define requirements.** Which metrics/traces/logs are chosen, Prometheus vs. OTLP, and which backend ingests them?
 
-**Bước 2 — Xác định version.** Dự án dùng Spring Boot 3.5 hay 4.x? Dependencies và property tracing đúng dòng đó?
+**Step 2 — Verify versions.** Is the project on Spring Boot 3.5 or 4.x? Do tracing dependencies and properties match that release?
 
-**Bước 3 — Khởi động receiver.** Collector/Zipkin/Prometheus hiện diện và network path đúng không?
+**Step 3 — Start the receiver.** Are the Collector/Zipkin/Prometheus running and reachable on the network path?
 
-**Bước 4 — Tạo một request có thể tái hiện.** Dùng dữ liệu giả của một ca RAG/tool-read; không gọi tool ghi trên dữ liệu thật.
+**Step 4 — Send a reproducible request.** Use synthetic data for a RAG/tool-read case; never invoke write tools on real data.
 
-**Bước 5 — Kiểm tra instrumentation.** Có meters/spans được tạo sau request không? Nếu không, chưa cần điều tra network.
+**Step 5 — Check instrumentation.** Were meters/spans created after the request? If not, do not debug networking yet.
 
-**Bước 6 — Kiểm tra exporter.** Đúng protocol, endpoint, auth/TLS, batch và sampling?
+**Step 6 — Check the exporter.** Are protocol, endpoint, auth/TLS, batching, and sampling right?
 
-**Bước 7 — Kiểm tra receiver.** Collector hoặc hệ nhận có ghi nhận **đúng tín hiệu** không?
+**Step 7 — Check the receiver.** Did the Collector or ingestion point record the **expected signal**?
 
-**Bước 8 — Kiểm tra backend.** Truy vấn được time series/trace từ UI hoặc API đã được cấp phép, không chỉ thấy exporter thành công.
+**Step 8 — Check the backend.** Can time series/traces be queried from the UI or authorized API—not just seeing exporter "success"?
 
-**Bước 9 — Kiểm tra tương quan.** Spans HTTP → retriever/model/tool có cùng trace không? Có `service.name` và environment đúng không?
+**Step 9 — Check correlation.** Do HTTP → retriever/model/tool spans share one trace? Are `service.name` and environment right?
 
-**Bước 10 — Kiểm tra privacy.** Không có API key, raw user prompt, dữ liệu khách và access token trong thuộc tính/log xuất.
+**Step 10 — Check privacy.** Are API keys, raw user prompts, customer data, and access tokens absent from exported attributes/logs?
 
-**Bước 11 — Nối ca đánh giá.** Kết quả PASS/FAIL có thể mở trace liên quan bằng ID an toàn, nhưng không để reference/gold answer xuất vào prompt hoặc metrics?
+**Step 11 — Link evaluation cases.** Can PASS/FAIL results open related traces via safe IDs without leaking references/gold answers into prompts or metrics?
 
-**Bước 12 — Kiểm tra khi lỗi.** Giả lập receiver timeout, collector restart, tool `NOT_FOUND` và xem exporter/backpressure có báo lỗi đúng không.
+**Step 12 — Test failure modes.** Simulate receiver timeout, collector restart, and tool `NOT_FOUND`, verifying exporter/backpressure errors surface cleanly.
 
-### Các lệnh khám phá local minh họa
+### Illustrative Local Discovery Commands
 
-Nếu Actuator đã được expose an toàn trên local:
+If Actuator is safely exposed locally:
 
 ```bash
 curl -i http://localhost:8080/actuator/health
@@ -620,130 +620,130 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-Lệnh cuối chỉ có ý nghĩa khi có Prometheus registry và endpoint đã được expose. Với OTLP traces, không có một endpoint mặc định `/actuator/traces` để đọc toàn bộ spans; cần xem receiver/trace backend. Cũng không suy ra “HTTP 404 = exporter hỏng” khi app chủ đích không expose endpoint metrics qua web.
+The last command only applies when the Prometheus registry is present and the endpoint is exposed. For OTLP traces, there is no default `/actuator/traces` endpoint listing all spans; inspect the receiver/trace backend. Likewise, do not infer "HTTP 404 = broken exporter" when an app intentionally withholds metrics endpoints from web exposure.
 
-## 17. Xử lý lỗi thường gặp khi chọn OTLP hoặc collector
+## 17. Troubleshooting Common Issues When Choosing OTLP or a Collector
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Biện pháp phù hợp |
+| Symptom | Cause to Check | Appropriate Action |
 |---|---|---|
-| Metrics có, traces không có | Chỉ cấu hình MeterRegistry, thiếu tracing bridge/exporter | Cấu hình traces riêng |
-| Traces có, metric AI không thấy | Chưa instrument, provider không cung cấp usage hoặc registry lỗi | Kiểm tra meters thực xuất hiện |
-| OTLP/HTTP trả 404/405 | Sai path hoặc gửi HTTP vào cổng gRPC | Kiểm tra `/v1/traces`/`/v1/metrics` và transport |
-| Receiver trả 401/403 | Thiếu identity/permission | Cấp quyền đúng, không tắt security |
-| Connection refused từ container | `localhost` trỏ nhầm container | Dùng service DNS và network policy |
-| Collector nhận trace nhưng UI không thấy | Chưa có exporter/backend hoặc query sai | Kiểm tra pipeline đến nơi lưu |
-| Collector khai báo receiver nhưng không có dữ liệu | Component chưa được tham chiếu trong pipeline | Bật đúng `service.pipelines` |
-| App gửi `/v1/traces/v1/traces` | Nhầm base endpoint với signal-specific endpoint | Kiểm tra ưu tiên/path semantics |
-| Chỉ có HTTP spans, thiếu tool | Tool/advisor chưa instrument hoặc context đứt | Kiểm tra Spring AI version và client |
-| Spans của hai service không cùng trace | Thiếu propagation qua HTTP/queue/thread | Kiểm tra W3C/B3, context |
-| Trace quá ít để điều tra lỗi hiếm | Head sampling quá thấp | Điều chỉnh chiến lược có kiểm soát |
-| Dashboard p95 khác xa từ sampled traces | Hai nguồn không đo cùng mẫu/phân phối | Dùng metrics tổng hợp cho p95 |
-| Prometheus báo target DOWN | Scrape path/port/network/auth sai | Kiểm tra từ mạng scraper |
-| Collector quá tải và drop telemetry | Queue/memory/bandwidth không đủ | Giám sát collector, sizing/limits/backpressure |
-| Metric bị đếm hai lần | Song song Prometheus + OTLP tới cùng hệ tổng hợp | Xác định nguồn chính, bỏ double ingest |
-| Trace có payload nhạy cảm | Raw capture, logs/debug exporter quá rộng | Ngăn phát sinh, lọc và xử lý bản đã lưu |
+| Metrics exist, traces are missing | Only `MeterRegistry` configured; missing tracing bridge/exporter | Configure tracing pipeline separately |
+| Traces exist, AI metrics missing | Uninstrumented, provider omits usage, or registry issue | Inspect actual emitted meters |
+| OTLP/HTTP returns 404/405 | Wrong path or sending HTTP to gRPC port | Check `/v1/traces`/`/v1/metrics` and transport |
+| Receiver returns 401/403 | Missing identity/permission | Grant proper credentials; never disable security |
+| Connection refused from container | `localhost` points to wrong container | Use service DNS and network policy |
+| Collector gets traces, UI shows none | Missing backend exporter or wrong query | Check pipeline through to storage |
+| Collector declares receiver, no data arrives | Component omitted from pipeline | Wire properly in `service.pipelines` |
+| App sends `/v1/traces/v1/traces` | Confusing base endpoint with signal-specific endpoint | Check precedence/path semantics |
+| Only HTTP spans appear, no tool spans | Tool/advisor uninstrumented or broken context | Check Spring AI version and client |
+| Two services' spans sit in separate traces | Missing propagation across HTTP/queue/thread | Verify W3C/B3 and context propagation |
+| Too few traces to debug rare errors | Head sampling rate too low | Adjust sampling strategy intentionally |
+| Dashboard p95 diverges from sampled traces | Sources measure different populations | Use aggregate metrics for p95 |
+| Prometheus reports target DOWN | Wrong scrape path/port/network/auth | Test from scraper's network |
+| Collector overloaded and drops telemetry | Insufficient queue/memory/bandwidth | Monitor collector; adjust sizing/limits/backpressure |
+| Metrics double-counted | Concurrent Prometheus + OTLP merged downstream | Designate primary source; remove duplicate ingest |
+| Traces contain sensitive payloads | Overly broad raw capture, logs/debug exporter | Halt capture, filter, and remediate stored records |
 
-### Đừng thay nhiều thành phần cùng lúc
+### Do Not Change Multiple Components at Once
 
-Nếu chuyển từ Zipkin sang OTLP đồng thời nâng Spring Boot, đổi Spring AI model provider và thay sampling, rất khó biết nguyên nhân span bị thiếu. Hãy tách từng thay đổi khi có thể và lưu version/configuration của mỗi lần chạy.
+If you switch from Zipkin to OTLP while upgrading Spring Boot, changing the Spring AI model provider, and altering sampling, pinpointing why spans disappeared becomes guesswork. Isolate changes where possible and record versions/configurations for every run.
 
-## 18. Kịch bản triển khai và chuyển đổi giữa backend
+## 18. Deployment and Backend Migration Scenarios
 
-### Kịch bản A — Bắt đầu từ local
+### Scenario A — Starting Locally
 
-Nhóm chưa có backend quan sát. Dùng Collector local nhận OTLP traces từ app, dữ liệu tổng hợp, sampling cao để xác nhận spans; dùng registry in-memory/Prometheus local nếu cần xem metrics. Khi xong mới bổ sung backend lưu.
+The team has no observability backend yet. Run a local Collector receiving OTLP traces from the app with synthetic data and high sampling to verify spans; use an in-memory or local Prometheus registry if inspecting metrics. Add persistent storage backends once verified.
 
-**Tiêu chí hoàn thành:** xác định được receiver nhận span, cây trace logic và không có secrets trong dữ liệu xuất.
+**Completion criteria:** receiver logs ingested spans, trace tree is logical, and no secrets appear in exported data.
 
-### Kịch bản B — Đã có Prometheus và cần thêm traces
+### Scenario B — Prometheus Exists and Traces Are Needed
 
-Giữ metrics ở Prometheus. Thêm tracing bridge và OTLP exporter đến Collector/trace backend. Không cần đổi tất cả metric sang OTLP chỉ để có span.
+Keep metrics in Prometheus. Add a tracing bridge and OTLP exporter to a Collector/trace backend. There is no need to migrate all metrics to OTLP just to obtain spans.
 
-**Tiêu chí hoàn thành:** metric HTTP/JVM vẫn có; trace mới truy được theo `service.name` và `traceId`; endpoint quản trị được bảo vệ.
+**Completion criteria:** HTTP/JVM metrics remain intact; new traces are queryable by `service.name` and `traceId`; management endpoints stay protected.
 
-### Kịch bản C — Chuyển Zipkin sang OTLP
+### Scenario C — Migrating Zipkin to OTLP
 
-Lập inventory service đang dùng Brave/Zipkin, quyết định tracer implementation, propagation, endpoint và backend. Thử trên staging với một số request xuyên dịch vụ. So span parent–child và latency, không chỉ đếm số spans.
+Inventory services using Brave/Zipkin; decide tracer implementation, propagation, endpoints, and backend. Test in staging with cross-service requests. Compare parent–child spans and latency rather than just counting spans.
 
-**Tiêu chí hoàn thành:** những luồng quan trọng đều có trace end-to-end; không có duplicate spans từ hai instrumentation; telemetry cost trong ngân sách. Kế hoạch rollback cần biết khôi phục reporter/cấu hình cũ và không làm mất logs/metrics đã có.
+**Completion criteria:** critical flows produce end-to-end traces; no duplicate spans from dual instrumentation; telemetry cost stays within budget. Have a rollback plan to restore the old reporter/config without losing existing logs/metrics.
 
-### Kịch bản D — Multi-vendor hoặc compliance cao
+### Scenario D — Multi-Vendor or High-Compliance
 
-Collector có thể làm lớp định tuyến để nhiều dịch vụ không lưu credentials vendor. Tuy nhiên phải có policy bảo vệ span attributes, retention, RBAC, TLS/auth, data residency và kiểm tra từng pipeline. Không hứa “OTLP đảm bảo vendor-neutral” nếu backend vẫn có các phần mở rộng, tên metric riêng hoặc khả năng ingest không đồng nhất.
+A Collector acts as a routing layer so individual services do not hold vendor credentials. Still enforce policies for span attributes, retention, RBAC, TLS/auth, data residency, and per-pipeline testing. Never promise "OTLP guarantees vendor neutrality" if backends still differ in extensions, metric naming, or ingestion behavior.
 
-## 19. Bài tập thực hành: chọn hệ thu thập cho ba môi trường
+## 19. Practical Exercise: Choosing Collectors for Three Environments
 
-Giả sử một trợ lý Spring AI có luồng **HTTP → RAG retriever → chat model → tool tra đơn → chat model**. Nhóm cần phát hiện lỗi sai chính sách, tool timeout, p95 tăng và token tăng khi đổi prompt.
+Suppose a Spring AI assistant has the flow **HTTP → RAG retriever → chat model → order-lookup tool → chat model**. The team must catch policy inaccuracies, tool timeouts, rising p95, and token increases across prompt changes.
 
-Điều kiện:
+Conditions:
 
-- **Local:** không có backend lưu dài hạn; có thể chạy Collector thử nghiệm.
-- **Staging:** đã có Prometheus và một hệ xem traces nhận OTLP qua Collector.
-- **Production:** hạ tầng chỉ cho app đẩy telemetry tới gateway nội bộ; collector có pipeline metrics và traces, retention được phê duyệt.
+- **Local:** no long-term storage backend; can run a test Collector.
+- **Staging:** already has Prometheus and a trace viewer accepting OTLP via Collector.
+- **Production:** infrastructure only allows pushing telemetry to an internal gateway; the Collector has approved metrics and traces pipelines with retention policies.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ ba sơ đồ signal flow cho local/staging/production, phân biệt metrics và traces.
-2. Chọn Prometheus hoặc OTLP metrics ở từng môi trường; giải thích vì sao.
-3. Chọn tracing bridge/exporter theo phiên bản Spring Boot của ứng dụng.
-4. Viết cấu hình OTLP/HTTP cho Collector local với receiver traces; mở rộng metrics pipeline nếu có nhu cầu.
-5. Cấu hình đúng URL `/v1/traces` và `/v1/metrics`, nêu khi nào chỉ dùng base endpoint.
-6. Chạy một ca RAG với fixture policy và một ca tool `NOT_FOUND`, kiểm tra service name/span context.
-7. Chấm factual correctness và tool correctness từ gold reference, **không chấm bằng việc trace có mặt**.
-8. Thiết kế tags ít cardinality, danh sách thuộc tính cần ẩn và sampling cho từng môi trường.
-9. Lưu `runId, caseId, attemptId, traceId` trong kho evaluation và thử mở trace từ một ca FAIL.
-10. Giả lập exporter không kết nối được; mô tả cách phát hiện và rollback an toàn.
+1. Draw three signal flow diagrams for local/staging/production, separating metrics and traces.
+2. Choose Prometheus or OTLP metrics per environment and explain why.
+3. Choose the tracing bridge/exporter matching the application's Spring Boot version.
+4. Write OTLP/HTTP configuration for the local Collector with a traces receiver; extend the metrics pipeline if needed.
+5. Configure `/v1/traces` and `/v1/metrics` URLs accurately, stating when only a base endpoint is used.
+6. Run one RAG case with a policy fixture and one `NOT_FOUND` tool case; verify `service.name`/span context.
+7. Score factual correctness and tool correctness from gold references—**never by checking whether a trace exists**.
+8. Design low-cardinality tags, a redaction list, and sampling rates for each environment.
+9. Persist `runId, caseId, attemptId, traceId` in the evaluation store and open a trace from a FAIL case.
+10. Simulate an unreachable exporter; describe detection and safe rollback.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1.** App có `micrometer-registry-otlp` và Collector đã nhận metrics. Vậy distributed tracing đã xong chưa?
+**Question 1.** The app has `micrometer-registry-otlp` and the Collector receives metrics. Is distributed tracing done?
 
-**Chưa.** Cần tracing bridge/exporter và traces receiver/pipeline.
+**Not yet.** You still need a tracing bridge/exporter and a traces receiver/pipeline.
 
-**Câu 2.** Backend thu được spans nhưng không thấy chúng trong UI sau 24 giờ. Có thể kết luận app không gửi không?
+**Question 2.** The backend ingested spans, yet they do not appear in the UI after 24 hours. Can we conclude the app stopped sending?
 
-**Không.** Kiểm tra collector exporter, storage retention, indexing, time range và quyền truy vấn.
+**No.** Check collector exporters, storage retention, indexing, time range, and query permissions.
 
-**Câu 3.** Thay `http://collector:4318/v1/traces` thành `http://collector:4317/v1/traces` có tự chuyển sang gRPC không?
+**Question 3.** Does changing `http://collector:4318/v1/traces` to `http://collector:4317/v1/traces` automatically switch to gRPC?
 
-**Không.** Port không tự chuyển transport; phải cấu hình đúng exporter gRPC.
+**No.** Changing the port does not change transport; you must configure the gRPC exporter properly.
 
-**Câu 4.** Một request chậm 20 giây có trace, nhưng factual correctness được chấm 0. Metric latency có đủ để giải thích lỗi không?
+**Question 4.** A slow 20-second request has a trace, yet factual correctness is scored 0. Is latency metric data enough to explain the failure?
 
-**Không.** Trace giúp điều tra các bước; evaluator phải đối chiếu nội dung với chứng cứ và rubric.
+**No.** Traces help inspect execution steps; the evaluator must compare content against evidence and the rubric.
 
-**Câu 5.** Khi trace bị sampling loại, có được tự cho ca QA là FAIL không?
+**Question 5.** When sampling drops a trace, should the QA case automatically be marked FAIL?
 
-**Không.** Kết quả đánh giá phải dựa trên input/output, evidence và tool events đã được runner lưu đúng hợp đồng.
+**No.** Evaluation verdicts must rely on inputs/outputs, evidence, and tool events recorded per contract by the runner.
 
-## 20. Checklist nghiệm thu trước khi chọn cấu hình production
+## 20. Acceptance Checklist Before Finalizing Production Configuration
 
-- [ ] Đã chốt mục tiêu của metrics, traces và logs, không coi chúng là cùng một loại dữ liệu.
-- [ ] Xác định hệ nhận hiện có và protocol mà **phiên bản backend** hỗ trợ.
-- [ ] Phân biệt OTLP protocol, Collector và nơi lưu/truy vấn lâu dài.
-- [ ] Đã chọn phù hợp giữa Prometheus pull, OTLP push và Zipkin reporting.
-- [ ] Spring Boot/Spring AI version được cố định; không trộn thuộc tính Boot 3.5 với Boot 4.x.
-- [ ] Dependencies tracing bridge/exporter và metrics registry được khai báo cho đúng tín hiệu.
-- [ ] Không có hai tracing bridge/instrumentation trùng gây duplicate spans không kiểm soát.
-- [ ] URL OTLP/HTTP hoặc gRPC đúng port, transport và ngữ nghĩa base/signal-specific path.
-- [ ] Collector thực sự khai báo **và bật** receiver, processor, exporter trong từng pipeline.
-- [ ] Đã thử đường mạng app → receiver → backend và truy vấn được dữ liệu.
-- [ ] Với Prometheus, endpoint scrape có registry, exposure và quyền truy cập phù hợp.
-- [ ] Tracing propagation hoạt động xuyên dịch vụ và qua HTTP/async boundaries cần thiết.
-- [ ] Sampling/retention/batching/queue có ngân sách và mục tiêu rõ.
-- [ ] Không dùng sampled traces làm ước lượng p95 toàn bộ lưu lượng nếu có thiên lệch.
-- [ ] Metric labels không chứa request ID, user ID, prompt hoặc giá trị tự do.
-- [ ] Span attributes/logs không chứa raw PII/secrets/credentials ngoài phạm vi được phép.
-- [ ] Receiver/backend có TLS/auth/RBAC, egress/network policy và giới hạn retention.
-- [ ] Collector được giám sát lỗi nhận/export/drop/backpressure và khả năng phục hồi.
-- [ ] Có metadata service, environment, version và correlation IDs an toàn.
-- [ ] Evaluation runner giữ gold reference riêng, kết quả PASS/FAIL độc lập với sampling.
-- [ ] Token và chi phí chỉ được tính khi có usage/bảng giá hợp lệ, không dùng số đoán.
-- [ ] Có smoke tests sau deploy, ghi phiên bản pipeline và phương án rollback.
+- [ ] Locked in distinct goals for metrics, traces, and logs rather than treating them as identical data.
+- [ ] Identified existing ingestion systems and protocols supported by the **backend version**.
+- [ ] Distinguished OTLP protocol, Collector, and long-term storage/query backends.
+- [ ] Chosen appropriately among Prometheus pull, OTLP push, and Zipkin reporting.
+- [ ] Fixed Spring Boot/Spring AI versions; never mixed Boot 3.5 properties with Boot 4.x.
+- [ ] Declared tracing bridge/exporter and metrics registry dependencies for their exact signals.
+- [ ] No overlapping tracing bridges/instrumentations causing uncontrolled duplicate spans.
+- [ ] OTLP/HTTP or gRPC URLs match port, transport, and base vs. signal-specific path semantics.
+- [ ] Collector both declares **and enables** receivers, processors, and exporters in each pipeline.
+- [ ] Verified app → receiver → backend connectivity and successfully queried ingested data.
+- [ ] For Prometheus, scrape endpoints have the registry, HTTP exposure, and proper access controls.
+- [ ] Tracing propagation works cross-service and across necessary HTTP/async boundaries.
+- [ ] Sampling/retention/batching/queues have explicit budgets and targets.
+- [ ] Biased sampled traces are never used to estimate overall traffic p95.
+- [ ] Metric labels exclude request IDs, user IDs, prompts, and free-form values.
+- [ ] Span attributes/logs exclude unauthorized raw PII, secrets, and credentials.
+- [ ] Receivers/backends enforce TLS/auth/RBAC, egress/network policies, and retention limits.
+- [ ] Collector is monitored for receive/export/drop/backpressure errors and recovery behavior.
+- [ ] Service, environment, version metadata, and safe correlation IDs are present.
+- [ ] Evaluation runner maintains separate gold references, keeping PASS/FAIL independent of sampling.
+- [ ] Tokens and cost are calculated only from valid usage/rate cards, never guessed.
+- [ ] Post-deploy smoke tests, pipeline versioning, and rollback plans are in place.
 
-### Nguồn chính thức để đối chiếu theo phiên bản
+### Official Version References
 
-Các cấu hình Spring Boot và Collector có thể phát triển theo phiên bản, vì vậy nên tham khảo tài liệu trùng với dependency đang sử dụng:
+Spring Boot and Collector configurations evolve across releases, so consult documentation matching your exact dependency versions:
 
 - Spring Boot 3.5 — Tracing: https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html
 - Spring Boot 4.0 — Tracing: https://docs.spring.io/spring-boot/4.0/reference/actuator/tracing.html
@@ -751,4 +751,4 @@ Các cấu hình Spring Boot và Collector có thể phát triển theo phiên b
 - Spring Boot — Observability/OTLP environment mappings: https://docs.spring.io/spring-boot/reference/actuator/observability.html
 - OpenTelemetry Collector — Configuration: https://opentelemetry.io/docs/collector/configuration/
 
-**Kết luận:** lựa chọn OTLP hay một hệ thu thập khác là quyết định về **giao thức, hạ tầng, chi phí, an toàn dữ liệu và mục tiêu chẩn đoán**, không phải cuộc so tài giữa hai tên sản phẩm. Prometheus phù hợp cho metrics kiểu scrape; OTLP giúp chuyển nhiều loại telemetry đến receiver/Collector; Zipkin tiếp tục hữu ích khi có hệ tracing tương thích. Với Spring AI, chỉ khi đường thu metrics/traces hoạt động thực sự, được bảo mật và liên kết với tập đánh giá có nguồn chứng cứ, nhóm mới phân biệt được lỗi của retrieval, model, tool hoặc hạ tầng và theo dõi chất lượng, chi phí, độ trễ qua từng phiên bản.
+**Conclusion:** Choosing OTLP or another collection system is a decision about **protocols, infrastructure, cost, data safety, and diagnostic goals**—not a contest between product names. Prometheus suits scrape-based metrics; OTLP transports multiple telemetry signals to receivers/Collectors; Zipkin remains practical where compatible tracing infrastructure already exists. In Spring AI, only when metrics/traces pipelines truly run end-to-end, stay secured, and link cleanly to evidence-backed evaluation suites can teams separate retrieval, model, tool, and infrastructure faults while tracking quality, cost, and latency across releases.

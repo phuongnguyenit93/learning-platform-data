@@ -1,54 +1,54 @@
-# Ghi nhật ký thay đổi nghiệp vụ mà không lộ thông tin riêng tư
+# Logging Business Changes Without Exposing Private Data
 
-Ứng dụng dùng Spring Data LDAP thường phải ghi nhận ai đã thay đổi entry nào, thay đổi loại dữ liệu gì, thời điểm nào và thao tác thành công hay thất bại. Nhật ký này giúp điều tra sự cố, truy vết thay đổi tài khoản và đáp ứng yêu cầu kiểm toán. Tuy nhiên, LDAP entry có thể chứa tên, email, số điện thoại, mã nhân viên, thông tin xác thực và dữ liệu nhạy cảm khác. Ghi nguyên DN, filter tìm kiếm, entity hoặc toàn bộ giá trị trước và sau khi sửa vào log có thể tạo thêm một kho dữ liệu cá nhân khó kiểm soát.
+Applications using Spring Data LDAP often must record who modified which entry, what kind of data changed, when it happened, and whether the operation succeeded or failed. These logs help investigate incidents, trace account changes, and satisfy audit requirements. However, LDAP entries can hold names, emails, phone numbers, employee IDs, authentication details, and other sensitive data. Writing raw DNs, search filters, entities, or full before-and-after values into logs creates an uncontrolled secondary store of personal data.
 
-Giải pháp là thiết kế business audit event chỉ chứa thông tin cần thiết để giải thích hành động. Nhật ký vận hành kỹ thuật được quản lý riêng, có mức chi tiết và thời hạn lưu phù hợp. Cả hai loại log đều phải tránh ghi bí mật và dữ liệu cá nhân không cần thiết.
+The solution is designing business audit events that contain only the details needed to explain the action. Technical operational logs are managed separately with appropriate detail levels and retention periods. Both log streams must avoid recording secrets and unnecessary personal data.
 
-## Phân biệt business audit và technical log
+## Distinguishing Business Audits from Technical Logs
 
-Hai loại nhật ký phục vụ mục đích khác nhau:
+The two log types serve different purposes:
 
-| Loại nhật ký | Câu hỏi cần trả lời | Ví dụ dữ liệu phù hợp |
+| Log type | Question it answers | Examples of appropriate data |
 |---|---|---|
-| Business audit | Ai thực hiện hành động nghiệp vụ nào trên đối tượng nào, khi nào và kết quả ra sao? | Mã actor đã giả danh, mã đối tượng đã giả danh, loại thao tác, tên thuộc tính thay đổi, kết quả, mã tương quan. |
-| Technical log | Hệ thống xử lý request thế nào và vì sao lỗi? | Tên LDAP server logic, thời gian xử lý, loại exception, LDAP result code đã lọc, request ID. |
-| Metric | Hệ thống đang hoạt động ở mức nào? | Số thao tác theo loại/kết quả, latency, timeout, lỗi bind, số connection đang dùng. |
+| Business audit | Who performed which business action on which target, when, and with what outcome? | Pseudonymous actor ID, pseudonymous target ID, operation type, changed attribute names, outcome, correlation ID. |
+| Technical log | How did the system process the request and why did it fail? | Logical LDAP server name, duration, exception type, sanitized LDAP result code, request ID. |
+| Metrics | At what level is the system operating? | Operation counts by type/outcome, latency, timeouts, bind failures, active connections. |
 
-Business audit không cần chứa toàn bộ dữ liệu của entry. Technical log cũng không nên ghi nội dung request LDAP thô chỉ để giúp debug. Khi cần điều tra sâu, hãy dùng event ID hoặc correlation ID để liên kết các nguồn log có quyền truy cập riêng.
+Business audits do not need full entry contents. Technical logs should also avoid recording raw LDAP request payloads just for debugging convenience. When deep investigation is needed, use an event ID or correlation ID to link separate log sources that have distinct access controls.
 
-## Xác định dữ liệu được phép ghi
+## Defining Allowed Audit Data
 
-Trước khi triển khai audit, phân loại dữ liệu LDAP theo mục đích sử dụng và mức nhạy cảm. Một danh sách allowlist theo nghiệp vụ dễ kiểm soát hơn quy tắc ghi mọi thứ rồi cố gắng che một số trường.
+Before implementing auditing, classify LDAP data by intended use and sensitivity. A business-driven allowlist is easier to govern than logging everything and trying to mask fields afterward.
 
-| Dữ liệu | Cách xử lý trong audit |
+| Data | How to handle in audits |
 |---|---|
-| Loại thao tác như tạo, sửa, xóa, đổi DN, thay đổi thành viên nhóm | Ghi mã thao tác đã chuẩn hóa. |
-| Tên thuộc tính thay đổi như `mail`, `telephoneNumber`, `memberOf` | Chỉ ghi tên thuộc tính nếu tên đó không làm lộ phân loại nhạy cảm; dùng danh mục cho phép. |
-| Actor và đối tượng bị tác động | Dùng mã nội bộ không mang ý nghĩa cá nhân hoặc token giả danh có khóa. |
-| DN đầy đủ | Không ghi trực tiếp nếu RDN có thể chứa username, email hoặc mã định danh cá nhân. |
-| Giá trị cũ và mới | Mặc định không ghi. Chỉ ghi khi có căn cứ nghiệp vụ rõ ràng và giá trị đã được phân loại, giảm thiểu hoặc che phù hợp. |
-| Password, credential, access token, private key, bind secret | Tuyệt đối không ghi. |
-| LDAP filter, query string, toàn bộ `Attributes`, entity hoặc object `toString()` | Không ghi trực tiếp; các nội dung này có thể chứa dữ liệu cá nhân và bí mật. |
-| Nội dung exception | Không đưa nguyên văn vào audit; chỉ ánh xạ sang mã lỗi an toàn. |
+| Operation type such as create, update, delete, rename DN, group membership change | Log standardized operation codes. |
+| Changed attribute names such as `mail`, `telephoneNumber`, `memberOf` | Log attribute names only if the name itself does not reveal sensitive classifications; use an allowed catalog. |
+| Actor and affected target | Use non-identifying internal IDs or keyed pseudonymous tokens. |
+| Full DN | Do not log directly when RDNs may contain usernames, emails, or personal identifiers. |
+| Old and new values | Omit by default. Include only with clear business justification and proper classification, minimization, or masking. |
+| Passwords, credentials, access tokens, private keys, bind secrets | Never log under any circumstances. |
+| LDAP filters, query strings, full `Attributes`, entities, or object `toString()` | Do not log directly; these can contain personal data and secrets. |
+| Exception messages | Never pass verbatim into audits; map to safe error codes only. |
 
-Không nên giả định một thuộc tính ít nhạy cảm chỉ vì tên của nó không giống `password`. Ví dụ, giá trị `memberOf` có thể tiết lộ quan hệ công việc; `mail` và `telephoneNumber` là thông tin liên hệ; `userCertificate` có thể chứa dữ liệu định danh. Quyết định ghi phải dựa trên mục đích và phân loại dữ liệu của hệ thống.
+Never assume an attribute is low-sensitivity merely because its name does not look like `password`. For example, `memberOf` values can disclose work relationships; `mail` and `telephoneNumber` are contact details; `userCertificate` can contain identifying information. Logging decisions must rest on purpose and the system's data classification.
 
-## Thiết kế audit event tối thiểu
+## Designing Minimal Audit Events
 
-Một event thường cần các trường sau:
+An event typically needs the following fields:
 
-- `eventId`: định danh duy nhất để chống ghi trùng và đối soát.
-- `occurredAt`: thời điểm hành động xảy ra, dùng định dạng thời gian có múi giờ như ISO-8601 UTC.
-- `actorRef`: tham chiếu giả danh tới người hoặc dịch vụ khởi tạo thao tác.
-- `targetRef`: tham chiếu giả danh tới entry hoặc đối tượng nghiệp vụ bị tác động.
-- `directory`: tên logic của nguồn LDAP, ví dụ `employee-directory`; không cần ghi URL hoặc bind DN.
-- `operation`: mã thao tác đã chuẩn hóa như `ENTRY_CREATED`, `ATTRIBUTE_CHANGED`, `ENTRY_DELETED` hoặc `DN_RENAMED`.
-- `changedAttributes`: danh sách thuộc tính được phép ghi, không chứa giá trị thuộc tính.
-- `outcome`: trạng thái như `ATTEMPTED`, `SUCCEEDED`, `FAILED` hoặc `UNKNOWN`.
-- `correlationId`: mã tương quan không chứa username, email hoặc thông tin do client tùy ý cung cấp.
-- `failureCode`: mã lỗi đã ánh xạ, chỉ có khi thao tác thất bại.
+- `eventId`: unique identifier for deduplication and reconciliation.
+- `occurredAt`: timestamp of the action in a timezone-explicit format such as ISO-8601 UTC.
+- `actorRef`: pseudonymous reference to the person or service initiating the operation.
+- `targetRef`: pseudonymous reference to the affected entry or business object.
+- `directory`: logical name of the LDAP source, e.g., `employee-directory`; no need to log URLs or bind DNs.
+- `operation`: standardized operation code such as `ENTRY_CREATED`, `ATTRIBUTE_CHANGED`, `ENTRY_DELETED`, or `DN_RENAMED`.
+- `changedAttributes`: list of attributes permitted to be logged, without attribute values.
+- `outcome`: status such as `ATTEMPTED`, `SUCCEEDED`, `FAILED`, or `UNKNOWN`.
+- `correlationId`: correlation identifier containing no username, email, or arbitrary client-supplied data.
+- `failureCode`: mapped error code, populated only when the operation fails.
 
-Ví dụ một event không chứa giá trị email hay DN gốc:
+Example event without email values or raw DNs:
 
 ```json
 {
@@ -65,21 +65,21 @@ Ví dụ một event không chứa giá trị email hay DN gốc:
 }
 ```
 
-Event chỉ cho biết thuộc tính `mail` đã thay đổi. Người đọc audit không thể suy ra địa chỉ email cũ hoặc mới từ bản ghi này. Nếu nghiệp vụ cần biết chính xác nội dung đã thay đổi, hãy đánh giá riêng quyền truy cập, thời hạn lưu, mã hóa và cơ sở xử lý trước khi thêm giá trị vào một kho audit hạn chế.
+The event states only that the `mail` attribute changed. An audit reader cannot deduce the old or new email address from this record. If business needs require knowing the exact changed content, separately evaluate access rights, retention, encryption, and legal basis before writing values into a restricted audit store.
 
-## Giả danh actor và DN
+## Pseudonymizing Actors and DNs
 
-Nếu log cần liên kết nhiều thay đổi của cùng một actor hoặc entry, dùng một mã nội bộ ngẫu nhiên không mang ý nghĩa cá nhân là lựa chọn tốt. Khi không có mã như vậy, có thể tạo token HMAC bằng khóa bí mật chuyên dụng. Không dùng SHA-256 thuần trên email, username hoặc DN: không gian giá trị dễ đoán có thể bị dò ngược bằng từ điển.
+If logs must link multiple changes by the same actor or entry, using a random internal ID with no personal meaning is a strong choice. When no such ID exists, generate an HMAC token using a dedicated secret key. Never use plain SHA-256 on emails, usernames, or DNs: predictable value spaces can be reversed via dictionary attacks.
 
-HMAC cần khóa riêng cho mục đích audit, được quản lý trong secret manager hoặc KMS, có mã phiên bản khóa để hỗ trợ luân chuyển. Không ghi khóa vào log hoặc cấu hình commit cùng mã nguồn. Nếu token được tạo từ DN, cần chuẩn hóa DN theo quy tắc matching của schema LDAP trước khi ký; chỉ chuyển chuỗi thành chữ thường không phải cách chuẩn hóa DN an toàn cho mọi directory. Khi có thể, hãy dùng opaque target ID của miền nghiệp vụ thay cho DN.
+HMAC requires a key dedicated to auditing, managed in a secret manager or KMS with a key version identifier to support rotation. Never write keys to logs or commit them in config alongside source code. If tokens are derived from DNs, canonicalize the DN according to the LDAP schema's matching rules before signing; merely lowercasing a string is not safe DN canonicalization across all directories. Whenever possible, use an opaque domain target ID instead of a DN.
 
-Token giả danh vẫn có thể được xem là dữ liệu cá nhân nếu hệ thống có khả năng liên kết nó với một người. Vì vậy, cần giới hạn quyền đọc, thời hạn lưu, mã hóa khi truyền và khi lưu, và ghi nhận việc truy cập audit. Không cung cấp endpoint tra token ngược cho người dùng thông thường.
+Pseudonymous tokens may still count as personal data if the system can link them back to a person. Therefore, restrict read access, enforce retention limits, encrypt in transit and at rest, and audit access to audit logs. Never expose a reverse-lookup endpoint for tokens to ordinary users.
 
-## Ghi audit ở ranh giới nghiệp vụ
+## Recording Audits at Business Boundaries
 
-Đặt audit tại service thực hiện hành động nghiệp vụ. Đây là nơi biết actor, mục đích, target và ý nghĩa thay đổi. Không nên chỉ bật log chi tiết ở tầng LDAP client hoặc repository, vì tầng đó thường chỉ biết thao tác kỹ thuật và có thể nhìn thấy dữ liệu thô.
+Place auditing in the service executing the business action. That layer knows the actor, intent, target, and business meaning of the change. Avoid turning on verbose logging solely at the LDAP client or repository layer, which usually sees only technical operations and raw data.
 
-Ví dụ sau minh họa một service đổi email nhân viên. Event chỉ ghi tham chiếu actor/target và tên thuộc tính. `ActorReferenceProvider`, `TargetReferenceEncoder` và `AuditRecorder` là các thành phần ứng dụng cần triển khai theo chính sách của hệ thống:
+The example below illustrates a service updating an employee's email. Events record only actor/target references and attribute names. `ActorReferenceProvider`, `TargetReferenceEncoder`, and `AuditRecorder` are application components to implement per system policy:
 
 ```java
 import java.time.Instant;
@@ -176,8 +176,8 @@ public class EmployeeDirectoryService {
             throw operationFailure;
         }
 
-        // Nếu ghi event SUCCEEDED thất bại, thao tác LDAP có thể đã thành công.
-        // Cần báo lỗi audit riêng và đưa eventId vào hàng đợi đối soát.
+        // If recording SUCCEEDED fails, the LDAP operation may already have succeeded.
+        // Raise a separate audit error and enqueue eventId for reconciliation.
         try {
             audit.append(event(eventId, actorRef, targetRef, correlationId,
                     AuditOutcome.SUCCEEDED, null));
@@ -214,31 +214,31 @@ final class AuditOutcomePendingException extends RuntimeException {
 }
 ```
 
-Đây là ví dụ cấu trúc; `Employee`, `EmployeeRepository` và các provider là thành phần của ứng dụng. `TargetReferenceEncoder` cần tạo token an toàn, không trả lại DN nguyên bản. `SafeFailureCodeMapper` chỉ ánh xạ exception sang danh mục mã lỗi đã duyệt, không trả về `exception.getMessage()`.
+This is a structural example; `Employee`, `EmployeeRepository`, and the providers are application components. `TargetReferenceEncoder` must produce a safe token without returning the raw DN. `SafeFailureCodeMapper` maps exceptions only to an approved error-code catalog, never returning `exception.getMessage()`.
 
-Ví dụ dùng `record` của Java 16 trở lên; dự án dùng Java phiên bản thấp hơn có thể thay event record bằng POJO bất biến. Các import và kiểu `Employee` cần được thay bằng model thực tế của ứng dụng.
+The example uses Java 16+ `record` types; projects on earlier Java versions can replace event records with immutable POJOs. Replace the imports and `Employee` type with your application's actual model.
 
-Ví dụ ghi `ATTEMPTED` trước khi thay đổi và `SUCCEEDED` sau khi repository hoàn tất. Nếu thao tác LDAP thất bại, service ghi `FAILED`. Nếu lần ghi `SUCCEEDED` vào audit store thất bại sau khi LDAP đã thay đổi, trạng thái thực tế là chưa đối soát; không được ghi nhận nhầm là LDAP thất bại. Hệ thống nên cảnh báo và dùng `eventId` để tìm event đang thiếu kết quả cuối cùng.
+The example records `ATTEMPTED` before the change and `SUCCEEDED` after the repository finishes. If the LDAP operation fails, the service records `FAILED`. If writing `SUCCEEDED` to the audit store fails after LDAP already changed, the true state is pending reconciliation; never misreport it as an LDAP failure. The system should alert and use `eventId` to locate events missing a final outcome.
 
-## Không ghi dữ liệu thô qua logging framework
+## Do Not Log Raw Data via Logging Frameworks
 
-Các lệnh log dưới đây dễ làm lộ dữ liệu và cần tránh:
+The following log statements easily expose data and must be avoided:
 
 ```java
-// Không an toàn: DN có thể chứa uid hoặc email.
+// Unsafe: DN may contain uid or email.
 log.info("Updating LDAP entry {}", employeeDn);
 
-// Không an toàn: entity có thể in tất cả thuộc tính.
+// Unsafe: entity may print all attributes.
 log.debug("Employee before update: {}", employee);
 
-// Không an toàn: filter có thể chứa giá trị tìm kiếm do người dùng nhập.
+// Unsafe: filter may contain user-supplied search values.
 log.debug("LDAP filter: {}", filter.encode());
 
-// Không an toàn: exception message có thể chứa DN, URL hoặc filter.
+// Unsafe: exception message may contain DN, URL, or filter.
 log.error("LDAP update failed: {}", exception.getMessage());
 ```
 
-Thay bằng log có cấu trúc, chỉ đưa vào các trường đã duyệt:
+Replace them with structured logging containing only approved fields:
 
 ```java
 log.info("LDAP operation completed: directory={}, operation={}, "
@@ -250,62 +250,62 @@ log.info("LDAP operation completed: directory={}, operation={}, "
         correlationId);
 ```
 
-Nếu cần ghi lỗi kỹ thuật, log loại exception hoặc LDAP result code đã ánh xạ. Không tự động ghi stack trace vào kênh có phạm vi người đọc rộng nếu message của exception có thể chứa dữ liệu nhạy cảm. Kênh điều tra lỗi chi tiết phải có quyền truy cập hạn chế và chính sách lọc dữ liệu riêng.
+When technical errors must be recorded, log the exception class or mapped LDAP result code. Do not automatically write stack traces to broadly readable channels if exception messages can contain sensitive data. Detailed error-investigation channels must have restricted access and dedicated data-filtering policies.
 
-Với dữ liệu đi qua MDC, chỉ đưa correlation ID đã được tạo hoặc kiểm tra định dạng, giới hạn độ dài và loại bỏ ký tự xuống dòng. Không đưa email, username, DN hoặc dữ liệu request tùy ý vào MDC vì chúng có thể xuất hiện trong mọi log thuộc request đó.
+For data placed in MDC, include only generated or format-validated correlation IDs with length caps and newline characters stripped. Never put emails, usernames, DNs, or arbitrary request data into MDC, as they appear on every log line emitted during that request.
 
-Kiểm soát phải áp dụng trên toàn đường đi của log: application logger, APM agent, distributed tracing, reverse proxy, message broker, dead-letter queue, SIEM và bản sao lưu. Redaction chỉ ở một appender không bảo vệ được dữ liệu nếu trace hoặc agent khác vẫn thu thập request/exception thô. Tắt hoặc cấu hình lại capture body, query và header nhạy cảm ở những thành phần đó.
+Controls must span the entire logging pipeline: application loggers, APM agents, distributed tracing, reverse proxies, message brokers, dead-letter queues, SIEMs, and backups. Redacting in a single appender does not protect data if traces or other agents still capture raw requests/exceptions. Disable or reconfigure capture of sensitive bodies, queries, and headers across all those components.
 
-## Đảm bảo audit đáng tin cậy
+## Ensuring Reliable Audits
 
-Một event đúng định dạng vẫn không có giá trị nếu có thể bị mất, sửa hoặc xóa mà không phát hiện. Hãy áp dụng các biện pháp sau:
+A properly formatted event is still worthless if it can be lost, altered, or deleted undetected. Apply these measures:
 
-- Ghi event vào kho audit có quyền append-only hoặc kiểm soát sửa/xóa ở cấp lưu trữ.
-- Giới hạn quyền đọc audit theo vai trò; quản trị directory không mặc nhiên cần quyền đọc mọi audit event.
-- Mã hóa khi truyền và khi lưu; quản lý khóa tách khỏi dữ liệu audit.
-- Gắn `eventId`, `correlationId`, thời điểm và trạng thái để hỗ trợ chống ghi trùng, tìm kiếm và đối soát.
-- Đồng bộ thời gian máy chủ và lưu timestamp ở định dạng rõ múi giờ.
-- Quy định retention và quy trình xóa theo chính sách; không lưu vô thời hạn chỉ vì log có ích cho điều tra.
-- Theo dõi số event thất bại khi ghi, event đang ở trạng thái chưa kết thúc và độ trễ chuyển event tới kho lưu trữ.
-- Kiểm tra quyền truy cập và thử khôi phục audit store trong quy trình vận hành.
+- Write events to an audit store with append-only permissions or storage-level edit/delete controls.
+- Restrict audit read access by role; directory administrators do not automatically need permission to read every audit event.
+- Encrypt in transit and at rest, managing keys separately from audit data.
+- Include `eventId`, `correlationId`, timestamp, and outcome to support deduplication, search, and reconciliation.
+- Synchronize server clocks and store timestamps in timezone-explicit formats.
+- Define retention and deletion workflows per policy; never retain logs indefinitely merely because they are handy for investigations.
+- Monitor failed audit writes, pending/unfinished events, and delivery latency to the audit store.
+- Test access controls and audit store recovery during operational drills.
 
-Không nên chỉ dựa vào log ứng dụng dạng file có quyền ghi chung cho mọi process. Với yêu cầu kiểm toán cao, cân nhắc kho audit riêng, quyền ghi một chiều, lưu trữ chống sửa đổi hoặc cơ chế phát hiện thay đổi như chữ ký/hash chain được quản lý khóa đúng cách. Hash chain không thay thế kiểm soát truy cập và bản sao lưu.
+Do not rely solely on plain application log files writable by general processes. For strict audit requirements, consider a dedicated audit store, write-once permissions, tamper-evident storage, or tamper-detection mechanisms like properly key-managed signatures/hash chains. Hash chains do not replace access control and backups.
 
-## Ranh giới nhất quán giữa LDAP và audit store
+## Consistency Boundary Between LDAP and the Audit Store
 
-LDAP directory và audit database thường là hai hệ thống độc lập. Một lần `repository.save()` thành công không có nghĩa thao tác ghi audit kế tiếp cũng thành công. Ngược lại, event `ATTEMPTED` có thể tồn tại dù thao tác LDAP chưa xảy ra. Không nên giả định `@Transactional` thông thường tạo giao dịch nguyên tử giữa LDAP và một cơ sở dữ liệu audit.
+The LDAP directory and audit database are usually two independent systems. A successful `repository.save()` does not guarantee the subsequent audit write will succeed. Conversely, an `ATTEMPTED` event may exist even if the LDAP operation never ran. Never assume ordinary `@Transactional` creates an atomic transaction across LDAP and an audit database.
 
-Với hệ thống cần độ tin cậy cao, có thể dùng quy trình hai giai đoạn:
+For high-reliability systems, use a two-phase pattern:
 
-1. Tạo event `ATTEMPTED` bền vững với `eventId` duy nhất trước khi gọi LDAP. Nếu không thể ghi ý định, dừng thao tác thay đổi.
-2. Thực hiện thay đổi LDAP và giữ lại thông tin kết quả ở dạng mã an toàn.
-3. Ghi event kết thúc `SUCCEEDED` hoặc `FAILED` với cùng `eventId`.
-4. Nếu không ghi được kết quả cuối, đánh dấu event cần đối soát và cảnh báo. Worker đối soát kiểm tra trạng thái LDAP bằng truy vấn được kiểm soát, sau đó bổ sung kết quả hoặc chuyển sang xử lý thủ công.
+1. Persist a durable `ATTEMPTED` event with a unique `eventId` before calling LDAP. If the intent cannot be recorded, abort the change.
+2. Execute the LDAP modification and retain outcome details in safe code form.
+3. Write the final `SUCCEEDED` or `FAILED` event with the same `eventId`.
+4. If writing the final outcome fails, flag the event for reconciliation and alert. A reconciliation worker checks LDAP state via controlled queries, then appends the final outcome or escalates for manual handling.
 
-Nếu audit event được lưu trong database cùng giao dịch với một outbox, outbox giúp chuyển event bền vững tới hệ thống log. Tuy nhiên, khi LDAP là hệ thống bên ngoài giao dịch database, outbox không tự làm thay đổi LDAP và audit trở thành một giao dịch nguyên tử. Cần thiết kế trạng thái pending, retry idempotent và đối soát khi process dừng giữa hai bước.
+If audit events are saved in a database transaction alongside an outbox, the outbox reliably delivers events to the logging pipeline. However, because LDAP sits outside the database transaction, an outbox does not make LDAP updates and audits atomic together. Design pending states, idempotent retries, and reconciliation for crashes between steps.
 
-Nếu chọn ghi audit sau thao tác LDAP để giảm độ trễ, cần chấp nhận một cửa sổ mà thay đổi đã thành công nhưng audit chưa được lưu. Hãy có cơ chế phát hiện khoảng trống đó và không âm thầm bỏ qua lỗi audit. Nếu chọn ghi ý định trước, event chưa có kết quả cuối phải được xem là trạng thái chưa xác định, không phải thành công.
+If you write audits only after LDAP changes to lower latency, you must accept a window where the change succeeded without an audit record. Put mechanisms in place to detect that gap and never silently ignore audit failures. If recording intent first, events lacking a final outcome must be treated as unknown state, not success.
 
-## Kiểm thử bảo vệ dữ liệu trong log
+## Testing Data Protection in Logs
 
-Kiểm thử audit cần xác minh cả thông tin được ghi và thông tin không được ghi. Dùng dữ liệu sentinel dễ nhận diện như email giả `private-sentinel@example.test` hoặc chuỗi `SECRET-SENTINEL` trong fixture. Sau khi thực hiện thay đổi, kiểm tra audit event và technical log để chắc chắn sentinel không xuất hiện.
+Audit tests must verify both what is logged and what is omitted. Use easily recognizable sentinel data such as dummy email `private-sentinel@example.test` or string `SECRET-SENTINEL` in fixtures. After performing a change, inspect audit events and technical logs to confirm the sentinels never appear.
 
-Các trường hợp nên có trong test:
+Test cases should include:
 
-1. Thay đổi một thuộc tính được phép ghi: audit có actorRef, targetRef, operation, tên thuộc tính, eventId và outcome.
-2. Thay đổi thuộc tính nhạy cảm: audit chỉ ghi mã thao tác hoặc phân loại được duyệt, không ghi giá trị.
-3. Thao tác thất bại: ghi failureCode đã ánh xạ; không ghi raw filter, DN hoặc exception message.
-4. Audit store không khả dụng trước khi ghi `ATTEMPTED`: thao tác LDAP bị chặn theo chính sách fail-closed.
-5. Audit store lỗi khi ghi kết quả cuối: hệ thống ghi nhận trạng thái cần đối soát, không báo nhầm rằng LDAP chưa thay đổi.
-6. Log injection: correlation ID chứa ký tự xuống dòng hoặc quá dài bị từ chối hoặc chuẩn hóa.
-7. Phân quyền: người dùng không có quyền không thể đọc event chứa tham chiếu giả danh hoặc dữ liệu audit hạn chế.
-8. Retention: event hết hạn được xử lý theo chính sách đã định và không còn trong truy vấn thông thường.
+1. Changing a log-permitted attribute: audit contains `actorRef`, `targetRef`, `operation`, attribute name, `eventId`, and `outcome`.
+2. Changing a sensitive attribute: audit records only the operation code or approved category, never values.
+3. Failed operation: records mapped `failureCode`; omits raw filters, DNs, and exception messages.
+4. Audit store unavailable before `ATTEMPTED`: LDAP operation is blocked under fail-closed policy.
+5. Audit store fails when writing final outcome: system flags pending reconciliation instead of falsely claiming LDAP did not change.
+6. Log injection: correlation IDs containing newlines or excessive length are rejected or sanitized.
+7. Authorization: unauthorized users cannot read events holding pseudonymous references or restricted audit data.
+8. Retention: expired events are handled per policy and disappear from routine queries.
 
-Một kiểm thử đơn giản có thể kiểm tra serialized event không chứa sentinel:
+A simple test can verify the serialized event contains no sentinels:
 
 ```java
-// Test sketch: objectMapper và auditFixtureForChange dùng cùng encoder
-// với production; AssertJ cung cấp assertThat.
+// Test sketch: objectMapper and auditFixtureForChange use the same encoder
+// as production; AssertJ provides assertThat.
 @Test
 void auditEventDoesNotContainRawEmailOrDn() throws Exception {
     String rawEmail = "private-sentinel@example.test";
@@ -320,31 +320,31 @@ void auditEventDoesNotContainRawEmailOrDn() throws Exception {
 }
 ```
 
-`auditFixtureForChange` trong ví dụ test phải gọi cùng mapper và encoder được dùng ở production. Test không nên tự tạo event giả danh bằng cách thay chuỗi trực tiếp, vì như vậy không xác minh được implementation thực tế.
+In this test example, `auditFixtureForChange` must invoke the same mapper and encoder used in production. Tests should not fabricate pseudonymous events via manual string replacement, as that fails to verify the real implementation.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghi toàn bộ entity hoặc `Attributes` | Log chứa nhiều trường cá nhân và có thể cả credential | Chỉ tạo audit DTO với allowlist trường. |
-| Ghi DN nguyên bản | Lộ username, email hoặc cấu trúc tổ chức | Dùng opaque ID hoặc HMAC có khóa. |
-| Hash email bằng SHA-256 thuần | Giá trị dễ bị dò bằng từ điển | Dùng HMAC với khóa bí mật chuyên dụng hoặc ID ngẫu nhiên. |
-| Ghi exception message và raw filter | Có thể lộ DN, dữ liệu tìm kiếm và thông tin server | Ánh xạ lỗi sang mã an toàn; log server logic và correlation ID. |
-| Chỉ ghi `SUCCEEDED` sau thao tác nhưng bỏ qua lỗi audit | Thay đổi LDAP không có bản ghi kiểm toán | Theo dõi event chưa kết thúc, cảnh báo và đối soát. |
-| Dùng `@Transactional` để giả định LDAP và audit cùng commit | Tạo cảm giác nhất quán không có thật | Thiết kế event attempt/outcome, retry và reconciliation. |
-| Lưu audit vô thời hạn hoặc mở quyền đọc rộng | Tăng rủi ro rò rỉ và lạm dụng dữ liệu | Áp dụng retention, phân quyền, mã hóa và audit truy cập. |
+| Logging full entities or `Attributes` | Logs hold many personal fields and possibly credentials | Build an audit DTO with a field allowlist. |
+| Logging raw DNs | Exposes usernames, emails, or org structure | Use opaque IDs or keyed HMAC. |
+| Hashing emails with plain SHA-256 | Values can be reversed via dictionary attacks | Use HMAC with a dedicated secret key or random IDs. |
+| Logging exception messages and raw filters | Can leak DNs, search values, and server details | Map errors to safe codes; log logical server and correlation ID. |
+| Writing only `SUCCEEDED` afterward and ignoring audit errors | LDAP changes go unaudited | Track unfinished events, alert, and reconcile. |
+| Using `@Transactional` assuming LDAP and audit commit together | Creates an illusion of consistency | Design attempt/outcome events, retries, and reconciliation. |
+| Retaining audits indefinitely or granting wide read access | Increases leak and data-abuse risk | Enforce retention, access control, encryption, and access auditing. |
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Mục đích và trường dữ liệu của từng audit event đã được xác định.
-- [ ] Actor và target dùng mã opaque hoặc token giả danh an toàn.
-- [ ] Không ghi password, token, raw DN, raw filter, entity hoặc toàn bộ attribute.
-- [ ] Giá trị cũ/mới bị loại bỏ mặc định và chỉ được thêm khi có phê duyệt rõ ràng.
-- [ ] Technical log và business audit có schema, quyền truy cập và retention riêng.
-- [ ] Event có ID, timestamp, correlation ID và outcome để đối soát.
-- [ ] Lỗi LDAP được ánh xạ sang failure code, không phát tán exception message.
-- [ ] Kho audit có kiểm soát sửa/xóa, mã hóa, phân quyền và giám sát.
-- [ ] Có quy trình xử lý event thiếu outcome hoặc audit store không khả dụng.
-- [ ] Test xác nhận sentinel PII và secret không xuất hiện trong audit hoặc log.
+- [ ] Purpose and fields of every audit event are defined.
+- [ ] Actors and targets use opaque IDs or safe pseudonymous tokens.
+- [ ] Passwords, tokens, raw DNs, raw filters, entities, and full attributes are never logged.
+- [ ] Old/new values are omitted by default and added only with explicit approval.
+- [ ] Technical logs and business audits have separate schemas, access rights, and retention.
+- [ ] Events include ID, timestamp, correlation ID, and outcome for reconciliation.
+- [ ] LDAP errors map to failure codes without leaking exception messages.
+- [ ] Audit store enforces tamper controls, encryption, access restrictions, and monitoring.
+- [ ] Procedures exist for events missing outcomes or audit-store outages.
+- [ ] Tests confirm PII and secret sentinels never appear in audits or logs.
 
-Nhật ký thay đổi tốt phải giúp người có thẩm quyền hiểu hành động đã diễn ra mà không biến log thành bản sao của LDAP directory. Hãy ghi vừa đủ để trả lời ai, làm gì, trên đối tượng nào, khi nào và kết quả ra sao; mọi giá trị cá nhân khác cần được loại bỏ hoặc bảo vệ theo một quyết định riêng.
+A good change log enables authorized reviewers to understand what happened without turning logs into a replica of the LDAP directory. Record just enough to answer who, what, on which target, when, and with what outcome; strip or separately protect all other personal values by explicit policy decision.

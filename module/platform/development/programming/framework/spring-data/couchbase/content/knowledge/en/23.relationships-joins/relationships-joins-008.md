@@ -1,27 +1,27 @@
-# Chi phí nhiều truy vấn và phát hiện kiểu truy cập N+1 trong Spring Data Couchbase
+# Multi-Query Overhead and Detecting N+1 Access Patterns in Spring Data Couchbase
 
-Một endpoint liệt kê 50 đơn hàng có thể trả kết quả đúng và rất nhanh khi thử với hai bản ghi. Nhưng trên môi trường thật, thời gian phản hồi tăng mạnh theo số đơn: một truy vấn lấy danh sách đơn, rồi mỗi đơn lại yêu cầu thêm một truy vấn lấy khách hàng, một truy vấn lấy vận đơn và đôi khi nhiều truy vấn lấy sự kiện của từng vận đơn. Đó là biểu hiện điển hình của **N+1**, vấn đề thường được nhắc đến ở ORM nhưng cũng xuất hiện trong ứng dụng **Spring Data Couchbase** dùng KV, repository, `CouchbaseTemplate`, SQL++, `@N1qlJoin` hoặc reactive API.
+An endpoint listing 50 orders may return accurate results instantaneously when tested with two records. In production, however, response time grows sharply with order count: one query fetches the order list, then each order triggers another query for the customer, another for shipments, and sometimes multiple queries for each shipment's events. That is the classic **N+1** pattern—often associated with ORMs, yet equally common in **Spring Data Couchbase** applications using KV, repositories, `CouchbaseTemplate`, SQL++, `@N1qlJoin`, or reactive APIs.
 
-N+1 không chỉ là chuyện “nhiều câu SQL++”. Một lần đọc document bằng KV vẫn là thao tác I/O; một `findById` trong vòng lặp vẫn có chi phí mạng và tài nguyên KV Service; một association `LAZY` vẫn có thể phải tìm dữ liệu khi getter bị truy cập. Ngược lại, có những endpoint chủ đích thực hiện nhiều lookup có giới hạn và vẫn nhanh hơn một phép JOIN lớn. Vấn đề cần giải quyết là **số lượt truy cập tăng như thế nào theo số entity gốc**, mỗi lượt mang bao nhiêu chi phí và có đáp ứng hợp đồng API hay không.
+N+1 is not solely about "too many SQL++ statements." A KV document read is still I/O; `findById` inside a loop still incurs network and KV Service cost; a `LAZY` association still has to fetch data when a getter is touched. Conversely, some endpoints intentionally execute a bounded set of lookups and outperform a massive JOIN. What matters is **how access counts scale with root entity count**, how much each call costs, and whether the API contract holds.
 
-Bài thuộc chương **Quan hệ và JOIN** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++, kết hợp tổ chức bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để giữ hiệu năng, nhất quán và khả năng vận hành.
+This lesson belongs to the **Relationships and JOINs** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries, alongside bucket/scope/collection layout, indexes, TTL, CAS, transactions, and reactive API choices to preserve performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa N+1 trong cả **SQL++ query** và **KV lookup**, phân biệt số thao tác logic, số round trip thực và số document được đọc.
-2. Phát hiện N+1 ở service vòng lặp, repository, association `@N1qlJoin` `IMMEDIATE`/`LAZY`, serialization JSON và reactive `flatMap`.
-3. Mô hình hóa chi phí latency, network, Query Service/KV Service, Index Service, CPU/memory và số byte được truyền; giải thích vì sao tăng concurrency không tự xóa N+1.
-4. Thiết lập telemetry theo request: đếm query/lookup, phân loại statement, gắn trace/correlation ID, đo p50/p95/p99 và fan-out.
-5. Sử dụng `EXPLAIN`, Query Profile và chỉ mục để phân biệt **một truy vấn chậm** với **một truy vấn nhanh bị gọi quá nhiều lần**.
-6. Chọn DTO/projection, JOIN theo ID/field, truy vấn `IN` theo tập khóa, KV lookup có giới hạn đồng thời, embedding hoặc read model phi chuẩn hóa theo dữ liệu và workload.
-7. Tránh lỗi khi tối ưu: phân trang sai cấp, nhân hàng 1:N, mất dữ liệu vì inner join, trùng tham chiếu, lộ tenant, sai độ mới của GSI và cache.
-8. Thiết kế một bài benchmark có thể chứng minh giảm số lượt truy cập mà vẫn giữ kết quả nghiệp vụ.
+1. Define N+1 across both **SQL++ queries** and **KV lookups**, distinguishing logical operations, physical round trips, and documents read.
+2. Spot N+1 in service loops, repositories, `@N1qlJoin` `IMMEDIATE`/`LAZY` associations, JSON serialization, and reactive `flatMap`.
+3. Model latency, network, Query Service/KV Service, Index Service, CPU/memory, and payload-byte costs; explain why raising concurrency does not eliminate N+1.
+4. Set up per-request telemetry: counting queries/lookups, classifying statements, attaching trace/correlation IDs, and measuring p50/p95/p99 and fan-out.
+5. Use `EXPLAIN`, Query Profile, and indexes to distinguish **one slow query** from **one fast query called far too many times**.
+6. Choose DTOs/projections, ID/field JOINs, key-set `IN` queries, concurrency-bounded KV lookups, embedding, or denormalized read models based on data and workload.
+7. Avoid optimization bugs: wrong-level pagination, 1:N row multiplication, inner-join data loss, duplicate references, tenant leaks, stale GSIs, and stale caches.
+8. Design a benchmark proving reduced access counts while preserving business outputs.
 
-## 2. Kịch bản xuyên suốt: Order, Customer, Shipment và Event
+## 2. Running Scenario: Order, Customer, Shipment, and Event
 
-Giả sử bucket `commerce` có các collection:
+Assume the `commerce` bucket contains:
 
 ```text
 commerce
@@ -33,7 +33,7 @@ commerce
     └── shipment_events
 ```
 
-Một Order ở `commerce.sales.orders`:
+An Order in `commerce.sales.orders`:
 
 ```json
 {
@@ -52,7 +52,7 @@ Một Order ở `commerce.sales.orders`:
 }
 ```
 
-Customer ở `commerce.crm.customers`:
+Customer in `commerce.crm.customers`:
 
 ```json
 {
@@ -64,7 +64,7 @@ Customer ở `commerce.crm.customers`:
 }
 ```
 
-Shipment ở `commerce.sales.shipments`:
+Shipment in `commerce.sales.shipments`:
 
 ```json
 {
@@ -77,7 +77,7 @@ Shipment ở `commerce.sales.shipments`:
 }
 ```
 
-Event ở `commerce.sales.shipment_events`:
+Event in `commerce.sales.shipment_events`:
 
 ```json
 {
@@ -89,133 +89,133 @@ Event ở `commerce.sales.shipment_events`:
 }
 ```
 
-Ứng dụng có những API sau:
+The application exposes these APIs:
 
-| API | Cần trả về | Đơn vị phân trang |
+| API | Expected Output | Pagination Unit |
 | --- | --- | --- |
-| `GET /orders` | 20–50 Order gần đây, tên Customer | Order |
-| `GET /orders/{id}` | Một Order, Customer, vài Shipment | Một Order |
-| `GET /orders/{id}/shipments` | Các Shipment của Order | Shipment |
-| `GET /shipments/{id}/events` | 50 Event gần nhất | Event |
+| `GET /orders` | 20–50 recent Orders, Customer name | Order |
+| `GET /orders/{id}` | One Order, Customer, a few Shipments | One Order |
+| `GET /orders/{id}/shipments` | Shipments of an Order | Shipment |
+| `GET /shipments/{id}/events` | 50 newest Events | Event |
 
-`items` **được nhúng trong Order**, nên đọc một Order bằng ID đã có các item; nó không đòi query tới collection riêng. Ngược lại `customerId` và `orderId`/`shipmentId` là **ID tham chiếu sang document độc lập**. Đây là nơi thiết kế vòng lặp đọc liên kết dễ sinh N+1.
+`items` are **embedded inside Order**, so reading one Order by ID already retrieves its items without querying a separate collection. By contrast, `customerId` and `orderId`/`shipmentId` are **reference IDs pointing to independent documents**. That is where loop-based relationship reading easily creates N+1.
 
-## 3. N+1 là gì trong một hệ thống document?
+## 3. What Is N+1 in a Document System?
 
-### 3.1. Định nghĩa thao tác
+### 3.1. Operational Definition
 
-Một pattern N+1 cơ bản:
+A basic N+1 pattern:
 
-1. **Một thao tác** lấy danh sách gồm N entity gốc.
-2. Với **mỗi entity**, ứng dụng thực hiện thêm **một thao tác** lấy entity/quan hệ liên quan.
-3. Tổng số thao tác đọc bên dưới thường xấp xỉ **1 + N**, trước khi tính các tầng sâu hơn.
+1. **One operation** fetches a list of N root entities.
+2. For **each entity**, the application executes **one additional operation** to fetch the related entity/relationship.
+3. Total underlying read operations hover around **1 + N**, before accounting for deeper levels.
 
 ```mermaid
 flowchart TD
-    A["GET /orders — một request"] --> B["Query lấy N Orders"]
-    B --> C1["Order 1 → đọc Customer"]
-    B --> C2["Order 2 → đọc Customer"]
-    B --> C3["Order 3 → đọc Customer"]
+    A["GET /orders — one request"] --> B["Query fetching N Orders"]
+    B --> C1["Order 1 → read Customer"]
+    B --> C2["Order 2 → read Customer"]
+    B --> C3["Order 3 → read Customer"]
     B --> C4["..."]
-    B --> CN["Order N → đọc Customer"]
-    C1 --> D["Ghép DTO và trả kết quả"]
+    B --> CN["Order N → read Customer"]
+    C1 --> D["Assemble DTO and return result"]
     C2 --> D
     C3 --> D
     CN --> D
 ```
 
-Nếu mỗi Order lại đọc Shipment rồi mỗi Shipment đọc Event, số thao tác có thể tăng theo nhiều cấp. Ví dụ N Order, mỗi Order có trung bình M Shipment và mỗi Shipment cần query Event:
+If each Order also reads Shipments and each Shipment reads Events, operation counts multiply across levels. For N Orders, averaging M Shipments each, with each Shipment querying Events:
 
 ```text
-1 truy vấn Orders
-+ N truy vấn tìm Shipments
-+ (N × M) truy vấn tìm Events
+1 Orders query
++ N queries fetching Shipments
++ (N × M) queries fetching Events
 --------------------------------
-Tổng logic ≈ 1 + N + N×M
+Logical total ≈ 1 + N + N×M
 ```
 
-Đây là **mô hình** để nhận diện fan-out, không phải dự đoán chính xác request vật lý. Framework có thể dùng nhiều câu query khác nhau, cache, batch, prepared plan hoặc lặp thao tác KV; phải đo thực tế.
+This is a **model** for spotting fan-out, not a literal prediction of physical network requests. Frameworks may use varied queries, caches, batching, prepared plans, or repeated KV operations; always measure in practice.
 
-### 3.2. N+1 vẫn tồn tại khi thao tác con là KV
+### 3.2. N+1 Still Exists When Child Reads Use KV
 
-`CouchbaseRepository.findById(...)` thường truy cập document theo ID bằng KV. Nếu một service gọi `findById` 50 lần để đọc 50 Customer, có thể không phát sinh 50 câu SQL++, nhưng vẫn có **50 KV lookup logic**.
+`CouchbaseRepository.findById(...)` typically reads a document by ID over KV. If a service calls `findById` 50 times to load 50 Customers, it may emit zero extra SQL++ queries while still performing **50 logical KV lookups**.
 
-Vì thế telemetry chỉ đếm SQL++ mà không đếm KV có thể kết luận sai “không có N+1”.
+Telemetry that counts only SQL++ while ignoring KV can falsely report "no N+1."
 
-### 3.3. N+1 không đồng nghĩa mọi multi-get đều là lỗi
+### 3.3. N+1 Does Not Mean Every Multi-Get Is a Bug
 
-Trong một trang có 20 Order và 20 Customer khác nhau, thực hiện 20 KV GET đồng thời có giới hạn có thể phù hợp với SLA hơn một JOIN query phải scan nhiều document. Điều quan trọng:
+On a page of 20 Orders and 20 distinct Customers, issuing 20 concurrency-bounded KV GETs might meet SLAs better than a JOIN query scanning many documents. Key questions:
 
-- Có **bị buộc đọc dư** khi endpoint không cần Customer không?
-- Số operation tăng tuyến tính theo số Order hay đã được gom/khử trùng lặp?
-- Có thể lấy đúng tập dữ liệu bằng một/few queries với chi phí thấp hơn không?
-- Có chạm giới hạn concurrency, network, pool, timeout hoặc tài nguyên service không?
-- Khi số Order mỗi trang hoặc concurrency tăng, p95/p99 có ổn định không?
+- Are we **forced to read extra data** on endpoints that do not need Customer?
+- Does operation count grow linearly with Orders, or are keys batched/deduplicated?
+- Can the exact dataset be fetched in one or a few queries at lower total cost?
+- Are we hitting concurrency, network, pool, timeout, or service resource limits?
+- As page size or concurrency increases, do p95/p99 latencies stay stable?
 
-Do đó, nhận diện N+1 là **chẩn đoán mẫu truy cập**; sửa hay giữ một phần phụ thuộc workload và số liệu.
+Thus, identifying N+1 is an **access-pattern diagnosis**; whether to refactor or keep bounded lookups depends on workload and measurements.
 
-## 4. Mô hình chi phí: số lượt gọi, độ trễ và fan-out
+## 4. Cost Model: Call Counts, Latency, and Fan-Out
 
-### 4.1. Chi phí tuần tự
+### 4.1. Sequential Cost
 
-Giả sử một endpoint có:
+Suppose an endpoint has:
 
-- `T_root`: thời gian query Order.
-- `N`: số Order cần enrich.
-- `T_lookup`: thời gian trung bình một lookup Customer.
-- `T_map`: thời gian dựng/serialize DTO.
+- `T_root`: Order query duration.
+- `N`: number of Orders to enrich.
+- `T_lookup`: average duration of one Customer lookup.
+- `T_map`: DTO assembly/serialization duration.
 
-Nếu lookup thực hiện **tuần tự**, một ước lượng sơ bộ:
+If lookups run **sequentially**, a rough estimate is:
 
 ```text
 T_request ≈ T_root + N × T_lookup + T_map
 ```
 
-Ví dụ **minh họa**, không phải số liệu đo: `T_root = 12 ms`, `N = 40`, `T_lookup = 4 ms`, `T_map = 8 ms`:
+**Illustrative** example (not measured data): `T_root = 12 ms`, `N = 40`, `T_lookup = 4 ms`, `T_map = 8 ms`:
 
 ```text
 T_request ≈ 12 + 40 × 4 + 8 = 180 ms
 ```
 
-Dù mỗi lookup chỉ mất vài mili-giây, tổng latency đã có thể vượt ngân sách API. Mạng, connection scheduling và các giai đoạn đồng bộ khác làm con số thực không nhất thiết cộng đơn giản.
+Even when each lookup takes just a few milliseconds, total latency can blow the API budget. Networking, connection scheduling, and synchronization mean real numbers do not add linearly.
 
-### 4.2. Khi dùng concurrency có giới hạn
+### 4.2. With Bounded Concurrency
 
-Nếu cho phép tối đa `C` lookup đang hoạt động đồng thời, latency của phần lookup có thể gần:
+Allowing up to `C` concurrent active lookups brings the lookup phase closer to:
 
 ```text
 T_lookup_phase ≈ ceil(N / C) × T_lookup
 ```
 
-đối với công việc đồng đều và không có cạnh tranh tài nguyên. Đây **chỉ là mô hình trực giác**; trong thực tế, các request có p95 khác nhau, Queue/Network Service có thể nghẽn và Query Service có thể tốn công hơn khi concurrency tăng.
+for uniform work without resource contention. This is **only an intuitive model**; in reality, lookups have varying p95 tails, network/KV queues can saturate, and Query Service contention grows with concurrency.
 
-Ngay cả khi latency giảm, **số operation vẫn là N**. Tăng `C` không làm 40 requests biến thành một request; nó chuyển chi phí từ **thời gian chờ tuần tự** sang **tải đồng thời** trên ứng dụng, KV/Query Service và network.
+Even if wall-clock latency drops, **the operation count remains N**. Raising `C` does not turn 40 requests into 1; it shifts cost from **sequential waiting** to **concurrent load** on the application, KV/Query Services, and network.
 
-### 4.3. Chi phí không chỉ là round trip
+### 4.3. Cost Is Not Just Round Trips
 
-| Thành phần | Ví dụ trong N+1 | Hậu quả |
+| Component | Example in N+1 | Consequence |
 | --- | --- | --- |
-| Network | N lần gửi request/nhận response | Overhead, RTT, queue và retransmit |
-| KV Service | N lần GET theo ID | Tăng QPS/CPU và hoạt động trên dữ liệu phân tán |
-| Query Service | N câu SQL++ theo từng `orderId` | Parse/plan/cache, scheduler, execution và result handling |
-| Index Service | N lần index scan theo parent/business key | Entries scanned, CPU/memory/disk, contention |
-| Application | N lần map DTO, callback/reactive subscription | CPU, allocations, GC, context propagation |
-| Serialization | Getter association bị truy cập ngoài dự kiến | Tải dữ liệu muộn, response lớn |
-| Hệ thống phân tán | Một vài lookup tail-latency cao | p95/p99 request bị kéo dài |
+| Network | N request/response round trips | Framing overhead, RTT, queuing, retransmissions |
+| KV Service | N GETs by ID | Higher QPS/CPU across distributed nodes |
+| Query Service | N SQL++ queries per `orderId` | Parse/plan/cache, scheduling, execution, result handling |
+| Index Service | N index scans per parent/business key | Entries scanned, CPU/memory/disk, contention |
+| Application | N DTO mappings, reactive callbacks/subscriptions | CPU, allocations, GC, context propagation |
+| Serialization | Unexpected association getter calls | Late data loads, bloated responses |
+| Distributed system | A few high-tail-latency lookups | Stretches overall request p95/p99 |
 
-Một query có độ trễ nhỏ nhưng bị lặp 100 lần vẫn tốn tài nguyên cụm; ngược lại một JOIN tập hợp có thể giảm round trip nhưng làm phát sinh nhiều hàng, `Fetch` hoặc sort lớn. Cần đo cả hai phía.
+A low-latency query repeated 100 times still consumes cluster capacity; conversely, a combined JOIN lowers round trips yet can generate huge intermediate rows, `Fetch`es, or sorts. Measure both sides.
 
-### 4.4. Độ trễ dài đuôi quan trọng hơn thời gian trung bình
+### 4.4. Tail Latency Matters More Than Averages
 
-Trong một tập 100 lookup, cơ hội gặp ít nhất một lookup chậm cao hơn so với một lookup đơn lẻ, đặc biệt nếu endpoint đợi **tất cả** kết quả trước khi trả response. Vì vậy hãy theo dõi **p95/p99 toàn request**, không chỉ `avg query duration`.
+Across 100 lookups, the chance of hitting at least one slow lookup rises dramatically compared to a single lookup—especially when the endpoint waits for **all** results before responding. Track **end-to-end request p95/p99**, not just `avg query duration`.
 
-Không lấy p95 của một lookup rồi nhân N để kết luận p95 request. Các phân bố, sự phụ thuộc và scheduling khiến công thức đơn giản không chính xác; hãy dùng công thức chỉ để nhận diện rủi ro và **đo trên workload thật**.
+Never multiply one lookup's p95 by N to predict request p95. Skewed distributions, dependencies, and scheduling break naive math; use formulas only to spot risk and **measure on live workloads**.
 
-## 5. N+1 trong synchronous Java service: vòng lặp `findById`
+## 5. N+1 in Synchronous Java Services: The `findById` Loop
 
-### 5.1. Code dễ đọc nhưng sinh nhiều KV GET
+### 5.1. Readable Code That Emits Many KV GETs
 
-Giả sử repository:
+Given repositories:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -249,15 +249,15 @@ public List<OrderRow> listRecentOrders(String tenantId) {
 }
 ```
 
-Đây là **ví dụ service rút gọn**: `findRecentOrders`, `OrderRow` và getter do dự án định nghĩa. Giả sử root trả 50 Order, code có thể tạo **một query tìm Order và 50 KV GET**. Nếu 50 Order cùng thuộc một Customer, code vẫn gọi GET lặp 50 lần trừ khi có dedupe/cache hiệu quả.
+This is an **abbreviated service example**; `findRecentOrders`, `OrderRow`, and getters are project-defined. If the root query returns 50 Orders, this emits **one Order query plus 50 KV GETs**. Even if all 50 Orders belong to the same Customer, it still calls GET 50 times unless effective deduplication/caching exists.
 
-### 5.2. Đọc lại cùng Customer không nhất thiết tự được cache
+### 5.2. Re-Reading the Same Customer Is Not Automatically Cached
 
-Đừng giả định Spring Data Couchbase có một persistence context cấp request tự quản identity map và cache mọi `findById` giống những kỳ vọng từ Hibernate. Có thể có cache riêng ở service hoặc tầng SDK, nhưng phải biết cấu hình/hiệu lực; mặc định an toàn khi review code là **mỗi lời gọi là một thao tác có thể chạm hạ tầng**.
+Do not assume Spring Data Couchbase maintains a Hibernate-style request-scoped persistence context with an identity map caching repeated `findById` calls. Custom service or SDK caches may exist, but you must verify their configuration and scope; the safe default during code review is **every call may hit infrastructure**.
 
-### 5.3. Cách phát hiện nhanh khi code review
+### 5.3. Quick Patterns to Spot During Code Review
 
-Tìm các mẫu:
+Look for:
 
 ```text
 for (Order order : orders)
@@ -273,11 +273,11 @@ flatMap(order ->
     reactiveCustomerRepository.findById(order.customerId))
 ```
 
-Không phải cứ thấy vòng lặp là khẳng định lỗi. Hãy kiểm tra **kích thước N**, method con có I/O hay không, cache/dedupe và mục đích của endpoint. Một vòng lặp xử lý `OrderItem` đã nhúng **không tự tạo N+1** nếu không gọi thêm dịch vụ lưu trữ.
+Seeing a loop does not automatically mean a bug. Check **N size**, whether the inner call performs I/O, caching/deduplication, and the endpoint's goal. Looping over embedded `OrderItem`s **does not create N+1** if no storage call happens inside.
 
-## 6. N+1 qua derived repository query trên collection con
+## 6. N+1 via Derived Repository Queries on a Child Collection
 
-Không phải quan hệ nào cũng có ID con để KV lookup. Với `orders` và `shipments` độc lập:
+Not every relationship stores child IDs for KV lookups. With independent `orders` and `shipments`:
 
 ```java
 public interface ShipmentRepository
@@ -298,13 +298,13 @@ for (SalesOrder order : orders) {
             order.getTenantId(), order.getId()
         );
 
-    // Ghép Shipment vào OrderDetail DTO.
+    // Assemble Shipment into OrderDetail DTO.
 }
 ```
 
-Với 50 Order, đây có thể là **50 câu SQL++** quét index `shipments` cho từng `orderId`, cộng một root query. Dù mỗi câu SQL++ dùng index tốt, tổng số lần lập kế hoạch/thực thi/truyền dữ liệu có thể gây chi phí đáng kể.
+With 50 Orders, this can issue **50 SQL++ queries** scanning `shipments` per `orderId`, plus one root query. Even when every SQL++ query hits a great index, repeated planning/execution/network overhead adds up.
 
-Index ứng viên cho query riêng:
+Candidate index for the child query:
 
 ```sql
 CREATE INDEX ix_shipments_tenant_order
@@ -314,11 +314,11 @@ ON `commerce`.`sales`.`shipments`(
 );
 ```
 
-Một index giúp **mỗi lượt tìm Shipment nhanh hơn**. Nó **không loại bỏ số lượt tìm** do vòng lặp. Khi thấy plan dùng index và latency từng query thấp nhưng endpoint vẫn chậm, cần nghi ngờ N+1 ở tầng ứng dụng.
+An index makes **each Shipment lookup faster**. It **does not eliminate the loop's lookup count**. When plans use indexes and per-query latency is low yet the endpoint stays slow, suspect application-layer N+1.
 
-## 7. `@N1qlJoin`: IMMEDIATE và LAZY đều có thể gây tải lớn
+## 7. `@N1qlJoin`: Both IMMEDIATE and LAZY Can Create Heavy Load
 
-Trong những phiên bản Spring Data Couchbase hỗ trợ ANSI association, `@N1qlJoin` được khai báo trên field với alias `lks`/`rks`:
+In Spring Data Couchbase versions supporting ANSI associations, `@N1qlJoin` is declared on fields using `lks`/`rks`:
 
 ```java
 import java.util.List;
@@ -333,51 +333,51 @@ import org.springframework.data.couchbase.core.query.N1qlJoin;
 private List<Shipment> shipments;
 ```
 
-### 7.1. IMMEDIATE có thể tải những quan hệ không cần
+### 7.1. IMMEDIATE Can Load Unneeded Relationships
 
-`FetchType.IMMEDIATE` là mặc định theo tài liệu Spring Data Couchbase cho `@N1qlJoin`. Khi query tìm 50 Order, framework có thể phải materialize các association ngay theo đường mapping được hỗ trợ, dù API list chỉ cần ID/status.
+`FetchType.IMMEDIATE` is the default per Spring Data Couchbase docs for `@N1qlJoin`. When a query fetches 50 Orders, the framework may materialize associations immediately along supported mapping paths, even if a list API only needs ID/status.
 
-Hậu quả cần kiểm tra:
+Impacts to verify:
 
-- Có phát sinh query/lookup bổ sung trong quá trình tải Order không?
-- Tổng số Shipment được materialize có tương xứng với endpoint không?
-- Có biến một trang Order nhỏ thành một object graph rất lớn không?
-- Có association lồng nhau vô tình được truy cập tiếp không?
+- Are extra queries/lookups fired while loading Orders?
+- Does the number of materialized Shipments fit the endpoint?
+- Does a small Order page balloon into a massive object graph?
+- Do nested associations get triggered accidentally?
 
-**Không kết luận IMMEDIATE luôn tạo chính xác N SQL++ query.** Cách Spring Data tải association phụ thuộc phiên bản, đường truy cập và cách query được sinh. Phải đếm các thao tác **runtime**.
+**Never assert IMMEDIATE always emits exactly N SQL++ queries.** How Spring Data loads associations depends on version, access path, and query generation. Count operations **at runtime**.
 
-### 7.2. LAZY trì hoãn, nhưng không tự batch
+### 7.2. LAZY Defers Loading, Yet Does Not Auto-Batch
 
-`FetchType.LAZY` có thể tải association khi field được truy cập lần đầu. Ví dụ:
+`FetchType.LAZY` loads associations upon first field access. Example:
 
 ```java
 List<SalesOrder> orders = repository.findRecentOrders("TENANT-A");
 
 for (SalesOrder order : orders) {
     int shipmentCount = order.getShipments().size();
-    // Tạo DTO.
+    // Build DTO.
 }
 ```
 
-Nếu có 50 Order, service truy cập 50 association khác nhau. Dù mỗi association chỉ được fetch một lần trên cùng entity instance theo mô hình API, **50 association vẫn có thể tạo nhiều lần truy cập dữ liệu**.
+With 50 Orders, the service touches 50 separate associations. Even if each association fetches once per entity instance per API semantics, **50 associations can still trigger many data reads**.
 
-LAZY giải quyết **“khi nào tải?”**; N+1 yêu cầu trả lời **“tải bao nhiêu lần khi có N parent?”**. Hai câu hỏi liên quan nhưng không đồng nghĩa.
+LAZY answers **"when to load?"**; N+1 asks **"how many loads occur for N parents?"** The two are related, not identical.
 
-### 7.3. `@N1qlJoin` không tạo foreign key, cascade hoặc batch guarantee
+### 7.3. `@N1qlJoin` Creates No Foreign Keys, Cascades, or Batch Guarantees
 
-Annotation `on` khai báo điều kiện ghép theo field, không tự:
+An `on` annotation declares field-matching criteria; it does not automatically:
 
-- Bảo đảm `orderNumber` là duy nhất ở Order hay có đúng một Customer.
-- Tự xóa Shipment khi xóa Order.
-- Cập nhật nhiều document bằng transaction.
-- Gộp 50 association thành một truy vấn cho mọi cách sử dụng.
-- Giới hạn 20 Shipment trên mỗi Order.
+- Enforce unique `orderNumber` on Order or a single Customer.
+- Delete Shipments when an Order is deleted.
+- Update multiple documents transactionally.
+- Coalesce 50 associations into one query across every usage.
+- Cap results to 20 Shipments per Order.
 
-Nếu cần phân trang con hoặc một DTO chỉ có vài field, truy vấn tường minh thường rõ ràng hơn một association list không giới hạn.
+When child pagination or a slim DTO is needed, explicit queries are far clearer than unbounded association lists.
 
-## 8. N+1 “ẩn” ở serialization, mapper và log
+## 8. "Hidden" N+1 in Serialization, Mappers, and Logging
 
-Một endpoint có thể tưởng chỉ trả 20 Order:
+An endpoint that looks like it returns only 20 Orders:
 
 ```java
 @GetMapping("/orders")
@@ -386,19 +386,19 @@ public List<SalesOrder> listOrders() {
 }
 ```
 
-Nếu trả thẳng entity với getter `getCustomer()` hoặc `getShipments()` dạng lazy, bộ serialize JSON có thể **đọc các getter**, từ đó kích hoạt association loading sau khi method controller đã trả về. Vì vậy:
+If returning raw entities with lazy `getCustomer()` or `getShipments()` getters, the JSON serializer can **invoke those getters**, triggering association loads after the controller method returns. Look at where N+1 hides:
 
-| Vị trí | Điều xảy ra | Vì sao dễ bỏ sót |
+| Location | What Happens | Why It Is Missed |
 | --- | --- | --- |
-| Repository | Root query trả Order nhanh | Đo riêng repository method thấy ổn |
-| Mapper | Mapper DTO gọi getter Customer | I/O phát sinh trong bước map |
-| Jackson hoặc serializer khác | Duyệt getter của entity | Query xảy ra ngoài phần code đọc dữ liệu dễ nhìn |
-| `toString()` / debug | In mọi field, kể cả association | Log được thêm vào lại làm thay đổi hiệu năng |
-| UI GraphQL/resolver | Mỗi node tự resolve con | Query tăng theo số node/level |
+| Repository | Root query fetches Orders quickly | Timing repository alone looks fine |
+| Mapper | DTO mapper invokes Customer getter | I/O occurs inside mapping code |
+| Jackson or other serializer | Traverses entity getters | Queries run outside obvious data-access code |
+| `toString()` / debuggers | Prints every field including associations | Adding logs silently degrades performance |
+| GraphQL / UI resolvers | Each node resolves children independently | Queries grow with nodes and depth |
 
-### 8.1. Không dùng entity làm hợp đồng API mặc định
+### 8.1. Never Use Entities as the Default API Contract
 
-DTO list:
+List DTO:
 
 ```java
 public record OrderListRow(
@@ -409,15 +409,15 @@ public record OrderListRow(
 ) {}
 ```
 
-Chỉ trả những field endpoint cần, không đụng tới association. Nếu API list cần tên Customer, hãy **quyết định chủ động** batch/JOIN/read model thay vì để serializer tự truy cập getter.
+Return only fields the endpoint requires, touching zero associations. If a list API needs Customer names, **explicitly choose** batching, JOINs, or a read model rather than letting a serializer walk getters.
 
-### 8.2. Kiểm thử phải bao trùm bước serialize
+### 8.2. Tests Must Cover Serialization
 
-Một benchmark chỉ gọi `repository.find...` rồi dừng stopwatch sẽ bỏ qua phần tải lazy ở DTO/serialization. Hãy đo từ **lúc nhận HTTP request** đến **khi response hoàn thành**, đồng thời gắn trace cho các thao tác data access phát sinh trong toàn khoảng đó.
+A benchmark that calls `repository.find...` and stops the timer misses lazy loading during DTO mapping or serialization. Measure from **HTTP request arrival** to **completed response**, tracing all data-access operations throughout that entire span.
 
-## 9. Reactive `flatMap`: tránh hiểu nhầm “song song là hết N+1”
+## 9. Reactive `flatMap`: Avoid the Myth That "Parallel Means No N+1"
 
-Ví dụ reactive:
+Reactive example:
 
 ```java
 Flux<OrderWithCustomer> rows = ordersFlux.flatMap(
@@ -427,41 +427,41 @@ Flux<OrderWithCustomer> rows = ordersFlux.flatMap(
 );
 ```
 
-Đây là code minh họa với `ordersFlux`, `customerRepository` và DTO do ứng dụng định nghĩa. Tham số `8` giới hạn số inner publishers hoạt động đồng thời; nó **không biến N lời gọi `findById` thành một lần đọc**.
+This illustrates `ordersFlux`, `customerRepository`, and an application DTO. The concurrency limit `8` caps active inner publishers; it **does not turn N `findById` calls into one read**.
 
-### 9.1. Vấn đề chính của reactive N+1
+### 9.1. Core Issues with Reactive N+1
 
-- **Tổng số I/O:** vẫn có thể là N KV GET hoặc N SQL++ queries.
-- **Concurrency:** nếu quá lớn, áp lực trên KV/Query Service và network tăng.
-- **Thứ tự:** `flatMap` có thể trả kết quả không theo thứ tự Order đầu vào.
-- **Lỗi một phần:** một lookup thất bại có thể làm cả flux lỗi hoặc bị xử lý fallback tùy code.
-- **Cancellation:** client hủy request nhưng tài nguyên backend đã bị sử dụng cần được kiểm soát qua API và operator phù hợp.
-- **Backpressure:** giúp quản lý luồng tiêu thụ, nhưng không tự lập chỉ mục tốt hoặc loại trùng lookup.
+- **Total I/O:** can still equal N KV GETs or N SQL++ queries.
+- **Concurrency:** if set too high, pressure spikes on KV/Query Services and network.
+- **Ordering:** `flatMap` may emit results out of input Order sequence.
+- **Partial errors:** one failed lookup can fail the flux or trigger fallbacks depending on code.
+- **Cancellation:** client disconnects require proper operator/API propagation so backend work stops promptly.
+- **Backpressure:** regulates demand, yet does not build indexes or deduplicate lookups.
 
-### 9.2. Khi nào dùng `concatMap` hoặc `flatMapSequential`?
+### 9.2. When to Use `concatMap` or `flatMapSequential`?
 
-`concatMap` giữ thứ tự nhưng có thể tuần tự hóa lookup, làm latency tăng. `flatMapSequential` có thể xử lý inner publishers đồng thời nhưng giữ thứ tự phát kết quả, đổi lại có buffering. Đừng chọn một operator chỉ vì muốn “tăng tốc”; hãy xác định **thứ tự API**, giới hạn concurrency, memory và p95 latency.
+`concatMap` preserves order by serializing lookups, increasing latency. `flatMapSequential` runs inner publishers concurrently while buffering to preserve emission order. Never pick an operator solely to "go faster"; evaluate **API ordering requirements**, concurrency bounds, memory, and p95 latency.
 
-### 9.3. Lazy getter không đồng nghĩa non-blocking
+### 9.3. Lazy Getters Are Not Non-Blocking
 
-Với `@N1qlJoin(fetchType = LAZY)` trên một entity, truy cập getter từ Reactor pipeline không có nghĩa getter trở thành `Mono`/`Flux` non-blocking. Cần kiểm chứng implementation/version; nếu muốn kiểm soát I/O reactive, nên viết repository/SDK reactive query tường minh và không để getter bất ngờ làm I/O.
+With `@N1qlJoin(fetchType = LAZY)` on an entity, calling a getter inside a Reactor pipeline does not turn it into a non-blocking `Mono`/`Flux`. Verify your version's implementation; for true reactive I/O control, use explicit reactive repository/SDK queries and keep getters free of hidden I/O.
 
-## 10. N+1 ở nhiều tầng: Order → Shipment → Event
+## 10. Multi-Level N+1: Order → Shipment → Event
 
-Giả sử một trang có N Order, mỗi Order có trung bình M Shipment:
+Suppose a page holds N Orders, averaging M Shipments each:
 
 ```text
 GET /orders
-  ├─ 1 query: tìm N Order
-  ├─ N query: tìm Shipment theo từng Order
-  └─ N×M query: tìm Event theo từng Shipment
+  ├─ 1 query: fetch N Orders
+  ├─ N queries: fetch Shipments per Order
+  └─ N×M queries: fetch Events per Shipment
 ```
 
-Nếu một event collection có hàng triệu document, các query Event có index tốt vẫn tạo nhiều lần sử dụng Query/Index Service.
+If an events collection contains millions of documents, even well-indexed Event queries generate heavy Query/Index Service traffic.
 
-### 10.1. Phát hiện fan-out lũy kế
+### 10.1. Spotting Cascading Fan-Out
 
-Quan sát trace theo cây:
+Inspect trace trees:
 
 ```text
 http.server GET /orders
@@ -471,116 +471,116 @@ http.server GET /orders
   response.serialize                         × 1
 ```
 
-Trong đó K có thể gần tổng số Shipment đã tải. Đừng kết luận chỉ có một vấn đề N+1 ở Customer nếu request còn lặp query ở tầng Shipment/Event.
+where K approaches total loaded Shipments. Do not stop at fixing Customer N+1 if Shipment/Event loops remain underneath.
 
-### 10.2. Giới hạn độ sâu theo endpoint
+### 10.2. Bound Depth per Endpoint
 
-Trang Order List không cần Event; trang Order Detail có thể cần vài Shipment nhưng không cần toàn timeline. Đưa `GET /shipments/{id}/events` thành endpoint riêng, có phân trang và chỉ mục phù hợp, là một cách **loại bỏ nhu cầu tải tầng sâu**.
+Order List pages do not need Events; Order Detail pages may need a few Shipments without needing the full timeline. Exposing `GET /shipments/{id}/events` as its own paginated, indexed endpoint **eliminates deep-level loading altogether**.
 
-Giảm **phạm vi dữ liệu cần trả** thường mang lại lợi ích lớn hơn việc cố tối ưu một cây JOIN nhiều tầng mà endpoint vốn không cần.
+Trimming **returned data scope** usually yields bigger wins than tuning a multi-level JOIN tree the endpoint never needed.
 
-## 11. Quy trình phát hiện N+1 bằng telemetry
+## 11. Workflow for Detecting N+1 via Telemetry
 
-### 11.1. Đặt giả thuyết có thể kiểm chứng
+### 11.1. Form Testable Hypotheses
 
-Một giả thuyết tốt:
+A good hypothesis:
 
-> Với `GET /orders?size=N`, số thao tác truy cập Customer tăng xấp xỉ tuyến tính theo N, dù số Customer phân biệt ít hơn N.
+> For `GET /orders?size=N`, Customer lookup operations scale roughly linearly with N, even when distinct Customer count is much smaller than N.
 
-Một giả thuyết khác:
+Another hypothesis:
 
-> `getShipments()` từ DTO mapper làm phát sinh SQL++ sau khi repository root query đã hoàn tất.
+> `getShipments()` inside the DTO mapper triggers SQL++ after the root repository query has finished.
 
-Những giả thuyết này có thể được kiểm tra bằng **đếm thao tác theo request** và thay đổi N giữa các lần chạy. Không chỉ nhìn một trace ngẫu nhiên rồi kết luận toàn ứng dụng có lỗi.
+Verify these by **counting per-request operations** while varying N across runs. Do not extrapolate an app-wide bug from one random trace.
 
-### 11.2. Gắn correlation ID cho toàn request
+### 11.2. Attach a Request-Wide Correlation ID
 
-Ở tầng HTTP/service, dùng một request/trace ID nhất quán:
+At the HTTP/service layer, establish a consistent request/trace ID:
 
 ```text
-traceId = 8f...      (ví dụ ngẫu nhiên)
+traceId = 8f...      (random example)
 route   = GET /orders
-tenant  = TENANT-A   (đã xác thực)
+tenant  = TENANT-A   (authenticated)
 pageSize= 50
 ```
 
-Các span/metric của data access cần nằm dưới cùng trace. Với Couchbase SDK, có thể sử dụng tracing/observability tích hợp phù hợp phiên bản; SQL++ query options có cơ chế `clientContextId` để hỗ trợ đối chiếu request query. Không mặc định mọi KV GET sẽ có `clientContextId` giống SQL++: KV và Query Service có cơ chế observability riêng.
+Keep all data-access spans/metrics under that trace. With the Couchbase SDK, enable version-appropriate tracing/observability; SQL++ query options offer `clientContextId` to correlate query requests. Do not assume KV GETs carry `clientContextId` identically to SQL++: KV and Query Services expose distinct observability hooks.
 
-**Bảo vệ dữ liệu:** không log email, token, toàn bộ bind parameters hoặc SQL++ chứa dữ liệu nhạy cảm vào hệ thống telemetry không được phép. Mask/giới hạn tag tenant/customer theo chính sách bảo mật và cardinality của metric.
+**Data protection:** never log emails, tokens, raw bind parameters, or sensitive SQL++ into unauthorized telemetry stores. Mask or bound tenant/customer tags per security rules and metric cardinality limits.
 
-### 11.3. Những con số tối thiểu cần ghi
+### 11.3. Minimum Metrics to Record
 
-| Metric theo request | Mục đích |
+| Per-Request Metric | Purpose |
 | --- | --- |
-| `orders.returned` | Kích thước N của tập gốc |
-| `customer.uniqueIds` | Số ID Customer phân biệt |
-| `kv.get.count` | Số GET theo ID |
-| `sqlpp.query.count` | Số SQL++ query |
-| `query.fingerprint.count` | Một dạng query bị lặp bao nhiêu lần |
-| `shipment.lookup.count` | Số truy vấn con theo Order |
-| `data_access.total_duration` | Chi phí truy cập tích lũy hoặc thời gian đoạn truy cập |
-| `http.duration` | p50/p95/p99 request |
-| `response.bytes` | Khối lượng kết quả |
+| `orders.returned` | Root set size N |
+| `customer.uniqueIds` | Count of distinct Customer IDs |
+| `kv.get.count` | Number of GETs by ID |
+| `sqlpp.query.count` | Number of SQL++ queries |
+| `query.fingerprint.count` | How many times one query shape repeats |
+| `shipment.lookup.count` | Child queries per Order |
+| `data_access.total_duration` | Cumulative span time or access-phase duration |
+| `http.duration` | Request p50/p95/p99 |
+| `response.bytes` | Response payload size |
 
-`data_access.total_duration` có thể là **tổng thời gian các span**, không bằng wall-clock khi I/O chạy song song. Không cộng các span đồng thời rồi gọi đó là thời gian request.
+`data_access.total_duration` can represent **summed span duration**, which exceeds wall-clock time when I/O runs concurrently. Never sum concurrent spans and report the total as request wall time.
 
-### 11.4. Fingerprint thay vì log nguyên văn mọi query
+### 11.4. Fingerprints Instead of Logging Every Raw Query
 
-Những query:
+Queries like:
 
 ```sql
 SELECT ... FROM `commerce`.`sales`.`shipments` AS s
 WHERE s.tenantId = $tenantId AND s.orderId = $orderId;
 ```
 
-khác nhau ở `orderId` nhưng cùng một **query shape/fingerprint**. Nếu trong một HTTP request có một fingerprint xuất hiện 50 lần với 50 `orderId`, rất đáng điều tra N+1.
+vary in `orderId` yet share one **query shape/fingerprint**. Seeing one fingerprint appear 50 times with 50 `orderId`s in a single HTTP request strongly signals N+1.
 
-Hãy parameterize query và gắn nhãn **truy vấn nghiệp vụ** như `shipments_by_order` ở telemetry. Không dùng chuỗi chứa giá trị từng đơn làm tên metric vì làm bùng nổ metric cardinality.
+Parameterize queries and label telemetry with **business operation names** like `shipments_by_order`. Never embed per-order IDs into metric names, which explodes metric cardinality.
 
-## 12. Từ trace đến kết luận: phân biệt lặp nhiều với một query chậm
+## 12. From Traces to Conclusions: Many Repeats vs. One Slow Query
 
-### 12.1. Hai trường hợp khác nhau
+### 12.1. Two Distinct Failure Modes
 
-| Quan sát | Có thể là | Hướng điều tra |
+| Observation | Likely Issue | Investigation Path |
 | --- | --- | --- |
-| 50 query `by_orderId`, mỗi query vài ms | N+1 theo parent | Batch/IN/JOIN hoặc đổi phạm vi tải |
-| Một query 2 giây, scan hàng triệu entries | Index/predicate/plan kém | `EXPLAIN`, spans, Fetch, Query Profile |
-| Một JOIN trả 500.000 hàng | Fan-out/cardinality | Đổi projection, phân trang, query shape |
-| Một KV GET theo ID nhanh, lặp 100 lần cho cùng ID | Thiếu dedupe theo request | Gom ID phân biệt/cache đúng phạm vi |
-| Query count không tăng nhưng response quá lớn | Tải/nest một mảng khổng lồ | Giới hạn dữ liệu, phân trang child |
-| Query count vừa tăng vừa mỗi query chậm | N+1 kết hợp thiếu index | Cần sửa cả access pattern lẫn index |
+| 50 `by_orderId` queries, each a few ms | Per-parent N+1 | Batch/`IN`/JOIN or narrow fetch scope |
+| One 2-second query scanning millions of entries | Poor index/predicate/plan | `EXPLAIN`, spans, Fetch, Query Profile |
+| One JOIN returning 500,000 rows | Fan-out/cardinality | Adjust projection, pagination, query shape |
+| Fast KV GET by ID repeated 100 times for same ID | Missing per-request dedupe | Deduplicate IDs or request-scoped cache |
+| Flat query count yet huge response | Loading/nesting a giant array | Bound data, paginate child collection |
+| Both rising query count and slow individual queries | N+1 plus missing indexes | Fix both access pattern and indexes |
 
-Mục tiêu không phải đưa `sqlpp.query.count` về 1 bằng mọi giá. Một query lớn sai cardinality hoặc trả toàn bộ dữ liệu có thể còn tệ hơn vài query nhỏ được kiểm soát.
+The goal is not forcing `sqlpp.query.count` to 1 at any cost. One huge query with broken cardinality or bloated payloads can be worse than a few bounded queries.
 
-### 12.2. Một chỉ số định hướng
+### 12.2. A Directional Ratio
 
-Có thể tính trong báo cáo thử nghiệm:
+In benchmark reports, you can track:
 
 ```text
 read_operations_per_root =
     (sqlpp.query.count + kv.get.count) / max(1, root_count)
 ```
 
-Đây **không phải metric chuẩn của Couchbase** và không dùng để so sánh Query với KV như cùng chi phí. Nó chỉ cho thấy mức tăng thao tác theo số root. Hãy theo dõi riêng hai loại operation để không đánh mất thông tin.
+This is **not a built-in Couchbase metric** and does not equate Query and KV costs. It simply highlights how operations scale with root count. Keep both operation counters separate so insight is not lost.
 
-Một mẫu N+1 rõ rệt thường có **query count tăng gần tuyến tính theo N**, trong khi một phương án batch tốt có thể giữ số query theo số trang, không theo số Order.
+A clear N+1 shows **operation count growing near-linearly with N**, whereas good batching keeps query count tied to page count rather than Order count.
 
-### 12.3. Đo với nhiều kích thước N
+### 12.3. Measure Across Varying N
 
-Thử cùng endpoint ở các kích thước trang:
+Test the same endpoint across page sizes:
 
-| `N` | Số thao tác theo mẫu N+1 (1 + N) | Số thao tác với một truy vấn tập hợp |
+| `N` | Operations Under N+1 (1 + N) | Operations Under Set-Based Query |
 | --- | --- | --- |
-| 1 | 2 | Có thể 1–2 |
-| 10 | 11 | Có thể 1–2 |
-| 50 | 51 | Có thể 1–2 |
-| 100 | 101 | Có thể 1–2 |
+| 1 | 2 | Typically 1–2 |
+| 10 | 11 | Typically 1–2 |
+| 50 | 51 | Typically 1–2 |
+| 100 | 101 | Typically 1–2 |
 
-Đây là **mô hình số thao tác logic**, không phải kết quả benchmark hoặc bảo đảm rằng batch sẽ luôn chỉ có một request vật lý. Kết luận dựa trên đường tăng trưởng khi đo thực tế.
+This illustrates **logical operation scaling**, not benchmark results or a guarantee that batching always issues one physical request. Draw conclusions from empirical scaling curves.
 
-## 13. `EXPLAIN` và Query Profile: nhìn thấy chi phí của mỗi query
+## 13. `EXPLAIN` and Query Profile: Seeing Per-Query Cost
 
-Giả sử mỗi Order khiến repository tìm Shipment:
+Suppose each Order triggers a Shipment lookup:
 
 ```sql
 SELECT META(s).id AS shipmentId,
@@ -591,7 +591,7 @@ WHERE s.tenantId = "TENANT-A"
   AND s.orderId = "order::TENANT-A::1001";
 ```
 
-Chạy:
+Run:
 
 ```sql
 EXPLAIN
@@ -603,7 +603,7 @@ WHERE s.tenantId = "TENANT-A"
   AND s.orderId = "order::TENANT-A::1001";
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_shipments_tenant_order
@@ -613,23 +613,23 @@ ON `commerce`.`sales`.`shipments`(
 );
 ```
 
-Trong plan và profile:
+In the plan and profile:
 
-- `IndexScan`/`IndexScan3`: optimizer đang chọn index nào?
-- `spans`: hai equality có giúp thu hẹp vùng scan?
-- `Fetch`: có phải đọc JSON đầy đủ để lấy `trackingNumber`/`state`?
-- Số entries scanned, documents fetched, rows returned.
-- `elapsedTime`/`executionTime` và thời gian của từng operator nếu có Query Profile.
+- `IndexScan`/`IndexScan3`: which index does the optimizer choose?
+- `spans`: do both equalities narrow scan ranges?
+- `Fetch`: must full JSON be fetched for `trackingNumber`/`state`?
+- Entries scanned, documents fetched, rows returned.
+- `elapsedTime`/`executionTime` and per-operator timings in Query Profile.
 
-Nếu plan tốt và mỗi query trả hai Shipment, nhưng HTTP trace có 100 query tương tự, nguyên nhân chính có thể nằm ở **cách gọi lặp**. Đừng tiếp tục thêm index vô hạn khi access pattern mới là nút thắt.
+If the plan is tight and each query returns two Shipments, yet an HTTP trace shows 100 identical queries, the root cause is **repetitive invocation**. Stop adding indexes when the access pattern itself is the bottleneck.
 
-### 13.1. Plan của query gốc chưa đủ
+### 13.1. Root Query Plan Is Not Enough
 
-Khi `@N1qlJoin(fetchType=LAZY)` hoặc một mapper kích hoạt query sau đó, `EXPLAIN` của câu `SELECT orders` chỉ phản ánh **phần root**. Muốn chẩn đoán N+1, cần thu thập **cả SQL++/KV của các association** trong cùng trace.
+When `@N1qlJoin(fetchType=LAZY)` or a mapper triggers follow-up queries, `EXPLAIN` on `SELECT orders` covers only the **root step**. Capture **association SQL++/KV operations** within the same trace to diagnose N+1.
 
-### 13.2. Phân biệt index readiness với N+1
+### 13.2. Distinguish Index Readiness from N+1
 
-Chỉ mục `online` chứng minh nó có thể được sử dụng, **không** chứng minh optimizer đã chọn hoặc service không lặp query. Kiểm tra metadata:
+An `online` index proves it is available, **not** that the optimizer picks it or that the service avoids loops. Verify metadata:
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -640,13 +640,13 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "shipments";
 ```
 
-Không cần tạo thêm index nếu query lặp đã có kế hoạch đủ tốt; ưu tiên giảm **số lần gọi**.
+Do not add extra indexes if the repeated query already has a solid plan; focus on cutting **call count**.
 
-## 14. Cách khắc phục A: không tải dữ liệu chưa cần thiết
+## 14. Fix A: Do Not Load Unneeded Data
 
-Đây thường là phương án dễ hiểu và rẻ nhất: **nếu endpoint không cần Customer/Shipment, không lấy chúng**.
+Often the simplest, cheapest fix is: **if the endpoint does not need Customer/Shipments, stop fetching them**.
 
-### 14.1. Projection nhỏ cho danh sách
+### 14.1. Slim List Projections
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -661,7 +661,7 @@ ORDER BY o.createdAt DESC
 LIMIT $limit;
 ```
 
-Một DTO:
+DTO:
 
 ```java
 public record OrderListRow(
@@ -673,28 +673,28 @@ public record OrderListRow(
 ) {}
 ```
 
-Không có getter `getCustomer()` hoặc `getShipments()` để serializer vô tình kích hoạt lazy association. Nếu ứng dụng dùng repository entity, cần kiểm soát mapping/projection thật để chắc chắn code không materialize những field liên kết không cần.
+There is no `getCustomer()` or `getShipments()` getter for a serializer to trigger lazily. If using repository entities, verify mappings/projections actually avoid materializing unneeded link fields.
 
-### 14.2. Tách list và detail
+### 14.2. Separate List and Detail Endpoints
 
 ```text
 GET /orders
-    -> fields nhẹ, không load mọi relationship
+    -> lightweight fields, do not load every relationship
 
 GET /orders/{id}
-    -> một Order + Customer + các Shipment cần thiết
+    -> one Order + Customer + needed Shipments
 
 GET /orders/{id}/shipments?limit=20
-    -> danh sách con có giới hạn, phân trang riêng
+    -> bounded child list, paginated separately
 ```
 
-Một endpoint tổng hợp toàn bộ graph không phải lúc nào cũng tiện lợi: nó buộc list nhỏ và timeline khổng lồ cùng dùng một kiểu tải.
+A single endpoint assembling the entire object graph is rarely optimal: it forces small list views and giant timelines onto the same heavy load path.
 
-## 15. Cách khắc phục B: JOIN khi cần thông tin từ nhiều collection
+## 15. Fix B: JOIN When Data Across Collections Is Required
 
-### 15.1. Khi Order giữ document ID của Customer
+### 15.1. When Order Holds Customer's Document ID
 
-Lấy trang Order kèm tên Customer hiện hành:
+Fetch an Order page with current Customer names:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -710,13 +710,13 @@ ORDER BY o.createdAt DESC
 LIMIT $limit;
 ```
 
-`ON KEYS o.customerId` dùng **document ID** để lookup Customer. Nó không cần secondary index trên `customerCode` ở phía Customer chỉ để tìm document theo ID. Phía Orders vẫn cần một đường scan/index phù hợp theo `tenantId/status/createdAt` khi tìm nhiều đơn.
+`ON KEYS o.customerId` uses the **document ID** to look up Customer. It needs no secondary index on `customerCode` in Customers just to fetch by ID. Orders still needs an index/scan path matching `tenantId/status/createdAt` when scanning many orders.
 
-Sử dụng `LEFT JOIN` để giữ Order không còn Customer; projection/DTO phải xử lý trường `customerName` vắng hoặc `MISSING`. Kiểm tra tenant/authorization của Customer liên quan: document ID không phải bằng chứng rằng người dùng được phép đọc tất cả field của document đó.
+Use `LEFT JOIN` to keep Orders whose Customer is gone; DTOs/projections must handle absent or `MISSING` `customerName`. Verify tenant/authorization on the Customer: holding a document ID does not prove permission to read all its fields.
 
-### 15.2. Khi chỉ có business key
+### 15.2. When Only a Business Key Exists
 
-Nếu Order chỉ lưu `customerCode` và Customer có cùng field:
+If Order stores `customerCode` matching Customer's field:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -729,21 +729,21 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = $tenantId;
 ```
 
-Đây là **ANSI JOIN theo field**, có thể cần index trên `customers(tenantId,customerCode)` cho kế hoạch index join, bên cạnh index của root query. Phải bảo đảm cặp key Customer **duy nhất theo nghiệp vụ**; nếu dữ liệu Customer trùng key, một Order có thể bị nhân thành nhiều hàng.
+This is a **field-based ANSI JOIN**, which may need an index on `customers(tenantId,customerCode)` for index-join plans alongside the root query index. Ensure Customer key pairs are **unique per business rules**; duplicate keys multiply Orders into multiple rows.
 
-### 15.3. JOIN giảm số query nhưng không bảo đảm ít công việc hơn
+### 15.3. JOIN Cuts Query Count Yet Does Not Guarantee Less Work
 
-Một SQL++ JOIN có thể:
+A SQL++ JOIN can:
 
-- Scan nhiều Order hoặc Customer nếu index không phù hợp.
-- Fetch nhiều JSON gốc.
-- Nhân hàng khi quan hệ 1:N hoặc business key bị trùng.
-- Sort/group một tập trung gian lớn.
-- Tăng kích thước response vì lặp lại các field Order.
+- Scan many Orders or Customers without fitting indexes.
+- Fetch many source JSON documents.
+- Multiply rows on 1:N links or duplicate business keys.
+- Sort/group large intermediate sets.
+- Bloat responses by repeating Order fields.
 
-Do đó, **đừng biến N+1 thành một JOIN khổng lồ mà không kiểm tra cardinality, projection và `EXPLAIN`**. Với 50 Order và 10.000 Shipment mỗi Order, một JOIN thẳng có thể trả hàng trăm nghìn hàng và không phù hợp UI.
+Therefore, **never replace N+1 with a huge JOIN without checking cardinality, projections, and `EXPLAIN`**. With 50 Orders and 10,000 Shipments each, a flat JOIN emits hundreds of thousands of rows and breaks UI expectations.
 
-### 15.4. `LIMIT` sau JOIN 1:N là bẫy phân trang
+### 15.4. `LIMIT` After a 1:N JOIN Is a Pagination Trap
 
 ```sql
 SELECT META(o).id AS orderId, s.trackingNumber
@@ -756,13 +756,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-`LIMIT 20` giới hạn **20 hàng sau join**, không phải 20 Order phân biệt. Một Order có 20 Shipment có thể chiếm toàn bộ trang. Nếu hợp đồng API là “20 Order”, hãy **chọn 20 Order trước** rồi lấy Shipment theo tập Order đó hoặc dùng một kế hoạch/query chia hai giai đoạn có kiểm soát.
+`LIMIT 20` caps **20 post-join rows**, not 20 distinct Orders. One Order with 20 Shipments fills the whole page. For a "20 Orders" API contract, **select 20 Orders first** and then fetch Shipments for those Orders, or use a controlled two-stage query/plan.
 
-## 16. Cách khắc phục C: một truy vấn con theo **tập khóa**
+## 16. Fix C: One Child Query Over a **Key Set**
 
-### 16.1. Từ N query sang một query với `IN`
+### 16.1. From N Queries to One `IN` Query
 
-Sau khi lấy trang 20 Order, thu thập `orderId`:
+After fetching a 20-Order page, collect `orderId`s:
 
 ```text
 orderIds =
@@ -771,13 +771,13 @@ orderIds =
    "order::TENANT-A::1003", ...]
 ```
 
-Thay vì gọi 20 lần:
+Instead of running 20 times:
 
 ```sql
 WHERE s.orderId = $oneOrderId
 ```
 
-gọi một query:
+run one query:
 
 ```sql
 SELECT META(s).id AS shipmentId,
@@ -790,9 +790,9 @@ WHERE s.tenantId = $tenantId
   AND s.orderId IN $orderIds;
 ```
 
-`$orderIds` phải là **tham số mảng** được truyền qua SDK/framework, không ghép chuỗi SQL++ từ các ID user nhập.
+`$orderIds` must be passed as an **array parameter** via the SDK/framework—never string-concatenated from user IDs.
 
-Sau đó group kết quả theo `orderId` trong service:
+Then group results by `orderId` in the service:
 
 ```java
 Map<String, List<ShipmentRow>> byOrder = rows.stream()
@@ -801,13 +801,13 @@ Map<String, List<ShipmentRow>> byOrder = rows.stream()
 for (SalesOrder order : orders) {
     List<ShipmentRow> shipments = byOrder
         .getOrDefault(order.getId(), List.of());
-    // Ghép DTO, giữ đúng thứ tự Orders đã chọn.
+    // Assemble DTO, preserving the selected Orders order.
 }
 ```
 
-Đây là code mẫu của service; `ShipmentRow`, `rows`, `orders` là kiểu/biến thuộc ứng dụng. Cần xác nhận mọi Shipment trả về cùng tenant và thuộc tập order ID đã được phép truy cập.
+This is sample service code; `ShipmentRow`, `rows`, and `orders` are application types/variables. Verify every returned Shipment shares the tenant and belongs to authorized order IDs.
 
-### 16.2. Index và `EXPLAIN` cho query tập hợp
+### 16.2. Indexes and `EXPLAIN` for Set Queries
 
 ```sql
 CREATE INDEX ix_shipments_tenant_order
@@ -817,18 +817,18 @@ ON `commerce`.`sales`.`shipments`(
 );
 ```
 
-Lọc equality tenant và membership trong tập `orderId` có thể được optimizer xử lý thành các dải scan hoặc chiến lược khác tùy phiên bản/số giá trị trong mảng. Cần kiểm tra:
+Tenant equality plus membership in `orderId` may plan as multiple index scan spans or another strategy depending on version and array size. Check:
 
-- Truy vấn có dùng index đúng không?
-- Danh sách `orderIds` quá dài có làm payload hoặc planning/execution tốn kém không?
-- Có tập ID trùng phải khử trước khi gửi không?
-- Có Shipment quá nhiều làm response vượt khả năng memory không?
+- Does the query pick the right index?
+- Does an overly long `orderIds` array bloat payload or planning/execution cost?
+- Should duplicate IDs be deduplicated before querying?
+- Could huge Shipment counts overflow memory?
 
-**Không biến một batch vô hạn thành truy vấn có mảng một triệu ID.** Chunk theo kích thước trang và ngưỡng tài nguyên, có giới hạn concurrency; số query khi chunking có thể là vài query, vẫn tốt hơn N query theo từng parent trong nhiều tình huống.
+**Never turn an unbounded batch into a query with a million-element array.** Chunk by page size and resource thresholds with bounded concurrency; chunking into a few queries still beats N per-parent queries in most scenarios.
 
-### 16.3. Không dùng một `LIMIT 20` toàn cục khi cần 20 Shipment cho mỗi Order
+### 16.3. Do Not Apply a Global `LIMIT 20` When You Need 20 Shipments per Order
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT ...
@@ -838,84 +838,84 @@ ORDER BY s.shippedAt DESC
 LIMIT 20;
 ```
 
-chỉ trả **20 Shipment tổng cộng**, không phải 20 Shipment *cho từng Order*. Đây là lỗi rất dễ xảy ra khi “batch hóa” một endpoint vốn có giới hạn per-parent.
+returns **20 Shipments total**, not 20 Shipments *per Order*. This is a very common bug when "batching" an endpoint that had per-parent limits.
 
-Nếu thực sự cần “20 Shipment mới nhất cho **mỗi** Order”, cần kế hoạch khác, chẳng hạn:
+If you genuinely need "the 20 newest Shipments for **each** Order," choose a different design:
 
-- Phân trang từng collection con theo yêu cầu UI, không cố mang tất cả vào list page.
-- Dùng khả năng window/aggregation theo từng group nếu phiên bản SQL++ hỗ trợ và đã kiểm chứng plan.
-- Thực hiện một số query theo từng nhóm/order với giới hạn concurrency và ngân sách query rõ ràng.
-- Dùng read model lưu preview `latestShipments` có giới hạn với chính sách cập nhật.
+- Paginate each child collection on demand per UI interaction instead of stuffing everything onto a list page.
+- Use per-group window/aggregation capabilities if supported and verified in `EXPLAIN` on your SQL++ version.
+- Execute bounded per-group/order queries with explicit concurrency and query budgets.
+- Maintain a read model storing a capped `latestShipments` preview with an update policy.
 
-Tối ưu truy vấn nhưng thay đổi hợp đồng “20 mỗi Order” thành “20 tất cả” là lỗi nghiệp vụ, không phải cải thiện hiệu năng hợp lệ.
+Optimizing query count while silently changing "20 per Order" into "20 total" is a business bug, not a valid optimization.
 
-### 16.4. Mảng `IN` cần xử lý tập rỗng
+### 16.4. Handle Empty Sets in `IN`
 
-Nếu trang không có Order:
+When a page has zero Orders:
 
-- Không chạy query Shipment vô nghĩa.
-- Trả danh sách rỗng/DTO rỗng theo hợp đồng.
-- Không cố dựng `IN ()` bằng nối chuỗi SQL++.
+- Skip running a pointless Shipment query.
+- Return an empty list/DTO per contract.
+- Never build `IN ()` via SQL++ string concatenation.
 
-Nếu tập ID có `null`/trùng/lệch tenant, chuẩn hóa và kiểm soát tại service trước khi query.
+Sanitize and filter `null`s, duplicates, or cross-tenant IDs in the service before querying.
 
-## 17. Cách khắc phục D: dedupe và điều phối KV GET có giới hạn
+## 17. Fix D: Deduplication and Concurrency-Bounded KV GETs
 
-Nếu mỗi Order giữ `customerId` và nhiều Order dùng chung Customer:
+When Orders hold `customerId` and many Orders share Customers:
 
-1. Lấy tập Customer ID **phân biệt** từ những Order trong trang.
-2. Bỏ giá trị trống, kiểm tra ID thuộc phạm vi tenant hợp lệ.
-3. Đọc mỗi Customer **một lần logic** trong request, với concurrency có giới hạn.
-4. Ghép theo ID, xử lý Customer không tồn tại hoặc không được phép đọc.
+1. Extract **distinct** Customer IDs from the page's Orders.
+2. Drop blank values and verify IDs belong to the authorized tenant.
+3. Read each Customer **once logically** per request with bounded concurrency.
+4. Map by ID, handling missing or unauthorized Customers.
 
-Ví dụ:
+Example:
 
 ```text
 50 Orders
-  → 12 Customer IDs phân biệt
-  → 12 KV GET có giới hạn concurrency
-  → 50 DTO OrderWithCustomer
+  → 12 distinct Customer IDs
+  → 12 concurrency-bounded KV GETs
+  → 50 OrderWithCustomer DTOs
 ```
 
-So với 50 lần gọi lặp, đây có thể giảm đáng kể I/O khi ID được dùng lại.
+Compared to 50 repeated calls, this cuts I/O sharply whenever IDs repeat.
 
-### 17.1. `findAllById` không nhất thiết là một round trip vật lý
+### 17.1. `findAllById` Is Not Guaranteed to Be One Physical Round Trip
 
-Một interface repository có thể hỗ trợ `findAllById(ids)`. Nhưng **không** mặc định rằng method này tương đương một yêu cầu mạng duy nhất đến Couchbase. Implementation có thể thực hiện nhiều KV get bên dưới, có thể xử lý concurrent hoặc tuần tự tùy phiên bản/đường gọi.
+A repository interface may expose `findAllById(ids)`. **Never** assume it translates to a single network call to Couchbase. Implementations may dispatch multiple underlying KV gets concurrently or sequentially depending on version and code path.
 
-Hãy đo **số KV operations** và latency. “Một Java method call” khác với “một I/O operation”.
+Measure **KV operation counts** and latency. "One Java method call" is not "one I/O operation."
 
-### 17.2. Bounded concurrency khác cache vô hạn
+### 17.2. Bounded Concurrency vs. Unbounded Caches
 
-Giữ một map cấp request từ `customerId` tới kết quả đã đọc giúp tránh đọc lại cùng ID trong chính request. Cache dùng chung process/distributed cache là một quyết định lớn hơn:
+Keeping a request-scoped map from `customerId` to fetched results avoids re-reading identical IDs within one request. Sharing an application-wide or distributed cache is a much bigger decision:
 
-- TTL/eviction bao nhiêu?
-- Khi Customer đổi tên hoặc bị vô hiệu hóa, cache được invalidation thế nào?
-- Cache key có bao gồm tenant và quyền không?
-- Có cho phép cache negative result (không tìm thấy) không và trong bao lâu?
-- Khi service scale nhiều instance, consistency được bảo đảm ra sao?
+- What are the TTL and eviction policies?
+- When a Customer renames or is disabled, how is the cache invalidated?
+- Do cache keys include tenant and authorization boundaries?
+- Are negative results (not found) cached, and for how long?
+- Across multiple service instances, how is consistency maintained?
 
-Không đưa một cache vô hạn vào RAM để “giải quyết N+1” mà không có chính sách độ mới, phân quyền, eviction và quan sát.
+Never slap an unbounded in-memory cache onto RAM to "solve N+1" without freshness, authorization, eviction, and observability rules.
 
-### 17.3. Đừng lẫn bulk KV với SQL++ batch query
+### 17.3. Do Not Confuse Bulk KV with SQL++ Batch Queries
 
-- **KV theo ID:** phù hợp khi có danh sách **document ID**; có thể cần nhiều GET vật lý dù gọi theo một phương thức tổng hợp.
-- **SQL++ `WHERE field IN $ids`:** phù hợp khi lọc nhiều document theo một field như `orderId`; cần GSI và kế hoạch phù hợp.
-- **SQL++ `JOIN ... ON KEYS`:** phù hợp khi bên trái có document ID của bên phải; có thể gom enrichment ở Query Service.
+- **KV by ID:** fits a list of **document IDs**; may issue multiple physical GETs even under a single helper method.
+- **SQL++ `WHERE field IN $ids`:** fits filtering many documents by a field like `orderId`; requires GSIs and matching plans.
+- **SQL++ `JOIN ... ON KEYS`:** fits when the left side holds right-side document IDs; performs enrichment inside the Query Service.
 
-Không có phương án nào luôn tốt nhất. Hãy so sánh query/GET count, p95 latency, result bytes và ảnh hưởng tải ở từng service.
+No single approach wins everywhere. Compare query/GET counts, p95 latency, result bytes, and load across each service.
 
-## 18. Cách khắc phục E: embedding và denormalized read model
+## 18. Fix E: Embedding and Denormalized Read Models
 
-### 18.1. Khi nhúng dữ liệu nhỏ, cùng vòng đời
+### 18.1. Embedding Small Data Sharing the Same Lifecycle
 
-Order có `items` nhúng, nên một `findById(orderId)` đã có mảng item. Nếu các item luôn được đọc cùng Order, có giới hạn kích thước và thay đổi cùng aggregate, embedding tránh những query tìm item riêng.
+Orders embed `items`, so one `findById(orderId)` already loads the item array. When items are always read with the Order, stay bounded in size, and change with the aggregate, embedding eliminates separate item queries.
 
-Nhưng không nhúng một danh sách `shipmentEvents` tăng mãi hoặc mảng ID hàng triệu phần tử vào một document. Điều đó chỉ đổi N+1 thành **document lớn, contention CAS và chi phí ghi/đọc khác**.
+Never embed an ever-growing `shipmentEvents` list or million-element ID array into one document. That simply trades N+1 for **oversized documents, CAS contention, and heavy read/write overhead**.
 
-### 18.2. Snapshot khác cache tên hiện tại
+### 18.2. Snapshots Differ from Current-Name Caches
 
-Order có thể chứa:
+An Order may contain:
 
 ```json
 {
@@ -926,16 +926,16 @@ Order có thể chứa:
 }
 ```
 
-Hai field có ý nghĩa khác nhau:
+The two fields carry different meanings:
 
-- `customerNameAtPurchase` là **snapshot lịch sử**; không nhất thiết đổi khi Customer đổi tên.
-- `customerDisplayNameCache` là **bản sao hiển thị hiện tại**, cần chính sách cập nhật, retry và đối soát.
+- `customerNameAtPurchase` is a **historical snapshot**; it should not change when Customer renames.
+- `customerDisplayNameCache` is a **current-display copy**, requiring update, retry, and reconciliation policies.
 
-Nếu API Order List chỉ cần tên tại thời điểm mua, dùng snapshot có thể loại bỏ hoàn toàn Customer lookup mà không làm sai nghiệp vụ. Nếu API cần tên Customer hiện hành, phải kiểm soát độ mới của cache.
+If the Order List API only needs the buyer's name at purchase time, reading the snapshot eliminates Customer lookups entirely without violating domain rules. If it needs the current Customer name, enforce cache freshness rules.
 
-### 18.3. Event-driven read model có chi phí riêng
+### 18.3. Event-Driven Read Models Have Their Own Costs
 
-Một read model lưu `OrderSummary` có thể chứa:
+A read model storing `OrderSummary` might contain:
 
 ```json
 {
@@ -949,20 +949,20 @@ Một read model lưu `OrderSummary` có thể chứa:
 }
 ```
 
-Đường đọc nhẹ hơn nhưng hệ thống phải quản lý:
+Reads become lighter, while the system must manage:
 
-1. Nguồn chân lý của mỗi field.
-2. Event/cơ chế đồng bộ khi Customer hoặc Shipment thay đổi.
-3. Idempotency, xử lý event đến trễ/lặp/sai thứ tự.
-4. Backfill, reconciliation và chính sách migration.
-5. Độ trễ cho phép và xử lý khi dữ liệu read model tạm cũ.
-6. TTL/xóa dữ liệu cá nhân trong mọi bản sao.
+1. Source of truth for every field.
+2. Events/sync pipelines when Customer or Shipment changes.
+3. Idempotency and late/duplicate/out-of-order events.
+4. Backfill, reconciliation, and migration policies.
+5. Acceptable lag and handling of temporarily stale read models.
+6. TTL and personal-data deletion across every copy.
 
-Đừng dùng denormalization để che N+1 rồi mặc nhiên tuyên bố dữ liệu nhiều collection đã nhất quán.
+Never use denormalization to mask N+1 and then assume multi-collection data stays consistent automatically.
 
-## 19. SQL++ JOIN, batch và quyền tenant
+## 19. SQL++ JOINs, Batching, and Tenant Authorization
 
-Tối ưu N+1 thường kết hợp nhiều nguồn, nên phải giữ đúng ranh giới quyền:
+Fixing N+1 often spans multiple sources, so enforce permission boundaries strictly:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -973,17 +973,17 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = $tenantId;
 ```
 
-`$tenantId` phải được lấy từ identity/context đã xác thực. Nếu dùng business key chỉ `customerCode` mà thiếu điều kiện tenant, dữ liệu hai tenant có thể bị kết hợp sai.
+`$tenantId` must come from an authenticated identity/context. If joining by business key `customerCode` without tenant checks, two tenants' data can collide.
 
-### 19.1. JOIN không làm business key thành duy nhất
+### 19.1. JOIN Does Not Make Business Keys Unique
 
-Nếu trong một tenant có hai Customer cùng `customerCode`, ANSI JOIN có thể sinh hai hàng cho một Order. Khi thay N+1 bằng JOIN, cần so sánh **tập Order phân biệt**, không chỉ đếm tổng rows. Một kết quả nhanh nhưng nhân bản Order là lỗi nghiệp vụ.
+If a tenant has two Customers sharing `customerCode`, an ANSI JOIN produces two rows for one Order. When replacing N+1 with a JOIN, compare **distinct Order counts**, not just total rows. A fast query that duplicates Orders is a domain bug.
 
-Với `ON KEYS`, document ID cụ thể tránh việc match nhiều document theo business key, nhưng ID vẫn có thể sai tenant/không tồn tại và phải kiểm tra quyền.
+With `ON KEYS`, exact document IDs avoid multi-match business-key collisions, yet IDs can still be cross-tenant or missing and require authorization checks.
 
-### 19.2. `LEFT JOIN` và bộ lọc phía phải
+### 19.2. `LEFT JOIN` and Right-Side Filters
 
-Nếu muốn giữ Order khi Customer không có hoặc bị xóa, dùng left join và thiết kế fallback. Đừng vô tình viết:
+To keep Orders when Customers are absent or deleted, use left join with fallbacks. Never write:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -995,89 +995,89 @@ WHERE o.tenantId = $tenantId
   AND c.accountStatus = "ACTIVE";
 ```
 
-và nghĩ mọi Order vẫn còn: bộ lọc `c.accountStatus` trong `WHERE` có thể loại Order không có Customer. Nếu nghiệp vụ muốn **chỉ ghép Customer ACTIVE nhưng vẫn giữ Order**, đặt điều kiện match thích hợp trong `ON` rồi kiểm tra hành vi với `MISSING`.
+expecting all Orders to survive: `c.accountStatus` in `WHERE` eliminates unmatched Orders. If the domain wants **only ACTIVE Customers matched while keeping all Orders**, place the filter appropriately in `ON` and test `MISSING` behavior.
 
-### 19.3. Không batch dữ liệu vượt quyền
+### 19.3. Never Batch Unauthorized Data
 
-Tập `orderIds` dùng cho `IN` phải được lấy từ những Order mà caller có quyền. Không nhận một mảng ID tùy ý từ client rồi truy cập Shipment hoặc Customer của mọi tenant. Giữ **authorization check ở từng phía** và dùng RBAC trên collection phù hợp.
+`orderIds` passed to `IN` must come strictly from Orders the caller is authorized to read. Never accept an arbitrary ID array from the client and fetch Shipments or Customers across tenants. Maintain **authorization checks on both sides** and apply collection-level RBAC.
 
-## 20. Nhất quán, TTL, CAS và transaction khi thay đổi chiến lược tải
+## 20. Consistency, TTL, CAS, and Transactions When Changing Fetch Strategies
 
-### 20.1. Batch hai bước có thể thấy hai thời điểm khác nhau
+### 20.1. Two-Step Batches Observe Two Points in Time
 
-Ví dụ:
+Example:
 
-1. Lúc 10:00, query trang Order trả 20 ID.
-2. Lúc 10:00:01, một Shipment mới được tạo.
-3. Lúc 10:00:02, query batch Shipment theo tập Order ID.
+1. At 10:00, the Order page query returns 20 IDs.
+2. At 10:00:01, a new Shipment is created.
+3. At 10:00:02, the batch Shipment query runs for those Order IDs.
 
-Kết quả có thể bao gồm Shipment mới dù Order list được lấy trước đó. Điều này không nhất thiết là bug nếu API chấp nhận dữ liệu hiện hành. Nhưng nếu yêu cầu snapshot giao dịch tại một thời điểm, hai query độc lập **không tự bảo đảm** điều đó.
+The output includes the new Shipment even though Orders were read earlier. That is acceptable if the API expects current data, yet two independent queries **do not guarantee** a point-in-time transactional snapshot.
 
-### 20.2. `NOT_BOUNDED` và `REQUEST_PLUS`
+### 20.2. `NOT_BOUNDED` and `REQUEST_PLUS`
 
-Global Secondary Index (GSI) được cập nhật bất đồng bộ từ KV mutations. Với SQL++ truy vấn theo field:
+Global Secondary Indexes (GSIs) update asynchronously from KV mutations. For field-based SQL++ queries:
 
-| Chế độ scan | Hệ quả |
+| Scan Mode | Consequence |
 | --- | --- |
-| `NOT_BOUNDED` | Không chờ index bắt kịp mutation mới; kết quả có thể tạm cũ |
-| `REQUEST_PLUS` | Chờ index bắt kịp mutation liên quan tại thời điểm query; có thể tăng latency |
+| `NOT_BOUNDED` | Does not wait for indexes to catch up; results may be temporarily stale |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations at query time; may add latency |
 
-Sau khi thêm Shipment bằng KV, query `WHERE orderId = $id` có thể chưa thấy ngay Shipment ở mức không chờ index. Không dùng một query list có độ mới không rõ làm nguồn kiểm tra quyền nhạy cảm duy nhất.
+Right after writing a Shipment via KV, `WHERE orderId = $id` may miss it under non-waiting modes. Never rely on a potentially stale list query as the sole source for sensitive authorization checks.
 
-Việc tăng `REQUEST_PLUS` cho **50 query N+1** có thể làm ngân sách latency tệ hơn nếu mỗi query chờ riêng. Trước hết nên thiết kế đường truy cập phù hợp với yêu cầu độ mới; sau đó benchmark consistency cần thiết.
+Enabling `REQUEST_PLUS` across **50 N+1 queries** compounds latency if every query waits separately. First fix the access pattern to match freshness needs; then benchmark the required consistency mode.
 
-### 20.3. CAS không chữa N+1, N+1 không phải vấn đề giao dịch
+### 20.3. CAS Does Not Fix N+1, and N+1 Is Not a Transaction Problem
 
-`@Version`/CAS phục vụ phát hiện ghi đè một document bị sửa đồng thời. Transaction phục vụ nhóm thay đổi đa document có yêu cầu nguyên tử, trong phạm vi Couchbase/SDK hỗ trợ. Chúng **không tự gộp** N lời gọi `findById`/SQL++ thành một truy vấn.
+`@Version`/CAS detects concurrent overwrites on a single document. Transactions handle atomic multi-document writes within Couchbase/SDK capabilities. Neither **automatically merges** N `findById`/SQL++ calls into one query.
 
-Ngược lại, việc batch 50 Shipment thành một query không làm thao tác ghi Order/Shipment trở thành nguyên tử. Không dùng một kỹ thuật tối ưu read path làm lý do bỏ kiểm soát nhất quán ở write path.
+Conversely, batching 50 Shipment reads into one query does not make Order/Shipment writes atomic. Never drop write-path consistency checks because you optimized the read path.
 
-### 20.4. TTL và association mồ côi
+### 20.4. TTL and Orphaned Associations
 
-Customer/Shipment hết hạn hoặc bị xóa không tự làm mọi reference được dọn. Khi dùng inner JOIN, một Order thiếu Customer có thể biến mất khỏi kết quả. Khi dùng cache, một Customer đã xóa có thể vẫn hiện nếu cache chưa được invalidation.
+Expiring or deleting a Customer/Shipment does not automatically clean up references. Under inner JOINs, Orders missing Customers disappear; under caching, deleted Customers linger unless invalidated.
 
-Chọn rõ:
+Explicitly decide:
 
-- Giữ Order và fallback tên đã lưu?
-- Dọn cache khi nhận sự kiện xóa?
-- Không trả thông tin nhạy cảm sau khi quyền bị thu hồi?
-- Xử lý `null`/missing Customer trong DTO?
-- Khi batch theo ID, có cho phép kết quả thiếu một phần không?
+- Keep Orders and fall back to stored snapshot names?
+- Invalidate caches on deletion events?
+- Suppress sensitive fields once access is revoked?
+- Represent `null`/missing Customers cleanly in DTOs?
+- Allow partial results during batch-by-ID reads?
 
-Một refactor N+1 đạt hiệu năng nhưng làm sai retention/quyền là refactor không đạt yêu cầu.
+An N+1 refactor that improves speed while breaking retention or authorization fails review.
 
-## 21. Benchmark theo đường tăng trưởng, không chỉ theo một request
+## 21. Benchmarking Along Growth Curves, Not One Request
 
-### 21.1. Xây dataset đại diện
+### 21.1. Build a Representative Dataset
 
-Ít nhất tạo các trường hợp:
+At minimum, include:
 
-- Tenant nhỏ: 10 Order.
-- Tenant vừa: 1000 Order, mỗi Order 0–3 Shipment.
-- Tenant lớn: số Order đáng kể và một số Order có nhiều Shipment bất thường.
-- Nhiều Order cùng một Customer để đo lợi ích dedupe.
-- Nhiều Customer khác nhau để kiểm tra trường hợp khó nhất cho batch KV.
-- Customer không tồn tại, Shipment đã xóa hoặc dữ liệu khác tenant.
-- Mảng `items` nhúng lớn/nhỏ để tránh quy nhầm chi phí network do kích thước document thành N+1.
+- Small tenant: 10 Orders.
+- Medium tenant: 1,000 Orders, 0–3 Shipments each.
+- Large tenant: substantial Orders plus a few Orders with unusually many Shipments.
+- Multiple Orders sharing one Customer to measure dedupe gains.
+- Many distinct Customers to stress worst-case KV batching.
+- Missing Customers, deleted Shipments, and cross-tenant data.
+- Small and large embedded `items` arrays so payload-size network cost is not misread as N+1.
 
-Không cần tạo hàng triệu document nếu môi trường không đủ nguồn lực; mục tiêu là mô hình hóa **phân bố thực tế** trong phạm vi lab.
+You do not need millions of documents if lab resources are tight; simulate **realistic distributions** within lab capacity.
 
-### 21.2. Thử cùng một endpoint bằng các phương án
+### 21.2. Compare Approaches on the Same Endpoint
 
-| Phương án | Đường đọc | Chỉ số cần so |
+| Approach | Read Path | Metrics to Compare |
 | --- | --- | --- |
-| A — Loop `findById` | Root Orders + từng Customer KV GET | KV count, p95, cache hit/dedupe |
-| B — Loop derived query | Root Orders + SQL++ Shipment từng Order | Query count, IndexScan/Fetch, p95 |
-| C — ANSI/lookup JOIN | Một SQL++ kết hợp thích hợp | Rows sau join, sort, Fetch, p95 |
-| D — Query `IN` tập Order IDs | Root Orders + 1/vài query Shipments | Query count, response size, grouping |
-| E — KV dedupe | Root Orders + Customer IDs phân biệt | Unique IDs, GET count, concurrency |
-| F — DTO/read model | Query OrderSummary nhẹ | Dữ liệu sao chép, độ mới và chi phí ghi |
+| A — `findById` loop | Root Orders + per-Order Customer KV GET | KV count, p95, cache hit/dedupe |
+| B — Derived query loop | Root Orders + per-Order Shipment SQL++ | Query count, IndexScan/Fetch, p95 |
+| C — ANSI/lookup JOIN | One combined SQL++ query | Post-join rows, sort, Fetch, p95 |
+| D — `IN` query on Order IDs | Root Orders + 1/few Shipment queries | Query count, response size, grouping |
+| E — KV dedupe | Root Orders + distinct Customer IDs | Unique IDs, GET count, concurrency |
+| F — DTO / read model | Lightweight `OrderSummary` query | Duplicated data, freshness, write cost |
 
-Giữ cùng điều kiện tenant, page size, sort, dữ liệu và concurrency. **So sánh sự tương đương về kết quả trước khi so latency**.
+Hold tenant, page size, sort order, dataset, and concurrency constant. **Verify result equivalence before comparing latency**.
 
-### 21.3. Tách các thành phần thời gian
+### 21.3. Break Down Timing Components
 
-Đo:
+Measure:
 
 ```text
 T_http_total
@@ -1088,158 +1088,158 @@ T_http_total
   T_network_response
 ```
 
-Các khoảng thời gian có thể chồng lấn trong reactive/concurrent code. Không cộng chúng như những bước hoàn toàn tuần tự nếu trace cho thấy overlap. Bên cạnh p95/p99 toàn request, quan sát QPS đến Query/KV Service và mức sử dụng tài nguyên khi đồng thời nhiều request.
+Spans overlap in concurrent or reactive code; do not add concurrent durations as if sequential when traces show overlap. Alongside request p95/p99, track Query/KV Service QPS and resource utilization under concurrent traffic.
 
-### 21.4. Tiêu chí chấp nhận
+### 21.4. Acceptance Criteria
 
-Một refactor nên chứng minh:
+A refactor should demonstrate:
 
-1. Kết quả business tương đương, gồm Customer thiếu, Shipment 0/1/nhiều.
-2. Số truy cập dữ liệu không tăng tuyến tính ngoài dự kiến khi page size tăng.
-3. p95/p99 và error/timeout đạt SLA dưới tải đại diện.
-4. Không tăng response bytes hoặc chi phí scan/Join quá mức.
-5. Không làm sai pagination, sort, tenant/authorization, TTL và độ mới cần thiết.
-6. Index mới (nếu có) không gây chi phí ghi/Index Service quá lớn.
+1. Business-equivalent outputs, including missing Customers and 0/1/many Shipments.
+2. Data-access counts that do not grow unexpectedly linearly with page size.
+3. p95/p99 and error/timeout rates meeting SLAs under representative load.
+4. No excessive growth in response bytes or scan/Join overhead.
+5. Intact pagination, sorting, tenant/authorization, TTL, and freshness guarantees.
+6. Acceptable write and Index Service cost for any new indexes.
 
-“Số SQL++ từ 51 xuống 1” là tín hiệu tốt, nhưng không đủ nếu JOIN trả 5000 hàng hoặc làm mất Order không có Customer.
+"SQL++ count dropped from 51 to 1" is encouraging, yet inadequate if the JOIN emits 5,000 rows or drops Orders without Customers.
 
-## 22. Tự động phát hiện regression N+1 trong kiểm thử
+## 22. Catching N+1 Regressions Automatically in Tests
 
-### 22.1. Test số lời gọi repository — hữu ích nhưng chưa đủ
+### 22.1. Counting Repository Calls in Unit Tests — Useful but Insufficient
 
-Trong unit test service, có thể dùng mock để đếm:
+In service unit tests, mocks can count:
 
 ```text
-Khi load 50 Orders:
-  customerRepository.findById(...) có bị gọi 50 lần?
-  shipmentRepository.findByTenantIdAndOrderId(...) có bị gọi 50 lần?
+When loading 50 Orders:
+  was customerRepository.findById(...) called 50 times?
+  was shipmentRepository.findByTenantIdAndOrderId(...) called 50 times?
 ```
 
-Mock giúp phát hiện vòng lặp rõ ràng. Nhưng nó không thấy I/O do Spring Data mapping, SDK, lazy getter hoặc serializer phát sinh bên dưới một method. Vì vậy cần thêm integration test/observability.
+Mocks catch obvious loops, yet miss I/O triggered inside Spring Data mapping, SDK internals, lazy getters, or serialization. Pair them with integration tests and observability.
 
-### 22.2. Integration test “N tăng nhưng query không tăng cùng tỷ lệ”
+### 22.2. Integration Test: "N Grows, Queries Do Not Scale Proportionally"
 
-Một test bảo vệ pattern:
+Guard the pattern:
 
 ```text
 N=5:
-  data_access_operation_count = đo thực tế
+  data_access_operation_count = actual measured value
 
 N=50:
-  data_access_operation_count = đo thực tế
+  data_access_operation_count = actual measured value
 
 ASSERT:
-  Số query theo tập không tăng 10 lần
-  nếu thiết kế kỳ vọng một truy vấn batch cho mỗi trang.
+  Batch query count does not grow 10x
+  when the design expects one batch query per page.
 ```
 
-Ngưỡng thực phụ thuộc version, số chunk, cache và hướng truy cập. Không cứng hóa test thành “luôn đúng 2 query” nếu implementation có query metadata hoặc SDK internal operations khác không ảnh hưởng nghĩa vụ nghiệp vụ. Nên gắn **operation label** cho đường dữ liệu cần bảo vệ.
+Exact thresholds depend on version, chunking, caching, and access paths. Avoid brittle assertions like "must equal exactly 2 queries" if the SDK runs metadata operations unrelated to domain scaling. Tag protected paths with **operation labels**.
 
-### 22.3. Bảo vệ serializer và GraphQL resolver
+### 22.3. Protect Serializers and GraphQL Resolvers
 
-Nếu API trả entity lazy, test phải thực sự serialize response hoặc thực thi resolver tương ứng. Nếu chỉ mock controller method và không serialize, test có thể bỏ qua N+1 phát sinh sau đó.
+If an API returns lazy entities, tests must actually serialize responses or execute resolvers. Mocking controllers without serialization misses late-triggered N+1.
 
-Với endpoint truy vấn trường con tùy chọn, đo cả trường hợp **client không yêu cầu relation** và **client yêu cầu relation**. Một resolver dạng DataLoader/batch có thể giảm query khi nhiều node cùng cần Customer, nhưng vẫn phải kiểm soát cache theo request/tenant và tính nhất quán.
+For endpoints with optional nested fields, test both **relation omitted by client** and **relation requested by client**. DataLoader/batch resolvers cut queries when multiple nodes share a Customer, while still requiring per-request/tenant cache isolation and consistency checks.
 
-### 22.4. Kiểm tra bằng budget theo route
+### 22.4. Per-Route Budgets
 
-Có thể đặt mục tiêu vận hành như:
+Define operational targets such as:
 
 ```text
 route: GET /orders
 page_size_max: 50
 expected_data_access:
   root_query: 1 logical query
-  related_query: 0..few, tùy projection
-  KV GET: đo và giới hạn theo unique IDs
+  related_query: 0..few, depending on projection
+  KV GET: measured and bounded by unique IDs
 ```
 
-Đây là **quy ước telemetry nội bộ**, không phải cấu hình mặc định của Couchbase hay Spring Data. Budget phải được phê duyệt theo workload và cập nhật khi API thêm chức năng.
+This is an **internal telemetry convention**, not a default Couchbase or Spring Data setting. Budgets must be approved per workload and updated as endpoints evolve.
 
-## 23. Triển khai refactor N+1 an toàn trong production
+## 23. Safe Production Rollout for N+1 Refactors
 
-### 23.1. Expand → measure → switch → observe → contract
+### 23.1. Expand → Measure → Switch → Observe → Contract
 
 ```text
-Giữ đường đọc cũ + instrument
+Keep existing read path + instrument
           |
           v
-Xác định fingerprint bị lặp và fan-out
+Identify repeated fingerprints and fan-out
           |
           v
-Thêm index cần thiết / query batch / DTO mới
+Add needed indexes / batch queries / new DTO
           |
           v
-So kết quả và performance ở staging
+Compare results and performance in staging
           |
           v
-Canary qua feature flag
+Canary via feature flag
           |
           v
-Theo dõi p95/p99, Query/KV count và Index Service
+Monitor p95/p99, Query/KV counts, and Index Service
           |
           v
-Mở rộng rollout, thu hồi đường đọc/index cũ khi an toàn
+Expand rollout, retire old read path/indexes when safe
 ```
 
-### 23.2. Đừng tự tạo index ở mọi instance
+### 23.2. Never Auto-Create Indexes Across Every Instance
 
-Nếu giải pháp mới cần GSI trên `shipments(tenantId,orderId)`, tạo/build index qua pipeline DDL được phép, đợi `online` và xác minh `EXPLAIN` trước khi bật code. Các instance Spring Boot không nên cùng nhau tự chạy DDL production không có kiểm soát.
+If the new path needs a GSI on `shipments(tenantId,orderId)`, create and build it through authorized DDL pipelines, wait for `online`, and verify `EXPLAIN` before enabling code. Spring Boot instances must never race to run uncontrolled production DDL.
 
-### 23.3. Theo dõi cả tải mới lên Query Service
+### 23.3. Watch New Load Shifted onto the Query Service
 
-Chuyển 50 KV GET sang một SQL++ JOIN có thể giảm round trip, nhưng tăng trách nhiệm của Query Service và Index Service. Kiểm tra capacity, timeout, CPU/memory, số row và tài nguyên khi nhiều request concurrent.
+Replacing 50 KV GETs with one SQL++ JOIN reduces round trips while shifting work onto Query and Index Services. Check capacity, timeouts, CPU/memory, row counts, and concurrency under load.
 
-Nếu query batch làm response lớn, xem lại projection, số child per parent và giới hạn trang. Không che lỗi bằng cách tăng timeout vô hạn.
+If batch queries bloat payloads, revisit projections, per-parent limits, and page sizes. Never mask bottlenecks by extending timeouts indefinitely.
 
-### 23.4. Rollback vẫn phải giữ tính đúng dữ liệu
+### 23.4. Rollbacks Must Still Preserve Correctness
 
-Trong giai đoạn canary, hai đường đọc có thể dùng mức scan consistency khác nhau. Trước khi kết luận “kết quả khác là lỗi”, xác minh dữ liệu có mutation đồng thời hay không, quyền truy cập, thời điểm query, cache và JOIN semantics. Khi rollback, giữ index mới nếu còn phiên bản/query khác phụ thuộc; thu hồi DDL là bước vận hành riêng.
+During canary rollouts, old and new paths may use different scan consistencies. Before blaming "mismatched output as a bug," check concurrent writes, permissions, query timing, caching, and JOIN semantics. During rollback, keep new indexes if other queries or versions rely on them; DDL retirement is a separate step.
 
-## 24. Các lỗi thường gặp và cách chẩn đoán
+## 24. Common Symptoms and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| p95 tăng gần tuyến tính theo page size | Một lookup/SQL++ trên mỗi Order | Đếm thao tác theo trace, thử JOIN/batch |
-| SQL++ count ít nhưng KV GET count cao | N+1 theo document ID | Dedupe ID, batch/concurrency có giới hạn |
-| Repository root query rất nhanh nhưng HTTP chậm | Getter lazy, mapper hoặc serializer gây tải sau đó | Instrument toàn request, dùng DTO |
-| `@N1qlJoin(LAZY)` vẫn có N query | Getter của N entity đều được truy cập | Đổi phạm vi tải/explicit query |
-| Reactive nhanh ở tải thấp nhưng timeout dưới tải cao | Concurrency fan-out quá lớn | Giới hạn concurrency, giảm số lookup |
-| Một câu SQL++ chậm với scan rộng | Thiếu index hoặc plan không phù hợp | `EXPLAIN`, `spans`, Query Profile |
-| Chuyển N+1 sang JOIN làm Order trùng | Quan hệ 1:N hoặc business key không duy nhất | Phân trang theo root, kiểm tra cardinality |
-| Batch `LIMIT 20` chỉ trả child của vài Order | Limit toàn bộ tập thay vì limit per parent | Thiết kế per-parent pagination đúng |
-| Một Customer được KV GET 40 lần | Không khử trùng lặp ID | Dedupe/cache cấp request |
-| Cache giảm query nhưng hiển thị tên sai | Cache invalidation/TTL/version kém | Chính sách cập nhật, đối soát |
-| Query Count không đổi, response bytes tăng mạnh | JOIN/NEST trả dữ liệu thừa | Projection nhỏ, giới hạn child |
-| Vừa ghi Shipment nhưng batch query chưa thấy | GSI async/scan consistency | Chọn consistency theo SLA |
-| Truy vấn chỉ đúng khi Customer còn | Inner JOIN làm mất Order orphan | Left join và fallback |
-| Ghép nhầm tenant sau khi batch hóa | Thiếu tenant trong `ON`/`WHERE` hoặc danh sách ID không kiểm | Thêm validation/authorization |
-| Số query tăng khi bổ sung logging | `toString()` chạm lazy getter | Không log cả graph entity |
-| Mất thứ tự Order sau reactive `flatMap` | Kết quả inner publishers hoàn thành khác thứ tự | Giữ thứ tự/ghép theo ID |
-| Index mới không cải thiện request | N+1 vẫn giữ nguyên số query | Sửa access pattern trước |
-| Unit test không bắt được N+1 | Mock không thấy SDK/mapping/serialization | Integration test + trace |
-| Optimizer không dùng index batch mới | Predicate không khớp, state chưa online, plan khác | `system:indexes` và `EXPLAIN` |
-| Denormalized summary trả dữ liệu cũ | Đồng bộ event bất đồng bộ | Định nghĩa consistency/version/repair |
+| p95 grows near-linearly with page size | One lookup/SQL++ per Order | Count trace ops, try JOIN or batching |
+| Low SQL++ count, high KV GET count | N+1 by document ID | Deduplicate IDs, concurrency-bounded batching |
+| Fast root repository query, slow HTTP response | Lazy getters, mappers, or serializers load afterward | Instrument full request, switch to DTOs |
+| `@N1qlJoin(LAZY)` still emits N queries | Getters accessed across all N entities | Adjust fetch scope or use explicit queries |
+| Reactive fast at low load, times out at high load | Excessive concurrent fan-out | Bound concurrency, cut lookup counts |
+| Single SQL++ query slow with wide scan | Missing index or poor plan | `EXPLAIN`, `spans`, Query Profile |
+| Switching N+1 to JOIN duplicates Orders | 1:N relationship or duplicate business keys | Paginate at root, check cardinality |
+| Batch `LIMIT 20` returns children of only a few Orders | Global limit instead of per-parent limit | Design proper per-parent pagination |
+| Same Customer fetched via KV GET 40 times | Missing ID deduplication | Request-scoped dedupe/cache |
+| Cache lowers queries yet displays stale names | Weak invalidation/TTL/versioning | Add refresh policy and reconciliation |
+| Flat query count, surging response bytes | JOIN/NEST returning excess fields | Slim projections, bound child sets |
+| Newly written Shipment missing in batch query | Async GSI / scan consistency | Align consistency mode with SLA |
+| Query works only when Customer exists | Inner JOIN drops orphan Orders | Use left join and fallbacks |
+| Cross-tenant leak after batching | Missing tenant in `ON`/`WHERE` or unvalidated IDs | Add validation and authorization |
+| Query count jumps after adding logging | `toString()` touches lazy getters | Never log full entity graphs |
+| Order sequence lost after reactive `flatMap` | Inner publishers finish out of order | Preserve order or re-key by ID |
+| New index does not speed up requests | N+1 loop still runs identical query count | Fix access pattern first |
+| Unit tests miss N+1 | Mocks hide SDK/mapping/serialization I/O | Integration tests + request traces |
+| Optimizer ignores new batch index | Mismatched predicates, index offline, other plan | Inspect `system:indexes` and `EXPLAIN` |
+| Denormalized summary serves stale data | Asynchronous event sync | Define consistency, versions, and repair |
 
-## 25. Bài thực hành: nhận diện và giảm N+1 có bằng chứng
+## 25. Hands-On Exercise: Detecting and Reducing N+1 with Evidence
 
-**Môi trường:** một ứng dụng Spring Data Couchbase với collection `commerce.sales.orders`, `commerce.sales.shipments` và `commerce.crm.customers` trên lab. Dữ liệu và DDL chỉ được tạo trong môi trường thử nghiệm có quyền; không xóa/thay đổi dữ liệu production.
+**Environment:** A Spring Data Couchbase app with `commerce.sales.orders`, `commerce.sales.shipments`, and `commerce.crm.customers` in a lab. Create data and DDL strictly in authorized test environments; never alter or delete production data.
 
-### Bước 1 — Tạo dataset
+### Step 1 — Create the Dataset
 
-Tạo:
+Create:
 
-- 50 Order tenant A, chia thành 10 Customer phân biệt.
-- Mỗi Order có 0–3 Shipment; một Order có 100 Shipment để làm dữ liệu biên.
-- Một Order tham chiếu Customer đã xóa.
-- Một Order có `items` nhúng nhưng không có Shipment.
-- Một Customer cùng `customerCode` với tenant B để kiểm tra ranh giới tenant.
+- 50 Tenant A Orders distributed across 10 distinct Customers.
+- 0–3 Shipments per Order, plus one boundary Order with 100 Shipments.
+- One Order referencing a deleted Customer.
+- One Order with embedded `items` and zero Shipments.
+- One Customer sharing a `customerCode` in Tenant B to test tenant isolation.
 
-Giữ các ID và timestamp ổn định giữa các lượt benchmark, tránh kết quả bị thay đổi vì mutation trong lúc đo.
+Keep IDs and timestamps fixed across benchmark runs to avoid mutation noise while measuring.
 
-### Bước 2 — Viết phiên bản N+1 rõ ràng
+### Step 2 — Write an Explicit N+1 Baseline
 
-Service giả định:
+Hypothetical service:
 
 ```java
 List<SalesOrder> orders = orderRepository
@@ -1255,22 +1255,22 @@ for (SalesOrder order : orders) {
 }
 ```
 
-Ghi số SQL++ query, số KV GET, p50/p95/p99 HTTP, response bytes và kết quả trả về. Với 50 Order, tổng thao tác lý thuyết có thể gần một query Orders + 50 GET Customer + 50 query Shipments; kết quả thật phụ thuộc cache/framework.
+Record SQL++ query count, KV GET count, p50/p95/p99 HTTP latency, response bytes, and returned results. With 50 Orders, theoretical totals approach 1 Orders query + 50 Customer GETs + 50 Shipment queries; actual counts depend on framework/caching.
 
-### Bước 3 — Đếm theo fingerprint và thay N
+### Step 3 — Count by Fingerprint and Vary N
 
-Chạy với page size 5, 10, 25 và 50. Lập bảng:
+Run with page sizes 5, 10, 25, and 50. Fill out:
 
-| Page size N | SQL++ query count | KV GET count | Customer unique IDs | p95 HTTP | Ghi chú |
+| Page Size N | SQL++ Query Count | KV GET Count | Distinct Customer IDs | p95 HTTP | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 5 | Chưa đo | Chưa đo | Chưa đo | Chưa đo | |
-| 10 | Chưa đo | Chưa đo | Chưa đo | Chưa đo | |
-| 25 | Chưa đo | Chưa đo | Chưa đo | Chưa đo | |
-| 50 | Chưa đo | Chưa đo | Chưa đo | Chưa đo | |
+| 5 | Not measured | Not measured | Not measured | Not measured | |
+| 10 | Not measured | Not measured | Not measured | Not measured | |
+| 25 | Not measured | Not measured | Not measured | Not measured | |
+| 50 | Not measured | Not measured | Not measured | Not measured | |
 
-Nếu SQL++ `shipments_by_order` tăng gần tương ứng N, ghi nhận đây là dấu hiệu N+1; nếu query khác chiếm chi phí chính, không bỏ qua nó.
+If `shipments_by_order` SQL++ scales linearly with N, note the N+1 signature; if another query dominates cost, do not ignore it.
 
-### Bước 4 — Thay truy vấn Shipment bằng `IN`
+### Step 4 — Replace Shipment Queries with `IN`
 
 ```sql
 SELECT META(s).id AS shipmentId,
@@ -1280,7 +1280,7 @@ WHERE s.tenantId = $tenantId
   AND s.orderId IN $orderIds;
 ```
 
-Tạo index nếu môi trường chưa có:
+Create the index if absent:
 
 ```sql
 CREATE INDEX ix_lab_shipments_tenant_order
@@ -1289,20 +1289,20 @@ ON `commerce`.`sales`.`shipments`(
 );
 ```
 
-Đọc `system:indexes`, đợi `online`, chạy `EXPLAIN` và Query Profile. Group các Shipment về Order tương ứng trong Java. So kết quả với phiên bản vòng lặp, bao gồm Order không có Shipment và Order có 100 Shipment.
+Check `system:indexes`, wait for `online`, and run `EXPLAIN` plus Query Profile. Group Shipments by Order in Java. Compare outputs with the loop version, including Orders with zero Shipments and the 100-Shipment Order.
 
-### Bước 5 — Khử trùng lặp Customer ID hoặc JOIN
+### Step 5 — Deduplicate Customer IDs or JOIN
 
-Thử hai phương án:
+Test two options:
 
-1. Dedupe 50 Customer ID của 50 Order thành 10 ID phân biệt, đọc mỗi ID một lần logic bằng KV GET có giới hạn concurrency.
-2. Dùng SQL++ `LEFT JOIN ... ON KEYS o.customerId` để trả Order cùng `customerName` cho cả trang.
+1. Deduplicate the 50 Customer IDs across 50 Orders down to 10 distinct IDs, reading each logically once via concurrency-bounded KV GETs.
+2. Use SQL++ `LEFT JOIN ... ON KEYS o.customerId` to return Orders with `customerName` for the whole page.
 
-So p95, tổng GET/query, rows/bytes và missing Customer. Nếu dùng ANSI join theo `customerCode`, thêm tenant vào `ON` và xác minh uniqueness.
+Compare p95, total GET/query counts, rows/bytes, and missing-Customer handling. If testing an ANSI join on `customerCode`, include tenant in `ON` and verify uniqueness.
 
-### Bước 6 — Thử association `IMMEDIATE`/`LAZY`
+### Step 6 — Test `IMMEDIATE`/`LAZY` Associations
 
-Nếu Spring Data Couchbase version hỗ trợ `@N1qlJoin`:
+If your Spring Data Couchbase version supports `@N1qlJoin`:
 
 ```java
 @N1qlJoin(
@@ -1313,75 +1313,75 @@ Nếu Spring Data Couchbase version hỗ trợ `@N1qlJoin`:
 private List<Shipment> shipments;
 ```
 
-So số query của:
+Compare query counts when:
 
-- Tải Order nhưng **không** truy cập getter Shipments.
-- Tải Order rồi truy cập getter ở một Order.
-- Tải 50 Order rồi truy cập getter ở mọi Order.
-- Trả thẳng entity qua serializer so với trả DTO list.
+- Loading Orders **without** calling the Shipments getter.
+- Loading Orders and calling the getter on one Order.
+- Loading 50 Orders and calling the getter on all 50.
+- Returning raw entities through the serializer vs. returning a list DTO.
 
-Không giả định số query cụ thể: ghi dữ liệu đo của version framework đang chạy.
+Never guess exact query counts: record measurements from your running framework version.
 
-### Bước 7 — Kiểm tra độ mới và tính đúng
+### Step 7 — Verify Freshness and Correctness
 
-Sau khi benchmark cơ bản:
+After baseline benchmarks:
 
-- Thêm một Shipment và kiểm tra query `NOT_BOUNDED`/`REQUEST_PLUS` khi nghiệp vụ cần thấy dữ liệu mới.
-- Xóa một Customer rồi so inner/left JOIN và fallback.
-- Thử Order tenant A trùng business key với Customer tenant B để kiểm tra isolation.
-- Kiểm tra `LIMIT 20` áp trên Shipment tổng cộng so với yêu cầu giới hạn theo **mỗi** Order.
-- So xem ID Order, số Shipment và tên Customer có tương đương giữa các phương án hay không.
+- Add a Shipment and compare `NOT_BOUNDED` vs. `REQUEST_PLUS` when fresh writes must appear.
+- Delete a Customer and compare inner vs. left JOIN and fallback handling.
+- Test a Tenant A Order sharing a business key with a Tenant B Customer to verify isolation.
+- Check global `LIMIT 20` vs. limiting **per** Order.
+- Verify Order IDs, Shipment counts, and Customer names match across approaches.
 
-### Bước 8 — Lập báo cáo kết quả cuối
+### Step 8 — Compile Final Results Report
 
-| Phương án | SQL++ query count | KV GET count | Rows trả về | p95 HTTP | Correctness |
+| Approach | SQL++ Query Count | KV GET Count | Returned Rows | p95 HTTP | Correctness |
 | --- | --- | --- | --- | --- | --- |
-| Loop N+1 | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| Query `IN` cho Shipment | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| KV Customer dedupe | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| Lookup JOIN Customer | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| DTO list, không association | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| LAZY, getter ở tất cả Order | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
+| N+1 loop | Not measured | Not measured | Not measured | Not measured | Not checked |
+| `IN` query for Shipments | Not measured | Not measured | Not measured | Not measured | Not checked |
+| KV Customer dedupe | Not measured | Not measured | Not measured | Not measured | Not checked |
+| Lookup JOIN Customer | Not measured | Not measured | Not measured | Not measured | Not checked |
+| List DTO, no associations | Not measured | Not measured | Not measured | Not measured | Not checked |
+| LAZY, getter on all Orders | Not measured | Not measured | Not measured | Not measured | Not checked |
 
-Các giá trị “Chưa đo” là vị trí học viên cần điền; bảng **không khẳng định một benchmark đã được thực hiện**.
+"Not measured" cells are placeholders for learners to complete; the table **does not claim a benchmark was already executed**.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Vì sao N+1 có thể xuất hiện ngay cả khi không hề có SQL++ JOIN?
-2. Một service lấy 50 Order rồi gọi `findById` Customer trong vòng lặp có thể tạo bao nhiêu thao tác KV logic?
-3. Vì sao `findAllById` không đồng nghĩa chắc chắn có đúng một round trip mạng?
-4. Tại sao một index tốt không tự loại bỏ N+1?
-5. Mô hình latency tuần tự `T_root + N × T_lookup` hữu ích ở điểm nào và hạn chế gì?
-6. Reactive `flatMap` với concurrency 8 làm thay đổi số lookup hay chỉ cách thực thi chúng?
-7. `FetchType.IMMEDIATE` và `LAZY` ảnh hưởng thế nào đến thời điểm tải association?
-8. Vì sao serializer hoặc `toString()` có thể là nguồn phát sinh query bất ngờ?
-9. Khi đã có `customerId`, khi nào nên dùng KV/dedupe và khi nào dùng `JOIN ... ON KEYS`?
-10. Khi chỉ có `customerCode`, ANSI JOIN cần kiểm soát những điều kiện gì?
-11. Vì sao LEFT JOIN có thể biến mất Order khi bộ lọc phía phải nằm trong `WHERE`?
-12. `WHERE s.orderId IN $orderIds` giảm số query theo Order bằng cách nào?
-13. Vì sao `LIMIT 20` của query `IN` không có nghĩa 20 Shipment **mỗi** Order?
-14. Vì sao `JOIN` một Order với nhiều Shipment có thể làm sai báo cáo `SUM(o.total)`?
-15. Khi nào nên tách child collection và khi nào embedding hợp lý hơn?
-16. Cache trong phạm vi request và cache toàn ứng dụng khác nhau ở rủi ro consistency như thế nào?
-17. Query Profile cung cấp điều gì mà việc đếm số query chưa đủ?
-18. `REQUEST_PLUS` có tự giải quyết transaction và uniqueness của Customer không?
-19. Vì sao một test chỉ mock repository method có thể bỏ qua N+1 ở SDK/serialization?
-20. Khi đưa refactor vào production, các metric nào phải theo dõi ngoài SQL++ query count?
+1. Why can N+1 occur even when there is no SQL++ JOIN at all?
+2. How many logical KV operations can a service generate when loading 50 Orders and calling Customer `findById` in a loop?
+3. Why does `findAllById` not guarantee a single physical network round trip?
+4. Why does a great index fail to eliminate N+1 by itself?
+5. Where is the sequential latency model `T_root + N × T_lookup` useful, and what are its limits?
+6. Does reactive `flatMap` with concurrency 8 change lookup count, or only execution scheduling?
+7. How do `FetchType.IMMEDIATE` and `LAZY` affect when associations load?
+8. Why can serializers or `toString()` unexpectedly trigger queries?
+9. Given `customerId`, when should you prefer KV/dedupe vs. `JOIN ... ON KEYS`?
+10. Given only `customerCode`, what conditions must an ANSI JOIN enforce?
+11. Why can a `LEFT JOIN` drop Orders when a right-side filter sits in `WHERE`?
+12. How does `WHERE s.orderId IN $orderIds` reduce per-Order query count?
+13. Why does `LIMIT 20` on an `IN` query not mean 20 Shipments **per** Order?
+14. Why can `JOIN`ing an Order with multiple Shipments inflate `SUM(o.total)`?
+15. When should you split a child collection, and when is embedding better?
+16. How do request-scoped caches and app-wide caches differ in consistency risk?
+17. What insights does Query Profile give beyond merely counting queries?
+18. Does `REQUEST_PLUS` automatically solve multi-document transactions or Customer uniqueness?
+19. Why can unit tests mocking repository methods miss N+1 in the SDK or serialization?
+20. When rolling a refactor out to production, which metrics besides SQL++ query count must you monitor?
 
-## 27. Tài liệu tham khảo và lưu ý theo phiên bản
+## 27. References and Version Notes
 
-Để kiểm chứng API và công cụ quan sát trong hệ thống thật, tham khảo tài liệu chính thức theo **đúng phiên bản** đang triển khai:
+To verify observability APIs and tooling in a real system, consult official documentation for **the exact version** you deploy:
 
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository queries, truy cập theo ID và mapping entity.
-- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, `FetchType.IMMEDIATE`/`LAZY`, hints và giới hạn.
-- [Couchbase Java SDK — Querying](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ query options, parameters và thực thi query.
-- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): kế hoạch SQL++ và operator.
-- [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): hệ thống index và cơ chế truy cập.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository queries, ID access, and entity mapping.
+- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, `FetchType.IMMEDIATE`/`LAZY`, hints, and limitations.
+- [Couchbase Java SDK — Querying](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): SQL++ query options, parameters, and execution.
+- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): SQL++ query plans and operators.
+- [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): indexing system and access mechanics.
 
-Các API observability, Query Profile, tên operator, integration tracing và hành vi lazy materialization có thể khác giữa các dòng Spring Data/Couchbase Server/Java SDK. Khi bài học nói “đo query runtime”, đó là yêu cầu xác minh **trên tổ hợp version thực**, không mặc định mọi môi trường có cùng instrumentation hoặc số round trip.
+Observability APIs, Query Profile fields, operator names, tracing integrations, and lazy materialization behavior vary across Spring Data, Couchbase Server, and Java SDK versions. When this lesson says "measure runtime queries," verify **against your actual version stack** rather than assuming identical instrumentation or round trips everywhere.
 
-## 28. Kết luận
+## 28. Conclusion
 
-**N+1 là vấn đề về hình dạng luồng truy cập dữ liệu:** một lần lấy N entity gốc kéo theo N lượt đọc liên quan, có thể tiếp tục nhân theo các cấp quan hệ sâu hơn. Trong Spring Data Couchbase, nó xuất hiện ở vòng lặp `findById` KV, derived SQL++ queries, association `@N1qlJoin`, serializer, mapper hoặc reactive `flatMap`. Vì vậy, muốn chẩn đoán đúng phải đếm **cả SQL++ và KV**, gắn chúng vào cùng request trace, đối chiếu p95/p99 và kiểm tra những query bị lặp cùng fingerprint.
+**N+1 is an access-flow shape problem:** fetching N root entities triggers N related reads, which can multiply further down deeper levels. In Spring Data Couchbase, it appears in KV `findById` loops, derived SQL++ queries, `@N1qlJoin` associations, serializers, mappers, and reactive `flatMap`. Accurate diagnosis requires counting **both SQL++ and KV operations**, correlating them within a single request trace, checking p95/p99, and flagging repeated query fingerprints.
 
-Cách cải thiện không phải lúc nào cũng là “một JOIN thay cho mọi thao tác”. Trước tiên **đừng tải relation mà endpoint không cần**; sau đó cân nhắc dedupe ID, query theo tập khóa, KV có giới hạn concurrency, ANSI/lookup JOIN, embedding hoặc read model. Luôn xác minh cardinality, phân trang, tenant, dữ liệu thiếu, TTL, CAS, giao dịch và scan consistency. Một giải pháp N+1 thành công phải **giảm công việc thừa, giữ đúng kết quả nghiệp vụ và duy trì độ trễ ổn định khi số document cũng như lưu lượng tăng lên**.
+The cure is not always "replace everything with one JOIN." First, **stop loading relationships the endpoint does not need**; then evaluate ID deduplication, key-set queries, concurrency-bounded KV reads, ANSI/lookup JOINs, embedding, or read models. Always verify cardinality, pagination, tenant boundaries, missing data, TTL, CAS, transactions, and scan consistency. A successful N+1 fix **cuts redundant work, preserves business correctness, and keeps latency steady as both data volume and traffic grow**.

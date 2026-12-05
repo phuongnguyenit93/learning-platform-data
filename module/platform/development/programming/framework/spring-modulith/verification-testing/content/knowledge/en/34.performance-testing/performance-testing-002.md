@@ -1,25 +1,25 @@
-# Context caching và cấu hình làm cache bị tách
+# Context Caching and Configurations That Split the Cache
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Spring TestContext **tái sử dụng `ApplicationContext` theo khóa cấu hình**, không theo tên bài test hay số phương thức JUnit.
-2. Nhận diện được ba hiện tượng khác nhau: **cache key khác nhau**, **context bị đánh dấu dirty/loại khỏi LRU**, và **cache không thể chia sẻ vì JVM khác nhau**.
-3. Viết hai `@ApplicationModuleTest` của cùng module có cấu hình tương đương, kiểm tra nghiệp vụ bằng service thật và `@MockitoBean` tại ranh giới module ngoài.
-4. Tái hiện một lần **tách cache không cần thiết** bằng tên field `@MockitoBean` khác nhau; phân biệt fallback qualifier với bean name có chủ đích.
-5. Phân tích tác động của `@ActiveProfiles`, `@TestPropertySource`, `@Import`, `@DynamicPropertySource`, `webEnvironment` và `BootstrapMode` lên cấu hình context.
-6. Hiểu bẫy ngược: **cùng cache key không bảo đảm an toàn tái sử dụng** nếu một tài nguyên bên ngoài, chẳng hạn database container, đã đổi vòng đời hoặc endpoint.
-7. Đọc thống kê `hitCount`, `missCount`, `size`, `maxSize` từ logger `org.springframework.test.context.cache` và thiết kế thí nghiệm có đối chứng.
-8. Đề xuất cách chuẩn hóa cấu hình test và CI mà **không** tắt `ApplicationModules.verify()`, bỏ mock sai ranh giới hay làm suy yếu tính cô lập.
+1. Explain why Spring TestContext **reuses `ApplicationContext` instances by configuration key**, not by test class name or JUnit method count.
+2. Distinguish three separate phenomena: **different cache keys**, **contexts marked dirty or evicted via LRU**, and **caches that cannot be shared across separate JVMs**.
+3. Write two `@ApplicationModuleTest` classes for the same module with equivalent configurations, testing business logic using a real service and an `@MockitoBean` at the external module boundary.
+4. Reproduce an **unnecessary cache split** using different `@MockitoBean` field names; distinguish fallback qualifiers from intentional bean names.
+5. Analyze the impact of `@ActiveProfiles`, `@TestPropertySource`, `@Import`, `@DynamicPropertySource`, `webEnvironment`, and `BootstrapMode` on context configuration.
+6. Understand the reverse trap: **having the same cache key does not guarantee safe reuse** if an external resource, such as a database container, has changed its lifecycle or endpoint.
+7. Read `hitCount`, `missCount`, `size`, and `maxSize` statistics from the `org.springframework.test.context.cache` logger and design a controlled experiment.
+8. Propose ways to standardize test and CI configurations **without** disabling `ApplicationModules.verify()`, mocking across the wrong boundaries, or weakening isolation.
 
-Bài thuộc chương **Performance tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Trong lộ trình này, Spring Modulith được dùng để kiểm chứng ranh giới kiến trúc qua `ApplicationModules`, các quy tắc phụ thuộc, `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp, cùng quality gate trong CI. Trọng tâm ở đây **không** phải đo hiệu năng endpoint: ta nghiên cứu **vì sao test suite tạo nhiều Spring context hơn cần thiết** và cách sửa **cấu hình gây tách cache**.
+This lesson belongs to the **Performance tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. In this track, Spring Modulith is used to verify architectural boundaries via `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates. The focus here is **not** endpoint performance benchmarking: we study **why a test suite creates more Spring contexts than necessary** and how to fix **cache-splitting configurations**.
 
-> **Phiên bản minh họa:** Java 17+, JUnit Jupiter, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4. Ví dụ dùng `@MockitoBean` từ `org.springframework.test.context.bean.override.mockito`. Với Spring Boot/Spring Framework mới hơn, hãy kiểm tra API và khả năng thay đổi cấu hình test theo BOM của dự án.
+> **Illustrative versions:** Java 17+, JUnit Jupiter, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4. Examples use `@MockitoBean` from `org.springframework.test.context.bean.override.mockito`. For newer Spring Boot/Spring Framework releases, verify APIs and test configuration behavior against your project's BOM.
 
-## 1. Chính xác thứ gì được cache và điều gì làm cache bị tách?
+## 1. What Exactly Is Cached and What Causes Cache Splitting?
 
-Spring TestContext giữ những `ApplicationContext` đã tải trong một **static cache của JVM thực thi test**. Hai lớp JUnit có thể dùng chung context khi chúng khai báo **cùng cấu hình context hiệu dụng**; việc chúng là hai class khác nhau **không tự tạo hai key**.
+Spring TestContext keeps loaded `ApplicationContext` instances in a **static cache per test-executing JVM**. Two JUnit classes can share a context when they declare **the same effective context configuration**; simply being two separate classes **does not generate two keys**.
 
 ```mermaid
 flowchart TB
@@ -31,38 +31,38 @@ flowchart TB
     K3 --> CB["ApplicationContext #2"]
 ```
 
-Trong sơ đồ, A và B **có thể** tái sử dụng context, trong khi C đã thay đổi một thành phần key nên cần context khác. Đây không phải cơ chế cache theo Java class name hay package.
+In the diagram, A and B **can** reuse a context, whereas C altered a key component and therefore requires a separate context. This is not a caching mechanism keyed by Java class name or package.
 
-### Thành phần khóa theo Spring Framework 6.2
+### Key Components in Spring Framework 6.2
 
-| Thành phần cache key | Nguồn cấu hình điển hình | Hậu quả khi khác |
+| Cache key component | Typical configuration source | Consequence when different |
 | --- | --- | --- |
-| `locations` và `classes` | `@ContextConfiguration` hoặc cấu hình lớp ứng dụng | Có thể sinh key khác |
-| `contextInitializerClasses` | Context initializer được khai báo | Có thể sinh key khác |
-| `contextCustomizers` | `@MockitoBean`, `@MockitoSpyBean`, `@TestBean`, method `@DynamicPropertySource`, Spring Boot customizers | **Nguyên nhân tách cache phổ biến** |
-| `contextLoader` | Context loader khác | Có thể sinh key khác |
-| `parent` | `@ContextHierarchy` | Phụ thuộc context cha |
-| `activeProfiles` | `@ActiveProfiles` | Profile khác tạo context khác |
-| `propertySourceDescriptors` | Vị trí resource trong `@TestPropertySource` | Đường dẫn resource khác có thể sinh key khác |
-| `propertySourceProperties` | Properties khai báo trực tiếp trong test | Khai báo khác có thể sinh key khác |
-| `resourceBasePath` | `@WebAppConfiguration` | Web resource base khác có thể sinh key khác |
+| `locations` and `classes` | `@ContextConfiguration` or root application class configuration | May produce a different key |
+| `contextInitializerClasses` | Declared context initializers | May produce a different key |
+| `contextCustomizers` | `@MockitoBean`, `@MockitoSpyBean`, `@TestBean`, `@DynamicPropertySource` methods, Spring Boot customizers | **Common cause of cache splitting** |
+| `contextLoader` | Different context loader | May produce a different key |
+| `parent` | `@ContextHierarchy` | Depends on parent context |
+| `activeProfiles` | `@ActiveProfiles` | Different profiles create different contexts |
+| `propertySourceDescriptors` | Resource locations in `@TestPropertySource` | Different resource paths may produce a different key |
+| `propertySourceProperties` | Properties declared directly in the test | Different declarations may produce a different key |
+| `resourceBasePath` | `@WebAppConfiguration` | Different web resource base may produce a different key |
 
-**Phải tách hai khái niệm:**
+**Two concepts must be kept separate:**
 
-- **Cache key khác:** Spring có lý do coi test context là một cấu hình khác và tạo entry mới.
-- **Cache hit nhưng trạng thái sai:** key không đổi, nhưng database/container/shared singleton đã đổi bên ngoài; tái sử dụng context lúc này **có thể không an toàn**.
+- **Different cache key:** Spring has reason to treat the test context as a distinct configuration and create a new entry.
+- **Cache hit with stale or wrong state:** the key is unchanged, but an external database/container/shared singleton changed outside the cache; reusing the context in that situation **can be unsafe**.
 
-Đừng tối ưu bằng cách ép mọi test dùng một key nếu chúng thật sự yêu cầu cấu hình hoặc trạng thái độc lập.
+Do not optimize by forcing every test onto a single key if they genuinely require independent configurations or state.
 
-### Vì sao câu “mỗi `@ApplicationModuleTest` tốn một context” sai?
+### Why Saying “Every `@ApplicationModuleTest` Costs One Context” Is Wrong
 
-Trong Spring Modulith, annotation này mở rộng Spring Boot testing nhưng giới hạn component scanning, auto-configuration và entity scanning theo application module được chọn. Nếu hai test cùng module, cùng `BootstrapMode`, `webEnvironment`, beans bị mock, properties và những context customizers khác, **một lần bootstrap có thể phục vụ nhiều class**.
+In Spring Modulith, this annotation extends Spring Boot testing while scoping component scanning, auto-configuration, and entity scanning to the selected application module. If two tests target the same module with the same `BootstrapMode`, `webEnvironment`, mocked beans, properties, and other context customizers, **one bootstrap can serve many classes**.
 
-Ngược lại, chỉ cần hai lớp cùng module nhưng một lớp dùng `@MockitoBean` ở kiểu khác, chúng có thể cần hai context. Vậy cần nhìn **cấu hình key** trước khi đếm lớp test.
+Conversely, if two classes in the same module simply use `@MockitoBean` on different types, they may require two contexts. You must inspect the **configuration key** before counting test classes.
 
-## 2. Dựng một module mẫu đủ nhỏ để kiểm chứng cache
+## 2. Building a Minimal Sample Module to Verify Caching
 
-Để tập trung vào caching, ví dụ dùng một module `orders` có service thật và một cổng công khai thuộc `catalog`. Chúng ta **không** đưa web server, JPA hay broker vào hai test nền.
+To focus on caching, the example uses an `orders` module with a real service and a public gateway from `catalog`. We **omit** web servers, JPA, and brokers in the two baseline tests.
 
 ```text
 com.acme.store/
@@ -75,14 +75,14 @@ com.acme.store/
     ├── OrderApplication.java             <-- public module API
     ├── StockRejectedException.java
     └── internal/
-        └── DefaultOrderApplication.java  <-- bean thật
+        └── DefaultOrderApplication.java  <-- real bean
 
 src/test/java/com/acme/store/orders/
 ├── OrdersAcceptedTests.java
 └── OrdersRejectedTests.java
 ```
 
-### Ứng dụng Spring Boot
+### Spring Boot Application
 
 ```java
 // src/main/java/com/acme/store/StoreApplication.java
@@ -99,7 +99,7 @@ public class StoreApplication {
 }
 ```
 
-### API và implementation module catalog
+### `catalog` Module API and Implementation
 
 ```java
 // src/main/java/com/acme/store/catalog/StockGateway.java
@@ -127,7 +127,7 @@ class DemoStockGateway implements StockGateway {
 }
 ```
 
-### API và service thật của module orders
+### `orders` Module API and Real Service
 
 ```java
 // src/main/java/com/acme/store/orders/OrderApplication.java
@@ -177,9 +177,9 @@ class DefaultOrderApplication implements OrderApplication {
 }
 ```
 
-Với `@ApplicationModuleTest` mặc định `STANDALONE`, module `orders` được bootstrap nhưng implementation `catalog.internal.DemoStockGateway` **không** được đưa vào context. Ta cung cấp `@MockitoBean StockGateway` cho cổng API bên ngoài và giữ `DefaultOrderApplication` thật. Nhờ vậy, hành vi nghiệp vụ vẫn được kiểm chứng mà không cần tạo toàn bộ module `catalog`.
+With `@ApplicationModuleTest`'s default `STANDALONE` mode, the `orders` module is bootstrapped while the implementation `catalog.internal.DemoStockGateway` is **not** included in the context. We provide `@MockitoBean StockGateway` for the external API port and keep the real `DefaultOrderApplication`. That way, business behavior is still verified without booting the entire `catalog` module.
 
-Dependencies tối thiểu với BOM tương thích:
+Minimal dependencies with a compatible BOM:
 
 ```groovy
 dependencies {
@@ -191,13 +191,13 @@ dependencies {
 }
 ```
 
-Đây là ví dụ **không có web adapter** để cô lập nguyên nhân tách cache. Nếu test thực tế có MVC, database hoặc sự kiện, hãy giữ những dependency đúng chức năng ấy và đo cache theo cùng phương pháp.
+This example **has no web adapter** so we can isolate cache-splitting causes. If your real tests involve MVC, a database, or events, keep the dependencies required for those capabilities and measure caching with the same method.
 
-## 3. Baseline JUnit: hai class dùng chung cấu hình
+## 3. JUnit Baseline: Two Classes Sharing Configuration
 
-Hai class dưới đây nằm trong **cùng package `com.acme.store.orders`**, khai báo **cùng annotation**, **cùng kiểu và tên field `@MockitoBean`**, nhưng kiểm chứng **hai nhánh nghiệp vụ khác nhau**.
+The two classes below live in **the same package `com.acme.store.orders`**, declare **the same annotation**, and use **the same `@MockitoBean` type and field name**, while verifying **two distinct business branches**.
 
-### Lớp A: request hợp lệ về mặt nghiệp vụ
+### Class A: Business-Valid Request
 
 ```java
 // src/test/java/com/acme/store/orders/OrdersAcceptedTests.java
@@ -248,7 +248,7 @@ class OrdersAcceptedTests {
 }
 ```
 
-### Lớp B: bị từ chối khi thiếu hàng
+### Class B: Rejected When Out of Stock
 
 ```java
 // src/test/java/com/acme/store/orders/OrdersRejectedTests.java
@@ -296,50 +296,50 @@ class OrdersRejectedTests {
 }
 ```
 
-**Dự đoán có kiểm chứng:** Nếu test runner thực thi hai lớp trong **cùng JVM**, không thêm profile/properties/customizer khác và context không bị dirty/evict, Spring **có thể tái sử dụng** cùng context. Để xác nhận, đọc **log cache** ở mục 8, không chỉ nhìn hai giá trị `identityHashCode`: hash không phải định danh toàn cục bảo đảm duy nhất.
+**Testable prediction:** If the test runner executes both classes in **the same JVM**, adds no other profiles/properties/customizers, and the context is neither dirtied nor evicted, Spring **can reuse** the same context. To confirm, read the **cache logs** in section 8 rather than looking only at the two `identityHashCode` values: a hash code is not a globally guaranteed unique identifier.
 
-**Không assert bằng biến static rằng “lớp B phải được chạy sau A”**. JUnit không bảo đảm thứ tự giữa các lớp trong mọi build; test nghiệp vụ phải độc lập và luôn đúng ngay cả khi lớp B chạy trước A.
+**Do not assert using a static variable that “class B must run after A”**. JUnit does not guarantee class execution order across all builds; business tests must be independent and always pass even if class B runs before A.
 
-### Tại sao mock không làm rò dữ liệu giữa hai test?
+### Why Don't Mocks Leak Data Between Tests?
 
-Theo chính sách mặc định của bean override Mockito trong Spring Framework 6.2, mock được reset giữa các test methods. Vì thế `given(...)` và interaction của A không nên trở thành tiền điều kiện của B, ngay cả khi context và mock bean có thể được tái sử dụng.
+Under the default Mockito bean override policy in Spring Framework 6.2, mocks are reset between test methods. Thus A's `given(...)` stubs and interactions will not become preconditions for B, even when the context and mock bean are reused.
 
-**Nhưng chỉ mock được reset:** singleton mutable, cache dữ liệu, database, static fields và kết nối đến tài nguyên ngoài không tự động được dọn theo cùng cơ chế. Một test đổi trạng thái của chúng phải có cleanup hoặc isolation rõ ràng.
+**However, only mocks are reset:** mutable singletons, data caches, databases, static fields, and connections to external resources are not automatically cleaned by that mechanism. Any test mutating their state must perform explicit cleanup or isolation.
 
-## 4. Tái hiện tách cache bằng `@MockitoBean`
+## 4. Reproducing Cache Splitting with `@MockitoBean`
 
-Đây là tình huống khó nhận thấy nhất: các test vẫn chạy **cùng module**, cùng test data, nhưng cách khai báo mock làm `contextCustomizers` khác.
+This is the subtlest scenario: the tests still run **in the same module** with the same test data, yet how the mock is declared changes `contextCustomizers`.
 
-### 4.1. Đổi tên field mock
+### 4.1. Renaming the Mock Field
 
-Trong lớp A:
+In class A:
 
 ```java
 @MockitoBean
 StockGateway stockGateway;
 ```
 
-Trong lớp B, developer đổi thành:
+In class B, a developer changes it to:
 
 ```java
 @MockitoBean
 StockGateway inventory;
 ```
 
-Theo Spring Framework 6.2, khi không có `@Qualifier` tường minh, **tên field được dùng làm fallback qualifier**. Qualifier tham gia xác định cấu hình bean override, từ đó **có thể khiến test context cache tách thành hai key**.
+In Spring Framework 6.2, when there is no explicit `@Qualifier`, **the field name is used as a fallback qualifier**. The qualifier participates in defining the bean override configuration, which **can split the test context cache into two keys**.
 
-Đáng chú ý:
+Notably:
 
-- Cả hai field đều có kiểu `StockGateway`.
-- Cả hai có thể mock đúng một cổng API và cho test xanh.
-- Sự khác biệt **không nằm trong yêu cầu nghiệp vụ**.
-- Nhưng test runner có thể phải tạo context thứ hai, nhất là khi mock override configuration khác nhau.
+- Both fields have the type `StockGateway`.
+- Both mock the same API port and allow the tests to pass.
+- The difference **is not part of any business requirement**.
+- Yet the test runner may have to build a second context, particularly because the mock override configurations differ.
 
-Giải pháp đơn giản khi chỉ có **một cổng rõ ràng**: dùng cùng tên field `stockGateway` trên những test cùng cấu hình.
+The simple fix when there is **one unambiguous port**: use the same field name `stockGateway` across tests sharing that configuration.
 
-### 4.2. Qualifier là chính sách wiring, không phải “mẹo cache”
+### 4.2. Qualifiers Are Wiring Policy, Not a “Cache Trick”
 
-Nếu một context thật sự có hai bean `StockGateway`, ví dụ bean `regionalStock` và `globalStock`, dùng:
+If a context genuinely has two `StockGateway` beans—for instance, `regionalStock` and `globalStock`—use:
 
 ```java
 @MockitoBean
@@ -348,33 +348,33 @@ Nếu một context thật sự có hai bean `StockGateway`, ví dụ bean `regi
 StockGateway regionalStock;
 ```
 
-hoặc:
+or:
 
 ```java
 @MockitoBean(name = "regionalStock")
 StockGateway regionalStock;
 ```
 
-Chỉ dùng những tên này **khi bean thật/điểm inject thực sự có cấu hình tương ứng**. Không đổi qualifier chỉ để hai context trông giống nhau vì điều đó có thể thay **bean được mock**, dẫn đến test sai logic.
+Only use these names **when the real bean or injection point actually carries the matching configuration**. Do not change qualifiers solely to make two contexts look alike, as doing so can change **which bean gets mocked**, leading to tests verifying the wrong logic.
 
-Trong chế độ `STANDALONE` của ví dụ, module catalog bị loại khỏi context; `@MockitoBean StockGateway stockGateway` mặc định sử dụng chiến lược **REPLACE_OR_CREATE** để cung cấp mock mới. **Không dùng `enforceOverride = true`** khi chủ đích là tạo mock cho bean ngoài module không có sẵn.
+In the example's `STANDALONE` mode, the `catalog` module is excluded from the context; `@MockitoBean StockGateway stockGateway` defaults to the **REPLACE_OR_CREATE** strategy to supply a new mock. **Do not set `enforceOverride = true`** when your intent is to create a mock for an external-module bean that is absent.
 
-### 4.3. Khác tập mock, khác cấu hình test
+### 4.3. Different Mock Sets, Different Test Configurations
 
-Một lớp thêm:
+If one class adds:
 
 ```java
 @MockitoBean
 PaymentClient payments;
 ```
 
-trong khi lớp kia không có, thì đó là **cấu hình bean override khác nhau**, kể cả `PaymentClient` thực sự không được sử dụng trong test method. `PaymentClient` là **kiểu ví dụ giả định**, không thuộc mã mẫu ở mục 2.
+while the other class does not, those are **different bean override configurations**, even if `PaymentClient` is never actually used inside a test method. `PaymentClient` is a **hypothetical example type**, not part of the sample code in section 2.
 
-Trước khi thêm mock, hỏi: *module test thật sự cần cổng đó để bootstrap hoặc kiểm tra hợp đồng không?* Mock thừa vừa che coupling, vừa có thể làm giảm cache reuse.
+Before adding a mock, ask: *does this module test truly need that port to bootstrap or verify its contract?* Unnecessary mocks both obscure coupling and reduce cache reuse.
 
-### 4.4. Chuẩn hóa bằng annotation dùng chung
+### 4.4. Standardizing with a Shared Annotation
 
-Spring Framework cho phép `@MockitoBean` làm **meta-annotation**. Nếu nhiều lớp dùng đúng **một tập mock boundary**:
+Spring Framework allows `@MockitoBean` to act as a **meta-annotation**. If multiple classes use the exact **same boundary mock set**:
 
 ```java
 // src/test/java/com/acme/store/orders/MockCatalogStock.java
@@ -394,45 +394,45 @@ public @interface MockCatalogStock {
 }
 ```
 
-Sử dụng trong các lớp test có **cùng bộ test configuration**:
+Use it in test classes sharing **the same test configuration**:
 
 ```java
 @ApplicationModuleTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @MockCatalogStock
 class OrdersAcceptedTests {
-    // Inject StockGateway qua @Autowired nếu cần stub trực tiếp;
-    // không khai báo thêm @MockitoBean cùng kiểu ở field.
+    // Inject StockGateway via @Autowired if direct stubbing is needed;
+    // do not declare another field-level @MockitoBean of the same type.
 }
 ```
 
-Nếu chọn cách này, **thay** các field `@MockitoBean` trong lớp A/B bằng:
+If you choose this approach, **replace** the `@MockitoBean` fields in classes A and B with:
 
 ```java
 @Autowired
 StockGateway stockGateway;
 ```
 
-và gắn `@MockCatalogStock` cho **cả hai lớp**. Đừng đồng thời đặt type-level và field-level `@MockitoBean` cho cùng kiểu mà chưa xem cơ chế bean override, vì có thể sinh cấu hình trùng hoặc không như mong đợi.
+and place `@MockCatalogStock` on **both classes**. Do not combine type-level and field-level `@MockitoBean` declarations for the same type without verifying the bean override mechanics, as that can produce duplicate or unintended configurations.
 
-**Lợi ích:** một “mock contract” dùng chung, giảm những khác biệt tên field/qualifier vô tình. **Giới hạn:** các lớp test thật sự cần tập mock khác nhau vẫn nên được phép tạo context khác, thay vì ép tất cả dùng annotation lớn bao gồm nhiều mock không cần thiết.
+**Benefit:** a shared “mock contract” that eliminates accidental field-name or qualifier drift. **Limitation:** test classes that genuinely need different mock sets should still be allowed separate contexts, rather than forcing all tests onto a bloated annotation packed with unneeded mocks.
 
-## 5. Profile, property và test configuration làm key thay đổi
+## 5. Profiles, Properties, and Test Configurations That Alter the Key
 
-Mock không phải nguồn duy nhất gây tách cache. Spring TestContext đưa **active profiles, test property sources và context customizers** vào key.
+Mocks are not the only source of cache splitting. Spring TestContext includes **active profiles, test property sources, and context customizers** in the key.
 
-### 5.1. Một property thừa có thể là key mới
+### 5.1. One Extra Property Can Create a New Key
 
-Giả sử cả hai lớp trong mục 3 đều dùng `@ApplicationModuleTest(webEnvironment = NONE)`. Một developer thêm ở lớp B:
+Suppose both classes in section 3 use `@ApplicationModuleTest(webEnvironment = NONE)`. A developer adds to class B:
 
 ```java
 @TestPropertySource(properties =
         "orders.confirmation.enabled=true")
 ```
 
-Ngay cả khi ứng dụng vốn đã mặc định coi flag đó là `true`, cấu hình `propertySourceProperties` của lớp B **khác lớp A**. Spring có thể tạo thêm một context vì nó so sánh **khai báo cấu hình**, không chứng minh rằng toàn bộ effective environment của hai lớp cuối cùng có cùng giá trị.
+Even when the application already defaults that flag to `true`, class B's `propertySourceProperties` configuration **differs from class A's**. Spring may create another context because it compares **configuration declarations**, without proving that the two classes' final effective environments resolve to identical values.
 
-**Sửa đúng:** Nếu property cần chung cho mọi test của nhóm, đưa nó vào một cấu hình test được chia sẻ, hoặc kế thừa từ base class/annotation chung. Nếu test B phải chạy với flag khác A để kiểm tra behavior, **giữ hai context**.
+**The right fix:** If a property belongs to the whole test group, place it in shared test configuration, or inherit it from a common base class or annotation. If test B must run with a different flag from A to verify distinct behavior, **keep two contexts**.
 
 ### 5.2. `@ActiveProfiles`
 
@@ -444,11 +444,11 @@ Ngay cả khi ứng dụng vốn đã mặc định coi flag đó là `true`, c�
 @ActiveProfiles("integration-test")
 ```
 
-Hai profile có thể nạp bean và property khác nhau; do đó việc context tách là **hợp lý**. Đừng đổi profile chỉ vì muốn tăng hit count nếu các test đang kiểm tra chính sách khác nhau.
+Two profiles can load different beans and properties; therefore, splitting the context is **appropriate**. Do not alter profiles just to increase hit counts when tests verify different policies.
 
-Nếu thực sự cần cùng profile `module-test`, đặt ở một cấu hình được kế thừa thống nhất và kiểm tra những profile bị kế thừa/chồng thêm. Một lớp khai báo `@ActiveProfiles("module-test")` còn lớp kia **không khai báo** có thể tạo key khác dù cả hai tình cờ có effective property tương tự.
+If both genuinely need the same `module-test` profile, declare it consistently in an inherited configuration and check for any inherited or stacked profiles. One class declaring `@ActiveProfiles("module-test")` while another **omits it** can generate different keys even if both happen to end up with similar effective properties.
 
-### 5.3. `@Import` và `@TestConfiguration`
+### 5.3. `@Import` and `@TestConfiguration`
 
 ```java
 // Test A
@@ -458,29 +458,29 @@ Nếu thực sự cần cùng profile `module-test`, đặt ở một cấu hìn
 @Import(FakeIdConfiguration.class)
 ```
 
-Hai cấu hình test-only khác nhau thay đổi tập bean/customizer/context configuration. Nếu test A thật sự cần clock giả, B cần ID generator giả để kiểm chứng nghiệp vụ khác, không nên gộp tất cả chỉ vì startup.
+Two distinct test-only configurations alter the set of beans, customizers, or context configuration. If test A genuinely needs a fake clock and B needs a fake ID generator to test separate business logic, do not merge them just for startup speed.
 
-Nếu cả hai cần cùng cấu hình, dùng **chính cùng một test configuration class** thay vì mỗi lớp tự tạo một nested `@TestConfiguration` có code gần như trùng nhau.
+If both require the same setup, reference **the exact same test configuration class** instead of writing nearly identical nested `@TestConfiguration` classes inside each test.
 
-| Khác biệt giữa hai lớp | Có thể tách cache? | Nên làm gì? |
+| Difference between two classes | Can it split the cache? | What should you do? |
 | --- | --- | --- |
-| Thêm `@TestPropertySource` chỉ ở một lớp | Có | Chỉ khai báo khi cần, dùng cấu hình chung nếu thật sự giống |
-| `@ActiveProfiles` khác | Có | Giữ khác biệt nếu mỗi profile là hợp đồng riêng |
-| `@Import` config class khác | Có | Tái sử dụng một config class nếu semantics giống hệt |
-| Mock cùng kiểu nhưng field name/qualifier khác | Có | Chuẩn hóa tên hoặc dùng meta-annotation đúng boundary |
-| Một lớp `@AutoConfigureMockMvc`, một lớp không | Có | Chỉ tải MVC cho test cần HTTP |
-| Một lớp `@ApplicationModuleTest(STANDALONE)`, lớp kia `DIRECT_DEPENDENCIES` | Có/khác scope bootstrap | Không gộp nếu cần dependency thật |
+| `@TestPropertySource` added to only one class | Yes | Declare only when needed; use shared config if truly identical |
+| Different `@ActiveProfiles` | Yes | Keep separate if each profile represents a distinct contract |
+| Different `@Import` config class | Yes | Reuse a single config class when semantics are identical |
+| Same mock type, different field name/qualifier | Yes | Standardize names or use a boundary meta-annotation |
+| One class has `@AutoConfigureMockMvc`, the other does not | Yes | Load MVC only for tests that need HTTP |
+| One class uses `@ApplicationModuleTest(STANDALONE)`, the other `DIRECT_DEPENDENCIES` | Yes / different bootstrap scope | Do not merge when real dependencies are needed |
 
-**Không khẳng định mọi annotation chênh lệch luôn tạo key khác trong mọi version.** Hãy nhìn **những cấu hình sau khi framework và context customizers xử lý** và xác nhận bằng cache logs.
+**Do not assume every annotation difference always creates a distinct key in every version.** Look at **the resolved configurations after framework and context customizer processing** and confirm via cache logs.
 
-## 6. `@DynamicPropertySource`: vừa có thể tách cache, vừa có thể dùng nhầm context cũ
+## 6. `@DynamicPropertySource`: Both Splits the Cache and Risks Reusing a Stale Context
 
-`@DynamicPropertySource` được thiết kế cho các giá trị runtime như URL/port từ Testcontainers. Ở Spring Framework 6.2, **những method được đánh dấu annotation này tham gia `contextCustomizers`**, nên hai lớp dùng **hai method khác nhau** có thể tạo hai cache key dù đăng ký cùng tên property và giá trị.
+`@DynamicPropertySource` is designed for runtime values such as URLs or ports from Testcontainers. In Spring Framework 6.2, **methods annotated with it participate in `contextCustomizers`**, so two classes defining **two distinct methods** can produce two cache keys even if they register the exact same property name and value.
 
-### 6.1. Hai method khác nhau — hai cấu hình
+### 6.1. Two Different Methods — Two Configurations
 
 ```java
-// Ví dụ minh họa, không phải các lớp test hoàn chỉnh.
+// Illustrative example, not complete test classes.
 class OrdersPostgresATests {
     @DynamicPropertySource
     static void databaseA(DynamicPropertyRegistry registry) {
@@ -500,9 +500,9 @@ class OrdersPostgresBTests {
 }
 ```
 
-Hai snippet trên minh họa **đường xác định key theo method**, không phải hai JUnit test biên dịch độc lập (còn thiếu package, imports và annotations test). Dù value giống nhau, **`databaseA` và `databaseB` là hai method khác nhau** trong cấu hình context.
+The two snippets above illustrate **method-based key identity**, not standalone compilable JUnit tests (package, imports, and test annotations are omitted). Even though the values match, **`databaseA` and `databaseB` are two different methods** in the context configuration.
 
-Khi thực sự dùng cùng một external resource có **vòng đời được chia sẻ an toàn**, có thể kế thừa cùng một method:
+When tests genuinely share the same external resource with a **safely shared lifecycle**, they can inherit the same method:
 
 ```java
 // src/test/java/com/acme/store/orders/SharedEndpointProperties.java
@@ -522,14 +522,14 @@ abstract class SharedEndpointProperties {
 }
 ```
 
-Lúc này cả hai lớp `OrdersAcceptedTests` và `OrdersRejectedTests` **có thể kế thừa `SharedEndpointProperties` theo một thiết kế test chung**, nhưng vẫn phải giữ `@ApplicationModuleTest` và mock config đồng nhất. Ví dụ endpoint là **giá trị minh họa**, không cần mở server ở port này trong mã mẫu.
+Both `OrdersAcceptedTests` and `OrdersRejectedTests` **can then extend `SharedEndpointProperties` under a shared test design**, while still keeping `@ApplicationModuleTest` and mock configurations aligned. The endpoint URL here is an **illustrative value**; there is no need to actually start a server on that port in the sample code.
 
-### 6.2. Bẫy ngược: cùng method nhưng external value thay đổi
+### 6.2. The Reverse Trap: Same Method, Changing External Value
 
-Giả sử một base class giữ:
+Suppose a base class holds:
 
 ```java
-// Minh họa nguy cơ, không khuyến khích triển khai theo cách này.
+// Illustrates the hazard; not recommended for implementation.
 static final java.util.concurrent.atomic.AtomicReference<String>
         CURRENT_URL = new java.util.concurrent.atomic.AtomicReference<>(
                 "http://127.0.0.1:18081");
@@ -540,42 +540,42 @@ static void catalogEndpoint(DynamicPropertyRegistry registry) {
 }
 ```
 
-Nếu test subclass A tạo context khi `CURRENT_URL` trỏ sang server 18081, rồi subclass B đổi `CURRENT_URL` sang server khác, **cache key vẫn có thể giống nhau** vì nó cùng tham chiếu một method `catalogEndpoint`. Một singleton đã bind `demo.catalog.url` trong constructor lúc startup có thể vẫn giữ **URL cũ**, trong khi một lần `Environment.getProperty(...)` khác có thể lấy giá trị supplier mới.
+If subclass A creates the context while `CURRENT_URL` points to port 18081, and subclass B then mutates `CURRENT_URL` to another server, **the cache key can still match** because both reference the same `catalogEndpoint` method. A singleton that bound `demo.catalog.url` in its constructor at startup may still hold **the old URL**, whereas another `Environment.getProperty(...)` lookup might read the new supplier value.
 
-Đó là **lỗi test isolation nguy hiểm hơn cache miss**: test dùng context cũ với một external resource đã thay đổi. Spring Framework 6.2 lưu ý rằng khi dynamic properties của các subclass khác nhau, có thể cần **`@DirtiesContext` ở base class** để không tái sử dụng context sai.
+That is **a test isolation bug far more dangerous than a cache miss**: a test runs against a stale context tied to a changed external resource. Spring Framework 6.2 notes that when dynamic properties differ across subclasses, **`@DirtiesContext` on the base class** may be needed to prevent improper context reuse.
 
-**Cách chọn:**
+**How to choose:**
 
-- Nếu database/container **thực sự cùng vòng đời và endpoint ổn định** cho tất cả lớp test, chia sẻ method `@DynamicPropertySource` và tài nguyên tương ứng.
-- Nếu từng test class có container/endpoint/credentials khác nhau, **không ép dùng chung context**; tạo context riêng hoặc quản lý lifecycle của external resource đúng phạm vi.
-- Đừng thay đổi giá trị của một shared dynamic property sau khi context đã được tạo rồi giả định mọi bean tự rebind.
+- If the database or container **truly shares a lifecycle and stable endpoint** across all test classes, share the `@DynamicPropertySource` method and the underlying resource.
+- If individual test classes have different containers, endpoints, or credentials, **do not force context sharing**; create separate contexts or manage the external resource lifecycle at the proper scope.
+- Never mutate a shared dynamic property value after context creation and assume beans will automatically rebind.
 
-### 6.3. Với Testcontainers phải nghĩ đến vòng đời, không chỉ cache key
+### 6.3. With Testcontainers, Think About Lifecycle, Not Only Cache Keys
 
-Nếu dùng `PostgreSQLContainer` hoặc broker container cho integration test, cần đối chiếu:
+When using `PostgreSQLContainer` or a broker container for integration tests, verify:
 
-1. Container **có được dùng chung thực sự** giữa các lớp không?
-2. Nó có bị dừng bởi extension `@Testcontainers` sau class A trước khi class B tái sử dụng context không?
-3. `@DynamicPropertySource` đang trỏ đến cùng method nhưng một container **đã được khởi động lại** với port mới không?
-4. Datasource hoặc client singleton đã giữ endpoint từ lúc context khởi tạo chưa?
+1. Is the container **actually shared** across test classes?
+2. Is it stopped by the `@Testcontainers` extension after class A before class B attempts to reuse the context?
+3. Does `@DynamicPropertySource` point to the same method while a container **has restarted** on a new port?
+4. Have datasource or client singletons already captured the endpoint at context startup?
 
-**Tối ưu cache không được làm context trỏ vào container đã chết.** Nếu vòng đời context dài hơn vòng đời tài nguyên, phải thay đổi cách chia sẻ tài nguyên hoặc chủ động tách/invalidate context.
+**Cache optimization must never leave a context pointing at a dead container.** If context lifetime exceeds resource lifetime, change how the resource is shared or explicitly split/invalidate the context.
 
-## 7. Ba nguyên nhân nhìn giống “cache miss” nhưng thực tế khác nhau
+## 7. Three Causes That Look Like “Cache Misses” but Differ in Practice
 
-Ngay cả khi cấu hình key giống hệt, Spring vẫn có thể **tạo context mới** vì entry cũ không còn trong cache.
+Even when the key configuration is identical, Spring can still **create a new context** because the previous entry is no longer in the cache.
 
-| Hiện tượng | Nguyên nhân | Biểu hiện | Cách xử lý |
+| Phenomenon | Cause | Symptom | Mitigation |
 | --- | --- | --- | --- |
-| **Key phân mảnh** | Profiles, mock overrides, properties, config classes khác | Cache có nhiều entry cùng module nhưng key khác | Chuẩn hóa cấu hình tương đương |
-| **Invalidation** | `@DirtiesContext` | Entry bị loại; test sau phải load lại | Dọn state thay vì dirties khi an toàn |
-| **LRU eviction** | Số context vượt `maxSize` | Context cũ bị close để nhường chỗ | Giảm key variants hoặc điều chỉnh cache budget |
-| **Process isolation** | Gradle/Maven fork JVM khác | Không thể chia sẻ static cache dù cấu hình giống | Điều chỉnh fork/parallel policy theo nhu cầu |
+| **Key fragmentation** | Different profiles, mock overrides, properties, config classes | Cache holds multiple entries for the same module with different keys | Standardize equivalent configurations |
+| **Invalidation** | `@DirtiesContext` | Entry is removed; subsequent tests must reload | Clean up state instead of dirtying when safe |
+| **LRU eviction** | Context count exceeds `maxSize` | Older contexts are closed to make room | Reduce key variants or adjust cache budget |
+| **Process isolation** | Gradle/Maven forks a different JVM | Static cache cannot be shared despite identical configuration | Tune fork/parallel policy to match needs |
 
-### 7.1. `@DirtiesContext` không phải công cụ reset mock thông thường
+### 7.1. `@DirtiesContext` Is Not a Routine Mock-Reset Tool
 
 ```java
-// Chỉ minh họa tác động cache; không nên mặc định dùng cho mọi test.
+// Illustrates cache impact only; should not be used by default on every test.
 @ApplicationModuleTest
 @org.springframework.test.annotation.DirtiesContext(
         classMode = org.springframework.test.annotation
@@ -585,7 +585,7 @@ class OrdersRebuildContextTests {
 }
 ```
 
-**Lưu ý import:** annotation `@DirtiesContext` thuộc package **`org.springframework.test.annotation`**, còn trong code trên tên fully qualified được xuống dòng để làm rõ ý nghĩa; đây là **khung minh họa**, không phải class độc lập hoàn chỉnh. Nếu viết code thật, import:
+**Import note:** `@DirtiesContext` resides in package **`org.springframework.test.annotation`**, and the fully qualified name above is wrapped across lines for clarity; this is an **illustrative skeleton**, not a standalone complete class. In real code, import it:
 
 ```java
 import org.springframework.test.annotation.DirtiesContext;
@@ -594,71 +594,71 @@ import org.springframework.test.annotation.DirtiesContext;
         classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 ```
 
-Một test có thể cần dirty context khi nó sửa state không thể reset hoặc thay đổi bean definitions. Nhưng khi chỉ stub Mockito:
+A test may legitimately require dirtying the context when it mutates unresettable state or modifies bean definitions. However, when merely stubbing Mockito:
 
 ```java
 given(stockGateway.canReserve("BK-42", 2))
         .willReturn(true);
 ```
 
-thì **mock reset mặc định đã phục vụ cô lập interaction**. Dùng `@DirtiesContext` để xóa mỗi stub thường khiến cold boot bị lặp mà không tăng chất lượng kiểm thử.
+the **default mock reset already isolates interactions**. Using `@DirtiesContext` just to clear stubs causes repeated cold boots without improving test quality.
 
-### 7.2. LRU eviction và giới hạn cache
+### 7.2. LRU Eviction and Cache Limits
 
-Spring TestContext cache có **giới hạn mặc định 32 context** trong một JVM, sử dụng chính sách **least recently used (LRU)** khi phải loại entry. Một suite tạo quá nhiều context key sẽ có hiện tượng *cache churn*: key cũ bị đẩy ra, rồi một lớp khác cần key ấy phải load lại.
+The Spring TestContext cache has a **default limit of 32 contexts** per JVM, using a **least recently used (LRU)** policy when entries must be evicted. A suite producing too many context keys suffers *cache churn*: older keys are evicted, and later classes needing those keys must reload them.
 
-Thuộc tính hệ thống để thí nghiệm:
+System property for experimentation:
 
 ```properties
 spring.test.context.cache.maxSize=32
 ```
 
-**Đây là JVM system property hoặc `SpringProperties`**, không phải “application business property” để chuyển bằng mọi test class riêng lẻ. Tăng max size chỉ có ý nghĩa khi RAM cho phép và số context bị evict là một vấn đề có số đo; đặt 128 bừa bãi có thể làm suite tốn bộ nhớ, GC hoặc OOM.
+**This is a JVM system property or `SpringProperties` setting**, not an “application business property” to toggle per individual test class. Increasing `maxSize` only helps when RAM allows and evicted contexts are a measured problem; blindly setting 128 can increase memory pressure, GC pauses, or cause OOM errors.
 
-### 7.3. Fork của build tool không cùng cache
+### 7.3. Build Tool Forks Do Not Share a Cache
 
-Spring TestContext cache là **static trong mỗi test JVM**, không phải một bộ nhớ dùng chung giữa các process. Khi `forkEvery = 1` hoặc mỗi module/test group chạy trong JVM riêng, các context có key giống nhau **vẫn phải bootstrap lại**.
+The Spring TestContext cache is **static within each test JVM**, not shared memory across processes. When `forkEvery = 1` or each module/test group runs in a separate JVM, contexts with identical keys **must still bootstrap again**.
 
-Ví dụ một cấu hình Gradle cần được **đánh giá bằng số liệu**, không phải lời khuyên áp dụng mặc định:
+Example Gradle configuration that must be **evaluated with measurements**, not applied as blind default advice:
 
 ```groovy
 tasks.named('test', Test) {
     useJUnitPlatform()
-    // forkEvery = 0 là thiết lập chia sẻ worker lâu dài thường dùng.
+    // forkEvery = 0 is the commonly used setting for sharing long-lived workers.
     forkEvery = 0
 }
 ```
 
-Khi tăng `maxParallelForks`, một suite có thể chạy nhanh hơn về **wall-clock** nhưng sẽ dùng **nhiều cache JVM riêng** và tiêu tốn nhiều RAM/container hơn. Vì thế phải đo cả thời gian lẫn tài nguyên; “ít cache miss tổng cộng” không phải mục tiêu duy nhất.
+Raising `maxParallelForks` can make a suite faster in **wall-clock time**, while creating **multiple independent JVM caches** and consuming more RAM/containers. Therefore measure both time and resources; “fewer total cache misses” is not the sole objective.
 
-## 8. Quy trình đo và quy kết đúng nguyên nhân
+## 8. Measurement Workflow and Accurate Root-Cause Attribution
 
-Muốn kết luận “đã tối ưu được context caching”, cần **đo trước/sau cùng điều kiện** và phân biệt miss do key mới với miss do eviction hoặc JVM mới.
+To conclude that “context caching has been optimized,” you must **measure before and after under identical conditions** and distinguish misses caused by new keys from misses caused by eviction or new JVMs.
 
-### Bước 1: bật log đúng nguồn
+### Step 1: Enable the Right Log Sources
 
-Đưa vào cấu hình logging **chung của bộ test**, chẳng hạn `src/test/resources/application.properties`:
+Add to your **shared test suite logging configuration**, such as `src/test/resources/application.properties`:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Đây là cấu hình **đề xuất cho dự án khi thực hành**, không phải tệp mới phải tạo trong nhiệm vụ viết bài này.
+This is a **recommended project setup for practice**, not a new file required during this writing task.
 
-Thống kê quan trọng:
+Key statistics:
 
-- `size`: số entry context đang ở cache.
-- `maxSize`: giới hạn cache của JVM.
-- `hitCount`: số lần tra cứu lại được cache đáp ứng.
-- `missCount`: số lần tra cứu phải load context mới.
-- Log Modulith: module và `BootstrapMode` được chọn.
+- `size`: number of context entries currently in the cache.
+- `maxSize`: cache limit for the JVM.
+- `hitCount`: number of lookups satisfied by the cache.
+- `missCount`: number of lookups requiring a new context load.
+- Modulith logs: selected module and `BootstrapMode`.
 
-**Không suy trực tiếp “một hit = một JUnit class”.** TestContext có thể tra cứu cache nhiều lần trong vòng đời một class/method. Hãy nhìn **các lần context thực sự bootstrap** và **sự thay đổi missCount** trong cùng worker JVM.
+**Do not infer directly that “one hit = one JUnit class.”** TestContext can look up the cache multiple times during a single class or method lifecycle. Track **actual context bootstrap occurrences** and **changes in `missCount`** within the same worker JVM.
 
-### Bước 2: tạo baseline hai test cùng cấu hình
+### Step 2: Establish a Baseline with Two Tests Sharing Configuration
 
-Ví dụ với Gradle và test classes ở mục 3:
+Example with Gradle and the test classes from section 3:
 
 ```bash
 ./gradlew test \
@@ -667,46 +667,46 @@ Ví dụ với Gradle và test classes ở mục 3:
   --rerun-tasks --no-build-cache
 ```
 
-Lặp lại thí nghiệm ở cùng máy/CI runner, JDK, fork config và test selection. `--rerun-tasks` giúp tránh dùng kết quả task cũ; `--no-build-cache` tránh Gradle build cache phục hồi test outputs. **Đây không phải lệnh “tắt Spring context cache”**: cache TestContext vẫn hoạt động trong test JVM.
+Repeat the experiment on the same machine/CI runner, JDK, fork configuration, and test selection. `--rerun-tasks` avoids reusing prior task results; `--no-build-cache` prevents Gradle's build cache from restoring test outputs. **This command does not “disable Spring context caching”**: the TestContext cache still operates inside the test JVM.
 
-Mức baseline mong muốn khi cùng key và không bị eviction: một context được khởi tạo rồi tái sử dụng. Số `hitCount` vẫn tùy số lần framework truy vấn cache.
+Expected baseline when keys match and no eviction occurs: one context is initialized and then reused. Exact `hitCount` still depends on how many times the framework queries the cache.
 
-### Bước 3: tạo một thay đổi có kiểm soát
+### Step 3: Introduce One Controlled Change at a Time
 
-Lần lượt thử **mỗi lần chỉ một thay đổi**:
+Try **one change per experiment**:
 
-1. Đổi tên field mock của lớp B từ `stockGateway` thành `inventory`.
-2. Khôi phục tên; thêm `@TestPropertySource(properties = "orders.confirmation.enabled=true")` chỉ ở lớp B.
-3. Khôi phục; thêm profile khác ở B.
-4. Khôi phục; dùng `@DirtiesContext` để xem invalidation.
-5. Giữ lại cấu hình gốc nhưng chạy hai lớp trong **hai test JVM khác nhau**.
+1. Rename class B's mock field from `stockGateway` to `inventory`.
+2. Restore the name; add `@TestPropertySource(properties = "orders.confirmation.enabled=true")` only to class B.
+3. Restore; add a different profile to B.
+4. Restore; add `@DirtiesContext` to observe invalidation.
+5. Keep the original configuration, but run the two classes in **two separate test JVMs**.
 
-Ghi lại:
+Record:
 
-| Lượt | Thay đổi | `missCount` / cold startup | Kết luận về nguyên nhân |
+| Run | Change | `missCount` / cold startups | Root-cause conclusion |
 | --- | --- | --- | --- |
-| Baseline | Hai lớp cùng config | Ghi số liệu thực | Có reuse không? |
-| Mock field name | Đổi `stockGateway` → `inventory` | Ghi số liệu thực | Có phân mảnh do qualifier không? |
-| Test property | Thêm property riêng | Ghi số liệu thực | Có key mới không? |
-| Dirty context | `AFTER_CLASS` | Ghi số liệu thực | Context bị invalidation không? |
-| Fork | Hai JVM | Ghi số liệu thực theo process | Không có shared static cache |
+| Baseline | Two classes with same config | Record actual data | Was it reused? |
+| Mock field name | Rename `stockGateway` → `inventory` | Record actual data | Did qualifier split the key? |
+| Test property | Add class-specific property | Record actual data | Was a new key created? |
+| Dirty context | `AFTER_CLASS` | Record actual data | Was the context invalidated? |
+| Fork | Two JVMs | Record per process | No shared static cache |
 
-**Không bịa số liệu ví dụ** rồi đặt ngưỡng cứng trong JUnit. Thời gian startup chịu ảnh hưởng của CPU, filesystem cache, JIT, Maven/Gradle worker, Spring auto-configuration và tài nguyên ngoài.
+**Do not fabricate sample numbers** or hardcode timing thresholds in JUnit. Startup time is influenced by CPU, filesystem cache, JIT, Maven/Gradle workers, Spring auto-configuration, and external resources.
 
-### Bước 4: đọc đúng kết quả
+### Step 4: Interpret Results Properly
 
-Nếu thấy miss tăng, tự hỏi theo thứ tự:
+If misses increase, ask in order:
 
-1. **Key có khác không?** So annotation, mock types/qualifiers, test properties, profiles, context customizers.
-2. **Cùng key nhưng entry bị loại không?** Xem `@DirtiesContext`, `maxSize`, LRU eviction.
-3. **Có chuyển JVM không?** Xem Gradle forks, Maven Surefire forks, IDE runner và parallel workers.
-4. **Context có đúng chức năng không?** Một context nhanh nhưng thiếu method security/transaction/module implementation có thể làm test “xanh giả”.
+1. **Did the key change?** Compare annotations, mock types/qualifiers, test properties, profiles, and context customizers.
+2. **Same key, but was the entry evicted?** Check `@DirtiesContext`, `maxSize`, and LRU eviction.
+3. **Did execution switch JVMs?** Check Gradle forks, Maven Surefire forks, IDE runners, and parallel workers.
+4. **Is the context still functionally accurate?** A fast context missing method security, transactions, or real module implementations can cause “false green” tests.
 
-Không quy tất cả miss cho `@MockitoBean` khi dữ liệu chỉ cho thấy “thêm context”; phải chỉ ra chính xác **khác biệt nào gây ra context configuration mới**.
+Do not blame every miss on `@MockitoBean` when the data only shows “an extra context”; pinpoint the exact **difference that produced a new context configuration**.
 
-## 9. Chuẩn hóa cấu hình mà không làm sai module test
+## 9. Standardizing Configuration Without Compromising Module Tests
 
-Một cách giảm tách cache là đặt những thành phần **thật sự dùng chung** ở một test base class. Ví dụ đây là **phương án thay thế** cho hai lớp ở mục 3, không dùng đồng thời các bản test trùng tên.
+One way to reduce cache splits is to place **genuinely shared** elements in a test base class. Note that this is an **alternative design** to the two classes in section 3—do not keep duplicate classes with the same names side by side.
 
 ```java
 // src/test/java/com/acme/store/orders/OrdersModuleTestBase.java
@@ -730,7 +730,7 @@ abstract class OrdersModuleTestBase {
 }
 ```
 
-Hai lớp JUnit kế thừa:
+Two extending JUnit classes:
 
 ```java
 // src/test/java/com/acme/store/orders/OrdersAcceptedTests.java
@@ -772,29 +772,29 @@ class OrdersRejectedTests extends OrdersModuleTestBase {
 }
 ```
 
-Trong Spring Modulith 1.4, `@ApplicationModuleTest` được khai báo với ngữ nghĩa inheritance phù hợp cho test class; Spring TestContext cũng xét annotation/field trong hierarchy. Base class được đặt **cùng package module `orders`**, tránh mơ hồ module được nhận diện. Khi áp dụng ở một framework version khác, xác minh bootstrap module thực bằng log trước khi chuẩn hóa toàn suite.
+In Spring Modulith 1.4, `@ApplicationModuleTest` is declared with inheritance semantics suited for test classes; Spring TestContext also resolves annotations and fields across the hierarchy. The base class is placed in **the same `orders` module package** to avoid ambiguity about which module is detected. When applying this in another framework version, confirm the bootstrapped module via logs before standardizing the whole suite.
 
-**Không dùng một base class “God Test Configuration”:** Nếu một nhóm cần JPA/Testcontainers thật còn nhóm khác chỉ cần service thuần, ép hai nhóm cùng một context làm startup đắt hơn và giảm tính độc lập. Nên chia thành **những nhóm cấu hình đồng nhất về trách nhiệm**, ví dụ:
+**Do not build a “God Test Configuration” base class:** If one group needs real JPA/Testcontainers while another needs only pure services, forcing both onto one context increases startup cost and reduces independence. Instead, split into **cohesive configuration groups by responsibility**, for example:
 
-| Nhóm | Phạm vi | Nên chia sẻ gì? |
+| Group | Scope | What should be shared? |
 | --- | --- | --- |
-| Module logic | `STANDALONE` + `NONE` | Public external port mocks, profile chung |
-| Module web | `STANDALONE` + `MOCK` + MockMvc | MVC/security policy cần kiểm tra |
-| Module DB | JPA và database test | Datasource/container/migrations có vòng đời phù hợp |
-| Cross-module integration | `DIRECT_DEPENDENCIES` hoặc phạm vi rộng hơn | Các module và resources thực cần thiết |
+| Module logic | `STANDALONE` + `NONE` | Public external-port mocks, shared profile |
+| Module web | `STANDALONE` + `MOCK` + MockMvc | MVC/security policies under test |
+| Module DB | JPA and database tests | Datasource/container/migrations with matching lifecycle |
+| Cross-module integration | `DIRECT_DEPENDENCIES` or wider scope | Required real modules and resources |
 
-### Không đánh đổi architecture verification
+### Never Compromise Architecture Verification
 
-Mục tiêu của `SPRING_MODULITH_VERIFICATION_TESTING` không chỉ là rút thời gian test. `@ApplicationModuleTest` mặc định còn kiểm chứng cấu trúc module (`verifyAutomatically = true` trong Spring Modulith 1.4). Vì muốn tăng cache hit mà:
+The goal of `SPRING_MODULITH_VERIFICATION_TESTING` is not merely shortening test runtime. `@ApplicationModuleTest` also verifies module structure by default (`verifyAutomatically = true` in Spring Modulith 1.4). Just to raise cache hits, doing any of the following:
 
-- Mock cả application service đang kiểm tra.
-- Chuyển `STANDALONE` thành `ALL_DEPENDENCIES` ở mọi lớp để né thiếu bean.
-- Tắt `verifyAutomatically` rồi không còn gate cấu trúc nào khác.
-- Tắt security filters hoặc JPA để test xanh không đúng hợp đồng.
+- Mocking the very application service under test.
+- Switching `STANDALONE` to `ALL_DEPENDENCIES` everywhere to dodge missing-bean errors.
+- Disabling `verifyAutomatically` with no alternative structural gate.
+- Turning off security filters or JPA so tests pass outside their real contract.
 
-... là **tối ưu sai mục tiêu**.
+...is **optimizing the wrong thing**.
 
-Giữ kiểm chứng kiến trúc độc lập trong CI:
+Keep standalone architectural verification in CI:
 
 ```java
 // src/test/java/com/acme/store/ModuleArchitectureTests.java
@@ -812,56 +812,56 @@ class ModuleArchitectureTests {
 }
 ```
 
-Test này không tạo web context; nó kiểm tra các rule dependency/module được Spring Modulith hỗ trợ. Nếu suite còn cần kiểm tra database transaction, event publication hay listener, hãy duy trì các integration tests chuyên biệt thay vì rút hết về một fake context.
+This test does not create a web context; it checks module and dependency rules supported by Spring Modulith. If your suite also needs to verify database transactions, event publication, or listeners, maintain dedicated integration tests rather than collapsing everything into a fake context.
 
-## 10. Bài thực hành, tiêu chí nghiệm thu và tự kiểm tra
+## 10. Hands-On Exercise, Acceptance Criteria, and Self-Check
 
-### Thực hành có đối chứng
+### Controlled Hands-On Exercise
 
-**Mục tiêu:** chứng minh bằng cache logs rằng một thay đổi annotation không cần thiết có thể phân mảnh context, đồng thời nhận biết lúc **không nên** cố gộp chúng.
+**Goal:** Prove via cache logs that an unnecessary annotation change can fragment contexts, while recognizing when you **should not** force-merge them.
 
-1. Dùng mã nguồn `orders` và `catalog` ở mục 2. Tạo hai lớp JUnit độc lập ở mục 3, cùng `@ApplicationModuleTest(webEnvironment = NONE)`, cùng field mock `StockGateway stockGateway`.
-2. Bật log `org.springframework.test.context.cache=DEBUG`, chạy cả hai lớp trong **cùng một test JVM**. Ghi lại cache `missCount` và các lần Spring Boot khởi tạo context.
-3. Đổi tên field mock **chỉ trong lớp B** thành `inventory`; cập nhật references trong test để nó vẫn biên dịch. Chạy lại và so sánh context bootstrap/cache misses với baseline.
-4. Khôi phục field name; thử `@TestPropertySource` chỉ trên lớp B. Xác định **thành phần key** nào đã thay đổi.
-5. Khôi phục; thử `@ActiveProfiles("slow")` chỉ trên B. Không kết luận lỗi hiệu năng nếu profile thực sự phải tạo bean/config khác.
-6. Tạo một ví dụ dùng `@DynamicPropertySource` chung. Phân biệt **hai method khác nhau** với **một method chung nhưng endpoint bên ngoài thay đổi**.
-7. Gắn `@DirtiesContext(classMode = AFTER_CLASS)` lên một lớp và quan sát invalidation; khôi phục annotation sau thí nghiệm.
-8. Nếu có Testcontainers, thử kiểm tra lifecycle container khi context được reuse. Không ép reuse khi container đã bị dừng hoặc port thay đổi.
-9. Chuẩn hóa hai test bằng `OrdersModuleTestBase` hoặc annotation mock dùng chung, rồi đo lại cache. Xác nhận **nhánh thành công và nhánh từ chối vẫn chạy service thật**.
-10. Chạy `ModuleArchitectureTests` cùng những test được chọn vào CI; nếu build dùng fork JVM hoặc các task integration riêng, ghi rõ cách cache và required checks được tổ chức.
+1. Use the `orders` and `catalog` source code from section 2. Create the two independent JUnit classes from section 3 with the same `@ApplicationModuleTest(webEnvironment = NONE)` and mock field `StockGateway stockGateway`.
+2. Enable `org.springframework.test.context.cache=DEBUG`, and run both classes in **the same test JVM**. Record the cache `missCount` and Spring Boot context startup entries.
+3. Rename the mock field **only in class B** to `inventory`; update references in that test so it compiles. Re-run and compare context bootstraps/cache misses against the baseline.
+4. Restore the field name; add `@TestPropertySource` only on class B. Identify **which key component** changed.
+5. Restore; add `@ActiveProfiles("slow")` only on B. Do not treat this as a performance bug if the profile genuinely loads different beans/config.
+6. Create an example using a shared `@DynamicPropertySource`. Contrast **two separate methods** against **one shared method whose external endpoint mutates**.
+7. Add `@DirtiesContext(classMode = AFTER_CLASS)` to one class and observe invalidation; remove the annotation after the experiment.
+8. If using Testcontainers, test container lifecycle behavior during context reuse. Never force reuse if the container has been stopped or its port changed.
+9. Standardize both tests using `OrdersModuleTestBase` or a shared mock annotation, then re-measure the cache. Confirm **both the accepted and rejected branches still execute the real service**.
+10. Run `ModuleArchitectureTests` alongside selected tests in CI; if the build uses JVM forks or separate integration tasks, document how caching and required checks are structured.
 
-### Mẫu báo cáo kết quả
+### Result Report Template
 
-| Thí nghiệm | Có cùng context configuration? | Số cold loads quan sát | Hệ quả | Hành động |
+| Experiment | Same context configuration? | Observed cold loads | Consequence | Action |
 | --- | --- | --- | --- | --- |
-| Baseline hai lớp | Kỳ vọng có | Điền từ log | Reuse hay không? | Giữ cấu hình nếu đúng |
-| Đổi mock field name | Có thể không | Điền từ log | Qualifier/customizer khác | Chuẩn hóa nếu cùng mục đích |
-| Thêm property/profile | Không tương đương | Điền từ log | Cấu hình khác | Xem khác biệt có cần thiết không |
-| `@DirtiesContext` | Key có thể giống nhưng entry bị loại | Điền từ log | Load lại context | Dọn state an toàn hoặc chấp nhận chi phí |
-| JVM fork khác | Không chia sẻ static cache | Điền theo từng worker | Cold load theo process | Cân bằng tốc độ và bộ nhớ |
+| Two-class baseline | Expected yes | Fill from logs | Reused or not? | Keep config if accurate |
+| Rename mock field | Possibly not | Fill from logs | Different qualifier/customizer | Standardize if same purpose |
+| Add property/profile | Not equivalent | Fill from logs | Different configuration | Check whether difference is required |
+| `@DirtiesContext` | Key may match, entry evicted | Fill from logs | Context reloaded | Clean state safely or accept cost |
+| Separate JVM fork | Static cache not shared | Fill per worker | Cold load per process | Balance speed and memory |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Spring TestContext cache sử dụng **test class name** hay **tập thuộc tính cấu hình context** để xác định key?
-2. `@MockitoBean StockGateway stockGateway` và `@MockitoBean StockGateway inventory` có thể khiến cache tách như thế nào?
-3. Vì sao **hai dynamic property methods khác nhau** có thể tạo key khác dù trả cùng URL?
-4. Khi dùng **cùng** method `@DynamicPropertySource` nhưng container bị restart, chuyện gì có thể xảy ra nếu context được reuse?
-5. `@DirtiesContext` là một thay đổi **cache key** hay một cơ chế **invalidation**?
-6. Tại sao tăng `spring.test.context.cache.maxSize` không phải giải pháp mặc định cho mọi suite?
-7. Vì sao hai lớp JUnit chạy ở **hai JVM khác nhau** không chia sẻ context cache?
-8. Khi nào nên giữ hai context khác nhau dù chúng làm tăng thời gian suite?
-9. `hitCount` có phải là số lớp JUnit đã dùng lại context không?
-10. Làm thế nào để tối ưu `@ApplicationModuleTest` mà vẫn giữ `ApplicationModules.verify()`, service thật trong module và mock đúng API ngoài module?
+1. Does Spring TestContext cache use the **test class name** or the **set of context configuration attributes** to compute its key?
+2. How can `@MockitoBean StockGateway stockGateway` and `@MockitoBean StockGateway inventory` cause the cache to split?
+3. Why can **two different dynamic property methods** generate different keys even when returning the same URL?
+4. When using **the same** `@DynamicPropertySource` method while a container restarts, what can happen if the context is reused?
+5. Is `@DirtiesContext` a **cache key** change or an **invalidation** mechanism?
+6. Why is increasing `spring.test.context.cache.maxSize` not a default fix for every suite?
+7. Why can't two JUnit classes running in **two different JVMs** share a context cache?
+8. When should you keep two separate contexts even if doing so increases suite duration?
+9. Does `hitCount` equal the number of JUnit classes that reused a context?
+10. How do you optimize `@ApplicationModuleTest` while preserving `ApplicationModules.verify()`, real services inside the module, and proper mocking at external module APIs?
 
-## Tổng kết
+## Summary
 
-**Context caching** của Spring TestContext dựa trên **khóa cấu hình**, không dựa vào việc các bài kiểm thử nằm cùng package hoặc cùng application module. Trong Spring Modulith, những test `@ApplicationModuleTest` cùng module, mode, web environment, bean overrides, profiles và property sources có thể tái sử dụng một context **trong cùng JVM**. Nhưng `@MockitoBean` khác tên/qualifier, `@TestPropertySource`, `@ActiveProfiles`, `@Import` hoặc `@DynamicPropertySource` khác phương thức có thể làm **tách key**; `@DirtiesContext`, LRU eviction và JVM fork lại tạo **cold boot vì các cơ chế khác**. Điều quan trọng không phải tối đa hóa cache hits bằng mọi giá: context cần **đúng chính sách và tài nguyên của test**. Hãy đo cache misses, chuẩn hóa những cấu hình thật sự tương đương, quản lý vòng đời Testcontainers/database an toàn và giữ nguyên quality gate `ApplicationModules.verify()` cùng các bài kiểm thử nghiệp vụ của module.
+Spring TestContext **context caching** is driven by **configuration keys**, not by whether tests live in the same package or application module. In Spring Modulith, `@ApplicationModuleTest` classes targeting the same module with identical mode, web environment, bean overrides, profiles, and property sources can reuse a single context **within the same JVM**. However, `@MockitoBean` fields with different names or qualifiers, `@TestPropertySource`, `@ActiveProfiles`, `@Import`, or distinct `@DynamicPropertySource` methods can **split keys**; meanwhile `@DirtiesContext`, LRU eviction, and JVM forks trigger **cold boots through other mechanisms**. What matters is not maximizing cache hits at any cost: contexts must match **the test's policies and resource lifecycles**. Measure cache misses, standardize genuinely equivalent configurations, manage Testcontainers/database lifecycles safely, and keep both the `ApplicationModules.verify()` quality gate and module business tests intact.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Framework 6.2 — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/caching.html)
-- [Spring Framework 6.2 — `@MockitoBean` và `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html)
+- [Spring Framework 6.2 — `@MockitoBean` and `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html)
 - [Spring Framework 6.2 — Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
 - [Spring Framework 6.2 — `@DirtiesContext`](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-dirtiescontext.html)
 - [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)

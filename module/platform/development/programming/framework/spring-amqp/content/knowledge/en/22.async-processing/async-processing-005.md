@@ -1,22 +1,22 @@
-# RabbitListenerErrorHandler cho kết quả trả về bất đồng bộ
+# RabbitListenerErrorHandler for Asynchronous Return Values
 
-Trong Spring AMQP, phương thức gắn `@RabbitListener` có thể trả về `CompletableFuture<T>` hoặc `Mono<T>`. Kết quả xử lý và phản hồi tới bên gửi có thể xuất hiện **sau khi phương thức listener đã trả về**. Vì vậy, exception không nhất thiết phát sinh trên luồng gọi listener: nó có thể xuất hiện lúc `CompletableFuture` hoàn thành với lỗi hoặc `Mono` phát tín hiệu `onError`.
+In Spring AMQP, a method annotated with `@RabbitListener` can return `CompletableFuture<T>` or `Mono<T>`. The processing result and response to the sender can arrive **after the listener method has returned**. Consequently, an exception does not necessarily arise on the thread invoking the listener: it may appear when the `CompletableFuture` completes with an error or when the `Mono` emits an `onError` signal.
 
-`RabbitListenerErrorHandler` giúp xử lý những lỗi này ở cấp **listener được chú thích `@RabbitListener`**: chuyển một lỗi dự kiến thành phản hồi có cấu trúc cho bên gửi, hoặc ném lỗi tiếp để framework áp dụng cơ chế reject/requeue/dead-letter. Từ **Spring AMQP 3.0.5**, error handler đã cấu hình còn được gọi khi kết quả **bất đồng bộ** thất bại; ở các phiên bản cũ hơn, không thể mặc định trông đợi hành vi này.
+`RabbitListenerErrorHandler` helps handle these errors at the **`@RabbitListener`-annotated listener** level: converting an expected error into a structured response for the sender, or rethrowing the exception so the framework applies its reject/requeue/dead-letter mechanism. Starting from **Spring AMQP 3.0.5**, the configured error handler is also invoked when an **asynchronous** result fails; on older versions, you cannot assume this behavior by default.
 
-Bài học thuộc chương **Xử lý bất đồng bộ** của module **SPRING_AMQP**. Phạm vi đặt trong hệ thống tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding và cơ chế xác nhận giao nhận, retry, dead-letter, quan sát để xây luồng xử lý tin cậy.
+This lesson belongs to the **Asynchronous Processing** chapter of the **SPRING_AMQP** module. Its scope lies in integrating RabbitMQ via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, and delivery acknowledgement, retry, dead-letter, and observability mechanisms to build reliable processing flows.
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Xét dịch vụ tạo hóa đơn qua mô hình request/reply:
+Consider an invoice-creation service using the request/reply pattern:
 
-1. Service A dùng `RabbitTemplate` gửi yêu cầu tạo hóa đơn đến exchange `invoice.rpc` với routing key `invoice.make` và chờ phản hồi.
-2. RabbitMQ định tuyến yêu cầu vào queue `invoice.rpc.requests`.
-3. Service B nhận bằng `@RabbitListener`, chạy tạo hóa đơn bất đồng bộ trên một executor.
-4. Xử lý có thể thành công hoặc lỗi, chẳng hạn mã hóa đơn không hợp lệ, database tạm thời không sẵn sàng.
-5. Service A cần nhận phản hồi phù hợp cho lỗi nghiệp vụ, trong khi lỗi hạ tầng có thể phải để broker xử lý retry/DLQ.
+1. Service A uses `RabbitTemplate` to send an invoice creation request to exchange `invoice.rpc` with routing key `invoice.make` and waits for a response.
+2. RabbitMQ routes the request to queue `invoice.rpc.requests`.
+3. Service B receives it with `@RabbitListener`, running invoice generation asynchronously on an executor.
+4. Processing can succeed or fail—for example, an invalid invoice ID or a temporarily unavailable database.
+5. Service A needs an appropriate response for business errors, while infrastructure errors may need to be left to the broker for retry/DLQ handling.
 
-Luồng thành công:
+Success flow:
 
 ```text
 RabbitTemplate (request/reply)
@@ -28,53 +28,53 @@ RabbitTemplate (request/reply)
         v
 @RabbitListener -> CompletableFuture<String> ----------+
         |                                              |
-        | trả về Future ngay                            | xử lý nền
+        | returns Future immediately                   | background processing
         |                                              v
         |                                         future SUCCESS
         |                                              |
         +----------------------------------------------+
                                                        |
-                                    gửi reply đến replyTo/correlationId
+                                    send reply to replyTo/correlationId
                                                        |
-                                            ACK delivery nguồn
+                                            ACK source delivery
 ```
 
-Luồng thất bại được xử lý:
+Handled failure flow:
 
 ```text
-@RabbitListener -> Future hoàn thành exceptionally
+@RabbitListener -> Future completes exceptionally
                              |
                              v
                    RabbitListenerErrorHandler
                          /           \
-       trả kết quả lỗi hợp lệ          ném exception tiếp
+     return valid error result        rethrow exception
                  |                         |
-      phản hồi lỗi cho caller         container xử lý thất bại
-      + hoàn tất delivery             NACK/requeue hoặc DLX
+       error reply to caller         container handles failure
+       + complete delivery           NACK/requeue or DLX
 ```
 
-**Hai cơ chế khác nhau:** gửi một phản hồi `ERROR` cho requester là một kết quả nghiệp vụ có chủ đích; ném exception đến container thể hiện delivery chưa được xử lý thành công. Cùng một exception có thể được phân loại khác nhau tùy yêu cầu của hệ thống.
+**Two distinct mechanisms:** sending an `ERROR` reply to the requester is an intentional business outcome; throwing the exception to the container signals that the delivery was not processed successfully. The same exception may be classified differently depending on system requirements.
 
-## 2. Điều kiện phiên bản và vòng đời bất đồng bộ
+## 2. Version Requirements and Asynchronous Lifecycle
 
-### 2.1. Hỗ trợ phiên bản
+### 2.1. Version Support
 
-| Phiên bản Spring AMQP | Hành vi cần biết |
+| Spring AMQP version | Behavior to know |
 |---|---|
-| 2.0+ | `@RabbitListener(errorHandler = "...")` hỗ trợ xử lý exception từ listener, ban đầu chủ yếu ở nhánh đồng bộ |
-| 2.1+ | Có khả năng trả về kiểu bất đồng bộ như `Mono` và `ListenableFuture` trong các dòng cũ |
-| 2.4.7+ | Bổ sung `CompletableFuture<?>` cho asynchronous reply |
-| **3.0.5+** | **`RabbitListenerErrorHandler` được gọi sau khi kết quả bất đồng bộ lỗi**; cũng áp dụng cho listener Kotlin `suspend` |
-| 3.1.3+ | API handler có biến thể nhận thêm `Channel`, giúp thao tác manual ack rõ ràng hơn |
-| 3.2+/4.x | Có thể dùng chữ ký handler **bốn đối số** `(amqpMessage, channel, convertedMessage, exception)` như ví dụ trong bài |
+| 2.0+ | `@RabbitListener(errorHandler = "...")` supports handling exceptions from listeners, originally mainly on the synchronous path |
+| 2.1+ | Capable of returning async types such as `Mono` and `ListenableFuture` in earlier lines |
+| 2.4.7+ | Adds `CompletableFuture<?>` for asynchronous replies |
+| **3.0.5+** | **`RabbitListenerErrorHandler` is invoked after an asynchronous result fails**; also applies to Kotlin `suspend` listeners |
+| 3.1.3+ | Handler API gains a variant accepting `Channel`, making controlled manual ack clearer |
+| 3.2+/4.x | Can use the **four-argument** handler signature `(amqpMessage, channel, convertedMessage, exception)` as shown in this lesson's examples |
 
-Ở các bản cũ như Spring AMQP 2.4.x, callback error handler thường có **ba đối số** `(amqpMessage, convertedMessage, exception)`. Cần kiểm tra phiên bản dependency của dự án trước khi sao chép ví dụ bốn đối số; không thể dùng cùng một chữ ký source code cho mọi phiên bản.
+In older releases such as Spring AMQP 2.4.x, the error handler callback typically has **three arguments** `(amqpMessage, convertedMessage, exception)`. Check your project's dependency version before copying the four-argument example; the same source code signature cannot be used across all versions.
 
-Các kiểu được dùng phổ biến hiện nay là `CompletableFuture<?>` và `Mono<?>`. `ListenableFuture` đã bị loại khỏi API hiện đại. Kotlin `suspend` cũng tuân theo các quy tắc về completion và acknowledgment của listener bất đồng bộ khi có dependency tích hợp coroutine cần thiết.
+The commonly used types today are `CompletableFuture<?>` and `Mono<?>`. `ListenableFuture` has been removed from modern APIs. Kotlin `suspend` also follows the completion and acknowledgement rules of async listeners when the required coroutine integration dependency is present.
 
-### 2.2. Vì sao acknowledgment phải chờ completion?
+### 2.2. Why Must Acknowledgement Wait for Completion?
 
-Với listener trả về kết quả đồng bộ và `AcknowledgeMode.AUTO`, container thường xác nhận delivery khi phương thức xử lý kết thúc thành công. Nhưng với kết quả bất đồng bộ:
+With a listener returning a synchronous result and `AcknowledgeMode.AUTO`, the container typically acknowledges the delivery when the handler method finishes normally. With an asynchronous result, however:
 
 ```java
 @RabbitListener(queues = "invoice.rpc.requests")
@@ -83,19 +83,19 @@ public CompletableFuture<String> createInvoice(String invoiceId) {
 }
 ```
 
-Lúc phương thức `createInvoice` trả về, `doWork` có thể **chưa xong**. Nếu ACK ngay tại thời điểm này, thông điệp nguồn đã được xác nhận dù công việc sau đó có thể thất bại.
+At the moment `createInvoice` returns, `doWork` may **not be finished**. If ACKed immediately at this point, the source message is already acknowledged even though the work may fail later.
 
-Spring AMQP sử dụng cơ chế xác nhận phù hợp với completion bất đồng bộ:
+Spring AMQP uses an acknowledgement mechanism aligned with asynchronous completion:
 
-- Cấu hình container ở `AcknowledgeMode.MANUAL` để tránh ACK trên luồng consumer trước khi có kết quả.
-- Framework theo dõi kết quả future/reactive; khi kết thúc, nhánh hoàn thành sẽ ACK hoặc NACK theo kết quả và quy tắc lỗi.
-- Một số phiên bản Spring AMQP tự chuyển sang `MANUAL` khi nhận ra kiểu trả về bất đồng bộ, nhưng **khai báo rõ** trong listener container factory giúp người đọc và người vận hành hiểu quy tắc.
+- Configure the container with `AcknowledgeMode.MANUAL` to avoid ACKing on the consumer thread before a result exists.
+- The framework tracks the future/reactive result; when it finishes, the completion branch ACKs or NACKs based on the outcome and error rules.
+- Some Spring AMQP versions auto-switch to `MANUAL` when detecting an asynchronous return type, yet **explicitly declaring it** in the listener container factory helps readers and operators understand the rule.
 
-Ở chế độ này, **không nên tự gọi `basicAck` trong listener rồi lại để framework ACK khi future hoàn thành**: ACK hai lần cho cùng delivery tag có thể khiến channel gặp lỗi. Handler cũng cần tránh ACK/NACK thủ công trùng với hành vi của adapter.
+In this mode, **do not manually call `basicAck` inside the listener while also letting the framework ACK when the future completes**: ACKing twice for the same delivery tag can put the channel into an error state. The handler should likewise avoid manual ACK/NACK duplicating the adapter's behavior.
 
-## 3. API RabbitListenerErrorHandler và các kết quả có thể có
+## 3. RabbitListenerErrorHandler API and Possible Outcomes
 
-`RabbitListenerErrorHandler` là functional interface trong package `org.springframework.amqp.rabbit.listener.api`. Với Spring AMQP 3.2+/4.x, ý nghĩa chữ ký:
+`RabbitListenerErrorHandler` is a functional interface in package `org.springframework.amqp.rabbit.listener.api`. In Spring AMQP 3.2+/4.x, the signature means:
 
 ```java
 Object handleError(
@@ -106,38 +106,38 @@ Object handleError(
 ) throws Exception;
 ```
 
-| Tham số | Ý nghĩa | Cách dùng |
+| Parameter | Meaning | Usage |
 |---|---|---|
-| `amqpMessage` | Message AMQP gốc | Đọc `messageId`, `correlationId`, `replyTo`, headers, body gốc |
-| `channel` | RabbitMQ channel | Dành cho trường hợp cần ACK/NACK thủ công có kiểm soát |
-| `convertedMessage` | Spring Messaging message sau chuyển đổi | Lấy payload, headers nghiệp vụ; **có thể `null` khi conversion lỗi** |
-| `exception` | `ListenerExecutionFailedException` | Tìm nguyên nhân gốc; phân loại lỗi có thể trả về và lỗi phải ném tiếp |
+| `amqpMessage` | Original AMQP message | Read `messageId`, `correlationId`, `replyTo`, headers, raw body |
+| `channel` | RabbitMQ channel | For cases needing controlled manual ACK/NACK |
+| `convertedMessage` | Spring Messaging message after conversion | Retrieve payload, business headers; **may be `null` when conversion fails** |
+| `exception` | `ListenerExecutionFailedException` | Find root cause; classify returnable errors vs. errors that must be rethrown |
 
-Khi handler được gọi, nó thường có hai lựa chọn:
+When the handler is invoked, it generally has two options:
 
-1. **`return` một kết quả:** Framework dùng kết quả như phản hồi của `@RabbitListener` theo quy tắc `replyTo`/`@SendTo`. Đây là cách gửi một đối tượng lỗi nghiệp vụ phù hợp giao thức của caller, thay vì gửi nguyên Java exception.
-2. **`throw` exception:** Lỗi tiếp tục đi theo pipeline của listener/container. Việc requeue, reject và dead-letter phụ thuộc exception, cấu hình container và topology của broker.
+1. **`return` a result:** The framework uses the result as the `@RabbitListener` response per `replyTo`/`@SendTo` rules. This is how you send a business error object matching the caller's protocol instead of sending a raw Java exception.
+2. **`throw` an exception:** The error continues along the listener/container pipeline. Requeue, reject, and dead-lettering depend on the exception, container configuration, and broker topology.
 
-Nếu message không có `replyTo` và listener không có đích reply cố định phù hợp, đừng kỳ vọng kết quả trả về tự tìm được người nhận. `RabbitListenerErrorHandler` không tự tạo exchange/queue phản hồi.
+If the message has no `replyTo` and the listener has no matching fixed reply destination, do not expect the returned result to find a recipient automatically. `RabbitListenerErrorHandler` does not create reply exchanges or queues on its own.
 
-### 3.1. Phân biệt hai tầng error handler
+### 3.1. Distinguishing Two Error Handler Layers
 
-| Thành phần | Cấp xử lý | Thường làm gì? |
+| Component | Processing level | What does it usually do? |
 |---|---|---|
-| `RabbitListenerErrorHandler` | Adapter của method `@RabbitListener` | Biến lỗi method thành reply hoặc ném tiếp; có thể xem request gốc và dữ liệu đã chuyển đổi |
-| Container `ErrorHandler`, ví dụ `ConditionalRejectingErrorHandler` | Listener container | Phân loại lỗi ở cấp consumer; ảnh hưởng cách container reject/requeue |
-| `RabbitTemplate` callbacks / confirms / returns | Bên publish | Theo dõi kết quả gửi message, routing; không xử lý lỗi trong method listener |
-| RabbitMQ DLX | Broker, sau khi message bị dead-letter | Định tuyến message lỗi sang exchange/queue nếu topology đã cấu hình |
+| `RabbitListenerErrorHandler` | `@RabbitListener` method adapter | Turns method errors into a reply or rethrows; can inspect the raw request and converted data |
+| Container `ErrorHandler`, e.g., `ConditionalRejectingErrorHandler` | Listener container | Classifies errors at the consumer level; affects how the container rejects/requeues |
+| `RabbitTemplate` callbacks / confirms / returns | Publish side | Tracks message send results and routing; does not handle errors inside listener methods |
+| RabbitMQ DLX | Broker, after a message is dead-lettered | Routes failed messages to an exchange/queue if the topology is configured |
 
-Handler của method không thay thế cơ chế xác nhận publish của `RabbitTemplate` hoặc quy tắc dead-letter của broker. Trong thực tế, có thể sử dụng cả bốn ở các giai đoạn khác nhau của một request.
+A method-level handler does not replace `RabbitTemplate` publisher confirms or broker dead-letter rules. In practice, all four can be used at different stages of a request.
 
-## 4. Ví dụ end-to-end bằng CompletableFuture
+## 4. End-to-End Example Using CompletableFuture
 
-Ví dụ sử dụng Spring AMQP **3.2+/4.x**, Java 17+, Spring Boot và RabbitMQ. Phản hồi là `String` để minh họa ngữ nghĩa async mà không phụ thuộc một JSON converter cụ thể. Khi triển khai API thật, nên dùng DTO phản hồi có schema nhất quán.
+The example uses Spring AMQP **3.2+/4.x**, Java 17+, Spring Boot, and RabbitMQ. Replies are `String` to illustrate async semantics without depending on a specific JSON converter. In a real API, use response DTOs with a consistent schema.
 
-### 4.1. Khai báo exchange, queue, binding và listener factory
+### 4.1. Declaring Exchange, Queue, Binding, and Listener Factory
 
-Ứng dụng nhận request tại `invoice.rpc.requests`. Những lỗi được handler **ném tiếp**, nếu không requeue, có thể chuyển tới `invoice.rpc.dead` qua DLX:
+The application receives requests at `invoice.rpc.requests`. Errors **rethrown** by the handler, if not requeued, can route to `invoice.rpc.dead` via the DLX:
 
 ```java
 @Configuration
@@ -186,7 +186,7 @@ public class InvoiceAmqpConfiguration {
 }
 ```
 
-Các kiểu chính cần import:
+Key types to import:
 
 ```java
 import java.util.concurrent.Executor;
@@ -200,13 +200,13 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 ```
 
-**Vì sao chọn `defaultRequeueRejected(false)`?** Ví dụ cố ý tránh vòng giao lại vô hạn khi một lỗi được ném tới container. Queue nguồn đã có DLX nên những delivery bị reject không requeue có điểm đến là `invoice.rpc.dead`. Trong hệ thống thực, thường thêm retry hữu hạn có backoff trước khi chuyển DLQ; không phải lỗi hạ tầng nào cũng nên dead-letter ngay.
+**Why choose `defaultRequeueRejected(false)`?** The example intentionally avoids an infinite redelivery loop when an error is thrown to the container. Because the source queue has a DLX, rejected non-requeued deliveries land in `invoice.rpc.dead`. In real systems, bounded retries with backoff are typically added before moving to a DLQ; not every infrastructure error should be dead-lettered immediately.
 
-`prefetchCount=8` chỉ minh họa giới hạn số delivery chưa ACK cho một consumer. Khi futures xử lý lâu, nhiều message có thể ở trạng thái `unacknowledged`; cần điều chỉnh prefetch, concurrency và số luồng executor dựa trên tải thực tế.
+`prefetchCount=8` merely illustrates bounding unACKed deliveries per consumer. When futures take a long time, many messages can sit in `unacknowledged`; tune prefetch, concurrency, and executor thread counts based on real load.
 
-### 4.2. Tạo bean RabbitListenerErrorHandler
+### 4.2. Creating the RabbitListenerErrorHandler Bean
 
-Với lỗi kiểm tra dữ liệu đầu vào, ứng dụng trả một phản hồi dạng `ERROR:VALIDATION`. Với lỗi khác, handler ném tiếp exception để container xử lý. Callback bốn tham số là chữ ký phù hợp Spring AMQP 3.2+/4.x.
+For input validation errors, the application returns a response like `ERROR:VALIDATION`. For other errors, the handler rethrows the exception for the container to handle. The four-parameter callback is the signature suited for Spring AMQP 3.2+/4.x.
 
 ```java
 @Configuration
@@ -218,11 +218,11 @@ public class InvoiceErrorHandlingConfiguration {
             Throwable cause = unwrap(failure);
 
             if (cause instanceof IllegalArgumentException) {
-                // Một lỗi nghiệp vụ đã được biểu diễn thành reply hợp lệ.
+                // A business error represented as a valid reply.
                 return "ERROR:VALIDATION";
             }
 
-            // Lỗi hạ tầng/không dự kiến: cho container quyết định NACK.
+            // Infrastructure/unexpected error: let the container decide NACK.
             throw failure;
         };
     }
@@ -240,7 +240,7 @@ public class InvoiceErrorHandlingConfiguration {
 }
 ```
 
-Các import của đoạn trên:
+Imports for the snippet above:
 
 ```java
 import java.util.concurrent.CompletionException;
@@ -251,11 +251,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 ```
 
-Hàm `unwrap` giải quyết trường hợp exception thực tế bị bọc bởi `CompletionException` (do `CompletableFuture`), `ExecutionException` hoặc `ListenerExecutionFailedException`. Không nên phân loại lỗi bằng cách so sánh nguyên văn `exception.getMessage()` vì thông điệp lỗi có thể thay đổi và chứa dữ liệu nhạy cảm.
+The `unwrap` helper handles cases where the actual exception is wrapped in `CompletionException` (from `CompletableFuture`), `ExecutionException`, or `ListenerExecutionFailedException`. Do not classify errors by matching literal `exception.getMessage()` strings, as error messages can change and may contain sensitive data.
 
-`raw` vẫn có thể dùng để lấy `correlationId` hoặc `messageId` khi cần theo dõi; `converted` có thể bằng `null` nếu lỗi xảy ra ở bước chuyển đổi message. Ví dụ chưa truy cập các giá trị này vì phản hồi cố định không cần chúng.
+`raw` can still be used to fetch `correlationId` or `messageId` for tracking; `converted` may be `null` if the failure happened during message conversion. The example does not access these values because the fixed reply does not need them.
 
-### 4.3. Listener trả về CompletableFuture
+### 4.3. Listener Returning CompletableFuture
 
 ```java
 @Component
@@ -276,23 +276,23 @@ public class InvoiceAsyncListener {
         try {
             return CompletableFuture.supplyAsync(() -> {
                 if ("INVALID".equals(invoiceId)) {
-                    throw new IllegalArgumentException("Mã hóa đơn không hợp lệ");
+                    throw new IllegalArgumentException("Invalid invoice ID");
                 }
                 if ("DB_DOWN".equals(invoiceId)) {
-                    throw new IllegalStateException("Database chưa sẵn sàng");
+                    throw new IllegalStateException("Database is not ready");
                 }
-                // Thay bằng logic nghiệp vụ thật.
+                // Replace with real business logic.
                 return "OK:" + invoiceId;
             }, executor);
         } catch (RuntimeException cannotSchedule) {
-            // Ví dụ: executor không nhận thêm task. Vẫn trả Future lỗi.
+            // Example: executor cannot accept more tasks. Still return a failed Future.
             return CompletableFuture.failedFuture(cannotSchedule);
         }
     }
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -302,13 +302,13 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 ```
 
-Tại thời điểm `makeInvoice` trả về `CompletableFuture`, việc tạo hóa đơn có thể chưa hoàn tất. Với Spring AMQP 3.0.5+, khi future hoàn thành exceptionally, framework có thể gọi bean `invoiceAsyncErrorHandler` đã chỉ định qua `errorHandler`.
+When `makeInvoice` returns `CompletableFuture`, invoice creation may not yet be complete. In Spring AMQP 3.0.5+, when the future completes exceptionally, the framework can invoke the `invoiceAsyncErrorHandler` bean specified via `errorHandler`.
 
-**Bẫy thường gặp:** `CompletableFuture.supplyAsync(...)` cũng có thể ném exception **ngay lúc lên lịch** nếu executor từ chối task. Khối `try/catch` ở ví dụ biến trường hợp này thành `failedFuture`; nhờ vậy mọi nhánh đều trả về một kết quả bất đồng bộ có thể được framework theo dõi.
+**Common pitfall:** `CompletableFuture.supplyAsync(...)` can also throw an exception **right at scheduling time** if the executor rejects the task. The `try/catch` block in the example turns this case into `failedFuture`; as a result, every branch returns an asynchronous outcome that the framework can track.
 
-### 4.4. Bên gửi request bằng RabbitTemplate
+### 4.4. Request Sender Using RabbitTemplate
 
-`RabbitTemplate.convertSendAndReceive` gửi request và chờ reply theo cơ chế request/reply. Để đơn giản, caller dùng chuỗi và converter mặc định:
+`RabbitTemplate.convertSendAndReceive` sends a request and waits for a reply via the request/reply mechanism. For simplicity, the caller uses strings and the default converter:
 
 ```java
 @Component
@@ -326,41 +326,41 @@ public class InvoiceClient {
                 "invoice.make",
                 invoiceId);
         if (reply == null) {
-            throw new IllegalStateException("Không nhận được reply trước timeout");
+            throw new IllegalStateException("No reply received before timeout");
         }
         return (String) reply;
     }
 }
 ```
 
-Các import liên quan:
+Related imports:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.stereotype.Component;
 ```
 
-Với `convertSendAndReceive`, Spring AMQP quản lý các thuộc tính request/reply như `replyTo` và correlation để ghép phản hồi với request. Trong thực tế, caller cần cấu hình `replyTimeout` phù hợp với giới hạn thời gian xử lý. Timeout **không bảo đảm** tác vụ nền hoặc delivery tại consumer đã bị hủy.
+With `convertSendAndReceive`, Spring AMQP manages request/reply properties such as `replyTo` and correlation to match responses with requests. In practice, the caller should configure `replyTimeout` to fit processing time limits. A timeout **does not guarantee** that the background task or the delivery at the consumer has been cancelled.
 
-Nếu muốn caller cũng bất đồng bộ, có thể xem xét `AsyncRabbitTemplate` hoặc API request/reply tương ứng với phiên bản đang dùng. Điều đó là bất đồng bộ ở **phía caller**, tách biệt với việc `@RabbitListener` trả về `CompletableFuture` ở phía consumer.
+If you want the caller to be asynchronous as well, consider `AsyncRabbitTemplate` or the request/reply API matching your version. That is asynchronicity on the **caller side**, separate from `@RabbitListener` returning `CompletableFuture` on the consumer side.
 
-## 5. So sánh kết quả của ba request mẫu
+## 5. Comparing Outcomes of Three Sample Requests
 
-Giả sử topology và cấu hình ở trên đã được khai báo thành công, client gọi:
+Assuming the topology and configuration above are declared successfully, the client calls:
 
-| Request | Future ở listener | Error handler | Reply có thể nhận | Xử lý delivery gốc |
+| Request | Listener Future | Error handler | Possible reply received | Source delivery handling |
 |---|---|---|---|---|
-| `INV-100` | Hoàn thành thành công | Không gọi | `OK:INV-100` | Framework ACK sau hoàn thành |
-| `INVALID` | Hoàn thành với `IllegalArgumentException` | Trả `ERROR:VALIDATION` | `ERROR:VALIDATION` | Lỗi được xử lý thành phản hồi; delivery được hoàn tất |
-| `DB_DOWN` | Hoàn thành với `IllegalStateException` | Ném tiếp | Không có reply thành công; caller có thể timeout | Container xử lý lỗi; với `defaultRequeueRejected=false` và DLX hợp lệ, message được dead-letter |
+| `INV-100` | Completes normally | Not invoked | `OK:INV-100` | Framework ACKs after completion |
+| `INVALID` | Completes with `IllegalArgumentException` | Returns `ERROR:VALIDATION` | `ERROR:VALIDATION` | Error turned into reply; delivery completed |
+| `DB_DOWN` | Completes with `IllegalStateException` | Rethrows | No successful reply; caller may time out | Container handles error; with `defaultRequeueRejected=false` and valid DLX, message is dead-lettered |
 
-Bảng mô tả **hành vi mong đợi** khi exchange, binding, listener adapter, reply path và acknowledgment hoạt động bình thường. Mất kết nối broker, lỗi gửi reply, channel đóng hoặc các chính sách xử lý bổ sung có thể làm kết quả quan sát được khác đi.
+The table describes **expected behavior** when exchanges, bindings, listener adapter, reply path, and acknowledgements operate normally. Broker disconnection, reply send failures, closed channels, or additional handling policies can alter observed results.
 
-Trong kịch bản `INVALID`, error handler trả về chuỗi lỗi không có nghĩa bước tạo hóa đơn đã thành công; nó có nghĩa hệ thống đã **quyết định và trả lời xong** một lỗi nghiệp vụ dự kiến. Nếu quy trình cần audit hoặc bù trừ, ứng dụng phải thực hiện chúng theo yêu cầu riêng.
+In the `INVALID` scenario, the error handler returning an error string does not mean invoice generation succeeded; it means the system has **decided and finished replying** to an expected business error. If the workflow requires auditing or compensation, the application must execute those per its own requirements.
 
-## 6. Những lỗi khó nhìn thấy trong xử lý bất đồng bộ
+## 6. Subtle Bugs in Asynchronous Processing
 
-### 6.1. Exception xảy ra sau khi method listener trả về
+### 6.1. Exception Occurs After the Listener Method Returns
 
 ```java
 public CompletableFuture<String> handle(String value) {
@@ -370,18 +370,18 @@ public CompletableFuture<String> handle(String value) {
 }
 ```
 
-Lỗi phát sinh ở luồng executor. `try/catch` bao quanh lời gọi listener ở một lớp khác có thể không bắt được lỗi này, vì khi lời gọi kết thúc, task chưa chạy xong. `CompletableFuture` giữ trạng thái failed; framework đăng ký xử lý completion và gọi `RabbitListenerErrorHandler` tương ứng ở phiên bản hỗ trợ.
+The error arises on the executor thread. A `try/catch` wrapping the listener call in another layer cannot catch this error, because when the call finishes, the task has not finished running. `CompletableFuture` holds the failed state; the framework registers completion handling and invokes `RabbitListenerErrorHandler` accordingly on supported versions.
 
-### 6.2. Lỗi trước khi tạo future
+### 6.2. Error Before Creating the Future
 
 ```java
 public CompletableFuture<String> handle(String value) {
-    validateBeforeFuture(value); // có thể ném ngay!
+    validateBeforeFuture(value); // may throw immediately!
     return remoteCallAsync(value);
 }
 ```
 
-Nếu `validateBeforeFuture` ném exception, method chưa trả về Future. Tài liệu Spring AMQP yêu cầu cẩn trọng với lỗi ngăn không cho đối tượng async được tạo vì acknowledgment có thể không đi theo nhánh completion mong muốn. Cách an toàn là trả một Future thất bại có chủ đích:
+If `validateBeforeFuture` throws an exception, the method has not returned a Future. Spring AMQP documentation warns to be careful with errors preventing the async object from being created, because acknowledgement may not follow the expected completion branch. The safe approach is to return an explicitly failed Future:
 
 ```java
 public CompletableFuture<String> handle(String value) {
@@ -394,25 +394,25 @@ public CompletableFuture<String> handle(String value) {
 }
 ```
 
-### 6.3. Handler trả về `null` hoặc tự ACK/NACK
+### 6.3. Handler Returns `null` or Calls ACK/NACK Manually
 
-Giá trị `null` không phải phản hồi lỗi rõ ràng cho RPC, đặc biệt khi phía gửi chờ reply. Ngoài ra, các phiên bản Spring AMQP có hành vi mặc định ACK message khi error handler trả `null` trong manual mode; từ Spring AMQP 3.2.11 có tùy chọn `setAcknowledgeOnError(false)` trên adapter để tránh auto-ACK nếu muốn handler tự reject. Đừng tự trộn ACK/NACK thủ công trong callback với tự động ACK/NACK của nhánh async khi chưa kiểm tra API và phiên bản đang chạy.
+`null` is not a clear error response for RPC, especially when the sender awaits a reply. Furthermore, Spring AMQP versions have default behavior that ACKs the message when an error handler returns `null` in manual mode; starting in Spring AMQP 3.2.11, `setAcknowledgeOnError(false)` is available on the adapter to avoid auto-ACK if you want the handler to reject manually. Do not mix manual ACK/NACK in the callback with automatic ACK/NACK of the async branch without verifying the running API and version.
 
-Trong bài này, handler hoặc trả về **giá trị lỗi không null**, hoặc ném exception; việc xác nhận delivery do framework quản lý.
+In this lesson, the handler either returns a **non-null error value** or rethrows the exception; delivery acknowledgement is managed by the framework.
 
-### 6.4. Chuyển mọi lỗi thành phản hồi `ERROR`
+### 6.4. Turning Every Error into an `ERROR` Reply
 
-Nếu handler trả lỗi JSON/chuỗi cho cả sự cố database, message có thể được **ACK** và không vào DLQ để retry, dù công việc nghiệp vụ chưa hoàn thành. Nên định nghĩa hợp đồng rõ:
+If the handler returns an error JSON/string even for database outages, the message may be **ACKed** and never enter the DLQ for retry, even though the business work did not complete. Define a clear contract:
 
-- **Validation/business failure có thể trả lời:** trả mã lỗi có cấu trúc, ví dụ `VALIDATION_FAILED` hoặc `NOT_FOUND`.
-- **Lỗi hạ tầng có thể thử lại:** ném tiếp, tổ chức retry hữu hạn và backoff; khi hết retry thì dead-letter hoặc parking.
-- **Lỗi không xác định:** ưu tiên cơ chế theo dõi và khôi phục có kiểm soát; không gửi chi tiết stack trace thô cho caller.
+- **Replyable validation/business failures:** return structured error codes, such as `VALIDATION_FAILED` or `NOT_FOUND`.
+- **Retryable infrastructure errors:** rethrow, organize bounded retries with backoff; after exhausting retries, dead-letter or park.
+- **Unknown errors:** prioritize controlled observability and recovery; do not send raw stack trace details to the caller.
 
-Handler không nên nuốt exception chỉ để mọi request luôn có chuỗi trả về nếu điều đó làm mất khả năng phục hồi message.
+The handler must not swallow exceptions just so every request always gets a response string if doing so sacrifices message recoverability.
 
-### 6.5. Chuỗi phản hồi và JSON
+### 6.5. Reply Strings and JSON
 
-Ví dụ dùng `String` để giảm cấu hình. Khi chuyển sang DTO:
+The example uses `String` to minimize configuration. When moving to DTOs:
 
 ```java
 public record InvoiceReply(
@@ -422,82 +422,81 @@ public record InvoiceReply(
         String detail) {}
 ```
 
-Cần đặt converter tương thích ở cả listener và caller (ví dụ converter JSON phù hợp với dòng Spring AMQP), đồng thời thống nhất schema, content type và cách xử lý các trường không có. Đừng dựa vào việc Java exception tự serialize thành JSON; cơ chế `returnExceptions=true` sử dụng `RemoteInvocationResult`, chủ yếu thích hợp với Java serialization của `SimpleMessageConverter` chứ không phải một hợp đồng lỗi JSON an toàn và ổn định.
+Configure compatible converters on both listener and caller (e.g., a JSON converter matching your Spring AMQP line), and align schema, content type, and handling of missing fields. Do not rely on Java exceptions auto-serializing to JSON; `returnExceptions=true` uses `RemoteInvocationResult`, which is mainly suited for Java serialization with `SimpleMessageConverter` rather than a safe, stable JSON error contract.
 
-### 6.6. Không có người nhận reply
+### 6.6. No Reply Recipient
 
-Nếu message đến `@RabbitListener` không có `replyTo` và cũng không có `@SendTo` hợp lệ, object handler trả về không bảo đảm được gửi tới requester. Với luồng chỉ cần xử lý fire-and-forget, hãy cân nhắc error handler chỉ để phân loại/lưu log và để retry/DLQ quyết định việc xử lý lại, thay vì cố tạo một RPC reply.
+If a message arrives at `@RabbitListener` without `replyTo` and without a valid `@SendTo`, the object returned by the handler is not guaranteed to be delivered to any requester. For fire-and-forget flows, consider using an error handler only for classification/logging and letting retry/DLQ decide reprocessing, instead of trying to produce an RPC reply.
 
-## 7. Ack, Nack, retry và dead-letter: quy tắc quyết định
+## 7. Ack, Nack, Retry, and Dead-Letter: Decision Rules
 
-Kết quả bất đồng bộ có ý nghĩa đối với acknowledgment của message đầu vào:
+Asynchronous outcomes carry clear implications for acknowledging the incoming message:
 
-| Trạng thái xử lý | Hành động điển hình | Điểm cần kiểm tra |
+| Processing state | Typical action | What to verify |
 |---|---|---|
-| Future hoàn thành thành công | Framework ACK | Có thực hiện nghiệp vụ trước khi Future success không? |
-| Future lỗi, handler tạo reply nghiệp vụ | Reply lỗi và xử lý delivery như một kết quả đã giải quyết | Đã phân biệt lỗi nghiệp vụ với lỗi hạ tầng chưa? |
-| Future lỗi, handler ném tiếp | Container NACK/reject theo exception và cấu hình | `defaultRequeueRejected`, exception đặc biệt, retry interceptor |
-| Consumer reject với `requeue=false` | Broker có thể dead-letter | Queue nguồn phải khai báo DLX và binding đúng |
-| Consumer requeue | Message có thể được giao lại | Giới hạn số lần, backoff, idempotency |
-| Caller hết thời gian chờ reply | Caller báo timeout | Không suy ra message gốc đã bị NACK hay task nền đã dừng |
+| Future completes successfully | Framework ACKs | Did business work actually complete before Future success? |
+| Future fails, handler produces business reply | Error reply sent and delivery treated as resolved | Are business errors separated from infrastructure failures? |
+| Future fails, handler rethrows | Container NACKs/rejects per exception and config | `defaultRequeueRejected`, special exceptions, retry interceptor |
+| Consumer rejects with `requeue=false` | Broker may dead-letter | Source queue must declare proper DLX and binding |
+| Consumer requeues | Message may be redelivered | Retry cap, backoff, idempotency |
+| Caller times out waiting for reply | Caller reports timeout | Do not infer that the source message was NACKed or the background task stopped |
 
-Một số exception được Spring AMQP nhận biết có ngữ nghĩa điều khiển requeue:
+Several exceptions recognized by Spring AMQP carry requeue-control semantics:
 
-- `AmqpRejectAndDontRequeueException`: yêu cầu không requeue dù cấu hình mặc định cho phép.
-- `ImmediateRequeueAmqpException`: yêu cầu requeue ngay dù cấu hình mặc định là không requeue.
-- `defaultRequeueRejected`: cài đặt mặc định ở container khi xử lý lỗi.
+- `AmqpRejectAndDontRequeueException`: requests no requeue even when default configuration allows it.
+- `ImmediateRequeueAmqpException`: requests immediate requeue even when default configuration disables requeue.
+- `defaultRequeueRejected`: default container setting during error handling.
 
-Mặc định `defaultRequeueRejected` thường là `true`; lặp requeue liên tục có thể làm queue bị nóng. Với retry có giới hạn, hãy tách số lần thử và cách delay khỏi logic trả lời lỗi. Nếu dùng DLX, quan sát `x-death` nhưng không coi nó là số lần thực thi mọi bước trong ứng dụng.
+By default, `defaultRequeueRejected` is typically `true`; continuous requeuing can make a queue hot. For bounded retries, separate retry counts and delay strategy from error-reply logic. If using a DLX, observe `x-death` without treating it as the execution count of every internal application step.
 
-**Không có một transaction tự động giữa** việc cập nhật database, gửi reply và ACK nguồn. Một reply đã được gửi nhưng ACK thất bại có thể dẫn đến xử lý lại request. Cần gắn business ID và thiết kế idempotent ở consumer; nếu nghiệp vụ quan trọng, cân nhắc transactional outbox và quy tắc ghi nhận kết quả.
+**There is no automatic single transaction spanning** database updates, sending a reply, and ACKing the source message. A reply sent while the ACK fails can cause the request to be reprocessed. Attach a business ID and design an idempotent consumer; for critical operations, consider a transactional outbox and result recording rules.
 
-## 8. Quan sát và kiểm thử các nhánh bất đồng bộ
+## 8. Observing and Testing Asynchronous Branches
 
-### 8.1. Checklist thử nghiệm tối thiểu
+### 8.1. Minimal Testing Checklist
 
-| Ca thử | Kích thích | Kết quả cần kiểm chứng |
+| Test case | Trigger | Outcome to verify |
 |---|---|---|
-| Thành công | Gửi `INV-100` | Reply `OK:INV-100`, error handler không chạy, delivery được ACK |
-| Lỗi nghiệp vụ trễ | Gửi `INVALID` | Future lỗi, error handler được gọi sau completion, reply `ERROR:VALIDATION` |
-| Lỗi hạ tầng trễ | Gửi `DB_DOWN` | Handler ném tiếp, không có reply thành công, request đi DLQ khi có DLX |
-| Executor quá tải | Làm đầy task queue hoặc dùng executor từ chối task | Listener vẫn trả failed Future; container không bị treo vì exception trong bước scheduling |
-| Reply timeout | Dùng task chậm hơn `replyTimeout` | Caller timeout nhưng consumer vẫn có thể xử lý/ACK sau đó |
-| Lỗi converter | Gửi payload sai định dạng so với DTO mong đợi | Phân biệt conversion error; `convertedMessage` trong handler có thể là `null` |
-| Broker gián đoạn | Dừng kết nối trong khi task đang chạy | Theo dõi ACK/NACK, redelivery, duplicate và thời điểm reply thực sự được gửi |
+| Success | Send `INV-100` | Reply `OK:INV-100`, error handler not invoked, delivery ACKed |
+| Late business error | Send `INVALID` | Future fails, error handler invoked after completion, reply `ERROR:VALIDATION` |
+| Late infrastructure error | Send `DB_DOWN` | Handler rethrows, no success reply, request goes to DLQ when DLX is configured |
+| Executor overloaded | Fill task queue or use rejecting executor | Listener still returns failed Future; container does not hang on scheduling exception |
+| Reply timeout | Use task slower than `replyTimeout` | Caller times out, while consumer can still finish and ACK afterward |
+| Converter error | Send payload incompatible with expected DTO | Distinguish conversion error; `convertedMessage` in handler may be `null` |
+| Broker interruption | Drop connection while task is running | Observe ACK/NACK, redelivery, duplicates, and when reply is actually sent |
 
-Không cần tạo integration test cho từng lớp cấu hình minh họa; những ca cần ưu tiên ở ứng dụng thật là kiểm chứng **có broker**, vì chúng liên quan đến queue, reply routing, ACK/NACK và DLQ.
+You do not need integration tests for every illustrative configuration class; the cases to prioritize in real applications are **broker-backed** verifications, since they involve queues, reply routing, ACK/NACK, and DLQs.
 
-### 8.2. Thông tin nên đo
+### 8.2. Metrics to Measure
 
-- Tổng số lần listener bắt đầu và hoàn tất; thời gian từ delivery đến Future success/failure.
-- Số lần `RabbitListenerErrorHandler` chạy, phân loại theo `errorCode` nghiệp vụ hay loại exception.
-- Độ dài queue nguồn, `messages_ready`, `messages_unacknowledged`, queue retry/DLQ và số lượng redelivery.
-- Request `messageId`, `correlationId`, business ID trong cả log caller và consumer; tránh log nguyên payload/stack trace chứa thông tin nhạy cảm.
-- Executor active threads, queue capacity, rejected tasks và tỷ lệ timeout ở caller.
+- Total listener starts and completions; duration from delivery to Future success/failure.
+- `RabbitListenerErrorHandler` invocation counts, broken down by business `errorCode` or exception type.
+- Source queue depth, `messages_ready`, `messages_unacknowledged`, retry/DLQ queues, and redelivery counts.
+- Request `messageId`, `correlationId`, and business ID in both caller and consumer logs; avoid logging raw payloads or stack traces containing sensitive information.
+- Executor active threads, queue capacity, rejected tasks, and caller timeout rate.
 
-Khi lượng `unacknowledged` tăng, có thể hệ thống đang xử lý nền chậm, executor bị nghẽn hoặc channel gặp sự cố. Đừng chỉ tăng prefetch hay thread pool mà không đo thông lượng thực và tải lên dịch vụ phụ thuộc.
+When `unacknowledged` grows, background processing may be slow, the executor may be congested, or channels may be failing. Do not blindly increase prefetch or thread pools without measuring actual throughput and load on dependent services.
 
-## 9. Tự kiểm tra hiểu bài
+## 9. Self-Check Questions
 
-1. **Future trả về bình thường nhưng sau đó hoàn thành exceptionally:** lỗi xuất hiện trên luồng nào, và tại sao `try/catch` đồng bộ thông thường không đủ?
-2. **Spring AMQP 3.0.4:** có thể mặc định đợi `RabbitListenerErrorHandler` chạy khi `CompletableFuture` lỗi không? Phiên bản nào thay đổi điều này?
-3. **Handler trả `ERROR:VALIDATION`:** tại sao caller nhận được lỗi nghiệp vụ nhưng delivery nguồn vẫn có thể được ACK?
-4. **Handler ném `IllegalStateException` tiếp và `defaultRequeueRejected=false`:** chuyện gì xảy ra nếu queue nguồn chưa cấu hình DLX?
-5. **Caller `replyTimeout`:** việc timeout có đồng nghĩa task đã bị cancel hoặc message đã vào DLQ không?
-6. **Handler tự `basicReject` và framework vẫn ACK cùng delivery tag:** hệ quả có thể xảy ra ở channel là gì?
+1. **Future returns normally but later completes exceptionally:** which thread does the error occur on, and why is a regular synchronous `try/catch` insufficient?
+2. **Spring AMQP 3.0.4:** can you assume by default that `RabbitListenerErrorHandler` runs when a `CompletableFuture` fails? Which version changed this?
+3. **Handler returns `ERROR:VALIDATION`:** why does the caller receive a business error while the source delivery can still be ACKed?
+4. **Handler rethrows `IllegalStateException` with `defaultRequeueRejected=false`:** what happens if the source queue has no DLX configured?
+5. **Caller `replyTimeout`:** does timing out mean the task was cancelled or the message went to the DLQ?
+6. **Handler calls `basicReject` itself while the framework still ACKs the same delivery tag:** what consequence can happen on the channel?
 
-Đáp án ngắn: (1) ở completion của Future/luồng executor; (2) không, hỗ trợ gọi handler cho async failure bắt đầu từ 3.0.5; (3) handler đã biến lỗi thành phản hồi hợp lệ; (4) message có thể bị loại mà không vào queue lỗi; (5) không; (6) xác nhận trùng, có thể gây lỗi channel.
+Short answers: (1) on Future completion / executor thread; (2) no, invoking the handler for async failures starts from 3.0.5; (3) the handler turned the error into a valid reply; (4) the message may be dropped without entering a dead-letter queue; (5) no; (6) duplicate acknowledgement, which can cause a channel error.
 
-## 10. Ghi nhớ khi thiết kế hệ thống
+## 10. Takeaways for System Design
 
-`RabbitListenerErrorHandler` là điểm mở rộng để biến **exception của listener** thành một phản hồi có chủ đích. Từ Spring AMQP **3.0.5**, nó có thể tham gia xử lý lỗi phát sinh **sau** khi phương thức `@RabbitListener` trả về `CompletableFuture`/`Mono`, nhờ đó rất hữu ích cho RPC bất đồng bộ. Nó không tự thay thế acknowledgment, retry, dead-letter hay publisher confirms.
+`RabbitListenerErrorHandler` is an extension point for turning **listener exceptions** into an intentional reply. Starting from Spring AMQP **3.0.5**, it can participate in handling errors occurring **after** a `@RabbitListener` method returns `CompletableFuture`/`Mono`, making it very useful for asynchronous RPC. It does not by itself replace acknowledgements, retries, dead-lettering, or publisher confirms.
 
-Thiết kế đáng tin cậy cần thống nhất ba quyết định: **lỗi nào được chuyển thành reply**, **lỗi nào phải ném tiếp để xử lý lại**, và **delivery đầu vào được ACK/NACK ở thời điểm nào**. Hãy cấu hình ack mode cho asynchronous completion, giới hạn retry, đo hàng đợi chưa ACK và đảm bảo idempotency khi nhận lại cùng một yêu cầu.
+A reliable design aligns three decisions: **which errors become replies**, **which errors must be rethrown for reprocessing**, and **when the incoming delivery is ACKed/NACKed**. Configure the ack mode for asynchronous completion, bound retries, monitor unacknowledged queues, and ensure idempotency when the same request is redelivered.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP — Asynchronous `@RabbitListener` Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async return types, hoàn thành Future, ACK/NACK và thay đổi từ 3.0.5.
-- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): `RabbitListenerErrorHandler`, `returnExceptions`, phản hồi từ handler và lỗi chuyển đổi message.
-- [RabbitListenerErrorHandler API (Spring AMQP 3.2.x)](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/api/RabbitListenerErrorHandler.html): chữ ký callback có `Channel`.
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): reject/requeue, recovery, listener container và DLX.
-
+- [Spring AMQP — Asynchronous `@RabbitListener` Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async return types, Future completion, ACK/NACK, and changes since 3.0.5.
+- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): `RabbitListenerErrorHandler`, `returnExceptions`, handler replies, and message conversion errors.
+- [RabbitListenerErrorHandler API (Spring AMQP 3.2.x)](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/listener/api/RabbitListenerErrorHandler.html): callback signature with `Channel`.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): reject/requeue, recovery, listener containers, and DLX.

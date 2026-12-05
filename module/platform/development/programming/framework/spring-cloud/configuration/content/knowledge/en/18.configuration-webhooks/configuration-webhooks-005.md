@@ -1,46 +1,46 @@
-# Tích hợp GitHub hoặc GitLab và xác minh webhook theo phiên bản
+# Integrating GitHub or GitLab and verifying webhooks by version
 
-Khi cấu hình trong Git thay đổi, Spring Cloud Config Server có thể nhận webhook từ GitHub hoặc GitLab để thông báo cho các ứng dụng cần refresh. Webhook giúp tự động hóa bước phát hiện commit mới, nhưng bản thân request HTTP chỉ là tín hiệu: Config Server phải phân tích payload, xác định ứng dụng bị ảnh hưởng, chuyển sự kiện qua Spring Cloud Bus hoặc gửi HTTP refresh đến client, và bảo vệ endpoint khỏi request giả mạo.
+When configuration in Git changes, Spring Cloud Config Server can receive webhooks from GitHub or GitLab to notify applications that need to refresh. Webhooks automate the detection of new commits, but the HTTP request itself is only a signal: Config Server must parse the payload, identify affected applications, route an event through Spring Cloud Bus or send HTTP refreshes to clients, and protect the endpoint from forged requests.
 
-Việc tích hợp cần được kiểm tra theo đúng phiên bản Spring Cloud Config đang chạy. Cách bật `/monitor` có từ các phiên bản trước, nhưng cơ chế xác minh secret và các lựa chọn notifier đã thay đổi. Đặc biệt, những bản cũ có lỗ hổng xác thực webhook đã được Spring công bố trong năm 2026. Không nên lấy cấu hình từ tài liệu phiên bản mới rồi áp dụng cho một server cũ mà không kiểm tra release và security advisory.
+The integration must be verified against the exact Spring Cloud Config version you are running. How `/monitor` is enabled dates back to earlier versions, but secret verification mechanisms and notifier options have changed. In particular, older releases have webhook authentication vulnerabilities disclosed by Spring in 2026. Do not copy configuration from newer documentation and apply it to an older server without checking the release notes and security advisories.
 
-## 1. Luồng webhook từ Git đến ứng dụng
+## 1. Webhook flow from Git to applications
 
-Một luồng cơ bản gồm các bước:
+A basic flow consists of these steps:
 
 ```text
-Developer push commit
+Developer pushes commit
         |
         v
-GitHub / GitLab tạo webhook delivery
+GitHub / GitLab creates webhook delivery
         |
         v
 POST https://config.example.com/monitor
         |
         v
-Config Server xác minh secret/signature
+Config Server verifies secret/signature
         |
         v
-spring-cloud-config-monitor phân tích payload
+spring-cloud-config-monitor parses payload
         |
         v
-Tìm file cấu hình đã thay đổi
+Finds changed configuration files
         |
         v
-Ánh xạ file sang application cần refresh
+Maps files to applications to refresh
         |
         v
-Spring Cloud Bus hoặc HTTP notifier
+Spring Cloud Bus or HTTP notifier
         |
         v
-Config Client refresh Environment và bean phù hợp
+Config Client refreshes Environment and supported beans
 ```
 
-Webhook không thay thế Git backend. Commit phải được push vào repository mà Config Server đọc. Webhook chỉ thông báo rằng có thay đổi; Config Server và client vẫn phải lấy được nội dung commit mới. Nếu Config Server chưa fetch commit, client có thể refresh nhưng nhận lại cấu hình cũ.
+Webhooks do not replace the Git backend. The commit must be pushed to the repository that Config Server reads from. A webhook only notifies that a change occurred; Config Server and clients still must obtain the contents of the new commit. If Config Server has not fetched the commit yet, clients may refresh and receive stale configuration.
 
-## 2. Thành phần cần có ở Config Server
+## 2. Components needed on Config Server
 
-Config Server cần dependency `spring-cloud-config-monitor` để xử lý webhook. Ví dụ Maven, không khai báo version riêng nếu dự án đang quản lý Spring Cloud bằng BOM:
+Config Server needs the `spring-cloud-config-monitor` dependency to handle webhooks. Maven example, omitting individual versions when the project manages Spring Cloud via a BOM:
 
 ```xml
 <dependency>
@@ -54,7 +54,7 @@ Config Server cần dependency `spring-cloud-config-monitor` để xử lý webh
 </dependency>
 ```
 
-Ứng dụng Config Server vẫn cần bật `@EnableConfigServer` và cấu hình backend Git như thông thường. Khi tích hợp với Spring Cloud Bus, thêm một binder tương ứng, ví dụ RabbitMQ:
+The Config Server application still needs `@EnableConfigServer` enabled and the Git backend configured as usual. When integrating with Spring Cloud Bus, add the corresponding binder, such as RabbitMQ:
 
 ```xml
 <dependency>
@@ -63,7 +63,7 @@ Config Server cần dependency `spring-cloud-config-monitor` để xử lý webh
 </dependency>
 ```
 
-Hoặc dùng Kafka nếu hệ thống đang vận hành Kafka:
+Or use Kafka if the system operates on Kafka:
 
 ```xml
 <dependency>
@@ -72,42 +72,42 @@ Hoặc dùng Kafka nếu hệ thống đang vận hành Kafka:
 </dependency>
 ```
 
-Các ứng dụng Config Client cũng phải tham gia Bus nếu muốn nhận `RefreshRemoteApplicationEvent` qua broker. Có Bus ở Config Server nhưng thiếu Bus ở client thì sự kiện không được truyền tới client theo cơ chế Bus.
+Config Client applications must also participate in the Bus if they are to receive `RefreshRemoteApplicationEvent` over the broker. Having the Bus on Config Server without the Bus on clients means events will not reach clients via the Bus mechanism.
 
-Trong các phiên bản hiện hành có hỗ trợ HTTP property-path notifier, Config Server có thể gửi HTTP refresh trực tiếp đến từng client khi Bus không có. Cơ chế này cần `DiscoveryClient` trên classpath và các client phải expose endpoint refresh phù hợp. Phần lựa chọn notifier được trình bày ở mục 7; không mặc định rằng mọi phiên bản cũ đều có hành vi này.
+In current versions that support the HTTP property-path notifier, Config Server can send HTTP refreshes directly to each client when the Bus is absent. This mechanism requires a `DiscoveryClient` on the classpath, and clients must expose the appropriate refresh endpoint. Choosing a notifier is covered in Section 7; do not assume every older version shares this behavior.
 
-## 3. Endpoint `/monitor` và định tuyến
+## 3. The `/monitor` endpoint and routing
 
-Webhook mặc định gửi HTTP `POST` đến:
+By default, webhooks send an HTTP `POST` to:
 
 ```text
 https://config.example.com/monitor
 ```
 
-Nếu Config Server được triển khai dưới context path, Config Server prefix hoặc reverse proxy prefix, URL webhook phải chứa đúng các phần đường dẫn đó. Ví dụ server dùng context path `/platform`, endpoint công khai có thể là `/platform/monitor`.
+If Config Server is deployed under a context path, Config Server prefix, or reverse proxy prefix, the webhook URL must include those exact path segments. For example, if the server uses context path `/platform`, the public endpoint may be `/platform/monitor`.
 
-Đường dẫn phải truy cập được từ hạ tầng webhook của nhà cung cấp Git. Nếu Config Server chỉ nằm trong private network, cần một ingress/gateway có kiểm soát để nhận webhook và chuyển tiếp request đến server. Không mở toàn bộ API Config Server ra Internet chỉ để nhận một endpoint notification.
+The path must be reachable from the Git provider's webhook infrastructure. If Config Server lives only inside a private network, a controlled ingress/gateway is needed to receive webhooks and forward requests to the server. Do not expose the entire Config Server API to the Internet merely to receive a single notification endpoint.
 
-## 4. Cấu hình webhook trên GitHub
+## 4. Configuring a webhook on GitHub
 
-Trong repository GitHub chứa cấu hình:
+In the GitHub repository holding configuration:
 
-1. Mở **Settings → Webhooks → Add webhook**.
-2. Đặt Payload URL là `https://config.example.com/monitor`.
-3. Chọn content type `application/json`.
-4. Nhập một secret ngẫu nhiên có entropy cao vào trường Secret.
-5. Chọn sự kiện `Just the push event` nếu chỉ cần refresh khi commit được push.
-6. Lưu webhook và dùng Recent Deliveries để kiểm tra request/response.
+1. Open **Settings → Webhooks → Add webhook**.
+2. Set Payload URL to `https://config.example.com/monitor`.
+3. Select content type `application/json`.
+4. Enter a high-entropy random secret in the Secret field.
+5. Select `Just the push event` if you only need refreshes when commits are pushed.
+6. Save the webhook and use Recent Deliveries to inspect requests and responses.
 
-GitHub gửi `POST` với JSON payload chứa thông tin repository và danh sách commit. Header `X-GitHub-Event` cho biết loại event; với push event, giá trị là `push`. Payload push chứa các danh sách file được thêm, sửa hoặc xóa trong từng commit. Spring Cloud Config dùng thông tin đường dẫn này để xác định application cần refresh.
+GitHub sends a `POST` with a JSON payload containing repository metadata and a list of commits. The `X-GitHub-Event` header indicates the event type; for push events, the value is `push`. A push payload contains lists of added, modified, or removed files per commit. Spring Cloud Config uses this path information to determine which applications need to refresh.
 
-GitHub ký raw request body bằng HMAC-SHA256. Chữ ký được gửi trong header:
+GitHub signs the raw request body using HMAC-SHA256. The signature is sent in the header:
 
 ```text
 X-Hub-Signature-256: sha256=<hex-digest>
 ```
 
-Config Server phiên bản có webhook secret validation hỗ trợ thuộc tính:
+Config Server versions with webhook secret validation support the property:
 
 ```yaml
 spring:
@@ -119,34 +119,34 @@ spring:
             webhook-secret: ${CONFIG_GITHUB_WEBHOOK_SECRET}
 ```
 
-`CONFIG_GITHUB_WEBHOOK_SECRET` phải là cùng secret đã nhập trong cài đặt webhook GitHub. Đưa giá trị vào secret manager hoặc biến môi trường của nền tảng triển khai; không commit secret vào repository cấu hình.
+`CONFIG_GITHUB_WEBHOOK_SECRET` must match the exact secret entered in GitHub's webhook settings. Supply the value via a secret manager or deployment platform environment variable; never commit secrets to the configuration repository.
 
-Chữ ký được tính trên raw body. Nếu một reverse proxy hoặc middleware đọc rồi serialize lại JSON trước khi chuyển tiếp, byte của body có thể thay đổi và chữ ký không còn hợp lệ. Hãy giữ nguyên request body và các header xác minh khi proxy chuyển tiếp.
+The signature is computed over the raw body. If a reverse proxy or middleware reads and re-serializes the JSON before forwarding, the body bytes may change and the signature will no longer validate. Preserve the original request body and verification headers when proxying.
 
-## 5. Cấu hình webhook trên GitLab
+## 5. Configuring a webhook on GitLab
 
-Trong GitLab project hoặc group chứa cấu hình:
+In the GitLab project or group holding configuration:
 
-1. Mở **Settings → Webhooks**.
-2. Nhập URL `https://config.example.com/monitor`.
-3. Cấu hình Secret token theo cơ chế tương thích mà Config Server đang dùng.
-4. Bật `Push events`; chỉ bật các event khác nếu đã xác định rõ cách xử lý.
-5. Lưu webhook và dùng nút Test để gửi một Push Hook.
-6. Kiểm tra Recent events để xem request, response, status và thời gian phản hồi.
+1. Open **Settings → Webhooks**.
+2. Enter URL `https://config.example.com/monitor`.
+3. Configure a Secret token using the compatible mechanism supported by your Config Server.
+4. Enable `Push events`; only enable other events if their handling is clearly defined.
+5. Save the webhook and click Test to send a Push Hook.
+6. Inspect Recent events to check the request, response, status, and response time.
 
-GitLab gửi header event:
+GitLab sends the event header:
 
 ```text
 X-Gitlab-Event: Push Hook
 ```
 
-Với Secret token kiểu truyền thống, GitLab gửi giá trị token trong:
+With the traditional Secret token, GitLab sends the token value in:
 
 ```text
 X-Gitlab-Token: <secret-token>
 ```
 
-Config Server có hỗ trợ webhook secret validation dùng thuộc tính:
+Config Server versions supporting webhook secret validation use the property:
 
 ```yaml
 spring:
@@ -158,36 +158,36 @@ spring:
             webhook-secret: ${CONFIG_GITLAB_WEBHOOK_SECRET}
 ```
 
-Biến `CONFIG_GITLAB_WEBHOOK_SECRET` phải trùng với Secret token được cấu hình cho webhook. Đây là cách xác minh GitLab được tài liệu Spring Cloud Config hiện hành mô tả.
+`CONFIG_GITLAB_WEBHOOK_SECRET` must match the Secret token configured on the webhook. This is the GitLab verification method described in current Spring Cloud Config documentation.
 
-### Lưu ý GitLab 19.0 trở lên: signing token
+### Note for GitLab 19.0 and later: signing tokens
 
-GitLab 19.0 giới thiệu signing token theo chuẩn Standard Webhooks. Khi dùng signing token, GitLab gửi các header `webhook-id`, `webhook-timestamp` và `webhook-signature`; chữ ký HMAC-SHA256 được tính trên chuỗi gồm message ID, timestamp và raw body. Cơ chế này mạnh hơn Secret token truyền thẳng trong `X-Gitlab-Token`.
+GitLab 19.0 introduced signing tokens following the Standard Webhooks specification. When using a signing token, GitLab sends the `webhook-id`, `webhook-timestamp`, and `webhook-signature` headers; an HMAC-SHA256 signature is computed over a string combining the message ID, timestamp, and raw body. This mechanism is stronger than passing a Secret token directly in `X-Gitlab-Token`.
 
-Tuy nhiên, bảng xác minh webhook của Spring Cloud Config 5.0.x/5.1.x hiện mô tả GitLab bằng `X-Gitlab-Token`, không liệt kê `webhook-signature` như một cơ chế xác minh tích hợp. Vì vậy, không giả định chỉ bật GitLab signing token là Config Server có thể xác minh request.
+However, the webhook verification table in Spring Cloud Config 5.0.x/5.1.x currently documents GitLab using `X-Gitlab-Token` and does not list `webhook-signature` as a built-in verification mechanism. Therefore, do not assume that merely enabling a GitLab signing token enables Config Server to verify the request.
 
-Nếu cần tương thích trực tiếp với Config Server built-in validator, giữ Secret token để GitLab gửi `X-Gitlab-Token` và cấu hình `gitlab.webhook-secret` ở Config Server. GitLab cho phép dùng signing token song song với Secret token trong giai đoạn chuyển đổi, nhưng Config Server vẫn xác minh theo header `X-Gitlab-Token` được hỗ trợ. Nếu chính sách bảo mật yêu cầu chỉ dùng Standard Webhooks signing token, cần một gateway/receiver riêng xác minh `webhook-signature` trước khi chuyển tiếp notification đến Config Server, hoặc một integration đã được xác nhận hỗ trợ cơ chế đó.
+If direct compatibility with Config Server's built-in validator is needed, retain the Secret token so GitLab sends `X-Gitlab-Token` and configure `gitlab.webhook-secret` on Config Server. GitLab allows using a signing token alongside a Secret token during transition, though Config Server continues validating via the supported `X-Gitlab-Token` header. If security policy mandates using only Standard Webhooks signing tokens, place a dedicated gateway/receiver in front to verify `webhook-signature` before forwarding notifications to Config Server, or use an integration confirmed to support that mechanism.
 
-## 6. Config Server xác định ứng dụng nào cần refresh?
+## 6. How does Config Server determine which applications to refresh?
 
-`spring-cloud-config-monitor` dùng một `PropertyPathNotificationExtractor` để chuyển header và payload thành danh sách đường dẫn file đã thay đổi. Extractor mặc định hỗ trợ payload của GitHub, GitLab và một số nhà cung cấp khác. Nó không refresh mọi ứng dụng một cách vô điều kiện; Config Server so khớp đường dẫn với tên application.
+`spring-cloud-config-monitor` uses a `PropertyPathNotificationExtractor` to turn headers and payload into a list of changed file paths. The default extractor supports payloads from GitHub, GitLab, and several other providers. It does not refresh every application unconditionally; Config Server matches paths against application names.
 
-Ví dụ:
+Examples:
 
-| File thay đổi trong Git | Ứng dụng được nhắm tới |
+| Changed file in Git | Targeted application |
 |---|---|
 | `order-service.yml` | `order-service` |
 | `order-service-prod.yml` | `order-service` |
 | `inventory-service-prod.yml` | `inventory-service` |
-| `application.yml` | Tất cả ứng dụng |
+| `application.yml` | All applications |
 
-Các file theo tên ứng dụng giúp giới hạn phạm vi refresh. File `application.*` là cấu hình dùng chung; thay đổi nó có thể ảnh hưởng nhiều ứng dụng và dẫn đến broadcast rộng hơn.
+Application-named files narrow the refresh scope. `application.*` files are shared configuration; modifying them can affect multiple applications and result in a broader broadcast.
 
-Nếu repository có cấu trúc thư mục hoặc quy tắc đặt tên riêng, hãy kiểm tra đường dẫn thực tế mà webhook gửi. Có thể tùy biến `PropertyPathNotificationExtractor` khi payload hoặc quy tắc ánh xạ không phù hợp. Interface nhận HTTP headers và payload, sau đó trả về danh sách đường dẫn thay đổi; việc tùy biến extractor phải đi kèm kiểm thử cho GitHub/GitLab payload thực tế.
+If your repository uses custom directory layouts or naming rules, inspect the actual paths sent by the webhook. You can customize `PropertyPathNotificationExtractor` when the payload or mapping rules do not fit. The interface accepts HTTP headers and payload and returns the list of changed paths; customizing the extractor must be accompanied by tests using real GitHub/GitLab payloads.
 
-### Bỏ qua những file không cần refresh
+### Ignoring files that do not need refreshes
 
-Có thể loại trừ các đường dẫn không phải cấu hình bằng regular expression:
+Non-configuration paths can be excluded using regular expressions:
 
 ```yaml
 spring:
@@ -201,9 +201,9 @@ spring:
             - "\.github/.*"
 ```
 
-Mỗi biểu thức được so khớp với toàn bộ đường dẫn webhook. Các đường dẫn bị bỏ qua sẽ không tham gia bước xác định application cần refresh.
+Each expression is matched against the full webhook path. Ignored paths are excluded before determining which applications need to refresh.
 
-Config Server xử lý tối đa 20 path trong một notification theo mặc định. Có thể tăng giới hạn bằng:
+Config Server processes at most 20 paths per notification by default. You can raise this limit with:
 
 ```yaml
 spring:
@@ -214,15 +214,15 @@ spring:
           max-paths: 50
 ```
 
-Nếu payload có nhiều đường dẫn hơn giới hạn, các path còn lại không được xử lý và server ghi warning. Đặt giới hạn theo kích thước thay đổi thực tế để tránh payload lớn gây quá tải.
+If a payload contains more paths than the limit, remaining paths are not processed and the server logs a warning. Set the limit according to realistic change sizes to avoid overload from large payloads.
 
-## 7. Từ webhook đến client: Spring Cloud Bus hoặc HTTP notifier
+## 7. From webhook to client: Spring Cloud Bus or HTTP notifier
 
-### Cách A: Spring Cloud Bus
+### Option A: Spring Cloud Bus
 
-Khi Spring Cloud Bus được kích hoạt ở cả Config Server và các Config Client, monitor gửi `RefreshRemoteApplicationEvent` đến các ứng dụng được nhắm mục tiêu. Broker có thể là RabbitMQ hoặc Kafka tùy binder.
+When Spring Cloud Bus is enabled on both Config Server and Config Clients, monitor sends `RefreshRemoteApplicationEvent` to targeted applications. The broker can be RabbitMQ or Kafka depending on the binder.
 
-Luồng:
+Flow:
 
 ```text
 GitHub/GitLab webhook
@@ -240,33 +240,33 @@ RefreshRemoteApplicationEvent
 RabbitMQ / Kafka
         |
         v
-Các Config Client nhận event
+Config Clients receive event
         |
         v
-Refresh Environment / bean hỗ trợ refresh
+Refresh Environment / refresh-aware beans
 ```
 
-Để Bus hoạt động, cần:
+For the Bus to work, you need:
 
-- `spring-cloud-config-monitor` ở Config Server.
-- Bus starter và cấu hình broker ở Config Server.
-- Bus starter và cấu hình cùng broker ở các client cần nhận event.
-- Mạng, credential và topology broker cho phép server/client publish và subscribe.
-- ID/destination của ứng dụng được thiết lập phù hợp nếu cần giới hạn event theo service.
+- `spring-cloud-config-monitor` on Config Server.
+- The Bus starter and broker configuration on Config Server.
+- The Bus starter and matching broker configuration on clients that need to receive events.
+- Network, credentials, and broker topology permitting server/client publish and subscribe.
+- Application IDs/destinations set properly when events need to be scoped per service.
 
-Nếu Bus chỉ có ở Config Server hoặc chỉ có ở client, event không thể đi hết tuyến. Webhook có thể đã được nhận nhưng ứng dụng không refresh.
+If the Bus is only on Config Server or only on clients, events cannot complete the route. The webhook may be received, yet applications will not refresh.
 
-### Cách B: HTTP property-path notifier
+### Option B: HTTP property-path notifier
 
-Tài liệu Spring Cloud Config 5.1.0 mô tả HTTP notifier được dùng tự động khi Spring Cloud Bus không khả dụng. Notifier tìm các instance ứng dụng qua `DiscoveryClient` rồi gửi `POST` tới refresh endpoint của từng instance. Cần có Discovery Client implementation trên classpath và client phải expose endpoint tương ứng.
+Spring Cloud Config 5.1.0 documentation describes an HTTP notifier used automatically when Spring Cloud Bus is unavailable. The notifier looks up application instances via `DiscoveryClient` and sends a `POST` to each instance's refresh endpoint. A Discovery Client implementation must be on the classpath, and clients must expose the corresponding endpoint.
 
-Endpoint mặc định là:
+The default endpoint is:
 
 ```text
 /actuator/refresh
 ```
 
-Có thể cấu hình endpoint theo application:
+Per-application endpoints can be configured:
 
 ```yaml
 spring:
@@ -280,30 +280,30 @@ spring:
               inventory: /actuator/custom-refresh
 ```
 
-Hoặc cung cấp metadata `refresh-endpoint` trên `ServiceInstance`. Cấu hình endpoint riêng theo application có ưu tiên cao hơn metadata của instance. Các client đích phải expose endpoint được chọn và bảo vệ nó bằng xác thực/phân quyền.
+Or `refresh-endpoint` metadata can be supplied on `ServiceInstance`. Per-application endpoint configuration takes precedence over instance metadata. Target clients must expose the chosen endpoint and protect it with authentication/authorization.
 
-HTTP notifier này được mô tả trong tài liệu 5.1.0; không suy ra rằng release cũ có cùng hành vi chỉ vì nó có `/monitor`. Với 4.3.x hoặc 5.0.x, kiểm tra tài liệu đúng minor version và dependency graph trước khi thiết kế không dùng Bus.
+This HTTP notifier is documented in 5.1.0; do not assume older releases have identical behavior just because they have `/monitor`. For 4.3.x or 5.0.x, check the documentation for your exact minor version and dependency graph before designing a Bus-less setup.
 
-## 8. Webhook không đồng nghĩa với Git fetch đã hoàn tất
+## 8. A webhook does not mean Git fetch has completed
 
-Khi Config Server nhận notification, nó xác định repository và application bị ảnh hưởng. Trong tài liệu 5.1.0, nếu payload có URL repository khớp với Git URI đã cấu hình, Config Server có thể expire `refresh-rate` của repository đó để request cấu hình tiếp theo fetch commit mới ngay, không phải chờ hết khoảng refresh.
+When Config Server receives a notification, it identifies the affected repository and applications. In 5.1.0 documentation, if the payload contains a repository URL matching the configured Git URI, Config Server can expire that repository's `refresh-rate` so the next configuration request fetches the new commit immediately without waiting for the refresh interval to elapse.
 
-Việc khớp repository URL được thực hiện theo host và repository path; giao thức, credential, SSH username và port không quyết định kết quả khớp trong mô tả hiện hành. Payload GitHub thường có `repository.clone_url` hoặc `repository.ssh_url`; GitLab có `project.git_http_url` hoặc `project.git_ssh_url`.
+Repository URL matching is performed by host and repository path; protocol, credentials, SSH username, and port do not determine the match in current documentation. GitHub payloads typically contain `repository.clone_url` or `repository.ssh_url`; GitLab contains `project.git_http_url` or `project.git_ssh_url`.
 
-Với các phiên bản không có cơ chế expire refresh interval theo notification, hành vi cập nhật Git phụ thuộc cấu hình `spring.cloud.config.server.git.refreshRate` và cách repository được fetch. Nếu `refreshRate` lớn hơn 0, có thể có khoảng trễ trước khi commit mới xuất hiện trong response Config Server. Đừng đánh đồng việc webhook trả thành công với việc client chắc chắn đã nhận đúng commit mới.
+On versions lacking notification-driven refresh-interval expiration, Git update behavior depends on `spring.cloud.config.server.git.refreshRate` and how the repository is fetched. If `refreshRate` is greater than 0, there may be a delay before the new commit appears in Config Server responses. Do not equate a successful webhook response with clients being guaranteed to receive the new commit.
 
-## 9. Xác minh webhook secret và bảo vệ `/monitor`
+## 9. Verifying webhook secrets and securing `/monitor`
 
-Endpoint `/monitor` có thể kích hoạt refresh cấu hình. Nếu người ngoài gọi được endpoint mà không có xác minh, họ có thể tạo refresh giả, gây tải lên broker/client hoặc kích hoạt đọc cấu hình ngoài kế hoạch. Vì vậy cần xác minh webhook ở lớp nhận request, dùng TLS và giới hạn đường truy cập.
+The `/monitor` endpoint can trigger configuration refreshes. If outsiders can invoke the endpoint without verification, they can trigger forged refreshes, load the broker/clients, or cause unscheduled configuration reads. Therefore, verify webhooks at the receiving layer, use TLS, and restrict access paths.
 
-Trong các phiên bản Spring Cloud Config có webhook secret validation, cơ chế tích hợp được mô tả như sau:
+In Spring Cloud Config versions supporting webhook secret validation, the built-in mechanism is described as follows:
 
-| Provider | Cách xác minh | Header | Thuộc tính Config Server |
+| Provider | Verification method | Header | Config Server property |
 |---|---|---|---|
-| GitHub | HMAC-SHA256 trên raw request body | `X-Hub-Signature-256: sha256=<hex>` | `spring.cloud.config.server.monitor.github.webhook-secret` |
-| GitLab | So khớp secret token dạng plain text | `X-Gitlab-Token` | `spring.cloud.config.server.monitor.gitlab.webhook-secret` |
+| GitHub | HMAC-SHA256 over raw request body | `X-Hub-Signature-256: sha256=<hex>` | `spring.cloud.config.server.monitor.github.webhook-secret` |
+| GitLab | Plaintext secret token match | `X-Gitlab-Token` | `spring.cloud.config.server.monitor.gitlab.webhook-secret` |
 
-Ví dụ khai báo cả hai secret qua biến môi trường:
+Example declaring both secrets via environment variables:
 
 ```yaml
 spring:
@@ -317,121 +317,121 @@ spring:
             webhook-secret: ${CONFIG_GITLAB_WEBHOOK_SECRET}
 ```
 
-Nếu không cấu hình bất kỳ webhook secret nào, các phiên bản có validation filter được bật mặc định sẽ từ chối incoming webhook. Hãy cấu hình secret cho từng provider mà server cần chấp nhận. Khi secret không hợp lệ hoặc thiếu, endpoint trả `403 Forbidden`.
+If no webhook secret is configured, versions with the validation filter enabled by default will reject incoming webhooks. Configure the secret for every provider the server should accept. When a secret is invalid or missing, the endpoint returns `403 Forbidden`.
 
-Không tắt validation toàn cục trong production. Thuộc tính `validation-filter-enabled: false` có thể vô hiệu hóa filter; `validation-enabled: false` có thể tắt validation cho một provider nhưng vẫn xử lý event; `enabled: false` tắt hẳn tích hợp provider. Những tùy chọn này chỉ phù hợp cho tình huống kiểm thử có kiểm soát hoặc khi một lớp gateway khác đã xác minh request và có thiết kế bảo mật được review.
+Do not disable validation globally in production. `validation-filter-enabled: false` disables the filter; `validation-enabled: false` disables validation for a provider while still processing events; `enabled: false` disables the provider integration entirely. These options are only suitable for controlled testing or when an upstream gateway layer already verifies requests under a reviewed security design.
 
-Ngoài secret validation:
+Beyond secret validation:
 
-- Chỉ mở endpoint webhook qua HTTPS.
-- Giới hạn mạng nguồn tại ingress/firewall khi có thể, nhưng không dùng IP allowlist thay cho chữ ký/secret.
-- Đặt giới hạn kích thước request body và rate limit phù hợp.
-- Không ghi `X-Gitlab-Token`, chữ ký hoặc raw payload nhạy cảm vào log.
-- Tách quyền truy cập `/monitor` khỏi API đọc cấu hình và endpoint Actuator.
-- Theo dõi số lần delivery, mã HTTP, latency và refresh event được phát ra.
-- Thiết kế xử lý lặp an toàn; webhook có thể được gửi lại khi provider timeout hoặc người vận hành bấm redeliver.
+- Expose the webhook endpoint only over HTTPS.
+- Restrict source networks at the ingress/firewall when possible, without substituting IP allowlists for signatures/secrets.
+- Configure appropriate request body size limits and rate limits.
+- Never log `X-Gitlab-Token`, signatures, or sensitive raw payloads.
+- Separate `/monitor` access permissions from config-reading APIs and Actuator endpoints.
+- Monitor delivery counts, HTTP status codes, latency, and emitted refresh events.
+- Design for safe duplicate handling; webhooks may be redelivered on provider timeouts or manual operator redeliveries.
 
-## 10. Xác minh phiên bản và các bản vá bảo mật
+## 10. Verifying versions and security patches
 
-Webhook secret validation không xuất hiện trong tài liệu của mọi release. Ví dụ tài liệu Spring Cloud Config 4.3.4 mô tả `/monitor` và Bus nhưng chưa liệt kê webhook secret validation. Tài liệu 5.0.7 và 5.1.0 có mục Webhook Secret Validation với các thuộc tính GitHub/GitLab nêu ở trên.
+Webhook secret validation does not appear in every release's documentation. For example, Spring Cloud Config 4.3.4 documentation describes `/monitor` and the Bus without listing webhook secret validation. Documentation for 5.0.7 and 5.1.0 includes a Webhook Secret Validation section with the GitHub/GitLab properties shown above.
 
-Spring công bố CVE-2026-47837 về việc webhook request đến `/monitor` không được xác minh. Advisory liệt kê các dải bị ảnh hưởng và bản sửa như sau:
+Spring published CVE-2026-47837 regarding unauthenticated webhook requests to `/monitor`. The advisory lists affected ranges and fixes as follows:
 
-| Nhánh Spring Cloud Config | Phiên bản bị ảnh hưởng | Bản sửa được advisory nêu |
+| Spring Cloud Config branch | Affected versions | Fix noted in advisory |
 |---|---|---|
-| 5.0.x | 5.0.0 đến 5.0.4 | 5.0.5 (OSS) |
-| 4.3.x | 4.3.0 đến 4.3.4 | 4.3.5 (Enterprise Support Only) |
-| 4.0.x đến 4.2.x | 4.0.0 đến 4.2.8 | 4.2.9 (Enterprise Support Only) |
-| 3.1.x | 3.1.14 và các bản trước đó | 3.1.15 (Enterprise Support Only) |
+| 5.0.x | 5.0.0 to 5.0.4 | 5.0.5 (OSS) |
+| 4.3.x | 4.3.0 to 4.3.4 | 4.3.5 (Enterprise Support Only) |
+| 4.0.x to 4.2.x | 4.0.0 to 4.2.8 | 4.2.9 (Enterprise Support Only) |
+| 3.1.x | 3.1.14 and earlier | 3.1.15 (Enterprise Support Only) |
 
-Advisory CVE-2026-59315 cũng nêu các dải phiên bản trên bị ảnh hưởng bởi lỗi từ chối dịch vụ qua monitor payload và các bản sửa tương ứng. Với bản OSS, ưu tiên nâng lên một release đã được sửa trong nhánh được hỗ trợ; tại thời điểm tài liệu được tra cứu, Spring Cloud Config 5.0.7 và 5.1.0 có tài liệu webhook validation. Với nhánh enterprise, làm theo ma trận hỗ trợ và bản vá được nhà cung cấp cấp.
+Advisory CVE-2026-59315 also notes the version ranges above as affected by a denial-of-service vulnerability via monitor payloads along with the corresponding fixes. For OSS deployments, prioritize upgrading to a patched release on a supported branch; at the time of writing, Spring Cloud Config 5.0.7 and 5.1.0 document webhook validation. For enterprise branches, follow the vendor's support matrix and patch releases.
 
-Không chỉ kiểm tra version của `spring-cloud-config-server`. Hãy kiểm tra version thực tế của `spring-cloud-config-monitor` trong dependency tree/runtime classpath; tránh trường hợp server và monitor kéo về các version không đồng bộ. Dùng Spring Cloud BOM tương thích với Spring Boot của dự án, không override riêng một module mà không kiểm tra release train.
+Do not check only the version of `spring-cloud-config-server`. Inspect the actual version of `spring-cloud-config-monitor` in the dependency tree/runtime classpath; avoid pulling mismatched versions of server and monitor. Use a Spring Cloud BOM compatible with your project's Spring Boot version rather than overriding individual modules without checking the release train.
 
-Sau khi nâng cấp, xác nhận bằng các test âm/dương:
+After upgrading, verify with positive and negative tests:
 
-- Webhook GitHub có secret đúng được chấp nhận.
-- GitHub thiếu hoặc sai `X-Hub-Signature-256` bị từ chối.
-- GitLab có `X-Gitlab-Token` đúng được chấp nhận.
-- GitLab thiếu hoặc sai token bị từ chối.
-- Payload không được xác thực không tạo refresh event.
-- Provider và server dùng cùng secret sau khi secret được rotate.
+- GitHub webhook with the valid secret is accepted.
+- GitHub request missing or having an invalid `X-Hub-Signature-256` is rejected.
+- GitLab request with the valid `X-Gitlab-Token` is accepted.
+- GitLab request missing or having an invalid token is rejected.
+- Unauthenticated payloads do not generate refresh events.
+- Provider and server use the same secret after secret rotation.
 
-## 11. Kiểm tra delivery và kết quả refresh
+## 11. Inspecting deliveries and refresh results
 
-### Kiểm tra từ GitHub
+### Inspecting from GitHub
 
-Trong **Settings → Webhooks → Recent Deliveries**:
+Under **Settings → Webhooks → Recent Deliveries**:
 
-1. Chọn một delivery có event `push`.
-2. Xác nhận URL và HTTP method là `POST`.
-3. Xem request headers có `X-GitHub-Event: push` và `X-Hub-Signature-256`.
-4. Kiểm tra response status và body của Config Server.
-5. Nếu thất bại, dùng Redeliver sau khi sửa endpoint/secret.
+1. Select a delivery with event `push`.
+2. Confirm the URL and HTTP method is `POST`.
+3. Check request headers for `X-GitHub-Event: push` and `X-Hub-Signature-256`.
+4. Inspect Config Server's response status and body.
+5. If it failed, use Redeliver after fixing the endpoint or secret.
 
-### Kiểm tra từ GitLab
+### Inspecting from GitLab
 
-Trong **Settings → Webhooks → Recent events**:
+Under **Settings → Webhooks → Recent events**:
 
-1. Chọn delivery Push Hook.
-2. Kiểm tra `X-Gitlab-Event` và `X-Gitlab-Token` nếu đang dùng Secret token.
-3. Xem request/response details và HTTP status.
-4. Dùng Test → Push events để gửi lại một event thử nghiệm.
-5. Kiểm tra webhook không bị tự động disable do nhiều lần lỗi liên tiếp.
+1. Select a Push Hook delivery.
+2. Check `X-Gitlab-Event` and `X-Gitlab-Token` if using a Secret token.
+3. Inspect request/response details and HTTP status.
+4. Use Test → Push events to resend a test event.
+5. Verify the webhook has not been auto-disabled due to consecutive failures.
 
-### Kiểm tra ở Config Server và client
+### Inspecting on Config Server and clients
 
-Theo dõi log Config Server để xác nhận request vào `/monitor`, extractor nhận diện đường dẫn, application được nhắm mục tiêu và notifier được gọi. Nếu dùng Bus, kiểm tra broker publish/subscribe và log nhận `RefreshRemoteApplicationEvent` ở client. Nếu dùng HTTP notifier, kiểm tra DiscoveryClient tìm thấy instance và refresh endpoint của client trả response thành công.
+Monitor Config Server logs to confirm the request reached `/monitor`, the extractor recognized the paths, target applications were identified, and the notifier was invoked. If using the Bus, check broker publish/subscribe activity and client logs receiving `RefreshRemoteApplicationEvent`. If using the HTTP notifier, verify `DiscoveryClient` found instances and client refresh endpoints returned success responses.
 
-Cuối cùng, truy vấn Config Server Environment API và Actuator `env`/`configprops` trên client để xác nhận giá trị đã thay đổi. Webhook HTTP 2xx chỉ chứng minh endpoint đã nhận/xử lý request; nó không tự chứng minh mọi bean trong ứng dụng đã được refresh thành công.
+Finally, query Config Server's Environment API and Actuator `env`/`configprops` on clients to confirm values changed. A 2xx webhook HTTP response only proves the endpoint received/processed the request; it does not prove every bean in the application refreshed successfully.
 
-## 12. Mã lỗi thường gặp
+## 12. Common error codes
 
-| Kết quả | Nguyên nhân có thể | Hướng xử lý |
+| Outcome | Possible cause | Resolution |
 |---|---|---|
-| `2xx` nhưng client chưa đổi cấu hình | Webhook được nhận nhưng Bus/client notifier chưa chạy, Git chưa fetch commit mới hoặc bean không hỗ trợ refresh | Kiểm tra log monitor, broker/DiscoveryClient, Git refresh và giá trị ở client |
-| `403 Forbidden` | Thiếu/sai webhook secret hoặc chữ ký/token không khớp | So sánh secret ở provider và Config Server; kiểm tra raw body proxy có bị thay đổi không |
-| `404 Not Found` | Sai URL, context path, Config Server prefix hoặc route proxy | Gọi đúng `/monitor` qua đường dẫn công khai và kiểm tra rewrite |
-| `400 Bad Request` | Payload/event không đúng định dạng mà extractor hỗ trợ | Xem event type, content type và payload; kiểm tra extractor/version |
-| `5xx` | Lỗi xử lý monitor, broker, Git backend hoặc notifier | Đối chiếu stack trace, Git URI, broker và client endpoint |
-| Timeout | Config Server/gateway phản hồi chậm hoặc backend quá tải | Đưa xử lý nặng sang async nếu có custom receiver; kiểm tra Git fetch và broker |
-| Một số ứng dụng refresh, số khác không | File path không khớp application hoặc bị ignored-paths loại bỏ | Kiểm tra danh sách path và quy tắc ánh xạ |
-| GitLab tự disable webhook | Nhiều delivery liên tiếp trả lỗi hoặc timeout | Sửa endpoint, secret, TLS và phản hồi nhanh; gửi test để bật lại |
+| `2xx` but clients have not updated config | Webhook received, but Bus/client notifier did not run, Git has not fetched the new commit, or bean does not support refresh | Check monitor logs, broker/`DiscoveryClient`, Git refresh, and client values |
+| `403 Forbidden` | Missing/wrong webhook secret or mismatched signature/token | Compare secret on provider and Config Server; check whether a proxy altered the raw body |
+| `404 Not Found` | Wrong URL, context path, Config Server prefix, or proxy route | Call the exact `/monitor` path over the public route and inspect rewrites |
+| `400 Bad Request` | Payload/event does not match a format supported by the extractor | Check event type, content type, and payload; check extractor/version |
+| `5xx` | Error processing monitor, broker, Git backend, or notifier | Inspect stack trace, Git URI, broker, and client endpoints |
+| Timeout | Slow Config Server/gateway response or overloaded backend | Offload heavy processing asynchronously if using a custom receiver; check Git fetch and broker |
+| Some applications refresh, others do not | File path did not match application or was excluded by `ignored-paths` | Check path list and mapping rules |
+| GitLab auto-disables webhook | Multiple consecutive deliveries returned errors or timed out | Fix endpoint, secret, TLS, and response latency; send a test event to re-enable |
 
-## 13. Checklist triển khai production
+## 13. Production deployment checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing criteria |
 |---|---|
-| Phiên bản | Config Server và config-monitor dùng bản đã vá; BOM và Spring Boot tương thích |
-| Dependency | Có `spring-cloud-config-monitor`; Bus binder hoặc DiscoveryClient phù hợp với notifier đã chọn |
-| URL | Webhook trỏ đúng HTTPS URL, context path/prefix và ingress route |
-| Event | Chỉ bật Push events nếu mục tiêu là thay đổi commit cấu hình |
-| Secret | GitHub HMAC hoặc GitLab token được cấu hình khớp với provider |
-| GitLab signing token | Đã xác nhận cơ chế header tương thích; không giả định `webhook-signature` được built-in validator hỗ trợ |
-| Payload | Extractor nhận diện đúng đường dẫn file thay đổi và application đích |
-| Scope | `ignored-paths` và `max-paths` phù hợp với cấu trúc repository |
-| Notifier | Bus có ở server/client hoặc HTTP notifier có DiscoveryClient và refresh endpoint |
-| Git freshness | Config Server fetch được commit mới; refresh-rate không làm client nhận cấu hình cũ ngoài dự kiến |
-| Security | `/monitor` được xác minh secret, giới hạn mạng, TLS, rate limit và log được làm sạch |
-| Observability | Có delivery history, request ID, log monitor, Bus/notifier metrics và kiểm tra giá trị client |
-| Recovery | Có hướng dẫn rotate secret, redeliver webhook và rollback commit cấu hình |
+| Version | Config Server and config-monitor run patched versions; BOM and Spring Boot are compatible |
+| Dependencies | `spring-cloud-config-monitor` present; Bus binder or `DiscoveryClient` matches chosen notifier |
+| URL | Webhook points to exact HTTPS URL, context path/prefix, and ingress route |
+| Events | Only Push events enabled if target is configuration commit changes |
+| Secret | GitHub HMAC or GitLab token configured to match provider |
+| GitLab signing token | Compatible header mechanism confirmed; do not assume `webhook-signature` is supported by built-in validator |
+| Payload | Extractor accurately identifies changed file paths and target applications |
+| Scope | `ignored-paths` and `max-paths` match repository structure |
+| Notifier | Bus present on server/clients or HTTP notifier has `DiscoveryClient` and refresh endpoints |
+| Git freshness | Config Server fetches new commits; `refresh-rate` does not cause unexpected stale reads |
+| Security | `/monitor` verifies secrets, restricts networks, enforces TLS, rate-limits, and sanitizes logs |
+| Observability | Delivery history, request IDs, monitor logs, Bus/notifier metrics, and client value checks in place |
+| Recovery | Procedures ready for secret rotation, webhook redelivery, and configuration commit rollback |
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Key takeaways
 
-- `spring-cloud-config-monitor` cung cấp khả năng nhận notification tại `/monitor`; webhook thường là HTTP `POST`.
-- GitHub push dùng `X-GitHub-Event: push`; GitLab push dùng `X-Gitlab-Event: Push Hook`.
-- Mặc định extractor dùng đường dẫn file thay đổi để xác định application; file `application.*` có thể tác động tới mọi ứng dụng.
-- `ignored-paths` loại trừ file không cần refresh; `max-paths` mặc định xử lý tối đa 20 path mỗi notification.
-- `RefreshRemoteApplicationEvent` qua Bus cần Bus ở cả Config Server và Config Client.
-- HTTP property-path notifier được tài liệu 5.1.0 mô tả khi Bus không khả dụng; nó cần DiscoveryClient và refresh endpoint ở client.
-- GitHub dùng HMAC-SHA256 trong `X-Hub-Signature-256`; GitLab built-in validation của Config Server dùng `X-Gitlab-Token`.
-- Không giả định GitLab Standard Webhooks signing token mới được built-in validator hỗ trợ nếu tài liệu release chưa liệt kê header đó.
-- Nâng cấp khỏi các phiên bản bị ảnh hưởng CVE-2026-47837 và CVE-2026-59315; kiểm tra đúng artifact `spring-cloud-config-monitor`.
-- Webhook 2xx không bảo đảm bean đã đổi giá trị; xác minh cả Git fetch, event delivery và Environment/bean ở client.
+- `spring-cloud-config-monitor` provides notification intake at `/monitor`; webhooks are typically HTTP `POST`.
+- GitHub push uses `X-GitHub-Event: push`; GitLab push uses `X-Gitlab-Event: Push Hook`.
+- By default, the extractor uses changed file paths to identify applications; `application.*` files can impact all applications.
+- `ignored-paths` excludes files that do not need refreshes; `max-paths` processes up to 20 paths per notification by default.
+- `RefreshRemoteApplicationEvent` over the Bus requires the Bus on both Config Server and Config Clients.
+- The HTTP property-path notifier is documented in 5.1.0 when the Bus is unavailable; it requires `DiscoveryClient` and client refresh endpoints.
+- GitHub uses HMAC-SHA256 in `X-Hub-Signature-256`; Config Server's built-in GitLab validation uses `X-Gitlab-Token`.
+- Do not assume the newer GitLab Standard Webhooks signing token is supported by the built-in validator unless your release documentation lists that header.
+- Upgrade away from versions affected by CVE-2026-47837 and CVE-2026-59315; verify the exact `spring-cloud-config-monitor` artifact version.
+- A 2xx webhook response does not guarantee beans updated their values; verify Git fetch, event delivery, and client-side Environment/beans.
 
-Webhook biến một commit cấu hình thành tín hiệu refresh tự động. Tích hợp đáng tin cậy cần đồng thời đúng endpoint, payload extractor, notifier, Git freshness và xác minh danh tính của provider. Hãy kiểm tra theo đúng phiên bản Spring Cloud Config và GitLab/GitHub đang chạy; đây là cách tránh một webhook trông có vẻ hoạt động nhưng thực tế không refresh, hoặc một endpoint monitor nhận được request giả mạo.
+Webhooks turn a configuration commit into an automated refresh signal. A reliable integration simultaneously requires the right endpoint, payload extractor, notifier, Git freshness, and provider identity verification. Verify against the exact versions of Spring Cloud Config and GitLab/GitHub you operate; this prevents a webhook that looks active on paper from failing to refresh clients or exposing a monitor endpoint to forged requests.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config 5.1 — Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-bus.html)
 - [Spring Cloud Config 5.0 — Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/5.0/server/push-notifications-and-bus.html)

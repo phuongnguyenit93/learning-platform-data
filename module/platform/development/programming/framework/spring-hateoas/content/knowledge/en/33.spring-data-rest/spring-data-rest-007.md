@@ -1,30 +1,30 @@
-# Excerpt projection
+# Excerpt Projections
 
-Spring Data REST có thể xuất một entity thành representation chứa nhiều thuộc tính hơn mức client cần trong một màn hình danh sách. Ví dụ, entity `Person` có tên, email, số điện thoại, địa chỉ và thông tin nội bộ; collection endpoint chỉ cần tên cùng thành phố để hiển thị danh sách. **Projection** cho phép định nghĩa một góc nhìn của entity bằng interface, còn **excerpt projection** là projection được áp dụng mặc định cho các item nhúng trong collection resource.
+Spring Data REST can export an entity as a representation containing more properties than a client needs on a list screen. For example, a `Person` entity has a name, email, phone number, address, and internal notes; the collection endpoint only needs the name and city to render a list. A **projection** lets you define a view of an entity using an interface, while an **excerpt projection** is a projection applied by default to embedded items inside a collection resource.
 
-Spring Data REST dùng `@Projection` để đặt tên cho góc nhìn và `excerptProjection` trên `@RepositoryRestResource` để chọn projection mặc định cho collection của repository. Client vẫn có thể yêu cầu một projection cụ thể bằng query parameter `projection` nếu projection đó đã được đăng ký và được công bố.
+Spring Data REST uses `@Projection` to name the view and `excerptProjection` on `@RepositoryRestResource` to choose the default projection for the repository's collection. Clients can still request a specific projection using the `projection` query parameter if that projection has been registered and published.
 
-Bài học này thuộc chương **Spring Data REST** trong module **SPRING_HATEOAS**, tập trung vào cách định nghĩa excerpt projection, áp dụng cho collection resource, yêu cầu projection cho item resource, lồng projection, tạo thuộc tính tính toán và hiểu giới hạn về hiệu năng, ghi dữ liệu và bảo mật.
+This lesson belongs to the **Spring Data REST** chapter in the **SPRING_HATEOAS** module, focusing on how to define excerpt projections, apply them to collection resources, request projections on item resources, nest projections, create computed properties, and understand performance, write-operation, and security limitations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích projection và excerpt projection trong Spring Data REST.
-- Tạo interface projection bằng `@Projection`.
-- Cấu hình `excerptProjection` trên repository.
-- Phân biệt hành vi của collection resource và item resource.
-- Yêu cầu projection tường minh bằng query parameter `projection`.
-- Tạo nested projection và thuộc tính tính toán bằng SpEL.
-- Đăng ký projection để Spring Data REST phát hiện.
-- Đánh giá tác động của projection tới payload, truy vấn, bảo mật và hợp đồng API.
-- Kiểm thử projection bằng MockMvc.
+- Explain projections and excerpt projections in Spring Data REST.
+- Create a projection interface using `@Projection`.
+- Configure `excerptProjection` on a repository.
+- Distinguish collection resource behavior from item resource behavior.
+- Request an explicit projection using the `projection` query parameter.
+- Create nested projections and computed properties with SpEL.
+- Register projections so Spring Data REST discovers them.
+- Evaluate the impact of projections on payloads, queries, security, and API contracts.
+- Test projections with MockMvc.
 
-## 1. Projection giải quyết vấn đề gì?
+## 1. What Problem Do Projections Solve?
 
-Một entity thường chứa dữ liệu phục vụ nhiều use case. Nếu collection endpoint trả toàn bộ thuộc tính của entity, response có thể lớn và làm lộ dữ liệu mà màn hình danh sách không cần. Ngược lại, nếu tạo DTO riêng cho mọi màn hình, ứng dụng phải duy trì nhiều kiểu dữ liệu và endpoint mapping.
+An entity often holds data serving multiple use cases. If a collection endpoint returns every property of the entity, responses can grow large and expose data the list screen does not need. Conversely, creating a separate DTO for every screen forces the application to maintain many data types and endpoint mappings.
 
-Projection định nghĩa một tập thuộc tính mà client cần nhìn thấy. Spring Data REST tạo projection từ interface getter, rồi dùng projection đó để biểu diễn entity trong response.
+A projection defines the set of properties a client needs to see. Spring Data REST creates a projection from interface getters, and then uses that projection to represent the entity in the response.
 
-Ví dụ entity `Person`:
+Example `Person` entity:
 
 ```java
 import jakarta.persistence.Entity;
@@ -53,7 +53,7 @@ public class Person {
 }
 ```
 
-Màn hình danh sách chỉ cần `firstName`, `lastName` và `city`. Projection giúp công bố đúng góc nhìn đó mà không cần thay đổi entity gốc:
+The list screen only needs `firstName`, `lastName`, and `city`. A projection lets you publish that exact view without altering the original entity:
 
 ```java
 import org.springframework.data.rest.core.config.Projection;
@@ -69,11 +69,11 @@ public interface PersonExcerpt {
 }
 ```
 
-Projection là interface, không phải entity mới và không tạo bảng database mới. Spring Data REST tạo projection proxy để đọc các thuộc tính từ entity nguồn.
+A projection is an interface, not a new entity, and it does not create a new database table. Spring Data REST creates a projection proxy to read properties from the source entity.
 
-## 2. Khai báo excerptProjection trên repository
+## 2. Declaring excerptProjection on a Repository
 
-Để áp dụng projection làm mặc định cho các item trong collection resource, khai báo `excerptProjection` trên `@RepositoryRestResource`:
+To apply a projection as the default for items in a collection resource, declare `excerptProjection` on `@RepositoryRestResource`:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -88,16 +88,16 @@ public interface PersonRepository extends JpaRepository<Person, Long> {
 }
 ```
 
-Với cấu hình này, collection resource được xuất tại `/people`. Khi client gọi collection endpoint, các item nhúng trong `_embedded.people` sử dụng `PersonExcerpt` làm representation mặc định.
+With this configuration, the collection resource is exported at `/people`. When a client calls the collection endpoint, items embedded in `_embedded.people` use `PersonExcerpt` as their default representation.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /people
 Accept: application/hal+json
 ```
 
-Response rút gọn có dạng:
+An abbreviated response looks like:
 
 ```json
 {
@@ -120,32 +120,32 @@ Response rút gọn có dạng:
 }
 ```
 
-Response minh họa phần content của item chỉ có các thuộc tính do projection khai báo. Các link hypermedia vẫn được Spring Data REST tạo theo repository và resource mapping.
+The response illustrates that item content contains only the properties declared by the projection. Hypermedia links are still generated by Spring Data REST according to the repository and resource mappings.
 
-## 3. Excerpt projection chỉ là mặc định cho collection resource
+## 3. Excerpt Projections Apply Only by Default to Collection Resources
 
-Một điểm quan trọng là `excerptProjection` không tự động thay representation của item resource. Collection resource và item resource là hai dạng tài nguyên khác nhau:
+An important point is that `excerptProjection` does not automatically replace the item resource's representation. Collection resources and item resources are two different resource kinds:
 
-| Request | Hành vi mặc định |
+| Request | Default Behavior |
 |---|---|
-| `GET /people` | Các item trong `_embedded.people` dùng excerpt projection đã cấu hình. |
-| `GET /people/1` | Item resource dùng representation mặc định của entity, trừ khi client yêu cầu projection cụ thể. |
-| `GET /people/1?projection=personExcerpt` | Item resource dùng projection có tên `personExcerpt`, nếu projection được phát hiện/đăng ký. |
+| `GET /people` | Items in `_embedded.people` use the configured excerpt projection. |
+| `GET /people/1` | The item resource uses the entity's default representation unless the client requests a specific projection. |
+| `GET /people/1?projection=personExcerpt` | The item resource uses the projection named `personExcerpt`, if that projection is discovered/registered. |
 
-Sự khác biệt này cho phép collection trả representation gọn để hiển thị danh sách, trong khi item resource vẫn có thể cung cấp góc nhìn chi tiết hơn. Nếu muốn item resource cũng dùng một projection, client phải yêu cầu projection tương ứng hoặc ứng dụng phải thiết kế hợp đồng riêng.
+This distinction allows a collection to return a compact representation for list views while the item resource can still provide a more detailed view. If you want the item resource to also use a projection, the client must request that projection or the application must design a separate contract.
 
-Không nên cho rằng `excerptProjection` là cấu hình che giấu thuộc tính trên toàn bộ API. Nó không tự động thay đổi mọi representation, association resource hay endpoint tùy chỉnh.
+Do not assume `excerptProjection` is a configuration for hiding properties across the entire API. It does not automatically change every representation, association resource, or custom endpoint.
 
-## 4. Yêu cầu projection tường minh bằng query parameter
+## 4. Explicitly Requesting a Projection via Query Parameter
 
-Spring Data REST cho phép client chọn projection đã đăng ký bằng query parameter `projection`:
+Spring Data REST lets clients select a registered projection using the `projection` query parameter:
 
 ```http
 GET /people/1?projection=personExcerpt
 Accept: application/hal+json
 ```
 
-Giá trị của query parameter là `name` trong `@Projection`, không phải tên interface Java. Ví dụ:
+The query parameter value is the `name` in `@Projection`, not the Java interface name. For example:
 
 ```java
 @Projection(name = "personExcerpt", types = Person.class)
@@ -156,9 +156,9 @@ public interface PersonExcerpt {
 }
 ```
 
-Client phải gửi `projection=personExcerpt`. Gửi `projection=PersonExcerpt` sẽ không đúng nếu tên projection đã khai báo là `personExcerpt`.
+The client must send `projection=personExcerpt`. Sending `projection=PersonExcerpt` is incorrect when the declared projection name is `personExcerpt`.
 
-Có thể định nghĩa nhiều projection cho cùng entity để phục vụ các nhu cầu khác nhau:
+You can define multiple projections for the same entity to serve different needs:
 
 ```java
 @Projection(name = "personContact", types = Person.class)
@@ -174,13 +174,13 @@ public interface PersonContact {
 }
 ```
 
-Khi đó client có thể yêu cầu `?projection=personContact` cho một góc nhìn liên hệ. Các projection cần có tên duy nhất trong phạm vi được phát hiện để client không phải đoán projection nào sẽ được chọn.
+Clients can then request `?projection=personContact` for a contact view. Projections must have unique names within the discovered scope so clients do not have to guess which projection will be chosen.
 
-## 5. Spring Data REST phát hiện projection ở đâu?
+## 5. Where Does Spring Data REST Discover Projections?
 
-Spring Data REST tự phát hiện các interface projection có `@Projection` trong package của repository và các package con. Để cách phát hiện mặc định hoạt động dễ dự đoán, đặt projection gần repository quản lý entity tương ứng.
+Spring Data REST automatically discovers projection interfaces annotated with `@Projection` in the repository's package and its subpackages. To make default discovery predictable, place projections near the repository managing the corresponding entity.
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.example.people
@@ -190,7 +190,7 @@ com.example.people
 └── PersonContact.java
 ```
 
-Nếu projection nằm ngoài package được quét, nó có thể không xuất hiện trong danh sách projection được hỗ trợ và query parameter `projection` không phân giải được tên đó. Khi cần tổ chức projection ở package riêng, hãy đăng ký rõ ràng bằng `RepositoryRestConfigurer`:
+If a projection sits outside scanned packages, it may not appear in the list of supported projections and the `projection` query parameter will fail to resolve that name. When you need to organize projections in a separate package, register them explicitly with `RepositoryRestConfigurer`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -214,11 +214,11 @@ class RestRepositoryConfiguration implements RepositoryRestConfigurer {
 }
 ```
 
-Ví dụ đăng ký tường minh hữu ích khi projection không nằm trong package mặc định được phát hiện. Nếu projection đã được tự động phát hiện, không cần đăng ký lại chỉ để làm cho nó hoạt động.
+The explicit registration example is useful when projections do not live in the default discovered package. If a projection is already auto-discovered, there is no need to register it again just to make it work.
 
-## 6. Thêm thuộc tính tính toán bằng SpEL
+## 6. Adding Computed Properties with SpEL
 
-Projection không chỉ expose trực tiếp getter của entity. Có thể dùng `@Value` với SpEL để tạo một thuộc tính tính toán:
+Projections do more than directly expose entity getters. You can use `@Value` with SpEL to create a computed property:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -238,11 +238,11 @@ public interface PersonExcerpt {
 }
 ```
 
-`target` đại diện cho đối tượng nguồn. Getter `getDisplayName()` không yêu cầu entity có field `displayName`; giá trị được tính từ `firstName` và `lastName`.
+`target` represents the source object. The `getDisplayName()` getter does not require the entity to have a `displayName` field; the value is computed from `firstName` and `lastName`.
 
-Đây là phiên bản mở rộng của `PersonExcerpt` ở mục 1: thêm getter `getDisplayName()` vào cùng interface, không tạo thêm một interface trùng tên trong dự án.
+This is an extended version of `PersonExcerpt` from Section 1: adding `getDisplayName()` to the same interface rather than creating another interface with the same name in the project.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -253,13 +253,13 @@ Ví dụ JSON:
 }
 ```
 
-SpEL phù hợp cho phép tính đơn giản phục vụ representation. Không nên đặt truy vấn nặng, gọi dịch vụ từ xa hoặc quy tắc nghiệp vụ phức tạp trong biểu thức projection. Những logic đó nên nằm trong service hoặc một lớp trình bày riêng có thể kiểm thử rõ ràng.
+SpEL is suitable for simple computations serving representations. Avoid placing heavy queries, remote service calls, or complex business rules inside projection expressions. Such logic belongs in a service or a dedicated presentation layer that can be tested clearly.
 
-## 7. Nested projection cho thuộc tính liên kết
+## 7. Nested Projections for Associated Properties
 
-Entity có thể chứa association tới entity khác. Projection có thể khai báo getter trả về một projection khác để giới hạn dữ liệu của quan hệ lồng nhau.
+An entity can contain associations to other entities. A projection can declare a getter returning another projection to restrict the data of nested relationships.
 
-Ví dụ entity `Address`:
+Example `Address` entity:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -275,7 +275,7 @@ public class Address {
 }
 ```
 
-Projection cho địa chỉ:
+Projection for the address:
 
 ```java
 public interface AddressExcerpt {
@@ -286,7 +286,7 @@ public interface AddressExcerpt {
 }
 ```
 
-Projection người dùng có thể trả về nested projection:
+A person projection can return the nested projection:
 
 ```java
 @Projection(name = "personWithAddress", types = Person.class)
@@ -300,13 +300,13 @@ public interface PersonWithAddress {
 }
 ```
 
-Ví dụ này giả định `Person` có thuộc tính `address` tương ứng kiểu `Address`. `AddressExcerpt` là nested projection interface được tham chiếu từ projection ngoài; không cần đăng ký nó như một projection độc lập nếu chỉ dùng cho getter lồng nhau. Nested projection giúp representation chỉ công bố `city` và `postalCode` của địa chỉ thay vì toàn bộ thuộc tính.
+This example assumes `Person` has an `address` property of type `Address`. `AddressExcerpt` is a nested projection interface referenced from the outer projection; it does not need to be registered as a standalone projection if it is only used for the nested getter. Nested projections ensure the representation publishes only `city` and `postalCode` of the address rather than all properties.
 
-Với association tới entity khác, có thể dùng projection interface cho kiểu đích tương tự. Cần cân nhắc lazy loading và số lượng association được truy cập; nested projection sâu hoặc lặp qua collection lớn có thể khiến response tốn nhiều truy vấn và payload hơn dự kiến.
+For associations to other entities, you can use a projection interface for the target type in the same way. Watch out for lazy loading and the number of associations accessed; deep nested projections or iterating over large collections can make responses consume far more queries and payload size than expected.
 
-## 8. Projection cho collection và association
+## 8. Projections for Collections and Associations
 
-Projection có thể khai báo getter trả về collection hoặc kiểu lồng nhau. Ví dụ một người có nhiều đơn hàng:
+A projection can declare getters returning collections or nested types. For example, a person has many orders:
 
 ```java
 import java.math.BigDecimal;
@@ -333,46 +333,46 @@ public interface OrderExcerpt {
 }
 ```
 
-Đoạn code giả định `Person` có thuộc tính `orders` kiểu collection của `Order`. Khi serialize, projection có thể biểu diễn các phần tử theo `OrderExcerpt`.
+The snippet assumes `Person` has an `orders` property of a collection type of `Order`. When serializing, the projection can represent elements using `OrderExcerpt`.
 
-Không nên đưa một collection không giới hạn vào excerpt projection của mọi item trong một collection resource. Ví dụ `/people` có 100 người, mỗi người lại nhúng hàng trăm đơn hàng sẽ tạo payload rất lớn và có thể phát sinh N+1 query. Nếu client chỉ cần biết có các đơn hàng liên quan, giữ association dưới dạng link thường hợp lý hơn; client có thể theo link khi cần.
+Do not embed an unbounded collection inside an excerpt projection for every item in a collection resource. For example, `/people` with 100 people, each embedding hundreds of orders, produces huge payloads and risks N+1 queries. If clients only need to know related orders exist, keeping the association as a link is usually better; clients can follow the link when needed.
 
-## 9. Excerpt projection không phải DTO và không tự tối ưu SQL
+## 9. Excerpt Projections Are Not DTOs and Do Not Automatically Optimize SQL
 
-Projection của Spring Data REST là cơ chế định hình representation. Nó không đồng nghĩa với việc repository chỉ select đúng các cột mà interface khai báo.
+A Spring Data REST projection is a representation-shaping mechanism. It does not mean the repository selects only the columns declared by the interface.
 
-Với repository resource, Spring Data REST thường lấy entity từ repository rồi dùng projection để biểu diễn. Nếu getter truy cập association lazy, quá trình serialize có thể kích hoạt thêm truy vấn. Vì vậy, projection gọn hơn về JSON chưa chắc làm truy vấn database nhẹ hơn.
+For repository resources, Spring Data REST usually loads the entity from the repository and then applies the projection to render it. If a getter accesses a lazy association, serialization can trigger extra queries. Thus, a smaller JSON projection does not necessarily mean a lighter database query.
 
-Phân biệt các cơ chế:
+Distinguish these mechanisms:
 
-| Cơ chế | Mục đích | Tác động chính |
+| Mechanism | Purpose | Primary Effect |
 |---|---|---|
-| Spring Data REST projection | Chọn góc nhìn khi serialize repository resource | Thay đổi representation trả về. |
-| Spring Data interface/class projection trong repository query | Định nghĩa kiểu kết quả truy vấn | Có thể ảnh hưởng cách Spring Data tạo truy vấn và dữ liệu tải. |
-| DTO mapping trong service/controller | Xây response theo hợp đồng do ứng dụng kiểm soát | Có thể kết hợp nhiều nguồn dữ liệu và quy tắc trình bày. |
-| JPA entity graph/fetch plan | Điều khiển association cần tải | Tác động đến chiến lược fetch. |
+| Spring Data REST projection | Choose a view when serializing a repository resource | Changes the returned representation. |
+| Spring Data interface/class projection in repository queries | Define the query result type | Can influence how Spring Data constructs queries and loads data. |
+| DTO mapping in service/controller | Build responses under an application-controlled contract | Can combine multiple data sources and presentation rules. |
+| JPA entity graph/fetch plan | Control which associations are loaded | Affects the fetch strategy. |
 
-Nếu mục tiêu là tối ưu số cột, số join hoặc số truy vấn, cần xem xét repository query, DTO projection, entity graph và fetch strategy. Không dùng `excerptProjection` như cam kết rằng SQL đã được tối ưu.
+If the goal is optimizing column count, join count, or query count, look at repository queries, DTO projections, entity graphs, and fetch strategies. Do not treat `excerptProjection` as a guarantee that SQL has been optimized.
 
-## 10. Excerpt projection không phải cơ chế phân quyền
+## 10. Excerpt Projections Are Not an Authorization Mechanism
 
-Projection có thể làm một số field không xuất hiện trong một representation, nhưng client có thể yêu cầu projection khác nếu projection đó được công bố. Item resource cũng không tự động bị ràng buộc bởi excerpt projection.
+A projection can omit certain fields from one representation, but clients can request a different projection if that projection is published. Item resources are also not automatically restricted by an excerpt projection.
 
-Không dùng excerpt projection để bảo vệ dữ liệu nhạy cảm. Nếu `Person` có `internalNote`, `salary` hoặc thông tin cá nhân cần giới hạn, hãy áp dụng authorization, thiết kế API và chính sách serialization phù hợp. Cần bảo đảm mọi đường truy cập, bao gồm item resource, projection tùy chọn và association resource, đều tuân theo chính sách bảo mật.
+Never use an excerpt projection to protect sensitive data. If `Person` has `internalNote`, `salary`, or personal information that must be restricted, apply proper authorization, API design, and serialization policies. Ensure every access path—including item resources, optional projections, and association resources—enforces security policies.
 
-Một projection có thể vô tình expose field nhạy cảm khi thêm getter mới. Hãy review projection như một phần của hợp đồng công khai, và kiểm thử các field không được phép xuất hiện.
+A projection can accidentally expose a sensitive field when a new getter is added. Review projections as part of the public contract, and write tests for fields that must not appear.
 
-## 11. Projection và cập nhật dữ liệu
+## 11. Projections and Data Updates
 
-Projection chủ yếu định hình cách đọc resource. Không nên coi projection là payload ghi dữ liệu hoặc kỳ vọng client có thể cập nhật entity bằng cách gửi lại JSON theo projection.
+Projections primarily shape how resources are read. Do not treat a projection as a write payload or expect clients to update an entity by sending back JSON shaped like a projection.
 
-Nếu cần cập nhật, dùng các endpoint ghi do Spring Data REST xuất hoặc controller/service tùy chỉnh theo hợp đồng ứng dụng. Request ghi cần được validate và phân quyền riêng. Projection không thay thế DTO request, command object hoặc logic cập nhật domain.
+When updates are needed, use write endpoints exported by Spring Data REST or custom controllers/services matching the application contract. Write requests must be validated and authorized separately. Projections do not replace request DTOs, command objects, or domain update logic.
 
-Ví dụ: `PersonExcerpt` chỉ có tên và thành phố. Điều đó không có nghĩa `PUT /people/1` chỉ được phép cập nhật ba field này. Khả năng cập nhật phụ thuộc mapping entity, repository exposure, HTTP method được export và quy tắc ứng dụng.
+For example, `PersonExcerpt` only has name and city. That does not mean `PUT /people/1` is only allowed to update those three fields. Updatability depends on entity mapping, repository exposure, exported HTTP methods, and application rules.
 
-## 12. Excerpt projection với repository nhiều kiểu representation
+## 12. Excerpt Projections with Repositories Supporting Multiple Representations
 
-Một repository có thể công bố excerpt projection mặc định và vẫn cho phép các projection khác được chọn theo query parameter:
+A repository can publish a default excerpt projection while still allowing other projections to be chosen via query parameters:
 
 ```java
 @RepositoryRestResource(
@@ -384,34 +384,34 @@ public interface PersonRepository extends JpaRepository<Person, Long> {
 }
 ```
 
-Các request minh họa:
+Illustrative requests:
 
 ```http
 GET /people
 Accept: application/hal+json
 ```
 
-Collection dùng excerpt projection mặc định.
+The collection uses the default excerpt projection.
 
 ```http
 GET /people/1?projection=personContact
 Accept: application/hal+json
 ```
 
-Item resource dùng projection `personContact` đã đăng ký.
+The item resource uses the registered `personContact` projection.
 
 ```http
 GET /people/1
 Accept: application/hal+json
 ```
 
-Item resource không tự động dùng excerpt projection chỉ vì repository đã khai báo `excerptProjection`.
+The item resource does not automatically use the excerpt projection merely because the repository declared `excerptProjection`.
 
-Nếu client yêu cầu một projection không tồn tại hoặc chưa được đăng ký, Spring Data REST không thể phân giải projection name. Client nên dùng tên projection được công bố trong profile/API documentation, không tự suy ra tên từ class Java.
+If a client requests a projection that does not exist or is not registered, Spring Data REST cannot resolve the projection name. Clients should use projection names published in the profile/API documentation rather than guessing names from Java classes.
 
-## 13. Kiểm thử excerpt projection bằng MockMvc
+## 13. Testing Excerpt Projections with MockMvc
 
-Kiểm thử cần xác nhận collection resource dùng projection mặc định và item resource chỉ dùng projection khi được yêu cầu tường minh.
+Tests should verify that the collection resource uses the default projection and that the item resource uses a projection only when explicitly requested.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -454,41 +454,41 @@ class PersonExcerptProjectionTest {
 }
 ```
 
-Ví dụ giả định test fixture đã tạo ít nhất một `Person` có `internalNote`, repository được export dưới `/people`, và `PersonExcerpt` đã được phát hiện. JSONPath của collection phụ thuộc collection relation thực tế; nếu repository dùng path hoặc rel tùy chỉnh, điều chỉnh `_embedded.people` theo response của ứng dụng.
+The example assumes the test fixture has created at least one `Person` with `internalNote`, the repository is exported under `/people`, and `PersonExcerpt` has been discovered. The collection JSONPath depends on the actual collection relation; if the repository uses a custom path or rel, adjust `_embedded.people` to match the application's response.
 
-Nên bổ sung test cho projection khác, nested projection, computed property và các field nhạy cảm không được phép xuất hiện. Test cũng cần xác nhận item resource không projection có representation đúng như hợp đồng đã thiết kế.
+Add tests for other projections, nested projections, computed properties, and sensitive fields that must not appear. Tests should also verify that an item resource without a projection returns the representation expected by the contract.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ excerpt projection áp dụng cho item resource | `GET /people/1` vẫn trả representation mặc định. | Dùng `?projection=personExcerpt` khi cần projection cho item. |
-| Quên `excerptProjection` trên repository | Collection không dùng projection mong muốn làm mặc định. | Khai báo `excerptProjection = PersonExcerpt.class`. |
-| Projection không được phát hiện | Query parameter projection không phân giải được tên. | Đặt trong package repository hoặc đăng ký qua `RepositoryRestConfigurer`. |
-| Dùng tên class thay tên projection | Query parameter không khớp projection. | Dùng giá trị `name` trong `@Projection`. |
-| Dùng projection để che giấu dữ liệu nhạy cảm | Endpoint khác hoặc projection khác vẫn có thể expose field. | Bảo vệ bằng authorization và thiết kế API. |
-| Cho rằng projection tối ưu SQL | Có thể vẫn tải entity đầy đủ hoặc phát sinh lazy query. | Phân tích SQL, dùng query projection/fetch plan khi cần. |
-| Nhúng collection lớn trong projection | Payload lớn và có nguy cơ N+1 query. | Dùng association link hoặc endpoint phân trang riêng. |
-| Đặt logic nghiệp vụ phức tạp trong SpEL | Khó kiểm thử và khó kiểm soát truy vấn. | Đưa logic vào service hoặc DTO mapper. |
-| Coi projection là request DTO | Nhầm lẫn hợp đồng đọc và ghi. | Thiết kế request model và update flow riêng. |
+| Thinking excerpt projection applies to item resources | `GET /people/1` still returns the default representation. | Use `?projection=personExcerpt` when a projection is needed for an item. |
+| Forgetting `excerptProjection` on the repository | Collection does not use the intended default projection. | Declare `excerptProjection = PersonExcerpt.class`. |
+| Projection not discovered | The projection query parameter fails to resolve the name. | Place in the repository package or register via `RepositoryRestConfigurer`. |
+| Using class name instead of projection name | Query parameter does not match the projection. | Use the `name` value from `@Projection`. |
+| Using projections to hide sensitive data | Other endpoints or projections can still expose the fields. | Protect with authorization and API design. |
+| Assuming projections optimize SQL | Full entities may still be loaded or lazy queries triggered. | Analyze SQL and use query projections/fetch plans when needed. |
+| Embedding large collections in projections | Large payloads and risk of N+1 queries. | Use association links or dedicated paginated endpoints. |
+| Putting complex business logic in SpEL | Hard to test and hard to control queries. | Move logic into services or DTO mappers. |
+| Treating projections as request DTOs | Confuses read and write contracts. | Design request models and update flows separately. |
 
-## 15. Quy trình triển khai excerpt projection
+## 15. Workflow for Implementing Excerpt Projections
 
-Khi muốn rút gọn representation của collection resource, thực hiện theo trình tự:
+When you want to trim the representation of a collection resource, follow these steps:
 
-1. Xác định collection cần hiển thị và các field thực sự cần thiết.
-2. Tạo interface projection với `@Projection(name = ..., types = ...)`.
-3. Đặt projection trong package repository có thể tự phát hiện hoặc đăng ký rõ ràng.
-4. Khai báo `excerptProjection` trên `@RepositoryRestResource`.
-5. Kiểm tra collection response để xác nhận `_embedded` dùng đúng projection.
-6. Nếu item resource cần góc nhìn khác, yêu cầu `?projection=...` hoặc thiết kế endpoint riêng.
-7. Dùng nested projection có chọn lọc và theo dõi lazy loading/N+1 query.
-8. Không xem projection là tối ưu SQL hay cơ chế phân quyền.
-9. Kiểm thử field được expose, field bị loại bỏ, relation và các projection tùy chọn qua HTTP.
+1. Identify the collection to display and the fields genuinely needed.
+2. Create a projection interface with `@Projection(name = ..., types = ...)`.
+3. Place the projection in a package the repository can auto-discover, or register it explicitly.
+4. Declare `excerptProjection` on `@RepositoryRestResource`.
+5. Inspect the collection response to confirm `_embedded` uses the expected projection.
+6. If item resources need a different view, request `?projection=...` or design a dedicated endpoint.
+7. Use nested projections selectively and monitor lazy loading/N+1 queries.
+8. Never treat projections as SQL optimization or an authorization mechanism.
+9. Test exposed fields, omitted fields, relations, and optional projections over HTTP.
 
-Excerpt projection giúp Spring Data REST công bố một góc nhìn mặc định gọn cho các item trong collection resource. Khi đặt tên projection rõ ràng, hiểu khác biệt giữa collection và item, đồng thời kiểm tra hiệu năng và bảo mật ở các đường truy cập khác, API có thể phục vụ nhiều nhu cầu đọc mà vẫn giữ representation nhất quán.
+Excerpt projections allow Spring Data REST to publish a compact default view for items in collection resources. With clear projection names, a firm grasp of the difference between collections and items, and checks on performance and security across all access paths, an API can satisfy diverse read requirements while keeping representations consistent.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data REST – Projections and Excerpts](https://docs.spring.io/spring-data/rest/reference/projections-excerpts.html)
 - [Spring Data REST – RepositoryRestResource API](https://docs.spring.io/spring-data/rest/reference/api/java/org/springframework/data/rest/core/annotation/RepositoryRestResource.html)

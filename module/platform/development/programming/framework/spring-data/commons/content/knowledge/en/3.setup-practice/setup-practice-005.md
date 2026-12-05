@@ -1,54 +1,54 @@
-# Quan sát phần hành vi chung và phần truy vấn do store tạo ra
+# Observe Shared Behavior and Store-Generated Queries
 
-## 1. Mục tiêu: đi từ lời gọi Java đến thao tác trên kho dữ liệu
+## 1. Goal: Go From a Java Call to a Data Store Operation
 
-Khi gọi một repository Spring Data, bạn thường chỉ nhìn thấy một phương thức Java:
+When calling a Spring Data repository, you typically see only a Java method:
 
 ```java
 products.findByActiveTrueAndCategoryOrderByPriceAscSkuAsc("PHU_KIEN");
 ```
 
-Lời gọi này chứa nhiều tầng trách nhiệm:
+This call spans multiple layers of responsibility:
 
-- Repository interface biểu đạt yêu cầu của ứng dụng.
-- Spring Data Commons cung cấp hợp đồng và hạ tầng dùng chung.
-- Store module diễn giải yêu cầu theo công nghệ truy cập dữ liệu.
-- Provider hoặc driver, nếu có, thực hiện phần việc tích hợp tiếp theo.
-- Kho dữ liệu thực thi thao tác và trả kết quả.
+- The repository interface expresses the application's requirement.
+- Spring Data Commons provides shared contracts and infrastructure.
+- The store module interprets the request according to its data access technology.
+- A provider or driver, if present, performs the next integration work.
+- The data store executes the operation and returns the results.
 
-Trong module **SPRING_DATA_COMMONS**, mục tiêu là hiểu các abstraction như repository, CRUD, derived queries, phân trang, sắp xếp, projection và auditing. Bài thực hành này giúp bạn quan sát ranh giới giữa các abstraction đó và phần thực thi cụ thể.
+In the **SPRING_DATA_COMMONS** module, the goal is to understand abstractions such as repositories, CRUD, derived queries, pagination, sorting, projections, and auditing. This practice lesson helps you observe the boundary between those abstractions and concrete execution.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc tên phương thức repository thành ý định truy vấn.
-2. Đối chiếu ý định đó với dữ liệu và truy vấn thực tế.
-3. Phân biệt log SQL với log giá trị tham số.
-4. Quan sát sự khác nhau giữa danh sách, `Page`, `Slice` và projection.
-5. Giải thích vì sao một lời gọi repository không luôn tương ứng đúng một truy vấn mới.
+1. Read a repository method name as a query intent.
+2. Verify that intent against actual data and executed queries.
+3. Distinguish SQL logs from parameter bind logs.
+4. Observe the differences among lists, `Page`, `Slice`, and projections.
+5. Explain why one repository call does not always correspond to exactly one new query.
 
-## 2. Chọn một store để quan sát rõ từng tầng
+## 2. Choose a Store to Observe Each Layer Clearly
 
-Bài thực hành chọn Spring Data JPA, Hibernate và H2. Lý do là có thể xem câu SQL cùng tham số, đồng thời đối chiếu chúng với hợp đồng repository.
+This practice lesson chooses Spring Data JPA, Hibernate, and H2. The reason is that you can inspect both the SQL statement and its parameters, and compare them against the repository contract.
 
-| Tầng | Trách nhiệm trong ví dụ |
+| Layer | Responsibility in Example |
 | --- | --- |
-| Ứng dụng | Khai báo domain, repository và yêu cầu tìm sản phẩm |
-| Spring Data Commons | Hợp đồng repository, metadata, phân tích cấu trúc derived query, kiểu phân trang và projection |
-| Spring Data JPA | Tích hợp repository với JPA, xây dựng và thực thi truy vấn qua API JPA |
-| Hibernate | Provider JPA, xử lý mapping và sinh SQL theo dialect |
-| JDBC driver và H2 | Truyền và thực thi SQL trong cơ sở dữ liệu |
+| Application | Declares domain, repository, and product lookup requests |
+| Spring Data Commons | Repository contracts, metadata, derived query structure parsing, paging types, and projections |
+| Spring Data JPA | Integrates repositories with JPA, building and executing queries via JPA APIs |
+| Hibernate | JPA provider; handles mapping and generates dialect-specific SQL |
+| JDBC driver and H2 | Transmits and executes SQL in the database |
 
-Không nên gộp tất cả thành “Commons sinh SQL”. Với JPA, phần truy vấn được tạo qua cơ chế của Spring Data JPA và được provider dịch thành SQL cụ thể.
+Do not lump all of this together as "Commons generates SQL." With JPA, query construction happens through Spring Data JPA's mechanisms and is translated into concrete SQL by the provider.
 
-Nếu thay JPA bằng MongoDB, hợp đồng chung vẫn có thể quen thuộc nhưng phần truy vấn được quan sát sẽ là filter, sort hoặc command MongoDB. Khi đó không còn đường thực thi qua `EntityManager` và Hibernate.
+If you replace JPA with MongoDB, the shared contracts may still look familiar, but the observed queries will be MongoDB filters, sorts, or commands. There is then no execution path through `EntityManager` and Hibernate.
 
-## 3. Chuẩn bị môi trường thực hành
+## 3. Prepare the Practice Environment
 
-### 3.1. Dependency và phạm vi ví dụ
+### 3.1. Dependencies and Example Scope
 
-Các đoạn test dưới đây dùng cấu trúc Spring Boot 3.x, API `jakarta.persistence`, Hibernate 6 và JUnit 5. Đây là một nền ví dụ cụ thể; khi dùng dòng khác, cần đối chiếu package và cấu hình log tương ứng.
+The tests below use a Spring Boot 3.x structure, the `jakarta.persistence` API, Hibernate 6, and JUnit 5. This is a concrete example baseline; when using another version line, align packages and logger configurations accordingly.
 
-Trong dự án đã có Boot parent hoặc dependency management phù hợp:
+In a project with an appropriate Boot parent or dependency management setup:
 
 ```xml
 <dependencies>
@@ -71,15 +71,15 @@ Trong dự án đã có Boot parent hoặc dependency management phù hợp:
 </dependencies>
 ```
 
-Đặt entity và repository dưới phạm vi mà ứng dụng hoặc test JPA phát hiện. Mẫu test giả định dự án có lớp cấu hình Boot gốc thông thường.
+Place entities and repositories under a scope discovered by the application or JPA test slice. The test sample assumes the project has a standard root Boot configuration class.
 
-Dùng cơ sở dữ liệu nhúng dành riêng cho test. Các bài kiểm tra nạp fixture trong transaction và mặc định rollback sau mỗi test, nhờ đó các lần quan sát không phụ thuộc thay đổi từ lần trước.
+Use a dedicated embedded database for tests. Tests load fixtures within a transaction and roll back by default after each test, keeping observations independent of changes from previous runs.
 
-Commons thường được đưa vào thông qua dependency của Spring Data JPA. Chỉ thêm Commons không cung cấp entity manager, JPA provider hoặc kết nối cơ sở dữ liệu.
+Commons is normally brought in through the Spring Data JPA dependency. Adding only Commons does not provide an entity manager, JPA provider, or database connection.
 
-### 3.2. Bật log truy vấn và tham số
+### 3.2. Enable Query and Parameter Logging
 
-Trong cấu hình test:
+In test configuration:
 
 ```yaml
 spring:
@@ -98,25 +98,25 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Với Hibernate 6:
+With Hibernate 6:
 
-- `org.hibernate.SQL` giúp quan sát câu SQL.
-- `org.hibernate.orm.jdbc.bind` giúp quan sát các giá trị được bind.
-- `format_sql` giúp đọc SQL thuận tiện hơn.
+- `org.hibernate.SQL` lets you observe SQL statements.
+- `org.hibernate.orm.jdbc.bind` lets you observe bound parameter values.
+- `format_sql` makes SQL easier to read.
 
-Logger bind phụ thuộc phiên bản Hibernate. Không thấy giá trị tham số chưa đủ để kết luận truy vấn không nhận tham số; có thể bạn đang bật sai nhóm logger hoặc mức log chưa phù hợp.
+The bind logger name depends on the Hibernate version. Not seeing parameter values is not enough to conclude a query receives no parameters; you may have enabled the wrong logger group or an insufficient log level.
 
-Việc tắt cache cấp hai và query cache giúp giảm yếu tố gây nhiễu. Persistence context của JPA vẫn tồn tại và sẽ được quan sát riêng ở phần sau.
+Disabling the second-level cache and query cache reduces noise. JPA's persistence context still exists and will be observed separately later.
 
-Trong mẫu test dùng `@DataJpaTest(showSql = false)` để không đồng thời có thêm SQL in trực tiếp qua cơ chế `show-sql`. Nhờ vậy, dễ đọc log theo một nguồn hơn.
+In the test sample, `@DataJpaTest(showSql = false)` is used so SQL is not printed simultaneously via the `show-sql` mechanism. That makes it easier to read logs from a single source.
 
-Log tham số chỉ nên bật khi cần quan sát trên dữ liệu thử phù hợp. Giá trị bind có thể chứa email hoặc thông tin nghiệp vụ, nên không cần duy trì mức TRACE cho mọi môi trường.
+Parameter logging should only be enabled when observing on suitable test data. Bound values may contain emails or business data, so there is no need to keep `TRACE` enabled across all environments.
 
-## 4. Domain đủ nhỏ để đối chiếu bằng mắt
+## 4. A Domain Small Enough to Verify by Eye
 
-### 4.1. Entity Product
+### 4.1. The Product Entity
 
-Mỗi public type trong ví dụ nằm trong tệp Java riêng, cùng package thực hành hoặc có import phù hợp.
+Each public type in the example belongs in its own Java file, in the same practice package or with appropriate imports.
 
 ```java
 import java.math.BigDecimal;
@@ -194,16 +194,16 @@ public class Product {
 }
 ```
 
-Chú ý hai cặp tên:
+Note two pairs of names:
 
-- Thuộc tính Java `name` được lưu vào cột `product_name`.
-- Thuộc tính Java `category` được lưu vào cột `category_code`.
+- Java property `name` is stored in column `product_name`.
+- Java property `category` is stored in column `category_code`.
 
-Derived query và `Sort` được khai báo theo tên thuộc tính domain. Mapping JPA quyết định tên cột trong SQL.
+Derived queries and `Sort` are declared using domain property names. JPA mapping determines the column names in SQL.
 
-ID được cơ sở dữ liệu sinh trong ví dụ. Không dựa vào giả định ID luôn bắt đầu từ 1 hoặc được cấp lại giống nhau sau mỗi lần rollback.
+IDs are database-generated in this example. Do not rely on assuming IDs always start at 1 or are reassigned identically after each rollback.
 
-### 4.2. Projection cho màn hình danh sách
+### 4.2. Projection for a List Screen
 
 ```java
 import java.math.BigDecimal;
@@ -218,9 +218,9 @@ public interface ProductCard {
 }
 ```
 
-Projection chỉ mô tả hình dạng kết quả đọc trong tình huống này. Nó không phải entity mới cần bảng riêng.
+In this scenario, the projection only describes the read result shape. It is not a new entity requiring its own table.
 
-### 4.3. Repository dùng cho các phép quan sát
+### 4.3. Repository Used for the Observations
 
 ```java
 import java.util.List;
@@ -255,34 +255,34 @@ public interface ProductRepository
 }
 ```
 
-Ở hai tên `findPageBy...` và `findSliceBy...`, phần mô tả nằm giữa `find` và `By` giúp phân biệt phương thức. Hợp đồng trả về `Page` hay `Slice` được xác định bởi kiểu trả về, không phải vì tên phương thức chứa chữ Page hoặc Slice.
+In the two names `findPageBy...` and `findSliceBy...`, the descriptive text between `find` and `By` helps distinguish the methods. Whether the contract returns `Page` or `Slice` is determined by the return type, not because the method name contains the word `Page` or `Slice`.
 
-`JpaRepository` là API của store JPA. Nó tái sử dụng và mở rộng các hợp đồng dùng chung của Spring Data. Các kiểu `Page`, `Slice`, `Pageable` thuộc phần dùng chung; `flush` là khả năng gắn với nhánh JPA trong ví dụ.
+`JpaRepository` is an API of the JPA store. It reuses and extends Spring Data's shared contracts. Types such as `Page`, `Slice`, and `Pageable` belong to the shared part; `flush` is a capability tied to the JPA branch in this example.
 
-## 5. Fixture và thứ tự kết quả mong đợi
+## 5. Fixture and Expected Result Order
 
-| SKU | Tên | Nhóm | Giá VND | Active |
+| SKU | Name | Category | Price VND | Active |
 | --- | --- | --- | ---: | --- |
-| KEY-001 | Bàn phím cơ | PHU_KIEN | 1.200.000 | true |
-| MOU-001 | Chuột không dây | PHU_KIEN | 450.000 | true |
-| MAT-001 | Tấm lót chuột | PHU_KIEN | 150.000 | true |
-| HUB-001 | Bộ chia USB | PHU_KIEN | 450.000 | true |
-| MON-001 | Màn hình 24 inch | MAN_HINH | 3.500.000 | true |
-| MOU-OLD | Chuột đời cũ | PHU_KIEN | 300.000 | false |
+| KEY-001 | Mechanical Keyboard | PHU_KIEN | 1,200,000 | true |
+| MOU-001 | Wireless Mouse | PHU_KIEN | 450,000 | true |
+| MAT-001 | Mouse Pad | PHU_KIEN | 150,000 | true |
+| HUB-001 | USB Hub | PHU_KIEN | 450,000 | true |
+| MON-001 | 24-inch Monitor | MAN_HINH | 3,500,000 | true |
+| MOU-OLD | Legacy Mouse | PHU_KIEN | 300,000 | false |
 
-Điều kiện `active = true` và `category = PHU_KIEN` chọn đúng bốn sản phẩm. Sắp xếp theo giá tăng dần rồi SKU tăng dần cho:
+The condition `active = true` and `category = PHU_KIEN` selects exactly four products. Sorting by ascending price and then ascending SKU yields:
 
 ```text
 MAT-001 → HUB-001 → MOU-001 → KEY-001
 ```
 
-HUB-001 và MOU-001 cùng giá. SKU duy nhất cung cấp tiêu chí phân định để thứ tự rõ ràng trên tập dữ liệu này.
+HUB-001 and MOU-001 have the same price. The unique SKU provides a tie-breaker so ordering is deterministic on this dataset.
 
-SKU trong ví dụ dùng ký tự ASCII đơn giản. Khi áp dụng vào dữ liệu thật, quy tắc đối chiếu chuỗi của cơ sở dữ liệu vẫn ảnh hưởng cách sắp xếp và so sánh.
+SKUs in this example use simple ASCII characters. When applied to real data, database collation rules still affect sorting and comparisons.
 
-## 6. Khung test: tách bước nạp dữ liệu khỏi bước quan sát
+## 6. Test Harness: Separate Data Loading From Observation
 
-Tạo lớp test trong package thuộc phạm vi cấu hình của ứng dụng:
+Create a test class in a package within the application's configuration scope:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -323,27 +323,27 @@ class ProductRepositoryObservationTest {
     void prepareFixture() {
         List<Product> saved = products.saveAll(List.of(
                 new Product(
-                        "KEY-001", "Bàn phím cơ", "PHU_KIEN",
+                        "KEY-001", "Mechanical Keyboard", "PHU_KIEN",
                         new BigDecimal("1200000"), true
                 ),
                 new Product(
-                        "MOU-001", "Chuột không dây", "PHU_KIEN",
+                        "MOU-001", "Wireless Mouse", "PHU_KIEN",
                         new BigDecimal("450000"), true
                 ),
                 new Product(
-                        "MAT-001", "Tấm lót chuột", "PHU_KIEN",
+                        "MAT-001", "Mouse Pad", "PHU_KIEN",
                         new BigDecimal("150000"), true
                 ),
                 new Product(
-                        "HUB-001", "Bộ chia USB", "PHU_KIEN",
+                        "HUB-001", "USB Hub", "PHU_KIEN",
                         new BigDecimal("450000"), true
                 ),
                 new Product(
-                        "MON-001", "Màn hình 24 inch", "MAN_HINH",
+                        "MON-001", "24-inch Monitor", "MAN_HINH",
                         new BigDecimal("3500000"), true
                 ),
                 new Product(
-                        "MOU-OLD", "Chuột đời cũ", "PHU_KIEN",
+                        "MOU-OLD", "Legacy Mouse", "PHU_KIEN",
                         new BigDecimal("300000"), false
                 )
         ));
@@ -367,24 +367,24 @@ class ProductRepositoryObservationTest {
         );
     }
 
-    // Chèn các phương thức @Test ở những phần tiếp theo vào đây.
+    // Insert the @Test methods from the following sections here.
 }
 ```
 
-Khung test có hai thao tác chủ ý:
+The test harness performs two deliberate actions:
 
-- `flush()` đẩy các thay đổi đang chờ của persistence context xuống cơ sở dữ liệu.
-- `clear()` tách các entity đã nạp khỏi persistence context để phép đọc đầu tiên không chỉ trả lại entity còn được quản lý từ bước nạp fixture.
+- `flush()` pushes pending changes from the persistence context to the database.
+- `clear()` detaches loaded entities from the persistence context so the first read does not merely return an entity still managed from fixture loading.
 
-Flush không đồng nghĩa commit. Trong test transaction mặc định, thay đổi vẫn có thể rollback khi test kết thúc.
+Flush does not mean commit. Inside a default test transaction, changes can still roll back when the test finishes.
 
-Dữ liệu nạp sẵn của ứng dụng hoặc script test khác có thể làm fixture không còn đúng sáu bản ghi. Môi trường thực hành cần sử dụng bộ dữ liệu riêng và không tự động nạp thêm dữ liệu ngoài fixture đang xét.
+Pre-loaded application data or other test scripts could cause the fixture to no longer contain exactly six records. The practice environment should use a dedicated dataset and not automatically load extra data outside the fixture under study.
 
-Hãy bắt đầu đọc log của từng phép quan sát tại mốc `OBSERVE_...`, không tính các câu insert trước `FIXTURE_READY` là truy vấn do phương thức tìm kiếm tạo ra.
+Begin reading logs for each observation at the `OBSERVE_...` marker, without counting insert statements prior to `FIXTURE_READY` as queries generated by the search method.
 
-## 7. Quan sát A: derived query và mapping
+## 7. Observation A: Derived Query and Mapping
 
-Thêm phương thức này vào lớp test:
+Add this method to the test class:
 
 ```java
 @Test
@@ -410,19 +410,19 @@ void observeDerivedQuery() {
 }
 ```
 
-### 7.1. Đọc ý định trước khi đọc SQL
+### 7.1. Read Intent Before Reading SQL
 
-| Phần tên phương thức | Ý định |
+| Part of Method Name | Intent |
 | --- | --- |
-| `ActiveTrue` | Chỉ lấy sản phẩm đang hoạt động |
-| `AndCategory` | Kết hợp điều kiện nhóm sản phẩm |
-| `OrderByPriceAscSkuAsc` | Giá tăng dần, sau đó SKU tăng dần |
+| `ActiveTrue` | Select only active products |
+| `AndCategory` | Combine with product category condition |
+| `OrderByPriceAscSkuAsc` | Ascending price, then ascending SKU |
 
-Hạ tầng phân tích dùng chung nhận diện cấu trúc và thuộc tính domain. Spring Data JPA kết hợp với mapping và API truy vấn JPA để thực hiện yêu cầu; Hibernate sinh SQL cho H2.
+Shared parsing infrastructure identifies the structure and domain properties. Spring Data JPA works with JPA mappings and query APIs to fulfill the request; Hibernate generates SQL for H2.
 
-### 7.2. Đối chiếu hình dạng SQL
+### 7.2. Compare the SQL Shape
 
-SQL có thể có hình dạng tương tự:
+The SQL may look similar to:
 
 ```sql
 select
@@ -438,31 +438,31 @@ where p.active = true
 order by p.price, p.sku
 ```
 
-Đây là hình minh họa, không phải chuỗi SQL bắt buộc. Alias, thứ tự cột, cách biểu diễn boolean, dấu nháy và cấu trúc SQL có thể khác theo phiên bản, provider hoặc dialect.
+This is an illustration, not a mandatory SQL string. Aliases, column order, boolean representation, quotes, and SQL structure can vary by version, provider, or dialect.
 
-Các điều cần xác nhận:
+Things to verify:
 
-1. Có điều kiện tương ứng với `active = true`.
-2. Giá trị `PHU_KIEN` được đưa vào điều kiện nhóm.
-3. Thuộc tính `category` đã được ánh xạ thành cột `category_code`.
-4. Thứ tự cuối cùng tương ứng giá rồi SKU.
-5. Kết quả có đúng bốn sản phẩm theo fixture.
+1. There is a condition corresponding to `active = true`.
+2. The value `PHU_KIEN` is supplied to the category condition.
+3. Property `category` has been mapped to column `category_code`.
+4. The final ordering corresponds to price then SKU.
+5. Results match the exact four products from the fixture.
 
-Điều kiện boolean có thể được đưa trực tiếp vào SQL hoặc thể hiện bằng tham số. Không đếm vị trí bind dựa trên một ví dụ minh họa rồi mặc định mọi provider đều giống nhau.
+The boolean condition may be inlined directly into SQL or represented as a parameter. Do not count bind parameter positions from one illustrative example and assume every provider matches.
 
-### 7.3. Hai loại log phải đọc cùng nhau
+### 7.3. Two Types of Logs Must Be Read Together
 
-Log SQL có thể chỉ cho thấy:
+The SQL log might only show:
 
 ```text
 ... category_code = ?
 ```
 
-Log bind cho biết một tham số nhận giá trị `PHU_KIEN`. Chỉ khi ghép hai loại thông tin mới biết đầy đủ ý nghĩa lời gọi.
+The bind log reveals that a parameter received the value `PHU_KIEN`. Only by combining both pieces of information do you see the full meaning of the call.
 
-Không kết luận “SQL thiếu giá trị” chỉ vì thấy dấu `?`. Prepared statement tách cấu trúc lệnh khỏi giá trị tham số là cách thực hiện bình thường.
+Do not conclude "SQL is missing a value" simply because you see `?`. Prepared statements separating command structure from parameter values are normal execution behavior.
 
-## 8. Quan sát B: Page và nhu cầu tổng số phần tử
+## 8. Observation B: `Page` and the Total Element Count Requirement
 
 ```java
 @Test
@@ -495,24 +495,24 @@ void observePage() {
 }
 ```
 
-### 8.1. Phần chung có thể nhìn thấy từ Java
+### 8.1. The Shared Part Visible From Java
 
-`PageRequest` biểu đạt:
+`PageRequest` expresses:
 
-- Trang đầu tiên, chỉ số 0.
-- Kích thước 2.
-- Thứ tự theo `price` và `sku`.
+- First page, index 0.
+- Size 2.
+- Ordering by `price` and `sku`.
 
-`Page` biểu đạt nội dung trang và metadata như tổng số phần tử, tổng số trang. Những kiểu này thuộc phần dùng chung.
+`Page` expresses page content and metadata such as total elements and total pages. These types belong to the shared layer.
 
-### 8.2. Phần do store và provider thực hiện
+### 8.2. The Part Executed by the Store and Provider
 
-Trong cấu hình JPA thông thường, với fixture bốn kết quả và trang đầu có hai phần tử, bạn thường quan sát:
+In a typical JPA configuration, with a four-result fixture and two elements on the first page, you usually observe:
 
-- Truy vấn lấy nội dung, có điều kiện lọc và giới hạn kết quả.
-- Truy vấn đếm để xác định tổng số phần tử.
+- A content query with filter conditions and result limiting.
+- A count query to determine the total number of elements.
 
-Một hình dạng truy vấn đếm là:
+One shape of a count query is:
 
 ```sql
 select count(p.id)
@@ -521,17 +521,17 @@ where p.active = true
   and p.category_code = ?
 ```
 
-Không gắn hợp đồng `Page` với quy tắc “luôn đúng hai SQL”. Một số tình huống cho phép hạ tầng suy ra tổng số mà không thực hiện truy vấn đếm; fetch plan hoặc mapping khác cũng có thể phát sinh thêm thao tác.
+Do not tie the `Page` contract to a rule that says "always exactly two SQL queries." Certain situations allow infrastructure to infer the total without executing a count query; other fetch plans or mappings may trigger additional operations.
 
-Mục tiêu là chứng minh được tổng số 4 đến từ đâu trong lần quan sát, thay vì ghi nhớ một số lượng câu lệnh cố định.
+The goal is to prove where the total count of 4 came from in that observation, rather than memorizing a fixed statement count.
 
-### 8.3. Thử thay đổi một biến
+### 8.3. Try Changing One Variable
 
-Đổi kích thước trang từ 2 thành 10 rồi quan sát lại. Nội dung chỉ có bốn phần tử; hạ tầng có thể suy ra tổng từ kết quả của trang đầu chưa đầy.
+Change the page size from 2 to 10 and observe again. The content has only four elements; infrastructure can derive the total from the result of a partially filled first page.
 
-Giữ nguyên điều kiện và dữ liệu giúp bạn hiểu tác động của kích thước trang. Nếu đồng thời đổi dữ liệu, sort và truy vấn, sẽ khó nhận diện nguyên nhân khác biệt.
+Keeping conditions and data unchanged helps you understand the effect of page size. If you change data, sort, and query at the same time, it becomes hard to pinpoint why behavior differs.
 
-## 9. Quan sát C: Slice và câu hỏi còn dữ liệu hay không
+## 9. Observation C: `Slice` and the Question of Whether More Data Exists
 
 ```java
 @Test
@@ -561,21 +561,21 @@ void observeSlice() {
 }
 ```
 
-Kết quả Java vẫn có hai sản phẩm, nhưng hợp đồng không cung cấp tổng số phần tử.
+The Java result still holds two products, but the contract does not provide a total element count.
 
-Trong cách thực hiện Slice thông thường của Spring Data JPA, hạ tầng lấy tối đa nhiều hơn kích thước yêu cầu một phần tử để nhận biết còn dữ liệu. Với size bằng 2, giới hạn lấy dữ liệu có thể tương ứng 3, còn nội dung Slice trả về vẫn có 2 phần tử.
+In Spring Data JPA's typical `Slice` implementation, infrastructure fetches up to one element more than the requested size to detect whether more data remains. With size 2, the fetch limit may correspond to 3, while the returned `Slice` content still contains 2 elements.
 
-Trong log, hãy tìm:
+In the logs, look for:
 
-- Điều kiện và thứ tự tương đương phép quan sát Page.
-- Giới hạn đọc tương ứng chiến lược phát hiện phần tiếp theo.
-- Việc có hay không có truy vấn đếm trong đúng đoạn quan sát.
+- Filter conditions and ordering equivalent to the `Page` observation.
+- A read limit corresponding to the next-slice detection strategy.
+- Presence or absence of a count query within that observation window.
 
-Đừng nhầm giới hạn đọc 3 với lỗi trả thừa dữ liệu. Đó có thể là phần việc phục vụ `hasNext()`.
+Do not mistake a read limit of 3 for a bug returning too much data. That can be the mechanism serving `hasNext()`.
 
-So sánh Page và Slice theo yêu cầu giao diện: nếu chỉ có nút “xem thêm”, tổng số trang có thể không cần thiết. Quyết định dùng kiểu nào phải dựa trên chức năng và chi phí đã quan sát.
+Compare `Page` and `Slice` according to UI requirements: if there is only a "load more" button, total page count may be unnecessary. Choosing which type to use should be based on functionality and observed cost.
 
-## 10. Quan sát D: projection và danh sách cột được đọc
+## 10. Observation D: Projection and the List of Read Columns
 
 ```java
 @Test
@@ -601,24 +601,24 @@ void observeProjection() {
 }
 ```
 
-Trong phép quan sát A, kết quả là entity `Product`. Trong phép quan sát D, kết quả là hình dạng `ProductCard`.
+In Observation A, the result is the `Product` entity. In Observation D, the result is the `ProductCard` shape.
 
-Với closed projection đơn giản của JPA như ví dụ, bạn có thể thấy danh sách chọn tập trung vào `sku`, `product_name` và `price`. Hãy xem SQL thực tế để xác nhận, thay vì suy ra chỉ từ số getter.
+With a simple JPA closed projection like this example, you may see the select list focus on `sku`, `product_name`, and `price`. Check the actual SQL to verify rather than inferring solely from the number of getters.
 
-So sánh:
+Comparison:
 
-| Điểm quan sát | Trả entity | Trả ProductCard |
+| Observation Point | Returning Entity | Returning ProductCard |
 | --- | --- | --- |
-| Kiểu Java người gọi nhận | `Product` | `ProductCard` |
-| Thuộc tính người gọi cần | Toàn bộ entity theo mapping | SKU, tên, giá |
-| Danh sách cột SQL | Quan sát trong lần truy vấn | Quan sát trong lần truy vấn |
-| Khả năng tối ưu | Theo mapping và cách tải | Theo dạng projection và hỗ trợ của store |
+| Java type caller receives | `Product` | `ProductCard` |
+| Properties caller needs | Entire entity per mapping | SKU, name, price |
+| SQL column list | Observe during query | Observe during query |
+| Optimization capability | Per mapping and loading strategy | Per projection form and store support |
 
-Interface projection là một phần cách biểu đạt dùng chung trong Spring Data. Cách xây dựng truy vấn và khả năng chỉ đọc một số trường vẫn thuộc đường thực thi của store.
+Interface projections are part of Spring Data's shared way of expressing read shapes. How the query is built and whether only specific fields are read still belong to the store's execution path.
 
-Một kết quả tốt trong ví dụ phẳng không chứng minh projection lồng nhau hoặc projection có biểu thức sẽ tạo SQL giống hệt. Hãy mở rộng từng yếu tố khi muốn quan sát tiếp.
+A clean result in a flat example does not prove nested projections or projections with expressions will generate identical SQL. Expand one factor at a time when investigating further.
 
-## 11. Quan sát E: ba lần gọi findById có thể chỉ có hai lần đọc
+## 11. Observation E: Three `findById` Calls May Yield Only Two Reads
 
 ```java
 @Test
@@ -650,36 +650,36 @@ void observePersistenceContext() {
 }
 ```
 
-### 11.1. Kết quả cần quan sát
+### 11.1. Expected Behavior to Observe
 
-Trong cùng persistence context, với cấu hình thông thường của ví dụ:
+Within the same persistence context, under this example's normal setup:
 
-1. Lần đầu tìm ID đọc dữ liệu và đưa entity vào context.
-2. Lần thứ hai có thể lấy lại chính entity đang được quản lý, không cần SQL select mới.
-3. Sau `clear()`, lần thứ ba phải tìm lại; với các cache đã tắt, thường thấy một select mới.
+1. The first ID lookup reads data and places the entity into the context.
+2. The second lookup can return the exact managed entity without needing a new SQL select.
+3. After `clear()`, the third lookup must query again; with caches disabled, you typically see a new select.
 
-Điều quan trọng là phương thức Java vẫn được gọi ba lần. Việc không có SQL ở lần thứ hai không có nghĩa lời gọi repository bị bỏ qua.
+Importantly, the Java method was still invoked three times. Absence of SQL on the second call does not mean the repository call was skipped.
 
-### 11.2. Trách nhiệm nằm ở đâu?
+### 11.2. Where Does Responsibility Lie?
 
-- `findById` thuộc hợp đồng truy cập theo định danh.
-- Spring Data JPA tích hợp thao tác đó với `EntityManager`.
-- Persistence context và quy tắc quản lý entity thuộc JPA/provider.
-- Commons không hứa rằng mọi `findById` ở mọi store đều có cache định danh giống JPA.
+- `findById` belongs to the identifier-based access contract.
+- Spring Data JPA integrates that operation with `EntityManager`.
+- The persistence context and entity management rules belong to JPA/the provider.
+- Commons does not promise that every `findById` across every store has an identity cache like JPA's.
 
-Cũng không suy rằng mọi derived query sẽ bị bỏ qua khi entity đã có trong context. Một truy vấn theo điều kiện khác vẫn có thể cần SQL để xác định tập kết quả.
+Nor should you assume every derived query is skipped when an entity already sits in the context. A query by other conditions may still require SQL to determine the result set.
 
-### 11.3. Vì sao cần flush trước clear trong phần chuẩn bị?
+### 11.3. Why Flush Before Clearing During Setup?
 
-`clear()` tách các entity khỏi context. Nếu còn thay đổi chưa đồng bộ, việc clear có thể khiến những thay đổi đó không được tự động ghi như bạn mong đợi.
+`clear()` detaches entities from the context. If unsynchronized changes remain, clearing may prevent those changes from being written automatically as you expected.
 
-Trong khung test, fixture được flush trước rồi mới clear. Ở phép quan sát E không sửa entity giữa các lần đọc, nên clear chỉ phục vụ việc tách trạng thái quản lý để quan sát.
+In the test harness, the fixture is flushed first and then cleared. In Observation E, entities are not modified between reads, so clearing serves solely to detach managed state for observation.
 
-Không sử dụng clear như một thao tác mặc định trong code nghiệp vụ chỉ để “buộc có SQL”. Đây là công cụ thí nghiệm cho một câu hỏi cụ thể.
+Do not use `clear` as a routine operation in business code just to "force SQL." It is an experimental tool for answering a specific question.
 
-## 12. Quan sát bổ sung: QBE dùng chung ý định nhưng khác đường thực thi
+## 12. Additional Observation: QBE Shares Intent but Differs in Execution Path
 
-Vì `JpaRepository` hỗ trợ Query by Example, có thể thử cùng điều kiện bằng probe:
+Because `JpaRepository` supports Query by Example, you can test the same condition using a probe:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -699,115 +699,114 @@ List<Product> result =
         products.findAll(example, productOrder());
 ```
 
-Đoạn code đặt bên trong một phương thức test của cùng khung và bổ sung các import tương ứng. Probe chỉ dùng để mô tả điều kiện, không được lưu như một sản phẩm hợp lệ.
+Place this snippet inside a test method in the same harness and add the corresponding imports. The probe is used solely to describe filter criteria, not to be saved as a valid product.
 
-Trong probe:
+In the probe:
 
-- `category` là `PHU_KIEN`.
-- `active` là true.
-- `sku`, `name`, `price` là null nên được bỏ qua theo matcher.
-- `id` được bỏ qua rõ ràng.
+- `category` is `PHU_KIEN`.
+- `active` is `true`.
+- `sku`, `name`, and `price` are `null`, so they are ignored per the matcher.
+- `id` is explicitly ignored.
 
-Kết quả mong đợi vẫn là MAT-001, HUB-001, MOU-001, KEY-001. SQL có thể có alias, thứ tự điều kiện hoặc cách tổ chức khác với derived query.
+Expected results remain MAT-001, HUB-001, MOU-001, KEY-001. The SQL may have different aliases, predicate order, or structure compared to the derived query.
 
-Hai lời gọi cho cùng tập kết quả chưa đủ để kết luận chúng dùng đúng một implementation nội bộ. Chúng chỉ đang biểu đạt cùng điều kiện trên fixture này.
+Two calls producing the same result set is not enough to conclude they use the exact same internal implementation. They are simply expressing the same condition on this fixture.
 
-Lớp `Product` dùng `boolean active`, nên false là giá trị thật trên probe chứ không có trạng thái null. Nếu tạo probe bằng constructor mặc định rồi quên đặt active, điều kiện có thể khác mong muốn. Với bộ lọc tùy chọn, cần thiết kế cách biểu đạt “không lọc” một cách rõ ràng.
+The `Product` class uses `boolean active`, so `false` is a real value on the probe rather than a `null` state. If you construct a probe with a default constructor and forget to set `active`, the filter condition may differ from what you intended. For optional filters, design a clear way to express "do not filter."
 
-Ở store khác, trước khi lặp lại thí nghiệm phải kiểm tra mức hỗ trợ Query by Example, matcher và kiểu thuộc tính của store đó.
+On another store, check its level of Query by Example, matcher, and property type support before repeating this experiment.
 
-## 13. Ghi nhận bằng chứng, tránh suy đoán từ một dòng log
+## 13. Record Evidence, Avoid Guessing From One Log Line
 
-Một bản ghi quan sát hữu ích có thể gồm:
+A useful observation log can include:
 
-| Mục | Ví dụ nội dung |
+| Item | Example Content |
 | --- | --- |
-| Đầu vào | `PHU_KIEN`, page 0, size 2, sort giá rồi SKU |
-| Hợp đồng Java | `Page<Product>` |
-| Mốc log | Từ `OBSERVE_PAGE_BEGIN` đến `OBSERVE_PAGE_END` |
-| Truy vấn nội dung | Có lọc active, category và giới hạn kết quả |
-| Tham số | Giá trị nhóm và tham số phân trang thực tế |
-| Truy vấn bổ sung | Có hoặc không có count trong lần quan sát |
-| Kết quả | MAT-001, HUB-001; total 4 |
-| Diễn giải | Hợp đồng Page được thực hiện bởi đường JPA đang cấu hình |
+| Input | `PHU_KIEN`, page 0, size 2, sorted by price then SKU |
+| Java contract | `Page<Product>` |
+| Log markers | From `OBSERVE_PAGE_BEGIN` to `OBSERVE_PAGE_END` |
+| Content query | Filters active, category, and limits results |
+| Parameters | Actual category value and pagination parameters |
+| Additional query | Presence or absence of count query in the observation |
+| Result | MAT-001, HUB-001; total 4 |
+| Interpretation | The Page contract is executed by the configured JPA path |
 
-Ghi rõ version của Commons, Spring Data JPA, Hibernate và H2 trong môi trường thực hành của bạn. Một thay đổi dialect có thể làm hình dạng SQL khác mà vẫn giữ nguyên hợp đồng Java.
+Note the exact versions of Commons, Spring Data JPA, Hibernate, and H2 in your practice environment. A dialect change can alter SQL shape while keeping the Java contract unchanged.
 
-Các câu hỏi đối chiếu nên đi theo thứ tự:
+Verification questions should follow this order:
 
-1. Dữ liệu trả về có đúng không?
-2. Truy vấn có thể hiện đúng điều kiện và thứ tự không?
-3. Giá trị bind có đúng đầu vào không?
-4. Có thao tác bổ sung nào cần giải thích không?
-5. Kết luận thuộc Commons, store module, provider hay cơ sở dữ liệu?
+1. Is the returned data correct?
+2. Does the query express the right conditions and ordering?
+3. Do bound parameter values match the inputs?
+4. Are there additional operations that need explanation?
+5. Does the conclusion belong to Commons, the store module, the provider, or the database?
 
-Không coi khoảng trắng, tên alias hoặc thứ tự cột do provider chọn là hợp đồng nghiệp vụ. Những chi tiết đó thường không phải điều cần cố định trong một bài quan sát.
+Do not treat whitespace, alias names, or column ordering chosen by the provider as a business contract. Those details are usually not what needs to be pinned down in an observation exercise.
 
-## 14. Những yếu tố có thể làm log gây hiểu nhầm
+## 14. Factors That Can Make Logs Misleading
 
-### 14.1. SQL nạp fixture bị tính vào truy vấn cần khảo sát
+### 14.1. Fixture-Loading SQL Counted Toward the Query Under Study
 
-Các insert trong `@BeforeEach` là dữ liệu chuẩn bị. Dùng mốc log và đọc đúng khoảng để tránh kết luận rằng một truy vấn tìm kiếm tạo ra cả loạt insert.
+Inserts in `@BeforeEach` are setup data. Use log markers and read the exact span to avoid concluding that a lookup query generated a batch of inserts.
 
-DDL tạo bảng, sequence hoặc thao tác khởi tạo kết nối cũng không phải phần trực tiếp của derived query đang xét.
+DDL creating tables, sequences, or connection setup operations are likewise not directly part of the derived query under examination.
 
-### 14.2. Auto-flush xảy ra trước một truy vấn đọc
+### 14.2. Auto-Flush Triggered Before a Read Query
 
-Nếu sửa entity nhưng chưa flush, một truy vấn tiếp theo có thể khiến provider đồng bộ thay đổi trước khi đọc. Log khi đó có thể có update xuất hiện gần một lời gọi tìm kiếm.
+If an entity was modified without flushing, a subsequent query can cause the provider to synchronize changes before reading. Logs may then show an update appearing near a lookup call.
 
-Không suy rằng tên phương thức bắt đầu bằng `find` đã tự chứa nghiệp vụ cập nhật. Hãy kiểm tra thay đổi đang chờ trong persistence context và chế độ flush.
+Do not assume a method name starting with `find` inherently contains update business logic. Check pending changes in the persistence context and the flush mode.
 
-### 14.3. SQL bị in hai lần
+### 14.3. SQL Printed Twice
 
-Khi vừa bật `show-sql` vừa bật SQL logger, cùng một câu lệnh có thể xuất hiện qua hai đường in. Số dòng log lúc đó không đồng nghĩa số lần cơ sở dữ liệu thực thi.
+When both `show-sql` and the SQL logger are enabled, the same statement can appear through two output paths. The number of log lines then does not equal the number of times the database executed it.
 
-Mẫu test đã tắt `show-sql` và giữ logger để giảm nhầm lẫn này.
+The test sample disables `show-sql` and keeps the logger to reduce this confusion.
 
-### 14.4. Log không cho biết đầy đủ hiệu năng
+### 14.4. Logs Do Not Show Full Performance Characteristics
 
-Một SQL nhìn ngắn không chứng minh truy vấn nhanh. Hiệu năng còn phụ thuộc lượng dữ liệu, index, kế hoạch thực thi, số dòng đọc, tải mạng và cách lấy kết quả.
+Short-looking SQL does not prove a query is fast. Performance also depends on data volume, indexes, execution plans, rows scanned, network load, and result fetching.
 
-Fixture sáu sản phẩm phục vụ kiểm tra ý nghĩa. Nó chưa mô phỏng tải production hoặc chứng minh một chiến lược phân trang phù hợp ở quy mô lớn.
+A six-product fixture is for checking semantics. It does not simulate production load or validate a pagination strategy at large scale.
 
-### 14.5. Mapping khác làm phát sinh truy vấn khác
+### 14.5. Different Mappings Produce Different Queries
 
-Entity Product ở đây không có quan hệ tới entity khác, nên ít yếu tố gây nhiễu. Nếu bổ sung association, fetch plan, callback hoặc listener, một lời gọi có thể làm xuất hiện thêm truy vấn.
+The `Product` entity here has no relationships to other entities, minimizing noise. If you add associations, fetch plans, callbacks, or listeners, a single call can trigger additional queries.
 
-Tương tự, khi bổ sung auditing, cần quan sát cả giá trị trường sau thao tác ghi và đường callback/listener của store. Không xác minh auditing chỉ bằng việc đếm số SQL.
+Similarly, when adding auditing, observe both field values after writes and the store's callback/listener path. Do not verify auditing merely by counting SQL statements.
 
-## 15. Nếu làm lại với một store khác
+## 15. If Repeating With Another Store
 
-Giữ yêu cầu nghiệp vụ và fixture logic:
+Keep the business requirements and logical fixture:
 
-- Bốn sản phẩm đang hoạt động thuộc PHU_KIEN.
-- Sắp xếp theo giá rồi SKU.
-- Trang đầu có hai sản phẩm.
-- Projection cần SKU, tên, giá.
+- Four active products belonging to `PHU_KIEN`.
+- Sorted by price then SKU.
+- First page has two products.
+- Projection needs SKU, name, and price.
 
-Thay các phần theo store:
+Swap the store-specific parts:
 
-| Giữ để so sánh | Điều chỉnh theo công nghệ |
+| Keep for Comparison | Adjust per Technology |
 | --- | --- |
-| Ý nghĩa điều kiện lọc | Mapping entity, document hoặc cấu trúc lưu trữ |
-| Yêu cầu thứ tự và giới hạn | Repository interface đặc thù và API được hỗ trợ |
-| Hình dạng kết quả mong muốn | Cách thực hiện projection |
-| Câu hỏi về tổng số hoặc còn dữ liệu | Chiến lược count, limit hoặc cơ chế tương ứng |
-| Bộ dữ liệu kiểm soát được | Driver, môi trường test và logger phù hợp |
+| Meaning of filter conditions | Entity, document, or storage structure mapping |
+| Ordering and limit requirements | Store-specific repository interface and supported APIs |
+| Desired result shape | How projections are implemented |
+| Questions about total count or remaining data | Count strategy, limit, or corresponding mechanism |
+| Controlled dataset | Appropriate driver, test environment, and loggers |
 
-Với MongoDB, quan sát command/filter/sort thay cho SQL và JDBC bind. Mức log hoặc công cụ theo dõi phải theo driver và phiên bản thực tế.
+With MongoDB, observe commands/filters/sorts instead of SQL and JDBC binds. Log levels or monitoring tools must match the actual driver and version.
 
-Không mang kết luận về persistence context của JPA sang một store khác. Cũng không đòi các truy vấn có cùng hình dạng vật lý chỉ vì chúng có cùng tên phương thức Java.
+Do not carry conclusions about JPA's persistence context over to another store. Nor should you demand identical physical query shapes just because two methods share the same Java method name.
 
-## 16. Kết quả cần đạt sau bài thực hành
+## 16. Expected Outcomes After This Practice Lesson
 
-Bạn hoàn thành bài khi có thể giải thích những điều sau bằng log và kết quả đã quan sát:
+You have completed the lesson when you can explain the following using observed logs and results:
 
-- Derived query dùng tên thuộc tính Java nhưng truy vấn vật lý dùng mapping của store.
-- `Pageable` biểu đạt yêu cầu chung, còn limit, offset và count được hiện thực theo đường truy cập cụ thể.
-- `Page` và `Slice` trả lời hai nhu cầu metadata khác nhau.
-- Projection mô tả hình dạng kết quả; cần xem truy vấn để xác nhận cách đọc dữ liệu.
-- Một phương thức repository có thể dẫn đến không có, một hoặc nhiều thao tác truy vấn mới tùy trạng thái và cơ chế liên quan.
-- Commons cung cấp hợp đồng và hạ tầng chung; store module, provider và kho dữ liệu quyết định phần thực thi cụ thể.
+- Derived queries use Java property names, whereas physical queries use the store's mapping.
+- `Pageable` expresses a general request, while limit, offset, and count are implemented according to the concrete access path.
+- `Page` and `Slice` answer two different metadata needs.
+- Projections describe the result shape; inspect the executed query to confirm how data is read.
+- One repository method call may lead to zero, one, or multiple new query operations depending on state and underlying mechanisms.
+- Commons provides shared contracts and infrastructure; the store module, provider, and data store determine concrete execution.
 
-Mang theo cách quan sát này khi học tiếp CRUD, phân trang, projection, QBE, metadata và auditing: bắt đầu từ hợp đồng Java, kiểm tra dữ liệu trả về, rồi lần theo bằng chứng của đúng store đang dùng.
-
+Carry this observation habit forward as you continue studying CRUD, pagination, projections, QBE, metadata, and auditing: start from the Java contract, verify the returned data, and then trace the evidence in the exact store you are using.

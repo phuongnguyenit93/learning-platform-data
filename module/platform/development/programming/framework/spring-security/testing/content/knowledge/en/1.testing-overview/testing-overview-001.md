@@ -1,61 +1,61 @@
-# Spring Security Test là gì và giải quyết vấn đề nào?
+# What Is Spring Security Test and What Problem Does It Solve?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một API chạy đúng nghiệp vụ vẫn có thể có lỗ hổng xác thực hoặc phân quyền.
-- Phân biệt kiểm thử bảo mật ở lớp HTTP với kiểm thử phương thức, kiểm thử token thật và kiểm thử toàn hệ thống.
-- Sử dụng `spring-security-test` cùng `MockMvc` (Servlet) hoặc `WebTestClient` (Reactive) để giả lập người dùng, quyền và các tình huống truy cập.
-- Nhận biết vai trò của `@WithMockUser`, `SecurityContext`, `csrf()`, `jwt()`, OAuth2/OIDC mock và ý nghĩa của các trạng thái `200`, `401`, `403`.
-- Thiết kế ma trận kiểm thử thể hiện được cả truy cập **được phép** lẫn truy cập **phải bị từ chối**.
+- Explain why an API that works correctly for business logic can still have authentication or authorization vulnerabilities.
+- Distinguish HTTP-layer security testing from method-level testing, real-token testing, and end-to-end testing.
+- Use `spring-security-test` with `MockMvc` (Servlet) or `WebTestClient` (Reactive) to mock users, authorities, and access scenarios.
+- Recognize the role of `@WithMockUser`, `SecurityContext`, `csrf()`, `jwt()`, OAuth2/OIDC mocks, and the meaning of `200`, `401`, and `403` status codes.
+- Design a test matrix that covers both **allowed** access and access that **must be denied**.
 
-## 1. Vấn đề: nghiệp vụ đúng chưa chắc bảo mật đúng
+## 1. The Problem: Correct Business Logic Does Not Guarantee Correct Security
 
-Giả sử ứng dụng có ba API:
+Suppose an application has three APIs:
 
-| API | Quy tắc cần bảo vệ |
+| API | Protection Rule |
 | --- | --- |
-| `GET /api/me` | Chỉ người dùng đã đăng nhập được xem thông tin của mình. |
-| `GET /api/admin/report` | Chỉ người có vai trò `ADMIN` được xem báo cáo quản trị. |
-| `POST /api/transfers` | Phải được xác thực; với cấu hình CSRF mặc định, yêu cầu thay đổi trạng thái cần có CSRF token hợp lệ. |
+| `GET /api/me` | Only authenticated users may view their own information. |
+| `GET /api/admin/report` | Only users with the `ADMIN` role may view the admin report. |
+| `POST /api/transfers` | Must be authenticated; with the default CSRF configuration, state-changing requests require a valid CSRF token. |
 
-Một unit test gọi thẳng `controller.adminReport()` có thể trả về dữ liệu chính xác, dù ứng dụng thực tế đang cho phép người dùng thường truy cập báo cáo quản trị. Nguyên nhân là lời gọi trực tiếp có thể đi vòng qua **chuỗi bộ lọc bảo mật** (security filter chain), nơi Spring Security xử lý xác thực, CSRF và quy tắc phân quyền theo URL.
+A unit test calling `controller.adminReport()` directly might return the correct data even if the running application actually allows regular users to access the admin report. The reason is that a direct call can bypass the **security filter chain**, where Spring Security handles authentication, CSRF, and URL-based authorization rules.
 
-Ngược lại, một bài kiểm thử chỉ chứng minh `GET /api/admin/report` trả `200 OK` khi có quản trị viên cũng chưa đủ: nếu người dùng thường vẫn nhận `200` thì chính sách bảo mật đã thất bại. Vì vậy, kiểm thử Spring Security phải bao gồm **ca tích cực** (người có quyền được truy cập) và **ca tiêu cực** (người thiếu quyền hoặc chưa xác thực bị từ chối).
+Conversely, a test that only proves `GET /api/admin/report` returns `200 OK` for an administrator is not enough either: if a regular user still receives `200`, the security policy has failed. Therefore, Spring Security testing must include both **positive cases** (authorized users are granted access) and **negative cases** (unauthorized or unauthenticated users are denied).
 
-**Spring Security Test** là tập hợp tiện ích trong thư viện `spring-security-test` để thiết lập ngữ cảnh bảo mật và kiểm tra hành vi của Spring Security trong các bài kiểm thử. Nó hỗ trợ cả ứng dụng **Servlet** lẫn **Reactive**, cũng như các trường hợp đăng nhập bằng tài khoản thông thường, JWT, OAuth2 và OpenID Connect (OIDC).
+**Spring Security Test** is a set of utilities in the `spring-security-test` library for setting up security contexts and verifying Spring Security behavior in tests. It supports both **Servlet** and **Reactive** applications, as well as authentication via standard accounts, JWT, OAuth2, and OpenID Connect (OIDC).
 
-## 2. Spring Security Test tham gia vào luồng xử lý ở đâu?
+## 2. Where Does Spring Security Test Fit in the Processing Flow?
 
-### 2.1. Hai câu hỏi bảo mật căn bản
+### 2.1. Two Fundamental Security Questions
 
-- **Authentication – xác thực:** *Yêu cầu này đại diện cho ai?* Ví dụ: chưa đăng nhập, `linh`, hoặc một JWT đại diện cho dịch vụ.
-- **Authorization – phân quyền:** *Danh tính đó được làm gì?* Ví dụ: `ROLE_ADMIN` được xem báo cáo, còn `ROLE_USER` không được.
+- **Authentication:** *Who does this request represent?* For example: unauthenticated, `linh`, or a JWT representing a service.
+- **Authorization:** *What is that identity allowed to do?* For example: `ROLE_ADMIN` can view reports, whereas `ROLE_USER` cannot.
 
-Trong Spring Security, kết quả xác thực thường được biểu diễn bằng một đối tượng `Authentication` chứa principal, trạng thái xác thực và danh sách `GrantedAuthority`. Những thông tin này được dùng để ra quyết định phân quyền.
+In Spring Security, the authentication result is typically represented by an `Authentication` object containing the principal, authentication status, and a list of `GrantedAuthority` instances. This information is used to make authorization decisions.
 
-Với mô hình **Servlet**, ngữ cảnh bảo mật được truy cập thông qua `SecurityContextHolder` trong quá trình xử lý request. Với **Reactive/WebFlux**, Spring Security truyền ngữ cảnh theo chuỗi Reactor thông qua `ReactiveSecurityContextHolder`; không nên coi `ThreadLocal` của Servlet là cơ chế lưu ngữ cảnh cho luồng Reactive.
+In the **Servlet** model, the security context is accessed through `SecurityContextHolder` during request processing. In **Reactive/WebFlux**, Spring Security propagates the context along the Reactor chain via `ReactiveSecurityContextHolder`; you should not rely on Servlet `ThreadLocal` as the context storage mechanism for Reactive flows.
 
-### 2.2. Kiểm thử ở lớp HTTP
+### 2.2. Testing at the HTTP Layer
 
 ~~~mermaid
 flowchart LR
-    T["JUnit / Test"] --> R["MockMvc hoặc WebTestClient"]
-    R --> F["Security Filter Chain (Servlet) hoặc WebFilter Chain (Reactive)"]
+    T["JUnit / Test"] --> R["MockMvc or WebTestClient"]
+    R --> F["Security Filter Chain (Servlet) or WebFilter Chain (Reactive)"]
     F --> C["Controller / Handler"]
-    C --> M["Service có kiểm tra quyền (nếu có)"]
+    C --> M["Service with authorization check (if any)"]
     M --> O["HTTP response"]
-    O --> A["Assert: 200 / 401 / 403 / nội dung"]
+    O --> A["Assert: 200 / 401 / 403 / response body"]
 ~~~
 
-Các công cụ kiểm thử cho phép gửi request mô phỏng qua cơ chế xử lý web của Spring mà thường không cần mở một cổng HTTP thật. Khi chuỗi bảo mật được tích hợp đúng, test có thể xác minh quy tắc truy cập mà ứng dụng áp dụng cho request.
+Testing tools allow you to send simulated requests through Spring's web processing mechanism, usually without opening a real HTTP port. When the security chain is properly integrated, tests can verify the access rules that the application enforces on requests.
 
-**Điều cần phân biệt:** giả lập một người dùng hoặc JWT giúp thử *quyết định phân quyền* rất nhanh, nhưng không tự động chứng minh mật khẩu được kiểm tra đúng, JWT được xác minh chữ ký, hoặc toàn bộ quá trình chuyển hướng OAuth2/OIDC hoạt động với nhà cung cấp danh tính thật.
+**An important distinction:** mocking a user or JWT lets you test *authorization decisions* very quickly, but it does not automatically prove that passwords are verified correctly, that JWT signatures are validated, or that the entire OAuth2/OIDC redirect flow works with a real identity provider.
 
-## 3. Thư viện và các thành phần thường dùng
+## 3. Libraries and Commonly Used Components
 
-Với dự án Spring Boot sử dụng Gradle, có thể khai báo các phụ thuộc kiểm thử sau (phiên bản thư viện thường do Spring Boot quản lý):
+For a Spring Boot project using Gradle, you can declare the following test dependencies (library versions are typically managed by Spring Boot):
 
 ~~~kotlin
 dependencies {
@@ -64,25 +64,25 @@ dependencies {
 }
 ~~~
 
-Ứng dụng cần có các starter chạy thực tế phù hợp, chẳng hạn Spring Security và Spring MVC hoặc WebFlux. Không nên thêm cả hai web stack chỉ vì muốn chạy một ví dụ kiểm thử.
+The application needs the appropriate runtime starters, such as Spring Security and either Spring MVC or WebFlux. Do not add both web stacks just to run a test example.
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 | --- | --- |
-| `MockMvc` | Gửi và kiểm tra request HTTP mô phỏng trong ứng dụng **Servlet/Spring MVC**. |
-| `WebTestClient` | Gửi và kiểm tra request trong **Reactive/WebFlux**; cũng có thể dùng trong các chế độ kiểm thử HTTP khác, nhưng cách gắn mock security khác nhau. |
-| `@WithMockUser` | Đặt sẵn người dùng giả lập cho một phương thức hoặc lớp kiểm thử. |
-| `@WithUserDetails` / `@WithSecurityContext` | Dùng tài khoản từ `UserDetailsService` hoặc tạo ngữ cảnh xác thực tùy biến. |
-| `user()`, `httpBasic()`, `csrf()` | Gắn danh tính, header HTTP Basic hoặc CSRF token vào request `MockMvc`. |
-| `jwt()`, `opaqueToken()` | Giả lập xác thực bearer token cho kiểm thử phân quyền tại ứng dụng. |
-| `oauth2Login()`, `oidcLogin()` | Giả lập principal đăng nhập OAuth2 hoặc OIDC trong bài kiểm thử Servlet. |
+| `MockMvc` | Sends and asserts simulated HTTP requests in **Servlet/Spring MVC** applications. |
+| `WebTestClient` | Sends and asserts requests in **Reactive/WebFlux**; can also be used in other HTTP test modes, though attaching mock security differs. |
+| `@WithMockUser` | Preconfigures a mock user for a test method or test class. |
+| `@WithUserDetails` / `@WithSecurityContext` | Uses an account from `UserDetailsService` or creates a custom authentication context. |
+| `user()`, `httpBasic()`, `csrf()` | Attaches an identity, HTTP Basic header, or CSRF token to a `MockMvc` request. |
+| `jwt()`, `opaqueToken()` | Mocks bearer token authentication for testing authorization in the application. |
+| `oauth2Login()`, `oidcLogin()` | Mocks an OAuth2 or OIDC login principal in Servlet tests. |
 
-Trong ví dụ bên dưới, các API là một **hợp đồng bảo mật minh họa**. Khi đưa vào dự án thực tế, hãy thay đường dẫn và điều kiện phân quyền theo ứng dụng của bạn.
+In the examples below, the APIs represent an **illustrative security contract**. When applying this to a real project, replace the paths and authorization conditions according to your application.
 
-## 4. Ví dụ Servlet: kiểm thử với MockMvc
+## 4. Servlet Example: Testing with MockMvc
 
-### 4.1. Tạo chính sách bảo mật tối thiểu
+### 4.1. Creating a Minimal Security Policy
 
-Ví dụ sau dùng cú pháp DSL quen thuộc của Spring Security 6.x; trong dự án phiên bản khác, hãy đối chiếu API cấu hình tương ứng.
+The following example uses the familiar DSL syntax of Spring Security 6.x; in projects on other versions, refer to the corresponding configuration API.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -110,7 +110,7 @@ class DemoSecurityConfig {
             )
             .httpBasic(Customizer.withDefaults())
             .build();
-        // CSRF vẫn được bật theo mặc định.
+        // CSRF remains enabled by default.
     }
 }
 
@@ -140,9 +140,9 @@ class DemoController {
 }
 ~~~
 
-Cấu hình trên yêu cầu mọi request phải được xác thực. Riêng đường dẫn `/api/admin/**` cần vai trò quản trị; đường dẫn `/api/reports/**` cần quyền `SCOPE_reports.read`. Với `httpBasic()`, request chưa có thông tin xác thực tới API được bảo vệ thường nhận `401 Unauthorized`. Người dùng đã xác thực nhưng thiếu quyền sẽ nhận `403 Forbidden`.
+The configuration above requires every request to be authenticated. Specifically, `/api/admin/**` requires the admin role; `/api/reports/**` requires the `SCOPE_reports.read` authority. With `httpBasic()`, unauthenticated requests to protected APIs typically receive `401 Unauthorized`. Authenticated users who lack the required permission receive `403 Forbidden`.
 
-### 4.2. Kiểm tra người dùng chưa đăng nhập, người dùng thường và quản trị viên
+### 4.2. Testing Unauthenticated Users, Regular Users, and Administrators
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -214,16 +214,16 @@ class DemoSecurityMvcTest {
 }
 ~~~
 
-Trong mẫu này:
+In this pattern:
 
-1. `@SpringBootTest` khởi tạo application context; `@AutoConfigureMockMvc` cung cấp `MockMvc` đã tích hợp các filter của ứng dụng. Với `MockMvc` tự tạo bằng builder, cần gắn cấu hình bảo mật phù hợp, thường qua `.apply(springSecurity())`.
-2. `user("linh").roles("USER")` chỉ đặt danh tính giả lập cho **request hiện tại**. `roles("USER")` tạo authority `ROLE_USER`; `hasRole("ADMIN")` kiểm tra `ROLE_ADMIN`.
-3. `csrf()` sinh token kiểm thử hợp lệ để đi qua kiểm tra CSRF. Cặp test có/không có token phản ánh rõ nguyên nhân `403` của yêu cầu `POST`.
-4. `jwt()` dựng thông tin xác thực JWT giả lập để thử quyền truy cập. Test cuối kiểm tra `SCOPE_reports.read`, **không** kiểm tra chữ ký JWT hay hoạt động của `JwtDecoder`.
+1. `@SpringBootTest` initializes the application context; `@AutoConfigureMockMvc` provides a `MockMvc` integrated with the application's filters. When building `MockMvc` manually with a builder, you need to attach the appropriate security configuration, typically via `.apply(springSecurity())`.
+2. `user("linh").roles("USER")` sets a mock identity only for the **current request**. `roles("USER")` creates the `ROLE_USER` authority; `hasRole("ADMIN")` checks for `ROLE_ADMIN`.
+3. `csrf()` generates a valid test token to pass CSRF verification. The test pair with and without the token clearly reveals why a `POST` request returns `403`.
+4. `jwt()` builds mock JWT authentication details to test access permissions. The final test checks `SCOPE_reports.read`; it does **not** verify the JWT signature or `JwtDecoder` behavior.
 
-Đừng dùng `.with(user(...))` hoặc `@WithMockUser` để kết luận rằng cơ chế kiểm tra mật khẩu đã hoạt động. Muốn thử đường đi HTTP Basic thực tế, có thể gửi `.with(httpBasic("linh", "password"))` và cấu hình `UserDetailsService`/mật khẩu dùng trong môi trường test.
+Do not use `.with(user(...))` or `@WithMockUser` to conclude that password verification works. To test the actual HTTP Basic path, you can send `.with(httpBasic("linh", "password"))` and configure a `UserDetailsService`/password in the test environment.
 
-### 4.3. Dùng @WithMockUser cho những ca không cần tùy biến từng request
+### 4.3. Using @WithMockUser for Cases Without Per-Request Customization
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -261,27 +261,27 @@ class AnnotatedSecurityMvcTest {
 }
 ~~~
 
-`@WithMockUser` được Spring Security Test thiết lập trước khi chạy phương thức kiểm thử và dọn dẹp theo vòng đời test, giúp các ca kiểm thử độc lập nhau. Không truyền tham số thì annotation mặc định tạo người dùng `user` có vai trò `USER`.
+`@WithMockUser` is set up by Spring Security Test before running the test method and cleaned up according to the test lifecycle, keeping test cases independent. Without arguments, the annotation defaults to creating a user `user` with the `USER` role.
 
-Để kiểm tra quyền theo tên chính xác, dùng `@WithMockUser(authorities = "SCOPE_reports.read")`. Khi cần principal tùy biến hoặc dữ liệu có trong database, cân nhắc `@WithUserDetails` hoặc annotation xây dựng bằng `@WithSecurityContext`.
+To test permissions by exact authority name, use `@WithMockUser(authorities = "SCOPE_reports.read")`. When you need a custom principal or data backed by a database, consider `@WithUserDetails` or a custom annotation built with `@WithSecurityContext`.
 
-## 5. Kiểm thử CSRF: vì sao đã đăng nhập vẫn có thể nhận 403?
+## 5. Testing CSRF: Why Can an Authenticated User Still Get 403?
 
-**Cross-Site Request Forgery (CSRF)** là tình huống trình duyệt của người dùng đang đăng nhập bị dẫn dụ gửi một yêu cầu thay đổi dữ liệu tới ứng dụng. Khi ứng dụng sử dụng phương thức xác thực tự động đi kèm request, chẳng hạn cookie phiên, Spring Security có thể yêu cầu token CSRF cho các HTTP method làm thay đổi trạng thái.
+**Cross-Site Request Forgery (CSRF)** occurs when an authenticated user's browser is tricked into sending a state-changing request to the application. When an application uses an authentication mechanism that is automatically attached to requests, such as a session cookie, Spring Security can require a CSRF token for state-changing HTTP methods.
 
-Với cấu hình mặc định ở ví dụ Servlet:
+With the default configuration in the Servlet example:
 
-- `GET /api/me` là phương thức đọc, thông thường không yêu cầu CSRF token.
-- `POST /api/transfers` cần CSRF token; dù `linh` đã được xác thực, thiếu token vẫn có thể nhận `403`.
-- `.with(csrf())` cung cấp token hợp lệ cho request test; `.with(csrf().useInvalidToken())` giúp thử trường hợp token sai.
+- `GET /api/me` is a read method and normally does not require a CSRF token.
+- `POST /api/transfers` requires a CSRF token; even though `linh` is authenticated, omitting the token can result in `403`.
+- `.with(csrf())` supplies a valid token for the test request; `.with(csrf().useInvalidToken())` lets you test the invalid-token case.
 
-Nếu ứng dụng thật đã cấu hình bỏ qua hoặc tắt CSRF cho API stateless với mô hình đe dọa phù hợp, test phải phản ánh cấu hình đó. Không nên viết test luôn mong chờ `403` cho mọi `POST` rồi mặc nhiên coi đó là cơ chế bảo vệ đúng.
+If the real application is configured to ignore or disable CSRF for stateless APIs under an appropriate threat model, your tests must reflect that configuration. You should not write tests that always expect `403` for every `POST` and assume that represents proper protection.
 
-**Lưu ý về mã trạng thái:** `401` thường biểu thị chưa có xác thực hợp lệ; `403` thường biểu thị không được cấp quyền hoặc bị chặn bởi một cơ chế như CSRF. Tuy nhiên mã cụ thể phụ thuộc entry point và cấu hình: một ứng dụng form login có thể trả `302 Redirect` tới trang đăng nhập thay vì `401`.
+**Note on status codes:** `401` typically indicates missing valid authentication; `403` typically indicates insufficient authorization or rejection by a mechanism such as CSRF. However, the exact status code depends on the entry point and configuration: a form-login application may return `302 Redirect` to the login page instead of `401`.
 
-## 6. Kiểm thử quyền ở tầng phương thức
+## 6. Testing Authorization at the Method Layer
 
-Quy tắc theo URL chưa bao phủ hết bảo mật. Có ứng dụng cần kiểm tra quyền ngay khi service được gọi từ REST controller, job hoặc thành phần khác. Ví dụ:
+URL-based rules do not cover all security requirements. Some applications need authorization checks whenever a service is called from a REST controller, background job, or other component. For example:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -297,7 +297,7 @@ class ReportService {
 }
 ~~~
 
-Với ứng dụng Servlet, cấu hình `@EnableMethodSecurity` để Spring áp dụng kiểm tra quyền qua proxy phù hợp. Một bài kiểm thử gọi **bean do Spring quản lý** sẽ xác minh điều đó:
+In a Servlet application, configure `@EnableMethodSecurity` so Spring applies authorization checks through the appropriate proxy. A test calling the **Spring-managed bean** verifies this:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -323,15 +323,15 @@ class ReportServiceSecurityTest {
 }
 ~~~
 
-Nếu tự tạo service bằng `new ReportService()`, lời gọi có thể không đi qua proxy và `@PreAuthorize` sẽ không được thực thi; đó không phải bài kiểm thử phương thức bảo mật có ý nghĩa. Với ứng dụng Reactive, dùng cơ chế method security tương ứng như `@EnableReactiveMethodSecurity` và xác minh ngữ cảnh xác thực trên luồng Reactor.
+If you instantiate the service manually with `new ReportService()`, the call will not go through the proxy and `@PreAuthorize` will not be enforced; that is not a meaningful method security test. In Reactive applications, use the corresponding method security mechanism such as `@EnableReactiveMethodSecurity` and verify the authentication context on the Reactor stream.
 
-Kiểm thử phân quyền theo **đối tượng** còn cần dữ liệu cụ thể: một người có quyền `read:invoice` có thể được đọc hóa đơn của mình nhưng không được đọc hóa đơn của người khác. Chỉ kiểm tra vai trò theo URL sẽ không tìm ra lỗi bỏ sót kiểm tra chủ sở hữu.
+**Object-level** authorization testing also requires concrete data: someone with `read:invoice` permission may be allowed to read their own invoice but not someone else's invoice. Checking only URL-level roles will not catch missing ownership checks.
 
-## 7. Ứng dụng Reactive: WebTestClient và mock security
+## 7. Reactive Applications: WebTestClient and Mock Security
 
-Spring WebFlux không chạy theo Servlet FilterChain. Nó dùng WebFilter và ngữ cảnh trong Reactor, nên thông thường kiểm thử thông qua `WebTestClient` và các tiện ích từ `SecurityMockServerConfigurers`.
+Spring WebFlux does not run on a Servlet FilterChain. It uses WebFilters and a Reactor-based context, so testing is typically done with `WebTestClient` and utilities from `SecurityMockServerConfigurers`.
 
-Ví dụ này giả định **một ứng dụng WebFlux riêng** với các endpoint và quy tắc truy cập tương tự mục 4. Cần có `SecurityWebFilterChain` trong context; có thể cấu hình:
+This example assumes **a separate WebFlux application** with endpoints and access rules similar to section 4. A `SecurityWebFilterChain` is required in the context; it can be configured as follows:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -356,7 +356,7 @@ class ReactiveDemoSecurityConfig {
 }
 ~~~
 
-Test dùng `WebTestClient` gắn vào **application context trong cùng tiến trình**, sau đó áp dụng Spring Security:
+The test uses `WebTestClient` bound to the **in-process application context**, then applies Spring Security:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -425,28 +425,28 @@ class ReactiveSecurityTest {
 }
 ~~~
 
-Trong ví dụ Reactive, `mockUser()` là cách gắn danh tính giả lập qua cơ chế kiểm thử của WebFlux. Để thử ứng dụng resource server JWT, có thể sử dụng `mockJwt()` và thiết lập claims/authorities phù hợp.
+In the Reactive example, `mockUser()` is how a mock identity is attached through WebFlux's testing mechanism. To test a JWT resource server application, you can use `mockJwt()` and configure the appropriate claims/authorities.
 
-**Giới hạn quan trọng:** cơ chế `mutateWith(mockUser(...))` và `mockJwt()` dành cho client gắn trực tiếp vào mock server/application context của bài test. Nếu `WebTestClient` đang gọi một server **thật qua mạng** (ví dụ `RANDOM_PORT` hoặc môi trường triển khai), trạng thái bảo mật giả lập trong tiến trình test không tự truyền sang server đó. Khi ấy phải gửi credential hoặc bearer token thực tế qua HTTP.
+**Important limitation:** `mutateWith(mockUser(...))` and `mockJwt()` are meant for a client bound directly to the test's mock server/application context. If `WebTestClient` is calling a **real server over the network** (for example `RANDOM_PORT` or a deployed environment), the mock security state in the test process is not automatically propagated to that server. In that case, you must send actual credentials or a real bearer token over HTTP.
 
-## 8. JWT, OAuth2 và OIDC: đang giả lập phần nào?
+## 8. JWT, OAuth2, and OIDC: Which Part Is Being Mocked?
 
-Ứng dụng hiện đại thường tách việc phát hành danh tính khỏi quyết định phân quyền tại API. Vì thế cần phân biệt hai lớp kiểm tra:
+Modern applications often separate identity issuance from authorization decisions at the API. Therefore, two verification layers should be distinguished:
 
-1. **Token đã được xác minh hay chưa?** Chữ ký, thời hạn, issuer, audience, thuật toán và các quy tắc liên quan do bộ xác minh/decoder xử lý.
-2. **Danh tính và authorities sau khi xác minh có được truy cập tài nguyên không?** Filter chain hoặc method security xử lý.
+1. **Has the token been verified?** Signature, expiration, issuer, audience, algorithm, and related rules are handled by the verifier/decoder.
+2. **Are the verified identity and authorities allowed to access the resource?** Handled by the filter chain or method security.
 
-`spring-security-test` đặc biệt hữu ích để kiểm tra câu hỏi thứ hai mà không cần dựng toàn bộ Identity Provider.
+`spring-security-test` is especially useful for testing the second question without standing up a full Identity Provider.
 
-| Tình huống | Servlet – tiện ích thử nghiệm | Điều thực sự được kiểm tra |
+| Scenario | Servlet – Test Utility | What Is Actually Tested |
 | --- | --- | --- |
-| API dùng JWT bearer token | `jwt()` | Quyết định dựa trên `JwtAuthenticationToken`, claims và authorities giả lập. |
-| API dùng opaque bearer token | `opaqueToken()` | Phân quyền theo principal và authorities đã được giả lập từ token. |
-| Đăng nhập OAuth2 | `oauth2Login()` | Xử lý của ứng dụng sau khi đã có một OAuth2 principal. |
-| Đăng nhập OpenID Connect | `oidcLogin()` | Xử lý dựa trên OIDC principal, thông tin định danh và quyền. |
-| OAuth2 client gọi dịch vụ khác | `oauth2Client()` | Logic tích hợp với thông tin authorized client giả lập. |
+| API using JWT bearer token | `jwt()` | Decisions based on a mock `JwtAuthenticationToken`, claims, and authorities. |
+| API using opaque bearer token | `opaqueToken()` | Authorization based on the mock principal and authorities derived from the token. |
+| OAuth2 login | `oauth2Login()` | Application handling after an OAuth2 principal is already established. |
+| OpenID Connect login | `oidcLogin()` | Handling based on the OIDC principal, identity claims, and authorities. |
+| OAuth2 client calling another service | `oauth2Client()` | Integration logic with mock authorized client details. |
 
-Ví dụ thay đổi scope để kiểm tra *cho phép* và *từ chối* tại endpoint `/api/reports/daily`:
+Example varying the scope to test *allow* and *deny* on `/api/reports/daily`:
 
 ~~~java
 @Test
@@ -466,82 +466,82 @@ void jwtWithRequiredScopeIsAllowed() throws Exception {
 }
 ~~~
 
-Các bài này kiểm tra quy tắc `hasAuthority("SCOPE_reports.read")`. Chúng **không đủ** để kết luận rằng ứng dụng sẽ từ chối token giả mạo, token hết hạn hay token sai issuer. Muốn kiểm tra phần đó, cần bài tích hợp thực sự đi qua `BearerTokenAuthenticationFilter`/bộ xác minh JWT (hoặc cơ chế tương ứng của Reactive), với decoder hoặc nguồn khóa kiểm thử được cấu hình có chủ đích.
+These tests verify the `hasAuthority("SCOPE_reports.read")` rule. They are **not sufficient** to conclude that the application will reject forged tokens, expired tokens, or tokens with the wrong issuer. To test that part, you need integration tests that actually go through `BearerTokenAuthenticationFilter`/the JWT verifier (or the Reactive equivalent), with an intentionally configured test decoder or key source.
 
-Không nhầm **role** và **authority**:
+Do not confuse **role** and **authority**:
 
-- `hasRole("ADMIN")` thông thường so với authority `ROLE_ADMIN`.
-- `hasAuthority("SCOPE_reports.read")` so với đúng chuỗi `SCOPE_reports.read`.
-- Một scope trong token không tự động đồng nghĩa với một role. Quy tắc ánh xạ từ claims sang `GrantedAuthority` phải được kiểm tra riêng nếu ứng dụng tùy biến bộ chuyển đổi.
+- `hasRole("ADMIN")` normally compares against the `ROLE_ADMIN` authority.
+- `hasAuthority("SCOPE_reports.read")` compares against the exact string `SCOPE_reports.read`.
+- A scope in a token does not automatically equal a role. The mapping rules from claims to `GrantedAuthority` must be tested separately if the application customizes the converter.
 
-Đối với OIDC, `oidcLogin()` đặc biệt hữu ích khi ứng dụng sử dụng thông tin từ ID token/UserInfo để hiển thị hồ sơ hoặc cấp quyền. Tuy nhiên, nó không mô phỏng trọn vẹn authorization code flow, xử lý callback hay kiểm tra token của nhà cung cấp danh tính.
+For OIDC, `oidcLogin()` is especially helpful when the application uses ID token/UserInfo details to render a profile or grant permissions. However, it does not simulate the full authorization code flow, callback handling, or token validation against the identity provider.
 
-## 9. Chọn phạm vi kiểm thử hợp lý
+## 9. Choosing the Right Testing Scope
 
-Không phải mọi bài test đều cần khởi động toàn ứng dụng. Chọn cấp độ theo rủi ro muốn phát hiện:
+Not every test needs to start the entire application. Choose the level based on the risk you want to detect:
 
-| Cấp độ | Thiết lập thường gặp | Phát hiện được | Giới hạn |
+| Level | Typical Setup | What It Catches | Limitations |
 | --- | --- | --- | --- |
-| Unit test quy tắc nghiệp vụ | Gọi hàm với dữ liệu và principal mô phỏng | Sai điều kiện sở hữu, sai điều kiện nghiệp vụ | Không tự kiểm tra web filter hay method-security proxy. |
-| MVC slice test | `@WebMvcTest` + cấu hình security/filter cần thiết | Quy tắc HTTP ở phần web được nạp | Có thể thiếu bean/cấu hình thực tế nếu slice chưa được dựng đủ. |
-| HTTP integration test | `@SpringBootTest` + `@AutoConfigureMockMvc` | Filter chain, URL authorization, CSRF, controller | Mock authentication có thể bỏ qua phần xác minh credential. |
-| Reactive integration test | `WebTestClient` gắn context + `springSecurity()` | WebFilter và xử lý Reactive | Mock principal không đại diện cho bearer token thật từ bên ngoài. |
-| Kiểm thử xác thực thật/E2E | Gửi credential/token qua HTTP tới app đang chạy | Lỗi ở decoder, lưu phiên, redirect/callback, cấu hình triển khai theo phạm vi test | Chạy chậm hơn và cần hạ tầng kiểm thử. |
+| Business-rule unit test | Call functions with mock data and principal | Wrong ownership checks, wrong business conditions | Does not automatically test web filters or method-security proxies. |
+| MVC slice test | `@WebMvcTest` + required security/filter config | HTTP rules in the loaded web slice | May miss real beans/configuration if the slice is under-configured. |
+| HTTP integration test | `@SpringBootTest` + `@AutoConfigureMockMvc` | Filter chain, URL authorization, CSRF, controller | Mock authentication may skip credential verification. |
+| Reactive integration test | `WebTestClient` bound to context + `springSecurity()` | WebFilters and Reactive processing | Mock principal does not represent a real external bearer token. |
+| Real auth / E2E testing | Send credentials/tokens over HTTP to a running app | Decoder bugs, session storage, redirect/callback, deployment config within test scope | Slower to run and requires test infrastructure. |
 
-Với `@WebMvcTest`, phải đặc biệt kiểm tra xem cấu hình `SecurityFilterChain` thật có xuất hiện trong test context hay không. Một `403`/`200` từ cấu hình mặc định khác với production có thể khiến kết luận về bảo mật bị sai.
+With `@WebMvcTest`, you must specifically check whether the real `SecurityFilterChain` configuration is present in the test context. Getting `403`/`200` from a default configuration that differs from production can lead to false conclusions about security.
 
-Đối với Spring MVC, nếu tự dựng `MockMvc` bằng `MockMvcBuilders.webAppContextSetup(context)`, hãy áp dụng `springSecurity()` để gắn chuỗi bảo mật và các hook kiểm thử. Với cấu hình `@AutoConfigureMockMvc` thông thường, bộ lọc của context đã được tích hợp theo cơ chế tự động của Spring Boot.
+For Spring MVC, if you build `MockMvc` manually with `MockMvcBuilders.webAppContextSetup(context)`, apply `springSecurity()` to attach the security filter chain and test hooks. With standard `@AutoConfigureMockMvc` configuration, the context's filters are integrated automatically by Spring Boot.
 
-## 10. Ma trận kiểm thử tối thiểu cho một API có bảo mật
+## 10. Minimum Test Matrix for a Secured API
 
-Trước khi viết test, chuyển chính sách thành bảng các tình huống có thể quan sát được. Ví dụ với ứng dụng ở mục 4:
+Before writing tests, translate the policy into a table of observable scenarios. For example, for the application in section 4:
 
-| Người gọi | Request | Kỳ vọng | Lý do |
+| Caller | Request | Expected | Reason |
 | --- | --- | --- | --- |
-| Chưa đăng nhập | `GET /api/me` | `401` | Cần được xác thực; cấu hình dùng HTTP Basic. |
-| `ROLE_USER` | `GET /api/admin/report` | `403` | Thiếu `ROLE_ADMIN`. |
-| `ROLE_ADMIN` | `GET /api/admin/report` | `200` | Đúng vai trò. |
-| `ROLE_USER` | `POST /api/transfers`, thiếu CSRF | `403` | CSRF đang bật. |
-| `ROLE_USER` | `POST /api/transfers`, có CSRF | `200` | Đã xác thực và có token CSRF hợp lệ. |
-| JWT mock có `SCOPE_profile.read` | `GET /api/reports/daily` | `403` | Thiếu scope được yêu cầu. |
-| JWT mock có `SCOPE_reports.read` | `GET /api/reports/daily` | `200` | Có authority được yêu cầu. |
+| Unauthenticated | `GET /api/me` | `401` | Requires authentication; config uses HTTP Basic. |
+| `ROLE_USER` | `GET /api/admin/report` | `403` | Lacks `ROLE_ADMIN`. |
+| `ROLE_ADMIN` | `GET /api/admin/report` | `200` | Has required role. |
+| `ROLE_USER` | `POST /api/transfers`, no CSRF | `403` | CSRF is enabled. |
+| `ROLE_USER` | `POST /api/transfers`, with CSRF | `200` | Authenticated and has a valid CSRF token. |
+| Mock JWT with `SCOPE_profile.read` | `GET /api/reports/daily` | `403` | Missing required scope. |
+| Mock JWT with `SCOPE_reports.read` | `GET /api/reports/daily` | `200` | Has required authority. |
 
-Ma trận cần mở rộng theo đặc thù ứng dụng: tài nguyên thuộc người khác, tài khoản bị khóa, token hết hạn, CORS, route công khai, route nội bộ, và từng phương thức HTTP có nguy cơ thay đổi dữ liệu.
+Expand the matrix according to application specifics: resources owned by other users, locked accounts, expired tokens, CORS, public routes, internal routes, and every HTTP method capable of modifying data.
 
-Khi một test mong đợi `403`, hãy chắc chắn nó bị chặn vì **đúng quy tắc cần thử**. Ví dụ, test quyền `POST` nhưng quên CSRF có thể nhận `403` ngay từ `CsrfFilter`, khiến lỗi phân quyền bị che mất. Hãy thêm `csrf()` khi mục tiêu kiểm thử là role hoặc authority trên endpoint POST, trừ khi chính CSRF là đối tượng của test.
+When a test expects `403`, make sure it is blocked by **the exact rule under test**. For example, testing authorization on a `POST` without CSRF may fail with `403` directly from `CsrfFilter`, masking a broken authorization rule. Add `csrf()` when the test target is a role or authority check on a POST endpoint, unless CSRF itself is what you are testing.
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common Pitfalls and How to Diagnose Them
 
-**Test vượt qua dù route bị mở công khai.** Có thể bạn chỉ kiểm tra trường hợp quản trị viên được `200` mà quên trường hợp người dùng thường phải `403`. Cần ít nhất một ca từ chối cho mỗi quy tắc phân quyền nhạy cảm.
+**Tests pass even though a route is publicly exposed.** You may have only tested that an administrator gets `200` and forgotten that a regular user must get `403`. Every sensitive authorization rule needs at least one denial test.
 
-**Tưởng `@WithMockUser` kiểm tra đăng nhập thực.** Annotation trực tiếp tạo security context đã xác thực; mật khẩu, session login, OAuth2 redirect và chữ ký token không đi qua đường xác thực thật. Hãy viết bài kiểm thử riêng cho đường xác thực khi cần.
+**Assuming `@WithMockUser` tests real login.** The annotation directly creates an authenticated security context; passwords, session login, OAuth2 redirects, and token signatures do not go through the real authentication path. Write separate tests for the authentication path when needed.
 
-**Sai `ROLE_` hoặc `SCOPE_`.** `roles("ADMIN")` tạo `ROLE_ADMIN`; `authorities("ADMIN")` chỉ tạo `ADMIN`. Kiểm tra cụ thể biểu thức `hasRole`/`hasAuthority` và lớp ánh xạ JWT claims sang authorities.
+**Mixing up `ROLE_` or `SCOPE_`.** `roles("ADMIN")` creates `ROLE_ADMIN`; `authorities("ADMIN")` only creates `ADMIN`. Specifically inspect `hasRole`/`hasAuthority` expressions and the layer that maps JWT claims to authorities.
 
-**Nhận 403 ngoài dự kiến khi POST.** Kiểm tra CSRF trước khi kết luận có lỗi phân quyền. Nếu API đã tắt CSRF theo cấu hình cụ thể, cần đọc lại hợp đồng bảo mật thay vì thêm `csrf()` một cách máy móc.
+**Unexpected 403 on POST.** Check CSRF before concluding there is an authorization bug. If the API disables CSRF under a specific configuration, check the security contract rather than mechanically adding `csrf()`.
 
-**MockMvc hoặc WebTestClient không chạy chuỗi bảo mật.** Kiểm tra filter/webfilter và configurer của Spring Security đã được gắn vào client hay chưa, đặc biệt khi tự tạo test client hoặc dùng test slice.
+**MockMvc or WebTestClient does not run the security chain.** Check whether Spring Security's filters/webfilters and configurers are attached to the client, especially when building the test client manually or using test slices.
 
-**Test method security nhưng gọi object tự tạo.** Spring cần quản lý bean và áp dụng proxy/interceptor thì `@PreAuthorize` mới được kiểm tra như trong ứng dụng.
+**Testing method security on a manually instantiated object.** Spring must manage the bean and apply the proxy/interceptor for `@PreAuthorize` to be checked as it is in the application.
 
-**Test bị sai do kiểm tra quá ít.** Với ca được phép, nên xác minh thêm nội dung hoặc tác động mong đợi; với ca bị từ chối, khi phù hợp, xác minh rằng dữ liệu không bị thay đổi và thông tin nhạy cảm không lọt ra response.
+**False confidence from asserting too little.** For allowed cases, also verify expected response content or side effects; for denied cases, when appropriate, verify that data was not modified and sensitive information did not leak in the response.
 
-Trong quá trình chẩn đoán lỗi MVC, có thể dùng `.andDo(print())` trên request MockMvc để xem request/response thử nghiệm; đồng thời xem cấu hình security của context đang chạy và nguồn authority thực tế của principal.
+When diagnosing MVC failures, you can use `.andDo(print())` on the MockMvc request to inspect the test request/response, while also checking the running context's security configuration and the principal's actual source of authorities.
 
-## 12. Bài thực hành đề xuất
+## 12. Suggested Hands-On Exercises
 
-1. Tạo một ứng dụng Spring MVC nhỏ với ba API `/api/me`, `/api/admin/report` và `/api/transfers`, dùng chính sách ở mục 4.
-2. Viết trước hai test `ROLE_USER` bị từ chối và `ROLE_ADMIN` được phép ở `/api/admin/report`. Thử bỏ quy tắc `hasRole("ADMIN")` để quan sát test từ chối thất bại.
-3. Thêm hai test cho `POST /api/transfers` có và không có CSRF token; nêu nguyên nhân status của từng test.
-4. Thêm endpoint yêu cầu `SCOPE_reports.read` và hai test JWT mock với authorities khác nhau.
-5. Chuyển một chính sách sang `@PreAuthorize` tại service và kiểm tra qua bean Spring.
-6. Nếu đang học WebFlux, dựng ứng dụng Reactive tương đương và thử lại kịch bản người dùng thường/quản trị viên bằng `WebTestClient`.
-7. Bổ sung một bài kiểm thử ngoài phạm vi mock security để chứng minh đường xác thực thật (ví dụ: mật khẩu sai bị từ chối, hoặc JWT có chữ ký/issuer không hợp lệ bị từ chối).
+1. Create a small Spring MVC application with three APIs `/api/me`, `/api/admin/report`, and `/api/transfers`, using the policy in section 4.
+2. First write two tests for `ROLE_USER` being denied and `ROLE_ADMIN` being allowed on `/api/admin/report`. Try removing the `hasRole("ADMIN")` rule to observe the denial test fail.
+3. Add two tests for `POST /api/transfers` with and without a CSRF token; explain the status code reason for each test.
+4. Add an endpoint requiring `SCOPE_reports.read` and two mock JWT tests with different authorities.
+5. Move one policy to `@PreAuthorize` on a service and test it through a Spring bean.
+6. If you are learning WebFlux, build an equivalent Reactive application and retest the regular-user/admin scenarios using `WebTestClient`.
+7. Add one test outside mock security to prove the real authentication path (for example: wrong password is rejected, or a JWT with an invalid signature/issuer is rejected).
 
-**Tiêu chí hoàn thành:** test mô tả chính sách rõ ràng, bao phủ cả trường hợp được phép lẫn bị từ chối, đi qua lớp bảo mật cần kiểm chứng và thất bại khi bạn cố ý làm yếu một quy tắc bảo vệ.
+**Completion criteria:** tests clearly describe the policy, cover both allowed and denied cases, pass through the security layer under verification, and fail when you intentionally weaken a protection rule.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Spring Security Test giải quyết khoảng trống giữa **kiểm tra logic nghiệp vụ** và **kiểm chứng chính sách bảo mật khi request được xử lý**. Với Servlet, sử dụng `MockMvc` cùng các tiện ích cho request và security context. Với Reactive, sử dụng `WebTestClient` cùng các tiện ích mock security phù hợp với WebFlux. Các công cụ này rất mạnh khi thử vai trò, authority, CSRF, quyền truy cập URL và method security; còn xác thực credential/token thực tế cần được kiểm chứng bổ sung ở phạm vi tích hợp thích hợp.
+Spring Security Test bridges the gap between **testing business logic** and **verifying security policies during request processing**. For Servlet, use `MockMvc` with request and security context utilities. For Reactive, use `WebTestClient` with WebFlux-compatible mock security utilities. These tools are strong for testing roles, authorities, CSRF, URL access control, and method security; actual credential/token verification still requires additional testing at an appropriate integration scope.
 
-Một bài kiểm thử bảo mật tốt phải trả lời đồng thời: **ai được vào, ai phải bị chặn, cơ chế nào ra quyết định, và test có thực sự đi qua cơ chế đó hay không?**
+A good security test must simultaneously answer: **who is allowed in, who must be blocked, which mechanism makes the decision, and does the test actually pass through that mechanism?**

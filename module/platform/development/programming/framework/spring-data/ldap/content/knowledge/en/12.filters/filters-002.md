@@ -1,23 +1,23 @@
-# Điều kiện bằng, khác, hiện diện và không hiện diện
+# Equality, Negated Equality, Presence, and Absence Conditions
 
-Khi truy vấn một thư mục LDAP, việc chọn đúng **search filter** quyết định entry nào được trả về. Bốn nhu cầu rất phổ biến là **bằng** (*equality*), **khác** (*negated equality*), **có thuộc tính** (*presence*) và **không có thuộc tính** (*absence*). Chúng trông giống các phép so sánh trong SQL nhưng có những khác biệt quan trọng: thuộc tính LDAP có thể đa giá trị, filter dùng cú pháp riêng và toán tử “khác” không có ký hiệu `!=` trực tiếp.
+When querying an LDAP directory, choosing the right **search filter** determines which entries are returned. Four very common needs are **equality**, **negated equality**, **presence**, and **absence**. They look similar to comparisons in SQL, but have important differences: LDAP attributes can be multi-valued, filters use their own syntax, and the "not equal" operator has no direct `!=` symbol.
 
-Bài này thuộc chương **Bộ lọc** của `SPRING_DATA_LDAP`. Người học sẽ đọc cú pháp LDAP theo RFC 4515, hiểu kết quả lọc trong mô hình entry/DN/objectClass và triển khai truy vấn bằng `LdapTemplate` hoặc các thành phần dựng bộ lọc an toàn của Spring LDAP. Các ví dụ cũng gắn với schema, phân quyền đọc và kiểm thử trên directory thật.
+This lesson belongs to the **Filters** chapter of `SPRING_DATA_LDAP`. You will read LDAP syntax according to RFC 4515, understand filter evaluation in the entry/DN/objectClass model, and implement queries using `LdapTemplate` or Spring LDAP's safe filter-building components. The examples also connect to schemas, read permissions, and testing on a real directory.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết đúng filter bằng `(attr=value)`, phủ định `(!(attr=value))`, hiện diện `(attr=*)` và không hiện diện `(!(attr=*))`.
-2. Phân biệt **“không bằng X”** với **“có giá trị và không bằng X”**.
-3. Dự đoán kết quả khi một entry không có thuộc tính hoặc thuộc tính có nhiều giá trị.
-4. Kết hợp `&`, `|`, `!` để giải quyết các tình huống tìm kiếm người dùng.
-5. Viết truy vấn Spring LDAP với `LdapQueryBuilder` và các lớp `EqualsFilter`, `PresentFilter`, `NotFilter`, `AndFilter`.
-6. Phòng tránh LDAP injection, tránh nhầm giá trị rỗng với thuộc tính thiếu và kiểm chứng kết quả theo schema/ACL.
+1. Correctly write equality `(attr=value)`, negated equality `(!(attr=value))`, presence `(attr=*)`, and absence `(!(attr=*))` filters.
+2. Distinguish between **"not equal to X"** and **"has a value and is not equal to X"**.
+3. Predict results when an entry lacks an attribute or when an attribute has multiple values.
+4. Combine `&`, `|`, and `!` to solve user search scenarios.
+5. Write Spring LDAP queries with `LdapQueryBuilder` and the `EqualsFilter`, `PresentFilter`, `NotFilter`, and `AndFilter` classes.
+6. Prevent LDAP injection, avoid confusing empty values with missing attributes, and verify results against schemas and ACLs.
 
-## 2. Bối cảnh: tìm kiếm các entry người dùng
+## 2. Context: Searching User Entries
 
-Giả sử directory có nhánh:
+Suppose the directory has this branch:
 
 ~~~text
 dc=example,dc=org
@@ -28,34 +28,34 @@ dc=example,dc=org
     └── uid=an
 ~~~
 
-Cả bốn entry đều có `objectClass=inetOrgPerson`. Nhờ kế thừa từ `person`, mỗi entry đều phải có `cn` và `sn`. Chúng khác nhau ở những thuộc tính tùy chọn:
+All four entries have `objectClass=inetOrgPerson`. Because it inherits from `person`, each entry must have `cn` and `sn`. They differ in their optional attributes:
 
 | Entry (RDN) | `uid` | `mail` | `employeeType` |
 | --- | --- | --- | --- |
 | `uid=lan` | `lan` | `lan@example.org` | `staff` |
-| `uid=minh` | `minh` | *Không có* | `contractor` |
+| `uid=minh` | `minh` | *Not present* | `contractor` |
 | `uid=hoa` | `hoa` | `hoa@example.org` | `contractor` |
-| `uid=an` | `an` | `an@example.org` | *Không có* |
+| `uid=an` | `an` | `an@example.org` | *Not present* |
 
-Trong bảng, “không có” nghĩa là **entry thực sự không chứa giá trị cho thuộc tính đó**, không phải chuỗi trống. Mỗi entry còn có DN đầy đủ, ví dụ `uid=lan,ou=people,dc=example,dc=org`.
+In the table, "not present" means **the entry genuinely contains no value for that attribute**, rather than an empty string. Each entry also has a full DN, for example `uid=lan,ou=people,dc=example,dc=org`.
 
-Trong truy vấn LDAP, **base DN** và **search scope** chọn phạm vi entry; **filter** quyết định entry nào khớp trong phạm vi đó. Ví dụ, nếu base là `ou=people,dc=example,dc=org` với scope `ONELEVEL`, các filter dưới đây sẽ xét bốn entry con trực tiếp.
+In an LDAP query, the **base DN** and **search scope** select the range of entries; the **filter** decides which entries match within that range. For example, if the base is `ou=people,dc=example,dc=org` with scope `ONELEVEL`, the filters below evaluate the four direct child entries.
 
-## 3. Cú pháp filter LDAP cần nhớ
+## 3. LDAP Filter Syntax to Remember
 
-RFC 4515 biểu diễn filter LDAP bằng chuỗi có dấu ngoặc đơn. Những mẫu cơ bản:
+RFC 4515 represents LDAP filters as parenthesized strings. Basic patterns:
 
-| Mục đích | Filter LDAP | Cách đọc |
+| Purpose | LDAP Filter | Reading |
 | --- | --- | --- |
-| Bằng một giá trị | `(uid=lan)` | Thuộc tính `uid` khớp giá trị `lan` theo matching rule. |
-| Khác một giá trị | `(!(employeeType=contractor))` | Phủ định điều kiện bằng `contractor`. |
-| Hiện diện | `(mail=*)` | Thuộc tính `mail` tồn tại và có giá trị. |
-| Không hiện diện | `(!(mail=*))` | Thuộc tính `mail` không hiện diện. |
-| Có giá trị và khác | `(&(employeeType=*)(!(employeeType=contractor)))` | Có `employeeType`, đồng thời không khớp `contractor`. |
-| Kết hợp AND | `(&(objectClass=inetOrgPerson)(mail=*))` | Vừa là người dùng, vừa có `mail`. |
-| Kết hợp OR | `(|(uid=lan)(uid=hoa))` | Có `uid` là `lan` hoặc `hoa`. |
+| Equal to a value | `(uid=lan)` | The `uid` attribute matches `lan` per the matching rule. |
+| Not equal to a value | `(!(employeeType=contractor))` | Negates the equality condition for `contractor`. |
+| Presence | `(mail=*)` | The `mail` attribute exists and has a value. |
+| Absence | `(!(mail=*))` | The `mail` attribute is absent. |
+| Has a value and not equal | `(&(employeeType=*)(!(employeeType=contractor)))` | Has `employeeType`, and does not match `contractor`. |
+| AND combination | `(&(objectClass=inetOrgPerson)(mail=*))` | Both is a person entry and has `mail`. |
+| OR combination | `(|(uid=lan)(uid=hoa))` | Has `uid` equal to `lan` or `hoa`. |
 
-### Các toán tử logic
+### Logical Operators
 
 ~~~text
 (&(A)(B))     A AND B
@@ -63,141 +63,141 @@ RFC 4515 biểu diễn filter LDAP bằng chuỗi có dấu ngoặc đơn. Nhữ
 (!(A))        NOT A
 ~~~
 
-Trong cú pháp thực tế, thay `(A)` và `(B)` bằng các filter hoàn chỉnh. LDAP **không có toán tử chuỗi `!=` chuẩn**; hãy dùng `!` bao ngoài một điều kiện bằng.
+In actual syntax, replace `(A)` and `(B)` with complete filters. LDAP **does not have a standard `!=` string operator**; wrap an equality condition with `!`.
 
-Đặc biệt:
+Specifically:
 
-- `(mail=*)` là **presence filter**.
-- `(mail=)` là một **equality filter có giá trị khẳng định rỗng**, không có nghĩa “thiếu mail”. Tùy schema, giá trị rỗng có thể không hợp lệ hoặc không được lưu.
-- `(cn=Lan*)` là **substring filter** dùng ký tự đại diện, khác với equality `(cn=Lan)`.
-- `(cn=\2a)` tìm giá trị chứa dấu `*` thật sự (được escape), còn `(cn=*)` kiểm tra thuộc tính tồn tại.
+- `(mail=*)` is a **presence filter**.
+- `(mail=)` is an **equality filter with an empty assertion value**, not "missing mail". Depending on the schema, an empty value may be invalid or not stored.
+- `(cn=Lan*)` is a **substring filter** using a wildcard, different from equality `(cn=Lan)`.
+- `(cn=\2a)` searches for a value containing a literal `*` (escaped), whereas `(cn=*)` checks whether the attribute exists.
 
-## 4. Điều kiện bằng: `(attr=value)`
+## 4. Equality Condition: `(attr=value)`
 
-Ví dụ:
+Example:
 
 ~~~ldap
 (uid=lan)
 ~~~
 
-Với bốn entry mẫu, điều kiện này trả về `uid=lan`. Đối với `mail`:
+Against the four sample entries, this condition returns `uid=lan`. For `mail`:
 
 ~~~ldap
 (mail=lan@example.org)
 ~~~
 
-Kết quả cũng là `uid=lan`.
+The result is also `uid=lan`.
 
-### “Bằng” có nghĩa là so chuỗi chính xác theo từng byte?
+### Does "Equal" Mean Exact Byte-for-Byte String Comparison?
 
-Không nhất thiết. Mỗi loại thuộc tính trong **LDAP schema** có thể định nghĩa một **equality matching rule**. Quy tắc đó quyết định cách so sánh: có thể không phân biệt chữ hoa/thường hoặc xử lý khoảng trắng theo chuẩn của thuộc tính.
+Not necessarily. Each attribute type in an **LDAP schema** can define an **equality matching rule**. That rule determines how comparison works: it may be case-insensitive or normalize whitespace according to the attribute's standard.
 
-Ví dụ, `cn` thường dùng quy tắc so khớp chuỗi phù hợp với tên người, còn `uid` có thể dùng quy tắc khác theo schema. Đừng tự suy ra mọi phép so sánh đều phân biệt hoa/thường hoặc tự động bỏ dấu tiếng Việt; hãy kiểm chứng quy tắc trên directory sử dụng.
+For example, `cn` often uses a string matching rule suited for personal names, while `uid` may use a different rule per the schema. Do not assume all comparisons are case-sensitive or automatically strip accents; verify the rule on the directory you are using.
 
-### Thuộc tính đa giá trị
+### Multi-Valued Attributes
 
-Giả sử một entry chứa:
+Suppose an entry contains:
 
 ~~~ldif
 cn: Nguyen Thi Lan
 cn: Lan Nguyen
 ~~~
 
-Filter `(cn=Lan Nguyen)` **khớp nếu có ít nhất một giá trị** của `cn` đáp ứng equality matching rule. Ngược lại, `(!(cn=Lan Nguyen))` chỉ khớp khi điều kiện bằng bị phủ định thành TRUE, tức không có giá trị `cn` nào khớp trong tình huống so sánh hợp lệ.
+The filter `(cn=Lan Nguyen)` **matches if at least one value** of `cn` satisfies the equality matching rule. Conversely, `(!(cn=Lan Nguyen))` matches only when the equality condition negates to TRUE, meaning no `cn` value matches under valid comparison conditions.
 
-Điều này quan trọng khi diễn giải “khác”: **NOT equality** không có nghĩa “tồn tại ít nhất một giá trị khác X”. Nếu một entry có cả giá trị X và Y, điều kiện `(attr=X)` vẫn khớp, nên `(!(attr=X))` không khớp.
+This matters when interpreting "not equal": **NOT equality** does not mean "there exists at least one value different from X". If an entry has both values X and Y, `(attr=X)` still matches, so `(!(attr=X))` does not match.
 
-## 5. Điều kiện khác: phủ định điều kiện bằng
+## 5. Negated Equality: Negating an Equality Condition
 
-Nhu cầu: tìm người **không có `employeeType=contractor`**.
+Requirement: find people who **do not have `employeeType=contractor`**.
 
 ~~~ldap
 (!(employeeType=contractor))
 ~~~
 
-Trên dữ liệu mẫu, filter trả về:
+On the sample data, the filter returns:
 
-- `uid=lan` vì `employeeType=staff`.
-- `uid=an` vì thuộc tính `employeeType` không có, nên equality với `contractor` không khớp trong điều kiện thông thường.
+- `uid=lan` because `employeeType=staff`.
+- `uid=an` because the `employeeType` attribute is missing, so equality with `contractor` does not match under normal conditions.
 
-Nó không trả về `uid=minh` và `uid=hoa` vì hai entry có giá trị `contractor`.
+It does not return `uid=minh` or `uid=hoa` because both entries have the value `contractor`.
 
-### Cạm bẫy: “khác X” có thể bao gồm entry không có thuộc tính
+### Pitfall: "Not Equal to X" Can Include Entries Missing the Attribute
 
-Nếu yêu cầu thực tế là **“nhân viên có khai báo employeeType và loại này khác contractor”**, chỉ dùng NOT là chưa đủ. Hãy thêm điều kiện hiện diện:
+If the real requirement is **"employees with a declared employeeType that is not contractor"**, using NOT alone is insufficient. Add a presence condition:
 
 ~~~ldap
 (&(employeeType=*)(!(employeeType=contractor)))
 ~~~
 
-Lúc đó chỉ `uid=lan` khớp. `uid=an` bị loại vì thiếu thuộc tính.
+Then only `uid=lan` matches. `uid=an` is excluded because the attribute is missing.
 
-So sánh:
+Comparison:
 
-| Filter | Kết quả với dữ liệu mẫu | Ý nghĩa nghiệp vụ |
+| Filter | Result on sample data | Business meaning |
 | --- | --- | --- |
-| `(employeeType=contractor)` | `minh, hoa` | Là contractor. |
-| `(!(employeeType=contractor))` | `lan, an` | Không khớp contractor, kể cả entry thiếu thuộc tính trong ca thường. |
-| `(&(employeeType=*)(!(employeeType=contractor)))` | `lan` | Có phân loại và không phải contractor. |
-| `(!(employeeType=*))` | `an` | Chưa khai báo loại nhân viên. |
+| `(employeeType=contractor)` | `minh, hoa` | Is a contractor. |
+| `(!(employeeType=contractor))` | `lan, an` | Does not match contractor, including entries missing the attribute in normal cases. |
+| `(&(employeeType=*)(!(employeeType=contractor)))` | `lan` | Has a classification and is not a contractor. |
+| `(!(employeeType=*))` | `an` | Employee type has not been declared. |
 
-**Ngoại lệ cần hiểu:** LDAPv3 sử dụng logic ba giá trị **TRUE, FALSE và Undefined**. Nếu server không nhận ra thuộc tính, không hỗ trợ matching rule hoặc không đánh giá được giá trị hợp lệ, một điều kiện có thể thành **Undefined**. Phủ định Undefined vẫn là Undefined và entry không được trả về. Vì thế diễn giải ở bảng giả định thuộc tính có trong schema, matching rule hợp lệ, server có dữ liệu/khả năng đánh giá phù hợp.
+**Exception to understand:** LDAPv3 uses three-valued logic: **TRUE, FALSE, and Undefined**. If the server does not recognize an attribute, does not support a matching rule, or cannot evaluate a valid value, a condition can evaluate to **Undefined**. Negating Undefined remains Undefined, and the entry is not returned. Thus, the table interpretation assumes the attribute is in the schema, the matching rule is valid, and the server has the data/capability to evaluate it properly.
 
-## 6. Điều kiện hiện diện: `(attr=*)`
+## 6. Presence Condition: `(attr=*)`
 
-Khi muốn tìm người có email:
+To find people who have an email:
 
 ~~~ldap
 (mail=*)
 ~~~
 
-Kết quả mẫu là `lan, hoa, an`; `minh` bị loại vì không có `mail`.
+The sample result is `lan, hoa, an`; `minh` is excluded because `mail` is absent.
 
-Để chỉ tìm user thuộc `inetOrgPerson` có email:
+To find only `inetOrgPerson` users who have an email:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(mail=*))
 ~~~
 
-Các tình huống cần điều kiện hiện diện:
+Scenarios requiring a presence condition:
 
-- Kiểm tra hồ sơ đã có email hoặc số điện thoại trước khi hiển thị nút liên lạc.
-- Chọn entry có `employeeNumber` trước khi gửi sang hệ thống nhân sự.
-- Giới hạn danh sách cho những entry có thuộc tính bắt buộc **theo nghiệp vụ** nhưng chỉ là `MAY` trong schema.
+- Checking whether a profile already has an email or phone number before displaying a contact button.
+- Selecting entries that have `employeeNumber` before syncing to an HR system.
+- Restricting a list to entries that have an attribute **required by business rules** even though it is `MAY` in the schema.
 
-Lưu ý `objectClass` không phải trường tùy chọn trong entry LDAP hợp lệ. `(objectClass=inetOrgPerson)` lọc kiểu entry, còn `(objectClass=*)` thường không hữu ích để tìm hồ sơ thiếu thông tin.
+Note that `objectClass` is not an optional field in a valid LDAP entry. `(objectClass=inetOrgPerson)` filters entry types, while `(objectClass=*)` is usually unhelpful for finding incomplete profiles.
 
-### Hiện diện khác kiểm tra chuỗi không rỗng
+### Presence Differs from Non-Empty String Checks
 
-LDAP chuẩn không cho phép entry lưu các thuộc tính “có mặt nhưng hoàn toàn không có giá trị” theo cùng cách đối tượng JSON có khóa với giá trị `null`. Entry chỉ được xem là có thuộc tính khi có giá trị theo mô hình dữ liệu LDAP. Điều kiện presence không kiểm tra giá trị có hợp lệ theo nghiệp vụ hay không: `(mail=*)` không có nghĩa email có định dạng đúng, đã xác minh hoặc có thể gửi thư tới được.
+Standard LDAP does not allow an entry to store attributes that are "present yet have no values at all" the way a JSON object has a key with a `null` value. An entry is only considered to have an attribute when it has a value under the LDAP data model. A presence condition does not check whether the value is business-valid: `(mail=*)` does not mean the email is well-formed, verified, or deliverable.
 
-## 7. Điều kiện không hiện diện: `(!(attr=*))`
+## 7. Absence Condition: `(!(attr=*))`
 
-Nhu cầu: lập danh sách người chưa được ghi email.
+Requirement: list people who do not yet have an email recorded.
 
 ~~~ldap
 (!(mail=*))
 ~~~
 
-Kết quả dữ liệu mẫu: `uid=minh`.
+Result on sample data: `uid=minh`.
 
-Nếu muốn giới hạn đúng đối tượng người dùng:
+If you want to scope strictly to user entries:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(!(mail=*)))
 ~~~
 
-Lưu ý dấu `!` nằm **bên ngoài toàn bộ presence filter**. Các biểu thức `(mail!=*)` hoặc `(mail=!)` không biểu đạt “không hiện diện” theo cú pháp LDAP.
+Note that `!` sits **outside the entire presence filter**. Expressions like `(mail!=*)` or `(mail=!)` do not express "absent" in LDAP syntax.
 
-### Không hiện diện ≠ không được trả về trong kết quả Search
+### Absence ≠ Omitted from Search Results
 
-Một search có thể chỉ yêu cầu trả thuộc tính `uid`, khiến response **không chứa `mail`** dù entry thực sự có email. Hoặc ACL có thể hạn chế quyền đọc thuộc tính. Do đó không thể kết luận một entry thiếu `mail` chỉ vì đối tượng Java nhận được `null` hay kết quả `ldapsearch` không hiển thị email.
+A search might request only the `uid` attribute, causing the response to **omit `mail`** even though the entry actually has an email. Or an ACL might restrict read access to the attribute. Therefore, you cannot conclude an entry lacks `mail` merely because a Java object receives `null` or `ldapsearch` output does not display the email.
 
-Presence filter được server đánh giá trên dữ liệu và theo cơ chế kiểm soát truy cập của server. Kết quả nhìn thấy phụ thuộc schema, ACL và quyền của danh tính Bind; hãy kiểm thử bằng đúng tài khoản dịch vụ được dùng trong ứng dụng.
+Presence filters are evaluated by the server against stored data and subject to server access controls. Visible results depend on schema, ACLs, and the Bind identity's permissions; test with the exact service account used by the application.
 
-## 8. Ma trận kết quả tổng hợp
+## 8. Summary Result Matrix
 
-Dùng bộ dữ liệu từ mục 2, với giả định các thuộc tính đều được schema hỗ trợ và tài khoản tìm kiếm có quyền phù hợp.
+Using the dataset from section 2, assuming all attributes are supported by the schema and the search account has appropriate permissions.
 
 | Filter | lan | minh | hoa | an |
 | --- | :---: | :---: | :---: | :---: |
@@ -210,11 +210,11 @@ Dùng bộ dữ liệu từ mục 2, với giả định các thuộc tính đ�
 | `(&(mail=*)(!(mail=lan@example.org)))` | – | – | ✓ | ✓ |
 | `(|(!(mail=*))(employeeType=contractor))` | – | ✓ | ✓ | – |
 
-Dấu ✓ nghĩa entry được filter chọn; dấu – nghĩa không. Thứ tự entry khi search **không mặc định được đảm bảo**, trừ khi có cơ chế sắp xếp phù hợp từ directory.
+A ✓ means the entry is selected by the filter; a – means it is not. The order of entries returned by a search **is not guaranteed by default** unless an appropriate sorting mechanism is applied by the directory.
 
-## 9. Thiết lập ví dụ thực hành với LDIF
+## 9. Hands-On Example Setup with LDIF
 
-Các entry trong bảng có thể nạp vào một directory dành cho test. Giả định `dc=example,dc=org` đã tồn tại và schema `inetOrgPerson` được nạp:
+The entries in the table can be loaded into a test directory. Assume `dc=example,dc=org` already exists and the `inetOrgPerson` schema is loaded:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -265,15 +265,15 @@ sn: Nguyen
 mail: an@example.org
 ~~~
 
-Tài khoản dùng để **nạp LDIF** phải có quyền thêm entry vào nhánh thử nghiệm. Tài khoản **đọc/filter** trong ứng dụng có thể dùng quyền ít hơn. Các DN, domain và hồ sơ trên chỉ phục vụ ví dụ; không dùng mật khẩu hoặc dữ liệu cá nhân thực tế.
+The account used to **load the LDIF** must have permission to add entries to the test branch. The **read/filter** account in the application can use fewer privileges. The DNs, domains, and profiles above are strictly for illustration; do not use real passwords or personal data.
 
-Một số server yêu cầu cấu hình riêng để chấp nhận thuộc tính mở rộng; nếu nạp `employeeType` thất bại, hãy kiểm tra schema `inetOrgPerson` và thuộc tính trên server trước khi kết luận filter sai.
+Some servers require specific configuration to accept extended attributes; if loading `employeeType` fails, inspect the `inetOrgPerson` schema and attributes on the server before concluding the filter is wrong.
 
-## 10. Chạy thử bốn loại filter bằng ldapsearch
+## 10. Testing the Four Filter Types with ldapsearch
 
-Giả sử đã thiết lập TLS và tài khoản chỉ đọc `cn=svc-reader,ou=service,dc=example,dc=org`:
+Assume TLS and a read-only account `cn=svc-reader,ou=service,dc=example,dc=org` are configured:
 
-### 10.1. Bằng
+### 10.1. Equality
 
 ~~~bash
 ldapsearch -x \
@@ -283,9 +283,9 @@ ldapsearch -x \
   "(uid=lan)" dn uid cn mail employeeType
 ~~~
 
-Dự kiến: `uid=lan`.
+Expected: `uid=lan`.
 
-### 10.2. Khác với contractor, có giá trị employeeType
+### 10.2. Not Contractor, with employeeType Present
 
 ~~~bash
 ldapsearch -x \
@@ -296,9 +296,9 @@ ldapsearch -x \
   dn uid employeeType
 ~~~
 
-Dự kiến: `uid=lan`. Nếu bỏ `(employeeType=*)`, `uid=an` cũng có thể được chọn trong bộ fixture.
+Expected: `uid=lan`. If you omit `(employeeType=*)`, `uid=an` would also be selected in this fixture.
 
-### 10.3. Hiện diện mail
+### 10.3. Mail Present
 
 ~~~bash
 ldapsearch -x \
@@ -308,9 +308,9 @@ ldapsearch -x \
   "(mail=*)" dn uid mail
 ~~~
 
-Dự kiến: `lan, hoa, an`.
+Expected: `lan, hoa, an`.
 
-### 10.4. Không hiện diện mail
+### 10.4. Mail Absent
 
 ~~~bash
 ldapsearch -x \
@@ -320,43 +320,43 @@ ldapsearch -x \
   "(!(mail=*))" dn uid
 ~~~
 
-Dự kiến: `uid=minh`.
+Expected: `uid=minh`.
 
-Tham số `-W` yêu cầu nhập mật khẩu qua lời nhắc thay vì ghi mật khẩu vào tham số command. `-s one` chỉ chọn entry con trực tiếp của base DN. Trước khi chạy các lệnh thật, cần cấu hình truststore/chứng chỉ hợp lệ cho công cụ `ldapsearch`.
+The `-W` flag prompts for the password interactively instead of passing the password on the command line. `-s one` selects only direct child entries of the base DN. Before running real commands, configure a valid truststore/certificate for `ldapsearch`.
 
-## 11. Dựng các điều kiện trong Spring Data LDAP
+## 11. Building Conditions in Spring Data LDAP
 
-Các lớp filter và builder dưới đây nằm trong Spring LDAP, được sử dụng bởi hệ sinh thái Spring Data LDAP. Khi truy vấn bằng `LdapTemplate`, ứng dụng không cần tự chuyển đổi thủ công từ syntax filter sang giao thức SearchRequest.
+The filter classes and builders below come from Spring LDAP and are used across the Spring Data LDAP ecosystem. When querying with `LdapTemplate`, the application does not need to manually translate filter syntax into the SearchRequest protocol.
 
-### 11.1. LdapQueryBuilder: equality, NOT, presence và absence
+### 11.1. LdapQueryBuilder: Equality, NOT, Presence, and Absence
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
 import org.springframework.ldap.query.LdapQueryBuilder;
 import org.springframework.ldap.query.SearchScope;
 
-// 1) uid bằng giá trị từ tham số: (uid=<giá trị an toàn>)
+// 1) uid equals the parameter value: (uid=<safe value>)
 LdapQuery equal = LdapQueryBuilder.query()
         .base("ou=people")
         .searchScope(SearchScope.ONELEVEL)
         .where("uid").is(uid);
 
-// 2) khác contractor: (!(employeeType=contractor))
+// 2) not equal to contractor: (!(employeeType=contractor))
 LdapQuery notEqual = LdapQueryBuilder.query()
         .base("ou=people")
         .where("employeeType").not().is("contractor");
 
-// 3) có mail: (mail=*)
+// 3) has mail: (mail=*)
 LdapQuery hasMail = LdapQueryBuilder.query()
         .base("ou=people")
         .where("mail").isPresent();
 
-// 4) không có mail: (!(mail=*))
+// 4) does not have mail: (!(mail=*))
 LdapQuery missingMail = LdapQueryBuilder.query()
         .base("ou=people")
         .where("mail").not().isPresent();
 
-// 5) có employeeType và không phải contractor:
+// 5) has employeeType and is not contractor:
 // (&(employeeType=*)(!(employeeType=contractor)))
 LdapQuery knownNonContractor = LdapQueryBuilder.query()
         .base("ou=people")
@@ -364,13 +364,13 @@ LdapQuery knownNonContractor = LdapQueryBuilder.query()
         .and("employeeType").not().is("contractor");
 ~~~
 
-`.is(...)` tạo equality; `.not()` phủ định **điều kiện kế tiếp**; `.isPresent()` tạo presence. Kết hợp `.isPresent().and("employeeType").not().is("contractor")` thể hiện đúng yêu cầu “khác và có khai báo”.
+`.is(...)` creates equality; `.not()` negates the **next condition**; `.isPresent()` creates presence. Combining `.isPresent().and("employeeType").not().is("contractor")` accurately expresses "not equal and declared".
 
-**Không nên đưa cả một biểu thức filter do client gửi vào `.filter(String)`.** Biến đầu vào `uid` ở trên là **giá trị của một phép so sánh**, được Spring LDAP encoding như giá trị filter; ứng dụng vẫn cần validation theo quy tắc username. Khi cần loại biểu thức phức tạp, hãy dùng builder hoặc các lớp `Filter`.
+**Do not pass an entire client-supplied filter expression into `.filter(String)`.** The input variable `uid` above is the **value of a single comparison**, which Spring LDAP encodes as a filter value; the application should still validate it against username rules. For complex expressions, use the builder or `Filter` classes.
 
-### 11.2. Kết hợp filter dưới dạng đối tượng
+### 11.2. Composing Filters as Objects
 
-Spring LDAP cũng có `EqualsFilter`, `PresentFilter`, `NotPresentFilter`, `NotFilter`, `AndFilter` và `OrFilter`:
+Spring LDAP also provides `EqualsFilter`, `PresentFilter`, `NotPresentFilter`, `NotFilter`, `AndFilter`, and `OrFilter`:
 
 ~~~java
 import org.springframework.ldap.filter.AndFilter;
@@ -380,7 +380,7 @@ import org.springframework.ldap.filter.NotFilter;
 import org.springframework.ldap.filter.NotPresentFilter;
 import org.springframework.ldap.filter.PresentFilter;
 
-// Có employeeType và khác contractor
+// Has employeeType and is not contractor
 AndFilter knownNonContractor = new AndFilter();
 knownNonContractor.and(new PresentFilter("employeeType"));
 knownNonContractor.and(
@@ -388,16 +388,16 @@ knownNonContractor.and(
 );
 String ldapFilter = knownNonContractor.encode();
 
-// Không có mail
+// Does not have mail
 Filter noMail = new NotPresentFilter("mail");
 String missingMailFilter = noMail.encode();
 
-// Có mail
+// Has mail
 Filter withMail = new PresentFilter("mail");
 String presentMailFilter = withMail.encode();
 ~~~
 
-Các chuỗi encode tương ứng:
+The corresponding encoded strings:
 
 ~~~text
 (&(employeeType=*)(!(employeeType=contractor)))
@@ -405,7 +405,7 @@ Các chuỗi encode tương ứng:
 (mail=*)
 ~~~
 
-Khi cần thêm `objectClass=inetOrgPerson` để giới hạn kiểu entry:
+When you also need `objectClass=inetOrgPerson` to restrict the entry type:
 
 ~~~java
 AndFilter filter = new AndFilter();
@@ -418,11 +418,11 @@ LdapQuery query = LdapQueryBuilder.query()
         .filter(filter);
 ~~~
 
-Với `LdapQueryBuilder`, phương thức `.filter(Filter)` là cách cung cấp filter object hoàn chỉnh. Không trộn `.filter(...)` với chuỗi `.where(...)` trong cùng một query builder sau khi đã chỉ định filter, vì đó là hai cách dựng filter loại trừ nhau.
+With `LdapQueryBuilder`, `.filter(Filter)` is the way to supply a complete filter object. Do not mix `.filter(...)` with `.where(...)` chains in the same query builder after specifying a filter, as they are mutually exclusive ways to build a filter.
 
-### 11.3. Ví dụ service tìm kiếm trên directory
+### 11.3. Directory Search Service Example
 
-Giả sử `spring.ldap.base=dc=example,dc=org`, Spring Boot đã tạo `LdapTemplate` với tài khoản service chỉ đọc và kết nối TLS:
+Suppose `spring.ldap.base=dc=example,dc=org`, and Spring Boot has configured `LdapTemplate` with a read-only service account and a TLS connection:
 
 ~~~java
 import java.util.List;
@@ -500,91 +500,91 @@ public class PeopleFilterService {
 }
 ~~~
 
-Với bộ LDIF ở mục 9, bạn kỳ vọng:
+With the LDIF dataset in section 9, you expect:
 
-| Phương thức | Kết quả (không xét thứ tự) |
+| Method | Result (order unspecified) |
 | --- | --- |
 | `findByUid("lan")` | `["lan"]` |
 | `findWithEmail()` | `["lan", "hoa", "an"]` |
 | `findWithoutEmail()` | `["minh"]` |
 | `findKnownNonContractors()` | `["lan"]` |
 
-Trong ví dụ, `uid` luôn có trên fixture và được tài khoản service phép đọc. Với directory thật, cần xử lý thuộc tính không được trả về, dữ liệu đa giá trị hoặc entry sai quy ước nghiệp vụ. Không dùng một giá trị `null` do mapper đọc được để suy ra ngay thuộc tính đã bị xóa.
+In the example, `uid` is always present in the fixture and readable by the service account. Against a real directory, handle unreturned attributes, multi-valued data, or entries violating business conventions. Do not treat a `null` read by a mapper as proof that an attribute has been deleted.
 
-### 11.4. Dùng repository khi nào?
+### 11.4. When to Use a Repository?
 
-Spring Data LDAP repository thích hợp cho các thao tác theo entry/thuộc tính đã ánh xạ (ví dụ tìm người bằng `uid`). Nhưng với bộ lọc tổ hợp có `NOT`, presence, absence và giới hạn scope, `LdapTemplate` cùng `LdapQueryBuilder` cho thấy rõ **ý nghĩa của biểu thức** và phạm vi Search.
+Spring Data LDAP repositories are suitable for operations on mapped entries/attributes (such as finding a person by `uid`). However, for composite filters involving `NOT`, presence, absence, and scope restrictions, `LdapTemplate` with `LdapQueryBuilder` makes the **meaning of the expression** and search scope explicit.
 
-Đừng cố dùng phương thức repository lấy mọi entry rồi tự lọc bằng Java cho một directory lớn: cách làm đó chuyển gánh nặng lọc sang ứng dụng, dễ đọc quá nhiều thuộc tính và có thể bỏ qua ACL/giới hạn được áp dụng ở server.
+Do not try to use a repository method to fetch all entries and filter them in Java for a large directory: doing so shifts filtering overhead to the application, tends to read excessive attributes, and can bypass server-enforced ACLs or limits.
 
-## 12. Escaping filter an toàn theo RFC 4515
+## 12. Safe Filter Escaping per RFC 4515
 
-Một lỗi thường gặp là ghép trực tiếp giá trị do người dùng nhập vào filter:
+A common mistake is concatenating user-supplied values directly into a filter:
 
 ~~~java
-// KHÔNG sử dụng với dữ liệu đầu vào không tin cậy:
+// DO NOT use with untrusted input:
 String unsafe = "(uid=" + userInput + ")";
 ~~~
 
-Nếu `userInput` có ký tự đặc biệt như `*`, `(` hoặc `)`, filter có thể bị đổi cấu trúc hoặc đổi từ equality sang wildcard/presence. Các ký tự phải escape trong **giá trị của filter LDAP** bao gồm:
+If `userInput` contains special characters like `*`, `(`, or `)`, the filter structure can be altered or changed from equality to wildcard/presence. Characters that must be escaped in an **LDAP filter value** include:
 
-| Ký tự đầu vào | Biểu diễn escape trong LDAP filter |
+| Input character | Escaped representation in LDAP filter |
 | --- | --- |
-| Dấu sao `*` | `\2a` |
-| Ngoặc mở `(` | `\28` |
-| Ngoặc đóng `)` | `\29` |
-| Dấu gạch chéo ngược `\` | `\5c` |
-| Byte NUL | `\00` |
+| Asterisk `*` | `\2a` |
+| Opening parenthesis `(` | `\28` |
+| Closing parenthesis `)` | `\29` |
+| Backslash `\` | `\5c` |
+| NUL byte | `\00` |
 
-Ví dụ một `uid` có ký tự sao thật sự cần biểu diễn bằng `(uid=lan\2a)` để so khớp giá trị literal `lan*`; `(uid=lan*)` lại là substring filter. Nếu dùng `EqualsFilter("uid", input)` hay `.where("uid").is(input)`, thư viện sẽ hỗ trợ encoding giá trị an toàn.
+For example, a `uid` containing a literal asterisk must be represented as `(uid=lan\2a)` to match the literal value `lan*`; `(uid=lan*)` is a substring filter instead. When using `EqualsFilter("uid", input)` or `.where("uid").is(input)`, the library provides safe value encoding.
 
-### Cẩn thận với thuộc tính, DN và wildcard
+### Be Careful with Attributes, DNs, and Wildcards
 
-- **Giá trị filter**: dùng builder/filter class để escape; không ghép trực tiếp.
-- **Tên thuộc tính**: không cho client gửi tùy ý; hãy ánh xạ một tập thuộc tính được phép, ví dụ `uid`, `mail`, `employeeType`.
-- **DN**: có quy tắc escaping riêng (RFC 4514), khác escaping filter; nên dùng `LdapNameBuilder` hay API DN.
-- **Wildcard**: chỉ chủ động dùng trong điều kiện tìm substring khi nghiệp vụ cần, và kiểm soát phần wildcard do ứng dụng xây dựng.
+- **Filter values**: use builders/filter classes to escape; never concatenate directly.
+- **Attribute names**: never accept arbitrary names from clients; map against an allowlist of attributes such as `uid`, `mail`, and `employeeType`.
+- **DNs**: have their own escaping rules (RFC 4514), distinct from filter escaping; use `LdapNameBuilder` or DN APIs.
+- **Wildcards**: only use them intentionally in substring searches when required by business logic, and control the wildcard placement on the application side.
 
-Lưu ý `.filter(String)` của `LdapQueryBuilder` **không tự escape** chuỗi filter tùy ý. Nếu cần truyền tham số cho một mẫu filter, hãy cân nhắc API `.filter(String, Object...)` hoặc dựng các `Filter` object; tránh để client định nghĩa nguyên biểu thức.
+Note that `LdapQueryBuilder.filter(String)` **does not automatically escape** arbitrary filter strings. If you need to pass parameters into a filter template, consider `.filter(String, Object...)` or build `Filter` objects; avoid letting clients define the full expression.
 
-## 13. Ba giá trị logic và giới hạn của kết quả
+## 13. Three-Valued Logic and Result Boundaries
 
-Một filter có thể trả **TRUE**, **FALSE** hoặc **Undefined**, không hoàn toàn như toán tử Boolean trong Java. LDAP chỉ chọn entry khi filter trả TRUE, còn FALSE/Undefined không được đưa vào kết quả Search.
+A filter can evaluate to **TRUE**, **FALSE**, or **Undefined**, unlike standard Java Boolean operators. LDAP selects an entry only when the filter evaluates to TRUE; FALSE and Undefined entries are omitted from search results.
 
 ~~~mermaid
 flowchart TD
-    A["Đánh giá filter trên một entry"] --> B{"Kết quả"}
-    B -->|"TRUE"| C["Entry đủ điều kiện trả về (còn phụ thuộc ACL)"]
-    B -->|"FALSE"| D["Không chọn entry"]
+    A["Evaluate filter on an entry"] --> B{"Result"}
+    B -->|"TRUE"| C["Entry eligible to be returned (subject to ACLs)"]
+    B -->|"FALSE"| D["Do not select entry"]
     B -->|"Undefined"| D
     E["NOT(TRUE)"] --> F["FALSE"]
     G["NOT(FALSE)"] --> H["TRUE"]
     I["NOT(Undefined)"] --> J["Undefined"]
 ~~~
 
-Một vài nguyên nhân khiến kết quả Undefined:
+Some causes of an Undefined result:
 
-- Server không nhận ra loại thuộc tính trong filter.
-- Thuộc tính không có matching rule thích hợp cho phép so sánh được yêu cầu.
-- Giá trị khẳng định sai cú pháp theo matching rule hoặc server không thực hiện phép lọc.
+- The server does not recognize the attribute type in the filter.
+- The attribute has no suitable matching rule for the requested comparison.
+- The assertion value violates the matching rule syntax or the server cannot perform the filter evaluation.
 
-Vì vậy phép `(!(unknownAttribute=x))` **không bảo đảm** trả mọi entry. Thực hành cần dùng các thuộc tính có trong schema, kiểm tra filter trên LDAP server đang sử dụng và phân biệt “không khớp” với lỗi cấu hình/cú pháp hoặc giới hạn quyền.
+Consequently, `(!(unknownAttribute=x))` is **not guaranteed** to return every entry. In practice, use attributes defined in the schema, test filters against your target LDAP server, and distinguish "no match" from configuration/syntax errors or permission limits.
 
-## 14. Bảo mật và hiệu năng trong ứng dụng thực tế
+## 14. Security and Performance in Production Applications
 
-Các filter trên thường dùng để tìm hồ sơ người dùng, nhóm, tài khoản dịch vụ và dữ liệu có thể nhạy cảm.
+These filters are often used to look up user profiles, groups, service accounts, and potentially sensitive data.
 
-- Kết nối với LDAP server qua **LDAPS** hoặc **StartTLS thành công trước Bind**; xác minh chứng chỉ và hostname.
-- Bind bằng tài khoản chỉ có quyền Search và đọc các thuộc tính mà ứng dụng thực sự cần; không mặc định người gọi API có quyền đọc mọi entry.
-- Giới hạn **base DN**, **scope**, **size limit** và **time limit**. Filter `(!(attr=value))` hoặc `(!(attr=*))` có thể chọn phạm vi lớn, nhất là khi dùng dưới gốc directory.
-- Với các filter dùng wildcard ở đầu chuỗi hoặc NOT, kiểm tra chỉ mục, kế hoạch truy vấn và hiệu năng của server; chi tiết tối ưu phụ thuộc directory.
-- Nếu expose chức năng tìm kiếm qua REST API, phải xác thực/phân quyền HTTP riêng, hạn chế tần suất, làm sạch thông tin trả ra và không log mật khẩu/dữ liệu riêng tư.
-- Với entry đa giá trị, không biến toàn bộ logic filter thành `Objects.equals()` trên một chuỗi đọc về.
-- Đừng suy luận “không có email” từ response bị rút gọn thuộc tính hoặc từ việc thiếu quyền; kiểm tra bằng search filter và đặc tính ACL của server.
+- Connect to the LDAP server over **LDAPS** or **StartTLS established before Bind**; verify certificates and hostnames.
+- Bind with an account that only has Search permission and read access to the attributes the application truly needs; never assume API callers are authorized to read all entries.
+- Constrain **base DN**, **scope**, **size limit**, and **time limit**. Filters like `(!(attr=value))` or `(!(attr=*))` can match large scopes, especially near the directory root.
+- For leading-wildcard or NOT filters, inspect indexes, query plans, and server performance; optimization details depend on the directory server.
+- When exposing search via a REST API, enforce separate HTTP authentication/authorization, rate-limit requests, sanitize returned data, and never log passwords or private data.
+- For multi-valued attributes, do not rewrite server filter logic as `Objects.equals()` on a single retrieved string.
+- Do not infer "no email" from a response with omitted attributes or missing permissions; verify with a search filter and the server's ACL behavior.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Dự đoán kết quả.** Với bảng ở mục 2, xác định entry của các filter:
+**Exercise 1 — Predict the results.** Using the table in section 2, identify the matching entries for these filters:
 
 ~~~ldap
 (!(mail=*))
@@ -593,58 +593,58 @@ Các filter trên thường dùng để tìm hồ sơ người dùng, nhóm, tà
 (&(objectClass=inetOrgPerson)(!(employeeType=contractor)))
 ~~~
 
-Đáp án để tự đối chiếu (không xét thứ tự):
+Answers to self-check (order unspecified):
 
 1. `minh`.
 2. `lan, an`.
 3. `lan, minh, hoa`.
 4. `lan, an`.
 
-**Bài 2 — Viết filter phù hợp.** Tạo filter cho các yêu cầu sau:
+**Exercise 2 — Write matching filters.** Create filters for these requirements:
 
-| Nghiệp vụ | Filter |
+| Requirement | Filter |
 | --- | --- |
-| Tìm người dùng có `uid=hoa` | `(&(objectClass=inetOrgPerson)(uid=hoa))` |
-| Tìm người dùng có email | `(&(objectClass=inetOrgPerson)(mail=*))` |
-| Tìm người dùng chưa có email | `(&(objectClass=inetOrgPerson)(!(mail=*)))` |
-| Tìm người dùng có `employeeType` nhưng không phải contractor | `(&(objectClass=inetOrgPerson)(employeeType=*)(!(employeeType=contractor)))` |
+| Find users with `uid=hoa` | `(&(objectClass=inetOrgPerson)(uid=hoa))` |
+| Find users who have an email | `(&(objectClass=inetOrgPerson)(mail=*))` |
+| Find users without an email | `(&(objectClass=inetOrgPerson)(!(mail=*)))` |
+| Find users who have `employeeType` and are not contractors | `(&(objectClass=inetOrgPerson)(employeeType=*)(!(employeeType=contractor)))` |
 
-**Bài 3 — Xác nhận trên directory.** Nạp các entry ở mục 9 vào directory kiểm thử, chạy bốn lệnh `ldapsearch` ở mục 10 và đối chiếu với ma trận mục 8. Thử bỏ `employeeType` trên entry `lan` rồi chạy lại hai filter “khác contractor” để quan sát sự khác biệt. Không thực hiện thí nghiệm trên dữ liệu nhân sự thật.
+**Exercise 3 — Verify on a directory.** Load the entries from section 9 into a test directory, run the four `ldapsearch` commands in section 10, and compare against the matrix in section 8. Try removing `employeeType` from the `lan` entry and re-running the two "not contractor" filters to observe the difference. Do not run experiments on live HR data.
 
-**Bài 4 — Kiểm thử Spring LDAP.** Viết kiểm thử tích hợp gọi từng phương thức của `PeopleFilterService`, so sánh tập `uid` trả về thay vì dựa vào thứ tự. Bổ sung ca `findByUid("a*)(uid=*)")` và xác minh không làm thay đổi phạm vi Search; thêm ca `findByUid("")` phải bị từ chối từ tầng ứng dụng.
+**Exercise 4 — Test Spring LDAP.** Write an integration test calling each method of `PeopleFilterService`, comparing the set of returned `uid`s rather than relying on order. Add a test case `findByUid("a*)(uid=*)")` and verify it does not broaden the search scope; add a case `findByUid("")` that must be rejected at the application layer.
 
-### Ma trận kiểm thử gợi ý
+### Suggested Test Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Equality đúng và sai giá trị | `uid=lan` chỉ ra một entry; `uid=khong-co` không có kết quả. |
-| Khác với thuộc tính tồn tại | `(!(employeeType=contractor))` có thể gồm entry thiếu `employeeType`. |
-| Khác nhưng bắt buộc thuộc tính tồn tại | `(&(employeeType=*)(!(employeeType=contractor)))` loại entry thiếu thuộc tính. |
-| Hiện diện/không hiện diện | `(mail=*)` và `(!(mail=*))` chia fixture thành hai nhóm đúng. |
-| Tên thuộc tính sai schema | Không suy ra cứ NOT là sẽ trả tất cả; xử lý Unknown/Undefined đúng. |
-| Giá trị có ký tự filter đặc biệt | Query builder escape dữ liệu, không làm mở rộng điều kiện. |
-| Service account không có quyền đọc | Kết quả phù hợp chính sách server, không lộ dữ liệu bị hạn chế. |
-| Search không giới hạn scope | Cấu hình base/scope để tránh truy vấn vượt nhánh nghiệp vụ. |
+| Valid and nonexistent equality values | `uid=lan` returns one entry; `uid=nonexistent` returns no results. |
+| Not equal when attribute exists | `(!(employeeType=contractor))` may include entries missing `employeeType`. |
+| Not equal requiring attribute presence | `(&(employeeType=*)(!(employeeType=contractor)))` excludes entries missing the attribute. |
+| Presence / absence | `(mail=*)` and `(!(mail=*))` partition the fixture into the right two groups. |
+| Invalid schema attribute name | Do not assume NOT returns everything; handle Unknown/Undefined properly. |
+| Value with special filter characters | Query builder escapes the data without broadening the condition. |
+| Service account lacks read permission | Results match server policy without leaking restricted data. |
+| Unbounded search scope | Configure base/scope to avoid querying beyond the intended business branch. |
 
-## 16. Câu hỏi tự ôn tập
+## 16. Self-Review Questions
 
-1. Vì sao `(uid=lan)` là equality còn `(uid=lan*)` không phải?
-2. LDAP có hỗ trợ trực tiếp `(employeeType!=contractor)` không? Cú pháp đúng là gì?
-3. Khi nào `(!(employeeType=contractor))` chọn entry không có `employeeType`?
-4. Viết filter yêu cầu “có mail và mail khác lan@example.org”.
-5. `(mail=)` và `(!(mail=*))` khác nhau ra sao?
-6. Thuộc tính nhiều giá trị ảnh hưởng thế nào đến điều kiện bằng và NOT?
-7. Vì sao `NOT Undefined` không thành TRUE?
-8. Trong `LdapQueryBuilder`, phương thức nào dùng cho hiện diện và không hiện diện?
-9. Vì sao thiếu `mail` trong dữ liệu Java không tự chứng minh entry không có `mail`?
-10. Cần áp dụng những giới hạn nào trước khi cho người dùng tìm kiếm thư mục qua REST API?
+1. Why is `(uid=lan)` an equality filter while `(uid=lan*)` is not?
+2. Does LDAP directly support `(employeeType!=contractor)`? What is the correct syntax?
+3. When does `(!(employeeType=contractor))` select an entry that lacks `employeeType`?
+4. Write a filter requiring "has mail and mail is not lan@example.org".
+5. How do `(mail=)` and `(!(mail=*))` differ?
+6. How do multi-valued attributes affect equality and NOT conditions?
+7. Why does `NOT Undefined` not become TRUE?
+8. In `LdapQueryBuilder`, which methods are used for presence and absence?
+9. Why does missing `mail` in Java data not automatically prove an entry lacks `mail`?
+10. What safeguards should be applied before allowing users to search a directory via a REST API?
 
-**Ghi nhớ:** equality dùng `(attr=value)`; “khác” dùng `(!(attr=value))`; hiện diện dùng `(attr=*)`; không hiện diện dùng `(!(attr=*))`. Đặc biệt, nếu nghiệp vụ yêu cầu **“có thuộc tính và giá trị khác X”**, hãy dùng `(&(attr=*)(!(attr=X)))`. Trong Spring Data LDAP, ưu tiên các builder/filter class có escaping chuẩn và luôn kiểm thử với schema/ACL của directory.
+**Key Takeaways:** equality uses `(attr=value)`; "not equal" uses `(!(attr=value))`; presence uses `(attr=*)`; absence uses `(!(attr=*))`. In particular, if the requirement is **"has the attribute and its value is not X"**, use `(&(attr=*)(!(attr=X)))`. In Spring Data LDAP, prefer builder/filter classes with proper escaping and always test against your directory's schema and ACLs.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, bộ lọc và logic ba giá trị (mục 4.5.1).
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter, presence, NOT, AND/OR và escaping giá trị.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, schema và matching rule.
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `is`, `not`, `isPresent` và các toán tử kết hợp.
-- [Spring LDAP — Filter API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/filter/package-summary.html): `EqualsFilter`, `PresentFilter`, `NotPresentFilter`, `NotFilter`, `AndFilter` và `OrFilter`.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, filters, and three-valued logic (section 4.5.1).
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax, presence, NOT, AND/OR, and value escaping.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, schema, and matching rules.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `is`, `not`, `isPresent`, and combining operators.
+- [Spring LDAP — Filter API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/filter/package-summary.html): `EqualsFilter`, `PresentFilter`, `NotPresentFilter`, `NotFilter`, `AndFilter`, and `OrFilter`.

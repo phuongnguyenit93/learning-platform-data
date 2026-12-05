@@ -1,12 +1,12 @@
-# Package của lớp ứng dụng chính làm root package
+# Package of the Main Application Class as the Root Package
 
-Vị trí package của lớp ứng dụng chính trong Spring Boot quyết định phạm vi mặc định mà framework dùng để tìm thành phần của ứng dụng. Spring Modulith cũng dựa vào lớp ứng dụng được cung cấp để xác định package gốc khi khám phá các application module. Vì vậy, đặt lớp có `@SpringBootApplication` ở đúng package gốc là bước nền tảng để component scanning và mô hình mô-đun cùng nhìn thấy một cấu trúc nhất quán.
+The package location of the main application class in Spring Boot determines the default scope the framework uses to search for application components. Spring Modulith also relies on the provided application class to determine the root package when discovering application modules. Therefore, placing the class annotated with `@SpringBootApplication` in the proper root package is the foundational step so that component scanning and the module model see a consistent structure.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, ta tổ chức các package theo năng lực nghiệp vụ, xác định API công khai và quản lý phụ thuộc giữa các mô-đun trong một modular monolith. Package của lớp ứng dụng chính là điểm bắt đầu để Spring Boot quét bean và để Spring Modulith khám phá các mô-đun nằm bên dưới.
+Within **SPRING_MODULITH_MODULE_MODEL**, we organize packages by business capability, define public APIs, and manage dependencies between modules in a modular monolith. The package of the main application class is the starting point for Spring Boot to scan beans and for Spring Modulith to discover the modules underneath.
 
-## 1. Root package là gì?
+## 1. What is the root package?
 
-Trong một ứng dụng Spring Boot, lớp chính thường được đánh dấu bằng `@SpringBootApplication` và chứa phương thức `main` để khởi chạy ứng dụng:
+In a Spring Boot application, the main class is typically annotated with `@SpringBootApplication` and contains the `main` method to launch the application:
 
 ```java
 package com.acme.shop;
@@ -23,21 +23,21 @@ public class ShopApplication {
 }
 ```
 
-Package `com.acme.shop` là package gốc (root package) của lớp ứng dụng. Theo cấu hình mặc định, `@SpringBootApplication` kích hoạt component scanning từ package chứa lớp này và đi xuống các package con. Các bean như `@Component`, `@Service`, `@Repository` và `@Controller` nằm bên dưới phạm vi đó có thể được phát hiện và đăng ký trong application context.
+The package `com.acme.shop` is the root package of the application class. Under the default configuration, `@SpringBootApplication` enables component scanning starting from the package containing this class and descending into its subpackages. Beans such as `@Component`, `@Service`, `@Repository`, and `@Controller` located within that scope can be detected and registered in the application context.
 
-Spring Boot cũng dùng package ứng dụng làm cơ sở cho một số cơ chế tự động cấu hình, chẳng hạn suy ra vùng package mặc định cho việc tìm entity và repository trong các cấu hình tương ứng. Vì vậy, package của lớp chính ảnh hưởng đến việc ứng dụng có tìm thấy các thành phần cần thiết khi khởi động hay không.
+Spring Boot also uses the application package as the basis for several auto-configuration mechanisms, such as inferring the default package area for finding entities and repositories in their respective configurations. Therefore, the package of the main class affects whether the application finds the required components at startup.
 
-Spring Modulith sử dụng lớp ứng dụng làm điểm tham chiếu để khám phá cấu trúc mô-đun. Khi gọi:
+Spring Modulith uses the application class as the reference point to discover the module structure. When calling:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Spring Modulith xác định package ứng dụng từ `ShopApplication` rồi nhận diện các application module theo cấu trúc package bên dưới. Vì vậy, package gốc cần bao phủ các mô-đun thuộc cùng ứng dụng.
+Spring Modulith determines the application package from `ShopApplication` and then identifies the application modules according to the package structure underneath. Therefore, the root package must cover all modules belonging to the same application.
 
-## 2. Đặt lớp ứng dụng ở package cha chung của các mô-đun
+## 2. Placing the application class in the common parent package of the modules
 
-Giả sử hệ thống bán hàng có ba năng lực nghiệp vụ: quản lý đơn hàng, tồn kho và khách hàng. Cấu trúc phù hợp có thể là:
+Suppose a sales system has three business capabilities: order management, inventory, and customers. An appropriate structure might be:
 
 ```text
 com.acme.shop                         // root package
@@ -55,20 +55,20 @@ com.acme.shop                         // root package
     └── internal
 ```
 
-Lớp `ShopApplication` nằm ở `com.acme.shop`, là package cha chung của `orders`, `inventory` và `customers`. Các mô-đun được đặt bên dưới package gốc nên component scanning có thể tìm thấy các bean của chúng, đồng thời Spring Modulith có thể khám phá chúng từ cùng một điểm bắt đầu.
+The `ShopApplication` class resides in `com.acme.shop`, which is the common parent package of `orders`, `inventory`, and `customers`. Because the modules are placed underneath the root package, component scanning can find their beans, and Spring Modulith can discover them from the same starting point.
 
-Theo quy ước khám phá mặc định, các package con trực tiếp của package ứng dụng là các application module. Do đó:
+By the default discovery convention, direct subpackages of the application package are application modules. Thus:
 
-- `com.acme.shop.orders` là một mô-đun.
-- `com.acme.shop.inventory` là một mô-đun.
-- `com.acme.shop.customers` là một mô-đun.
-- `com.acme.shop.orders.internal` là package con thuộc mô-đun `orders`, không tự trở thành một mô-đun ngang hàng.
+- `com.acme.shop.orders` is a module.
+- `com.acme.shop.inventory` is a module.
+- `com.acme.shop.customers` is a module.
+- `com.acme.shop.orders.internal` is a subpackage belonging to the `orders` module; it does not itself become a peer module.
 
-Điều này cho phép một mô-đun tổ chức sâu hơn theo trách nhiệm triển khai mà vẫn giữ nguyên ranh giới nghiệp vụ cấp cao.
+This allows a module to organize more deeply by implementation responsibility while preserving high-level business boundaries.
 
-## 3. Tại sao không nên đặt lớp ứng dụng quá sâu?
+## 3. Why should the application class not be placed too deep?
 
-Giả sử lớp chính được đặt trong package `com.acme.shop.bootstrap`:
+Suppose the main class is placed in the `com.acme.shop.bootstrap` package:
 
 ```text
 com.acme.shop
@@ -79,11 +79,11 @@ com.acme.shop
 └── customers
 ```
 
-Khi đó package chứa `ShopApplication` là `com.acme.shop.bootstrap`. Component scanning mặc định đi xuống `bootstrap` và các package con của nó; các package anh em như `orders`, `inventory` và `customers` nằm ngoài phạm vi mặc định. Hệ quả có thể là bean không được phát hiện, dẫn đến lỗi thiếu bean khi khởi động.
+In that case, the package containing `ShopApplication` is `com.acme.shop.bootstrap`. Default component scanning descends into `bootstrap` and its subpackages; sibling packages such as `orders`, `inventory`, and `customers` fall outside the default scope. As a consequence, beans may not be detected, leading to missing bean errors at startup.
 
-Tương tự, khi dùng `ApplicationModules.of(ShopApplication.class)`, Spring Modulith lấy package của lớp ứng dụng làm cơ sở khám phá. Các mô-đun nằm bên ngoài `com.acme.shop.bootstrap` không thuộc cây package gốc đó, nên mô hình mô-đun có thể thiếu các mô-đun dự kiến.
+Similarly, when using `ApplicationModules.of(ShopApplication.class)`, Spring Modulith takes the package of the application class as the basis for discovery. Modules located outside `com.acme.shop.bootstrap` do not belong to that root package tree, so the module model may miss the expected modules.
 
-Giải pháp rõ ràng nhất là đặt lớp ứng dụng ở package cha chung:
+The clearest solution is to place the application class in the common parent package:
 
 ```text
 com.acme.shop
@@ -94,26 +94,26 @@ com.acme.shop
 └── customers
 ```
 
-Có thể tùy chỉnh phạm vi component scanning của Spring Boot bằng cấu hình riêng, nhưng việc mở rộng scan package không tự động thay đổi package gốc mà Spring Modulith suy ra từ lớp được truyền vào `ApplicationModules.of(...)`. Nếu tùy chỉnh hai cơ chế riêng rẽ, cần kiểm tra cả hai phạm vi để tránh tình trạng Spring Boot nhìn thấy bean nhưng mô hình Modulith không nhìn thấy mô-đun.
+You can customize Spring Boot's component scanning scope with separate configuration, but expanding the scan packages does not automatically change the root package that Spring Modulith infers from the class passed into `ApplicationModules.of(...)`. If you customize the two mechanisms separately, you need to check both scopes to avoid a situation where Spring Boot sees the beans but the Modulith model does not see the modules.
 
-## 4. Tránh đặt lớp ứng dụng quá cao
+## 4. Avoiding placing the application class too high
 
-Đặt lớp chính ở package quá cao cũng có thể gây ra phạm vi quét rộng hơn dự kiến. Ví dụ, nếu lớp chính nằm trong `com.acme`, những package con khác như `com.acme.reporting`, `com.acme.billing` hoặc `com.acme.identity` có thể bị đưa vào phạm vi quét và khám phá.
+Placing the main class in a package that is too high can also cause a broader scanning scope than intended. For example, if the main class resides in `com.acme`, other subpackages such as `com.acme.reporting`, `com.acme.billing`, or `com.acme.identity` may be pulled into the scanning and discovery scope.
 
-Điều đó có thể dẫn đến:
+That can lead to:
 
-- Các bean của ứng dụng khác được quét vào application context hiện tại.
-- Các package không thuộc hệ thống bán hàng bị hiểu nhầm là mô-đun của hệ thống.
-- Ranh giới giữa các ứng dụng hoặc bounded context trở nên khó xác định.
-- Kiểm chứng kiến trúc phát hiện thêm các phụ thuộc ngoài phạm vi mong muốn.
+- Beans from other applications being scanned into the current application context.
+- Packages that do not belong to the sales system being mistaken for modules of the system.
+- Boundaries between applications or bounded contexts becoming harder to define.
+- Architecture verification detecting additional dependencies outside the desired scope.
 
-Hãy chọn package cha chung nhỏ nhất bao phủ tất cả mô-đun thuộc ứng dụng. Với ví dụ trên, `com.acme.shop` là lựa chọn hợp lý hơn `com.acme` hoặc `com.acme.shop.bootstrap`.
+Choose the smallest common parent package that covers all modules belonging to the application. In the example above, `com.acme.shop` is a more reasonable choice than `com.acme` or `com.acme.shop.bootstrap`.
 
-## 5. Root package và cách tổ chức package theo nghiệp vụ
+## 5. Root package and business-oriented package organization
 
-Khi dùng Spring Modulith, nên tổ chức package theo tính năng hoặc năng lực nghiệp vụ (package by feature), thay vì gom tất cả lớp theo tầng kỹ thuật ở cấp cao nhất.
+When using Spring Modulith, you should organize packages by feature or business capability (package by feature), rather than grouping all classes by technical layer at the top level.
 
-Ví dụ cấu trúc theo tầng kỹ thuật:
+Example of a structure by technical layer:
 
 ```text
 com.acme.shop
@@ -124,9 +124,9 @@ com.acme.shop
 └── entity
 ```
 
-Theo quy ước khám phá mô-đun, `controller`, `service`, `repository` và `entity` có thể bị nhận diện như các mô-đun riêng. Cách chia này làm cho một năng lực nghiệp vụ như `orders` bị phân tán qua nhiều package cấp cao và khiến ranh giới mô-đun không phản ánh cách nghiệp vụ vận hành.
+Under the module discovery convention, `controller`, `service`, `repository`, and `entity` can be identified as separate modules. This split causes a business capability such as `orders` to be scattered across multiple top-level packages and prevents module boundaries from reflecting how the business operates.
 
-Thay vào đó, tổ chức theo nghiệp vụ trước, rồi mới chia tầng bên trong từng mô-đun:
+Instead, organize by business capability first, and then split into layers inside each module:
 
 ```text
 com.acme.shop
@@ -148,17 +148,17 @@ com.acme.shop
     └── internal
 ```
 
-Trong cách tổ chức này, `orders`, `inventory` và `customers` là các mô-đun. Các package `web`, `application`, `domain` và `internal` là cấu trúc nội bộ của từng mô-đun. Nhờ vậy, các lớp có cùng trách nhiệm nghiệp vụ nằm gần nhau và có thể được kiểm soát qua một API mô-đun rõ ràng.
+In this organization, `orders`, `inventory`, and `customers` are the modules. The `web`, `application`, `domain`, and `internal` packages form the internal structure of each module. As a result, classes with the same business responsibility stay close together and can be controlled through a clear module API.
 
-## 6. Cách xác nhận package gốc và mô hình mô-đun
+## 6. How to verify the root package and module model
 
-Khi kiểm tra một ứng dụng hiện có, hãy xác nhận package khai báo ở đầu file của lớp chính:
+When inspecting an existing application, confirm the package declared at the top of the main class file:
 
 ```java
 package com.acme.shop;
 ```
 
-Sau đó đối chiếu với package của các mô-đun. Mỗi mô-đun dự kiến phải nằm bên dưới package gốc. Có thể tạo mô hình và liệt kê tên các mô-đun được khám phá:
+Then compare it against the packages of the modules. Each expected module must reside underneath the root package. You can build the model and list the names of the discovered modules:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -171,9 +171,9 @@ modules.stream()
     .forEach(System.out::println);
 ```
 
-Nếu kết quả thiếu `orders`, `inventory` hoặc `customers`, hãy kiểm tra package của lớp chính và package khai báo của các mô-đun. Cũng cần xác nhận tên package trong source code khớp với vị trí và cấu trúc package dự kiến.
+If the output is missing `orders`, `inventory`, or `customers`, check the package of the main class and the declared packages of the modules. Also verify that the package names in the source code match the expected directory locations and package structure.
 
-Để đưa quy tắc kiến trúc vào kiểm thử, dùng `verify()`:
+To incorporate the architecture rules into tests, use `verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -188,29 +188,29 @@ class ModularityTests {
 }
 ```
 
-Kiểm thử này xác minh mô hình mô-đun được khám phá từ lớp ứng dụng và kiểm tra các quy tắc kiến trúc mà Spring Modulith áp dụng, chẳng hạn các phụ thuộc không hợp lệ hoặc chu trình phụ thuộc. Nó giúp phát hiện sớm cấu trúc package không phù hợp với ranh giới đã định.
+This test verifies the module model discovered from the application class and checks the architectural rules enforced by Spring Modulith, such as invalid dependencies or dependency cycles. It helps catch package structures that do not match the defined boundaries early.
 
-## 7. Checklist khi chọn package cho lớp ứng dụng chính
+## 7. Checklist when choosing the package for the main application class
 
-Khi tạo dự án mới hoặc tái cấu trúc, hãy tự kiểm tra:
+When creating a new project or refactoring, check for yourself:
 
-1. Lớp `@SpringBootApplication` nằm trong package cha chung của các mô-đun.
-2. Các mô-đun nghiệp vụ nằm trong các package con trực tiếp của package gốc.
-3. Package con sâu hơn được dùng để tổ chức nội bộ từng mô-đun.
-4. Các package cấp cao phản ánh năng lực nghiệp vụ, không phải chỉ là tầng kỹ thuật dùng chung.
-5. Không đặt lớp ứng dụng trong default package hoặc package con quá sâu khiến các mô-đun anh em nằm ngoài phạm vi.
-6. Package gốc không rộng đến mức vô tình bao gồm các ứng dụng hoặc bounded context khác.
-7. `ApplicationModules.of(ShopApplication.class).verify()` chạy thành công trong bộ kiểm thử kiến trúc.
+1. The `@SpringBootApplication` class resides in the common parent package of the modules.
+2. Business modules reside in direct subpackages of the root package.
+3. Deeper subpackages are used for internal organization of each module.
+4. Top-level packages reflect business capabilities, not just shared technical layers.
+5. Do not place the application class in the default package or a subpackage that is too deep such that sibling modules fall outside the scope.
+6. The root package is not so broad that it inadvertently includes other applications or bounded contexts.
+7. `ApplicationModules.of(ShopApplication.class).verify()` runs successfully in the architecture test suite.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-- **Cho rằng vị trí file không quan trọng.** Package khai báo của lớp chính là cơ sở cho phạm vi quét mặc định và việc khám phá mô-đun.
-- **Chỉ mở rộng `scanBasePackages` là đủ.** Cấu hình component scanning của Spring Boot và package gốc mà Spring Modulith suy ra là hai vấn đề cần được kiểm tra riêng.
-- **Đặt lớp chính trong package của một mô-đun.** Điều này có thể khiến các mô-đun ngang hàng nằm ngoài package gốc.
-- **Chia package theo controller/service/repository ở cấp gốc.** Cách chia này thường làm cấu trúc mô-đun đi theo tầng kỹ thuật thay vì năng lực nghiệp vụ.
-- **Đặt lớp chính ở package cha quá rộng.** Việc quét và khám phá có thể kéo thêm các package không thuộc ứng dụng.
-- **Cho rằng package con của mô-đun là mô-đun độc lập.** Các package con sâu hơn thường thuộc mô-đun cha; ranh giới mô-đun mặc định được xác định ở cấp package con trực tiếp của package ứng dụng.
+- **Assuming file location does not matter.** The declared package of the main class is the basis for the default scanning scope and module discovery.
+- **Thinking expanding `scanBasePackages` alone is enough.** Spring Boot's component scanning configuration and the root package inferred by Spring Modulith are two separate concerns that must be checked independently.
+- **Placing the main class inside a module's package.** This can leave peer modules outside the root package.
+- **Splitting packages by controller/service/repository at the root level.** This split usually makes the module structure follow technical layers instead of business capabilities.
+- **Placing the main class in a parent package that is too broad.** Scanning and discovery may pull in packages that do not belong to the application.
+- **Assuming a module's subpackage is an independent module.** Deeper subpackages generally belong to the parent module; default module boundaries are determined at the level of direct subpackages of the application package.
 
-## Kết luận
+## Conclusion
 
-Hãy đặt lớp có `@SpringBootApplication` trong package cha chung, nhỏ nhất bao phủ các mô-đun nghiệp vụ. Cách bố trí này giúp Spring Boot quét bean trong phạm vi dự kiến và giúp Spring Modulith khám phá đúng cây package của ứng dụng. Từ root package đó, tổ chức các package con trực tiếp theo năng lực nghiệp vụ, giữ các package sâu hơn cho chi tiết nội bộ, rồi dùng `ApplicationModules.of(ShopApplication.class).verify()` để kiểm chứng cấu trúc.
+Place the class annotated with `@SpringBootApplication` in the smallest common parent package that covers the business modules. This layout ensures Spring Boot scans beans within the intended scope and helps Spring Modulith discover the right application package tree. From that root package, organize direct subpackages by business capability, keep deeper packages for internal details, and use `ApplicationModules.of(ShopApplication.class).verify()` to verify the structure.

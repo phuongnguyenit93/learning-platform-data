@@ -1,76 +1,76 @@
-# Overflow: loại bỏ đầu hàng đợi hoặc từ chối publish theo khả năng queue
+# Overflow: Dropping Head Messages or Rejecting Publishes by Queue Capacity
 
-Trong RabbitMQ, producer có thể gửi message nhanh hơn tốc độ consumer xử lý. Khi backlog lớn dần, queue tiêu thụ dung lượng lưu trữ, làm tăng độ trễ và khiến các message cũ mất giá trị. **Queue length limit** và **overflow behavior** là những cơ chế giúp RabbitMQ quyết định phải làm gì khi queue đạt giới hạn: **loại bỏ message cũ ở đầu hàng đợi** (`drop-head`) hoặc **từ chối message mới** (`reject-publish`); một số phiên bản/loại queue còn có biến thể `reject-publish-dlx`.
+In RabbitMQ, producers can send messages faster than consumers can process them. As the backlog grows, the queue consumes storage space, increases latency, and causes older messages to lose value. **Queue length limits** and **overflow behavior** are mechanisms that let RabbitMQ decide what to do when a queue reaches its limit: **drop older messages at the head of the queue** (`drop-head`) or **reject new messages** (`reject-publish`); some broker versions and queue types also provide the `reject-publish-dlx` variant.
 
-Bài này thuộc chương **Chính sách hàng đợi** trong module **SPRING_AMQP**. Sau khi biết dùng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding, bạn cần hiểu overflow để thiết kế định tuyến, xác nhận giao nhận, retry, dead-letter, giao dịch và giám sát hệ thống xử lý bất đồng bộ đáng tin cậy. Overflow là quyết định về **giữ hay từ chối message khi queue đầy**, không thay thế cơ chế retry hay acknowledgement của consumer.
+This lesson belongs to the **Queue Policies** chapter in the **SPRING_AMQP** module. After learning how to use `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, you need to understand overflow to design routing, delivery confirmations, retries, dead-lettering, transactions, and monitoring for reliable asynchronous systems. Overflow is a decision about **retaining or rejecting messages when a queue is full**; it does not replace retry mechanisms or consumer acknowledgments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt giới hạn số message `max-length` với giới hạn dung lượng body `max-length-bytes`.
-2. Dự đoán queue giữ message nào khi dùng `drop-head`, và publisher nhận tín hiệu gì khi dùng `reject-publish`.
-3. Phân biệt message bị loại do overflow, bị từ chối publish, hết TTL, bị dead-letter và message không định tuyến được.
-4. Cấu hình queue limits bằng RabbitMQ policy hoặc queue arguments qua Spring AMQP; biết những khác biệt khi thay đổi cấu hình trên tài nguyên đã tồn tại.
-5. Quan sát publisher confirms, queue depth và DLQ; chọn hành vi overflow theo yêu cầu nghiệp vụ và khả năng của **đúng loại queue/phiên bản RabbitMQ**.
+1. Distinguish the message count limit `max-length` from the body size limit `max-length-bytes`.
+2. Predict which messages a queue retains under `drop-head`, and what signal a publisher receives under `reject-publish`.
+3. Distinguish messages evicted due to overflow, rejected publishes, expired TTLs, dead-lettered messages, and unroutable messages.
+4. Configure queue limits via RabbitMQ policies or queue arguments in Spring AMQP, and understand the nuances when changing settings on existing resources.
+5. Observe publisher confirms, queue depth, and DLQs; select overflow behavior based on business requirements and the capabilities of the **specific queue type and RabbitMQ version**.
 
-## 2. Vì sao queue có thể đầy?
+## 2. Why Can a Queue Fill Up?
 
-RabbitMQ lưu message trong queue để tách tốc độ producer và consumer:
+RabbitMQ buffers messages in queues to decouple producer and consumer rates:
 
 ~~~mermaid
 flowchart LR
     P["Producer<br/>RabbitTemplate<br/>150 msg/s"] --> E["Exchange"]
-    E --> Q["Queue<br/>Giới hạn 1.000 message"]
+    E --> Q["Queue<br/>Limit: 1,000 messages"]
     Q --> C["Consumer<br/>@RabbitListener<br/>60 msg/s"]
-    Q -.-> O{"Backlog tăng<br/>đến giới hạn"}
-    O --> A["drop-head:<br/>loại message cũ"]
-    O --> B["reject-publish:<br/>từ chối message mới"]
+    Q -.-> O{"Backlog grows<br/>to the limit"}
+    O --> A["drop-head:<br/>evict old messages"]
+    O --> B["reject-publish:<br/>reject new messages"]
 ~~~
 
-Nếu producer gửi 150 message/giây và consumer hoàn tất 60 message/giây, backlog có thể tăng xấp xỉ 90 message/giây, trước khi xét các yếu tố như prefetch, thời gian retry và các consumer khác. Không có giới hạn, queue có thể tăng rất lớn dù hệ thống không bị lỗi tức thời.
+If a producer sends 150 messages/second and a consumer completes 60 messages/second, the backlog can grow by roughly 90 messages/second before considering factors like prefetch, retry delays, and other consumers. Without limits, a queue can grow very large even if the system is not immediately failing.
 
-Một giới hạn **không làm consumer xử lý nhanh hơn**. Nó chỉ xác định cách broker phản ứng khi backlog vượt ngưỡng. Để giải quyết tận gốc, vẫn cần đo throughput, xử lý bottleneck, tăng/giảm concurrency hợp lý, điều tiết producer và xây chính sách xử lý lỗi.
+A limit **does not make consumers faster**. It only defines how the broker reacts when the backlog exceeds the threshold. To address the root cause, you still need to measure throughput, resolve bottlenecks, tune concurrency appropriately, throttle producers, and establish error-handling policies.
 
-### Thuật ngữ
+### Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Ready messages** | Message đang chờ được giao từ queue |
-| **Unacknowledged messages** | Message đã giao cho consumer nhưng chưa được xác nhận |
-| **Queue length limit** | Ngưỡng giới hạn số message đang được queue giữ theo cách tính của broker |
-| **Queue size limit** | Ngưỡng dung lượng body của các message trong phạm vi giới hạn queue |
-| **Overflow behavior** | Hành động khi queue chạm giới hạn: drop cũ hoặc reject mới |
-| **Dead-letter exchange (DLX)** | Exchange có thể tiếp nhận message bị dead-letter do một số điều kiện queue |
-| **Publisher confirm** | Tín hiệu broker báo kết quả xử lý publish cho producer; độc lập với consumer acknowledgement |
+| **Ready messages** | Messages waiting in the queue to be delivered |
+| **Unacknowledged messages** | Messages already delivered to consumers but not yet acknowledged |
+| **Queue length limit** | Threshold limiting the number of messages held by the queue as counted by the broker |
+| **Queue size limit** | Threshold limiting total body size of messages within the queue's limit scope |
+| **Overflow behavior** | Action when the queue hits a limit: drop old messages or reject new ones |
+| **Dead-letter exchange (DLX)** | Exchange that can receive messages dead-lettered by supported queue conditions |
+| **Publisher confirm** | Signal from the broker reporting publish outcome to the producer; independent of consumer acknowledgment |
 
-Trong các tài liệu RabbitMQ về length limit, **các message đang unacknowledged không được tính như những message đang chờ trong queue** khi đánh giá giới hạn độ dài. Cách hiển thị `messages_ready`, `messages_unacknowledged` và `messages` trong công cụ quản trị cần được đọc đúng. Đừng dùng một con số “tổng message” không rõ định nghĩa để suy ra queue đã hoặc chưa chạm ngưỡng.
+In RabbitMQ documentation on length limits, **unacknowledged messages are not counted as waiting messages in the queue** when evaluating length limits. Be careful how you read `messages_ready`, `messages_unacknowledged`, and `messages` in management tools. Do not use an ambiguously defined "total messages" figure to infer whether a queue has reached its threshold.
 
-## 3. Hai loại giới hạn: số lượng và dung lượng
+## 3. Two Types of Limits: Count and Size
 
-RabbitMQ thường cung cấp các tham số sau cho queue phù hợp:
+RabbitMQ typically provides these parameters for supported queues:
 
-| Thuộc tính policy | Đối số lúc khai báo queue | Ví dụ | Ý nghĩa |
+| Policy property | Queue declaration argument | Example | Meaning |
 |---|---|---|---|
-| `max-length` | `x-max-length` | `1000` | Giới hạn theo số lượng message |
-| `max-length-bytes` | `x-max-length-bytes` | `10485760` | Giới hạn tổng kích thước body message bằng byte |
-| `overflow` | `x-overflow` | `drop-head` | Chọn cách ứng xử khi một giới hạn bị vượt |
+| `max-length` | `x-max-length` | `1000` | Limit by message count |
+| `max-length-bytes` | `x-max-length-bytes` | `10485760` | Limit total message body size in bytes |
+| `overflow` | `x-overflow` | `drop-head` | Action to take when a limit is exceeded |
 
-Nếu đặt **cả `max-length` và `max-length-bytes`**, điều kiện nào đạt trước có thể kích hoạt overflow. Ví dụ, queue giới hạn 1.000 message và 10 MiB body: 200 message lớn có thể chạm giới hạn byte trước 1.000 message, trong khi nhiều message nhỏ có thể chạm giới hạn số lượng trước.
+If **both `max-length` and `max-length-bytes`** are set, whichever condition is reached first triggers overflow. For instance, on a queue capped at 1,000 messages and 10 MiB of body bytes, 200 large messages may hit the byte limit before 1,000 messages, whereas many small messages may hit the count limit first.
 
-`max-length-bytes` dựa trên tổng dung lượng **message bodies** theo cách broker tính, không tương đương chính xác mức RAM/disk mà cả queue tiêu thụ, vì còn metadata, index, replication và những chi phí nội bộ khác. Không dùng `max-length-bytes` như giới hạn cứng về tổng tài nguyên máy chủ.
+`max-length-bytes` is based on total **message body** size as accounted by the broker; it does not equal the exact RAM or disk space consumed by the queue, since metadata, indexes, replication, and internal overhead add extra cost. Do not treat `max-length-bytes` as a hard cap on total server resource usage.
 
-**Các ngưỡng không nhất thiết là giới hạn tuyệt đối tại từng thời điểm quan sát.** Với publish đồng thời, cơ chế nhận message bất đồng bộ và các đặc tính của loại queue, RabbitMQ có thể vượt ngưỡng tạm thời trước khi áp dụng overflow. Hãy xem chúng là công cụ điều tiết backlog có kiểm soát, không phải cam kết chính xác tới từng byte/message trong mọi tình huống.
+**Thresholds are not necessarily strict instantaneous caps at every observation point.** With concurrent publishing, asynchronous message ingestion, and queue-type characteristics, RabbitMQ may briefly exceed thresholds before applying overflow. Treat them as controlled backlog throttling mechanisms rather than byte-exact or message-exact guarantees under all circumstances.
 
-## 4. drop-head: ưu tiên giữ message mới
+## 4. drop-head: Prioritizing Newer Messages
 
-`drop-head` là hành vi overflow phổ biến và thường là mặc định cho queue hỗ trợ length limit. Khi cần có chỗ cho message mới, broker **loại bỏ một hoặc nhiều message đang chờ ở đầu queue** để nhường chỗ. Đây thường là các message cũ nhất còn ở trạng thái chờ, nhưng đừng suy ra thứ tự tuyệt đối từ mô tả này nếu queue đang dùng priority, requeue hoặc những hành vi đặc thù.
+`drop-head` is a common overflow behavior and typically the default for queues supporting length limits. When room is needed for a new message, the broker **drops one or more waiting messages from the head of the queue**. These are usually the oldest waiting messages, though you should not infer strict FIFO ordering from this description if the queue uses priorities, requeues, or special delivery behaviors.
 
-### 4.1. Ví dụ có thứ tự
+### 4.1. Ordered Example
 
-Giả sử một queue FIFO đơn giản, không có consumer, không bật priority, giới hạn `max-length = 5`, `overflow = drop-head`:
+Assume a simple FIFO queue with no consumers, no priorities, `max-length = 5`, and `overflow = drop-head`:
 
-| Bước | Producer gửi | Queue sau bước đó | Message bị loại |
+| Step | Producer sends | Queue after step | Evicted message |
 |---|---|---|---|
 | 1 | M1 | M1 | — |
 | 2 | M2 | M1, M2 | — |
@@ -82,142 +82,142 @@ Giả sử một queue FIFO đơn giản, không có consumer, không bật prio
 
 ~~~mermaid
 flowchart LR
-    A["Queue đầy<br/>M1 · M2 · M3 · M4 · M5"]
+    A["Queue full<br/>M1 · M2 · M3 · M4 · M5"]
     N["Publish M6"] --> A
-    A --> D["Loại M1<br/>ở đầu queue"]
-    D --> K["Queue còn<br/>M2 · M3 · M4 · M5 · M6"]
+    A --> D["Drop M1<br/>from head of queue"]
+    D --> K["Queue now holds<br/>M2 · M3 · M4 · M5 · M6"]
 ~~~
 
-Đây là mô hình lý tưởng hóa để giải thích hành vi. Trong chạy thật, một consumer có thể lấy message trước đó, message có thể hết TTL, và một số loại queue có semantics quản lý backlog khác.
+This is an idealized model to illustrate the behavior. In live operation, a consumer may fetch messages early, messages may expire via TTL, and certain queue types have distinct backlog management semantics.
 
-### 4.2. Publisher có biết M1 bị loại không?
+### 4.2. Does the Publisher Know M1 Was Dropped?
 
-Không nên dựa vào publisher confirm của **M6** để xác định **M1** đã bị loại. Với `drop-head`, M6 có thể được broker chấp nhận và publisher nhận confirm `ack`, trong khi M1 bị loại khỏi queue. Confirm của M1 nếu đã được gửi trước đó **không bị rút lại** khi message này về sau bị loại.
+Do not rely on the publisher confirm for **M6** to know that **M1** was evicted. Under `drop-head`, M6 can be accepted by the broker and confirmed with `ack` to the publisher while M1 is removed from the queue. An earlier `ack` received when M1 was published **is not retroactively revoked** when M1 is later evicted.
 
-Do đó:
+Therefore:
 
-- `ack=true` của publisher **không đồng nghĩa** “message sẽ còn trong queue cho đến khi được xử lý”.
-- Cơ chế drop-head có thể tạo **mất message có chủ đích** theo policy; nó không phù hợp với dữ liệu bắt buộc phải xử lý đầy đủ nếu không có cách khôi phục.
-- Việc message bị loại do overflow không phải lỗi `NO_ROUTE`; ban đầu exchange có thể đã route thành công vào queue.
+- Publisher `ack=true` **does not mean** "the message will remain in the queue until processed."
+- `drop-head` can cause **intentional policy-driven message loss**; it is unsuitable for data that must be processed completely without recovery mechanisms.
+- Overflow eviction is not a `NO_ROUTE` error; the exchange may have initially routed the message to the queue successfully.
 
-### 4.3. Khi có DLX
+### 4.3. With a DLX Configured
 
-Nếu queue cấu hình **dead-letter exchange** và phiên bản/queue type hỗ trợ dead-letter do overflow tương ứng, các message bị loại vì giới hạn có thể được dead-letter thay vì chỉ bị bỏ. Ví dụ M1 được chuyển qua DLX đến queue lưu kiểm tra.
+If the queue configures a **dead-letter exchange** and the broker version/queue type supports dead-lettering for overflow, evicted messages can be dead-lettered instead of simply discarded. For example, M1 is routed via the DLX to an audit queue.
 
 ~~~mermaid
 flowchart TD
     P["Publish M6"] --> Q["orders.work.q<br/>drop-head, max-length=5"]
-    Q -->|"Giữ M6"| C["Message mới chờ xử lý"]
-    Q -->|"M1 bị loại khỏi đầu queue"| DLX["orders.dlx"]
+    Q -->|"Keep M6"| C["New message waiting for processing"]
+    Q -->|"M1 evicted from head"| DLX["orders.dlx"]
     DLX --> DLQ["orders.overflow.dlq"]
 ~~~
 
-DLX phải tồn tại, có binding phù hợp và quyền cần thiết để định tuyến; cấu hình tên DLX **không tự tạo DLQ**. Tùy loại queue và chiến lược dead-lettering, quá trình chuyển sang DLQ có giới hạn độ tin cậy riêng. Nếu mục tiêu là không mất dữ liệu, phải kiểm tra đường dead-letter và các bảo đảm broker thực tế.
+The DLX must exist, with a matching binding and necessary permissions to route; configuring a DLX name **does not automatically create a DLQ**. Depending on queue type and dead-lettering strategy, forwarding to a DLQ has its own reliability limits. If zero data loss is required, verify the dead-letter path and real broker guarantees.
 
-## 5. reject-publish: giữ backlog hiện có và từ chối message mới
+## 5. reject-publish: Preserving Existing Backlog and Rejecting New Messages
 
-Khi `overflow = reject-publish`, queue đạt giới hạn có thể **từ chối các publish mới** thay vì chủ động xóa message cũ trong queue để lấy chỗ. Điều này phù hợp khi dữ liệu đã nhận phải được ưu tiên giữ lại và producer có trách nhiệm giảm tốc độ, báo lỗi hoặc lưu message để thử lại sau.
+With `overflow = reject-publish`, a full queue can **reject new publishes** rather than actively deleting older queued messages to make room. This fits cases where already-accepted data must be preserved and the producer is responsible for slowing down, reporting errors, or persisting messages for later retry.
 
-Vẫn dùng giới hạn `max-length = 5`, không có consumer:
+Still using `max-length = 5` with no consumers:
 
-| Bước | Producer gửi | Queue sau bước đó | Kết quả publish |
+| Step | Producer sends | Queue after step | Publish outcome |
 |---|---|---|---|
-| 1–5 | M1…M5 | M1, M2, M3, M4, M5 | Được chấp nhận |
-| 6 | M6 | Chủ yếu vẫn giữ M1…M5 | M6 có thể bị broker từ chối |
-| 7 | M7 | Chủ yếu vẫn giữ M1…M5 | M7 có thể bị broker từ chối |
+| 1–5 | M1…M5 | M1, M2, M3, M4, M5 | Accepted |
+| 6 | M6 | Mostly retains M1…M5 | M6 may be rejected by the broker |
+| 7 | M7 | Mostly retains M1…M5 | M7 may be rejected by the broker |
 
-Chú ý từ **“có thể”**: length limit và từ chối publish có thể có khoảng vượt ngưỡng trong thực thi thực tế, đặc biệt khi có publish đồng thời. Không viết test dựa trên giả định mọi message thứ `limit + 1` đều luôn bị từ chối đúng thời điểm với mọi queue type và phiên bản.
+Notice the word **"may"**: length limits and publish rejections can temporarily overshoot in real execution, especially with concurrent publishing. Do not write tests assuming that message `limit + 1` is always rejected at an exact boundary across every queue type and version.
 
-### 5.1. Tín hiệu cho publisher
+### 5.1. Signal to the Publisher
 
-Với RabbitMQ hỗ trợ `reject-publish` và **publisher confirms** được bật, broker có thể gửi publisher `basic.nack` cho publish bị từ chối do queue đầy. Trong Spring AMQP, producer nên quan sát confirm callback hoặc cơ chế confirm tương ứng trên `RabbitTemplate`:
+With RabbitMQ supporting `reject-publish` and **publisher confirms** enabled, the broker can send a publisher `basic.nack` for publishes rejected due to a full queue. In Spring AMQP, the producer should observe the confirm callback or corresponding confirm mechanism on `RabbitTemplate`:
 
 ~~~text
-publish M6 -> exchange đã tìm được binding đến queue
-queue từ chối vì overflow = reject-publish
-publisher nhận negative confirm (nack) cho publish bị từ chối
+publish M6 -> exchange finds binding to queue
+queue rejects due to overflow = reject-publish
+publisher receives negative confirm (nack) for rejected publish
 ~~~
 
-`basic.nack` của **publisher confirm** khác hoàn toàn với `basic.nack` do **consumer** gửi để từ chối một delivery. Cùng tên giao thức nhưng hai luồng tín hiệu có vai trò khác nhau.
+A **publisher confirm** `basic.nack` is completely distinct from a **consumer** `basic.nack` sent to reject a delivery. They share a protocol method name, but the two signal flows serve different roles.
 
-Nếu không bật confirms, việc `RabbitTemplate.convertAndSend(...)` chạy hết mà không ném exception tại chỗ **không chứng minh** message đã được queue chấp nhận. Hệ thống cần đưa khả năng publish bị từ chối vào hợp đồng lỗi của producer.
+Without confirms enabled, `RabbitTemplate.convertAndSend(...)` completing without throwing an exception **does not prove** the message was accepted by the queue. The system must include publish rejection in the producer's error contract.
 
-### 5.2. mandatory và basic.return không thay confirms
+### 5.2. mandatory and basic.return Do Not Replace Confirms
 
-Một message bị `reject-publish` vẫn đã có đường routing từ exchange đến queue; nó bị từ chối ở bước queue tiếp nhận vì giới hạn. Đây khác với **unroutable** (exchange không tìm được queue). Vì vậy:
+A message rejected by `reject-publish` still had a valid route from the exchange to the queue; it was rejected at queue enqueue time due to capacity limits. This differs from **unroutable** (where the exchange finds no matching queue). Therefore:
 
-- `mandatory=true` và **publisher returns** giúp phát hiện message không định tuyến được theo điều kiện `basic.return`.
-- **Publisher confirms** giúp quan sát publish được broker chấp nhận hay bị từ chối, bao gồm trường hợp queue reject do overflow.
-- Không dùng một callback return `312 NO_ROUTE` làm tín hiệu chính cho `reject-publish`.
+- `mandatory=true` and **publisher returns** detect unroutable messages via `basic.return`.
+- **Publisher confirms** observe whether the broker accepted or rejected a publish, including queue rejection on overflow.
+- Do not treat a `312 NO_ROUTE` return callback as the primary signal for `reject-publish`.
 
-Nếu exchange không tồn tại, broker thường đóng channel với lỗi `404 NOT_FOUND`; đó lại là trường hợp khác, không phải queue overflow.
+If the target exchange does not exist, the broker normally closes the channel with `404 NOT_FOUND`; that is yet another separate case, not queue overflow.
 
-### 5.3. Một publish có thể route đến nhiều queue
+### 5.3. A Single Publish Can Route to Multiple Queues
 
-Đây là rủi ro rất quan trọng:
+This is a critical risk:
 
 ~~~mermaid
 flowchart TD
-    P["Producer gửi 1 publish"] --> E["Exchange"]
-    E -->|"Binding A"| A["queue A<br/>còn chỗ: nhận message"]
-    E -->|"Binding B"| B["queue B<br/>đầy: reject-publish"]
-    B -.-> N["Publisher có thể nhận nack"]
+    P["Producer sends 1 publish"] --> E["Exchange"]
+    E -->|"Binding A"| A["queue A<br/>has room: accepts message"]
+    E -->|"Binding B"| B["queue B<br/>full: reject-publish"]
+    B -.-> N["Publisher may receive nack"]
 ~~~
 
-Với một publish định tuyến đến nhiều queue, việc **một queue từ chối** không đồng nghĩa RabbitMQ đã rollback những bản message được chấp nhận ở các queue còn lại. Producer có thể thấy negative confirm trong khi queue A đã nhận message. Nếu producer tự gửi lại toàn bộ publish mà không có cơ chế chống trùng, queue A có thể nhận thêm bản sao.
+When a publish routes to multiple queues, **one queue rejecting** does not mean RabbitMQ rolls back copies accepted by the remaining queues. The producer may receive a negative confirm even though queue A already accepted the message. If the producer blindly resends the entire publish without deduplication, queue A can receive duplicate copies.
 
-Hệ quả thiết kế: retry ở producer phải có **message ID/idempotency key ổn định**, giới hạn lần gửi lại và đối chiếu trạng thái hệ thống. Không giả định `nack` luôn có nghĩa “không queue nào đã nhận message”.
+Design implication: producer retries need **stable message IDs / idempotency keys**, bounded retries, and system-state reconciliation. Never assume `nack` always means "no queue received the message."
 
-## 6. So sánh drop-head, reject-publish và reject-publish-dlx
+## 6. Comparing drop-head, reject-publish, and reject-publish-dlx
 
-| Tiêu chí | `drop-head` | `reject-publish` | `reject-publish-dlx`* |
+| Criterion | `drop-head` | `reject-publish` | `reject-publish-dlx`* |
 |---|---|---|---|
-| Khi queue quá giới hạn | Loại message cũ ở đầu queue để có chỗ | Từ chối message publish mới | Từ chối message mới và cố gắng dead-letter message bị từ chối |
-| Ưu tiên | Giữ dữ liệu mới | Giữ backlog đã nhận | Giữ backlog và có đường xử lý message mới bị từ chối |
-| Phản hồi publisher | Publish mới có thể được confirm `ack` | Publish bị từ chối có thể nhận confirm `nack` | Cần xác minh semantics confirm của bản broker/queue đang dùng |
-| Rủi ro chính | Mất message cũ nếu không có DLX/phương án giữ lại | Producer phải xử lý từ chối; retry có thể trùng | Phụ thuộc khả năng dead-letter, topology và queue type |
-| Trường hợp phù hợp | Telemetry/live status, dữ liệu cũ nhanh hết giá trị | Task/command cần ưu tiên bảo toàn backlog hiện có | Nhu cầu điều tiết kèm tuyến xử lý message mới nếu được hỗ trợ |
+| When queue exceeds limit | Evicts old messages at the head to make room | Rejects newly published messages | Rejects new messages and attempts to dead-letter rejected messages |
+| Priority | Keep newest data | Preserve already-accepted backlog | Preserve backlog and provide a path for rejected new messages |
+| Producer feedback | New publishes can receive confirm `ack` | Rejected publishes can receive confirm `nack` | Verify confirm semantics for your broker version and queue type |
+| Main risk | Loss of old messages if no DLX/retention exists | Producer must handle rejections; retries can duplicate | Depends on dead-letter support, topology, and queue type |
+| Good fit for | Telemetry/live status where old readings stale quickly | Tasks/commands that must protect existing backlog | Throttling scenarios needing a fallback path for rejected messages where supported |
 
-\* **`reject-publish-dlx` không phải lựa chọn có thể mặc định áp dụng cho mọi loại queue và mọi phiên bản RabbitMQ.** Trước khi sử dụng, hãy kiểm tra RabbitMQ documentation của đúng phiên bản, queue type, tính năng dead-letter và kết quả test thực tế. Với hệ thống yêu cầu hỗ trợ rộng hoặc không chắc loại queue, hai mode cần nắm chắc trước tiên là `drop-head` và `reject-publish`.
+\* **`reject-publish-dlx` is not an option you can assume works across every queue type and RabbitMQ version.** Before using it, check the RabbitMQ documentation for your exact version, queue type, dead-letter features, and actual test results. For systems needing broad compatibility or uncertain queue types, the two modes to master first are `drop-head` and `reject-publish`.
 
-Lựa chọn nên dựa vào **ý nghĩa message**:
+Your choice should follow **message semantics**:
 
-- **Dữ liệu nhanh lỗi thời** như vị trí cảm biến 5 giây một lần hoặc chỉ số UI realtime: giữ phiên bản mới có thể quan trọng hơn giữ mọi trạng thái cũ; `drop-head` đôi khi hợp lý.
-- **Lệnh thu tiền, tạo hóa đơn, xác nhận đơn hàng:** loại bỏ message cũ có thể gây sai nghiệp vụ; cần ưu tiên giữ dữ liệu đã nhận, có quy trình xử lý publish bị từ chối và kiểm tra yêu cầu durability.
-- **Event tích hợp nhiều subscriber:** một subscriber backlog đầy có thể làm publisher quan sát negative confirm dù subscriber khác nhận message. Cần thiết kế tránh retry mù gây trùng.
+- **Fast-expiring data** such as sensor readings every 5 seconds or real-time UI metrics: keeping the latest snapshot may matter more than keeping every past sample; `drop-head` can make sense.
+- **Payment charges, invoice creation, order confirmations:** evicting old messages can corrupt business workflows; prioritize preserving accepted data, handling publish rejections, and verifying durability requirements.
+- **Multi-subscriber events:** one slow subscriber hitting `reject-publish` can trigger negative confirms for the publisher even while other subscribers accepted the message. Design to avoid blind retries causing duplicates.
 
-Không nên chọn policy chỉ vì nó cho phép queue duy trì dưới một con số. Hãy xác định ai chịu trách nhiệm khi dữ liệu bị loại hoặc publish thất bại trước.
+Do not pick a policy solely because it keeps queue depth below a number. First establish who is accountable when data is dropped or publishing fails.
 
-## 7. Khả năng queue type và phiên bản RabbitMQ ảnh hưởng ra sao?
+## 7. How Queue Type and RabbitMQ Version Affect Behavior
 
-RabbitMQ có nhiều loại queue, phổ biến là **classic queue** và **quorum queue**. Chúng khác nhau về lưu trữ, replication, thứ tự thực tế dưới một số điều kiện, khả năng hỗ trợ và semantics của những tính năng nâng cao.
+RabbitMQ supports multiple queue types, commonly **classic queues** and **quorum queues**. They differ in storage, replication, practical ordering under certain conditions, feature support, and semantics of advanced capabilities.
 
-| Câu hỏi khi cấu hình | Tại sao cần xác minh? |
+| Question when configuring | Why verify it? |
 |---|---|
-| Queue là classic hay quorum? | Không thể giả định mọi overflow mode hoạt động giống nhau trên mọi queue type |
-| Broker đang chạy phiên bản nào? | Tính năng và giới hạn có thể thay đổi theo release |
-| Mode `reject-publish-dlx` có được hỗ trợ không? | Hỗ trợ phụ thuộc loại queue/phiên bản; không nên áp dụng chỉ từ ví dụ online |
-| Queue có priority, TTL, DLX hoặc single active consumer không? | Thứ tự và thời điểm message rời queue có thể không giống ví dụ FIFO tối giản |
-| Chính sách dead-letter có bảo đảm nào? | Cần đánh giá riêng để tránh kỳ vọng một tuyến DLX tự động đảm bảo không mất dữ liệu |
-| Đã có queue cùng tên được khai báo chưa? | Thay đổi client `x-arguments` không mặc nhiên cập nhật được queue cũ |
+| Is the queue classic or quorum? | You cannot assume all overflow modes behave identically across queue types |
+| Which broker version is running? | Features and limits can change between releases |
+| Is `reject-publish-dlx` supported? | Support depends on queue type/version; do not copy from online snippets blindly |
+| Does the queue use priority, TTL, DLX, or single active consumer? | Order and timing of messages leaving the queue may differ from minimal FIFO examples |
+| What guarantees does dead-lettering provide? | Evaluate separately rather than assuming a DLX path automatically prevents data loss |
+| Has a queue with the same name already been declared? | Changing client `x-arguments` does not automatically update an existing queue |
 
-Với **quorum queue**, một số giới hạn và chế độ overflow có những khác biệt hoặc hạn chế so với classic queue; hãy đọc documentation và changelog của RabbitMQ server đang chạy. Không đưa ra kết luận như “quorum queue luôn cho phép tất cả overflow mode” hoặc “đạt đúng 1.000 message thì mọi publish kế tiếp chắc chắn bị reject”. Với workload quan trọng, phải chạy thử đúng queue type và cấu hình production dự kiến.
+For **quorum queues**, certain limits and overflow modes have differences or restrictions compared to classic queues; read the documentation and changelog for the exact RabbitMQ server you run. Do not make blanket claims such as "quorum queues always allow all overflow modes" or "at exactly 1,000 messages every subsequent publish is guaranteed to be rejected." For critical workloads, test against the exact queue type and target production configuration.
 
-Tài liệu tham khảo chính thức cần chọn đúng version:
+Official reference docs (select the matching version):
 
-- [RabbitMQ Queue Length Limits](https://www.rabbitmq.com/docs/maxlength) — limits và overflow.
-- [RabbitMQ Policies](https://www.rabbitmq.com/docs/parameters) — policy, operator policy và cách áp dụng.
-- [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — trigger dead-letter, cấu hình và hạn chế.
-- [RabbitMQ Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — confirms và consumer acknowledgements.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `RabbitTemplate`, listener và admin/declarations.
+- [RabbitMQ Queue Length Limits](https://www.rabbitmq.com/docs/maxlength) — limits and overflow.
+- [RabbitMQ Policies](https://www.rabbitmq.com/docs/parameters) — policies, operator policies, and application rules.
+- [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — dead-letter triggers, configuration, and limitations.
+- [RabbitMQ Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — confirms and consumer acknowledgments.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — `RabbitTemplate`, listeners, and admin/declarations.
 
-Các URL “docs” thường trỏ đến tài liệu hiện hành; nếu hệ thống dùng RabbitMQ/Spring AMQP phiên bản cũ, cần chọn nhánh/version tương ứng và đối chiếu trước khi áp dụng.
+URLs under "docs" generally point to current documentation; if your system runs an older RabbitMQ/Spring AMQP version, switch to the matching branch/version and verify before applying.
 
-## 8. Khai báo overflow bằng RabbitMQ policy
+## 8. Declaring Overflow with a RabbitMQ Policy
 
-**RabbitMQ policy** là cách thuận tiện để áp dụng một nhóm tham số cho các queue khớp pattern. Ưu điểm là có thể quản lý/điều chỉnh một số tham số vận hành mà không phải sửa mã Java và redeploy consumer.
+A **RabbitMQ policy** is a convenient way to apply a group of parameters to queues matching a pattern. Its advantage is that operational parameters can be managed or adjusted without editing Java code and redeploying consumers.
 
-Ví dụ ở môi trường thử nghiệm, đặt queue name `lab.overflow.q`, số lượng tối đa 5 và mode `drop-head`:
+In a test environment, for queue name `lab.overflow.q`, max count 5, and mode `drop-head`:
 
 ~~~bash
 rabbitmqctl set_policy --apply-to queues \
@@ -225,7 +225,7 @@ rabbitmqctl set_policy --apply-to queues \
   '{"max-length":5,"overflow":"drop-head"}'
 ~~~
 
-Đổi sang `reject-publish` bằng cách thiết lập một policy tương ứng **sau khi đã xác minh rule precedence và các chính sách đang áp dụng**:
+Switch to `reject-publish` by setting the corresponding policy **after verifying precedence rules and existing policies**:
 
 ~~~bash
 rabbitmqctl set_policy --apply-to queues \
@@ -233,34 +233,34 @@ rabbitmqctl set_policy --apply-to queues \
   '{"max-length":5,"overflow":"reject-publish"}'
 ~~~
 
-Các ví dụ này dùng cú pháp shell kiểu Bash; trong PowerShell/Windows, xử lý quote và backslash phải phù hợp shell. Hãy thực hiện trong virtual host của môi trường thực hành và kiểm tra policy thực tế được áp dụng trong RabbitMQ Management UI. Cần tránh để **hai policy cùng khớp** mà không hiểu priority, vì policy có quy tắc chọn/ưu tiên riêng.
+These examples use Bash-style shell quoting; in PowerShell/Windows, adjust quotes and backslashes for your shell. Run them in your lab virtual host and verify the effective policy applied in the RabbitMQ Management UI. Avoid having **two policies matching the same queue** without understanding priority, since policies follow specific selection/precedence rules.
 
-Trong RabbitMQ Management UI, cách làm tương đương là:
+In the RabbitMQ Management UI, the equivalent steps are:
 
-1. Mở trang quản lý **Policies** của đúng virtual host.
-2. Tạo một policy với pattern khớp chính xác queue thí nghiệm và `Apply to = Queues`.
-3. Đặt `max-length = 5` và `overflow = drop-head` hoặc `reject-publish`, tùy lượt thử.
-4. Xác nhận trong trang queue rằng policy đang có hiệu lực, thay vì chỉ xem bản ghi policy đã tạo.
+1. Open the **Policies** management page for the right virtual host.
+2. Create a policy with a pattern matching the exact lab queue and `Apply to = Queues`.
+3. Set `max-length = 5` and `overflow = drop-head` or `reject-publish`, depending on the test run.
+4. Confirm on the queue's detail page that the policy is in effect, rather than only checking the created policy record.
 
-### 8.1. Policy và x-arguments: trường nào được ưu tiên?
+### 8.1. Policy vs. x-Arguments: Which Takes Precedence?
 
-Client có thể khai báo `x-max-length` và `x-overflow` trực tiếp khi tạo queue. RabbitMQ còn có **regular policy** và **operator policy** để quản trị giới hạn. Khi trùng một thuộc tính, quy tắc ưu tiên phụ thuộc loại policy và tham số:
+Clients can declare `x-max-length` and `x-overflow` directly when creating a queue. RabbitMQ also has **regular policies** and **operator policies** for administrative limits. When attributes overlap, precedence depends on policy type and parameter:
 
-- Với nhiều tham số, **client-provided x-argument** có độ ưu tiên hơn **regular policy** cho cùng key.
-- **Operator policy** có thể đặt giới hạn quản trị, đặc biệt với tham số số; giới hạn thấp hơn thường được chọn khi cần giới hạn chặt.
-- Cách kết hợp cụ thể, nhất là với các thuộc tính không phải số, cần kiểm tra theo đúng RabbitMQ version.
+- For many parameters, a **client-provided x-argument** takes precedence over a **regular policy** for the same key.
+- An **operator policy** can enforce administrative bounds, especially for numeric limits; the lower limit is typically selected when stricter bounds are required.
+- Exact merging rules, especially for non-numeric properties, should be checked for your exact RabbitMQ version.
 
-Vì vậy, nếu bạn thay `overflow` trong policy nhưng queue thực tế vẫn dùng hành vi cũ, hãy kiểm tra **client arguments**, chính sách đang match, priority và operator policies. Đừng kết luận policy “không hoạt động” chỉ bằng cách nhìn số message còn trong queue.
+Therefore, if you change `overflow` in a policy yet the queue keeps using the old behavior, inspect **client arguments**, matching policies, policy priorities, and operator policies. Do not conclude a policy "doesn't work" merely by glancing at the message count in the queue.
 
-### 8.2. Tại sao ưu tiên policy cho cấu hình vận hành?
+### 8.2. Why Prefer Policies for Operational Configuration?
 
-Giá trị ngưỡng cần điều chỉnh theo tải: 5.000 message hôm nay có thể quá thấp hoặc quá cao sau khi tăng consumer. Với regular policy, đội vận hành có thể đổi ngưỡng phù hợp trong môi trường mà queue type/feature hỗ trợ. Nhưng có những thuộc tính không thể đổi trên tài nguyên đã tồn tại hoặc bị giới hạn bởi broker; **policy không biến mọi queue argument thành cấu hình động**.
+Thresholds often need adjustment with traffic: 5,000 messages today might be too low or too high after scaling consumers. With regular policies, operations teams can tune limits where supported by the queue type and feature. However, some attributes cannot be changed on existing resources or are restricted by the broker; **policies do not turn every queue argument into dynamic configuration**.
 
-Nếu đã hard-code `x-max-length` trong annotation hoặc `QueueBuilder`, thay regular policy có thể **không ghi đè** giá trị client. Khi chuyển sang quản lý bằng policy, cần xử lý quy tắc ưu tiên và kế hoạch thay đổi topology đang tồn tại.
+If you already hardcoded `x-max-length` in an annotation or `QueueBuilder`, changing a regular policy may **not override** the client value. When migrating to policy-based management, address precedence rules and plan changes to existing topology carefully.
 
-## 9. Khai báo queue limit bằng Spring AMQP
+## 9. Declaring Queue Limits with Spring AMQP
 
-Nếu ứng dụng sở hữu topology, có thể đặt queue arguments qua `QueueBuilder`. Ví dụ Spring AMQP với `spring-boot-starter-amqp`:
+If the application owns the topology, you can set queue arguments via `QueueBuilder`. Spring AMQP example with `spring-boot-starter-amqp`:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -313,19 +313,19 @@ public class OverflowLabTopology {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- Exchange `lab.overflow.x` là direct exchange.
-- Key `drop` route message vào queue `lab.overflow.drop.q`; key `reject` route vào `lab.overflow.reject.q`.
-- Hai queue được đặt giới hạn 5 message nhưng có overflow mode khác nhau.
-- `x-max-length` phải được truyền dưới dạng số, không phải chuỗi `"5"`; kiểu field-table khác nhau có thể khiến broker từ chối khai báo.
-- Các `@Bean` về queue/exchange/binding thường được `RabbitAdmin` khai báo khi cấu hình và quyền broker phù hợp. Nếu resource đã tồn tại với thuộc tính không tương thích, broker có thể báo `PRECONDITION_FAILED`.
+- `lab.overflow.x` is a direct exchange.
+- Key `drop` routes messages to `lab.overflow.drop.q`; key `reject` routes to `lab.overflow.reject.q`.
+- Both queues are capped at 5 messages but use different overflow modes.
+- `x-max-length` must be passed as a number, not the string `"5"`; mismatched field-table types can cause the broker to reject the declaration.
+- Queue/exchange/binding `@Bean`s are normally declared by `RabbitAdmin` when configuration and broker permissions permit. If a resource already exists with incompatible attributes, the broker can return `PRECONDITION_FAILED`.
 
-**Chỉ dùng code này trong môi trường test** hoặc đổi thành tên resource riêng. Đừng triển khai cùng lúc một queue cũ đã được tạo với arguments khác rồi mong Spring AMQP tự cập nhật mọi thuộc tính.
+**Use this code only in a test environment** or rename the resources for your own lab. Do not deploy against a previously created queue with different arguments expecting Spring AMQP to auto-update every property.
 
-### 9.1. Cấu hình bằng @Queue trên @RabbitListener
+### 9.1. Configuring via `@Queue` on `@RabbitListener`
 
-Với những hệ thống muốn đặt topology ngay tại listener, có thể dùng `@Argument`:
+For systems that declare topology right on the listener, you can use `@Argument`:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.Argument;
@@ -362,20 +362,20 @@ public class WorkConsumer {
         key = "order.process"
     ))
     public void handle(String payload) {
-        // Xử lý nghiệp vụ; cần idempotency nếu có redelivery.
+        // Business processing; idempotency needed if redelivery occurs.
     }
 }
 ~~~
 
-Trong annotation, `@Argument(value = "1000", type = "java.lang.Integer")` chuyển giá trị sang kiểu số mà broker yêu cầu. Tham số `x-overflow` là chuỗi mode. Đặt `x-max-length` tại queue khác với cấu hình `max-length` trong policy; hãy quyết định nguồn quản lý để tránh xung đột.
+In the annotation, `@Argument(value = "1000", type = "java.lang.Integer")` converts the value to the numeric type required by the broker. `x-overflow` is a mode string. Setting `x-max-length` on the queue differs from setting `max-length` in a policy; choose one source of truth to avoid conflicts.
 
-### 9.2. Chú ý thay đổi queue đang tồn tại
+### 9.2. Caution When Modifying Existing Queues
 
-Nếu queue đã được khai báo với một số arguments, việc sửa code rồi restart có thể bị từ chối do **inequivalent arguments**. Để đổi cách quản lý từ x-arguments sang policy, cần xác nhận khả năng cập nhật của từng thuộc tính và chuẩn bị migration phù hợp. Không xóa một durable queue có message chỉ để “cho khai báo lại được”.
+If a queue has already been declared with certain arguments, editing code and restarting can be rejected due to **inequivalent arguments**. To transition management from x-arguments to policies, verify which attributes are updatable and prepare an appropriate migration. Never delete a durable queue containing live messages just "so it can be redeclared."
 
-## 10. Bật publisher confirms để quan sát reject-publish
+## 10. Enabling Publisher Confirms to Observe reject-publish
 
-Trong Spring Boot có các property phù hợp ở các phiên bản hỗ trợ:
+In Spring Boot, configure the appropriate properties on supported versions:
 
 ~~~properties
 spring.rabbitmq.publisher-confirm-type=correlated
@@ -383,9 +383,9 @@ spring.rabbitmq.publisher-returns=true
 spring.rabbitmq.template.mandatory=true
 ~~~
 
-Trong bài này, **publisher confirms là tín hiệu quan trọng nhất để quan sát `reject-publish`**. Publisher returns và mandatory được bật thêm để tránh nhầm một trường hợp **không có route** với trường hợp **queue từ chối khi đầy**.
+In this lesson, **publisher confirms are the most important signal for observing `reject-publish`**. Publisher returns and `mandatory` are also enabled so you do not confuse an **unroutable** message with a **queue-full rejection**.
 
-Đoạn code minh họa đăng ký callback vào `RabbitTemplate`; connection factory phải thực sự bật publisher confirms và template được publisher sử dụng là template có callback này:
+The snippet below illustrates registering callbacks on `RabbitTemplate`; the connection factory must actually enable publisher confirms, and the publisher must use the template that has these callbacks registered:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -425,15 +425,15 @@ public class OverflowPublisher {
 }
 ~~~
 
-Lưu ý triển khai:
+Implementation notes:
 
-- `RabbitTemplate` có callback confirm/returns dùng chung; ví dụ đăng ký trong constructor chỉ để minh họa. Trong ứng dụng thật, nên đặt cấu hình callback tại **một vị trí sở hữu template**, tránh nhiều component ghi đè callback của nhau.
-- `CorrelationData(messageId)` giúp liên hệ publisher confirm với lần publish; nó không tự lưu message trong outbox hay tự chống xử lý trùng.
-- Callback và kết quả publish là **bất đồng bộ**. Với workflow cần quyết định giao dịch, cần phương án chờ kết quả có timeout hoặc dùng callback quản lý trạng thái dài hạn.
-- `ack=true` không bảo đảm consumer hoàn tất nghiệp vụ hoặc message vẫn đang ở queue. `ack=false` không chứng minh mọi queue đích đều không nhận message.
-- Nếu cùng template được sử dụng ở những phần ứng dụng khác, tuyệt đối không thay callback mà không quản lý ownership và correlation.
+- `RabbitTemplate` has shared confirm/returns callbacks; registering them in a constructor here is for demonstration only. In a real application, configure callbacks in **one single component owning the template** so multiple components do not overwrite each other.
+- `CorrelationData(messageId)` correlates a publisher confirm with its publish call; it does not automatically persist messages in an outbox or deduplicate processing.
+- Callbacks and publish results are **asynchronous**. For workflows that make transactional decisions, implement a bounded wait with timeout or callback-driven state tracking.
+- `ack=true` does not guarantee the consumer finished business logic or that the message stays in the queue. `ack=false` does not prove every target queue failed to receive the message.
+- If the same template is shared across other parts of the application, never swap callbacks without clear ownership and correlation management.
 
-Ví dụ lệnh gửi bảy message vào mỗi queue test (thực hiện khi ứng dụng đã tạo topology và **không có consumer** đang đọc queue):
+Example loop sending seven messages to each test queue (run once the application has created the topology and **no consumer** is reading the queues):
 
 ~~~java
 for (int i = 1; i <= 7; i++) {
@@ -442,33 +442,33 @@ for (int i = 1; i <= 7; i++) {
 }
 ~~~
 
-Vì publishes và confirms là bất đồng bộ, khi kiểm thử phải quan sát đủ thời gian và ghi lại correlation ID; không đọc queue ngay sau vòng lặp rồi coi đó là kết quả cuối cùng.
+Because publishes and confirms are asynchronous, wait long enough during testing and log correlation IDs; do not inspect the queue immediately after the loop and treat that snapshot as the final state.
 
-## 11. Thí nghiệm đối chiếu hai queue
+## 11. Side-by-Side Queue Experiment
 
-### Chuẩn bị
+### Setup
 
-1. Dùng RabbitMQ riêng cho bài thực hành; xác nhận broker version và queue type. Hai queue trong ví dụ chủ yếu minh họa **classic queue** khi chức năng overflow tương ứng được hỗ trợ.
-2. Tạo topology của mục 9 và xác nhận exchange/bindings có trong RabbitMQ Management UI.
-3. Không khởi động listener đối với `lab.overflow.drop.q` và `lab.overflow.reject.q`; nếu có consumer, message có thể được lấy ngay và làm sai kết quả kiểm tra backlog.
-4. Bật publisher confirms theo cấu hình thực tế của ứng dụng.
-5. Gửi chuỗi D1…D7 qua key `drop` và R1…R7 qua key `reject`.
+1. Use a dedicated RabbitMQ instance for practice; verify the broker version and queue type. The two queues in the example primarily illustrate **classic queues** where the corresponding overflow behavior is supported.
+2. Create the topology from section 9 and confirm the exchange/bindings appear in the RabbitMQ Management UI.
+3. Do not start listeners for `lab.overflow.drop.q` and `lab.overflow.reject.q`; active consumers can drain messages immediately and skew backlog tests.
+4. Enable publisher confirms matching your application configuration.
+5. Send D1…D7 via key `drop` and R1…R7 via key `reject`.
 
-### Kết quả dự đoán trong mô hình đơn giản
+### Expected Results in the Simplified Model
 
-| Quan sát | drop-head, max-length 5 | reject-publish, max-length 5 |
+| Observation | drop-head, max-length 5 | reject-publish, max-length 5 |
 |---|---|---|
-| Message mới D6/R6 | D6 có thể được nhận để thay thế message cũ | R6 có thể bị từ chối vì queue đầy |
-| Backlog khi ổn định | Chủ yếu D3…D7 | Chủ yếu R1…R5 |
-| Tín hiệu producer | Những publish mới thường có confirm `ack` | Publish bị từ chối có thể có confirm `nack` |
-| Message đầu queue | D1, D2 bị loại theo mô hình FIFO này | R1, R2 được giữ |
-| Có `basic.return 312 NO_ROUTE` không? | Không, nếu exchange/binding đúng | Không phải tín hiệu overflow thông thường |
+| New messages D6/R6 | D6 can be accepted to replace older messages | R6 can be rejected because the queue is full |
+| Steady backlog | Mostly D3…D7 | Mostly R1…R5 |
+| Producer signal | New publishes typically confirm `ack` | Rejected publishes can confirm `nack` |
+| Head of queue | D1, D2 evicted in this FIFO model | R1, R2 retained |
+| Any `basic.return 312 NO_ROUTE`? | No, if exchange/binding are valid | Not the normal overflow signal |
 
-Đây là **kết quả mô phỏng để học khái niệm**, không phải assertion cứng cho mọi broker/version. Nếu quá tải đồng thời, queue type khác, policy khác hoặc consumer vẫn hoạt động, số lượng và trình tự có thể lệch. Hãy đối chiếu cả logs confirm, queue arguments/policy, ready count và danh sách message thực tế.
+This is a **conceptual simulation for learning**, not a hard assertion for every broker and version. Under concurrent burst load, different queue types, other policies, or active consumers, counts and ordering can vary. Cross-check confirm logs, queue arguments/policies, ready counts, and actual message lists.
 
-### Thử tiếp với DLX
+### Extending the Experiment with a DLX
 
-Muốn thấy message bị drop-head chuyển sang DLQ, cần cấu hình topology dead-letter bổ sung:
+To see `drop-head`-evicted messages move to a DLQ, configure additional dead-letter topology:
 
 ~~~java
 @Bean
@@ -490,7 +490,7 @@ Binding overflowDlqBinding(DirectExchange overflowDlx,
 }
 ~~~
 
-Để hoàn chỉnh ví dụ, queue nguồn `lab.overflow.drop.q` cần được tạo với `x-dead-letter-exchange = "lab.overflow.dlx"` (hoặc policy tương ứng), và quy tắc dead-letter routing key cần trùng binding `drop` nếu không override. Ví dụ:
+To complete the example, source queue `lab.overflow.drop.q` must be created with `x-dead-letter-exchange = "lab.overflow.dlx"` (or an equivalent policy), and the dead-letter routing key must match the `drop` binding if not overridden. For example:
 
 ~~~java
 QueueBuilder.durable("lab.overflow.drop.q")
@@ -500,130 +500,130 @@ QueueBuilder.durable("lab.overflow.drop.q")
         .build();
 ~~~
 
-Chú ý: snippet thứ hai là **thay thế cấu hình khi tạo queue nguồn**, không phải câu lệnh có thể áp dụng trực tiếp lên queue đã tồn tại. Nếu muốn bật DLX trên queue đã có, phải dùng phương án policy/migration được phiên bản RabbitMQ cho phép.
+Note: the second snippet is an **alternative declaration when creating the source queue**, not a statement you can apply directly to an already-existing queue. To enable a DLX on an existing queue, use a policy or migration approach permitted by your RabbitMQ version.
 
-Sau khi xác nhận DLX, hãy gửi thêm message và kiểm tra message bị loại có đến `lab.overflow.dlq` không. Nếu không, kiểm tra DLX/binding, quyền và khả năng dead-letter của queue type/phiên bản trước khi kết luận.
+After verifying the DLX, send more messages and check whether evicted messages land in `lab.overflow.dlq`. If not, inspect the DLX/binding, permissions, and dead-letter support of your queue type/version before drawing conclusions.
 
-## 12. Khi nào nên chọn mỗi overflow mode?
+## 12. When Should You Choose Each Overflow Mode?
 
-| Câu hỏi thiết kế | Nếu trả lời “có” | Hướng xem xét |
+| Design question | If "yes" | Direction to consider |
 |---|---|---|
-| Message cũ nhanh chóng không còn giá trị? | Ví dụ chỉ cần trạng thái cảm biến mới nhất | `drop-head` với số liệu đo mất mát |
-| Không được đánh mất task đã chấp nhận? | Lệnh tài chính, tạo đơn, nghiệp vụ phải thực thi đầy đủ | Tránh chủ động drop-head; xem `reject-publish` và cơ chế bền vững |
-| Producer có thể điều tiết hoặc lưu lại message chưa được nhận? | Có outbox/backpressure/retry có giới hạn | `reject-publish` khả thi hơn |
-| Một publish đến nhiều queue? | Event nhiều subscriber với backlog riêng | Xem rủi ro một queue nack nhưng queue khác đã nhận |
-| Muốn phân tích message bị loại? | Cần audit, giám sát hoặc tái xử lý | Thiết kế DLX phù hợp và kiểm tra khả năng hỗ trợ |
-| Queue sử dụng quorum/feature đặc thù? | Có | Kiểm tra version/capability, test riêng trước khi cấu hình |
+| Do older messages quickly become stale? | E.g., only the latest sensor state matters | `drop-head` with loss metrics |
+| Can accepted tasks never be dropped? | Financial commands, order creation, mandatory workflows | Avoid intentional `drop-head`; consider `reject-publish` and durable persistence |
+| Can the producer throttle or store unaccepted messages? | Outbox/backpressure/bounded retries available | `reject-publish` is more viable |
+| Does one publish go to multiple queues? | Multi-subscriber events with independent backlogs | Account for one queue nacking while another accepts |
+| Do you need to inspect evicted messages? | Auditing, monitoring, or reprocessing required | Design an appropriate DLX and verify feature support |
+| Does the queue use quorum or special features? | Yes | Check version/capabilities and test before configuring |
 
-**Ví dụ 1 — dashboard realtime:** queue lưu cập nhật nhiệt độ mỗi giây. Nếu consumer chậm, giữ dữ liệu mới có thể hợp lý, còn các mẫu cũ có thể bị bỏ qua có kiểm soát. `drop-head` phù hợp nếu ứng dụng chấp nhận mất các cập nhật trung gian và có metric cảnh báo.
+**Example 1 — real-time dashboard:** a queue stores temperature updates every second. If consumers fall behind, keeping recent data may be preferable while safely skipping older samples. `drop-head` fits if the application tolerates losing intermediate updates and emits warning metrics.
 
-**Ví dụ 2 — thanh toán:** mỗi message yêu cầu một bước thanh toán hoặc ghi nhận hóa đơn. Dùng `drop-head` mà không có phương án khôi phục có thể làm mất nghiệp vụ. Thường cần bảo toàn message, publisher confirms, xử lý negative confirm, outbox, idempotency và kế hoạch tăng năng lực xử lý.
+**Example 2 — payments:** every message triggers a payment step or invoice record. Using `drop-head` without recovery risks losing business operations. You typically need message preservation, publisher confirms, negative-confirm handling, an outbox, idempotency, and capacity scaling plans.
 
-**Ví dụ 3 — fanout nhiều subscriber:** một queue audit chậm đạt giới hạn reject-publish trong khi queue notification vẫn nhận. Producer thử gửi lại toàn bộ publish có thể khiến notification xử lý trùng. Cần tách trách nhiệm subscriber, xác định semantics confirm và dùng event ID ổn định.
+**Example 3 — multi-subscriber fanout:** a slow audit queue hits `reject-publish` while a notification queue keeps accepting. If the producer retries the entire publish, the notification queue may process duplicates. Separate subscriber responsibilities, define confirm semantics, and use stable event IDs.
 
-## 13. Những lỗi phổ biến và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Queue luôn quanh ngưỡng, message mới vẫn vào | Đang dùng `drop-head`, message cũ bị loại | Kiểm tra effective policy, queue arguments, DLQ và tốc độ publish |
-| Publisher confirm `nack` dù exchange/binding đúng | Queue reject publish vì overflow, hoặc lỗi broker khác | Kiểm tra effective overflow policy, queue depth, loại queue và nguyên nhân confirm |
-| Producer không thấy lỗi dù một số message biến mất | Không bật confirms; `drop-head`; hoặc message hết TTL sau enqueue | Tách các giai đoạn publish, route, enqueue, consume, TTL |
-| Đổi policy mà mode không đổi | Client `x-overflow` ưu tiên hoặc policy khác đang match | Xem arguments hiệu lực, policy priority và operator policy |
-| Spring AMQP startup lỗi `PRECONDITION_FAILED` | Queue cùng tên tồn tại với arguments không tương thích | So sánh topology thực tế, xây migration được kiểm soát |
-| DLQ trống dù drop-head đang chạy | Thiếu DLX/đường binding, quyền hoặc hỗ trợ dead-letter phù hợp | Xác minh DLX, dead-letter routing key, queue type và logs broker |
-| Queue tăng dù max-length đã đặt | Có thể đang đếm tổng unacked, overshoot tạm thời hoặc đo không đúng metric | Đối chiếu ready/unacked, version/queue type, chính sách thật |
-| Test không thấy overflow | Consumer đang lấy message, binding nhầm hoặc policy không áp dụng | Dừng consumer trong test, xác nhận queue, exchange, routing key |
+| Queue hovers near limit while new messages still enter | `drop-head` is active and evicting old messages | Check effective policy, queue arguments, DLQ, and publish rate |
+| Publisher confirms `nack` despite valid exchange/binding | Queue rejecting publishes due to overflow, or another broker error | Check effective overflow policy, queue depth, queue type, and confirm cause |
+| Producer sees no errors while messages vanish | Confirms disabled; `drop-head`; or messages expired via TTL | Trace publish, route, enqueue, consume, and TTL stages separately |
+| Changing policy has no effect on overflow mode | Client `x-overflow` takes precedence or another policy matches | Inspect effective arguments, policy priorities, and operator policies |
+| Spring AMQP startup fails with `PRECONDITION_FAILED` | Existing queue has incompatible arguments | Compare actual broker topology and plan a controlled migration |
+| DLQ stays empty despite `drop-head` running | Missing DLX/binding, permissions, or dead-letter support | Verify DLX, dead-letter routing key, queue type, and broker logs |
+| Queue grows past `max-length` | Counting unacked total, brief overshoot, or checking wrong metric | Compare ready vs. unacked, queue type/version, and effective policy |
+| Test shows no overflow | Active consumer draining messages, wrong binding, or policy not matching | Stop consumers during test; verify queue, exchange, and routing key |
 
-**Cần phân biệt bốn nhóm sự kiện:**
+**Distinguish these four event categories:**
 
-- **Unroutable:** exchange không tìm được queue; `mandatory=true` có thể tạo `basic.return`.
-- **Overflow reject-publish:** exchange đã route nhưng queue từ chối message mới; quan sát publisher confirms.
-- **Overflow drop-head:** queue có thể loại message cũ đã được route; publisher confirm cho message cũ không tự đổi trạng thái.
-- **Consumer processing failure:** message đã được giao, listener lỗi và tùy ack/retry/DLX mà message được requeue, dead-letter hoặc loại bỏ. Overflow mode không quyết định toàn bộ luồng xử lý này.
+- **Unroutable:** exchange finds no queue; `mandatory=true` can trigger `basic.return`.
+- **Overflow `reject-publish`:** exchange routed the message, but the queue rejected the new publish; observe publisher confirms.
+- **Overflow `drop-head`:** the queue can evict an older already-routed message; the earlier publisher confirm for that old message does not retroactively change.
+- **Consumer processing failure:** the message was delivered, the listener failed, and depending on ack/retry/DLX it is requeued, dead-lettered, or discarded. Overflow mode does not govern that entire flow.
 
-## 14. Tích hợp overflow với retry, dead-letter và khả năng phục hồi
+## 14. Integrating Overflow with Retries, Dead-Lettering, and Resilience
 
-Một thiết kế xử lý bất đồng bộ đáng tin cậy cần xem overflow là **một lớp bảo vệ tài nguyên**, kết hợp với cơ chế nghiệp vụ:
+A reliable asynchronous design treats overflow as **one resource-protection layer**, paired with business-level safeguards:
 
 ~~~mermaid
 flowchart TD
-    P["Producer + Outbox"] --> C{"Publish được broker xác nhận?"}
-    C -->|"Được chấp nhận"| Q["Queue còn backlog"]
-    C -->|"Nack / không rõ kết quả"| S["Lưu trạng thái, retry có giới hạn<br/>và idempotency"]
+    P["Producer + Outbox"] --> C{"Publish confirmed by broker?"}
+    C -->|"Accepted"| Q["Queue holds backlog"]
+    C -->|"Nack / uncertain outcome"| S["Persist state, bounded retry<br/>and idempotency"]
     Q --> O{"Overflow policy"}
-    O -->|"drop-head"| D["Message cũ bị loại<br/>hoặc dead-letter nếu cấu hình"]
-    O -->|"reject-publish"| R["Message mới bị từ chối"]
-    Q --> L["@RabbitListener xử lý"]
-    L --> A{"Nghiệp vụ thành công?"}
-    A -->|Có| ACK["Consumer ack"]
-    A -->|Không| DLX["Retry / reject / DLQ<br/>theo thiết kế"]
+    O -->|"drop-head"| D["Old message evicted<br/>or dead-lettered if configured"]
+    O -->|"reject-publish"| R["New message rejected"]
+    Q --> L["@RabbitListener processes"]
+    L --> A{"Business logic succeeds?"}
+    A -->|Yes| ACK["Consumer ack"]
+    A -->|No| DLX["Retry / reject / DLQ<br/>per design"]
 ~~~
 
-Một số điểm cần thiết:
+Key considerations:
 
-1. **Publisher confirm và consumer ack khác nhau.** Confirm cho biết broker xử lý publish theo cơ chế xác nhận; ack của consumer liên quan delivery đã nhận.
-2. **Retry ở producer không phải retry ở consumer.** Khi queue từ chối publish, producer phải quyết định gửi lại sau. Khi consumer lỗi xử lý message đã nhận, cơ chế retry/requeue nằm ở phía xử lý delivery.
-3. **Outbox giúp không đánh mất ý định phát message** khi publish có kết quả không chắc chắn, nhưng phải có chiến lược định danh và consumer idempotent để đối phó gửi trùng.
-4. **DLX không phải cơ chế bảo đảm tuyệt đối** nếu queue đích, binding, quyền hoặc dead-letter strategy không đáp ứng. Kiểm tra end-to-end.
-5. **Overflow không thay thế backpressure.** Consumer chậm kéo dài thì drop hoặc reject chỉ giới hạn hệ quả; cần tìm nút thắt và điều tiết tốc độ phía producer.
-6. **Transaction không tự vô hiệu hóa overflow.** Nếu tích hợp giao dịch, vẫn phải hiểu khả năng từ chối, mất kết nối và phạm vi transaction thực tế của các thành phần liên quan.
+1. **Publisher confirms and consumer acks are different.** Confirms report how the broker handled the publish; consumer acks relate to a delivered message.
+2. **Producer retries are not consumer retries.** When a queue rejects a publish, the producer decides when to resend. When a consumer fails on a received message, retry/requeue belongs to delivery handling.
+3. **An outbox prevents losing publish intent** when publish outcomes are uncertain, but requires stable identification and idempotent consumers to handle duplicates.
+4. **A DLX is not an absolute guarantee** if target queues, bindings, permissions, or dead-letter strategies fall short. Verify end-to-end.
+5. **Overflow does not replace backpressure.** With chronically slow consumers, dropping or rejecting only bounds damage; find the bottleneck and throttle producers.
+6. **Transactions do not disable overflow.** Even when integrating transactions, understand rejection possibilities, connection drops, and the actual transaction scope of all participating components.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Dự đoán queue
+### Exercise 1 — Predicting Queue Contents
 
-Queue FIFO không consumer, `max-length=3`, `overflow=drop-head`. Producer gửi A, B, C, D, E. Những message nào còn trong queue?
+FIFO queue with no consumer, `max-length=3`, `overflow=drop-head`. Producer sends A, B, C, D, E. Which messages remain in the queue?
 
-**Đáp án trong mô hình đơn giản:** C, D, E. A, B lần lượt bị loại từ đầu queue. Trong hệ thống thực, TTL, priority, concurrency và đặc tính queue có thể thay đổi trình tự quan sát.
+**Answer in the simplified model:** C, D, E. A and B are evicted from the head in order. In production systems, TTL, priorities, concurrency, and queue characteristics can alter observed ordering.
 
-### Bài 2 — Phân tích nack
+### Exercise 2 — Analyzing a Nack
 
-Queue có binding hợp lệ, `overflow=reject-publish`, `max-length=10`. Publisher nhận negative confirm khi queue đầy. Đây có phải `312 NO_ROUTE` không, và có nên retry ngay liên tục?
+A queue has a valid binding, `overflow=reject-publish`, `max-length=10`. The publisher receives a negative confirm when the queue is full. Is this `312 NO_ROUTE`, and should it retry immediately in a tight loop?
 
-**Gợi ý:** không; broker có route tới queue nhưng queue từ chối message mới. Retry liên tục chỉ tăng tải. Cần đợi backlog giảm, thực hiện backoff có giới hạn, lưu trạng thái publish và kiểm tra idempotency.
+**Hint:** No; the broker routed to the queue, which rejected the new message. Continuous tight retries only increase load. Wait for the backlog to drain, apply bounded backoff, record publish state, and verify idempotency.
 
-### Bài 3 — Nhiều queue cùng một exchange
+### Exercise 3 — Multiple Queues on One Exchange
 
-Một publish đến queue A (đang có chỗ) và queue B (`reject-publish`, đã đầy). Producer nhận `nack`. Vì sao gửi lại ngay có thể làm dữ liệu bị trùng?
+A publish routes to queue A (has room) and queue B (`reject-publish`, full). The producer receives a `nack`. Why could resending immediately duplicate data?
 
-**Gợi ý:** queue A có thể đã nhận message dù B từ chối. Khi retry toàn bộ publish, A có thể nhận thêm bản sao. Cần ID ổn định và consumer idempotent; hoặc tách đường publish và điều phối phù hợp.
+**Hint:** Queue A may have already accepted the message even though B rejected it. Retrying the entire publish can deliver another copy to A. Use stable IDs and idempotent consumers, or separate publish paths and orchestrate appropriately.
 
-### Bài 4 — Chọn policy cho nghiệp vụ
+### Exercise 4 — Choosing a Policy for the Business Case
 
-Hệ thống A gửi trạng thái cảm biến 20 lần/giây; hệ thống B gửi lệnh tạo hóa đơn. Đề xuất overflow mode và ghi rõ tiêu chí chấp nhận mất message.
+System A emits sensor status 20 times/second; System B emits invoice-creation commands. Recommend an overflow mode for each and state the data-loss tolerance criteria.
 
-**Gợi ý:** A có thể chọn `drop-head` nếu chỉ cần giá trị mới nhất và có metric về dữ liệu bị loại. B nên tránh bỏ task cũ; ưu tiên cơ chế bảo toàn, giám sát publish reject, outbox và xử lý an toàn khi đầy.
+**Hint:** System A can choose `drop-head` if only the latest reading matters and eviction metrics are tracked. System B should avoid dropping older tasks; prioritize preservation, monitor publish rejections, use an outbox, and handle full-queue conditions safely.
 
-### Bài 5 — Đọc bảng metrics
+### Exercise 5 — Reading Metrics
 
-RabbitMQ Management UI cho biết `messages_ready=5`, `messages_unacknowledged=20` và policy `max-length=5`. Có thể kết luận policy không hoạt động vì tổng 25 message không?
+RabbitMQ Management UI reports `messages_ready=5`, `messages_unacknowledged=20`, and policy `max-length=5`. Can you conclude the policy is broken because total messages equal 25?
 
-**Gợi ý:** không. Cần phân biệt ready/unacknowledged và cách queue length limit được áp dụng; message unacknowledged đã được giao cho consumer không thể suy từ tổng count để kết luận vi phạm.
+**Hint:** No. Distinguish ready vs. unacknowledged and how queue length limits apply; unacknowledged messages already delivered to consumers cannot be combined into total count to claim a policy violation.
 
-### Bài 6 — Đổi policy không hiệu lực
+### Exercise 6 — Policy Update Has No Effect
 
-Queue được tạo với `x-overflow=drop-head`. Đội vận hành thêm regular policy `overflow=reject-publish`, nhưng thực tế vẫn drop message cũ. Hãy nêu giả thuyết kiểm tra.
+A queue was created with `x-overflow=drop-head`. Operations adds a regular policy `overflow=reject-publish`, yet older messages still get dropped. Formulate a diagnostic hypothesis.
 
-**Gợi ý:** đối chiếu effective client arguments và regular policy precedence, operator policy, queue type/version và pattern/priority. Nếu cần bỏ x-argument đã định nghĩa, lên kế hoạch thay đổi topology phù hợp.
+**Hint:** Check precedence between effective client arguments and regular policies, operator policies, queue type/version, and pattern/priority. If an existing x-argument must be removed, plan an appropriate topology migration.
 
-### Bài 7 — Test DLX của overflow
+### Exercise 7 — Testing Overflow DLX
 
-Queue dùng drop-head và có `x-dead-letter-exchange`, nhưng DLQ không nhận M1 khi queue đầy. Hãy liệt kê bước chẩn đoán.
+A queue uses `drop-head` and defines `x-dead-letter-exchange`, yet the DLQ never receives M1 when the queue fills up. List diagnostic steps.
 
-**Gợi ý:** kiểm tra DLX có tồn tại, dead-letter routing key và binding, quyền truy cập, queue type hỗ trợ tính năng, effective policy/arguments và logs broker. Không tự động kết luận message vẫn đang trong queue chỉ vì DLQ trống.
+**Hint:** Verify the DLX exists, check the dead-letter routing key and binding, permissions, queue type support, effective policy/arguments, and broker logs. Do not assume the message is still in the queue simply because the DLQ is empty.
 
-## 16. Checklist trước khi đưa overflow vào production
+## 16. Checklist Before Enabling Overflow in Production
 
-- [ ] Xác định **ngữ nghĩa mất dữ liệu**: có thể bỏ message cũ hay phải giữ mọi task đã chấp nhận?
-- [ ] Ghi rõ loại queue, RabbitMQ version, giới hạn message/bytes và overflow mode thực sự được hỗ trợ.
-- [ ] Quyết định nguồn quản lý config: regular policy, operator policy hoặc client `x-arguments`; hiểu precedence.
-- [ ] Kiểm tra đúng virtual host, queue đang tồn tại, quyền khai báo và khả năng migration.
-- [ ] Bật publisher confirms nếu cần biết publish bị reject; đừng chỉ dựa vào exception đồng bộ.
-- [ ] Phân biệt `basic.return NO_ROUTE` với negative publisher confirm khi overflow.
-- [ ] Với message có nhiều queue đích, thiết kế **idempotency** trước khi retry toàn publish.
-- [ ] Nếu dùng DLX, kiểm chứng có đầy đủ exchange/queue/binding/permissions và khả năng dead-letter của queue type.
-- [ ] Theo dõi `messages_ready`, `messages_unacknowledged`, throughput publish/consume, publisher nacks, DLQ và tốc độ bị loại/rejected.
-- [ ] Test khi consumer chậm, consumer dừng, publisher burst, network lỗi và broker restart.
-- [ ] Có phản ứng vận hành khi backlog tiến gần ngưỡng: mở rộng năng lực xử lý, điều tiết producer, báo động và lưu dữ liệu cần thiết.
+- [ ] Defined **data-loss semantics**: can old messages be dropped, or must every accepted task be preserved?
+- [ ] Documented queue type, RabbitMQ version, count/byte limits, and the actually supported overflow mode.
+- [ ] Decided the configuration source of truth: regular policy, operator policy, or client `x-arguments`, and verified precedence.
+- [ ] Verified the target virtual host, existing queues, declaration permissions, and migration plan.
+- [ ] Enabled publisher confirms if rejected publishes must be detected; do not rely solely on synchronous exceptions.
+- [ ] Distinguished `basic.return NO_ROUTE` from negative publisher confirms caused by overflow.
+- [ ] For multi-queue routing, designed **idempotency** before retrying whole publishes.
+- [ ] If using a DLX, verified exchange/queue/binding/permissions and dead-letter capability of the queue type.
+- [ ] Monitored `messages_ready`, `messages_unacknowledged`, publish/consume throughput, publisher nacks, DLQs, and drop/reject rates.
+- [ ] Tested slow consumers, stopped consumers, publisher bursts, network failures, and broker restarts.
+- [ ] Established operational responses as backlog nears limits: scaling consumers, throttling producers, alerting, and retaining critical payloads.
 
-**Ghi nhớ:** `drop-head` giải phóng chỗ bằng cách loại message đang chờ ở đầu queue; `reject-publish` ưu tiên giữ backlog hiện có và từ chối publish mới khi quá giới hạn. Đó là **hai lựa chọn đánh đổi nghiệp vụ khác nhau**. Hiểu queue limits, publisher confirms, chính sách dead-letter và các ràng buộc queue type/phiên bản giúp ứng dụng Spring AMQP xử lý backlog có chủ đích, tránh mất message âm thầm và xây nền tảng bất đồng bộ có thể quan sát, kiểm chứng.
+**Key takeaway:** `drop-head` frees space by evicting waiting messages at the head of the queue; `reject-publish` prioritizes retaining the existing backlog and rejects new publishes past the limit. They represent **two distinct business trade-offs**. Understanding queue limits, publisher confirms, dead-letter policies, and queue-type/version constraints helps Spring AMQP applications handle backlogs intentionally, prevent silent message loss, and build observable, verifiable asynchronous pipelines.

@@ -1,12 +1,12 @@
-# Đọc thuộc tính một giá trị hoặc nhiều giá trị
+# Reading Single-Valued or Multi-Valued Attributes
 
-Trong **Spring Data LDAP**, kết quả tìm kiếm là những **entry** của LDAP directory, được ánh xạ thành đối tượng Java bằng **repository** và cơ chế Object-Directory Mapping (ODM) của Spring LDAP. Không phải mọi thuộc tính LDAP đều tương ứng với một chuỗi đơn: cùng một entry có thể có một giá trị **uid**, nhiều giá trị **mail**, nhiều **objectClass** hoặc một tập **member** chứa DN của các thành viên nhóm. Nếu chỉ đọc giá trị đầu tiên, ứng dụng có thể làm mất dữ liệu hoặc hiểu sai kết quả truy vấn.
+In **Spring Data LDAP**, search results are LDAP directory **entries**, mapped to Java objects using **repositories** and Spring LDAP's Object-Directory Mapping (ODM) mechanism. Not every LDAP attribute corresponds to a single string: the same entry may have one **uid** value, multiple **mail** values, multiple **objectClass** values, or a **member** set containing the DNs of group members. If an application reads only the first value, it can drop data or misinterpret query results.
 
-Bài học thuộc chương **Ánh xạ kết quả**, tập trung vào cách phân biệt thuộc tính một giá trị và đa trị; cách đọc an toàn bằng JNDI **Attributes/Attribute**, Spring LDAP **AttributesMapper/DirContextOperations**; và cách ánh xạ sang **String**, **List**, **Set** hoặc **Set<Name>** trong Spring Data LDAP. Các ví dụ dùng cây LDAP minh họa, giải thích trường hợp thuộc tính thiếu, giới hạn ACL, kiểu nhị phân, thứ tự giá trị và kiểm thử với directory thật.
+This lesson belongs to the **Result Mapping** chapter and focuses on distinguishing single-valued and multi-valued attributes; safely reading them using JNDI **Attributes/Attribute**, Spring LDAP **AttributesMapper/DirContextOperations**; and mapping them to **String**, **List**, **Set**, or **Set<Name>** in Spring Data LDAP. The examples use an illustrative LDAP tree and explain missing attributes, ACL restrictions, binary types, value ordering, and testing against a real directory.
 
-## 1. Thuộc tính LDAP là gì?
+## 1. What is an LDAP attribute?
 
-LDAP tổ chức dữ liệu thành một cây entry gọi là **Directory Information Tree (DIT)**. Mỗi entry được nhận diện bằng **Distinguished Name (DN)** và chứa các cặp tên thuộc tính/giá trị. Thuộc tính thuộc schema LDAP, không phải cột SQL.
+LDAP organizes data into a tree of entries called the **Directory Information Tree (DIT)**. Each entry is identified by a **Distinguished Name (DN)** and contains attribute name/value pairs. Attributes belong to the LDAP schema, not SQL columns.
 
 ~~~text
 dc=example,dc=org
@@ -17,7 +17,7 @@ dc=example,dc=org
     └── cn=developers
 ~~~
 
-Ví dụ entry nhân viên ở dạng **LDIF**:
+An example employee entry in **LDIF** format:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -32,7 +32,7 @@ mail: linh@example.org
 mail: linh.work@example.org
 ~~~
 
-Và entry nhóm:
+And a group entry:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -43,23 +43,23 @@ member: uid=linh,ou=people,dc=example,dc=org
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Ở dữ liệu trên, entry người dùng có **một giá trị uid** và **hai giá trị mail**; entry nhóm có **hai giá trị member**. **objectClass** cũng là thuộc tính có nhiều giá trị. Thuộc tính **member** của **groupOfNames** chứa các **DN đầy đủ**, khác với một mã uid đơn giản.
+In the data above, the user entry has **one uid value** and **two mail values**; the group entry has **two member values**. **objectClass** is also a multi-valued attribute. The **member** attribute of **groupOfNames** holds **full DNs**, unlike a simple uid identifier.
 
-### 1.1. Phân biệt “đang có một giá trị” với “SINGLE-VALUE”
+### 1.1. Distinguishing "currently has one value" from "SINGLE-VALUE"
 
-Một thuộc tính chỉ có một giá trị trong entry hiện tại **không chứng minh schema bắt buộc nó là thuộc tính đơn trị**. Schema có thể cho phép thêm giá trị khác. Ngược lại, thuộc tính được khai báo **SINGLE-VALUE** trong schema chỉ được lưu tối đa một giá trị hợp lệ trên entry.
+The fact that an attribute currently has only one value in an entry **does not prove that the schema enforces it as single-valued**. The schema may allow adding more values. Conversely, an attribute declared **SINGLE-VALUE** in the schema can store at most one valid value per entry.
 
-| Trường hợp | Diễn giải | Biểu diễn trong Java |
+| Case | Interpretation | Java Representation |
 | --- | --- | --- |
-| Một giá trị đang hiện diện | Ví dụ **uid: linh**; cần xem schema trước khi kết luận có được thêm giá trị hay không | **String**, nếu nghiệp vụ chỉ cần một |
-| Nhiều giá trị đang hiện diện | Ví dụ hai dòng **mail** của một người | **List<String>**, **Set<String>** hoặc mảng |
-| Nhiều DN | Hai dòng **member** của nhóm | **Set<Name>**, **Set<String>** hoặc danh sách DN đã parse |
-| Thuộc tính không trả về | Không thấy **mail** trong kết quả search | Có thể là thiếu dữ liệu, không yêu cầu, bị ACL chặn hoặc là lỗi mapping |
-| Giá trị nhị phân | Ví dụ **jpegPhoto** | **byte[]**, không ép về **String** |
+| One value currently present | For example **uid: linh**; check the schema before concluding whether more values can be added | **String**, if business logic only needs one |
+| Multiple values currently present | For example two **mail** lines for one person | **List<String>**, **Set<String>**, or array |
+| Multiple DNs | Two **member** lines of a group | **Set<Name>**, **Set<String>**, or list of parsed DNs |
+| Attribute not returned | **mail** missing from search results | Could be missing data, not requested, blocked by ACL, or a mapping bug |
+| Binary value | For example **jpegPhoto** | **byte[]**, do not cast to **String** |
 
-**Schema** quy định cú pháp, matching rule, objectClass nào được phép dùng thuộc tính, các thuộc tính **MUST/MAY** và tính đơn trị/đa trị. **ACL** quyết định danh tính bind được phép search/read thuộc tính nào. Vì thế việc đọc ra một danh sách không chỉ phụ thuộc Java class mà còn phụ thuộc cấu hình LDAP server.
+**The schema** defines syntax, matching rules, which objectClasses may use an attribute, **MUST/MAY** attributes, and single-value vs. multi-value constraints. **ACLs** determine which attributes a bind identity is allowed to search or read. Thus, what gets read into a list depends not only on the Java class, but also on LDAP server configuration.
 
-## 2. Ba tầng ánh xạ kết quả trong ứng dụng Spring
+## 2. Three layers of result mapping in a Spring application
 
 ~~~mermaid
 flowchart TD
@@ -67,41 +67,41 @@ flowchart TD
     B --> C["Spring LDAP: AttributesMapper, ContextMapper, DirContextOperations"]
     C --> D["Spring Data LDAP: @Entry, @Attribute, @Id"]
     D --> E["Java domain object: String, Set<String>, Set<Name>"]
-    F["Schema + ACL + requested attributes"] -. "Quyết định giá trị trả về" .-> A
+    F["Schema + ACL + requested attributes"] -. "Determines returned values" .-> A
 ~~~
 
-| Tầng | API thường gặp | Mục đích |
+| Layer | Common APIs | Purpose |
 | --- | --- | --- |
-| **JNDI** | **javax.naming.directory.Attributes**, **Attribute**, **NamingEnumeration** | Đọc tên thuộc tính, giá trị đơn hoặc liệt kê tất cả giá trị |
-| **Spring LDAP** | **LdapTemplate.search(...)** với **AttributesMapper** | Tự kiểm soát cách chuyển **Attributes** thành DTO |
-| **Spring LDAP** | **ContextMapper**, **DirContextOperations** | Đọc thuộc tính bằng helper và đồng thời lấy DN |
-| **Spring Data LDAP / ODM** | **@Entry**, **@Attribute**, **@Id**, **LdapRepository** | Ánh xạ nhiều entry thành các entity Java qua repository |
+| **JNDI** | **javax.naming.directory.Attributes**, **Attribute**, **NamingEnumeration** | Reading attribute names, single values, or enumerating all values |
+| **Spring LDAP** | **LdapTemplate.search(...)** with **AttributesMapper** | Explicitly controlling how **Attributes** are converted into DTOs |
+| **Spring LDAP** | **ContextMapper**, **DirContextOperations** | Reading attributes via helpers while also retrieving the DN |
+| **Spring Data LDAP / ODM** | **@Entry**, **@Attribute**, **@Id**, **LdapRepository** | Mapping multiple entries into Java entities through a repository |
 
-**JNDI** nằm trong JDK (module **java.naming**). Kể cả với Spring Framework 6+ và Spring Boot mới, package của nó vẫn là **javax.naming**, không phải **jakarta.naming**. Các annotation ODM đúng thuộc **org.springframework.ldap.odm.annotations**, dù dự án cũng có thể dùng những module Spring Data khác.
+**JNDI** is part of the JDK (**java.naming** module). Even in Spring Framework 6+ and modern Spring Boot, its package remains **javax.naming**, not **jakarta.naming**. The proper ODM annotations belong to **org.springframework.ldap.odm.annotations**, even if a project also uses other Spring Data modules.
 
-## 3. Đọc thuộc tính bằng JNDI: Attributes và Attribute
+## 3. Reading attributes with JNDI: Attributes and Attribute
 
-Với một entry đã được tìm thấy bằng **DirContext.search(...)**, **SearchResult.getAttributes()** cung cấp một đối tượng **Attributes**. Mỗi thuộc tính bên trong là **Attribute**:
+For an entry found via **DirContext.search(...)**, **SearchResult.getAttributes()** provides an **Attributes** object. Each attribute inside is an **Attribute**:
 
 ~~~java
 import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
 
-// 'result' là SearchResult lấy được từ một truy vấn JNDI.
+// 'result' is a SearchResult obtained from a JNDI query.
 Attributes attributes = result.getAttributes();
 Attribute uid = attributes.get("uid");
 Attribute mails = attributes.get("mail");
 ~~~
 
-Phân biệt:
+Distinctions:
 
-- **Attributes.get("uid")** trả một **Attribute** hoặc **null** nếu không có tên đó trong tập thuộc tính được trả về.
-- **Attribute.get()** trả một trong các giá trị của thuộc tính; với attribute đa trị không có thứ tự, đây **không phải “giá trị chính”**.
-- **Attribute.size()** đếm số giá trị của một attribute; **Attributes.size()** đếm số **thuộc tính** có trong tập.
-- **Attribute.getAll()** trả **NamingEnumeration<?>** chứa các giá trị; **Attributes.getAll()** lại là enumeration của các **Attribute**.
-- **Attribute.isOrdered()** mô tả tính thứ tự theo representation của attribute. Nhiều thuộc tính LDAP phổ biến không có thứ tự có ý nghĩa.
+- **Attributes.get("uid")** returns an **Attribute**, or **null** if that name is not present in the returned attribute set.
+- **Attribute.get()** returns one of the attribute's values; for an unordered multi-valued attribute, this is **not "the primary value"**.
+- **Attribute.size()** counts the number of values in one attribute; **Attributes.size()** counts the number of **attributes** in the set.
+- **Attribute.getAll()** returns a **NamingEnumeration<?>** containing the values; **Attributes.getAll()** is an enumeration of **Attribute** objects.
+- **Attribute.isOrdered()** describes ordering according to the attribute's representation. Many common LDAP attributes have no meaningful order.
 
-### 3.1. Hàm đọc một giá trị String
+### 3.1. Helper to read a single String value
 
 ~~~java
 import javax.naming.NamingException;
@@ -128,18 +128,18 @@ public final class LdapValues {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 String uid = LdapValues.firstString(attributes, "uid");
 String oneMail = LdapValues.firstString(attributes, "mail");
 ~~~
 
-Lấy **uid** theo cách này hợp lý nếu nghiệp vụ mong muốn đúng một giá trị. Với **mail** có hai giá trị, **oneMail** chỉ nhận một giá trị và làm mất giá trị còn lại ở phía Java. Nếu thật sự cần một “email chính”, ứng dụng phải có quy tắc nghiệp vụ riêng hoặc thuộc tính chuyên dụng; không được mặc nhiên coi giá trị đầu tiên của **mail** là địa chỉ chính.
+Reading **uid** this way makes sense if business logic expects exactly one value. For **mail** with two values, **oneMail** captures only one value and drops the other on the Java side. If a "primary email" is genuinely required, the application must have its own business rule or a dedicated attribute; do not implicitly treat the first value of **mail** as the primary address.
 
-Hàm trên chủ động kiểm tra kiểu trước khi cast. Với thuộc tính nhị phân, JNDI có thể trả **byte[]**; ép thẳng thành **String** gây lỗi kiểu dữ liệu hoặc làm hỏng nội dung.
+The helper above proactively checks the type before casting. For binary attributes, JNDI may return **byte[]**; casting directly to **String** causes a type error or corrupts the content.
 
-### 3.2. Hàm đọc **tất cả** giá trị String
+### 3.2. Helper to read **all** String values
 
 ~~~java
 import java.util.ArrayList;
@@ -178,21 +178,21 @@ public final class MultiValueReader {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> emails = MultiValueReader.allStrings(attributes, "mail");
-// Có thể chứa: ["linh@example.org", "linh.work@example.org"].
-// Không dựa vào thứ tự của hai phần tử.
+// May contain: ["linh@example.org", "linh.work@example.org"].
+// Do not rely on the order of the two elements.
 ~~~
 
-**NamingEnumeration** có thể giữ tài nguyên và nên được đóng trong **finally**. **List.copyOf(...)** trả bản sao không thay đổi được từ các giá trị đọc, tránh vô tình chỉnh sửa một danh sách trong DTO. Mã dùng **Java 17+** cho pattern matching của **instanceof**; với Java cũ có thể dùng cast sau khi kiểm tra kiểu.
+**NamingEnumeration** may hold resources and should be closed in a **finally** block. **List.copyOf(...)** returns an unmodifiable copy of the read values, preventing accidental mutation of a DTO list. The code uses **Java 17+** for **instanceof** pattern matching; on older Java versions, cast after checking the type.
 
-Hàm trả danh sách rỗng nếu attribute vắng trong **Attributes**. Điều đó chỉ có nghĩa **không quan sát được giá trị trong kết quả đã nhận**, không chứng minh entry ở directory tuyệt đối không có attribute này: search có thể không yêu cầu nó hoặc ACL có thể ẩn nó.
+The helper returns an empty list if the attribute is absent from **Attributes**. That only means **no values were observed in the received result**, not that the entry in the directory definitely lacks this attribute: the search may not have requested it, or an ACL may hide it.
 
-### 3.3. Đọc số lượng và phát hiện trường hợp bất thường
+### 3.3. Checking value count and detecting anomalies
 
-Một trường nghiệp vụ yêu cầu đúng một giá trị có thể được kiểm tra:
+A business field that requires exactly one value can be validated:
 
 ~~~java
 Attribute attr = attributes.get("uid");
@@ -203,11 +203,11 @@ if (attr == null || attr.size() != 1) {
 String uid = (String) attr.get();
 ~~~
 
-Đây là **kiểm tra dữ liệu quan sát được** trong ứng dụng. Kiểu thuộc tính một giá trị hay nhiều giá trị ở cấp LDAP vẫn do **schema của server** quyết định. Nếu thuộc tính cần thiết bị ACL ẩn, ứng dụng nên báo lỗi dữ liệu/quyền có ngữ cảnh rõ ràng thay vì tự điền một giá trị giả.
+This is an **application-level check on observed data**. Whether an attribute is single-valued or multi-valued at the LDAP level is still governed by **the server's schema**. If a required attribute is hidden by ACLs, the application should raise a clear data/permission error rather than filling in a fake value.
 
-## 4. LdapTemplate với AttributesMapper: biến Attributes thành DTO
+## 4. LdapTemplate with AttributesMapper: turning Attributes into DTOs
 
-**AttributesMapper<T>** phù hợp khi ứng dụng chỉ cần một vài thuộc tính và muốn kiểm soát chính xác cách tạo DTO. Dưới đây là ví dụ tìm người dùng theo uid và thu thập **tất cả** địa chỉ email.
+**AttributesMapper<T>** fits well when the application only needs a few attributes and wants exact control over DTO creation. Below is an example looking up a user by uid and collecting **all** email addresses.
 
 ~~~java
 import java.util.List;
@@ -243,36 +243,36 @@ public class PersonLookupService {
 }
 ~~~
 
-Giả định **ContextSource** đã đặt base **dc=example,dc=org**, nên **query().base("ou=people")** là DN tương đối. **query().where("uid").is(uid)** xây dựng filter với giá trị được escape đúng cách; không nối trực tiếp input người dùng vào chuỗi LDAP filter.
+Assuming **ContextSource** has its base set to **dc=example,dc=org**, **query().base("ou=people")** is a relative DN. **query().where("uid").is(uid)** builds a filter with properly escaped values; do not concatenate user input directly into an LDAP filter string.
 
-Trong ví dụ này, **LdapTemplate.search(...)** trả về danh sách DTO, kể cả khi chỉ kỳ vọng một entry. Đừng mặc định uid là duy nhất trong toàn bộ directory: tính duy nhất của DN, phạm vi tìm kiếm và chính sách uid là những vấn đề khác nhau. Nếu nghiệp vụ yêu cầu đúng một kết quả, cần xử lý rõ **0**, **1** hoặc **nhiều hơn 1** entry.
+In this example, **LdapTemplate.search(...)** returns a list of DTOs, even when only one entry is expected. Never assume uid is unique across the entire directory: DN uniqueness, search scope, and uid uniqueness policies are separate concerns. If business logic requires exactly one result, explicitly handle **0**, **1**, or **more than 1** entry.
 
-**Lưu ý:** Các khối **LdapValues**, **MultiValueReader**, **PersonContact**, **PersonLookupService** minh họa các type trong cùng package Java; khi đưa vào project, nên tách những top-level type đó vào file phù hợp hoặc tổ chức thành nested class theo quy ước dự án.
+**Note:** The **LdapValues**, **MultiValueReader**, **PersonContact**, and **PersonLookupService** blocks illustrate types in the same Java package; in an actual project, separate those top-level types into their own files or organize them as nested classes per project conventions.
 
-### 4.1. Khi nào dùng AttributesMapper?
+### 4.1. When to use AttributesMapper?
 
-| Tình huống | AttributesMapper có phù hợp? |
+| Scenario | Is AttributesMapper suitable? |
 | --- | --- |
-| API chỉ cần uid, cn và tất cả mail | Rất phù hợp: ánh xạ DTO gọn, dễ kiểm soát |
-| Muốn xử lý thiếu thuộc tính theo quy tắc nghiệp vụ | Phù hợp: tự quyết định giá trị thay thế hay lỗi |
-| Cần thao tác với DN của kết quả | Dùng **ContextMapper** để có thêm thông tin context |
-| Muốn thao tác CRUD trên domain entity với repository | Cân nhắc ODM và Spring Data LDAP |
-| Thuộc tính nhị phân hoặc cần chuyển đổi chuyên biệt | Có thể dùng mapper tùy chỉnh kiểm tra kiểu rõ ràng |
+| API only needs uid, cn, and all mail values | Very suitable: concise DTO mapping, easy to control |
+| Want to handle missing attributes per business rules | Suitable: decide fallback values or errors yourself |
+| Need to work with the result's DN | Use **ContextMapper** to access context details |
+| Want CRUD operations on domain entities with repositories | Consider ODM and Spring Data LDAP |
+| Binary attributes or specialized conversion needed | Can use a custom mapper with explicit type checking |
 
-## 5. ContextMapper và DirContextOperations: đọc một hoặc nhiều chuỗi
+## 5. ContextMapper and DirContextOperations: reading one or many strings
 
-**ContextMapper<T>** nhận context của entry, thường được biểu diễn dưới dạng **DirContextOperations**. API này bổ sung các helper thuận tiện:
+**ContextMapper<T>** receives the entry's context, typically represented as **DirContextOperations**. This API provides convenient helpers:
 
-| API | Kết quả và giới hạn |
+| API | Result and limitations |
 | --- | --- |
-| **getStringAttribute("cn")** | Một **String**; nếu có nhiều giá trị chỉ trả giá trị đầu tiên, không bảo đảm đó là giá trị chính |
-| **getStringAttributes("mail")** | Mảng **String[]** chứa toàn bộ giá trị; trả **null** nếu attribute không hiện diện |
-| **getObjectAttribute("jpegPhoto")** | Một giá trị kiểu **Object**, cần xử lý đúng kiểu |
-| **getObjectAttributes("jpegPhoto")** | Mảng các giá trị Object, hoặc **null** nếu attribute không tồn tại |
-| **getAttributeSortedStringSet("mail")** | Tập String đã sắp xếp cho mục đích trình bày/so sánh; **null** nếu attribute thiếu |
-| **getDn()** | DN của entry **tương đối với base path** do ContextSource quản lý |
+| **getStringAttribute("cn")** | A single **String**; if multiple values exist, returns only the first, with no guarantee it is primary |
+| **getStringAttributes("mail")** | A **String[]** array containing all values; returns **null** if the attribute is absent |
+| **getObjectAttribute("jpegPhoto")** | A single **Object** value; must be handled with the right type |
+| **getObjectAttributes("jpegPhoto")** | An array of Object values, or **null** if the attribute does not exist |
+| **getAttributeSortedStringSet("mail")** | A sorted Set of Strings for presentation/comparison; **null** if the attribute is missing |
+| **getDn()** | The entry's DN **relative to the base path** managed by ContextSource |
 
-Ví dụ dùng ContextMapper để nhận tên nhóm và toàn bộ DN thành viên:
+Example using ContextMapper to retrieve a group's name and all member DNs:
 
 ~~~java
 import java.util.Arrays;
@@ -318,13 +318,13 @@ public class GroupLookupService {
 }
 ~~~
 
-**GroupView.memberDns** giữ toàn bộ giá trị **member**, còn **getStringAttribute("cn")** phù hợp khi một entry nhóm được thiết kế có một tên cn cần hiển thị. Vì LDAP group membership về bản chất là tập DN, không nên dùng vị trí trong mảng để suy ra mức ưu tiên thành viên. **getDn()** thường là DN tương đối theo ContextSource, trong khi giá trị **member** chứa DN đầy đủ của các entry người dùng.
+**GroupView.memberDns** keeps all **member** values, while **getStringAttribute("cn")** fits when a group entry is designed to have one display cn. Because LDAP group membership is inherently a set of DNs, do not use array position to infer member priority. **getDn()** is typically a DN relative to ContextSource, whereas **member** values contain full DNs of user entries.
 
-**Cảnh báo về null:** Theo API Spring LDAP, **getStringAttributes(...)** có thể trả **null** khi attribute vắng mặt; kiểm tra null trước khi tạo List/Set. Nếu bạn muốn phân biệt “attribute vắng” và “attribute có mặt nhưng không có giá trị trong biểu diễn Java”, hãy kiểm tra thêm **entry.attributeExists("mail")**. Tuy nhiên, LDAP server thường không trả một thuộc tính trống trong kết quả search.
+**Null warning:** Per the Spring LDAP API, **getStringAttributes(...)** may return **null** when the attribute is absent; check for null before creating a List/Set. If you want to distinguish between "attribute absent" and "attribute present with no value in the Java representation", also check **entry.attributeExists("mail")**. However, LDAP servers typically do not return empty attributes in search results.
 
-## 6. Ánh xạ repository: String và Set<String>
+## 6. Repository mapping: String and Set<String>
 
-Đối với ứng dụng sử dụng **Spring Data LDAP Repository**, Spring LDAP ODM cho phép khai báo mapping ngay trên entity:
+For applications using **Spring Data LDAP Repository**, Spring LDAP ODM lets you declare mappings directly on the entity:
 
 ~~~java
 import java.util.Set;
@@ -355,7 +355,7 @@ public class DirectoryPerson {
     @Attribute(name = "mail")
     private Set<String> emails;
 
-    // Constructor không tham số, getters và setters được lược bỏ.
+    // No-arg constructor, getters and setters omitted.
 }
 ~~~
 
@@ -369,31 +369,31 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Trong entity này:
+In this entity:
 
-- **@Id** đánh dấu **DN** của entry; dùng **javax.naming.Name**, không phải số ID tự tăng. Đây là annotation **org.springframework.ldap.odm.annotations.Id**.
-- **@Attribute(name = "uid")** đưa giá trị LDAP **uid** vào Java **String**.
-- **@Attribute(name = "mail")** đưa nhiều giá trị LDAP **mail** vào **Set<String>**, biểu diễn một tập email và tránh suy diễn thứ tự.
-- **@Entry** khai báo nhánh **ou=people** tương đối với base của **ContextSource** và các objectClass phù hợp với entry nhân sự.
+- **@Id** marks the entry's **DN**; use **javax.naming.Name**, not an auto-increment numeric ID. This is the **org.springframework.ldap.odm.annotations.Id** annotation.
+- **@Attribute(name = "uid")** maps the LDAP **uid** value into a Java **String**.
+- **@Attribute(name = "mail")** maps multiple LDAP **mail** values into a **Set<String>**, representing a set of emails and avoiding ordering assumptions.
+- **@Entry** declares the **ou=people** branch relative to the **ContextSource** base and the objectClasses matching person entries.
 
-Khi một entry chỉ có một mail, **emails** có thể có một phần tử; khi có nhiều mail, **emails** có thể chứa nhiều phần tử. **Set** hữu ích khi nghiệp vụ coi giá trị như tập không thứ tự. Nếu API trả JSON và cần thứ tự ổn định để hiển thị hoặc kiểm thử, hãy sắp xếp **ở tầng trình bày** theo quy tắc rõ ràng, thay vì giả định server bảo đảm thứ tự.
+When an entry has only one mail, **emails** will contain one element; when it has multiple mails, **emails** will contain multiple elements. **Set** is useful when business logic treats values as an unordered set. If an API returns JSON and needs deterministic ordering for display or testing, sort **at the presentation layer** by an explicit rule instead of assuming the server guarantees order.
 
-**Không lấy giá trị đầu tiên từ Set** để xem đó là email chính. Tập hợp không có khái niệm “phần tử chính”. Nếu yêu cầu chỉ lưu một email chính, hãy thiết kế thuộc tính/logic riêng dựa trên schema và quy tắc nghiệp vụ.
+**Do not take the first element from a Set** and treat it as the primary email. A set has no concept of a "primary element". If storing a single primary email is required, design a dedicated attribute or logic based on the schema and business rules.
 
-### 6.1. Thiếu dữ liệu và ràng buộc domain
+### 6.1. Missing data and domain constraints
 
-Một số thuộc tính có thể thiếu hoặc bị ACL chặn. Tùy mapper và trạng thái entity, trường Java tương ứng có thể là **null** hoặc tập rỗng. Phần mềm cần quy định rõ:
+Some attributes may be missing or blocked by ACLs. Depending on the mapper and entity state, the corresponding Java field may be **null** or an empty collection. The software must clearly specify:
 
-1. Thuộc tính nào **bắt buộc theo nghiệp vụ** dù schema LDAP chỉ đánh dấu MAY.
-2. Trường nào được phép thiếu và API trả về **null**, danh sách rỗng hoặc không xuất hiện.
-3. Khi nào phải báo lỗi **quyền đọc** hoặc lỗi **dữ liệu không hợp lệ**.
-4. Có cần giữ bản sao bất biến ở DTO để không vô tình thay đổi entity quản lý hay không.
+1. Which attributes are **business-required** even if the LDAP schema only marks them as MAY.
+2. Which fields are optional and whether the API returns **null**, an empty list, or omits them.
+3. When to raise a **read permission** error or an **invalid data** error.
+4. Whether to keep immutable copies in DTOs so managed entities are not accidentally mutated.
 
-**Đừng đồng nhất “không đọc thấy attribute” với “attribute không tồn tại trên server”.** Nếu thao tác cập nhật lại entity khi chưa đọc đủ thông tin, có nguy cơ ghi đè hoặc xóa các giá trị bị ẩn, tùy cơ chế mapping/cập nhật. Đối với update nhạy cảm, nên xác định cụ thể phần dữ liệu được phép sửa và kiểm soát đồng thời.
+**Do not equate "attribute not visible" with "attribute does not exist on the server".** Updating an entity without reading all its information risks overwriting or deleting hidden values, depending on the mapping/update mechanism. For sensitive updates, explicitly scope the modifiable fields and enforce concurrency control.
 
-## 7. Thuộc tính đa trị chứa DN: dùng Set<Name>
+## 7. Multi-valued attributes holding DNs: using Set<Name>
 
-Thuộc tính **member** của **groupOfNames** chứa **DN** của các thành viên. Dùng **Set<Name>** giúp đối tượng Java biểu diễn giá trị như tên LDAP có cấu trúc, đồng thời thuận tiện hơn khi so sánh DN so với chuỗi ghép thủ công.
+The **member** attribute of **groupOfNames** holds member **DNs**. Using **Set<Name>** lets the Java object represent values as structured LDAP names, making DN comparisons more reliable than manual string concatenation.
 
 ~~~java
 import java.util.Set;
@@ -416,11 +416,11 @@ public class DirectoryGroup {
     @Attribute(name = "member")
     private Set<Name> members;
 
-    // Constructor, getters/setters được lược bỏ.
+    // Constructor, getters/setters omitted.
 }
 ~~~
 
-Khi cần tạo một giá trị member an toàn từ input, hãy dùng API DN:
+When you need to safely build a member value from input, use the DN API:
 
 ~~~java
 import javax.naming.Name;
@@ -432,36 +432,36 @@ LdapName userDn =
 userDn.add(new Rdn("uid", userInput));
 
 Name memberDn = userDn;
-// Giá trị minh họa: uid=linh,ou=people,dc=example,dc=org
+// Example value: uid=linh,ou=people,dc=example,dc=org
 ~~~
 
-Đây là phần mã đặt trong method có biến **userInput**. **Rdn** escape giá trị tên theo cú pháp DN, tránh ghép trực tiếp dữ liệu người dùng vào DN. Đừng dùng cách escape LDAP **filter** để xử lý DN vì hai ngữ cảnh có quy tắc khác nhau.
+This snippet sits inside a method that has a **userInput** variable. **Rdn** escapes the name value according to DN syntax, avoiding direct concatenation of user data into a DN. Do not use LDAP **filter** escaping for DNs because the two contexts have different escaping rules.
 
-Spring LDAP ODM hỗ trợ thuộc tính **Set<Name>** cho các giá trị DN. Khi Spring LDAP tính thay đổi cho những giá trị **Name**, nó có thể sử dụng cách so sánh DN thay vì chỉ so sánh định dạng văn bản. Tuy nhiên, việc dùng Set<Name> **không tự bảo đảm** quyền thành viên, tồn tại entry được tham chiếu, hay an toàn trước hai writer thay nhóm đồng thời.
+Spring LDAP ODM supports **Set<Name>** properties for DN values. When Spring LDAP computes diffs for **Name** values, it can use DN equality rather than purely textual formatting comparisons. However, using Set<Name> **does not automatically guarantee** membership authorization, existence of the referenced entry, or safety against two concurrent writers modifying the group.
 
-Đối với **groupOfNames**, schema thông thường đòi ít nhất **một** giá trị member. Muốn xóa thành viên cuối cùng, ứng dụng phải xử lý chính sách nhóm rõ ràng; máy chủ có thể từ chối nếu kết quả vi phạm schema. Việc có **member** trong nhóm cũng không tự bảo đảm entry thành viên sẽ có thuộc tính **memberOf**: thuộc tính ngược đó tùy cấu hình server hoặc overlay.
+For **groupOfNames**, standard schemas require at least **one** member value. To remove the last member, the application must implement a clear group policy; the server may reject updates that violate the schema. Having a **member** entry in a group also does not guarantee the member entry will have a **memberOf** attribute: that reverse attribute depends on server configuration or overlays.
 
-## 8. Đọc thuộc tính đa trị không có nghĩa phải ghi đè cả tập
+## 8. Reading a multi-valued attribute does not mean overwriting the whole set
 
-Nội dung bài này tập trung vào **đọc và ánh xạ**, nhưng lựa chọn kiểu dữ liệu liên quan trực tiếp tới cách cập nhật.
+This lesson focuses on **reading and mapping**, but data type choices directly impact update strategies.
 
-Giả sử hai request cùng đọc nhóm với:
+Suppose two requests concurrently read a group with:
 
 ~~~text
 member = {Linh}
 
-A đọc {Linh} và muốn thêm An
-B đọc {Linh} và muốn thêm Bình
+A reads {Linh} and wants to add An
+B reads {Linh} and wants to add Binh
 
-A ghi REPLACE member = {Linh, An}
-B ghi REPLACE member = {Linh, Bình}
+A writes REPLACE member = {Linh, An}
+B writes REPLACE member = {Linh, Binh}
 
-Cuối cùng: {Linh, Bình}; mất An.
+Final state: {Linh, Binh}; An is lost.
 ~~~
 
-Đây là **lost update**: hai request dùng dữ liệu cũ để thay toàn bộ thuộc tính đa trị. Việc Java sử dụng **Set<String>** hay **Set<Name>** không ngăn được vấn đề.
+This is a **lost update**: two requests use stale snapshots to replace the entire multi-valued attribute. Using **Set<String>** or **Set<Name>** in Java does not prevent this issue.
 
-Nếu nghiệp vụ chỉ muốn **thêm một thành viên**, ưu tiên thao tác LDAP Modify có chủ đích:
+If the operation only intends to **add a single member**, prefer a targeted LDAP Modify operation:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -482,44 +482,44 @@ ldapTemplate.modifyAttributes(
 );
 ~~~
 
-Đoạn mã minh họa nằm trong method có **ldapTemplate** và **ContextSource base=dc=example,dc=org**. **ADD_ATTRIBUTE** gửi yêu cầu thêm đúng một giá trị; nó không yêu cầu client REPLACE toàn bộ member từ snapshot cũ. Xóa đúng một giá trị có thể dùng **REMOVE_ATTRIBUTE** với giá trị cụ thể. **REPLACE_ATTRIBUTE** phù hợp khi muốn chủ đích thay cả tập và có cơ chế kiểm soát xung đột.
+This snippet assumes it is inside a method with **ldapTemplate** and **ContextSource base=dc=example,dc=org**. **ADD_ATTRIBUTE** sends a request to add a single value; it does not force the client to REPLACE all members from an old snapshot. Removing a single value can use **REMOVE_ATTRIBUTE** with the specific value. **REPLACE_ATTRIBUTE** fits when you intentionally want to replace the whole set and have conflict control in place.
 
-**Nhắc lại:** Một LDAP Modify có thể nguyên tử trên một entry, nhưng chuỗi **đọc → sửa bản sao → ghi** gồm nhiều thao tác vẫn có thể gặp cạnh tranh. Nếu cần ghi toàn bộ tập theo snapshot, cân nhắc optimistic concurrency với cơ chế hỗ trợ từ server, chẳng hạn Assertion Control nếu LDAP server triển khai.
+**Reminder:** A single LDAP Modify is atomic on a single entry, yet a **read -> modify copy -> write** sequence spanning multiple operations can still race. If you must write an entire set from a snapshot, consider optimistic concurrency with server-supported mechanisms such as the Assertion Control if implemented by the LDAP server.
 
-## 9. Những khác biệt giữa chuỗi, DN và dữ liệu nhị phân
+## 9. Differences between strings, DNs, and binary data
 
-Không phải giá trị LDAP nào cũng nên ép thành **String**. Bảng sau giúp chọn kiểu:
+Not every LDAP value should be coerced into a **String**. The following table helps choose the right type:
 
-| Thuộc tính minh họa | Cách biểu diễn hợp lý | Điều cần kiểm tra |
+| Illustrative attribute | Appropriate representation | Things to verify |
 | --- | --- | --- |
-| **uid**, **cn**, **sn** | **String** khi kỳ vọng một giá trị cụ thể | Schema và nghiệp vụ có thể cho phép nhiều giá trị |
-| **mail** | **Set<String>** hoặc **List<String>** | Không có thứ tự email chính mặc định |
-| **objectClass** | **Set<String>** khi cần kiểm tra lớp của entry | So sánh theo schema; thường không cần expose ra API công khai |
-| **member**, **uniqueMember** | **Set<Name>** hoặc tập DN đã parse | Giá trị là DN; cần xử lý đúng cú pháp DN |
-| **jpegPhoto**, **userCertificate;binary** | **byte[]** hoặc cấu trúc lưu bytes thích hợp | Không chuyển byte ngẫu nhiên thành UTF-8 String |
-| **userPassword** | Thường **không đọc** trong ứng dụng nghiệp vụ | ACL phải bảo vệ; không log hay trả qua API |
+| **uid**, **cn**, **sn** | **String** when one specific value is expected | Schema and business logic may permit multiple values |
+| **mail** | **Set<String>** or **List<String>** | No default primary email ordering |
+| **objectClass** | **Set<String>** when checking entry classes | Compare per schema; usually no need to expose in public APIs |
+| **member**, **uniqueMember** | **Set<Name>** or parsed DN set | Values are DNs; handle DN syntax properly |
+| **jpegPhoto**, **userCertificate;binary** | **byte[]** or an appropriate byte container | Never decode arbitrary bytes as a UTF-8 String |
+| **userPassword** | Typically **not read** in business applications | ACLs must protect it; never log or return via API |
 
-Với nhị phân, hành vi provider phụ thuộc schema, cú pháp attribute và cấu hình JNDI/Spring LDAP. Có trường hợp cần thông báo cho provider rằng tên thuộc tính cụ thể phải được xử lý dạng binary. Nếu tự ánh xạ bytes, hãy kiểm tra **instanceof byte[]**, giới hạn kích thước payload và trả dữ liệu qua API phù hợp, không dùng **Object.toString()** hoặc ép charset tùy tiện.
+For binary data, provider behavior depends on the schema, attribute syntax, and JNDI/Spring LDAP configuration. In some cases you must inform the provider that a specific attribute name should be treated as binary. If mapping bytes manually, check **instanceof byte[]**, cap payload size, and return data via an appropriate API—never use **Object.toString()** or arbitrary charset decoding.
 
-Với DN, chỉ so sánh nguyên văn chuỗi có thể tạo khác biệt không cần thiết bởi escape/case/định dạng. **LdapName** hữu ích khi cần parse và làm việc với cấu trúc tên. Tuy vậy, quy tắc equality cụ thể vẫn phải phù hợp với schema và server; không nên coi mọi chuỗi giống hình thức là DN hợp lệ.
+For DNs, raw string comparisons can produce spurious mismatches due to escaping, casing, or formatting differences. **LdapName** is useful for parsing and working with structured names. Still, specific equality rules must align with the schema and server; do not treat every string that looks like a DN as a valid DN.
 
-## 10. Bảo mật khi đọc dữ liệu LDAP
+## 10. Security when reading LDAP data
 
-Một truy vấn lấy nhiều giá trị có thể vô tình đọc lượng dữ liệu lớn hoặc các giá trị nhạy cảm. Các quy tắc quan trọng:
+A query retrieving multiple values can inadvertently read large payloads or sensitive values. Key rules:
 
-1. **Kết nối:** dùng **LDAPS** hoặc **StartTLS** với xác minh chứng chỉ. Bind thành công chưa đủ chứng minh dữ liệu được truyền qua kết nối được bảo vệ.
-2. **Phân quyền:** tài khoản ứng dụng chỉ có quyền cần thiết để search/read thuộc tính; ACL phía server quyết định thuộc tính nào được trả về.
-3. **Giới hạn dữ liệu:** chỉ yêu cầu attribute cần cho DTO, giới hạn phạm vi base, search scope, size/time limit và xem xét paging khi danh sách entry lớn.
-4. **Filter an toàn:** dùng **LdapQueryBuilder** hoặc JNDI filter parameters. Không ghép input trực tiếp vào biểu thức LDAP filter.
-5. **Dữ liệu nhạy cảm:** không log mật khẩu, userPassword, ảnh, chứng chỉ, email thật hoặc toàn bộ member list của tổ chức mà không có nhu cầu.
-6. **Kích thước và số lượng:** thuộc tính đa trị có thể rất nhiều giá trị, đặc biệt danh sách thành viên nhóm. Kiểm tra giới hạn nghiệp vụ trước khi đưa toàn bộ dữ liệu ra HTTP response.
-7. **Phân biệt thiếu dữ liệu:** null hoặc tập rỗng do dữ liệu không trả về cần được xử lý theo yêu cầu nghiệp vụ; không âm thầm kết luận user “không có email”.
+1. **Transport:** use **LDAPS** or **StartTLS** with certificate verification. A successful bind alone does not prove data is transmitted over a protected connection.
+2. **Authorization:** the application bind account should only have permissions needed to search/read required attributes; server-side ACLs dictate which attributes are returned.
+3. **Data minimization:** request only attributes needed by the DTO, and restrict the base, search scope, size/time limits, and consider paging for large entry lists.
+4. **Safe filters:** use **LdapQueryBuilder** or JNDI filter parameters. Never concatenate raw input directly into an LDAP filter expression.
+5. **Sensitive data:** do not log passwords, userPassword, photos, certificates, real emails, or an organization's full member list without a valid need.
+6. **Size and cardinality:** multi-valued attributes can hold a huge number of values, especially group membership lists. Enforce business limits before returning everything in an HTTP response.
+7. **Distinguish missing data:** null or empty sets resulting from unreturned attributes must be handled per business rules; never silently conclude a user "has no email".
 
-Nếu một **AttributesMapper** được cấu hình chỉ trả **uid** và **cn**, nó không thể đọc **mail** dù server lưu attribute đó. Tương tự, nếu ACL chỉ cho phép search **uid** nhưng không cho phép read **mail**, ứng dụng có thể tìm thấy entry mà không thấy email.
+If an **AttributesMapper** is configured to return only **uid** and **cn**, it cannot read **mail** even if the server stores that attribute. Similarly, if an ACL allows searching **uid** but denies reading **mail**, the application can find the entry without seeing the email.
 
-## 11. Kiểm chứng dữ liệu với ldapsearch trước khi sửa Java
+## 11. Verifying data with ldapsearch before changing Java code
 
-Khi mapping không đúng, hãy bắt đầu bằng việc xem giá trị thực của một entry qua công cụ **ldapsearch**. Ví dụ dùng OpenLDAP client:
+When mapping behaves unexpectedly, start by inspecting an entry's actual values with the **ldapsearch** tool. Example using the OpenLDAP client:
 
 ~~~bash
 export LDAP_URI='ldaps://ldap.example.org:636'
@@ -528,7 +528,7 @@ export PERSON_DN='uid=linh,ou=people,dc=example,dc=org'
 export GROUP_DN='cn=developers,ou=groups,dc=example,dc=org'
 ~~~
 
-Các lệnh minh họa dùng **-W** để nhập mật khẩu tương tác, không đặt password trong command line:
+The illustrative commands use **-W** to prompt for the password interactively instead of putting passwords on the command line:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -544,23 +544,23 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   '(objectClass=*)' dn cn member
 ~~~
 
-Nếu server lưu hai giá trị **mail** và tài khoản có quyền đọc, output thường chứa **hai dòng mail:**. Một **member** hiện diện nhiều lần xuất hiện thành nhiều dòng **member:**. LDAP client có thể liệt kê các dòng theo thứ tự khác nhau; không dùng thứ tự dòng để xác nhận giá trị “đầu tiên”.
+If the server stores two **mail** values and the account has read permission, the output typically shows **two mail: lines**. Multiple **member** entries appear as multiple **member: lines**. LDAP clients may list lines in varying order; do not use line order to determine the "first" value.
 
-### 11.1. Checklist khi Java chỉ nhận một phần tử
+### 11.1. Checklist when Java only receives one element
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| LDAP trả hai **mail**, DTO có một | Dùng **Attribute.get()** hoặc **getStringAttribute()** | Dùng **getAll()**, **getStringAttributes()** hoặc Set mapping |
-| LDAP thấy hai giá trị, Java bị lỗi cast | Thuộc tính trả **byte[]** hoặc mapper ép sai kiểu | Chọn kiểu đúng; không ép dữ liệu binary thành String |
-| DTO có danh sách rỗng | Thuộc tính không được trả, không được đọc, hoặc không tồn tại | Kiểm tra requested attributes và ACL bằng cùng bind DN |
-| Kết quả mảng đổi thứ tự qua mỗi truy vấn | Thuộc tính không có thứ tự bảo đảm | So sánh như Set; sắp xếp riêng khi hiển thị |
-| Repository không ánh xạ đúng mail | Sai **@Attribute(name=...)**, base, objectClass hoặc repository scan | So sánh **LdapTemplate** với ODM trên cùng context |
-| DN thành viên xử lý sai | Member được coi như uid hoặc tự ghép chuỗi DN | Dùng **Name/LdapName/Rdn** đúng ngữ cảnh |
-| API trả “không có email” dù LDAP có | ACL ẩn mail hoặc search chỉ lấy vài attribute | Phân biệt thiếu quan sát với thiếu dữ liệu ở server |
+| LDAP returns two **mail** values, DTO has one | Used **Attribute.get()** or **getStringAttribute()** | Use **getAll()**, **getStringAttributes()**, or Set mapping |
+| LDAP shows two values, Java fails to cast | Attribute returns **byte[]** or mapper casts to wrong type | Pick the proper type; do not cast binary data to String |
+| DTO has an empty list | Attribute not requested, unreadable, or absent | Check requested attributes and ACLs using the same bind DN |
+| Array order changes between queries | Attribute has no guaranteed order | Compare as a Set; sort explicitly for display |
+| Repository fails to map mail properly | Wrong **@Attribute(name=...)**, base, objectClass, or repository scan | Compare **LdapTemplate** against ODM on the same context |
+| Member DNs mishandled | Member treated like a uid or manually concatenated as DN string | Use **Name/LdapName/Rdn** appropriately |
+| API reports "no email" even though LDAP has one | ACL hides mail or search only requested a few attributes | Distinguish lack of visibility from missing data on the server |
 
-### 11.2. Chọn base DN đúng trong Spring
+### 11.2. Choosing the right base DN in Spring
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 spring:
@@ -571,40 +571,40 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-Thì **LdapTemplate** dùng **query().base("ou=people")** khi muốn tìm entry ở **ou=people,dc=example,dc=org**. Đừng ghép lại **dc=example,dc=org** trong một API đã coi base là tương đối, vì dễ tạo DN lặp suffix.
+Then **LdapTemplate** uses **query().base("ou=people")** when searching entries under **ou=people,dc=example,dc=org**. Do not append **dc=example,dc=org** again inside an API that treats the base as relative, as this easily produces a duplicated DN suffix.
 
-Trong các lệnh **ldapsearch -b**, ngược lại, dùng **DN đầy đủ**. Nhầm DN tương đối/full DN có thể dẫn đến truy vấn rỗng hoặc **noSuchObject (32)**, rồi bị hiểu nhầm là lỗi mapping đa trị.
+In **ldapsearch -b** commands, conversely, use the **full DN**. Mixing up relative vs. full DNs can lead to empty results or **noSuchObject (32)**, which may be mistaken for a multi-value mapping bug.
 
-## 12. Kiểm thử ánh xạ thuộc tính đơn trị và đa trị
+## 12. Testing single-valued and multi-valued attribute mapping
 
-Nên kiểm thử bằng **directory có dữ liệu LDIF xác định trước**, vì mock mapper đơn thuần chưa xác nhận schema, objectClass, DN, quyền truy cập và hành vi provider.
+Test against a **directory populated with known LDIF data**, because mocking a mapper alone does not validate schema, objectClass, DNs, permissions, or provider behavior.
 
-### 12.1. Dữ liệu kiểm thử
+### 12.1. Test data
 
-Tối thiểu, directory test chứa:
+At a minimum, the test directory should contain:
 
-- Một entry **inetOrgPerson** có **uid=linh**, **cn**, **sn** và **hai giá trị mail**.
-- Một entry **inetOrgPerson** khác có **uid=an**, **cn**, **sn** và **không có mail** (nếu schema cho phép).
-- Một nhóm **groupOfNames** có **cn=developers** và **hai giá trị member** trỏ tới các DN tương ứng.
-- Một tài khoản read-only có quyền đọc những thuộc tính cần kiểm tra nhưng không có quyền đọc thuộc tính nhạy cảm.
+- An **inetOrgPerson** entry with **uid=linh**, **cn**, **sn**, and **two mail values**.
+- Another **inetOrgPerson** entry with **uid=an**, **cn**, **sn**, and **no mail** (if the schema permits).
+- A **groupOfNames** group with **cn=developers** and **two member values** pointing to the respective DNs.
+- A read-only account allowed to read the attributes under test but denied access to sensitive attributes.
 
-Có thể sử dụng LDIF minh họa ở đầu bài để khởi tạo các entry (thêm entry cha trước khi thêm entry con). Những giá trị **mail** không bắt buộc trong schema **inetOrgPerson** thông dụng, nhưng cần kiểm tra schema thực của directory test.
+You can use the LDIF example from the start of this lesson to seed the entries (add parent entries before child entries). **mail** values are optional in the standard **inetOrgPerson** schema, though you should check your test directory's actual schema.
 
-### 12.2. Các ca kiểm thử cần có
+### 12.2. Required test cases
 
-| Ca kiểm thử | Hành động | Kỳ vọng |
+| Test case | Action | Expected outcome |
 | --- | --- | --- |
-| Một giá trị | Đọc **uid** và **cn** của Linh | Nhận đúng chuỗi |
-| Nhiều giá trị | Đọc **mail** của Linh bằng **getAll()** hoặc **getStringAttributes()** | Nhận **cả hai** địa chỉ |
-| Không có thuộc tính | Đọc **mail** của An | Kết quả vắng/null hoặc tập rỗng theo contract mapper |
-| Nhiều DN | Đọc **member** nhóm developers | Nhận hai DN dưới dạng tập, không dựa vào thứ tự |
-| Repo mapping | Dùng **DirectoryPersonRepository.findByUid("linh")** | Entity có **emails.size() == 2** và DN đúng |
-| Requested attribute | Chỉ yêu cầu uid,cn | Không giả định mapper nhìn thấy mail |
-| ACL | Bind bằng tài khoản không có quyền đọc mail | Mapping xử lý thiếu mail đúng chính sách |
-| Nhị phân | Lấy thuộc tính binary của một entry test | Không cast nhầm thành String |
-| Filter an toàn | Tìm uid có ký tự đặc biệt qua query builder | Giá trị được escape; không thay đổi cấu trúc filter |
+| Single value | Read Linh's **uid** and **cn** | Exact strings returned |
+| Multi-value | Read Linh's **mail** via **getAll()** or **getStringAttributes()** | **Both** addresses received |
+| Missing attribute | Read An's **mail** | Absent/null or empty set per mapper contract |
+| Multiple DNs | Read **member** of developers group | Two DNs received as a set, independent of order |
+| Repo mapping | Call **DirectoryPersonRepository.findByUid("linh")** | Entity has **emails.size() == 2** and correct DN |
+| Requested attributes | Request only uid,cn | Do not assume the mapper can see mail |
+| ACL | Bind with an account lacking read permission for mail | Mapping handles missing mail per policy |
+| Binary | Read a binary attribute from a test entry | Not mistakenly cast to String |
+| Safe filter | Search a uid with special characters via query builder | Value is escaped; filter structure remains intact |
 
-Ví dụ mã khẳng định không phụ thuộc thứ tự khi dùng **LdapTemplate** (bên trong integration test đã cấu hình ContextSource và LDAP test data):
+Example verifying order-independent behavior with **LdapTemplate** (inside an integration test configured with ContextSource and LDAP test data):
 
 ~~~java
 import java.util.HashSet;
@@ -638,44 +638,44 @@ class PersonMultiValueIntegrationTest {
 }
 ~~~
 
-Đoạn kiểm thử trên được thiết kế để đặt trong **Spring test context** (ví dụ Spring Boot test hoặc LDAP test slice phù hợp phiên bản), có bean **LdapTemplate** và dữ liệu LDIF đã nạp. Để chạy được, phải cấu hình extension/context Spring test và dependency JUnit tương ứng; bản thân đoạn class tối giản chưa đủ làm một ứng dụng hoàn chỉnh.
+The test snippet above is designed to live in a **Spring test context** (such as a Spring Boot test or an appropriate LDAP test slice for your version), with an **LdapTemplate** bean and loaded LDIF data. To run it, configure the corresponding Spring test extension/context and JUnit dependencies; the minimal class snippet alone is not a complete application.
 
-Ở case đa trị, hãy so sánh **Set** thay vì assert thứ tự **List**. Nếu nghiệp vụ cho phép giá trị trùng ở representation đặc biệt, cần dựa trên schema/matching rule và đặc tả LDAP server thay vì tự động loại trùng mọi kiểu dữ liệu.
+For multi-valued cases, compare **Sets** instead of asserting **List** order. If business rules allow duplicate values under special representations, rely on the schema/matching rules and LDAP server specification rather than automatically deduplicating every data type.
 
-## 13. Những sai lầm cần tránh
+## 13. Pitfalls to avoid
 
-**Sai lầm 1 — “Một giá trị LDAP luôn là một chuỗi.”** Nhiều thuộc tính có thể có nhiều giá trị; một số giá trị là DN hoặc bytes. Kiểu Java cần phản ánh kiểu giá trị thực.
+**Pitfall 1 — "An LDAP value is always a single string."** Many attributes can hold multiple values; some values are DNs or bytes. Java types must reflect the actual value types.
 
-**Sai lầm 2 — “Attribute.get() trả giá trị ưu tiên nhất.”** Với thuộc tính không thứ tự, get() chỉ trả một giá trị và không định nghĩa “primary”.
+**Pitfall 2 — "Attribute.get() returns the highest-priority value."** For unordered attributes, get() simply returns one value and does not define a "primary" one.
 
-**Sai lầm 3 — “Không thấy mail tức là nhân viên không có email.”** Search có thể không yêu cầu mail, tài khoản bị ACL hạn chế hoặc mapping không đúng.
+**Pitfall 3 — "Not seeing mail means the employee has no email."** The search might not have requested mail, the account might be restricted by ACLs, or the mapping might be wrong.
 
-**Sai lầm 4 — “List có hai mail theo thứ tự từ server nên phần tử 0 là mail chính.”** Với thuộc tính không có ngữ nghĩa thứ tự, việc suy diễn đó không đúng; cần quy tắc nghiệp vụ riêng.
+**Pitfall 4 — "The List has two mails in server order so index 0 is the primary mail."** For attributes without ordering semantics, this assumption is invalid; an explicit business rule is needed.
 
-**Sai lầm 5 — “@Id là trường uid trong entity.”** Trong LDAP ODM, **@Id** biểu diễn **DN** của entry. Một **uid** có thể là attribute và một phần của RDN, nhưng không thay thế toàn bộ DN.
+**Pitfall 5 — "@Id is the uid field on the entity."** In LDAP ODM, **@Id** represents the entry's **DN**. A **uid** may be an attribute and part of the RDN, but it does not replace the full DN.
 
-**Sai lầm 6 — “Thay toàn bộ Set rồi save không có rủi ro.”** Hai writer có thể đọc snapshot cũ và làm mất cập nhật. Tùy nghiệp vụ, sử dụng delta **ADD/DELETE** hoặc điều kiện cập nhật phù hợp.
+**Pitfall 6 — "Replacing the entire Set and saving has no risk."** Two writers can read a stale snapshot and cause lost updates. Depending on business logic, use **ADD/DELETE** deltas or proper conditional updates.
 
-**Sai lầm 7 — “Dữ liệu DN cứ để String tự ghép là đủ.”** DN có escaping và cấu trúc; cần **LdapName/Rdn** hoặc API tương đương khi nhận input động.
+**Pitfall 7 — "Building DNs by concatenating Strings is good enough."** DNs have escaping and structure; use **LdapName/Rdn** or equivalent APIs when accepting dynamic input.
 
-## 14. Câu hỏi ôn tập và tổng kết
+## 14. Review questions and summary
 
-1. Sự khác nhau giữa **Attributes.getAll()** và **Attribute.getAll()** là gì?
-2. Vì sao **Attribute.get()** hoặc **getStringAttribute("mail")** không phù hợp khi ứng dụng cần mọi email?
-3. Khi nào nên dùng **Set<String>**, **List<String>** và **Set<Name>**?
-4. **getStringAttributes(...)** trả gì nếu attribute không hiện diện? Tại sao điều đó không nhất thiết chứng minh attribute không có trên server?
-5. **@Id** trong Spring LDAP ODM dùng cho uid hay DN? Package đúng của annotation là gì?
-6. Vì sao một nhóm có hai giá trị **member** không tự chứng minh mỗi thành viên đều có **memberOf**?
-7. Kiểm thử như thế nào để phát hiện mapper vô tình chỉ lấy một trong hai giá trị mail?
-8. Vì sao cần tránh dùng thao tác **REPLACE** cả tập member khi chỉ muốn thêm một người?
+1. What is the difference between **Attributes.getAll()** and **Attribute.getAll()**?
+2. Why are **Attribute.get()** or **getStringAttribute("mail")** unsuitable when the application needs every email address?
+3. When should you use **Set<String>**, **List<String>**, and **Set<Name>**?
+4. What does **getStringAttributes(...)** return if the attribute is absent? Why does that not necessarily prove the attribute is missing on the server?
+5. Is **@Id** in Spring LDAP ODM used for uid or DN? What is the annotation's correct package?
+6. Why does a group having two **member** values not automatically prove each member entry has **memberOf**?
+7. How can you write a test to catch a mapper that accidentally reads only one of two mail values?
+8. Why should you avoid using a **REPLACE** operation on the entire member set when only adding one person?
 
-**Ghi nhớ:** Một entry LDAP là tập thuộc tính; mỗi thuộc tính có thể chứa một hoặc nhiều giá trị tùy schema. Khi chỉ cần một giá trị, hãy kiểm tra giả định và xử lý null/kiểu dữ liệu. Khi cần toàn bộ giá trị, dùng **Attribute.getAll()**, **DirContextOperations.getStringAttributes()** hoặc ánh xạ **Set/List** trong Spring Data LDAP. Với DN, ưu tiên **Name**; với dữ liệu nhị phân, dùng kiểu bytes phù hợp. Luôn kiểm tra **schema, ACL, base DN, filter, requested attributes** và so sánh tập giá trị trong integration test.
+**Remember:** An LDAP entry is a set of attributes; each attribute can contain one or more values depending on the schema. When only one value is needed, verify your assumptions and handle nulls/data types. When all values are needed, use **Attribute.getAll()**, **DirContextOperations.getStringAttributes()**, or **Set/List** mappings in Spring Data LDAP. For DNs, prefer **Name**; for binary data, use appropriate byte types. Always check **schema, ACLs, base DN, filters, and requested attributes**, and compare sets of values in integration tests.
 
-## Tài liệu tham khảo
+## References
 
-- [Java JNDI — Attribute API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/Attribute.html): cách lấy một hoặc tất cả giá trị, khái niệm ordered/unordered.
-- [Java JNDI — Attributes API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/Attributes.html): tập các thuộc tính của entry.
-- [Spring LDAP — LdapDataEntry API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/LdapDataEntry.html): **getStringAttribute**, **getStringAttributes**, **getObjectAttributes** và **getDn**.
-- [Spring LDAP — DirContextOperations API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextOperations.html): thao tác đọc giá trị từ context của entry.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): **@Entry**, **@Attribute**, **@Id**, ánh xạ tập **Set<Name>**.
-- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): mô hình repository trên các LDAP entry.
+- [Java JNDI — Attribute API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/Attribute.html): how to read one or all values, ordered/unordered concepts.
+- [Java JNDI — Attributes API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/Attributes.html): an entry's attribute set.
+- [Spring LDAP — LdapDataEntry API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/LdapDataEntry.html): **getStringAttribute**, **getStringAttributes**, **getObjectAttributes**, and **getDn**.
+- [Spring LDAP — DirContextOperations API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextOperations.html): reading values from an entry's context.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): **@Entry**, **@Attribute**, **@Id**, mapping **Set<Name>** collections.
+- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repository model over LDAP entries.

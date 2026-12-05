@@ -1,93 +1,93 @@
-# Thiết kế CSP cho trang dùng script nội bộ và dịch vụ bên ngoài
+# Designing CSP for Pages Using Internal Scripts and External Services
 
-## 1. Mục tiêu và bối cảnh thực hành
+## 1. Objectives and Practice Context
 
-Trong mô-đun **SPRING_SECURITY_HTTP_PROTECTION**, Content Security Policy (CSP) là một lớp phòng vệ của trình duyệt giúp giảm tác hại của việc chèn nội dung độc hại, đặc biệt là XSS. Bài thực hành này kết hợp thiết kế chính sách CSP, cấu hình HTTP response headers bằng Spring Security, kiểm tra trên trình duyệt và chẩn đoán tích hợp với dịch vụ bên ngoài.
+Within the **SPRING_SECURITY_HTTP_PROTECTION** module, Content Security Policy (CSP) is a browser defense layer that reduces the impact of malicious content injection, especially XSS. This practice integrates CSP policy design, HTTP response header configuration in Spring Security, browser verification, and troubleshooting third-party service integrations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Kiểm kê script, API, ảnh và các tài nguyên ngoài origin được trang thực sự sử dụng.
-2. Chọn chính sách `script-src` phù hợp với cách trang tải script, phân biệt allowlist theo origin với CSP dựa trên nonce/hash.
-3. Cấu hình CSP cho **Spring Security Servlet** và nhận biết vị trí cấu hình tương ứng trên **Reactive/WebFlux**.
-4. Kiểm tra tình huống hợp lệ, tình huống bị chặn, báo cáo vi phạm và rủi ro của SDK bên thứ ba.
-5. Triển khai dần qua `Content-Security-Policy-Report-Only` trước khi bật chế độ chặn.
+1. Inventory scripts, APIs, images, and external resources actually used by a page.
+2. Choose a `script-src` policy matching how the page loads scripts, distinguishing origin allowlists from nonce/hash-based CSP.
+3. Configure CSP for **Spring Security Servlet** and identify the equivalent configuration in **Reactive/WebFlux**.
+4. Test allowed cases, blocked cases, violation reports, and third-party SDK risks.
+5. Roll out gradually via `Content-Security-Policy-Report-Only` before enabling enforcement.
 
-**Tình huống:** Một trang quản trị được phục vụ tại `https://portal.example` cần chạy:
+**Scenario:** An admin portal served at `https://portal.example` needs to run:
 
-- `/js/app.js` và `/js/dashboard.js`: JavaScript do nhóm phát triển quản lý, phục vụ từ cùng origin với trang.
-- `https://cdn.metrics.example/sdk.js`: SDK đo lường được trang chủ động nhúng.
-- `https://api.metrics.example/v1/events`: API nhận dữ liệu được SDK gọi bằng `fetch`.
-- `https://img.metrics.example/pixel.gif`: ảnh theo dõi mà SDK có thể tải.
-- `/css/app.css` và `/images/logo.svg`: CSS và ảnh nội bộ.
+- `/js/app.js` and `/js/dashboard.js`: JavaScript managed by the development team, served from the same origin as the page.
+- `https://cdn.metrics.example/sdk.js`: a measurement SDK explicitly embedded by the page.
+- `https://api.metrics.example/v1/events`: an ingestion API called by the SDK via `fetch`.
+- `https://img.metrics.example/pixel.gif`: a tracking image that the SDK may load.
+- `/css/app.css` and `/images/logo.svg`: internal CSS and images.
 
-Các tên miền `*.example` chỉ là ví dụ. Khi triển khai thật phải thay bằng các origin đã xác minh qua tài liệu nhà cung cấp và lưu lượng thực tế. Giả định ban đầu: trang **không cần** JavaScript nhúng trực tiếp vào HTML, script `eval()`, iframe hay nguồn tài nguyên tùy ý.
+`*.example` domains are illustrative only. In real deployments, replace them with verified origins confirmed from vendor documentation and live traffic. Initial assumption: the page **does not need** inline JavaScript in HTML, `eval()`, iframes, or arbitrary resource origins.
 
-### 1.1. Sơ đồ luồng tài nguyên
+### 1.1. Resource Flow Diagram
 
 ~~~mermaid
 flowchart LR
-    Browser["Trình duyệt: portal.example"]
+    Browser["Browser: portal.example"]
     App["/js/app.js, /js/dashboard.js"]
     SDK["cdn.metrics.example/sdk.js"]
     API["api.metrics.example"]
     Pixel["img.metrics.example"]
-    Other["Nguồn không được duyệt"]
+    Other["Unapproved source"]
 
     Browser -->|"script-src 'self'"| App
-    Browser -->|"script-src: origin SDK"| SDK
+    Browser -->|"script-src: SDK origin"| SDK
     Browser -->|"connect-src"| API
     Browser -->|"img-src"| Pixel
-    Browser -. "CSP chặn" .-> Other
+    Browser -. "CSP blocks" .-> Other
 ~~~
 
-CSP được nhận từ HTTP response chứa tài liệu HTML và được trình duyệt áp dụng khi trang tải, thực thi hoặc kết nối tới tài nguyên. Việc cho phép tải một tập tin script từ CDN cũng có nghĩa là tin tưởng mã JavaScript bên trong tập tin đó: CSP **không cô lập** quyền của SDK khỏi DOM, cookie không có cờ `HttpOnly` hoặc dữ liệu mà JavaScript trên trang có thể đọc.
+CSP is delivered on the HTTP response carrying the HTML document and enforced by the browser as the page loads, executes scripts, or connects to resources. Allowing a script file from a CDN also means trusting the JavaScript inside that file: CSP **does not isolate** the SDK's privileges from the DOM, non-`HttpOnly` cookies, or page data readable by JavaScript.
 
-## 2. Khảo sát tài nguyên trước khi viết chính sách
+## 2. Inventory Resources Before Writing the Policy
 
-Lập bảng kiểm kê từ mã nguồn, tab **Network** và tab **Console** của DevTools. Với mỗi URL phải phân loại theo hành động trình duyệt thực hiện; không gom mọi tên miền vào `script-src`.
+Build an inventory from source code plus the browser DevTools **Network** and **Console** tabs. Classify every URL by the action the browser performs; do not lump every domain into `script-src`.
 
-| Hoạt động trên trang | Ví dụ | Directive kiểm soát | Quyết định |
+| Page Activity | Example | Controlling Directive | Decision |
 |---|---|---|---|
-| Tải script cùng origin | `/js/app.js` | `script-src` (hoặc `script-src-elem` nếu cấu hình) | Cho phép |
-| Tải SDK từ CDN đã phê duyệt | `https://cdn.metrics.example/sdk.js` | `script-src` | Cho phép có điều kiện |
-| Gửi sự kiện bằng `fetch()` | `https://api.metrics.example/v1/events` | `connect-src` | Cho phép |
-| Tải ảnh pixel | `https://img.metrics.example/pixel.gif` | `img-src` | Cho phép nếu tính năng cần |
-| Tải CSS nội bộ | `/css/app.css` | `style-src` | Cho phép |
-| Chạy `<script>alert(1)</script>` được chèn vào HTML | Inline script | `script-src` | Chặn |
-| Chạy `onclick="..."` được chèn vào phần tử | Inline event handler | `script-src` | Chặn |
-| Gọi `eval()` hoặc `new Function()` | Thực thi chuỗi thành code | `script-src` | Chặn |
-| Tải script từ domain lạ | `https://unexpected.example/x.js` | `script-src` | Chặn |
-| Nhúng tài liệu qua iframe | Trang thanh toán/đối tác | `frame-src` | Chỉ thêm nếu có yêu cầu thực tế |
+| Loading same-origin script | `/js/app.js` | `script-src` (or `script-src-elem` if configured) | Allow |
+| Loading approved CDN SDK | `https://cdn.metrics.example/sdk.js` | `script-src` | Conditionally allow |
+| Sending events via `fetch()` | `https://api.metrics.example/v1/events` | `connect-src` | Allow |
+| Loading tracking pixel | `https://img.metrics.example/pixel.gif` | `img-src` | Allow if required by feature |
+| Loading internal CSS | `/css/app.css` | `style-src` | Allow |
+| Running injected `<script>alert(1)</script>` in HTML | Inline script | `script-src` | Block |
+| Running injected `onclick="..."` on an element | Inline event handler | `script-src` | Block |
+| Calling `eval()` or `new Function()` | String-to-code execution | `script-src` | Block |
+| Loading script from unknown domain | `https://unexpected.example/x.js` | `script-src` | Block |
+| Embedding document via iframe | Payment/partner page | `frame-src` | Add only if actually required |
 
-**Ranh giới quan trọng:** `'self'` biểu thị cùng origin (scheme, host và port), không phải mọi subdomain. Origin trong `script-src` không tự cho phép các request `fetch` hoặc ảnh từ cùng nhà cung cấp; chúng cần `connect-src` và `img-src` riêng.
+**Key boundary:** `'self'` means the exact same origin (scheme, host, and port), not all subdomains. Listing an origin in `script-src` does not automatically permit `fetch` requests or images to the same vendor; those require `connect-src` and `img-src` separately.
 
-## 3. Phương án A: trang dùng script tách file, chính sách allowlist có giới hạn
+## 3. Option A: External-Script Page with a Narrow Allowlist Policy
 
-Đối với trang có thể đưa toàn bộ JavaScript vào các tập tin và SDK không cần cơ chế tải script động phức tạp, trước tiên có thể sử dụng chính sách dưới đây:
+For pages where all JavaScript can live in external files and the SDK does not require complex dynamic script loading, start with the following policy:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'self' https://cdn.metrics.example; connect-src 'self' https://api.metrics.example; img-src 'self' https://img.metrics.example; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Giải thích từng thành phần:
+Explanation of each directive:
 
-| Directive | Tác dụng trong bài |
+| Directive | Effect in This Lesson |
 |---|---|
-| `default-src 'none'` | Chặn các loại tài nguyên dùng fallback khi chưa có directive cụ thể; tránh ngầm mở rộng quyền. |
-| `script-src 'self' https://cdn.metrics.example` | Cho phép script nội bộ và script từ đúng origin CDN đã chọn. Inline script và `eval()` tiếp tục bị chặn nếu không có nguồn cho phép đặc biệt. |
-| `connect-src 'self' https://api.metrics.example` | Cho phép JavaScript mở kết nối đến API đã kiểm kê. |
-| `img-src 'self' https://img.metrics.example` | Cho phép ảnh nội bộ và pixel của dịch vụ. |
-| `style-src 'self'` / `font-src 'self'` | Chỉ lấy stylesheet và font từ origin hiện tại. |
-| `object-src 'none'` | Chặn tài nguyên nhúng kiểu `object`, `embed` và `applet`. |
-| `base-uri 'none'` | Ngăn phần tử `<base>` thay đổi base URL cho các liên kết tương đối. |
-| `form-action 'self'` | Hạn chế đích gửi form; không kế thừa từ `default-src`. |
-| `frame-ancestors 'none'` | Không cho trang bị nhúng trong frame của trang khác; cũng không kế thừa từ `default-src`. |
+| `default-src 'none'` | Blocks fallback resource types lacking an explicit directive; prevents implicit over-permissiveness. |
+| `script-src 'self' https://cdn.metrics.example` | Allows internal scripts and scripts from the exact chosen CDN origin. Inline scripts and `eval()` remain blocked without special sources. |
+| `connect-src 'self' https://api.metrics.example` | Permits JavaScript connections to the inventoried API. |
+| `img-src 'self' https://img.metrics.example` | Permits internal images and the service's tracking pixel. |
+| `style-src 'self'` / `font-src 'self'` | Loads stylesheets and fonts strictly from the current origin. |
+| `object-src 'none'` | Blocks embedded plugin resources like `object`, `embed`, and `applet`. |
+| `base-uri 'none'` | Prevents `<base>` elements from altering the base URL for relative links. |
+| `form-action 'self'` | Restricts form submission targets; does not inherit from `default-src`. |
+| `frame-ancestors 'none'` | Prevents the page from being embedded in external frames; also does not inherit from `default-src`. |
 
-Chính sách ví dụ không cho phép `data:` cho script và không dùng `*`, `https:` chung hay `'unsafe-inline'`. Nếu tính năng thật cần ảnh data URI hoặc WebSocket, thêm quyền **đúng directive** (chẳng hạn `img-src 'self' data:` hoặc `connect-src 'self' wss://realtime.example`) sau khi xác minh nguyên nhân. Không tự động mở `data:` cho mọi loại tài nguyên.
+This example policy disallows `data:` for scripts and avoids `*`, broad `https:`, or `'unsafe-inline'`. If a real feature requires data-URI images or WebSockets, grant permission on the **exact directive** (such as `img-src 'self' data:` or `connect-src 'self' wss://realtime.example`) after verifying the need. Never open `data:` globally across all resource types.
 
-### 3.1. Cấu hình Servlet với Spring Security
+### 3.1. Servlet Configuration with Spring Security
 
-Spring Security không tự sinh một CSP phù hợp cho mọi ứng dụng. Phải khai báo chính sách trong `SecurityFilterChain` đang xử lý trang:
+Spring Security does not automatically generate a tailored CSP for every application. Declare the policy on the `SecurityFilterChain` serving the page:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -116,14 +116,14 @@ public class SecurityConfig {
             .contentSecurityPolicy(csp -> csp.policyDirectives(CSP))
         );
 
-        // Ghép cấu hình trên vào chain đã có xác thực, phân quyền,
-        // CSRF, CORS và quản lý session của ứng dụng.
+        // Combine the config above with the application's existing authentication,
+        // authorization, CSRF, CORS, and session management.
         return http.build();
     }
 }
 ~~~
 
-Một file HTML tương ứng:
+A matching HTML document:
 
 ~~~html
 <link rel="stylesheet" href="/css/app.css">
@@ -133,13 +133,13 @@ Một file HTML tương ứng:
 <script src="https://cdn.metrics.example/sdk.js" defer></script>
 ~~~
 
-Ở phương án này, inline script như `<script>initDashboard()</script>` sẽ bị chặn. Di chuyển đoạn khởi tạo sang `/js/dashboard.js`; thay `onclick="save()"` bằng `addEventListener("click", save)` trong JavaScript tách file.
+With this option, inline scripts like `<script>initDashboard()</script>` are blocked. Move initialization into `/js/dashboard.js`, and replace `onclick="save()"` with `addEventListener("click", save)` in external JavaScript.
 
-**Điểm giới hạn của allowlist:** Nếu một origin được phép có thể cung cấp nội dung script tùy ý (ví dụ endpoint upload JSONP cũ hoặc đường dẫn do người dùng kiểm soát), attacker có thể tận dụng origin đó để chạy mã. Vì vậy chỉ liệt kê host có uy tín vẫn chưa đạt mức chống XSS mạnh như strict CSP dựa trên nonce/hash. Việc tự lưu trữ và kiểm soát một bản SDK đã kiểm định có thể giảm phụ thuộc vào nguồn thay đổi bên ngoài, nhưng vẫn phải cập nhật bảo mật.
+**Limitation of allowlists:** If an allowed origin can serve arbitrary script content (such as a legacy JSONP endpoint or user-controlled upload path), an attacker can leverage that origin to run code. Thus listing reputable hosts still does not match the XSS resistance of strict nonce/hash-based CSP. Self-hosting and auditing a pinned copy of the SDK can reduce external-change risk, though security updates must still be maintained.
 
-### 3.2. Nếu dùng Spring WebFlux
+### 3.2. When Using Spring WebFlux
 
-Cú pháp cho chính sách tĩnh trên Reactive tương tự, nhưng dùng `SecurityWebFilterChain` và `ServerHttpSecurity`:
+The syntax for a static policy on Reactive is similar, using `SecurityWebFilterChain` and `ServerHttpSecurity`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -155,25 +155,25 @@ SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
 }
 ~~~
 
-`CSP` ở đây là hằng chính sách tĩnh như trong ví dụ Servlet; phần khai báo xác thực và CSRF của WebFlux được tích hợp vào cùng chain. Không dùng Servlet `Filter` cho một ứng dụng WebFlux thuần; nếu cần nonce theo response, thiết kế tương ứng bằng `WebFilter` và truyền nonce qua context hoặc model của luồng reactive.
+Here `CSP` is the static policy constant as in the Servlet example; WebFlux authentication and CSRF settings belong in the same chain. Never use a Servlet `Filter` in a pure WebFlux app; if per-response nonces are required, implement a `WebFilter` and propagate the nonce via reactive context or view model.
 
-## 4. Phương án B: strict CSP dựa trên nonce khi trang có script động
+## 4. Option B: Nonce-Based Strict CSP for Dynamic Scripts
 
-Khi trang cần bootstrap inline được tạo bởi server hoặc SDK tải thêm script bằng `document.createElement("script")`, một phương án chặt hơn là cấp **nonce ngẫu nhiên cho từng HTTP response** và gắn nonce cho các script được server chọn trước.
+When the page needs server-generated inline bootstrap code or the SDK dynamically loads additional scripts via `document.createElement("script")`, a stronger approach issues a **fresh random nonce per HTTP response** and attaches it to server-approved script tags.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~http
-Content-Security-Policy: default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'nonce-GIA_TRI_NGAU_NHIEN' 'strict-dynamic' 'self' https://cdn.metrics.example; connect-src 'self' https://api.metrics.example; img-src 'self' https://img.metrics.example; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'nonce-RANDOM_VALUE' 'strict-dynamic' 'self' https://cdn.metrics.example; connect-src 'self' https://api.metrics.example; img-src 'self' https://img.metrics.example; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Với CSP Level 3, `'strict-dynamic'` làm cho các script gốc có nonce/hash hợp lệ được phép tải thêm script bằng cách tạo phần tử script động. Đồng thời, trình duyệt hỗ trợ CSP3 sẽ **bỏ qua** `'self'` và các host allowlist ở `script-src` trong ví dụ. Do đó một thẻ script được parser đọc trực tiếp từ HTML vẫn **cần nonce**, dù URL ở `/js/app.js` hay ở CDN được liệt kê. Các host ở cuối chỉ đóng vai trò tương thích cho trình duyệt hỗ trợ mức CSP cũ hơn.
+In CSP Level 3, `'strict-dynamic'` permits root scripts carrying a valid nonce/hash to load child scripts dynamically. At the same time, CSP3-capable browsers **ignore** `'self'` and host allowlists inside `script-src` in this example. Consequently, any script tag parsed directly from HTML still **requires the nonce**, even for `/js/app.js` or the listed CDN URL. The trailing hosts serve solely as backward compatibility for older CSP implementations.
 
-Không thêm `'strict-dynamic'` nếu không cần ủy quyền tải script động: nó cũng trao khả năng tải script cho SDK được tin cậy, khiến rủi ro tăng lên nếu SDK tự tạo URL script từ dữ liệu attacker điều khiển. Khi có thể cấp nonce cho tất cả thẻ script tĩnh và không có loader động, `script-src 'nonce-{NONCE}'` là lựa chọn đơn giản hơn.
+Do not add `'strict-dynamic'` unless dynamic script delegation is actually needed: it grants script-loading capability to trusted SDKs, increasing risk if an SDK constructs script URLs from attacker-controlled data. If every static script tag can carry a nonce and no dynamic loader exists, `script-src 'nonce-{NONCE}'` is simpler.
 
-### 4.1. Tạo nonce và đặt CSP header trên Servlet
+### 4.1. Generating a Nonce and Setting the CSP Header on Servlet
 
-Đoạn sau minh họa một `OncePerRequestFilter` tạo 16 byte (128 bit) bằng `SecureRandom`, mã hóa Base64, đưa nonce vào request attribute và đặt header **trước khi** trang được render:
+The snippet below illustrates a `OncePerRequestFilter` generating 16 bytes (128 bits) via `SecureRandom`, Base64-encoding them, storing the nonce as a request attribute, and writing the header **before** the view renders:
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -221,7 +221,7 @@ public final class CspNonceFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Gắn filter vào Security filter chain để nó có mặt trước khi request đến MVC controller và view:
+Register the filter inside the Security filter chain so it runs before the request reaches MVC controllers and views:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -236,20 +236,20 @@ public class NonceSecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.addFilterBefore(new CspNonceFilter(), HeaderWriterFilter.class);
 
-        // Giữ cấu hình xác thực, CSRF, phân quyền và header khác
-        // của ứng dụng trong SecurityFilterChain này.
+        // Keep the application's authentication, CSRF, authorization, and other
+        // header configurations in this SecurityFilterChain.
         return http.build();
     }
 }
 ~~~
 
-Đây là **phương án thay thế** cho phần cấu hình `contentSecurityPolicy(...CSP)` tĩnh ở mục 3, không lắp đồng thời hai nơi phát CSP khác nhau vào cùng response. Với hệ thống có proxy/CDN cũng gắn CSP, cần chọn một điểm sở hữu header hoặc chủ động phối hợp nhiều policy: khi có nhiều header CSP, trình duyệt áp dụng **tất cả**, chính sách này không thể mở quyền bị chính sách khác chặn.
+This is an **alternative** to the static `contentSecurityPolicy(...CSP)` configuration in Section 3—do not emit two conflicting CSP writers on the same response. Where a proxy/CDN also attaches CSP, designate one header owner or deliberately coordinate multiple policies: when multiple CSP headers are present, browsers enforce **all** of them, so one policy can never re-open what another blocks.
 
-Trong ứng dụng Spring Boot, tránh vừa tự đăng ký `CspNonceFilter` như Servlet filter toàn cục, vừa đưa cùng filter vào Spring Security chain; ví dụ trên chỉ khởi tạo filter trực tiếp trong chain. Nếu có nhiều `SecurityFilterChain`, chain xử lý trang HTML phải chứa filter này.
+In Spring Boot applications, avoid registering `CspNonceFilter` as both a global Servlet filter and inside the Spring Security chain; the example instantiates it solely within the chain. With multiple `SecurityFilterChain` beans, ensure the chain serving HTML pages includes this filter.
 
-### 4.2. Đưa nonce vào template một cách có kiểm soát
+### 4.2. Passing the Nonce to Templates in a Controlled Way
 
-Với Spring MVC và Thymeleaf, controller đưa thuộc tính của request vào model:
+With Spring MVC and Thymeleaf, the controller exposes the request attribute to the model:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -267,7 +267,7 @@ public class DashboardController {
 }
 ~~~
 
-Trong `dashboard.html`, chỉ gắn nonce vào các script do template tin cậy khai báo:
+In `dashboard.html`, attach the nonce only to trusted scripts declared by the template:
 
 ~~~html
 <script th:src="@{/js/app.js}" th:attr="nonce=${cspNonce}" defer></script>
@@ -275,50 +275,50 @@ Trong `dashboard.html`, chỉ gắn nonce vào các script do template tin cậy
         th:attr="nonce=${cspNonce}" defer></script>
 ~~~
 
-Nếu script nội bộ cần bootstrap inline hợp lệ, nonce có thể gắn lên đúng thẻ `<script>` được server khai báo. Tuy nhiên ưu tiên chuyển code sang file riêng khi có thể, vì dễ quản lý, kiểm thử và cache asset.
+If an internal script genuinely needs inline bootstrapping, attach the nonce strictly to that server-declared `<script>` element. Still, prefer external files whenever possible for easier maintenance, testing, and asset caching.
 
-Các bất biến phải bảo đảm:
+Invariants to guarantee:
 
-- Nonce dùng cùng giá trị trong **header và các thẻ script được phép của một response**; response khác sinh giá trị mới, không dùng hằng số, timestamp hoặc giá trị có thể đoán.
-- Không thêm nonce bằng cách thay thế văn bản mọi chuỗi `<script>` trong HTML sau khi đã render; làm vậy có thể vô tình cấp nonce cho thẻ do attacker chèn.
-- Không đặt nonce vào dữ liệu public, cache dùng chung hoặc đoạn HTML được tái sử dụng cho nhiều người. Với trang HTML sinh nonce động, cần cấu hình cache phù hợp (thường là response cá nhân hóa không cache ở shared CDN).
-- Khi ứng dụng render lỗi, redirect hoặc HTML qua một chain khác, kiểm tra header và nonce thực tế của từng đường đi.
-- Nonce cho script không tự cấp quyền cho `fetch`, ảnh, font hay iframe; những tài nguyên này vẫn theo các directive riêng.
+- The nonce uses the exact same value in **the header and the permitted script tags of a single response**; subsequent responses generate fresh values—never constants, timestamps, or predictable values.
+- Never inject nonces via post-render string replacement across every `<script>` occurrence in HTML; doing so could accidentally bless attacker-injected tags.
+- Never place nonces into public data, shared caches, or HTML fragments reused across users. HTML responses with dynamic nonces must be configured so shared CDNs do not cache them across users.
+- When rendering error pages, redirects, or HTML through another chain, inspect actual headers and nonces on every path.
+- A script nonce does not authorize `fetch`, images, fonts, or iframes; those remain governed by their own directives.
 
-### 4.3. Lựa chọn hash, nonce và Subresource Integrity
+### 4.3. Choosing Between Hashes, Nonces, and Subresource Integrity
 
-| Cơ chế | Khi nào phù hợp | Điều cần lưu ý |
+| Mechanism | When Appropriate | Caveats |
 |---|---|---|
-| `'self'` + host allowlist | Trang chỉ tải file script từ tập origin kiểm soát được | Origin được cho phép có thể mang nhiều nội dung hơn dự kiến; khó chống bypass qua host đáng tin nhưng có endpoint nguy hiểm. |
-| `'nonce-...'` | HTML sinh động, server chọn script nào được chạy | Nonce phải mới cho từng response, được gắn nhất quán vào header và markup. |
-| `'sha256-...'` trong CSP | Một đoạn inline script cố định, không thuận tiện sinh nonce | Hash phụ thuộc chính xác vào nội dung script, kể cả khoảng trắng; thay script phải cập nhật hash. |
-| `'strict-dynamic'` | Script tin cậy cần tạo và tải script khác động | Truyền quyền tải script cho code đã tin cậy; cân nhắc riêng với SDK bên ngoài. |
-| Thuộc tính `integrity` (SRI) | Tải một file CDN có nội dung và phiên bản cố định | Giúp phát hiện file bị thay đổi so với hash dự kiến; không thay thế CSP và cần cấu hình CORS thích hợp cho tài nguyên cross-origin. |
+| `'self'` + host allowlist | Page loads scripts solely from controlled origins | Allowed origins may host unexpected endpoints; weaker against bypasses via dangerous endpoints on trusted hosts. |
+| `'nonce-...'` | Dynamically generated HTML where the server selects executable scripts | Nonce must be fresh per response and match consistently between header and markup. |
+| `'sha256-...'` in CSP | Static inline script snippet where dynamic nonces are impractical | Hash depends on exact script bytes including whitespace; editing the script requires updating the hash. |
+| `'strict-dynamic'` | Trusted scripts must dynamically create and load child scripts | Delegates script-loading trust to allowed code; evaluate risks carefully with external SDKs. |
+| `integrity` attribute (SRI) | Loading a CDN file with fixed content and pinned version | Detects file tampering against expected hash; does not replace CSP and requires proper CORS on cross-origin fetches. |
 
-SRI và CSP giải quyết các vấn đề khác nhau: SRI xác nhận nội dung tài nguyên tải từ CDN khớp hash dự kiến, còn CSP quyết định trình duyệt có được tải/thực thi loại tài nguyên từ nguồn đó hay không. Với SDK được nhà cung cấp cập nhật thường xuyên qua cùng URL, cần đánh giá rủi ro thay đổi nội dung, cơ chế pin phiên bản và phương án fallback trước khi chọn SRI.
+SRI and CSP solve different problems: SRI verifies that a CDN resource matches an expected content hash, while CSP governs whether the browser may load or execute that resource type from that source. For vendor SDKs updated frequently under a single URL, assess content-change risk, version pinning, and fallback behavior before adopting SRI.
 
-## 5. Thử chính sách trên trình duyệt và bằng Spring Security test
+## 5. Testing the Policy in the Browser and with Spring Security Tests
 
-Một bài CSP chỉ hoàn thành khi cả kịch bản được phép lẫn kịch bản tấn công giả lập đều cho kết quả dự kiến. Hãy chạy thử trên bản staging tương đương production, mở **Network → Headers** để xem response HTML và **Console** để tìm lỗi CSP.
+A CSP task is complete only when both allowed scenarios and simulated attacks behave as designed. Test against a production-like staging environment, inspecting **Network → Headers** for the HTML response and **Console** for CSP errors.
 
-| Ca thử | Hành động | Kết quả kỳ vọng |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| T1 | Tải `/js/app.js` | Hoạt động bình thường. Với strict CSP, thẻ script có nonce. |
-| T2 | Tải `https://cdn.metrics.example/sdk.js` | Hoạt động nếu thẻ script phù hợp policy. |
-| T3 | SDK gọi `https://api.metrics.example/v1/events` | Qua `connect-src`; server vẫn phải đáp ứng CORS nếu đây là request cross-origin. |
-| T4 | SDK tải `https://img.metrics.example/pixel.gif` | Qua `img-src`. |
-| T5 | Chèn thử `<script>alert(1)</script>` vào vùng dữ liệu không tin cậy | Không thực thi; ghi nhận vi phạm `script-src`. |
-| T6 | Thêm `onclick="alert(1)"` vào phần tử | Không thực thi khi không cho phép inline handler. |
-| T7 | Tải `https://unexpected.example/x.js` từ HTML | Bị chặn, kể cả khi server CDN bên ngoài trả HTTP 200. |
-| T8 | Gọi `fetch("https://unexpected.example/data")` | Bị chặn bởi `connect-src`. |
-| T9 | Thử `eval("2 + 2")` từ script đã được phép | Bị CSP chặn do không có `'unsafe-eval'`. |
-| T10 | Gắn trang quản trị vào một iframe từ origin khác | Bị chặn bởi `frame-ancestors 'none'`. |
-| T11 | Tải HTML hai lần ở phương án nonce | Hai response có nonce khác nhau; nonce mỗi response khớp thẻ script tương ứng. |
-| T12 | Script được nonce tải thêm script bằng DOM ở chế độ `'strict-dynamic'` | Script con có thể chạy nếu được loader tin cậy tạo đúng cách; kiểm tra cả nguồn mà SDK tải tiếp. |
+| T1 | Load `/js/app.js` | Runs normally. Under strict CSP, script tag carries the nonce. |
+| T2 | Load `https://cdn.metrics.example/sdk.js` | Runs if the script tag complies with policy. |
+| T3 | SDK calls `https://api.metrics.example/v1/events` | Permitted by `connect-src`; API server must still satisfy CORS if cross-origin. |
+| T4 | SDK loads `https://img.metrics.example/pixel.gif` | Permitted by `img-src`. |
+| T5 | Inject `<script>alert(1)</script>` into untrusted data | Does not execute; logs a `script-src` violation. |
+| T6 | Add `onclick="alert(1)"` to an element | Does not execute when inline handlers are disallowed. |
+| T7 | Load `https://unexpected.example/x.js` from HTML | Blocked, even if the external CDN returns HTTP 200. |
+| T8 | Call `fetch("https://unexpected.example/data")` | Blocked by `connect-src`. |
+| T9 | Execute `eval("2 + 2")` from an allowed script | Blocked by CSP because `'unsafe-eval'` is absent. |
+| T10 | Embed the admin page in an iframe on another origin | Blocked by `frame-ancestors 'none'`. |
+| T11 | Load HTML twice under the nonce strategy | Two responses have distinct nonces; each matches its own script tags. |
+| T12 | Nonced script dynamically adds a child script under `'strict-dynamic'` | Child script runs if created cleanly by the trusted loader; audit what sources the SDK loads next. |
 
-**Giới hạn của kiểm thử:** MockMvc/WebTestClient xác nhận header được phát ra; chúng không thực thi chính sách trình duyệt. Kiểm thử chặn script, iframe và tải tài nguyên cần trình duyệt thật hoặc công cụ browser automation.
+**Testing limitation:** MockMvc/WebTestClient verify that the header is emitted; they do not enforce browser policies. Verifying script, iframe, and resource blocking requires a real browser or browser automation tool.
 
-Ví dụ với MockMvc để phát hiện mất CSP do sửa cấu hình chain:
+MockMvc example to catch accidental loss of CSP during chain edits:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -345,11 +345,11 @@ class CspHeaderTest {
 }
 ~~~
 
-Thay `/dashboard` bằng endpoint HTML thực sự đi qua chain cần kiểm tra, đồng thời chuẩn bị authentication/test user nếu route yêu cầu đăng nhập. Với phương án nonce, bổ sung assertion header chứa `'nonce-` và thử hai response để đảm bảo nonce không tái sử dụng. Không đặt giá trị nonce cụ thể vào test vì nó phải ngẫu nhiên.
+Replace `/dashboard` with a real HTML endpoint handled by the target chain, providing authentication/test users if the route requires login. For the nonce strategy, assert that the header contains `'nonce-` and compare two consecutive responses to prove nonces do not repeat. Never assert a fixed nonce value since it must be random.
 
-## 6. Triển khai an toàn bằng Report-Only
+## 6. Safe Rollout Using Report-Only
 
-Trước khi đưa CSP vào chế độ chặn, phát policy dự định dưới header `Content-Security-Policy-Report-Only`. Spring Security hỗ trợ trực tiếp:
+Before switching CSP to enforcement mode, deploy the candidate policy under `Content-Security-Policy-Report-Only`. Spring Security supports this directly:
 
 ~~~java
 http.headers(headers -> headers
@@ -360,68 +360,68 @@ http.headers(headers -> headers
 );
 ~~~
 
-Cấu hình HTTP reporting endpoint tương ứng (nếu hỗ trợ `report-to`):
+Configure the matching HTTP reporting endpoint (when using `report-to`):
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://portal.example/csp-report"
 Content-Security-Policy-Report-Only: default-src 'none'; script-src 'self' https://cdn.metrics.example; object-src 'none'; base-uri 'none'; report-uri /csp-report; report-to csp-endpoint
 ~~~
 
-Đây là minh họa cho **chính sách tĩnh**. Endpoint `/csp-report` phải được triển khai trước khi bật thu thập: tiếp nhận POST hợp lệ của `application/csp-report` (cơ chế cũ) và `application/reports+json` (Reporting API), giới hạn kích thước/rate, loại bỏ dữ liệu nhạy cảm khỏi log và không tin nội dung báo cáo do client gửi. Nếu Spring Security đang bật CSRF, cần xử lý riêng POST report vốn không có CSRF token; chỉ cân nhắc bỏ yêu cầu token cho đúng endpoint nhận report vô trạng thái và có biện pháp chống lạm dụng. `report-uri` đang được thay thế bởi `report-to` nhưng vẫn thường được cấu hình song song vì khả năng hỗ trợ trên trình duyệt khác nhau.
+This illustrates a **static policy**. Deploy the `/csp-report` endpoint before enabling collection: accept valid `application/csp-report` (legacy) and `application/reports+json` (Reporting API) POSTs, enforce size/rate limits, scrub sensitive fields from logs, and never blindly trust client-sent report payloads. If Spring Security CSRF is active, handle tokenless POST reports deliberately—consider CSRF exemption strictly for that stateless report-collection route with abuse controls. `report-uri` is being superseded by `report-to`, though both are commonly configured together for browser compatibility.
 
-Trình tự triển khai:
+Rollout sequence:
 
-1. **Inventory:** ghi nhận tất cả script, request, ảnh, style, iframe thực sự được trang dùng; loại script không còn cần.
-2. **Report-Only:** đưa chính sách ứng viên lên staging; tập hợp report theo trang, browser, `effective-directive` và `blocked-uri`.
-3. **Phân loại:** phân biệt tài nguyên hợp lệ bị chặn, extension của người dùng, lỗi cấu hình và script bất thường. Chỉ thêm origin có bằng chứng sử dụng và chủ sở hữu rõ ràng.
-4. **Enforce:** đổi sang `Content-Security-Policy` sau khi chức năng chính hoạt động và chính sách ổn định; tiếp tục quan sát lỗi Console, report và luồng đăng nhập/thanh toán.
-5. **Hồi quy:** chạy lại bộ test khi bổ sung SDK, đổi CDN, thay bundle, nâng cấp Spring Security hoặc sửa cơ chế render trang.
+1. **Inventory:** catalog every script, network request, image, style, and iframe actually used by the page; remove unused scripts.
+2. **Report-Only:** deploy the candidate policy to staging and aggregate reports by page, browser, `effective-directive`, and `blocked-uri`.
+3. **Triage:** separate legitimate blocked assets from user browser extensions, misconfigurations, and anomalous scripts. Add an origin only with verified usage evidence and a clear owner.
+4. **Enforce:** switch to `Content-Security-Policy` once core flows work and reports stabilize; continue watching Console errors, reports, and login/checkout flows.
+5. **Regression:** re-run the suite whenever adding an SDK, changing CDNs, updating bundles, upgrading Spring Security, or modifying page rendering.
 
-Có thể chạy **đồng thời** policy hiện hành dạng Enforce và một policy đề xuất chặt hơn dạng Report-Only để đánh giá thay đổi tiếp theo. Khi test nonce bằng Report-Only phải dùng cùng logic phát nonce cho markup; nonce không khớp sẽ tạo report ngay cả với script hợp lệ.
+You can run an enforced baseline policy **simultaneously** with a stricter proposed policy in Report-Only to evaluate upcoming tightening. When testing nonces under Report-Only, use the same nonce-generation logic for markup; mismatched nonces trigger false violation reports even for valid scripts.
 
-## 7. Chẩn đoán lỗi tích hợp thường gặp
+## 7. Diagnosing Common Integration Failures
 
-| Triệu chứng | Nguyên nhân có khả năng cao | Cách xử lý |
+| Symptom | Most Likely Cause | Resolution |
 |---|---|---|
-| Script nội bộ bị chặn sau khi bật `'strict-dynamic'` | Thẻ script ở HTML thiếu nonce; trình duyệt CSP3 bỏ qua `'self'` trong `script-src` | Gắn nonce từ đúng response vào thẻ script gốc hoặc điều chỉnh chiến lược CSP. |
-| SDK tải được nhưng `fetch` trả thông báo CSP violation | `connect-src` không chứa origin API | Bổ sung origin API được kiểm chứng vào `connect-src`; sau đó kiểm tra riêng CORS. |
-| `fetch` qua CSP nhưng trình duyệt vẫn báo lỗi CORS | Server API không cho phép origin/method/header tương ứng theo CORS | Cấu hình CORS phía server API; CSP không cấp quyền đọc response cross-origin. |
-| SDK không hiện giao diện | SDK cần CSS inline, frame, worker, ảnh hoặc script con chưa được kiểm kê | Đọc violation report theo directive; xin danh sách domain và yêu cầu kỹ thuật từ vendor; chỉ mở quyền cần thiết. |
-| Trang hoạt động ở staging nhưng hỏng sau CDN/proxy | Proxy ghi đè CSP, nhiều CSP được áp dụng đồng thời, hoặc HTML nonce bị cache | Kiểm tra raw headers của response cuối cùng, cấu hình proxy và cache của HTML. |
-| `nonce` xuất hiện trong header nhưng script vẫn bị chặn | Header và HTML dùng nonce khác nhau, nonce thiếu ở thẻ hoặc được sinh sau thời điểm render | Lấy nonce từ một request attribute/model duy nhất cho mỗi response. |
-| Inline `onclick` hoặc `eval` bị chặn | Code còn phụ thuộc cách thực thi bị CSP hạn chế | Chuyển event handler sang JS tách file, bỏ `eval`; không mở `'unsafe-inline'` hay `'unsafe-eval'` để chữa nhanh. |
-| Có hàng loạt report từ trình duyệt cá nhân | Extension, ad blocker hoặc môi trường browser khác nhau | Đối chiếu user agent, document URL và đường đi thực tế; không tự động thêm host lạ vào allowlist. |
+| Internal scripts blocked after enabling `'strict-dynamic'` | HTML `<script>` tags lack the nonce; CSP3 browsers ignore `'self'` in `script-src` | Attach the response's nonce to root script tags or adjust the CSP strategy. |
+| SDK loads, but `fetch` triggers a CSP violation | `connect-src` omits the API origin | Add the verified API origin to `connect-src`; then check CORS separately. |
+| `fetch` passes CSP, yet browser reports a CORS error | API server does not allow the origin, method, or header via CORS | Configure CORS on the API server; CSP does not grant cross-origin read access. |
+| SDK UI fails to render | SDK requires inline CSS, an iframe, worker, image, or child script missed in inventory | Inspect violation reports by directive; request vendor domain/technical specs; open only required permissions. |
+| Page works on staging, breaks behind CDN/proxy | Proxy overwrites CSP, multiple CSP headers apply together, or nonced HTML is cached | Inspect raw headers on the final response, proxy rules, and HTML caching. |
+| `nonce` appears in header, yet scripts remain blocked | Header and HTML use different nonces, tag lacks nonce, or nonce was generated after rendering | Read the nonce from a single per-response request attribute/model. |
+| Inline `onclick` or `eval` blocked | Code still relies on CSP-restricted execution patterns | Move event handlers to external JS and eliminate `eval`; never enable `'unsafe-inline'` or `'unsafe-eval'` as a quick fix. |
+| Flood of reports from individual browsers | Extensions, ad blockers, or varied browser environments | Correlate user agents, document URLs, and actual routes; never blindly allowlist unknown hosts. |
 
-Những lưu ý trong triển khai Spring Security:
+Spring Security deployment reminders:
 
-- **Nhiều SecurityFilterChain:** request chỉ dùng chain đầu tiên khớp matcher. Kiểm tra chain phục vụ HTML, logout, error page và các route khác cần CSP; tránh chỉ cấu hình cho API.
-- **Reverse proxy:** header cuối cùng mới quyết định hành vi browser. Hai CSP enforced cùng xuất hiện sẽ cùng được áp dụng, không phải policy đứng sau ghi đè quyền của policy trước trong browser.
-- **CSP so với CSRF/CORS:** CSP quyết định những tài nguyên và hành động trang được phép sử dụng. CSRF bảo vệ các thao tác có trạng thái khỏi request giả mạo; CORS quyết định script cross-origin có được đọc response hay không. Ba cơ chế bổ trợ nhau.
-- **CSP so với XSS:** tiếp tục encode output đúng ngữ cảnh, kiểm soát đầu vào và tránh DOM API nguy hiểm như gán HTML không tin cậy vào `innerHTML`. CSP là lớp giảm thiểu tác hại khi cơ chế khác sơ suất, không thay thế việc sửa nguồn XSS.
-- **SDK ngoài:** cần xem xét cập nhật phiên bản, hợp đồng xử lý dữ liệu, quyền truy cập DOM và hiệu ứng khi CDN bị xâm nhập. Tắt SDK khỏi trang nhạy cảm nếu không cần.
+- **Multiple SecurityFilterChains:** each request runs only the first chain matching its matcher. Verify the chains serving HTML, logout, error pages, and other CSP-requiring routes rather than configuring only API chains.
+- **Reverse proxies:** the final response headers determine browser behavior. Two enforced CSP headers on the same response are intersected by the browser—a later header cannot re-grant what an earlier header forbade.
+- **CSP vs. CSRF/CORS:** CSP restricts which resources and actions a page may use. CSRF protects state-changing requests against forgery; CORS governs whether cross-origin scripts may read responses. All three complement each other.
+- **CSP vs. XSS:** continue context-aware output encoding, input controls, and avoiding dangerous DOM APIs like assigning untrusted HTML to `innerHTML`. CSP is a damage-mitigation layer, not a substitute for fixing XSS sources.
+- **Third-party SDKs:** review version updates, data processing agreements, DOM access, and CDN compromise blast radius. Remove unneeded SDKs from sensitive pages.
 
-## 8. Bài tập áp dụng và tiêu chí hoàn thành
+## 8. Practice Exercises and Acceptance Criteria
 
-**Bài tập 1 — Lập policy:** Cho trang có `/js/app.js`, SDK ở `https://cdn.metrics.example`, API ở `https://api.metrics.example` và ảnh ở `https://img.metrics.example`. Hãy viết CSP chặn inline JS, `eval` và script từ origin lạ. Đối chiếu với policy ở mục 3, giải thích vì sao phải khai báo `connect-src` riêng.
+**Exercise 1 — Policy Design:** Given a page using `/js/app.js`, an SDK at `https://cdn.metrics.example`, an API at `https://api.metrics.example`, and images at `https://img.metrics.example`, write a CSP blocking inline JS, `eval`, and scripts from unknown origins. Compare with Section 3 and explain why `connect-src` must be declared separately.
 
-**Bài tập 2 — Nâng lên nonce:** Giả sử SDK tạo thêm phần tử script bằng JavaScript. Hãy chuyển sang policy dựa trên nonce, xác định chỗ sinh nonce, vị trí gắn `nonce` trong template và cân nhắc có thật sự cần `'strict-dynamic'` hay không. Kiểm tra hai response liên tiếp và chứng minh nonce thay đổi.
+**Exercise 2 — Upgrading to Nonces:** Suppose the SDK dynamically creates additional script elements via JavaScript. Migrate to a nonce-based policy, identify where the nonce is generated and attached in the template, and evaluate whether `'strict-dynamic'` is truly necessary. Inspect two consecutive responses and prove the nonce changes.
 
-**Bài tập 3 — Điều tra lỗi:** Sau deploy, `/js/app.js` bị chặn dù có `'self'`, trong khi API đo lường cũng thất bại. Với mỗi lỗi, hãy đọc `effective-directive` và `blocked-uri`, giải thích nguyên nhân liên quan đến `'strict-dynamic'` hoặc `connect-src`, rồi đưa ra sửa đổi tối thiểu.
+**Exercise 3 — Failure Investigation:** After deployment, `/js/app.js` is blocked despite `'self'`, and the metrics API call also fails. For each error, inspect `effective-directive` and `blocked-uri`, explain the root cause involving `'strict-dynamic'` or `connect-src`, and propose the minimal fix.
 
-**Tiêu chí nghiệm thu:**
+**Acceptance criteria:**
 
-- Response HTML cuối cùng có đúng header CSP cho môi trường đã chọn; không có cấu hình CSP trùng lặp ngoài ý muốn.
-- Script nội bộ và SDK đã kiểm duyệt chạy được; các request `fetch`/ảnh thật được phân loại đúng directive.
-- Inline script không có nonce/hash, event handler inline, `eval` và script nguồn lạ không được thực thi trong chế độ Enforce.
-- Nếu dùng nonce, giá trị đủ ngẫu nhiên, thay đổi từng response và khớp các thẻ script được phép.
-- Report-Only đã được quan sát trước khi enforce; các ngoại lệ được giải thích bằng nhu cầu chức năng và bằng chứng kỹ thuật.
-- Không làm mất cấu hình xác thực, CSRF, CORS và security headers khác của Spring Security khi tích hợp CSP.
+- Final HTML responses carry the exact CSP header for the target environment, with no unintended duplicate CSP headers.
+- Approved internal scripts and SDK run cleanly; real `fetch` and image requests map to the right directives.
+- Nonce-less/hash-less inline scripts, inline event handlers, `eval`, and unknown-origin scripts are blocked in Enforce mode.
+- When using nonces, values are cryptographically random, change per response, and match allowed script tags.
+- Report-Only was observed prior to enforcement; exceptions are justified by functional need and technical evidence.
+- Integrating CSP does not drop Spring Security authentication, CSRF, CORS, or other security headers.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
 - [Spring Security — Security HTTP Response Headers (Servlet)](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
 - [Spring Security — Security HTTP Response Headers (Reactive)](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
 - [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP)
-- [MDN — script-src và strict-dynamic](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src)
+- [MDN — script-src and strict-dynamic](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src)
 - [OWASP Cheat Sheet — Content Security Policy](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html)
 - [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP3/)

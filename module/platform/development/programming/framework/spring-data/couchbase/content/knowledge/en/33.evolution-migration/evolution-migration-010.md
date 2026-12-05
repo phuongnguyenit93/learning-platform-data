@@ -1,39 +1,39 @@
-# Kiểm thử dữ liệu cũ, sao lưu và phương án khôi phục khi di trú lỗi
+# Testing Legacy Data, Backups, and Recovery Plans for Failed Migrations
 
-Trong module **SPRING_DATA_COUCHBASE**, dữ liệu ứng dụng thường là các **JSON document** được ánh xạ bởi Spring Data Couchbase thông qua `@Document`, `@Id`, `@Scope`, `@Collection` và `CouchbaseRepository`/`CouchbaseTemplate`. Khác với việc chỉ thay một class Java rồi chạy unit test, **di trú dữ liệu** phải làm việc với những document được ghi bởi nhiều phiên bản ứng dụng, có trường bị thiếu, kiểu dữ liệu không đồng nhất, expiration/TTL khác nhau và cập nhật đồng thời từ hệ thống đang hoạt động.
+In the **SPRING_DATA_COUCHBASE** module, application data typically consists of **JSON documents** mapped by Spring Data Couchbase via `@Document`, `@Id`, `@Scope`, `@Collection`, and `CouchbaseRepository`/`CouchbaseTemplate`. Unlike changing one Java class and running unit tests, **data migrations** must deal with documents written by multiple application releases, missing fields, inconsistent types, varying expirations/TTLs, and concurrent updates from a live system.
 
-Một migration có thể chạy hết 100% batch mà vẫn làm hỏng dữ liệu: bộ chuyển đổi đã đặt sai `tenantId`, làm mất trường mở rộng không biết trước, chuyển nhầm số tiền, làm hết hạn TTL, hoặc ghi đè một update mới bằng bản document cũ. Ngược lại, **một bản sao lưu được tạo thành công chưa chứng minh có thể phục hồi**: cần kiểm tra phạm vi dữ liệu, quyền truy cập, tính nhất quán của snapshot, thao tác restore trên môi trường cô lập và khả năng đối soát những thay đổi phát sinh sau thời điểm backup.
+A migration can run through 100% of its batches and still corrupt data: the converter set the wrong `tenantId`, dropped unknown extension fields, misconverted monetary amounts, reset TTLs, or overwrote fresh updates with stale snapshots. Conversely, **a backup finishing with success does not prove recoverability**: you must verify scope coverage, access permissions, snapshot consistency, restore execution in an isolated environment, and how to handle writes that occurred after the backup timestamp.
 
-Bài học thuộc chương **Tiến hóa và di trú**, tập trung vào ba việc có quan hệ chặt chẽ:
+This lesson belongs to the **Evolution and Migration** chapter and focuses on three tightly linked pillars:
 
-1. **Kiểm thử dữ liệu cũ** và bảo đảm ứng dụng đọc/ghi đúng khi các thế hệ document cùng tồn tại.
-2. **Sao lưu có thể kiểm chứng** để hỗ trợ phục hồi khi script, mapping hoặc thao tác vận hành gây mất/sai dữ liệu.
-3. **Phương án khôi phục có điểm quyết định rõ ràng**, phân biệt rollback phiên bản ứng dụng, sửa dữ liệu tiến tới (forward fix), và restore dữ liệu từ backup.
+1. **Testing legacy data** and ensuring applications read and write accurately while multiple document generations coexist.
+2. **Verifiable backups** capable of supporting recovery if scripts, mappings, or operator actions drop or corrupt data.
+3. **Recovery plans with explicit decision gates**, distinguishing application binary rollbacks, forward data repairs (forward fixes), and restoring data from backups.
 
-Ví dụ xuyên suốt là chuyển document khách hàng trong Couchbase từ cấu trúc v1 sang v2 mà vẫn phục vụ yêu cầu trong thời gian chuyển đổi. Các nguyên tắc cũng áp dụng khi đổi bucket/scope/collection, tách một document thành nhiều document, backfill chỉ mục SQL++, chuẩn hóa TTL hoặc đổi cách lưu CAS.
+The running example upgrades customer documents in Couchbase from v1 to v2 while continuing to serve live requests during the transition. The same principles apply when changing buckets/scopes/collections, splitting one document into many, backfilling SQL++ indexes, normalizing TTLs, or changing CAS usage.
 
-> **Nguyên tắc cốt lõi:** Chỉ được gọi migration là an toàn khi bạn biết **đã di trú document nào, chưa di trú document nào, phiên bản ứng dụng nào còn đọc được chúng, backup nào có thể restore và sẽ làm gì với các write xuất hiện sau backup**.
+> **Core principle:** Call a migration safe only when you know **which documents were migrated, which remain unmigrated, which app versions can still read them, which backup can actually be restored, and what happens to writes arriving after that backup**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Lập **bản kiểm kê legacy data** theo keyspace, document type, `schemaVersion`, phân bố kiểu JSON, TTL và các ngoại lệ.
-- Thiết kế **golden fixtures** cho dữ liệu v0/v1/v2, document thiếu trường, `null`, kiểu sai, văn bản Unicode và document không xác định.
-- Viết bộ chuyển đổi **idempotent, bảo toàn dữ liệu** và tách validation nghiệp vụ khỏi thao tác ghi.
-- Hiểu vì sao `@Version`/CAS giúp chống ghi đè stale document nhưng không thay thế backup.
-- Kiểm thử migration khi **người dùng vẫn đang ghi**, kể cả xung đột CAS, resume sau crash và re-run toàn batch.
-- Phân biệt **backup**, **export**, **replication** và **rollback script**; không xem một file JSON export là backup đầy đủ toàn cụm.
-- Lập kế hoạch `cbbackupmgr` theo bộ phiên bản, vị trí lưu, quyền, retention và restore drill.
-- Tính **RPO/RTO** và biết khi nào full restore có thể làm mất dữ liệu hợp lệ phát sinh sau backup.
-- Thiết kế quy trình **expand → migrate/backfill → verify → cutover → contract** có rollback window.
-- Chọn giữa **rollback application**, **selective data repair**, **forward fix** và **restore vào môi trường cô lập**.
-- Kiểm chứng metadata liên quan: bucket/scope/collection, indexes, RBAC, transaction ATR, TTL, CAS và query consistency.
-- Lập ma trận kiểm thử và checklist go/no-go trước khi chuyển một hệ thống Spring Data Couchbase lên schema mới.
+- Build a **legacy data inventory** across keyspaces, document types, `schemaVersion`, JSON type distributions, TTLs, and anomalies.
+- Design **golden fixtures** covering v0/v1/v2 data, missing fields, `null`s, mistyped fields, Unicode text, and unrecognized documents.
+- Write **idempotent, lossless converters** and separate business validation from database write operations.
+- Understand why `@Version`/CAS prevents stale overwrites yet never replaces backups.
+- Test migrations while **users keep writing**, including CAS conflicts, crash-resume recovery, and full batch re-runs.
+- Distinguish **backups**, **exports**, **replication**, and **rollback scripts**; never treat a JSON export file as a full cluster backup.
+- Plan `cbbackupmgr` usage across versions, storage locations, permissions, retention, and restore drills.
+- Calculate **RPO/RTO** and recognize when a full restore would lose valid post-backup writes.
+- Design **expand → migrate/backfill → verify → cutover → contract** workflows with an explicit rollback window.
+- Choose among **application rollbacks**, **selective data repair**, **forward fixes**, and **isolated-environment restores**.
+- Verify related metadata: bucket/scope/collection, indexes, RBAC, transaction ATRs, TTL, CAS, and query consistency.
+- Build a test matrix and go/no-go checklist before promoting a Spring Data Couchbase schema change.
 
-## 2. Tình huống xuyên suốt: document khách hàng v1 → v2
+## 2. Running Scenario: Customer Document v1 → v2
 
-Giả sử hệ thống quản lý khách hàng lưu document trong:
+Suppose a customer management system stores documents in:
 
 ```text
 Bucket: appdata
@@ -43,7 +43,7 @@ Collection: customers
 Key: customer::tenant-a::C001
 ```
 
-Document v1:
+v1 document:
 
 ```json
 {
@@ -57,7 +57,7 @@ Document v1:
 }
 ```
 
-Phiên bản mới muốn gom thông tin hồ sơ và liên hệ:
+The new version groups profile and contact information:
 
 ```json
 {
@@ -77,25 +77,25 @@ Phiên bản mới muốn gom thông tin hồ sơ và liên hệ:
 }
 ```
 
-Ở giai đoạn **expand**, ta **giữ tạm các field v1** `name` và `email` để ứng dụng cũ còn đọc được document. Chỉ sau khi đã xác minh không còn reader/writer v1, mới cân nhắc **contract** để bỏ các field cũ; đây là một thay đổi rủi ro cao và cần backup/rollback plan riêng.
+During the **expand** phase, we **temporarily retain the v1 fields** `name` and `email` so older applications can still read documents. Only after verifying zero v1 readers or writers remain should you consider **contracting** old fields—a high-risk change requiring its own backup and rollback plan.
 
-### 2.1. Vì sao không tự tách họ và tên?
+### 2.1. Why Not Split Given Name and Family Name Automatically?
 
-`name = "Nguyễn Văn An"` không cho phép một thuật toán chung tách chính xác mọi tên người, đặc biệt với cách đặt tên nhiều ngôn ngữ. Vì vậy ví dụ v2 dùng `displayName` **giữ nguyên chuỗi gốc**, không tự suy `firstName`/`lastName` rồi ghi đè thông tin người dùng.
+`name = "Nguyễn Văn An"` cannot be split reliably by a generic heuristic across every personal name, especially across multilingual naming conventions. Therefore v2's `displayName` **preserves the original string** rather than guessing `firstName`/`lastName` and corrupting user records.
 
-Đây là một nguyên tắc kiểm thử quan trọng: **migration không được tự tạo dữ liệu mà thuật toán không thể suy ra đáng tin cậy**.
+This is a key testing rule: **migrations must never fabricate data that cannot be reliably inferred**.
 
-### 2.2. Mục tiêu thực tế
+### 2.2. Practical Objectives
 
-- API v1 còn đọc được dữ liệu khi ứng dụng mới được triển khai.
-- API v2 đọc được document v1 và v2 trong giai đoạn chuyển tiếp.
-- Migration có thể chạy lại mà không làm tăng `loyaltyPoints` hay xóa field không biết trước.
-- Mọi document được chuyển về dạng v2 hợp lệ hoặc được đưa vào danh sách lỗi có thể điều tra.
-- Nếu migration sai, có đường **ngừng write, phục hồi hoặc sửa tiến tới** mà không xóa mất những update hợp lệ phát sinh trong lúc chuyển đổi.
+- v1 APIs continue reading data while the new app rolls out.
+- v2 APIs read both v1 and v2 documents during the transition window.
+- Migrations can re-run without inflating `loyaltyPoints` or deleting unknown fields.
+- Every document either reaches valid v2 shape or lands in an investigable error list.
+- If migration breaks data, you have a path to **halt writes, restore, or repair forward** without erasing valid writes that landed during the transition.
 
-## 3. Đừng nhầm schema Java với schema của dữ liệu đang tồn tại
+## 3. Do Not Confuse the Java Schema With Stored Data Schemas
 
-Spring Data Couchbase có thể ánh xạ một class:
+Spring Data Couchbase may map a class:
 
 ```java
 @Document
@@ -117,55 +117,55 @@ public class CustomerDocument {
 }
 ```
 
-Nhưng thay code thành:
+Simply changing the Java code to:
 
 ```java
 private Profile profile;
 private Contact contact;
 ```
 
-**không tự biến các document cũ thành JSON mới**. Những document thiếu `profile`/`contact` có thể được ánh xạ với giá trị `null` hoặc phát lỗi tùy converter/constructor/validation.
+**does not transform existing documents into the new JSON**. Documents missing `profile`/`contact` may deserialize as `null` or throw errors depending on converters, constructors, and validation.
 
-### 3.1. Rủi ro từ primitive field
+### 3.1. Risks From Primitive Fields
 
-Khi dữ liệu cũ thiếu `loyaltyPoints`, một primitive `long` có thể dẫn tới giá trị mặc định `0` ở đường mapping cụ thể. Điều đó dễ làm một document **chưa có giá trị** bị hiểu nhầm thành document có đúng **0 điểm**.
+When legacy data lacks `loyaltyPoints`, a primitive `long` can silently materialize as `0` in certain mapping paths. That easily causes a document **without a recorded value** to be mistaken for one holding **0 points**.
 
-Ở đường đọc tương thích, cân nhắc wrapper `Long` hoặc mô hình phân biệt trạng thái **MISSING / NULL / VALID / INVALID**. Không gán default nghiệp vụ nếu chưa có quy tắc và số liệu phê duyệt.
+On compatible read paths, prefer the `Long` wrapper or a model distinguishing **MISSING / NULL / VALID / INVALID**. Never assign business defaults without approved rules and data profiling.
 
-### 3.2. `@Version` không phải `schemaVersion`
+### 3.2. `@Version` Is Not `schemaVersion`
 
-Hai giá trị khác nhau:
+These are separate concepts:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `schemaVersion` trong JSON | Biểu thị thế hệ cấu trúc dữ liệu ứng dụng |
-| `@Version Long` của Spring Data Couchbase | CAS metadata cho optimistic locking trong operation được hỗ trợ |
-| SDK `GetResult.cas()` | Token kiểm tra stale write ở cấp document |
-| Migration run version | Phiên bản code/chính sách của job backfill |
-| API version | Hợp đồng HTTP/DTO, có thể khác schemaVersion |
+| `schemaVersion` in JSON | Indicates the application's data-structure generation |
+| Spring Data Couchbase `@Version Long` | CAS metadata for optimistic locking in supported operations |
+| SDK `GetResult.cas()` | Document-level stale-write check token |
+| Migration run version | Code/policy version of the backfill job |
+| API version | HTTP/DTO contract; may differ from `schemaVersion` |
 
-Không tự đặt `@Version` thành `schemaVersion`, không tự cộng CAS và không dùng CAS token để quyết định một document thuộc v1 hay v2.
+Never set `@Version` to `schemaVersion`, never increment CAS manually, and never use CAS tokens to decide whether a document is v1 or v2.
 
-## 4. Nguyên tắc đầu tiên: kiểm kê trước khi sửa
+## 4. First Principle: Inventory Before Mutating
 
-Trước khi chạy script, lập danh mục:
+Before running any script, catalog:
 
-- **Môi trường**: production/staging/test, cluster, phiên bản Couchbase Server, SDK, Spring Data, Spring Boot và JDK.
-- **Keyspace**: bucket, scope, collection, document type, key pattern và tenant.
-- **Schema thực tế**: phiên bản v0/v1/v2, document không có version, field thiếu, `null`, kiểu dữ liệu sai.
-- **Quy mô**: số document, kích thước trung bình/lớn nhất, phân bố theo tenant, tốc độ create/update/delete.
-- **TTL/expiration**: document vĩnh viễn và document có hạn; giá trị nào được kỳ vọng giữ nguyên.
-- **Indexes**: các secondary indexes, Query Service và index build state.
-- **Readers/writers**: phiên bản ứng dụng nào đang đọc/ghi, worker/batch/event consumer nào sử dụng field cũ.
-- **Ràng buộc nghiệp vụ**: uniqueness, CAS, trạng thái, liên kết key, tổng/counter, quyền truy cập tenant.
-- **Backup/restore**: bản backup gần nhất, retention, restore test gần nhất, thời gian hoàn thành thực đo.
-- **External integrations**: CDC/stream, Kafka/outbox, caches, search index, các hệ thống khác có thể tiếp tục ghi.
+- **Environments:** production/staging/test, clusters, and versions of Couchbase Server, SDK, Spring Data, Spring Boot, and JDK.
+- **Keyspaces:** buckets, scopes, collections, document types, key patterns, and tenants.
+- **Actual schemas:** v0/v1/v2 versions, versionless documents, missing fields, `null`s, and mistyped values.
+- **Scale:** document counts, average/max sizes, tenant skew, create/update/delete rates.
+- **TTL/expiration:** permanent vs. expiring documents; which lifetimes must stay intact.
+- **Indexes:** secondary indexes, Query Service load, and index build states.
+- **Readers/writers:** which app versions read/write, and which workers, batches, or event consumers depend on old fields.
+- **Business constraints:** uniqueness, CAS, statuses, linked keys, totals/counters, tenant access boundaries.
+- **Backup/restore:** latest backup, retention, last restore drill, and measured completion times.
+- **External integrations:** CDC/streams, Kafka/outboxes, caches, search indexes, and external writers.
 
-Không bắt đầu từ giả định “mọi document có cùng class Java” chỉ vì hiện tại Repository chỉ ánh xạ một entity.
+Never start from the assumption “every document matches one Java class” merely because the Repository currently maps one entity.
 
-## 5. Kiểm kê schemaVersion bằng SQL++
+## 5. Inventorying `schemaVersion` With SQL++
 
-Ví dụ keyspace:
+Example keyspace query:
 
 ```sql
 SELECT IFMISSINGORNULL(c.schemaVersion, "MISSING") AS versionLabel,
@@ -175,24 +175,24 @@ WHERE c.docType = "customer"
 GROUP BY IFMISSINGORNULL(c.schemaVersion, "MISSING");
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 | versionLabel | documentCount |
 | --- | ---: |
 | `MISSING` | 850 |
-| `1` | 125.000 |
-| `2` | 2.100 |
+| `1` | 125,000 |
+| `2` | 2,100 |
 | `"legacy"` | 17 |
 
-**Không bỏ qua 850 document thiếu version hoặc 17 document có version kiểu chuỗi.** Cần phân loại chúng theo cấu trúc thực tế và quyết định convert, quarantine hay can thiệp thủ công.
+**Never ignore the 850 versionless documents or the 17 documents with a string version.** Classify them by actual structure and decide whether to convert, quarantine, or remediate manually.
 
-### 5.1. Điều kiện lọc là một giả định
+### 5.1. Filter Clauses Are Assumptions
 
-Query trên dùng `WHERE c.docType = "customer"`, nên **không đếm document thiếu `docType`**. Nếu lịch sử có document chưa có discriminator, phải bổ sung phương pháp kiểm kê theo key pattern, scan đã kiểm soát, danh sách key từ nguồn dữ liệu hoặc báo cáo khác.
+The query above uses `WHERE c.docType = "customer"`, so it **skips documents missing `docType`**. If historical data lacks discriminators, supplement inventory with key-pattern checks, controlled scans, upstream key lists, or auxiliary reports.
 
-Không dùng một truy vấn chỉ đếm document “đẹp” để tuyên bố đã bao phủ toàn bộ dữ liệu.
+Never declare full data coverage based solely on a query filtering only “clean” documents.
 
-### 5.2. Index và scan consistency
+### 5.2. Indexes and Scan Consistency
 
 ```sql
 CREATE INDEX ix_customer_migration
@@ -202,13 +202,13 @@ ON `appdata`.`crm`.`customers` (
 );
 ```
 
-Đây là index minh họa; phải đánh giá truy vấn, version, tài nguyên và tác động build index trước khi tạo trên môi trường thật. **Không có secondary index phù hợp, SQL++ query có thể không chạy hoặc rất tốn chi phí.**
+This is an illustrative index; evaluate queries, versions, capacity, and index-build impact before creating it in live environments. **Without a matching secondary index, SQL++ queries may fail or perform costly full scans.**
 
-Khi có write mới, secondary index có thể cập nhật bất đồng bộ. `REQUEST_PLUS` có thể yêu cầu mức scan consistency phù hợp **tại thời điểm query**, nhưng **không biến các lần đếm khác nhau thành cùng một snapshot toàn cục** và không thay thế việc kiểm soát nguồn write.
+While new writes arrive, secondary indexes update asynchronously. `REQUEST_PLUS` enforces request-time scan consistency **for that query**, yet **does not turn separate count queries into one global snapshot** and never replaces controlling active writers.
 
-## 6. Phân biệt MISSING, NULL, sai kiểu và sai nghĩa
+## 6. Distinguish MISSING, NULL, Wrong Type, and Invalid Meaning
 
-Bốn trường hợp không tương đương:
+Four non-equivalent documents:
 
 ```json
 {"docType":"customer", "name":"Nguyễn Văn An"}
@@ -226,105 +226,105 @@ Bốn trường hợp không tương đương:
 {"docType":"customer", "name":" "}
 ```
 
-| Trường hợp | Rủi ro | Chính sách gợi ý |
+| Case | Risk | Suggested policy |
 | --- | --- | --- |
-| `name` MISSING | Chưa có dữ liệu lịch sử | Chỉ dùng fallback nếu quy tắc được phê duyệt |
-| `name=null` | Trạng thái cố ý hoặc lỗi importer | Phân biệt với MISSING khi điều tra |
-| `name=42` | Sai kiểu | Quarantine, không ép số thành tên người |
-| `name=" "` | Sai nghĩa dù đúng kiểu | Quy định blank/whitespace hợp lệ hay không |
-| Email không chuẩn | Validation/nguồn dữ liệu cũ | Không âm thầm đổi email hoặc xóa user |
-| `schemaVersion="2"` | Version lưu sai kiểu | Quy tắc sửa riêng, không cho qua như số `2` |
-| `profile` đã có nhưng không phải object | Converter có thể lỗi | Không ghi đè không điều kiện |
+| `name` MISSING | Missing historical field | Use fallback only if approved by rules |
+| `name=null` | Deliberate state or importer bug | Keep distinct from MISSING during investigation |
+| `name=42` | Wrong type | Quarantine; never coerce numbers into human names |
+| `name=" "` | Invalid semantics despite valid type | Explicitly define whether blank/whitespace is allowed |
+| Non-standard email | Legacy data/validation gap | Never silently alter emails or delete users |
+| `schemaVersion="2"` | Version stored as wrong type | Explicit repair rule; do not treat like number `2` |
+| Pre-existing non-object `profile` | Converter may crash | Never overwrite unconditionally |
 
-Migration phải tách **dữ liệu có thể chuyển chắc chắn** khỏi **dữ liệu cần điều tra**. Số record lỗi không nên được giấu bằng `onErrorContinue` hay một default tùy tiện.
+Migrations must separate **safely convertible data** from **data needing investigation**. Faulty records must never be hidden via `onErrorContinue` or arbitrary defaults.
 
-## 7. Lập bộ golden fixtures cho dữ liệu cũ
+## 7. Building Golden Fixtures for Legacy Data
 
-Một thư viện fixture tốt phản ánh **dữ liệu thực tế đã được ẩn danh** và các trường hợp biên, không chỉ một JSON tự viết cho happy path.
+A strong fixture suite reflects **anonymized real-world data** and edge cases, not just one hand-crafted happy-path JSON document.
 
-| Fixture | Đầu vào | Kết quả kỳ vọng |
+| Fixture | Input | Expected outcome |
 | --- | --- | --- |
-| `legacy-v1-happy` | `name` và `email` dạng chuỗi | V2 có `profile.displayName` và `contact.emailRaw` giữ nguyên |
-| `legacy-v0-no-version` | Thiếu `schemaVersion`, có fields v1 hợp lệ | Có thể chuyển sau khi xác định đúng dạng legacy |
-| `already-v2` | `schemaVersion=2`, dữ liệu v2 hợp lệ | No-op, không ghi lại không cần thiết |
-| `legacy-missing-name` | Thiếu `name` | Quarantine hoặc fallback đã được duyệt |
-| `legacy-null-email` | `email=null` | Hợp đồng null rõ, không tạo chuỗi `"null"` |
-| `legacy-wrong-name-type` | `name` là number/array | Quarantine |
-| `legacy-extra-fields` | Có `customAttributes` chưa được class mới biết | Không làm mất field |
-| `legacy-unicode` | Dấu tiếng Việt và ký tự nhiều byte | Bảo toàn chính xác |
-| `legacy-invalid-date` | Mốc thời gian thiếu timezone | Không tự đoán múi giờ |
-| `legacy-expiring` | Có TTL còn 10 phút | Không biến thành document vĩnh viễn |
-| `legacy-expired` | Document có thể hết hạn trong lúc job | Xử lý not found; không hồi sinh |
-| `legacy-concurrent-update` | CAS thay đổi giữa get và replace | Retry có giới hạn, đọc lại |
-| `legacy-missing-type` | Không có `docType` | Phân loại bằng rule đã được phê duyệt |
-| `v2-partial` | Version 2 nhưng thiếu field mới | Báo dữ liệu chưa hợp lệ, không coi version là bằng chứng duy nhất |
-| `future-v3` | Version lớn hơn ứng dụng hỗ trợ | Không downgrade âm thầm |
-| `mixed-tenant` | Key nói tenant-a, body nói tenant-b | Quarantine/security alert |
+| `legacy-v1-happy` | String `name` and `email` | v2 with `profile.displayName` and `contact.emailRaw` intact |
+| `legacy-v0-no-version` | Missing `schemaVersion`, valid v1 fields | Convertible once legacy fingerprint is confirmed |
+| `already-v2` | `schemaVersion=2`, valid v2 data | No-op; avoid unnecessary rewrites |
+| `legacy-missing-name` | Missing `name` | Quarantine or approved fallback |
+| `legacy-null-email` | `email=null` | Explicit null contract; never synthesize string `"null"` |
+| `legacy-wrong-name-type` | `name` is number/array | Quarantine |
+| `legacy-extra-fields` | Has `customAttributes` unknown to new class | Preserve fields intact |
+| `legacy-unicode` | Vietnamese diacritics and multi-byte chars | Preserved byte-for-byte in meaning |
+| `legacy-invalid-date` | Timestamp lacking timezone | Never guess timezone |
+| `legacy-expiring` | 10-minute remaining TTL | Never turns into a permanent document |
+| `legacy-expired` | Document may expire mid-job | Handle not-found; never resurrect |
+| `legacy-concurrent-update` | CAS changes between get and replace | Bounded retry with re-read |
+| `legacy-missing-type` | Missing `docType` | Classify using approved rules |
+| `v2-partial` | Version 2 yet missing new fields | Flag invalid; never treat version label as sole proof |
+| `future-v3` | Version higher than app supports | Never silently downgrade |
+| `mixed-tenant` | Key says `tenant-a`, body says `tenant-b` | Quarantine / security alert |
 
-Nên có fixture cho cả **document từng bị phần mềm cũ ghi sai** và **document có cấu trúc hoàn toàn lạ**. Không dùng tên, email, địa chỉ hay thông tin nhạy cảm production nguyên trạng trong bộ test công khai.
+Include fixtures for both **documents written badly by old bugs** and **unfamiliar shapes**. Never put real production names, emails, addresses, or sensitive data into public test suites.
 
-## 8. Invariant trước, sau và xuyên suốt migration
+## 8. Invariants Before, After, and Throughout Migration
 
-Không chỉ kiểm tra `schemaVersion=2`. Viết rõ điều gì **phải được bảo toàn**:
+Never check only `schemaVersion=2`. Explicitly state what **must remain preserved**:
 
-1. Document key không đổi nếu mục tiêu chỉ là bổ sung field.
-2. `tenantId` giữ nguyên và phù hợp quy tắc định danh.
-3. `loyaltyPoints` không thay đổi; không tràn, không âm nếu domain cấm.
-4. `status` không được tự chuyển từ `ACTIVE` sang `DISABLED` hoặc ngược lại.
-5. Chuỗi `name` được giữ nguyên ở `profile.displayName`, bao gồm Unicode và khoảng trắng có ý nghĩa.
-6. `email` được giữ nguyên ở `contact.emailRaw`; nếu thêm email chuẩn hóa, lưu thành field **riêng** có chính sách.
-7. Những field chưa thuộc migration, ví dụ `customAttributes`, **không bị xóa**.
-8. Document có TTL không tự trở thành document không hạn; metadata expiration cần được bảo toàn khi contract yêu cầu.
-9. Migration một document hai lần không làm đổi giá trị sau lần đầu.
-10. Tất cả writer mới sau cutover tuân thủ schema và không ghi lại v1 trái phép.
+1. Document keys stay unchanged when the goal is purely adding fields.
+2. `tenantId` stays unchanged and matches key naming rules.
+3. `loyaltyPoints` never changes, overflows, or turns negative if forbidden by domain rules.
+4. `status` never flips between `ACTIVE` and `DISABLED`.
+5. `name` stays identical in `profile.displayName`, preserving Unicode and meaningful whitespace.
+6. `email` stays identical in `contact.emailRaw`; if normalized emails are added, store them in a **separate** policy-governed field.
+7. Out-of-scope fields such as `customAttributes` **are never deleted**.
+8. TTL-bearing documents do not become permanent; expiration metadata stays preserved per contract.
+9. Migrating a document twice produces no changes after the first run.
+10. All post-cutover writers obey the new schema and never reintroduce v1.
 
-### 8.1. Test metamorphic/idempotency
+### 8.1. Metamorphic / Idempotency Tests
 
-Nếu `M` là bộ chuyển đổi v1 → v2:
+If `M` is the v1 → v2 converter:
 
 \[
 M(M(d)) = M(d)
 \]
 
-trên tập document hợp lệ. Và với invariant \(I\):
+over valid documents. And for every preserved invariant \(I\):
 
 \[
 I(d) = I(M(d))
 \]
 
-đối với các thuộc tính phải bảo toàn.
+for attributes that must not change.
 
-Đây là kiểm thử **tính chất của converter**. Nó không tự chứng minh backup hay thao tác ghi database an toàn.
+These test **converter properties**. They do not by themselves prove backups or database writes are safe.
 
-## 9. Đường triển khai an toàn: expand → migrate → verify → cutover → contract
+## 9. Safe Deployment Path: Expand → Migrate → Verify → Cutover → Contract
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê legacy + risk assessment"] --> B["Triển khai reader tương thích v1/v2"]
-    B --> C["Sao lưu và restore rehearsal"]
-    C --> D["Backfill có checkpoint + CAS"]
-    D --> E["Verify số liệu + dữ liệu mẫu + bất biến"]
+    A["Inventory legacy + risk assessment"] --> B["Deploy v1/v2-compatible readers"]
+    B --> C["Take backup and run restore rehearsal"]
+    C --> D["Backfill with checkpoints + CAS"]
+    D --> E["Verify counts + samples + invariants"]
     E --> F{"Go / No-go"}
-    F -->|"NO-GO"| G["Dừng job, rollback app / selective repair"]
-    F -->|"GO"| H["Chuyển read path sang v2 từng phần"]
-    H --> I["Theo dõi lỗi và drift"]
-    I --> J["Chặn legacy writers"]
-    J --> K["Contract field v1 sau rollback window"]
+    F -->|"NO-GO"| G["Stop job, roll back app / selective repair"]
+    F -->|"GO"| H["Gradually switch read paths to v2"]
+    H --> I["Monitor errors and drift"]
+    I --> J["Block legacy writers"]
+    J --> K["Contract v1 fields after rollback window"]
 ```
 
-**Expand** trước khi xóa: ứng dụng mới hiểu cả hai dạng document, trong khi write mới có thể tạm mang cả field v1 và v2.
+**Expand** before deleting: new apps read both formats while new writes can temporarily carry both v1 and v2 fields.
 
-**Migrate/backfill** sau khi có đường đọc tương thích: cập nhật dữ liệu cũ theo batch, có checkpoint và CAS.
+**Migrate/backfill** after compatible readers are live: update legacy data in batches with checkpoints and CAS.
 
-**Verify** trước cutover: so record counts, invariants, lỗi, sample deep-diff, expiration và các writer còn sống.
+**Verify** prior to cutover: check record counts, invariants, error rates, sample deep-diffs, expirations, and remaining active writers.
 
-**Cutover** theo từng phần: bật feature flag, canary tenant, theo dõi và giữ đường quay lại.
+**Cutover** incrementally: feature flags, tenant canaries, close monitoring, and an intact rollback path.
 
-**Contract** chỉ khi hết thời hạn cần rollback và không còn client dùng field cũ. Đây thường là bước **khó đảo ngược nhất**.
+**Contract** only once the rollback window closes and zero clients read old fields. This is usually the **hardest step to reverse**.
 
-## 10. Cơ chế đọc tương thích phải hoạt động trước migration
+## 10. Compatible Reads Must Work Before Migration Starts
 
-Một service v2 cần chấp nhận document v1 mà không tạo ra giá trị sai:
+A v2 service must accept v1 documents without fabricating bad values:
 
 ```text
 readCustomer(id):
@@ -332,32 +332,32 @@ readCustomer(id):
 
     if schemaVersion == 2 and shape valid:
         parseV2(raw)
-    else if schemaVersion == 1 or legacy fingerprint được chấp nhận:
+    else if schemaVersion == 1 or accepted legacy fingerprint:
         parseLegacyView(raw)
     else:
         reject/quarantine/raise migration-compatibility error
 ```
 
-Không giải quyết vấn đề bằng cách:
+Never solve this with:
 
 ```java
 CustomerDocument doc = repository.findById(id).orElseThrow();
-return doc.getProfile().getDisplayName(); // NPE nếu profile MISSING.
+return doc.getProfile().getDisplayName(); // NPE if profile is MISSING.
 ```
 
-Thay vào đó, tạo một **anti-corruption layer/compatibility adapter** để ánh xạ v1/v2 thành một domain view có validation rõ. Khi đã xử lý được dữ liệu cũ, ứng dụng có thể được triển khai **trước job backfill**, giảm nguy cơ cutover đồng thời.
+Instead, build an **anti-corruption layer / compatibility adapter** mapping v1 and v2 into a validated domain view. Once legacy data is handled cleanly, the new app can deploy **before the backfill job**, eliminating risky simultaneous cutovers.
 
-### 10.1. Không để mapping “nuốt” dữ liệu bất thường
+### 10.1. Never Let Mappers Silently Swallow Anomalous Types
 
-Nếu JSON chứa `loyaltyPoints = "150"` dưới dạng string nhưng domain mong `long`, không nên tự tin rằng mọi converter đều đổi đúng. Kiểm tra loại và báo lỗi dữ liệu nếu không có rule chuyển kiểu được phê duyệt.
+If JSON stores `loyaltyPoints = "150"` as a string while the domain expects `long`, never assume every converter coerces it safely. Inspect types and raise data errors unless an approved conversion rule exists.
 
-### 10.2. Phân biệt unknown schema với missing document
+### 10.2. Distinguish Unknown Schemas From Missing Documents
 
-Một document chưa hỗ trợ v3 không phải `404 NOT_FOUND`. Nếu ứng dụng mới gặp v3 hoặc shape không thể parse, báo một lỗi **compatibility/data-quality** riêng, đo lường và xử lý, tránh xóa/ghi đè document để “sửa NPE”.
+An unsupported v3 document is not `404 NOT_FOUND`. If a service encounters v3 or unparseable shapes, emit a dedicated **compatibility/data-quality** error, measure and investigate it—never delete or overwrite the document to “fix an NPE.”
 
-## 11. Converter minh họa: bảo toàn field cũ trong pha expand
+## 11. Illustrative Converter: Preserving Old Fields During Expand
 
-Đoạn Java dưới đây minh họa chuyển đổi **cấu trúc JSON** trên một document v1 hợp lệ, không thực hiện I/O.
+The Java snippet below illustrates transforming **JSON structure** on a valid v1 document with zero I/O.
 
 ```java
 package com.example.crm.migration;
@@ -371,29 +371,29 @@ public final class CustomerV2Converter {
     public static JsonObject convert(JsonObject source) {
         if (!"customer".equals(source.getString("docType"))) {
             throw new IllegalArgumentException(
-                    "Không đúng document type customer");
+                    "Invalid customer document type");
         }
 
         Integer version = source.getInt("schemaVersion");
 
         if (version != null && version > 2) {
             throw new IllegalArgumentException(
-                    "Không được downgrade future schema");
+                    "Cannot downgrade future schema");
         }
 
         if (version != null && version == 2) {
             validateV2(source);
-            return source; // No-op; writer không cần replace.
+            return source; // No-op; writer does not need to replace.
         }
 
         String oldName = source.getString("name");
         if (oldName == null || oldName.isBlank()) {
             throw new IllegalArgumentException(
-                    "Legacy customer thiếu name hợp lệ");
+                    "Legacy customer is missing valid name");
         }
 
-        // Minh họa deep-copy bằng JSON serialization;
-        // cần đánh giá loại dữ liệu đặc thù và serializer thực tế.
+        // Illustrative deep-copy via JSON serialization;
+        // verify special numeric/custom types on your serializer.
         JsonObject result =
                 JsonObject.fromJson(source.toString());
 
@@ -405,7 +405,7 @@ public final class CustomerV2Converter {
         String existing = profile.getString("displayName");
         if (existing != null && !existing.equals(oldName)) {
             throw new IllegalArgumentException(
-                    "Tên legacy và profile hiện tại mâu thuẫn");
+                    "Legacy name conflicts with existing profile");
         }
 
         profile.put("displayName", oldName);
@@ -421,14 +421,14 @@ public final class CustomerV2Converter {
             String current = contact.getString("emailRaw");
             if (current != null && !current.equals(email)) {
                 throw new IllegalArgumentException(
-                        "Email legacy và contact mâu thuẫn");
+                        "Legacy email conflicts with existing contact");
             }
 
             contact.put("emailRaw", email);
             result.put("contact", contact);
         }
 
-        // Giữ name/email cũ trong giai đoạn expand.
+        // Keep legacy name/email during expand phase.
         result.put("schemaVersion", 2);
         validateV2(result);
         return result;
@@ -440,27 +440,27 @@ public final class CustomerV2Converter {
                 || profile.getString("displayName") == null
                 || profile.getString("displayName").isBlank()) {
             throw new IllegalArgumentException(
-                    "V2 thiếu profile.displayName");
+                    "V2 is missing profile.displayName");
         }
     }
 }
 ```
 
-**Điều kiện quan trọng:**
+**Critical conditions:**
 
-- Ví dụ giả định `schemaVersion` là **số nguyên hoặc missing**. Nếu nó là chuỗi `"2"`, SDK getter có thể báo lỗi kiểu; job phải phân loại/quarantine chứ không tự bỏ qua.
-- `source.getObject("profile")` cần được bảo vệ trước trường hợp field là array/string; dữ liệu sai kiểu đi vào quarantine, không cố convert mọi giá trị.
-- Nếu tài liệu `name` và `profile.displayName` mâu thuẫn, không chọn “lấy cái nào cũng được”; phải có policy source of truth.
-- `JsonObject.fromJson(source.toString())` là cách minh họa clone cho JSON đơn giản, không phải bảo đảm bảo toàn mọi biểu diễn số/kiểu mở rộng trong mọi serializer. Test deep-diff trên dữ liệu đặc thù.
-- **Không xóa field cũ** ở pha expand, tránh ứng dụng v1 bị lỗi sau một bản deploy có thể rollback.
+- This example assumes `schemaVersion` is an **integer or missing**. If stored as string `"2"`, SDK getters may throw type errors; jobs must classify and quarantine rather than silently skipping.
+- Protect `source.getObject("profile")` in case the field is an array or string; route mistyped data to quarantine rather than coercing arbitrary values.
+- If `name` and `profile.displayName` disagree, never pick “whichever”; enforce a source-of-truth policy.
+- `JsonObject.fromJson(source.toString())` illustrates cloning simple JSON and does not guarantee preserving every extended numeric representation across all serializers. Deep-diff test specialized payloads.
+- **Never delete old fields** during the expand phase so v1 apps do not break if you roll back a deploy.
 
-### 11.1. Converter không cần mở transaction nhiều document
+### 11.1. Single-Document Converters Do Not Need Multi-Document Transactions
 
-Việc chuyển đổi thuần một JSON document là một hàm. Đối với migration **một document tại một thời điểm**, CAS-controlled replace có thể đủ để chống ghi đè update đồng thời. Nếu migration tách một customer thành **nhiều document có invariant**, phải đánh giá multi-document transaction và phạm vi API hỗ trợ.
+Pure JSON conversion is a single-document function. For **one document at a time**, CAS-guarded replace prevents overwriting concurrent updates. Only when splitting a customer into **multiple documents sharing an invariant** must you evaluate multi-document transactions and API support boundaries.
 
-## 12. Ghi backfill với CAS để không ghi đè dữ liệu mới
+## 12. Backfill Writes With CAS to Preserve Newer Updates
 
-Mẫu SDK một document:
+Single-document SDK pattern:
 
 ```java
 package com.example.crm.migration;
@@ -485,7 +485,7 @@ public final class CustomerBackfill {
 
         Integer version = current.getInt("schemaVersion");
         if (version != null && version == 2) {
-            // Validate shape để tránh v2 hỏng, rồi no-op.
+            // Validate shape to catch broken v2, then no-op.
             CustomerV2Converter.convert(current);
             return;
         }
@@ -503,29 +503,29 @@ public final class CustomerBackfill {
 }
 ```
 
-**Cảnh báo về API/version:** `ReplaceOptions.preserveExpiry(true)` và hành vi giữ expiration cần kiểm tra theo phiên bản Couchbase Server/Java SDK. Nếu tổ hợp version không hỗ trợ, phải chọn đường update khác đã được kiểm thử hoặc bảo toàn expiration theo API phù hợp. **Không xóa dòng preserveExpiry rồi giả định TTL vẫn đúng**.
+**API/version warning:** check `ReplaceOptions.preserveExpiry(true)` and expiry preservation on your exact Couchbase Server and Java SDK versions. If your combination lacks support, pick a tested alternative update path or preserve expiration via an appropriate API. **Never delete `preserveExpiry` and assume TTL stays untouched.**
 
-### 12.1. Tại sao cần CAS?
+### 12.1. Why Is CAS Needed?
 
 Timeline:
 
 ```text
 T1 Backfill: get customer C001, points=150, CAS=A
 T2 Application: update points=180, CAS=B
-T3 Backfill: replace toàn JSON cũ với points=150, CAS=A
+T3 Backfill: replace whole old JSON with points=150, CAS=A
 ```
 
-Với CAS, bước T3 bị từ chối thay vì âm thầm ghi đè 180 bằng 150. Khi gặp CAS mismatch:
+With CAS, T3 is rejected instead of overwriting 180 back down to 150. On a CAS mismatch:
 
-1. Ghi nhận conflict theo key/migration run.
-2. Đọc lại **document mới**.
-3. Chạy converter lại trên dữ liệu mới.
-4. Retry có **giới hạn và backoff**.
-5. Nếu conflict liên tục, đưa key vào retry queue/quarantine, không khóa toàn job mãi.
+1. Record the conflict against the key and migration run.
+2. Re-read the **latest document**.
+3. Re-run the converter over the new data.
+4. Retry with **bounds and backoff**.
+5. On repeated conflicts, route the key to a retry queue/quarantine rather than stalling the entire job.
 
-### 12.2. Không retry cùng snapshot cũ
+### 12.2. Never Retry With the Same Old Snapshot
 
-Sai:
+Wrong:
 
 ```java
 for (int i = 0; i < 5; i++) {
@@ -534,47 +534,47 @@ for (int i = 0; i < 5; i++) {
                 replaceOptions().cas(oldCas));
         break;
     } catch (RuntimeException ignored) {
-        // Vẫn giữ oldCas và oldUpdatedJson.
+        // Still reusing oldCas and oldUpdatedJson.
     }
 }
 ```
 
-Đúng là **đọc lại và chuyển đổi lại theo trạng thái mới** sau khi xác định exception thuộc loại có thể retry. Không catch mọi exception: permission, invalid payload và CAS conflict phải được phân loại khác nhau.
+The right approach is **re-reading and re-converting from fresh state** after verifying the exception is retryable. Never catch every exception indiscriminately: permissions, invalid payloads, and CAS conflicts require distinct handling.
 
-### 12.3. Spring Data `@Version` cũng không thay kiểm tra shape
+### 12.3. Spring Data `@Version` Also Does Not Replace Shape Validation
 
-Một entity `@Version Long` có thể phát hiện stale write ở Repository/Template operations được hỗ trợ. Nhưng nếu mapper v2 làm mất field cũ **trước khi save**, CAS chỉ nói “không có update song song”; nó **không chứng minh transformation không phá dữ liệu**.
+`@Version Long` detects stale writes on supported Repository and Template operations. Yet if a v2 mapper drops old fields **before saving**, CAS only confirms “no concurrent writer intervened”—it **does not prove the transformation preserved data**.
 
-Vì vậy migration payload-lạ thường nên kiểm soát raw JSON và có test round-trip thay vì mù quáng đọc entity mới rồi `save` lại toàn bộ.
+That is why migrations facing unfamiliar payloads should inspect raw JSON and run round-trip tests rather than blindly loading a new entity and calling `save`.
 
-## 13. Giữ TTL: kiểm thử riêng metadata expiration
+## 13. Preserving TTL: Test Expiration Metadata Explicitly
 
-Một Couchbase document có thể có **expiration/TTL**, ví dụ session, mã xác minh, reservation hoặc dữ liệu tạm. Nếu backfill dùng thao tác thay document không giữ expiration, một document vốn hết hạn sau 10 phút có thể trở thành dữ liệu giữ lâu hơn dự kiến, hoặc bị gán một TTL mới không đúng.
+Couchbase documents may carry **expiration/TTL**, such as sessions, verification codes, reservations, or temporary data. If backfills replace documents without preserving expiration, a document meant to expire in 10 minutes can turn permanent or receive an unintended TTL.
 
-### 13.1. Test expiration trước và sau
+### 13.1. Pre- and Post-Migration Expiration Tests
 
-Ở môi trường test:
+In a test environment:
 
-1. Insert một document legacy có expiry dự kiến gần, ví dụ khoảng 10 phút.
-2. Đọc lại trạng thái expiration bằng API/metadata được phiên bản hỗ trợ, ghi thời gian trước migration.
-3. Chạy backfill.
-4. Đọc lại expiration sau migration.
-5. Assert không bị xóa hoặc gia hạn ngoài policy, với dung sai do độ phân giải/thời gian xử lý.
-6. Kiểm tra document thực sự hết hạn theo chính sách trên fixture phù hợp.
+1. Insert a legacy document with a near-term expiry, e.g., ~10 minutes.
+2. Read back its expiration via your version's supported API/metadata and record it pre-migration.
+3. Run the backfill.
+4. Read expiration back post-migration.
+5. Assert expiration was neither cleared nor extended outside policy, allowing tolerance for resolution and processing time.
+6. Verify the document actually expires per policy on a matching fixture.
 
-**Đừng test chính xác tới millisecond** nếu server/API làm tròn hoặc thông tin expiry có độ phân giải riêng.
+**Never assert exact millisecond equality** when servers or APIs round expiry values or expose coarse resolution.
 
-### 13.2. Expired document có thể biến mất giữa scan và replace
+### 13.2. Documents Can Expire Between Scan and Replace
 
-Một key được SQL++ liệt kê lúc T1 có thể hết hạn lúc T2. Khi `get` trả not found, đừng tự `upsert` một document được tạo từ snapshot cũ để “sửa lỗi”. Điều đó có thể **hồi sinh dữ liệu đã hết hạn hợp lệ**.
+A key listed by SQL++ at T1 can expire by T2. When `get` returns not found, never `upsert` a document reconstructed from an old snapshot to “fix” it—that **resurrects validly expired data**.
 
-### 13.3. TTL khác retention cho migration checkpoint
+### 13.3. Customer TTLs Differ From Migration Checkpoint Retention
 
-TTL của customer là đặc tính dữ liệu nghiệp vụ. TTL của migration run/checkpoint là đặc tính vận hành. Không gắn cùng một default expiry cho cả hai và không để checkpoint bị xóa trước khi có thể resume hoặc kiểm toán.
+Customer TTL is a business data retention rule. Migration run/checkpoint retention is operational metadata. Never apply the same default expiry to both, and never let checkpoints expire before resumption or audits finish.
 
-## 14. Backfill theo batch: checkpoint, idempotency và restart
+## 14. Batched Backfills: Checkpoints, Idempotency, and Restarts
 
-Một backfill an toàn cần có định danh run, batch và trạng thái:
+A safe backfill tracks run identity, batches, and counters:
 
 ```json
 {
@@ -592,9 +592,9 @@ Một backfill an toàn cần có định danh run, batch và trạng thái:
 }
 ```
 
-Các số chỉ là minh họa; trong một báo cáo thật, các bộ đếm phải **được định nghĩa sao cho không đếm lặp batch sau resume** hoặc cung cấp hai nhóm metric: số attempt và số unique keys đã xử lý.
+Numbers are illustrative; in real reports, define counters so **resuming a batch never double-counts keys**, or expose two distinct metric families: execution attempts vs. unique keys handled.
 
-### 14.1. Quy trình batch gợi ý
+### 14.1. Recommended Batch Loop
 
 ```text
 initializeMigrationRun(runId, targetVersion)
@@ -624,112 +624,112 @@ after scan:
     mark VERIFIED only when gates pass
 ```
 
-### 14.2. Checkpoint không phải bằng chứng mọi write đã commit
+### 14.2. Checkpoints Are Not Proof Every Write Committed
 
-Nếu process crash **sau replace nhưng trước checkpoint**, khi resume có thể xử lý lại key đó. Vì vậy converter phải **idempotent**, và trạng thái `already valid v2` phải là no-op an toàn.
+If the process crashes **after replace yet before saving the checkpoint**, resuming may revisit that key. Therefore converters must be **idempotent**, and `already valid v2` must be a safe no-op.
 
-Ngược lại, nếu ghi checkpoint **trước replace**, crash có thể làm bỏ sót key. Luôn thiết kế sao cho re-scan không gây hỏng và có bước verify/catch-up cuối.
+Conversely, writing checkpoints **before replace** lets crashes skip keys permanently. Always persist checkpoints **after** confirmed processing and pair with final catch-up scans to detect gaps.
 
-### 14.3. Pagination đúng cho tập đang thay đổi
+### 14.3. Proper Pagination Over a Mutating Dataset
 
-`OFFSET` trên SQL++ khi dữ liệu đang được cập nhật có thể gây **bỏ sót hoặc đọc trùng** vì vị trí các row thay đổi. Nên xem xét phân trang theo key/cursor, snapshot inventory đã lưu, hoặc cơ chế scan/stream được công cụ hỗ trợ.
+Using `OFFSET` in SQL++ while documents change can **skip or duplicate keys** as row positions shift. Prefer key/cursor pagination, persisted inventory manifests, or tool-supported scan/stream APIs.
 
-Nhưng keyset pagination cũng cần quy định **thời điểm thêm/xóa key và late writes**. Không tuyên bố chỉ thay OFFSET bằng last-key là có snapshot nhất quán.
+Even keyset pagination must specify **how newly created/deleted keys and late writes are handled**. Never claim replacing `OFFSET` with `lastKey` produces an immutable snapshot.
 
-## 15. Giới hạn tải để migration không làm sập production
+## 15. Load Limiting So Migrations Never Topple Production
 
-- Chọn batch size theo độ trễ/p95 và khả năng phục vụ của Couchbase, không chỉ theo RAM của worker.
-- Có **rate limit, max concurrency và backpressure**.
-- Giữ thời gian đọc–chuyển đổi–replace ngắn để giảm CAS conflict.
-- Không chạy một transaction nhiều document kéo dài hàng giờ cho toàn bộ backfill.
-- Kiểm tra Index/Query Service khi dùng SQL++ inventory; KV read/write tác động Data Service.
-- Giới hạn retry, jitter/backoff, circuit breaker/pause khi cluster quá tải.
-- Theo dõi latency read/write, queue depth, timeout, conflict, mutation rate và error distribution.
-- Có kill switch **dừng ghi migration mới** mà không làm ứng dụng người dùng chết theo.
+- Size batches for Couchbase p95 latency and cluster headroom, not just worker RAM.
+- Enforce **rate limits, max concurrency, and backpressure**.
+- Keep the read–convert–replace window short to minimize CAS conflicts.
+- Never run a multi-hour multi-document transaction across an entire backfill.
+- Monitor Index/Query Service load during SQL++ inventory; KV reads/writes load the Data Service.
+- Bound retries with jitter/backoff and circuit-break/pause when the cluster overloads.
+- Watch read/write latency, queue depth, timeouts, conflicts, mutation rate, and error distribution.
+- Provide a kill switch that **halts new migration writes** without taking down user-facing traffic.
 
-### 15.1. Multi-document migration cần boundary khác
+### 15.1. Multi-Document Migrations Need Different Boundaries
 
-Nếu v1 customer sẽ được **tách thành profile document và preference document** mà chúng phải cùng tồn tại mới hợp lệ, một CAS replace trên source không đủ. Cân nhắc transaction cho **nhóm document của cùng customer**, hoặc workflow expand với marker và reconciliation nếu không thể atomic.
+If v1 customers will be **split into separate profile and preference documents** that must exist together, single-key CAS replace is insufficient. Evaluate per-customer transactions or an expand workflow with state markers and reconciliation when atomicity isn't supported across the boundary.
 
-Không gộp hàng triệu customer trong một transaction; chọn **đơn vị nhỏ, có thể retry và xác minh riêng**.
+Never wrap millions of customers in one transaction; keep units **small, retryable, and independently verifiable**.
 
-## 16. Xử lý writer v1 chạy song song với job migration
+## 16. Handling v1 Writers Running Alongside Migration Jobs
 
-Một hệ thống thường có API pods, scheduled jobs, message consumers và admin scripts. Nếu writer cũ còn ghi cấu trúc v1 sau khi migration đã chuyển C001 sang v2, nó có thể **xóa field v2 bằng full-document replace** hoặc ghi dữ liệu v1 mới.
+Systems have API pods, scheduled jobs, message consumers, and admin scripts. If an old writer keeps emitting v1 bodies after migration upgraded C001 to v2, it can **wipe out v2 fields via full-document replace** or write fresh v1 documents.
 
-### 16.1. Các chiến lược thường gặp
+### 16.1. Common Transition Strategies
 
-| Chiến lược | Lợi ích | Rủi ro |
+| Strategy | Benefit | Risk |
 | --- | --- | --- |
-| Dừng write trong maintenance window | Dễ lấy snapshot và verify | Downtime/queue backlog |
-| Deploy reader/writer tương thích trước | Giảm downtime | Cần test hai thế hệ dữ liệu |
-| Dual-field write trong một document | Ứng dụng cũ và mới cùng đọc | Hai bản field có thể mâu thuẫn nếu writer không đồng bộ |
-| Ghi v2 làm chuẩn, reader v1 adapter | Có source of truth rõ | App v1 không hỗ trợ có thể không rollback |
-| Dual-write sang hai collections | Hỗ trợ đổi keyspace | Cần transaction/outbox/reconciliation, không tự atomic |
-| CDC/change stream/catch-up | Giảm khoảng lệch khi online backfill | Cần contract và checkpoint/version phù hợp |
-| Blue/green keyspace | Cutover/restore rõ hơn | Chi phí nhân đôi và đồng bộ writes |
+| Stop writes in maintenance window | Easy snapshots and verification | Downtime / queued backlog |
+| Deploy compatible readers/writers first | Minimizes downtime | Must test two data generations |
+| Dual-field writes in one document | Old and new apps both read cleanly | Fields drift if writers aren't synchronized |
+| Write v2 canonical, v1 reader adapter | Clear single source of truth | Unsupported v1 apps cannot roll back |
+| Dual-write across two collections | Supports keyspace moves | Needs transactions/outbox/reconciliation; not auto-atomic |
+| CDC/change stream/catch-up | Shrinks lag during online backfill | Requires contracts, checkpoints, and version guards |
+| Blue/green keyspaces | Cleaner cutover and restore | Double storage cost and write sync |
 
-Không chọn `dual-write` chỉ vì nó nghe an toàn. Hai `collection.upsert` độc lập sang old/new collections vẫn có thể **commit một bên và lỗi một bên**.
+Never pick `dual-write` purely because it sounds safe. Two independent `collection.upsert` calls to old and new collections can **commit one side and fail the other**.
 
-### 16.2. Điểm chốt write contract
+### 16.2. Write-Contract Cutoff Gate
 
-Trước cutover:
+Before cutover:
 
-- Xác định **phiên bản ứng dụng nhỏ nhất** còn chạy.
-- Kiểm tra mọi writer có tuân thủ tương thích v2 hay không.
-- Chặn hoặc nâng cấp batch scripts dùng field cũ.
-- Ghi nhận cách xử lý write giữa lần scan cuối và cutover.
-- Có kế hoạch **catch-up/reconciliation** sau khi writers chuyển sang chính sách mới.
+- Identify the **lowest application version** still running.
+- Verify every writer honors v2 compatibility.
+- Block or upgrade batch scripts touching legacy fields.
+- Define handling for writes arriving between final scan and cutover.
+- Prepare **catch-up and reconciliation** once writers adopt the new policy.
 
-## 17. Kiểm thử compatibility giữa ứng dụng cũ và mới
+## 17. Compatibility Testing Between Old and New Releases
 
-Lập ma trận:
+Build a matrix:
 
-| Reader | Writer | Document | Kỳ vọng |
+| Reader | Writer | Document | Expected outcome |
 | --- | --- | --- | --- |
-| App v1 | App v1 | v1 | Hoạt động như baseline |
-| App v2 | App v1 | v1 | v2 đọc được, validation rõ |
+| App v1 | App v1 | v1 | Baseline behavior |
+| App v2 | App v1 | v1 | v2 reads cleanly with clear validation |
 | App v2 | App v2 | v2 | Happy path |
-| App v1 | App v2 | v2 có legacy fields | v1 còn đọc được trong rollback window |
-| App v2 | Backfill | v1 chuyển v2 | Không mất business fields |
-| App v1 | Backfill | v2 | Không crash hoặc ghi mất field nếu chưa chặn writer |
-| App v2 | Unknown v3 | v3 | Từ chối/downgrade không tự động |
-| API pod v2 | Legacy worker | v2 bị worker cũ ghi | Test phát hiện regression |
-| Admin/export | v2 | v2 | Không xóa field khi round-trip |
-| Reactive reader | Concurrent backfill | v1/v2 | Không leak error, không ghi sai CAS |
+| App v1 | App v2 | v2 with legacy fields | v1 still reads during rollback window |
+| App v2 | Backfill | v1 converted to v2 | Zero lost business fields |
+| App v1 | Backfill | v2 | Neither crashes nor strips fields if writers aren't blocked |
+| App v2 | Unknown v3 | v3 | Rejected; never silently downgraded |
+| API pod v2 | Legacy worker | v2 overwritten by old worker | Tests catch regression |
+| Admin/export | v2 | v2 | Round-trip preserves fields |
+| Reactive reader | Concurrent backfill | v1/v2 | No leaked errors or bad CAS writes |
 
-### 17.1. Thử rollback code ngay trong rehearsal
+### 17.1. Rehearse Code Rollbacks Before Cutover
 
-Trước cutover, chạy thử một **build v1 thực tế** trên một bản data v2 đã được backfill. Nếu v1 không đọc/ghi đúng, rollback binary **không khả thi** dù team vẫn còn image/container của release cũ.
+Before cutting over, run an **actual v1 build** against backfilled v2 data. If v1 fails to read or write cleanly, binary rollback is **not viable** even if you still keep old container images.
 
-Kết quả rehearsal phải phân loại:
+Classify rehearsal outcomes explicitly:
 
-- **Rollback app an toàn**: v1 đã chứng minh đọc/ghi dữ liệu v2.
-- **Chỉ rollback app ở chế độ read-only**.
-- **Không rollback app được**, cần forward fix hoặc reverse migration có kiểm soát.
+- **Safe app rollback:** v1 proven for both reading and writing v2 data.
+- **Read-only app rollback only.**
+- **App rollback unsafe:** requires forward fix or controlled reverse migration.
 
-## 18. Test automation: assertions quan trọng hơn line coverage
+## 18. Test Automation: Assertions Matter More Than Line Coverage
 
-Một converter có thể đạt branch coverage cao nhưng vẫn thay đổi dữ liệu sai. Bộ test nên chia:
+A converter can hit high branch coverage while corrupting values. Organize tests across:
 
-1. **Parsing/type validation**: missing/null/wrong-type, unknown versions.
-2. **Business invariants**: tenant/status/points/displayName không thay đổi sai.
-3. **Idempotency**: convert lần hai không làm thay đổi result.
-4. **Losslessness**: field lạ, nested arrays/objects và Unicode được giữ nguyên trong pha expand.
-5. **CAS/concurrency**: app cập nhật cùng key giữa get và replace.
-6. **TTL**: expiry không bị reset, expired document không hồi sinh.
-7. **Spring Data mapping**: entity v2 đọc được document legacy qua adapter.
-8. **SQL++**: index/scan consistency và cách kiểm kê document thiếu discriminator.
-9. **Resume/retry**: job crash sau write trước checkpoint.
-10. **Backup/restore**: restore môi trường cô lập, kiểm tra dữ liệu và khởi động app.
-11. **Cutover/rollback**: feature flag quay lại và writer version phù hợp.
-12. **Security**: tenant isolation, không lộ dữ liệu từ backup/diagnostic.
+1. **Parsing/type validation:** missing, null, mistyped, unknown versions.
+2. **Business invariants:** tenant, status, points, and displayName remain uncorrupted.
+3. **Idempotency:** converting twice leaves the output identical.
+4. **Losslessness:** unknown fields, nested arrays/objects, and Unicode survive expand phases.
+5. **CAS/concurrency:** concurrent app edits between get and replace.
+6. **TTL:** expiry never resets; expired documents never resurrect.
+7. **Spring Data mapping:** v2 entities read legacy docs through adapters.
+8. **SQL++:** index/scan consistency and inventorying docs missing discriminators.
+9. **Resume/retry:** worker crashes after writing before checkpointing.
+10. **Backup/restore:** isolated restore, data verification, and app boot.
+11. **Cutover/rollback:** feature flag reverts and writer version enforcement.
+12. **Security:** tenant isolation and zero data leaks in backups/diagnostics.
 
-**Mỗi test quan trọng phải ghi rõ fixture, thao tác, điểm lỗi và trạng thái cuối mong đợi.**
+**Every critical test must specify fixture, action, injected fault, and expected final state.**
 
-## 19. Unit test converter: dữ liệu v1 đúng
+## 19. Unit Testing Converters: Valid v1 Data
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -796,65 +796,65 @@ class CustomerV2ConverterTest {
 }
 ```
 
-Đây là minh họa về **kỳ vọng và cấu trúc test**, không thay việc chạy build tương thích với dependency thật. Có thể dùng property-based testing để tạo nested fields ngẫu nhiên và kiểm tra converter không xóa field không thuộc phạm vi.
+This illustrates **test expectations and structure**, not a substitute for running builds against real project dependencies. Property-based testing can also generate random nested fields to prove the converter drops nothing out of scope.
 
-### 19.1. Không chỉ assert schemaVersion
+### 19.1. Do Not Assert Only `schemaVersion`
 
-Test chỉ kiểm tra `schemaVersion==2` vẫn có thể pass dù `loyaltyPoints` bị mất hoặc `tenantId` đổi. Hãy assert **tập invariants**, không chỉ một field chứng tỏ job đã chạy.
+A test checking only `schemaVersion==2` can still pass when `loyaltyPoints` vanished or `tenantId` changed. Assert the **full set of invariants**, not merely a marker proving the job touched the document.
 
-## 20. Integration test CAS: writer không được bị ghi đè
+## 20. CAS Integration Test: Writers Must Not Be Overwritten
 
-Mô phỏng:
+Simulation:
 
-1. Backfill đọc document C001 ở CAS A với `loyaltyPoints=150`.
-2. App thay C001 thành `loyaltyPoints=180`, tạo CAS B.
-3. Backfill cố `replace` bằng CAS A.
-4. Operation phải **phát hiện stale write**, không ghi `loyaltyPoints=150` đè lên 180.
-5. Backfill đọc lại B, chuyển đổi payload mới và thử lại theo policy.
-6. Cuối cùng C001 có schema v2 **và** `loyaltyPoints=180`.
+1. Backfill reads C001 at CAS A with `loyaltyPoints=150`.
+2. App updates C001 to `loyaltyPoints=180`, yielding CAS B.
+3. Backfill tries `replace` with CAS A.
+4. The operation must **detect a stale write** rather than overwriting 180 back to 150.
+5. Backfill re-reads B, converts the fresh payload, and retries per policy.
+6. Finally C001 holds schema v2 **and** `loyaltyPoints=180`.
 
-### 20.1. Lỗi CAS không đồng nghĩa lỗi dữ liệu
+### 20.1. CAS Errors Do Not Mean Data Errors
 
-Một CAS conflict khi backfill chạy online có thể là dấu hiệu writer ứng dụng hoạt động bình thường. Job cần phân biệt **conflict có thể retry** với **invalid document** hoặc **permission failure**.
+A CAS conflict during online backfill often means live app writers are operating normally. Jobs must distinguish **retryable conflicts** from **invalid documents** or **permission failures**.
 
-### 20.2. Không chạy `save` entity mới trên document legacy không hiểu hết
+### 20.2. Never Run New Entity `save` on Unfamiliar Legacy Documents
 
-Nếu class Spring Data mới không ánh xạ một số field cũ, full-document save có thể làm mất chúng. Một test phải đọc raw JSON trước/sau và so toàn bộ field không được phép thay đổi, chứ không chỉ dùng entity getter để so.
+If a new Spring Data class omits old fields, full-document `save` drops them. Tests must inspect raw JSON before and after and compare every untouched field—not rely solely on entity getters.
 
-## 21. Integration test crash/restart: job phải resume an toàn
+## 21. Crash/Restart Integration Test: Safe Job Resumption
 
-Giả lập một batch 100 keys:
+Simulate a 100-key batch:
 
 ```text
-Keys 1..40 đã replace thành v2
-Process crash trước khi ghi checkpoint mới
-Keys 41..100 chưa được xử lý
+Keys 1..40 already replaced as v2
+Process crashes before writing the new checkpoint
+Keys 41..100 not yet processed
 ```
 
-Sau restart:
+After restart:
 
-- Job có thể đọc lại keys 1..40.
-- Converter v2 phải **no-op**, không ghi/đổi CAS nếu không cần.
-- Keys 41..100 được chuyển theo chính sách.
-- Không có customer bị nhân đôi hoặc mất.
-- Counts cuối cùng dựa trên **unique keys/outcomes**, không cộng mù quáng attempts.
-- Checkpoint phản ánh progress nhưng **verification cuối mới quyết định thành công**.
+- The job may re-read keys 1..40.
+- The v2 converter must **no-op**, avoiding unnecessary writes or CAS churn.
+- Keys 41..100 convert per policy.
+- Zero customers are duplicated or dropped.
+- Final counts reflect **unique keys/outcomes**, never blindly summing raw attempts.
+- Checkpoints track progress while **final verification certifies completion**.
 
-### 21.1. Crash sau checkpoint trước mutation là tình huống khác
+### 21.1. Crash After Checkpoint Before Mutation Is a Different Failure
 
-Nếu code ghi checkpoint trước khi một batch đã thực sự ghi xong, restart có thể **bỏ sót** những keys chưa chuyển. Hãy thiết kế checkpoint **sau** việc xử lý đã được xác nhận và có catch-up query/scanner để phát hiện thiếu sót.
+If code writes a checkpoint before mutations truly finish, restarting **skips** unmigrated keys permanently. Always checkpoint **after** confirmed processing, backed by catch-up scanners to surface gaps.
 
-## 22. Khi nào cần multi-document transaction cho migration?
+## 22. When Does a Migration Need Multi-Document Transactions?
 
-Không phải mọi migration đều cần transaction. Với document v1 được bổ sung field v2 **trên chính một key**, CAS replace thường đủ để bảo vệ một lần cập nhật document.
+Not every migration needs transactions. Adding v2 fields **on the same key** is typically well-protected by single-document CAS replace.
 
-Nhưng nếu thay đổi từ:
+However, when splitting:
 
 ```text
 customer::C001  { profile, preferences }
 ```
 
-sang:
+into:
 
 ```text
 customer::C001   { profileReference }
@@ -862,61 +862,61 @@ profile::C001    { ... }
 preferences::C001 { ... }
 ```
 
-và business invariant yêu cầu cả ba cùng tồn tại/được liên kết, cân nhắc **transaction với các thao tác SDK `ctx`** hoặc workflow hai pha có marker và reconciliation nếu hệ thống không hỗ trợ atomic boundary mong muốn.
+and business invariants require all three to coexist/link atomically, evaluate **transactions via SDK `ctx`** or a two-phase workflow with markers and reconciliation where cross-boundary atomicity isn't available.
 
-### 22.1. Đừng mở transaction cho cả chiến dịch backfill
+### 22.1. Never Open One Transaction for an Entire Backfill Campaign
 
 ```text
-Sai kỳ vọng:
+Wrong expectation:
   BEGIN
-  migrate 1.000.000 document
+  migrate 1,000,000 documents
   COMMIT
 ```
 
-Transaction quá rộng gây timeout, contention và tải metadata; không phải một cơ chế "undo" thuận tiện cho job lớn. **Đơn vị transaction nên nhỏ theo aggregate**, còn job tổng thể phải có checkpoint, idempotency và kế hoạch khôi phục.
+Overly broad transactions trigger timeouts, contention, and metadata bloat; they are not an “undo button” for huge jobs. **Scope transactions to small aggregates**, while the overall job relies on checkpoints, idempotency, and recovery plans.
 
-### 22.2. Transaction callback có thể được retry
+### 22.2. Transaction Callbacks Can Be Retried
 
-Không ghi file export, gửi email, publish message hoặc ghi database khác **trong SDK transaction callback**. Nếu callback chạy lại, side effect bên ngoài không rollback. Dùng outbox/side-effect orchestration nếu việc đổi schema phải phát event.
+Never write export files, send emails, publish messages, or mutate external databases **inside an SDK transaction callback**. When callbacks retry, external side effects do not roll back. Use outboxes/side-effect orchestration whenever schema changes emit events.
 
-## 23. Phân biệt sao lưu, export, replication và audit log
+## 23. Distinguish Backups, Exports, Replication, and Audit Logs
 
-| Cơ chế | Mục tiêu chính | Điều không được tự suy |
+| Mechanism | Primary purpose | What must NEVER be assumed |
 | --- | --- | --- |
-| **Couchbase backup bằng công cụ hỗ trợ** | Lưu dữ liệu/metadata trong phạm vi backup để phục hồi | Chưa chứng minh restore được nếu chưa drill |
-| **JSON export bằng `cbexport` hoặc script** | Trích xuất/tải dữ liệu cho nghiên cứu/chuyển đổi | Không tự là full backup kèm CAS, TTL, index, RBAC |
-| **XDCR/replication** | Sao chép thay đổi sang cluster khác | Sai dữ liệu/xóa nhầm có thể bị replicate; không thay backup lịch sử |
-| **Snapshot storage** | Điểm khôi phục ở tầng hạ tầng | Phải xác minh consistency theo engine/topology và quy trình restore |
-| **Application audit/outbox** | Truy vết ý định nghiệp vụ, event và thay đổi | Không phải backup của toàn bộ JSON/keyspace |
-| **Git/release artifact** | Khôi phục code/config | Không khôi phục dữ liệu đã bị script sửa |
-| **Migration journal/checkpoint** | Resume/reconcile | Không phục hồi bản JSON trước đó nếu không lưu hoặc backup |
+| **Supported Couchbase backup tool** | Stores scoped data/metadata for recovery | Recoverability isn't proven until a restore drill passes |
+| **JSON export via `cbexport` or scripts** | Extracts/loads data for analysis or transforms | Not a full backup with CAS, TTL, indexes, and RBAC |
+| **XDCR/replication** | Copies changes to another cluster | Bad data or accidental deletes replicate too; not a historical backup |
+| **Storage snapshots** | Infrastructure-level recovery points | Consistency must be verified per engine/topology and restore runbook |
+| **Application audit/outbox** | Traces business intent, events, and changes | Not a full backup of JSON/keyspaces |
+| **Git / release artifacts** | Restores code and config | Does not restore data modified by scripts |
+| **Migration journal/checkpoint** | Resume and reconciliation | Does not restore prior JSON bodies unless archived or backed up |
 
-Một lệnh export 500 document dùng làm fixture **không chứng minh** toàn bộ 125.000 document có bản sao khôi phục được. Và một bản XDCR replica vẫn có thể chứa dữ liệu đã bị migration sai phá hỏng.
+Exporting 500 documents as fixtures **does not prove** 125,000 documents have a restorable backup. And an XDCR replica can faithfully mirror data corrupted by a buggy migration.
 
-## 24. Thiết kế backup trước khi chạy migration
+## 24. Designing Backups Before Running a Migration
 
-Trước batch đầu tiên, xác nhận:
+Before the first batch, confirm:
 
-1. **Phạm vi:** những bucket/scope/collection nào bị sửa, cùng những collection có liên quan/invariant.
-2. **Thời điểm:** bản backup được tạo trước mutation mang tính phá hủy; ghi mốc giờ, runId và release.
-3. **Nhất quán:** có cần quiesce writers hoặc một quy trình capture/reconciliation để đảm bảo phục hồi hợp đồng nghiệp vụ không?
-4. **Retention:** giữ nhiều thế hệ backup, tránh bản xấu ghi đè/xóa bản tốt.
-5. **Lưu trữ:** đủ dung lượng, tách miền lỗi, encryption, quyền tối thiểu, không lộ password.
-6. **Phạm vi metadata:** buckets, indexes, scopes/collections, users/roles, cluster settings, transaction metadata có được backup/restore theo công cụ/version không?
-7. **Phục hồi:** có restore rehearsal ở môi trường cô lập và có số liệu RTO thực tế không?
-8. **Write sau backup:** có cơ chế catch-up/log/replay hoặc chấp nhận mất theo RPO không?
-9. **Owner và runbook:** người phê duyệt go/no-go, người có quyền restore, kênh thông báo sự cố.
-10. **Bằng chứng:** ID/đường dẫn backup, số lượng, dung lượng, checksum/manifest nếu công cụ hỗ trợ, kết quả verify.
+1. **Scope:** which buckets, scopes, and collections are modified, plus sibling collections sharing invariants.
+2. **Timing:** backup completes prior to destructive mutations; record timestamps, `runId`, and release tags.
+3. **Consistency:** do writers need quiescing, or do you have capture/reconciliation to restore business contracts?
+4. **Retention:** retain multiple generations so bad runs never overwrite or purge good backups.
+5. **Storage:** sufficient capacity, fault isolation, encryption, least privilege, no exposed passwords.
+6. **Metadata coverage:** does your tool/version back up and restore buckets, indexes, scopes/collections, users/roles, cluster settings, and transaction metadata?
+7. **Recovery:** passed restore rehearsal in an isolated environment with measured actual RTO?
+8. **Post-backup writes:** catch-up/log/replay mechanism ready, or loss accepted within RPO?
+9. **Owners and runbooks:** go/no-go approvers, personnel authorized to restore, and incident channels.
+10. **Evidence:** backup IDs/paths, counts, sizes, checksums/manifests where supported, and verification logs.
 
-**Backup chỉ là một bước của phương án khôi phục.** Nếu không biết dữ liệu sau thời điểm backup sẽ xử lý ra sao, bạn chưa có rollback plan hoàn chỉnh.
+**Backups are only one piece of recovery.** Without a plan for writes occurring after backup time, your rollback plan is incomplete.
 
-## 25. `cbbackupmgr`: minh họa tạo backup repository
+## 25. `cbbackupmgr`: Illustrating Backup Repository Setup
 
-Couchbase có công cụ `cbbackupmgr` cho quy trình backup/restore ở những phiên bản/edition hỗ trợ. Cấu trúc lệnh minh họa:
+Couchbase provides `cbbackupmgr` for backup/restore workflows on supporting versions and editions. Illustrative command structure:
 
 ```bash
-# MÔI TRƯỜNG MINH HỌA: đọc --help và tài liệu theo đúng version.
-# Không lưu mật khẩu trực tiếp trong shell history.
+# ILLUSTRATIVE ENVIRONMENT: inspect --help and docs for your exact version.
+# Never store passwords directly in shell history.
 
 cbbackupmgr config \
   --archive /secure-backups/couchbase \
@@ -934,11 +934,11 @@ cbbackupmgr list \
   --repo before-customer-v2
 ```
 
-**Lưu ý:** Cú pháp, yêu cầu edition, cách truyền credentials an toàn, bản quyền, các tùy chọn include/exclude, encryption, backup schedule và phạm vi metadata có thể khác theo phiên bản. Trước khi dùng production, xác minh từ công cụ `--help` và tài liệu chính thức cho đúng phiên bản. Đoạn trên **không phải lệnh được thực thi trong bài học**.
+**Note:** syntax, edition prerequisites, secure credential passing, licensing, include/exclude flags, encryption, schedules, and metadata scope vary across versions. Before production use, check `--help` and official docs for your exact version. These commands **were not executed while authoring this lesson**.
 
-### 25.1. Ghi nhận một backup cụ thể
+### 25.1. Recording a Specific Backup
 
-Sau khi backup trả thành công, phải lưu ít nhất:
+After backup succeeds, log at least:
 
 ```text
 migrationId: customer-v1-to-v2
@@ -953,46 +953,46 @@ verifyStatus: RESTORE_DRILL_PENDING
 operator: <team or service identity>
 ```
 
-Không tự ghi `verifyStatus=PASSED` chỉ vì `backup` command exit 0. Phải restore vào một nơi riêng rồi kiểm tra.
+Never set `verifyStatus=PASSED` solely because `backup` exited 0. Restore into an isolated environment and verify first.
 
-### 25.2. Mật khẩu và backup files là dữ liệu nhạy cảm
+### 25.2. Passwords and Backup Files Are Sensitive Data
 
-Lệnh chứa `--password "$CB_PASS"` chỉ minh họa. Trong sản phẩm thực cần cân nhắc **secret manager, stdin/credential mechanism phù hợp version, process listing, CI log và shell history**. Backup có thể chứa PII/secret trong data, nên mã hóa và kiểm soát đọc/xóa phải tương ứng mức nhạy cảm của production.
+`--password "$CB_PASS"` is purely illustrative. In production, account for **secrets managers, version-supported stdin/credential flags, process listings, CI logs, and shell history**. Backups can contain PII and secrets inside stored documents—enforce encryption and strict read/delete controls matching production sensitivity.
 
-## 26. Backup consistency khi ứng dụng vẫn ghi
+## 26. Backup Consistency While Applications Keep Writing
 
-Khi backup chạy đồng thời với write, các document có thể được capture tại **những thời điểm khác nhau** tùy cơ chế backup và tính năng phiên bản. Không được tự giả định một backup của nhiều collection là **một transaction snapshot nhất quán toàn ứng dụng** nếu công cụ không công bố hợp đồng đó.
+When backups run alongside live writes, documents can be captured at **different points in time** depending on backup mechanics and version features. Never assume a multi-collection backup forms an **application-wide consistent transaction snapshot** unless the tool explicitly guarantees that contract.
 
-Ví dụ:
+Example:
 
 ```text
 T0: Account A = 100, Account B = 100.
-T1: Backup đọc Account A.
-T2: Business transaction chuyển 40 từ A sang B.
-T3: Backup đọc Account B.
+T1: Backup reads Account A.
+T2: Business transaction transfers 40 from A to B.
+T3: Backup reads Account B.
 ```
 
-Nếu backup không cung cấp snapshot nhất quán theo yêu cầu, bản restore có thể cần **reconciliation** cho các bất biến xuyên nhiều document. Biểu đồ này chỉ minh họa loại rủi ro cần đánh giá; tính chất backup thực tế phải xem theo công cụ và phiên bản.
+If the backup does not provide the required cross-document snapshot, restored data may need **reconciliation** for multi-document invariants. This timeline illustrates the class of risk to evaluate; verify actual guarantees for your exact backup tool and version.
 
-### 26.1. Cách giảm rủi ro
+### 26.1. Mitigating Consistency Risk
 
-- Khi cần **điểm phục hồi nhất quán ứng dụng**, cân nhắc maintenance window/quiesce writes phù hợp.
-- Nếu không dừng writes, cần **journal, change capture hoặc đối soát theo transfer/order IDs** ở mức nghiệp vụ.
-- Lập danh sách collection nào phải đồng bộ khi restore.
-- Đảm bảo việc lấy backup không làm hệ thống production vượt giới hạn latency/tài nguyên.
-- Restore và chạy invariant checks để chứng minh backup có giá trị thực.
+- When an **application-consistent recovery point** is required, schedule a maintenance window / write quiesce.
+- Without pausing writes, maintain a **journal, change capture, or business-level reconciliation by transfer/order IDs**.
+- List every collection that must restore together.
+- Ensure backup I/O never pushes production past latency or resource limits.
+- Restore and execute invariant checks to prove the backup's real value.
 
-Không ghi vào runbook “backup là snapshot ACID” khi chưa có tài liệu/kiểm thử chứng minh.
+Never write “backup is an ACID snapshot” in a runbook without documentation and test proof.
 
-## 27. Restore rehearsal: sao lưu chỉ có giá trị khi khôi phục được
+## 27. Restore Rehearsals: A Backup Only Counts If It Restores
 
-Một lần rehearsal phải có **cluster/namespace cô lập**, không chạy restore trực tiếp vào production để “thử”.
+Rehearsals require an **isolated cluster/namespace**—never run test restores directly against production.
 
-Cấu trúc lệnh minh họa:
+Illustrative command structure:
 
 ```bash
-# CHỈ chạy trên cluster lab tách biệt và đã được phê duyệt.
-# Kiểm tra options/target topology theo đúng phiên bản.
+# Run ONLY on an isolated, approved lab cluster.
+# Verify options and target topology for your exact version.
 
 cbbackupmgr restore \
   --archive /secure-backups/couchbase \
@@ -1002,180 +1002,180 @@ cbbackupmgr restore \
   --password "$RESTORE_PASS"
 ```
 
-Trong một số phiên bản, restore cần lựa chọn backup range, mapping bucket, cấu hình target và các options khác. **Không copy lệnh này sang production nguyên trạng**. Cần đọc tài liệu về những đối tượng được restore, xung đột với dữ liệu target, quyền, indexes và phạm vi metadata.
+Depending on version, restores may require backup ranges, bucket remapping, target setup, and additional flags. **Never copy this verbatim to production.** Review docs on restored objects, target collisions, permissions, indexes, and metadata scope.
 
-### 27.1. Runbook phục hồi thử nghiệm
+### 27.1. Test Restore Runbook
 
-1. Xác thực backup source và thời điểm.
-2. Tạo target test cô lập đủ Services/dung lượng/version tương thích.
-3. Kiểm tra secrets/RBAC và quyền đọc archive.
-4. Chạy restore với options đã phê duyệt.
-5. Đối chiếu số document, key patterns và schema versions.
-6. Kiểm tra TTL/expiration trên fixtures có thể kiểm chứng.
-7. Kiểm tra các index, scopes/collections, query readiness và quyền cần thiết.
-8. Chạy `@SpringBootTest`/integration tests với app version cần rollback.
-9. Đối soát invariant nghiệp vụ theo fixtures phù hợp.
-10. Ghi **thời gian restore thật**, lỗi phát sinh và kết quả go/no-go.
-11. Hủy dữ liệu lab an toàn theo chính sách bảo mật.
+1. Verify backup source and timestamp.
+2. Provision an isolated test target with matching Services, capacity, and compatible version.
+3. Verify secrets, RBAC, and archive read permissions.
+4. Execute restore with approved flags.
+5. Reconcile document counts, key patterns, and schema versions.
+6. Check TTL/expiration on verifiable fixtures.
+7. Verify indexes, scopes/collections, query readiness, and permissions.
+8. Run `@SpringBootTest` / integration tests with the rollback target app version.
+9. Verify business invariants against expected fixtures.
+10. Record **actual restore duration**, encountered errors, and go/no-go status.
+11. Securely purge lab data per security policy.
 
-### 27.2. Những gì restore không nên được ngầm hứa
+### 27.2. What Restores Should Never Silently Promise
 
-Không mặc định backup/restore luôn bao gồm:
+Never assume backups/restores automatically include:
 
-- Mọi cluster-level setting, certificate, user/role và secret.
-- Toàn bộ trạng thái index có thể query ngay không cần build.
-- Một bản chụp ứng dụng nhất quán giữa nhiều buckets khi writers vẫn chạy.
-- Toàn bộ dữ liệu nằm ngoài Couchbase (Kafka, PostgreSQL, object storage).
-- Sự kiện/command phát sinh **sau timestamp backup**.
+- All cluster-level settings, certificates, users/roles, and secrets.
+- Every index immediately queryable without builds.
+- Application-consistent snapshots across buckets while writers stay live.
+- Data living outside Couchbase (Kafka, PostgreSQL, object storage).
+- Events or commands arriving **after the backup timestamp**.
 
-Phạm vi thực tế phải được chứng minh trên **công cụ/version và cấu hình của bạn**.
+Verify actual coverage against your **exact tools, versions, and configuration**.
 
-## 28. RPO và RTO: định lượng cái giá của khôi phục
+## 28. RPO and RTO: Quantifying Recovery Cost
 
-Hai chỉ số chính:
+Two core metrics:
 
-**RPO (Recovery Point Objective):** mức dữ liệu mới nhất có thể mất khi phục hồi, thường diễn đạt theo **thời gian**.
+**RPO (Recovery Point Objective):** maximum age of recent data loss tolerable upon recovery, usually expressed in **time**.
 
-**RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ đến trạng thái có thể chấp nhận.
+**RTO (Recovery Time Objective):** maximum elapsed time permitted to restore service to an acceptable state.
 
-Ví dụ:
+Example:
 
 ```text
-Backup hoàn tất lúc 09:00.
-Migration bắt đầu lúc 09:30.
-Lỗi nghiêm trọng phát hiện lúc 10:15.
-Nếu restore nguyên backup 09:00:
-  Các thay đổi hợp lệ sau 09:00 có nguy cơ không còn.
+Backup completes at 09:00.
+Migration begins at 09:30.
+Critical bug discovered at 10:15.
+If restoring the 09:00 backup verbatim:
+  Valid changes after 09:00 risk being lost.
 ```
 
-Nếu RPO cho phép mất tối đa 5 phút nhưng bản backup đã hơn 75 phút, **full restore chỉ từ backup đó không đáp ứng RPO**, trừ khi có cơ chế replay/catch-up khả thi.
+If RPO permits at most 5 minutes of loss while the backup is 75 minutes old, **a full restore from that backup alone violates RPO** unless viable replay/catch-up exists.
 
-### 28.1. Ước tính trên số liệu, không dùng cảm tính
+### 28.1. Estimate From Measured Data, Not Guesswork
 
-Ví dụ rehearsal đo:
+Sample measured rehearsal:
 
 ```text
-Fetch archive:        8 phút
-Provision cluster:   12 phút
-Restore dữ liệu:     25 phút
-Rebuild index:       10 phút
-Verify ứng dụng:      7 phút
-Cutover traffic:      5 phút
+Fetch archive:        8 min
+Provision cluster:   12 min
+Restore data:        25 min
+Rebuild indexes:     10 min
+Verify app:           7 min
+Cut over traffic:     5 min
 ----------------------------
-Tổng:                67 phút
+Total:               67 min
 ```
 
-Đây là **số minh họa**, không phải benchmark Couchbase. RTO thực tế phải cộng cả thời gian chuẩn bị/phê duyệt/quyết định và thời gian khắc phục phát sinh, không chỉ thời gian `cbbackupmgr restore` chạy.
+These are **illustrative timings**, not a Couchbase benchmark. Real RTO includes decision/approval/prep overhead and remediation work—not just the runtime of `cbbackupmgr restore`.
 
-### 28.2. Khôi phục có thể cần forward replay
+### 28.2. Recovery May Require Forward Replay
 
-Nếu cần giữ những giao dịch hợp lệ sau backup, thường phải:
+To preserve valid post-backup transactions, you typically must:
 
-- Tìm nguồn event/journal/CDC hoặc write log **được xác thực**.
-- Phân loại những mutation do migration lỗi so với mutation nghiệp vụ hợp lệ.
-- Replay những mutation cần thiết với idempotency key và ordering/sequence.
-- Đối soát các bất biến và side effects liên hệ trước khi mở traffic.
+- Locate a **verified** event, journal, CDC, or write log source.
+- Separate mutations caused by the buggy migration from valid business mutations.
+- Replay needed mutations with idempotency keys and ordering/sequences.
+- Reconcile invariants and external side effects before reopening traffic.
 
-Không replay mù quáng một log chứa cả mutation sai của job migration.
+Never blindly replay a log that also contains the buggy migration job's corrupt mutations.
 
-## 29. Ba cấp rollback: ứng dụng, sửa dữ liệu và full restore
+## 29. Three Rollback Tiers: Application, Data Repair, and Full Restore
 
-| Cách xử lý | Khi phù hợp | Rủi ro/điều kiện |
+| Approach | Best suited when | Risks / Conditions |
 | --- | --- | --- |
-| **Rollback ứng dụng/feature flag** | Schema mới vẫn tương thích với reader/writer cũ | App cũ có thể phá field mới khi ghi, phải test |
-| **Forward fix/selective repair** | Có thể xác định các document bị lỗi và sửa chính xác | Cần CAS, journal và verification |
-| **Reverse migration được thiết kế** | Có hàm đảo đáng tin, không mất thông tin | Không phải mọi transform đều đảo được |
-| **Restore từ backup vào lab, copy chọn lọc** | Cần lấy lại payload trước khi lỗi cho một tập key | Phải tránh ghi đè update hợp lệ sau backup |
-| **Full restore production** | Sự cố dữ liệu lớn, RPO/RTO và runbook cho phép | Có thể mất write mới; phải quiesce/đối soát |
-| **Blue/green switch** | Có target keyspace được đồng bộ/verify | Phải xử lý drift, in-flight requests, writer ownership |
+| **Application / feature-flag rollback** | New schema stays compatible with old readers/writers | Old app may strip new fields on write; must test |
+| **Forward fix / selective repair** | Broken documents can be pinpointed and repaired accurately | Needs CAS, journals, and verification |
+| **Designed reverse migration** | Reliable lossless inverse transform exists | Not every transform is invertible |
+| **Restore backup to lab, selectively copy** | Recover pre-bug payloads for affected keys | Must avoid overwriting valid post-backup updates |
+| **Production full restore** | Widespread data corruption; RPO/RTO and runbook permit | Risks losing recent writes; requires quiesce/reconciliation |
+| **Blue/green switch** | Synced and verified target keyspace exists | Must handle drift, in-flight requests, writer ownership |
 
-**Ưu tiên rollback ít phá hủy nhất đáp ứng mục tiêu.** Với một field v2 bị đổi sai ở 50 khách hàng, không tự động restore cả bucket và xóa hàng nghìn đơn hàng hợp lệ phát sinh sau backup.
+**Prefer the least destructive rollback that satisfies recovery goals.** If 50 customers had one v2 field mangled, never reflexively restore the entire bucket and wipe out thousands of valid post-backup orders.
 
-### 29.1. Rollback app khác rollback data
+### 29.1. App Rollback Differs From Data Rollback
 
-Rollback container image v2 → v1 không làm dữ liệu đã di trú trở lại v1. Nếu v1 không hiểu document v2, app rollback có thể khiến sự cố trầm trọng hơn.
+Rolling back container images v2 → v1 does not revert migrated documents back to v1. If v1 cannot understand v2 documents, rolling back the app can worsen the outage.
 
-### 29.2. Reverse migration có thể mất thông tin
+### 29.2. Reverse Migrations Can Be Lossy
 
-Nếu v2 tách một field thành nhiều nguồn hoặc đã xóa field cũ, việc “đổi `schemaVersion=1`” **không khôi phục được nội dung đã mất**. Chỉ có backup hoặc journal chứa nguồn gốc phù hợp mới giúp phục hồi thật.
+If v2 split one field or dropped legacy fields, merely “flipping `schemaVersion=1`” **does not restore lost data**. Only backups or journals holding the original source values allow true restoration.
 
-## 30. Quyết định khôi phục theo loại sự cố
+## 30. Recovery Decision Matrix by Incident Type
 
-| Dấu hiệu lỗi | Hành động ưu tiên |
+| Symptom | Preferred action |
 | --- | --- |
-| Một vài document legacy sai kiểu, converter từ chối | Quarantine, giữ nguyên document, điều tra |
-| CAS conflict khi backfill | Re-read/recompute/retry có giới hạn |
-| Job crash giữa batch | Resume theo checkpoint + idempotent scan |
-| App v2 lỗi khi đọc v1 | Rollback feature flag/compat reader, dừng rollout |
-| App v1 bị lỗi khi đọc v2 | Không rollback binary mù quáng; forward fix hoặc bridge reader |
-| V2 profile sai nhưng field v1 còn đúng | Selective repair bằng CAS từ field v1 |
-| Field v1 đã bị xóa, không khôi phục từ v2 | Restore dữ liệu gốc vào lab, đối chiếu journal |
-| TTL bị reset hàng loạt | Dừng job, đánh giá khả năng khôi phục expiry/retention |
-| Sai bucket/scope/collection | Dừng writer, kiểm kê cả nguồn và đích trước khi sửa |
-| Di trú phá dữ liệu quy mô lớn | Mở incident, quiesce writes nếu cần, chuẩn bị restore/replay |
-| Query timeout vì index chưa sẵn sàng | Khắc phục index/query plan; không coi dữ liệu bị xóa |
-| Sai kết quả do index lag | Điều chỉnh scan consistency và verify KV/snapshot phù hợp |
-| Backup command thành công nhưng restore fail | **NO-GO**, không đủ bằng chứng rollback |
-| Có writes hợp lệ sau backup | Không full restore khi chưa có phương án xử lý mất/replay writes |
+| A few mistyped legacy docs rejected by converter | Quarantine, leave docs intact, investigate |
+| CAS conflicts during backfill | Bounded re-read/recompute/retry |
+| Job crashes mid-batch | Resume from checkpoints + idempotent scan |
+| App v2 fails reading v1 | Roll back feature flag/compat reader; pause rollout |
+| App v1 fails reading v2 | Do not blindly roll back binary; forward-fix or deploy bridge reader |
+| Wrong v2 profile while v1 field remains intact | CAS-guarded selective repair from v1 field |
+| v1 field already deleted and unrecoverable from v2 | Restore original data to lab; reconcile with journal |
+| Mass TTL resets | Stop job; assess expiry/retention repair |
+| Wrong bucket/scope/collection | Stop writers; inventory both source and target before touching anything |
+| Large-scale data corruption | Declare incident; quiesce writes if needed; prepare restore/replay |
+| Query timeouts due to unready indexes | Fix indexes/query plans; do not assume data vanished |
+| Wrong results due to index lag | Adjust scan consistency and verify KV/snapshots |
+| Backup command succeeded yet restore fails | **NO-GO**; insufficient rollback evidence |
+| Valid writes exist post-backup | Do not full-restore without a write-loss/replay plan |
 
-Đừng gộp mọi lỗi vào `catch (Exception) { restoreBackup(); }`. **Khôi phục là thao tác rủi ro cao** và phải dựa trên phân loại nguyên nhân và hậu quả dữ liệu.
+Never dump every error into `catch (Exception) { restoreBackup(); }`. **Restoring is a high-risk operation** and must follow root-cause and impact classification.
 
-## 31. Selective repair không được ghi đè update hợp lệ
+## 31. Selective Repair Must Not Overwrite Valid Updates
 
-Giả sử backup lúc 09:00 có C001 `loyaltyPoints=150`. Lúc 09:30 người dùng nhận thêm 30 điểm thành 180. Lúc 10:00 migration làm sai `profile.displayName`.
+Suppose the 09:00 backup has C001 `loyaltyPoints=150`. At 09:30 the user validly earns 30 points → 180. At 10:00 migration corrupts `profile.displayName`.
 
-Nếu restore **nguyên document** từ backup:
+Restoring the **entire document** from backup does:
 
 ```text
-profile.displayName: sửa đúng
-loyaltyPoints:        180 -> 150   (MẤT UPDATE HỢP LỆ)
+profile.displayName: fixed properly
+loyaltyPoints:       180 -> 150   (VALID UPDATE LOST)
 ```
 
-Phương án an toàn hơn khi đã có bằng chứng:
+A safer evidence-based procedure:
 
-1. Restore backup vào **cluster lab**.
-2. Lấy field gốc `name` từ bản trước migration.
-3. Đọc C001 **hiện tại** với CAS.
-4. Kiểm tra tenant/key/record history và xác nhận chỉ field hồ sơ cần sửa.
-5. Dùng patch/sub-document mutation hoặc CAS replace được hỗ trợ để sửa **chính field cần sửa**.
-6. Kiểm tra `loyaltyPoints` vẫn 180 và TTL còn đúng.
-7. Lưu audit/repair runId, before/after digest và người phê duyệt.
+1. Restore the backup into a **lab cluster**.
+2. Extract the pre-migration `name` field.
+3. Read **current** C001 with CAS.
+4. Verify tenant, key, and record history, confirming only the profile field needs repair.
+5. Use a supported patch/sub-document mutation or CAS replace to fix **only the affected field**.
+6. Assert `loyaltyPoints` stays 180 and TTL stays intact.
+7. Log repair `runId`, before/after digests, and approver.
 
-**Không coi field trong backup mặc nhiên mới hơn** dữ liệu hiện tại; nó là bằng chứng về một thời điểm cũ.
+**Never treat backup fields as newer** than live data; backups are evidence of a past point in time.
 
-### 31.1. Sub-document mutation có ích nhưng không giải quyết mọi thứ
+### 31.1. Sub-Document Mutations Help, Yet Don't Solve Everything
 
-Couchbase sub-document API có thể cập nhật một đường JSON cụ thể mà không thay toàn document, tùy phiên bản và operation. Nhưng vẫn cần **CAS/condition và validation** nếu user có thể sửa cùng field. Không chỉ vì patch nhỏ mà bỏ qua concurrency.
+Couchbase sub-document APIs can patch a specific JSON path without replacing the whole document, depending on version and operation. Still enforce **CAS/conditions and validation** whenever users can edit the same field. Never skip concurrency checks just because a patch is small.
 
-## 32. Không dùng backup để che lỗi chọn sai keyspace
+## 32. Never Use Backups to Mask Wrong-Keyspace Bugs
 
-Ví dụ app cũ truy cập:
+Suppose the old app reads:
 
 ```text
 appdata.crm.customers
 ```
 
-nhưng job mới cấu hình nhầm:
+while the new job was misconfigured to:
 
 ```text
 appdata._default._default
 ```
 
-Cùng key `customer::tenant-a::C001` ở hai collection là **hai document khác nhau**.
+The same key `customer::tenant-a::C001` in two collections represents **two separate documents**.
 
-Trước khi chạy migration:
+Before running migration:
 
-- Log/kiểm tra **bucket, scope, collection thực tế**, không chỉ key prefix.
-- So số document/key samples ở đúng source và target.
-- Kiểm tra Spring Data `@Scope`/`@Collection`, `CouchbaseTemplate` configuration và SDK `Collection`.
-- Không tạo collection/bucket mới tự động để “khắc phục not found” khi thiếu quyền hoặc cấu hình sai.
-- Trong kế hoạch restore, phân biệt **di chuyển keyspace** với **sửa schema trong cùng keyspace**.
+- Log and verify **actual bucket, scope, and collection**, not only key prefixes.
+- Compare document counts and sample keys across exact source and target.
+- Check Spring Data `@Scope`/`@Collection`, `CouchbaseTemplate` config, and SDK `Collection` handles.
+- Never auto-create new buckets/collections to “fix not-found” caused by missing permissions or misconfiguration.
+- In restore plans, separate **keyspace moves** from **in-place schema changes**.
 
-Đổi vị trí dữ liệu có thể là migration **khác** với đổi JSON shape; nên có runId, kiểm thử và rollback plan riêng nếu rủi ro lớn.
+Moving data locations can be a **distinct migration** from changing JSON shapes, deserving its own `runId`, tests, and rollback plan when risk is high.
 
-## 33. Index migration và query readiness
+## 33. Index Migration and Query Readiness
 
-Đổi field `name` sang `profile.displayName` có thể kéo theo đổi index:
+Moving `name` to `profile.displayName` often requires updating indexes:
 
 ```sql
 CREATE INDEX ix_customer_profile_display
@@ -1185,405 +1185,405 @@ ON `appdata`.`crm`.`customers` (
 );
 ```
 
-Không xóa ngay index cũ nếu app v1 vẫn query `name`. Quy trình thường là:
+Never drop the old index immediately while app v1 still queries `name`. Typical sequence:
 
-1. Tạo index mới, theo dõi build và tài nguyên.
-2. Dùng `EXPLAIN`/query plan để kiểm tra query v2.
-3. Backfill dữ liệu đủ để index mới có giá trị.
-4. Canary query v2 với scan consistency thích hợp.
-5. Chuyển read path và theo dõi latency/kết quả.
-6. Chỉ gỡ index cũ khi đã qua rollback window và không còn truy vấn v1.
+1. Create the new index and monitor build progress and resources.
+2. Verify v2 queries using `EXPLAIN`/query plans.
+3. Backfill enough data so the new index covers targets.
+4. Canary v2 queries with appropriate scan consistency.
+5. Shift read paths and monitor latency and results.
+6. Drop the old index only after the rollback window closes and v1 queries stop.
 
-### 33.1. Verify count không nên chỉ dùng một lần SQL++ query
+### 33.1. Never Verify Completion With One SQL++ Count
 
-Để khẳng định “125.000 document v1 đã được chuyển”, cần kết hợp:
+To certify “125,000 v1 documents migrated,” combine:
 
-- Scan inventory, đếm theo schemaVersion **sau khi đã có điều kiện consistency phù hợp**.
-- Sample KV read theo key.
-- Danh sách quarantine và keys bị bỏ sót.
-- Bất biến field value/digest.
-- Theo dõi **writers còn sinh v1 sau lúc verify**.
+- Inventory scans grouped by `schemaVersion` **under appropriate scan consistency**.
+- Key-based KV sampling.
+- Quarantined and skipped key lists.
+- Field value/digest invariants.
+- Monitoring for **writers still emitting v1 after verification**.
 
-Secondary index lag hoặc một writer cũ ghi thêm v1 có thể khiến kết luận từ một query trước cutover nhanh chóng lỗi thời.
+Secondary index lag or one lingering old writer producing v1 can invalidate a pre-cutover count within seconds.
 
-## 34. Backup, transactions và metadata ATR
+## 34. Backups, Transactions, and ATR Metadata
 
-Couchbase distributed transactions dùng metadata như **Active Transaction Record (ATR)** và cơ chế cleanup. Một migration dùng transaction cho nhiều document phải kiểm tra:
+Couchbase distributed transactions use metadata such as **Active Transaction Records (ATR)** and cleanup processes. Migrations using multi-document transactions must check:
 
-- SDK/Server version và transaction support cho operation được dùng.
-- Quyền trên keyspace nghiệp vụ và metadata/ATR.
-- Transaction đang chạy khi backup, cutover hoặc rollback.
-- Thao tác restore có được hỗ trợ trong trạng thái target hiện tại không.
-- Visibility của committed/staged documents theo contract SDK/Server.
-- Không tự xóa ATR để “mở khóa migration”.
+- SDK/Server versions and transaction support for the operations used.
+- Permissions on both business keyspaces and metadata/ATR.
+- Behavior of in-flight transactions during backup, cutover, or rollback.
+- Whether restore is supported cleanly in the target's current state.
+- Visibility of committed/staged documents per SDK/Server contract.
+- Never delete ATR documents manually to “unblock a migration.”
 
-### 34.1. Quiesce không chỉ dừng một HTTP endpoint
+### 34.1. Quiescing Means More Than Stopping One HTTP Endpoint
 
-Nếu cần dừng writes để có điểm restore/verify ổn định, phải xét **background jobs, scheduled tasks, stream consumers, admin tools và các service khác** dùng cùng bucket/scope/collection.
+When pausing writes for a clean restore or verification point, account for **background jobs, scheduled tasks, stream consumers, admin tools, and sibling services** touching the same bucket/scope/collection.
 
-Một ứng dụng đã dừng nhận HTTP nhưng vẫn còn worker tiêu thụ Kafka có thể tiếp tục ghi v1/v2, làm sai snapshot và cutover.
+An app that stopped serving HTTP traffic while a Kafka worker keeps consuming can continue writing v1/v2, skewing snapshots and cutovers.
 
-## 35. Test rollback ứng dụng với dữ liệu v2
+## 35. Testing Application Rollback Against v2 Data
 
-Một rehearsal:
+A rehearsal:
 
-1. Deploy app v2 + compatibility layer trên restore-lab.
-2. Import/backfill một bộ document hỗn hợp v1/v2.
-3. Chạy happy-path API v2.
-4. Bật feature flag về đường đọc v1.
-5. Deploy app v1 hoặc bản rollback candidate thực tế.
-6. Chạy read và write vào những document **v2 có legacy fields**.
-7. Kiểm tra app v1 không xóa `profile`/`contact` khi lưu document.
-8. Kiểm tra app v2 sau đó vẫn đọc được dữ liệu.
-9. Ghi rõ compatibility chỉ là **read-only** hay **read-write**.
-10. Nếu fail, đánh dấu **ROLLBACK_APP_UNSAFE**, không tự đưa kế hoạch vào production.
+1. Deploy app v2 + compatibility layer in restore-lab.
+2. Import/backfill a mixed v1/v2 dataset.
+3. Run v2 API happy paths.
+4. Toggle feature flags back to v1 read paths.
+5. Deploy app v1 or the actual rollback candidate binary.
+6. Execute reads and writes against **v2 documents retaining legacy fields**.
+7. Verify app v1 does not strip `profile`/`contact` when saving documents.
+8. Verify app v2 still reads those documents afterward.
+9. Document explicitly whether compatibility is **read-only** or **read-write**.
+10. On failure, mark **ROLLBACK_APP_UNSAFE** and block production promotion.
 
-### 35.1. Vì sao “giữ field cũ” chưa đủ?
+### 35.1. Why “Keeping Old Fields” Is Not Enough
 
-Một v1 writer dùng full-document save từ class không có `profile` có thể **ghi đè và xóa field mới**. Vì vậy phải test **write của v1**, không chỉ read của v1, khi muốn rollback application thật sự.
+A v1 writer saving full documents from a class lacking `profile` can **overwrite and erase new fields**. Always test **v1 writes**—not just v1 reads—before claiming application rollback is safe.
 
-## 36. Test backup và restore theo dữ liệu có hạn TTL
+## 36. Testing Backups and Restores on TTL-Bearing Data
 
-Fixture phục hồi nên gồm:
+Recovery fixtures should include:
 
 ```text
-C001: v1, không expiration
-C002: v1, TTL ngắn
-C003: v2, có nested customAttributes
-C004: bị xóa trước backup
-C005: bị xóa sau backup
-C006: được cập nhật sau backup
+C001: v1, no expiration
+C002: v1, short TTL
+C003: v2, nested customAttributes
+C004: deleted before backup
+C005: deleted after backup
+C006: updated after backup
 ```
 
-Các câu hỏi cần kiểm chứng:
+Questions to verify:
 
-- C001/C003 có nội dung đúng sau restore không?
-- C002 có expiry đúng contract của backup tool/version không, hay cần policy chuyển expiration?
-- C004 có bị vô tình hồi sinh không?
-- C005/C006 là dữ liệu sau backup; runbook có xử lý khác biệt bằng replay/repair không?
-- Index và permissions có sẵn cho app/queries trên target không?
-- CAS của document sau restore có thể **khác** CAS trước backup không? Không reuse token stale cho mutation.
-- Kết quả restore có khớp **manifest và scope backup** không?
+- Do C001 and C003 retain exact contents after restore?
+- Does C002 preserve expiry per your backup tool/version contract, or require explicit expiration handling?
+- Did C004 stay deleted rather than resurrecting?
+- C005 and C006 are post-backup changes; does the runbook handle their delta via replay/repair?
+- Are indexes and permissions ready for apps/queries on the target?
+- Remember document CAS after restore can **differ** from pre-backup CAS—never reuse stale CAS tokens for mutations.
+- Does the restored set match the **backup manifest and scope**?
 
-**Không nhất thiết mọi backup tool khôi phục TTL/CAS/index theo cùng cách.** Phải biết những metadata nào được hỗ trợ và thiết kế kiểm thử/repair nếu chúng quan trọng.
+**Not all backup tools restore TTLs, CAS, and indexes identically.** Know exactly which metadata your tool preserves and design tests or repairs for anything excluded.
 
-## 37. Rủi ro khi chạy migration trên dữ liệu thật có thông tin nhạy cảm
+## 37. Risks When Running Migrations on Real Sensitive Data
 
-- Backup và export có thể chứa tên, email, địa chỉ hoặc thông tin khác cần bảo vệ.
-- Ưu tiên fixture **synthetic** hoặc dữ liệu đã ẩn danh để test công khai.
-- Restore-lab phải có mạng/cấp quyền cô lập; không để app lab gửi email hoặc gọi payment thật.
-- Không log toàn bộ JSON của customer lỗi nếu chứa PII.
-- Quarantine nên lưu **key, reason code, field path, runId và digest** hơn là lưu raw document ngoài kho bảo mật.
-- Backup cần encryption/secret management, rotation và deletion policy.
-- Các tài khoản chạy migration/restore có quyền tối thiểu; không dùng tài khoản admin toàn cụm nếu không cần.
-- Verify tenant và keyspace của mỗi record trước khi copy/repair để tránh **rò rỉ dữ liệu xuyên tenant**.
+- Backups and exports can hold names, emails, addresses, and sensitive attributes.
+- Prefer **synthetic** or anonymized fixtures in shared test suites.
+- Isolate restore-lab networking and permissions; never let lab apps send real emails or charge payments.
+- Never log raw JSON of failed customer records containing PII.
+- Quarantine logs should record **key, reason code, field path, `runId`, and digest** rather than storing raw documents outside secure vaults.
+- Enforce encryption, secret management, key rotation, and retention on backups.
+- Grant migration/restore accounts least privilege rather than cluster-wide admin rights unless required.
+- Verify tenant and keyspace on every record before copying or repairing to prevent **cross-tenant leakage**.
 
-Một “rollback thành công” nhưng làm lộ dữ liệu ở môi trường test vẫn là sự cố nghiêm trọng.
+A “successful rollback” that leaks PII in a test environment is still a severe security incident.
 
-## 38. Monitoring trong lúc backfill và cutover
+## 38. Monitoring During Backfill and Cutover
 
-Những metric nên theo dõi:
+Metrics to track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `migration_scanned_unique_keys` | Số keys đã duyệt, không cộng lại sau resume |
-| `migration_converted_total` | Số document thực sự ghi thành v2 |
-| `migration_skipped_v2_total` | Document đã hợp lệ v2 |
-| `migration_quarantined_total` | Document không thể chuyển tự động |
-| `migration_cas_conflicts_total` | Tranh chấp với writers |
-| `migration_retry_attempts_total` | Retry thực hiện, khác unique converted |
-| `migration_not_found_total` | Key biến mất do delete/expiry hoặc scan stale |
-| `migration_invalid_type_total` | Dữ liệu sai kiểu |
-| `migration_verify_mismatch_total` | Sai bất biến hoặc digest |
-| `migration_legacy_writes_detected` | App/worker còn tạo v1 sau cutover |
-| `migration_batch_latency_p95` | Tác động batch |
-| `couchbase_kv_error_rate` | Hạ tầng Data Service |
+| `migration_scanned_unique_keys` | Unique keys scanned, never double-counted on resume |
+| `migration_converted_total` | Documents actually written as v2 |
+| `migration_skipped_v2_total` | Documents already valid v2 |
+| `migration_quarantined_total` | Documents unconvertible automatically |
+| `migration_cas_conflicts_total` | Contention with concurrent writers |
+| `migration_retry_attempts_total` | Retries executed, distinct from unique converted |
+| `migration_not_found_total` | Keys gone via delete/expiry or stale scan |
+| `migration_invalid_type_total` | Mistyped data errors |
+| `migration_verify_mismatch_total` | Invariant or digest mismatches |
+| `migration_legacy_writes_detected` | Apps/workers still creating v1 post-cutover |
+| `migration_batch_latency_p95` | Batch execution impact |
+| `couchbase_kv_error_rate` | Data Service infrastructure errors |
 | `couchbase_query_latency_p95` | Query/index readiness |
-| `backup_age_hours` | Độ cũ của backup |
-| `restore_drill_last_success` | Kết quả rehearsal gần nhất |
-| `recovery_estimated_rpo` | Rủi ro mất write sau backup |
-| `recovery_tested_rto` | Thời gian restore đã đo |
+| `backup_age_hours` | Age of latest backup |
+| `restore_drill_last_success` | Outcome of latest restore rehearsal |
+| `recovery_estimated_rpo` | Exposure window for post-backup writes |
+| `recovery_tested_rto` | Measured restore duration |
 
-### 38.1. Đặt stop criteria trước khi chạy
+### 38.1. Set Stop Criteria Before Starting
 
-Ví dụ tiêu chí cần phê duyệt:
+Example approval criteria:
 
-- **Bất kỳ** trường hợp đổi sai tenant, số dư hoặc dữ liệu nhạy cảm → **STOP**.
-- Tỷ lệ lỗi parse vượt ngưỡng dữ liệu đã khảo sát → **PAUSE/NO-GO**.
-- CAS conflicts tăng bất thường và ảnh hưởng latency ứng dụng → giảm rate/pause.
-- Một nhóm document đang bị đổi TTL sai → stop và đánh giá selective repair.
-- Backup chưa được restore drill hoặc rollback app không được chứng minh → **NO-GO cho cutover phá hủy**.
-- App legacy writer còn sinh v1 sau khi tuyên bố đã cắt → giữ compatibility, không contract.
+- **Any** cross-tenant, balance, or sensitive-data corruption → **STOP**.
+- Parse error rate exceeds profiled data baseline → **PAUSE / NO-GO**.
+- CAS conflicts surge and degrade app latency → throttle or pause.
+- A batch of documents receives wrong TTLs → stop and evaluate selective repair.
+- Unverified backup restore drill or unproven app rollback → **NO-GO for destructive cutover**.
+- Legacy writers continue emitting v1 past cutoff → keep compatibility active; do not contract.
 
-Ngưỡng phần trăm cụ thể phải được chọn từ **baseline và SLO** của hệ thống, không sao chép bừa bãi một số liệu từ bài học.
+Specific percentage thresholds must come from your system's **baseline and SLOs**, never copied blindly from lesson examples.
 
-## 39. Kịch bản thử lỗi: migration dừng giữa chừng
+## 39. Fault-Injection Drill: Migration Halts Mid-Run
 
-Thiết kế test có thể lặp:
+Repeatable test design:
 
 ```text
 Input:
-  1.000 customer v1
-  50 customer v2
+  1,000 v1 customers
+  50 v2 customers
   10 invalid
-  20 customer có concurrent updates
+  20 customers receiving concurrent updates
 
 Action:
-  chạy backfill tới 300 keys
-  kill worker test trước checkpoint
-  khởi động lại cùng runId/checkpoint policy
-  cho ứng dụng tiếp tục ghi đồng thời
+  run backfill through 300 keys
+  kill test worker before checkpoint
+  restart with same runId/checkpoint policy
+  keep app writing concurrently
 
 Assert:
-  converter không gây side effect khi chạy lại
-  v2 không bị downgrade
-  business fields của concurrent updates được giữ
-  invalid keys nằm trong quarantine
-  TTL policy được giữ
-  cuối job có report số unique keys và outcome rõ
+  converter causes zero side effects on replay
+  v2 documents are never downgraded
+  business fields from concurrent updates survive
+  invalid keys sit in quarantine
+  TTL policies hold
+  job finishes with clear unique-key counts and outcomes
 ```
 
-Không chỉ assert “job exit code 0”. Nếu vẫn có 10 invalid documents, trạng thái chính xác có thể là **COMPLETED_WITH_QUARANTINE** hoặc **BLOCKED**, tùy tiêu chí phê duyệt; không ghi `SUCCESS_ALL` khi chưa xử lý.
+Never assert only “job exit code 0.” If 10 invalid documents remain, accurate status is **COMPLETED_WITH_QUARANTINE** or **BLOCKED** per approval rules—never mark `SUCCESS_ALL` prematurely.
 
-## 40. Kịch bản thử lỗi: backup tốt nhưng rollback dữ liệu có mất write
+## 40. Fault-Injection Drill: Good Backup, Yet Data Rollback Loses Writes
 
-Dựng tình huống có chủ ý:
+Deliberately construct this scenario:
 
-1. Backup có C001 `loyaltyPoints=150`.
-2. Sau backup, app cộng hợp lệ thành `180`.
-3. Migration ghi sai `profile.displayName`.
-4. Đề xuất restore nguyên document từ backup.
-5. Test phát hiện `loyaltyPoints` sẽ về `150` nếu làm vậy.
-6. Sửa runbook: selective repair field profile hoặc replay increment từ journal đáng tin, có CAS.
-7. Sau repair, assert `loyaltyPoints=180` và `profile.displayName` đúng.
-8. So trạng thái tất cả key liên quan trước khi mở lại traffic.
+1. Backup holds C001 `loyaltyPoints=150`.
+2. Post-backup, the app validly adds points to `180`.
+3. Migration writes wrong `profile.displayName`.
+4. Someone proposes restoring the entire document from backup.
+5. Tests expose that `loyaltyPoints` would regress to `150`.
+6. Update runbook: CAS-guarded selective repair of the profile field, or replay increments from a trusted journal.
+7. After repair, assert `loyaltyPoints=180` and accurate `profile.displayName`.
+8. Reconcile all affected keys before reopening traffic.
 
-Đây là **bài kiểm tra kế hoạch khôi phục**, không phải kiểm tra converter. Nó chứng minh lý do **backup không phải nút Undo** cho một production database còn nhận writes.
+This is a **recovery-plan test**, not a converter test. It demonstrates why **backups are not an undo button** for a live database receiving concurrent writes.
 
-## 41. Kịch bản thử lỗi: di chuyển keyspace và dual writes
+## 41. Fault-Injection Drill: Moving Keyspaces and Dual-Writes
 
-Giả sử tách:
+Suppose splitting:
 
 ```text
 FROM: appdata.crm.customers
 TO:   appdata.identity.profiles
 ```
 
-Các thử nghiệm cần có:
+Required tests:
 
-- Copy customer C001 sang target với key/payload mapping đúng.
-- Cả source và target có cùng `tenantId` và dữ liệu bất biến.
-- App cập nhật source trong lúc copy → target cần catch-up, không giữ stale.
-- Nếu một bên write thành công bên kia lỗi → có detection/reconciliation, không giả định dual-write atomic.
-- Nếu dùng Couchbase transaction cho cả hai document, xác minh scope/version, metadata/ATR và operation support.
-- Reader cutover chỉ khi target verify và late writes đã được xử lý.
-- Rollback reader sang source phải chứng minh source **vẫn được đồng bộ**; nếu không, rollback chỉ đọc dữ liệu cũ.
-- Xóa source chỉ sau retention window và backup đã kiểm chứng.
+- Copy customer C001 to target with accurate key and payload mapping.
+- Both source and target share `tenantId` and immutable invariants.
+- App edits source mid-copy → target catches up rather than staying stale.
+- If one write succeeds and the other fails → detection/reconciliation triggers; never assume dual-writes are atomic.
+- If using Couchbase transactions across both docs, verify scope/version, metadata/ATR, and operation support.
+- Reader cutover waits until target verification and late writes settle.
+- Rolling readers back to source requires proof that source **stayed synchronized**; otherwise rollback serves stale data.
+- Delete source only after retention windows and verified backups.
 
-### 41.1. Không đánh dấu schemaVersion=2 thay cho copy đã hoàn thành
+### 41.1. Never Set `schemaVersion=2` as a Substitute for Completed Copy
 
-Nếu target profile còn thiếu, một marker version trên source không đủ. Cần **cơ chế trạng thái của migration** hoặc transaction bảo vệ source/target, và một bước verify theo key.
+If the target profile is still missing, setting a version marker on the source is insufficient. Use an explicit **migration state mechanism** or transaction protecting source/target, paired with per-key verification.
 
-## 42. Quy trình incident khi phát hiện migration phá dữ liệu
+## 42. Incident Procedure When Migration Corrupts Data
 
 ```mermaid
 flowchart TD
-    A["Phát hiện data mismatch"] --> B["STOP migration writer"]
-    B --> C["Phân loại phạm vi + timeline + runId"]
-    C --> D["Giữ bằng chứng, backup, checkpoint, logs"]
-    D --> E{"Có tiếp tục writers an toàn được không?"}
-    E -->|"Không"| F["Quiesce writes / read-only"]
-    E -->|"Có"| G["Giữ compatibility + canary"]
-    F --> H{"Có sửa chọn lọc từ nguồn đáng tin?"}
+    A["Detect data mismatch"] --> B["STOP migration writers"]
+    B --> C["Scope impact + timeline + runId"]
+    C --> D["Preserve evidence, backups, checkpoints, logs"]
+    D --> E{"Can writers continue safely?"}
+    E -->|"No"| F["Quiesce writes / read-only"]
+    E -->|"Yes"| G["Maintain compatibility + canary"]
+    F --> H{"Selective repair possible from trusted source?"}
     G --> H
-    H -->|"Có"| I["Selective CAS-safe repair / forward fix"]
-    H -->|"Không"| J["Restore vào lab + đánh giá RPO/RTO"]
-    J --> K["Reconcile/replay writes hợp lệ"]
+    H -->|"Yes"| I["Selective CAS-safe repair / forward fix"]
+    H -->|"No"| J["Restore into lab + assess RPO/RTO"]
+    J --> K["Reconcile/replay valid writes"]
     I --> L["Verify invariants + TTL + keyspace"]
     K --> L
     L --> M{"Go / No-go"}
-    M -->|"GO"| N["Mở traffic từng phần + monitor"]
-    M -->|"NO-GO"| O["Tiếp tục bảo vệ dữ liệu + escalation"]
+    M -->|"GO"| N["Reopen traffic gradually + monitor"]
+    M -->|"NO-GO"| O["Maintain data protection + escalate"]
 ```
 
-### 42.1. Những việc cần làm ngay
+### 42.1. Immediate Actions
 
-1. Dừng/bật kill switch các **migration writers** và các writer bị xác định đang phá dữ liệu.
-2. Không xóa/quét thêm document với “fix script” chưa kiểm chứng.
-3. Ghi **runId, thời điểm bắt đầu/kết thúc, commit/change window, key ranges, release phiên bản và impacted tenants**.
-4. Giữ backup/journal/diagnostics theo chính sách và phân quyền.
-5. Đối chiếu source-of-truth để xác định loại corruption.
-6. Chọn rollback app, selective repair, forward fix hoặc full restore **theo dữ liệu mới và RPO/RTO**.
-7. Rehearsal phương án trên môi trường cô lập hoặc canary có quyền hạn rõ.
-8. Chỉ mở lại traffic khi invariant quan trọng và data freshness được xác minh.
+1. Activate kill switches to stop **migration writers** and any writer actively corrupting data.
+2. Do not delete or sweep documents with untested “fix scripts.”
+3. Record **`runId`, start/end timestamps, commit/change windows, key ranges, app release versions, and impacted tenants**.
+4. Preserve backups, journals, and diagnostics under strict access policies.
+5. Cross-check against trusted sources of truth to classify the corruption.
+6. Choose app rollback, selective repair, forward fix, or full restore **based on recent writes and RPO/RTO**.
+7. Rehearse the chosen fix in an isolated lab or gated canary.
+8. Reopen traffic only once critical invariants and freshness are verified.
 
-### 42.2. Không khắc phục bằng cách “chạy lại migration” vô điều kiện
+### 42.2. Never “Fix” Bugs by Blindly Re-Running the Migration
 
-Nếu converter sai logic, re-run có thể tiếp tục làm hỏng những document chưa bị ảnh hưởng hoặc làm field sai trở thành source of truth. **Dừng, xác minh logic, tạo fix có test**, rồi mới tiếp tục.
+If the converter logic itself is buggy, re-running can corrupt unaffected documents or cement wrong values as the source of truth. **Stop, audit logic, write tested fixes**, and only then resume.
 
-## 43. Bảng chẩn đoán lỗi thường gặp
+## 43. Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Likely cause | Action |
 | --- | --- | --- |
-| Job báo đủ count nhưng app v2 NPE | Document v2 partial, converter thiếu validation | Validate shape, quarantine, compat reader |
-| Query không tìm v0 legacy | Query lọc `docType` mà v0 thiếu | Mở rộng inventory có kiểm soát |
-| Field lạ biến mất sau `save` | Entity mapper không giữ unknown fields | Raw JSON round-trip test, selective patch |
-| `loyaltyPoints` giảm sau backfill | Ghi đè stale snapshot | CAS, đọc lại khi conflict, repair có journal |
-| Document sống lâu hơn dự kiến | TTL bị reset khi replace | Kiểm tra preserveExpiry và restore/repair expiry |
-| Document “hồi sinh” | Job upsert key đã expire/delete | Không upsert từ snapshot cũ; xử lý not found |
-| SchemaVersion trở lại v1 | Legacy writer còn hoạt động | Upgrade/chặn writer, catch-up |
-| Query count sai lệch | Index lag, scan không bao phủ | Scan consistency, KV sampling, quiesce |
-| Backfill bỏ sót keys | OFFSET trên tập thay đổi, checkpoint sai | Keyset/scan strategy + reconciliation |
-| Quá nhiều CAS conflicts | Batch quá chậm, writes nhiều | Giảm concurrency, recompute bounded |
-| Cluster latency tăng | Query/index build, batch overload | Rate limit/pause, đo SLO |
-| Restore được dữ liệu nhưng app không khởi động | Thiếu index/config/RBAC/Services | Restore drill checklist |
-| Backup có nhưng `restore` lỗi | Archive sai/permission/version/target thiếu | NO-GO, sửa runbook và drill lại |
-| Rollback app v1 xóa field mới | v1 full-document save | Read-write compatibility test |
-| Restore data làm mất giao dịch mới | Backup cũ hơn write hợp lệ | RPO/replay/selective repair |
-| Cùng key khác data giữa collections | Sai keyspace/mapping | Inventory đúng bucket/scope/collection |
-| CAS token không còn hợp lệ sau restore | Metadata/CAS thay đổi | Đọc lại CAS, không reuse token |
-| Transaction cleanup lỗi | Metadata/ATR permission/version | Kiểm tra RBAC/SDK, không tự xóa ATR |
-| Backup lab lộ PII | Thiếu cách ly/ẩn danh/quyền | Bảo vệ archive và môi trường test |
+| Job reports full count yet app v2 hits NPE | Partial v2 docs; converter lacked validation | Validate shape, quarantine, compat reader |
+| Queries miss v0 legacy docs | Query filters `docType` absent on v0 | Expand inventory safely |
+| Unknown fields vanish after `save` | Entity mapper drops unmapped fields | Raw JSON round-trip tests, selective patching |
+| `loyaltyPoints` drops after backfill | Overwrote stale snapshot | Enforce CAS, re-read on conflict, repair via journal |
+| Docs live longer than expected | TTL reset on replace | Check `preserveExpiry` and repair expirations |
+| Deleted/expired docs “resurrect” | Job upserted key from stale snapshot | Never upsert from old snapshot; handle not-found |
+| `schemaVersion` reverts to v1 | Legacy writer still running | Upgrade/block writer and run catch-up |
+| Query counts disagree | Index lag or uncovered scan | Scan consistency, KV sampling, quiesce |
+| Backfill skips keys | `OFFSET` on mutating set or bad checkpoint | Keyset/scan strategy + reconciliation |
+| Excessive CAS conflicts | Slow batch under heavy writes | Lower concurrency, bounded recompute |
+| Cluster latency spikes | Query/index builds or batch overload | Rate limit/pause and watch SLOs |
+| Data restores yet app fails to start | Missing indexes, config, RBAC, or Services | Follow restore drill checklist |
+| Backup exists yet `restore` fails | Corrupt archive, RBAC, version, or missing target | **NO-GO**; fix runbook and re-drill |
+| v1 app rollback strips new fields | v1 full-document save | Read-write compatibility testing |
+| Data restore loses recent transactions | Backup older than valid writes | Evaluate RPO, replay, or selective repair |
+| Same key holds different data across collections | Wrong keyspace or mapping | Inventory exact bucket/scope/collection |
+| CAS tokens fail after restore | Metadata/CAS changed | Re-read CAS; never reuse pre-restore tokens |
+| Transaction cleanup fails | ATR metadata permissions or version | Check RBAC/SDK; never manually delete ATRs |
+| Lab backup exposes PII | Missing isolation, masking, or RBAC | Secure archives and test environments |
 
-## 44. Checklist go/no-go trước ngày di trú
+## 44. Pre-Migration Go/No-Go Checklist
 
-### 44.1. Khảo sát dữ liệu
+### 44.1. Data Profiling
 
-- [ ] Đã xác định chính xác keyspace và những document types liên quan.
-- [ ] Có inventory theo version, missing/null/wrong-type, tenant, TTL và count.
-- [ ] Có golden fixtures đã ẩn danh, gồm bad legacy và future version.
-- [ ] Đã ghi rõ invariant cần bảo toàn, field được đổi và field phải giữ nguyên.
-- [ ] Có source-of-truth và quy tắc quarantine/repair được phê duyệt.
+- [ ] Exact keyspaces and relevant document types identified.
+- [ ] Inventory covers versions, missing/null/wrong-type fields, tenants, TTLs, and counts.
+- [ ] Anonymized golden fixtures exist, including malformed legacy and future versions.
+- [ ] Preserved invariants, modified fields, and untouched fields clearly specified.
+- [ ] Source-of-truth and quarantine/repair rules approved.
 
-### 44.2. Code và compatibility
+### 44.2. Code and Compatibility
 
-- [ ] App mới đọc được document v1 và v2.
-- [ ] Migration converter idempotent, không tự tạo dữ liệu không thể suy.
-- [ ] Không làm mất unknown fields ở pha expand.
-- [ ] CAS xử lý concurrent writes và retry có giới hạn.
-- [ ] TTL/expiry đã test đúng version.
-- [ ] Spring Data mapping/`@Version` không bị nhầm với `schemaVersion`.
-- [ ] App rollback candidate đã test **cả read và write** trên v2.
-- [ ] Legacy jobs/consumers/writers đã được kiểm kê.
+- [ ] New app reads both v1 and v2 documents cleanly.
+- [ ] Migration converter is idempotent and fabricates no uninferable data.
+- [ ] Zero unknown fields lost during the expand phase.
+- [ ] CAS handles concurrent writes with bounded retries.
+- [ ] TTL/expiry verified on exact target versions.
+- [ ] Spring Data mapping/`@Version` never confused with `schemaVersion`.
+- [ ] Rollback app candidate tested for **both reads and writes** against v2 data.
+- [ ] Legacy jobs, consumers, and writers fully inventoried.
 
-### 44.3. Backup/khôi phục
+### 44.3. Backup and Recovery
 
-- [ ] Backup đúng scope, có archive/repository/version/timestamp rõ.
-- [ ] Backup được bảo vệ bằng encryption, least privilege, retention.
-- [ ] Đã **restore thử trên cluster lab cô lập**.
-- [ ] Đã đo RTO thực tế; RPO được chấp nhận hoặc có replay plan.
-- [ ] Đã kiểm tra indexes, Services, RBAC, TTL và app readiness sau restore.
-- [ ] Có selective repair/forward fix plan cho lỗi cục bộ.
-- [ ] Có full restore runbook với bước quiesce, phê duyệt và đối soát writes mới.
-- [ ] Không dựa vào XDCR/JSON export như backup duy nhất nếu không đáp ứng mục tiêu.
+- [ ] Backup covers exact scope with clear archive, repo, version, and timestamp.
+- [ ] Backups protected with encryption, least privilege, and retention.
+- [ ] **Restore drill passed on an isolated lab cluster.**
+- [ ] Actual RTO measured; RPO accepted or replay plan verified.
+- [ ] Indexes, Services, RBAC, TTLs, and app readiness checked post-restore.
+- [ ] Selective repair / forward-fix plan ready for localized errors.
+- [ ] Full restore runbook covers quiescing, approvals, and post-backup write reconciliation.
+- [ ] Never relying on XDCR or JSON exports as sole backup if recovery goals aren't met.
 
-### 44.4. Vận hành/cutover
+### 44.4. Operations and Cutover
 
-- [ ] Backfill có rate limit, max concurrency, checkpoint và kill switch.
-- [ ] Catch-up và verification cuối xử lý được live writers.
-- [ ] Có canary, feature flag và rollback window.
-- [ ] Có stop criteria từ mismatch, error, SLO và legacy writes.
-- [ ] Có giám sát duplicate, CAS conflict, quarantine, data drift và backup age.
-- [ ] Có owner phê duyệt, lịch maintenance, on-call và incident channel.
-- [ ] Bước contract/xóa field cũ **chưa chạy** trước khi chứng minh rollback không còn cần.
+- [ ] Backfill includes rate limits, max concurrency, checkpoints, and a kill switch.
+- [ ] Catch-up and final verification account for live writers.
+- [ ] Canaries, feature flags, and a defined rollback window exist.
+- [ ] Stop criteria cover mismatches, errors, SLO breaches, and legacy writes.
+- [ ] Monitoring tracks duplicates, CAS conflicts, quarantines, drift, and backup age.
+- [ ] Approvers, maintenance windows, on-call staff, and incident channels assigned.
+- [ ] Legacy field contraction **not started** until rollback is proven unnecessary.
 
-## 45. Bài thực hành
+## 45. Hands-On Labs
 
-Chuẩn bị **Couchbase test** ở `appdata.crm.customers`, không sử dụng dữ liệu PII production thô.
+Set up a **test Couchbase** environment at `appdata.crm.customers` without raw production PII.
 
-**Bài 1 — Legacy inventory.** Tạo document v0/v1/v2, bao gồm missing schemaVersion. Viết query đếm version và chỉ ra document thiếu `docType` không được query mẫu bao phủ.
+**Lab 1 — Legacy inventory.** Create v0/v1/v2 docs including missing `schemaVersion`. Write queries counting versions and show how docs lacking `docType` get missed by the sample query.
 
-**Bài 2 — Golden fixtures.** Viết 12 fixture gồm null/wrong-type/Unicode/extra field/TTL/future version; xác định expected outcome từng case.
+**Lab 2 — Golden fixtures.** Create 12 fixtures covering null, wrong types, Unicode, extra fields, TTLs, and future versions; specify expected outcomes for each.
 
-**Bài 3 — Converter v1→v2.** Viết hàm bổ sung `profile.displayName`/`contact.emailRaw`, giữ name/email và business fields.
+**Lab 3 — v1→v2 converter.** Implement a function adding `profile.displayName`/`contact.emailRaw` while preserving `name`/`email` and business fields.
 
-**Bài 4 — Idempotency.** Assert `convert(convert(doc))` bằng `convert(doc)` cho fixture hợp lệ.
+**Lab 4 — Idempotency.** Assert `convert(convert(doc))` equals `convert(doc)` across valid fixtures.
 
-**Bài 5 — Losslessness.** Thêm nested `customAttributes` mà class mới không biết; chứng minh converter không xóa nó.
+**Lab 5 — Losslessness.** Add nested `customAttributes` unknown to the new entity class; prove the converter never deletes it.
 
-**Bài 6 — CAS concurrency.** Sau `get` của job, app cập nhật points; job `replace` với CAS cũ phải thất bại, rồi đọc lại và chuyển đổi chính xác.
+**Lab 6 — CAS concurrency.** After the job calls `get`, have the app update points; job's `replace` with old CAS must fail, then re-read and convert accurately.
 
-**Bài 7 — TTL.** Insert document có expiry ngắn, chạy backfill; kiểm tra policy expiration được bảo toàn.
+**Lab 7 — TTL.** Insert short-TTL docs, run backfill, and verify expiration policy is preserved.
 
-**Bài 8 — Resume.** Crash sau batch write trước checkpoint, chạy lại và xác minh không bị double-convert hoặc mất key.
+**Lab 8 — Resume.** Crash after a batch write before checkpointing; restart and confirm zero double-conversions or skipped keys.
 
-**Bài 9 — Live writers.** Cho app v1 và v2 ghi xen kẽ, tìm trường hợp app v1 xóa field v2; sửa compatibility policy.
+**Lab 9 — Live writers.** Run v1 and v2 app writers concurrently, catch v1 stripping v2 fields, and fix the compatibility policy.
 
-**Bài 10 — Backup metadata.** Lập manifest backup gồm timestamp, source/target, tool version, bucket scope và RPO.
+**Lab 10 — Backup metadata.** Create a backup manifest recording timestamp, source/target, tool version, bucket scope, and RPO.
 
-**Bài 11 — Restore drill.** Sao lưu bằng công cụ được hỗ trợ, restore trên lab và chạy Spring Data integration tests.
+**Lab 11 — Restore drill.** Back up using a supported tool, restore into a lab, and run Spring Data integration tests.
 
-**Bài 12 — Field preservation.** Dùng restore-lab để so deep-diff giữa bản cũ và bản v2, whitelist những field được phép thêm/đổi.
+**Lab 12 — Field preservation.** Use the restore lab to deep-diff pre-migration and v2 docs, allowlisting only permitted additions/changes.
 
-**Bài 13 — Rollback binary.** Deploy app v1 lên dữ liệu v2, test read và write; phân loại rollback safe/read-only/unsafe.
+**Lab 13 — Binary rollback.** Deploy app v1 against v2 data, test both reads and writes, and classify rollback as safe, read-only, or unsafe.
 
-**Bài 14 — RPO.** Backup lúc 09:00, lỗi lúc 10:15; tính khoảng thời gian data có nguy cơ mất nếu full restore, thiết kế replay.
+**Lab 14 — RPO.** Backup at 09:00, bug at 10:15; calculate the exposure window for lost writes under full restore and design replay.
 
-**Bài 15 — Selective repair.** Backup points=150, hiện tại points=180; chỉ sửa sai displayName, không làm mất 30 điểm mới.
+**Lab 15 — Selective repair.** Backup has `points=150`, live has `points=180`; repair only the broken `displayName` without losing the 30 new points.
 
-**Bài 16 — Keyspace migration.** Copy một số customer sang `identity.profiles`, tạo catch-up test khi writer cập nhật source trong lúc copy.
+**Lab 16 — Keyspace migration.** Copy a subset of customers to `identity.profiles` and build a catch-up test when writers update source mid-copy.
 
-**Bài 17 — SQL++ index.** Tạo index cho schemaVersion và profile, dùng `EXPLAIN`, xem xét REQUEST_PLUS và query readiness.
+**Lab 17 — SQL++ indexes.** Create indexes for `schemaVersion` and `profile`, inspect `EXPLAIN`, and evaluate `REQUEST_PLUS` and query readiness.
 
-**Bài 18 — Quarantine.** Thu thập invalid document keys cùng reason code, không log PII nguyên vẹn.
+**Lab 18 — Quarantine.** Collect invalid document keys with reason codes without logging raw PII.
 
-**Bài 19 — Stop criteria.** Thiết kế kill switch khi invariant mismatch hoặc TTL reset xảy ra; luyện pause/resume.
+**Lab 19 — Stop criteria.** Implement a kill switch triggered by invariant mismatches or TTL resets; practice pause/resume.
 
-**Bài 20 — Recovery rehearsal.** Giả lập migration phá field ở 50 keys, chọn selective repair hoặc full restore và giải thích theo RPO/RTO.
+**Lab 20 — Recovery rehearsal.** Simulate migration corrupting a field across 50 keys; choose selective repair or full restore and justify via RPO/RTO.
 
-**Bài 21 — Incident report.** Viết runbook gồm detection, containment, evidence, recovery, verification và reopen traffic.
+**Lab 21 — Incident report.** Write a runbook covering detection, containment, evidence, recovery, verification, and reopening traffic.
 
-Không chạy backup/restore phá hủy, fault injection hoặc di trú tập lớn trên production. Mọi bài thực hành cần có nguồn dữ liệu cô lập, có thể reset và quyền phù hợp.
+Never run destructive backup/restores, fault injections, or large migrations in production. All labs must use isolated, resettable data sources and scoped permissions.
 
-## 46. Câu hỏi tự kiểm tra
+## 46. Self-Check Questions
 
-1. Vì sao thay entity Java không có nghĩa document trong Couchbase đã đổi schema?
-2. `schemaVersion` khác `@Version`/CAS ở điểm nào?
-3. Vì sao phải phân biệt MISSING, NULL và wrong-type?
-4. SQL++ query lọc `docType="customer"` bỏ sót trường hợp nào?
-5. Vì sao không tự tách `name` thành firstName/lastName cho mọi khách hàng?
-6. Tại sao cần golden fixtures từ legacy data đã ẩn danh?
-7. Idempotent converter có tính chất toán học nào?
-8. Vì sao chỉ assert `schemaVersion=2` là chưa đủ?
-9. Một converter có thể làm mất `customAttributes` bằng cách nào?
-10. Vì sao dùng CAS khi backfill trên dữ liệu đang được ứng dụng cập nhật?
-11. Nếu CAS conflict, nên retry trên snapshot cũ hay đọc lại?
-12. Vì sao `@Version Long` không chứng minh converter đúng nghĩa nghiệp vụ?
-13. TTL bị reset sau replace gây rủi ro gì?
-14. Vì sao không nên upsert một key bị hết hạn trong lúc scan?
-15. Checkpoint được ghi trước mutation có thể tạo lỗi gì?
-16. Vì sao offset pagination trên tập đang thay đổi có nguy cơ bỏ sót?
-17. Bước catch-up cuối xử lý nhóm thay đổi nào?
-18. Lợi ích của deploy compatibility reader trước backfill là gì?
-19. Vì sao dual-write hai collections không tự atomic?
-20. App rollback v1 có thể đọc được v2 nhưng vẫn nguy hiểm khi write như thế nào?
-21. Vì sao contract/xóa field cũ nên làm sau rollback window?
-22. Backup khác JSON export ra sao?
-23. Vì sao XDCR không thay thế backup lịch sử?
-24. Sao lưu exit code 0 có chứng minh restore khả thi không?
-25. Restore rehearsal cần kiểm tra dữ liệu và cấu hình gì?
-26. Sao lưu trong lúc writers chạy có thể gây vấn đề consistency nào?
-27. RPO khác RTO như thế nào?
-28. Khi backup lúc 09:00 và lỗi lúc 10:15, full restore có nguy cơ làm mất điều gì?
-29. Tại sao selective repair có thể an toàn hơn restore nguyên document?
-30. CAS cũ từ trước restore có nên được dùng tiếp không?
-31. Backup có mặc nhiên bao gồm mọi index/RBAC/secrets không?
-32. Migration một document có luôn cần transaction nhiều document không?
-33. Di trú một triệu document trong một transaction có phù hợp không?
-34. Khác biệt giữa rollback app và rollback dữ liệu là gì?
-35. Vì sao reverse migration không phải lúc nào cũng tồn tại?
-36. Làm sao xác định writer legacy vẫn tạo ra document v1 sau cutover?
-37. Khi nào nên NO-GO dù migration test happy path đã pass?
-38. Làm sao giữ dữ liệu nhạy cảm khỏi backup/restore-lab và log?
-39. Khi migration làm mất field nhưng các writer hợp lệ vẫn cập nhật, phải đối soát thế nào?
-40. Những bằng chứng nào cần có trước khi tuyên bố migration đã hoàn tất và có thể xóa field cũ?
+1. Why does updating a Java entity not automatically update document schemas in Couchbase?
+2. How does `schemaVersion` differ from `@Version`/CAS?
+3. Why must you distinguish MISSING, NULL, and mistyped values?
+4. Which records does a SQL++ query filtering `docType="customer"` miss?
+5. Why shouldn't `name` be split automatically into `firstName`/`lastName` for every customer?
+6. Why are golden fixtures from anonymized legacy data necessary?
+7. What mathematical property defines an idempotent converter?
+8. Why is asserting only `schemaVersion=2` insufficient?
+9. How can a converter accidentally drop `customAttributes`?
+10. Why use CAS when backfilling data concurrently updated by apps?
+11. On a CAS conflict, should you retry the old snapshot or re-read?
+12. Why doesn't `@Version Long` prove the converter preserved business semantics?
+13. What risk arises if `replace` resets document TTLs?
+14. Why shouldn't you upsert a key that expired during scanning?
+15. What bug occurs if checkpoints are written prior to mutations?
+16. Why does `OFFSET` pagination over a mutating dataset risk skipping keys?
+17. Which updates does a final catch-up pass resolve?
+18. What is the benefit of deploying compatible readers before backfilling?
+19. Why isn't dual-writing across two collections automatically atomic?
+20. How can a v1 rollback binary read v2 cleanly yet still corrupt data on writes?
+21. Why should contracting/deleting old fields wait until after the rollback window?
+22. How do backups differ from JSON exports?
+23. Why doesn't XDCR replace historical backups?
+24. Does a backup exiting with code 0 prove restoring works?
+25. Which data and configs must a restore rehearsal verify?
+26. What consistency issue occurs when backing up while writers remain active?
+27. How does RPO differ from RTO?
+28. With a 09:00 backup and a 10:15 failure, what risks being lost on a full restore?
+29. Why can selective repair be safer than restoring whole documents?
+30. Should old CAS tokens from before a restore ever be reused?
+31. Do backups automatically cover all indexes, RBAC, and secrets?
+32. Does a single-document migration always require multi-document transactions?
+33. Is migrating one million documents inside a single transaction appropriate?
+34. What is the difference between an app rollback and a data rollback?
+35. Why doesn't a lossless reverse migration always exist?
+36. How do you detect legacy writers still producing v1 post-cutover?
+37. When should you declare NO-GO even when happy-path migration tests passed?
+38. How do you keep sensitive PII out of backups, restore labs, and logs?
+39. When migration drops a field while valid writers keep updating, how do you reconcile?
+40. What evidence is required before declaring migration complete and deleting old fields?
 
-## 47. Ghi nhớ
+## 47. Takeaways
 
-**Kiểm thử di trú là kiểm thử lịch sử dữ liệu, không chỉ kiểm thử code mới.** Một collection có thể chứa nhiều thế hệ document, field thiếu, sai kiểu, TTL bất thường hoặc JSON được ghi bởi worker chưa cập nhật. Hãy kiểm kê dữ liệu, định nghĩa invariants, tạo golden fixtures và viết converter **idempotent, bảo toàn dữ liệu**, dùng CAS để tránh ghi đè update mới.
+**Testing migrations means testing historical data, not just new code.** A collection can hold multiple document generations, missing fields, wrong types, unexpected TTLs, and JSON written by un-upgraded workers. Inventory the data, define invariants, build golden fixtures, write **idempotent, lossless converters**, and enforce CAS so live updates are never overwritten.
 
-**Backup phải phục hồi được mới là backup đáng tin.** Trước migration, ghi rõ phạm vi, thời điểm, retention, cách ly bảo mật, RPO/RTO và **restore rehearsal**. Không đánh đồng `cbexport`, replication/XDCR hay một exit code backup thành bảo đảm khôi phục nguyên trạng. Full restore có thể làm mất những giao dịch hợp lệ xảy ra sau backup; chọn selective repair, forward fix hoặc replay có kiểm soát khi phù hợp.
+**Only a restorable backup is a trustworthy backup.** Before migrating, document scope, timestamps, retention, security isolation, RPO/RTO, and **restore rehearsals**. Never equate `cbexport`, replication/XDCR, or a zero exit code with guaranteed verbatim recovery. Full restores risk wiping valid post-backup transactions; choose selective repair, forward fixes, or controlled replay where appropriate.
 
-**Rollback ứng dụng không tự rollback dữ liệu.** Chỉ quay về binary cũ khi đã thử **read và write trên schema mới**. Không xóa field legacy trước thời hạn rollback; không suy rằng một migration đã complete chỉ vì batch cursor đến cuối, khi còn document quarantine, writer cũ hoặc drift chưa được đối soát.
+**Application rollbacks do not roll back data.** Revert to an older binary only after testing **both reads and writes against the new schema**. Never strip legacy fields before the rollback window ends, and never call a migration complete merely because the batch cursor reached the end while quarantined docs, legacy writers, or unverified drift remain.
 
-Cuối cùng, phương án khôi phục phải được **diễn tập trên môi trường cô lập** với tình huống thật: CAS conflict, crash trước checkpoint, TTL reset, app cũ ghi đè field mới, restore mất write sau backup và keyspace sai. Một migration đạt chuẩn khi có **bằng chứng dữ liệu đúng, đường dừng an toàn, khả năng phục hồi trong RPO/RTO và trách nhiệm vận hành rõ ràng**.
+Finally, recovery plans must be **rehearsed in isolated environments** against realistic faults: CAS conflicts, crashes before checkpoints, TTL resets, old apps wiping new fields, restores losing post-backup writes, and wrong keyspaces. A migration meets production standards when backed by **accurate data evidence, safe stop controls, recovery within RPO/RTO, and clear operational ownership**.

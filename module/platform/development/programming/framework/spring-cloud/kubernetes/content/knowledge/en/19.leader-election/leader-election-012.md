@@ -1,114 +1,114 @@
-# Kiểm thử chuyển giao vai trò giữa nhiều Pod
+# Testing role handover across multiple Pods
 
-## 1. Cần chứng minh điều gì khi leader thay đổi?
+## 1. What must be proven when the leader changes?
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bầu leader thường chọn một bản sao Spring chạy scheduler, quét công việc hoặc phát lệnh đồng bộ. Kiểm thử chuyển giao phải chứng minh công việc tiếp tục đúng khi Pod đang điều phối không còn làm việc.
+In the **SPRING_CLOUD_KUBERNETES** module, leader election typically picks one Spring replica to run a scheduler, scan jobs, or dispatch sync commands. Handover testing must prove that work continues properly when the coordinating Pod stops working.
 
-Một dòng log “đã nhận leadership” chưa đủ. Leader mới có thể chưa khởi động scheduler, không tới được cơ sở dữ liệu hoặc đang chờ giao dịch cũ. Leader cũ cũng có thể tiếp tục gửi request dù bản ghi election đã đổi.
+A single "leadership granted" log line is not enough. The new leader may not have started its scheduler yet, may fail to reach the database, or may be waiting on an old transaction. The old leader may also keep sending requests even though the election record changed.
 
-Ba nhóm thuộc tính cần kiểm tra:
+Three groups of properties must be verified:
 
-| Thuộc tính | Câu hỏi |
+| Property | Question |
 | --- | --- |
-| An toàn — safety | Có tác dụng phụ trùng hoặc lệnh cũ được chấp nhận trái quy tắc không? |
-| Khả năng tiếp tục — liveness | Khi còn ứng viên đủ điều kiện, công việc có tiếp tục trong thời hạn chấp nhận được không? |
-| Ổn định | Sau hội tụ, leadership và scheduler có ổn định thay vì liên tục đổi qua lại không? |
+| Safety | Are duplicate side effects produced or stale commands accepted against the rules? |
+| Liveness (continuation capability) | While eligible candidates remain, does work resume within an acceptable deadline? |
+| Stability | After converging, do leadership and the scheduler stay steady instead of flapping back and forth? |
 
-“Không quá một leader” và “luôn luôn có một leader” là hai yêu cầu khác nhau. Một khoảng chưa có leader có thể xuất hiện khi chuyển giao. Cần đặt giới hạn phục hồi cụ thể thay vì yêu cầu hệ thống không có bất kỳ gián đoạn nào.
+"At most one leader" and "always one leader" are two different requirements. A leaderless gap can occur during handover. Set explicit recovery bounds instead of demanding zero interruption under all circumstances.
 
-Bài thực hành dùng ba Pod, tạo lỗi có kiểm soát và đối chiếu bằng chứng tại Kubernetes, ứng dụng và nơi chấp nhận tác dụng phụ. Kết quả có thể là **PASS**, **FAIL** hoặc **INCONCLUSIVE** khi thiếu bằng chứng.
+This lab uses three Pods, injects controlled faults, and cross-checks evidence across Kubernetes, the application, and the side-effect receiver. Results can be **PASS**, **FAIL**, or **INCONCLUSIVE** when evidence is missing.
 
-## 2. Cố định implementation và cấu hình hiệu lực
+## 2. Pin the implementation and effective configuration
 
-### 2.1. Phạm vi ví dụ
+### 2.1. Example scope
 
-Các cấu hình và listener trong bài nhắm tới **Spring Cloud Kubernetes 3.3, cơ chế Fabric8 leader dựa trên ConfigMap**. Cơ chế này tích hợp API leader election của Spring Integration và phát `OnGrantedEvent`, `OnRevokedEvent`. Dự án dùng nhánh khác cần đối chiếu tài liệu đúng dependency trước khi áp dụng. [Nguồn: Spring Cloud Kubernetes 3.3 — Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
+Configurations and listeners in this lesson target **Spring Cloud Kubernetes 3.3, ConfigMap-based Fabric8 leader mechanism**. This mechanism integrates Spring Integration's leader election API and publishes `OnGrantedEvent`, `OnRevokedEvent`. Projects on another branch must verify documentation matching their dependencies before applying. [Source: Spring Cloud Kubernetes 3.3 — Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
 
-Không coi nhánh ví dụ là lựa chọn mặc định cho mọi dự án mới. Ghi phiên bản chính xác và dùng Spring Boot/Spring Cloud release train tương thích.
+Do not treat this example branch as the default choice for every new project. Record exact versions and use a compatible Spring Boot/Spring Cloud release train.
 
-| Thành phần | Ví dụ Fabric8/ConfigMap | Khi đổi implementation |
+| Component | Fabric8/ConfigMap example | When switching implementations |
 | --- | --- | --- |
-| Tài nguyên phối hợp | ConfigMap | Có thể là Lease hoặc ConfigMap |
-| Sự kiện ứng dụng | `OnGrantedEvent`, `OnRevokedEvent` | Kiểm tra API đúng phiên bản |
-| Phát hiện leader không hợp lệ | Liên quan Ready của Pod và cập nhật/watch | Có thể dựa vào renewal và thời hạn Lease |
-| Tham số thời gian | `leader.update-period` | Có thể có retry period, renew deadline, lease duration |
-| RBAC | ConfigMap và đọc/watch Pod | Có thể cần `coordination.k8s.io/leases` |
+| Coordination resource | ConfigMap | Can be Lease or ConfigMap |
+| Application events | `OnGrantedEvent`, `OnRevokedEvent` | Verify exact version API |
+| Detecting invalid leader | Tied to Pod Ready and updates/watch | May rely on Lease renewal and duration |
+| Timing parameters | `leader.update-period` | May have retry period, renew deadline, lease duration |
+| RBAC | ConfigMap and Pod read/watch | May need `coordination.k8s.io/leases` |
 
-Không lấy kỳ vọng “Lease hết hạn sau 15 giây” để kiểm tra cơ chế ConfigMap ở đây.
+Do not bring the expectation "Lease expires after 15 seconds" to test the ConfigMap mechanism here.
 
-Trong mã nguồn 3.3.0, controller kiểm tra Pod của leader được ghi trong ConfigMap có Ready không trước khi giữ hoặc thay leader. Nếu control plane vẫn thấy Pod Ready, chỉ chặn đường mạng từ ứng dụng tới API server chưa chắc tạo chuyển giao. [Nguồn: Fabric8LeadershipController 3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
+In the 3.3.0 codebase, the controller checks whether the leader Pod recorded in the ConfigMap is Ready before retaining or replacing the leader. If the control plane still sees the Pod as Ready, merely blocking network traffic from the application to the API server might not trigger a handover. [Source: Fabric8LeadershipController 3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
 
-### 2.2. Hồ sơ cấu hình trước mỗi lần chạy
+### 2.2. Configuration profile before each run
 
-Ghi lại:
+Record:
 
-- Phiên bản Spring Boot, Spring Cloud Kubernetes, Kubernetes và CNI.
-- Image digest hoặc tag bất biến.
-- Namespace, tài nguyên election và role nghiệp vụ.
-- Khoảng kiểm tra, client timeout, reconnect theo implementation.
-- Replica, probe, thời gian shutdown và chiến lược rollout.
-- Chính sách retry, checkpoint, idempotency và fencing của tác vụ.
+- Spring Boot, Spring Cloud Kubernetes, Kubernetes, and CNI versions.
+- Image digest or immutable tag.
+- Namespace, election resource, and business role.
+- Check interval, client timeouts, and reconnect behavior per implementation.
+- Replicas, probes, shutdown durations, and rollout strategy.
+- Task retry, checkpoint, idempotency, and fencing policies.
 
-Trong nhánh 3.3, `spring.cloud.kubernetes.leader.update-period` có mặc định 60 giây. Lab đặt 2 giây để dễ quan sát. Đó là chu kỳ kiểm tra trạng thái, không phải TTL được bảo đảm cho leadership. [Nguồn: Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
+In the 3.3 branch, `spring.cloud.kubernetes.leader.update-period` defaults to 60 seconds. The lab sets it to 2 seconds for easier observation. That is a status-check interval, not a guaranteed leadership TTL. [Source: Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
 
-Không thay timeout giữa các lần chạy rồi so kết quả như thể điều kiện giống nhau.
+Do not change timeouts between runs and compare results as if conditions were identical.
 
-## 3. Thiết kế nhóm Pod và nguồn bằng chứng
+## 3. Designing the Pod group and evidence sources
 
 ### 3.1. Topology
 
 ```text
-Bộ điều khiển kiểm thử
-  |-- hỏi từng Pod và quan sát Kubernetes API
-  |-- tạo một fault tại một thời điểm
-  |-- kiểm tra job và tác dụng phụ tại sink
+Test controller
+  |-- queries each Pod and observes Kubernetes API
+  |-- injects one fault at a time
+  |-- inspects jobs and side effects at sink
   |
-  +-- Namespace riêng
+  +-- Dedicated namespace
        |-- Pod A ----+
-       |-- Pod B ----+--> cùng ConfigMap + cùng role
+       |-- Pod B ----+--> same ConfigMap + same role
        |-- Pod C ----+
        |
-       +-- leader --> sink nghiệp vụ --> kho dữ liệu bền vững
+       +-- leader --> business sink --> durable data store
 ```
 
-Ba Pod dùng cùng namespace election, cùng ConfigMap và cùng role, nhưng định danh ứng viên phải khác nhau. Với cấu hình mặc định dùng hostname làm candidate ID, không đặt cùng hostname cố định cho mọi Pod.
+Three Pods share the same election namespace, same ConfigMap, and same role, while candidate identities must differ. Under default configuration using hostname as candidate ID, do not assign the same fixed hostname to every Pod.
 
-Mỗi chiến dịch có `run_id` riêng. Mỗi công việc có `job_key` ổn định qua retry và chuyển leader. Sink là dịch vụ kiểm thử hoặc downstream trong môi trường tích hợp, có khả năng ghi lại kết quả thực sự được chấp nhận.
+Each campaign has its own `run_id`. Each job has a `job_key` stable across retries and leader switches. The sink is a test service or downstream system in the integration environment capable of recording effects actually accepted.
 
-Không dùng bộ nhớ riêng trong từng Pod làm nguồn sự thật duy nhất: khi Pod chết, bộ đếm và dữ liệu chưa đẩy ra ngoài cũng mất.
+Do not use per-Pod memory as the single source of truth: when a Pod dies, local counters and unpushed data also vanish.
 
-### 3.2. Quan sát ba lớp
+### 3.2. Observing three layers
 
-| Lớp | Bằng chứng | Giới hạn |
+| Layer | Evidence | Limitation |
 | --- | --- | --- |
-| Election | Nội dung ConfigMap hoặc Lease | Không chứng minh scheduler đã chạy |
-| Ứng dụng | Listener, trạng thái từng Pod, phiên scheduler | Có thể chậm hoặc mất khi crash |
-| Nghiệp vụ | Job hoàn tất, kết quả sink, lệnh bị từ chối | Phải gắn đúng run và job |
+| Election | ConfigMap or Lease contents | Does not prove the scheduler ran |
+| Application | Listeners, per-Pod state, scheduler session | Can lag or be lost on crash |
+| Business | Completed jobs, sink outcomes, rejected commands | Must correlate to exact run and job |
 
-Pod không trả lời phải được ghi là **UNKNOWN/UNREACHABLE**. Không chuyển lỗi truy vấn thành `leader=false`; cách đó có thể che leader cũ vẫn đang gây tác dụng phụ.
+An unresponsive Pod must be recorded as **UNKNOWN/UNREACHABLE**. Do not turn a query error into `leader=false`; doing so can mask an old leader still causing side effects.
 
-Không gọi một Kubernetes Service nhiều lần rồi coi như đã hỏi đủ mọi Pod. Service DNS, DiscoveryClient hoặc Spring Cloud LoadBalancer có thể đưa nhiều request vào cùng một bản sao. Bộ quan sát phải hỏi từng Pod có định danh cụ thể.
+Do not call a Kubernetes Service multiple times and assume you queried every Pod. Service DNS, `DiscoveryClient`, or Spring Cloud LoadBalancer can route multiple requests to the same replica. The observer must query each Pod by specific identity.
 
-### 3.3. Nhận diện đúng phiên tiến trình
+### 3.3. Identifying process sessions accurately
 
-Các trường cần thu gồm:
+Fields to collect include:
 
 ```text
 run_id, namespace, pod_name, pod_uid, boot_id
 role, local_generation, event_sequence
-job_key, authority_epoch nếu có fencing
-event_type, thời điểm quan sát
+job_key, authority_epoch if fencing is present
+event_type, observation timestamp
 ```
 
-Pod UID phân biệt Pod cũ và Pod thay thế. `boot_id` phân biệt các lần JVM khởi động trong cùng Pod sau container restart. `local_generation` phân biệt các lần cùng JVM nhận leadership.
+Pod UID distinguishes old Pods from replacement Pods. `boot_id` distinguishes JVM startups within the same Pod after container restarts. `local_generation` distinguishes separate leadership acquisitions within the same JVM.
 
-Generation cục bộ giúp quan sát và tránh task dùng nhầm phiên trong tiến trình; nó không phải fencing token có thứ tự toàn cục.
+Local generation aids observation and prevents tasks from reusing a stale session inside a process; it is not a globally ordered fencing token.
 
-## 4. Thêm điểm quan sát vào ứng dụng Spring
+## 4. Adding observability points to the Spring application
 
-### 4.1. Listener và endpoint lab
+### 4.1. Lab listener and endpoint
 
-Ví dụ dùng Java 17 trở lên, Spring Web và các leader event của Spring Integration. Đặt lớp trong package được Spring Boot quét; import các kiểu từ Java và Spring tương ứng.
+The example uses Java 17+, Spring Web, and Spring Integration leader events. Place the class in a package scanned by Spring Boot; import the corresponding Java and Spring types.
 
 ```java
 @RestController
@@ -177,15 +177,15 @@ public class LabLeadershipProbe {
 }
 ```
 
-Các import chính: `org.springframework.integration.leader.event.OnGrantedEvent`, `OnRevokedEvent`, `org.springframework.context.event.EventListener`, `org.springframework.context.annotation.Profile`, `org.springframework.beans.factory.annotation.Value`, các annotation Spring Web, SLF4J, `java.time.Instant` và `java.util.UUID`.
+Key imports: `org.springframework.integration.leader.event.OnGrantedEvent`, `OnRevokedEvent`, `org.springframework.context.event.EventListener`, `org.springframework.context.annotation.Profile`, `org.springframework.beans.factory.annotation.Value`, Spring Web annotations, SLF4J, `java.time.Instant`, and `java.util.UUID`.
 
-Endpoint phản ánh sự kiện cục bộ đã nhận; nó không xác nhận quyền ghi tại sink. Quan sát thêm `SCHEDULER_STARTED`, `TASK_STARTED`, `TASK_COMMITTED`, `SCHEDULER_STOPPED` với cùng định danh phiên.
+The endpoint reflects local events received; it does not confirm write authority at the sink. Also observe `SCHEDULER_STARTED`, `TASK_STARTED`, `TASK_COMMITTED`, and `SCHEDULER_STOPPED` with the same session identifier.
 
-Giữ listener ngắn, không chạy job dài trong callback cấp leadership. Nếu có nhiều listener, không mặc định thứ tự cập nhật probe và khởi động scheduler giống nhau. Task đã khởi tạo cần giữ snapshot phiên bất biến, không đọc token mới từ biến toàn cục để tiếp tục công việc của phiên cũ.
+Keep listeners short and do not run long jobs inside the leadership-grant callback. With multiple listeners, do not assume probe update order and scheduler start order are identical. Initialized tasks must retain an immutable session snapshot rather than reading a new token from a global variable to continue old-session work.
 
-### 4.2. Điểm tạo crash có thể tái lập
+### 4.2. Reproducible crash endpoint
 
-Image lab có thể cung cấp endpoint làm JVM dừng đột ngột:
+The lab image can expose an endpoint that halts the JVM abruptly:
 
 ```java
 @RestController
@@ -198,29 +198,29 @@ public class LabCrashController {
 }
 ```
 
-`halt` không chạy shutdown hooks. Mã thoát 137 ở đây do ứng dụng chủ động chọn, không chứng minh hệ điều hành đã OOM-kill tiến trình.
+`halt` does not run shutdown hooks. Exit code 137 here is deliberately chosen by the application and does not prove the OS OOM-killed the process.
 
-Chỉ bật controller trong lab riêng, truy cập qua kênh quản trị tới đúng Pod. Nếu đã có công cụ process-kill được kiểm chứng, dùng nó thay endpoint. Endpoint lab cần nằm ngoài đường truy cập công khai.
+Enable this controller only in a dedicated lab, accessed via an administrative channel to the exact Pod. If a verified process-kill tool is already available, use it instead of the endpoint. Lab endpoints must stay off public access paths.
 
-## 5. Chuẩn bị ba Pod cùng tranh một role
+## 5. Preparing three Pods competing for one role
 
-### 5.1. Điều kiện của image
+### 5.1. Image requirements
 
-Image cần có Spring Web, Actuator, dependency leader Fabric8 tương thích và các điểm quan sát trên. Artifact leader của nhánh ví dụ là `spring-cloud-kubernetes-fabric8-leader`; ứng dụng cũng cần cấu hình Fabric8 client phù hợp.
+The image needs Spring Web, Actuator, the compatible Fabric8 leader dependency, and the observability points above. The example branch's leader artifact is `spring-cloud-kubernetes-fabric8-leader`; the application also needs appropriate Fabric8 client configuration.
 
-Ứng dụng lab phải bổ sung scheduler và sink theo hợp đồng:
+The lab application must add a scheduler and sink following the contract:
 
-- Chỉ phiên hoạt động được nhận công việc mới.
-- Thu hồi leadership yêu cầu dừng scheduler và task theo chính sách.
-- Job chưa xong được lấy lại từ trạng thái bền vững.
-- Retry giữ nguyên khóa nghiệp vụ.
-- Sink thực thi idempotency và fencing nếu đó là yêu cầu cần chứng minh.
+- Only an active session may accept new work.
+- Leadership revocation requests stopping the scheduler and tasks per policy.
+- Unfinished jobs are picked up from durable state.
+- Retries preserve the business key.
+- Sink enforces idempotency and fencing if those are requirements to prove.
 
-Các endpoint, `LAB_RUN_ID` và sink là thành phần của ứng dụng kiểm thử, không phải tính năng Spring Cloud Kubernetes tự sinh.
+The endpoints, `LAB_RUN_ID`, and sink are parts of the test application, not features auto-generated by Spring Cloud Kubernetes.
 
-### 5.2. Manifest nền
+### 5.2. Base manifest
 
-Khi thực hành, lưu manifest vào tệp lab và thay image bằng image đã build, có thể pull từ cluster. Dùng namespace riêng cho chiến dịch.
+When practicing, save the manifest to a lab file and replace the image with a built image pullable by the cluster. Use a dedicated namespace for the campaign.
 
 ```yaml
 apiVersion: v1
@@ -373,15 +373,15 @@ spec:
               memory: 1Gi
 ```
 
-Manifest tạo sẵn ConfigMap và đặt `create-config-map=false`, nên ServiceAccount không cần quyền tạo ConfigMap. Watch theo tên phải tương thích request của client; nếu gặp 403, kiểm tra request và audit log trước khi mở rộng quyền.
+The manifest pre-creates the ConfigMap and sets `create-config-map=false`, so the ServiceAccount does not need permission to create ConfigMaps. Name-scoped watches must match the client's requests; if encountering 403, check requests and audit logs before broadening permissions.
 
-Bổ sung cấu hình sink theo ứng dụng lab, giữ giống nhau giữa ba Pod. Dùng Secret cho thông tin xác thực và không đưa giá trị Secret vào báo cáo.
+Add sink configuration per the lab application, keeping it identical across the three Pods. Use Secrets for credentials and never include Secret values in reports.
 
-Follower vẫn phải có thể Ready khi ứng dụng đã sẵn sàng. Nếu readiness phụ thuộc “tôi là leader”, mọi ứng viên có thể không đủ điều kiện nhận leadership trong implementation này.
+Followers must still be able to become Ready once the application is ready. If readiness depends on "I am the leader," all candidates can become ineligible to receive leadership in this implementation.
 
-## 6. Dựng đường cơ sở trước khi gây lỗi
+## 6. Establishing a baseline before fault injection
 
-Các lệnh dưới đây dùng PowerShell. Bộ quan sát cần kubeconfig có quyền đọc tài nguyên; quyền port-forward hoặc Pod proxy được cấp riêng cho người chạy.
+The commands below use PowerShell. The observer needs a kubeconfig with permission to read resources; port-forward or Pod proxy permissions are granted separately to the runner.
 
 ```powershell
 $labNamespace = 'sck-leader-lab'
@@ -396,54 +396,54 @@ kubectl auth can-i get configmap/leader-lab-lock -n $labNamespace --as=system:se
 kubectl auth can-i update configmap/leader-lab-lock -n $labNamespace --as=system:serviceaccount:sck-leader-lab:leader-lab
 ```
 
-Người chạy cần quyền impersonation để dùng `--as`. Nếu thiếu quyền đó, lỗi của lệnh không chứng minh ServiceAccount ứng dụng thiếu quyền. Kiểm tra thêm get/watch Pod và watch ConfigMap khi điều tra đường bầu chọn.
+The runner needs impersonation permission to use `--as`. Without that permission, a command error does not prove the application's ServiceAccount lacks permissions. Also check Pod get/watch and ConfigMap watch when investigating the election path.
 
-Mở cửa sổ quan sát tài nguyên election:
+Open a window watching the election resource:
 
 ```powershell
 kubectl -n $labNamespace get configmap leader-lab-lock -w -o yaml
 ```
 
-Mở cửa sổ thu log:
+Open a log collection window:
 
 ```powershell
 kubectl -n $labNamespace logs -l $labSelector --all-containers=true --prefix=true --timestamps=true --max-log-requests=10 --tail=-1 -f
 ```
 
-Không coi một phiên `kubectl logs -f -l ...` là bộ thu tự động đầy đủ của mọi Pod tạo về sau. Sau khi tập Pod thay đổi, gắn lại luồng log hoặc dùng hệ thống log tập trung. Với container restart, lấy thêm log lần trước bằng `kubectl logs --previous` nếu còn tồn tại.
+Do not treat a single `kubectl logs -f -l ...` session as a complete automatic collector for all future Pods. After the Pod set changes, re-attach the log stream or use a centralized logging system. For restarted containers, also collect the previous run's logs via `kubectl logs --previous` if still available.
 
-Đọc ứng viên đang được ghi nhận:
+Read the currently recorded candidate:
 
 ```powershell
 $lockJson = kubectl -n $labNamespace get configmap leader-lab-lock -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được tài nguyên election' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read election resource' }
 $lock = $lockJson | ConvertFrom-Json
 $leaderPod = $lock.data.'leader.id.invoice-scheduler'
 if ([string]::IsNullOrWhiteSpace($leaderPod)) {
-    throw 'Chưa có leader trong bản ghi election'
+    throw 'No leader recorded in election resource yet'
 }
 kubectl -n $labNamespace get pod $leaderPod -o wide
 ```
 
-Khóa data trên dùng prefix mặc định và role của ví dụ; nó không phải schema chung cho mọi implementation.
+The data key above uses the default prefix and the example's role; it is not a universal schema across all implementations.
 
-Để hỏi đúng Pod, port-forward trong một terminal:
+To query the exact Pod, port-forward in one terminal:
 
 ```powershell
 kubectl -n $labNamespace port-forward pod/$leaderPod 18081:8080
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:18081/lab/leadership
 ```
 
-Bộ thu tự động cũng có thể dùng Kubernetes Pod proxy khi được cấp quyền `get pods/proxy`:
+An automated collector can also use Kubernetes Pod proxy when granted `get pods/proxy`:
 
 ```powershell
 $podListJson = kubectl -n $labNamespace get pods -l $labSelector -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không lấy được tập Pod' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to retrieve Pod set' }
 $labPods = $podListJson | ConvertFrom-Json
 
 foreach ($labPod in $labPods.items) {
@@ -458,180 +458,180 @@ foreach ($labPod in $labPods.items) {
 }
 ```
 
-Đây là một lượt lấy mẫu, chưa phải bộ kiểm thử hoàn chỉnh. Lặp lại với timeout và cửa sổ ổn định ở mục 7. Không cấp quyền Pod proxy cho tài khoản ứng dụng chỉ để tiện quan sát. Nếu có Spring Security, bổ sung xác thực cho endpoint lab và cho phép probe truy cập theo cấu hình triển khai.
+This is a single sampling pass, not yet a complete test harness. Repeat with timeouts and stability windows as in section 7. Do not grant Pod proxy permissions to the application's ServiceAccount merely for observation convenience. If Spring Security is present, add authentication to lab endpoints and permit probe access per deployment configuration.
 
-Baseline đạt khi ba Pod sẵn sàng, cùng role/tài nguyên election, có đúng một leader cục bộ ổn định trong cửa sổ quan sát và sink cho thấy job thực sự tiến triển. Nếu baseline đã flapping hoặc không có tiến triển, chưa gây thêm lỗi.
+Baseline passes when all three Pods are ready, share the role/election resource, have exactly one steady local leader over the observation window, and the sink shows jobs actually progressing. If the baseline is already flapping or making no progress, do not inject further faults yet.
 
-## 7. Mốc thời gian và tiêu chí PASS
+## 7. Timeline milestones and PASS criteria
 
-### 7.1. Đo riêng election và phục hồi nghiệp vụ
+### 7.1. Measuring election and business recovery separately
 
 ```text
-T_request : bộ điều khiển gửi yêu cầu gây lỗi
-T_fault   : lỗi thực sự có hiệu lực
-T_grant   : phiên mới nhận leadership
-T_start   : scheduler của phiên mới bắt đầu
-T_commit  : tác dụng phụ hợp lệ đầu tiên của phiên mới được sink chấp nhận
-T_stable  : đạt cửa sổ ổn định đã định trước
+T_request : controller sends fault-injection request
+T_fault   : fault actually takes effect
+T_grant   : new session receives leadership
+T_start   : new session's scheduler starts
+T_commit  : first valid side effect from new session accepted by sink
+T_stable  : predefined stability window reached
 ```
 
-Có thể định nghĩa:
+You can define:
 
 ```text
 recovery_time = T_commit - T_fault
 ```
 
-Nếu không đo được `T_fault` chính xác, dùng `T_request` làm mốc end-to-end và ghi rõ giới hạn đó. Không đổi cách tính giữa các kịch bản.
+If exact `T_fault` cannot be measured, use `T_request` as the end-to-end anchor and explicitly state that limitation. Do not change calculation rules between scenarios.
 
-Ví dụ tiêu chí của **lab**, phải điều chỉnh theo môi trường:
+Example **lab** criteria, which must be tuned to the environment:
 
-- Có tiến triển nghiệp vụ từ một phiên hợp lệ trong 60 giây sau fault.
-- Sau hội tụ, cùng một phiên hoạt động ổn định ít nhất 10 giây.
-- Không có tác dụng phụ trùng cho cùng job.
-- Không có lệnh phiên cũ được chấp nhận sau điểm cắt fencing đã xác định.
+- Business progress occurs from a valid session within 60 seconds after the fault.
+- After converging, the same session runs stably for at least 10 seconds.
+- Zero duplicate side effects for the same job.
+- Zero stale-session commands accepted past the defined fencing cutoff.
 
-Đây là SLO của phép thử, không phải bảo đảm mặc định của Spring Cloud Kubernetes.
+This is a test SLO, not a default guarantee of Spring Cloud Kubernetes.
 
-### 7.2. Polling có giới hạn
+### 7.2. Bounded polling
 
-Không dùng một lần sleep dài rồi chỉ hỏi trạng thái cuối:
+Do not perform one long sleep and query only the final state:
 
 ```text
-deadline = đồng hồ đơn điệu hiện tại + timeout
-lặp tới deadline:
-    thu mẫu từng Pod, tài nguyên election và tiến triển tại sink
-    lưu lỗi quan sát, không đổi lỗi thành follower
-    nếu hội tụ và tiến triển đạt điều kiện:
-        bắt đầu hoặc tiếp tục cửa sổ ổn định
-        nếu cửa sổ đủ dài: PASS
-    nếu điều kiện bị phá vỡ:
-        đặt lại cửa sổ ổn định
-    chờ một khoảng lấy mẫu ngắn có giới hạn
-hết deadline: FAIL hoặc INCONCLUSIVE theo bằng chứng
+deadline = current monotonic clock + timeout
+loop until deadline:
+    sample each Pod, election resource, and progress at sink
+    record observation errors, do not convert errors into follower
+    if converged and progress meets criteria:
+        start or continue stability window
+        if window is long enough: PASS
+    if conditions are broken:
+        reset stability window
+    wait a short bounded sampling interval
+deadline reached: FAIL or INCONCLUSIVE based on evidence
 ```
 
-Dùng đồng hồ đơn điệu của bộ điều khiển để tính timeout. Từng request quan sát cũng cần timeout, nếu không một Pod treo có thể khóa cả phép thử.
+Use the test controller's monotonic clock for timeouts. Each observation request also needs a timeout, otherwise one hung Pod can block the entire test.
 
-Khoảng lấy mẫu quyết định độ phân giải quan sát. Không thấy hai leader trong các mẫu cách nhau một giây không chứng minh không có overlap ngắn hơn một giây. Kết hợp event, task journal và hàng rào tại sink.
+Sampling interval determines observation resolution. Seeing no two leaders in samples one second apart does not prove no sub-second overlap occurred. Combine events, task journals, and barriers at the sink.
 
-Timestamp giữa các JVM có thể lệch. Ưu tiên thứ tự chấp nhận tại hệ thống đích và giao thức fencing thay vì chỉ so đồng hồ các Pod.
+Timestamps across JVMs can skew. Prefer acceptance ordering at the target system and fencing protocols over merely comparing Pod clocks.
 
-## 8. Các kịch bản chuyển giao
+## 8. Handover scenarios
 
-### 8.1. Dừng có kiểm soát leader hiện tại
+### 8.1. Controlled stop of the current leader
 
-1. Đọc lại leader ngay trước fault, không dùng tên đã lưu từ một lần chạy trước.
-2. Ghi Pod UID, boot ID, phiên scheduler và tiến độ sink.
-3. Thu bằng chứng và gửi yêu cầu xóa đúng Pod leader.
-4. Quan sát shutdown, cập nhật election, grant mới và commit mới.
-5. Chờ cửa sổ ổn định, đối chiếu job cũ và job mới.
+1. Re-read the leader right before the fault; do not reuse a name saved from a prior run.
+2. Record Pod UID, boot ID, scheduler session, and sink progress.
+3. Collect evidence and send a delete request for the exact leader Pod.
+4. Observe shutdown, election update, new grant, and new commit.
+5. Wait for the stability window, then compare old and new jobs.
 
 ```powershell
-# $leaderPod được đọc lại từ baseline ngay trước kịch bản.
+# $leaderPod is re-read from the baseline right before the scenario.
 kubectl -n $labNamespace get pod $leaderPod -o json
 kubectl -n $labNamespace delete pod $leaderPod --wait=false
 ```
 
-Đây là yêu cầu kết thúc có grace period. `--wait=false` chỉ làm client không chờ xong; nó không biến thao tác thành crash. Kubernetes cố gắng thực hiện luồng dừng trước khi cưỡng bức khi cần. [Nguồn: Kubernetes — Termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
+This is a termination request with a grace period. `--wait=false` only tells the client not to wait for completion; it does not turn the operation into a crash. Kubernetes attempts to run the graceful termination flow before force-killing if needed. [Source: Kubernetes — Termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
 
-Kiểm tra leader cũ ngừng nhận job mới, task đang chạy tuân thủ chính sách hoàn tất/hủy, leader mới tiếp tục tiến độ và không tạo kết quả trùng.
+Verify the old leader stops accepting new jobs, running tasks follow completion/cancellation policy, the new leader resumes progress, and no duplicate outcomes are produced.
 
-Deployment có thể tạo Pod thay thế. Không ép B thắng thay vì C hoặc Pod mới; chỉ kiểm tra ứng viên thắng hợp lệ.
+The Deployment may create a replacement Pod. Do not force B to win instead of C or the new Pod; only verify a valid candidate wins.
 
-Trong đường dừng có kiểm soát, log revoke là bằng chứng hữu ích. Nếu log thiếu, đối chiếu nguồn khác trước khi kết luận; không lấy riêng sự có mặt hoặc vắng mặt một dòng log làm kết quả cuối.
+In a controlled stop path, a revoke log is useful evidence. If logs are missing, cross-check other sources before concluding; do not use the presence or absence of a single log line alone as the final verdict.
 
-### 8.2. Làm JVM dừng đột ngột
+### 8.2. Abrupt JVM termination
 
-1. Đọc lại leader, port-forward tới đúng Pod.
-2. Ghi `restartCount`, Pod UID và boot ID.
-3. Gọi endpoint halt ở terminal thứ hai:
+1. Re-read the leader and port-forward to that exact Pod.
+2. Record `restartCount`, Pod UID, and boot ID.
+3. Call the halt endpoint in a second terminal:
 
 ```powershell
 Invoke-WebRequest -Method Post -Uri http://127.0.0.1:18081/lab/faults/halt
 ```
 
-Client có thể nhận lỗi kết nối vì JVM dừng trước khi trả response. Xác minh trạng thái container và boot ID, không coi lỗi HTTP là bằng chứng duy nhất.
+The client may receive a connection error because the JVM halts before returning a response. Verify container status and boot ID; do not treat the HTTP error as the sole evidence.
 
 ```powershell
 kubectl -n $labNamespace get pod $leaderPod -o json
 kubectl -n $labNamespace logs $leaderPod -c app --previous --timestamps
 ```
 
-Kubelet có thể khởi động lại container trong cùng Pod. JVM mới có thể nhận lại leadership trước follower khác. Đây vẫn là phục hồi nếu tiêu chí cho phép. Nếu mục tiêu bắt buộc chuyển sang **Pod khác**, giữ Pod bị lỗi không đủ điều kiện bằng cơ chế fault đã xác minh trong suốt cửa sổ, rồi đối chiếu Pod UID của bên tiếp quản.
+Kubelet can restart the container inside the same Pod. The new JVM might regain leadership ahead of other followers. That is still recovery if criteria allow it. If the test specifically requires handover to **another Pod**, keep the faulted Pod ineligible using a verified fault mechanism throughout the window, then check the Pod UID of the taking-over party.
 
-Không đòi hỏi revoke từ tiến trình đã chết. Bằng chứng cần là tiến trình cũ đã dừng và một phiên hợp lệ tiếp tục công việc.
+Do not demand a revoke from a dead process. Required evidence is that the old process stopped and a valid session resumed work.
 
-Không dùng `kubectl delete --force --grace-period=0` để khẳng định tiến trình đã bị kill. Xóa cưỡng bức có thể loại đối tượng khỏi API trước khi xác nhận tiến trình trên node đã kết thúc. [Nguồn: kubectl delete](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/).
+Do not use `kubectl delete --force --grace-period=0` to claim a process was killed. Force deletion can remove the object from the API before confirming the process on the node actually terminated. [Source: kubectl delete](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/).
 
-### 8.3. Dừng một follower
+### 8.3. Stopping a follower
 
-Xác nhận một Pod không phải leader ngay trước lúc xóa nó. Kỳ vọng công việc của leader tiếp tục, không có tác dụng phụ trùng và nhóm trở lại số replica mong muốn.
+Confirm a Pod is not the leader right before deleting it. Expect leader work to continue, zero duplicate side effects, and the group to return to the desired replica count.
 
-Nếu leadership đổi bất ngờ, giữ bằng chứng để phân biệt lỗi ổn định, readiness thay đổi và race trong chọn mục tiêu: một follower được chọn có thể đã trở thành leader trước khi lệnh xóa có hiệu lực.
+If leadership switches unexpectedly, retain evidence to distinguish stability bugs, readiness changes, and target-selection races: a selected follower may have become leader right before the delete took effect.
 
-Kịch bản này kiểm tra ảnh hưởng của thay đổi thành viên; nó không tự chứng minh failover của leader.
+This scenario tests membership-change impact; it does not prove leader failover by itself.
 
-### 8.4. Rolling restart hoặc nâng image
+### 8.4. Rolling restart or image upgrade
 
 ```powershell
 kubectl -n $labNamespace rollout restart deployment/leader-lab
 kubectl -n $labNamespace rollout status deployment/leader-lab --timeout=180s
 ```
 
-Quan sát cả quá trình. Với `maxSurge: 1`, có thể xuất hiện ứng viên ngoài ba replica mong muốn; Pod đang terminating cũng có thể còn chạy trong grace period. Bộ thu cần theo tập Pod động. [Nguồn: Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Observe the entire rollout. With `maxSurge: 1`, candidates beyond the three desired replicas can appear; terminating Pods may also still be running during the grace period. The collector must track the dynamic Pod set. [Source: Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Kỳ vọng: không rơi mất checkpoint, không để scheduler cũ chạy mãi sau thu hồi và kết quả job đúng chính sách. Khi nâng image, kiểm tra cả khả năng hai phiên bản cùng tồn tại và tương thích payload/schema.
+Expected: no dropped checkpoints, no old scheduler running forever after revocation, and job outcomes matching policy. When upgrading images, also check coexistence of two versions and payload/schema compatibility.
 
-### 8.5. Scale và khởi động cạnh tranh
+### 8.5. Scaling and concurrent startup
 
 ```powershell
 kubectl -n $labNamespace scale deployment/leader-lab --replicas=5
 kubectl -n $labNamespace rollout status deployment/leader-lab --timeout=180s
 ```
 
-Giảm về ba replica rồi quan sát tiếp. Scale-down không cam kết loại đúng leader; ghi Pod thực tế bị kết thúc.
+Scale back to three replicas and continue observing. Scale-down does not promise removing the exact leader; record which Pod was actually terminated.
 
-Khởi động đồng thời từ không có ứng viên là một kịch bản riêng: tạo trước workload tại sink, khởi động nhóm và kiểm tra chỉ một phiên điều phối sau hội tụ.
+Concurrent startup from zero candidates is a separate scenario: pre-populate workload at the sink, start the group, and verify only one coordinating session exists after convergence.
 
-Nếu ứng dụng tự tạo ConfigMap, cần kiểm tra cạnh tranh tạo tài nguyên. Manifest của bài dùng ConfigMap đã tạo sẵn nên không bao phủ đường đó.
+If the application auto-creates its ConfigMap, test resource-creation contention. This lesson's manifest uses a pre-created ConfigMap and therefore does not cover that path.
 
-### 8.6. Chặn API server nhưng vẫn giữ đường tới sink
+### 8.6. Blocking the API server while keeping the path to the sink
 
-Fault cần đáp ứng:
+The fault must satisfy:
 
-- Chỉ Pod mục tiêu mất đường tới Kubernetes API.
-- Pod đó vẫn tới được sink, DB và DNS cần thiết.
-- Follower và bộ quan sát vẫn tới được API.
-- Có thể tháo fault và xác nhận khôi phục.
+- Only the target Pod loses connectivity to the Kubernetes API.
+- That Pod can still reach the sink, DB, and required DNS.
+- Followers and the observer can still reach the API.
+- The fault can be removed and recovery verified.
 
-NetworkPolicy cần CNI thực thi. Các policy cộng gộp quyền cho phép; policy mới không phủ nhận policy khác đang cho egress. Cách xử lý Service IP và kết nối đã thiết lập cần được kiểm chứng trong cluster thực tế. [Nguồn: Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicy requires CNI enforcement. Policies are additive in allowing traffic; a new policy does not override another policy already permitting egress. How Service IPs and established connections are handled must be verified on the actual cluster. [Source: Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Không chặn toàn bộ egress rồi kết luận stale writer đã bị bảo vệ: có thể sink cũng bị chặn. Trước khi đo, chứng minh client thực sự mất đường API/watch, trong khi request kiểm tra tới sink vẫn thành công.
+Do not block all egress and conclude stale writers are protected: the sink may have been blocked too. Before measuring, prove the client truly lost its API/watch path while test requests to the sink still succeed.
 
-Với Fabric8/ConfigMap trong bài, control plane có thể tiếp tục thấy leader cũ Ready. Khi đó follower có thể tiếp tục giữ leader cũ thay vì chuyển giao theo một lease timeout. Cần:
+With Fabric8/ConfigMap in this lesson, the control plane may continue seeing the old leader as Ready. In that case, followers may keep the old leader rather than handing over based on a lease timeout. You must:
 
-1. Đo xem ứng dụng có dừng phát việc khi không còn xác nhận được quyền không.
-2. Ghi kết quả đối với yêu cầu liveness thực tế, không tự tuyên bố chắc chắn có leader mới.
-3. Nếu cần kiểm tra đường NotReady, tạo fault readiness riêng và xác nhận Ready đổi.
-4. Khi tháo partition, kiểm tra scheduler không nhân đôi và task cũ không mượn phiên mới.
+1. Measure whether the application stops dispatching work when it can no longer verify leadership.
+2. Record results against actual liveness requirements without falsely claiming a new leader is guaranteed.
+3. If testing the NotReady path is needed, inject a separate readiness fault and confirm Ready flips.
+4. When healing the partition, verify the scheduler does not duplicate and old tasks do not borrow the new session.
 
-Nếu nghiệp vụ yêu cầu failover trong dạng partition này mà implementation không đáp ứng, đó là giới hạn thiết kế cần được báo rõ; không sửa kết luận bằng cách đổi fault sau khi thấy test thất bại.
+If business rules require failover during this kind of partition and the implementation does not support it, report that clearly as a design limitation; do not alter the conclusion by changing the fault after seeing the test fail.
 
-### 8.7. Tạm dừng lâu và request đến muộn
+### 8.7. Long pause and late-arriving requests
 
-Giữ một task ở điểm chặn ngay trước khi gửi tác dụng phụ. Cho hệ thống chuyển sang phiên mới bằng fault đã xác định, rồi thả task cũ.
+Hold a task at a barrier right before sending its side effect. Trigger a transition to a new session using a verified fault, then release the old task.
 
-Dùng latch, proxy trì hoãn hoặc công cụ pause của lab. Không sleep lâu trong listener election vì có thể chặn chính đường xử lý sự kiện cần kiểm tra.
+Use a latch, delaying proxy, or lab pause tool. Do not sleep for long durations inside election listeners because that can block the exact event-handling path under test.
 
-Kỳ vọng: sau điểm cắt fencing tại sink, lệnh phiên cũ bị từ chối. Retry từ phiên mới giữ khóa nghiệp vụ của cùng ý định.
+Expected: past the fencing cutoff at the sink, commands from the old session are rejected. Retries from the new session preserve the business key of the same intent.
 
-Nếu hợp đồng cho phép ý định đã commit trước handover tiếp tục được dispatcher gửi, kiểm tra theo hợp đồng đó; không tự coi mọi công việc xuất phát từ phiên cũ đều phải bị hủy.
+If the contract permits intents committed before handover to still be sent by the dispatcher, verify against that contract; do not automatically assume every piece of work originating from the old session must be cancelled.
 
-## 9. Bộ kiểm chứng công việc và tác dụng phụ
+## 9. Work and side-effect verification suite
 
-### 9.1. Nguồn dữ liệu mong đợi và thực tế
+### 9.1. Expected and actual data sources
 
-Một schema quan sát tối giản:
+A minimal observation schema:
 
 ```sql
 CREATE TABLE lab_expected_job (
@@ -652,13 +652,13 @@ CREATE TABLE lab_effect_journal (
 );
 ```
 
-Nạp trước danh sách job mong đợi. Sink ghi journal khi một hiệu ứng **thực sự được chấp nhận**, không phải ngay lúc request bắt đầu.
+Pre-load the expected job list. The sink writes the journal when an effect is **actually accepted**, not when the request starts.
 
-Journal cố ý không có unique constraint trên `(run_id, job_key)`, để không tự che lỗi mà phép thử muốn phát hiện. Dữ liệu nghiệp vụ vẫn có thể cần unique key hoặc inbox để bảo đảm idempotency; journal phải phản ánh hiệu ứng sau lớp bảo vệ đó.
+The journal intentionally lacks a unique constraint on `(run_id, job_key)` so it does not mask errors the test is meant to uncover. Business data may still need a unique key or inbox to guarantee idempotency; the journal must reflect effects after that protection layer.
 
-Nếu hiệu ứng là ghi DB, ghi journal cùng giao dịch nghiệp vụ. Nếu hiệu ứng ở nhà cung cấp ngoài, đối chiếu mã giao dịch/biên nhận tại nhà cung cấp; journal nội bộ không tự chứng minh được hiệu ứng ngoài hệ thống.
+If the effect is a DB write, write the journal in the same business transaction. If the effect is at an external provider, reconcile transaction IDs/receipts at the provider; an internal journal does not prove external effects by itself.
 
-Kiểm tra trùng:
+Check duplicates:
 
 ```sql
 SELECT job_key, count(*) AS effect_count
@@ -668,7 +668,7 @@ GROUP BY job_key
 HAVING count(*) > 1;
 ```
 
-Kiểm tra job còn thiếu sau thời hạn hoàn tất:
+Check missing jobs after the completion deadline:
 
 ```sql
 SELECT e.job_key
@@ -679,7 +679,7 @@ WHERE e.run_id = 'handover-001'
   AND j.effect_sequence IS NULL;
 ```
 
-Kiểm tra công việc ngoài danh sách dự kiến:
+Check unexpected jobs outside the expected list:
 
 ```sql
 SELECT j.job_key
@@ -690,91 +690,91 @@ WHERE j.run_id = 'handover-001'
   AND e.job_key IS NULL;
 ```
 
-Các truy vấn giả định một job hợp lệ tạo đúng một hiệu ứng. Nếu một job có nhiều hiệu ứng, dùng `effect_key` hoặc số lượng mong đợi tương ứng.
+These queries assume one valid job produces exactly one effect. If one job has multiple effects, use `effect_key` or corresponding expected counts.
 
-### 9.2. Phân biệt idempotency và không có chạy đồng thời
+### 9.2. Distinguishing idempotency from no concurrent execution
 
-Hai Pod cùng thử một job nhưng unique key chặn một bên có thể vẫn tạo đúng một kết quả. Nếu yêu cầu là kết quả lũy đẳng, đó có thể là PASS. Nếu yêu cầu là không chạy hai tác vụ tốn kém cùng lúc, cần thêm attempt journal, khoảng chạy task và số scheduler hoạt động.
+Two Pods trying the same job while a unique key blocks one side can still produce a single result. If the requirement is an idempotent outcome, that may be a PASS. If the requirement is not running two expensive tasks concurrently, also collect an attempt journal, task execution intervals, and active scheduler counts.
 
-Thu cả attempt bị chặn và effect được chấp nhận. Khi giao dịch nghiệp vụ rollback, bằng chứng về lần từ chối cần được ghi theo cách không mất theo cùng rollback.
+Record both rejected attempts and accepted effects. When a business transaction rolls back, rejection evidence must be logged in a way that is not lost along with the rollback.
 
-### 9.3. Kiểm tra fencing theo điểm cắt có thẩm quyền
+### 9.3. Testing fencing across an authoritative cutoff
 
-Sau khi authority kích hoạt và xác nhận commit epoch mới, gửi request mang epoch cũ cho một **job mới**. Nó phải bị từ chối dù khóa idempotency chưa tồn tại.
+After the authority activates and confirms commit of a new epoch, send a request carrying an old epoch for a **brand-new job**. It must be rejected even though no idempotency key exists yet.
 
-Không lấy thứ tự cấp số identity trong journal làm bằng chứng tổng quát cho thứ tự commit. Một số có thể được cấp trước khi giao dịch hoàn tất. Hãy dùng phép thử request cũ gửi sau activation đã commit hoặc bằng chứng từ giao thức serialize tại sink.
+Do not take identity sequence order in the journal as general proof of commit order. An identity number can be allocated before the transaction finishes. Use a test sending an old request after activation commits, or evidence from the serialization protocol at the sink.
 
-Hai event GRANTED gần nhau không đủ để kết luận lỗi dữ liệu. Một hàng kết quả duy nhất cũng không đủ để kết luận không có stale writer.
+Two closely timed `GRANTED` events are not enough to conclude data corruption. A single result row is also not enough to conclude there was no stale writer.
 
-## 10. Giảm kiểm thử chập chờn và phân loại lỗi
+## 10. Reducing flaky tests and classifying failures
 
-| Hiện tượng | Hướng điều tra |
+| Symptom | Investigation direction |
 | --- | --- |
-| Không có leader từ đầu | Namespace, role, candidate ID, readiness, RBAC, ConfigMap |
-| Bản ghi election đổi nhưng không có job | Listener, scheduler, phiên quyền ghi, sink và checkpoint |
-| Leadership đổi liên tục | Probe flapping, CPU throttling, timeout và reconnect |
-| Hai JVM tự báo leader | Độ trễ sự kiện, partition, boot/generation; đối chiếu quyền ghi tại sink |
-| Không thấy revoke khi crash | Tiến trình đã chết và độ đầy đủ của log |
-| Chỉ tiếp tục khi Pod cũ quay lại | Thiếu ứng viên đủ điều kiện hoặc giới hạn election |
-| Test treo dù có timeout chung | Request con, thao tác fault hoặc cleanup chưa có timeout |
-| Thiếu instrumentation nhưng vẫn PASS | Bộ kiểm chứng đang coi thiếu dữ liệu là không có lỗi |
+| No leader from the start | Namespace, role, candidate ID, readiness, RBAC, ConfigMap |
+| Election record changes yet no jobs run | Listener, scheduler, write-authority session, sink, and checkpoints |
+| Leadership switches continuously | Probe flapping, CPU throttling, timeouts, and reconnects |
+| Two JVMs self-report as leader | Event latency, partition, boot/generation; check write authority at sink |
+| No revoke seen on crash | Process died and log completeness |
+| Resumes only when old Pod returns | Lack of eligible candidates or election limitation |
+| Test hangs despite overall timeout | Sub-requests, fault steps, or cleanup lacking timeouts |
+| Missing instrumentation yet still PASS | Verification suite treats missing data as zero errors |
 
-Test tốt bắt đầu khi nền ổn định, tạo một fault có xác nhận và kết thúc theo điều kiện có giới hạn. Không thêm sleep dài để che giả định sai về election.
+Good tests start from a stable baseline, inject a verified fault, and end under bounded conditions. Do not add long sleeps to mask wrong assumptions about election.
 
-Không retry toàn bộ test rồi chỉ báo lần cuối thành công. Giữ kết quả từng lần, vì tác dụng phụ trùng đã xảy ra không biến mất sau khi chạy lại.
+Do not retry an entire test suite and report only the final passing attempt. Keep per-run results, because duplicate side effects that already occurred do not disappear after a rerun.
 
-Chạy nhiều vòng dưới tải đại diện để đánh giá phân bố recovery time. Muốn báo p95/p99 cần số mẫu phù hợp và cùng cách đo; vài lần thủ công không đủ để suy ra tail latency.
+Run multiple iterations under representative load to evaluate recovery-time distribution. Reporting p95/p99 requires enough samples and consistent measurement; a few manual runs cannot support tail-latency claims.
 
-Trong lab với hiệu ứng mô phỏng, dùng negative control: cố ý để mọi Pod cùng nhận job hoặc bỏ một lớp chống trùng. Bộ kiểm chứng phải phát hiện sai lệch. Nếu vẫn PASS, oracle chưa đáng tin.
+In a lab with simulated effects, use negative controls: intentionally let every Pod pick up jobs or disable one deduplication layer. The verification suite must detect the deviation. If it still passes, the test oracle is untrustworthy.
 
-## 11. Tự động hóa và dọn môi trường
+## 11. Automation and environment cleanup
 
-Phân lớp kiểm thử:
+Layer your tests:
 
-- Unit test kiểm tra chuyển trạng thái scheduler, snapshot phiên và callback lặp; không chứng minh election thật.
-- Integration test trong cluster kiểm tra RBAC, watch, nhiều replica và Pod lifecycle.
-- Fault test mạng, pause và node failure cần môi trường có công cụ phù hợp; cluster một node không chứng minh khả năng tiếp tục khi node đó mất.
+- Unit tests check scheduler state transitions, session snapshots, and duplicate callbacks; they do not prove real election.
+- Cluster integration tests verify RBAC, watches, multiple replicas, and Pod lifecycle.
+- Network, pause, and node-failure fault tests need an environment with proper tooling; a single-node cluster does not prove continuation when that node fails.
 
-Trong CI song song, cấp namespace hoặc tài nguyên election riêng cho mỗi run. Không để hai chiến dịch dùng cùng lock và role trong cùng namespace. Bên trong một run, các Pod cần giữ cùng định danh election để thực sự cạnh tranh.
+In parallel CI, provision a separate namespace or election resource per run. Never let two campaigns share the same lock and role in the same namespace. Within a single run, Pods must share the same election identifiers so they truly compete.
 
-Cleanup cần chạy cả sau thành công, lỗi hoặc timeout:
+Cleanup must run after success, failure, and timeout alike:
 
-1. Tháo network fault, pause, proxy delay và readiness override.
-2. Dừng port-forward và bộ thu thuộc run.
-3. Lưu bằng chứng trước khi xóa tài nguyên.
-4. Khôi phục replica hoặc xóa đúng namespace lab đã tạo.
-5. Không thả worker bị pause về môi trường có quyền ghi thật.
+1. Remove network faults, pauses, proxy delays, and readiness overrides.
+2. Stop port-forwards and collectors belonging to the run.
+3. Archive evidence before deleting resources.
+4. Restore replicas or delete the exact lab namespace created.
+5. Never release a paused worker back into an environment with real write permissions.
 
-Baseline tắt tải ConfigMap/Secret và reload để dễ quy nguyên nhân. Sau khi kiểm thử election ổn định, thêm kịch bản Configuration Watcher cập nhật cấu hình lúc handover nếu ứng dụng thực sự dùng tính năng đó. Không reset khóa job hoặc trạng thái tiến độ bền vững khi refresh.
+The baseline disables ConfigMap/Secret loading and reload to isolate root causes. Once election tests are stable, add a Configuration Watcher config-update scenario during handover if the application actually uses that feature. Never reset job keys or durable progress state on refresh.
 
-Health cần tách khỏi leadership. Readiness thất bại làm Pod không sẵn sàng nhận traffic theo probe; liveness thất bại có thể khiến kubelet restart container. Không dùng liveness để trừng phạt follower bình thường. [Nguồn: Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Health must remain separate from leadership. Failing readiness makes a Pod unready for traffic per its probe; failing liveness can cause kubelet to restart the container. Do not use liveness to penalize normal followers. [Source: Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Chỉ bật DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher khi có hành vi cụ thể cần đánh giá. Ví dụ, nếu kiểm thử retry downstream khi Endpoint đổi cùng lúc leadership chuyển giao, cần tách kết quả lỗi định tuyến khỏi lỗi election.
+Enable `DiscoveryClient`, Spring Cloud LoadBalancer, and Configuration Watcher only when there is specific behavior to evaluate. For example, if testing downstream retries when Endpoints change concurrently with a leadership handover, separate routing errors from election errors.
 
-## 12. Báo cáo một lần kiểm thử
+## 12. Reporting a test run
 
-Báo cáo cần đủ bằng chứng để tái lập và hiểu giới hạn kết luận:
+Reports need enough evidence to reproduce the run and understand conclusion limits:
 
 ```text
 run_id:
-implementation và dependency version:
+implementation and dependency versions:
 cluster / CNI / image digest:
 namespace / role / election resource:
-replica và probe:
-fault loại gì, đặt ở Pod UID / boot ID nào:
-thời điểm gửi fault và xác nhận có hiệu lực:
-leader / phiên trước và sau:
-thời gian tới grant / scheduler start / first valid commit:
-cửa sổ ổn định:
-job dự kiến / hoàn tất / thiếu / trùng / ngoài dự kiến:
-stale request bị từ chối hoặc được chấp nhận:
-lỗi quan sát và dữ liệu bị thiếu:
-kết quả PASS / FAIL / INCONCLUSIVE:
+replicas and probes:
+fault type, target Pod UID / boot ID:
+fault sent timestamp and effective confirmation:
+leader / sessions before and after:
+time to grant / scheduler start / first valid commit:
+stability window:
+expected / completed / missing / duplicate / unexpected jobs:
+stale requests rejected or accepted:
+observation errors and missing data:
+verdict PASS / FAIL / INCONCLUSIVE:
 cleanup:
 ```
 
-Ví dụ diễn giải có bằng chứng: “Sau halt JVM của A, B có commit hợp lệ đầu tiên sau 8,4 giây; 100 job hoàn tất, không có hiệu ứng trùng; request dùng epoch cũ gửi sau activation bị từ chối; hệ thống ổn định thêm 10 giây.”
+Example evidence-backed interpretation: "After halting A's JVM, B produced its first valid commit after 8.4 seconds; 100 jobs completed with zero duplicate effects; requests using the old epoch sent after activation were rejected; the system remained stable for another 10 seconds."
 
-Kết luận “đã xóa leader và thấy Pod khác báo leader nên failover thành công” còn thiếu tiến triển nghiệp vụ, bảo vệ tác dụng phụ và độ đầy đủ của quan sát.
+Concluding "we deleted the leader and saw another Pod report leader so failover succeeded" misses business progress, side-effect protection, and observation completeness.
 
-Chuyển giao vai trò hoàn tất về mặt nghiệp vụ khi một phiên hợp lệ tiếp tục công việc, kết quả cũ được xử lý đúng hợp đồng và các tác dụng phụ quan trọng vẫn được bảo vệ.
+Role handover is complete in business terms when a valid session resumes work, stale outcomes are handled per contract, and critical side effects remain protected.

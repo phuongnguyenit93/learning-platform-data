@@ -1,102 +1,102 @@
-# Chọn truy vấn khai báo hay fragment khi yêu cầu vượt khả năng suy diễn
+# Choosing Declared Queries vs. Fragments When Requirements Exceed Derivation
 
-## 1. Khi tên phương thức không còn phù hợp
+## 1. When Method Names Are No Longer Suitable
 
-Spring Data cho phép mô tả nhiều truy vấn bằng tên phương thức repository. Cơ chế này hữu ích khi điều kiện ngắn, cấu trúc ổn định và các toán tử được mô-đun kho dữ liệu hỗ trợ. Ví dụ, tìm đơn hàng theo khách hàng và trạng thái có thể được diễn đạt trực tiếp bằng tên.
+Spring Data lets you describe many queries using repository method names. This mechanism works well when conditions are short, structure is stable, and operators are supported by the data store module. For example, finding orders by customer and status can be expressed directly in the method name.
 
-Khi yêu cầu phát triển, vấn đề không chỉ là tên phương thức dài. Truy vấn có thể cần gom nhóm điều kiện, tham số tùy chọn, join, phép tổng hợp, hàm của kho dữ liệu hoặc nhiều bước thực thi. Lúc đó cần chọn hình thức biểu đạt khác thay vì tiếp tục ghép thêm từ vào tên phương thức.
+As requirements grow, the issue is not only long method names. A query may need grouped conditions, optional parameters, joins, aggregations, store-specific functions, or multiple execution steps. At that point, choose a different form of expression rather than appending more words to the method name.
 
-Trong phạm vi Spring Data Commons, hai hướng quan trọng là:
+Within Spring Data Commons, two key directions are:
 
-- **Truy vấn khai báo:** mô tả truy vấn bằng cơ chế khai báo mà mô-đun hỗ trợ, chẳng hạn annotation hoặc named query.
-- **Repository fragment:** khai báo hợp đồng tùy chỉnh, cung cấp mã triển khai và ghép hợp đồng đó vào repository.
+- **Declared queries:** describe the query through a declaration mechanism supported by the module, such as an annotation or named query.
+- **Repository fragments:** declare a custom contract, provide an implementation, and compose that contract into the repository.
 
-Commons cung cấp abstraction dùng chung về repository, query method, kiểu kết quả và composition. Ngôn ngữ truy vấn, annotation cụ thể và cách truy cập dữ liệu thuộc mô-đun tích hợp. Lựa chọn phải đồng thời phù hợp yêu cầu và khả năng của kho dữ liệu.
+Commons provides shared abstractions for repositories, query methods, result types, and composition. Query languages, concrete annotations, and data-access mechanics belong to the integrating module. Your choice must fit both the requirements and the capabilities of the data store.
 
-Các ví dụ triển khai trong bài dùng Spring Data JPA. Chúng cần được chuyển sang API tương ứng nếu dùng MongoDB, JDBC hoặc repository reactive.
+The implementation examples in this lesson use Spring Data JPA. They must be adapted to the corresponding APIs when using MongoDB, JDBC, or reactive repositories.
 
-## 2. Ba lý do để rời derived query
+## 2. Three Reasons to Move Away from Derived Queries
 
-### 2.1. Vẫn suy diễn được nhưng khó đọc
+### 2.1. Still Derivable, but Hard to Read
 
-Xét tên phương thức:
+Consider the method name:
 
 ```java
 findByCustomerIdAndStatusAndTotalGreaterThanEqualOrderByCreatedAtDescIdDesc
 ```
 
-Tên này có thể phù hợp cú pháp suy diễn nếu thuộc tính và toán tử được mô-đun hỗ trợ. Tuy nhiên, khi người đọc phải tách nhiều thành phần để hiểu một thao tác phổ biến, truy vấn khai báo có thể giúp thể hiện điều kiện và thứ tự rõ hơn.
+This name can fit derivation syntax if the properties and operators are supported by the module. However, when readers have to split apart many segments to understand a common operation, a declared query can present the conditions and ordering more clearly.
 
-Không có một số ký tự chung quyết định khi nào phải đổi cách viết. Tiêu chí hữu ích hơn là khả năng đọc, kiểm tra đúng sai và sửa yêu cầu mà không sinh ra hàng loạt phương thức gần giống nhau.
+There is no universal character count dictating when to switch styles. Better criteria are readability, ease of verifying correctness, and ability to modify requirements without spawning dozens of near-identical methods.
 
-### 2.2. Biểu thức vượt khả năng suy diễn
+### 2.2. Expressions Beyond Derivation Capabilities
 
-Yêu cầu có thể cần một phép tổng hợp chuyên biệt, truy vấn con, cấu trúc điều kiện phức tạp hoặc hàm đặc thù mà tên phương thức không biểu đạt rõ hoặc không được hỗ trợ.
+A requirement may need a specialized aggregation, subquery, complex condition grouping, or store-specific function that a method name cannot express clearly or is unsupported.
 
-Điều đó chưa có nghĩa phải viết fragment. Nếu ngôn ngữ khai báo và cơ chế thực thi của mô-đun đáp ứng được yêu cầu, khai báo vẫn là lựa chọn thích hợp.
+That does not automatically mean you must write a fragment. If the module's declaration language and execution engine satisfy the requirement, a declared query remains an appropriate option.
 
-### 2.3. Hình dạng truy vấn thay đổi theo đầu vào
+### 2.3. Query Shape Changes Based on Inputs
 
-Một màn hình tìm kiếm với nhiều bộ lọc tùy chọn có thể cần các tập predicate, join hoặc projection khác nhau. Viết một phương thức cho từng tổ hợp làm số trường hợp tăng nhanh khi thêm bộ lọc.
+A search screen with many optional filters may require varying sets of predicates, joins, or projections. Writing one method per combination causes the case count to explode whenever a new filter is added.
 
-Khi cần thuật toán xây dựng truy vấn hoặc nhiều bước truy cập dữ liệu, fragment có thể cung cấp ranh giới rõ ràng. Nhưng nếu mô-đun đã có abstraction truy vấn động phù hợp, như Specification trong JPA, có thể dùng abstraction đó mà không nhất thiết tự triển khai toàn bộ fragment.
+When a query-construction algorithm or multiple data-access steps are needed, a fragment can provide a clean boundary. Still, if the module already offers a suitable dynamic query abstraction, such as JPA `Specification`, you can use that abstraction without necessarily building a full fragment yourself.
 
-| Tình huống | Câu hỏi cần trả lời |
+| Situation | Question to Answer |
 | --- | --- |
-| Tên dài nhưng cấu trúc cố định | Khai báo truy vấn có dễ đọc và kiểm chứng hơn không? |
-| Cần cấu trúc không suy diễn được | Ngôn ngữ khai báo của mô-đun có biểu đạt được không? |
-| Nhiều bộ lọc động | Có abstraction xây dựng predicate phù hợp hay cần mã riêng? |
-| Nhiều bước thực thi | Đây là thuật toán truy cập dữ liệu hay quy trình nghiệp vụ? |
-| Tính năng riêng của hệ quản trị | Khai báo đã hỗ trợ hay cần client/API chuyên biệt? |
+| Long name with fixed structure | Would a declared query be easier to read and verify? |
+| Needs structure that cannot be derived | Can the module's declaration language express it? |
+| Many dynamic filters | Is there a suitable predicate-building abstraction, or is custom code needed? |
+| Multiple execution steps | Is this a data-access algorithm or a business workflow? |
+| Store-engine-specific feature | Does a declaration support it, or is a specialized client/API needed? |
 
-## 3. Query lookup strategy và composition là hai quyết định khác nhau
+## 3. Query Lookup Strategy and Composition Are Two Separate Decisions
 
-Spring Data có khái niệm chiến lược tra cứu truy vấn. Trong những mô-đun hỗ trợ các chiến lược này, ý nghĩa chung là:
+Spring Data defines query lookup strategies. In modules that support these strategies, their general meanings are:
 
-| Chiến lược | Cách xử lý về mặt khái niệm |
+| Strategy | Conceptual Handling |
 | --- | --- |
-| `CREATE` | Tạo truy vấn từ tên phương thức theo cơ chế của mô-đun |
-| `USE_DECLARED_QUERY` | Tìm truy vấn khai báo; không tìm thấy thì không tự chuyển sang suy diễn |
-| `CREATE_IF_NOT_FOUND` | Tìm truy vấn khai báo trước; nếu không có thì thử tạo từ tên phương thức |
+| `CREATE` | Build the query from the method name using the module's mechanism |
+| `USE_DECLARED_QUERY` | Look up a declared query; if missing, do not fall back to derivation |
+| `CREATE_IF_NOT_FOUND` | Look up a declared query first; if absent, try building from the method name |
 
-Cách cấu hình, mức hỗ trợ và thời điểm phát hiện lỗi phụ thuộc mô-đun, phiên bản và chế độ khởi tạo repository. Cần đối chiếu hợp đồng của phiên bản dự án đang dùng thay vì giả định mọi query đều được kiểm tra ở cùng một thời điểm.
+Configuration syntax, level of support, and error-detection timing depend on the module, version, and repository bootstrap mode. Check the contract of your project's actual version instead of assuming every query is validated at the exact same moment.
 
-Hai điểm cần giữ rõ:
+Two points to keep clear:
 
-1. **Không tìm thấy khai báo khác với khai báo bị lỗi.** Không nên kỳ vọng một truy vấn đã khai báo nhưng sai cú pháp sẽ tự bị bỏ qua để framework thử derived query.
-2. **Fragment là cơ chế composition.** Nó không phải bước dự phòng tự sinh sau khi khai báo và suy diễn thất bại. Ứng dụng phải cung cấp interface, implementation và cấu hình ghép phù hợp.
+1. **A missing declaration differs from a broken declaration.** Do not expect a declared query with invalid syntax to be silently ignored so the framework tries a derived query instead.
+2. **Fragments are a composition mechanism.** They are not an automatic fallback after declaration lookup and derivation fail. The application must provide the interface, implementation, and proper composition setup.
 
-Nếu fragment không được ghép đúng, framework có thể cố xử lý phương thức ấy như query method và báo lỗi liên quan tên thuộc tính. Khi chẩn đoán, cần kiểm tra composition thay vì chỉ sửa tên phương thức.
+If a fragment is not wired properly, the framework may attempt to treat that method as a query method and report an error about property names. When diagnosing, inspect composition rather than just editing the method name.
 
-## 4. Khi nào nên dùng truy vấn khai báo?
+## 4. When Should You Use a Declared Query?
 
-Truy vấn khai báo phù hợp khi yêu cầu có thể được mô tả bằng một biểu thức ổn định:
+A declared query fits when the requirement can be described by a stable expression:
 
-- Điều kiện và hình dạng kết quả đã rõ.
-- Số nhánh theo tham số còn dễ kiểm soát.
-- Mô-đun ánh xạ được tham số và kết quả theo hợp đồng mong muốn.
-- Phân trang, sắp xếp và đếm có thể được mô tả đúng.
-- Đọc truy vấn trực tiếp giúp người bảo trì hiểu thao tác.
+- Conditions and result shape are well-defined.
+- Parameter-driven branching remains manageable.
+- The module maps parameters and results according to the desired contract.
+- Pagination, sorting, and counting can be expressed accurately.
+- Reading the query directly helps maintainers understand the operation.
 
-Tên phương thức có thể tập trung vào ý định; annotation hoặc named query chứa biểu thức thực thi. Không cần lặp lại toàn bộ điều kiện đã khai báo trong một tên phương thức dài.
+The method name can focus on intent while the annotation or named query holds the execution expression. There is no need to repeat all declared conditions inside a long method name.
 
-Không có một annotation `@Query` dùng hoán đổi cho mọi mô-đun. `org.springframework.data.jpa.repository.Query` thuộc JPA; nội dung có thể là JPQL hoặc truy vấn native theo cấu hình. Annotation cùng tên ở mô-đun khác có thể nhận ngôn ngữ và thuộc tính khác.
+There is no single `@Query` annotation shared interchangeably across all modules. `org.springframework.data.jpa.repository.Query` belongs to JPA; its content can be JPQL or a native query depending on configuration. A similarly named annotation in another module may accept a different language and attributes.
 
-## 5. Ví dụ truy vấn khai báo với JPA
+## 5. Declared Query Example with JPA
 
-Giả sử entity JPA mang tên `PurchaseOrder` có các thuộc tính:
+Assume a JPA entity named `PurchaseOrder` with properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh đơn hàng |
-| `customerId` | `Long` | Định danh khách hàng |
-| `status` | `OrderStatus` | Trạng thái |
-| `total` | `BigDecimal` | Tổng tiền |
-| `createdAt` | `Instant` | Thời điểm tạo, không rỗng trong mô hình này |
+| `id` | `Long` | Order identifier |
+| `customerId` | `Long` | Customer identifier |
+| `status` | `OrderStatus` | Status |
+| `total` | `BigDecimal` | Total amount |
+| `createdAt` | `Instant` | Creation timestamp, non-null in this model |
 
-Các ví dụ giả định entity đã có ánh xạ hợp lệ và repository scanning đã được cấu hình. Chúng tập trung vào chiến lược truy vấn, không cung cấp toàn bộ ứng dụng hoặc cấu trúc bảng.
+The examples assume the entity already has valid mappings and repository scanning is configured. They focus on query strategy rather than providing a full application or table DDL.
 
-Yêu cầu là tìm đơn của một khách hàng, có trạng thái xác định và tổng tiền tối thiểu. Kết quả cần một trang dữ liệu cùng tổng số đơn thỏa điều kiện.
+The requirement is to find orders for a customer, with a specified status and minimum total amount. The result needs a page of data plus the total matching order count.
 
 ```java
 import java.math.BigDecimal;
@@ -129,7 +129,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Có thể gọi với yêu cầu trang không bổ sung sort:
+It can be invoked with a page request without additional sorting:
 
 ```java
 Pageable pageable = PageRequest.of(0, 20);
@@ -137,72 +137,72 @@ Page<PurchaseOrder> result = repository.findForCustomer(
         customerId, OrderStatus.PAID, new BigDecimal("100000"), pageable);
 ```
 
-Đoạn gọi dùng `org.springframework.data.domain.PageRequest`. Service phải xác định hoặc kiểm tra quyền đối với `customerId` trước khi gọi.
+The call uses `org.springframework.data.domain.PageRequest`. The service layer must resolve or verify authorization for `customerId` before calling.
 
-Những điểm quan trọng:
+Key points:
 
-- `PurchaseOrder`, `customerId` và `createdAt` trong JPQL là tên entity và thuộc tính, không phải tên bảng và cột SQL.
-- `@Param` liên kết tham số với biểu thức truy vấn; đầu vào không được nối trực tiếp thành JPQL.
-- Tên `findForCustomer` diễn đạt ý định, còn điều kiện thực tế nằm trong khai báo.
-- `createdAt desc, id desc` cho thứ tự xác định khi nhiều đơn cùng thời điểm tạo. Ví dụ dùng khóa `Long` làm tiêu chí phụ.
-- `countQuery` có cùng điều kiện lọc nhưng không cần sắp xếp. Nó phục vụ việc lấy tổng khi cơ chế phân trang cần truy vấn đếm.
-- Không nên giả định một phương thức trả `Page` luôn chạy đúng hai truy vấn; có trường hợp framework suy ra thông tin trang mà không cần đếm riêng.
+- `PurchaseOrder`, `customerId`, and `createdAt` in JPQL are entity and property names, not SQL table and column names.
+- `@Param` binds parameters to the query expression; inputs are never concatenated directly into JPQL.
+- The name `findForCustomer` expresses intent, while the actual conditions reside in the declaration.
+- `createdAt desc, id desc` provides deterministic ordering when multiple orders share the same creation timestamp. The example uses the `Long` key as a tie-breaker.
+- `countQuery` keeps the same filter conditions without needing sorting. It serves total-count retrieval when pagination requires a count query.
+- Do not assume a method returning `Page` always runs exactly two queries; in some cases the framework can infer page totals without a separate count query.
 
-Các tham số lọc trong ví dụ phải có giá trị hợp lệ. Truyền `null` cho `status` không tự có nghĩa bỏ điều kiện trạng thái. Ngữ nghĩa tham số phải được thiết kế rõ.
+Filter parameters in this example must have valid values. Passing `null` for `status` does not automatically mean omitting the status filter. Parameter semantics must be designed explicitly.
 
-Truy vấn này đủ gọn để giữ ở dạng khai báo. Tạo fragment chỉ để chuyển nguyên chuỗi JPQL sang `EntityManager` chưa tạo thêm lợi ích cụ thể.
+This query is concise enough to remain declared. Creating a fragment solely to forward the raw JPQL string to `EntityManager` adds no concrete benefit.
 
-## 6. Khi khai báo bắt đầu khó bảo trì
+## 6. When Declarations Become Hard to Maintain
 
-Yêu cầu mới có thể cho phép chọn tập trạng thái, bỏ bộ lọc tổng tiền, dùng cận thời gian tùy chọn và chỉ trả một số đơn mới nhất. Một cách xử lý là viết nhiều nhánh theo dạng:
+A new requirement might allow choosing a set of statuses, omitting the total filter, applying optional time bounds, and returning only a limited number of newest orders. One approach is writing multiple branches shaped like:
 
 ```text
-tham_số_không_có OR điều_kiện_theo_tham_số
+parameter_absent OR condition_on_parameter
 ```
 
-Cách này có thể hợp lý nếu ít nhánh, kiểu tham số phù hợp và kế hoạch thực thi chấp nhận được. Khi số nhánh tăng, cần đánh giá:
+This can be reasonable when there are few branches, parameter types fit, and execution plans are acceptable. As branch count grows, evaluate:
 
-- Ngữ nghĩa của tham số không có giá trị còn rõ không?
-- Danh sách rỗng được xử lý đúng với provider và kho dữ liệu không?
-- Một bộ lọc có làm xuất hiện join hay thay đổi projection không?
-- Query đếm còn giữ đúng mọi điều kiện không?
-- Những nhánh `OR` ảnh hưởng thế nào đến kế hoạch thực thi trên dữ liệu thật?
-- Quy tắc lọc có đang bị sao chép giữa nhiều truy vấn không?
+- Are the semantics of an absent parameter still clear?
+- Are empty lists handled properly by the provider and data store?
+- Does a filter introduce a join or change the projection?
+- Does the count query still preserve every condition?
+- How do those `OR` branches affect execution plans on real data?
+- Are filter rules being duplicated across multiple queries?
 
-Không nên kết luận mọi truy vấn có `OR` đều không sử dụng được index. Khả năng tối ưu phụ thuộc hệ quản trị, dữ liệu, index và biểu thức cụ thể. Viết fragment không tự làm truy vấn nhanh hơn.
+Do not conclude that every query with `OR` fails to use indexes. Optimization capability depends on the database engine, data distribution, indexes, and the specific expression. Writing a fragment does not automatically make a query faster.
 
-Nếu chủ yếu cần tổ hợp predicate, hãy xem abstraction truy vấn động sẵn có của mô-đun. Specification thuộc Spring Data JPA; nó không phải khả năng chung tự có của mọi repository. Query by Example cũng có giới hạn và không thay thế một ngôn ngữ truy vấn tùy ý.
+If your primary need is composing predicates, inspect your module's built-in dynamic query abstractions. `Specification` belongs to Spring Data JPA; it is not a universal built-in feature of every repository. Query by Example also has limits and does not replace an arbitrary query language.
 
-Fragment có giá trị khi đóng gói phần xây dựng hoặc thực thi tùy chỉnh mà các cơ chế sẵn có không diễn đạt gọn và đúng.
+A fragment proves its value when encapsulating custom construction or execution that built-in mechanisms cannot express cleanly and accurately.
 
-## 7. Thiết kế hợp đồng fragment trước khi viết query
+## 7. Design the Fragment Contract Before Writing Queries
 
-Với tìm kiếm động, hợp đồng cần nói rõ cả ý nghĩa bộ lọc lẫn dạng kết quả. Trong ví dụ tiếp theo, quy tắc là:
+For dynamic search, the contract must specify both filter semantics and result shape. In the following example, the rules are:
 
-| Đầu vào | Ngữ nghĩa |
+| Input | Semantics |
 | --- | --- |
-| `customerId` | Bắt buộc; do service cung cấp sau khi xác định phạm vi được phép |
-| `statuses == null` | Không thêm điều kiện trạng thái |
-| `statuses` rỗng | Không có trạng thái được chấp nhận, trả kết quả rỗng |
-| `minTotal == null` | Không có cận dưới tổng tiền |
-| `minTotal < 0` | Đầu vào không hợp lệ theo hợp đồng này |
-| `createdFrom` | Cận dưới bao gồm: `createdAt >= createdFrom` |
-| `createdBefore` | Cận trên không bao gồm: `createdAt < createdBefore` |
-| Cùng có hai cận thời gian | Cận dưới phải nhỏ hơn cận trên |
-| `limit` | Từ 1 đến 100, trả nhiều nhất số phần tử này |
-| Kết quả | Danh sách mới nhất trước, không có thông tin tổng |
+| `customerId` | Required; supplied by the service after verifying permitted scope |
+| `statuses == null` | Do not add a status filter |
+| `statuses` empty | No status accepted; return empty result |
+| `minTotal == null` | No lower bound on total |
+| `minTotal < 0` | Invalid input under this contract |
+| `createdFrom` | Inclusive lower bound: `createdAt >= createdFrom` |
+| `createdBefore` | Exclusive upper bound: `createdAt < createdBefore` |
+| Both time bounds present | Lower bound must be strictly before upper bound |
+| `limit` | From 1 to 100; return at most this many items |
+| Result | List ordered newest first, with no total count metadata |
 
-Phân biệt `null` với tập rỗng giúp tránh một lỗi quan trọng: người gọi muốn không chấp nhận trạng thái nào nhưng implementation lại bỏ điều kiện và trả mọi trạng thái.
+Distinguishing `null` from an empty set prevents a critical bug: the caller intends to match no statuses, yet the implementation drops the filter and returns every status.
 
-Giới hạn và thứ tự cũng là hợp đồng công khai, không nên chỉ là chi tiết người viết implementation biết.
+Limits and ordering are also part of the public contract, not merely details known to the implementation author.
 
-## 8. Fragment xây dựng predicate bằng JPA Criteria
+## 8. A Fragment Building Predicates with JPA Criteria
 
-Phần này dùng Java 17 trở lên và Jakarta Persistence. Dự án dùng namespace persistence hoặc nền tảng khác cần điều chỉnh theo phiên bản tích hợp. `EntityManager` và Criteria API ở đây thuộc JPA, không phải API truy vấn chung của Commons.
+This section uses Java 17 or newer and Jakarta Persistence. Projects using a different persistence namespace or platform must adjust for their integrated version. `EntityManager` and the Criteria API here belong to JPA, not a generic Commons query API.
 
-Các kiểu đặt trong package `com.example.orders`; entity `PurchaseOrder` có các thuộc tính đã mô tả. Khi triển khai, mỗi kiểu `public` nằm trong file riêng. Ví dụ khai báo ở phần 5 cũng có thể đặt vào package này với các kiểu mô hình tương ứng.
+Types are placed in package `com.example.orders`; entity `PurchaseOrder` has the properties described earlier. In code, each `public` type lives in its own file. The declared example from Section 5 can also live in this package with matching model types.
 
-### 8.1. Đối tượng tiêu chí
+### 8.1. Criteria Object
 
 ```java
 package com.example.orders;
@@ -222,22 +222,22 @@ public record OrderSearchCriteria(
     public OrderSearchCriteria {
         Objects.requireNonNull(customerId, "customerId");
 
-        // null: không lọc. Tập khác null được sao chép.
-        // Set.copyOf cũng từ chối phần tử null.
+        // null: do not filter. Non-null sets are copied.
+        // Set.copyOf also rejects null elements.
         statuses = statuses == null ? null : Set.copyOf(statuses);
 
         if (minTotal != null && minTotal.signum() < 0) {
-            throw new IllegalArgumentException("minTotal phải không âm");
+            throw new IllegalArgumentException("minTotal must be non-negative");
         }
         if (createdFrom != null && createdBefore != null
                 && !createdFrom.isBefore(createdBefore)) {
-            throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+            throw new IllegalArgumentException("Invalid time range");
         }
     }
 }
 ```
 
-Enum minh họa:
+Illustrative enum:
 
 ```java
 package com.example.orders;
@@ -247,9 +247,9 @@ public enum OrderStatus {
 }
 ```
 
-Mô hình thực tế phải thống nhất enum với cách lưu trữ và quy tắc chuyển trạng thái. Fragment tìm kiếm không tự quyết định quy trình nghiệp vụ của đơn hàng.
+The real model must keep the enum aligned with storage representation and state-transition rules. A search fragment does not govern order business workflows on its own.
 
-### 8.2. Interface fragment
+### 8.2. Fragment Interface
 
 ```java
 package com.example.orders;
@@ -261,7 +261,7 @@ public interface PurchaseOrderSearch {
 }
 ```
 
-Interface diễn đạt nhu cầu người gọi, không công khai `EntityManager`, Criteria API hoặc query builder riêng của provider.
+The interface expresses the caller's need without exposing `EntityManager`, the Criteria API, or provider-specific query builders.
 
 ### 8.3. Implementation
 
@@ -295,7 +295,7 @@ public class PurchaseOrderSearchImpl implements PurchaseOrderSearch {
 
         Objects.requireNonNull(criteria, "criteria");
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải nằm trong [1, 100]");
+            throw new IllegalArgumentException("limit must be in [1, 100]");
         }
 
         if (criteria.statuses() != null && criteria.statuses().isEmpty()) {
@@ -340,13 +340,13 @@ public class PurchaseOrderSearchImpl implements PurchaseOrderSearch {
 }
 ```
 
-Điều kiện khách hàng luôn được thêm, không phụ thuộc người gọi có chọn bộ lọc tùy chọn hay không. Giá trị đầu vào đi qua Criteria API, không được nối vào chuỗi JPQL.
+The customer condition is always added regardless of whether the caller picks optional filters. Input values pass through the Criteria API rather than being concatenated into a JPQL string.
 
-Tên thuộc tính như `"createdAt"` vẫn là chuỗi phải bảo trì cùng entity. Criteria API không tự làm mọi tên thuộc tính thành an toàn ở thời điểm biên dịch. Dự án có thể dùng static metamodel nếu đã có cấu hình sinh và sử dụng metamodel phù hợp.
+Property names such as `"createdAt"` remain string literals that must be maintained alongside the entity. The Criteria API does not automatically make every property name compile-time safe. A project can use the static metamodel if appropriate generation and usage are configured.
 
-`@Transactional(readOnly = true)` thuộc cơ chế transaction của Spring. Ví dụ giả định quản lý transaction đã được bật và implementation được Spring quản lý. Annotation này không cấp quyền và không chứng minh cơ sở dữ liệu sẽ chặn mọi lệnh ghi trong mọi cấu hình.
+`@Transactional(readOnly = true)` belongs to Spring's transaction mechanism. The example assumes transaction management is enabled and the implementation is Spring-managed. This annotation does not grant permissions and does not prove the database blocks every write in every configuration.
 
-### 8.4. Ghép vào repository
+### 8.4. Composing into the Repository
 
 ```java
 package com.example.orders;
@@ -361,170 +361,170 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Với cấu hình dùng hậu tố `Impl`, tên `PurchaseOrderSearchImpl` gắn với interface fragment `PurchaseOrderSearch`. Cần đặt implementation trong phạm vi phát hiện phù hợp hoặc đăng ký theo cơ chế custom implementation của mô-đun.
+Under a configuration using the `Impl` suffix, the name `PurchaseOrderSearchImpl` pairs with the `PurchaseOrderSearch` fragment interface. Place the implementation within an appropriate discovery scope or register it using the module's custom implementation mechanism.
 
-Đây là phiên bản interface minh họa việc ghép fragment, thay cho khai báo interface riêng ở phần 5. Trong ứng dụng có thể giữ thêm `findForCustomer` cùng annotation của nó trên interface này. Một repository có thể đồng thời chứa phương thức suy diễn, khai báo và fragment.
+This interface version illustrates fragment composition instead of the separate interface declaration in Section 5. In a real application, you can also keep `findForCustomer` with its annotation on this interface. A single repository can simultaneously host derived, declared, and fragment methods.
 
-Để chạy ví dụ còn cần entity đã ánh xạ, `EntityManager` được tích hợp đúng, cấu hình JPA và quản lý transaction. Tên implementation đúng không thay thế các bước này.
+Running the example also requires mapped entities, a properly integrated `EntityManager`, JPA configuration, and transaction management. A matching implementation name does not replace those steps.
 
-### 8.5. Phạm vi của kết quả
+### 8.5. Scope of the Result
 
-Fragment xây dựng một query với predicate thay đổi, giới hạn số hàng và sắp xếp ổn định. Nó không tính tổng, không hỗ trợ offset và không tạo `Page`.
+The fragment builds a query with varying predicates, a row limit, and deterministic ordering. It does not compute totals, does not support offsets, and does not return a `Page`.
 
-Danh sách có đúng `limit` phần tử không chứng minh còn dữ liệu phía sau. Nếu cần thông tin còn phần tiếp theo, phải có cơ chế tương ứng, chẳng hạn đọc thêm một phần tử rồi trả một hợp đồng phù hợp.
+A list containing exactly `limit` elements does not prove more data follows. If next-page knowledge is needed, adopt an appropriate mechanism such as reading one extra item and returning a suitable contract.
 
-`customerId` bắt buộc giúp giữ phạm vi lọc nhưng không tự bảo đảm phân quyền. Service phải xác định khách hàng được phép truy cập, thay vì nhận tùy ý định danh từ request rồi coi việc có điều kiện là đã an toàn.
+A mandatory `customerId` maintains filter scoping, but does not enforce authorization on its own. The service layer must resolve the authorized customer rather than accepting arbitrary IDs from requests and assuming having a filter makes it safe.
 
-`findById` cũng không tự thừa hưởng điều kiện khách hàng của `searchLatest`. Nếu chính sách phải áp dụng cho mọi truy cập hoặc mọi tenant, cần thiết kế và kiểm chứng các đường truy cập khác.
+Nor does `findById` automatically inherit `searchLatest`'s customer condition. If a policy must apply across all accesses or all tenants, design and verify those other access paths as well.
 
-## 9. So sánh theo bản chất công việc
+## 9. Comparing by the Nature of the Work
 
-Hai ví dụ trên không phải cùng một hợp đồng được viết theo hai kiểu. Khai báo trả trang cùng tổng; fragment trả một danh sách giới hạn theo bộ lọc động và không tính tổng. Khi so sánh hai cách trong dự án, cần giữ hợp đồng tương đương để đánh giá công bằng.
+The two examples above are not the same contract written two ways. The declared query returns a page with total count; the fragment returns a bounded list under dynamic filters without a total count. When comparing approaches in a project, keep contracts equivalent for a fair evaluation.
 
-| Tiêu chí | Nghiêng về khai báo | Nghiêng về fragment |
+| Criterion | Favors Declared Query | Favors Fragment |
 | --- | --- | --- |
-| Cấu trúc | Ổn định, một biểu thức dễ đọc | Có thuật toán tạo query hoặc nhiều nhánh cấu trúc |
-| Tham số tùy chọn | Ít, ý nghĩa rõ | Nhiều, cần thêm hoặc bỏ predicate/join có chọn lọc |
-| Khả năng kho dữ liệu | Annotation hoặc named query đã hỗ trợ | Cần API/client chưa được đường khai báo bao phủ |
-| Hình dạng kết quả | Ánh xạ được bằng cơ chế có sẵn | Cần kết hợp hoặc xử lý tùy chỉnh có ranh giới rõ |
-| Bước thực thi | Một query cùng count nếu cần | Nhiều bước truy cập dữ liệu có chủ đích |
-| Khả năng bảo trì | Câu truy vấn thể hiện rõ yêu cầu | Mã xây dựng dễ hiểu hơn khai báo quá nhiều nhánh |
-| Transaction | Phải đúng với cấu hình phương thức và mô-đun | Phải giữ đúng hợp đồng cho thao tác tùy chỉnh |
-| Hiệu năng | Cần đo trên truy vấn thực tế | Cũng cần đo trên truy vấn thực tế |
+| Structure | Stable, single readable expression | Needs query-building algorithm or structural branching |
+| Optional parameters | Few, with clear meaning | Many, requiring selective addition/omission of predicates or joins |
+| Store capabilities | Already supported by annotation or named query | Needs API/client capabilities not covered by declarations |
+| Result shape | Mappable by built-in mechanisms | Needs custom combination or transformation with clear boundaries |
+| Execution steps | Single query plus count if needed | Multiple deliberate data-access steps |
+| Maintainability | Query directly communicates the requirement | Builder code is clearer than a heavily branched declaration |
+| Transactions | Must align with method and module config | Must preserve contracts across custom operations |
+| Performance | Must be measured on the actual query | Also must be measured on the actual query |
 
-Một SQL phức tạp nhưng cố định có thể phù hợp dạng khai báo native nếu mô-đun hỗ trợ tham số, ánh xạ và phân trang cần thiết. Một truy vấn đơn giản nhưng cấu trúc thay đổi theo nhiều lựa chọn lại có thể phù hợp query builder.
+A complex yet fixed SQL query can fit a native declaration well if the module supports the needed parameters, mapping, and pagination. Conversely, a simple query whose structure shifts across many options can fit a query builder better.
 
-Độ dài SQL hoặc số dòng Java không phải thước đo duy nhất. Hãy đánh giá tính đúng, khả năng đọc, mức kiểm soát cần thiết và chi phí bảo trì.
+SQL length or Java line count is not the sole metric. Evaluate correctness, readability, required control, and maintenance cost.
 
-## 10. Thiết kế phân trang, sắp xếp và projection cùng với query
+## 10. Designing Pagination, Sorting, and Projections Alongside Queries
 
-### 10.1. Chọn đúng hợp đồng kết quả
+### 10.1. Choose the Right Result Contract
 
-- `List<T>` phù hợp khi cần tập kết quả mà không cam kết metadata phân trang.
-- `Slice<T>` phù hợp khi cần một lát dữ liệu cùng thông tin còn phần tiếp theo, theo khả năng tích hợp của mô-đun.
-- `Page<T>` phù hợp khi cần tổng số phần tử hoặc số trang và có cơ sở xác định tổng.
-- Projection hoặc DTO phù hợp khi cần một phần dữ liệu hay kết quả tổng hợp cụ thể.
+- `List<T>` fits when you need a result set without promising pagination metadata.
+- `Slice<T>` fits when you need a slice of data plus whether more remains, subject to module integration capabilities.
+- `Page<T>` fits when you need total element or page counts and have a sound way to determine the total.
+- Projections or DTOs fit when you need a subset of fields or a specific aggregated shape.
 
-Không bọc một danh sách vào `Page` rồi lấy kích thước danh sách làm tổng, trừ khi có bằng chứng đã đọc toàn bộ tập kết quả tương ứng.
+Do not wrap a list into a `Page` using the list's size as the total unless you have proof that the entire matching dataset was read.
 
-### 10.2. Query dữ liệu và query đếm phải cùng ngữ nghĩa
+### 10.2. Data Query and Count Query Must Share the Same Semantics
 
-Nếu dữ liệu được giới hạn theo quyền xem, trạng thái hoặc tenant, count cũng phải có các điều kiện tương ứng. Tổng đếm sai có thể làm giao diện phân trang sai và tiết lộ thông tin ngoài phạm vi người dùng.
+If data is restricted by permissions, status, or tenant, the count must include the matching conditions. An inaccurate total count breaks pagination UI and can leak information outside the user's scope.
 
-Join một-nhiều có thể làm entity gốc xuất hiện ở nhiều hàng trung gian. Cần xác định mục tiêu là đếm entity, hàng chi tiết hay nhóm tổng hợp. `count`, `count(distinct ...)` và đếm nhóm không thể hoán đổi máy móc.
+One-to-many joins can cause a root entity to appear across multiple intermediate rows. Clarify whether the goal is counting root entities, detail rows, or grouped aggregates. `count`, `count(distinct ...)`, and group counts cannot be swapped mechanically.
 
-Khi tự xây query và count bằng Criteria, không tái sử dụng nguyên `Predicate` hoặc `Root` từ query này cho query khác. Chúng gắn với cấu trúc query đang xây dựng. Có thể dùng chung hàm tạo quy tắc, rồi tạo predicate mới cho từng query và root.
+When building data and count queries with Criteria yourself, never reuse the same `Predicate` or `Root` instance from one query in another. They are bound to the query structure under construction. You can share a rule-building helper, then construct fresh predicates per query and root.
 
-### 10.3. Sắp xếp cần quy tắc rõ
+### 10.3. Sorting Needs Explicit Rules
 
-Sort nhận từ người dùng phải được ánh xạ qua các thuộc tính hoặc lựa chọn được phép. Tham số bind thông thường dành cho giá trị, không biến chuỗi bất kỳ thành tên cột hay biểu thức `ORDER BY` an toàn.
+User-supplied sort inputs must map through allowed properties or choices. Regular bound parameters are for values and do not safely turn arbitrary strings into column names or `ORDER BY` clauses.
 
-Fragment không tự áp dụng `Pageable` hoặc `Sort` chỉ vì tham số có kiểu đó. Implementation phải dùng đúng ngữ nghĩa hoặc từ chối lựa chọn không hỗ trợ.
+Fragments do not apply `Pageable` or `Sort` automatically just because a parameter has that type. The implementation must enforce the proper semantics or reject unsupported choices.
 
-Khóa phụ tạo thứ tự xác định khi giá trị chính trùng nhau. Tuy nhiên, thứ tự ấy không ngăn dữ liệu thay đổi giữa hai lần đọc trang. Nếu cần tính nhất quán khi có ghi đồng thời, phải xem xét transaction, snapshot hoặc chiến lược phân trang phù hợp.
+A tie-breaker key gives deterministic ordering when primary values match. However, that ordering does not stop underlying data from shifting between two page reads. If consistency under concurrent writes is required, evaluate transactions, snapshots, or an appropriate pagination strategy.
 
-### 10.4. Join và projection có thể thay đổi chi phí
+### 10.4. Joins and Projections Can Alter Costs
 
-Fetch join collection cùng phân trang có thể gây vấn đề về số hàng, lượng dữ liệu đọc hoặc cách provider áp dụng giới hạn. Thêm `distinct` không phải giải pháp luôn đủ.
+Collection fetch joins combined with pagination can cause issues with row counts, data volume read, or how the provider applies limits. Adding `distinct` is not always a sufficient fix.
 
-Một phương án là lấy trang định danh trước rồi đọc dữ liệu liên quan cho tập định danh đó. Cách này phải giữ thứ tự, phạm vi truy cập và ngữ nghĩa nhất quán giữa các bước; chỉ nên chọn khi phù hợp mô-đun và kết quả đo.
+One approach is fetching a page of identifiers first, then loading related data for that identifier set. That approach must preserve ordering, access scope, and consistent semantics across steps; adopt it only when appropriate for the module and verified by measurements.
 
-Projection giúp biểu đạt dữ liệu trả về nhưng không bảo đảm mọi query đều chỉ đọc đúng các cột bạn hình dung. Cần kiểm tra truy vấn thực thi và cách xử lý projection, nhất là khi có quan hệ lồng nhau hoặc biểu thức bổ sung.
+Projections express the returned data shape without guaranteeing every query reads only the exact columns you imagine. Inspect the executed query and projection handling, especially with nested relations or additional expressions.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-### Tạo fragment cho mọi query dài
+### Creating a Fragment for Every Long Query
 
-Nếu một query cố định được diễn đạt rõ bằng khai báo, chuyển sang fragment có thể chỉ tăng mã và trách nhiệm cấu hình. Cần xác định lợi ích cụ thể từ việc chuyển đổi.
+If a fixed query can be expressed clearly via a declaration, moving it to a fragment may only add boilerplate and configuration overhead. Identify concrete benefits before converting.
 
-### Dồn mọi nhánh vào một khai báo khó đọc
+### Cramming Every Branch into an Unreadable Declaration
 
-Khi khó phân biệt “không có tham số”, “không có giá trị phù hợp” và “không có quyền”, việc thêm nhánh đặc biệt rất dễ làm sai ngữ nghĩa. Hãy tách hợp đồng tìm kiếm và đánh giá abstraction truy vấn động hoặc fragment.
+When distinguishing "parameter omitted", "no matching value", and "unauthorized" becomes hard, adding special branches easily breaks semantics. Separate the search contract and evaluate dynamic query abstractions or fragments.
 
-### Coi fragment là cách triển khai chung cho mọi kho dữ liệu
+### Treating Fragments as Portable Across All Data Stores
 
-Interface fragment có thể độc lập với kho dữ liệu, nhưng implementation dùng `EntityManager` là JPA. Chuyển kho dữ liệu cần implementation và đánh giá ngữ nghĩa tương ứng, không chỉ đổi dependency.
+A fragment interface can be store-independent, yet an implementation using `EntityManager` is tied to JPA. Switching data stores requires rewriting the implementation and re-evaluating semantics, not merely swapping dependencies.
 
-### Nối đầu vào vào câu truy vấn
+### Concatenating Input into Query Strings
 
-Fragment cho phép mã tùy chỉnh nên cũng cho phép viết mã không an toàn. Không nối trực tiếp giá trị request vào JPQL hay SQL. Cấu trúc động và tên trường cần được ánh xạ qua lựa chọn kiểm soát; giá trị cần đi qua cơ chế tham số hóa của API.
+Fragments allow custom code, which also allows writing unsafe code. Never concatenate request values directly into JPQL or SQL. Dynamic structures and field names must map through controlled allowlists; values must go through the API's parameterization mechanism.
 
-### Biến lỗi thành kết quả rỗng
+### Turning Errors into Empty Results
 
-Lỗi cú pháp, lỗi kết nối và trường hợp không có dữ liệu có ý nghĩa khác nhau. Bắt mọi exception rồi trả danh sách rỗng khiến người gọi không thể phân biệt và xử lý đúng.
+Syntax errors, connection failures, and "no matching data" have different meanings. Catching all exceptions and returning an empty list prevents callers from distinguishing failures and handling them properly.
 
-### Đặt quy trình nhiều hệ thống trong fragment
+### Putting Multi-System Workflows Inside a Fragment
 
-Thao tác đọc đơn, gọi cổng thanh toán, gửi email rồi cập nhật trạng thái thường cần service hoặc thành phần điều phối nghiệp vụ. Fragment phù hợp để đóng gói truy cập dữ liệu tùy chỉnh, không phải nơi mặc định cho mọi thao tác liên quan đơn hàng.
+Reading an order, calling a payment gateway, sending an email, and updating status usually belong in a service or business orchestrator. Fragments fit encapsulating custom data access, not serving as the default home for all order-related actions.
 
-### Cho rằng viết mã tự làm query nhanh hơn
+### Assuming Hand-Written Code Is Automatically Faster
 
-Fragment vẫn có thể tạo N+1, thiếu điều kiện index, đọc quá nhiều dữ liệu hoặc chạy count không cần thiết. Hiệu năng phụ thuộc truy vấn thực thi và khối lượng công việc, không phụ thuộc nơi chứa biểu thức truy vấn.
+A fragment can still suffer from N+1 queries, missing index predicates, over-fetching, or unnecessary counts. Performance depends on the executed query and workload, not on where the query expression lives.
 
-## 12. Kiểm chứng khi chuyển cách triển khai trong dự án
+## 12. Verification When Changing Implementation Style in a Project
 
-Khi thay derived query bằng khai báo hoặc fragment, trước hết cần xác định hành vi được giữ và hành vi thay đổi có chủ đích.
+When replacing a derived query with a declared query or fragment, first identify which behaviors stay preserved and which change intentionally.
 
-| Nhóm kiểm chứng | Ca cần xem xét |
+| Verification Group | Cases to Check |
 | --- | --- |
-| Phạm vi bắt buộc | Đơn của khách hàng khác không xuất hiện |
-| Trạng thái | Không có bộ lọc, một trạng thái, nhiều trạng thái, tập rỗng |
-| Cận tổng tiền | Bằng cận, nhỏ hơn cận, không có cận |
-| Cận thời gian | Bằng cận dưới được nhận, bằng cận trên bị loại |
-| Thứ tự | Nhiều đơn cùng `createdAt` vẫn có thứ tự phụ xác định |
-| Giới hạn | Từ chối ngoài phạm vi; số hàng không vượt giới hạn |
-| Phân trang | Tổng đúng điều kiện, không đếm lặp ngoài ý định |
-| Composition | Lời gọi qua repository bean thật đến đúng fragment |
-| Lỗi hạ tầng | Không bị chuyển thành kết quả rỗng gây hiểu nhầm |
-| Khả năng mô-đun | Mapping, kiểu tham số và query đúng provider sử dụng |
+| Mandatory scope | Orders of other customers never appear |
+| Status | No filter, single status, multiple statuses, empty set |
+| Total bounds | Equal to bound, below bound, no bound |
+| Time bounds | Equal to lower bound included; equal to upper bound excluded |
+| Ordering | Multiple orders sharing `createdAt` keep deterministic secondary order |
+| Limits | Reject out-of-range values; returned count never exceeds limit |
+| Pagination | Total matches filters, no unintended duplicate counting |
+| Composition | Calls through the real repository bean reach the right fragment |
+| Infrastructure errors | Not swallowed into misleading empty results |
+| Module capabilities | Mappings, parameter types, and queries match the active provider |
 
-Kiểm thử đơn vị có thể bảo vệ việc kiểm tra tiêu chí nhưng không chứng minh JPQL hoặc Criteria được provider thực thi đúng. Cần kiểm chứng tích hợp phù hợp kho dữ liệu của dự án.
+Unit tests can guard criteria validation logic, yet cannot prove JPQL or Criteria executes properly on the provider. Pair them with integration tests matching the project's data store.
 
-Với tính năng riêng của hệ quản trị, không chỉ dựa vào một cơ sở dữ liệu thử nghiệm khác rồi kết luận tương thích hoàn toàn. Kế hoạch thực thi và ngữ nghĩa biểu thức có thể khác.
+For database-specific features, do not rely solely on a different test database engine and conclude full compatibility. Execution plans and expression semantics can differ.
 
-Nếu mục tiêu là hiệu năng, cần so sánh cùng bộ lọc, dạng kết quả và dữ liệu đại diện. Bỏ count để trả `List` giảm một loại công việc nhưng đổi hợp đồng so với `Page`; đó chưa phải bằng chứng fragment nhanh hơn với cùng chức năng.
+If performance is the goal, compare identical filters, result shapes, and representative data. Dropping the count to return `List` reduces one piece of work while changing the contract from `Page`; that alone does not prove a fragment is faster for the same capability.
 
-## 13. Quy trình lựa chọn trong công việc
+## 13. Selection Workflow in Practice
 
-1. **Viết hợp đồng truy vấn:** phạm vi dữ liệu, bộ lọc, `null`/tập rỗng, thứ tự, giới hạn, kết quả và lỗi.
-2. **Kiểm tra khả năng suy diễn:** nếu tên ngắn, đúng ngữ nghĩa và được hỗ trợ, có thể tiếp tục dùng.
-3. **Thử biểu đạt bằng khai báo:** ưu tiên một biểu thức ổn định, dễ đọc, ánh xạ được bởi mô-đun.
-4. **Đánh giá abstraction động:** nếu chủ yếu tổ hợp predicate, xem giải pháp có sẵn của mô-đun.
-5. **Chọn fragment có lý do cụ thể:** giữ hợp đồng gọn và đóng gói phụ thuộc kho dữ liệu trong implementation.
-6. **Thiết kế kết quả cùng query và count:** đối chiếu yêu cầu trước khi quyết định `Page`, `Slice`, `List` hoặc projection.
-7. **Kiểm chứng đường gọi thật:** bao gồm composition, transaction, mapping và trường hợp biên cần bảo vệ.
-8. **Ghi lý do lựa chọn:** ví dụ query cố định, count riêng cho join hoặc fragment để xây join tùy bộ lọc.
+1. **Write down the query contract:** data scope, filters, `null`/empty-set semantics, ordering, limits, result shape, and errors.
+2. **Check derivability:** if the name is short, semantically accurate, and supported, keep using it.
+3. **Try a declared expression:** prefer a stable, readable expression mappable by the module.
+4. **Evaluate dynamic abstractions:** if mostly composing predicates, check built-in module solutions.
+5. **Choose a fragment for concrete reasons:** keep the contract clean and encapsulate store dependencies in the implementation.
+6. **Design results together with query and count:** check requirements before choosing `Page`, `Slice`, `List`, or a projection.
+7. **Verify the real call path:** including composition, transactions, mappings, and boundary cases to protect.
+8. **Document the rationale:** e.g., fixed query, custom count for a join, or fragment to construct filter-dependent joins.
 
-Có thể chuyển một phương thức sang fragment và giữ các phương thức khai báo khác trên cùng repository. Không cần áp dụng duy nhất một cơ chế cho cả module khi các truy vấn có bản chất khác nhau.
+You can move one method to a fragment while keeping other declared methods on the same repository. There is no need to force a single mechanism across an entire module when queries have different natures.
 
-## 14. Tình huống tự đánh giá
+## 14. Self-Assessment Scenarios
 
-### A. Nhiều join nhưng cấu trúc cố định
+### A. Multiple Joins with a Fixed Structure
 
-Báo cáo tổng hợp trên ba quan hệ luôn có cùng điều kiện và trả DTO cố định. Ngôn ngữ khai báo của mô-đun hỗ trợ cả query lẫn mapping.
+An aggregate report across three relations always uses the same conditions and returns a fixed DTO. The module's declaration language supports both the query and mapping.
 
-Giải thích vì sao số join chưa đủ để quyết định dùng fragment. Xác định các yếu tố về count, ánh xạ và provider cần kiểm tra.
+Explain why the number of joins alone is not enough to choose a fragment. Identify the count, mapping, and provider factors to verify.
 
-### B. Tập trạng thái rỗng
+### B. Empty Status Set
 
-Endpoint nhận tập rỗng với nghĩa không trạng thái nào được chọn để xem. Implementation bỏ điều kiện `IN` rồi trả mọi đơn của khách hàng.
+An endpoint receives an empty set meaning no statuses were selected to view. The implementation drops the `IN` condition and returns all customer orders.
 
-Xác định điểm sai của hợp đồng, cách sửa và ca cần kiểm chứng. Phân biệt “không áp dụng bộ lọc” với “không phần tử nào được chấp nhận”.
+Identify the contract flaw, how to fix it, and the test case to verify. Distinguish "do not apply filter" from "no elements accepted".
 
-### C. Khai báo bị lỗi nhưng kỳ vọng fallback
+### C. Broken Declaration Expecting Fallback
 
-Dự án tìm query khai báo trước và chỉ suy diễn khi không có. Một query khai báo tham chiếu sai thuộc tính; người viết kỳ vọng framework tự dùng tên phương thức thay thế.
+The project looks up declared queries first and only derives when missing. A declared query references a nonexistent property; the author expects the framework to fall back to the method name.
 
-Giải thích vì sao không nên dựa vào kỳ vọng đó. Nêu các yếu tố ảnh hưởng thời điểm phát hiện lỗi.
+Explain why you should not rely on that expectation. State factors that affect when the error is detected.
 
-### D. Fragment nhanh hơn vì bỏ count
+### D. Fragment Faster Because Count Was Dropped
 
-Nhóm chuyển từ `Page<PurchaseOrder>` sang fragment trả `List<PurchaseOrder>` và thấy thời gian giảm. Giao diện vẫn cần tổng số trang.
+The team switches from `Page<PurchaseOrder>` to a fragment returning `List<PurchaseOrder>` and observes lower latency. The UI still needs total page count.
 
-Chỉ ra hợp đồng đã thay đổi, phần chi phí bị bỏ và cách so sánh lại hai giải pháp với cùng yêu cầu.
+Point out how the contract changed, what work was omitted, and how to re-compare both solutions against identical requirements.
 
-### E. Chuyển kho dữ liệu
+### E. Changing Data Stores
 
-Ứng dụng muốn giữ `PurchaseOrderSearch`, nhưng implementation hiện dùng Jakarta Persistence Criteria API.
+The application wants to keep `PurchaseOrderSearch`, while the current implementation uses the Jakarta Persistence Criteria API.
 
-Phân tách phần hợp đồng có thể giữ và implementation phải thay. Đánh giá lại phân trang, kiểu thời gian, thứ tự, transaction và khả năng biểu đạt bộ lọc của mô-đun mới.
+Separate the contract parts that can stay from the implementation that must be replaced. Re-evaluate pagination, timestamp types, ordering, transactions, and filter expressiveness in the new module.

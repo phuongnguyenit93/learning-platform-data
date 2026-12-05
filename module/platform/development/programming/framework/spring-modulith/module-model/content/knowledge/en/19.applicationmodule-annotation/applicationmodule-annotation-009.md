@@ -1,14 +1,14 @@
-# Đối chiếu annotation với model thực tế
+# Comparing Annotations with the Actual Model
 
-`@ApplicationModule` là nơi khai báo metadata cho một application module, còn `ApplicationModules` và `ApplicationModule` là mô hình mà Spring Modulith thực sự xây dựng sau khi phân tích package, module detection strategy, annotation và các dependency trong code. Khi review kiến trúc, chỉ đọc `package-info.java` chưa đủ để biết ứng dụng đang được Spring Modulith hiểu như thế nào. Cần tạo module model, đọc lại các giá trị đã được diễn giải và so sánh chúng với ý định thiết kế.
+`@ApplicationModule` is where metadata for an application module is declared, whereas `ApplicationModules` and `ApplicationModule` are the actual model that Spring Modulith builds after analyzing packages, the module detection strategy, annotations, and dependencies in code. During an architecture review, simply reading `package-info.java` is not enough to know how Spring Modulith interprets the application. You need to construct the module model, inspect the resolved values, and compare them against the design intent.
 
-Việc đối chiếu này giúp phát hiện các tình huống như module có identifier khác dự kiến, display name không được nạp, package bị nhận diện thành module riêng, Named Interface thiếu type, module bị mở ngoài ý muốn hoặc allowlist không khớp dependency thực tế.
+This comparison helps uncover issues such as a module having a different identifier than expected, a display name not being loaded, a package being recognized as a separate module, a Named Interface missing types, a module being unintentionally open, or an allowlist not matching actual dependencies.
 
-## 1. Annotation là đầu vào, module model là kết quả được diễn giải
+## 1. Annotations Are Inputs; the Module Model Is the Interpreted Result
 
-`@ApplicationModule` có thể được đặt trên package hoặc một type nằm trong package gốc của module. Với Java, metadata thường nằm trong `package-info.java`. Với Kotlin, có thể đặt annotation trên metadata class ở package gốc, thường kết hợp `@PackageInfo`.
+`@ApplicationModule` can be placed on a package or on a type residing in the module's root package. In Java, metadata usually lives in `package-info.java`. In Kotlin, the annotation can be placed on a metadata class in the root package, typically combined with `@PackageInfo`.
 
-Ví dụ metadata của module `orders`:
+Example metadata for the `orders` module:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -20,48 +20,48 @@ Ví dụ metadata của module `orders`:
 package com.acme.shop.orders;
 ```
 
-Annotation khai báo bốn ý định:
+The annotation declares four intents:
 
-- `id`: logical identifier của module.
-- `displayName`: tên thân thiện để hiển thị trong tài liệu và báo cáo.
-- `allowedDependencies`: các module hoặc Named Interface mà module được phép phụ thuộc.
-- `type`: module đóng (`CLOSED`) hay mở (`OPEN`).
+- `id`: logical identifier of the module.
+- `displayName`: friendly name to display in documentation and reports.
+- `allowedDependencies`: modules or Named Interfaces that the module is allowed to depend on.
+- `type`: whether the module is closed (`CLOSED`) or open (`OPEN`).
 
-Spring Modulith không chỉ sao chép annotation thành một object. Framework phải phát hiện package nào là module, đọc metadata tương ứng, xác định các Named Interface, phân tích type reference và tạo dependency graph. Kết quả là module model có thể dùng để kiểm tra, lập tài liệu và hỗ trợ runtime.
+Spring Modulith does not merely copy the annotation into an object. The framework must discover which packages are modules, read the corresponding metadata, identify Named Interfaces, analyze type references, and build the dependency graph. The result is a module model that can be used for verification, documentation, and runtime support.
 
-Do đó, cần phân biệt:
+Therefore, it is important to distinguish:
 
-| Nguồn khai báo | Model thực tế |
+| Declaration Source | Actual Model |
 | --- | --- |
-| Annotation và package structure trong source | `ApplicationModules` chứa tập module được phát hiện |
-| `id` trong annotation | `ApplicationModule.getIdentifier()` |
-| `displayName` trong annotation | `ApplicationModule.getDisplayName()` |
+| Annotations and package structure in source | `ApplicationModules` containing the set of discovered modules |
+| `id` in the annotation | `ApplicationModule.getIdentifier()` |
+| `displayName` in the annotation | `ApplicationModule.getDisplayName()` |
 | `type = OPEN/CLOSED` | `ApplicationModule.isOpen()` |
-| `allowedDependencies` trong annotation | `ApplicationModule.getAllowedDependencies(modules)` đã được phân giải thành target module/interface |
-| `@NamedInterface` trên package/type | `ApplicationModule.getNamedInterfaces()` và `isExposed(type)` |
-| Type reference và event listener trong code | `getDirectDependencies()` hoặc `getAllDependencies()` |
+| `allowedDependencies` in the annotation | `ApplicationModule.getAllowedDependencies(modules)` resolved to target modules/interfaces |
+| `@NamedInterface` on package/type | `ApplicationModule.getNamedInterfaces()` and `isExposed(type)` |
+| Type references and event listeners in code | `getDirectDependencies()` or `getAllDependencies()` |
 
-## 2. Phân biệt `@ApplicationModule` annotation với `ApplicationModule` model
+## 2. Distinguishing the `@ApplicationModule` Annotation from the `ApplicationModule` Model
 
-Hai type có tên giống nhau nhưng thuộc hai package khác nhau:
+These two types share the same name but belong to different packages:
 
-| Type | Package | Vai trò |
+| Type | Package | Role |
 | --- | --- | --- |
-| `@ApplicationModule` | `org.springframework.modulith` | Annotation cấu hình module trong source code |
-| `ApplicationModule` | `org.springframework.modulith.core` | Object mô tả module sau khi Spring Modulith phân tích ứng dụng |
+| `@ApplicationModule` | `org.springframework.modulith` | Annotation configuring a module in source code |
+| `ApplicationModule` | `org.springframework.modulith.core` | Object describing a module after Spring Modulith analyzes the application |
 
-Trong ví dụ sau, import đúng cả hai khi cần:
+In the following example, import each appropriately as needed:
 
 ```java
 import org.springframework.modulith.ApplicationModule;
 import org.springframework.modulith.core.ApplicationModules;
 ```
 
-Trong `package-info.java`, annotation thường được viết với tên đầy đủ để tránh nhầm lẫn. Trong code kiểm tra model, dùng class `org.springframework.modulith.core.ApplicationModule`.
+In `package-info.java`, the annotation is usually written with its fully qualified name to avoid ambiguity. In model inspection code, use the class `org.springframework.modulith.core.ApplicationModule`.
 
-Annotation có target `PACKAGE` và `TYPE`. Điều này cho phép Java dùng `package-info.java`, trong khi các ngôn ngữ không hỗ trợ package annotation có thể dùng metadata type ở package gốc. Việc đặt annotation trên một class bất kỳ ở package con không có nghĩa class đó tự tạo module mới; vị trí và module detection strategy vẫn quyết định package nào là module base package.
+The annotation targets `PACKAGE` and `TYPE`. This allows Java to use `package-info.java`, while languages without package annotations can use a metadata type in the root package. Placing the annotation on an arbitrary class in a sub-package does not mean that class automatically creates a new module; package location and the module detection strategy still determine which package is the module base package.
 
-Với Kotlin, có thể đặt metadata trên class trong package gốc và dùng `@PackageInfo`:
+In Kotlin, metadata can be placed on a class in the root package using `@PackageInfo`:
 
 ```kotlin
 package com.acme.shop.orders
@@ -78,11 +78,11 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Trong cả Java và Kotlin, mục tiêu là để Spring Modulith đọc metadata của đúng module root. Nếu metadata type nằm ở package con, model có thể không áp dụng annotation cho module mà nhóm đang kiểm tra.
+In both Java and Kotlin, the goal is for Spring Modulith to read metadata for the exact module root. If the metadata type resides in a sub-package, the model may not apply the annotation to the module the team is inspecting.
 
-## 3. Tạo module model từ lớp ứng dụng
+## 3. Building the Module Model from the Application Class
 
-`ApplicationModules.of(ShopApplication.class)` là điểm bắt đầu để Spring Modulith phân tích ứng dụng:
+`ApplicationModules.of(ShopApplication.class)` is the entry point for Spring Modulith to analyze the application:
 
 ```java
 package com.acme.shop;
@@ -99,7 +99,7 @@ class ModuleModelInspection {
 }
 ```
 
-`ApplicationModules` triển khai `Iterable<ApplicationModule>` và cung cấp `stream()` để duyệt tất cả module được phát hiện. Có thể dùng `getModuleByName()` để tìm module theo logical name, `getModuleByType()` để tìm module chứa một class hoặc `getModuleForPackage()` để tìm module sở hữu package.
+`ApplicationModules` implements `Iterable<ApplicationModule>` and provides `stream()` to iterate over all discovered modules. You can use `getModuleByName()` to find a module by logical name, `getModuleByType()` to find the module containing a class, or `getModuleForPackage()` to find the module owning a package.
 
 ```java
 ApplicationModule orders = modules.getModuleByName("orders")
@@ -113,17 +113,17 @@ ApplicationModule packageOwner = modules.getModuleForPackage(
 ).orElseThrow();
 ```
 
-Ba truy vấn này trả lời ba câu hỏi khác nhau:
+These three queries answer three different questions:
 
-- Module có logical identifier `orders` có tồn tại không?
-- Type `OrderLookup` thuộc module nào?
-- Package `com.acme.shop.orders.spi` được module nào sở hữu?
+- Does a module with logical identifier `orders` exist?
+- Which module does type `OrderLookup` belong to?
+- Which module owns the `com.acme.shop.orders.spi` package?
 
-Nếu một truy vấn không tìm thấy kết quả, hãy kiểm tra module detection strategy và root package trước khi kết luận annotation bị bỏ qua.
+If a query finds no result, check the module detection strategy and root packages before concluding that the annotation was ignored.
 
-## 4. Đối chiếu base package, identifier và display name
+## 4. Comparing Base Package, Identifier, and Display Name
 
-Giả sử package module là `com.acme.shop.orders` và annotation khai báo `id = "orders"`, `displayName = "Order Management"`.
+Suppose the module package is `com.acme.shop.orders` and the annotation declares `id = "orders"`, `displayName = "Order Management"`.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -151,21 +151,21 @@ class ApplicationModuleMetadataTests {
 }
 ```
 
-Các API có ý nghĩa riêng:
+Each API has its own meaning:
 
-- `getBasePackage()` trả về package gốc của module.
-- `getIdentifier()` trả về `ApplicationModuleIdentifier`, tức logical identifier.
-- `getDisplayName()` trả về tên thân thiện phục vụ hiển thị.
+- `getBasePackage()` returns the module's root package.
+- `getIdentifier()` returns `ApplicationModuleIdentifier`, the logical identifier.
+- `getDisplayName()` returns the friendly name for display.
 
-Đừng dùng display name thay cho identifier khi tìm module hoặc khai báo `allowedDependencies`. Display name có thể có dấu cách hoặc được đổi vì mục đích tài liệu; identifier phải ổn định để dùng trong module model và dependency expression.
+Do not use the display name instead of the identifier when looking up modules or declaring `allowedDependencies`. Display names may contain spaces or change for documentation purposes; identifiers must remain stable for use in the module model and dependency expressions.
 
-Nếu không khai báo `id`, identifier thường được suy ra từ local name của module package, trừ khi ứng dụng cấu hình dùng fully-qualified module names. Vì vậy, hãy đối chiếu `getIdentifier()` thay vì tự suy luận từ package.
+If `id` is not declared, the identifier is typically derived from the local name of the module package, unless the application is configured to use fully-qualified module names. Therefore, inspect `getIdentifier()` rather than inferring it from the package name.
 
-## 5. Đối chiếu loại module `OPEN` và `CLOSED`
+## 5. Comparing `OPEN` and `CLOSED` Module Types
 
-Mặc định, application module là `CLOSED`. Module đóng công bố API và giữ các type trong package con làm nội bộ. Module `OPEN` không bảo vệ package nội bộ theo cùng cách; các type trong sub-package được xem là thuộc unnamed interface trừ khi được gán tường minh vào Named Interface.
+By default, an application module is `CLOSED`. A closed module exposes an API and keeps types in sub-packages internal. An `OPEN` module does not protect internal packages in the same way; types in sub-packages are considered part of the unnamed interface unless explicitly assigned to a Named Interface.
 
-Ví dụ khai báo module mở:
+Example of declaring an open module:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -174,7 +174,7 @@ Ví dụ khai báo module mở:
 package com.acme.shop.legacy;
 ```
 
-Đối chiếu với model:
+Comparing against the model:
 
 ```java
 ApplicationModule legacy = modules.getModuleByName("legacy")
@@ -183,21 +183,21 @@ ApplicationModule legacy = modules.getModuleByName("legacy")
 assertThat(legacy.isOpen()).isTrue();
 ```
 
-Với module đóng:
+For a closed module:
 
 ```java
 assertThat(orders.isOpen()).isFalse();
 ```
 
-Model công khai `isOpen()` để xác nhận module có đang mở hay không. Nếu một module đáng lẽ phải đóng nhưng model trả về `true`, hãy kiểm tra annotation `type`, metadata type trong Kotlin hoặc nguồn metadata được dùng để tạo module.
+The model exposes `isOpen()` to confirm whether the module is open. If a module is supposed to be closed yet the model returns `true`, check the `type` annotation, metadata types in Kotlin, or whichever metadata source was used to construct the module.
 
-Đừng kết luận module là `OPEN` chỉ vì một vài type nội bộ được công bố bằng Named Interface. Named Interface công bố một vùng API chọn lọc; `OPEN` nới lỏng ranh giới nội bộ của cả module.
+Do not conclude a module is `OPEN` just because a few internal types are exposed via a Named Interface. A Named Interface exposes a selective API region; `OPEN` relaxes the internal boundary of the entire module.
 
-## 6. Đối chiếu API công khai và internal types
+## 6. Comparing Public API and Internal Types
 
-Một module có package gốc là API mặc định. Các package con có thể được công bố bằng Named Interface. Model cung cấp `getNamedInterfaces()`, `isExposed(Class<?>)` và `getInternalTypes()` để xem ranh giới đã được diễn giải.
+A module has its root package as the default API. Sub-packages can be exposed via Named Interfaces. The model provides `getNamedInterfaces()`, `isExposed(Class<?>)`, and `getInternalTypes()` to inspect the resolved boundaries.
 
-Giả sử module `orders` có cấu trúc:
+Suppose the `orders` module has the structure:
 
 ```text
 orders
@@ -210,14 +210,14 @@ orders
     └── OrderRepository.java
 ```
 
-Package `orders.spi` được công bố:
+The `orders.spi` package is exposed:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.orders.spi;
 ```
 
-Đối chiếu trong test:
+Comparing in a test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -230,9 +230,9 @@ assertThat(orders.isExposed(OrderManagement.class)).isTrue();
 assertThat(orders.isExposed(OrderRepository.class)).isFalse();
 ```
 
-`getNamedInterfaces()` trả về tập interface mà module công bố, bao gồm unnamed interface của package gốc và các Named Interface khai báo tường minh. `getByName("spi")` tìm interface theo tên. `isExposed(type)` trả lời type có nằm trong một interface mà module công bố hay không.
+`getNamedInterfaces()` returns the set of interfaces exposed by the module, including the unnamed interface of the root package and explicitly declared Named Interfaces. `getByName("spi")` looks up an interface by name. `isExposed(type)` answers whether a type belongs to an interface exposed by the module.
 
-`getInternalTypes()` cung cấp các type được xem là nội bộ:
+`getInternalTypes()` provides the types considered internal:
 
 ```java
 orders.getInternalTypes().stream()
@@ -240,13 +240,13 @@ orders.getInternalTypes().stream()
         .forEach(System.out::println);
 ```
 
-Khi review, không chỉ kiểm tra Named Interface có tồn tại. Hãy kiểm tra đúng các type cần công bố đã nằm trong interface đó và repository/implementation không bị lộ ngoài ý muốn.
+During review, do not just check that the Named Interface exists. Verify that the right types meant to be exposed belong to that interface and that repositories/implementations are not accidentally exposed.
 
-## 7. Đối chiếu `allowedDependencies` đã khai báo
+## 7. Comparing Declared `allowedDependencies`
 
-`allowedDependencies` trong annotation là danh sách quyền được phép của module nguồn. Trong module model, `getAllowedDependencies(modules)` phân giải các biểu thức đó thành các target module và Named Interface tương ứng.
+`allowedDependencies` in the annotation is the allowlist of permissions for the source module. In the module model, `getAllowedDependencies(modules)` resolves those expressions into the corresponding target modules and Named Interfaces.
 
-Ví dụ module `billing` khai báo:
+For example, the `billing` module declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -258,7 +258,7 @@ Ví dụ module `billing` khai báo:
 package com.acme.shop.billing;
 ```
 
-Có thể đọc lại allowlist đã được phân giải:
+You can read back the resolved allowlist:
 
 ```java
 import java.util.Set;
@@ -278,36 +278,36 @@ Set<String> allowed = billing.getAllowedDependencies(modules).stream()
         .collect(Collectors.toSet());
 ```
 
-Kết quả mong đợi tương đương:
+Expected result equivalent to:
 
 ```text
 orders :: spi
 inventory
 ```
 
-Các method cần hiểu:
+Methods to understand:
 
-- `getTargetModule()` trả về module đích được cho phép.
-- `getTargetNamedInterface()` trả về Named Interface được cho phép, hoặc `null` nếu dependency cho phép unnamed/base API của module đích.
-- `getAllowedDependencies(modules)` bao gồm dependency khai báo tường minh và các module được đánh dấu shared ở cấp ứng dụng.
+- `getTargetModule()` returns the allowed target module.
+- `getTargetNamedInterface()` returns the allowed Named Interface, or `null` if the dependency allows the target module's unnamed/base API.
+- `getAllowedDependencies(modules)` includes explicitly declared dependencies as well as modules marked as shared at the application level.
 
-Hãy phân biệt ba trường hợp cấu hình:
+Distinguish three configuration cases:
 
-| Annotation | Ý nghĩa trong module model |
+| Annotation | Meaning in the Module Model |
 | --- | --- |
-| Bỏ qua `allowedDependencies` | Không áp dụng allowlist tường minh; module không bị giới hạn vào một danh sách module cụ thể |
-| `allowedDependencies = {}` | Không cho phép dependency tường minh tới module khác; shared modules ở cấp ứng dụng vẫn được tính là dependency được phép |
-| `allowedDependencies = { "orders :: spi" }` | Chỉ cho phép dependency tới Named Interface `spi` của module `orders` cùng các shared modules được khai báo |
+| Omitting `allowedDependencies` | No explicit allowlist applied; the module is not restricted to a specific module list |
+| `allowedDependencies = {}` | No explicit dependencies to other modules allowed; application-level shared modules are still counted as allowed dependencies |
+| `allowedDependencies = { "orders :: spi" }` | Only allows dependencies on the `spi` Named Interface of the `orders` module along with any declared shared modules |
 
-Do đó, không diễn giải danh sách allowed dependency rỗng như thể annotation đã khai báo một allowlist rỗng. Giá trị mặc định của annotation biểu thị chế độ không giới hạn; mảng rỗng là một chính sách giới hạn rõ ràng.
+Therefore, do not interpret an empty allowed dependencies list as though the annotation declared an empty allowlist. The annotation's default value represents an unrestricted mode; an explicit empty array is a clear restrictive policy.
 
-Đây là danh sách quyền được phép, không phải danh sách dependency mà code hiện tại đang sử dụng. Muốn xem code thực sự tham chiếu module nào, cần đọc direct dependencies.
+This is a list of granted permissions, not the list of dependencies currently used by the code. To see which modules the code actually references, inspect direct dependencies.
 
-## 8. Đối chiếu dependency thực tế được phát hiện từ code
+## 8. Comparing Actual Dependencies Discovered from Code
 
-Giả sử `billing` inject `OrderLookup` từ `orders.spi` và `InventoryManagement` từ module `inventory`. Những type reference đó tạo dependency thực tế từ `billing` tới hai module đích.
+Suppose `billing` injects `OrderLookup` from `orders.spi` and `InventoryManagement` from the `inventory` module. Those type references create actual dependencies from `billing` to the two target modules.
 
-Lấy dependency trực tiếp:
+Retrieve direct dependencies:
 
 ```java
 import org.springframework.modulith.core.ApplicationModuleDependency;
@@ -321,44 +321,44 @@ billing.getDirectDependencies(modules).stream()
         ));
 ```
 
-`ApplicationModuleDependency` cung cấp:
+`ApplicationModuleDependency` provides:
 
-- `getSourceType()`: type ở module nguồn tạo ra dependency.
-- `getTargetType()`: type ở module đích được tham chiếu.
-- `getTargetModule()`: module sở hữu type đích.
-- `getDependencyType()`: loại dependency được phát hiện, chẳng hạn `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY` hoặc `DEFAULT`.
+- `getSourceType()`: the type in the source module creating the dependency.
+- `getTargetType()`: the type in the target module being referenced.
+- `getTargetModule()`: the module owning the target type.
+- `getDependencyType()`: the detected dependency kind, such as `USES_COMPONENT`, `EVENT_LISTENER`, `ENTITY`, or `DEFAULT`.
 
-Để xem cả dependency bắc cầu:
+To inspect transitive dependencies as well:
 
 ```java
 var allDependencies = billing.getAllDependencies(modules);
 ```
 
-Hãy bắt đầu bằng dependency trực tiếp khi đối chiếu allowlist. Dependency bắc cầu giúp hiểu phạm vi ảnh hưởng, nhưng không tự cấp quyền cho module nguồn gọi API của module trung gian.
+Start with direct dependencies when comparing against the allowlist. Transitive dependencies help understand blast radius, but they do not automatically grant the source module permission to call an intermediate module's API.
 
-## 9. Phân biệt quyền được phép và dependency đang tồn tại
+## 9. Distinguishing Allowed Permissions from Existing Dependencies
 
-Đây là một trong những điểm quan trọng nhất khi review module model:
+This is one of the most important points when reviewing the module model:
 
-| Khái niệm | API | Câu hỏi |
+| Concept | API | Question |
 | --- | --- | --- |
-| Allowed dependency | `getAllowedDependencies(modules)` | Module được phép phụ thuộc vào đâu? |
-| Actual direct dependency | `getDirectDependencies(modules)` | Code hiện tại đang phụ thuộc trực tiếp vào đâu? |
-| Actual transitive dependency | `getAllDependencies(modules)` | Code có thể tiếp cận module nào qua các dependency trung gian? |
-| Public API | `getNamedInterfaces()` và `isExposed(type)` | Module đang công bố những type nào? |
-| Internal types | `getInternalTypes()` | Type nào vẫn nằm trong vùng nội bộ? |
+| Allowed dependency | `getAllowedDependencies(modules)` | Where is the module allowed to depend? |
+| Actual direct dependency | `getDirectDependencies(modules)` | What does the current code directly depend on? |
+| Actual transitive dependency | `getAllDependencies(modules)` | Which modules can the code reach through intermediate dependencies? |
+| Public API | `getNamedInterfaces()` and `isExposed(type)` | Which types is the module exposing? |
+| Internal types | `getInternalTypes()` | Which types remain in the internal area? |
 
-Một allowlist rộng có thể hợp lệ nhưng không phản ánh nhu cầu thực tế. Ví dụ `billing` được phép dùng `orders :: **`, nhưng code chỉ dùng `orders :: spi`. Đây là cơ hội thu hẹp quyền để module contract rõ hơn.
+A broad allowlist may be valid yet fail to reflect actual needs. For example, `billing` is allowed to use `orders :: **`, while the code only uses `orders :: spi`. This is an opportunity to narrow permissions so the module contract is clearer.
 
-Ngược lại, nếu code thực tế phụ thuộc `customer` nhưng allowlist không cho phép, model sẽ ghi nhận actual dependency và verification có thể báo violation. Đừng sửa bằng cách thêm module vào allowlist ngay lập tức; trước tiên hãy xác nhận dependency đó có đúng với thiết kế hay không.
+Conversely, if actual code depends on `customer` while the allowlist does not permit it, the model records the actual dependency and verification may report a violation. Do not fix it by immediately adding the module to the allowlist; first verify whether that dependency aligns with the design.
 
-## 10. Đối chiếu module detection với annotation
+## 10. Comparing Module Detection with Annotations
 
-Annotation chỉ có thể ảnh hưởng tới module model nếu package chứa metadata được đưa vào quá trình discovery. Module detection strategy quyết định package nào được xem là module base package.
+Annotations can only affect the module model if the package containing metadata is included in discovery. The module detection strategy determines which packages are treated as module base packages.
 
-Ví dụ, default strategy nhận diện direct sub-package của package ứng dụng. Nếu dùng `explicitly-annotated`, module cần được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module` theo quy tắc của strategy.
+For example, the default strategy recognizes direct sub-packages of the application package. If `explicitly-annotated` is used, modules must be marked with `@ApplicationModule` or jMolecules `@Module` according to the strategy's rules.
 
-Có thể kiểm tra tập module được phát hiện:
+You can check the set of discovered modules:
 
 ```java
 Set<String> moduleIdentifiers = modules.stream()
@@ -372,25 +372,25 @@ assertThat(moduleIdentifiers).containsExactlyInAnyOrder(
 );
 ```
 
-Nếu một module bị thiếu, kiểm tra:
+If a module is missing, check:
 
-- Package có nằm trong root package được quét không?
-- Detection strategy có yêu cầu annotation nhưng package chưa được đánh dấu không?
-- `@ApplicationModule` có đặt ở package root hay một type đúng vị trí không?
-- Có custom strategy hoặc source factory thay đổi module arrangement không?
-- Identifier thực tế có khác tên package mặc định không?
+- Is the package located under a scanned root package?
+- Does the detection strategy require an annotation that has not been added to the package?
+- Is `@ApplicationModule` placed on the root package or an appropriately located type?
+- Is there a custom strategy or source factory changing the module arrangement?
+- Does the actual identifier differ from the default package name?
 
-`ApplicationModules.getRootPackages()` cũng cho biết các root package đang được dùng để tạo module arrangement:
+`ApplicationModules.getRootPackages()` also shows the root packages being used to build the module arrangement:
 
 ```java
 modules.getRootPackages().forEach(System.out::println);
 ```
 
-## 11. Đối chiếu nested module và package owner
+## 11. Comparing Nested Modules and Package Ownership
 
-Nếu ứng dụng có nested application module, package cha có thể chứa module con được phát hiện riêng. Không nên mặc định mọi package con đều là internal package của module cha.
+If the application has nested application modules, a parent package may contain separately discovered child modules. Do not assume by default that every sub-package is an internal package of the parent module.
 
-Có thể truy vấn module sở hữu một package:
+You can query which module owns a package:
 
 ```java
 ApplicationModule owner = modules.getModuleForPackage(
@@ -398,7 +398,7 @@ ApplicationModule owner = modules.getModuleForPackage(
 ).orElseThrow();
 ```
 
-Nếu package đó được nhận diện thành nested module, `owner` có thể là module con thay vì module `orders`. Có thể kiểm tra quan hệ cha/con:
+If that package is recognized as a nested module, `owner` may be the child module instead of the `orders` module. You can inspect parent/child relationships:
 
 ```java
 boolean hasParent = modules.hasParent(owner);
@@ -406,11 +406,11 @@ boolean hasParent = modules.hasParent(owner);
 var nestedModules = modules.getNestedModules(orders);
 ```
 
-Điều này hữu ích khi module model không giống cấu trúc package mà reviewer tưởng tượng. Hãy xác nhận package owner trước khi đánh giá Named Interface hoặc internal access.
+This is useful when the module model differs from the package structure the reviewer expects. Confirm package ownership before evaluating Named Interfaces or internal access.
 
-## 12. Dùng `verify()` để kiểm tra model có nhất quán về kiến trúc không
+## 12. Using `verify()` to Check Architectural Consistency of the Model
 
-Sau khi đối chiếu metadata, chạy verification:
+After comparing metadata, run verification:
 
 ```java
 package com.acme.shop;
@@ -427,9 +427,9 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc của module model, bao gồm dependency cycle, truy cập package nội bộ và dependency ngoài allowlist nếu module có khai báo giới hạn. Nó không tự biết tập module nào là kỳ vọng nghiệp vụ của nhóm. Vì vậy, nên kết hợp `verify()` với assertion về module identifier, base package, Named Interface và metadata quan trọng.
+`verify()` checks architectural rules of the module model, including dependency cycles, internal package access, and dependencies outside the allowlist when a module declares restrictions. It does not on its own know which set of modules matches the team's business expectations. Therefore, combine `verify()` with assertions on module identifiers, base packages, Named Interfaces, and key metadata.
 
-Nếu muốn lấy violations thay vì để method ném exception ngay, có thể dùng:
+If you want to obtain violations instead of having the method throw an exception immediately, you can use:
 
 ```java
 var violations = modules.detectViolations();
@@ -439,11 +439,11 @@ if (violations.hasViolations()) {
 }
 ```
 
-`detectViolations()` thực thi verification và trả về `Violations`. Dùng cách này khi muốn thu thập diagnostic; test vẫn nên fail khi còn violation chưa được xử lý.
+`detectViolations()` executes verification and returns `Violations`. Use this when you want to collect diagnostics; tests should still fail when unresolved violations remain.
 
-## 13. Xây dựng một test đối chiếu metadata có ý nghĩa
+## 13. Building a Meaningful Metadata Verification Test
 
-Một bài test tốt không cần assert mọi chi tiết của implementation. Hãy chọn các metadata quyết định contract của module:
+A good test does not need to assert every implementation detail. Choose the metadata that defines the module's contract:
 
 ```java
 package com.acme.shop;
@@ -488,55 +488,55 @@ class ModuleMetadataTests {
 }
 ```
 
-Test này bảo vệ các quyết định kiến trúc quan trọng:
+This test protects key architectural decisions:
 
-- Module có đúng base package và identifier không?
-- Display name có được nạp đúng không?
-- Module có đang đóng không?
-- Contract `OrderLookup` có được công bố không?
-- Repository có còn nội bộ không?
-- Named Interface `spi` có xuất hiện trong model không?
-- Toàn bộ dependency có vượt quy tắc kiến trúc không?
+- Does the module have the expected base package and identifier?
+- Is the display name loaded properly?
+- Is the module closed?
+- Is the `OrderLookup` contract exposed?
+- Does the repository remain internal?
+- Does the `spi` Named Interface appear in the model?
+- Do all dependencies satisfy architectural rules?
 
-Nếu package được đổi tên hoặc module identifier thay đổi có chủ đích, cập nhật assertion cùng với thay đổi kiến trúc. Assertion giúp reviewer nhìn thấy thay đổi contract thay vì để model âm thầm thay đổi.
+If a package is renamed or a module identifier changes intentionally, update the assertions alongside the architectural change. Assertions make contract changes visible to reviewers rather than letting the model shift silently.
 
-## 14. Những dấu hiệu annotation và model đang không khớp
+## 14. Signs That Annotations and the Model Are Out of Sync
 
-| Dấu hiệu | Nguyên nhân có thể | Cách điều tra |
+| Sign | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| `getModuleByName()` không tìm thấy module | Module không được discovery hoặc identifier khác dự kiến | Kiểm tra root packages, detection strategy và `getIdentifier()` của các module |
-| Identifier khác tên package | `id` tường minh hoặc fully-qualified module names | Đọc `getIdentifier()`; không suy ra từ package name |
-| Display name khác dự kiến | Metadata không được đặt ở package/type mà module model đọc hoặc giá trị hiển thị được suy ra từ identifier | Kiểm tra `package-info.java`, metadata type ở root package và `getIdentifier()` |
-| Module được xem là `OPEN` ngoài ý muốn | `type = OPEN` trong annotation hoặc metadata khác | Kiểm tra `isOpen()` và annotation nguồn |
-| Named Interface không xuất hiện | Package/type annotation sai vị trí, package không thuộc module hoặc custom discovery thay đổi | Kiểm tra `getNamedInterfaces()` và `isExposed(type)` |
-| Allowed dependency thiếu target | Identifier trong annotation sai hoặc target module/interface chưa được phát hiện | Đọc `getAllowedDependencies(modules)` và module model của target |
-| Allowed dependency có nhưng actual dependency không dùng | Allowlist rộng hơn nhu cầu hiện tại | So sánh allowed dependencies với direct dependencies và cân nhắc thu hẹp |
-| Actual dependency không có trong allowlist | Code có reference ngoài quyền hoặc metadata chưa cập nhật | Xem source/target type, dependency type và quyết định có nên cho phép |
-| `verify()` pass nhưng thiếu một module kỳ vọng | Module bị bỏ khỏi detection strategy | Assert tập identifier mong đợi, không chỉ gọi `verify()` |
-| Package được gán cho module khác dự kiến | Nested module hoặc root package khác đang chi phối ownership | Dùng `getModuleForPackage()` và kiểm tra nested modules |
+| `getModuleByName()` does not find the module | Module was not discovered or identifier differs from expected | Check root packages, detection strategy, and `getIdentifier()` of the modules |
+| Identifier differs from package name | Explicit `id` or fully-qualified module names | Read `getIdentifier()`; do not infer from package name |
+| Display name differs from expected | Metadata was not placed on the package/type read by the module model, or display value was derived from identifier | Check `package-info.java`, metadata types in the root package, and `getIdentifier()` |
+| Module is unexpectedly treated as `OPEN` | `type = OPEN` in annotation or other metadata | Check `isOpen()` and source annotations |
+| Named Interface does not appear | Package/type annotation in the wrong place, package outside module, or altered by custom discovery | Check `getNamedInterfaces()` and `isExposed(type)` |
+| Allowed dependency is missing a target | Wrong identifier in annotation or target module/interface not yet discovered | Inspect `getAllowedDependencies(modules)` and the target's module model |
+| Allowed dependency exists but actual dependency does not use it | Allowlist is broader than current need | Compare allowed dependencies with direct dependencies and consider narrowing |
+| Actual dependency is absent from allowlist | Code has an unauthorized reference or metadata is outdated | Inspect source/target types, dependency type, and decide whether it should be allowed |
+| `verify()` passes but an expected module is missing | Module was excluded by the detection strategy | Assert the expected set of identifiers instead of only calling `verify()` |
+| Package is assigned to a different module than expected | Nested module or another root package governs ownership | Use `getModuleForPackage()` and inspect nested modules |
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Statement | Accurate Understanding |
 | --- | --- |
-| Annotation là module model | Annotation là metadata đầu vào; `ApplicationModules` xây dựng model từ discovery, metadata và code |
-| `id` và `displayName` có thể dùng thay nhau | `id` là logical identifier; display name chỉ phục vụ hiển thị |
-| Có `@ApplicationModule` ở đâu cũng tạo module ở đó | Package phải được nhận diện theo detection strategy; annotation cần đặt ở đúng module root/metadata type |
-| `allowedDependencies` là dependency thực tế | Nó là danh sách dependency được phép; actual edges được đọc bằng `getDirectDependencies()` |
-| Có Named Interface nghĩa là mọi type trong module đều được expose | Chỉ type thuộc interface được công bố mới là API; internal types vẫn có thể bị ẩn |
-| `getAllowedDependencies()` chỉ trả annotation thô | API trả các dependency đã được phân giải thành target module/interface và có thể bao gồm shared modules |
-| `verify()` pass chứng minh module list đúng ý định | Cần assertion về expected modules và metadata để phát hiện module bị bỏ sót |
-| `OPEN` tương đương với Named Interface rộng | `OPEN` nới lỏng ranh giới nội bộ của module; Named Interface công bố một phần API có chọn lọc |
+| Annotations are the module model | Annotations are input metadata; `ApplicationModules` builds the model from discovery, metadata, and code |
+| `id` and `displayName` are interchangeable | `id` is the logical identifier; display name is solely for display |
+| Putting `@ApplicationModule` anywhere creates a module there | The package must be recognized by the detection strategy; the annotation must sit on the right module root/metadata type |
+| `allowedDependencies` represents actual dependencies | It is the list of permitted dependencies; actual edges are read via `getDirectDependencies()` |
+| Having a Named Interface means every type in the module is exposed | Only types belonging to exposed interfaces form the API; internal types can remain hidden |
+| `getAllowedDependencies()` only returns raw annotation values | The API returns dependencies resolved to target modules/interfaces and may include shared modules |
+| Passing `verify()` proves the module list matches design intent | Assertions on expected modules and metadata are needed to catch omitted modules |
+| `OPEN` is equivalent to a broad Named Interface | `OPEN` relaxes the module's internal boundary; a Named Interface selectively exposes part of the API |
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-`@ApplicationModule` khai báo metadata như `id`, `displayName`, `allowedDependencies` và `type`. `ApplicationModules.of(…)` diễn giải package structure, detection strategy, metadata và code để tạo module model. Vì vậy, khi review annotation, hãy đọc lại kết quả qua `ApplicationModule` thay vì chỉ kiểm tra source declaration.
+`@ApplicationModule` declares metadata such as `id`, `displayName`, `allowedDependencies`, and `type`. `ApplicationModules.of(…)` interprets package structure, detection strategy, metadata, and code to construct the module model. Therefore, when reviewing annotations, inspect the result via `ApplicationModule` instead of checking source declarations alone.
 
-Dùng `getIdentifier()`, `getDisplayName()`, `getBasePackage()` và `isOpen()` để đối chiếu danh tính và loại module. Dùng `getNamedInterfaces()`, `isExposed()` và `getInternalTypes()` để xác nhận API boundary. Dùng `getAllowedDependencies(modules)` để đọc quyền được phép, rồi so sánh với `getDirectDependencies(modules)` và `getAllDependencies(modules)` để hiểu code thực tế đang phụ thuộc vào đâu.
+Use `getIdentifier()`, `getDisplayName()`, `getBasePackage()`, and `isOpen()` to compare module identity and type. Use `getNamedInterfaces()`, `isExposed()`, and `getInternalTypes()` to confirm API boundaries. Use `getAllowedDependencies(modules)` to read granted permissions, then compare against `getDirectDependencies(modules)` and `getAllDependencies(modules)` to understand what the code actually depends on.
 
-Cuối cùng, kết hợp assertion về module identifiers và metadata với `ApplicationModules.verify()`. Model thực tế mới là căn cứ để đánh giá module arrangement; annotation chỉ thể hiện ý định cấu hình ban đầu.
+Finally, combine assertions on module identifiers and metadata with `ApplicationModules.verify()`. The actual model is the basis for evaluating module arrangement; annotations only express the initial configuration intent.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Fundamentals: Application Modules and Explicit Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `@ApplicationModule` annotation](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

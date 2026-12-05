@@ -1,80 +1,80 @@
-# Xây dựng lớp thích nghi thay vì buộc mọi máy chủ có cùng hành vi
+# Building an Adapter Layer Instead of Forcing All Servers to Behave Identically
 
-**Spring Data LDAP** cung cấp mô hình repository và Object-Directory Mapping (ODM) để làm việc với LDAP entry qua Java object. Tuy nhiên, LDAP server trong thực tế có thể khác nhau về schema, giới hạn search, paging, controls, referral, xác thực, cách biểu diễn membership và các extension riêng của nhà cung cấp.
+**Spring Data LDAP** provides the repository model and Object-Directory Mapping (ODM) to work with LDAP entries as Java objects. In practice, however, LDAP servers vary in schema, search limits, paging, controls, referrals, authentication, membership representation, and vendor-specific extensions.
 
-Một ứng dụng cần kết nối OpenLDAP, Microsoft Active Directory, 389 Directory Server hoặc một directory service do nhà cung cấp khác triển khai không nên giả định rằng mọi server đều hỗ trợ cùng tính năng hoặc trả cùng kết quả. Cách tiếp cận bền vững là xây dựng **lớp thích nghi (adapter layer)**: nghiệp vụ gọi một hợp đồng ổn định; adapter chọn cách truy cập phù hợp với capability và profile đã được kiểm thử của từng directory.
+An application connecting to OpenLDAP, Microsoft Active Directory, 389 Directory Server, or another vendor's directory service must not assume every server supports the same features or returns identical results. The sustainable approach is building an **adapter layer**: business logic calls a stable contract, and the adapter chooses an access strategy matching the verified capabilities and tested profile of each directory.
 
-Mục tiêu không phải che giấu mọi khác biệt. Mục tiêu là đưa khác biệt vào một vị trí có thể cấu hình, kiểm thử, quan sát và thay thế, đồng thời giữ các quy tắc nghiệp vụ độc lập với chi tiết của LDAP vendor.
+The goal is not to hide every difference. The goal is to isolate differences in a place that is configurable, testable, observable, and replaceable, while keeping business rules independent of LDAP vendor details.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phần được chuẩn hóa bởi LDAP RFC với hành vi riêng của directory server.
-- Khám phá root DSE, naming context, schema và các control/extension được hỗ trợ.
-- Thiết kế port và adapter cho Spring Data LDAP.
-- Dùng profile/capability để chọn paging, membership, referral và các chiến lược đặc thù.
-- Xử lý giới hạn search, multi-valued attribute và kết quả không đầy đủ.
-- Tách cấu hình theo môi trường mà không rải nhánh điều kiện theo tên vendor trong service nghiệp vụ.
-- Xây dựng contract test và integration test cho từng loại server.
+- Distinguish behavior standardized by LDAP RFCs from directory-server-specific behavior.
+- Discover the root DSE, naming contexts, schemas, and supported controls/extensions.
+- Design ports and adapters for Spring Data LDAP.
+- Use profiles and capabilities to choose paging, membership, referral, and vendor-specific strategies.
+- Handle search limits, multi-valued attributes, and incomplete results.
+- Separate environment configurations without scattering vendor-name conditionals across business services.
+- Build contract tests and integration tests for each server family.
 
-## 1. Vì sao không thể giả định mọi LDAP server giống nhau?
+## 1. Why Can You Not Assume All LDAP Servers Are Alike?
 
-LDAP chuẩn hóa giao thức trao đổi, mô hình entry, DN, filter, operation và cơ chế mở rộng. Chuẩn không buộc mọi sản phẩm phải triển khai tất cả extension tùy chọn, cùng schema, cùng chính sách giới hạn hoặc cùng mô hình dữ liệu ứng dụng.
+LDAP standardizes the wire protocol, entry model, DNs, filters, operations, and extensibility mechanisms. The standard does not require every product to implement all optional extensions, identical schemas, identical limit policies, or identical application data models.
 
-Ví dụ:
+For example:
 
-- Một server có thể hỗ trợ paged results control; server khác có thể không hỗ trợ.
-- Một server có thể giới hạn số entry trả về theo từng search; server khác còn giới hạn số giá trị của một attribute đa trị.
-- Active Directory hỗ trợ range retrieval cho attribute đa trị như member; client có thể chỉ nhận một phần giá trị trong mỗi response.
-- OpenLDAP cho phép cấu hình soft limit, hard limit, unchecked limit và giới hạn riêng cho paged search.
-- Hai directory có thể cùng hỗ trợ groupOfNames, nhưng dữ liệu membership thực tế có thể nằm trong member, uniqueMember, memberOf hoặc một cấu trúc riêng.
-- Referral có thể được follow tự động ở một môi trường, nhưng bị ignore hoặc trả về lỗi partial result ở môi trường khác.
-- TLS, SASL, bind DN, password policy, operational attributes và schema tùy chỉnh cũng có thể khác nhau.
+- One server may support the paged results control; another may not.
+- One server may cap returned entries per search; another also caps how many values of a multi-valued attribute are returned.
+- Active Directory uses range retrieval for multi-valued attributes like `member`; clients may receive only a slice of values per response.
+- OpenLDAP allows configuring soft limits, hard limits, unchecked limits, and separate limits for paged searches.
+- Two directories may both support `groupOfNames`, yet actual membership data may live in `member`, `uniqueMember`, `memberOf`, or a custom structure.
+- Referrals may be followed automatically in one environment yet ignored or returned as partial-result errors in another.
+- TLS, SASL, bind DNs, password policies, operational attributes, and custom schemas can also differ.
 
-### 1.1. Ba lớp khác biệt
+### 1.1. Three Layers of Differences
 
-| Lớp | Ví dụ | Cách xử lý |
+| Layer | Examples | How to Handle |
 | --- | --- | --- |
-| Khác biệt giao thức/capability | Control paging, assertion, DirSync, extended operation | Khám phá capability, kiểm tra OID và chọn chiến lược |
-| Khác biệt mô hình dữ liệu | Base DN, objectClass, attribute name, syntax, membership | Profile schema và mapper riêng |
-| Khác biệt vận hành/chính sách | Size/time limit, idle timeout, referral, TLS, quyền | Cấu hình theo môi trường và kiểm thử vận hành |
+| Protocol/capability differences | Paging, assertion, DirSync, extended operations | Discover capabilities, check OIDs, and select a strategy |
+| Data model differences | Base DN, objectClass, attribute names, syntaxes, membership | Schema profiles and dedicated mappers |
+| Operational/policy differences | Size/time limits, idle timeouts, referrals, TLS, permissions | Per-environment configuration and operational testing |
 
-Một số khác biệt là giới hạn do quản trị viên đặt, không phải đặc tính cố định của vendor. Ví dụ MaxPageSize trong Active Directory có thể được cấu hình; không nên coi một con số mặc định là hợp đồng bất biến.
+Some differences are administrator-configured limits rather than fixed vendor traits. For instance, `MaxPageSize` in Active Directory is configurable; never treat a default value as an immutable contract.
 
-### 1.2. Phân biệt chuẩn và extension
+### 1.2. Distinguishing Standards from Extensions
 
-| Cơ chế | Nguồn | Ghi chú |
+| Mechanism | Origin | Notes |
 | --- | --- | --- |
-| LDAP Search, Add, Modify, Delete, ModifyDN | RFC 4511 | Operation nền tảng |
-| DN, objectClass, schema, root DSE | RFC 4512 | Mô hình thông tin và khám phá server |
-| LDAP filter | RFC 4515 | Cú pháp filter |
-| Paged Results Control | RFC 2696 | Control chuẩn để lấy search theo trang |
-| Assertion Control | RFC 4528 | Control chuẩn để gắn điều kiện vào operation |
-| Modify-Increment | RFC 4525 | Extension chuẩn tùy chọn |
-| DirSync, range retrieval, matching rule riêng | Microsoft AD DS/AD LDS | Extension đặc thù Active Directory |
-| Overlays, limits, syncrepl | OpenLDAP | Tính năng và cấu hình riêng của OpenLDAP |
+| LDAP Search, Add, Modify, Delete, ModifyDN | RFC 4511 | Core protocol operations |
+| DN, objectClass, schema, root DSE | RFC 4512 | Information model and server discovery |
+| LDAP filters | RFC 4515 | Filter syntax |
+| Paged Results Control | RFC 2696 | Standard control for paginated searches |
+| Assertion Control | RFC 4528 | Standard control attaching preconditions to operations |
+| Modify-Increment | RFC 4525 | Optional standard extension |
+| DirSync, range retrieval, custom matching rules | Microsoft AD DS / AD LDS | Active Directory-specific extensions |
+| Overlays, limits, syncrepl | OpenLDAP | OpenLDAP-specific features and configuration |
 
-Đừng gọi một extension vendor là “LDAP chuẩn”. Ngược lại, cũng đừng tự viết lại một tính năng đã có chuẩn chỉ vì một server cụ thể triển khai nó khác.
+Never call a vendor extension "standard LDAP." Conversely, do not reinvent a standardized capability simply because one server implements it differently.
 
-## 2. Nguyên tắc thiết kế lớp thích nghi
+## 2. Design Principles for the Adapter Layer
 
-Một lớp thích nghi tốt có các đặc điểm:
+A well-designed adapter layer has these properties:
 
-1. **Nghiệp vụ phụ thuộc vào interface nội bộ**, không phụ thuộc trực tiếp vào LdapTemplate, JNDI control hoặc OID của vendor.
-2. **Adapter chịu trách nhiệm chuyển đổi** từ mô hình nghiệp vụ sang DN, filter, attribute và operation LDAP.
-3. **Profile khai báo khác biệt đã biết** như base DN, schema mapping, paging strategy và referral policy.
-4. **Capability discovery xác minh khả năng của server**, không chỉ đoán từ tên sản phẩm.
-5. **Không giả định một feature có sẵn chỉ vì server nhận kết nối thành công.**
-6. **Không che lỗi partial result** bằng cách trả một danh sách trông có vẻ đầy đủ.
-7. **Khác biệt không thể chuẩn hóa phải được biểu diễn rõ** trong API nội bộ, ví dụ cursor, partial result hoặc unsupported operation.
+1. **Business logic depends on an internal interface**, not directly on `LdapTemplate`, JNDI controls, or vendor OIDs.
+2. **Adapters translate** between the domain model and LDAP DNs, filters, attributes, and operations.
+3. **Profiles declare known differences** such as base DN, schema mapping, paging strategy, and referral policy.
+4. **Capability discovery verifies server support** instead of guessing from product names.
+5. **Never assume a feature is available merely because a connection succeeded.**
+6. **Never hide partial-result errors** by returning a list that looks complete.
+7. **Non-normalizable differences are modeled explicitly** in internal APIs—for instance via cursors, partial results, or unsupported-operation errors.
 
-### 2.1. Kiến trúc đề xuất
+### 2.1. Proposed Architecture
 
 ```text
                     Application services
                             |
                             v
                      DirectoryPort
-                 (hợp đồng nghiệp vụ)
+                  (business contract)
                             |
                             v
                     Adapter selector
@@ -92,7 +92,7 @@ Một lớp thích nghi tốt có các đặc điểm:
                     LDAP directory
 ```
 
-Profile và capability đi cùng adapter:
+Profiles and capabilities work together inside the adapter:
 
 ```text
 Server endpoint
@@ -112,9 +112,9 @@ Validated DirectoryProfile
 Adapter strategy selection
 ```
 
-### 2.2. Interface nghiệp vụ nên nói ngôn ngữ nghiệp vụ
+### 2.2. Business Interfaces Should Speak the Domain Language
 
-Không để service nghiệp vụ nhận Attributes, DirContext, Control, OID hoặc filter LDAP:
+Never expose `Attributes`, `DirContext`, `Control`, OIDs, or LDAP filters to business services:
 
 ```java
 public interface DirectoryPort {
@@ -130,21 +130,21 @@ public interface DirectoryPort {
 }
 ```
 
-Interface mô tả hành động mà ứng dụng cần. Adapter chịu trách nhiệm:
+The interface describes the actions the application needs. The adapter handles:
 
-- Chọn base DN.
-- Chọn attribute name theo schema.
-- Tạo filter an toàn.
-- Chọn search scope và giới hạn.
-- Gửi control nếu server hỗ trợ.
-- Chuyển LDAP result code thành lỗi miền nghiệp vụ.
-- Chuyển entry sang domain object.
+- Selecting the base DN.
+- Selecting schema-appropriate attribute names.
+- Building safe filters.
+- Choosing search scopes and limits.
+- Attaching controls when supported by the server.
+- Translating LDAP result codes into domain errors.
+- Mapping entries to domain objects.
 
-Không trả LdapQuery, Name, Attributes hoặc NamingException ra ngoài adapter nếu không có lý do rõ ràng.
+Never leak `LdapQuery`, `Name`, `Attributes`, or `NamingException` outside the adapter without a clear reason.
 
-### 2.3. Interface kết quả phải biểu diễn paging và partial result
+### 2.3. Result Types Must Represent Paging and Partial Results
 
-Không phải server nào cũng trả kết quả theo cùng một cơ chế. Dùng một kiểu kết quả nội bộ:
+Not every server returns results through the same mechanism. Use an internal result wrapper:
 
 ```java
 public final class SearchPage<T> {
@@ -182,34 +182,34 @@ public final class SearchPage<T> {
 }
 ```
 
-Nếu một referral chưa được xử lý hoặc server trả size limit, adapter không được tự đánh dấu complete=true. Ứng dụng phải biết kết quả là đầy đủ hay chỉ là một phần.
+If a referral went unhandled or the server hit a size limit, the adapter must never set `complete=true`. The application must know whether the result is complete or partial.
 
-Cursor nên là token opaque đối với service. Đừng để controller hoặc client HTTP tự phân tích LDAP cookie. Cookie có thể gắn với connection, search context hoặc session của server.
+Cursors should remain opaque tokens to services. Never let controllers or HTTP clients parse LDAP cookies. Cookies may be tied to a server connection, search context, or session.
 
-## 3. Khám phá server trước khi chọn adapter
+## 3. Discovering the Server Before Selecting an Adapter
 
-Không nên nhận diện server chỉ bằng cách kiểm tra hostname có chứa chữ ad, ldap hoặc openldap. Hostname không chứng minh server là sản phẩm nào; proxy và load balancer còn có thể đứng trước nhiều backend khác nhau.
+Never identify a server by checking whether a hostname contains `ad`, `ldap`, or `openldap`. Hostnames do not prove which server software runs behind them; proxies and load balancers can also sit in front of heterogeneous backends.
 
-LDAP cung cấp **root DSE** để client khám phá thông tin server. RFC 4512 định nghĩa các attribute quan trọng:
+LDAP provides the **root DSE** so clients can discover server metadata. RFC 4512 defines key attributes:
 
-| Root DSE attribute | Ý nghĩa |
+| Root DSE Attribute | Meaning |
 | --- | --- |
-| namingContexts | Các naming context server master hoặc shadow |
-| supportedLDAPVersion | Phiên bản LDAP server hỗ trợ |
-| supportedControl | OID của request control được server nhận diện |
-| supportedExtension | OID của extended operation được server nhận diện |
-| supportedFeatures | OID của các feature tùy chọn được server công bố |
-| supportedSASLMechanisms | SASL mechanism server nhận diện/hỗ trợ |
-| subschemaSubentry | DN của subschema entry liên quan tới root DSE nếu có |
-| altServer | URI của server thay thế nếu server công bố |
+| `namingContexts` | Naming contexts mastered or shadowed by the server |
+| `supportedLDAPVersion` | Supported LDAP versions |
+| `supportedControl` | Request control OIDs recognized by the server |
+| `supportedExtension` | Extended operation OIDs recognized by the server |
+| `supportedFeatures` | Optional feature OIDs advertised by the server |
+| `supportedSASLMechanisms` | Recognized/supported SASL mechanisms |
+| `subschemaSubentry` | DN of the subschema entry associated with the root DSE, if any |
+| `altServer` | Alternative server URIs if published |
 
-Các giá trị có thể phụ thuộc session và danh tính đã bind. Attribute vận hành của root DSE phải được yêu cầu rõ ràng; chúng không tự xuất hiện trong mọi search. RFC 4512 cũng cảnh báo không nên mặc định subschema được root DSE trỏ tới là schema áp dụng cho mọi entry trong server.
+Returned values may depend on session state and bind identity. Root DSE operational attributes must be requested explicitly; they do not appear automatically in every search. RFC 4512 also warns against assuming the subschema pointed to by root DSE governs every entry on the server.
 
-### 3.1. Đọc root DSE bằng JNDI
+### 3.1. Reading Root DSE via JNDI
 
-Để đọc root DSE, context phải được tạo với base DN rỗng. Nếu ContextSource đang cấu hình base là dc=example,dc=org, DN rỗng tương đối với context có thể trỏ tới base nghiệp vụ, không còn là root DSE.
+To read root DSE, the context must have an empty base DN. If `ContextSource` is configured with base `dc=example,dc=org`, an empty relative DN points to that business base rather than root DSE.
 
-Vì vậy, nên dùng một ContextSource riêng cho capability probe với base rỗng:
+Therefore, use a dedicated `ContextSource` with an empty base for capability probes:
 
 ```java
 @Bean
@@ -224,7 +224,7 @@ LdapContextSource rootDseContextSource(DirectoryProperties properties) {
 }
 ```
 
-Thực hiện search ở base rỗng, scope OBJECT:
+Execute a search with empty base and `OBJECT` scope:
 
 ```java
 Set<String> readRootDseAttributeNames(
@@ -261,46 +261,46 @@ Set<String> readRootDseAttributeNames(
 }
 ```
 
-Đoạn mã trên minh họa thao tác root DSE và tên attribute có mặt. Khi triển khai capability probe thực tế, cần đọc từng giá trị attribute, đóng NamingEnumeration trong finally hoặc dùng helper quản lý tài nguyên, và xử lý trường hợp server không cho principal đọc một số attribute vận hành.
+This snippet illustrates the root DSE query and present attribute names. In a real capability probe, read each attribute's values, close `NamingEnumeration`s in `finally` (or via resource helpers), and handle cases where the server denies the principal read access to certain operational attributes.
 
-### 3.2. Đọc danh sách control OID
+### 3.2. Reading the Control OID List
 
-supportedControl chứa OID của request control server nhận diện. Ví dụ:
+`supportedControl` lists request control OIDs recognized by the server. For example:
 
-| Control | OID | Mục đích |
+| Control | OID | Purpose |
 | --- | --- | --- |
-| Simple Paged Results | 1.2.840.113556.1.4.319 | Paged search theo RFC 2696 |
-| Assertion Control | 1.3.6.1.1.12 | Conditional operation theo RFC 4528 |
-| Server Side Sort | 1.2.840.113556.1.4.473 | Sort kết quả trên server trong AD |
-| Range retrieval của AD | 1.2.840.113556.1.4.802 | Khả năng range retrieval attribute đa trị trong AD |
+| Simple Paged Results | `1.2.840.113556.1.4.319` | Paged searches per RFC 2696 |
+| Assertion Control | `1.3.6.1.1.12` | Conditional operations per RFC 4528 |
+| Server Side Sort | `1.2.840.113556.1.4.473` | Server-side sorting in AD |
+| AD Range Retrieval | `1.2.840.113556.1.4.802` | Multi-valued attribute range retrieval capability in AD |
 
-Các OID trong bảng không có cùng nguồn chuẩn. Paged Results và Assertion Control là LDAP controls được chuẩn hóa; các control có tiền tố Microsoft là extension riêng của AD.
+The OIDs in this table come from different sources. Paged Results and Assertion Control are standardized LDAP controls; Microsoft-prefixed controls are AD-specific extensions.
 
-Đừng nhầm:
+Do not confuse:
 
-- supportedControl: request controls.
-- supportedExtension: extended operations.
-- supportedFeatures: elective features.
+- `supportedControl`: request controls.
+- `supportedExtension`: extended operations.
+- `supportedFeatures`: elective features.
 
-Không phải mọi response control đều cần xuất hiện trong supportedControl. Root DSE là tín hiệu discovery, không phải chứng nhận mọi edge case của feature đã hoạt động đúng.
+Not every response control needs to appear in `supportedControl`. Root DSE is a discovery signal, not a guarantee that every edge case of a feature works cleanly.
 
-### 3.3. Đọc schema qua subschemaSubentry
+### 3.3. Reading Schema via subschemaSubentry
 
-Schema LDAP mô tả:
+LDAP schemas describe:
 
-- Attribute type, OID, syntax, equality/ordering/substring matching rule.
-- Object class, loại structural/auxiliary/abstract và attribute MUST/MAY.
-- Matching rule và các schema element khác.
+- Attribute types, OIDs, syntaxes, and equality/ordering/substring matching rules.
+- Object classes, structural/auxiliary/abstract kinds, and `MUST`/`MAY` attributes.
+- Matching rules and other schema elements.
 
-Quy trình:
+Procedure:
 
-1. Đọc subschemaSubentry từ root DSE hoặc từ entry thuộc naming context cần kiểm tra.
-2. Truy vấn DN subschema đó với scope OBJECT.
-3. Yêu cầu các attribute như attributeTypes, objectClasses, matchingRules, matchingRuleUse, ldapSyntaxes.
-4. So sánh schema thực tế với schema mà entity ODM mong đợi.
-5. Ghi nhận schema version/fingerprint trong deployment report nếu hệ thống cần phát hiện drift.
+1. Read `subschemaSubentry` from root DSE or from an entry in the target naming context.
+2. Query that subschema DN with `OBJECT` scope.
+3. Request attributes such as `attributeTypes`, `objectClasses`, `matchingRules`, `matchingRuleUse`, and `ldapSyntaxes`.
+4. Compare the live schema against what ODM entities expect.
+5. Record a schema version/fingerprint in deployment reports if drift detection is needed.
 
-Ví dụ truy vấn:
+Example query:
 
 ```java
 Attributes schema = schemaTemplate.lookup(
@@ -314,26 +314,26 @@ Attributes schema = schemaTemplate.lookup(
         });
 ```
 
-Không phải server nào cũng cho phép đọc schema. Một số server có nhiều naming context hoặc partition với schema/extension khác nhau. Đừng lấy schema của root DSE rồi kết luận mọi partition có cùng định nghĩa.
+Not every server permits reading schemas. Some servers host multiple naming contexts or partitions with different schemas and extensions. Never inspect only the root DSE schema and assume every partition shares the exact same definitions.
 
-### 3.4. Discovery có giới hạn và có cache
+### 3.4. Bounded and Cached Discovery
 
-Không nên probe root DSE và schema trên mọi request. Thay vào đó:
+Do not probe root DSE and schemas on every request. Instead:
 
-- Probe khi ứng dụng khởi động hoặc khi endpoint thay đổi.
-- Cache kết quả theo logical directory/endpoint.
-- Gắn thời gian hết hạn hoặc version để refresh khi cần.
-- Chỉ yêu cầu attribute cần thiết.
-- Không log toàn bộ schema hoặc thông tin nội bộ nhạy cảm.
-- Nếu capability quan trọng nhưng không xác định được, fail startup hoặc vô hiệu hóa feature theo policy.
+- Probe at application startup or when endpoints change.
+- Cache results per logical directory/endpoint.
+- Attach a TTL or version to refresh when needed.
+- Request only required attributes.
+- Never log full schemas or sensitive internal details.
+- If a critical capability cannot be verified, fail startup or disable the feature per policy.
 
-## 4. Capability và profile là hai nguồn thông tin khác nhau
+## 4. Capabilities and Profiles Are Two Separate Sources of Truth
 
-**Capability** trả lời: server công bố hoặc đã chứng minh hỗ trợ điều gì?
+**Capabilities** answer: what does the server advertise or demonstrate supporting?
 
-**Profile** trả lời: ứng dụng được triển khai với schema, naming convention, policy và lựa chọn adapter nào?
+**Profiles** answer: with which schema, naming conventions, policies, and adapter choices is the application deployed?
 
-Ví dụ:
+Example:
 
 ```java
 public final class DirectoryCapabilities {
@@ -363,7 +363,7 @@ public final class DirectoryCapabilities {
 }
 ```
 
-Profile có thể mô tả cách ứng dụng muốn sử dụng server:
+A profile describes how the application intends to interact with the server:
 
 ```java
 public enum PagingMode {
@@ -401,43 +401,43 @@ public final class DirectoryProfile {
 }
 ```
 
-PagingMode chỉ điều khiển phân trang entry của search. MultiValueRetrievalMode là lựa chọn riêng cho việc đọc các attribute đa trị có thể bị giới hạn, ví dụ range retrieval của Active Directory. Không gộp hai chế độ này: một group có thể được tìm thấy qua paged search nhưng vẫn cần nhiều request range để đọc hết attribute member của chính entry đó.
+`PagingMode` only governs paginating search entries. `MultiValueRetrievalMode` is a separate choice for reading multi-valued attributes that may be truncated, such as Active Directory range retrieval. Never conflate these two modes: a group can be found via a paged search and still require multiple range requests to read all of its `member` values.
 
-Capability và profile phải được kiểm tra chéo:
+Cross-check capabilities against the profile:
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Profile yêu cầu control nhưng root DSE không công bố | Fail startup hoặc vô hiệu hóa feature theo policy |
-| Root DSE công bố control nhưng profile không bật | Không tự động dùng control |
-| Control có mặt nhưng integration test thất bại | Đánh dấu feature unsupported trong profile |
-| Root DSE không đọc được | Dùng profile đã được phê duyệt và test; không đoán |
-| Schema thực tế không khớp profile | Fail startup hoặc đưa instance vào trạng thái không ready |
+| Profile requires a control not advertised in root DSE | Fail startup or disable feature per policy |
+| Root DSE advertises control not enabled in profile | Do not enable the control automatically |
+| Control is advertised but integration test fails | Mark feature unsupported in profile |
+| Root DSE cannot be read | Use an approved, tested profile; do not guess |
+| Live schema disagrees with profile | Fail startup or mark instance unready |
 
-Không tự động bật feature chỉ vì OID xuất hiện. Một server có thể công bố control nhưng vẫn có giới hạn quyền, giới hạn session, lỗi cấu hình hoặc khác biệt phiên bản.
+Never auto-enable a feature purely because an OID appears. A server may advertise a control while imposing permission limits, session limits, configuration quirks, or version differences.
 
-## 5. Profile theo directory thay vì nhánh if vendor
+## 5. Directory Profiles Instead of Vendor `if` Branches
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 if (serverName.contains("AD")) {
-    // Dùng cách A
+    // Use approach A
 } else if (serverName.contains("OpenLDAP")) {
-    // Dùng cách B
+    // Use approach B
 } else {
-    // Cách mặc định
+    // Default approach
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Chuỗi tên có thể thay đổi hoặc bị proxy che.
-- Một vendor có nhiều phiên bản và cấu hình khác nhau.
-- Một server có thể bật/tắt extension.
-- Cùng một product có thể dùng schema khác nhau giữa các tổ chức.
-- Logic vendor lan vào service nghiệp vụ và khó kiểm thử.
+- Server name strings can change or be masked by proxies.
+- A single vendor has multiple versions and configurations.
+- Servers can toggle extensions on or off.
+- Different organizations use different schemas on the same product.
+- Vendor logic leaks into business services and becomes hard to test.
 
-Thay bằng cấu hình rõ ràng:
+Replace it with explicit configuration:
 
 ```yaml
 app:
@@ -458,9 +458,9 @@ app:
       mode: IGNORE
 ```
 
-Đây là ví dụ profile ứng dụng tự định nghĩa, không phải cấu hình Spring Boot LDAP có sẵn. Giá trị phải được quản trị viên xác nhận theo directory thực tế.
+This is a custom application profile example, not built-in Spring Boot LDAP properties. All values must be confirmed by administrators against the actual directory.
 
-Profile OpenLDAP có thể khác:
+An OpenLDAP profile looks different:
 
 ```yaml
 app:
@@ -481,53 +481,53 @@ app:
       mode: THROW
 ```
 
-Không nên copy hai profile này vào production mà chưa đối chiếu schema, ACL, server limits và test.
+Never copy either profile into production without verifying schemas, ACLs, server limits, and tests.
 
-## 6. Ví dụ khác biệt giữa Active Directory và OpenLDAP
+## 6. Example Differences Between Active Directory and OpenLDAP
 
-Hai sản phẩm có thể phục vụ cùng một nghiệp vụ nhưng mô hình dữ liệu và vận hành không giống nhau.
+Both products can serve the same business use case while differing in data models and operations.
 
-| Khía cạnh | Active Directory | OpenLDAP |
+| Aspect | Active Directory | OpenLDAP |
 | --- | --- | --- |
-| Naming context | Thường có domain naming context như DC=corp,DC=example,DC=com; còn có configuration/schema/application NC | Naming context được cấu hình theo suffix/database, ví dụ dc=example,dc=org |
-| User schema phổ biến | user, sAMAccountName, userPrincipalName, mail, objectGUID | inetOrgPerson, uid, cn, sn, mail |
-| Group schema phổ biến | group, member, memberOf, primaryGroupID | groupOfNames, groupOfUniqueNames, member, uniqueMember tùy schema |
-| Membership | DN link attributes; một số semantics đặc thù AD | Phụ thuộc objectClass/schema và overlay được cấu hình |
-| Large search | MaxPageSize, paged control và các policy khác | Soft/hard size/time limits, paged result limits, unchecked limits |
-| Attribute đa trị lớn | Range retrieval có thể cần cho member | Thường cần kiểm tra server limit và cách trả attribute |
-| Controls | Nhiều Microsoft-specific controls như DirSync, range retrieval, VLV, tree delete | Hỗ trợ theo build/module/config; không mặc định có cùng control |
-| Schema mở rộng | Schema forest và các extension AD | Schema được cấu hình qua schema files/config backend |
-| Tính năng vận hành | Replication AD, Global Catalog, DC site, query policy | Syncrepl, overlays, database/backend và per-database limits |
+| Naming contexts | Typically a domain NC like `DC=corp,DC=example,DC=com`; also configuration/schema/application NCs | Naming contexts configured per suffix/database, e.g., `dc=example,dc=org` |
+| Common user schema | `user`, `sAMAccountName`, `userPrincipalName`, `mail`, `objectGUID` | `inetOrgPerson`, `uid`, `cn`, `sn`, `mail` |
+| Common group schema | `group`, `member`, `memberOf`, `primaryGroupID` | `groupOfNames`, `groupOfUniqueNames`, `member`, `uniqueMember` per schema |
+| Membership | DN link attributes; AD-specific semantics | Depends on `objectClass`/schema and configured overlays |
+| Large searches | `MaxPageSize`, paged control, and related policies | Soft/hard size/time limits, paged result limits, unchecked limits |
+| Large multi-valued attributes | Range retrieval may be needed for `member` | Typically inspect server limits and attribute handling |
+| Controls | Many Microsoft-specific controls like DirSync, range retrieval, VLV, tree delete | Depends on build/module/config; do not assume identical controls |
+| Schema extensions | Forest-wide schema and AD extensions | Configured via schema files / `cn=config` backend |
+| Operational features | AD replication, Global Catalog, DC sites, query policies | Syncrepl, overlays, backends, and per-database limits |
 
-Đây là các mẫu phổ biến, không phải danh sách tuyệt đối. OpenLDAP có thể nạp schema tương thích AD; AD LDS có thể dùng schema ứng dụng; một tổ chức có thể thay đổi objectClass và attribute theo nhu cầu.
+These are common patterns, not exhaustive rules. OpenLDAP can load AD-compatible schemas; AD LDS can use custom application schemas; organizations may customize objectClasses and attributes as needed.
 
-### 6.1. Không dùng tên attribute làm hợp đồng nghiệp vụ
+### 6.1. Do Not Use Attribute Names as Business Contracts
 
-Nghiệp vụ cần một khái niệm PersonId, EmailAddress, GroupId. Adapter mới biết nó được lưu trong:
+Business logic needs concepts like `PersonId`, `EmailAddress`, and `GroupId`. Only the adapter knows whether they map to:
 
-- uid hay sAMAccountName.
-- mail hay attribute tùy chỉnh.
-- DN hay objectGUID.
+- `uid` or `sAMAccountName`.
+- `mail` or a custom attribute.
+- DN or `objectGUID`.
 
-Nếu domain object mang trực tiếp tên attribute vendor, thay đổi directory sẽ lan khắp code.
+If domain objects carry vendor attribute names directly, any directory change ripples across the entire codebase.
 
-### 6.2. Định danh bền vững
+### 6.2. Durable Identifiers
 
-DN là tên định vị entry trong DIT; DN có thể thay đổi khi rename/move. Đối với một số directory, có thể dùng identifier ổn định như:
+A DN locates an entry in the DIT and can change on rename/move. Depending on the directory, stable identifiers include:
 
-- entryUUID trong các server hỗ trợ.
-- objectGUID trong Active Directory.
-- Một business identifier bất biến do ứng dụng quản lý.
+- `entryUUID` on supporting servers.
+- `objectGUID` in Active Directory.
+- An immutable application-managed business identifier.
 
-Adapter chuyển identifier về một PersonId nội bộ. Không giả định entryUUID và objectGUID là cùng attribute hoặc có cùng binary/string representation.
+The adapter converts the identifier into an internal `PersonId`. Never assume `entryUUID` and `objectGUID` are the same attribute or share binary/string formats.
 
-Nếu cần hỗ trợ nhiều server, phải xác định nguồn định danh và uniqueness scope. Identifier chỉ unique trong một naming context chưa chắc unique trên toàn hệ thống nhiều directory.
+When supporting multiple servers, track the identifier's source and uniqueness scope. An identifier unique within one naming context is not guaranteed unique across a multi-directory system.
 
-## 7. Schema adapter: ánh xạ attribute và objectClass
+## 7. Schema Adapters: Mapping Attributes and objectClasses
 
-Spring LDAP ODM dùng annotation như @Entry, @Id, @Attribute, @DnAttribute để ánh xạ entity. ODM không tự làm cho schema của các vendor trở nên giống nhau.
+Spring LDAP ODM uses annotations like `@Entry`, `@Id`, `@Attribute`, and `@DnAttribute` to map entities. ODM does not automatically unify vendor schemas.
 
-Ví dụ entity Java không nên mang giả định một server duy nhất:
+Java domain entities should not embed single-server assumptions:
 
 ```java
 public final class Person {
@@ -541,7 +541,7 @@ public final class Person {
 }
 ```
 
-Adapter có thể dùng mapper theo profile:
+Adapters can use profile-driven mappers:
 
 ```java
 public interface PersonEntryMapper {
@@ -553,7 +553,7 @@ public interface PersonEntryMapper {
 }
 ```
 
-Với một schema:
+With one schema:
 
 ```text
 uid: lan
@@ -562,7 +562,7 @@ mail: lan@example.org
 objectClass: inetOrgPerson
 ```
 
-Với schema khác:
+With another schema:
 
 ```text
 sAMAccountName: lan
@@ -571,201 +571,201 @@ mail: lan@example.org
 objectClass: user
 ```
 
-Domain vẫn nhận cùng Person; adapter xử lý khác biệt.
+The domain receives the same `Person`; the adapter handles the differences.
 
-### 7.1. Tên attribute không phải lúc nào cũng đủ để suy ra semantics
+### 7.1. Attribute Names Alone Do Not Guarantee Identical Semantics
 
-Hai attribute cùng tên có thể khác:
+Two attributes with the exact same name can still differ in:
 
 - Syntax.
-- Equality matching rule.
+- Equality matching rules.
 - Case sensitivity.
-- Single-valued hay multi-valued.
-- Read/write permission.
-- Operational hay user attribute.
+- Single-valued vs. multi-valued.
+- Read/write permissions.
+- Operational vs. user attribute.
 - Link/backlink behavior.
 
-Ví dụ memberOf trong một directory có thể là backlink được server tính; trong server khác có thể là attribute được ứng dụng ghi hoặc overlay quản lý. Không được mặc định mọi memberOf có semantics giống nhau.
+For example, `memberOf` in one directory may be a server-computed backlink, while in another it may be an overlay-managed or application-written attribute. Never assume every `memberOf` shares identical semantics.
 
-### 7.2. Kiểm tra objectClass và MUST/MAY
+### 7.2. Checking objectClass and MUST/MAY
 
-Trước khi tạo entry, adapter cần biết objectClass yêu cầu attribute nào:
+Before creating an entry, the adapter must know which attributes its `objectClass` requires:
 
-- MUST: attribute bắt buộc.
-- MAY: attribute tùy chọn.
-- Structural object class quyết định loại entry.
-- Auxiliary object class có thể bổ sung attribute.
+- `MUST`: mandatory attributes.
+- `MAY`: optional attributes.
+- Structural object class defines the entry kind.
+- Auxiliary object classes can attach extra attributes.
 
-Nếu một server yêu cầu sn nhưng ứng dụng chỉ gửi cn, Add có thể bị từ chối với objectClass violation hoặc constraint violation.
+If a server requires `sn` and the application only sends `cn`, `Add` may fail with an objectClass violation or constraint violation.
 
-Không nên tạo một entry tối thiểu theo schema server A rồi gửi sang server B mà không validate profile.
+Never build a minimal entry tailored to server A's schema and send it to server B without validating the profile.
 
-### 7.3. Attribute đa trị
+### 7.3. Multi-Valued Attributes
 
-LDAP attribute có thể chứa một hoặc nhiều giá trị. Đừng ánh xạ mọi attribute sang String đơn nếu schema cho phép multi-value.
+LDAP attributes can hold one or multiple values. Never map an attribute to a single `String` if the schema allows multiple values.
 
-Ví dụ:
+Example:
 
 ```java
 private Set<String> mailAliases;
 private Set<PersonId> directMembers;
 ```
 
-Khi ghi, xác định semantics:
+When writing, choose explicit semantics:
 
-- Replace toàn bộ tập giá trị.
-- Thêm một giá trị.
-- Xóa một giá trị.
-- Xóa toàn attribute.
+- Replace the entire value set.
+- Add a single value.
+- Remove a single value.
+- Remove the whole attribute.
 
-Không thay ADD_ATTRIBUTE bằng REPLACE_ATTRIBUTE chỉ để tránh duplicate; thao tác Replace có thể ghi đè giá trị mà một ứng dụng khác vừa thêm.
+Never substitute `REPLACE_ATTRIBUTE` for `ADD_ATTRIBUTE` simply to avoid duplicate errors: `Replace` can overwrite values concurrently added by another application.
 
-## 8. Membership adapter cho các kiểu group khác nhau
+## 8. Membership Adapters for Different Group Models
 
-Một API nghiệp vụ có thể cần:
+A business API might require:
 
 ```java
 Set<PersonId> findDirectGroupMembers(GroupId groupId);
 ```
 
-Nhưng cách lưu membership khác nhau:
+Yet membership storage varies:
 
-| Kiểu | Attribute phổ biến | Ý nghĩa |
+| Kind | Common Attribute | Meaning |
 | --- | --- | --- |
-| groupOfNames | member | DN của member; schema thường yêu cầu tối thiểu một member |
-| groupOfUniqueNames | uniqueMember | DN kèm NameAndOptionalUID |
-| Active Directory group | member | Forward link tới member; có semantics link riêng |
-| AD primary group | primaryGroupID ở user | Không nhất thiết xuất hiện trong member |
-| Nested group | Group chứa DN của group khác | Cần quyết định direct hay transitive membership |
+| `groupOfNames` | `member` | Member DNs; schema usually requires at least one member |
+| `groupOfUniqueNames` | `uniqueMember` | DNs with `NameAndOptionalUID` |
+| Active Directory group | `member` | Forward link to members; AD-specific link semantics |
+| AD primary group | `primaryGroupID` on user | Not necessarily listed in `member` |
+| Nested group | Group containing another group's DN | Must explicitly decide direct vs. transitive membership |
 
-Nếu API trả direct membership, không tự động mở rộng nested group. Nếu nghiệp vụ yêu cầu effective membership, adapter phải dùng chiến lược được kiểm thử theo server.
+If the API returns direct membership, never silently expand nested groups. If the business requires effective membership, the adapter must apply a server-tested strategy.
 
-### 8.1. Active Directory matching rule in chain
+### 8.1. Active Directory In-Chain Matching Rule
 
-Active Directory hỗ trợ matching rule in chain với OID:
+Active Directory supports the in-chain matching rule with OID:
 
 ```text
 1.2.840.113556.1.4.1941
 ```
 
-Matching rule này có thể được dùng trong filter để tìm quan hệ DN theo chuỗi liên kết, ví dụ nested group membership. Đây là extension AD; không đưa filter này vào adapter generic.
+This matching rule can be used in filters to follow DN-linked chains, such as nested group membership. It is an AD extension—never put this filter into a generic adapter.
 
-Không tìm OID này trong supportedControl: đây là matching rule dùng trong extensibleMatch filter, không phải request control. Microsoft ghi rõ matching rules được server hỗ trợ không có attribute root DSE chung để liệt kê. Vì vậy, hãy khai báo feature trong profile AD đã kiểm thử và xác minh bằng behavior test trên đúng Windows Server/AD LDS version.
+Do not look for this OID in `supportedControl`: it is a matching rule for `extensibleMatch` filters, not a request control. Microsoft explicitly states that supported matching rules have no root DSE listing attribute. Declare the feature in a tested AD profile and verify it with behavior tests on the exact target Windows Server / AD LDS version.
 
-Profile phải chỉ rõ:
+The profile should specify:
 
-- Feature có được bật không.
-- Server/phiên bản đã kiểm thử.
-- Query có giới hạn scope và timeout không.
-- Kết quả là direct membership hay transitive membership.
+- Whether the feature is enabled.
+- Tested server and version.
+- Whether queries enforce scope and timeouts.
+- Whether results represent direct or transitive membership.
 
-Với server không hỗ trợ matching rule đó, adapter có thể duyệt nested groups ở client theo thuật toán có chống cycle, giới hạn depth và giới hạn số entry. Không được silently đổi nghĩa của API.
+For servers lacking that matching rule, the adapter can traverse nested groups client-side with cycle detection, depth bounds, and entry-count caps. Never silently alter the API's contract.
 
-### 8.2. Primary group trong AD
+### 8.2. Primary Groups in AD
 
-Trong AD, membership của primary group được biểu diễn qua primaryGroupID của user và RID của group; không thể giả định chỉ đọc attribute member là thấy toàn bộ effective membership.
+In AD, primary group membership is represented via the user's `primaryGroupID` and the group's RID; reading `member` alone cannot be assumed to return all effective memberships.
 
-Nếu nghiệp vụ cần effective membership:
+If the business requires effective membership:
 
-- Đọc primaryGroupID và ánh xạ RID theo domain SID.
-- Xử lý group link member riêng.
-- Quyết định có tính nested group hay không.
-- Kiểm thử trên domain thật với các group policy tương ứng.
+- Read `primaryGroupID` and map the RID using the domain SID.
+- Handle group `member` links separately.
+- Decide whether nested groups apply.
+- Test against a real domain with the applicable group policies.
 
-Nếu nghiệp vụ chỉ cần direct link membership, đặt tên method và tài liệu cho rõ.
+If the business only needs direct link membership, name the method and document it clearly.
 
-## 9. Search limits: không phải server nào cũng giới hạn giống nhau
+## 9. Search Limits: Not All Servers Enforce the Same Limits
 
-Client có thể đặt:
+Clients can configure:
 
 - Search time limit.
 - Search count limit.
 - Scope.
 - Returning attributes.
 
-Server vẫn có thể áp dụng hard limit thấp hơn yêu cầu client. Kết quả có thể kết thúc bằng sizeLimitExceeded, timeLimitExceeded hoặc adminLimitExceeded.
+Servers may still enforce lower hard limits. Operations may terminate with `sizeLimitExceeded`, `timeLimitExceeded`, or `adminLimitExceeded`.
 
-Không được:
+Never:
 
-- Coi số entry đã nhận là tổng số entry nếu server báo limit.
-- Tăng page size vô hạn khi bị từ chối.
-- Retry cùng một search nặng mà không đổi filter/scope.
-- Bỏ qua lỗi partial result rồi đánh dấu job đồng bộ hoàn tất.
+- Treat the number of received entries as the total count if the server signaled a limit.
+- Keep increasing page size indefinitely after rejections.
+- Retry the same heavy search blindly without narrowing filters or scopes.
+- Ignore partial-result errors and mark a sync job complete.
 
-### 9.1. OpenLDAP limits
+### 9.1. OpenLDAP Limits
 
-OpenLDAP có thể cấu hình:
+OpenLDAP supports configuring:
 
-- Global soft/hard size limit.
-- Global soft/hard time limit.
-- size.unchecked để giới hạn số candidate phải xét sau index lookup.
-- size.pr để giới hạn page size.
-- size.prtotal để giới hạn tổng số entry trong một paged search.
-- Per-database và per-user/group limits.
+- Global soft/hard size limits.
+- Global soft/hard time limits.
+- `size.unchecked` to cap candidates examined after index lookup.
+- `size.pr` to cap page size.
+- `size.prtotal` to cap total entries across a paged search.
+- Per-database and per-user/group limits.
 
-Điểm quan trọng: bật paged results không có nghĩa bỏ qua mọi hard limit. OpenLDAP có thể áp dụng hard size limit cho tổng số kết quả của paged search và thêm các limit riêng.
+Key point: enabling paged results does not bypass all hard limits. OpenLDAP can enforce a hard size limit on total paged search results alongside other limits.
 
-### 9.2. Active Directory policies
+### 9.2. Active Directory Policies
 
-Microsoft AD DS công bố các LDAP policy như:
+Microsoft AD DS defines LDAP policies such as:
 
-| Policy | Ý nghĩa |
+| Policy | Meaning |
 | --- | --- |
-| MaxPageSize | Số object tối đa trong một search result; search lớn hơn cần paged search control |
-| MaxQueryDuration | Thời gian tối đa cho một search hoặc batched extended operation |
-| MaxValRange | Số giá trị tối đa của một attribute đa trị có thể lấy trong một request |
-| MaxResultSetsPerConn | Số paged search result set server giữ tối ưu trên một connection |
-| MaxConnIdleTime | Thời gian connection idle trước khi server đóng |
-| MaxConnections | Giới hạn connection đồng thời |
+| `MaxPageSize` | Maximum objects in one search result; larger searches require paged search control |
+| `MaxQueryDuration` | Maximum time for a search or batched extended operation |
+| `MaxValRange` | Maximum values of a multi-valued attribute returned in one request |
+| `MaxResultSetsPerConn` | Optimal number of paged search result sets maintained per connection |
+| `MaxConnIdleTime` | Idle duration before the server closes a connection |
+| `MaxConnections` | Concurrent connection limit |
 
-Microsoft tài liệu hóa giá trị mặc định cho từng Windows Server release và cho phép quản trị viên cấu hình query policy. Vì vậy, profile phải được kiểm tra theo forest/domain/controller thực tế; đừng hardcode mặc định thành quy tắc bất biến.
+Microsoft documents defaults per Windows Server release and allows administrators to customize query policies. Verify profiles against your actual forest/domain/controller rather than hardcoding defaults as invariants.
 
-### 9.3. Xử lý result code theo domain error
+### 9.3. Mapping Result Codes to Domain Errors
 
-Không để controller hiểu NamingException hoặc LDAP numeric result code.
+Never leak `NamingException` or raw numeric LDAP result codes to controllers.
 
-Adapter có thể chuyển đổi:
+Adapters can translate them:
 
-| LDAP result/exception | Domain error gợi ý |
+| LDAP Result / Exception | Suggested Domain Error |
 | --- | --- |
-| sizeLimitExceeded | DirectoryResultLimitExceeded |
-| timeLimitExceeded | DirectoryQueryTimedOut |
-| adminLimitExceeded | DirectoryPolicyLimitExceeded |
-| unavailableCriticalExtension | DirectoryFeatureUnavailable |
-| insufficientAccessRights | DirectoryAccessDenied |
-| noSuchObject | DirectoryEntryNotFound |
-| entryAlreadyExists | DirectoryEntryConflict |
-| invalidAttributeSyntax | DirectoryDataRejected |
-| CommunicationException | DirectoryUnavailable hoặc DirectoryOutcomeUnknown tùy operation |
+| `sizeLimitExceeded` | `DirectoryResultLimitExceeded` |
+| `timeLimitExceeded` | `DirectoryQueryTimedOut` |
+| `adminLimitExceeded` | `DirectoryPolicyLimitExceeded` |
+| `unavailableCriticalExtension` | `DirectoryFeatureUnavailable` |
+| `insufficientAccessRights` | `DirectoryAccessDenied` |
+| `noSuchObject` | `DirectoryEntryNotFound` |
+| `entryAlreadyExists` | `DirectoryEntryConflict` |
+| `invalidAttributeSyntax` | `DirectoryDataRejected` |
+| `CommunicationException` | `DirectoryUnavailable` or `DirectoryOutcomeUnknown` depending on operation |
 
-Với write, timeout có thể tạo outcome không xác định. Adapter cần phân biệt DirectoryUnavailable trước khi gửi với DirectoryOutcomeUnknown sau khi request có thể đã tới server.
+For writes, timeouts can leave the outcome indeterminate. Adapters should distinguish `DirectoryUnavailable` before dispatch from `DirectoryOutcomeUnknown` when the request may already have reached the server.
 
-## 10. Paging strategy và cookie
+## 10. Paging Strategies and Cookies
 
-Paged Results Control theo RFC 2696 dùng cookie để tiếp tục search ở trang sau. Client gửi page size và cookie nhận được từ response trước.
+RFC 2696's Paged Results Control uses cookies to resume searches across pages. Clients send a page size and the cookie received from the previous response.
 
-### 10.1. Paged results không giống offset/limit
+### 10.1. Paged Results Are Not Offset/Limit
 
-| Offset pagination | LDAP paged results |
+| Offset Pagination | LDAP Paged Results |
 | --- | --- |
-| Client gửi offset và page size | Client gửi page size và opaque cookie |
-| Có thể nhảy tới trang bất kỳ | Thường phải đi tiếp theo cookie |
-| Offset có thể gây scan lớn | Server duy trì trạng thái/cursor theo implementation |
-| Không gắn với LDAP connection | Cookie có thể gắn với connection/search state |
+| Client sends offset and page size | Client sends page size and opaque cookie |
+| Can jump to any arbitrary page | Normally advances sequentially via cookie |
+| Large offsets can cause full scans | Server maintains cursor/state per implementation |
+| Not tied to an LDAP connection | Cookie may be tied to connection/search state |
 
-Không tự giải mã hoặc tạo cookie LDAP. Lưu cookie như dữ liệu opaque.
+Never decode or synthesize LDAP cookies yourself. Treat cookies strictly as opaque data.
 
-### 10.2. Spring LDAP hỗ trợ paging qua DirContextProcessor
+### 10.2. Spring LDAP Supports Paging via DirContextProcessor
 
-Spring LDAP cung cấp DirContextProcessor để gắn request control trước search và đọc response control sau search.
+Spring LDAP provides `DirContextProcessor` to attach request controls before a search and read response controls afterward.
 
-Trong Spring LDAP 4.2, lớp được tài liệu hóa là:
+In Spring LDAP 4.2, the documented class is:
 
 ```java
 PagedResultsControlExchangeDirContextProcessor
 ```
 
-Ví dụ:
+Example:
 
 ```java
 SearchControls controls = new SearchControls();
@@ -793,38 +793,38 @@ List<Person> all = SingleContextSource.doWithSingleContext(
         });
 ```
 
-Để cookie tiếp tục hợp lệ, các lần gọi paged search cần dùng cùng underlying connection. Spring LDAP khuyến nghị SingleContextSource hoặc một transaction context thích hợp với ContextSourceTransactionManager và TransactionAwareContextSourceProxy.
+For cookies to remain valid, paged searches must share the same underlying connection. Spring LDAP recommends `SingleContextSource` or an appropriate transaction context using `ContextSourceTransactionManager` and `TransactionAwareContextSourceProxy`.
 
-Không tạo một PagedResultsControlExchangeDirContextProcessor mới cho từng trang rồi bỏ cookie cũ.
+Never instantiate a new `PagedResultsControlExchangeDirContextProcessor` on every page and discard the previous cookie.
 
-### 10.3. Không giả định server hỗ trợ paged results
+### 10.3. Never Assume a Server Supports Paged Results
 
-Trước khi dùng:
+Before using it:
 
-1. Kiểm tra OID 1.2.840.113556.1.4.319 trong supportedControl.
-2. Kiểm tra quyền của bind principal.
-3. Gửi page size vừa phải.
-4. Kiểm tra response control có cookie hợp lệ.
-5. Xử lý trường hợp server trả unsupported critical extension.
-6. Đo tổng số entry và tổng thời gian.
+1. Check OID `1.2.840.113556.1.4.319` in `supportedControl`.
+2. Verify permissions of the bind principal.
+3. Send a reasonable page size.
+4. Verify the response control contains a valid cookie.
+5. Handle `unsupported critical extension` errors.
+6. Measure total entry count and total duration.
 
-Nếu server không hỗ trợ paging, profile có thể chọn client-side giới hạn nhỏ hoặc trả lỗi feature unavailable. Không tải toàn bộ DIT vào memory rồi cắt thành trang ở application nếu tập dữ liệu lớn.
+If the server does not support paging, the profile can choose a small client-side cap or return a feature-unavailable error. Never load the entire DIT into memory to slice pages in the application for large datasets.
 
-### 10.4. Cookie không nên lộ ra client HTTP
+### 10.4. Never Expose Raw Cookies to HTTP Clients
 
-LDAP cookie có thể gắn với connection, server state và thời gian sống. Nếu API cần pagination nhiều request:
+LDAP cookies can be bound to a connection, server state, and lifetime. If an HTTP API needs multi-request pagination:
 
-- Lưu cursor ở server-side cache có TTL.
-- Hoặc mã hóa/sign cursor chứa profile, search criteria hash, cookie và session identity.
-- Không cho client sửa filter/base DN trong khi tái sử dụng cookie.
-- Không chuyển cookie sang server khác nếu server không bảo đảm portability.
-- Xử lý cursor hết hạn bằng response rõ ràng.
+- Store cursors in a server-side cache with a TTL.
+- Or encrypt/sign a cursor holding the profile, search criteria hash, cookie, and session identity.
+- Prevent clients from altering filter/base DN while reusing a cookie.
+- Never transfer cookies to another server unless portability is guaranteed.
+- Return a clear error when a cursor expires.
 
-### 10.5. AD range retrieval cho attribute đa trị
+### 10.5. AD Range Retrieval for Multi-Valued Attributes
 
-Paged results phân trang **entry**. Nó không giải quyết việc một entry có hàng nghìn giá trị trong một attribute.
+Paged results paginate **entries**. It does not solve an entry holding thousands of values in a single attribute.
 
-Active Directory có thể trả attribute theo range, ví dụ:
+Active Directory may return ranged attributes such as:
 
 ```text
 member;range=0-1499
@@ -832,24 +832,24 @@ member;range=1500-2999
 member;range=3000-*
 ```
 
-Client phải:
+Clients must:
 
-1. Yêu cầu attribute với range phù hợp.
-2. Đọc tên attribute thực tế server trả về.
-3. Phân tích lower/upper range.
-4. Tiếp tục yêu cầu range kế tiếp cho đến khi server trả dấu sao ở upper bound.
-5. Kiểm tra entry có bị thay đổi giữa các request không nếu cần consistency.
+1. Request the attribute with an appropriate range.
+2. Read the exact attribute name returned by the server.
+3. Parse lower and upper bounds.
+4. Continue requesting subsequent ranges until the server returns `*` as the upper bound.
+5. Check whether the entry changed between requests if consistency is required.
 
-Không giả định request member luôn trả toàn bộ member của group. Microsoft mô tả MaxValRange là policy riêng và range retrieval là cơ chế nhiều request.
+Never assume requesting `member` always returns all group members. Microsoft documents `MaxValRange` as a dedicated policy and range retrieval as a multi-request protocol.
 
-## 11. Controls và extensions: bọc sau strategy
+## 11. Controls and Extensions: Wrapping Behind Strategies
 
-Spring LDAP cho phép xử lý control bằng DirContextProcessor:
+Spring LDAP supports controls via `DirContextProcessor`:
 
-- preProcess: thêm request control vào LdapContext.
-- postProcess: đọc response control.
+- `preProcess`: attaches request controls to `LdapContext`.
+- `postProcess`: reads response controls.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 public final class CapabilityControlProcessor
@@ -883,103 +883,103 @@ public final class CapabilityControlProcessor
 }
 ```
 
-Đây là khung minh họa; khi triển khai phải thêm control cụ thể, xử lý criticality, preserve/restore control cũ và kiểm tra response. Spring LDAP có AbstractRequestControlDirContextProcessor để tránh tự viết toàn bộ logic gắn control.
+This is an illustrative skeleton; real implementations must add concrete controls, handle criticality, preserve/restore prior controls, and inspect responses. Spring LDAP provides `AbstractRequestControlDirContextProcessor` to avoid writing all boilerplate manually.
 
-### 11.1. Criticality là quyết định nghiệp vụ
+### 11.1. Criticality Is a Business Decision
 
-LDAP control có thể được gửi với cờ critical:
+LDAP controls carry a `critical` flag:
 
-- Critical: nếu server không hỗ trợ hoặc không áp dụng được, operation phải thất bại.
-- Non-critical: server có thể bỏ qua control và vẫn thực hiện operation.
+- Critical: if the server lacks support or cannot apply the control, the operation must fail.
+- Non-critical: the server may ignore the control and still execute the operation.
 
-Nếu feature bắt buộc để bảo đảm tính đúng đắn, ví dụ assertion để tránh lost update, không được gửi non-critical rồi giả định server đã kiểm tra assertion.
+When a feature is mandatory for correctness—such as an assertion to prevent lost updates—never send it non-critical and assume the server checked it.
 
-### 11.2. Không giữ state processor dùng chung giữa request
+### 11.2. Never Share Stateful Processors Across Requests
 
-Processor paging thường giữ cookie và state của lần search. Không đăng ký một instance mutable dùng chung toàn singleton adapter cho nhiều request đồng thời.
+Paging processors retain cookies and search state. Never register one mutable singleton processor inside an adapter shared across concurrent requests.
 
-Tạo processor theo từng search/session, giữ trong scope phù hợp và không chia sẻ cookie giữa principal hoặc tenant.
+Create processors per search/session, keep them scoped appropriately, and never share cookies across principals or tenants.
 
-### 11.3. Không để OID rò ra service
+### 11.3. Keep OIDs Out of Business Services
 
-Service nên gọi:
+Services should call:
 
 ```java
 directoryPort.searchPeople(criteria, cursor);
 ```
 
-Adapter mới quyết định có dùng paged results, sort, assertion, VLV hoặc control vendor-specific. Không để business service tự dựng BasicControl với OID Microsoft.
+The adapter decides whether to use paged results, sort, assertion, VLV, or vendor-specific controls. Never construct `BasicControl` with Microsoft OIDs inside business services.
 
-## 12. Referral và partial result
+## 12. Referrals and Partial Results
 
-Một search có thể gặp referral tới directory/server khác. Spring LDAP ContextSource hỗ trợ policy:
+A search may encounter referrals to another directory/server. Spring LDAP's `ContextSource` supports policies:
 
-- ignore
-- follow
-- throw
+- `ignore`
+- `follow`
+- `throw`
 
-Chọn policy theo trust boundary:
+Choose the policy based on trust boundaries:
 
-| Policy | Hành vi | Rủi ro |
+| Policy | Behavior | Risk |
 | --- | --- | --- |
-| ignore | Không tự động follow | Có thể chỉ nhận một phần kết quả |
-| follow | JNDI provider tự follow referral | Credential, TLS và host đích phải được kiểm soát |
-| throw | Đưa referral exception cho ứng dụng | Cần logic xử lý riêng |
+| `ignore` | Does not automatically follow | May receive only partial results |
+| `follow` | JNDI provider follows referrals automatically | Credentials, TLS, and target hosts must be controlled |
+| `throw` | Raises referral exception to application | Requires explicit handling logic |
 
-Nếu bật follow:
+If `follow` is enabled:
 
-- Allowlist referral host.
-- Xác minh TLS certificate và hostname.
-- Xác định credential có được gửi sang endpoint đích không.
-- Giới hạn hop và thời gian.
-- Kiểm tra base DN và quyền tại directory đích.
+- Allowlist referral hosts.
+- Verify TLS certificates and hostnames.
+- Decide whether credentials may be forwarded to the target endpoint.
+- Cap hop count and duration.
+- Verify base DN and permissions at the target directory.
 
-Lưu ý: JNDI/Spring LDAP với referral mode follow sẽ tự động theo referral; setReferral("follow") không tự thực thi hostname allowlist. Nếu bắt buộc giới hạn host, phải kiểm soát bằng referral handler tùy chỉnh hoặc network egress policy tương ứng. Nếu chưa có lớp kiểm soát này, dùng throw và xử lý referral sau khi xác minh URL.
+Note: JNDI/Spring LDAP in `follow` mode follows referrals automatically; `setReferral("follow")` does not enforce a hostname allowlist on its own. If host restriction is mandatory, enforce it via a custom referral handler or network egress policy. Without that safeguard, use `throw` and handle referrals only after validating URLs.
 
-Không dùng ignore-partial-result như một cách làm cho search trông thành công. Spring LDAP có tùy chọn bỏ qua PartialResultException, nhưng kết quả có thể không đầy đủ. Chỉ dùng khi nghiệp vụ chấp nhận partial data và adapter biểu diễn rõ trạng thái này.
+Never use `ignore-partial-result` merely to make searches look successful. Spring LDAP offers an option to ignore `PartialResultException`, yet results may be incomplete. Use it only when business logic accepts partial data and the adapter exposes that incomplete state explicitly.
 
-## 13. TLS và xác thực theo profile
+## 13. TLS and Authentication per Profile
 
-Không phải server nào cũng dùng cùng bind mechanism:
+Not all servers use the same bind mechanism:
 
-- SIMPLE bind trên TLS.
-- SASL mechanism như GSSAPI/Kerberos.
-- EXTERNAL qua client certificate.
-- Proxy authorization hoặc cơ chế xác thực riêng.
+- SIMPLE bind over TLS.
+- SASL mechanisms such as GSSAPI/Kerberos.
+- EXTERNAL via client certificates.
+- Proxy authorization or custom authentication flows.
 
-Spring LDAP hỗ trợ DirContextAuthenticationStrategy và các strategy TLS. ContextSource cho phép cấu hình referral, base, nhiều URL failover và environment properties.
+Spring LDAP supports `DirContextAuthenticationStrategy` and TLS strategies. `ContextSource` lets you configure referrals, base DNs, failover URL lists, and environment properties.
 
-### 13.1. Profile không được làm yếu bảo mật
+### 13.1. Profiles Must Never Weaken Security
 
-Không tạo fallback kiểu:
+Never build fallbacks like:
 
 ```text
-LDAPS thất bại
-   -> thử LDAP clear-text
+LDAPS fails
+   -> fall back to clear-text LDAP
 ```
 
-Một adapter không được tự hạ cấp TLS hoặc tắt hostname verification để tương thích với server. Nếu TLS/certificate không đúng, đó là lỗi cấu hình hoặc trust cần sửa.
+An adapter must never downgrade TLS or disable hostname verification for server compatibility. A TLS or certificate failure is a configuration or trust bug that must be fixed.
 
-### 13.2. AuthenticationSource và pooling
+### 13.2. AuthenticationSource and Pooling
 
-Spring LDAP PoolingContextSource giả định các context trong cùng pool có môi trường/principal nhất quán. Không dùng pool service account cố định để tái sử dụng context cho nhiều credential người dùng.
+Spring LDAP's `PoolingContextSource` assumes pooled contexts share a consistent environment and principal. Never reuse a fixed service-account pool across varying user bind credentials.
 
-Nếu mỗi request xác thực bằng username/password riêng:
+If each request authenticates with its own username/password:
 
-- Dùng luồng bind/authentication phù hợp.
-- Không chia sẻ context đã bind giữa các principal.
-- Xem xét pool theo identity nếu có thiết kế an toàn và được hỗ trợ.
-- Không log credential hoặc đưa password vào metric label.
+- Use an appropriate bind/authentication flow.
+- Never share bound contexts across principals.
+- Consider per-identity pooling only if safely designed and supported.
+- Never log credentials or put passwords in metric labels.
 
-### 13.3. Multi-URL không đồng nghĩa cùng một directory
+### 13.3. Multi-URL Does Not Mean One Unified Directory
 
-Spring LDAP cho phép nhiều URL để failover. Chỉ dùng khi các endpoint là các node/replica của cùng logical directory hoặc có contract tương thích đã được xác minh.
+Spring LDAP accepts multiple URLs for failover. Use this only when endpoints are nodes/replicas of the same logical directory or share a verified compatible contract.
 
-Không gộp hai directory độc lập vào cùng danh sách URL nếu chúng có naming context, schema, ACL hoặc dữ liệu khác nhau. Cần hai ContextSource và hai adapter riêng.
+Never bundle two independent directories into one URL list if they differ in naming contexts, schemas, ACLs, or data. Configure two separate `ContextSource`s and two separate adapters.
 
-## 14. Tách nhiều directory trong cùng ứng dụng
+## 14. Separating Multiple Directories in One Application
 
-Một ứng dụng có thể đọc nhân viên từ AD nhưng đọc danh bạ đối tác từ OpenLDAP. Không nên ép hai nguồn thành một profile duy nhất.
+An application might read employees from AD while reading partner contacts from OpenLDAP. Never force both sources into a single profile.
 
 ```text
 Application service
@@ -995,21 +995,21 @@ Application service
              OpenLdapAdapter
 ```
 
-Mỗi adapter có:
+Each adapter owns:
 
-- ContextSource riêng.
-- Base DN riêng.
-- Credentials/secret riêng.
-- TLS trust và timeout riêng.
-- Schema mapping riêng.
-- Capability/profile riêng.
-- Pool và metrics riêng.
+- Its own `ContextSource`.
+- Its own base DN.
+- Its own credentials/secrets.
+- Its own TLS trust and timeouts.
+- Its own schema mapping.
+- Its own capabilities/profile.
+- Its own pool and metrics.
 
-Nếu cùng một nghiệp vụ cần kết hợp hai nguồn, service orchestration quyết định nguồn nào là authoritative cho từng field. Không chọn server ngẫu nhiên theo URL.
+If a workflow combines data from both sources, service orchestration decides which source is authoritative for each field. Never pick servers arbitrarily by URL.
 
-## 15. Cấu hình Spring LDAP theo adapter
+## 15. Configuring Spring LDAP per Adapter
 
-Spring LDAP có LdapContextSource, LdapTemplate, LdapClient và repository support. Có thể dùng nhiều bean với qualifier:
+Spring LDAP offers `LdapContextSource`, `LdapTemplate`, `LdapClient`, and repository support. Define multiple qualified beans:
 
 ```java
 import java.util.Locale;
@@ -1061,24 +1061,24 @@ public class DirectoryConfiguration {
 }
 ```
 
-Đoạn mã là cấu hình minh họa. Trong ứng dụng thật, bind password phải đến từ secret manager/configuration bảo mật; không đặt literal trong source hoặc YAML được commit.
+This code is an illustrative configuration. In real applications, bind passwords must come from a secret manager or secure configuration—never embed literals in source code or committed YAML.
 
-### 15.1. LdapTemplate và LdapClient
+### 15.1. LdapTemplate vs. LdapClient
 
-Trong Spring LDAP 4.2:
+In Spring LDAP 4.2:
 
-- LdapTemplate hỗ trợ ODM và các thao tác LDAP quen thuộc.
-- LdapClient cung cấp API fluent cho bind/search/modify/unbind/authenticate và hỗ trợ Stream.
-- LdapClient hiện chưa hỗ trợ ODM.
-- Cả hai có thể cùng tồn tại nếu ứng dụng cần mapping ODM và operation LDAP thủ công.
+- `LdapTemplate` supports ODM and familiar LDAP operations.
+- `LdapClient` offers a fluent API for bind/search/modify/unbind/authenticate with `Stream` support.
+- `LdapClient` does not currently support ODM.
+- Both can coexist if the application needs both ODM mapping and manual LDAP operations.
 
-Không nên viết lại repository layer chỉ để đổi API. Chọn API theo nhu cầu mapping và control processing.
+Do not rewrite a working repository layer merely to switch APIs. Choose the API that fits your mapping and control-processing needs.
 
-### 15.2. Repository nên nằm sau port
+### 15.2. Repositories Belong Behind the Port
 
-Repository có thể thuận tiện cho CRUD entity, nhưng service không cần biết repository dùng schema nào. Tạo adapter implement DirectoryPort, inject Spring Data LDAP repository bên trong adapter.
+Repositories are convenient for entity CRUD, yet business services do not need to know which schema a repository uses. Have the adapter implement `DirectoryPort` and inject the Spring Data LDAP repository inside the adapter.
 
-Nếu hai server dùng objectClass khác nhau, có thể có entity ODM khác nhau:
+When two servers use different objectClasses, maintain separate ODM entities:
 
 ```text
 Person domain model
@@ -1088,20 +1088,20 @@ Person domain model
        +---- OpenLdapPersonEntry
 ```
 
-Adapter chuyển từng entity về cùng domain model.
+The adapter maps each entity into the shared domain model.
 
-## 16. Filter, DN và escaping trong adapter
+## 16. Filters, DNs, and Escaping Inside Adapters
 
-Các server có thể hỗ trợ cùng filter syntax nhưng schema/matching rule khác nhau. Adapter phải:
+Servers may share filter syntax while differing in schemas and matching rules. Adapters must:
 
-- Dùng LdapQueryBuilder hoặc filter encoder.
-- Không nối chuỗi input người dùng vào filter.
-- Phân biệt escape filter value và escape DN component.
-- Chỉ cho phép attribute name lấy từ profile đã kiểm tra.
-- Giới hạn base DN ở server-side.
-- Dùng matching rule riêng chỉ trong adapter tương ứng.
+- Use `LdapQueryBuilder` or filter encoders.
+- Never concatenate user input into filters.
+- Distinguish filter-value escaping from DN-component escaping.
+- Allow only attribute names from validated profiles.
+- Bound the base DN server-side.
+- Keep custom matching rules confined to the relevant adapter.
 
-Ví dụ tìm người theo UID:
+Example finding a person by UID:
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -1112,147 +1112,147 @@ LdapQuery query = LdapQueryBuilder.query()
 return ldapTemplate.search(query, personMapper);
 ```
 
-profile.getUidAttribute() phải là tên attribute được cấu hình và validate lúc startup, không lấy trực tiếp từ request HTTP. Giá trị uid đi qua builder để được encode phù hợp.
+`profile.getUidAttribute()` must be configured and validated at startup—never taken directly from HTTP requests. The `uid` value flows through the builder so it is properly escaped.
 
-### 16.1. DN có base riêng
+### 16.1. Separate Base DNs
 
-Spring LDAP ContextSource có thể cấu hình base DN; các DN truyền vào và nhận về thường là relative với base đó.
+Spring LDAP `ContextSource` may configure a base DN; DNs passed in and returned are typically relative to that base.
 
-Với nhiều directory:
+With multiple directories:
 
-- Không dùng chung base DN.
-- Không nối chuỗi DN bằng dấu phẩy thủ công.
-- Dùng LdapName/Name và LdapUtils để xử lý DN.
-- Chuyển full DN và relative DN ở ranh giới adapter một cách nhất quán.
+- Never share a base DN.
+- Never manually join DNs with commas.
+- Use `LdapName`/`Name` and `LdapUtils` to manipulate DNs.
+- Convert consistently between full DNs and relative DNs at the adapter boundary.
 
-### 16.2. Matching rule khác nhau
+### 16.2. Differing Matching Rules
 
-Một server có thể so sánh case-insensitive cho attribute cụ thể; server khác có matching rule khác. Không tự lower-case tất cả giá trị trước khi ghi hoặc query.
+One server may compare a given attribute case-insensitively while another uses a different matching rule. Never blindly lowercase all values before writing or querying.
 
-Nếu nghiệp vụ yêu cầu equality theo chuẩn cụ thể:
+If business logic requires specific equality semantics:
 
-- Xác định matching rule của attribute trong schema.
-- Kiểm tra server có hỗ trợ matching rule cần dùng.
-- Dùng matching rule OID/descriptor trong adapter nếu cần.
-- Kiểm thử Unicode, khoảng trắng, normalization và case.
+- Identify the attribute's matching rule in the schema.
+- Verify the server supports the needed matching rule.
+- Use the matching rule OID/descriptor inside the adapter when needed.
+- Test Unicode, whitespace, normalization, and casing.
 
-## 17. Operational attributes và timestamps
+## 17. Operational Attributes and Timestamps
 
-Các server có thể cung cấp:
+Servers may expose:
 
-- createTimestamp, modifyTimestamp.
-- creatorsName, modifiersName.
-- AD whenCreated, whenChanged, uSNChanged, objectGUID.
-- OpenLDAP entryUUID, entryCSN.
+- `createTimestamp`, `modifyTimestamp`.
+- `creatorsName`, `modifiersName`.
+- AD `whenCreated`, `whenChanged`, `uSNChanged`, `objectGUID`.
+- OpenLDAP `entryUUID`, `entryCSN`.
 
-Tên và semantics không giống nhau:
+Names and semantics differ:
 
-| Mục tiêu | AD thường gặp | OpenLDAP thường gặp |
+| Purpose | Common in AD | Common in OpenLDAP |
 | --- | --- | --- |
-| Identifier ổn định | objectGUID | entryUUID |
-| Thời điểm tạo | whenCreated | createTimestamp |
-| Thời điểm sửa | whenChanged | modifyTimestamp |
-| Change sequence | uSNChanged | entryCSN |
+| Stable identifier | `objectGUID` | `entryUUID` |
+| Creation time | `whenCreated` | `createTimestamp` |
+| Modification time | `whenChanged` | `modifyTimestamp` |
+| Change sequence | `uSNChanged` | `entryCSN` |
 
-Đây là ví dụ phổ biến, không phải ánh xạ tương đương tuyệt đối. uSNChanged có scope và semantics theo domain controller; entryCSN liên quan replication state của OpenLDAP. Không so sánh hai giá trị như một global version chung.
+These are common mappings, not exact semantic equivalents. `uSNChanged` is scoped per domain controller; `entryCSN` ties into OpenLDAP replication state. Never compare the two as a shared global version.
 
-Operational attributes thường không được trả về nếu client không yêu cầu rõ ràng. Adapter phải yêu cầu attribute cần thiết và có quyền đọc.
+Operational attributes are typically omitted unless explicitly requested by the client. Adapters must request needed attributes explicitly and verify read permissions.
 
-## 18. Referral, replication và consistency
+## 18. Referrals, Replication, and Consistency
 
-Một server có thể là replica hoặc shadow copy. RFC 4512 mô tả server cache/shadow có thể trả kết quả search từ bản sao nhưng referral hoặc liên hệ server khác khi nhận modification.
+A server may be a replica or shadow copy. RFC 4512 notes that caching/shadow servers may answer searches from local replicas while returning referrals or contacting another server on modifications.
 
-Vì vậy:
+Consequently:
 
-- Search thành công không chứng minh write được gửi tới cùng nơi.
-- Read-after-write có thể bị ảnh hưởng bởi replication lag.
-- Multi-URL failover có thể chuyển sang replica có trạng thái khác.
-- Adapter cần biết operation nào yêu cầu authoritative read/write.
+- A successful search does not prove writes go to the same server.
+- Read-after-write may observe replication lag.
+- Multi-URL failover may route to a replica in a different state.
+- Adapters must know which operations require authoritative reads/writes.
 
-Với dữ liệu phân quyền, membership hoặc trạng thái nhạy cảm, không sử dụng replica stale nếu nghiệp vụ yêu cầu consistency mới nhất.
+For authorization, membership, or sensitive state, never read from stale replicas when business logic requires the latest consistent view.
 
-## 19. Capability discovery không thay thế contract test
+## 19. Capability Discovery Does Not Replace Contract Tests
 
-Root DSE cho biết server công bố những gì. Nó không xác minh mọi hành vi.
+Root DSE tells you what the server advertises. It does not prove every behavior works end-to-end.
 
-Ví dụ:
+Examples:
 
-- Server công bố paged results nhưng page cookie hết hạn sớm hơn dự kiến.
-- Server công bố sort control nhưng giới hạn sort key hoặc memory.
-- Schema có attribute nhưng ACL không cho service account đọc.
-- supportedSASLMechanisms thay đổi theo trạng thái session.
-- Referral được follow nhưng server đích có TLS trust khác.
+- A server advertises paged results, yet page cookies expire sooner than expected.
+- A server advertises sort control, yet restricts sort keys or memory.
+- Schema defines an attribute, yet ACLs block the service account from reading it.
+- `supportedSASLMechanisms` changes depending on session security state.
+- Referrals are followed, yet the target server uses a different TLS trust chain.
 
-Vì vậy cần hai lớp:
+Therefore, maintain two test layers:
 
-1. **Discovery test:** đọc root DSE, schema, controls và feature OID.
-2. **Behavior test:** thực hiện operation nhỏ để xác minh hành vi, quyền và semantics.
+1. **Discovery tests:** read root DSE, schemas, controls, and feature OIDs.
+2. **Behavior tests:** run small real operations verifying behavior, permissions, and semantics.
 
-Không chạy probe ghi dữ liệu lên production chỉ để khám phá capability. Dùng read-only operation hoặc fixture test có kiểm soát.
+Never run write probes against production solely to discover capabilities. Use read-only operations or controlled test fixtures.
 
-## 20. Contract test cho adapter
+## 20. Contract Tests for Adapters
 
-Tạo một bộ test dùng chung cho DirectoryPort. Mỗi adapter phải vượt qua cùng hợp đồng nghiệp vụ:
+Define one shared test suite for `DirectoryPort`. Every adapter must pass the same business contract:
 
-| Contract | Điều cần xác minh |
+| Contract | What to Verify |
 | --- | --- |
-| Find person | Tìm đúng person theo business identifier |
-| Search people | Filter, scope, paging và completeness đúng |
-| Replace email | Chỉ cập nhật attribute email |
-| Add group membership | Không tạo duplicate hoặc làm mất member hiện tại |
-| Delete membership | Chỉ xóa membership mong muốn |
-| Missing entry | Chuyển thành domain not-found nhất quán |
-| Access denied | Chuyển thành domain access denied |
-| Schema violation | Không retry mù quáng |
-| Size/time limit | Không đánh dấu kết quả partial là complete |
-| Referral | Hành vi đúng profile |
-| Unicode DN/value | Đọc và ghi chính xác |
-| Multi-valued attribute | Không mất giá trị khi đọc/ghi |
+| Find person | Locates the right person by business identifier |
+| Search people | Accurate filter, scope, paging, and completeness |
+| Replace email | Updates only the email attribute |
+| Add group membership | Avoids duplicates and preserves existing members |
+| Delete membership | Removes only the intended membership |
+| Missing entry | Translates consistently to domain not-found |
+| Access denied | Translates consistently to domain access denied |
+| Schema violation | Does not blindly retry |
+| Size/time limit | Never marks partial results as complete |
+| Referral | Follows configured profile behavior |
+| Unicode DN/value | Reads and writes accurately |
+| Multi-valued attribute | Does not drop values on read or write |
 
-### 20.1. Test riêng cho capability
+### 20.1. Capability-Specific Tests
 
-- Root DSE không có supportedControl.
-- Root DSE chỉ trả một phần attribute do ACL.
-- Paged control được công bố nhưng operation bị từ chối.
-- Referral trả partial result.
-- Schema subentry khác nhau theo naming context.
-- Server không công bố vendor name.
-- Server thay đổi capability sau upgrade.
+- Root DSE omits `supportedControl`.
+- Root DSE returns partial attributes due to ACLs.
+- Paged control is advertised yet rejected on execution.
+- Referral returns partial results.
+- Schema subentry differs per naming context.
+- Server omits vendor name.
+- Server capabilities change after upgrade.
 
-### 20.2. Test riêng cho paging
+### 20.2. Paging-Specific Tests
 
-- Kết quả có ít hơn một page.
-- Kết quả đúng một page.
-- Kết quả nhiều page.
-- Cookie null báo hết trang.
-- Cookie hết hạn.
-- Dùng nhầm connection giữa hai page.
-- Server không hỗ trợ paging.
-- Paged search đạt total size limit.
-- Caller dừng giữa chừng và giải phóng connection.
+- Result set smaller than one page.
+- Result set equal to one page.
+- Result set spanning multiple pages.
+- Null/empty cookie signals end of pages.
+- Expired cookie handling.
+- Connection mismatch between two pages.
+- Server lacks paging support.
+- Paged search hits total size limit.
+- Caller aborts mid-scan and releases connection.
 
-### 20.3. Test cho Active Directory range retrieval
+### 20.3. Active Directory Range Retrieval Tests
 
-- Attribute có ít hơn một range.
-- Attribute có đúng một range.
-- Attribute có nhiều range.
-- Response dùng range=...-*.
-- Group bị sửa giữa các lần lấy range.
-- Service account không có quyền đọc một số giá trị.
-- Không lặp vô hạn khi server trả range bất thường.
+- Attribute spans less than one range.
+- Attribute equals exactly one range.
+- Attribute spans multiple ranges.
+- Response uses `range=...-*`.
+- Group modified between range calls.
+- Service account lacks read permission on some values.
+- No infinite loops if the server returns malformed ranges.
 
-### 20.4. Test cho OpenLDAP limits
+### 20.4. OpenLDAP Limit Tests
 
-- Soft limit bị chạm.
-- Hard limit bị chạm.
-- size.unchecked chặn query không dùng index.
-- Paged search bị size.prtotal giới hạn.
-- Principal khác nhau có policy khác nhau.
-- Referral/overlay làm kết quả thay đổi.
+- Soft limit reached.
+- Hard limit reached.
+- `size.unchecked` blocks unindexed queries.
+- Paged search capped by `size.prtotal`.
+- Different principals subject to different policies.
+- Referrals/overlays alter returned results.
 
-## 21. Observability cho từng adapter
+## 21. Per-Adapter Observability
 
-Metric cần phân biệt logical directory và operation:
+Metrics must distinguish logical directory and operation:
 
 ```text
 directory=employee, operation=search-person, result=success
@@ -1262,154 +1262,154 @@ directory=employee, feature=paged-results, state=enabled
 directory=employee, feature=range-retrieval, state=enabled
 ```
 
-Theo dõi:
+Monitor:
 
-- Latency p50/p95/p99 theo operation.
-- Success/error/partial result rate.
-- LDAP result code và exception category.
-- Số page và tổng entry được đọc.
-- Paging cookie expired/rejected count.
+- Latency p50/p95/p99 per operation.
+- Success/error/partial-result rates.
+- LDAP result codes and exception categories.
+- Page count and total entries read.
+- Paging cookie expired/rejected counts.
 - Range retrieval round trips.
-- Pool active/idle/waiters.
-- Referral follow/throw/ignore count.
+- Pool active/idle/waiter counts.
+- Referral follow/throw/ignore counts.
 - Capability probe success/failure.
 - Schema fingerprint/version drift.
 
-Không dùng full DN, UID, email, filter hoặc cookie làm metric label. Dữ liệu đó có cardinality cao và có thể chứa thông tin cá nhân hoặc token nội bộ.
+Never use full DNs, UIDs, emails, filters, or cookies as metric labels. They have high cardinality and may expose personal data or internal tokens.
 
-## 22. Quản lý thay đổi khi nâng cấp server
+## 22. Change Management During Server Upgrades
 
-Nâng cấp directory server có thể thay đổi:
+Directory server upgrades can change:
 
-- Supported controls/features.
-- Schema extension.
-- Default query policy.
-- TLS/certificate.
-- SASL mechanism.
+- Supported controls and features.
+- Schema extensions.
+- Default query policies.
+- TLS/certificates.
+- SASL mechanisms.
 - Referral behavior.
 - Replication behavior.
 - Attribute range/paging behavior.
 
-Pipeline release nên:
+Release pipelines should:
 
-1. Chạy discovery test với server version mới.
-2. So sánh root DSE capability.
-3. So sánh schema fingerprint.
-4. Chạy contract test cho adapter.
-5. Chạy load test search/paging.
-6. Kiểm tra query policy và limits.
-7. Kiểm tra read-after-write/replication.
-8. Chỉ chuyển traffic sau khi profile được xác nhận.
+1. Run discovery tests against the new server version.
+2. Diff root DSE capabilities.
+3. Diff schema fingerprints.
+4. Run adapter contract tests.
+5. Run search/paging load tests.
+6. Verify query policies and limits.
+7. Verify read-after-write and replication.
+8. Shift traffic only after the profile is validated.
 
-Không tự động đổi adapter chỉ vì server version string thay đổi. Profile mới phải được kiểm thử và phê duyệt.
+Never swap adapters automatically just because a server version string changed. New profiles must be tested and approved.
 
-## 23. Những anti-pattern cần tránh
+## 23. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Rải điều kiện theo vendor trong service | Khó kiểm thử và khó nâng cấp | Profile + adapter strategy |
-| Coi mọi server hỗ trợ paged results | Search thất bại hoặc thiếu dữ liệu | Capability probe và behavior test |
-| Dùng một page size rất lớn | Vượt hard limit, tăng tải | Page size cấu hình và đo thực tế |
-| Cắt danh sách ở client sau khi tải toàn bộ | Tốn memory và network | Server-side paging hoặc giới hạn rõ |
-| Coi member trả đầy đủ mọi group member | Bỏ sót giá trị khi AD range retrieval | Range strategy |
-| Coi memberOf luôn authoritative | Sai effective membership | Profile schema và semantics |
-| Bỏ qua PartialResultException mặc định | Đồng bộ thiếu dữ liệu | Biểu diễn partial result |
-| Follow mọi referral | Credential/TLS bị gửi tới host ngoài ý muốn | Allowlist và referral policy |
-| Dùng chung ContextSource cho hai directory | Sai base, credential, schema | Bean và adapter riêng |
-| Đọc root DSE qua context có base nghiệp vụ | Nhầm base entry với root DSE | Dedicated empty-base ContextSource |
-| Dùng root DSE schema cho mọi naming context | Mapping sai partition | Discover subschema theo context |
-| Bật control non-critical dù nghiệp vụ cần nó | Server bỏ qua control nhưng app vẫn tưởng thành công | Critical control và capability validation |
-| Dùng mutable processor singleton | Cookie/state bị chia sẻ giữa request | Processor theo search/session |
-| Hardcode default limit của vendor | Hỏng sau thay policy/version | Đọc policy và kiểm thử |
-| Để OID vendor lọt vào domain model | Nghiệp vụ phụ thuộc server | OID nằm trong adapter |
-| Dùng operational attribute như global version | Sai consistency/replication | Semantics riêng theo server |
+| Scattering vendor conditionals in services | Hard to test and upgrade | Profile + adapter strategy |
+| Assuming all servers support paged results | Searches fail or return missing data | Capability probe + behavior tests |
+| Using a huge page size | Hits hard limits and spikes load | Configurable page size tuned by measurement |
+| Slicing pages client-side after loading all entries | Exhausts memory and bandwidth | Server-side paging or strict limits |
+| Assuming `member` returns all group members | Misses values during AD range retrieval | Range strategy |
+| Assuming `memberOf` is always authoritative | Wrong effective memberships | Profiled schema and semantics |
+| Ignoring `PartialResultException` by default | Silent incomplete syncs | Explicit partial-result representation |
+| Following every referral blindly | Credentials/TLS sent to unintended hosts | Allowlist and referral policy |
+| Sharing one `ContextSource` across two directories | Mixed base DNs, credentials, and schemas | Dedicated beans and adapters |
+| Reading root DSE through a context with a business base | Confuses base entry with root DSE | Dedicated empty-base `ContextSource` |
+| Using root DSE schema for every naming context | Wrong partition mappings | Discover subschema per context |
+| Sending a required control as non-critical | Server ignores control while app assumes success | Critical control + capability validation |
+| Sharing a mutable processor singleton | Cookies/state leak across requests | Per-search/session processor |
+| Hardcoding vendor default limits | Breaks after policy/version changes | Inspect policies and test |
+| Leaking vendor OIDs into domain models | Business logic couples to server | Keep OIDs inside adapters |
+| Treating operational attributes as global versions | Consistency/replication bugs | Server-specific semantics |
 
-## 24. Quy trình triển khai adapter mới
+## 24. Process for Onboarding a New Adapter
 
-Khi cần hỗ trợ một directory server mới:
+When adding support for a new directory server:
 
-1. **Thu thập contract:** base DN, schema, objectClass, attribute, ACL và operation cần thiết.
-2. **Khám phá capability:** root DSE, supportedControl, supportedExtension, supportedFeatures, SASL và subschema.
-3. **Xác định khác biệt:** paging, limits, referrals, group membership, operational attributes, TLS và authentication.
-4. **Tạo profile:** khai báo các giá trị cấu hình đã được xác minh.
-5. **Implement adapter:** map domain model, query, write và error.
-6. **Chọn strategy:** paging, range retrieval, membership, referral hoặc controls.
-7. **Chạy contract tests:** cùng bộ test nghiệp vụ với adapter khác.
-8. **Chạy behavior tests:** extension và giới hạn riêng của server.
-9. **Bổ sung telemetry:** metrics/logs theo logical directory.
-10. **Triển khai canary:** xác minh kết quả và latency trước khi chuyển toàn bộ traffic.
+1. **Gather the contract:** base DN, schema, objectClasses, attributes, ACLs, and required operations.
+2. **Discover capabilities:** root DSE, `supportedControl`, `supportedExtension`, `supportedFeatures`, SASL, and subschema.
+3. **Identify differences:** paging, limits, referrals, group membership, operational attributes, TLS, and authentication.
+4. **Author the profile:** declare verified configuration values.
+5. **Implement the adapter:** map domain models, queries, writes, and errors.
+6. **Select strategies:** paging, range retrieval, membership, referrals, or controls.
+7. **Run contract tests:** same business test suite used by existing adapters.
+8. **Run behavior tests:** server-specific extensions and limits.
+9. **Add telemetry:** metrics/logs tagged by logical directory.
+10. **Canary rollout:** verify results and latency before shifting full traffic.
 
-## 25. Bài tập tự luyện
+## 25. Self-Practice Exercises
 
-**Câu 1.** Vì sao không nên chọn adapter chỉ bằng cách kiểm tra hostname có chứa AD?
+**Question 1.** Why should you not pick an adapter merely by checking whether the hostname contains `AD`?
 
-*Gợi ý:* Hostname không chứng minh server, version, capability hoặc cấu hình schema.
+*Hint:* Hostnames do not prove server product, version, capabilities, or schema configuration.
 
-**Câu 2.** Root DSE có thể cho biết những capability nào?
+**Question 2.** Which capabilities can Root DSE report?
 
-*Gợi ý:* namingContexts, supportedControl, supportedExtension, supportedFeatures, supportedLDAPVersion, supportedSASLMechanisms.
+*Hint:* `namingContexts`, `supportedControl`, `supportedExtension`, `supportedFeatures`, `supportedLDAPVersion`, `supportedSASLMechanisms`.
 
-**Câu 3.** Nếu root DSE công bố paged results control, có thể bỏ integration test không?
+**Question 3.** If root DSE advertises the paged results control, can you skip integration testing?
 
-*Gợi ý:* Không. Discovery chỉ là tín hiệu; cần test behavior, quyền, cookie và connection lifecycle.
+*Hint:* No. Discovery is only a signal; you still need to verify behavior, permissions, cookies, and connection lifecycle.
 
-**Câu 4.** Vì sao subschemaSubentry của root DSE không đủ để khẳng định schema của mọi naming context?
+**Question 4.** Why is root DSE's `subschemaSubentry` insufficient to guarantee the schema of every naming context?
 
-*Gợi ý:* RFC 4512 cảnh báo subschema được root DSE trỏ tới có thể chỉ điều khiển schema của root DSE.
+*Hint:* RFC 4512 warns that the subschema referenced by root DSE may govern only the root DSE itself.
 
-**Câu 5.** Paged results và AD range retrieval khác nhau thế nào?
+**Question 5.** How do paged results and AD range retrieval differ?
 
-*Gợi ý:* Paged results phân trang entry; range retrieval chia các giá trị của một attribute đa trị.
+*Hint:* Paged results paginate entries; range retrieval chunks values inside one multi-valued attribute.
 
-**Câu 6.** Vì sao OpenLDAP paged search vẫn có thể bị hard size limit?
+**Question 6.** Why can an OpenLDAP paged search still hit a hard size limit?
 
-*Gợi ý:* size.prtotal và hard limit có thể giới hạn tổng số kết quả, không chỉ số entry mỗi page.
+*Hint:* `size.prtotal` and hard limits can cap the total number of results, not just entries per page.
 
-**Câu 7.** Vì sao không nên trả LDAP cookie trực tiếp cho client HTTP?
+**Question 7.** Why should you not return raw LDAP cookies directly to HTTP clients?
 
-*Gợi ý:* Cookie có thể gắn với connection/server state; nên dùng opaque cursor được quản lý ở adapter.
+*Hint:* Cookies may be tied to connection/server state; use opaque cursors managed inside the adapter.
 
-**Câu 8.** Khi nào cần hai ContextSource trong cùng ứng dụng?
+**Question 8.** When do you need two `ContextSource`s in the same application?
 
-*Gợi ý:* Khi hai directory có endpoint, base DN, credentials, schema hoặc policy khác nhau.
+*Hint:* When two directories differ in endpoints, base DNs, credentials, schemas, or policies.
 
-**Câu 9.** Có nên dùng memberOf để tính effective membership trên mọi server không?
+**Question 9.** Should `memberOf` be used to compute effective membership across all servers?
 
-*Gợi ý:* Không. Attribute và semantics phụ thuộc schema/server; nested group và primary group có thể cần xử lý riêng.
+*Hint:* No. Attributes and semantics vary by schema/server; nested groups and primary groups may require dedicated handling.
 
-**Câu 10.** Nếu server không hỗ trợ control bắt buộc để tránh lost update, adapter nên làm gì?
+**Question 10.** If a server lacks support for a control required to prevent lost updates, what should the adapter do?
 
-*Gợi ý:* Không âm thầm bỏ control; fail fast hoặc dùng chiến lược đã được chứng minh tương đương.
+*Hint:* Never silently drop the control; fail fast or use a proven equivalent strategy.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-- LDAP chuẩn hóa giao thức và mô hình dữ liệu nền, nhưng không buộc mọi server có cùng schema, extension, limit và policy.
-- **Tách nghiệp vụ khỏi LDAP vendor:** dùng DirectoryPort, adapter và domain model ổn định.
-- **Root DSE là điểm bắt đầu khám phá:** đọc naming context, supported controls/extensions/features và SASL.
-- **Capability discovery không thay behavior test:** server công bố feature chưa bảo đảm mọi operation sẽ thành công trong context của ứng dụng.
-- Profile chứa base DN, schema mapping, paging, referral, membership và các policy đã được kiểm thử.
-- OpenLDAP có soft/hard limits, unchecked limit và giới hạn riêng cho paged results.
-- Active Directory có MaxPageSize, MaxQueryDuration, MaxValRange và range retrieval cho attribute đa trị.
-- Paged results phân trang entry; range retrieval phân trang giá trị trong một attribute.
-- Spring LDAP dùng DirContextProcessor để gắn/đọc controls; paged results cần giữ cùng connection giữa các page.
-- Không follow referral tùy ý hoặc bỏ qua partial result mà không biểu diễn kết quả chưa đầy đủ.
-- Không dùng member, memberOf, objectGUID, entryUUID, uSNChanged hoặc entryCSN như thể có cùng semantics trên mọi server.
-- Tách ContextSource, credentials, base DN, profile và pool khi ứng dụng dùng nhiều directory độc lập.
-- Contract test phải chạy trên từng adapter; behavior test phải kiểm tra extension, limits, schema và ACL của server thực tế.
+- LDAP standardizes the protocol and foundational data model, yet does not force every server to share the same schemas, extensions, limits, and policies.
+- **Decouple business logic from LDAP vendors:** use `DirectoryPort`, adapters, and a stable domain model.
+- **Root DSE is the starting point for discovery:** inspect naming contexts, supported controls/extensions/features, and SASL mechanisms.
+- **Capability discovery does not replace behavior tests:** a server advertising a feature does not guarantee every operation succeeds in your application's context.
+- Profiles capture base DNs, schema mappings, paging, referrals, membership, and tested policies.
+- OpenLDAP provides soft/hard limits, unchecked limits, and dedicated paged-results limits.
+- Active Directory enforces `MaxPageSize`, `MaxQueryDuration`, `MaxValRange`, and range retrieval for multi-valued attributes.
+- Paged results paginate entries; range retrieval paginates values within a single attribute.
+- Spring LDAP uses `DirContextProcessor` to attach/read controls; paged results require reusing the same connection across pages.
+- Never follow referrals blindly or ignore partial results without surfacing incomplete state.
+- Never treat `member`, `memberOf`, `objectGUID`, `entryUUID`, `uSNChanged`, or `entryCSN` as having identical semantics across servers.
+- Separate `ContextSource`, credentials, base DNs, profiles, and pools when an application accesses multiple independent directories.
+- Contract tests must run on every adapter; behavior tests must exercise real server extensions, limits, schemas, and ACLs.
 
-**Tài liệu tham khảo chính thức:**
+**Official References:**
 
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP operations, controls, search result và referrals.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): root DSE, namingContexts, supportedControl, supportedExtension, supportedFeatures và subschema discovery.
-- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): paging cookie và paged search.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP operations, controls, search results, and referrals.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): root DSE, `namingContexts`, `supportedControl`, `supportedExtension`, `supportedFeatures`, and subschema discovery.
+- [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696): paging cookies and paged searches.
 - [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): conditional operations.
-- [Spring LDAP 4.2 — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): ContextSource, referral, base DN, authentication strategy, LdapTemplate và LdapClient.
-- [Spring LDAP 4.2 — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): DirContextProcessor, controls và paged search.
-- [Spring LDAP — PagedResultsControlExchangeDirContextProcessor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html): processor cho paged results.
-- [Microsoft MS-ADTS — LDAP Policies](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3f0137a1-63df-400c-bf97-e1040f055a99): MaxPageSize, MaxQueryDuration, MaxValRange và query policies theo Windows Server release.
-- [Microsoft MS-ADTS — LDAP Extended Controls](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3c5e87db-4728-4f29-b164-01dd7d7391ea): control OID, gồm paged results, range retrieval và các extension AD.
-- [Microsoft MS-ADTS — LDAP_SERVER_RANGE_OPTION_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/83fa0a7f-e3cb-48d9-be74-43c95f96ad45): range retrieval của attribute đa trị.
-- [Microsoft — Search Filter Syntax](https://learn.microsoft.com/en-us/windows/win32/adsi/search-filter-syntax): matching rule OID, LDAP_MATCHING_RULE_IN_CHAIN và ví dụ truy vấn nested group.
-- [Microsoft MS-ADTS — LDAP Matching Rules](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/4e638665-f466-4597-93c4-12f2ebfabab5): các matching rule OID và phiên bản AD DS/AD LDS hỗ trợ.
-- [OpenLDAP 2.6 Administrator's Guide — Limits](https://www.openldap.org/doc/admin26/limits.html): soft/hard limits, unchecked limits, per-database limits và paged result limits.
-- [OpenLDAP 2.6 Administrator's Guide — Overlays](https://www.openldap.org/doc/admin26/overlays.html): overlay architecture và behavior tùy cấu hình.
+- [Spring LDAP 4.2 — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, referrals, base DN, authentication strategies, `LdapTemplate`, and `LdapClient`.
+- [Spring LDAP 4.2 — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, controls, and paged searches.
+- [Spring LDAP — PagedResultsControlExchangeDirContextProcessor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html): processor for paged results.
+- [Microsoft MS-ADTS — LDAP Policies](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3f0137a1-63df-400c-bf97-e1040f055a99): `MaxPageSize`, `MaxQueryDuration`, `MaxValRange`, and query policies by Windows Server release.
+- [Microsoft MS-ADTS — LDAP Extended Controls](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3c5e87db-4728-4f29-b164-01dd7d7391ea): control OIDs including paged results, range retrieval, and AD extensions.
+- [Microsoft MS-ADTS — LDAP_SERVER_RANGE_OPTION_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/83fa0a7f-e3cb-48d9-be74-43c95f96ad45): range retrieval of multi-valued attributes.
+- [Microsoft — Search Filter Syntax](https://learn.microsoft.com/en-us/windows/win32/adsi/search-filter-syntax): matching rule OIDs, `LDAP_MATCHING_RULE_IN_CHAIN`, and nested group query examples.
+- [Microsoft MS-ADTS — LDAP Matching Rules](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/4e638665-f466-4597-93c4-12f2ebfabab5): matching rule OIDs and supported AD DS / AD LDS versions.
+- [OpenLDAP 2.6 Administrator's Guide — Limits](https://www.openldap.org/doc/admin26/limits.html): soft/hard limits, unchecked limits, per-database limits, and paged result limits.
+- [OpenLDAP 2.6 Administrator's Guide — Overlays](https://www.openldap.org/doc/admin26/overlays.html): overlay architecture and configuration-dependent behavior.

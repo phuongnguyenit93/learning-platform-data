@@ -1,48 +1,48 @@
-# Định danh event trong thiết kế Spring Modulith
+# Event Identity in Spring Modulith Design
 
-## 1. Vì sao phải định danh sự kiện?
+## 1. Why must events have identity?
 
-Trong kiến trúc theo module, một **domain event** thông báo rằng một sự thật nghiệp vụ đã xảy ra: `OrderPlaced`, `StockReserved`, `PaymentCaptured` hoặc `OrderConfirmed`. Spring Modulith cho phép các application module giao tiếp qua Spring application events để giảm phụ thuộc trực tiếp vào service và repository của nhau. Tuy nhiên, nếu chỉ gửi nội dung “đơn hàng đã được đặt” mà không có định danh rõ ràng, các module nhận sẽ khó trả lời:
+In a modular architecture, a **domain event** announces that a business fact has occurred: `OrderPlaced`, `StockReserved`, `PaymentCaptured`, or `OrderConfirmed`. Spring Modulith enables application modules to communicate via Spring application events to reduce direct coupling to each other's services and repositories. However, sending only the message “an order was placed” without explicit identity makes it hard for receiving modules to answer:
 
-- Đây là **lần xảy ra nào** của `OrderPlaced`, hay là bản gửi lại của một lần trước?
-- Các sự kiện `OrderPlaced → StockReserved → OrderConfirmed` có thuộc cùng một luồng đặt hàng không?
-- Sự kiện `StockReserved` được tạo **do** `OrderPlaced` nào?
-- Khi listener thất bại rồi retry, thao tác giữ kho đã thực hiện hay chưa?
-- Khi quan sát Event Publication Registry, một bản ghi publication liên quan đến sự kiện nghiệp vụ nào?
+- Which **occurrence** of `OrderPlaced` is this, or is it a redelivery of a previous one?
+- Do `OrderPlaced → StockReserved → OrderConfirmed` belong to the same order flow?
+- Which `OrderPlaced` **caused** `StockReserved` to be created?
+- When a listener fails and retries, was the stock reservation already performed or not?
+- When inspecting the Event Publication Registry, which business event does a publication record relate to?
 
-**Định danh event** là thiết kế các khóa nhận diện và mối quan hệ giữa sự kiện, đối tượng nghiệp vụ, yêu cầu khởi phát và chuỗi nguyên nhân. Định danh đúng giúp truy vết, kiểm thử, phát hiện xử lý trùng và phục hồi sau lỗi. Đây là một phần quan trọng trong module **SPRING_MODULITH_APPLICATION_EVENTS**, vốn tập trung vào publisher, listener, xử lý sau commit, registry, retry và giao tiếp đáng tin cậy giữa các module.
+**Event identity** is the design of identifying keys and relationships among the event, the business object, the originating request, and the causal chain. Proper identification supports tracing, testing, duplicate-processing detection, and error recovery. It is an essential part of the **SPRING_MODULITH_APPLICATION_EVENTS** module, which focuses on publishers, listeners, post-commit processing, the registry, retries, and reliable inter-module communication.
 
-Một nguyên tắc nền tảng: **ID của sự kiện không đồng nghĩa ID của đối tượng nghiệp vụ**. Một đơn hàng có thể trải qua nhiều sự kiện khác nhau; cùng một sự kiện có thể được nhiều listener xử lý hoặc xử lý lại.
+A foundational principle: **an event's ID is not synonymous with the business object's ID**. A single order can go through many different events; the same event can be handled by multiple listeners or reprocessed.
 
-## 2. Bốn định danh cần phân biệt
+## 2. Four identifiers to distinguish
 
-Hãy xét đơn hàng `ORD-1001`: người dùng đặt đơn, module tồn kho giữ hàng, module đơn hàng xác nhận. Các ID phục vụ những mục đích khác nhau:
+Consider order `ORD-1001`: a user places the order, the inventory module reserves stock, and the orders module confirms it. Each ID serves a distinct purpose:
 
-| Trường | Nhận diện | Thay đổi khi nào? | Dùng để |
+| Field | Identifies | When does it change? | Used for |
 | --- | --- | --- | --- |
-| `eventId` | **Một lần xảy ra** của sự kiện cụ thể | Mỗi sự kiện nghiệp vụ mới | Nhận biết sự kiện trùng, log, đối soát |
-| `aggregateId` / `orderId` | **Đối tượng nghiệp vụ** chịu tác động | Giữ nguyên trong vòng đời đối tượng | Tải trạng thái, ràng buộc bất biến, nhóm dữ liệu |
-| `correlationId` | **Toàn bộ luồng** hoặc yêu cầu nghiệp vụ liên quan | Thường giữ nguyên qua các bước trong cùng workflow | Ghép log, trace nghiệp vụ, đo thời gian end-to-end |
-| `causationId` | **Sự kiện hoặc command trực tiếp gây ra** sự kiện hiện tại | Trỏ đến bước ngay trước; có thể rỗng ở sự kiện gốc | Truy vết quan hệ nguyên nhân–kết quả |
+| `eventId` | **One occurrence** of a specific event | Each new business event | Detecting duplicate events, logging, reconciliation |
+| `aggregateId` / `orderId` | The affected **business object** | Remains constant over the object's lifecycle | Loading state, enforcing invariants, grouping data |
+| `correlationId` | The **entire flow** or related business request | Usually preserved across steps in the same workflow | Correlating logs, business tracing, end-to-end latency |
+| `causationId` | The **event or command that directly caused** the current event | Points to the immediate predecessor; may be empty on root events | Tracing cause-and-effect relationships |
 
-Ví dụ một luồng:
+Example flow:
 
 ```text
-Lần tiếp nhận đơn:
+Order receipt:
     orderId       = ORD-1001
     eventType     = OrderPlaced
     eventId       = EVT-A
     correlationId = FLOW-91
-    causationId   = null       (sự kiện gốc)
+    causationId   = null       (root event)
 
-Khi giữ hàng thành công:
+When stock reservation succeeds:
     orderId       = ORD-1001
     eventType     = StockReserved
     eventId       = EVT-B
     correlationId = FLOW-91
     causationId   = EVT-A
 
-Khi đơn được xác nhận:
+When the order is confirmed:
     orderId       = ORD-1001
     eventType     = OrderConfirmed
     eventId       = EVT-C
@@ -50,7 +50,7 @@ Khi đơn được xác nhận:
     causationId   = EVT-B
 ```
 
-`EVT-A`, `EVT-B`, `EVT-C` là nhãn minh họa; ứng dụng thực tế có thể dùng UUID. Có **ba sự kiện khác nhau** cùng tham chiếu **một đơn hàng** và **một luồng nghiệp vụ**. Nếu listener nhận lại `EVT-A`, việc giao lại vẫn mang `eventId = EVT-A`; nó không trở thành lần đặt hàng mới chỉ vì được xử lý thêm một lượt.
+`EVT-A`, `EVT-B`, and `EVT-C` are illustrative labels; real applications may use UUIDs. There are **three distinct events** all referencing **one order** and **one business flow**. If a listener receives `EVT-A` again, the redelivery still carries `eventId = EVT-A`; it does not become a new order placement merely because it is processed another time.
 
 ```mermaid
 flowchart LR
@@ -60,23 +60,23 @@ flowchart LR
     A --> B --> C
 ```
 
-Ở cả ba sự kiện, `correlationId` đều là `FLOW-91`. **Correlation** trả lời “cùng quy trình nào?”, còn **causation** trả lời “bước nào trực tiếp gây ra bước này?”.
+Across all three events, `correlationId` is `FLOW-91`. **Correlation** answers “which shared workflow?”, while **causation** answers “which step directly triggered this step?”.
 
-### 2.1. Phân biệt event ID và loại sự kiện
+### 2.1. Distinguishing event ID from event type
 
-`OrderPlaced` là **event type**: tên của một loại sự thật nghiệp vụ. `eventId` là định danh của **một instance** thuộc loại đó. Hai khách hàng đặt hai đơn khác nhau có thể tạo hai đối tượng `OrderPlaced` với hai `eventId` riêng. Ngay cả cùng một đơn, nếu nghiệp vụ cho phép một cột mốc xảy ra nhiều lần, mỗi lần thực sự xảy ra cũng cần ID riêng.
+`OrderPlaced` is the **event type**: the name of a class of business facts. `eventId` is the identifier of **one instance** of that type. Two customers placing two different orders can produce two `OrderPlaced` objects with two distinct `eventId` values. Even for the same order, if the business allows a milestone to occur multiple times, each actual occurrence needs its own ID.
 
-Không nên dùng tên class `OrderPlaced` hoặc chuỗi `"OrderPlaced"` làm khóa chống xử lý trùng, vì nó khiến mọi instance thuộc loại này bị gộp thành một.
+Do not use the class name `OrderPlaced` or the string `"OrderPlaced"` as a deduplication key, as that collapses every instance of this type into one.
 
-### 2.2. Phân biệt event ID và business ID
+### 2.2. Distinguishing event ID from business ID
 
-`orderId` trả lời “đơn nào?”, còn `eventId` trả lời “sự kiện nào?”. Ví dụ, `OrderPlaced`, `OrderConfirmed`, `OrderCancelled` đều có thể mang cùng `orderId` nhưng không có cùng `eventId`.
+`orderId` answers “which order?”, whereas `eventId` answers “which event?”. For example, `OrderPlaced`, `OrderConfirmed`, and `OrderCancelled` can share the same `orderId` but never the same `eventId`.
 
-Trong bài toán chống gửi trùng email xác nhận, **khóa nghiệp vụ** `(orderId, notificationType)` đôi khi quan trọng hơn `eventId`. Hai event khác ID vẫn có thể dẫn đến cùng một hiệu ứng không được lặp. Vì vậy, chống xử lý trùng event và bảo vệ bất biến nghiệp vụ là **hai lớp kiểm soát khác nhau**.
+In preventing duplicate confirmation emails, the **business key** `(orderId, notificationType)` is sometimes more important than `eventId`. Two events with different IDs could still lead to the same non-repeatable effect. Thus, event deduplication and business invariant protection are **two distinct layers of control**.
 
-## 3. Thiết kế hợp đồng event mang định danh
+## 3. Designing an event contract with identity
 
-Một domain event Java nên là dữ liệu bất biến, có ý nghĩa nghiệp vụ và được công bố từ module sở hữu. Ví dụ module `ordering` phát `OrderPlaced`:
+A Java domain event should be immutable data with business meaning, published by its owning module. For example, the `ordering` module publishes `OrderPlaced`:
 
 ```java
 // com/example/shop/ordering/OrderPlaced.java
@@ -106,13 +106,13 @@ public record OrderPlaced(
 }
 ```
 
-Kiểu `record` giúp các trường không thể gán lại sau khi tạo đối tượng; phần constructor kiểm tra những trường bắt buộc. `causationId` được cho phép `null` khi đây là sự kiện gốc. Trong hệ thống có phân biệt ID của **command** với ID của event, `causationId` ở event gốc cũng có thể tham chiếu command ID nếu hợp đồng quy định như vậy. Cần chọn và ghi rõ một quy ước nhất quán.
+Using a `record` prevents fields from being reassigned after construction; the compact constructor checks required fields. `causationId` is allowed to be `null` when this is the root event. In systems that distinguish **command** IDs from event IDs, `causationId` on a root event can also reference the command ID if the contract specifies that. Pick and document one consistent convention.
 
-Không phải event nào cũng bắt buộc mang cả bốn loại ID. Với một ứng dụng rất nhỏ, `eventId` và khóa đối tượng nghiệp vụ có thể đủ. Khi nhiều module phản ứng bất đồng bộ, cần kiểm soát retry hoặc điều tra quy trình đa bước, `correlationId` và `causationId` trở nên hữu ích. Tránh biến metadata thành danh sách trường không có ai quản lý hoặc dùng đến.
+Not every event is required to carry all four kinds of IDs. In a very small application, `eventId` and the business object key may be enough. When multiple modules react asynchronously, retries must be controlled, or multi-step workflows must be investigated, `correlationId` and `causationId` become valuable. Avoid turning metadata into a dumping ground of fields nobody manages or uses.
 
-### 3.1. Mô hình metadata riêng khi nhiều event chia sẻ định dạng
+### 3.1. Dedicated metadata model when multiple events share a format
 
-Khi nhiều event dùng cùng hệ định danh, có thể nhóm những giá trị chung vào value object bất biến:
+When many events use the same identity scheme, common values can be grouped into an immutable value object:
 
 ```java
 package com.example.shop.eventcontract;
@@ -138,54 +138,54 @@ public record EventMetadata(
 }
 ```
 
-Trong ví dụ, `eventcontract` là module hợp đồng công khai mà các module khác **được phép** phụ thuộc; không nên đặt `EventMetadata` ở `ordering.internal` rồi cho module `inventory` import. Cũng không cần tạo một module chia sẻ chỉ cho một DTO nếu số lượng event còn ít. Cần kiểm tra hướng phụ thuộc thực tế bằng công cụ kiến trúc của Spring Modulith.
+In this example, `eventcontract` is a public contract module that other modules are **allowed** to depend on; do not put `EventMetadata` in `ordering.internal` and have `inventory` import it. Nor is it necessary to create a shared module solely for one DTO when the number of events is still small. Verify actual dependency directions using Spring Modulith's architecture tools.
 
-`EventMetadata.causedBy(previous)` minh họa cách một sự kiện phản hồi có ID mới nhưng giữ correlation ID của chuỗi trước và chỉ ra nguồn gây ra trực tiếp. Nó không tự động truyền metadata giữa các thread hay listener: bên xử lý phải lấy ID từ event nguồn và truyền vào event mới.
+`EventMetadata.causedBy(previous)` illustrates how a downstream event gets a new ID while keeping the prior chain's correlation ID and pointing to its direct cause. It does not automatically propagate metadata across threads or listeners: the handler must extract IDs from the source event and pass them into the new event.
 
-### 3.2. Không nhét entity hoặc thông tin nhạy cảm vào ID
+### 3.2. Do not embed entities or sensitive data in IDs
 
-ID của event và correlation nên là mã **opaque**: consumer không cần suy đoán trạng thái, địa chỉ email, số thẻ hay định danh bí mật từ cấu trúc chuỗi. Payload chứa ID nghiệp vụ chỉ khi consumer có lý do sử dụng.
+Event and correlation IDs should be **opaque** tokens: consumers should never infer state, email addresses, card numbers, or secret identifiers from the string structure. Include business IDs in payloads only when consumers have a reason to use them.
 
-Không truyền JPA entity hoặc proxy Hibernate trong event để thay cho khóa đối tượng; điều đó làm rò rỉ chi tiết module, có thể gây lỗi truy cập dữ liệu lazy sau commit và khó serialization khi dùng registry bền vững.
+Do not pass JPA entities or Hibernate proxies inside an event in place of object keys; doing so leaks module details, risks lazy-loading failures after commit, and complicates serialization when using a persistent registry.
 
-## 4. Tạo event ID ở đâu và khi nào?
+## 4. Where and when should an event ID be generated?
 
-`eventId` nên được tạo **khi một sự thật nghiệp vụ mới được xác lập**. Bên chịu trách nhiệm phát sự kiện là bên chịu trách nhiệm gán ID đó; listener chỉ tiếp nhận và sử dụng, không tự thay bằng ID mới cho event đang xử lý.
+`eventId` should be created **when a new business fact is established**. The party responsible for publishing the event is responsible for assigning that ID; listeners only receive and use it without replacing it with a new ID for the event being handled.
 
-Một quy trình hợp lý:
+A sound flow:
 
-1. Nhận command và xác minh điều kiện nghiệp vụ.
-2. Xác định việc chuyển trạng thái có thật sự xảy ra hay không.
-3. Tạo event cùng `eventId` mới cho lần xảy ra đó.
-4. Phát event trong transaction của publisher.
-5. Listener sau commit tiếp nhận đúng event và ID được lưu/truyền đến nó.
+1. Receive a command and verify business preconditions.
+2. Determine whether the state transition actually occurred.
+3. Construct the event with a new `eventId` for that occurrence.
+4. Publish the event within the publisher's transaction.
+5. Post-commit listeners receive that exact event and the ID stored/delivered to them.
 
-Nếu transaction rollback, lần phát đó chưa tạo ra một cột mốc đã commit để consumer sau commit xử lý. Lần thử hợp lệ tiếp theo có thể tạo event mới. Điều quan trọng là **một cột mốc đã commit không bị biến thành nhiều event nghiệp vụ** chỉ vì HTTP request hoặc message bị gửi lại.
+If the transaction rolls back, that publication never produced a committed milestone for post-commit consumers to handle. The next valid attempt can create a new event. What matters is that **a single committed milestone is never turned into multiple business events** simply because an HTTP request or message was resent.
 
-### 4.1. UUID, UUID có thứ tự thời gian và khóa tự sinh
+### 4.1. UUIDs, time-ordered UUIDs, and auto-generated keys
 
-| Cách định danh | Ưu điểm | Điểm cần cân nhắc |
+| Identity approach | Pros | Considerations |
 | --- | --- | --- |
-| UUID ngẫu nhiên, ví dụ `UUID.randomUUID()` | Dễ tạo độc lập giữa các module, xác suất va chạm cực thấp | Không mang thứ tự thời gian đáng tin cậy |
-| UUIDv7/ULID khi thư viện và hệ thống hỗ trợ | Có đặc tính sắp xếp gần theo thời gian, hữu ích cho lưu trữ/log | Không được coi ID là timestamp chuẩn hoặc thứ tự commit tuyệt đối |
-| Sequence/identity từ database | Đơn giản trong một cơ sở dữ liệu quản lý tập trung | Phải lấy ID từ nơi cấp phát; khó duy trì duy nhất khi dữ liệu tách hệ thống |
-| Khóa kết hợp từ dữ liệu nghiệp vụ | Hữu ích cho quy tắc chống lặp một hiệu ứng cụ thể | Không thể thay thế event ID khi cùng nghiệp vụ có nhiều lần xảy ra hợp lệ |
+| Random UUID, e.g. `UUID.randomUUID()` | Easy to generate independently across modules; negligible collision probability | Carries no reliable chronological order |
+| UUIDv7/ULID when libraries and systems support them | Roughly time-sortable, helpful for storage/logs | Must not be treated as an authoritative timestamp or absolute commit order |
+| Database sequence/identity | Simple within a centrally managed database | Must fetch ID from allocator; hard to keep unique across split systems |
+| Composite key from business data | Useful for deduplicating a specific effect | Cannot replace event ID when the same business action has multiple valid occurrences |
 
-UUID ngẫu nhiên là lựa chọn thực dụng cho đa số ví dụ Spring Modulith. Nếu cần biết thứ tự nghiệp vụ, dùng **thứ tự trạng thái, version của aggregate hoặc timestamp được quản lý phù hợp**; không suy ra thứ tự commit từ chuỗi UUID ngẫu nhiên. Ngay cả UUID có tính thời gian cũng không tự bảo đảm thứ tự khi xử lý bất đồng bộ qua nhiều listener.
+Random UUIDs are a pragmatic default for most Spring Modulith examples. If business ordering is needed, use **state ordering, aggregate versions, or properly managed timestamps**; do not infer commit order from random UUID strings. Even time-ordered UUIDs do not guarantee execution order when processed asynchronously across multiple listeners.
 
-### 4.2. Vì sao không tự tạo ID mới ở listener?
+### 4.2. Why shouldn't a listener generate a new ID?
 
-Sai về ngữ nghĩa:
+Semantically wrong:
 
 ```java
 @ApplicationModuleListener
 void on(OrderPlaced event) {
-    UUID eventId = UUID.randomUUID(); // Sai nếu định dùng làm ID event nguồn
+    UUID eventId = UUID.randomUUID(); // Wrong if intended as the source event ID
     process(eventId, event.orderId());
 }
 ```
 
-Mỗi lần retry sẽ sinh ID khác, nên consumer không nhận ra cùng một event nguồn. Đúng hơn:
+Each retry generates a different ID, so the consumer fails to recognize the same source event. Instead:
 
 ```java
 @ApplicationModuleListener
@@ -194,24 +194,24 @@ void on(OrderPlaced event) {
 }
 ```
 
-Nếu listener phát **một event kết quả mới**, chẳng hạn `StockReserved`, lúc đó nó tạo **eventId mới cho `StockReserved`**, đặt `causationId = event.eventId()` và kế thừa `correlationId`. Đây là một cột mốc nghiệp vụ khác, không phải đổi ID của `OrderPlaced`.
+If the listener publishes a **new outcome event**, such as `StockReserved`, it then generates a **new `eventId` for `StockReserved`**, sets `causationId = event.eventId()`, and inherits `correlationId`. That is a different business milestone, not changing `OrderPlaced`'s ID.
 
-## 5. Phân biệt retry command, phát lại event và sự kiện mới
+## 5. Distinguishing command retries, event replays, and new events
 
-Ba tình huống sau thường bị nhầm lẫn:
+The following three scenarios are frequently confused:
 
-| Tình huống | `commandId` | `eventId` | Hành vi kỳ vọng |
+| Scenario | `commandId` | `eventId` | Expected behavior |
 | --- | --- | --- | --- |
-| Người dùng đặt đơn mới | ID command mới | ID event mới nếu tạo đơn thành công | Tạo một đơn và một sự kiện tương ứng |
-| Client retry cùng yêu cầu đã thành công | Giữ nguyên ID command | Không tạo `OrderPlaced` mới | Trả kết quả lần đầu; tránh tạo đơn mới |
-| Listener xử lý lại publication chưa hoàn tất | Không liên quan trực tiếp | **Giữ nguyên ID của event nguồn** | Hoàn tất an toàn, không áp dụng tác động trùng |
-| Một hành vi nghiệp vụ mới xảy ra với cùng đơn | ID command khác nếu có | ID event mới | Ví dụ `OrderConfirmed` sau `OrderPlaced` |
+| User places a new order | New command ID | New event ID if order creation succeeds | Create one order and one corresponding event |
+| Client retries the same already-succeeded request | Same command ID | Do not create a new `OrderPlaced` | Return the first outcome; avoid creating a duplicate order |
+| Listener reprocesses an incomplete publication | Not directly involved | **Keep the source event's ID** | Complete safely without applying duplicate side effects |
+| A new business action occurs on the same order | Different command ID if applicable | New event ID | E.g., `OrderConfirmed` after `OrderPlaced` |
 
-**`commandId`** hoặc **idempotency key của request** nhận diện yêu cầu logic từ client. **`eventId`** nhận diện sự kiện phát sinh từ thay đổi nghiệp vụ được chấp nhận. Nếu request thành công nhưng client mất kết nối rồi retry, hệ thống phải xác định đó là **cùng command** để không tạo ra đơn và event trùng.
+**`commandId`** or a **request idempotency key** identifies a logical request from a client. **`eventId`** identifies an event emitted from an accepted business change. If a request succeeds but the client loses connection and retries, the system must recognize it as the **same command** so it does not create duplicate orders and events.
 
-Định danh event chỉ giải quyết một phần vấn đề này. Cần một ràng buộc nghiệp vụ hoặc cơ chế idempotency ở command handler.
+Event identity solves only part of this problem. A business constraint or idempotency mechanism is also needed in the command handler.
 
-### 5.1. Publisher tránh phát event mới khi client gửi lại request
+### 5.1. Publisher avoiding new events when a client resends a request
 
 ```java
 // com/example/shop/ordering/PlaceOrder.java
@@ -251,7 +251,7 @@ class OrderingService {
 
     @Transactional
     public UUID place(PlaceOrder command) {
-        // createIfAbsent phải chống tranh chấp theo commandId trong database.
+        // createIfAbsent must prevent races on commandId in the database.
         CreationResult result = orders.createIfAbsent(
                 command.commandId(), command.productId(), command.quantity());
 
@@ -261,8 +261,8 @@ class OrderingService {
                     result.orderId(),
                     command.productId(),
                     command.quantity(),
-                    command.commandId(),  // correlationId của luồng này
-                    null,                 // sự kiện gốc, không có event gây ra
+                    command.commandId(),  // correlationId for this flow
+                    null,                 // root event, no causing event
                     Instant.now()));
         }
 
@@ -271,15 +271,15 @@ class OrderingService {
 }
 ```
 
-`OrderRepository` và `CreationResult` trong ví dụ là các kiểu **nội bộ cần được triển khai thêm**. Phương thức `createIfAbsent` phải dựa vào khóa duy nhất trên `commandId` và được bảo vệ khi hai request cạnh tranh. Không thể chỉ `SELECT` kiểm tra rồi `INSERT` mà không có cơ chế khóa/ràng buộc dữ liệu.
+`OrderRepository` and `CreationResult` in the example are **internal types requiring full implementation**. `createIfAbsent` must rely on a unique constraint on `commandId` and be protected when two requests race. You cannot simply `SELECT` to check and then `INSERT` without locking or database constraints.
 
-Một request mới với cùng `commandId` nhưng payload khác phải bị từ chối hoặc xử lý theo chính sách rõ ràng; không được ngầm trả kết quả của một lệnh khác. Khi command đã thành công, lần retry không phát `OrderPlaced` mới vì `newlyCreated() == false`.
+A new request with the same `commandId` but a different payload must be rejected or handled according to an explicit policy; never silently return the result of a different command. Once the command has succeeded, a retry does not emit a new `OrderPlaced` because `newlyCreated() == false`.
 
-Đoạn mã tập trung vào **định danh**: chưa cung cấp schema repository, validation đầy đủ, xử lý concurrent insert hoặc logic khác. Khi triển khai thực tế, các bước tạo đơn và phát sự kiện cần nằm trong transaction phù hợp; với cơ chế registry bền vững phải kiểm tra cấu hình lưu publication cùng ranh giới giao dịch.
+The snippet focuses on **identity**: it omits repository schemas, full validation, concurrent insert handling, and other logic. In a real implementation, order creation and event publication must sit within an appropriate transaction; with a persistent registry, verify publication persistence configuration alongside transaction boundaries.
 
-## 6. Bảo toàn correlation ID và causation ID qua các module
+## 6. Preserving correlation ID and causation ID across modules
 
-Giả sử `ordering` phát `OrderPlaced`; `inventory` xử lý và công bố `StockReserved`.
+Suppose `ordering` publishes `OrderPlaced`; `inventory` handles it and publishes `StockReserved`.
 
 ```java
 // com/example/shop/inventory/StockReserved.java
@@ -296,36 +296,36 @@ public record StockReserved(
         Instant occurredAt) {}
 ```
 
-Khi sự kiện `OrderPlaced` đã được xử lý thành công:
+Once `OrderPlaced` has been processed successfully:
 
 ```java
 StockReserved reserved = new StockReserved(
-        UUID.randomUUID(),     // eventId mới cho StockReserved
-        placed.orderId(),      // cùng đối tượng nghiệp vụ
-        placed.correlationId(),// giữ nguyên ID của workflow
-        placed.eventId(),      // OrderPlaced gây ra StockReserved
+        UUID.randomUUID(),     // new eventId for StockReserved
+        placed.orderId(),      // same business object
+        placed.correlationId(),// preserve workflow ID
+        placed.eventId(),      // OrderPlaced caused StockReserved
         Instant.now());
 
 publisher.publishEvent(reserved);
 ```
 
-`placed` là event `OrderPlaced` nguồn do listener nhận, còn `publisher` là `ApplicationEventPublisher` được inject vào module `inventory`.
+`placed` is the source `OrderPlaced` event received by the listener, and `publisher` is the `ApplicationEventPublisher` injected into the `inventory` module.
 
-Nếu `fulfillment` tiếp tục tạo `OrderConfirmed` từ `StockReserved`, `OrderConfirmed.causationId` phải trỏ đến **`StockReserved.eventId`**, không trỏ ngược mọi lần về `OrderPlaced.eventId`. Khi muốn biết cả chuỗi thuộc cùng hành trình đặt hàng, dùng `correlationId`.
+If `fulfillment` goes on to produce `OrderConfirmed` from `StockReserved`, `OrderConfirmed.causationId` must point to **`StockReserved.eventId`**, rather than always pointing back to `OrderPlaced.eventId`. When you want to find the entire chain belonging to the same order journey, use `correlationId`.
 
-Điều này tạo thành đồ thị nguyên nhân rõ ràng, giúp phân biệt:
+This creates a clear causal graph, distinguishing:
 
-- **Một–nhiều:** một `OrderPlaced` có thể kích hoạt `StockReserved` và một phản ứng phân tích dữ liệu độc lập.
-- **Nhiều–một:** một bước cuối có thể phụ thuộc nhiều điều kiện nghiệp vụ; khi đó chỉ một `causationId` có thể chưa đủ để biểu diễn mọi nguyên nhân, cần mô hình quan hệ hoặc metadata bổ sung.
-- **Chuỗi dài:** `correlationId` nối tất cả bước, `causationId` mô tả quan hệ trực tiếp.
+- **One-to-many:** a single `OrderPlaced` can trigger `StockReserved` as well as an independent analytics reaction.
+- **Many-to-one:** a downstream step may depend on multiple business conditions; in that case a single `causationId` may not suffice to represent all causes, requiring a relationship model or additional metadata.
+- **Long chains:** `correlationId` connects every step, while `causationId` records the direct relationship.
 
-Không nên tin rằng các ID này tự động được Spring truyền xuyên các luồng bất đồng bộ. Chúng là **dữ liệu trong event contract** do ứng dụng chủ động tạo và chuyển tiếp. Mã trace/span của hệ thống observability có thể tồn tại đồng thời nhưng là khái niệm khác.
+Do not assume Spring automatically propagates these IDs across asynchronous threads. They are **fields in the event contract** actively created and forwarded by application code. Technical trace/span IDs from an observability system can coexist, but are a distinct concept.
 
-## 7. Event ID, publication ID và Event Publication Registry
+## 7. Event ID, publication ID, and the Event Publication Registry
 
-Đây là sự khác biệt quan trọng trong Spring Modulith.
+This is an important distinction in Spring Modulith.
 
-**`eventId`** trong record `OrderPlaced` là định danh **nghiệp vụ do ứng dụng thiết kế**. Trong khi đó, **Event Publication Registry** theo dõi các **publication** của event dành cho các transactional event listener. Một event có thể được phân phối tới nhiều listener và tạo nhiều bản ghi theo dõi publication riêng.
+**`eventId`** inside the `OrderPlaced` record is an **application-designed business identifier**. Meanwhile, the **Event Publication Registry** tracks event **publications** targeted at transactional event listeners. A single event can be delivered to multiple listeners and generate multiple separate publication tracking records.
 
 ```text
 OrderPlaced
@@ -338,50 +338,50 @@ OrderPlaced
        +--> listener analytics       --> publication P-3
 ```
 
-| ID / khóa | Ai định nghĩa hoặc quản lý? | Đơn vị được nhận diện |
+| ID / key | Who defines or manages it? | Unit identified |
 | --- | --- | --- |
-| `eventId` trong payload | Ứng dụng/module phát | Một sự thật nghiệp vụ được công bố |
-| ID nội bộ của publication | Cơ chế Event Publication Registry | Một bản ghi giao event cho listener |
-| ID của consumer/listener | Hợp đồng hoặc hệ thống listener | Bên đang xử lý publication |
-| `(consumer, eventId)` | Ứng dụng consumer | Một lần áp dụng tác động của một event tại consumer |
+| `eventId` in payload | Publishing application/module | A published business fact |
+| Internal publication ID | Event Publication Registry mechanism | One delivery record of an event to a listener |
+| Consumer/listener ID | Listener contract or framework | The party processing the publication |
+| `(consumer, eventId)` | Consumer application | One application of an event's effect at that consumer |
 
-**Không giả định ID của publication chính là `eventId`** hoặc có thể dùng trực tiếp làm khóa idempotency nghiệp vụ. Cấu trúc và lưu trữ publication phụ thuộc implementation/phiên bản Spring Modulith; không cần gắn logic nghiệp vụ với schema nội bộ của registry.
+**Do not assume the publication ID equals `eventId`** or can be used directly as a business idempotency key. Publication structure and storage depend on the Spring Modulith implementation/version; do not couple business logic to the registry's internal schema.
 
-Khi có registry được cấu hình với triển khai lưu trữ bền vững thích hợp, quá trình khái quát:
+When the registry is configured with an appropriate durable storage implementation, the general flow is:
 
 ```mermaid
 flowchart TD
-    A["Publisher phát event<br/>eventId=EVT-A"] --> B["Registry theo dõi publication<br/>P-1 cho listener inventory"]
-    A --> C["Registry theo dõi publication<br/>P-2 cho listener notification"]
-    B --> D{Listener inventory}
-    C --> E{Listener notification}
-    D -->|Thành công| F[Hoàn tất P-1]
-    E -->|Lỗi| G[P-2 còn chưa hoàn tất]
-    G --> H[Tái xử lý theo chính sách]
+    A["Publisher emits event<br/>eventId=EVT-A"] --> B["Registry tracks publication<br/>P-1 for inventory listener"]
+    A --> C["Registry tracks publication<br/>P-2 for notification listener"]
+    B --> D{Inventory listener}
+    C --> E{Notification listener}
+    D -->|Success| F[Complete P-1]
+    E -->|Failure| G[P-2 remains incomplete]
+    G --> H[Reprocess per policy]
     H --> E
 ```
 
-Listener có thể thành công/không thành công độc lập nhau. Registry hỗ trợ nhận diện publication còn dang dở để phục vụ quan sát và tái xử lý. Cách tự động resubmit, retry, lịch chạy và chính sách giới hạn phụ thuộc cấu hình và phiên bản đang dùng; **không tự động suy ra “exactly once” từ việc có registry**.
+Listeners can succeed or fail independently. The registry helps identify incomplete publications for observability and reprocessing. Automatic resubmission, retries, scheduling, and limits depend on the active configuration and version; **never infer “exactly once” merely from having a registry**.
 
-Nếu publication được gửi lại sau lỗi, consumer phải giữ ngữ nghĩa **cùng event nguồn**, tức dùng lại `eventId` đã được payload mang theo. Khi xử lý thành công, hệ thống ghi nhận publication hoàn tất theo cơ chế registry, còn ràng buộc chống trùng trong database nghiệp vụ vẫn thuộc trách nhiệm consumer.
+If a publication is resent after a failure, the consumer must preserve the semantics of **the same source event**, meaning it reuses the `eventId` carried by the payload. Upon success, the system marks the publication complete via the registry mechanism, while duplicate-prevention constraints in the business database remain the consumer's responsibility.
 
-## 8. Idempotency: event ID cần đi cùng khóa nghiệp vụ
+## 8. Idempotency: event IDs must pair with business keys
 
-**Idempotent** nghĩa là áp dụng cùng một thao tác nhiều lần vẫn cho kết quả nghiệp vụ phù hợp như thực hiện một lần. Định danh event giúp nhận biết một event bị giao lặp, nhưng **một event ID duy nhất không đủ ngăn mọi tác động trùng**.
+**Idempotent** means applying the same operation multiple times still produces the same appropriate business outcome as executing it once. Event identity helps recognize an event delivered repeatedly, but **an event ID alone is not enough to prevent every duplicate effect**.
 
-Có hai trường hợp cần bảo vệ riêng:
+Two cases must be guarded separately:
 
-1. **Cùng event giao lại:** `OrderPlaced(eventId=A, orderId=1001)` được xử lý hai lượt. Consumer nên phát hiện `(consumerName, A)` đã hoàn tất.
-2. **Hai event khác ID nhưng cùng hiệu ứng:** `OrderPlaced(eventId=A, orderId=1001)` và `OrderPlaced(eventId=B, orderId=1001)` có thể do publisher tạo trùng. Dù `A ≠ B`, module tồn kho không được trừ hàng hai lần cho đơn `1001`.
+1. **Same event redelivered:** `OrderPlaced(eventId=A, orderId=1001)` is processed twice. The consumer should detect that `(consumerName, A)` has already completed.
+2. **Two events with different IDs but the same effect:** `OrderPlaced(eventId=A, orderId=1001)` and `OrderPlaced(eventId=B, orderId=1001)` may have been produced twice by the publisher. Even though `A ≠ B`, inventory must not deduct stock twice for order `1001`.
 
-Vì vậy nên kết hợp:
+Therefore, combine:
 
-- **Chống xử lý lặp theo event:** unique `(consumerName, eventId)`.
-- **Bảo vệ bất biến nghiệp vụ:** unique hoặc điều kiện cập nhật theo `orderId`, `paymentId`, `invoiceId`, v.v.
+- **Per-event deduplication:** unique `(consumerName, eventId)`.
+- **Business invariant protection:** unique constraints or conditional updates on `orderId`, `paymentId`, `invoiceId`, etc.
 
-### 8.1. Ví dụ inbox lưu ID event đã xử lý
+### 8.1. Example inbox storing processed event IDs
 
-Với PostgreSQL, có thể tạo bảng:
+With PostgreSQL, you can create a table:
 
 ```sql
 CREATE TABLE consumed_event (
@@ -392,7 +392,7 @@ CREATE TABLE consumed_event (
 );
 ```
 
-Một repository dùng `JdbcTemplate` để đăng ký việc xử lý:
+A repository using `JdbcTemplate` to register processing:
 
 ```java
 // inventory/internal/ConsumedEventRepository.java
@@ -422,9 +422,9 @@ class ConsumedEventRepository {
 }
 ```
 
-`ON CONFLICT DO NOTHING` là cú pháp PostgreSQL; với database khác cần cách upsert tương đương. Repository phải chạy **trong cùng transaction** với thay đổi nghiệp vụ mà consumer thực hiện. Nếu thao tác nghiệp vụ thất bại và transaction rollback, dấu đã xử lý cũng rollback để lần retry sau không bị bỏ qua sai.
+`ON CONFLICT DO NOTHING` is PostgreSQL syntax; other databases require an equivalent upsert. The repository must run **within the same transaction** as the consumer's business update. If the business operation fails and the transaction rolls back, the processed marker rolls back too so the next retry is not wrongly skipped.
 
-### 8.2. Listener dùng cả event ID và khóa đơn hàng
+### 8.2. Listener using both event ID and order key
 
 ```java
 // inventory/internal/OrderPlacedListener.java
@@ -449,11 +449,11 @@ class OrderPlacedListener {
     @ApplicationModuleListener
     void on(OrderPlaced event) {
         if (!consumed.registerOnce("inventory.OrderPlaced", event.eventId())) {
-            return; // Event này đã được xử lý thành công trước đó.
+            return; // This event was already processed successfully.
         }
 
-        // reserveOnce cần chống giữ/trừ tồn kho trùng theo orderId.
-        // Cả registerOnce và reserveOnce phải dùng cùng transaction.
+        // reserveOnce must guard against duplicate reservation/deduction per orderId.
+        // Both registerOnce and reserveOnce must share the same transaction.
         stock.reserveOnce(event.orderId(),
                           event.productId(),
                           event.quantity());
@@ -461,52 +461,52 @@ class OrderPlacedListener {
 }
 ```
 
-`StockReservations` là thành phần nghiệp vụ nội bộ cần được triển khai. `reserveOnce` cần xử lý thiếu tồn kho thành kết quả nghiệp vụ thích hợp (`StockReservationRejected`) và không tự giảm số lượng tồn kho hai lần. Nếu phát event kết quả, event phải nằm trong transaction cập nhật tồn kho phù hợp và có ID mới, correlation ID kế thừa từ event nguồn.
+`StockReservations` is an internal business component to be implemented. `reserveOnce` should handle insufficient stock as an appropriate business outcome (`StockReservationRejected`) and never deduct inventory twice. If it emits an outcome event, that event must be produced within the stock-update transaction with a new ID and a `correlationId` inherited from the source event.
 
-`@ApplicationModuleListener` trong Spring Modulith kết hợp cơ chế transactional listener bất đồng bộ với giao dịch riêng. Ví dụ này dựa vào cùng transaction dành cho listener; không được để `registerOnce` tự commit riêng trước khi `reserveOnce` bắt đầu.
+Spring Modulith's `@ApplicationModuleListener` combines an asynchronous transactional listener with its own transaction. This example relies on sharing that listener transaction; never allow `registerOnce` to commit separately before `reserveOnce` starts.
 
-**Tình huống cần lưu ý:** nếu `stock.reserveOnce(...)` gọi hệ thống ngoài như dịch vụ email hoặc cổng thanh toán, transaction JDBC không thể tự rollback hành động đã xảy ra bên ngoài. Cần thiết kế idempotency key cho API đích, outbox hoặc quy trình phục hồi phù hợp. Không dựa riêng vào `consumed_event` để tuyên bố giao tác end-to-end exactly once.
+**Scenario to watch out for:** if `stock.reserveOnce(...)` calls an external system such as an email service or payment gateway, a JDBC transaction cannot automatically roll back actions that already occurred externally. Design idempotency keys on the target API, an outbox, or an appropriate recovery workflow. Never rely solely on `consumed_event` to claim end-to-end exactly-once execution.
 
-## 9. ID bền vững qua transaction và khi xử lý lại
+## 9. Stable IDs across transactions and reprocessing
 
-Một quy tắc đáng kiểm tra là **ID phải ổn định trong các bản sao hoặc lượt xử lý cùng sự kiện**. Cụ thể:
+A rule worth verifying is that **IDs must remain stable across copies or processing attempts of the same event**. Specifically:
 
-- Tạo event với ID tại publisher, rồi lưu/truyền payload ấy; đừng tạo ID lại khi serialize, log hoặc dispatch.
-- Khi listener thất bại và publication được tái xử lý, dùng `eventId` **của event gốc**.
-- Nếu producer thật sự tạo **event mới**, nó nhận ID mới; đừng tái sử dụng ID cũ cho một sự thật khác.
-- Nếu cần tồn tại qua khởi động lại, bảo đảm định dạng payload và cách deserialize có thể khôi phục ID sau khi ứng dụng nâng phiên bản.
-- Không xây hệ thống phụ thuộc vào việc event được nhận đúng thứ tự chỉ nhờ ID tăng dần.
+- Create the event with its ID at the publisher, then persist/pass that payload; do not regenerate the ID during serialization, logging, or dispatch.
+- When a listener fails and a publication is reprocessed, use the **original event's `eventId`**.
+- If the producer genuinely creates a **new event**, give it a new ID; never reuse an old ID for a different fact.
+- If events must survive restarts, ensure the payload format and deserialization can restore IDs after an application upgrade.
+- Do not build a system that relies on events arriving in order solely because IDs appear sequential.
 
-Ví dụ timeline:
+Example timeline:
 
 ```text
-T0: TX đặt đơn phát OrderPlaced(eventId=A).
-T1: TX đặt đơn commit.
-T2: Listener nhận A, ghi tồn kho rồi gặp lỗi kỹ thuật.
-T3: TX listener rollback; publication của A chưa hoàn tất.
-T4: Sau phục hồi, listener được gọi lại với A.
-T5: Consumer áp dụng một lần và publication được đánh dấu hoàn tất.
+T0: Order TX emits OrderPlaced(eventId=A).
+T1: Order TX commits.
+T2: Listener receives A, updates inventory, then hits a technical error.
+T3: Listener TX rolls back; publication of A remains incomplete.
+T4: Upon recovery, listener is invoked again with A.
+T5: Consumer applies once and publication is marked complete.
 ```
 
-Nếu TX ở T2 thực sự rollback, thay đổi database cùng transaction cũng rollback. Nếu một thao tác bên ngoài đã thành công trước lỗi, retry có thể gặp hiệu ứng đã xảy ra; lúc này idempotency của **hệ thống bên ngoài** hoặc hành vi đối soát mới giải quyết được tính đúng đắn.
+If the TX at T2 genuinely rolls back, database changes in that transaction also roll back. If an external operation already succeeded before the error, a retry may hit the already-applied effect; at that point, idempotency on the **external system** or reconciliation logic preserves correctness.
 
-Trường hợp **consumer đã commit xong nhưng registry chưa đánh dấu hoàn tất** cũng có thể khiến event được gọi lại. Do đó, ứng dụng không thể bỏ qua idempotency chỉ vì listener có transaction riêng hoặc registry có lưu bền vững.
+Cases where **the consumer committed but the registry has not yet marked completion** can also cause the event to be invoked again. Therefore, an application cannot omit idempotency simply because listeners have their own transactions or the registry persists publications.
 
-## 10. Định danh và thời điểm của event không phải một
+## 10. Event identity and event timestamps are not the same thing
 
-Một event có thể có nhiều mốc thời gian:
+An event can have several timestamps:
 
-| Trường / mốc | Ý nghĩa |
+| Field / milestone | Meaning |
 | --- | --- |
-| `occurredAt` | Thời điểm publisher xác lập event trong xử lý nghiệp vụ |
-| Thời điểm commit | Khi transaction gốc hoàn tất thành công |
-| Thời điểm publication được đăng ký | Khi cơ chế giao nhận theo dõi event cho listener |
-| `receivedAt` | Khi consumer bắt đầu nhận/xử lý |
-| `processedAt` | Khi consumer ghi nhận đã xử lý thành công |
+| `occurredAt` | When the publisher established the event during business processing |
+| Commit time | When the originating transaction completed successfully |
+| Publication registration time | When the delivery mechanism tracked the event for a listener |
+| `receivedAt` | When the consumer began receiving/processing it |
+| `processedAt` | When the consumer recorded successful processing |
 
-Không thể dùng `occurredAt` thay thế `eventId` để phân biệt event, vì hai event có thể có cùng timestamp ở độ phân giải ghi nhận hoặc đồng hồ các máy khác nhau có thể lệch nhau.
+`occurredAt` cannot replace `eventId` to distinguish events, because two events may share the same timestamp at recording resolution or clocks across machines can skew.
 
-`eventId` cũng không bảo đảm thứ tự nghiệp vụ. Khi cần biết sự kiện nào là bản mới nhất của một aggregate, có thể kèm `aggregateVersion` được tăng có kiểm soát:
+Nor does `eventId` guarantee business ordering. When you need to know which event is the latest for an aggregate, include a controlled incrementing `aggregateVersion`:
 
 ```java
 public record OrderStatusChanged(
@@ -516,22 +516,22 @@ public record OrderStatusChanged(
         String newStatus) {}
 ```
 
-Ví dụ `aggregateVersion = 5` là một dữ liệu nghiệp vụ riêng, **không phải** kết quả được tính từ `eventId`. Nếu consumer cần phát hiện event nhận ngoài thứ tự, nó phải giữ và kiểm tra version theo chính sách phù hợp. Thêm version không tự động khiến các listener bất đồng bộ thực thi theo thứ tự phát.
+For example, `aggregateVersion = 5` is its own business datum, **not** computed from `eventId`. If a consumer must detect out-of-order events, it must store and check the version under an appropriate policy. Adding a version does not automatically make asynchronous listeners execute in publication order.
 
-## 11. Correlation ID, tracing và bảo mật dữ liệu
+## 11. Correlation IDs, tracing, and data security
 
-**Correlation ID nghiệp vụ** và **trace ID kỹ thuật** liên quan nhưng không giống nhau:
+A **business correlation ID** and a **technical trace ID** are related but distinct:
 
-| Khía cạnh | Correlation ID | Trace ID |
+| Aspect | Correlation ID | Trace ID |
 | --- | --- | --- |
-| Phạm vi điển hình | Một workflow kéo dài, có thể qua nhiều giao dịch và retry | Một trace quan sát các thao tác được instrument |
-| Được tạo/quản lý bởi | Quy ước/hợp đồng của ứng dụng | Hạ tầng tracing, ví dụ Micrometer Tracing/OpenTelemetry |
-| Truyền vào event | Chủ động qua payload/metadata | Cần instrumentation/context propagation |
-| Dùng để | Tìm tất cả bước của cùng nghiệp vụ | Phân tích độ trễ, span và quan hệ gọi kỹ thuật |
+| Typical scope | A long-running workflow, possibly spanning transactions and retries | A single trace observing instrumented operations |
+| Created/managed by | Application convention/contract | Tracing infrastructure, e.g., Micrometer Tracing/OpenTelemetry |
+| Propagated in events | Explicitly via payload/metadata | Requires instrumentation/context propagation |
+| Used for | Finding all steps of the same business process | Analyzing latency, spans, and technical call graphs |
 
-Khi listener chạy bất đồng bộ, thread-local MDC hoặc tracing context của publisher không được bảo đảm tự tồn tại nguyên vẹn ở thread listener trong mọi cấu hình. Truyền `correlationId` như một trường event khiến việc đối chiếu nghiệp vụ rõ ràng hơn; tracing context cần được truyền theo cơ chế được framework và instrumentation hỗ trợ.
+When listeners run asynchronously, the publisher's thread-local MDC or tracing context is not guaranteed to survive intact on the listener thread in every configuration. Passing `correlationId` as an event field makes business correlation explicit; tracing context should be propagated using mechanisms supported by the framework and instrumentation.
 
-Ví dụ log khi listener xử lý:
+Example log during listener processing:
 
 ```json
 {
@@ -545,54 +545,54 @@ Ví dụ log khi listener xử lý:
 }
 ```
 
-ID giúp tìm được các bản ghi liên quan mà không cần đưa toàn bộ payload vào log. Tránh mã hóa địa chỉ email, số điện thoại, token hoặc dữ liệu nhạy cảm vào correlation ID. Cũng không mặc định rằng có ID là đã có đủ dashboard/metric; cần cấu hình logging và observability.
+IDs make it easy to locate related records without dumping entire payloads into logs. Avoid encoding email addresses, phone numbers, tokens, or sensitive data into correlation IDs. Nor should you assume having IDs means dashboards/metrics are ready; logging and observability must still be configured.
 
-## 12. Tiến hóa event contract mà vẫn giữ định danh
+## 12. Evolving event contracts while preserving identity
 
-Khi bổ sung trường vào `OrderPlaced`, logic nghiệp vụ và event ID phải vẫn có ý nghĩa ổn định. Một số lưu ý:
+When adding fields to `OrderPlaced`, business logic and event IDs must retain stable semantics. Key considerations:
 
-1. **Không đổi nghĩa `eventId` giữa các phiên bản.** Nếu ban đầu nó là ID của lần xảy ra, đừng chuyển thành `orderId` chỉ vì thuận tiện.
-2. **Giữ quan hệ nguồn–đích.** Consumer phát event mới vẫn dùng `causationId` trỏ đến ID sự kiện nguồn đã gây ra nó.
-3. **Đảm bảo publication chưa hoàn tất đọc được.** Khi registry lưu payload bền vững, nâng phiên bản class/serializer cần đánh giá bản ghi cũ còn trong lưu trữ.
-4. **Không tái sử dụng ID của event cũ cho một event thay thế có nghĩa khác.** Khi cột mốc mới xảy ra, tạo ID mới và liên hệ bằng metadata.
-5. **Đặt ownership rõ ràng.** Module phát sở hữu semantic contract; module nhận không tự ý “sửa” event để khớp mô hình nội bộ của mình.
+1. **Do not change the meaning of `eventId` across versions.** If it originally meant occurrence ID, do not switch it to `orderId` out of convenience.
+2. **Preserve source–target relationships.** Consumers emitting downstream events still set `causationId` to the source event ID that triggered them.
+3. **Ensure incomplete publications remain readable.** When the registry persists payloads durably, upgrading classes/serializers requires evaluating legacy records still in storage.
+4. **Never reuse an old event's ID for a replacement event with a different meaning.** When a new milestone occurs, generate a new ID and link via metadata.
+5. **Define clear ownership.** The publishing module owns the semantic contract; receiving modules do not unilaterally “alter” events to fit their internal models.
 
-Với giao tiếp nội bộ một lần build, thay đổi kiểu Java có thể được trình biên dịch phát hiện. Nhưng khi dữ liệu được lưu cho retry hoặc truyền qua broker, tương thích serialization và version hóa cần được quản lý rõ. Định danh ổn định là điều kiện cần để đối soát, **không thay thế** thiết kế phiên bản hợp đồng.
+In a single-build modular monolith, Java type changes may be caught by the compiler. However, when data is persisted for retries or sent over a broker, serialization compatibility and versioning must be explicitly managed. Stable identity is a prerequisite for reconciliation, **not a substitute** for contract version design.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Vì sao sai? | Cách xử lý |
+| Mistake | Why is it wrong? | How to fix |
 | --- | --- | --- |
-| Dùng `orderId` làm `eventId` của mọi event | Nhiều cột mốc khác nhau của cùng đơn bị nhập làm một | Mỗi lần xảy ra có `eventId` riêng; giữ `orderId` riêng |
-| Tạo UUID mới mỗi lần listener nhận lại | Retry bị hiểu thành event khác | Dùng `event.eventId()` từ publisher |
-| Chỉ dedup bằng `eventId` khi thao tác có thể trùng business effect | Hai event khác ID vẫn có thể trừ hàng hai lần | Bảo vệ thêm `orderId`/khóa nghiệp vụ |
-| Dùng một ID cho correlation và causation ở mọi bước | Mất quan hệ nguyên nhân trực tiếp | Correlation giữ nguyên; causation trỏ tới event nguồn gần nhất |
-| Cho rằng UUID cung cấp thứ tự commit | Thứ tự ID không phản ánh chắc chắn thứ tự xử lý | Dùng version, trạng thái và quy tắc ordering phù hợp |
-| Coi publication ID của registry là domain event ID | Registry theo dõi từng publication/listener | Phân biệt identity tầng nghiệp vụ và tầng giao nhận |
-| Bỏ qua retry vì dùng `@ApplicationModuleListener` | Sau commit và bất đồng bộ không loại trừ lỗi | Registry, retry policy, idempotency và giám sát |
-| Ghi inbox ID ở transaction khác với cập nhật nghiệp vụ | Có thể đánh dấu thành công khi tác động chưa hoàn tất | Cùng transaction với thay đổi local |
-| Nhét toàn bộ entity vào event | Rò rỉ nội bộ, lỗi persistence và serialization | Event payload bất biến, tối thiểu, dùng public contract |
-| Dùng `occurredAt` làm khóa duy nhất | Timestamp không đủ bảo đảm duy nhất | Dùng event ID thực sự |
+| Using `orderId` as `eventId` for every event | Multiple distinct milestones of the same order collapse into one | Give each occurrence its own `eventId`; keep `orderId` separate |
+| Generating a new UUID every time a listener receives a retry | Retries look like different events | Use `event.eventId()` from the publisher |
+| Deduplicating only by `eventId` when effects can collide | Two events with different IDs can still deduct stock twice | Also guard via `orderId`/business key |
+| Using one ID for correlation and causation at every step | Loses direct causal links | Keep correlation constant; point causation to the immediate source event |
+| Assuming UUIDs provide commit ordering | ID order does not reliably reflect processing order | Use versions, states, and explicit ordering rules |
+| Treating the registry's publication ID as the domain event ID | The registry tracks per-publication/listener records | Separate business-layer identity from delivery-layer identity |
+| Skipping retries because `@ApplicationModuleListener` is used | Post-commit and asynchronous execution do not eliminate failures | Configure registry, retry policy, idempotency, and monitoring |
+| Recording inbox ID in a different transaction from business updates | May mark success when local changes never committed | Share the same transaction as local changes |
+| Stuffing an entire entity into the event | Leaks internals; breaks persistence and serialization | Use an immutable, minimal payload as a public contract |
+| Using `occurredAt` as a unique key | Timestamps cannot guarantee uniqueness | Use a real event ID |
 
-## 14. Chiến lược kiểm thử định danh event
+## 14. Testing strategy for event identity
 
-Kiểm thử nên xác minh không chỉ việc **có** event, mà cả **đúng ID và đúng quan hệ** giữa các bước.
+Tests should verify not only that an event **exists**, but also **correct IDs and relationships** across steps.
 
-| Tình huống kiểm thử | Kỳ vọng |
+| Test scenario | Expectation |
 | --- | --- |
-| Hai đơn mới được đặt | Hai `eventId` khác nhau; `orderId` đúng từng đơn |
-| Cùng command được gửi lại sau khi commit | Không sinh thêm đơn hoặc `OrderPlaced` mới |
-| Event gốc `OrderPlaced` | `eventId` không rỗng, `correlationId` có giá trị, `causationId` theo quy ước root |
-| Từ `OrderPlaced` phát `StockReserved` | Event ID mới; correlation ID giữ nguyên; causation ID bằng event ID nguồn |
-| Listener nhận lại cùng `eventId` | Không giảm tồn kho hoặc áp dụng cùng tác động hai lần |
-| Nhận hai event khác ID cho cùng `orderId` | Bất biến nghiệp vụ vẫn giữ; không reserve trùng |
-| Listener thất bại giữa transaction | Dấu đã xử lý và cập nhật local rollback cùng nhau |
-| Event được xử lý lại từ registry | Payload vẫn giữ ID gốc; kết quả consumer idempotent |
-| Nâng phiên bản ứng dụng khi còn publication | Bản ghi event cũ vẫn có thể được đọc/khôi phục hoặc được migration phù hợp |
+| Two new orders placed | Two distinct `eventId` values; each carries its own `orderId` |
+| Same command resent after commit | Does not create an extra order or a new `OrderPlaced` |
+| Root `OrderPlaced` event | Non-null `eventId`, valid `correlationId`, `causationId` follows root convention |
+| `StockReserved` emitted from `OrderPlaced` | New event ID; correlation ID preserved; causation ID equals source event ID |
+| Listener receives the same `eventId` again | Does not deduct stock or apply the same effect twice |
+| Two events with different IDs for the same `orderId` | Business invariant holds; no duplicate reservation |
+| Listener fails mid-transaction | Processed marker and local update roll back together |
+| Event reprocessed from registry | Payload preserves original ID; consumer outcome is idempotent |
+| App upgraded while publications remain | Legacy event records can still be read/recovered or appropriately migrated |
 
-### 14.1. Kiểm tra quy ước ID ngay ở unit test
+### 14.1. Testing ID conventions directly in unit tests
 
-Ví dụ kiểm tra một event kết quả có quan hệ nhân quả phù hợp:
+Example testing that an outcome event has the proper causal relationship:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -624,11 +624,11 @@ class EventIdentityTest {
 }
 ```
 
-Test minh họa giả định import hai record `OrderPlaced` và `StockReserved` từ public API tương ứng. Nó kiểm tra quy ước của các giá trị được tạo; **chưa chứng minh** một workflow thật tự động truyền metadata đúng. Khi triển khai hãy bổ sung integration test gọi publisher và listener thật, kiểm tra ID ở sự kiện thực tế consumer phát ra.
+The illustrative test assumes importing `OrderPlaced` and `StockReserved` from their respective public APIs. It verifies the convention of constructed values; it **does not yet prove** a real workflow automatically propagates metadata correctly. In implementation, add integration tests invoking the real publisher and listener and checking IDs on actual emitted consumer events.
 
-### 14.2. Kiểm thử ranh giới kiến trúc
+### 14.2. Architecture boundary tests
 
-Spring Modulith có thể xác minh phụ thuộc của application module:
+Spring Modulith can verify application module dependencies:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -643,40 +643,40 @@ class ModulithArchitectureTest {
 }
 ```
 
-Record event dùng giữa các module phải nằm trong API công khai/named interface hợp lệ. Nếu listener của `inventory` import `ordering.internal.OrderRepository` chỉ để lấy ID đơn, cần chỉnh event contract hoặc cung cấp public API thích hợp. Test kiến trúc giúp phát hiện phụ thuộc không mong muốn và vòng phụ thuộc; cần thêm dependencies JUnit/Spring Modulith cho dự án thực tế.
+Event records shared across modules must reside in a valid public API/named interface. If `inventory`'s listener imports `ordering.internal.OrderRepository` just to fetch an order ID, adjust the event contract or provide an appropriate public API. Architecture tests catch unwanted dependencies and cycles; add JUnit/Spring Modulith dependencies in a real project.
 
-### 14.3. Kiểm thử retry và publication bền vững
+### 14.3. Testing retries and durable publications
 
-Đối với Event Publication Registry, cần kiểm thử bằng cấu hình lưu trữ thật hoặc môi trường kiểm thử tương đương:
+For the Event Publication Registry, test against a real persistence configuration or equivalent test environment:
 
-1. Transaction publisher commit và tạo publication được theo dõi.
-2. Listener ném lỗi có chủ đích; kiểm tra publication vẫn chưa hoàn tất.
-3. Tái xử lý theo API/cơ chế được phiên bản Spring Modulith hỗ trợ.
-4. Đối chiếu `eventId` trước và sau retry: phải **giữ nguyên**.
-5. Kiểm tra tồn kho, đơn hàng hoặc email theo khóa nghiệp vụ: tác động không bị lặp.
-6. Sau listener hoàn tất, kiểm tra publication được đánh dấu hoàn tất theo registry.
+1. Publisher transaction commits and creates tracked publications.
+2. Listener intentionally throws an exception; verify the publication remains incomplete.
+3. Reprocess via the API/mechanism supported by your Spring Modulith version.
+4. Compare `eventId` before and after retry: it must **remain unchanged**.
+5. Inspect inventory, orders, or emails by business key: effects are not duplicated.
+6. After the listener succeeds, verify the publication is marked complete in the registry.
 
-Không nên chỉ dùng `Thread.sleep(...)` cố định để chờ listener bất đồng bộ; hãy đợi điều kiện có timeout hoặc dùng hỗ trợ test của Spring Modulith, chẳng hạn `@ApplicationModuleTest` và API kịch bản sự kiện theo phiên bản dự án.
+Do not rely solely on fixed `Thread.sleep(...)` calls to wait for asynchronous listeners; wait on conditions with a timeout or use Spring Modulith's test support such as `@ApplicationModuleTest` and the event scenario API per your project version.
 
-## 15. Bài tập thực hành
+## 15. Practice exercise
 
-**Bối cảnh:** Ứng dụng gồm các module `ordering`, `inventory`, `fulfillment` và `notification`. Khi khách đặt đơn thành công, `ordering` phát `OrderPlaced`. `inventory` giữ hàng rồi phát `StockReserved`. `fulfillment` xác nhận đơn và phát `OrderConfirmed`; `notification` gửi xác nhận sau khi trạng thái đơn đã commit.
+**Context:** An application consists of `ordering`, `inventory`, `fulfillment`, and `notification` modules. When a customer places an order successfully, `ordering` publishes `OrderPlaced`. `inventory` reserves stock and publishes `StockReserved`. `fulfillment` confirms the order and publishes `OrderConfirmed`; `notification` sends confirmation after the order state has committed.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Định nghĩa các contract `OrderPlaced`, `StockReserved`, `OrderConfirmed` với `eventId`, `orderId`, `correlationId`, `causationId`, `occurredAt`. Chọn rõ event owner.
-2. Tại publisher, tạo `eventId` một lần cho mỗi thay đổi nghiệp vụ thực sự. Sử dụng `commandId` từ request để tránh tạo đơn và event trùng khi client retry.
-3. Khi `inventory` phát `StockReserved`, tạo event ID mới, giữ correlation ID và trỏ causation ID đến `OrderPlaced.eventId`.
-4. Khi `fulfillment` xử lý `StockReserved`, giữ `correlationId`; khi tạo `OrderConfirmed`, `causationId` phải bằng ID của `StockReserved`.
-5. Dùng `@ApplicationModuleListener` cho một bước sau commit, thêm bảng inbox có unique `(consumerName, eventId)` và quy tắc nghiệp vụ chỉ giữ hàng một lần cho `orderId`.
-6. Gây lỗi ở listener rồi tái xử lý publication theo cấu hình Event Publication Registry của dự án. Xác minh ID gốc vẫn giữ nguyên.
-7. Tạo log có `eventType`, `eventId`, `orderId`, `correlationId`, `causationId`, listener và kết quả để truy vết toàn luồng.
-8. Kiểm thử hai event cùng `orderId` nhưng khác `eventId`; việc giữ tồn kho hoặc gửi xác nhận vẫn phải đúng bất biến nghiệp vụ.
+1. Define contracts `OrderPlaced`, `StockReserved`, and `OrderConfirmed` with `eventId`, `orderId`, `correlationId`, `causationId`, and `occurredAt`. Clearly assign the event owner.
+2. At the publisher, generate `eventId` once per genuine business change. Use `commandId` from the request to prevent duplicate orders and events when a client retries.
+3. When `inventory` publishes `StockReserved`, generate a new event ID, keep the correlation ID, and point the causation ID to `OrderPlaced.eventId`.
+4. When `fulfillment` handles `StockReserved`, preserve `correlationId`; when creating `OrderConfirmed`, `causationId` must equal `StockReserved`'s ID.
+5. Use `@ApplicationModuleListener` for a post-commit step, add an inbox table with unique `(consumerName, eventId)`, and enforce a business rule allowing stock reservation only once per `orderId`.
+6. Trigger a failure in the listener and reprocess the publication per the project's Event Publication Registry configuration. Verify the original ID remains unchanged.
+7. Produce logs containing `eventType`, `eventId`, `orderId`, `correlationId`, `causationId`, listener, and outcome to trace the entire flow.
+8. Test two events with the same `orderId` but different `eventId` values; stock reservation or confirmation delivery must still preserve business invariants.
 
-**Câu hỏi tự kiểm tra:** Nếu một `OrderPlaced` đã được xử lý thành công bởi `analytics` nhưng thất bại tại `inventory`, có bao nhiêu event nghiệp vụ đã xảy ra và registry cần theo dõi điều gì? Khi retry `inventory`, có tạo `eventId` mới hay không? Nếu hai request trùng cùng tạo ra hai event khác ID cho một `orderId`, lớp kiểm soát nào giúp tránh giữ hàng hai lần?
+**Self-check questions:** If an `OrderPlaced` succeeded in `analytics` yet failed in `inventory`, how many business events occurred and what must the registry track? When retrying `inventory`, should a new `eventId` be generated? If two duplicate requests accidentally produce two events with different IDs for one `orderId`, which control layer prevents reserving stock twice?
 
-**Tiêu chí hoàn thành:** Học viên phân biệt được ID của event, aggregate, correlation, causation và publication; xây dựng được record bất biến và code publisher/listener; giữ được ID xuyên retry; kiểm tra idempotency ở cả cấp event và nghiệp vụ; quan sát được một luồng xuyên module.
+**Completion criteria:** Learners can distinguish event, aggregate, correlation, causation, and publication IDs; build immutable records and publisher/listener code; preserve IDs across retries; verify idempotency at both event and business levels; and trace a cross-module flow.
 
-## 16. Ghi nhớ
+## 16. Key takeaway
 
-Định danh event là nền tảng để tổ chức giao tiếp giữa các module Spring Modulith đáng tin cậy. **`eventId`** xác định một sự kiện đã xảy ra; **`orderId`/aggregate ID** xác định đối tượng nghiệp vụ; **`correlationId`** nối những bước của cùng workflow; **`causationId`** ghi quan hệ nguyên nhân trực tiếp. Event Publication Registry theo dõi publication tới listener nên ID publication không thay thế event ID nghiệp vụ. Khi xử lý sau commit và retry, cần giữ ổn định ID sự kiện nguồn, tạo ID mới cho sự kiện kết quả thực sự, đồng thời kết hợp inbox/dedup với ràng buộc nghiệp vụ, kiểm thử và quan sát để tránh tác động trùng.
+Event identity is the foundation for organizing reliable inter-module communication in Spring Modulith. **`eventId`** identifies a single occurred event; **`orderId`/aggregate ID** identifies the business object; **`correlationId`** links steps of the same workflow; **`causationId`** records direct causal relationships. The Event Publication Registry tracks publications to listeners, so publication IDs do not replace business event IDs. When handling post-commit execution and retries, keep the source event's ID stable, generate new IDs for genuinely new outcome events, and combine inbox/deduplication with business constraints, testing, and observability to prevent duplicate side effects.

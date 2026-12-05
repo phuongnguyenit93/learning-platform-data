@@ -1,74 +1,74 @@
-# Thuộc tính sắp xếp, giá trị null và dữ liệu cần trong projection
+# Sort Properties, Null Values, and Data Needed in Projections
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một truy vấn cuộn có thể trả nội dung cửa sổ đầu đúng nhưng vẫn thất bại khi tạo vị trí tiếp theo. Với keyset scrolling, hệ thống cần đọc được giá trị các khóa sắp xếp từ kết quả để xây dựng điều kiện tiếp tục. Vì vậy, lựa chọn Sort, cách xử lý null và hình dạng projection phải được thiết kế cùng nhau.
+A scroll query can return the first window's content properly and still fail when creating the next position. With keyset scrolling, the system needs to read sort key values from the result to construct the continuation condition. Therefore, Sort selection, null handling, and projection shape must be designed together.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao keyset scrolling cần một thứ tự đủ phân biệt các phần tử.
-- Xác định những thuộc tính phải có trong kết quả projection.
-- Nhận biết rủi ro của khóa sắp xếp null hoặc trường không tồn tại.
-- Phân biệt hint đặt null đầu/cuối với khả năng tạo điều kiện keyset hợp lệ.
-- Tách projection phục vụ truy vấn cuộn khỏi DTO công khai của API.
+- Explain why keyset scrolling requires an ordering that sufficiently distinguishes elements.
+- Identify which properties must be present in the projection result.
+- Recognize the risks of null sort keys or missing fields.
+- Distinguish null-first/null-last ordering hints from the ability to build a valid keyset condition.
+- Separate the projection used for scroll queries from the API's public DTO.
 
-Spring Data Commons cung cấp `ScrollPosition`, `Window` và metadata chung. Các ví dụ chỉ áp dụng trong dòng phiên bản và module lưu trữ hỗ trợ keyset scrolling với dạng query cùng projection tương ứng.
+Spring Data Commons provides `ScrollPosition`, `Window`, and general metadata. The examples apply only in release lines and storage modules that support keyset scrolling with the corresponding query form and projection.
 
-## 1. Offset và keyset sử dụng dữ liệu khác nhau để tiếp tục
+## 1. Offset and keyset use different data to continue
 
-Offset scrolling dùng một vị trí trong tập kết quả. Keyset scrolling dùng những giá trị khóa tại điểm đã đọc để xác định phần kết quả đứng sau điểm đó.
+Offset scrolling uses a position within the result set. Keyset scrolling uses key values at the already-read point to determine the part of the result coming after that point.
 
-| Cơ chế | Thông tin cốt lõi để tiếp tục |
+| Mechanism | Core information to continue |
 | --- | --- |
-| Offset scrolling | Vị trí offset theo hợp đồng cuộn |
-| Keyset scrolling | Giá trị của các thuộc tính trong thứ tự hiệu lực |
+| Offset scrolling | Offset position per the scroll contract |
+| Keyset scrolling | Values of the properties in the effective ordering |
 
-Ví dụ thứ tự:
+Example ordering:
 
 ```text
 publishedAt DESC, id DESC
 ```
 
-Sau một cửa sổ, mốc keyset cần chứa đủ thông tin tương ứng với:
+After a window, the keyset marker needs to hold enough information corresponding to:
 
 ```text
-publishedAt của phần tử mốc
-id của phần tử mốc
+publishedAt of the marker element
+id of the marker element
 ```
 
-Chỉ biết id hoặc chỉ biết publishedAt có thể không đủ để tiếp tục đúng theo thứ tự đã chọn.
+Knowing only id or only publishedAt may not suffice to continue accurately under the chosen order.
 
-Đây là lý do projection phục vụ keyset không thể được thiết kế chỉ dựa trên những cột người dùng muốn nhìn thấy. Một số dữ liệu còn cần cho cơ chế điều hướng.
+This is why a projection serving keyset cannot be designed based solely on the columns users want to see. Some data is also needed for the navigation mechanism.
 
-## 2. Bắt đầu từ thứ tự đủ phân biệt
+## 2. Starting from a sufficiently distinguishing order
 
-Dùng domain bài viết:
+Use an article domain:
 
 ```text
 Article
 ├── id: Long
 ├── tenantId: String
 ├── title: String
-└── publishedAt: Instant, có thể null khi còn là bản nháp
+└── publishedAt: Instant, may be null while still a draft
 ```
 
-Màn hình chỉ đọc bài đã có thời điểm xuất bản, mới nhất trước:
+The screen only reads articles that already have a publication timestamp, newest first:
 
 ```text
-Bộ lọc:
-    tenantId = tenant đang truy cập
-    publishedAt khác null
+Filter:
+    tenantId = current tenant
+    publishedAt is not null
 
-Thứ tự:
+Order:
     publishedAt DESC
     id DESC
 ```
 
-Trong ví dụ, id khác null và duy nhất trong phạm vi tenant. Các thuộc tính phải được mapping đúng theo store.
+In the example, id is non-null and unique within a tenant scope. Properties must be mapped properly according to the store.
 
-### 2.1. Không chỉ dùng thời điểm nếu thời điểm có thể trùng
+### 2.1. Do not use timestamp alone if timestamps can collide
 
-Giả sử dữ liệu đã được lọc như sau:
+Suppose the filtered data is as follows:
 
 | id | publishedAt |
 | --- | --- |
@@ -79,117 +79,117 @@ Giả sử dữ liệu đã được lọc như sau:
 | 206 | 2026-11-25T07:59:00Z |
 | 205 | 2026-11-25T07:58:00Z |
 
-Cửa sổ đầu có ba phần tử 210, 209, 208. Nếu mốc chỉ giữ thời điểm 08:00 và lần sau tìm thời điểm nhỏ hơn 08:00, bài 207 sẽ bị bỏ qua.
+The first window has three elements 210, 209, 208. If the marker only retains timestamp 08:00 and the next fetch searches for timestamps earlier than 08:00, article 207 is skipped.
 
-Thêm id vào thứ tự giúp phân biệt các bài cùng thời điểm. Mốc sau bài 208 là cặp:
+Adding id to the ordering distinguishes articles with the same timestamp. The marker after article 208 is the pair:
 
 ```text
 (2026-11-25T08:00:00Z, 208)
 ```
 
-Lần đọc tiếp vẫn lấy được bài 207 cùng thời điểm nhưng có id nhỏ hơn.
+The next read still fetches article 207 at the same timestamp with a smaller id.
 
-### 2.2. Thứ tự hiệu lực có thể được bổ sung khóa định danh
+### 2.2. Effective ordering may have identifier keys appended
 
-Trong cơ chế keyset được module hỗ trợ, Spring Data có thể bổ sung khóa định danh hoặc phần khóa định danh còn thiếu để bảo đảm thứ tự đủ duy nhất.
+In keyset mechanisms supported by modules, Spring Data may append the identifier key or missing identifier key parts to ensure a sufficiently unique ordering.
 
-Khi thiết kế projection, cần tính tới các khóa của thứ tự hiệu lực, không chỉ những thuộc tính bạn đã viết đầu tiên trong Sort. Với định danh ghép, yêu cầu dữ liệu có thể gồm nhiều thành phần.
+When designing a projection, you must account for the keys of the effective ordering, not just the properties you wrote first in Sort. With composite identifiers, data requirements may include multiple components.
 
-Khai báo rõ `publishedAt DESC, id DESC` trong ví dụ giúp người đọc nhìn thấy cả hướng lẫn khóa phụ, thay vì chỉ dựa vào việc hạ tầng có thể bổ sung khóa ngầm.
+Declaring `publishedAt DESC, id DESC` explicitly in the example helps readers see both the direction and the secondary key, rather than relying only on the infrastructure possibly appending keys implicitly.
 
-## 3. Giá trị khóa được dùng để xây dựng điều kiện tiếp tục
+## 3. Key values are used to build the continuation condition
 
-Với hai thuộc tính khác null, thứ tự giảm dần theo publishedAt rồi id, điều kiện khái niệm sau mốc `(t, k)` là:
+With two non-null properties, sorted descending by publishedAt then id, the conceptual condition after marker `(t, k)` is:
 
 ```text
  publishedAt < t
  OR (publishedAt = t AND id < k)
 ```
 
-Khi ghép với bộ lọc tenant, cấu trúc phải giữ toàn bộ nhánh tiếp tục bên trong cùng phạm vi:
+When combined with the tenant filter, the structure must keep the entire continuation branch inside the same scope:
 
 ```text
- tenantId = tenant hiện tại
- AND publishedAt khác null
+ tenantId = current tenant
+ AND publishedAt is not null
  AND (
       publishedAt < t
       OR (publishedAt = t AND id < k)
  )
 ```
 
-Đây là biểu thức giải thích ngữ nghĩa, không phải một câu SQL dùng nguyên văn cho mọi store. Query creator của module thực hiện việc chuyển đổi phù hợp.
+This is an expression explaining semantics, not a SQL statement to use verbatim for every store. The module's query creator performs the appropriate translation.
 
-### Hướng tăng/giảm quyết định phép so sánh
+### Ascending/descending direction determines comparison operators
 
-Với hai khóa không null `a`, `b` và mốc `(x, y)`:
+For two non-null keys `a`, `b` and marker `(x, y)`:
 
-| Thứ tự | Điều kiện khái niệm để đi tiếp theo chiều thuận |
+| Order | Conceptual condition to continue forward |
 | --- | --- |
 | `a ASC, b ASC` | `a > x OR (a = x AND b > y)` |
 | `a ASC, b DESC` | `a > x OR (a = x AND b < y)` |
 | `a DESC, b ASC` | `a < x OR (a = x AND b > y)` |
 | `a DESC, b DESC` | `a < x OR (a = x AND b < y)` |
 
-Phép so sánh thực tế phải thống nhất với kiểu dữ liệu, collation và mapping của store. Không tự tái tạo cursor bằng một comparator Java rồi coi nó luôn tương đương với cách backend sắp xếp chuỗi.
+Actual comparisons must align with the data types, collation, and store mapping. Do not reconstruct a cursor yourself using a Java comparator and assume it is always equivalent to how the backend sorts strings.
 
-Bảng cho thấy vì sao cần giá trị của mọi khóa: thiếu một giá trị làm một phần của điều kiện tiếp tục không còn được xác định đúng.
+The table shows why values for all keys are required: missing one value leaves part of the continuation condition no longer properly defined.
 
-## 4. Khóa null làm hỏng giả định so sánh
+## 4. Null keys break comparison assumptions
 
-Keyset scrolling thông thường yêu cầu các thuộc tính sắp xếp có giá trị khác null. Null gây vấn đề ở cả việc trích xuất khóa lẫn ngữ nghĩa của điều kiện tiếp tục.
+Standard keyset scrolling requires sort properties to have non-null values. Nulls cause issues in both key extraction and continuation condition semantics.
 
-Trong hệ quan hệ, các biểu thức như:
+In relational systems, expressions such as:
 
 ```text
 publishedAt < NULL
 publishedAt = NULL
 ```
 
-không hoạt động như so sánh với một thời điểm thông thường. SQL dùng logic ba giá trị; phải có điều kiện chuyên biệt khi kiểm tra null.
+do not behave like comparisons against an ordinary timestamp. SQL uses three-valued logic; dedicated conditions are needed when checking nulls.
 
-Trong document store, giá trị null và trường không tồn tại còn có thể là những trạng thái khác nhau, với quy tắc so sánh và matching riêng.
+In document stores, a null value and a missing field can even be distinct states, with separate comparison and matching rules.
 
-Vì vậy, một khóa null có thể dẫn đến lỗi tạo vị trí hoặc kết quả tiếp tục không như mong muốn. Không chờ tới khi có exception mới coi thiết kế không phù hợp.
+Therefore, a null key can lead to position-creation errors or unexpected continuation results. Do not wait until an exception occurs to consider the design unsuitable.
 
-### 4.1. nullsFirst hoặc nullsLast không tự sửa keyset
+### 4.1. nullsFirst or nullsLast does not fix keyset on its own
 
-Một Order có hint đặt null cuối không tự cung cấp giá trị hữu hạn cho khóa null. Cơ chế keyset vẫn cần tạo được predicate tương đương với đúng thứ tự đó.
+An Order with a hint placing nulls last does not supply a finite value for a null key. The keyset mechanism still needs to be able to construct a predicate equivalent to that exact ordering.
 
-Ngoài ra, mức hỗ trợ hint null ordering phụ thuộc store và dạng query. Không thể kết luận rằng:
+Furthermore, support for null-ordering hints depends on the store and query form. You cannot conclude that:
 
 ```text
-Đã yêu cầu NULLS LAST
-        ⇒ mọi khóa nullable đều dùng được cho keyset
+Requested NULLS LAST
+        ⇒ every nullable key works for keyset
 ```
 
-Đặt null ở đâu và xây dựng điều kiện tiếp tục qua vùng null là hai vấn đề cần được hỗ trợ đồng bộ.
+Where nulls are placed and building continuation conditions across the null region are two issues that must be supported together.
 
-### 4.2. Annotation non-null không thay dữ liệu hiện có
+### 4.2. Non-null annotations do not alter existing data
 
-Một getter được chú thích khác null không tự điền các bản ghi cũ đang null hoặc các document đang thiếu trường. Cần bảo vệ dữ liệu bằng luồng ghi, mapping và ràng buộc phù hợp.
+A getter annotated non-null does not automatically populate old records that are currently null or documents missing the field. You must protect data through write flows, mappings, and appropriate constraints.
 
-Auditing cũng chỉ điền những field được cấu hình và những tình huống nó thực sự tham gia. Không dùng việc có auditing như bằng chứng rằng mọi thuộc tính thời gian được dùng để sort đều đã có giá trị, nhất là dữ liệu nhập cũ hoặc được ghi qua luồng khác.
+Auditing also populates only the configured fields in situations where it actually participates. Do not use the presence of auditing as proof that every timestamp property used for sorting already has a value, especially for legacy imported data or data written via another path.
 
-## 5. Chọn chính sách cho dữ liệu chưa có khóa
+## 5. Choosing a policy for data missing a key
 
-Với Article có publishedAt null ở bản nháp, có nhiều lựa chọn tùy nghiệp vụ:
+For Article with null publishedAt in drafts, there are multiple choices depending on business needs:
 
-| Chính sách | Khi có thể phù hợp | Điều cần giữ rõ |
+| Policy | When it may fit | What to keep clear |
 | --- | --- | --- |
-| Chỉ cuộn bài đã có thời điểm xuất bản | Danh sách bài đã xuất bản | Loại bản nháp khỏi phạm vi là chủ đích |
-| Chọn một khóa khác luôn có giá trị | Danh sách cần cả bản nháp lẫn bài xuất bản | Ý nghĩa thứ tự mới phải đúng yêu cầu |
-| Lưu một thuộc tính chuẩn hóa phục vụ sort | Có quy tắc ưu tiên riêng được xác định | Mọi luồng ghi phải giữ thuộc tính này nhất quán |
-| Dùng một cách truy vấn khác có xử lý null phù hợp | Không đáp ứng được giả định keyset thông thường | Kiểm tra khả năng và chi phí theo store |
+| Only scroll articles that already have a publication timestamp | List of published articles | Excluding drafts from scope is intentional |
+| Pick another key that always has a value | List needs both drafts and published articles | Meaning of the new order must satisfy requirements |
+| Store a normalized property dedicated to sorting | A specific priority rule is defined | Every write path must keep this property consistent |
+| Use a different query approach with suitable null handling | Cannot satisfy standard keyset assumptions | Check capability and cost per store |
 
-Không nên âm thầm bỏ bản nháp chỉ để truy vấn hết lỗi nếu màn hình cần cả bản nháp. Trước tiên phải xác định tập dữ liệu hợp lệ của tính năng.
+Do not silently drop drafts just to make the query error-free if the screen needs drafts too. First determine the valid dataset of the feature.
 
-Nếu dùng giá trị fallback, cần bảo đảm cùng một giá trị được dùng cho sắp xếp, trích xuất khóa và predicate tiếp tục. Chỉ thêm một biểu thức như `COALESCE` vào phần ORDER BY nhưng vẫn trích xuất hoặc so sánh field gốc nullable có thể tạo hai ngữ nghĩa khác nhau.
+If using a fallback value, ensure the same value is used for sorting, key extraction, and the continuation predicate. Adding an expression like `COALESCE` only in ORDER BY while still extracting or comparing the original nullable field can create two different semantics.
 
-Một thuộc tính sort được lưu riêng hoặc một implementation truy vấn đặc thù có thể phù hợp hơn, nhưng phải được module hỗ trợ. Không giả định mọi truy vấn khai báo hay mọi expression đều tham gia được cơ chế keyset tự động.
+A separately stored sort property or a specialized query implementation may be more suitable, yet must be supported by the module. Do not assume every declared query or every expression can participate in automatic keyset mechanisms.
 
-## 6. Projection phải giữ đủ dữ liệu cho khóa
+## 6. Projections must retain enough data for keys
 
-Projection phục vụ ví dụ Article:
+Projection for the Article example:
 
 ```java
 import java.time.Instant;
@@ -204,20 +204,20 @@ interface ArticleScrollRow {
 }
 ```
 
-Vai trò từng thuộc tính:
+Role of each property:
 
-| Thuộc tính | Vai trò trong ví dụ | Cần cho keyset? |
+| Property | Role in example | Needed for keyset? |
 | --- | --- | --- |
-| `publishedAt` | Khóa sắp xếp chính | Có |
-| `id` | Khóa phụ phân biệt các bài cùng thời điểm | Có |
-| `title` | Nội dung màn hình | Không phải khóa, nhưng ứng dụng cần hiển thị |
-| `tenantId` | Điều kiện lọc cố định của truy vấn | Không tự bắt buộc chỉ vì là bộ lọc; cần giữ ngữ cảnh truy vấn phù hợp |
+| `publishedAt` | Primary sort key | Yes |
+| `id` | Secondary key distinguishing same-timestamp articles | Yes |
+| `title` | Screen content | Not a key, yet application needs to display it |
+| `tenantId` | Fixed filter condition of the query | Not automatically required solely for being a filter; must preserve appropriate query context |
 
-Nếu tenantId là một phần của khóa định danh hoặc thứ tự hiệu lực trong một mô hình khác, yêu cầu dữ liệu phải được xét lại theo mô hình đó.
+If tenantId is part of the identifier key or effective ordering in another model, data requirements must be revisited for that model.
 
-### 6.1. Projection chỉ có dữ liệu hiển thị có thể thiếu khóa
+### 6.1. Projections with only display data may miss keys
 
-Ví dụ chưa đủ cho thứ tự publishedAt rồi id:
+Example insufficient for ordering by publishedAt then id:
 
 ```java
 interface ArticleTitleOnly {
@@ -225,27 +225,27 @@ interface ArticleTitleOnly {
 }
 ```
 
-Người dùng có thể chỉ muốn nhìn title, nhưng cơ chế keyset còn cần publishedAt và id để tạo vị trí tiếp tục.
+Users may only want to see title, yet the keyset mechanism also needs publishedAt and id to build the continuation position.
 
-Một cửa sổ đầu trả title thành công không chứng minh rằng mốc tiếp theo tạo được. Thiếu khóa có thể chỉ lộ khi hạ tầng trích xuất keyset hoặc khi người gọi yêu cầu vị trí của phần tử.
+A first window returning title successfully does not prove the next marker can be built. Missing keys may only surface when the infrastructure extracts the keyset or when the caller requests an element's position.
 
-Không dựa vào giả định backend đã dùng cột sort trong ORDER BY nên chắc chắn projection cũng cung cấp cột đó cho cơ chế trích xuất. Phần được backend dùng để sắp xếp và phần được materialize qua projection là hai hợp đồng cần khớp nhau.
+Do not rely on the assumption that because the backend already used the sort column in ORDER BY, the projection definitely supplies that column to the extraction mechanism too. What the backend uses to sort and what is materialized through the projection are two contracts that must match.
 
-### 6.2. Tên và kiểu phải giữ đúng ngữ nghĩa
+### 6.2. Names and types must preserve semantics
 
-Nếu khóa gốc là Instant, projection nên cung cấp thuộc tính tương ứng với kiểu mà mapping/keyset extraction hiểu được. Một getter chỉ trả chuỗi ngày đã định dạng không tự thay thế được giá trị thời gian gốc.
+If the original key is Instant, the projection should supply the corresponding property with a type understood by mapping/keyset extraction. A getter returning only a formatted date string does not automatically substitute for the original timestamp value.
 
-Tương tự, làm tròn timestamp, cắt phần giây hoặc chuyển số thập phân sang một kiểu mất độ chính xác có thể khiến mốc không còn khớp đúng ranh giới đã sắp xếp.
+Similarly, rounding timestamps, truncating fractional seconds, or converting decimals to a lossy type can cause the marker to no longer match the sorted boundary accurately.
 
-Alias, đường dẫn lồng nhau và DTO constructor phải được thiết kế theo quy tắc mapping của store. Đổi tên getter sang một tên gần nghĩa không bảo đảm framework tự liên kết nó với khóa cần trích xuất.
+Aliases, nested paths, and DTO constructors must be designed according to the store's mapping rules. Renaming a getter to a similar-sounding name does not guarantee the framework automatically links it to the key to be extracted.
 
-### 6.3. Getter tính toán không tự trở thành khóa persistence
+### 6.3. Computed getters do not automatically become persistence keys
 
-Một default method projection tính chuỗi hiển thị từ title và thời gian không tự cung cấp một field queryable có thể dùng cho keyset.
+A projection default method computing a display string from title and timestamp does not automatically provide a queryable field usable for keyset.
 
-Điều kiện tiếp tục cần dựa trên cùng các giá trị mà store thực sự dùng trong thứ tự. Nếu muốn sắp xếp theo giá trị tính toán, cần một cơ chế truy vấn và trích xuất khóa hỗ trợ giá trị đó, thay vì chỉ thêm một getter Java.
+The continuation condition needs to rely on the exact values the store actually uses in ordering. If you want to sort by a computed value, you need a query and key-extraction mechanism supporting that value, rather than just adding a Java getter.
 
-## 7. Repository minh họa với projection đầy đủ
+## 7. Illustrative repository with a complete projection
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -260,9 +260,9 @@ interface ArticleScrollRepository extends Repository<Article, Long> {
 }
 ```
 
-Ví dụ này giả định store hỗ trợ derived query, keyset scrolling và interface projection tương ứng. Chữ ký ScrollPosition là abstraction chung; các lời gọi dưới đây chủ động dùng keyset position.
+This example assumes the store supports derived queries, keyset scrolling, and the corresponding interface projection. The ScrollPosition signature is a general abstraction; the calls below deliberately use a keyset position.
 
-Lần đọc đầu:
+First read:
 
 ```java
 Window<ArticleScrollRow> window = repository
@@ -272,15 +272,15 @@ Window<ArticleScrollRow> window = repository
         );
 ```
 
-Các ràng buộc được thể hiện cùng nhau:
+Constraints expressed together:
 
-- Chỉ đọc đúng tenant.
-- Chỉ đọc các bài có publishedAt khác null.
-- Sắp xếp giảm dần theo publishedAt rồi id.
-- Projection cung cấp cả hai khóa và title cần hiển thị.
-- Kích thước cửa sổ tối đa là ba theo hợp đồng scrolling được hỗ trợ.
+- Read only the right tenant.
+- Read only articles with non-null publishedAt.
+- Sort descending by publishedAt then id.
+- Projection provides both keys and title needed for display.
+- Maximum window size is three under the supported scrolling contract.
 
-Tạo vị trí và đọc tiếp:
+Create position and continue reading:
 
 ```java
 if (!window.isEmpty() && window.hasNext()) {
@@ -293,31 +293,31 @@ if (!window.isEmpty() && window.hasNext()) {
                     nextPosition
             );
 
-    // Xử lý nextWindow theo luồng của ứng dụng.
+    // Process nextWindow according to the application flow.
 }
 ```
 
-Không tự lấy id cuối rồi dựng một vị trí chỉ chứa id khi thứ tự còn có publishedAt. Dùng vị trí do Window cung cấp để giữ đầy đủ metadata mà cơ chế cuộn cần.
+Do not manually grab the last id and build a position containing only id when the ordering also includes publishedAt. Use the position provided by Window to preserve full metadata needed by the scrolling mechanism.
 
-Với dữ liệu đã nêu, cửa sổ đầu gồm 210, 209, 208; cửa sổ sau vẫn lấy được 207 trước 206 và 205.
+With the stated data, the first window consists of 210, 209, 208; the next window still fetches 207 before 206 and 205.
 
-## 8. Dữ liệu nội bộ cho cursor khác dữ liệu công khai
+## 8. Internal data for cursor differs from public data
 
-Có thể cần publishedAt để tạo cursor nhưng không muốn hiển thị field đó trong phản hồi. Điều này không buộc phải loại nó khỏi projection repository.
+You may need publishedAt to build the cursor yet not want to expose that field in the response. This does not force removing it from the repository projection.
 
-Hãy tách ba lớp:
+Separate three layers:
 
 ```text
-Projection repository:
+Repository projection:
     id, title, publishedAt
         ↓
-Tạo vị trí tiếp tục từ Window gốc
+Create continuation position from original Window
         ↓
-DTO công khai:
-    chỉ những field mà API muốn trả
+Public DTO:
+    only the fields the API wants to return
 ```
 
-Ví dụ DTO dùng Java record trong dự án có mức ngôn ngữ phù hợp:
+Example DTO using a Java record in a project with a suitable language level:
 
 ```java
 record ArticleView(Long id, String title) {
@@ -328,7 +328,7 @@ record ArticleView(Long id, String title) {
 }
 ```
 
-Xử lý kết quả:
+Handling the result:
 
 ```java
 import java.util.List;
@@ -345,108 +345,108 @@ List<ArticleView> items = window.getContent().stream()
         .collect(Collectors.toList());
 ```
 
-`nextPosition` là dữ liệu nội bộ để tầng API mã hóa theo hợp đồng cursor của ứng dụng. Không coi việc serialize nguyên một ScrollPosition bằng công cụ JSON bất kỳ là định dạng giao tiếp ổn định mặc định.
+`nextPosition` is internal data for the API layer to encode according to the application's cursor contract. Do not treat serializing a raw ScrollPosition with an arbitrary JSON tool as a stable default communication format.
 
-Điểm quan trọng là vị trí được lấy từ Window giữ đủ khóa, trước khi bạn chỉ còn danh sách DTO thiếu publishedAt. Không tự dựng một Window mới từ các DTO tối giản rồi kỳ vọng các khóa đã bỏ vẫn được suy ra.
+The important point is that the position is obtained from the Window holding all keys, before you are left with only a list of DTOs missing publishedAt. Do not construct a new Window yourself from minimal DTOs and expect the dropped keys to still be inferred.
 
-API bên ngoài có thể giữ cursor là một token và danh sách là DTO riêng. Các field cần cho cơ chế truy vấn không phải tự động trở thành field công khai.
+The external API can keep the cursor as a token and the list as a separate DTO. Fields needed for the query mechanism do not automatically have to become public fields.
 
-## 9. Phân biệt ba nguyên nhân của một khóa thiếu
+## 9. Distinguishing three causes of a missing key
 
-| Nguyên nhân | Ví dụ | Hướng xử lý |
+| Cause | Example | Fix approach |
 | --- | --- | --- |
-| Dữ liệu lưu trữ thật sự null hoặc thiếu | Bản ghi cũ chưa có publishedAt | Chọn chính sách dữ liệu, backfill hoặc bộ lọc đúng nghiệp vụ |
-| Projection không materialize khóa | Chỉ khai báo getter title | Bổ sung các thuộc tính khóa vào projection/mapping |
-| Biến đổi làm mất ngữ nghĩa khóa | Chuyển Instant sang ngày rút gọn | Giữ giá trị và kiểu phù hợp cho việc tạo cursor |
+| Stored data is genuinely null or missing | Legacy record has no publishedAt yet | Choose appropriate data policy, backfill, or business filter |
+| Projection does not materialize the key | Only declared title getter | Add key properties to the projection/mapping |
+| Transformation loses key semantics | Converting Instant to a truncated date | Keep values and types suited for cursor creation |
 
-Ba tình huống có thể cùng biểu hiện như không có giá trị lúc trích xuất, nhưng cách sửa khác nhau.
+All three situations can look like a missing value during extraction, yet the fixes differ.
 
-Thêm `@Nullable` vào getter không làm dữ liệu đủ cho keyset. Thêm annotation non-null cũng không tự tạo giá trị thiếu. Cần xác định thiếu từ nguồn lưu trữ, từ query hay từ quá trình ánh xạ.
+Adding `@Nullable` to a getter does not make the data sufficient for keyset. Adding a non-null annotation does not create missing values either. You need to determine whether the gap comes from the storage source, the query, or the mapping process.
 
-Khi kiểm tra lỗi, nên xem cả nội dung được query chọn, effective sort và đối tượng projection mà cơ chế tạo vị trí thực sự nhìn thấy. Chỉ kiểm tra rằng một cột có tồn tại trong database chưa đủ.
+When debugging errors, examine the selected query content, the effective sort, and the projection object the position builder actually sees. Checking only that a column exists in the database is not enough.
 
-## 10. Tính ổn định, ngữ cảnh và hiệu năng
+## 10. Stability, context, and performance
 
-### 10.1. Khóa phải giữ cùng quy tắc so sánh
+### 10.1. Keys must follow the same comparison rules
 
-Nếu sort dùng collation hoặc một giá trị chuẩn hóa, điều kiện tiếp tục và key extraction phải phù hợp với cùng quy tắc. Không dùng giá trị hiển thị đã biến đổi để tự dựng lại khóa theo một quy tắc khác.
+If sorting uses a collation or a normalized value, the continuation condition and key extraction must follow the exact same rule. Do not use a transformed display value to reconstruct keys under a different rule.
 
-Cursor cũng gắn với tập điều kiện và thứ tự. Đổi tenant, bộ lọc, hướng sort hoặc cấu trúc khóa rồi dùng lại mốc cũ không còn là tiếp tục cùng một truy vấn.
+A cursor is also tied to the set of conditions and ordering. Changing tenant, filter, sort direction, or key structure and reusing an old marker is no longer continuing the same query.
 
-### 10.2. Khóa thay đổi vẫn có thể làm phần tử dịch chuyển
+### 10.2. Changing keys can still shift elements
 
-Keyset giúp tránh nhiều vấn đề offset sâu và dịch chỉ số, nhưng không tự tạo snapshot. Nếu publishedAt của một bài được sửa giữa hai lần đọc, bài có thể chuyển qua ranh giới mốc.
+Keyset avoids many deep-offset and index-drift issues, yet does not create a snapshot on its own. If an article's publishedAt is edited between two reads, the article can move across the marker boundary.
 
-Cần chọn field đủ ổn định cho yêu cầu tác vụ và đánh giá riêng tình huống thêm, sửa hoặc xóa dữ liệu. Khóa non-null và đầy đủ trong projection là điều kiện cần cho thiết kế này, không phải bảo đảm rằng mọi thay đổi đồng thời đều vô hại.
+You must choose fields sufficiently stable for task requirements and evaluate data insertions, edits, or deletions separately. Non-null keys complete in the projection are a prerequisite for this design, not a guarantee that all concurrent mutations are harmless.
 
-### 10.3. Index phải được xem cùng bộ lọc và thứ tự
+### 10.3. Indexes must be considered alongside filters and ordering
 
-Đường truy vấn minh họa lọc tenant rồi sắp xếp publishedAt và id. Một index phù hợp cần được cân nhắc theo chính bộ lọc, thứ tự, hướng và khả năng của backend.
+The illustrative query path filters tenant then sorts publishedAt and id. An appropriate index must be weighed against the exact filter, ordering, direction, and backend capabilities.
 
-Projection có đủ khóa không đồng nghĩa query đã được index hỗ trợ hoặc trở thành covering query. Ngược lại, thêm field hiển thị vào projection có thể ảnh hưởng lượng dữ liệu đọc, dù keyset vẫn đúng.
+A projection having all keys does not mean the query is supported by an index or becomes a covering query. Conversely, adding display fields to the projection can affect the amount of data read, even while keyset remains correct.
 
-Cần quan sát truy vấn và kế hoạch thực thi thực tế. Một abstraction Commons không tự tạo cùng một chiến lược index cho store quan hệ và document store.
+You must observe actual queries and execution plans. A Commons abstraction does not automatically create the same index strategy for relational stores and document stores.
 
-## 11. Các ca dữ liệu nên dùng để xác minh
+## 11. Test data cases to verify
 
-| Ca | Mục đích |
+| Case | Purpose |
 | --- | --- |
-| Nhiều bài cùng publishedAt, ranh giới nằm giữa nhóm đó | Phát hiện thiếu khóa phụ hoặc điều kiện equality |
-| Bài có publishedAt null | Kiểm tra đúng chính sách loại trừ hoặc xử lý |
-| Document thiếu hẳn trường thời gian | Phân biệt dữ liệu thiếu với giả định non-null |
-| Projection thiếu publishedAt hoặc id | Kiểm tra khả năng tạo vị trí, không chỉ đọc nội dung |
-| Timestamp có phần giây sát nhau | Phát hiện mất độ chính xác khi ánh xạ hoặc tạo token |
-| Cửa sổ cuối thiếu phần tử và cửa sổ rỗng | Kiểm tra điều hướng và việc gọi positionAt |
-| Cùng giá trị ở tenant khác | Kiểm tra phạm vi dữ liệu của mọi nhánh keyset |
-| Chuyển projection sang DTO tối giản | Bảo đảm vị trí đã được giữ đúng trước khi bỏ field nội bộ |
-| Cập nhật khóa sắp xếp giữa hai lần đọc | Đánh giá yêu cầu nhất quán và tính ổn định |
+| Multiple articles with same publishedAt, boundary inside that group | Detect missing secondary key or equality condition |
+| Article with null publishedAt | Verify proper exclusion or handling policy |
+| Document missing the timestamp field entirely | Distinguish missing data from non-null assumption |
+| Projection missing publishedAt or id | Test position-creation capability, not just reading content |
+| Timestamps with close sub-second values | Detect precision loss during mapping or token creation |
+| Partial final window and empty window | Test navigation and calling positionAt |
+| Same values in another tenant | Verify data scope across all keyset branches |
+| Converting projection to minimal DTO | Ensure position was captured properly before dropping internal fields |
+| Updating sort key between two reads | Evaluate consistency and stability requirements |
 
-Với một tập dữ liệu ổn định, việc duyệt toàn bộ nên giữ đúng thứ tự, không mất phần tử ở ranh giới trùng khóa và không đọc lặp do thiếu tiêu chí phân biệt.
+On a stable dataset, traversing the entire set should preserve exact order, lose no elements at colliding-key boundaries, and avoid duplicate reads due to missing tie-breaking criteria.
 
-Việc query đầu thành công chưa đủ. Cần xác minh mốc tiếp theo tạo được và được dùng để đọc đúng cửa sổ sau.
+Having the first query succeed is not enough. You must verify the next marker can be built and used to read the proper subsequent window.
 
-## 12. Bài tập tự kiểm tra
+## 12. Check your understanding
 
-### Bài 1: Chỉ lấy title
+### Exercise 1: Fetching title only
 
-Danh sách chỉ hiển thị title, nhưng sort là `publishedAt DESC, id DESC`. Projection repository chỉ có getter title có đủ cho keyset không?
+The list only displays title, yet the sort is `publishedAt DESC, id DESC`. Is a repository projection with only a title getter sufficient for keyset?
 
-**Gợi ý đáp án:** Không. Cần cung cấp publishedAt cùng id và những khóa hiệu lực khác nếu có. Có thể bỏ publishedAt ở DTO bên ngoài sau khi tạo vị trí từ Window đầy đủ.
+**Answer hint:** No. It must provide publishedAt along with id and any other effective keys. You can drop publishedAt in the external DTO after creating the position from the complete Window.
 
-### Bài 2: Nhóm trùng thời gian
+### Exercise 2: Colliding-timestamp group
 
-Cửa sổ kết thúc ở bài id 208 lúc 08:00. Bài id 207 cũng xuất bản lúc 08:00. Nếu chỉ dùng điều kiện thời điểm nhỏ hơn 08:00 thì điều gì xảy ra?
+The window ends at article id 208 at 08:00. Article id 207 was also published at 08:00. If you only use a condition of timestamp less than 08:00, what happens?
 
-**Gợi ý đáp án:** Bài 207 bị bỏ qua. Cần cả nhánh bằng thời điểm và so sánh khóa phụ theo đúng hướng.
+**Answer hint:** Article 207 is skipped. You need both the timestamp-equality branch and secondary-key comparison in the right direction.
 
-### Bài 3: Nulls last
+### Exercise 3: Nulls last
 
-Đã yêu cầu đặt publishedAt null ở cuối. Có thể kết luận keyset qua các bài null sẽ tự đúng không?
+You requested placing null publishedAt at the end. Can you conclude keyset across null articles will automatically work?
 
-**Gợi ý đáp án:** Không. Null ordering và điều kiện tiếp tục cần được hỗ trợ đồng bộ. Hint không tự tạo một giá trị khóa non-null hoặc giải quyết logic so sánh với null.
+**Answer hint:** No. Null ordering and continuation conditions must be supported together. The hint does not create a non-null key value or resolve null-comparison logic.
 
-### Bài 4: Getter non-null
+### Exercise 4: Non-null getter
 
-Projection khai báo getter thời gian theo hợp đồng non-null nhưng dữ liệu nhập cũ có giá trị null. Annotation có tự sửa dữ liệu đó không?
+The projection declares the timestamp getter with a non-null contract, yet legacy imported data has null values. Does the annotation fix that data automatically?
 
-**Gợi ý đáp án:** Không. Cần xử lý dữ liệu và luồng ghi hoặc chọn bộ lọc/chính sách thích hợp. Hợp đồng kiểu không tự backfill kho dữ liệu.
+**Answer hint:** No. You need to fix the data and write paths or choose an appropriate filter/policy. Type contracts do not backfill the data store automatically.
 
-### Bài 5: Chuỗi ngày hiển thị
+### Exercise 5: Display date string
 
-Projection chỉ trả publishedAt dưới dạng chuỗi ngày không có giờ. Có thể dùng nó thay cho Instant để tiếp tục keyset theo thời điểm đầy đủ không?
+The projection only returns publishedAt as a date string without time. Can it be used instead of Instant to continue keyset along the full timestamp?
 
-**Gợi ý đáp án:** Không có cơ sở để coi là tương đương. Bạn đã mất độ chính xác và có thể đổi quy tắc so sánh. Giữ giá trị được mapping phù hợp cho khóa; định dạng cho giao diện ở bước sau.
+**Answer hint:** There is no basis to treat them as equivalent. You have lost precision and may change comparison rules. Retain the properly mapped value for the key; format for the UI in a later step.
 
-### Bài 6: Bộ lọc và projection
+### Exercise 6: Filters and projections
 
-TenantId chỉ dùng làm điều kiện cố định, không nằm trong sort hoặc khóa định danh của ví dụ. Có bắt buộc đưa nó vào projection chỉ vì query có lọc tenant không?
+TenantId is only used as a fixed condition, not in the sort or identifier key of the example. Is it mandatory to put it into the projection solely because the query filters by tenant?
 
-**Gợi ý đáp án:** Không tự động. Projection cần đủ các khóa để trích xuất và dữ liệu ứng dụng sử dụng. Ngữ cảnh tenant vẫn phải được giữ cho query tiếp theo; nếu mô hình khóa khác, yêu cầu projection cần được xét lại.
+**Answer hint:** Not automatically. The projection needs enough keys for extraction and data used by the application. The tenant context still must be preserved for the next query; if the key model differs, projection requirements must be re-evaluated.
 
-## Những điểm cần nhớ
+## Key takeaways
 
-- Keyset tiếp tục dựa trên giá trị khóa, nên thứ tự, dữ liệu nguồn và projection phải thống nhất.
-- Dùng khóa phụ đủ duy nhất để không mất phần tử trong nhóm có cùng khóa chính.
-- Khóa null hoặc thiếu trường không được sửa chỉ bằng nullsFirst/nullsLast hay annotation nullability.
-- Projection nội bộ cần giữ mọi khóa sắp xếp hiệu lực với tên, kiểu và độ chính xác phù hợp.
-- Tạo vị trí từ Window đầy đủ rồi mới ánh xạ sang DTO công khai; giữ cùng bộ lọc, thứ tự và ngữ cảnh khi tiếp tục.
+- Keyset continuation relies on key values, so ordering, source data, and projection must align.
+- Use a sufficiently unique secondary key so elements are not lost inside groups sharing the same primary key.
+- Null keys or missing fields are not fixed merely by nullsFirst/nullsLast or nullability annotations.
+- Internal projections need to retain all effective sort keys with appropriate names, types, and precision.
+- Create the position from the complete Window before mapping to a public DTO; preserve the same filters, ordering, and context when continuing.

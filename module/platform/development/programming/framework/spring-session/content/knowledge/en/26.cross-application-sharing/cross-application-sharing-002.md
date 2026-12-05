@@ -1,159 +1,159 @@
-# Cookie name, Domain, Path và điều kiện trình duyệt gửi cùng định danh
+# Cookie Name, Domain, Path, and Conditions for the Browser to Send the Same Identifier
 
-Spring Session thường truyền session ID giữa trình duyệt và ứng dụng bằng một cookie. Khi muốn nhiều ứng dụng cùng nhận một session ID, việc đặt cùng tên cookie là chưa đủ. Trình duyệt chỉ gửi cookie khi request thỏa các quy tắc về host/domain, path, scheme, SameSite, thời hạn và chính sách cookie của trình duyệt. Sau khi cookie được gửi, mỗi ứng dụng còn phải truy cập được cùng session repository và hiểu cùng định dạng dữ liệu.
+Spring Session typically transmits the session ID between the browser and the application using a cookie. When you want multiple applications to receive the same session ID, setting the same cookie name is not enough. The browser only sends a cookie when the request satisfies rules for host/domain, path, scheme, SameSite, expiration, and browser cookie policies. After the cookie is sent, each application must also have access to the same session repository and understand the same data format.
 
-Cookie scope quyết định **request nào được trình duyệt đính kèm cookie**. Spring Session repository quyết định **session ID đó ánh xạ tới dữ liệu phiên nào**. Hai lớp này phải được cấu hình tương thích nếu muốn chia sẻ phiên giữa ứng dụng, nhưng không nên mở rộng cookie sang nhiều ứng dụng nếu chúng không cùng một ranh giới tin cậy.
+Cookie scope determines **which requests the browser attaches the cookie to**. The Spring Session repository determines **which session data that session ID maps to**. These two layers must be configured compatibly if you want to share sessions across applications, though cookies should not be broadened across multiple applications if they do not share a single trust boundary.
 
-## 1. Cookie session mang gì?
+## 1. What Does a Session Cookie Carry?
 
-Cookie session thường chứa một cặp tên và giá trị, ví dụ:
+A session cookie typically contains a name-value pair, for example:
 
 ```http
 Set-Cookie: SESSION=opaque-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong ví dụ:
+In this example:
 
-- `SESSION` là cookie name.
-- `opaque-session-id` là giá trị định danh phiên do Spring Session phát hành.
-- `Path=/` cho phép cookie được gửi tới các path phù hợp trên host nhận cookie.
-- `Secure` giới hạn cookie vào request HTTPS.
-- `HttpOnly` ngăn JavaScript đọc cookie qua API như `document.cookie`.
-- `SameSite=Lax` hạn chế gửi cookie trong một số ngữ cảnh cross-site.
+- `SESSION` is the cookie name.
+- `opaque-session-id` is the session identifier issued by Spring Session.
+- `Path=/` allows the cookie to be sent to matching paths on the receiving host.
+- `Secure` restricts the cookie to HTTPS requests.
+- `HttpOnly` prevents JavaScript from reading the cookie via APIs like `document.cookie`.
+- `SameSite=Lax` restricts sending the cookie in certain cross-site contexts.
 
-Khi request phù hợp, trình duyệt gửi header:
+When a request matches, the browser sends the header:
 
 ```http
 Cookie: SESSION=opaque-session-id
 ```
 
-Request `Cookie` thường chỉ chứa tên và giá trị. Các thuộc tính `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite` và thời hạn là metadata trình duyệt dùng để quyết định có gửi cookie hay không; chúng không được gửi lại như các tham số trong header `Cookie`.
+The request `Cookie` header typically contains only the name and value. Attributes such as `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, and expiration are metadata used by the browser to decide whether to send the cookie; they are not sent back as parameters in the `Cookie` header.
 
-Session ID là bearer credential. Người có ID hợp lệ có thể được ứng dụng nhận diện là chủ phiên. Vì vậy, không ghi giá trị cookie vào log, URL, analytics, ảnh chụp màn hình hoặc ticket hỗ trợ.
+A session ID is a bearer credential. Anyone possessing a valid ID may be recognized by the application as the session owner. Therefore, never record cookie values in logs, URLs, analytics, screenshots, or support tickets.
 
-## 2. Cookie name và nhận diện cookie
+## 2. Cookie Name and Cookie Identification
 
-Cookie name là tên mà resolver dùng để tìm session ID trong request. Spring Session mặc định thường dùng tên `SESSION`, nhưng có thể tùy chỉnh để phù hợp với ứng dụng hoặc tránh xung đột.
+The cookie name is the name the resolver uses to look up the session ID in a request. Spring Session defaults to `SESSION`, though it can be customized to fit the application or avoid collisions.
 
-Trình duyệt có thể lưu nhiều cookie trùng tên nếu scope của chúng khác nhau, ví dụ:
+The browser can store multiple cookies with the same name if their scopes differ, for example:
 
-| Name | Domain scope | Path | Ý nghĩa |
+| Name | Domain scope | Path | Meaning |
 |---|---|---|---|
-| `SESSION` | host-only `portal.example.com` | `/` | Cookie chỉ gửi tới host portal |
-| `SESSION` | `example.com` | `/api` | Cookie domain-wide nhưng chỉ gửi tới path `/api` và path con phù hợp |
-| `SESSION` | `example.com` | `/` | Cookie domain-wide cho các path phù hợp trên domain và subdomain |
+| `SESSION` | host-only `portal.example.com` | `/` | Cookie sent only to the portal host |
+| `SESSION` | `example.com` | `/api` | Domain-wide cookie sent only to `/api` and matching subpaths |
+| `SESSION` | `example.com` | `/` | Domain-wide cookie for matching paths on the domain and subdomains |
 
-Khi nhiều cookie cùng tên cùng khớp một request, trình duyệt có thể gửi nhiều cặp cùng tên trong header `Cookie`. Server framework hoặc resolver có thể chọn giá trị theo quy tắc parsing của nó; ứng dụng không nên dựa vào thứ tự để phân biệt session.
+When multiple cookies with the same name match a single request, the browser may send multiple name-value pairs with the same name in the `Cookie` header. The server framework or resolver may pick a value according to its parsing rules; applications should not rely on ordering to distinguish sessions.
 
-Để tránh xung đột:
+To avoid collisions:
 
-- Dùng tên cookie riêng cho các ứng dụng độc lập, ví dụ `PORTAL_SESSION` và `ADMIN_SESSION`.
-- Nếu thật sự chia sẻ một session, thống nhất cookie name, domain/path scope và resolver trên mọi ứng dụng tham gia.
-- Xóa cookie cũ với đúng name, Path và Domain khi thay đổi cấu hình; cookie xóa sai scope có thể vẫn tồn tại.
-- Không dùng cùng tên cookie cho nhiều phiên độc lập trên cùng host và path.
+- Use distinct cookie names for independent applications, such as `PORTAL_SESSION` and `ADMIN_SESSION`.
+- If you genuinely share a session, standardize the cookie name, domain/path scope, and resolver across all participating applications.
+- Delete old cookies using the exact name, Path, and Domain when changing configuration; deleting with the wrong scope can leave the old cookie behind.
+- Do not use the same cookie name for multiple independent sessions on the same host and path.
 
-Đổi cookie name chỉ thay đổi cách trình duyệt gửi ID. Nó không di chuyển dữ liệu session và không làm hai repository khác nhau trở thành một kho dùng chung.
+Changing the cookie name only changes how the browser sends the ID. It does not migrate session data and does not turn two separate repositories into a shared store.
 
-## 3. Host-only cookie và thuộc tính Domain
+## 3. Host-Only Cookies and the Domain Attribute
 
-Nếu `Set-Cookie` không có thuộc tính `Domain`, trình duyệt tạo host-only cookie. Cookie chỉ được gửi tới đúng host đã phát hành nó, không tự động gửi tới subdomain.
+If `Set-Cookie` omits the `Domain` attribute, the browser creates a host-only cookie. The cookie is sent only to the exact host that issued it, not automatically to subdomains.
 
-Ví dụ response từ `portal.example.com`:
+Example response from `portal.example.com`:
 
 ```http
 Set-Cookie: SESSION=abc; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie trên là host-only cho `portal.example.com`. Request tới `api.example.com` không nhận cookie này.
+The cookie above is host-only for `portal.example.com`. Requests to `api.example.com` do not receive this cookie.
 
-Nếu response đặt:
+If the response sets:
 
 ```http
 Set-Cookie: SESSION=abc; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-cookie có thể được gửi tới `example.com` và các subdomain phù hợp như `portal.example.com`, `api.example.com`. Trình duyệt kiểm tra domain attribute phải domain-match host đã phát hành cookie. Một host không thể đặt cookie cho domain không phải domain cha hợp lệ của nó.
+the cookie can be sent to `example.com` and matching subdomains such as `portal.example.com` and `api.example.com`. The browser checks that the domain attribute domain-matches the host that issued the cookie. A host cannot set a cookie for a domain that is not a valid parent domain of itself.
 
-Các quy tắc quan trọng:
+Key rules:
 
-- Không đặt `Domain` tạo host-only cookie; đây thường là phạm vi hẹp và an toàn hơn.
-- `Domain=example.com` mở rộng cookie tới các subdomain phù hợp của `example.com`.
-- `Domain=portal.example.com` cũng có thể được gửi tới các subdomain của `portal.example.com`, nhưng không phải sibling `api.example.com`.
-- Dấu chấm đầu như `.example.com` không tạo semantics khác trong trình duyệt hiện đại; dùng `example.com`.
-- Trình duyệt từ chối Domain là public suffix như `.com` hoặc public suffix tương ứng; không thể đặt cookie cho toàn bộ các website thuộc suffix đó.
-- Không thể chia sẻ cookie giữa hai registrable domain độc lập như `example.com` và `example.net` bằng cách đặt `Domain`.
+- Omitting `Domain` creates a host-only cookie; this is usually narrower and safer.
+- `Domain=example.com` expands the cookie to matching subdomains of `example.com`.
+- `Domain=portal.example.com` can also be sent to subdomains of `portal.example.com`, but not to the sibling `api.example.com`.
+- A leading dot like `.example.com` does not produce different semantics in modern browsers; use `example.com`.
+- Browsers reject a `Domain` that is a public suffix like `.com` or an equivalent public suffix; you cannot set a cookie for all websites under that suffix.
+- You cannot share a cookie between two independent registrable domains like `example.com` and `example.net` by setting `Domain`.
 
-Domain scope là một quyết định bảo mật. Khi đặt `Domain=example.com`, mọi subdomain có thể nhận cookie đó nếu request thỏa các điều kiện khác. Một subdomain bị chiếm quyền hoặc có ứng dụng kém tin cậy có thể trở thành rủi ro đối với session dùng chung.
+Domain scope is a security decision. When you set `Domain=example.com`, every subdomain can receive that cookie if the request meets the remaining conditions. A compromised subdomain or an application with lower trust can become a risk to the shared session.
 
-## 4. Path quyết định request path nào nhận cookie
+## 4. Path Determines Which Request Paths Receive the Cookie
 
-`Path` giới hạn các đường dẫn request mà trình duyệt gửi cookie tới. Ví dụ:
+`Path` restricts the request paths to which the browser sends the cookie. For example:
 
 ```http
 Set-Cookie: SESSION=abc; Domain=example.com; Path=/portal; Secure; HttpOnly
 ```
 
-Cookie được gửi tới `/portal` và các path con phù hợp như `/portal/account`. Nó không được gửi tới `/api` hoặc `/admin`.
+The cookie is sent to `/portal` and matching subpaths such as `/portal/account`. It is not sent to `/api` or `/admin`.
 
-Một số ví dụ path matching:
+Some path matching examples:
 
-| Cookie Path | Request Path | Có khớp? |
+| Cookie Path | Request Path | Matches? |
 |---|---|---|
-| `/` | `/` | Có |
-| `/` | `/orders/42` | Có |
-| `/portal` | `/portal` | Có |
-| `/portal` | `/portal/account` | Có |
-| `/portal` | `/portal-admin` | Không theo ranh giới path segment |
-| `/api` | `/portal/api` | Không |
+| `/` | `/` | Yes |
+| `/` | `/orders/42` | Yes |
+| `/portal` | `/portal` | Yes |
+| `/portal` | `/portal/account` | Yes |
+| `/portal` | `/portal-admin` | No, per path segment boundaries |
+| `/api` | `/portal/api` | No |
 
-Nếu không khai báo `Path`, trình duyệt tính default path dựa trên URL request đã phát cookie. Điều này có thể gây bất ngờ khi ứng dụng được mount dưới context path hoặc proxy prefix. Với Spring Session, nên cấu hình path rõ ràng theo phạm vi ứng dụng cần dùng.
+If `Path` is not declared, the browser computes a default path from the URL of the request that issued the cookie. This can cause surprises when an application is mounted under a context path or proxy prefix. With Spring Session, configure the path explicitly to match the intended application scope.
 
-`Path` không phải ranh giới bảo mật đáng tin cậy giữa các ứng dụng cùng host. Nó điều khiển việc gửi cookie của trình duyệt, nhưng không ngăn code chạy trên cùng origin truy cập tài nguyên khác hoặc ngăn một ứng dụng có khả năng phát cookie cùng scope. Không dùng Path thay cho host isolation, phân quyền hoặc CSRF protection.
+`Path` is not a reliable security boundary between applications on the same host. It controls browser cookie transmission, but does not stop code running on the same origin from accessing other resources or stop an application capable of setting cookies in the same scope. Do not use `Path` in place of host isolation, authorization, or CSRF protection.
 
-## 5. Domain và Path không phân biệt port
+## 5. Domain and Path Do Not Distinguish Ports
 
-Cookie không được cô lập theo TCP port. Hai ứng dụng chạy tại `https://example.com:8443` và `https://example.com:9443` vẫn dùng cùng phạm vi cookie theo host/path/scheme và các thuộc tính liên quan. Nếu cookie scope khớp, trình duyệt có thể gửi cùng cookie tới cả hai port.
+Cookies are not isolated by TCP port. Two applications running at `https://example.com:8443` and `https://example.com:9443` share the same cookie scope for host/path/scheme and related attributes. If the cookie scope matches, the browser can send the same cookie to both ports.
 
-Điều này quan trọng trong môi trường phát triển và kiến trúc nhiều service. Không giả định chạy ứng dụng trên port khác sẽ tách session cookie. Nếu cần tách biệt, dùng hostname riêng hoặc cookie name/path được thiết kế rõ ràng; ưu tiên hostname riêng khi cần ranh giới bảo mật.
+This matters in development environments and multi-service architectures. Do not assume that running an application on a different port separates session cookies. If isolation is needed, use separate hostnames or carefully designed cookie names/paths; prefer separate hostnames when a security boundary is required.
 
-## 6. Các điều kiện khác ảnh hưởng việc trình duyệt gửi cookie
+## 6. Other Conditions Affecting Whether the Browser Sends a Cookie
 
-Domain và Path chỉ là hai điều kiện. Trình duyệt còn xét:
+Domain and Path are only two conditions. The browser also evaluates:
 
-| Điều kiện | Tác động |
+| Condition | Impact |
 |---|---|
-| `Secure` | Chỉ gửi cookie qua HTTPS, ngoại trừ một số hành vi đặc biệt của môi trường local mà không nên dựa vào production |
-| `SameSite` | Giới hạn cookie trong ngữ cảnh same-site/cross-site |
-| `Expires` / `Max-Age` | Cookie hết hạn thì không được gửi; session cookie được giữ theo phiên trình duyệt |
-| Cookie bị xóa hoặc bị chặn | Không gửi dù domain/path khớp |
-| Third-party cookie policy | Trình duyệt có thể chặn hoặc partition cookie trong một số ngữ cảnh bên thứ ba |
-| Fetch/XHR credentials mode | Request JavaScript cross-origin cần cho phép gửi credentials ở phía client và server |
-| Partitioning/browser privacy controls | Có thể cô lập cookie theo top-level site hoặc chính sách quyền riêng tư của trình duyệt |
+| `Secure` | Sends cookie only over HTTPS, aside from certain local environment exceptions that should not be relied on in production |
+| `SameSite` | Restricts the cookie in same-site/cross-site contexts |
+| `Expires` / `Max-Age` | Expired cookies are not sent; session cookies are kept for the browser session |
+| Deleted or blocked cookie | Not sent even when domain/path match |
+| Third-party cookie policy | The browser may block or partition cookies in certain third-party contexts |
+| Fetch/XHR credentials mode | Cross-origin JavaScript requests require enabling credentials on both client and server |
+| Partitioning/browser privacy controls | May isolate cookies by top-level site or browser privacy policies |
 
-Vì chính sách trình duyệt thay đổi theo phiên bản và cấu hình người dùng, hãy kiểm thử trên các trình duyệt được hỗ trợ. Không xem việc cookie xuất hiện trong tab Application/Storage là bằng chứng rằng nó sẽ được gửi trong mọi request.
+Because browser policies vary by version and user settings, test across supported browsers. Do not treat the cookie appearing in the Application/Storage tab as proof that it will be sent on every request.
 
-## 7. SameSite và khái niệm same-site/cross-site
+## 7. SameSite and the Same-Site / Cross-Site Concept
 
-`SameSite` kiểm soát việc cookie được gửi trong request theo ngữ cảnh site. Khái niệm site khác origin:
+`SameSite` controls whether a cookie is sent with a request based on site context. The concept of site differs from origin:
 
-- **Origin** gồm scheme, host và port.
-- **Site** trong ngữ cảnh cookie hiện đại thường dựa trên scheme và registrable domain (eTLD+1).
+- **Origin** consists of scheme, host, and port.
+- **Site** in modern cookie contexts is typically based on scheme and registrable domain (eTLD+1).
 
-Ví dụ `https://portal.example.com` và `https://api.example.com` là hai origin khác nhau nhưng thường cùng site vì có cùng scheme và registrable domain `example.com`. Vì vậy, `SameSite=Lax` không nhất thiết ngăn cookie gửi giữa hai subdomain này; Domain, Path, Secure và các điều kiện khác vẫn phải khớp.
+For example, `https://portal.example.com` and `https://api.example.com` are two different origins, but are typically same-site because they share the same scheme and registrable domain `example.com`. Therefore, `SameSite=Lax` does not necessarily stop cookies from being sent between these two subdomains; Domain, Path, Secure, and other conditions must still match.
 
-Các giá trị thường dùng:
+Common values:
 
-| SameSite | Hành vi khái quát |
+| SameSite | General behavior |
 |---|---|
-| `Strict` | Chỉ gửi trong ngữ cảnh same-site; hạn chế mạnh điều hướng/request từ site khác |
-| `Lax` | Gửi trong ngữ cảnh same-site và một số top-level navigation cross-site an toàn theo quy tắc trình duyệt |
-| `None` | Cho phép cookie trong ngữ cảnh cross-site; trình duyệt hiện đại yêu cầu `Secure` |
+| `Strict` | Sent only in same-site contexts; strongly restricts navigations/requests from another site |
+| `Lax` | Sent in same-site contexts and certain safe cross-site top-level navigations per browser rules |
+| `None` | Allows the cookie in cross-site contexts; modern browsers require `Secure` |
 
-Nếu hai ứng dụng nằm ở hai registrable domain khác nhau, ví dụ `portal.example.com` và `identity.example.net`, cookie của domain này không thể được đặt để trình duyệt gửi tới domain kia. `SameSite=None` không vượt qua giới hạn Domain và cũng không bảo đảm cookie bên thứ ba sẽ được trình duyệt chấp nhận.
+If two applications reside on two different registrable domains, such as `portal.example.com` and `identity.example.net`, a cookie from one domain cannot be set for the browser to send to the other domain. `SameSite=None` does not bypass Domain restrictions and does not guarantee that third-party cookies will be accepted by the browser.
 
-## 8. Cross-origin fetch, credentials và CORS
+## 8. Cross-Origin Fetch, Credentials, and CORS
 
-Hai ứng dụng ở hai subdomain có thể cùng site nhưng khác origin. Khi JavaScript từ `https://portal.example.com` gọi `https://api.example.com`, request là cross-origin. Để trình duyệt gửi cookie trong `fetch`, client thường cần `credentials: "include"`:
+Two applications on two subdomains can be same-site yet cross-origin. When JavaScript from `https://portal.example.com` calls `https://api.example.com`, the request is cross-origin. For the browser to send cookies in `fetch`, the client usually needs `credentials: "include"`:
 
 ```javascript
 fetch("https://api.example.com/profile", {
@@ -162,7 +162,7 @@ fetch("https://api.example.com/profile", {
 });
 ```
 
-Server API phải cấu hình CORS cho origin cụ thể và cho phép credentials:
+The API server must configure CORS for the specific origin and allow credentials:
 
 ```http
 Access-Control-Allow-Origin: https://portal.example.com
@@ -170,15 +170,15 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Khi dùng credentials, `Access-Control-Allow-Origin: *` không hợp lệ. CORS quyết định JavaScript có được phép đọc response hay không và có thể ảnh hưởng preflight; nó không cấp quyền vượt qua Domain, Path, Secure, SameSite hoặc third-party cookie policy. Ngược lại, SameSite cho phép cookie không có nghĩa CORS sẽ cho JavaScript đọc response.
+When using credentials, `Access-Control-Allow-Origin: *` is invalid. CORS determines whether JavaScript is allowed to read the response and can affect preflight; it does not override Domain, Path, Secure, SameSite, or third-party cookie policies. Conversely, SameSite allowing a cookie does not mean CORS will allow JavaScript to read the response.
 
-Với XHR, thiết lập `withCredentials = true` khi cần gửi cookie cross-origin. Hãy kiểm thử cả request thật và preflight nếu method/header kích hoạt preflight.
+With XHR, set `withCredentials = true` when sending cross-origin cookies. Test both actual requests and preflight requests if the method/headers trigger preflight.
 
-## 9. Cấu hình cookie Spring Session bằng DefaultCookieSerializer
+## 9. Configuring Spring Session Cookies with DefaultCookieSerializer
 
-Với ứng dụng Servlet dùng Spring Session, `DefaultCookieSerializer` cho phép tùy chỉnh cookie name, domain, path, Secure, HttpOnly và SameSite.
+For Servlet applications using Spring Session, `DefaultCookieSerializer` lets you customize cookie name, domain, path, Secure, HttpOnly, and SameSite.
 
-Ví dụ một ứng dụng portal và API ở các subdomain đáng tin cậy cần dùng chung cookie:
+Example of a portal application and an API on trusted subdomains that need to share a cookie:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -203,9 +203,9 @@ class SharedSessionCookieConfiguration {
 }
 ```
 
-Ví dụ mở rộng cookie tới `example.com` và các subdomain phù hợp. Chỉ dùng Domain-wide cookie khi mọi subdomain nhận cookie đều nằm trong cùng ranh giới tin cậy. Nếu không cần chia sẻ, bỏ `setDomainName` để dùng host-only cookie.
+This example expands the cookie to `example.com` and matching subdomains. Only use a domain-wide cookie when every subdomain receiving the cookie sits within the same trust boundary. If sharing is unnecessary, omit `setDomainName` to use a host-only cookie.
 
-Ví dụ host-only cookie có thể dùng:
+Example of a host-only cookie you can use:
 
 ```java
 @Bean
@@ -216,127 +216,127 @@ CookieSerializer hostOnlySessionCookieSerializer() {
     serializer.setUseSecureCookie(true);
     serializer.setUseHttpOnlyCookie(true);
     serializer.setSameSite("Lax");
-    // Không gọi setDomainName: cookie chỉ thuộc host phát hành.
+    // Do not call setDomainName: cookie belongs only to the issuing host.
     return serializer;
 }
 ```
 
-Tiền tố `__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain` theo quy tắc trình duyệt hỗ trợ prefix này. Vì vậy, cookie `__Host-PORTAL_SESSION` không thể được chia sẻ giữa `portal.example.com` và `api.example.com`. Đây là một lựa chọn tốt khi muốn giới hạn cookie vào một host.
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` according to browser prefix rules. Therefore, the `__Host-PORTAL_SESSION` cookie cannot be shared between `portal.example.com` and `api.example.com`. This is a good choice when you want to restrict a cookie to a single host.
 
-`DefaultCookieSerializer` và cách Spring Boot phát hiện bean serializer cần được xác nhận theo phiên bản Spring Session. Trong một application context chỉ nên có một serializer áp dụng cho cookie session của repository tương ứng. Với ứng dụng WebFlux, cookie resolver và cấu hình WebSession có API riêng; không bê nguyên bean Servlet `CookieSerializer` vào reactive stack.
+`DefaultCookieSerializer` and how Spring Boot detects the serializer bean should be verified against your Spring Session version. Within an application context, there should be only one serializer applied to the corresponding repository's session cookie. For WebFlux applications, cookie resolvers and WebSession configuration have their own APIs; do not copy a Servlet `CookieSerializer` bean directly into the reactive stack.
 
-## 10. DomainNamePattern và nhiều môi trường subdomain
+## 10. DomainNamePattern and Multiple Subdomain Environments
 
-`DefaultCookieSerializer` có thể hỗ trợ `cookieDomainNamePattern`/domain pattern theo phiên bản để suy ra Domain từ host request. Cách này có thể tiện khi cùng ứng dụng chạy trên nhiều subdomain, nhưng regex quá rộng có thể tạo cookie domain ngoài dự kiến.
+`DefaultCookieSerializer` may support `cookieDomainNamePattern`/domain patterns depending on the version to derive Domain from the request host. This can be convenient when the same application runs across multiple subdomains, but an overly broad regex can produce an unintended cookie domain.
 
-Nếu dùng domain pattern:
+If you use a domain pattern:
 
-- Chỉ khớp các host thuộc domain tổ chức đã xác định.
-- Không phản chiếu nguyên host tùy ý từ request vào thuộc tính Domain.
-- Kiểm thử host không hợp lệ, host giả mạo và môi trường staging/local.
-- Không cho phép một tenant hoặc subdomain không tin cậy mở rộng cookie tới parent domain.
-- Ưu tiên cấu hình Domain cố định nếu chỉ có một domain production.
+- Match only hosts belonging to your defined organizational domain.
+- Never reflect an arbitrary host from the request directly into the Domain attribute.
+- Test invalid hosts, spoofed hosts, and staging/local environments.
+- Do not allow an untrusted tenant or subdomain to widen the cookie to the parent domain.
+- Prefer a fixed Domain configuration if there is only one production domain.
 
-Không dùng pattern kiểu `.*` hoặc quy tắc tự động chấp nhận mọi suffix. Forwarded host cũng phải được chuẩn hóa từ proxy đáng tin trước khi dùng làm đầu vào cho logic domain.
+Do not use patterns like `.*` or rules that automatically accept any suffix. Forwarded hosts must also be normalized from a trusted proxy before being used as input to domain logic.
 
-## 11. Chia sẻ cookie không đồng nghĩa chia sẻ session data
+## 11. Sharing a Cookie Does Not Mean Sharing Session Data
 
-Giả sử `portal.example.com` và `api.example.com` cùng nhận cookie `SHARED_SESSION`. Hai ứng dụng chỉ có thể khôi phục cùng session nếu chúng cùng truy cập một kho session và dùng cấu hình tương thích.
+Suppose `portal.example.com` and `api.example.com` both receive the `SHARED_SESSION` cookie. The two applications can only restore the same session if they both access the same session store and use compatible configurations.
 
-Các điều kiện cần có:
+Required conditions:
 
-1. **Cùng session ID:** cookie name và resolver phải đọc cùng giá trị ID.
-2. **Cùng repository:** cả hai ứng dụng phải truy cập cùng Redis deployment/namespace hoặc cùng JDBC schema/table phù hợp.
-3. **Cùng định dạng dữ liệu:** serializer, converter, class và version phải tương thích.
-4. **Cùng semantics timeout:** idle timeout và cách cập nhật last-access phải nhất quán.
-5. **Cùng cơ chế bảo mật:** mỗi ứng dụng phải xác minh principal, audience, tenant và quyền phù hợp với tài nguyên của nó.
+1. **Same session ID:** the cookie name and resolver must read the same ID value.
+2. **Same repository:** both applications must access the same Redis deployment/namespace or the same matching JDBC schema/table.
+3. **Same data format:** serializers, converters, classes, and versions must be compatible.
+4. **Same timeout semantics:** idle timeout and last-access update behavior must be consistent.
+5. **Same security checks:** each application must verify the principal, audience, tenant, and permissions appropriate to its own resources.
 
-Nếu portal lưu session trong Redis namespace `portal:sessions` còn API tìm trong `api:sessions`, cookie giống nhau vẫn dẫn tới hai lookup khác nhau. Nếu một app dùng Java serialization và app kia dùng JSON, app thứ hai có thể không đọc được attributes. Nếu serializer khác nhau nhưng cả hai chỉ cần một subset attribute tương thích, vẫn phải kiểm thử rõ ràng.
+If the portal stores sessions in the `portal:sessions` Redis namespace while the API looks in `api:sessions`, the same cookie still results in two separate lookups. If one app uses Java serialization and the other uses JSON, the second app may fail to read attributes. Even if serializers differ and both only need a compatible subset of attributes, this must be explicitly tested.
 
-Chia sẻ session cũng không tự tạo Single Sign-On hoàn chỉnh. SSO cần một thiết kế xác thực chung, quy trình login/logout, session fixation protection, token/session revocation và cách các ứng dụng tin cậy identity. Cookie chỉ vận chuyển định danh; repository cung cấp dữ liệu; mỗi ứng dụng vẫn chịu trách nhiệm phân quyền.
+Sharing sessions also does not automatically create complete Single Sign-On. SSO requires a shared authentication design, login/logout flows, session fixation protection, token/session revocation, and how applications trust identity. Cookies only transport the identifier; the repository supplies the data; each application remains responsible for authorization.
 
-## 12. Rủi ro khi mở rộng Domain
+## 12. Risks of Expanding Domain
 
-Domain-wide cookie làm tăng số host có thể nhận session ID. Nếu một subdomain có ứng dụng do nhóm khác vận hành, hệ thống legacy, nội dung người dùng tải lên hoặc khả năng bị takeover, cookie dùng chung có thể bị lộ hoặc bị lợi dụng.
+A domain-wide cookie increases the number of hosts that can receive the session ID. If one subdomain runs an application operated by another team, a legacy system, user-uploaded content, or is vulnerable to takeover, the shared cookie can be exposed or abused.
 
-Trước khi đặt `Domain=example.com`, đánh giá:
+Before setting `Domain=example.com`, evaluate:
 
-- Tất cả subdomain hiện có và subdomain có thể được tạo trong tương lai.
-- Quyền tạo DNS record và quản lý hosting của từng nhóm.
-- Subdomain có phục vụ nội dung không tin cậy hoặc cho phép người dùng upload file hay không.
-- Có ứng dụng cũ dùng cùng cookie name/path nhưng không cùng session repository không.
-- Có cần chia sẻ toàn bộ session hay chỉ cần trao đổi danh tính qua token có audience hẹp.
+- All existing subdomains and subdomains that may be created in the future.
+- DNS record creation and hosting management permissions for each team.
+- Whether any subdomain serves untrusted content or allows users to upload files.
+- Whether any legacy application uses the same cookie name/path without sharing the same session repository.
+- Whether you need to share the entire session or only exchange identity via a narrowly scoped audience token.
 
-Nếu các ứng dụng không cùng mức tin cậy, ưu tiên host-only cookie và dùng luồng token exchange/OIDC hoặc cơ chế SSO được thiết kế riêng. Không mở rộng Domain chỉ để tránh triển khai đăng nhập chung.
+If the applications do not share the same level of trust, prefer host-only cookies and use a token exchange/OIDC flow or a purpose-built SSO mechanism. Do not broaden Domain merely to avoid implementing shared authentication properly.
 
-## 13. Cookie collision và quá trình chuyển cấu hình
+## 13. Cookie Collisions and Configuration Migration
 
-Khi đổi cookie name, Domain hoặc Path, trình duyệt có thể giữ cookie cũ. Cookie được xác định bởi name, domain/host-only scope và path; gửi lệnh xóa phải dùng đúng scope cũ.
+When changing cookie name, Domain, or Path, the browser may retain the old cookie. A cookie is keyed by name, domain/host-only scope, and path; sending a deletion command must match the exact old scope.
 
-Ví dụ trước đây ứng dụng phát:
+For example, the application previously issued:
 
 ```http
 Set-Cookie: SESSION=old; Domain=example.com; Path=/portal; Max-Age=0; Secure; HttpOnly
 ```
 
-Nếu cookie cũ được tạo với `Domain=example.com; Path=/portal`, gửi lệnh xóa với `Path=/` có thể không xóa đúng cookie đó. Cần biết chính xác các scope từng được phát hành.
+If the old cookie was created with `Domain=example.com; Path=/portal`, sending a deletion with `Path=/` may fail to remove that cookie. You must know the exact scopes that were previously issued.
 
-Khi đổi cấu hình:
+When changing configuration:
 
-1. Ghi nhận cookie name/domain/path cũ và mới.
-2. Phát cookie hết hạn cho từng scope cũ cần dọn.
-3. Chọn thời điểm chuyển resolver để tránh một node đọc tên cookie cũ còn node khác chỉ đọc tên mới ngoài dự kiến.
-4. Nếu cần chuyển session, thiết kế giai đoạn đọc cả cookie cũ và mới hoặc buộc đăng nhập lại có kế hoạch.
-5. Kiểm thử browser cookie jar để xác nhận cookie trùng tên cũ không còn được gửi.
+1. Record the old and new cookie name/domain/path.
+2. Issue expired cookies for every old scope that needs cleanup.
+3. Time the resolver switch carefully to avoid one node reading only the old cookie name while another reads only the new name unexpectedly.
+4. If sessions must be migrated, design a transition period that reads both old and new cookies or plan a forced re-login.
+5. Inspect the browser cookie jar to confirm the old duplicate-named cookie is no longer sent.
 
-Không thể xóa cookie của domain khác hoặc scope mà ứng dụng không có quyền phát cookie. Nếu cookie cũ do một host khác tạo, host đó có thể cần phát response xóa cookie tương ứng.
+You cannot delete cookies belonging to another domain or a scope the application lacks permission to set. If an old cookie was created by a different host, that host may need to issue the corresponding cookie deletion response.
 
-## 14. Kiểm thử điều kiện browser gửi cookie
+## 14. Testing Browser Cookie Transmission Conditions
 
-Kiểm thử bằng `MockMvc` có thể xác minh header `Set-Cookie`, nhưng không mô phỏng đầy đủ cookie jar và chính sách của trình duyệt. Với chia sẻ giữa ứng dụng, cần kiểm thử bằng browser automation hoặc trình duyệt thật.
+Testing with `MockMvc` can verify the `Set-Cookie` header, but it does not fully simulate a browser's cookie jar and policies. For cross-application sharing, test with browser automation or a real browser.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-1. **Host-only:** login tại `portal.example.com`; xác nhận cookie không được gửi tới `api.example.com`.
-2. **Parent Domain:** đặt `Domain=example.com`; xác nhận cookie được gửi tới các subdomain được phép và không gửi tới domain ngoài.
-3. **Path:** xác nhận cookie có `Path=/portal` được gửi tới `/portal/account` nhưng không tới `/api`.
-4. **Path boundary:** xác nhận `/portal` không vô tình khớp `/portal-admin`.
-5. **Port:** chạy hai ứng dụng cùng hostname trên port khác nhau và xác nhận cookie không được cô lập theo port.
-6. **Secure:** xác nhận cookie Secure không được gửi qua HTTP thông thường.
-7. **SameSite:** kiểm thử top-level navigation, cross-site POST, iframe và callback OAuth2 theo luồng thực tế.
-8. **Fetch credentials:** xác nhận `credentials: include` cùng CORS credentials policy cho cross-origin API.
-9. **Third-party restrictions:** kiểm tra trình duyệt mục tiêu khi ứng dụng chạy trong iframe hoặc ngữ cảnh third-party.
-10. **Duplicate name:** tạo cookie cùng tên với scope khác nhau và xác nhận server không chọn nhầm session.
-11. **Logout/rotation:** xác nhận cookie cũ bị xóa đúng scope và session ID mới được phát hành khi cần.
-12. **Repository sharing:** login ở app A, gửi cookie tới app B và xác nhận B đọc được cùng session attributes được phép.
+1. **Host-only:** log in at `portal.example.com`; verify the cookie is not sent to `api.example.com`.
+2. **Parent Domain:** set `Domain=example.com`; verify the cookie is sent to permitted subdomains and not to external domains.
+3. **Path:** verify a cookie with `Path=/portal` is sent to `/portal/account` but not to `/api`.
+4. **Path boundary:** verify `/portal` does not accidentally match `/portal-admin`.
+5. **Port:** run two applications on the same hostname on different ports and confirm cookies are not isolated by port.
+6. **Secure:** verify Secure cookies are not sent over plain HTTP.
+7. **SameSite:** test top-level navigation, cross-site POST, iframe, and OAuth2 callbacks according to real flows.
+8. **Fetch credentials:** verify `credentials: include` alongside the CORS credentials policy for cross-origin APIs.
+9. **Third-party restrictions:** check target browsers when the application runs inside an iframe or third-party context.
+10. **Duplicate name:** create cookies with the same name under different scopes and verify the server does not pick the wrong session.
+11. **Logout/rotation:** verify old cookies are cleared on the exact scope and new session IDs are issued when needed.
+12. **Repository sharing:** log in at app A, send the cookie to app B, and verify B reads the permitted shared session attributes.
 
-Không dùng session thật của người dùng trong test. Dùng domain test, account giả và cookie jar được tạo riêng cho mỗi kịch bản.
+Do not use real user sessions in tests. Use test domains, dummy accounts, and an isolated cookie jar created for each scenario.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation steps |
 |---|---|---|
-| Subdomain thứ hai không nhận cookie | Cookie là host-only hoặc Domain/Path không khớp | Kiểm tra `Set-Cookie` và cookie jar trên browser |
-| Cookie gửi tới quá nhiều subdomain | Domain được đặt ở parent domain rộng | Thu hẹp Domain hoặc chuyển về host-only |
-| Cookie không gửi tới API path | Path cookie không khớp request path | Chọn Path phù hợp và kiểm tra path matching |
-| Hai ứng dụng đọc nhầm session | Trùng name nhưng có nhiều cookie cùng tên với scope khác nhau | Dùng tên riêng hoặc thống nhất một scope duy nhất |
-| Cookie giống nhau nhưng app B không thấy session | Repository/namespace/schema/serializer khác nhau | So sánh backend, namespace và serializer |
-| Cross-origin fetch không có cookie | Thiếu `credentials: include`, CORS credentials sai hoặc SameSite/policy chặn | Kiểm tra từng lớp riêng biệt |
-| Cookie biến mất sau chuyển cấu hình | Cookie cũ bị xóa với Path/Domain sai hoặc cookie mới bị browser từ chối | Xem response `Set-Cookie` và cookie jar |
-| Cookie `__Host-` không được chia sẻ | Prefix yêu cầu không có Domain và Path=/ | Dùng host-only theo đúng mục tiêu hoặc chọn tên khác nếu thật sự cần Domain-wide |
-| Cookie hoạt động ở HTTPS nhưng không ở local HTTP | Có thuộc tính Secure | Dùng HTTPS local hoặc profile development riêng |
-| App khác đọc được session nhưng quyền không phù hợp | Chia sẻ session data bị nhầm là chia sẻ toàn bộ authorization policy | Xác minh audience, tenant, authorities và quyền tại từng app |
+| Second subdomain does not receive cookie | Cookie is host-only or Domain/Path mismatch | Inspect `Set-Cookie` and the browser cookie jar |
+| Cookie sent to too many subdomains | Domain is set to a broad parent domain | Narrow Domain or switch to host-only |
+| Cookie not sent to API path | Cookie Path does not match request path | Choose an appropriate Path and verify path matching |
+| Two applications read the wrong session | Same name but multiple cookies with different scopes | Use distinct names or standardize on a single scope |
+| Identical cookie yet app B does not see session | Different repository/namespace/schema/serializer | Compare backend, namespace, and serializer |
+| Cross-origin fetch lacks cookie | Missing `credentials: include`, invalid CORS credentials, or blocked by SameSite/policy | Inspect each layer individually |
+| Cookie disappears after config change | Old cookie deleted with wrong Path/Domain or new cookie rejected by browser | Inspect `Set-Cookie` responses and cookie jar |
+| `__Host-` cookie is not shared | Prefix requires no Domain and Path=/ | Keep host-only as intended or pick another name if Domain-wide is truly needed |
+| Cookie works on HTTPS but not local HTTP | `Secure` attribute is enabled | Use local HTTPS or a separate development profile |
+| Another app reads session but permissions mismatch | Sharing session data mistaken for sharing the full authorization policy | Verify audience, tenant, authorities, and permissions in each app |
 
-## 16. Nguyên tắc triển khai
+## 16. Implementation Guidelines
 
-- Cookie được nhận diện theo name và scope; nhiều cookie cùng tên có thể cùng tồn tại nếu Domain/Path khác nhau.
-- Không đặt `Domain` tạo host-only cookie; chỉ mở rộng tới parent domain khi mọi subdomain nhận cookie cùng mức tin cậy.
-- `Path` điều khiển request path gửi cookie nhưng không phải ranh giới bảo mật giữa ứng dụng.
-- Cookie không được cô lập theo port; dùng hostname riêng nếu cần tách biệt.
-- `Secure`, `HttpOnly`, `SameSite`, thời hạn và chính sách third-party đều ảnh hưởng việc browser gửi cookie.
-- Same-site khác same-origin; hai subdomain có thể khác origin nhưng cùng site.
-- CORS không vượt qua Domain, Path hoặc SameSite; cross-origin fetch cần credentials và CORS policy tương ứng.
-- Cấu hình `DefaultCookieSerializer` nhất quán; không dùng Domain pattern quá rộng hoặc phản chiếu host không tin cậy.
-- Chia sẻ cookie chỉ chia sẻ session ID; các ứng dụng còn phải dùng chung repository, namespace và serializer tương thích.
-- Chia sẻ session không tự tạo SSO hoặc phân quyền chung; từng ứng dụng phải xác minh quyền truy cập của mình.
-- Kiểm thử bằng browser cookie jar qua nhiều host/path, HTTPS, CORS, logout và repository thực tế.
+- Cookies are identified by name and scope; multiple cookies with the same name can coexist if Domain/Path differ.
+- Omitting `Domain` creates a host-only cookie; only expand to a parent domain when all subdomains receiving the cookie share the same trust level.
+- `Path` controls which request paths send the cookie, but is not a security boundary between applications.
+- Cookies are not isolated by port; use separate hostnames if isolation is needed.
+- `Secure`, `HttpOnly`, `SameSite`, expiration, and third-party policies all affect whether the browser sends a cookie.
+- Same-site differs from same-origin; two subdomains can be different origins while still being same-site.
+- CORS does not bypass Domain, Path, or SameSite; cross-origin fetch needs credentials and matching CORS policies.
+- Configure `DefaultCookieSerializer` consistently; avoid overly broad Domain patterns or reflecting untrusted hosts.
+- Sharing a cookie only shares the session ID; applications must also share a compatible repository, namespace, and serializer.
+- Sharing sessions does not automatically establish SSO or shared authorization; each application must verify its own access permissions.
+- Test using a browser cookie jar across multiple hosts/paths, HTTPS, CORS, logout, and the real repository.

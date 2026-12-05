@@ -1,91 +1,91 @@
-# Đo độ trễ và thông lượng với dữ liệu cùng tải truy cập thực tế
+# Measuring Latency and Throughput with Realistic Data and Access Loads
 
-Hiệu năng của ứng dụng Spring Data KeyValue không thể được đánh giá chỉ bằng một lần gọi `findById` trên vài entity mẫu. Độ trễ và thông lượng phụ thuộc vào kích thước keyspace, kích thước object, phân bố khóa, tỷ lệ đọc/ghi, độ chọn lọc của query, số luồng truy cập và adapter đang dùng. Một phép đo có ích cần mô phỏng dữ liệu và tải gần với cách ứng dụng thực sự hoạt động.
+The performance of a Spring Data KeyValue application cannot be evaluated by a single `findById` call over a few sample entities. Latency and throughput depend on keyspace size, object size, key distribution, read/write ratio, query selectivity, thread concurrency, and the adapter in use. A useful measurement must simulate data and load close to how the application actually operates.
 
-Trong `SPRING_DATA_KEY_VALUE`, entity được ánh xạ vào keyspace và được thao tác qua `KeyValueTemplate` hoặc repository. Với Map adapter, dữ liệu nằm trong bộ nhớ của tiến trình; truy vấn theo ID, quét theo thuộc tính, sắp xếp và cập nhật có chi phí khác nhau. Kết quả benchmark của Map adapter cũng không đại diện trực tiếp cho adapter kết nối một store bên ngoài.
+In `SPRING_DATA_KEY_VALUE`, entities are mapped to keyspaces and accessed via `KeyValueTemplate` or repositories. With the Map adapter, data resides in process memory; ID lookups, property scans, sorting, and updates each have different costs. Benchmark results for the Map adapter also do not directly represent an adapter connected to an external store.
 
-## 1. Hai chỉ số cần đo: latency và throughput
+## 1. Two Metrics to Measure: Latency and Throughput
 
-**Latency (độ trễ)** là thời gian một thao tác hoàn tất. Có thể đo theo microsecond hoặc millisecond. Không chỉ nhìn giá trị trung bình; cần quan sát phân bố độ trễ:
+**Latency** is the time it takes for a single operation to complete. It can be measured in microseconds or milliseconds. Do not look only at the average; observe the latency distribution:
 
-- **p50:** một nửa thao tác hoàn tất trong thời gian này hoặc nhanh hơn.
-- **p95:** 95% thao tác hoàn tất trong thời gian này hoặc nhanh hơn.
-- **p99:** 99% thao tác hoàn tất trong thời gian này hoặc nhanh hơn.
-- **Max:** độ trễ lớn nhất được ghi nhận trong khoảng đo; nhạy với outlier và thời gian đo.
+- **p50:** half of the operations complete in this time or faster.
+- **p95:** 95% of operations complete in this time or faster.
+- **p99:** 99% of operations complete in this time or faster.
+- **Max:** the highest latency recorded during the measurement window; sensitive to outliers and run duration.
 
-**Throughput (thông lượng)** là số thao tác hoàn tất trong một đơn vị thời gian, thường là operations/second (ops/s) hoặc requests/second (req/s). Throughput cao không đồng nghĩa mọi request đều nhanh: hệ thống có thể xử lý nhiều request mỗi giây nhưng một nhóm request vẫn có p99 cao.
+**Throughput** is the number of operations completed per unit of time, typically operations/second (ops/s) or requests/second (req/s). High throughput does not mean every request is fast: a system can process many requests per second while a subset of requests still experiences high p99 latency.
 
-| Chỉ số | Câu hỏi trả lời | Cách đọc |
+| Metric | Question Answered | How to Interpret |
 |---|---|---|
-| p50 latency | Trải nghiệm điển hình nhanh đến đâu? | Đại diện phần giữa của phân bố |
-| p95 latency | Nhóm request chậm hơn thường gặp ra sao? | Hữu ích cho SLO của phần lớn request |
-| p99 latency | Đuôi độ trễ có vấn đề không? | Phát hiện pause GC, tranh chấp hoặc tải nền |
-| Throughput | Hệ thống hoàn tất bao nhiêu thao tác mỗi giây? | So sánh năng lực xử lý ở cùng workload |
-| Error rate | Bao nhiêu thao tác thất bại? | Không được bỏ qua khi throughput tăng |
-| Heap / allocation / GC | Chi phí bộ nhớ và thu gom rác ra sao? | Giải thích latency tăng khi tải kéo dài |
+| p50 latency | How fast is the typical experience? | Represents the middle of the distribution |
+| p95 latency | How do the slower common requests behave? | Useful for SLOs covering most requests |
+| p99 latency | Is there a tail latency problem? | Reveals GC pauses, contention, or background load |
+| Throughput | How many operations per second does the system complete? | Compares processing capacity under the same workload |
+| Error rate | How many operations fail? | Must not be ignored when throughput increases |
+| Heap / allocation / GC | What are memory and garbage collection costs? | Explains rising latency under sustained load |
 
-Không so sánh hai cấu hình chỉ bằng throughput nếu tỷ lệ lỗi, số kết quả trả về hoặc workload khác nhau. Cũng không so sánh p99 khi số mẫu quá ít; percentile ở đuôi cần đủ số lượng thao tác để có ý nghĩa.
+Do not compare two configurations by throughput alone if error rates, returned result counts, or workloads differ. Also avoid comparing p99 when sample size is too small; tail percentiles require enough operations to be meaningful.
 
-## 2. Thiết kế dữ liệu gần với thực tế
+## 2. Designing Realistic Data
 
-Benchmark với mười entity nhỏ thường chỉ đo chi phí tối thiểu. Dữ liệu thử nghiệm nên phản ánh những đặc điểm có ảnh hưởng đến đường truy cập:
+Benchmarking with ten tiny entities typically measures only minimal baseline overhead. Test data should reflect characteristics that influence access paths:
 
-| Đặc điểm dữ liệu | Câu hỏi cần đặt ra |
+| Data Characteristic | Questions to Ask |
 |---|---|
-| Số entity trong keyspace | Ứng dụng thường có 1 nghìn, 100 nghìn hay nhiều triệu entity? |
-| Kích thước entity | Có bao nhiêu property, chuỗi dài bao nhiêu, object lồng nhau sâu đến đâu? |
-| Phân bố key | Khóa phân bố đều hay có nhóm key nóng được truy cập thường xuyên? |
-| Phân bố thuộc tính | Category/trạng thái có đồng đều hay một vài giá trị chiếm phần lớn dữ liệu? |
-| Tỷ lệ query match | Một truy vấn trả về 1 entity, 1% keyspace hay gần như toàn bộ keyspace? |
-| Tỷ lệ đọc/ghi | Workload là 95% đọc, 5% ghi hay có nhiều cập nhật/xóa? |
-| Mức thay đổi dữ liệu | Dữ liệu ổn định hay liên tục thêm, sửa và xóa? |
-| Working set | Phần dữ liệu thường truy cập có nằm gọn trong heap không? |
+| Entities per keyspace | Does the app typically hold 1 thousand, 100 thousand, or millions of entities? |
+| Entity size | How many properties, how long are strings, how deep is object nesting? |
+| Key distribution | Are keys accessed uniformly, or are there hot keys accessed frequently? |
+| Property distribution | Are categories/statuses uniform, or do a few values dominate the data? |
+| Query match rate | Does a query return 1 entity, 1% of the keyspace, or nearly the entire keyspace? |
+| Read/write ratio | Is the workload 95% reads and 5% writes, or heavy on updates/deletes? |
+| Data churn | Is data static, or continuously added, modified, and deleted? |
+| Working set | Does the frequently accessed subset fit comfortably in heap? |
 
-Ví dụ, nếu production thường tìm sản phẩm theo category và mỗi category có khoảng 5% tổng số sản phẩm, benchmark chỉ dùng một category có một kết quả sẽ đánh giá thấp chi phí lọc và materialize kết quả. Nếu người dùng thường xuyên xem một nhóm sản phẩm phổ biến, phân bố truy cập đồng đều cũng không mô phỏng được key nóng.
+For example, if production frequently looks up products by category and each category holds roughly 5% of all products, a benchmark using a category with only one match will underestimate filtering and result-materialization costs. Similarly, if users frequently view a popular set of products, a uniform access distribution fails to model hot keys.
 
-Nên chuẩn bị ít nhất ba cỡ dữ liệu: nhỏ để kiểm tra baseline, trung bình gần môi trường staging và lớn gần mức dự kiến khi vận hành. Với mỗi cỡ, giữ nguyên cấu trúc entity và phân bố thuộc tính. Ghi rõ cách tạo dữ liệu để có thể lặp lại cùng một benchmark.
+Prepare at least three dataset sizes: small for baseline checks, medium close to staging, and large near expected production scale. For each size, keep entity structure and property distributions consistent. Document how the data is generated so the same benchmark is reproducible.
 
-## 3. Mô hình hóa tải truy cập
+## 3. Modeling the Access Load
 
-Tải thực tế thường là hỗn hợp nhiều thao tác. Ví dụ một service quản lý sản phẩm có thể có workload:
+Real workloads are usually a mix of operations. For example, a product management service might have the following workload:
 
-| Loại thao tác | Tỷ lệ ví dụ | Mục đích |
+| Operation Type | Example Share | Purpose |
 |---|---:|---|
-| Tra cứu theo ID | 60% | Đọc một entity đã biết khóa |
-| Tìm theo category | 20% | Lọc một nhóm entity theo thuộc tính |
-| Cập nhật entity | 15% | Đọc/sửa/lưu hoặc ghi đè entity hiện có |
-| Tạo/xóa entity | 5% | Thay đổi kích thước keyspace |
+| Lookup by ID | 60% | Read a single entity with a known key |
+| Find by category | 20% | Filter a group of entities by property |
+| Update entity | 15% | Read/modify/save or overwrite an existing entity |
+| Create/delete entity | 5% | Change keyspace size |
 
-Các tỷ lệ này chỉ là ví dụ. Hãy lấy tỷ lệ từ access log, metric hoặc hành vi nghiệp vụ thật nếu có. Cần ghi rõ thao tác được tính là một operation: ví dụ “cập nhật” gồm một lần `findById`, thay đổi property và một lần `save`, hay chỉ đo riêng `save`.
+These percentages are only examples. Derive ratios from access logs, metrics, or real business behavior when available. Clearly define what counts as one operation: for instance, whether an "update" consists of one `findById`, mutating a property, and one `save`, or measures `save` alone.
 
-Đối với mỗi loại query, cần xác định:
+For each query type, specify:
 
-1. Tham số có phân bố như thế nào? Giá trị ngẫu nhiên, tuần tự hay tập trung vào một số key nóng?
-2. Kết quả thường có bao nhiêu entity?
-3. Có sort, paging hoặc mapping sang DTO không?
-4. Có thực hiện thêm xử lý nghiệp vụ sau khi đọc không?
-5. Các request chạy đồng thời ở mức nào?
+1. How are parameters distributed? Random, sequential, or concentrated on hot keys?
+2. How many entities does the result typically contain?
+3. Is there sorting, paging, or DTO mapping?
+4. Is additional business processing performed after reading?
+5. At what concurrency level do requests run?
 
-Đừng benchmark riêng một thao tác rẻ rồi suy ra toàn bộ endpoint sẽ có cùng latency. Endpoint có thể bao gồm validation, mapping, serialization, logging và các bước gọi service khác.
+Do not benchmark a single cheap operation in isolation and extrapolate that the entire endpoint has the same latency. An endpoint may include validation, mapping, serialization, logging, and other service calls.
 
-## 4. Phân biệt microbenchmark và load test
+## 4. Microbenchmarks vs. Load Tests
 
-Hai loại kiểm thử trả lời hai câu hỏi khác nhau:
+These two test types answer different questions:
 
-| Loại kiểm thử | Công cụ phù hợp | Dùng để trả lời |
+| Test Type | Appropriate Tool | Answers |
 |---|---|---|
-| Microbenchmark trong JVM | JMH | Chi phí một method/repository operation dưới điều kiện được kiểm soát |
-| Load test ở cấp API | Gatling, k6 hoặc công cụ tương đương | Ứng dụng xử lý request thực tế ra sao khi có tải đồng thời |
-| Profiling | Java Flight Recorder (JFR), async-profiler | CPU, allocation, GC và điểm nóng trong code |
-| Quan sát khi chạy | Micrometer/Actuator và hệ thống metrics | Hành vi theo thời gian trong môi trường vận hành |
+| In-JVM microbenchmark | JMH | Cost of a single method/repository operation under controlled conditions |
+| API-level load test | Gatling, k6, or equivalent | How the application handles real requests under concurrent load |
+| Profiling | Java Flight Recorder (JFR), async-profiler | CPU, allocations, GC, and code hotspots |
+| Runtime observation | Micrometer/Actuator and metrics systems | Behavior over time in a running environment |
 
-JMH giúp kiểm soát warm-up, fork và đo lặp lại trong JVM. Load test đưa request qua HTTP server, thread pool, serialization, network và các tầng ứng dụng. Không dùng kết quả JMH để thay thế load test cho endpoint.
+JMH helps control warm-up, forks, and repeated measurements within the JVM. Load tests send requests through the HTTP server, thread pools, serialization, network, and application layers. Do not use JMH results as a substitute for endpoint load testing.
 
-## 5. Chuẩn bị benchmark bằng JMH
+## 5. Preparing a Benchmark with JMH
 
-Thêm JMH core và annotation processor vào cấu hình benchmark của dự án. Annotation processor tạo metadata để JMH phát hiện benchmark method. Nên đặt benchmark trong source set hoặc module riêng để dependency benchmark không đi vào artifact production.
+Add JMH core and the annotation processor to the project's benchmark configuration. The annotation processor generates metadata so JMH can discover benchmark methods. Keep benchmarks in a separate source set or module so benchmark dependencies do not enter production artifacts.
 
-Một cấu hình JMH thường cần:
+A JMH setup typically needs:
 
 ```java
 @BenchmarkMode(Mode.SampleTime)
@@ -95,17 +95,17 @@ Một cấu hình JMH thường cần:
 @Fork(3)
 ```
 
-- `SampleTime` lấy mẫu thời gian thực hiện để phân tích phân bố latency.
-- `Throughput` đo số operation hoàn tất trong một đơn vị thời gian.
-- `Warmup` cho JVM thời gian nạp class, JIT compile và ổn định đường chạy.
-- `Measurement` xác định các vòng đo được dùng cho kết quả.
-- `Fork` chạy các JVM process riêng để giảm ảnh hưởng của trạng thái JVM từ lần benchmark khác.
+- `SampleTime` samples execution times to analyze latency distributions.
+- `Throughput` measures completed operations per unit of time.
+- `Warmup` gives the JVM time for class loading, JIT compilation, and stabilizing execution paths.
+- `Measurement` defines the measurement iterations used for results.
+- `Fork` runs separate JVM processes to reduce interference from JVM state left by other benchmarks.
 
-Thông số trên là điểm bắt đầu, không phải bộ giá trị đúng cho mọi ứng dụng. Benchmark dài hơn khi workload có GC hoặc trạng thái bộ nhớ cần thời gian mới ổn định. Với kết quả quan trọng, chạy lại nhiều lần và báo cáo cả cấu hình JVM lẫn máy thử nghiệm.
+These parameters are a starting point, not universally optimal values for every application. Run longer benchmarks when workloads involve GC or memory state that takes time to stabilize. For important results, repeat runs and report both JVM settings and test hardware.
 
-## 6. Ví dụ benchmark repository trên Map adapter
+## 6. Example Repository Benchmark on the Map Adapter
 
-Giả sử có entity `Product` với `@Id`, `category`, `name` và `price`, cùng repository:
+Suppose you have a `Product` entity with `@Id`, `category`, `name`, and `price`, along with a repository:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -149,7 +149,7 @@ public interface ProductRepository
 }
 ```
 
-Cấu hình Map repositories trong một class cấu hình benchmark:
+Configure Map repositories in a benchmark configuration class:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -161,7 +161,7 @@ public class BenchmarkConfiguration {
 }
 ```
 
-JMH benchmark khởi tạo Spring context và nạp dữ liệu một lần ở `Level.Trial`, không tính thời gian seed vào mỗi operation:
+The JMH benchmark initializes the Spring context and loads data once at `Level.Trial`, excluding seed time from each operation:
 
 ```java
 import java.util.List;
@@ -237,174 +237,174 @@ public class ProductRepositoryBenchmark {
 }
 ```
 
-Ví dụ minh họa hai đường đọc: tra cứu theo ID và lọc theo category. `@State(Scope.Benchmark)` chia sẻ repository và keyspace cho các benchmark thread trong cùng fork. `@Param` chạy với hai kích thước dữ liệu. JMH tiêu thụ giá trị trả về của `findById`; benchmark danh sách dùng `Blackhole` để tiêu thụ từng phần tử thay vì chỉ tạo collection rồi bỏ qua nội dung.
+This example illustrates two read paths: ID lookup and filtering by category. `@State(Scope.Benchmark)` shares the repository and keyspace across benchmark threads in the same fork. `@Param` runs against two dataset sizes. JMH consumes the return value of `findById`; the list benchmark uses `Blackhole` to consume each element rather than merely building a collection and discarding its contents.
 
-`ThreadLocalRandom` được gọi trong vùng đo để mô phỏng khóa được chọn ngẫu nhiên; chi phí chọn khóa vì vậy cũng nằm trong latency. Nếu cần cô lập chi phí repository hơn nữa, hãy tạo sẵn một trace ID trong `@Setup` rồi duyệt trace bằng cursor riêng cho từng benchmark thread. Chọn cách nào cũng được, miễn là ghi rõ phân bố truy cập đang mô phỏng.
+`ThreadLocalRandom` is called inside the measured region to simulate randomly chosen keys; key selection cost is therefore included in the measured latency. If you want to isolate repository cost further, pre-generate an ID trace in `@Setup` and walk the trace with a per-thread cursor. Either approach is fine as long as you document the access distribution being simulated.
 
-Đoạn code dùng `String.formatted`, cần Java 15 trở lên. Nếu dự án dùng Java thấp hơn, thay bằng `String.format(Locale.ROOT, "category-%02d", i % 20)`. Đảm bảo package scan chứa đúng repository interface và benchmark được chạy trong module có JMH annotation processor.
+The code uses `String.formatted`, which requires Java 15 or newer. On older Java versions, replace it with `String.format(Locale.ROOT, "category-%02d", i % 20)`. Ensure package scanning covers the repository interface and the benchmark runs in a module with the JMH annotation processor.
 
-Có thể chạy phép đo latency và throughput riêng với cùng benchmark class:
+You can run separate latency and throughput measurements with the same benchmark class:
 
 ```text
 java -jar target/benchmarks.jar ProductRepositoryBenchmark -t 1 -bm sample -tu us
 java -jar target/benchmarks.jar ProductRepositoryBenchmark -t 8 -bm thrpt -tu s
 ```
 
-Lệnh đầu lấy mẫu thời gian theo microsecond; lệnh thứ hai đo throughput theo operations/second với tám thread. Chạy thêm các mức `-t` khác trong những lần riêng và giữ nguyên dataset, fork, warm-up cùng measurement để so sánh.
+The first command samples execution times in microseconds; the second measures throughput in operations/second with eight threads. Run additional `-t` levels in separate invocations while keeping dataset, forks, warm-up, and measurement identical for comparison.
 
-Đây là benchmark đọc trên tập dữ liệu được nạp trước. Khi đo ghi, hãy tạo benchmark riêng với ID duy nhất cho insert hoặc ID đã seed cho update. Không để nhiều thread cùng sửa một object mutable nếu mục tiêu là đo chi phí store; việc tranh chấp object sẽ làm thay đổi workload. Ghi rõ `save` đang đo insert, update hay upsert theo semantics của adapter.
+This is a read benchmark over a preloaded dataset. When measuring writes, create a separate benchmark using unique IDs for inserts or pre-seeded IDs for updates. Do not let multiple threads mutate the same mutable object if your goal is to measure store cost; object contention alters the workload. Specify whether `save` is measuring insert, update, or upsert according to the adapter's semantics.
 
-## 7. Warm-up, fork và tách setup khỏi phép đo
+## 7. Warm-up, Forks, and Separating Setup from Measurement
 
-Một benchmark JVM có thể cho kết quả sai lệch nếu đo ngay lần gọi đầu:
+A JVM benchmark can yield misleading results if measured from the very first call:
 
-- Class loading và linking có thể xảy ra trong lần đầu.
-- JIT compiler có thể biên dịch lại code khi benchmark đang chạy.
-- Map và entity có thể chưa được nạp hoặc chưa đạt working set thực tế.
-- GC có thể chưa xuất hiện trong vòng đo ngắn nhưng lại chi phối khi chạy lâu.
+- Class loading and linking can occur on first execution.
+- The JIT compiler may recompile code while the benchmark runs.
+- Maps and entities may not yet be loaded or reach their real working set.
+- GC may not appear during a short run yet dominate over longer runs.
 
-Đặt khởi tạo Spring context, seed dữ liệu và tạo cấu trúc test ở `@Setup(Level.Trial)`. Chỉ đặt thao tác cần đo trong `@Benchmark`. Không seed lại toàn bộ Map trong mỗi invocation nếu production không làm như vậy.
+Place Spring context initialization, data seeding, and test structure creation inside `@Setup(Level.Trial)`. Put only the operation under test inside `@Benchmark`. Do not re-seed the entire Map on every invocation unless production does so.
 
-Fork riêng giúp giảm nhiễu do profiling hoặc benchmark trước đó. Nếu benchmark phụ thuộc kích thước dữ liệu, chạy mỗi giá trị `@Param` qua warm-up và measurement tương ứng. Đừng dùng một fork duy nhất để kết luận khi kết quả biến động đáng kể.
+Separate forks reduce noise from profiling or preceding benchmarks. If a benchmark depends on dataset size, run each `@Param` value through its own warm-up and measurement cycles. Do not draw conclusions from a single fork when results vary significantly.
 
-## 8. Đo tải đồng thời và tranh chấp
+## 8. Measuring Concurrent Load and Contention
 
-Sau baseline một thread, tăng số benchmark thread theo từng mức, ví dụ 1, 2, 4, 8 và 16. Quan sát:
+After a single-thread baseline, increase benchmark thread count incrementally, such as 1, 2, 4, 8, and 16. Observe:
 
-- Throughput có tăng gần tương ứng với số thread hay bắt đầu bão hòa?
-- p95/p99 latency tăng từ mức concurrency nào?
-- CPU đạt bão hòa hay thread bị chờ lock?
-- Allocation rate và GC pause thay đổi ra sao?
-- Query scan có làm chậm các thao tác tra cứu ID khi chạy đồng thời không?
+- Does throughput scale nearly linearly with threads, or start saturating?
+- At what concurrency level do p95/p99 latencies rise?
+- Is CPU saturated, or are threads waiting on locks?
+- How do allocation rate and GC pauses change?
+- Do scan queries slow down concurrent ID lookups?
 
-Với Map adapter, loại Map và cách adapter truy cập Map có ảnh hưởng tới concurrency. `ConcurrentHashMap` hỗ trợ thao tác Map đồng thời, nhưng điều đó không làm cho chuỗi nhiều thao tác như `findById` → sửa entity → `save` trở thành atomic. Benchmark cần mô phỏng đúng kiểu truy cập mà service sử dụng, bao gồm cả lock hoặc synchronization nếu ứng dụng có dùng.
+With the Map adapter, the Map type and how the adapter accesses it affect concurrency. `ConcurrentHashMap` supports concurrent Map operations, but that does not make multi-step sequences like `findById` → mutate entity → `save` atomic. Benchmarks must mirror the exact access pattern used by the service, including locks or synchronization if the application uses them.
 
-Khi đo API bằng load test, xác định mô hình tải:
+When load-testing an API, define the load model:
 
-- **Closed-loop:** một số virtual user gửi request tiếp theo sau khi request trước hoàn tất. Phù hợp mô hình client chờ response, nhưng khi hệ thống chậm thì tốc độ phát request tự giảm.
-- **Open-loop:** phát request theo arrival rate đã định trước. Hữu ích để quan sát queueing và saturation khi lượng request đến không giảm theo tốc độ xử lý.
+- **Closed-loop:** a fixed number of virtual users send the next request after the previous one completes. Fits clients waiting for responses, but when the system slows down, the request arrival rate drops automatically.
+- **Open-loop:** issues requests at a predetermined arrival rate. Useful for observing queueing and saturation when incoming demand does not slow down with processing speed.
 
-Open-loop giúp thấy rõ độ trễ khi hệ thống quá tải; closed-loop có thể che một phần hiện tượng do coordinated omission. Khi báo cáo, ghi rõ mô hình, số virtual user hoặc arrival rate, ramp-up, thời gian giữ tải và thời gian cooldown.
+Open-loop makes overload latency clearly visible; closed-loop can partially mask it due to coordinated omission. In reports, specify the model, virtual user count or arrival rate, ramp-up, steady-state duration, and cooldown.
 
-## 9. Đo allocation, heap và garbage collection
+## 9. Measuring Allocations, Heap, and Garbage Collection
 
-Map adapter giữ entity trong heap của JVM. Khi keyspace lớn, bộ nhớ tiêu thụ không chỉ là kích thước field của entity mà còn gồm object header, reference, node của Map, String backing storage, collection, object lồng nhau và overhead của framework.
+The Map adapter holds entities on the JVM heap. For large keyspaces, memory consumption includes not only entity fields, but also object headers, references, Map nodes, `String` backing storage, collections, nested objects, and framework overhead.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Heap used / committed / max | Mức sử dụng heap và giới hạn JVM |
-| Allocation rate | Lượng object mới được tạo theo thời gian |
-| GC count / pause time | Tần suất và thời gian dừng do GC |
-| Old generation occupancy | Dữ liệu sống lâu được giữ trong heap |
-| Object histogram | Những loại object chiếm nhiều bộ nhớ |
-| CPU utilization | CPU có phải nút thắt hay không |
+| Heap used / committed / max | Heap consumption and JVM limits |
+| Allocation rate | Rate of new object creation over time |
+| GC count / pause time | Frequency and duration of GC pauses |
+| Old generation occupancy | Long-lived data retained on the heap |
+| Object histogram | Object types consuming the most memory |
+| CPU utilization | Whether CPU is the bottleneck |
 
-Java Flight Recorder có thể ghi profile CPU, allocation và GC. Có thể bật recording khi chạy ứng dụng:
+Java Flight Recorder can record CPU, allocation, and GC profiles. Enable recording at application launch:
 
 ```text
 -XX:StartFlightRecording=filename=keyvalue-benchmark.jfr,settings=profile,dumponexit=true
 ```
 
-Với JDK 17 trở lên, GC logging có thể bật bằng:
+On JDK 17 and newer, GC logging can be enabled with:
 
 ```text
 -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
 ```
 
-Đừng chỉ nhìn heap ngay sau khi seed. Chạy workload đủ lâu để quan sát heap sau GC, allocation liên tục và hành vi khi dữ liệu tăng. Một Map không có eviction sẽ tiếp tục giữ entry cho tới khi ứng dụng xóa chúng hoặc tiến trình kết thúc.
+Do not inspect heap only right after seeding. Run the workload long enough to observe post-GC heap, continuous allocations, and behavior as data grows. A Map without eviction will keep entries until the application deletes them or the process terminates.
 
-## 10. Đo độ trễ theo percentile trong load test
+## 10. Measuring Percentile Latency in Load Tests
 
-Ở cấp API, thu thập histogram hoặc distribution summary thay vì chỉ ghi thời gian trung bình. Một báo cáo có thể có dạng:
+At the API level, collect histograms or distribution summaries rather than recording only average time. A report can look like:
 
 | Scenario | p50 | p95 | p99 | Throughput | Error rate |
 |---|---:|---:|---:|---:|---:|
-| Get by ID | đo thực tế | đo thực tế | đo thực tế | req/s thực tế | % lỗi |
-| Find by category | đo thực tế | đo thực tế | đo thực tế | req/s thực tế | % lỗi |
-| Update product | đo thực tế | đo thực tế | đo thực tế | req/s thực tế | % lỗi |
-| Mixed workload | đo thực tế | đo thực tế | đo thực tế | req/s thực tế | % lỗi |
+| Get by ID | measured | measured | measured | actual req/s | % errors |
+| Find by category | measured | measured | measured | actual req/s | % errors |
+| Update product | measured | measured | measured | actual req/s | % errors |
+| Mixed workload | measured | measured | measured | actual req/s | % errors |
 
-Không điền số giả định vào báo cáo. Mỗi hàng phải đến từ cùng một khoảng đo với workload, dataset và concurrency được ghi rõ. Nếu API trả nhiều entity, cần đo cả thời gian query và serialization response; kích thước response có thể chi phối latency tổng.
+Do not put hypothetical numbers into reports. Each row must come from the same measurement window with documented workload, dataset, and concurrency. If the API returns multiple entities, measure both query execution and response serialization; response size can dominate total latency.
 
-Nếu chỉ dùng timer quanh repository method, số đo là thời gian ở tầng repository trong JVM, không bao gồm HTTP, network và serialization. Gắn nhãn metric theo tầng để không so sánh nhầm.
+If you only place timers around repository methods, the measurement reflects repository-layer time inside the JVM, excluding HTTP, network, and serialization. Tag metrics by layer to avoid invalid comparisons.
 
-## 11. Tách chi phí từng tầng khi cần tìm bottleneck
+## 11. Isolating Layer Costs to Find Bottlenecks
 
-Một endpoint có thể tốn thời gian ở nhiều chỗ. Có thể đo riêng:
+An endpoint can spend time in multiple places. You can measure separately:
 
-1. Gọi repository `findById` để biết chi phí proxy, mapping và adapter trên đường ID.
-2. Gọi derived query như `findByCategory` để đo query creation/execution và lọc.
-3. Dùng `KeyValueTemplate` trực tiếp để so sánh với đường repository nếu cần phân tích overhead abstraction.
-4. Đo mapping DTO và serialization riêng để biết chi phí sau khi đọc dữ liệu.
-5. Đo toàn endpoint bằng load test để thấy chi phí thực tế khi có HTTP và concurrency.
+1. Call repository `findById` to measure proxy, mapping, and adapter overhead on the ID path.
+2. Call a derived query like `findByCategory` to measure query creation/execution and filtering.
+3. Use `KeyValueTemplate` directly to compare against the repository path when analyzing abstraction overhead.
+4. Measure DTO mapping and serialization separately to see post-read costs.
+5. Measure the full endpoint via load testing to observe real costs with HTTP and concurrency.
 
-Không loại bỏ proxy hoặc framework trong benchmark chính nếu production dùng repository proxy. Benchmark direct adapter chỉ là phép đo chẩn đoán để tách overhead, không đại diện cho trải nghiệm ứng dụng.
+Do not strip out proxies or the framework in your primary benchmark if production uses repository proxies. Direct-adapter benchmarks are diagnostic measurements for isolating overhead, not representative of application behavior.
 
-## 12. Quy trình benchmark có thể lặp lại
+## 12. A Reproducible Benchmark Process
 
-Một quy trình đo đáng tin cậy nên thực hiện theo các bước:
+A reliable measurement process should follow these steps:
 
-1. Chốt câu hỏi cần trả lời: so sánh adapter, so sánh query, xác định concurrency tối đa hay theo dõi heap.
-2. Ghi phiên bản JDK, Spring Boot, Spring Data, adapter, OS, CPU, RAM và JVM flags.
-3. Chuẩn bị dataset với số entity, kích thước object và phân bố thuộc tính gần thực tế.
-4. Xác định workload mix, query selectivity, key hotness và tỷ lệ đọc/ghi.
-5. Tách seed/setup khỏi phần đo; xác định rõ trạng thái dữ liệu trước mỗi lượt.
-6. Chạy warm-up, nhiều measurement iteration và nhiều fork cho JMH.
-7. Đo latency percentile, throughput và error rate ở nhiều mức concurrency.
-8. Ghi heap, allocation, GC pause và CPU trong cùng khoảng tải.
-9. Lặp lại trên cùng môi trường và so sánh cùng workload, không chỉ cùng số request.
-10. Lưu kết quả thô, cấu hình và mã benchmark để có thể tái tạo.
+1. Define the question to answer: comparing adapters, comparing queries, finding max concurrency, or tracking heap.
+2. Record JDK, Spring Boot, Spring Data, adapter versions, OS, CPU, RAM, and JVM flags.
+3. Prepare datasets with realistic entity counts, object sizes, and property distributions.
+4. Define workload mix, query selectivity, key hotness, and read/write ratios.
+5. Separate seeding/setup from measurement; specify data state before each run.
+6. Run warm-up, multiple measurement iterations, and multiple forks for JMH.
+7. Measure latency percentiles, throughput, and error rates across concurrency levels.
+8. Record heap, allocations, GC pauses, and CPU during the same load window.
+9. Repeat in the same environment and compare identical workloads, not just request counts.
+10. Save raw results, configuration, and benchmark code for reproducibility.
 
-## 13. Những lỗi thường gặp khi đo
+## 13. Common Measurement Pitfalls
 
-**Đo khi chưa warm-up.** Kết quả chịu ảnh hưởng class loading và JIT. Dùng warm-up phù hợp và fork riêng.
+**Measuring without warm-up.** Results are skewed by class loading and JIT compilation. Use proper warm-up and separate forks.
 
-**Seed dữ liệu trong benchmark method.** Thời gian chuẩn bị dữ liệu bị cộng vào latency. Đặt seed trong setup hoặc đo seed thành scenario riêng nếu đó là workload production.
+**Seeding data inside the benchmark method.** Data preparation time gets added to latency. Put seeding in setup, or measure seeding as its own scenario if it is a production workload.
 
-**Dataset quá nhỏ.** Một Map vài chục phần tử không mô phỏng được heap, GC và chi phí scan khi keyspace lớn. Chạy nhiều cỡ dữ liệu.
+**Dataset too small.** A Map of a few dozen elements cannot simulate heap, GC, or scan costs for a large keyspace. Run multiple dataset sizes.
 
-**Chỉ đo findById.** Kết quả không phản ánh query theo thuộc tính, sort, paging, update hoặc mixed workload. Đo từng đường truy cập quan trọng.
+**Measuring only `findById`.** Results do not reflect property queries, sorting, paging, updates, or mixed workloads. Measure each critical access path.
 
-**Chỉ báo cáo average latency.** Average có thể che p95/p99. Thu thập percentile và error rate.
+**Reporting only average latency.** Averages can hide p95/p99 spikes. Collect percentiles and error rates.
 
-**Không tiêu thụ kết quả query.** Benchmark có thể bỏ qua phần xử lý kết quả mà ứng dụng thật cần. Tiêu thụ hoặc xử lý toàn bộ entity như workload thực.
+**Not consuming query results.** The benchmark may skip result processing that the real application performs. Consume or process all entities as in the real workload.
 
-**Chạy mọi thứ trên cùng máy đang tải nặng.** CPU, disk và GC của tác vụ khác làm kết quả nhiễu. Dùng môi trường cô lập và ghi nhận điều kiện chạy.
+**Running everything on an already heavily loaded machine.** CPU, disk, and GC from other tasks add noise. Use an isolated environment and document run conditions.
 
-**So sánh Map với adapter ngoài bằng một phép đo duy nhất.** Map không có network và persistence I/O. Mỗi adapter cần benchmark trên cấu hình và môi trường đại diện cho cách triển khai thực tế.
+**Comparing Map against an external adapter in a single test.** Map has no network or persistence I/O. Each adapter must be benchmarked on configurations and environments representative of real deployment.
 
-**Tăng concurrency nhưng không ghi rõ model tải.** Số thread của JMH và arrival rate của load test là hai cách tạo tải khác nhau. Ghi rõ mô hình và số lượng client/thread.
+**Increasing concurrency without documenting the load model.** JMH thread counts and load-test arrival rates generate load differently. Document the model and number of clients/threads.
 
-## 14. Diễn giải kết quả và chọn hướng tối ưu
+## 14. Interpreting Results and Choosing Optimizations
 
-Một số dấu hiệu có thể giúp xác định bottleneck:
+Several symptoms help pinpoint bottlenecks:
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Potential Issue to Check |
 |---|---|
-| `findById` ổn định nhưng `findByCategory` tăng tuyến tính theo dataset | Query thuộc tính đang quét nhiều entity; xem xét index hoặc adapter khác |
-| Throughput không tăng khi thêm thread, CPU cao | CPU-bound, predicate/mapping hoặc serialization tốn CPU |
-| p99 tăng mạnh cùng GC pause | Allocation nhiều hoặc heap pressure |
-| Heap tăng liên tục sau mỗi batch ghi | Entry không được xóa/evict hoặc object được giữ tham chiếu |
-| Latency tăng khi nhiều request cùng ghi | Contention, lock, cấu trúc Map hoặc thao tác đồng thời |
-| JMH tốt nhưng API load test kém | Bottleneck nằm ở HTTP, queue, serialization, thread pool hoặc hạ tầng khác |
+| `findById` stays flat while `findByCategory` scales linearly with dataset | Property query is scanning many entities; consider an index or another adapter |
+| Throughput stalls as threads increase, high CPU | CPU-bound, expensive predicates/mapping, or serialization |
+| p99 spikes alongside GC pauses | High allocation rate or heap pressure |
+| Heap grows continuously after each write batch | Entries are not deleted/evicted or objects remain referenced |
+| Latency rises when multiple requests write concurrently | Contention, locks, Map structure, or concurrent operations |
+| JMH looks fast but API load tests perform poorly | Bottleneck lies in HTTP, queues, serialization, thread pools, or other infrastructure |
 
-Nếu query theo thuộc tính là điểm nóng, cân nhắc chỉ mục phụ hoặc store có query index. Nếu heap là điểm nóng, xem kích thước object, vòng đời entry, eviction và giới hạn dung lượng. Nếu throughput bão hòa do contention, kiểm tra lock scope và semantics đồng thời của adapter. Mỗi thay đổi cần được benchmark lại bằng cùng dataset và workload.
+If property queries are hot, consider secondary indexes or a store with query indexing. If heap is the hotspot, review object size, entry lifecycle, eviction, and capacity limits. If throughput saturates due to contention, inspect lock scope and the adapter's concurrency semantics. Re-benchmark every change using the same dataset and workload.
 
-Map adapter phù hợp cho học tập, kiểm thử và dữ liệu tạm trong một JVM. Số đo trên Map giúp hiểu chi phí của mapping, query và truy cập bộ nhớ trong cấu hình đó; nó không chứng minh hệ thống đã đáp ứng yêu cầu durability, chia sẻ nhiều instance hoặc hiệu năng của một store bên ngoài.
+The Map adapter is well suited for learning, testing, and temporary in-JVM data. Measurements on Map help quantify mapping, query, and memory access costs in that setup; they do not prove the system meets durability, multi-instance sharing, or external-store performance requirements.
 
-## 15. Checklist báo cáo benchmark
+## 15. Benchmark Reporting Checklist
 
-- [ ] Ghi rõ adapter, JDK, Spring Data version, CPU, RAM và JVM flags.
-- [ ] Ghi số lượng entity và kích thước dữ liệu.
-- [ ] Ghi phân bố key, thuộc tính, query selectivity và key nóng.
-- [ ] Ghi tỷ lệ read/write/delete và định nghĩa mỗi operation.
-- [ ] Ghi warm-up, measurement duration, số fork và concurrency.
-- [ ] Báo cáo p50, p95, p99 latency, throughput và error rate.
-- [ ] Theo dõi heap, allocation rate, GC pause và CPU.
-- [ ] Tách setup/seed khỏi thời gian đo nếu production không tính bước đó.
-- [ ] Lưu raw result, benchmark source và cách chạy để tái lập.
-- [ ] Nêu rõ giới hạn: Map in-memory không đại diện trực tiếp cho adapter/store khác.
+- [ ] Document adapter, JDK, Spring Data version, CPU, RAM, and JVM flags.
+- [ ] Document entity counts and data sizes.
+- [ ] Document key distribution, property distribution, query selectivity, and hot keys.
+- [ ] Document read/write/delete ratios and the exact definition of each operation.
+- [ ] Document warm-up, measurement duration, fork count, and concurrency.
+- [ ] Report p50, p95, p99 latencies, throughput, and error rate.
+- [ ] Track heap, allocation rate, GC pauses, and CPU.
+- [ ] Separate setup/seeding from measured time unless production includes it.
+- [ ] Archive raw results, benchmark sources, and execution commands for reproduction.
+- [ ] State limitations clearly: in-memory Map does not directly represent other adapters/stores.
 
-Khi dữ liệu, tải và môi trường đo phản ánh đúng cách ứng dụng vận hành, latency và throughput mới có ý nghĩa để so sánh. Kết hợp percentile với throughput, error rate và số đo bộ nhớ giúp xác định liệu bottleneck nằm ở truy vấn, adapter, contention hay garbage collection.
+When data, load, and test environment faithfully mirror how the application operates, latency and throughput become meaningful to compare. Combining percentiles with throughput, error rates, and memory metrics reveals whether the bottleneck lies in queries, the adapter, contention, or garbage collection.

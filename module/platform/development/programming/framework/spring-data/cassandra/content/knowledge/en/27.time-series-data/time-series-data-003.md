@@ -1,67 +1,67 @@
-# Partition theo khoảng thời gian và shard
+# Partitioning by Time Bucket and Shard
 
-## 1. Bài toán dữ liệu thời gian trên Apache Cassandra
+## 1. The Time-Series Data Problem in Apache Cassandra
 
-Các hệ thống telemetry, IoT, nhật ký truy cập, lịch sử trạng thái thiết bị và dữ liệu giao dịch thường nhận **nhiều bản ghi nối tiếp theo thời gian**. Người dùng ít khi hỏi “tìm bất kỳ dòng nào trong cả cơ sở dữ liệu”; họ thường hỏi:
+Telemetry systems, IoT, access logs, device state histories, and transaction data constantly ingest **many sequential records over time**. Users rarely ask “find any row across the entire database”; instead they ask:
 
-- Lấy **100 sự kiện mới nhất** của một thiết bị.
-- Đọc các đo đạc của thiết bị X trong **hai giờ gần đây**.
-- Tiếp tục trang kế tiếp của lịch sử trong **một ngày**.
-- Xóa hoặc hết hạn dữ liệu **sau 30 ngày**.
-- Chịu được một vài thiết bị phát hàng nghìn sự kiện mỗi giây, trong khi thiết bị khác phát vài sự kiện mỗi giờ.
+- Fetch the **100 latest events** of a device.
+- Read measurements for device X over the **last two hours**.
+- Continue to the next page of history within **a single day**.
+- Delete or expire data **after 30 days**.
+- Handle a few devices emitting thousands of events per second while others emit only a few events per hour.
 
-Với **Spring Data Cassandra**, chúng ta có thể triển khai những đường đọc này bằng entity mapping, repository, `CassandraTemplate` hoặc CQL/`CqlSession`. Tuy nhiên, **API truy cập không thay thế thiết kế primary key**. Cassandra phân bố dữ liệu bằng **partition key** và sắp xếp dữ liệu bên trong partition bằng **clustering key**; nếu chọn khóa sai, thêm paging hay gọi bất đồng bộ cũng không biến truy vấn quét rộng thành rẻ.
+With **Spring Data Cassandra**, we can implement these read paths using entity mapping, repositories, `CassandraTemplate`, or CQL/`CqlSession`. However, **the access API does not replace primary key design**. Cassandra distributes data by **partition key** and orders data inside a partition by **clustering key**; if the key is wrong, adding paging or async calls will not turn a wide-scan query into a cheap one.
 
-Hai công cụ thiết kế rất quan trọng là:
+Two critical design tools are:
 
-1. **Time bucket:** chia dữ liệu của một chủ thể theo khoảng thời gian, chẳng hạn giờ hoặc ngày. Mỗi bucket giúp giới hạn kích thước và tuổi đời partition.
-2. **Shard:** chia lưu lượng của **cùng chủ thể trong cùng bucket** thành nhiều partition, nhằm giảm tải ghi/hot partition.
+1. **Time bucket:** partitioning an entity's data by a time interval, such as hour or day. Each bucket bounds partition size and age.
+2. **Shard:** splitting traffic for **the same entity within the same bucket** across multiple partitions to reduce write load/hot partitions.
 
 ```mermaid
 flowchart TD
-    A["Sự kiện: tenant, device, occurredAt, eventId"] --> B["Tính bucket UTC: giờ/ngày"]
-    B --> C["Tính shard ổn định từ eventId"]
+    A["Event: tenant, device, occurredAt, eventId"] --> B["Compute UTC bucket: hour/day"]
+    B --> C["Compute deterministic shard from eventId"]
     C --> D["Partition key: tenant, device, bucket, shard"]
     D --> E["Clustering: occurredAt DESC, eventId ASC"]
-    E --> F["Một partition có giới hạn theo khoảng thời gian và phần tải"]
-    F --> G["Ứng dụng đọc các bucket/shard cần thiết rồi merge"]
+    E --> F["One partition bounded by time interval and load share"]
+    F --> G["Application reads required buckets/shards and merges"]
 ```
 
-**Mục tiêu bài học:** biết khi nào partition theo thời gian là đủ, khi nào cần thêm shard, cách tính khóa nhất quán khi ghi/đọc, cách merge và paging nhiều partition, tác động của TTL/TWCS, và cách đo chi phí để tránh “tối ưu ghi nhưng làm hỏng đọc”.
+**Lesson goal:** know when time bucketing alone is sufficient, when sharding must be added, how to compute consistent keys on write/read, how to merge and paginate across multiple partitions, the impact of TTL/TWCS, and how to measure costs to avoid “optimizing writes while breaking reads”.
 
-## 2. Thiết kế từ các truy vấn trước khi chọn partition key
+## 2. Designing from Queries Before Choosing a Partition Key
 
-Giả sử hệ thống nhận sự kiện thiết bị với các thuộc tính:
+Suppose the system receives device events with these attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `tenant_id` | Định danh khách hàng/tenant; bắt buộc để cô lập dữ liệu |
-| `device_id` | Thiết bị phát sự kiện |
-| `occurred_at` | Thời gian sự kiện xảy ra, ở dạng `Instant`/UTC |
-| `event_id` | Định danh ổn định cho một sự kiện; dùng chống trùng theo key |
-| `event_type` | Loại sự kiện, ví dụ `TEMPERATURE`, `ALERT` |
-| `numeric_value` | Giá trị đo, khi loại sự kiện hỗ trợ |
-| `payload` | Nội dung bổ sung; có thể khá lớn |
+| `tenant_id` | Customer/tenant identifier; mandatory for data isolation |
+| `device_id` | Device emitting the event |
+| `occurred_at` | Time the event occurred, as `Instant`/UTC |
+| `event_id` | Stable identifier for an event; used for key-based deduplication |
+| `event_type` | Event kind, e.g., `TEMPERATURE`, `ALERT` |
+| `numeric_value` | Measurement value, when supported by the event type |
+| `payload` | Additional content; may be fairly large |
 
-Đặt trước những câu hỏi mà API **thực sự phải hỗ trợ**:
+State upfront the questions the API **actually needs to support**:
 
-| API/use case | Đường truy cập mong muốn | Hệ quả thiết kế |
+| API/Use Case | Desired Access Path | Design Consequence |
 | --- | --- | --- |
-| Lấy N sự kiện mới nhất của thiết bị | Theo tenant + device + các bucket gần nhất | Cần clustering theo thời gian giảm dần |
-| Đọc trong `[from, to)` | Xác định các bucket chạm khoảng thời gian | Phải biết bucket nào cần truy vấn |
-| Tiếp tục trang lịch sử | Khóa cố định, thứ tự xác định và cursor | Cần tie-break `event_id` |
-| Đọc tất cả cảnh báo của tenant | Không chỉ khóa theo thiết bị | Có thể cần **bảng đọc khác** theo tenant/type/time |
-| Tra cứu chính xác theo `event_id` | Chưa chắc biết device/bucket | Có thể cần bảng lookup `event_id -> routing key` |
-| Xem tổng số sự kiện theo ngày | Không nên `COUNT(*)` trên lịch sử lớn | Có thể cần aggregate/read model riêng |
+| Get N latest events of a device | By tenant + device + most recent buckets | Requires descending time clustering |
+| Read within `[from, to)` | Identify buckets overlapping the time range | Must know which buckets to query |
+| Continue history page | Fixed keys, deterministic order, and cursor | Requires `event_id` tie-breaker |
+| Read all alerts of a tenant | Not keyed only by device | May need a **different read table** by tenant/type/time |
+| Exact lookup by `event_id` | May not know device/bucket | May need a lookup table `event_id -> routing key` |
+| View daily event totals | Should not run `COUNT(*)` over large history | May need a dedicated aggregate/read model |
 
-**Không có một bảng tối ưu mọi truy vấn.** Cassandra thường dùng nhiều bảng phi chuẩn hóa theo đường đọc, với trách nhiệm cập nhật và đối soát tại application service.
+**No single table optimizes every query.** Cassandra commonly uses multiple denormalized tables aligned to read paths, with update and reconciliation responsibilities handled in the application service.
 
-## 3. Vì sao một partition chứa toàn bộ lịch sử là phản mẫu?
+## 3. Why a Single Partition Holding All History Is an Anti-Pattern
 
-Một schema trông tiện lúc đầu:
+A schema that looks convenient at first:
 
 ```sql
--- Phản mẫu khi một device có lịch sử dài/tốc độ ghi lớn.
+-- Anti-pattern when a device has long history or high write rate.
 CREATE TABLE events_unbounded (
     tenant_id uuid,
     device_id uuid,
@@ -73,41 +73,41 @@ CREATE TABLE events_unbounded (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Với partition key `(tenant_id, device_id)`, tất cả sự kiện trong nhiều năm của cùng thiết bị thuộc **một partition**. Clustering `occurred_at DESC` giúp đọc vài sự kiện mới nhất, nhưng không giải quyết các vấn đề sau:
+With partition key `(tenant_id, device_id)`, all events across years for the same device belong to **a single partition**. Clustering `occurred_at DESC` helps read a few recent events, yet fails to address the following problems:
 
-- **Partition lớn dần:** số hàng và byte tích lũy theo tuổi đời thiết bị.
-- **Hot partition:** tất cả lượt ghi cho thiết bị rất bận đều tập trung vào tập replica của một khóa.
-- **Đọc lịch sử rộng:** một partition rất lớn phải xử lý nhiều hàng và tombstone khi duyệt.
-- **Retention:** xóa các sự kiện cũ trên partition dài hạn có thể gây nhiều tombstone/compaction.
-- **Skew:** một thiết bị rất “ồn” chi phối p99 dù phần lớn thiết bị có tải nhỏ.
-- **Vận hành:** khó dự đoán partition size từ số tenant hoặc số device đơn thuần.
+- **Ever-growing partition:** row count and bytes accumulate over the device's lifetime.
+- **Hot partition:** all writes for a very busy device hit the replica set of a single key.
+- **Wide history reads:** a massive partition must traverse many rows and tombstones during scans.
+- **Retention:** deleting old events from a long-lived partition can generate heavy tombstones/compaction.
+- **Skew:** one very “noisy” device dominates p99 even if most devices have light load.
+- **Operations:** hard to predict partition sizes from tenant or device count alone.
 
 ```mermaid
 flowchart LR
-    A["Device A<br/>2024"] --> P["Một partition của Device A"]
+    A["Device A<br/>2024"] --> P["One partition for Device A"]
     B["Device A<br/>2025"] --> P
     C["Device A<br/>2026"] --> P
     D["Device A<br/>2027 ..."] --> P
 ```
 
-Không phải mọi partition chứa hàng triệu dòng đều thất bại ngay, và cũng không có một ngưỡng byte “tốt” phổ quát cho mọi cluster. Nhưng **partition tăng không giới hạn** khiến chi phí đọc/ghi và vận hành khó kiểm soát. Giải pháp đầu tiên là **time bucketing**.
+Not every partition containing millions of rows fails immediately, nor is there a universal “good” byte threshold for every cluster. However, **unbounded partition growth** makes read/write costs and operations unpredictable. The first solution is **time bucketing**.
 
-## 4. Time bucket: chia lịch sử thành giờ, ngày hoặc khoảng phù hợp
+## 4. Time Bucketing: Splitting History into Hours, Days, or Suitable Intervals
 
-Thay vì khóa chỉ gồm `(tenant_id, device_id)`, thêm **`bucket_start`**:
+Instead of a key with only `(tenant_id, device_id)`, add **`bucket_start`**:
 
 ```text
-Event thời gian 2026-11-25T08:12:34Z
-Bucket theo giờ: 2026-11-25T08:00:00Z
+Event timestamp 2026-11-25T08:12:34Z
+Hourly bucket:  2026-11-25T08:00:00Z
 
-Event thời gian 2026-11-25T08:59:59Z
-Bucket theo giờ: 2026-11-25T08:00:00Z
+Event timestamp 2026-11-25T08:59:59Z
+Hourly bucket:  2026-11-25T08:00:00Z
 
-Event thời gian 2026-11-25T09:00:00Z
-Bucket theo giờ: 2026-11-25T09:00:00Z
+Event timestamp 2026-11-25T09:00:00Z
+Hourly bucket:  2026-11-25T09:00:00Z
 ```
 
-Khi dùng bucket theo ngày:
+When using daily buckets:
 
 ```text
 2026-11-25T08:12:34Z -> day_bucket = 2026-11-25
@@ -115,28 +115,28 @@ Khi dùng bucket theo ngày:
 2026-11-26T00:00:00Z -> day_bucket = 2026-11-26
 ```
 
-**Chọn một quy tắc duy nhất**: ví dụ bucket theo giờ UTC dựa trên **`occurred_at`**, làm tròn xuống đầu giờ. Mọi writer và reader phải tính bucket giống nhau. Không để server A dùng giờ Việt Nam, server B dùng UTC và server C lấy `LocalDate.now()` theo múi giờ JVM.
+**Pick a single rule**: for example, a UTC hourly bucket derived from **`occurred_at`**, truncated down to the start of the hour. Every writer and reader must compute buckets identically. Never let server A use local time, server B use UTC, and server C call `LocalDate.now()` in the JVM timezone.
 
-### 4.1. Event time và ingest time
+### 4.1. Event Time vs. Ingest Time
 
-| Khái niệm | Ví dụ | Hệ quả |
+| Concept | Example | Consequence |
 | --- | --- | --- |
-| **Event time** (`occurred_at`) | Cảm biến ghi lúc 08:12 nhưng gửi lúc 08:40 | Chia bucket theo thời gian thực của sự kiện |
-| **Ingest time** (`received_at`) | Cluster nhận sự kiện lúc 08:40 | Chia bucket theo thời gian nhận; dễ tổ chức pipeline nhập |
-| **Processing time** | Worker bắt đầu xử lý lúc 08:41 | Có thể trễ thêm do queue/retry |
+| **Event time** (`occurred_at`) | Sensor records at 08:12 but transmits at 08:40 | Buckets follow the actual occurrence time of the event |
+| **Ingest time** (`received_at`) | Cluster receives the event at 08:40 | Buckets follow receive time; easier to organize ingest pipelines |
+| **Processing time** | Worker starts processing at 08:41 | Can lag further due to queues/retries |
 
-Nếu API hỏi “sự kiện xảy ra trong 08:00–09:00”, bucket theo **event time** giúp xác định những partition phải đọc. Nhưng một thiết bị offline gửi lại sự kiện **hôm qua** sẽ ghi vào bucket cũ. Nếu bucket theo **ingest time**, truy vấn theo khoảng `occurred_at` có thể phải chạm nhiều bucket ingest hơn dự kiến.
+If an API asks “events occurring between 08:00–09:00”, bucketing by **event time** identifies the exact partitions to read. However, an offline device re-sending **yesterday's** events will write into an old bucket. If bucketed by **ingest time**, queries over an `occurred_at` window may have to touch more ingest buckets than expected.
 
-**Quyết định chính sách late arrivals trước khi chọn khóa:**
+**Decide late-arrival policies before choosing keys:**
 
-- Cho phép dữ liệu đến muộn tới bao lâu? Vài phút, một ngày hay nhiều tháng?
-- Có chấp nhận sự kiện cũ được bổ sung vào bucket lịch sử không?
-- Nếu một event có timestamp lỗi/tương lai, đưa vào quarantine hay sửa bằng quy tắc nào?
-- Retention tính từ **thời điểm xảy ra** hay **thời điểm ghi**?
+- How late can data arrive? A few minutes, a day, or months?
+- Is appending old events into historical buckets acceptable?
+- If an event has a faulty/future timestamp, should it be quarantined or corrected by a rule?
+- Is retention measured from **occurrence time** or **write time**?
 
-Không dùng một phép `now()` tùy ý để “chữa” timestamp sai; nó có thể thay đổi vị trí dữ liệu và phá kết quả truy vấn theo event time.
+Do not use an arbitrary `now()` call to “fix” bad timestamps; doing so shifts data locations and corrupts event-time query results.
 
-### 4.2. Tính bucket UTC trong Java
+### 4.2. Computing UTC Buckets in Java
 
 ```java
 import java.time.Instant;
@@ -156,81 +156,81 @@ public final class TimeBuckets {
 }
 ```
 
-`Instant` biểu diễn một thời điểm tuyệt đối, nên phép làm tròn xuống giờ/ngày không phụ thuộc timezone hoặc daylight saving của máy chạy. Nếu muốn bucket theo “ngày địa phương” của tenant, phải **định nghĩa một `ZoneId` và hợp đồng truy vấn riêng**; độ dài ngày có thể không đúng 24 giờ ở vùng có DST.
+`Instant` represents an absolute point in time, so truncating to hours/days does not depend on host timezone or daylight saving rules. If you want buckets by a tenant's “local day”, you must **explicitly define a `ZoneId` and separate query contract**; day lengths may not equal 24 hours in regions with DST.
 
-Trong schema dưới đây, `bucket_start` có kiểu CQL `timestamp`, được Driver 4.x bind với `Instant` (độ chính xác của kiểu CQL là milliseconds). Vì bucket được chuẩn hóa tới đầu giờ nên giới hạn millisecond không làm mất ranh giới.
+In the schema below, `bucket_start` has CQL type `timestamp`, bound to `Instant` by Driver 4.x (CQL precision is milliseconds). Since buckets align to the top of the hour, millisecond truncation does not lose boundaries.
 
-## 5. Khi nào cần shard ngoài time bucket?
+## 5. When Is Sharding Needed Beyond Time Buckets?
 
-Time bucket giới hạn dữ liệu **theo tuổi**, nhưng có thể chưa đủ để phân tải:
+Time buckets bound data **by age**, which may not suffice to distribute load:
 
 ```text
-Thiết bị A phát 10 events/giây:
-    Partition giờ -> tương đối nhỏ, tải ghi vừa phải
+Device A emits 10 events/second:
+    Hourly partition -> relatively small, moderate write load
 
-Thiết bị B phát 30.000 events/giây:
-    Partition giờ -> rất nhiều dòng, hot replica
+Device B emits 30,000 events/second:
+    Hourly partition -> huge row count, hot replicas
 ```
 
-Nếu một thiết bị vẫn ghi quá nhiều vào **một bucket**, thêm `shard` vào partition key:
+If one device still writes too much into **a single bucket**, add `shard` to the partition key:
 
 ```text
-Không shard:
+Unsharded:
     (tenant=A, device=B, hour=08:00)
 
-8 shard:
+8 shards:
     (tenant=A, device=B, hour=08:00, shard=0)
     (tenant=A, device=B, hour=08:00, shard=1)
     ...
     (tenant=A, device=B, hour=08:00, shard=7)
 ```
 
-Mỗi partition là một khóa token khác nhau và có thể được phân bố trên các replica khác nhau. Mục tiêu: **giảm tải ghi/partition**, không phải tăng một cách tùy ý số partition chỉ để có nhiều file.
+Each partition maps to a different token key and can reside on different replicas. Goal: **reduce write load per partition**, not arbitrarily multiply partition counts just to create more files.
 
-### 5.1. Shard phải ổn định theo định danh sự kiện
+### 5.1. Sharding Must Be Deterministic by Event Identifier
 
-Một lựa chọn trong ứng dụng Java:
+One option in a Java application:
 
 ```java
 import java.util.UUID;
 
 static int shardFor(UUID eventId, int shardCount) {
     if (shardCount <= 0) {
-        throw new IllegalArgumentException("shardCount phải > 0");
+        throw new IllegalArgumentException("shardCount must be > 0");
     }
     return Math.floorMod(eventId.hashCode(), shardCount);
 }
 ```
 
-Với cùng `eventId` và cùng `shardCount`, hàm trên trả **cùng shard**. Đây là một ví dụ routing **chỉ dành cho hệ thống đã thống nhất dùng `UUID.hashCode()` của Java**; nếu hệ thống có writer bằng Python, Go hoặc nhiều ngôn ngữ, cần đặc tả **hash function, byte ordering, encoding và modulo** chung, có test vectors xuyên ngôn ngữ.
+Given the same `eventId` and `shardCount`, this returns **the same shard**. This routing example **only applies when systems agree on Java's `UUID.hashCode()`**; if writers use Python, Go, or multiple languages, specify a **shared hash function, byte ordering, encoding, and modulo**, verified with cross-language test vectors.
 
-`UUID.hashCode()` không phải một hàm cryptographic hash; nó chỉ minh họa tính ổn định. Với dữ liệu/phân bố thực tế, cần đo độ lệch shard và có thể dùng một hàm hash được chuẩn hóa tốt hơn.
+`UUID.hashCode()` is not a cryptographic hash function; it merely illustrates determinism. With real workloads/distributions, measure shard skew and consider a better-standardized hash function.
 
-**Không tính shard ngẫu nhiên mỗi lần retry** nếu cùng một event ID phải có cùng khóa:
+**Never compute a random shard on each retry** if the same event ID must map to the same key:
 
 ```text
-Lần đầu: event E42 -> shard 2
-Retry:   event E42 -> shard 7
+First try: event E42 -> shard 2
+Retry:     event E42 -> shard 7
 
-Hai lần INSERT vào hai primary key khác nhau,
-không còn là upsert cùng một hàng.
+Two INSERTs into two different primary keys,
+no longer an upsert of the same row.
 ```
 
-Nếu `event_id` thật sự là duy nhất và bất biến, ghi lại cùng ID, cùng event time và cùng routing rule sẽ trỏ tới **cùng primary key**. Điều này giúp tránh tạo hai hàng từ một sự kiện, nhưng **không bảo đảm exactly once đối với các tác dụng phụ khác** (counter, Kafka offset, payment) hoặc nếu timestamp/payload của event bị thay đổi khi replay.
+If `event_id` is truly unique and immutable, writing again with the same ID, event time, and routing rule targets **the same primary key**. This prevents creating two rows from one event, though **it does not guarantee exactly-once for other side effects** (counters, Kafka offsets, payments) or if timestamp/payload mutates on replay.
 
-### 5.2. Shard không thay thế bucket
+### 5.2. Shards Do Not Replace Buckets
 
-| Chỉ có bucket | Chỉ có shard | Bucket **và** shard |
+| Bucket Only | Shard Only | Bucket **and** Shard |
 | --- | --- | --- |
-| Giới hạn tuổi/kích thước lịch sử theo thời gian | Phân tải ghi giữa N khóa | Giới hạn cả tuổi và tải ghi/partition |
-| Một bucket vẫn có thể hot | Mỗi shard có thể chứa dữ liệu của nhiều năm | Nhiều partition hơn, đọc phải merge |
-| Đọc N bucket | Đọc N shard toàn lịch sử | Đọc N bucket × S shard |
+| Bounds age/size of history over time | Spreads write load across N keys | Bounds both age and write load/partition |
+| One bucket can still become hot | Each shard can hold years of data | More partitions; reads must merge |
+| Reads N buckets | Reads N shards across all history | Reads N buckets × S shards |
 
-Không cần bật sharding ngay từ ngày đầu nếu đo được mỗi bucket đã nhỏ và không hot. **Shard tăng chi phí fan-out khi đọc**, nên phải có bằng chứng từ workload.
+You do not need to enable sharding on day one if measurements show each bucket is small and not hot. **Sharding increases read fan-out costs**, so justify it with workload evidence.
 
-## 6. Thiết kế schema CQL: `(tenant, device, bucket, shard)`
+## 6. CQL Schema Design: `(tenant, device, bucket, shard)`
 
-Ví dụ local:
+Local example:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS telemetry_lab
@@ -260,18 +260,18 @@ CREATE TABLE IF NOT EXISTS telemetry_lab.events_by_device_bucket_shard (
 );
 ```
 
-Phân tích:
+Breakdown:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `(tenant_id, device_id, bucket_start, shard)` | **Composite partition key**: định vị một partition vật lý |
-| `occurred_at` | **Clustering key**: sắp xếp theo thời gian giảm dần trong partition |
-| `event_id` | Clustering key phụ để thứ tự xác định khi có hai event cùng thời điểm và tăng khả năng duy nhất của row key |
-| `event_type`, `numeric_value`, `payload` | Cột thường: chọn theo nhu cầu của từng API |
+| `(tenant_id, device_id, bucket_start, shard)` | **Composite partition key**: locates one physical partition |
+| `occurred_at` | **Clustering key**: orders descending by time within the partition |
+| `event_id` | Secondary clustering key for deterministic ordering when timestamps match and improving row key uniqueness |
+| `event_type`, `numeric_value`, `payload` | Regular columns: selected based on each API's needs |
 
-**Không đổi `event_id` thành partition key độc lập** nếu API chủ yếu đọc lịch sử thiết bị theo thời gian: lúc đó mỗi sự kiện một partition và rất khó truy vấn danh sách theo thiết bị.
+**Do not turn `event_id` into a standalone partition key** if the API mainly reads device history over time: each event would become its own partition, making per-device list queries impractical.
 
-Một ví dụ ghi trực tiếp:
+A direct write example:
 
 ```sql
 INSERT INTO telemetry_lab.events_by_device_bucket_shard (
@@ -290,9 +290,9 @@ INSERT INTO telemetry_lab.events_by_device_bucket_shard (
 );
 ```
 
-Ở ví dụ tay này, `shard=3` chỉ để trình bày câu CQL; **không dùng con số đó như kết quả đã tính bằng `hash(eventId)`**. Trong chương trình thật, phải luôn gọi hàm routing rồi bind shard đã tính.
+In this manual example, `shard=3` merely demonstrates the CQL statement; **do not treat that number as the result of `hash(eventId)`**. In real programs, always call the routing function and bind the computed shard.
 
-### 6.1. Query đọc một partition
+### 6.1. Querying One Partition
 
 ```sql
 SELECT occurred_at, event_id, event_type, numeric_value
@@ -304,9 +304,9 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Câu query chỉ đọc **một partition cụ thể**. Clustering order mặc định trả các hàng theo `occurred_at DESC, event_id ASC` khi không yêu cầu thứ tự khác. Thêm `LIMIT` có kiểm soát ở API không có nghĩa toàn bộ hệ thống tự tính top N trên tất cả shard.
+This query reads **one specific partition**. Default clustering order returns rows in `occurred_at DESC, event_id ASC` order when no other order is requested. Adding a controlled API `LIMIT` does not mean the system automatically computes top N across all shards.
 
-Để lọc thời gian bên trong partition:
+To filter by time within the partition:
 
 ```sql
 SELECT occurred_at, event_id, event_type, numeric_value
@@ -319,11 +319,11 @@ WHERE tenant_id = ?
   AND occurred_at < ?;
 ```
 
-Đây là **range trên clustering key đầu tiên** sau khi đã có **đầy đủ partition key**. Chọn `[from, to)` giúp tránh đếm trùng ranh giới giữa các khoảng. Không giả định có thể viết `bucket_start >= ?` rồi Cassandra tự đọc nhiều time buckets: `bucket_start` ở đây là **thành phần partition key**, không phải clustering key.
+This is a **range on the first clustering key** after supplying the **full partition key**. Choosing `[from, to)` avoids double-counting boundary events between intervals. Do not assume you can write `bucket_start >= ?` and have Cassandra read multiple time buckets automatically: `bucket_start` here is a **partition key component**, not a clustering key.
 
-### 6.2. Tại sao không có một `ORDER BY` toàn cụm?
+### 6.2. Why Is There No Cluster-Wide `ORDER BY`?
 
-Trong mỗi partition, clustering order là xác định. Nhưng:
+Within each partition, clustering order is deterministic. However:
 
 ```text
 Partition shard 0: 08:59, 08:54, 08:48 ...
@@ -331,62 +331,62 @@ Partition shard 1: 08:58, 08:57, 08:35 ...
 Partition shard 2: 08:56, 08:40 ...
 ```
 
-Cassandra **không tự trộn ba kết quả trên thành một chuỗi 08:59, 08:58, 08:57...** chỉ vì tất cả bảng có clustering DESC. API phải **merge** các stream đã được sắp xếp, hoặc chọn một read model khác phù hợp nếu fan-out quá lớn.
+Cassandra **does not automatically merge those three results into one sequence 08:59, 08:58, 08:57...** merely because the table uses DESC clustering. The API must **merge** the sorted streams, or pick a different suitable read model if fan-out becomes too large.
 
-## 7. Tính kích thước partition và lựa chọn bucket/shard
+## 7. Sizing Partitions and Choosing Buckets/Shards
 
-Không có công thức nào chọn đúng 8, 16 hay 32 shard cho mọi ứng dụng. Bắt đầu từ số liệu thực hoặc ước lượng:
+There is no magic formula that picks 8, 16, or 32 shards for every app. Start from real measurements or estimates:
 
 ```text
-E = số events/ngày của một thiết bị
-B = số byte lưu/row trung bình (ước lượng)
-H = số bucket/ngày
-S = số shard/bucket
+E = events/day for one device
+B = average stored bytes/row (estimated)
+H = buckets/day
+S = shards/bucket
 
 rows_per_partition  ≈ E / (H × S)
 bytes_per_partition ≈ E × B / (H × S)
 ```
 
-Nếu một thiết bị sinh **2.400.000 sự kiện/ngày**, trung bình khoảng **400 byte/row** (đã giả định), tổng payload thô khoảng **960 MB/ngày**:
+If a device generates **2,400,000 events/day** at roughly **400 bytes/row** (assumed), raw payload totals roughly **960 MB/day**:
 
-| Thiết kế | H × S partition/ngày | Trung bình row/partition | Trung bình byte/partition |
+| Design | H × S partitions/day | Avg rows/partition | Avg bytes/partition |
 | --- | ---: | ---: | ---: |
-| Một bucket theo ngày, 1 shard | 1 | 2.400.000 | ~960 MB |
-| Một bucket/ngày, 8 shard | 8 | 300.000 | ~120 MB |
-| 24 bucket theo giờ, 1 shard | 24 | 100.000 | ~40 MB |
-| 24 bucket theo giờ, 8 shard | 192 | 12.500 | ~5 MB |
+| One daily bucket, 1 shard | 1 | 2,400,000 | ~960 MB |
+| One daily bucket, 8 shards | 8 | 300,000 | ~120 MB |
+| 24 hourly buckets, 1 shard | 24 | 100,000 | ~40 MB |
+| 24 hourly buckets, 8 shards | 192 | 12,500 | ~5 MB |
 
-Đây là **ước lượng trung bình**, không phải kích thước SSTable hay hiệu năng thật. Cần cộng overhead lưu trữ, compression, index, tombstones, replication factor và **độ lệch phân bố**. Một giờ có burst lớn gấp 20 lần trung bình vẫn có thể tạo partition nóng; hash không hoàn toàn đều cũng làm các shard khác nhau về kích thước.
+These are **average estimates**, not actual SSTable sizes or performance. Factor in storage overhead, compression, indexes, tombstones, replication factor, and **distribution skew**. An hour with a 20× burst over average can still create a hot partition; uneven hashing also causes shard sizes to vary.
 
-### 7.1. Chi phí đọc tăng theo số partition
+### 7.1. Read Cost Scales with Partition Count
 
-Nếu cần đọc **48 giờ** của một thiết bị:
+If you need to read **48 hours** of one device:
 
-| Thiết kế | Partition cần xem xét tối đa cho 48 giờ |
+| Design | Max Partitions to Inspect for 48 Hours |
 | --- | ---: |
-| Theo ngày, 1 shard | ~2–3 partition, tùy thời điểm bắt đầu/kết thúc |
-| Theo ngày, 8 shard | ~16–24 partition |
-| Theo giờ, 1 shard | ~48–49 partition |
-| Theo giờ, 8 shard | ~384–392 partition |
+| Daily, 1 shard | ~2–3 partitions, depending on start/end alignment |
+| Daily, 8 shards | ~16–24 partitions |
+| Hourly, 1 shard | ~48–49 partitions |
+| Hourly, 8 shards | ~384–392 partitions |
 
-Với khoảng `[from, to)` sát hai đầu giờ, số bucket có thể khác một đơn vị; các con số minh họa cho thấy xu hướng **bucket càng nhỏ và shard càng nhiều thì fan-out lịch sử càng lớn**.
+With `[from, to)` close to hour boundaries, bucket counts can shift by one; these numbers show the clear trend that **smaller buckets and more shards increase historical read fan-out**.
 
-Do đó, chọn thông số dựa trên **hai chiều**:
+Therefore, tune parameters across **two dimensions**:
 
-1. **Write path:** rows/bytes và write RPS/partition, hot replicas, p95/p99.
-2. **Read path:** số partition/API, số shard phải merge, latency, tổng bytes trả về, số requests in-flight.
+1. **Write path:** rows/bytes and write RPS/partition, hot replicas, p95/p99.
+2. **Read path:** partitions/API call, shards to merge, latency, total bytes returned, in-flight requests.
 
-Mục tiêu là **partition có kích thước và tải ghi quản lý được**, đồng thời API đọc phổ biến không phải mở quá nhiều partition. Không dùng “100 MB luôn an toàn” hoặc “mỗi partition chỉ 1 MB” như luật bất biến.
+The goal is **partitions of manageable size and write load**, while common read APIs do not open excessive partitions. Never treat “100 MB is always safe” or “every partition must be 1 MB” as immutable laws.
 
-### 7.2. Chọn bucket theo thời gian hay theo số lượng?
+### 7.2. Time-Based vs. Count-Based Buckets
 
-Bucket cố định theo **giờ/ngày** dễ xác định từ query range và thuận tiện cho retention. Bucket dựa trên **số event** có thể giúp kiểm soát rows/partition chính xác hơn, nhưng reader phải biết event thuộc bucket số mấy qua một index/metadata riêng.
+Fixed **hourly/daily** buckets are trivial to derive from query time ranges and convenient for retention. **Event-count** buckets control rows/partition more precisely, but readers must look up which bucket number holds an event via a separate index/metadata table.
 
-Nếu lưu lượng cực lệch giữa các thiết bị, có thể chọn **bucket/shard policy theo nhóm thiết bị** (ví dụ nhóm tốc độ cao theo giờ + 8 shard; nhóm thấp theo ngày + 1 shard). Tuy nhiên, reader cần biết **policy và phiên bản áp dụng theo từng thời đoạn**; không suy policy từ dữ liệu mới nhất rồi áp đặt lên toàn lịch sử.
+If traffic varies wildly across devices, you can pick **bucket/shard policies per device tier** (e.g., high-rate devices hourly + 8 shards; low-rate devices daily + 1 shard). However, readers must know **the active policy and version per time window**; never infer policy from the latest data and apply it retroactively across all history.
 
-## 8. Java Driver: route và ghi với khóa ổn định
+## 8. Java Driver: Routing and Writing with Stable Keys
 
-Một record bất biến cho sự kiện:
+An immutable record for an event:
 
 ```java
 import java.time.Instant;
@@ -403,7 +403,7 @@ public record TelemetryEvent(
 ) {}
 ```
 
-Hàm tính bucket và shard:
+Bucket and shard calculation:
 
 ```java
 import java.time.Instant;
@@ -417,7 +417,7 @@ public final class EventRouting {
 
     public static EventRoute route(TelemetryEvent event, int shardCount) {
         if (shardCount <= 0) {
-            throw new IllegalArgumentException("shardCount phải > 0");
+            throw new IllegalArgumentException("shardCount must be > 0");
         }
         Instant bucket = event.occurredAt()
             .truncatedTo(ChronoUnit.HOURS);
@@ -427,9 +427,9 @@ public final class EventRouting {
 }
 ```
 
-**Điều kiện idempotency về khóa:** một event phải giữ nguyên `(tenantId, deviceId, eventId, occurredAt)` khi retry. Nếu chỉnh `occurredAt` giữa hai lần gửi, bucket và clustering key có thể đổi, tạo **hai hàng khác nhau**. Nếu đổi `shardCount` mà không versioning, cùng event cũng có thể sang shard khác.
+**Key idempotency condition:** an event must keep `(tenantId, deviceId, eventId, occurredAt)` unchanged across retries. Altering `occurredAt` between attempts can shift both the bucket and clustering key, creating **two distinct rows**. Changing `shardCount` without versioning can likewise route the same event to a different shard.
 
-Adapter ghi dùng **prepared statement**:
+Write adapter using a **prepared statement**:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -441,7 +441,7 @@ public class TelemetryEventWriter {
 
     private final CqlSession session;
     private final PreparedStatement insert;
-    private final int shardCount = 8; // Minh họa; production phải có routing policy.
+    private final int shardCount = 8; // Illustration; production needs a routing policy.
 
     public TelemetryEventWriter(CqlSession session) {
         this.session = session;
@@ -473,18 +473,18 @@ public class TelemetryEventWriter {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `CqlSession` là **session dùng chung**, được Spring Boot/Spring Data quản lý. Không tạo session cho mỗi event.
-- Bảng được prefix keyspace; nếu dùng entity/repository không prefix, keyspace mặc định phải đúng.
-- `PreparedStatement` được chuẩn bị một lần, `BoundStatement` tạo theo từng event.
-- CQL `INSERT` ở đây là **upsert**, không phải `INSERT IF NOT EXISTS`; dùng khóa ổn định giúp replay cùng key không sinh thêm dòng, nhưng cập nhật lại cell có thể thay đổi timestamp/TTL.
-- Không tự biến tất cả event thành LWT: `IF NOT EXISTS` trên mọi sự kiện làm tăng chi phí đồng thuận, cần cân nhắc theo yêu cầu chống trùng nghiêm ngặt và throughput.
-- Việc chọn consistency, retry và timeout vẫn phải theo replication strategy/SLO; **không** được xem một ACK là bằng chứng mọi read model phụ đã đồng bộ.
+- `CqlSession` is a **shared session** managed by Spring Boot/Spring Data. Never create a session per event.
+- The table is prefixed with the keyspace; if using entities/repositories without prefixes, ensure the default keyspace is configured properly.
+- `PreparedStatement` is prepared once; `BoundStatement` is created per event.
+- CQL `INSERT` here is an **upsert**, not `INSERT IF NOT EXISTS`; stable keys prevent duplicate rows on replay, though rewriting cells can update write timestamps/TTLs.
+- Do not turn every event into an LWT: `IF NOT EXISTS` on every event incurs consensus overhead and must be weighed against strict deduplication needs and throughput.
+- Choosing consistency, retries, and timeouts still depends on replication strategy/SLOs; **never** treat one ACK as proof that secondary read models are synchronized.
 
-### 8.1. Mapping entity bằng Spring Data Cassandra
+### 8.1. Mapping Entities with Spring Data Cassandra
 
-Khi cần repository/`CassandraTemplate`, composite key được biểu diễn bằng `@PrimaryKeyClass` và các `@PrimaryKeyColumn`.
+When a repository/`CassandraTemplate` is needed, represent the composite key using `@PrimaryKeyClass` and `@PrimaryKeyColumn`.
 
 ```java
 import java.io.Serializable;
@@ -527,7 +527,7 @@ public class EventKey implements Serializable {
 
     protected EventKey() {}
 
-    // Cần constructor/getters và equals/hashCode nhất quán với toàn bộ key.
+    // Add constructors/getters and equals/hashCode consistent with all key fields.
 }
 ```
 
@@ -555,17 +555,17 @@ public class DeviceEvent {
 
     protected DeviceEvent() {}
 
-    // Bổ sung constructor/getters/setters tùy chiến lược materialization.
+    // Add constructors/getters/setters depending on materialization strategy.
 }
 ```
 
-Đây là skeleton mapping để giải thích **thứ tự và loại khóa**; trong project thực phải triển khai đầy đủ value semantics của `EventKey`, kiểm thử Spring Data Cassandra mapping trên đúng phiên bản framework và không thay đổi loại `PrimaryKeyType` sau khi dữ liệu đã lưu.
+This is a mapping skeleton explaining **key ordering and types**; in a real project, implement full value semantics on `EventKey`, test Spring Data Cassandra mapping against your exact framework version, and do not change `PrimaryKeyType` once data is persisted.
 
-Repository theo `CassandraRepository<DeviceEvent, EventKey>` thuận tiện cho truy xuất một hàng theo **đầy đủ key**. Nhưng `findById(EventKey)` **không tự tìm tất cả shard** cho một khoảng thời gian. Với các truy vấn đa partition, service phải tự xác định các bucket/shard và gọi các CQL tương ứng.
+A repository extending `CassandraRepository<DeviceEvent, EventKey>` is handy for fetching a row by its **full key**. However, `findById(EventKey)` **does not discover all shards** for a time range. For multi-partition queries, the service must enumerate the buckets/shards and execute the corresponding CQL queries.
 
-## 9. Đọc một khoảng thời gian: enumerate bucket rồi shard
+## 9. Reading a Time Range: Enumerate Buckets Then Shards
 
-Giả sử API:
+Suppose the API is:
 
 ```http
 GET /tenants/{tenantId}/devices/{deviceId}/events
@@ -574,7 +574,7 @@ GET /tenants/{tenantId}/devices/{deviceId}/events
     &limit=100
 ```
 
-Với bucket **theo giờ**, khoảng `[08:15, 10:10)` chạm:
+With **hourly** buckets, `[08:15, 10:10)` touches:
 
 ```text
 2026-11-25T08:00:00Z
@@ -582,7 +582,7 @@ Với bucket **theo giờ**, khoảng `[08:15, 10:10)` chạm:
 2026-11-25T10:00:00Z
 ```
 
-Với **8 shard**, có tối đa `3 × 8 = 24` partition query. Mỗi query đặt **đầy đủ partition key** rồi lọc clustering time trong khoảng yêu cầu.
+With **8 shards**, there are at most `3 × 8 = 24` partition queries. Each query supplies the **full partition key** and filters clustering time within the requested bounds.
 
 ```mermaid
 flowchart TD
@@ -590,16 +590,16 @@ flowchart TD
     B --> C["Shard 0..7 / bucket 08"]
     B --> D["Shard 0..7 / bucket 09"]
     B --> E["Shard 0..7 / bucket 10"]
-    C --> F["Các stream được sắp theo thời gian"]
+    C --> F["Time-sorted streams"]
     D --> F
     E --> F
     F --> G["K-way merge, limit, cursor"]
 ```
 
-**Đừng viết một CQL kiểu:**
+**Do not write CQL like:**
 
 ```sql
--- Không phải đường truy cập hẹp của schema này.
+-- Not a narrow access path for this schema.
 SELECT *
 FROM telemetry_lab.events_by_device_bucket_shard
 WHERE tenant_id = ?
@@ -607,30 +607,30 @@ WHERE tenant_id = ?
   AND bucket_start >= ?;
 ```
 
-`bucket_start` là **một phần của composite partition key**; thiếu thành phần `shard` và dùng bất đẳng thức trên bucket không cho Cassandra một tập partition xác định theo khóa như ví dụ đọc một bucket. Không thêm `ALLOW FILTERING` để ép hệ thống quét. **Ứng dụng phải enumerate các routing keys** hoặc chọn một bảng đọc khác.
+`bucket_start` is **part of the composite partition key**; omitting `shard` and placing an inequality on the bucket does not give Cassandra a key-routed partition set like a single-bucket read. Never add `ALLOW FILTERING` to force a scan. **The application must enumerate the routing keys** or choose a different read table.
 
-### 9.1. Chặn các request đọc quá rộng
+### 9.1. Blocking Overly Broad Read Requests
 
-Trước khi phát query, service nên validate:
+Before issuing queries, the service should validate:
 
-1. Tenant có quyền đọc thiết bị không?
-2. `from < to` và đều là timestamp hợp lệ?
-3. Khoảng thời gian tối đa bao lâu cho endpoint tương tác, ví dụ 24 giờ?
-4. Có bao nhiêu bucket và shard thực sự cần truy vấn?
-5. `limit` có giới hạn và deadline tổng rõ không?
-6. Nếu workload cần quét 90 ngày của hàng nghìn thiết bị, có nên chuyển sang export/analytics pipeline?
+1. Does the tenant have permission to read the device?
+2. Is `from < to` and are both valid timestamps?
+3. What is the maximum allowed time span for an interactive endpoint, e.g., 24 hours?
+4. How many buckets and shards actually need to be queried?
+5. Are `limit` and the overall request deadline bounded?
+6. If a workload needs to scan 90 days across thousands of devices, should it route to an export/analytics pipeline?
 
-Một API “lấy mọi event trong 10 năm” không trở nên rẻ chỉ nhờ sharding. Ngay cả khi mỗi partition nhỏ, **số partition cần mở** vẫn có thể rất lớn.
+An API to “fetch all events over 10 years” does not become cheap just because of sharding. Even when each partition is small, **the number of partitions opened** can still be huge.
 
-### 9.2. Thứ tự đọc bucket
+### 9.2. Bucket Read Order
 
-Với lịch sử mới nhất trước, thường bắt đầu từ **bucket mới nhất**, sau đó lùi dần về bucket cũ hơn. Nếu bucket được xác định từ `occurred_at`, các bucket theo giờ không chồng lấn khoảng thời gian: event thuộc bucket 09:00 không thể mới hơn event thuộc bucket 10:00 khi xét đúng `occurred_at`.
+For newest-first history, start from the **most recent bucket** and walk backward to older buckets. If buckets come from `occurred_at`, hourly buckets have non-overlapping time windows: an event in the 09:00 bucket cannot be newer than an event in the 10:00 bucket with respect to `occurred_at`.
 
-Tuy nhiên, **trong cùng một bucket phải merge các shard** mới biết thứ tự toàn cục. Nếu một bucket mới nhất có đủ N event, API có thể không cần đọc bucket cũ hơn cho trang đầu; cần quan tâm late arrivals và paging/cursor để không làm rơi các event đến muộn trong bucket cũ.
+However, **within the same bucket, shards must be merged** to determine global order. If the latest bucket yields enough N events, the API can skip older buckets for the first page; account for late arrivals and paging/cursors so late events in older buckets are not dropped.
 
-## 10. K-way merge: tạo thứ tự tổng khi có nhiều shard
+## 10. K-Way Merge: Creating Total Order Across Multiple Shards
 
-Giả sử một bucket có ba shard:
+Suppose one bucket has three shards:
 
 ```text
 Shard 0: 08:59 E9, 08:54 E6, 08:42 E3
@@ -638,7 +638,7 @@ Shard 1: 08:58 E8, 08:56 E7, 08:33 E1
 Shard 2: 08:57 E5, 08:48 E4
 ```
 
-API muốn lấy top 5 theo `occurred_at DESC` cần:
+An API requesting the top 5 by `occurred_at DESC` expects:
 
 ```text
 08:59 E9
@@ -648,27 +648,27 @@ API muốn lấy top 5 theo `occurred_at DESC` cần:
 08:54 E6
 ```
 
-Không thể nối danh sách shard 0 trước rồi shard 1 sau. Dùng **k-way merge** trên những stream đã có clustering order. Mỗi stream cần một cursor/iterator, mỗi lượt chọn phần tử đứng đầu phù hợp theo comparator rồi tiến cursor của stream đó.
+You cannot append shard 0 followed by shard 1. Use a **k-way merge** across streams that are already in clustering order. Each stream maintains a cursor/iterator, picking the head element according to the comparator and advancing that stream's cursor.
 
-### 10.1. Thứ tự xác định
+### 10.1. Deterministic Ordering
 
-Đặt thứ tự nghiệp vụ:
+Define the business order:
 
 ```text
 occurred_at DESC
 event_id ASC
 ```
 
-Nếu `event_id` thực sự là ID duy nhất trong phạm vi các stream được merge, cặp này đủ làm tie-break. Nếu ID có thể lặp hoặc dữ liệu có thể trùng giữa bảng/shard/phiên bản routing, cần tiêu chuẩn so sánh đầy đủ hơn:
+If `event_id` is genuinely unique across the merged streams, this pair suffices as a tie-breaker. If IDs might repeat or data could overlap across tables/shards/routing versions, use a fuller comparison key:
 
 ```text
 occurred_at DESC, event_id ASC,
 bucket_start, shard, tenant_id, device_id
 ```
 
-Trên cùng `(tenant,device)`, các trường bổ sung giúp định danh nguồn rõ ràng. **Comparator merge phải tương thích với thứ tự trong từng stream**; nếu thêm tie-break khác khi cần, thiết kế sao cho nó không đảo thứ tự các hàng trong một partition.
+Within a single `(tenant,device)`, the extra fields disambiguate the source clearly. **The merge comparator must agree with each stream's clustering order**; if adding extra tie-breakers, ensure they never invert rows within a single partition.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.Instant;
@@ -694,19 +694,19 @@ public final class EventOrdering {
 }
 ```
 
-**Chỉ `Comparator` không tạo ra phân trang đúng.** Với dữ liệu lớn, dùng **priority queue (heap)** để merge K stream mà không nạp toàn bộ lịch sử lên JVM; nếu chỉ merge một page giới hạn nhỏ có thể dùng danh sách và sort, nhưng vẫn phải bảo đảm mỗi shard đã có đủ ứng viên.
+**A `Comparator` alone does not guarantee correct pagination.** For large datasets, use a **priority queue (heap)** to merge K streams without loading full history into the JVM; if merging only a small bounded page, collecting and sorting can work, provided each shard supplied enough candidates.
 
-### 10.2. Muốn top N, lấy bao nhiêu từ mỗi shard?
+### 10.2. To Get Top N, How Many Rows Should You Fetch per Shard?
 
-Với N shard độc lập và muốn top **K** của một bucket, việc lấy **tối đa K hàng mới nhất ở mỗi shard** rồi merge có thể đủ để tìm top K toàn cục, nếu tất cả query dùng cùng điều kiện thời gian/sort và không có thay đổi đồng thời ảnh hưởng logic. Lý do: một hàng đứng ngoài top K **trong chính shard của nó** không thể lọt vào top K của tổng hợp.
+With N independent shards and a target of top **K** for one bucket, fetching **up to K latest rows from each shard** and merging suffices to find the global top K, assuming all queries share the same time/sort predicates and no concurrent mutations alter the logic. Reason: a row outside the top K **in its own shard** cannot land in the merged top K.
 
-Nhưng cái giá tối đa là `K × số_shard` hàng ứng viên và nhiều request; đây là **upper bound**, không có nghĩa lúc nào cũng nên tải đủ K ở mọi shard. Một heap/streaming merge với fetch-on-demand có thể giảm payload, đổi lại quản lý cursor và page fetch phức tạp hơn.
+The worst-case cost is `K × shard_count` candidate rows and multiple requests; that is an **upper bound**, not a rule that you must always pull K rows upfront from every shard. A heap/streaming merge fetching pages on demand reduces payload at the cost of more complex cursor and page-fetch state.
 
-Khi phải loại bỏ duplicates, áp dụng filter sau đọc hoặc hợp nhất nhiều bucket có late arrivals, cần cân nhắc **đọc thêm ứng viên** để thực sự trả đủ K hàng hợp lệ.
+When deduplicating, applying post-read filters, or merging multiple buckets with late arrivals, consider **fetching extra candidates** to ensure K valid rows are returned.
 
-## 11. Phân trang nhiều partition: cursor không còn là một paging state
+## 11. Multi-Partition Pagination: A Cursor Is No Longer One Paging State
 
-Java Driver có `pageSize`, `AsyncResultSet.currentPage()` và paging state để tiếp tục **một câu CQL cụ thể** với bind values tương ứng. Nhưng với 8 shard × 3 bucket, API có nhiều truy vấn riêng:
+The Java Driver has `pageSize`, `AsyncResultSet.currentPage()`, and paging state to resume **one specific CQL statement** with its bound values. With 8 shards × 3 buckets, the API runs many independent queries:
 
 ```text
 (bucket=08, shard=0) -> paging state A
@@ -715,9 +715,9 @@ Java Driver có `pageSize`, `AsyncResultSet.currentPage()` và paging state đ�
 (bucket=10, shard=7) -> paging state X
 ```
 
-Một **paging state của shard 0** không có nghĩa là “đã đọc đến trang thứ hai của toàn bộ lịch sử thiết bị”. API cần **cursor tổng hợp** do application service quản lý.
+A single **paging state from shard 0** does not represent “page two of the entire device history”. The API needs a **composite cursor** managed by the application service.
 
-Một thiết kế cursor khái niệm:
+Conceptual cursor layout:
 
 ```json
 {
@@ -738,30 +738,30 @@ Một thiết kế cursor khái niệm:
 }
 ```
 
-**Đây là mô tả cấu trúc để học, không phải token thật để gửi nguyên JSON cho client.** Trong production, token phải opaque, được ký/xác thực hoặc giữ state server-side, có TTL/capacity, ràng buộc tenant/quyền truy cập, filter, query version, schema/routing policy và những thành phần cần thiết để tiếp tục chính xác.
+**This is a conceptual structure for learning, not a real token to send as raw JSON to clients.** In production, tokens must be opaque, signed/authenticated or backed by server-side state, with TTL/capacity limits, bound to tenant/access rights, filters, query version, schema/routing policy, and everything needed to resume accurately.
 
-### 11.1. Vì sao cần lưu cả phần chưa dùng của mỗi page?
+### 11.1. Why Must Unconsumed Rows of Each Page Be Preserved?
 
-Giả sử driver fetch page 20 hàng của shard 0, nhưng khi merge tổng chỉ dùng **3 hàng** trong page đó. Nếu API lưu **paging state của page tiếp theo** và bỏ 17 hàng còn lại, trang tiếp theo sẽ **mất dữ liệu**. Cần một trong hai cách:
+Suppose the driver fetches a 20-row page from shard 0, yet the merged page only consumes **3 rows** from it. If the API saves the **paging state for the next page** and discards the remaining 17 rows, the next page **loses data**. You need one of two approaches:
 
-1. Giữ **unconsumed rows + vị trí trong page**, kết hợp paging state của mỗi stream.
-2. Dùng **keyset continuation** theo clustering keys, chỉ bắt đầu sau hàng cuối thực sự đã tiêu thụ trong mỗi stream; câu CQL và thứ tự phải được thiết kế/kiểm thử cẩn thận.
+1. Preserve **unconsumed rows + offset within the page**, alongside each stream's paging state.
+2. Use **keyset continuation** on clustering keys, starting strictly after the last actually consumed row per stream; CQL predicates and ordering must be designed and tested carefully.
 
-Không thực hiện `OFFSET 1000` giống SQL thông thường trên một tập nhiều partition. Một cursor đúng có thể phải ghi nhớ **trạng thái của nhiều stream**; số stream càng lớn, token hoặc server-side state càng đắt.
+Do not attempt SQL-style `OFFSET 1000` across multiple partitions. A correct cursor may need to track **state across many streams**; the more streams, the heavier the token or server-side state.
 
-### 11.2. Dữ liệu mới đến khi người dùng đang lật trang
+### 11.2. New Data Arriving While Users Paginate
 
-Cassandra không cung cấp một snapshot transaction toàn cục cho 24 partition chỉ vì chúng được đọc trong một request. Các sự kiện đến muộn có thể được ghi vào bucket lịch sử sau khi trang đầu đã được lấy. Khi tiếp tục, ứng dụng có thể quan sát hàng mới, trùng hoặc bỏ lỡ tùy cursor/ordering và chính sách.
+Cassandra does not provide a global transactional snapshot across 24 partitions just because they were queried in one request. Late events can be written to historical buckets after the first page was fetched. While paging forward, the application may observe new, duplicate, or shifted rows depending on cursors/ordering and policy.
 
-Những lựa chọn rõ ràng:
+Explicit options:
 
-- **Live timeline:** chấp nhận kết quả thay đổi, có cơ chế dedup theo `eventId`.
-- **Stable export:** chốt một **watermark/cutoff** và chỉ xuất những sự kiện được đưa vào tập dữ liệu trước cutoff theo chính sách ingestion. Chỉ chặn `occurred_at <= cutoff` **không đủ** nếu backfill có thể ghi muộn sự kiện cũ; cần tracking ingest watermark hoặc snapshot/materialized batch phù hợp.
-- **API mới nhất:** chỉ cần top N, có thể không hỗ trợ cursor xuyên lịch sử quá dài.
+- **Live timeline:** accept shifting results, with deduplication by `eventId`.
+- **Stable export:** fix a **watermark/cutoff** and export only events ingested before the cutoff per ingestion policy. Filtering `occurred_at <= cutoff` alone **is insufficient** if backfills can insert old events late; track an ingest watermark or build a snapshot/materialized batch.
+- **Latest-only API:** serve only top N without supporting deep historical cursors.
 
-Cursor cần được version hóa khi thay đổi danh sách cột được chọn, thứ tự sort, routing/shard count hoặc phạm vi dữ liệu.
+Version cursors whenever projected columns, sort order, routing/shard count, or query scope changes.
 
-## 12. Java Driver đọc một partition và quản lý paging
+## 12. Java Driver Reading One Partition and Managing Paging
 
 Prepared query:
 
@@ -780,7 +780,7 @@ PreparedStatement readPartition = session.prepare("""
     """);
 ```
 
-Gọi cho một partition:
+Executing for one partition:
 
 ```java
 var bound = readPartition.bind(
@@ -790,42 +790,42 @@ var bound = readPartition.bind(
 
 var result = session.execute(bound);
 for (var row : result) {
-    // Mapping row -> DTO. Đọc cả ResultSet có thể fetch thêm page!
+    // Map row -> DTO. Iterating the entire ResultSet can fetch more pages!
 }
 ```
 
-**Phân biệt rõ:**
+**Distinguish clearly:**
 
-- **`LIMIT 100`** giới hạn **tổng số hàng** trả từ một câu CQL.
-- **Page size 50** chỉ là kích thước page mục tiêu, không có nghĩa iterator chắc chắn chỉ đi qua 50 hàng.
-- **Paging state** tiếp tục một statement/bind values, không phải cursor đã merge nhiều partition.
-- **`SELECT *`** có thể tăng bytes khi `payload` lớn; projection chỉ chọn các cột cần cho danh sách.
+- **`LIMIT 100`** caps the **total rows** returned by one CQL statement.
+- **Page size 50** is only the target page size; iterating the `ResultSet` is not limited to 50 rows.
+- **Paging state** continues one statement/bind values, not a cursor merged across partitions.
+- **`SELECT *`** inflates bytes when `payload` is large; project only the columns needed for the list view.
 
-Với nhiều shard, có thể dùng `executeAsync` và `CompletionStage` cho các lượt đọc độc lập **đã được giới hạn concurrency**. `CompletableFuture.allOf` không tự giới hạn số truy vấn; phải có bulkhead/semaphore hoặc scheduler có bounded queue. Không phát hàng nghìn request cùng lúc chỉ vì mỗi query là async.
+Across multiple shards, use `executeAsync` and `CompletionStage` for independent reads **with bounded concurrency**. `CompletableFuture.allOf` does not limit concurrency on its own; use a bulkhead/semaphore or bounded-queue executor. Never fire thousands of concurrent queries just because each call is async.
 
-### 12.1. Kiểm soát fan-out
+### 12.1. Controlling Fan-Out
 
-Giả sử endpoint muốn đọc 90 ngày × 24 giờ × 8 shard:
+Suppose an endpoint tries to read 90 days × 24 hours × 8 shards:
 
 ```text
-90 × 24 × 8 = 17.280 partition queries / một thiết bị
+90 × 24 × 8 = 17,280 partition queries / one device
 ```
 
-Con số này là dấu hiệu nên **thay đổi chiến lược đọc**: giới hạn khoảng API, tăng bucket duration cho lịch sử lưu trữ, thêm read model tổng hợp, hoặc chạy export/analytics riêng. Tăng `pageSize` hay tạo `CompletableFuture` không xóa được 17.280 partition keys.
+That number signals the need to **change the read strategy**: cap the API range, increase bucket duration for archival history, add an aggregated read model, or run an offline export/analytics job. Increasing `pageSize` or spawning `CompletableFuture`s does not eliminate 17,280 partition keys.
 
-Khi đọc nhiều partition:
+When reading multiple partitions:
 
-1. Chỉ phát một số lượng truy vấn in-flight có hạn.
-2. Ưu tiên bucket mới nhất nếu API cần newest-first.
-3. Dừng sớm khi đã đủ kết quả theo logic merge chính xác.
-4. Giới hạn payload, max pages, tổng rows/bytes và deadline.
-5. Quan sát partial failures, timeout và chính sách retry.
+1. Allow only a bounded number of in-flight queries.
+2. Prioritize the newest buckets when the API wants newest-first.
+3. Stop early once enough results are collected under valid merge logic.
+4. Bound payload size, max pages, total rows/bytes, and deadlines.
+5. Monitor partial failures, timeouts, and retry policies.
 
-## 13. Spring Data repository, CassandraTemplate và composite key
+## 13. Spring Data Repository, `CassandraTemplate`, and Composite Keys
 
-Entity mapping giúp thực hiện CRUD theo khóa, nhưng truy vấn nhiều bucket/shard phải được thiết kế **rõ trong adapter**.
+Entity mapping enables keyed CRUD, while multi-bucket/multi-shard queries must be designed **explicitly in the adapter**.
 
-Ví dụ repository có câu CQL chọn các cột đủ để materialize key:
+Example repository with CQL selecting the columns needed to materialize the key:
 
 ```java
 import java.time.Instant;
@@ -858,9 +858,9 @@ public interface DeviceEventRepository
 }
 ```
 
-Đây là **một method cho một partition**. Tầng service enumerate các bucket/shard, gọi method cho từng key theo budget và merge. Không suy `latestInPartition(...)` có thể trả **top N toàn thiết bị**.
+This is **one method for one partition**. The service layer enumerates buckets/shards, invokes the method per key within budget, and merges. Do not assume `latestInPartition(...)` returns **the global top N for the device**.
 
-`CassandraTemplate` cũng có thể dùng `Query` và `Criteria` trên đầy đủ partition key, ví dụ:
+`CassandraTemplate` can also use `Query` and `Criteria` over the full partition key, e.g.:
 
 ```java
 import org.springframework.data.cassandra.core.query.Criteria;
@@ -876,20 +876,20 @@ Query q = Query.query(
 // List<DeviceEvent> rows = cassandraTemplate.select(q, DeviceEvent.class);
 ```
 
-Đoạn này minh họa **cấu trúc query**; cần đối chiếu API và naming/mapping với phiên bản Spring Data Cassandra đang dùng. `Query` của Spring Data Cassandra **không tự biết** bao nhiêu shard có dữ liệu; application service vẫn phải truyền các routing keys.
+This illustrates **query structure**; verify exact APIs and naming/mapping against your Spring Data Cassandra version. Spring Data Cassandra's `Query` **does not automatically know** how many shards hold data; the application service still supplies the routing keys.
 
-**Quyết định công cụ:**
+**Tool selection:**
 
-- `CassandraRepository`: thích hợp đọc/ghi entity theo key và query method cố định.
-- `CassandraTemplate`: mapping entity, query/update qua criteria với ứng dụng muốn lập trình linh hoạt.
-- `CqlTemplate`: CQL tường minh với row mapping khi không cần full entity.
-- `CqlSession`: quản lý prepared/bound statements, paging state và async fan-out chi tiết.
+- `CassandraRepository`: good for entity CRUD by key and fixed query methods.
+- `CassandraTemplate`: entity mapping and programmatic queries/updates via criteria.
+- `CqlTemplate`: explicit CQL with row mapping when full entities are unnecessary.
+- `CqlSession`: fine-grained control over prepared/bound statements, paging states, and async fan-out.
 
-Dù chọn cách nào, giới hạn **partition, consistency, read model và paging** của Cassandra vẫn không đổi.
+Whichever tool you pick, Cassandra's **partition, consistency, read model, and paging** constraints remain unchanged.
 
-## 14. TTL, tombstone và TimeWindowCompactionStrategy (TWCS)
+## 14. TTL, Tombstones, and TimeWindowCompactionStrategy (TWCS)
 
-Dữ liệu thời gian thường có **retention cố định**, ví dụ giữ 7 ngày. Cassandra có **TTL** để dữ liệu hết hiệu lực sau một khoảng thời gian kể từ lúc ghi. Ví dụ bảng chuyên biệt:
+Time-series data often has a **fixed retention**, such as 7 days. Cassandra provides **TTL** so data expires after a duration from write time. Example dedicated table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS telemetry_lab.events_ttl_by_device_bucket_shard (
@@ -913,20 +913,20 @@ CREATE TABLE IF NOT EXISTS telemetry_lab.events_ttl_by_device_bucket_shard (
   };
 ```
 
-`604800` giây là **7 ngày**. TWCS tổ chức compaction theo các cửa sổ thời gian phù hợp với nhiều workload **ghi theo thời gian, ít cập nhật dữ liệu cũ, có TTL tương đối đồng nhất**.
+`604800` seconds is **7 days**. TWCS organizes compaction into time windows suited to workloads that **write in time order, rarely update old data, and use uniform TTLs**.
 
-**Điểm dễ nhầm:**
+**Common misconceptions:**
 
-1. TTL thường tính từ **thời điểm mutation được ghi**, không tự tính từ cột `occurred_at`. Backfill hôm nay một event xảy ra tuần trước vẫn có thể sống thêm 7 ngày từ lúc ghi nếu không tính TTL riêng.
-2. `bucket_start` theo **event time** không phải “cửa sổ TWCS” theo nghĩa nội bộ SSTable. Hai thứ phục vụ **mục đích khác nhau**.
-3. Event đến muộn, ghi đè dữ liệu cũ hoặc cập nhật có timestamps không đồng bộ có thể làm lifecycle SSTable/compaction phức tạp và giảm lợi ích TWCS.
-4. TTL/hết hạn tạo **tombstone/expired cells** theo cơ chế Cassandra; hết TTL không đồng nghĩa bytes lập tức biến mất trên disk.
-5. `gc_grace_seconds`, repair, các replica offline và compaction policy cần được đánh giá để tránh dữ liệu xóa hồi sinh (*zombie*). Không tự hạ `gc_grace_seconds` để “xóa nhanh”.
-6. Nếu nghiệp vụ yêu cầu xóa dữ liệu đúng theo **event age** (không phải ingest age), cần quy tắc TTL/backfill và policy từ chối dữ liệu quá hạn, không chỉ dùng `default_time_to_live`.
+1. TTL normally counts from **mutation write time**, not automatically from `occurred_at`. Backfilling an event from last week today can keep it alive for 7 days from write time unless a remaining TTL is computed.
+2. Event-time `bucket_start` is not the internal SSTable “TWCS window”. The two serve **different purposes**.
+3. Late events, overwrites of old data, or updates with out-of-sync timestamps complicate SSTable lifecycles and diminish TWCS benefits.
+4. TTL expiration produces **tombstones/expired cells** under Cassandra semantics; TTL expiration does not mean bytes vanish immediately from disk.
+5. `gc_grace_seconds`, repairs, offline replicas, and compaction policies must be evaluated to avoid deleted-data resurrection (*zombies*). Never drop `gc_grace_seconds` arbitrarily just to “delete faster”.
+6. If business rules require deleting strictly by **event age** (not ingest age), define explicit TTL/backfill and rejection policies rather than relying solely on `default_time_to_live`.
 
-### 14.1. TTL trong lệnh ghi
+### 14.1. Per-Write TTL
 
-Nếu retention được tính ở phía ứng dụng:
+If retention is calculated in the application:
 
 ```sql
 INSERT INTO telemetry_lab.events_by_device_bucket_shard (
@@ -936,11 +936,11 @@ INSERT INTO telemetry_lab.events_by_device_bucket_shard (
 USING TTL ?;
 ```
 
-Phải kiểm tra `ttlSeconds > 0`, giới hạn được server hỗ trợ và tính từ thời điểm ghi hợp lý. Nếu sự kiện đã hết hạn theo chính sách, có thể **không nhận lại** hoặc gửi vào kho archive thay vì ghi rồi chờ TTL. Một TTL tùy chọn không thay thế quy trình đối soát late event.
+Validate `ttlSeconds > 0`, server limits, and compute relative to write time cleanly. If an event has already expired under retention rules, **reject it** or route it to an archive store rather than writing it with a TTL. Optional TTLs do not replace late-event reconciliation.
 
-### 14.2. Có nên xóa toàn partition khi hết bucket?
+### 14.2. Should You Delete Whole Partitions When a Bucket Expires?
 
-Xóa partition cũ bằng:
+Deleting old partitions via:
 
 ```sql
 DELETE FROM telemetry_lab.events_by_device_bucket_shard
@@ -950,77 +950,77 @@ WHERE tenant_id = ?
   AND shard = ?;
 ```
 
-về ngữ nghĩa là **partition delete** và tạo tombstone, không phải thao tác xóa vật lý tức thì. Nếu có hàng triệu partition, xóa đồng loạt có thể gây áp lực tombstone/compaction. Với workload giữ thời gian cố định, TTL/TWCS có thể phù hợp hơn, nhưng cần kiểm thử và kế hoạch vận hành đúng phiên bản Cassandra.
+is semantically a **partition delete** that writes tombstones, not an instant physical purge. With millions of partitions, bulk deleting can create heavy tombstone/compaction pressure. For fixed retention windows, TTL/TWCS may fit better, provided it is tested and operated according to your Cassandra version.
 
-## 15. Late events, duplicates và thay đổi routing policy
+## 15. Late Events, Duplicates, and Changing Routing Policies
 
-Một sự kiện sinh lúc 08:10 nhưng chỉ đến cluster lúc 12:00 sẽ thuộc bucket **08:00** nếu routing dựa trên event time. Khi ấy:
+An event generated at 08:10 that arrives at 12:00 belongs to the **08:00** bucket if routed by event time. Consequently:
 
-- Reader của khung 08:00 có thể nhìn thấy **một sự kiện mới được thêm muộn**.
-- API đã đọc hết bucket 08:00 trước 12:00 có thể không tự cập nhật cursor cũ.
-- TTL nếu tính từ lúc ghi có thể giữ late event lâu hơn các event cùng bucket.
-- Nếu TWCS được tối ưu cho write-once time-series, nhiều late writes có thể làm giảm hiệu quả compaction.
+- Readers of the 08:00 window may see **a newly appended late event**.
+- APIs that already finished reading the 08:00 bucket before 12:00 will not automatically refresh stale cursors.
+- Write-based TTLs may retain the late event longer than peers in the same bucket.
+- If TWCS is tuned for write-once time-series, frequent late writes degrade compaction efficiency.
 
-**Ba chính sách cần định nghĩa:**
+**Three policies to define:**
 
-| Trường hợp | Quy tắc đề xuất để cân nhắc | Tác động |
+| Case | Suggested Rule to Consider | Impact |
 | --- | --- | --- |
-| Đến muộn trong vài phút | Cho phép ghi bucket cũ | Timeline có thể được bổ sung |
-| Đến muộn sau retention | Từ chối hoặc đưa archive/quarantine | Không tạo dữ liệu đã hết hạn nhưng mới được TTL |
-| Timestamp nằm quá xa tương lai | Validate/clamp chỉ theo hợp đồng nghiệp vụ hoặc quarantine | Tránh ghi vào bucket “tương lai” |
-| Cùng `eventId`, cùng event time, cùng routing policy | Ghi lại cùng full primary key | Upsert có thể tránh tạo row trùng |
-| Cùng `eventId` nhưng event time hoặc policy khác | Có nguy cơ hai physical rows | Cần định nghĩa identity/routing ổn định và reconciliation |
+| Late by a few minutes | Allow write to old bucket | Timeline can receive additions |
+| Late past retention | Reject or route to archive/quarantine | Avoids storing already-expired data with fresh TTL |
+| Timestamp far in the future | Validate/clamp only per business contract or quarantine | Prevents polluting “future” buckets |
+| Same `eventId`, event time, and routing policy | Rewrite same full primary key | Upsert avoids duplicate rows |
+| Same `eventId` with altered event time or policy | Risk of two physical rows | Requires stable identity/routing and reconciliation |
 
-Đừng dùng `INSERT IF NOT EXISTS` cho **mọi** telemetry event chỉ vì muốn chống trùng: LWT có chi phí Paxos/consensus và cần đo throughput. Nếu yêu cầu exactly-once nghiệp vụ, một event ledger hoặc workflow idempotent có thể cần thiết; chỉ upsert cùng key không làm các tác dụng phụ khác nguyên tử.
+Do not put `INSERT IF NOT EXISTS` on **every** telemetry event just to deduplicate: LWT carries Paxos/consensus cost and must be benchmarked for throughput. If business-level exactly-once is required, an event ledger or idempotent workflow may be needed; same-key upserts alone do not make side effects atomic.
 
-### 15.1. Đổi 8 shard thành 16 shard có nguy cơ gì?
+### 15.1. What Are the Risks of Changing 8 Shards to 16 Shards?
 
-Nếu trước đây:
+If previously:
 
 ```text
 shard = hash(eventId) % 8
 ```
 
-và giờ đổi thành:
+and now you change to:
 
 ```text
 shard = hash(eventId) % 16
 ```
 
-cùng một event có thể chuyển shard; dữ liệu cũ vẫn ở bucket/shard theo policy cũ. Hệ quả:
+the same event can move to a different shard, while historical data remains in buckets/shards under the old policy. Consequences:
 
-- Replay event cũ có thể tạo row mới ở shard mới.
-- Reader chỉ quét `0..15` với policy mới có thể **tìm thấy dữ liệu cũ** nếu các shard cũ vẫn nằm trong tập mới, nhưng không biết nên dedup/route update đúng shard nào, và các policy phức tạp hơn không đảm bảo quan hệ bao hàm.
-- Nếu đổi cả hash algorithm, bucket duration hoặc cách phân phối tenant, dữ liệu cũ có thể nằm ở **routing keys hoàn toàn khác**.
-- Cursor chứa policy cũ có thể không còn hợp lệ nếu lệnh đọc thay đổi.
+- Replaying an old event can create a new row in a new shard.
+- A reader scanning `0..15` under the new policy might **find old rows** if old shard numbers are a subset of the new set, yet fail to deduplicate or route updates to the right shard—and more complex policies may not overlap cleanly at all.
+- Changing the hash algorithm, bucket duration, or tenant distribution places historical data under **completely different routing keys**.
+- Cursors encoding the old policy become invalid if read behavior changes.
 
-**Phương án an toàn:** quản lý routing policy bằng **phiên bản có hiệu lực theo thời đoạn** hoặc metadata được persist cùng đối tượng/cấu hình; writer biết policy cho event và reader biết **những policy cần dùng cho khoảng thời gian**. Khi thực sự phải chuyển:
+**Safe approach:** manage routing policies using **time-effective versions** or persisted metadata/configuration; writers know the policy for the event and readers know **which policies apply to the queried time range**. When a change is truly necessary:
 
-1. Đóng băng/ghi lại quy tắc cũ và test vectors.
-2. Chọn thời điểm chuyển policy hoặc triển khai dual-read/dual-write có kiểm soát.
-3. Xác định cách backfill/migrate, chống trùng theo `eventId`.
-4. Version API cursor và đo fan-out trong thời gian chuyển đổi.
-5. Chỉ bỏ policy cũ khi dữ liệu theo policy đó đã hết retention hoặc đã được migrate/đối soát đầy đủ.
+1. Freeze/record the old rule and test vectors.
+2. Pick a policy cutover time or run controlled dual-read/dual-write.
+3. Define backfill/migration and deduplication by `eventId`.
+4. Version API cursors and measure fan-out during the transition.
+5. Retire the old policy only after data under it expires or is fully migrated/reconciled.
 
-Không thay số shard trong hằng số Java rồi coi như hoàn thành migration.
+Never change the shard count in a Java constant and treat the migration as complete.
 
-## 16. Sự nhất quán và giới hạn khi đọc nhiều partition
+## 16. Consistency and Limits of Multi-Partition Reads
 
-Với keyspace có **replication factor 3** trong một datacenter, `LOCAL_ONE` và `LOCAL_QUORUM` có điều kiện phản hồi khác nhau; chúng ảnh hưởng khả năng quan sát những mutation mới khi replica chưa hội tụ. Nhưng:
+In a keyspace with **replication factor 3** in one datacenter, `LOCAL_ONE` and `LOCAL_QUORUM` have different replica acknowledgment requirements; they affect visibility of recent mutations when replicas have not yet converged. However:
 
-1. `LOCAL_QUORUM` cho shard 0 **không tạo snapshot nguyên tử** với shard 1, 2...
-2. Một lệnh `INSERT` thành công ở bảng telemetry không tự cập nhật bảng `alerts_by_tenant_day` nếu service chưa ghi xong.
-3. Late event có thể xuất hiện sau khi reader đã đi qua một bucket.
-4. Không có cách dùng `@Transactional` của Spring để biến hàng trăm partition thành transaction ACID toàn cụm.
-5. Nếu một shard timeout, service cần lựa chọn **fail cả request** hoặc **trả partial results với cờ degraded** theo hợp đồng rõ; không âm thầm trả trang thiếu mà tuyên bố đầy đủ.
+1. `LOCAL_QUORUM` on shard 0 **does not create an atomic snapshot** with shards 1, 2, ...
+2. A successful `INSERT` into the telemetry table does not automatically update `alerts_by_tenant_day` if the service has not finished writing it.
+3. Late events can land after a reader has already moved past a bucket.
+4. Spring's `@Transactional` cannot turn hundreds of partitions into a cluster-wide ACID transaction.
+5. If one shard times out, the service must choose between **failing the whole request** or **returning partial results with a degraded flag** per an explicit contract; never silently return an incomplete page claiming it is complete.
 
-Khi kết quả là báo cáo tính phí hoặc kiểm toán, không nên cộng mọi thống kê từ các page có thể thay đổi rồi tuyên bố đã có **một snapshot nhất quán**. Có thể cần ingestion cutoff, nguồn dữ liệu ledger, batch snapshot và reconciliation riêng.
+For billing or audit reports, never sum statistics from mutable pages and claim **a consistent snapshot**. An ingestion cutoff, ledger source, batch snapshot, and dedicated reconciliation are needed.
 
-### 16.1. Index không thay thế time bucket
+### 16.1. Indexes Do Not Replace Time Buckets
 
-Secondary index hoặc SAI (khi cluster hỗ trợ) có thể giúp một số bộ lọc theo cột, nhưng không tự cung cấp thứ tự thời gian toàn cluster hoặc loại bỏ fan-out cho một truy vấn “tất cả sự kiện 90 ngày của tenant”. Với những API ổn định, **bảng theo truy vấn** thường là nền tảng; index cần được đánh giá theo selectivity, số kết quả, version hỗ trợ và chi phí thực tế.
+Secondary indexes or SAI (where supported by the cluster) can assist certain column filters, but they do not provide cluster-wide time ordering or eliminate fan-out for a “90 days of all tenant events” query. For stable APIs, **query-driven tables** remain the foundation; evaluate indexes carefully on selectivity, result counts, version support, and operational cost.
 
-Nếu cần tìm các event `ALERT` của một tenant trong ngày, cân nhắc một read model riêng:
+If you need `ALERT` events of a tenant by day, consider a dedicated read model:
 
 ```sql
 CREATE TABLE IF NOT EXISTS telemetry_lab.alerts_by_tenant_day (
@@ -1034,68 +1034,68 @@ CREATE TABLE IF NOT EXISTS telemetry_lab.alerts_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Bảng này cũng có nguy cơ hot partition khi tenant sinh quá nhiều alerts mỗi ngày; có thể phải thêm shard nếu workload chứng minh cần. Đồng bộ hai bảng là trách nhiệm application service/workflow, không phải tính năng tự động của `CassandraTemplate`.
+This table also risks becoming a hot partition if a tenant emits excessive alerts per day; add sharding if workload evidence demands it. Keeping both tables in sync is the responsibility of the application service/workflow, not an automatic feature of `CassandraTemplate`.
 
-## 17. Quan sát, benchmark và chọn cấu hình thực tế
+## 17. Observability, Benchmarking, and Choosing Practical Settings
 
-Chọn bucket và shard bằng **workload đại diện**, không bằng một hằng số copy từ bài viết khác.
+Pick buckets and shards using **representative workloads**, not constants copied from another article.
 
-### 17.1. Bộ metric tối thiểu
+### 17.1. Minimum Metric Set
 
-| Nhóm đo | Tại sao cần? |
+| Metric Group | Why It Matters |
 | --- | --- |
-| Rows/partition và bytes/partition (phân vị p95/p99) | Phát hiện bucket quá lớn hoặc một shard lệch |
-| Events/giây theo tenant/device/bucket/shard | Phát hiện hot keys thay vì chỉ đo traffic tổng |
-| Write p50/p95/p99, timeout, retry | Kiểm tra tải ghi và phân bố replica |
-| Read p50/p95/p99 theo query family | Đo trade-off nhỏ partition vs fan-out |
-| Số partition/query và in-flight CQL | Phát hiện request mở quá nhiều bucket × shard |
-| Bytes returned/page fetches | Kiểm soát payload và paging |
-| Tombstone scan, compaction, SSTable aging | Đánh giá TTL/TWCS và late updates |
-| Replica CPU, disk, network, pending tasks | Xác định nút thắt thực |
-| Late-arrival rate, duplicate event IDs | Theo dõi chính sách event-time routing |
-| Tỷ lệ partial results, cursor errors | Kiểm tra độ tin cậy khi merge nhiều streams |
+| Rows/partition and bytes/partition (p95/p99) | Detects oversized buckets or skewed shards |
+| Events/second by tenant/device/bucket/shard | Detects hot keys instead of masking them in aggregate traffic |
+| Write p50/p95/p99, timeouts, retries | Monitors write pressure and replica distribution |
+| Read p50/p95/p99 per query family | Measures small-partition vs. fan-out trade-offs |
+| Partitions/query and in-flight CQL | Detects requests opening too many buckets × shards |
+| Bytes returned / page fetches | Controls payload sizes and pagination |
+| Tombstones scanned, compaction, SSTable aging | Evaluates TTL/TWCS and late updates |
+| Replica CPU, disk, network, pending tasks | Pinpoints real bottlenecks |
+| Late-arrival rate, duplicate event IDs | Tracks event-time routing policies |
+| Partial-result rate, cursor errors | Monitors reliability of multi-stream merges |
 
-Không phải mọi metric có cùng tên ở mọi Cassandra distribution/Java Driver. Dùng metrics mà cluster thực cung cấp và đo theo **query family**, tránh labels chứa raw device ID có cardinality vô hạn hoặc dữ liệu cá nhân.
+Not every metric has the same name across all Cassandra distributions/Java Drivers. Use the metrics your cluster provides and tag by **query family**, avoiding labels with unbounded raw device IDs or personal data.
 
-### 17.2. Ma trận benchmark
+### 17.2. Benchmark Matrix
 
-Thử ít nhất:
+Test at least:
 
-| Kịch bản | Bucket | Shard | Mục tiêu |
+| Scenario | Bucket | Shards | Goal |
 | --- | --- | ---: | --- |
-| A | Ngày | 1 | Baseline ít fan-out nhưng partition có thể lớn |
-| B | Ngày | 8 | Giảm kích thước/tải partition; đọc 8 shard |
-| C | Giờ | 1 | Nhiều partition hơn theo thời gian, ít shard |
-| D | Giờ | 8 | Giảm tải hot key, nhưng fan-out theo giờ × 8 |
-| E | Giờ | 16 | Xem lợi ích tăng shard có vượt read overhead không |
+| A | Day | 1 | Baseline with low fan-out, potential large partitions |
+| B | Day | 8 | Smaller partition size/load; reads 8 shards |
+| C | Hour | 1 | More time partitions, no sharding |
+| D | Hour | 8 | Mitigates hot keys, fans out across hour × 8 |
+| E | Hour | 16 | Checks if extra sharding pays off against read overhead |
 
-Mỗi kịch bản cần đo trên phân bố dữ liệu:
+Measure every scenario across realistic data distributions:
 
-1. **Thiết bị thường** (lưu lượng thấp).
-2. **Thiết bị hot** (ghi burst lớn).
-3. **Late events** đến muộn theo nhiều mức.
-4. **Nhiều event trùng cùng `occurred_at`** để test clustering tie-break.
-5. **Đọc latest 100**, đọc 2 giờ, 48 giờ và xuất lịch sử rộng.
-6. **Retention/TTL** với nhiều sự kiện hết hạn và compaction.
+1. **Normal devices** (low traffic).
+2. **Hot devices** (heavy write bursts).
+3. **Late events** arriving at varied delays.
+4. **Multiple events sharing `occurred_at`** to exercise clustering tie-breakers.
+5. **Latest-100 reads**, 2-hour reads, 48-hour reads, and wide history exports.
+6. **Retention/TTL** with heavy expirations and compaction.
 
-Giữ topology, RF, consistency, số tenant, payload và concurrency đủ tương đồng để so sánh công bằng. Không so sánh một node RF=1 trên laptop với cluster RF=3 production rồi kết luận một design nhanh hơn.
+Keep topology, RF, consistency, tenant counts, payloads, and concurrency comparable for fair evaluation. Never compare a single-node RF=1 laptop cluster against an RF=3 production cluster to claim one design is faster.
 
-### 17.3. Công thức cân bằng sơ bộ
+### 17.3. Rough Balancing Rule
 
 ```text
-bytes_per_partition giảm khi (bucket_count × shard_count) tăng
+bytes_per_partition decreases as (bucket_count × shard_count) increases
 
-read_fanout       tăng khi (bucket_count × shard_count) tăng
+read_fanout         increases as (bucket_count × shard_count) increases
 
-write_hotspot     có thể giảm khi shard_count tăng,
-                  nhưng vẫn phụ thuộc phân bố hash và replica set
+write_hotspot       can decrease as shard_count increases,
+                    though still subject to hash distribution and replica sets
 ```
 
-Không tối ưu một chiều. Ví dụ thiết bị chỉ phát 200 sự kiện/ngày thì `hour×16` tạo rất nhiều partition cực thưa, trong khi `day×1` có thể đủ. Thiết bị phát hàng triệu sự kiện/ngày có thể cần `hour×8`, hoặc policy khác theo thực đo.
+Do not optimize in only one direction. For a device emitting 200 events/day, `hour×16` creates wildly sparse partitions where `day×1` suffices. A device emitting millions of events/day may require `hour×8`, or another measured policy.
 
-## 18. Kiểm thử tính đúng của routing và pagination
+## 18. Testing Correctness of Routing and Pagination
 
-### 18.1. Unit test tính bucket
+### 18.1. Bucket Unit Test
 
 ```java
 import java.time.Instant;
@@ -1119,9 +1119,9 @@ void routesAcrossHourBoundary() {
 }
 ```
 
-Ở file test thật cần import `org.junit.jupiter.api.Test`. Kiểm tra thêm event time trước epoch, múi giờ của JVM khác nhau và thời điểm DST trong những hệ thống có người dùng đa vùng; bucket theo `Instant`/UTC phải bất biến trước timezone JVM.
+In a real test file, import `org.junit.jupiter.api.Test`. Also test pre-epoch event times, varying JVM timezones, and DST transitions in multi-region systems; `Instant`/UTC bucketing must remain invariant to JVM timezones.
 
-### 18.2. Unit test shard
+### 18.2. Shard Unit Test
 
 ```java
 import java.util.UUID;
@@ -1141,106 +1141,106 @@ void sameEventGoesToSameShard() {
 }
 ```
 
-Test này chứng minh tính ổn định **trong Java**; hệ thống nhiều ngôn ngữ phải có test vectors cross-language, không chỉ unit test Java. Kiểm thử cả khi `shardCount` chuyển từ 8 sang 16 và xác minh routing policy được version hóa.
+This test verifies determinism **in Java**; multi-language systems need cross-language test vectors, not just Java unit tests. Also test migrating `shardCount` from 8 to 16 and verify routing policies are versioned.
 
-### 18.3. Integration test CQL trên Cassandra thật
+### 18.3. CQL Integration Tests on Real Cassandra
 
-1. Tạo schema `events_by_device_bucket_shard` trong test keyspace.
-2. Seed event ở trước/sau ranh giới giờ, nhiều shard, cùng timestamp nhưng event IDs khác.
-3. Query **đầy đủ partition key** và range clustering; xác nhận đúng dữ liệu/thứ tự.
-4. Query tất cả shard của 2–3 bucket, merge, đối chiếu với thứ tự in-memory mong đợi.
-5. `LIMIT` và driver `pageSize`: test nhiều page; kiểm tra **không mất 17 hàng còn lại** khi chỉ tiêu thụ 3 hàng từ page.
-6. Replay cùng event với cùng routing key, xác nhận không tạo row thứ hai do khóa trùng.
-7. Thử late event vào bucket cũ và nêu chính sách pagination/cutoff.
-8. Test TTL ngắn trong môi trường thử, xác nhận expiry **không đồng nghĩa compaction tức thì**.
-9. Thử request vượt max bucket/shard budget và kết quả khi một shard timeout.
-10. Nếu dùng repository/`CassandraTemplate`, xác nhận `@PrimaryKeyClass` mapping đúng với schema và key order.
+1. Create `events_by_device_bucket_shard` in a test keyspace.
+2. Seed events before/after hour boundaries, across shards, and with identical timestamps but distinct event IDs.
+3. Query with the **full partition key** and clustering range; verify exact data/order.
+4. Query all shards across 2–3 buckets, merge, and compare against expected in-memory order.
+5. Test `LIMIT` and driver `pageSize` across multiple pages; verify **the remaining 17 rows are not lost** when only 3 rows from a page are consumed.
+6. Replay the same event with the same routing key and confirm no duplicate row is created.
+7. Test late events into older buckets and document pagination/cutoff behavior.
+8. Test short TTLs in a test environment and confirm expiry **does not mean instant compaction**.
+9. Test requests exceeding max bucket/shard budgets and behavior when one shard times out.
+10. When using repositories/`CassandraTemplate`, verify `@PrimaryKeyClass` mapping matches schema and key order.
 
-Mock repository không đủ chứng minh CQL có thể truy cập partition hay paging state hoạt động đúng. Dùng test instance Cassandra thật với đúng phiên bản framework/driver để kiểm tra.
+Mocking repositories does not prove CQL partition routing or paging states work properly. Test against a real Cassandra instance running your target framework/driver versions.
 
-### 18.4. Những test cần cluster nhiều replica
+### 18.4. Tests Requiring a Multi-Replica Cluster
 
-- `LOCAL_ONE` so với `LOCAL_QUORUM` trong lúc replica chưa đồng bộ.
-- Replica/node bị lỗi khi đang ghi vào một bucket hot.
-- Tombstone/repair/compaction sau một quãng downtime.
-- Tail latency khi nhiều device nóng tập trung vào cùng token range.
-- Kết quả đọc nhiều shard dưới điều kiện ghi đồng thời và partial failures.
+- `LOCAL_ONE` vs. `LOCAL_QUORUM` while replicas are out of sync.
+- Replica/node failure during writes to a hot bucket.
+- Tombstones/repairs/compaction after downtime.
+- Tail latency when multiple hot devices land in the same token range.
+- Multi-shard read behavior under concurrent writes and partial failures.
 
-Một Cassandra node local RF=1 không đại diện cho topology production. Không cố gây lỗi mạng, xóa node hay thay đổi replication trong môi trường production chỉ để chạy bài học.
+A single local RF=1 Cassandra node does not represent production topology. Never inject network faults, drop nodes, or alter replication in production just to run lab exercises.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Toàn bộ lịch sử thiết bị nằm trong một partition | Partition tăng không giới hạn, hot key | Thêm time bucket |
-| Chọn bucket chỉ theo thói quen “mỗi ngày” | Có thiết bị tạo partition quá lớn | Tính rows/bytes và write rate |
-| Shard ngẫu nhiên mỗi retry | Cùng event có thể tạo nhiều physical rows | Hash ổn định từ `eventId` |
-| Đổi `shardCount` mà không versioning | Routing khác, replay trùng, cursor lỗi | Routing policy theo thời đoạn + migration |
-| Writer dùng local timezone, reader dùng UTC | Truy vấn sai bucket | Chuẩn hóa `Instant` và bucket UTC |
-| Dùng thời điểm nhận thay event time nhưng API lọc event time | Quét nhiều bucket, bỏ sót late events | Làm rõ event-time/ingest-time contract |
-| `WHERE bucket_start >= ?` trên composite partition key | Không truy cập hẹp như mong đợi | Enumerate bucket + shard |
-| Nghĩ `ORDER BY` có tác dụng toàn các shard | Timeline sai thứ tự | K-way merge theo comparator |
-| Ghép các page nhưng bỏ phần rows chưa tiêu thụ | Mất sự kiện khi sang trang | Cursor per-stream + buffers/keyset |
-| Dùng một paging state cho cả 24 query | Trang kế tiếp sai/không hợp lệ | Cursor API tổng hợp/opaque |
-| `LIMIT 100` tưởng cluster chỉ đọc 100 hàng | Có thể nhiều shard, tombstone, fan-out | Đo tổng partition/bytes/requests |
-| Bucket quá nhỏ và shard quá nhiều | RPS đọc và số partition tăng mạnh | Cân bằng cả đọc lẫn ghi |
-| TTL được hiểu theo `occurred_at` | Backfill được giữ quá lâu | Chính sách retention/late event riêng |
-| TWCS được hiểu là “một bucket một SSTable” | Vận hành/compaction sai kỳ vọng | Phân biệt bucket logic và compaction window |
-| Multi-shard read được coi là snapshot | Trộn thời điểm giữa các partition | Watermark/snapshot nghiệp vụ nếu cần |
-| Một shard timeout nhưng trả response như đầy đủ | Mất dữ liệu âm thầm | Fail/partial flag theo hợp đồng |
-| Cứ dùng `SELECT *` cho danh sách | Tải payload lớn, tăng latency | Projection đúng cột |
-| Dùng `ALLOW FILTERING` để khỏi thiết kế bảng | Quét rộng không kiểm soát | Bảng theo truy vấn/index được đo kỹ |
+| Entire device history in one partition | Unbounded partition growth, hot keys | Add time bucketing |
+| Picking “daily” buckets out of habit | Heavy devices build huge partitions | Calculate rows/bytes and write rates |
+| Random shard on each retry | One event creates multiple physical rows | Deterministic hash from `eventId` |
+| Changing `shardCount` without versioning | Routing diverges, duplicates on replay, broken cursors | Time-bounded routing policies + migration |
+| Writer uses local timezone, reader uses UTC | Queries hit the wrong bucket | Standardize on `Instant` and UTC buckets |
+| Using receive time instead of event time for event-time APIs | Scans extra buckets, misses late events | Clarify event-time vs. ingest-time contract |
+| `WHERE bucket_start >= ?` on composite partition key | Does not execute as a narrow scan | Enumerate buckets + shards |
+| Expecting `ORDER BY` to sort across shards | Timeline out of order | K-way merge with comparator |
+| Merging pages while dropping unconsumed rows | Events lost between pages | Per-stream cursors + buffers/keyset |
+| Reusing one paging state across 24 queries | Invalid/corrupted next page | Composite/opaque API cursor |
+| Assuming `LIMIT 100` makes cluster read only 100 rows | Multiple shards, tombstones, fan-out | Measure total partitions/bytes/requests |
+| Overly small buckets and too many shards | Read RPS and partition count spike | Balance both reads and writes |
+| Assuming TTL counts from `occurred_at` | Backfills live too long | Separate retention/late-event policy |
+| Assuming TWCS means “one bucket = one SSTable” | Misaligned operations/compaction | Distinguish logical buckets from compaction windows |
+| Treating multi-shard reads as a snapshot | Mixed point-in-time across partitions | Business watermarks/snapshots if needed |
+| Returning response as complete when one shard times out | Silent data loss | Fail or set degraded flag per contract |
+| Always using `SELECT *` for list views | Loads huge payloads, adds latency | Project only needed columns |
+| Using `ALLOW FILTERING` to skip table design | Uncontrolled wide scans | Query-driven tables / properly evaluated indexes |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Phát hiện phản mẫu.** Bảng có primary key `((tenant_id, device_id), occurred_at, event_id)`, một thiết bị sinh 1 triệu event/ngày trong 5 năm. Hãy phân tích kích thước partition tăng theo thời gian, hot key và chi phí retention.
+**Exercise 1 — Spot the Anti-Pattern.** A table has primary key `((tenant_id, device_id), occurred_at, event_id)`, and one device produces 1 million events/day for 5 years. Analyze partition growth over time, hot keys, and retention cost.
 
-**Bài 2 — Time bucket UTC.** Viết hàm từ `Instant` sang bucket theo giờ và ngày. Test event lúc `08:59:59.999Z`, `09:00:00Z` và một timestamp trước 1970. Giải thích vì sao không dùng `LocalDateTime.now()` theo timezone JVM.
+**Exercise 2 — UTC Time Buckets.** Write functions mapping `Instant` to hourly and daily buckets. Test events at `08:59:59.999Z`, `09:00:00Z`, and a pre-1970 timestamp. Explain why `LocalDateTime.now()` in the JVM timezone must not be used.
 
-**Bài 3 — Shard ổn định.** Cho một `eventId` UUID và `shardCount=8`, viết hàm routing. Test retry vẫn vào cùng shard. Vì sao cùng hàm hash nhưng đổi `shardCount=16` có thể làm thay đổi khóa?
+**Exercise 3 — Deterministic Sharding.** Given a UUID `eventId` and `shardCount=8`, write the routing function. Verify retries hit the same shard. Why does keeping the same hash function while changing `shardCount=16` shift keys?
 
-**Bài 4 — Schema.** Thiết kế CQL `PRIMARY KEY ((tenant_id, device_id, bucket_start, shard), occurred_at, event_id)` và clustering order giảm dần. Viết câu SELECT theo một partition và khoảng thời gian `[from,to)`.
+**Exercise 4 — Schema.** Design CQL `PRIMARY KEY ((tenant_id, device_id, bucket_start, shard), occurred_at, event_id)` with descending clustering order. Write a SELECT for one partition and time range `[from, to)`.
 
-**Bài 5 — Tính dung lượng.** Một thiết bị sinh 2,4 triệu event/ngày, 400 byte/row. So sánh 1 bucket/ngày, 8 shard/ngày, 24 bucket/giờ và giờ × 8 shard. Nếu burst gấp 20 lần trung bình, cần đo thêm điều gì?
+**Exercise 5 — Capacity Estimation.** A device generates 2.4 million events/day at 400 bytes/row. Compare 1 daily bucket, 8 daily shards, 24 hourly buckets, and hourly × 8 shards. If bursts hit 20× average, what else should be measured?
 
-**Bài 6 — Top N.** Ba shard có các timestamp đan xen. Viết hàm merge để trả 5 event mới nhất, tie-break theo `eventId`. Giải thích vì sao nối shard 0, rồi shard 1, shard 2 là sai.
+**Exercise 6 — Top N.** Three shards contain interleaved timestamps. Write a merge function returning the 5 latest events with `eventId` tie-breaking. Explain why concatenating shard 0, then shard 1, then shard 2 is wrong.
 
-**Bài 7 — Cursor.** Driver fetch 20 rows của một shard nhưng API chỉ dùng 3 rows trong trang tổng. Nếu lưu paging state của page kế tiếp, 17 rows còn lại đi đâu? Thiết kế cursor giữ buffer/offset hoặc keyset continuation.
+**Exercise 7 — Cursors.** The driver fetches 20 rows from one shard, yet the API uses only 3 rows on the merged page. If you save the next-page paging state, what happens to the remaining 17 rows? Design a cursor preserving buffers/offsets or keyset continuation.
 
-**Bài 8 — Đọc hai ngày.** Một API cần 48 giờ lịch sử với bucket giờ × 8 shard. Ước lượng số partition, đề xuất concurrency cap, deadline và khi nào chuyển sang job export.
+**Exercise 8 — Two-Day Read.** An API needs 48 hours of history with hourly buckets × 8 shards. Estimate partition count, propose a concurrency cap, deadline, and when to switch to an async export job.
 
-**Bài 9 — TTL và late events.** Retention 7 ngày theo event time; event cách đây 6 ngày chỉ được ingest hôm nay. `default_time_to_live=604800` có đúng thời điểm xóa mong muốn không? Đề xuất tính TTL/nhận sự kiện.
+**Exercise 9 — TTL and Late Events.** Retention is 7 days by event time; a 6-day-old event is ingested today. Does `default_time_to_live=604800` expire it at the desired time? Propose TTL calculation/ingestion handling.
 
-**Bài 10 — Đổi shard.** Hệ thống tăng từ 8 lên 16 shard. Thiết kế versioned routing, dual-read/backfill và cách đảm bảo các cursor cũ không bị xử lý sai.
+**Exercise 10 — Changing Shards.** The system scales from 8 to 16 shards. Design versioned routing, dual-read/backfill, and a plan to keep legacy cursors from failing silently.
 
-**Bài 11 — Spring Data mapping.** Tạo `@PrimaryKeyClass` có bốn partition components và hai clustering components, `@Table` tương ứng, repository query theo đủ partition key. Test mapping bằng Cassandra thật.
+**Exercise 11 — Spring Data Mapping.** Create a `@PrimaryKeyClass` with four partition components and two clustering components, a matching `@Table`, and a repository query specifying the full partition key. Test the mapping against real Cassandra.
 
-**Bài 12 — Time-series theo event type.** API cần mọi `ALERT` của tenant theo ngày trên hàng nghìn thiết bị. Vì sao bảng theo device không đủ? Thiết kế `alerts_by_tenant_day` và phân tích khi nào phải shard bảng đó.
+**Exercise 12 — Time-Series by Event Type.** An API needs every `ALERT` for a tenant per day across thousands of devices. Why is the device table insufficient? Design `alerts_by_tenant_day` and analyze when it needs sharding.
 
-**Bài 13 — Compaction.** Bảng telemetry có TTL 7 ngày và TWCS; phần lớn event đến đúng giờ nhưng 5% đến muộn 2 ngày. Giải thích ảnh hưởng tới compaction/retention và những metric cần theo dõi.
+**Exercise 13 — Compaction.** A telemetry table has a 7-day TTL and TWCS; most events arrive on time, while 5% arrive 2 days late. Explain the effect on compaction/retention and which metrics to watch.
 
-**Bài 14 — Consistency.** Hai shard đọc tại `LOCAL_QUORUM` nhưng vẫn không tạo snapshot cùng thời điểm. Hãy giải thích và đề xuất ingest watermark/snapshot cho báo cáo kiểm toán.
+**Exercise 14 — Consistency.** Two shards are read at `LOCAL_QUORUM` yet still do not form a point-in-time snapshot. Explain why and propose an ingest watermark/snapshot for audit reporting.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Partition key và clustering key làm hai công việc gì trong Cassandra?
-2. Vì sao time bucket giúp kiểm soát partition size nhưng chưa chắc giảm hot write?
-3. Thêm shard mang lại lợi ích và chi phí đọc nào?
-4. Vì sao shard phải ổn định theo `eventId` hoặc định danh bất biến tương đương?
-5. Khi nào nên dùng event time, khi nào nên cân nhắc ingest time?
-6. `Instant.truncatedTo(HOURS)` tránh được vấn đề timezone nào?
-7. Tại sao `bucket_start >= ?` không phải range scan đơn giản trên schema có bucket trong partition key?
-8. Tại sao cần `event_id` sau `occurred_at` trong clustering key?
-9. Khi đọc từ nhiều shard, có thể dùng trực tiếp `ORDER BY occurred_at DESC` để sắp xếp toàn cluster không?
-10. Một paging state có đủ đại diện cho cursor tổng hợp của nhiều partition không?
-11. Vì sao buffer chưa dùng của một page phải được bảo toàn?
-12. Bucket/shard nhỏ hơn luôn tốt hơn cho API history không?
-13. `default_time_to_live` tính từ lúc nào, và tại sao late event có thể lệch retention?
-14. TWCS window có phải là cùng khái niệm với application time bucket không?
-15. Vì sao đổi shard count cần policy migration và cursor versioning?
-16. `LOCAL_QUORUM` trên từng partition có tạo snapshot toàn bộ các shard không?
-17. Test nào cần Cassandra thật, và test nào có thể chỉ dùng Java?
+1. What distinct roles do the partition key and clustering key play in Cassandra?
+2. Why do time buckets bound partition size without necessarily eliminating hot writes?
+3. What benefit and read cost does adding shards introduce?
+4. Why must sharding be deterministic on `eventId` or an equivalent immutable identifier?
+5. When should you use event time vs. ingest time?
+6. What timezone pitfalls does `Instant.truncatedTo(HOURS)` avoid?
+7. Why is `bucket_start >= ?` not a simple range scan when the bucket is in the partition key?
+8. Why is `event_id` needed after `occurred_at` in the clustering key?
+9. When reading across multiple shards, can `ORDER BY occurred_at DESC` sort across the cluster directly?
+10. Can a single paging state represent a composite cursor across multiple partitions?
+11. Why must unconsumed rows buffered from a page be preserved?
+12. Are smaller buckets and more shards always better for history APIs?
+13. From what moment does `default_time_to_live` count, and why can late events skew retention?
+14. Is a TWCS window the same concept as an application time bucket?
+15. Why does changing shard count require migration policies and cursor versioning?
+16. Does `LOCAL_QUORUM` per partition create a snapshot across all shards?
+17. Which tests require a real Cassandra instance, and which can stay pure Java?
 
-## Kết luận
+## Conclusion
 
-Với **Spring Data Cassandra**, thiết kế dữ liệu thời gian tốt bắt đầu từ **đường truy vấn**: chủ thể nào được đọc, đọc trong bao lâu, cần thứ tự nào và dữ liệu hết hạn ra sao. **Time bucket** giới hạn lịch sử của một partition theo giờ/ngày, còn **shard** phân tán tải khi một chủ thể vẫn ghi quá nhiều trong một bucket. Một schema điển hình là `PRIMARY KEY ((tenant_id, device_id, bucket_start, shard), occurred_at, event_id)` với clustering theo thời gian giảm dần. Writer phải tính bucket UTC và shard **ổn định**, reader phải enumerate các bucket/shard cần thiết rồi **merge có thứ tự**, còn cursor phải giữ được trạng thái của nhiều stream để không làm mất hàng. Bucket nhỏ và nhiều shard giảm kích thước/tải ghi mỗi partition nhưng tăng **fan-out, số request, chi phí paging và complexity**. Retention bằng TTL/TWCS, late events, thay đổi shard count, consistency và read models phi chuẩn hóa đều cần chính sách rõ ràng. Hãy kiểm thử CQL/entity mapping trên Cassandra thật, đo partition size cùng read/write p95/p99, và chỉ chọn kích thước bucket/số shard khi đã cân bằng được **tính đúng, hiệu năng và vận hành** của hệ dữ liệu phân tán.
+With **Spring Data Cassandra**, solid time-series data design begins with **the query paths**: which entity is read, over what time span, in what order, and how data expires. **Time buckets** bound a partition's history by hour or day, while **shards** distribute load when one entity still writes heavily within a bucket. A classic schema is `PRIMARY KEY ((tenant_id, device_id, bucket_start, shard), occurred_at, event_id)` with descending time clustering. Writers must compute UTC buckets and **deterministic** shards, readers must enumerate required buckets/shards and **merge in order**, and cursors must retain multi-stream state so rows are never dropped. Smaller buckets and more shards reduce per-partition size/write load at the expense of **fan-out, request volume, paging overhead, and complexity**. TTL/TWCS retention, late events, shard count changes, consistency, and denormalized read models all demand clear policies. Test CQL and entity mappings against real Cassandra, measure partition sizes alongside read/write p95/p99, and select bucket sizes and shard counts only once **correctness, performance, and operability** are balanced for your distributed data system.

@@ -1,27 +1,27 @@
-# Lựa chọn chính sách CSRF phù hợp với API và giao diện trình duyệt
+# Choosing the Right CSRF Policy for APIs and Browser Interfaces
 
-Service broker cung cấp API để platform gọi các thao tác provision, update, deprovision và binding. Một số hệ thống còn có giao diện quản trị chạy trong trình duyệt để nhân viên xem instance, kiểm tra operation hoặc thay đổi cấu hình. Hai loại client này có mô hình xác thực khác nhau, vì vậy chính sách chống Cross-Site Request Forgery (CSRF) cần được lựa chọn theo cách credentials được gửi và khả năng trình duyệt tự động đính kèm chúng.
+A service broker provides an API for the platform to invoke provision, update, deprovision, and binding operations. Some systems also include a browser-based management UI for staff to inspect instances, check operations, or modify configurations. These two client types have different authentication models, so Cross-Site Request Forgery (CSRF) protection policies must be chosen according to how credentials are sent and whether a browser can attach them automatically.
 
-CSRF xảy ra khi một trang web không đáng tin cậy khiến trình duyệt của người dùng gửi request tới một ứng dụng mà người dùng đã đăng nhập. Nếu trình duyệt tự động gửi cookie phiên hoặc thông tin xác thực khác, server có thể nhầm request do kẻ tấn công khởi tạo là hành động hợp lệ của người dùng. Kẻ tấn công thường không cần đọc response; chỉ cần khiến server thực hiện một hành động thay đổi trạng thái là đã có thể gây thiệt hại.
+CSRF occurs when an untrusted website causes a user's browser to send a request to an application where the user is already logged in. If the browser automatically sends session cookies or other authentication credentials, the server may mistake the attacker-initiated request for a legitimate user action. The attacker usually does not need to read the response; merely causing the server to perform a state-changing action is enough to cause damage.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, API theo Open Service Broker API (OSB API) chủ yếu được platform gọi theo mô hình server-to-server, còn giao diện quản trị có thể dùng session cookie của trình duyệt. Bài học này giúp phân biệt hai threat model, giữ CSRF protection cho các luồng browser, và giới hạn việc bỏ qua CSRF ở đúng API route khi điều kiện xác thực thực sự phù hợp.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, the Open Service Broker API (OSB API) is primarily called by the platform in a server-to-server model, whereas an admin UI may use browser session cookies. This lesson helps distinguish between the two threat models, preserve CSRF protection for browser flows, and limit CSRF exemptions strictly to API routes where the authentication conditions truly warrant it.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích CSRF và điều kiện khiến một request bị khai thác.
-- Phân biệt API server-to-server với giao diện trình duyệt dùng session cookie.
-- Đánh giá rủi ro CSRF khi dùng cookie, HTTP Basic và Authorization header.
-- Chọn chính sách CSRF riêng cho OSB endpoint và browser UI trong Spring Security.
-- Sử dụng CSRF token cho form hoặc ứng dụng SPA.
-- Hiểu vai trò và giới hạn của SameSite, CORS, Origin/Referer và Fetch Metadata.
-- Kiểm thử request hợp lệ, thiếu token và token không hợp lệ.
-- Tránh vô hiệu hóa CSRF trên toàn bộ ứng dụng chỉ vì có API.
+- Explain CSRF and the conditions that make a request exploitable.
+- Distinguish server-to-server APIs from browser interfaces using session cookies.
+- Assess CSRF risks when using cookies, HTTP Basic, and the Authorization header.
+- Select separate CSRF policies for OSB endpoints and browser UIs in Spring Security.
+- Use CSRF tokens for HTML forms or Single Page Applications (SPAs).
+- Understand the roles and limitations of SameSite, CORS, Origin/Referer, and Fetch Metadata.
+- Test valid requests, missing tokens, and invalid tokens.
+- Avoid disabling CSRF across the entire application merely because it exposes an API.
 
-## 1. CSRF là gì?
+## 1. What Is CSRF?
 
-Giả sử người quản trị đã đăng nhập vào giao diện broker tại `https://broker.example.com`. Trình duyệt lưu session cookie `JSESSIONID`. Sau đó người quản trị mở một trang web độc hại trong tab khác. Trang đó có thể cố gửi request tới broker:
+Suppose an administrator is logged into the broker UI at `https://broker.example.com`. The browser holds a `JSESSIONID` session cookie. Later, the administrator opens a malicious webpage in another tab. That page can attempt to send a request to the broker:
 
 ```html
 <form action="https://broker.example.com/admin/instances/instance-123/deprovision"
@@ -33,42 +33,42 @@ Giả sử người quản trị đã đăng nhập vào giao diện broker tạ
 </script>
 ```
 
-Nếu trình duyệt tự động đính kèm session cookie và server không xác minh request có nguồn gốc từ giao diện hợp lệ, thao tác có thể được thực hiện dưới quyền người quản trị. Trang độc hại thường không đọc được response do Same-Origin Policy, nhưng việc đọc response không phải điều kiện bắt buộc để gây CSRF.
+If the browser automatically attaches the session cookie and the server does not verify that the request originated from a legitimate UI, the action may be executed with the administrator's privileges. The malicious page normally cannot read the response due to the Same-Origin Policy, but reading the response is not required to inflict CSRF damage.
 
-### 1.1. Điều kiện để CSRF có thể xảy ra
+### 1.1. Conditions for CSRF to Occur
 
-Một request thường có rủi ro CSRF khi đồng thời có các điều kiện:
+A request typically carries CSRF risk when all of the following conditions hold simultaneously:
 
-1. Người dùng đã xác thực với ứng dụng.
-2. Trình duyệt tự động gửi credentials kèm request, thường là cookie phiên hoặc HTTP authentication đã được trình duyệt lưu.
-3. Kẻ tấn công có thể khiến trình duyệt gửi một request có tác dụng thay đổi trạng thái.
-4. Server không có biện pháp đủ tin cậy để xác nhận request được tạo từ trang/ứng dụng hợp lệ.
+1. The user is authenticated with the application.
+2. The browser automatically sends credentials with the request, typically session cookies or cached HTTP authentication.
+3. An attacker can cause the browser to send a state-changing request.
+4. The server lacks a sufficiently reliable mechanism to verify that the request originated from a legitimate page/application.
 
-Nếu request chỉ dùng một bearer token được JavaScript chủ động đặt vào header `Authorization` và token không nằm trong cookie hoặc cơ chế tự động gửi khác, website khác thường không thể tự lấy token đó để gửi request. Tuy nhiên, cần xem xét cách token được lưu, cách browser client hoạt động và nguy cơ XSS. Một ứng dụng stateless vẫn có thể bị CSRF nếu nó dùng cookie hoặc credentials tự động được trình duyệt gửi.
+If a request only uses a bearer token explicitly attached by JavaScript to the `Authorization` header, and the token does not reside in a cookie or another auto-sent mechanism, another site normally cannot retrieve that token to forge a request. However, token storage, browser client behavior, and XSS risks must still be evaluated. A stateless application can still suffer from CSRF if it relies on cookies or credentials automatically sent by the browser.
 
-### 1.2. CSRF khác XSS và authentication
+### 1.2. How CSRF Differs from XSS and Authentication
 
-| Khái niệm | Vấn đề chính | Ví dụ |
+| Concept | Core Issue | Example |
 |---|---|---|
-| CSRF | Kẻ tấn công lợi dụng credentials mà trình duyệt tự gửi để thực hiện hành động | Trang ngoài gửi request xóa binding khi người quản trị đang đăng nhập. |
-| XSS | Kẻ tấn công chạy script trong origin đáng tin cậy | Script độc hại đọc dữ liệu giao diện và thực hiện request cùng origin. |
-| Authentication | Xác định client/người dùng là ai | Xác minh Basic credentials hoặc session. |
-| Authorization | Xác định client/người dùng được phép làm gì | Tenant A không được deprovision instance của tenant B. |
+| CSRF | Attacker exploits credentials automatically sent by the browser to perform actions | An external page submits a request to delete a binding while the administrator is logged in. |
+| XSS | Attacker executes script inside a trusted origin | Malicious script reads UI data and performs same-origin requests. |
+| Authentication | Identifies who the client/user is | Verifies Basic credentials or a session. |
+| Authorization | Determines what the client/user is allowed to do | Tenant A must not deprovision Tenant B's instance. |
 
-CSRF token không thay thế authentication, authorization, input validation hoặc bảo vệ chống XSS. Nếu attacker đã thực thi JavaScript trong origin của giao diện quản trị qua XSS, script thường có thể đọc hoặc sử dụng CSRF token như ứng dụng hợp lệ.
+CSRF tokens do not replace authentication, authorization, input validation, or XSS protection. If an attacker already executes JavaScript inside the admin UI's origin via XSS, the script can usually read or use CSRF tokens just like the legitimate application.
 
-## 2. Phân biệt OSB API và browser UI
+## 2. Distinguishing the OSB API from Browser UIs
 
-Một service broker có thể phục vụ hai nhóm client:
+A service broker may serve two groups of clients:
 
-| Client | Cách gọi | Credentials thường gặp | CSRF policy |
+| Client | How It Calls | Typical Credentials | CSRF Policy |
 |---|---|---|---|
-| Platform như Cloud Foundry hoặc một orchestrator | Server-to-server HTTP request tới OSB endpoint | `Authorization` header, HTTP Basic, mTLS hoặc cơ chế xác thực đã cấu hình | Có thể bỏ qua CSRF trên đúng API route nếu không dùng browser-ambient credentials và đáp ứng threat model. |
-| Giao diện quản trị trong trình duyệt | Form submit hoặc JavaScript `fetch` | Session cookie hoặc cookie xác thực | Giữ CSRF protection cho mọi request thay đổi trạng thái. |
-| Công cụ vận hành gọi API bằng script | Client chủ động đặt Authorization header | Token/API credential trong header | Thường không cần CSRF token nếu không dựa vào credentials tự động của browser; vẫn cần authn/authz. |
-| Webhook từ hệ thống ngoài | Server-to-server callback | Chữ ký request, mTLS hoặc token trong header | Xác minh chữ ký/nguồn gửi; CSRF token trình duyệt thường không phù hợp. |
+| Platform such as Cloud Foundry or an orchestrator | Server-to-server HTTP requests to OSB endpoints | `Authorization` header, HTTP Basic, mTLS, or configured auth mechanism | Can bypass CSRF on the exact API routes if browser-ambient credentials are not used and the threat model permits. |
+| Browser-based admin UI | Form submissions or JavaScript `fetch` | Session cookie or auth cookie | Keep CSRF protection for all state-changing requests. |
+| Operational CLI/scripts calling APIs | Client explicitly sets the Authorization header | Token/API credentials in header | Usually does not need a CSRF token if not relying on browser auto-sent credentials; still requires authn/authz. |
+| Webhooks from external systems | Server-to-server callbacks | Request signatures, mTLS, or header tokens | Verify signature/sender origin; browser CSRF tokens are generally inappropriate. |
 
-OSB API định nghĩa các thao tác có tác dụng thay đổi trạng thái, ví dụ:
+The OSB API defines state-changing operations, for example:
 
 - Provision: `PUT /v2/service_instances/{instance_id}`.
 - Update: `PATCH /v2/service_instances/{instance_id}`.
@@ -76,83 +76,83 @@ OSB API định nghĩa các thao tác có tác dụng thay đổi trạng thái,
 - Bind: `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}`.
 - Unbind: `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}`.
 
-Đây là các thao tác mutation. Nếu chúng được gọi bằng browser session cookie, CSRF cần được xử lý. Trong triển khai OSB thông thường, platform gọi broker bằng thông tin xác thực được cấu hình trong platform và gửi request server-to-server. Broker có thể miễn CSRF cho đúng endpoint API nếu API không dựa vào session cookie hoặc credentials trình duyệt tự động gửi.
+These are mutating operations. If they were invoked via browser session cookies, CSRF would have to be addressed. In a typical OSB deployment, the platform calls the broker using credentials configured in the platform via server-to-server requests. The broker may exempt those exact API endpoints from CSRF if the API does not rely on session cookies or credentials automatically attached by browsers.
 
-### 2.1. HTTP Basic cũng cần đánh giá theo cách browser gửi credentials
+### 2.1. HTTP Basic Must Also Be Evaluated by How Browsers Send Credentials
 
-Không nên kết luận rằng chỉ cần dùng HTTP Basic là CSRF không thể xảy ra. Khi người dùng nhập Basic credentials vào browser, trình duyệt có thể lưu và tự động gửi chúng cho cùng origin trong các request sau. Nếu một browser được xác thực theo cách này có thể truy cập endpoint thay đổi trạng thái, request giả mạo vẫn cần được xem xét trong threat model.
+Do not conclude that simply using HTTP Basic makes CSRF impossible. When a user enters Basic credentials into a browser, the browser can cache and automatically send them to the same origin on subsequent requests. If a browser authenticated this way can reach state-changing endpoints, forged requests still belong in the threat model.
 
-Vì vậy, việc bỏ qua CSRF trên OSB API cần dựa trên ranh giới client thực tế: endpoint dành cho platform/service client, không dùng session cookie của browser, không cho người dùng quản trị duyệt bằng credentials được browser tự động gắn vào, và được bảo vệ bằng authentication, authorization, TLS cùng kiểm soát mạng phù hợp.
+Therefore, exempting the OSB API from CSRF must rely on real client boundaries: endpoints dedicated to platform/service clients, not using browser session cookies, not accessed interactively by admins in browsers with auto-attached credentials, and protected by proper authentication, authorization, TLS, and network controls.
 
-### 2.2. Không dùng một chính sách chung cho mọi route
+### 2.2. Do Not Apply One Blanket Policy to All Routes
 
-Một cấu hình “API không cần CSRF” không có nghĩa toàn bộ ứng dụng không cần CSRF. Nếu cùng một ứng dụng có `/v2/**` cho platform và `/admin/**` cho browser, hãy tách rõ phạm vi. Một request tới `/admin/instances/...` không được miễn token chỉ vì ứng dụng cũng có endpoint API.
+Configuring "the API does not need CSRF" does not mean the entire application does not need CSRF. If the same application serves `/v2/**` for platforms and `/admin/**` for browsers, separate their scopes explicitly. A request to `/admin/instances/...` must never be exempted from CSRF tokens merely because the application also hosts API endpoints.
 
-## 3. Chính sách cho API server-to-server
+## 3. Policy for Server-to-Server APIs
 
-CSRF bảo vệ chống request giả mạo do browser tự gửi credentials. Với OSB endpoint chỉ nhận request từ platform/service client, xác thực bằng thông tin được client chủ động cung cấp qua header hoặc mTLS và không dùng cookie/session, broker có thể tắt CSRF cho đúng API route.
+CSRF protects against forged requests carrying credentials automatically attached by a browser. For OSB endpoints receiving requests exclusively from platform/service clients—authenticating via explicitly supplied header credentials or mTLS without cookies/sessions—the broker may disable CSRF for those specific API routes.
 
-Các điều kiện nên được kiểm tra trước khi bỏ qua CSRF:
+Conditions to verify before disabling CSRF:
 
-- API không xác thực bằng session cookie của browser.
-- API không dựa trên cookie đăng nhập hoặc cookie “remember me”.
-- Credentials được client server-to-server gửi chủ động qua `Authorization` header hoặc mTLS.
-- API không được sử dụng như giao diện quản trị trong browser có credentials được cache.
-- Các HTTP method thay đổi trạng thái vẫn được bảo vệ bằng authentication và authorization.
-- API chỉ chấp nhận content type và request format theo hợp đồng; không có endpoint mutation ẩn qua GET.
-- TLS được bật và credentials có thể được rotate/revoke.
-- Network policy hoặc gateway giới hạn các client được phép kết nối khi phù hợp.
+- The API does not authenticate via browser session cookies.
+- The API does not rely on login cookies or "remember me" cookies.
+- Credentials are actively sent by server-to-server clients via the `Authorization` header or mTLS.
+- The API is not used as a browser-based admin UI with cached credentials.
+- State-changing HTTP methods remain protected by authentication and authorization.
+- The API accepts only contract-defined content types and request formats; no hidden mutations occur over GET.
+- TLS is enabled and credentials can be rotated/revoked.
+- Network policies or gateways restrict which clients may connect when appropriate.
 
-`SessionCreationPolicy.STATELESS` giúp ứng dụng không tạo session cho API chain, nhưng bản thân cấu hình stateless không chứng minh request miễn nhiễm CSRF. Nếu ứng dụng vẫn đọc cookie hoặc browser tự động gửi HTTP credentials, cần đánh giá lại.
+`SessionCreationPolicy.STATELESS` prevents the application from creating sessions for the API chain, but stateless configuration alone does not prove requests are immune to CSRF. If the application still reads cookies or browsers automatically send HTTP credentials, re-evaluate the model.
 
-## 4. Chính sách cho giao diện trình duyệt
+## 4. Policy for Browser Interfaces
 
-Giao diện quản trị thường dùng session cookie để duy trì đăng nhập. Vì browser tự động gửi cookie tới cùng site, các request thay đổi trạng thái cần CSRF token.
+Admin interfaces commonly use session cookies to maintain login state. Because browsers automatically send cookies to the same site, state-changing requests require CSRF tokens.
 
-Ví dụ các hành động cần bảo vệ:
+Examples of actions requiring protection:
 
-- Tạo hoặc xóa service instance.
-- Thay đổi plan hoặc parameters.
-- Tạo binding hoặc thu hồi binding.
-- Thay đổi provider configuration hoặc credential reference.
-- Thay đổi quyền tenant, role hoặc user.
+- Creating or deleting a service instance.
+- Changing a plan or parameters.
+- Creating or revoking a binding.
+- Modifying provider configurations or credential references.
+- Changing tenant permissions, roles, or users.
 
-Các request chỉ đọc nên dùng phương thức an toàn như `GET` và không tạo side effect. Không dùng `GET` để deprovision, xóa binding hoặc cập nhật cấu hình. Spring Security mặc định bỏ qua CSRF cho các method an toàn như `GET`, `HEAD`, `TRACE`, `OPTIONS`; ứng dụng cần giữ đúng semantics này và không biến các request đọc thành thao tác thay đổi trạng thái.
+Read-only requests should use safe methods such as `GET` and produce no side effects. Never use `GET` to deprovision, delete bindings, or update configurations. Spring Security skips CSRF by default for safe methods such as `GET`, `HEAD`, `TRACE`, and `OPTIONS`; the application must preserve these semantics and never turn read requests into state-changing operations.
 
-### 4.1. Synchronizer token pattern
+### 4.1. Synchronizer Token Pattern
 
-Với session-based UI, server tạo một CSRF token gắn với session. Trang/form hợp lệ nhận token và gửi lại trong request thay đổi trạng thái. Server so sánh token nhận được với token mong đợi.
+In a session-based UI, the server generates a CSRF token tied to the session. Legitimate pages/forms receive the token and send it back with state-changing requests. The server compares the received token against the expected token.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Người dùng tải trang quản trị và được cấp session.
-2. Server cung cấp CSRF token trong form hoặc một cách an toàn cho frontend.
-3. Khi người dùng gửi POST/PUT/PATCH/DELETE, form/JavaScript đính kèm token.
-4. Spring Security kiểm tra token trước khi cho request đi tới controller.
-5. Nếu token thiếu hoặc không hợp lệ, request bị từ chối, thường với `403 Forbidden`.
+1. The user loads an admin page and receives a session.
+2. The server provides a CSRF token in the form or via a safe mechanism for the frontend.
+3. When the user submits POST/PUT/PATCH/DELETE, the form/JavaScript attaches the token.
+4. Spring Security validates the token before allowing the request to reach the controller.
+5. If the token is missing or invalid, the request is rejected, typically with `403 Forbidden`.
 
-Token phải được giữ bí mật trong phạm vi phiên và không đưa vào URL, log hoặc analytics. Không dùng cùng một token tĩnh cho mọi người dùng.
+The token must remain secret within the session scope and never appear in URLs, logs, or analytics. Never reuse a single static token across all users.
 
-### 4.2. HTML form với Spring Security
+### 4.2. HTML Forms with Spring Security
 
-Với template engine như Thymeleaf, có thể đưa CSRF token vào form. Khi tích hợp Spring Security và Thymeleaf đúng cách, form POST có thể tự được bổ sung hidden input `_csrf`.
+With template engines such as Thymeleaf, CSRF tokens can be embedded into forms. When Spring Security and Thymeleaf are integrated properly, POST forms can automatically include a hidden `_csrf` input.
 
-Ví dụ HTML minh họa:
+Illustrative HTML example:
 
 ```html
 <form method="post" action="/admin/instances/instance-123/deprovision">
   <input type="hidden" name="_csrf" value="${_csrf.token}">
-  <button type="submit">Thu hồi instance</button>
+  <button type="submit">Deprovision instance</button>
 </form>
 ```
 
-Tên biến và cách render token phụ thuộc template engine/cấu hình. Không copy nguyên chuỗi `${_csrf.token}` vào HTML tĩnh rồi kỳ vọng server tự thay thế; cần dùng integration của framework hoặc controller cung cấp token đúng cách.
+Variable names and token rendering depend on the template engine and configuration. Do not copy `${_csrf.token}` literally into static HTML expecting the server to substitute it automatically; use the framework integration or have a controller provide the token properly.
 
-### 4.3. SPA dùng cookie và request header
+### 4.3. SPAs Using Cookies and Request Headers
 
-Một SPA có thể dùng `CookieCsrfTokenRepository` để server lưu token trong cookie `XSRF-TOKEN`, rồi JavaScript đọc token và gửi lại trong header `X-XSRF-TOKEN` cho các request mutation. Nếu JavaScript cần đọc cookie, cookie token thường phải được cấu hình `HttpOnly=false`; session cookie xác thực vẫn nên `HttpOnly=true`.
+An SPA can use `CookieCsrfTokenRepository` so the server stores the token in an `XSRF-TOKEN` cookie, which JavaScript reads and sends back in the `X-XSRF-TOKEN` header on mutating requests. Because JavaScript needs to read the cookie, the token cookie usually must be configured with `HttpOnly=false`; the authentication session cookie should still remain `HttpOnly=true`.
 
-Ví dụ cấu hình repository:
+Repository configuration example:
 
 ```java
 CookieCsrfTokenRepository repository =
@@ -162,16 +162,16 @@ http.csrf(csrf -> csrf
         .csrfTokenRepository(repository));
 ```
 
-Đây chỉ là phần cấu hình repository. Với Spring Security 6, cách resolve token trong SPA có thể cần `CsrfTokenRequestHandler` phù hợp với cơ chế XOR/BREACH protection của phiên bản đang dùng. Hãy dùng hướng dẫn SPA hiện hành của Spring Security, không tự thay handler bằng một implementation đơn giản nếu chưa hiểu tác động bảo mật.
+This is only the repository configuration. With Spring Security 6, resolving tokens in SPAs may require a `CsrfTokenRequestHandler` compatible with the active version's XOR/BREACH protection mechanism. Follow the current Spring Security SPA guidance rather than replacing the handler with a simplified implementation without understanding its security impact.
 
-## 5. Cấu hình Spring Security theo từng nhóm endpoint
+## 5. Configuring Spring Security by Endpoint Group
 
-Một cách rõ ràng là tạo filter chain riêng cho OSB API và browser UI. Ví dụ dưới đây giả định:
+A clean approach is creating separate filter chains for the OSB API and the browser UI. The example below assumes:
 
-- OSB API được mount tại `/v2/**`.
-- API dùng HTTP Basic từ platform, không dùng session cookie hoặc cookie đăng nhập.
-- Browser UI và các route còn lại dùng session/form login.
-- Hai chain dùng cùng authentication/authorization infrastructure phù hợp với ứng dụng.
+- The OSB API is mounted at `/v2/**`.
+- The API uses HTTP Basic from the platform, without session cookies or login cookies.
+- The browser UI and remaining routes use session/form login.
+- Both chains use authentication/authorization infrastructure suited to the application.
 
 ```java
 @Configuration
@@ -197,8 +197,8 @@ public class SecurityConfiguration {
     @Order(2)
     SecurityFilterChain browserSecurity(HttpSecurity http) throws Exception {
         http
-            // Chain này là fallback cho các route còn lại.
-            // CSRF protection được giữ mặc định.
+            // This chain is the fallback for remaining routes.
+            // Default CSRF protection remains enabled.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/assets/**").permitAll()
                 .anyRequest().authenticated())
@@ -209,44 +209,44 @@ public class SecurityConfiguration {
 }
 ```
 
-Trong cấu hình trên, chain đầu chỉ khớp `/v2/**` và bỏ qua CSRF trong phạm vi đó. Chain thứ hai là fallback và vẫn giữ CSRF mặc định cho giao diện trình duyệt. Nếu OSB endpoint được mount dưới context path hoặc prefix khác, matcher phải khớp đúng route thực tế. Không dùng matcher quá rộng như `/**` cho chain tắt CSRF.
+In the configuration above, the first chain matches only `/v2/**` and disables CSRF within that scope. The second chain acts as the fallback and retains default CSRF protection for the browser interface. If OSB endpoints are mounted under a context path or different prefix, the matcher must match the actual routes. Never use an overly broad matcher like `/**` on a chain that disables CSRF.
 
-Các import và cách cấu hình authentication provider đã được lược bớt để tập trung vào ranh giới CSRF. Cần cấu hình authorization theo platform identity, tenant và quyền thực tế. Không coi `authenticated()` là đủ nếu broker cần giới hạn service instance theo tenant.
+Imports and authentication provider configuration were omitted to focus on the CSRF boundary. Configure authorization by platform identity, tenant, and actual permissions. Never treat `authenticated()` as sufficient if the broker must isolate service instances by tenant.
 
-### 5.1. Cách cấu hình đơn giản hơn trong một filter chain
+### 5.1. Simpler Configuration Within a Single Filter Chain
 
-Nếu ứng dụng chỉ có một chain, có thể bỏ qua CSRF cho đúng API matcher và giữ CSRF ở những route khác:
+If the application has only one filter chain, you can ignore CSRF for the exact API matcher while keeping CSRF enabled on other routes:
 
 ```java
 http.csrf(csrf -> csrf
         .ignoringRequestMatchers("/v2/**"));
 ```
 
-Chỉ dùng cách này khi các endpoint `/v2/**` thỏa điều kiện server-to-server đã nêu. Hãy kiểm tra thứ tự và phạm vi matcher trong toàn bộ cấu hình SecurityFilterChain. Một matcher sai có thể vô tình bỏ qua CSRF cho giao diện quản trị.
+Use this approach only when `/v2/**` endpoints meet the server-to-server criteria described earlier. Verify matcher ordering and scope across the entire `SecurityFilterChain` configuration. An incorrect matcher could accidentally disable CSRF for the admin UI.
 
-### 5.2. Vì sao không nên tắt CSRF toàn cục?
+### 5.2. Why Not Disable CSRF Globally?
 
-Không nên cấu hình:
+Do not configure:
 
 ```java
 http.csrf(AbstractHttpConfigurer::disable);
 ```
 
-cho toàn bộ ứng dụng chỉ vì broker có API. Cấu hình này cũng bỏ lớp bảo vệ của các form và endpoint browser dùng session cookie. Khi thêm giao diện quản trị về sau, developer có thể không nhận ra CSRF đã bị tắt từ trước.
+for the entire application just because the broker has an API. That configuration also strips protection from forms and browser endpoints using session cookies. When an admin UI is added later, developers might not realize CSRF was disabled earlier.
 
-## 6. SameSite cookie: lớp bảo vệ bổ sung
+## 6. SameSite Cookies: An Additional Defense Layer
 
-Thuộc tính `SameSite` hướng dẫn browser khi nào gửi cookie trong request cross-site:
+The `SameSite` attribute instructs the browser when to send cookies on cross-site requests:
 
-| Giá trị | Hành vi khái quát | Lưu ý |
+| Value | General Behavior | Notes |
 |---|---|---|
-| `Strict` | Hạn chế gửi cookie trong hầu hết điều hướng/request cross-site. | Bảo vệ mạnh hơn nhưng có thể ảnh hưởng trải nghiệm khi người dùng đi vào từ liên kết ngoài. |
-| `Lax` | Cho phép cookie trong một số điều hướng top-level an toàn, thường là GET; hạn chế nhiều request cross-site khác. | Là lựa chọn phổ biến, nhưng không thay thế CSRF token. |
-| `None` | Cho phép cookie trong ngữ cảnh cross-site. | Browser yêu cầu `Secure`; cần lý do rõ ràng và CSRF token vẫn rất quan trọng. |
+| `Strict` | Restricts sending cookies on most cross-site navigations/requests. | Stronger protection, but may affect UX when users arrive via external links. |
+| `Lax` | Allows cookies on some safe top-level navigations, typically GET; restricts many other cross-site requests. | Common default choice, but does not replace CSRF tokens. |
+| `None` | Allows cookies in cross-site contexts. | Browsers require `Secure`; requires clear justification and CSRF tokens remain critical. |
 
-SameSite dựa trên khái niệm site, không hoàn toàn đồng nghĩa với origin. Các subdomain có thể cùng site nhưng khác origin. Nếu một subdomain không đáng tin cậy bị kiểm soát, chỉ dựa vào SameSite có thể chưa đủ.
+SameSite is based on the concept of a site, which is not identical to an origin. Subdomains can share a site while having different origins. If an untrusted subdomain is compromised, relying solely on SameSite may not suffice.
 
-Spring Boot có thể cấu hình session cookie qua `server.servlet.session.cookie.same-site` tùy phiên bản và môi trường. Ví dụ cấu hình `Lax`:
+Spring Boot can configure session cookies via `server.servlet.session.cookie.same-site` depending on version and environment. Example `Lax` configuration:
 
 ```yaml
 server:
@@ -258,83 +258,83 @@ server:
         same-site: lax
 ```
 
-Đảm bảo `secure: true` khi triển khai HTTPS và kiểm tra cấu hình proxy/load balancer để ứng dụng nhận biết đúng scheme. Không đặt `SameSite=None` chỉ để làm cho request cross-site hoạt động mà chưa đánh giá luồng xác thực và CSRF.
+Ensure `secure: true` when deploying over HTTPS and verify proxy/load balancer settings so the application detects the scheme properly. Never set `SameSite=None` solely to make cross-site requests work without evaluating authentication and CSRF flows.
 
-## 7. CORS không thay thế CSRF protection
+## 7. CORS Does Not Replace CSRF Protection
 
-Cross-Origin Resource Sharing (CORS) quyết định JavaScript từ origin khác có được phép đọc response hoặc thực hiện một số request cross-origin hay không. CORS không phải cơ chế xác thực người dùng và không bảo đảm mọi request cross-site đều bị chặn.
+Cross-Origin Resource Sharing (CORS) determines whether JavaScript from another origin is allowed to read responses or execute certain cross-origin requests. CORS is not a user authentication mechanism and does not guarantee all cross-site requests are blocked.
 
-Một HTML form có thể gửi request đơn giản với content type như `application/x-www-form-urlencoded` mà không cần CORS preflight. Server có thể nhận và xử lý request dù trang tấn công không đọc được response. Vì vậy, chỉ cấu hình CORS không đủ để ngăn CSRF.
+An HTML form can submit a simple request with a content type such as `application/x-www-form-urlencoded` without triggering a CORS preflight. The server can receive and process the request even though the attacking page cannot read the response. Therefore, configuring CORS alone does not prevent CSRF.
 
-Với browser UI:
+For browser UIs:
 
-- Dùng CSRF token cho request mutation có cookie session.
-- Chỉ cho phép origin cần thiết trong CORS.
-- Không kết hợp `Access-Control-Allow-Credentials: true` với wildcard origin `*`.
-- Chỉ cho phép method/header cần thiết.
-- Không phản chiếu tùy tiện giá trị `Origin` từ request vào response.
+- Use CSRF tokens for mutating requests carrying cookie sessions.
+- Allow only required origins in CORS.
+- Never combine `Access-Control-Allow-Credentials: true` with the wildcard origin `*`.
+- Allow only necessary methods/headers.
+- Never blindly reflect the request's `Origin` header into the response.
 
-Với OSB API server-to-server, thường không cần mở CORS cho mọi website. Nếu có một browser-based admin client gọi API cross-origin, phải thiết kế CORS, authentication và CSRF theo cách credentials được gửi; không áp dụng cấu hình CORS rộng chỉ để làm frontend chạy được.
+For a server-to-server OSB API, opening CORS to arbitrary websites is usually unnecessary. If a browser-based admin client makes cross-origin API calls, design CORS, authentication, and CSRF around how credentials are sent; never apply broad CORS rules just to get the frontend working.
 
-## 8. Origin, Referer và Fetch Metadata
+## 8. Origin, Referer, and Fetch Metadata
 
-Server có thể kiểm tra `Origin` hoặc `Referer` của request mutation để xác định nguồn khởi tạo. Nếu header có mặt và không thuộc danh sách origin tin cậy, broker có thể từ chối request. Có một số request hợp lệ có thể thiếu `Referer` do chính sách privacy, vì vậy cần quyết định rõ cách xử lý trường hợp thiếu header.
+The server can inspect `Origin` or `Referer` on mutating requests to determine the initiating source. If the header is present and not in the trusted origin list, the broker can reject the request. Some legitimate requests may omit `Referer` due to privacy policies, so decide explicitly how to handle missing headers.
 
-Fetch Metadata headers như `Sec-Fetch-Site`, `Sec-Fetch-Mode` và `Sec-Fetch-Dest` cung cấp thêm ngữ cảnh về cách browser tạo request. Ví dụ, request có `Sec-Fetch-Site: cross-site` tới endpoint quản trị có thể bị từ chối. Đây là defense-in-depth; client không phải browser có thể không gửi các header này, nên không dùng chúng làm cơ chế xác thực duy nhất cho OSB API.
+Fetch Metadata headers such as `Sec-Fetch-Site`, `Sec-Fetch-Mode`, and `Sec-Fetch-Dest` provide additional context about how a browser initiated a request. For example, a request with `Sec-Fetch-Site: cross-site` to an admin endpoint can be rejected. This is defense-in-depth; non-browser clients might not send these headers, so never rely on them as the sole authentication mechanism for the OSB API.
 
-Một chính sách kiểm tra Origin nên:
+An Origin checking policy should:
 
-1. Xác định danh sách origin chính xác của giao diện quản trị.
-2. So sánh scheme, host và port theo origin, không chỉ so sánh chuỗi con.
-3. Xử lý rõ request không có `Origin`/`Referer`.
-4. Không tin header `Origin` như bằng chứng authentication; attacker có thể tự tạo header trong một HTTP client không phải browser.
-5. Kết hợp với CSRF token và session authentication cho browser UI.
+1. Define the exact list of origins for the admin interface.
+2. Compare scheme, host, and port per origin rules, not simple substring checks.
+3. Explicitly handle requests missing `Origin`/`Referer`.
+4. Never trust the `Origin` header as proof of authentication; an attacker can forge headers from a non-browser HTTP client.
+5. Combine with CSRF tokens and session authentication for browser UIs.
 
-## 9. CSRF trong các endpoint của service broker
+## 9. CSRF Across Service Broker Endpoints
 
-Các endpoint OSB mutation cần được xem xét riêng theo client và authentication:
+Mutating OSB endpoints must be evaluated individually by client and authentication method:
 
-| Endpoint | Side effect | Client thông thường | CSRF decision |
+| Endpoint | Side Effect | Typical Client | CSRF Decision |
 |---|---|---|---|
-| `PUT /v2/service_instances/{id}` | Provision instance | Platform server | Có thể bỏ qua token nếu chỉ dùng server credentials chủ động gửi và không có browser cookie auth. |
-| `PATCH /v2/service_instances/{id}` | Update instance | Platform server | Cùng điều kiện với provision; phải giữ authn/authz. |
-| `DELETE /v2/service_instances/{id}` | Deprovision instance | Platform server | Cùng điều kiện; endpoint có tác động phá hủy cần authorization chặt. |
-| `PUT .../service_bindings/{binding_id}` | Tạo binding/credentials | Platform server | Cùng điều kiện; không dùng cookie session cho API chain. |
-| `DELETE .../service_bindings/{binding_id}` | Unbind | Platform server | Cùng điều kiện. |
-| `/admin/**` mutation | Thay đổi qua giao diện | Browser session | Bắt buộc CSRF token và authorization. |
+| `PUT /v2/service_instances/{id}` | Provision instance | Platform server | Token can be skipped if using only actively sent server credentials without browser cookie auth. |
+| `PATCH /v2/service_instances/{id}` | Update instance | Platform server | Same conditions as provision; must preserve authn/authz. |
+| `DELETE /v2/service_instances/{id}` | Deprovision instance | Platform server | Same conditions; destructive endpoint requires strict authorization. |
+| `PUT .../service_bindings/{binding_id}` | Create binding/credentials | Platform server | Same conditions; do not use cookie sessions on the API chain. |
+| `DELETE .../service_bindings/{binding_id}` | Unbind | Platform server | Same conditions. |
+| `/admin/**` mutations | Changes via UI | Browser session | Requires CSRF tokens and authorization. |
 
-Nếu giao diện quản trị gọi trực tiếp OSB endpoint bằng session cookie, không được áp dụng ngoại lệ CSRF dành cho platform server. Hãy dùng một admin API route riêng có CSRF token hoặc một thiết kế xác thực không dựa vào credentials tự động của browser và đã được đánh giá đầy đủ.
+If an admin UI calls OSB endpoints directly using a session cookie, never apply the platform-server CSRF exemption. Use a separate admin API route protected by CSRF tokens or an thoroughly evaluated authentication design that does not rely on browser auto-sent credentials.
 
-### 9.1. Không cho phép mutation qua GET
+### 9.1. Do Not Allow Mutations Over GET
 
-Một số hệ thống cũ dùng `GET /admin/delete?id=...` hoặc `GET /action?deprovision=true`. Đây là thiết kế nguy hiểm vì GET có thể được kích hoạt bởi liên kết, ảnh, prefetch hoặc crawler. Hãy dùng POST/DELETE/PATCH phù hợp và bảo vệ bằng CSRF token nếu browser gửi session cookie.
+Some legacy systems use `GET /admin/delete?id=...` or `GET /action?deprovision=true`. This is a dangerous design because GET requests can be triggered by links, images, prefetching, or crawlers. Use appropriate POST/DELETE/PATCH methods and protect them with CSRF tokens when browsers send session cookies.
 
-### 9.2. Method override và content type
+### 9.2. Method Override and Content Type
 
-Nếu ứng dụng hỗ trợ `_method` để biến POST thành PUT/PATCH/DELETE, cần bảo đảm CSRF filter kiểm tra token trên request cuối cùng theo cấu hình filter chain. Không cho phép một request form không có token đi qua đường method override để thực hiện mutation.
+If the application supports `_method` to convert POST into PUT/PATCH/DELETE, ensure the CSRF filter validates tokens on the resolved request per the filter chain configuration. Never allow a form request without a token to slip past via method override to perform a mutation.
 
-API JSON có thể từ chối content type form không được hỗ trợ, nhưng kiểm tra content type chỉ là lớp phụ. Nếu browser vẫn có thể gửi credentials tự động và server chấp nhận một dạng request cross-site, cần CSRF protection phù hợp.
+JSON APIs can reject unsupported form content types, though content-type checking is only a secondary layer. If browsers can still send credentials automatically and the server accepts any cross-site request format, proper CSRF protection is still required.
 
-## 10. Xác thực và phân quyền vẫn là bắt buộc
+## 10. Authentication and Authorization Remain Mandatory
 
-Việc miễn CSRF cho một API route không làm route đó trở nên công khai. OSB API vẫn cần:
+Exempting an API route from CSRF does not make that route public. The OSB API still requires:
 
-- Authentication cho platform hoặc client được cấp quyền.
-- Authorization theo service, instance, tenant và thao tác.
-- TLS để bảo vệ credentials trên đường truyền.
-- Secret rotation và giới hạn quyền cho broker credentials.
-- Rate limiting và audit cho thao tác nhạy cảm.
-- Validation dữ liệu và idempotency cho request lặp.
+- Authentication for authorized platforms or clients.
+- Authorization by service, instance, tenant, and operation.
+- TLS to protect credentials in transit.
+- Secret rotation and least-privilege scopes for broker credentials.
+- Rate limiting and auditing for sensitive operations.
+- Data validation and idempotency for repeated requests.
 
-Ví dụ, một request có Basic credentials hợp lệ vẫn không được phép deprovision instance thuộc tenant khác. CSRF bảo vệ nguồn gốc request browser; authorization bảo vệ phạm vi hành động. Hai lớp giải quyết hai câu hỏi khác nhau.
+For instance, a request with valid Basic credentials still must not be allowed to deprovision an instance belonging to another tenant. CSRF protects browser request origin; authorization protects action scope. The two layers solve two different problems.
 
-## 11. Kiểm thử CSRF với Spring Security
+## 11. Testing CSRF with Spring Security
 
-Kiểm thử nên xác nhận cả hai hướng: browser UI yêu cầu token, còn OSB API server-to-server hoạt động theo chính sách riêng đã định.
+Tests should verify both directions: browser UIs require tokens, while the server-to-server OSB API operates under its defined policy.
 
-### 11.1. Browser mutation thiếu token phải bị từ chối
+### 11.1. Browser Mutations Missing Tokens Must Be Rejected
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ```java
 @Test
@@ -345,7 +345,7 @@ void adminMutationWithoutCsrfIsForbidden() throws Exception {
 }
 ```
 
-### 11.2. Browser mutation có token hợp lệ được xử lý
+### 11.2. Browser Mutations With Valid Tokens Are Processed
 
 ```java
 @Test
@@ -357,9 +357,9 @@ void adminMutationWithCsrfIsAccepted() throws Exception {
 }
 ```
 
-Test này giả định instance, quyền và service mock đã được cấu hình để thao tác thành công. Nếu authorization từ chối, status có thể khác; mục tiêu là xác minh request có CSRF token vượt qua CSRF filter.
+This test assumes the instance, permissions, and service mocks are configured for the operation to succeed. If authorization denies it, the status may differ; the goal is verifying that a request with a CSRF token passes the CSRF filter.
 
-### 11.3. Token không hợp lệ phải bị từ chối
+### 11.3. Invalid Tokens Must Be Rejected
 
 ```java
 @Test
@@ -371,9 +371,9 @@ void adminMutationWithInvalidCsrfIsForbidden() throws Exception {
 }
 ```
 
-### 11.4. OSB API không yêu cầu CSRF theo threat model server-to-server
+### 11.4. OSB API Does Not Require CSRF Under Server-to-Server Threat Model
 
-Nếu API chain đã được cấu hình miễn CSRF và dùng Basic authentication, test cần xác minh request không có CSRF token vẫn có thể qua CSRF filter nhưng vẫn phải xác thực:
+If the API chain is configured without CSRF and uses Basic authentication, tests must verify that requests without a CSRF token still pass the CSRF filter yet still require authentication:
 
 ```java
 @Test
@@ -385,65 +385,65 @@ void osbApiRequiresAuthenticationButNotBrowserCsrfToken() throws Exception {
 }
 ```
 
-Test trên xác minh request không có credentials bị từ chối vì authentication. Thêm test với Basic credentials hợp lệ để xác nhận request đi tiếp theo contract. Không chỉ kiểm tra rằng API trả 401; cần kiểm tra cả việc route API không bị chain browser áp dụng CSRF ngoài ý muốn.
+The test above verifies that unauthenticated requests are rejected due to authentication. Add tests with valid Basic credentials to confirm requests proceed per contract. Do not stop at checking that the API returns 401; also verify that the API route is not accidentally subjected to CSRF by the browser chain.
 
-### 11.5. Kiểm thử matcher và filter chain
+### 11.5. Testing Matchers and Filter Chains
 
-Nên có test xác minh:
+Include tests verifying that:
 
-- `/v2/**` khớp API chain và không tạo session nếu cấu hình stateless.
-- `/admin/**` khớp browser chain và yêu cầu CSRF token với mutation.
-- Route không nằm trong API matcher không vô tình được miễn CSRF.
-- POST/PUT/PATCH/DELETE bị bảo vệ; GET/HEAD không tạo side effect.
-- Request form, JSON, method override và CORS preflight được xử lý đúng.
-- Authentication và authorization vẫn được áp dụng sau khi CSRF filter cho request đi qua.
+- `/v2/**` matches the API chain and creates no session if configured stateless.
+- `/admin/**` matches the browser chain and requires CSRF tokens for mutations.
+- Routes outside the API matcher are not accidentally exempted from CSRF.
+- POST/PUT/PATCH/DELETE are protected; GET/HEAD produce no side effects.
+- Form requests, JSON, method override, and CORS preflight are handled properly.
+- Authentication and authorization are still enforced after the CSRF filter passes a request.
 
-## 12. Xử lý lỗi và vận hành
+## 12. Error Handling and Operations
 
-Khi CSRF token thiếu hoặc không hợp lệ, Spring Security thường trả `403 Forbidden`. Không nên tự động retry request đó; client cần tải lại trang/token hoặc sửa cấu hình frontend. Retry không tạo token hợp lệ và có thể lặp cùng lỗi.
+When a CSRF token is missing or invalid, Spring Security typically returns `403 Forbidden`. Do not automatically retry that request; the client needs to reload the page/token or fix frontend configuration. Retrying will not produce a valid token and will repeat the same failure.
 
-Log bảo mật nên ghi nhận route, method, user/client identity đã xác thực nếu có, correlation ID và loại lỗi CSRF. Không ghi token thực tế hoặc session cookie. Cần phân biệt CSRF rejection với authentication failure và authorization denial để đội vận hành chẩn đoán đúng.
+Security logs should capture the route, method, authenticated user/client identity if present, correlation ID, and CSRF failure category. Never log the actual token or session cookie. Distinguish CSRF rejections from authentication failures and authorization denials so operations teams can diagnose issues accurately.
 
-Nếu browser UI chạy sau reverse proxy, cần cấu hình forwarded headers, HTTPS và cookie flags chính xác. Nếu scheme bị nhận sai, cookie `Secure`, redirect hoặc origin validation có thể hoạt động khác dự kiến.
+If the browser UI runs behind a reverse proxy, configure forwarded headers, HTTPS, and cookie flags accurately. If the scheme is detected incorrectly, `Secure` cookies, redirects, or origin validation may behave unexpectedly.
 
-Khi thay đổi filter chain, kiểm tra toàn bộ route thực tế sau context path, servlet mapping và API prefix. Việc chuyển endpoint từ `/v2/**` sang một prefix mới mà không cập nhật matcher có thể khiến API bị áp dụng CSRF ngoài ý muốn hoặc route browser bị bỏ qua bảo vệ.
+When modifying filter chains, verify all effective routes after context paths, servlet mappings, and API prefixes. Moving endpoints from `/v2/**` to a new prefix without updating matchers could unintentionally apply CSRF to the API or strip protection from browser routes.
 
-## 13. Những lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-- **Tắt CSRF cho toàn bộ ứng dụng:** làm form quản trị dùng session cookie mất lớp bảo vệ.
-- **Cho rằng stateless đồng nghĩa miễn CSRF:** stateless API vẫn có thể dùng cookie hoặc credentials browser tự gửi.
-- **Cho rằng Basic Auth luôn an toàn trước CSRF:** browser có thể lưu và tự động gửi HTTP Basic credentials.
-- **Dùng CORS thay CSRF token:** form cross-site vẫn có thể gửi request dù attacker không đọc được response.
-- **Chỉ dựa vào SameSite:** đây là defense-in-depth và phụ thuộc ngữ cảnh site/browser.
-- **Matcher quá rộng:** miễn CSRF cho cả route quản trị ngoài ý muốn.
-- **Dùng GET để thay đổi trạng thái:** request có thể bị kích hoạt bởi liên kết hoặc prefetch.
-- **Không kiểm thử request thiếu token:** cấu hình có thể vô tình cho mutation đi qua.
-- **Để admin UI gọi API bằng session cookie nhưng API đã bị miễn CSRF:** ranh giới client không còn đúng như threat model ban đầu.
-- **Không cấu hình fallback filter chain:** route không khớp chain API có thể thiếu chính sách bảo mật dự kiến.
-- **Log CSRF token hoặc cookie:** tạo thêm đường rò rỉ thông tin xác thực.
+- **Disabling CSRF for the entire application:** Leaves admin forms using session cookies unprotected.
+- **Assuming stateless means immune to CSRF:** Stateless APIs can still rely on cookies or browser auto-sent credentials.
+- **Assuming Basic Auth is always safe from CSRF:** Browsers can cache and automatically send HTTP Basic credentials.
+- **Using CORS instead of CSRF tokens:** Cross-site forms can still submit requests even if attackers cannot read responses.
+- **Relying solely on SameSite:** This is defense-in-depth and depends on site/browser context.
+- **Overly broad matchers:** Unintentionally exempting admin routes from CSRF.
+- **Using GET to mutate state:** Requests can be triggered by links or prefetching.
+- **Not testing requests missing tokens:** Configuration might silently allow mutations through.
+- **Letting the admin UI call an API using session cookies when that API is CSRF-exempt:** Client boundaries no longer match the original threat model.
+- **Missing a fallback filter chain:** Routes not matching the API chain may lack expected security policies.
+- **Logging CSRF tokens or cookies:** Creates another leak path for credentials.
 
-## 14. Checklist lựa chọn chính sách CSRF
+## 14. CSRF Policy Selection Checklist
 
-- [ ] Liệt kê OSB API routes, browser UI routes và webhook routes.
-- [ ] Xác định credentials nào được gửi tự động bởi browser.
-- [ ] Xác minh OSB API không dùng session cookie hoặc cookie đăng nhập.
-- [ ] Đánh giá rủi ro HTTP Basic nếu endpoint có thể được truy cập bằng browser.
-- [ ] Chỉ miễn CSRF cho matcher API server-to-server chính xác.
-- [ ] Giữ CSRF token cho form/SPA dùng session cookie.
-- [ ] Cấu hình SameSite, Secure và HttpOnly phù hợp.
-- [ ] Không coi CORS, Origin hoặc Fetch Metadata là thay thế duy nhất cho token.
-- [ ] Không có mutation qua GET.
-- [ ] Authentication và authorization vẫn bảo vệ mọi API mutation.
-- [ ] Kiểm tra method override và content type.
-- [ ] Có test cho token hợp lệ, thiếu token, token sai và route matcher.
-- [ ] Log rejection mà không ghi token/cookie.
-- [ ] Kiểm tra filter chain sau context path và reverse proxy.
+- [ ] List OSB API routes, browser UI routes, and webhook routes.
+- [ ] Identify which credentials are sent automatically by browsers.
+- [ ] Verify the OSB API does not use session cookies or login cookies.
+- [ ] Evaluate HTTP Basic risk if endpoints might be accessed via browsers.
+- [ ] Exempt only exact server-to-server API matchers from CSRF.
+- [ ] Retain CSRF tokens for forms/SPAs using session cookies.
+- [ ] Configure SameSite, Secure, and HttpOnly appropriately.
+- [ ] Never treat CORS, Origin, or Fetch Metadata as the sole replacement for tokens.
+- [ ] Ensure no mutations occur over GET.
+- [ ] Keep authentication and authorization protecting every API mutation.
+- [ ] Check method override and content types.
+- [ ] Maintain tests for valid tokens, missing tokens, invalid tokens, and route matchers.
+- [ ] Log rejections without recording tokens/cookies.
+- [ ] Verify filter chains after context paths and reverse proxies.
 
-## Kết luận
+## Conclusion
 
-Chính sách CSRF cần dựa trên cách client xác thực và cách trình duyệt gửi credentials. OSB API server-to-server có thể bỏ qua CSRF trên đúng route khi không dựa vào cookie/session hoặc credentials browser tự động gửi, nhưng vẫn phải xác thực và phân quyền. Giao diện quản trị dùng session cookie cần CSRF token cho mọi thao tác thay đổi trạng thái. Tách filter chain trong Spring Security, kết hợp token, SameSite và CORS đúng vai trò, rồi kiểm thử cả request hợp lệ lẫn giả mạo sẽ giúp broker bảo vệ giao diện trình duyệt mà vẫn giữ API platform hoạt động đúng.
+CSRF policies must be grounded in how clients authenticate and how browsers transmit credentials. A server-to-server OSB API can skip CSRF on its exact routes when it does not rely on cookies/sessions or browser auto-sent credentials, while still enforcing authentication and authorization. Browser admin interfaces using session cookies require CSRF tokens on every state-changing operation. Separating filter chains in Spring Security, combining tokens, SameSite, and CORS in their proper roles, and testing both valid and forged requests enables the broker to protect browser interfaces while keeping platform APIs operating properly.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security Reference — Cross Site Request Forgery (CSRF)](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
 - [Spring Security Reference — Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html)

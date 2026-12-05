@@ -1,38 +1,38 @@
-# Đọc theo trang và tránh gom toàn bộ kết quả vào bộ nhớ
+# Reading by Page and Avoiding Buffering Full Results in Memory
 
-Trong **Spring Data Cassandra**, truy vấn trả về `Flux<T>` tạo cảm giác rằng mọi hàng đều được xử lý “từng cái một” và ứng dụng sẽ không bao giờ hết bộ nhớ. Điều đó **không tự động đúng**. Một `Flux` vẫn có thể bị gom thành `List` bằng `collectList()`, bị giữ bởi `cache()` hoặc `sort()`, hoặc bị đọc quá nhanh so với tốc độ xử lý của hệ thống phía sau. Hơn nữa, cơ chế **paging của Apache Cassandra**, **backpressure của Reactor** và **phân trang ở HTTP API** là ba lớp khác nhau.
+In **Spring Data Cassandra**, queries returning `Flux<T>` create the impression that every row is processed "one by one" and the application will never run out of memory. That is **not automatically true**. A `Flux` can still be collected into a `List` with `collectList()`, retained by `cache()` or `sort()`, or read faster than downstream can handle. Moreover, **Apache Cassandra paging**, **Reactor backpressure**, and **HTTP API pagination** are three distinct layers.
 
-Bài học thuộc chương **Truy cập phản ứng** của module `SPRING_DATA_CASSANDRA`: sử dụng Spring Data Cassandra với entity mapping, repository, `ReactiveCassandraTemplate` và truy vấn CQL, đồng thời giữ đường đọc hiệu quả với partition key, clustering order, consistency và các giới hạn tài nguyên. Ta sẽ dùng một access pattern cụ thể để giải thích cách đọc hàng theo từng trang, xây API có cursor, xử lý chậm/huỷ và tránh vô tình gom toàn bộ kết quả vào heap.
+This lesson belongs to the **Reactive Access** chapter of the `SPRING_DATA_CASSANDRA` module: using Spring Data Cassandra with entity mapping, repositories, `ReactiveCassandraTemplate`, and CQL queries, while keeping read paths efficient through partition keys, clustering order, consistency, and resource limits. We will use a concrete access pattern to explain reading rows page by page, building a cursor-based API, handling slowness/cancellation, and avoiding accidentally materializing full result sets on the heap.
 
-Các ví dụ hướng tới **Java Driver 4**, **Project Reactor** và Spring Data Cassandra tương ứng. Tên API và khả năng hỗ trợ paging có thể khác giữa các phiên bản; khi triển khai, cần kiểm chứng trên đúng Spring Data/driver thực tế.
+Examples target **Java Driver 4**, **Project Reactor**, and matching Spring Data Cassandra versions. Exact API names and paging support may vary across versions; verify against your actual Spring Data and driver dependencies.
 
-## 1. Ba khái niệm thường bị gọi chung là “phân trang”
+## 1. Three concepts often lumped together as "pagination"
 
-| Cơ chế | Đơn vị điều khiển | Nó giải quyết gì? | Nó **không** tự giải quyết gì? |
+| Mechanism | Unit controlled | What it solves | What it **does not** automatically solve |
 | --- | --- | --- | --- |
-| **Cassandra driver paging** | Fetch page của CQL, qua page size và paging state | Không yêu cầu driver lấy toàn bộ result set về trong một lượt mạng | Không đảm bảo API chỉ trả đúng một trang hay ứng dụng không gom mọi page |
-| **Reactor backpressure** | Nhu cầu `request(n)` của subscriber với `Flux` | Có thể giúp các publisher tuân thủ nhu cầu, giảm tốc độ đẩy downstream | Không tự biến câu CQL thiếu partition key thành hiệu quả, không biến stream vô hạn thành hữu hạn |
-| **API pagination** | Trang dữ liệu trả một lần cho client và cursor tiếp tục | Giới hạn kích thước một HTTP response, định nghĩa cách lấy trang sau | Không tự có nếu chỉ trả `Flux`; cần hợp đồng cursor và quyền truy cập |
+| **Cassandra driver paging** | CQL page fetches via page size and paging state | Prevents the driver from fetching the entire result set in one network round trip | Does not ensure the API returns only one page or prevent the app from collecting all pages |
+| **Reactor backpressure** | Subscriber `request(n)` demand on `Flux` | Helps cooperative publishers honor demand and avoid overwhelming downstream | Does not make a query missing a partition key efficient or make an unbounded stream finite |
+| **API pagination** | One page of data returned to a client plus a continuation cursor | Bounds HTTP response size and defines how to fetch the next page | Does not appear automatically from returning `Flux`; needs a cursor contract and access checks |
 
-Thêm một khái niệm độc lập: **`LIMIT` trong CQL** giới hạn **tổng số hàng** mà câu truy vấn trả về, trong khi **page size** là kích thước mỗi lần fetch mà driver yêu cầu. Hai giá trị có thể bằng nhau nhưng mang ý nghĩa khác nhau.
+One more independent concept: **CQL `LIMIT`** caps the **total rows** the query returns, whereas **page size** is the size of each fetch batch the driver requests. Both numbers may happen to be equal, yet they mean different things.
 
 ```mermaid
 flowchart TB
-    HTTP["HTTP GET /events?cursor=..."] --> API["Service: hợp đồng trang và quyền tenant"]
-    API --> Q["CQL: full partition key + điều kiện"]
+    HTTP["HTTP GET /events?cursor=..."] --> API["Service: page contract and tenant auth"]
+    API --> Q["CQL: full partition key + predicates"]
     Q --> DB[("Cassandra replicas")]
     DB --> PG["Driver: currentPage + paging state"]
-    PG --> RX["Publisher Reactor: Mono / Flux"]
-    RX --> M["Ánh xạ Row → DTO"]
-    M --> RESP["Một trang API và nextCursor"]
-    RX -. "Không collectList toàn bộ result set" .-> GUARD["Giới hạn số hàng và bộ nhớ"]
+    PG --> RX["Reactor Publisher: Mono / Flux"]
+    RX --> M["Map Row -> DTO"]
+    M --> RESP["One API page and nextCursor"]
+    RX -. "Do not collectList the entire result set" .-> GUARD["Bound row count and memory"]
 ```
 
-**Nguyên tắc:** muốn tiết kiệm bộ nhớ phải kiểm soát **bao nhiêu hàng được tải, giữ, buffer và xử lý đồng thời** ở từng lớp. Tên kiểu trả về là `Flux` chưa phải bằng chứng đủ.
+**Principle:** saving memory requires controlling **how many rows are loaded, retained, buffered, and processed concurrently** at every layer. A `Flux` return type alone is not proof of safety.
 
-## 2. Bắt đầu từ bảng Cassandra được thiết kế theo truy vấn
+## 2. Start from a query-driven Cassandra table
 
-Giả sử một hệ thống telemetry cần xem 50–100 sự kiện mới nhất của một thiết bị, thuộc một tenant, trong **một ngày UTC**. Bảng:
+Suppose a telemetry system needs to view the 50–100 newest events of a device, belonging to a tenant, on **one UTC day**. Table:
 
 ```sql
 CREATE TABLE events_by_device_day (
@@ -48,14 +48,14 @@ CREATE TABLE events_by_device_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Trong schema này:
+In this schema:
 
-- `(tenant_id, device_id, event_day)` là **partition key ghép**, cho phép xác định replica chứa một bucket sự kiện.
-- `occurred_at` và `event_id` là **clustering columns**, giúp tạo thứ tự ổn định trong partition khi nhiều sự kiện có cùng timestamp.
-- `payload` có thể lớn; màn hình danh sách thường chỉ cần `occurred_at`, `event_id`, `event_type`, vì vậy nên **SELECT cột cần thiết**.
-- `event_day` phải được tính theo **cùng một quy tắc UTC** giữa writer và reader. Một truy vấn nhiều ngày thường phải điều phối **nhiều partition**.
+- `(tenant_id, device_id, event_day)` is the **composite partition key**, locating the replicas holding one event bucket.
+- `occurred_at` and `event_id` are **clustering columns**, ensuring deterministic ordering within the partition when multiple events share a timestamp.
+- `payload` can be large; list views typically need only `occurred_at`, `event_id`, and `event_type`, so **SELECT only needed columns**.
+- `event_day` must be computed using the **exact same UTC rule** by both writers and readers. Multi-day queries usually require coordinating **multiple partitions**.
 
-Truy vấn phù hợp:
+Valid query:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -65,69 +65,69 @@ WHERE tenant_id = ?
   AND event_day = ?;
 ```
 
-Truy vấn không phù hợp với schema này:
+Query unsuitable for this schema:
 
 ```sql
--- Không có partition key; kiểu trả về Flux cũng không sửa được.
+-- Missing partition key; returning Flux cannot fix this.
 SELECT * FROM events_by_device_day
 WHERE event_type = 'ALARM';
 ```
 
-Không thêm `ALLOW FILTERING` chỉ để một câu truy vấn toàn cluster trở nên hợp lệ. Nếu sản phẩm cần feed theo `event_type` trên nhiều thiết bị, hãy thiết kế một **read model theo access pattern** hoặc đánh giá loại index được cluster hỗ trợ, với giới hạn rõ ràng.
+Never add `ALLOW FILTERING` just to make a cluster-wide scan execute. If the product needs an `event_type` feed across devices, design a **query-driven read model** or evaluate a cluster-supported index with clear bounds.
 
-**Chi phí fan-out không biến mất khi reactive:** `Flux` chỉ mô tả luồng xử lý ở Java; nó không làm Cassandra đọc ít partition hay tự sắp xếp toàn cục.
+**Fan-out costs do not vanish with reactive:** `Flux` only models Java-side stream processing; it does not make Cassandra read fewer partitions or perform global sorting.
 
-## 3. `Flux` có thể lười, nhưng pipeline vẫn có thể ngốn bộ nhớ
+## 3. `Flux` can be lazy, yet the pipeline can still eat memory
 
-Trong Project Reactor, publisher từ repository reactive thường là một mô tả thao tác **được kích hoạt khi có subscriber**. Điều này hỗ trợ kết hợp thao tác mà không gọi blocking API ngay tại chỗ khai báo.
+In Project Reactor, a publisher from a reactive repository is typically an operation description **activated when a subscriber subscribes**. This lets you compose steps without blocking at declaration time.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<EventEntity> stream = repository.findByKeyTenantIdAndKeyDeviceIdAndKeyEventDay(
         tenantId, deviceId, day);
 
-// Stream chưa cần thành List để đưa qua xử lý tiếp.
+// Stream does not need to become a List to pass to further processing.
 Mono<Void> finished = stream
         .map(this::toSummary)
         .concatMap(this::sendToAsyncProcessor)
         .then();
 ```
 
-Ví dụ giả định `toSummary` trả một DTO và `sendToAsyncProcessor` trả `Mono<Void>`. `concatMap` xử lý theo thứ tự và không cần giữ **toàn bộ danh sách** trong Java. Khi thực thi, vẫn phải tính đến cơ chế prefetch/buffer của operator, kích thước page driver và tốc độ downstream; **không được suy ra bộ nhớ luôn hằng số tuyệt đối**.
+This assumes `toSummary` returns a DTO and `sendToAsyncProcessor` returns `Mono<Void>`. `concatMap` processes sequentially without holding the **entire list** in Java. At runtime, operator prefetch/buffers, driver page sizes, and downstream speed still matter; **never assume memory is strictly constant**.
 
-Một pipeline nguy hiểm:
+A dangerous pipeline:
 
 ```java
 Mono<List<EventEntity>> allEvents =
         repository.findByKeyTenantIdAndKeyDeviceIdAndKeyEventDay(
                 tenantId, deviceId, day)
-            .collectList(); // Gom mọi hàng được phát vào một List.
+            .collectList(); // Buffers every emitted row into one List.
 ```
 
-`collectList()` cần giữ **mọi item** mà upstream phát cho đến khi hoàn tất. Nếu partition có hàng triệu event hoặc query lấy nhiều page, heap có thể tăng liên tục. Cũng cần tránh `collectMap()`, `sort()`, `cache()` không giới hạn và `buffer()` không có ngân sách rõ ràng trên luồng lớn.
+`collectList()` retains **every item** emitted upstream until completion. If a partition holds millions of events or the query spans many pages, heap usage grows continuously. Likewise avoid `collectMap()`, `sort()`, unbounded `cache()`, and unbudgeted `buffer()` on large streams.
 
-### `block()` không biến code thành an toàn hơn
+### `block()` does not make code safer
 
 ```java
-// Không dùng trên event-loop request của WebFlux:
+// Never use on WebFlux event-loop request threads:
 List<EventEntity> events = repository.findByKeyTenantIdAndKeyDeviceIdAndKeyEventDay(
         tenantId, deviceId, day).collectList().block();
 ```
 
-Đoạn này có **hai vấn đề**: gom mọi hàng vào list và chặn thread đang thực thi. Trong ứng dụng WebFlux, block trên event loop có thể làm giảm khả năng phục vụ nhiều request đồng thời. Nếu thư viện bắt buộc blocking, hãy cô lập nó ở scheduler phù hợp và giới hạn mức đồng thời, nhưng giải pháp tốt hơn cho đường truy cập Cassandra là dùng API bất đồng bộ/reactive thực sự.
+This snippet has **two problems**: buffering every row into a list and blocking the executing thread. In WebFlux applications, blocking on the event loop degrades concurrent request capacity. If a blocking library is unavoidable, isolate it on an appropriate scheduler and cap concurrency, though for Cassandra the better fix is genuine async/reactive APIs.
 
-## 4. Backpressure không phải một lệnh `LIMIT` cho Cassandra
+## 4. Backpressure is not a CQL `LIMIT`
 
-Reactive Streams cho phép subscriber truyền nhu cầu `request(n)` lên publisher. Các operator Reactor như `limitRate` ảnh hưởng mẫu yêu cầu item ở tầng stream. Tuy nhiên:
+Reactive Streams lets a subscriber propagate `request(n)` demand upstream. Reactor operators such as `limitRate` shape item demand patterns at the stream layer. However:
 
-1. **Driver vẫn fetch theo các trang CQL**; một yêu cầu vài item ở Reactor có thể phải đọc một fetch page từ Cassandra.
-2. **`limitRate(32)` không tương đương `LIMIT 32`** trong CQL và không bảo đảm cluster chỉ xử lý đúng 32 hàng.
-3. `take(50)` có thể hủy subscription sau 50 item; đã có fetch trước/prefetch thì một phần công việc mạng có thể đã diễn ra.
-4. `onBackpressureBuffer()` không có giới hạn có thể **chuyển áp lực sang heap**, đúng điều bài này muốn tránh.
-5. `flatMap` với quá nhiều concurrency có thể nhân số lượng request/in-flight object; `concatMap` giữ thứ tự nhưng có throughput khác.
+1. **The driver still fetches CQL pages**; requesting a few items in Reactor can still require reading a full fetch page from Cassandra.
+2. **`limitRate(32)` is not equivalent to CQL `LIMIT 32`** and does not guarantee the cluster processes only 32 rows.
+3. `take(50)` cancels the subscription after 50 items; with prefetching/page fetches, some network work may already have occurred.
+4. Unbounded `onBackpressureBuffer()` **pushes pressure onto the heap**, the exact problem this lesson avoids.
+5. `flatMap` with excessive concurrency multiplies in-flight requests and buffered objects; `concatMap` preserves order with different throughput characteristics.
 
-Ví dụ xử lý bất đồng bộ với giới hạn concurrency:
+Example of async processing with bounded concurrency:
 
 ```java
 public Mono<Void> processEvents(Flux<EventSummary> input) {
@@ -137,11 +137,11 @@ public Mono<Void> processEvents(Flux<EventSummary> input) {
 }
 ```
 
-`processor.process(...)` giả định trả `Mono<Void>`. Con số `8` là **giới hạn số xử lý đồng thời** tại operator này, không phải giới hạn số hàng trả về từ Cassandra. Khi yêu cầu cần giữ thứ tự theo clustering, chọn `concatMap` hoặc chiến lược ordered concurrency có chủ đích; `flatMap` có thể hoàn tất **khác thứ tự**.
+`processor.process(...)` is assumed to return `Mono<Void>`. The `8` is the **concurrency cap** on this operator, not a cap on rows returned by Cassandra. When clustering order must be preserved, choose `concatMap` or an intentional ordered concurrency strategy; `flatMap` can finish **out of order**.
 
-## 5. Repository reactive: thuận tiện nhưng phải kiểm tra query shape
+## 5. Reactive repositories: convenient, but inspect the query shape
 
-Spring Data Cassandra có giao diện repository reactive cho truy vấn không blocking theo API:
+Spring Data Cassandra provides a reactive repository interface for non-blocking queries:
 
 ```java
 import java.time.LocalDate;
@@ -152,11 +152,11 @@ import org.springframework.data.cassandra.repository.Query;
 public interface EventRepository
         extends ReactiveCassandraRepository<EventEntity, EventKey> {
 
-    // Ví dụ derived query theo các field trong composite key.
+    // Derived query example using composite key fields.
     Flux<EventEntity> findByKeyTenantIdAndKeyDeviceIdAndKeyEventDay(
             String tenantId, String deviceId, LocalDate day);
 
-    // Giới hạn rõ tổng số hàng bằng CQL, phục vụ preview nhỏ.
+    // Explicit total row cap in CQL for small previews.
     @Query("SELECT * FROM events_by_device_day " +
            "WHERE tenant_id = ?0 AND device_id = ?1 " +
            "AND event_day = ?2 LIMIT 50")
@@ -165,17 +165,17 @@ public interface EventRepository
 }
 ```
 
-`EventEntity` và `EventKey` trong ví dụ được định nghĩa ở phần 6. `findPreview` là một query method trả `Flux`, nhưng CQL có **`LIMIT 50`**, nên tổng kết quả truy vấn bị chặn ở 50 hàng. `findBy...` không đặt giới hạn hàng; nếu client liên tục subscribe và tiêu thụ hết, hệ thống có thể đọc cả một partition lớn qua nhiều fetch page.
+`EventEntity` and `EventKey` are defined in Section 6. `findPreview` returns `Flux`, yet its CQL includes **`LIMIT 50`**, capping total query output at 50 rows. `findBy...` sets no row limit; if a client subscribes and drains it completely, the system can read an entire large partition across many fetch pages.
 
-**Khi nào `Flux` phù hợp?** Khi service cần xử lý tuần tự hoặc đẩy một tập hàng có quy mô đã được ràng buộc. **Khi nào cần API page rõ ràng?** Khi client muốn nhận một trang rồi chủ động yêu cầu trang tiếp theo, hoặc khi cần kiểm soát chặt bộ nhớ và cursor.
+**When does `Flux` fit?** When the service processes items incrementally or streams a bounded dataset. **When is an explicit page API needed?** When the client receives one page and explicitly requests the next, or when strict memory and cursor control is required.
 
-Không mặc định rằng một repository reactive trả về `Flux` sẽ tự sinh `Page<T>`/HTTP nextCursor. Không tự dùng `Pageable` như SQL `OFFSET` trong Cassandra: Cassandra sử dụng **paging state**, không có cơ chế offset lớn rẻ và tổng quát.
+Never assume a reactive repository returning `Flux` automatically generates `Page<T>` or an HTTP `nextCursor`. Never use `Pageable` like SQL `OFFSET` in Cassandra: Cassandra uses **paging state** and has no cheap general-purpose large offset mechanism.
 
-`ReactiveCassandraTemplate` là lựa chọn khác khi service cần tạo truy vấn qua mapping API thay vì query method cố định. Nó vẫn có thể phát các kết quả dạng reactive, nhưng **không nên suy rằng API template hoặc repository tự expose paging state thích hợp cho HTTP cursor**. Nếu cần kiểm soát chính xác một fetch page và token tiếp tục, có thể viết một read adapter dùng `CqlSession.executeAsync(...)` như mục 8, còn đường ghi/đọc entity thông thường vẫn dùng repository/template. Hai hướng có thể cùng tồn tại trong một service nếu giao diện và trách nhiệm được tách rõ.
+`ReactiveCassandraTemplate` is another option when queries must be constructed via mapping APIs rather than fixed repository methods. It still emits results reactively, yet **do not assume the template or repository API automatically exposes paging state suitable for HTTP cursors**. When you need exact control over a single fetch page and continuation token, write a read adapter using `CqlSession.executeAsync(...)` as shown in Section 8, while standard entity reads/writes continue using repositories or templates. Both patterns can coexist cleanly in one service with clear interface boundaries.
 
-## 6. Entity mapping và DTO cho trang dữ liệu nhỏ
+## 6. Entity mapping and DTOs for small data pages
 
-Entity phải ánh xạ đủ primary key theo schema:
+The entity must map the full primary key per schema:
 
 ```java
 import java.io.Serializable;
@@ -212,7 +212,7 @@ public class EventKey implements Serializable {
     private UUID eventId;
 
     public EventKey() {}
-    // Bổ sung constructor, getters/setters, equals() và hashCode().
+    // Add constructors, getters/setters, equals(), and hashCode().
 }
 ```
 
@@ -233,13 +233,13 @@ public class EventEntity {
     private String payload;
 
     public EventEntity() {}
-    // Bổ sung constructor và getters/setters.
+    // Add constructors and getters/setters.
 }
 ```
 
-Đây là hai **khung mapping**, chưa phải source hoàn chỉnh. Cột CQL `timestamp` thường ánh xạ sang Java `Instant`; `event_day date` sang `LocalDate`; `uuid` sang `UUID`. Nếu dùng `Instant` trong clustering key, phải giữ cách chuẩn hóa timestamp nhất quán, tránh việc writer và reader tạo ra các giá trị khóa khác độ chính xác.
+These are two **mapping skeletons**, not complete source files. CQL `timestamp` normally maps to Java `Instant`, `event_day date` to `LocalDate`, and `uuid` to `UUID`. When `Instant` is part of a clustering key, keep timestamp precision normalization consistent between writers and readers so key values never mismatch.
 
-API danh sách không nên trả thẳng entity nếu `payload` chứa nội dung lớn hoặc nhạy cảm. Dùng DTO gọn:
+List APIs should not return the raw entity if `payload` holds large or sensitive data. Use a lean DTO:
 
 ```java
 import java.time.Instant;
@@ -251,11 +251,11 @@ public record EventSummary(
         String eventType) {}
 ```
 
-Chọn cột tường minh ở CQL có thể giảm dữ liệu truyền qua mạng và số đối tượng Java. **Chỉ đổi entity sang DTO mà vẫn `SELECT *` không bảo đảm đã giảm payload Cassandra**; phải quan sát query thực tế và đo.
+Explicitly listing columns in CQL reduces network transfer and Java object allocations. **Switching an entity to a DTO while still running `SELECT *` does not guarantee Cassandra payload reduction**; inspect generated queries and measure.
 
-## 7. Một trang Cassandra không đồng nghĩa một trang HTTP
+## 7. One Cassandra page is not one HTTP page
 
-Java Driver 4 cho phép đặt `pageSize` trên statement. Ví dụ:
+Java Driver 4 allows setting `pageSize` on a statement. Example:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
@@ -269,9 +269,9 @@ SimpleStatement stmt = SimpleStatement.builder(
         .build();
 ```
 
-`setPageSize(100)` gợi ý kích thước trang fetch cho server/driver. Nó **không** khiến câu CQL chỉ có 100 hàng tổng cộng. Nếu ứng dụng tiếp tục gọi `fetchNextPage()` cho đến khi hết, toàn bộ result set vẫn có thể được chuyển đến ứng dụng, chỉ là theo nhiều lượt fetch.
+`setPageSize(100)` hints the fetch chunk size to the server and driver. It **does not** restrict the CQL query to 100 rows total. If the application keeps calling `fetchNextPage()` until exhausted, the entire result set will still be transferred, just across multiple fetches.
 
-Ngược lại:
+Conversely:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -282,19 +282,19 @@ WHERE tenant_id = ?
 LIMIT 100;
 ```
 
-`LIMIT 100` áp giới hạn **tổng** số hàng được trả về. Nếu cần trang tiếp theo sau 100 hàng, không thể đơn giản chạy lại cùng `LIMIT 100` rồi mong một trang mới. Cần một **paging state hợp lệ gắn với truy vấn** hoặc một cơ chế keyset pagination phù hợp schema.
+`LIMIT 100` caps the **total** rows returned. If you need the next page after those 100 rows, re-running the same `LIMIT 100` query will not yield a new page. You need a **valid paging state bound to the query** or a schema-compatible keyset pagination mechanism.
 
-### Vì sao trang fetch có thể không đủ 100 item?
+### Why might a fetched page contain fewer than 100 items?
 
-Page size là tham số điều khiển việc fetch, không phải cam kết “mỗi lần nhất định trả đúng 100 hàng”. Số hàng có thể ít hơn vì tập dữ liệu đã hết hoặc do hành vi server/protocol, tombstone, giới hạn tài nguyên và điều kiện thực thi; ứng dụng không được coi **trang thiếu 100** là chắc chắn đã hết nếu driver vẫn báo còn page tiếp theo.
+Page size controls fetch batching, not a guarantee that "every response contains exactly 100 rows." Fewer rows can arrive because the dataset ended or due to server/protocol behavior, tombstones, resource caps, and execution limits; the application must never treat a **short page (< 100)** as definitive end-of-data if the driver reports more pages remain.
 
-**Chỉ dùng cờ paging state/`hasMorePages()` và hợp đồng API đã định** để quyết định còn trang tiếp theo, không dùng `items.size() < pageSize` như điều kiện kết thúc tổng quát.
+**Rely solely on the paging state / `hasMorePages()` flag and your API contract** to determine whether more pages exist—never use `items.size() < pageSize` as a universal termination check.
 
-## 8. Java Driver 4 + Reactor: trả đúng một fetch page
+## 8. Java Driver 4 + Reactor: returning exactly one fetch page
 
-Khi API cần **một trang tại một thời điểm**, có thể sử dụng `CqlSession.executeAsync(...)` và chuyển `CompletionStage` thành `Mono`. Cách này cho phép lấy `AsyncResultSet.currentPage()` mà **không tự fetch mọi trang**.
+When an API needs **one page at a time**, use `CqlSession.executeAsync(...)` and adapt `CompletionStage` into `Mono`. This retrieves `AsyncResultSet.currentPage()` **without automatically fetching every page**.
 
-Ví dụ lớp đọc một partition:
+Example reader for one partition:
 
 ```java
 import java.time.Instant;
@@ -322,7 +322,7 @@ public final class EventPageReader {
         this.session = session;
     }
 
-    // nextState chỉ dùng nội bộ; không xuất trực tiếp thành API cursor.
+    // nextState is internal only; never expose it directly as an API cursor.
     public record PageSlice(
             List<EventSummary> items, PagingState nextState) {}
 
@@ -334,7 +334,7 @@ public final class EventPageReader {
                 || deviceId == null || deviceId.isBlank()
                 || day == null) {
             return Mono.error(new IllegalArgumentException(
-                    "Thiếu partition key"));
+                    "Missing partition key"));
         }
 
         return Mono.defer(() -> {
@@ -369,20 +369,20 @@ public final class EventPageReader {
 }
 ```
 
-**Điểm quan trọng của ví dụ:**
+**Key points of this example:**
 
-1. `Mono.defer(...)` hoãn **tạo và gửi statement** tới lúc publisher được subscribe; không phát request chỉ vì service tạo `Mono`.
-2. `executeAsync` dùng đường bất đồng bộ của Java Driver; **không gọi `session.execute` blocking** trên event loop.
-3. `currentPage()` chỉ ánh xạ **trang hiện có trong result set**, không tự lặp `fetchNextPage()` tới hết dữ liệu.
-4. `hasMorePages()` quyết định có khả năng tiếp tục. `PagingState` được lấy từ execution info của **trang vừa thực thi**; khi gọi trang sau phải dùng **đúng query shape và bind values**.
-5. `PageSlice` giữ **một danh sách nhỏ theo page size**, không gom toàn bộ mọi trang; bộ nhớ vẫn phụ thuộc kích thước hàng và số request đồng thời.
-6. Driver/spring phiên bản cụ thể có thể có điểm khác về dạng safe paging state và hỗ trợ truyền lại; hãy kiểm thử API `getSafePagingState()`/`setPagingState(...)` cùng phiên bản trong dự án.
+1. `Mono.defer(...)` defers **statement construction and dispatch** until the publisher is subscribed; creating `Mono` alone fires no request.
+2. `executeAsync` uses the Java Driver's asynchronous path; **never call blocking `session.execute`** on the event loop.
+3. `currentPage()` maps only the **page currently in the result set**, without looping `fetchNextPage()` through everything.
+4. `hasMorePages()` indicates whether continuation is possible. `PagingState` is extracted from the execution info of the **just-executed page**; subsequent calls must use the **exact same query shape and bind values**.
+5. `PageSlice` holds a **small list sized by page size**, never buffering all pages; memory still depends on row size and concurrent requests.
+6. Specific driver/Spring versions may differ in safe paging state representation and re-application support; test `getSafePagingState()`/`setPagingState(...)` on your exact project versions.
 
-`PagingState` trong ví dụ là đối tượng **nội bộ giữa các lần đọc**. Không trả `PagingState` hay Base64 thô cho client như một token có thể tùy ý sửa. Phần tiếp theo giải thích hợp đồng an toàn hơn.
+`PagingState` in this example is an **internal object between reads**. Never return raw `PagingState` or unauthenticated Base64 to clients as a freely editable token. The next section covers a safer contract.
 
-## 9. Thiết kế API cursor có ràng buộc query và tenant
+## 9. Designing a cursor API bound to query and tenant
 
-Ví dụ API:
+API example:
 
 ```text
 GET /tenants/{tenantId}/devices/{deviceId}/events
@@ -398,31 +398,31 @@ GET /tenants/{tenantId}/devices/{deviceId}/events
 }
 ```
 
-Đây là **ví dụ hợp đồng**, không phải một response thực được lấy từ cluster. Với một cursor chứa paging state, cần ràng buộc:
+This is a **contract illustration**, not a live cluster response. A cursor carrying paging state must bind:
 
-| Thuộc tính trong context/token | Vì sao phải giữ |
+| Context/token attribute | Why it must be preserved |
 | --- | --- |
-| `tenantId` đã xác thực | Không cho sử dụng cursor của tenant A để truy vấn tenant B |
-| `deviceId`, `day` | Cursor thuộc **đúng partition/filter** ban đầu |
-| Query version / projection version | Thay đổi câu CQL hoặc cột có thể khiến paging state không tương thích |
-| `pageSize` và các options liên quan | Tránh chuyển cursor sang một hợp đồng fetch khác không được kiểm thử |
-| Paging state của driver | Cho phép tiếp tục vị trí của truy vấn đã thực thi |
-| Thời điểm phát hành/hết hạn | Giảm rủi ro tái sử dụng token rất cũ |
-| Chữ ký chống sửa đổi | Ngăn client đổi các thuộc tính được server tin dùng |
+| Authenticated `tenantId` | Prevents using tenant A's cursor to query tenant B |
+| `deviceId`, `day` | Ensures the cursor belongs to the **original partition/filter** |
+| Query version / projection version | CQL or column changes can render paging state incompatible |
+| `pageSize` and related options | Prevents applying a cursor to an untested fetch contract |
+| Driver paging state | Resumes the exact position of the executed query |
+| Issue / expiration timestamp | Reduces risk of replaying very old tokens |
+| Tamper-evident signature | Stops clients from altering server-trusted attributes |
 
-Tối thiểu, token phải được **ký xác thực** và ràng buộc với user/tenant/quyền hiện hành; có thể mã hóa nếu không muốn lộ metadata. Khi nhận cursor:
+At minimum, tokens must be **cryptographically signed** and bound to the active user/tenant/permissions; encrypt them as well if metadata should not be visible. Upon receiving a cursor:
 
-1. Xác thực principal, tenant và quyền truy cập device.
-2. Xác minh chữ ký, thời hạn và giới hạn `pageSize`.
-3. Xác minh query identity, bind values và policy khớp request gốc.
-4. Khôi phục paging state theo API driver và kiểm tra tính tương thích của statement.
-5. Nếu token bị sửa, lỗi thời hoặc không phù hợp, trả lỗi client có chủ đích, **không thử fallback sang scan toàn bộ bảng**.
+1. Authenticate principal, tenant, and device access permissions.
+2. Verify signature, expiration, and `pageSize` bounds.
+3. Verify query identity, bind values, and policy match the original request.
+4. Restore paging state using the driver API and verify statement compatibility.
+5. If the token is tampered, expired, or mismatched, return an explicit client error—**never fall back to a full-table scan**.
 
-Không dùng trực tiếp `page=10000` hay SQL `OFFSET 100000`: Cassandra không có đường offset lớn rẻ tương đương cơ sở dữ liệu quan hệ. Paging state cũng không phải khóa định danh hàng, có thể chịu giới hạn khả năng sử dụng khi topology/data/query thay đổi.
+Never support `page=10000` or SQL `OFFSET 100000` directly: Cassandra has no cheap large-offset scan equivalent to relational databases. Paging state is also not a durable row identifier and can become unusable across topology, data, or query changes.
 
-## 10. Khi chỉ cần xử lý liên tục nhiều trang ở server
+## 10. Streaming multiple pages sequentially on the server
 
-Đôi lúc service không cần trả page cho HTTP client mà phải xử lý nhiều event trong một job. Có thể kết hợp API async của driver và Reactor để phát từng hàng mà không `collectList` toàn kết quả.
+Sometimes a service does not return pages to an HTTP client, but instead processes many events inside a job. You can combine the driver async API with Reactor to emit rows incrementally without `collectList`ing everything.
 
 ```java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
@@ -457,9 +457,9 @@ public Flux<EventSummary> streamPartition(
 }
 ```
 
-Ví dụ minh họa việc **theo tiếp các fetch page** bằng `expand`. Nó không có nghĩa Reactor bảo đảm tối đa một trang luôn ở trong bộ nhớ ở mọi thời điểm: `expand` có thể có đặc điểm prefetch/queue và cơ chế hủy cần kiểm chứng theo phiên bản Reactor; downstream có thể buffer thêm. Nếu cần một **bảo đảm cứng về số trang đang in-flight**, hãy xây một vòng lặp fetch nối tiếp có điều khiển nhu cầu hoặc tái sử dụng API `readPage` ở mục 8 trong một worker quản lý số trang rõ ràng.
+This illustrates **chaining page fetches** using `expand`. It does not mean Reactor guarantees strictly one page is ever in memory at any instant: `expand` has internal prefetch/queue behavior and cancellation semantics to verify for your Reactor version, and downstream may buffer further. If you need a **hard guarantee on in-flight pages**, build an explicit demand-driven fetch loop or reuse `readPage` from Section 8 inside a page-budgeted worker.
 
-Trong job:
+Inside a job:
 
 ```java
 return streamPartition(session, tenantId, deviceId, day)
@@ -467,16 +467,16 @@ return streamPartition(session, tenantId, deviceId, day)
         .then();
 ```
 
-`asyncSink.write` giả định trả `Mono<Void>`. Pipeline xử lý các phần tử không giữ mọi event ở `List`, nhưng vẫn cần **giới hạn thời gian chạy, tổng số hàng/partition và số job song song**. Nếu cancel giữa chừng, đã có page được driver fetch trước vẫn có thể tiêu tốn tài nguyên; không được xem cancellation là rollback hoặc dừng tức thì mọi I/O.
+`asyncSink.write` is assumed to return `Mono<Void>`. The pipeline processes elements without holding every event in a `List`, yet still needs **runtime budgets, total row/partition caps, and parallel-job limits**. If cancelled mid-stream, pages already pre-fetched by the driver still consume resources; never treat cancellation as rollback or instant I/O halt.
 
-## 11. Keyset pagination so với driver paging state
+## 11. Keyset pagination vs. driver paging state
 
-Ngoài paging state nội bộ của Cassandra, một số API có thể dùng **keyset cursor**: lưu chính các thành phần clustering key cuối trang để tiếp tục.
+Beyond Cassandra's internal paging state, some APIs use a **keyset cursor**: storing the clustering key components of the last item on the page to resume from there.
 
-Với schema `events_by_device_day`, thứ tự là `occurred_at DESC, event_id DESC`. Nếu chỉ giữ `occurred_at`, nhiều event cùng millisecond có thể bị **trùng hoặc bỏ sót**. Cần cả hai trường `occurred_at` và `event_id`, cùng tenant/device/day:
+In `events_by_device_day`, clustering order is `occurred_at DESC, event_id DESC`. Storing only `occurred_at` risks **duplicates or skipped events** when multiple events share a millisecond. You need both `occurred_at` and `event_id`, along with tenant/device/day:
 
 ```text
-Cursor keyset minh họa:
+Illustrative keyset cursor:
 {
   "tenant": "tenant-a",
   "device": "device-7",
@@ -486,45 +486,45 @@ Cursor keyset minh họa:
 }
 ```
 
-Không lấy nguyên ví dụ và ghép `WHERE occurred_at < ? OR event_id < ?` như SQL quan hệ. **CQL có ràng buộc riêng đối với clustering ranges, thứ tự và tuple conditions**. Cần kiểm chứng cú pháp phù hợp với khóa/clustering order/phiên bản Cassandra.
+Do not naively take the example and write `WHERE occurred_at < ? OR event_id < ?` as in relational SQL. **CQL has strict rules for clustering ranges, ordering, and tuple comparisons**. Verify exact syntax against your key structure, clustering order, and Cassandra version.
 
-| Cơ chế | Ưu điểm | Giới hạn |
+| Mechanism | Advantages | Limitations |
 | --- | --- | --- |
-| **Paging state** | Đúng vị trí tiếp tục của execution CQL, phù hợp phân trang tuần tự cùng query | Cursor gắn với query/options; phải bảo vệ token và xử lý state lỗi thời |
-| **Keyset theo clustering key** | Có thể diễn tả vị trí ở mức dữ liệu, rõ tie-breaker | CQL range và thứ tự phải hợp lệ; dữ liệu cập nhật/xóa có thể làm thay đổi tập kết quả |
-| **OFFSET số trang** | Quen với SQL | Không có phương án tổng quát chi phí thấp trong Cassandra |
+| **Paging state** | Exact CQL execution resumption point; fits sequential pagination of the same query | Bound to query/options; must protect token and handle stale state |
+| **Clustering-key keyset** | Expresses position at the data level with explicit tie-breaker | Range syntax and order must be valid; updates/deletes can shift the result set |
+| **Page-number OFFSET** | Familiar from SQL | No low-cost general mechanism in Cassandra |
 
-Với API “trang tiếp theo” của một partition ổn định, paging state là lựa chọn tự nhiên. Với feed có nhiều partition hoặc yêu cầu tiếp tục sau thời gian dài, keyset/thiết kế read model có thể cần được cân nhắc kỹ hơn.
+For a "next page" API over a stable partition, paging state is a natural fit. For multi-partition feeds or long-lived cursors, evaluate keyset pagination and read-model design carefully.
 
-## 12. Paging không tạo snapshot bất biến khi dữ liệu thay đổi
+## 12. Paging does not create an immutable snapshot when data changes
 
-Giả sử client lấy trang 1 lúc 10:00, rồi trang 2 lúc 10:03, trong khi writer vẫn chèn event mới vào đầu partition hoặc xóa event cũ. Cassandra **không cấp một snapshot giao dịch cố định của toàn bộ feed qua nhiều request chỉ vì client dùng cùng paging state**.
+Suppose a client fetches page 1 at 10:00 and page 2 at 10:03 while writers keep inserting newer events at the head of the partition or deleting older ones. Cassandra **does not provide a fixed transactional snapshot across requests just because the client reuses the same paging state**.
 
-Hệ quả cần kiểm thử:
+Consequences to test for:
 
-- Một event mới có thể xuất hiện ở đầu danh sách sau khi trang đầu đã được trả; client không nhất thiết nhìn thấy nó khi tiếp tục cursor cũ.
-- Event bị xóa hoặc hết hạn TTL có thể thay đổi số hàng/phần dữ liệu của các trang sau.
-- Khi lọc/trộn nhiều partition, việc hợp nhất kết quả có thể tạo **trùng/bỏ sót** nếu thiếu một quy tắc thứ tự toàn cục và checkpoint.
-- Tăng consistency level không tự biến chuỗi nhiều trang thành một transaction snapshot.
+- Newer events may appear at the top of the list after page 1 was returned; the client will not necessarily see them when advancing an older cursor.
+- Deleted or TTL-expired events can shrink or shift items in later pages.
+- When merging/filtering across partitions, combining streams can produce **duplicates or gaps** without global ordering rules and checkpoints.
+- Raising consistency level does not turn multi-page pagination into a snapshot transaction.
 
-Đối với dashboard, đây có thể là đặc tính chấp nhận được. Với **báo cáo cần tính lặp lại chính xác**, nên xác định cutoff/watermark, nguồn dữ liệu bất biến hoặc quy trình snapshot riêng, thay vì chỉ cố điều chỉnh page size.
+For dashboards, this is often acceptable. For **reports requiring exact repeatability**, define a cutoff/watermark, immutable source data, or a dedicated snapshot pipeline rather than trying to tweak page size.
 
-## 13. Nhiều ngày và nhiều partition: kiểm soát fan-out
+## 13. Multiple days and partitions: controlling fan-out
 
-Một service có thể muốn lấy 100 event mới nhất trong **7 ngày**. Vì schema partition theo ngày, service phải truy vấn tối đa 7 partition ngày (hoặc nhiều bucket hơn tùy chiến lược sharding).
+A service might want the 100 newest events across **7 days**. Because the schema partitions by day, the service must query up to 7 daily partitions (or more buckets depending on sharding).
 
-**Không có một paging state duy nhất** tự hợp nhất toàn bộ các truy vấn riêng thành một feed được sắp xếp toàn cục. Cần quyết định:
+**No single paging state** automatically merges separate queries into one globally sorted feed. You must decide:
 
-1. Có chấp nhận đọc từng ngày theo thứ tự ưu tiên rồi mới chuyển sang ngày trước không?
-2. Mỗi partition dùng page size bao nhiêu, tổng số row tối đa?
-3. Có bao nhiêu request/page được phép in-flight đồng thời?
-4. Nếu merge nhiều ngày, tie-breaker là gì? Cần sắp xếp bằng `occurred_at + event_id` hay một thứ tự nghiệp vụ khác?
-5. Cursor API cần lưu vị trí của **từng partition** hay một read model khác để tránh fan-out?
+1. Is reading day by day in priority order acceptable before moving to the prior day?
+2. What page size and max row budget apply per partition?
+3. How many requests/pages may run in flight concurrently?
+4. When merging multiple days, what is the tie-breaker? Sort by `occurred_at + event_id` or another business order?
+5. Must the API cursor track positions for **each partition**, or should another read model eliminate fan-out?
 
-Một pattern nguy hiểm:
+A dangerous pattern:
 
 ```java
-// KHÔNG nên làm khi 7 partition có thể chứa hàng triệu event.
+// DO NOT do this when 7 partitions may hold millions of events.
 Mono<List<EventSummary>> everything = Flux.fromIterable(days)
         .flatMap(day -> repository
                 .findByKeyTenantIdAndKeyDeviceIdAndKeyEventDay(
@@ -533,71 +533,71 @@ Mono<List<EventSummary>> everything = Flux.fromIterable(days)
         .collectList();
 ```
 
-Đoạn này vừa có thể tạo **nhiều truy vấn đồng thời** (do `flatMap`) vừa giữ toàn bộ các hàng của nhiều ngày trong bộ nhớ. Nếu cần top 100 toàn tuần, hãy thiết kế **merge có giới hạn**, hoặc read model cho feed theo tenant/device/tuần với partition được bucket hợp lý; đo chi phí đọc thay vì dựa vào một `List` khổng lồ.
+This both fires **many concurrent queries** (via `flatMap`) and buffers every row from multiple days in memory. If you need a weekly top 100, design a **bounded merge** or a weekly tenant/device feed read model with sensibly sized buckets; measure read cost rather than relying on a giant `List`.
 
-**Không có tối ưu một dòng code thay thế mô hình hóa partition:** tăng page size, dùng `parallel()` hay chuyển `List` thành `Flux` không biến một truy vấn fan-out thành một point lookup.
+**No one-line code tweak replaces partition modeling:** increasing page size, calling `parallel()`, or swapping `List` for `Flux` never turns a fan-out query into a single-partition lookup.
 
-## 14. Tránh buffer không giới hạn và quản lý concurrency
+## 14. Avoiding unbounded buffers and managing concurrency
 
-Các operator Reactor có thể ảnh hưởng bộ nhớ mạnh:
+Reactor operators can heavily impact memory:
 
-| Operator/thói quen | Nguy cơ | Thay thế khi phù hợp |
+| Operator / habit | Risk | Better alternative |
 | --- | --- | --- |
-| `collectList()` | Giữ toàn bộ item trước khi hoàn tất | Xử lý từng item, hoặc gom **một fetch page có giới hạn** |
-| `buffer()` không tham số | Có thể giữ nhiều item tùy luồng | `buffer(n)` có `n` nhỏ và giới hạn upstream |
-| `sort()` | Thường phải giữ toàn bộ dữ liệu để sắp xếp | Tận dụng clustering order ở Cassandra, giới hạn tập dữ liệu |
-| `cache()` trên Flux lớn | Lưu lại nhiều item trong memory | Cache DTO/summary với TTL và giới hạn dung lượng phù hợp |
-| `onBackpressureBuffer()` không giới hạn | Dồn tồn đọng vào heap | Bounded buffer, giảm concurrency hoặc cơ chế điều tiết nguồn |
-| `flatMap` không xét concurrency | Quá nhiều inner subscriptions/in-flight | `flatMap(mapper, concurrency)` với ngân sách rõ |
-| `block()` trên WebFlux event loop | Chặn thread, tăng tail latency | API reactive/async, không blocking; cô lập blocking bắt buộc |
-| Gọi `subscribe()` thủ công trong service | Mất liên kết lifecycle, error/cancellation | Trả `Mono`/`Flux` cho tầng gọi quản lý |
+| `collectList()` | Retains every item until completion | Process item by item, or collect **one bounded fetch page** |
+| `buffer()` with no args | Can accumulate arbitrarily many items | `buffer(n)` with small `n` and bounded upstream |
+| `sort()` | Must hold entire dataset to sort | Rely on Cassandra clustering order and bound the dataset |
+| `cache()` on large `Flux` | Pins many items in memory | Cache DTOs/summaries with TTL and capacity bounds |
+| Unbounded `onBackpressureBuffer()` | Dumps backlog onto heap | Bounded buffer, lower concurrency, or source throttling |
+| Unbounded `flatMap` | Too many concurrent inner subscriptions/in-flight calls | `flatMap(mapper, concurrency)` with explicit budget |
+| `block()` on WebFlux event loop | Stalls threads, inflates tail latency | True reactive/async APIs; isolate unavoidable blocking |
+| Manual `subscribe()` in services | Detaches lifecycle, error, and cancellation tracking | Return `Mono`/`Flux` to the caller |
 
-Trong HTTP API, giới hạn **pageSize tối đa ở server**, không tin client gửi `pageSize=1000000`. Giới hạn đồng thời theo user/tenant, kiểm soát timeout, số byte trung bình mỗi row và thời gian giữ connection. 100 hàng có payload vài megabyte có thể vẫn tốn rất nhiều bộ nhớ: page size chỉ là một phần ngân sách.
+In HTTP APIs, enforce a **server-side max `pageSize`**—never trust a client sending `pageSize=1000000`. Cap concurrency per user/tenant, control timeouts, monitor average row bytes, and limit connection hold times. Even 100 rows with multi-megabyte payloads consume huge memory: page size is only part of the budget.
 
-### Những điều backpressure không thể bảo đảm
+### What backpressure cannot guarantee
 
-Backpressure hoạt động theo khả năng hợp tác của publisher/upstream. Một thư viện bridging driver sang Reactor có thể fetch trước để tối ưu throughput, và các operator có thể queue dữ liệu. Muốn đánh giá đúng, cần **đo heap và số fetch page thực tế** khi downstream cố ý chậm, không chỉ nhìn tên `Flux` hoặc `request(1)`.
+Backpressure relies on upstream publisher cooperation. A driver-to-Reactor bridge may prefetch to sustain throughput, and operators maintain internal queues. To evaluate real behavior, **measure heap usage and actual fetch counts** with a deliberately slow downstream instead of looking only at `Flux` or `request(1)`.
 
-## 15. Timeout, lỗi giữa trang và cách tiếp tục
+## 15. Timeouts, mid-pagination errors, and recovery
 
-Giả sử trang 1 đã được trả cho client, nhưng trang 2 bị timeout hoặc một replica trở nên unavailable:
+Suppose page 1 succeeded, and page 2 times out or a replica becomes unavailable:
 
-- **Không tự lấy trang đầu rồi bỏ 100 hàng** như cách giả lập offset.
-- Không mặc định cursor cũ vẫn hợp lệ nếu schema/query shape hay filter đã đổi.
-- Không trả một trang trống và `nextCursor=null` khi thực tế là **lỗi chưa đọc xong**; client sẽ hiểu nhầm dữ liệu đã hết.
-- Nếu request bị retry, cần bảo đảm **cùng query, bind values, quyền tenant và cursor**; với dữ liệu đang thay đổi, vẫn có thể gặp thay đổi kết quả.
-- Phân biệt `timeout`/unavailable với “không có hàng”, và ghi metrics theo page index, request ID, query version.
+- **Never re-fetch from page 1 and skip 100 rows** to simulate offsets.
+- Never assume an old cursor remains valid if schema, query shape, or filters changed.
+- Never return an empty page with `nextCursor=null` when the real cause is an **incomplete read error**; clients will mistakenly think data ended.
+- On retry, ensure the **exact same query, bind values, tenant permissions, and cursor**; with live mutable data, results may still shift.
+- Distinguish `timeout`/unavailable from "no rows," and emit metrics tagged by page index, request ID, and query version.
 
-Trong Reactor, dùng `onErrorResume` chỉ khi có **chính sách fallback hợp lệ**. Ví dụ nguy hiểm:
+In Reactor, use `onErrorResume` only when a **valid fallback policy** exists. Dangerous example:
 
 ```java
-// SAI VỀ NGỮ NGHĨA: biến lỗi Cassandra thành trang kết thúc.
+// SEMANTICALLY WRONG: turns a Cassandra error into the final page.
 return pageReader.readPage(tenantId, deviceId, day, state)
         .onErrorReturn(new EventPageReader.PageSlice(
                 List.of(), null));
 ```
 
-Nên trả lỗi API có thể hiểu được, cho phép client retry với cursor cũ khi được phép, hoặc báo partial result theo hợp đồng đã thiết kế. **Một lỗi đọc không chứng minh partition đã hết dữ liệu.**
+Return an intelligible API error, let clients retry with the prior cursor when permitted, or return an explicit partial-result contract. **A read failure does not prove the partition is out of rows.**
 
-## 16. Kiểm thử reactive paging đúng những điều khó
+## 16. Testing the hard parts of reactive paging
 
-Một test chỉ mong `Flux.take(10)` trả 10 entity chưa chứng minh không có request đọc trước hoặc không có buffer lớn. Nên kết hợp test logic, integration test và đo đường fetch:
+A test merely asserting `Flux.take(10)` returns 10 entities proves neither absence of prefetching nor bounded buffers. Combine logic tests, integration tests, and fetch-path measurements:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Cùng partition có 250 event, page size 100 | Lặp page được 250 event, không trùng/thiếu trong bộ dữ liệu **cố định** |
-| Một partition chỉ có 37 event | Một page có 37 và **không có next** |
-| Trang trả ít hơn page size nhưng `hasMorePages=true` | Service không kết thúc sớm chỉ vì số item |
-| Cursor thuộc tenant A được dùng với tenant B | Bị từ chối, không bị thay bind values âm thầm |
-| Cursor bị sửa, sai query version hoặc quá hạn | Bị từ chối rõ ràng, không chạy scan dự phòng |
-| Downstream xử lý chậm | Heap và số trang in-flight bị giới hạn theo ngân sách |
-| Subscriber cancel giữa trang | Không trả dữ liệu sai; I/O đã phát có thể vẫn kết thúc |
-| Query không có partition key | Bị từ chối từ thiết kế/test, không thêm `ALLOW FILTERING` |
-| Dữ liệu chèn/xóa giữa trang | Hợp đồng không hứa snapshot toàn cục |
-| Lỗi đọc trang 2 | Không trả `next=null` như đã hết |
-| Nhiều ngày/partition | Số request đồng thời và merge/fan-out có giới hạn |
+| Single partition with 250 events, page size 100 | Iterating pages yields 250 events with no duplicates/gaps on a **static** dataset |
+| Partition with only 37 events | One page of 37 items and **no next cursor** |
+| Page has fewer than `pageSize` items yet `hasMorePages=true` | Service does not prematurely terminate pagination |
+| Tenant A cursor passed to Tenant B | Rejected, never silently re-bound |
+| Tampered, wrong-version, or expired cursor | Explicitly rejected; never falls back to full scan |
+| Slow downstream consumer | Heap and in-flight pages stay within budget |
+| Subscriber cancels mid-page | Does not emit corrupt data; already-sent I/O may still finish |
+| Query missing partition key | Rejected in design/tests; never adds `ALLOW FILTERING` |
+| Concurrent inserts/deletes between pages | Contract does not promise a global snapshot |
+| Page 2 read failure | Never returns `next=null` as if exhausted |
+| Multiple days/partitions | Concurrent requests and merge/fan-out remain bounded |
 
-### StepVerifier cho một trang
+### StepVerifier for a single page
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -611,95 +611,95 @@ void firstPageHasBoundedItems() {
                     java.time.LocalDate.of(2026, 11, 25), null))
         .assertNext(page -> {
             assertTrue(page.items().size() <= 100);
-            // Kiểm thử nextState bằng fixture có nhiều hơn 1 trang.
+            // Test nextState using a fixture with more than 1 page.
         })
         .verifyComplete();
 }
 ```
 
-Đây là **đoạn phương thức test** đặt trong lớp integration test có `reader` được khởi tạo từ `CqlSession` và fixture Cassandra thật. Assert giới hạn một trang không chứng minh đủ mọi thuộc tính. Cần thêm test duyệt hết các trang có dữ liệu cố định để kiểm tra tính toàn vẹn theo primary key, và test fault injection để kiểm tra xử lý lỗi giữa trang.
+This is a **test method fragment** inside an integration test class with `reader` wired to a real `CqlSession` and Cassandra fixture. Asserting one page's upper bound is not enough on its own. Add tests iterating all pages over static data to check primary-key completeness, plus fault-injection tests for mid-pagination errors.
 
-### Đo memory và số fetch page
+### Measuring memory and page fetches
 
-Trong một test tải nhỏ nhưng đại diện:
+In a small but representative load test:
 
-1. Nạp một partition với đủ dữ liệu để có **nhiều trang fetch**, không chỉ một trang.
-2. Cho downstream xử lý chậm có kiểm soát; quan sát heap, GC, số subscription, fetch calls và p95/p99.
-3. So sánh cách xử lý từng page với cách `collectList()` toàn bộ; cả hai phải đọc **cùng dữ liệu**.
-4. Tăng page size theo từng mức rồi đo throughput/bytes/memory; không chọn chỉ bằng cảm giác.
-5. Dùng số request đồng thời thực tế, vì mỗi request có thể giữ một page và DTO riêng.
-6. Thử cancellation, timeout và sửa cursor/schema để xác nhận không leak resource hay đưa ra trang giả.
+1. Populate a partition with enough data to span **multiple fetch pages**, not just one.
+2. Throttle downstream consumption deliberately; observe heap, GC, subscription count, fetch calls, and p95/p99 latency.
+3. Compare page-by-page processing against full `collectList()`; both must read the **same dataset**.
+4. Step page size across multiple values and measure throughput, bytes, and memory—never pick by guesswork.
+5. Use realistic concurrent request counts, since each request holds its own page and DTOs.
+6. Test cancellation, timeouts, and tampered cursors/schemas to confirm zero resource leaks and zero bogus pages.
 
-Không chạy phép thử cố tình tiêu tốn heap hoặc network trên cluster production. Mock `Flux` có thể kiểm tra operator, nhưng **không mô phỏng đầy đủ driver paging, Cassandra topology hoặc chi phí I/O**.
+Never run intentional heap- or network-exhaustion experiments on a production cluster. Mocked `Flux` tests validate operators, yet **never accurately simulate driver paging, Cassandra topology, or I/O costs**.
 
-## 17. Sai lầm phổ biến và cách sửa
+## 17. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Appropriate fix |
 | --- | --- | --- |
-| `Flux` nghĩa là không bao giờ đầy heap | Operator vẫn có thể gom/buffer vô hạn | Kiểm soát `collectList`, `sort`, `cache`, concurrency và page size |
-| `setPageSize(100)` nghĩa là chỉ trả 100 hàng tổng cộng | Ứng dụng có thể fetch tiếp tới hết | `LIMIT` cho giới hạn tổng; paging state cho trang tiếp theo |
-| `LIMIT 100` rồi chạy lại để lấy “trang 2” | Lặp trang đầu | Paging state hoặc keyset cursor đúng query |
-| Dùng `items.size()<pageSize` để kết luận hết | Trang fetch có thể ngắn nhưng vẫn còn dữ liệu | Kiểm tra `hasMorePages` |
-| Trả raw paging state ra URL không bảo vệ | Cursor bị sửa hoặc dùng xuyên tenant | Token ký, kiểm tra identity/query/expiry |
-| Tự tạo `OFFSET` bằng cách đọc bỏ N hàng | Chi phí tăng theo N | Cassandra paging/keyset và query design |
-| `flatMap` tất cả ngày rồi `collectList` | Fan-out và heap tăng mạnh | Giới hạn số partition/request, merge có giới hạn |
-| `block()` trên WebFlux event loop | Giảm khả năng phục vụ đồng thời | Dùng async/reactive API |
-| Bỏ lỗi trang 2 rồi trả trang trống | Client mất dữ liệu mà tưởng hết | Phân biệt lỗi với end-of-data |
-| Tăng page size để chữa query chậm | Có thể tăng byte/heap/tombstone cost | Đo truy vấn, partition, TTL và replica latency |
-| Cancel Flux nghĩa Cassandra ngừng ngay mọi I/O | Fetch đã gửi vẫn có thể hoàn tất | Đo cancellation và kiểm soát in-flight requests |
-| Trả thẳng entity chứa `payload` | Lộ trường nội bộ và chuyển dữ liệu lớn | Projection/DTO và SELECT các cột cần thiết |
+| Assuming `Flux` means heap can never fill | Operators can still buffer/collect unboundedly | Guard `collectList`, `sort`, `cache`, concurrency, and page size |
+| Assuming `setPageSize(100)` caps total rows at 100 | App can still fetch until exhausted | `LIMIT` for total cap; paging state for next page |
+| Running `LIMIT 100` again for "page 2" | Repeats the first page | Paging state or keyset cursor matched to the query |
+| Using `items.size()<pageSize` to detect end | Short pages can occur while more data exists | Check `hasMorePages` |
+| Exposing raw paging state in unprotected URLs | Cursors get tampered or reused across tenants | Signed tokens checking identity, query, and expiry |
+| Faking `OFFSET` by reading and skipping N rows | Cost scales linearly with N | Cassandra paging/keyset and query design |
+| `flatMap` all days then `collectList` | Fan-out and heap explode | Bound partitions/requests and use bounded merges |
+| `block()` on WebFlux event loop | Cuts concurrent request capacity | Use true async/reactive APIs |
+| Swallowing page-2 error and returning empty page | Clients lose data thinking feed ended | Distinguish errors from end-of-data |
+| Increasing page size to fix slow queries | Can worsen bytes/heap/tombstone cost | Inspect query, partitions, TTLs, and replica latency |
+| Assuming cancelling `Flux` stops Cassandra I/O instantly | Dispatched fetches may still complete | Measure cancellation and cap in-flight requests |
+| Returning raw entities containing `payload` | Exposes internal fields and transfers huge blobs | Projections/DTOs and explicit column selection |
 
-## 18. Checklist triển khai API reactive có paging
+## 18. Checklist for implementing reactive paged APIs
 
-1. **Chốt truy vấn nghiệp vụ:** full partition key, clustering order và số bucket phải đọc.
-2. **Chọn hình dạng đầu ra:** DTO chỉ gồm trường API cần và thông tin cần cho cursor.
-3. **Phân biệt ba giới hạn:** CQL `LIMIT`, fetch `pageSize`, API `pageSize`.
-4. **Không thu thập toàn result:** tránh `collectList`/buffer không giới hạn; nếu gom, chỉ gom **một page có chặn**.
-5. **Dùng async/reactive thực sự:** không gọi API blocking trong WebFlux event loop.
-6. **Kiểm soát query execution:** một page → `currentPage` → next paging state, không fetch tất cả cho một HTTP response.
-7. **Bảo vệ cursor:** ký/ràng buộc tenant, filter, query version, hạn dùng và kích thước trang.
-8. **Giới hạn tài nguyên:** page size tối đa, timeout, in-flight pages, concurrency theo tenant và bytes per row.
-9. **Phân biệt lỗi với hết dữ liệu:** timeout/unavailable không được chuyển thành trang rỗng giả.
-10. **Không hứa snapshot:** dữ liệu thay đổi giữa trang, multi-partition feed cần hợp đồng riêng.
-11. **Quan sát trong thực tế:** heap, GC, số fetch, p95/p99, bytes, tombstone, replica latency và cancellation.
-12. **Kiểm thử cả tích hợp lẫn fault:** trang ngắn, trang cuối, token sai, cancel, timeout, multi-bucket và downstream chậm.
+1. **Lock down the query shape:** full partition key, clustering order, and number of buckets touched.
+2. **Shape output payloads:** DTOs containing only needed API fields and cursor data.
+3. **Separate the three limits:** CQL `LIMIT`, fetch `pageSize`, API `pageSize`.
+4. **Never collect entire results:** avoid unbounded `collectList`/buffers; collect at most **one bounded page**.
+5. **Stay genuinely async/reactive:** no blocking calls on the WebFlux event loop.
+6. **Control execution:** one page -> `currentPage` -> next paging state, never fetching everything for one HTTP response.
+7. **Secure cursors:** sign and bind tenant, filters, query version, expiration, and page size.
+8. **Cap resources:** max page size, timeouts, in-flight pages, per-tenant concurrency, and bytes per row.
+9. **Separate errors from end-of-data:** never turn timeouts or unavailable errors into fake empty pages.
+10. **Never promise snapshots:** data can change between pages; multi-partition feeds need explicit contracts.
+11. **Measure in practice:** heap, GC, fetch counts, p95/p99, bytes, tombstones, replica latency, and cancellations.
+12. **Test both integration and faults:** short pages, last page, invalid tokens, cancellation, timeouts, multi-bucket, and slow consumers.
 
-## 19. Bài tập tình huống
+## 19. Scenario exercises
 
-**Tình huống A — `collectList` trên `Flux`.** Developer thay `List<EventEntity>` bằng `Flux<EventEntity>` nhưng controller lại gọi `collectList()` để trả toàn bộ partition có 2 triệu hàng. Có được coi là streaming an toàn bộ nhớ không?
+**Scenario A — `collectList` on `Flux`.** A developer replaces `List<EventEntity>` with `Flux<EventEntity>`, yet the controller calls `collectList()` to return an entire 2-million-row partition. Is this memory-safe streaming?
 
-**Đáp án gợi ý:** Không. `collectList()` vẫn giữ tất cả hàng trong `List`; `Flux` chỉ đổi kiểu upstream. Cần giới hạn truy vấn, trả trang hoặc xử lý từng phần tử bằng pipeline không gom toàn bộ.
+**Suggested answer:** No. `collectList()` still retains all rows in a `List`; `Flux` only changed the upstream type. Bound the query, return pages, or process elements through a non-collecting pipeline.
 
-**Tình huống B — Page size và tổng số hàng.** CQL không có `LIMIT`, driver dùng `setPageSize(100)`, service gọi `fetchNextPage()` đến khi hết. Tổng cộng có 250.000 hàng. Service có thể tải cả 250.000 hàng không?
+**Scenario B — Page size vs. total rows.** CQL has no `LIMIT`, the driver uses `setPageSize(100)`, and the service calls `fetchNextPage()` until done. Total rows = 250,000. Can the service end up loading all 250,000 rows?
 
-**Đáp án gợi ý:** Có nếu service tiếp tục fetch tất cả các trang. Page size chỉ chia nhỏ lượt fetch, không chặn tổng; phải giới hạn số trang, `LIMIT` hoặc hợp đồng xử lý streaming.
+**Suggested answer:** Yes, if it keeps fetching all pages. Page size only chunks fetches without capping totals; bound page count, `LIMIT`, or streaming contracts.
 
-**Tình huống C — Trang ngắn.** Page size là 100 nhưng trang đầu chỉ có 71 hàng, trong khi `AsyncResultSet.hasMorePages()` là `true`. Nên kết thúc pagination không?
+**Scenario C — Short page.** Page size is 100, yet the first page returns only 71 rows while `AsyncResultSet.hasMorePages()` is `true`. Should pagination stop?
 
-**Đáp án gợi ý:** Không. Không suy ra hết từ kích thước trang; dựa vào cờ paging state/driver và hợp đồng API.
+**Suggested answer:** No. Never infer completion from page item count; rely on the driver's paging state flag and API contract.
 
-**Tình huống D — Cursor khác tenant.** Client lấy `nextCursor` cho tenant A rồi sửa URL thành tenant B. Có nên chạy query cho B với cursor A không?
+**Scenario D — Cross-tenant cursor.** A client gets `nextCursor` for tenant A and edits the URL to tenant B. Should the server run the query for B with A's cursor?
 
-**Đáp án gợi ý:** Không. Cursor phải được ký và ràng buộc tenant/filter/query, đồng thời kiểm tra authorization ở lần gọi sau.
+**Suggested answer:** No. Cursors must be signed and bound to tenant/filter/query, with authorization re-verified on every call.
 
-**Tình huống E — Trang hai bị timeout.** Service bắt timeout rồi trả `items=[]; nextCursor=null` để client không báo lỗi. Vấn đề?
+**Scenario E — Page 2 timeout.** The service catches a timeout and returns `items=[]; nextCursor=null` so the client sees no error. What is the problem?
 
-**Đáp án gợi ý:** Làm sai semantics: client hiểu toàn bộ dữ liệu đã hết. Nên trả lỗi hoặc partial-result contract rõ ràng, bảo toàn cursor hợp lệ để retry.
+**Suggested answer:** It corrupts semantics: the client assumes all data was read. Return an explicit error or documented partial-result contract preserving the valid cursor for retry.
 
-**Tình huống F — Nhiều ngày.** API muốn “100 event mới nhất tuần này”, truy vấn bảy partition ngày, `flatMap` rồi `collectList` tất cả, cuối cùng sort và lấy 100. Có tối ưu không?
+**Scenario F — Multiple days.** An API wants "100 newest events this week," queries seven daily partitions with `flatMap`, `collectList`s everything, then sorts and takes 100. Is this optimal?
 
-**Đáp án gợi ý:** Không. Fan-out và gom quá nhiều hàng trước khi chọn top K. Cần giới hạn từng partition, merge có ngân sách, hoặc thiết kế read model phục vụ feed nhiều ngày.
+**Suggested answer:** No. It fans out and buffers far too many rows before picking top K. Bound per-partition reads, use a bounded merge, or design a multi-day feed read model.
 
-**Tình huống G — Backpressure.** Một service gọi `limitRate(16)` rồi khẳng định Cassandra không bao giờ fetch quá 16 hàng một lần. Khẳng định đúng không?
+**Scenario G — Backpressure.** A service calls `limitRate(16)` and claims Cassandra will never fetch more than 16 rows at once. Is that true?
 
-**Đáp án gợi ý:** Không. `limitRate` điều chỉnh nhu cầu item Reactor, còn CQL page size/fetch/prefetch có cơ chế riêng. Cần đo số fetch và bộ nhớ thực tế.
+**Suggested answer:** No. `limitRate` shapes Reactor item demand, whereas CQL page size, driver fetches, and prefetch have their own mechanics. Measure actual fetches and memory.
 
-**Tình huống H — Dữ liệu thay đổi giữa hai trang.** Trang đầu đọc lúc 10:00, trang thứ hai lúc 10:03 khi writer vừa thêm/xóa sự kiện. API có thể cam kết snapshot toàn bộ feed ở 10:00 không?
+**Scenario H — Mutating data between pages.** Page 1 is read at 10:00 and page 2 at 10:03 while writers insert and delete events. Can the API guarantee a consistent 10:00 feed snapshot?
 
-**Đáp án gợi ý:** Không chỉ bằng paging state. Nếu cần snapshot nhất quán theo thời điểm, phải thiết kế nguồn dữ liệu/cutoff hoặc quy trình snapshot riêng.
+**Suggested answer:** Not from paging state alone. Point-in-time consistent snapshots require dedicated cutoff/watermark rules, immutable data, or a snapshot workflow.
 
-## Kết luận
+## Conclusion
 
-**Đọc theo trang và tránh gom toàn bộ kết quả vào bộ nhớ** trong Spring Data Cassandra đòi hỏi kiểm soát đồng thời **mô hình partition**, **kích thước fetch page của Java Driver**, **nhu cầu/backpressure của Reactor** và **hợp đồng trang API**. `Flux` không tự bảo đảm bộ nhớ nhỏ; `collectList`, buffer hoặc fan-out có thể làm mất lợi ích reactive. `setPageSize(n)` cũng không có nghĩa tổng kết quả bị giới hạn ở `n`.
+**Reading by page and avoiding buffering full results in memory** in Spring Data Cassandra requires coordinating **partition modeling**, **Java Driver fetch page size**, **Reactor demand/backpressure**, and **API pagination contracts**. `Flux` alone does not guarantee low memory usage; `collectList`, buffers, or fan-out can erase reactive benefits. Likewise, `setPageSize(n)` does not mean total results are capped at `n`.
 
-Hãy theo trình tự **thiết kế CQL theo full partition key → SELECT cột cần thiết → giới hạn page size và concurrency → đọc `currentPage`/giữ paging state → bảo vệ cursor theo tenant/query → xử lý cancellation, timeout và dữ liệu thay đổi → đo heap, fetch và p95/p99**. Khi cần xử lý hàng loạt, hãy streaming với ngân sách rõ ràng; khi phục vụ HTTP, hãy trả **từng trang thực sự** thay vì một `Flux` cuối cùng lại bị gom toàn bộ.
+Follow the sequence: **design CQL around full partition keys -> SELECT only needed columns -> cap page size and concurrency -> read `currentPage`/persist paging state -> secure cursors by tenant and query -> handle cancellation, timeouts, and live data shifts -> measure heap, fetches, and p95/p99**. For batch jobs, stream within strict budgets; for HTTP endpoints, return **true pages** rather than a `Flux` that quietly gets collected into memory.

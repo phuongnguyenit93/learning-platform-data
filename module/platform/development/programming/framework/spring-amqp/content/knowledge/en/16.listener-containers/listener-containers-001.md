@@ -1,28 +1,28 @@
-# Vai trò listener container trong luồng nhận, xử lý và xác nhận
+# Role of the Listener Container in the Receive, Process, and Acknowledge Flow
 
-Khi viết một phương thức `@RabbitListener`, lập trình viên thường chỉ thấy vài dòng Java: nhận đối tượng, gọi service nghiệp vụ và trả về. Nhưng để phương thức đó được gọi, Spring AMQP cần một thành phần sống lâu, kết nối với RabbitMQ, đăng ký consumer, nhận delivery, chuyển đổi dữ liệu, phân phối công việc, xử lý exception và xác nhận thông điệp với broker. Thành phần đó là **listener container**.
+When writing a `@RabbitListener` method, developers usually only see a few lines of Java: receive an object, call a business service, and return. However, for that method to be invoked, Spring AMQP needs a long-lived component that connects to RabbitMQ, registers a consumer, receives deliveries, converts data, dispatches work, handles exceptions, and acknowledges messages with the broker. That component is the **listener container**.
 
-Bài thuộc chương **Listener container** của module **SPRING_AMQP**. Nội dung đặt listener container vào luồng tích hợp RabbitMQ với `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; đồng thời giải thích ACK/NACK, retry, dead-letter, giao dịch và quan sát hệ thống nhằm xây dựng xử lý bất đồng bộ đáng tin cậy.
+This article belongs to the **Listener container** chapter of the **SPRING_AMQP** module. It places the listener container within the RabbitMQ integration flow alongside `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, while explaining ACK/NACK, retry, dead-lettering, transactions, and observability to build reliable asynchronous processing.
 
-> **Ý chính:** `@RabbitListener` mô tả **phương thức xử lý**; listener container quản lý **consumer và vòng đời nhận message**; RabbitMQ queue lưu/phân phối message; còn business handler quyết định điều gì được xem là **xử lý thành công**.
+> **Key takeaway:** `@RabbitListener` describes the **handler method**; the listener container manages the **consumer and message consumption lifecycle**; the RabbitMQ queue stores/distributes messages; and the business handler decides what counts as **successful processing**.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Mô tả đường đi từ `RabbitTemplate.convertAndSend(...)` tới `@RabbitListener`, bao gồm vai trò exchange, binding, queue và listener container.
-2. Phân biệt `@RabbitListener`, listener endpoint, listener container factory, container instance và `RabbitListenerEndpointRegistry`.
-3. Giải thích cơ chế nhận delivery, sử dụng channel, message conversion, gọi handler và ACK/NACK.
-4. Phân biệt `AcknowledgeMode.AUTO`, `MANUAL` và `NONE` mà không nhầm với broker auto-ack.
-5. Chọn concurrency, prefetch và kiểu container phù hợp với tải, độ trễ và backpressure.
-6. Dự đoán điều gì xảy ra khi handler thành công, thất bại, mất kết nối hoặc ứng dụng tắt.
-7. Tổ chức retry, dead-letter, idempotency, publisher confirms và quan sát theo đúng tầng trách nhiệm.
+1. Describe the path from `RabbitTemplate.convertAndSend(...)` to `@RabbitListener`, including the roles of the exchange, binding, queue, and listener container.
+2. Distinguish between `@RabbitListener`, listener endpoint, listener container factory, container instance, and `RabbitListenerEndpointRegistry`.
+3. Explain delivery reception, channel usage, message conversion, handler invocation, and ACK/NACK.
+4. Distinguish between `AcknowledgeMode.AUTO`, `MANUAL`, and `NONE` without confusing them with broker auto-ack.
+5. Choose concurrency, prefetch, and container type appropriate for load, latency, and backpressure.
+6. Predict what happens when a handler succeeds, fails, loses connection, or when the application shuts down.
+7. Organize retry, dead-lettering, idempotency, publisher confirms, and observability according to the proper layer of responsibility.
 
-## 1. Listener container giải quyết vấn đề nào?
+## 1. What Problem Does the Listener Container Solve?
 
-Giả sử Order Service phát sự kiện `order.created`. Inventory Service cần nhận sự kiện và giữ hàng trong database.
+Suppose Order Service publishes an `order.created` event. Inventory Service needs to receive the event and reserve stock in the database.
 
-Nếu tự viết vòng lặp gọi `RabbitTemplate.receive(...)`, ứng dụng phải tự quyết định lúc nào poll, bao nhiêu worker chạy, khi nào dừng, điều gì xảy ra khi kết nối mất và phải xử lý lỗi sau nhận như thế nào. Với một consumer chạy 24/7, các trách nhiệm này nhanh chóng phức tạp.
+If you manually write a loop calling `RabbitTemplate.receive(...)`, the application has to decide when to poll, how many workers to run, when to stop, what happens when the connection drops, and how to handle post-receive errors. For a consumer running 24/7, these responsibilities quickly become complex.
 
-Spring AMQP dùng **listener container** để duy trì consumer và gọi mã nghiệp vụ khi có message.
+Spring AMQP uses a **listener container** to maintain consumers and invoke business code when messages arrive.
 
 ```mermaid
 flowchart LR
@@ -39,25 +39,25 @@ flowchart LR
     LC -. "ACK / NACK" .-> Q
 ```
 
-Sơ đồ gom chung những thành phần của consumer để dễ hiểu; trong giao thức thực, ACK/NACK được gửi qua **AMQP channel về broker**, không phải một lời gọi Java trực tiếp lên object queue.
+The diagram groups the consumer components together for clarity; in the actual protocol, ACK/NACK is sent over the **AMQP channel to the broker**, not as a direct Java call on a queue object.
 
-Một listener container thường chịu trách nhiệm:
+A listener container is typically responsible for:
 
-- Khởi tạo và duy trì consumer gắn với những queue được chỉ định.
-- Lấy connection/channel từ hạ tầng Spring AMQP.
-- Áp dụng cấu hình concurrency, prefetch và acknowledgement.
-- Nhận message do broker deliver.
-- Chuyển message AMQP thành đối tượng hoặc tham số mà handler yêu cầu.
-- Gọi phương thức handler và phân loại kết quả thành công/thất bại.
-- Gửi ACK/NACK hoặc phối hợp chính sách retry/requeue khi cấu hình yêu cầu.
-- Khôi phục sau một số lỗi kết nối, hủy consumer hoặc queue tạm chưa sẵn sàng theo chiến lược container.
-- Phát lifecycle events, log và metrics để ứng dụng quan sát.
+- Creating and maintaining consumers attached to the specified queues.
+- Acquiring connections/channels from the Spring AMQP infrastructure.
+- Applying concurrency, prefetch, and acknowledgement settings.
+- Receiving messages delivered by the broker.
+- Converting AMQP messages into the objects or parameters required by the handler.
+- Invoking the handler method and classifying the result as success or failure.
+- Sending ACK/NACK or coordinating retry/requeue policies when configured.
+- Recovering from certain connection errors, consumer cancellations, or temporarily unavailable queues according to the container's strategy.
+- Emitting lifecycle events, logs, and metrics for application observability.
 
-**Container không tự biết tiêu chí nghiệp vụ** như “đã trừ tồn kho chính xác” hay “hóa đơn đã được khách hàng nhận”. Nó chỉ có thể dựa trên việc handler trả về, ném exception hoặc cơ chế kết quả bất đồng bộ được hỗ trợ.
+**The container does not inherently know business criteria** such as "inventory was deducted accurately" or "the invoice was received by the customer." It can only rely on whether the handler returns normally, throws an exception, or uses a supported asynchronous result mechanism.
 
-## 2. Các thành phần cấu thành @RabbitListener
+## 2. Components That Make Up @RabbitListener
 
-Khi code có:
+When your code has:
 
 ```java
 @RabbitListener(queues = "orders.created.q")
@@ -66,54 +66,54 @@ public void handle(String orderId) {
 }
 ```
 
-ta đang dùng một hệ sinh thái gồm nhiều đối tượng:
+we are using an ecosystem composed of multiple objects:
 
-| Thành phần | Trách nhiệm | Có phải queue của RabbitMQ không? |
+| Component | Responsibility | Is it a RabbitMQ queue? |
 |---|---|---|
-| `@RabbitListener` | Đánh dấu phương thức cần đăng ký làm message listener endpoint | Không |
-| Listener endpoint | Mô tả handler, queue, listener ID và thông tin cấu hình | Không |
-| `RabbitListenerContainerFactory` | Tạo container được cấu hình cho endpoint | Không |
-| Listener container instance | Chạy consumer, quản lý kết nối, delivery và ACK/NACK | Không |
-| `RabbitListenerEndpointRegistry` | Theo dõi những container được tạo từ listener endpoints; cho phép tra cứu/start/stop | Không |
-| `ConnectionFactory` | Cung cấp kết nối RabbitMQ | Không |
-| `RabbitAdmin` | Khai báo topology gồm exchange, queue, binding khi cấu hình cho phép | Không |
-| `Queue` trên broker | Lưu message đã được route đến và phân phối cho consumer | **Có** |
+| `@RabbitListener` | Marks a method to be registered as a message listener endpoint | No |
+| Listener endpoint | Describes the handler, queue, listener ID, and configuration metadata | No |
+| `RabbitListenerContainerFactory` | Creates a configured container for the endpoint | No |
+| Listener container instance | Runs consumers, manages connections, deliveries, and ACK/NACK | No |
+| `RabbitListenerEndpointRegistry` | Tracks containers created from listener endpoints; allows lookup/start/stop | No |
+| `ConnectionFactory` | Provides RabbitMQ connections | No |
+| `RabbitAdmin` | Declares topology including exchanges, queues, and bindings when configured | No |
+| `Queue` on the broker | Stores routed messages and distributes them to consumers | **Yes** |
 
-### 2.1. Từ annotation đến consumer thực tế
+### 2.1. From Annotation to Actual Consumer
 
-Khi ứng dụng khởi động và bật cơ chế hỗ trợ Rabbit listener, Spring xử lý các annotation `@RabbitListener`, đăng ký endpoint và yêu cầu một container factory tạo các listener container.
+When the application starts with Rabbit listener support enabled, Spring processes `@RabbitListener` annotations, registers endpoints, and asks a container factory to create listener containers.
 
 ```mermaid
 flowchart TD
-    A["@RabbitListener method"] --> B["Annotation processing<br/>đăng ký listener endpoint"]
+    A["@RabbitListener method"] --> B["Annotation processing<br/>register listener endpoint"]
     B --> C["RabbitListenerContainerFactory"]
     C --> D["Listener container instance"]
     D --> E["ConnectionFactory / Channel"]
-    E --> F["RabbitMQ consumer<br/>đăng ký trên queue"]
-    F --> G["Broker deliver message"]
-    G --> H["Chuyển đổi dữ liệu + gọi handler"]
-    H --> I["ACK / reject / retry<br/>theo mode và policy"]
+    E --> F["RabbitMQ consumer<br/>registered on queue"]
+    F --> G["Broker delivers message"]
+    G --> H["Convert data + invoke handler"]
+    H --> I["ACK / reject / retry<br/>by mode and policy"]
 ```
 
-Container được quản lý bởi vòng đời của Spring application. Khi ứng dụng khởi động, nó có thể tự start consumer; khi shutdown, container dừng nhận mới và xử lý các delivery đang chạy theo cấu hình dừng phù hợp.
+The container is managed by the Spring application lifecycle. On startup, it can automatically start consumers; on shutdown, the container stops accepting new deliveries and finishes in-flight deliveries according to the appropriate shutdown configuration.
 
-**Không nên tạo consumer thủ công bằng `basicConsume(...)` trên cùng channel mà container đang quản lý.** Hai cơ chế cạnh tranh quyền sở hữu channel, delivery tags và acknowledgement.
+**Do not manually create consumers with `basicConsume(...)` on the same channel that the container manages.** Both mechanisms would compete for ownership of the channel, delivery tags, and acknowledgements.
 
-### 2.2. Annotation không tự tạo queue
+### 2.2. Annotations Do Not Automatically Create Queues
 
-`@RabbitListener(queues = "orders.created.q")` trỏ tới tên queue mà listener muốn nghe. Annotation đơn giản này **không tự bảo đảm queue đã được tạo**.
+`@RabbitListener(queues = "orders.created.q")` points to the name of the queue that the listener wants to consume from. This simple annotation **does not by itself guarantee that the queue has been created**.
 
-Queue có thể được tạo bằng:
+Queues can be created via:
 
-- Các bean Spring AMQP `Queue`, `Exchange` và `Binding` để `RabbitAdmin` khai báo.
-- Công cụ hạ tầng/triển khai RabbitMQ.
-- Các dạng annotation khai báo topology như `@QueueBinding` khi có cấu hình phù hợp.
+- Spring AMQP `Queue`, `Exchange`, and `Binding` beans for `RabbitAdmin` to declare.
+- RabbitMQ infrastructure/deployment tooling.
+- Topology-declaring annotations such as `@QueueBinding` when properly configured.
 
-Nếu queue không tồn tại, hoặc ứng dụng kết nối sai vhost/tài khoản thiếu quyền, container có thể không khởi tạo consumer như mong đợi. Điều tra topology là bước đầu tiên trước khi nghĩ handler có lỗi.
+If the queue does not exist, or the application connects to the wrong vhost or uses an account lacking permissions, the container may fail to start consumers as expected. Investigating topology is the first step before assuming the handler has a bug.
 
-## 3. Luồng nhận, xử lý và xác nhận chi tiết
+## 3. Detailed Receive, Process, and Acknowledge Flow
 
-Một message được publish vào exchange, được broker route tới queue và phân phối cho consumer thuộc listener container.
+A message is published to an exchange, routed by the broker to a queue, and delivered to a consumer belonging to the listener container.
 
 ```mermaid
 sequenceDiagram
@@ -123,72 +123,72 @@ sequenceDiagram
     participant L as Listener container
     participant H as Business handler
     P->>X: Publish(exchange, routingKey, payload)
-    X->>Q: Routing theo binding
-    X-->>P: Publisher confirm (nếu bật)
-    L->>Q: Đăng ký consumer + QoS/prefetch
+    X->>Q: Route according to binding
+    X-->>P: Publisher confirm (if enabled)
+    L->>Q: Register consumer + QoS/prefetch
     Q->>L: Deliver(message, deliveryTag)
     L->>L: Convert payload, resolve method arguments
-    L->>H: Gọi @RabbitListener
-    alt Handler thành công
-        H-->>L: Return bình thường
+    L->>H: Invoke @RabbitListener
+    alt Handler succeeds
+        H-->>L: Return normally
         L-->>Q: Consumer ACK (AUTO)
-    else Handler ném lỗi
+    else Handler throws error
         H-->>L: Exception
-        L-->>Q: Retry hoặc reject/NACK theo cấu hình
+        L-->>Q: Retry or reject/NACK per configuration
     end
 ```
 
-Sơ đồ dùng mũi tên từ container tới queue để biểu diễn “đăng ký consumer” và mũi tên ACK ngược về broker. Ở cấp AMQP, cả hai đi qua channel. Publisher confirm và consumer ACK **không phải một tín hiệu**.
+The diagram uses an arrow from the container to the queue to represent "register consumer" and an ACK arrow back to the broker. At the AMQP level, both travel over the channel. Publisher confirm and consumer ACK are **not the same signal**.
 
-### 3.1. Bước nhận delivery
+### 3.1. The Delivery Reception Step
 
-Broker giao message đã được route vào queue đến consumer, tuân theo tình trạng kết nối, prefetch và độ sẵn sàng của các consumer. Delivery mang theo body bytes và metadata như `deliveryTag`, headers, content type, redelivered flag, exchange và routing key.
+The broker delivers messages routed to the queue to a consumer, subject to connection state, prefetch, and consumer readiness. A delivery carries the body bytes and metadata such as `deliveryTag`, headers, content type, redelivered flag, exchange, and routing key.
 
-Container duy trì channel dùng để nhận những delivery đó. Nếu container có nhiều consumer, mỗi consumer thường có channel tương ứng do framework quản lý.
+The container maintains channels used to receive those deliveries. If a container has multiple consumers, each consumer typically has a corresponding framework-managed channel.
 
-### 3.2. Bước chuyển đổi và gọi handler
+### 3.2. The Conversion and Handler Invocation Step
 
-Trước khi gọi:
+Before invoking:
 
 ```java
 public void handle(OrderCreatedEvent event)
 ```
 
-Spring phải chuyển `byte[]` cùng message properties thành đối tượng Java phù hợp. Các lớp converter của Spring AMQP, listener adapter và argument resolution tham gia vào bước này.
+Spring must convert `byte[]` together with message properties into the appropriate Java object. Spring AMQP converters, the listener adapter, and argument resolution participate in this step.
 
-Nếu JSON không hợp lệ, type header không phù hợp hoặc payload không thể chuyển đổi, lỗi có thể xảy ra **trước khi mã trong `handle(...)` chạy**. Vì vậy, một queue có message và một listener đã đăng ký vẫn có thể có delivery thất bại do converter.
+If the JSON is invalid, type headers do not match, or the payload cannot be converted, an error can occur **before the code inside `handle(...)` even runs**. Therefore, a queue with messages and a registered listener can still experience failed deliveries due to the converter.
 
-### 3.3. Bước xác nhận kết quả
+### 3.3. The Result Acknowledgement Step
 
-Khi handler kết thúc:
+When the handler finishes:
 
-- Nếu mode là `AUTO`, container xác nhận dựa trên kết quả handler và chính sách đã cấu hình.
-- Nếu mode là `MANUAL`, ứng dụng chịu trách nhiệm ACK/NACK bằng channel và delivery tag.
-- Nếu mode là `NONE`, broker không chờ ACK cho consumer theo chế độ auto-ack.
+- If the mode is `AUTO`, the container acknowledges based on the handler outcome and configured policy.
+- If the mode is `MANUAL`, the application is responsible for ACK/NACK using the channel and delivery tag.
+- If the mode is `NONE`, the broker does not wait for a consumer ACK under auto-ack mode.
 
-Xử lý exception, retry, requeue hay dead-letter phụ thuộc mode và cấu hình, **không phải chỉ phụ thuộc việc có annotation `@RabbitListener`**.
+Exception handling, retry, requeue, or dead-lettering depends on the mode and configuration, **not merely on having the `@RabbitListener` annotation**.
 
-## 4. Ba chế độ acknowledgement: AUTO, MANUAL, NONE
+## 4. Three Acknowledgement Modes: AUTO, MANUAL, NONE
 
-Đây là phần quan trọng nhất để tránh mất message hoặc xử lý trùng.
+This is the most important part for avoiding message loss or duplicate processing.
 
-| Chế độ Spring | Ai xác nhận? | Khi handler thành công | Khi handler lỗi | Phù hợp |
+| Spring Mode | Who acknowledges? | When handler succeeds | When handler fails | Suitable for |
 |---|---|---|---|---|
-| `AUTO` | Spring listener container | Container ACK theo chế độ/config | Container áp dụng error handler, retry, reject/requeue | Phần lớn handler đồng bộ |
-| `MANUAL` | Handler hoặc cơ chế async được hỗ trợ | Ứng dụng gửi `basicAck` | Ứng dụng cần quyết định `basicNack`/`basicReject` hoặc chiến lược được hỗ trợ | Cần kiểm soát ACK chi tiết |
-| `NONE` | Broker auto-ack, không chờ consumer ACK | Không có ACK thủ công | Message có thể không được giao lại chỉ vì handler lỗi | Tình huống chấp nhận rủi ro mất delivery |
+| `AUTO` | Spring listener container | Container ACKs per mode/config | Container applies error handler, retry, reject/requeue | Most synchronous handlers |
+| `MANUAL` | Handler or supported async mechanism | Application sends `basicAck` | Application must decide `basicNack`/`basicReject` or supported strategy | Fine-grained ACK control needed |
+| `NONE` | Broker auto-ack, no consumer ACK waited | No manual ACK | Message may not be redelivered solely because the handler failed | Scenarios accepting delivery loss risk |
 
-### 4.1. AUTO không phải broker auto-ack
+### 4.1. AUTO Is Not Broker Auto-Ack
 
-Tên `AUTO` của Spring dễ gây hiểu sai. Trong `AcknowledgeMode.AUTO`, container thường **không dùng broker no-ack**: nó nhận delivery, chờ handler xử lý, rồi gửi ACK khi thành công.
+Spring's name `AUTO` is easy to misinterpret. In `AcknowledgeMode.AUTO`, the container generally **does not use broker no-ack**: it receives the delivery, waits for the handler to process it, and sends an ACK upon success.
 
-Ngược lại, `AcknowledgeMode.NONE` có nghĩa broker không chờ consumer ACK cho delivery. Nếu handler lỗi sau khi broker coi message đã deliver thành công, không có cơ chế ACK thất bại để RabbitMQ tự giao lại delivery đó.
+Conversely, `AcknowledgeMode.NONE` means the broker does not wait for a consumer ACK for the delivery. If the handler fails after the broker considers the message delivered, there is no failed ACK mechanism for RabbitMQ to automatically redeliver that message.
 
-**Không mô tả `AUTO` là “broker tự ACK ngay sau khi gửi”.** Đó là sự nhầm lẫn giữa thuật ngữ của Spring với auto acknowledgement ở mức AMQP.
+**Do not describe `AUTO` as "the broker automatically ACKs right after sending."** That is a confusion between Spring's terminology and AMQP-level auto acknowledgement.
 
-### 4.2. AUTO thành công
+### 4.2. AUTO on Success
 
-Ví dụ:
+Example:
 
 ```java
 @RabbitListener(queues = "orders.created.q")
@@ -197,47 +197,47 @@ public void onMessage(String orderId) {
 }
 ```
 
-Ở mode AUTO:
+In AUTO mode:
 
-1. Container nhận delivery.
-2. Handler được gọi.
-3. `inventoryService.reserve(...)` kết thúc không ném exception.
-4. Container gửi ACK theo cấu hình của container.
+1. The container receives the delivery.
+2. The handler is invoked.
+3. `inventoryService.reserve(...)` finishes without throwing an exception.
+4. The container sends an ACK according to its configuration.
 
-Nếu handler **bắt và nuốt lỗi** rồi trả về bình thường, container có thể xem như thành công và ACK, dù nghiệp vụ chưa hoàn tất:
+If the handler **catches and swallows an error** and returns normally, the container may treat it as a success and ACK, even though the business work is incomplete:
 
 ```java
-// Phản ví dụ: log rồi nuốt lỗi khiến container tin rằng đã thành công.
+// Anti-pattern: logging and swallowing the error makes the container believe it succeeded.
 @RabbitListener(queues = "orders.created.q")
 public void unsafe(String orderId) {
     try {
         inventoryService.reserve(orderId);
     } catch (Exception failure) {
         System.err.println(failure.getMessage());
-        // Không rethrow, handler trả về bình thường.
+        // Not rethrown; handler returns normally.
     }
 }
 ```
 
-Trong xử lý quan trọng, phải phân loại lỗi và thông báo kết quả cho container theo cơ chế có chủ đích.
+For critical processing, you must classify errors and report the outcome to the container through an intentional mechanism.
 
-### 4.3. AUTO khi handler thất bại
+### 4.3. AUTO When the Handler Fails
 
-Nếu handler ném exception, container đưa lỗi qua cơ chế xử lý của Spring AMQP. Theo cấu hình, có thể có retry nội bộ, reject/NACK với `requeue=true`, reject với `requeue=false` hoặc error handler xử lý riêng.
+If the handler throws an exception, the container passes the error through Spring AMQP's error-handling mechanism. Depending on configuration, there may be internal retries, reject/NACK with `requeue=true`, reject with `requeue=false`, or a custom error handler.
 
-Một số chi tiết cần phân biệt:
+Several details need to be distinguished:
 
-- Tùy cấu hình, lỗi thông thường có thể dẫn đến **requeue**, khiến message được giao lại.
-- `AmqpRejectAndDontRequeueException` thể hiện yêu cầu **không requeue** trong cơ chế xử lý lỗi phù hợp.
-- Các lỗi chuyển đổi dữ liệu được Spring phân loại là fatal trong error handler mặc định có thể được reject mà không requeue, kể cả khi handler chưa chạy.
-- Nếu queue có dead-letter exchange và message được reject không requeue, broker có thể route message đến DLX/DLQ.
-- Nếu không có DLX/binding phù hợp, message bị reject không requeue có thể bị loại bỏ.
+- Depending on configuration, ordinary exceptions may lead to **requeue**, causing the message to be redelivered.
+- `AmqpRejectAndDontRequeueException` signals a request **not to requeue** within the appropriate error-handling mechanism.
+- Data conversion errors classified by Spring as fatal in the default error handler can be rejected without requeue, even when the handler never ran.
+- If the queue has a dead-letter exchange and the message is rejected without requeue, the broker can route the message to the DLX/DLQ.
+- If there is no suitable DLX/binding, a message rejected without requeue may be discarded.
 
-**Không giả định “ném exception = tự động retry đúng ba lần rồi vào DLQ”.** Retry count, backoff, DLX và cách reject là các cấu hình tách biệt.
+**Do not assume "throwing an exception = automatically retry three times then move to DLQ."** Retry count, backoff, DLX, and rejection behavior are separate configurations.
 
-### 4.4. MANUAL và delivery tag
+### 4.4. MANUAL and the Delivery Tag
 
-Với `MANUAL`, handler có thể nhận đối tượng `Channel` của RabbitMQ Java client cùng `Message` của Spring AMQP:
+With `MANUAL`, the handler can receive the RabbitMQ Java client `Channel` alongside Spring AMQP's `Message`:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -263,45 +263,45 @@ public void process(Message message, Channel channel) throws IOException {
 }
 ```
 
-Đây là **phương thức minh họa**, cần đặt vào một bean Spring và định nghĩa `processOrder(...)`. Không dùng đồng thời một listener AUTO trên cùng queue nếu bạn muốn thử chính xác kịch bản MANUAL.
+This is an **illustrative method** that needs to be placed inside a Spring bean with `processOrder(...)` defined. Do not run an AUTO listener concurrently on the same queue if you want to accurately test the MANUAL scenario.
 
-Ba nguyên tắc:
+Three rules:
 
-1. `deliveryTag` chỉ có ý nghĩa trên **channel đã giao message**. ACK trên channel khác có thể tạo lỗi giao thức.
-2. `basicAck(tag, false)` ACK **một delivery**. Cờ `multiple=true` ACK một dải các delivery chưa xác nhận đến tag đó trên cùng channel, dễ nhầm khi xử lý song song.
-3. Sau khi gửi ACK/NACK thành công, **không xác nhận lại cùng delivery**. Double ACK hoặc tag sai có thể khiến broker đóng channel.
+1. `deliveryTag` is only meaningful on the **channel that delivered the message**. Sending an ACK on a different channel can cause a protocol error.
+2. `basicAck(tag, false)` ACKs **a single delivery**. Setting `multiple=true` ACKs a range of unacknowledged deliveries up to that tag on the same channel, which is error-prone under concurrent processing.
+3. After sending ACK/NACK successfully, **do not acknowledge the same delivery again**. Double ACK or an invalid tag can cause the broker to close the channel.
 
-Channel truyền vào listener do container quản lý: **không tự gọi `channel.close()`** trong handler. Nếu ACK/NACK ném lỗi kết nối, trạng thái broker đã nhận ACK hay chưa có thể không chắc chắn.
+The channel passed into the listener is managed by the container: **never call `channel.close()`** inside the handler. If ACK/NACK throws a connection error, whether the broker received the ACK may be uncertain.
 
-### 4.5. NONE và rủi ro mất delivery
+### 4.5. NONE and the Risk of Delivery Loss
 
-Trong mode `NONE`, broker coi message đã được giao theo cơ chế no-ack mà không cần nhận consumer ACK sau xử lý. Nếu consumer crash hoặc handler ném exception, delivery đó thường không thể được broker khôi phục dựa trên ACK thất lạc, vì broker không giữ trạng thái unacknowledged cho nó.
+In `NONE` mode, the broker treats the message as delivered under no-ack mode without waiting for a consumer ACK after processing. If the consumer crashes or the handler throws an exception, that delivery generally cannot be recovered by the broker based on a missing ACK, because the broker does not retain unacknowledged state for it.
 
-Chỉ chọn mode này khi yêu cầu nghiệp vụ thực sự chấp nhận mất delivery, ví dụ một số dữ liệu có thể tái tạo dễ dàng. Với đơn hàng, thanh toán và những event không thể mất, `AUTO` hoặc `MANUAL` thường là lựa chọn có cơ sở hơn.
+Choose this mode only when business requirements genuinely tolerate losing deliveries, such as certain data that can be easily regenerated. For orders, payments, and events that cannot be lost, `AUTO` or `MANUAL` is usually the more justified choice.
 
-## 5. Listener container factory: nơi định nghĩa hành vi consumer
+## 5. Listener Container Factory: Where Consumer Behavior Is Defined
 
-Các thuộc tính của container như số lượng consumer, prefetch và ACK mode nên được cấu hình có chủ đích. Spring AMQP có hai triển khai thường gặp:
+Container properties such as consumer count, prefetch, and ACK mode should be configured deliberately. Spring AMQP has two common implementations:
 
-- **`SimpleMessageListenerContainer` (SMLC)**, được tạo qua `SimpleRabbitListenerContainerFactory`.
-- **`DirectMessageListenerContainer` (DMLC)**, được tạo qua `DirectRabbitListenerContainerFactory`.
+- **`SimpleMessageListenerContainer` (SMLC)**, created via `SimpleRabbitListenerContainerFactory`.
+- **`DirectMessageListenerContainer` (DMLC)**, created via `DirectRabbitListenerContainerFactory`.
 
-Cả hai đều phục vụ consumer dài hạn nhưng cách sử dụng thread, tiếp nhận delivery và một số thuộc tính concurrency khác nhau.
+Both serve long-lived consumers, but differ in how they use threads, receive deliveries, and configure certain concurrency properties.
 
-| Khía cạnh | Simple listener container | Direct listener container |
+| Aspect | Simple listener container | Direct listener container |
 |---|---|---|
-| Cấu hình concurrency | `concurrentConsumers` và `maxConcurrentConsumers` | `consumersPerQueue` |
-| Cách dispatch message | Dùng mô hình container với các consumer task và hàng đợi nội bộ | Gọi listener gần hơn với thread dispatch của RabbitMQ client |
-| Prefetch/ACK | Có | Có |
-| Dynamic consumer scaling | Có những cơ chế/thuộc tính phù hợp của SMLC | Cấu hình scale khác, dựa vào consumer mỗi queue |
-| Chạy `@RabbitListener` | Có | Có |
-| Dùng khi nào | Lựa chọn phổ biến, dễ điều chỉnh concurrency | Khi muốn mô hình dispatch trực tiếp và đã đo đạc phù hợp |
+| Concurrency configuration | `concurrentConsumers` and `maxConcurrentConsumers` | `consumersPerQueue` |
+| Message dispatch model | Uses a container model with consumer tasks and internal queues | Invokes the listener closer to the RabbitMQ client's dispatch thread |
+| Prefetch/ACK | Yes | Yes |
+| Dynamic consumer scaling | Has SMLC-specific scaling mechanisms/properties | Different scaling configuration, based on consumers per queue |
+| Runs `@RabbitListener` | Yes | Yes |
+| When to use | Common default choice, easy to tune concurrency | When a direct dispatch model is desired and benchmarked as appropriate |
 
-Không có một kiểu container **luôn nhanh hơn** trong mọi workload. Độ trễ, throughput và CPU còn phụ thuộc thời gian handler, database, số queue, số connection/channel, prefetch và tài nguyên broker.
+Neither container type is **always faster** across all workloads. Latency, throughput, and CPU also depend on handler duration, the database, queue count, connection/channel count, prefetch, and broker resources.
 
-### 5.1. Cấu hình simple container bằng Spring Boot
+### 5.1. Configuring the Simple Container with Spring Boot
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -320,19 +320,19 @@ spring:
         default-requeue-rejected: true
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `concurrency: 2`: bắt đầu với hai consumer trong cấu hình minh họa.
-- `max-concurrency: 4`: cho phép tăng tới bốn consumer theo cơ chế container.
-- `prefetch: 10`: giới hạn số delivery chưa ACK mà broker có thể gửi trước cho mỗi consumer theo cách QoS đang được áp dụng.
-- `acknowledge-mode: auto`: handler hoàn thành bình thường thì container ACK.
-- `default-requeue-rejected: true`: lỗi được reject theo đường mặc định có thể requeue; các exception đặc biệt/error handler và chính sách khác có thể thay đổi kết quả.
+- `concurrency: 2`: starts with two consumers in the illustrative configuration.
+- `max-concurrency: 4`: allows scaling up to four consumers via the container mechanism.
+- `prefetch: 10`: limits the number of unacknowledged deliveries the broker can send ahead to each consumer under the applied QoS rules.
+- `acknowledge-mode: auto`: when the handler finishes normally, the container ACKs.
+- `default-requeue-rejected: true`: errors rejected along the default path can be requeued; special exceptions, error handlers, and other policies can alter the outcome.
 
-**Cảnh báo:** nếu handler luôn ném cùng một exception và message được requeue liên tục, có nguy cơ **hot redelivery loop**. Với dữ liệu quan trọng, cần retry có giới hạn, backoff và DLQ.
+**Warning:** if a handler always throws the same exception and messages are continuously requeued, there is a risk of a **hot redelivery loop**. For important data, you need bounded retries, backoff, and a DLQ.
 
-### 5.2. Cấu hình direct container
+### 5.2. Configuring the Direct Container
 
-Một cấu hình khác dành cho DMLC:
+Another configuration for DMLC:
 
 ```yaml
 spring:
@@ -345,11 +345,11 @@ spring:
         acknowledge-mode: auto
 ```
 
-Khi chuyển `listener.type`, các thuộc tính `simple.*` không trở thành thuộc tính tương đương của `direct.*`. Phải dùng nhóm cấu hình đúng cho container type.
+When switching `listener.type`, `simple.*` properties do not automatically become equivalent `direct.*` properties. You must use the property group matching the container type.
 
-### 5.3. Tạo factory có tên riêng
+### 5.3. Creating a Named Factory
 
-Khi các nhóm listener cần chính sách riêng, có thể tạo các container factory khác nhau. Ví dụ, nếu một factory đã được đăng ký với bean name `inventoryListenerFactory`:
+When groups of listeners require distinct policies, you can create separate container factories. For example, if a factory is registered with the bean name `inventoryListenerFactory`:
 
 ```java
 @RabbitListener(
@@ -360,17 +360,17 @@ public void handle(String orderId) {
 }
 ```
 
-Tên trong `containerFactory` là **Spring bean name**, không phải RabbitMQ exchange hay queue. Việc tạo factory cần cấu hình `ConnectionFactory` và converter phù hợp; tránh đặt tên bean rồi quên khai báo.
+The name in `containerFactory` is a **Spring bean name**, not a RabbitMQ exchange or queue. Creating a factory requires configuring an appropriate `ConnectionFactory` and converter; avoid referencing a bean name without declaring the bean.
 
-Nếu không chọn `containerFactory`, Spring thường dùng factory mặc định được cấu hình cho annotation listener. Spring Boot có thể tạo sẵn factory theo điều kiện auto-configuration và loại container đang chọn.
+If `containerFactory` is omitted, Spring typically uses the default factory configured for annotation listeners. Spring Boot can pre-create a factory depending on auto-configuration conditions and the selected container type.
 
-## 6. Ví dụ end-to-end: producer, topology và listener container
+## 6. End-to-End Example: Producer, Topology, and Listener Container
 
-Thực hành dưới đây cho thấy chính xác container làm gì khi handler thành công hoặc ném exception. Dùng một queue chính và một DLQ để kiểm chứng.
+The hands-on lab below shows exactly what the container does when a handler succeeds or throws an exception. It uses one main queue and one DLQ for verification.
 
-### 6.1. Chuẩn bị RabbitMQ
+### 6.1. Preparing RabbitMQ
 
-Trên máy có Docker, chạy broker demo:
+On a machine with Docker, start a demo broker:
 
 ```bash
 docker run -d --rm --name rabbitmq-listener-lab -p 5672:5672 -p 15672:15672 -e RABBITMQ_DEFAULT_USER=demo -e RABBITMQ_DEFAULT_PASS=demo-local-only rabbitmq:4-management
@@ -378,13 +378,13 @@ docker run -d --rm --name rabbitmq-listener-lab -p 5672:5672 -p 15672:15672 -e R
 
 - AMQP: `localhost:5672`.
 - RabbitMQ Management: `http://localhost:15672`.
-- Tài khoản lab: `demo` / `demo-local-only`.
+- Lab credentials: `demo` / `demo-local-only`.
 
-Không dùng những thông tin đăng nhập này trong production. Nếu đang có broker sử dụng hai cổng trên, hãy dùng broker hiện tại hoặc cấu hình lại cổng.
+Do not use these credentials in production. If an existing broker already occupies those two ports, use your existing broker or reconfigure the ports.
 
-### 6.2. Dependency theo phiên bản Spring Boot
+### 6.2. Dependencies by Spring Boot Version
 
-Với **Spring Boot 4.2.x**, RabbitMQ AMQP 0-9-1 dùng:
+With **Spring Boot 4.2.x**, RabbitMQ AMQP 0-9-1 uses:
 
 ```groovy
 dependencies {
@@ -393,13 +393,13 @@ dependencies {
 }
 ```
 
-Với **Spring Boot 3.x hoặc 4.0–4.1**, thay starter RabbitMQ ở trên bằng `spring-boot-starter-amqp`. Trong Spring Boot 4.2, tên `spring-boot-starter-amqp` dành cho tích hợp AMQP 1.0 khác; không chọn nó chỉ vì tên giống dự án cũ. Chọn **một** starter phù hợp với phiên bản Boot của project.
+With **Spring Boot 3.x or 4.0–4.1**, replace the RabbitMQ starter above with `spring-boot-starter-amqp`. In Spring Boot 4.2, the name `spring-boot-starter-amqp` is for a different AMQP 1.0 integration; do not pick it just because the name resembles older projects. Choose **the single** starter matching your project's Boot version.
 
-Để tập trung vào lifecycle, ví dụ dùng message body là `String`. Hệ thống dùng JSON DTO cần cấu hình AMQP message converter ở cả producer và consumer, cùng schema version và type mapping.
+To stay focused on lifecycle, the example uses a `String` message body. Systems using JSON DTOs must configure an AMQP message converter on both producer and consumer, along with schema versioning and type mapping.
 
 ### 6.3. application.yml
 
-Sử dụng chế độ listener đơn giản và hai consumer:
+Use simple listener mode and two consumers:
 
 ```yaml
 spring:
@@ -421,11 +421,11 @@ spring:
         acknowledge-mode: auto
 ```
 
-Bật publisher confirms/returns giúp mở rộng phần quan sát producer. Để thực sự kết luận broker ACK hay message bị return, ứng dụng còn phải theo dõi kết quả callback hoặc `CorrelationData`; chỉ đặt YAML không tự tạo state machine tin cậy.
+Enabling publisher confirms/returns extends producer observability. To actually determine whether the broker ACKed or returned a message, the application must also monitor callback results or `CorrelationData`; YAML settings alone do not build a reliable state machine.
 
-### 6.4. Khai báo queue có DLX để quan sát lỗi
+### 6.4. Declaring a Queue with DLX to Observe Failures
 
-Tạo file `ListenerLabTopology.java` trong package được `@SpringBootApplication` quét:
+Create `ListenerLabTopology.java` in a package scanned by `@SpringBootApplication`:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -490,22 +490,22 @@ public class ListenerLabTopology {
 }
 ```
 
-Có hai tuyến:
+There are two routes:
 
 ```mermaid
 flowchart LR
     P["Order Publisher"] -->|"order.created"| X{"listener.orders.direct"}
     X --> Q[("listener.orders.created.q")]
-    Q -->|"handler xử lý"| L["@RabbitListener<br/>AUTO / MANUAL"]
+    Q -->|"handler processes"| L["@RabbitListener<br/>AUTO / MANUAL"]
     Q -. "reject, requeue=false" .-> DX{"listener.orders.dlx"}
     DX -->|"order.created.dead"| DLQ[("listener.orders.dead.q")]
 ```
 
-Đường chấm mô tả dead-letter; nó không xảy ra với mọi message. Điều kiện dead-letter phải phát sinh và topology DLX/binding phải đúng. Trong môi trường production, nên cân nhắc RabbitMQ policy để quản lý DLX khi có nhu cầu thay đổi linh hoạt, thay vì cài cứng mọi x-argument vào queue đang hoạt động.
+The dashed line illustrates dead-lettering; it does not happen for every message. A dead-letter condition must occur and the DLX/binding topology must be valid. In production environments, consider using RabbitMQ policies to manage DLX when flexible changes are needed, rather than hardcoding every x-argument onto an active queue.
 
-### 6.5. Producer với RabbitTemplate
+### 6.5. Producer with RabbitTemplate
 
-Tạo `ListenerLabPublisher.java`:
+Create `ListenerLabPublisher.java`:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -529,11 +529,11 @@ public class ListenerLabPublisher {
 }
 ```
 
-Producer không phải biết consumer container có bao nhiêu thread, prefetch bao nhiêu hoặc ACK mode là gì. Producer chỉ biết exchange, routing key và payload. RabbitMQ dùng binding để chuyển message vào queue.
+The producer does not need to know how many threads the consumer container has, what its prefetch is, or what its ACK mode is. The producer only knows the exchange, routing key, and payload. RabbitMQ uses bindings to route the message into the queue.
 
-### 6.6. Listener mặc định: AUTO ACK
+### 6.6. Default Listener: AUTO ACK
 
-Tạo `OrderAutoAckListener.java`:
+Create `OrderAutoAckListener.java`:
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -560,16 +560,16 @@ public class OrderAutoAckListener {
 }
 ```
 
-Với profile mặc định, listener AUTO được kích hoạt và listener MANUAL ở mục sau không hoạt động.
+With the default profile, the AUTO listener is active and the MANUAL listener in the next section is inactive.
 
-- `order-101`: handler trả về bình thường; container ACK.
-- `bad-102`: handler ném `AmqpRejectAndDontRequeueException`; theo cơ chế error handling phù hợp của Spring AMQP, container reject mà không requeue. Nếu DLX/DLQ đã tồn tại và binding đúng, broker có thể chuyển message sang DLQ.
+- `order-101`: the handler returns normally; the container ACKs.
+- `bad-102`: the handler throws `AmqpRejectAndDontRequeueException`; under Spring AMQP's appropriate error-handling mechanism, the container rejects without requeue. If the DLX/DLQ exist and are bound properly, the broker can route the message to the DLQ.
 
-**Không nên dùng exception này để mô tả mọi lỗi đều vĩnh viễn.** Database timeout, mất kết nối tạm hoặc rate limit cần chính sách retry/backoff khác thay vì gửi thẳng vào DLQ.
+**Do not use this exception to treat every error as permanent.** Database timeouts, transient connection drops, or rate limits require a different retry/backoff policy rather than sending straight to the DLQ.
 
-### 6.7. Listener MANUAL để so sánh
+### 6.7. MANUAL Listener for Comparison
 
-Tạo `OrderManualAckListener.java`:
+Create `OrderManualAckListener.java`:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -600,26 +600,26 @@ public class OrderManualAckListener {
             return;
         }
 
-        // Ví dụ nhỏ: thay bằng transaction nghiệp vụ có idempotency.
+        // Minimal example: replace with a business transaction with idempotency.
         System.out.println("MANUAL processed " + orderId);
         channel.basicAck(tag, false);
     }
 }
 ```
 
-Ở profile `manual-ack`, lớp `OrderAutoAckListener` không được tạo; listener MANUAL được kích hoạt. Vì vậy bài lab có **một kiểu listener tại một thời điểm**.
+In the `manual-ack` profile, `OrderAutoAckListener` is not created; the MANUAL listener is activated. Thus the lab has **one listener type active at a time**.
 
-Cần chú ý:
+Note:
 
-- `Message` được đưa vào handler cùng metadata, gồm delivery tag.
-- `channel.basicAck(tag, false)` gửi ACK cho một delivery.
-- `channel.basicNack(tag, false, false)` yêu cầu không requeue, phù hợp với điều tra DLQ trong demo nếu topology đầy đủ.
-- Không gọi `channel.close()`. Channel do listener container sở hữu.
-- Trong thực tế, `basicAck/basicNack` có thể lỗi; cần giám sát, chống duplicate và thiết kế cách xử lý khi kết quả ACK chưa rõ.
+- `Message` is passed into the handler with metadata, including the delivery tag.
+- `channel.basicAck(tag, false)` sends an ACK for a single delivery.
+- `channel.basicNack(tag, false, false)` requests no requeue, suitable for inspecting the DLQ in the demo when the topology is complete.
+- Do not call `channel.close()`. The channel is owned by the listener container.
+- In production, `basicAck/basicNack` can fail; you need monitoring, duplicate protection, and a design for handling uncertain ACK outcomes.
 
-### 6.8. REST endpoint để phát message
+### 6.8. REST Endpoint to Publish Messages
 
-Tạo `ListenerLabController.java`:
+Create `ListenerLabController.java`:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -643,7 +643,7 @@ public class ListenerLabController {
 }
 ```
 
-Chạy ứng dụng Spring Boot có `@SpringBootApplication` trong cùng package hoặc package cha phù hợp. Thử lần lượt:
+Run the Spring Boot application with `@SpringBootApplication` in the same package or an appropriate parent package. Try these requests in order:
 
 ```bash
 curl -X POST http://localhost:8080/lab/orders/order-101/created
@@ -651,27 +651,27 @@ curl -X POST http://localhost:8080/lab/orders/order-101/created
 curl -X POST http://localhost:8080/lab/orders/bad-102/created
 ```
 
-Kỳ vọng:
+Expected outcome:
 
-- `order-101` được listener xử lý và ACK. Nếu listener chạy nhanh, queue ready thường về 0.
-- `bad-102` bị reject không requeue và có thể xuất hiện trong `listener.orders.dead.q`, với điều kiện DLX được khai báo/bind đúng.
-- Không có handler cho DLQ trong demo, để người học quan sát message ở queue lỗi.
+- `order-101` is processed and ACKed by the listener. If the listener runs quickly, ready queue count usually returns to 0.
+- `bad-102` is rejected without requeue and can appear in `listener.orders.dead.q`, provided the DLX is declared/bound properly.
+- There is no handler for the DLQ in the demo so learners can observe the message in the dead-letter queue.
 
-Để thử manual acknowledgement, khởi động lại ứng dụng với profile `manual-ack` rồi gửi hai event khác:
+To test manual acknowledgement, restart the application with the `manual-ack` profile and send two more events:
 
 ```bash
 java -jar app.jar --spring.profiles.active=manual-ack
 ```
 
-Tên `app.jar` chỉ là minh họa; dùng tên JAR thật của project. Không chạy đồng thời hai instance với hai profile nếu muốn so sánh ACK theo kiểu “mỗi lần chỉ một listener”.
+The name `app.jar` is illustrative; use your project's actual JAR name. Do not run two instances concurrently with the two profiles if you want to compare ACKs in a "one listener at a time" manner.
 
-## 7. Concurrency, prefetch và giới hạn xử lý
+## 7. Concurrency, Prefetch, and Processing Limits
 
-Listener container thường quản lý nhiều consumer để tăng khả năng xử lý message. Nhưng tăng concurrency không có nghĩa throughput tăng tuyến tính: handler, database, HTTP downstream và tài nguyên broker cũng có giới hạn.
+Listener containers often manage multiple consumers to increase message processing capacity. However, increasing concurrency does not mean throughput scales linearly: the handler, database, downstream HTTP services, and broker resources also have limits.
 
-### 7.1. Concurrency khác số message đang chờ ACK
+### 7.1. Concurrency vs. In-Flight Unacknowledged Messages
 
-Giả sử SMLC có:
+Suppose SMLC has:
 
 ```yaml
 spring:
@@ -682,67 +682,67 @@ spring:
         prefetch: 10
 ```
 
-Một cách ước tính sơ bộ là có tối đa khoảng **3 × 10 = 30 delivery chưa ACK** được broker phân phối cho ba consumer theo cách giới hạn prefetch áp dụng. Đây không phải cam kết số chính xác trong mọi thời điểm; batch, mode ACK, thay đổi concurrency và cấu hình QoS có thể ảnh hưởng.
+A rough estimate is up to about **3 × 10 = 30 unacknowledged deliveries** distributed by the broker across the three consumers under how the prefetch limit is applied. This is not an exact guarantee at every instant; batching, ACK mode, concurrency changes, and QoS settings can affect it.
 
-| Tham số | Điều điều chỉnh | Nguy cơ khi quá cao |
+| Parameter | What it adjusts | Risk when set too high |
 |---|---|---|
-| Concurrency | Số consumer đồng thời | Tăng áp lực DB, contention và số channel/thread |
-| Prefetch | Số delivery có thể được gửi trước khi ACK | Nhiều message nằm ở trạng thái unacknowledged, tăng bộ nhớ và mất công bằng |
-| Batch size / batch processing | Số message gom để xử lý/xác nhận theo cấu hình | Khó khống chế lỗi từng message và thời gian chờ |
-| Handler timeout | Giới hạn nghiệp vụ do ứng dụng thiết kế | Timeout không được quản lý có thể giữ delivery lâu |
+| Concurrency | Number of concurrent consumers | Increases DB pressure, contention, and channel/thread count |
+| Prefetch | Number of deliveries that can be sent ahead before ACK | Many messages sit unacknowledged, increasing memory usage and unfairness |
+| Batch size / batch processing | Number of messages grouped for processing/acknowledgement per config | Harder to isolate per-message failures and wait times |
+| Handler timeout | Business deadline designed by the application | Unmanaged timeouts can hold deliveries for too long |
 
-**Prefetch không có nghĩa container tự mở thêm thread cho mỗi message.** Nó chỉ điều chỉnh số delivery broker có thể giao trước khi nhận ACK phù hợp.
+**Prefetch does not mean the container spawns an extra thread per message.** It only controls how many deliveries the broker can send before receiving the corresponding ACK.
 
-### 7.2. Nhiều consumer trên cùng một queue
+### 7.2. Multiple Consumers on the Same Queue
 
-Khi ba instance hoặc ba consumer cùng nghe `orders.created.q`, chúng thường là **competing consumers**. Một delivery được giao cho một consumer tại một thời điểm, không broadcast tới cả ba.
+When three instances or three consumers listen to `orders.created.q`, they usually act as **competing consumers**. One delivery is given to one consumer at a time, not broadcast to all three.
 
-Nếu ba dịch vụ cần độc lập nhận sự kiện `order.created`, hãy tạo **ba queue riêng** cùng binding routing key thích hợp thay vì chạy ba loại handler cùng đọc một queue.
+If three independent services need to receive `order.created`, create **three separate queues** with appropriate routing-key bindings rather than having three different handler types read from one queue.
 
-### 7.3. Không bảo đảm thứ tự hoàn tất nghiệp vụ
+### 7.3. Business Completion Order Is Not Guaranteed
 
-Dù producer gửi `order-1` rồi `order-2`, với nhiều consumer:
+Even if the producer sends `order-1` then `order-2`, with multiple consumers:
 
-- Consumer A có thể nhận `order-1` nhưng xử lý chậm.
-- Consumer B có thể nhận `order-2` và commit trước.
-- Message có thể được redeliver sau lỗi, làm thay đổi thứ tự quan sát.
+- Consumer A may receive `order-1` and process it slowly.
+- Consumer B may receive `order-2` and commit first.
+- Messages can be redelivered after errors, altering the observed order.
 
-Nếu cùng một đơn hàng yêu cầu thứ tự xử lý nghiêm ngặt, phải thiết kế key phân vùng/sharding, số consumer, sequence/version validation hoặc logic nghiệp vụ phù hợp; không chỉ mặc định tăng concurrency là an toàn.
+If strict processing order is required for the same order, you must design partitioning/sharding keys, consumer counts, sequence/version validation, or appropriate business logic; simply increasing concurrency is not safe by default.
 
-## 8. Listener container và quản lý vòng đời
+## 8. Listener Container and Lifecycle Management
 
-Một listener container là thành phần chạy dài hạn, thường có các trạng thái:
+A listener container is a long-running component, typically with these states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created
     Created --> Starting : Application startup / start()
-    Starting --> Running : consumer đăng ký thành công
-    Running --> Recovering : connection/channel/consumer lỗi
-    Recovering --> Running : kết nối lại và đăng ký lại
+    Starting --> Running : consumer registered successfully
+    Running --> Recovering : connection/channel/consumer error
+    Recovering --> Running : reconnect and re-register
     Running --> Stopping : stop() / shutdown
     Recovering --> Stopping : shutdown
-    Stopping --> Stopped : hoàn tất quy trình dừng
+    Stopping --> Stopped : shutdown complete
     Stopped --> Starting : start()
 ```
 
-Sơ đồ là mô hình khái niệm; trạng thái, sự kiện và retry thực tế tùy container implementation, connection factory và cấu hình recovery.
+The diagram is a conceptual model; actual states, events, and retries depend on the container implementation, connection factory, and recovery configuration.
 
-### 8.1. Khởi động và tắt ứng dụng
+### 8.1. Application Startup and Shutdown
 
-Khi Spring context khởi động, các listener container có thể tự start; khi context đóng, Spring yêu cầu dừng chúng. Trong quá trình dừng, cần quan tâm:
+When the Spring context starts, listener containers can auto-start; when the context closes, Spring requests them to stop. During shutdown, consider:
 
-- Có message đã deliver nhưng chưa ACK không?
-- Handler dài có được hoàn thành trước khi channel đóng không?
-- Có thời hạn graceful shutdown hợp lý không?
-- Container có nhận message mới trong lúc ứng dụng đang tắt không?
-- Khi bị kill cưỡng bức, message chưa ACK có thể được broker giao lại ra sao?
+- Are there messages already delivered but not yet ACKed?
+- Will long-running handlers finish before the channel closes?
+- Is there a reasonable graceful shutdown timeout?
+- Does the container accept new messages while the application is shutting down?
+- On a forced kill, how will unacknowledged messages be redelivered by the broker?
 
-**Không dùng `System.exit(0)` hoặc đóng RabbitMQ channel trực tiếp trong handler** để dừng consumer. Việc đóng cưỡng bức có thể tạo redelivery và khiến trạng thái nghiệp vụ chưa đồng bộ.
+**Never call `System.exit(0)` or close the RabbitMQ channel directly inside a handler** to stop a consumer. Abrupt termination can cause redeliveries and leave business state out of sync.
 
-### 8.2. Tra cứu listener bằng registry
+### 8.2. Looking Up a Listener via the Registry
 
-Đặt ID trên annotation:
+Set an ID on the annotation:
 
 ```java
 @RabbitListener(
@@ -753,7 +753,7 @@ public void handle(String orderId) {
 }
 ```
 
-Ứng dụng có thể tra cứu container qua `RabbitListenerEndpointRegistry`:
+The application can look up the container via `RabbitListenerEndpointRegistry`:
 
 ```java
 import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
@@ -786,75 +786,75 @@ public class ListenerOperations {
 }
 ```
 
-Đây là ví dụ quản trị vòng đời; **không nên tạo endpoint HTTP công khai** cho phép bất kỳ ai dừng consumer. Với profile MANUAL, listener ID khác nên tra cứu đúng ID của listener đang hoạt động.
+This is a lifecycle-management example; **do not expose an unauthenticated public HTTP endpoint** allowing anyone to stop consumers. In the MANUAL profile, the listener ID is different, so look up the ID of the active listener.
 
-Việc dừng container không xóa queue. Message đã được broker route tới queue có thể tiếp tục nằm ở trạng thái ready và chờ khi consumer hoạt động trở lại, theo các giới hạn TTL, queue length và khả năng lưu giữ tương ứng.
+Stopping a container does not delete the queue. Messages already routed by the broker to the queue remain ready and wait until a consumer becomes active again, subject to TTL, queue length, and retention limits.
 
-### 8.3. Queue bị xóa hoặc kết nối gián đoạn
+### 8.3. Deleted Queues or Interrupted Connections
 
-Nếu queue bị xóa, node broker ngắt kết nối hoặc quyền truy cập thay đổi, container có cơ chế phát hiện và thử khôi phục theo cấu hình. Tuy nhiên, không bảo đảm mọi sai cấu hình đều có thể tự sửa:
+If a queue is deleted, a broker node disconnects, or permissions change, the container has mechanisms to detect the issue and attempt recovery per configuration. However, not all misconfigurations can self-heal:
 
-- Queue không tồn tại và không có quyền `configure` có thể gây lỗi lặp.
-- Queue đã đổi type hoặc arguments không tương thích có thể làm `RabbitAdmin` khai báo thất bại.
-- Sai virtual host hoặc credential khiến không kết nối được.
-- Broker hoạt động nhưng binding sai khiến listener không nhận message, dù consumer vẫn đang chạy.
+- A missing queue without `configure` permission can cause repeated failures.
+- A queue whose type or arguments changed incompatibly can cause `RabbitAdmin` declaration to fail.
+- Wrong virtual host or credentials prevent connection altogether.
+- A healthy broker with wrong bindings prevents the listener from receiving messages, even though the consumer is running.
 
-Vì thế cần giám sát **container startup/recovery** và **routing/topology** ở hai tầng riêng.
+Therefore, monitor **container startup/recovery** and **routing/topology** as two separate layers.
 
-## 9. Thất bại, retry và dead-letter: ai chịu trách nhiệm?
+## 9. Failures, Retry, and Dead-Lettering: Who Is Responsible?
 
-Một sự kiện có thể thất bại ở nhiều bước khác nhau:
+An event can fail at several different stages:
 
-| Bước lỗi | Ví dụ | Thành phần chịu trách nhiệm xử lý |
+| Failure stage | Example | Component responsible for handling |
 |---|---|---|
-| Producer chưa publish được | Kết nối mất trước khi nhận confirm | Publisher, retry/outbox |
-| Không route đến queue | Exchange không có binding khớp | Publisher returns/mandatory, topology |
-| Container không đăng ký được consumer | Queue không tồn tại hoặc thiếu quyền | Listener container recovery, vận hành broker |
-| Message conversion lỗi | Body JSON sai hoặc type header không hợp lệ | Listener adapter/error handler; DLQ |
-| Handler lỗi tạm thời | Database timeout | Retry có giới hạn/backoff, container error handling |
-| Handler lỗi vĩnh viễn | Event vi phạm schema/nghiệp vụ | Reject không requeue, DLQ/quarantine |
-| ACK thất lạc sau DB commit | Kết nối/channel bị mất | Broker redelivery, consumer idempotency |
+| Producer failed to publish | Connection lost before receiving confirm | Publisher, retry/outbox |
+| Not routed to queue | Exchange has no matching binding | Publisher returns/mandatory, topology |
+| Container failed to register consumer | Queue missing or lacking permissions | Listener container recovery, broker operations |
+| Message conversion error | Malformed JSON body or invalid type header | Listener adapter/error handler; DLQ |
+| Transient handler error | Database timeout | Bounded retry/backoff, container error handling |
+| Permanent handler error | Event violates schema/business rules | Reject without requeue, DLQ/quarantine |
+| ACK lost after DB commit | Connection/channel dropped | Broker redelivery, consumer idempotency |
 
-### 9.1. Retry phía consumer không phải retry publish
+### 9.1. Consumer-Side Retry Is Not Publish Retry
 
-Sau khi message vào queue, có hai cách retry phổ biến:
+Once a message enters a queue, there are two common retry approaches:
 
-1. **Retry bên trong listener/container:** gọi lại xử lý theo chính sách retry; có thể dùng backoff và recoverer.
-2. **Retry thông qua broker:** reject/requeue hoặc chuyển qua các queue retry/dead-letter với TTL và routing phù hợp.
+1. **Retry inside the listener/container:** re-invoke processing according to a retry policy; can use backoff and a recoverer.
+2. **Retry via the broker:** reject/requeue or route through retry/dead-letter queues with appropriate TTL and routing.
 
-Hai cách có đánh đổi khác nhau. Requeue nóng có thể khiến một message lỗi chiếm CPU/IO liên tục; local retry lâu có thể giữ thread consumer không xử lý message khác; retry queue làm topology phức tạp hơn.
+Both approaches have trade-offs. Hot requeueing can cause a failing message to consume CPU/IO continuously; long local retries can tie up a consumer thread from processing other messages; retry queues add topology complexity.
 
-Không áp dụng retry vô hạn cho lỗi deserialize, schema sai hoặc điều kiện nghiệp vụ không thể phục hồi. Đặt retry limit và đường điều tra DLQ rõ ràng.
+Do not apply infinite retries to deserialization errors, invalid schemas, or unrecoverable business conditions. Set clear retry limits and a DLQ investigation path.
 
-### 9.2. Dead-letter là trách nhiệm của broker sau điều kiện cụ thể
+### 9.2. Dead-Lettering Is the Broker's Responsibility After Specific Conditions
 
-Khi listener xác định message cần reject không requeue, broker có thể chuyển message tới DLX nếu queue được cấu hình. Container **không tự tạo DLQ** và không cam kết dead-letter tới đích nếu exchange, binding, quyền hoặc cấu hình đang sai.
+When a listener determines a message must be rejected without requeue, the broker can route it to a DLX if the queue is configured for it. The container **does not automatically create the DLQ** and does not guarantee dead-letter delivery if the exchange, binding, permissions, or configuration are wrong.
 
-Một vài điều kiện dead-letter có thể gồm:
+Dead-lettering conditions may include:
 
-- Message bị reject/NACK với `requeue=false`.
-- Message hết TTL trong queue.
-- Queue đạt một số giới hạn và chính sách overflow phù hợp.
-- Delivery limit của quorum queue theo tính năng và cấu hình broker.
+- The message is rejected/NACKed with `requeue=false`.
+- The message expires due to queue/message TTL.
+- The queue reaches certain length limits with an appropriate overflow policy.
+- Quorum queue delivery limits according to broker features and configuration.
 
-Hành vi cụ thể phụ thuộc queue type và RabbitMQ version. Đặc biệt với quorum queue, cơ chế giới hạn số lần giao lại và bảo đảm chuyển dead-letter có thể khác classic queue; phải kiểm tra cấu hình thực tế.
+Exact behavior depends on queue type and RabbitMQ version. Specifically for quorum queues, redelivery limits and dead-letter guarantees can differ from classic queues; always verify against your actual configuration.
 
-### 9.3. Error handler không nên nuốt exception sai chỗ
+### 9.3. Error Handlers Should Not Swallow Exceptions Improperly
 
-Khi handler bắt một `Exception` rồi chỉ log, container AUTO không biết nghiệp vụ thất bại, nên có thể ACK. Ngược lại, nếu handler ném exception liên tục mà cấu hình mặc định requeue, message có thể bị giao lại mãi.
+When a handler catches an `Exception` and only logs it, an AUTO container does not know business processing failed and may ACK. Conversely, if a handler continuously throws exceptions while the default configuration requeues, the message can be redelivered forever.
 
-Chiến lược tốt là phân loại:
+A good strategy is classification:
 
-- **Transient failure:** retry giới hạn, backoff.
-- **Permanent failure:** reject không requeue để điều tra/DLQ.
-- **Unknown outcome:** không đoán thành công hay thất bại tuyệt đối; dùng idempotency và điều tra theo event ID.
-- **Malformed message:** thường không thể sửa chỉ bằng retry cùng payload.
+- **Transient failure:** bounded retry with backoff.
+- **Permanent failure:** reject without requeue for investigation/DLQ.
+- **Unknown outcome:** do not blindly guess success or failure; use idempotency and investigate by event ID.
+- **Malformed message:** usually cannot be fixed by retrying the exact same payload.
 
-## 10. Tính nhất quán database, transaction và idempotency
+## 10. Database Consistency, Transactions, and Idempotency
 
-Listener container biết handler trả về hay ném lỗi; nó **không có cách tự bảo đảm** rằng dữ liệu của một database ngoài broker và ACK của RabbitMQ commit nguyên tử với nhau.
+The listener container knows whether the handler returned or threw an error; it **has no built-in way to guarantee** that an external database's data and RabbitMQ's ACK commit atomically together.
 
-Một tình huống thực tế:
+A real-world scenario:
 
 ```mermaid
 sequenceDiagram
@@ -862,176 +862,176 @@ sequenceDiagram
     participant L as Listener container
     participant DB as Database
     B->>L: Deliver(eventId=evt-101)
-    L->>DB: BEGIN / ghi dữ liệu / COMMIT
-    Note over L,B: Kết nối AMQP mất trước khi ACK tới broker
-    B-->>L: Redeliver(evt-101) khi consumer phục hồi
-    L->>DB: Kiểm tra eventId đã xử lý
-    L-->>B: ACK delivery mới
+    L->>DB: BEGIN / write data / COMMIT
+    Note over L,B: AMQP connection drops before ACK reaches broker
+    B-->>L: Redeliver(evt-101) when consumer recovers
+    L->>DB: Check eventId already processed
+    L-->>B: ACK new delivery
 ```
 
-**Vấn đề:** database đã commit nhưng broker chưa nhận ACK, nên message có thể được giao lại. Nếu handler thực hiện thao tác phụ không thể lặp như trừ tiền hoặc gửi email mà không có cơ chế kiểm soát, có thể xảy ra tác dụng phụ trùng.
+**Problem:** the database committed, but the broker never received the ACK, so the message can be redelivered. If the handler performs non-idempotent side effects such as charging money or sending emails without safeguards, duplicate side effects can occur.
 
-### 10.1. Idempotent consumer
+### 10.1. Idempotent Consumer
 
-Một cách thiết kế là gắn `eventId` ổn định cho mỗi sự kiện, lưu dấu đã xử lý và kết quả nghiệp vụ trong cùng database transaction khi khả thi.
+One design pattern is assigning a stable `eventId` to each event and recording processed markers and business outcomes within the same database transaction when feasible.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
 BEGIN TRANSACTION
 
 INSERT INTO processed_events(event_id = 'evt-101')
-  với UNIQUE(event_id)
+  with UNIQUE(event_id)
 
-Nếu event_id đã tồn tại:
-    bỏ qua thay đổi nghiệp vụ trùng
-Ngược lại:
-    cập nhật tồn kho / ghi nghiệp vụ
+If event_id already exists:
+    skip duplicate business changes
+Else:
+    update inventory / write business state
 
 COMMIT
 
-Handler trả về bình thường -> container ACK
+Handler returns normally -> container ACKs
 ```
 
-Dùng unique constraint để xử lý race condition giữa nhiều consumer. Không chỉ kiểm tra “đã tồn tại?” rồi insert tách rời trong hai transaction khác nhau.
+Use a unique constraint to handle race conditions across multiple consumers. Do not merely check "does it exist?" and insert separately across two different transactions.
 
-### 10.2. Vì sao @Transactional không biến ACK thành distributed transaction?
+### 10.2. Why @Transactional Does Not Turn ACK into a Distributed Transaction
 
-`@Transactional` trong service thường quản lý transaction của database (ví dụ JDBC/JPA). RabbitMQ AMQP channel có cơ chế transaction riêng; không thể mặc định một annotation sẽ làm database và broker **commit nguyên tử xuyên hệ thống**.
+`@Transactional` on a service usually manages a database transaction (e.g., JDBC/JPA). A RabbitMQ AMQP channel has its own transaction mechanism; an annotation will not by default make the database and broker **commit atomically across systems**.
 
-Với nhu cầu phát event từ database, transactional outbox giúp ghi business row và outbox event trong cùng transaction rồi publish bằng worker có theo dõi confirms. Với chiều nhận, idempotency + transaction database thường là phần cốt lõi để chống redelivery.
+For publishing events from a database, the transactional outbox pattern writes business rows and outbox events in the same transaction, then publishes via a worker that tracks confirms. On the receiving side, idempotency + database transactions are usually the core defense against redelivery.
 
-### 10.3. Xử lý bất đồng bộ trong handler
+### 10.3. Asynchronous Processing Inside a Handler
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
 @RabbitListener(queues = "orders.created.q")
 public void unsafe(String orderId) {
     executor.submit(() -> reserveInventory(orderId));
-    // Handler return ngay.
-    // AUTO có thể ACK khi task background còn đang chạy.
+    // Handler returns immediately.
+    // AUTO may ACK while the background task is still running.
 }
 ```
 
-Đoạn trên là code minh họa và giả định có `executor`/`reserveInventory(...)`. Với mode AUTO và handler đồng bộ, container thấy method trả về thành công và có thể ACK **trước khi task hoàn thành**.
+The snippet above is illustrative code assuming `executor`/`reserveInventory(...)` exist. With AUTO mode and a synchronous handler, the container sees the method return normally and can ACK **before the task finishes**.
 
-Khi thực sự cần xử lý bất đồng bộ, dùng kiểu trả về async và cơ chế acknowledgement được phiên bản Spring AMQP hỗ trợ, hoặc thiết kế workflow nội bộ có lưu bền vững trước khi ACK. Tránh đưa tham chiếu `Channel` do container sở hữu vào thread pool để tùy ý gọi ACK/NACK mà không kiểm soát thread, tag và lifecycle.
+When asynchronous processing is truly needed, use async return types and acknowledgement mechanisms supported by your Spring AMQP version, or design an internal workflow with durable persistence before ACKing. Avoid passing a container-owned `Channel` reference into a thread pool to call ACK/NACK arbitrarily without controlling threads, tags, and lifecycle.
 
-## 11. Quan sát listener container trong vận hành
+## 11. Observing the Listener Container in Operations
 
-Listener container là điểm quan trọng để kết nối log nghiệp vụ với số liệu broker.
+The listener container is a key bridge connecting business logs with broker metrics.
 
-### 11.1. Những chỉ số nên quan sát
+### 11.1. Signals Worth Observing
 
-| Chỉ số / tín hiệu | Trả lời câu hỏi |
+| Metric / signal | Question it answers |
 |---|---|
-| Consumer count của queue | Có consumer đang đăng ký với broker không? |
-| Container running/recovery events | Listener đang chạy hay liên tục reconnect? |
-| Queue messages ready | Có bao nhiêu message đang chờ được giao? |
-| Queue messages unacknowledged | Có bao nhiêu delivery đã giao nhưng chưa ACK? |
-| Deliver/ACK rate | Consumer có nhận và hoàn thành xử lý không? |
-| Listener invocation duration | Handler có chậm vì database/downstream không? |
-| Exception/retry/redelivery rate | Có message lỗi hoặc vòng lặp requeue không? |
-| DLQ depth và tuổi message | Có message cần điều tra không? |
-| Prefetch/concurrency/channel count | Có quá nhiều delivery hoặc tài nguyên đang được giữ không? |
-| Publisher confirms/returns | Producer gửi đến broker và route đúng không? |
-| eventId/traceId/correlationId | Có truy được luồng từ producer đến handler không? |
+| Queue consumer count | Are consumers registered with the broker? |
+| Container running/recovery events | Is the listener running steadily or reconnecting repeatedly? |
+| Queue messages ready | How many messages are waiting to be delivered? |
+| Queue messages unacknowledged | How many deliveries are in flight without ACK? |
+| Deliver/ACK rate | Are consumers receiving and completing work? |
+| Listener invocation duration | Is the handler slow due to database/downstream calls? |
+| Exception/retry/redelivery rate | Are there failing messages or requeue loops? |
+| DLQ depth and message age | Are there messages needing investigation? |
+| Prefetch/concurrency/channel count | Are too many deliveries or resources being held? |
+| Publisher confirms/returns | Are producers reaching the broker and routing properly? |
+| eventId/traceId/correlationId | Can the flow be traced from producer to handler? |
 
-Có thể dùng RabbitMQ Management UI, metric endpoint RabbitMQ, log ứng dụng, Micrometer/Actuator và distributed tracing khi được bật đúng cách.
+You can use the RabbitMQ Management UI, RabbitMQ metrics endpoints, application logs, Micrometer/Actuator, and distributed tracing when properly enabled.
 
-### 11.2. Các tình huống chẩn đoán
+### 11.2. Diagnostic Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Verification steps |
 |---|---|---|
-| Listener không bao giờ chạy | Sai tên queue/vhost, container chưa start, thiếu quyền | Kiểm tra bean, registry, consumer count và topology |
-| Publisher ACK nhưng listener không có log | Message bị route sang queue khác, listener lỗi hoặc chưa đăng ký | Xem bindings, returns, queue ready/unacked |
-| Queue ready tăng liên tục | Consumer quá chậm, không có consumer, hoặc có lỗi xử lý | Đo throughput, handler duration, consumer count |
-| Unacknowledged tăng và không giảm | Handler giữ delivery lâu, block hoặc quên manual ACK | Kiểm tra thread dump, timeout, prefetch và ACK mode |
-| DLQ tăng | Poison message, conversion error, retry exhausted | Xem exception và raw payload có kiểm soát |
-| Nhiều bản ghi nghiệp vụ trùng | Redelivery sau mất ACK, retry producer | Kiểm tra eventId, unique constraint, idempotency |
-| Listener liên tục restart | Kết nối broker lỗi, queue bị xóa, channel exception | Xem container recovery events và broker logs |
-| Message mất sau exception | Lỗi đã bị nuốt ở handler, `NONE` hoặc reject không có DLX | Xác minh ACK mode, error handler và DLX |
-| Chạy nhiều instance nhưng không tăng tốc | Database bottleneck, prefetch không hợp lý, lock contention | Đo theo chặng, tránh tăng concurrency mù quáng |
+| Listener never runs | Wrong queue name/vhost, container not started, missing permissions | Check beans, registry, consumer count, and topology |
+| Publisher ACKs but listener has no logs | Message routed to another queue, listener failing or not registered | Inspect bindings, returns, queue ready/unacked counts |
+| Queue ready grows continuously | Consumer too slow, no consumers, or processing errors | Measure throughput, handler duration, consumer count |
+| Unacknowledged grows and never drops | Handler holds deliveries long, blocked, or forgot manual ACK | Check thread dumps, timeouts, prefetch, and ACK mode |
+| DLQ grows | Poison message, conversion error, retries exhausted | Inspect exceptions and raw payload safely |
+| Duplicate business records | Redelivery after lost ACK, producer retries | Check eventId, unique constraints, idempotency |
+| Listener restarts repeatedly | Broker connection failure, queue deleted, channel exception | Inspect container recovery events and broker logs |
+| Messages lost after exceptions | Error swallowed in handler, `NONE` mode, or reject without DLX | Verify ACK mode, error handler, and DLX |
+| Scaling instances doesn't speed up | Database bottleneck, poorly tuned prefetch, lock contention | Measure stage-by-stage; avoid blindly raising concurrency |
 
-### 11.3. Đánh giá readiness thực tế
+### 11.3. Evaluating Real Readiness
 
-Ứng dụng Spring Boot khởi động và HTTP trả lời 200 không nhất thiết nghĩa listener đã kết nối được RabbitMQ và có consumer đang hoạt động. Với dịch vụ phụ thuộc vào xử lý queue, readiness có thể cần kiểm tra riêng tình trạng consumer/container, queue cần thiết và khả năng broker được kết nối.
+A Spring Boot application starting up and returning HTTP 200 does not necessarily mean listeners are connected to RabbitMQ with active consumers. For services dependent on queue processing, readiness may need to check consumer/container state, required queues, and broker connectivity separately.
 
-Đừng dùng mỗi số queue ready bằng 0 để xác định hệ thống khỏe: queue trống có thể là tốt hoặc producer đang gửi sai routing key. Cần đối chiếu publisher confirm/return, consumer count và handler metrics.
+Do not rely solely on a ready queue count of 0 to conclude the system is healthy: an empty queue could mean everything is fine, or that producers are sending with the wrong routing key. Cross-check publisher confirms/returns, consumer count, and handler metrics.
 
-## 12. Những hiểu lầm phổ biến
+## 12. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “`@RabbitListener` tự là một RabbitMQ consumer.” | Annotation mô tả endpoint; container tạo và quản lý consumer thật |
-| “Spring tự tạo mọi queue khi có `@RabbitListener(queues=...)`.” | Queue phải tồn tại hoặc được khai báo qua topology tương ứng |
-| “Container quyết định route message theo routing key.” | Exchange/binding phía broker quyết định queue; container đọc từ queue |
-| “`AUTO` nghĩa là RabbitMQ tự ACK ngay khi deliver.” | Trong Spring AUTO, container ACK theo kết quả xử lý |
-| “Ném exception thì luôn retry ba lần rồi vào DLQ.” | Retry, requeue, reject và DLX là các cơ chế cần cấu hình |
-| “`MANUAL` có nghĩa container tự ACK giúp.” | Handler/logic được hỗ trợ phải xác nhận rõ ràng |
-| “`NONE` vẫn giữ message chờ ACK.” | Broker không chờ ACK trong no-ack mode |
-| “Có nhiều consumer thì mọi consumer cùng nhận một event.” | Consumer cùng queue cạnh tranh nhận delivery |
-| “Prefetch = số thread handler.” | Prefetch là giới hạn delivery chưa ACK, không phải số thread |
-| “Thêm concurrency làm handler luôn nhanh hơn.” | Throughput bị giới hạn bởi downstream và contention |
-| “Publisher confirm chứng minh listener đã chạy xong.” | Confirm thuộc producer → broker, khác consumer ACK |
-| “Có `@Transactional` là ACK và DB cùng commit nguyên tử.” | Database và RabbitMQ là hai miền transaction khác nhau |
-| “ACK thành công là không bao giờ xử lý trùng.” | Trường hợp mất ACK/đứt kết nối vẫn có thể gây redelivery |
-| “Tắt listener là xóa queue.” | Queue thuộc broker, độc lập với vòng đời consumer |
+| "`@RabbitListener` is itself a RabbitMQ consumer." | The annotation describes an endpoint; the container creates and manages the actual consumer |
+| "Spring automatically creates every queue when `@RabbitListener(queues=...)` is present." | The queue must already exist or be declared via matching topology |
+| "The container decides message routing by routing key." | Broker exchanges/bindings decide the target queue; the container reads from the queue |
+| "`AUTO` means RabbitMQ auto-ACKs upon delivery." | In Spring AUTO, the container ACKs based on processing outcome |
+| "Throwing an exception always retries three times then goes to DLQ." | Retry, requeue, reject, and DLX are separate mechanisms that must be configured |
+| "`MANUAL` means the container ACKs on your behalf." | The handler or supported logic must acknowledge explicitly |
+| "`NONE` still holds messages waiting for ACK." | The broker does not wait for ACK in no-ack mode |
+| "Having multiple consumers means every consumer receives the same event." | Consumers on the same queue compete for deliveries |
+| "Prefetch = number of handler threads." | Prefetch is the limit of unacknowledged deliveries, not thread count |
+| "Adding concurrency always makes handlers faster." | Throughput is bounded by downstream dependencies and contention |
+| "Publisher confirm proves the listener finished running." | Confirm is producer → broker, distinct from consumer ACK |
+| "Adding `@Transactional` makes ACK and DB commit atomically." | Database and RabbitMQ are two separate transaction domains |
+| "A successful ACK guarantees zero duplicate processing." | Lost ACKs or connection drops can still trigger redelivery |
+| "Stopping a listener deletes the queue." | Queues belong to the broker, independent of consumer lifecycle |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Vẽ lại luồng message
+### Exercise 1 — Redraw the Message Flow
 
-Từ lời gọi `RabbitTemplate.convertAndSend("listener.orders.direct", "order.created", "order-1")`, hãy vẽ luồng tới `@RabbitListener` rồi ACK. Đánh dấu nơi thực hiện routing, nơi chuyển bytes thành String và nơi quyết định ACK/NACK.
+Starting from `RabbitTemplate.convertAndSend("listener.orders.direct", "order.created", "order-1")`, draw the flow to `@RabbitListener` and then ACK. Mark where routing happens, where bytes are converted to String, and where ACK/NACK is decided.
 
-### Bài 2 — Phân biệt ba ACK mode
+### Exercise 2 — Distinguish the Three ACK Modes
 
-Với `AUTO`, `MANUAL` và `NONE`, mô tả điều gì xảy ra khi handler thành công; khi handler ném exception; và khi process chết sau khi đã nhận delivery nhưng trước khi ghi database.
+For `AUTO`, `MANUAL`, and `NONE`, describe what happens when the handler succeeds; when the handler throws an exception; and when the process dies after receiving the delivery but before writing to the database.
 
-### Bài 3 — Tìm lỗi nuốt exception
+### Exercise 3 — Spot the Swallowed-Exception Bug
 
-Cho listener bắt `Exception`, chỉ log và trả về bình thường. Tại sao message có thể bị ACK dù tồn kho chưa cập nhật? Hãy sửa cách truyền lỗi tới container hoặc thiết kế phân loại lỗi.
+Given a listener that catches `Exception`, logs it, and returns normally: why might the message be ACKed even though inventory was not updated? Fix how errors are propagated to the container or design error classification.
 
-### Bài 4 — Kiểm chứng dead-letter
+### Exercise 4 — Verify Dead-Lettering
 
-Chạy ví dụ mục 6. Gửi `bad-102` và quan sát queue chính, DLX, DLQ. Thử đổi routing key của DLQ binding sang giá trị không khớp để xem vì sao message dead-letter không đến đích. Thực hiện thay đổi chỉ trong môi trường lab, tránh đụng topology production.
+Run the example in section 6. Send `bad-102` and observe the main queue, DLX, and DLQ. Try changing the DLQ binding's routing key to a mismatching value to see why dead-lettered messages fail to reach the destination. Perform changes only in a lab environment, never against production topology.
 
-### Bài 5 — Prefetch và concurrency
+### Exercise 5 — Prefetch and Concurrency
 
-Có 4 consumer, mỗi consumer có prefetch 20. Ước lượng tổng số delivery chưa ACK có thể được broker gửi đến nhóm consumer đó theo cách QoS thông thường. Nếu handler xử lý mỗi message 2 giây và database chỉ xử lý tốt tối đa 10 request đồng thời, bạn sẽ cân nhắc giới hạn concurrency và prefetch thế nào?
+You have 4 consumers, each with a prefetch of 20. Estimate the total number of unacknowledged deliveries the broker can dispatch to that consumer group under typical QoS behavior. If each message takes the handler 2 seconds and the database handles at most 10 concurrent requests well, how would you weigh concurrency and prefetch limits?
 
-### Bài 6 — Manual ACK đúng channel
+### Exercise 6 — Manual ACK on the Correct Channel
 
-Listener nhận delivery tag `17` trên channel A. Một background task cố dùng channel B để gọi `basicAck(17, true)`. Có hai vấn đề gì? Trình bày lý do cần tag thuộc đúng channel và thận trọng với `multiple=true`.
+A listener receives delivery tag `17` on channel A. A background task tries to use channel B to call `basicAck(17, true)`. What are the two problems? Explain why the tag must belong to the same channel and why caution is needed with `multiple=true`.
 
-### Bài 7 — Stop/start listener có kiểm soát
+### Exercise 7 — Controlled Listener Stop/Start
 
-Gắn ID cho listener, lấy container qua `RabbitListenerEndpointRegistry` và thử dừng/start ở môi trường lab. Trong thời gian listener dừng, producer vẫn publish. Quan sát queue ready, consumer count và trạng thái sau khi start lại.
+Assign an ID to a listener, retrieve its container via `RabbitListenerEndpointRegistry`, and test stopping/starting it in a lab environment. While the listener is stopped, keep the producer publishing. Observe ready queue depth, consumer count, and state after restarting.
 
-### Bài 8 — Redelivery và idempotency
+### Exercise 8 — Redelivery and Idempotency
 
-Consumer đã cập nhật database thành công nhưng không ACK do kết nối mất. Broker giao lại cùng event. Hãy thiết kế bảng `processed_events(event_id UNIQUE)`, transaction cập nhật nghiệp vụ và ACK sau khi handler hoàn tất; giải thích vì sao chỉ kiểm tra một biến trong bộ nhớ không đủ.
+A consumer updated the database successfully but failed to ACK due to a connection drop. The broker redelivers the same event. Design a `processed_events(event_id UNIQUE)` table, the business update transaction, and the ACK after handler completion; explain why checking an in-memory variable alone is insufficient.
 
-### Bài 9 — Simple hay Direct?
+### Exercise 9 — Simple or Direct?
 
-Một ứng dụng xử lý 50.000 event/phút, handler chủ yếu chờ HTTP. Bạn cần đo những gì trước khi chọn Simple/Direct container, tăng consumers và prefetch? Vì sao chỉ nhìn “event/phút” là chưa đủ để quyết định?
+An application processes 50,000 events/minute, and the handler mainly waits on HTTP calls. What should you measure before choosing Simple vs. Direct container, increasing consumers, and raising prefetch? Why is looking solely at "events/minute" not enough to decide?
 
-### Bài 10 — Đề xuất hệ thống đáng tin cậy
+### Exercise 10 — Propose a Reliable System
 
-Thiết kế luồng Order Service → Inventory Service với transactional outbox, publisher confirms/returns, direct exchange, quorum queue nếu yêu cầu, listener container, bounded retry, DLQ, idempotency và metrics. Chỉ ra ranh giới bảo đảm của từng cơ chế.
+Design an Order Service → Inventory Service pipeline using transactional outbox, publisher confirms/returns, a direct exchange, quorum queues if required, a listener container, bounded retry, DLQ, idempotency, and metrics. Identify the guarantee boundary of each mechanism.
 
-## 14. Tóm tắt
+## 14. Summary
 
-Listener container là **bộ máy vận hành consumer** trong Spring AMQP. Nó biến mô tả `@RabbitListener` thành consumer thật trên RabbitMQ, quản lý kết nối/channel, nhận delivery, chuyển đổi payload, gọi handler, phối hợp ACK/NACK, retry và vòng đời khôi phục.
+The listener container is the **consumer execution engine** in Spring AMQP. It turns a `@RabbitListener` declaration into real RabbitMQ consumers, manages connections/channels, receives deliveries, converts payloads, invokes handlers, and coordinates ACK/NACK, retry, and recovery lifecycles.
 
-Điều quan trọng nhất cần nhớ là:
+The most important points to remember are:
 
-- **RabbitMQ exchange và binding quyết định message vào queue nào.**
-- **Listener container quyết định cách consumer nhận, chuyển đổi và gọi handler.**
-- **Handler quyết định kết quả nghiệp vụ**; container chỉ suy luận thành công qua kết quả handler hoặc cơ chế bất đồng bộ được hỗ trợ.
-- **`AUTO` của Spring không đồng nghĩa broker auto-ack**; `MANUAL` cần quản lý tag/channel và ACK/NACK; `NONE` đánh đổi an toàn delivery.
-- **Concurrency và prefetch cần được đo**, không tăng tùy tiện khi downstream có bottleneck.
-- **Không có exactly-once end-to-end chỉ từ listener container.** Cần kết hợp publisher confirms/returns, retry, DLQ, outbox, database transaction, idempotency và monitoring.
+- **RabbitMQ exchanges and bindings decide which queue a message enters.**
+- **The listener container decides how consumers receive, convert, and invoke handlers.**
+- **The handler determines the business outcome**; the container only infers success from the handler's return/exception or supported async mechanisms.
+- **Spring's `AUTO` is not synonymous with broker auto-ack**; `MANUAL` requires managing tags/channels and ACK/NACK; `NONE` trades away delivery safety.
+- **Concurrency and prefetch must be measured**, not arbitrarily increased when downstream bottlenecks exist.
+- **There is no end-to-end exactly-once guarantee from the listener container alone.** Combine publisher confirms/returns, retries, DLQs, outbox, database transactions, idempotency, and monitoring.
 
-Khi hiểu đúng ranh giới trách nhiệm của listener container, bạn có thể viết các handler gọn, cấu hình consumer phù hợp và dự đoán được hệ thống sẽ làm gì ở cả nhánh thành công lẫn khi lỗi xảy ra.
+When you clearly understand the listener container's boundary of responsibility, you can write clean handlers, configure consumers appropriately, and predict what the system will do on both the happy path and failure paths.

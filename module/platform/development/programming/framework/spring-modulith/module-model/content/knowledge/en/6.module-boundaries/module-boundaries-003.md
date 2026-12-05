@@ -1,14 +1,14 @@
-# Access trực tiếp vào internal package bị xem là vi phạm
+# Direct Access to Internal Packages Is Considered a Violation
 
-Trong Spring Modulith, một application module có bề mặt API được xác định rõ. Các mô-đun khác được phép sử dụng API đó, còn những package triển khai nội bộ phải được giữ kín. Vì vậy, khi code của mô-đun `orders` tham chiếu trực tiếp đến một class nằm trong package nội bộ của `inventory`, Spring Modulith xem đó là vi phạm ranh giới mô-đun, kể cả khi class đó được khai báo `public` và Java compiler vẫn biên dịch thành công.
+In Spring Modulith, an application module has a clearly defined API surface. Other modules are allowed to use that API, while internal implementation packages must remain encapsulated. Therefore, when code in the `orders` module directly references a class located in an internal package of `inventory`, Spring Modulith considers that a module boundary violation, even if that class is declared `public` and the Java compiler compiles it successfully.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, quy tắc này giúp bảo vệ API công khai và giảm phụ thuộc vào chi tiết triển khai giữa các package trong một ứng dụng Spring Boot. `ApplicationModules.verify()` có thể kiểm tra những phụ thuộc như vậy để nhóm phát hiện vi phạm ngay trong bộ kiểm thử kiến trúc.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, this rule helps protect the public API and reduce coupling to implementation details across packages in a Spring Boot application. `ApplicationModules.verify()` can check such dependencies so the team catches violations right inside the architectural test suite.
 
-## 1. Package nào là API, package nào là internal?
+## 1. Which packages are API and which are internal?
 
-Theo quy ước mặc định của Spring Modulith, một application module có package gốc và các package con. Package gốc tạo thành API mặc định của mô-đun. Những package con khác được xem là nội bộ, trừ khi được công khai rõ ràng bằng named interface.
+According to Spring Modulith's default convention, an application module has a root package and sub-packages. The root package forms the module's default API. Other sub-packages are considered internal unless explicitly exposed via a named interface.
 
-Ví dụ:
+For example:
 
 ```text
 com.acme.shop
@@ -18,24 +18,24 @@ com.acme.shop
 │   └── internal
 │       └── OrderPolicy.java
 └── inventory
-    ├── InventoryOperations.java       // API mặc định
+    ├── InventoryOperations.java       // Default API
     └── internal
         ├── InventoryRepository.java
         └── ReservationPolicy.java
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `com.acme.shop.orders` là package gốc và API mặc định của mô-đun `orders`.
-- `com.acme.shop.inventory` là package gốc và API mặc định của mô-đun `inventory`.
-- `com.acme.shop.inventory.internal` là package triển khai nội bộ của `inventory`.
-- `orders` có thể sử dụng các kiểu công khai trong API của `inventory`, nhưng không được phụ thuộc trực tiếp vào các kiểu trong `inventory.internal`.
+- `com.acme.shop.orders` is the root package and default API of the `orders` module.
+- `com.acme.shop.inventory` is the root package and default API of the `inventory` module.
+- `com.acme.shop.inventory.internal` is the internal implementation package of `inventory`.
+- `orders` can use public types in `inventory`'s API, but must not depend directly on types in `inventory.internal`.
 
-Tên package `internal` là quy ước đặt tên dễ hiểu cho con người. Quy tắc của Spring Modulith không chỉ dựa vào chữ `internal`: mọi package con không được công khai qua named interface đều là phần nội bộ theo mô hình mặc định. Do đó, một package tên `repository`, `persistence` hay `implementation` cũng là nội bộ nếu không được khai báo công khai.
+The package name `internal` is a human-readable naming convention. Spring Modulith's rule is not based solely on the word `internal`: any sub-package not exposed via a named interface is internal under the default model. Hence, a package named `repository`, `persistence`, or `implementation` is also internal if not explicitly exposed.
 
-## 2. Vì sao truy cập trực tiếp bị xem là vi phạm?
+## 2. Why is direct access considered a violation?
 
-Giả sử `InventoryRepository` được khai báo `public`:
+Suppose `InventoryRepository` is declared `public`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -43,13 +43,13 @@ package com.acme.shop.inventory.internal;
 public class InventoryRepository {
 
     public boolean hasAvailableStock(String sku) {
-        // Truy vấn dữ liệu tồn kho
+        // Query inventory stock data
         return true;
     }
 }
 ```
 
-Một lớp trong `orders` có thể import trực tiếp class này:
+A class in `orders` can directly import this class:
 
 ```java
 package com.acme.shop.orders;
@@ -72,29 +72,29 @@ public class OrderManagement {
 }
 ```
 
-Java có thể cho phép đoạn code này biên dịch nếu class và constructor đủ quyền truy cập. Tuy nhiên, ở góc nhìn kiến trúc, `orders` đã phụ thuộc vào cách `inventory` lưu trữ và truy vấn dữ liệu. Khi nhóm thay `InventoryRepository`, đổi persistence framework hoặc thay cách tính tồn kho, mô-đun `orders` có thể phải sửa theo.
+Java may allow this code to compile if the class and constructor have sufficient visibility. However, from an architectural standpoint, `orders` now depends on how `inventory` stores and queries data. When the team changes `InventoryRepository`, switches the persistence framework, or alters how stock is calculated, the `orders` module may have to change along with it.
 
-Điều quan trọng là phân biệt hai loại kiểm soát:
+It is important to distinguish between two kinds of control:
 
-| Cơ chế | Câu hỏi được trả lời |
+| Mechanism | Question answered |
 |---|---|
-| Java access modifier (`public`, `protected`, package-private, `private`) | Mã nguồn có được phép tham chiếu kiểu hoặc thành viên theo luật truy cập của Java không? |
-| Ranh giới application module của Spring Modulith | Mô-đun hiện tại có được phép phụ thuộc vào package và kiểu của mô-đun kia không? |
+| Java access modifiers (`public`, `protected`, package-private, `private`) | Is the source code allowed to reference a type or member under Java's access rules? |
+| Spring Modulith application module boundaries | Is the current module allowed to depend on the other module's package and type? |
 
-`public` chỉ nói về khả năng truy cập ở cấp ngôn ngữ Java. Nó không tự biến một class trong package nội bộ thành API công khai của application module.
+`public` only concerns accessibility at the Java language level. It does not automatically turn a class in an internal package into a public API of the application module.
 
-## 3. Spring Modulith phát hiện vi phạm như thế nào?
+## 3. How does Spring Modulith detect violations?
 
-Spring Modulith khám phá các application module từ package ứng dụng và xây dựng mô hình về API cùng các phụ thuộc giữa chúng. Khi một mô-đun tham chiếu đến kiểu thuộc package nội bộ của mô-đun khác, dependency đó đi qua ranh giới API được phép và trở thành vi phạm.
+Spring Modulith discovers application modules from the application package and builds a model of their APIs and inter-module dependencies. When a module references a type belonging to an internal package of another module, that dependency crosses the permitted API boundary and becomes a violation.
 
-Phụ thuộc có thể xuất hiện dưới nhiều hình thức, chẳng hạn:
+Dependencies can take many forms, such as:
 
-- Import và dùng một class nội bộ làm field hoặc constructor parameter.
-- Gọi phương thức hoặc truy cập thành viên của kiểu nội bộ.
-- Dùng kiểu nội bộ trong kiểu trả về, tham số, generic hoặc quan hệ kế thừa.
-- Đưa kiểu nội bộ vào annotation hoặc một khai báo khác tạo ra dependency tĩnh.
+- Importing and using an internal class as a field or constructor parameter.
+- Calling a method or accessing a member of an internal type.
+- Using an internal type in a return type, parameter, generic, or inheritance relationship.
+- Placing an internal type in an annotation or another declaration that creates a static dependency.
 
-Ta có thể đưa kiểm tra vào bộ test:
+You can include the check in your test suite:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -109,13 +109,13 @@ class ModularityTests {
 }
 ```
 
-Nếu `orders` phụ thuộc trực tiếp vào `inventory.internal`, `verify()` sẽ báo vi phạm cấu trúc mô-đun. Nhờ vậy, quy tắc kiến trúc được thực thi tự động mỗi khi chạy test thay vì chỉ nằm trong tài liệu hoặc phụ thuộc vào việc lập trình viên nhớ quy ước.
+If `orders` depends directly on `inventory.internal`, `verify()` will report a module structure violation. This ensures architectural rules are enforced automatically every time tests run rather than remaining only in documentation or relying on developers to remember conventions.
 
-Kiểm tra này là kiểm tra kiến trúc tĩnh trên mô hình và dependency được phát hiện. Nó không có nghĩa Java compiler tự động từ chối mọi import nội bộ. Nếu không chạy kiểm tra kiến trúc trong quy trình phát triển hoặc CI, code có thể vẫn được biên dịch và đóng gói dù đã phá vỡ ranh giới mong muốn.
+This check is a static architectural check against the model and detected dependencies. It does not mean the Java compiler automatically rejects every internal import. Without running architectural verification during development or CI, code may still compile and package even though it has broken the intended boundaries.
 
-## 4. Cách sửa: phụ thuộc vào API công khai của module
+## 4. How to fix it: depend on the module's public API
 
-Thay vì dùng repository nội bộ, `inventory` nên cung cấp một hợp đồng nghiệp vụ ở package gốc:
+Instead of using the internal repository, `inventory` should provide a business contract in its root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -126,7 +126,7 @@ public interface InventoryOperations {
 }
 ```
 
-Phần triển khai giữ bên trong mô-đun:
+Keep the implementation inside the module:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -149,7 +149,7 @@ class InventoryOperationsImpl implements InventoryOperations {
 }
 ```
 
-`orders` chỉ phụ thuộc vào hợp đồng công khai:
+`orders` only depends on the public contract:
 
 ```java
 package com.acme.shop.orders;
@@ -172,13 +172,13 @@ public class OrderManagement {
 }
 ```
 
-Giờ đây `orders` biết nghiệp vụ cần hỏi tồn kho, nhưng không biết `inventory` dùng repository, SQL hay cơ chế lưu trữ nào. Mô-đun `inventory` có thể thay đổi triển khai nội bộ miễn là giữ hợp đồng công khai tương thích.
+Now `orders` knows the business operation needed to check stock, without knowing which repository, SQL, or storage mechanism `inventory` uses. The `inventory` module can change its internal implementation as long as it preserves a compatible public contract.
 
-## 5. Công khai package qua Named Interface khi cần
+## 5. Exposing a package via a Named Interface when needed
 
-Không phải mọi API đều cần đặt ở package gốc. Nếu muốn gom một nhóm kiểu công khai vào package con, có thể khai báo named interface.
+Not every API needs to live in the root package. If you want to group a set of public types into a sub-package, you can declare a named interface.
 
-Ví dụ, cấu trúc `inventory`:
+For example, the `inventory` structure:
 
 ```text
 inventory
@@ -189,14 +189,14 @@ inventory
     └── InventoryOperations.java
 ```
 
-Đánh dấu package `api` trong `inventory/api/package-info.java`:
+Annotate the `api` package in `inventory/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Mô-đun `orders` khai báo phụ thuộc được phép trong `orders/package-info.java`:
+The `orders` module declares allowed dependencies in `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -205,47 +205,47 @@ Mô-đun `orders` khai báo phụ thuộc được phép trong `orders/package-i
 package com.acme.shop.orders;
 ```
 
-Sau đó, `orders` dùng kiểu công khai từ package `inventory.api`:
+Then, `orders` uses the public type from the `inventory.api` package:
 
 ```java
 import com.acme.shop.inventory.api.InventoryOperations;
 ```
 
-Named interface đưa package `api` vào bề mặt công khai của `inventory`. Quy tắc `allowedDependencies` giới hạn `orders` sử dụng named interface đó. Package `inventory.internal` vẫn được giữ kín và việc truy cập trực tiếp vào đó vẫn là vi phạm.
+A named interface adds the `api` package to `inventory`'s public surface. The `allowedDependencies` rule restricts `orders` to using that named interface. The `inventory.internal` package remains encapsulated, and direct access to it is still a violation.
 
-Hãy công khai những kiểu mà mô-đun khác thực sự cần. Không nên đánh dấu tất cả package con thành named interface, vì như vậy ranh giới giữa API và chi tiết triển khai sẽ mất ý nghĩa.
+Expose only the types that other modules genuinely need. Do not mark every sub-package as a named interface, because doing so makes the boundary between API and implementation details meaningless.
 
-## 6. Khi nào nên dùng API, khi nào nên dùng sự kiện?
+## 6. When to use an API vs. when to use events?
 
-Lời gọi trực tiếp qua API công khai phù hợp khi mô-đun gọi cần kết quả để tiếp tục quyết định. Ví dụ, `orders` hỏi `inventory` xem có thể giữ hàng hay không và cần câu trả lời ngay trong quy trình đặt hàng.
+Direct calls through a public API are suitable when the calling module needs a result to make an immediate decision. For example, `orders` asks `inventory` whether stock can be reserved and needs an immediate answer during the order placement workflow.
 
-Sự kiện nghiệp vụ phù hợp khi mô-đun phát thông báo một sự kiện đã xảy ra và không cần gọi trực tiếp từng bên nhận. Ví dụ, sau khi đơn hàng được xác nhận, `orders` phát `OrderConfirmed` để mô-đun thông báo hoặc phân tích xử lý độc lập.
+Business events are suitable when a module broadcasts that something has occurred and does not need to invoke each consumer directly. For example, after an order is confirmed, `orders` publishes `OrderConfirmed` for the notification or analytics module to handle independently.
 
-Không nên dùng sự kiện chỉ để né một vi phạm package. Nếu nghiệp vụ cần kết quả đồng bộ, hãy thiết kế API công khai có hợp đồng rõ. Nếu nghiệp vụ thực sự phù hợp với xử lý theo sự kiện, hãy xác định thêm yêu cầu về giao dịch, thử lại, xử lý trùng và tính nhất quán.
+Do not use events merely to bypass a package violation. If the business flow requires a synchronous result, design a public API with a clear contract. If the business logic truly suits event-driven processing, also define requirements around transactions, retries, deduplication, and consistency.
 
-## 7. Quy trình tìm và sửa dependency vi phạm
+## 7. Process for finding and fixing violating dependencies
 
-Khi `ApplicationModules.verify()` báo truy cập package nội bộ, có thể xử lý theo trình tự:
+When `ApplicationModules.verify()` reports internal package access, you can handle it in the following order:
 
-1. **Xác định mô-đun sở hữu kiểu bị truy cập.** Dựa vào package đầy đủ của class trong thông báo vi phạm.
-2. **Xác nhận package đó có phải API không.** Kiểm tra nó thuộc package gốc hay một named interface được công khai.
-3. **Tìm nơi tạo dependency.** Kiểm tra import, field, constructor, method signature, generic, annotation và quan hệ kế thừa.
-4. **Xác định nhu cầu nghiệp vụ thực sự.** Mô-đun gọi cần một thao tác nghiệp vụ, dữ liệu đọc hay thông báo sự kiện?
-5. **Đưa hợp đồng vào API công khai.** Tạo hoặc điều chỉnh facade/service contract trong package gốc hoặc named interface phù hợp.
-6. **Giữ chi tiết triển khai bên trong.** Chuyển repository và policy về package nội bộ, chỉ cho lớp trong mô-đun sở hữu chúng sử dụng.
-7. **Chạy lại kiểm tra kiến trúc và test nghiệp vụ.** Xác nhận dependency vi phạm đã biến mất và hành vi ứng dụng vẫn đúng.
+1. **Identify the module owning the accessed type.** Check the class's full package name in the violation message.
+2. **Confirm whether that package is an API.** Check whether it belongs to the root package or an exposed named interface.
+3. **Locate where the dependency is created.** Check imports, fields, constructors, method signatures, generics, annotations, and inheritance relationships.
+4. **Determine the actual business need.** Does the calling module need a business operation, read data, or an event notification?
+5. **Move the contract into the public API.** Create or adjust a facade/service contract in the root package or an appropriate named interface.
+6. **Keep implementation details internal.** Move repositories and policies to internal packages, allowing only classes in the owning module to use them.
+7. **Re-run architectural verification and business tests.** Confirm the violating dependency is gone and application behavior remains correct.
 
-Một thay đổi tốt thường làm dependency hướng tới hợp đồng nghiệp vụ ổn định. Nếu API mới chỉ bọc nguyên xi mọi phương thức của repository, nhóm có thể đã công khai chi tiết triển khai dưới một tên khác; hãy thiết kế hợp đồng theo nhu cầu của bên sử dụng.
+A good refactoring usually shifts dependencies toward a stable business contract. If the new API simply wraps every repository method verbatim, the team may have just exposed persistence details under a different name; design the contract around the consumer's needs.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-- **“Class public thì module nào cũng được dùng.”** Java cho phép truy cập ở cấp ngôn ngữ không đồng nghĩa với việc dependency hợp lệ theo ranh giới Spring Modulith.
-- **“Chỉ package tên internal mới là nội bộ.”** Theo quy ước, package con không được công khai đều là nội bộ, bất kể tên package.
-- **“Đổi tên package là sửa được vi phạm.”** Vi phạm xuất phát từ dependency vượt qua API module, không chỉ từ chữ `internal` trong tên.
-- **“Tắt kiểm tra là giải quyết được vấn đề.”** Bỏ kiểm chứng chỉ che giấu dependency; nó không làm ranh giới trở nên đúng hoặc giảm coupling.
-- **“Đưa repository vào Named Interface là đủ.”** Việc đó công khai chi tiết persistence. Thông thường nên công khai hợp đồng nghiệp vụ và giữ repository ở bên trong.
-- **“Mọi giao tiếp liên mô-đun nên dùng event.”** Chọn API hay event theo yêu cầu về kết quả, thời điểm xử lý và tính nhất quán của nghiệp vụ.
+- **“If a class is public, any module can use it.”** Language-level access permitted by Java does not equate to a valid dependency under Spring Modulith boundaries.
+- **“Only packages named internal are internal.”** By convention, any unexposed sub-package is internal regardless of its name.
+- **“Renaming the package fixes the violation.”** The violation comes from a dependency crossing the module API, not merely from the word `internal` in the name.
+- **“Disabling the check solves the problem.”** Skipping verification only hides the dependency; it does not make boundaries right or reduce coupling.
+- **“Putting the repository in a Named Interface is enough.”** That exposes persistence details. Generally, you should expose a business contract and keep the repository internal.
+- **“All cross-module communication should use events.”** Choose between APIs and events based on business requirements for results, processing timing, and consistency.
 
-## Kết luận
+## Conclusion
 
-Truy cập trực tiếp vào package nội bộ của mô-đun khác là vi phạm vì nó tạo phụ thuộc vào chi tiết triển khai nằm ngoài API được công khai. Modifier `public` của Java không thay đổi quy tắc kiến trúc này. Hãy đưa thao tác cần thiết vào package gốc hoặc một `Named Interface`, khai báo dependency được phép khi cần, rồi dùng `ApplicationModules.verify()` để bảo vệ ranh giới giữa các mô-đun trong modular monolith.
+Direct access to another module's internal package is a violation because it creates a dependency on implementation details outside the exposed API. Java's `public` modifier does not alter this architectural rule. Place the required operations in the root package or a `Named Interface`, declare allowed dependencies when needed, and use `ApplicationModules.verify()` to protect boundaries between modules in a modular monolith.

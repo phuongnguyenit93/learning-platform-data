@@ -1,47 +1,47 @@
-# Thời gian phát hiện mất leader và chọn leader mới
+# Time to detect leader loss and elect a new leader
 
-## Mục tiêu của bài học
+## Lesson objectives
 
-Một ứng dụng Spring chạy ba Pod có thể chỉ cho một Pod thực hiện vòng quét báo cáo. Khi Pod đó gặp lỗi, hai Pod còn lại cần tiếp quản. Câu hỏi vận hành cần trả lời là: **từ lúc công việc của leader bị gián đoạn đến lúc một Pod khác tiếp tục công việc, hệ thống phải chờ bao lâu?**
+A Spring application running three Pods may allow only one Pod to execute a report-scanning loop. When that Pod fails, the remaining two Pods must take over. The operational question to answer is: **from the moment the leader's work is disrupted until another Pod resumes the work, how long must the system wait?**
 
-Trong phạm vi Spring Cloud Kubernetes, câu trả lời phụ thuộc vào cơ chế bầu leader, tín hiệu sức khỏe, khả năng truy cập Kubernetes API và cách ứng dụng bắt đầu hoặc dừng tác vụ. Không thể lấy một tham số thời gian rồi coi đó là thời gian khôi phục của toàn bộ nghiệp vụ.
+Within Spring Cloud Kubernetes, the answer depends on the leader election mechanism, health signals, Kubernetes API reachability, and how the application starts or stops tasks. You cannot take a single timing parameter and treat it as the recovery time for the entire business workflow.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thời gian phát hiện lỗi, thời gian giành quyền leader và thời gian khôi phục công việc.
-- Ước lượng độ trễ của cơ chế ConfigMap dựa trên readiness, watch và kiểm tra định kỳ.
-- Đọc đúng ý nghĩa của lease duration, renew deadline và retry period khi sử dụng cơ chế Lease.
-- Thiết kế phép đo chuyển leader, nhận diện các yếu tố làm kết quả xấu đi và chọn tham số theo mục tiêu vận hành.
+- Distinguish failure detection time, leader acquisition time, and work resumption time.
+- Estimate latency of the ConfigMap mechanism based on readiness, watches, and periodic checks.
+- Properly interpret lease duration, renew deadline, and retry period when using the Lease mechanism.
+- Design leader-switch measurements, identify factors that degrade results, and choose parameters for operational targets.
 
-## 1. Xác định cơ chế trước khi tính thời gian
+## 1. Identify the mechanism before calculating timings
 
-Spring Cloud Kubernetes có các cách triển khai bầu leader khác nhau. Bài này dùng **Fabric8 Leader dựa trên ConfigMap của Spring Cloud Kubernetes 3.3.0** làm mốc cụ thể cho ví dụ thực hành. Đây là mốc để giải thích hành vi, không phải khuyến nghị chọn phiên bản cho dự án mới. Dependency phải được quản lý bằng Spring Cloud BOM tương thích với Spring Boot của dự án.
+Spring Cloud Kubernetes has different leader election implementations. This lesson uses **Spring Cloud Kubernetes 3.3.0's ConfigMap-based Fabric8 Leader** as the concrete baseline for the hands-on example. This is a baseline for explaining behavior, not a recommendation to pick this version for new projects. Dependencies must be managed by a Spring Cloud BOM compatible with the project's Spring Boot version.
 
-Cơ chế này phát các sự kiện Spring Integration `OnGrantedEvent` và `OnRevokedEvent`. Thêm đúng module leader khi ứng dụng cần một tác vụ có leader; không cần bật DiscoveryClient hay Spring Cloud LoadBalancer chỉ để bầu leader. Xem [tài liệu Leader Election nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
+This mechanism publishes Spring Integration's `OnGrantedEvent` and `OnRevokedEvent`. Add the right leader module when an application needs a leader-coordinated task; you do not need to enable `DiscoveryClient` or Spring Cloud LoadBalancer just for leader election. See [Leader Election documentation for the 3.3 line](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
 
-| Nội dung cần kiểm tra | Cơ chế ConfigMap dùng trong phần thực hành | Cơ chế native được tài liệu 5.1 mô tả |
+| Item to verify | ConfigMap mechanism used in hands-on section | Native mechanism described in 5.1 docs |
 | --- | --- | --- |
-| Nhóm thuộc tính nhận diện | `spring.cloud.kubernetes.leader.*` | `spring.cloud.kubernetes.leader.election.*` |
-| Dữ liệu điều phối | ConfigMap chứa định danh leader theo role | Bản ghi điều phối trong Lease hoặc ConfigMap |
-| Nhịp cần hiểu | `update-period` và đường xử lý watch | `retry-period`, `renew-deadline`, `lease-duration` |
-| Sự kiện ứng dụng | `OnGrantedEvent`, `OnRevokedEvent` | `StartLeadingEvent`, `StopLeadingEvent`, `NewLeaderEvent` |
+| Identifying property group | `spring.cloud.kubernetes.leader.*` | `spring.cloud.kubernetes.leader.election.*` |
+| Coordination data | ConfigMap containing leader ID per role | Coordination record in Lease or ConfigMap |
+| Intervals to understand | `update-period` and watch processing path | `retry-period`, `renew-deadline`, `lease-duration` |
+| Application events | `OnGrantedEvent`, `OnRevokedEvent` | `StartLeadingEvent`, `StopLeadingEvent`, `NewLeaderEvent` |
 
-Tài liệu 5.1 mô tả cơ chế native được bật bằng `spring.cloud.kubernetes.leader.election.enabled=true` và lưu ý đây là cơ chế đang chuyển tiếp. Hãy kiểm tra phiên bản và auto-configuration thực tế trước khi áp dụng. Không trộn hai nhóm thuộc tính hoặc đăng ký listener của cơ chế này cho cơ chế kia. Tham khảo [mô tả cơ chế native](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
+The 5.1 documentation describes the native mechanism enabled by `spring.cloud.kubernetes.leader.election.enabled=true` and notes it as a transitional mechanism. Check the actual version and auto-configuration before applying. Do not mix the two property groups or register listeners from one mechanism for the other. Refer to [native mechanism description](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
 
-**Một ConfigMap chứa tên leader không tự có thời hạn hết hiệu lực như lease.** Việc cùng sử dụng loại tài nguyên ConfigMap cũng không có nghĩa hai implementation có cùng thuật toán.
+**A ConfigMap containing a leader name does not automatically have an expiration deadline like a lease.** Sharing the ConfigMap resource type also does not mean two implementations share the same algorithm.
 
-## 2. Bốn mốc cần đo
+## 2. Four milestones to measure
 
-Giả sử `report-worker-a` đang là leader, còn `report-worker-b` và `report-worker-c` là ứng viên dự phòng.
+Suppose `report-worker-a` is currently leader, while `report-worker-b` and `report-worker-c` are standby candidates.
 
-| Mốc | Ý nghĩa | Cách quan sát |
+| Milestone | Meaning | How to observe |
 | --- | --- | --- |
-| `t0` | Lỗi bắt đầu ảnh hưởng đến công việc của leader | Thời điểm fault injection hoặc dấu vết nghiệp vụ cuối cùng |
-| `t_visible` | Tín hiệu mà cơ chế bầu leader sử dụng đã thể hiện lỗi | Pod không Ready, bản ghi được giải phóng hoặc điều kiện lease hết hiệu lực |
-| `t_granted` | Một ứng viên giành được quyền leader | Log sự kiện được cấp quyền ở Pod mới |
-| `t_work` | Leader mới bắt đầu phần việc có ý nghĩa | Log bắt đầu vòng xử lý, nhận batch hoặc thực hiện bước nghiệp vụ đầu tiên |
+| `t0` | Failure begins affecting the leader's work | Fault injection timestamp or last business trace |
+| `t_visible` | Signal used by the election mechanism reflects the failure | Pod NotReady, record released, or lease expiration condition met |
+| `t_granted` | A candidate wins leadership | Leadership-granted event log on the new Pod |
+| `t_work` | New leader begins meaningful work | Log of starting loop, taking batch, or executing first business step |
 
-Từ đó:
+From these:
 
 ```text
 T_signal   = t_visible - t0
@@ -52,42 +52,42 @@ T_resume   = t_work - t0
            = T_signal + T_election + T_start
 ```
 
-Đây là cách phân rã để lập ngân sách và quan sát. Những bước bên trong có thể chạy đồng thời; không cộng thêm các timeout đã được tính vào một mốc khác.
+This is a decomposition for budgeting and observation. Internal steps can overlap; do not double-count timeouts already included in another milestone.
 
-Nếu mục tiêu là “báo cáo tiếp theo hoàn tất trong 30 giây”, cần đo thêm `t_done` và thời gian xử lý nghiệp vụ. `T_resume` chỉ kết thúc ở lúc tiếp tục công việc, chưa chứng minh dữ liệu đã được xử lý xong.
+If the target is "the next report completes within 30 seconds," you must also measure `t_done` and business processing duration. `T_resume` ends when work resumes; it does not prove data has finished processing.
 
-Có leader dự phòng đã Ready giúp giảm phụ thuộc vào việc tạo Pod mới. Nếu chỉ chạy một replica, thời gian khôi phục còn phụ thuộc scheduling, tải image, khởi động JVM, khởi tạo Spring và readiness.
+Having Ready standby leaders reduces dependence on creating new Pods. With only one replica, recovery time also depends on scheduling, image pulling, JVM startup, Spring initialization, and readiness.
 
-## 3. ConfigMap: lúc nào ứng viên cho rằng leader cũ không còn phù hợp?
+## 3. ConfigMap: when do candidates consider the old leader no longer suitable?
 
-Trong implementation Fabric8 3.3.0, vòng kiểm tra đọc ConfigMap, lấy Pod đang giữ role và kiểm tra readiness của Pod đó. Nếu leader vẫn Ready, ứng viên giữ nguyên kết quả. Nếu leader không còn phù hợp và bản thân ứng viên Ready, ứng viên có thể thử cập nhật bản ghi bằng resource version đã đọc. Các cập nhật cạnh tranh không cùng thắng trên một phiên bản tài nguyên.
+In the Fabric8 3.3.0 implementation, the check loop reads the ConfigMap, gets the Pod currently holding the role, and checks that Pod's readiness. If the leader is still Ready, candidates keep the existing result. If the leader is no longer suitable and the candidate itself is Ready, the candidate can try updating the record with the read resource version. Concurrent updates cannot all win on the same resource version.
 
-Điểm cần nhớ là tín hiệu ở đây gắn với **Pod readiness**, không phải một heartbeat nghiệp vụ có TTL. Logic cụ thể nằm trong [Fabric8LeadershipController của tag v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
+The key point is that the signal here is tied to **Pod readiness**, not a business heartbeat with a TTL. Specific logic resides in [Fabric8LeadershipController of tag v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
 
-Vì vậy, ba tình huống sau có ý nghĩa khác nhau:
+Therefore, the following three situations have different meanings:
 
-- Pod chuyển sang không Ready: ứng viên có thể có căn cứ để tiếp quản.
-- Thread xử lý báo cáo bị treo nhưng endpoint readiness vẫn trả thành công: cơ chế có thể tiếp tục chấp nhận leader cũ.
-- Kubernetes API không truy cập được: ứng viên không có đủ điều kiện đọc và cập nhật tài nguyên điều phối; thêm replica không giải quyết được điểm nghẽn này.
+- Pod transitions to NotReady: candidates may have grounds to take over.
+- Report-processing thread hangs while the readiness endpoint still returns success: the mechanism may continue accepting the old leader.
+- Kubernetes API is unreachable: candidates lack the ability to read and update the coordination resource; adding replicas does not resolve this bottleneck.
 
-Không nên mô tả mọi trường hợp leader “không làm việc” là Pod “đã chết”. Một tiến trình còn chạy, một Pod còn Ready và một tác vụ còn tiến triển là ba trạng thái cần quan sát riêng.
+Do not describe every case where a leader "stops working" as a "dead Pod." A running process, a Ready Pod, and a progressing task are three states that must be observed separately.
 
-### 3.1. Kiểm tra định kỳ không phải con đường duy nhất
+### 3.1. Periodic checks are not the only path
 
-`LeaderInitiator` của mốc phiên bản này lập lịch gọi kiểm tra trạng thái theo `update-period`. Mặc định của `LeaderProperties` là **60 giây**; đây là chu kỳ kiểm tra, không phải cam kết thời gian chuyển leader.
+`LeaderInitiator` at this version baseline schedules status checks every `update-period`. The default in `LeaderProperties` is **60 seconds**; this is a check interval, not a guaranteed leader-switch deadline.
 
-Nguồn xác định hai chi tiết này là [LeaderInitiator v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderInitiator.java) và [LeaderProperties v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderProperties.java).
+Sources confirming these two details are [LeaderInitiator v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderInitiator.java) and [LeaderProperties v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderProperties.java).
 
-Ngoài lịch định kỳ:
+In addition to the periodic schedule:
 
-- Watch ConfigMap có thể kích hoạt cập nhật khi bản ghi leader thay đổi. Xem [Fabric8LeaderRecordWatcher v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeaderRecordWatcher.java).
-- Watch readiness của Pod có thể kích hoạt cập nhật khi trạng thái sẵn sàng thay đổi. Xem [Fabric8PodReadinessWatcher v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8PodReadinessWatcher.java).
+- ConfigMap watch can trigger an update when the leader record changes. See [Fabric8LeaderRecordWatcher v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeaderRecordWatcher.java).
+- Pod readiness watch can trigger an update when readiness status changes. See [Fabric8PodReadinessWatcher v3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8PodReadinessWatcher.java).
 
-Với `update-period=5s`, một lần chuyển leader nhanh hơn 5 giây hoàn toàn có thể xảy ra qua watch. Ngược lại, chu kỳ 5 giây không giúp phát hiện một lỗi nghiệp vụ không làm thay đổi tín hiệu sức khỏe.
+With `update-period=5s`, a leader switch faster than 5 seconds can certainly occur via watch. Conversely, a 5-second interval will not help detect a business failure that does not alter health signals.
 
-### 3.2. Ước lượng đường đi của độ trễ
+### 3.2. Estimating the latency path
 
-Khi lỗi đã phản ánh lên trạng thái Pod, có thể dùng mô hình gần đúng:
+Once the failure is reflected in Pod status, an approximate model can be used:
 
 ```text
 T_resume ≈ T_pod_signal
@@ -95,23 +95,23 @@ T_resume ≈ T_pod_signal
          + T_read_and_compete
          + T_start_work
 
-Nếu watch hoạt động:
-    T_observe chủ yếu gồm truyền sự kiện và xử lý callback.
+If watch is active:
+    T_observe consists mainly of event delivery and callback execution.
 
-Nếu phải chờ lịch kiểm tra:
-    thời gian chờ đến lượt kiểm tra tiếp theo thường nằm trong [0, P),
-    với P = update-period.
+If waiting for the check schedule:
+    wait time until the next check usually falls in [0, P),
+    where P = update-period.
 ```
 
-Khoảng `[0, P)` chỉ đúng khi lịch chạy đều, vòng kiểm tra không bị kẹt và không có độ trễ bất thường. Nó chưa bao gồm thời gian thực thi lệnh API, tranh chấp, khởi động tác vụ hoặc chờ phục hồi kết nối.
+The `[0, P)` range holds only when the schedule runs steadily, the check loop is not blocked, and there are no abnormal delays. It does not yet include API call execution time, contention, task startup, or waiting for connection recovery.
 
-Watch và kiểm tra định kỳ là hai đường có thể phát hiện cùng một thay đổi. Khi cả hai chạy bình thường, không cộng toàn bộ thời gian của cả hai vào cùng một lần chuyển leader. Khi một đường bị lỗi, kết quả phụ thuộc đường còn lại và khả năng phục hồi của implementation.
+Watch and periodic checks are two paths that can detect the same change. When both operate normally, do not sum the full times of both into a single leader switch. When one path fails, the outcome depends on the other path and the implementation's recovery behavior.
 
-## 4. Readiness, liveness và lỗi node đóng góp thời gian khác nhau
+## 4. Readiness, liveness, and node failures contribute differently to time
 
-Readiness quyết định Pod có sẵn sàng phục vụ hay không. Liveness giúp kubelet quyết định khi nào cần khởi động lại container. Startup probe bảo vệ giai đoạn khởi động trước khi những probe còn lại bắt đầu hoạt động. Chúng không phải cùng một bộ đếm. Tham khảo [Kubernetes về các loại probe](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+Readiness determines whether a Pod is ready to serve. Liveness helps kubelet decide when to restart a container. Startup probes protect the startup phase before the remaining probes begin operating. They are not the same counter. Refer to [Kubernetes probe types](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Ví dụ cấu hình readiness:
+Example readiness configuration:
 
 ```yaml
 readinessProbe:
@@ -123,108 +123,108 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-Giả sử Pod đang hoạt động ổn định, endpoint bắt đầu thất bại liên tục và mỗi lần kiểm tra thất bại trả về gần như ngay lập tức. Với chu kỳ 2 giây và ngưỡng 3 lần, một mô hình thời gian đơn giản cho kết quả khoảng **4 đến 6 giây** từ lúc lỗi xuất hiện đến khi đủ ba lần thất bại:
+Suppose the Pod is operating stably, the endpoint begins failing continuously, and each failed check returns nearly instantaneously. With a 2-second period and threshold of 3, a simple timing model yields roughly **4 to 6 seconds** from when the fault appears until three failures accumulate:
 
 ```text
-Thời gian chờ lần kiểm tra lỗi đầu tiên: từ gần 0 đến gần 2 giây
-Khoảng cách từ lần lỗi thứ nhất đến lần lỗi thứ ba: khoảng 4 giây
+Wait until first failed check: from near 0 to near 2 seconds
+Span from first failure to third failure: roughly 4 seconds
 ```
 
-Đây là phép tính minh họa theo giả thiết, không phải cận cứng Kubernetes đảm bảo. Nếu kiểm tra phải chờ timeout, kubelet bận, startup chưa hoàn thành hoặc trạng thái truyền lên API chậm, kết quả khác đi.
+This is an illustrative calculation under assumptions, not a hard bound guaranteed by Kubernetes. If checks hit timeouts, kubelet is busy, startup has not finished, or status propagation to the API is slow, results will differ.
 
-| Sự cố | Điều gì có thể làm tăng thời gian? | Điều phải kiểm tra |
+| Incident | What can increase duration? | What must be checked |
 | --- | --- | --- |
-| HTTP readiness liên tục thất bại | Nhịp probe, số lần thất bại, timeout và cập nhật trạng thái | Thời điểm Pod thật sự mất Ready |
-| Container kết thúc | Trạng thái container, nhịp báo cáo của kubelet, quá trình khởi động lại | Phân biệt sự kiện container với trạng thái Pod |
-| Node mất kết nối | Cơ chế theo dõi node và cập nhật điều kiện Pod | Không dùng riêng công thức HTTP probe |
-| Vòng quét báo cáo bị kẹt | Readiness có thể vẫn thành công | Chỉ báo tiến triển của tác vụ và chính sách dừng an toàn |
-| JVM hoặc CPU bị đình trệ | Probe, callback và tác vụ đều có thể trễ | GC, throttling, độ trễ scheduler |
+| HTTP readiness fails continuously | Probe period, failureThreshold, timeout, and status update | When Pod actually loses Ready |
+| Container terminates | Container status, kubelet reporting cadence, restart process | Distinguish container events from Pod status |
+| Node loses connectivity | Node monitoring mechanism and Pod condition updates | Do not rely solely on HTTP probe formula |
+| Report scan loop hangs | Readiness may still succeed | Business task progress indicators and safe stop policy |
+| JVM or CPU stalls | Probes, callbacks, and tasks may all lag | GC, throttling, scheduler delay |
 
-Không gắn readiness với điều kiện “Pod này phải đang là leader”. Trong ví dụ ConfigMap, ứng viên cần Ready để giành quyền; nếu follower luôn không Ready vì chưa là leader, nhóm có thể rơi vào vòng chờ không có ứng viên đủ điều kiện.
+Do not tie readiness to the condition "this Pod must currently be leader." In the ConfigMap example, candidates need to be Ready to win leadership; if followers are always NotReady because they are not leader yet, the group can fall into a wait loop with no eligible candidates.
 
-Readiness cũng không tự dừng một thread đang xử lý. Nếu ứng dụng nhường quyền khi không còn Ready, logic nghiệp vụ vẫn phải có cách ngừng nhận việc mới và kết thúc công việc đang chạy theo chính sách phù hợp.
+Readiness also does not automatically stop a running thread. If the application yields leadership when no longer Ready, business logic must still have a way to stop accepting new work and finish in-flight work per policy.
 
-## 5. Một ví dụ tính ngân sách phục hồi
+## 5. A recovery budget calculation example
 
-Giả sử nhóm đã có ba Pod Ready. Một lỗi làm readiness của leader thất bại nhanh và liên tục. Ta chọn các giả thiết minh họa:
+Suppose the group already has three Ready Pods. A fault causes the leader's readiness to fail fast and continuously. Pick illustrative assumptions:
 
-| Thành phần | Giá trị dùng để tính |
+| Component | Value used for calculation |
 | --- | --- |
-| Phản ánh lỗi qua readiness | 4–6 giây |
-| Truyền watch và bắt đầu xử lý | 0,2 giây |
-| Đọc trạng thái, giành quyền và nhận sự kiện | 0,4 giây |
-| Chuẩn bị và bắt đầu công việc | 0,6 giây |
-| Chu kỳ kiểm tra dự phòng | 5 giây |
+| Failure reflected via readiness | 4–6 seconds |
+| Watch delivery and starting processing | 0.2 seconds |
+| Reading state, acquiring lock, and receiving event | 0.4 seconds |
+| Preparing and starting work | 0.6 seconds |
+| Fallback check interval | 5 seconds |
 
-Nếu watch tới kịp:
-
-```text
-T_resume ≈ (4 đến 6) + 0,2 + 0,4 + 0,6
-         ≈ 5,2 đến 7,2 giây
-```
-
-Nếu cùng tình huống phải chờ lịch kiểm tra, bỏ thành phần watch và thay bằng thời gian chờ trong `[0, 5)`:
+If watch arrives in time:
 
 ```text
-T_resume ≈ (4 đến 6) + (0 đến gần 5) + 0,4 + 0,6
-         ≈ từ 5 đến gần 12 giây
+T_resume ≈ (4 to 6) + 0.2 + 0.4 + 0.6
+         ≈ 5.2 to 7.2 seconds
 ```
 
-Các con số là dữ liệu giả định để học cách tính. Chưa thể dùng khoảng 5–12 giây làm SLO cho hệ thống thật.
+If the same situation has to wait for the periodic check schedule, drop the watch component and replace it with a wait in `[0, 5)`:
 
-Nếu giảm `update-period` từ 5 giây xuống 1 giây, ta chỉ giảm phần chờ lịch kiểm tra. Phần 4–6 giây do tín hiệu readiness vẫn còn. Trong đường watch hoạt động tốt, thay đổi đó có thể cải thiện rất ít thời gian tiếp quản.
+```text
+T_resume ≈ (4 to 6) + (0 to nearly 5) + 0.4 + 0.6
+         ≈ from 5 to nearly 12 seconds
+```
 
-Muốn đạt mục tiêu dưới 3 giây trong ví dụ này, cần xem lại toàn bộ ngân sách và chất lượng tín hiệu, thay vì chỉ thay một thuộc tính leader.
+The numbers are hypothetical data for learning how to calculate. Do not use the 5–12 second range as an SLO for a real system.
 
-## 6. Khi dùng Lease: ba thời gian có vai trò riêng
+If you reduce `update-period` from 5 seconds to 1 second, you only reduce the periodic-check waiting part. The 4–6 seconds from the readiness signal still remain. When the watch path is working well, that change may barely improve takeover time.
 
-Phần này là đối chiếu cho implementation sử dụng cơ chế lease; không áp dụng các thuộc tính sau vào ví dụ ConfigMap 3.3.0.
+To hit a sub-3-second target in this example, review the entire budget and signal quality rather than tweaking just one leader property.
 
-Trong nhóm thuộc tính `spring.cloud.kubernetes.leader.election`, tài liệu Spring Cloud Kubernetes 5.1 liệt kê các giá trị mặc định sau:
+## 6. When using Lease: three intervals with distinct roles
 
-| Thuộc tính | Mặc định | Vai trò trong mô hình |
+This section is a comparison for implementations using the lease mechanism; do not apply these properties to the ConfigMap 3.3.0 example.
+
+In the `spring.cloud.kubernetes.leader.election` property group, Spring Cloud Kubernetes 5.1 documentation lists these defaults:
+
+| Property | Default | Role in the model |
 | --- | --- | --- |
-| `retry-period` | `2s` | Nhịp thử giành quyền hoặc gia hạn |
-| `renew-deadline` | `10s` | Ngân sách leader dành cho việc gia hạn trước khi bỏ quyền |
-| `lease-duration` | `15s` | Khoảng thời gian ứng viên xét bản ghi chưa được gia hạn trước khi có thể tiếp quản |
+| `retry-period` | `2s` | Cadence for attempting to acquire or renew leadership |
+| `renew-deadline` | `10s` | Budget the leader spends trying to renew before stepping down |
+| `lease-duration` | `15s` | Duration candidates look at an unrenewed record before being able to take over |
 
-Tên và mặc định có trong [phụ lục thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Cần giữ quan hệ thời gian phù hợp với validation của client đang dùng; cấu hình thông thường có `retry-period < renew-deadline < lease-duration`, với khoảng đệm cho các lần thử và độ trễ.
+Names and defaults appear in the [Spring Cloud Kubernetes properties appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Maintain timing relationships matching the active client's validation; typical configurations have `retry-period < renew-deadline < lease-duration`, with margin for retries and latency.
 
-### 6.1. Không cộng máy móc renew deadline với lease duration
+### 6.1. Do not mechanically add renew deadline and lease duration
 
-Giả sử bản ghi vừa được gia hạn thành công tại giây 0, leader chết ở giây 1, không giải phóng quyền và ứng viên đã quan sát bản ghi đó. Trong mô hình lý tưởng với lease 15 giây và nhịp thử 2 giây:
+Suppose the record was just renewed successfully at second 0, the leader dies at second 1 without releasing leadership, and a candidate observed that record. In an idealized model with a 15-second lease and 2-second retry period:
 
 ```text
-Giây 0:      gia hạn thành công
-Giây 1:      leader chết
-Gần giây 15: bản ghi đủ lâu không đổi để ứng viên có thể tiếp quản
-Sau đó:      chờ lượt thử, ghi thành công, rồi bắt đầu tác vụ
+Second 0:     renewal succeeds
+Second 1:     leader dies
+Near second 15: record unchanged long enough for candidate to consider takeover
+Afterward:    wait for retry attempt, write succeeds, then start task
 ```
 
-Thời gian chờ đến lần giành quyền có thể xấp xỉ **14 đến 16 giây tính từ sự cố**, chưa tính thời gian API, jitter, tranh chấp và bắt đầu công việc. Không phải “chờ 10 giây rồi chờ thêm 15 giây”.
+The wait until leadership acquisition may be roughly **14 to 16 seconds from the failure**, excluding API time, jitter, contention, and work startup. It is not "wait 10 seconds and then wait another 15 seconds."
 
-`renew-deadline` chủ yếu chi phối lúc leader còn sống tự kết luận không gia hạn được nữa. Việc leader tự bỏ quyền và việc follower được phép lấy quyền là hai điều kiện riêng. Nếu bản ghi không được giải phóng thành công, follower vẫn phải tuân theo điều kiện hết hiệu lực.
+`renew-deadline` primarily governs when a still-alive leader concludes it can no longer renew. The leader stepping down and a follower being allowed to take leadership are two separate conditions. If the record was not released successfully, followers still have to wait out the expiration condition.
 
-Mốc quan sát cũng quan trọng: một client có thể tính khoảng thời gian bản ghi không đổi bằng đồng hồ cục bộ, thay vì tin tuyệt đối vào timestamp của máy khác. Mã [client-go v0.32.0](https://raw.githubusercontent.com/kubernetes/client-go/v0.32.0/tools/leaderelection/leaderelection.go) minh họa rõ cách tiếp cận này. Đây là nguồn đối chiếu thuật toán, không phải khẳng định ứng dụng Fabric8 gọi thư viện Go.
+The observation timestamp also matters: a client may measure how long a record has remained unchanged using its local clock rather than blindly trusting another machine's timestamp. [client-go v0.32.0 source](https://raw.githubusercontent.com/kubernetes/client-go/v0.32.0/tools/leaderelection/leaderelection.go) clearly illustrates this approach. This is an algorithmic reference, not a claim that the Fabric8 application calls the Go library.
 
-### 6.2. Hết hiệu lực không có nghĩa tài nguyên bị xóa
+### 6.2. Expiration does not mean the resource is deleted
 
-Lease không phải bộ hẹn giờ ở API server tự xóa object đúng lúc hết hạn. Ứng viên đọc bản ghi và xét điều kiện thời gian của thuật toán. Vì vậy:
+A Lease is not an API-server timer that deletes the object right at expiration. Candidates read the record and evaluate the algorithm's timing conditions. Therefore:
 
-- Object còn tồn tại không có nghĩa leader còn hoạt động.
-- `renewTime` cũ là một bằng chứng cần đặt trong ngữ cảnh, không phải toàn bộ kết luận.
-- Chờ đủ lease duration vẫn không giúp giành quyền nếu API server tiếp tục không truy cập được.
-- Graceful release thành công có thể giúp ứng viên lấy quyền sớm hơn đường chờ hết hạn.
+- The object still existing does not mean the leader is still alive.
+- An old `renewTime` is one piece of evidence to place in context, not the entire conclusion.
+- Waiting a full lease duration still will not win leadership if the API server remains unreachable.
+- A successful graceful release can let a candidate acquire leadership earlier than waiting for expiration.
 
-Đối với cơ chế native của Spring Cloud Kubernetes, dùng đúng listener và kiểm tra hành vi release của client cùng phiên bản triển khai. Không giả định việc đóng ứng dụng luôn giải phóng được quyền khi mạng hoặc API đang lỗi.
+For Spring Cloud Kubernetes' native mechanism, use the right listeners and verify release behavior of the exact client and deployed version. Do not assume shutting down the application always releases leadership when network or API is failing.
 
-## 7. Chuẩn bị ví dụ thực hành với ConfigMap
+## 7. Preparing a hands-on example with ConfigMap
 
-Phần thực hành dưới đây là các đoạn cấu hình để đưa vào một ứng dụng lab; chúng không được thực thi tự động. Dùng cluster thử nghiệm và namespace `leader-lab`. Các Pod và ConfigMap trong ví dụ cùng namespace.
+The hands-on section below provides configuration snippets to put into a lab application; they are not executed automatically. Use a test cluster and the `leader-lab` namespace. Pods and the ConfigMap in the example share the same namespace.
 
-### 7.1. Dependency và cấu hình ứng dụng
+### 7.1. Dependencies and application configuration
 
-Trong dự án đã có Spring Boot Web, Actuator và Spring Cloud BOM quản lý mốc Spring Cloud Kubernetes 3.3.0, thêm:
+In a project that already has Spring Boot Web, Actuator, and a Spring Cloud BOM managing the Spring Cloud Kubernetes 3.3.0 baseline, add:
 
 ```xml
 <dependency>
@@ -233,7 +233,7 @@ Trong dự án đã có Spring Boot Web, Actuator và Spring Cloud BOM quản l�
 </dependency>
 ```
 
-Cấu hình ứng dụng dùng cho phép đo:
+Application configuration used for measurements:
 
 ```yaml
 spring:
@@ -269,13 +269,13 @@ logging:
     org.springframework.cloud.kubernetes.fabric8.leader: DEBUG
 ```
 
-`POD_NAMESPACE` được cung cấp qua Downward API ở Pod. `role` và tên ConfigMap phải giống nhau trên các replica cùng tham gia một cuộc bầu. Dùng ConfigMap riêng cho dữ liệu điều phối để dễ quan sát và tránh lẫn với cấu hình nghiệp vụ.
+`POD_NAMESPACE` is injected via the Downward API on the Pod. `role` and ConfigMap name must match across replicas participating in the same election. Use a dedicated ConfigMap for coordination data for easier observation and to avoid mixing with business configuration.
 
-Các thuộc tính trên được nạp khi ứng dụng khởi động. Trong thí nghiệm, thay `update-period` rồi triển khai lại và chờ hệ thống ổn định trước khi đo lượt tiếp theo. Không giả định thay ConfigMap cấu hình hoặc gọi Configuration Watcher sẽ tự lập lịch lại bộ kiểm tra leader đang chạy.
+These properties are loaded at application startup. During experiments, change `update-period`, redeploy, and wait for the system to stabilize before measuring the next run. Do not assume changing a config ConfigMap or invoking Configuration Watcher will reschedule the running leader checker automatically.
 
-### 7.2. RBAC và tài nguyên điều phối
+### 7.2. RBAC and coordination resources
 
-Ví dụ dưới tạo sẵn ConfigMap, nên ứng dụng không cần quyền `create` ConfigMap. Các quyền watch/list được giới hạn trong namespace lab. Quyền `get/update` được tách để giới hạn vào đúng tên bản ghi điều phối.
+The example below pre-creates the ConfigMap, so the application does not need `create` permission on ConfigMaps. Watch/list permissions are scoped to the lab namespace. `get/update` permissions are separated to restrict to the exact coordination record name.
 
 ```yaml
 apiVersion: v1
@@ -328,12 +328,12 @@ roleRef:
   name: report-leader-access
 ```
 
-Quyền list/watch ConfigMap ở đây cho phép đọc các ConfigMap trong namespace lab, nên không coi đây là bộ quyền tối thiểu cho mọi môi trường. Nếu muốn thu hẹp watch theo tên, phải kiểm tra request thực tế của client và điều kiện field selector tương ứng. Kubernetes không cho giới hạn quyền `create` bằng `resourceNames` theo cách dùng cho `get/update`; xem [RBAC và giới hạn theo tên tài nguyên](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+ConfigMap list/watch permissions here allow reading ConfigMaps in the lab namespace, so do not treat this as a least-privilege set for every environment. If you want to narrow watch by name, inspect the client's actual request and matching field selector condition. Kubernetes does not allow restricting `create` permissions with `resourceNames` the way it does for `get/update`; see [RBAC and restricting by resource name](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Trong phần Pod template của Deployment, đặt `serviceAccountName: report-worker`, sử dụng image đã chứa cấu hình và mã lab, đồng thời khai báo:
+In the Deployment's Pod template section, set `serviceAccountName: report-worker`, use an image containing the lab config and code, and declare:
 
 ```yaml
-# Trích phần container của Pod template; không phải manifest Deployment đầy đủ.
+# Excerpt of the container section of the Pod template; not a full Deployment manifest.
 env:
   - name: POD_NAME
     valueFrom:
@@ -359,11 +359,11 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Chạy ba replica và dùng nhãn Pod `app: report-worker` cho các lệnh quan sát phía sau. Nếu có startup probe hoặc thời gian khởi động dài, ghi nhận chúng trong điều kiện thí nghiệm.
+Run three replicas and use the Pod label `app: report-worker` for subsequent observation commands. If there is a startup probe or long startup time, record it in the experiment conditions.
 
-### 7.3. Log sự kiện và lần hoạt động đầu tiên
+### 7.3. Event logging and first execution
 
-Một bean quan sát tối giản:
+A minimal observation bean:
 
 ```java
 import java.time.Instant;
@@ -420,17 +420,17 @@ public class LeaderTimeline {
 }
 ```
 
-Đây là mã **quan sát**, chưa phải cơ chế bảo vệ nghiệp vụ. `LEADER_TICK` đầu tiên sau `LEADER_GRANTED` cho biết scheduler của Pod mới bắt đầu hoạt động dưới cờ leader. Nhịp một giây của ví dụ cũng đóng góp độ trễ đo được.
+This is **observation** code, not a business-protection mechanism. The first `LEADER_TICK` after `LEADER_GRANTED` indicates the new Pod's scheduler started running under the leader flag. The example's one-second cadence also contributes to measured latency.
 
-Cờ `AtomicBoolean` không hủy một thao tác đang chạy và không ngăn khoảng đua giữa kiểm tra cờ với ghi dữ liệu. Nếu thay log bằng tác vụ thật, cần thiết kế xử lý hủy, checkpoint và bảo vệ ghi ở hệ thống đích.
+The `AtomicBoolean` flag does not cancel an in-flight operation and does not prevent the race window between checking the flag and writing data. If replacing logs with real tasks, design cancellation handling, checkpoints, and write protection at the target system.
 
-Callback sự kiện cần ngắn. Không chạy vòng xử lý báo cáo dài ngay trong `onGranted`; hãy chuyển việc sang executor được quản lý để tránh giữ luồng xử lý sự kiện và làm chậm điều phối.
+Event callbacks must be short. Do not run a long report-processing loop directly inside `onGranted`; offload work to a managed executor to avoid holding up event-dispatch threads and slowing down coordination.
 
-## 8. Đo một lần chuyển leader
+## 8. Measuring a leader switch
 
-### Bước 1: Xác nhận nhóm đã ổn định
+### Step 1: Confirm the group is stable
 
-Các lệnh sau chạy trong PowerShell sau khi triển khai lab:
+Run the following commands in PowerShell after deploying the lab:
 
 ```powershell
 kubectl get pods -n leader-lab -l app=report-worker -o wide
@@ -440,9 +440,9 @@ kubectl auth can-i update configmaps/report-leaders -n leader-lab --as=system:se
 kubectl auth can-i watch pods -n leader-lab --as=system:serviceaccount:leader-lab:report-worker
 ```
 
-Kiểm tra ba Pod đều Ready, bản ghi đã có leader cho role `report-loop`, và chỉ một Pod đang phát `LEADER_TICK` trong giai đoạn ổn định. Tài khoản chạy các lệnh `--as` phải có quyền impersonation; nếu không, nhờ người quản trị kiểm tra hoặc quan sát phản hồi API của ứng dụng.
+Verify all three Pods are Ready, the record has a leader for role `report-loop`, and only one Pod is emitting `LEADER_TICK` during steady state. The account running `--as` commands must have impersonation permission; otherwise, ask an administrator to verify or observe the application's API responses.
 
-### Bước 2: Theo dõi log và trạng thái ở các cửa sổ riêng
+### Step 2: Watch logs and status in separate windows
 
 ```powershell
 kubectl logs -n leader-lab -l app=report-worker --all-containers=true --prefix=true --timestamps=true --tail=100 --max-log-requests=10 -f
@@ -456,153 +456,153 @@ kubectl get pods -n leader-lab -l app=report-worker -w
 kubectl get configmap report-leaders -n leader-lab -w -o yaml
 ```
 
-Log theo selector theo dõi các Pod được chọn khi lệnh bắt đầu; khi Deployment tạo Pod thay thế, có thể cần mở lại luồng log để đưa Pod mới vào tập quan sát. Giữ log từ các follower đã tồn tại để không bỏ lỡ ứng viên tiếp quản.
+Selector-based logs follow the Pods selected when the command starts; when the Deployment creates a replacement Pod, you may need to reopen the log stream to include the new Pod in observation. Keep logs from existing followers so you do not miss the taking-over candidate.
 
-### Bước 3: Thử nhánh kết thúc có điều phối
+### Step 3: Test the coordinated termination branch
 
-Lấy tên leader từ ConfigMap, không chọn Pod ngẫu nhiên:
+Fetch the leader name from the ConfigMap; do not pick a Pod randomly:
 
 ```powershell
 $record = kubectl get configmap report-leaders -n leader-lab -o json | ConvertFrom-Json
 $leaderPod = $record.data.'leader.id.report-loop'
 
 if ([string]::IsNullOrWhiteSpace($leaderPod)) {
-    throw "Chua co ban ghi leader cho role report-loop"
+    throw "No leader record found yet for role report-loop"
 }
 
 [DateTimeOffset]::UtcNow.ToString("O")
 kubectl delete pod $leaderPod -n leader-lab --wait=false
 ```
 
-Lệnh xóa Pod thông thường tạo một thử nghiệm kết thúc có điều phối. Nó có thể cho Spring thời gian dừng và nhường quyền; không đại diện đầy đủ cho OOM kill, máy chết hoặc tiến trình biến mất đột ngột.
+A normal Pod deletion command creates a coordinated termination test. It can give Spring time to shut down and yield leadership; it does not fully represent OOM kills, host crashes, or abrupt process disappearance.
 
-Timestamp in ngay trước lệnh là mốc thao tác của người thử nghiệm. Nếu cần `t0` chính xác cho sự cố nghiệp vụ, thu thêm dấu vết tại điểm fault injection hoặc thời điểm tiến trình dừng. Không đánh đồng thời điểm gửi yêu cầu xóa với thời điểm tác vụ thật sự ngừng.
+The timestamp printed right before the command is the tester's action mark. If you need an exact `t0` for a business fault, collect traces at the fault injection point or when the process stopped. Do not equate the timestamp of sending the delete request with the timestamp when the task actually stopped.
 
-### Bước 4: Ghi các mốc
+### Step 4: Record the milestones
 
-Ví dụ một bản ghi đo giả lập:
+Example of a simulated measurement log:
 
 ```text
-09:00:00.000  thao tác gây dừng bắt đầu
-09:00:00.700  quan sát leader cũ không Ready
-09:00:01.050  Pod B ghi LEADER_GRANTED
-09:00:01.800  Pod B ghi LEADER_TICK đầu tiên
+09:00:00.000  stopping action begins
+09:00:00.700  old leader observed NotReady
+09:00:01.050  Pod B logs LEADER_GRANTED
+09:00:01.800  Pod B logs first LEADER_TICK
 
-T_signal   = 0,700 giây
-T_election = 0,350 giây
-T_start    = 0,750 giây
-T_resume   = 1,800 giây
+T_signal   = 0.700 seconds
+T_election = 0.350 seconds
+T_start    = 0.750 seconds
+T_resume   = 1.800 seconds
 ```
 
-Nếu không thu được `t_visible`, báo trực tiếp `t0 → t_granted` và `t_granted → t_work`; không tự đặt số để lấp khoảng trống. Đồng bộ đồng hồ giữa các node và máy điều khiển trước khi trừ timestamp từ nhiều nguồn. Với khoảng thời gian trong cùng một tiến trình, nên đo bằng đồng hồ đơn điệu.
+If `t_visible` cannot be captured, report `t0 → t_granted` and `t_granted → t_work` directly; do not invent numbers to fill gaps. Synchronize clocks across nodes and the control machine before subtracting timestamps from multiple sources. For durations within the same process, measure with a monotonic clock.
 
-## 9. Tách các loại lỗi để kết quả có ý nghĩa
+## 9. Separating failure types so results are meaningful
 
-Một phép thử xóa Pod thành công chưa đủ để kết luận hệ thống phục hồi tốt trong mọi sự cố.
+A single successful Pod deletion test is not enough to conclude the system recovers well across all incidents.
 
-| Kịch bản trong lab | Điều cần đo | Điều không được suy ra |
+| Lab scenario | What to measure | What must not be inferred |
 | --- | --- | --- |
-| Kết thúc Pod thông thường | Thời gian dừng, giải phóng quyền và tiếp quản | Không coi là hard crash |
-| Dừng tiến trình đột ngột bằng công cụ thử lỗi phù hợp | Thời điểm tiến trình mất, thay đổi readiness, quyền leader mới | Không giả định có callback revoke ở tiến trình đã chết |
-| Làm readiness thất bại nhưng giữ JVM chạy | Độ trễ probe và hành vi nhường quyền | Không coi readiness là lệnh hủy mọi tác vụ |
-| Làm tác vụ ngừng tiến triển nhưng readiness vẫn thành công | Khoảng trống quan sát sức khỏe nghiệp vụ | Không kết luận update-period nhỏ sẽ chữa được |
-| Chặn riêng đường truy cập API của một Pod | Hành vi khi một ứng viên bị cô lập | Không kết luận Pod bị cô lập đã dừng ghi vào hệ thống khác |
-| Làm API gián đoạn với mọi ứng viên | Thời gian không thể điều phối và thời gian phục hồi sau đó | Không hứa cận thời gian failover khi API còn lỗi |
+| Normal Pod termination | Stop duration, leadership release, and takeover | Do not treat as a hard crash |
+| Abrupt process kill via appropriate fault-injection tool | When process disappears, readiness change, new leadership | Do not assume a revoke callback runs on a dead process |
+| Fail readiness while keeping JVM running | Probe latency and yielding behavior | Do not treat readiness as a kill command for all tasks |
+| Stall task progress while readiness stays healthy | Business health visibility gap | Do not conclude a small `update-period` will fix it |
+| Block API access for a single Pod | Behavior when one candidate is isolated | Do not conclude the isolated Pod stopped writing to external systems |
+| Disrupt API for all candidates | Duration unable to coordinate and subsequent recovery time | Do not promise failover bounds while API is down |
 
-Không dùng force delete object Pod để chứng minh tiến trình trên node đã chết. Trong tình huống node bị cô lập, việc mất object ở API và việc container thực sự dừng là hai điều khác nhau.
+Do not use force-delete on a Pod object to prove the process on a node has died. When a node is isolated, losing the object in the API and the container actually stopping are two different things.
 
-Với mỗi cấu hình, lặp lại nhiều lượt sau khi nhóm đã ổn định và ghi:
+For each configuration, repeat multiple runs after the group has stabilized and record:
 
-- Phiên bản thư viện, số replica, loại lock và bộ tham số.
-- Loại lỗi, cách tạo lỗi và vị trí lấy timestamp.
-- `T_resume`, thời gian leader mới bắt đầu và hoàn thành công việc.
-- Số lần chuyển leader ngoài dự kiến, lỗi API và hiện tượng xử lý trùng.
+- Library version, replica count, lock type, and parameter set.
+- Failure type, how the fault was injected, and where timestamps were captured.
+- `T_resume`, time for the new leader to start and complete work.
+- Unexpected leader switches, API errors, and duplicate processing occurrences.
 
-Tính median và các percentile như p95 từ đủ mẫu của từng kịch bản. Với ít mẫu, giữ cả số liệu thô và giá trị lớn nhất quan sát được. Không gộp nhánh graceful rất nhanh với nhánh hard crash để che đi độ trễ của từng loại lỗi.
+Compute median and percentiles such as p95 from enough samples per scenario. With few samples, keep raw data and the maximum observed value. Do not blend very fast graceful runs with hard crash runs to mask the latency of each failure type.
 
-## 10. Điều chỉnh thời gian mà không tạo chuyển leader liên tục
+## 10. Tuning timings without causing constant leader switches
 
-### Giảm nhịp kiểm tra có chi phí
+### Reducing check intervals has a cost
 
-Giả sử có `N` ứng viên và chu kỳ kiểm tra `P` giây, số lượt kiểm tra định kỳ cơ sở xấp xỉ:
+Suppose there are `N` candidates and check interval `P` seconds; the baseline periodic check rate is roughly:
 
 ```text
-số lượt kiểm tra mỗi giây ≈ N / P
+checks per second ≈ N / P
 ```
 
-Đây là số lượt logic, không phải chính xác số HTTP request. Mỗi lượt có thể đọc nhiều tài nguyên; watch, reconnect và cạnh tranh còn tạo thêm request.
+This is a logical check count, not the exact HTTP request count. Each check may read multiple resources; watches, reconnects, and contention generate additional requests.
 
-Với ba ứng viên:
+With three candidates:
 
-- `P=60s`: khoảng 0,05 lượt/giây.
-- `P=5s`: khoảng 0,6 lượt/giây.
-- `P=1s`: khoảng 3 lượt/giây.
+- `P=60s`: about 0.05 checks/second.
+- `P=5s`: about 0.6 checks/second.
+- `P=1s`: about 3 checks/second.
 
-Nếu có hàng trăm nhóm tác vụ, tổng tải khác xa một nhóm lab. Hãy quan sát độ trễ và phản hồi throttling của API trước khi giảm đồng loạt các khoảng thời gian.
+If there are hundreds of workload groups, total load differs drastically from a single lab group. Observe API latency and throttling responses before lowering intervals across the board.
 
-### Chọn ngưỡng theo mục tiêu và số liệu
+### Choosing thresholds from targets and data
 
-Một quy trình thực tế:
+A practical process:
 
-1. Đặt mục tiêu cho **công việc tiếp tục hoặc hoàn tất**, với điều kiện lỗi cụ thể.
-2. Đo phần thời gian lớn nhất đang đến từ readiness, điều phối hay khởi động tác vụ.
-3. Điều chỉnh thành phần đó và giữ khoảng đệm cho tải bình thường, GC và độ trễ mạng.
-4. Đo lại độ trễ cùng số lần chuyển leader ngoài dự kiến.
-5. Chỉ giữ thay đổi khi cả thời gian khôi phục và độ ổn định đáp ứng mục tiêu.
+1. Set a target for **work resuming or completing**, under a specific failure condition.
+2. Measure whether the largest time component comes from readiness, coordination, or task startup.
+3. Tune that component while keeping headroom for normal load, GC, and network latency.
+4. Re-measure latency alongside unexpected leader-switch count.
+5. Keep the change only when both recovery time and stability meet targets.
 
-Ví dụ, một mục tiêu tiếp tục xử lý trong 20 giây có thể được phân bổ thử thành 6 giây cho tín hiệu lỗi, 5 giây cho điều phối, 3 giây cho chuẩn bị và 6 giây dự phòng. Đây là thiết kế ngân sách, không phải mặc định sản phẩm.
+For example, a 20-second work-resumption target might be tentatively budgeted as 6 seconds for failure signal, 5 seconds for coordination, 3 seconds for preparation, and 6 seconds buffer. This is a budget design, not a product default.
 
-Với Lease, tăng thời hạn giúp chịu được những khoảng gián đoạn gia hạn dài hơn nhưng có thể kéo dài đường tiếp quản sau crash. Giảm quá mạnh có thể làm leader thay đổi vì độ trễ ngắn hạn. Tính sẵn sàng cần được đánh giá cùng nguy cơ công việc bị ngắt và lặp lại.
+With Lease, increasing duration tolerates longer renewal interruptions but can lengthen takeover paths after a crash. Decreasing it too aggressively can cause leader switches on brief latency spikes. Availability must be weighed against the risk of interrupted and repeated work.
 
-## 11. Leader mới xuất hiện không đồng nghĩa leader cũ đã ngừng mọi tác động
+## 11. A new leader appearing does not mean the old leader stopped all side effects
 
-Một cập nhật tài nguyên điều phối thành công không hủy được lệnh ghi database đã gửi từ Pod cũ. JVM cũ cũng có thể tiếp tục sau một khoảng pause hoặc vẫn truy cập database trong khi bị mất kết nối Kubernetes API.
+A successful update to the coordination resource cannot cancel a database write command already sent by the old Pod. The old JVM can also resume after a pause or still reach the database while disconnected from the Kubernetes API.
 
-Do đó, việc đo thời gian chọn leader phải đi kèm cách bảo vệ tác động nghiệp vụ:
+Therefore, measuring leader election time must go hand-in-hand with protecting business side effects:
 
-- Ngừng nhận việc mới khi biết mình mất quyền.
-- Cho tác vụ đang chạy kiểm tra điều kiện hủy ở các điểm an toàn.
-- Dùng idempotency key hoặc unique constraint cho một đơn vị công việc.
-- Dùng checkpoint để leader mới biết phần nào đã hoàn tất.
-- Khi yêu cầu độc quyền ghi nghiêm ngặt, thiết kế fencing token hoặc cơ chế tương đương được hệ thống đích kiểm tra.
+- Stop accepting new work when knowing leadership is lost.
+- Have running tasks check cancellation conditions at safe checkpoints.
+- Use idempotency keys or unique constraints for each unit of work.
+- Use checkpoints so the new leader knows what has already completed.
+- When strict write exclusivity is required, design a fencing token or equivalent mechanism checked by the target system.
 
-Fencing token phải được cấp và so sánh theo một quy tắc tăng đơn điệu có ý nghĩa đối với hệ thống đích. Tên Pod, timestamp tự tạo và `resourceVersion` của ConfigMap không tự trở thành một fencing token hợp lệ cho database.
+A fencing token must be issued and compared under a monotonically increasing rule meaningful to the target system. Pod names, self-generated timestamps, and ConfigMap `resourceVersion` do not automatically form a valid fencing token for a database.
 
-Tài liệu mã client-go cũng nêu giới hạn leader election không tự cung cấp fencing. Bài học vận hành là không dùng một log `LEADER_GRANTED` làm bằng chứng rằng mọi tác động từ leader cũ đã bị chặn.
+The client-go codebase documentation also states the limitation that leader election does not provide fencing on its own. The operational lesson is never to use a `LEADER_GRANTED` log as proof that all side effects from the old leader have been blocked.
 
-Nếu tiến trình bị kill hoặc node mất điện, không thể chờ nó phát `OnRevokedEvent`. Khả năng tiếp quản phải được quan sát ở ứng viên còn sống; tính đúng đắn của dữ liệu cần được bảo vệ ở đường xử lý.
+If a process is killed or a node loses power, you cannot wait for it to emit `OnRevokedEvent`. Takeover capability must be observed on surviving candidates; data correctness must be protected on the processing path.
 
-## 12. Chẩn đoán khi thời gian chuyển leader không như dự kiến
+## 12. Diagnosing when leader-switch times miss expectations
 
-| Hiện tượng | Hướng kiểm tra trước |
+| Symptom | Where to check first |
 | --- | --- |
-| Không có leader ngay từ đầu | Namespace, role, tên ConfigMap, ConfigMap có tồn tại khi tắt auto-create, readiness của ứng viên và RBAC |
-| API trả 403 | ServiceAccount thực tế của Pod, RoleBinding và quyền với đúng loại tài nguyên |
-| Có 409 khi nhiều ứng viên cùng thử | Kiểm tra tranh chấp resource version; một lần xung đột có thể là bình thường, cần xem có tiến triển sau đó không |
-| Leader mới xuất hiện nhanh hơn update-period | Tìm sự kiện watch hoặc lần nhường quyền; không vội kết luận cấu hình bị bỏ qua |
-| Leader cũ còn Ready nhưng công việc không chạy | Đo tiến triển nghiệp vụ, thread và scheduler; readiness hiện tại có thể chưa đại diện đúng lỗi |
-| Pod đã không Ready nhưng tiếp quản chậm | Đối chiếu watch, lịch kiểm tra, timeout API, trạng thái Ready của follower và độ trễ callback |
-| Có quyền leader nhưng tác vụ bắt đầu muộn | Executor bận, scheduler trễ, lấy checkpoint hoặc kết nối hệ thống đích chậm |
-| Chuyển leader qua lại liên tục | Probe không ổn định, CPU/GC, độ trễ API, lỗi mạng hoặc bộ thời gian quá sát |
-| Gần như mọi Pod đều thất bại cùng lúc | Điểm phụ thuộc chung: API, namespace/RBAC, hoặc readiness kiểm tra một dịch vụ chung |
+| No leader from the start | Namespace, role, ConfigMap name, whether ConfigMap exists when auto-create is off, candidate readiness, and RBAC |
+| API returns 403 | Actual Pod ServiceAccount, RoleBinding, and permissions on the right resource type |
+| `409` when multiple candidates try together | Inspect resource version contention; a single conflict can be normal, check whether progress follows |
+| New leader appears faster than `update-period` | Look for watch events or a yield; do not jump to concluding configuration was ignored |
+| Old leader still Ready yet work does not run | Measure business progress, threads, and scheduler; current readiness may not represent the actual fault |
+| Pod already NotReady yet takeover is slow | Compare watch, check schedule, API timeouts, follower Ready status, and callback latency |
+| Has leadership yet tasks start late | Busy executor, delayed scheduler, slow checkpoint fetch or target connection |
+| Leader switches back and forth continuously | Unstable probes, CPU/GC, API latency, network errors, or overly tight timers |
+| Nearly all Pods fail simultaneously | Shared dependency: API, namespace/RBAC, or readiness checking a common service |
 
-Không chỉ nhìn số replica và trạng thái `Running`. Cần đối chiếu Ready, dữ liệu điều phối và dấu vết công việc trên cùng trục thời gian.
+Do not look only at replica count and `Running` status. Correlate Ready state, coordination data, and work traces on the same timeline.
 
-## 13. Tự kiểm tra hiểu biết
+## 13. Self-check
 
-1. **Với ConfigMap 3.3.0, update-period 5 giây có bảo đảm tiếp quản trong 5 giây sau mọi lỗi không?**  
-   Không. Tín hiệu lỗi có thể chưa thay đổi, API có thể lỗi, hoặc công việc mới chưa bắt đầu. Khoảng 5 giây chỉ mô tả nhịp kiểm tra trong điều kiện phù hợp.
+1. **With ConfigMap 3.3.0, does a 5-second `update-period` guarantee takeover within 5 seconds after every failure?**  
+   No. The failure signal may not have changed yet, the API may be failing, or new work may not have started. The 5-second interval only describes check cadence under normal conditions.
 
-2. **Tại sao watch giúp chuyển leader nhanh nhưng không thay thế một readiness có ý nghĩa?**  
-   Watch truyền thay đổi đã có. Nếu Pod vẫn Ready dù tác vụ bị treo, việc nhận sự kiện nhanh hơn không tạo ra tín hiệu lỗi còn thiếu.
+2. **Why does watch speed up leader switching yet not replace a meaningful readiness signal?**  
+   Watch delivers changes that already occurred. If the Pod remains Ready even when the task is hung, faster event delivery does not create the missing failure signal.
 
-3. **Với Lease, leader tự bỏ quyền sau khi không gia hạn được có đồng nghĩa follower được giành quyền ngay không?**  
-   Chỉ có thể tiếp quản sớm nếu trạng thái điều phối cho phép, chẳng hạn quyền đã được giải phóng thành công. Nếu không, ứng viên vẫn cần xét điều kiện hết hiệu lực và cập nhật bản ghi thành công.
+3. **With Lease, does a leader stepping down after failing to renew mean a follower wins leadership immediately?**  
+   Early takeover is possible only if coordination state permits, such as leadership having been released successfully. Otherwise, candidates still must evaluate the expiration condition and succeed in updating the record.
 
-4. **Tại sao log cấp quyền leader chưa đủ để chứng minh phục hồi nghiệp vụ?**  
-   Nó chưa chứng minh scheduler bắt đầu, tác vụ tiến triển, công việc hoàn tất hoặc tác động từ leader cũ đã bị chặn.
+4. **Why is a leader-granted log not enough to prove business recovery?**  
+   It does not prove the scheduler started, the task progressed, the work completed, or side effects from the old leader were blocked.
 
-5. **Nếu chỉ cần chạy một tác vụ định kỳ, có bắt buộc thêm toàn bộ tính năng Spring Cloud Kubernetes không?**  
-   Không. Xác định trước nhu cầu điều phối; chọn module cần thiết và so sánh với cách tổ chức tác vụ khác, như Kubernetes CronJob nếu bài toán phù hợp. DiscoveryClient, cấu hình Secret, LoadBalancer và Configuration Watcher phục vụ những nhu cầu riêng.
+5. **If you only need to run a periodic task, is it mandatory to add all Spring Cloud Kubernetes features?**  
+   No. Identify coordination needs first; choose only needed modules and compare with other task models, such as Kubernetes CronJobs if the problem fits. `DiscoveryClient`, Secret configuration, LoadBalancer, and Configuration Watcher serve distinct needs.
 
-Một báo cáo chuyển leader có giá trị cần nêu được **cơ chế, phiên bản, loại lỗi, mốc thời gian và kết quả công việc**. Từ đó mới có thể chọn bộ tham số và mục tiêu phục hồi đáng tin cậy.
+A valuable leader-switch report must state **mechanism, version, failure type, milestone timestamps, and work outcome**. Only from there can reliable parameters and recovery targets be chosen.

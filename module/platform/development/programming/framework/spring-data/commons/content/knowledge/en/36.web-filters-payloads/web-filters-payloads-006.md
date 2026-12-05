@@ -1,57 +1,57 @@
-# Projection đầu vào với @ProjectedPayload
+# Input Projections with @ProjectedPayload
 
-Một request đăng ký khách hàng có thể chứa thông tin tên, liên hệ và nhiều trường khác. Controller thường chỉ cần đọc một tập dữ liệu cụ thể để tạo lệnh nghiệp vụ. `@ProjectedPayload` cho phép mô tả góc nhìn đầu vào bằng một interface projection, thay vì yêu cầu lớp nhận dữ liệu phải có cấu trúc Java trùng khít với toàn bộ tài liệu JSON hoặc XML.
+A customer registration request might contain a name, contact details, and many other fields. Often, the controller only needs to read a specific subset of data to construct a business command. `@ProjectedPayload` lets you describe an input view using a projection interface rather than requiring the receiving Java class to mirror the entire JSON or XML document structure.
 
-Trong chương **Bộ lọc và payload web** của **Spring Data Commons**, cơ chế này thuộc phần tích hợp web và projection. Nó giúp đọc payload theo một hợp đồng khai báo; việc kiểm tra dữ liệu, xác định tenant, áp dụng quyền, tạo entity và gọi repository vẫn là trách nhiệm riêng. Projection đầu vào cũng không làm thay đổi khả năng truy vấn, mapping hoặc auditing của từng module lưu trữ.
+In the **Web Filters and Payloads** chapter of **Spring Data Commons**, this mechanism belongs to the web and projection integration. It helps read payloads according to a declarative contract; validating data, resolving tenants, enforcing permissions, creating entities, and invoking repositories remain separate responsibilities. Input projections also do not alter the querying, mapping, or auditing capabilities of individual storage modules.
 
-## 1. Projection đầu vào khác projection kết quả truy vấn
+## 1. Input Projections Differ from Query Result Projections
 
-Hai cơ chế cùng dùng ý tưởng một góc nhìn của dữ liệu, nhưng nguồn dữ liệu khác nhau:
+Both mechanisms share the idea of a view over data, but their data sources differ:
 
-| Cơ chế | Nguồn dữ liệu | Mục tiêu |
+| Mechanism | Data source | Goal |
 |---|---|---|
-| Projection repository | Kết quả truy vấn/domain object | Chọn hình dạng dữ liệu đọc từ repository theo khả năng module |
-| Projection đầu vào | Request body JSON/XML | Đọc dữ liệu HTTP qua các accessor được khai báo |
-| DTO request thông thường | Request body được deserialize vào class/record | Tạo một object dữ liệu có cấu trúc do ứng dụng định nghĩa |
+| Repository projection | Query results / domain objects | Choose the shape of data read from a repository per module capabilities |
+| Input projection | JSON/XML request body | Read HTTP data through declared accessors |
+| Ordinary request DTO | Request body deserialized into class/record | Create a structured data object defined by the application |
 
-`@ProjectedPayload` đánh dấu interface dùng cho projection đầu vào. Các getter mô tả dữ liệu cần đọc; annotation đường dẫn có thể định vị dữ liệu ở một cấu trúc lồng nhau khác với tên getter.
+`@ProjectedPayload` marks an interface used for input projection. Getters describe the data to read; path annotations can locate data in a nested structure different from the getter's name.
 
-Nó không có nghĩa database chỉ đọc một vài cột. Khi HTTP request đang được chuyển thành projection, có thể chưa có truy vấn repository nào xảy ra.
+It does not mean the database only reads a few columns. When an HTTP request is being converted into a projection, no repository query may have happened yet.
 
-Một getter tên `getEmail()` không chứng minh dữ liệu đã là email hợp lệ, đã thuộc người dùng hiện tại hoặc được phép dùng để cập nhật một entity.
+A getter named `getEmail()` does not prove the data is a valid email, belongs to the current user, or is permitted to update an entity.
 
-## 2. Đường đi từ request đến repository
+## 2. Path from Request to Repository
 
-Một thiết kế rõ ràng có thể là:
+A clean design might look like:
 
 ```text
 Request body
-    → message converter hỗ trợ projected payload
-    → interface projection
-    → đọc các giá trị cần thiết
-    → command/DTO nghiệp vụ đã chuẩn hóa và kiểm tra
-    → service áp dụng quyền và phạm vi dữ liệu
-    → tạo hoặc thay đổi domain object
-    → repository của module thực hiện persistence
+    → message converter supporting projected payload
+    → projection interface
+    → read required values
+    → normalized and validated business command/DTO
+    → service applies permissions and data scope
+    → create or modify domain object
+    → module repository executes persistence
     → response DTO
 ```
 
-Projection là ranh giới đọc dữ liệu HTTP. Nó không tự gọi `save`, không tự tìm entity theo ID trong body và không tự mở một transaction nghiệp vụ.
+A projection is an HTTP data-reading boundary. It does not automatically call `save`, look up an entity by an ID in the body, or open a business transaction.
 
-Việc chuyển projection sang command hữu ích khi service cần một đối tượng dữ liệu độc lập với cơ chế đọc JSON/XML. Service không cần biết giá trị tên được đọc bằng JSONPath nào hoặc request ban đầu có cấu trúc lồng nhau ra sao.
+Converting a projection into a command is useful when the service needs a data object independent of the JSON/XML reading mechanism. The service does not need to know which JSONPath read the name or how nested the original request was.
 
-Response DTO là một hợp đồng khác. Không cần trả lại chính proxy đầu vào chỉ vì nó đã có sẵn ở controller.
+The response DTO is a separate contract. There is no need to return the input proxy itself just because it is already available in the controller.
 
-## 3. Điều kiện để projected payload hoạt động
+## 3. Prerequisites for Projected Payloads to Work
 
-Các ví dụ dùng Spring MVC và hạ tầng Spring Data Web tương ứng. Cần có:
+The examples use Spring MVC and the corresponding Spring Data Web infrastructure. You need:
 
-1. Interface được đánh dấu `@ProjectedPayload`.
-2. Message converter có khả năng tạo projection từ loại payload được nhận.
-3. Các thư viện tùy chọn cần thiết cho cơ chế đường dẫn được dùng.
-4. Cấu hình HTTP nhận đúng media type và chuyển đổi kiểu phù hợp.
+1. An interface annotated with `@ProjectedPayload`.
+2. A message converter capable of creating a projection from the received payload format.
+3. Any optional libraries required for the path mechanism used.
+4. HTTP configuration accepting the appropriate media types and performing suitable type conversions.
 
-Với cấu hình Spring MVC chủ động, có thể bật hỗ trợ Spring Data Web:
+With manual Spring MVC configuration, you can enable Spring Data Web support:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -63,22 +63,22 @@ class DataWebConfiguration {
 }
 ```
 
-Khi các dependency tương ứng có mặt và bộ phiên bản hỗ trợ tích hợp này, hạ tầng Spring Data Web có thể đăng ký converter dành cho projected payload. JSONPath thường gắn với thư viện JsonPath; đường XML dùng cơ chế XmlBeam và annotation của nó.
+When the corresponding dependencies are present and the version stack supports this integration, Spring Data Web infrastructure can register the converter for projected payloads. JSONPath typically pairs with the JsonPath library; XML paths use the XmlBeam mechanism and its annotations.
 
-Một ứng dụng Spring Boot phù hợp có thể đã có một phần cấu hình tự động. Không thêm cấu hình chồng nhau mà chưa xác định converter đang xử lý request.
+A compatible Spring Boot application may already have part of this auto-configured. Do not layer overlapping configurations without determining which converter is actually handling the request.
 
-Chỉ thêm Jackson thông thường không đồng nghĩa mọi interface Java đều tự deserialize được như một projected payload. Nếu converter chuyên biệt chưa được đăng ký hoặc không được chọn, request có thể đi vào một đường deserialize khác và thất bại vì interface không có cách tạo instance thông thường.
+Simply having standard Jackson on the classpath does not mean every Java interface can be deserialized as a projected payload. If the specialized converter is not registered or selected, the request may go through another deserialization path and fail because interfaces cannot be instantiated normally.
 
-Cần dùng bộ dependency tương thích với Spring Data, Spring MVC và phiên bản Jackson của ứng dụng. Không sao chép tên lớp converter của một phiên bản khác rồi coi đó là cấu hình chắc chắn phù hợp.
+Use dependency versions compatible with your Spring Data, Spring MVC, and Jackson versions. Do not copy a converter class name from another version and assume it is guaranteed to fit.
 
-## 4. Interface projection JSON đầu vào
+## 4. Input JSON Projection Interface
 
-Giả sử API nhận JSON:
+Suppose the API receives JSON:
 
 ```json
 {
   "customer": {
-    "name": "Nguyễn Lan",
+    "name": "Nguyen Lan",
     "contact": {
       "email": "lan@example.com"
     }
@@ -86,7 +86,7 @@ Giả sử API nhận JSON:
 }
 ```
 
-Interface có thể đọc hai giá trị cần dùng:
+The interface can read the two required values:
 
 ```java
 import org.springframework.data.web.JsonPath;
@@ -103,17 +103,17 @@ public interface RegisterCustomerPayload {
 }
 ```
 
-`getName()` trả góc nhìn của đường `$.customer.name`. Getter không bắt buộc tên thuộc tính Java phải tái hiện toàn bộ cây object `customer.contact`.
+`getName()` returns a view of the path `$.customer.name`. Getters do not force Java property names to mirror the full `customer.contact` object tree.
 
-Annotation `org.springframework.data.web.JsonPath` là metadata cho cơ chế đọc payload. Nó khác với việc ứng dụng tự gọi API của thư viện JsonPath ở mọi controller.
+The `org.springframework.data.web.JsonPath` annotation is metadata for the payload reading mechanism. It differs from the application directly calling JsonPath library APIs in every controller.
 
-Đường dẫn được ứng dụng khai báo, không phải một biểu thức do client tùy ý truyền vào. Client cung cấp giá trị theo schema của request, còn ứng dụng quyết định vùng dữ liệu nào được đọc.
+Paths are declared by the application, not passed arbitrarily by the client. The client provides values matching the request schema, while the application decides which data regions are read.
 
-Nếu bỏ annotation đường dẫn, cơ chế truy cập thuộc tính mặc định của projection cần được hiểu theo hạ tầng đang dùng. Với một hợp đồng đầu vào lồng nhau quan trọng, đường dẫn tường minh giúp thể hiện rõ kỳ vọng của API.
+If path annotations are omitted, the projection's default property access behavior must be understood for your active infrastructure. For a critical nested input contract, explicit paths clearly express the API's expectations.
 
-## 5. Controller: đọc một lần rồi tạo command
+## 5. Controller: Read Once, Then Build a Command
 
-Ví dụ command sử dụng Bean Validation theo namespace Jakarta:
+Command example using Jakarta Bean Validation:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -139,11 +139,11 @@ record RegisterCustomerCommand(
 }
 ```
 
-Ví dụ giả định phiên bản Java hỗ trợ record và `String.strip()`. Các giới hạn độ dài là chính sách minh họa của ứng dụng, không phải giá trị mặc định của Spring Data.
+The example assumes a Java version supporting records and `String.strip()`. Length limits are illustrative application policies, not Spring Data defaults.
 
-`@Email` không xác minh người dùng sở hữu hộp thư hoặc địa chỉ đó nhận được thư. Nó là ràng buộc hình thức theo provider validation; `@NotBlank` bổ sung yêu cầu có nội dung.
+`@Email` does not verify that the user owns the mailbox or that the address can receive mail. It is a syntactic constraint per the validation provider; `@NotBlank` adds the requirement for non-whitespace content.
 
-Controller kiểm tra command trước khi gọi service:
+The controller validates the command before calling the service:
 
 ```java
 import jakarta.validation.Validator;
@@ -182,7 +182,7 @@ class CustomerRegistrationController {
         if (!validator.validate(command).isEmpty()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Dữ liệu đăng ký khách hàng không hợp lệ");
+                    "Invalid customer registration data");
         }
 
         CustomerView created = service.register(command);
@@ -191,43 +191,43 @@ class CustomerRegistrationController {
 }
 ```
 
-`CustomerRegistrationService` và `CustomerView` thuộc ứng dụng, giả định service có phương thức `register(RegisterCustomerCommand)`. Cần có Bean Validation provider và bean `Validator` phù hợp.
+`CustomerRegistrationService` and `CustomerView` belong to the application, assuming the service exposes `register(RegisterCustomerCommand)`. A compatible Bean Validation provider and `Validator` bean are required.
 
-Cách kiểm tra ở đây là tường minh: dữ liệu được đọc từ projection, chuẩn hóa, tạo command rồi được kiểm tra. Nó không dựa vào giả định rằng mọi constraint trên mọi proxy đầu vào đều được phát hiện giống nhau trong mọi cấu hình.
+The validation approach here is explicit: data is read from the projection, normalized, turned into a command, and then validated. It does not rely on assuming every constraint on every input proxy is discovered identically across all configurations.
 
-Trong ứng dụng có chính sách lỗi chuẩn, có thể thay `ResponseStatusException` bằng exception và advice chung để trả mã lỗi/chi tiết trường theo hợp đồng. Không cần để service biết JSONPath hoặc loại message converter đã tạo projection.
+In an application with a standard error policy, `ResponseStatusException` can be replaced by a shared exception and advice returning error codes and field details per contract. The service does not need to know which JSONPath or message converter produced the projection.
 
-## 6. Validation không tự được tạo bởi annotation projection
+## 6. Validation Is Not Automatically Provided by Projection Annotations
 
-`@ProjectedPayload` không tự có nghĩa các trường đều bắt buộc, chuỗi không được rỗng hoặc email phải hợp lệ.
+`@ProjectedPayload` does not automatically mean fields are required, strings cannot be blank, or emails must be valid.
 
-Các yêu cầu khác nhau cần được khai báo và thực thi riêng:
+Different requirements must be declared and enforced separately:
 
-| Yêu cầu | Ví dụ cơ chế |
+| Requirement | Example mechanism |
 |---|---|
-| Có request body | Hợp đồng `@RequestBody` và cấu hình MVC |
-| JSON/XML đúng cú pháp | Parser/message converter |
-| Getter đọc được giá trị phù hợp | Đường dẫn, kiểu trả về và conversion |
-| Tên không rỗng, email đúng hình thức | Validation trên dữ liệu được đọc |
-| Email chưa được đăng ký trong phạm vi cần thiết | Chính sách service và ràng buộc dữ liệu tương ứng |
-| Người gọi được phép tạo khách hàng | Chính sách truy cập nghiệp vụ |
+| Request body is present | `@RequestBody` contract and MVC configuration |
+| Syntactically valid JSON/XML | Parser / message converter |
+| Getter reads an appropriate value | Paths, return types, and conversion |
+| Non-blank name, valid email format | Validation on extracted data |
+| Email not yet registered within required scope | Service policy and matching data constraints |
+| Caller is authorized to create customers | Business access policy |
 
-Có thể dùng validation khai báo trên interface/getter khi stack và provider hỗ trợ đúng cách. Tuy nhiên, chỉ thêm `@Valid` không tự tạo các constraint còn thiếu và không thay việc xác định cách xử lý thuộc tính không tồn tại.
+Declarative validation on interfaces/getters can be used when the stack and provider properly support it. However, merely adding `@Valid` does not invent missing constraints or replace deciding how absent properties are handled.
 
-Với một command trung gian, ứng dụng có nơi rõ ràng để kiểm tra dữ liệu không phụ thuộc hình dạng proxy. Nếu service còn được gọi từ batch, queue hoặc một endpoint khác, các yêu cầu nghiệp vụ chung cũng cần được duy trì tại ranh giới thích hợp; không coi validation trong một controller là bảo đảm cho mọi điểm gọi.
+With an intermediate command, the application has a clear place to validate data independently of proxy shape. If the service is also invoked from batches, queues, or other endpoints, shared business rules must also be enforced at the appropriate boundary; do not treat validation in one controller as a guarantee for every entry point.
 
-## 7. Nhiều JSONPath cho một accessor
+## 7. Multiple JSONPaths for a Single Accessor
 
-Một giai đoạn chuyển đổi API có thể cần đọc cả dạng cũ:
+An API migration period might need to support both the legacy format:
 
 ```json
 {
-  "name": "Nguyễn Lan",
+  "name": "Nguyen Lan",
   "email": "lan@example.com"
 }
 ```
 
-và dạng mới có object `customer` lồng nhau. Một interface thay thế có thể khai báo các đường dẫn ứng viên:
+and the new format with a nested `customer` object. An alternative interface can declare candidate paths:
 
 ```java
 @ProjectedPayload
@@ -241,36 +241,36 @@ public interface CompatibleCustomerPayload {
 }
 ```
 
-Đây là một lựa chọn hợp đồng thay thế cho interface ở phần 4. Annotation cho phép khai báo các cách định vị theo thứ tự mà hạ tầng hỗ trợ, thay vì coi chúng là yêu cầu gộp mọi giá trị lại.
+This is an alternative contract choice to the section 4 interface. The annotation lets you declare lookup paths in the order supported by the infrastructure, rather than acting as a request to merge all values.
 
-Cần công bố chính sách khi request chứa cả hai dạng với giá trị khác nhau. Không mặc định cơ chế chọn đường dẫn tự kiểm tra xung đột hoặc tự từ chối payload mâu thuẫn.
+Publish the policy for requests containing both forms with conflicting values. Do not assume the path-selection mechanism automatically checks for conflicts or rejects contradictory payloads.
 
-Cũng không nên suy ra rằng đường đầu tiên có giá trị `null` luôn được xử lý giống đường không tồn tại rồi tự chuyển sang đường tiếp theo. Cần xác định hành vi của bộ thư viện và schema được chấp nhận.
+Also do not infer that a first path with a `null` value is always treated identically to a missing path and falls back to the next path. Verify the behavior of your library version and accepted schemas.
 
-Nếu hợp đồng yêu cầu nhận biết đồng thời cả hai giá trị, kiểm tra xung đột hoặc phân biệt trạng thái hiện diện, DTO/parser có kiểm soát cấu trúc có thể phù hợp hơn một getter hợp nhất.
+If the contract requires observing both values simultaneously, checking conflicts, or distinguishing presence states, a structurally controlled DTO/parser may be more appropriate than a unified getter.
 
-Khả năng đọc nhiều cấu trúc không thay kế hoạch version API. Cần xác định thời gian hỗ trợ dạng cũ và bộ quy tắc chuẩn hóa chung để service không xử lý hai hợp đồng khác nhau một cách ngầm định.
+The ability to read multiple structures does not replace API versioning plans. Define how long the legacy format is supported and a shared normalization rule set so the service does not implicitly handle two divergent contracts.
 
-## 8. Kiểu trả về phải khớp dữ liệu được chọn
+## 8. Return Types Must Match the Selected Data
 
-Một đường dẫn chọn giá trị đơn và một đường dẫn quét nhiều giá trị có ngữ nghĩa khác nhau:
+A path selecting a single value and a deep-scan path have different semantics:
 
 ```text
-$.customer.contact.email   → nhắm một vị trí cụ thể
-$..email                   → tìm sâu các thuộc tính email
+$.customer.contact.email   → targets a specific location
+$..email                   → deeply searches for email properties
 ```
 
-Nếu tài liệu có nhiều object chứa `email`, biểu thức quét sâu có thể chọn nhiều kết quả hoặc kết quả ngoài vùng ứng dụng dự định sử dụng. Không đặt kiểu `String` rồi mặc định parser luôn chọn đúng một phần tử như mong muốn.
+If a document contains multiple objects with `email`, a deep-scan expression can select multiple results or results outside the region the application intended. Do not declare a `String` return type and assume the parser always picks the exact single element you want.
 
-Khi cần collection, phải chọn đường dẫn và kiểu collection tương thích với cơ chế projection đang dùng. Khi cần một trường đơn, nên định vị cụ thể và kiểm tra dữ liệu vi phạm kỳ vọng về cấu trúc.
+When a collection is needed, choose a path and collection type compatible with the projection mechanism in use. When a single field is needed, target a specific location and validate data that violates structural expectations.
 
-Projection cũng có thể được kết hợp với góc nhìn lồng nhau hoặc ánh xạ kiểu phức tạp theo khả năng của projection factory/converter. Điều đó không đồng nghĩa mọi getter tùy ý, mọi generic hoặc mọi loại collection đều được xử lý giống nhau ở mọi phiên bản.
+Projections can also combine nested views or complex type mappings depending on the projection factory/converter capabilities. That does not mean arbitrary getters, generics, or collection types behave identically in every version.
 
-Nếu payload phức tạp, có nhiều nhánh lựa chọn hoặc cần ràng buộc liên trường, DTO rõ ràng thường giúp biểu diễn schema và validation dễ theo dõi hơn.
+If the payload is complex, has many conditional branches, or needs cross-field constraints, an explicit DTO usually makes schema representation and validation easier to follow.
 
-## 9. Đọc XML qua cùng ý tưởng projection
+## 9. Reading XML Through the Same Projection Idea
 
-Khi XmlBeam và converter XML tương ứng được hỗ trợ, interface có thể khai báo đường XPath bên cạnh JSONPath:
+When XmlBeam and a compatible XML converter are supported, the interface can declare XPath alongside JSONPath:
 
 ```java
 import org.springframework.data.web.JsonPath;
@@ -290,30 +290,30 @@ public interface CustomerContactPayload {
 }
 ```
 
-Payload XML tương ứng:
+Corresponding XML payload:
 
 ```xml
 <customer>
-    <name>Nguyễn Lan</name>
+    <name>Nguyen Lan</name>
     <contact>
         <email>lan@example.com</email>
     </contact>
 </customer>
 ```
 
-JSONPath và XPath là hai cơ chế định vị khác nhau. Không sao chép một biểu thức từ ngôn ngữ này sang ngôn ngữ kia rồi kỳ vọng cùng ý nghĩa.
+JSONPath and XPath are two distinct location mechanisms. Never copy an expression from one language to the other expecting identical semantics.
 
-Nếu XML dùng namespace, XPath và cấu hình namespace phải phù hợp. Các đường quét rộng như `//name` cũng cần được cân nhắc khi tài liệu có nhiều phần tử cùng tên ở các nhánh khác nhau.
+If the XML uses namespaces, XPath expressions and namespace configuration must match. Broad scan paths like `//name` should also be evaluated carefully when documents contain multiple same-named elements across branches.
 
-Một endpoint muốn nhận cả JSON và XML có thể công bố hai media type trong `consumes`, nhưng chỉ khi cả hai đường chuyển đổi đã được cấu hình. Sau khi đọc dữ liệu, vẫn cần dùng cùng quy tắc tạo command và validation nghiệp vụ.
+An endpoint intending to accept both JSON and XML can declare both media types in `consumes`, but only when both conversion paths are configured. After reading the data, apply the same command construction and business validation rules.
 
-`Content-Type` mô tả định dạng request body và ảnh hưởng converter được chọn. `Accept` diễn đạt định dạng response client muốn nhận; nó không thay thế `Content-Type` của body gửi lên.
+`Content-Type` describes the request body format and affects converter selection. `Accept` expresses the response format the client wants; it does not replace the uploaded body's `Content-Type`.
 
-Không cần bật XML nếu API chỉ có hợp đồng JSON. Projection không bắt buộc một endpoint phải hỗ trợ mọi định dạng mà hạ tầng có thể cung cấp.
+There is no need to enable XML if the API only has a JSON contract. Projections do not require an endpoint to support every format the infrastructure is capable of offering.
 
-## 10. Trường thiếu, null và chuỗi rỗng
+## 10. Missing Fields, null, and Empty Strings
 
-Ba payload sau không có cùng biểu diễn:
+The following three payloads do not have the same representation:
 
 ```json
 {"customer": {}}
@@ -327,44 +327,44 @@ Ba payload sau không có cùng biểu diễn:
 {"customer": {"name": ""}}
 ```
 
-Tuy nhiên, một getter `String getName()` không tự công bố đầy đủ thông tin về việc đường dẫn có hiện diện hay không. Hành vi có thể liên quan đến kết quả `null`, giá trị đọc được hoặc lỗi đọc/chuyển kiểu theo cấu hình.
+However, a `String getName()` getter does not fully convey whether the path was present. Behavior may involve a `null` return value, an extracted value, or read/conversion errors depending on configuration.
 
-Với thao tác tạo mới, ứng dụng có thể chọn coi cả ba là không đáp ứng ràng buộc tên bắt buộc. Command và validation ở phần 5 thể hiện chính sách đó cho các giá trị đọc được.
+For creation operations, the application may treat all three as failing the required name constraint. The command and validation in section 5 express that policy for extracted values.
 
-Với PATCH hoặc cập nhật từng phần, ý nghĩa thường khác:
+For PATCH or partial updates, the semantics usually differ:
 
-| Trạng thái | Một hợp đồng cập nhật có thể chọn |
+| State | An update contract might choose |
 |---|---|
-| Không có trường | Giữ nguyên dữ liệu hiện tại |
-| Có trường với `null` | Xóa giá trị, nếu nghiệp vụ cho phép |
-| Có chuỗi rỗng | Đặt chuỗi rỗng hoặc từ chối theo quy tắc |
+| Field omitted | Keep existing value |
+| Field present with `null` | Clear value, if business rules allow |
+| Empty string present | Set empty string or reject per rules |
 
-Không dùng một getter nullable rồi mặc định đã giữ được mọi trạng thái hiện diện cần cho PATCH. Cần một thiết kế có theo dõi hiện diện, patch document hoặc DTO phù hợp với hợp đồng cập nhật.
+Do not use a nullable getter and assume it preserves all presence states needed for PATCH. You need a design with presence tracking, a patch document, or a DTO suited to the update contract.
 
-Tương tự, dùng kiểu nguyên thủy như `boolean` cho một giá trị tùy chọn có thể làm việc phân biệt thiếu dữ liệu trở nên khó diễn đạt hoặc gây lỗi chuyển đổi. Chọn kiểu trả về và quy tắc validation theo yêu cầu thực tế; không xem giá trị mặc định Java là bằng chứng client đã gửi trường.
+Similarly, using a primitive type such as `boolean` for an optional value can make distinguishing missing data hard to express or cause conversion errors. Choose return types and validation rules based on real requirements; do not treat Java default values as proof that the client sent a field.
 
-## 11. Trường ngoài projection không phải chính sách từ chối trường lạ
+## 11. Fields Outside the Projection Are Not a Policy for Rejecting Unknown Fields
 
-Một request có thể gửi thêm:
+A request might include extra fields:
 
 ```json
 {
   "customer": {
-    "name": "Nguyễn Lan",
+    "name": "Nguyen Lan",
     "contact": {"email": "lan@example.com"},
-    "tenantId": "tenant-khac",
+    "tenantId": "other-tenant",
     "role": "ADMIN"
   }
 }
 ```
 
-Nếu interface chỉ đọc tên và email, controller tạo command từ đúng hai giá trị đó thì các trường bổ sung không tự trở thành thuộc tính của command.
+If the interface only reads name and email, and the controller constructs the command strictly from those two values, the extra fields do not automatically become properties of the command.
 
-Tuy nhiên, chỉ không khai báo getter không đồng nghĩa framework chắc chắn từ chối request vì có trường lạ. Projection thường phục vụ một góc nhìn của dữ liệu, không phải toàn bộ chính sách kiểm tra schema nghiêm ngặt.
+However, merely omitting getters does not mean the framework automatically rejects requests containing unknown fields. Projections typically serve a view of data, not a full strict schema-checking policy.
 
-Nếu hợp đồng yêu cầu từ chối thuộc tính không được phép, cần cơ chế kiểm tra cấu trúc thích hợp và xác định phạm vi kiểm tra. Không mặc định cấu hình Jackson từ chối thuộc tính lạ cho DTO thông thường luôn áp dụng giống hệt cho mọi converter projected payload.
+If the contract requires rejecting disallowed properties, use an appropriate structural validation mechanism and determine its scope. Do not assume Jackson's unknown-property rejection settings for regular DTOs always apply identically to every projected payload converter.
 
-Tenant, vai trò, trạng thái tạo mới và metadata auditing nên lấy từ chính sách của ứng dụng khi nghiệp vụ quy định như vậy. Một ví dụ service có thể dùng:
+Tenant, roles, initial creation status, and auditing metadata should come from application policies when business logic dictates. A service example might use:
 
 ```java
 UUID tenantId = tenantContext.requireTenantId();
@@ -378,110 +378,110 @@ Customer saved = repository.save(customer);
 return CustomerView.from(saved);
 ```
 
-Đoạn này giả định domain có factory `register`, repository CRUD phù hợp và transaction được thiết kế ở service. Factory có thể đặt trạng thái ban đầu theo nghiệp vụ; không lấy vai trò hay tenant tùy ý từ payload chỉ vì chúng xuất hiện trong JSON.
+This snippet assumes the domain has a `register` factory, an appropriate CRUD repository, and transactions managed at the service layer. The factory can assign the initial business status; never take roles or tenant arbitrarily from the payload merely because they appeared in JSON.
 
-Auditing của Spring Data cần được cấu hình với module, annotation và nguồn auditor tương ứng. `@ProjectedPayload` không tự tạo auditor và không xác thực danh tính.
+Spring Data auditing must be configured with the corresponding module, annotations, and auditor provider. `@ProjectedPayload` does not automatically populate auditors or verify identity.
 
-## 12. Đọc projection không phải xử lý streaming hoặc tối ưu truy vấn
+## 12. Reading a Projection Is Not Streaming or Query Optimization
 
-Chỉ khai báo hai getter không chứng minh HTTP server chỉ đọc hai trường từ mạng hoặc không phải parse phần còn lại của tài liệu. Cách lưu và phân tích payload phụ thuộc converter cùng thư viện.
+Declaring only two getters does not prove the HTTP server reads only two fields from the network or skips parsing the rest of the document. How payloads are buffered and parsed depends on the converter and underlying libraries.
 
-Projection cũng không tự giới hạn kích thước request body, độ sâu tài liệu hoặc số phần tử trong một mảng. Nếu endpoint có các giới hạn này, cần cấu hình và kiểm tra ở lớp thích hợp với hợp đồng API.
+Projections also do not automatically limit request body size, document depth, or array element counts. If an endpoint needs these limits, configure and enforce them at the appropriate layer per the API contract.
 
-Giá trị của projection nằm ở cách khai báo góc nhìn đầu vào và cách tách cấu trúc tài liệu khỏi tên thuộc tính Java. Nó không thay thế các chiến lược đọc tài liệu lớn khi nghiệp vụ yêu cầu streaming thực sự.
+The value of projections lies in declaratively reading an input view and decoupling document structure from Java property names. They do not replace large-document strategies when business requirements truly demand streaming.
 
-Một số công việc đọc/chuyển giá trị có thể diễn ra khi accessor được gọi. Vì vậy, đừng giả định mọi lỗi liên quan đến field đều chắc chắn xảy ra ngay lúc object projection được tạo.
+Some value extraction or conversion work may happen lazily when accessors are invoked. Therefore, do not assume every field-related error definitely occurs at the moment the projection object is created.
 
-Đọc các giá trị cần thiết một lần rồi tạo command giúp xác định rõ thời điểm lỗi đầu vào được xử lý. Không nên truyền proxy HTTP đi xa vào tác vụ nền, transaction dài hoặc một lớp nghiệp vụ không cần biết cơ chế projection.
+Reading required values once and creating a command clarifies exactly when input errors are handled. Never pass HTTP proxies deep into background jobs, long-running transactions, or business layers that should not know about projection mechanics.
 
-## 13. Phân loại lỗi tại ranh giới payload
+## 13. Classifying Errors at the Payload Boundary
 
-| Tình huống | Bản chất | Hướng xử lý |
+| Scenario | Nature | Remediation |
 |---|---|---|
-| Body bắt buộc nhưng không có | Thiếu đầu vào HTTP | Theo hợp đồng `@RequestBody`, thường là lỗi 400 |
-| JSON/XML sai cú pháp | Không đọc được tài liệu | Lỗi parse/message conversion theo chính sách HTTP |
-| Content-Type không được endpoint hỗ trợ | Không có đường nhận định dạng phù hợp | Phản hồi media type theo cấu hình MVC |
-| Đường dẫn thiếu hoặc chọn sai kiểu | Không đọc được dữ liệu như hợp đồng | Xử lý lỗi đọc/chuyển kiểu và validation phù hợp |
-| Tên/email không đáp ứng ràng buộc | Dữ liệu đầu vào không hợp lệ | Phản hồi validation có chủ đích |
-| Email đã tồn tại trong phạm vi quy định | Xung đột nghiệp vụ/dữ liệu | Theo chính sách của service và ràng buộc persistence |
-| Database không truy cập được | Lỗi hạ tầng | Không giả làm payload sai |
+| Body required but missing | Missing HTTP input | Per `@RequestBody` contract, typically 400 error |
+| Malformed JSON/XML syntax | Unreadable document | Parse/message conversion error per HTTP policy |
+| Unsupported Content-Type for endpoint | No matching format handler | Media type response per MVC configuration |
+| Missing path or wrong target type | Data cannot be read per contract | Handle read/type conversion error and validation appropriately |
+| Name/email violates constraints | Invalid input data | Intentional validation response |
+| Email already exists in required scope | Business/data conflict | Per service policy and persistence constraints |
+| Database unreachable | Infrastructure error | Do not disguise as malformed payload |
 
-Không bắt mọi exception rồi trả “JSON không hợp lệ”. Một tài liệu có thể hoàn toàn đúng cú pháp nhưng không đáp ứng ràng buộc nghiệp vụ; ngược lại, lỗi repository không phải lỗi cấu trúc request.
+Do not catch every exception and return "Invalid JSON". A document may be completely well-formed syntactically while violating business constraints; conversely, a repository failure is not a request structure error.
 
-Nếu getter phát sinh exception khi đọc, cần tích hợp kiểu exception thực tế của stack vào chính sách lỗi. Không đặt một handler toàn cục quá rộng rồi quy mọi lỗi lập trình hoặc lỗi driver thành HTTP 400.
+If getters throw exceptions when read, integrate the actual exception types thrown by your stack into the error policy. Do not install an overly broad global handler that turns every programming bug or driver error into HTTP 400.
 
-Response lỗi nên dùng mã và thông báo công khai do ứng dụng kiểm soát. Đường dẫn nội bộ, chi tiết parser hoặc thông tin persistence không cần trở thành hợp đồng với client.
+Error responses should use public codes and messages controlled by the application. Internal paths, parser details, or persistence internals should not become part of the client contract.
 
-## 14. Khi nào chọn projection, khi nào chọn DTO?
+## 14. When to Choose a Projection vs. When to Choose a DTO
 
-| Nhu cầu | Lựa chọn có thể phù hợp |
+| Need | Suitable option |
 |---|---|
-| Đọc một góc nhìn nhỏ từ cấu trúc JSON/XML khác nhau | Projected payload với đường dẫn rõ ràng |
-| Hỗ trợ tạm thời hai vị trí dữ liệu cho cùng một trường | Nhiều đường dẫn ứng viên, kèm chính sách xung đột |
-| Schema request cố định, validation nhiều trường | DTO/class/record đầu vào rõ ràng |
-| Cần phân biệt thiếu trường và null khi PATCH | Kiểu dữ liệu có theo dõi hiện diện hoặc patch model phù hợp |
-| Cần từ chối toàn bộ thuộc tính lạ | Cơ chế kiểm tra schema/deserialization có chính sách tường minh |
-| Xử lý tài liệu lớn theo luồng | API/parser streaming phù hợp, không suy ra từ projection |
+| Reading a small view from varying JSON/XML structures | Projected payload with explicit paths |
+| Temporarily supporting two data locations for the same field | Multiple candidate paths, paired with conflict policy |
+| Fixed request schema, multi-field validation | Explicit input DTO/class/record |
+| Distinguishing missing fields vs. null in PATCH | Presence-tracking types or suitable patch model |
+| Rejecting all unknown properties | Schema/deserialization checker with explicit policy |
+| Streaming large documents | Suitable streaming parser/API, not inferred from projection |
 
-Không cần thay mọi DTO bằng interface. Projection hữu ích khi cách định vị dữ liệu là một phần quan trọng của bài toán; DTO hữu ích khi cấu trúc và ràng buộc của command cần được biểu diễn trực tiếp.
+There is no need to replace every DTO with an interface. Projections shine when locating data within a structure is a significant part of the problem; DTOs shine when the command's structure and constraints should be represented directly.
 
-Hai cách có thể kết hợp: projection ở ranh giới HTTP, command đã kiểm tra ở service, và DTO khác cho response. Sự kết hợp nên phục vụ một yêu cầu cụ thể, không thêm lớp chỉ để đổi tên object.
+Both approaches can be combined: projection at the HTTP boundary, validated command in the service, and another DTO for the response. Any combination should serve a concrete requirement rather than adding layers merely to rename objects.
 
-## 15. Tình huống kiểm chứng khi tích hợp
+## 15. Integration Verification Scenarios
 
-| Trường hợp | Điều cần quan sát |
+| Case | What to observe |
 |---|---|
-| Payload JSON đúng cấu trúc | Getter đọc đúng tên và email |
-| Body thiếu | Phản hồi theo hợp đồng request bắt buộc |
-| Tên thiếu/null/rỗng | Chính sách validation nhất quán |
-| Email sai hình thức | Không gọi persistence như một đăng ký hợp lệ |
-| Giá trị có khoảng trắng đầu/cuối | Chuẩn hóa theo chính sách đã chọn |
-| JSON sai kiểu tại đường email | Phân biệt lỗi đọc với chuỗi email không hợp lệ |
-| Payload có thêm role/tenantId | Không tự thay quyền hoặc tenant của command |
-| Hai đường dẫn cùng có giá trị khác nhau | Theo chính sách xung đột đã công bố |
-| JSONPath quét nhiều kết quả | Không âm thầm chọn nhầm một giá trị |
-| XML được hỗ trợ | XPath, namespace và Content-Type hoạt động đúng hợp đồng |
-| XML không thuộc hợp đồng | Không tự nhận chỉ vì một dependency có mặt |
-| Repository thất bại | Không trả lỗi giả rằng payload sai cú pháp |
+| Well-formed JSON payload | Getters read name and email accurately |
+| Missing body | Responds per required request contract |
+| Name missing/null/blank | Consistent validation policy |
+| Malformed email | Does not reach persistence as a valid registration |
+| Leading/trailing whitespace in values | Normalized per chosen policy |
+| Wrong JSON type at email path | Distinguishes read error from invalid email string |
+| Payload includes extra role/tenantId | Does not alter command permissions or tenant |
+| Two candidate paths both have distinct values | Follows published conflict policy |
+| JSONPath scans multiple results | Does not silently pick an unintended single value |
+| Supported XML | XPath, namespaces, and Content-Type follow contract |
+| XML outside contract | Not implicitly accepted simply because a dependency is present |
+| Repository failure | Does not return a misleading syntax-error response |
 
-Khi chẩn đoán, cần lần theo converter được chọn, interface projection, đường dẫn, dữ liệu đã đọc, command đã chuẩn hóa và kết quả validation. Chỉ sau đó mới kiểm tra service và persistence nếu yêu cầu đã đi tới lớp đó.
+When diagnosing, trace the selected converter, projection interface, paths, extracted values, normalized command, and validation results. Only afterward inspect the service and persistence if the request reached those layers.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Tình huống 1: Có @ProjectedPayload nhưng Jackson báo không tạo được interface
+### Scenario 1: @ProjectedPayload is present, yet Jackson reports it cannot instantiate the interface
 
-Ứng dụng chỉ có đường deserialize thông thường hoặc converter projected payload chưa được chọn.
+The application only has the standard deserialization path or the projected payload converter was not selected.
 
-**Phân tích:** marker annotation cần đi cùng hạ tầng chuyển đổi và dependency thích hợp. Không thể suy ra một interface bất kỳ tự trở thành request DTO chỉ vì nó có getter.
+**Analysis:** The marker annotation must be paired with the appropriate conversion infrastructure and dependencies. You cannot expect an arbitrary interface to automatically act as a request DTO merely because it defines getters.
 
-### Tình huống 2: Getter chỉ đọc email nên cho rằng email đã hợp lệ
+### Scenario 2: Getter reads email, so email is assumed to be valid
 
-Payload chứa chuỗi không đáp ứng quy tắc email của API.
+The payload contains a string violating the API's email rules.
 
-**Phân tích:** extraction và validation là hai bước khác nhau. Cần chuẩn hóa/kiểm tra dữ liệu, chẳng hạn tạo command rồi áp dụng Bean Validation phù hợp.
+**Analysis:** Extraction and validation are two separate steps. Normalize and validate data—for example, construct a command and apply appropriate Bean Validation.
 
-### Tình huống 3: Payload có thêm role=ADMIN
+### Scenario 3: Payload includes role=ADMIN
 
-Interface không có getter role và controller chỉ tạo command từ tên/email.
+The interface has no role getter and the controller constructs the command strictly from name and email.
 
-**Phân tích:** trường đó không tự đi vào command đã định nghĩa, nhưng request cũng chưa chắc bị từ chối vì trường lạ. Quyền và trạng thái vẫn phải do service xác định theo hợp đồng.
+**Analysis:** That field does not enter the defined command automatically, though the request is not necessarily rejected for having unknown fields. Permissions and status must still be determined by the service per contract.
 
-### Tình huống 4: Hai JSONPath cùng tồn tại với dữ liệu khác nhau
+### Scenario 4: Two JSONPaths both exist with different values
 
-Nhóm phát triển cho rằng framework tự phát hiện request mâu thuẫn.
+The development team assumes the framework automatically detects contradictory requests.
 
-**Phân tích:** nhiều đường dẫn cung cấp cách định vị thay thế, không tự tạo chính sách kiểm tra xung đột. Cần quyết định ưu tiên hoặc từ chối theo thiết kế.
+**Analysis:** Multiple paths provide fallback lookup locations, not an automatic conflict-detection policy. Decide on precedence or rejection by design.
 
-### Tình huống 5: Dùng cùng getter nullable cho PATCH
+### Scenario 5: Using the same nullable getter for PATCH
 
-Ứng dụng muốn phân biệt không gửi email với gửi email bằng null.
+The application wants to distinguish omitting email from sending email as null.
 
-**Phân tích:** một giá trị getter đơn lẻ có thể không giữ đủ thông tin hiện diện. Cần model cập nhật có ngữ nghĩa rõ ràng thay vì suy ra từ null.
+**Analysis:** A single getter value may not carry enough presence information. Use an update model with explicit presence semantics rather than inferring from null.
 
-### Tình huống 6: Chỉ có hai getter nên cho rằng request rất lớn được đọc theo luồng
+### Scenario 6: Only two getters are declared, so very large requests are assumed to be streamed
 
-Payload chứa một mảng lớn không dùng đến trong command.
+The payload contains a huge array unused by the command.
 
-**Phân tích:** projection giới hạn góc nhìn API Java, không tự bảo đảm parser bỏ qua phần còn lại theo streaming. Giới hạn body và chiến lược xử lý tài liệu lớn cần được thiết kế riêng.
+**Analysis:** A projection restricts the Java API view; it does not guarantee the parser streams past the rest of the document. Body size limits and large-document handling strategies must be designed separately.
 
-`@ProjectedPayload` giúp khai báo cách đọc dữ liệu đầu vào mà không buộc cấu trúc Java trùng toàn bộ tài liệu. Để dùng đúng, hãy định vị trường rõ ràng, chuyển các giá trị cần thiết sang command đã kiểm tra và giữ quyền truy cập, tenant, auditing cùng thao tác repository trong ranh giới nghiệp vụ phù hợp.
+`@ProjectedPayload` helps declare how input data is read without forcing Java structures to mirror the entire document. To use it properly, target fields explicitly, transfer needed values into a validated command, and keep access permissions, tenant isolation, auditing, and repository operations within appropriate business boundaries.

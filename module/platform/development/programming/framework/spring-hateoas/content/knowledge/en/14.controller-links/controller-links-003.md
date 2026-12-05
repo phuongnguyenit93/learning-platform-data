@@ -1,12 +1,12 @@
-# Link cho GET trong Spring HATEOAS
+# Links for GET in Spring HATEOAS
 
-Trong REST API, client thường cần một cách để khám phá endpoint đọc tài nguyên. Thay vì tự ghép đường dẫn từ mã định danh hoặc ghi cứng URL trong ứng dụng, server có thể công bố các liên kết trỏ tới những method `GET` của controller. Spring HATEOAS hỗ trợ tạo các liên kết này dựa trên mapping Spring MVC bằng `WebMvcLinkBuilder`, `linkTo(...)` và `methodOn(...)`.
+In a REST API, clients often need a way to discover resource retrieval endpoints. Instead of concatenating paths from identifiers or hardcoding URLs in the application, the server can expose links pointing to `GET` controller methods. Spring HATEOAS supports building these links from Spring MVC mappings using `WebMvcLinkBuilder`, `linkTo(...)`, and `methodOn(...)`.
 
-Một GET link có thể trỏ tới chính tài nguyên hiện tại bằng relation `self`, tới collection bằng relation nghiệp vụ như `orders`, hoặc tới tài nguyên liên quan như `customer`. Khi được serialize thành HAL, client đọc relation và `href` để tiếp tục điều hướng. Bài học này tập trung vào cách tạo link cho GET endpoint, xử lý query parameter, tổ chức link trong controller/assembler và kiểm thử response.
+A GET link can point to the current resource itself via the `self` relation, to a collection via a domain relation such as `orders`, or to a related resource such as `customer`. When serialized to HAL, the client reads the relation and `href` to continue navigating. This lesson focuses on creating links for GET endpoints, handling query parameters, organizing links in controllers/assemblers, and testing responses.
 
-## 1. GET link là gì?
+## 1. What Is a GET Link?
 
-GET link là một hypermedia link dẫn tới URI mà client dùng để truy xuất một representation bằng HTTP `GET`. Ví dụ, representation của đơn hàng có thể công bố:
+A GET link is a hypermedia link leading to a URI that the client uses to retrieve a representation via HTTP `GET`. For example, an order representation might expose:
 
 ```json
 {
@@ -26,27 +26,27 @@ GET link là một hypermedia link dẫn tới URI mà client dùng để truy x
 }
 ```
 
-Client có thể gửi GET tới `/orders/42` để đọc đơn hàng, theo link `customer` để đọc khách hàng liên quan hoặc theo link `orders` để quay lại collection.
+The client can send a GET to `/orders/42` to read the order, follow the `customer` link to read the associated customer, or follow the `orders` link to return to the collection.
 
-Trong HAL cơ bản, một link thường công bố relation và URI đích. Nó không phải lúc nào cũng mang trường HTTP method. Việc link trỏ tới endpoint GET cần được xác định bởi thiết kế tài nguyên, mapping và hợp đồng API. Nếu cần mô tả thêm thao tác hoặc affordance, có thể xem xét các khả năng nâng cao của Spring HATEOAS và media type hỗ trợ chúng.
+In basic HAL, a link typically exposes a relation and a target URI. It does not always carry an HTTP method field. That a link points to a GET endpoint is determined by resource design, mappings, and the API contract. If you need to describe additional operations or affordances, consider Spring HATEOAS's advanced capabilities and media types that support them.
 
-## 2. Vì sao tạo link từ mapping GET của controller?
+## 2. Why Build Links from Controller GET Mappings?
 
-Nếu client tự xây dựng URI như `"/orders/" + id`, nó phải biết cấu trúc đường dẫn của server. Khi server thay đổi mapping, client có thể tiếp tục gọi URL cũ. Link do server công bố giúp client lấy URI hiện hành từ response.
+If the client constructs URIs manually like `"/orders/" + id`, it must know the server's path structure. When the server changes a mapping, the client may keep calling the old URL. Links published by the server allow the client to obtain the current URI from the response.
 
-Trong ứng dụng Spring MVC, `WebMvcLinkBuilder` tạo link dựa trên annotation mapping của controller. Cách này đem lại một số lợi ích:
+In a Spring MVC application, `WebMvcLinkBuilder` creates links based on controller mapping annotations. This approach offers several benefits:
 
-- Giảm việc lặp lại đường dẫn trong nhiều nơi của ứng dụng.
-- Liên kết tự phản ánh mapping khi path hoặc path variable thay đổi.
-- Có thể truyền giá trị path variable và query parameter để tạo URI cụ thể.
-- Giúp controller hoặc assembler mô tả đường điều hướng bằng relation có ý nghĩa.
-- Dễ kiểm thử link được công bố cùng representation.
+- Reduces path duplication across multiple places in the application.
+- Links automatically reflect mappings when paths or path variables change.
+- Path variable and query parameter values can be passed to construct concrete URIs.
+- Helps controllers or assemblers express navigation paths with meaningful relations.
+- Makes it easy to test links exposed alongside representations.
 
-Tạo link từ mapping không tự bảo đảm client tương thích. Client vẫn phải đọc relation và dùng `href`; nếu client bỏ qua link và tiếp tục ghép URI thủ công, nó vẫn phụ thuộc vào cấu trúc URL.
+Building links from mappings does not by itself guarantee client compatibility. Clients still have to read relations and follow `href`; if a client ignores links and continues concatenating URIs manually, it remains coupled to the URL structure.
 
-## 3. Khai báo GET endpoint trong controller
+## 3. Declaring a GET Endpoint in a Controller
 
-Giả sử API quản lý đơn hàng có endpoint đọc một đơn hàng theo ID:
+Suppose an order management API has an endpoint to read a single order by ID:
 
 ```java
 @RestController
@@ -71,25 +71,25 @@ class OrderController {
 }
 ```
 
-`@RequestMapping("/orders")` khai báo path cơ sở của controller; `@GetMapping("/{id}")` khai báo endpoint đọc một item. URI kết hợp có dạng `/orders/{id}`.
+`@RequestMapping("/orders")` declares the controller's base path; `@GetMapping("/{id}")` declares the endpoint to read a single item. The combined URI has the form `/orders/{id}`.
 
-Để tạo link tới method này, cần tham chiếu đúng controller và truyền tham số tương ứng với mapping. Spring HATEOAS sẽ sử dụng thông tin annotation để dựng URI.
+To create a link to this method, reference the right controller and pass arguments corresponding to the mapping. Spring HATEOAS will use the annotation metadata to build the URI.
 
-## 4. Tạo self link cho GET endpoint bằng linkTo và methodOn
+## 4. Creating a Self Link for a GET Endpoint with linkTo and methodOn
 
-Hai phương thức thường dùng trong Spring MVC là:
+Two commonly used methods in Spring MVC are:
 
-- `methodOn(Controller.class).method(arguments...)` tạo tham chiếu tới method controller và các tham số cần thiết để phân tích mapping.
-- `linkTo(...)` chuyển tham chiếu đó thành builder để tạo URI và gắn relation.
+- `methodOn(Controller.class).method(arguments...)` creates a reference to the controller method and the arguments needed to analyze the mapping.
+- `linkTo(...)` turns that reference into a builder to construct the URI and attach a relation.
 
-Ví dụ tạo self link tới GET endpoint của đơn hàng:
+Example of creating a self link to the order's GET endpoint:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).getOrder(orderId))
         .withSelfRel();
 ```
 
-Sau đó thêm link vào model:
+Then add the link to the model:
 
 ```java
 OrderView view = orderService.getOrderView(orderId);
@@ -100,13 +100,13 @@ EntityModel<OrderView> model = EntityModel.of(
 );
 ```
 
-`methodOn` không thực thi method `getOrder` và không truy vấn database. Nó tạo một tham chiếu để Spring HATEOAS đọc metadata mapping. Vì vậy, không dùng `methodOn` như một cách gọi service hoặc thực hiện nghiệp vụ.
+`methodOn` does not execute the `getOrder` method and does not query the database. It creates a reference so Spring HATEOAS can read the mapping metadata. Therefore, do not use `methodOn` as a way to invoke services or execute business logic.
 
-`withSelfRel()` gắn relation chuẩn `self`, nghĩa là URI được tạo trỏ tới chính tài nguyên đang được biểu diễn. Với link tới tài nguyên khác, hãy dùng relation phù hợp như `customer` hoặc relation riêng đã được định nghĩa trong hợp đồng API.
+`withSelfRel()` attaches the standard `self` relation, meaning the generated URI points to the resource being represented. For links to other resources, use an appropriate relation such as `customer` or a custom relation defined in the API contract.
 
-## 5. Tạo link GET cho collection
+## 5. Creating GET Links for a Collection
 
-Controller thường có endpoint GET trả về collection:
+A controller often has a GET endpoint that returns a collection:
 
 ```java
 @GetMapping
@@ -136,13 +136,13 @@ CollectionModel<EntityModel<OrderView>> listOrders() {
 }
 ```
 
-Trong ví dụ, mỗi item có self link trỏ tới GET endpoint chi tiết, còn `CollectionModel` có self link trỏ tới GET endpoint danh sách. Hai link thuộc hai representation khác nhau.
+In this example, each item has a self link pointing to the detail GET endpoint, while `CollectionModel` has a self link pointing to the list GET endpoint. The two links belong to two different representations.
 
-Với ứng dụng lớn, nên chuyển phần tạo `EntityModel<OrderView>` vào `RepresentationModelAssembler`. Khi đó assembler tạo self link cho từng item, còn controller hoặc thành phần chuyên trách bổ sung link cho collection. Không thêm self link của item lần thứ hai sau khi assembler đã tạo.
+For larger applications, move creating `EntityModel<OrderView>` into a `RepresentationModelAssembler`. Then the assembler creates the self link for each item, while the controller or a dedicated component adds collection-level links. Do not add an item's self link a second time after the assembler has already created it.
 
-## 6. Tạo link GET tới tài nguyên liên quan
+## 6. Creating GET Links to Related Resources
 
-Một representation có thể công bố link tới GET endpoint của tài nguyên liên quan. Ví dụ đơn hàng có khách hàng sở hữu đơn:
+A representation can expose links to GET endpoints of related resources. For example, an order has a customer who owns the order:
 
 ```java
 @GetMapping("/{id}")
@@ -164,25 +164,25 @@ EntityModel<OrderView> getOrder(@PathVariable UUID id) {
 }
 ```
 
-`customer` là relation mô tả quan hệ giữa đơn hàng và khách hàng. Controller đích cần có GET mapping tương ứng, chẳng hạn `@GetMapping("/{id}")` trong `CustomerController`.
+`customer` is a relation describing the relationship between the order and the customer. The target controller needs a corresponding GET mapping, such as `@GetMapping("/{id}")` in `CustomerController`.
 
-Relation cần có ngữ nghĩa ổn định và dễ hiểu. Dùng relation chuẩn khi có quan hệ phù hợp; nếu dùng relation riêng như `customer`, hãy định nghĩa nó trong hợp đồng API và giữ cách dùng nhất quán.
+Relations should have stable and clear semantics. Use standard relations when a suitable relationship exists; if using a custom relation such as `customer`, define it in the API contract and use it consistently.
 
-## 7. Link GET có query parameter
+## 7. GET Links with Query Parameters
 
-GET endpoint thường nhận query parameter để lọc, tìm kiếm hoặc phân trang. Spring HATEOAS có thể tạo link bằng cách truyền giá trị query parameter vào method controller.
+GET endpoints often accept query parameters for filtering, searching, or pagination. Spring HATEOAS can build links by passing query parameter values into the controller method.
 
-Ví dụ controller tìm đơn hàng theo trạng thái:
+Example controller searching orders by status:
 
 ```java
 @GetMapping("/search")
 CollectionModel<EntityModel<OrderView>> searchOrders(
         @RequestParam(required = false) OrderStatus status) {
-    // Tìm các đơn hàng theo status.
+    // Search orders by status.
 }
 ```
 
-Tạo link tới kết quả tìm kiếm:
+Creating a link to search results:
 
 ```java
 Link pendingOrders = linkTo(methodOn(OrderController.class)
@@ -190,25 +190,25 @@ Link pendingOrders = linkTo(methodOn(OrderController.class)
         .withRel("pending-orders");
 ```
 
-Giá trị truyền vào `methodOn` được dùng để dựng URI theo mapping và tham số của method. Nếu tham số tùy chọn là `null`, cách biểu diễn query parameter phụ thuộc vào mapping và quy tắc URI builder; hãy kiểm tra URI thực tế trong response.
+Values passed to `methodOn` are used to build the URI according to the method's mapping and parameters. If an optional parameter is `null`, how the query parameter is rendered depends on the mapping and URI builder rules; check the actual URI in the response.
 
-Nếu API cho phép client tự điền giá trị tìm kiếm, một URI template có thể phù hợp hơn, ví dụ `/orders/search{?status}`. Khi server đã biết giá trị cụ thể như `PENDING`, link cụ thể thường dễ dùng hơn.
+If the API lets clients fill in search values themselves, a URI template may be more appropriate, such as `/orders/search{?status}`. When the server already knows a specific value such as `PENDING`, a concrete link is usually easier to use.
 
-Với nhiều tham số lọc, sắp xếp và phân trang, cần giữ đầy đủ ngữ cảnh truy vấn trong link điều hướng. Tránh tạo link chỉ giữ `page` mà bỏ mất `status` hoặc `sort`, vì client có thể chuyển sang một tập kết quả khác.
+With multiple filtering, sorting, and pagination parameters, preserve the full query context in navigation links. Avoid creating links that keep `page` while dropping `status` or `sort`, as the client could navigate into a different result set.
 
-## 8. GET link và ý nghĩa HTTP GET
+## 8. GET Links and HTTP GET Semantics
 
-HTTP GET được thiết kế để truy xuất representation và có ngữ nghĩa an toàn (safe): request không yêu cầu server thực hiện thay đổi trạng thái nghiệp vụ. GET cũng là phương thức idempotent: gửi lại cùng một request không làm thay đổi kết quả nghiệp vụ do chính request đó yêu cầu.
+HTTP GET is designed to retrieve representations and has safe semantics: the request does not ask the server to perform a business state change. GET is also idempotent: sending the same request again does not change the business outcome requested by that request itself.
 
-Vì vậy, các link dùng để đọc tài nguyên, xem collection, tìm kiếm hoặc lấy trang tiếp theo thường dẫn tới GET endpoint. Những hành động thay đổi dữ liệu như tạo đơn, hủy đơn, duyệt đơn hoặc thanh toán cần endpoint và phương thức HTTP phù hợp với semantics của chúng.
+Therefore, links used for reading resources, viewing collections, searching, or fetching the next page typically point to GET endpoints. Actions that mutate data such as creating, cancelling, approving, or paying for an order need endpoints and HTTP methods aligned with their semantics.
 
-Không nên khai báo một endpoint thay đổi dữ liệu bằng `@GetMapping` chỉ để việc điều hướng trông đơn giản. Client, proxy và cache có thể giả định GET là thao tác đọc và tự động gọi lại hoặc cache response. Hành động làm thay đổi trạng thái cần dùng phương thức phù hợp, chẳng hạn POST, PUT, PATCH hoặc DELETE tùy hợp đồng.
+Do not declare a state-mutating endpoint with `@GetMapping` just to make navigation look simple. Clients, proxies, and caches may assume GET is a read operation and automatically retry or cache responses. State-changing actions must use an appropriate method, such as POST, PUT, PATCH, or DELETE depending on the contract.
 
-Một HAL link cơ bản không nhất thiết chứa HTTP method. Vì vậy, relation `cancel` trong HAL thuần không tự cho client biết phải gửi POST hay DELETE. Nếu cần mô tả affordance hoặc thao tác phong phú hơn, hãy đánh giá affordance trong Spring HATEOAS và media type như HAL-FORMS, đồng thời duy trì tài liệu hợp đồng về method và payload.
+A basic HAL link does not necessarily include an HTTP method. Thus, a `cancel` relation in plain HAL does not by itself tell the client whether to send POST or DELETE. If you need to describe affordances or richer operations, evaluate affordances in Spring HATEOAS and media types like HAL-FORMS, while maintaining contract documentation for methods and payloads.
 
-## 9. Tổ chức link GET trong assembler
+## 9. Organizing GET Links in an Assembler
 
-Khi nhiều controller cần tạo representation cho cùng một loại tài nguyên, `RepresentationModelAssembler` giúp gom logic chuyển đổi và tạo link vào một nơi.
+When multiple controllers need to create representations for the same resource type, `RepresentationModelAssembler` helps centralize conversion and link-building logic in one place.
 
 ```java
 @Component
@@ -234,7 +234,7 @@ class OrderModelAssembler
 }
 ```
 
-Controller sử dụng assembler:
+Controller using the assembler:
 
 ```java
 @RestController
@@ -266,21 +266,21 @@ class OrderController {
 }
 ```
 
-Assembler tạo self link và customer link cho từng item. Controller tạo self link cho collection. Phân chia này giúp tránh lặp code và giảm nguy cơ một item nhận nhiều self link.
+The assembler creates the self link and customer link for each item. The controller creates the self link for the collection. This separation avoids code duplication and reduces the risk of an item receiving multiple self links.
 
-## 10. Kiểm tra URI công khai và môi trường triển khai
+## 10. Checking Public URIs and Deployment Environments
 
-`WebMvcLinkBuilder` thường dựa vào request hiện tại để tạo URI. Nếu ứng dụng chạy sau reverse proxy, ingress hoặc load balancer, request nội bộ có thể dùng host và port khác với địa chỉ công khai mà client truy cập.
+`WebMvcLinkBuilder` generally relies on the current request to build URIs. If the application runs behind a reverse proxy, ingress, or load balancer, internal requests may use a different host and port than the public address clients access.
 
-Hãy kiểm tra link được sinh ra có đúng scheme, host, port, context path và path công khai hay không. Cấu hình forwarded headers chỉ nên tin các proxy được kiểm soát; không tin header forwarded từ client không đáng tin cậy vì chúng có thể làm ứng dụng tạo URI giả mạo.
+Verify that generated links have the correct scheme, host, port, context path, and public path. Forwarded-header configuration should only trust controlled proxies; do not trust forwarded headers from untrusted clients because they can cause the application to generate forged URIs.
 
-Với môi trường phát triển, link có thể là URI tương đối hoặc tuyệt đối tùy cấu hình và ngữ cảnh request. Kiểm thử không nên giả định host cố định nếu host không phải một phần của hợp đồng. Nếu hợp đồng yêu cầu URI tuyệt đối, hãy kiểm tra host công khai trong môi trường tích hợp phù hợp.
+In development environments, links may be relative or absolute URIs depending on configuration and request context. Tests should not assume a fixed host if the host is not part of the contract. If the contract requires absolute URIs, verify the public host in an appropriate integration environment.
 
-## 11. Kiểm thử link GET bằng MockMvc
+## 11. Testing GET Links with MockMvc
 
-Kiểm thử HTTP nên xác nhận response có status phù hợp, media type HAL và link trỏ tới đúng endpoint GET.
+HTTP tests should verify that the response has the proper status, HAL media type, and links pointing to the correct GET endpoints.
 
-Ví dụ kiểm tra self link của item:
+Example checking an item's self link:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -291,7 +291,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value(endsWith("/orders/" + orderId)));
 ```
 
-Kiểm tra link collection và link item:
+Checking collection and item links:
 
 ```java
 mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
@@ -300,39 +300,39 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-`orders` cần khớp relation collection được cấu hình trong ứng dụng. Ngoài việc kiểm tra `href` tồn tại, hãy xác nhận URI item khác nhau cho các item khác nhau và từng URI thực sự gọi được bằng GET.
+`orders` must match the collection relation configured in the application. Beyond checking that `href` exists, verify that item URIs differ across different items and that each URI can actually be called with GET.
 
-Một bài kiểm thử traversal có thể đọc `href` từ response HAL rồi gọi URI đó bằng MockMvc hoặc HTTP client. Cách này xác nhận client có thể điều hướng dựa trên link server cung cấp thay vì dựa vào đường dẫn được viết sẵn trong test client.
+A traversal test can read an `href` from the HAL response and then call that URI using MockMvc or an HTTP client. This confirms the client can navigate based on server-provided links rather than relying on paths hardcoded in the test client.
 
-## 12. Các lỗi thường gặp khi tạo link GET
+## 12. Common Mistakes When Creating GET Links
 
-**Tự ghép URI bằng chuỗi.** Đường dẫn bị lặp ở nhiều nơi và dễ sai khi mapping thay đổi. Dùng `linkTo(methodOn(...))` khi tạo link từ Spring MVC controller.
+**Concatenating URIs with strings.** Paths get duplicated in multiple places and easily break when mappings change. Use `linkTo(methodOn(...))` when building links from Spring MVC controllers.
 
-**Dùng sai relation.** Link tới tài nguyên hiện tại nên dùng `self`; link tới collection hoặc tài nguyên liên quan cần relation có ngữ nghĩa phù hợp.
+**Using the wrong relation.** Links to the current resource should use `self`; links to collections or related resources need relations with appropriate semantics.
 
-**Nhầm link item với link collection.** Self link của collection trỏ tới danh sách; self link của từng item trỏ tới endpoint chi tiết của item đó.
+**Confusing item links with collection links.** A collection's self link points to the list; each item's self link points to that item's detail endpoint.
 
-**Thêm self link nhiều lần.** Nếu assembler đã tạo self link cho từng item, controller chỉ nên bổ sung link cấp collection hoặc relation khác.
+**Adding the self link multiple times.** If the assembler already creates the self link for each item, the controller should only add collection-level links or other relations.
 
-**Dùng GET để thay đổi trạng thái.** GET cần giữ semantics đọc an toàn và idempotent. Hành động thay đổi dữ liệu phải dùng HTTP method phù hợp.
+**Using GET to mutate state.** GET must preserve safe and idempotent read semantics. Actions that modify data must use an appropriate HTTP method.
 
-**Cho rằng HAL link mô tả đầy đủ method và payload.** Link cơ bản chủ yếu cung cấp relation và URI; hợp đồng thao tác cần được mô tả bổ sung khi client cần.
+**Assuming a HAL link fully describes method and payload.** Basic links primarily provide a relation and URI; operation contracts need additional description when clients require them.
 
-**Không kiểm tra URI qua proxy.** Link có thể chứa host nội bộ hoặc scheme sai. Kiểm thử cấu hình forwarded headers và địa chỉ công khai.
+**Failing to verify URIs behind a proxy.** Links may contain an internal host or wrong scheme. Test forwarded-header configuration and public addresses.
 
-## 13. Bài tập thực hành và tiêu chí hoàn thành
+## 13. Practical Exercise and Completion Criteria
 
-Hãy xây dựng API đơn hàng với các GET link sau:
+Build an order API with the following GET links:
 
-1. Tạo endpoint GET chi tiết `/{id}` và công bố self link từ mapping controller.
-2. Tạo endpoint GET collection và công bố self link cho collection.
-3. Đảm bảo mỗi item trong collection có self link riêng.
-4. Thêm relation `customer` tới GET endpoint của khách hàng liên quan.
-5. Tạo link tìm kiếm GET với query parameter trạng thái.
-6. Chuyển logic tạo representation và link item vào `RepresentationModelAssembler`.
-7. Kiểm tra response HAL có đúng `_links` và `_embedded`.
-8. Dùng một client thử nghiệm đọc relation và gọi URI nhận được.
-9. Thay đổi mapping GET chi tiết, chạy lại kiểm thử và xác nhận link được cập nhật.
-10. Xác nhận các endpoint GET chỉ đọc dữ liệu và không thực hiện thay đổi trạng thái nghiệp vụ.
+1. Create a detail GET endpoint `/{id}` and expose a self link from the controller mapping.
+2. Create a collection GET endpoint and expose a self link for the collection.
+3. Ensure each item in the collection has its own self link.
+4. Add a `customer` relation pointing to the related customer's GET endpoint.
+5. Create a GET search link with a status query parameter.
+6. Move representation creation and item link logic into a `RepresentationModelAssembler`.
+7. Verify the HAL response has the expected `_links` and `_embedded`.
+8. Use a test client to read relations and invoke the received URIs.
+9. Change the detail GET mapping, re-run tests, and verify that links update accordingly.
+10. Confirm that GET endpoints only read data and do not perform business state mutations.
 
-Bạn đã nắm được cách tạo link cho GET khi có thể dùng `WebMvcLinkBuilder` để tạo URI từ mapping, chọn relation đúng cho item và collection, đưa query parameter vào link, tổ chức logic trong assembler và kiểm thử HAL qua HTTP. Khi client thực sự đi theo `href`, API có thể thay đổi cấu trúc URI mà ít làm client phụ thuộc vào đường dẫn nội bộ.
+You have mastered creating links for GET when you can use `WebMvcLinkBuilder` to generate URIs from mappings, choose the right relations for items and collections, include query parameters in links, organize logic in assemblers, and test HAL over HTTP. When clients genuinely follow `href`, the API can evolve its URI structure with minimal client coupling to internal paths.

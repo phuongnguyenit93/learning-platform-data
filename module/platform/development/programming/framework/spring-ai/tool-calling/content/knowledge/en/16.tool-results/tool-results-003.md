@@ -1,39 +1,39 @@
-# Tùy chỉnh ToolCallResultConverter
+# Customizing ToolCallResultConverter
 
-Sau khi một tool thực thi, Spring AI cần chuyển giá trị Java mà method hoặc function trả về thành một chuỗi để gửi tiếp trong tool response. `ToolCallResultConverter` là điểm mở rộng dành cho bước chuyển đổi này. Bạn có thể dùng converter mặc định để serialize kết quả thành JSON bằng Jackson, hoặc viết converter riêng để tạo payload ngắn gọn, chuẩn hóa trạng thái và chỉ đưa những trường cần thiết cho mô hình.
+After a tool executes, Spring AI needs to convert the Java value returned by the method or function into a string to send onward in the tool response. `ToolCallResultConverter` is the extension point for this conversion step. You can use the default converter to serialize the result to JSON with Jackson, or write a custom converter to produce a concise payload, standardize statuses, and expose only the fields the model needs.
 
-Converter ảnh hưởng đến nội dung kết quả mà mô hình nhận được. Nó không thay đổi JSON Schema đầu vào, không thực thi tool và không quyết định người dùng có quyền gọi tool hay không. Callback và service vẫn chịu trách nhiệm xác thực arguments, phân quyền và thực hiện nghiệp vụ.
+A converter affects the result content that the model receives. It does not change the input JSON Schema, execute the tool, or decide whether the user is authorized to invoke the tool. The callback and service remain responsible for validating arguments, enforcing permissions, and executing business logic.
 
-## Tool result đi qua converter ở đâu?
+## Where do tool results pass through the converter?
 
-Trong luồng tool calling, mô hình gửi tên công cụ và arguments. Spring AI tìm `ToolCallback`, thực thi method hoặc function, nhận giá trị trả về rồi chuyển giá trị đó thành chuỗi. Chuỗi này được đóng gói thành tool response để mô hình sử dụng ở lượt tiếp theo, trừ khi công cụ được cấu hình `returnDirect`.
+In the tool calling flow, the model sends the tool name and arguments. Spring AI looks up the `ToolCallback`, executes the method or function, receives the return value, and converts that value into a string. This string is packaged into a tool response for the model to use on the next turn, unless the tool is configured with `returnDirect`.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Model as Mô hình
+    actor User as User
+    participant Model as Model
     participant Manager as ToolCallingManager
     participant Callback as MethodToolCallback / FunctionToolCallback
-    participant Service as Service nghiệp vụ
+    participant Service as Business Service
     participant Converter as ToolCallResultConverter
 
-    User->>Model: Yêu cầu tra cứu
+    User->>Model: Lookup request
     Model-->>Manager: Tool call + JSON arguments
-    Manager->>Callback: Thực thi callback
-    Callback->>Service: Gọi method/function
-    Service-->>Callback: Giá trị Java result
+    Manager->>Callback: Execute callback
+    Callback->>Service: Invoke method/function
+    Service-->>Callback: Java result value
     Callback->>Converter: convert(result, returnType)
-    Converter-->>Callback: Chuỗi String
-    Callback-->>Manager: Tool result dạng String
+    Converter-->>Callback: String
+    Callback-->>Manager: Tool result as String
     Manager-->>Model: Tool response
-    Model-->>User: Câu trả lời cuối
+    Model-->>User: Final answer
 ```
 
-`ToolCallResultConverter` được Spring AI sử dụng cho cả method-based tool và function-based tool. Converter mặc định là `DefaultToolCallResultConverter`; kết quả thông thường được serialize thành JSON bằng Jackson. Nếu method/function trả về một object lớn hoặc chứa nhiều trường nội bộ, JSON mặc định có thể đưa quá nhiều dữ liệu vào ngữ cảnh của mô hình. Converter riêng giúp tạo một hợp đồng kết quả phù hợp hơn.
+`ToolCallResultConverter` is used by Spring AI for both method-based tools and function-based tools. The default converter is `DefaultToolCallResultConverter`; ordinary results are serialized to JSON using Jackson. If a method/function returns a large object or one containing many internal fields, default JSON can inject too much data into the model's context. A custom converter helps shape a more appropriate result contract.
 
-## Hợp đồng của ToolCallResultConverter
+## The ToolCallResultConverter contract
 
-Interface nằm trong package `org.springframework.ai.tool.execution` và có một phương thức:
+The interface lives in the `org.springframework.ai.tool.execution` package and has one method:
 
 ```java
 package org.springframework.ai.tool.execution;
@@ -47,33 +47,33 @@ public interface ToolCallResultConverter {
 }
 ```
 
-Hai tham số có ý nghĩa khác nhau:
+The two parameters have distinct meanings:
 
-| Tham số | Ý nghĩa | Lưu ý |
+| Parameter | Meaning | Notes |
 | --- | --- | --- |
-| `result` | Giá trị thực tế mà tool method/function trả về | Có thể là `null`; cần định nghĩa cách biểu diễn kết quả rỗng hoặc không tìm thấy. |
-| `returnType` | Kiểu Java được khai báo cho giá trị trả về | Có thể hữu ích khi xử lý kiểu generic; không nên giả định luôn có giá trị. |
+| `result` | The actual value returned by the tool method/function | May be `null`; define how to represent empty or not-found results. |
+| `returnType` | The declared Java type for the return value | Can be useful when handling generic types; do not assume it is always present. |
 
-Phương thức luôn phải trả về `String`. Chuỗi này là nội dung mà Spring AI đưa vào tool response. Converter có thể trả JSON, văn bản có cấu trúc hoặc định dạng khác mà model/provider xử lý được, nhưng JSON thường dễ kiểm tra và ổn định hơn.
+The method must always return a `String`. This string is the content Spring AI places in the tool response. A converter may return JSON, structured text, or another format that the model/provider can handle, though JSON is usually easier to test and more stable.
 
-`returnType` là kiểu Java của kết quả tool, không phải JSON Schema của arguments. Schema đầu vào được tạo từ tham số method/function; converter chỉ làm việc sau khi tool đã thực thi.
+`returnType` is the Java type of the tool result, not the JSON Schema of the arguments. The input schema is generated from the method/function parameters; the converter runs only after the tool has executed.
 
-## Khi nào nên viết converter riêng?
+## When should you write a custom converter?
 
-Converter mặc định thường phù hợp nếu tool trả DTO nhỏ, không có dữ liệu nhạy cảm và cấu trúc JSON đã đủ rõ. Converter riêng hữu ích trong các trường hợp:
+The default converter is usually suitable if the tool returns a small DTO, has no sensitive data, and already has a clear JSON structure. A custom converter is useful when you need to:
 
-- **Giảm kích thước kết quả:** chỉ giữ vài trường mà mô hình cần để trả lời hoặc quyết định bước tiếp theo.
-- **Lọc dữ liệu nội bộ:** bỏ access token, thông tin xác thực, ghi chú nội bộ, dữ liệu cá nhân hoặc trường persistence không nên đưa vào prompt.
-- **Chuẩn hóa trạng thái:** biểu diễn thống nhất `found`, `not_found`, `partial`, `error` hoặc `hasMore`.
-- **Tương thích hợp đồng cũ:** chuyển DTO của service sang cấu trúc mà prompt và model đã được thiết kế để đọc.
-- **Định dạng kết quả chuyên biệt:** tạo bản tóm tắt cho danh sách dài, cấu trúc cho kết quả phân trang hoặc định dạng đơn giản cho một loại dữ liệu.
-- **Kiểm soát giá trị rỗng:** phân biệt không tìm thấy dữ liệu với một kết quả hợp lệ nhưng rỗng.
+- **Reduce result size:** keep only the few fields the model needs to answer or decide the next step.
+- **Filter internal data:** strip access tokens, credentials, internal notes, personal data, or persistence fields that should not enter the prompt.
+- **Standardize statuses:** uniformly represent `found`, `not_found`, `partial`, `error`, or `hasMore`.
+- **Preserve legacy contracts:** adapt a service DTO to a structure the prompt and model are already designed to read.
+- **Format specialized results:** generate a summary for long lists, structure paginated results, or simplify formatting for a particular data type.
+- **Control empty values:** distinguish not finding data from a valid but empty result.
 
-Không cần tạo converter chỉ để đổi tên một hoặc hai trường đơn giản nếu có thể trả về một DTO kết quả phù hợp ngay từ service. Hãy giữ logic nghiệp vụ trong service và dùng converter cho trách nhiệm trình bày dữ liệu với mô hình.
+You do not need to create a converter just to rename one or two simple fields if the service can return an appropriate result DTO directly. Keep business logic in the service and use the converter for presenting data to the model.
 
-## Kết quả mặc định bằng Jackson
+## Default results with Jackson
 
-Với cấu hình mặc định, Spring AI dùng `DefaultToolCallResultConverter` để serialize giá trị trả về thành JSON. Ví dụ tool trả về:
+With the default configuration, Spring AI uses `DefaultToolCallResultConverter` to serialize the return value to JSON. For example, a tool returns:
 
 ```java
 public record CustomerSummary(
@@ -83,13 +83,13 @@ public record CustomerSummary(
 }
 ```
 
-Kết quả được gửi cho mô hình có dạng JSON tương ứng với các thuộc tính của record. Cách này đơn giản, nhưng nếu object trả về là entity lớn, mô hình có thể nhận nhiều trường không cần thiết. Việc một object serialize được không đồng nghĩa toàn bộ thuộc tính của nó phù hợp để gửi đến mô hình.
+The result sent to the model has a JSON shape matching the record's properties. This is simple, but if the returned object is a large entity, the model may receive many unnecessary fields. Just because an object is serializable does not mean all of its properties are appropriate to send to the model.
 
-Hãy ưu tiên DTO dành riêng cho kết quả tool hoặc converter có danh sách trường cho phép. Tránh trả thẳng entity JPA, object chứa quan hệ lazy, hoặc object mang theo thông tin nội bộ của hệ thống.
+Prefer dedicated tool-result DTOs or a converter with an allowlist of fields. Avoid returning JPA entities, objects with lazy relationships, or objects carrying internal system information directly.
 
-## Viết converter để tạo payload gọn và an toàn
+## Writing a converter for compact and safe payloads
 
-Ví dụ sau minh họa tool tìm kiếm đơn hàng. Kết quả nội bộ của service có thêm ghi chú vận hành, trong khi mô hình chỉ cần mã đơn, trạng thái và tổng tiền. Converter tạo payload mới và chỉ đưa các trường được cho phép vào JSON.
+The following example illustrates an order search tool. The service's internal result includes operational notes, whereas the model only needs order ID, status, and total amount. The converter constructs a new payload and includes only allowed fields in the JSON.
 
 ```java
 import java.lang.reflect.Type;
@@ -106,7 +106,7 @@ public final class OrderSearchResultConverter implements ToolCallResultConverter
     public String convert(Object result, Type returnType) {
         if (result == null) {
             return this.jackson.convert(
-                    new ToolStatus("not_found", "Không tìm thấy đơn hàng phù hợp"),
+                    new ToolStatus("not_found", "No matching orders found"),
                     ToolStatus.class);
         }
 
@@ -128,7 +128,7 @@ public final class OrderSearchResultConverter implements ToolCallResultConverter
             return this.jackson.convert(payload, OrderSearchPayload.class);
         }
 
-        // Với kiểu kết quả khác, giữ hành vi serialize mặc định.
+        // For other result types, keep the default serialization behavior.
         return this.jackson.convert(result, returnType);
     }
 
@@ -148,11 +148,11 @@ public final class OrderSearchResultConverter implements ToolCallResultConverter
 }
 ```
 
-`OrderSearchResult` và kiểu `OrderRecord` trong ví dụ là DTO do ứng dụng định nghĩa. `OrderRecord` có thể chứa các trường khác như `internalNote`, `customerEmail` hoặc `fraudReviewComment`; converter không sao chép những trường đó vào `OrderForModel`, nên chúng không xuất hiện trong chuỗi gửi cho mô hình.
+`OrderSearchResult` and `OrderRecord` in the example are application-defined DTOs. `OrderRecord` may contain other fields such as `internalNote`, `customerEmail`, or `fraudReviewComment`; the converter does not copy those fields into `OrderForModel`, so they do not appear in the string sent to the model.
 
-Converter dùng `DefaultToolCallResultConverter` làm bộ serialize JSON để tái sử dụng Jackson behavior của Spring AI. Nhánh đã chuẩn hóa truyền kiểu payload mới; nhánh còn lại chuyển tiếp `returnType` nhận được. Nếu ứng dụng cần Jackson module, naming strategy hoặc cấu hình serialization riêng, hãy inject `ObjectMapper` vào converter và dùng nó trong implementation được đăng ký theo cách lập trình.
+The converter uses `DefaultToolCallResultConverter` as its JSON serializer to reuse Spring AI's Jackson behavior. The standardized branch passes the new payload type; the fallback branch forwards the received `returnType`. If the application needs custom Jackson modules, naming strategies, or serialization configuration, inject an `ObjectMapper` into the converter and use it in a programmatically registered implementation.
 
-Các kiểu đầu vào minh họa của converter có thể được định nghĩa như sau:
+The illustrative input types for the converter can be defined as follows:
 
 ```java
 public record OrderSearchResult(List<OrderRecord> items, boolean hasMore) {}
@@ -165,9 +165,9 @@ public record OrderRecord(
         String internalNote) {}
 ```
 
-### Định nghĩa rõ trạng thái kết quả
+### Defining clear result statuses
 
-Không nên để mô hình tự suy luận ý nghĩa của một chuỗi rỗng hoặc JSON `null`. Một hợp đồng kết quả nên có trạng thái rõ ràng:
+Do not force the model to guess the meaning of an empty string or JSON `null`. A result contract should have an explicit status:
 
 ```json
 {
@@ -191,20 +191,20 @@ Không nên để mô hình tự suy luận ý nghĩa của một chuỗi rỗng
 }
 ```
 
-Khi không tìm thấy dữ liệu, có thể trả:
+When no data is found, you can return:
 
 ```json
 {
   "status": "not_found",
-  "message": "Không tìm thấy đơn hàng phù hợp"
+  "message": "No matching orders found"
 }
 ```
 
-Các trạng thái nên có ý nghĩa ổn định và được mô tả trong `@Tool(description = ...)` hoặc tài liệu công cụ. Ví dụ `hasMore: true` cho biết kết quả còn trang tiếp theo; mô hình có thể quyết định có cần gọi công cụ phân trang nữa hay không.
+Statuses should have stable meanings and be documented in `@Tool(description = ...)` or tool documentation. For example, `hasMore: true` indicates that more pages follow; the model can decide whether it needs to call a pagination tool next.
 
-## Gắn converter vào method bằng @Tool
+## Attaching a converter to a method with @Tool
 
-Với cách khai báo bằng annotation, dùng thuộc tính `resultConverter` của `@Tool`:
+With annotation-based declarations, use the `resultConverter` attribute of `@Tool`:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -222,21 +222,21 @@ public class OrderTools {
 
     @Tool(
             name = "orders_search",
-            description = "Tìm đơn hàng theo trạng thái và trả về mã, trạng thái, tổng tiền",
+            description = "Search orders by status and return order ID, status, and total amount",
             resultConverter = OrderSearchResultConverter.class)
     public OrderSearchResult searchOrders(
-            @ToolParam(description = "Trạng thái cần lọc; bỏ qua để tìm mọi trạng thái", required = false)
+            @ToolParam(description = "Status to filter by; omit to search all statuses", required = false)
             String status) {
         return this.orderService.search(status);
     }
 }
 ```
 
-Spring AI dùng class được khai báo trong `resultConverter` để tạo converter cho method tool. Vì annotation lưu một `Class`, converter cần là class cụ thể, có thể được khởi tạo bằng constructor không tham số. Nếu converter cần dependency như `ObjectMapper` đã cấu hình trong Spring, nên dùng cách đăng ký programmatic để truyền instance đã được inject thay vì cố lấy bean từ annotation.
+Spring AI uses the class declared in `resultConverter` to instantiate a converter for the tool method. Because the annotation stores a `Class`, the converter must be a concrete class instantiable via a no-argument constructor. If the converter needs dependencies such as a Spring-configured `ObjectMapper`, use programmatic registration to pass the injected instance rather than trying to resolve beans from an annotation.
 
-## Gắn converter vào FunctionToolCallback
+## Attaching a converter to FunctionToolCallback
 
-Với function, method reference hoặc lambda, truyền converter instance bằng `.toolCallResultConverter(...)` trên builder:
+For functions, method references, or lambdas, pass the converter instance via `.toolCallResultConverter(...)` on the builder:
 
 ```java
 import org.springframework.ai.tool.ToolCallback;
@@ -247,19 +247,19 @@ ToolCallResultConverter converter = new OrderSearchResultConverter();
 
 ToolCallback ordersSearch = FunctionToolCallback
         .builder("orders_search", orderService::search)
-        .description("Tìm đơn hàng theo trạng thái")
+        .description("Search orders by status")
         .inputType(OrderSearchRequest.class)
         .toolCallResultConverter(converter)
         .build();
 ```
 
-Trong ví dụ, `orderService.search(OrderSearchRequest)` trả về `OrderSearchResult`. `FunctionToolCallback` gọi function, nhận object kết quả rồi dùng converter đã đăng ký để tạo chuỗi. `inputType(...)` chỉ mô tả kiểu đầu vào và schema; nó không liên quan đến việc serialize kết quả.
+In the example, `orderService.search(OrderSearchRequest)` returns `OrderSearchResult`. `FunctionToolCallback` invokes the function, receives the result object, and uses the registered converter to produce the string. `inputType(...)` only describes the input type and schema; it is unrelated to result serialization.
 
-Nếu function nhận `ToolContext` bằng `BiFunction<I, ToolContext, O>`, converter vẫn xử lý giá trị `O` trả về. Context không tự động được đưa vào kết quả; chỉ các trường mà function trả về mới được converter xử lý.
+If the function accepts `ToolContext` via `BiFunction<I, ToolContext, O>`, the converter still processes the returned `O` value. Context is not automatically included in the result; only fields returned by the function are processed by the converter.
 
-## Gắn converter vào MethodToolCallback
+## Attaching a converter to MethodToolCallback
 
-Khi tạo method callback bằng builder, truyền converter instance qua `.toolCallResultConverter(...)`:
+When creating a method callback with the builder, pass the converter instance via `.toolCallResultConverter(...)`:
 
 ```java
 import java.lang.reflect.Method;
@@ -275,7 +275,7 @@ Method method = ReflectionUtils.findMethod(
 ToolCallback callback = MethodToolCallback.builder()
         .toolDefinition(ToolDefinitions.builder(method)
                 .name("orders_search")
-                .description("Tìm đơn hàng theo trạng thái")
+                .description("Search orders by status")
                 .build())
         .toolMethod(method)
         .toolObject(orderTools)
@@ -283,13 +283,13 @@ ToolCallback callback = MethodToolCallback.builder()
         .build();
 ```
 
-`toolMethod` là method được gọi; `toolObject` là instance chứa method nếu đó là method không static. Builder nhận converter instance, nên có thể dùng một converter đã được cấu hình với dependency của ứng dụng. Hãy kiểm tra method tìm được không phải `null` trước khi build callback trong code khởi tạo thực tế.
+`toolMethod` is the method to invoke; `toolObject` is the instance holding the method if it is non-static. The builder accepts a converter instance, so you can use a converter configured with application dependencies. Verify that the located method is non-`null` before building the callback in production initialization code.
 
-Trong ví dụ này, `converter` là instance đã tạo ở phần FunctionToolCallback; `orderTools` là bean chứa method `searchOrders`. Nếu tạo converter bằng Spring, hãy inject instance vào cấu hình callback thay vì gọi `new` trực tiếp.
+In this example, `converter` is the instance created in the FunctionToolCallback section; `orderTools` is the bean containing `searchOrders`. If the converter is created by Spring, inject the instance into the callback configuration instead of calling `new` directly.
 
-## Nếu tự triển khai ToolCallback
+## If you implement ToolCallback yourself
 
-`ToolCallback.call(...)` vốn trả về `String`, vì vậy một custom callback tự triển khai phải tự quyết định cách chuyển object kết quả thành chuỗi. Spring AI không thể tự áp dụng converter cho một object mà callback đã chuyển thành `String`:
+`ToolCallback.call(...)` already returns `String`, so a custom callback implementation must decide how to turn its result object into a string. Spring AI cannot automatically apply a converter to an object that the callback has already converted into a `String`:
 
 ```java
 import org.springframework.ai.tool.ToolCallback;
@@ -300,7 +300,7 @@ public final class RemoteCatalogCallback implements ToolCallback {
     private final ToolCallResultConverter resultConverter;
     private final RemoteCatalogService remoteCatalogService;
 
-    // getToolDefinition() và getToolMetadata() được triển khai theo hợp đồng của tool.
+    // getToolDefinition() and getToolMetadata() are implemented per the tool contract.
 
     @Override
     public String call(String toolInput) {
@@ -310,55 +310,55 @@ public final class RemoteCatalogCallback implements ToolCallback {
 }
 ```
 
-Đây là đoạn minh họa phần thực thi; callback hoàn chỉnh còn phải triển khai `getToolDefinition()`, `getToolMetadata()` và overload nhận `ToolContext` nếu cần. Khi callback đã tự serialize JSON hoặc tạo văn bản, không cần chạy thêm một converter bên ngoài lần nữa.
+This snippet illustrates only the execution part; a complete callback must also implement `getToolDefinition()`, `getToolMetadata()`, and the overload accepting `ToolContext` if needed. Once the callback has serialized JSON or produced text itself, there is no need to run another external converter on top.
 
-## ToolCallResultConverter và returnDirect là hai cấu hình khác nhau
+## ToolCallResultConverter and returnDirect are two different settings
 
-Hai thuộc tính này thường bị nhầm vì đều liên quan đến kết quả tool:
+These two settings are often confused because both relate to tool results:
 
-| Cấu hình | Trả lời câu hỏi | Tác động |
+| Setting | Question it answers | Effect |
 | --- | --- | --- |
-| `ToolCallResultConverter` | Object kết quả được biểu diễn thành chuỗi nào? | Chọn nội dung và định dạng của tool result. |
-| `returnDirect` | Chuỗi kết quả đi đâu sau khi tool chạy? | Quyết định trả thẳng về caller hay gửi lại mô hình để tiếp tục hội thoại. |
+| `ToolCallResultConverter` | What string represents the result object? | Chooses the content and format of the tool result. |
+| `returnDirect` | Where does the result string go after the tool runs? | Decides whether to return directly to the caller or send back to the model to continue the conversation. |
 
-Mặc định, tool result được gửi lại mô hình để mô hình sử dụng khi tạo câu trả lời cuối. Khi `returnDirect = true`, kết quả được trả trực tiếp cho caller, không cần mô hình diễn giải thêm. Converter vẫn chịu trách nhiệm tạo chuỗi kết quả của callback; `returnDirect` không thay thế converter.
+By default, the tool result is sent back to the model for it to use when crafting the final answer. When `returnDirect = true`, the result is returned directly to the caller without further model interpretation. The converter remains responsible for producing the callback's result string; `returnDirect` does not replace the converter.
 
-Nếu một response yêu cầu nhiều tool call cùng lúc, Spring AI chỉ trả kết quả trực tiếp khi tất cả các tool được gọi trong batch đều có `returnDirect = true`. Nếu không, kết quả sẽ được gửi lại mô hình. Hãy chọn `returnDirect` dựa trên luồng hội thoại, không dựa trên nhu cầu lọc hoặc serialize dữ liệu.
+If a response requests multiple tool calls at once, Spring AI returns the results directly only when every tool called in that batch has `returnDirect = true`. Otherwise, the results are sent back to the model. Choose `returnDirect` based on conversation flow, not based on data filtering or serialization needs.
 
-## ToolCallResultConverter không thay thế xử lý exception
+## ToolCallResultConverter does not replace exception handling
 
-Converter xử lý giá trị trả về khi tool thực thi thành công. Nếu method/function ném exception, luồng xử lý lỗi của Spring AI đi qua `ToolExecutionException` và `ToolExecutionExceptionProcessor`, không phải converter.
+The converter handles return values when the tool executes successfully. If the method/function throws an exception, Spring AI's error handling flow goes through `ToolExecutionException` and `ToolExecutionExceptionProcessor`, not the converter.
 
-Vì vậy:
+Therefore:
 
-- Không dùng converter để bắt mọi lỗi nghiệp vụ rồi serialize stack trace.
-- Không biến lỗi quyền truy cập thành kết quả `ok` hoặc dữ liệu rỗng.
-- Chuẩn hóa lỗi ở service hoặc exception processor theo chính sách ứng dụng.
-- Chỉ đưa thông báo lỗi an toàn cho mô hình; không lộ SQL, endpoint nội bộ, credential hoặc stack trace.
-- Phân biệt `not_found` hợp lệ với lỗi hệ thống như timeout hoặc database unavailable.
+- Do not use a converter to catch all business errors and serialize stack traces.
+- Do not turn access-denied errors into `ok` results or empty data.
+- Standardize errors in the service or exception processor per application policy.
+- Provide only safe error messages to the model; never leak SQL, internal endpoints, credentials, or stack traces.
+- Distinguish a valid `not_found` from system failures such as timeouts or database unavailability.
 
-Nếu nghiệp vụ xem “không tìm thấy” là kết quả bình thường, service có thể trả DTO có `status = not_found`; converter sẽ serialize DTO đó. Nếu đây là lỗi thực thi, hãy dùng exception handling tương ứng.
+If the business domain treats "not found" as a normal outcome, the service can return a DTO with `status = not_found`; the converter will serialize that DTO. If it is an execution failure, use appropriate exception handling.
 
-## Lưu ý khi triển khai converter
+## Implementation considerations for converters
 
-Một converter tốt cần giữ hợp đồng kết quả nhỏ, ổn định và dễ hiểu:
+A good converter keeps the result contract small, stable, and easy to understand:
 
-1. **Chỉ trả trường cần thiết:** dùng DTO output hoặc allowlist field; không serialize trực tiếp entity lớn.
-2. **Giữ kiểu dữ liệu:** tiền tệ nên có số và đơn vị riêng; ngày giờ nên theo ISO-8601; trạng thái nên dùng tập giá trị ổn định.
-3. **Xử lý null có chủ đích:** quy định `not_found`, `empty` hay một trạng thái khác; không trả chuỗi mơ hồ.
-4. **Giới hạn kích thước:** kết quả tìm kiếm nên có phân trang, giới hạn số phần tử và trường `hasMore` khi cần.
-5. **Không phụ thuộc model để lọc dữ liệu:** converter phải loại trường nhạy cảm trước khi chuỗi được gửi đến provider.
-6. **Giữ tính xác định:** cùng một loại kết quả nên có cùng cấu trúc, tránh format phụ thuộc locale hoặc thứ tự map không ổn định.
-7. **Không đưa prompt vào converter:** converter chỉ chuyển kết quả; không nên biến nó thành nơi xây dựng prompt hoặc thực thi nghiệp vụ.
-8. **Xử lý kiểu generic:** nếu cần, dùng `returnType` để giữ thông tin kiểu khai báo; nhớ tham số này có thể nullable.
+1. **Return only necessary fields:** use an output DTO or field allowlist; never serialize large entities directly.
+2. **Preserve data types:** money should have separate number and currency; timestamps should follow ISO-8601; statuses should use a stable value set.
+3. **Handle null intentionally:** specify `not_found`, `empty`, or another status; never return ambiguous strings.
+4. **Bound sizes:** search results should support pagination, item count limits, and `hasMore` when needed.
+5. **Do not rely on the model to filter data:** the converter must strip sensitive fields before the string is sent to the provider.
+6. **Keep output deterministic:** the same result type should have the same structure; avoid locale-dependent formatting or unstable map iteration order.
+7. **Do not put prompts in the converter:** the converter only transforms results; do not turn it into a place for building prompts or executing business logic.
+8. **Handle generic types:** when needed, use `returnType` to preserve declared type information; remember this parameter may be nullable.
 
-Kết quả tool trở thành một phần ngữ cảnh mà mô hình xử lý. Kết quả càng lớn thì càng tiêu tốn token và càng dễ đưa dữ liệu không cần thiết vào hội thoại. Chuyển đổi có kiểm soát giúp giảm payload và giới hạn thông tin mà mô hình có thể nhìn thấy.
+Tool results become part of the context the model processes. Larger results consume more tokens and risk introducing unnecessary data into the conversation. Controlled conversion shrinks payloads and limits what the model can see.
 
-## Kiểm thử converter
+## Testing the converter
 
-Hãy kiểm thử converter độc lập trước khi tích hợp với model. Không cần gọi mô hình thật để xác nhận một object được chuyển thành JSON đúng.
+Test the converter independently before integrating with a model. You do not need to call a real model to verify that an object is converted to the right JSON.
 
-### Kiểm thử kết quả bình thường và lọc trường
+### Testing normal results and field filtering
 
 ```java
 @Test
@@ -370,7 +370,7 @@ void convertsOrderSearchResultToModelSafeJson() throws Exception {
                     "PROCESSING",
                     new BigDecimal("1250000"),
                     "VND",
-                    "Ghi chú nội bộ không được gửi cho model")),
+                    "Internal note that must not be sent to the model")),
             true);
 
     String json = converter.convert(result, OrderSearchResult.class);
@@ -380,11 +380,11 @@ void convertsOrderSearchResultToModelSafeJson() throws Exception {
     assertThat(payload.path("count").asInt()).isEqualTo(1);
     assertThat(payload.path("orders").get(0).path("orderId").asText())
             .isEqualTo("ORD-1001");
-    assertThat(json).doesNotContain("Ghi chú nội bộ");
+    assertThat(json).doesNotContain("Internal note");
 }
 ```
 
-### Kiểm thử kết quả null
+### Testing null results
 
 ```java
 @Test
@@ -399,49 +399,49 @@ void convertsNullToExplicitNotFoundPayload() throws Exception {
 }
 ```
 
-Các ca nên kiểm tra thêm:
+Additional cases to test:
 
-- Danh sách rỗng và `hasMore = false`.
-- Kết quả có nhiều trang và số lượng phần tử lớn.
-- Trường optional có giá trị `null`.
-- Kiểu kết quả khác với loại converter chuyên biệt để xác nhận fallback hoạt động.
-- `returnType` null hoặc là kiểu generic khi converter có dùng thông tin kiểu.
-- Kết quả có trường nhạy cảm và xác nhận trường đó không xuất hiện trong chuỗi.
-- Lỗi serialize được báo rõ ràng và không âm thầm trả dữ liệu sai định dạng.
+- Empty list and `hasMore = false`.
+- Multi-page results and large item counts.
+- Optional fields with `null` values.
+- Result types other than the converter's specialized type to confirm the fallback works.
+- Null `returnType` or generic `returnType` when the converter inspects type metadata.
+- Results containing sensitive fields to confirm they never appear in the string.
+- Serialization errors reported clearly without silently returning malformed data.
 
-### Kiểm thử tích hợp qua tool callback
+### Integration testing through the tool callback
 
-Sau unit test, tạo `FunctionToolCallback` hoặc `MethodToolCallback` với converter và gọi callback bằng input JSON có kiểm soát. Xác nhận kết quả `String` đúng định dạng. Sau đó mới chạy integration test qua `ChatClient` với model giả hoặc provider thử nghiệm để xác nhận mô hình nhận đúng tool response và có thể sử dụng các trường trong payload.
+After unit tests, create a `FunctionToolCallback` or `MethodToolCallback` with the converter and invoke the callback with controlled JSON input. Verify the resulting `String` format. Then run integration tests through `ChatClient` with a mock model or test provider to confirm the model receives the right tool response and can use the payload fields.
 
-Không chỉ kiểm tra câu trả lời cuối. Hãy kiểm tra trực tiếp chuỗi tool result để biết converter đã lọc trường và chuẩn hóa dữ liệu đúng trước khi nó đi vào hội thoại.
+Do not check only the final answer. Inspect the tool result string directly to confirm the converter filtered fields and normalized data properly before it entered the conversation.
 
-## Lỗi thường gặp
+## Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Converter không được gọi | Tool được tạo theo đường khác hoặc callback đang dùng converter mặc định | Kiểm tra callback thực tế và nơi đăng ký converter. |
-| `@Tool` không khởi tạo được converter | Class không cụ thể, không truy cập được hoặc thiếu constructor không tham số | Dùng class converter cụ thể với public no-arg constructor. |
-| Converter cần `ObjectMapper` nhưng không có bean | Annotation chỉ nhận class converter, không truyền instance Spring-managed | Dùng `FunctionToolCallback.Builder` hoặc `MethodToolCallback.Builder` và truyền converter instance đã inject. |
-| Mô hình không hiểu kết quả | Payload quá phức tạp, field không rõ nghĩa hoặc JSON không hợp lệ | Chuẩn hóa DTO, dùng tên field rõ và kiểm tra JSON output. |
-| Kết quả quá dài | Serialize nguyên entity hoặc collection lớn | Tạo output DTO, giới hạn số phần tử và hỗ trợ phân trang. |
-| Dữ liệu nhạy cảm bị gửi cho mô hình | Converter serialize tất cả field của entity | Dùng allowlist field và kiểm thử nội dung JSON. |
-| Không thấy thông báo lỗi trong converter | Tool ném exception nên đi qua exception processor | Cấu hình `ToolExecutionExceptionProcessor` cho lỗi; converter chỉ xử lý giá trị trả về. |
-| Đã đặt `returnDirect` nhưng kết quả vẫn qua model | Converter bị nhầm với chính sách định tuyến kết quả hoặc batch có tool không returnDirect | Kiểm tra metadata của mọi tool trong batch và cấu hình `returnDirect` riêng. |
+| Converter is not invoked | Tool was constructed via another path or callback is using the default converter | Inspect the actual callback and where the converter is registered. |
+| `@Tool` fails to instantiate converter | Class is not concrete, not accessible, or lacks a no-arg constructor | Use a concrete converter class with a public no-arg constructor. |
+| Converter needs `ObjectMapper` but has no bean | Annotation only accepts a converter class, not a Spring-managed instance | Use `FunctionToolCallback.Builder` or `MethodToolCallback.Builder` and pass the injected converter instance. |
+| Model misunderstands the result | Payload is overly complex, field names are unclear, or JSON is invalid | Standardize the DTO, use clear field names, and verify JSON output. |
+| Result is too long | Serializing full entities or large collections | Create an output DTO, cap item counts, and support pagination. |
+| Sensitive data sent to the model | Converter serializes all entity fields | Use a field allowlist and write tests asserting JSON contents. |
+| Error message missing from converter | Tool threw an exception so it went through the exception processor | Configure `ToolExecutionExceptionProcessor` for errors; converters only handle return values. |
+| `returnDirect` is set but result still goes through the model | Converter was confused with result routing policy, or batch has a non-returnDirect tool | Inspect metadata on every tool in the batch and configure `returnDirect` separately. |
 
-## Quy trình áp dụng
+## Adoption workflow
 
-1. Xác định object mà tool method/function đang trả về và những trường mô hình thực sự cần.
-2. Chọn DTO kết quả gọn hoặc viết `ToolCallResultConverter` nếu cần biến đổi riêng.
-3. Quy định cấu trúc trạng thái cho kết quả thành công, rỗng và không tìm thấy.
-4. Cấu hình converter bằng `@Tool(resultConverter = ...)` hoặc builder của method/function callback.
-5. Nếu converter cần dependency Spring, tạo instance trong cấu hình bean và truyền vào builder.
-6. Kiểm thử JSON output, null, generic type, dữ liệu nhạy cảm và payload lớn.
-7. Kiểm thử callback rồi mới kiểm thử tích hợp với `ChatClient` và model/provider.
-8. Cấu hình exception processor riêng cho lỗi thực thi và `returnDirect` riêng cho cách trả kết quả.
+1. Identify the object the tool method/function currently returns and which fields the model actually needs.
+2. Choose a compact result DTO or write a `ToolCallResultConverter` if custom transformation is needed.
+3. Define status structures for success, empty, and not-found results.
+4. Configure the converter via `@Tool(resultConverter = ...)` or the method/function callback builder.
+5. If the converter needs Spring dependencies, create the instance in bean configuration and pass it to the builder.
+6. Test JSON output, null values, generic types, sensitive data, and large payloads.
+7. Test the callback first, then run integration tests with `ChatClient` and the model/provider.
+8. Configure the exception processor separately for execution errors and `returnDirect` separately for result routing.
 
-`ToolCallResultConverter` là ranh giới cuối để quyết định nội dung tool result được gửi vào hội thoại. Khi chuyển đổi đúng cách, mô hình nhận dữ liệu có cấu trúc, vừa đủ và an toàn để tiếp tục suy luận; ứng dụng vẫn giữ quyền kiểm soát logic nghiệp vụ, dữ liệu và quyền truy cập.
+`ToolCallResultConverter` is the final boundary deciding the tool result content sent into the conversation. When conversion is done right, the model receives structured, right-sized, safe data to continue reasoning, while the application retains control over business logic, data, and access permissions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0.9 Reference — Tool Calling / Result Conversion](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 1.0.9 API — ToolCallResultConverter](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/tool/execution/ToolCallResultConverter.html)

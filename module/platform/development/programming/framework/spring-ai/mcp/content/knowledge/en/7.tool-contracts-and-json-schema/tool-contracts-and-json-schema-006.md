@@ -1,82 +1,82 @@
-# Thiết kế nội dung kết quả văn bản, dữ liệu có cấu trúc và resource link
+# Designing Text Content, Structured Data, and Resource Links in Tool Results
 
-## 1. Bài toán: một công cụ, nhiều cách trả kết quả
+## 1. The Problem: One Tool, Multiple Ways to Return Results
 
-Trong module **SPRING_AI_MCP**, Model Context Protocol (MCP) giúp ứng dụng AI truy cập **công cụ (tools)**, **tài nguyên (resources)** và **mẫu lời nhắc (prompts)** thông qua hợp đồng giao thức thống nhất. Spring AI có thể công bố tool ở MCP Server hoặc chuyển tool từ MCP Client thành `ToolCallback` để một `ChatClient` sử dụng trong hội thoại.
+In the **SPRING_AI_MCP** module, the Model Context Protocol (MCP) lets AI applications access **tools**, **resources**, and **prompts** through a unified protocol contract. Spring AI can expose tools from an MCP Server or adapt tools from an MCP Client into `ToolCallback` instances for a `ChatClient` to invoke during a conversation.
 
-Tuy nhiên, thiết kế tool tốt không dừng ở việc đặt tên và xác định tham số. **Kết quả trả về** cũng phải được thiết kế để Client, Host và mô hình AI dùng đúng mục đích. Cùng một yêu cầu “Đơn hàng DH-2048 hiện thế nào?” có thể cần ba loại kết quả khác nhau:
+However, good tool design does not stop at naming and defining parameters. **Return payloads** must also be designed so Clients, Hosts, and AI models use them for the right purpose. The same query—"What is the status of order DH-2048?"—may require three distinct result forms:
 
-- **Văn bản (`text`)**: mô tả ngắn cho người dùng, ví dụ “Đơn hàng đang giao, cập nhật lúc 15:30”.
-- **Dữ liệu có cấu trúc (`structuredContent`)**: các trường xác định như `orderId`, `status`, `updatedAt`, thích hợp cho kiểm tra schema, xử lý nghiệp vụ và hiển thị giao diện.
-- **Liên kết tài nguyên (`resource_link`)**: URI trỏ tới hóa đơn hoặc báo cáo lớn có thể được truy cập qua luồng đọc tài nguyên phù hợp, tránh nhồi toàn bộ dữ liệu vào kết quả tool.
+- **Text (`text`)**: a concise description for users, such as "Order is in transit, updated at 15:30."
+- **Structured data (`structuredContent`)**: deterministic fields like `orderId`, `status`, and `updatedAt`, suitable for schema validation, business logic, and UI rendering.
+- **Resource link (`resource_link`)**: a URI pointing to an invoice or large report accessible through a dedicated resource-reading flow, avoiding stuffing entire payloads into the tool result.
 
-Ví dụ, ChatClient cần một mô tả dễ hiểu, còn hệ thống theo dõi vận chuyển cần mã trạng thái ổn định để quyết định có gửi thông báo hay không. Nếu Server chỉ trả câu văn mơ hồ, ứng dụng buộc phải “đoán” trường dữ liệu. Nếu Server nhét cả file PDF dài vào một chuỗi, mô hình có thể tốn rất nhiều token và Host khó kiểm soát phạm vi dữ liệu.
+For instance, `ChatClient` benefits from a human-readable summary, while a shipment-tracking workflow needs a stable status code to decide whether to send a notification. If the Server returns only vague prose, the application is forced to "guess" fields. If the Server embeds a huge PDF inside a string, the model burns tokens and the Host struggles to enforce data scope.
 
-Bài thuộc phần **Thiết kế hợp đồng công cụ và JSON Schema** này hướng dẫn chọn kiểu nội dung kết quả, khai báo `outputSchema`, xử lý liên kết tài nguyên, phân biệt lỗi tool với lỗi giao thức và kiểm thử hợp đồng khi tích hợp Spring AI.
+This lesson in the **Tool Contracts and JSON Schema Design** chapter guides you through choosing result content types, declaring `outputSchema`, handling resource links, distinguishing tool errors from protocol errors, and contract-testing Spring AI integrations.
 
-## 2. Hiểu chính xác ba tầng của một kết quả MCP
+## 2. Understanding the Three Layers of an MCP Result
 
-Trong luồng gọi tool thông thường:
+In a standard tool-calling flow:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as Host / Spring AI ChatClient
     participant M as AI model
     participant C as MCP Client
     participant S as MCP Server
-    participant D as Dịch vụ đơn hàng
-    U->>H: Trạng thái DH-2048 và hóa đơn?
-    H->>M: Câu hỏi + mô tả tools được phép
-    M-->>H: Đề xuất gọi orders.lookup
-    H->>C: ToolCallback với arguments
+    participant D as Order Service
+    U->>H: Status of DH-2048 and invoice?
+    H->>M: Question + permitted tool descriptions
+    M-->>H: Proposes calling orders.lookup
+    H->>C: ToolCallback with arguments
     C->>S: JSON-RPC tools/call
-    S->>D: Kiểm tra quyền và tra cứu
-    D-->>S: Trạng thái + URI hóa đơn
+    S->>D: Check permissions and look up
+    D-->>S: Status + invoice URI
     S-->>C: CallToolResult
     Note over S,C: content[text, resource_link] + structuredContent
-    C-->>H: Kết quả tool được ánh xạ
-    H->>M: Ngữ cảnh kết quả phù hợp
-    M-->>H: Câu trả lời
-    H-->>U: Trạng thái và chỉ dẫn truy cập hóa đơn
+    C-->>H: Mapped tool result
+    H->>M: Appropriate result context
+    M-->>H: Response
+    H-->>U: Status and instructions to access invoice
 ```
 
-Tại phía MCP Server, một **kết quả của `tools/call`** thường có dạng `CallToolResult`. Cần tách rõ:
+On the MCP Server side, a **`tools/call` result** typically takes the shape of a `CallToolResult`. Separate these layers clearly:
 
-| Tầng | Thành phần | Chức năng |
+| Layer | Component | Purpose |
 | --- | --- | --- |
-| **Vỏ giao thức** | JSON-RPC `jsonrpc`, `id`, `result` hoặc `error`. | Ghép phản hồi với yêu cầu và báo lỗi ở mức phương thức/giao thức. |
-| **Nội dung của kết quả tool** | `result.content` là mảng các khối nội dung. | Chứa văn bản, liên kết tài nguyên và các dạng nội dung khác mà MCP hỗ trợ. |
-| **Dữ liệu kết quả có cấu trúc** | `result.structuredContent` khi phiên bản/SDK hỗ trợ. | Chứa **đối tượng JSON** máy có thể xử lý trực tiếp, có thể được ràng buộc bởi `outputSchema`. |
-| **Trạng thái thực thi tool** | `result.isError` nếu có. | Cho biết công cụ đã gặp lỗi thực thi mà Host/model cần nhận biết. |
+| **Protocol envelope** | JSON-RPC `jsonrpc`, `id`, `result`, or `error`. | Matches responses to requests and reports method/protocol-level errors. |
+| **Tool result content** | `result.content` as an array of content blocks. | Holds text, resource links, and other MCP-supported content types. |
+| **Structured result data** | `result.structuredContent` when supported by version/SDK. | Holds a **JSON object** directly consumable by machines, optionally constrained by `outputSchema`. |
+| **Tool execution state** | `result.isError` if present. | Signals that the tool suffered an execution failure the Host/model must recognize. |
 
-**Không đồng nhất `content` và `structuredContent`.** `content` là **mảng khối nội dung** có các `type` khác nhau; `structuredContent` là **đối tượng JSON ở cấp kết quả**. Một Server có thể cung cấp cả hai, nhưng Client cũ và Client mới có thể khai thác chúng khác nhau.
+**Do not conflate `content` and `structuredContent`.** `content` is an **array of content blocks** with various `type` values; `structuredContent` is a **top-level JSON object on the result**. A Server can supply both, though older and newer Clients may consume them differently.
 
-Ngoài `text`, giao thức còn có thể mang **image**, **audio** hoặc **embedded resource** tùy phiên bản và khả năng SDK. Bài này tập trung ba lựa chọn đáp ứng nhu cầu phổ biến nhất của tool doanh nghiệp: văn bản, dữ liệu có cấu trúc và resource link.
+Beyond `text`, the protocol can carry **image**, **audio**, or **embedded resource** blocks depending on protocol version and SDK support. This lesson focuses on the three options covering the majority of enterprise tool needs: text, structured data, and resource links.
 
-## 3. Dữ liệu đầu vào và đầu ra là hai hợp đồng riêng
+## 3. Input Data and Output Data Are Two Separate Contracts
 
-Khi Server công bố tool qua `tools/list`, tool thường có `name`, `description`, `inputSchema`; các phiên bản MCP hỗ trợ structured output còn có thể công bố `outputSchema`.
+When a Server publishes a tool via `tools/list`, the tool typically exposes `name`, `description`, and `inputSchema`; MCP versions supporting structured outputs can also publish `outputSchema`.
 
-- **`inputSchema`** kiểm tra **arguments Client gửi vào** `tools/call`.
-- **`outputSchema`** mô tả **đối tượng kết quả có cấu trúc** Server công bố sau khi thực thi.
-- **`content`** mang các khối nội dung giúp Client/Host/model đọc được phần kết quả phù hợp; một `outputSchema` không có nghĩa mọi khối text phải tự khớp schema đó.
-- **`isError`** phân biệt lỗi thực thi của tool với kết quả thành công; hợp đồng lỗi cần được thiết kế riêng.
+- **`inputSchema`** validates **arguments sent by the Client** to `tools/call`.
+- **`outputSchema`** describes the **structured result object** published by the Server after execution.
+- **`content`** carries content blocks for Clients/Hosts/models to read; having an `outputSchema` does not mean every text block automatically conforms to that schema.
+- **`isError`** separates tool execution failures from successful results; error contracts must be designed explicitly.
 
-Ví dụ tool tra cứu đơn hàng có tham số bắt buộc `orderId` và đầu ra là trạng thái, thời điểm cập nhật, cờ có hóa đơn:
+Example of an order lookup tool with required `orderId` input and an output containing status, update timestamp, and an invoice-availability flag:
 
 ```json
 {
   "name": "orders.lookup",
-  "description": "Tra cứu đơn hàng mà người gọi được phép xem",
+  "description": "Look up an order the caller is authorized to view",
   "inputSchema": {
     "type": "object",
     "properties": {
       "orderId": {
         "type": "string",
         "minLength": 1,
-        "description": "Mã đơn hàng"
+        "description": "Order ID"
       }
     },
     "required": ["orderId"],
@@ -106,22 +106,22 @@ Ví dụ tool tra cứu đơn hàng có tham số bắt buộc `orderId` và đ�
 }
 ```
 
-Đây là **phần tử tool minh họa** trong danh sách `tools/list`, không phải toàn bộ phản hồi JSON-RPC. `outputSchema` cần được SDK Server công bố theo phiên bản MCP có hỗ trợ nó. Nếu dự án dùng phiên bản cũ, phải kiểm tra khả năng này trước khi dựa vào nó.
+This is an **illustrative tool entry** inside `tools/list`, not a full JSON-RPC response. `outputSchema` must be emitted by the Server SDK under an MCP version that supports it. If your project targets an older version, verify support before relying on it.
 
-**JSON Schema xác nhận hình dạng, không chứng minh dữ liệu đúng sự thật.** Ví dụ `updatedAt` đúng định dạng thời gian vẫn có thể chứa giá trị không tương ứng với đơn hàng; `orderId` hợp lệ vẫn có thể thuộc người dùng khác. Server phải xác thực, phân quyền và kiểm tra quy tắc nghiệp vụ độc lập.
+**JSON Schema verifies shape, not factual truth.** For example, a syntactically valid `updatedAt` timestamp might still hold an inaccurate value for the order; a valid `orderId` might still belong to another user. The Server must enforce authentication, authorization, and business rules independently.
 
-## 4. Kết quả văn bản: khi nào `type: "text"` là phù hợp?
+## 4. Text Results: When Is `type: "text"` Appropriate?
 
-Một khối văn bản MCP thường được biểu diễn như sau:
+An MCP text block is typically formatted as:
 
 ```json
 {
   "type": "text",
-  "text": "Đơn hàng DH-2048 đang được giao. Cập nhật lúc 15:30."
+  "text": "Order DH-2048 is in transit. Updated at 15:30."
 }
 ```
 
-Nó có thể xuất hiện bên trong `result.content` của một phản hồi `tools/call`:
+It can appear inside `result.content` of a `tools/call` response:
 
 ```json
 {
@@ -131,7 +131,7 @@ Nó có thể xuất hiện bên trong `result.content` của một phản hồi
     "content": [
       {
         "type": "text",
-        "text": "Đơn hàng DH-2048 đang được giao."
+        "text": "Order DH-2048 is in transit."
       }
     ],
     "isError": false
@@ -139,39 +139,39 @@ Nó có thể xuất hiện bên trong `result.content` của một phản hồi
 }
 ```
 
-Văn bản phù hợp khi:
+Text is appropriate when:
 
-1. Kết quả chủ yếu để **model đọc, tóm tắt hoặc diễn đạt** cho người dùng.
-2. Nội dung ngắn, không đòi hỏi hệ thống khác phải parse từng trường.
-3. Thông tin vốn là văn bản, chẳng hạn đoạn giải thích, tóm tắt hoặc lưu ý.
-4. Cần tương thích với một số MCP Client chỉ hiển thị phần `content`.
+1. The output is primarily meant for **the model to read, summarize, or phrase** for a user.
+2. Content is short and downstream code does not need to parse individual fields.
+3. The information is inherently textual, such as explanations, summaries, or notes.
+4. Compatibility is required with MCP Clients that only render `content`.
 
-Nhưng văn bản sẽ trở thành hợp đồng yếu khi công cụ trả về các giá trị máy cần phân biệt. Ví dụ `"Đang giao"`, `"On the way"` và `"IN_TRANSIT"` có thể cùng chỉ một trạng thái nhưng không bảo đảm logic tự động hoạt động ổn định. Trong trường hợp đó, hãy bổ sung **structuredContent** với enum mã trạng thái rõ ràng.
+However, plain text is a weak contract when tools return values that code must distinguish reliably. Strings like `"In transit"`, `"On the way"`, and `"IN_TRANSIT"` may refer to the same state while breaking automated logic. In such cases, add **`structuredContent`** with explicit status enums.
 
-### 4.1. Viết văn bản có ích cho người đọc
+### 4.1. Writing Reader-Friendly Text
 
-Một khối text tốt nên nêu ngắn gọn kết quả quan trọng, đơn vị, múi giờ khi cần và các hạn chế đáng chú ý. Tránh các chuỗi quá dài, dữ liệu nhị phân được nhúng, log debug, stack trace và thông tin nhạy cảm.
+A good text block concisely states key results, units, time zones where relevant, and notable caveats. Avoid huge strings, embedded binaries, debug logs, stack traces, and sensitive data.
 
-Ví dụ kém:
+Poor example:
 
 ```text
 OK DH-2048 1 1732800000 0
 ```
 
-Ví dụ dễ hiểu hơn:
+Clearer example:
 
 ```text
-Đơn hàng DH-2048 hiện đang giao (IN_TRANSIT), cập nhật
-2026-11-28T08:30:00Z. Có hóa đơn để xem sau khi được cấp quyền.
+Order DH-2048 is currently in transit (IN_TRANSIT), updated
+2026-11-28T08:30:00Z. An invoice is available upon authorization.
 ```
 
-Tuy vậy, nếu cần dùng dữ liệu cho chương trình, **đừng parse câu văn này để lấy trạng thái**; hãy dùng `structuredContent` khi được hỗ trợ.
+Still, if code consumes this data programmatically, **do not parse this sentence to extract status**; use `structuredContent` when supported.
 
-## 5. `structuredContent`: đầu ra cho ứng dụng xử lý bằng máy
+## 5. `structuredContent`: Machine-Processable Output
 
-Khi phiên bản MCP hỗ trợ, `structuredContent` cho phép kết quả tool chứa **đối tượng JSON** nhất quán với `outputSchema` đã công bố.
+When supported by the MCP version, `structuredContent` lets a tool result include a **JSON object** conforming to its declared `outputSchema`.
 
-Ví dụ phần kết quả của lời gọi tra cứu:
+Example result payload for a lookup call:
 
 ```json
 {
@@ -185,22 +185,22 @@ Ví dụ phần kết quả của lời gọi tra cứu:
 }
 ```
 
-Các trường này mang ý nghĩa nghiệp vụ cụ thể: `status` có tập giá trị kiểm soát; `updatedAt` dùng định dạng thời gian có múi giờ; `hasInvoice` là boolean, không phải chuỗi `"true"`.
+These fields carry explicit domain semantics: `status` uses a controlled value set; `updatedAt` uses a time-zoned timestamp format; `hasInvoice` is a boolean, not the string `"true"`.
 
-Ưu điểm:
+Benefits:
 
-- UI có thể hiển thị trạng thái theo mã mà không cần mô hình AI tự suy diễn.
-- Ứng dụng có thể kiểm tra `outputSchema` để phát hiện Server trả dữ liệu sai hợp đồng.
-- Backend có thể viết quy tắc rõ ràng, ví dụ `status === "DELIVERED"`.
-- Khi nhiều Client sử dụng cùng Server, schema giúp kiểm soát khả năng tương thích.
+- UIs can render status badges directly by code without asking an AI model to infer them.
+- Applications can validate against `outputSchema` to detect Server contract violations.
+- Backends can apply crisp rules such as `status === "DELIVERED"`.
+- When multiple Clients share the same Server, schemas help govern compatibility.
 
-**Giới hạn:** `structuredContent` chỉ giải quyết hình dạng dữ liệu. Nó không tự đảm bảo chống truy cập trái phép, làm sạch prompt injection, tính đúng của nội dung hoặc khả năng thực hiện lại công cụ.
+**Limitation:** `structuredContent` only solves data shape. It does not automatically prevent unauthorized access, sanitize prompt injection, guarantee factual accuracy, or ensure idempotent execution.
 
-### 5.1. Kết hợp `structuredContent` với `content` để tương thích
+### 5.1. Combining `structuredContent` with `content` for Compatibility
 
-Để tương thích với Client chỉ hiểu `content`, đối với các tool trả structured output, đặc tả MCP khuyến nghị **cũng trả bản JSON được serialize trong khối `TextContent`**.
+To remain compatible with Clients that only understand `content`, for tools returning structured output the MCP specification recommends **also returning the serialized JSON in a `TextContent` block**.
 
-Một `CallToolResult` thành công có thể vừa có dữ liệu cấu trúc, vừa có văn bản tương ứng:
+A successful `CallToolResult` can include both structured data and matching text:
 
 ```json
 {
@@ -224,72 +224,72 @@ Một `CallToolResult` thành công có thể vừa có dữ liệu cấu trúc,
 }
 ```
 
-Ở ví dụ này, **`content[0].text` là một chuỗi chứa JSON**, còn **`structuredContent` là đối tượng JSON thật**. Hai giá trị cần nhất quán. Nếu bản text nói `DELIVERED` còn structuredContent nói `IN_TRANSIT`, Host không thể biết giá trị nào đáng tin; đây là **lỗi hợp đồng** cần sửa tại Server.
+In this example, **`content[0].text` is a string containing JSON**, whereas **`structuredContent` is the actual JSON object**. Both must agree. If text says `DELIVERED` while `structuredContent` says `IN_TRANSIT`, the Host cannot know which to trust; that is a **contract defect** to fix on the Server.
 
-Không cần phải nhét toàn bộ `resource_link` hoặc nội dung tài liệu vào chuỗi JSON đó. Nếu ứng dụng cũng trả resource link, hãy phân tách metadata liên kết và nội dung dữ liệu máy theo hợp đồng rõ ràng.
+You do not need to cram every `resource_link` or document body into that JSON string. When also returning resource links, keep link metadata and machine-readable data clearly separated by contract.
 
-### 5.2. Những điều cần cẩn trọng khi khai báo `outputSchema`
+### 5.2. Precautions When Declaring `outputSchema`
 
-| Thành phần schema | Ví dụ | Câu hỏi cần trả lời |
+| Schema Component | Example | Questions to Answer |
 | --- | --- | --- |
-| `type` | `object`, `string`, `number`, `boolean`, `array` | Loại JSON có được giữ nhất quán khi serialize không? |
-| `required` | `["orderId", "status"]` | Nếu thiếu trường, Client có phải từ chối kết quả không? |
-| `enum` | `["PENDING", "IN_TRANSIT"]` | Giá trị có ổn định qua các phiên bản không? |
-| `format` | `date-time` | Dữ liệu dùng UTC/offset nào và validator thực tế có kiểm tra format không? |
-| `additionalProperties` | `false` | Thêm một trường mới có làm hỏng Client cũ không? |
-| `items` | Schema một phần tử của mảng | Danh sách nhiều phần tử có cùng cấu trúc không? |
-| `minimum`, `maximum` | Giới hạn số lượng, tiền tệ | Có dùng đúng đơn vị và kiểu dữ liệu không? |
-| `description` | Diễn giải ý nghĩa trường | Tên trường có đủ rõ cho người sử dụng hợp đồng không? |
+| `type` | `object`, `string`, `number`, `boolean`, `array` | Are JSON types preserved consistently during serialization? |
+| `required` | `["orderId", "status"]` | If a field is missing, should the Client reject the result? |
+| `enum` | `["PENDING", "IN_TRANSIT"]` | Will values remain stable across versions? |
+| `format` | `date-time` | Which UTC/offset convention is used, and does the active validator check format? |
+| `additionalProperties` | `false` | Will adding a new field break existing Clients? |
+| `items` | Schema for an array element | Do all list elements share the same structure? |
+| `minimum`, `maximum` | Bounds on quantities, currency | Are units and numeric types consistent? |
+| `description` | Explains field semantics | Are field names clear enough for contract consumers? |
 
-Nếu Server khai báo `additionalProperties: false`, việc thêm trường vào `structuredContent` có thể gây lỗi validation cho Client tuân thủ schema cũ. Nếu muốn phát triển hợp đồng linh hoạt, cần có chính sách versioning và thử nghiệm với các Client thực tế.
+If the Server declares `additionalProperties: false`, adding a field to `structuredContent` may trigger validation errors on Clients enforcing the older schema. To evolve contracts safely, maintain a versioning policy and test against live Clients.
 
-Một số validator JSON Schema xem `format` là thông tin bổ sung trừ khi chế độ kiểm tra format được bật. Vì vậy Server vẫn cần tự đảm bảo định dạng thời gian, đơn vị đo và các ràng buộc nghiệp vụ.
+Some JSON Schema validators treat `format` as informational unless format validation mode is enabled. Therefore, the Server must still enforce timestamp formatting, units, and business invariants itself.
 
-## 6. Resource link: chỉ dẫn tới dữ liệu cần đọc riêng
+## 6. Resource Links: Pointing to Data to Read Separately
 
-### 6.1. Resource link là một loại `content`
+### 6.1. A Resource Link Is a `content` Type
 
-Một **resource link** cho biết có tài nguyên liên quan tới kết quả tool, thường có `uri`, `name`, metadata `description` hoặc `mimeType` tùy phiên bản MCP.
+A **resource link** indicates a resource related to the tool result, typically carrying `uri`, `name`, and optional `description` or `mimeType` depending on the MCP version.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "type": "resource_link",
   "uri": "docs://orders/DH-2048/invoice",
-  "name": "Hóa đơn DH-2048",
-  "description": "Hóa đơn của đơn hàng cần kiểm tra quyền trước khi đọc",
+  "name": "Invoice DH-2048",
+  "description": "Order invoice requiring authorization before reading",
   "mimeType": "application/pdf"
 }
 ```
 
-Link này có thể được đặt như một phần tử của `result.content`, bên cạnh một khối text. **Nó không phải nội dung PDF** và cũng không phải URL tải xuống được mọi ứng dụng tự động hiểu. URI có thể sử dụng một scheme do Server quy định; Client cần biết cách truy cập tài nguyên thông qua cơ chế được hỗ trợ và **không được tự lấy URI bất kỳ rồi gửi HTTP request ngoài ý muốn**.
+This link can sit as an element in `result.content` alongside a text block. **It is not the PDF bytes themselves**, nor is it automatically a downloadable URL understood by every app. The URI may use a Server-defined scheme; Clients must access the resource through a supported mechanism and **must never take an arbitrary URI and fire unintended HTTP requests**.
 
-### 6.2. Resource link khác embedded resource
+### 6.2. Resource Links vs. Embedded Resources
 
-| Cách trả dữ liệu | Dạng kết quả | Khi phù hợp | Trade-off |
+| Return Approach | Result Shape | When Appropriate | Trade-offs |
 | --- | --- | --- | --- |
-| **TextContent** | `{"type":"text","text":"..."}` | Tóm tắt, giải thích, thông tin ngắn. | Không có schema máy rõ ràng nếu chỉ là văn bản. |
-| **Structured content** | `result.structuredContent = { ... }` | Trạng thái, số liệu, dữ liệu phải xử lý chính xác. | Cần hỗ trợ phiên bản/SDK và duy trì schema. |
-| **Resource link** | `{"type":"resource_link","uri":"...","name":"..."}` | Tài liệu hoặc dữ liệu lớn, người dùng có thể mở khi cần. | Phải quản lý cách phân giải URI, quyền đọc và lỗi liên kết. |
-| **Embedded resource** | `{"type":"resource","resource":{"uri":"...","text":"...","mimeType":"..."}}` hoặc dạng `blob` theo giao thức. | Nội dung tài nguyên cần cung cấp ngay trong kết quả. | Tăng kích thước response và lượng dữ liệu Host phải xử lý. |
+| **TextContent** | `{"type":"text","text":"..."}` | Summaries, explanations, short facts. | No strict machine schema if text-only. |
+| **Structured content** | `result.structuredContent = { ... }` | Statuses, metrics, data requiring exact handling. | Requires SDK/version support and schema upkeep. |
+| **Resource link** | `{"type":"resource_link","uri":"...","name":"..."}` | Large files or reports users open on demand. | Must manage URI resolution, read permissions, and broken-link errors. |
+| **Embedded resource** | `{"type":"resource","resource":{"uri":"...","text":"...","mimeType":"..."}}` or `blob` per protocol. | Resource content needed immediately inside the result. | Increases response size and Host data processing load. |
 
-**Resource link và embedded resource không đồng nhất.** Embedded resource mang nội dung tài nguyên bên trong response; resource link chỉ mang metadata để Client có thể truy xuất hoặc trình bày đường dẫn hợp lệ theo cách ứng dụng thiết kế.
+**Resource links and embedded resources are not interchangeable.** An embedded resource carries resource content inside the response; a resource link carries only metadata so the Client can fetch or present an approved path as designed by the application.
 
-Đối với các link được trả về từ tool, **không nên giả định chúng luôn xuất hiện trong `resources/list`**. Nếu Server có hỗ trợ `resources/read` cho URI tương ứng, Client có thể gọi phương thức đó theo hợp đồng; nếu không, cần một cơ chế truy xuất đã được công bố và cho phép. Không tự suy ra rằng mọi URI đều có thể đọc bằng `resources/read` hoặc bằng HTTP.
+For links returned from tools, **do not assume they always appear in `resources/list`**. If the Server supports `resources/read` for that URI, the Client can invoke it per contract; otherwise, an explicitly published and authorized retrieval path is required. Never assume every URI is readable via `resources/read` or HTTP.
 
-### 6.3. Khi nào nên chuyển từ text/blob sang resource link?
+### 6.3. When to Switch from Text/Blob to a Resource Link
 
-- Kết quả là file PDF, bảng dữ liệu lớn, báo cáo nhiều trang hoặc nguồn có thể tải khi người dùng cần.
-- Mô hình chỉ cần **metadata hoặc tóm tắt**, chưa cần đọc toàn bộ nội dung.
-- Tài nguyên cần quyền kiểm tra riêng khi truy cập, có chính sách hết hạn hoặc phạm vi theo tenant.
-- Có nhu cầu cache, phân trang, quản lý phiên bản tài nguyên hoặc tải theo yêu cầu.
+- Output is a PDF, large dataset, multi-page report, or downloadable artifact fetched on demand.
+- The model only needs **metadata or a summary**, not the full payload.
+- The resource requires separate read-time authorization, expiration policies, or tenant scoping.
+- Caching, pagination, resource versioning, or on-demand streaming is needed.
 
-Ví dụ, thay vì trả toàn bộ 50 MB PDF dưới dạng base64 trong `content`, Server có thể trả `resource_link` và một mô tả rõ ràng. Tuy nhiên, Client phải có đường đọc được phép và có thể cần hiển thị thông báo “Không thể mở hóa đơn” khi quyền đã thay đổi hoặc tài nguyên hết hạn.
+For instance, instead of returning a 50 MB PDF as base64 inside `content`, the Server can return a `resource_link` with a clear description. However, the Client must have an authorized retrieval path and be ready to display "Unable to open invoice" if permissions changed or the resource expired.
 
-## 7. Thiết kế một kết quả tổng hợp: text + structuredContent + link
+## 7. Designing a Composite Result: Text + `structuredContent` + Link
 
-Giả sử tool `orders.lookup` trả trạng thái và tham chiếu đến hóa đơn. Hợp đồng thành công có thể được thiết kế như sau:
+Suppose `orders.lookup` returns order status and a reference to its invoice. A success contract can look like this:
 
 ```json
 {
@@ -304,9 +304,9 @@ Giả sử tool `orders.lookup` trả trạng thái và tham chiếu đến hóa
       {
         "type": "resource_link",
         "uri": "docs://orders/DH-2048/invoice",
-        "name": "Hóa đơn DH-2048",
+        "name": "Invoice DH-2048",
         "mimeType": "application/pdf",
-        "description": "Tài liệu hóa đơn, cần có quyền truy cập riêng"
+        "description": "Invoice document, requires separate access authorization"
       }
     ],
     "structuredContent": {
@@ -320,29 +320,29 @@ Giả sử tool `orders.lookup` trả trạng thái và tham chiếu đến hóa
 }
 ```
 
-Đây là JSON-RPC **minh họa cấu trúc kết quả**, chưa phải phản hồi thực tế từ một Spring AI SDK cụ thể. Những yếu tố cần nhất quán:
+This JSON-RPC payload **illustrates the result structure**, not a literal response from one specific Spring AI SDK build. Consistency rules:
 
-1. `structuredContent` hợp lệ với `outputSchema` mà Server đã công bố.
-2. Bản JSON trong `TextContent` tương thích với giá trị cấu trúc, hỗ trợ các Client chưa đọc `structuredContent`.
-3. `resource_link.uri` có định dạng và ý nghĩa rõ, không bị dùng làm access token.
-4. `hasInvoice: true` nghĩa là tài nguyên liên quan **có tồn tại theo ngữ nghĩa nghiệp vụ**, không có nghĩa mọi người dùng đều được đọc nó.
-5. Server chỉ công bố link nếu chính sách cho phép tiết lộ sự tồn tại của tài liệu; đọc nội dung phải kiểm tra quyền một lần nữa.
+1. `structuredContent` validates against the `outputSchema` published by the Server.
+2. The JSON string in `TextContent` matches the structured values, supporting Clients that do not yet read `structuredContent`.
+3. `resource_link.uri` has a clean format and meaning, never carrying access tokens.
+4. `hasInvoice: true` indicates the related resource **exists in business terms**, not that every user is permitted to read it.
+5. The Server publishes the link only if policy allows revealing the document's existence; reading its contents must re-check authorization.
 
-### 7.1. Hai đối tượng không nên nhập nhằng
+### 7.1. Keep the Two Objects Distinct
 
-`structuredContent` chứa các giá trị để ứng dụng xử lý, ví dụ **mã trạng thái**. `resource_link` mô tả một tài nguyên có thể được truy cập; nó có thể thuộc content nhưng **không phải** thành phần bắt buộc của output schema. Nếu Host muốn hiển thị một nút “Xem hóa đơn”, hãy chỉ tạo khi nhận đúng link hợp lệ và đã xử lý chính sách truy cập.
+`structuredContent` holds values for application logic, such as **status codes**. `resource_link` describes an accessible resource; it lives in `content` and is **not** a mandatory member of the output schema. If the Host renders a "View Invoice" button, show it only when a valid link is received and access policies are honored.
 
-### 7.2. Thiết kế khi có nhiều tài liệu
+### 7.2. Designing for Multiple Documents
 
-Một lần gọi tool có thể trả nhiều `resource_link` trong `content`. Mỗi link cần tên phân biệt, MIME type và mô tả đủ để người dùng chọn. Nếu danh sách hàng trăm tài liệu, nên xem xét tool phân trang hoặc resource discovery phù hợp thay vì trả một `content` khổng lồ.
+A single tool call can return multiple `resource_link` blocks in `content`. Each link needs a distinguishing name, MIME type, and sufficient description for users to choose. If there could be hundreds of documents, consider paginated tools or resource discovery rather than returning a massive `content` array.
 
-Nếu tài nguyên có version, hãy xác định một URI ổn định, một URI theo version hoặc metadata revision rõ ràng. Không nên âm thầm thay nội dung hóa đơn của một link trong khi Client đang hiển thị dữ liệu cũ mà không có quy tắc cache/refresh.
+If resources are versioned, establish either a stable URI, versioned URIs, or explicit revision metadata. Never silently swap out invoice contents behind a link while the Client displays stale metadata without cache/refresh rules.
 
-## 8. Làm việc với Spring AI: từ `@Tool` đến MCP result
+## 8. Working with Spring AI: From `@Tool` to MCP Result
 
-### 8.1. Trả kiểu dữ liệu Java rõ ràng
+### 8.1. Returning Clear Java Types
 
-Trong Spring AI MCP Server, một công cụ có thể được khai báo bằng `@Tool` và đăng ký qua `ToolCallbackProvider`. Ví dụ Java:
+In a Spring AI MCP Server, tools can be declared with `@Tool` and registered via `ToolCallbackProvider`. Java example:
 
 ```java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -380,7 +380,7 @@ class OrderMcpToolsConfiguration {
             this.service = service;
         }
 
-        @Tool(description = "Tra cứu trạng thái đơn hàng người gọi được phép xem")
+        @Tool(description = "Look up the status of an order the caller is permitted to view")
         public OrderLookupResult lookup(String orderId) {
             return service.lookupVisibleOrder(orderId);
         }
@@ -388,66 +388,66 @@ class OrderMcpToolsConfiguration {
 }
 ```
 
-Đây là ví dụ tổ chức mã, chưa phải ứng dụng hoàn chỉnh: `OrderService` giả định có sẵn và trả `OrderLookupResult` sau khi kiểm tra quyền người gọi. Trong mã Java thực tế, cần điều chỉnh visibility, types và cách lấy identity cho phiên bản Spring AI và runtime đang dùng.
+This illustrates code organization rather than a runnable standalone app: `OrderService` is assumed to exist and return `OrderLookupResult` after verifying caller permissions. In production Java code, adapt visibility, types, and identity resolution to your Spring AI version and runtime.
 
-Việc trả `record` hoặc một DTO giúp ứng dụng **kiểm soát cấu trúc dữ liệu ở tầng Java**, nhưng **không bảo đảm** mọi release Spring AI sẽ tự xuất `outputSchema` hoặc đặt DTO vào `structuredContent`. Cách serialize và ánh xạ ToolCallback sang MCP `CallToolResult` phụ thuộc **phiên bản Spring AI/MCP Java SDK**.
+Returning a `record` or DTO gives your application **control over Java-layer data structure**, yet **does not guarantee** every Spring AI release automatically publishes `outputSchema` or places the DTO into `structuredContent`. Serialization and mapping from `ToolCallback` to MCP `CallToolResult` depend on your **Spring AI / MCP Java SDK version**.
 
-Để trả chính xác dạng `structuredContent` và `resource_link` như ví dụ JSON phía trên, cần dùng khả năng xây dựng tool result hoặc MCP Server SDK **được release đó hỗ trợ**. Hãy kiểm tra API `CallToolResult`, kiểu content resource link và tùy chọn structured output của phiên bản thực tế, thay vì tự coi một chuỗi `"resource_link"` là MCP resource link.
+To emit exact `structuredContent` and `resource_link` blocks like the JSON examples above, use the tool result builders or MCP Server SDK APIs **supported by that specific release**. Inspect your version's `CallToolResult` API, resource-link content types, and structured-output options rather than treating a plain string `"resource_link"` as an MCP resource link.
 
-### 8.2. Công bố schema và ánh xạ kiểu
+### 8.2. Publishing Schemas and Type Mapping
 
-Với DTO Java, nên định nghĩa rõ:
+With Java DTOs, explicitly verify type mappings:
 
-| Kiểu nghiệp vụ | JSON mong muốn | Ghi chú |
+| Business Type | Desired JSON | Notes |
 | --- | --- | --- |
-| `String orderId` | `"orderId": "DH-2048"` | Có validation cho mã đơn. |
-| `String status` hoặc enum | `"status": "IN_TRANSIT"` | Nếu enum, khai báo tập mã ổn định. |
-| `Instant updatedAt` hoặc chuỗi UTC chuẩn | `"updatedAt": "2026-11-28T08:30:00Z"` | Kiểm tra định dạng sau serialize. |
-| `boolean hasInvoice` | `"hasInvoice": true` | Không biến thành `"true"`. |
-| URI tham chiếu tài nguyên | `content[].type = "resource_link"` | Kiểm tra cách SDK ánh xạ và quyền truy cập. |
+| `String orderId` | `"orderId": "DH-2048"` | Validate order ID format. |
+| `String status` or enum | `"status": "IN_TRANSIT"` | If enum, keep code values stable. |
+| `Instant updatedAt` or standard UTC string | `"updatedAt": "2026-11-28T08:30:00Z"` | Verify serialized format. |
+| `boolean hasInvoice` | `"hasInvoice": true` | Never serialize as `"true"`. |
+| Resource reference URI | `content[].type = "resource_link"` | Check SDK mapping and access controls. |
 
-Nếu Server sử dụng DTO để trả response và có `outputSchema`, hãy kiểm thử **JSON sau khi serialize**, không chỉ Java type compile được. Một tính năng JSON Schema như `format: date-time` không tự kiểm tra ngữ nghĩa thời gian trong tất cả validator.
+When a Server returns a DTO with an `outputSchema`, test the **serialized JSON**, not merely Java compilation. JSON Schema keywords like `format: date-time` are not checked semantically by every validator.
 
-### 8.3. Host `ChatClient` có nhìn thấy mọi phần không?
+### 8.3. Does the `ChatClient` Host See Every Part?
 
-`ChatClient` của Spring AI giao tiếp với mô hình. Khi kết nối MCP Client, các tool đã khám phá có thể được chuyển thành `ToolCallback` và đưa vào vòng tool calling. Tuy nhiên:
+Spring AI's `ChatClient` communicates with the model. When wired to an MCP Client, discovered tools are converted into `ToolCallback` instances for tool calling. However:
 
-- Cách ánh xạ `content`, `structuredContent` và các khối `resource_link` sang kết quả `ToolCallback` **có thể khác theo phiên bản**.
-- Không mặc định model sẽ nhận JSON gốc hoặc đầy đủ metadata link nếu adapter chỉ trích xuất văn bản.
-- Nếu Host cần kiểm soát việc hiển thị tài liệu hoặc kiểm tra schema, nên giữ một lớp xử lý kết quả có kiểu rõ ràng ở ứng dụng.
-- Nếu Client/adapter không hỗ trợ một content type mới, Host phải xử lý hoặc hiển thị thông báo phù hợp; không được âm thầm coi nội dung là đã đọc thành công.
+- How `content`, `structuredContent`, and `resource_link` blocks map into `ToolCallback` results **can differ across versions**.
+- Do not assume the model sees raw JSON or full link metadata if an adapter extracts only text.
+- If the Host needs to govern document rendering or schema checks, maintain a strongly typed result-handling layer in the application.
+- If a Client/adapter does not support a newer content type, the Host should handle or surface an appropriate notice rather than silently treating the content as read.
 
-Một sơ đồ xử lý ở Host:
+Recommended Host processing flow:
 
 ```mermaid
 flowchart TD
-    A[MCP Client nhận CallToolResult] --> B{Có isError true?}
-    B -->|Có| C[Xử lý lỗi tool có kiểm soát]
-    B -->|Không| D{structuredContent được hỗ trợ?}
-    D -->|Có| E[Kiểm tra outputSchema và xử lý DTO]
-    D -->|Không| F[Đọc content text theo chính sách tương thích]
-    E --> G[Kiểm tra resource_link riêng]
+    A[MCP Client receives CallToolResult] --> B{Is isError true?}
+    B -->|Yes| C[Handle tool error safely]
+    B -->|No| D{Is structuredContent supported?}
+    D -->|Yes| E[Validate outputSchema and process DTO]
+    D -->|No| F[Read text content per compatibility policy]
+    E --> G[Inspect resource_link separately]
     F --> G
-    G --> H[Chỉ hiển thị/truy cập link đã cho phép]
-    H --> I[Đưa thông tin phù hợp vào ChatClient]
+    G --> H[Display/access only authorized links]
+    H --> I[Pass appropriate summary to ChatClient]
 ```
 
-Mô hình trên là **logic ứng dụng khuyến nghị**, không phải flow nội bộ cố định của mọi Spring AI starter.
+This diagram shows **recommended application logic**, not a hardcoded internal flow across every Spring AI starter.
 
-## 9. Thiết kế lỗi tool và lỗi JSON-RPC đúng tầng
+## 9. Layer-Appropriate Tool Errors and JSON-RPC Errors
 
-Một lời gọi tool có thể thất bại vì lý do giao thức hoặc vì logic nghiệp vụ:
+A tool call can fail for protocol reasons or business reasons:
 
-| Lỗi | Nơi xảy ra | Cách biểu diễn phù hợp |
+| Failure | Layer | Appropriate Representation |
 | --- | --- | --- |
-| JSON-RPC sai cấu trúc, method không tồn tại | Tầng MCP/giao thức. | Trả JSON-RPC `error` theo hợp đồng. |
-| Tên tool không tồn tại / request không hợp lệ | MCP Server/cơ chế dispatch. | Trả lỗi phù hợp với hợp đồng giao thức của SDK. |
-| Tool được gọi đúng nhưng backend không thể tra cứu | Thực thi tool. | `CallToolResult` có `isError: true` khi được hỗ trợ. |
-| Thiếu quyền đọc đơn hàng | Auth/authorization. | Chặn ở lớp transport hoặc nghiệp vụ; tránh tiết lộ dữ liệu. |
-| Link hóa đơn không còn tồn tại khi đọc | Lớp đọc resource. | Trả lỗi đọc resource phù hợp; không tự báo công cụ đã tải thành công. |
-| Tool trả JSON không khớp `outputSchema` | Hợp đồng kết quả. | Coi là vi phạm contract, sửa Server và xử lý lỗi ở Client. |
+| Malformed JSON-RPC, unknown method | MCP/protocol layer. | Return JSON-RPC `error` per spec. |
+| Unknown tool name / invalid request | MCP Server/dispatcher. | Return protocol error per SDK contract. |
+| Valid tool call, backend lookup fails | Tool execution. | `CallToolResult` with `isError: true` when supported. |
+| Missing order view permission | Auth/authorization. | Block at transport or business layer; avoid leaking data. |
+| Invoice link gone when reading | Resource-reading layer. | Return resource-read error; never report tool load succeeded. |
+| Tool JSON fails `outputSchema` | Output contract. | Treat as contract violation; fix Server and handle error in Client. |
 
-Ví dụ kết quả tool bị lỗi vì backend tạm thời không khả dụng:
+Example of a tool error result due to temporary backend unavailability:
 
 ```json
 {
@@ -457,7 +457,7 @@ Ví dụ kết quả tool bị lỗi vì backend tạm thời không khả dụn
     "content": [
       {
         "type": "text",
-        "text": "Không thể tra cứu trạng thái đơn hàng lúc này. Vui lòng thử lại sau."
+        "text": "Unable to look up order status right now. Please try again later."
       }
     ],
     "isError": true
@@ -465,34 +465,34 @@ Ví dụ kết quả tool bị lỗi vì backend tạm thời không khả dụn
 }
 ```
 
-**Không nên** trả `isError: false` rồi nhúng thông điệp thất bại mơ hồ trong một trường `status`; Client có thể tưởng kết quả là thành công. Cũng không nên trả `structuredContent` có những trường thành công giả khi thao tác thực chất không hoàn tất.
+**Never** return `isError: false` while burying an ambiguous failure message inside a `status` field; Clients may mistake it for success. Similarly, never return `structuredContent` populated with fake success values when the operation did not complete.
 
-Đối với lỗi nhạy cảm, ví dụ đơn hàng thuộc người khác, Server nên dùng thông báo không làm lộ dữ liệu hoặc sự tồn tại của đơn hàng trái phép. Mức chi tiết log nội bộ và thông điệp trả cho Client phải được kiểm soát tách biệt.
+For sensitive failures—such as an order owned by another user—the Server should use a response that neither leaks data nor confirms the existence of the unauthorized order. Keep internal diagnostic logs separate from Client-facing messages.
 
-### 9.1. Kết quả từng phần và thao tác có tác dụng phụ
+### 9.1. Partial Results and Side-Effecting Operations
 
-Nếu tool tạo một báo cáo rồi thất bại khi tạo link, có thể đã tồn tại một job thực sự ở backend. Hợp đồng cần phân biệt `PENDING`, `FAILED`, `COMPLETED` và ID job trong dữ liệu có cấu trúc, hoặc dùng một tool kiểm tra trạng thái riêng. Đừng retry thao tác tạo dữ liệu nếu chưa biết lần trước có thành công hay không. Sử dụng **idempotency key** và kiểm tra trạng thái khi cần.
+If a tool generates a report and fails while creating the resource link, a real backend job may already exist. The contract should distinguish `PENDING`, `FAILED`, `COMPLETED`, and a job ID in structured data, or expose a dedicated status-check tool. Never retry creation operations without knowing whether the previous attempt succeeded. Use an **idempotency key** and verify state when needed.
 
-## 10. An toàn dữ liệu và quyền truy cập khi trả resource link
+## 10. Data Safety and Access Control for Resource Links
 
-Tool output là **dữ liệu từ bên ngoài Host** ngay cả khi Server thuộc cùng hệ thống. Lớp giao thức không tự bảo đảm văn bản vô hại hay URI có thể truy cập an toàn.
+Tool output is **external input relative to the Host**, even when the Server belongs to the same organization. The protocol layer does not guarantee text is benign or URIs are safe to dereference.
 
-1. **Phân quyền trước khi trả nội dung:** chỉ đưa những trường và link người gọi được phép biết; tránh tiết lộ mã đơn hàng hoặc đường dẫn nội bộ của tenant khác.
-2. **Phân quyền lại khi đọc tài nguyên:** quyền có thể hết hạn giữa `tools/call` và `resources/read`; không dựa duy nhất vào việc Client đang giữ URI.
-3. **URI không phải credential:** tránh nhúng Bearer token, API key hoặc session ID vào query string hay đường dẫn link.
-4. **Chặn URI nguy hiểm:** Host không tự mở mọi scheme tùy ý như `file:`, `http:` tới IP nội bộ hoặc URI có thể khai thác SSRF. Đặt allowlist, route và chính sách do ứng dụng kiểm soát.
-5. **Giới hạn payload:** kiểm soát số lượng link, kích thước khối text, số trường và mức độ chi tiết để tránh tiêu hao token, băng thông hoặc bộ nhớ.
-6. **Coi text như dữ liệu không đáng tin:** nội dung từ tài liệu có thể chứa prompt injection; `ChatClient` không nên biến nó thành system instruction.
-7. **Che dữ liệu nhạy cảm trong log:** không log hóa đơn, thông tin khách hàng, token hoặc toàn bộ structuredContent khi không cần thiết.
-8. **Kiểm tra MIME type thực tế:** giá trị `mimeType` là metadata, không nên là cơ sở duy nhất để kết luận file an toàn hoặc đúng định dạng.
+1. **Authorize before returning content:** include only fields and links the caller is permitted to know; avoid leaking another tenant's order IDs or internal paths.
+2. **Re-authorize when reading resources:** permissions may expire between `tools/call` and `resources/read`; never rely solely on possession of a URI.
+3. **URIs are not credentials:** avoid embedding Bearer tokens, API keys, or session IDs in query strings or link paths.
+4. **Block dangerous URIs:** the Host must not blindly open arbitrary schemes such as `file:`, `http:` to internal IPs, or SSRF-prone URIs. Enforce allowlists, routes, and application-controlled policies.
+5. **Bound payloads:** cap link counts, text block sizes, field counts, and verbosity to prevent token, bandwidth, or memory exhaustion.
+6. **Treat text as untrusted data:** document contents may contain prompt injections; `ChatClient` must not elevate them to system instructions.
+7. **Redact sensitive data in logs:** avoid logging invoices, customer PII, tokens, or full `structuredContent` unnecessarily.
+8. **Verify actual MIME types:** `mimeType` is advisory metadata, not proof that a file is safe or matches its declared format.
 
-Ví dụ, nếu resource link trỏ tới tài liệu mà người dùng không có quyền xem, Host phải xử lý việc bị từ chối. **Không hiển thị đường link nội bộ như một bảo đảm rằng tài liệu sẽ mở được**.
+For example, if a resource link points to a document the user lacks permission to open, the Host must handle denial gracefully. **Never present an internal link as a guarantee that the document will open.**
 
-## 11. Khả năng tương thích và quản lý thay đổi hợp đồng
+## 11. Compatibility and Managing Contract Evolution
 
-### 11.1. Giữ ổn định các trường có ý nghĩa nghiệp vụ
+### 11.1. Keep Business-Meaningful Fields Stable
 
-Giả sử phiên bản đầu trả:
+Suppose v1 returns:
 
 ```json
 {
@@ -501,52 +501,52 @@ Giả sử phiên bản đầu trả:
 }
 ```
 
-Sau một lần nâng cấp, Server thêm `deliveryWindow`. Việc thay đổi này có thể **phá vỡ Client cũ** nếu `outputSchema` trước đó đặt `additionalProperties: false` và Client validate nghiêm ngặt. Tương tự, đổi `status` từ chuỗi `"IN_TRANSIT"` sang object `{"code":"IN_TRANSIT"}` là thay đổi không tương thích nếu không có cơ chế versioning.
+After an upgrade, the Server adds `deliveryWindow`. This addition can **break older Clients** if the prior `outputSchema` set `additionalProperties: false` and Clients validate strictly. Likewise, changing `status` from `"IN_TRANSIT"` to `{"code":"IN_TRANSIT"}` is incompatible without versioning.
 
-Khi sửa hợp đồng, cần xem xét đồng thời:
+When revising contracts, evaluate together:
 
-- Thêm/bớt trường bắt buộc, kiểu JSON, enum và định dạng thời gian.
-- Thay đổi tên tool, tên field hoặc ý nghĩa của field.
-- Thay đổi `outputSchema` có khiến Client cũ từ chối `structuredContent` không.
-- Thay đổi content type khiến Client cũ không biết hiển thị `resource_link`.
-- Thay đổi URI scheme, chính sách đọc resource và quyền truy cập.
-- Thay đổi phiên bản MCP/SDK có hỗ trợ structured result, output schema hoặc loại content mới không.
+- Adding/removing required fields, JSON types, enums, and timestamp formats.
+- Renaming tools, fields, or shifting field semantics.
+- Whether `outputSchema` changes cause older Clients to reject `structuredContent`.
+- Whether new content types prevent older Clients from rendering `resource_link`.
+- Changes to URI schemes, resource-read policies, and permissions.
+- Whether MCP/SDK versions support structured results, output schemas, or new content blocks.
 
-Với thay đổi lớn, nên cân nhắc tool mới như `orders.lookup_v2`, hợp đồng versioned hoặc cơ chế thương lượng khả năng rõ ràng. Không “lặng lẽ” trả hình dạng khác rồi để model đoán.
+For breaking changes, consider a new tool such as `orders.lookup_v2`, versioned contracts, or explicit capability negotiation. Never "silently" alter result shapes and expect the model to guess.
 
-### 11.2. Tương thích với Client chỉ đọc text
+### 11.2. Compatibility with Text-Only Clients
 
-Khi sử dụng structured output, nên cung cấp bản serialized JSON trong `TextContent` nếu hợp đồng phiên bản khuyến nghị để hỗ trợ các Client chưa khai thác `structuredContent`. Khi Client cũ chỉ đọc văn bản:
+When returning structured output, provide serialized JSON inside `TextContent` if recommended by your protocol version to support Clients that do not yet read `structuredContent`. When a legacy Client only reads text:
 
-1. Nó vẫn có thể nhận được nội dung có ích.
-2. Nhưng ứng dụng không nên giả định một đoạn text có thể thay thế validation chặt chẽ.
-3. Resource link có thể không được Client cũ hỗ trợ; Host cần graceful degradation.
-4. Nếu tính năng nghiệp vụ bắt buộc cần structured content, phải kiểm tra phiên bản hoặc capability thực tế thay vì âm thầm hạ cấp.
+1. It can still receive useful content.
+2. Yet the application must not assume plain prose replaces strict validation.
+3. Resource links may be unsupported by legacy Clients; the Host needs graceful degradation.
+4. If a business feature strictly requires structured content, verify actual version/capabilities rather than silently downgrading.
 
-## 12. Kiểm thử hợp đồng kết quả và tích hợp Spring AI
+## 12. Testing Output Contracts and Spring AI Integration
 
-Không cần một LLM để kiểm tra schema thuần túy. Trước tiên có thể dùng MCP Client hoặc test harness tương thích với transport/phiên bản đang dùng để gọi trực tiếp `tools/list` và `tools/call`. Sau đó mới kiểm tra cách Spring AI `ChatClient` nhận và xử lý kết quả.
+You do not need an LLM to test pure schema compliance. First use an MCP Client or test harness compatible with your transport/version to invoke `tools/list` and `tools/call` directly. Only then test how Spring AI `ChatClient` receives and processes results.
 
-| Ca kiểm thử | Dữ liệu/hành động | Kết quả mong đợi |
+| Test Case | Input / Action | Expected Result |
 | --- | --- | --- |
-| Liệt kê tool | Gọi `tools/list`. | Có `name`, `description`, `inputSchema` và `outputSchema` nếu phiên bản hỗ trợ/Server công bố. |
-| Tham số hợp lệ | Gọi `orders.lookup` với `orderId` đúng. | `isError` không báo lỗi; dữ liệu phù hợp schema. |
-| Thiếu `orderId` | Gửi `arguments: {}`. | Server từ chối hoặc trả lỗi phù hợp, không tra cứu nhầm đơn. |
-| Trả về structured output | Đọc `result.structuredContent`. | Kiểu, `required`, enum và format khớp `outputSchema`. |
-| Kiểm tra text fallback | Đọc JSON trong khối `TextContent`. | Giá trị không mâu thuẫn với structuredContent. |
-| Resource link có thể đọc | Nhận `resource_link` và truy cập qua đường được phép. | Đọc được tài liệu đúng URI, MIME type và quyền, khi Server hỗ trợ. |
-| Resource link bị từ chối | Dùng caller thiếu quyền hoặc URI đã hết hạn. | Có lỗi phù hợp, không rò rỉ nội dung tài liệu. |
-| Link scheme không được phép | Server trả URI tới nơi không an toàn. | Host từ chối mở tự động và ghi chẩn đoán an toàn. |
-| Server chỉ trả text | Client có logic hiển thị text. | Hoạt động ở chế độ tương thích, không tự tạo structured fields. |
-| Tool báo lỗi nghiệp vụ | Backend trả lỗi hoặc timeout. | `isError: true` hoặc lỗi được SDK diễn giải phù hợp; Host không coi là thành công. |
-| Server trả field sai kiểu | `hasInvoice: "true"`. | Kiểm tra schema phát hiện lỗi, không tự ép kiểu một cách mơ hồ. |
-| Server thay đổi schema | Thêm field mới hoặc thay enum. | Kiểm tra tương thích với Client cũ; có chính sách cập nhật/hạ cấp. |
-| Tích hợp `ChatClient` | Model đề xuất tool và nhận kết quả. | Host không làm mất trường dữ liệu bắt buộc; resource link được xử lý theo chính sách. |
-| Kết quả quá lớn | Text nhiều MB hoặc hàng trăm link. | Kích thước/giới hạn phù hợp; cân nhắc trả resource link hay phân trang. |
+| List tools | Call `tools/list`. | Includes `name`, `description`, `inputSchema`, and `outputSchema` if supported/published. |
+| Valid arguments | Call `orders.lookup` with valid `orderId`. | `isError` is false; output matches schema. |
+| Missing `orderId` | Send `arguments: {}`. | Server rejects or returns controlled error without looking up another order. |
+| Structured output | Read `result.structuredContent`. | Types, `required`, enums, and formats match `outputSchema`. |
+| Text fallback check | Read JSON inside `TextContent`. | Values never contradict `structuredContent`. |
+| Readable resource link | Receive `resource_link` and fetch via permitted path. | Reads document matching URI, MIME type, and permissions when Server supports it. |
+| Denied resource link | Use unauthorized caller or expired URI. | Controlled error returned; no document content leaked. |
+| Disallowed link scheme | Server returns URI to unsafe target. | Host refuses auto-open and logs redacted diagnostic. |
+| Text-only Server | Client has text-rendering logic. | Works in compatibility mode without fabricating structured fields. |
+| Tool business error | Backend returns error or timeout. | `isError: true` or SDK-mapped error; Host does not treat as success. |
+| Wrong field type from Server | `hasInvoice: "true"`. | Schema check catches defect instead of silently coercing. |
+| Server schema change | Add new field or alter enum. | Test compatibility with legacy Clients; verify upgrade/fallback policy. |
+| `ChatClient` integration | Model proposes tool and receives output. | Host preserves required fields; resource links follow policy. |
+| Oversized result | Multi-MB text or hundreds of links. | Bounded size/limits; consider resource links or pagination. |
 
-### 12.1. Kiểm thử validator độc lập
+### 12.1. Independent Validator Testing
 
-Đầu ra có cấu trúc cần được kiểm tra bằng JSON Schema validator phù hợp phiên bản schema thực tế. Giả mã:
+Structured outputs should be verified with a JSON Schema validator matching your active schema version. Pseudocode:
 
 ```text
 tool = findToolByName(toolsList, "orders.lookup")
@@ -566,29 +566,29 @@ else:
     presentToHost(result)
 ```
 
-Đây là **giả mã kiểm thử**, không phải API Java của Spring AI. Đối với tool có `outputSchema` bắt buộc theo hợp đồng đang dùng, việc thiếu structuredContent khi thành công cần được đánh giá theo yêu cầu của phiên bản giao thức và SDK, không tự cho qua.
+This is **test pseudocode**, not a Spring AI Java API. For tools whose active contract mandates `outputSchema`, missing `structuredContent` on success must be evaluated against your protocol and SDK requirements rather than silently ignored.
 
-### 12.2. Những thông tin nên quan sát
+### 12.2. What to Observe
 
-Ghi tên tool, version giao thức, kết quả validation, số khối content, các content type, kích thước tổng, latency và mã lỗi. Cần che URI nhạy cảm, nội dung tài liệu, thông tin cá nhân và credential. Với `ChatClient`, ghi nhận **adapter đã chuyển bao nhiêu dữ liệu** và cách Host xử lý resource link; không cần log toàn bộ prompt/response để chẩn đoán.
+Log tool name, protocol version, validation outcome, content block count, content types, total size, latency, and error codes. Redact sensitive URIs, document contents, PII, and credentials. With `ChatClient`, track **how much data the adapter forwards** and how the Host handles resource links—there is no need to dump entire prompts/responses for diagnostics.
 
-## 13. Bài tập thực hành thiết kế hợp đồng
+## 13. Hands-On Contract Design Exercises
 
-### Bài 1: chọn kiểu trả kết quả
+### Exercise 1: Choosing the Return Type
 
-Một tool `weather.current` trả nhiệt độ `29.5`, đơn vị `C`, thời điểm đo và một câu tóm tắt. Bạn sẽ dùng text, structuredContent hay cả hai? Giải thích vì sao UI không nên parse chuỗi “Trời nóng 29.5 độ” để tính toán.
+A `weather.current` tool returns temperature `29.5`, unit `C`, measurement timestamp, and a summary sentence. Would you use text, `structuredContent`, or both? Explain why a UI should not parse `"It is hot at 29.5 degrees"` to do math.
 
-**Gợi ý:** đưa giá trị số, đơn vị, timestamp vào `structuredContent` và `outputSchema`; dùng khối text cho người đọc hoặc tương thích. Kiểm soát `number`/enum/format thay vì phụ thuộc câu văn.
+**Hint:** place numeric value, unit, and timestamp in `structuredContent` with an `outputSchema`; use a text block for human readability or compatibility. Enforce `number`/enum/format rather than relying on prose.
 
-### Bài 2: hóa đơn PDF
+### Exercise 2: PDF Invoice
 
-Một tool `orders.invoice` tạo hóa đơn PDF lớn. Có nên trả dữ liệu PDF dưới dạng chuỗi text hoặc nhồi base64 vào toàn bộ kết quả không? Nếu dùng resource link, Server cần công bố những metadata và áp dụng chính sách nào?
+An `orders.invoice` tool generates a large PDF invoice. Should it return the PDF as text or stuff base64 into the entire tool result? If using a resource link, what metadata must the Server publish and what policies must it enforce?
 
-**Gợi ý:** cân nhắc `resource_link` với URI, tên và MIME type; bảo đảm cơ chế truy cập được hỗ trợ, kiểm tra quyền khi đọc và không nhúng secret vào URI.
+**Hint:** consider `resource_link` with URI, name, and MIME type; ensure a supported retrieval mechanism, check permissions at read time, and never embed secrets in the URI.
 
-### Bài 3: phát hiện vi phạm schema
+### Exercise 3: Catching a Schema Violation
 
-Server khai báo `hasInvoice` kiểu `boolean`, nhưng trả:
+The Server declares `hasInvoice` as `boolean`, yet returns:
 
 ```json
 {
@@ -601,30 +601,30 @@ Server khai báo `hasInvoice` kiểu `boolean`, nhưng trả:
 }
 ```
 
-Hãy xác định lỗi, tác động đối với Client validate chặt chẽ và cách sửa tại phía Server.
+Identify the defect, its impact on strictly validating Clients, and how to fix it on the Server.
 
-**Gợi ý:** `"true"` là string thay vì boolean `true`. Cần sửa serialization/DTO/hợp đồng, không để Client tự đoán.
+**Hint:** `"true"` is a string instead of boolean `true`. Fix serialization/DTO/contract on the Server rather than letting Clients guess.
 
-### Bài 4: tương thích với Client cũ
+### Exercise 4: Backward Compatibility with Text-Only Clients
 
-Server hỗ trợ `structuredContent` nhưng một Client chỉ đọc `content[0].text`. Hãy thiết kế một kết quả để Client cũ vẫn nhận dữ liệu mà Client mới có thể validate `outputSchema`. Các phần trùng dữ liệu phải được kiểm tra nhất quán thế nào?
+The Server supports `structuredContent`, but one Client only reads `content[0].text`. Design a result so the legacy Client still receives the data while newer Clients can validate `outputSchema`. How should duplicated data be checked for consistency?
 
-**Gợi ý:** text chứa JSON serialize theo đặc tả tương thích, structuredContent chứa object thực; cả hai phát sinh từ cùng một nguồn dữ liệu đã kiểm tra.
+**Hint:** text holds serialized JSON per compatibility guidance while `structuredContent` holds the JSON object; generate both from a single validated source of truth.
 
-### Bài 5: kết quả chứa link đáng ngờ
+### Exercise 5: Result Containing a Suspicious Link
 
-Một MCP Server trả `resource_link.uri = "http://127.0.0.1:8080/admin"` và yêu cầu Host tự động đọc link đó. Host nên làm gì nếu URI không được ứng dụng cho phép?
+An MCP Server returns `resource_link.uri = "http://127.0.0.1:8080/admin"` and instructs the Host to fetch that link automatically. What should the Host do if the URI is not permitted by the application?
 
-**Gợi ý:** từ chối tự mở, không coi mô tả của Server là lệnh có quyền cao, áp dụng allowlist và kiểm tra SSRF trước khi truy cập mạng.
+**Hint:** refuse to open it automatically, never treat Server text as a privileged command, and apply allowlists and SSRF checks before any network call.
 
-## 14. Ghi nhớ khi thiết kế công cụ MCP
+## 14. Takeaways for Designing MCP Tools
 
-Một hợp đồng tool tốt phân biệt **tham số đầu vào**, **dữ liệu đầu ra có cấu trúc**, **nội dung cho người đọc** và **tham chiếu đến tài nguyên**:
+A strong tool contract separates **input parameters**, **structured output data**, **human-readable content**, and **resource references**:
 
-- `inputSchema` mô tả cách gọi tool.
-- `outputSchema` mô tả `structuredContent` khi phiên bản MCP và SDK hỗ trợ.
-- `content[].type = "text"` cho phép trình bày thông tin dễ đọc hoặc cung cấp JSON serialize để tương thích.
-- `content[].type = "resource_link"` mang metadata/URI của tài nguyên; nó không tự chứa nội dung và không tự cấp quyền truy cập.
-- `isError` giúp Host phân biệt thất bại khi thực thi tool với kết quả thành công.
+- `inputSchema` defines how to invoke the tool.
+- `outputSchema` defines `structuredContent` when supported by the MCP version and SDK.
+- `content[].type = "text"` delivers readable text or serialized JSON for compatibility.
+- `content[].type = "resource_link"` carries resource metadata/URI; it neither embeds the content nor grants access permissions.
+- `isError` lets the Host distinguish tool execution failures from successful results.
 
-Khi kết nối Spring AI MCP Client với `ChatClient`, cần kiểm tra **cách SDK thực tế ánh xạ** những thành phần đó. Công cụ nên trả kết quả nhỏ, có schema ổn định, chứa đủ thông tin cần thiết và tuân thủ quyền truy cập. Dữ liệu lớn nên được đọc theo nhu cầu qua cơ chế tài nguyên phù hợp; lỗi phải được biểu diễn rõ; mọi trường được đưa vào structured output phải hợp lệ và nhất quán với tài liệu hợp đồng.
+When wiring a Spring AI MCP Client into `ChatClient`, verify **how your actual SDK maps** these components. Tools should return compact, schema-stable payloads containing just enough information while honoring access control. Large artifacts belong in on-demand resource reads; errors must be represented clearly; and every structured output field must remain valid and consistent with the documented contract.

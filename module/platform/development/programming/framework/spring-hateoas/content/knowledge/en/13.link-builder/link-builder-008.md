@@ -1,24 +1,24 @@
 # Base URI
 
-Khi tạo liên kết hypermedia, Spring HATEOAS cần biết phần gốc của địa chỉ mà client có thể truy cập. Phần gốc này thường gồm scheme (`https`), host (`api.example.com`), port nếu cần và context path của ứng dụng. Sau đó framework ghép mapping của controller và phương thức để tạo URI đầy đủ cho tài nguyên.
+When generating hypermedia links, Spring HATEOAS needs to know the root portion of the address reachable by clients. This root typically includes the scheme (`https`), host (`api.example.com`), port if needed, and the application's context path. The framework then appends the controller and method mappings to build the full URI for a resource.
 
-Ví dụ ứng dụng được công bố tại `https://api.example.com/store`, controller có mapping `/orders` và phương thức chi tiết có mapping `/{id}`. Link tới đơn hàng số `42` phải trỏ tới `https://api.example.com/store/orders/42`. `WebMvcLinkBuilder` có thể lấy thông tin base URI từ request hiện tại rồi ghép mapping Spring MVC, nhờ vậy mã nguồn không phải tự ghép scheme, host, port và path.
+For example, an application is published at `https://api.example.com/store`, a controller has mapping `/orders`, and a detail method has mapping `/{id}`. The link to order `42` must point to `https://api.example.com/store/orders/42`. `WebMvcLinkBuilder` can obtain base URI information from the current request and append Spring MVC mappings, so your source code does not have to manually concatenate scheme, host, port, and path.
 
-Bài học này thuộc chương **Link builder** trong module **SPRING_HATEOAS**, tập trung vào cách Spring HATEOAS xác định base URI, cách xử lý context path và reverse proxy, cách cung cấp base URI tường minh khi không có request hiện tại, và cách kiểm thử các liên kết được tạo.
+This lesson belongs to the **Link builder** chapter in the **SPRING_HATEOAS** module, focusing on how Spring HATEOAS determines the base URI, how to handle context paths and reverse proxies, how to supply an explicit base URI when no current request exists, and how to test generated links.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt base URI, origin, context path và mapping của controller.
-- Hiểu cách `WebMvcLinkBuilder` lấy base URI từ request hiện tại.
-- Tạo link từ controller bằng `linkTo(...)` và `methodOn(...)`.
-- Dùng `ServletUriComponentsBuilder` để lấy base URL theo request hoặc context path.
-- Dùng `MvcUriComponentsBuilder.relativeTo(...)` khi cần base URI tường minh hoặc tạo link ngoài request.
-- Cấu hình forwarded headers để link phản ánh địa chỉ công khai sau reverse proxy.
-- Kiểm thử scheme, host, port, prefix và đường dẫn trong link.
+- Distinguish between base URI, origin, context path, and controller mappings.
+- Understand how `WebMvcLinkBuilder` derives the base URI from the current request.
+- Create links from controllers using `linkTo(...)` and `methodOn(...)`.
+- Use `ServletUriComponentsBuilder` to obtain a base URL from the request or context path.
+- Use `MvcUriComponentsBuilder.relativeTo(...)` when an explicit base URI is needed or when building links outside a request.
+- Configure forwarded headers so links reflect the public address behind a reverse proxy.
+- Test scheme, host, port, prefix, and path in generated links.
 
-## 1. Base URI gồm những thành phần nào?
+## 1. What components make up a Base URI?
 
-Một URI tuyệt đối thường có cấu trúc:
+An absolute URI typically has the following structure:
 
 ```text
 https://api.example.com:8443/store/orders/42?view=summary
@@ -26,40 +26,40 @@ https://api.example.com:8443/store/orders/42?view=summary
 scheme        authority    base path  resource path  query
 ```
 
-Trong ví dụ:
+In this example:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 |---|---|---|
-| Scheme | `https` | Giao thức client dùng để kết nối. |
-| Host | `api.example.com` | Tên máy chủ công khai. |
-| Port | `8443` | Cổng kết nối; thường được lược khi dùng cổng mặc định 443 hoặc 80. |
-| Context path | `/store` | Prefix mà ứng dụng được triển khai bên dưới. |
-| Resource path | `/orders/42` | Đường dẫn do mapping controller và method tạo ra. |
-| Query | `view=summary` | Tham số truy vấn của request nếu có. |
+| Scheme | `https` | Protocol the client uses to connect. |
+| Host | `api.example.com` | Public hostname. |
+| Port | `8443` | Connection port; usually omitted when using default ports 443 or 80. |
+| Context path | `/store` | Prefix under which the application is deployed. |
+| Resource path | `/orders/42` | Path produced by the controller and method mappings. |
+| Query | `view=summary` | Query parameters of the request, if any. |
 
-Trong bài này, **base URI** là phần gốc mà link builder dùng trước khi ghép mapping của tài nguyên. Tùy cấu hình ứng dụng, phần gốc có thể gồm origin cùng context path và servlet mapping. Nó không đồng nghĩa với URL của endpoint hiện tại.
+In this lesson, **base URI** refers to the root portion a link builder uses before appending resource mappings. Depending on application configuration, this root may include the origin along with the context path and servlet mapping. It is not synonymous with the current endpoint's URL.
 
-Hãy phân biệt các khái niệm sau:
+Distinguish these concepts clearly:
 
-- **Origin:** scheme, host và port, ví dụ `https://api.example.com`.
-- **Context path:** prefix triển khai ứng dụng, ví dụ `/store`.
-- **Controller mapping:** mapping ở cấp lớp, ví dụ `@RequestMapping("/orders")`.
-- **Method mapping:** mapping ở cấp phương thức, ví dụ `@GetMapping("/{id}")`.
-- **Base URI:** phần gốc được dùng để ghép với mapping controller và method.
+- **Origin:** scheme, host, and port, such as `https://api.example.com`.
+- **Context path:** application deployment prefix, such as `/store`.
+- **Controller mapping:** class-level mapping, such as `@RequestMapping("/orders")`.
+- **Method mapping:** method-level mapping, such as `@GetMapping("/{id}")`.
+- **Base URI:** the root used to combine with controller and method mappings.
 
-Nếu ứng dụng được triển khai tại root context, context path có thể rỗng. Nếu có gateway hoặc reverse proxy thêm prefix công khai, prefix đó cũng cần được phản ánh trong link trả về cho client.
+If an application is deployed at the root context, the context path can be empty. If a gateway or reverse proxy adds a public prefix, that prefix must also be reflected in links returned to clients.
 
-## 2. WebMvcLinkBuilder tự lấy base URI từ request
+## 2. WebMvcLinkBuilder derives the base URI from the request
 
-Trong Spring MVC, `WebMvcLinkBuilder` dùng `ServletUriComponentsBuilder` của Spring Framework để lấy thông tin URI cơ bản từ request hiện tại. Sau đó nó đọc annotation mapping trên controller và phương thức để tạo phần đường dẫn còn lại.
+In Spring MVC, `WebMvcLinkBuilder` uses Spring Framework's `ServletUriComponentsBuilder` to retrieve base URI information from the current request. It then reads mapping annotations on the controller and method to build the remaining path.
 
-Giả sử ứng dụng đang được client gọi tại:
+Suppose clients call the application at:
 
 ```text
 https://api.example.com/store/orders/42
 ```
 
-Controller khai báo:
+Controller declaration:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -85,9 +85,9 @@ public class OrderController {
 }
 ```
 
-Tạo self link:
+Creating the self link:
 
-Giả sử `orderResponse` đã được lấy từ service và cần bọc vào một `EntityModel`:
+Suppose `orderResponse` has been fetched from the service and needs to be wrapped in an `EntityModel`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -101,50 +101,50 @@ Link self = linkTo(methodOn(OrderController.class).one(orderId))
         .withSelfRel();
 ```
 
-Link được tạo dựa trên base URI của request và mapping `/orders/{id}`. Kết quả có thể là `https://api.example.com/store/orders/42`. Khi thay đổi mapping controller, framework đọc lại mapping mới; mã tạo link không cần chứa một chuỗi URL riêng để cập nhật thủ công.
+The link is generated from the request's base URI and the `/orders/{id}` mapping. The result can be `https://api.example.com/store/orders/42`. When the controller mapping changes, the framework reads the new mapping; link-building code does not contain a separate URL string requiring manual updates.
 
-`methodOn(...)` tạo proxy ghi nhận lời gọi phương thức để Spring HATEOAS phân tích mapping và các tham số đường dẫn. Nó không thực thi truy vấn hay logic nghiệp vụ của controller như một lời gọi Java thông thường.
+`methodOn(...)` creates a proxy that records the method call so Spring HATEOAS can analyze the mapping and path arguments. It does not execute queries or controller business logic like a normal Java call.
 
-## 3. Base URI và mapping được ghép như thế nào?
+## 3. How are the base URI and mappings combined?
 
-Quá trình tạo link có thể hình dung qua sơ đồ:
+The link creation flow can be visualized with a diagram:
 
 ```mermaid
 flowchart TD
-    A[HTTP request hiện tại] --> B[Đọc scheme, host, port và servlet context]
+    A[Current HTTP request] --> B[Read scheme, host, port and servlet context]
     B --> C[Base URI]
     D[Controller @RequestMapping] --> E[Controller path]
-    F[Method @GetMapping và @PathVariable] --> G[Method path]
-    C --> H[Ghép URI]
+    F[Method @GetMapping and @PathVariable] --> G[Method path]
+    C --> H[Assemble URI]
     E --> H
     G --> H
     H --> I[Link href]
 ```
 
-Ví dụ mapping:
+Mapping example:
 
-| Nguồn | Giá trị |
+| Source | Value |
 |---|---|
 | Base URI | `https://api.example.com/store` |
 | Class mapping | `/orders` |
 | Method mapping | `/{id}` |
 | Path variable | `42` |
-| URI kết quả | `https://api.example.com/store/orders/42` |
+| Resulting URI | `https://api.example.com/store/orders/42` |
 
-Không nên tự thêm `/store` vào link nếu context path đã được request cung cấp. Tương tự, không lặp `/orders` trong chuỗi URL khi nó đã có trong `@RequestMapping` của controller. Việc khai báo cùng một mapping ở nhiều nơi khiến các link dễ lỗi thời khi API được tổ chức lại.
+Do not manually prepend `/store` to links when the context path is already provided by the request. Similarly, do not duplicate `/orders` in a URL string when it is already defined in the controller's `@RequestMapping`. Declaring the same mapping in multiple places causes links to fall out of sync when the API is reorganized.
 
-## 4. Lấy base URI bằng ServletUriComponentsBuilder
+## 4. Obtaining the base URI with ServletUriComponentsBuilder
 
-Spring Framework cung cấp `ServletUriComponentsBuilder` để lấy URI dựa trên request Servlet. Các factory method thường dùng có phạm vi khác nhau:
+Spring Framework provides `ServletUriComponentsBuilder` to obtain URIs based on the Servlet request. Common factory methods have different scopes:
 
-| Phương thức | Phần thông tin được dùng |
+| Method | Information included |
 |---|---|
-| `fromCurrentRequest()` | Scheme, host, port, path và query của request hiện tại. |
-| `fromCurrentRequestUri()` | Scheme, host, port và path của request hiện tại, không lấy query. |
-| `fromCurrentContextPath()` | Scheme, host, port và context path. |
-| `fromCurrentServletMapping()` | Scheme, host, port, context path và servlet mapping. |
+| `fromCurrentRequest()` | Scheme, host, port, path, and query of the current request. |
+| `fromCurrentRequestUri()` | Scheme, host, port, and path of the current request, excluding query. |
+| `fromCurrentContextPath()` | Scheme, host, port, and context path. |
+| `fromCurrentServletMapping()` | Scheme, host, port, context path, and servlet mapping. |
 
-Nếu cần base URI để thêm một resource path mới, `fromCurrentContextPath()` thường là điểm bắt đầu rõ ràng:
+If you need a base URI to append a new resource path, `fromCurrentContextPath()` is usually a clean starting point:
 
 ```java
 import java.net.URI;
@@ -158,13 +158,13 @@ URI ordersUri = ServletUriComponentsBuilder
         .toUri();
 ```
 
-Với request tại `https://api.example.com/store/orders/42`, kết quả có thể là `https://api.example.com/store/orders`. Nếu dùng `fromCurrentRequest()` rồi tiếp tục thêm `/orders`, rất dễ lặp lại phần path của endpoint hiện tại. Hãy chọn factory method theo đúng điểm gốc cần dùng.
+For a request to `https://api.example.com/store/orders/42`, the result can be `https://api.example.com/store/orders`. Using `fromCurrentRequest()` and then appending `/orders` easily duplicates the current endpoint's path. Pick the factory method that matches the exact root you need.
 
-Trong code Spring HATEOAS thông thường, không cần tự gọi `ServletUriComponentsBuilder` để tạo từng link. `WebMvcLinkBuilder` đã dùng cơ chế này. Các factory method hữu ích khi ứng dụng cần tạo URI cho một mục đích khác, chẳng hạn header `Location`, hoặc cần hiểu rõ nguồn gốc của base URI.
+In typical Spring HATEOAS code, you do not need to call `ServletUriComponentsBuilder` yourself for every link. `WebMvcLinkBuilder` already uses this mechanism. These factory methods are useful when an application needs to construct a URI for another purpose, such as a `Location` header, or when understanding where the base URI comes from.
 
-## 5. Tiếp tục chỉnh URI bằng WebMvcLinkBuilder
+## 5. Further refining URIs with WebMvcLinkBuilder
 
-`WebMvcLinkBuilder` cung cấp `toUriComponentsBuilder()` để lấy `UriComponentsBuilder` từ URI đã được tạo theo mapping controller. Bạn có thể tiếp tục tinh chỉnh URI trước khi chuyển thành `Link` hoặc `URI`.
+`WebMvcLinkBuilder` provides `toUriComponentsBuilder()` to obtain a `UriComponentsBuilder` from the URI generated using the controller mapping. You can refine the URI before converting it into a `Link` or `URI`.
 
 ```java
 import java.net.URI;
@@ -184,22 +184,22 @@ URI uri = builder
         .toUri();
 ```
 
-Đoạn code bắt đầu từ mapping controller và thêm query parameter `view`. Hãy dùng cách này khi cần bổ sung tham số mà không muốn viết lại toàn bộ URI. Nếu query parameter đã được biểu diễn trong chữ ký controller bằng `@RequestParam`, có thể truyền giá trị vào lời gọi `methodOn(...)` để Spring HATEOAS tạo URI theo mapping và tham số tương ứng.
+This code starts from the controller mapping and adds the `view` query parameter. Use this when you need to append parameters without rewriting the entire URI. If a query parameter is already represented in the controller signature via `@RequestParam`, you can pass the value to `methodOn(...)` so Spring HATEOAS builds the URI from the mapping and corresponding parameters.
 
-Không dùng `toUriComponentsBuilder()` như một cách thay thế tùy tiện cho việc cấu hình base URI của toàn ứng dụng. Builder này tiếp tục chỉnh URI đã được tạo từ request hiện tại; nếu cần base URI khác hoặc không có request, hãy xem phần tiếp theo.
+Do not use `toUriComponentsBuilder()` as an ad-hoc workaround for application-wide base URI configuration. This builder refines a URI already built from the current request; if you need a different base URI or have no active request, see the next section.
 
-## 6. Cung cấp base URI tường minh khi không có request
+## 6. Providing an explicit base URI when no request exists
 
-Một số tác vụ tạo link ngoài vòng đời HTTP request, ví dụ:
+Some tasks generate links outside the HTTP request lifecycle, such as:
 
-- Batch job chuẩn bị email hoặc báo cáo có link tới tài nguyên.
-- Event listener tạo thông điệp chứa URL cho client.
-- Tác vụ nền tạo dữ liệu xuất ra ngoài hệ thống.
-- Ứng dụng cần thêm prefix công khai như `/v2`, `/store` hoặc `/en` vào mapping.
+- Batch jobs preparing emails or reports containing links to resources.
+- Event listeners producing messages containing URLs for clients.
+- Background jobs generating data exported to external systems.
+- Applications needing to add a public prefix like `/v2`, `/store`, or `/en` to mappings.
 
-Trong các trường hợp này, `WebMvcLinkBuilder` không có request hiện tại để lấy scheme, host và context path. API `WebMvcLinkBuilder` hiện hành không cung cấp overload `linkTo(..., baseUri)` trực tiếp. Spring Framework có `MvcUriComponentsBuilder.relativeTo(...)` để tạo URI từ mapping controller với một base URL do ứng dụng cung cấp.
+In these cases, `WebMvcLinkBuilder` has no current request from which to read scheme, host, and context path. The current `WebMvcLinkBuilder` API does not provide a direct `linkTo(..., baseUri)` overload. Spring Framework offers `MvcUriComponentsBuilder.relativeTo(...)` to build URIs from controller mappings using an application-supplied base URL.
 
-Ví dụ cấu hình base URI công khai:
+Example configuring a public base URI:
 
 ```java
 import java.net.URI;
@@ -219,11 +219,11 @@ URI uri = MvcUriComponentsBuilder
 Link self = Link.of(uri).withSelfRel();
 ```
 
-Với controller có class mapping `/orders` và method mapping `/{id}`, URI được tạo dựa trên base đã cấu hình cùng mapping và ID `42`. `MvcUriComponentsBuilder` thuộc Spring Framework, không phải API riêng của Spring HATEOAS; kết quả `URI` được bọc thành `Link` để đưa vào representation model.
+For a controller with class mapping `/orders` and method mapping `/{id}`, the URI is constructed from the configured base plus the mapping and ID `42`. `MvcUriComponentsBuilder` belongs to Spring Framework, not a Spring HATEOAS-specific API; the resulting `URI` is wrapped into a `Link` to add to a representation model.
 
-Base URI nên được đọc từ cấu hình theo môi trường, ví dụ `https://api.example.com/store` ở production và `http://localhost:8080` ở local. Không nên viết cố định một hostname production trong assembler dùng chung.
+The base URI should be read from environment-specific configuration, such as `https://api.example.com/store` in production and `http://localhost:8080` locally. Never hardcode a production hostname inside a shared assembler.
 
-Nếu chỉ cần dựng URI tĩnh từ base URI và path đã được quản lý tập trung, có thể dùng `UriComponentsBuilder` trực tiếp:
+If you only need to build a static URI from a base URI and centrally managed paths, you can use `UriComponentsBuilder` directly:
 
 ```java
 String publicBaseUri = "https://api.example.com/store";
@@ -238,21 +238,21 @@ URI uri = UriComponentsBuilder
 Link self = Link.of(uri).withSelfRel();
 ```
 
-Trong cách này, ứng dụng tự chịu trách nhiệm giữ path đồng bộ với controller. Nếu cần bám theo annotation mapping, `MvcUriComponentsBuilder` phù hợp hơn.
+With this approach, the application is responsible for keeping paths synchronized with the controller. If you want to follow mapping annotations automatically, `MvcUriComponentsBuilder` is a better fit.
 
-## 7. Phân biệt base URI với context path và servlet path
+## 7. Distinguishing base URI from context path and servlet path
 
-Một ứng dụng có thể được triển khai ở nhiều cấu trúc khác nhau:
+An application can be deployed under different path structures:
 
-| Cấu hình | Ví dụ | Ảnh hưởng tới link |
+| Configuration | Example | Effect on links |
 |---|---|---|
-| Root context | `/orders/42` | Không có context prefix. |
-| Context path | `/store/orders/42` | Link phải giữ `/store`. |
-| Servlet mapping | `/gateway/orders/42` | Link có thể cần prefix servlet mapping. |
-| Public gateway prefix | `/platform/orders/42` | Link phải phản ánh prefix mà client bên ngoài nhìn thấy. |
-| Locale prefix | `/en/orders/42` | Cần thêm locale nếu gateway hoặc routing đã loại prefix trước khi request vào controller. |
+| Root context | `/orders/42` | No context prefix. |
+| Context path | `/store/orders/42` | Links must retain `/store`. |
+| Servlet mapping | `/gateway/orders/42` | Links may need the servlet mapping prefix. |
+| Public gateway prefix | `/platform/orders/42` | Links must reflect the prefix visible to external clients. |
+| Locale prefix | `/en/orders/42` | Needs the locale added if the gateway or routing strips the prefix before reaching the controller. |
 
-Ví dụ, cấu hình Spring Boot có thể đặt context path:
+For instance, a Spring Boot configuration might set a context path:
 
 ```yaml
 server:
@@ -260,36 +260,36 @@ server:
     context-path: /store
 ```
 
-Controller vẫn có thể khai báo `@RequestMapping("/orders")`. Khi client truy cập qua context path, link được tạo từ request phải chứa `/store` trước mapping controller.
+The controller can still declare `@RequestMapping("/orders")`. When clients access the app through the context path, links built from the request must include `/store` before the controller mapping.
 
-Nếu một gateway công bố ứng dụng tại `/platform/store` nhưng chuyển tiếp request nội bộ tới `/store`, server có thể chỉ nhìn thấy `/store/orders/42` trong khi client truy cập `/platform/store/orders/42`. Trong trường hợp đó, proxy cần cung cấp forwarded prefix công khai `/platform/store` và ứng dụng cần xử lý header này đúng cách.
+If a gateway exposes the application at `/platform/store` while forwarding internal requests to `/store`, the server may only see `/store/orders/42` while the client requested `/platform/store/orders/42`. In that case, the proxy must supply the public forwarded prefix `/platform/store`, and the application must process that header properly.
 
-Không nhầm `server.servlet.context-path` với `@RequestMapping`. Cái đầu là cấu hình triển khai ứng dụng; cái sau là hợp đồng route của controller. Chúng được ghép thành URI đầy đủ khi tạo link.
+Do not confuse `server.servlet.context-path` with `@RequestMapping`. The former is an application deployment configuration; the latter is the controller's route contract. They are combined into the full URI when building links.
 
-## 8. Tạo link đúng khi chạy sau reverse proxy
+## 8. Generating accurate links behind a reverse proxy
 
-Khi ứng dụng chạy sau reverse proxy hoặc load balancer, request nội bộ có thể khác request mà client gửi tới địa chỉ công khai.
+When an application runs behind a reverse proxy or load balancer, internal requests can differ from the requests clients send to the public address.
 
-Ví dụ:
+Example:
 
 ```text
 Client -> https://api.example.com/platform/store/orders/42
 Proxy  -> http://orders-service:8080/store/orders/42
 ```
 
-Nếu ứng dụng chỉ nhìn thấy thông tin nội bộ, self link có thể bị tạo thành `http://orders-service:8080/store/orders/42`. Client bên ngoài không thể truy cập hostname nội bộ đó. Proxy có thể chuyển thông tin gốc qua các header:
+If the application only sees the internal details, the self link may be built as `http://orders-service:8080/store/orders/42`. External clients cannot reach that internal hostname. The proxy can pass the original request details via headers:
 
-| Header | Thông tin |
+| Header | Information |
 |---|---|
-| `Forwarded` | Header chuẩn RFC 7239 chứa thông tin proxy như `proto` và `host`. |
-| `X-Forwarded-Proto` | Scheme gốc, ví dụ `https`. |
-| `X-Forwarded-Host` | Host công khai, ví dụ `api.example.com`. |
-| `X-Forwarded-Port` | Port công khai nếu khác mặc định. |
-| `X-Forwarded-Prefix` | Prefix path công khai thay thế prefix nội bộ mà proxy đã loại bỏ. |
+| `Forwarded` | Standard RFC 7239 header containing proxy metadata such as `proto` and `host`. |
+| `X-Forwarded-Proto` | Original scheme, e.g. `https`. |
+| `X-Forwarded-Host` | Public host, e.g. `api.example.com`. |
+| `X-Forwarded-Port` | Public port if different from default. |
+| `X-Forwarded-Prefix` | Public path prefix replacing the internal prefix stripped by the proxy. |
 
-Spring HATEOAS dựa trên thông tin request của Spring Framework để tạo base URI. Để các header forwarded có hiệu lực, cần bật xử lý forwarded header phù hợp với stack và phiên bản Spring đang dùng.
+Spring HATEOAS relies on Spring Framework's request information to construct the base URI. For forwarded headers to take effect, enable forwarded header handling appropriate for your web stack and Spring version.
 
-Với Spring MVC, có thể đăng ký `ForwardedHeaderFilter`:
+In Spring MVC, you can register a `ForwardedHeaderFilter`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -306,14 +306,14 @@ class ForwardedHeaderConfiguration {
 }
 ```
 
-Trong Spring Boot, cũng có thể cấu hình forwarded header strategy qua property của phiên bản Boot đang dùng. Với Spring Boot 3.x, property thường dùng là:
+In Spring Boot, you can also configure the forwarded header strategy via properties for your Boot version. In Spring Boot 3.x, the commonly used property is:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Với Spring Boot 4.x, cấu hình được nhóm dưới `server.request.header.forwarded`. Nếu proxy gửi `X-Forwarded-Prefix`, bật hỗ trợ prefix theo cấu hình của phiên bản này:
+In Spring Boot 4.x, settings are grouped under `server.request.header.forwarded`. If the proxy sends `X-Forwarded-Prefix`, enable prefix support using this version's configuration:
 
 ```yaml
 server:
@@ -324,23 +324,23 @@ server:
         use-prefix: true
 ```
 
-Tên property khác nhau giữa các thế hệ Spring Boot; hãy dùng đúng cấu hình của phiên bản dự án. Nếu web server hỗ trợ xử lý forwarded header native, có thể chọn cơ chế native theo tài liệu server thay vì đăng ký filter framework. Chỉ chọn một cơ chế phù hợp với hạ tầng, tránh xử lý trùng lặp.
+Property names differ across Spring Boot generations; use the configuration matching your project's version. If your web server supports native forwarded header handling, you can choose the native mechanism per server documentation instead of registering a framework filter. Pick only one mechanism appropriate for your infrastructure to avoid duplicate processing.
 
-Khi proxy gửi `X-Forwarded-Proto: https`, `X-Forwarded-Host: api.example.com` và `X-Forwarded-Prefix: /platform/store`, ứng dụng được cấu hình đúng có thể tạo link công khai dạng:
+When the proxy sends `X-Forwarded-Proto: https`, `X-Forwarded-Host: api.example.com`, and `X-Forwarded-Prefix: /platform/store`, a properly configured application can build public links such as:
 
 ```text
 https://api.example.com/platform/store/orders/42
 ```
 
-### Ranh giới tin cậy của forwarded headers
+### Trust boundary for forwarded headers
 
-Forwarded headers có thể thay đổi scheme, host và prefix được dùng để tạo URI. Vì vậy, chỉ tin các header do proxy đáng tin cậy thiết lập. Proxy ở ranh giới bên ngoài phải loại bỏ header forwarded do client tự gửi rồi ghi lại giá trị đúng trước khi chuyển request vào ứng dụng. Nếu để client tự kiểm soát `X-Forwarded-Host`, họ có thể khiến server tạo link chứa hostname không mong muốn.
+Forwarded headers can alter the scheme, host, and prefix used to construct URIs. Therefore, only trust headers set by trusted proxies. Edge proxies must strip any client-supplied forwarded headers and rewrite accurate values before forwarding requests to the application. If clients can control `X-Forwarded-Host`, they can cause the server to generate links with unintended hostnames.
 
-Không nên bật forwarded header processing một cách tùy tiện khi ứng dụng có thể nhận request trực tiếp từ Internet. Hãy cấu hình proxy, danh sách proxy tin cậy và cơ chế lọc header phù hợp với kiến trúc triển khai.
+Never enable forwarded header processing indiscriminately when an application can receive requests directly from the Internet. Configure proxies, trusted proxy lists, and header filtering appropriate for your deployment architecture.
 
-## 9. Kiểm thử base URI
+## 9. Testing the base URI
 
-Kiểm thử link cần xác nhận cả mapping và base URI. Với MockMvc, có thể gửi request có Host header để kiểm tra host được dùng trong link:
+Link tests should verify both mappings and base URIs. With MockMvc, you can send a request with a Host header to verify the host used in links:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -374,50 +374,50 @@ class OrderBaseUriTest {
 }
 ```
 
-Ví dụ giả định controller được triển khai ở root context và dữ liệu đơn hàng `42` tồn tại. Nếu ứng dụng dùng context path hoặc prefix công khai, hãy kiểm tra cả phần prefix đó trong href.
+This example assumes the controller is deployed at the root context and order `42` exists. If the application uses a context path or public prefix, assert that prefix in the href as well.
 
-Với cấu hình forwarded header, bổ sung kiểm thử tích hợp có filter hoặc web server tương ứng. Có thể gửi các header `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` và `X-Forwarded-Prefix`, rồi xác nhận self link chứa địa chỉ công khai. Kiểm thử này giúp phát hiện lỗi tạo link nội bộ sau khi thay đổi proxy hoặc gateway.
+For forwarded header configurations, add integration tests that include the corresponding filter or web server setup. You can send `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, and `X-Forwarded-Prefix` headers and confirm that the self link contains the public address. Such tests help catch internal-link regressions after proxy or gateway changes.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-- Ứng dụng chạy ở root context.
-- Ứng dụng chạy với `server.servlet.context-path`.
-- Mapping controller thay đổi nhưng link vẫn bám theo annotation.
-- Scheme, host và port phản ánh request hoặc proxy đã cấu hình.
-- Prefix do gateway thêm được giữ trong link.
-- Tác vụ nền dùng base URI cấu hình tường minh và không phụ thuộc request context.
-- Host hoặc forwarded header không đáng tin cậy không thể tùy ý thay đổi URL công khai.
+- Application running at the root context.
+- Application running with `server.servlet.context-path`.
+- Controller mapping changes while links still follow annotations.
+- Scheme, host, and port match the request or configured proxy.
+- Prefixes added by a gateway are preserved in links.
+- Background tasks use an explicitly configured base URI without depending on a request context.
+- Untrusted Host or forwarded headers cannot arbitrarily alter public URLs.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Hard-code scheme, host và port trong assembler | Link sai khi chạy ở môi trường khác. | Dùng `WebMvcLinkBuilder` trong request hoặc base URI cấu hình theo môi trường. |
-| Ghép context path thủ công dù request đã chứa nó | URL bị lặp prefix. | Để builder lấy base từ request hoặc xác định rõ base URI trước khi ghép mapping. |
-| Dùng `fromCurrentRequest()` làm base rồi thêm lại controller path | Path endpoint hiện tại có thể bị lặp. | Dùng `fromCurrentContextPath()` hoặc `WebMvcLinkBuilder` theo mục tiêu. |
-| Cho rằng WebMvcLinkBuilder có overload nhận base URI trực tiếp | Gọi API không tồn tại ở phiên bản hiện hành. | Dùng `MvcUriComponentsBuilder.relativeTo(...)` khi cần base tường minh. |
-| Không xử lý forwarded headers sau proxy | Link chứa hostname, scheme hoặc prefix nội bộ. | Cấu hình forwarded header strategy/filter và proxy tin cậy. |
-| Tin mọi forwarded header từ client | Có nguy cơ tạo link theo Host giả mạo. | Proxy phải loại bỏ header ngoài rồi ghi lại header tin cậy. |
-| Tạo link nền mà không có request context | Không có thông tin base để dựng URI tuyệt đối. | Dùng `MvcUriComponentsBuilder` với base URI cấu hình. |
-| Không kiểm thử host, context path và prefix | Link có thể đúng local nhưng sai production. | Thêm kiểm thử tích hợp theo từng kiểu triển khai. |
+| Hardcoding scheme, host, and port in assemblers | Links break when running in different environments. | Use `WebMvcLinkBuilder` inside requests or an environment-configured base URI. |
+| Manually concatenating the context path when the request already provides it | URL has a duplicated prefix. | Let the builder obtain the base from the request or define the base URI clearly before appending mappings. |
+| Using `fromCurrentRequest()` as a base and appending controller paths again | The current endpoint path gets duplicated. | Use `fromCurrentContextPath()` or `WebMvcLinkBuilder` as needed. |
+| Assuming WebMvcLinkBuilder has an overload taking a base URI directly | Calling a non-existent API in current versions. | Use `MvcUriComponentsBuilder.relativeTo(...)` when an explicit base is required. |
+| Not processing forwarded headers behind a proxy | Links contain internal hostnames, schemes, or missing prefixes. | Configure a forwarded header strategy/filter and trusted proxies. |
+| Trusting all forwarded headers from clients | Risk of generating links with spoofed Host headers. | Edge proxies must strip external headers and rewrite trusted ones. |
+| Building background links without a request context | No base info available to construct absolute URIs. | Use `MvcUriComponentsBuilder` with a configured base URI. |
+| Not testing host, context path, and prefixes | Links work locally but break in production. | Add integration tests for each deployment topology. |
 
-## 11. Quy trình chọn và cấu hình base URI
+## 11. Workflow for choosing and configuring a base URI
 
-Khi xây link cho API Spring HATEOAS, hãy thực hiện theo trình tự:
+When building links for a Spring HATEOAS API, follow these steps:
 
-1. Xác định địa chỉ công khai mà client sử dụng, gồm scheme, host, port và prefix.
-2. Xác định context path và servlet mapping của ứng dụng.
-3. Xác định controller mapping và method mapping sẽ được ghép vào base URI.
-4. Nếu đang xử lý HTTP request, dùng `WebMvcLinkBuilder.linkTo(methodOn(...))` để framework lấy base từ request.
-5. Nếu tạo link ngoài request hoặc dùng base riêng, cung cấp `UriComponentsBuilder` cho `MvcUriComponentsBuilder.relativeTo(...)`.
-6. Nếu chạy sau proxy, cấu hình forwarded header theo phiên bản Spring và chỉ tin header do proxy đáng tin cậy ghi lại.
-7. Kiểm thử href với host, scheme, context path và prefix thực tế của môi trường triển khai.
+1. Identify the public address clients use, including scheme, host, port, and prefix.
+2. Identify the application's context path and servlet mapping.
+3. Identify the controller mapping and method mapping to append to the base URI.
+4. Inside an HTTP request, use `WebMvcLinkBuilder.linkTo(methodOn(...))` so the framework derives the base from the request.
+5. Outside a request or when a custom base is needed, pass a `UriComponentsBuilder` to `MvcUriComponentsBuilder.relativeTo(...)`.
+6. When running behind a proxy, configure forwarded headers per your Spring version and only trust headers rewritten by trusted proxies.
+7. Test hrefs with the actual host, scheme, context path, and prefix of your deployment environment.
 
-Base URI quyết định phần gốc của các liên kết hypermedia. Khi phần gốc được lấy từ request hoặc cấu hình đáng tin cậy, còn đường dẫn tài nguyên được suy ra từ mapping controller, ứng dụng có thể thay đổi host, context path và cấu trúc triển khai mà không phải rải các URL cố định khắp mã nguồn.
+The base URI determines the root of hypermedia links. When that root comes from the request or trusted configuration and resource paths are derived from controller mappings, an application can change hosts, context paths, and deployment topologies without scattering fixed URLs across the codebase.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS – Reference documentation, phần Server-side support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
+- [Spring HATEOAS – Reference documentation, Server-side support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS – WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)
 - [Spring Framework – URI links](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-uri-building.html)
 - [Spring Boot – Running behind a front-end proxy server](https://docs.spring.io/spring-boot/how-to/webserver.html)

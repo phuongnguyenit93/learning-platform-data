@@ -1,44 +1,44 @@
-# Triển khai broker trên Kubernetes độc lập với việc nền tảng có dùng OSB
+# Deploying a Broker on Kubernetes Independently of Whether the Platform Uses OSB
 
-Một service broker viết bằng Spring Boot có thể chạy trong Kubernetes như một ứng dụng HTTP thông thường. Kubernetes chịu trách nhiệm chạy container, duy trì Pod, cấp địa chỉ mạng, cấu hình, secret, health check và khả năng mở rộng. Ứng dụng broker chịu trách nhiệm triển khai hợp đồng Open Service Broker API (OSB API), quản lý catalog, service instance, binding, operation và giao tiếp với provider.
+A service broker written in Spring Boot can run in Kubernetes like an ordinary HTTP application. Kubernetes is responsible for running containers, maintaining Pods, providing network addresses, configuration, secrets, health checks, and scalability. The broker application is responsible for implementing the Open Service Broker API (OSB API) contract, managing the catalog, service instances, bindings, operations, and communicating with providers.
 
-Hai vai trò này độc lập với nhau. **Đưa broker lên Kubernetes không có nghĩa Kubernetes tự động trở thành một nền tảng tiêu thụ OSB API.** Một nền tảng khác như Cloud Foundry có thể gọi broker đang chạy trong Kubernetes. Kubernetes cũng có thể chỉ là nơi host broker, trong khi broker cấp phát tài nguyên ở một cloud provider hoặc hệ thống bên ngoài. Nếu muốn một nền tảng Kubernetes sử dụng broker theo OSB, cần có thành phần client/controller tích hợp giao thức đó.
+These two roles are independent of each other. **Running a broker on Kubernetes does not mean Kubernetes automatically becomes an OSB API-consuming platform.** Another platform such as Cloud Foundry can call the broker running inside Kubernetes. Kubernetes can also serve merely as the host for the broker while the broker provisions resources on a cloud provider or external system. If you want a Kubernetes platform to consume the broker via OSB, a client/controller component integrating that protocol is required.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, bài học này tập trung vào việc đóng gói và triển khai broker lên Kubernetes một cách độc lập: xây dựng container image, cấu hình Deployment và Service, công bố endpoint, quản lý credentials, health probes, persistence, worker bất đồng bộ, bảo mật mạng, scaling, rollout và kiểm tra vận hành. Phần cuối phân biệt việc Kubernetes host broker với việc Kubernetes hoặc một thành phần mở rộng đóng vai trò OSB consumer.
+Within the **SPRING_CLOUD_SERVICE_BROKER** module, this lesson focuses on packaging and deploying the broker to Kubernetes independently: building container images, configuring Deployments and Services, exposing endpoints, managing credentials, health probes, persistence, asynchronous workers, network security, scaling, rollouts, and operational verification. The final section distinguishes between Kubernetes hosting the broker and Kubernetes or an extension component acting as the OSB consumer.
 
-## 1. Phân biệt môi trường chạy và giao thức tích hợp
+## 1. Distinguishing the Runtime Environment from the Integration Protocol
 
-OSB API định nghĩa giao diện HTTP(S) giữa một platform và service broker. Broker cung cấp catalog và xử lý yêu cầu provision, bind, unbind, update hoặc deprovision. Platform là client gọi các endpoint này.
+The OSB API defines the HTTP(S) interface between a platform and a service broker. The broker serves the catalog and handles provision, bind, unbind, update, or deprovision requests. The platform is the client calling these endpoints.
 
-Kubernetes là hệ thống điều phối container. Nó có thể chạy một ứng dụng Spring Boot thực thi OSB API, nhưng Kubernetes core không tự đăng ký broker, đọc catalog OSB hoặc gọi endpoint provision chỉ vì broker đang nằm trong cluster.
+Kubernetes is a container orchestration system. It can run a Spring Boot application implementing the OSB API, yet Kubernetes core does not automatically register brokers, read OSB catalogs, or call provision endpoints just because the broker lives in the cluster.
 
-Cần phân biệt ba kiến trúc:
+Distinguish three architectures:
 
-| Kiến trúc | Kubernetes làm gì? | Ai gọi OSB API? |
+| Architecture | What does Kubernetes do? | Who calls the OSB API? |
 |---|---|---|
-| Kubernetes chỉ host broker | Chạy container broker, cấp network, config, secret và health monitoring | Cloud Foundry hoặc platform khác |
-| Broker chạy trong Kubernetes, provider ở ngoài | Host broker và có thể host worker; broker gọi database/cloud provider qua mạng | Platform OSB-compatible bên ngoài |
-| Kubernetes vừa host broker vừa là nơi triển khai tài nguyên | Host broker; broker có thể gọi Kubernetes API để tạo resource trong namespace được cấp quyền | OSB consumer vẫn là platform hoặc controller đã tích hợp OSB |
+| Kubernetes only hosts the broker | Runs broker containers, provides networking, config, secrets, and health monitoring | Cloud Foundry or another platform |
+| Broker runs in Kubernetes, provider is external | Hosts the broker and possibly workers; broker calls databases/cloud providers over the network | An external OSB-compatible platform |
+| Kubernetes both hosts the broker and hosts provisioned resources | Hosts the broker; broker may call the Kubernetes API to create resources in authorized namespaces | The OSB consumer is still an OSB-integrated platform or controller |
 
-Ví dụ, broker có thể chạy ở namespace **service-broker** của Kubernetes, expose qua HTTPS tại **broker.example.com**, còn Cloud Foundry đăng ký endpoint đó làm service broker. Cloud Foundry gọi catalog và các operation OSB; Kubernetes chỉ quản lý workload broker.
+For example, the broker can run in the **service-broker** namespace of Kubernetes, exposed via HTTPS at **broker.example.com**, while Cloud Foundry registers that endpoint as a service broker. Cloud Foundry calls the catalog and OSB operations; Kubernetes only manages the broker workload.
 
-Một ví dụ khác là broker chạy trong Kubernetes và cấp phát PostgreSQL ở dịch vụ managed database ngoài cluster. Broker vẫn dùng OSB API để giao tiếp với platform; provider adapter dùng HTTPS/SDK riêng để gọi nhà cung cấp.
+Another example is a broker running in Kubernetes that provisions PostgreSQL on a managed database service outside the cluster. The broker still uses the OSB API to communicate with the platform; the provider adapter uses its own HTTPS/SDK to call the provider.
 
-Nếu broker tạo Kubernetes Deployment, Service hoặc PersistentVolumeClaim cho từng service instance, đó là logic provider của broker. Nó không làm cho Kubernetes API trở thành OSB API.
+If the broker creates a Kubernetes Deployment, Service, or PersistentVolumeClaim for each service instance, that is the broker's provider logic. It does not turn the Kubernetes API into the OSB API.
 
-## 2. Kiến trúc triển khai tham khảo
+## 2. Reference Deployment Architecture
 
-Với broker Spring Boot, kiến trúc production thường gồm:
+For a Spring Boot broker, a production architecture typically includes:
 
-- **Deployment API**: chạy HTTP endpoint OSB, nhận request từ platform.
-- **Service**: cung cấp địa chỉ ổn định trong cluster cho các Pod broker.
-- **Ingress hoặc Gateway**: công bố endpoint HTTPS cho platform bên ngoài khi cần.
-- **Database bền vững**: lưu instance, binding, operation, idempotency và outbox.
-- **Secret manager**: bảo vệ database credentials, broker authentication và provider credentials.
-- **Worker**: xử lý operation dài hoặc tác vụ outbox nếu ứng dụng dùng asynchronous workflow.
-- **Monitoring/logging**: thu thập metric, trace và log đã lọc dữ liệu nhạy cảm.
+- **API Deployment**: runs the OSB HTTP endpoints and receives requests from the platform.
+- **Service**: provides a stable in-cluster address for broker Pods.
+- **Ingress or Gateway**: exposes an HTTPS endpoint to external platforms when needed.
+- **Durable database**: stores instances, bindings, operations, idempotency, and outbox records.
+- **Secret manager**: protects database credentials, broker authentication, and provider credentials.
+- **Worker**: processes long-running operations or outbox tasks if the application uses asynchronous workflows.
+- **Monitoring/logging**: collects metrics, traces, and logs scrubbed of sensitive data.
 
-Sơ đồ tổng quát:
+Overall diagram:
 
 ~~~mermaid
 flowchart TB
@@ -58,25 +58,25 @@ flowchart TB
     Worker --> Secrets
 ~~~
 
-Các Pod API có thể thay thế lẫn nhau nếu broker không giữ trạng thái nghiệp vụ trong heap hoặc local filesystem. Khi platform gửi retry đến một Pod khác, Pod đó vẫn phải đọc được cùng instance, binding và operation từ database chung.
+API Pods are interchangeable if the broker does not hold business state in heap memory or local filesystems. When the platform sends a retry to a different Pod, that Pod must still be able to read the same instance, binding, and operation from the shared database.
 
-Worker có thể chạy cùng ứng dụng hoặc thành một Deployment riêng. Nếu tách riêng, API và worker vẫn dùng chung kho trạng thái, operation ID và idempotency key. Không dùng local queue trong bộ nhớ của một Pod làm nơi duy nhất lưu tác vụ cần phục hồi.
+Workers can run inside the same application or as a separate Deployment. If separated, the API and worker still share the state store, operation IDs, and idempotency keys. Never rely on an in-memory queue local to one Pod as the sole storage for recoverable tasks.
 
-## 3. Chuẩn bị ứng dụng Spring Boot cho container
+## 3. Preparing the Spring Boot Application for Containers
 
-Spring Cloud Open Service Broker cung cấp framework để xây dựng Spring Boot application triển khai OSB API. Framework hỗ trợ ứng dụng Spring MVC và Spring WebFlux; việc đóng gói container không thay đổi hợp đồng OSB mà ứng dụng đã triển khai.
+Spring Cloud Open Service Broker provides a framework for building Spring Boot applications that implement the OSB API. The framework supports Spring MVC and Spring WebFlux applications; container packaging does not change the OSB contract implemented by the application.
 
-Trước khi tạo image, cần xác định:
+Before building an image, identify:
 
-1. Phiên bản Java và Spring Boot tương thích với phiên bản Spring Cloud Open Service Broker đang dùng.
-2. Port HTTP mà broker lắng nghe.
-3. Cấu hình profile dành cho Kubernetes.
-4. Nguồn cấu hình database, authentication và provider.
-5. Endpoint health của Spring Boot Actuator.
-6. Cơ chế graceful shutdown.
-7. Những dữ liệu phải lưu bền vững bên ngoài Pod.
+1. Java and Spring Boot versions compatible with the Spring Cloud Open Service Broker version in use.
+2. The HTTP port the broker listens on.
+3. Configuration profiles for Kubernetes.
+4. Configuration sources for the database, authentication, and providers.
+5. Spring Boot Actuator health endpoints.
+6. Graceful shutdown mechanics.
+7. Data that must be persisted durably outside Pods.
 
-Ví dụ Dockerfile multi-stage:
+Example multi-stage Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk AS build
@@ -93,44 +93,44 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Dockerfile chỉ là ví dụ. Cần điều chỉnh JDK/JRE, Maven hoặc Gradle, tên artifact và phiên bản Java theo dự án thực tế. Nếu dùng Gradle, thay bước build bằng Gradle Wrapper và sao chép đúng file JAR được tạo.
+The Dockerfile is only an example. Adjust the JDK/JRE, Maven or Gradle, artifact name, and Java version to match your project. If using Gradle, replace the build step with the Gradle Wrapper and copy the generated JAR file.
 
-Một số nguyên tắc khi tạo image:
+Principles when building images:
 
-- Dùng image base được cập nhật và có nguồn tin cậy.
-- Không COPY file chứa credentials vào image.
-- Không truyền password qua build argument rồi để lại trong layer.
-- Chạy process bằng user không phải root.
-- Gắn version hoặc image digest bất biến để có thể rollback.
-- Quét lỗ hổng dependency và container image trước khi triển khai.
-- Không phụ thuộc vào file được tạo trong filesystem của container để lưu trạng thái vòng đời.
+- Use up-to-date base images from trusted sources.
+- Never `COPY` files containing credentials into the image.
+- Never pass passwords via build arguments that remain in image layers.
+- Run the process as a non-root user.
+- Tag immutable versions or image digests to enable rollbacks.
+- Scan dependencies and container images for vulnerabilities before deploying.
+- Do not rely on files written to the container filesystem to store lifecycle state.
 
-Ví dụ build và push:
+Example build and push:
 
 ~~~bash
 docker build -t registry.example.com/platform/service-broker:1.0.0 .
 docker push registry.example.com/platform/service-broker:1.0.0
 ~~~
 
-Kubernetes cần pull được image từ registry. Nếu registry private, cấu hình imagePullSecret theo namespace và giới hạn quyền đọc secret đó.
+Kubernetes must be able to pull the image from the registry. If the registry is private, configure an `imagePullSecret` per namespace and restrict read permissions on that secret.
 
-## 4. Tách cấu hình khỏi container image
+## 4. Separating Configuration from the Container Image
 
-Cùng một image nên có thể chạy ở development, staging và production bằng cách thay đổi cấu hình. Không đóng cứng hostname database, broker username, provider token hoặc URL secret manager vào image.
+The same image should run across development, staging, and production simply by changing configuration. Never hardcode database hostnames, broker usernames, provider tokens, or secret manager URLs into the image.
 
-Có thể phân loại cấu hình:
+Configuration can be categorized:
 
-| Nhóm | Ví dụ | Cơ chế phù hợp |
+| Category | Examples | Suitable mechanism |
 |---|---|---|
-| Cấu hình không nhạy cảm | Port, profile, feature flag, timeout | ConfigMap hoặc biến môi trường |
-| Credentials | Database password, provider token, broker authentication | Kubernetes Secret hoặc secret manager ngoài |
-| Certificate/key | TLS certificate, private key, trust bundle | Secret volume, CSI driver hoặc certificate manager |
-| Dữ liệu nghiệp vụ | Instance, binding, operation | Database bền vững |
-| Dữ liệu tạm | Cache, temp file | Pod memory/ephemeral storage |
+| Non-sensitive config | Port, profile, feature flags, timeouts | ConfigMap or environment variables |
+| Credentials | Database passwords, provider tokens, broker authentication | Kubernetes Secret or external secret manager |
+| Certificates/keys | TLS certificates, private keys, trust bundles | Secret volume, CSI driver, or certificate manager |
+| Business state | Instances, bindings, operations | Durable database |
+| Ephemeral data | Caches, temporary files | Pod memory/ephemeral storage |
 
-ConfigMap không phải nơi lưu password hoặc token. Kubernetes Secret dành cho dữ liệu nhạy cảm, nhưng cần hiểu rằng giá trị trong manifest thường được biểu diễn dạng base64; base64 không phải mã hóa. Cần bật encryption at rest cho dữ liệu Secret trong etcd, giới hạn RBAC và cân nhắc secret manager bên ngoài.
+A ConfigMap is not a place for passwords or tokens. Kubernetes Secrets are intended for sensitive data, though values in manifests are typically base64-encoded; base64 is not encryption. Enable encryption at rest for Secret data in etcd, restrict RBAC, and consider an external secret manager.
 
-Một cách cấu hình đơn giản là dùng ConfigMap cho các giá trị không nhạy cảm:
+A straightforward configuration approach uses a ConfigMap for non-sensitive values:
 
 ~~~yaml
 apiVersion: v1
@@ -147,9 +147,9 @@ data:
   SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 25s
 ~~~
 
-Tên biến môi trường theo quy tắc relaxed binding của Spring Boot. Cần kiểm tra chúng phù hợp với phiên bản Spring Boot và cấu hình ứng dụng đang dùng.
+Environment variable names follow Spring Boot's relaxed binding rules. Verify they match the Spring Boot version and application configuration in use.
 
-Với credentials, Deployment có thể tham chiếu Secret đã được tạo bởi quy trình bảo mật của cluster:
+For credentials, the Deployment can reference a Secret created by the cluster's security workflow:
 
 ~~~yaml
 env:
@@ -175,13 +175,13 @@ env:
         key: provider-token
 ~~~
 
-Các key và biến BROKER_PROVIDER_TOKEN là ví dụ; ứng dụng cần ánh xạ chúng vào cấu hình provider adapter. Nếu dùng R2DBC, cấu hình kết nối có thể dùng SPRING_R2DBC_URL thay cho SPRING_DATASOURCE_URL.
+The keys and `BROKER_PROVIDER_TOKEN` variable are illustrative; the application maps them into provider adapter configuration. If using R2DBC, connection configuration may use `SPRING_R2DBC_URL` instead of `SPRING_DATASOURCE_URL`.
 
-Với môi trường production, cân nhắc mount secret dưới dạng file read-only hoặc tích hợp external secret store/Secrets Store CSI Driver. Tránh truyền secret qua command-line argument hoặc ghi nó vào log, crash dump hay diagnostic endpoint.
+For production environments, consider mounting secrets as read-only files or integrating an external secret store/Secrets Store CSI Driver. Avoid passing secrets as command-line arguments or printing them in logs, crash dumps, or diagnostic endpoints.
 
-## 5. Tạo namespace và ServiceAccount riêng
+## 5. Creating a Dedicated Namespace and ServiceAccount
 
-Tách broker vào namespace riêng giúp quản lý quota, network policy, secret và quyền truy cập độc lập.
+Isolating the broker in its own namespace enables independent management of quotas, network policies, secrets, and access permissions.
 
 ~~~yaml
 apiVersion: v1
@@ -199,17 +199,17 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Nếu broker chỉ gọi provider bên ngoài qua HTTPS và không cần truy cập Kubernetes API, tắt tự động mount service account token là lựa chọn phù hợp.
+If the broker only calls external providers over HTTPS and does not need Kubernetes API access, disabling automatic service account token mounting is appropriate.
 
-Nếu broker dùng Kubernetes làm provider và cần tạo resource trong cluster, tạo ServiceAccount riêng, bật token mount có chủ đích và cấp Role/RoleBinding với quyền tối thiểu trong namespace đích. Chỉ cấp các verb và resource thực sự cần, chẳng hạn get/list/watch/create/patch/delete trên loại resource mà provider adapter quản lý. Không cấp cluster-admin hoặc quyền quản lý Role/ClusterRole chỉ để tiện triển khai.
+If the broker uses Kubernetes as a provider and needs to create resources in the cluster, create a dedicated ServiceAccount, explicitly enable token mounting, and grant least-privilege Roles/RoleBindings in target namespaces. Grant only the verbs and resources genuinely needed, such as `get`/`list`/`watch`/`create`/`patch`/`delete` on the resource types managed by the provider adapter. Never grant `cluster-admin` or Role/ClusterRole management permissions merely for deployment convenience.
 
-Nếu broker cần provision resource ở nhiều namespace, xác định rõ ranh giới tenant và phạm vi quyền. Không để một broker credential có thể tùy ý tạo hoặc xóa resource trên toàn cluster nếu service contract chỉ cho phép thao tác trong một namespace.
+If the broker provisions resources across multiple namespaces, define clear tenant boundaries and permission scopes. Do not allow one broker credential to arbitrarily create or delete resources cluster-wide when the service contract restricts operations to a single namespace.
 
-## 6. Triển khai broker bằng Deployment
+## 6. Deploying the Broker with a Deployment
 
-Broker API thường phù hợp với Deployment vì các Pod có thể thay thế lẫn nhau khi trạng thái nghiệp vụ được lưu bên ngoài. Kubernetes Deployment quản lý ReplicaSet, rollout và thay thế Pod theo desired state.
+A Deployment usually fits the broker API because Pods are interchangeable when business state is stored externally. Kubernetes Deployments manage ReplicaSets, rollouts, and Pod replacements per desired state.
 
-Ví dụ Deployment:
+Example Deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -317,19 +317,19 @@ spec:
             sizeLimit: 64Mi
 ~~~
 
-Các giá trị CPU/memory, timeout và replica chỉ là ví dụ. Cần đo tải thật, kích thước heap JVM, connection pool và yêu cầu latency để điều chỉnh. Nếu ứng dụng cần ghi file ở đường dẫn khác ngoài /tmp, phải cấp volume phù hợp hoặc cấu hình ứng dụng không ghi vào root filesystem.
+CPU/memory values, timeouts, and replica counts are only examples. Measure real load, JVM heap size, connection pools, and latency requirements to tune them. If the application must write files outside `/tmp`, attach an appropriate volume or configure the application not to write to the root filesystem.
 
-Ví dụ sử dụng JDBC datasource. Nếu broker dùng R2DBC, cấu hình secret và connection pool tương ứng với driver reactive.
+This example uses a JDBC datasource. If the broker uses R2DBC, configure secrets and connection pools for the reactive driver.
 
-### Vì sao dùng Deployment thay vì StatefulSet?
+### Why use Deployment instead of StatefulSet?
 
-Deployment phù hợp khi broker API không phụ thuộc danh tính Pod và không giữ dữ liệu duy nhất trong local disk. StatefulSet thường dành cho workload cần identity ổn định hoặc storage gắn với từng Pod. Broker có thể chạy bằng Deployment ngay cả khi nó quản lý service instance có trạng thái, miễn là trạng thái đó nằm trong database/secret store bền vững.
+Deployment fits when the broker API does not depend on stable Pod identity and keeps no unique data on local disks. StatefulSet is typically for workloads requiring stable identity or per-Pod storage. A broker can run as a Deployment even when managing stateful service instances, provided that state lives in a durable database/secret store.
 
-Không nên gắn một PersistentVolume riêng cho từng broker API Pod chỉ để lưu operation hoặc binding. Khi scale hoặc rollout, các Pod sẽ có bản sao dữ liệu không đồng nhất. Dùng kho dữ liệu dùng chung làm nguồn sự thật.
+Never attach a separate PersistentVolume to each broker API Pod solely to store operations or bindings. When scaling or rolling out, Pods would hold inconsistent copies of data. Use a shared datastore as the source of truth.
 
-## 7. Tạo Kubernetes Service cho broker
+## 7. Creating a Kubernetes Service for the Broker
 
-Service cung cấp endpoint ổn định trong cluster và phân phối traffic đến các Pod đủ điều kiện nhận request.
+A Service provides a stable in-cluster endpoint and distributes traffic to Pods eligible to receive requests.
 
 ~~~yaml
 apiVersion: v1
@@ -348,19 +348,19 @@ spec:
       protocol: TCP
 ~~~
 
-Các workload trong cluster có thể gọi broker qua DNS nội bộ:
+In-cluster workloads can call the broker via internal DNS:
 
 ~~~text
 http://service-broker.service-broker.svc.cluster.local
 ~~~
 
-Nếu platform OSB client ở ngoài cluster, ClusterIP không thể tự truy cập từ Internet. Cần expose qua Ingress, Gateway API hoặc LoadBalancer theo chính sách mạng. Không expose trực tiếp Pod IP vì Pod có thể được thay thế trong quá trình rollout.
+If the OSB client platform is outside the cluster, a `ClusterIP` is not reachable from the Internet. Expose it via Ingress, Gateway API, or LoadBalancer per network policy. Never expose Pod IPs directly because Pods can be replaced during rollouts.
 
-## 8. Công bố endpoint qua Ingress hoặc Gateway API
+## 8. Exposing the Endpoint via Ingress or Gateway API
 
-Platform tiêu thụ OSB cần truy cập được endpoint broker. Nếu Cloud Foundry nằm ngoài cluster, broker thường cần một URL HTTPS ổn định mà Cloud Controller có thể kết nối.
+The OSB-consuming platform must be able to reach the broker endpoint. If Cloud Foundry lives outside the cluster, the broker typically needs a stable HTTPS URL that the Cloud Controller can connect to.
 
-Ví dụ Ingress:
+Example Ingress:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -387,40 +387,40 @@ spec:
                   number: 80
 ~~~
 
-Manifest giả định cluster đã cài Ingress controller phù hợp và secret TLS đã được tạo bởi quy trình certificate management. Kubernetes Ingress API chỉ mô tả routing; controller mới thực hiện load balancing, TLS termination và các policy tương ứng.
+This manifest assumes an appropriate Ingress controller is installed in the cluster and the TLS secret was created by a certificate management workflow. The Kubernetes Ingress API only describes routing; the controller performs load balancing, TLS termination, and corresponding policies.
 
-Gateway API là lựa chọn khác nếu cluster đã cài Gateway controller và tổ chức muốn dùng các resource Gateway/HTTPRoute. Chọn cơ chế phù hợp với cluster, không khai báo cả Ingress lẫn Gateway chỉ để tạo thêm một lớp routing không cần thiết.
+The Gateway API is another option if the cluster has a Gateway controller installed and the organization prefers `Gateway`/`HTTPRoute` resources. Choose the mechanism suited to the cluster; do not declare both Ingress and Gateway just to add an unnecessary routing layer.
 
-Một số nguyên tắc khi công bố endpoint:
+Principles when exposing endpoints:
 
-- Chỉ cho phép HTTPS từ platform hoặc mạng tin cậy.
-- Cấu hình certificate chain và hostname đúng.
-- Không để endpoint quản trị, actuator hoặc debug endpoint public.
-- Giới hạn request size, timeout và rate theo nhu cầu operation.
-- Cấu hình proxy headers đúng để ứng dụng nhận diện scheme/client theo mô hình tin cậy.
-- Bảo vệ OSB endpoint bằng cơ chế platform-to-broker authentication đã thống nhất.
-- Không xem TLS termination là thay thế cho authentication và authorization ở broker.
+- Allow HTTPS only from the platform or trusted networks.
+- Configure the certificate chain and hostname properly.
+- Never expose management, actuator, or debug endpoints publicly.
+- Bound request sizes, timeouts, and rates according to operation needs.
+- Configure proxy headers properly so the application identifies scheme/client under a trusted model.
+- Protect OSB endpoints with the agreed platform-to-broker authentication mechanism.
+- Do not treat TLS termination as a substitute for broker-side authentication and authorization.
 
-Nếu platform nằm trong cùng cluster hoặc cùng private network, có thể chỉ expose qua private load balancer hoặc internal Gateway. Không cần public Internet nếu platform không yêu cầu.
+If the platform runs in the same cluster or private network, you can expose only via a private load balancer or internal Gateway. Do not expose to the public Internet unless required by the platform.
 
-## 9. Health probes cho Spring Boot
+## 9. Health Probes for Spring Boot
 
-Kubernetes sử dụng probe để quyết định khi nào Pod được nhận traffic và khi nào container cần restart. Spring Boot Actuator cung cấp health endpoint và các health group dành cho liveness/readiness.
+Kubernetes uses probes to decide when a Pod receives traffic and when a container needs restarting. Spring Boot Actuator provides health endpoints and dedicated health groups for liveness/readiness.
 
-Cần phân biệt:
+Distinguish between them:
 
-| Probe | Câu hỏi | Hành động của Kubernetes |
+| Probe | Question | Kubernetes action |
 |---|---|---|
-| Startup | Ứng dụng đã khởi động đủ để bắt đầu kiểm tra định kỳ chưa? | Chờ startup probe thành công trước khi chạy liveness/readiness |
-| Liveness | Tiến trình có còn hoạt động đúng để tiếp tục chạy không? | Restart container nếu thất bại quá ngưỡng |
-| Readiness | Pod có thể nhận request mới ngay lúc này không? | Loại Pod khỏi endpoint Service khi chưa sẵn sàng |
+| Startup | Has the application started enough to begin periodic checks? | Waits for startup probe success before running liveness/readiness |
+| Liveness | Is the process still functioning properly to keep running? | Restarts the container if failures exceed threshold |
+| Readiness | Can the Pod accept new requests right now? | Removes the Pod from Service endpoints while unready |
 
-Với Spring Boot, các endpoint thường dùng là:
+In Spring Boot, commonly used endpoints are:
 
-- /actuator/health/liveness
-- /actuator/health/readiness
+- `/actuator/health/liveness`
+- `/actuator/health/readiness`
 
-Cần có Spring Boot Actuator dependency và bật health probes nếu phiên bản/cấu hình ứng dụng yêu cầu:
+Include the Spring Boot Actuator dependency and enable health probes if required by your version/application configuration:
 
 ~~~yaml
 management:
@@ -434,96 +434,96 @@ management:
         include: health
 ~~~
 
-Không đưa toàn bộ Actuator endpoint ra Internet. Chỉ expose health group cần thiết cho kubelet và monitoring nội bộ; kiểm soát quyền truy cập và chi tiết health response.
+Do not expose all Actuator endpoints to the Internet. Expose only the health groups needed for kubelet and internal monitoring; control access and health response detail.
 
-### Liveness không nên phụ thuộc provider bên ngoài
+### Liveness should not depend on external providers
 
-Nếu database provider hoặc secret manager tạm thời mất kết nối, liveness không nên lập tức báo unhealthy khiến Kubernetes restart tất cả Pod broker. Restart hàng loạt có thể làm tăng tải và tạo cascading failure.
+If the provider database or secret manager temporarily loses connectivity, liveness must not immediately report unhealthy and cause Kubernetes to restart every broker Pod. Mass restarts can amplify load and trigger cascading failures.
 
-Liveness nên phản ánh tình trạng tiến trình broker. Readiness có thể kiểm tra dependency thật sự bắt buộc để phục vụ request, chẳng hạn database trạng thái nếu broker không thể xử lý an toàn khi database mất kết nối. Việc đưa provider API vào readiness cần cân nhắc vì provider có thể chậm hoặc giới hạn rate; không biến một lỗi bên ngoài thành vòng lặp restart.
+Liveness should reflect the broker process's own health. Readiness can check dependencies strictly required to serve requests, such as the state database if the broker cannot safely handle requests when the database is unreachable. Including provider APIs in readiness requires caution because providers can be slow or rate-limited; never turn an external outage into a restart loop.
 
-Nếu management port tách khỏi application port, probe trên management port có thể thành công trong khi HTTP listener chính gặp vấn đề. Ưu tiên cung cấp probe trên cùng server port hoặc bảo đảm probe phản ánh đúng khả năng nhận traffic của broker.
+If the management port is separate from the application port, probes on the management port may succeed while the main HTTP listener is failing. Prefer serving probes on the same server port or ensuring probes accurately reflect the broker's ability to accept traffic.
 
-## 10. Lưu trạng thái broker bên ngoài Pod
+## 10. Storing Broker State Outside Pods
 
-Kubernetes có thể thay Pod khi node lỗi, rollout, autoscaling hoặc eviction. Vì vậy, dữ liệu quyết định vòng đời service instance không được chỉ nằm trong heap hay local filesystem.
+Kubernetes can replace Pods due to node failures, rollouts, autoscaling, or evictions. Therefore, data governing service instance lifecycles must not live only in heap memory or local filesystems.
 
-Các dữ liệu cần lưu bền vững:
+Data that must be persisted durably:
 
-- Service instance và provider resource ID.
-- Service binding và provider principal ID.
-- Credentials hoặc secret reference.
-- Operation ID, state và last-operation result.
-- Request fingerprint/idempotency record.
-- Outbox event và retry schedule.
-- Audit metadata và correlation reference.
+- Service instances and provider resource IDs.
+- Service bindings and provider principal IDs.
+- Credentials or secret references.
+- Operation IDs, states, and last-operation results.
+- Request fingerprints/idempotency records.
+- Outbox events and retry schedules.
+- Audit metadata and correlation references.
 
-Một mô hình phổ biến là broker API chạy nhiều replica và cùng kết nối tới database quan hệ bên ngoài. Worker cũng đọc operation/outbox từ kho dữ liệu đó. Nếu database được triển khai trong Kubernetes, cần dùng StatefulSet hoặc dịch vụ database operator có storage, backup, replication và restore được thiết kế riêng; không xem việc database Pod đang Running là bằng chứng dữ liệu an toàn.
+A common pattern runs multiple broker API replicas connected to an external relational database. Workers also read operations/outbox records from that datastore. If the database is deployed inside Kubernetes, use a StatefulSet or a database operator with properly engineered storage, backup, replication, and restore; never treat a database Pod being `Running` as proof that data is safe.
 
-### Không giữ operation chỉ trong background thread của request Pod
+### Do not keep operations solely in a request Pod's background thread
 
-Nếu một request provision trả async và tạo task trong ExecutorService nội bộ của Pod, Pod bị restart có thể làm mất task. Hãy ghi operation và event vào database/outbox hoặc queue bền vững trước khi trả response async.
+If a provision request responds asynchronously and spawns a task in a Pod's internal `ExecutorService`, a Pod restart can lose the task. Persist the operation and event in a durable database/outbox or queue before returning the async response.
 
-Worker phải có cơ chế claim/lease, retry, idempotency và reconciliation. Nhiều worker replica có thể xử lý song song nếu có khóa hoặc reservation bền vững để tránh chạy cùng operation đồng thời.
+Workers must implement claim/lease, retry, idempotency, and reconciliation mechanisms. Multiple worker replicas can run in parallel provided durable locks or reservations prevent concurrent execution of the same operation.
 
-## 11. Tách API Pod và worker Pod khi cần
+## 11. Separating API Pods and Worker Pods When Needed
 
-Với tải nhỏ, broker API và worker có thể chạy trong cùng Spring Boot process. Khi operation dài hoặc cần scale độc lập, có thể tách hai Deployment:
+For low load, the broker API and worker can run in the same Spring Boot process. When operations are long-running or require independent scaling, split into two Deployments:
 
-- **service-broker-api**: nhận OSB HTTP request, xác thực, trả catalog và tạo operation record.
-- **service-broker-worker**: đọc outbox/queue, gọi provider, cập nhật operation và phát kết quả.
+- **service-broker-api**: receives OSB HTTP requests, authenticates, serves the catalog, and creates operation records.
+- **service-broker-worker**: reads the outbox/queue, calls providers, updates operations, and publishes results.
 
-Hai Deployment có thể dùng chung image nhưng chạy profile hoặc command khác nhau theo cấu hình ứng dụng. Cần bảo đảm chỉ worker chạy scheduler/consumer; API Pod không vô tình chạy cùng công việc nếu thiết kế yêu cầu tách biệt.
+Both Deployments can share the same image while running different profiles or commands per application configuration. Ensure only workers run schedulers/consumers; API Pods must not accidentally run the same background jobs if the design calls for separation.
 
-Nếu worker dùng queue, cấu hình consumer group, visibility timeout hoặc lease phù hợp để xử lý khi Pod chết giữa chừng. Nếu worker dùng database polling, claim record bằng transaction/lease và có index cho operation đang chờ.
+If workers use a queue, configure consumer groups, visibility timeouts, or leases appropriately to recover when a Pod dies mid-flight. If workers poll a database, claim records via transactions/leases and index pending operations.
 
-Không dựa vào số lượng Pod để bảo đảm exactly-once. Mô hình phân tán thường cần chấp nhận delivery ít nhất một lần và làm cho handler/provider adapter idempotent.
+Never rely on Pod replica count to guarantee exactly-once execution. Distributed systems generally must accept at-least-once delivery and make handlers/provider adapters idempotent.
 
-## 12. Bảo mật broker trong Kubernetes
+## 12. Securing the Broker in Kubernetes
 
-Broker nhận request có thể tạo tài nguyên và cấp credentials, do đó endpoint này có quyền tác động đến hệ thống provider. Cấu hình bảo mật phải bao phủ cả container, Kubernetes API, network và secret.
+Because the broker accepts requests capable of creating resources and issuing credentials, this endpoint has the power to affect provider systems. Security configuration must cover the container, Kubernetes API, network, and secrets.
 
-### Bảo mật container
+### Container security
 
-- Chạy bằng user không phải root.
-- Tắt privilege escalation.
-- Drop Linux capabilities không cần thiết.
-- Dùng read-only root filesystem nếu ứng dụng tương thích.
-- Giới hạn CPU, memory và ephemeral storage.
-- Dùng image đã scan và pin version/digest.
-- Áp dụng Pod Security Standards phù hợp với namespace.
+- Run as a non-root user.
+- Disable privilege escalation.
+- Drop unnecessary Linux capabilities.
+- Use a read-only root filesystem if compatible with the application.
+- Set CPU, memory, and ephemeral storage limits.
+- Use scanned images and pin versions/digests.
+- Apply Pod Security Standards appropriate for the namespace.
 
-### Bảo mật ServiceAccount và RBAC
+### ServiceAccount and RBAC security
 
-- Dùng ServiceAccount riêng cho broker.
-- Tắt automount token nếu broker không gọi Kubernetes API.
-- Nếu phải gọi Kubernetes API, cấp Role/RoleBinding tối thiểu.
-- Tránh ClusterRoleBinding rộng.
-- Không cho broker tự tạo hoặc sửa quyền RBAC nếu service contract không cần.
-- Tách ServiceAccount API và worker nếu quyền truy cập khác nhau.
+- Use a dedicated ServiceAccount for the broker.
+- Disable token automounting if the broker does not call the Kubernetes API.
+- If it must call the Kubernetes API, grant least-privilege Roles/RoleBindings.
+- Avoid broad ClusterRoleBindings.
+- Do not let the broker create or modify RBAC permissions unless required by the service contract.
+- Separate API and worker ServiceAccounts if their access requirements differ.
 
-### Bảo mật Secret
+### Secret security
 
-- Không đưa credentials vào ConfigMap hoặc Git manifest.
-- Bật encryption at rest cho Kubernetes Secret trong etcd.
-- Hạn chế quyền get/list/watch Secret theo namespace.
-- Ưu tiên external secret manager hoặc CSI volume nếu hạ tầng hỗ trợ.
-- Tránh log environment hoặc serialize object chứa credentials.
-- Có rotation cho database password, provider token và broker authentication.
+- Never put credentials in ConfigMaps or Git manifests.
+- Enable encryption at rest for Kubernetes Secrets in etcd.
+- Restrict `get`/`list`/`watch` on Secrets by namespace.
+- Prefer an external secret manager or CSI volumes if supported by infrastructure.
+- Avoid logging environment variables or serializing objects containing credentials.
+- Rotate database passwords, provider tokens, and broker authentication credentials.
 
-### Bảo vệ mạng
+### Network protection
 
-- Chỉ cho ingress từ platform, load balancer hoặc gateway cần thiết.
-- Giới hạn egress tới database, secret manager, DNS và provider endpoint.
-- Dùng TLS cho kết nối broker-platform và broker-provider.
-- Không để health/management endpoint public.
-- Xác nhận CNI của cluster có thực thi NetworkPolicy; API object có thể tồn tại nhưng không có tác dụng nếu network plugin không hỗ trợ enforcement.
+- Allow ingress only from the platform, load balancer, or required gateways.
+- Restrict egress to the database, secret manager, DNS, and provider endpoints.
+- Use TLS for broker–platform and broker–provider connections.
+- Keep health/management endpoints private.
+- Verify the cluster's CNI enforces `NetworkPolicy`; API objects can exist without taking effect if the network plugin does not support enforcement.
 
-Nếu đặt default-deny egress, cần cho phép DNS và các endpoint bắt buộc. NetworkPolicy chuẩn không có cơ chế FQDN selector phổ quát; kiểm soát egress theo domain có thể cần firewall, egress gateway hoặc tính năng riêng của CNI.
+If applying default-deny egress, allow DNS and required endpoints. Standard `NetworkPolicy` lacks a universal FQDN selector; domain-based egress control may require firewalls, egress gateways, or CNI-specific features.
 
-## 13. Ví dụ NetworkPolicy cho ingress
+## 13. Example NetworkPolicy for Ingress
 
-Một policy ingress có thể giới hạn traffic vào broker Pod từ namespace của Ingress controller. Nhãn namespace và Pod phải được điều chỉnh theo controller thực tế:
+An ingress policy can restrict traffic entering broker Pods to the Ingress controller's namespace. Namespace and Pod labels must match your actual controller:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -547,26 +547,26 @@ spec:
           port: 8080
 ~~~
 
-Đây là ví dụ giới hạn ingress, không phải policy đầy đủ cho production. Nếu platform gọi broker qua private network hoặc một namespace khác, thêm nguồn tương ứng. Nếu cluster dùng CNI có enforcement NetworkPolicy, bảo đảm kubelet health probe và monitoring traffic vẫn hoạt động theo cách triển khai của cluster.
+This is an example restricting ingress, not a complete production policy. If the platform calls the broker over a private network or from another namespace, add the corresponding sources. If the cluster uses a CNI enforcing NetworkPolicies, verify kubelet health probes and monitoring traffic continue to work as deployed in your cluster.
 
-Khi thêm egress policy, phải cho phép DNS, database port, secret manager và provider endpoints cần thiết. Kiểm thử connectivity sau khi áp dụng policy; một policy quá chặt có thể khiến broker không provision được dù Pod vẫn Running.
+When adding egress policies, allow DNS, database ports, the secret manager, and required provider endpoints. Test connectivity after applying policies; an overly restrictive policy can prevent the broker from provisioning even while Pods remain `Running`.
 
-## 14. High availability và Pod disruption
+## 14. High Availability and Pod Disruption
 
-Một broker production thường cần ít nhất hai replica API nếu platform yêu cầu khả năng phục vụ khi một Pod hoặc node bị gián đoạn. Tuy nhiên, nhiều replica chỉ có ý nghĩa khi trạng thái được chia sẻ và database/provider có tính sẵn sàng tương ứng.
+A production broker typically needs at least two API replicas if the platform requires availability during a Pod or node disruption. However, multiple replicas only help when state is shared and the database/provider offer matching availability.
 
-Các yếu tố:
+Factors:
 
-- Chạy nhiều replica trên các node khác nhau.
-- Dùng topology spread hoặc pod anti-affinity để tránh dồn tất cả Pod vào một node.
-- Đặt readiness probe để Pod chưa sẵn sàng không nhận traffic.
-- Cấu hình rolling update với maxUnavailable phù hợp.
-- Dùng PodDisruptionBudget để hạn chế số Pod bị eviction đồng thời trong các voluntary disruption.
-- Cấu hình graceful shutdown và đủ termination grace period.
-- Đảm bảo database có HA, backup và connection capacity.
-- Dùng idempotency/lease để worker phục hồi khi Pod bị thay thế.
+- Run replicas across different nodes.
+- Use topology spread constraints or pod anti-affinity to avoid placing all Pods on one node.
+- Configure readiness probes so unready Pods do not receive traffic.
+- Configure rolling updates with an appropriate `maxUnavailable`.
+- Use a `PodDisruptionBudget` to limit simultaneous Pod evictions during voluntary disruptions.
+- Configure graceful shutdown and an adequate termination grace period.
+- Ensure the database has HA, backups, and sufficient connection capacity.
+- Use idempotency/leases so workers recover when Pods are replaced.
 
-Ví dụ PodDisruptionBudget:
+Example `PodDisruptionBudget`:
 
 ~~~yaml
 apiVersion: policy/v1
@@ -581,11 +581,11 @@ spec:
       app.kubernetes.io/name: service-broker
 ~~~
 
-PDB giúp giới hạn voluntary eviction thông qua Eviction API, chẳng hạn khi node được drain. Nó không ngăn mọi dạng lỗi node và không thay thế chiến lược rolling update của Deployment. Với hai replica và minAvailable bằng 1, một Pod có thể bị eviction trong khi Pod còn lại tiếp tục phục vụ.
+A PDB limits voluntary evictions through the Eviction API, such as during node drains. It does not prevent all forms of node failure and does not replace Deployment rolling update strategies. With two replicas and `minAvailable` set to 1, one Pod can be evicted while the other continues serving.
 
-## 15. Scaling broker bằng HPA
+## 15. Scaling the Broker with HPA
 
-Kubernetes HorizontalPodAutoscaler có thể tăng/giảm số replica của Deployment dựa trên metric như CPU hoặc memory utilization. Ví dụ:
+Kubernetes `HorizontalPodAutoscaler` can scale Deployment replicas up or down based on metrics such as CPU or memory utilization. Example:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -612,17 +612,17 @@ spec:
       stabilizationWindowSeconds: 300
 ~~~
 
-HPA cần metrics pipeline phù hợp, thường là Metrics Server cho resource metrics. Khi HPA quản lý replica count, không liên tục sửa replicas thủ công trong Deployment vì controller HPA sẽ điều chỉnh giá trị này.
+HPA requires an appropriate metrics pipeline, typically Metrics Server for resource metrics. When HPA manages replica counts, do not repeatedly edit `replicas` manually in the Deployment because the HPA controller overrides that value.
 
-CPU không phải lúc nào cũng phản ánh tải broker. Nếu phần lớn request chờ provider I/O, có thể cần metric custom như request concurrency, latency, queue depth hoặc operation backlog. Với worker, scale theo queue depth hoặc số operation chờ có thể phù hợp hơn; KEDA là một lựa chọn nếu cluster đã cài và vận hành nó.
+CPU does not always reflect broker load. If most requests wait on provider I/O, custom metrics such as request concurrency, latency, queue depth, or operation backlog may be needed. For workers, scaling on queue depth or pending operations may fit better; KEDA is an option if already installed and operated in the cluster.
 
-Không scale vô hạn. Giới hạn maxReplicas theo khả năng của database connection pool, provider rate limit và quota của cluster. Nếu HPA tăng Pod nhưng database chỉ chịu được một số lượng connection nhỏ, broker có thể gây quá tải chính kho trạng thái.
+Do not scale unboundedly. Cap `maxReplicas` based on database connection pool capacity, provider rate limits, and cluster quotas. If HPA adds Pods while the database only supports a small connection limit, the broker can overload its own state store.
 
-## 16. Graceful shutdown và rolling update
+## 16. Graceful Shutdown and Rolling Updates
 
-Kubernetes gửi SIGTERM khi container cần dừng và chờ trong terminationGracePeriodSeconds trước khi kết thúc cưỡng bức. Broker cần xử lý shutdown để không cắt request đang chạy hoặc bỏ dở worker giữa side effect.
+Kubernetes sends `SIGTERM` when a container needs to stop and waits for `terminationGracePeriodSeconds` before forceful termination. The broker must handle shutdown cleanly so in-flight requests are not dropped and workers are not interrupted mid-side-effect.
 
-Với Spring Boot, có thể bật graceful shutdown:
+With Spring Boot, enable graceful shutdown:
 
 ~~~yaml
 server:
@@ -633,9 +633,9 @@ spring:
     timeout-per-shutdown-phase: 25s
 ~~~
 
-Thời gian timeout phải nhỏ hơn terminationGracePeriodSeconds với khoảng dự phòng cho JVM dừng. Readiness cần chuyển sang trạng thái không nhận traffic khi ứng dụng đang shutdown. Worker cần ngừng nhận operation mới, hoàn tất hoặc nhả lease cho công việc đang xử lý.
+The timeout must be shorter than `terminationGracePeriodSeconds` with buffer for the JVM to exit. Readiness should transition to unready while the application shuts down. Workers must stop accepting new operations and finish or release leases for in-progress work.
 
-Một rolling update mẫu:
+Sample rolling update:
 
 ~~~bash
 kubectl apply -f service-broker.yaml
@@ -643,37 +643,37 @@ kubectl rollout status deployment/service-broker -n service-broker
 kubectl get pods -n service-broker -l app.kubernetes.io/name=service-broker
 ~~~
 
-Dùng image version mới bất biến. Nếu có database schema migration, triển khai theo hướng tương thích ngược để Pod cũ và mới cùng hoạt động trong giai đoạn rollout. Không chạy migration phá vỡ schema trong lúc worker cũ còn xử lý operation.
+Use new immutable image versions. If database schema migrations are involved, deploy backward-compatible migrations so old and new Pods coexist cleanly during the rollout window. Never run breaking schema migrations while old workers are still processing operations.
 
-Nếu rollout lỗi:
+If a rollout fails:
 
 ~~~bash
 kubectl rollout history deployment/service-broker -n service-broker
 kubectl rollout undo deployment/service-broker -n service-broker
 ~~~
 
-Rollback image không tự rollback database migration hoặc provider side effect. Migration cần kế hoạch tương thích và quy trình phục hồi riêng.
+Rolling back an image does not automatically roll back database migrations or provider side effects. Migrations require their own compatibility plans and recovery procedures.
 
-## 17. Triển khai và kiểm tra theo từng bước
+## 17. Step-by-Step Deployment and Verification
 
-Một quy trình triển khai có thể thực hiện như sau:
+A deployment workflow can proceed as follows:
 
-### Bước 1: Tạo namespace và cấu hình
+### Step 1: Create namespace and configuration
 
 ~~~bash
 kubectl apply -f namespace-and-config.yaml
 ~~~
 
-Tạo Secret qua quy trình quản lý bí mật của tổ chức. Không commit file chứa password/token vào repository.
+Create Secrets through your organization's secret management workflow. Never commit files containing passwords/tokens to repositories.
 
-### Bước 2: Triển khai broker
+### Step 2: Deploy the broker
 
 ~~~bash
 kubectl apply -f service-broker-deployment.yaml
 kubectl rollout status deployment/service-broker -n service-broker
 ~~~
 
-Nếu Pod không Ready, xem trạng thái và event:
+If Pods are not Ready, inspect status and events:
 
 ~~~bash
 kubectl get pods -n service-broker
@@ -681,77 +681,77 @@ kubectl describe pod POD_NAME -n service-broker
 kubectl logs deployment/service-broker -n service-broker
 ~~~
 
-Log phải được lọc để không lộ credentials hoặc dữ liệu khách hàng.
+Logs must be filtered so they never expose credentials or customer data.
 
-### Bước 3: Kiểm tra Service nội bộ
+### Step 3: Verify the internal Service
 
 ~~~bash
 kubectl get service service-broker -n service-broker
 kubectl get endpointslices -n service-broker
 ~~~
 
-Xác nhận Service selector khớp Pod label và EndpointSlice có endpoint Ready.
+Verify the Service selector matches Pod labels and EndpointSlice shows Ready endpoints.
 
-Có thể port-forward để kiểm tra endpoint từ máy quản trị:
+You can port-forward to test the endpoint from an admin workstation:
 
 ~~~bash
 kubectl port-forward service/service-broker 18080:80 -n service-broker
 ~~~
 
-Trong terminal khác, gọi catalog qua localhost với authentication đã cấu hình:
+In another terminal, call catalog over localhost using configured authentication:
 
 ~~~bash
 curl -i http://127.0.0.1:18080/v2/catalog \
   -H "X-Broker-API-Version: 2.17"
 ~~~
 
-Ví dụ bỏ phần authentication để dễ đọc. Trong môi trường thật, gửi credentials theo cơ chế đã cấu hình mà không ghi chúng vào shell history hoặc output. Catalog response phải đúng JSON và phản ánh service/plan mà broker công bố.
+The example omits authentication for readability. In real environments, supply credentials via the configured mechanism without recording them in shell history or output. The catalog response must be valid JSON reflecting the services/plans published by the broker.
 
-### Bước 4: Kiểm tra endpoint HTTPS
+### Step 4: Verify the HTTPS endpoint
 
-Sau khi Ingress/Gateway và TLS được cấu hình:
+Once Ingress/Gateway and TLS are configured:
 
 ~~~bash
 curl -i https://broker.example.com/v2/catalog \
   -H "X-Broker-API-Version: 2.17"
 ~~~
 
-Kiểm tra DNS, certificate chain, hostname, route, authentication và network path từ chính platform consumer. Một request thành công từ laptop quản trị không chứng minh Cloud Controller hoặc platform ở mạng khác cũng truy cập được.
+Verify DNS, certificate chain, hostname, routing, authentication, and the network path from the actual consumer platform. A successful request from an admin laptop does not prove Cloud Controller or a platform on another network can reach it.
 
-### Bước 5: Kiểm tra luồng OSB end-to-end
+### Step 5: Verify the end-to-end OSB flow
 
-Dùng một platform OSB-compatible hoặc test client để xác minh:
+Use an OSB-compatible platform or test client to verify:
 
-1. Đăng ký broker endpoint và thông tin xác thực ở platform.
-2. Platform truy vấn catalog.
-3. Provision một service instance thử nghiệm.
-4. Theo dõi operation nếu broker xử lý async.
-5. Tạo binding và xác nhận credentials được trả đúng.
-6. Unbind và xác nhận provider revoke đúng quyền.
-7. Deprovision và xác nhận resource được thu hồi.
-8. Gửi request retry để kiểm tra idempotency.
-9. Restart một Pod giữa operation test để xác nhận trạng thái được phục hồi từ kho bền vững.
+1. Register the broker endpoint and authentication details on the platform.
+2. Platform queries the catalog.
+3. Provision a test service instance.
+4. Track the operation if the broker handles it asynchronously.
+5. Create a binding and verify expected credentials are returned.
+6. Unbind and verify the provider revokes permissions properly.
+7. Deprovision and verify resources are reclaimed.
+8. Send retry requests to verify idempotency.
+9. Restart a Pod mid-operation during testing to confirm state recovers from durable storage.
 
-Kubernetes readiness chỉ xác nhận Pod sẵn sàng nhận traffic. Nó không chứng minh OSB contract, provider adapter hoặc toàn bộ vòng đời service hoạt động đúng.
+Kubernetes readiness only confirms a Pod is ready to accept traffic. It does not prove the OSB contract, provider adapter, or full service lifecycle works correctly.
 
-## 18. Quan sát và xử lý sự cố
+## 18. Observability and Troubleshooting
 
-Nên theo dõi cả lớp Kubernetes lẫn lớp nghiệp vụ broker.
+Monitor both the Kubernetes layer and the broker business layer.
 
-| Tín hiệu | Nơi kiểm tra | Câu hỏi cần trả lời |
+| Signal | Where to check | Questions to answer |
 |---|---|---|
-| Pod không Ready | kubectl describe, readiness probe | Ứng dụng đã khởi động chưa? Database có truy cập được không? |
-| Pod restart liên tục | liveness/startup probe, container logs | Có deadlock, OOM hoặc cấu hình startup sai không? |
-| Service không có endpoint | Service selector, Pod labels, EndpointSlice | Pod có Ready và label có khớp không? |
-| Ingress trả 404/502 | Ingress controller, Service, port | Host/path/backend/targetPort có đúng không? |
-| Platform không kết nối broker | DNS, TLS, firewall, NetworkPolicy | Platform có route và trust certificate không? |
-| Catalog lỗi | broker logs, authentication, OSB version | Request có đúng API version và credentials không? |
-| Provision bị treo | operation table, worker logs, provider request ID | Worker có claim operation và provider có trả kết quả không? |
-| Request retry tạo resource trùng | idempotency record, provider external reference | Reservation/key có ổn định qua nhiều Pod không? |
-| Pod OOMKilled | resource limit, JVM heap, memory metric | Heap/container memory có phù hợp không? |
-| HPA không scale | HPA status, metrics-server | Metrics có được cung cấp và resource requests có khai báo không? |
+| Pod not Ready | `kubectl describe`, readiness probe | Has the application started? Is the database reachable? |
+| Pod restarting repeatedly | liveness/startup probe, container logs | Is there a deadlock, OOM, or startup misconfiguration? |
+| Service has no endpoints | Service selector, Pod labels, EndpointSlice | Are Pods Ready and do labels match? |
+| Ingress returns 404/502 | Ingress controller, Service, port | Are host/path/backend/targetPort correct? |
+| Platform cannot connect to broker | DNS, TLS, firewall, NetworkPolicy | Does the platform have a route and trust the certificate? |
+| Catalog error | broker logs, authentication, OSB version | Does the request have the right API version and credentials? |
+| Provision stuck | operation table, worker logs, provider request ID | Did a worker claim the operation and did the provider respond? |
+| Retried request creates duplicate resources | idempotency record, provider external reference | Is the reservation/key stable across Pods? |
+| Pod OOMKilled | resource limits, JVM heap, memory metrics | Are heap/container memory sizes appropriate? |
+| HPA does not scale | HPA status, metrics-server | Are metrics available and resource requests declared? |
 
-Một số lệnh hỗ trợ:
+Useful commands:
 
 ~~~bash
 kubectl get deployment,service,ingress -n service-broker
@@ -762,116 +762,116 @@ kubectl top pods -n service-broker
 kubectl logs deployment/service-broker -n service-broker --since=30m
 ~~~
 
-Không bật wire logging toàn bộ HTTP request/response hoặc dump credentials để điều tra production. Dùng operation ID, correlation ID và provider request reference đã được lọc để tra cứu.
+Never enable full HTTP request/response wire logging or dump credentials to debug production. Use filtered operation IDs, correlation IDs, and provider request references for tracing.
 
-## 19. Kubernetes có bắt buộc phải tiêu thụ OSB API không?
+## 19. Must Kubernetes Consume the OSB API?
 
-Không. Việc broker chạy trên Kubernetes chỉ có nghĩa Kubernetes là môi trường runtime của ứng dụng broker.
+No. Running a broker on Kubernetes simply means Kubernetes is the runtime environment for the broker application.
 
-Nếu Cloud Foundry là platform tiêu thụ OSB, Cloud Controller gọi broker qua HTTPS. Broker có thể chạy trong Kubernetes ở bất kỳ cluster/network nào mà Cloud Foundry truy cập được. Không cần cài một service catalog trong Kubernetes chỉ để host broker.
+If Cloud Foundry is the OSB-consuming platform, Cloud Controller calls the broker over HTTPS. The broker can run in Kubernetes on any cluster/network reachable by Cloud Foundry. There is no need to install a service catalog inside Kubernetes just to host the broker.
 
-Nếu Kubernetes được chọn làm platform tiêu thụ dịch vụ, cần một thành phần có chức năng OSB client. Thành phần đó phải biết đăng ký broker, đọc catalog, tạo service instance, theo dõi operation, bind và unbind. Kubernetes core API không tự thực hiện những việc này theo OSB.
+If Kubernetes is chosen as the service-consuming platform, a component with OSB client capabilities is required. That component must know how to register brokers, read catalogs, create service instances, track operations, bind, and unbind. The core Kubernetes API does not perform these OSB operations automatically.
 
-Trong lịch sử, Kubernetes Service Catalog là một dự án riêng tích hợp OSB API qua các custom resource/controller. Dự án này hiện được lưu trữ trong tổ chức kubernetes-retired; không nên giả định đây là chức năng built-in hoặc lựa chọn mặc định cho cluster mới.
+Historically, Kubernetes Service Catalog was a separate project integrating the OSB API via custom resources/controllers. That project is now archived in the `kubernetes-retired` organization; do not assume it is a built-in feature or default choice for new clusters.
 
-Các cách tích hợp Kubernetes-native hiện nay thường dựa trên:
+Modern Kubernetes-native integration patterns typically rely on:
 
-- **CustomResourceDefinition (CRD)** để định nghĩa API mong muốn của service.
-- **Operator/controller** theo dõi CRD và thực hiện reconciliation.
-- **GitOps** để quản lý khai báo và trạng thái mong muốn.
-- **Crossplane hoặc nền tảng control plane khác** nếu tổ chức đã chọn và vận hành giải pháp đó.
-- Một controller riêng đóng vai trò OSB client nếu cần gọi broker theo OSB API.
+- **CustomResourceDefinition (CRD)** to define the desired service API.
+- **Operator/controller** watching CRDs and performing reconciliation.
+- **GitOps** to manage declarations and desired state.
+- **Crossplane or other control plane platforms** if the organization has adopted and operates that solution.
+- A dedicated controller acting as an OSB client if calling a broker via the OSB API is required.
 
-Các cách này có thể cùng tồn tại với OSB. Ví dụ, một controller đọc custom resource trong Kubernetes rồi gọi broker OSB. Khi đó controller là adapter/consumer của OSB; Kubernetes chỉ cung cấp API object và cơ chế reconciliation.
+These approaches can coexist with OSB. For instance, a controller reads a custom resource in Kubernetes and calls an OSB broker. In that case, the controller is the OSB adapter/consumer; Kubernetes merely provides API objects and the reconciliation mechanism.
 
-### Hai chiều tích hợp cần tách biệt
+### Two directions of integration to keep distinct
 
-| Chiều | Vai trò broker | Vai trò Kubernetes |
+| Direction | Broker role | Kubernetes role |
 |---|---|---|
-| Broker được deploy trên Kubernetes | Server OSB | Runtime host |
-| Kubernetes consumer gọi broker OSB | Server OSB bên ngoài hoặc trong cluster | Cần controller/client tích hợp OSB |
-| Broker gọi Kubernetes API để tạo resource | Provider adapter của broker | Target provider API |
+| Broker deployed on Kubernetes | OSB server | Runtime host |
+| Kubernetes consumer calls OSB broker | External or in-cluster OSB server | Requires an OSB-integrated controller/client |
+| Broker calls Kubernetes API to create resources | Broker's provider adapter | Target provider API |
 
-Tách rõ ba trường hợp giúp tránh cài thêm thành phần không cần thiết và tránh hiểu nhầm Kubernetes Service/Ingress là OSB Service Catalog.
+Separating these three cases avoids installing unnecessary components and prevents mistaking Kubernetes Service/Ingress for an OSB Service Catalog.
 
-## 20. Checklist triển khai production
+## 20. Production Deployment Checklist
 
-Trước khi công bố broker cho platform, kiểm tra các nhóm sau:
+Before publishing the broker to a platform, check the following areas:
 
-**Image và ứng dụng**
-- Image có version/digest bất biến.
-- Process chạy non-root.
-- Không có credentials trong image.
-- Actuator health probes được cấu hình đúng.
-- Graceful shutdown và timeout được kiểm thử.
-- Log/trace không chứa credentials hoặc customer payload.
+**Image and application**
+- Immutable image version/digest.
+- Process runs non-root.
+- No credentials inside the image.
+- Actuator health probes configured properly.
+- Graceful shutdown and timeouts tested.
+- Logs/traces contain no credentials or customer payloads.
 
 **Kubernetes workload**
-- Deployment có replica phù hợp.
-- Requests/limits được đo và cấu hình.
-- Startup, liveness và readiness probe phân biệt đúng.
-- Rolling update có maxUnavailable/maxSurge phù hợp.
-- PDB và topology spread phù hợp với mô hình cluster.
-- HPA không vượt khả năng database/provider.
+- Deployment has appropriate replicas.
+- Requests/limits measured and configured.
+- Startup, liveness, and readiness probes properly distinguished.
+- Rolling update has appropriate `maxUnavailable`/`maxSurge`.
+- PDB and topology spread match cluster design.
+- HPA does not exceed database/provider capacity.
 
-**Mạng và bảo mật**
-- Platform truy cập được endpoint HTTPS.
-- Certificate và authentication hoạt động.
-- Ingress/Gateway không expose management endpoint.
-- NetworkPolicy được CNI thực thi.
-- ServiceAccount/RBAC theo least privilege.
-- Secret được mã hóa và giới hạn truy cập.
+**Networking and security**
+- Platform can reach the HTTPS endpoint.
+- Certificates and authentication work.
+- Ingress/Gateway does not expose management endpoints.
+- `NetworkPolicy` enforced by CNI.
+- ServiceAccount/RBAC follows least privilege.
+- Secrets encrypted and access restricted.
 
-**Trạng thái và phục hồi**
-- Instance, binding và operation nằm trong kho bền vững.
-- Nhiều replica nhìn thấy cùng state.
-- Idempotency hoạt động khi retry sang Pod khác.
-- Worker dùng queue/outbox/lease bền vững.
-- Database có backup, restore và HA.
-- Provider timeout được reconciliation.
-- Pod restart giữa operation không làm mất tiến độ.
+**State and recovery**
+- Instances, bindings, and operations stored in durable storage.
+- Multiple replicas observe shared state.
+- Idempotency works when retries hit different Pods.
+- Workers use durable queues/outbox/leases.
+- Database has backups, restore, and HA.
+- Provider timeouts are reconciled.
+- Pod restarts mid-operation do not lose progress.
 
-**OSB contract và platform**
-- Broker endpoint đúng version OSB.
-- Catalog trả service/plan ổn định.
-- Provision, update, bind, unbind, deprovision được kiểm thử.
-- Async operation và last_operation đúng hợp đồng nếu có dùng.
-- Platform consumer đã đăng ký broker bằng endpoint và credentials phù hợp.
-- Có test end-to-end từ mạng của platform.
+**OSB contract and platform**
+- Broker endpoint matches the OSB version.
+- Catalog returns stable services/plans.
+- Provision, update, bind, unbind, and deprovision tested.
+- Async operations and `last_operation` follow the contract if used.
+- Platform consumer registered the broker with appropriate endpoint and credentials.
+- End-to-end tests executed from the platform's network.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-**Cho rằng deploy broker lên Kubernetes tự động tạo service catalog cho cluster.** Kubernetes chỉ chạy workload; cần một OSB consumer/controller riêng nếu cluster phải gọi broker.
+**Assuming deploying a broker on Kubernetes automatically creates a cluster service catalog.** Kubernetes only runs the workload; a separate OSB consumer/controller is needed if the cluster must call the broker.
 
-**Lưu instance state trong bộ nhớ Pod.** Request retry có thể đến Pod khác hoặc Pod bị restart. Lưu state trong database dùng chung.
+**Storing instance state in Pod memory.** Retried requests can land on another Pod or Pods can restart. Store state in a shared database.
 
-**Dùng StatefulSet chỉ vì broker có dữ liệu.** Broker API thường là workload stateless; dữ liệu nên nằm trong database hoặc secret manager bền vững.
+**Using StatefulSet simply because the broker handles data.** The broker API is usually a stateless workload; data should reside in a durable database or secret manager.
 
-**Expose Pod trực tiếp.** Pod IP thay đổi. Dùng Service và Ingress/Gateway/LoadBalancer phù hợp.
+**Exposing Pods directly.** Pod IPs change. Use a Service and appropriate Ingress/Gateway/LoadBalancer.
 
-**Dùng ConfigMap cho password.** ConfigMap dành cho cấu hình không nhạy cảm. Dùng Secret hoặc secret manager và bật encryption at rest.
+**Using ConfigMaps for passwords.** ConfigMaps are for non-sensitive configuration. Use Secrets or a secret manager with encryption at rest enabled.
 
-**Tắt readiness hoặc dùng liveness kiểm tra provider.** Pod có thể nhận traffic trước khi sẵn sàng hoặc bị restart hàng loạt khi provider lỗi. Phân biệt rõ ba probe.
+**Disabling readiness or using liveness to check providers.** Pods may receive traffic before being ready or suffer cascading restarts during provider outages. Distinguish the three probes clearly.
 
-**Scale API mà không giới hạn database connection.** Nhiều Pod có thể làm database quá tải. Tính tổng connection pool theo maxReplicas.
+**Scaling the API without bounding database connections.** Many Pods can overload the database. Size total connection pools against `maxReplicas`.
 
-**Chạy worker chỉ trong thread của request.** Pod restart sẽ làm mất công việc. Dùng outbox/queue và state bền vững.
+**Running workers only in request threads.** Pod restarts lose work. Use an outbox/queue and durable state.
 
-**Cấp cluster-admin cho broker.** Nếu broker chỉ cần tạo resource trong một namespace, quyền toàn cluster là quá rộng. Dùng Role/RoleBinding tối thiểu.
+**Granting `cluster-admin` to the broker.** If the broker only needs to create resources in one namespace, cluster-wide privileges are overly broad. Use minimal Roles/RoleBindings.
 
-**Cho rằng PDB bảo vệ mọi tình huống downtime.** PDB chỉ kiểm soát một số voluntary disruption qua Eviction API; cần replica, readiness, rollout strategy và HA ở database/provider.
+**Assuming a PDB prevents all downtime scenarios.** A PDB only controls certain voluntary disruptions via the Eviction API; you also need replicas, readiness, rollout strategies, and database/provider HA.
 
-**Chỉ kiểm tra Pod Running.** Pod Running không chứng minh catalog, authentication, provider operation hoặc binding hoạt động. Thực hiện OSB end-to-end test.
+**Checking only that Pods are `Running`.** Running Pods do not prove catalog, authentication, provider operations, or bindings work. Run OSB end-to-end tests.
 
-## 22. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 22. Deployment Principles in Spring Cloud Service Broker
 
-Hãy xem broker là một Spring Boot application triển khai OSB API và Kubernetes là runtime quản lý container. Đóng gói broker thành image bất biến, chạy bằng Deployment, expose qua Service và chỉ công bố HTTPS endpoint đến platform cần gọi. Dùng ConfigMap cho cấu hình thông thường, Secret/secret manager cho credentials, Actuator probes cho health và ServiceAccount tối thiểu theo nhu cầu provider.
+Treat the broker as a Spring Boot application implementing the OSB API and Kubernetes as the container runtime. Package the broker into an immutable image, run it with a Deployment, expose it via a Service, and publish HTTPS endpoints only to platforms that need to call them. Use ConfigMaps for standard configuration, Secrets/secret managers for credentials, Actuator probes for health, and minimal ServiceAccounts per provider needs.
 
-Giữ broker API stateless giữa các Pod. Lưu instance, binding, operation, idempotency và outbox trong kho dữ liệu bền vững; lưu credentials trong secret manager hoặc encrypted store. Với operation dài, dùng worker có lease và retry để phục hồi sau Pod restart. Thiết kế rolling update, graceful shutdown, PDB và HPA theo khả năng database cũng như rate limit provider.
+Keep the broker API stateless across Pods. Persist instances, bindings, operations, idempotency, and outbox records in a durable datastore; store credentials in a secret manager or encrypted store. For long-running operations, use workers with leases and retries to recover across Pod restarts. Design rolling updates, graceful shutdown, PDBs, and HPA around database capacity and provider rate limits.
 
-Cuối cùng, xác định rõ ai là OSB consumer. Cloud Foundry hoặc một platform tương thích có thể gọi broker đang chạy trên Kubernetes. Nếu Kubernetes cần tiêu thụ broker, phải cài hoặc xây dựng controller/client có hỗ trợ OSB; Kubernetes core không tự đảm nhiệm giao thức đó. Sự phân tách này giúp triển khai broker trên Kubernetes mà không buộc kiến trúc runtime phải phụ thuộc vào một kiểu platform consumer duy nhất.
+Finally, clearly identify who the OSB consumer is. Cloud Foundry or a compatible platform can call a broker running on Kubernetes. If Kubernetes must consume the broker, an OSB-capable controller/client must be installed or built; Kubernetes core does not assume that protocol itself. This separation allows deploying a broker on Kubernetes without coupling the runtime architecture to a single type of platform consumer.
 
-## Tài liệu tham khảo
+## References
 
 - [Open Service Broker API Specification](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md)
 - [Spring Cloud Open Service Broker](https://spring.io/projects/spring-cloud-open-service-broker/)
@@ -886,4 +886,3 @@ Cuối cùng, xác định rõ ai là OSB consumer. Cloud Foundry hoặc một p
 - [Kubernetes Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/)
 - [Kubernetes Pod Disruption Budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
 - [Retired Kubernetes Service Catalog project](https://github.com/kubernetes-retired/service-catalog)
-

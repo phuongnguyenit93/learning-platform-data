@@ -1,27 +1,27 @@
-# Giới hạn cardinality khi gắn nhãn theo queue hoặc khách hàng
+# Bounding Cardinality When Tagging by Queue or Customer
 
-> **Chương:** Quan sát hệ thống  
-> **Công nghệ:** Spring AMQP, RabbitMQ, Micrometer, Spring Boot Actuator, Prometheus và Grafana  
-> **Trọng tâm:** Kiểm soát số chuỗi thời gian (time series) khi metric có nhãn `queue`, `customerId`/`tenantId`, routing key hoặc các giá trị động; giữ được tín hiệu vận hành quan trọng mà không làm cạn tài nguyên ứng dụng, RabbitMQ và hệ thống giám sát.
+> **Chapter:** Observability  
+> **Technologies:** Spring AMQP, RabbitMQ, Micrometer, Spring Boot Actuator, Prometheus, and Grafana  
+> **Focus:** Controlling time series counts when metrics carry `queue`, `customerId`/`tenantId`, routing keys, or dynamic values; preserving critical operational signals without exhausting application, RabbitMQ, or monitoring resources.
 
-## 1. Tình huống: thêm một nhãn hữu ích, hệ thống giám sát bỗng quá tải
+## 1. Scenario: Adding One Helpful Label Overloads Monitoring
 
-Một nền tảng SaaS dùng Spring AMQP: `RabbitTemplate` gửi sự kiện đến exchange, RabbitMQ định tuyến qua binding vào queue, `@RabbitListener` nhận để cập nhật đơn hàng. Ban đầu dashboard chỉ có tỷ lệ xử lý thành công, lỗi, độ trễ và queue backlog. Để trả lời câu hỏi “khách hàng nào đang gây tải?”, lập trình viên thêm `customerId` vào mọi metric. Một nhóm khác dùng mỗi khách hàng một queue (`orders.tenant-12345`) và bật toàn bộ RabbitMQ per-queue metrics.
+A SaaS platform uses Spring AMQP: `RabbitTemplate` sends events to an exchange, RabbitMQ routes them via bindings into queues, and `@RabbitListener` consumes them to update orders. Initially dashboards show only success rate, errors, latency, and queue backlog. To answer "which customer is causing the load?", a developer adds `customerId` to every metric. Another team creates one queue per customer (`orders.tenant-12345`) and enables all RabbitMQ per-queue metrics.
 
-Ứng dụng vẫn xử lý message, nhưng Prometheus bắt đầu tăng memory/storage, query Grafana chậm, scrape kéo dài hoặc bị từ chối, dashboard khó đọc. Điều đáng chú ý: **vấn đề không nhất thiết do nhiều message**, mà do **quá nhiều tổ hợp giá trị nhãn khác nhau**.
+The application keeps processing messages, yet Prometheus starts consuming excessive memory/storage, Grafana queries crawl, scrapes slow down or get rejected, and dashboards become unreadable. Crucially: **the problem is not necessarily high message volume**, but **too many distinct label-value combinations**.
 
-Nguyên tắc của bài học:
+Core principles of this lesson:
 
-- **Metric** phù hợp với số lượng nhóm nhãn *ít, ổn định, dự đoán được*; dùng để tính tỷ lệ, độ trễ, SLO và cảnh báo tổng hợp.
-- **Trace** phù hợp phân tích một đường đi của message/operation; ID có thể có cardinality cao nhưng được **sampling, retention và kiểm soát truy cập**.
-- **Log/event audit** phù hợp truy tìm `messageId`, `operationId`, `customerId` cụ thể; truy vấn có lọc và chính sách bảo mật, không đẩy các ID này thành nhãn metric.
-- **RabbitMQ broker metrics** và **Spring AMQP application metrics** là hai nguồn khác nhau; phải giới hạn ở **cả hai phía**.
+- **Metrics** suit *small, stable, predictable* label sets; use them for rates, latency, SLOs, and aggregate alerts.
+- **Traces** suit analyzing one message/operation journey; IDs can be high-cardinality because they are governed by **sampling, retention, and access control**.
+- **Logs/event audits** suit looking up specific `messageId`, `operationId`, or `customerId` values with filtered queries and security policies rather than turning those IDs into metric labels.
+- **RabbitMQ broker metrics** and **Spring AMQP application metrics** are two independent sources; cardinality must be bounded on **both sides**.
 
-Sau bài này, bạn sẽ ước tính được cardinality, tìm ra nhãn nguy hiểm trong listener/template và queue metrics, viết `MeterFilter` giới hạn các chuỗi time series, thiết kế metric với phân nhóm khách hàng có giới hạn, cấu hình scrape RabbitMQ chọn lọc, và kiểm thử guardrail trước khi triển khai.
+After this lesson, you will be able to estimate cardinality, spot dangerous labels in listener/template and queue metrics, write `MeterFilter` rules to cap time series, design metrics with bounded customer segments, configure selective RabbitMQ scraping, and test guardrails before deployment.
 
-## 2. Cardinality là gì? Đừng nhầm với lượng message
+## 2. What Is Cardinality? Do Not Confuse It with Message Volume
 
-Prometheus lưu một time series theo tổ hợp **tên metric + toàn bộ nhãn và giá trị nhãn**. Với cùng một metric:
+Prometheus stores one time series per unique combination of **metric name + all label keys and values**. Within the same metric:
 
 ```prometheus
 app_amqp_delivery_attempts_total{service="orders",outcome="success",tier="premium"} 1500
@@ -29,53 +29,53 @@ app_amqp_delivery_attempts_total{service="orders",outcome="failure",tier="premiu
 app_amqp_delivery_attempts_total{service="orders",outcome="success",tier="standard"} 8400
 ```
 
-Ba dòng trên là **ba time series**, dù cùng tên metric. Thêm một giá trị mới của nhãn vào tổ hợp mà trước đây chưa có sẽ tạo một chuỗi khác. `customerId=customer-42` là một giá trị; `customerId=customer-43` là một giá trị khác. `queue=orders.tenant-42` và `queue=orders.tenant-43` cũng vậy.
+Those three lines are **three time series**, even with the same metric name. Adding any unseen label value creates another series. `customerId=customer-42` is one value; `customerId=customer-43` is another. So are `queue=orders.tenant-42` and `queue=orders.tenant-43`.
 
-Trong mô hình tệ nhất, ước lượng:
+In a worst-case estimate:
 
 \[
 N_{\mathrm{series}} \approx N_{\mathrm{queue}}\times N_{\mathrm{tenant}}\times N_{\mathrm{outcome}}\times N_{\mathrm{instance}}\times N_{\mathrm{metric\ variants}}
 \]
 
-Giả sử có **300 queue động**, **400 khách hàng**, **2 kết quả** và **3 instance**; một histogram có **10 bucket cộng `_sum`/`_count`** (12 biến thể). Nếu *mọi* tổ hợp đều xuất hiện, có thể lên đến:
+Suppose there are **300 dynamic queues**, **400 customers**, **2 outcomes**, and **3 instances**; a histogram adds **10 buckets plus `_sum`/`_count`** (12 variants). If *every* combination occurs, it can reach:
 
 \[
 300 \times 400 \times 2 \times 3 \times 12 = 8{,}640{,}000\ \text{time series}
 \]
 
-Đây là **giới hạn trên minh họa**, không phải phép đo RabbitMQ hay dự báo chắc chắn: nếu mỗi queue chỉ phục vụ một tenant, số tổ hợp thực tế thấp hơn. Nhưng khi có nhiều phiên bản pod, cluster, zone, metric và thời gian sử dụng, số series hoạt động và số series *churn* trong lịch sử vẫn có thể rất lớn. Cardinality là số **tổ hợp nhãn đã được tạo**, không đơn thuần bằng số message mỗi giây.
+This is an **illustrative upper bound**, not a RabbitMQ measurement or guaranteed outcome: if each queue serves only one tenant, real combinations are smaller. Still, across pod rollouts, clusters, zones, multiple metrics, and retention windows, active series and historical *churn* series can become huge. Cardinality counts **distinct label combinations created**, not messages per second.
 
-### 2.1. Churn: nhãn đổi liên tục còn nguy hiểm hơn nhãn luôn nhiều
+### 2.1. Churn: Constantly Changing Labels Are Even Worse Than Merely Large Sets
 
-Ví dụ mỗi request tạo một reply queue tên `amq.gen-*`, hoặc mỗi lần ứng dụng khởi động sinh một `AnonymousQueue` tên `spring.gen-*`. Sau khi queue cũ bị xóa, metric có nhãn tên queue đó có thể vẫn hiện diện trong TSDB suốt thời gian retention; queue mới lại tạo chuỗi mới. Dù cùng lúc chỉ có 50 queue, vài ngàn queue đã sinh–xóa trong một ngày vẫn làm tăng số chuỗi từng được ghi, kích thước index và chi phí ghi/đọc.
+Suppose every request creates a reply queue `amq.gen-*`, or every app restart creates an `AnonymousQueue` named `spring.gen-*`. Even after the old queue is deleted, series tagged with that queue name remain in the TSDB for the retention window while new queues spawn fresh series. With only 50 live queues at a time, a few thousand queues created and deleted per day still inflate total series written, index size, and read/write cost.
 
-Nhãn theo thời gian như `timestamp`, `messageId`, `correlationId`, `orderId`, `requestId`, URL có ID hoặc routing key mang tenant ID là dấu hiệu **không phù hợp để làm nhãn metric**. Thậm chí một định danh được hash cũng có cardinality tương đương nếu mỗi ID cho ra một hash khác nhau.
+Time-varying labels such as `timestamp`, `messageId`, `correlationId`, `orderId`, `requestId`, URLs with IDs, or routing keys embedding tenant IDs are **unsuitable as metric labels**. Even hashing an identifier yields the same cardinality if every ID hashes to a distinct value.
 
-### 2.2. Histogram làm số series tăng thêm
+### 2.2. Histograms Multiply Series Further
 
-Một `Timer` chỉ có `count`/`sum` thường có ít chuỗi hơn so với bật percentile histogram với nhiều bucket. Với Prometheus classic histogram, mỗi bộ nhãn được nhân ra các chuỗi `_bucket{le="..."}`, `_count`, `_sum`. Thêm `tenantId` vào histogram độ trễ listener vì vậy có thể đắt hơn nhiều so với thêm nhãn đó vào một counter. **Hãy quyết định nhãn trước, rồi mới quyết định bucket**; dùng SLO bucket cho những timer thật sự cần phân vị tổng hợp.
+A `Timer` with only `count`/`sum` produces far fewer series than enabling percentile histograms with many buckets. With classic Prometheus histograms, every label set is multiplied across `_bucket{le="..."}`, `_count`, and `_sum`. Adding `tenantId` to a listener latency histogram is therefore much costlier than adding it to a counter. **Finalize labels before choosing buckets**; reserve SLO buckets for timers that genuinely need aggregated percentiles.
 
-## 3. Phân loại nhãn: cái gì được phép, cái gì không?
+## 3. Classifying Labels: What Is Allowed and What Is Not?
 
-Một **label policy** là hợp đồng giữa đội ứng dụng và đội vận hành. Mỗi nhãn cần có: mục đích truy vấn, tập giá trị tối đa, cách sinh, người chịu trách nhiệm và hành vi khi phát hiện giá trị lạ.
+A **label policy** is a contract between application and operations teams. Every label needs a query purpose, max value bound, generation mechanism, owner, and fallback behavior when unexpected values appear.
 
-| Nhãn dự kiến | Đánh giá | Cách dùng phù hợp |
+| Proposed label | Assessment | Appropriate usage |
 | --- | --- | --- |
-| `service`, `environment`, `region` | Thường **thấp** và ổn định. | Dùng nhãn chung nếu danh sách được quản lý. |
-| `operation` như `publish`, `consume`, `retry`, `dead_letter` | **Thấp** nếu enum cố định. | Hữu ích cho latency/error-rate theo thao tác. |
-| `outcome` như `success`, `failure`, `duplicate` | **Thấp** nếu whitelist. | Rất phù hợp để alert theo lỗi. |
-| `queue_class` như `orders`, `payments`, `notifications` | **Thấp** nếu taxonomy được chốt. | Khuyến nghị thay vì tên queue có suffix tenant. |
-| `queue` | **Có điều kiện**. | Chỉ dùng khi số queue tên tĩnh nhỏ và có quota; không dùng cho queue tạm/động. |
-| `listenerId` | **Có điều kiện**. | Giữ ID ổn định theo nhóm consumer, không lồng customer ID vào tên bean/listener. |
-| `routing_key` | **Có điều kiện**. | Chỉ an toàn nếu key thuộc danh sách hữu hạn; nguy hiểm nếu key chứa ID. |
-| `tenant_tier` (`free`, `standard`, `premium`, `other`) | **Thấp** sau khi chuẩn hóa/whitelist. | Giải đáp SLO theo phân khúc mà không lộ ID thật. |
-| `customerId`, `tenantId`, `orderId`, `messageId`, `correlationId` | **Cao/không giới hạn**. | Dùng trong log có kiểm soát, trace hoặc kho audit; **không dùng metric labels**. |
-| `exception` | **Có điều kiện**. | Dùng lớp lỗi/nhóm lỗi đã giới hạn; không dùng toàn bộ exception message chứa ID. |
-| `error_message`, `payload`, `sql`, `url` có tham số động | **Không phù hợp**. | Không gắn vào metric; vừa cardinality cao vừa có nguy cơ lộ dữ liệu. |
+| `service`, `environment`, `region` | Typically **low** and stable. | Safe shared labels when lists are governed. |
+| `operation` like `publish`, `consume`, `retry`, `dead_letter` | **Low** if fixed enum. | Useful for latency/error rate by operation. |
+| `outcome` like `success`, `failure`, `duplicate` | **Low** if allowlisted. | Ideal for error-rate alerts. |
+| `queue_class` like `orders`, `payments`, `notifications` | **Low** once taxonomy is fixed. | Recommended instead of tenant-suffixed queue names. |
+| `queue` | **Conditional**. | Use only for small, static, quota-controlled queue sets; never for ephemeral/dynamic queues. |
+| `listenerId` | **Conditional**. | Keep IDs stable per consumer group; never embed customer IDs in bean/listener names. |
+| `routing_key` | **Conditional**. | Safe only if drawn from a finite list; dangerous when keys contain IDs. |
+| `tenant_tier` (`free`, `standard`, `premium`, `other`) | **Low** after normalization/allowlist. | Answers segment SLOs without exposing real IDs. |
+| `customerId`, `tenantId`, `orderId`, `messageId`, `correlationId` | **High / unbounded**. | Use in controlled logs, traces, or audit stores; **never as metric labels**. |
+| `exception` | **Conditional**. | Use bounded error classes/families; never raw exception messages containing IDs. |
+| `error_message`, `payload`, `sql`, parameterized `url` | **Unsuitable**. | Never put in metrics; both high cardinality and data-leak risk. |
 
-**Không đủ chỉ giới hạn số nhãn:** một metric có 2 nhãn (`queue`, `customerId`) vẫn có thể gây bão series, trong khi metric có 5 nhãn mà mọi giá trị đều là enum nhỏ có thể ổn. Cần kiểm soát **số giá trị *và* số tổ hợp**.
+**Limiting label count alone is not enough:** a metric with just 2 labels (`queue`, `customerId`) can still cause a series storm, whereas a metric with 5 small enum labels stays tiny. Control **value counts *and* their Cartesian product**.
 
-## 4. Quan sát hai tầng: Spring AMQP và RabbitMQ không tự chia sẻ ngân sách nhãn
+## 4. Two-Layer Visibility: Spring AMQP and RabbitMQ Do Not Automatically Share a Label Budget
 
 ```mermaid
 flowchart LR
@@ -92,44 +92,44 @@ flowchart LR
     L -.-> OT
 ```
 
-### 4.1. Micrometer timer truyền thống của listener
+### 4.1. Legacy Listener Micrometer Timer
 
-Khi dùng Spring AMQP AMQP 0-9-1 với Micrometer và `MeterRegistry` phù hợp, listener container có thể xuất timer **`spring.rabbitmq.listener`** (tên Micrometer trước khi được chuẩn hóa sang định dạng Prometheus), với các tag như:
+When using Spring AMQP AMQP 0-9-1 with Micrometer and a suitable `MeterRegistry`, the listener container can emit **`spring.rabbitmq.listener`** (Micrometer name before Prometheus normalization), with tags such as:
 
-- `listenerId`: ID listener/container.
-- `queue`: queue name hoặc danh sách queue tùy kiểu container/batch.
-- `result`: `success` hoặc `failure`.
-- `exception`: ví dụ `none` hoặc `ListenerExecutionFailedException`.
+- `listenerId`: listener/container ID.
+- `queue`: queue name or queue list depending on container/batch mode.
+- `result`: `success` or `failure`.
+- `exception`: e.g. `none` or `ListenerExecutionFailedException`.
 
-Nếu `@RabbitListener(id="orders-main", queues="orders.main")` dùng queue **cố định**, các nhãn này tương đối ổn định. Nếu mỗi tenant tạo `@RabbitListener` hoặc queue riêng tên `orders.tenant-<id>`, cả `queue` và đôi khi `listenerId` sẽ tăng không giới hạn. Thuộc tính `micrometerTags` cũng có thể gây lỗi nếu gắn nhãn lấy trực tiếp từ customer ID.
+If `@RabbitListener(id="orders-main", queues="orders.main")` uses a **static** queue, those tags stay stable. If every tenant gets a `@RabbitListener` or queue named `orders.tenant-<id>`, `queue` and sometimes `listenerId` grow without bound. `micrometerTags` can also misbehave if populated directly from customer IDs.
 
-### 4.2. Micrometer Observation hiện đại dùng **tên/tag khác**
+### 4.2. Modern Micrometer Observation Uses **Different Names and Tags**
 
-Với Spring AMQP 3.x/4.x, khi bật **`observationEnabled`** trên `RabbitTemplate` hoặc listener container factory, Observation quản lý timer và trace; các Micrometer timer cũ của thành phần tương ứng **không chạy song song** theo mặc định đó.
+In Spring AMQP 3.x/4.x, enabling **`observationEnabled`** on `RabbitTemplate` or listener container factories lets Observation manage timers and traces; the corresponding legacy Micrometer timers **do not run alongside** by default.
 
-Theo bộ observation convention của Spring AMQP, các meter có thể mang tên `spring.rabbit.listener` và `spring.rabbit.template` (khác tên `spring.rabbitmq.listener` ở cơ chế timer cũ). Các low-cardinality key điển hình bao gồm:
+Per Spring AMQP's observation conventions, meters may be named `spring.rabbit.listener` and `spring.rabbit.template` (distinct from legacy `spring.rabbitmq.listener`). Typical low-cardinality keys include:
 
-| Thành phần Observation | Metric | Nhãn cần kiểm soát |
+| Observation component | Metric | Labels to watch |
 | --- | --- | --- |
-| Listener | `spring.rabbit.listener` | `messaging.destination.name` (tên queue), `spring.rabbit.listener.id`. |
+| Listener | `spring.rabbit.listener` | `messaging.destination.name` (queue name), `spring.rabbit.listener.id`. |
 | Template | `spring.rabbit.template` | `messaging.destination.name` (exchange), `messaging.rabbitmq.destination.routing_key`, `spring.rabbit.template.name`. |
 
-**Bẫy phổ biến:** producer gọi `rabbitTemplate.convertAndSend("", "orders.tenant-" + tenantId, body)` với default exchange. Dù application không tự gắn `tenantId`, nhãn **`messaging.rabbitmq.destination.routing_key`** của template Observation có thể chứa nguyên queue name động. Với listener, `messaging.destination.name` chứa queue name động. Vì vậy cần rà soát **cả nhãn do framework tự sinh**, không chỉ nhãn tự thêm.
+**Common trap:** a producer calls `rabbitTemplate.convertAndSend("", "orders.tenant-" + tenantId, body)` on the default exchange. Even though the app added no custom `tenantId` tag, template Observation's **`messaging.rabbitmq.destination.routing_key`** can capture the entire dynamic queue name. On listeners, `messaging.destination.name` captures the dynamic queue name. Review **framework-generated tags too**, not only custom tags.
 
-Tùy phiên bản Spring AMQP, lớp Observation và convention có thể có tên/tag khác nhau. Hãy kiểm tra đúng **metric đã được xuất từ ứng dụng thực** thay vì viết policy `MeterFilter` theo một tên không có thật. Đừng bật cả timer cũ và observation theo hai cấu hình riêng rồi đếm cùng một phép đo hai lần.
+Depending on Spring AMQP version, Observation classes and conventions can name metrics/tags differently. Inspect **actual metrics exported by your running app** before writing `MeterFilter` policies against assumed names. Never enable both legacy timers and Observation in two configs and count the same operation twice.
 
-### 4.3. Broker exporter: per-object queue metrics là một nguồn bùng nổ khác
+### 4.3. Broker Exporter: Per-Object Queue Metrics Are Another Explosion Source
 
-Plugin `rabbitmq_prometheus` có endpoint `/metrics` **tổng hợp** theo mặc định: dữ liệu được gom theo metric family thay vì tạo nhãn riêng cho mọi queue/connection. Ngược lại, `/metrics/per-object` xuất **rất nhiều metric cho từng resource**, nên tốn cả **CPU serialization của RabbitMQ** lẫn bộ nhớ/TSDB phía Prometheus khi số queue lớn. `/metrics/detailed` hỗ trợ chọn *chỉ một số family/virtual host/queue regex* cần thiết.
+The `rabbitmq_prometheus` plugin serves `/metrics` **aggregated** by default: stats are rolled up by metric family instead of labeling every queue or connection individually. By contrast, `/metrics/per-object` emits **many metrics per resource**, costing both **RabbitMQ serialization CPU** and Prometheus memory/TSDB storage when queues are numerous. `/metrics/detailed` lets you select *only specific families/virtual hosts/queue regexes* you need.
 
-**Cấp giảm cardinality đúng là ngay từ nơi sinh dữ liệu.** Một `MeterFilter` trong Spring Boot **không kiểm soát được metric** do plugin RabbitMQ ở process broker xuất. Ngược lại, việc đổi `/metrics/per-object` thành `/metrics` **không sửa nhãn customer ID** mà ứng dụng Java tạo qua Micrometer.
+**The right place to cut cardinality is at the source.** A Spring Boot `MeterFilter` **cannot control metrics** emitted by the RabbitMQ plugin in the broker process. Conversely, switching `/metrics/per-object` to `/metrics` **does not fix `customerId` labels** emitted by your Java app through Micrometer.
 
-## 5. Anti-pattern: mỗi khách hàng một queue và một time series riêng
+## 5. Anti-Pattern: One Queue and One Time Series Per Customer
 
-Giả sử producer Spring AMQP dùng default exchange và queue đặt theo tenant:
+Suppose a Spring AMQP producer uses the default exchange and per-tenant queue names:
 
 ```java
-// Ví dụ KHÔNG KHUYẾN NGHỊ để minh họa cardinality.
+// NOT RECOMMENDED example to illustrate cardinality.
 public void publishToTenant(RabbitTemplate template, String tenantId,
                             String payload) {
     String queueName = "orders.tenant-" + tenantId;
@@ -137,9 +137,9 @@ public void publishToTenant(RabbitTemplate template, String tenantId,
 }
 ```
 
-Tại broker, có thể tạo hàng ngàn queue `orders.tenant-...`. Tại app, nếu timer/observation ghi `routing_key` hay `queue` nguyên bản, số series tăng theo số tenant. Nếu listener hoặc job tạo một bean/container cho mỗi tenant, `listenerId` cũng có thể tăng theo. Việc sử dụng tên queue để phân vùng dữ liệu là quyết định **topology** riêng: có thể có lý do cách ly/throughput, nhưng đòi hỏi ngân sách và lifecycle queue. **Không nên mặc định tiếp tục dùng tên queue đó làm dimension của mọi metric.**
+On the broker, this can spawn thousands of `orders.tenant-...` queues. In the app, if timers/observations record raw `routing_key` or `queue`, series scale with tenants. If listeners or jobs create one bean/container per tenant, `listenerId` scales too. Using queue names for data partitioning is a separate **topology** choice with isolation/throughput trade-offs and queue lifecycle budgets. **Do not automatically mirror those per-tenant queue names into dimensions of every metric.**
 
-### 5.1. Cách thiết kế thay thế khi không bắt buộc phải có queue riêng
+### 5.1. Alternative Design When Per-Customer Queues Are Not Required
 
 ```text
                              orders.events (exchange)
@@ -150,18 +150,18 @@ Tại broker, có thể tạo hàng ngàn queue `orders.tenant-...`. Tại app, 
                                      |
                        @RabbitListener - worker pool
                                      |
-                         App xử lý tenantId trong payload
+                         App handles tenantId inside the payload
 ```
 
-Một queue/chùm queue theo **loại công việc** giúp số queue ổn định. Các sự kiện vẫn có `tenantId` cho kiểm tra quyền, phân vùng nghiệp vụ và truy vết, nhưng **metric chỉ dùng `queue_class=orders`, `tier=premium|standard|other`, `outcome=...`**. Không đưa `tenantId` vào nhãn metric. Nếu cần cách ly tài nguyên per-tenant, hãy cân nhắc vhost/queue/quota riêng có chủ đích và giải pháp đo theo từng tenant **ở kho dữ liệu/audit chuyên biệt**, thay vì histogram cho mọi tenant trên Prometheus chung.
+One queue or a small set of queues by **work type** keeps queue counts stable. Events still carry `tenantId` for authorization, business routing, and tracing, while **metrics use only `queue_class=orders`, `tier=premium|standard|other`, `outcome=...`**. Keep `tenantId` out of metric labels. When per-tenant resource isolation is genuinely required, use deliberate vhost/queue/quota isolation and track per-tenant stats **in a dedicated audit/analytics store** instead of per-tenant histograms in shared Prometheus.
 
-### 5.2. Đừng dùng kết quả hash làm “nhãn cardinality thấp”
+### 5.2. Do Not Treat Hashes as "Low-Cardinality Labels"
 
-Ví dụ `tenantHash = sha256(tenantId)` vẫn cho ra **một giá trị khác nhau cho mỗi tenant**. Cần tạo **nhóm hữu hạn** (`tier`, `plan`, `workload`, `bucket=00..15`) thay vì định danh. Hash thành 16 bucket chỉ giảm cardinality nếu thực sự **lấy `hash mod 16`** và chấp nhận dữ liệu đã tổng hợp; bucket không thể dùng để xác định chính xác tenant nào lỗi.
+For example, `tenantHash = sha256(tenantId)` still yields **a distinct value per tenant**. Create **finite buckets** (`tier`, `plan`, `workload`, `bucket=00..15`) instead of unique identifiers. Hashing into 16 buckets only bounds cardinality if you truly **take `hash mod 16`** and accept aggregated data; buckets cannot pinpoint which exact tenant failed.
 
-## 6. Ví dụ Spring AMQP: metric theo phân khúc khách hàng hữu hạn
+## 6. Spring AMQP Example: Metrics by Bounded Customer Tier
 
-Giả sử ứng dụng dùng `spring-boot-starter-amqp`, `spring-boot-starter-actuator` và một backend Micrometer/Prometheus được cấu hình phù hợp; broker có queue cố định `orders.created`. Ta muốn đo **số attempt xử lý và thời gian xử lý** theo tier, kết quả. Chỉ hai nhãn `tier` và `outcome` có số giá trị hữu hạn. Ví dụ dùng Spring Boot 3.x/4.x với API Micrometer phổ biến:
+Suppose the app uses `spring-boot-starter-amqp`, `spring-boot-starter-actuator`, and a configured Micrometer/Prometheus backend, with static queue `orders.created` on the broker. We want to measure **processing attempts and processing duration** by tier and outcome. Only two bounded labels—`tier` and `outcome`—are used. Example with Spring Boot 3.x/4.x and standard Micrometer APIs:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -184,19 +184,19 @@ public class OrdersMetricsListener {
 
     @RabbitListener(id = "orders-created", queues = "orders.created")
     public void receive(Message message) {
-        // Header này chỉ được dùng để phân nhóm metric, không để cấp quyền.
+        // This header is ONLY for metric bucketing, not authorization.
         String tier = allowedTier(message.getMessageProperties()
                 .getHeaders().get("tenantTier"));
         Timer.Sample sample = Timer.start(registry);
         String outcome = "success";
 
         try {
-            // Service thật cần transaction dữ liệu + idempotency theo operationId.
+            // Real service needs data transaction + idempotency by operationId.
             business.processIdempotently(message);
         }
         catch (RuntimeException ex) {
             outcome = "failure";
-            throw ex; // Spring listener container xử lý retry/ack/DLQ.
+            throw ex; // Spring listener container handles retry/ack/DLQ.
         }
         finally {
             sample.stop(Timer.builder("app.amqp.orders.handler.duration")
@@ -213,28 +213,28 @@ public class OrdersMetricsListener {
         if ("premium".equals(rawValue)) return "premium";
         if ("standard".equals(rawValue)) return "standard";
         if ("free".equals(rawValue)) return "free";
-        return "other"; // Không tạo tag từ giá trị không biết trước.
+        return "other"; // Never create tags from unknown values.
     }
 }
 ```
 
-`OrderBusinessService` là service nghiệp vụ do ứng dụng cung cấp; ví dụ tập trung vào instrument, không triển khai database. Dù message gắn `tenantTier="customer-123456"`, hàm `allowedTier()` chuyển thành `other` **chứ không tạo nhãn mới**. Trong production, tier nên lấy từ nguồn dữ liệu đáng tin hoặc được kiểm tra độc lập, bởi một header producer có thể giả mạo tier; **phân loại metric không phải phân quyền khách hàng**.
+`OrderBusinessService` is an application-provided business service; this example focuses on instrumentation without implementing persistence. Even if a message sets `tenantTier="customer-123456"`, `allowedTier()` maps it to `other` **without spawning a new label**. In production, obtain tier from trusted metadata or validate it independently, because a producer header can be spoofed; **metric bucketing is not customer authorization**.
 
-Phân biệt **attempt counter** với **business success counter**: listener chạy lại sau redelivery có thể tăng số attempt, dù idempotent service chỉ commit một lần. Điều này không sai nếu metric được đặt tên và diễn giải là số *delivery attempts*. Muốn đếm số tác động nghiệp vụ duy nhất, hãy tăng counter tại đường xử lý **sau khi đã xác định commit lần đầu** hoặc đo từ dữ liệu nghiệp vụ, không dùng `@RabbitListener` invocation count để suy ra số đơn hàng đã được thanh toán.
+Distinguish **attempt counters** from **business success counters**: a listener re-running after redelivery increments attempts even if the idempotent service commits only once. That is accurate if the metric is named and interpreted as *delivery attempts*. To count unique business effects, increment a counter **only when the first commit succeeds** or measure from business tables—never infer paid order counts from `@RabbitListener` invocations.
 
-### 6.1. Ước lượng series của ví dụ
+### 6.1. Estimating Series in This Example
 
-Với `tier` trong `{premium, standard, free, other}` và `outcome` trong `{success, failure}`: tối đa **4 × 2 = 8 tổ hợp nhãn trên mỗi metric** trước các nhãn hạ tầng cố định như `service`/`instance`. Nếu bật 10 bucket histogram và `_count`/`_sum`, phần histogram có thể lên tới khoảng `8 × 12 = 96` chuỗi mỗi instance (tùy backend/phiên bản/config). Con số này dễ dự toán hơn việc tăng theo hàng chục nghìn `customerId`.
+With `tier` in `{premium, standard, free, other}` and `outcome` in `{success, failure}`: at most **4 × 2 = 8 label combinations per metric** before fixed infrastructure labels like `service`/`instance`. With 10 histogram buckets plus `_count`/`_sum`, the histogram produces around `8 × 12 = 96` series per instance (depending on backend/version/config). That budget is predictable unlike scaling with tens of thousands of `customerId` values.
 
-### 6.2. Biểu đồ và alert không cần biết tên khách hàng
+### 6.2. Dashboards and Alerts Do Not Need Customer Names
 
-Mức tải theo tier, tỷ lệ thất bại hay độ trễ p95 theo service/region là đủ cho phần lớn SLO vận hành. Khi một tier có vấn đề, có thể nhảy từ trace sample sang log, truy vấn theo `operationId`/`customerId` trong kho audit **có phân quyền** để xác định tenant cụ thể. Không tạo một chuỗi thời gian trên Prometheus cho mỗi khách hàng chỉ để tiện drill-down.
+Load by tier, failure rates, and p95 latency by service/region suffice for most operational SLOs. When a tier degrades, jump from a sample trace to logs and query `operationId`/`customerId` in an **access-controlled** audit store to identify the affected tenant. Never create one Prometheus time series per customer just for drill-down convenience.
 
-## 7. Đặt guardrail trong Micrometer: đừng đợi tới lúc Prometheus chết
+## 7. Setting Guardrails in Micrometer: Don't Wait Until Prometheus Dies
 
-`MeterFilter` giúp loại bỏ, đổi nhãn hoặc hạn chế số lượng meter **trong ứng dụng**. Đây là lớp phòng vệ bổ sung sau khi thiết kế low-cardinality tag chuẩn, không phải giải pháp để duy trì một mô hình nhãn không giới hạn.
+`MeterFilter` drops, rewrites tags on, or caps meters **inside the application**. It is a safety net behind clean low-cardinality tag design, not a license to keep an unbounded tagging scheme.
 
-### 7.1. Loại bỏ nhãn ID nguy hiểm khỏi toàn bộ metric
+### 7.1. Stripping Dangerous ID Tags from All Metrics
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -251,9 +251,9 @@ public class CardinalityGuardConfig {
 }
 ```
 
-Trong Spring Boot có Micrometer auto-configuration, bean `MeterFilter` được đăng ký với registry thích hợp. `ignoreTags(...)` là biện pháp **cứu nguy** khi thư viện cũ vô tình thêm những nhãn đó; tốt hơn vẫn là không thêm chúng ngay từ instrumentation. Tên tag **phân biệt chính xác**: `tenantId` khác `tenant_id`, nên cần kiểm tra thật trong `/actuator/prometheus`.
+In Spring Boot with Micrometer auto-configuration, `MeterFilter` beans register automatically on the registry. `ignoreTags(...)` is a **lifesaver** when a legacy library accidentally attaches those tags; it is still better not to emit them at all. Tag names are **case- and format-sensitive**: `tenantId` differs from `tenant_id`, so inspect `/actuator/prometheus` directly.
 
-### 7.2. Giới hạn số giá trị `queue` cho timer cũ và Observation
+### 7.2. Capping `queue` Values on Legacy Timers and Observation
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -277,9 +277,9 @@ public class ListenerQueueCardinalityCap {
 }
 ```
 
-Giới hạn `32` **chỉ là con số lab**, không phải ngưỡng chuẩn của Spring/RabbitMQ. Tùy tải mà đặt ngân sách. `maximumAllowableTags` từ chối **meter mới** dùng giá trị nhãn vượt giới hạn; nó **không gom phần còn lại thành `other`**, không tự xóa các meter đã tạo và không giới hạn những metric có tên khác. Nếu dùng `MeterFilter.deny()` mà không theo dõi, bạn có thể **mất quan sát của queue mới** sau khi đã chạm trần. Hãy coi sự kiện vượt budget là lỗi cấu hình cần alert và sửa tại nguồn.
+The limit `32` is **a lab number only**, not a universal Spring/RabbitMQ default. Budget according to your workload. `maximumAllowableTags` rejects **new meters** whose tag values exceed the cap; it **does not fold excess values into `other`**, does not remove already-registered meters, and does not cap differently named metrics. Using `MeterFilter.deny()` unmonitored can **blind you to new queues** once the cap hits. Treat cap-breach events as configuration bugs that trigger alerts and get fixed at the source.
 
-### 7.3. Chuẩn hóa nhãn routing key do template tạo
+### 7.3. Normalizing Template-Emitted Routing Key Labels
 
 ```java
 @Bean
@@ -294,38 +294,38 @@ MeterFilter normalizeObservedRoutingKeys() {
 }
 ```
 
-Bean ví dụ nằm trong một Spring `@Configuration` đã import `MeterFilter`, dùng Java 17+. Đây là biện pháp **giảm cardinality của nhãn metric**, **không đổi routing key thật** mà RabbitMQ dùng. Nhược điểm là mọi key ngoài whitelist trở thành `other`; cần quyết định có mất khả năng xem lỗi theo key chi tiết không. `replaceTagValues` hoạt động theo **tag key** trên registry, nên kiểm tra ảnh hưởng nếu các thư viện khác cũng dùng key này. Với Observation custom convention, ưu tiên tạo low-cardinality key value ngay từ đầu; giữ ID chi tiết trong trace/log thay vì dùng `MeterFilter` để sửa sau.
+This example bean lives in a Spring `@Configuration` importing `MeterFilter`, using Java 17+. It **reduces metric label cardinality** without **changing the real routing key** used by RabbitMQ. The trade-off is that un-allowlisted keys collapse into `other`; decide whether losing per-key error visibility is acceptable. `replaceTagValues` applies across the **tag key** on the registry, so check whether other libraries share that key. With Observation custom conventions, prefer emitting low-cardinality values upfront and keeping granular IDs in traces/logs rather than patching afterward with `MeterFilter`.
 
-### 7.4. Dùng `MeterFilter` đúng thứ tự và kiểm chứng kết quả
+### 7.4. Ordering `MeterFilter`s and Verifying Output
 
-`MeterFilter` được áp dụng theo thứ tự trong registry; các filter có thể kết hợp làm đổi tên, bỏ tag, thay giá trị hoặc deny meter. Đừng cài nhiều bean `MeterFilter` mâu thuẫn rồi tưởng việc map chắc chắn xảy ra theo một thứ tự chưa được kiểm soát. Trên hệ thống thực, kiểm tra tên/nhãn trong output và làm integration test với `SimpleMeterRegistry` hoặc exporter test để chắc **số series đạt budget**.
+`MeterFilter`s apply sequentially in the registry; combined filters can rename, strip tags, rewrite values, or deny meters. Never register conflicting `MeterFilter` beans assuming an uncontrolled ordering. In real systems, inspect exported names/tags and write integration tests using `SimpleMeterRegistry` or exporter tests to verify **series stay within budget**.
 
-**Không áp dụng trực tiếp:** `MeterFilter` này không loại bỏ khách hàng khỏi log/traces, không giảm số queue RabbitMQ thật, không hạn chế per-object metrics do broker xuất và không tự giới hạn số time series cũ đã được lưu trong Prometheus.
+**What `MeterFilter` does NOT do:** these filters do not scrub customers from logs/traces, reduce actual RabbitMQ queues, restrict broker-exported per-object metrics, or purge old time series already stored in Prometheus.
 
-## 8. RabbitMQ Prometheus plugin: chọn tổng hợp thay vì xuất toàn bộ queue
+## 8. RabbitMQ Prometheus Plugin: Prefer Aggregated Over Full Queue Export
 
-RabbitMQ có plugin `rabbitmq_prometheus`, thường lắng nghe trên port `15692` sau khi bật. Ví dụ quản trị viên lab:
+RabbitMQ ships the `rabbitmq_prometheus` plugin, typically listening on port `15692` once enabled. Lab admin commands:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
 curl -fsS http://localhost:15692/metrics | head
 ```
 
-Đây là lệnh minh họa; không mở cổng exporter ra Internet. Với môi trường thật, giới hạn network access/HTTP/TLS cho Prometheus và kiểm soát scrape credential theo topology.
+These commands are illustrative; never expose exporter ports to the Internet. In real deployments, restrict network access/HTTP/TLS for Prometheus and secure scrape credentials per topology.
 
-### 8.1. So sánh ba endpoint
+### 8.1. Comparing Three Endpoints
 
-| Endpoint | Đặc điểm | Nên dùng khi |
+| Endpoint | Characteristics | When to use |
 | --- | --- | --- |
-| `/metrics` | **Aggregated** theo mặc định; kích thước phản hồi tương đối ổn định khi queue/connection tăng. | Monitoring toàn cụm, alert cơ bản và dashboard production. |
-| `/metrics/per-object` | Trả metric từng queue/connection/channel và nhiều resource; payload và CPU serialize có thể cực lớn. | Điều tra ngắn hạn ở môi trường nhỏ, sau khi cân nhắc chi phí; tránh scrape diện rộng thường xuyên. |
-| `/metrics/detailed` | Chỉ trả những metric **family** và `vhost`/`queue` được chọn qua query parameter. | Khi thật sự cần backlog/consumer per-queue cho một tập queue quan trọng đã giới hạn. |
+| `/metrics` | **Aggregated** by default; response size stays fairly stable as queues/connections grow. | Cluster-wide monitoring, baseline alerts, and production dashboards. |
+| `/metrics/per-object` | Emits metrics per queue/connection/channel and other resources; payload and serialization CPU can be huge. | Short-term debugging in small environments after weighing cost; avoid frequent broad scraping. |
+| `/metrics/detailed` | Returns only the **families** and `vhost`/`queue` filters passed via query parameters. | When per-queue backlog/consumer counts are genuinely needed for a small bounded list of critical queues. |
 
-Không đặt `prometheus.return_per_object_metrics = true` chỉ để có tên queue trong mọi biểu đồ; tùy chọn này biến **ngay cả `/metrics`** thành metric từng resource và có thể gây tải lớn. Queue động theo tenant dễ khiến Prometheus và RabbitMQ cùng chịu chi phí cao.
+Never set `prometheus.return_per_object_metrics = true` merely to get queue names on every chart; that option turns **even `/metrics`** into per-resource metrics and can impose heavy load. Dynamic per-tenant queues quickly overload both Prometheus and RabbitMQ.
 
-### 8.2. Cấu hình Prometheus: toàn cụm + một số queue ưu tiên
+### 8.2. Prometheus Config: Cluster Aggregate + Selected Critical Queues
 
-Ví dụ một `prometheus.yml` tối giản với **hai scrape job** trên cùng RabbitMQ exporter. Chỉ scrape chi tiết **hai queue tĩnh** `orders.critical` và `payments.critical`:
+Minimal `prometheus.yml` example with **two scrape jobs** hitting the same RabbitMQ exporter, scraping detailed metrics only for **two static queues** `orders.critical` and `payments.critical`:
 
 ```yaml
 scrape_configs:
@@ -346,88 +346,88 @@ scrape_configs:
       - targets: ["rabbitmq:15692"]
 ```
 
-`family`/`vhost`/`queue` là query parameters được `/metrics/detailed` hỗ trợ trong các phiên bản RabbitMQ hiện đại; cần xác minh phiên bản thực tế. Một queue regex hẹp giúp tránh trả metric cho hàng ngàn queue có tenant suffix. Metric của endpoint detailed có thể dùng prefix **`rabbitmq_detailed_`**, nên khi viết PromQL/dashboard phải xem tên metric thật sau khi scrape.
+`family`/`vhost`/`queue` are query parameters supported by `/metrics/detailed` in modern RabbitMQ versions; verify against your deployed version. A tight `queue` regex prevents exporting metrics for thousands of tenant-suffixed queues. Metrics from `/metrics/detailed` typically use the **`rabbitmq_detailed_`** prefix, so confirm actual metric names after scraping before writing PromQL/dashboards.
 
-**Quan trọng:** `params.queue` lọc theo regex **tên queue thật**, không tự nhóm tên về `orders`. Nếu mục tiêu là tổng quan theo `queue_class`, tạo metric nhóm có tập giá trị hữu hạn ở ứng dụng hoặc xây pipeline aggregate được kiểm soát; không tự biến tất cả queue động thành một nhãn `queue=orders` trong scrape mà không xử lý việc va chạm các sample cùng labelset.
+**Important:** `params.queue` filters by **actual queue name** regex; it does not collapse names into `orders`. If you need a `queue_class` overview, emit a bounded group metric from the app or use a controlled aggregation pipeline—never rewrite all dynamic queues into `queue=orders` during scraping without handling sample collisions on identical labelsets.
 
-### 8.3. Khi bắt buộc cần đo một queue/tenant cụ thể
+### 8.3. When Measuring a Specific Queue or Tenant Is Mandatory
 
-Có những tình huống SLA yêu cầu cảnh báo backlog riêng cho một tenant rất quan trọng. Hãy chọn **danh sách tenant/queue có giới hạn và được xét duyệt**, hoặc chạy một hệ thống giám sát/tài khoản/bộ lưu trữ tách biệt với ngân sách riêng. Với toàn bộ tenant dài hạn, cân nhắc thu thập metric tổng hợp vào database/warehouse chuyên biệt có khả năng truy vấn theo tenant hoặc pipeline tổng hợp định kỳ, thay vì phát time series per-tenant cho mỗi histogram ở Prometheus.
+Sometimes an SLA requires dedicated backlog alerts for a flagship tenant. Maintain a **small, approved, bounded list of tenants/queues**, or run a dedicated monitoring stack/tenant store with its own budget. For long-term analytics across all tenants, aggregate metrics into a warehouse/analytics database supporting per-tenant queries or periodic rollups rather than emitting per-tenant histograms in shared Prometheus.
 
-## 9. Trace và log giúp điều tra từng khách hàng mà không tăng metric cardinality
+## 9. Traces and Logs Let You Investigate Individual Customers Without Raising Metric Cardinality
 
-Một event cần mang `operationId`, `messageId`, `correlationId` hoặc `customerId` để truy vết là điều hợp lý. **Sai lầm là gắn toàn bộ thành labels cho mọi meter.** Kết hợp các tín hiệu như sau:
+Events naturally carry `operationId`, `messageId`, `correlationId`, or `customerId` for traceability. **The mistake is attaching all of them as labels on every meter.** Combine signals like this:
 
 ```mermaid
 flowchart TD
-    A["Alert: error rate của orders > SLO"] --> B["Dashboard: service, region, tier"]
-    B --> C["Trace mẫu: operationId / span"]
-    C --> D["Log/audit có phân quyền: customerId, messageId"]
-    D --> E["Sửa lỗi hoặc replay/idempotent xử lý"]
+    A["Alert: orders error rate > SLO"] --> B["Dashboard: service, region, tier"]
+    B --> C["Sample trace: operationId / span"]
+    C --> D["Access-controlled logs/audit: customerId, messageId"]
+    D --> E["Fix bug or replay/idempotent reprocessing"]
 ```
 
-Trong Micrometer Observation, khái niệm **low-cardinality KeyValues** phục vụ metric; các thông tin **high-cardinality** thích hợp cho trace context/span attributes khi được sampling và có chính sách riêng. **Đừng nhầm rằng mọi attribute của trace đều trở thành metric label**: điều này phụ thuộc bridge/exporter/convention và cần được kiểm chứng. Không thêm customer ID vào **service name, span name hoặc metric tag**; các tên đó nên ổn định.
+In Micrometer Observation, **low-cardinality KeyValues** feed metrics; **high-cardinality** details belong in trace contexts/span attributes governed by sampling and retention policies. **Never assume trace attributes never leak into metric labels**: that depends on your bridge/exporter/conventions and must be verified. Never embed customer IDs in **service names, span names, or metric tags**; keep those stable.
 
-Ví dụ log ứng dụng có thể ghi `operationId`, `queueClass`, `outcome`, `traceId` cho một message thất bại, nhưng phải **sanitize và redaction**, giới hạn truy cập, tránh ghi token/password/PII đầy đủ. Cấu hình sampling, retention và quyền truy vấn cho traces/logs vì cardinality cao ở đây vẫn có chi phí lưu trữ; nó chỉ là công cụ **phù hợp về hình thức dữ liệu**, không phải “miễn phí”.
+Application logs can record `operationId`, `queueClass`, `outcome`, and `traceId` on failed messages, provided they are **sanitized and redacted**, access-controlled, and free of tokens/passwords/full PII. Configure sampling, retention, and query permissions for traces/logs because high cardinality still incurs storage costs there—it is simply **the right data shape**, not "free".
 
-### 9.1. Không dựa vào message ID như nhãn của exemplar tùy tiện
+### 9.1. Do Not Abuse Message IDs as Arbitrary Label Substitutes in Exemplars
 
-Prometheus exemplars có thể giúp liên kết một điểm đo histogram với trace ID từ mẫu truy vết, nhưng **trace ID trong exemplar khác với một label của time series**. Dùng cơ chế exemplar/tracing được exporter hỗ trợ; không tự thêm `traceId`/`spanId` vào nhãn counter/histogram vì như vậy vẫn tạo series vô hạn.
+Prometheus exemplars link a histogram observation to a sampled trace ID, yet **a trace ID in an exemplar is not a time-series label**. Use exporter-supported exemplar/tracing mechanisms; never inject `traceId`/`spanId` into counter/histogram labels, which still spawns infinite series.
 
-### 9.2. Truy vết qua RabbitTemplate và @RabbitListener
+### 9.2. Tracing Across `RabbitTemplate` and `@RabbitListener`
 
-Khi bật Spring AMQP Observation cho producer/listener, tracing có thể truyền context qua message headers và tạo span gửi/nhận. Cần lựa chọn sampling/propagator nhất quán giữa các service, đặc biệt khi đi qua retry, DLQ, Shovel/Federation. Có thể ghi dấu retry, redelivery và queue trong span/log, nhưng **không dùng redelivery count hoặc message ID làm metric label**. Nếu sinh một span trên mỗi delivery, hãy kiểm soát sampling và không suy số span bằng số business effect chính xác.
+When Spring AMQP Observation is enabled on producer and listener, tracing propagates context via message headers and emits send/receive spans. Align sampling and propagators across services, especially across retries, DLQs, and Shovel/Federation. You can annotate spans/logs with retry, redelivery, and queue info, but **never use redelivery count or message ID as metric labels**. When emitting one span per delivery, control sampling and do not equate span counts with exact business side effects.
 
-## 10. Dashboard và cảnh báo không cần tạo một chuỗi cho mỗi khách hàng
+## 10. Dashboards and Alerts Without One Series Per Customer
 
-Mục tiêu giám sát nên xuất phát từ câu hỏi vận hành, không xuất phát từ khả năng thêm một tag bất kỳ.
+Monitoring design should start from operational questions, not from every tag you happen to have available.
 
-| Câu hỏi | Metric/nhãn đề xuất | Tránh |
+| Question | Recommended metric / label | Avoid |
 | --- | --- | --- |
-| Listener nào lỗi nhiều? | Failure/attempt theo `service`, `listener_group`, `outcome`. | `messageId`, exception message. |
-| Tier khách hàng nào có độ trễ cao? | Histogram/timer theo `tenant_tier` enum, `service`. | `customerId` thực. |
-| Broker có nghẽn toàn cụm không? | RabbitMQ `/metrics` tổng hợp: publish/deliver/ack, connections, ready/unacked. | Scrape toàn bộ per-object dù không dùng. |
-| Queue quan trọng nào đang tích backlog? | `/metrics/detailed` giới hạn `queue` chính, `vhost`, `family`. | Mọi reply queue/anonymous queue. |
-| Một message bị retry bao nhiêu lần? | Log/trace/audit theo `operationId`, DLQ headers, bounded retry counters. | Một time series theo ID. |
-| Customer cụ thể có SLA riêng? | Bảng số liệu theo tenant trong warehouse hoặc subset tenant được duyệt/budget. | Cardinality không giới hạn trong Prometheus chung. |
+| Which listener is failing most? | Failures/attempts by `service`, `listener_group`, `outcome`. | `messageId`, raw exception message. |
+| Which customer tier sees high latency? | Histograms/timers by `tenant_tier` enum, `service`. | Raw `customerId`. |
+| Is the broker congested cluster-wide? | Aggregated RabbitMQ `/metrics`: publish/deliver/ack, connections, ready/unacked. | Scraping full per-object unused. |
+| Which critical queue is backing up? | `/metrics/detailed` scoped to key `queue`, `vhost`, `family`. | All reply queues / anonymous queues. |
+| How many times was one message retried? | Logs/traces/audit by `operationId`, DLQ headers, bounded retry counters. | One time series per ID. |
+| Does one VIP customer have a dedicated SLA? | Per-tenant table in a warehouse or a budgeted/approved subset. | Unbounded cardinality in shared Prometheus. |
 
-### 10.1. PromQL đo mức độ sử dụng TSDB
+### 10.1. PromQL to Measure TSDB Usage
 
-Các truy vấn sau là **gợi ý chẩn đoán**, phải đối chiếu metric có thật ở Prometheus đang vận hành:
+These queries are **diagnostic hints**; verify actual metric names in your running Prometheus:
 
 ```promql
-# Số series hiện diện theo tên metric tại thời điểm truy vấn (có thể đắt).
+# Active series count by metric name at query time (can be expensive).
 topk(20, count by (__name__) ({__name__=~"spring_rabbit.*|app_amqp_.*"}))
 
-# Số giá trị queue đang xuất hiện trong một metric đã chọn.
+# Distinct queue values appearing in a selected metric.
 count(count by (queue) (spring_rabbitmq_listener_seconds_count))
 
-# Số queue/tier kết hợp trong một metric tự tạo.
+# Queue/tier combinations in a custom metric.
 count(app_amqp_orders_delivery_attempts_total)
 ```
 
-Tên Prometheus của Micrometer timer thường có hậu tố như `_seconds_count`, `_seconds_sum`, nhưng tên chính xác phụ thuộc exporter và cấu hình observation. Truy vấn `count by(queue)` chỉ có ý nghĩa nếu metric đó thực sự có label `queue`; ở observation mới, label có thể là tên chuẩn hóa của `messaging.destination.name`, nên phải kiểm tra output trước khi viết PromQL. Truy vấn `count` với hàng triệu series cũng tốn tài nguyên: dùng trong điều tra có kiểm soát hoặc xây recording rule với phạm vi giới hạn.
+Prometheus names for Micrometer timers typically add suffixes like `_seconds_count` and `_seconds_sum`, though exact names depend on exporter and Observation settings. `count by (queue)` only works if that metric actually has a `queue` label; in newer Observation, the label may be the normalized form of `messaging.destination.name`, so check live output first. Running `count` across millions of series is itself expensive: run carefully during investigations or use scoped recording rules.
 
-### 10.2. Cảnh báo bảo vệ pipeline monitoring
+### 10.2. Alerts Protecting the Monitoring Pipeline
 
-Theo dõi số **active series**, **series created/churn**, memory TSDB/ingester, scrape duration, scrape payload, scrape sample count, số lần scrape failed, remote write backlog, CPU của RabbitMQ plugin và lỗi từ `MeterFilter` guardrail (nếu có instrumentation riêng). Một scrape bị từ chối vì vượt `sample_limit` **không có nghĩa hệ thống ứng dụng đang khỏe**; nó có thể là dấu hiệu quan sát đã bị mù.
+Watch **active series**, **series creation/churn rate**, TSDB/ingester memory, scrape duration, scrape payload size, scrape sample count, scrape failures, remote-write backlog, RabbitMQ plugin CPU, and `MeterFilter` guardrail rejections (if instrumented). A scrape rejected for exceeding `sample_limit` **does not mean the app is healthy**—it means observability just went blind.
 
-Không chỉ tăng `sample_limit`/RAM/retention để chữa triệu chứng; hãy tìm nhãn phát sinh mới và khôi phục schema metric có số giá trị hữu hạn. Thiết lập ngân sách cho **từng service, từng registry, từng exporter, từng cluster và toàn bộ hệ thống**.
+Never treat symptoms merely by raising `sample_limit`/RAM/retention; find the newly exploding label and restore a bounded metric schema. Set budgets **per service, per registry, per exporter, per cluster, and system-wide**.
 
-## 11. Kiểm thử cardinality trước khi đưa vào production
+## 11. Testing Cardinality Before Production
 
-### 11.1. Thử với 10, 100, 1.000 khách hàng ảo
+### 11.1. Testing with 10, 100, and 1.000 Synthetic Customers
 
-1. Dùng một queue cố định và metric kiểu `tier/outcome`; phát message với 10, 100, 1.000 giá trị `customerId` khác nhau nhưng chỉ vài tier hợp lệ.
-2. Kiểm tra số tổ hợp nhãn metric **không tăng tuyến tính theo số customer ID**; với 4 tier × 2 outcome, trần logic là 8 bộ nhãn trên một metric cho mỗi instance trước các nhãn hạ tầng.
-3. Thử header tier không hợp lệ/giá trị ngẫu nhiên; mọi giá trị lạ phải thành `other`, không tạo một series mới cho mỗi chuỗi.
-4. Thử listener với queue `spring.gen-*` hoặc `amq.gen-*` và đo hậu quả nếu bật tag queue tự động; xác nhận policy cắt bỏ hoặc chỉ thu ở subset cho phép.
-5. Bật rồi tắt Observation để đối chiếu tên/tag xuất hiện; không suy hai chế độ cho ra cùng tên metric.
-6. Với broker có nhiều queue demo, so sánh thời gian/kích thước trả về của `/metrics`, `/metrics/per-object`, `/metrics/detailed` nhưng chỉ thử với tải an toàn, không gây quá tải cluster thật.
+1. Use one static queue and `tier/outcome` metrics; send messages with 10, 100, and 1.000 distinct `customerId` values mapped to only a few valid tiers.
+2. Verify metric label combinations **do not scale linearly with customer IDs**; with 4 tiers × 2 outcomes, the logical cap is 8 labelsets per metric per instance before infrastructure labels.
+3. Send invalid/random tier headers; all unexpected values must map to `other` without creating one series per string.
+4. Test a listener with `spring.gen-*` or `amq.gen-*` queues and measure what happens if automatic queue tagging is enabled; confirm policies strip or allowlist them.
+5. Toggle Observation on and off to compare emitted names/tags; never assume both modes emit identical metric names.
+6. Against a broker with many demo queues, compare latency/response sizes of `/metrics`, `/metrics/per-object`, and `/metrics/detailed` at safe load without stressing a live cluster.
 
-### 11.2. Test trực tiếp bằng SimpleMeterRegistry
+### 11.2. Direct Unit Test with `SimpleMeterRegistry`
 
-Mã JUnit 5 minh họa giới hạn cardinality của **custom metric** ở mục 6; không cần RabbitMQ thật vì đang kiểm thử cách map tag:
+JUnit 5 snippet verifying bounded cardinality for the **custom metric** in Section 6; no live RabbitMQ needed since we are testing tag mapping:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -464,54 +464,54 @@ class BoundedTenantTagTest {
 }
 ```
 
-Test trên xác minh **thiết kế nhãn có hữu hạn giá trị**, không kiểm tra transport RabbitMQ hay hiệu quả của `MeterFilter` dùng trong runtime. Muốn bảo vệ ứng dụng thật, thêm integration test với cấu hình registry/Actuator chính thức và nhìn vào số series được xuất trên endpoint `/actuator/prometheus`.
+This test verifies **bounded label design**, not RabbitMQ transport or runtime `MeterFilter` behavior. To protect the real app, add an integration test loading your real Actuator/registry config and inspect series counts exposed at `/actuator/prometheus`.
 
-### 11.3. Cảnh báo khi vượt ngân sách
+### 11.3. Alerting When Budgets Are Exceeded
 
-Khi phát hiện queue mới hoặc số nhãn thực vượt budget, các lựa chọn hợp lý là: từ chối **ghi metric mới** bằng guardrail và tạo alert riêng; map giá trị không thuộc whitelist về `other`; sửa instrument tại nguồn; hoặc thiết kế một pipeline audit/warehouse riêng cho per-tenant. **Không tự âm thầm mất metric và tiếp tục cho rằng SLO đang đầy đủ.**
+When new queues or tag values exceed budget, sensible choices are: reject **registering new metrics** via guardrails and fire a dedicated alert; fold non-allowlisted values into `other`; fix instrumentation at the source; or route per-tenant analytics into a dedicated audit/warehouse pipeline. **Never silently drop metrics while assuming SLO coverage remains intact.**
 
-## 12. Quy trình khắc phục khi cardinality đã tăng quá cao
+## 12. Remediation Workflow When Cardinality Has Already Exploded
 
 ```mermaid
 flowchart TD
-    A["TSDB/scrape tăng đột biến"] --> B["Khoanh metric và label gây tăng"]
-    B --> C{"Nguồn metric?"}
-    C -->|"Spring AMQP / Micrometer"| D["Bỏ ID tag, whitelist tier, MeterFilter"]
-    C -->|"RabbitMQ plugin"| E["Ưu tiên /metrics, detailed chỉ queue cần thiết"]
-    D --> F["So sánh số series trước/sau và độ chính xác alert"]
+    A["TSDB/scrape surge"] --> B["Isolate surging metric and label"]
+    B --> C{"Metric source?"}
+    C -->|"Spring AMQP / Micrometer"| D["Remove ID tags, tier allowlist, MeterFilter"]
+    C -->|"RabbitMQ plugin"| E["Prefer /metrics, detailed only for critical queues"]
+    D --> F["Compare before/after series counts and alert accuracy"]
     E --> F
-    F --> G["Sửa dashboard/recording rules + kiểm soát retention"]
+    F --> G["Update dashboards/recording rules + manage retention"]
 ```
 
-1. **Phát hiện:** xác định service/exporter nào tăng sample, series count, scrape duration hoặc remote write backlog.
-2. **Khoanh vùng:** xem tên metric và các nhãn có nhiều giá trị, đặc biệt `queue`, `routing_key`, `customerId`, `messageId`, `exception`, `listenerId` và `instance` phát sinh động.
-3. **Phân biệt nguồn:** nếu do Spring AMQP, sửa instrumentation/Observation convention/`MeterFilter`; nếu do RabbitMQ, chỉnh scrape endpoint và hạn chế per-object.
-4. **Bảo vệ dịch vụ:** nếu monitoring đang làm tăng CPU/memory quá mức, giảm scrape phạm vi/tần suất có kiểm soát và bảo vệ những alert quan trọng trước.
-5. **Đổi metric schema:** áp dụng nhãn bounded, chạy kiểm thử, sửa PromQL và dashboard tương ứng; ghi rõ semantic thay đổi trong runbook.
-6. **Đối soát:** dữ liệu cũ có nhãn mới/nhãn cũ cùng tồn tại đến khi retention hết; không giả định số series lưu trữ giảm ngay sau deploy. Nếu cần xử lý TSDB retention, tuân theo chính sách của đội giám sát.
+1. **Detect:** identify which service/exporter jumped in samples, series count, scrape duration, or remote-write backlog.
+2. **Isolate:** inspect metric names and high-cardinality labels—especially `queue`, `routing_key`, `customerId`, `messageId`, `exception`, `listenerId`, and dynamic `instance`.
+3. **Separate source:** if from Spring AMQP, fix instrumentation/Observation conventions/`MeterFilter`; if from RabbitMQ, switch scrape endpoints and restrict per-object exports.
+4. **Protect services:** if monitoring itself drives excessive CPU/memory, narrow scrape scope/frequency deliberately and keep critical alerts alive first.
+5. **Roll out bounded schema:** apply bounded tags, run tests, update PromQL and dashboards, and document semantic changes in runbooks.
+6. **Reconcile:** old and new label schemas coexist until retention expires; do not expect stored series counts to drop instantly upon deploy. Follow monitoring team policy if TSDB compaction/deletion is needed.
 
-## 13. Checklist thiết kế cho hệ thống Spring AMQP đa khách hàng
+## 13. Design Checklist for Multi-Tenant Spring AMQP Systems
 
-Trước khi gắn một nhãn mới vào `RabbitTemplate`, `@RabbitListener`, retry/DLQ timer hoặc RabbitMQ exporter, trả lời:
+Before adding any new label to `RabbitTemplate`, `@RabbitListener`, retry/DLQ timers, or the RabbitMQ exporter, answer:
 
-1. **Nhãn có bao nhiêu giá trị tối đa?** Có thật là enum/queue tĩnh, hay tên động sinh từ `tenantId`/`operationId`?
-2. **Số tổ hợp sau khi nhân?** Tính thêm instance, region, outcome, exception group và histogram buckets.
-3. **Nhãn đó có cần trong mọi metric không?** Nếu chỉ cần điều tra một customer, dùng log/trace/audit có phân quyền.
-4. **Producer có routing key động không?** `RabbitTemplate` Observation có thể thêm routing key làm low-cardinality key mặc định; kiểm tra tên/tag thực tế.
-5. **Listener có queue động không?** Tên queue `spring.gen-*`, `amq.gen-*` và queue per-tenant không phù hợp làm nhãn toàn cục.
-6. **Broker đang scrape endpoint nào?** `/metrics` tổng hợp hay `/metrics/per-object` tất cả queues? Có thể chọn `/metrics/detailed` theo family và regex hẹp không?
-7. **Guardrail hiện có là gì?** Whitelist nhãn, `MeterFilter`, quota series/samples và alert khi vượt giới hạn; ai chịu trách nhiệm cập nhật policy?
-8. **Độ tin cậy nghiệp vụ có được đo đúng?** Delivery attempts khác số business side effect; duplicate/redelivery không phải số đơn hàng mới.
-9. **Bảo mật dữ liệu đã được xem xét?** Tên tenant/queue hoặc nhãn customer ID có thể là dữ liệu nội bộ/PII, không nên phát cho mọi người có quyền đọc Prometheus.
+1. **How many distinct values can this label reach?** Is it truly a static enum/queue, or dynamically built from `tenantId`/`operationId`?
+2. **What is the multiplied combination count?** Include instances, regions, outcomes, exception groups, and histogram buckets.
+3. **Is this label needed on every metric?** If it is only for investigating one customer, use access-controlled logs/traces/audits.
+4. **Does the producer use dynamic routing keys?** `RabbitTemplate` Observation may attach routing key as a default low-cardinality key; verify real exported names/tags.
+5. **Does the listener use dynamic queues?** `spring.gen-*`, `amq.gen-*`, and per-tenant queues do not belong as global metric labels.
+6. **Which endpoint is the broker scraped on?** Aggregated `/metrics` or `/metrics/per-object` across all queues? Can `/metrics/detailed` scope by family and tight regex?
+7. **What guardrails exist?** Tag allowlists, `MeterFilter`, series/sample quotas, and budget-breach alerts—and who owns policy updates?
+8. **Is business reliability measured accurately?** Delivery attempts differ from business side effects; duplicates/redeliveries are not new orders.
+9. **Is data privacy addressed?** Tenant/queue names or customer IDs may be internal/PII and should not be broadcast to everyone with Prometheus read access.
 
-**Kết luận:** Khi dùng Spring AMQP để tích hợp RabbitMQ, metric chỉ phát huy giá trị nếu nhãn có **cardinality dự đoán được**. Queue tĩnh, `listener_group`, `outcome` và phân khúc khách hàng hữu hạn có ích cho SLO; tên queue tạm, routing key động, `customerId`, `messageId` và correlation ID có thể làm số time series tăng theo quy mô dữ liệu. Hãy giữ định danh chi tiết trong log/trace/audit, giới hạn nhãn Micrometer **ngay tại application**, và chọn RabbitMQ `/metrics` tổng hợp hoặc `/metrics/detailed` có lọc thay vì scrape per-object toàn diện. Như vậy hệ thống vừa nhìn thấy được tình trạng publish, consume, retry, DLQ và latency, vừa tránh để chính hệ thống quan sát trở thành điểm nghẽn.
+**Conclusion:** When integrating RabbitMQ with Spring AMQP, metrics remain valuable only while label **cardinality stays predictable**. Static queues, `listener_group`, `outcome`, and finite customer tiers power reliable SLOs; ephemeral queue names, dynamic routing keys, `customerId`, `messageId`, and correlation IDs cause time series to grow with data volume. Keep granular identifiers in logs/traces/audits, cap Micrometer labels **inside the application**, and choose RabbitMQ aggregated `/metrics` or filtered `/metrics/detailed` over blanket per-object scraping. That gives full visibility into publishing, consumption, retries, DLQs, and latency without turning observability itself into the bottleneck.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP — Micrometer Integration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer.html): timer `spring.rabbitmq.listener`, tag `listenerId`, `queue`, `result`, `exception`.
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): bật Observation cho `RabbitTemplate` và listener container, custom convention.
-- [Spring AMQP — Generated Micrometer Observation Documentation](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): tên metric `spring.rabbit.listener`, `spring.rabbit.template` và low-cardinality keys.
-- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): `ignoreTags`, `replaceTagValues`, `maximumAllowableTags` và lọc theo tên metric.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics`, `/metrics/per-object`, `/metrics/detailed`, lựa chọn metric family và ảnh hưởng đến broker/TSDB.
-- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): quyết định các chiều nhãn metric có ý nghĩa.
-- [Prometheus — Storage](https://prometheus.io/docs/prometheus/latest/storage/): đặc điểm time series TSDB, retention và ảnh hưởng tới tài nguyên.
+- [Spring AMQP — Micrometer Integration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer.html): `spring.rabbitmq.listener` timer and `listenerId`, `queue`, `result`, `exception` tags.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): enabling Observation on `RabbitTemplate` and listener containers, custom conventions.
+- [Spring AMQP — Generated Micrometer Observation Documentation](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): `spring.rabbit.listener`, `spring.rabbit.template` metric names and low-cardinality keys.
+- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): `ignoreTags`, `replaceTagValues`, `maximumAllowableTags`, and name-based filtering.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics`, `/metrics/per-object`, `/metrics/detailed`, metric family selection, and impact on broker/TSDB.
+- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): choosing meaningful metric dimensions.
+- [Prometheus — Storage](https://prometheus.io/docs/prometheus/latest/storage/): TSDB time series characteristics, retention, and resource impact.

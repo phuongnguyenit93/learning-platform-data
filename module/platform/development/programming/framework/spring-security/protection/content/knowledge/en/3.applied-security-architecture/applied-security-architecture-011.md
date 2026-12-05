@@ -1,133 +1,133 @@
-# Kiểm tra phạm vi áp dụng với ERROR, FORWARD và ASYNC dispatch
+# Checking Protection Scope for ERROR, FORWARD, and ASYNC Dispatches
 
-> **Chương:** Kiến trúc áp dụng  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Học viên cấu hình Servlet và Reactive, kiểm thử kịch bản tấn công web và chẩn đoán xung đột khi triển khai.  
-> **Vấn đề:** Trên Servlet, cùng một HTTP request có thể trải qua `REQUEST`, `ERROR`, `FORWARD` hoặc `ASYNC` dispatch. Nếu Spring Security được đăng ký hoặc cấu hình matcher không đúng, trang lỗi có thể biến 404 thành 302; forward đến controller quản trị có thể bypass quyền; response async có thể mất SecurityContext.
+> **Chapter:** Applied Security Architecture  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defenses in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure Servlet and Reactive, test web attack scenarios, and diagnose deployment conflicts.  
+> **Problem:** On Servlet, a single HTTP request can traverse `REQUEST`, `ERROR`, `FORWARD`, or `ASYNC` dispatches. If Spring Security is registered or its matchers are configured poorly, an error page can turn a 404 into a 302; a forward to an admin controller can bypass authorization; and an async response can lose `SecurityContext`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt các kiểu `jakarta.servlet.DispatcherType`: REQUEST, ERROR, FORWARD, ASYNC và INCLUDE.
-2. Mô tả **hai điều kiện độc lập**: Servlet container có gọi security filter cho dispatcher type đó không, và security chain/authorization rule nào được chọn khi nó được gọi.
-3. Nêu nguyên nhân lỗi gốc 404/500 có thể biến thành redirect 302/403 khi error dispatch sang `/error`.
-4. Giải thích vì sao `dispatcherTypeMatchers(FORWARD).permitAll()` quá rộng có thể vượt ranh giới authorization.
-5. Thiết kế ngoại lệ giới hạn dispatcher type **và URL đích**, thay vì permit mọi ERROR/FORWARD/ASYNC.
-6. Hiểu Servlet async redispatch, `Callable`, `DeferredResult`, `SecurityContextHolder` và context propagation qua executor.
-7. Phân biệt `OncePerRequestFilter` skip dispatch với Servlet filter registration.
-8. Liên hệ CSRF, CORS, HTTP firewall, security headers, CSP/HSTS và session với các pha dispatch.
-9. Viết kiểm thử MockMvc và real HTTP integration cho dispatch và response; phân biệt những gì một mock test không chứng minh.
-10. Hiểu WebFlux dùng Reactor Context và WebFilters, **không có Servlet DispatcherType**.
+1. Distinguish `jakarta.servlet.DispatcherType` values: `REQUEST`, `ERROR`, `FORWARD`, `ASYNC`, and `INCLUDE`.
+2. Describe **two independent gates**: whether the Servlet container invokes security filters for that dispatcher type, and which security chain/authorization rule is selected when it does.
+3. Explain why an original 404/500 error can turn into a 302 redirect or 403 when an error dispatches to `/error`.
+4. Explain why an overly broad `dispatcherTypeMatchers(FORWARD).permitAll()` can bypass authorization boundaries.
+5. Design exceptions scoped by both dispatcher type **and target URL**, instead of permitting all `ERROR`/`FORWARD`/`ASYNC`.
+6. Understand Servlet async redispatch, `Callable`, `DeferredResult`, `SecurityContextHolder`, and context propagation across executors.
+7. Distinguish `OncePerRequestFilter` dispatch skipping from Servlet filter registration.
+8. Connect CSRF, CORS, HTTP firewall, security headers, CSP/HSTS, and sessions with dispatch phases.
+9. Write MockMvc and live HTTP integration tests for dispatches and responses; distinguish what a mock test does not prove.
+10. Understand that WebFlux uses Reactor Context and WebFilters, and **has no Servlet `DispatcherType`**.
 
-## 2. DispatcherType mô tả điều gì?
+## 2. What Does `DispatcherType` Describe?
 
-Servlet API cho phép chuyển request giữa các thành phần trong server mà không cần browser gửi một HTTP request mới. `HttpServletRequest.getDispatcherType()` cho biết pha xử lý hiện tại.
+The Servlet API lets the server transfer requests across internal components without the browser sending a new HTTP request. `HttpServletRequest.getDispatcherType()` reports the current processing phase.
 
-| Giá trị | Khi phát sinh | Ví dụ |
+| Value | When it occurs | Example |
 |---|---|---|
-| `REQUEST` | Servlet container nhận HTTP request ban đầu | `GET /account`, `POST /api/orders` |
-| `ERROR` | Container dispatch đến error page/handler theo cấu hình | Handler gây 404/500 rồi đến `/error` |
-| `FORWARD` | Servlet hoặc MVC chuyển nội bộ sang resource khác | `RequestDispatcher.forward(...)`, `forward:/admin/report` hoặc forward tới JSP |
-| `ASYNC` | Servlet async processing thực hiện redispatch | `Callable`/`DeferredResult` hoàn tất rồi quay lại MVC |
-| `INCLUDE` | Container include nội dung của một Servlet/JSP khác | JSP hoặc Servlet `RequestDispatcher.include(...)` |
+| `REQUEST` | Servlet container receives the initial HTTP request | `GET /account`, `POST /api/orders` |
+| `ERROR` | Container dispatches to a configured error page/handler | Handler produces 404/500 then dispatches to `/error` |
+| `FORWARD` | Servlet or MVC internally forwards to another resource | `RequestDispatcher.forward(...)`, `forward:/admin/report`, or forwarding to a JSP |
+| `ASYNC` | Servlet async processing triggers a redispatch | `Callable`/`DeferredResult` completes and returns to MVC |
+| `INCLUDE` | Container includes output of another Servlet/JSP | JSP or Servlet `RequestDispatcher.include(...)` |
 
-Những lưu ý cốt lõi:
+Core notes:
 
-- **FORWARD không phải HTTP reverse proxy forward.** Header `Forwarded` hoặc `X-Forwarded-Proto` không biến request thành `DispatcherType.FORWARD`.
-- **ASYNC không phải mọi hoạt động bất đồng bộ.** Một service `@Async` hay một `CompletableFuture` chạy trên thread khác không tự biến HTTP request thành Servlet ASYNC redispatch.
-- **ERROR không xuất hiện trên mọi 404/500.** Controller có thể trả `ResponseEntity.notFound()` hoặc `@ControllerAdvice` xử lý lỗi trực tiếp mà không có container error dispatch.
-- **INCLUDE có semantics riêng.** Không áp dụng tự động cùng ngoại lệ authorization như FORWARD.
+- **`FORWARD` is not an HTTP reverse proxy forward.** Headers like `Forwarded` or `X-Forwarded-Proto` do not turn a request into `DispatcherType.FORWARD`.
+- **`ASYNC` is not every asynchronous operation.** An `@Async` service or a `CompletableFuture` running on another thread does not automatically turn an HTTP request into a Servlet ASYNC redispatch.
+- **`ERROR` does not happen on every 404/500.** A controller can return `ResponseEntity.notFound()` or `@ControllerAdvice` can handle errors directly without a container error dispatch.
+- **`INCLUDE` has its own semantics.** Do not blindly grant it the same authorization exceptions as `FORWARD`.
 
-### 2.1. Đường đi mẫu
+### 2.1. Sample Flows
 
 ```mermaid
 flowchart TD
-    A["HTTP request từ client"] --> B["Servlet REQUEST"]
-    B --> C{"Handler xử lý thế nào?"}
-    C -- "Trả response" --> D["Hoàn tất"]
-    C -- "Forward nội bộ" --> E["Servlet FORWARD"]
+    A["HTTP request from client"] --> B["Servlet REQUEST"]
+    B --> C{"How does handler respond?"}
+    C -- "Returns response" --> D["Complete"]
+    C -- "Internal forward" --> E["Servlet FORWARD"]
     E --> D
     C -- "Servlet async" --> F["Callable / DeferredResult / AsyncContext"]
-    F --> G["ASYNC redispatch (khi có)"]
+    F --> G["ASYNC redispatch (when present)"]
     G --> D
-    C -- "Lỗi được container dispatch" --> H["Servlet ERROR → /error"]
+    C -- "Error dispatched by container" --> H["Servlet ERROR → /error"]
     H --> D
 ```
 
-Sơ đồ là minh họa, không khẳng định mọi request đi qua các nhánh hoặc luôn có chính xác một redispatch. Container, MVC exception resolver, framework và response commit ảnh hưởng đường đi thực tế.
+This diagram is illustrative and does not claim every request visits these branches or triggers exactly one redispatch. Containers, MVC exception resolvers, framework versions, and response commits affect the real path.
 
-## 3. Hai cổng độc lập quyết định security có bảo vệ dispatch
+## 3. Two Independent Gates Decide Whether Security Protects a Dispatch
 
-**Cổng thứ nhất: Filter registration ở Servlet container.** `DelegatingFilterProxy` cần được map tới dispatcher type hiện tại. Nếu container không gọi filter cho FORWARD, các rule FORWARD trong Spring Security DSL sẽ không được thực thi ở pha này.
+**First gate: Filter registration in the Servlet container.** `DelegatingFilterProxy` must be mapped to the current dispatcher type. If the container does not invoke the filter for `FORWARD`, Spring Security DSL `FORWARD` rules never execute during that phase.
 
-**Cổng thứ hai: Spring Security chain/rule matching.** Khi proxy được gọi, `FilterChainProxy` dùng matcher để chọn `SecurityFilterChain` đầu tiên khớp. Những filter bên trong chain và `AuthorizationFilter` sau đó áp policy theo request.
+**Second gate: Spring Security chain/rule matching.** When the proxy is invoked, `FilterChainProxy` uses matchers to select the first matching `SecurityFilterChain`. Filters inside that chain and `AuthorizationFilter` then enforce policies on the request.
 
 ```mermaid
 flowchart TD
-    A["REQUEST / ERROR / FORWARD / ASYNC"] --> B{"Container gọi security filter cho loại dispatch này?"}
-    B -- "Không" --> N["Bỏ qua Spring Security chain ở pha dispatch"]
-    B -- "Có" --> P["DelegatingFilterProxy → FilterChainProxy"]
-    P --> FW{"HttpFirewall cho qua?"}
-    FW -- "Không" --> R["Request rejected trước chain"]
-    FW -- "Có" --> CH{"Có SecurityFilterChain khớp đầu tiên?"}
-    CH -- "Không" --> N2["Không có security filters của chain"]
-    CH -- "Có" --> F["Các filters của chain: headers, CORS, CSRF, auth..."]
-    F --> AU{"Request tới AuthorizationFilter?"}
-    AU -- "Có" --> RULE["dispatcherTypeMatchers / requestMatchers / anyRequest"]
-    AU -- "Bị filter trước chặn" --> STOP["Response sớm"]
-    RULE --> OUT["Cho qua / access denied / entry point"]
+    A["REQUEST / ERROR / FORWARD / ASYNC"] --> B{"Does container invoke security filter for this dispatch?"}
+    B -- "No" --> N["Skips Spring Security chain during this dispatch"]
+    B -- "Yes" --> P["DelegatingFilterProxy → FilterChainProxy"]
+    P --> FW{"Permitted by HttpFirewall?"}
+    FW -- "No" --> R["Request rejected before chain"]
+    FW -- "Yes" --> CH{"First matching SecurityFilterChain?"}
+    CH -- "No" --> N2["No chain security filters"]
+    CH -- "Yes" --> F["Chain filters: headers, CORS, CSRF, auth..."]
+    F --> AU{"Reaches AuthorizationFilter?"}
+    AU -- "Yes" --> RULE["dispatcherTypeMatchers / requestMatchers / anyRequest"]
+    AU -- "Blocked by earlier filter" --> STOP["Early response"]
+    RULE --> OUT["Allow / access denied / entry point"]
 ```
 
-Thêm rule `dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()` chỉ tác động **cổng thứ hai**, không đăng ký filter ở cổng thứ nhất.
+Adding `dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()` affects **only the second gate**; it does not register the filter at the first gate.
 
-### 3.1. Ba tầng thứ tự không thể thay nhau
+### 3.1. Three Ordering Layers That Cannot Substitute for Each Other
 
-| Tầng | API / cấu hình | Mục đích |
+| Layer | API / configuration | Purpose |
 |---|---|---|
-| Container filter mapping | Dispatcher types của security proxy | Có gọi proxy ở pha dispatch hiện tại không? |
-| Chọn security chain | `@Order` + `securityMatcher` | Chain nào được chọn khi proxy đã được gọi? |
-| Authorization | `dispatcherTypeMatchers`, `requestMatchers`, `anyRequest` | Quyền nào áp dụng nếu request đến AuthorizationFilter? |
+| Container filter mapping | Security proxy dispatcher types | Should the proxy run during the current dispatch phase? |
+| Security chain selection | `@Order` + `securityMatcher` | Which chain runs once the proxy is invoked? |
+| Authorization | `dispatcherTypeMatchers`, `requestMatchers`, `anyRequest` | What permissions apply if the request reaches `AuthorizationFilter`? |
 
-Thứ tự các **security filters** bên trong một chain lại là vấn đề riêng. CORS, CSRF hoặc authentication có thể chặn request trước AuthorizationFilter; vì vậy `permitAll()` không tự bỏ qua các lớp ấy.
+The order of **security filters** inside a chain is yet another dimension. CORS, CSRF, or authentication can block requests before `AuthorizationFilter`; thus `permitAll()` never skips those layers.
 
-## 4. Đăng ký dispatcher types cho Spring Security Servlet
+## 4. Registering Dispatcher Types for Spring Security Servlet
 
-Với Spring Boot Servlet sử dụng cơ chế auto-registration tương ứng, có thể khai báo:
+In Spring Boot Servlet apps using auto-registration, you can configure:
 
 ```properties
-# Minh họa khi muốn Spring Security còn thấy FORWARD.
+# Illustrative when Spring Security also needs to see FORWARD.
 spring.security.filter.dispatcher-types=REQUEST,ASYNC,ERROR,FORWARD
 ```
 
-Chú ý:
+Notes:
 
-- Đây là **cấu hình Servlet filter registration**, không phải DSL `authorizeHttpRequests`.
-- Danh sách mặc định/cách binding cần kiểm theo phiên bản Spring Boot và cách ứng dụng đăng ký filter thật. Nếu hệ thống dùng `web.xml`, `FilterRegistrationBean` hoặc custom Servlet initializer, dispatcher mapping của cơ chế đó mới quyết định.
-- Thêm FORWARD có thể khiến các security filters chạy ở những pha trước đây không tham gia, ảnh hưởng view rendering và authorization.
-- Thêm ASYNC trong registration không làm mọi custom filter tự propagate SecurityContext.
-- Nếu ứng dụng đã auto-register `DelegatingFilterProxy`, không tạo thêm filter registration chỉ để thử: đăng ký trùng có thể khiến security filters chạy hai lần.
+- This is **Servlet filter registration config**, not the `authorizeHttpRequests` DSL.
+- Check defaults and binding against your Spring Boot version and actual filter registration mechanism. If your app uses `web.xml`, `FilterRegistrationBean`, or a custom Servlet initializer, that mechanism's dispatcher mapping governs execution.
+- Adding `FORWARD` can cause security filters to run in phases they previously skipped, affecting view rendering and authorization.
+- Adding `ASYNC` to registration does not automatically make custom filters propagate `SecurityContext`.
+- If the app already auto-registers `DelegatingFilterProxy`, never add another filter registration just to experiment: duplicate registration can run security filters twice.
 
-Không đọc cấu hình `dispatcherTypeMatchers(...)` rồi suy ra registration chắc chắn đúng. Hãy kiểm mapping trên container và quan sát các dispatch thực.
+Never read `dispatcherTypeMatchers(...)` and assume container registration matches. Inspect container mappings and observe actual dispatches.
 
-### 4.1. Kiểm từng loại dispatch
+### 4.1. Checklist by Dispatch Type
 
-| Loại | Cần biết | Kiểm thử đại diện |
+| Type | What to verify | Representative test |
 |---|---|---|
-| REQUEST | Security proxy có bảo vệ HTTP entry point không? | Anonymous không vào route private |
-| ERROR | Error page có bị auth redirect/403 hoặc mất headers không? | 404/500 không bị đổi nghĩa ngoài ý muốn |
-| FORWARD | Forward target có bị kiểm authorization đúng không? | Public forward không rò dữ liệu admin |
-| ASYNC | Context/authority ở redispatch có đúng không? | Callable hoàn tất và không gặp login 302 |
-| INCLUDE | Include target có cần bảo vệ riêng không? | Nội dung nhúng không lộ tài nguyên nhạy cảm |
+| REQUEST | Does the security proxy guard HTTP entry points? | Anonymous cannot access private routes |
+| ERROR | Does the error page suffer auth redirect/403 or lose headers? | 404/500 is not unintentionally masked |
+| FORWARD | Is the forward target authorized properly? | Public forward does not leak admin data |
+| ASYNC | Are context and authorities intact on redispatch? | `Callable` completes without a 302 login redirect |
+| INCLUDE | Does an include target need its own protection? | Embedded content does not expose sensitive resources |
 
-## 5. ERROR dispatch có thể thay đổi response lỗi gốc
+## 5. ERROR Dispatches Can Alter the Original Error Response
 
-Giả sử HTTP `GET /missing-page` của anonymous được app cho phép nhưng không có handler:
+Suppose anonymous `GET /missing-page` is permitted by the app yet has no handler:
 
-1. Pha `REQUEST` đi qua security chain tương ứng.
-2. Controller/handler/container kết luận 404.
-3. Container có thể dispatch tới `/error` với `DispatcherType.ERROR`.
-4. Nếu proxy được map ERROR, matcher nhìn request ở **URL đích error dispatch**.
-5. Nếu `/error` rơi vào browser fallback `anyRequest().authenticated()`, anonymous có thể nhận 302 redirect login thay vì 404.
+1. The `REQUEST` phase passes through the matching security chain.
+2. The controller/handler/container concludes 404.
+3. The container dispatches to `/error` with `DispatcherType.ERROR`.
+4. If the proxy is mapped to `ERROR`, matchers inspect the **error dispatch target URL**.
+5. If `/error` hits the browser fallback's `anyRequest().authenticated()`, an anonymous caller receives a 302 login redirect instead of 404.
 
 ```mermaid
 sequenceDiagram
@@ -138,22 +138,22 @@ sequenceDiagram
     participant Error as /error
     Client->>Container: GET /missing-page
     Container->>Security: REQUEST /missing-page
-    Security->>Handler: Cho xử lý
-    Handler-->>Container: Không tìm thấy → 404
-    Container->>Security: ERROR /error (nếu có registration)
-    alt Có scoped ERROR permit
-      Security->>Error: Cho phép render lỗi
-      Error-->>Client: 404 + response lỗi
-    else Bị fallback yêu cầu login
+    Security->>Handler: Allow processing
+    Handler-->>Container: Not found → 404
+    Container->>Security: ERROR /error (if registered)
+    alt Scoped ERROR permit present
+      Security->>Error: Allow error rendering
+      Error-->>Client: 404 + error response
+    else Caught by login-requiring fallback
       Security-->>Client: 302 Location /login
     end
 ```
 
-**Không phải mọi lỗi đều tạo ERROR dispatch.** MVC có thể trực tiếp trả 404, 400 hoặc 500; một response đã commit không cho error handler sửa headers/status như bình thường. Cần log từng pha và xác minh container.
+**Not every error triggers an ERROR dispatch.** MVC can return 404, 400, or 500 directly; an already-committed response prevents error handlers from altering headers/status normally. Log each phase and verify container behavior.
 
-### 5.1. Các attributes hỗ trợ chẩn đoán
+### 5.1. Attributes That Aid Diagnosis
 
-Servlet API thường cung cấp:
+The Servlet API typically exposes:
 
 ```java
 Object originalUri = request.getAttribute(
@@ -164,13 +164,13 @@ Object error = request.getAttribute(
     RequestDispatcher.ERROR_EXCEPTION);
 ```
 
-Imports: `jakarta.servlet.RequestDispatcher` và `jakarta.servlet.http.HttpServletRequest`.
+Imports: `jakarta.servlet.RequestDispatcher` and `jakarta.servlet.http.HttpServletRequest`.
 
-Dữ liệu này dùng để biết request gốc, không phải để đưa stack trace hoặc filesystem path cho client. Trang lỗi nên trả thông tin tối thiểu và correlation ID. Không dùng một error attribute làm bằng chứng quyền truy cập vào resource khác.
+Use these attributes to inspect the original request, never to return stack traces or filesystem paths to clients. Error pages should emit minimal information and a correlation ID. Never treat an error attribute as proof of authorization to another resource.
 
-### 5.2. Ngoại lệ ERROR quá rộng
+### 5.2. Overly Broad ERROR Exemptions
 
-Một cách cấu hình phổ biến:
+A common configuration:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -178,13 +178,13 @@ Một cách cấu hình phổ biến:
     .anyRequest().authenticated())
 ```
 
-Cách này có thể phù hợp nếu **mọi ERROR dispatch targets đã được kiểm tra an toàn**. Nhưng nếu một error dispatch có thể nhắm tới controller nhạy cảm, rule tổng quát cho phép mọi ERROR là quá rộng.
+This can be acceptable if **every ERROR dispatch target has been audited as safe**. However, if an error dispatch can target a sensitive controller, permitting all `ERROR` dispatches globally is overly broad.
 
-Thiết kế chặt hơn: chỉ cho phép **ERROR đến một endpoint lỗi đã kiểm soát**, như `/error`, còn URL nhạy cảm vẫn chịu rule theo role.
+A tighter design: permit **only `ERROR` dispatches targeting a controlled error endpoint** such as `/error`, leaving sensitive URLs protected by role rules.
 
-## 6. FORWARD dispatch có thể vượt qua ranh giới authorization
+## 6. FORWARD Dispatches Can Bypass Authorization Boundaries
 
-Ví dụ một controller public forward đến handler quản trị:
+Suppose a public controller forwards to an admin handler:
 
 ```java
 @Controller
@@ -196,36 +196,36 @@ class PreviewController {
 }
 ```
 
-Nếu `/preview` public nhưng `/admin/report` yêu cầu ADMIN, có hai rủi ro:
+If `/preview` is public while `/admin/report` requires ADMIN, two risks arise:
 
-- Container **không map** security filter cho FORWARD, nên target không được kiểm lại bằng HTTP security chain ở pha này.
-- Filter được map FORWARD, nhưng authorization có `dispatcherTypeMatchers(FORWARD).permitAll()` **đứng trước** rule `/admin/**`. Target có thể được cho phép chỉ vì nó là forward.
+- The container **does not map** security filters to `FORWARD`, so the target is not re-checked by the HTTP security chain during that phase.
+- Filters are mapped to `FORWARD`, yet authorization places `dispatcherTypeMatchers(FORWARD).permitAll()` **ahead of** the `/admin/**` rule. The target is permitted simply because it arrived via forward.
 
 ```mermaid
 flowchart TD
     A["REQUEST GET /preview, public"] --> B["forward:/admin/report"]
-    B --> C{"Filter registration bao gồm FORWARD?"}
-    C -- "Không" --> X["Không có HTTP chain check ở target dispatch"]
-    C -- "Có" --> D{"Authorization rule cho FORWARD?"}
-    D -- "permitAll toàn bộ" --> Y["Nguy cơ bỏ qua /admin/** role"]
-    D -- "Target /admin/** cần ADMIN" --> Z["Đúng: từ chối USER hoặc anonymous"]
+    B --> C{"Filter registration includes FORWARD?"}
+    C -- "No" --> X["No HTTP chain check on target dispatch"]
+    C -- "Yes" --> D{"Authorization rule for FORWARD?"}
+    D -- "Global permitAll" --> Y["Risk of bypassing /admin/** role"]
+    D -- "Target /admin/** requires ADMIN" --> Z["Correct: denies USER or anonymous"]
 ```
 
-**FORWARD là nội bộ không có nghĩa FORWARD an toàn.** Client không tự chọn DispatcherType, nhưng một endpoint public, thư viện hoặc ứng dụng có thể tạo forward đến resource có quyền cao hơn.
+**Internal `FORWARD` does not mean safe `FORWARD`.** Clients cannot directly choose `DispatcherType`, yet a public endpoint, library, or app bug can forward to a higher-privilege resource.
 
-### 6.1. JSP view khác controller nhạy cảm
+### 6.1. JSP Views Differ from Sensitive Controllers
 
-Một controller đã được authorize có thể forward đến `/WEB-INF/views/profile.jsp` để render. Nếu security filter được map FORWARD, authorization có thể cần một ngoại lệ **hạn chế cho view path**, để view rendering không bị chặn không cần thiết.
+An authorized controller may forward to `/WEB-INF/views/profile.jsp` to render a view. When security filters are mapped to `FORWARD`, authorization may need an exception **scoped strictly to view paths** so view rendering isn't blocked unnecessarily.
 
-Nhưng forward sang `/admin/report` là **một endpoint nghiệp vụ**; không được cho phép chỉ vì dispatcher type FORWARD. Chặn tại URL target và bổ sung method/service authorization khi có quyền theo tài nguyên.
+By contrast, forwarding to `/admin/report` hits **a business endpoint**; it must never be allowed simply because the dispatcher type is `FORWARD`. Enforce rules on the target URL and reinforce with method/service authorization where resource permissions apply.
 
-### 6.2. FORWARD và URL gốc
+### 6.2. FORWARD and the Original URL
 
-Servlet API có thể cung cấp `RequestDispatcher.FORWARD_REQUEST_URI` để quan sát request gốc. Request path ở pha forward thường phản ánh **target**, vì thế matcher có thể đánh giá target path. Header `X-Forwarded-For` hoặc `X-Original-URL` từ proxy không phải thuộc tính Servlet forward và không được coi là tin cậy chỉ vì có tên “forwarded”.
+The Servlet API may expose `RequestDispatcher.FORWARD_REQUEST_URI` to inspect the original request. In the forward phase, the request path normally reflects **the target**, so matchers evaluate the target path. Headers like `X-Forwarded-For` or `X-Original-URL` from proxies are not Servlet forward attributes and must never be trusted merely because their name includes "forwarded."
 
-## 7. ASYNC dispatch, Callable và SecurityContext
+## 7. ASYNC Dispatches, Callable, and SecurityContext
 
-Servlet async cho phép request chờ kết quả ngoài request thread ban đầu. Ví dụ MVC:
+Servlet async allows a request to wait for results off the initial request thread. MVC example:
 
 ```java
 @RestController
@@ -246,89 +246,89 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Một đường đi thường gặp:
+A typical flow:
 
-1. Pha REQUEST đi qua Spring Security và authorization.
-2. MVC bắt đầu Servlet async processing cho `Callable`.
-3. Logic chạy trên executor thread; context cần được propagate đúng.
-4. Khi kết quả sẵn sàng, container có thể thực hiện `ASYNC` dispatch để MVC hoàn tất response.
-5. Tùy filter registration và filter behavior, security filters có thể chạy lại hoặc skip ở pha này.
+1. The `REQUEST` phase passes Spring Security and authorization.
+2. MVC initiates Servlet async processing for the `Callable`.
+3. Logic executes on an executor thread; context must propagate properly.
+4. Once ready, the container can trigger an `ASYNC` dispatch so MVC completes the response.
+5. Depending on filter registration and filter behavior, security filters may re-run or skip during this phase.
 
-**Không giả định số lần filter invocation cố định.** Container, Spring Security version và `OncePerRequestFilter` ảnh hưởng kết quả.
+**Never assume a fixed filter invocation count.** Container, Spring Security version, and `OncePerRequestFilter` all influence execution.
 
-### 7.1. Context có tự lan qua mọi thread không?
+### 7.1. Does Context Automatically Propagate Across Every Thread?
 
-Không. Servlet `SecurityContextHolder` thường theo thread; framework có hỗ trợ tích hợp MVC async như `WebAsyncManagerIntegrationFilter` cho `Callable` do MVC quản lý. Điều đó **không** bảo đảm context được truyền sang mọi:
+No. Servlet `SecurityContextHolder` is typically thread-bound; the framework provides MVC async integration such as `WebAsyncManagerIntegrationFilter` for MVC-managed `Callable` instances. That **does not** guarantee context propagates into:
 
-- `CompletableFuture.supplyAsync(...)` với executor tùy biến.
-- Producer của `DeferredResult` do ứng dụng tự quản lý.
-- `new Thread(...)` và scheduled jobs.
-- Luồng làm việc tiếp tục sau khi request/session đã kết thúc.
+- `CompletableFuture.supplyAsync(...)` on custom executors.
+- Application-managed `DeferredResult` producers.
+- `new Thread(...)` and scheduled jobs.
+- Background work continuing after the request/session ends.
 
-Khi cần, dùng propagation có kiểm soát như `DelegatingSecurityContextExecutor` hoặc wrapper tương ứng; test cleanup để tránh user context rò sang task khác.
+When needed, use controlled propagation such as `DelegatingSecurityContextExecutor` or equivalent wrappers, and test cleanup to prevent user context leakage across tasks.
 
-### 7.2. Tránh blanket `ASYNC permitAll`
+### 7.2. Avoid Blanket `ASYNC permitAll`
 
-Một hệ thống có thể muốn không authorize lại khi async redispatch đến **cùng** target đã được xác thực ở REQUEST. Nhưng nếu app dùng `AsyncContext.dispatch("/admin/report")` để chuyển sang URL quyền cao hơn, rule `dispatcherTypeMatchers(ASYNC).permitAll()` quá rộng có thể bỏ kiểm quyền target.
+A system may want to avoid re-authorizing when an async redispatch returns to **the same** target already authorized on `REQUEST`. Yet if an app uses `AsyncContext.dispatch("/admin/report")` to jump to a higher-privilege URL, an overly broad `dispatcherTypeMatchers(ASYNC).permitAll()` rule can skip target authorization.
 
-Nên phân tích URI đích, SecurityContext lifecycle và trust boundary. Không dùng ASYNC permitAll như giải pháp chung cho lỗi mất context.
+Analyze target URIs, `SecurityContext` lifecycles, and trust boundaries. Never use `ASYNC permitAll` as a blanket fix for lost-context bugs.
 
-### 7.3. Không nhầm Spring `@Async` với Servlet `ASYNC`
+### 7.3. Do Not Confuse Spring `@Async` with Servlet `ASYNC`
 
-`@Async` chỉ điều khiển thực thi method trên executor. Nó không tự đảm bảo HTTP Servlet async lifecycle. Khi dùng `Callable`, `DeferredResult` hoặc `AsyncContext` thì có thể có `DispatcherType.ASYNC`; cần kiểm `request().asyncStarted()` và real container logs.
+`@Async` only controls method execution on an executor; it does not establish an HTTP Servlet async lifecycle. Using `Callable`, `DeferredResult`, or `AsyncContext` can produce `DispatcherType.ASYNC`; verify with `request().asyncStarted()` and real container logs.
 
-## 8. `OncePerRequestFilter` không bảo đảm chỉ chạy một lần trên mọi dispatch
+## 8. `OncePerRequestFilter` Does Not Guarantee Running Once Across Every Dispatch
 
-Một số Servlet security filters hoặc custom filters kế thừa `OncePerRequestFilter`. Nó có cơ chế đánh dấu request, dispatcher skip và nested-error handling; tên class không có nghĩa nó chạy đúng một lần cho toàn bộ request lifecycle.
+Several Servlet security filters and custom filters extend `OncePerRequestFilter`. It implements request-marking, dispatch skipping, and nested-error handling; the class name does not mean it runs strictly once across the entire request lifecycle.
 
-Ví dụ override trong một **custom filter**:
+Example overrides in a **custom filter**:
 
 ```java
 @Override
 protected boolean shouldNotFilterAsyncDispatch() {
-    return false;  // Có cơ hội xử lý ASYNC dispatch.
+    return false;  // Gets a chance to handle ASYNC dispatch.
 }
 
 @Override
 protected boolean shouldNotFilterErrorDispatch() {
-    return false;  // Có cơ hội xử lý ERROR dispatch.
+    return false;  // Gets a chance to handle ERROR dispatch.
 }
 ```
 
-Còn phải thỏa các điều kiện:
+Additional conditions must also hold:
 
-1. Servlet container filter mapping có dispatcher type đó.
-2. Custom filter không skip pha đó bởi logic của chính nó.
-3. Security proxy/chain thực tế chứa custom filter, và không có filter trước kết thúc request.
+1. Servlet container filter mapping includes that dispatcher type.
+2. The custom filter does not skip that phase in its own logic.
+3. The active security proxy/chain contains the custom filter, and no earlier filter terminates the request.
 
-Một số container có **nested ERROR dispatch**, khác một ERROR dispatch tách rời; `OncePerRequestFilter` có hook `doFilterNestedErrorDispatch(...)` cho tình huống liên quan. Không suy behavior giống nhau trên mọi container.
+Some containers perform a **nested ERROR dispatch** rather than an isolated ERROR dispatch; `OncePerRequestFilter` provides `doFilterNestedErrorDispatch(...)` for related cases. Never assume identical behavior across all containers.
 
-**Cảnh báo:** Khi một custom `Filter` vừa auto-registered global vừa được thêm vào `HttpSecurity.addFilterBefore(...)`, nó có thể chạy hai lần. Chọn đúng một phạm vi đăng ký và kiểm thứ tự filter thực.
+**Warning:** When a custom `Filter` is both auto-registered globally and added via `HttpSecurity.addFilterBefore(...)`, it can run twice. Pick one registration scope and verify actual filter ordering.
 
-## 9. Sự khác biệt giữa `securityMatcher` và `dispatcherTypeMatchers`
+## 9. Difference Between `securityMatcher` and `dispatcherTypeMatchers`
 
-Giả sử:
+Suppose:
 
 ```text
 @Order(1) API chain       : securityMatcher("/api/**")
-@Order(2) Browser fallback: không giới hạn securityMatcher
+@Order(2) Browser fallback: no securityMatcher restriction
 ```
 
-Một REQUEST tới `/api/orders` vào API chain. Nếu xảy ra Servlet ERROR dispatch đến `/error`, lần dispatch ấy có thể vào **browser fallback** vì current path là `/error`.
+A `REQUEST` to `/api/orders` enters the API chain. If a Servlet `ERROR` dispatch to `/error` occurs, that dispatch can enter the **browser fallback** because the current path is `/error`.
 
-Hệ quả có thể bao gồm:
+Consequences can include:
 
-- Error của API Bearer bị browser form-login entry point biến thành 302.
-- Error JSON bị xử lý bởi browser error policy.
-- CORS headers của API response có thể thiếu trên response cuối; browser báo CORS error dù status gốc là 404/500.
-- Header writer của browser chain ghi CSP lên response lỗi, nhưng không chứng minh API authorization đúng.
-- Một rule ERROR chỉ nằm trong API chain không có tác dụng khi ERROR target không còn khớp API chain.
+- A Bearer API error gets turned into a 302 by the browser form-login entry point.
+- JSON error responses are handled by browser error policies.
+- API CORS headers disappear from the final response; browsers report a CORS error despite an underlying 404/500.
+- The browser chain's header writer adds CSP to the error response, which proves nothing about API authorization.
+- An `ERROR` rule placed inside the API chain never triggers when the `ERROR` target no longer matches the API chain.
 
-**Nguyên tắc:** Kiểm đường dẫn *trong từng pha dispatch*, không chỉ URL browser gõ. `@Order` chọn chain theo matcher; authorization rule chỉ chạy trong chain đã chọn.
+**Rule:** Inspect the path *at each dispatch phase*, not only the URL typed into the browser. `@Order` selects a chain by matcher; authorization rules run only inside the selected chain.
 
-## 10. Cấu hình một ngoại lệ theo cả dispatcher type và path
+## 10. Configuring an Exception by Both Dispatcher Type and Path
 
-Đối với servlet app dùng `DispatcherServlet` ở mapping mặc định, có thể tạo matcher hạn chế:
+For a Servlet app using `DispatcherServlet` at the default mapping, you can build constrained matchers:
 
 ```java
 RequestMatcher errorPageDispatch = request ->
@@ -340,23 +340,23 @@ RequestMatcher internalJspForward = request ->
     && request.getServletPath().startsWith("/WEB-INF/views/");
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Chỉ cho phép `ERROR` **đến `/error`**, không tự cho `REQUEST /error` từ browser.
-- Chỉ miễn authorization cho `FORWARD` đến vùng JSP view nội bộ; không miễn `FORWARD /admin/report`.
-- Nếu có custom servlet path như `/mvc/*` hoặc nhiều DispatcherServlet, phải điều chỉnh `getServletPath()`/matcher theo **path thật** mà container cung cấp.
+- Permits `ERROR` **only to `/error`**, without opening direct browser `REQUEST /error`.
+- Exempts authorization only for `FORWARD` into internal JSP views; does not exempt `FORWARD /admin/report`.
+- With a custom servlet path like `/mvc/*` or multiple `DispatcherServlet`s, adapt `getServletPath()`/matchers to the **actual path** provided by your container.
 
-Không dùng một header tự khai như `X-Dispatch-Type: ERROR` làm bằng chứng dispatcher type: Servlet container mới sở hữu `getDispatcherType()`.
+Never trust a client-supplied header like `X-Dispatch-Type: ERROR` as proof of dispatcher type: only the Servlet container owns `getDispatcherType()`.
 
-### 10.1. Khi nào `dispatcherTypeMatchers(ERROR).permitAll()` vẫn hợp lý?
+### 10.1. When Is `dispatcherTypeMatchers(ERROR).permitAll()` Still Reasonable?
 
-Nếu ứng dụng hoàn toàn kiểm soát error targets, chúng chỉ trả sanitized error responses và tất cả đều nên public, rule tổng quát có thể đơn giản và phù hợp. Nhưng phải đánh giá lại khi thêm custom error mapping/handler hoặc forward.
+If the application strictly controls all error targets, they return only sanitized error responses, and all of them are intended to be public, a broad rule can be simple and appropriate. Re-evaluate whenever adding custom error mappings/handlers or forwards.
 
-Với FORWARD và ASYNC chuyển tới business handlers, ngoại lệ toàn cục thường cần thận trọng hơn vì chúng có thể chạm resource có quyền riêng.
+For `FORWARD` and `ASYNC` targeting business handlers, global exemptions require much greater caution because they can touch privileged resources.
 
-## 11. Cấu hình Spring Security Servlet hoàn chỉnh theo phạm vi
+## 11. Complete Scoped Spring Security Servlet Configuration
 
-Ví dụ ứng dụng có API Bearer `/api/**` và browser form login. Browser chain xử lý trang lỗi `/error` và forward nội bộ đến JSP; các URL quản trị vẫn cần ADMIN.
+Example application with a Bearer `/api/**` API and browser form login. The browser chain handles `/error` error pages and internal JSP forwards; admin URLs still require ADMIN.
 
 ```java
 package example.security;
@@ -383,8 +383,8 @@ public class ServletDispatcherSecurityConfig {
     SecurityFilterChain api(HttpSecurity http) throws Exception {
         return http
             .securityMatcher("/api/**")
-            // Chỉ phù hợp khi API chỉ tin header Bearer,
-            // không dùng browser cookie authentication.
+            // Appropriate only when the API trusts Bearer headers only,
+            // not browser cookie authentication.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -428,79 +428,79 @@ public class ServletDispatcherSecurityConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. API chain chuyên biệt đứng trước; initial HTTP `/api/**` áp chính sách JWT.
-2. Browser fallback bảo vệ mọi URL còn lại, bao gồm error target `/error`.
-3. ERROR được permit **chỉ** khi path đích đúng `/error`.
-4. FORWARD được permit **chỉ** khi đích là internal JSP views; forward tới `/admin/**` vẫn có rule ADMIN.
-5. CSRF vẫn bảo vệ unsafe browser requests. `permitAll` không làm CSRF filter bỏ qua token.
-6. CSP được ghi theo chain nếu header writer chạy trước khi response commit.
+1. The specialized API chain runs first; initial `/api/**` HTTP requests apply JWT policies.
+2. The browser fallback protects all remaining URLs, including the `/error` target.
+3. `ERROR` is permitted **only** when the target path is `/error`.
+4. `FORWARD` is permitted **only** when the target is internal JSP views; forwarding to `/admin/**` still enforces ADMIN.
+5. CSRF continues protecting unsafe browser requests. `permitAll` does not make the CSRF filter skip tokens.
+6. CSP is written per chain whenever the header writer runs before response commit.
 
-**Điều kiện chạy:** Có dependency Spring Security, JWT Resource Server/decoder, user store/browser login, controller, error endpoint/JSP views thật và filter registration dispatcher types phù hợp. Ví dụ không tự cung cấp những thành phần này.
+**Prerequisites:** Requires Spring Security, JWT Resource Server/decoder, user store/browser login, controllers, real error endpoint/JSP views, and matching filter-registration dispatcher types. The snippet does not provide those components automatically.
 
-### 11.1. Chỉ dùng matcher ở cấp authorization chưa đủ
+### 11.1. Authorization-Level Matchers Alone Are Not Enough
 
-Nếu filter registration của container không bao gồm FORWARD thì mẫu `internalJspForward` không được kiểm trong pha FORWARD. Nếu container error target dùng path khác `/error`, matcher ERROR cũng không khớp. Vì vậy phải test **cả URL và dispatcher mapping** trong hệ thống thực.
+If container filter registration omits `FORWARD`, `internalJspForward` is never evaluated during `FORWARD`. If the container uses an error target other than `/error`, the `ERROR` matcher will not match either. Test **both URLs and dispatcher mappings** in the real runtime.
 
-### 11.2. Tránh một request PUBLIC forward đến ADMIN
+### 11.2. Prevent Public Requests from Forwarding to ADMIN
 
-Với sample config, một `REQUEST /preview` được `permitAll()` rồi forward tới `/admin/report` **không** được xem là đã được cấp quyền admin. Target vẫn phải được kiểm theo rule ADMIN khi FORWARD security filter được gọi. Có thể bổ sung method/service authorization cho logic quản trị nếu có nhiều entry points.
+Under the sample config, a `permitAll()` `REQUEST /preview` forwarding to `/admin/report` **is not** treated as authorized for admin access. The target still faces the ADMIN rule whenever the `FORWARD` security filter runs. Reinforce admin logic with method/service authorization when multiple entry points exist.
 
-Không xây đường forward public tới admin trong production chỉ để dựa vào một lần authorization thứ hai; loại bỏ đường đi sai nếu có thể.
+Never leave a public-to-admin forward route in production expecting a second authorization check to save you; remove the flawed route whenever possible.
 
-## 12. CSRF theo dispatcher type: 403 có thể xảy ra trước rule ERROR
+## 12. CSRF by Dispatcher Type: 403 Can Happen Before ERROR Rules
 
-Trong browser session chain, `CsrfFilter` thường kiểm token cho POST/PUT/PATCH/DELETE theo matcher. Một POST thiếu CSRF có thể trả 403 **trước Authentication và AuthorizationFilter**.
+In a browser session chain, `CsrfFilter` typically validates tokens on POST/PUT/PATCH/DELETE per matcher. A POST missing CSRF can return 403 **before Authentication and `AuthorizationFilter`**.
 
-Điều đó có nghĩa:
+This means:
 
-- `dispatcherTypeMatchers(ERROR).permitAll()` ở authorization không bảo đảm sửa được CSRF 403.
-- CSRF failure handler có thể hoàn tất response trực tiếp, không bắt buộc tạo Servlet ERROR dispatch.
-- Nếu thật sự có ERROR dispatch, cách filter CSRF tham gia lần đó còn phụ thuộc registration, filter skip behavior, method và handler.
-- Không tắt CSRF toàn browser để “làm trang lỗi hiện đúng”; cần xác định filter gây 403 ở pha nào.
+- `dispatcherTypeMatchers(ERROR).permitAll()` in authorization does not guarantee fixing a CSRF 403.
+- The CSRF failure handler can complete the response directly without necessarily triggering a Servlet `ERROR` dispatch.
+- If an `ERROR` dispatch does occur, how the CSRF filter participates depends on registration, skip behavior, method, and handlers.
+- Never disable CSRF across the browser app to "make error pages render"; identify which filter emitted 403 and in which phase.
 
-### 12.1. CORS preflight có phải ASYNC/FORWARD không?
+### 12.1. Are CORS Preflights ASYNC or FORWARD?
 
-Browser preflight thường là `OPTIONS` **HTTP REQUEST** có `Origin` và `Access-Control-Request-Method`. Nó cần CORS filter xử lý sớm, không phải `DispatcherType.ASYNC` hoặc `FORWARD`.
+Browser preflights are `OPTIONS` **HTTP `REQUEST`s** carrying `Origin` and `Access-Control-Request-Method`. They need the CORS filter to handle them early, not `DispatcherType.ASYNC` or `FORWARD`.
 
-Một preflight bị 401 do API chain hoặc CORS ordering sai không được “chữa” bằng blanket permit FORWARD/ERROR. Sau preflight thành công, request thật vẫn cần authentication/authorization và có thể cần CSRF token nếu dùng cookie authentication.
+A 401 preflight caused by wrong API chain or CORS ordering must not be "fixed" with blanket `FORWARD`/`ERROR` permits. After a successful preflight, the actual request still needs authentication/authorization and may need a CSRF token if using cookie authentication.
 
-## 13. Security headers/CSP/HSTS ở pha ERROR và ASYNC
+## 13. Security Headers, CSP, and HSTS in ERROR and ASYNC Phases
 
-Servlet `HeaderWriterFilter` viết security headers khi request đi qua chain chứa writer và response còn có thể chỉnh sửa. Các tình huống:
+Servlet `HeaderWriterFilter` writes security headers whenever a request enters a chain containing the writer and the response is still mutable. Cases:
 
-| Response | Header writer của Spring Security có cơ hội chạy? |
+| Response | Can Spring Security's header writer run? |
 |---|---|
-| 200 từ handler đi qua REQUEST chain | Có nếu chain có writer |
-| 403 do CSRF sau header filter | Có thể được ghi trước response commit |
-| 302 do form login entry point | Có thể có security headers của chain |
-| ERROR dispatch tới `/error` có filter mapping | Có thể chạy chain cho ERROR và thêm headers |
-| Firewall rejection trước security chain | Không thể mặc định có headers của chain |
-| Gateway/CDN tạo lỗi trước backend | Không có Spring Security app header writer trong lượt request ấy |
-| ASYNC streaming response đã commit | Không thể thêm header sau commit |
+| 200 from handler through `REQUEST` chain | Yes, if the chain includes the writer |
+| 403 from CSRF after header filter | Can be written before response commit |
+| 302 from form login entry point | Can include chain security headers |
+| `ERROR` dispatch to `/error` with filter mapping | Can run chain for `ERROR` and add headers |
+| Firewall rejection before security chain | Cannot assume chain headers are present |
+| Gateway/CDN error before backend | No Spring Security app header writer runs for that request |
+| `ASYNC` streaming response already committed | Cannot add headers after commit |
 
-**CSP:** đặc biệt cần trên HTML document như trang login hoặc trang lỗi; nó không thay authorization và không làm JSON 403 thành an toàn nếu secret đã bị lộ.
+**CSP:** especially important on HTML documents like login or error pages; it does not replace authorization and does not make a JSON 403 safe if secrets leaked.
 
-**HSTS:** browser chỉ ghi nhận header trên HTTPS hợp lệ. TLS termination ở proxy cần forwarded headers đáng tin hoặc HSTS tại edge; MockMvc request `secure(true)` không chứng minh HTTPS cuối cùng hoạt động đúng.
+**HSTS:** browsers record it only over valid HTTPS. TLS termination at proxies requires trusted forwarded headers or edge-managed HSTS; MockMvc `secure(true)` does not prove live HTTPS works.
 
-**Response commit:** gửi redirect, sendError, flush body hoặc bắt đầu streaming có thể commit status/headers. Error handler/custom filter đăng ký header quá muộn có thể không thay response như dự kiến.
+**Response commit:** `sendRedirect`, `sendError`, flushing the body, or starting to stream can commit status/headers. Error handlers or custom filters registering headers too late cannot alter the response as expected.
 
-## 14. Session và SecurityContext ở ERROR/FORWARD/ASYNC
+## 14. Sessions and SecurityContext Across ERROR/FORWARD/ASYNC
 
-Cùng một HTTP exchange không bảo đảm `SecurityContextHolder.getContext()` giữ cùng principal ở mọi thread. Cần phân biệt:
+A single HTTP exchange does not guarantee `SecurityContextHolder.getContext()` holds the same principal on every thread. Distinguish:
 
-- REQUEST ban đầu dùng authentication filter và security context repository phù hợp.
-- ERROR/FORWARD có thể chạy lại security proxy/filters hoặc bypass tùy registration.
-- ASYNC Callable có tích hợp của Spring MVC/Spring Security cho context; executor khác cần propagation riêng.
-- Browser `HttpSession` và API stateless Bearer có chính sách lưu/khôi phục context khác nhau.
-- Error path đổi từ `/api/**` sang `/error` có thể vào chain khác ngay cả khi cùng HTTP request.
+- Initial `REQUEST` uses the matching authentication filter and security context repository.
+- `ERROR`/`FORWARD` may re-run security proxy/filters or skip them depending on registration.
+- `ASYNC` `Callable` integrates with Spring MVC/Spring Security for context; custom executors require explicit propagation.
+- Browser `HttpSession` and stateless Bearer APIs have different context persistence/restoration policies.
+- Changing paths from `/api/**` to `/error` can select a different chain within the same HTTP request.
 
-Một error handler thường chỉ cần status/message sanitized, không nhất thiết phải truy principal. Nếu error page phải hiển thị user-specific content, cần giải thích threat model và bảo đảm context thực sự đáng tin ở pha đó.
+An error handler normally needs only a sanitized status/message, not the principal. If an error page must render user-specific content, document the threat model and verify the context is genuinely trustworthy in that phase.
 
-## 15. Kiểm thử MockMvc cho ERROR và FORWARD matcher
+## 15. Testing ERROR and FORWARD Matchers with MockMvc
 
-MockMvc có thể mô phỏng DispatcherType trên `MockHttpServletRequest`, qua request post-processor. Ví dụ cần test application có Servlet config ở mục 11 và error handler fixture phù hợp.
+MockMvc can simulate `DispatcherType` on `MockHttpServletRequest` via a request post-processor. The example requires a test app with section 11's Servlet config and matching error handler fixtures.
 
 ```java
 @SpringBootTest
@@ -540,8 +540,8 @@ class ServletDispatchMatcherTest {
                         RequestDispatcher.ERROR_STATUS_CODE, 404);
                     return request;
                 }))
-            // Mã cuối phụ thuộc error handler trong app;
-            // không được biến thành login redirect.
+            // Final code depends on app's error handler;
+            // must not turn into a login redirect.
             .andExpect(result -> assertNotEquals(
                 302, result.getResponse().getStatus()))
             .andExpect(header().exists("X-Content-Type-Options"));
@@ -571,11 +571,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-**Giới hạn không được bỏ qua:** `setDispatcherType(...)` chỉ giả lập request có dispatcher type; nó **không chứng minh Servlet container đã đăng ký security filter cho dispatcher type ấy**. Nếu thiếu error controller/JSP fixture, test có thể trả 404/500. Điều quan trọng là policy không redirect/permit sai; cần integration test HTTP thật để xác minh dispatch sequence.
+**Limitations not to overlook:** `setDispatcherType(...)` only mocks the request's dispatcher type; it **does not prove the Servlet container registered security filters for that dispatcher type**. Without error controller/JSP fixtures, tests may return 404/500. What matters is that policy does not mis-redirect or over-permit; live HTTP integration tests are needed to prove the full dispatch sequence.
 
-### 15.1. Test forward thật
+### 15.1. Testing Real Forwards
 
-Trong test-only controller, có thể tạo:
+In a test-only controller, you can define:
 
 ```java
 @Controller
@@ -587,13 +587,13 @@ class ForwardProbeController {
 }
 ```
 
-Để chứng minh không bypass, chạy qua embedded Servlet container có filter registration FORWARD, gửi `GET /preview` anonymous và xác nhận không nhận admin content. Test không nên chỉ assert 403/302 vì custom error handler có thể đổi status; cần kiểm protected handler có bị thực thi trái phép không.
+To prove there is no bypass, run inside an embedded Servlet container with `FORWARD` filter registration active, send an anonymous `GET /preview`, and assert no admin content is returned. Do not assert only 403/302 because custom error handlers can alter statuses; verify the protected handler did not execute unauthorized.
 
-Đây là fixture cố ý tạo đường đi rủi ro để kiểm thử, **không đưa tuyến public→admin vào production**.
+This is a test fixture intentionally modeling a risky path—**never ship a public-to-admin forward route to production**.
 
-## 16. Kiểm thử ASYNC với MockMvc
+## 16. Testing ASYNC with MockMvc
 
-Dùng controller `Callable<ResponseEntity<String>>` ở mục 7, Spring Security Test và `asyncDispatch`:
+Using the `Callable<ResponseEntity<String>>` controller from section 7, Spring Security Test, and `asyncDispatch`:
 
 ```java
 @SpringBootTest
@@ -640,65 +640,65 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Các test này kiểm Spring MVC async/security logic trong mock application context, **chưa kiểm** dispatcher mapping/asyncSupported ở real Servlet container. Nếu muốn chứng minh ASYNC target đổi path vẫn cần quyền, cần riêng test `AsyncContext.dispatch("/admin/report")` qua HTTP server thật.
+These tests verify Spring MVC async/security logic inside a mock application context, **not** dispatcher mappings or `asyncSupported` in a real Servlet container. To prove an `ASYNC` target change still enforces permissions, test `AsyncContext.dispatch("/admin/report")` against a live HTTP server.
 
-## 17. Kiểm thử container và reverse proxy: không chỉ MockMvc
+## 17. Testing Containers and Reverse Proxies: Not Just MockMvc
 
-Khi đánh giá dispatcher types, kiểm thử với embedded server thật (ví dụ `@SpringBootTest(webEnvironment = RANDOM_PORT)`), hoặc staging qua gateway. Ma trận đề xuất:
+When auditing dispatcher types, test with a real embedded server (such as `@SpringBootTest(webEnvironment = RANDOM_PORT)`) or staging behind a gateway. Recommended matrix:
 
-| Tình huống | Kỳ vọng cần chứng minh |
+| Scenario | Expectation to prove |
 |---|---|
-| `GET /missing` anonymous gây ERROR 404 | Không bị browser fallback đổi thành login 302 |
-| Error từ API Bearer `/api/missing` | Response lỗi giữ API contract; kiểm path dispatch |
-| Handler lỗi 500 | Không lặp error dispatch hoặc che status sai |
-| Public route forward tới admin | Không trả dữ liệu admin |
-| Authorized controller forward tới JSP | View render được khi có scoped JSP exception |
-| Callable `/reports/slow` authenticated | Response hoàn tất, không phát 401/302 ở ASYNC redispatch |
-| Async redispatch đến target bảo vệ | Không vượt quyền target |
-| POST browser thiếu CSRF | 403 do CSRF đúng policy; không suy chắc có ERROR dispatch |
-| HTTPS error sau proxy | CSP/HSTS/header đúng trên response cuối |
-| Gateway từ chối path encode bất thường | Không suy Spring Security ERROR rule đã xử lý lỗi |
+| Anonymous `GET /missing` triggers `ERROR` 404 | Browser fallback does not turn it into 302 login |
+| Error from Bearer API `/api/missing` | Error response preserves API contract; verify dispatch path |
+| Handler throws 500 | No error-dispatch loop or mis-masked status |
+| Public route forwards to admin | Never returns admin data |
+| Authorized controller forwards to JSP | View renders under scoped JSP exception |
+| Authenticated `Callable` `/reports/slow` | Completes without 401/302 on `ASYNC` redispatch |
+| Async redispatch to protected target | Does not bypass target authorization |
+| Browser POST missing CSRF | 403 from CSRF per policy; do not assume an `ERROR` dispatch occurs |
+| HTTPS error behind proxy | CSP/HSTS/headers right on final response |
+| Gateway rejects abnormally encoded path | Do not assume Spring Security `ERROR` rules handled the error |
 
-Với Servlet container thật, kiểm:
+On a real Servlet container, verify:
 
-1. Filter registration dispatcher types ở runtime.
-2. Current dispatcher type và servlet path ở từng pha.
-3. Security chain được chọn, authentication context và authorization.
-4. Response status/headers cuối, redirect `Location` và commit timing.
-5. JSP servlet/handler mapping, gateway URL rewrite và TLS forwarding.
+1. Runtime filter registration dispatcher types.
+2. Current dispatcher type and servlet path at each phase.
+3. Selected security chain, authentication context, and authorization.
+4. Final response status/headers, redirect `Location`, and commit timing.
+5. JSP servlet/handler mappings, gateway URL rewrites, and TLS forwarding.
 
-### 17.1. Dùng curl không tự follow redirect
+### 17.1. Using curl Without Auto-Following Redirects
 
 ```bash
-# Quan sát lỗi trực tiếp, không dùng -L:
+# Observe error directly, without -L:
 curl -i https://app.example.com/missing
 
-# Phân biệt API error và redirect form login:
+# Distinguish API error from form login redirect:
 curl -i https://app.example.com/api/missing
 
-# Kiểm FORWARD probe ở staging:
+# Check FORWARD probe in staging:
 curl -i https://app.example.com/preview
 
-# Kiểm HSTS/CSP trên response HTTPS cuối:
+# Check HSTS/CSP on final HTTPS response:
 curl -sS -D - -o /dev/null \
   https://app.example.com/missing
 ```
 
-URL là ví dụ; không gửi cookie/JWT thật vào output được chia sẻ. `curl` chỉ thấy HTTP response; để xác định dispatcher type cần log của container/app.
+URLs are examples; never print real cookies/JWTs into shared output. `curl` sees only HTTP responses; container/app logs are required to observe dispatcher types.
 
-## 18. WebFlux không có Servlet DispatcherType
+## 18. WebFlux Has No Servlet DispatcherType
 
-**Reactive WebFlux dùng `ServerWebExchange` và `WebFilter`, không dùng Servlet `DispatcherType.ERROR`, `FORWARD` hoặc `ASYNC`** để mô tả lifecycle theo cách Servlet. Không copy `dispatcherTypeMatchers(...)` của `HttpSecurity` sang `ServerHttpSecurity`.
+**Reactive WebFlux uses `ServerWebExchange` and `WebFilter`, not Servlet `DispatcherType.ERROR`, `FORWARD`, or `ASYNC`** to model Servlet-style lifecycles. Never copy `HttpSecurity`'s `dispatcherTypeMatchers(...)` onto `ServerHttpSecurity`.
 
-Trong WebFlux:
+In WebFlux:
 
-- `WebFilterChainProxy` chọn `SecurityWebFilterChain` theo `ServerWebExchangeMatcher`.
-- Authentication context được truy cập qua Reactor Context/`ReactiveSecurityContextHolder`.
-- `WebExceptionHandler` và reactive exception handling có thể tạo error response mà **không có Servlet ERROR redispatch**.
-- Async/non-blocking và `Flux` streaming thuộc reactive pipeline, không đồng nghĩa Servlet ASYNC.
-- Functional routes và annotated controllers nằm sau security WebFilters; handler delegation không tự tạo Servlet FORWARD.
+- `WebFilterChainProxy` picks `SecurityWebFilterChain` via `ServerWebExchangeMatcher`.
+- Authentication context is accessed via Reactor Context/`ReactiveSecurityContextHolder`.
+- `WebExceptionHandler` and reactive exception handling produce error responses **without a Servlet `ERROR` redispatch**.
+- Non-blocking async and `Flux` streaming belong to the reactive pipeline, not Servlet `ASYNC`.
+- Functional routes and annotated controllers sit behind security WebFilters; handler delegation does not synthesize a Servlet `FORWARD`.
 
-Ví dụ bảo vệ reactive:
+Reactive protection example:
 
 ```java
 @Configuration
@@ -719,9 +719,9 @@ class ReactiveHttpProtection {
 }
 ```
 
-Nếu WebFlux app có route `/error` hoặc error handler riêng, hãy thiết kế quyền và response theo cơ chế **WebFlux**, không theo Servlet dispatcher registration.
+If a WebFlux app defines an `/error` route or custom error handler, design permissions and responses using **WebFlux** mechanisms rather than Servlet dispatcher registrations.
 
-### 18.1. WebTestClient kiểm reactive error flow
+### 18.1. WebTestClient Testing Reactive Error Flow
 
 ```java
 @SpringBootTest
@@ -750,29 +750,29 @@ class ReactiveErrorPolicyTest {
 }
 ```
 
-Cần WebFlux Test, Spring Security Test và handler/error behavior phù hợp trong application context. Test không chứng minh servlet dispatcher types vì WebFlux **không có khái niệm đó**, và bind-to-context cũng không kiểm TLS/gateway thật.
+Requires WebFlux Test, Spring Security Test, and matching handler/error behavior in the application context. This test does not verify Servlet dispatcher types because WebFlux **has no such concept**, nor does context-bound `WebTestClient` test real TLS or gateways.
 
-## 19. Ma trận triệu chứng và chẩn đoán
+## 19. Symptom and Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân nên kiểm | Phép thử phân biệt |
+| Symptom | Causes to check | Discriminating test |
 |---|---|---|
-| 404 biến thành 302 login | ERROR sang `/error` bị fallback auth | Log cả REQUEST/ERROR và chain tương ứng |
-| 500 biến thành 403 | Error target bị CSRF/authz hoặc custom filter chặn | Log error attributes và filter ra quyết định |
-| JSP view bị 403 sau nâng cấp config | FORWARD được filter nhưng rule view không cho | Scoped permit chỉ cho view path |
-| Anonymous thấy admin qua forward | Không map FORWARD hoặc blanket permit | Public→admin negative test real container |
-| ASYNC response cuối 401 | Context mất hoặc redispatch gặp auth | Test Callable vs executor riêng và log phase |
-| `@Async` service không có principal | Context không propagate | Dùng context-aware executor khi cần |
-| API error không có CORS headers | ERROR path vào chain khác hoặc edge xử lý | So preflight, actual, ERROR path và headers |
-| CSRF POST trả 403 | Có thể không liên quan ERROR | Thử token hợp lệ, xem CSRF filter log |
-| HSTS vắng trên lỗi | Edge/proxy scheme hoặc writer không chạy | Kiểm HTTPS thực và response owner |
-| ERROR rule không có hiệu lực | Filter mapping không gồm ERROR hoặc chain không khớp | Xem registration và selected chain |
-| FORWARD rule không có hiệu lực | Filter mapping không gồm FORWARD | Test real container, không chỉ MockMvc |
-| Header được ghi hai lần | Custom filter đăng ký global và security chain | Kiểm filter registration/OncePerRequestFilter |
-| WebFlux không nhận DispatcherType | Đây là hai HTTP stacks khác nhau | Kiểm WebFilter, WebExceptionHandler, Reactor Context |
+| 404 turns into 302 login | `ERROR` to `/error` hit auth fallback | Log both `REQUEST`/`ERROR` and selected chains |
+| 500 turns into 403 | Error target hit CSRF/authz or custom filter | Log error attributes and deciding filter |
+| JSP view gets 403 after config upgrade | `FORWARD` filtered, view rule missing | Scoped permit only for view path |
+| Anonymous sees admin via forward | `FORWARD` unmapped or blanket permit | Public→admin negative test on real container |
+| Final `ASYNC` response returns 401 | Context lost or redispatch hit auth | Compare `Callable` vs. custom executor and log phases |
+| `@Async` service lacks principal | Context did not propagate | Use context-aware executor where needed |
+| API error lacks CORS headers | `ERROR` path hit another chain or edge handled | Compare preflight, actual, `ERROR` path, and headers |
+| CSRF POST returns 403 | Likely unrelated to `ERROR` | Supply valid token, inspect CSRF filter logs |
+| HSTS absent on errors | Edge/proxy scheme or writer skipped | Test live HTTPS and check response owner |
+| `ERROR` rule has no effect | Filter mapping omits `ERROR` or wrong chain | Check registrations and selected chain |
+| `FORWARD` rule has no effect | Filter mapping omits `FORWARD` | Test in real container, not just MockMvc |
+| Header written twice | Custom filter registered both globally and in chain | Inspect filter registration/`OncePerRequestFilter` |
+| WebFlux ignores `DispatcherType` | Two completely different HTTP stacks | Inspect `WebFilter`, `WebExceptionHandler`, Reactor Context |
 
-### 19.1. Log theo pha, không log bí mật
+### 19.1. Log by Phase, Never Log Secrets
 
-Ở môi trường điều tra có kiểm soát:
+In a controlled diagnostic environment:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
@@ -781,18 +781,18 @@ logging.level.org.springframework.web.servlet=DEBUG
 logging.level.org.springframework.security.web.server=TRACE
 ```
 
-Một filter quan sát an toàn có thể log `dispatcherType`, `servletPath`, request ID và status, nhưng phải được đăng ký cho dispatcher types cần quan sát. Không lưu Bearer token, password, cookie phiên, CSRF token hoặc query dữ liệu nhạy cảm.
+A safe observability filter can log `dispatcherType`, `servletPath`, request ID, and status, provided it is registered for the dispatcher types being observed. Never store Bearer tokens, passwords, session cookies, CSRF tokens, or sensitive queries.
 
-### 19.2. Quy trình điều tra sáu bước
+### 19.2. Six-Step Investigation Routine
 
-1. Xác định request ban đầu: method, public URI, backend URI sau gateway rewrite, Origin, loại credential.
-2. Tìm chuỗi dispatcher types thực tế và original/target URI ở từng pha.
-3. Kiểm Servlet filter mapping: proxy có được gọi trên ERROR/FORWARD/ASYNC không?
-4. Với mỗi lần proxy được gọi, tìm chain đầu tiên khớp và rule authorization thực sự được xét.
-5. Xác định response owner: CORS, CSRF, auth, authz, firewall, error handler, container hay gateway.
-6. Viết positive/negative tests qua MockMvc **và** real container cho đúng ranh giới, kiểm security headers/redirect/response cuối.
+1. Record the initial request: method, public URI, backend URI post-gateway rewrite, Origin, credential type.
+2. Trace the actual sequence of dispatcher types and original/target URIs per phase.
+3. Check Servlet filter mappings: is the proxy invoked on `ERROR`/`FORWARD`/`ASYNC`?
+4. For each proxy invocation, identify the first matching chain and the exact authorization rule evaluated.
+5. Identify the response owner: CORS, CSRF, auth, authz, firewall, error handler, container, or gateway.
+6. Write positive/negative tests using MockMvc **and** a real container for the boundary, verifying security headers, redirects, and final responses.
 
-Ví dụ log minh họa:
+Illustrative log sequence:
 
 ```text
 requestId=abc123 phase=REQUEST GET /api/missing chain=api status=404
@@ -800,97 +800,97 @@ requestId=abc123 phase=ERROR   GET /error       chain=browser
 final=302 Location=/login
 ```
 
-Chính chuỗi sự kiện này, chứ không phải status 302 riêng lẻ, gợi ý error dispatch bị browser login che lỗi gốc.
+This sequence—not the 302 status alone—reveals how an error dispatch fell into browser login and masked the original error.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài A — Hai cổng của ERROR
+### Exercise A — Two Gates of ERROR
 
-Dùng Servlet app có browser fallback:
+Using a Servlet app with a browser fallback:
 
-1. Map security filter chỉ cho REQUEST.
-2. Map thêm ERROR nhưng không permit `/error`.
-3. Map ERROR và chỉ permit ERROR tới `/error`.
+1. Map the security filter to `REQUEST` only.
+2. Add `ERROR` to the mapping without permitting `/error`.
+3. Map `ERROR` and permit `ERROR` strictly to `/error`.
 
-Gửi `GET /missing` anonymous. Ghi chain/dispatcher types, status và headers cuối; giải thích vì sao cấu hình 1 có thể hiện error page nhưng không qua Spring Security filters ở pha ERROR.
+Send an anonymous `GET /missing`. Record chains/dispatcher types, statuses, and final headers; explain why setup 1 can display the error page without running Spring Security filters during the `ERROR` phase.
 
-### Bài B — FORWARD bypass
+### Exercise B — FORWARD Bypass
 
-Tạo endpoint public `/preview` forward đến `/admin/report`. So ba cấu hình: không map FORWARD, blanket permit FORWARD, và map FORWARD nhưng chỉ permit internal view path. Viết test chứng minh anonymous không xem được nội dung admin trong cấu hình đúng.
+Create a public `/preview` endpoint forwarding to `/admin/report`. Compare three configurations: unmapped `FORWARD`, blanket permit `FORWARD`, and mapped `FORWARD` permitting only internal view paths. Write a test proving anonymous callers cannot read admin content in the right configuration.
 
-### Bài C — FORWARD tới JSP view
+### Exercise C — FORWARD to JSP View
 
-Một controller authenticated trả `profile.jsp` dưới `/WEB-INF/views/`. Khi filter map FORWARD, kiểm view có còn render hay bị 403. Thêm scoped matcher cho JSP view forward mà không giảm bảo vệ `/admin/**`.
+An authenticated controller returns `profile.jsp` under `/WEB-INF/views/`. With `FORWARD` mapped in the filter, test whether the view renders or returns 403. Add a scoped matcher for JSP view forwards without weakening `/admin/**`.
 
-### Bài D — Callable và context
+### Exercise D — Callable and Context
 
-Tạo `Callable<ResponseEntity<String>>`; kiểm `asyncStarted()` và `asyncDispatch(...)`. Kiểm principal trong Callable; so với `CompletableFuture` trên executor riêng và thiết kế propagation an toàn.
+Create a `Callable<ResponseEntity<String>>`; verify `asyncStarted()` and `asyncDispatch(...)`. Inspect the principal inside the `Callable`; compare with a `CompletableFuture` on a custom executor and design safe propagation.
 
-### Bài E — ASYNC đổi target
+### Exercise E — ASYNC Changing Targets
 
-Thử `AsyncContext.dispatch("/admin/report")` từ flow có quyền thấp. Chứng minh một `dispatcherTypeMatchers(ASYNC).permitAll()` quá rộng có thể nguy hiểm và thiết kế target authorization đúng.
+Try `AsyncContext.dispatch("/admin/report")` from a low-privilege flow. Prove how an overly broad `dispatcherTypeMatchers(ASYNC).permitAll()` is dangerous and design proper target authorization.
 
-### Bài F — API 404 thành login
+### Exercise F — API 404 Turning into Login
 
-API chain match `/api/**`, browser fallback match còn lại. Tạo API 404 dẫn đến ERROR `/error`. Sửa policy để giữ status 404/API error contract và không redirect login, nhưng không permit mọi ERROR target tùy ý.
+The API chain matches `/api/**`, and the browser fallback matches everything else. Trigger an API 404 that dispatches to `ERROR /error`. Fix the policy to preserve 404/API error contracts without login redirects—and without blindly permitting arbitrary `ERROR` targets.
 
-### Bài G — Error response headers
+### Exercise G — Error Response Headers
 
-So CSRF 403, ERROR page HTML, error từ gateway và async response đã stream. Xem CSP/HSTS/nosniff ở response cuối; xác định khi nào Spring Security header writer không có cơ hội chạy.
+Compare CSRF 403, HTML `ERROR` pages, gateway errors, and already-streaming async responses. Inspect CSP/HSTS/nosniff on final responses and identify when Spring Security's header writer never gets to run.
 
-### Bài H — Servlet và WebFlux
+### Exercise H — Servlet and WebFlux
 
-Lập bảng:
+Build a mapping table:
 
 ```text
-Servlet ERROR dispatch   → WebFlux WebExceptionHandler (không tương đương 1:1)
-Servlet FORWARD dispatch → WebFlux handler delegation (khác lifecycle)
-Servlet ASYNC dispatch   → WebFlux non-blocking (khác mô hình)
+Servlet ERROR dispatch   → WebFlux WebExceptionHandler (not a 1:1 equivalent)
+Servlet FORWARD dispatch → WebFlux handler delegation (different lifecycle)
+Servlet ASYNC dispatch   → WebFlux non-blocking (different model)
 SecurityContextHolder    → ReactiveSecurityContextHolder
 SecurityFilterChain      → SecurityWebFilterChain
 ```
 
-Giải thích vì sao không đem Servlet `DispatcherType` hay `dispatcherTypeMatchers` vào WebFlux.
+Explain why Servlet `DispatcherType` and `dispatcherTypeMatchers` must not be carried into WebFlux.
 
-## 21. Câu hỏi tự kiểm
+## 21. Self-Check Questions
 
-**1. `dispatcherTypeMatchers(ERROR).permitAll()` có tự map filter cho ERROR?**  
-Không. Filter registration ở container quyết định security proxy có được gọi hay không.
+**1. Does `dispatcherTypeMatchers(ERROR).permitAll()` automatically map the filter to `ERROR`?**  
+No. Container filter registration determines whether the security proxy is invoked.
 
-**2. Vì sao API 404 có thể biến thành 302?**  
-ERROR dispatch đến `/error` có thể vào browser fallback và bị yêu cầu form login.
+**2. Why can an API 404 turn into a 302?**  
+An `ERROR` dispatch to `/error` can enter the browser fallback and trigger form login.
 
-**3. Vì sao không blanket permit FORWARD?**  
-Vì forward target có thể là endpoint cần role cao, không chỉ JSP view.
+**3. Why avoid blanket permitting `FORWARD`?**  
+Because a forward target can be a high-privilege endpoint, not only a JSP view.
 
-**4. `FORWARD` có phải `X-Forwarded-Proto`?**  
-Không. Một cái là Servlet dispatch; một cái là proxy header.
+**4. Is `FORWARD` the same as `X-Forwarded-Proto`?**  
+No. One is a Servlet dispatch type; the other is a proxy header.
 
-**5. Spring MVC `Callable` có thể chạy ở thread khác không?**  
-Có; framework có tích hợp context propagation phù hợp, nhưng executor tùy biến phải được kiểm riêng.
+**5. Can a Spring MVC `Callable` run on a different thread?**  
+Yes; the framework provides context propagation integration, yet custom executors must be checked separately.
 
-**6. `OncePerRequestFilter` có chạy đúng một lần trên mọi pha không?**  
-Không mặc định; registration, skip hooks và nested error dispatch quyết định.
+**6. Does `OncePerRequestFilter` run strictly once across every phase?**  
+Not by default; registration, skip hooks, and nested error dispatches govern execution.
 
-**7. MockMvc setDispatcherType có kiểm filter registration thật không?**  
-Không. Phải thêm HTTP integration test qua Servlet container.
+**7. Does MockMvc `setDispatcherType` test real container filter registration?**  
+No. Add HTTP integration tests through a real Servlet container.
 
-**8. `ERROR /error` scoped permit có làm `REQUEST /error` public không?**  
-Không khi matcher yêu cầu đồng thời dispatcher type ERROR và path đích.
+**8. Does a scoped `ERROR /error` permit make `REQUEST /error` public?**  
+No, when the matcher requires both `DispatcherType.ERROR` and the target path.
 
-**9. CSRF 403 có chắc tạo Servlet ERROR dispatch không?**  
-Không. Filter có thể trả response trực tiếp.
+**9. Does a CSRF 403 always trigger a Servlet `ERROR` dispatch?**  
+No. The filter can write the response directly.
 
-**10. WebFlux có `DispatcherType.ASYNC` không?**  
-Không. WebFlux dùng reactive WebFilters/Reactor Context, không dùng Servlet dispatch types.
+**10. Does WebFlux have `DispatcherType.ASYNC`?**  
+No. WebFlux uses reactive WebFilters and Reactor Context rather than Servlet dispatch types.
 
-## 22. Ghi nhớ kiến trúc
+## 22. Architectural Takeaways
 
-- **Servlet DispatcherType xác định pha xử lý nội bộ, không phải thêm HTTP request từ browser.**
-- **Có hai cổng:** filter registration theo dispatcher type và Spring Security chain/rule matching.
-- **ERROR có thể làm URL đổi thành `/error` và chọn chain khác**, che 404/500 thành 302/403 khi authorization sai.
-- **FORWARD phải bảo vệ target**, không được cấp quyền chỉ vì là internal dispatch; chỉ permit những internal view forwards đã xác định an toàn.
-- **ASYNC phải xét context propagation và target redispatch**; không blanket permit để né lỗi mất context.
-- **CSRF, CORS, firewall, CSP/HSTS, session và security headers vẫn quan trọng** trong mọi đường đi HTTP; chúng không được thay bằng một rule `permitAll`.
-- **WebFlux không có Servlet DispatcherType** và cần được kiểm theo reactive error/async semantics.
-- **MockMvc chưa đủ để chứng minh registration**; kết hợp real container, gateway/HTTPS và negative tests để xác minh phạm vi bảo vệ thật.
+- **Servlet `DispatcherType` identifies internal processing phases, not additional HTTP requests from the browser.**
+- **There are two gates:** container filter registration by dispatcher type and Spring Security chain/rule matching.
+- **`ERROR` can change the path to `/error` and select another chain**, masking 404/500 as 302/403 when authorization mismatches.
+- **`FORWARD` must protect its target**, never granting access simply because it is an internal dispatch; permit only audited internal view forwards.
+- **`ASYNC` requires checking context propagation and target redispatches**; never blanket-permit it to work around lost-context bugs.
+- **CSRF, CORS, firewall, CSP/HSTS, sessions, and security headers remain critical** along every HTTP path; none are replaced by a `permitAll` rule.
+- **WebFlux has no Servlet `DispatcherType`** and must be evaluated using reactive error/async semantics.
+- **MockMvc alone cannot prove container registration**; combine real containers, gateways/HTTPS, and negative tests to verify true protection scope.

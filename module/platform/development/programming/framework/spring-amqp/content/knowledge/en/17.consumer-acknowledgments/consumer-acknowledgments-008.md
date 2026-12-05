@@ -1,85 +1,85 @@
-# Thông điệp unacked khi consumer mất kết nối
+# Unacked Messages When a Consumer Loses Connection
 
-**Chương:** Xác nhận tiêu thụ
+**Chapter:** Consumer Acknowledgments
 
-**Phạm vi:** Spring AMQP (`spring-rabbit`), RabbitMQ AMQP 0.9.1, `@RabbitListener` và listener container.
+**Scope:** Spring AMQP (`spring-rabbit`), RabbitMQ AMQP 0.9.1, `@RabbitListener`, and listener containers.
 
-Hãy hình dung `order-service` phát sự kiện `order.created` bằng `RabbitTemplate`. `notification-service` nhận được message, bắt đầu ghi cơ sở dữ liệu, rồi JVM bất ngờ dừng. Trên RabbitMQ Management UI, message trước đó được hiển thị là **Unacked**. Liệu message đã mất? RabbitMQ có gửi lại không? Nếu worker đã ghi DB thành công nhưng chưa ACK thì điều gì xảy ra?
+Imagine `order-service` publishes an `order.created` event using `RabbitTemplate`. `notification-service` receives the message, starts writing to the database, and then the JVM unexpectedly dies. In the RabbitMQ Management UI, that message had appeared as **Unacked**. Is the message lost? Will RabbitMQ resend it? If the worker already committed the DB write before sending ACK, what happens?
 
-Câu trả lời phụ thuộc **chế độ acknowledgement và trạng thái channel/connection**:
+The answer depends on **the acknowledgement mode and channel/connection state**:
 
-- Với **manual acknowledgement ở cấp AMQP**, khi **channel hoặc connection mang delivery bị đóng**, RabbitMQ tự đưa các delivery **chưa ACK** trở lại queue để có thể giao lại, dù không có lệnh `basic.nack` từ consumer.
-- Việc mất kết nối **không luôn được phát hiện ngay**. Trong khoảng chờ heartbeat/TCP xác định client đã chết, broker vẫn có thể hiển thị các message ở trạng thái **unacked**.
-- Nếu broker đã nhận ACK trước khi connection mất, message đã được xác nhận và không được tự động requeue chỉ vì consumer biến mất.
-- Nếu dùng **automatic acknowledgement của RabbitMQ** (`autoAck=true`, tương ứng `AcknowledgeMode.NONE` trong Spring AMQP), broker xem delivery được xác nhận ngay khi gửi; không có cùng bảo đảm redelivery khi consumer chết.
-- **Redelivery không bảo đảm exactly-once.** Một message đã gây tác dụng phụ vẫn có thể được giao lại nếu ACK đến muộn hoặc thất lạc.
+- With **AMQP-level manual acknowledgement**, when **the channel or connection holding a delivery closes**, RabbitMQ automatically returns all **unacked** deliveries back to the queue for redelivery—even without a `basic.nack` command from the consumer.
+- Connection loss **is not always detected immediately**. During the heartbeat/TCP timeout window while determining whether the client is dead, the broker may still display messages as **unacked**.
+- If the broker already received the ACK before the connection dropped, the message is settled and will not be automatically requeued merely because the consumer disappeared.
+- If using **RabbitMQ automatic acknowledgement** (`autoAck=true`, corresponding to `AcknowledgeMode.NONE` in Spring AMQP), the broker considers the delivery settled upon sending; there is no equivalent redelivery guarantee when the consumer dies.
+- **Redelivery does not guarantee exactly-once.** A message that already caused side effects can still be redelivered if the ACK arrived late or was lost.
 
-Bài học này đi sâu vào vòng đời của unacked delivery, các tình huống mất kết nối, `prefetch`, ACK/NACK, Spring AMQP listener container, queue type và cách kiểm chứng thực tế để xây hệ thống xử lý bất đồng bộ đáng tin cậy.
+This lesson dives into the lifecycle of unacked deliveries, connection-loss scenarios, `prefetch`, ACK/NACK, Spring AMQP listener containers, queue types, and practical verification to build reliable asynchronous processing systems.
 
-## 1. Mô hình trạng thái: Ready, Unacked và Acknowledged
+## 1. State model: Ready, Unacked, and Acknowledged
 
-Một message đi vào queue không mặc nhiên bị xóa khi broker đẩy đến consumer. Trong chế độ yêu cầu consumer ACK, RabbitMQ cần ghi nhớ delivery nào **đã giao nhưng chưa được xác nhận**.
+A message entering a queue is not automatically deleted when the broker pushes it to a consumer. In modes requiring consumer ACKs, RabbitMQ tracks which deliveries have been **delivered but not yet confirmed**.
 
-| Trạng thái/khái niệm | Ý nghĩa | Có thể được broker giao ngay cho consumer khác? |
+| State / concept | Meaning | Can the broker immediately deliver it to another consumer? |
 | --- | --- | --- |
-| **Ready** | Message đang nằm trong queue, sẵn sàng để dispatch | Có, nếu consumer đủ điều kiện nhận |
-| **Unacked** | Broker đã giao message qua một channel nhưng chưa nhận ACK/NACK cuối cùng | Thông thường **chưa**; vẫn thuộc delivery đang outstanding |
-| **Acknowledged** | Broker đã nhận `basic.ack` hợp lệ, hoàn tất delivery | Không; message đã được loại khỏi queue |
-| **Requeued** | Delivery chưa hoàn tất được đưa lại vào queue | Có thể, sau khi đủ điều kiện dispatch |
-| **Dead-lettered** | Message bị reject/expired/vượt giới hạn và được định tuyến qua DLX khi có cấu hình | Không còn là delivery ở queue ban đầu; cần xem DLQ |
-| **Discarded** | Message bị loại bỏ theo cấu hình/trường hợp tương ứng | Không; có thể mất nếu không có DLX/quy trình khác |
+| **Ready** | Message sits in the queue, ready for dispatch | Yes, if an eligible consumer is available |
+| **Unacked** | Broker delivered the message over a channel and awaits final ACK/NACK | Normally **no**; it still belongs to an outstanding delivery |
+| **Acknowledged** | Broker received a valid `basic.ack`, completing the delivery | No; message has been removed from the queue |
+| **Requeued** | An unfinished delivery was returned to the queue | Yes, once eligible for dispatch |
+| **Dead-lettered** | Message was rejected/expired/limit-exceeded and routed via DLX when configured | No longer a delivery on the original queue; check the DLQ |
+| **Discarded** | Message was dropped per matching settings/scenario | No; can be lost without a DLX or other safeguard |
 
 ```mermaid
 flowchart TD
     P[Producer: RabbitTemplate] --> E{{Exchange}}
     E --> Q[(Queue: Ready)]
-    Q -->|basic.deliver với manual acknowledgements| U[Unacked<br/>gắn với channel]
-    U -->|basic.ack được broker nhận| DONE[Removed / Acknowledged]
+    Q -->|basic.deliver with manual acknowledgements| U[Unacked<br/>bound to channel]
+    U -->|basic.ack received by broker| DONE[Removed / Acknowledged]
     U -->|basic.nack/reject requeue=true| Q
-    U -->|Channel/connection đóng| Q
-    U -->|reject/nack requeue=false| DL{Có DLX hợp lệ?}
-    DL -->|Có| DLQ[(Dead-letter queue)]
-    DL -->|Không| DROP[Discard]
+    U -->|Channel/connection closes| Q
+    U -->|reject/nack requeue=false| DL{Has valid DLX?}
+    DL -->|Yes| DLQ[(Dead-letter queue)]
+    DL -->|No| DROP[Discard]
 ```
 
-**Không nhầm việc message đã rời nhóm `Ready` với việc nghiệp vụ đã hoàn tất.** Message vẫn có thể là `Unacked` trong lúc handler đang chạy. Khi connection mất và broker đóng channel, message này có thể xuất hiện trở lại ở `Ready`.
+**Do not confuse a message leaving `Ready` with business completion.** A message stays `Unacked` while the handler runs. When the connection drops and the broker closes the channel, that message can reappear in `Ready`.
 
-### 1.1. ACK có phạm vi theo channel
+### 1.1. ACKs are scoped to a channel
 
-Mỗi delivery trên một AMQP channel có một **`deliveryTag`** do broker gán. Consumer ACK bằng:
+Every delivery on an AMQP channel has a broker-assigned **`deliveryTag`**. A consumer ACKs via:
 
 ```java
 channel.basicAck(deliveryTag, false);
 ```
 
-Trong đó `false` có nghĩa là **`multiple=false`**, chỉ xác nhận delivery với tag cụ thể.
+Here `false` means **`multiple=false`**, confirming only the delivery with that specific tag.
 
-Ba quy tắc quan trọng:
+Three critical rules:
 
-1. Delivery tag **chỉ có ý nghĩa trong channel nơi message được giao**.
-2. Không dùng tag của channel cũ để ACK trên channel mới sau reconnect. Điều này có thể gây `PRECONDITION_FAILED - unknown delivery tag`, khiến broker đóng channel mới.
-3. ACK hai lần cùng một delivery tag hoặc ACK nhiều delivery ngoài ý muốn cũng có thể làm channel bị đóng, từ đó **các delivery chưa ACK khác trên channel lại bị requeue**.
+1. A delivery tag **is meaningful only within the channel where the message was delivered**.
+2. Never use an old channel's tag to ACK on a new channel after reconnect. Doing so can cause `PRECONDITION_FAILED - unknown delivery tag`, causing the broker to close the new channel.
+3. ACKing the same delivery tag twice or accidentally batch-ACKing multiple deliveries can also close the channel, causing **other unacked deliveries on that channel to requeue**.
 
-### 1.2. Publisher confirm là chuyện khác
+### 1.2. Publisher confirms are a separate matter
 
-`RabbitTemplate` có thể dùng publisher confirms để biết broker chấp nhận publish. Nhưng **publisher ACK** là thông tin **broker → producer**, còn **consumer ACK** là thông tin **consumer → broker**.
+`RabbitTemplate` can use publisher confirms to learn whether the broker accepted a publish. However, **publisher ACK** flows **broker → producer**, whereas **consumer ACK** flows **consumer → broker**.
 
 ```text
 Producer  --basic.publish-->  RabbitMQ  --basic.deliver-->  Consumer
 Producer  <--publisher ack--  RabbitMQ  <--consumer ack---  Consumer
 ```
 
-Publisher confirm thành công **không** nói rằng consumer đã ACK hoặc đã ghi DB. Các tầng xử lý này phải được quan sát riêng.
+A successful publisher confirm **does not** indicate the consumer ACKed or wrote to the DB. These layers must be observed independently.
 
-## 2. Điều gì xảy ra khi consumer mất connection?
+## 2. What happens when a consumer loses connection?
 
-Quy tắc nền tảng RabbitMQ: với **manual acknowledgement**, khi channel hoặc connection chứa delivery bị đóng, **mọi delivery chưa được ACK trên đó được tự động requeue**. Quy tắc áp dụng cho các tình huống như:
+Fundamental RabbitMQ rule: with **manual acknowledgement**, whenever the channel or connection holding deliveries closes, **every unacknowledged delivery on it is automatically requeued**. This rule applies to scenarios such as:
 
-- JVM/process consumer bị kill hoặc crash.
-- Kết nối TCP bị đóng bình thường/bất thường.
-- RabbitMQ đóng channel do protocol exception, chẳng hạn unknown delivery tag.
-- Broker phát hiện connection chết sau khi không nhận heartbeat/traffic.
-- Channel bị đóng khi worker dừng hoặc khi container shutdown theo chế độ tương ứng.
+- Consumer JVM/process gets killed or crashes.
+- TCP connection closes cleanly or abruptly.
+- RabbitMQ closes the channel due to a protocol exception, such as unknown delivery tag.
+- Broker detects a dead connection after missing heartbeats/traffic.
+- Channel closes when a worker stops or during container shutdown per mode.
 
 ```mermaid
 sequenceDiagram
@@ -89,89 +89,89 @@ sequenceDiagram
     participant B as Consumer B
     P->>Q: Publish event evt-42
     Q-->>A: Delivery tag=7
-    Note over Q,A: Message là Unacked
-    A->>A: Bắt đầu xử lý DB
-    A--xQ: TCP connection mất
-    Note over Q: Broker phát hiện connection đã chết
-    Q->>Q: Đóng channel + requeue unacked
+    Note over Q,A: Message is Unacked
+    A->>A: Start DB processing
+    A--xQ: TCP connection drops
+    Note over Q: Broker detects dead connection
+    Q->>Q: Close channel + requeue unacked
     Q-->>B: Redelivery evt-42, redelivered=true
-    B->>B: Kiểm tra eventId / idempotency
-    B-->>Q: basic.ack sau khi commit
+    B->>B: Check eventId / idempotency
+    B-->>Q: basic.ack after commit
 ```
 
-Đây là mô hình logic; thời gian thực tế tùy heartbeat, TCP và tốc độ recovery. **Consumer B có thể là một pod khác, hoặc chính pod A sau khi reconnect**, nếu broker chọn nó làm người nhận tiếp theo.
+This is the logical model; exact timing depends on heartbeats, TCP, and recovery speed. **Consumer B might be another pod, or pod A itself after reconnecting**, if the broker picks it next.
 
-### 2.1. Broker cần thời gian để biết consumer không còn sống
+### 2.1. The broker needs time to detect a dead consumer
 
-Nếu consumer được kill và TCP socket đóng rõ ràng, RabbitMQ có thể nhận biết tương đối nhanh. Nhưng trong tình huống **network blackhole**, NAT, load balancer hoặc packet loss, broker có thể phải chờ heartbeat/TCP timeout.
+If a consumer is killed and the TCP socket closes cleanly, RabbitMQ detects it relatively fast. However, in cases of a **network blackhole**, NAT, load balancer, or packet loss, the broker may have to wait for heartbeat/TCP timeouts.
 
-Trong khoảng đó:
+During that window:
 
-- RabbitMQ vẫn thấy connection/consumer có vẻ đang tồn tại.
-- Message đã giao vẫn hiện **Unacked**.
-- Một consumer khác chưa chắc được nhận lại message này.
-- Khi broker phát hiện peer chết và đóng connection, các unacked deliveries được xử lý requeue.
+- RabbitMQ still sees the connection/consumer as seemingly alive.
+- Already-delivered messages remain **Unacked**.
+- Another consumer cannot receive those messages yet.
+- Once the broker detects the dead peer and closes the connection, unacked deliveries get requeued.
 
-RabbitMQ đề xuất heartbeat timeout thường trong khoảng **5–20 giây** cho nhiều môi trường; server mặc định gợi ý 60 giây, nhưng giá trị cuối cùng được **thương lượng** với client. Đặt heartbeat cực thấp có thể gây false positive trong lúc GC pause, nghẽn mạng hoặc flow control.
+RabbitMQ suggests heartbeat timeouts typically in the **5–20 second** range for many environments; the server defaults to proposing 60 seconds, with the final value **negotiated** with the client. Setting heartbeats ultra-low risks false positives during GC pauses, network congestion, or flow control.
 
-**Không xây SLA “luôn redeliver đúng sau N giây” chỉ dựa vào heartbeat**, vì còn các bước đóng channel, cập nhật queue và lịch dispatch.
+**Never build an SLA promising "always redelivers in exact N seconds" based solely on heartbeat**, because channel closure, queue updates, and dispatch scheduling also take time.
 
-### 2.2. Message requeued có nhất thiết vào đúng vị trí cũ?
+### 2.2. Must a requeued message return to its exact previous position?
 
-Không nên coi redelivery là bảo đảm FIFO tuyệt đối.
+Do not treat redelivery as an absolute FIFO guarantee.
 
-RabbitMQ cố trả message về vị trí phù hợp nếu có thể, nhưng concurrent consumers, ACK khác nhau, redelivery, priority queue, quorum queue và tình trạng backlog có thể thay đổi thứ tự quan sát được. Một message cũ bị requeue có thể được giao **sau** message mới hoặc đến một consumer khác.
+RabbitMQ attempts to restore a message near its prior spot when feasible, yet concurrent consumers, differing ACK times, redeliveries, priority queues, quorum queues, and queue backlogs can alter observed order. An older requeued message can be delivered **after** newer messages or to a different consumer.
 
-Nếu nghiệp vụ yêu cầu event cho cùng `orderId` xử lý đúng version, cần đánh số phiên bản/sequence và kiểm soát concurrency/partition thay vì chỉ dựa vào thứ tự queue.
+If business rules require processing events for the same `orderId` in version order, use version/sequence numbers and concurrency/partition controls rather than relying solely on queue ordering.
 
-### 2.3. `redelivered` là tín hiệu, không phải khóa idempotency
+### 2.3. `redelivered` is a hint, not an idempotency key
 
-Delivery được giao lại thường có cờ `redelivered=true` trong envelope/message properties. Spring AMQP cho phép đọc qua `MessageProperties.isRedelivered()`.
+Redelivered messages normally carry `redelivered=true` in envelope/message properties. Spring AMQP exposes this via `MessageProperties.isRedelivered()`.
 
-Nhưng:
+However:
 
-- `redelivered=true` nói delivery có thể đã được gửi trước đó, **không chứng minh business effect đã thành công**.
-- Không nên lấy `redelivered=false` làm bằng chứng tuyệt đối rằng đây là một sự kiện nghiệp vụ hoàn toàn mới; producer có thể publish lại một message trùng có `eventId` cũ.
-- Cờ redelivered không thay `eventId` và idempotency record.
-- Với quorum queue còn có các counter/header về delivery attempts tùy version; không tự đồng nhất chúng với `redelivered`.
+- `redelivered=true` means the delivery may have been sent earlier; it **does not prove a business effect succeeded**.
+- Never treat `redelivered=false` as ironclad proof that a business event is brand new; a producer could republish a duplicate message with the old `eventId`.
+- The redelivered flag does not replace `eventId` and an idempotency record.
+- Quorum queues also expose delivery-attempt counters/headers depending on version; do not conflate them with `redelivered`.
 
-## 3. Phân biệt sáu tình huống rất hay bị nhầm
+## 3. Distinguishing six frequently confused scenarios
 
-| Sự kiện | Số message Unacked | Broker sẽ làm gì? | Rủi ro nghiệp vụ |
+| Event | Unacked message count | What will the broker do? | Business risk |
 | --- | --- | --- | --- |
-| Consumer nhận message, handler đang làm việc, connection còn sống | Message còn unacked | Chờ ACK hoặc sự kiện kết thúc phù hợp | Nếu handler làm lâu, backlog/unacked có thể tăng |
-| **Channel/connection bị đóng trước khi broker nhận ACK** | Các delivery outstanding được giải phóng sau khi broker xử lý đóng | **Tự requeue** với manual ACK, trừ các trường hợp giới hạn/queue policy khác | Có thể trùng tác dụng phụ |
-| Consumer gửi ACK và broker đã xử lý ACK, sau đó connection đóng | Delivery đã ACK | **Không requeue** delivery này | Nếu ACK trước khi DB commit, có thể mất nghiệp vụ |
-| ACK đã gửi nhưng connection đóng trước khi broker nhận ACK | Trạng thái phía consumer không chắc chắn | Có thể requeue delivery | Có thể xử lý trùng khi retry/redelivery |
-| **`basic.cancel` consumer nhưng channel vẫn mở** | In-flight deliveries **vẫn outstanding** | Dừng delivery mới; **không tự requeue** các delivery cũ chỉ vì cancel | Unacked có thể còn nếu ứng dụng không ACK/đóng channel |
-| Spring `AcknowledgeMode.NONE` / RabbitMQ `autoAck=true` | Không tồn tại window unacked thủ công tương tự | Broker xem delivery là đã ACK khi gửi | Consumer chết giữa xử lý có thể **mất message** |
+| Consumer received message, handler is working, connection alive | Message remains unacked | Waits for ACK or matching termination event | If handler runs long, backlog/unacked rises |
+| **Channel/connection closes before broker receives ACK** | Outstanding deliveries released after broker handles closure | **Auto-requeues** under manual ACK, subject to limits/queue policies | Possible duplicate side effects |
+| Consumer sent ACK and broker processed it, then connection drops | Delivery already ACKed | **Does not requeue** this delivery | If ACKed before DB commit, business work can be lost |
+| ACK sent yet connection drops before broker receives ACK | Consumer-side state is uncertain | May requeue delivery | Possible duplicate processing on retry/redelivery |
+| **`basic.cancel` on consumer while channel stays open** | In-flight deliveries **remain outstanding** | Stops new deliveries; **does not auto-requeue** old deliveries just from cancel | Unacked lingers unless app ACKs or closes channel |
+| Spring `AcknowledgeMode.NONE` / RabbitMQ `autoAck=true` | No equivalent manual unacked window | Broker treats delivery as ACKed on send | Consumer dying mid-processing can **lose messages** |
 
-**Điểm đặc biệt cần nhớ:** `basic.cancel` (hủy subscription) **khác** `channel.close()`. Hủy consumer chỉ ngừng delivery mới; các delivery in-flight **không tự bị discard hoặc requeue**. Nếu muốn release chúng khi không xử lý, phải xử lý ACK/NACK hợp lệ hoặc đóng channel theo quy trình. Listener container khi shutdown có thể cancel và drain message; điều này không mâu thuẫn với quy tắc trên.
+**Key point to remember:** `basic.cancel` (canceling a subscription) **differs from** `channel.close()`. Canceling a consumer only stops future deliveries; in-flight deliveries **are not automatically discarded or requeued**. To release them without processing, send a valid ACK/NACK or close the channel properly. A listener container shutting down can cancel and drain messages; that doesn't contradict the protocol rule.
 
-### 3.1. “Unacked biến mất” chưa chắc message đã mất
+### 3.1. "Unacked disappeared" doesn't necessarily mean messages were lost
 
-Khi connection A mất và unacked được requeue, chỉ số `messages_unacknowledged` có thể giảm, nhưng đồng thời:
+When connection A drops and unacked messages requeue, `messages_unacknowledged` may fall, yet simultaneously:
 
-- `messages_ready` tăng nếu chưa có consumer mới.
-- Hoặc message được giao **rất nhanh** cho consumer B, nên `messages_unacknowledged` lại tăng.
-- Nếu message bị dead-letter do delivery limit, cần xem DLQ và chính sách của queue type.
-- Nếu queue có TTL/length limit, hoặc không bền vững trước broker restart, cần phân biệt những lý do khác khiến message biến mất.
+- `messages_ready` rises if no new consumer is available.
+- Or messages are pushed **immediately** to consumer B, making `messages_unacknowledged` rise right back up.
+- If a message dead-lettered due to a delivery limit, inspect the DLQ and queue-type policies.
+- If a queue has TTL/length limits, or is non-durable across a broker restart, distinguish those causes of vanishing messages.
 
-Không kết luận chỉ từ **một ảnh chụp** Management UI; xem thêm deliver/redeliver/ACK rates, queue depth, logs và trạng thái kết nối.
+Never draw conclusions from **a single snapshot** of the Management UI; inspect deliver/redeliver/ACK rates, queue depth, logs, and connection state.
 
-## 4. Spring AMQP: `AUTO`, `MANUAL` và `NONE`
+## 4. Spring AMQP: `AUTO`, `MANUAL`, and `NONE`
 
-`@RabbitListener` chạy thông qua listener container. Phần lớn ứng dụng dùng `AcknowledgeMode.AUTO`, nhưng **Spring AUTO khác RabbitMQ autoAck**.
+`@RabbitListener` runs inside a listener container. Most applications use `AcknowledgeMode.AUTO`, yet **Spring AUTO differs from RabbitMQ autoAck**.
 
-| Spring AMQP `AcknowledgeMode` | RabbitMQ AMQP 0.9.1 | Ai gửi ACK? | Khi connection mất trước ACK |
+| Spring AMQP `AcknowledgeMode` | RabbitMQ AMQP 0.9.1 | Who sends ACK? | When connection drops before ACK |
 | --- | --- | --- | --- |
-| **`AUTO`** | Consumer được đăng ký để broker chờ acknowledgements | Container gửi `basic.ack` sau khi listener hoàn thành thành công | Delivery chưa ACK được tự requeue khi channel/connection đóng |
-| **`MANUAL`** | Consumer được đăng ký để broker chờ acknowledgements | Handler tự gọi `channel.basicAck/basicNack/basicReject` | Delivery chưa ACK được tự requeue khi channel/connection đóng |
-| **`NONE`** | RabbitMQ `autoAck=true` | Broker coi message acknowledged khi delivery | **Không** tự requeue chỉ vì handler chưa kịp hoàn tất |
+| **`AUTO`** | Consumer registered so broker awaits acknowledgements | Container sends `basic.ack` after listener finishes successfully | Unacked deliveries auto-requeue when channel/connection closes |
+| **`MANUAL`** | Consumer registered so broker awaits acknowledgements | Handler explicitly calls `channel.basicAck/basicNack/basicReject` | Unacked deliveries auto-requeue when channel/connection closes |
+| **`NONE`** | RabbitMQ `autoAck=true` | Broker considers message acknowledged on delivery | **Does not** auto-requeue just because handler didn't finish |
 
-Với `AUTO`, nếu listener ném exception, container quyết định reject/nack/requeue qua `defaultRequeueRejected`, error handler và retry advice. Mặc định `defaultRequeueRejected=true` trong cấu hình container Spring AMQP; một số lỗi fatal có thể được error handler phân loại khác. Không khẳng định “mọi exception đều retry mãi” mà chưa xem cấu hình thực tế.
+In `AUTO`, if the listener throws an exception, the container decides reject/nack/requeue via `defaultRequeueRejected`, the error handler, and retry advice. By default `defaultRequeueRejected=true` in Spring AMQP container settings; certain fatal errors can be classified differently by the error handler. Never state "every exception retries forever" without checking actual config.
 
-### 4.1. `AUTO`: trường hợp phổ biến
+### 4.1. `AUTO`: the common case
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -193,18 +193,18 @@ class AutoOrderListener {
             queues = "orders.work.q",
             ackMode = "AUTO")
     public void handle(String eventId) {
-        // Nghiệp vụ phải có cơ chế idempotency theo eventId.
+        // Business logic must enforce idempotency by eventId.
         workService.processOnce(eventId);
 
-        // Thành công: container ACK sau khi phương thức trả về.
-        // Throw exception: error handler/requeue/retry quyết định.
+        // Success: container ACKs after the method returns.
+        // Throwing exception: error handler/requeue/retry decides.
     }
 }
 ```
 
-`OrderWorkService` là interface ứng dụng sẽ tự triển khai. Khi method return bình thường, container có thể ACK; vì vậy **không nuốt exception khi xử lý nghiệp vụ chưa hoàn tất**.
+`OrderWorkService` is an application interface you implement yourself. When the method returns normally, the container can ACK; therefore **never swallow exceptions when business work has not completed**.
 
-### 4.2. `MANUAL`: ACK rõ ràng sau commit
+### 4.2. `MANUAL`: explicit ACK after commit
 
 ```java
 import java.io.IOException;
@@ -240,48 +240,48 @@ class ManualOrderListener {
 
         try {
             workService.processOnce(eventId);
-            // Chỉ ACK sau khi hiệu ứng nghiệp vụ bền vững.
+            // Only ACK after durable business effects succeed.
             channel.basicAck(tag, false);
         } catch (IllegalArgumentException permanentFailure) {
-            // Ví dụ lỗi dữ liệu vĩnh viễn: DLX nếu có.
+            // Example permanent data error: DLX if configured.
             channel.basicReject(tag, false);
         } catch (RuntimeException temporaryFailure) {
-            // Minh họa cơ chế requeue trực tiếp; KHÔNG dùng
-            // retry vô hạn trong production.
+            // Illustrates direct requeue; DO NOT use infinite
+            // retries in production.
             channel.basicNack(tag, false, true);
         }
     }
 }
 ```
 
-Ghi chú để không áp dụng sai:
+Notes so you don't misapply this:
 
-- `Channel` **phải là channel đã nhận delivery**. Không mở channel mới để ACK tag cũ.
-- `deliveryTag` là số **có phạm vi theo channel**, không phải message ID để dùng sau reconnect.
-- `basicAck(tag, false)` ACK một message; `multiple=true` có thể ACK **nhiều delivery cùng channel** và gây lỗi nếu dùng bất cẩn.
-- `basicReject(tag, false)` có nghĩa **requeue=false**: broker dead-letter nếu có DLX phù hợp, nếu không thì discard.
-- `basicNack(tag, false, true)` requeue ngay; với lỗi lặp lại có thể gây hot loop. Production cần delay, backoff, attempt limit hoặc DLQ.
-- Biến `redelivered` ở đây minh họa cách đọc cờ. Hãy dùng nó làm log/metric, **không** để quyết định bỏ qua event nếu thiếu kiểm tra `eventId`.
-- Khi ACK qua network thất bại sau commit DB, message vẫn có thể được broker giao lại; `processOnce` phải an toàn khi gọi lần nữa.
+- `Channel` **must be the channel that received the delivery**. Never open a new channel to ACK an old tag.
+- `deliveryTag` is **channel-scoped**, not a message ID usable after reconnect.
+- `basicAck(tag, false)` ACKs one message; `multiple=true` can ACK **multiple deliveries on the same channel** and cause bugs if used carelessly.
+- `basicReject(tag, false)` means **requeue=false**: broker dead-letters if a matching DLX exists, otherwise discards.
+- `basicNack(tag, false, true)` requeues immediately; on recurring errors it creates a hot loop. Production needs delays, backoff, attempt limits, or a DLQ.
+- The `redelivered` variable here illustrates reading the flag. Use it for logging/metrics, **not** to skip events when `eventId` checks are missing.
+- When a network ACK fails after a DB commit, the broker can still redeliver the message; `processOnce` must be safe to call again.
 
-### 4.3. `NONE`: lý do mất message
+### 4.3. `NONE`: why messages get lost
 
-Nếu listener đặt `ackMode="NONE"`, broker dùng automatic acknowledgement. Delivery coi như thành công **khi broker gửi đi**, không đợi phương thức xử lý Java trả về.
+If a listener sets `ackMode="NONE"`, the broker uses automatic acknowledgement. A delivery counts as settled **when the broker dispatches it**, without waiting for the Java processing method to return.
 
 ```java
 @RabbitListener(
         queues = "metrics.ephemeral.q",
         ackMode = "NONE")
 public void consumeBestEffort(String metric) {
-    // Chỉ phù hợp khi có thể bỏ qua một số metric.
+    // Only suitable when dropping some metrics is acceptable.
 }
 ```
 
-**Không dùng `NONE` cho đơn hàng, thanh toán, email có nghĩa vụ gửi, điều phối kho hoặc công việc yêu cầu retry sau crash.** Mất connection giữa lúc xử lý trong mode này không mang lại tự động requeue vì broker đã coi delivery là acknowledged.
+**Never use `NONE` for orders, payments, mandatory emails, inventory coordination, or work requiring crash recovery.** Losing connection mid-processing in this mode triggers no automatic requeue because the broker already considers the delivery acknowledged.
 
-## 5. Thiết lập topology để quan sát redelivery
+## 5. Setting up a topology to observe redelivery
 
-Dùng một queue làm việc và một DLQ riêng, tránh tác động lên hàng đợi production.
+Use a dedicated work queue and DLQ to avoid touching production queues.
 
 ```mermaid
 flowchart LR
@@ -293,11 +293,11 @@ flowchart LR
     DLQ[(orders.dead.q)]
     P -->|order.created| EX -->|binding order.created| Q
     Q --> L
-    Q -.->|reject không requeue / delivery limit| DLX
+    Q -.->|reject without requeue / delivery limit| DLX
     DLX -->|orders.dead| DLQ
 ```
 
-**Ví dụ `Declarables` trong profile local/test:**
+**`Declarables` example in local/test profile:**
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -338,11 +338,11 @@ class LocalAckTopology {
 }
 ```
 
-Ví dụ dùng durable classic queue theo mặc định của môi trường nếu không có default queue type khác. **Không giả định queue type** khi chạy lab: xem thông tin queue thật trong RabbitMQ Management UI. Nếu cần kiểm thử **quorum queue**, provision một queue mới với `x-queue-type=quorum` đúng version, thay vì đổi argument trên queue đang tồn tại.
+This example creates a durable classic queue by environment default unless another default queue type is configured. **Never assume queue type** when running a lab: inspect actual queue details in the RabbitMQ Management UI. To test **quorum queues**, provision a new queue with `x-queue-type=quorum` for your broker version rather than altering arguments on an existing queue.
 
-`Declarables` chỉ là khai báo Spring. Cần `RabbitAdmin` đủ quyền hoặc công cụ quản trị tạo tài nguyên. Ở production nên thống nhất đội vận hành sở hữu exchange/queue/binding/DLX và không tự thay arguments của queue có backlog.
+`Declarables` is merely a Spring declaration. Either `RabbitAdmin` with sufficient permissions or an admin provisioning tool must create the resources. In production, align on who owns exchanges/queues/bindings/DLX and never alter arguments on a queue holding live backlog.
 
-### 5.1. Publisher gửi eventId ổn định
+### 5.1. Publisher sending a stable `eventId`
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -370,9 +370,9 @@ class OrderEventPublisher {
 }
 ```
 
-Trong bài lab, body là chuỗi `eventId` cho đơn giản. Với hệ thống thật, payload nên có `eventId`, `orderId`, `schemaVersion`, timestamps và content type/schema rõ ràng. Nếu producer cần chắc broker đã chấp nhận publish, cấu hình **publisher confirms/returns**; consumer ACK không trả ngược thông tin xác nhận publish cho producer.
+In this lab, the body is simply the `eventId` string for simplicity. In real systems, payloads should include `eventId`, `orderId`, `schemaVersion`, timestamps, and clear content types/schemas. If the producer needs assurance the broker accepted the publish, configure **publisher confirms/returns**; consumer ACK never sends publish confirmation back to the producer.
 
-### 5.2. Cấu hình listener container
+### 5.2. Listener container configuration
 
 ```yaml
 spring:
@@ -388,60 +388,60 @@ spring:
         default-requeue-rejected: false
 ```
 
-`default-requeue-rejected: false` trong lab giúp quan sát lỗi handler không được requeue mặc định; cần **DLX/DLQ đúng** để message lỗi không bị discard. Nếu dùng `@RabbitListener(ackMode="MANUAL")`, ACK/NACK do code manual quyết định thay vì phụ thuộc mặc định này.
+`default-requeue-rejected: false` in the lab ensures handler errors aren't requeued by default; you need a **valid DLX/DLQ** so failed messages aren't discarded. When using `@RabbitListener(ackMode="MANUAL")`, manual code decides ACK/NACK rather than relying on this default.
 
-Với profile thử nghiệm, **chỉ bật một trong hai** listener `auto-demo` hoặc `manual-demo` trên cùng queue trong một lần test. Nếu bật cả hai, chúng là **competing consumers**, khiến message có thể được nhận bởi handler khác với handler đang đo.
+With test profiles, **enable only one** of `auto-demo` or `manual-demo` on the same queue during a test run. Enabling both turns them into **competing consumers**, meaning messages may go to a different handler than the one you're measuring.
 
-## 6. Prefetch và lượng message Unacked khi crash
+## 6. Prefetch and Unacked message volume on crash
 
-`prefetchCount` giới hạn số delivery chưa ACK mà broker có thể đưa cho mỗi consumer. RabbitMQ coi đây là một cửa sổ outstanding deliveries.
+`prefetchCount` caps how many unacked deliveries the broker can push to each consumer. RabbitMQ treats this as an outstanding deliveries window.
 
-Giả sử:
+Suppose:
 
 ```text
 2 consumers
 prefetch = 5
-mỗi consumer xử lý từng message, chưa ACK
+each consumer processing one message, not yet ACKed
 
-Tối đa gần đúng: 2 × 5 = 10 deliveries outstanding
+Approximate max: 2 × 5 = 10 outstanding deliveries
 ```
 
-Nếu một instance có hai consumer cùng connection rồi **connection mất**, có thể có đến khoảng 10 delivery chưa ACK phải xử lý lại. Nếu có 8 instances, mỗi instance 4 consumers, prefetch 50:
+If one instance runs two consumers sharing a connection and **the connection drops**, up to roughly 10 unacked deliveries must be reprocessed. With 8 instances, 4 consumers each, and prefetch 50:
 
 ```text
-8 × 4 × 50 = 1.600 deliveries outstanding
+8 × 4 × 50 = 1,600 outstanding deliveries
 ```
 
-Con số trên là **cận trên đơn giản** cho những consumer này khi mọi cửa sổ prefetch đều đầy, không phải số message chắc chắn mất hoặc redeliver một lần. Nếu tất cả consumers cùng crash trong một đợt deployment lỗi, broker có thể requeue và phân phối một lượng lớn delivery, tạo **redelivery storm**.
+That number is a **simple upper bound** when all prefetch windows are full, not the exact count guaranteed lost or redelivered at once. If all consumers crash together during a bad deployment, the broker can requeue and dispatch a surge of deliveries, triggering a **redelivery storm**.
 
-### 6.1. Chọn prefetch theo đặc tính công việc
+### 6.1. Choosing prefetch by workload traits
 
-| Trường hợp | Điểm bắt đầu hợp lý | Lý do |
+| Scenario | Reasonable starting point | Why |
 | --- | --- | --- |
-| Công việc chậm, thay đổi DB quan trọng | Prefetch thấp, ví dụ 1–10 | Ít outstanding/consumer và dễ quan sát |
-| Payload lớn | Prefetch thấp | Hạn chế memory của client/broker |
-| Cần xử lý gần thứ tự trong một queue | Prefetch 1 và giới hạn concurrency | Giảm delivery “đặt trước”; chưa bảo đảm thứ tự xuyên replicas |
-| Event nhỏ, xử lý nhanh và throughput cao | Prefetch có thể cao hơn | Ít overhead trao đổi; cần benchmark |
-| Hay rolling restart / crash | Prefetch vừa đủ | Giảm số delivery phải redeliver cùng lúc |
+| Slow work, critical DB mutations | Low prefetch, e.g., 1–10 | Few outstanding per consumer and easy to observe |
+| Large payloads | Low prefetch | Caps client/broker memory footprint |
+| Near-ordered processing on one queue | Prefetch 1 and limited concurrency | Reduces pre-buffered deliveries; doesn't guarantee cross-replica order |
+| Small events, fast handlers, high throughput | Higher prefetch possible | Lower round-trip overhead; benchmark first |
+| Frequent rolling restarts / crashes | Moderate prefetch | Limits how many deliveries redeliver simultaneously |
 
-Từ Spring AMQP 2.0, giá trị prefetch mặc định phổ biến là **250**. Đó là tối ưu tổng quát cho nhiều workload, **không phải khuyến nghị cố định** cho mọi job. Đừng tăng prefetch để chữa lỗi handler xử lý chậm do database bị nghẽn.
+Since Spring AMQP 2.0, the common default prefetch has been **250**. That is a general throughput optimization, **not a universal recommendation** for every job. Never raise prefetch to cure a handler slowed down by a bottlenecked database.
 
-### 6.2. Unacked cao không tự nói handler bị lỗi
+### 6.2. High Unacked does not automatically mean the handler errored
 
-Unacked tăng có thể do:
+Rising Unacked can stem from:
 
-- Handler xử lý lâu, đang chờ DB/API.
-- Prefetch cao khiến client nhận sẵn message chưa xử lý.
-- Manual ACK bị quên.
-- Consumer/channel bị treo nhưng broker chưa phát hiện connection chết.
-- ACK bị batch/transaction trì hoãn theo cấu hình.
-- Xử lý async chưa hoàn thành (future/Mono).
+- Slow handlers waiting on DB/API calls.
+- High prefetch letting clients buffer unprocessed messages.
+- Missing manual ACK.
+- Hung consumer/channel before the broker detects a dead connection.
+- Batch/transaction-deferred ACKs per configuration.
+- Incomplete async processing (future/Mono).
 
-Cần xem **ACK rate, consumer count, thread dumps, connection status, delivery rate và handler latency**, không chỉ một con số Unacked.
+Inspect **ACK rate, consumer count, thread dumps, connection status, delivery rate, and handler latency**, not just the Unacked count alone.
 
-## 7. Hai cuộc đua giữa commit DB, ACK và mất connection
+## 7. Two race conditions between DB commit, ACK, and connection loss
 
-### 7.1. Tình huống A: DB đã commit nhưng broker chưa nhận ACK
+### 7.1. Scenario A: DB committed yet broker never received ACK
 
 ```mermaid
 sequenceDiagram
@@ -451,58 +451,58 @@ sequenceDiagram
     participant B as Consumer B
     Q-->>A: Deliver evt-42
     A->>DB: UPDATE order_projection
-    DB-->>A: COMMIT thành công
-    Note over A,Q: Connection mất trước khi broker nhận ACK
-    A--xQ: basic.ack bị thất lạc
+    DB-->>A: COMMIT succeeded
+    Note over A,Q: Connection drops before broker receives ACK
+    A--xQ: basic.ack is lost
     Q->>Q: Requeue unacked
     Q-->>B: Redeliver evt-42
     B->>DB: Idempotency check (evt-42)
-    DB-->>B: Đã xử lý, không áp dụng lần nữa
+    DB-->>B: Already processed, skip re-applying
     B-->>Q: basic.ack
 ```
 
-Nếu consumer B không có idempotency, nó có thể gửi thêm email, ghi thêm khoản tiền hoặc gọi hệ thống ngoài lần thứ hai. Đây là lý do kiến trúc **at-least-once** cần guard nghiệp vụ.
+If consumer B lacks idempotency, it could send another email, debit funds again, or call an external system a second time. This is why **at-least-once** architectures require business-level guards.
 
-### 7.2. Tình huống B: ACK trước khi DB commit
+### 7.2. Scenario B: ACK before DB commit
 
 ```text
-1. Consumer nhận evt-42.
-2. Consumer gửi basic.ack và broker chấp nhận.
-3. Consumer bắt đầu hoặc chuẩn bị commit DB.
-4. JVM crash trước khi DB commit.
-5. Broker KHÔNG requeue evt-42, vì delivery đã ACK.
+1. Consumer receives evt-42.
+2. Consumer sends basic.ack and broker accepts it.
+3. Consumer begins or prepares DB commit.
+4. JVM crashes before DB commit.
+5. Broker DOES NOT requeue evt-42, because delivery was ACKed.
 ```
 
-Khi business processing quan trọng, **không ACK trước khi tác dụng phụ được hoàn tất bền vững**.
+For critical business processing, **never ACK before side effects are durably persisted**.
 
-### 7.3. Timeline tổng quát
+### 7.3. Overall timeline
 
-| Thời điểm lỗi | Điều broker có thể làm | Bài học |
+| Failure timing | What the broker can do | Takeaway |
 | --- | --- | --- |
-| Chết trước khi handler chạy | Requeue unacked sau khi channel đóng | Không mất delivery chỉ vì consumer chưa xử lý |
-| Chết trong khi DB transaction chưa commit | Requeue, DB transaction có thể rollback | Cần xử lý rollback và retries |
-| Chết sau DB commit nhưng trước ACK | Requeue → **duplicate processing attempt** | Idempotency |
-| Gửi ACK rồi channel chết trước khi broker xử lý ACK | Có thể requeue | ACK gửi đi không có “ACK của ACK” đáng tin cậy tới client |
-| Broker xử lý ACK rồi consumer chết | Message không requeue | Chỉ ACK khi business effect đã an toàn |
-| Handler báo success nhưng external API mới *nhận yêu cầu* chưa hoàn tất | Broker có thể ACK vì handler return | Cần xác nhận nghiệp vụ end-to-end riêng |
+| Dies before handler runs | Requeue unacked after channel closes | Delivery isn't lost just because consumer died before processing |
+| Dies while DB transaction hasn't committed | Requeue; DB transaction rolls back | Handle rollbacks and retries |
+| Dies after DB commit yet before ACK | Requeue → **duplicate processing attempt** | Idempotency |
+| Sends ACK then channel dies before broker processes ACK | May requeue | Sending ACK gives no reliable "ACK of the ACK" to the client |
+| Broker processes ACK then consumer dies | Message not requeued | Only ACK once business effects are safe |
+| Handler reports success yet external API only *accepted* request | Broker can ACK because handler returned | Verify end-to-end business completion separately |
 
-Trong môi trường phân tán, chỉ từ phía consumer không thể biết chắc ACK đã đến broker trước lúc đường truyền bị cắt. Thiết kế đúng phải **chịu được trường hợp message được gửi lại**.
+In distributed environments, the consumer alone cannot be certain an ACK reached the broker right before the link snapped. Proper design must **tolerate the message arriving again**.
 
-## 8. Idempotency: xử lý redelivery mà không nhân đôi tác dụng phụ
+## 8. Idempotency: handling redelivery without duplicating side effects
 
-### 8.1. Đừng dùng `existsById` rồi `save` tách rời
+### 8.1. Do not use separate `existsById` then `save`
 
-Nếu hai consumers cùng nhận các bản event trùng (do producer retry hoặc hai delivery của cùng logical event), hai thread có thể:
+If two consumers receive copies of the same event (from a producer retry or two deliveries of one logical event), both threads can:
 
-1. Cùng kiểm tra `existsById(eventId)` và đều thấy `false`.
-2. Cùng thực hiện side effect.
-3. Sau đó mới ghi rằng event đã xử lý.
+1. Both check `existsById(eventId)` and both see `false`.
+2. Both execute the side effect.
+3. Only afterward mark the event processed.
 
-Đây là **race condition**. Cần một phép ghi **nguyên tử**, thường dùng **unique constraint** trong database.
+This is a **race condition**. You need an **atomic** write, typically via a **unique constraint** in the database.
 
-### 8.2. Pattern idempotent với database
+### 8.2. Database idempotency pattern
 
-Ví dụ lược đồ:
+Example schema:
 
 ```sql
 CREATE TABLE processed_event (
@@ -511,7 +511,7 @@ CREATE TABLE processed_event (
 );
 ```
 
-Ý tưởng với PostgreSQL (minh họa, không phải SQL portable cho mọi DB):
+PostgreSQL concept (illustrative, not portable SQL across all DBs):
 
 ```sql
 BEGIN;
@@ -520,9 +520,9 @@ INSERT INTO processed_event (event_id)
 VALUES (:eventId)
 ON CONFLICT (event_id) DO NOTHING;
 
--- Chỉ thực hiện cập nhật nghiệp vụ nếu INSERT tạo một dòng mới.
--- Việc thêm processed_event và cập nhật business data
--- PHẢI commit/rollback trong cùng transaction.
+-- Execute business update only if INSERT created a new row.
+-- Inserting processed_event and updating business data
+-- MUST commit/rollback in the same transaction.
 
 UPDATE order_projection
    SET notifications_sent = notifications_sent + 1
@@ -532,76 +532,76 @@ UPDATE order_projection
 COMMIT;
 ```
 
-`:insertedWasTrue` là **biến do ứng dụng tính từ kết quả INSERT**, không phải cú pháp SQL chạy độc lập. Bản production phải thực hiện **INSERT và business update trong cùng DB transaction**, không chỉ copy đoạn trên rồi giả định đã atomic.
+`:insertedWasTrue` is an **application variable derived from the INSERT row count**, not standalone SQL syntax. Production code must perform **the INSERT and business update inside the exact same DB transaction**, rather than copying the snippet and assuming atomicity.
 
-Khi redelivery tới, unique constraint từ chối `eventId` đã xử lý; handler kết thúc thành công, container ACK. Tránh làm phát sinh hiệu ứng lần nữa.
+When redelivery arrives, the unique constraint rejects the already-processed `eventId`; the handler finishes normally and the container ACKs, avoiding duplicate side effects.
 
-### 8.3. Tác dụng phụ ngoài database
+### 8.3. Side effects outside the database
 
-Nếu handler gửi email hoặc gọi cổng thanh toán bên ngoài, transaction DB không tự bọc luôn side effect đó. Một số chiến lược:
+If a handler sends emails or calls an external payment gateway, a DB transaction does not wrap that external call. Common strategies:
 
-- Gửi `Idempotency-Key = eventId` cho API downstream có hỗ trợ.
-- Lưu state machine (PENDING/SENT/CONFIRMED) và reconciliation.
-- Tách thao tác outbound vào transactional outbox/workflow idempotent.
-- Thực hiện kiểm tra trạng thái remote khi có kết quả không chắc chắn.
+- Pass `Idempotency-Key = eventId` to downstream APIs that support it.
+- Maintain a state machine (`PENDING`/`SENT`/`CONFIRMED`) with reconciliation.
+- Offload outbound calls into a transactional outbox / idempotent workflow.
+- Query remote status when an outcome is uncertain.
 
-**Cảnh báo về “zombie consumer”:** khi kết nối mạng bị cắt, broker có thể requeue cho consumer B, nhưng consumer A vẫn tiếp tục chạy business code vì JVM chưa biết broker đã đóng channel. Hai phiên xử lý **có thể chồng lên nhau**. Chỉ `prefetch=1` không giải quyết được chuyện này; cần unique constraints, fencing/leases nếu thao tác độc quyền, và idempotency ở downstream.
+**Warning about "zombie consumers":** when a network link breaks, the broker can requeue to consumer B while consumer A keeps executing business code because its JVM doesn't yet know the broker closed the channel. Both runs **can overlap**. `prefetch=1` alone does not prevent this; you need unique constraints, fencing/leases for exclusive actions, and downstream idempotency.
 
-## 9. Cách Spring listener container phát hiện và phục hồi
+## 9. How Spring listener containers detect and recover
 
-`@RabbitListener` được vận hành bởi container, thường là `SimpleMessageListenerContainer` (SMLC) hoặc `DirectMessageListenerContainer` (DMLC).
+`@RabbitListener` is driven by a container, typically `SimpleMessageListenerContainer` (SMLC) or `DirectMessageListenerContainer` (DMLC).
 
-### 9.1. Khi broker mất connection
+### 9.1. When the broker connection drops
 
-Các bước điển hình:
+Typical steps:
 
-1. Client/broker phát hiện lỗi connection.
-2. RabbitMQ đóng channel và xử lý requeue unacked.
-3. Spring AMQP listener container nhận shutdown/cancel signal hoặc gặp exception.
-4. Container thực hiện recovery/recreate consumer theo retry và cấu hình hiện hành.
-5. Sau khi kết nối trở lại và queue sẵn có, listener subscribe tiếp.
-6. Message đang Ready có thể được giao lại; `redelivered` có thể là `true`.
+1. Client/broker detects connection loss.
+2. RabbitMQ closes channels and requeues unacked messages.
+3. Spring AMQP listener container receives a shutdown/cancel signal or hits an exception.
+4. Container executes recovery/consumer recreation per retry and active config.
+5. Once connectivity returns and the queue exists, the listener re-subscribes.
+6. Ready messages can be redelivered; `redelivered` may be `true`.
 
-Không nên coi recovery là “message được replay từ chính Java method đang chạy”. Recovery là việc **khôi phục subscription/channel**, còn message nằm trong RabbitMQ và được broker quyết định dispatch.
+Do not view recovery as "replaying from inside the running Java method." Recovery **restores the subscription/channel**, while messages stay in RabbitMQ and the broker decides dispatch.
 
-### 9.2. Graceful shutdown khác crash
+### 9.2. Graceful shutdown vs. crash
 
-Khi Spring container nhận lệnh stop một cách bình thường, mặc định nó thường **cancel consumer rồi xử lý nốt các message đã prefetch** trong phạm vi shutdown policy. Điều này giảm redelivery không cần thiết.
+When a Spring container stops cleanly, by default it generally **cancels the consumer and finishes draining prefetched messages** within its shutdown policy. This reduces unnecessary redeliveries.
 
-Từ các nhánh Spring AMQP hỗ trợ `forceStop`, khi bật tính năng này, container có thể dừng **sau message hiện tại**, và những delivery prefetched còn lại được **requeue**. Khi vượt `shutdownTimeout`, nếu `forceCloseChannel=true`, container có thể đóng channel, khiến unacked tự requeue.
+In Spring AMQP branches supporting `forceStop`, enabling it lets the container stop **after the current message**, leaving remaining prefetched deliveries to **requeue**. If `shutdownTimeout` expires and `forceCloseChannel=true`, the container closes the channel, causing unacked deliveries to auto-requeue.
 
-| Kịch bản | Diễn biến tiêu biểu | Tác động |
+| Scenario | Typical progression | Impact |
 | --- | --- | --- |
-| Stop bình thường, đủ thời gian | Drain prefetched, ACK các item đã xong | Ít redelivery hơn |
-| Stop bình thường, handler quá chậm | Hết shutdown timeout, channel có thể bị đóng | Message outstanding được requeue |
-| `forceStop=true` | Sau message hiện tại, prefetched còn lại được requeue | Chuyển quyền xử lý nhanh hơn; cần idempotency |
-| `kill -9` / container mất điện | Không có graceful shutdown | Broker nhận biết connection mất, requeue unacked |
-| `basic.cancel` nhưng vẫn giữ channel | Chỉ dừng nhận mới | **Không tự requeue** in-flight; app phải xử lý tiếp hoặc đóng channel |
+| Normal stop, sufficient time | Drains prefetched, ACKs finished items | Fewer redeliveries |
+| Normal stop, handler too slow | Shutdown timeout expires, channel may close | Outstanding messages requeue |
+| `forceStop=true` | After current message, remaining prefetched requeue | Faster handoff; requires idempotency |
+| `kill -9` / power loss | No graceful shutdown | Broker detects lost connection, requeues unacked |
+| `basic.cancel` while keeping channel | Only stops new deliveries | **Does not auto-requeue** in-flight; app must settle or close channel |
 
-Trong Kubernetes, phối hợp `terminationGracePeriodSeconds` với p95/p99 handler duration và Spring `shutdownTimeout`. Nếu pod bị kill trước khi ACK, broker sẽ redeliver; đó là hành vi dự kiến, không phải lỗi của queue.
+In Kubernetes, align `terminationGracePeriodSeconds` with p95/p99 handler duration and Spring's `shutdownTimeout`. If a pod is killed before ACK, the broker redelivers—that is expected behavior, not a queue bug.
 
-### 9.3. Consumer còn chạy nhưng không ACK: acknowledgement timeout
+### 9.3. Consumer still running without ACKing: acknowledgement timeout
 
-RabbitMQ có cơ chế **delivery acknowledgement timeout** để ngăn consumer giữ delivery chưa ACK vô hạn. Đây là **vấn đề khác** với connection loss: TCP có thể vẫn khỏe, nhưng handler không kết thúc hoặc quên ACK.
+RabbitMQ enforces a **delivery acknowledgement timeout** to stop consumers from holding unacked deliveries indefinitely. This is **distinct from connection loss**: TCP may be healthy, yet the handler hangs or forgot to ACK.
 
-**Khác biệt phiên bản rất quan trọng:**
+**Crucial version differences:**
 
-- Trong RabbitMQ **trước 4.3**, consumer acknowledgement timeout được áp dụng với các queue type theo hỗ trợ của phiên bản.
-- **Từ RabbitMQ 4.3**, tài liệu chính thức nêu acknowledgement timeouts **chỉ hỗ trợ quorum queues**.
-- Giá trị mặc định được tài liệu mô tả là **30 phút**, có thể điều chỉnh qua `consumer_timeout` ở node và policy/argument per queue theo phiên bản.
-- Với AMQP 0.9.1 ở RabbitMQ 4.3, broker có thể **cancel consumer** có hỗ trợ consumer cancel notifications khi timeout; nếu không hỗ trợ thì đóng channel với `PRECONDITION_FAILED`. Message được trả lại queue theo cơ chế timeout.
+- In RabbitMQ **prior to 4.3**, consumer acknowledgement timeouts applied across queue types as supported by each version.
+- **From RabbitMQ 4.3 onward**, official docs state acknowledgement timeouts **are supported only on quorum queues**.
+- The documented default is **30 minutes**, configurable via node-level `consumer_timeout` and per-queue policies/arguments depending on version.
+- With AMQP 0.9.1 in RabbitMQ 4.3, the broker can **cancel consumers** supporting consumer cancel notifications upon timeout; otherwise it closes the channel with `PRECONDITION_FAILED`. Messages return to the queue under timeout rules.
 
-Đừng lẫn **consumer ack timeout** với **TCP heartbeat timeout**: một cái phát hiện delivery giữ quá lâu, một cái phát hiện kết nối không còn lưu thông.
+Do not confuse **consumer ack timeout** with **TCP heartbeat timeout**: one catches deliveries held too long, the other catches dead network links.
 
-## 10. Quorum queue, delivery-limit và redelivery sau crash
+## 10. Quorum queues, delivery-limit, and redelivery after crash
 
-Classic và quorum queue cùng có nguyên tắc chung về manual ACK + connection loss, nhưng **quorum queue** có thêm cơ chế bảo vệ khỏi message liên tục thất bại.
+Classic and quorum queues share the core rule on manual ACK + connection loss, yet **quorum queues** add protection against repeatedly failing messages.
 
-### 10.1. RabbitMQ 4.0+ mặc định giới hạn 20 failed deliveries
+### 10.1. RabbitMQ 4.0+ defaults to a limit of 20 failed deliveries
 
-Từ RabbitMQ **4.0**, quorum queue có **delivery limit mặc định 20**. Khi số failed deliveries vượt giới hạn, message có thể bị **dead-letter** nếu queue có DLX hợp lệ; nếu không, **có thể bị drop**.
+Starting in RabbitMQ **4.0**, quorum queues have a **default delivery limit of 20**. Once failed deliveries exceed the limit, messages can be **dead-lettered** if the queue has a valid DLX; otherwise, **they may be dropped**.
 
-Điều này đặc biệt quan trọng nếu consumer liên tục crash trước ACK:
+This matters greatly if a consumer crashes repeatedly before ACKing:
 
 ```text
 evt-99 -> consumer A -> crash (unacked)
@@ -609,40 +609,40 @@ evt-99 -> consumer A -> crash (unacked)
        -> consumer C -> crash (unacked)
        -> ...
        -> quorum delivery-limit exceeded
-       -> DLQ nếu có cấu hình hợp lệ, không thì drop
+       -> DLQ if validly configured, otherwise drop
 ```
 
-Với `prefetch>1`, một đợt crash có thể requeue **nhiều message outstanding cùng lúc**. Nếu nhóm chúng cứ bị trả lại nhiều lần, có thể nhiều message cùng chạm delivery limit.
+With `prefetch>1`, one crash can requeue **many outstanding messages at once**. If a whole batch keeps bouncing back, multiple messages can hit the delivery limit together.
 
-**Không nên tắt limit `-1` như một cách xử lý mặc định**: có thể khiến poison message lặp vô hạn. Thay vào đó phải sửa lỗi consumer, đặt DLX/DLQ và có quy trình điều tra.
+**Do not disable the limit with `-1` as a default workaround**: it allows poison messages to loop forever. Fix the consumer bug, attach a DLX/DLQ, and investigate failures.
 
-### 10.2. RabbitMQ 4.3 thay đổi cách đếm thất bại
+### 10.2. RabbitMQ 4.3 changes how failures are counted
 
-Tài liệu RabbitMQ 4.3 phân biệt **`x-acquired-count`** và **`x-delivery-count`**. Với AMQP 0.9.1:
+RabbitMQ 4.3 docs distinguish **`x-acquired-count`** and **`x-delivery-count`**. For AMQP 0.9.1:
 
-| Hành vi | Có thể tăng số lần acquired? | Có tính là failed delivery trong quorum 4.3? |
+| Action | Can increment acquired count? | Counts as a failed delivery in quorum 4.3? |
 | --- | --- | --- |
-| Client crash/connection loss còn unacked | Có | **Có** |
-| `basic.reject` | Có | **Có** |
-| `basic.nack(requeue=true)` | Có | **Không** theo quy tắc 4.3 |
-| Consumer ack timeout | Có | Theo mô tả 4.3, **không** tăng failed delivery count |
-| Intra-cluster suspicion/partition | Có | Theo mô tả 4.3, **không** tăng failed delivery count |
+| Client crash / connection loss while unacked | Yes | **Yes** |
+| `basic.reject` | Yes | **Yes** |
+| `basic.nack(requeue=true)` | Yes | **No** under 4.3 rules |
+| Consumer ack timeout | Yes | Per 4.3 docs, does **not** increment failed delivery count |
+| Intra-cluster suspicion/partition | Yes | Per 4.3 docs, does **not** increment failed delivery count |
 
-Ở các phiên bản **4.0–4.2**, cách đếm liên quan `basic.nack` khác, và `basic.nack` có thể làm tăng delivery count. Vì thế **không lấy một hành vi retry từ RabbitMQ 4.2 rồi giả định y hệt trên 4.3**.
+In **4.0–4.2**, `basic.nack` counting behaved differently and could increment the delivery count. Never **take retry behavior from RabbitMQ 4.2 and assume it behaves identically on 4.3**.
 
-Hệ quả thực tế: nếu ứng dụng dựa vào `basic.nack(requeue=true)` để tự động đưa poison message vào DLQ sau 20 lượt, **trên 4.3 có thể bị lặp mãi** vì loại requeue này không tăng failed count. Cần **retry policy/attempt limit ở ứng dụng**, và dùng reject/dead-letter hoặc retry queue phù hợp.
+Practical consequence: if an app relied on `basic.nack(requeue=true)` to automatically dead-letter poison messages after 20 tries, **on 4.3 it can loop forever** because that requeue no longer increments the failed count. Add an **application-level retry policy/attempt limit**, and use reject/dead-letter or a dedicated retry queue.
 
-### 10.3. DLX là lưới bảo vệ, không phải lời hứa tuyệt đối
+### 10.3. DLX is a safety net, not an absolute promise
 
-Một quorum queue được cấu hình DLX phù hợp giúp giữ dấu vết message vượt delivery limit. Nhưng tính đáng tin cậy của đường dead-letter còn phụ thuộc queue type, vhost/permissions, chính sách và trạng thái broker.
+A quorum queue with a valid DLX preserves traces of messages exceeding the delivery limit. Yet dead-letter reliability still depends on queue type, vhost/permissions, policies, and broker state.
 
-Nếu không có DLX hoặc binding đúng, message vượt limit có thể biến mất. Với queue quan trọng, nên test **cả khi consumer crash liên tục lẫn khi DLQ tạm không khả dụng**, và đo thực tế có message đến DLQ hay không.
+Without a DLX or matching binding, limit-exceeded messages can vanish. For critical queues, test **both repeated consumer crashes and temporary DLQ unavailability**, and verify empirically whether messages actually reach the DLQ.
 
-## 11. Lỗi dữ liệu, retry và requeue đúng cách
+## 11. Data errors, retries, and proper requeuing
 
-### 11.1. Đừng dùng immediate requeue cho mọi lỗi
+### 11.1. Never use immediate requeue for every error
 
-`basicNack(tag, false, true)` làm broker đưa message trở lại queue để giao lại khi có consumer phù hợp. Nếu lỗi do JSON sai schema hoặc thiếu trường bắt buộc, retry ngay thường không giúp được gì.
+`basicNack(tag, false, true)` makes the broker return the message to the queue for dispatch to an eligible consumer. If the error stems from bad JSON schema or missing required fields, immediate retry accomplishes nothing.
 
 ```text
 Delivery -> parse error -> nack(requeue=true)
@@ -650,31 +650,31 @@ Delivery -> parse error -> nack(requeue=true)
          -> ... (poison message loop)
 ```
 
-Nguy cơ:
+Hazards:
 
-- CPU/network bị tiêu tốn cho cùng một message.
-- `redeliver` rate tăng.
-- Consumer xử lý ít message hợp lệ.
-- Nếu tăng concurrency để “giải quyết” backlog, tình trạng có thể tệ hơn.
-- Quorum 4.3 không tự tăng `delivery-count` khi chỉ dùng `basic.nack`.
+- CPU and network wasted on the exact same message.
+- Rising `redeliver` rate.
+- Consumers process fewer valid messages.
+- Raising concurrency to "clear" the backlog often makes things worse.
+- Quorum 4.3 doesn't increment `delivery-count` on `basic.nack` alone.
 
-### 11.2. Phân loại lỗi
+### 11.2. Classifying errors
 
-| Lỗi | Chiến lược |
+| Error | Strategy |
 | --- | --- |
-| JSON/schema không hợp lệ | Reject không requeue; lưu DLQ/quarantine và alert |
-| Thiếu dữ liệu không thể sửa bằng chờ | Không requeue liên tục; ghi lý do và xử lý nghiệp vụ |
-| HTTP 503/DB timeout tạm thời | Retry có giới hạn và backoff; dùng delayed retry nếu cần |
-| Consumer process crash | Broker tự requeue unacked sau khi phát hiện đóng connection |
-| ACK thất lạc nhưng DB đã commit | Redelivery + idempotent handler |
-| Lỗi topology/queue bị xóa | Sửa cấu hình/permissions, phục hồi queue; không retry message vô hạn trong handler |
-| Handler kéo dài vượt consumer timeout | Điều chỉnh thời gian xử lý, chia job hoặc cấu hình timeout phù hợp queue type/version |
+| Invalid JSON/schema | Reject without requeue; store in DLQ/quarantine and alert |
+| Missing data unfixable by waiting | Do not requeue continuously; log reason and handle via business workflow |
+| Transient HTTP 503 / DB timeout | Bounded retry with backoff; use delayed retry if needed |
+| Consumer process crash | Broker auto-requeues unacked once connection closure is detected |
+| Lost ACK after DB commit | Redelivery + idempotent handler |
+| Topology error / deleted queue | Fix config/permissions and restore queue; don't retry messages endlessly in handler |
+| Handler exceeds consumer timeout | Shorten work, split jobs, or tune timeout for queue type/version |
 
-Nếu cần **dead-letter**, queue phải được thiết lập `x-dead-letter-exchange` hoặc policy tương ứng, có binding hợp lệ; message reject không requeue mà thiếu DLX có thể bị loại bỏ.
+To **dead-letter**, the queue must configure `x-dead-letter-exchange` or a matching policy with a valid binding; rejecting without requeue when no DLX exists can drop the message.
 
-### 11.3. Spring `defaultRequeueRejected` và error handler
+### 11.3. Spring `defaultRequeueRejected` and error handlers
 
-Ở mode `AUTO`, Spring quyết định requeue khi listener ném exception dựa trên cấu hình:
+In `AUTO` mode, Spring decides requeuing when a listener throws based on configuration:
 
 ```yaml
 spring:
@@ -684,231 +684,231 @@ spring:
         default-requeue-rejected: false
 ```
 
-Thuộc tính này không nói gì về chuyện **connection mất tự động requeue unacked**. Nó chỉ ảnh hưởng nhánh container xử lý **lỗi listener bị reject**. Hai trường hợp phải tách riêng:
+This property says nothing about **connection loss auto-requeuing unacked messages**. It only affects the container branch handling **rejected listener exceptions**. Keep the two separate:
 
-1. **Listener throw exception, channel còn hoạt động:** error handler/advice và `defaultRequeueRejected` định hướng reject/NACK/requeue.
-2. **Channel bị đóng trước ACK:** broker tự requeue outstanding deliveries; một property Spring về reject không thể “tắt” quy tắc giao thức này.
+1. **Listener throws an exception while channel stays open:** error handler/advice and `defaultRequeueRejected` guide reject/NACK/requeue.
+2. **Channel closes before ACK:** broker auto-requeues outstanding deliveries; a Spring reject property cannot "disable" this protocol rule.
 
-Một số lỗi fatal (conversion/type mismatch) có thể bị `ConditionalRejectingErrorHandler` xử lý trước khi handler chạy. Không chỉ đặt `try/catch` bên trong `@RabbitListener` rồi giả định đã bắt mọi lỗi.
+Certain fatal errors (conversion/type mismatch) can be handled by `ConditionalRejectingErrorHandler` before the handler even runs. Never place a `try/catch` inside `@RabbitListener` and assume it catches every error.
 
-## 12. Giám sát Unacked và xử lý sự cố
+## 12. Monitoring Unacked and troubleshooting incidents
 
-RabbitMQ Management UI/HTTP API có ít nhất ba số liệu cần phân biệt:
+RabbitMQ Management UI / HTTP API exposes at least three distinct metrics:
 
-- **`messages_ready`**: message còn có thể dispatch.
-- **`messages_unacknowledged`**: delivery đã gửi nhưng chưa ACK.
-- **`messages`**: tổng ready + unacked (theo định nghĩa thống kê queue tương ứng).
+- **`messages_ready`**: messages available for dispatch.
+- **`messages_unacknowledged`**: deliveries sent yet awaiting ACK.
+- **`messages`**: combined ready + unacked (per queue stats definition).
 
-Quan sát thêm `consumer count`, `deliver rate`, `ack rate`, `redeliver rate`, connection/channel status và listener logs.
+Also monitor `consumer count`, `deliver rate`, `ack rate`, `redeliver rate`, connection/channel status, and listener logs.
 
-### 12.1. Ví dụ chuỗi số liệu khi một consumer mất connection
+### 12.1. Example metric progression when a consumer disconnects
 
-Giả sử queue có 100 message, hai consumer, mỗi consumer đang giữ 5 unacked:
+Suppose a queue holds 100 messages across two consumers, each holding 5 unacked:
 
-| Thời điểm | Ready | Unacked | Ghi chú |
+| Moment | Ready | Unacked | Notes |
 | --- | ---: | ---: | --- |
-| Trước lỗi | 90 | 10 | Cả hai consumer đang nhận việc |
-| Consumer A biến mất nhưng broker chưa biết | Có thể vẫn 90 | Có thể vẫn 10 | Connection vẫn đang được theo dõi |
-| Broker phát hiện A chết, A còn 5 unacked | Có thể 95 | Có thể 5 | 5 delivery của A được requeue |
-| Consumer B nhận lại 5 message | Có thể 90 | Có thể 10 | Message nhanh chóng lại thành unacked |
-| B xử lý và ACK tất cả | 90 hoặc thấp hơn | Giảm dần | Tùy có message mới được giao tiếp |
+| Before failure | 90 | 10 | Both consumers actively receiving work |
+| Consumer A disappears, broker unaware yet | May stay 90 | May stay 10 | Connection still considered open |
+| Broker detects A died, A held 5 unacked | Could jump to 95 | Could drop to 5 | A's 5 deliveries get requeued |
+| Consumer B receives those 5 messages | Could drop to 90 | Could return to 10 | Messages quickly turn unacked again |
+| B processes and ACKs all | 90 or lower | Drops steadily | Depends on further dispatches |
 
-Các con số **là snapshot minh họa** giả định không có publish mới/ACK xen giữa. Trên broker thật, số liệu có thể thay đổi quá nhanh để nhìn thấy từng bước.
+These numbers are **illustrative snapshots** assuming no overlapping publishes or ACKs. On a live broker, numbers shift too fast to catch every intermediate step.
 
-### 12.2. Runbook điều tra “Unacked tăng mãi”
+### 12.2. Runbook for investigating "Unacked keeps climbing"
 
-1. Xác định **queue và vhost**. Kiểm tra `ready`, `unacked`, số consumer, deliver/ACK rates.
-2. Xem consumer/channel/connection đang sở hữu deliveries, heartbeat/connection status và client names.
-3. So sánh **số unacked với prefetch × consumer count**. Nếu gần chạm mức này, có thể consumer đang bị blocked vì chưa ACK.
-4. Kiểm tra thread dump, DB pool, HTTP calls, lock contention, GC pauses và handler latency.
-5. Xem listener `ackMode`: `MANUAL` có nhánh exception quên ACK không? Có giữ delivery tag trên thread khác sau reconnect không?
-6. Tìm connection shutdown, missed heartbeat, `PRECONDITION_FAILED - unknown delivery tag` và consumer timeout trong logs.
-7. Kiểm tra retry/DLQ: có poison message quay lại liên tục hay quorum delivery-limit đang đẩy message sang DLQ?
-8. Nếu cần khôi phục, xử lý bằng **graceful stop/cancel/close channel theo quy trình**, cân nhắc lượng unacked sẽ requeue; không tùy tiện xóa queue đang có backlog.
-9. Kiểm chứng idempotency và business outcomes trước/sau incident: không chỉ thấy `unacked=0` rồi kết luận tất cả job thành công.
+1. Identify the **queue and vhost**. Inspect `ready`, `unacked`, consumer count, and deliver/ACK rates.
+2. Inspect consumers/channels/connections holding deliveries, heartbeat/connection health, and client names.
+3. Compare **unacked against `prefetch × consumer count`**. If near that ceiling, consumers may be blocked waiting on missing ACKs.
+4. Check thread dumps, DB pool, HTTP calls, lock contention, GC pauses, and handler latency.
+5. Check listener `ackMode`: does `MANUAL` skip ACKs on an exception branch? Is code holding delivery tags across threads after reconnect?
+6. Search logs for connection shutdowns, missed heartbeats, `PRECONDITION_FAILED - unknown delivery tag`, and consumer timeouts.
+7. Check retry/DLQ: is a poison message looping or is quorum delivery-limit sending messages to the DLQ?
+8. To recover, use **controlled graceful stop/cancel/channel closure**, accounting for how many unacked messages will requeue; never recklessly purge queues holding business backlog.
+9. Verify idempotency and business outcomes before/after the incident: never see `unacked=0` and conclude every job succeeded.
 
-### 12.3. Metric và alert đề xuất
+### 12.3. Suggested metrics and alerts
 
-| Metric / quan sát | Tín hiệu hữu ích |
+| Metric / observation | Useful signal |
 | --- | --- |
-| `rabbitmq_queue_messages_unacked` (tên tùy exporter) | Unacked cao kéo dài |
-| `rabbitmq_queue_messages_ready` | Backlog còn chờ |
-| `consumer_ack_rate` | Handler đang hoàn tất giao nhận hay bị nghẽn |
-| `consumer_redelivery_rate` | Connection churn, retry loop, poison messages |
-| `consumer_count` | Số consumer active/subscribed |
-| `handler_duration_p95/p99` | Long-running handler và timeout |
-| `idempotency_duplicate_total` | Các redelivery/republish đã được chặn tác dụng phụ |
-| `dlq_message_count` | Lỗi không tự phục hồi hoặc delivery limit |
-| `connection_recovery_total` | Mạng/broker instability |
-| `oldest_unacked_age` nếu tự đo | Delivery bị giữ quá lâu |
+| `rabbitmq_queue_messages_unacked` (name depends on exporter) | Prolonged elevated unacked |
+| `rabbitmq_queue_messages_ready` | Growing backlog |
+| `consumer_ack_rate` | Whether handlers are completing deliveries or stalled |
+| `consumer_redelivery_rate` | Connection churn, retry loops, poison messages |
+| `consumer_count` | Active/subscribed consumers |
+| `handler_duration_p95/p99` | Long-running handlers and timeout risk |
+| `idempotency_duplicate_total` | Redeliveries/republishes whose duplicate side effects were blocked |
+| `dlq_message_count` | Unrecoverable errors or delivery-limit hits |
+| `connection_recovery_total` | Network/broker instability |
+| `oldest_unacked_age` (if custom-tracked) | Deliveries held too long |
 
-Tên một số metric ở đây là **đề xuất**; không khẳng định broker hay Micrometer tự phát đúng những tên đó. Không dùng `eventId` làm label metric có cardinality lớn; eventId nên nằm trong structured logs/tracing.
+Several metric names here are **suggestions**; do not assume the broker or Micrometer emits these exact names automatically. Never attach high-cardinality `eventId` values as metric labels; put `eventId` in structured logs/traces instead.
 
-## 13. Thực hành kiểm chứng hành vi sau mất kết nối
+## 13. Hands-on exercises to verify post-disconnect behavior
 
-**Chuẩn bị chung:** RabbitMQ local/test, Spring Boot ứng dụng `spring-rabbit`, một vhost thử nghiệm, topology `orders.events` → `orders.work.q` và `orders.dlx` → `orders.dead.q`. Có ít nhất hai instance consumer hoặc một listener concurrency ≥ 2 để quan sát consumer khác nhận lại message. Chỉ chạy **một profile `auto-demo` hoặc `manual-demo`** cho một phép thử.
+**Shared setup:** local/test RabbitMQ, Spring Boot app with `spring-rabbit`, a test vhost, topology `orders.events` → `orders.work.q` and `orders.dlx` → `orders.dead.q`. Run at least two consumer instances or a listener with concurrency ≥ 2 to observe another consumer picking up redelivered messages. Run **only one profile (`auto-demo` or `manual-demo`)** per test.
 
-### Bài A — Crash consumer đang giữ Unacked
+### Exercise A — Crashing a consumer holding Unacked
 
-1. Tạo handler xử lý lâu vài giây, không ACK trước khi hoàn tất.
-2. Đặt prefetch = 1 để dễ quan sát và publish `evt-001`.
-3. Xác minh queue chuyển từ `ready` sang `unacked` trong Management UI.
-4. Kill **process consumer trong môi trường local/test** khi handler còn chạy; không xóa RabbitMQ queue.
-5. Quan sát thời điểm broker phát hiện connection đóng, message chuyển về `ready` hoặc được consumer B nhận lại.
-6. Xem `redelivered` và logs `eventId`; ACK sau khi consumer B xử lý.
+1. Make a handler sleep for several seconds so it doesn't ACK before completion.
+2. Set prefetch = 1 for easy observation and publish `evt-001`.
+3. Confirm the queue moves from `ready` to `unacked` in the Management UI.
+4. Kill **the consumer process in local/test** while the handler is still running; do not delete the RabbitMQ queue.
+5. Watch when the broker detects the closed connection and the message moves back to `ready` or reaches consumer B.
+6. Check `redelivered` and `eventId` logs; ACK after consumer B finishes.
 
-**Kết quả mong đợi:** với `AUTO` hoặc `MANUAL` chưa ACK, broker requeue sau channel/connection closure. Không cần handler gửi explicit NACK.
+**Expected result:** with unacked `AUTO` or `MANUAL`, the broker requeues after channel/connection closure. The handler doesn't need to send an explicit NACK.
 
-### Bài B — So sánh AUTO và NONE
+### Exercise B — Comparing AUTO and NONE
 
-1. Dùng queue khác cho phép thử `NONE` để không ảnh hưởng lab A.
-2. Gửi 5 message, cho handler sleep giữa xử lý.
-3. Crash consumer giữa chừng.
-4. So sánh số message được giao lại giữa `AUTO` chưa ACK và `NONE`.
-5. Ghi nhận rằng `NONE` broker đã coi delivery là hoàn tất khi giao.
+1. Use a separate queue for the `NONE` test so it doesn't interfere with Lab A.
+2. Send 5 messages and have the handler sleep mid-processing.
+3. Crash the consumer partway through.
+4. Compare how many messages get redelivered between unacked `AUTO` and `NONE`.
+5. Note that in `NONE`, the broker already treated deliveries as finished upon dispatch.
 
-**Kết quả mong đợi:** `NONE` có thể mất business processing vì không có requeue sau crash, dù producer publish thành công.
+**Expected result:** `NONE` can lose business processing because there is no post-crash requeue, even though the producer published successfully.
 
-### Bài C — ACK sau DB commit và idempotency
+### Exercise C — ACK after DB commit and idempotency
 
-1. Tạo bảng `processed_event(event_id PRIMARY KEY)` và một nghiệp vụ cập nhật DB trong cùng transaction.
-2. Publish `evt-commit-42`; để consumer commit DB thành công.
-3. Mô phỏng crash trước khi broker nhận ACK.
-4. Cho consumer khác nhận lại cùng eventId.
-5. Xác minh unique constraint chặn cập nhật nghiệp vụ lần hai, handler coi event đã xử lý là thành công và ACK.
-6. Thử tắt idempotency chỉ trên môi trường disposable để chứng minh side effect có thể bị nhân đôi.
+1. Create `processed_event(event_id PRIMARY KEY)` and a business DB update in the same transaction.
+2. Publish `evt-commit-42` and let the consumer commit the DB transaction.
+3. Simulate a crash before the broker receives the ACK.
+4. Let another consumer receive the same `eventId`.
+5. Verify the unique constraint blocks the duplicate business update, and the handler treats the already-processed event as success and ACKs.
+6. Temporarily disable idempotency in a disposable environment only to prove side effects can execute twice.
 
-**Kết quả mong đợi:** recovery của RabbitMQ bảo vệ delivery chưa ACK, **không tự bảo vệ** business side effects.
+**Expected result:** RabbitMQ recovery protects unacked deliveries, **not** business side effects automatically.
 
-### Bài D — Prefetch và nhiều Unacked sau crash
+### Exercise D — Prefetch and multiple Unacked after crash
 
-1. Chạy 2 consumers, prefetch = 1, publish 100 message và ghi số unacked.
-2. Tăng prefetch lên 20, giữ handler xử lý chậm, tạo backlog.
-3. Crash một consumer khi nó còn nhiều delivery outstanding.
-4. Quan sát số message được requeue và phân phối sang consumer còn sống.
-5. Lặp lại với concurrency lớn hơn; tính số outstanding tối đa theo `consumers × prefetch`.
-6. Đánh giá memory, ordering, redelivery burst và mức prefetch phù hợp SLA.
+1. Run 2 consumers, prefetch = 1, publish 100 messages, and record unacked counts.
+2. Raise prefetch to 20 with a slow handler to build an unacked window.
+3. Crash one consumer while it holds many outstanding deliveries.
+4. Observe how many messages requeue and shift to the surviving consumer.
+5. Repeat with higher concurrency; compute max outstanding via `consumers × prefetch`.
+6. Evaluate memory, ordering, redelivery bursts, and SLA-appropriate prefetch.
 
-**Kết quả mong đợi:** prefetch cao làm tăng lượng delivery bị ảnh hưởng bởi một lần connection loss.
+**Expected result:** high prefetch increases how many deliveries are impacted by a single connection drop.
 
-### Bài E — `basic.cancel` khác đóng channel
+### Exercise E — `basic.cancel` vs. closing the channel
 
-1. Trong lab riêng, tạo một manual consumer bằng RabbitMQ Java client và giữ một delivery chưa ACK.
-2. Gọi `basic.cancel(consumerTag)` nhưng **giữ channel mở**.
-3. Quan sát không còn delivery mới đến consumer đó, nhưng delivery cũ vẫn unacked.
-4. ACK hợp lệ delivery cũ trên **chính channel đó** hoặc đóng channel.
-5. Nếu đóng channel trước ACK, quan sát message được requeue.
-6. So sánh với hành vi Spring listener container stop bình thường (có thể drain prefetched messages).
+1. In an isolated lab, create a manual consumer with the RabbitMQ Java client and hold one delivery unacked.
+2. Call `basic.cancel(consumerTag)` while **keeping the channel open**.
+3. Verify no new deliveries arrive for that consumer, yet the old delivery stays unacked.
+4. Either ACK the old delivery legitimately on **that same channel** or close the channel.
+5. If closing the channel before ACK, verify the message requeues.
+6. Compare with a normal Spring listener container stop (which can drain prefetched messages).
 
-**Kết quả mong đợi:** hủy subscription **không đồng nghĩa** requeue in-flight. Channel closure mới kích hoạt requeue tự động nếu còn unacked.
+**Expected result:** canceling a subscription **does not equate to** requeuing in-flight deliveries. Only channel closure triggers automatic requeue for unacked items.
 
-### Bài F — Quorum delivery-limit sau crash liên tục
+### Exercise F — Quorum delivery-limit after repeated crashes
 
-1. Tạo quorum queue **riêng** trên broker RabbitMQ 4.x, có DLX/DLQ hợp lệ.
-2. Gửi một message; liên tục cho consumer nhận rồi crash trước ACK trong môi trường thử nghiệm.
-3. Theo dõi `redelivered` và các counter/header quorum theo version.
-4. Quan sát khi đạt delivery limit, message đi sang DLQ theo cấu hình thay vì retry vô hạn.
-5. Nếu dùng RabbitMQ 4.3, so sánh `basic.reject` với `basic.nack(requeue=true)` và xác nhận chúng ảnh hưởng `delivery-count` khác nhau.
-6. Kiểm tra khi DLX thiếu hoặc sai binding, bảo đảm alert phát hiện nguy cơ message bị drop.
+1. Create a **separate** quorum queue on RabbitMQ 4.x with a valid DLX/DLQ.
+2. Send one message; repeatedly let a consumer receive it and crash before ACK in a test setup.
+3. Watch `redelivered` and version-specific quorum counters/headers.
+4. Observe that once the delivery limit is reached, the message moves to the DLQ per config instead of retrying endlessly.
+5. On RabbitMQ 4.3, compare `basic.reject` vs. `basic.nack(requeue=true)` and confirm they affect `delivery-count` differently.
+6. Test with a missing or misbound DLX and ensure alerts catch potential message drops.
 
-**Kết quả mong đợi:** mặc dù automatic requeue sau crash hoạt động, **quorum delivery-limit có thể kết thúc vòng redelivery**. DLQ là bắt buộc về mặt thiết kế nếu cần lưu message lỗi để điều tra.
+**Expected result:** even though post-crash automatic requeue works, **quorum delivery-limit can terminate the redelivery loop**. A DLQ is architecturally mandatory if failing messages must be preserved for inspection.
 
-### Bài G — Heartbeat/ACK timeout và thời gian phát hiện
+### Exercise G — Heartbeat/ACK timeout and detection latency
 
-1. Giữ broker và app trong môi trường test quan sát được logs.
-2. Giả lập ngắt mạng thay vì kill process, ghi thời gian broker nhận biết peer mất.
-3. Kiểm tra heartbeat negotiated và connection shutdown events.
-4. Với quorum queue và RabbitMQ 4.3, thử handler giữ delivery quá `consumer_timeout` được cấu hình ở môi trường thử nghiệm.
-5. Phân biệt connection-loss redelivery với consumer ACK timeout (timeout có thể cancel consumer hoặc close channel theo client support).
-6. Khôi phục kết nối và kiểm tra có xử lý trùng hay không; điều chỉnh timeout phù hợp công việc dài.
+1. Keep broker and app in a test environment with observable logs.
+2. Simulate a network cut instead of killing the process, and measure how long it takes the broker to detect the lost peer.
+3. Inspect negotiated heartbeats and connection shutdown events.
+4. With a quorum queue and RabbitMQ 4.3, let a handler hold a delivery past the configured test `consumer_timeout`.
+5. Distinguish connection-loss redelivery from consumer ACK timeout (timeouts can cancel the consumer or close the channel depending on client support).
+6. Restore connectivity and check for duplicate processing; tune timeouts to fit long jobs.
 
-**Kết quả mong đợi:** không lẫn TCP heartbeat timeout với thời gian tối đa được phép xử lý một delivery.
+**Expected result:** never confuse TCP heartbeat timeout with the maximum duration allowed to process one delivery.
 
-## 14. Những nhận định sai thường gặp
+## 14. Frequently held misconceptions
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “Consumer nhận message thì RabbitMQ xóa nó ngay” | Chỉ đúng với AMQP autoAck hoặc sau khi broker nhận ACK hợp lệ; manual ACK giữ Unacked |
-| “Mất connection làm mất toàn bộ Unacked” | RabbitMQ tự requeue unacked khi channel/connection đóng trong manual ACK mode |
-| “Crash xong broker requeue ngay lập tức” | Phải đợi broker phát hiện connection đã chết; heartbeat/TCP có thể gây trễ |
-| “`basic.cancel` sẽ requeue tất cả in-flight” | Cancel không tự requeue; channel close hoặc ACK/NACK phù hợp mới giải phóng |
-| “Spring `AUTO` nghĩa là RabbitMQ `autoAck=true`” | Spring AUTO là container gửi ACK **sau xử lý thành công** |
-| “`NONE` cũng tự redeliver nếu handler crash” | Broker đã xem message là acknowledged khi giao |
-| “`redelivered=true` có nghĩa nghiệp vụ đã được thực hiện” | Có thể mới nhận rồi crash, chưa làm gì; phải kiểm tra eventId |
-| “`redelivered=false` nghĩa chắc chắn event chưa từng được xử lý” | Producer có thể publish bản sao logical event với fresh delivery |
-| “Tăng prefetch sẽ giảm message bị ảnh hưởng khi crash” | Prefetch cao có thể khiến **nhiều delivery unacked** cùng bị requeue |
-| “ACK gửi đi rồi là broker chắc chắn nhận” | Connection có thể mất khi ACK vẫn chưa được broker xử lý |
-| “DB commit sau ACK vẫn an toàn” | Crash giữa ACK và DB commit có thể mất business effect |
-| “DB commit trước ACK thì không bị xử lý trùng” | Có thể redeliver sau commit nếu ACK thất lạc |
-| “Manual ACK tag dùng được sau reconnect” | Delivery tag có phạm vi theo channel và không thể chuyển sang channel mới |
-| “Auto requeue bảo đảm đúng thứ tự hoàn tất” | Redelivery có thể phá FIFO và chạy ở consumer khác |
-| “Quorum luôn retry vô hạn khi consumer crash” | RabbitMQ 4.0+ có default delivery limit 20 |
-| “Quorum 4.3 `basic.nack` tăng delivery-limit count” | Quorum 4.3 không tăng failed delivery count do `basic.nack`; cần đọc version |
-| “Unacked=0 nghĩa tất cả nghiệp vụ đã thành công” | Message có thể đã requeue, vào DLQ, drop hoặc ACK sớm |
-| “Publisher confirm ACK thay thế consumer ACK” | Hai hướng xác nhận độc lập |
+| "Once a consumer receives a message, RabbitMQ deletes it right away." | True only with AMQP autoAck or after a valid broker ACK; manual ACK keeps it Unacked |
+| "Losing connection destroys all Unacked messages." | RabbitMQ auto-requeues unacked deliveries when channel/connection closes under manual ACK |
+| "After a crash, the broker requeues instantaneously." | Broker must first detect the dead connection; heartbeats/TCP can delay this |
+| "`basic.cancel` requeues all in-flight messages." | Cancel does not auto-requeue; channel close or valid ACK/NACK releases them |
+| "Spring `AUTO` means RabbitMQ `autoAck=true`." | Spring AUTO has the container send ACK **after successful processing** |
+| "`NONE` also redelivers if the handler crashes." | Broker already treated the message as acknowledged upon delivery |
+| "`redelivered=true` means business logic already ran." | Consumer might have crashed right after receipt; check `eventId` |
+| "`redelivered=false` guarantees the event was never processed." | Producer might have published a duplicate logical event as a fresh delivery |
+| "Raising prefetch reduces messages affected by a crash." | High prefetch causes **more unacked deliveries** to requeue together |
+| "Once ACK is sent, the broker definitely got it." | Connection can drop before the broker processes the ACK |
+| "Committing DB after ACK is still safe." | Crashing between ACK and DB commit loses business effects |
+| "Committing DB before ACK prevents duplicates." | Redelivery can still happen after commit if the ACK is lost |
+| "Manual ACK tags work after reconnecting." | Delivery tags are channel-scoped and cannot transfer to a new channel |
+| "Auto requeue guarantees strict completion order." | Redelivery can break FIFO and run on another consumer |
+| "Quorum always retries infinitely on consumer crashes." | RabbitMQ 4.0+ has a default delivery limit of 20 |
+| "Quorum 4.3 `basic.nack` increments delivery-limit count." | Quorum 4.3 does not increment failed delivery count on `basic.nack`; check version docs |
+| "`Unacked=0` means every job succeeded." | Messages may have requeued, entered DLQ, dropped, or ACKed early |
+| "Publisher confirm ACK replaces consumer ACK." | They are independent acknowledgements in opposite directions |
 
-## 15. Checklist production cho consumer có khả năng recovery
+## 15. Production checklist for recoverable consumers
 
-- **ACK mode:** Đã xác nhận listener dùng `AUTO`/`MANUAL` thay vì `NONE` cho nghiệp vụ quan trọng?
-- **Thời điểm ACK:** Handler chỉ ACK sau khi transaction/business effect bền vững?
-- **Idempotency:** Event có `eventId` ổn định và unique constraint/atomic guard? Side effect ngoài DB có idempotency key?
-- **Prefetch:** Có tính được số outstanding tối đa cho số consumers × instances × prefetch và ảnh hưởng khi đồng loạt crash?
-- **Connectivity:** Heartbeat được thương lượng phù hợp, có logs về connection shutdown/recovery?
-- **Timeout:** Có kiểm tra consumer ack timeout theo RabbitMQ version/queue type và độ dài p99 handler?
-- **Queue type:** Classic hay quorum? Nếu quorum 4.0+, delivery-limit/policy và DLX/DLQ có đúng không?
-- **Retry:** Có phân loại lỗi dữ liệu/tạm thời, backoff và attempt limit? Tránh immediate requeue storm?
-- **Graceful shutdown:** Có drain timeout đủ, hiểu `forceStop` và hành vi channel close khi pod bị kill?
-- **Observability:** Có dashboard `ready`/`unacked`, deliver/ACK/redelivery rates, consumer count, DLQ và business metrics?
-- **Recovery test:** Đã thử kill process, network blackhole, ACK thất lạc và broker restart trên môi trường disposable?
-- **Publisher side:** Exchange/queue/binding đúng, publisher confirms/returns và outbox khi publish từ DB transaction đã được xem xét?
-- **Runbook:** Có người chịu trách nhiệm điều tra, replay DLQ và xử lý zombie consumer khi dữ liệu nhạy cảm?
+- **ACK mode:** Confirmed listeners use `AUTO`/`MANUAL` instead of `NONE` for critical business flows?
+- **ACK timing:** Handler only ACKs after durable transactions/business effects complete?
+- **Idempotency:** Events carry a stable `eventId` backed by unique constraints/atomic guards? External side effects carry idempotency keys?
+- **Prefetch:** Calculated max outstanding via `consumers × instances × prefetch` and simultaneous crash impact?
+- **Connectivity:** Heartbeats properly negotiated, connection shutdown/recovery logged?
+- **Timeout:** Checked consumer ack timeouts for your RabbitMQ version/queue type against p99 handler duration?
+- **Queue type:** Classic or quorum? If quorum 4.0+, are delivery-limit/policy and DLX/DLQ properly configured?
+- **Retry:** Errors classified (data vs. transient), backoff and attempt limits defined? Immediate requeue storms avoided?
+- **Graceful shutdown:** Sufficient drain timeout configured, `forceStop` and channel-close behavior on pod kill understood?
+- **Observability:** Dashboards track `ready`/`unacked`, deliver/ACK/redelivery rates, consumer count, DLQ, and business metrics?
+- **Recovery testing:** Tested process kills, network blackholes, lost ACKs, and broker restarts in disposable environments?
+- **Publisher side:** Exchanges/queues/bindings correct, publisher confirms/returns and outbox patterns evaluated for DB-backed publishes?
+- **Runbooks:** Clear ownership for investigating, replaying DLQs, and handling zombie consumers on sensitive data?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Khi một delivery ở trạng thái Unacked, broker đã coi nghiệp vụ hoàn tất chưa?
-2. Khi consumer crash trước ACK, điều kiện nào khiến broker tự requeue message?
-3. Vì sao network blackhole có thể làm Unacked tồn tại một thời gian dù JVM của consumer đã chết?
-4. Spring `AUTO` khác `NONE` như thế nào ở cấp AMQP protocol?
-5. Khi `basic.cancel` được gọi trên một consumer, các delivery in-flight có tự requeue không?
-6. Điều gì xảy ra nếu ACK dùng delivery tag của channel cũ sau khi reconnect?
-7. Khi DB commit trước ACK mà connection mất, hệ thống có nguy cơ gì?
-8. Vì sao ACK trước DB commit dễ làm mất business processing?
-9. `redelivered=true` có đủ để quyết định “không cần xử lý message này” không?
-10. Với 5 instances, mỗi instance 4 consumers, prefetch=20, tối đa giản lược có bao nhiêu delivery outstanding?
-11. Vì sao một queue có Unacked cao nhưng ACK rate thấp có thể do handler chậm thay vì lỗi broker?
-12. RabbitMQ 4.3 khác 4.2 ở cách đếm `basic.nack(requeue=true)` đối với quorum delivery limit ra sao?
-13. RabbitMQ 4.3 hỗ trợ consumer acknowledgement timeout cho queue type nào?
-14. Vì sao DLQ cần được cấu hình dù broker tự requeue khi connection mất?
-15. Nếu consumer A vẫn chạy business code sau network partition và consumer B nhận lại message, cần thiết kế nào để tránh side effect trùng?
-16. Publisher confirms có giúp biết consumer đã ACK delivery không? Cần thêm quan sát gì?
-17. Prefetch lớn ảnh hưởng shutdown và redelivery storm thế nào?
-18. Khi `unacked` về 0 sau incident, có thể kết luận toàn bộ job đã thành công không?
+1. While a delivery is in the Unacked state, does the broker consider business processing complete?
+2. When a consumer crashes before ACKing, under what condition does the broker automatically requeue the message?
+3. Why can a network blackhole keep messages Unacked for a while even after the consumer JVM has died?
+4. How does Spring `AUTO` differ from `NONE` at the AMQP protocol level?
+5. When `basic.cancel` is called on a consumer, do in-flight deliveries automatically requeue?
+6. What happens if you ACK using an old channel's delivery tag after reconnecting?
+7. When the DB commits before ACK and the connection drops, what risk does the system face?
+8. Why does ACKing before DB commit easily lose business processing?
+9. Is `redelivered=true` enough to decide "skip processing this message"?
+10. With 5 instances, 4 consumers each, and prefetch=20, what is the simplified maximum outstanding delivery count?
+11. Why might a queue show high Unacked with a low ACK rate due to a slow handler rather than a broker fault?
+12. How does RabbitMQ 4.3 differ from 4.2 in counting `basic.nack(requeue=true)` toward quorum delivery limits?
+13. Which queue types support consumer acknowledgement timeouts in RabbitMQ 4.3?
+14. Why must a DLQ still be configured even though the broker auto-requeues on connection loss?
+15. If consumer A keeps executing business logic during a network partition while consumer B receives the redelivered message, what design prevents duplicate side effects?
+16. Do publisher confirms tell you whether the consumer ACKed a delivery? What else must you observe?
+17. How does a large prefetch affect shutdowns and redelivery storms?
+18. When `unacked` drops to 0 after an incident, can you conclude all jobs succeeded?
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Unacked là trạng thái giao nhận chưa được broker xác nhận**, không phải trạng thái “message đã mất”. Với RabbitMQ AMQP 0.9.1 sử dụng **manual ACK**, khi **channel hoặc connection đóng**, các delivery chưa ACK được broker tự requeue và có thể được giao cho consumer khác. **Nhưng broker có thể mất thời gian phát hiện kết nối chết**, và các chính sách queue như quorum delivery-limit, dead-letter, TTL hay queue lifecycle vẫn ảnh hưởng kết cục cuối cùng.
+**Unacked is a delivery state awaiting broker confirmation**, not a "lost message" state. In RabbitMQ AMQP 0.9.1 using **manual ACK**, when **a channel or connection closes**, unacknowledged deliveries are automatically requeued by the broker and can go to another consumer. **However, the broker can take time to detect a dead link**, and queue policies such as quorum delivery-limits, dead-lettering, TTL, or queue lifecycles still govern the final outcome.
 
-Trong Spring AMQP:
+In Spring AMQP:
 
-- **`AcknowledgeMode.AUTO`**: container ACK sau handler thành công; khi connection mất trước ACK, redelivery vẫn có thể xảy ra.
-- **`AcknowledgeMode.MANUAL`**: code tự ACK/NACK; phải dùng đúng channel và delivery tag, đồng thời có lối xử lý exception rõ ràng.
-- **`AcknowledgeMode.NONE`**: RabbitMQ auto-ack khi giao; không phù hợp message cần bảo đảm recovery.
-- **`basic.cancel` không giống channel close**: cancel không tự requeue in-flight deliveries.
-- **ACK thành công không có nghĩa exactly-once**: commit DB và ACK là hai sự kiện khác nhau; idempotency theo `eventId` là bắt buộc với nghiệp vụ có rủi ro duplicate.
+- **`AcknowledgeMode.AUTO`**: the container ACKs after a successful handler; if connection drops before ACK, redelivery still occurs.
+- **`AcknowledgeMode.MANUAL`**: application code ACKs/NACKs explicitly; must use the right channel and delivery tag with clean exception paths.
+- **`AcknowledgeMode.NONE`**: RabbitMQ auto-acks on delivery; unsuitable for messages needing crash recovery.
+- **`basic.cancel` is not channel close**: canceling does not automatically requeue in-flight deliveries.
+- **Successful ACK does not mean exactly-once**: DB commit and ACK are two separate events; `eventId`-based idempotency is mandatory whenever duplicates carry risk.
 
-Một hệ thống đáng tin cậy cần phối hợp `RabbitTemplate`/`@RabbitListener`, exchange, queue, binding, publisher confirms/returns, consumer ACK, prefetch, retry có giới hạn, DLX/DLQ, outbox khi cần và quan sát end-to-end. **Khả năng requeue giúp không đánh mất delivery chưa ACK vì consumer crash; idempotency giúp không nhân đôi tác dụng phụ khi delivery quay lại.**
+A reliable system coordinates `RabbitTemplate`/`@RabbitListener`, exchanges, queues, bindings, publisher confirms/returns, consumer ACKs, prefetch, bounded retries, DLX/DLQ, outboxes when needed, and end-to-end observability. **Requeue ensures unacked deliveries aren't lost on consumer crashes; idempotency ensures side effects aren't duplicated when deliveries return.**
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, automatic requeue khi channel/connection đóng, redelivery flag, delivery tags, reject/nack và publisher confirm.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): `basic.cancel`, in-flight deliveries, consumer acknowledgement timeout và đặc điểm phiên bản 4.3.
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): phạm vi delivery tag, đóng channel và ACK thất lạc.
-- [RabbitMQ — Heartbeats](https://www.rabbitmq.com/docs/heartbeats): phát hiện TCP peer mất, thời gian thương lượng heartbeat và false positives.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery-limit, `x-delivery-count`/`x-acquired-count` và thay đổi từ 4.0 đến 4.3.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, automatic requeue on channel/connection close, redelivery flag, delivery tags, reject/nack, and publisher confirms.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): `basic.cancel`, in-flight deliveries, consumer acknowledgement timeout, and 4.3 specifics.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): delivery tag scope, channel closures, and lost ACKs.
+- [RabbitMQ — Heartbeats](https://www.rabbitmq.com/docs/heartbeats): detecting lost TCP peers, heartbeat negotiation, and false positives.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery-limit, `x-delivery-count`/`x-acquired-count`, and changes from 4.0 to 4.3.
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): `messages_ready`, `messages_unacknowledged`, queue/connection metrics.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener container, prefetch và cơ chế tiêu thụ.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `acknowledgeMode`, `defaultRequeueRejected`, `forceCloseChannel`, `forceStop`, `prefetchCount` và `shutdownTimeout`.
-- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener(ackMode="MANUAL")`, `Channel` và delivery tag.
-- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): stop/start và requeue prefetched messages.
-- [Spring AMQP — Asynchronous Listener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): ACK gắn với completion của `CompletableFuture`/`Mono`.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): xử lý delivery bị reject, expired hoặc vượt giới hạn sang DLX/DLQ.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener containers, prefetch, and consumption mechanics.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `acknowledgeMode`, `defaultRequeueRejected`, `forceCloseChannel`, `forceStop`, `prefetchCount`, and `shutdownTimeout`.
+- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener(ackMode="MANUAL")`, `Channel`, and delivery tags.
+- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): stop/start and requeuing prefetched messages.
+- [Spring AMQP — Asynchronous Listener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): ACKs tied to `CompletableFuture`/`Mono` completion.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): handling rejected, expired, or limit-exceeded deliveries to DLX/DLQ.

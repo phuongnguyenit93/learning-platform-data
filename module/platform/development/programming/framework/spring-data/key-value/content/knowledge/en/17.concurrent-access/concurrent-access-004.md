@@ -1,12 +1,12 @@
-# Điều kiện tranh chấp khi kiểm tra tồn tại rồi chèn dữ liệu
+# Race Conditions When Checking Existence Before Inserting Data
 
-Trong `SPRING_DATA_KEY_VALUE`, ta làm việc với entity, keyspace, `KeyValueTemplate` và repository; đồng thời thực hành lưu trữ trong Map, truy vấn, mở rộng adapter và quản lý vòng đời dữ liệu trong bộ nhớ với các giới hạn về độ bền. Một lỗi đồng thời phổ biến là kiểm tra ID chưa tồn tại rồi mới lưu entity. Hai request có thể cùng kiểm tra một ID trước khi request nào kịp ghi dữ liệu. Cả hai đều thấy “chưa tồn tại”, sau đó cùng thực hiện `save`. Đây là race condition kiểu **check-then-act** (kiểm tra rồi hành động).
+In `SPRING_DATA_KEY_VALUE`, we work with entities, keyspaces, `KeyValueTemplate`, and repositories; while also practicing in-memory Map storage, querying, adapter extensions, and managing in-memory data lifecycle with durability limitations. A common concurrency bug is checking that an ID does not exist yet before saving an entity. Two requests can both check the same ID before either writes the data. Both see "does not exist", and then both execute `save`. This is a **check-then-act** race condition.
 
-Với `SPRING_DATA_KEY_VALUE`, entity được nhận diện trong keyspace bằng ID và được thao tác qua repository hoặc `KeyValueTemplate`. Việc dùng `existsById` trước `save` không tự tạo ra một thao tác nguyên tử. Muốn bảo đảm một ID chỉ được tạo một lần, ứng dụng cần một cơ chế ghi có điều kiện ở tầng store hoặc một cơ chế đồng bộ có phạm vi phù hợp.
+With `SPRING_DATA_KEY_VALUE`, an entity is identified within a keyspace by its ID and manipulated through a repository or `KeyValueTemplate`. Calling `existsById` before `save` does not automatically create an atomic operation. To ensure an ID is created only once, the application needs a conditional write mechanism at the store layer or an appropriately scoped synchronization mechanism.
 
-## 1. Mẫu check-then-act có race condition
+## 1. The Check-Then-Act Pattern with a Race Condition
 
-Một service thường được viết như sau:
+A service is often written as follows:
 
 ```java
 @Service
@@ -28,51 +28,51 @@ public class ProductService {
 }
 ```
 
-Code dễ đọc nhưng hai lời gọi `existsById` và `save` là hai thao tác riêng. Không có bảo đảm rằng trạng thái store sẽ giữ nguyên giữa thời điểm kiểm tra và thời điểm ghi.
+The code is readable, but the two calls `existsById` and `save` are two separate operations. There is no guarantee that the store state remains unchanged between the time of checking and the time of writing.
 
-Giả sử hai request A và B cùng tạo sản phẩm có ID `p-100`:
+Suppose two requests A and B simultaneously create a product with ID `p-100`:
 
-| Thời điểm | Request A | Request B |
+| Time | Request A | Request B |
 |---|---|---|
 | T1 | `existsById("p-100")` → `false` | |
 | T2 | | `existsById("p-100")` → `false` |
 | T3 | `save(productA)` | |
 | T4 | | `save(productB)` |
-| T5 | Cả hai đã vượt qua kiểm tra | Cả hai đã vượt qua kiểm tra |
+| T5 | Both passed the check | Both passed the check |
 
-Kết quả phụ thuộc semantics của adapter. Với kiểu lưu theo khóa có hành vi ghi đè, lần ghi sau có thể thay thế giá trị của lần ghi trước. Với adapter có kiểm tra xung đột, một thao tác có thể thất bại. Điều quan trọng là đoạn code không bảo đảm chỉ một request tạo thành công.
+The outcome depends on the adapter's semantics. With a key-based store that overwrites, the later write may replace the earlier write's value. With an adapter that performs conflict checks, one operation may fail. Crucially, the code does not guarantee that only one request succeeds in creating the record.
 
-## 2. Vì sao existsById rồi save không nguyên tử?
+## 2. Why Is existsById Followed by save Not Atomic?
 
-Một thao tác nguyên tử là thao tác được store thực hiện như một đơn vị không bị request khác chen vào giữa các bước liên quan. Trong ví dụ trên:
+An atomic operation is an operation executed by the store as a single unit without another request interleaving between its relevant steps. In the example above:
 
-1. `existsById` đọc trạng thái hiện tại của keyspace.
-2. Service nhận một kết quả boolean.
-3. Một request khác có thể thay đổi keyspace.
-4. `save` được gọi dựa trên kết quả đã đọc trước đó.
+1. `existsById` reads the current state of the keyspace.
+2. The service receives a boolean result.
+3. Another request may modify the keyspace.
+4. `save` is called based on the result read earlier.
 
-Giá trị `false` chỉ cho biết ID chưa tồn tại tại thời điểm kiểm tra. Nó không đặt chỗ cho ID và cũng không khóa key đó. Một request khác có thể chèn cùng ID ngay sau lần kiểm tra.
+Returning `false` only indicates the ID did not exist at the moment of checking. It does not reserve the ID and does not lock that key. Another request can insert the same ID right after the check.
 
-`findById` rồi `save` có cùng vấn đề. Đổi API đọc không biến chuỗi đọc và ghi thành một thao tác nguyên tử.
+`findById` followed by `save` has the same problem. Changing the read API does not turn a read-and-write sequence into an atomic operation.
 
-Ngoài ra, `CrudRepository.save(entity)` được dùng cho cả entity mới và entity đã tồn tại theo cơ chế nhận diện trạng thái của Spring Data. Vì vậy, `save` không phải hợp đồng create-only và không nên được dùng như một bảo đảm rằng ID trùng sẽ luôn bị từ chối.
+Furthermore, `CrudRepository.save(entity)` is used for both new and existing entities according to Spring Data's state-detection mechanism. Therefore, `save` is not a create-only contract and should not be relied upon as a guarantee that duplicate IDs will always be rejected.
 
-## 3. Phương án ưu tiên: ghi có điều kiện tại tầng store
+## 3. Preferred Approach: Conditional Write at the Store Layer
 
-Nếu yêu cầu nghiệp vụ là “chỉ tạo khi ID chưa tồn tại”, giải pháp vững chắc nhất là dùng thao tác nguyên tử do store cung cấp, ví dụ:
+If the business requirement is "create only when the ID does not yet exist", the most robust solution is to use an atomic operation provided by the store, for example:
 
-- Insert có ràng buộc unique trên ID.
+- An insert with a unique constraint on the ID.
 - Conditional put / insert-if-absent.
-- Compare-and-set hoặc primitive tương đương của hệ thống lưu trữ.
-- Một thao tác adapter chuyên biệt thực hiện kiểm tra và ghi trong cùng vùng đồng bộ.
+- Compare-and-set or an equivalent storage-system primitive.
+- A dedicated adapter operation performing check and write within the same synchronization region.
 
-Khi hai request cùng tạo một ID, store chỉ cho một thao tác thành công. Request còn lại nhận kết quả xung đột và service có thể chuyển thành lỗi `409 Conflict` hoặc lỗi nghiệp vụ tương ứng.
+When two requests attempt to create the same ID concurrently, the store allows only one operation to succeed. The other request receives a conflict result, and the service can translate it into `409 Conflict` or a corresponding business error.
 
-Spring Data KeyValue cung cấp abstraction chung cho repository và `KeyValueTemplate`, nhưng không nên giả định mọi `KeyValueAdapter` đều có cùng một API insert-if-absent hoặc cùng semantics khi khóa trùng. Kiểm tra hợp đồng của adapter cụ thể. Nếu abstraction đang dùng không phơi bày thao tác có điều kiện, có thể cần mở rộng adapter hoặc gọi một API chuyên biệt của store.
+Spring Data KeyValue provides a common abstraction for repositories and `KeyValueTemplate`, but you should not assume every `KeyValueAdapter` has the same insert-if-absent API or the same duplicate-key semantics. Check the contract of the specific adapter. If the abstraction in use does not expose a conditional operation, it may be necessary to extend the adapter or call a store-specific API.
 
-### Ví dụ primitive nguyên tử của ConcurrentMap
+### Example ConcurrentMap Atomic Primitive
 
-Với một keyspace được ứng dụng trực tiếp quản lý bằng `ConcurrentMap`, Java cung cấp `putIfAbsent`:
+For a keyspace directly managed by the application using a `ConcurrentMap`, Java provides `putIfAbsent`:
 
 ```java
 ConcurrentMap<String, Product> products = new ConcurrentHashMap<>();
@@ -88,13 +88,13 @@ public Product createIfAbsent(Product product) {
 }
 ```
 
-`putIfAbsent` thực hiện kiểm tra và chèn theo khóa như một thao tác nguyên tử trên `ConcurrentMap`. Nếu key đã có giá trị, phương thức trả về giá trị hiện tại và không thay thế nó. ID phải khác `null`, phù hợp với yêu cầu của `ConcurrentHashMap`.
+`putIfAbsent` performs check-and-insert by key as an atomic operation on `ConcurrentMap`. If the key already has a value, the method returns the existing value and does not replace it. The ID must be non-`null`, matching `ConcurrentHashMap`'s requirement.
 
-Đây là ví dụ ở mức cấu trúc Map cho một keyspace. Nếu ứng dụng dùng `MapKeyValueAdapter`, cần bảo đảm primitive này được thực hiện trên đúng Map nền và cùng keyspace mà adapter sử dụng. Việc ghi vào một `ConcurrentMap` riêng trong khi repository dùng một Map khác không bảo vệ dữ liệu của repository. Cũng không nên giả định `repository.save` tự động gọi `putIfAbsent`.
+This is an example at the Map-structure level for a single keyspace. If the application uses `MapKeyValueAdapter`, ensure this primitive operates on the exact underlying Map and keyspace used by the adapter. Writing to a separate `ConcurrentMap` while the repository uses a different Map does not protect the repository's data. Also do not assume `repository.save` automatically calls `putIfAbsent`.
 
-## 4. Đồng bộ hóa trong một tiến trình
+## 4. In-Process Synchronization
 
-Nếu adapter không có thao tác ghi có điều kiện, có thể bảo vệ toàn bộ đoạn kiểm tra và ghi bằng cùng một lock trong một JVM:
+If the adapter lacks a conditional write operation, you can protect the entire check-and-write section with the same lock within a single JVM:
 
 ```java
 @Service
@@ -116,109 +116,109 @@ public class ProductService {
 }
 ```
 
-Với service singleton trong một ApplicationContext, `synchronized` trên instance method khiến các lời gọi `create` đi qua cùng instance được thực hiện lần lượt. Request thứ hai chỉ kiểm tra sau khi request thứ nhất đã hoàn tất đoạn ghi.
+With a singleton service in a single `ApplicationContext`, `synchronized` on an instance method makes `create` calls going through the same instance execute sequentially. The second request only checks after the first request finishes the write section.
 
-Giải pháp này có giới hạn:
+This solution has limitations:
 
-- Chỉ đồng bộ các lời gọi dùng cùng object service/lock.
-- Không bảo vệ nếu một phần code khác ghi trực tiếp qua repository hoặc template mà không dùng lock.
-- Không phối hợp giữa hai JVM, hai pod hoặc hai instance ứng dụng.
-- Khóa toàn method khiến các thao tác tạo những ID khác nhau cũng phải chờ nhau.
-- Nếu ứng dụng có nhiều ApplicationContext, mỗi context có thể có lock riêng.
+- Only synchronizes calls using the same service/lock object.
+- Does not protect if another piece of code writes directly via the repository or template without using the lock.
+- Does not coordinate across two JVMs, two pods, or two application instances.
+- Locking the entire method forces creation of different IDs to wait on one another.
+- If the application has multiple `ApplicationContext` instances, each context may have its own lock.
 
-Do đó, synchronized phù hợp với ví dụ chạy trong một tiến trình hoặc ứng dụng nhỏ có một điểm ghi được kiểm soát. Nó không thay thế ràng buộc duy nhất hoặc thao tác nguyên tử tại store khi hệ thống có nhiều writer.
+Thus, `synchronized` is suitable for single-process examples or small applications with a single controlled write point. It does not replace unique constraints or atomic store operations when a system has multiple writers.
 
-Nếu dùng lock theo ID để tăng song song, mọi writer vẫn phải dùng chung quy tắc lock và quản lý vòng đời lock cẩn thận. Một map lock không được dọn có thể tăng bộ nhớ theo số ID; lock cục bộ cũng không giải quyết được ghi từ instance khác.
+If using per-ID locking to increase parallelism, all writers must still share the same locking rule and carefully manage lock lifecycles. An uncleaned lock map can grow memory proportionally to the number of IDs; local locks also do not solve writes from other instances.
 
-## 5. Transaction có tự giải quyết được race condition không?
+## 5. Do Transactions Automatically Solve Race Conditions?
 
-Không thể mặc định rằng thêm `@Transactional` sẽ làm chuỗi `existsById` rồi `save` an toàn. Kết quả phụ thuộc:
+You cannot assume adding `@Transactional` makes `existsById` followed by `save` safe. The outcome depends on:
 
-- Adapter có hỗ trợ transaction hay không.
-- Transaction manager nào đang được cấu hình.
-- Isolation level thực tế.
-- Store có ràng buộc unique hoặc conditional write hay không.
-- Cách adapter thực hiện thao tác đọc và ghi.
+- Whether the adapter supports transactions.
+- Which transaction manager is configured.
+- The actual isolation level.
+- Whether the store has unique constraints or conditional writes.
+- How the adapter executes read and write operations.
 
-Ngay cả khi hai lệnh nằm trong cùng một transaction, isolation level thông thường có thể vẫn cho phép hai transaction cùng đọc “không tồn tại” trước khi cả hai ghi. Một ràng buộc unique tại store hoặc thao tác conditional atomic vẫn là hàng rào quan trọng để bảo vệ tính duy nhất.
+Even when two statements run inside the same transaction, standard isolation levels can still allow two transactions to both read "does not exist" before both write. A unique constraint in the store or an atomic conditional operation remains an essential barrier to protect uniqueness.
 
-Map adapter trong bộ nhớ không nên được xem là một cơ sở dữ liệu giao dịch chỉ vì code được đặt trong method có `@Transactional`. Hãy xác minh transaction support của adapter cụ thể trước khi dựa vào rollback, isolation hoặc atomicity.
+An in-memory Map adapter should not be treated as a transactional database just because code is placed in a method annotated with `@Transactional`. Verify the specific adapter's transaction support before relying on rollback, isolation, or atomicity.
 
-## 6. @Version giải quyết loại tranh chấp nào?
+## 6. Which Contention Does @Version Solve?
 
-`@Version` thường được dùng cho optimistic locking khi nhiều request cùng cập nhật một entity đã tồn tại. Ví dụ, hai request cùng đọc version `3`; request A cập nhật thành công và version tăng lên `4`; request B cố ghi với version cũ có thể bị từ chối nếu adapter hỗ trợ kiểm tra version.
+`@Version` is commonly used for optimistic locking when multiple requests concurrently update an already-existing entity. For example, two requests read version `3`; request A updates successfully and the version increments to `4`; request B attempting to write with the old version can be rejected if the adapter supports version checks.
 
-Điều này giúp phát hiện lost update khi sửa một entity hiện có. Tuy nhiên, `@Version` không tự bảo đảm hai request tạo mới cùng một ID chỉ có một request thành công. Đây là hai vấn đề khác nhau:
+This helps detect lost updates when modifying an existing entity. However, `@Version` does not automatically guarantee that when two requests create the same new ID, only one succeeds. These are two different problems:
 
-| Tình huống | Cơ chế cần xem xét |
+| Scenario | Mechanism to consider |
 |---|---|
-| Hai request cùng tạo một ID | Unique constraint hoặc insert-if-absent nguyên tử |
-| Hai request cùng cập nhật một entity | Optimistic locking bằng `@Version` nếu adapter hỗ trợ, hoặc lock/atomic update |
-| Hai request cùng tăng một bộ đếm | Atomic increment/update tại store hoặc cơ chế đồng bộ thích hợp |
+| Two requests creating the same ID | Unique constraint or atomic insert-if-absent |
+| Two requests updating the same entity | Optimistic locking with `@Version` if adapter supports it, or lock/atomic update |
+| Two requests incrementing a counter | Atomic increment/update in store or appropriate synchronization mechanism |
 
-Không thêm `@Version` rồi cho rằng race condition check-then-insert đã được giải quyết. Kiểm tra khả năng versioning của adapter và dùng cơ chế bảo vệ đúng với thao tác tạo mới.
+Do not add `@Version` and assume the check-then-insert race condition is solved. Check the adapter's versioning capabilities and use the right protection mechanism for creation operations.
 
-## 7. Thiết kế phản hồi khi ID đã được tạo
+## 7. Designing the Response When the ID Already Exists
 
-Khi thao tác ghi có điều kiện phát hiện ID đã tồn tại, service cần xác định hợp đồng nghiệp vụ:
+When a conditional write operation detects that the ID already exists, the service needs to define its business contract:
 
-- **Create-only:** từ chối tạo trùng và trả lỗi xung đột.
-- **Idempotent create:** nếu request lặp lại cùng một request key, trả về kết quả của lần tạo trước nếu nội dung tương đương.
-- **Upsert:** nếu ID tồn tại thì cập nhật, nếu chưa có thì tạo; hành vi này phải được mô tả rõ và có semantics nguyên tử phù hợp nếu có cạnh tranh.
+- **Create-only:** reject duplicate creation and return a conflict error.
+- **Idempotent create:** if the request repeats the same request key, return the previous creation result if the content is equivalent.
+- **Upsert:** update if the ID exists, create if it does not; this behavior must be clearly documented and have appropriate atomic semantics under contention.
 
-Không nên trộn ba hành vi này trong một phương thức `create`. Đặc biệt, dùng `save` để thực hiện upsert có thể phù hợp với một số nghiệp vụ, nhưng không đáp ứng yêu cầu create-only nếu không có kiểm tra xung đột tại store.
+Do not mix these three behaviors inside a single `create` method. In particular, using `save` to perform an upsert may fit certain use cases, but does not satisfy create-only requirements without conflict checks in the store.
 
-Ví dụ exception nghiệp vụ:
+Example business exception:
 
 ```java
 public class DuplicateProductIdException extends RuntimeException {
 
     public DuplicateProductIdException(String id) {
-        super("ID sản phẩm đã tồn tại: " + id);
+        super("Product ID already exists: " + id);
     }
 }
 ```
 
-Ở tầng HTTP, lỗi ID trùng thường có thể ánh xạ thành `409 Conflict`. Không trả về `409` chỉ vì một lần kiểm tra `existsById` trước đó cho kết quả `true` nếu API có semantics khác; hãy ánh xạ theo kết quả cuối cùng của thao tác create có điều kiện.
+At the HTTP layer, duplicate ID errors can usually be mapped to `409 Conflict`. Do not return `409` solely because an earlier `existsById` check returned `true` if the API has different semantics; map according to the final outcome of the conditional create operation.
 
-## 8. Idempotency khi client gửi lại request
+## 8. Idempotency When Clients Retry Requests
 
-Một request có thể được server xử lý thành công nhưng response bị mất trên đường truyền. Client gửi lại request và service lại cố tạo cùng entity. Nếu mỗi lần retry sinh ID mới, hệ thống có thể tạo nhiều bản ghi cho cùng một ý định nghiệp vụ.
+A request may be processed successfully by the server, yet the response is lost in transit. The client retries the request and the service attempts to create the same entity again. If each retry generates a new ID, the system can create multiple records for the same business intent.
 
-Để xử lý, có thể dùng idempotency key ổn định do client gửi hoặc do hệ thống cấp trước lần thử đầu tiên. Store cần lưu quan hệ giữa idempotency key và kết quả xử lý theo cách nguyên tử. Khi nhận lại cùng key:
+To handle this, use a stable idempotency key sent by the client or issued by the system before the first attempt. The store must persist the relationship between the idempotency key and processing result atomically. When receiving the same key again:
 
-1. Nếu request đã hoàn tất, trả lại kết quả đã ghi nhận.
-2. Nếu request đang xử lý, áp dụng chính sách chờ hoặc phản hồi đang xử lý.
-3. Nếu key đã được dùng với payload khác, từ chối theo hợp đồng API.
+1. If the request has completed, return the recorded result.
+2. If the request is in progress, apply a waiting policy or in-progress response.
+3. If the key was already used with a different payload, reject per the API contract.
 
-Idempotency key giải quyết việc lặp lại cùng một yêu cầu; unique ID của entity giải quyết việc hai yêu cầu khác nhau cố tạo cùng một entity. Hai cơ chế có thể được dùng đồng thời.
+An idempotency key solves repeating the same request; an entity's unique ID solves two different requests trying to create the same entity. Both mechanisms can be used together.
 
-## 9. Kiểm thử race condition
+## 9. Testing Race Conditions
 
-Một kiểm thử tuần tự thường không phát hiện được lỗi check-then-act. Cần tạo ít nhất hai luồng cùng chạy thao tác tạo với một ID và kiểm tra kết quả cuối cùng.
+A sequential test usually fails to uncover check-then-act bugs. You need at least two threads concurrently running the creation operation for the same ID and inspecting the final outcome.
 
-Các điều kiện cần xác minh:
+Conditions to verify:
 
-- Hai luồng cùng vượt qua bước kiểm tra tồn tại trong cách triển khai lỗi.
-- Cách sửa chỉ cho phép một thao tác create thành công.
-- Dữ liệu cuối cùng không bị ghi đè âm thầm bởi request thua cuộc.
-- Request thua cuộc nhận kết quả xung đột có thể dự đoán.
-- Nếu chạy nhiều instance, kiểm thử phải dùng store dùng chung thay vì chỉ tạo hai thread trong cùng JVM.
+- Both threads pass the existence check in the buggy implementation.
+- The fix allows only one create operation to succeed.
+- The final data is not silently overwritten by the losing request.
+- The losing request receives a predictable conflict result.
+- If running multiple instances, tests must use a shared store rather than just spawning two threads in the same JVM.
 
-Với `ConcurrentMap.putIfAbsent`, có thể kiểm tra rằng chỉ một trong hai luồng nhận kết quả `null` từ thao tác chèn và Map chỉ giữ một giá trị cho key đó. Với store bên ngoài, kiểm thử phải chạy trên đúng adapter và cấu hình concurrency được dùng trong triển khai.
+With `ConcurrentMap.putIfAbsent`, you can verify that only one of the two threads receives `null` from the insert call and that the Map holds only one value for that key. With an external store, tests must run against the actual adapter and concurrency configuration used in deployment.
 
-## 10. Quy trình chọn cơ chế bảo vệ
+## 10. Process for Choosing a Protection Mechanism
 
-Khi thiết kế thao tác tạo entity theo ID, hãy đi theo trình tự:
+When designing an entity creation operation by ID, follow this sequence:
 
-1. Xác định nghiệp vụ là create-only, upsert hay idempotent create.
-2. Xác định mọi writer có dùng cùng repository/template và cùng keyspace hay không.
-3. Kiểm tra adapter có unique constraint hoặc thao tác insert-if-absent nguyên tử không.
-4. Nếu có, dùng thao tác đó và chuyển xung đột thành lỗi nghiệp vụ phù hợp.
-5. Nếu chỉ có một JVM và một điểm ghi được kiểm soát, có thể dùng lock bao quanh cả kiểm tra và ghi như giải pháp giới hạn phạm vi.
-6. Nếu có nhiều instance, không dựa vào `synchronized`; dùng cơ chế đồng bộ ở store dùng chung.
-7. Dùng `@Version` cho tranh chấp cập nhật nếu adapter hỗ trợ; không dùng nó thay cho unique create.
-8. Xác định idempotency key nếu client hoặc hệ thống trung gian có thể gửi lại cùng request.
-9. Kiểm thử đồng thời trên adapter thực tế và xác minh dữ liệu cuối cùng, không chỉ kiểm tra response của một request.
+1. Determine whether the business requirement is create-only, upsert, or idempotent create.
+2. Determine whether all writers use the same repository/template and the same keyspace.
+3. Check whether the adapter supports unique constraints or atomic insert-if-absent operations.
+4. If available, use that operation and translate conflicts into appropriate business errors.
+5. If there is only one JVM and one controlled write point, a lock wrapping both check and write can be used as a scope-limited solution.
+6. If there are multiple instances, do not rely on `synchronized`; use synchronization in the shared store.
+7. Use `@Version` for update contention if the adapter supports it; do not use it in place of unique creation.
+8. Define an idempotency key if clients or intermediaries may resend the same request.
+9. Test concurrently against the actual adapter and verify the final data, not just a single request's response.
 
-`existsById` hữu ích khi cần kiểm tra trạng thái hiện tại, nhưng nó không đặt chỗ cho một ID. Khi yêu cầu nghiệp vụ là “chỉ một request được tạo”, điều kiện đó phải được bảo vệ bằng thao tác nguyên tử tại store hoặc cơ chế đồng bộ bao phủ tất cả writer trong đúng phạm vi triển khai.
+`existsById` is useful when checking current state, but it does not reserve an ID. When the business requirement is "only one request may create it", that condition must be protected by an atomic store operation or a synchronization mechanism covering all writers across the actual deployment scope.

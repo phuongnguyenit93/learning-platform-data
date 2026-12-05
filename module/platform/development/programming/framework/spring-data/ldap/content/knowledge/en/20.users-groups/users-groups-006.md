@@ -1,26 +1,26 @@
-# Nhóm lồng nhau và kiểm soát vòng lặp khi duyệt trong Spring Data LDAP
+# Nested Groups and Cycle Control During Traversal in Spring Data LDAP
 
-Trong LDAP, một **group entry** có thể liệt kê những DN được xem là thành viên. Một hệ thống danh bạ doanh nghiệp thường không gắn từng nhân viên trực tiếp vào mọi nhóm quyền: thay vào đó, nhóm `backend` và `frontend` nằm trong nhóm `engineering`, rồi ứng dụng hỏi **Alice có phải thành viên của `engineering` qua các nhóm con hay không?**
+In LDAP, a **group entry** can list DNs that are considered members. Enterprise directory systems usually do not assign every employee directly to every permission group: instead, `backend` and `frontend` belong to `engineering`, and the application asks **whether Alice is a member of `engineering` through child groups?**
 
-Với **Spring Data LDAP**, repository và `LdapTemplate` giúp đọc các entry và thuộc tính. Tuy nhiên, **việc suy ra thành viên gián tiếp (*transitive membership*) không tự xuất hiện chỉ vì entity có thuộc tính `member`**. Cách diễn giải nhóm lồng nhau phụ thuộc schema, quy ước tổ chức và khả năng của directory. Nếu các nhóm tham chiếu vòng tròn, một thuật toán duyệt ngây thơ có thể lặp vô hạn, gây quá tải LDAP hoặc dẫn đến quyết định phân quyền sai.
+With **Spring Data LDAP**, repositories and `LdapTemplate` help read entries and attributes. However, **transitive membership does not arise automatically just because an entity has a `member` attribute**. How nested groups are interpreted depends on the schema, organizational conventions, and directory capabilities. If groups reference each other in a circle, a naive traversal algorithm can loop infinitely, overloading LDAP or leading to wrong authorization decisions.
 
-Bài này xây dựng mô hình nhóm như **đồ thị có hướng**, giải thích việc sử dụng tập `visited`, phân biệt **lặp lại nút** với **chu trình thật**, đưa ra ví dụ duyệt an toàn bằng Java/Spring LDAP, và thảo luận các khả năng riêng của Active Directory.
+This lesson models groups as a **directed graph**, explains using a `visited` set, distinguishes **revisiting a node** from a **true cycle**, provides a safe traversal example in Java/Spring LDAP, and discusses capabilities specific to Active Directory.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thành viên **trực tiếp** và **gián tiếp** qua nhiều nhóm.
-- Đọc LDIF dùng `groupOfNames`/`member`, `groupOfUniqueNames`/`uniqueMember` và hiểu khác biệt với `posixGroup`/`memberUid`.
-- Biểu diễn nhóm lồng nhau thành đồ thị có hướng, nhận diện đường đi, chu trình và cấu trúc dùng chung một nhóm con.
-- Dùng BFS/DFS với **tập đã thăm** để tránh vòng lặp và tránh truy vấn cùng một nhóm nhiều lần.
-- Áp dụng **recursion stack** hoặc trạng thái DFS để báo **chu trình thực**, không nhầm với đồ thị hình thoi.
-- Giới hạn độ sâu, số nhóm/cạnh và số truy vấn; xử lý trường hợp không đủ quyền hoặc membership không xác định theo nguyên tắc **fail closed**.
-- Triển khai một resolver minh họa bằng `LdapTemplate`, so sánh với truy vấn transitive membership riêng của Microsoft Active Directory và viết kiểm thử tích hợp.
+- Distinguish **direct** membership from **indirect** membership across multiple groups.
+- Read LDIF using `groupOfNames`/`member`, `groupOfUniqueNames`/`uniqueMember`, and understand differences from `posixGroup`/`memberUid`.
+- Represent nested groups as a directed graph, identifying paths, cycles, and shared-subgroup structures.
+- Use BFS/DFS with a **visited set** to avoid infinite loops and avoid querying the same group multiple times.
+- Apply a **recursion stack** or DFS states to report **true cycles** without confusing them with diamond graphs.
+- Bound depth, group/edge counts, and query counts; handle insufficient permissions or indeterminate membership using a **fail-closed** principle.
+- Implement an illustrative resolver using `LdapTemplate`, compare it with Microsoft Active Directory's native transitive membership query, and write integration tests.
 
-## 2. Mô hình nhóm: quan hệ thành viên là cạnh trong đồ thị
+## 2. Group Model: Membership Relationships Are Edges in a Graph
 
-Giả sử directory có naming context `dc=example,dc=org`, người dùng dưới `ou=people` và các nhóm dưới `ou=groups`:
+Suppose the directory has naming context `dc=example,dc=org`, users under `ou=people`, and groups under `ou=groups`:
 
 ```text
 dc=example,dc=org
@@ -33,39 +33,39 @@ dc=example,dc=org
     └── cn=frontend
 ```
 
-Cây DN là cấu trúc **vị trí entry**; quan hệ thành viên lại là các **tham chiếu giữa DN**:
+The DN tree represents **entry locations**; membership relationships are **references between DNs**:
 
 ```mermaid
 flowchart TD
-    E["Nhóm engineering"] --> B["Nhóm backend"]
-    E --> F["Nhóm frontend"]
-    B --> A["Người dùng alice"]
-    F --> U["Người dùng bob"]
+    E["Group engineering"] --> B["Group backend"]
+    E --> F["Group frontend"]
+    B --> A["User alice"]
+    F --> U["User bob"]
     B --> E
 ```
 
-Từ đây:
+From this:
 
-- Alice là thành viên **trực tiếp** của `backend` nhưng là thành viên **gián tiếp** của `engineering`.
-- Bob là thành viên trực tiếp của `frontend` và gián tiếp của `engineering`.
-- `engineering → backend → engineering` tạo một **chu trình**. Nếu thuật toán cứ đệ quy theo `member` mà không ghi nhớ nhóm đã duyệt, nó có thể chạy vô hạn.
-- Quan hệ thành viên **không bắt buộc trùng với quan hệ cha–con trong DN**: `cn=backend` và `cn=engineering` có thể là hai entry ngang cấp dưới `ou=groups` nhưng vẫn chứa nhau qua thuộc tính `member`.
+- Alice is a **direct** member of `backend` but an **indirect** member of `engineering`.
+- Bob is a direct member of `frontend` and an indirect member of `engineering`.
+- `engineering → backend → engineering` forms a **cycle**. If an algorithm keeps recursing along `member` without tracking already-visited groups, it can run indefinitely.
+- Membership relationships **do not have to match parent–child DN structure**: `cn=backend` and `cn=engineering` can be sibling entries under `ou=groups` and still contain each other via `member`.
 
-Nhóm LDAP không phải lúc nào cũng biểu diễn một cây; khi có nhóm lồng nhau, hãy xem cấu trúc này là **đồ thị**.
+LDAP groups do not always form a tree; when nested groups exist, treat this structure as a **graph**.
 
-## 3. Ba kiểu biểu diễn nhóm phổ biến
+## 3. Three Common Group Representations
 
-| Kiểu group | Thuộc tính thành viên điển hình | Giá trị thành viên | Điều cần nhớ |
+| Group type | Typical membership attribute | Member values | Key note |
 | --- | --- | --- | --- |
-| `groupOfNames` | `member` | DN của người dùng hoặc group | `member` là thuộc tính `MUST` trong schema chuẩn; group thường không thể hoàn toàn rỗng theo schema này. |
-| `groupOfUniqueNames` | `uniqueMember` | DN, có thể kèm optional UID theo cú pháp NameAndOptionalUID | Không tự thay `uniqueMember` bằng `member`; cần xử lý cú pháp riêng. |
-| `posixGroup` | `memberUid` | Thường là **uid string**, không phải DN | Không thể duyệt như quan hệ DN nếu không có quy ước ánh xạ riêng. |
+| `groupOfNames` | `member` | DN of a user or group | `member` is a `MUST` attribute in the standard schema; a group generally cannot be completely empty under this schema. |
+| `groupOfUniqueNames` | `uniqueMember` | DN, optionally with an optional UID per NameAndOptionalUID syntax | Do not blindly swap `uniqueMember` with `member`; handle its specific syntax. |
+| `posixGroup` | `memberUid` | Usually a **uid string**, not a DN | Cannot be traversed as DN links without a dedicated mapping convention. |
 
-Trong nhiều hệ thống, `groupOfNames` và `groupOfUniqueNames` chỉ mô tả **membership trực tiếp**. Chúng không bắt buộc server phải tự tính thành viên gián tiếp. Việc hỗ trợ nhóm lồng nhau qua filter đặc biệt, backlink `memberOf` hoặc plugin phụ thuộc **directory provider và cấu hình**.
+In many systems, `groupOfNames` and `groupOfUniqueNames` describe only **direct membership**. They do not require the server to automatically compute indirect members. Supporting nested groups via special filters, `memberOf` backlinks, or plugins depends on **the directory provider and configuration**.
 
-### 3.1. LDIF mẫu với `groupOfNames`
+### 3.1. Sample LDIF with `groupOfNames`
 
-Giả sử các OU và hai user Alice/Bob đã tồn tại với schema `inetOrgPerson` phù hợp. Những entry group sau mô tả **trạng thái cuối** của ví dụ:
+Suppose the OUs and both users Alice and Bob already exist with the appropriate `inetOrgPerson` schema. The following group entries describe the **final state** of the example:
 
 ```ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -89,46 +89,46 @@ cn: frontend
 member: uid=bob,ou=people,dc=example,dc=org
 ```
 
-Đây là ví dụ **có chủ ý chứa chu trình**. Một số directory có chính sách tham chiếu hoặc plugin không cho tạo thành viên tham chiếu entry chưa tồn tại; khi dựng fixture, nên tạo các group với thành viên ban đầu hợp lệ, sau đó thêm cạnh `backend → engineering` bằng thao tác Modify. Không mặc định mọi server chấp nhận import nguyên khối LDIF ở mọi thứ tự.
+This example **intentionally contains a cycle**. Some directories have referential integrity policies or plugins that forbid creating a member referencing a non-existent entry; when seeding fixtures, create groups with valid initial members first, then add the `backend → engineering` edge with a Modify operation. Do not assume every server accepts bulk LDIF imports in arbitrary order.
 
-**Quan trọng:** thuộc tính `member` chứa **DN**, không phải tên hiển thị `cn` và cũng không phải `uid` trần. Một chuỗi `"alice"` không tương đương `uid=alice,ou=people,dc=example,dc=org`.
+**Important:** the `member` attribute stores a **DN**, not the display name `cn` and not a bare `uid`. The string `"alice"` is not equivalent to `uid=alice,ou=people,dc=example,dc=org`.
 
-### 3.2. Tên nhóm khác biệt với loại nhóm
+### 3.2. Group Name Differs from Group Type
 
-Một entry `cn=backend,ou=groups,...` chỉ là group nếu schema/object class của nó xác nhận điều đó theo mô hình đang dùng. Không nên kết luận một DN là group chỉ vì nó nằm dưới `ou=groups` mà **không kiểm tra `objectClass`**; ví dụ dịch vụ có thể tạo loại entry khác trong cùng OU nếu schema cho phép.
+An entry `cn=backend,ou=groups,...` is only a group if its schema/object class confirms it under the active model. Never conclude a DN is a group merely because it resides under `ou=groups` without **checking `objectClass`**; for instance, a service might place another kind of entry in the same OU if the schema permits.
 
-## 4. Thành viên trực tiếp và thành viên hiệu lực
+## 4. Direct Members vs. Effective Members
 
-Cho đồ thị \(G=(V,E)\), mỗi nút là group hoặc principal; cạnh \(g \rightarrow x\) nghĩa là nhóm `g` chứa DN của `x` trong thuộc tính `member`.
+Given a graph \(G=(V,E)\), each node is a group or principal; an edge \(g \rightarrow x\) means group `g` contains `x`'s DN in its `member` attribute.
 
-- **Direct membership**: có cạnh trực tiếp \(g \rightarrow u\).
-- **Effective/transitive membership** theo quy ước của ứng dụng: tồn tại đường đi \(g \rightarrow g_1 \rightarrow \dots \rightarrow u\) qua các group.
-- **Cycle**: tồn tại đường đi qua các group quay trở lại một group đã nằm trên **đường đang duyệt**.
+- **Direct membership**: a direct edge \(g \rightarrow u\) exists.
+- **Effective/transitive membership** per application convention: a path \(g \rightarrow g_1 \rightarrow \dots \rightarrow u\) exists through groups.
+- **Cycle**: a path through groups leads back to a group already on the **currently traversed path**.
 
-Ví dụ:
+Example:
 
 ```text
 engineering -> backend -> alice
 engineering -> frontend -> bob
-backend     -> engineering   (chu trình)
+backend     -> engineering   (cycle)
 ```
 
-Kết luận nghiệp vụ có thể là `alice ∈ effectiveMembers(engineering)` và `bob ∈ effectiveMembers(engineering)`. Tuy nhiên, đây là **quy tắc transitive membership mà ứng dụng đặt ra**, không phải mọi directory đều tự cho phép kiểm tra nó bằng một equality filter trên `member`.
+The business conclusion may be `alice ∈ effectiveMembers(engineering)` and `bob ∈ effectiveMembers(engineering)`. However, this is a **transitive membership rule defined by the application**; not every directory lets you test it natively with an equality filter on `member`.
 
-### 4.1. Vì sao một truy vấn equality không đủ?
+### 4.1. Why One Equality Query Is Not Enough
 
 ```ldap
 (&(objectClass=groupOfNames)(member=uid=alice,ou=people,dc=example,dc=org))
 ```
 
-Filter trên có thể tìm nhóm `backend`, vì `backend` chứa DN Alice **trực tiếp**. Nó không tự tìm `engineering` nếu `engineering` chỉ chứa DN `backend`. Muốn tìm nhóm tổ tiên, ứng dụng cần truy ngược thêm các quan hệ hoặc sử dụng cơ chế server hỗ trợ transitive membership.
+The filter above can find `backend`, because `backend` contains Alice's DN **directly**. It will not automatically find `engineering` if `engineering` only contains `backend`'s DN. To find ancestor groups, the application must trace relationships further or use a server-supported transitive membership mechanism.
 
-## 5. Hai lỗi kinh điển khi duyệt nhóm lồng nhau
+## 5. Two Classic Bugs When Traversing Nested Groups
 
-### 5.1. Đệ quy không kiểm soát
+### 5.1. Unbounded Recursion
 
 ```java
-// Minh họa SAI: không có tập đã thăm, không có giới hạn.
+// WRONG illustration: no visited set, no limits.
 boolean containsUser(Group group, String userDn) {
     for (String memberDn : group.getMemberDns()) {
         if (memberDn.equals(userDn)) {
@@ -143,46 +143,46 @@ boolean containsUser(Group group, String userDn) {
 }
 ```
 
-Trong chu trình `engineering → backend → engineering`, nếu không gặp target trước khi quay lại, đệ quy tiếp tục không có điểm dừng. Hậu quả có thể là `StackOverflowError`, nhiều LDAP search/lookup vô hạn và cạn tài nguyên.
+In the cycle `engineering → backend → engineering`, if the target is not encountered before looping back, recursion continues endlessly. Consequences include `StackOverflowError`, unbounded LDAP searches/lookups, and resource exhaustion.
 
-### 5.2. Chỉ kiểm tra trùng tên group
+### 5.2. Checking Only Group Name Collisions
 
-Không nên dùng `cn` làm định danh duy nhất. Hai group có thể cùng tên `developers` ở hai OU khác nhau:
+Do not use `cn` as a unique identifier. Two groups can share the name `developers` in two different OUs:
 
 ```text
 cn=developers,ou=internal,ou=groups,dc=example,dc=org
 cn=developers,ou=partners,ou=groups,dc=example,dc=org
 ```
 
-Nếu dùng `visited.add("developers")`, thuật toán có thể nhầm hai entry thành một và bỏ sót thành viên. Hãy theo dõi **DN đầy đủ đã được parse thành cấu trúc** hoặc một định danh entry bền vững được server cung cấp.
+If you call `visited.add("developers")`, the algorithm can conflate two distinct entries and miss members. Track the **structurally parsed full DN** or a durable entry identifier provided by the server.
 
-## 6. BFS/DFS với tập `visited`: chặn lặp, không phải chứng minh chu trình
+## 6. BFS/DFS with a `visited` Set: Stops Loops, Does Not Prove a Cycle
 
-Hai cách phổ biến là:
+Two common approaches are:
 
-- **BFS (Breadth-First Search):** dùng hàng đợi `queue`, duyệt các group gần gốc trước rồi mở rộng. Thuận tiện tìm đường membership ngắn và tránh đệ quy sâu.
-- **DFS (Depth-First Search):** dùng ngăn xếp hoặc đệ quy, đi sâu từng nhánh. Có thể bổ sung tập **đang trên đường duyệt** để nhận diện chu trình thật.
+- **BFS (Breadth-First Search):** uses a `queue`, exploring groups closest to the root first before expanding outward. Convenient for finding short membership paths and avoiding deep recursion.
+- **DFS (Depth-First Search):** uses a stack or recursion, descending branch by branch. Can add a set of nodes **currently on the active path** to detect true cycles.
 
-Để bảo đảm thuật toán kết thúc trên đồ thị hữu hạn, sử dụng `visited` cho group:
+To guarantee termination on a finite graph, keep a `visited` set for groups:
 
 ```text
 queue <- [rootGroup]
 visited <- {}
 
-while queue chưa rỗng:
-    group <- lấy đầu queue
-    nếu group thuộc visited: tiếp tục
-    thêm group vào visited
-    đọc các member DN của group
-    nếu member DN == target DN: trả true
-    nếu member là nhóm: đưa member vào queue
+while queue is not empty:
+    group <- dequeue from queue
+    if group in visited: continue
+    add group to visited
+    read member DNs of group
+    if member DN == target DN: return true
+    if member is a group: enqueue member
 
-trả false
+return false
 ```
 
-**Chỉ đánh dấu group đã thăm sau khi chuẩn hóa định danh đúng cách**, và chỉ cho một lượt duyệt đánh giá cùng một group một lần. Với nhóm chứa nhiều thành viên, còn cần giới hạn số **cạnh** đã xét; `visited` không tự chặn một group có hàng triệu `member`.
+**Mark a group as visited only after properly normalizing its identifier**, and evaluate each group at most once per traversal. For groups with many members, also cap the number of **edges** inspected; `visited` alone does not stop a single group with millions of `member` values.
 
-### 6.1. Đồ thị hình thoi không phải vòng lặp
+### 6.1. A Diamond Graph Is Not a Cycle
 
 ```mermaid
 flowchart TD
@@ -192,57 +192,57 @@ flowchart TD
     C --> D
 ```
 
-BFS gặp D qua B, sau đó lại gặp D qua C. D đã nằm trong `visited` nhưng **đây không phải chu trình**, vì không có đường quay trở lại nút tổ tiên nào.
+BFS reaches D through B, and later encounters D again through C. D is already in `visited`, yet **this is not a cycle**, because there is no path returning to any ancestor node.
 
-Vì vậy:
+Therefore:
 
-- `visited` giúp **bỏ qua công việc trùng**, tránh lặp vô hạn khi có cycle.
-- Muốn **báo cáo thực sự có chu trình**, cần biết group nào đang nằm trên **đường DFS hiện tại** (recursion stack), không kết luận chỉ vì thấy nút đã thăm.
+- `visited` **skips redundant work** and prevents infinite loops when cycles exist.
+- To **accurately report a cycle**, you must know which groups are currently on the **active DFS path** (recursion stack), rather than concluding a cycle merely from seeing an already-visited node.
 
-### 6.2. DFS phát hiện cycle bằng ba trạng thái
+### 6.2. Three-State DFS for Cycle Detection
 
-Thuật toán chẩn đoán chu trình có thể gán mỗi group một trong ba trạng thái:
+A cycle-diagnostic algorithm can assign each group one of three states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `WHITE` | Chưa bắt đầu duyệt. |
-| `GRAY` | Đang nằm trên nhánh DFS hiện tại. |
-| `BLACK` | Đã duyệt xong mọi nhóm con có thể đi tới. |
+| `WHITE` | Not yet visited. |
+| `GRAY` | Currently on the active DFS branch. |
+| `BLACK` | Finished traversing all reachable child groups. |
 
 Pseudocode:
 
 ```text
 dfs(group):
-    nếu state[group] == GRAY: phát hiện CYCLE
-    nếu state[group] == BLACK: return
+    if state[group] == GRAY: CYCLE detected
+    if state[group] == BLACK: return
 
     state[group] = GRAY
-    cho mỗi childGroup của group:
+    for each childGroup of group:
         dfs(childGroup)
     state[group] = BLACK
 ```
 
-Gặp cạnh dẫn tới `GRAY` là **back edge** báo chu trình. Gặp `BLACK` có thể chỉ là nhánh dùng chung như D ở đồ thị hình thoi. Dùng DFS cho chức năng **kiểm tra/hiển thị cấu trúc nhóm**, còn BFS visited-set thường đủ nếu mục tiêu chỉ là **tìm thành viên** và tránh lặp.
+Encountering an edge to a `GRAY` node is a **back edge** indicating a cycle. Encountering a `BLACK` node may simply be a shared branch like D in a diamond graph. Use DFS when **auditing/visualizing group structure**, while visited-set BFS is usually sufficient when the goal is simply **finding members** and preventing loops.
 
-## 7. Thiết kế resolver an toàn trước khi viết code
+## 7. Designing a Safe Resolver Before Writing Code
 
-Một hệ thống production cần định nghĩa **hợp đồng duyệt** thay vì tự suy đoán từ mọi DN trong directory:
+A production system should define a **traversal contract** rather than guessing across arbitrary DNs in the directory:
 
-1. **Nguồn dữ liệu:** các nhóm ở `ou=groups,dc=example,dc=org`, thuộc `groupOfNames` và dùng attribute `member` chứa DN.
-2. **Đích kiểm tra:** user DN đã được xác định từ **phiên đăng nhập được xác thực**, không nhận một DN tùy ý do HTTP request tự khai.
-3. **Phạm vi:** các principal hợp lệ ở `ou=people,dc=example,dc=org`; nested group ở dưới `ou=groups`. Quy tắc này là **chính sách ví dụ**, không phải chuẩn LDAP bắt buộc.
-4. **Chống vòng lặp:** nhóm đã thăm được ghi vào `Set<LdapName>`; không đọc lại nó.
-5. **Giới hạn chi phí:** giới hạn độ sâu, số nhóm, số cạnh và timeout LDAP. Khi vượt giới hạn, kết quả là **không xác định**, không âm thầm trả “không thuộc nhóm” như một kết luận đầy đủ.
-6. **Chính sách lỗi:** thiếu quyền đọc, DN không hợp lệ, group không đúng schema hoặc directory không sẵn sàng phải làm thao tác **thất bại có kiểm soát**. Khi dùng cho authorization, không cấp quyền nếu kết quả không xác định.
-7. **Hiệu năng:** mỗi group thường cần một lookup; graph lớn cần cache có chính sách hết hạn, tối ưu read path hoặc tính toán phía server nếu hỗ trợ.
+1. **Data source:** groups under `ou=groups,dc=example,dc=org`, of class `groupOfNames` using the `member` attribute containing DNs.
+2. **Check target:** user DN determined from an **authenticated login session**, never an arbitrary DN passed freely by an HTTP request.
+3. **Scope:** valid principals under `ou=people,dc=example,dc=org`; nested groups under `ou=groups`. This rule is an **example policy**, not a mandatory LDAP standard.
+4. **Loop protection:** visited groups are recorded in `Set<LdapName>`; never re-read them.
+5. **Cost bounds:** bound depth, group count, edge count, and LDAP timeouts. When limits are exceeded, the result is **indeterminate**, never silently returning "not a member" as a definitive answer.
+6. **Failure policy:** missing read permissions, invalid DNs, non-conforming group schemas, or an unavailable directory must make the operation **fail in a controlled manner**. When used for authorization, never grant access on an indeterminate result.
+7. **Performance:** each group typically requires a lookup; large graphs need caches with explicit expiration policies, optimized read paths, or server-side evaluation if supported.
 
-Ví dụ này cố ý **không** tự nối raw chuỗi người dùng vào filter. Nó parse DN thành `LdapName`, kiểm tra đúng subtree cho phép và dùng `LdapTemplate.lookup` đối với từng group.
+This example intentionally **does not** concatenate raw user strings into filters. It parses DNs into `LdapName`, checks the allowed subtrees, and uses `LdapTemplate.lookup` per group.
 
-## 8. Ví dụ Java: BFS tìm thành viên hiệu lực bằng `LdapTemplate`
+## 8. Java Example: BFS Finding Effective Members with `LdapTemplate`
 
-Mã minh họa sau dùng Java 17 và Spring LDAP. Nó nhận **DN đầy đủ** của root group và principal đã được xác thực, vì LDAP `member` lưu DN đầy đủ. Với `spring.ldap.base=dc=example,dc=org`, trước khi gọi `LdapTemplate`, nó bỏ suffix đã cấu hình để lấy **DN tương đối**.
+The illustrative code below uses Java 17 and Spring LDAP. It takes the **full DN** of the root group and the authenticated principal, because LDAP `member` stores full DNs. With `spring.ldap.base=dc=example,dc=org`, before calling `LdapTemplate`, it strips the configured suffix to obtain a **relative DN**.
 
-Trong tệp `NestedGroupMembershipResolver.java`:
+In `NestedGroupMembershipResolver.java`:
 
 ```java
 package com.example.directory;
@@ -292,7 +292,7 @@ public class NestedGroupMembershipResolver {
 
         if (!rootGroup.startsWith(GROUPS) || !user.startsWith(PEOPLE)) {
             throw new IllegalArgumentException(
-                    "Group hoặc user nằm ngoài nhánh LDAP được phép");
+                    "Group or user lies outside the allowed LDAP branch");
         }
 
         ArrayDeque<PendingGroup> queue = new ArrayDeque<>();
@@ -303,43 +303,43 @@ public class NestedGroupMembershipResolver {
         while (!queue.isEmpty()) {
             PendingGroup current = queue.removeFirst();
             if (!visited.add(current.dn())) {
-                continue; // Đã đọc nhóm này: tránh lặp và lookup dư thừa.
+                continue; // Already read this group: avoid loops and redundant lookups.
             }
             if (visited.size() > MAX_GROUPS) {
                 throw new IllegalStateException(
-                        "Vượt giới hạn số nhóm cần duyệt");
+                        "Exceeded maximum number of groups to traverse");
             }
 
             for (String memberValue : readGroupMembers(current.dn())) {
                 if (++edges > MAX_EDGES) {
                     throw new IllegalStateException(
-                            "Vượt giới hạn số quan hệ thành viên");
+                            "Exceeded maximum number of membership edges");
                 }
 
                 LdapName member = parseDn(memberValue);
                 if (!member.startsWith(ROOT)) {
                     throw new IllegalStateException(
-                            "Quan hệ thành viên vượt naming context cho phép");
+                            "Membership relationship crosses permitted naming context");
                 }
                 if (member.equals(user)) {
-                    return true; // Thấy principal trên một đường đi.
+                    return true; // Found principal along a valid path.
                 }
                 if (member.startsWith(GROUPS)) {
                     if (current.depth() >= MAX_DEPTH) {
                         throw new IllegalStateException(
-                                "Vượt giới hạn độ sâu nhóm lồng nhau");
+                                "Exceeded maximum nested group depth");
                     }
                     queue.addLast(
                             new PendingGroup(member, current.depth() + 1));
                 }
-                // Các member khác không thuộc nhánh group của mô hình này.
+                // Other members do not belong to the group branch of this model.
             }
         }
-        return false; // Đã duyệt hết đồ thị cho phép, không tìm thấy user.
+        return false; // Exhausted the permitted graph without finding the user.
     }
 
     private List<String> readGroupMembers(LdapName groupFullDn) {
-        // LdapTemplate có ContextSource base = dc=example,dc=org.
+        // LdapTemplate has ContextSource base = dc=example,dc=org.
         Name relativeDn = groupFullDn.getSuffix(ROOT.size());
         return ldapTemplate.lookup(
                 relativeDn,
@@ -347,13 +347,13 @@ public class NestedGroupMembershipResolver {
                 (AttributesMapper<List<String>>) attrs -> {
                     if (!hasObjectClass(attrs, "groupOfNames")) {
                         throw new IllegalStateException(
-                                "DN tham chiếu không phải groupOfNames");
+                                "Referenced DN is not a groupOfNames");
                     }
                     Attribute member = attrs.get("member");
                     if (member == null || member.size() == 0) {
-                        // Theo schema groupOfNames thông thường, member là MUST.
+                        // Under standard groupOfNames schema, member is MUST.
                         throw new IllegalStateException(
-                                "Group không có thuộc tính member");
+                                "Group is missing the member attribute");
                     }
                     List<String> values = new ArrayList<>();
                     NamingEnumeration<?> all = member.getAll();
@@ -391,12 +391,12 @@ public class NestedGroupMembershipResolver {
 
     private static LdapName parseDn(String dn) {
         if (dn == null || dn.isBlank()) {
-            throw new IllegalArgumentException("DN không được rỗng");
+            throw new IllegalArgumentException("DN must not be blank");
         }
         try {
             return new LdapName(dn);
         } catch (InvalidNameException ex) {
-            throw new IllegalArgumentException("DN không đúng cú pháp", ex);
+            throw new IllegalArgumentException("DN has invalid syntax", ex);
         }
     }
 
@@ -404,32 +404,32 @@ public class NestedGroupMembershipResolver {
 }
 ```
 
-**Giải thích các quyết định thiết kế:**
+**Explanation of design decisions:**
 
-- `visited` chứa `LdapName`, không dùng `cn` hay chuỗi `toLowerCase()` tự tạo. `LdapName` hiểu thành phần RDN và escape DN. Tuy vậy, cách so sánh ở Java **không thay thế hoàn toàn matching rule/canonical identity của directory** khi có alias, referral hoặc dạng DN khác nhau đặc thù server.
-- `getSuffix(ROOT.size())` lấy phần DN **tương đối với `dc=example,dc=org`** theo thứ tự thành phần của `LdapName`; tránh ghép DN thành chuỗi thủ công.
-- `readGroupMembers` yêu cầu đúng `objectClass` và `member`. Nếu một DN nằm dưới `ou=groups` nhưng không phải `groupOfNames`, code **không** coi nó là group hợp lệ.
-- BFS dùng `PendingGroup` để theo dõi độ sâu. Khi gặp cycle, group đã ở `visited` được bỏ qua nên thuật toán **kết thúc**.
-- `MAX_DEPTH`, `MAX_GROUPS`, `MAX_EDGES` là **giới hạn minh họa**, cần điều chỉnh theo cấu trúc thực tế, timeout và SLA. Không được coi kết quả chưa duyệt xong là bằng chứng người dùng không thuộc nhóm.
-- Exception LDAP do `lookup` ném ra **không bị bắt rồi chuyển thành `true`**. Tầng authorization phải xử lý kết quả không xác định theo hướng **không cấp quyền** và ghi chẩn đoán phù hợp.
+- `visited` stores `LdapName`, rather than `cn` or ad-hoc `toLowerCase()` strings. `LdapName` understands RDN components and DN escaping. Even so, Java-side comparison **does not completely replace the directory's matching rules/canonical identity** when aliases, referrals, or server-specific DN forms are involved.
+- `getSuffix(ROOT.size())` extracts the DN portion **relative to `dc=example,dc=org`** using `LdapName` component order, avoiding manual string slicing.
+- `readGroupMembers` enforces both `objectClass` and `member`. If a DN under `ou=groups` is not a `groupOfNames`, the code **refuses** to treat it as a valid group.
+- BFS uses `PendingGroup` to track depth. When encountering a cycle, any group already in `visited` is skipped so the algorithm **terminates**.
+- `MAX_DEPTH`, `MAX_GROUPS`, and `MAX_EDGES` are **illustrative bounds** that must be tuned to real directory topology, timeouts, and SLAs. An incomplete traversal must never be treated as proof that a user does not belong to a group.
+- LDAP exceptions thrown by `lookup` are **never caught and converted to `true`**. The authorization layer must treat indeterminate outcomes as **deny access** and record proper diagnostics.
 
-**Giới hạn phạm vi của ví dụ:** mọi nhóm lồng nhau phải nằm dưới `ou=groups` và dùng `groupOfNames.member`. Nếu directory lưu nhóm trong OU khác, dùng `groupOfUniqueNames`, alias hoặc cross-domain DN, phải thiết kế một cơ chế giải quyết DN/provider riêng; đừng dùng nguyên code này rồi mặc định kết quả đầy đủ.
+**Scope limitation of this example:** all nested groups must reside under `ou=groups` and use `groupOfNames.member`. If the directory stores groups in other OUs, uses `groupOfUniqueNames`, aliases, or cross-domain DNs, build a dedicated DN/provider resolution mechanism rather than using this code as-is and assuming complete coverage.
 
-### 8.1. Lấy user DN từ nguồn tin cậy
+### 8.1. Obtaining the User DN from a Trusted Source
 
-`authenticatedUserFullDn` **không nên** được lấy nguyên từ một query parameter như `?userDn=...` để cấp quyền cho người gọi. Nó phải được xác định từ danh tính đã xác thực (chẳng hạn sau LDAP user bind), hoặc được đối chiếu quyền truy cập theo nghiệp vụ.
+`authenticatedUserFullDn` **must not** be taken raw from a query parameter such as `?userDn=...` to grant permissions to the caller. It must come from the authenticated identity (for instance, after an LDAP user bind) or be authorized according to business rules.
 
-Đồng thời, vì code so DN với giá trị `member`, nó **không tự chứng minh entry user còn tồn tại hoặc đã được xác thực**. Nếu nghiệp vụ dựa trên sự tồn tại/trạng thái của user, cần xác minh thêm ở nguồn đáng tin, đặc biệt khi directory không cưỡng chế tính toàn vẹn tham chiếu cho thuộc tính `member`.
+At the same time, because the code matches DNs against `member` values, it **does not automatically prove the user entry still exists or is enabled**. If business logic relies on user existence/status, verify it against a trusted source, especially when the directory does not enforce referential integrity on `member`.
 
-### 8.2. Ghi chú về độ sâu và kết quả sớm
+### 8.2. Notes on Depth and Early Return
 
-Nếu gặp đúng user DN, hàm trả `true` mà không cần duyệt hết các nhánh khác. Điều này phù hợp câu hỏi **“có tồn tại ít nhất một đường membership hợp lệ?”**. Nhưng nếu yêu cầu của ứng dụng là **kiểm toán toàn bộ đồ thị**, cần tiếp tục duyệt mọi nhánh và báo mọi vấn đề thay vì dừng sớm.
+When the target user DN is found, the method returns `true` without exploring remaining branches. This fits the question **"does at least one valid membership path exist?"**. However, if the application requirement is **full graph auditing**, you must continue traversing all branches and report every issue rather than returning early.
 
-Nếu cần phân biệt một cách chặt chẽ **FOUND / NOT_FOUND / INDETERMINATE**, có thể khai báo kiểu kết quả riêng hoặc để exception biểu diễn `INDETERMINATE` như ví dụ. Trong logic phân quyền, không có lý do để biến lỗi LDAP, vượt giới hạn hoặc cycle chưa phân giải thành quyền truy cập được cấp.
+If you need to strictly separate **FOUND / NOT_FOUND / INDETERMINATE**, define a dedicated result type or let exceptions represent `INDETERMINATE` as in this example. In authorization logic, there is never a valid reason to turn LDAP errors, limit overruns, or unresolved cycles into granted access.
 
-## 9. Có thể dùng Spring Data LDAP Repository không?
+## 9. Can You Use a Spring Data LDAP Repository?
 
-Có. Repository rất thuận tiện cho **CRUD hoặc tra cứu một group cụ thể**:
+Yes. Repositories are very convenient for **CRUD or looking up a specific group**:
 
 ```java
 package com.example.directory;
@@ -461,7 +461,7 @@ public class DirectoryGroup {
 }
 ```
 
-Trong tệp repository riêng:
+In a separate repository file:
 
 ```java
 package com.example.directory;
@@ -475,18 +475,18 @@ public interface DirectoryGroupRepository
 }
 ```
 
-Tuy nhiên:
+However:
 
-- `@Attribute(name="member")` chỉ ánh xạ attribute thành dữ liệu Java; nó **không tự recursively load các group con**.
-- `findByName(...)` truy vấn **property Java `name`**, không phải tự động hiểu đó là một phép truy vấn “tất cả ancestor groups”.
-- Một group có thể có nhiều `member`; cần kiểm tra converter/mapping collection và schema trên provider thực tế.
-- Repository `save(...)` không thay thế cơ chế kiểm soát chu trình, phiên bản và ACL khi ghi membership.
+- `@Attribute(name="member")` only maps the attribute to Java data; it **does not recursively load child groups**.
+- `findByName(...)` queries the **Java property `name`**; it does not magically behave as an "all ancestor groups" query.
+- A group can have many `member` values; test collection mapping/converters and schema behavior on the actual provider.
+- Repository `save(...)` does not replace cycle checks, versioning, or ACL enforcement when writing memberships.
 
-Trong các trường hợp truy vấn đồ thị cần kiểm soát rõ phạm vi, thuộc tính trả về, lỗi và giới hạn, dùng `LdapTemplate` như mục 8 hoặc một dịch vụ chuyên dụng có thể dễ kiểm soát hơn việc dựa vào nhiều derived query methods.
+When graph queries need explicit control over scope, returned attributes, errors, and bounds, using `LdapTemplate` as in section 8 or a dedicated service can be easier to govern than relying on many derived query methods.
 
-### 9.1. Tìm nhóm cha trực tiếp
+### 9.1. Finding Direct Parent Groups
 
-Muốn tìm những `groupOfNames` có `member` bằng một DN cụ thể, có thể dùng query builder với giá trị được encode an toàn:
+To find `groupOfNames` entries whose `member` equals a specific DN, use the query builder with safely encoded values:
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
@@ -501,107 +501,107 @@ LdapQuery directParents = query()
         .and("member").is(fullMemberDn);
 ```
 
-Điều kiện `.is(fullMemberDn)` làm **LDAP filter escaping**, khác với **DN escaping** khi xây RDN. Kết quả search (nếu dùng mapper trả DN) là các group **có quan hệ trực tiếp**; để tính **mọi ancestor group**, phải lặp tra cứu nhóm cha với cơ chế visited tương tự, hoặc dùng khả năng máy chủ nếu có.
+`.is(fullMemberDn)` performs **LDAP filter escaping**, which differs from **DN escaping** when building RDNs. Search results (using a mapper returning DNs) yield **direct parent groups**; to compute **all ancestor groups**, iteratively look up parent groups with a similar visited mechanism, or use server-side capabilities if available.
 
-## 10. Active Directory và khả năng tìm thành viên lồng nhau phía server
+## 10. Active Directory and Server-Side Nested Member Lookup
 
-Microsoft Active Directory Domain Services có **matching rule riêng** `LDAP_MATCHING_RULE_IN_CHAIN` với OID:
+Microsoft Active Directory Domain Services provides a **dedicated matching rule** `LDAP_MATCHING_RULE_IN_CHAIN` with OID:
 
 ```text
 1.2.840.113556.1.4.1941
 ```
 
-Đây là một **extended matching rule** cho phép thực hiện kiểm tra quan hệ DN theo chuỗi trên các thuộc tính liên kết phù hợp trong Active Directory. Ví dụ minh họa ở AD DS:
+This is an **extended matching rule** that performs chained DN relationship evaluation across supported linked attributes in Active Directory. Illustrative example in AD DS:
 
 ```ldap
 (member:1.2.840.113556.1.4.1941:=CN=Alice,CN=Users,DC=example,DC=org)
 ```
 
-Filter có thể được sử dụng để tìm group mà Alice là thành viên qua quan hệ `member` trực tiếp hoặc gián tiếp, nếu schema/server hỗ trợ. Một cách khác trên user entry là:
+This filter can be used to find groups where Alice is a direct or indirect member via `member`, where supported by schema/server. An alternative on the user entry side is:
 
 ```ldap
 (memberOf:1.2.840.113556.1.4.1941:=CN=Engineering,OU=Groups,DC=example,DC=org)
 ```
 
-**Không coi đây là cú pháp portable cho OpenLDAP, ApacheDS hoặc mọi LDAP server.** Cũng không mặc định mọi kiểu membership trong AD (ví dụ primary group) đều được phản ánh đầy đủ bằng `memberOf` hay quy tắc trên; phải kiểm tra đặc điểm provider, nhóm và cách giải quyết security principal thực tế.
+**Do not treat this as portable syntax for OpenLDAP, ApacheDS, or arbitrary LDAP servers.** Nor should you assume every membership type in AD (such as primary groups) is completely reflected by `memberOf` or this rule; verify the actual provider behavior, group types, and security principal resolution.
 
-Nếu ứng dụng sử dụng AD DS:
+If your application uses AD DS:
 
-1. Xác minh phiên bản/chính sách server và attribute hỗ trợ matching rule.
-2. Xây filter qua API **escape literal** đúng RFC 4515; **không** nối raw DN từ request vào chuỗi filter.
-3. Kiểm tra phạm vi search, referral và ACL.
-4. So sánh kết quả với fixture chứa nhiều cấp nhóm và vòng lặp; không suy diễn từ một ví dụ.
-5. Với authorization quan trọng, xác định rõ có xét primary group, security group so với distribution group, xuyên domain/forest và tình trạng replication hay không.
+1. Verify server version/policies and which attributes support the matching rule.
+2. Build filters using an API that **escapes literals** per RFC 4515; **never** concatenate raw DNs from requests into filter strings.
+3. Verify search scope, referrals, and ACLs.
+4. Compare results against fixtures containing multiple nesting levels and cycles; do not generalize from a single example.
+5. For critical authorization, explicitly decide how to handle primary groups, security vs. distribution groups, cross-domain/forest groups, and replication state.
 
-Một matching rule phía server có thể tránh nhiều lần lookup ở client, nhưng **không làm cho mọi phép phân quyền trở thành portable hoặc đầy đủ** giữa các directory.
+A server-side matching rule can avoid multiple client round-trips, yet **does not make every authorization check portable or exhaustive** across directories.
 
-## 11. Hiệu năng, tính nhất quán và bảo mật
+## 11. Performance, Consistency, and Security
 
-### 11.1. Ngăn graph traversal gây quá tải
+### 11.1. Preventing Graph Traversal Overload
 
-Với \(V\) nhóm và \(E\) quan hệ thành viên đã xét, một BFS/DFS dùng visited hợp lý có thể xử lý xấp xỉ \(O(V+E)\) công việc **ở phía client**, nhưng chi phí **mạng** còn gồm một hoặc nhiều LDAP lookup/search cho từng group. Nếu mỗi nhóm có nhiều member, số lượng dữ liệu chuyển qua mạng rất lớn.
+With \(V\) groups and \(E\) traversed membership edges, a well-designed visited-set BFS/DFS performs roughly \(O(V+E)\) work **on the client side**, yet **network** cost includes one or more LDAP lookups/searches per group. If groups have many members, the volume of data transferred over the network can be substantial.
 
-Các biện pháp thực tế:
+Practical measures:
 
-- Giới hạn **naming context/base**, độ sâu, số group và tổng số member DN đã đọc.
-- Chỉ yêu cầu `objectClass` và `member` khi lookup một group; không tải mọi thuộc tính.
-- Đặt timeout truy vấn và kích thước kết quả phù hợp. `lookup` một entry nhiều giá trị `member` có thể vẫn trả một attribute rất lớn; cần xem khả năng giới hạn/cơ chế range retrieval đặc thù server.
-- Tối ưu bằng cache membership hoặc bộ chỉ mục nhóm cha **có TTL/invalidation rõ ràng**. Cache sai/đã cũ có thể gây cấp quyền quá lâu sau khi người dùng bị loại khỏi nhóm.
-- Nếu directory có tính năng transitive membership được kiểm chứng, cân nhắc thực thi phía server thay vì N+1 lookup.
+- Bound **naming context/base**, depth, group count, and total member DNs read.
+- Request only `objectClass` and `member` when looking up a group; do not fetch all attributes.
+- Configure appropriate query timeouts and result limits. A `lookup` of a single entry with many `member` values can still return a huge attribute; check server-specific limits or range-retrieval mechanisms.
+- Optimize with membership caches or parent-group indexes **with clear TTL/invalidation policies**. Stale caches can grant privileges long after a user is removed from a group.
+- If the directory offers a verified transitive membership feature, consider server-side evaluation instead of N+1 lookups.
 
-### 11.2. Không có snapshot nhất quán mặc định
+### 11.2. No Default Consistent Snapshot
 
-Các LDAP lookup trong một lần BFS diễn ra **ở những thời điểm khác nhau**. Nếu quản trị viên thay đổi membership giữa các lần đọc, kết quả của client có thể là hỗn hợp của các trạng thái khác nhau.
+LDAP lookups during a single BFS traversal occur **at different points in time**. If an administrator modifies memberships mid-traversal, the client may observe a mix of different states.
 
-Ví dụ:
+Example:
 
 ```text
-T1: Reader thấy engineering -> backend
-T2: Admin xóa Alice khỏi backend
-T3: Reader đọc backend theo một replica chưa cập nhật
-T4: Reader kết luận Alice còn thuộc engineering
+T1: Reader sees engineering -> backend
+T2: Admin removes Alice from backend
+T3: Reader reads backend from an un-updated replica
+T4: Reader concludes Alice still belongs to engineering
 ```
 
-Thuật toán có visited-set chống vòng lặp, **không phải transaction** hoặc snapshot isolation. Các hệ thống cần quyết định phân quyền có yêu cầu nhất quán mạnh phải thiết kế theo mô hình server và cơ chế đồng bộ/đánh giá policy phù hợp.
+An algorithm with a visited set prevents infinite loops; it is **not a transaction** or snapshot isolation. Systems making authorization decisions requiring strong consistency must design around server models, synchronization mechanisms, and policy evaluation accordingly.
 
-### 11.3. Sai lầm phân quyền nguy hiểm
+### 11.3. Dangerous Authorization Mistakes
 
-1. **Tin DN do client gửi.** Người gọi có thể gửi DN của tài khoản khác rồi yêu cầu kiểm tra membership để tự nhận quyền.
-2. **Nuốt lỗi LDAP và trả true.** Lỗi mạng/ACL không chứng minh membership; không được cấp quyền theo mặc định.
-3. **Lấy group bằng cách so sánh `cn` trần.** Các OU khác nhau có thể chứa tên nhóm trùng.
-4. **Không giới hạn traversal.** Một graph có cycle hoặc fan-out lớn có thể tiêu tốn kết nối và làm gián đoạn API.
-5. **Giả định `memberOf` luôn có sẵn.** Trong nhiều directory, đây có thể là backlink do plugin/server duy trì, không phải thuộc tính tự động của mọi nhóm `groupOfNames`.
-6. **Dùng cache quá lâu cho quyền.** Khi user bị loại khỏi nhóm, cache membership phải hết hạn/được invalidation theo SLA rút quyền.
-7. **Xem vòng lặp là lý do cấp quyền.** Chu trình A↔B không tự chứa một user; phải thực sự tìm được đường từ group tới DN principal.
+1. **Trusting client-supplied DNs.** A caller could submit another account's DN to probe or claim permissions.
+2. **Swallowing LDAP errors and returning true.** Network/ACL failures never prove membership; never allow access by default.
+3. **Matching groups by bare `cn`.** Different OUs can share identical group names.
+4. **Unbounded traversal.** Graphs with cycles or huge fan-out can exhaust connections and disrupt APIs.
+5. **Assuming `memberOf` is always available.** In many directories, it is a plugin/server-maintained backlink, not an automatic attribute of every `groupOfNames`.
+6. **Caching permissions for too long.** When a user is removed from a group, membership caches must expire/invalidate within revocation SLAs.
+7. **Treating a cycle as a reason to grant access.** An A↔B cycle does not itself contain a user; a path from the group to the principal's DN must actually exist.
 
-## 12. Kiểm thử tích hợp với directory
+## 12. Integration Testing Against a Directory
 
-Unit test có thể kiểm tra logic BFS trên một graph giả, nhưng chỉ **integration test** với directory mới xác nhận mapping `member`, DN syntax, schema, ACL và semantics query.
+Unit tests can verify BFS logic on an in-memory mock graph, but only **integration tests** against a directory validate `member` mapping, DN syntax, schema, ACLs, and real query semantics.
 
-Chuẩn bị fixture:
+Prepare fixtures:
 
-- `engineering` chứa `backend` và `frontend`.
-- `backend` chứa Alice và tham chiếu ngược tới `engineering` để tạo chu trình.
-- `frontend` chứa Bob.
-- `charlie` tồn tại dưới `ou=people` nhưng không thuộc bất kỳ group nào.
-- Một cấu trúc bổ sung **hình thoi**: `A → B`, `A → C`, `B → D`, `C → D` mà không có cycle.
+- `engineering` contains `backend` and `frontend`.
+- `backend` contains Alice and references `engineering` back to form a cycle.
+- `frontend` contains Bob.
+- `charlie` exists under `ou=people` without belonging to any group.
+- An additional **diamond** structure: `A → B`, `A → C`, `B → D`, `C → D` with no cycle.
 
-Kịch bản kiểm thử:
+Test scenarios:
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected result |
 | --- | --- |
-| Alice là thành viên trực tiếp của `backend`. | `true`. |
-| Alice là thành viên gián tiếp của `engineering`. | `true`. |
-| Bob là thành viên gián tiếp của `engineering`. | `true`. |
-| Charlie không có đường membership tới `engineering`. | `false` khi đã duyệt hết graph hợp lệ. |
-| `engineering → backend → engineering` tạo cycle. | BFS **kết thúc**, không lookup vô hạn. |
-| Đồ thị hình thoi có hai đường tới D. | D chỉ cần xử lý một lần; không báo nhầm là cycle. |
-| Depth/group/edge limit bị vượt. | Kết quả **indeterminate/lỗi**, không cấp quyền. |
-| Member DN sai cú pháp, group thiếu `member`. | Bị báo lỗi dữ liệu/schema thay vì trả kết quả thành công giả. |
-| Tài khoản không đọc được group con. | Không cấp quyền vì không đủ chứng cứ membership. |
-| Thay đổi dữ liệu khi traversal. | Kiểm tra chính sách đồng bộ/cache; không giả định snapshot. |
+| Alice is a direct member of `backend`. | `true`. |
+| Alice is an indirect member of `engineering`. | `true`. |
+| Bob is an indirect member of `engineering`. | `true`. |
+| Charlie has no membership path to `engineering`. | `false` after exhausting the valid graph. |
+| `engineering → backend → engineering` forms a cycle. | BFS **terminates** without infinite lookups. |
+| Diamond graph has two paths to D. | D is processed only once; not falsely reported as a cycle. |
+| Depth/group/edge limit exceeded. | **Indeterminate/error** result; no access granted. |
+| Malformed member DN or group missing `member`. | Data/schema error reported rather than returning a false success. |
+| Account lacks read permission on a child group. | Access denied due to insufficient membership evidence. |
+| Data changes during traversal. | Verify sync/cache policy; do not assume snapshot isolation. |
 
-### 12.1. Ví dụ JUnit 5 với fixture có chu trình
+### 12.1. JUnit 5 Example with Cyclic Fixture
 
 ```java
 package com.example.directory;
@@ -642,78 +642,78 @@ class NestedGroupMembershipIT {
 }
 ```
 
-Test giả định directory đã nạp đúng fixture và `spring.ldap.base=dc=example,dc=org`. Dùng `@Timeout` để ngăn treo test nếu traversal bị lỗi; giới hạn 10 giây chỉ là giá trị minh họa, cần điều chỉnh theo tốc độ CI. **Không** chạy test tạo cycle/ghi membership trên directory production.
+This test assumes the directory has loaded the fixture and `spring.ldap.base=dc=example,dc=org`. Use `@Timeout` to prevent hung tests if traversal misbehaves; the 10-second limit is illustrative and should be tuned to CI speed. **Never** run tests that create cycles or write memberships against a production directory.
 
-### 12.2. Kiểm thử race condition và dữ liệu lỗi
+### 12.2. Testing Race Conditions and Invalid Data
 
-Thử tạo một tình huống quản trị viên đồng thời thay đổi cạnh membership khi API đang duyệt. Kỳ vọng phải được viết theo **hợp đồng nhất quán** của hệ thống: nếu cho phép eventual consistency, có thể chấp nhận một khoảng trễ được định nghĩa; nếu quyền nhạy cảm yêu cầu hiệu lực tức thì, mô hình đọc nhiều lần qua các replica có thể chưa đủ.
+Simulate a scenario where an administrator concurrently modifies membership edges while the API is traversing. Expectations must align with the system's **consistency contract**: if eventual consistency is acceptable, a defined lag window may be tolerated; if sensitive permissions demand immediate effect, multi-step reads across replicas may be insufficient.
 
-Với cycle detector dùng DFS, cần test riêng để chứng minh:
+For a DFS-based cycle detector, write dedicated tests proving:
 
-- `A → B → A` được phát hiện là cycle.
-- `A → B → D` và `A → C → D` **không** được báo là cycle.
-- Một self-reference `A → A` được báo là cycle.
-- Nhóm được tham chiếu lại sau khi đã xử lý xong không bị xem là back edge.
+- `A → B → A` is detected as a cycle.
+- `A → B → D` and `A → C → D` are **not** reported as a cycle.
+- A self-reference `A → A` is reported as a cycle.
+- A group referenced again after completing traversal is not flagged as a back edge.
 
-## 13. Lỗi thường gặp và hướng chẩn đoán
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Thuật toán lặp vô hạn giữa A và B. | Không có `visited` hoặc state DFS. | Dùng `Set<LdapName>`/DFS colors, giới hạn nhóm/cạnh. |
-| Người dùng là thành viên gián tiếp nhưng query `member=userDN` không ra group cha. | Equality filter chỉ tìm direct membership. | Duyệt qua nhóm trung gian hoặc dùng tính năng transitive của server. |
-| Báo có chu trình trong graph hình thoi. | Dùng “đã thấy” như bằng chứng cycle. | Phân biệt `GRAY` đang duyệt với `BLACK` đã duyệt xong. |
-| Hai nhóm khác OU bị gộp làm một. | Chỉ dùng `cn` làm visited key. | Dùng DN đầy đủ hoặc stable server identity. |
-| `NameNotFound` khi đọc group con. | Member DN lỗi, entry bị xóa, alias/referral hoặc sai base. | Kiểm tra DN, parent, phạm vi context; không cấp quyền khi dữ liệu không rõ. |
-| `InvalidNameException` hoặc query sai nhánh. | Parse/escape DN không đúng hoặc trộn DN đầy đủ/tương đối. | Dùng `LdapName`, xác minh suffix/naming context trước khi lookup. |
-| Trả false sau khi đạt depth limit. | Nhầm kết quả chưa duyệt đủ với “không phải thành viên”. | Báo indeterminate/exception, xử lý authorization fail closed. |
-| `memberOf` trống dù group có `member`. | Provider không duy trì backlink tự động. | Kiểm tra schema/plugin, query trực tiếp `member` hoặc dùng giải pháp riêng. |
-| `posixGroup` không match bằng DN. | `memberUid` lưu uid string, không phải DN. | Viết bộ chuyển đổi danh tính phù hợp với schema POSIX. |
-| Phân quyền vẫn có sau khi xóa group member. | Cache cũ hoặc replica lag. | Giảm TTL, invalidation, chọn read consistency phù hợp. |
-| Traversal có quá nhiều lookup. | Graph rộng, không giới hạn và N+1 LDAP I/O. | Giới hạn traversal, projection, cache có kiểm soát, server-side features. |
+| Algorithm loops infinitely between A and B. | Missing `visited` set or DFS state. | Use `Set<LdapName>`/DFS colors and bound groups/edges. |
+| User is an indirect member, but `member=userDN` misses parent group. | Equality filter only finds direct membership. | Traverse intermediate groups or use server-side transitive features. |
+| Reports a cycle in a diamond graph. | Treating "already seen" as proof of a cycle. | Distinguish `GRAY` (in progress) from `BLACK` (finished). |
+| Two groups in different OUs are merged into one. | Using only `cn` as the visited key. | Use the full DN or stable server identity. |
+| `NameNotFound` when reading a child group. | Broken member DN, deleted entry, alias/referral, or wrong base. | Check DN, parent, context scope; deny access when data is unclear. |
+| `InvalidNameException` or wrong branch queried. | Incorrect DN parsing/escaping or mixing full vs. relative DNs. | Use `LdapName` and verify suffix/naming context before lookup. |
+| Returns false after hitting depth limit. | Confusing incomplete traversal with "not a member". | Report indeterminate/exception and fail closed in authorization. |
+| `memberOf` is empty even though group has `member`. | Provider does not maintain backlinks automatically. | Check schema/plugins, query `member` directly, or use a dedicated approach. |
+| `posixGroup` fails to match by DN. | `memberUid` stores uid strings, not DNs. | Write an identity adapter matching the POSIX schema. |
+| Permissions persist after removing group member. | Stale cache or replica lag. | Shorten TTL, invalidate caches, and choose proper read consistency. |
+| Traversal performs too many lookups. | Wide/unbounded graph and N+1 LDAP I/O. | Bound traversal, project attributes, use controlled caching, or server-side features. |
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-**Bài 1.** `engineering` chứa `backend`, `backend` chứa Alice. Alice có là thành viên *trực tiếp* của `engineering` không? Có là thành viên *hiệu lực* không?
+**Exercise 1.** `engineering` contains `backend`, and `backend` contains Alice. Is Alice a *direct* member of `engineering`? Is she an *effective* member?
 
-**Đáp án:** Không trực tiếp vì `engineering.member` chỉ chứa DN `backend`; có hiệu lực theo quy tắc transitive vì tồn tại đường `engineering → backend → Alice`.
+**Answer:** Not direct, because `engineering.member` only contains `backend`'s DN; effective under transitive rules, because the path `engineering → backend → Alice` exists.
 
-**Bài 2.** `engineering → backend → engineering` là cycle. Thêm một tập `visited` giải quyết điều gì và chưa giải quyết điều gì?
+**Exercise 2.** `engineering → backend → engineering` is a cycle. What does adding a `visited` set solve, and what does it not solve?
 
-**Đáp án:** Nó tránh đọc/duyệt một group vô hạn và giảm truy vấn lặp. Nhưng chỉ gặp một group đã thăm **không đủ chứng minh có cycle** vì graph hình thoi cũng có node được gặp lại; cần recursion stack/DFS colors để chẩn đoán chu trình.
+**Answer:** It avoids reading/traversing the same group endlessly and eliminates redundant lookups. However, encountering an already-visited group **does not prove a cycle exists**, because diamond graphs also revisit nodes; a recursion stack / DFS colors are needed to diagnose cycles.
 
-**Bài 3.** Một directory có hai group cùng `cn=developers` ở hai OU khác nhau. Có nên lưu tên `"developers"` trong `visited` không?
+**Exercise 3.** A directory has two groups with `cn=developers` in different OUs. Should `"developers"` be stored in `visited`?
 
-**Đáp án:** Không. Dùng DN đầy đủ đã parse hoặc định danh entry bền vững; hai group ngang tên nhưng khác DN là hai thực thể khác.
+**Answer:** No. Use the parsed full DN or a durable entry identifier; two groups with the same name in different DNs are distinct entities.
 
-**Bài 4.** Group chứa hàng trăm nghìn `member` nhưng chỉ có vài nhóm. Một giới hạn `MAX_GROUPS` có đủ chống quá tải không?
+**Exercise 4.** A group holds hundreds of thousands of `member` entries while there are only a few groups. Is `MAX_GROUPS` alone enough to prevent overload?
 
-**Đáp án:** Không. Cần thêm giới hạn **số cạnh/member**, độ sâu, timeout, projection và các giới hạn server. `visited` chỉ kiểm soát số group, không giới hạn fan-out của một entry.
+**Answer:** No. You also need limits on **edges/members**, depth, timeouts, attribute projection, and server limits. `visited` only bounds the number of groups, not a single entry's fan-out.
 
-**Bài 5.** Khi đọc một nested group, tài khoản LDAP nhận lỗi thiếu quyền. Với API dùng membership để cho phép xem thông tin nhạy cảm, nên trả `true` hay `false`?
+**Exercise 5.** While reading a nested group, the LDAP account receives a permission-denied error. In an API using membership to grant access to sensitive info, should it return `true` or `false`?
 
-**Đáp án:** Không được trả `true`. Tốt nhất biểu diễn **INDETERMINATE/ERROR** và fail closed ở tầng authorization; có thể trả lỗi dịch vụ phù hợp thay vì âm thầm gọi đó là “không phải thành viên”.
+**Answer:** It must never return `true`. Best practice is to represent **INDETERMINATE/ERROR** and fail closed at the authorization layer; return an appropriate service error rather than silently claiming "not a member".
 
-**Bài 6.** `memberUid=alice` trong một `posixGroup` có thể dùng trực tiếp `new LdapName("alice")` để làm user DN không?
+**Exercise 6.** Given `memberUid=alice` in a `posixGroup`, can you pass `new LdapName("alice")` directly as a user DN?
 
-**Đáp án:** Không. `memberUid` là identifier dạng chuỗi theo schema POSIX, không phải DN đầy đủ. Cần ánh xạ `uid` sang entry trong đúng naming context nếu nghiệp vụ yêu cầu.
+**Answer:** No. `memberUid` is a string identifier under the POSIX schema, not a full DN. Map `uid` to an entry within the proper naming context if business logic requires it.
 
-**Bài 7.** Vì sao filter AD `member:1.2.840.113556.1.4.1941:=...` không thể coi là portable cho OpenLDAP?
+**Exercise 7.** Why can't the AD filter `member:1.2.840.113556.1.4.1941:=...` be treated as portable to OpenLDAP?
 
-**Đáp án:** Đây là matching rule **riêng của Active Directory**, không phải chức năng mặc định của mọi LDAP directory. Phải kiểm tra provider, schema, ACL và dữ liệu nhóm thực tế trước khi sử dụng.
+**Answer:** It is a matching rule **specific to Active Directory**, not a default feature of every LDAP directory. Verify the provider, schema, ACLs, and actual group data before relying on it.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Nhóm lồng nhau là đồ thị**, không phải chỉ là cây DN. Membership trực tiếp được lưu trong attribute; thành viên gián tiếp cần traversal hoặc chức năng riêng của server.
-- `groupOfNames.member` và `groupOfUniqueNames.uniqueMember` chứa **DN**; `posixGroup.memberUid` thường chứa **uid string**. Không trộn lẫn các mô hình.
-- Dùng **BFS/DFS và `visited` theo định danh DN đầy đủ** để ngăn duyệt vô hạn. Đừng coi một nút gặp lại là bằng chứng cycle; cần **DFS recursion stack/GRAY** để báo chu trình chính xác.
-- **Giới hạn độ sâu, số nhóm, số quan hệ và thời gian**; nếu chưa duyệt đủ, kết quả là **không xác định**, không phải kết luận đầy đủ.
-- Không tin DN từ client khi quyết định quyền; lấy principal từ nguồn đã xác thực, kiểm soát nhánh, ACL và xử lý lỗi **fail closed**.
-- `LdapTemplate`/repository chỉ giúp truy cập entry; không tự tính transitive membership trong mọi directory. Matching rule `1.2.840.113556.1.4.1941` là một lựa chọn **riêng của AD DS** khi được hỗ trợ.
-- Cache/replication có thể làm kết quả membership cũ; với quyền nhạy cảm phải xác định rõ yêu cầu nhất quán và thời hạn rút quyền.
+- **Nested groups form a graph**, not just a DN tree. Direct membership is stored in attributes; indirect membership requires traversal or server-specific features.
+- `groupOfNames.member` and `groupOfUniqueNames.uniqueMember` hold **DNs**; `posixGroup.memberUid` typically holds **uid strings**. Do not mix the models.
+- Use **BFS/DFS and a `visited` set keyed by full DN** to prevent infinite traversal. Do not mistake a revisited node for proof of a cycle; use a **DFS recursion stack/`GRAY` state** to report cycles accurately.
+- **Bound depth, group count, edge count, and execution time**; if traversal is incomplete, the outcome is **indeterminate**, not a definitive negative result.
+- Never trust client-supplied DNs for authorization decisions; derive principals from authenticated sources, enforce branch scopes and ACLs, and **fail closed** on errors.
+- `LdapTemplate`/repositories only provide entry access; they do not compute transitive membership across all directories. Matching rule `1.2.840.113556.1.4.1941` is an **AD DS–specific** option when supported.
+- Caching and replication can serve stale membership results; for sensitive permissions, explicitly define consistency guarantees and revocation windows.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): `groupOfNames`, `groupOfUniqueNames`, `member` và `uniqueMember`.
-- [RFC 2307 — An Approach for Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307.html): biểu diễn `posixGroup`/`memberUid`.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `lookup`, `search` và ánh xạ attribute.
-- [Microsoft — LDAP_MATCHING_RULE_IN_CHAIN](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/1e889adc-b503-4423-8985-c28d5c7f89fd): matching rule OID `1.2.840.113556.1.4.1941` của AD DS.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html): `groupOfNames`, `groupOfUniqueNames`, `member`, and `uniqueMember`.
+- [RFC 2307 — An Approach for Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307.html): `posixGroup`/`memberUid` representation.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `lookup`, `search`, and attribute mapping.
+- [Microsoft — LDAP_MATCHING_RULE_IN_CHAIN](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/1e889adc-b503-4423-8985-c28d5c7f89fd): AD DS matching rule OID `1.2.840.113556.1.4.1941`.

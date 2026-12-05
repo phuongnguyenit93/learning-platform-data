@@ -1,52 +1,52 @@
-# Chính sách xóa, TTL và dữ liệu còn trong bản sao lưu
+# Deletion Policies, TTL, and Data Remaining in Backups
 
-Khi một người dùng yêu cầu xóa tài khoản, ứng dụng có thể gọi `CassandraRepository.deleteById(...)` và sau đó không còn đọc thấy hồ sơ. Điều này **không đồng nghĩa** mọi bản sao dữ liệu cá nhân đã biến mất khỏi đĩa, replica, snapshot, backup, bản xuất phân tích hoặc hệ thống tìm kiếm. Apache Cassandra là cơ sở dữ liệu phân tán theo mô hình LSM-tree: xóa thường được ghi nhận bằng *tombstone*, còn việc thu hồi dữ liệu vật lý và vòng đời bản sao lưu diễn ra theo các cơ chế khác nhau.
+When a user requests account deletion, the application may call `CassandraRepository.deleteById(...)` and afterward no longer read the profile. This **does not mean** every copy of personal data has vanished from disk, replicas, snapshots, backups, analytics exports, or search systems. Apache Cassandra is an LSM-tree-based distributed database: deletes are usually recorded via *tombstones*, while physical data reclamation and backup lifecycles follow separate mechanisms.
 
-Trong chương **Bảo mật** của **Spring Data Cassandra**, cần phân biệt ba mục tiêu:
+In the **Security** chapter of **Spring Data Cassandra**, three distinct goals must be separated:
 
-1. **Ngừng cung cấp dữ liệu qua ứng dụng và các truy vấn đang hoạt động.**
-2. **Loại bỏ dữ liệu khỏi các bản sao lưu trữ đang phục vụ**, xét đến replica, tombstone, repair và compaction.
-3. **Hết thời hạn giữ lại dữ liệu trong backup và các hệ thống thứ cấp**, hoặc có phương án phục hồi không đưa dữ liệu đã yêu cầu xóa trở lại.
+1. **Stop serving data through the application and active queries.**
+2. **Eliminate data from live serving storage copies**, accounting for replicas, tombstones, repairs, and compaction.
+3. **Expire retention in backups and secondary systems**, or ensure recovery procedures do not reintroduce previously deleted data.
 
-Spring Data Cassandra hỗ trợ entity mapping, repository, `CassandraTemplate` và CQL để thực hiện đọc/ghi/xóa. Tuy nhiên chính sách bảo mật và thời hạn lưu trữ phải được thiết kế ở cấp hệ thống, không thể trông chờ riêng vào một phương thức `delete` hay cấu hình TTL.
+Spring Data Cassandra supports entity mapping, repositories, `CassandraTemplate`, and CQL for reads/writes/deletes. However, security and retention policies must be designed at the system level—you cannot rely solely on a `delete` method or a TTL setting.
 
-## 1. Mô hình vòng đời dữ liệu sau khi ghi và xóa
+## 1. Data Lifecycle Model After Writes and Deletes
 
-Giả sử ứng dụng có ba nơi chứa thông tin của một tài khoản: bảng hồ sơ, bảng phiên đăng nhập và bảng hoạt động được denormalize cho việc tra cứu theo tháng. Cassandra phân phối mỗi partition qua nhiều replica theo replication strategy của keyspace.
+Suppose an application stores an account's data in three places: a profile table, a sessions table, and an activity table denormalized for monthly lookups. Cassandra distributes each partition across multiple replicas per the keyspace's replication strategy.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng ghi dữ liệu] --> B[(Các replica Cassandra)]
+    A[Application writes data] --> B[(Cassandra replicas)]
     B --> C[Memtable / SSTable / commit log]
-    B --> D[Snapshot, backup, export]
-    E[DELETE hoặc TTL hết hạn] --> F[Tombstone / dữ liệu hết hiệu lực]
-    F --> G[Truy vấn không còn trả dữ liệu hợp lệ]
-    F --> H[Repair và compaction theo điều kiện]
-    H --> I[Phần lưu trữ live được thu hồi dần]
-    D --> J[Chính sách retention và hủy backup]
-    J --> K[Hết vòng đời các bản sao lưu]
-    D --> L[Khôi phục từ bản sao cũ]
-    L --> M[Phải áp lại các yêu cầu xóa]
+    B --> D[Snapshots, backups, exports]
+    E[DELETE or TTL expiration] --> F[Tombstone / expired data]
+    F --> G[Queries no longer return live data]
+    F --> H[Conditional repair and compaction]
+    H --> I[Live storage gradually reclaimed]
+    D --> J[Retention policy and backup destruction]
+    J --> K[End of backup lifecycle]
+    D --> L[Restore from older backup]
+    L --> M[Must replay deletion requests]
 ```
 
-| Khái niệm | Điều thực sự xảy ra | Hệ quả bảo mật |
+| Concept | What Actually Happens | Security Consequence |
 | --- | --- | --- |
-| `DELETE` theo khóa | Cassandra ghi dấu xóa theo timestamp để hòa giải với các phiên bản dữ liệu | Kết quả đọc có thể không còn hàng, nhưng bản cũ có thể vẫn tồn tại trên đĩa |
-| `USING TTL` / `default_time_to_live` | Giá trị được ghi kèm thời điểm hết hạn; khi hết hạn, nó không còn là dữ liệu sống | TTL là chính sách hết hiệu lực, không phải lệnh xóa an toàn tức thời |
-| Tombstone | Thông tin xóa/hết hạn được duy trì để tránh replica cũ khôi phục dữ liệu | Compaction và repair quyết định thời điểm có thể dọn phần dữ liệu cũ |
-| Compaction | Hợp nhất SSTable và có thể thu hồi dữ liệu/tombstone đủ điều kiện | Không tự dọn những bản chụp hoặc file backup độc lập |
-| Snapshot/backup | Lưu các file SSTable hoặc bản sao được xuất tại một thời điểm | Có thể còn dữ liệu trước khi `DELETE` hoặc TTL hết hạn |
-| Restore | Nạp lại dữ liệu từ một thời điểm quá khứ | Có thể đưa dữ liệu đã xóa trở lại nếu không đối soát yêu cầu xóa mới hơn |
+| Keyed `DELETE` | Cassandra records a timestamped deletion marker to reconcile with data versions | Reads may no longer return the row, yet old bytes can remain on disk |
+| `USING TTL` / `default_time_to_live` | Values are written with an expiration timestamp; once expired, they cease to be live data | TTL is an expiration policy, not an instant secure-erase command |
+| Tombstone | Deletion/expiration metadata retained so stale replicas do not resurrect data | Compaction and repair govern when old data can be reclaimed |
+| Compaction | Merges SSTables and may reclaim eligible data/tombstones | Does not clean up independent snapshots or backup files |
+| Snapshot / backup | Preserves SSTable files or exported copies from a point in time | May retain data written before `DELETE` or TTL expiry |
+| Restore | Reloads data from a past point in time | Can resurrect deleted data unless newer deletion requests are reconciled |
 
-**Câu cần nhớ:** “Không còn đọc thấy” là một trạng thái có thể kiểm chứng của đường truy cập; “đã xóa khỏi mọi nơi” đòi hỏi kiểm soát cả vòng đời lưu trữ, replica, bản sao và khôi phục.
+**Phrase to remember:** "No longer readable" is a verifiable state of the access path; "erased everywhere" requires controlling storage lifecycles, replicas, copies, and restores.
 
-## 2. Hiểu đúng TTL: giới hạn thời gian sống của dữ liệu
+## 2. Understanding TTL Correctly: Bounding Data Lifetime
 
-TTL (*Time To Live*) thích hợp cho thông tin có hạn sử dụng rõ ràng, ví dụ phiên đăng nhập, mã xác thực một lần, bản ghi tạm hoặc sự kiện được phép lưu trong một thời gian nhất định.
+TTL (*Time To Live*) fits data with a clear expiration window, such as login sessions, one-time verification codes, temporary records, or events permitted to live for a fixed period.
 
-### 2.1. TTL trong CQL áp dụng lên dữ liệu được ghi
+### 2.1. TTL in CQL Applies to Written Data
 
-Giả sử bảng lưu phiên truy cập bằng khóa định danh:
+Suppose a table stores access sessions by identifier key:
 
 ```sql
 CREATE TABLE session_by_id (
@@ -59,7 +59,7 @@ CREATE TABLE session_by_id (
 );
 ```
 
-Đặt thời hạn bảy ngày cho dữ liệu được thêm ở lệnh ghi:
+Set a seven-day lifetime on data inserted in a write statement:
 
 ```sql
 INSERT INTO session_by_id (
@@ -68,9 +68,9 @@ INSERT INTO session_by_id (
 USING TTL 604800;
 ```
 
-TTL trong Cassandra gắn với **giá trị/ô dữ liệu được ghi**, không phải một bộ hẹn giờ tùy ý chạy độc lập cho toàn bộ entity Java. Khi giá trị hết TTL, việc đọc coi nó đã hết hiệu lực; dữ liệu vật lý và tombstone vẫn phụ thuộc vào compaction và chính sách lưu trữ.
+TTL in Cassandra attaches to **written cell values**, not an arbitrary standalone timer running for an entire Java entity. Once a value's TTL expires, reads treat it as expired; physical bytes and tombstones still depend on compaction and storage policies.
 
-Có thể xem số giây TTL còn lại của một cột đang tồn tại:
+You can inspect remaining TTL seconds on an existing column:
 
 ```sql
 SELECT TTL(token_digest)
@@ -78,91 +78,91 @@ FROM session_by_id
 WHERE tenant_id = ? AND session_id = ?;
 ```
 
-`TTL(column)` trả về số giây còn lại khi cột có TTL và vẫn còn sống. `null` không nên được diễn giải là “dữ liệu đã được xóa vật lý”: nó cũng có thể thể hiện giá trị không có TTL hoặc không còn tồn tại theo trạng thái đọc.
+`TTL(column)` returns remaining seconds when the column has a TTL and is still live. `null` should not be interpreted as "physically erased": it can also indicate a value without a TTL or a cell no longer present in the read view.
 
-### 2.2. TTL mặc định ở cấp bảng
+### 2.2. Table-Level Default TTL
 
-Với một bảng chỉ dùng cho dữ liệu tạm, có thể chọn:
+For a table dedicated solely to ephemeral data, you can choose:
 
 ```sql
 ALTER TABLE session_by_id
 WITH default_time_to_live = 604800;
 ```
 
-Điều này đặt TTL mặc định cho **các lần ghi áp dụng sau đó** theo quy tắc của Cassandra; không nên giả định nó tự viết lại TTL của mọi bản ghi cũ. TTL được chỉ rõ trong lệnh ghi có thể thay đổi cách áp dụng TTL mặc định theo phiên bản và cấu hình. Cần test các trường hợp viết lại dữ liệu, cập nhật một vài cột và migration dữ liệu tồn tại trước đó.
+This sets the default TTL for **subsequent applicable writes** according to Cassandra's rules; do not assume it rewrites TTLs on all legacy rows. Explicit TTLs on write statements can override default TTL behavior depending on version and configuration. Test re-writes, partial-column updates, and pre-existing data migrations.
 
-| Lựa chọn | Phù hợp khi | Cần tránh |
+| Option | Fits When | Avoid When |
 | --- | --- | --- |
-| `USING TTL n` cho từng câu ghi | Các loại dữ liệu có hạn lưu khác nhau trong cùng bảng | Quên áp dụng TTL ở một đường ghi khác |
-| `default_time_to_live` | Tất cả dữ liệu của bảng cùng chính sách giữ lại | Sử dụng bảng lẫn dữ liệu ngắn hạn và dài hạn |
-| `DELETE` theo yêu cầu | Cần thu hồi quyền truy cập/xóa trước thời điểm TTL | Chờ đến khi TTL tự hết hạn dù đã nhận yêu cầu xóa |
-| Job dọn dữ liệu theo chính sách | Cần xóa nhiều bảng/partition hoặc thực hiện đối soát | Quét toàn cluster và xóa hàng loạt không giới hạn tải |
+| Per-write `USING TTL n` | Different data items have different retention limits in the same table | Another write path forgets to supply TTL |
+| `default_time_to_live` | All rows in the table share the exact same retention policy | Mixing short-lived and long-lived data in one table |
+| On-demand `DELETE` | Access must be revoked or data deleted before TTL expires | Waiting for TTL to expire after receiving a deletion request |
+| Policy-driven cleanup job | Deleting across multiple tables/partitions or reconciling state | Full-cluster scans and unbounded bulk deletes |
 
-TTL không thay thế việc phân loại dữ liệu. Nếu hồ sơ khách hàng được lưu 5 năm, trong khi mã xác thực chỉ được phép giữ vài phút, nên thiết kế đường lưu trữ và retention riêng; không áp một TTL cho mọi bảng để đơn giản hóa cấu hình.
+TTL does not replace data classification. If customer profiles are kept for 5 years while verification codes may only be kept for a few minutes, design separate storage paths and retention policies rather than applying one TTL across every table for convenience.
 
-### 2.3. Những chi tiết dễ bị bỏ qua
+### 2.3. Easily Overlooked Details
 
-- **Ghi lại có thể làm mới TTL của những cột được ghi.** Nếu ứng dụng cập nhật phiên mỗi lần sử dụng, thời hạn tồn tại của các giá trị được ghi lại có thể kéo dài; điều này phải khớp chính sách phiên “hết hạn tuyệt đối” hay “hết hạn theo thời gian không hoạt động”.
-- **TTL hết hạn tạo áp lực tombstone.** Khối lượng bản ghi có TTL lớn, TTL khác nhau trong cùng partition và truy vấn quét qua nhiều hàng đã hết hạn có thể làm tăng độ trễ.
-- **TTL không đảm bảo xóa khỏi backup.** Bản snapshot được tạo trước khi TTL hết hạn vẫn có thể lưu các byte chứa dữ liệu; phần mềm đọc/restore có thể xử lý thời điểm hết hạn theo metadata, nhưng điều đó không làm file backup tự biến mất.
-- **Đồng hồ và phiên bản Cassandra quan trọng.** TTL được tính theo thời gian; cần đồng bộ clock của node, đặt thời hạn trong phạm vi hỗ trợ của phiên bản Cassandra và kiểm thử hành vi khi khôi phục.
-- **Cột không có TTL không tự mất theo cột khác.** Với yêu cầu xóa toàn bộ dữ liệu thuộc người dùng, phải xét từng cột, bảng và đường ghi, không suy ra toàn bộ hàng đã được thu hồi chỉ vì `token_digest` hết hạn.
+- **Re-writing refreshes the TTL of written columns.** If an application updates a session on every request, the lifetime of rewritten columns can extend; ensure this matches whether session policy requires "absolute expiration" or "inactivity timeout."
+- **Expiring TTLs create tombstone pressure.** High volumes of TTL-expired rows, varying TTLs inside one partition, and queries scanning across expired rows increase latency.
+- **TTL does not guarantee removal from backups.** Snapshots taken before TTL expiry still hold the raw bytes; restore tooling may honor expiration metadata, yet that does not erase the backup files themselves.
+- **Clocks and Cassandra versions matter.** TTL relies on timestamps; synchronize node clocks, keep TTLs within supported limits for your Cassandra version, and test restore behavior.
+- **Columns without TTL do not vanish alongside another column.** For full user-data deletion requests, inspect every column, table, and write path—never infer the whole row vanished just because `token_digest` expired.
 
-## 3. DELETE, tombstone, repair và nguy cơ dữ liệu xuất hiện lại
+## 3. DELETE, Tombstones, Repairs, and Zombie Data Risk
 
-Để vô hiệu hóa một phiên trước khi hết TTL, CQL dùng đủ partition key:
+To invalidate a session before TTL expiry, CQL requires the full partition key:
 
 ```sql
 DELETE FROM session_by_id
 WHERE tenant_id = ? AND session_id = ?;
 ```
 
-Lệnh này tạo dấu xóa. Nó **không** ghi đè tất cả byte đã có trên SSTable ngay lúc thực thi, và không truyền hành động xóa tới một bản sao lưu nằm ngoài cơ chế replication sống của Cassandra.
+This statement writes a deletion marker. It does **not** overwrite existing SSTable bytes at execution time, nor propagate deletes to backups outside Cassandra's live replication mechanism.
 
-### 3.1. Tại sao Cassandra cần giữ tombstone?
+### 3.1. Why Must Cassandra Retain Tombstones?
 
-Khi một replica tạm không có mặt trong lúc xóa, replica đó có thể vẫn giữ bản ghi cũ. Sau khi nó trở lại, các cơ chế đồng bộ cần biết dữ liệu cũ đã bị xóa, để không xem phiên bản cũ là dữ liệu hợp lệ.
+When a replica is temporarily unreachable during a delete, it may still hold the old record. After it returns, synchronization needs to know the old data was deleted so it does not treat the stale version as valid data.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant R1 as Replica 1
     participant R2 as Replica 2
-    participant R3 as Replica 3 (tạm mất kết nối)
-    A->>R1: DELETE theo khóa
-    R1->>R1: Ghi tombstone
-    R1->>R2: Phân phối dấu xóa
-    Note over R3: Vẫn còn dữ liệu cũ
-    R3-->>R2: Trở lại sau gián đoạn
-    R2->>R3: Đồng bộ/repair giúp truyền trạng thái xóa
-    Note over R1,R3: Chỉ dọn tombstone khi đủ điều kiện an toàn
+    participant R3 as Replica 3 (temporarily disconnected)
+    A->>R1: Keyed DELETE
+    R1->>R1: Write tombstone
+    R1->>R2: Replicate deletion marker
+    Note over R3: Still holds old data
+    R3-->>R2: Rejoins after outage
+    R2->>R3: Sync/repair propagates deletion state
+    Note over R1,R3: Purge tombstones only when safety conditions hold
 ```
 
-Sơ đồ mô tả ý tưởng; coordinator, replica được liên hệ và cách truyền thông tin cụ thể phụ thuộc topology, consistency level, hints và cơ chế repair của Cassandra.
+The diagram illustrates the concept; exact coordinator selection, contacted replicas, and propagation depend on topology, consistency level, hints, and Cassandra's repair mechanisms.
 
-Nếu tombstone bị dọn quá sớm trong khi một replica còn giữ dữ liệu cũ, bản dữ liệu cũ có thể **xuất hiện lại** (*zombie data*). Do đó, thời hạn `gc_grace_seconds` và lịch repair phải được thiết kế cùng nhau, dựa trên thời gian replica có thể mất kết nối và cơ chế chống phục hồi dữ liệu cũ của phiên bản Cassandra đang dùng.
+If tombstones are purged too early while a replica still holds stale data, the old record can **reappear** (*zombie data*). Therefore, `gc_grace_seconds` and repair schedules must be designed together based on how long replicas can stay disconnected and your Cassandra version's anti-resurrection rules.
 
-### 3.2. gc_grace_seconds không phải “thời hạn xóa”
+### 3.2. gc_grace_seconds Is Not a "Deletion Deadline"
 
-`gc_grace_seconds` là tham số liên quan tới việc bảo vệ tombstone trước khi có thể được dọn; nó **không** có nghĩa:
+`gc_grace_seconds` protects tombstones before they become eligible for purge; it does **not** mean:
 
-- Dữ liệu chắc chắn bị xóa vật lý đúng lúc bộ đếm kết thúc.
-- Dữ liệu lập tức biến mất khỏi tất cả replica hoặc snapshot.
-- Có thể giảm về `0` để đáp ứng yêu cầu xóa nhanh mà không cần xét repair.
+- Data is guaranteed to be physically erased the moment the timer finishes.
+- Data immediately disappears from all replicas or snapshots.
+- You can drop it to `0` to meet fast-deletion goals without considering repairs.
 
-Việc thu hồi file còn phụ thuộc compaction, các SSTable chồng lấn, trạng thái sửa chữa/repair và cơ chế tối ưu của phiên bản Cassandra. Quản trị viên không nên đặt `gc_grace_seconds = 0` đại trà chỉ để giảm tombstone hoặc giải phóng đĩa; điều đó có thể làm yếu cơ chế chống dữ liệu cũ quay lại.
+File reclamation also depends on compaction, overlapping SSTables, repair status, and version-specific optimizations. Administrators should never blindly set `gc_grace_seconds = 0` just to cut tombstones or free disk space; doing so weakens protection against stale data resurrecting.
 
-### 3.3. Tính nhất quán của việc đọc sau khi xóa
+### 3.3. Consistency of Reads After Deletion
 
-Nếu thao tác xóa được xác nhận theo một consistency level như `LOCAL_QUORUM`, điều đó cho biết số replica ở datacenter liên quan đã xác nhận theo quy tắc mức nhất quán đã chọn. Nó **không đồng nghĩa** mọi replica ở tất cả datacenter đã nhận dấu xóa hoặc mọi file vật lý đã bị dọn.
+If a delete is acknowledged at a consistency level such as `LOCAL_QUORUM`, that indicates the required replicas in that datacenter acknowledged per the chosen consistency rule. It **does not mean** every replica across all datacenters received the tombstone or every physical file was cleaned.
 
-Để xác nhận API đã thôi trả dữ liệu, cần kiểm tra bằng consistency và đường truy cập tương ứng, đồng thời ngăn người dùng đã bị xóa ghi dữ liệu trở lại qua request đang chạy hoặc worker chậm. Một bản ghi mới có timestamp mới hơn dấu xóa có thể trở thành dữ liệu sống; vì vậy luồng xóa tài khoản phải phối hợp với xác thực, event consumer và các nguồn tái tạo dữ liệu.
+To confirm the API stops serving data, read with matching consistency and access paths, and prevent deleted users from writing data back via in-flight requests or lagging workers. A new write with a newer timestamp than the tombstone can become live data again; thus account-deletion workflows must coordinate with authentication, event consumers, and data-recreation sources.
 
-## 4. Spring Data Cassandra: nơi thực thi xóa và áp TTL
+## 4. Spring Data Cassandra: Where Deletes and TTLs Are Executed
 
-`CassandraRepository` và `CassandraTemplate` giúp tổ chức truy cập theo entity mapping. Tuy nhiên, repository không tự biết một tài khoản đang có bao nhiêu bản sao trong các bảng khác nhau hay có nằm trong backup nào. Ranh giới nghiệp vụ cần một dịch vụ điều phối xóa qua các storage adapter.
+`CassandraRepository` and `CassandraTemplate` structure access via entity mapping. However, a repository does not automatically know how many copies an account has across different tables or whether it sits in backups. Business boundaries require a deletion orchestrator across storage adapters.
 
-Ví dụ adapter dùng DataStax/Apache Cassandra Java Driver 4.x qua `CqlSession`, với khóa partition đúng schema mục 2:
+Adapter example using DataStax/Apache Cassandra Java Driver 4.x via `CqlSession`, matching the Section 2 schema partition key:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -205,33 +205,33 @@ final class CassandraSessionStore {
 }
 ```
 
-Ví dụ dùng `LOCAL_QUORUM` cho một datacenter theo chính sách minh họa; trong triển khai thực tế mức nhất quán phải phù hợp replication factor, topology và ngân sách độ trễ. Không phải mọi hệ thống đều nên đặt cùng một level. Dữ liệu nhạy cảm như token truy cập nên tránh lưu dưới dạng bản rõ; `token_digest` ở đây là dấu nhận diện dẫn xuất, không phải token thô.
+The example uses `LOCAL_QUORUM` for a single datacenter as an illustrative policy; in real deployments, consistency levels must fit replication factor, topology, and latency budgets. Not every system should pick the same level. Sensitive items like access tokens should not be stored in plaintext; `token_digest` here is a derived digest, not the raw token.
 
-Với entity đã ánh xạ đúng `@PrimaryKey`, gọi `repository.deleteById(key)` cũng yêu cầu database xóa bản ghi theo khóa. Nhưng:
+With an entity properly mapped via `@PrimaryKey`, calling `repository.deleteById(key)` also issues a keyed delete to the database. Still:
 
-- `deleteById` **không phải** secure erase và không xác nhận mọi SSTable/backup đã mất dữ liệu.
-- Xóa một bảng **không tự cascade** tới các bảng denormalized, search index bên ngoài hay cache.
-- Truy vấn `DELETE WHERE ...` cần dùng điều kiện khóa đúng thiết kế; không dựa vào lọc client-side hoặc scan để tìm dữ liệu cá nhân.
-- Người gọi phải được xác thực và kiểm tra quyền trên `tenantId`/`userId`; quyền CQL ở mức keyspace/bảng **không thay thế** kiểm soát truy cập từng tenant của ứng dụng.
+- `deleteById` is **not** secure erasure and does not prove all SSTables/backups lost the data.
+- Deleting from one table **does not cascade** to denormalized tables, external search indexes, or caches.
+- `DELETE WHERE ...` statements must match designed key conditions; never rely on client-side filtering or scans to locate personal data.
+- Callers must be authenticated and authorized for `tenantId`/`userId`; keyspace/table CQL grants **do not replace** application-level per-tenant access control.
 
-Nếu dùng `CassandraTemplate` để áp TTL theo lệnh ghi hoặc xóa theo điều kiện, chọn các API options/query tương thích phiên bản Spring Data của dự án. Không nên giả định annotation Java trên entity tự động xử lý toàn bộ yêu cầu retention, repair và snapshot.
+When using `CassandraTemplate` to apply write-time TTLs or conditional deletes, choose options/query APIs compatible with your Spring Data version. Never assume Java annotations on entities automatically handle retention, repair, and snapshot requirements.
 
-## 5. Thiết kế bảng để tìm và xóa hết các bản sao nghiệp vụ
+## 5. Designing Tables to Locate and Delete Every Business Copy
 
-Cassandra khuyến khích **bảng theo truy vấn**: cùng một thực thể có thể được ghi nhiều lần để phục vụ các cách tra cứu khác nhau. Điều này làm thao tác “xóa người dùng” trở thành một **quy trình nhiều bước**, không phải một `DELETE` đơn lẻ.
+Cassandra favors **query-driven tables**: the same entity may be written multiple times to serve different lookups. This turns "delete a user" into a **multi-step workflow**, not a single `DELETE`.
 
-Ví dụ dữ liệu người dùng được lưu ở:
+For example, user data may be stored in:
 
-| Nơi lưu | Khóa/truy vấn thường dùng | Hành động khi xóa người dùng |
+| Storage Location | Common Key / Query | Action on User Deletion |
 | --- | --- | --- |
-| `profile_by_user` | `(tenant_id, user_id)` | Xóa hồ sơ theo khóa chính |
-| `session_by_id` | `(tenant_id, session_id)` | Thu hồi các phiên đang còn hoạt động; cần biết danh sách session ID |
-| `activity_by_user_month` | `(tenant_id, user_id, month_bucket)` | Xóa từng partition/bucket nằm trong phạm vi chính sách |
-| Cache/API gateway | Session, profile hoặc dữ liệu đã materialize | Vô hiệu hóa cache và token/phiên |
-| Search/analytics/CDC consumer | ID người dùng, bản xuất hoặc bản sao chuyên biệt | Gửi yêu cầu xóa và kiểm tra trạng thái hoàn tất |
-| Snapshot, backup, archive | Thời điểm tạo, bản sao SSTable, tập dữ liệu được xuất | Áp retention và chính sách restore an toàn |
+| `profile_by_user` | `(tenant_id, user_id)` | Delete profile by primary key |
+| `session_by_id` | `(tenant_id, session_id)` | Revoke active sessions; requires tracking session IDs |
+| `activity_by_user_month` | `(tenant_id, user_id, month_bucket)` | Delete each partition/bucket within policy scope |
+| Cache / API gateway | Sessions, profiles, or materialized data | Invalidate caches and tokens/sessions |
+| Search / analytics / CDC consumers | User ID, exports, or specialized replicas | Send deletion requests and verify completion status |
+| Snapshots, backups, archives | Creation timestamp, SSTable copies, exported datasets | Enforce retention and safe restore policies |
 
-Một bảng hoạt động theo truy vấn:
+A query-driven activity table:
 
 ```sql
 CREATE TABLE activity_by_user_month (
@@ -248,7 +248,7 @@ CREATE TABLE activity_by_user_month (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Khi cần xóa **toàn bộ sự kiện trong một tháng của một người dùng**, có thể xóa theo đầy đủ partition key:
+When deleting **all events in one month for a user**, delete by the full partition key:
 
 ```sql
 DELETE FROM activity_by_user_month
@@ -257,122 +257,122 @@ WHERE tenant_id = ?
   AND month_bucket = ?;
 ```
 
-Để xóa các tháng trước đó, use case phải xác định những bucket tồn tại hoặc đã lưu trong danh mục. Cassandra không hỗ trợ dùng mẫu SQL như `DELETE WHERE user_id = ?` trên mọi partition một cách tùy ý mà không có access pattern phù hợp.
+To delete earlier months, the workflow must determine which buckets exist or are tracked in an index/catalog. Cassandra does not support arbitrary SQL-style `DELETE WHERE user_id = ?` across all partitions without a matching access pattern.
 
-**Thiết kế từ đầu cho khả năng xóa:** lưu danh mục dữ liệu theo chủ thể, key/bucket và nơi phát sinh; định nghĩa đường cập nhật/xóa cho từng bảng denormalized. Danh mục phải có quyền truy cập tối thiểu và vòng đời riêng, tránh trở thành một bảng chứa thông tin cá nhân mới không được quản lý.
+**Design for deletability from the start:** catalog data locations by subject, keys/buckets, and origins; define update/delete paths for every denormalized table. Keep access to that catalog strictly minimal with its own lifecycle so it does not turn into an unmanaged new store of personal data.
 
-Nếu chính sách chỉ yêu cầu giữ sự kiện trong 30 ngày, TTL ở từng bản ghi và bucket thời gian có thể giúp giảm số việc xóa theo lịch. Nhưng một yêu cầu xóa trước hạn vẫn phải được xử lý độc lập; không thể trả lời “chờ 30 ngày” nếu hệ thống cam kết một mốc xóa sớm hơn.
+If policy only requires keeping events for 30 days, per-record TTLs and time buckets reduce scheduled deletion work. Yet an early deletion request must still be handled explicitly; you cannot tell a user to "wait 30 days" if the system commits to an earlier deletion SLA.
 
-## 6. Snapshot và backup: tại sao DELETE không đi theo bản lưu cũ?
+## 6. Snapshots and Backups: Why DELETE Does Not Retroactively Change Old Copies
 
-Cassandra lưu dữ liệu bền vững vào SSTable. Snapshot Cassandra thường giữ các SSTable tại thời điểm chụp bằng các hard link tới file trên node; compaction hoặc xóa hàng sau đó **không làm bản snapshot cũ tự mất đi**. Các giải pháp backup cũng có thể sao chép SSTable ra object storage hoặc kho lưu trữ khác.
+Cassandra persists data in SSTables. Cassandra snapshots typically preserve point-in-time SSTables using hard links on nodes; subsequent compactions or row deletes **do not erase older snapshots**. Backup tools may also copy SSTables to object storage or external vaults.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Dịch vụ
+    participant U as User
+    participant A as Service
     participant C as Cassandra live cluster
     participant B as Backup storage
-    U->>A: Yêu cầu xóa
-    A->>C: DELETE theo các bảng/partition
-    C-->>A: Thao tác được xác nhận
-    Note over C: Bản ghi cũ có thể còn trong SSTable
-    Note over B: Snapshot cũ được tạo trước DELETE
-    A-->>U: Trạng thái xóa theo cam kết của hệ thống
-    Note over B: Backup hết retention / được hủy có kiểm chứng
+    U->>A: Deletion request
+    A->>C: DELETE across tables/partitions
+    C-->>A: Operation acknowledged
+    Note over C: Old records may linger in SSTables
+    Note over B: Older snapshot taken before DELETE
+    A-->>U: Deletion status per system commitment
+    Note over B: Backup reaches retention expiry / verified purge
 ```
 
-Cần phân biệt các nguồn bản sao:
+Distinguish all copy sources:
 
-- **Snapshot thủ công hoặc theo lịch:** có thể nằm trong thư mục snapshot trên từng node và được sao chép ra kho tập trung.
-- **Incremental backup:** bản sao các SSTable tạo mới theo cơ chế backup được bật; vòng đời file độc lập với các truy vấn đọc bình thường.
-- **Backup/ảnh đĩa của hạ tầng:** máy ảo, volume, object storage hoặc bản archive; thời hạn lưu có thể khác Cassandra snapshot.
-- **Commit log, hints và CDC:** là các thành phần/tệp trung gian theo cấu hình và vòng đời riêng; không nên mặc định đã mất khi hàng không còn đọc được.
-- **Bản xuất, báo cáo, search và dữ liệu phân tích:** có thể chứa giá trị cá nhân đã rời khỏi Cassandra; cần đưa vào cùng bản đồ dữ liệu.
+- **Manual or scheduled snapshots:** may reside in per-node snapshot directories and be copied to central storage.
+- **Incremental backups:** copies of newly flushed SSTables created when incremental backups are enabled; file lifecycles are independent of normal read queries.
+- **Infrastructure backups/disk images:** VMs, volumes, object storage, or archives; retention periods may differ from Cassandra snapshots.
+- **Commit logs, hints, and CDC:** intermediate components/files with their own configs and lifecycles; never assume they vanish the moment a row stops appearing in reads.
+- **Exports, reports, search, and analytics:** may hold personal values copied out of Cassandra; include them in the same data map.
 
-Lệnh vận hành chỉ đọc thường dùng để xem snapshot đã biết trên node (cú pháp có thể thay đổi theo phiên bản):
+Common read-only operational command to list known snapshots on a node (syntax may vary by version):
 
 ```text
 nodetool listsnapshots
 ```
 
-Lệnh này **không liệt kê toàn bộ backup trong object storage, snapshot của volume hoặc bản xuất do ứng dụng tạo**. Cần inventory ở cấp tổ chức: nguồn backup, tên bucket, bản sao, chủ sở hữu, encryption key, ngày tạo, thời điểm hết retention và quy trình tiêu hủy.
+This command **does not list backups in object storage, volume snapshots, or application-generated exports**. Maintain an organization-wide inventory: backup sources, bucket names, replicas, owners, encryption keys, creation dates, retention expirations, and purge procedures.
 
-### Nguy cơ từ bản sao tạo trước yêu cầu xóa
+### Risk from Copies Taken Before a Deletion Request
 
-Giả sử snapshot `B0` chụp ngày 01/11, yêu cầu xóa xảy ra ngày 10/11, và ngày 20/11 đội vận hành restore `B0` để phục hồi sự cố. Nếu restore đưa các dữ liệu cũ vào môi trường phục vụ mà **không áp lại yêu cầu xóa** phát sinh sau ngày 01/11, thông tin của người dùng đã xóa có thể xuất hiện trở lại.
+Suppose snapshot `B0` was taken on Nov 1, a deletion request occurred on Nov 10, and on Nov 20 operations restores `B0` to recover from an incident. If the restore brings old data back into serving environments **without replaying deletion requests** issued after Nov 1, deleted users' data will reappear.
 
-Ngay cả khi giá trị có TTL và đã hết hạn tại thời điểm restore, byte dữ liệu có thể vẫn tồn tại trong backup. Không nên coi việc “đọc sau restore không thấy hàng” là bằng chứng file backup đã được hủy an toàn.
+Even when values carried a TTL that has expired by restore time, raw bytes can still reside inside backups. Never treat "reads after restore don't return the row" as proof that backup files were securely destroyed.
 
-## 7. Chính sách retention riêng cho live data và backup
+## 7. Separate Retention Policies for Live Data and Backups
 
-Chính sách cần trả lời **dữ liệu nào, giữ bao lâu, ai được truy cập, xóa bằng cách nào, chứng minh điều gì**. Một ví dụ về ma trận ra quyết định:
+Policies must answer **which data, kept how long, accessible by whom, deleted how, and proven by what**. Example decision matrix:
 
-| Nhóm dữ liệu | Live Cassandra | Backup và bản sao | Quy tắc ngoại lệ |
+| Data Group | Live Cassandra | Backups and Copies | Exception Rules |
 | --- | --- | --- | --- |
-| Phiên đăng nhập ngắn hạn | TTL, thu hồi sớm khi logout/khóa tài khoản | Retention ngắn, kiểm soát token hoặc digest trong backup | Phục hồi không được tái kích hoạt phiên đã thu hồi |
-| Hồ sơ người dùng | Xóa theo yêu cầu hợp lệ và tất cả bảng liên quan | Backup hết hạn theo chính sách, hạn chế truy cập, áp lại xóa khi restore | Có thể cần giữ một phần chứng từ theo nghĩa vụ hợp lệ |
-| Nhật ký vận hành | Giới hạn thời hạn, giảm hoặc loại bỏ PII | Retention theo mục đích quan sát/an ninh | Giữ trường tối thiểu cần cho kiểm toán |
-| Bản sao báo cáo/analytics | Xóa hoặc ẩn danh ở downstream | Vòng đời theo hệ thống nhận dữ liệu | Dữ liệu thực sự đã ẩn danh cần đánh giá độc lập |
+| Short-lived login sessions | TTL, early revoke on logout/account lock | Short retention, control tokens or digests in backups | Restores must not reactivate revoked sessions |
+| User profiles | Delete on valid request across all related tables | Backups expire per policy, restrict access, replay deletes on restore | Certain records may need legal-hold retention |
+| Operational logs | Time-bounded, minimize or strip PII | Retention aligned with observability/security purpose | Keep only minimum fields needed for audits |
+| Reporting / analytics copies | Delete or anonymize downstream | Lifecycle aligned with receiving system | Truly anonymized data requires independent verification |
 
-Đây chỉ là **ví dụ phân loại**, không phải mốc thời hạn pháp lý áp dụng cho mọi ngành hoặc quốc gia. Thời hạn phải được quyết định theo mục đích sử dụng, hợp đồng, quy định áp dụng và chính sách nội bộ.
+This is merely a **classification example**, not legal retention periods applicable to every industry or jurisdiction. Retention periods must be determined from purpose, contracts, applicable regulations, and internal policy.
 
-Tách ít nhất ba mốc trong tài liệu vận hành:
+Separate at least three milestones in operational documentation:
 
-1. **Mốc chặn truy cập:** khi nào người dùng và API thông thường không còn truy xuất dữ liệu.
-2. **Mốc hoàn tất xóa dữ liệu sống:** các bảng/replica/consumer liên quan đã được xử lý và có bằng chứng phù hợp với mức đảm bảo công bố.
-3. **Mốc cuối cùng của backup:** khi tất cả bản sao thuộc chính sách đã hết retention/được tiêu hủy hoặc không còn có thể giải mã theo thiết kế được kiểm chứng.
+1. **Access-revocation milestone:** when users and normal APIs stop being able to access the data.
+2. **Live-deletion completion milestone:** when relevant tables/replicas/consumers are processed with evidence matching published guarantees.
+3. **Final backup milestone:** when all covered copies have reached retention expiry / been purged or rendered undecryptable per verified design.
 
-Không dùng một trạng thái `DELETED` duy nhất nếu nó có thể bị hiểu nhầm là đã hủy mọi bản backup. Trạng thái nên diễn tả chính xác phạm vi, chẳng hạn `ACCESS_REVOKED`, `LIVE_DELETE_VERIFIED`, `BACKUP_RETENTION_PENDING`, `BACKUP_CLEARED`, kèm thời điểm và bằng chứng.
+Do not use a single `DELETED` status if it can be misread as meaning all backups were destroyed. Statuses should describe exact scope, such as `ACCESS_REVOKED`, `LIVE_DELETE_VERIFIED`, `BACKUP_RETENTION_PENDING`, and `BACKUP_CLEARED`, with timestamps and evidence.
 
-## 8. Thiết kế luồng xóa có khả năng đối soát và thử lại
+## 8. Designing Reconcilable, Retryable Deletion Workflows
 
-Vì Cassandra không cung cấp transaction tổng quát trải qua nhiều bảng/partition, quá trình xóa có thể thành công ở bảng A nhưng timeout ở bảng B. Một workflow xóa có kiểm soát phải **idempotent**, có trạng thái trung gian và có khả năng tiếp tục sau lỗi.
+Because Cassandra lacks cross-table/cross-partition transactions, a delete can succeed on table A and time out on table B. A controlled deletion workflow must be **idempotent**, track intermediate states, and resume safely after failures.
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu xóa] --> B[Xác thực quyền và xem xét ngoại lệ hợp lệ]
-    B --> D[Ghi yêu cầu xóa bền vững, có requestId]
-    D --> C[Chặn session và đường ghi mới]
-    C --> E[Xóa hồ sơ, session, các bucket và dữ liệu thứ cấp]
-    E --> F[Đối soát thành công/lỗi theo từng đích]
-    F -->|Có đích thất bại| G[Retry hữu hạn, cảnh báo, hàng đợi xử lý]
+    A[Receive deletion request] --> B[Authorize and check valid exceptions]
+    B --> D[Persist durable deletion request with requestId]
+    D --> C[Block sessions and new write paths]
+    C --> E[Delete profile, sessions, buckets, and secondary data]
+    E --> F[Reconcile success/failure per target]
+    F -->|Some targets failed| G[Bounded retry, alert, dead-letter queue]
     G --> E
-    F -->|Đủ điều kiện| H[Đánh dấu live deletion verified]
-    H --> I[Theo dõi retention backup]
-    I --> J[Hết hạn hoặc hủy backup theo chính sách]
+    F -->|All criteria met| H[Mark live deletion verified]
+    H --> I[Track backup retention]
+    I --> J[Expire or purge backups per policy]
 ```
 
-### Điều phối an toàn
+### Safe Orchestration
 
-- **Yêu cầu có ID ổn định:** cùng yêu cầu gửi lại phải tiếp tục workflow cũ, không tạo nhiều lệnh thao tác cạnh tranh không cần thiết.
-- **Ghi bền vững ý định xóa:** lưu yêu cầu trước các thao tác bên ngoài để có thể tiếp tục khi tiến trình crash; sau đó chặn truy cập ngay và theo dõi thời gian giữa tiếp nhận, ghi nhận và thu hồi quyền.
-- **Chặn tái tạo dữ liệu:** thu hồi phiên/quyền, dừng consumer đồng bộ hoặc áp một dấu “subject deleted” để chặn dữ liệu cũ từ queue, cache hay backfill ghi trở lại.
-- **Xóa theo manifest:** danh sách bảng, keyspace, bucket và downstream được định nghĩa, quản lý phiên bản và có người phụ trách.
-- **Ghi nhận kết quả từng đích:** thành công, tạm thời lỗi, chưa kiểm tra được hoặc ngoại lệ được phê duyệt; không ghi nguyên văn PII nhạy cảm vào log.
-- **Xử lý timeout như trạng thái chưa chắc chắn:** nếu mất phản hồi sau `DELETE`, kiểm tra lại trạng thái đọc và retry có giới hạn; không kết luận lệnh chắc chắn chưa được áp dụng.
-- **Kiểm tra độc lập:** truy vấn lại các đường đọc chính, kiểm tra consumer và số liệu repair/backup phù hợp; không coi HTTP 200 của một DELETE là bằng chứng toàn hệ thống đã xong.
+- **Stable request IDs:** resubmitting the same request resumes the existing workflow rather than spawning competing operations.
+- **Persist deletion intent durably:** record the request before external side effects so crashes can resume; then block access immediately and track elapsed time between intake, persistence, and revocation.
+- **Prevent data re-creation:** revoke sessions/permissions, halt sync consumers or apply a "subject deleted" marker to stop stale queues, caches, or backfills from writing data back.
+- **Manifest-driven deletion:** maintain a versioned, owned manifest listing tables, keyspaces, buckets, and downstream targets.
+- **Record per-target outcomes:** succeeded, transiently failed, unverified, or approved exception; never write raw sensitive PII into logs.
+- **Treat timeouts as unknown state:** if a `DELETE` response is lost, re-check read state and perform bounded retries; never assume the command was definitely not applied.
+- **Independent verification:** re-query primary read paths, verify consumers, and check relevant repair/backup metrics; never treat an HTTP 200 on a single DELETE as proof the entire system is done.
 
-Với yêu cầu phải giữ bằng chứng xóa, ledger nên lưu **mã định danh không trực tiếp tiết lộ nội dung**, request ID, thời gian, phạm vi, trạng thái và mã kiểm tra. Ledger cũng có thời hạn và chính sách bảo mật của riêng nó; không thu thập lại dữ liệu cần xóa chỉ để phục vụ việc ghi nhận.
+When deletion proof is required, the ledger should store **non-content-disclosing identifiers**, request IDs, timestamps, scope, status, and verification hashes. The ledger itself has its own retention and security policy—never re-collect deleted personal data solely to populate audit records.
 
-### Không có transaction xuyên các bản sao
+### No Cross-Copy Transactions
 
-Giả sử hồ sơ trong `profile_by_user` đã xóa nhưng sự kiện trong `activity_by_user_month` chưa dọn xong. Hệ thống cần ghi rõ đây là trạng thái **partial**, chặn truy cập bình thường và tiếp tục xử lý. `@Transactional` trong code Spring không làm cho nhiều thao tác Cassandra ở các partition khác nhau tự rollback cùng nhau như một transaction RDBMS.
+Suppose a profile in `profile_by_user` is deleted while events in `activity_by_user_month` are not yet finished cleaning up. The system must explicitly mark this as **partial**, block normal access, and continue processing. `@Transactional` in Spring code does not make multiple Cassandra operations across different partitions roll back atomically like an RDBMS transaction.
 
-## 9. Khôi phục từ backup mà không phục hồi dữ liệu đã xóa
+## 9. Restoring from Backup Without Restoring Deleted Data
 
-Backup giúp phục hồi sự cố, còn chính sách xóa giúp đáp ứng giới hạn lưu giữ. Hai mục tiêu có thể xung đột nếu quy trình restore thiếu bước đối soát các yêu cầu xóa xảy ra **sau thời điểm backup**.
+Backups enable disaster recovery, while deletion policies enforce retention limits. These two goals conflict if restore procedures skip reconciling deletion requests executed **after the backup timestamp**.
 
-Một quy trình restore có bảo vệ:
+A protected restore workflow:
 
-1. **Chọn bản backup và thời điểm phục hồi**; biết backup đó có thể chứa dữ liệu nào, kể cả dữ liệu đã xóa sau mốc chụp.
-2. **Phục hồi vào môi trường cách ly**, không lập tức mở ứng dụng/đường truy cập người dùng.
-3. **Tải sổ yêu cầu xóa độc lập và đáng tin cậy** với các bản ghi xóa phát sinh sau recovery point; bảo đảm ledger không bị mất theo cùng bản backup cũ.
-4. **Áp lại xóa và cập nhật trạng thái downstream** cho dữ liệu được restore, bằng khóa/bucket tương ứng.
-5. **Đối soát schema, policy TTL, các bảng denormalized và yêu cầu xóa còn hiệu lực** trước khi cho môi trường nhận lưu lượng.
-6. **Theo dõi sau mở lại** để phát hiện queue, CDC, backfill hoặc cache còn có thể đưa dữ liệu cũ vào.
+1. **Select backup and recovery point**; understand what data it may contain, including records deleted after the snapshot time.
+2. **Restore into an isolated environment**, never immediately opening applications or user traffic.
+3. **Load an independent, trusted erasure ledger** containing deletions issued after the recovery point; ensure the ledger is not lost alongside an old backup.
+4. **Replay deletions and update downstream state** on the restored dataset by corresponding keys/buckets.
+5. **Reconcile schemas, TTL policies, denormalized tables, and active deletion requests** before opening the environment to traffic.
+6. **Monitor after reopening** to catch queues, CDC, backfills, or caches attempting to reintroduce stale data.
 
-Có thể nghĩ về luồng khôi phục như sau:
+Think of the recovery flow as:
 
 ```text
 backup(B0) -> isolated_restore
@@ -381,112 +381,112 @@ verify_queries + verify_downstream + verify_access_policy
 only_then -> enable_application_traffic
 ```
 
-Điều kiện tiên quyết là ledger xóa có **độ bền, kiểm soát truy cập và chính sách sao lưu độc lập** để có thể phục hồi các yêu cầu mới hơn B0. Nếu ledger cũng bị restore về B0 mà không có bản đối soát ngoài hệ thống, thông tin xóa sau B0 sẽ bị bỏ sót.
+A prerequisite is that the erasure ledger has **independent durability, access control, and backup policies** so requests newer than B0 survive. If the ledger itself is rolled back to B0 without an external reconciliation source, deletions after B0 will be missed.
 
-Đối với dữ liệu nhạy cảm, nên kiểm thử toàn bộ restore định kỳ bằng bộ dữ liệu kiểm soát, trong đó có một người dùng đã bị xóa sau khi tạo backup. Xác nhận hệ thống vẫn chặn người dùng đó sau restore trước khi coi quy trình phục hồi đạt yêu cầu.
+For sensitive datasets, periodically test the full restore using a controlled dataset containing a user deleted after the backup was taken. Confirm the system still blocks and hides that user post-restore before signing off on recovery readiness.
 
-## 10. Mã hóa, khóa và khả năng hủy truy cập backup
+## 10. Encryption, Keys, and Rendering Backups Inaccessible
 
-TTL và tombstone giải quyết trạng thái của dữ liệu trong Cassandra; **mã hóa** bảo vệ dữ liệu khi lưu và truyền. Hai lớp kiểm soát khác nhau và bổ sung cho nhau.
+TTLs and tombstones manage record state inside Cassandra; **encryption** protects data at rest and in transit. These two control layers are distinct and complementary.
 
-| Kiểm soát | Mục đích | Giới hạn |
+| Control | Purpose | Limitation |
 | --- | --- | --- |
-| TLS giữa ứng dụng và Cassandra, giữa các thành phần theo cấu hình | Bảo vệ dữ liệu trên đường truyền | Không xóa các bản sao đã lưu |
-| Mã hóa đĩa/volume hoặc backup ở trạng thái lưu | Giảm tác hại khi lộ thiết bị/file | Ai giữ khóa vẫn có thể giải mã dữ liệu cũ |
-| RBAC/least privilege cho backup và tài khoản vận hành | Giới hạn ai được đọc, restore, xuất và hủy bản sao | Không thay thế retention hoặc kiểm tra khôi phục |
-| Hết retention và tiêu hủy backup có ghi nhận | Giảm thời gian tồn tại dữ liệu lịch sử | Phải bao phủ cả replica của backup/object storage và bản sao ngoại tuyến |
-| Mã hóa với khóa riêng theo phạm vi dữ liệu và hủy khóa có kiểm chứng | Có thể khiến ciphertext cũ không thể giải mã | Chỉ có hiệu lực nếu mọi bản sao/khóa dự phòng/cache được kiểm soát đúng phạm vi |
+| TLS between apps and Cassandra, and between components per config | Protects data in transit | Does not erase stored copies |
+| Disk/volume or backup encryption at rest | Reduces harm from leaked disks/files | Anyone holding the key can still decrypt old data |
+| RBAC / least privilege for backups and ops accounts | Restricts who can read, restore, export, and destroy copies | Does not replace retention or restore verification |
+| Retention expiry and documented backup destruction | Limits how long historical data exists | Must cover backup/object-storage replicas and offline copies |
+| Scoped-key encryption with verified key destruction | Can render old ciphertexts undecryptable | Effective only if every key copy, backup key, and cache is strictly scoped |
 
-**Crypto-shredding** (làm dữ liệu không thể giải mã bằng cách hủy khóa) đôi khi hữu ích cho backup bất biến. Tuy nhiên, xóa **một khóa chung cho nhiều người dùng** có thể làm mất khả năng phục hồi toàn bộ dữ liệu cùng chia sẻ khóa. Nếu khóa còn trong cache, bản sao KMS, export, máy quản trị hoặc backup khóa, việc tuyên bố đã hủy triệt để có thể không chính xác. Cần thiết kế ranh giới khóa phù hợp từ đầu và kiểm chứng quy trình bằng bài test phục hồi/giải mã có kiểm soát.
+**Crypto-shredding** (making data undecryptable by destroying keys) is occasionally useful for immutable backups. However, destroying a **key shared across many users** renders everyone else's data unrecoverable too. If keys linger in caches, KMS replicas, exports, admin hosts, or key backups, claiming complete destruction may be inaccurate. Design appropriate key boundaries from the start and verify the process with controlled restore/decryption tests.
 
-Không đặt bí mật Cassandra, password của backup storage hay token KMS trong `application.yml` được commit vào mã nguồn. Ứng dụng và migration/backup job nên nhận thông tin xác thực từ secret manager, được xoay vòng và tách quyền theo vai trò.
+Never put Cassandra secrets, backup storage passwords, or KMS tokens inside `application.yml` committed to source control. Applications and migration/backup jobs should fetch credentials from a secret manager with rotation and role-based separation.
 
-## 11. Vận hành và quan sát chính sách xóa
+## 11. Operating and Observing Deletion Policies
 
-Một dashboard chỉ theo dõi độ trễ CQL sẽ không cho biết người dùng có còn tồn tại trong backup hay không. Cần kết hợp số liệu của workflow xóa và quản trị bản sao:
+A dashboard tracking only CQL latency will not tell you whether a deleted user still exists in backups. Combine deletion-workflow metrics with copy governance:
 
-| Chỉ số/trạng thái đề xuất | Câu hỏi vận hành |
+| Suggested Metric / Status | Operational Question |
 | --- | --- |
-| Số yêu cầu xóa mới và tồn đọng theo tuổi | Có yêu cầu nào vượt mốc xử lý không? |
-| Số bước xóa thành công/thất bại theo bảng và downstream | Tầng nào đang chặn hoàn tất? |
-| Thời gian từ nhận yêu cầu đến chặn truy cập | Người dùng còn được phục vụ dữ liệu bao lâu? |
-| Thời gian đến khi xác nhận live deletion | Có đường ghi/đọc/replica nào chưa xử lý? |
-| Trạng thái repair, node down, cảnh báo tombstone | Có nguy cơ dữ liệu cũ tái xuất hiện hoặc đọc quá chậm? |
-| Inventory snapshot/backup và ngày hết retention | Có bản sao nào đã quá hạn nhưng chưa tiêu hủy? |
-| Lần test restore/replay erasure ledger gần nhất | Quy trình phục hồi có tái xuất hiện dữ liệu đã xóa không? |
-| Số lần retry, timeout và hàng đợi xóa | Workflow có đang gây quá tải Cassandra? |
+| New deletion requests and backlog age | Are any requests breaching processing SLAs? |
+| Successful/failed delete steps per table and downstream | Which layer is blocking completion? |
+| Time from request intake to access revocation | How long can the user still be served data? |
+| Time until live-deletion verification | Are any write/read paths or replicas still pending? |
+| Repair status, down nodes, tombstone warnings | Is there risk of zombie data or severely degraded reads? |
+| Snapshot/backup inventory and retention expiry dates | Are any copies overdue for destruction? |
+| Latest restore + erasure-ledger replay test | Does recovery reintroduce deleted data? |
+| Retry counts, timeouts, and deletion queue depth | Is the deletion workflow overloading Cassandra? |
 
-Các tên metric nếu tự định nghĩa nên được ghi rõ là **metric ứng dụng**, không giả định Cassandra hoặc Spring Boot tự xuất sẵn những biểu đồ này.
+Custom metric names should be clearly marked as **application metrics**—do not assume Cassandra or Spring Boot exports these dashboards out of the box.
 
-### Cảnh báo vận hành quan trọng
+### Critical Operational Alerts
 
-- Replica down lâu hơn khoảng an toàn của lịch repair/tombstone là dấu hiệu cần xử lý; không đợi tới khi data zombie đã xuất hiện.
-- Snapshot hoặc object backup tồn tại sau mốc retention phải có cảnh báo và người chịu trách nhiệm; việc xóa đối tượng backup phải tính cả phiên bản object, replication và chính sách lưu giữ bất biến.
-- Một migration thay đổi `default_time_to_live` có thể làm khác vòng đời của những lần ghi sau; cần theo dõi drift giữa schema, code ghi dữ liệu và chính sách retention.
-- Tốc độ sinh tombstone tăng mạnh có thể làm chậm truy vấn. Không giải quyết bằng việc xóa tombstone sớm một cách thiếu kiểm soát; xem lại schema, TTL, compaction và lịch repair.
-- Job xóa hàng loạt cần giới hạn concurrency, batch/bucket theo partition key, deadline và backpressure để không làm gián đoạn lưu lượng chính.
+- A replica staying down longer than the repair/tombstone safety window requires action—do not wait until zombie data appears.
+- Snapshots or backup objects surviving past retention require alerts and an owner; deleting backup objects must account for object versioning, cross-region replication, and immutable retention locks.
+- A migration changing `default_time_to_live` can alter lifecycles for future writes; monitor drift between schemas, write code, and retention policies.
+- Spiking tombstone creation rates can slow queries. Never resolve this by recklessly purging tombstones early; review schemas, TTLs, compaction, and repair schedules.
+- Bulk deletion jobs need concurrency limits, partition-key batching/bucketing, deadlines, and backpressure so primary traffic is not disrupted.
 
-## 12. Kiểm thử từ API đến backup và phục hồi
+## 12. Testing from API to Backups and Recovery
 
-### 12.1. Unit test cho quy tắc chính sách
+### 12.1. Unit Tests for Policy Rules
 
-Không cần Cassandra để kiểm tra: loại dữ liệu nào có TTL bao lâu, trường hợp yêu cầu xóa hợp lệ, ngoại lệ giữ lại dữ liệu theo quy định, lệnh nào cần thực hiện ở từng bảng, trạng thái workflow hoặc cách xử lý retry.
+You do not need Cassandra to test: which data classes get which TTLs, valid deletion-request validation, regulatory retention exceptions, required per-table commands, workflow state machines, or retry logic.
 
-Ví dụ test nghiệp vụ: nhận hai yêu cầu có cùng `deletionRequestId` thì chỉ có một workflow; khi quyền tài khoản đã bị thu hồi, yêu cầu ghi sự kiện mới bị từ chối. Những điều này phải được thực thi ở service/port, không dựa vào database tự đoán.
+Example business tests: receiving two requests with the same `deletionRequestId` triggers only one workflow; once an account is revoked, new event writes are rejected. Enforce these at services/ports rather than relying on the database to guess.
 
-### 12.2. Integration test với Cassandra thật
+### 12.2. Integration Tests with Real Cassandra
 
-Dùng Testcontainers hoặc cụm thử nghiệm có schema tương thích production để kiểm chứng:
+Use Testcontainers or a test cluster matching production schemas to verify:
 
-1. Ghi session với `USING TTL`, đọc được trước khi hết hạn; theo dõi bằng cơ chế chờ có thời hạn trong test, không giả định độ chính xác mili giây.
-2. Gọi `DELETE` theo đầy đủ khóa; các truy vấn chính không còn trả dữ liệu theo consistency đã cấu hình.
-3. Đặt dữ liệu ở nhiều bảng denormalized; thực hiện workflow xóa và xác nhận từng đường truy vấn cần được bảo vệ.
-4. Khi một bước bị timeout, workflow không đánh dấu hoàn tất sai; retry có kiểm soát vẫn giữ ID yêu cầu.
-5. Xác minh các trường có TTL khác nhau và cập nhật sau ghi hành xử đúng chính sách dự kiến.
+1. Write a session with `USING TTL`, verify it reads before expiry; use bounded test waiting rather than assuming millisecond precision.
+2. Execute `DELETE` with the full key; primary queries stop returning data at the configured consistency level.
+3. Seed data across multiple denormalized tables; run the deletion workflow and verify every protected query path.
+4. When one step times out, the workflow does not falsely mark completion; controlled retries preserve the request ID.
+5. Verify fields with differing TTLs and post-write updates behave per expected policy.
 
-Cassandra một node **không chứng minh** an toàn tombstone khi replica mất kết nối hoặc quy tắc repair trên cụm nhiều replica; những điều này cần kịch bản tích hợp nhiều node/topology phù hợp.
+Single-node Cassandra **does not prove** tombstone safety during replica outages or multi-replica repair behavior; those require multi-node test scenarios with suitable topologies.
 
-### 12.3. Test backup và restore
+### 12.3. Backup and Restore Tests
 
-Bài test then chốt:
+Essential test:
 
 ```text
-T0: tạo user A với hồ sơ và sự kiện
-T1: tạo backup B1
-T2: nhận và hoàn tất yêu cầu xóa user A trên live cluster
-T3: restore B1 vào môi trường cách ly
-T4: replay yêu cầu xóa sau T1 từ ledger đáng tin cậy
-T5: kiểm tra mọi đường đọc quan trọng không còn user A
-T6: chỉ khi PASS mới kết thúc bài test restore
+T0: create user A with profile and events
+T1: create backup B1
+T2: receive and complete deletion request for user A on live cluster
+T3: restore B1 into an isolated environment
+T4: replay deletions after T1 from the trusted erasure ledger
+T5: verify all critical read paths no longer return user A
+T6: pass the restore test only when verified clean
 ```
 
-Tách bài test chức năng xóa dữ liệu đang phục vụ khỏi việc **xác nhận backup đã hết vòng đời**. Kiểm tra tiêu hủy backup cần bằng chứng từ kho backup, object versioning, bản sao xuyên vùng và khóa mã hóa; test đọc Cassandra sau `DELETE` không thể chứng minh điều này.
+Separate functional live-deletion tests from **verifying backup end-of-life**. Verifying backup destruction requires evidence from the backup store, object versioning, cross-region copies, and encryption keys; Cassandra reads after `DELETE` cannot prove this.
 
-## 13. Các hiểu lầm nguy hiểm và cách sửa
+## 13. Dangerous Misconceptions and Corrections
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “`repository.deleteById` đã xóa sạch mọi byte.” | Nó yêu cầu xóa logic ở Cassandra; SSTable, replica và backup có vòng đời riêng. |
-| “TTL hết hạn là đáp ứng mọi yêu cầu xóa cá nhân.” | TTL hết hiệu lực trên dữ liệu được ghi; yêu cầu xóa sớm, bảng khác và backup phải xử lý riêng. |
-| “Đặt `gc_grace_seconds = 0` sẽ xóa nhanh và an toàn.” | Có thể tạo nguy cơ dữ liệu cũ xuất hiện lại nếu replica/repair không bảo đảm. |
-| “`LOCAL_QUORUM` nghĩa là dữ liệu đã biến mất khỏi mọi replica.” | Nó là mức xác nhận/đọc-ghi trong datacenter, không phải chứng nhận xóa vật lý hoặc backup. |
-| “Không query thấy dữ liệu thì snapshot cũng sạch.” | Snapshot có thể giữ SSTable chụp trước lúc xóa. |
-| “Backup được mã hóa nên không cần thời hạn lưu.” | Người giữ khóa vẫn có thể giải mã; mã hóa và retention là hai yêu cầu riêng. |
-| “Restore backup cũ là trở lại trạng thái đúng.” | Có thể khôi phục cả dữ liệu đã được yêu cầu xóa sau mốc backup; phải replay erasure ledger. |
-| “Xóa một entity là xóa hết dữ liệu người dùng.” | Cassandra không cascade tự động sang các bảng denormalized, cache hoặc hệ thống ngoài. |
+| "`repository.deleteById` wiped every byte clean." | It issues a logical delete in Cassandra; SSTables, replicas, and backups have separate lifecycles. |
+| "TTL expiry satisfies all personal-data deletion requests." | TTL expires written cells; early deletion requests, other tables, and backups must be handled separately. |
+| "Setting `gc_grace_seconds = 0` deletes faster and safely." | Risks resurrecting stale data if replicas/repairs are not guaranteed. |
+| "`LOCAL_QUORUM` means data vanished from every replica." | It is a datacenter read/write quorum level, not proof of physical or backup erasure. |
+| "If queries return nothing, snapshots are clean too." | Snapshots can retain SSTables captured before deletion. |
+| "Backups are encrypted so retention limits aren't needed." | Anyone holding keys can still decrypt; encryption and retention are separate requirements. |
+| "Restoring an old backup restores the right state." | It can resurrect data deleted after the backup timestamp; you must replay the erasure ledger. |
+| "Deleting one entity deletes all user data." | Cassandra never cascades automatically to denormalized tables, caches, or external systems. |
 
-## 14. Checklist triển khai chính sách xóa trong Spring Data Cassandra
+## 14. Checklist for Implementing Deletion Policies in Spring Data Cassandra
 
-1. Có inventory dữ liệu theo chủ thể, mục đích, bảng/partition, hệ thống thứ cấp và bản sao backup.
-2. Có chính sách riêng cho live data, TTL, backup retention, ngoại lệ hợp lệ và quyền truy cập bản sao.
-3. CQL `DELETE` hoặc `repository.deleteById` dùng đúng khóa; API kiểm soát quyền tenant/user trước khi xóa.
-4. TTL được áp nhất quán ở mọi đường ghi phù hợp và kiểm thử việc cập nhật có làm thay đổi thời hạn lưu hay không.
-5. Có kế hoạch repair, giám sát replica và xử lý tombstone; không rút `gc_grace_seconds` chỉ để đẩy nhanh việc dọn dữ liệu.
-6. Khi xóa nhiều bảng/partition, workflow có request ID, trạng thái từng đích, retry hữu hạn và chặn tái tạo dữ liệu từ consumer.
-7. Có inventory snapshot, incremental backup, export, CDC, object versioning và thời điểm hết retention.
-8. Backup được bảo vệ bằng phân quyền, mã hóa và quản trị khóa phù hợp, có quy trình tiêu hủy được kiểm chứng.
-9. Restore bắt đầu trong môi trường cách ly và áp lại yêu cầu xóa xảy ra sau thời điểm backup trước khi mở lưu lượng.
-10. Có test unit cho policy, integration test trên Cassandra thật, test cụm nhiều replica khi cần và diễn tập restore có replay yêu cầu xóa.
-11. Theo dõi số yêu cầu tồn đọng, mốc xác nhận xóa logic, tình trạng backup và sự cố dữ liệu xuất hiện lại; báo cáo trung thực mức độ hoàn tất.
+1. Maintain a data inventory by subject, purpose, table/partition, secondary systems, and backup copies.
+2. Define separate policies for live data, TTLs, backup retention, approved exceptions, and copy access controls.
+3. CQL `DELETE` or `repository.deleteById` uses exact keys; APIs check tenant/user permissions before deleting.
+4. TTLs are applied consistently across all relevant write paths, with tests verifying whether updates extend retention.
+5. Repair plans, replica monitoring, and tombstone handling are in place; never lower `gc_grace_seconds` solely to speed up cleanup.
+6. For multi-table/multi-partition deletions, workflows track request IDs, per-target status, bounded retries, and consumer write-back prevention.
+7. Maintain inventories of snapshots, incremental backups, exports, CDC, object versioning, and retention expirations.
+8. Backups are protected by least-privilege RBAC, encryption, and key management, with verified destruction procedures.
+9. Restores start in isolated environments and replay post-backup deletion requests before accepting traffic.
+10. Test suites include policy unit tests, real Cassandra integration tests, multi-replica tests where needed, and restore drills with deletion replay.
+11. Track backlogs, logical-deletion verification milestones, backup compliance, and zombie-data incidents; report completion status honestly.
 
-**Nguyên tắc ghi nhớ:** `TTL` quản lý thời gian sống của dữ liệu được ghi; `DELETE` ghi nhận việc xóa trên Cassandra; `repair/compaction` quyết định khả năng hội tụ và thu hồi dữ liệu trong các replica đang hoạt động; còn `snapshot/backup/restore` có vòng đời độc lập. Một chính sách xóa đáng tin cậy phải bao trùm cả bốn lớp và nêu rõ trạng thái đã đạt tới, thay vì xem một phản hồi thành công từ repository là bằng chứng đã xóa dữ liệu khỏi mọi bản sao.
+**Principle to remember:** `TTL` governs the lifetime of written data; `DELETE` records logical deletion in Cassandra; `repair/compaction` determines convergence and storage reclamation in live replicas; and `snapshot/backup/restore` have independent lifecycles. A trustworthy deletion policy must cover all four layers and state clearly which milestone has been achieved, rather than treating a successful repository call as proof that data has been erased from every copy.

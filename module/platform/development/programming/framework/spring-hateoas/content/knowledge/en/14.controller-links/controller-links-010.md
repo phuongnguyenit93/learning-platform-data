@@ -1,25 +1,25 @@
-# Giữ link không phụ thuộc hard-code
+# Keeping Links Free from Hardcoding
 
-Trong REST API, client nên nhận URI từ các liên kết hypermedia mà server công bố. Ở phía server, các liên kết nội bộ nên được tạo dựa trên mapping của controller thay vì lặp lại chuỗi đường dẫn trong assembler hoặc service. Spring HATEOAS hỗ trợ việc này bằng `linkTo(...)` và `methodOn(...)`: ứng dụng mô tả controller method cùng tham số, thư viện đọc mapping Spring MVC và tạo URI tương ứng.
+In a REST API, clients should obtain URIs from hypermedia links published by the server. On the server side, internal links should be generated from controller mappings instead of repeating path strings in assemblers or services. Spring HATEOAS supports this via `linkTo(...)` and `methodOn(...)`: the application describes the controller method along with arguments, and the library reads Spring MVC mappings and builds the corresponding URI.
 
-Ví dụ, khi nhiều nơi trong ứng dụng tự tạo đường dẫn `"/orders/" + id`, việc đổi mapping từ `/orders/{id}` sang `/api/orders/{id}` đòi hỏi tìm và sửa mọi chuỗi đã sao chép. Nếu link được tạo từ mapping controller, chỉ cần cập nhật mapping ở một nơi; các link sinh ra từ mapping mới sẽ theo thay đổi đó.
+For example, when multiple places in an application manually build the path `"/orders/" + id`, changing the mapping from `/orders/{id}` to `/api/orders/{id}` requires finding and updating every duplicated string. If links are built from controller mappings, you only update the mapping in one place; links generated from the new mapping automatically follow that change.
 
-Bài học này giải thích cách loại bỏ URI hard-code khỏi quá trình tạo hypermedia, tổ chức link trong `RepresentationModelAssembler`, xử lý path variable và query parameter, phân biệt URI nội bộ với liên kết ngoài, và kiểm thử để phát hiện link bị lệch khỏi controller.
+This lesson explains how to eliminate hardcoded URIs from hypermedia generation, organize links inside `RepresentationModelAssembler`, handle path variables and query parameters, distinguish internal URIs from external links, and write tests to catch links drifting from controllers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các chuỗi URI bị lặp và rủi ro khi route thay đổi.
-- Dùng `linkTo(Controller.class)` cho mapping cấp controller.
-- Dùng `linkTo(methodOn(Controller.class).method(args))` cho endpoint cụ thể.
-- Tạo link self, collection và hành động theo mapping Spring MVC.
-- Tập trung logic tạo link trong assembler để các response nhất quán.
-- Giữ query parameter, path variable và context path chính xác.
-- Xử lý link đến hệ thống ngoài bằng cấu hình thay vì giả định chúng thuộc controller nội bộ.
-- Kiểm thử href và relation để bảo vệ hợp đồng hypermedia.
+- Identify duplicated URI strings and the risks when routes change.
+- Use `linkTo(Controller.class)` for controller-level mappings.
+- Use `linkTo(methodOn(Controller.class).method(args))` for specific endpoints.
+- Build self, collection, and action links from Spring MVC mappings.
+- Centralize link-building logic in an assembler for consistent responses.
+- Keep query parameters, path variables, and context paths accurate.
+- Handle links to external systems via configuration instead of assuming they belong to internal controllers.
+- Test hrefs and relations to protect the hypermedia contract.
 
-## 1. Vấn đề của URI hard-code
+## 1. The Problem with Hardcoded URIs
 
-Giả sử một ứng dụng quản lý đơn hàng có controller:
+Suppose an order management application has a controller:
 
 ~~~java
 @RestController
@@ -33,51 +33,51 @@ public class OrderController {
 }
 ~~~
 
-Một assembler có thể tự ghép URI:
+An assembler might concatenate the URI manually:
 
 ~~~java
 String href = "/orders/" + order.getId();
 Link self = Link.of(href).withSelfRel();
 ~~~
 
-Đoạn mã này hoạt động khi route đang là `/orders/{id}`. Tuy nhiên, path đã được định nghĩa ở controller và lại được sao chép trong assembler. Nếu có thêm service, mapper hoặc controller khác cũng ghép cùng đường dẫn, ứng dụng có nhiều nguồn sự thật cho một route.
+This snippet works while the route is `/orders/{id}`. However, the path is already defined on the controller and then duplicated in the assembler. If additional services, mappers, or other controllers also concatenate the same path, the application ends up with multiple sources of truth for a single route.
 
-Những vấn đề thường xuất hiện:
+Common issues that arise:
 
-- Route thay đổi nhưng một số chuỗi cũ không được cập nhật.
-- Có endpoint sử dụng prefix khác, ví dụ `/api/v2`, trong khi assembler vẫn phát đường dẫn cũ.
-- Path variable bị ghép sai hoặc thiếu URL encoding.
-- Link self và link hành động không thống nhất giữa các response.
-- Test kiểm tra dữ liệu nhưng không phát hiện href trỏ đến endpoint không còn tồn tại.
+- Routes change while some old strings remain un-updated.
+- Endpoints adopt a different prefix, such as `/api/v2`, while assemblers still emit the old path.
+- Path variables are concatenated incorrectly or lack URL encoding.
+- Self links and action links become inconsistent across responses.
+- Tests verify data payloads without catching hrefs pointing to endpoints that no longer exist.
 
-Vấn đề không nằm ở việc chuỗi URI luôn sai. Một URI cố định có thể hợp lý khi nó là định danh của tài nguyên ngoài hoặc một endpoint được cấu hình từ môi trường. Rủi ro xuất hiện khi một đường dẫn nội bộ do controller quản lý bị sao chép thành nhiều chuỗi hard-code.
+The problem is not that string URIs are always wrong. A fixed URI can make sense when it identifies an external resource or an environment-configured endpoint. The risk arises when an internal path managed by a controller gets duplicated as multiple hardcoded strings.
 
-## 2. Dùng mapping của controller làm nguồn tạo link
+## 2. Using Controller Mappings as the Source for Link Creation
 
-Spring HATEOAS cung cấp `WebMvcLinkBuilder` để tạo link từ mapping Spring MVC.
+Spring HATEOAS provides `WebMvcLinkBuilder` to build links from Spring MVC mappings.
 
-Hai hàm thường dùng:
+Two commonly used methods:
 
-- `linkTo(...)` tạo link builder từ controller class hoặc method mapping.
-- `methodOn(...)` mô tả một lời gọi đến phương thức controller và các tham số của nó.
+- `linkTo(...)` creates a link builder from a controller class or method mapping.
+- `methodOn(...)` describes an invocation on a controller method and its arguments.
 
-Import tĩnh:
+Static imports:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-### 2.1. Link đến mapping cấp controller
+### 2.1. Linking to a Controller-Level Mapping
 
-Khi muốn liên kết đến collection hoặc entry point của controller, có thể dùng controller class:
+When linking to a controller's collection or entry point, you can use the controller class:
 
 ~~~java
 Link orders = linkTo(OrderController.class)
     .withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-Nếu controller có mapping cấp lớp:
+If the controller has a class-level mapping:
 
 ~~~java
 @RequestMapping("/orders")
@@ -86,13 +86,13 @@ public class OrderController {
 }
 ~~~
 
-link được tạo từ mapping đó trong ngữ cảnh request hiện tại. Cách này phù hợp khi mapping cấp lớp chính là URI collection mà API muốn công bố.
+the link is built from that mapping in the current request context. This works well when the class-level mapping itself is the collection URI the API wants to expose.
 
-Nếu controller có path variable ở cấp lớp, chẳng hạn `/customers/{customerId}/orders`, chỉ truyền class có thể không đủ để điền giá trị biến. Khi cần một URI cụ thể, hãy dùng method mapping có tham số và `methodOn(...)`.
+If the controller has a class-level path variable, such as `/customers/{customerId}/orders`, passing the class alone may not suffice to populate the variable value. When a concrete URI is needed, use a parameterized method mapping with `methodOn(...)`.
 
-### 2.2. Link đến một phương thức cụ thể
+### 2.2. Linking to a Specific Method
 
-Mẫu phổ biến để tạo link self:
+Common pattern for creating a self link:
 
 ~~~java
 Link self = linkTo(
@@ -100,21 +100,21 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Spring HATEOAS kết hợp:
+Spring HATEOAS combines:
 
-1. Mapping cấp lớp của `OrderController`.
-2. Mapping cấp phương thức `one(...)`.
-3. Giá trị `orderId` được truyền vào lời gọi mô phỏng.
+1. The class-level mapping of `OrderController`.
+2. The method-level mapping of `one(...)`.
+3. The `orderId` value passed into the simulated call.
 
-Nếu route đổi từ `/orders/{id}` thành `/api/orders/{id}`, link được tạo từ mapping mới sau khi controller được cập nhật. Assembler không phải biết hoặc lưu chuỗi path đó.
+If the route changes from `/orders/{id}` to `/api/orders/{id}`, links are generated from the new mapping once the controller is updated. The assembler does not need to know or store that path string.
 
-`methodOn(...)` không gọi phương thức controller để chạy nghiệp vụ. Nó tạo proxy và ghi nhận phương thức cùng tham số để Spring HATEOAS phân tích mapping. Không đặt thao tác ghi dữ liệu hoặc side effect trong biểu thức này.
+`methodOn(...)` does not invoke the controller method to execute business logic. It creates a proxy and records the method and arguments so Spring HATEOAS can analyze the mapping. Do not place data writes or side effects inside this expression.
 
-## 3. Refactor từ ghép chuỗi sang linkTo
+## 3. Refactoring from String Concatenation to linkTo
 
-Xét hai cách tạo link đến cùng một đơn hàng.
+Compare two ways of building links to the same order.
 
-**Cách ghép URI thủ công**
+**Manual URI concatenation**
 
 ~~~java
 Link self = Link.of(
@@ -126,9 +126,9 @@ Link cancel = Link.of(
 ).withRel("cancel");
 ~~~
 
-Đường dẫn `/orders` và cấu trúc `/{id}/cancellation` bị lặp trong code tạo link.
+The `/orders` path and `/{id}/cancellation` structure are duplicated in link-building code.
 
-**Cách dùng controller mapping**
+**Using controller mappings**
 
 ~~~java
 Link self = linkTo(
@@ -140,11 +140,11 @@ Link cancel = linkTo(
 ).withRel("cancel");
 ~~~
 
-Cả hai link được tạo từ mapping của các phương thức `one` và `cancel`. Khi route thay đổi, mapping controller là nơi cần cập nhật.
+Both links are generated from the mappings of the `one` and `cancel` methods. When routes change, the controller mapping is the single place to update.
 
-### 3.1. Mapping cần có trên controller method
+### 3.1. Required Mappings on Controller Methods
 
-Ví dụ đầy đủ:
+Complete example:
 
 ~~~java
 @RestController
@@ -165,15 +165,15 @@ public class OrderController {
 }
 ~~~
 
-Các annotation `@GetMapping` và `@PostMapping` định nghĩa route mà link builder đọc. Tên tham số trong `methodOn` phải khớp với chữ ký Java; tên trong `@PathVariable("id")` xác định rõ placeholder được điền.
+The `@GetMapping` and `@PostMapping` annotations define the routes that the link builder reads. Parameter types/positions in `methodOn` must match the Java signature; the name in `@PathVariable("id")` explicitly identifies the placeholder to fill.
 
-Link cơ bản chứa relation và href. Relation `cancel` cho biết ý nghĩa nghiệp vụ; href trỏ đến endpoint. Client vẫn cần tuân theo hợp đồng HTTP của endpoint, trong ví dụ này là POST. Nếu cần mô tả method, content type hoặc cấu trúc body cho client, có thể bổ sung affordance và định dạng hypermedia phù hợp.
+A basic link contains a relation and an href. The `cancel` relation conveys business meaning; the href points to the endpoint. Clients still need to follow the endpoint's HTTP contract, which in this example is POST. If you need to describe the method, content type, or body structure for clients, add affordances and an appropriate hypermedia format.
 
-## 4. Tập trung việc tạo link trong assembler
+## 4. Centralizing Link Creation in an Assembler
 
-Nếu nhiều endpoint trả về cùng một loại tài nguyên, hãy tạo link tại một assembler dùng chung. Điều này tránh việc mỗi controller tự xây một biến thể URI khác nhau.
+If multiple endpoints return the same resource type, build links in a shared assembler. This prevents each controller from constructing a slightly different URI variant.
 
-Giả sử API công bố DTO:
+Suppose the API exposes a DTO:
 
 ~~~java
 public record OrderRepresentation(
@@ -183,7 +183,7 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Assembler chuyển đối tượng miền thành `EntityModel`:
+The assembler converts the domain object into an `EntityModel`:
 
 ~~~java
 @Component
@@ -217,17 +217,17 @@ public class OrderModelAssembler
 }
 ~~~
 
-Assembler có ba trách nhiệm:
+The assembler has three responsibilities:
 
-- Chuyển dữ liệu miền thành DTO công khai.
-- Tạo link self và collection từ controller mapping.
-- Thêm link nghiệp vụ khi điều kiện của tài nguyên cho phép.
+- Convert domain data into the public DTO.
+- Build self and collection links from controller mappings.
+- Add business action links when the resource's state permits.
 
-Link `cancel` được tạo từ mapping của `cancel(...)`. Điều kiện `canBeCancelled()` quyết định liệu hành động có được công bố trong biểu diễn hiện tại hay không.
+The `cancel` link is built from the mapping of `cancel(...)`. The `canBeCancelled()` condition decides whether the action is advertised in the current representation.
 
-### 4.1. Controller sử dụng assembler
+### 4.1. Controller Using the Assembler
 
-Controller trả về biểu diễn đã được assembler tạo:
+The controller returns the representation built by the assembler:
 
 ~~~java
 @RestController
@@ -265,7 +265,7 @@ public class OrderController {
 }
 ~~~
 
-Các import chính:
+Key imports:
 
 ~~~java
 import java.math.BigDecimal;
@@ -287,11 +287,11 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Các kiểu `Order` và `OrderService` là thành phần miền của ví dụ. Trong dự án thực tế, thay chúng bằng model và service tương ứng. Controller điều phối HTTP, service thực thi nghiệp vụ, assembler xây dựng biểu diễn.
+The `Order` and `OrderService` types are illustrative domain components. In a real project, replace them with the corresponding model and service. The controller coordinates HTTP, the service executes business logic, and the assembler builds representations.
 
-### 4.2. CollectionModel cũng nên lấy link từ mapping
+### 4.2. CollectionModel Should Also Derive Links from Mappings
 
-Link self của collection có thể được tạo từ phương thức `all()`:
+The collection's self link can be built from the `all()` method:
 
 ~~~java
 CollectionModel<EntityModel<OrderRepresentation>> result =
@@ -299,21 +299,21 @@ CollectionModel<EntityModel<OrderRepresentation>> result =
         .add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ~~~
 
-Nếu controller thay đổi mapping collection, link self được cập nhật theo. Khi collection hỗ trợ filter, sort hoặc phân trang, method signature cần nhận các tham số tương ứng và lời gọi `methodOn(...)` phải truyền các giá trị hiện tại.
+If the controller changes its collection mapping, the self link updates accordingly. When a collection supports filtering, sorting, or pagination, the method signature should accept those parameters and the `methodOn(...)` call must pass the current values.
 
-Với phân trang Spring Data, `PagedResourcesAssembler` thường phù hợp hơn việc tự tạo từng link trang. Nó có thể tạo link điều hướng dựa trên request hiện tại và metadata của `Page`.
+With Spring Data pagination, `PagedResourcesAssembler` is usually a better fit than building each page link manually. It can generate navigation links based on the current request and `Page` metadata.
 
-## 5. Tránh hard-code query parameter
+## 5. Avoiding Hardcoded Query Parameters
 
-URI hard-code có thể xuất hiện cả ở phần query string:
+Hardcoded URIs can also appear in query strings:
 
 ~~~java
 String href = "/orders?status=" + status + "&sort=" + sort;
 ~~~
 
-Cách này dễ gặp lỗi khi giá trị có ký tự đặc biệt, khi tên query parameter thay đổi hoặc khi bổ sung filter mới.
+This approach is error-prone when values contain special characters, when query parameter names change, or when new filters are added.
 
-Khai báo endpoint:
+Endpoint declaration:
 
 ~~~java
 @GetMapping("/search")
@@ -324,7 +324,7 @@ public CollectionModel<EntityModel<OrderRepresentation>> search(
 }
 ~~~
 
-Tạo link theo mapping và tham số:
+Building links from the mapping and parameters:
 
 ~~~java
 Link search = linkTo(
@@ -332,17 +332,17 @@ Link search = linkTo(
 ).withRel("search");
 ~~~
 
-Import cho tham số truy vấn:
+Import for query parameters:
 
 ~~~java
 import org.springframework.web.bind.annotation.RequestParam;
 ~~~
 
-Spring HATEOAS đọc `@RequestParam` và đưa các giá trị vào query string. URI được tạo theo mapping thực tế, giảm việc lặp tên parameter và xử lý encode thủ công.
+Spring HATEOAS reads `@RequestParam` and places values into the query string. The URI is generated according to the actual mapping, reducing parameter name duplication and manual encoding.
 
-### 5.1. Giữ filter và sort trong link self
+### 5.1. Preserving Filter and Sort in the Self Link
 
-Nếu response đang đại diện cho collection đã lọc, link self cần phản ánh đúng điều kiện đó:
+If the response represents a filtered collection, the self link must accurately reflect those criteria:
 
 ~~~java
 Link self = linkTo(
@@ -350,13 +350,13 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Không tạo link self trỏ đến collection mặc định nếu response đang chứa một tập kết quả đã lọc. Với link next, giữ các điều kiện lọc và sort đang áp dụng. Client theo href nguyên vẹn thay vì tự nối thêm query parameter.
+Do not create a self link pointing to the default collection when the response holds a filtered result set. For next links, preserve active filter and sort parameters. Clients follow the href as-is instead of manually appending query parameters.
 
-### 5.2. Phân trang
+### 5.2. Pagination
 
-Với controller nhận `Pageable`, có thể dùng:
+For a controller accepting `Pageable`, you can use:
 
-Đây là biến thể của phương thức `all()` ở mục 4.1: dùng chữ ký có `Pageable` và trả về `PagedModel` thay cho phiên bản collection không phân trang. Trong cùng controller, chỉ khai báo một handler cho cùng route và HTTP method, trừ khi có điều kiện mapping để phân biệt rõ.
+This is a variant of the `all()` method in section 4.1: using a signature with `Pageable` and returning `PagedModel` instead of the unpaginated collection version. Within the same controller, declare only one handler for the same route and HTTP method unless mapping conditions distinguish them clearly.
 
 ~~~java
 @GetMapping
@@ -369,7 +369,7 @@ public PagedModel<EntityModel<OrderRepresentation>> all(
 }
 ~~~
 
-Các kiểu liên quan đến phân trang:
+Pagination-related types:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -378,13 +378,13 @@ import org.springframework.data.web.PagedResourcesAssembler;
 import org.springframework.hateoas.PagedModel;
 ~~~
 
-`PagedResourcesAssembler` tạo các link first, prev, next và last dựa trên request và kết quả trang. Cách này giúp tránh hard-code `?page=...` và giảm nguy cơ làm mất sort hoặc filter khi client chuyển trang.
+`PagedResourcesAssembler` builds first, prev, next, and last links from the request and page results. This avoids hardcoding `?page=...` and reduces the risk of losing sort or filter parameters when clients change pages.
 
-## 6. Dùng relation ổn định, không nhầm relation với URI
+## 6. Using Stable Relations, Not Confusing Relations with URIs
 
-Loại bỏ URI hard-code không có nghĩa là bỏ qua relation. Relation cho biết link có ý nghĩa gì; href là địa chỉ được tạo từ mapping.
+Eliminating hardcoded URIs does not mean ignoring relations. A relation tells what a link means; an href is the address generated from a mapping.
 
-Ví dụ:
+Example:
 
 ~~~java
 model.add(
@@ -403,15 +403,15 @@ model.add(
 );
 ~~~
 
-Các relation trong ví dụ:
+Relations in the example:
 
-| Relation | Ý nghĩa |
+| Relation | Meaning |
 |---|---|
-| `self` | Đơn hàng hiện tại |
-| `collection` | Collection chứa đơn hàng |
-| `cancel` | Điểm vào yêu cầu hủy đơn hàng |
+| `self` | The current order |
+| `collection` | The collection containing the order |
+| `cancel` | Entry point to request order cancellation |
 
-`self` và `collection` có thể dùng hằng số chuẩn từ `IanaLinkRelations`. Relation nghiệp vụ như `cancel` cần được định nghĩa rõ trong hợp đồng API. Có thể tập trung custom relation thành hằng số trong một lớp chuyên trách để tránh lỗi chính tả:
+`self` and `collection` can use standard constants from `IanaLinkRelations`. Business relations like `cancel` should be clearly defined in the API contract. You can centralize custom relations as constants in a dedicated class to avoid typos:
 
 ~~~java
 public final class OrderRelations {
@@ -423,7 +423,7 @@ public final class OrderRelations {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 model.add(
@@ -432,15 +432,15 @@ model.add(
 );
 ~~~
 
-Hằng số relation giúp tránh lặp tên quan hệ. Nó không thay thế việc tạo href từ controller mapping.
+Relation constants prevent repeating relation names. They do not replace generating hrefs from controller mappings.
 
-Client nên tìm link bằng relation và sử dụng href do server cung cấp. Client không nên tự ghép `/orders/` với ID hoặc suy luận endpoint cancel từ trạng thái đơn hàng.
+Clients should look up links by relation and use the href provided by the server. Clients should not concatenate `/orders/` with an ID or infer the cancel endpoint from order status.
 
-## 7. URI nội bộ và link đến hệ thống bên ngoài
+## 7. Internal URIs and Links to External Systems
 
-`linkTo(methodOn(...))` phù hợp với endpoint thuộc ứng dụng Spring MVC hiện tại. Không phải mọi link đều thuộc một controller nội bộ.
+`linkTo(methodOn(...))` is suited for endpoints belonging to the current Spring MVC application. Not every link belongs to an internal controller.
 
-Ví dụ, đơn hàng có thể liên kết đến trang hỗ trợ của nhà cung cấp hoặc một dịch vụ thanh toán bên ngoài. Với loại link này, URI có thể được lấy từ cấu hình:
+For example, an order may link to a supplier's support page or an external payment service. For this kind of link, the URI can be sourced from configuration:
 
 ~~~yaml
 integration:
@@ -448,7 +448,7 @@ integration:
     status-uri: https://payments.example.com/status
 ~~~
 
-Đọc cấu hình vào properties class và tạo link:
+Read the configuration into a properties class and create the link:
 
 ~~~java
 Link paymentStatus = Link.of(
@@ -456,20 +456,20 @@ Link paymentStatus = Link.of(
 ).withRel("payment-status");
 ~~~
 
-Không hard-code URL theo môi trường trong assembler. Dùng cấu hình cho domain bên ngoài, vì địa chỉ có thể khác giữa local, staging và production.
+Do not hardcode environment-specific URLs in assemblers. Use configuration for external domains, since addresses can differ across local, staging, and production.
 
-Cần phân biệt:
+Distinguish between:
 
-- Route nội bộ của Spring MVC: tạo từ `linkTo(methodOn(...))`.
-- Entry point nội bộ ở cấp controller: tạo từ `linkTo(Controller.class)`.
-- URI dịch vụ ngoài: lấy từ cấu hình hoặc discovery mechanism phù hợp.
-- URI do nghiệp vụ cung cấp: kiểm tra và áp dụng chính sách tin cậy trước khi công bố.
+- Internal Spring MVC routes: build from `linkTo(methodOn(...))`.
+- Internal controller-level entry points: build from `linkTo(Controller.class)`.
+- External service URIs: obtain from configuration or an appropriate discovery mechanism.
+- Business-supplied URIs: validate and apply trust policies before publishing.
 
-Không nên ép URI ngoài vào một controller nội bộ chỉ để dùng link builder. Chọn cơ chế theo nguồn sở hữu URI.
+Do not force an external URI onto an internal controller just to use the link builder. Choose the mechanism based on who owns the URI.
 
-## 8. Context path, API prefix và reverse proxy
+## 8. Context Path, API Prefix, and Reverse Proxy
 
-Một ứng dụng có thể được triển khai ở nhiều địa chỉ:
+An application can be deployed at multiple addresses:
 
 ~~~text
 Local:       http://localhost:8080/orders
@@ -477,9 +477,9 @@ Staging:     https://staging.example.com/api/orders
 Production:  https://api.example.com/v2/orders
 ~~~
 
-Nếu assembler hard-code `https://staging.example.com/api/orders`, link sẽ sai trong production. Khi link được tạo từ mapping controller, path cấp ứng dụng được quản lý tại controller và URI tuyệt đối được dựng theo request hiện tại.
+If an assembler hardcodes `https://staging.example.com/api/orders`, the link will be wrong in production. When links are built from controller mappings, application-level paths are managed on the controller and absolute URIs are constructed from the current request.
 
-Ví dụ controller có prefix:
+Example controller with a prefix:
 
 ~~~java
 @RequestMapping("/api/v2/orders")
@@ -488,27 +488,27 @@ public class OrderController {
 }
 ~~~
 
-Link:
+The link:
 
 ~~~java
 linkTo(methodOn(OrderController.class).one(id)).withSelfRel();
 ~~~
 
-sẽ phản ánh mapping mới. Không cần chép `/api/v2/orders` vào assembler.
+will reflect the new mapping. There is no need to copy `/api/v2/orders` into the assembler.
 
-### 8.1. Forwarded headers
+### 8.1. Forwarded Headers
 
-Khi ứng dụng chạy sau reverse proxy, request nội bộ có thể có scheme hoặc host khác địa chỉ công khai. Nếu link builder nhìn thấy thông tin nội bộ, URI tuyệt đối có thể chứa host hoặc scheme sai.
+When the application runs behind a reverse proxy, internal requests may have a different scheme or host than the public address. If the link builder sees internal details, absolute URIs may contain the wrong host or scheme.
 
-Cấu hình proxy và ứng dụng để xử lý forwarded headers như `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto` và prefix tương ứng. Chỉ tin các header này từ proxy được kiểm soát. Sau đó kiểm thử link trong cấu hình triển khai thực tế.
+Configure the proxy and application to process forwarded headers such as `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and corresponding prefixes. Only trust these headers from controlled proxies. Then test links in the actual deployment configuration.
 
-### 8.2. Context path và mapping controller là hai phần riêng
+### 8.2. Context Path and Controller Mapping Are Separate
 
-Context path là tiền tố triển khai của ứng dụng; mapping controller là route do ứng dụng khai báo. Link builder sử dụng request context và mapping để dựng URI. Cần kiểm tra trường hợp proxy thêm hoặc loại bỏ prefix để bảo đảm href công khai có thể truy cập được.
+The context path is the application's deployment prefix; the controller mapping is the route declared by the application. The link builder uses both the request context and the mapping to construct URIs. Check cases where a proxy adds or strips prefixes to ensure public hrefs remain reachable.
 
-## 9. Kiểm thử để phát hiện link bị hard-code
+## 9. Testing to Catch Hardcoded Links
 
-Kiểm thử hypermedia nên xác nhận relation và href được tạo đúng. Ví dụ, endpoint chi tiết trả về link self, collection và cancel:
+Hypermedia tests should verify that relations and hrefs are built properly. For example, a detail endpoint returns self, collection, and cancel links:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -539,7 +539,7 @@ class OrderControllerTest {
 }
 ~~~
 
-Fixture `cancellableOrder(id)` là hàm dựng dữ liệu kiểm thử của ứng dụng. Các import thường dùng:
+The `cancellableOrder(id)` fixture is a test data helper in the application. Common imports:
 
 ~~~java
 import java.util.UUID;
@@ -561,91 +561,90 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-### 9.1. Kiểm thử khi mapping thay đổi
+### 9.1. Testing When Mappings Change
 
-Để xác nhận link không phụ thuộc chuỗi path cũ, có thể đổi mapping cấp lớp trong controller, ví dụ từ `/orders` sang `/api/orders`, rồi cập nhật request test và kỳ vọng href:
+To verify links do not depend on old path strings, you can change the class-level mapping in the controller, e.g., from `/orders` to `/api/orders`, then update the test request and expected href:
 
 ~~~java
 .andExpect(jsonPath("$._links.self.href")
     .value(endsWith("/api/orders/" + id)));
 ~~~
 
-Nếu link được tạo từ `linkTo(methodOn(...))`, href sẽ được dựng từ mapping mới. Một chuỗi `"/orders/" + id` bị bỏ sót trong assembler sẽ làm test thất bại.
+If links are generated via `linkTo(methodOn(...))`, the href will be built from the new mapping. Any leftover `"/orders/" + id` string in the assembler will cause the test to fail.
 
-### 9.2. Kiểm thử link hành động theo trạng thái
+### 9.2. Testing State-Based Action Links
 
-Khi đơn hàng không thể hủy, relation cancel không nên xuất hiện:
+When an order cannot be cancelled, the cancel relation should not appear:
 
 ~~~java
 .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Endpoint cancel vẫn phải kiểm tra quyền và trạng thái ở server. Kiểm thử sự vắng mặt của link xác nhận client được cung cấp đúng khả năng; nó không thay thế kiểm thử bảo vệ endpoint.
+The cancel endpoint must still enforce permissions and state on the server. Testing the absence of the link confirms the client is offered the right capabilities; it does not replace testing endpoint protection.
 
-### 9.3. Kiểm thử query parameter
+### 9.3. Testing Query Parameters
 
-Với collection có filter, kiểm tra link self giữ lại điều kiện:
+For filtered collections, verify that the self link preserves the criteria:
 
 ~~~java
 .andExpect(jsonPath("$._links.self.href")
     .value(containsString("status=OPEN")));
 ~~~
 
-Nếu giá trị có ký tự cần encode, hãy phân tích URI và query parameter trong test thay vì phụ thuộc vào một chuỗi encode duy nhất. Có thể kiểm tra link next giữ filter và sort khi dùng phân trang.
+If values contain characters that need encoding, parse the URI and query parameters in the test rather than relying on a single encoded string. You can verify that next links retain filters and sorts when using pagination.
 
-### 9.4. Kiểm thử tích hợp qua proxy
+### 9.4. Integration Testing Through a Proxy
 
-MockMvc xác nhận mapping, assembler và serialization trong ứng dụng Spring MVC. Nếu hệ thống chạy sau gateway hoặc reverse proxy, bổ sung kiểm thử tích hợp để xác nhận scheme, host, context path và prefix công khai. Kiểm tra href trong response cuối cùng mà client thực sự nhận được.
+MockMvc verifies mappings, assemblers, and serialization within the Spring MVC application. If the system runs behind a gateway or reverse proxy, add integration tests to verify the scheme, host, context path, and public prefix. Inspect the href in the final response that clients actually receive.
 
-## 10. Khi nào vẫn cần URI literal?
+## 10. When Are Literal URIs Still Needed?
 
-Không phải mọi URI literal đều cần loại bỏ. Một số trường hợp có lý do chính đáng:
+Not every literal URI needs to be eliminated. Some cases have valid reasons:
 
-- URI của dịch vụ ngoài được quản lý bằng cấu hình.
-- URI profile hoặc tài liệu hợp đồng đã được công bố.
-- Link đến tài nguyên tĩnh hoặc tài liệu công khai có địa chỉ ổn định.
-- URI được trả về từ một dịch vụ discovery hoặc registry.
+- URIs of external services managed via configuration.
+- Published profile URIs or contract documentation URLs.
+- Links to static resources or public documents with stable addresses.
+- URIs returned from a discovery service or registry.
 
-Điều cần tránh là lặp lại route nội bộ mà controller đã định nghĩa. Nếu một link thuộc mapping Spring MVC, để mapping làm nguồn tạo URI. Nếu URI do hệ thống khác sở hữu, lấy nó từ cấu hình hoặc nguồn dữ liệu có trách nhiệm quản lý địa chỉ.
+What to avoid is duplicating internal routes already defined by a controller. If a link belongs to a Spring MVC mapping, let the mapping serve as the source for generating the URI. If a URI is owned by another system, obtain it from configuration or the source responsible for managing that address.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghép `"/orders/" + id` trong assembler | Link lệch khi route thay đổi | Dùng `linkTo(methodOn(...))` |
-| Sao chép prefix controller vào nhiều lớp | Có nhiều nguồn sự thật cho URI | Để controller mapping quản lý route |
-| Dùng `linkTo(Controller.class)` cho member có ID | Thiếu path variable | Dùng `methodOn(...).method(id)` |
-| Bỏ query parameter khi tạo self/next | Link trỏ đến tập kết quả khác | Truyền tham số hiện tại hoặc dùng PagedResourcesAssembler |
-| Dùng custom relation không ổn định | Client khó diễn giải link | Định nghĩa relation và giữ ngữ nghĩa |
-| Cho rằng link đồng nghĩa được cấp quyền | Request trực tiếp có thể vượt giả định client | Kiểm tra quyền ở endpoint |
-| Dùng linkTo cho URL của dịch vụ ngoài | URI không thuộc mapping hiện tại | Dùng cấu hình hoặc discovery |
-| Không xử lý forwarded headers | Link tuyệt đối có thể dùng host nội bộ | Cấu hình proxy và kiểm thử deploy |
-| Chỉ kiểm tra JSON data | Sai href không được phát hiện | Kiểm thử relation, href và media type |
+| Concatenating `"/orders/" + id` in an assembler | Links break when routes change | Use `linkTo(methodOn(...))` |
+| Duplicating controller prefixes across classes | Multiple sources of truth for URIs | Let controller mappings manage routes |
+| Using `linkTo(Controller.class)` for a member with an ID | Missing path variable | Use `methodOn(...).method(id)` |
+| Dropping query parameters in self/next links | Links point to a different result set | Pass current parameters or use PagedResourcesAssembler |
+| Using unstable custom relations | Clients struggle to interpret links | Define relations and preserve semantics |
+| Treating links as granted permissions | Direct requests can bypass client assumptions | Enforce permissions at the endpoint |
+| Using linkTo for external service URLs | URI does not belong to current mappings | Use configuration or discovery |
+| Ignoring forwarded headers | Absolute links may use an internal host | Configure proxy and test deployments |
+| Asserting only JSON data | Wrong hrefs go undetected | Test relations, hrefs, and media types |
 
-## 12. Quy trình áp dụng
+## 12. Adoption Workflow
 
-Khi refactor một API để tránh hard-code link, thực hiện theo trình tự:
+When refactoring an API to avoid hardcoded links, follow this sequence:
 
-1. Tìm các chuỗi URI nội bộ đang được ghép trong controller, assembler hoặc service.
-2. Xác định controller method sở hữu từng endpoint.
-3. Tạo link bằng `linkTo(Controller.class)` cho mapping cấp controller hoặc `linkTo(methodOn(Controller.class).method(args))` cho endpoint cụ thể.
-4. Chuyển logic tạo link dùng chung vào `RepresentationModelAssembler`.
-5. Giữ relation có ý nghĩa và ổn định; dùng hằng số cho custom relation nếu được lặp lại.
-6. Với filter và sort, truyền các giá trị có hiệu lực vào link self; dùng `PagedResourcesAssembler` cho link phân trang.
-7. Đưa URL dịch vụ ngoài vào cấu hình hoặc discovery mechanism.
-8. Kiểm thử href sau khi đổi mapping, link theo trạng thái, query parameter và media type.
-9. Kiểm tra link tuyệt đối trong môi trường có context path hoặc reverse proxy.
+1. Find internal URI strings currently concatenated in controllers, assemblers, or services.
+2. Identify the controller method that owns each endpoint.
+3. Build links using `linkTo(Controller.class)` for controller-level mappings or `linkTo(methodOn(Controller.class).method(args))` for specific endpoints.
+4. Move shared link-building logic into `RepresentationModelAssembler`.
+5. Keep relations meaningful and stable; use constants for repeated custom relations.
+6. For filtering and sorting, pass active values into the self link; use `PagedResourcesAssembler` for pagination links.
+7. Move external service URLs into configuration or a discovery mechanism.
+8. Test hrefs after mapping changes, state-based links, query parameters, and media types.
+9. Verify absolute links in environments with context paths or reverse proxies.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Giữ link không phụ thuộc hard-code nghĩa là dùng mapping Spring MVC làm nguồn tạo URI cho các endpoint nội bộ. `linkTo(Controller.class)` tạo link đến mapping cấp controller; `linkTo(methodOn(Controller.class).method(args))` tạo link đến phương thức cụ thể với path variable và query parameter. Tập trung cách tạo link trong `RepresentationModelAssembler` giúp các response cùng loại có relation và href nhất quán.
+Keeping links free from hardcoding means using Spring MVC mappings as the source for generating URIs for internal endpoints. `linkTo(Controller.class)` creates links to controller-level mappings; `linkTo(methodOn(Controller.class).method(args))` creates links to specific methods with path variables and query parameters. Centralizing link creation in `RepresentationModelAssembler` ensures responses of the same type share consistent relations and hrefs.
 
-URI literal vẫn phù hợp với tài nguyên ngoài hoặc địa chỉ do cấu hình quản lý. Với route nội bộ, dùng controller mapping, kiểm thử href khi route thay đổi và để client điều hướng theo relation cùng href mà server công bố. Server vẫn phải kiểm tra quyền và quy tắc nghiệp vụ ở endpoint đích.
+Literal URIs remain appropriate for external resources or addresses managed by configuration. For internal routes, rely on controller mappings, test hrefs when routes change, and let clients navigate via the relations and hrefs published by the server. The server must still enforce permissions and business rules at the target endpoint.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference — Building Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder): tạo link từ Spring MVC mapping.
-- [Spring HATEOAS API — WebMvcLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html): API `linkTo(...)` và các overload.
-- [Spring HATEOAS API — RepresentationModelAssembler](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html): chuyển đổi đối tượng thành biểu diễn hypermedia.
-- [Spring Framework — Request Mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): khai báo mapping cho controller và handler method.
-
+- [Spring HATEOAS Reference — Building Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder): building links from Spring MVC mappings.
+- [Spring HATEOAS API — WebMvcLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html): `linkTo(...)` API and overloads.
+- [Spring HATEOAS API — RepresentationModelAssembler](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html): converting objects into hypermedia representations.
+- [Spring Framework — Request Mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): declaring mappings for controllers and handler methods.

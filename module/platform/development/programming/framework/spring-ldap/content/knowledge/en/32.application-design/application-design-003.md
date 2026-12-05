@@ -1,8 +1,8 @@
-# Chuyển đổi DN và attribute ở một lớp rõ ràng
+# Converting DNs and Attributes in One Clear Layer
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goal
 
-Trong ứng dụng sử dụng **Spring LDAP**, dữ liệu của directory được tổ chức theo **Distinguished Name (DN)**, **Relative Distinguished Name (RDN)**, **objectClass** và các **attribute**. Ví dụ một nhân viên có thể nằm ở DN:
+In an application using **Spring LDAP**, directory data is organized by **Distinguished Name (DN)**, **Relative Distinguished Name (RDN)**, **objectClass**, and **attributes**. For example, an employee entry might live at the DN:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
@@ -15,18 +15,18 @@ mail: lan@example.org
 entryUUID: 7cf6b3cd-7d9e-4ae7-a938-8ed53b0b10d3
 ~~~
 
-Ứng dụng lại cần các khái niệm như **DirectoryPerson**, **DirectorySubject**, tên hiển thị và email. Những lớp thực hiện nghiệp vụ không nên phải biết **ou=people**, tên attribute **cn**, cách đọc **javax.naming.directory.Attributes**, hoặc cách xây dựng LDAP filter.
+Meanwhile, the application needs concepts such as **DirectoryPerson**, **DirectorySubject**, display name, and email. Classes executing business logic should not have to know **ou=people**, the **cn** attribute name, how to read **javax.naming.directory.Attributes**, or how to build an LDAP filter.
 
-Một lỗi thiết kế phổ biến là chuyển đổi từng phần ở nhiều nơi: REST controller ghép DN, service đọc **uid**, mapper của ODM xử lý **cn**, một tác vụ đồng bộ riêng xử lý **mail**. Khi schema hoặc vị trí OU thay đổi, những quy tắc ánh xạ này dễ lệch nhau. Giải pháp là **tập trung việc chuyển đổi DN và attribute trong một lớp (hoặc một nhóm lớp nhỏ cùng trách nhiệm) ở tầng LDAP adapter**.
+A common design mistake is performing partial conversions in many places: a REST controller concatenates DNs, a service reads **uid**, an ODM mapper handles **cn**, and a separate sync job processes **mail**. When the schema or OU location changes, these mapping rules easily drift out of sync. The solution is to **centralize DN and attribute conversion in a single class (or a small group of cohesive classes) in the LDAP adapter layer**.
 
-Chủ đề này nằm trong chương **Thiết kế ứng dụng**. Phạm vi là Spring LDAP: có thể dùng **LdapTemplate**, **LdapClient** hoặc ODM để truy cập directory; kết nối thông qua **ContextSource** và áp dụng TLS, xử lý lỗi, pooling, kiểm thử an toàn. Những công nghệ đó phục vụ việc đọc/ghi thư mục; mô hình nghiệp vụ vẫn nên nói bằng ngôn ngữ của ứng dụng.
+This topic belongs to the **Application Design** chapter. The scope is Spring LDAP: you may use **LdapTemplate**, **LdapClient**, or ODM to access the directory; connect via **ContextSource**; and apply TLS, error handling, pooling, and safe testing. Those technologies serve directory reads/writes; the business model should still speak the language of the application.
 
-## 2. Ranh giới chuyển đổi nằm ở đâu?
+## 2. Where Does the Conversion Boundary Sit?
 
 ~~~mermaid
 flowchart LR
     UC["Use case / Domain service"]
-    PORT["DirectoryPersonPort\nJava types thuộc ứng dụng"]
+    PORT["DirectoryPersonPort\nApplication Java types"]
     ADAPTER["SpringLdapPersonAdapter"]
     MAPPER["LdapPersonMapper\nDN + attributes → Java model"]
     TPL["LdapTemplate / LdapClient"]
@@ -40,90 +40,90 @@ flowchart LR
     TPL --> CS --> DIRECTORY
 ~~~
 
-Ba trách nhiệm cần phân biệt:
+Three responsibilities to distinguish:
 
-| Lớp | Trách nhiệm | Kiểu dữ liệu nên thấy |
+| Layer | Responsibility | Data Types It Should See |
 | --- | --- | --- |
-| Domain / application | Kiểm tra quy tắc và điều phối use case | **DirectoryPerson**, **DirectorySubject**, **Optional**, exception ứng dụng |
-| LDAP adapter | Tạo query, tìm entry, gọi sửa/xóa, kiểm soát phạm vi tìm kiếm, phân loại lỗi LDAP | **LdapTemplate**, **LdapQuery**, **Name**, **ModificationItem** |
-| LDAP mapper | Chuyển **DN + attribute** sang model nội bộ; kiểm tra dữ liệu bắt buộc; chuyển kiểu đa trị/nhị phân | **DirContextOperations**, **Attributes**, các kiểu DTO miền ứng dụng |
+| Domain / application | Enforce rules and orchestrate use cases | **DirectoryPerson**, **DirectorySubject**, **Optional**, application exceptions |
+| LDAP adapter | Build queries, search entries, invoke updates/deletes, control search scope, classify LDAP errors | **LdapTemplate**, **LdapQuery**, **Name**, **ModificationItem** |
+| LDAP mapper | Convert **DN + attributes** to internal models; validate required fields; convert multi-valued/binary types | **DirContextOperations**, **Attributes**, application-layer DTOs |
 
-Một thiết kế tốt cho phép thay **uid** bằng **sAMAccountName** hoặc đổi từ OpenLDAP sang Active Directory mà phần lớn thay đổi nằm ở adapter/mapper. Hợp đồng ứng dụng nên trả **DirectorySubject**, không trả **DirContextOperations** hoặc bắt use case tự xử lý **Name**.
+A good design lets you replace **uid** with **sAMAccountName** or switch from OpenLDAP to Active Directory with most changes confined to the adapter/mapper. The application contract should return **DirectorySubject**, not **DirContextOperations**, and must not force use cases to manipulate **Name** directly.
 
-**Lưu ý:** tập trung mapping không có nghĩa tạo một “super mapper” đọc mọi schema và mọi loại entry. Có thể có **LdapPersonMapper**, **LdapGroupMapper** và **LdapOrganizationUnitMapper** riêng, mỗi mapper có cùng quy ước về tên tương đối, null, lỗi và kiểm thử.
+**Note:** centralizing mapping does not mean creating one "super mapper" that reads every schema and every entry type. You can have separate **LdapPersonMapper**, **LdapGroupMapper**, and **LdapOrganizationUnitMapper** classes, each sharing consistent conventions for relative names, nulls, errors, and testing.
 
-## 3. DN, RDN, search base và base DN
+## 3. DN, RDN, Search Base, and Base DN
 
-**DN** định danh vị trí của entry trong Directory Information Tree (DIT). DN gồm các RDN, từ entry đến gốc. Với ví dụ:
+A **DN** identifies an entry's position in the Directory Information Tree (DIT). A DN consists of RDNs from the entry up to the root. For the example:
 
 ~~~text
-DN đầy đủ:     uid=lan,ou=people,dc=example,dc=org
-RDN của entry: uid=lan
+Full DN:       uid=lan,ou=people,dc=example,dc=org
+Entry RDN:     uid=lan
 Search base:   ou=people
 Context base:  dc=example,dc=org
 ~~~
 
-Nếu **ContextSource** đã được cấu hình **base=dc=example,dc=org**, các DN sử dụng trong nhiều thao tác **LdapTemplate** là **tương đối với context base**:
+If **ContextSource** is already configured with **base=dc=example,dc=org**, DNs used in many **LdapTemplate** operations are **relative to the context base**:
 
 ~~~text
 uid=lan,ou=people
 ~~~
 
-Không được tự động gắn **dc=example,dc=org** lần thứ hai vào một DN đã được tính theo context. Tương tự, **LdapQueryBuilder.query().base("ou=people")** chỉ định nhánh tìm kiếm tương đối với base đã cấu hình. Vị trí entry thực tế, search base và relative DN trả về phải được xác nhận bằng integration test, nhất là khi ứng dụng có nhiều **ContextSource**.
+Do not automatically append **dc=example,dc=org** a second time to a DN that is already context-relative. Similarly, **LdapQueryBuilder.query().base("ou=people")** specifies a search branch relative to the configured base. Actual entry locations, search bases, and returned relative DNs must be verified by integration tests, especially when the application uses multiple **ContextSource** beans.
 
-Một phần mềm có thể có nhiều directory source hoặc dùng context base rỗng. Bởi vậy cần định nghĩa rõ tại ranh giới adapter:
+An application may have multiple directory sources or use an empty context base. Therefore, define clearly at the adapter boundary:
 
-- DN dùng để gọi các phương thức trên **LdapTemplate** thuộc phạm vi base nào?
-- DN nhận từ kết quả tìm kiếm là tên tương đối hay tên đầy đủ?
-- Khi tạo entry, RDN mới được gắn với OU ra sao?
-- Khi đổi OU hoặc rename entry, các tham chiếu theo DN cũ được cập nhật thế nào?
+- Which base scope do DNs passed to **LdapTemplate** methods belong to?
+- Are DNs received from search results relative names or full DNs?
+- When creating entries, how is the new RDN attached to the OU?
+- When changing OUs or renaming entries, how are old DN references updated?
 
-**Không tách DN bằng dấu phẩy** để lấy RDN hoặc OU. Giá trị RDN có thể chứa dấu phẩy được escape, dấu bằng, khoảng trắng và thậm chí RDN đa trị. Sử dụng API **javax.naming.Name**, **javax.naming.ldap.LdapName**, **javax.naming.ldap.Rdn** hoặc **LdapNameBuilder**.
+**Do not split a DN by commas** to extract an RDN or OU. RDN values can contain escaped commas, equals signs, spaces, and even multi-valued RDNs. Use **javax.naming.Name**, **javax.naming.ldap.LdapName**, **javax.naming.ldap.Rdn**, or **LdapNameBuilder**.
 
-Ví dụ tạo tên tương đối an toàn:
+Example of safely building a relative name:
 
 ~~~java
 import javax.naming.Name;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-String uid = "lan,project"; // Ví dụ có dấu phẩy trong giá trị.
+String uid = "lan,project"; // Example with a comma in the value.
 Name relativeDn = LdapNameBuilder.newInstance()
         .add("ou", "people")
         .add("uid", uid)
         .build();
 
-// RDN uid được escape đúng, không tạo thêm nhánh LDAP ngoài ý định.
+// The uid RDN is properly escaped without creating an unintended LDAP branch.
 ~~~
 
-Khi dùng **entry.getDn()** từ **DirContextOperations**, nên giữ đối tượng **Name** bên trong adapter trong lúc xử lý thay vì tự ghép lại DN từ **uid**. Entry có thể được đổi tên, chuyển OU hoặc dùng RDN khác với thuộc tính đăng nhập.
+When calling **entry.getDn()** on **DirContextOperations**, keep the **Name** object inside the adapter during processing rather than rebuilding the DN from **uid**. An entry might be renamed, moved across OUs, or use an RDN attribute different from the login attribute.
 
-### DN có phải định danh nghiệp vụ bất biến?
+### Is a DN an Immutable Business Identifier?
 
-Không nên mặc định như vậy. Đổi OU và rename làm DN đổi. Với dữ liệu cần liên kết dài hạn, ưu tiên một định danh ổn định do directory cung cấp, ví dụ **entryUUID** trong nhiều hệ thống OpenLDAP hoặc **objectGUID** trong Active Directory. Cần gắn thêm **directory source ID** để tránh va chạm giữa các nguồn. Việc xóa/tạo lại hoặc migration directory vẫn có thể thay định danh, nên phải có chính sách đối soát.
+You should not assume so. Moving OUs and renaming entries change the DN. For data requiring long-term links, prefer a stable identifier provided by the directory, such as **entryUUID** in many OpenLDAP systems or **objectGUID** in Active Directory. Attach a **directory source ID** as well to prevent collisions across sources. Deletions/re-creations or directory migrations can still alter identifiers, so a reconciliation policy is required.
 
-## 4. Attribute không phải lúc nào cũng là một chuỗi
+## 4. Attributes Are Not Always Single Strings
 
-LDAP schema quy định tên, cú pháp, số lượng giá trị, cách so sánh, điều kiện bắt buộc và quyền truy cập attribute. Trong Java, các giá trị có thể xuất hiện qua **DirContextOperations**, **Attributes/Attribute** và các kiểu dữ liệu khác nhau.
+The LDAP schema defines an attribute's name, syntax, value cardinality, matching rules, required constraints, and access permissions. In Java, values can surface through **DirContextOperations**, **Attributes/Attribute**, and diverse data types.
 
-| Kiểu dữ liệu LDAP | Ví dụ | Quy tắc mapping |
+| LDAP Data Type | Example | Mapping Rule |
 | --- | --- | --- |
-| Một chuỗi | **uid**, **cn**, **mail** theo schema được chọn | Chuẩn hóa khoảng trắng theo yêu cầu nghiệp vụ; kiểm tra thuộc tính bắt buộc |
-| Nhiều giá trị | **member**, **uniqueMember**, đôi khi **memberOf** | Đọc collection, không phụ thuộc thứ tự LDAP trả về |
-| DN nằm trong attribute | **member: uid=lan,ou=people,...** | Parse thành **LdapName** khi cần thao tác cấu trúc; không tách bằng dấu phẩy |
-| Nhị phân | **objectGUID**, chứng chỉ, ảnh | Lấy **byte[]** và mã hóa rõ ràng; không ép sang String tùy tiện |
-| Operational attribute | **entryUUID**, **modifyTimestamp** | Có thể cần yêu cầu cụ thể trong danh sách attribute và quyền đọc |
-| Thiếu attribute | **mail** chưa có giá trị | Phân biệt optional và dữ liệu không hợp lệ |
-| Attribute có tên khác theo server | **uid** so với **sAMAccountName** | Tập trung quy tắc chọn/mapping ở adapter |
+| Single string | **uid**, **cn**, **mail** per the chosen schema | Normalize whitespace per business rules; validate required attributes |
+| Multi-valued | **member**, **uniqueMember**, sometimes **memberOf** | Read as a collection; do not rely on LDAP return order |
+| DN inside an attribute | **member: uid=lan,ou=people,...** | Parse into **LdapName** when structural inspection is needed; never split on commas |
+| Binary | **objectGUID**, certificates, photos | Retrieve **byte[]** and encode explicitly; never cast arbitrarily to String |
+| Operational attribute | **entryUUID**, **modifyTimestamp** | May need explicit inclusion in the requested attribute list and read permissions |
+| Missing attribute | **mail** has no value yet | Distinguish optional absence from invalid data |
+| Server-specific attribute names | **uid** vs. **sAMAccountName** | Centralize selection/mapping rules in the adapter |
 
-Đừng cho rằng mọi attribute đều có một giá trị, hoặc **memberOf** xuất hiện sẵn trên tất cả LDAP server. Một số schema lưu group membership ở entry nhóm, không ở entry người dùng; nested group lại đòi truy vấn bổ sung và chính sách riêng.
+Do not assume every attribute is single-valued, or that **memberOf** is automatically present on all LDAP servers. Some schemas store group membership on group entries rather than user entries; nested groups require additional queries and explicit policies.
 
-Một mapper cần nhất quán về ba trường hợp: **attribute có giá trị**, **attribute không tồn tại** và **attribute hiện diện nhưng sai kiểu/sai schema**. Không nên biến tất cả thành chuỗi rỗng vì sẽ che giấu vấn đề dữ liệu.
+A mapper must be consistent across three cases: **attribute has a value**, **attribute is absent**, and **attribute is present with the wrong type or schema violation**. Do not collapse all of them into an empty string, as that hides data problems.
 
-## 5. Định nghĩa hợp đồng ở phía ứng dụng
+## 5. Defining the Contract on the Application Side
 
-Ví dụ minh họa sử dụng Java 17 và Spring LDAP. Các khai báo **public** đặt trong file Java riêng đúng theo package tương ứng.
+The illustrative example uses Java 17 and Spring LDAP. Each **public** declaration goes into a separate Java file matching its package.
 
-**DirectorySubject** là khóa tham chiếu tách biệt với DN:
+**DirectorySubject** is a reference key decoupled from the DN:
 
 ~~~java
 // domain/DirectorySubject.java
@@ -136,13 +136,13 @@ public record DirectorySubject(String sourceId, String objectId) {
         Objects.requireNonNull(sourceId);
         Objects.requireNonNull(objectId);
         if (sourceId.isBlank() || objectId.isBlank()) {
-            throw new IllegalArgumentException("DirectorySubject không hợp lệ");
+            throw new IllegalArgumentException("DirectorySubject is invalid");
         }
     }
 }
 ~~~
 
-**DirectoryPerson** biểu diễn dữ liệu ứng dụng cần:
+**DirectoryPerson** represents the data the application needs:
 
 ~~~java
 // domain/DirectoryPerson.java
@@ -156,7 +156,7 @@ public record DirectoryPerson(
 ) {}
 ~~~
 
-**Port** khai báo thao tác, không cho tầng ứng dụng nhìn thấy DN:
+The **port** declares operations without exposing DNs to the application layer:
 
 ~~~java
 // application/DirectoryPersonPort.java
@@ -171,11 +171,11 @@ public interface DirectoryPersonPort {
 }
 ~~~
 
-Ví dụ dùng **login** cho tra cứu theo yêu cầu người dùng, nhưng sau khi tìm entry, adapter giữ **DN được trả về** để sửa đúng entry đó. Một API ghi nghiêm ngặt hơn có thể sử dụng **DirectorySubject** thay login nhằm tránh rủi ro login bị đổi/tái sử dụng giữa hai bước.
+The example uses **login** for user-driven lookups, but after locating the entry, the adapter retains the **returned DN** to modify that exact entry. A stricter write API can accept **DirectorySubject** instead of login to reduce the risk of a login being changed or reused between steps.
 
-## 6. Một mapper chịu trách nhiệm chuyển DN và thuộc tính
+## 6. A Mapper Dedicated to Converting DNs and Attributes
 
-Giả sử directory là OpenLDAP với schema **inetOrgPerson**, search base **ou=people** và operational attribute **entryUUID**. Ta tạo một kiểu **LocatedPerson** chỉ dùng nội bộ hạ tầng, giữ **Name** để thao tác entry mà không phơi ra port.
+Assume the directory is OpenLDAP with the **inetOrgPerson** schema, search base **ou=people**, and operational attribute **entryUUID**. We create an infrastructure-internal type **LocatedPerson** that retains **Name** to operate on the entry without exposing it through the port.
 
 ~~~java
 // infrastructure/ldap/LocatedPerson.java
@@ -187,7 +187,7 @@ import javax.naming.Name;
 record LocatedPerson(Name relativeDn, DirectoryPerson person) {}
 ~~~
 
-Mapper đọc thuộc tính, phát hiện entry thiếu trường bắt buộc và xây dựng **DirectoryPerson**:
+The mapper reads attributes, detects missing required fields, and constructs **DirectoryPerson**:
 
 ~~~java
 // infrastructure/ldap/LdapPersonMapper.java
@@ -226,7 +226,7 @@ public final class LdapPersonMapper implements ContextMapper<LocatedPerson> {
         String value = entry.getStringAttribute(attributeName);
         if (value == null || value.isBlank()) {
             throw new InvalidDirectoryEntryException(
-                    "Thiếu attribute bắt buộc: " + attributeName);
+                    "Missing required attribute: " + attributeName);
         }
         return value;
     }
@@ -251,19 +251,19 @@ public final class InvalidDirectoryEntryException
 }
 ~~~
 
-Điểm quan trọng của mapper:
+Key properties of the mapper:
 
-1. **Tên LDAP tập trung tại một chỗ:** **uid**, **cn**, **mail**, **entryUUID** chỉ được diễn giải theo schema trong adapter và mapper.
-2. **Field bắt buộc được kiểm tra:** không trả một người dùng với subject ID trống chỉ vì directory trả response thiếu attribute.
-3. **Field tùy chọn có trạng thái rõ:** ví dụ trả **null** cho displayName/email vắng mặt; có thể dùng một value object hoặc **Optional** tại lớp ánh xạ cao hơn nếu convention dự án yêu cầu.
-4. **Không phụ thuộc DN để định danh domain:** **Name** nằm trong **LocatedPerson** package-private, còn **DirectoryPerson** chỉ mang khóa tham chiếu bền vững.
-5. **Không lấy thứ tự và kiểu dữ liệu làm giả định:** mapper chuỗi này thích hợp cho attribute đơn trị; attribute đa trị/nhị phân cần mapper riêng.
+1. **LDAP names are centralized in one place:** **uid**, **cn**, **mail**, and **entryUUID** are interpreted according to the schema solely inside the adapter and mapper.
+2. **Required fields are validated:** never return a user with a blank subject ID just because the directory returned a response missing an attribute.
+3. **Optional fields have explicit representation:** for example, returning **null** for an absent displayName/email; you can use a value object or **Optional** at a higher mapping layer if project conventions require it.
+4. **Domain identity does not depend on DN:** **Name** stays inside package-private **LocatedPerson**, while **DirectoryPerson** carries only the durable reference key.
+5. **No assumptions about ordering or data types:** this string mapper suits single-valued attributes; multi-valued or binary attributes need dedicated mappers.
 
-Trong sản phẩm thật, **SOURCE_ID** nên đến từ cấu hình định danh **một directory cụ thể**, không nhất thiết hard-code. Khi ứng dụng đọc nhiều directory, mỗi adapter nhận ID từ cấu hình và dùng ID đó làm namespace cho khóa.
+In production, **SOURCE_ID** should come from configuration identifying **a specific directory**, rather than being hard-coded. When an application reads from multiple directories, each adapter receives its ID from configuration and uses it as the key namespace.
 
-## 7. Adapter tạo truy vấn, mapper chuyển kết quả
+## 7. The Adapter Builds Queries; the Mapper Converts Results
 
-Adapter Spring LDAP nhận **LdapTemplate** từ cấu hình **ContextSource**, dùng **LdapQueryBuilder** để tra cứu và gọi **LdapPersonMapper** cho phần chuyển đổi:
+The Spring LDAP adapter receives **LdapTemplate** from the **ContextSource** configuration, uses **LdapQueryBuilder** for lookups, and delegates conversion to **LdapPersonMapper**:
 
 ~~~java
 // infrastructure/ldap/SpringLdapPersonAdapter.java
@@ -301,12 +301,12 @@ public class SpringLdapPersonAdapter implements DirectoryPersonPort {
     @Override
     public void replaceEmail(String login, String email) {
         if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException("Email không được rỗng");
+            throw new IllegalArgumentException("Email must not be blank");
         }
-        // Kiểm tra quyền sửa email thuộc use case; ở đây chỉ ghi LDAP.
+        // Permission checks for editing email belong to the use case; this layer only writes to LDAP.
         LocatedPerson located = findEntry(login)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Không tìm thấy tài khoản để cập nhật"));
+                        "Account to update not found"));
 
         ModificationItem[] changes = {
                 new ModificationItem(
@@ -318,7 +318,7 @@ public class SpringLdapPersonAdapter implements DirectoryPersonPort {
 
     private Optional<LocatedPerson> findEntry(String login) {
         if (login == null || login.isBlank()) {
-            throw new IllegalArgumentException("Login không được rỗng");
+            throw new IllegalArgumentException("Login must not be blank");
         }
         LdapQuery query = LdapQueryBuilder.query()
                 .base("ou=people")
@@ -328,14 +328,14 @@ public class SpringLdapPersonAdapter implements DirectoryPersonPort {
         List<LocatedPerson> matches = ldap.search(query, mapper);
         if (matches.size() > 1) {
             throw new IllegalStateException(
-                    "Nhiều LDAP entry khớp cùng một login");
+                    "Multiple LDAP entries matched the same login");
         }
         return matches.stream().findFirst();
     }
 }
 ~~~
 
-**Luồng dữ liệu** tại ranh giới:
+**Data flow** at the boundary:
 
 ~~~mermaid
 sequenceDiagram
@@ -351,40 +351,40 @@ sequenceDiagram
     Adapter-->>App: Optional<DirectoryPerson>
 ~~~
 
-**Quan trọng:** phương thức **replaceEmail** thực hiện tìm-đọc-ghi trong các thao tác riêng, nên entry có thể bị rename/di chuyển hoặc nội dung thay đổi giữa hai bước. LDAP có thể trả lỗi entry không tồn tại ở bước ghi. Với cập nhật yêu cầu chống ghi đè, dùng cơ chế điều kiện/locking được directory hỗ trợ hoặc kiểm tra version phù hợp, không tự giả định có transaction xuyên hai request LDAP. Khi thao tác ghi theo danh tính ổn định, cân nhắc tra cứu DN mới theo subject ID hoặc xử lý conflict/race và retry một cách có kiểm soát.
+**Important:** **replaceEmail** performs search-read-write across separate operations, so the entry could be renamed/moved or modified between steps. LDAP may return an entry-not-found error during the write step. For updates that must guard against overwrites, use conditional/locking mechanisms supported by the directory or appropriate version checks rather than assuming a transaction spans two LDAP requests. When writing by stable identity, consider re-looking up the current DN by subject ID or handling conflicts/races and retries in a controlled manner.
 
-Mã minh họa tập trung vào mapping. Trong triển khai thực tế cần phân loại exception Spring LDAP, giới hạn số kết quả tìm kiếm, đặt timeout và kiểm tra server schema; không nuốt lỗi kết nối thành **Optional.empty()**.
+The sample code focuses on mapping. In a real implementation, classify Spring LDAP exceptions, limit search result counts, set timeouts, and validate against the server schema; never swallow connection failures into **Optional.empty()**.
 
-## 8. Phân biệt DN escaping và filter escaping
+## 8. Distinguishing DN Escaping from Filter Escaping
 
-Hai loại đầu vào nhìn giống nhau nhưng có **ngữ pháp và quy tắc escaping khác nhau**:
+The two types of input look similar but have **different grammars and escaping rules**:
 
-| Ngữ cảnh | Ví dụ | API phù hợp |
+| Context | Example | Appropriate API |
 | --- | --- | --- |
-| Dựng DN/RDN | uid có dấu phẩy, dấu bằng, khoảng trắng | **LdapNameBuilder**, **LdapName**, **Rdn** |
-| Dựng điều kiện tìm kiếm | Giá trị uid có dấu sao, ngoặc, backslash | **LdapQueryBuilder.where(...).is(value)** |
-| Ghi attribute | Đặt giá trị **mail** vào entry | **ModificationItem**, **DirContextOperations** |
-| Parse DN từ attribute nhóm | **member=uid=lan,...** | **new LdapName(value)** với xử lý lỗi cú pháp |
+| Building a DN/RDN | A uid containing a comma, equals sign, or space | **LdapNameBuilder**, **LdapName**, **Rdn** |
+| Building a search condition | A uid value containing asterisks, parentheses, or backslashes | **LdapQueryBuilder.where(...).is(value)** |
+| Writing an attribute | Setting the **mail** value on an entry | **ModificationItem**, **DirContextOperations** |
+| Parsing a DN from a group attribute | **member=uid=lan,...** | **new LdapName(value)** with syntax error handling |
 
-**Không làm như sau:**
+**Do not do this:**
 
 ~~~java
-// Không an toàn: đầu vào từ người dùng được nối trực tiếp vào filter.
+// Unsafe: user input is concatenated directly into the filter.
 String filter = "(uid=" + login + ")";
 
-// Sai về kiến trúc: lớp domain phải đoán cấu trúc DN.
+// Architecturally wrong: the domain layer has to guess the DN structure.
 String dn = "uid=" + login + ",ou=people,dc=example,dc=org";
 ~~~
 
-**Làm như sau:**
+**Do this instead:**
 
 ~~~java
-// Query builder escape giá trị cần tìm theo cú pháp LDAP filter.
+// Query builder escapes the search value according to LDAP filter syntax.
 LdapQuery query = LdapQueryBuilder.query()
         .base("ou=people")
         .where("uid").is(login);
 
-// Name builder escape giá trị RDN theo cú pháp LDAP DN.
+// Name builder escapes the RDN value according to LDAP DN syntax.
 javax.naming.Name relativeDn = org.springframework.ldap.support
         .LdapNameBuilder.newInstance()
         .add("ou", "people")
@@ -392,13 +392,13 @@ javax.naming.Name relativeDn = org.springframework.ldap.support
         .build();
 ~~~
 
-Tên attribute như **uid**, **mail**, search base và loại thao tác nên do ứng dụng cấu hình xác định trước; không để client tùy ý truyền tên thuộc tính hoặc raw filter. Việc escape giúp bảo vệ cú pháp, nhưng **không thay thế** chính sách giới hạn phạm vi tìm kiếm, kiểm tra quyền, rate limit hoặc ACL của LDAP server.
+Attribute names like **uid** and **mail**, search bases, and operation types should be predetermined by application configuration; never let clients pass arbitrary attribute names or raw filters. Escaping protects syntax, but it **does not replace** search-scope limits, permission checks, rate limits, or LDAP server ACLs.
 
-Khi cần so sánh DN, hãy dùng **Name/LdapName** thay vì so sánh hai chuỗi biểu diễn không chuẩn hóa. Kết quả so sánh vẫn phải tôn trọng matching rule và các yêu cầu schema/server cụ thể; so sánh cú pháp DN trong Java không tự quyết định hai entry là cùng một principal bất biến.
+When comparing DNs, use **Name/LdapName** instead of comparing unnormalized strings. Comparison results must still respect matching rules and specific schema/server requirements; syntactic DN comparison in Java alone does not guarantee two entries represent the same immutable principal.
 
-## 9. Xử lý đa trị và nhị phân tại cùng ranh giới
+## 9. Handling Multi-Valued and Binary Attributes at the Same Boundary
 
-Mapper cho LDAP group hoặc các thuộc tính nhiều giá trị cần trả về một cấu trúc rõ ràng, thường là **Set** khi thứ tự không có nghĩa.
+A mapper for LDAP groups or multi-valued attributes must return a clear structure, usually a **Set** when order has no meaning.
 
 ~~~java
 import java.util.Arrays;
@@ -407,7 +407,7 @@ import java.util.stream.Collectors;
 import org.springframework.ldap.core.DirContextOperations;
 
 static Set<String> groupDns(DirContextOperations entry) {
-    // "memberOf" chỉ có trên các server/schema hỗ trợ thuộc tính này.
+    // "memberOf" is only available on servers/schemas that support this attribute.
     String[] values = entry.getStringAttributes("memberOf");
     if (values == null) {
         return Set.of();
@@ -417,9 +417,9 @@ static Set<String> groupDns(DirContextOperations entry) {
 }
 ~~~
 
-Khi cần kiểm tra cấu trúc mỗi DN của thành viên, parse từng chuỗi bằng **LdapName** và phân loại lỗi cú pháp. Không dùng **split(",")**. Nếu ứng dụng cần ánh xạ group thành role, hãy đặt quy tắc group→role tại **application policy** hoặc lớp chuyên trách về phân quyền; mapper chỉ chuyển và kiểm tra dữ liệu directory.
+When you need to inspect the structure of each member DN, parse each string with **LdapName** and classify syntax errors. Never use **split(",")**. If the application needs to map groups to roles, place group→role rules in an **application policy** or dedicated authorization layer; the mapper only converts and validates directory data.
 
-Với **objectGUID** trong Active Directory, attribute thường là nhị phân. Đừng gọi **String.valueOf(byte[])** hoặc giả định có thể chuyển byte thành UUID trực tiếp theo thứ tự byte chuẩn. Một cách lưu khóa opaque mà không suy diễn ý nghĩa byte là **Base64 URL-safe**, kèm source ID:
+For **objectGUID** in Active Directory, the attribute is typically binary. Do not call **String.valueOf(byte[])** or assume bytes can be converted directly into a UUID using standard byte order. One way to store an opaque key without interpreting byte semantics is **URL-safe Base64**, paired with the source ID:
 
 ~~~java
 import java.util.Base64;
@@ -433,7 +433,7 @@ static String opaqueBinaryId(Attributes attributes, String name)
     if (attribute == null || attribute.size() != 1
             || !(attribute.get() instanceof byte[] bytes)) {
         throw new IllegalArgumentException(
-                "Attribute nhị phân không hợp lệ: " + name);
+                "Invalid binary attribute: " + name);
     }
     return Base64.getUrlEncoder()
             .withoutPadding()
@@ -441,21 +441,21 @@ static String opaqueBinaryId(Attributes attributes, String name)
 }
 ~~~
 
-Một hệ thống muốn hiển thị **objectGUID** thành định dạng GUID chuẩn cần quy tắc diễn giải byte-order của Active Directory; đây là mapping khác với mã hóa opaque. Bất kể dùng cách nào, **định dạng lưu trữ phải ổn định theo thời gian** và được kiểm thử bằng mẫu nhị phân thật. Khi đọc ảnh hoặc certificate, nên cân nhắc kích thước dữ liệu và chỉ yêu cầu attribute đó trong query thực sự cần.
+A system that wants to display **objectGUID** in standard GUID format needs Active Directory's byte-order interpretation rules; that is a different mapping from opaque encoding. Regardless of the approach, the **storage format must stay stable over time** and be tested with real binary samples. When reading photos or certificates, consider payload sizes and request those attributes only in queries that genuinely need them.
 
-## 10. Chuyển đổi khi ghi: ngữ nghĩa thay thế, thêm và xóa
+## 10. Converting on Write: Replace, Add, and Remove Semantics
 
-Chuyển từ mô hình ứng dụng sang LDAP không chỉ là đổi tên trường. **Schema** và loại cập nhật phải rõ ràng:
+Translating from the application model to LDAP is not just renaming fields. The **schema** and update operation type must be explicit:
 
-| Nhu cầu ứng dụng | LDAP operation thường dùng | Chú ý |
+| Application Need | Common LDAP Operation | Notes |
 | --- | --- | --- |
-| Đặt email mới | **REPLACE_ATTRIBUTE mail** | Email hợp lệ theo nghiệp vụ; kiểm tra ACL/schema |
-| Thêm một thành viên vào group | **ADD_ATTRIBUTE member** | Kiểu thành viên có thể là DN, group schema quyết định |
-| Gỡ một thành viên cụ thể | **REMOVE_ATTRIBUTE member** | Không xóa toàn bộ các thành viên |
-| Xóa giá trị tùy chọn | Xóa attribute/giá trị theo operation phù hợp | Không coi **null**, chuỗi trống và xóa là giống nhau |
-| Đổi tên hoặc chuyển OU | **rename** / modDN trên entry | DN thay đổi; kiểm tra quyền và các tham chiếu liên quan |
+| Set a new email | **REPLACE_ATTRIBUTE mail** | Valid email per business rules; check ACL/schema |
+| Add a member to a group | **ADD_ATTRIBUTE member** | Member syntax may be a DN, governed by group schema |
+| Remove a specific member | **REMOVE_ATTRIBUTE member** | Do not wipe out all other members |
+| Clear an optional value | Remove attribute/value with the right operation | Do not treat **null**, empty string, and deletion as identical |
+| Rename or move OU | **rename** / modDN on the entry | DN changes; check permissions and related references |
 
-Một mapper ghi có thể nhận command ứng dụng và tạo tập **ModificationItem**, ví dụ **EmailChangeMapper** chỉ xử lý quy tắc chuyển **email→mail**; adapter chịu trách nhiệm thực hiện thao tác và xử lý lỗi.
+A write mapper can take an application command and produce a **ModificationItem** array—for example, **EmailChangeMapper** handling only the **email→mail** rule—while the adapter executes the operation and handles errors.
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -464,7 +464,7 @@ import javax.naming.directory.ModificationItem;
 
 static ModificationItem[] emailChanges(String newEmail) {
     if (newEmail == null || newEmail.isBlank()) {
-        throw new IllegalArgumentException("Email không được rỗng");
+        throw new IllegalArgumentException("Email must not be blank");
     }
     return new ModificationItem[] {
         new ModificationItem(
@@ -474,31 +474,31 @@ static ModificationItem[] emailChanges(String newEmail) {
 }
 ~~~
 
-Nếu dùng **DirContextOperations** và **ldapTemplate.modifyAttributes(context)**, Spring LDAP có thể tính các thay đổi trên context; cần hiểu cách set/remove attribute và kiểm tra diff. Nếu dùng **ODM**, object mapping annotations và repository cũng phải nằm tại hạ tầng; kiểm tra hành vi với attribute đa trị, operational attribute và lifecycle của DN. Không để một field domain đổi tên tự động dẫn đến rename DN nếu nghiệp vụ không yêu cầu.
+If you use **DirContextOperations** and **ldapTemplate.modifyAttributes(context)**, Spring LDAP can compute changes on the context; understand how attributes are set/removed and verify the diff. If you use **ODM**, object mapping annotations and repositories must also reside in infrastructure; verify behavior with multi-valued attributes, operational attributes, and DN lifecycle. Do not let renaming a domain field automatically trigger a DN rename unless the business requirement calls for it.
 
-Với group có giá trị **member** là DN, cần dùng DN đúng dạng và phạm vi mà directory đòi hỏi (thường là DN đầy đủ đối với giá trị attribute) dù DN được truyền vào **LdapTemplate** khi thao tác entry có thể là tên tương đối. Đây là hai vai trò khác nhau của DN; không dùng một chuỗi DN chưa rõ phạm vi cho cả hai.
+For groups whose **member** values are DNs, supply the exact DN form and scope required by the directory (often the full DN as the attribute value) even though the DN passed to **LdapTemplate** when targeting an entry may be a relative name. These are two different roles for a DN; do not reuse an ambiguously scoped DN string for both.
 
-## 11. Chuyển lỗi LDAP thành lỗi ứng dụng có ý nghĩa
+## 11. Translating LDAP Errors into Meaningful Application Errors
 
-Mapping không nên che giấu dữ liệu hỏng và outage:
+Mapping must not hide corrupt data or outages:
 
-| Kết quả tại LDAP | Nghĩa ở cổng ứng dụng | Hướng xử lý |
+| LDAP Outcome | Meaning at Application Port | Handling Direction |
 | --- | --- | --- |
-| Truy vấn hợp lệ nhưng không có entry | **Optional.empty()** | Use case quyết định 404 hoặc quy trình tạo mới |
-| Có nhiều entry cho một login được kỳ vọng duy nhất | Lỗi tính duy nhất/dữ liệu | Báo lỗi, không tùy tiện chọn entry đầu tiên |
-| Thiếu **entryUUID** khi ID đó là bắt buộc | Lỗi schema/permission/dữ liệu | Kiểm tra quyền đọc và ánh xạ |
-| Timeout, kết nối gián đoạn | Directory unavailable | Retry/backoff có giới hạn; hiển thị lỗi tạm thời phù hợp |
-| Bind thất bại, không đủ quyền sửa | Lỗi authentication/authorization hạ tầng | Kiểm tra principal/ACL; không giả thành “không có entry” |
-| DN entry đã bị rename/xóa trước thao tác ghi | Conflict/not found tại thời điểm ghi | Đọc lại khi phù hợp hoặc báo xung đột |
-| Attribute nhị phân sai kiểu | Lỗi mapping dữ liệu | Không dùng giá trị không xác định làm danh tính |
+| Valid query with no matching entry | **Optional.empty()** | Use case decides 404 or creation workflow |
+| Multiple entries for a login expected to be unique | Uniqueness/data integrity error | Report an error; never pick the first entry arbitrarily |
+| Missing **entryUUID** when that ID is required | Schema/permission/data error | Check read permissions and mapping |
+| Timeout, interrupted connection | Directory unavailable | Bounded retry/backoff; return an appropriate temporary error |
+| Bind failure, insufficient write permissions | Infrastructure authentication/authorization error | Check principal/ACL; never disguise as "entry not found" |
+| Entry DN renamed/deleted before write | Conflict/not found at write time | Re-read when appropriate or report a conflict |
+| Binary attribute has unexpected type | Data mapping error | Never use an indeterminate value as an identity |
 
-Ứng dụng có thể định nghĩa exception trung lập như **DirectoryUnavailableException**, **DirectoryDataException** và **DirectoryPermissionException** rồi chuyển exception của **org.springframework.ldap** tại adapter. Không bắt mọi **RuntimeException** và trả **Optional.empty()**; lỗi lập trình, sai schema và lỗi mạng phải còn được quan sát.
+The application can define neutral exceptions such as **DirectoryUnavailableException**, **DirectoryDataException**, and **DirectoryPermissionException**, and convert **org.springframework.ldap** exceptions in the adapter. Never catch every **RuntimeException** and return **Optional.empty()**; programming bugs, schema mismatches, and network failures must remain observable.
 
-Khi ghi log, tránh đưa đầy đủ DN, filter chứa dữ liệu nhạy cảm, password hoặc giá trị nhị phân vào thông báo phổ biến. Ghi mã lỗi, loại thao tác, mã directory source và correlation ID ở mức cần thiết. Các lỗi mapping có thể xuất hiện do ACL không cho trả attribute mặc dù entry vẫn tồn tại; vì thế không tự kết luận là account bị xóa.
+When logging, avoid writing full DNs, filters containing sensitive data, passwords, or binary payloads into standard logs. Log error codes, operation types, the directory source ID, and a correlation ID as needed. Mapping errors can occur because ACLs block reading an attribute even though the entry exists; therefore, do not jump to the conclusion that the account was deleted.
 
-## 12. Cấu hình ContextSource, TLS và pooling
+## 12. Configuring ContextSource, TLS, and Pooling
 
-Mapper không được tự mở kết nối. Tầng hạ tầng cấu hình **ContextSource** và tạo **LdapTemplate/LdapClient** tương ứng. Ví dụ Spring Boot:
+A mapper must never open connections on its own. The infrastructure layer configures **ContextSource** and creates the corresponding **LdapTemplate/LdapClient**. Spring Boot example:
 
 ~~~yaml
 spring:
@@ -506,22 +506,22 @@ spring:
     urls:
       - ldaps://ldap.example.org:636
     base: dc=example,dc=org
-    # username/password lấy từ cấu hình secret của môi trường chạy
+    # username/password come from the runtime environment's secret configuration
 ~~~
 
-- **Base DN** do cấu hình quyết định; mapper dùng **Name** hoặc model nội bộ, còn adapter chịu trách nhiệm chọn search base tương đối.
-- Dùng **LDAPS** hoặc **StartTLS** được cấu hình đúng, truststore hợp lệ và xác minh certificate/hostname; không tắt kiểm tra chứng chỉ để chạy thử trong sản phẩm.
-- Đặt connect/read timeout, giới hạn kích thước và phạm vi truy vấn; xử lý trang kết quả hoặc server limit khi tìm danh sách lớn.
-- **Pooling** phải phù hợp với TLS/StartTLS và trạng thái bind. Không vô tình dùng lại kết nối đã xác thực bằng principal khác; đánh giá cơ chế pool và lifecycle trên thư viện/server cụ thể.
-- Giữ credential bên ngoài mã nguồn, cấp tài khoản dịch vụ quyền tối thiểu. Không yêu cầu/đọc **userPassword** để xây domain model.
+- **Base DN** is determined by configuration; the mapper uses **Name** or internal models, while the adapter is responsible for choosing relative search bases.
+- Use properly configured **LDAPS** or **StartTLS**, a valid truststore, and certificate/hostname verification; never disable certificate checks just to test in production.
+- Set connect/read timeouts, size limits, and query scopes; handle paged results or server limits when querying large lists.
+- **Pooling** must be compatible with TLS/StartTLS and bind state. Never accidentally reuse a connection authenticated as another principal; evaluate pool mechanics and lifecycle for your specific library and server.
+- Keep credentials outside source code and grant the service account least privilege. Never request/read **userPassword** to construct a domain model.
 
-Việc bật TLS, pooling hoặc chuyển từ **LdapTemplate** sang **LdapClient** không nên khiến domain đổi kiểu dữ liệu. Khi thư mục dùng schema khác, cập nhật adapter/mapper và các integration test của ranh giới đó.
+Enabling TLS, pooling, or switching from **LdapTemplate** to **LdapClient** should not force the domain to change its data types. When the directory uses a different schema, update the adapter/mapper and the integration tests at that boundary.
 
-## 13. Kiểm thử trực tiếp lớp chuyển đổi
+## 13. Testing the Conversion Layer Directly
 
-### Unit test mapper
+### Mapper Unit Tests
 
-Vì mapper là một lớp riêng, có thể tạo **DirContextAdapter** với **Attributes** giả để kiểm tra quy tắc đọc attribute mà không cần LDAP server:
+Because the mapper is a separate class, you can build a **DirContextAdapter** with mock **Attributes** to test attribute-reading rules without an LDAP server:
 
 ~~~java
 import javax.naming.Name;
@@ -531,7 +531,7 @@ import org.springframework.ldap.core.DirContextAdapter;
 import org.springframework.ldap.support.LdapNameBuilder;
 import static org.junit.jupiter.api.Assertions.*;
 
-// Các dòng này nằm trong một phương thức @Test, cùng package hạ tầng.
+// Place these lines inside a @Test method in the infrastructure package.
 Attributes attrs = new BasicAttributes(true);
 attrs.put("uid", "lan");
 attrs.put("cn", "Nguyễn Lan");
@@ -550,50 +550,50 @@ assertEquals("corp-openldap",
 assertEquals(relativeDn, located.relativeDn());
 ~~~
 
-Thử thêm **thiếu uid**, **thiếu entryUUID**, **mail vắng mặt**, **cn rỗng**, entry có giá trị Unicode, các giá trị DN có dấu phẩy và lỗi attribute nhị phân. Quan sát mapper trả **null/exception** đúng hợp đồng; không chỉ thử happy path.
+Also test **missing uid**, **missing entryUUID**, **absent mail**, **blank cn**, entries with Unicode values, DN values containing commas, and invalid binary attributes. Verify that the mapper returns **null/exceptions** strictly according to contract rather than only testing the happy path.
 
-### Integration test với LDAP server
+### Integration Tests with an LDAP Server
 
-Unit test không đủ để kiểm tra DN tương đối và schema thật. Chạy **LDAP test server** phù hợp (ví dụ OpenLDAP container hoặc server nhúng có hỗ trợ attribute tương ứng) và nạp dữ liệu mẫu. Kiểm tra:
+Unit tests are not enough to verify relative DNs and real schemas. Run a suitable **LDAP test server** (such as an OpenLDAP container or an embedded server supporting the required attributes) and load sample data. Verify:
 
-1. **base DN** + **search base** không tạo DN bị lặp, **lookup/modify** tác động đúng entry.
-2. Filter có ký tự đặc biệt trong **uid** được escape và không tìm sang tài khoản khác.
-3. **entryUUID** được trả về khi query chọn rõ attribute; phân biệt thiếu quyền đọc với entry không tồn tại.
-4. Entry bị rename hoặc move OU giữa tra cứu và sửa cho ra kết quả lỗi/retry xác định.
-5. **REPLACE_ATTRIBUTE** chỉ thay **mail**; entry khác và các attribute khác không bị sửa.
-6. Multi-valued **member** được xử lý đúng; order của attribute không được dùng làm khóa business.
-7. TLS, credential không hợp lệ, timeout và LDAP server ngừng hoạt động được phân loại rõ.
-8. Nếu dùng Active Directory, kiểm tra riêng mapping **objectGUID** nhị phân, **sAMAccountName**, **memberOf** và ACL của AD.
+1. **base DN** + **search base** does not produce duplicated DNs, and **lookup/modify** targets the exact entry.
+2. Filters with special characters in **uid** are escaped and do not match other accounts.
+3. **entryUUID** is returned when the query explicitly requests the attribute; distinguish missing read permissions from nonexistent entries.
+4. An entry renamed or moved across OUs between lookup and modification yields a deterministic error/retry outcome.
+5. **REPLACE_ATTRIBUTE** updates only **mail**; other entries and other attributes remain untouched.
+6. Multi-valued **member** attributes are handled properly; attribute ordering is never used as a business key.
+7. TLS failures, invalid credentials, timeouts, and LDAP server downtime are properly classified.
+8. If using Active Directory, separately test binary **objectGUID** mapping, **sAMAccountName**, **memberOf**, and AD ACLs.
 
-Có thể thêm một kiểm tra kiến trúc: các package **domain** và **application** không import **org.springframework.ldap**, **javax.naming** hoặc **DirContextOperations**. Đây là cách phát hiện mapping bị rò rỉ trở lại những lớp không chịu trách nhiệm về giao thức.
+You can add an architectural check: the **domain** and **application** packages must not import **org.springframework.ldap**, **javax.naming**, or **DirContextOperations**. This catches mapping leaks back into classes that have no protocol responsibilities.
 
-## 14. Các lỗi thiết kế và cách tránh
+## 14. Design Mistakes and How to Avoid Them
 
-| Lỗi thường gặp | Tác động | Cách khắc phục |
+| Common Mistake | Impact | Fix |
 | --- | --- | --- |
-| Mỗi service tự viết **getStringAttribute("cn")** | Dễ lệch quy tắc mapping | Tập trung trong **LdapPersonMapper** |
-| Controller nhận và nối DN từ input | Rủi ro sai escaping, lộ schema | Port nhận định danh nghiệp vụ; adapter tạo query |
-| Đưa **DirContextOperations** vào domain | Khóa domain vào Spring LDAP | Chuyển sang model Java độc lập |
-| Dùng DN làm khóa bền vững của user | Rename/move OU phá tham chiếu | Dùng subject ID ổn định + directory source |
-| Nhầm filter escaping với DN escaping | Truy vấn sai hoặc injection | **LdapQueryBuilder** và **LdapNameBuilder** |
-| Dùng **getStringAttribute** cho attribute nhị phân | Giá trị danh tính sai | Mapping byte[] và định dạng lưu ổn định |
-| Giả định **memberOf** luôn tồn tại | Sai khác schema/server | Thiết kế group reader theo schema thực tế |
-| Dùng search base như DN đầy đủ mọi nơi | Lặp base, lookup sai entry | Quy ước rõ tên tương đối trong adapter |
-| Xem thiếu attribute là “user not found” | Che lỗi ACL, schema hoặc dữ liệu | Lỗi mapping tách biệt với kết quả rỗng |
-| Xem sửa LDAP là transaction cùng JPA | Sai trạng thái nếu một bên thất bại | Điều phối và xử lý consistency ở tầng ứng dụng |
+| Every service writes **getStringAttribute("cn")** on its own | Mapping rules easily diverge | Centralize in **LdapPersonMapper** |
+| Controller accepts and concatenates DNs from input | Escaping bugs, schema leakage | Port accepts business identifiers; adapter builds queries |
+| Passing **DirContextOperations** into the domain | Locks domain to Spring LDAP | Convert to an independent Java model |
+| Using DN as a user's durable key | Renames/OU moves break references | Use stable subject ID + directory source |
+| Confusing filter escaping with DN escaping | Broken queries or injection | **LdapQueryBuilder** and **LdapNameBuilder** |
+| Using **getStringAttribute** for binary attributes | Corrupted identity values | Map byte[] and use a stable storage format |
+| Assuming **memberOf** always exists | Breaks across schemas/servers | Design group readers around the actual schema |
+| Using search base everywhere as a full DN | Duplicated bases, wrong entry lookups | Define relative-name conventions clearly in the adapter |
+| Treating missing attributes as "user not found" | Hides ACL, schema, or data errors | Separate mapping errors from empty results |
+| Treating LDAP edits as transactional with JPA | Inconsistent state if one side fails | Orchestrate and handle consistency at the application layer |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Một công ty chuyển từ OpenLDAP sang Active Directory. OpenLDAP dùng **uid**, **cn**, **mail**, **entryUUID**; AD dùng **sAMAccountName**, **displayName**, **mail**, **objectGUID**. API ứng dụng vẫn yêu cầu **findByLogin(login)** trả **DirectoryPerson**, và người dùng có thể đổi đơn vị tổ chức.
+A company is migrating from OpenLDAP to Active Directory. OpenLDAP uses **uid**, **cn**, **mail**, and **entryUUID**; AD uses **sAMAccountName**, **displayName**, **mail**, and **objectGUID**. The application API still requires **findByLogin(login)** returning **DirectoryPerson**, and users can move across organizational units.
 
-Hãy thiết kế:
+Design:
 
-1. Một **DirectoryPersonPort** ổn định không chứa Spring LDAP API hoặc DN.
-2. Hai mapper riêng cho OpenLDAP và AD, cùng trả **DirectorySubject** kèm source ID, xử lý đúng **entryUUID** và **objectGUID**.
-3. Một cách tạo filter từ login và xác định relative DN chuẩn, không nối chuỗi từ input.
-4. Quy tắc mapping khi thiếu **mail**, thiếu ID bắt buộc, group có nhiều giá trị và DN chứa dấu phẩy.
-5. Bộ unit/integration test chứng minh việc rename hoặc move OU không làm thay đổi định danh nghiệp vụ và phép sửa chỉ tác động đúng entry.
+1. A stable **DirectoryPersonPort** containing no Spring LDAP APIs or DNs.
+2. Two separate mappers for OpenLDAP and AD, both returning **DirectorySubject** with a source ID, properly handling **entryUUID** and **objectGUID**.
+3. A way to construct filters from login and determine canonical relative DNs without string concatenation from input.
+4. Mapping rules for missing **mail**, missing required ID, multi-valued groups, and DNs containing commas.
+5. A unit/integration test suite proving that renaming or moving OUs does not alter the business identifier and that updates affect only the intended entry.
 
-Trước khi đưa vào sản phẩm, cần chốt rõ **hợp đồng kiểu dữ liệu**, **directory source**, **base/search base**, **schema thực tế**, **quyền đọc attribute**, **chính sách lỗi**, **mức bảo vệ TLS** và **kiểm thử truy cập directory**.
+Before moving to production, finalize the **data type contract**, **directory source**, **base/search base**, **actual schema**, **attribute read permissions**, **error policy**, **TLS protection level**, and **directory access tests**.
 
-**Kết luận:** DN và attribute là chi tiết của thư mục, còn application/domain làm việc với danh tính và quy tắc nghiệp vụ. Một lớp mapper rõ trách nhiệm, nằm cạnh adapter Spring LDAP, giúp quy tắc chuyển đổi được kiểm thử độc lập và giảm rủi ro khi đổi schema, DN, server LDAP hoặc API truy cập thư mục.
+**Conclusion:** DNs and attributes are directory implementation details, whereas the application and domain work with identities and business rules. A clearly scoped mapper class sitting alongside the Spring LDAP adapter keeps conversion logic independently testable and reduces risk when schemas, DNs, LDAP servers, or directory access APIs change.

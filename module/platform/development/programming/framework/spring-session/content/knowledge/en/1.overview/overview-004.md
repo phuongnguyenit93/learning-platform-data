@@ -1,161 +1,161 @@
-# Giới hạn của phiên trong bộ nhớ khi ứng dụng có nhiều bản chạy
+# Limitations of In-Memory Sessions When Running Multiple Application Instances
 
-Khi một ứng dụng Spring MVC hoặc Servlet chỉ chạy trên một máy chủ, việc lưu `HttpSession` trong bộ nhớ của tiến trình thường hoạt động tốt. Người dùng gửi cookie chứa mã phiên; máy chủ dùng mã đó để tìm dữ liệu phiên trong bộ nhớ và khôi phục trạng thái đăng nhập, giỏ hàng hoặc các thông tin tạm thời khác.
+When a Spring MVC or Servlet application runs on only a single server, storing `HttpSession` in the process's memory usually works fine. The user sends a cookie containing the session ID; the server uses that ID to look up session data in memory and restores login state, shopping cart, or other temporary information.
 
-Vấn đề xuất hiện khi ứng dụng được chạy thành nhiều bản (instance) phía sau bộ cân bằng tải. Mỗi instance là một tiến trình riêng, thường chạy trong một JVM và có vùng nhớ riêng. Phiên được tạo trong bộ nhớ của instance A không tự động xuất hiện trong bộ nhớ của instance B. Đây là giới hạn cốt lõi mà Spring Session giải quyết bằng cách đưa dữ liệu phiên vào một kho lưu trữ có thể được nhiều instance cùng truy cập, chẳng hạn Redis hoặc cơ sở dữ liệu quan hệ.
+Problems arise when the application is run as multiple instances behind a load balancer. Each instance is a separate process, typically running in its own JVM with its own memory space. A session created in instance A's memory does not automatically appear in instance B's memory. This is the core limitation that Spring Session solves by placing session data into a storage backend that multiple instances can access together, such as Redis or a relational database.
 
-## 1. `HttpSession` trong một instance
+## 1. `HttpSession` in a Single Instance
 
-Trong mô hình Servlet thông thường, container như Tomcat quản lý `HttpSession`. Khi ứng dụng gọi `request.getSession()`, container tìm phiên tương ứng với mã phiên trong cookie. Nếu chưa có phiên phù hợp và lời gọi cho phép tạo mới, container tạo một phiên và lưu các thuộc tính của phiên trong bộ nhớ của tiến trình.
+In a standard Servlet model, a container like Tomcat manages `HttpSession`. When the application calls `request.getSession()`, the container looks up the session matching the session ID in the cookie. If no matching session exists and the call allows creating a new one, the container creates a session and stores its attributes in the process's memory.
 
-Trình duyệt thường chỉ giữ một mã định danh phiên trong cookie, ví dụ `JSESSIONID`. Cookie không mang toàn bộ dữ liệu đăng nhập hay giỏ hàng. Mã phiên giúp máy chủ tìm dữ liệu tương ứng ở phía server.
+The browser usually holds only a session identifier in a cookie, such as `JSESSIONID`. The cookie does not carry all login or cart data. The session ID helps the server look up the corresponding data on the server side.
 
-Với một instance, luồng xử lý có thể hình dung như sau:
+With a single instance, the processing flow can be visualized as follows:
 
 ```text
-Trình duyệt
+Browser
     |
     | Cookie: JSESSIONID=abc123
     v
-Ứng dụng / Tomcat
+Application / Tomcat
     |
-    | Tra cứu abc123
+    | Look up abc123
     v
-Bộ nhớ của instance
+Instance Memory
     |
     +-- userId = 42
     +-- cartId = CART-908
     +-- lastVisited = /checkout
 ```
 
-Trong phạm vi một tiến trình, container có thể tìm thấy phiên, cập nhật thuộc tính và áp dụng thời gian hết hạn. Cách làm này đơn giản, có độ trễ thấp và không cần một dịch vụ lưu trữ riêng. Tuy nhiên, dữ liệu chỉ tồn tại trong phạm vi instance đang giữ nó.
+Within a single process, the container can find the session, update attributes, and enforce expiration times. This approach is simple, has low latency, and requires no separate storage service. However, the data exists only within the scope of the instance holding it.
 
-## 2. Điều gì xảy ra khi có nhiều instance?
+## 2. What Happens with Multiple Instances?
 
-Một hệ thống mở rộng ngang thường có bộ cân bằng tải phân phối yêu cầu đến nhiều instance. Mỗi instance có bộ nhớ riêng:
+A horizontally scaled system typically has a load balancer distributing requests across multiple instances. Each instance has its own memory:
 
 ```mermaid
 flowchart TB
-    C[Trình duyệt<br/>JSESSIONID=abc123] --> LB[Bộ cân bằng tải]
-    LB --> A[Instance A<br/>Bộ nhớ phiên A]
-    LB --> B[Instance B<br/>Bộ nhớ phiên B]
-    LB --> D[Instance C<br/>Bộ nhớ phiên C]
+    C[Browser<br/>JSESSIONID=abc123] --> LB[Load Balancer]
+    LB --> A[Instance A<br/>Session memory A]
+    LB --> B[Instance B<br/>Session memory B]
+    LB --> D[Instance C<br/>Session memory C]
 ```
 
-Giả sử người dùng đăng nhập và yêu cầu đầu tiên được chuyển đến instance A. A tạo phiên `abc123` và lưu `userId=42` trong bộ nhớ của nó. Yêu cầu tiếp theo mang cùng cookie nhưng được chuyển đến B. B nhận được mã `abc123`, song bộ nhớ của B không có dữ liệu phiên mà A đã tạo.
+Suppose a user logs in and the first request is routed to instance A. A creates session `abc123` and stores `userId=42` in its memory. The next request carries the same cookie but is routed to B. B receives the ID `abc123`, yet B's memory does not contain the session data created by A.
 
-| Thời điểm | Instance nhận yêu cầu | Kết quả khi chỉ lưu phiên trong bộ nhớ cục bộ |
+| Point in Time | Instance Receiving Request | Result When Storing Sessions Only in Local Memory |
 |---|---|---|
-| Đăng nhập | A | A tạo phiên và lưu `userId=42` |
-| Mở trang tài khoản | B | B không tìm thấy phiên của A; ứng dụng có thể xem yêu cầu là chưa đăng nhập hoặc tạo phiên mới |
-| Mở giỏ hàng | C | C cũng không có dữ liệu giỏ hàng đã lưu ở A |
+| Login | A | A creates a session and stores `userId=42` |
+| Open account page | B | B cannot find A's session; the application may treat the request as unauthenticated or create a new session |
+| Open cart | C | C likewise lacks the cart data saved on A |
 
-Trình duyệt vẫn gửi cùng mã cookie, nhưng mã đó không giúp B hoặc C đọc được vùng nhớ của A. Tùy cách ứng dụng kiểm tra phiên, người dùng có thể bị yêu cầu đăng nhập lại, thấy giỏ hàng trống hoặc mất trạng thái của quy trình đang thực hiện.
+The browser still sends the same cookie ID, but that ID does not let B or C read A's memory space. Depending on how the application checks the session, the user may be prompted to log in again, see an empty cart, or lose the state of an in-progress workflow.
 
-Đây không phải lỗi của cookie hay của bộ cân bằng tải. Nguyên nhân là dữ liệu phiên bị gắn với một tiến trình cụ thể trong khi các yêu cầu của cùng người dùng có thể đi đến nhiều tiến trình khác nhau.
+This is not a bug in cookies or the load balancer. The root cause is that session data is tied to a specific process while requests from the same user can land on different processes.
 
-## 3. Các giới hạn chính của phiên lưu trong bộ nhớ
+## 3. Major Limitations of In-Memory Sessions
 
-### 3.1. Phiên không được chia sẻ giữa các instance
+### 3.1. Sessions Are Not Shared Across Instances
 
-Mỗi instance chỉ biết các phiên mà chính nó đã tạo hoặc nhận được bằng một cơ chế đồng bộ riêng. Nếu không có cơ chế chia sẻ, instance khác không thể tra cứu, cập nhật hoặc xóa phiên đó.
+Each instance knows only the sessions it created itself or received through a dedicated replication mechanism. Without a sharing mechanism, other instances cannot look up, update, or delete that session.
 
-Hệ quả dễ thấy nhất là trạng thái người dùng không ổn định khi bộ cân bằng tải chuyển yêu cầu sang instance khác. Một số yêu cầu có thể thành công, yêu cầu tiếp theo lại bị xem như chưa đăng nhập. Lỗi thường khó tái hiện nếu thử nghiệm chỉ chạy một instance hoặc nếu bộ cân bằng tải tình cờ gửi liên tiếp các yêu cầu đến cùng một máy chủ.
+The most obvious consequence is inconsistent user state when the load balancer switches requests to another instance. Some requests succeed, while the next request is treated as not logged in. Such bugs are often hard to reproduce if testing runs only a single instance or if the load balancer happens to send consecutive requests to the same server.
 
-### 3.2. Phụ thuộc vào phiên gắn máy chủ (sticky session)
+### 3.2. Reliance on Server-Pinned Sessions (Sticky Sessions)
 
-Một cách khắc phục tạm thời là cấu hình bộ cân bằng tải giữ các yêu cầu của cùng một client trên cùng một instance. Cơ chế này thường được gọi là *sticky session* hoặc *session affinity*.
+A temporary workaround is configuring the load balancer to keep requests from the same client on the same instance. This mechanism is commonly called *sticky sessions* or *session affinity*.
 
-Sticky session giúp giảm khả năng yêu cầu bị chuyển sang instance không có dữ liệu phiên. Tuy nhiên, nó chỉ duy trì định tuyến; nó không biến bộ nhớ cục bộ thành kho phiên dùng chung.
+Sticky sessions reduce the chance of requests being routed to an instance without the session data. However, they only maintain routing; they do not turn local memory into a shared session store.
 
-- Nếu instance đang giữ phiên bị dừng, khởi động lại hoặc gặp sự cố, dữ liệu phiên trong bộ nhớ của nó có thể mất. Yêu cầu được chuyển sang instance khác vẫn không tìm thấy phiên.
-- Khi triển khai phiên bản mới, thay đổi số lượng instance hoặc cân bằng lại tải, định tuyến có thể thay đổi và người dùng có thể mất phiên.
-- Một instance có nhiều người dùng bị ghim vào có thể chịu tải cao hơn các instance khác, làm giảm hiệu quả phân phối tải.
-- Công việc nền hoặc yêu cầu nội bộ chạy trên instance khác vẫn không thể truy cập phiên cục bộ nếu không có cơ chế chia sẻ.
+- If the instance holding the session is stopped, restarted, or crashes, the session data in its memory can be lost. Requests rerouted to another instance still cannot find the session.
+- During a new version deployment, scaling instance counts, or load rebalancing, routing may change and users can lose their sessions.
+- An instance with many pinned users may bear heavier load than other instances, reducing load distribution efficiency.
+- Background jobs or internal requests running on another instance still cannot access local sessions without a sharing mechanism.
 
-Vì vậy, sticky session có thể phù hợp như một giải pháp chuyển tiếp hoặc cho hệ thống nhỏ có giới hạn vận hành rõ ràng. Nó không thay thế được kho phiên dùng chung khi cần khả năng mở rộng và chịu lỗi.
+Therefore, sticky sessions may fit as an interim measure or for small systems with clear operational bounds. They cannot replace a shared session store when scalability and fault tolerance are required.
 
-### 3.3. Mất phiên khi tiến trình hoặc máy chủ dừng
+### 3.3. Session Loss When a Process or Server Stops
 
-Bộ nhớ của một JVM thường không tồn tại sau khi tiến trình kết thúc. Nếu instance khởi động lại, bị thay thế trong quá trình triển khai hoặc bị hệ thống điều phối container thu hồi, các phiên chỉ nằm trong bộ nhớ của instance đó có thể biến mất.
+A JVM's memory generally does not survive after the process exits. If an instance restarts, is replaced during deployment, or is reclaimed by a container orchestrator, sessions residing solely in that instance's memory can vanish.
 
-Điều này làm cho việc triển khai, tự động mở rộng và phục hồi sau sự cố ảnh hưởng trực tiếp đến trải nghiệm người dùng. Nếu hệ thống cần duy trì trạng thái đăng nhập qua những lần thay thế instance, dữ liệu phiên phải được lưu ở nơi tồn tại độc lập với vòng đời của từng instance.
+This makes deployments, autoscaling, and failure recovery directly impact the user experience. If the system must preserve login state across instance replacements, session data must be stored somewhere independent of each instance's lifecycle.
 
-### 3.4. Không có một trạng thái chung cho đăng nhập và đăng xuất
+### 3.4. No Single Shared State for Login and Logout
 
-Giả sử người dùng đăng xuất khi yêu cầu được xử lý bởi A. A xóa phiên khỏi bộ nhớ của mình, nhưng B vẫn có thể giữ dữ liệu phiên cũ nếu trước đó B đã nhận một bản sao hoặc có cơ chế lưu cục bộ riêng. Ngược lại, nếu A cập nhật quyền hoặc thông tin phiên, các instance khác không tự động nhận được thay đổi đó.
+Suppose a user logs out when the request is handled by A. A removes the session from its memory, yet B may still hold stale session data if B previously received a copy or maintained its own local store. Conversely, if A updates permissions or session details, other instances do not automatically receive that change.
 
-Khi trạng thái phiên không được chia sẻ hoặc đồng bộ đúng cách, việc thu hồi phiên, buộc đăng nhập lại, vô hiệu hóa phiên khi đổi mật khẩu và xử lý nhiều thiết bị trở nên phức tạp. Mỗi instance có thể đưa ra quyết định dựa trên một trạng thái khác nhau.
+When session state is not properly shared or synchronized, revoking sessions, forcing re-login, invalidating sessions on password change, and handling multiple devices become complex. Each instance may make decisions based on a different state.
 
-### 3.5. Khả năng mở rộng bị giới hạn bởi RAM của từng instance
+### 3.5. Scalability Limited by Each Instance's RAM
 
-Các phiên chiếm bộ nhớ heap của ứng dụng. Khi số lượng người dùng đồng thời tăng, tổng dung lượng dành cho phiên cũng tăng. Nếu một instance giữ nhiều phiên hơn các instance khác, áp lực bộ nhớ sẽ phân bố không đều.
+Sessions consume the application's heap memory. As concurrent users grow, the total memory dedicated to sessions increases as well. If one instance holds more sessions than others, memory pressure becomes unevenly distributed.
 
-Khi heap gần đầy, garbage collection có thể diễn ra thường xuyên hơn, làm tăng độ trễ. Nếu không đủ bộ nhớ, tiến trình có thể gặp `OutOfMemoryError` và dừng. Tăng số lượng instance có thể phân tán tải, nhưng cũng làm dữ liệu phiên bị chia thành nhiều vùng nhớ độc lập hơn.
+As the heap nears capacity, garbage collection may occur more frequently, increasing latency. If memory runs out, the process can hit `OutOfMemoryError` and crash. Adding more instances spreads out traffic, but also fragments session data across more independent memory spaces.
 
-### 3.6. Khó quản lý thời hạn và vòng đời phiên trên toàn hệ thống
+### 3.6. Difficulty Managing Expiration and Session Lifecycle System-Wide
 
-Mỗi instance có thể tự quản lý thời gian không hoạt động và dọn dẹp phiên của nó. Khi không có kho chung, việc quan sát tổng số phiên, tìm phiên của một người dùng, xóa phiên từ một điểm quản trị hoặc áp dụng chính sách hết hạn thống nhất khó hơn.
+Each instance can manage inactivity timeouts and cleanup for its own sessions. Without a shared store, observing the total session count, locating a user's sessions, deleting sessions from an admin control point, or enforcing a uniform expiration policy is much harder.
 
-Các phiên cũ có thể tiếp tục chiếm bộ nhớ nếu cấu hình timeout hoặc quá trình dọn dẹp không phù hợp. Ngược lại, timeout quá ngắn có thể làm người dùng bị đăng xuất khi họ vẫn đang làm việc. Quản lý vòng đời phiên cần được thiết kế như một chính sách chung của ứng dụng.
+Stale sessions may continue occupying memory if timeout settings or cleanup processes are misconfigured. Conversely, overly short timeouts can log users out while they are still working. Session lifecycle management needs to be designed as a unified application-wide policy.
 
-### 3.7. Khó kiểm thử hành vi thực tế của hệ thống phân tán
+### 3.7. Difficulty Testing Real Distributed System Behavior
 
-Kiểm thử với một instance thường không phát hiện được lỗi chia sẻ phiên. Kiểm thử nhiều instance cần xác nhận rằng cùng một mã phiên được đọc, cập nhật và vô hiệu hóa nhất quán khi các yêu cầu đi qua những instance khác nhau.
+Testing with a single instance usually fails to uncover session-sharing bugs. Multi-instance testing must confirm that the same session ID is read, updated, and invalidated consistently when requests pass through different instances.
 
-Các tình huống cần kiểm tra gồm: đăng nhập ở A rồi truy cập ở B; đăng xuất ở B rồi gửi yêu cầu đến A; khởi động lại một instance; hết hạn phiên; hai yêu cầu đồng thời cập nhật cùng phiên; và kho phiên tạm thời không truy cập được.
+Scenarios to verify include: logging in on A then accessing B; logging out on B then sending a request to A; restarting an instance; session expiration; two concurrent requests updating the same session; and the session store becoming temporarily unreachable.
 
-## 4. Những cách xử lý và giới hạn của chúng
+## 4. Approaches and Their Limitations
 
-| Cách xử lý | Tác dụng | Giới hạn cần cân nhắc |
+| Approach | Effect | Limitations to Consider |
 |---|---|---|
-| Sticky session | Giữ yêu cầu của client trên một instance | Mất phiên khi instance gặp sự cố; phân phối tải không đều; không chia sẻ trạng thái giữa các node |
-| Sao chép phiên ở tầng container | Đồng bộ phiên giữa các máy chủ theo khả năng của container | Cần cấu hình cluster, truyền dữ liệu và tương thích serialization; vận hành phụ thuộc nền tảng |
-| Kho phiên dùng chung | Mọi instance đọc và ghi cùng một nguồn dữ liệu phiên | Cần vận hành, bảo mật, giám sát và thiết kế khả năng chịu lỗi cho kho lưu trữ |
+| Sticky sessions | Keeps a client's requests on one instance | Sessions lost if the instance fails; uneven load distribution; no state sharing across nodes |
+| Container-level session replication | Synchronizes sessions across servers via container capabilities | Requires cluster configuration, data transfer, and serialization compatibility; operations tied to the platform |
+| Shared session store | All instances read and write the same source of session data | Requires operations, security, monitoring, and fault-tolerance design for the storage backend |
 
-Với ứng dụng Spring cần chạy trên nhiều instance, Spring Session cung cấp lớp quản lý phiên dùng chung. Ứng dụng tiếp tục làm việc với API Servlet `HttpSession`, còn dữ liệu phiên được lưu thông qua một repository bên ngoài tiến trình.
+For Spring applications that need to run on multiple instances, Spring Session provides a shared session management layer. The application continues working with the Servlet `HttpSession` API, while session data is stored through an out-of-process repository.
 
-## 5. Spring Session giải quyết vấn đề như thế nào?
+## 5. How Does Spring Session Solve the Problem?
 
-Spring Session thay thế cách lưu `HttpSession` mặc định của container bằng một lớp lọc Servlet và một kho lưu trữ phiên. `SessionRepositoryFilter` tích hợp vào chuỗi xử lý request/response, cung cấp cho ứng dụng một `HttpSession` được ánh xạ tới repository. Repository chịu trách nhiệm tải, lưu, cập nhật và xóa dữ liệu phiên.
+Spring Session replaces the container's default `HttpSession` storage with a Servlet filter layer and a session repository. `SessionRepositoryFilter` integrates into the request/response processing chain, providing the application with an `HttpSession` mapped to the repository. The repository is responsible for loading, saving, updating, and deleting session data.
 
-Khi cấu hình nhiều instance dùng chung Redis hoặc JDBC, luồng xử lý có thể hình dung như sau:
+When configuring multiple instances to share Redis or JDBC, the processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TB
-    C[Trình duyệt<br/>Cookie chứa mã phiên] --> LB[Bộ cân bằng tải]
+    C[Browser<br/>Cookie with session ID] --> LB[Load Balancer]
     LB --> A[Instance A<br/>Spring Session]
     LB --> B[Instance B<br/>Spring Session]
-    A --> R[(Kho phiên dùng chung<br/>Redis hoặc JDBC)]
+    A --> R[(Shared session store<br/>Redis or JDBC)]
     B --> R
 ```
 
-Nếu yêu cầu đầu tiên đến A, A đọc hoặc tạo phiên trong kho dùng chung. Khi yêu cầu tiếp theo đến B với cùng mã phiên, B tra cứu cùng kho và lấy được dữ liệu tương ứng. Trạng thái phiên không còn phụ thuộc vào bộ nhớ của instance đã nhận yêu cầu trước đó.
+If the first request hits A, A reads or creates the session in the shared store. When the next request hits B with the same session ID, B looks up the same store and retrieves the corresponding data. Session state no longer depends on the memory of the instance that received the previous request.
 
-Điểm quan trọng là tất cả instance phải dùng cùng một kho lưu trữ, cùng namespace và cấu hình tương thích. Chỉ thêm thư viện Spring Session mà không cấu hình repository dùng chung thì chưa giải quyết được việc chia sẻ phiên.
+The critical point is that all instances must use the same data store, the same namespace, and compatible configurations. Merely adding the Spring Session library without configuring a shared repository does not solve session sharing.
 
 ### 5.1. Redis
 
-Redis thường được chọn khi cần truy cập phiên với độ trễ thấp và số lượng phiên lớn. Spring Session lưu dữ liệu phiên trong Redis, đồng thời có thể áp dụng thời hạn hết hạn cho từng phiên. Redis phù hợp với dữ liệu trạng thái ngắn hạn và có thể được triển khai theo mô hình riêng để nhiều instance ứng dụng cùng kết nối.
+Redis is often chosen when low-latency session access and a large number of sessions are required. Spring Session stores session data in Redis and can also apply an expiration time for each session. Redis suits short-lived state data and can be deployed as a dedicated service for multiple application instances to connect to.
 
-Đổi lại, hệ thống cần quản lý dung lượng bộ nhớ Redis, chính sách hết hạn và eviction, xác thực kết nối, mã hóa đường truyền, sao lưu hoặc khả năng phục hồi, giám sát độ trễ và tình trạng cluster. Nếu Redis không khả dụng, các request cần đọc hoặc ghi phiên có thể thất bại hoặc không thể tiếp tục theo luồng xác thực của ứng dụng.
+In return, the system must manage Redis memory capacity, expiration and eviction policies, connection authentication, transport encryption, backups or recovery capabilities, latency monitoring, and cluster health. If Redis becomes unavailable, requests needing to read or write sessions may fail or be unable to proceed through the application's authentication flow.
 
 ### 5.2. JDBC
 
-Spring Session cũng có thể lưu phiên trong cơ sở dữ liệu quan hệ. Cách này hữu ích khi tổ chức đã có hạ tầng cơ sở dữ liệu được quản lý tốt và muốn dùng chung nền tảng vận hành. Các instance cùng truy cập bảng phiên, nhờ đó có thể đọc và cập nhật trạng thái phiên qua nhiều máy chủ.
+Spring Session can also store sessions in a relational database. This approach is useful when the organization already has a well-managed database infrastructure and wants to reuse the same operational platform. Instances access the session tables together, enabling them to read and update session state across multiple servers.
 
-Cần tạo schema theo hướng dẫn của phiên bản Spring Session đang dùng, quản lý chỉ mục và tác vụ dọn dẹp phiên hết hạn. Lưu phiên trong cơ sở dữ liệu có thể làm tăng tải truy vấn và cạnh tranh tài nguyên với dữ liệu nghiệp vụ. Cần theo dõi thời gian truy vấn, số lượng bản ghi và tốc độ xóa dữ liệu hết hạn.
+You must create the schema according to the guide for the Spring Session version in use, and manage indexes and expired session cleanup jobs. Storing sessions in the database can increase query load and contend for resources with business data. Monitor query latency, row counts, and the rate of expired data deletion.
 
-| Tiêu chí | Redis | JDBC |
+| Criterion | Redis | JDBC |
 |---|---|---|
-| Đặc điểm thường gặp | Truy cập nhanh, phù hợp dữ liệu phiên ngắn hạn | Dùng hạ tầng cơ sở dữ liệu quan hệ sẵn có |
-| Vận hành | Cần quản lý bộ nhớ, TTL, cluster và chính sách phục hồi | Cần quản lý schema, chỉ mục, truy vấn và dọn dẹp |
-| Rủi ro tải | Áp lực lên bộ nhớ Redis và mạng | Tăng tải đọc/ghi lên cơ sở dữ liệu |
-| Lựa chọn phù hợp | Khi ưu tiên độ trễ thấp và có hạ tầng Redis | Khi ưu tiên tích hợp với nền tảng JDBC hiện có |
+| Common characteristics | Fast access, suited for short-lived session data | Uses existing relational database infrastructure |
+| Operations | Requires managing memory, TTL, cluster, and recovery policies | Requires managing schema, indexes, queries, and cleanup |
+| Load risks | Pressure on Redis memory and network | Increased read/write load on the database |
+| Best fit | When low latency is prioritized and Redis infrastructure is available | When integrating with an existing JDBC platform is prioritized |
 
-## 6. Ví dụ cấu hình Spring Session với Redis
+## 6. Example of Configuring Spring Session with Redis
 
-Ví dụ sau minh họa cách bật repository Redis trong một ứng dụng Spring Boot dùng Gradle Kotlin DSL. Hãy dùng phiên bản Spring Session tương thích với phiên bản Spring Boot của dự án; khi dự án dùng dependency management của Spring Boot, không cần tự chọn một phiên bản Spring Session không tương thích.
+The following example illustrates how to enable the Redis repository in a Spring Boot application using the Gradle Kotlin DSL. Use a Spring Session version compatible with your project's Spring Boot version; when the project uses Spring Boot dependency management, there is no need to manually pick an incompatible Spring Session version.
 
 ```kotlin
 dependencies {
@@ -164,7 +164,7 @@ dependencies {
 }
 ```
 
-Có thể bật cấu hình Servlet session bằng annotation:
+Servlet session configuration can be enabled via annotation:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -176,7 +176,7 @@ public class HttpSessionConfiguration {
 }
 ```
 
-Trong ví dụ này, thời gian không hoạt động tối đa của phiên là 30 phút. Cấu hình kết nối Redis có thể được đặt trong `application.yml`:
+In this example, the maximum inactive interval for a session is 30 minutes. Redis connection settings can be placed in `application.yml`:
 
 ```yaml
 spring:
@@ -187,9 +187,9 @@ spring:
       timeout: 2s
 ```
 
-Tên máy chủ, cổng, thông tin xác thực và cấu hình TLS phải khớp với môi trường triển khai. Mật khẩu hoặc khóa truy cập nên được cấp từ cơ chế quản lý secret của môi trường, không ghi trực tiếp vào mã nguồn. Với phiên bản Spring Boot có hỗ trợ tự cấu hình Spring Session, có thể dùng cơ chế auto-configuration theo tài liệu của phiên bản đó; cần chọn một cách cấu hình nhất quán để tránh khai báo trùng.
+Hostname, port, authentication credentials, and TLS configuration must match the deployment environment. Passwords or access keys should be supplied by the environment's secrets management mechanism, not hardcoded in source code. For Spring Boot versions that support auto-configuring Spring Session, you can use the auto-configuration mechanism as documented for that version; choose one consistent configuration approach to avoid duplicate declarations.
 
-Sau khi cấu hình, mã nghiệp vụ vẫn có thể dùng `HttpSession`:
+Once configured, business code can continue using `HttpSession`:
 
 ```java
 @GetMapping("/profile")
@@ -202,63 +202,63 @@ public String profile(HttpSession session) {
 }
 ```
 
-Đoạn mã trên minh họa cách đọc thuộc tính phiên. Khi request được xử lý ở instance khác, Spring Session dùng repository chung để lấy phiên có cùng mã định danh. Ứng dụng không cần tự gửi toàn bộ dữ liệu phiên giữa các instance.
+The snippet above demonstrates reading a session attribute. When a request is handled by another instance, Spring Session uses the shared repository to retrieve the session with the same identifier. The application does not have to manually send full session data between instances.
 
-## 7. Các vấn đề vẫn cần xử lý khi dùng kho phiên chung
+## 7. Issues That Still Need Handling When Using a Shared Session Store
 
-Spring Session loại bỏ sự phụ thuộc vào bộ nhớ cục bộ của từng instance, nhưng không làm cho mọi vấn đề phân tán tự biến mất.
+Spring Session removes dependence on each instance's local memory, but it does not make all distributed systems challenges disappear automatically.
 
-### 7.1. Kho phiên trở thành một thành phần quan trọng của hệ thống
+### 7.1. The Session Store Becomes a Critical System Component
 
-Nếu Redis hoặc cơ sở dữ liệu không truy cập được, các thao tác cần đọc hoặc ghi phiên có thể bị lỗi. Cần cấu hình timeout và connection pool phù hợp, giám sát kết nối, độ trễ, dung lượng và lỗi truy cập. Với hệ thống yêu cầu tính sẵn sàng cao, kho phiên cần có phương án dự phòng và phục hồi phù hợp.
+If Redis or the database becomes unreachable, operations that need to read or write sessions can fail. Configure appropriate timeouts and connection pools, and monitor connections, latency, capacity, and access errors. For systems requiring high availability, the session store needs proper redundancy and recovery plans.
 
-Không nên tự động cho phép mọi request đi tiếp như thể người dùng chưa đăng nhập khi kho phiên gặp lỗi. Hành vi đó có thể làm sai quyết định phân quyền. Ứng dụng cần xác định rõ chính sách lỗi: từ chối request cần phiên, trả lỗi phù hợp và ghi nhận sự cố để vận hành xử lý.
+Do not automatically let all requests proceed as if the user were unauthenticated when the session store fails. That behavior can lead to incorrect authorization decisions. The application should define a clear failure policy: reject requests that require a session, return an appropriate error, and record the incident for operations to investigate.
 
-### 7.2. Kiểu dữ liệu lưu trong phiên và serialization
+### 7.2. Data Types Stored in Sessions and Serialization
 
-Thuộc tính phiên được lưu qua một ranh giới lưu trữ. Cấu hình serializer quyết định cách chuyển đổi dữ liệu thành dạng có thể lưu và khôi phục. Nếu dùng Java serialization, kiểu dữ liệu cần đáp ứng yêu cầu tương ứng; nếu dùng JSON, cấu trúc và tên kiểu cần ổn định theo cấu hình serializer.
+Session attributes are persisted across a storage boundary. Serializer configuration determines how data is converted into a storable and restorable format. If using Java serialization, data types must satisfy its requirements; if using JSON, structure and type names must stay stable according to the serializer configuration.
 
-Nên lưu các giá trị nhỏ, rõ ràng và có cấu trúc ổn định như mã người dùng, mã giỏ hàng hoặc một DTO đơn giản. Tránh lưu trực tiếp entity ORM lớn, đối tượng phụ thuộc vào tài nguyên đang mở, hoặc đối tượng chứa nhiều tham chiếu vòng. Khi triển khai phiên bản mới, cần tính đến khả năng đọc các phiên đã được phiên bản cũ ghi trước đó.
+Store small, clear values with stable structures such as user IDs, cart IDs, or a simple DTO. Avoid storing large ORM entities directly, objects tied to open resources, or objects containing complex circular references. When deploying a new version, plan for the ability to read sessions previously written by the older version.
 
-### 7.3. Yêu cầu đồng thời có thể cập nhật cùng một phiên
+### 7.3. Concurrent Requests Can Update the Same Session
 
-Một trình duyệt có thể gửi nhiều request gần như đồng thời, ví dụ tải trang và gọi API cập nhật thông báo. Hai request có thể cùng đọc trạng thái phiên rồi ghi lại các thay đổi theo thứ tự khác nhau. Không nên giả định rằng toàn bộ thao tác trên `HttpSession` được khóa như một giao dịch duy nhất giữa mọi instance.
+A browser can send multiple requests almost simultaneously, such as loading a page and calling an API to update notifications. Two requests can read the same session state and write back changes in different orders. Do not assume that all operations on `HttpSession` are locked like a single transaction across all instances.
 
-Giữ dữ liệu phiên ở mức tối thiểu, tránh dùng nó làm nơi lưu trạng thái nghiệp vụ cần cập nhật đồng thời. Với dữ liệu cần tính nhất quán cao, hãy lưu ở tầng nghiệp vụ và dùng giao dịch, khóa hoặc thao tác nguyên tử phù hợp với kho dữ liệu đó. Khi cập nhật thuộc tính phiên, nên thay giá trị bằng đối tượng mới và gọi `setAttribute` rõ ràng thay vì chỉ sửa sâu một object mutable rồi kỳ vọng mọi cấu hình repository đều nhận biết thay đổi.
+Keep session data minimal and avoid using it to store business state that requires concurrent updates. For data requiring strong consistency, store it at the business layer and use transactions, locks, or atomic operations suited to that data store. When updating a session attribute, replace the value with a new object and call `setAttribute` explicitly rather than only mutating a mutable object deeply and expecting every repository configuration to detect the change.
 
-### 7.4. Thời hạn phiên và dữ liệu hết hạn
+### 7.4. Session Lifetime and Expired Data
 
-Thời hạn phiên cần thống nhất với yêu cầu bảo mật và trải nghiệm người dùng. TTL quá dài làm tăng thời gian tồn tại của dữ liệu phiên; TTL quá ngắn có thể làm người dùng bị đăng xuất giữa quy trình. Cần kiểm tra thời hạn không hoạt động, thời hạn tối đa nếu ứng dụng có chính sách đó, và hành vi khi phiên hết hạn.
+Session lifetime must align with security and user experience requirements. An overly long TTL increases how long session data lingers; an overly short TTL can log users out mid-workflow. Check inactivity timeouts, maximum lifetimes if the application has such a policy, and behavior when a session expires.
 
-Không nên coi sự kiện hết hạn hoặc xóa phiên là nơi duy nhất để thực hiện nghiệp vụ quan trọng. Sự kiện có thể đến trễ hoặc bị ảnh hưởng khi kho lưu trữ hay mạng gặp sự cố. Những nghiệp vụ như giải phóng tài nguyên hoặc cập nhật trạng thái đơn hàng cần có cơ chế xử lý riêng, an toàn khi chạy lặp lại.
+Do not rely on session expiration or deletion events as the sole trigger for critical business logic. Events may arrive late or be disrupted when the data store or network encounters issues. Business tasks such as releasing resources or updating order statuses need their own dedicated mechanisms that are safe to run idempotently.
 
-### 7.5. Cookie, mã phiên và bảo mật
+### 7.5. Cookies, Session IDs, and Security
 
-Kho phiên chung không thay thế các biện pháp bảo vệ cookie và xác thực. Trong môi trường HTTPS, cookie phiên nên được cấu hình `Secure`, `HttpOnly` và `SameSite` phù hợp với luồng điều hướng của ứng dụng. Không đưa dữ liệu nhạy cảm trực tiếp vào cookie nếu ứng dụng không có thiết kế bảo vệ thích hợp. Mã phiên cần được giữ bí mật như một thông tin xác thực.
+A shared session store does not replace cookie protection and authentication safeguards. In HTTPS environments, session cookies should be configured with `Secure`, `HttpOnly`, and `SameSite` tailored to the application's navigation flows. Do not put sensitive data directly into cookies unless the application has an appropriate protection design. The Session ID must be kept confidential like a credential.
 
-Khi tích hợp Spring Security, cần bảo đảm thứ tự filter và chính sách quản lý session phù hợp. Sau khi xác thực, ứng dụng phải áp dụng cơ chế chống session fixation theo cấu hình bảo mật; khi đăng xuất, cần vô hiệu hóa phiên ở repository chung để các instance khác cũng không tiếp tục chấp nhận phiên đó.
+When integrating Spring Security, ensure proper filter ordering and session management policies. After authentication, the application must apply session fixation protection according to the security configuration; on logout, invalidate the session in the shared repository so other instances stop accepting that session as well.
 
-## 8. Kiểm thử hành vi nhiều instance
+## 8. Testing Multi-Instance Behavior
 
-Một kiểm thử quan trọng là chạy ít nhất hai instance ứng dụng cùng trỏ đến một kho Spring Session. Có thể thực hiện kịch bản sau:
+An important test is running at least two application instances pointing to the same Spring Session store. You can execute the following scenario:
 
-1. Gửi request đăng nhập đến instance A và giữ lại cookie phiên do server trả về.
-2. Gửi request đọc thông tin tài khoản đến instance B với chính cookie đó. B phải đọc được trạng thái đăng nhập tương ứng.
-3. Gửi request đăng xuất đến B.
-4. Gửi request cần xác thực đến A với cookie cũ. Request phải bị từ chối hoặc chuyển về đăng nhập theo chính sách ứng dụng.
-5. Khởi động lại A rồi gửi request có phiên hợp lệ đến B để xác nhận phiên không phụ thuộc vòng đời của A.
-6. Để phiên hết hạn theo TTL rồi kiểm tra rằng các instance đều xem phiên đó là không còn hợp lệ.
+1. Send a login request to instance A and keep the session cookie returned by the server.
+2. Send a request to read account details to instance B with that exact cookie. B must read the corresponding login state.
+3. Send a logout request to B.
+4. Send an authenticated request to A with the old cookie. The request must be rejected or redirected to login according to application policy.
+5. Restart A and send a request with a valid session to B to confirm the session does not depend on A's lifecycle.
+6. Let the session expire according to TTL and verify that all instances treat that session as no longer valid.
 
-Ngoài luồng cơ bản, nên kiểm thử hai request cập nhật cùng phiên, lỗi kết nối đến kho lưu trữ, kho lưu trữ phục hồi sau sự cố và khả năng đọc dữ liệu phiên được ghi bởi phiên bản ứng dụng trước đó. Các bài kiểm thử này giúp phát hiện lỗi serialization, timeout, cập nhật đồng thời và cấu hình không đồng nhất giữa các instance.
+Beyond the basic flow, test two requests updating the same session, connection failures to the data store, recovery of the data store after an outage, and the ability to read session data written by a previous application version. These tests help catch serialization errors, timeouts, concurrent update bugs, and inconsistent configurations across instances.
 
-## 9. Nguyên tắc thiết kế khi triển khai
+## 9. Design Principles for Deployment
 
-- Dùng kho phiên dùng chung khi ứng dụng có nhiều instance và cần giữ trạng thái qua các lần chuyển request giữa instance.
-- Chỉ lưu dữ liệu tối thiểu trong session. Dùng mã tham chiếu đến dữ liệu nghiệp vụ thay vì đưa toàn bộ giỏ hàng, đơn hàng hoặc entity vào session.
-- Chọn Redis hoặc JDBC theo đặc tính tải, yêu cầu độ trễ và năng lực vận hành của tổ chức.
-- Cấu hình TTL, serializer, cookie và quyền truy cập kho lưu trữ rõ ràng; đồng bộ cấu hình giữa tất cả instance.
-- Thiết kế kho phiên có giám sát, timeout, bảo mật kết nối và phương án phục hồi.
-- Kiểm thử đăng nhập, đọc phiên, cập nhật, đăng xuất và hết hạn khi request đi qua nhiều instance.
-- Không dùng session làm nguồn dữ liệu chuẩn cho nghiệp vụ cần giao dịch hoặc cập nhật đồng thời phức tạp.
+- Use a shared session store when the application runs multiple instances and needs to preserve state as requests move between instances.
+- Store only minimal data in the session. Use reference IDs to business data instead of putting entire carts, orders, or entities into the session.
+- Choose Redis or JDBC based on workload characteristics, latency requirements, and your organization's operational capabilities.
+- Configure TTL, serializer, cookies, and data store access permissions explicitly; synchronize configuration across all instances.
+- Design the session store with monitoring, timeouts, connection security, and recovery plans.
+- Test login, session reads, updates, logout, and expiration as requests pass across multiple instances.
+- Do not use sessions as the system of record for business logic requiring transactions or complex concurrent updates.
 
-Phiên trong bộ nhớ phù hợp với ứng dụng đơn giản chạy trên một instance vì dễ triển khai và truy cập nhanh. Khi ứng dụng chạy nhiều instance, dữ liệu phiên cục bộ tạo ra sự phụ thuộc vào định tuyến và vòng đời từng tiến trình. Spring Session kết hợp với một kho lưu trữ dùng chung giúp các instance nhìn thấy cùng trạng thái phiên, đồng thời đặt ra yêu cầu vận hành kho lưu trữ, quản lý dữ liệu và kiểm thử tính nhất quán của hệ thống.
+In-memory sessions suit simple applications running on a single instance because they are easy to deploy and fast to access. When an application runs multiple instances, local session data creates dependencies on routing and individual process lifecycles. Spring Session combined with a shared data store lets instances observe the same session state, while introducing requirements around store operations, data management, and testing system consistency.

@@ -1,12 +1,12 @@
-# Lệch keyspace do annotation, kế thừa hoặc đổi tên lớp
+# Keyspace Mismatch Due to Annotations, Inheritance, or Class Renaming
 
-Trong Spring Data KeyValue, keyspace là vùng lưu trữ logic mà adapter dùng để nhóm các entity. Một entity có thể được ghi thành công nhưng lần đọc sau vẫn trả về rỗng nếu thao tác đọc và ghi đang resolve ra hai keyspace khác nhau. Lỗi thường xuất hiện sau khi đổi giá trị `@KeySpace`, thay đổi cách kế thừa entity, đổi tên hoặc package của lớp khi dùng resolver dựa trên tên lớp, hay cấu hình một `KeySpaceResolver` tùy chỉnh.
+In Spring Data KeyValue, a keyspace is the logical storage area that the adapter uses to group entities. An entity may be written successfully yet subsequent reads still return empty if the write and read operations resolve to two different keyspaces. This error often surfaces after changing the `@KeySpace` value, changing entity inheritance, renaming a class or package when using a class-name-based resolver, or configuring a custom `KeySpaceResolver`.
 
-Khi chẩn đoán, hãy so sánh keyspace thực tế được resolve cho đúng kiểu entity ở cả đường ghi và đường đọc. Không nên chỉ nhìn tên repository hoặc tên bảng giả định. Với Map adapter, mỗi keyspace tương ứng một vùng Map riêng; dữ liệu ở keyspace cũ không tự chuyển sang keyspace mới khi metadata thay đổi.
+When diagnosing, compare the actual resolved keyspace for that exact entity type on both the write path and the read path. Do not rely solely on repository names or assumed table names. With the Map adapter, each keyspace corresponds to a separate Map region; data in the old keyspace does not automatically move to the new keyspace when metadata changes.
 
-## 1. Keyspace quyết định nơi entity được lưu
+## 1. Keyspace Determines Where an Entity Is Stored
 
-Spring Data KeyValue ánh xạ entity thành một cặp định vị gồm keyspace và ID:
+Spring Data KeyValue maps an entity to a locating pair consisting of a keyspace and an ID:
 
 ~~~text
 Entity Product
@@ -22,23 +22,23 @@ Entity Product
        products["P-100"] = Product
 ~~~
 
-ID xác định một entity bên trong keyspace. Keyspace xác định nhóm dữ liệu chứa entity đó. Hai entity có cùng ID nhưng nằm trong hai keyspace khác nhau có thể tồn tại độc lập; hai entity cùng keyspace và cùng ID sẽ tranh chấp cùng một vị trí lưu trữ.
+The ID identifies an entity within a keyspace. The keyspace identifies the data group containing that entity. Two entities with the same ID but in two different keyspaces can exist independently; two entities with the same keyspace and same ID will compete for the same storage slot.
 
-Với Spring Data KeyValue, keyspace thường được xác định qua metadata của entity và cơ chế `KeySpaceResolver`. Annotation `@KeySpace` cho phép khai báo tên keyspace rõ ràng trên kiểu entity. Nếu không khai báo, kết quả phụ thuộc resolver đang được cấu hình; một số cấu hình sử dụng tên lớp làm cơ sở. Khi dùng resolver tùy chỉnh, quy tắc của resolver đó mới là nguồn quyết định.
+In Spring Data KeyValue, the keyspace is typically determined through entity metadata and the `KeySpaceResolver` mechanism. The `@KeySpace` annotation lets you declare an explicit keyspace name on the entity type. If omitted, the result depends on the configured resolver; some configurations use the class name as a basis. When a custom resolver is used, that resolver's rules are the authoritative source.
 
-Điều quan trọng là cùng một kiểu entity phải được resolve nhất quán trong các thao tác:
+What matters is that the same entity type resolves consistently across operations:
 
-- Insert hoặc update.
-- Tìm theo ID.
-- Query theo thuộc tính.
-- Count và exists.
-- Delete theo ID hoặc theo kiểu entity.
+- Insert or update.
+- Find by ID.
+- Query by property.
+- Count and exists.
+- Delete by ID or by entity type.
 
-Nếu một đường thao tác dùng `products` còn đường khác dùng `Product` hoặc `catalog-products`, hai đường đang truy cập hai vùng dữ liệu khác nhau.
+If one operation path uses `products` while another uses `Product` or `catalog-products`, the two paths are accessing two different data regions.
 
-## 2. Khai báo keyspace ổn định bằng @KeySpace
+## 2. Declaring a Stable Keyspace with @KeySpace
 
-Ví dụ entity khai báo keyspace tường minh:
+Example of an entity declaring an explicit keyspace:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -84,41 +84,41 @@ public interface ProductRepository
 }
 ~~~
 
-Trong ví dụ này, tên keyspace được chọn theo khái niệm dữ liệu là `catalog-products`. Nếu đổi tên Java class từ `Product` thành `ProductRecord`, tên keyspace vẫn giữ nguyên miễn là annotation và resolver hiện hành tiếp tục sử dụng giá trị này.
+In this example, the keyspace name is chosen based on the data concept `catalog-products`. If the Java class is renamed from `Product` to `ProductRecord`, the keyspace name remains unchanged as long as the annotation and current resolver continue to use this value.
 
-Nên dùng một hằng số hoặc quy ước thống nhất cho các tên keyspace nếu nhiều thành phần cần tham chiếu đến chúng. Tránh sao chép chuỗi ở nhiều nơi rồi vô tình tạo ra các giá trị khác nhau do chính tả hoặc chữ hoa/chữ thường.
+You should use a constant or consistent convention for keyspace names if multiple components need to reference them. Avoid duplicating strings in multiple places and accidentally producing different values due to typos or letter casing.
 
-### Phân biệt tên lớp với tên keyspace
+### Distinguishing Class Name from Keyspace Name
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Tên Java class | `Product` | Kiểu entity trong code |
-| Package | `com.example.catalog` | Namespace của class |
-| Tên repository | `ProductRepository` | API truy cập dữ liệu |
-| Keyspace | `catalog-products` | Nhóm dữ liệu logic trong adapter |
-| ID | `P-100` | Định danh entity trong keyspace |
+| Java class name | `Product` | Entity type in code |
+| Package | `com.example.catalog` | Class namespace |
+| Repository name | `ProductRepository` | Data access API |
+| Keyspace | `catalog-products` | Logical data group in adapter |
+| ID | `P-100` | Entity identifier within keyspace |
 
-Đổi tên repository thường không tự đổi keyspace. Đổi tên entity có thể ảnh hưởng nếu resolver dựa trên tên lớp. Đổi giá trị `@KeySpace` ảnh hưởng trực tiếp tới vùng dữ liệu mà entity được resolve.
+Renaming the repository usually does not change the keyspace automatically. Renaming the entity can affect it if the resolver is based on the class name. Changing the `@KeySpace` value directly affects the data region to which the entity resolves.
 
-## 3. Dấu hiệu thường gặp khi keyspace bị lệch
+## 3. Common Symptoms of Keyspace Mismatch
 
-Một số triệu chứng giúp khoanh vùng vấn đề:
+Several symptoms help narrow down the issue:
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibility to Check |
 |---|---|
-| Insert thành công nhưng findById trả empty | Đường đọc resolve keyspace khác đường ghi |
-| Count của repository bằng 0 dù store có dữ liệu | Repository đang nhìn vào keyspace khác |
-| Đổi tên class xong dữ liệu cũ biến mất | Resolver có thể dùng tên lớp làm keyspace |
-| Chỉ subclass đọc được dữ liệu, base type không đọc được | Metadata hoặc resolver khác nhau theo kiểu cụ thể |
-| Hai loại entity ghi cùng ID và một loại biến mất | Hai entity đang dùng chung keyspace và ID |
-| Chỉ một môi trường bị lỗi | Cấu hình resolver, package scan hoặc phiên bản dependency khác nhau |
-| Dữ liệu cũ còn ở adapter nhưng ứng dụng không thấy | Keyspace cũ chưa được migrate hoặc không còn kiểu entity resolve tới nó |
+| Insert succeeds but `findById` returns empty | Read path resolves a different keyspace than write path |
+| Repository count is 0 even though store has data | Repository is looking at a different keyspace |
+| Old data disappears after renaming a class | Resolver may use class name as keyspace |
+| Only subclass can read data; base type cannot | Metadata or resolver differs by concrete type |
+| Two entity types write the same ID and one disappears | Both entities share the same keyspace and ID |
+| Fails in only one environment | Different resolver config, package scan, or dependency version |
+| Old data remains in adapter but application cannot see it | Old keyspace was not migrated or no entity type resolves to it anymore |
 
-Không phải mọi kết quả empty đều do keyspace. Cần kiểm tra cả ID, kiểu ID, mapping, adapter instance và lifecycle của store. Với Map adapter, restart JVM cũng làm mất dữ liệu trong bộ nhớ; đó là một nguyên nhân khác với việc resolve sai keyspace.
+Not every empty result is caused by keyspace mismatch. You must also check the ID, ID type, mapping, adapter instance, and store lifecycle. With the Map adapter, restarting the JVM also clears in-memory data; that is a different cause from resolving the wrong keyspace.
 
-## 4. Lệch keyspace do thay đổi annotation
+## 4. Keyspace Mismatch from Changing Annotations
 
-Giả sử phiên bản đầu khai báo:
+Suppose the initial version declares:
 
 ~~~java
 @KeySpace("products")
@@ -128,7 +128,7 @@ public class Product {
 }
 ~~~
 
-Ứng dụng ghi entity có ID `P-100` vào keyspace `products`. Sau đó một thay đổi vô tình sửa annotation:
+The application writes an entity with ID `P-100` to the `products` keyspace. Later an unintended change edits the annotation:
 
 ~~~java
 @KeySpace("product")
@@ -138,18 +138,18 @@ public class Product {
 }
 ~~~
 
-Giá trị `products` và `product` là hai tên khác nhau. Khi chạy phiên bản mới:
+The values `products` and `product` are two different names. When running the new version:
 
-- Lệnh insert/update dùng metadata mới và ghi vào `product`.
-- Lệnh findById cũng resolve theo metadata mới nên tìm trong `product`.
-- Dữ liệu còn ở `products` không tự chuyển sang `product`.
-- Một công cụ hoặc đoạn code đọc trực tiếp keyspace cũ vẫn có thể thấy dữ liệu cũ nếu adapter còn giữ nó.
+- Insert/update commands use the new metadata and write to `product`.
+- `findById` also resolves using the new metadata and searches inside `product`.
+- Data remaining in `products` does not automatically move to `product`.
+- A tool or code reading the old keyspace directly can still see old data if the adapter still holds it.
 
-Với Map adapter, đây thường là hai Map khác nhau trong cùng store. Việc đổi annotation không phải thao tác rename keyspace có migration.
+With the Map adapter, these are typically two distinct Maps in the same store. Changing the annotation is not a keyspace rename operation with migration.
 
-### Lỗi chính tả và chữ hoa/chữ thường
+### Typos and Letter Casing
 
-Keyspace là tên được truyền xuống adapter. Với Map sử dụng String key, các giá trị khác nhau về chữ hoa/chữ thường hoặc ký tự đều là các key khác nhau:
+The keyspace is a name passed down to the adapter. With a Map using String keys, values differing in case or characters are distinct keys:
 
 ~~~text
 catalog-products
@@ -158,21 +158,21 @@ catalog-product
 catalog_products
 ~~~
 
-Đừng dựa vào việc một backend có thể chuẩn hóa tên theo quy tắc riêng. Hãy coi tên keyspace là định danh chính xác và giữ nguyên cách viết ở mọi môi trường.
+Do not rely on a backend normalizing names according to its own rules. Treat the keyspace name as an exact identifier and keep its spelling identical across all environments.
 
-### Cách phòng tránh
+### How to Prevent
 
-- Chọn tên keyspace theo khái niệm dữ liệu, không theo tên class nhất thời.
-- Đặt `@KeySpace` rõ ràng cho entity quan trọng.
-- Tập trung tên keyspace ở một quy ước hoặc constant dùng chung.
-- Thêm test xác nhận keyspace không thay đổi ngoài ý muốn.
-- Xem thay đổi giá trị annotation là thay đổi schema cần kế hoạch migration.
+- Choose keyspace names after the data concept, not transient class names.
+- Explicitly place `@KeySpace` on important entities.
+- Centralize keyspace names in a shared convention or constant.
+- Add tests confirming the keyspace does not change unintentionally.
+- Treat changing an annotation value as a schema change requiring a migration plan.
 
-## 5. Lệch keyspace do kế thừa entity
+## 5. Keyspace Mismatch from Entity Inheritance
 
-Kế thừa làm việc xác định keyspace phức tạp hơn vì một entity có thể lấy metadata từ lớp cha hoặc khai báo metadata riêng trên lớp con.
+Inheritance makes keyspace resolution more complex because an entity may take metadata from a parent class or declare its own metadata on the subclass.
 
-Ví dụ một mô hình có lớp cơ sở:
+Example of a model with a base class:
 
 ~~~java
 package com.example.keyvalue.catalog;
@@ -204,7 +204,7 @@ public abstract class CatalogItem {
 }
 ~~~
 
-Hai kiểu cụ thể có thể chọn hai keyspace riêng:
+Two concrete types can choose two separate keyspaces:
 
 ~~~java
 package com.example.keyvalue.catalog;
@@ -246,77 +246,77 @@ public class Device extends CatalogItem {
 }
 ~~~
 
-Trong thiết kế này, mỗi kiểu cụ thể khai báo keyspace riêng. Metadata ID nằm ở lớp cha nhưng keyspace được chọn rõ ràng ở lớp entity cụ thể.
+In this design, each concrete type declares its own keyspace. The ID metadata resides on the parent class, while the keyspace is explicitly chosen on the concrete entity class.
 
-### Annotation trên lớp cha không nên được giả định là luôn áp dụng như mong muốn
+### Annotations on a Base Class Should Not Be Assumed to Always Apply as Expected
 
-Java có quy tắc kế thừa annotation riêng: annotation chỉ được phản ánh qua cơ chế reflection kế thừa của Java nếu annotation có metadata phù hợp; quy tắc đó không tự động bao gồm interface. Spring cũng có các tiện ích tìm annotation hợp nhất và có thể xét meta-annotation hoặc hierarchy theo cách riêng.
+Java has its own annotation inheritance rules: an annotation is reflected via Java's inherited reflection mechanism only if the annotation has suitable metadata; those rules do not automatically include interfaces. Spring also has merged annotation lookup utilities and may inspect meta-annotations or hierarchies in its own way.
 
-Vì vậy, khi đặt `@KeySpace` trên base class rồi dùng nhiều subclass, hãy kiểm tra hành vi của đúng phiên bản Spring Data KeyValue đang dùng. Cần xác định:
+Therefore, when placing `@KeySpace` on a base class and using multiple subclasses, verify the behavior of the exact Spring Data KeyValue version in use. Determine:
 
-1. `@KeySpace` của phiên bản dependency có được đánh dấu `@Inherited` hay không.
-2. `KeySpaceResolver` đang dùng cách tìm annotation nào.
-3. Mapping context đăng ký base type hay concrete type làm persistent entity.
-4. Subclass có annotation riêng ghi đè hoặc thay đổi kết quả resolve hay không.
+1. Whether `@KeySpace` in your dependency version is marked with `@Inherited`.
+2. Which annotation lookup approach `KeySpaceResolver` uses.
+3. Whether the mapping context registers the base type or the concrete type as the persistent entity.
+4. Whether a subclass has its own annotation that overrides or alters the resolution result.
 
-Không suy luận rằng “class con extends class cha” đồng nghĩa class con chắc chắn dùng cùng keyspace. Cũng không suy luận ngược rằng subclass chắc chắn có keyspace riêng. Hãy xác nhận bằng metadata và một integration test.
+Do not assume that "child class extends parent class" guarantees the child class uses the same keyspace. Nor assume the opposite that a subclass necessarily has its own keyspace. Verify via metadata and an integration test.
 
-### Chọn keyspace riêng hay dùng chung cho các subclass?
+### Choosing Separate or Shared Keyspaces for Subclasses
 
-Có hai thiết kế hợp lệ tùy mô hình dữ liệu:
+There are two valid designs depending on the data model:
 
-**Keyspace riêng cho từng loại cụ thể**
+**Separate keyspace for each concrete type**
 
 ~~~text
 catalog-books   -> Book ID -> Book
 catalog-devices -> Device ID -> Device
 ~~~
 
-Phù hợp khi mỗi loại có vòng đời, truy vấn hoặc quy tắc quản lý riêng. Hai loại có thể dùng cùng ID mà không ghi đè nhau vì keyspace khác nhau.
+Appropriate when each type has its own lifecycle, queries, or management rules. Both types can use the same ID without overwriting each other because their keyspaces differ.
 
-**Một keyspace chung cho một tập hợp đa hình**
+**One shared keyspace for a polymorphic collection**
 
 ~~~text
-catalog-items -> ID -> Book hoặc Device
+catalog-items -> ID -> Book or Device
 ~~~
 
-Nếu chọn thiết kế này, khai báo cùng một giá trị keyspace rõ ràng trên các kiểu entity cụ thể và bảo đảm ID duy nhất trên toàn bộ tập hợp. Ví dụ Book có ID `42` thì Device không thể đồng thời dùng ID `42` trong cùng keyspace nếu adapter lưu theo cặp keyspace/ID.
+If choosing this design, explicitly declare the same keyspace value on the concrete entity types and guarantee unique IDs across the entire collection. For example, if a `Book` has ID `42`, a `Device` cannot simultaneously use ID `42` in the same keyspace if the adapter stores entries by the keyspace/ID pair.
 
-Không trộn hai chiến lược một cách vô tình. Nếu lớp cha và lớp con resolve khác nhau giữa các thao tác, entity có thể được ghi ở một nơi nhưng đọc ở nơi khác.
+Do not mix the two strategies unintentionally. If the parent class and child class resolve differently across operations, an entity can be written in one place and read in another.
 
-## 6. Va chạm ID khi nhiều entity dùng chung keyspace
+## 6. ID Collisions When Multiple Entities Share a Keyspace
 
-Keyspace dùng chung có nghĩa các entity cùng chia sẻ namespace ID. Ví dụ:
+A shared keyspace means entities share the same ID namespace. Example:
 
 ~~~text
 catalog-items
     |
     +-- "42" -> Book
     |
-    +-- "42" -> Device   (ghi sau có thể thay thế entry trước)
+    +-- "42" -> Device   (later write may replace earlier entry)
 ~~~
 
-Nếu adapter chỉ định vị bằng keyspace và ID, cùng một cặp giá trị không thể đại diện cho hai entity độc lập. Điều này có thể gây:
+If the adapter locates entries solely by keyspace and ID, the same pair of values cannot represent two independent entities. This can cause:
 
-- Ghi đè entity thuộc kiểu khác.
-- Đọc một object có kiểu không mong đợi.
-- Lỗi chuyển đổi hoặc ép kiểu khi repository đọc dữ liệu.
-- Query trả về dữ liệu không đúng tập hợp nghiệp vụ.
+- Overwriting an entity of another type.
+- Reading an object of an unexpected type.
+- Conversion or type-casting errors when the repository reads data.
+- Queries returning data from the wrong business set.
 
-Nếu cần dùng chung keyspace, hãy thiết kế ID có namespace:
+If sharing a keyspace is necessary, design namespaced IDs:
 
 ~~~text
 book:42
 device:42
 ~~~
 
-Hoặc dùng một ID toàn cục được cấp từ một nguồn chung. Nếu các loại entity có quy tắc định danh khác nhau và không cần query đa hình, keyspace riêng thường dễ quản lý hơn.
+Or use a global ID issued from a shared source. If entity types have different identification rules and do not need polymorphic queries, separate keyspaces are usually easier to manage.
 
-## 7. Lệch keyspace sau khi đổi tên lớp hoặc package
+## 7. Keyspace Mismatch After Renaming a Class or Package
 
-Một số cấu hình có thể resolve keyspace dựa trên tên lớp khi không có annotation tường minh. Trong trường hợp đó, refactor tên lớp hoặc package có thể làm thay đổi giá trị resolver trả về.
+Some configurations can resolve keyspaces based on the class name when no explicit annotation is present. In that case, refactoring the class name or package can change the value returned by the resolver.
 
-Ví dụ trước refactor:
+Example before refactoring:
 
 ~~~java
 package com.example.legacy;
@@ -326,7 +326,7 @@ public class Product {
 }
 ~~~
 
-Sau refactor:
+After refactoring:
 
 ~~~java
 package com.example.catalog.domain;
@@ -336,23 +336,23 @@ public class ProductRecord {
 }
 ~~~
 
-Nếu resolver dùng tên lớp hoặc tên đầy đủ của lớp, kết quả resolve có thể đổi theo tên hoặc package mới. Dữ liệu đã ghi dưới keyspace cũ không tự di chuyển.
+If the resolver uses the class name or fully qualified class name, the resolved result can change with the new name or package. Data already written under the old keyspace does not move automatically.
 
-Tác động phụ thuộc resolver:
+The impact depends on the resolver:
 
-| Thay đổi code | Resolver dựa trên tên lớp | Keyspace khai báo tường minh |
+| Code Change | Class-Name-Based Resolver | Explicitly Declared Keyspace |
 |---|---|---|
-| Đổi simple class name | Có thể đổi | Không đổi nếu annotation giữ nguyên |
-| Đổi package | Có thể đổi nếu dùng fully qualified name | Không đổi nếu annotation giữ nguyên |
-| Đổi tên repository | Thường không ảnh hưởng | Không ảnh hưởng |
-| Đổi giá trị @KeySpace | Resolver dùng annotation có thể đổi | Đổi trực tiếp |
-| Đổi resolver implementation | Có thể đổi nhiều entity | Có thể đổi nếu resolver mới bỏ qua annotation |
+| Rename simple class name | May change | Unchanged if annotation stays the same |
+| Change package | May change if fully qualified name is used | Unchanged if annotation stays the same |
+| Rename repository | Usually no effect | No effect |
+| Change `@KeySpace` value | Annotation-aware resolver may change | Changes directly |
+| Change resolver implementation | May change many entities | May change if new resolver ignores annotation |
 
-Đổi tên class không phải migration dữ liệu. Nếu dữ liệu cần tồn tại qua refactor, hãy ổn định keyspace bằng annotation hoặc resolver có quy tắc tương thích.
+Renaming a class is not a data migration. If data must survive refactoring, stabilize the keyspace with an annotation or a resolver with compatible rules.
 
-### Giữ keyspace ổn định trước khi refactor
+### Keeping the Keyspace Stable Before Refactoring
 
-Trước:
+Before:
 
 ~~~java
 public class Product {
@@ -361,7 +361,7 @@ public class Product {
 }
 ~~~
 
-Sau khi chuẩn hóa:
+After standardization:
 
 ~~~java
 @KeySpace("catalog-products")
@@ -371,15 +371,15 @@ public class ProductRecord {
 }
 ~~~
 
-Tên keyspace được giữ ổn định qua thay đổi tên class, miễn là phiên bản cũ cũng đã sử dụng cùng tên keyspace hoặc có migration chuyển dữ liệu từ tên cũ sang tên mới.
+The keyspace name remains stable across the class rename, provided the previous version already used the same keyspace name or a migration moves data from the old name to the new name.
 
-Nếu phiên bản cũ đã ghi dữ liệu vào keyspace mặc định theo tên lớp, chỉ thêm annotation mới vẫn tạo ra keyspace khác. Khi đó phải migrate dữ liệu hoặc giữ một giai đoạn tương thích để đọc vùng cũ.
+If the previous version wrote data to the default keyspace derived from the class name, simply adding a new annotation still creates a different keyspace. In that case, you must migrate the data or maintain a compatibility period to read the old region.
 
-## 8. Vai trò của KeySpaceResolver
+## 8. Role of KeySpaceResolver
 
-`KeySpaceResolver` là abstraction chịu trách nhiệm xác định tên keyspace cho một kiểu entity. Nó tách quyết định namespace khỏi thao tác CRUD.
+`KeySpaceResolver` is the abstraction responsible for determining the keyspace name for an entity type. It decouples the namespace decision from CRUD operations.
 
-Khi chẩn đoán, hãy tìm resolver đang được mapping context sử dụng và kiểm tra kết quả cho từng kiểu cụ thể:
+When diagnosing, locate the resolver used by the mapping context and check the output for each concrete type:
 
 ~~~text
 Book.class
@@ -399,76 +399,76 @@ KeySpaceResolver
 catalog-devices
 ~~~
 
-Một resolver tùy chỉnh có thể áp dụng quy tắc như:
+A custom resolver may apply rules such as:
 
-- Đọc giá trị từ `@KeySpace`.
-- Dùng một namespace chung cho các entity trong một nhóm.
-- Thêm prefix theo tenant hoặc bounded context.
-- Dựa trên metadata của lớp hoặc package.
+- Reading the value from `@KeySpace`.
+- Using a shared namespace for entities in a group.
+- Adding a prefix by tenant or bounded context.
+- Deriving from class or package metadata.
 
-Resolver phải cho kết quả ổn định và có thể dự đoán. Nếu prefix phụ thuộc tenant, cùng một thao tác đọc và ghi phải sử dụng cùng tenant context. Nếu tenant context bị thiếu hoặc khác nhau, ứng dụng có thể truy cập nhầm keyspace.
+The resolver must produce stable and predictable results. If the prefix depends on a tenant, the same read and write operations must use the same tenant context. If the tenant context is missing or differs, the application can access the wrong keyspace.
 
-Không nên triển khai resolver tùy chỉnh mà không có test cho:
+Do not implement a custom resolver without tests covering:
 
-- Tất cả entity được hỗ trợ.
-- Subclass và base class.
-- Giá trị annotation vắng mặt hoặc rỗng.
-- Tên lớp thay đổi.
-- Prefix, tenant hoặc namespace.
-- Quy tắc chữ hoa/chữ thường.
+- All supported entities.
+- Subclasses and base classes.
+- Missing or empty annotation values.
+- Renamed classes.
+- Prefixes, tenants, or namespaces.
+- Letter-casing rules.
 
-Nếu resolver là bean hoặc được expose qua cấu hình ứng dụng, có thể log kết quả resolve khi khởi động hoặc trong diagnostic mode. Nếu không thể truy cập trực tiếp resolver, đặt breakpoint tại phương thức resolve trong lúc gọi insert và findById.
+If the resolver is a bean or exposed through application configuration, you can log resolved results at startup or in diagnostic mode. If the resolver cannot be accessed directly, set a breakpoint in the resolve method while invoking `insert` and `findById`.
 
-## 9. Quy trình chẩn đoán keyspace mismatch
+## 9. Keyspace Mismatch Diagnostic Workflow
 
-Khi một entity ghi được nhưng không đọc lại được, thực hiện lần lượt:
+When an entity can be written but cannot be read back, proceed in order:
 
-**Bước 1: Xác định đúng kiểu entity**
+**Step 1: Identify the exact entity type**
 
-Kiểm tra class thực tế được truyền vào repository/template. Một base type và một subclass có thể resolve khác nhau. Đặc biệt chú ý generic repository và kiểu class trong lời gọi findById.
+Check the actual class passed into the repository/template. A base type and a subclass may resolve differently. Pay special attention to repository generics and the class argument in `findById` calls.
 
-**Bước 2: Đọc annotation trên concrete type**
+**Step 2: Read annotations on the concrete type**
 
-Kiểm tra import đúng là `org.springframework.data.keyvalue.annotation.KeySpace`. Xác nhận giá trị annotation trên lớp entity cụ thể, không chỉ trên base class.
+Verify the import is `org.springframework.data.keyvalue.annotation.KeySpace`. Check the annotation value on the concrete entity class, not only on the base class.
 
-**Bước 3: Kiểm tra resolver**
+**Step 3: Inspect the resolver**
 
-Xác định resolver mặc định hay resolver tùy chỉnh đang được dùng. Kiểm tra kết quả resolve cho kiểu entity ở đường ghi và đường đọc.
+Determine whether the default resolver or a custom resolver is active. Check the resolved result for the entity type on both the write path and the read path.
 
-**Bước 4: So sánh chính xác keyspace**
+**Step 4: Compare keyspace strings exactly**
 
-So sánh toàn bộ chuỗi, bao gồm prefix, dấu gạch, khoảng trắng và chữ hoa/chữ thường. Không chỉ so sánh bằng mắt tên class hoặc tên repository.
+Compare the entire string, including prefixes, hyphens, whitespace, and letter case. Do not rely on visually comparing class names or repository names.
 
-**Bước 5: So sánh ID**
+**Step 5: Compare IDs**
 
-Kiểm tra ID value và kiểu ID. Keyspace giống nhau nhưng ID khác nhau vẫn không tìm được entity. Một ID dạng String `42` và ID số 42 cũng không nên mặc định là cùng khóa.
+Check both the ID value and ID type. Same keyspace with different IDs still will not find the entity. A String ID `"42"` and a numeric ID `42` should not be assumed to be the same key either.
 
-**Bước 6: Xác nhận adapter/store**
+**Step 6: Verify the adapter/store**
 
-Đảm bảo thao tác đọc và ghi dùng cùng adapter/store. Hai application context hoặc hai Map adapter riêng có thể giữ hai tập dữ liệu độc lập dù keyspace và ID giống nhau.
+Ensure read and write operations use the same adapter/store. Two application contexts or two separate Map adapters can hold two independent datasets even when keyspace and ID match.
 
-**Bước 7: Kiểm tra thay đổi gần đây**
+**Step 7: Check recent changes**
 
-Xem lại thay đổi `@KeySpace`, class name, package, base class, resolver, cấu hình repository scan và dependency version.
+Review changes to `@KeySpace`, class names, packages, base classes, resolvers, repository scan configuration, and dependency versions.
 
-**Bước 8: Xác định dữ liệu cũ còn tồn tại hay không**
+**Step 8: Determine whether old data still exists**
 
-Với Map adapter, kiểm tra trong cùng tiến trình và cùng store. Nếu JVM đã restart, dữ liệu in-memory cũ đã mất; không thể kết luận nó chỉ nằm ở keyspace khác.
+With the Map adapter, check within the same process and the same store. If the JVM has restarted, old in-memory data is gone; you cannot conclude it merely sits in another keyspace.
 
-### Bảng khoanh vùng nhanh
+### Quick Isolation Table
 
-| Quan sát | Kiểm tra tiếp |
+| Observation | Check Next |
 |---|---|
-| Ghi và đọc cùng class, cùng ID nhưng không thấy | Resolver, adapter instance, ID type |
-| Ghi bằng subclass, đọc bằng base class | Keyspace của hai kiểu và mapping metadata |
-| Chỉ lỗi sau rename/refactor | Class-name-based resolver và keyspace cũ |
-| Lỗi sau thay annotation | Giá trị cũ/mới và dữ liệu ở namespace cũ |
-| Hai loại entity thay thế dữ liệu của nhau | Cùng keyspace và trùng ID |
-| Local hoạt động, môi trường khác không hoạt động | Resolver bean, profile, package scan, dependency version |
+| Write and read with same class and same ID, but not found | Resolver, adapter instance, ID type |
+| Written via subclass, read via base class | Keyspaces of both types and mapping metadata |
+| Fails only after rename/refactor | Class-name-based resolver and old keyspace |
+| Fails after changing annotation | Old/new values and data in old namespace |
+| Two entity types replace each other's data | Same keyspace and colliding IDs |
+| Works locally, fails in another environment | Resolver bean, profile, package scan, dependency version |
 
-## 10. Ví dụ test bảo vệ keyspace đã chọn
+## 10. Example Test to Guard the Chosen Keyspace
 
-Test đơn giản nên xác nhận repository có thể ghi và đọc lại entity qua cùng mapping:
+A simple test should confirm that the repository can write and read back an entity through the same mapping:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -504,9 +504,9 @@ class ProductKeySpaceIntegrationTest {
 }
 ~~~
 
-Test này xác nhận đường ghi và đọc của repository đang dùng cùng mapping trong context hiện tại. Nó chưa chứng minh tên keyspace cụ thể là đúng với hợp đồng dữ liệu cũ. Để bảo vệ namespace, bổ sung test cho resolver hoặc metadata theo phiên bản Spring Data đang dùng.
+This test confirms that the repository's write and read paths use the same mapping in the current context. It does not yet prove the specific keyspace name matches the legacy data contract. To protect the namespace, add tests for the resolver or metadata according to the Spring Data version in use.
 
-Ví dụ kiểm tra annotation trực tiếp:
+Example checking the annotation directly:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -527,9 +527,9 @@ class ProductKeySpaceMetadataTest {
 }
 ~~~
 
-Reflection test này xác nhận annotation được khai báo trực tiếp trên Product. Nó không thay thế test resolver nếu ứng dụng dùng meta-annotation hoặc quy tắc kế thừa. Với subclass, viết test riêng cho từng kiểu cụ thể và xác nhận kết quả resolver thực tế.
+This reflection test verifies the annotation is declared directly on `Product`. It does not replace resolver tests if the application uses meta-annotations or inheritance rules. For subclasses, write separate tests for each concrete type and verify the actual resolver output.
 
-### Test cho keyspace của subclass
+### Test for Subclass Keyspaces
 
 ~~~java
 @Test
@@ -541,144 +541,144 @@ void concreteTypesDeclareTheirOwnNamespaces() {
 }
 ~~~
 
-Nếu thiết kế cố ý dùng chung keyspace, test phải xác nhận cùng một tên và thêm test bảo vệ uniqueness của ID giữa các loại entity.
+If the design intentionally shares a keyspace, the test must verify the shared name and add tests protecting ID uniqueness across entity types.
 
-## 11. Migration khi keyspace đã thay đổi
+## 11. Migration When a Keyspace Has Changed
 
-Nếu keyspace cũ đã chứa dữ liệu cần giữ, thay annotation hoặc resolver không tự chuyển các entry. Hãy xử lý như một migration dữ liệu.
+If the old keyspace already contains data that must be preserved, changing the annotation or resolver does not move entries automatically. Treat it as a data migration.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Ghi nhận keyspace cũ và keyspace mới bằng đúng resolver của phiên bản tương ứng.
-2. Xác định adapter có dữ liệu bền vững hay chỉ là Map in-memory.
-3. Chọn thời điểm migration và chính sách ghi trong lúc chuyển đổi.
-4. Đọc dữ liệu bằng mapping có thể truy cập keyspace cũ.
-5. Chuyển đổi entity sang kiểu/schema mới nếu class hoặc field đã đổi.
-6. Ghi vào keyspace mới bằng API persistence được hỗ trợ.
-7. Đối chiếu số lượng, ID và các giá trị quan trọng.
-8. Chuyển reader/writer sang keyspace mới.
-9. Giữ phương án rollback trong thời gian xác nhận.
-10. Chỉ dọn keyspace cũ sau khi đã xác minh và có bản sao lưu phù hợp.
+1. Record the old keyspace and new keyspace using the exact resolver of each corresponding version.
+2. Determine whether the adapter has durable storage or is only an in-memory Map.
+3. Choose the migration window and write policy during cutover.
+4. Read data using a mapping that can access the old keyspace.
+5. Transform the entity to the new type/schema if the class or fields changed.
+6. Write to the new keyspace using a supported persistence API.
+7. Reconcile counts, IDs, and critical values.
+8. Switch readers/writers to the new keyspace.
+9. Keep a rollback option during the verification period.
+10. Clean up the old keyspace only after verification and appropriate backups.
 
-### Sơ đồ migration
+### Migration Diagram
 
 ~~~text
-Keyspace cũ
+Old keyspace
     |
     v
-Đọc entity bằng mapping cũ
+Read entity using old mapping
     |
     v
-Chuyển đổi kiểu / field nếu cần
+Convert type / fields if needed
     |
     v
-Ghi entity bằng mapping mới
+Write entity using new mapping
     |
     v
-Đối chiếu count, ID, dữ liệu
+Reconcile count, ID, data
     |
     v
-Chuyển ứng dụng sang keyspace mới
+Switch application to new keyspace
     |
     v
-Giữ rollback window rồi dọn keyspace cũ
+Keep rollback window then clean up old keyspace
 ~~~
 
-Nếu ứng dụng tiếp tục nhận ghi trong lúc migration, cần chọn một chiến lược rõ ràng:
+If the application continues receiving writes during migration, choose a clear strategy:
 
-- Tạm dừng ghi trong khoảng migration.
-- Dual-write có kiểm soát và xử lý lỗi một cách nhất quán.
-- Dùng change log hoặc cơ chế đồng bộ để bắt kịp các cập nhật phát sinh.
+- Pause writes during the migration window.
+- Controlled dual-write with consistent error handling.
+- Use a change log or synchronization mechanism to catch up on incoming updates.
 
-Không chỉ copy một snapshot rồi chuyển reader nếu dữ liệu vẫn có thể thay đổi; các ghi mới có thể chỉ xuất hiện ở keyspace cũ.
+Do not simply copy a snapshot and switch readers if data can still change; new writes may only appear in the old keyspace.
 
-### Lưu ý riêng với Map adapter
+### Specific Notes for the Map Adapter
 
-Map adapter giữ object trong bộ nhớ tiến trình. Nó không phải kho dữ liệu bền vững mặc định. Nếu JVM dừng hoặc ứng dụng khởi động lại với store mới, dữ liệu cũ không còn để migration. Việc đổi keyspace trong một tiến trình đang chạy có thể để lại Map cũ và tạo Map mới, nhưng trạng thái đó chỉ tồn tại trong vòng đời của store.
+The Map adapter holds objects in process memory. It is not a durable datastore by default. If the JVM stops or the application restarts with a fresh store, old data is no longer there to migrate. Changing a keyspace in a running process can leave the old Map intact and create a new Map, but that state exists only for the lifetime of the store.
 
-Với adapter bền vững hoặc adapter tự triển khai, phải dùng khả năng export/import và backup của backend tương ứng. Không truy cập trực tiếp cấu trúc Map nội bộ trong tầng service để làm migration.
+For durable adapters or custom-implemented adapters, use the export/import and backup capabilities of the respective backend. Do not directly access internal Map structures from the service layer to perform migrations.
 
-## 12. Triển khai đổi tên lớp an toàn
+## 12. Implementing Safe Class Renaming
 
-Khi refactor entity:
+When refactoring entities:
 
-- Trước tiên xác định keyspace hiện tại có được khai báo tường minh hay được suy ra từ tên lớp.
-- Nếu dữ liệu phải giữ nguyên, thiết lập tên keyspace ổn định trước hoặc cùng đợt refactor.
-- Kiểm tra type alias và serialization metadata nếu adapter có lưu thông tin kiểu.
-- Với dữ liệu bền vững, thử đọc bản ghi cũ bằng mapping tương thích trước khi xóa class cũ.
-- Nếu schema entity cũng thay đổi, chuyển đổi dữ liệu rõ ràng thay vì chỉ đổi tên class.
-- Thêm integration test cho mapping cũ/mới trong thời gian tương thích.
+- First determine whether the current keyspace is explicitly declared or inferred from the class name.
+- If data must be preserved, establish a stable keyspace name before or alongside the refactoring.
+- Check type aliases and serialization metadata if the adapter stores type information.
+- With durable data, test reading old records with a compatible mapping before deleting the old class.
+- If the entity schema also changed, transform the data explicitly rather than just renaming the class.
+- Add integration tests for old/new mappings during the compatibility window.
 
-Không nên giữ class cũ vô thời hạn chỉ để che giấu namespace đã thay đổi. Hãy có thời hạn tương thích và kế hoạch loại bỏ mapping cũ sau khi migration hoàn tất.
+Do not keep old classes indefinitely just to mask a changed namespace. Set a compatibility deadline and plan to remove the old mapping once migration is complete.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-### Chỉ đổi @KeySpace rồi mong dữ liệu tự chuyển
+### Changing @KeySpace Alone and Expecting Data to Move Automatically
 
-Annotation chỉ ảnh hưởng tới việc resolve keyspace. Dữ liệu cũ vẫn ở namespace cũ cho tới khi được migrate hoặc xóa.
+The annotation only affects keyspace resolution. Old data remains in the old namespace until migrated or deleted.
 
-### Đặt @KeySpace trên base class và không kiểm tra subclass
+### Placing @KeySpace on a Base Class Without Checking Subclasses
 
-Kết quả phụ thuộc metadata annotation và resolver. Kiểm tra từng concrete type bằng test.
+The outcome depends on annotation metadata and the resolver. Verify every concrete type with tests.
 
-### Cho nhiều subclass dùng chung keyspace nhưng ID không duy nhất
+### Letting Multiple Subclasses Share a Keyspace Without Unique IDs
 
-Entity khác loại có thể ghi đè cùng vị trí keyspace/ID. Dùng namespace riêng hoặc ID toàn cục.
+Entities of different types can overwrite the same keyspace/ID slot. Use separate namespaces or globally unique IDs.
 
-### Đổi package mà quên resolver dựa trên tên đầy đủ
+### Changing Package and Forgetting Fully-Qualified-Name Resolvers
 
-Nếu resolver dùng fully qualified class name, package mới có thể dẫn đến keyspace khác. Đặt tên ổn định bằng annotation.
+If the resolver uses the fully qualified class name, a new package can lead to a different keyspace. Stabilize the name with an annotation.
 
-### Sửa repository name để xử lý lỗi keyspace
+### Renaming the Repository to Fix Keyspace Errors
 
-Tên repository không phải nguồn quyết định keyspace trong mọi cấu hình. Kiểm tra resolver và metadata entity.
+The repository name is not what determines the keyspace in all configurations. Inspect the resolver and entity metadata.
 
-### Chỉ test findById sau insert
+### Testing Only findById After insert
 
-Test round-trip xác nhận mapping hiện tại nhất quán nhưng không chứng minh mapping giữ tương thích với dữ liệu cũ. Bổ sung test namespace và migration.
+A round-trip test confirms the current mapping is consistent, but does not prove the mapping stays compatible with existing data. Add namespace and migration tests.
 
-### Dùng hai application context rồi so sánh kết quả
+### Comparing Results Across Two Application Contexts
 
-Hai context có thể có hai Map store riêng. Trước khi kết luận keyspace lệch, xác nhận chúng có dùng cùng adapter/store.
+Two contexts can have two separate Map stores. Before concluding a keyspace mismatch, confirm they use the same adapter/store.
 
-### Quên giới hạn vòng đời của dữ liệu in-memory
+### Forgetting the Lifecycle Limits of In-Memory Data
 
-Dữ liệu mất sau restart không phải keyspace mismatch. Xác nhận adapter và vòng đời store trước khi điều tra migration.
+Data lost after a restart is not a keyspace mismatch. Verify the adapter and store lifecycle before investigating migration.
 
-## 14. Checklist chẩn đoán và nâng cấp keyspace
+## 14. Keyspace Diagnostic and Upgrade Checklist
 
-- [ ] Đã xác định kiểu entity cụ thể ở cả đường đọc và đường ghi.
-- [ ] Đã xác định giá trị `@KeySpace` trên concrete type.
-- [ ] Đã xác định `KeySpaceResolver` và quy tắc fallback hiện hành.
-- [ ] Đã kiểm tra metadata kế thừa thay vì giả định subclass dùng keyspace của base class.
-- [ ] Đã kiểm tra resolver sau khi đổi tên class hoặc package.
-- [ ] Tên keyspace được giữ ổn định bằng annotation hoặc resolver có quy tắc rõ ràng.
-- [ ] Đã kiểm tra ID và kiểu ID.
-- [ ] Đã xác nhận đọc/ghi dùng cùng adapter và store.
-- [ ] Đã xác định có nhiều entity type chia sẻ keyspace hay không.
-- [ ] Nếu chia sẻ, ID được bảo đảm duy nhất trong toàn keyspace.
-- [ ] Đã có test metadata, resolver và repository round-trip.
-- [ ] Thay đổi keyspace được xem là migration khi có dữ liệu cũ cần giữ.
-- [ ] Có phương án dual-write, freeze writes hoặc đồng bộ thay đổi trong migration.
-- [ ] Đã xác nhận adapter có độ bền hay dữ liệu chỉ nằm trong heap.
-- [ ] Chỉ xóa keyspace cũ sau khi đối chiếu và xác nhận rollback window.
+- [ ] Identified the concrete entity type on both read and write paths.
+- [ ] Identified the `@KeySpace` value on the concrete type.
+- [ ] Identified the active `KeySpaceResolver` and fallback rules.
+- [ ] Checked inheritance metadata instead of assuming subclasses use the base class keyspace.
+- [ ] Checked the resolver after renaming a class or package.
+- [ ] Stabilized keyspace names with annotations or explicit resolver rules.
+- [ ] Checked IDs and ID types.
+- [ ] Confirmed read/write operations use the same adapter and store.
+- [ ] Determined whether multiple entity types share a keyspace.
+- [ ] If shared, ensured IDs are unique across the entire keyspace.
+- [ ] Added metadata, resolver, and repository round-trip tests.
+- [ ] Treated keyspace changes as migrations when legacy data must be preserved.
+- [ ] Prepared a dual-write, write-freeze, or change-sync strategy during migration.
+- [ ] Verified whether the adapter is durable or heap-only.
+- [ ] Deleted the old keyspace only after reconciliation and confirming the rollback window.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. Keyspace và ID phối hợp thế nào để định vị một entity?
-2. Vì sao đổi giá trị `@KeySpace` có thể làm findById không thấy dữ liệu cũ?
-3. Khi nào đổi tên Java class làm keyspace thay đổi?
-4. Vì sao không thể mặc định annotation trên base class luôn được áp dụng giống nhau cho mọi subclass?
-5. Hai subclass dùng chung keyspace cần bảo đảm điều gì về ID?
-6. `KeySpaceResolver` chịu trách nhiệm gì trong mapping?
-7. Vì sao repository name thường không phải nơi đầu tiên cần kiểm tra khi keyspace bị lệch?
-8. Test round-trip và test resolver bảo vệ hai loại hành vi nào khác nhau?
-9. Cần làm gì nếu keyspace cũ đã chứa dữ liệu bền vững?
-10. Vì sao restart Map adapter không thể được xử lý như migration từ keyspace cũ sang mới?
+1. How do keyspace and ID work together to locate an entity?
+2. Why can changing the `@KeySpace` value cause `findById` to miss old data?
+3. When does renaming a Java class change the keyspace?
+4. Why can't you assume an annotation on a base class applies identically to all subclasses?
+5. What must two subclasses sharing a keyspace guarantee about their IDs?
+6. What is `KeySpaceResolver` responsible for in mapping?
+7. Why is the repository name usually not the first place to check during a keyspace mismatch?
+8. What two different behaviors do round-trip tests and resolver tests protect?
+9. What should be done if the old keyspace already contains durable data?
+10. Why can't restarting a Map adapter be treated as a migration from the old keyspace to the new one?
 
-**Gợi ý:** Tạo hai subclass có cùng ID, thử cấu hình keyspace riêng rồi cấu hình keyspace chung. Quan sát vị trí lưu trữ và kết quả đọc. Sau đó đổi tên class nhưng giữ nguyên `@KeySpace` để xác nhận namespace ổn định.
+**Hint:** Create two subclasses with the same ID, test a separate-keyspace configuration and then a shared-keyspace configuration. Observe the storage location and read results. Then rename a class while keeping `@KeySpace` unchanged to verify namespace stability.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue – Reference Documentation](https://docs.spring.io/spring-data/keyvalue/reference/)
 - [Spring Data KeyValue – KeySpace annotation API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/annotation/KeySpace.html)

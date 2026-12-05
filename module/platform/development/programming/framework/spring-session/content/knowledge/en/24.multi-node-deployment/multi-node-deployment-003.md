@@ -1,18 +1,18 @@
-# Namespace, tên cookie và cấu hình phải thống nhất trong cùng một ứng dụng
+# Namespaces, Cookie Names, and Configuration Must Be Consistent Within the Same Application
 
-Khi triển khai Spring Session trên nhiều instance, các node phải nhận diện session theo cùng một quy ước. Mỗi request có thể được load balancer chuyển đến instance A hoặc B; cả hai phải đọc cùng cookie, kết nối tới cùng kho session, dùng cùng namespace và hiểu cùng định dạng dữ liệu. Nếu cấu hình lệch nhau, một người dùng có thể bị đăng xuất ngẫu nhiên, tạo nhiều session song song hoặc thấy trạng thái session khác nhau tùy node.
+When deploying Spring Session across multiple instances, nodes must identify sessions using the exact same conventions. Each request can be routed by the load balancer to instance A or B; both must read the same cookie, connect to the same session store, use the same namespace, and understand the same data format. If configurations drift, users may be logged out randomly, create multiple parallel sessions, or see different session state depending on which node handles the request.
 
-Trong bài này, “cùng một ứng dụng” nghĩa là các instance phục vụ cùng một logical application và cùng tập người dùng. Các instance đó cần chia sẻ cấu hình session tương thích. Những ứng dụng độc lập hoặc các môi trường như staging và production thường cần namespace, cookie scope hoặc kho dữ liệu riêng để tránh dùng nhầm session của nhau.
+In this lesson, "the same application" means instances serving the same logical application and the same user base. Those instances must share compatible session configuration. Independent applications or separate environments such as staging and production typically need separate namespaces, cookie scopes, or data stores to avoid accidentally reusing each other's sessions.
 
-Nội dung tập trung vào ba lớp định danh cần phân biệt:
+This lesson focuses on three distinct configuration layers:
 
-- **Redis namespace hoặc JDBC table/schema:** xác định nơi dữ liệu session của ứng dụng được lưu.
-- **Cookie name và cookie scope:** xác định browser gửi session ID nào tới ứng dụng.
-- **Session configuration:** xác định các node diễn giải, serialize, gia hạn, lưu và hết hạn session như thế nào.
+- **Redis namespace or JDBC table/schema:** determines where the application's session data is stored.
+- **Cookie name and cookie scope:** determines which session ID the browser sends to the application.
+- **Session configuration:** determines how nodes interpret, serialize, renew, save, and expire sessions.
 
-## 1. Vì sao mọi node phải thống nhất cấu hình?
+## 1. Why Must Every Node Have Consistent Configuration?
 
-Giả sử một ứng dụng có ba instance sau load balancer:
+Suppose an application has three instances behind a load balancer:
 
 ```mermaid
 flowchart TD
@@ -25,52 +25,52 @@ flowchart TD
     D --> R
 ```
 
-Browser gửi cookie session ID. Instance nhận request dùng resolver để đọc cookie, sau đó dùng repository tìm session trong Redis hoặc JDBC. Các node chỉ chia sẻ được session nếu toàn bộ đường đi tương thích:
+The browser sends the session ID cookie. The receiving instance uses a resolver to read the cookie, then uses the repository to look up the session in Redis or JDBC. Nodes can only share sessions if the entire path is compatible:
 
-1. Browser gửi đúng cookie name, domain và path.
-2. Mọi node dùng cùng resolver hoặc cấu hình tương đương.
-3. Mọi node kết nối cùng Redis deployment hoặc cùng JDBC database/schema.
-4. Mọi node dùng cùng namespace/table mapping.
-5. Serializer và cách biểu diễn session attributes tương thích.
-6. Timeout, save mode, flush mode và chính sách expiration không xung đột.
+1. The browser sends the right cookie name, domain, and path.
+2. All nodes use the same resolver or equivalent configuration.
+3. All nodes connect to the same Redis deployment or the same JDBC database/schema.
+4. All nodes use the same namespace/table mapping.
+5. Serializers and session attribute representations are compatible.
+6. Timeouts, save modes, flush modes, and expiration policies do not conflict.
 
-Nếu A ghi vào namespace thứ nhất còn B đọc namespace thứ hai, B không tìm thấy session dù cả hai kết nối tới cùng Redis. Nếu A phát cookie tên này còn B chỉ tìm cookie tên khác, B có thể tạo session mới. Hai lỗi này thường bị nhầm với lỗi load balancer hoặc mất session.
+If A writes to one namespace while B reads from a second namespace, B will not find the session even though both connect to the same Redis instance. If A issues a cookie with one name while B only looks for a cookie with another name, B may create a new session. Both mistakes are often misdiagnosed as load balancer errors or lost sessions.
 
-## 2. Phân biệt namespace và cookie name
+## 2. Distinguishing Namespace and Cookie Name
 
-Namespace là định danh phía server cho vùng dữ liệu session. Với Redis, Spring Session dùng namespace để tạo prefix cho các key do repository quản lý. Cookie name là tên cookie phía browser chứa session ID để server tra cứu session.
+A namespace is the server-side identifier for a region of session data. With Redis, Spring Session uses the namespace to prefix keys managed by the repository. A cookie name is the browser-side cookie name holding the session ID used by the server to look up the session.
 
-| Thành phần | Nằm ở đâu? | Dùng để làm gì? | Ví dụ |
+| Component | Where Does It Live? | What Is It Used For? | Example |
 | --- | --- | --- | --- |
-| Redis namespace | Redis keyspace | Phân vùng key session của ứng dụng | `acme:portal:sessions` |
-| JDBC table/schema | Database | Chọn bảng/schema lưu session | `SPRING_SESSION` trong schema ứng dụng |
-| Cookie name | Browser request/response | Chọn cookie chứa session ID | `PORTALSESSION` |
-| Cookie path | Browser | Quyết định URL path nào nhận cookie | `/portal` hoặc `/` |
-| Cookie domain | Browser | Quyết định host nào nhận cookie | Host-only hoặc `example.com` |
-| Session ID | Cookie và repository key | Định danh một session cụ thể | Giá trị do Spring Session phát hành |
+| Redis namespace | Redis keyspace | Partitions the application's session keys | `acme:portal:sessions` |
+| JDBC table/schema | Database | Selects the table/schema storing sessions | `SPRING_SESSION` in the application schema |
+| Cookie name | Browser request/response | Identifies the cookie holding the session ID | `PORTALSESSION` |
+| Cookie path | Browser | Determines which URL paths receive the cookie | `/portal` or `/` |
+| Cookie domain | Browser | Determines which hosts receive the cookie | Host-only or `example.com` |
+| Session ID | Cookie and repository key | Identifies a specific session | Value issued by Spring Session |
 
-Namespace không phải cookie name. Đổi namespace không tự đổi cookie ở browser; đổi cookie name không tự chuyển dữ liệu session sang namespace mới. Hai lớp cần được cấu hình riêng và phải tương thích giữa các instance.
+A namespace is not a cookie name. Changing the namespace does not automatically change the cookie in the browser; changing the cookie name does not automatically migrate session data to a new namespace. Both layers must be configured separately and must remain compatible across instances.
 
-Cookie chỉ mang định danh, không phải toàn bộ session attributes. Không ghi dữ liệu nghiệp vụ hoặc quyền truy cập vào cookie session ID.
+The cookie carries only an identifier, not the full session attributes. Never store business data or access permissions inside the session ID cookie.
 
-## 3. Chọn Redis namespace ổn định cho một logical application
+## 3. Choosing a Stable Redis Namespace for a Logical Application
 
-Spring Session Redis hỗ trợ cấu hình namespace để tách key của các ứng dụng dùng chung Redis. Với Spring Boot, thuộc tính thường dùng là:
+Spring Session Redis supports namespace configuration to separate keys of applications sharing a Redis instance. With Spring Boot, the commonly used property is:
 
 ```properties
 spring.session.redis.namespace=acme:portal:sessions
 ```
 
-Mọi instance của ứng dụng Portal phải dùng cùng giá trị namespace. Nếu node A dùng `acme:portal:sessions` còn node B dùng `acme:portal:session` (thiếu chữ s), chúng có thể ghi và đọc hai tập key khác nhau.
+Every instance of the Portal application must use the exact same namespace value. If node A uses `acme:portal:sessions` while node B uses `acme:portal:session` (missing the trailing `s`), they can write to and read from two completely different sets of keys.
 
-Một quy ước dễ quản lý thường gồm:
+A manageable naming convention typically includes:
 
-- Tên tổ chức hoặc hệ thống.
-- Tên logical application.
-- Môi trường triển khai nếu Redis được chia sẻ giữa nhiều môi trường.
-- Thành phần `sessions` để nhận biết loại dữ liệu.
+- Organization or system name.
+- Logical application name.
+- Deployment environment if Redis is shared across environments.
+- A `sessions` segment to identify the data type.
 
-Ví dụ:
+Examples:
 
 ```text
 acme:portal:prod:sessions
@@ -78,41 +78,41 @@ acme:portal:staging:sessions
 acme:admin:prod:sessions
 ```
 
-Các giá trị trên chỉ là quy ước minh họa. Điều quan trọng là mọi instance thuộc cùng một ứng dụng và cùng môi trường phải dùng chính xác cùng namespace. Production và staging không nên dùng chung namespace vì có thể đọc nhầm session, ghi đè hoặc xóa dữ liệu của nhau.
+The values above are illustrative conventions only. What matters is that every instance belonging to the same application and environment uses the exact same namespace. Production and staging should not share a namespace because they could read each other's sessions by mistake, overwrite entries, or delete each other's data.
 
-Namespace giúp tách key theo quy ước, nhưng không phải ranh giới bảo mật. Vẫn cần Redis ACL, network isolation, credential riêng và quyền truy cập tối thiểu. Một client có quyền truy cập toàn bộ Redis có thể đọc nhiều namespace nếu ACL không giới hạn.
+A namespace separates keys by convention, but it is not a security boundary. You still need Redis ACLs, network isolation, separate credentials, and least-privilege permissions. A client with full access to Redis can read multiple namespaces unless restricted by ACLs.
 
-## 4. JDBC table và schema cũng phải thống nhất
+## 4. JDBC Tables and Schemas Must Also Be Consistent
 
-Nếu dùng Spring Session JDBC, các instance của cùng ứng dụng phải kết nối tới cùng database/schema và cùng bảng session. Tên bảng có thể được cấu hình bằng thuộc tính tương ứng của Spring Boot, ví dụ:
+If using Spring Session JDBC, instances of the same application must connect to the same database/schema and the same session tables. The table name can be configured with the corresponding Spring Boot property, for example:
 
 ```properties
 spring.session.jdbc.table-name=SPRING_SESSION
 ```
 
-Tên thuộc tính và khả năng cấu hình schema/table phụ thuộc phiên bản Spring Boot/Spring Session. Hãy đối chiếu với dependency đang dùng; không tự ghép property từ một phiên bản khác.
+Property names and schema/table configurability depend on your Spring Boot/Spring Session version. Check against your active dependencies; do not blindly copy properties from another version.
 
-Một số nguyên tắc:
+Key principles:
 
-- Mọi node cùng logical application dùng cùng schema và table mapping.
-- Các node dùng schema tương thích, bao gồm cột, index và kiểu dữ liệu.
-- Migration schema phải được triển khai có kiểm soát trước hoặc cùng lúc với rollout ứng dụng.
-- Không để một node ghi vào bảng mới trong khi node khác chỉ đọc bảng cũ.
-- Nếu nhiều ứng dụng độc lập dùng chung database, tách schema/table hoặc có quy ước tên rõ ràng.
+- All nodes in the same logical application use the same schema and table mapping.
+- Nodes use a compatible schema, including columns, indexes, and data types.
+- Schema migrations must be rolled out in a controlled manner before or alongside the application rollout.
+- Do not let one node write to a new table while another reads only from the old table.
+- If multiple independent applications share a database, separate schemas/tables or follow a clear naming convention.
 
-Redis namespace và JDBC table name có cùng mục đích phân vùng ở tầng lưu trữ, nhưng cơ chế thực hiện khác nhau. Không áp dụng thuộc tính Redis cho JDBC hoặc ngược lại.
+A Redis namespace and a JDBC table name serve the same partitioning purpose at the storage layer, but their mechanisms differ. Do not apply Redis properties to JDBC or vice versa.
 
-## 5. Cấu hình cookie name thống nhất
+## 5. Configuring a Consistent Cookie Name
 
-Với Spring Boot Servlet, cookie name có thể được cấu hình bằng:
+With Spring Boot Servlet applications, the cookie name can be configured with:
 
 ```properties
 server.servlet.session.cookie.name=PORTALSESSION
 ```
 
-Mọi instance của cùng ứng dụng phải dùng cùng cookie name. Nếu A phát cookie `PORTALSESSION` nhưng B chỉ tìm cookie `JSESSIONID`, request đến B có thể không mang định danh mà B mong đợi và dẫn đến session mới.
+Every instance of the same application must use the same cookie name. If A issues a `PORTALSESSION` cookie while B only looks for `JSESSIONID`, requests arriving at B will lack the identifier B expects and may create a new session.
 
-Nếu dùng Spring Session với `CookieHttpSessionIdResolver`, cookie serializer là nơi định nghĩa cookie name và các thuộc tính cookie. Có thể cấu hình bằng bean:
+If using Spring Session with `CookieHttpSessionIdResolver`, the cookie serializer defines the cookie name and cookie attributes. It can be configured via a bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -136,39 +136,39 @@ public class SessionCookieConfiguration {
 }
 ```
 
-Ví dụ này giả định ứng dụng dùng cookie-based session ID resolver và phiên bản Spring Session cung cấp các API trên. Nếu ứng dụng đã khai báo bean `CookieSerializer`, hãy xem bean đó là nguồn cấu hình có hiệu lực; property Boot có thể không còn là nơi duy nhất quyết định cookie. Tránh khai báo hai nguồn cấu hình cạnh tranh nhau.
+This example assumes the application uses a cookie-based session ID resolver and a Spring Session version providing these APIs. If the application already declares a `CookieSerializer` bean, treat that bean as the active configuration source; Boot properties may no longer be the sole place determining cookie behavior. Avoid declaring two competing configuration sources.
 
-Chọn một nguồn cấu hình chuẩn cho cookie name và bảo đảm mọi node khởi động cùng giá trị. Với nhiều profile hoặc biến môi trường, kiểm tra giá trị thực tế sau khi bind configuration.
+Pick one canonical configuration source for the cookie name and ensure every node boots with the same value. When using multiple profiles or environment variables, inspect the resolved values after configuration binding.
 
-## 6. Cookie path và domain phải được chọn có chủ đích
+## 6. Cookie Path and Domain Must Be Chosen Deliberately
 
-Cookie có `Path=/portal` chỉ được browser gửi tới các URL nằm dưới path đó. Nếu node A phát cookie với path `/portal` còn node B trả cookie với path `/`, browser có thể giữ hai cookie cùng tên nhưng scope khác nhau. Request có thể gửi cả hai hoặc gửi cookie theo quy tắc path matching, gây khó chẩn đoán.
+A cookie with `Path=/portal` is sent by the browser only to URLs under that path. If node A issues a cookie with path `/portal` while node B returns a cookie with path `/`, the browser may hold two cookies with the same name but different scopes. Requests might send both or choose one according to path-matching rules, making issues hard to diagnose.
 
-Với các instance cùng một ứng dụng, thống nhất cookie path. Nếu ứng dụng được triển khai dưới context path riêng, chọn path phù hợp và xác nhận response Set-Cookie của mọi node giống nhau.
+For instances of the same application, unify the cookie path. If the application is deployed under a dedicated context path, pick an appropriate path and confirm the `Set-Cookie` response header is identical across all nodes.
 
-Nếu không đặt Domain, cookie thường là host-only và chỉ được gửi tới host đã phát hành nó. Nếu đặt domain chung như `example.com`, cookie có thể được gửi tới nhiều subdomain theo quy tắc browser.
+If `Domain` is unset, the cookie is normally host-only and is sent only to the host that issued it. If a shared domain such as `example.com` is set, the cookie can be sent to multiple subdomains according to browser rules.
 
-Chỉ đặt domain chung khi thực sự cần chia sẻ cookie giữa các subdomain. Nếu nhiều ứng dụng độc lập cùng dùng domain và path rộng, chúng có thể đụng tên cookie. Nên cân nhắc cookie name riêng hoặc path riêng cho từng ứng dụng.
+Only set a shared domain when you genuinely need to share cookies across subdomains. If multiple independent applications share a broad domain and path, their cookie names can collide. Consider using distinct cookie names or distinct paths per application.
 
-Các thuộc tính cookie nên thống nhất:
+Cookie attributes that should stay consistent:
 
-- `Secure`: chỉ gửi cookie qua HTTPS. Trong production, nên bật; nếu TLS kết thúc ở reverse proxy, cần cấu hình forwarded headers và ứng dụng nhận biết request gốc là HTTPS.
-- `HttpOnly`: ngăn JavaScript truy cập cookie qua API trình duyệt; giảm nguy cơ lấy cookie trực tiếp từ script.
-- `SameSite`: kiểm soát việc gửi cookie trong ngữ cảnh cross-site. `Lax`, `Strict` hoặc `None` cần được chọn theo luồng điều hướng, SSO và cross-site request; `None` yêu cầu `Secure` ở browser hiện đại.
+- `Secure`: sends the cookie only over HTTPS. Should be enabled in production; if TLS terminates at a reverse proxy, configure forwarded headers so the application recognizes the original request was HTTPS.
+- `HttpOnly`: blocks JavaScript access to the cookie via browser APIs, reducing direct cookie theft via scripts.
+- `SameSite`: controls cookie transmission in cross-site contexts. `Lax`, `Strict`, or `None` must be chosen based on navigation flows, SSO, and cross-site requests; `None` requires `Secure` in modern browsers.
 
-Các node trả Set-Cookie không nhất quán có thể khiến browser thay đổi thuộc tính cookie tùy request được route tới node nào. Đặc biệt, nếu một node bỏ Secure hoặc đổi Domain/Path, browser có thể giữ một cookie khác scope hoặc ghi đè cookie đang dùng.
+Nodes returning inconsistent `Set-Cookie` headers can cause the browser to alter cookie attributes depending on which node handled the request. In particular, if one node omits `Secure` or changes `Domain`/`Path`, the browser may store a second differently scoped cookie or overwrite the active cookie.
 
-## 7. Tên cookie riêng khi nhiều ứng dụng cùng domain
+## 7. Distinct Cookie Names When Multiple Applications Share a Domain
 
-Giả sử cùng domain có:
+Suppose the same domain hosts:
 
-- Portal tại `/portal`.
-- Admin tại `/admin`.
-- Helpdesk tại `/support`.
+- Portal at `/portal`.
+- Admin at `/admin`.
+- Helpdesk at `/support`.
 
-Nếu cả ba dùng cookie name mặc định và cookie path `/`, browser có thể gửi cùng tên cookie tới nhiều ứng dụng. Các ứng dụng có thể ghi đè cookie của nhau hoặc đọc nhầm session ID từ cookie cùng tên.
+If all three use the default cookie name and cookie path `/`, the browser can send the same cookie name to multiple applications. The applications can overwrite each other's cookies or read the wrong session ID from the shared cookie name.
 
-Có thể tách bằng cookie name:
+You can separate them with distinct cookie names:
 
 ```properties
 # Portal
@@ -181,29 +181,29 @@ server.servlet.session.cookie.name=ADMINSESSION
 server.servlet.session.cookie.name=HELPDESKSESSION
 ```
 
-Hoặc dùng path riêng nếu kiến trúc và đường dẫn triển khai bảo đảm browser scope đúng. Tên cookie riêng thường dễ quan sát và tránh xung đột hơn khi các ứng dụng cùng domain.
+Or use distinct paths if the architecture and deployment routes guarantee proper browser scoping. Distinct cookie names are usually easier to observe and prevent collisions when applications share a domain.
 
-Không chia sẻ session giữa hai ứng dụng chỉ bằng cách đặt cookie name giống nhau. Để thực sự dùng chung session, chúng còn phải thống nhất repository, namespace, serialization, cookie resolver, bảo mật và cách diễn giải SecurityContext. Chia sẻ session giữa các ứng dụng độc lập có thể làm tăng coupling và mở rộng phạm vi ảnh hưởng khi một ứng dụng có lỗ hổng.
+Do not share a session between two applications merely by giving them the same cookie name. To genuinely share sessions, they must also align on repository, namespace, serialization, cookie resolver, security rules, and how `SecurityContext` is interpreted. Sharing sessions across independent applications can increase coupling and widen the blast radius if one application has a vulnerability.
 
-## 8. Tên cookie và namespace không phải cơ chế bảo mật
+## 8. Cookie Names and Namespaces Are Not Security Mechanisms
 
-Đặt tên cookie khó đoán hoặc namespace phức tạp không thay thế các biện pháp bảo vệ:
+Using an obscure cookie name or a complex namespace does not replace real security controls:
 
-- Session ID phải được tạo đủ ngẫu nhiên bởi framework.
-- Dùng HTTPS và cookie Secure.
-- Bật HttpOnly và chọn SameSite phù hợp.
-- Bảo vệ session fixation bằng cơ chế Spring Security.
-- Giới hạn quyền Redis/database.
-- Không ghi session ID hoặc cookie vào log.
-- Đặt thời hạn session phù hợp và thu hồi khi logout/account lock.
+- Session IDs must be generated with sufficient randomness by the framework.
+- Use HTTPS and `Secure` cookies.
+- Enable `HttpOnly` and select an appropriate `SameSite` policy.
+- Protect against session fixation with Spring Security mechanisms.
+- Restrict Redis/database permissions.
+- Do not write session IDs or cookies to logs.
+- Set appropriate session lifetimes and revoke sessions on logout or account lock.
 
-Namespace chỉ phân vùng dữ liệu. Cookie name chỉ giúp browser gửi đúng cookie. Cả hai đều không chứng minh người gửi request là người dùng hợp lệ; quyền truy cập vẫn phụ thuộc session ID bí mật và quá trình xác thực/ủy quyền của ứng dụng.
+Namespaces only partition data. Cookie names only help the browser send the right cookie. Neither proves that the request sender is a legitimate user; access control still depends on a secret session ID and the application's authentication/authorization logic.
 
-## 9. Các cấu hình session khác cần thống nhất
+## 9. Other Session Settings That Must Be Aligned
 
-Ngoài namespace và cookie, các instance cùng ứng dụng cần cấu hình tương thích cho những thuộc tính ảnh hưởng cách lưu và khôi phục session.
+Beyond namespace and cookies, instances of the same application need compatible configuration for settings that affect how sessions are saved and restored.
 
-Ví dụ cấu hình Redis trong Spring Boot:
+Example Redis configuration in Spring Boot:
 
 ```properties
 spring.session.redis.namespace=acme:portal:prod:sessions
@@ -218,62 +218,62 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-Tên property và giá trị enum có thể khác giữa các phiên bản Spring Boot/Spring Session. Dùng cấu hình được phiên bản của dự án hỗ trợ và xác minh khi ứng dụng khởi động.
+Property names and enum values may differ across Spring Boot/Spring Session versions. Use the configuration supported by your project's version and verify it at application startup.
 
-Những mục cần thống nhất:
+Items to align:
 
-| Cấu hình | Vì sao phải nhất quán? |
+| Setting | Why Must It Be Consistent? |
 | --- | --- |
-| Session repository type | Node này dùng Redis, node kia dùng JDBC hoặc local store thì không thấy cùng dữ liệu |
-| Redis namespace hoặc JDBC schema/table | Đảm bảo mọi node đọc/ghi cùng tập session |
-| Cookie resolver và cookie name | Mọi node phải đọc cùng định danh từ browser |
-| Cookie path/domain/SameSite/Secure/HttpOnly | Browser phải gửi cùng cookie theo cùng scope và chính sách |
-| Session timeout | Tránh node hiểu session còn hạn trong khi node khác coi đã hết hạn |
-| Flush mode và save mode | Tránh khác biệt về thời điểm và thuộc tính được ghi |
-| Serializer và class model | Mọi node phải giải mã được dữ liệu do node khác ghi |
-| Principal index | Tính năng tìm session theo user phải hoạt động nhất quán |
-| Expiration/cleanup policy | Tránh node giữ hoặc xóa session theo chính sách khác nhau |
-| Encryption/signing key nếu có | Mọi node cần giải mã/xác minh dữ liệu do node khác tạo |
+| Session repository type | If one node uses Redis and another uses JDBC or a local store, they will not see the same data |
+| Redis namespace or JDBC schema/table | Ensures every node reads/writes the same session set |
+| Cookie resolver and cookie name | Every node must read the same identifier from the browser |
+| Cookie path/domain/SameSite/Secure/HttpOnly | The browser must send the same cookie under the same scope and policy |
+| Session timeout | Prevents one node from treating a session as valid while another treats it as expired |
+| Flush mode and save mode | Prevents differences in when and which attributes are written |
+| Serializer and class model | Every node must be able to decode data written by any other node |
+| Principal index | Looking up sessions by user must work consistently |
+| Expiration/cleanup policy | Prevents nodes from retaining or deleting sessions under conflicting rules |
+| Encryption/signing keys if present | Every node must be able to decrypt/verify data created by another node |
 
-Không phải mọi khác biệt cấu hình đều làm mất session ngay lập tức, nhưng chúng có thể gây hành vi không xác định khi request chuyển node hoặc khi session được cập nhật.
+Not every configuration difference causes immediate session loss, but differences can trigger non-deterministic behavior when requests switch nodes or when sessions are updated.
 
-## 10. Serializer và tương thích dữ liệu giữa node
+## 10. Serializers and Cross-Node Data Compatibility
 
-Redis/JDBC lưu session attributes; các node phải đọc được dữ liệu do node khác ghi. Nếu một node dùng Java serialization và node khác dùng serializer JSON hoặc cấu hình class khác, session có thể không khôi phục được.
+Redis/JDBC stores session attributes; nodes must be able to read data written by other nodes. If one node uses Java serialization while another uses a JSON serializer or a different class layout, sessions may fail to deserialize.
 
-Nguyên tắc:
+Principles:
 
-- Dùng cùng serializer và cấu hình trên tất cả node thuộc cùng logical application.
-- Giữ class session attribute tương thích qua rolling deployment.
-- Tránh lưu object phức tạp, ORM proxy, Spring bean, request/response hoặc object phụ thuộc classloader.
-- Ưu tiên DTO nhỏ và ổn định hoặc lưu ID thay vì cả object nghiệp vụ.
-- Nếu cần đổi serializer, có kế hoạch chuyển đổi dữ liệu và tương thích phiên bản cũ/mới.
-- Nếu session attributes được mã hóa, mọi node cần cùng key ring hoặc cơ chế key rotation tương thích.
+- Use the same serializer and configuration on every node belonging to the same logical application.
+- Keep session attribute classes compatible across rolling deployments.
+- Avoid storing complex objects, ORM proxies, Spring beans, request/response objects, or classloader-bound objects.
+- Prefer small, stable DTOs, or store IDs instead of full domain objects.
+- If switching serializers is necessary, plan data migration and old/new version compatibility.
+- If session attributes are encrypted, every node needs the same key ring or compatible key rotation mechanism.
 
-Một node mới không nên phát dữ liệu mà node cũ không thể đọc trong khi cả hai còn cùng phục vụ traffic. Hãy dùng chiến lược expand/contract: trước tiên triển khai code có thể đọc cả dạng cũ và mới, sau đó chuyển định dạng ghi, cuối cùng mới bỏ hỗ trợ dạng cũ khi session cũ hết hạn.
+A new node must not emit data that old nodes cannot read while both are actively serving traffic. Use an expand/contract strategy: first deploy code that can read both old and new formats, then switch the write format, and finally remove support for the old format after legacy sessions expire.
 
-## 11. Rolling deployment và blue/green
+## 11. Rolling Deployments and Blue/Green
 
-Khi cập nhật ứng dụng theo rolling deployment, một phần node có thể chạy phiên bản cũ và phần còn lại chạy phiên bản mới. Trong giai đoạn này, cả hai phiên bản thường cùng đọc/ghi session.
+During a rolling deployment, some nodes run the old version while others run the new version. During this window, both versions typically read from and write to the session store concurrently.
 
-Để tránh mất session:
+To avoid session loss:
 
-1. Giữ namespace và cookie name ổn định nếu vẫn là cùng logical application.
-2. Duy trì tương thích serializer và session attribute schema giữa hai phiên bản.
-3. Giữ timeout và cookie scope tương thích.
-4. Không đổi đồng thời namespace, cookie name và định dạng session trong một lần rollout nếu chưa có kế hoạch migration.
-5. Theo dõi lỗi deserialize, session miss và số lượng session mới bất thường.
-6. Chỉ loại bỏ cấu hình cũ sau khi mọi node đã chuyển và session cũ không còn cần đọc.
+1. Keep the namespace and cookie name stable if it remains the same logical application.
+2. Maintain serializer and session attribute schema compatibility between the two versions.
+3. Keep timeout and cookie scope compatible.
+4. Do not change namespace, cookie name, and session format all in one rollout without a migration plan.
+5. Monitor deserialization errors, session misses, and spikes in newly created sessions.
+6. Only remove legacy configuration after all nodes have rolled over and old sessions no longer need to be read.
 
-Nếu blue/green là hai môi trường độc lập cần session riêng, hãy dùng namespace và cookie scope tách biệt. Nếu blue và green cùng phục vụ một logical application trong một giai đoạn chuyển tiếp, chỉ dùng chung namespace khi cả hai phiên bản tương thích dữ liệu và bảo mật. Không dùng chung namespace giữa hai phiên bản không thể đọc session của nhau.
+If blue and green are two independent environments requiring separate sessions, use separate namespaces and cookie scopes. If blue and green serve the same logical application during a transition period, share a namespace only when both versions are data-compatible and security-compatible. Never share a namespace between two versions that cannot read each other's sessions.
 
-Đổi cookie name có thể khiến browser không gửi cookie cũ cho ứng dụng, dù session cũ vẫn còn trong Redis. Đổi namespace có thể khiến ứng dụng không tìm thấy session cũ dù browser vẫn gửi cookie đúng. Nếu cần migrate, phải có kế hoạch dual-read/controlled migration hoặc chấp nhận người dùng đăng nhập lại; không đổi ngẫu nhiên giữa các node.
+Changing the cookie name can stop browsers from sending the existing cookie to the application, even though the old session still exists in Redis. Changing the namespace can prevent the application from finding existing sessions even though the browser still sends the right cookie. If migration is needed, establish a dual-read/controlled migration plan or accept requiring users to log in again; never change them haphazardly across nodes.
 
-## 12. Cấu hình nhất quán qua environment variables
+## 12. Consistent Configuration via Environment Variables
 
-Trong production, không nên sửa tay file cấu hình của từng instance. Dùng cùng cấu hình triển khai, ConfigMap/secret hoặc configuration service để cấp giá trị giống nhau.
+In production, avoid manually editing configuration files on individual instances. Use shared deployment manifests, ConfigMaps/secrets, or a configuration service to supply identical values.
 
-Ví dụ tên biến môi trường theo relaxed binding của Spring Boot:
+Example environment variable names following Spring Boot relaxed binding:
 
 ```text
 SPRING_SESSION_REDIS_NAMESPACE=acme:portal:prod:sessions
@@ -284,23 +284,23 @@ SERVER_SERVLET_SESSION_COOKIE_SECURE=true
 SERVER_SERVLET_SESSION_TIMEOUT=30m
 ```
 
-Đối với cookie name và namespace, có thể bổ sung startup log an toàn chỉ ghi giá trị cấu hình không nhạy cảm như namespace và cookie name. Không log session ID, cookie value, token hoặc secret. Nếu môi trường có nhiều profile, xác minh profile đang active và giá trị sau khi bind; tránh để một node dùng profile mặc định còn node khác dùng profile production.
+For cookie names and namespaces, you can add safe startup logging that records only non-sensitive configuration values such as namespace and cookie name. Never log session IDs, cookie values, tokens, or secrets. If an environment uses multiple profiles, verify which profiles are active and inspect bound values; avoid having one node run with the default profile while another runs with the production profile.
 
-Một cách kiểm tra vận hành là tạo fingerprint cấu hình không chứa secret:
+One operational check is generating a secret-free configuration fingerprint:
 
-- Application logical name.
+- Logical application name.
 - Environment.
 - Session repository type.
-- Redis namespace hoặc JDBC schema/table.
+- Redis namespace or JDBC schema/table.
 - Cookie name/path/domain.
 - Session timeout.
 - Serializer identifier/version.
 
-Các node cùng một logical application nên báo cùng fingerprint. Nếu khác nhau, cảnh báo trước khi node nhận traffic.
+Nodes of the same logical application should report the same fingerprint. If they differ, raise an alert before the node accepts traffic.
 
-## 13. Kiểm tra cấu hình khi ứng dụng khởi động
+## 13. Validating Configuration at Application Startup
 
-Có thể dùng một component kiểm tra các giá trị bắt buộc đã bind:
+You can use a component that validates required bound properties:
 
 ```java
 @Component
@@ -331,125 +331,125 @@ public class SessionConfigurationCheck implements ApplicationRunner {
 }
 ```
 
-Đây là ví dụ kiểm tra tối thiểu cho ứng dụng Redis và Spring Boot. Nếu dùng JDBC, hãy kiểm tra table/schema thay vì Redis namespace. Nếu cookie serializer được cấu hình bằng bean, đọc cấu hình từ bean thực tế thay vì chỉ kiểm tra property có thể đã bị override.
+This is a minimal check example for a Redis and Spring Boot application. If using JDBC, check the table/schema instead of the Redis namespace. If the cookie serializer is configured via a bean, inspect the actual bean's settings rather than checking only properties that may have been overridden.
 
-Kiểm tra local chỉ xác nhận giá trị node hiện tại. Để so sánh giữa các instance, xuất fingerprint cấu hình qua health/info endpoint nội bộ hoặc metric, bảo vệ endpoint đó và không bao gồm secret.
+Local checks validate only the current node's values. To compare across instances, expose a configuration fingerprint via an internal health/info endpoint or metric, keep that endpoint protected, and exclude secrets.
 
-## 14. Reverse proxy, TLS termination và cookie Secure
+## 14. Reverse Proxies, TLS Termination, and Secure Cookies
 
-Trong production, TLS thường kết thúc tại load balancer hoặc reverse proxy. Ứng dụng phía sau có thể nhận kết nối HTTP nội bộ, dù browser truy cập HTTPS. Nếu ứng dụng không nhận biết scheme gốc, cookie Secure hoặc redirect có thể được tạo sai.
+In production, TLS often terminates at a load balancer or reverse proxy. Backend application instances may receive internal HTTP connections even though browsers connect over HTTPS. If the application does not recognize the original scheme, `Secure` cookies or redirects can be generated incorrectly.
 
-Cần:
+You should:
 
-- Cấu hình proxy gửi `Forwarded` hoặc `X-Forwarded-*` headers đáng tin cậy.
-- Cấu hình Spring Boot xử lý forwarded headers theo phiên bản.
-- Chỉ tin header từ proxy được kiểm soát; không để client bên ngoài giả mạo scheme/host.
-- Bật cookie Secure cho môi trường HTTPS.
-- Thống nhất host, path và domain qua các node.
-- Kiểm tra Set-Cookie tại browser khi đi qua load balancer, không chỉ gọi trực tiếp từng node.
+- Configure the proxy to send trustworthy `Forwarded` or `X-Forwarded-*` headers.
+- Configure Spring Boot to process forwarded headers according to your version.
+- Only trust headers from controlled proxies; do not allow external clients to spoof scheme/host.
+- Enable `Secure` cookies for HTTPS environments.
+- Keep host, path, and domain uniform across nodes.
+- Inspect `Set-Cookie` in the browser through the load balancer, not only by calling individual nodes directly.
 
-Không tắt Secure chỉ để khắc phục lỗi cookie khi TLS kết thúc ở proxy. Hãy sửa forwarded-header configuration và xác minh response được tạo theo scheme gốc.
+Do not disable `Secure` just to work around cookie issues when TLS terminates at the proxy. Fix the forwarded-header configuration and verify responses are generated using the original scheme.
 
-## 15. Session fixation và thay đổi session ID
+## 15. Session Fixation and Session ID Rotation
 
-Spring Security có cơ chế session fixation protection để thay đổi session ID sau khi xác thực thành công. Điều này không có nghĩa cookie name hoặc Redis namespace phải thay đổi.
+Spring Security includes session fixation protection to rotate the session ID after successful authentication. This does not mean the cookie name or Redis namespace changes.
 
-Luồng thường gặp:
+Typical flow:
 
-1. Người dùng truy cập trước đăng nhập và có session chưa xác thực.
-2. Đăng nhập thành công.
-3. Spring Security áp dụng session fixation strategy, thường đổi session ID hoặc tạo session mới tùy cấu hình/container.
-4. Spring Session lưu session mới và resolver phát cookie chứa ID mới.
+1. A user accesses the site before login and has an unauthenticated session.
+2. Login succeeds.
+3. Spring Security applies its session fixation strategy, typically changing the session ID or creating a new session depending on configuration/container.
+4. Spring Session saves the new session and the resolver issues a cookie containing the new ID.
 
-Mọi node cần hiểu cùng cookie name và cùng repository/namespace để request sau đăng nhập có thể khôi phục session mới. Không tự giữ session ID cũ trong custom cookie hoặc header sau khi Spring Security đã đổi ID.
+All nodes must understand the same cookie name and the same repository/namespace so post-login requests can restore the new session. Do not keep the old session ID in a custom cookie or header after Spring Security has rotated the ID.
 
-## 16. Cách nhận biết cấu hình lệch giữa các node
+## 16. How to Detect Configuration Drift Across Nodes
 
-Các triệu chứng thường gặp:
+Common symptoms:
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Request ở A đăng nhập, request ở B bị coi là anonymous | Cookie name khác, namespace khác hoặc repository khác | So sánh cookie resolver, namespace và Redis/database endpoint |
-| Mỗi lần đổi node lại tạo session mới | Node không đọc cùng cookie hoặc không đọc cùng kho | Kiểm tra Set-Cookie, cookie path/domain và session repository |
-| Một ứng dụng ghi đè session của ứng dụng khác | Cookie name/path trùng hoặc namespace/table dùng chung | Tách cookie scope và namespace/schema |
-| Session miss sau rollout | Namespace đổi hoặc serializer không tương thích | So sánh config fingerprint và lỗi deserialize |
-| Cookie xuất hiện nhiều bản cùng tên | Path/domain khác nhau | Kiểm tra browser cookie store và Set-Cookie |
-| Một số node báo session expired sớm | Timeout/clock/expiration policy khác nhau | So sánh timeout, clock sync và repository policy |
-| Logout chỉ có hiệu lực trên một node | Session store local hoặc delete không vào shared repository | Kiểm tra repository thực tế và endpoint kết nối |
-| Cookie Secure không được gửi | TLS/proxy scheme không được nhận diện hoặc đang gọi HTTP | Kiểm tra forwarded headers và URL scheme |
+| Request to A is logged in, request to B is treated as anonymous | Different cookie name, different namespace, or different repository | Compare cookie resolver, namespace, and Redis/database endpoints |
+| A new session is created on every node switch | Node is not reading the same cookie or same store | Inspect `Set-Cookie`, cookie path/domain, and session repository |
+| One application overwrites another application's session | Overlapping cookie name/path or shared namespace/table | Separate cookie scope and namespace/schema |
+| Session misses after rollout | Namespace changed or incompatible serializer | Compare config fingerprints and deserialization errors |
+| Multiple cookies with the same name appear | Different paths/domains | Inspect browser cookie store and `Set-Cookie` headers |
+| Some nodes report sessions expired early | Different timeouts, clocks, or expiration policies | Compare timeouts, clock sync, and repository policies |
+| Logout takes effect on only one node | Local session store or deletion misses the shared repository | Verify the active repository and connection endpoints |
+| `Secure` cookie is not sent | TLS/proxy scheme not recognized or accessed over HTTP | Check forwarded headers and URL scheme |
 
-Khi chẩn đoán, lấy request qua từng node bằng cơ chế route/diagnostic nội bộ. Không ghi cookie value hoặc session ID để so sánh. Có thể so sánh cookie name, cookie attributes, namespace và config fingerprint.
+When diagnosing, route test requests to each node via internal routing/diagnostics. Do not log cookie values or session IDs to compare them. Compare cookie names, cookie attributes, namespaces, and configuration fingerprints instead.
 
-## 17. Kiểm thử nhiều instance
+## 17. Multi-Instance Testing
 
-Unit test một application context không chứng minh hai node dùng cùng cấu hình. Nên có integration test chạy hai application instance độc lập cùng một Redis hoặc JDBC database.
+A unit test with a single application context does not prove two nodes share the same configuration. Write integration tests running two independent application instances against a shared Redis or JDBC database.
 
-Kịch bản cơ bản:
+Basic scenario:
 
-1. Khởi động node A và node B với cùng namespace, cookie serializer và repository.
-2. Gửi request đăng nhập hoặc tạo session qua A.
-3. Lưu cookie từ response A vào cookie jar của test client.
-4. Gửi request tiếp theo đến B với cookie đó.
-5. Xác nhận B đọc được thuộc tính đã ghi ở A.
-6. Cập nhật session qua B rồi đọc lại qua A.
-7. Logout qua B, sau đó gửi cookie cũ đến A và xác nhận session không còn hợp lệ.
-8. Lặp lại với cookie path/domain/SameSite thực tế qua proxy nếu có.
+1. Start node A and node B with the same namespace, cookie serializer, and repository.
+2. Send a login or session-creation request through A.
+3. Save the cookie from A's response into the test client's cookie jar.
+4. Send the next request to B using that cookie.
+5. Verify B reads the attribute written on A.
+6. Update the session through B, then read it back through A.
+7. Log out through B, then send the old cookie to A and verify the session is no longer valid.
+8. Repeat with realistic cookie path/domain/SameSite settings through a proxy if applicable.
 
-Các test cấu hình lệch có chủ đích:
+Intentional misconfiguration tests:
 
-- Node B dùng namespace khác và phải phát hiện session miss.
-- Node B dùng cookie name khác và phải phát hiện resolver không đọc cookie của A.
-- Hai ứng dụng dùng cùng Redis nhưng namespace riêng, xác nhận không nhìn thấy session của nhau.
-- Rolling deploy với serializer tương thích và không tương thích để xác nhận chính sách.
-- Kiểm tra Set-Cookie từ mọi node có cùng name, path, domain, Secure, HttpOnly và SameSite.
+- Give node B a different namespace and verify a session miss occurs.
+- Give node B a different cookie name and verify the resolver fails to read A's cookie.
+- Run two applications on the same Redis with separate namespaces and verify they cannot see each other's sessions.
+- Test rolling deployments with compatible and incompatible serializers to validate policy.
+- Verify `Set-Cookie` headers from every node have identical name, path, domain, `Secure`, `HttpOnly`, and `SameSite`.
 
-Trong test, tắt sticky routing hoặc chọn node rõ ràng để chắc chắn request thực sự đi qua hai process. Nếu mọi request luôn đến A, bài test không kiểm tra được khả năng chia sẻ.
+In tests, disable sticky routing or target nodes explicitly so requests genuinely traverse two processes. If every request always hits A, the test fails to verify sharing.
 
-## 18. Những lỗi cấu hình thường gặp
+## 18. Common Configuration Mistakes
 
-- **Namespace khác nhau giữa các node:** dữ liệu session bị chia thành nhiều tập key.
-- **Cookie name khác nhau:** node không đọc được session ID do node khác phát hành.
-- **Cookie path/domain không nhất quán:** browser gửi cookie khác nhau tùy URL hoặc host.
-- **Dùng cùng cookie name cho nhiều ứng dụng độc lập:** browser có thể gửi nhầm cookie và các ứng dụng ghi đè lẫn nhau.
-- **Đổi namespace trong rollout không có migration:** session cũ vẫn nằm trong namespace cũ nhưng node mới không đọc.
-- **Khác serializer hoặc class version:** một node không giải mã được session do node khác ghi.
-- **Khác timeout/save/flush mode:** trạng thái session thay đổi tùy node xử lý request.
-- **Cho rằng namespace là ranh giới bảo mật:** Redis ACL và network access vẫn cần cấu hình.
-- **Chỉ kiểm tra qua sticky session:** lỗi chỉ xuất hiện khi request chuyển node.
-- **Sửa Secure cookie bằng cách tắt Secure:** che lỗi forwarded headers và làm giảm bảo vệ cookie.
-- **Không tách staging và production:** session test có thể bị đọc hoặc xóa bởi ứng dụng production.
+- **Different namespaces across nodes:** session data gets split into multiple key sets.
+- **Different cookie names:** one node cannot read the session ID issued by another node.
+- **Inconsistent cookie path/domain:** the browser sends different cookies depending on URL or host.
+- **Same cookie name across independent applications:** the browser may send the wrong cookie and applications overwrite each other.
+- **Changing namespace during rollout without migration:** old sessions remain in the old namespace while new nodes do not read them.
+- **Different serializers or class versions:** one node cannot decode sessions written by another node.
+- **Different timeout/save/flush modes:** session state behaves differently depending on which node handles the request.
+- **Assuming namespace is a security boundary:** Redis ACLs and network access still need proper configuration.
+- **Testing only with sticky sessions:** bugs surface only when requests switch nodes.
+- **Fixing Secure cookie issues by disabling Secure:** masks forwarded-header bugs and weakens cookie protection.
+- **Failing to separate staging and production:** test sessions can be read or deleted by the production application.
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-Release Checklist
 
-Trước khi đưa nhiều instance vào phục vụ, xác nhận:
+Before putting multiple instances into service, verify:
 
-- [ ] Các node thuộc cùng logical application dùng cùng Redis deployment hoặc JDBC database/schema.
-- [ ] Redis namespace hoặc JDBC table/schema giống nhau trên tất cả node.
-- [ ] Cookie name giống nhau giữa các instance.
-- [ ] Cookie path/domain/SameSite/Secure/HttpOnly thống nhất và phù hợp kiến trúc.
-- [ ] Chỉ có một nguồn cấu hình cookie có hiệu lực; property và custom serializer không xung đột.
-- [ ] Repository type và serializer tương thích.
-- [ ] Session timeout, save mode, flush mode và expiration policy thống nhất.
-- [ ] Session attributes tương thích giữa phiên bản cũ và mới trong rolling deployment.
-- [ ] Staging và production được tách namespace hoặc kho dữ liệu.
-- [ ] Redis ACL/database credentials và network access được giới hạn.
-- [ ] Forwarded headers được cấu hình an toàn khi TLS kết thúc ở proxy.
-- [ ] Có config fingerprint để phát hiện node drift mà không lộ secret.
-- [ ] Đã kiểm thử request A tạo session, B đọc, B cập nhật, A đọc và logout cross-node.
-- [ ] Không có log chứa cookie value hoặc session ID.
+- [ ] Nodes of the same logical application use the same Redis deployment or JDBC database/schema.
+- [ ] Redis namespace or JDBC table/schema is identical across all nodes.
+- [ ] Cookie name is identical across instances.
+- [ ] Cookie path/domain/SameSite/Secure/HttpOnly are consistent and match the architecture.
+- [ ] Only one effective cookie configuration source exists; properties and custom serializers do not conflict.
+- [ ] Repository type and serializer are compatible.
+- [ ] Session timeout, save mode, flush mode, and expiration policy are uniform.
+- [ ] Session attributes remain compatible between old and new versions during rolling deployments.
+- [ ] Staging and production use separate namespaces or data stores.
+- [ ] Redis ACLs/database credentials and network access are restricted.
+- [ ] Forwarded headers are securely configured when TLS terminates at a proxy.
+- [ ] A configuration fingerprint exists to detect node drift without exposing secrets.
+- [ ] Tested cross-node flows: A creates session, B reads, B updates, A reads, and cross-node logout.
+- [ ] No logs contain cookie values or session IDs.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Knowledge Check
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- Namespace khác cookie name ở vị trí và chức năng nào?
-- Vì sao hai node dùng cùng Redis nhưng namespace khác nhau vẫn không chia sẻ session?
-- Cookie path và domain ảnh hưởng browser gửi session cookie như thế nào?
-- Vì sao các ứng dụng độc lập trên cùng domain nên cân nhắc cookie name riêng?
-- Những cấu hình nào ngoài namespace và cookie name cần thống nhất giữa các instance?
-- Khi rolling deployment, vì sao serializer và session attribute schema phải tương thích?
-- Đổi cookie name khác đổi namespace ở điểm nào?
-- Vì sao namespace không thay thế Redis ACL hoặc network isolation?
-- Làm sao kiểm thử chắc chắn request đã đi qua hai instance khác nhau?
+- How does a namespace differ from a cookie name in location and function?
+- Why do two nodes using the same Redis still fail to share sessions if their namespaces differ?
+- How do cookie path and domain affect how the browser sends session cookies?
+- Why should independent applications on the same domain consider distinct cookie names?
+- Which settings besides namespace and cookie name must be consistent across instances?
+- Why must serializers and session attribute schemas stay compatible during rolling deployments?
+- How does changing a cookie name differ from changing a namespace?
+- Why does a namespace not replace Redis ACLs or network isolation?
+- How can you test and prove that requests actually traversed two different instances?
 
-Trong một logical application, namespace xác định vùng dữ liệu session phía server, còn cookie name và scope xác định browser gửi session ID nào tới ứng dụng. Các node phải dùng cùng repository, namespace, cookie resolver, serializer và chính sách vòng đời để request có thể chuyển node mà vẫn khôi phục cùng session. Khi nhiều ứng dụng hoặc nhiều môi trường dùng chung hạ tầng, hãy tách namespace và cookie scope có chủ đích; khi rollout, giữ tương thích dữ liệu cho đến khi mọi node đã chuyển đổi an toàn.
+Within a single logical application, the namespace defines the server-side session data region, while the cookie name and scope determine which session ID the browser sends to the application. Nodes must share the same repository, namespace, cookie resolver, serializer, and lifecycle policies so requests can switch nodes and still restore the same session. When multiple applications or environments share infrastructure, separate namespaces and cookie scopes deliberately; during rollouts, maintain data compatibility until every node has safely transitioned.

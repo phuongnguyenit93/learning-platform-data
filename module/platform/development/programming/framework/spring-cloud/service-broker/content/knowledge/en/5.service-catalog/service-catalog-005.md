@@ -1,41 +1,41 @@
-# Khai báo danh mục bằng YAML hoặc properties
+# Declaring a catalog with YAML or properties
 
-Danh mục dịch vụ (service catalog) là phần mô tả những dịch vụ và gói dịch vụ mà một service broker cung cấp cho platform. Khi platform gọi endpoint catalog của Open Service Broker API (OSB API), broker trả về danh sách service, plan và các khả năng mà platform cần biết trước khi người dùng yêu cầu cấp phát tài nguyên.
+The service catalog is the description of the services and service plans that a service broker provides to a platform. When the platform calls the Open Service Broker API (OSB API) catalog endpoint, the broker returns the list of services, plans, and capabilities the platform needs to know before users request resource provisioning.
 
-Với Spring Cloud Open Service Broker, phần giao tiếp OSB được framework hỗ trợ thông qua các abstraction như Catalog và CatalogService. Trong ứng dụng thực tế, thông tin catalog có thể được quản lý bên ngoài mã nguồn bằng YAML hoặc application.properties. Cách làm này giúp đội vận hành thay đổi tên hiển thị, mô tả, plan hoặc khả năng của dịch vụ theo môi trường mà không phải sửa trực tiếp logic xử lý vòng đời.
+With Spring Cloud Open Service Broker, OSB communication is supported by the framework through abstractions such as Catalog and CatalogService. In real-world applications, catalog details can be managed outside the source code using YAML or application.properties. This approach lets operations teams adjust display names, descriptions, plans, or service capabilities per environment without directly modifying lifecycle processing logic.
 
-Cần phân biệt hai việc: Spring Boot có cơ chế đọc YAML/properties và bind dữ liệu vào bean cấu hình; Spring Cloud Open Service Broker cung cấp hợp đồng để ứng dụng trả catalog qua OSB API. Ứng dụng cần nối hai phần đó bằng một CatalogService hoặc adapter tương ứng. Không nên giả định rằng mọi khóa YAML tự đặt đều tự động trở thành catalog nếu chưa có lớp binding và chuyển đổi.
+Two things must be distinguished: Spring Boot provides mechanisms to read YAML/properties and bind data into configuration beans; Spring Cloud Open Service Broker provides the contract for the application to return the catalog over the OSB API. The application must bridge those two parts with a CatalogService or corresponding adapter. Do not assume that arbitrary custom YAML keys automatically become a catalog without a binding and conversion layer.
 
-## 1. Vai trò của service catalog
+## 1. Role of the service catalog
 
-Service catalog là danh sách những dịch vụ mà broker công bố. Mỗi service mô tả một loại dịch vụ có thể được cấp phát, chẳng hạn PostgreSQL, Redis hoặc RabbitMQ. Mỗi service có thể cung cấp một hoặc nhiều plan để biểu diễn các mức tài nguyên, tính năng hoặc chính sách khác nhau.
+The service catalog is the list of services published by the broker. Each service describes a type of service that can be provisioned, such as PostgreSQL, Redis, or RabbitMQ. Each service can offer one or more plans to represent different resource levels, features, or policies.
 
-Ví dụ, broker cung cấp PostgreSQL với hai plan:
+For example, a broker provides PostgreSQL with two plans:
 
-- small: cơ sở dữ liệu dành cho môi trường phát triển hoặc thử nghiệm, giới hạn tài nguyên.
-- production: cơ sở dữ liệu dành cho ứng dụng production, có dung lượng lớn hơn và chính sách sao lưu phù hợp.
+- small: a database for development or testing environments, with resource limits.
+- production: a database for production applications, with larger capacity and an appropriate backup policy.
 
-Platform lấy catalog trước khi hiển thị lựa chọn cho người dùng. Khi người dùng chọn một service và plan, platform gửi các định danh tương ứng trong yêu cầu provision. Vì vậy, catalog chính là hợp đồng mô tả những lựa chọn mà broker chấp nhận.
+The platform retrieves the catalog before displaying options to users. When a user selects a service and plan, the platform sends the corresponding identifiers in the provision request. Thus, the catalog is the contract describing the choices the broker accepts.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    C[YAML hoặc application.properties] --> B[Spring Boot Configuration Binding]
+    C[YAML or application.properties] --> B[Spring Boot Configuration Binding]
     B --> P[BrokerCatalogProperties]
     P --> A[Catalog Adapter / CatalogService]
     A --> M[OSB Catalog model]
     M --> E[GET /v2/catalog]
-    E --> R[Platform nhận danh sách service và plan]
+    E --> R[Platform receives list of services and plans]
 ~~~
 
-Trong kiến trúc này, file cấu hình chứa dữ liệu khai báo; bean cấu hình đại diện dữ liệu đó trong ứng dụng; CatalogService chuyển dữ liệu sang mô hình catalog của framework; framework công bố kết quả qua endpoint OSB.
+In this architecture, the configuration file holds declarative data; the configuration bean represents that data in the application; CatalogService maps the data to the framework's catalog model; and the framework publishes the result through the OSB endpoint.
 
-## 2. Cấu trúc dữ liệu catalog
+## 2. Catalog data structure
 
-Một catalog OSB thường có cấu trúc cấp cao gồm thuộc tính services. Mỗi phần tử trong mảng services đại diện cho một service definition. Mỗi service definition có danh sách plans.
+An OSB catalog typically has a top-level structure containing a `services` attribute. Each element in the `services` array represents a service definition. Each service definition has a list of `plans`.
 
-Ví dụ JSON rút gọn mà endpoint catalog có thể trả về:
+Condensed JSON example that the catalog endpoint might return:
 
 ~~~json
 {
@@ -43,19 +43,19 @@ Ví dụ JSON rút gọn mà endpoint catalog có thể trả về:
     {
       "id": "a3f7b20d-9f31-4e83-8b8a-8a3e5d7b1001",
       "name": "postgresql",
-      "description": "Dịch vụ cơ sở dữ liệu PostgreSQL",
+      "description": "PostgreSQL database service",
       "bindable": true,
       "plan_updateable": true,
       "plans": [
         {
           "id": "b4a8c31e-0a42-4f94-9c9b-9b4f6e8c2001",
           "name": "small",
-          "description": "Gói nhỏ dành cho phát triển"
+          "description": "Small plan for development"
         },
         {
           "id": "c5b9d42f-1b53-40a5-adac-ac507f9d3001",
           "name": "production",
-          "description": "Gói dành cho môi trường production"
+          "description": "Plan for production environments"
         }
       ]
     }
@@ -63,31 +63,31 @@ Ví dụ JSON rút gọn mà endpoint catalog có thể trả về:
 }
 ~~~
 
-Các trường thường gặp:
+Common fields:
 
-| Trường | Cấp | Ý nghĩa |
+| Field | Level | Meaning |
 |---|---|---|
-| id | Service | Định danh ổn định của service definition |
-| name | Service | Tên service hiển thị trong catalog |
-| description | Service | Mô tả chức năng của service |
-| bindable | Service | Cho biết service có hỗ trợ tạo binding hay không |
-| plan_updateable | Service | Cho biết service có hỗ trợ cập nhật plan hay không |
-| plans | Service | Danh sách plan mà service cung cấp |
-| id | Plan | Định danh ổn định của plan |
-| name | Plan | Tên plan |
-| description | Plan | Mô tả tài nguyên hoặc đặc tính của plan |
+| id | Service | Stable identifier of the service definition |
+| name | Service | Service name displayed in the catalog |
+| description | Service | Description of the service's functionality |
+| bindable | Service | Indicates whether the service supports creating bindings |
+| plan_updateable | Service | Indicates whether the service supports updating plans |
+| plans | Service | List of plans offered by the service |
+| id | Plan | Stable identifier of the plan |
+| name | Plan | Plan name |
+| description | Plan | Description of the plan's resources or characteristics |
 
-Định danh service và plan có vai trò quan trọng hơn tên hiển thị. Platform sử dụng các ID này trong các request provision, update và deprovision. Vì vậy, ID cần ổn định giữa các lần triển khai. Nếu đổi ID tùy tiện, các service instance đã được tạo có thể tham chiếu đến một định danh không còn được broker nhận diện.
+Service and plan identifiers matter more than display names. The platform uses these IDs in provision, update, and deprovision requests. Therefore, IDs must remain stable across deployments. If you change IDs arbitrarily, already created service instances may reference an identifier no longer recognized by the broker.
 
-Tên và mô tả có thể được điều chỉnh để dễ hiểu hơn với người dùng, nhưng cần giữ ý nghĩa nhất quán. Tên plan small không nên được dùng cho một cấu hình production lớn nếu điều đó khiến người dùng hiểu sai khả năng dịch vụ.
+Names and descriptions can be adjusted to be clearer for users, while keeping their meaning consistent. The plan name `small` should not be used for a large production configuration if that misleads users about the service's capabilities.
 
-## 3. Thiết kế cấu hình catalog bằng YAML
+## 3. Designing catalog configuration with YAML
 
-YAML phù hợp khi catalog có cấu trúc lồng nhau như service chứa nhiều plan. Danh sách service và plan được biểu diễn trực quan, dễ rà soát và ít phải lặp lại tên thuộc tính.
+YAML fits well when the catalog has a nested structure such as services containing multiple plans. Lists of services and plans are visually clear, easy to review, and avoid repeating property names.
 
-Ta có thể tạo một namespace cấu hình riêng của ứng dụng, ví dụ broker.catalog. Namespace này là lựa chọn của dự án để quản lý catalog; nó không phải cam kết rằng framework tự động đọc một thuộc tính có tên như vậy.
+We can create a dedicated application configuration namespace, such as `broker.catalog`. This namespace is a project choice for managing the catalog; it is not a guarantee that the framework automatically reads a property with that name.
 
-Ví dụ file application.yml:
+Example `application.yml` file:
 
 ~~~yaml
 broker:
@@ -95,79 +95,79 @@ broker:
     services:
       - id: a3f7b20d-9f31-4e83-8b8a-8a3e5d7b1001
         name: postgresql
-        description: Dịch vụ cơ sở dữ liệu PostgreSQL
+        description: PostgreSQL database service
         bindable: true
         plan-updateable: true
         plans:
           - id: b4a8c31e-0a42-4f94-9c9b-9b4f6e8c2001
             name: small
-            description: Gói nhỏ dành cho phát triển
+            description: Small plan for development
           - id: c5b9d42f-1b53-40a5-adac-ac507f9d3001
             name: production
-            description: Gói dành cho môi trường production
+            description: Plan for production environments
 
       - id: d6cae530-2c64-41b6-bebd-bd6180ae4001
         name: redis
-        description: Dịch vụ lưu trữ dữ liệu trong bộ nhớ
+        description: In-memory data storage service
         bindable: true
         plan-updateable: false
         plans:
           - id: e7dbf641-3d75-42c7-cfce-ce7291bf5001
             name: cache-small
-            description: Gói cache dung lượng nhỏ
+            description: Small capacity cache plan
 ~~~
 
-YAML dùng dấu gạch ngang để tạo phần tử trong danh sách. Mỗi service có một danh sách plans riêng. Việc lồng danh sách như vậy giúp người quản trị thấy rõ plan thuộc service nào.
+YAML uses hyphens to denote list items. Each service has its own list of plans. Nesting lists this way helps administrators clearly see which plans belong to which service.
 
-Một số quy tắc nên áp dụng:
+Several rules should be applied:
 
-- Mỗi service có ID duy nhất trong catalog.
-- Mỗi plan có ID duy nhất trong phạm vi catalog và được gắn với đúng service.
-- Service có bindable bằng false không nên công bố quy trình binding như thể nó được hỗ trợ.
-- Chỉ đặt plan-updateable bằng true khi broker thực sự triển khai khả năng chuyển plan cho service đó.
-- Không đưa mật khẩu, token, URL nội bộ nhạy cảm hoặc thông tin kết nối của instance vào catalog.
-- Giữ ID ổn định giữa development, staging và production nếu các môi trường biểu diễn cùng một service definition.
+- Every service has a unique ID in the catalog.
+- Every plan has a unique ID within the catalog scope and is attached to the right service.
+- A service with `bindable` set to false should not advertise a binding workflow as if it were supported.
+- Only set `plan-updateable` to true when the broker actually implements plan switching for that service.
+- Do not put passwords, tokens, sensitive internal URLs, or instance connection details into the catalog.
+- Keep IDs consistent across development, staging, and production if those environments represent the same service definition.
 
-Catalog mô tả khả năng mà broker công bố, không phải bằng chứng rằng tài nguyên đã tồn tại. Tài nguyên cụ thể chỉ được tạo khi platform gửi yêu cầu provision.
+The catalog describes capabilities advertised by the broker, not proof that resources already exist. Concrete resources are only created when the platform sends a provision request.
 
-## 4. Khai báo cùng catalog bằng application.properties
+## 4. Declaring the same catalog with application.properties
 
-Nếu dự án đang dùng application.properties, Spring Boot hỗ trợ biểu diễn danh sách bằng chỉ số trong dấu ngoặc vuông. Ví dụ tương đương với phần PostgreSQL ở trên:
+If the project uses `application.properties`, Spring Boot supports representing lists using bracketed indices. Equivalent example for the PostgreSQL section above:
 
 ~~~properties
 broker.catalog.services[0].id=a3f7b20d-9f31-4e83-8b8a-8a3e5d7b1001
 broker.catalog.services[0].name=postgresql
-broker.catalog.services[0].description=Dịch vụ cơ sở dữ liệu PostgreSQL
+broker.catalog.services[0].description=PostgreSQL database service
 broker.catalog.services[0].bindable=true
 broker.catalog.services[0].plan-updateable=true
 
 broker.catalog.services[0].plans[0].id=b4a8c31e-0a42-4f94-9c9b-9b4f6e8c2001
 broker.catalog.services[0].plans[0].name=small
-broker.catalog.services[0].plans[0].description=Gói nhỏ dành cho phát triển
+broker.catalog.services[0].plans[0].description=Small plan for development
 
 broker.catalog.services[0].plans[1].id=c5b9d42f-1b53-40a5-adac-ac507f9d3001
 broker.catalog.services[0].plans[1].name=production
-broker.catalog.services[0].plans[1].description=Gói dành cho môi trường production
+broker.catalog.services[0].plans[1].description=Plan for production environments
 ~~~
 
-Chỉ số 0 xác định service đầu tiên; plans[0] và plans[1] xác định các plan bên trong service đó. Nếu thêm Redis thành service thứ hai, có thể khai báo ở services[1].
+Index 0 identifies the first service; `plans[0]` and `plans[1]` identify the plans inside that service. If Redis is added as a second service, it can be declared at `services[1]`.
 
 | YAML | application.properties |
 |---|---|
-| services: phần tử đầu tiên | services[0] |
-| plans: phần tử đầu tiên của service | services[0].plans[0] |
-| plans: phần tử thứ hai của service | services[0].plans[1] |
+| services: first element | services[0] |
+| plans: first element of the service | services[0].plans[0] |
+| plans: second element of the service | services[0].plans[1] |
 | plan-updateable: true | plan-updateable=true |
 
-Properties phù hợp với cấu hình phẳng hoặc môi trường có hệ thống quản lý key-value. Khi danh mục có nhiều service và nhiều plan, số lượng dòng có thể tăng nhanh; YAML thường dễ đọc và rà soát hơn.
+Properties work well for flat configurations or environments with key-value management systems. When a catalog has many services and plans, the line count grows quickly; YAML is generally easier to read and review.
 
-Không nên khai báo cùng một catalog ở cả YAML và properties với các giá trị mâu thuẫn. Spring Boot có thứ tự ưu tiên giữa các nguồn cấu hình; nếu hai nguồn cùng định nghĩa một thuộc tính, giá trị cuối cùng phụ thuộc nguồn có độ ưu tiên cao hơn. Hãy quản lý một nguồn chính cho mỗi môi trường.
+Do not declare the same catalog in both YAML and properties with conflicting values. Spring Boot has a precedence order among configuration sources; if two sources define the same property, the final value depends on the higher-priority source. Manage a single primary source per environment.
 
-## 5. Bind cấu hình YAML hoặc properties vào Java
+## 5. Binding YAML or properties configuration into Java
 
-Spring Boot không tự biến cấu trúc broker.catalog thành một đối tượng Catalog của OSB. Cần tạo một lớp cấu hình bằng @ConfigurationProperties để bind dữ liệu vào Java object.
+Spring Boot does not automatically turn the `broker.catalog` structure into an OSB `Catalog` object. You must create a configuration class with `@ConfigurationProperties` to bind the data into Java objects.
 
-Ví dụ lớp BrokerCatalogProperties:
+Example `BrokerCatalogProperties` class:
 
 ~~~java
 package com.example.broker.catalog;
@@ -304,19 +304,19 @@ public class BrokerCatalogProperties {
 }
 ~~~
 
-Lớp trên có ba cấp dữ liệu:
+The class above has three data levels:
 
-- BrokerCatalogProperties giữ danh sách service.
-- ServiceEntry biểu diễn một service definition.
-- PlanEntry biểu diễn một plan thuộc service.
+- BrokerCatalogProperties holds the list of services.
+- ServiceEntry represents a service definition.
+- PlanEntry represents a plan belonging to a service.
 
-Các getter và setter cho phép Spring Boot bind thuộc tính theo JavaBean convention. @ConfigurationProperties xác định prefix cần đọc; @Validated và các annotation validation giúp phát hiện dữ liệu thiếu hoặc rỗng trong lúc khởi tạo ứng dụng.
+Getters and setters allow Spring Boot to bind properties following the JavaBean convention. `@ConfigurationProperties` specifies the prefix to read; `@Validated` and validation annotations help catch missing or blank data during application startup.
 
-Ví dụ sử dụng jakarta.validation phù hợp với Spring Boot 3. Với Spring Boot 2, dự án có thể cần namespace javax.validation và phiên bản dependency validation tương ứng. Nếu dùng validation annotation, cần có implementation validation trên classpath, thường được đưa vào qua spring-boot-starter-validation.
+The example uses `jakarta.validation`, which suits Spring Boot 3. With Spring Boot 2, the project may require the `javax.validation` namespace and corresponding validation dependency versions. When using validation annotations, a validation implementation must be on the classpath, typically brought in via `spring-boot-starter-validation`.
 
-### 5.1. Đăng ký lớp cấu hình
+### 5.1. Registering the configuration class
 
-Có thể dùng @ConfigurationPropertiesScan ở lớp ứng dụng:
+You can use `@ConfigurationPropertiesScan` on the application class:
 
 ~~~java
 package com.example.broker;
@@ -335,7 +335,7 @@ public class BrokerApplication {
 }
 ~~~
 
-Hoặc đăng ký cụ thể bằng @EnableConfigurationProperties:
+Or register it explicitly with `@EnableConfigurationProperties`:
 
 ~~~java
 @Configuration
@@ -344,13 +344,13 @@ public class BrokerCatalogConfiguration {
 }
 ~~~
 
-Chọn một cách phù hợp với cấu trúc dự án. Nếu đã dùng configuration properties scanning, không cần đăng ký lặp lại cùng một class bằng nhiều cơ chế.
+Choose an approach that fits the project structure. If configuration properties scanning is already enabled, do not register the same class redundantly through multiple mechanisms.
 
-## 6. Chuyển cấu hình thành mô hình Catalog của framework
+## 6. Converting configuration into the framework's Catalog model
 
-Sau khi bind, ứng dụng cần chuyển BrokerCatalogProperties thành các đối tượng Catalog, ServiceDefinition và Plan mà Spring Cloud Open Service Broker sử dụng.
+After binding, the application needs to convert `BrokerCatalogProperties` into the `Catalog`, `ServiceDefinition`, and `Plan` objects used by Spring Cloud Open Service Broker.
 
-Một CatalogService có thể đọc dữ liệu từ bean cấu hình và tạo catalog:
+A `CatalogService` can read data from the configuration bean and build the catalog:
 
 ~~~java
 package com.example.broker.catalog;
@@ -413,45 +413,45 @@ public class ConfiguredCatalogService implements CatalogService {
 }
 ~~~
 
-Các import và builder method cụ thể cần khớp với phiên bản Spring Cloud Open Service Broker mà dự án sử dụng. Mẫu trên thể hiện cách nối dữ liệu cấu hình với contract CatalogService; khi nâng cấp framework, hãy đối chiếu API model và method của phiên bản đang dùng.
+Exact imports and builder methods must match the Spring Cloud Open Service Broker version used by your project. The pattern above demonstrates how to wire configuration data to the `CatalogService` contract; when upgrading the framework, check the API models and methods of the version in use.
 
-Vai trò của các thành phần:
+Roles of the components:
 
-1. Spring Boot nạp application.yml hoặc application.properties.
-2. ConfigurationProperties binder tạo BrokerCatalogProperties.
-3. ConfiguredCatalogService đọc dữ liệu cấu hình.
-4. Adapter chuyển từng ServiceEntry thành ServiceDefinition và từng PlanEntry thành Plan.
-5. CatalogService trả về Catalog trong Mono.
-6. Spring Cloud Open Service Broker phục vụ catalog qua endpoint OSB.
+1. Spring Boot loads `application.yml` or `application.properties`.
+2. The `ConfigurationProperties` binder creates `BrokerCatalogProperties`.
+3. `ConfiguredCatalogService` reads the configuration data.
+4. The adapter converts each `ServiceEntry` into a `ServiceDefinition` and each `PlanEntry` into a `Plan`.
+5. `CatalogService` returns `Catalog` inside a `Mono`.
+6. Spring Cloud Open Service Broker serves the catalog through the OSB endpoint.
 
-Tách bước chuyển đổi thành method riêng giúp dễ kiểm thử và bổ sung trường catalog trong tương lai. Khi cần thêm metadata hoặc tags, có thể mở rộng cấu hình DTO và mapper mà không phải thay đổi cách đọc file của Spring Boot.
+Separating the conversion step into its own method makes testing and adding new catalog fields easier in the future. When metadata or tags need to be added, you can extend the configuration DTO and mapper without changing how Spring Boot reads files.
 
-## 7. Đồng bộ catalog với các thao tác vòng đời
+## 7. Synchronizing the catalog with lifecycle operations
 
-Một catalog hợp lệ về mặt JSON vẫn có thể gây lỗi vận hành nếu không khớp với các handler provision, update hoặc binding.
+A catalog that is valid JSON can still cause operational failures if it does not match the provision, update, or binding handlers.
 
-Ví dụ, catalog công bố service PostgreSQL có ID A và plan small có ID B. Khi platform gửi provision, request sẽ chứa chính hai ID này. Broker phải nhận diện được chúng và ánh xạ đến đúng logic cấp phát.
+For example, the catalog advertises a PostgreSQL service with ID A and a small plan with ID B. When the platform sends a provision request, the request contains these exact two IDs. The broker must recognize them and map them to the right provisioning logic.
 
-Cần giữ nhất quán các mối quan hệ sau:
+Maintain consistency across the following relationships:
 
-| Catalog khai báo | Nghiệp vụ broker phải hỗ trợ |
+| Catalog declaration | Broker business logic must support |
 |---|---|
-| Service ID | Nhận diện loại backing service cần cấp phát |
-| Plan ID | Chọn cấu hình tài nguyên tương ứng |
-| bindable = true | Có thể xử lý yêu cầu tạo binding cho service |
-| plan-updateable = true | Có thể xử lý cập nhật plan theo hợp đồng |
-| Service description | Mô tả đúng chức năng được cung cấp |
-| Plan description | Phản ánh đúng giới hạn và đặc tính của plan |
+| Service ID | Identifying the type of backing service to provision |
+| Plan ID | Selecting the corresponding resource configuration |
+| bindable = true | Being able to process binding creation requests for the service |
+| plan-updateable = true | Being able to process plan updates per the contract |
+| Service description | Accurately describing the functionality provided |
+| Plan description | Accurately reflecting the plan's limits and characteristics |
 
-Nếu khai báo bindable bằng true nhưng không có logic binding, platform có thể hiển thị lựa chọn mà broker không thể hoàn thành. Nếu plan-updateable là true nhưng handler update không hỗ trợ chuyển plan, platform có thể cho người dùng thực hiện một thao tác thất bại.
+If `bindable` is declared as true without binding logic, the platform may present an option the broker cannot complete. If `plan-updateable` is true but the update handler does not support plan switching, the platform may allow users to trigger a failing operation.
 
-Do đó, mỗi lần thêm hoặc sửa một service hay plan trong file cấu hình cần được xem xét cùng các thao tác vòng đời liên quan. Catalog không phải một danh sách quảng cáo độc lập; nó mô tả năng lực thật của broker.
+Therefore, every time a service or plan is added or edited in the configuration file, it must be reviewed alongside the related lifecycle operations. The catalog is not an independent marketing list; it describes the broker's real capabilities.
 
-## 8. Quản lý catalog theo môi trường
+## 8. Managing the catalog by environment
 
-Một broker có thể chạy ở development, staging và production. Các môi trường có thể công bố cùng service nhưng khác plan hoặc giới hạn tài nguyên.
+A broker may run in development, staging, and production. Environments may advertise the same service with different plans or resource limits.
 
-Ví dụ, application-dev.yml có thể chỉ công bố plan small, trong khi application-prod.yml công bố thêm plan production:
+For example, `application-dev.yml` may advertise only the `small` plan, whereas `application-prod.yml` also advertises the `production` plan:
 
 ~~~yaml
 # application-dev.yml
@@ -460,13 +460,13 @@ broker:
     services:
       - id: a3f7b20d-9f31-4e83-8b8a-8a3e5d7b1001
         name: postgresql
-        description: PostgreSQL cho môi trường phát triển
+        description: PostgreSQL for development environments
         bindable: true
         plan-updateable: false
         plans:
           - id: b4a8c31e-0a42-4f94-9c9b-9b4f6e8c2001
             name: small
-            description: Gói nhỏ dành cho phát triển
+            description: Small plan for development
 ~~~
 
 ~~~yaml
@@ -476,52 +476,52 @@ broker:
     services:
       - id: a3f7b20d-9f31-4e83-8b8a-8a3e5d7b1001
         name: postgresql
-        description: PostgreSQL cho môi trường production
+        description: PostgreSQL for production environments
         bindable: true
         plan-updateable: true
         plans:
           - id: b4a8c31e-0a42-4f94-9c9b-9b4f6e8c2001
             name: small
-            description: Gói nhỏ
+            description: Small plan
           - id: c5b9d42f-1b53-40a5-adac-ac507f9d3001
             name: production
-            description: Gói production
+            description: Production plan
 ~~~
 
-Ví dụ này giữ service ID và ID plan small nhất quán, đồng thời bổ sung một plan production ở môi trường production. Trong thực tế, việc cùng một service ID có catalog khác nhau giữa môi trường cần được quản trị có chủ đích. Platform và người dùng phải biết catalog nào thuộc môi trường nào.
+This example keeps the service ID and the `small` plan ID consistent while adding a `production` plan in the production environment. In practice, having the same service ID expose different catalogs across environments must be intentionally governed. The platform and users must know which catalog belongs to which environment.
 
-Nếu dùng Spring Profiles, hãy xác định profile đang kích hoạt ở từng deployment. Không nên vô tình chạy profile development trong production khiến platform chỉ nhìn thấy plan thử nghiệm.
+If using Spring Profiles, verify the active profile on each deployment. Never accidentally run the development profile in production, causing the platform to see only trial plans.
 
-Có thể dùng biến môi trường để điều chỉnh thuộc tính cụ thể, nhưng với danh sách nhiều cấp, quản lý toàn bộ catalog bằng YAML profile thường dễ đọc hơn. Một lựa chọn khác là nạp catalog từ nguồn cấu hình tập trung hoặc kho dữ liệu riêng khi cần quản trị động.
+Environment variables can be used to override specific attributes, though for multi-level lists, managing the entire catalog via YAML profiles is usually easier to read. Another option is loading the catalog from a centralized configuration source or dedicated data store when dynamic governance is needed.
 
-## 9. Catalog tĩnh và catalog động
+## 9. Static catalogs and dynamic catalogs
 
-Catalog tĩnh được nạp từ file cấu hình khi ứng dụng khởi động. Đây là lựa chọn phù hợp khi danh sách service và plan ít thay đổi, cần review qua Git và triển khai cùng phiên bản ứng dụng.
+A static catalog is loaded from configuration files at application startup. This is the right choice when the list of services and plans changes infrequently, requires Git review, and deploys together with the application version.
 
-Ưu điểm của catalog tĩnh:
+Advantages of a static catalog:
 
-- Dễ review thay đổi qua pull request.
-- Dễ kiểm soát khác biệt giữa các môi trường.
-- Có thể kiểm tra cấu hình trước khi triển khai.
-- Ít phụ thuộc vào hệ thống dữ liệu bổ sung trong lúc phục vụ request catalog.
+- Easy to review changes via pull requests.
+- Easy to control differences across environments.
+- Configuration can be validated before deployment.
+- Minimal dependency on external data systems while serving catalog requests.
 
-Catalog động được đọc từ database, configuration service hoặc hệ thống quản trị riêng. Cách này phù hợp khi cần bật/tắt plan, quản lý catalog tập trung hoặc thay đổi dữ liệu mà không phát hành lại ứng dụng.
+A dynamic catalog is read from a database, configuration service, or dedicated management system. This approach fits when plans must be toggled on/off, the catalog is managed centrally, or data must change without re-releasing the application.
 
-Tuy nhiên, catalog động cần giải quyết thêm:
+However, a dynamic catalog needs to solve additional concerns:
 
-- Cache để tránh truy vấn nguồn dữ liệu quá nhiều khi platform polling catalog.
-- Tính nhất quán khi nhiều replica cùng đọc catalog.
-- Kiểm tra dữ liệu trước khi công bố.
-- Cách xử lý khi nguồn catalog tạm thời không truy cập được.
-- Chính sách tương thích với service instance đang tồn tại khi plan bị ngừng công bố.
+- Caching to avoid querying the data source excessively when the platform polls the catalog.
+- Consistency when multiple replicas read the catalog concurrently.
+- Validating data before publishing.
+- Handling cases when the catalog source is temporarily unreachable.
+- Compatibility policies for existing service instances when a plan is discontinued.
 
-Dù tĩnh hay động, ID service và plan đã được sử dụng trong các instance đang tồn tại cần được duy trì hoặc có lộ trình chuyển đổi. Xóa một plan khỏi catalog không đồng nghĩa các instance đã được tạo từ plan đó tự động biến mất. Broker vẫn cần xử lý các request vòng đời của instance hiện có theo chính sách tương thích.
+Whether static or dynamic, service and plan IDs already used by existing instances must be preserved or have a migration path. Removing a plan from the catalog does not make instances created from that plan automatically disappear. The broker must still process lifecycle requests for existing instances according to compatibility policies.
 
-## 10. Kiểm tra catalog qua endpoint OSB
+## 10. Verifying the catalog via the OSB endpoint
 
-Sau khi ứng dụng khởi động, platform hoặc người vận hành có thể gọi endpoint catalog để xem kết quả đã được chuyển đổi.
+Once the application starts, the platform or operator can call the catalog endpoint to inspect the converted result.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -i \
@@ -530,9 +530,9 @@ curl -i \
   http://localhost:8080/v2/catalog
 ~~~
 
-Request này minh họa endpoint mặc định. Nếu ứng dụng đã tùy chỉnh base path, thay /v2 bằng đường dẫn đang cấu hình. Trong môi trường thực tế, dùng HTTPS và thông tin xác thực được quản lý an toàn.
+This request illustrates the default endpoint. If the application customizes the base path, replace `/v2` with the configured path. In real environments, use HTTPS and securely managed credentials.
 
-Response thành công cần có cấu trúc catalog theo OSB API. Ví dụ rút gọn:
+A successful response must follow the OSB API catalog structure. Condensed example:
 
 ~~~json
 {
@@ -540,14 +540,14 @@ Response thành công cần có cấu trúc catalog theo OSB API. Ví dụ rút 
     {
       "id": "a3f7b20d-9f31-4e83-8b8a-8a3e5d7b1001",
       "name": "postgresql",
-      "description": "Dịch vụ cơ sở dữ liệu PostgreSQL",
+      "description": "PostgreSQL database service",
       "bindable": true,
       "plan_updateable": true,
       "plans": [
         {
           "id": "b4a8c31e-0a42-4f94-9c9b-9b4f6e8c2001",
           "name": "small",
-          "description": "Gói nhỏ dành cho phát triển"
+          "description": "Small plan for development"
         }
       ]
     }
@@ -555,82 +555,81 @@ Response thành công cần có cấu trúc catalog theo OSB API. Ví dụ rút 
 }
 ~~~
 
-Có thể kiểm tra:
+You can verify:
 
-- Response có danh sách services hay không.
-- Mỗi service có ID, name, description và plans hợp lệ.
-- ID của service và plan có ổn định, duy nhất và đúng định dạng mà OSB API yêu cầu.
-- bindable và plan_updateable có phản ánh đúng handler thực tế.
-- Không có trường nhạy cảm hoặc thông tin kết nối của instance trong catalog.
-- Catalog trả về đúng nội dung của profile hoặc nguồn cấu hình đang hoạt động.
+- Whether the response contains the `services` list.
+- Whether every service has valid ID, name, description, and plans.
+- Whether service and plan IDs are stable, unique, and formatted as required by the OSB API.
+- Whether `bindable` and `plan_updateable` reflect actual handlers.
+- That no sensitive fields or instance connection details appear in the catalog.
+- That the catalog returns the exact contents of the active profile or configuration source.
 
-Không nên chỉ kiểm tra ứng dụng đã khởi động mà kết luận catalog chính xác. Cần đọc response HTTP thực tế và đối chiếu với dữ liệu cấu hình dự kiến.
+Do not conclude the catalog is accurate solely because the application started up. Inspect the actual HTTP response and cross-check it against the expected configuration data.
 
-## 11. Lỗi thường gặp khi khai báo catalog
+## 11. Common errors when declaring a catalog
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Catalog không có service nào | Prefix cấu hình sai hoặc danh sách services rỗng | Kiểm tra broker.catalog.services và nguồn cấu hình đang được nạp |
-| Ứng dụng lỗi khi khởi động | Thiếu ID, name, description hoặc plans bắt buộc | Bổ sung dữ liệu và kiểm tra validation |
-| Chỉ service đầu tiên xuất hiện | Sai chỉ số danh sách hoặc YAML thụt lề sai | Kiểm tra cấu trúc danh sách và các index trong properties |
-| Plan không xuất hiện dưới service | Plan đặt sai cấp thụt lề hoặc mapper không chuyển danh sách | Kiểm tra cấu trúc plans và method chuyển đổi |
-| Platform provision báo service không tồn tại | Service ID trong request không khớp ID catalog | Giữ ID ổn định và đối chiếu handler |
-| Platform báo plan không tồn tại | Plan ID trong request không được broker nhận diện | Kiểm tra plan ID trong catalog và logic provision/update |
-| Platform cho phép bind nhưng broker không xử lý được | bindable khai báo true nhưng handler binding chưa hoàn chỉnh | Đồng bộ catalog với năng lực binding |
-| Platform cho phép update plan nhưng thao tác thất bại | plan-updateable khai báo true nhưng broker không hỗ trợ | Chỉ công bố khả năng đã triển khai |
-| Môi trường production thấy catalog development | Profile hoặc nguồn cấu hình bị chọn sai | Kiểm tra active profile và biến môi trường |
-| Catalog khác nhau giữa các replica | Các instance chạy với cấu hình khác nhau | Đồng bộ cấu hình và rollout nhất quán |
+| Catalog has no services | Wrong configuration prefix or empty `services` list | Check `broker.catalog.services` and the loaded configuration source |
+| Application fails on startup | Missing required ID, name, description, or plans | Add the missing data and check validation |
+| Only the first service appears | Wrong list index or improper YAML indentation | Check list structure and indices in properties |
+| Plans do not appear under the service | Plan indented at wrong level or mapper fails to convert list | Check `plans` structure and conversion method |
+| Platform provision reports service does not exist | Service ID in request does not match catalog ID | Keep IDs stable and cross-check handlers |
+| Platform reports plan does not exist | Plan ID in request is not recognized by the broker | Check plan ID in catalog and provision/update logic |
+| Platform allows bind but broker fails | `bindable` declared true but binding handler is incomplete | Synchronize catalog with binding capabilities |
+| Platform allows plan update but operation fails | `plan-updateable` declared true but broker lacks support | Advertise only implemented capabilities |
+| Production environment sees development catalog | Wrong profile or configuration source selected | Check active profile and environment variables |
+| Catalog differs across replicas | Instances running with different configurations | Synchronize configuration and roll out consistently |
 
-Khi xử lý sự cố, hãy lần theo đường đi của dữ liệu: file YAML/properties, bean cấu hình, mapper, CatalogService, endpoint catalog và response mà platform nhận được. Cách này giúp xác định lỗi nằm ở bước bind, chuyển đổi hay công bố API.
+When troubleshooting, trace the data flow step by step: YAML/properties file, configuration bean, mapper, `CatalogService`, catalog endpoint, and the response received by the platform. This pinpoints whether the error occurs at binding, conversion, or API publication.
 
-## 12. Bảo mật và quản trị thay đổi
+## 12. Security and change governance
 
-Catalog là dữ liệu mô tả công khai cho platform đã được xác thực. Nó có thể chứa tên dịch vụ, mô tả, plan và metadata, nhưng không nên chứa secret của từng service instance.
+The catalog is public descriptive data exposed to authenticated platforms. It may contain service names, descriptions, plans, and metadata, but should never contain secrets of individual service instances.
 
-Thông tin như username, password, token, JDBC URL chứa credential hoặc địa chỉ quản trị nội bộ cần được cấp theo binding và lưu trữ bằng cơ chế bảo vệ phù hợp. Không dùng catalog làm nơi phát tán thông tin kết nối dùng chung cho mọi consumer.
+Information such as usernames, passwords, tokens, JDBC URLs containing credentials, or internal administrative addresses must be issued through bindings and stored using appropriate protective mechanisms. Do not use the catalog to distribute shared connection details for all consumers.
 
-Mỗi thay đổi catalog cần được đánh giá theo ảnh hưởng tới người dùng và instance hiện hữu:
+Every catalog change should be evaluated for its impact on users and existing instances:
 
-- Thay đổi description thường chỉ ảnh hưởng nội dung hiển thị.
-- Thêm plan mới thường mở rộng lựa chọn cho người dùng.
-- Ngừng công bố plan có thể ảnh hưởng các yêu cầu provision mới, nhưng instance hiện hữu vẫn cần được quản lý.
-- Thay đổi ID service hoặc plan có thể phá vỡ khả năng nhận diện các instance đã tạo.
-- Thay đổi bindable hoặc plan-updateable có thể làm thay đổi thao tác platform cho phép.
+- Changing `description` usually affects only displayed text.
+- Adding a new plan generally expands choices for users.
+- Discontinuing a plan can affect new provision requests, while existing instances must still be managed.
+- Changing service or plan IDs can break recognition of already created instances.
+- Changing `bindable` or `plan-updateable` can alter the operations the platform permits.
 
-Nên review thay đổi catalog như một phần của thay đổi API sản phẩm. Nếu catalog được quản lý bằng Git, pull request nên thể hiện rõ service hoặc plan nào được thêm, sửa hay ngừng công bố, cùng lý do và kế hoạch tương thích.
+Review catalog changes as part of product API changes. If the catalog is managed in Git, pull requests should clearly state which services or plans are added, modified, or discontinued, along with the rationale and compatibility plan.
 
-## 13. Quy trình triển khai một catalog mới
+## 13. Process for rolling out a new catalog
 
-Có thể áp dụng trình tự sau khi bổ sung service hoặc plan:
+You can follow this sequence when adding a service or plan:
 
-1. Xác định service cần công bố và các plan mà tổ chức thực sự có thể cung cấp.
-2. Tạo ID ổn định cho service và từng plan.
-3. Khai báo dữ liệu trong YAML hoặc properties theo namespace cấu hình của ứng dụng.
-4. Bind dữ liệu bằng @ConfigurationProperties và bật validation.
-5. Chuyển DTO cấu hình thành các đối tượng Catalog, ServiceDefinition và Plan.
-6. Cung cấp CatalogService để framework trả catalog qua endpoint OSB.
-7. Kiểm tra response catalog và đối chiếu với file cấu hình.
-8. Xác nhận các ID được sử dụng nhất quán trong provision, update và các handler liên quan.
-9. Kiểm tra catalog trên từng profile và môi trường triển khai.
-10. Phát hành thay đổi cùng tài liệu mô tả plan và chính sách tương thích.
+1. Identify the service to publish and the plans the organization can genuinely deliver.
+2. Generate stable IDs for the service and each plan.
+3. Declare the data in YAML or properties under the application's configuration namespace.
+4. Bind the data using `@ConfigurationProperties` and enable validation.
+5. Convert configuration DTOs into `Catalog`, `ServiceDefinition`, and `Plan` objects.
+6. Provide `CatalogService` so the framework returns the catalog via the OSB endpoint.
+7. Inspect the catalog response and cross-check it against the configuration file.
+8. Confirm IDs are used consistently across provision, update, and related handlers.
+9. Verify the catalog across each profile and deployment environment.
+10. Release the change alongside plan documentation and compatibility policies.
 
-## 14. Checklist rà soát
+## 14. Review checklist
 
-- [ ] Namespace cấu hình catalog đã được chọn và tài liệu hóa.
-- [ ] YAML hoặc properties có cấu trúc services và plans đúng.
-- [ ] Mỗi service có ID, name, description hợp lệ.
-- [ ] Mỗi plan có ID, name, description hợp lệ.
-- [ ] ID service và plan ổn định, không bị tái sử dụng cho dịch vụ khác.
-- [ ] Cấu hình được bind vào bean bằng @ConfigurationProperties.
-- [ ] Lớp cấu hình được đăng ký bằng scan hoặc EnableConfigurationProperties.
-- [ ] Validation phát hiện dữ liệu bắt buộc bị thiếu.
-- [ ] CatalogService chuyển cấu hình thành đúng mô hình của framework.
-- [ ] bindable và plan-updateable khớp với năng lực thực tế.
-- [ ] Các handler vòng đời nhận diện đúng service ID và plan ID.
-- [ ] Profile và nguồn cấu hình đúng với môi trường đang chạy.
-- [ ] Endpoint catalog trả response hợp lệ theo OSB API.
-- [ ] Catalog không chứa secret hoặc credential của instance.
-- [ ] Có quy trình review và tương thích khi thay đổi hoặc ngừng một plan.
+- [ ] Catalog configuration namespace is chosen and documented.
+- [ ] YAML or properties has the proper `services` and `plans` structure.
+- [ ] Every service has valid ID, name, and description.
+- [ ] Every plan has valid ID, name, and description.
+- [ ] Service and plan IDs are stable and never reused for different services.
+- [ ] Configuration is bound into a bean using `@ConfigurationProperties`.
+- [ ] Configuration class is registered via scan or `EnableConfigurationProperties`.
+- [ ] Validation catches missing required data.
+- [ ] `CatalogService` converts configuration into the exact framework model.
+- [ ] `bindable` and `plan-updateable` match actual capabilities.
+- [ ] Lifecycle handlers accurately recognize service IDs and plan IDs.
+- [ ] Profile and configuration source match the running environment.
+- [ ] Catalog endpoint returns a valid response per the OSB API.
+- [ ] Catalog contains no instance secrets or credentials.
+- [ ] Review and compatibility processes exist when changing or retiring a plan.
 
-Khai báo catalog bằng YAML hoặc properties giúp tách dữ liệu mô tả service khỏi mã xử lý vòng đời. Spring Boot đảm nhiệm việc bind cấu hình vào bean; CatalogService chuyển bean đó thành mô hình catalog mà Spring Cloud Open Service Broker công bố. Khi thiết kế đúng, platform luôn nhận được danh sách service và plan ổn định, phản ánh chính xác những thao tác mà broker thực sự hỗ trợ.
-
+Declaring the catalog via YAML or properties separates service descriptive data from lifecycle handling code. Spring Boot handles binding configuration into beans; `CatalogService` converts that bean into the catalog model published by Spring Cloud Open Service Broker. When designed properly, the platform always receives a stable list of services and plans accurately reflecting the operations the broker truly supports.

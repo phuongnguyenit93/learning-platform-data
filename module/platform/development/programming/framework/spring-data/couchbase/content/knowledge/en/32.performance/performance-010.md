@@ -1,32 +1,32 @@
-# Phân tích tài liệu lớn, khóa nóng và tải phân bố không đều
+# Analyzing Large Documents, Hot Keys, and Skewed Workloads
 
-## 1. Ba triệu chứng dễ bị gọi chung là “Couchbase chậm”
+## 1. Three Symptoms Easily Lumped Together as "Couchbase Is Slow"
 
-Một hệ thống bán hàng chạy **Spring Data Couchbase** gặp ba hiện tượng: endpoint xem đơn hàng có p99 tăng khi JSON chứa hàng nghìn sự kiện lịch sử; bộ đếm `counter::global-orders` bị nhiều requests cùng cập nhật và gặp CAS conflict; và một Data node bị quá tải trong khi CPU trung bình toàn cluster chưa cao.
+An e-commerce system running **Spring Data Couchbase** hits three issues: the order-view endpoint sees p99 climb as JSON documents accumulate thousands of history events; a `counter::global-orders` counter gets updated concurrently by many requests and hits CAS conflicts; and one Data node saturates while cluster-wide average CPU still looks moderate.
 
-Ba hiện tượng có thể liên quan, nhưng **không cùng nguyên nhân**:
+The three phenomena can overlap, yet they **do not share the same root cause**:
 
-- **Tài liệu lớn (large document):** nhiều byte phải truyền, decode, map, serialize hoặc ghi lại trong mỗi operation.
-- **Khóa nóng (hot key):** một document ID nhận quá nhiều lượt đọc hoặc cập nhật, đặc biệt khi nhiều writers cạnh tranh cùng một phiên bản.
-- **Tải phân bố không đều (skewed workload):** requests dồn vào một nhóm key, partition/vBucket, node, tenant hoặc query shape; average toàn hệ thống che nút nghẽn cục bộ.
+- **Large document:** many bytes must be transferred, decoded, mapped, serialized, or rewritten on every operation.
+- **Hot key:** a single document ID absorbs disproportionately high read or update traffic, especially when multiple writers contend for the same version.
+- **Skewed workload:** requests concentrate on a narrow subset of keys, partitions/vBuckets, nodes, tenants, or query shapes; system-wide averages mask localized bottlenecks.
 
-Bài **“Phân tích tài liệu lớn, khóa nóng và tải phân bố không đều”** thuộc chương **Hiệu năng** của module **SPRING_DATA_COUCHBASE**. Module tập trung vào tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để cân bằng hiệu năng, tính nhất quán và khả năng vận hành.
+The lesson **"Analyzing Large Documents, Hot Keys, and Skewed Workloads"** belongs to the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module. The module focuses on the Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++; and designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to balance performance, consistency, and operability.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân tích distribution kích thước document và kết nối với latency, bytes, GC.
-2. Phân biệt read-hot, write-hot, CAS-hot và query-hot workloads.
-3. Giải thích cơ chế vBucket/key placement mà không nhầm prefix với cùng node.
-4. Chọn `findById`/`get`, `lookupIn`, `mutateIn`, SQL++ projection phù hợp.
-5. Thiết kế bounded document, tách summary/detail/events, hoặc shard counters khi cần.
-6. Hiểu các đánh đổi về CAS, idempotency, TTL, transaction và read aggregation.
-7. Kiểm soát reactive concurrency, cache stampede, N+1 fan-out và noisy tenants.
-8. Đo p50/p95/p99, goodput, body/wire bytes, per-node saturation và conflict rate.
-9. Tạo benchmark đa chiều về document size, key skew và read/write mix.
+1. Analyze document size distributions and tie them to latency, bytes, and GC.
+2. Distinguish read-hot, write-hot, CAS-hot, and query-hot workloads.
+3. Explain vBucket/key placement without mistaking shared prefixes for shared nodes.
+4. Choose among `findById`/`get`, `lookupIn`, `mutateIn`, and SQL++ projections appropriately.
+5. Design bounded documents, split summary/detail/event models, or shard counters when warranted.
+6. Understand trade-offs across CAS, idempotency, TTL, transactions, and read aggregations.
+7. Control reactive concurrency, cache stampedes, N+1 fan-outs, and noisy tenants.
+8. Measure p50/p95/p99, goodput, body/wire bytes, per-node saturation, and conflict rates.
+9. Construct multi-dimensional benchmarks across document size, key skew, and read/write mixes.
 
-Ví dụ theo Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x tương thích. Tên metric/cấu hình theo Couchbase Server version khác nhau; kiểm tra trên cluster thực tế trước khi kết luận.
+Examples target Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, and compatible Couchbase Java SDK 3.x. Metric names and settings vary by Couchbase Server version; verify on your live cluster before drawing conclusions.
 
-## 2. Mô hình dữ liệu xuyên suốt
+## 2. Running Data Model
 
 ~~~text
 Bucket: commerce
@@ -50,7 +50,7 @@ Scope: checkout
     cart::u-42
 ~~~
 
-Document order ban đầu:
+Initial order document:
 
 ~~~json
 {
@@ -73,47 +73,47 @@ Document order ban đầu:
 }
 ~~~
 
-Nếu `statusHistory` và `items` tăng không giới hạn, document ngày càng rộng. Nếu `metrics.viewCount` bị cập nhật trên mỗi GET, document còn trở thành write-hot. Nếu một tenant tạo phần lớn traffic, cluster có thể bị skew ngay cả khi có hàng triệu keys.
+If `statusHistory` and `items` grow unboundedly, the document gets wider over time. If `metrics.viewCount` is updated on every GET, the document also becomes write-hot. If one tenant generates the bulk of traffic, the cluster becomes skewed even with millions of keys.
 
-## 3. Sơ đồ chẩn đoán tổng quan
+## 3. High-Level Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Latency p99 hoặc throughput xấu"] --> B{"Body bytes lớn?"}
-    B -- "Có" --> C["Full GET/mapping/SELECT *?"]
-    C --> D["Projection / lookupIn / tách document"]
-    B -- "Không hoặc đã tối ưu" --> E{"Request dồn vào ít key?"}
-    E -- "Nhiều reads" --> F["Cache/single-flight đúng freshness"]
-    E -- "Nhiều writes" --> G["CAS, retry, atomic counter, sharding"]
-    E -- "Không rõ" --> H["Per-node metrics, Query/Index, GC/network"]
-    D --> I["Benchmark + correctness test"]
+    A["Poor p99 latency or throughput"] --> B{"Large body bytes?"}
+    B -- "Yes" --> C["Full GET/mapping/SELECT *?"]
+    C --> D["Projection / lookupIn / split document"]
+    B -- "No or already optimized" --> E{"Requests concentrated on few keys?"}
+    E -- "Heavy reads" --> F["Cache/single-flight respecting freshness"]
+    E -- "Heavy writes" --> G["CAS, retries, atomic counters, sharding"]
+    E -- "Unclear" --> H["Per-node metrics, Query/Index, GC/network"]
+    D --> I["Benchmark + correctness tests"]
     F --> I
     G --> I
     H --> I
 ~~~
 
-Các nhánh không loại trừ nhau. Một document có thể vừa lớn vừa có nhiều writers. Một query có thể chậm vì index scan rộng dù response chỉ có hai field.
+These branches are not mutually exclusive. One document can be both large and write-contended. A query can be slow from a wide index scan even if the response only returns two fields.
 
-## 4. “Document lớn” phụ thuộc access pattern
+## 4. "Large Document" Depends on Access Patterns
 
-Một JSON 100 KiB có thể nhỏ đối với batch export, nhưng rất rộng với một API chỉ cần `status` ở 5.000 GET/s. Ngược lại, document 2 KiB bị cập nhật hàng nghìn lần/giây vẫn là hot key.
+A 100 KiB JSON document may be small for a batch export, yet overly wide for an API reading just `status` at 5,000 GET/s. Conversely, a 2 KiB document updated thousands of times per second is still a hot key.
 
-| Thuộc tính | Câu hỏi |
+| Property | Diagnostic Question |
 | --- | --- |
-| Serialized JSON size | Body bao nhiêu bytes, p95/p99 size? |
-| Read projection | Đọc toàn entity hay vài fields? |
-| Write pattern | Thay toàn JSON hay một vài paths? |
-| Operations per key | Read/write QPS trên nhóm hot keys? |
-| Array growth | Data có tăng vô hạn? |
-| CAS conflict | Bao nhiêu writers dùng phiên bản cũ? |
-| TTL | Có deadline/expiry hoặc maxTTL? |
-| Index fields | Field thay đổi có được index không? |
-| Mapping | Spring Data converter cấp phát bao nhiêu objects? |
-| Tail latency | Document lớn có tương quan p99 và GC? |
+| Serialized JSON size | How many bytes is the body; what are p95/p99 sizes? |
+| Read projection | Reading the full entity or only a few fields? |
+| Write pattern | Replacing full JSON or updating a few paths? |
+| Operations per key | What is read/write QPS on the hot key group? |
+| Array growth | Does data grow unboundedly? |
+| CAS conflicts | How many writers collide on stale versions? |
+| TTL | Is there a deadline/expiry or `maxTTL`? |
+| Indexed fields | Are frequently mutated fields indexed? |
+| Mapping | How many objects do Spring Data converters allocate? |
+| Tail latency | Do large documents correlate with p99 and GC spikes? |
 
-Đừng dùng ngưỡng kích thước cứng như “trên 10 KiB là xấu” khi chưa biết workload. Giới hạn kích thước tối đa cũng phụ thuộc phiên bản server; không thiết kế sát giới hạn.
+Never impose a rigid size cutoff like "over 10 KiB is bad" without knowing the workload. Maximum document size limits also depend on server version; never design near the ceiling.
 
-## 5. Vì sao document lớn làm chậm đường đọc?
+## 5. Why Do Large Documents Slow Down Reads?
 
 ~~~mermaid
 flowchart LR
@@ -125,27 +125,27 @@ flowchart LR
     F --> G["Caller"]
 ~~~
 
-Đường `repository.findById` có thể phải chịu:
+The `repository.findById` path incurs:
 
-- Network payload, TLS và compression.
-- SDK buffers và JSON decoding.
-- Java allocations cho nested objects/arrays.
-- Spring Data converters và type mapping.
-- Garbage collection khi nhiều requests concurrent.
-- Serialization DTO/HTTP nếu vẫn trả gần toàn entity.
-- Application cache memory nếu giữ document đầy đủ.
+- Network payload, TLS, and compression costs.
+- SDK buffers and JSON decoding.
+- Java heap allocations for nested objects and arrays.
+- Spring Data converters and type mapping.
+- Garbage collection under high concurrent request volume.
+- DTO/HTTP serialization if nearly the whole entity is returned.
+- Application cache memory if caching full documents.
 
-Nếu API chỉ cần vài field, nhiều phần của đường này là công việc dư thừa.
+When an API only needs a few fields, much of that work is pure waste.
 
-### 5.1. Logical bytes không phải wire bytes
+### 5.1. Logical Bytes Are Not Wire Bytes
 
-`contentAsBytes().length` đo bytes body trả về tại SDK theo API; nó không tự bao gồm protocol framing, TLS, retries và byte truyền thực trên mạng.
+`contentAsBytes().length` measures body bytes returned by the SDK API; it excludes protocol framing, TLS, retries, and actual bytes traversing the wire.
 
-Báo cáo nên tách logical JSON bytes, HTTP response bytes và network ingress/egress. Java `String.length()` cũng không phải số byte UTF-8 của JSON.
+Reports should keep logical JSON bytes, HTTP response bytes, and network ingress/egress separate. Java `String.length()` is also not the UTF-8 byte length of JSON.
 
-## 6. Instrument body size và KV latency
+## 6. Instrumenting Body Size and KV Latency
 
-Ví dụ custom Micrometer metrics:
+Custom Micrometer metrics example:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -180,15 +180,15 @@ public final class OrderReadProbe {
 }
 ~~~
 
-Đây là **custom app metrics**, không phải metric tự có của mọi SDK. Để vận hành, bổ sung outcome success/not-found/timeout với nhãn cardinality thấp. Không tag document ID hoặc user ID lên từng time series.
+These are **custom app metrics**, not built-in metrics provided automatically by every SDK. For production operations, add a low-cardinality `outcome` tag (`success`/`not_found`/`timeout`). Never tag individual document IDs or user IDs onto time series.
 
-### 6.1. Histogram size quan trọng hơn average
+### 6.1. Size Histograms Matter More Than Averages
 
-Một dataset có 99% document 2 KiB và 1% document 500 KiB có thể gây tail latency và GC cao dù average body không lớn. Đo distribution p50/p95/p99 body size và đối chiếu với p50/p95/p99 latency theo endpoint.
+A dataset with 99% 2 KiB documents and 1% 500 KiB documents can drive high tail latency and GC pauses despite a modest average size. Measure p50/p95/p99 body size distributions and correlate them with endpoint p50/p95/p99 latency.
 
-Không lấy trung bình p99 của nhiều JVM instances rồi gọi đó là p99 toàn fleet.
+Never average p99 across multiple JVM instances and call it fleet p99.
 
-## 7. DTO nhỏ không tự làm KV GET đọc ít byte
+## 7. A Small DTO Does Not Make KV GET Read Fewer Bytes
 
 ~~~java
 OrderDocument order = repository.findById(id)
@@ -198,11 +198,11 @@ return new OrderStatusResponse(
         order.getId(), order.getStatus());
 ~~~
 
-Đoạn này trả HTTP DTO nhỏ nhưng `repository.findById` có thể đã tải/mapping toàn entity. Vì vậy chỉ tạo DTO **sau khi đọc** chưa chắc giảm traffic Couchbase → JVM.
+This returns a slim HTTP DTO, yet `repository.findById` may still fetch and map the entire entity. Creating a DTO **after reading** does not shrink Couchbase-to-JVM traffic.
 
-Nếu đã biết exact document key và chỉ cần vài fields, xem SDK `lookupIn`. Nếu tìm theo predicate, xem SQL++ `SELECT` projection và covering index.
+When the exact document key is known and only a few fields are needed, check SDK `lookupIn`. When searching by predicates, check SQL++ `SELECT` projections and covering indexes.
 
-## 8. `lookupIn`: một vài path trong document lớn
+## 8. `lookupIn`: Reading Selected Paths in a Large Document
 
 ~~~java
 import java.util.List;
@@ -221,11 +221,11 @@ String status = read.contentAs(0, String.class);
 Long total = read.contentAs(1, Long.class);
 ~~~
 
-`lookupIn` là KV sub-document operation theo key, không cần Query service/GSI. Nó có thể giảm response bytes khi chỉ cần một số path của JSON lớn.
+`lookupIn` is a key-based KV sub-document operation requiring no Query service or GSI. It reduces response bytes when only a few paths of a large JSON document are needed.
 
-**Giới hạn:** không hứa server chỉ đọc vài byte từ disk hay `lookupIn` luôn nhanh hơn. Chi phí nội bộ phụ thuộc engine, cache và workload. Kiểm tra missing path/type lỗi; không gộp `PathNotFoundException` với document missing hoặc timeout.
+**Caveats:** never promise the server reads only a few bytes from disk or that `lookupIn` is always faster. Internal costs depend on engine, cache state, and workload. Handle missing paths and type errors explicitly; never lump `PathNotFoundException` together with missing documents or timeouts.
 
-## 9. `mutateIn`: tránh gửi lại toàn JSON khi cập nhật vài fields
+## 9. `mutateIn`: Avoid Resending Full JSON When Updating a Few Fields
 
 ~~~java
 import java.time.Instant;
@@ -247,17 +247,17 @@ orders.mutateIn(
 );
 ~~~
 
-Những paths trong cùng một `mutateIn` được xử lý nguyên tử trên **một document**. Nhưng lưu ý:
+Paths inside one `mutateIn` execute atomically on **a single document**. Keep in mind:
 
-- `StoreSemantics.REPLACE` yêu cầu document gốc tồn tại, tránh vô ý hồi sinh dữ liệu đã expired.
-- `preserveExpiry(true)` giữ TTL theo API/server version hỗ trợ.
-- SDK trực tiếp không tự chạy Spring Data auditing, custom converters, `@Version` hoặc Bean Validation.
-- Update field thuộc index vẫn có thể cần index maintenance.
-- Logical patch bytes giảm không đồng nghĩa physical disk writes giảm đúng tỷ lệ.
+- `StoreSemantics.REPLACE` requires the root document to exist, preventing accidental resurrection of expired data.
+- `preserveExpiry(true)` preserves TTL as supported by your API and server version.
+- Direct SDK calls skip Spring Data auditing, custom converters, `@Version`, and Bean Validation.
+- Updating an indexed field still triggers index maintenance.
+- Smaller logical patch bytes do not imply physical disk writes shrink in exact proportion.
 
-Nếu status transition chỉ hợp lệ từ PAID, blind `replace("status","PACKED")` **chưa đủ**; cần đọc state và CAS.
+If status transitions are only valid from `PAID`, a blind `replace("status", "PACKED")` is **not enough**; read state first and use CAS.
 
-## 10. CAS conflict là dấu hiệu writers tranh chấp
+## 10. CAS Conflicts Signal Contending Writers
 
 ~~~text
 A: GET order status=PAID, CAS=c1
@@ -266,108 +266,108 @@ A: REPLACE CAS=c1 -> PACKED, new CAS=c2
 B: REPLACE CAS=c1 -> CANCELLED -> CAS mismatch
 ~~~
 
-CAS/`@Version` ngăn overwrite dữ liệu dựa trên phiên bản cũ. Một hot document có nhiều writers có thể khiến CAS conflicts, retries và p99 tăng.
+CAS/`@Version` prevents stale-version overwrites. A hot document with many concurrent writers drives up CAS conflicts, retries, and p99.
 
-Vòng retry đúng:
+Proper retry loop:
 
-1. Đọc lại state/CAS.
-2. Kiểm tra lại authorization và business invariant.
-3. Nếu còn hợp lệ, gửi mutation có CAS mới.
-4. Giới hạn retries, backoff theo latency budget.
-5. Nếu không hợp lệ, trả conflict/business rejection tương ứng.
+1. Re-read state and CAS.
+2. Re-validate authorization and business invariants.
+3. If still valid, issue mutation with the new CAS.
+4. Bound retries and backoff within the latency budget.
+5. If no longer valid, return the appropriate conflict or business rejection.
 
-Không “tối ưu” bằng cách bỏ CAS nếu ứng dụng cần tránh lost update.
+Never "optimize" by removing CAS if the application must prevent lost updates.
 
-### 10.1. CAS conflict khác timeout
+### 10.1. CAS Conflicts Differ from Timeouts
 
-CAS mismatch báo phiên bản đã đổi; timeout có thể để lại outcome mơ hồ. Một retry increment/array append sau timeout mơ hồ có thể tạo thao tác hai lần. Phân loại lỗi theo SDK version và bảo đảm idempotency.
+CAS mismatch indicates the version changed; a timeout can leave an ambiguous outcome. Retrying an `increment` or `arrayAppend` after an ambiguous timeout can double-apply the edit. Classify errors per SDK version and enforce idempotency.
 
-## 11. VBucket placement và document keys
+## 11. vBucket Placement and Document Keys
 
-Couchbase phân phối KV documents qua **vBuckets** theo cơ chế hash/phân vùng của server. Mỗi vBucket có vị trí active và replica tùy topology. Một document key cụ thể được phục vụ bởi partition active tại thời điểm đó, không tự phân tán một update trên key đó qua mọi Data nodes.
+Couchbase distributes KV documents across **vBuckets** using server hashing and partitioning. Each vBucket has active and replica locations per cluster topology. A specific document key is served by its active partition at that moment—updates to that single key do not spread across all Data nodes.
 
 ~~~mermaid
 flowchart TD
-    A["Document IDs khác nhau"] --> B["Hash/partition routing"]
-    B --> C["vBucket active ở node 1"]
-    B --> D["vBucket active ở node 2"]
-    B --> E["vBucket active ở node 3"]
-    C --> F["Replica placement theo bucket config"]
+    A["Distinct document IDs"] --> B["Hash/partition routing"]
+    B --> C["vBucket active on node 1"]
+    B --> D["vBucket active on node 2"]
+    B --> E["vBucket active on node 3"]
+    C --> F["Replica placement per bucket config"]
     D --> F
     E --> F
 ~~~
 
-Những hệ quả quan trọng:
+Important consequences:
 
-- Nhiều keys khác nhau có cơ hội phân bố qua nhiều vBuckets/nodes.
-- **Một hot key** vẫn có một đường active cho thao tác ghi tại một thời điểm; tăng node không tự nhân khả năng ghi độc lập vào đúng key.
-- Prefix `order::` giống nhau **không** mặc định khiến mọi order chung một node.
-- Nếu chỉ một nhóm key nhỏ nhận phần lớn traffic, tải vẫn có thể lệch dù keyspace rất lớn.
-- Rebalance/failover có thể thay đổi placement; không pin logic nghiệp vụ vào node sở hữu key.
+- Many distinct keys distribute across many vBuckets and nodes.
+- **One hot key** still routes writes through a single active path at any instant; adding nodes does not multiply independent write capacity for that exact key.
+- Sharing a prefix like `order::` does **not** force all orders onto the same node.
+- If a tiny group of keys receives most traffic, load still skews even in a massive keyspace.
+- Rebalances or failovers can shift placement; never hardcode business logic around which node owns a key.
 
-Phân tích hot partitions phải dựa trên metrics/topology thực tế, không đoán từ tên key.
+Analyze hot partitions using real cluster metrics and topology, never by guessing from key names.
 
-## 12. Phân loại hot keys
+## 12. Classifying Hot Keys
 
-| Hotness | Triệu chứng | Nguyên nhân/đánh đổi |
+| Hotness Type | Symptom | Cause / Trade-off |
 | --- | --- | --- |
-| Read-hot | GET dồn lên key ít thay đổi | Network/CPU/cache |
-| Write-hot | Rất nhiều mutations | Replication, durability, index |
-| CAS-hot | Nhiều read-modify-write trên một doc | Conflicts/retries |
-| Large-read-hot | GET JSON rất lớn liên tục | Bytes/GC/p99 |
-| Large-write-hot | Replace JSON lớn liên tục | CPU, disk, network |
-| TTL-churn | Tạo/hết hạn và refresh thường xuyên | Expiry/cache invalidation |
-| Query-hot | SQL++ cùng shape scan rộng | Query/Index bottleneck |
+| Read-hot | Heavy GETs on rarely changing key | Network, CPU, caching |
+| Write-hot | Very high mutation rate | Replication, durability, indexes |
+| CAS-hot | Many read-modify-writes on one doc | Conflicts and retries |
+| Large-read-hot | Repeated GETs of huge JSON | Bytes, GC, p99 |
+| Large-write-hot | Repeated replaces of huge JSON | CPU, disk, network |
+| TTL-churn | Frequent create/expire/refresh cycles | Expiry and cache invalidation |
+| Query-hot | Repeated SQL++ shape scanning wide ranges | Query/Index bottlenecks |
 
-Một cache read-only không xử lý write-hot. `mutateIn` giảm patch bytes nhưng không tự xóa cạnh tranh trên same-key.
+A read-only cache does not solve write-hot keys. `mutateIn` shrinks patch bytes without eliminating same-key write contention.
 
-## 13. Tải phân bố lệch: top 1% keys có thể chiếm 80% requests
+## 13. Skewed Traffic: Top 1% of Keys Can Drive 80% of Requests
 
-Ví dụ hai nhóm:
+Two-tier example:
 
-| Nhóm | % số keys | % GET/PUT |
+| Tier | % of Keys | % of GET/PUT |
 | --- | ---: | ---: |
 | Hot set | 1% | 80% |
 | Long tail | 99% | 20% |
 
-Đây là **phân bố giả định minh họa**, không phải số đo một cluster. Production có thể gần Zipf-like, chịu ảnh hưởng tenant, flash sale, thời điểm trong ngày, hot SKU hoặc những campaign ngắn hạn.
+This is an **illustrative hypothetical distribution**, not a cluster measurement. Production traffic often approximates Zipf-like curves driven by tenants, flash sales, time of day, hot SKUs, or short-lived campaigns.
 
-Dù tổng requests/s bằng nhau, uniform và skewed loads có thể cho p99/per-node resource rất khác.
+Even at identical total requests/sec, uniform and skewed workloads produce vastly different p99 and per-node resource profiles.
 
-### 13.1. Vì sao cluster CPU trung bình có thể đánh lừa?
+### 13.1. Why Average Cluster CPU Can Mislead
 
-Nếu ba Data nodes có CPU 90%, 30%, 25%, average khoảng 48%. Con số này che việc node đầu đang sát ngưỡng. Đọc CPU/disk/network và KV latency **theo từng node** cùng phân bố key/vBucket trước khi tăng số node hoặc tune concurrency.
+If three Data nodes run at 90%, 30%, and 25% CPU, the average is ~48%—hiding that the first node is near saturation. Inspect CPU, disk, network, and KV latency **per node** alongside key/vBucket distribution before adding nodes or tuning concurrency.
 
-## 14. Quan sát hotness mà không làm nổ cardinality
+## 14. Observing Hotness Without Exploding Cardinality
 
-Không gắn `documentId`, `userId` hoặc session token vào mỗi time series metric: số label values quá lớn gây mất ổn định hệ giám sát và rò thông tin.
+Never attach `documentId`, `userId`, or session tokens to every time-series metric: high label cardinality destabilizes monitoring systems and leaks sensitive information.
 
-Nên:
+Instead:
 
-- Timer/histogram theo operation, collection, outcome, instance.
-- Sampling logs/traces có masking/hash theo chính sách để phân tích hot cohorts.
-- Aggregation frequency ngoài metrics labels (heavy hitter analysis).
-- Dùng nhãn cohort hữu hạn như `hot_cohort=yes/no` nếu đã phân loại hợp lệ.
-- Xem metrics/node topology qua Couchbase UI/API theo phiên bản.
-- Ghi keyspace cụ thể, không lưu raw document body/OTP/secrets.
+- Use timers/histograms tagged by operation, collection, outcome, and instance.
+- Use sampled, masked/hashed logs or traces per policy to analyze hot cohorts.
+- Aggregate key frequencies outside metric labels (heavy-hitter analysis).
+- Use bounded cohort labels like `hot_cohort=yes/no` once properly classified.
+- Inspect node metrics and topology via Couchbase UI/APIs for your version.
+- Record the exact keyspace without logging raw document bodies, OTPs, or secrets.
 
-Không khẳng định Server luôn có metric per-key để truy vấn trực tiếp; có thể cần sampling ở ứng dụng và công cụ quan sát phù hợp.
+Do not assume the server always exposes queryable per-key metrics directly; application-side sampling and proper observability tooling may be needed.
 
-## 15. Node nóng chưa chắc chỉ do một key
+## 15. A Hot Node Is Not Always Caused by One Key
 
-Một Data node quá tải có thể do:
+An overloaded Data node can stem from:
 
-1. Một hot key ở active partition.
-2. Nhiều hot keys cùng placement.
-3. Disk/network/CPU của node đó yếu hoặc lỗi.
-4. Data migration/rebalance/failover tạm thời.
-5. Payload lớn hoặc hot document churn.
-6. Workload của tenant/noisy neighbor.
-7. Query/Index fetch work ảnh hưởng Data nodes.
+1. A single hot key in an active partition.
+2. Multiple hot keys placed on the same node.
+3. Degraded disk, network, or CPU on that specific node.
+4. Temporary data migration, rebalance, or failover load.
+5. Oversized payloads or heavy document churn.
+6. A noisy-neighbor tenant workload.
+7. Query/Index fetch pressure landing on Data nodes.
 
-Chẩn đoán phải phối hợp per-node resource metrics, KV op rates, partition placement, retry/timeout, application GC và query plan. **Thêm node có thể giúp tải toàn cụm**, nhưng không chắc chữa single-key contention.
+Diagnosis requires correlating per-node resource metrics, KV op rates, partition placement, retries/timeouts, app GC, and query plans. **Adding nodes helps cluster-wide capacity**, yet may not relieve single-key contention.
 
-## 16. Tỷ lệ CAS conflict và retry amplification
+## 16. CAS Conflict Ratios and Retry Amplification
 
 ~~~text
 CAS conflict ratio =
@@ -380,25 +380,25 @@ SDK attempt rate =
   all write attempts including retries / seconds
 ~~~
 
-Một business write phải thử ba lần là **một** request thành công và **ba** SDK attempts, không phải ba đơn hàng được xử lý.
+A business write requiring three attempts counts as **one** successful request and **three** SDK attempts—not three processed orders.
 
-Đo đồng thời latency p50/p95/p99, offered rate, completed goodput, CAS mismatch, timeout/ambiguous outcomes, total retries và Data service saturation. Nếu retries tăng nhưng goodput không tăng, đang có amplification do contention.
+Measure p50/p95/p99 latency, offered rate, completed goodput, CAS mismatches, timeouts/ambiguous outcomes, total retries, and Data service saturation together. If retries climb while goodput stagnates, contention amplification is occurring.
 
-## 17. Giảm tần suất ghi khi nghiệp vụ cho phép
+## 17. Reduce Write Frequency Where Business Rules Allow
 
-Trước khi triển khai sharded counters, hỏi có cần update trên mọi event không.
+Before implementing sharded counters, ask whether every event truly requires an immediate write.
 
-Ví dụ:
+Examples:
 
-- `lastViewedAt` có thể chỉ ghi một lần mỗi phút nếu product contract cho phép.
-- Analytics events có thể được đưa qua pipeline aggregate theo time window.
-- Nhiều field edits của một document có thể gom một `mutateIn`.
-- Đừng gia hạn TTL trên mỗi GET nếu session semantics không yêu cầu.
-- Dùng debounce/coalescing khi có yêu cầu hợp lệ, không làm mất sự kiện cần ghi nhận.
+- `lastViewedAt` might only need updating once per minute if the product contract permits.
+- Analytics events can flow through time-windowed aggregation pipelines.
+- Multiple edits to one document can merge into a single `mutateIn`.
+- Avoid refreshing TTL on every GET unless session semantics require sliding expiration.
+- Use debouncing/coalescing where valid without dropping required events.
 
-Không drop/batch tùy tiện payment, billing hoặc audit events. Giảm work phải tuân thủ rủi ro và retention đã định.
+Never silently drop or batch payment, billing, or audit events. Write reduction must obey risk and retention contracts.
 
-## 18. Atomic increment giảm lost update, không xóa hot key
+## 18. Atomic Increments Reduce Lost Updates Without Eliminating Hot Keys
 
 ~~~java
 import java.util.List;
@@ -415,28 +415,28 @@ counters.mutateIn(
 );
 ~~~
 
-`increment` tránh mẫu GET→tính→REPLACE bị lost update khi không có CAS. Tuy nhiên mọi increments vẫn hướng tới **cùng document**; vẫn có work cho replication, durability, TTL/index tùy cấu hình.
+`increment` avoids the CAS-less GET→compute→REPLACE lost-update pattern. Still, every increment hits **the same document**, still generating replication, durability, and TTL/index work as configured.
 
-Với ambiguous timeout, **blind retry increment có thể đếm trùng**. Exactly-once counting cần event ID/idempotency/deduplication theo thiết kế nghiệp vụ.
+On an ambiguous timeout, **blindly retrying an increment can double-count**. Exactly-once counting requires event IDs, idempotency, and deduplication per business design.
 
-## 19. Sharded counter: chia một hot key thành nhiều keys
+## 19. Sharded Counters: Splitting One Hot Key into Many Keys
 
 ~~~text
-Trước:
+Before:
 counter::pageviews::2026-11-25
 
-Sau:
+After:
 pageviews::2026-11-25::shard-00
 pageviews::2026-11-25::shard-01
 ...
 pageviews::2026-11-25::shard-31
 ~~~
 
-Các event được định tuyến vào shard dựa trên ID ổn định hoặc cách phân phối có thể kiểm tra. Khi các shard keys phân bố hợp lý, write rate trên một document giảm.
+Events route to a shard using a stable ID or testable distribution scheme. When shard keys spread evenly, the per-document write rate drops.
 
 ~~~mermaid
 flowchart LR
-    A["Event có eventId"] --> B["Hash(eventId) mod N"]
+    A["Event with eventId"] --> B["Hash(eventId) mod N"]
     B --> C["Shard 0"]
     B --> D["Shard 1"]
     B --> E["Shard ..."]
@@ -447,18 +447,18 @@ flowchart LR
     F --> G
 ~~~
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Đọc tổng cần N reads hoặc materialized summary.
-- Các reads không tự là một snapshot nguyên tử khi values thay đổi.
-- Retry cùng event cần idempotency; hash chỉ chọn vị trí, không ngăn double count.
-- Resize shard count cần migration/routing version.
-- TTL/retention phải được thiết kế per shard.
-- Một hash không phù hợp vẫn có thể tạo skew.
+- Reading the total requires N reads or a materialized summary.
+- Those reads do not automatically form an atomic snapshot while values mutate.
+- Retrying the same event still needs idempotency; hashing picks a shard without preventing double-counting.
+- Resizing shard counts requires migration and routing versioning.
+- TTL and retention must be managed per shard.
+- A poor hash input can still skew.
 
-Đừng dùng sharding counters kiểu này cho quota/billing yêu cầu exact atomic total nếu chưa có thiết kế consistency riêng.
+Do not use sharded counters like this for quotas or billing requiring exact atomic totals without a dedicated consistency design.
 
-## 20. Chọn shard ổn định theo event ID
+## 20. Deterministic Shard Selection by Event ID
 
 ~~~java
 public final class ShardKeys {
@@ -483,16 +483,16 @@ public final class ShardKeys {
 }
 ~~~
 
-`hashCode()` là ví dụ hash deterministic để mô phỏng, không dùng như cơ chế cryptographic security. Phải đo phân bố: nếu event IDs tương quan hoặc do attacker điều khiển, hash/salt phù hợp có thể cần thiết.
+`hashCode()` is a deterministic hashing example for simulation, not cryptographic security. Measure the actual distribution: if event IDs are correlated or attacker-controlled, a stronger hash or salt may be needed.
 
-- Hash theo event ID: các events khác nhau có cơ hội sang shard khác.
-- Hash theo user ID: một user cực nóng có thể đổ hết vào một shard.
-- Random shard cho mỗi attempt: dễ tạo split khi retry cùng event, không tự giải quyết duplicate.
-- Nhiều instances phải đồng ý cùng shard count/routing policy.
+- Hash by event ID: distinct events spread across shards.
+- Hash by user ID: a hyper-active user still concentrates onto one shard.
+- Random shard per attempt: risks splitting retries of the same event without solving duplicates.
+- All service instances must agree on shard count and routing version.
 
-## 21. Đọc tổng và hiểu chi phí mới của sharding
+## 21. Summing Shards and Understanding the New Read Cost
 
-Một vòng GET blocking:
+A blocking GET loop:
 
 ~~~java
 long sum = 0L;
@@ -504,18 +504,18 @@ for (int shard = 0; shard < 32; shard++) {
         sum += row.contentAsObject().getLong("value");
     } catch (com.couchbase.client.core.error
             .DocumentNotFoundException ignored) {
-        // Chỉ hợp lệ nếu absent shard được định nghĩa là 0.
+        // Valid only if an absent shard is defined as 0.
     }
 }
 ~~~
 
-Đây là **32 GETs tuần tự**; latency đọc tổng có thể cao. Có thể sử dụng bounded fan-out hoặc summary định kỳ khi contract cho phép.
+This runs **32 sequential GETs**, resulting in high total read latency. You can use bounded concurrent fan-out or periodic summaries where the contract permits.
 
-Không coi missing shard là 0 nếu schema yêu cầu mọi shard phải tồn tại. Và tổng của 32 GETs khi concurrent writes vẫn diễn ra **không đảm bảo snapshot nhất quán tức thời**. Nếu cần một con số tuyệt đối chính xác để ra quyết định thanh toán, phải có cơ chế khác.
+Never treat a missing shard as 0 if the schema requires every shard to exist. Summing 32 GETs during concurrent writes **does not guarantee an instantaneous snapshot**. If an exact figure is needed for payment decisions, use a different mechanism.
 
-## 22. Time-bucket shards và dữ liệu đến muộn
+## 22. Time-Bucket Shards and Late-Arriving Data
 
-Ví dụ:
+Example:
 
 ~~~text
 views::2026-11-25::09::shard-00
@@ -524,26 +524,26 @@ views::2026-11-25::10::shard-00
 ...
 ~~~
 
-Time buckets có thể:
+Time buckets can:
 
-- Giảm thời gian mỗi key bị update liên tục.
-- Đặt TTL/retention theo cửa sổ.
-- Hỗ trợ báo cáo per hour/day.
-- Hạn chế một document tích lũy không giới hạn.
+- Limit how long any single key endures continuous updates.
+- Align TTL and retention with time windows.
+- Support hourly or daily reporting.
+- Prevent unbounded growth in one document.
 
-Cần giải quyết: UTC/timezone, ranh giới ngày, late events, replay, shard creation, TTL fixed deadline, số document và index entries tăng.
+You must still handle: UTC/timezones, day boundaries, late events, replays, shard initialization, fixed TTL deadlines, and higher document/index-entry counts.
 
-Không dùng cùng TTL cho order detail, session và view aggregates: lifecycle khác nhau.
+Never share a single TTL across order details, sessions, and view aggregates: their lifecycles differ.
 
-## 23. Sharding khác replication và durability
+## 23. Sharding Differs from Replication and Durability
 
-Sharding tạo **nhiều logical keys** để phân phối operations. Replication tạo **bản sao dữ liệu** nhằm chịu lỗi/khả năng đọc theo API. Thêm replicas không tạo 32 counters có thể ghi độc lập trên cùng business total.
+Sharding creates **multiple logical keys** to spread operations. Replication creates **copies of data** for fault tolerance and supported replica reads. Adding replicas does not create 32 independently writable counters for the same business total.
 
-Với mỗi shard, durability level vẫn cần được chọn theo failure contract. `MAJORITY` có thể tăng chi phí mỗi write; không hạ durability chỉ để benchmark hot counter nhanh hơn nếu dữ liệu không cho phép mất.
+For each shard, durability levels still follow the failure contract. `MAJORITY` adds cost per write; never drop durability just to make hot-counter benchmarks look faster if data loss is unacceptable.
 
-## 24. Hot reads: cache và single-flight khi freshness cho phép
+## 24. Hot Reads: Caching and Single-Flight When Freshness Allows
 
-Một product profile được GET nhiều nhưng thay đổi ít có thể được cache:
+A heavily read, rarely updated product profile can be cached:
 
 ~~~text
 HTTP -> Authorization -> cache lookup
@@ -553,26 +553,26 @@ HTTP -> Authorization -> cache lookup
               DTO       KV GET -> cache -> DTO
 ~~~
 
-Cần xác định:
+Define carefully:
 
-- Cache key gồm tenant/locale/permission context khi response phụ thuộc.
-- TTL/invalidation trên mutation/revocation.
-- Giới hạn stale age có được phép không.
-- Cache memory/eviction.
-- Stampede khi cùng key expire.
-- Error behavior khi Couchbase timeout.
+- Cache keys including tenant, locale, and permission context when responses depend on them.
+- TTL and invalidation on mutations or revocations.
+- Maximum tolerable staleness age.
+- Cache memory limits and eviction behavior.
+- Stampede protection when a key expires.
+- Error handling when Couchbase times out.
 
-**Cache hit không phải KV GET nhanh hơn**; benchmark cần tách cache hit/miss và total Couchbase operation rate.
+**A cache hit is not a faster KV GET**; benchmarks must separate cache hits/misses from total Couchbase operation rates.
 
-### 24.1. Cache stampede tạo hot read burst
+### 24.1. Cache Stampedes Trigger Hot-Read Bursts
 
-Nếu cache của một key hết hạn, hàng nghìn requests cùng miss rồi cùng GET Couchbase, QPS có thể tăng vọt. Single-flight/request coalescing, TTL jitter và bounded refresh có thể giúp, nhưng phải đo và xử lý lỗi.
+When a hot key's cache entry expires, thousands of requests miss simultaneously and hit Couchbase together, spiking QPS. Single-flight/request coalescing, TTL jitter, and bounded background refresh help, provided errors are handled cleanly.
 
-Không cache session/OTP đã hết hạn hoặc bị revoke lâu hơn deadline; hiệu năng không thay thế security contract.
+Never cache expired or revoked sessions/OTPs past their deadline; performance never overrides security contracts.
 
-## 25. Full-document replacement và hot writes
+## 25. Full-Document Replacement and Hot Writes
 
-Một service đọc toàn document rồi chỉ đổi `status`:
+A service reads an entire document just to change `status`:
 
 ~~~java
 import com.couchbase.client.java.kv.ReplaceOptions;
@@ -590,17 +590,17 @@ orders.replace(
 );
 ~~~
 
-Điều này có thể hợp lý khi phải validate toàn bộ aggregate, thay nhiều fields hoặc giữ converter/domain lifecycle. Nhưng với body 200 KiB chỉ để đổi chuỗi ngắn, GET + full REPLACE có thể tạo bytes, mappings và allocations không cần.
+This makes sense when validating the whole aggregate, modifying many fields, or preserving domain lifecycle logic. Yet for a 200 KiB body just to flip a short string, GET + full REPLACE creates unnecessary bytes, mapping, and allocations.
 
-Benchmark nên so với `lookupIn` để đọc đúng state + `mutateIn` có CAS, cùng authorization, durability và TTL. Không so một full replace có CAS với subdocument blind write bỏ CAS rồi kết luận chỉ do payload.
+Benchmark against `lookupIn` to read required state + `mutateIn` with CAS, holding authorization, durability, and TTL constant. Never compare full replace with CAS against a CAS-less blind sub-document write and credit the gap purely to payload size.
 
-### 25.1. Một document vẫn có thể cần giữ nguyên
+### 25.1. Sometimes One Document Should Stay Unified
 
-Nếu các fields phải luôn thỏa một invariant nguyên tử và thường được đọc/ghi cùng nhau, gom chúng vào **một document** có thể hợp lý hơn tách thành nhiều keys. Giảm kích thước không phải mục tiêu duy nhất; còn cần đúng business semantics và chi phí transaction sau khi split.
+When fields share a strict atomic invariant and are usually read and written together, keeping them in **one document** often beats splitting across keys. Shrinking size is not the sole goal; weigh business semantics and post-split transaction costs.
 
-## 26. Unbounded arrays: vấn đề tăng theo thời gian
+## 26. Unbounded Arrays: Growth Over Time
 
-Một order chứa lịch sử trạng thái dài:
+An order embedding a long status history:
 
 ~~~json
 {
@@ -613,9 +613,9 @@ Một order chứa lịch sử trạng thái dài:
 }
 ~~~
 
-Nếu mỗi lần chuyển trạng thái dùng `MutateInSpec.arrayAppend`, request body có thể nhỏ, nhưng array/document vẫn tăng dần. Tới một mức, full GET, conversion, index maintenance và backup/replication trở nên nặng.
+Even if `MutateInSpec.arrayAppend` keeps write requests small, the array and document keep growing. Eventually full GETs, conversions, index maintenance, and replication grow heavy.
 
-Thiết kế thay thế:
+Alternative model:
 
 ~~~text
 orders:
@@ -628,45 +628,45 @@ order_events:
   event::O-2026-001::e-003
 ~~~
 
-Order summary gọn, events immutable riêng. Có thể query lịch sử theo `orderId` và `eventAt` qua index phù hợp.
+Order summaries stay compact while events are immutable records. History can be queried by `orderId` and `eventAt` using a suitable index.
 
-**Không bỏ audit history chỉ để tăng throughput.** Retention/compliance cần được bảo toàn; sau split có thể cần transaction/outbox nếu trạng thái order và event phải commit cùng nhau.
+**Never discard audit history just to boost throughput.** Retention and compliance must remain intact; post-split, you may need transactions or an outbox if order state and events must commit together.
 
-## 27. Split document theo cách truy cập thực
+## 27. Split Documents Around Real Access Patterns
 
-| Logical entity | Nội dung | Access pattern |
+| Logical Entity | Contents | Access Pattern |
 | --- | --- | --- |
 | Order summary | ID, customer, status, totals, timestamps | KV GET, SQL++ list |
-| Order detail | Address, items, discounts | KV GET khi xem chi tiết |
-| Order events | Audit/event records | SQL++ theo orderId/time |
-| View counter shards | Number/counter state | KV increment và sum |
-| Cart/session | State, expiry/deadline | KV CAS, TTL theo policy |
-| Inventory reservation | Số lượng và reservation IDs | KV/transaction theo invariant |
+| Order detail | Address, items, discounts | KV GET on detail view |
+| Order events | Audit/event records | SQL++ by `orderId`/time |
+| View counter shards | Numeric counter state | KV increment and sum |
+| Cart/session | State, expiry/deadline | KV CAS, policy-driven TTL |
+| Inventory reservation | Quantities and reservation IDs | KV/transaction per invariant |
 
-Đọc list không cần tải detail/events. Nhưng endpoint detail có thể cần 2–3 GETs và thêm mapping. **Đo request graph end-to-end**, đừng chỉ nhìn thời gian đọc summary.
+List reads avoid fetching details or events. However, the detail endpoint may now issue 2–3 GETs plus assembly mapping. **Measure the end-to-end request graph**, not just summary read speed.
 
-### 27.1. Đừng cực đoan tách mỗi field thành document
+### 27.1. Do Not Over-Split Every Field into Its Own Document
 
-Mỗi document riêng có overhead metadata, key management, index/TTL, network calls và transaction nếu nhiều field phải đồng bộ. Split chỉ có lợi khi giảm work hơn chi phí mới.
+Each separate document adds metadata overhead, key management, indexing/TTL rules, network calls, and transaction complexity when fields must stay synchronized. Split only when work saved exceeds new overhead.
 
-## 28. Tách document làm thay đổi atomicity
+## 28. Splitting Documents Changes Atomicity
 
-Trước khi split, một `mutateIn` có thể cập nhật `status` và `updatedAt` nguyên tử **trong một document**.
+Before splitting, a single `mutateIn` updated `status` and `updatedAt` atomically **inside one document**.
 
-Sau khi split:
+After splitting:
 
 ~~~text
 order::O-1
 event::O-1::e-42
 ~~~
 
-hai KV mutations độc lập không tự cùng commit. Nếu contract là “mỗi thay đổi trạng thái phải đi cùng một audit event”, xem Couchbase Transactions hoặc outbox/saga để bảo đảm consistency theo kiến trúc.
+two independent KV mutations no longer commit together automatically. If the contract mandates "every status change must record an audit event," use Couchbase Transactions or an outbox/saga pattern to preserve architectural consistency.
 
-CAS/`@Version` bảo vệ phiên bản **một document**, không tạo một transaction nhiều keys. Transaction có staging, commit, metadata/retry costs; cần cân bằng trên invariant thực, không bỏ transaction để có p99 đẹp.
+CAS/`@Version` protects the version of **one document**—it does not span multiple keys. Transactions carry staging, commit, metadata, and retry costs; balance against real invariants rather than dropping transactions for a prettier p99.
 
-## 29. SQL++ projection giảm width; index tốt giảm scan/fetch
+## 29. SQL++ Projection Shrinks Width; Good Indexes Shrink Scans and Fetches
 
-Query trả full entity:
+Query returning the full entity:
 
 ~~~sql
 SELECT o.*
@@ -676,7 +676,7 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Projection hẹp:
+Narrow projection:
 
 ~~~sql
 SELECT META(o).id AS id,
@@ -689,9 +689,9 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-`SELECT` ít fields giúp giảm serialized JSON/DTO bytes. Nhưng nếu Query vẫn Fetch 50.000 documents và sort trước LIMIT, response hẹp **không đủ**. Cần index theo predicate/order và xem `EXPLAIN`.
+Selecting fewer fields reduces serialized JSON/DTO bytes. Yet if Query still `Fetch`es 50,000 documents and sorts before `LIMIT`, a narrow response **is not enough**. Align indexes with predicates and sorting, and verify with `EXPLAIN`.
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_recent
@@ -703,35 +703,35 @@ ON `commerce`.`sales`.`orders` (
 );
 ~~~
 
-Nếu optimizer có thể dùng index để lọc/order/cover projection, sẽ có cơ hội tránh Fetch và sort dư. Tuy nhiên syntax, sargability, missing fields và query plan thực phụ thuộc Couchbase Server release; **không khẳng định index này chắc chắn covering/pushdown** khi chưa EXPLAIN.
+If the optimizer can use the index to filter, order, and cover the projection, it may eliminate `Fetch` and extra sorting. Still, syntax, sargability, missing fields, and actual plans depend on your Couchbase Server release; **never claim an index covers or pushes down before running `EXPLAIN`**.
 
-### 29.1. Chi phí của index rộng
+### 29.1. Cost of Wide Indexes
 
-Index chứa nhiều fields có thể tăng disk/memory và write amplification. Một document lớn có nhiều indexed fields được update thường xuyên có thể làm Index service bận dù endpoint KV GET vẫn nhanh. Cần đo read/write chung.
+Indexes containing many fields expand disk/memory usage and write amplification. A large document whose indexed fields mutate frequently can load the Index service even while KV GET endpoints stay fast. Measure reads and writes together.
 
-## 30. Tránh N+1 sau split
+## 30. Avoid N+1 Patterns After Splitting
 
 Anti-pattern:
 
 ~~~text
-SQL++ lấy 1.000 summaries
-   -> 1.000 KV GET detail
-   -> filter trong Java còn 20
-   -> HTTP trả 20
+SQL++ fetches 1,000 summaries
+   -> 1,000 KV GET details
+   -> Java filters down to 20
+   -> HTTP returns 20
 ~~~
 
-Các bước sửa:
+Fixes:
 
-1. Đưa predicate, ORDER BY, LIMIT vào SQL++ trước khi trả kết quả.
-2. Nếu list đủ field, trả projection/covering index mà không GET detail.
-3. Chỉ GET detail cho subset cuối cùng cần hiển thị.
-4. Dùng bounded concurrency và timeout budget cho KV fan-out.
-5. Cache detail có kiểm soát nếu business cho phép.
-6. Không nuốt missing detail nếu đó là lỗi integrity.
+1. Push predicates, `ORDER BY`, and `LIMIT` into SQL++ before returning results.
+2. When the list view needs only summary fields, use a covering projection and skip detail GETs.
+3. Fetch detail documents strictly for the final displayed subset.
+4. Apply bounded concurrency and timeout budgets to KV fan-outs.
+5. Cache details safely if business rules permit.
+6. Never silently swallow missing details if that signals an integrity error.
 
-Giảm bytes của một document nhưng tạo 1.000 round trips mới **không phải tối ưu tốt**.
+Shrinking one document's byte size while introducing 1,000 extra round trips **is not a net optimization**.
 
-## 31. Reactive fan-out có giới hạn
+## 31. Bounded Reactive Fan-Out
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -753,22 +753,22 @@ Flux<JsonObject> details =
         );
 ~~~
 
-Giả định `detailIds` là danh sách bounded và `orderDetails` là SDK Collection đã tạo. Chỉ bỏ qua not-found nếu business contract cho phép, nếu không để lỗi đi qua.
+This assumes `detailIds` is a bounded list and `orderDetails` is an initialized SDK `Collection`. Ignore not-found only when the business contract allows; otherwise let errors propagate.
 
-- `flatMap` concurrency 12 là ví dụ, không phải mức tối ưu cố định.
-- Tổng concurrency = requests × fan-out × instances; nhiều pipelines nhỏ vẫn có thể flood Data service.
-- `flatMap` không bảo đảm result order; dùng `flatMapSequential` hoặc gắn ID nếu cần.
-- Không `block()` trên WebFlux event loop.
-- Backpressure không tự tăng capacity của Data/Query service.
-- `collectList()` trên stream triệu rows vẫn có thể OOM.
+- `flatMap` concurrency of 12 is illustrative, not a fixed optimum.
+- Total concurrency = requests × fan-out × instances; many small pipelines can still flood the Data service.
+- `flatMap` does not guarantee result order; use `flatMapSequential` or attach IDs if order matters.
+- Never call `block()` on a WebFlux event loop.
+- Backpressure does not increase Data or Query service capacity.
+- `collectList()` on a stream of millions of rows still risks OOM.
 
-### 31.1. Bounded requests ở cấp hệ thống
+### 31.1. System-Wide Request Bounds
 
-Ngoài cap của một pipeline, có thể cần admission control, rate limiting và bulkhead theo tenant/workload để tránh một hot endpoint làm chậm cả service. Monitor số operations in-flight trên toàn fleet, không chỉ một request.
+Beyond single-pipeline caps, enforce admission control, rate limits, and per-tenant/per-workload bulkheads so one hot endpoint cannot degrade the entire service. Monitor in-flight operations fleet-wide, not just per request.
 
-## 32. Mapping Spring Data và thay đổi data model
+## 32. Spring Data Mapping and Data Model Changes
 
-Entity summary:
+Summary entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -813,42 +813,42 @@ public interface OrderSummaryRepository
 }
 ~~~
 
-`findById` có thể dùng KV key lookup. Derived methods theo customer/status thường tạo SQL++/index queries; xem SQL++ thực tế của framework trước khi thiết kế index.
+`findById` uses key-based KV lookup. Derived methods by customer/status generate SQL++/index queries; inspect the framework's actual generated SQL++ before designing indexes.
 
-### 32.1. SDK patch không tự chạy Spring Data callbacks
+### 32.1. SDK Patches Do Not Run Spring Data Callbacks
 
-Khi dùng SDK `mutateIn`:
+When using SDK `mutateIn`:
 
-- JSON path phải khớp persisted names, có thể khác Java property bởi `@Field`.
-- Auditing/lifecycle callbacks của repository không tự thực thi.
-- CAS document thay đổi dù chỉ sửa một field.
-- Không làm hỏng type metadata/converter expectations.
-- `@Document(expiry)` không tự điều khiển SDK options.
-- Kiểm tra repository đọc được entity sau SDK mutation và ngược lại.
+- JSON paths must match persisted field names, which may differ from Java properties via `@Field`.
+- Repository auditing and lifecycle callbacks do not run automatically.
+- Document CAS changes even when modifying a single field.
+- Preserve type metadata and converter expectations.
+- `@Document(expiry)` does not automatically govern raw SDK options.
+- Cross-test that repositories deserialize documents written by SDK mutations and vice versa.
 
-Không refactor hàng loạt `repository.save` sang SDK raw JSON khi chưa kiểm tra mapping, concurrency và TTL.
+Do not mass-refactor `repository.save` to raw SDK JSON without verifying mapping, concurrency, and TTL behavior.
 
-## 33. Index maintenance không biến mất với subdocument
+## 33. Index Maintenance Does Not Disappear with Sub-Document Edits
 
-Một giả định sai:
+A common misconception:
 
-> “Thay một JSON path nên server và Index service chỉ làm việc với vài byte.”
+> "I only changed one JSON path, so the server and Index service only do a few bytes of work."
 
-`mutateIn` giảm request payload ở client, nhưng Data service vẫn duy trì document, replication/durability và các index liên quan. Nếu `status` nằm trong GSI, update status có thể gây index maintenance.
+`mutateIn` shrinks client request payloads, yet the Data service still maintains the document, replication/durability, and related indexes. If `status` belongs to a GSI, updating `status` still triggers index maintenance.
 
-Đo KV latency, bytes, Data CPU/disk/network, Index CPU/index size, Query scans, error rate và write throughput. Không suy physical I/O từ `S_patch / S_full` mà thiếu đo lường.
+Measure KV latency, bytes, Data CPU/disk/network, Index CPU/size, Query scans, error rates, and write throughput. Never extrapolate physical I/O purely from `S_patch / S_full` without measuring.
 
-## 34. TTL và split documents
+## 34. TTL and Split Documents
 
-Sau split có thể có các deadline riêng:
+After splitting, documents may have separate lifetimes:
 
-- Order summary sống dài hơn cart/session.
-- Order detail giữ theo retention của đơn hàng.
-- Audit events giữ theo legal policy.
-- Counter shards hết hạn sau cửa sổ.
-- Bucket/collection `maxTTL` có thể áp mặc định/giới hạn.
+- Order summary outlives cart/session data.
+- Order detail follows order retention rules.
+- Audit events follow legal retention policies.
+- Counter shards expire after their reporting window.
+- Bucket/collection `maxTTL` may impose defaults or caps.
 
-Với patch trên key sống có fixed deadline:
+When patching a live key with a fixed deadline:
 
 ~~~java
 var changed = counters.mutateIn(
@@ -862,30 +862,30 @@ var changed = counters.mutateIn(
 );
 ~~~
 
-Ở đây `counters`, `shardKey` và SDK imports như ví dụ trước. `preserveExpiry(true)` cần server/API hỗ trợ; kiểm tra expiry metadata trước/sau với integration test. Không để mỗi increment vô ý renew TTL nếu retention phải cố định.
+Here `counters`, `shardKey`, and SDK imports follow earlier examples. `preserveExpiry(true)` requires server/API support; verify expiry metadata before and after in integration tests. Never let each increment accidentally extend TTL when retention must stay fixed.
 
-### 34.1. Missing shard là zero hay lỗi?
+### 34.1. Is a Missing Shard Zero or an Error?
 
-Nếu shard chưa tạo theo policy, missing có thể coi là 0. Nhưng nếu shard lẽ ra phải tồn tại và bị TTL xóa trước khi tổng hợp, trả 0 sẽ làm báo cáo sai. Cần định nghĩa lifecycle, late events, backfill và monitoring.
+If shards are lazily created by policy, missing shards can mean 0. However, if a shard should exist and expired early via TTL before aggregation, treating it as 0 corrupts reports. Define shard lifecycles, late-event handling, backfills, and monitoring clearly.
 
-## 35. Multi-tenant skew và noisy neighbor
+## 35. Multi-Tenant Skew and Noisy Neighbors
 
-Một tenant có thể chiếm 70% Query/Index hoặc KV traffic, khiến tenants khác bị ảnh hưởng dù mỗi tenant có nhiều keys.
+One tenant can generate 70% of Query/Index or KV traffic, degrading other tenants even when each tenant owns many keys.
 
-Đánh giá:
+Evaluate:
 
-- Metrics theo tenant cohorts có giới hạn, không tag user IDs tự do.
-- Rate limiting/admission control theo workload.
-- Composite index theo `tenantId` và điều kiện nghiệp vụ.
-- Phân tách reporting/batch khỏi latency-sensitive traffic.
-- Cân nhắc namespace/isolation hoặc cluster riêng cho workloads rất lớn.
-- Benchmark fairness và p99 của tenants còn lại dưới noisy-tenant load.
+- Metrics segmented by bounded tenant cohorts—never unrestricted user ID tags.
+- Workload-specific rate limiting and admission control.
+- Composite indexes starting with `tenantId` plus business filters.
+- Separating reporting/batch jobs from latency-sensitive online traffic.
+- Dedicated namespaces or clusters for massive workloads.
+- Fairness and p99 benchmarks for unaffected tenants under noisy-neighbor load.
 
-Không tạo bucket/collection cho từng tenant mà chưa đánh giá overhead index/cấu hình/quyền và migration.
+Do not spin up per-tenant buckets or collections without assessing index, configuration, RBAC, and migration overhead.
 
-## 36. Query-hot workloads không nhất thiết có hot KV key
+## 36. Query-Hot Workloads Without a Single Hot KV Key
 
-Ví dụ báo cáo:
+Example report query:
 
 ~~~sql
 SELECT o.status, COUNT(1) AS orderCount
@@ -894,50 +894,50 @@ WHERE o.createdAtEpochMs >= $fromEpochMs
 GROUP BY o.status;
 ~~~
 
-Nếu gọi liên tục, query có thể scan nhiều index entries, aggregate và consume Query/Index resources mà không có một document ID quá nóng.
+Run continuously, this query scans many index entries, aggregates, and consumes Query/Index resources even with no single hot document ID.
 
-Các hướng:
+Mitigations:
 
-- Index phù hợp predicate và projection.
-- `EXPLAIN`, query profiles, scanned/fetched rows.
-- Pre-aggregation/materialized counters nếu consistency cho phép.
-- Cache report theo time window; bounded request rate.
-- Reporting service isolation, scheduling batch loads.
+- Indexes tailored to predicates and projections.
+- `EXPLAIN`, query profiles, and scanned/fetched row counts.
+- Pre-aggregation or materialized counters where consistency permits.
+- Time-windowed report caching and bounded request rates.
+- Isolated reporting services and scheduled batch loads.
 
-Đừng áp sharded KV counter để chữa mọi SQL++ bottleneck.
+Do not try to cure every SQL++ bottleneck by introducing sharded KV counters.
 
-## 37. Replica reads và tính nhất quán
+## 37. Replica Reads and Consistency
 
-Một số SDK APIs hỗ trợ đọc replicas, nhưng visibility/staleness có thể khác active-key read theo API/server version.
+Certain SDK APIs support reading from replicas, though visibility and staleness differ from active-node reads per API and server version.
 
-Với read-hot keys:
+For read-hot keys:
 
-1. Xác định có chấp nhận stale result không.
-2. Kiểm tra SDK, active/replica topology và tính năng hỗ trợ.
-3. Đo tail latency/error rate/bytes thực tế.
-4. Test mutation visibility, TTL và failover.
-5. Không hạ consistency nếu endpoint cần read-your-writes.
+1. Determine whether stale reads are acceptable.
+2. Verify SDK support, active/replica topology, and feature constraints.
+3. Measure actual tail latency, error rates, and bytes.
+4. Test mutation visibility, TTL, and failover behavior.
+5. Never weaken consistency on endpoints requiring read-your-writes.
 
-Replication tăng khả năng chịu lỗi và hỗ trợ các đường đọc được phép, nhưng không tự biến một hot document thành nhiều bản ghi cập nhật độc lập.
+Replication improves fault tolerance and supports permitted read patterns, without turning one hot document into multiple independently writable copies.
 
-## 38. Durability làm hot writes có thêm chi phí
+## 38. Durability Adds Cost to Hot Writes
 
-`DurabilityLevel.MAJORITY` hoặc persistence levels có thể thêm điều kiện replica/disk acknowledgement. Một key nóng liên tục update sẽ lộ tail latency của mạng, disk và server queues.
+`DurabilityLevel.MAJORITY` or persistence levels add replica/disk acknowledgment requirements. A continuously updated hot key exposes tail latencies across network links, disks, and server queues.
 
-Cần kiểm tra:
+Check:
 
-- Replica count/topology và server version.
-- Data service CPU/disk latency.
+- Replica counts, topology, and server version.
+- Data service CPU and disk latency.
 - Ambiguous mutation outcomes.
-- Retry storm và idempotency.
-- Index maintenance trên indexed fields.
-- Goodput và p99 ở workload skew.
+- Retry storms and idempotency.
+- Index maintenance on indexed fields.
+- Goodput and p99 under skewed loads.
 
-Không hạ durability chỉ để giảm p99 khi business cần chịu lỗi node. **Timeout sau increment không chứng minh increment chưa được áp**; không retry mù quáng.
+Never lower durability just to trim p99 when business rules require surviving node failures. **A timeout after an increment does not prove the increment did not apply**—never blind-retry.
 
-## 39. Transaction và giới hạn của một aggregate
+## 39. Transactions and Aggregate Boundaries
 
-Nếu split tạo:
+If splitting creates:
 
 ~~~text
 order::O-1
@@ -945,34 +945,34 @@ order-detail::O-1
 order-event::O-1::e-42
 ~~~
 
-và business yêu cầu nhiều document commit cùng nhau, dùng Couchbase Transactions hoặc outbox/saga phù hợp.
+and business logic requires multiple documents to commit together, use Couchbase Transactions or an outbox/saga pattern.
 
-Một hot inventory key trong transaction có thể gây conflicts/retries. Tăng concurrency có thể làm throughput tệ hơn. Khi tối ưu, cân nhắc reservation records, aggregate boundaries và idempotency.
+A hot inventory key inside transactions causes conflicts and retries; raising concurrency can worsen throughput. When optimizing, consider reservation records, aggregate boundaries, and idempotency.
 
-**CAS không tự là transaction nhiều documents.** Một update status và một update inventory ở hai keys có thể một thành công, một thất bại khi thực hiện độc lập.
+**CAS is not a multi-document transaction.** Updating status and inventory on two separate keys independently can succeed on one and fail on the other.
 
-## 40. Ma trận benchmark: size × skew × read/write ratio
+## 40. Benchmark Matrix: Size × Skew × Read/Write Ratio
 
-Thử các trục độc lập:
+Vary axes independently:
 
-| Biến | Mức ví dụ | Mục tiêu |
+| Variable | Example Levels | Goal |
 | --- | --- | --- |
-| Document size | 2, 64, 512 KiB | Bytes/mapper/GC |
-| Key distribution | Uniform; top 1% nhận 80% requests | Hotness/skew |
-| Read/write ratio | 95/5, 80/20, 20/80 | Tách bottleneck |
-| Concurrency | 1, 8, 32, 128 | Queue/saturation |
-| Access method | GET, lookupIn, mutateIn, replace | Hiệu quả thực |
-| Index coverage | Indexed/unindexed updated field | Maintenance |
-| Durability | Mức đúng business | Replica/disk cost |
-| Cache | Cold/warm, hit ratio rõ | Cache effects |
-| TTL | Không TTL; fixed deadline | Expiry correctness |
-| Node topology | Size/node count/placement | Per-node skew |
+| Document size | 2, 64, 512 KiB | Bytes, mapper, GC |
+| Key distribution | Uniform; top 1% gets 80% of requests | Hotness and skew |
+| Read/write ratio | 95/5, 80/20, 20/80 | Isolate bottlenecks |
+| Concurrency | 1, 8, 32, 128 | Queues and saturation |
+| Access method | GET, `lookupIn`, `mutateIn`, `replace` | Real efficiency |
+| Index coverage | Indexed vs. unindexed updated fields | Index maintenance |
+| Durability | Business-required level | Replica/disk cost |
+| Cache | Cold/warm with tracked hit ratio | Cache effects |
+| TTL | No TTL vs. fixed deadline | Expiry correctness |
+| Node topology | Cluster size, node count, placement | Per-node skew |
 
-Các mức là **ví dụ kế hoạch**, không phải benchmark đã đo. Tránh làm tải sản xuất không kiểm soát.
+Levels above are **planning examples**, not measured baselines. Avoid uncontrolled load against production.
 
-### 40.1. Thí nghiệm tách size khỏi skew
+### 40.1. Experiment Separating Size from Skew
 
-Ít nhất bốn nhóm:
+At least four cells:
 
 ~~~text
 A: uniform keys, small JSON
@@ -981,21 +981,21 @@ C: skewed keys, small JSON
 D: skewed keys, large JSON
 ~~~
 
-Nếu chỉ so A và D, không thể biết phần nào do body size, phần nào do skew. Cần cùng hardware/SDK/config/consistency và arrival model.
+Comparing only A and D cannot isolate how much comes from payload size versus skew. Hold hardware, SDK, config, consistency, and arrival model constant.
 
-### 40.2. So update đúng business contract
+### 40.2. Compare Updates Under Identical Business Contracts
 
 ~~~text
 Full write:
   GET -> validate state -> REPLACE CAS -> preserveExpiry
 
-Subdocument:
+Sub-document:
   lookupIn -> validate state -> mutateIn CAS -> preserveExpiry
 ~~~
 
-Không bỏ validation/CAS ở phương án thứ hai rồi ghi “subdoc nhanh hơn X%” như thể tương đương.
+Never drop validation or CAS from the second option and report "subdoc is X% faster" as if they were equivalent.
 
-## 41. Sinh workload skew an toàn bằng dữ liệu giả lập
+## 41. Generating Synthetic Skewed Workloads Safely
 
 ~~~java
 import java.util.List;
@@ -1024,263 +1024,261 @@ public record SkewedKeys(
 }
 ~~~
 
-Nếu hot set là 1% keys và `hotProbability=0.8`, khoảng 80% requests chọn nhóm hot trong giả lập hai-cohort này. Đây **không phải phân bố Zipf chính xác**; với production skew phức tạp cần calibrate theo observed key frequencies.
+With 1% hot keys and `hotProbability=0.8`, roughly 80% of requests hit the hot cohort in this two-tier simulation. This is **not an exact Zipf distribution**; calibrate against observed production key frequencies for complex skew.
 
-Dùng synthetic IDs thay raw production IDs/PII/token, giữ kích thước/pattern cần thiết mà không mang dữ liệu nhạy cảm vào bài test.
+Use synthetic IDs instead of real production IDs, PII, or tokens, preserving needed sizes and patterns without leaking sensitive data into tests.
 
-## 42. Open-loop và coordinated omission
+## 42. Open-Loop Load and Coordinated Omission
 
-**Closed-loop** gửi request mới sau khi request cũ hoàn tất; hệ thống chậm có thể làm offered rate giảm. **Open-loop** cố duy trì arrival rate, hữu ích để quan sát p99 và saturation khi tải tăng.
+**Closed-loop** generators send the next request only after the prior one completes; slowdowns naturally throttle the offered rate. **Open-loop** generators maintain a target arrival rate, revealing true p99 and saturation under growing load.
 
-Khi benchmark:
+When benchmarking:
 
-- Ghi offered requests/s và completed goodput/s riêng.
-- Ghi in-flight/queued/cancelled requests.
-- Không loại timeout khỏi kết luận.
-- Kiểm tra load generator CPU/network/socket budget.
-- Hiểu công cụ xử lý coordinated omission như thế nào.
-- Tách warm-up khỏi steady-state và ghi run ID.
+- Record offered requests/s separately from completed goodput/s.
+- Track in-flight, queued, and cancelled requests.
+- Never exclude timeouts from reported conclusions.
+- Verify load generator CPU, network, and socket capacity.
+- Understand how your tool accounts for coordinated omission.
+- Separate warm-up from steady state and record a run ID.
 
-Thử nghiệm chỉ có vài chục requests không đủ căn cứ đánh giá p99.
+Tests of only a few dozen requests lack statistical basis for p99.
 
-## 43. Metrics nên thu theo đúng tầng
+## 43. Layer-Accurate Metrics to Collect
 
-| Metric | Cách phân nhóm hữu ích |
+| Metric | Useful Grouping |
 | --- | --- |
 | HTTP p50/p95/p99 | Endpoint, outcome, size cohort |
-| KV p50/p95/p99 | GET, lookupIn, mutateIn, replace |
+| KV p50/p95/p99 | GET, `lookupIn`, `mutateIn`, `replace` |
 | Business goodput | Successful requests/s |
-| SDK attempt rate | Bao gồm retries |
-| CAS conflicts | Rate/tỷ lệ attempts |
-| Logical body bytes | Histogram per collection/operation |
-| HTTP/network bytes | Egress/ingress tại tầng đo rõ |
-| Data service CPU/disk/network | Per-node, không chỉ average |
-| Query/Index service | Plan, scanned entries, Fetch, CPU |
-| App JVM heap/GC | Allocation và pauses |
-| Hot cohort share | Bounded cohorts, không raw IDs |
-| Cache hit/miss | Miss storms và evictions |
-| Timeout/ambiguous outcomes | Không ẩn trong success average |
+| SDK attempt rate | Includes retries |
+| CAS conflicts | Rate and conflict ratio per attempts |
+| Logical body bytes | Histogram per collection and operation |
+| HTTP/network bytes | Egress/ingress at clearly defined layer |
+| Data service CPU/disk/network | Per-node, not just cluster average |
+| Query/Index service | Plans, scanned entries, Fetch, CPU |
+| App JVM heap/GC | Allocations and pauses |
+| Hot cohort share | Bounded cohorts, never raw IDs |
+| Cache hits/misses | Miss storms and evictions |
+| Timeouts/ambiguous outcomes | Never hidden in success averages |
 
-Nếu SDK/server không expose tên metric giả định, sử dụng telemetry thực hỗ trợ theo release và nêu giới hạn quan sát.
+If your SDK or server version does not expose a specific assumed metric name, use the telemetry actually supported by your release and document any visibility limits.
 
-## 44. Số liệu minh họa và cách tránh kết luận sai
+## 44. Illustrative Figures and Avoiding False Conclusions
 
-| Chỉ số | Uniform 2 KiB GET | Skewed 512 KiB GET |
+| Metric | Uniform 2 KiB GET | Skewed 512 KiB GET |
 | --- | ---: | ---: |
 | Average | 8 ms | 35 ms |
 | p95 | 18 ms | 110 ms |
 | p99 | 40 ms | 240 ms |
-| Logical bytes/s tại 400 GET/s | ~800 KiB/s | ~200 MiB/s |
+| Logical bytes/s at 400 GET/s | ~800 KiB/s | ~200 MiB/s |
 | Highest Data node CPU | 40% | 90% |
-| App GC pressure | Thấp | Cao |
+| App GC pressure | Low | High |
 
-**Các con số hoàn toàn giả định**, không phải đo Couchbase thật. Chúng thay đổi cả size **lẫn** skew nên không thể quy tất cả tác động cho hot key. Hãy chạy thêm uniform-large và skew-small.
+**All figures are completely hypothetical**, not real Couchbase measurements. Since both size **and** skew changed simultaneously, you cannot blame hot keys alone. Run uniform-large and skewed-small cells as well.
 
-### 44.1. Đơn vị
+### 44.1. Units
 
-`KiB` = 1.024 bytes; `MiB` = 1.048.576 bytes; `Mbps` thường là triệu bit/giây. Logical JSON payload không đồng nghĩa physical network wire bytes do compression/TLS/retries.
+`KiB` = 1,024 bytes; `MiB` = 1,048,576 bytes; `Mbps` typically means megabits/second. Logical JSON payload differs from physical network wire bytes due to compression, TLS, and retries.
 
-## 45. SLO của hot endpoint phải nhìn tail latency
+## 45. Hot-Endpoint SLOs Must Watch Tail Latency
 
-Nếu `GET /orders/{id}` có p50=12 ms nhưng p99=600 ms dưới flash sale, người dùng ở tail vẫn gặp timeout. Xem p95/p99 theo body size, hot cohort, instance/node, cache hit/miss, Query plan, retries và time window.
+If `GET /orders/{id}` has p50 = 12 ms yet p99 = 600 ms during a flash sale, tail users still suffer timeouts. Inspect p95/p99 segmented by body size, hot cohort, instance/node, cache hit/miss, Query plan, retries, and time window.
 
-Không trung bình p99 của từng node để ra fleet p99. Sử dụng histogram/distribution có thể aggregate đúng.
+Never average per-node p99 values to produce a fleet p99. Use mergeable histograms/distributions.
 
-## 46. Bảng chẩn đoán nhanh
+## 46. Quick Diagnostic Matrix
 
-| Triệu chứng | Giả thuyết | Cách kiểm tra |
+| Symptom | Hypothesis | How to Verify |
 | --- | --- | --- |
-| Mọi key chậm trên một node | Disk/network/CPU health | Per-node metrics |
-| Vài keys rất chậm | Hot key/CAS contention | Hot cohort sampling |
-| Chỉ large documents chậm | Bytes/mapping/GC | Size vs latency histogram |
-| CAS mismatches tăng | Nhiều writers một doc | Retry attempts, write rate |
-| KV nhanh, SQL++ chậm | Query/Index plan | EXPLAIN/profiles |
-| SDK nhanh, HTTP chậm | DTO/GC/other downstream | Trace end-to-end |
-| Burst đọc sau cache TTL | Stampede | Hit/miss/concurrency |
-| Sau split số GET tăng mạnh | N+1 | Bounded fan-out |
-| Counter tăng trùng | Retry increment | Event idempotency |
-| Shards phân bố lệch | Routing hash/input skew | Per-shard stats |
-| Replica read cũ | Staleness | Consistency contract |
-| Shard biến mất | TTL/retention sai | Expiry metadata |
-| Rebalance rồi skew đổi | Active placement | Cluster topology |
+| Every key slow on one node | Disk/network/CPU health | Per-node metrics |
+| Only a few keys very slow | Hot key / CAS contention | Hot cohort sampling |
+| Only large documents slow | Bytes/mapping/GC | Size vs. latency histogram |
+| Rising CAS mismatches | Many writers on one doc | Retry attempts, write rate |
+| Fast KV, slow SQL++ | Query/Index plan | `EXPLAIN` and profiles |
+| Fast SDK, slow HTTP | DTO/GC/other downstream | End-to-end trace |
+| Read burst after cache TTL | Stampede | Hit/miss/concurrency metrics |
+| GET count jumped post-split | N+1 pattern | Bounded fan-out |
+| Double-counted increments | Retried increment | Event idempotency |
+| Uneven shard distribution | Hash/input skew | Per-shard stats |
+| Stale replica reads | Staleness | Consistency contract |
+| Missing shard | Bad TTL/retention | Expiry metadata |
+| Skew shifted after rebalance | Active placement moved | Cluster topology |
 
-Đừng chữa một bottleneck Query service bằng cách chỉ tăng KV timeout, hoặc chữa mapping cost bằng cách tạo thêm Index nodes.
+Do not treat a Query service bottleneck by raising KV timeouts, or fix mapping CPU by adding Index nodes.
 
-## 47. Integration test sau document split
+## 47. Integration Tests After Document Splitting
 
-Các bài kiểm thử:
+Checks to cover:
 
-1. Tạo summary/detail/event test documents có IDs duy nhất.
-2. Repository `findById` đọc summary đúng bucket/scope/collection.
-3. API detail kết hợp dữ liệu đúng response contract.
-4. List API không tải detail khi không cần.
-5. Không lộ data cross-tenant qua detail/event lookups.
-6. JSON fields khớp `@Field`/converters.
-7. CAS/`@Version` ngăn lost updates.
-8. TTL/expiry của từng document đúng policy.
-9. Transaction/outbox giữ invariant order+event nếu business cần.
-10. Missing detail/expired event có outcome rõ, không âm thầm sai dữ liệu.
+1. Create summary/detail/event test documents with unique IDs.
+2. Repository `findById` reads summaries from the exact bucket/scope/collection.
+3. Detail API assembles data matching the response contract.
+4. List API avoids fetching detail docs when unneeded.
+5. Zero cross-tenant leaks across detail or event lookups.
+6. JSON fields match `@Field` and converters.
+7. CAS/`@Version` blocks lost updates.
+8. Each document type honors its TTL/expiry policy.
+9. Transactions/outbox preserve order+event invariants if required.
+10. Missing details or expired events produce explicit outcomes rather than silent corruption.
 
-Không dùng một HTTP 200 response làm bằng chứng toàn bộ consistency được giữ.
+Never treat a single HTTP 200 response as proof all consistency invariants hold.
 
-## 48. Test contention và idempotency của counter
+## 48. Testing Counter Contention and Idempotency
 
 ~~~text
 Arrange:
-  Counter shards value=0
-  50 events có IDs ổn định
+  Counter shards initialized to value=0
+  50 events with stable IDs
 
 Act:
-  Chạy increments đồng thời trong test cluster
-  Inject ambiguous timeout có kiểm soát
-  Đọc toàn bộ shard values
+  Run concurrent increments in the test cluster
+  Inject controlled ambiguous timeouts
+  Read all shard values
 
 Assert:
-  Nếu contract exactly-once effect:
-    sum = số event IDs unique
-    Dedupe phải có cơ chế rõ
-  Nếu at-least-once:
-    assert theo contract tương ứng
-  Shards không mất trái TTL
-  Retries không bị che khỏi metrics
+  If contract requires exactly-once effect:
+    sum == unique event ID count
+    Deduplication mechanism verified
+  If at-least-once:
+    assert per corresponding contract
+  No shards expired prematurely
+  Retries remain visible in metrics
 ~~~
 
-Increment atomic **không** tự bảo đảm exactly-once effect dưới timeout/retry. Test phải xác minh lớp idempotency, không chỉ khả năng cộng số của SDK.
+Atomic increments do **not** guarantee exactly-once effects across timeouts and retries. Tests must verify the idempotency layer, not merely SDK arithmetic.
 
-### 48.1. Test hot CAS ổn định
+### 48.1. Deterministic Hot CAS Test
 
-Hai writers đọc cùng CAS c1; A ghi thành công, B ghi bằng CAS c1 phải báo mismatch. Khi retry, B đọc lại và xác minh business invariant. Tránh dựa vào `Thread.sleep(5)` để hy vọng tạo race.
+Two writers read the same CAS `c1`; Writer A succeeds, so Writer B submitting `c1` must fail with mismatch. On retry, Writer B re-reads and re-validates business invariants. Avoid `Thread.sleep(5)` to manufacture races.
 
-## 49. Kiểm thử TTL của shards và dữ liệu đến muộn
+## 49. Testing Shard TTL and Late-Arriving Data
 
-Một test retention tốt:
+A thorough retention test:
 
-- Tạo shard với expiry/hard deadline.
-- Increment nhiều lần với `preserveExpiry(true)`.
-- Đọc metadata expiry trước/sau.
-- Assert deadline không tự kéo dài ngoài policy.
-- Sau expiry, kiểm tra handling missing shard.
-- Gửi event trễ qua ranh giới giờ/ngày và kiểm tra routing.
-- Xác minh data cần archive được giữ đúng retention.
+- Create a shard with an explicit expiry/hard deadline.
+- Increment multiple times using `preserveExpiry(true)`.
+- Read expiry metadata before and after.
+- Assert the deadline did not drift past policy.
+- After expiry, verify missing-shard handling.
+- Send late events across hour/day boundaries and check routing.
+- Verify archivable data meets retention rules.
 
-Không gộp TTL counter, session và order history vào một policy nếu vòng đời khác nhau.
+Never lump counters, sessions, and order histories under one TTL policy when lifecycles differ.
 
-## 50. Rollout từ một hot counter sang shards
+## 50. Rolling Out from One Hot Counter to Shards
 
-Quy trình đề xuất:
+Suggested rollout sequence:
 
-1. **Baseline:** đo per-key write rate, p99, CAS/errors và correctness.
-2. **Thiết kế:** chọn N shards, hash/routing, retention và summary reads.
-3. **Test:** phân bố uniform/skew, idempotency, read amplification, TTL.
-4. **Compatibility:** tính toán dual-write/backfill nếu phải giữ dữ liệu cũ.
-5. **Đối soát:** so old/new totals trong cửa sổ có kiểm soát.
-6. **Cutover:** chuyển đường đọc, có feature flag/rollback.
-7. **Quan sát:** write goodput, per-shard skew và p99 của summary read.
-8. **Thu hồi:** chỉ bỏ old key khi không còn phụ thuộc và retention hợp lệ.
+1. **Baseline:** measure per-key write rate, p99, CAS/errors, and correctness.
+2. **Design:** choose `N` shards, hashing/routing, retention, and summary reads.
+3. **Test:** uniform/skew distribution, idempotency, read amplification, and TTL.
+4. **Compatibility:** plan dual-writes/backfills if legacy totals must be preserved.
+5. **Reconcile:** compare old vs. new totals during a controlled shadow window.
+6. **Cutover:** switch read path behind a feature flag and rollback switch.
+7. **Observe:** monitor write goodput, per-shard skew, and summary read p99.
+8. **Decommission:** drop the old key only once dependencies cease and retention allows.
 
-Dual-write hai documents **không tự atomic**; nếu cần một lần cập nhật logic chỉ được tính một lần, phải thiết kế reconciliation/idempotency.
+Dual-writing two documents **is not automatically atomic**; if logical updates must be counted once, design reconciliation and idempotency.
 
-## 51. Ma trận quyết định thực dụng
+## 51. Practical Decision Matrix
 
-| Vấn đề | Tối ưu xem xét | Đánh đổi |
+| Problem | Optimization to Evaluate | Trade-Off |
 | --- | --- | --- |
-| GET JSON lớn chỉ cần status | `lookupIn`, tách summary | Path schema, nhiều docs |
-| SQL++ list `SELECT *` | Projection/covering index | Index footprint |
-| Array audit dài vô hạn | Event documents/time buckets | Query, retention, atomicity |
-| Hot counter | Atomic increment/shards | Idempotency, sum reads |
-| Read-hot product | Cache/single-flight | Staleness/auth/memory |
-| Write-hot order | Giảm writes, CAS/backoff, split state hợp lý | Business invariants |
-| Một Data node quá tải | Kiểm tra placement/skew/health | Capacity/rebalance |
-| Tenant noisy neighbor | Rate limits/resource isolation | Fairness, vận hành |
-| Fan-out sau split | LIMIT/projection, concurrency cap | Error semantics |
-| SQL++ report nặng | Index/pre-aggregate/cache | Freshness |
-| Transaction hot inventory | Reservation/data-model redesign | Atomicity |
-| Stale replica read | Đúng consistency API | Latency/availability |
+| Large JSON GET needing only `status` | `lookupIn`, split summary | Path schema, more docs |
+| SQL++ list using `SELECT *` | Projection / covering index | Index footprint |
+| Unbounded audit array | Event documents / time buckets | Querying, retention, atomicity |
+| Hot counter | Atomic increment / shards | Idempotency, sum reads |
+| Read-hot product | Cache / single-flight | Staleness, auth, memory |
+| Write-hot order | Trim writes, CAS/backoff, split state | Business invariants |
+| One overloaded Data node | Check placement, skew, node health | Capacity / rebalance |
+| Noisy-neighbor tenant | Rate limits / resource isolation | Fairness, operations |
+| Post-split fan-out | LIMIT/projection, concurrency cap | Error semantics |
+| Heavy SQL++ report | Indexes, pre-aggregates, caching | Freshness |
+| Hot inventory in transactions | Reservation / data-model redesign | Atomicity |
+| Stale replica reads | Proper consistency API | Latency vs. availability |
 
-Không có một “nút tăng hiệu năng” chung. Bắt đầu từ **bottleneck được đo**.
+There is no universal "speed-up button." Always start from the **measured bottleneck**.
 
-## 52. Bài tập tình huống
+## 52. Practice Scenario
 
-Ứng dụng thương mại điện tử có:
+An e-commerce application manages:
 
 ~~~text
-commerce.sales.orders            # document lớn dần
+commerce.sales.orders            # growing documents
 commerce.sales.order_events      # audit records
 commerce.metrics.counters        # daily totals
 commerce.checkout.carts          # TTL
 commerce.inventory.stock         # hot SKU
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. API list chỉ cần `status`/`total`, nhưng entity chứa 500 items. Vì sao DTO sau `findById` chưa đủ để giảm KV payload?
-2. Khi nào chọn `lookupIn`, khi nào SQL++ projection?
-3. Vì sao tiền tố `order::` không tự khiến mọi orders cùng vBucket?
-4. Một key nhận 5.000 writes/s; thêm Data nodes có chắc tăng capacity cho đúng key đó?
-5. Phân biệt read-hot và CAS-hot bằng metrics nào?
-6. Tại sao `MutateInSpec.increment` giảm lost update nhưng chưa chữa hot counter?
-7. Thiết kế 32 shards cho pageviews và giải thích chi phí đọc tổng.
-8. Vì sao hash theo userId vẫn skew nếu một user tạo phần lớn traffic?
-9. Nếu increment timeout sau khi server đã ghi, retry ngay gây rủi ro gì?
-10. Split order summary/event thay đổi atomicity ra sao?
-11. Thiết kế TTL cố định cho time-bucket shards.
-12. SQL++ report chậm nhưng body nhỏ: xem operator/metrics nào?
-13. Vì sao cache stampede tạo hot read burst?
-14. WebFlux đọc 20 detail IDs: giới hạn concurrency ở đâu?
-15. Một tenant chiếm 70% Query CPU: thiết kế isolation và đo thế nào?
-16. Vì sao `collectList()` trên Flux nhiều rows vẫn có thể OOM?
-17. Khi nào giữ nguyên một large document để bảo vệ invariant?
-18. Per-node p99 cao nhưng average cluster CPU thấp, cần kiểm tra gì?
-19. Thiết kế bốn benchmark để tách size khỏi skew.
-20. Nếu sharding giảm write p99 nhưng mất strong total snapshot, đây có phải tối ưu hợp lệ không?
+1. The list API needs only `status`/`total`, while entities embed 500 items. Why is mapping a DTO after `findById` insufficient to shrink KV payloads?
+2. When should you pick `lookupIn` vs. SQL++ projections?
+3. Why does the `order::` prefix not place all orders into one vBucket?
+4. One key receives 5,000 writes/s; will adding Data nodes automatically scale write capacity for that key?
+5. Which metrics distinguish read-hot from CAS-hot workloads?
+6. Why does `MutateInSpec.increment` curb lost updates without solving hot-counter load?
+7. Design 32 shards for pageviews and explain the summary read cost.
+8. Why does hashing by `userId` still skew if one user drives most traffic?
+9. If an increment times out after the server already applied it, what risk does immediate retry create?
+10. How does splitting order summaries from events alter atomicity?
+11. Design fixed TTL deadlines for time-bucket shards.
+12. A SQL++ report is slow despite a small body: which operators and metrics should you inspect?
+13. Why do cache stampedes trigger hot-read bursts?
+14. WebFlux reads 20 detail IDs: where should concurrency be bounded?
+15. One tenant consumes 70% of Query CPU: how do you design isolation and measure fairness?
+16. Why can `collectList()` on a large `Flux` still trigger OOM?
+17. When should you keep a large document unified to protect invariants?
+18. Per-node p99 is high while average cluster CPU is low—what should you investigate?
+19. Design a four-cell benchmark separating payload size from key skew.
+20. If sharding lowers write p99 while losing strong total snapshots, is it automatically a valid optimization?
 
-**Định hướng:** phân loại document size, key popularity và node skew; chọn projection, subdocument, split, cache, shards hoặc topology tuning; test CAS/TTL/idempotency/authorization và so goodput, p99, bytes, resource costs.
+**Guidance:** classify document size, key popularity, and node skew; select projections, sub-document ops, splitting, caching, sharding, or topology tuning; test CAS, TTL, idempotency, and authorization; and compare goodput, p99, bytes, and resource costs.
 
-## 53. Checklist production
+## 53. Production Checklist
 
-- [ ] Đã đo phân bố document sizes, không chỉ average.
-- [ ] Có HTTP/SDK/Query p50/p95/p99 theo workload và outcome.
-- [ ] Có goodput, error/timeout, CAS conflict và retry rates.
-- [ ] Phân biệt logical JSON, HTTP và wire bytes.
-- [ ] Đã tách large document, hot key và cluster/node skew trong chẩn đoán.
-- [ ] Đúng bucket/scope/collection và document ID.
-- [ ] Không suy prefix giống nhau đồng nghĩa chung vBucket.
-- [ ] Không coi thêm node là giải pháp chắc chắn cho single-key bottleneck.
-- [ ] Không đưa document ID/user ID/PII vào high-cardinality metric tags.
-- [ ] Có per-node Data metrics và Query/Index resource monitoring.
-- [ ] Không tải full entity nếu endpoint chỉ cần một vài fields mà không có lý do.
-- [ ] `lookupIn` được test path/type và benchmark với GET.
-- [ ] `mutateIn` giữ CAS/TTL/validation theo business contract.
-- [ ] SDK raw patch không phá Spring Data `@Field`/converter/`@Version`.
-- [ ] Unbounded arrays/audit events được đánh giá để split/retention.
-- [ ] Sau split, N+1 fan-out và request graph được đo.
-- [ ] Transaction/outbox được thêm khi split phá atomic invariant.
-- [ ] Counter increment có retry/idempotency policy rõ.
-- [ ] Shard hash input phân bố được đo, không giả định.
-- [ ] Counter aggregation có freshness/snapshot contract.
-- [ ] Resize shard/time-bucket có migration/late-event policy.
-- [ ] Cache hit/miss, stampede, TTL/invalidation và auth được kiểm soát.
-- [ ] Session/OTP cache không vượt deadline/revocation.
-- [ ] Noisy tenants có fairness/resource controls.
-- [ ] SQL++ có EXPLAIN/index/projection phù hợp.
-- [ ] Reactive concurrency có cap per-request và toàn fleet.
-- [ ] Không block WebFlux event loop hay materialize stream vô hạn.
-- [ ] Durability/replica semantics phù hợp failure model.
-- [ ] TTL/maxTTL/expiry metadata được test sau mutation/migration.
-- [ ] Driver đủ capacity và load model không che coordinated omission.
-- [ ] Benchmark ma trận size × skew × read/write mix, nhiều load steps.
-- [ ] Có uniform-large và skew-small để phân rã nguyên nhân.
-- [ ] Rebalance/failover test ở môi trường riêng an toàn.
-- [ ] Migration/sharding rollout có đối soát và rollback.
-- [ ] Không tối ưu bằng cách bỏ tenant checks, CAS hoặc transaction.
-- [ ] Kết luận dựa trên correctness + p99 + goodput + tài nguyên.
+- [ ] Measured document size distributions, not only averages.
+- [ ] Tracked HTTP/SDK/Query p50/p95/p99 by workload and outcome.
+- [ ] Measured goodput, errors/timeouts, CAS conflicts, and retry rates.
+- [ ] Separated logical JSON, HTTP, and wire bytes.
+- [ ] Distinguished large documents, hot keys, and cluster/node skew in diagnosis.
+- [ ] Verified exact bucket/scope/collection and document IDs.
+- [ ] Never assumed shared key prefixes map to the same vBucket.
+- [ ] Never assumed adding nodes solves single-key write bottlenecks.
+- [ ] Excluded document IDs, user IDs, and PII from high-cardinality metric tags.
+- [ ] Monitored per-node Data metrics and Query/Index resources.
+- [ ] Avoided loading full entities when endpoints only need a few fields without reason.
+- [ ] Tested `lookupIn` paths/types and benchmarked against GET.
+- [ ] Preserved CAS, TTL, and validation in `mutateIn` per business contract.
+- [ ] Verified raw SDK patches do not break Spring Data `@Field`/converters/`@Version`.
+- [ ] Evaluated unbounded arrays/audit events for splitting and retention.
+- [ ] Measured N+1 fan-outs and full request graphs after document splitting.
+- [ ] Added transactions or outboxes where splits broke atomic invariants.
+- [ ] Defined explicit retry/idempotency rules for counter increments.
+- [ ] Measured shard hash distributions rather than guessing uniformity.
+- [ ] Defined freshness/snapshot contracts for counter aggregations.
+- [ ] Established migration and late-event policies for shard/time-bucket resizing.
+- [ ] Governed cache hit/miss, stampedes, TTL/invalidation, and authorization.
+- [ ] Ensured session/OTP caches never outlive deadlines or revocations.
+- [ ] Enforced fairness and resource controls for noisy tenants.
+- [ ] Verified SQL++ with `EXPLAIN`, aligned indexes, and narrow projections.
+- [ ] Bounded reactive concurrency per request and fleet-wide.
+- [ ] Avoided blocking WebFlux event loops or materializing unbounded streams.
+- [ ] Matched durability/replica settings to the failure model.
+- [ ] Tested TTL/`maxTTL`/expiry metadata after mutations and migrations.
+- [ ] Verified load-driver capacity and arrival models against coordinated omission.
+- [ ] Benchmarked size × skew × read/write matrix across multiple load steps.
+- [ ] Included uniform-large and skewed-small cells to isolate variables.
+- [ ] Ran rebalance/failover tests safely in isolated environments.
+- [ ] Prepared reconciliation and rollback for migration/sharding rollouts.
+- [ ] Never dropped tenant checks, CAS, or transactions just to optimize latency.
+- [ ] Based conclusions on correctness + p99 + goodput + resource usage.
 
-## 54. Tổng kết
+## 54. Summary
 
-Hệ thống **Spring Data Couchbase** có thể chậm vì **document quá rộng**, vì **một số key nhận tần suất đọc/ghi rất cao**, hoặc vì **traffic lệch trên một nhóm vBuckets/nodes**. Ba vấn đề có thể đi cùng nhau, nhưng cần đo và xử lý riêng.
+A **Spring Data Couchbase** system can slow down because **documents are overly wide**, **specific keys take extreme read/write rates**, or **traffic skews onto a subset of vBuckets and nodes**. All three issues can coexist, yet each requires targeted diagnosis and remedies.
 
-Với document lớn, kiểm tra full entity mapping và chuyển sang `lookupIn`, SQL++ projection, bounded summary/detail/event documents khi phù hợp. Với hot writes, xem CAS conflicts, retries, `mutateIn`, atomic counters, sharding và time buckets; với read-hot keys, cân nhắc cache/single-flight chỉ khi freshness cho phép. Khi node load lệch, xem key popularity, placement, noisy neighbors và hạ tầng trước khi chỉ tăng node count.
+For large documents, inspect full-entity mapping and adopt `lookupIn`, SQL++ projections, or bounded summary/detail/event documents where appropriate. For hot writes, inspect CAS conflicts, retries, `mutateIn`, atomic counters, sharding, and time buckets; for read-hot keys, evaluate caching and single-flight only where freshness allows. When node load skews, inspect key popularity, placement, noisy neighbors, and node health before simply adding nodes.
 
-**Tối ưu đáng tin phải chứng minh bằng p50/p95/p99, goodput, bytes, GC, per-node metrics, CAS conflicts và correctness tests.** Không đánh đổi tenant authorization, TTL, durability hoặc transaction để đạt một con số đẹp. Mục tiêu là giảm công việc thừa và phân tán tải hợp lý **mà vẫn giữ đúng hợp đồng nghiệp vụ**.
-
-
+**Credible optimizations must be proven with p50/p95/p99, goodput, bytes, GC, per-node metrics, CAS conflicts, and correctness tests.** Never sacrifice tenant authorization, TTL, durability, or transactions for prettier numbers. The goal is cutting wasted work and distributing load sensibly **while keeping every business contract intact**.

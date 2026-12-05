@@ -1,12 +1,12 @@
-# ApplicationModulesRuntime và model lúc chạy
+# ApplicationModulesRuntime and the Runtime Model
 
-Spring Modulith có thể sử dụng cấu trúc mô-đun ngay khi ứng dụng Spring Boot chạy. Khi bổ sung module runtime support, ứng dụng có thể truy cập mô hình `ApplicationModules`, kiểm tra kiến trúc lúc khởi động và thực thi các tác vụ khởi tạo theo thứ tự dependency giữa các mô-đun.
+Spring Modulith can use the module structure while a Spring Boot application is running. When module runtime support is added, the application can access the `ApplicationModules` model, verify architecture on startup, and execute initialization tasks in dependency order between modules.
 
-Điểm cần phân biệt là mô hình mô-đun mô tả cấu trúc kiến trúc được suy ra từ mã nguồn và package. Nó không phải bản ghi theo dõi mọi lời gọi giữa các bean khi ứng dụng hoạt động. `ApplicationModulesRuntime` cung cấp mô hình đó cho runtime; `RuntimeApplicationModuleVerifier` có thể dùng nó để xác minh cấu trúc lúc khởi động; `ApplicationModuleInitializer` cho phép chạy tác vụ khởi tạo theo thứ tự topo của module graph.
+A key distinction is that the module model describes the architectural structure derived from source code and packages. It is not a trace log of every call between beans while the application is operating. `ApplicationModulesRuntime` provides that model to the runtime; `RuntimeApplicationModuleVerifier` can use it to verify structure on startup; `ApplicationModuleInitializer` lets you run initialization tasks in topological order of the module graph.
 
-## 1. Runtime support được cung cấp bởi module riêng
+## 1. Runtime support is provided by a separate module
 
-Để Spring Modulith khởi tạo mô hình mô-đun trong ứng dụng production, thêm artifact `spring-modulith-runtime` vào runtime classpath. Với Gradle:
+To have Spring Modulith initialize the module model in a production application, add the `spring-modulith-runtime` artifact to the runtime classpath. With Gradle:
 
 ```groovy
 dependencies {
@@ -14,7 +14,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -24,24 +24,24 @@ Với Maven:
 </dependency>
 ```
 
-Nên dùng Spring Modulith BOM hoặc cơ chế quản lý dependency của Spring Boot mà dự án đã chọn để các artifact Modulith có phiên bản tương thích. Không trộn các phiên bản khác nhau giữa `spring-modulith-core`, `spring-modulith-runtime` và các integration liên quan.
+Use the Spring Modulith BOM or the Spring Boot dependency management selected by the project so that Modulith artifacts have compatible versions. Do not mix different versions across `spring-modulith-core`, `spring-modulith-runtime`, and related integrations.
 
-Khi artifact runtime có trên classpath, Spring Boot auto-configuration đăng ký các thành phần chính:
+When the runtime artifact is on the classpath, Spring Boot auto-configuration registers the main components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ApplicationModulesRuntime` | Cung cấp quyền truy cập tới một `ApplicationModules` model được khởi tạo cho ứng dụng |
-| `SpringBootApplicationRuntime` | Xác định lớp ứng dụng Spring Boot làm điểm bắt đầu để phát hiện mô-đun |
-| `RuntimeApplicationModuleVerifier` | Xác minh cấu trúc mô-đun lúc khởi động nếu property runtime verification được bật |
-| Application-started listener | Gọi các bean triển khai `ApplicationModuleInitializer` sau sự kiện `ApplicationStartedEvent` |
+| `ApplicationModulesRuntime` | Provides access to an initialized `ApplicationModules` model for the application |
+| `SpringBootApplicationRuntime` | Identifies the Spring Boot application class as the starting point for module detection |
+| `RuntimeApplicationModuleVerifier` | Verifies module structure on startup if the runtime verification property is enabled |
+| Application-started listener | Invokes beans implementing `ApplicationModuleInitializer` after `ApplicationStartedEvent` |
 
-Nếu không thêm `spring-modulith-runtime`, các thành phần runtime trên không được auto-configure theo cách này. Các bài kiểm tra kiến trúc dùng `ApplicationModules.of(…).verify()` vẫn có thể được thực hiện trong test source set thông qua dependency test/core tương ứng; runtime support giải quyết nhu cầu sử dụng mô hình trong ứng dụng đang chạy.
+Without `spring-modulith-runtime`, these runtime components are not auto-configured in this way. Architecture tests using `ApplicationModules.of(…).verify()` can still be run in the test source set via the corresponding test/core dependencies; runtime support addresses the need to use the model inside the running application.
 
-## 2. ApplicationModulesRuntime và ApplicationModules khác nhau thế nào?
+## 2. How do ApplicationModulesRuntime and ApplicationModules differ?
 
-`ApplicationModules` là mô hình mô-đun được tạo từ package gốc của ứng dụng. Nó chứa các `ApplicationModule`, các package base, API được công khai và quan hệ dependency được suy ra từ mã nguồn.
+`ApplicationModules` is the module model built from the application's root package. It contains the `ApplicationModule` instances, base packages, exposed APIs, and dependency relationships inferred from source code.
 
-`ApplicationModulesRuntime` là lớp runtime triển khai `Supplier<ApplicationModules>`. Nó quản lý việc khởi tạo mô hình cho lớp ứng dụng và cung cấp mô hình qua phương thức `get()`. Theo API, việc bootstrap được thực hiện một lần cho mỗi application class trong runtime tương ứng. Vì tài liệu cài đặt khuyến nghị khai báo `spring-modulith-runtime` ở scope `runtimeOnly`, mã ứng dụng có thể inject interface JDK `Supplier<ApplicationModules>` thay vì tham chiếu trực tiếp implementation `ApplicationModulesRuntime`.
+`ApplicationModulesRuntime` is a runtime class implementing `Supplier<ApplicationModules>`. It manages initializing the model for the application class and provides the model via its `get()` method. Per the API, bootstrapping is performed once per application class in the corresponding runtime. Because the installation documentation recommends declaring `spring-modulith-runtime` in `runtimeOnly` scope, application code can inject the JDK `Supplier<ApplicationModules>` interface instead of referencing the `ApplicationModulesRuntime` implementation directly.
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ flowchart TD
     model --> customers[customers module]
 ```
 
-Vì vậy, khi cần đọc cấu trúc mô-đun trong một Spring bean mà vẫn giữ dependency runtime ở scope `runtimeOnly`, hãy inject `Supplier<ApplicationModules>`, sau đó gọi `get()` để lấy model:
+Therefore, when you need to read the module structure inside a Spring bean while keeping the runtime dependency in `runtimeOnly` scope, inject `Supplier<ApplicationModules>`, then call `get()` to obtain the model:
 
 ```java
 package com.acme.shop.diagnostics;
@@ -82,11 +82,11 @@ public class ModuleCatalog {
 }
 ```
 
-`ApplicationModulesRuntime` thuộc package `org.springframework.modulith.runtime`; `ApplicationModules` và `ApplicationModule` thuộc package `org.springframework.modulith.core`. Bean runtime triển khai `Supplier<ApplicationModules>`, vì vậy Spring có thể inject abstraction `Supplier<ApplicationModules>` khi ứng dụng chỉ cần đọc model. Nếu dự án chủ động đưa `spring-modulith-runtime` vào compile classpath, có thể inject kiểu cụ thể `ApplicationModulesRuntime`; cách đó làm mã nguồn phụ thuộc trực tiếp vào implementation runtime. Mô hình được cung cấp qua `get()` là nguồn thông tin kiến trúc để tra cứu, không phải một registry để đăng ký hoặc khởi tạo bean nghiệp vụ.
+`ApplicationModulesRuntime` belongs to the `org.springframework.modulith.runtime` package; `ApplicationModules` and `ApplicationModule` belong to `org.springframework.modulith.core`. The runtime bean implements `Supplier<ApplicationModules>`, so Spring can inject the `Supplier<ApplicationModules>` abstraction when the application only needs to read the model. If the project intentionally puts `spring-modulith-runtime` on the compile classpath, you can inject the concrete `ApplicationModulesRuntime` type; doing so makes source code depend directly on the runtime implementation. The model provided via `get()` is a source of architectural information for querying, not a registry for registering or instantiating business beans.
 
-## 3. Tra cứu mô-đun và dependency trong model
+## 3. Looking up modules and dependencies in the model
 
-`ApplicationModules` cho phép duyệt qua các mô-đun hoặc tra cứu một mô-đun cụ thể. Ví dụ, lấy mô-đun `orders` và xem các dependency trực tiếp:
+`ApplicationModules` lets you iterate over modules or look up a specific module. For example, retrieve the `orders` module and inspect its direct dependencies:
 
 ```java
 package com.acme.shop.diagnostics;
@@ -121,24 +121,24 @@ public class ModuleDependencyInspector {
 }
 ```
 
-Một số API tra cứu thường dùng:
+Some commonly used lookup APIs:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `modules.stream()` | Duyệt toàn bộ mô-đun |
-| `modules.getModuleByName("orders")` | Tìm mô-đun theo tên |
-| `modules.getModuleByType(OrderService.class)` | Tìm mô-đun chứa một kiểu Java |
-| `modules.getModuleForPackage("com.acme.shop.orders")` | Tìm mô-đun chứa package |
-| `module.getBasePackage()` | Lấy package gốc của mô-đun |
-| `module.getDirectDependencies(modules)` | Lấy các dependency trực tiếp |
-| `module.getAllDependencies(modules)` | Lấy dependency trực tiếp và bắc cầu |
-| `module.getNamedInterfaces()` | Xem các Named Interface được công khai |
+| `modules.stream()` | Iterate over all modules |
+| `modules.getModuleByName("orders")` | Find a module by name |
+| `modules.getModuleByType(OrderService.class)` | Find the module containing a Java type |
+| `modules.getModuleForPackage("com.acme.shop.orders")` | Find the module containing a package |
+| `module.getBasePackage()` | Get the module's base package |
+| `module.getDirectDependencies(modules)` | Get direct dependencies |
+| `module.getAllDependencies(modules)` | Get direct and transitive dependencies |
+| `module.getNamedInterfaces()` | Inspect exposed Named Interfaces |
 
-Khi cần kiểm tra một lớp thuộc mô-đun nào, `getModuleByType(…)` phù hợp hơn việc tự tách tên package bằng chuỗi. Khi cần xem quan hệ phụ thuộc, hãy phân biệt `getDirectDependencies(…)` với `getAllDependencies(…)`; kết quả thứ hai bao gồm các dependency bắc cầu.
+When you need to check which module a class belongs to, `getModuleByType(…)` is more suitable than manually splitting package names as strings. When inspecting dependency relationships, distinguish `getDirectDependencies(…)` from `getAllDependencies(…)`; the latter includes transitive dependencies.
 
-## 4. Dùng runtime model để kiểm tra cấu trúc khi khởi động
+## 4. Using the runtime model to verify structure on startup
 
-Runtime support có thể tự động xác minh module arrangement lúc ứng dụng khởi động. Bật tính năng này trong `application.yml`:
+Runtime support can automatically verify the module arrangement when the application starts. Enable this feature in `application.yml`:
 
 ```yaml
 spring:
@@ -147,9 +147,9 @@ spring:
       verification-enabled: true
 ```
 
-Property đầy đủ là `spring.modulith.runtime.verification-enabled`; giá trị mặc định là `false`. Khi đặt thành `true` và có `spring-modulith-runtime` trên runtime classpath, Spring Modulith đăng ký `RuntimeApplicationModuleVerifier`. Thành phần này xác minh cấu trúc mô-đun khi khởi động và làm quá trình khởi động thất bại nếu phát hiện vi phạm.
+The full property is `spring.modulith.runtime.verification-enabled`; its default value is `false`. When set to `true` and `spring-modulith-runtime` is on the runtime classpath, Spring Modulith registers `RuntimeApplicationModuleVerifier`. This component verifies the module structure on startup and causes startup to fail if a violation is detected.
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -163,23 +163,23 @@ flowchart TD
     valid -->|no| fail[Abort startup]
 ```
 
-Runtime verification bổ sung một cổng kiểm tra khi deploy hoặc khởi động ứng dụng. Nó không thay thế architecture test trong CI: CI phát hiện lỗi sớm khi thay đổi mã nguồn, còn runtime verification xác nhận artifact đang chạy vẫn tuân thủ cấu trúc mô-đun mà nó được đóng gói cùng.
+Runtime verification adds a check gate when deploying or starting the application. It does not replace architecture tests in CI: CI catches errors early when source code changes, while runtime verification confirms that the running artifact still conforms to the module structure it was packaged with.
 
-Không nên bật property mà chưa xử lý các vi phạm đã biết. Nếu ứng dụng khởi động thất bại, đọc lỗi để xác định dependency không hợp lệ, truy cập package nội bộ hoặc chu trình mô-đun; sau đó sửa boundary, Named Interface hoặc `allowedDependencies` theo ý định kiến trúc.
+You should not enable the property before resolving known violations. If the application fails to start, read the error to identify the invalid dependency, internal package access, or module cycle; then fix the boundary, Named Interface, or `allowedDependencies` according to your architectural intent.
 
-## 5. Custom module detection phải có trong production sources
+## 5. Custom module detection must reside in production sources
 
-Runtime model được tạo từ application class và cấu trúc package có trên runtime classpath. Nếu dự án tùy chỉnh `ApplicationModuleDetectionStrategy`, implementation và cấu hình đăng ký strategy phải có trong production sources/resources để runtime support nhìn thấy.
+The runtime model is built from the application class and package structure present on the runtime classpath. If the project customizes `ApplicationModuleDetectionStrategy`, the implementation and strategy registration configuration must exist in production sources/resources so runtime support can see them.
 
-Ví dụ, nếu strategy được triển khai trong `src/test/java` và đăng ký trong `src/test/resources/META-INF/spring.factories`, architecture test có thể phát hiện module theo quy ước riêng trong khi ứng dụng production lại dùng quy tắc mặc định. Hai môi trường khi đó tạo ra hai module model khác nhau.
+For example, if the strategy is implemented in `src/test/java` and registered in `src/test/resources/META-INF/spring.factories`, architecture tests might detect modules by custom conventions while the production application uses the default rules. The two environments then produce two different module models.
 
-Hãy đặt implementation strategy trong `src/main/java` và factory registration trong `src/main/resources/META-INF/spring.factories` nếu runtime cần dùng nó. Sau đó, kiểm tra cả architecture test và runtime startup để xác nhận hai môi trường phát hiện cùng tập mô-đun. Tránh để cấu hình test-only quyết định kiến trúc mà production không biết tới.
+Place the strategy implementation in `src/main/java` and factory registration in `src/main/resources/META-INF/spring.factories` if the runtime needs it. Afterward, check both architecture tests and runtime startup to confirm that both environments detect the same set of modules. Avoid letting test-only configuration dictate architecture that production is unaware of.
 
-## 6. Chạy tác vụ khởi tạo theo dependency graph
+## 6. Running initialization tasks according to the dependency graph
 
-Một ứng dụng có thể cần chạy tác vụ riêng cho từng mô-đun khi khởi động, ví dụ nạp dữ liệu tham chiếu hoặc chuẩn bị một cấu trúc cache. Nếu mô-đun `inventory` phụ thuộc vào `catalog`, tác vụ khởi tạo của `catalog` cần chạy trước tác vụ của `inventory`.
+An application may need to run module-specific tasks on startup, such as loading reference data or preparing a cache structure. If the `inventory` module depends on `catalog`, `catalog`'s initialization task needs to run before `inventory`'s task.
 
-Spring Modulith cung cấp `ApplicationModuleInitializer` để biểu diễn các tác vụ này:
+Spring Modulith provides `ApplicationModuleInitializer` to represent these tasks:
 
 ```java
 package com.acme.shop.catalog;
@@ -192,12 +192,12 @@ class CatalogInitializer implements ApplicationModuleInitializer {
 
     @Override
     public void initialize() {
-        // Chuẩn bị dữ liệu tham chiếu cần thiết cho catalog.
+        // Prepare reference data required for catalog.
     }
 }
 ```
 
-Một mô-đun khác cũng có thể khai báo initializer:
+Another module can also declare an initializer:
 
 ```java
 package com.acme.shop.inventory;
@@ -210,66 +210,66 @@ class InventoryInitializer implements ApplicationModuleInitializer {
 
     @Override
     public void initialize() {
-        // Khởi tạo dữ liệu phụ thuộc vào catalog.
+        // Initialize data that depends on catalog.
     }
 }
 ```
 
-Spring Modulith gọi các initializer sau `ApplicationStartedEvent` và sắp xếp thứ tự theo dependency graph của các mô-đun. Nếu `inventory` phụ thuộc vào `catalog`, initializer của `catalog` được thực hiện trước initializer của `inventory`, kể cả khi hai initializer không inject trực tiếp lẫn nhau.
+Spring Modulith invokes initializers after `ApplicationStartedEvent` and orders them according to the module dependency graph. If `inventory` depends on `catalog`, `catalog`'s initializer runs before `inventory`'s initializer, even when the two initializers do not directly inject one another.
 
-Các initializer chỉ được gọi khi `spring-modulith-runtime` có trên classpath. Interface `ApplicationModuleInitializer` nằm trong package API `org.springframework.modulith`; nếu dự án chưa có `spring-modulith-api` hoặc starter cung cấp API này trên compile classpath, cần bổ sung dependency compile phù hợp. Hãy thiết kế initializer có thể chạy an toàn theo mỗi lần khởi động của từng application instance. Nếu thao tác có side effect hoặc cập nhật dữ liệu dùng chung, cần bảo đảm idempotency, xử lý cạnh tranh giữa nhiều instance và tách riêng các tác vụ vốn thuộc Flyway hoặc cơ chế migration.
+Initializers are only invoked when `spring-modulith-runtime` is on the classpath. The `ApplicationModuleInitializer` interface is in the `org.springframework.modulith` API package; if the project does not yet have `spring-modulith-api` or a starter providing this API on the compile classpath, add the appropriate compile dependency. Design initializers so they can run safely on every startup of each application instance. If an operation has side effects or updates shared data, ensure idempotency, handle concurrency across multiple instances, and separate tasks that belong to Flyway or a migration mechanism.
 
-## 7. Runtime model không phải runtime call tracing
+## 7. The runtime model is not runtime call tracing
 
-`ApplicationModulesRuntime` cung cấp mô hình kiến trúc được dựng từ mã nguồn và metadata ứng dụng. Nó hữu ích để tra cứu module, package, Named Interface và dependency. Tuy nhiên, nó không tự ghi lại mọi lời gọi phương thức, request HTTP hay event đã đi qua các mô-đun.
+`ApplicationModulesRuntime` provides the architectural model built from application source code and metadata. It is useful for looking up modules, packages, Named Interfaces, and dependencies. However, it does not automatically record every method call, HTTP request, or event that passes through modules.
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate mechanism |
 |---|---|
-| Tra cứu module và dependency đã mô hình hóa | `ApplicationModulesRuntime.get()` |
-| Xác minh module graph khi khởi động | `spring.modulith.runtime.verification-enabled=true` |
-| Kiểm tra kiến trúc trong pipeline | `ApplicationModules.of(…).verify()` trong test |
-| Chạy tác vụ khởi tạo theo thứ tự module | `ApplicationModuleInitializer` |
-| Quan sát lời gọi hoặc event thực tế khi ứng dụng hoạt động | Observability/tracing integration phù hợp |
+| Look up modeled modules and dependencies | `ApplicationModulesRuntime.get()` |
+| Verify the module graph on startup | `spring.modulith.runtime.verification-enabled=true` |
+| Check architecture in the pipeline | `ApplicationModules.of(…).verify()` in tests |
+| Run initialization tasks in module order | `ApplicationModuleInitializer` |
+| Observe actual calls or events while the application operates | Appropriate observability/tracing integration |
 
-Không nên dùng module model như nguồn dữ liệu về tần suất sử dụng API hoặc lưu lượng giữa các mô-đun. Những thông tin đó cần instrumentation và observability. Tương tự, việc tra cứu một mô-đun trong model không có nghĩa mọi bean trong mô-đun đó đã được khởi tạo thành công.
+Do not use the module model as a data source for API usage frequency or traffic between modules. That information requires instrumentation and observability. Likewise, looking up a module in the model does not mean every bean in that module has been successfully initialized.
 
-## 8. Những vấn đề thường gặp khi dùng runtime support
+## 8. Common issues when using runtime support
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Không inject được `Supplier<ApplicationModules>` | Thiếu `spring-modulith-runtime` hoặc auto-configuration không được kích hoạt | Kiểm tra runtime dependency và cấu hình Spring Boot |
-| Runtime phát hiện khác số mô-đun so với test | Custom detection strategy chỉ nằm trong test source set | Đưa strategy và factory registration vào production sources/resources |
-| Ứng dụng khởi động thất bại sau khi bật verification | Module graph có vi phạm | Đọc violation và sửa dependency hoặc package boundary |
-| Initializer không được gọi | Runtime artifact không có trên classpath hoặc không có bean initializer | Kiểm tra dependency, component scan và bean registration |
-| Initializer chạy sai thứ tự kỳ vọng | Dependency graph không thể hiện quan hệ cần thiết | Khai báo dependency kiến trúc đúng giữa các mô-đun |
-| Một tác vụ khởi tạo chạy nhiều lần trong môi trường nhiều instance | Mỗi instance khởi động đều có thể gọi initializer | Thiết kế idempotent hoặc dùng cơ chế điều phối/migration phù hợp |
+| Cannot inject `Supplier<ApplicationModules>` | Missing `spring-modulith-runtime` or auto-configuration is not activated | Check runtime dependencies and Spring Boot configuration |
+| Runtime detects a different number of modules than tests | Custom detection strategy is only in the test source set | Move the strategy and factory registration into production sources/resources |
+| Application fails to start after enabling verification | The module graph has violations | Read the violation and fix the dependency or package boundary |
+| Initializer is not invoked | Runtime artifact is missing from the classpath or there is no initializer bean | Check dependencies, component scan, and bean registration |
+| Initializer runs in an unexpected order | The dependency graph does not represent the required relationship | Declare proper architectural dependencies between modules |
+| An initialization task runs multiple times in a multi-instance environment | Each starting instance can invoke the initializer | Design for idempotency or use an appropriate coordination/migration mechanism |
 
-Nếu dùng Spring Modulith starter có chứa runtime support theo phiên bản đang dùng, không nhất thiết phải khai báo artifact riêng lần nữa. Hãy kiểm tra dependency tree và tài liệu starter của phiên bản dự án để tránh thêm dependency trùng hoặc lệch phiên bản.
+If you use a Spring Modulith starter that already includes runtime support in your current version, you do not necessarily need to declare the artifact separately again. Inspect your dependency tree and your project version's starter documentation to avoid adding duplicate or version-mismatched dependencies.
 
-## 9. Quy trình đưa runtime model vào ứng dụng
+## 9. Process for introducing the runtime model into an application
 
-1. Quản lý phiên bản Spring Modulith thống nhất bằng BOM hoặc dependency management.
-2. Thêm `spring-modulith-runtime` vào runtime classpath nếu starter hiện tại chưa cung cấp nó.
-3. Đặt custom module detection strategy và cấu hình liên quan trong production sources/resources.
-4. Inject `Supplier<ApplicationModules>` ở thành phần cần tra cứu thông tin kiến trúc và gọi `get()` để lấy model; chỉ inject `ApplicationModulesRuntime` trực tiếp nếu artifact runtime cũng có trên compile classpath.
-5. Chỉ bật `spring.modulith.runtime.verification-enabled=true` sau khi architecture test đã xác minh module arrangement.
-6. Nếu cần khởi tạo dữ liệu theo dependency graph, triển khai `ApplicationModuleInitializer` và bảo đảm thao tác an toàn khi chạy lại.
-7. Kiểm tra startup của artifact production và giữ `ApplicationModules.verify()` trong CI.
+1. Manage Spring Modulith versions consistently with the BOM or dependency management.
+2. Add `spring-modulith-runtime` to the runtime classpath if the current starter does not already provide it.
+3. Place custom module detection strategies and related configuration in production sources/resources.
+4. Inject `Supplier<ApplicationModules>` in components that need to query architectural information and call `get()` to retrieve the model; only inject `ApplicationModulesRuntime` directly if the runtime artifact is also on the compile classpath.
+5. Enable `spring.modulith.runtime.verification-enabled=true` only after architecture tests have already verified the module arrangement.
+6. If data initialization according to the dependency graph is needed, implement `ApplicationModuleInitializer` and ensure operations are safe to re-run.
+7. Test startup of the production artifact and keep `ApplicationModules.verify()` in CI.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercises
 
-Với ứng dụng `com.acme.shop` có `orders`, `inventory` và `customers`, hãy thực hiện các yêu cầu sau:
+Given the `com.acme.shop` application with `orders`, `inventory`, and `customers`, complete the following tasks:
 
-1. Thêm `spring-modulith-runtime` vào runtime classpath và xác nhận Spring có thể inject `Supplier<ApplicationModules>`.
-2. Viết một bean dùng `modules.get().stream()` để liệt kê base package của các mô-đun.
-3. Tra cứu mô-đun `orders` bằng `getModuleByName("orders")`, sau đó liệt kê dependency trực tiếp của nó.
-4. Bật `spring.modulith.runtime.verification-enabled=true` và khởi động ứng dụng để xác nhận cấu trúc mô-đun được kiểm tra.
-5. Tạo hai `ApplicationModuleInitializer` với một dependency đã biết, ghi nhận thứ tự gọi và xác nhận mô-đun nền tảng được khởi tạo trước mô-đun sử dụng nó.
-6. Tạm thời tạo một vi phạm boundary trong nhánh thử nghiệm, quan sát ứng dụng không khởi động khi runtime verification được bật, rồi khôi phục dependency hợp lệ.
+1. Add `spring-modulith-runtime` to the runtime classpath and confirm Spring can inject `Supplier<ApplicationModules>`.
+2. Write a bean that uses `modules.get().stream()` to list the base packages of the modules.
+3. Look up the `orders` module using `getModuleByName("orders")`, then list its direct dependencies.
+4. Enable `spring.modulith.runtime.verification-enabled=true` and start the application to confirm the module structure is checked.
+5. Create two `ApplicationModuleInitializer` beans with a known dependency, log the invocation order, and confirm the foundational module is initialized before the consuming module.
+6. Temporarily introduce a boundary violation in an experimental branch, observe that the application fails to start when runtime verification is enabled, then restore a valid dependency.
 
-Khi hoàn thành, bạn cần giải thích được `ApplicationModules` là mô hình, `ApplicationModulesRuntime` là điểm truy cập mô hình trong Spring runtime, runtime verifier là cổng xác minh lúc khởi động và initializer là cơ chế chạy tác vụ theo dependency graph. Đây là các vai trò liên quan nhưng không thay thế lẫn nhau.
+When finished, you should be able to explain that `ApplicationModules` is the model, `ApplicationModulesRuntime` is the access point to the model in the Spring runtime, the runtime verifier is the startup verification gate, and initializers are the mechanism for running tasks by dependency graph. These are related roles, not interchangeable ones.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html)
 - [API — ApplicationModulesRuntime](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/runtime/ApplicationModulesRuntime.html)

@@ -1,35 +1,35 @@
-# Những thao tác Repository và Template có thể tham gia giao dịch
+# Which Repository and Template Operations Can Join a Transaction
 
-Trong chương **Giao dịch** của **SPRING_DATA_COUCHBASE**, một câu hỏi rất dễ bị trả lời quá nhanh là: “Nếu tôi đặt `@Transactional` lên service thì mọi lệnh `CouchbaseRepository` và `CouchbaseTemplate` bên trong đều trở thành một giao dịch đúng không?”.
+In the **Transactions** chapter of **SPRING_DATA_COUCHBASE**, a question that is very easy to answer too quickly is: "If I put `@Transactional` on a service, do all `CouchbaseRepository` and `CouchbaseTemplate` calls inside it automatically become a single transaction?"
 
-**Không thể kết luận như vậy chỉ từ annotation hoặc tên phương thức.** Một thao tác muốn tham gia giao dịch Couchbase phải đồng thời thỏa ba điều kiện:
+**You cannot conclude that solely from the annotation or method name.** For an operation to participate in a Couchbase transaction, it must satisfy three conditions simultaneously:
 
-1. **Được hỗ trợ** bởi cơ chế Spring Data Couchbase transaction integration của đúng phiên bản đang dùng.
-2. **Chạy trong đúng transaction context** qua Spring transaction manager, operator hoặc SDK transaction API tương ứng.
-3. **Truy cập đúng dữ liệu và đúng phạm vi** của bất biến nghiệp vụ, gồm bucket, scope, collection, key và điều kiện ghi cần bảo vệ.
+1. **Supported** by the Spring Data Couchbase transaction integration mechanism in your exact version.
+2. **Executed inside the right transaction context** via the corresponding Spring transaction manager, operator, or SDK transaction API.
+3. **Accessing the exact data and scope** of the business invariant, including bucket, scope, collection, keys, and write conditions needing protection.
 
-Repository mang lại API ngắn gọn cho CRUD và truy vấn khai báo; Template cho phép chọn các operation tường minh hơn. Cả hai có thể được sử dụng trong cùng một kiến trúc, nhưng **không phải mọi bulk operation, derived query, SQL++ statement hay lệnh SDK trực tiếp đều có cùng khả năng tham gia transaction**.
+Repositories offer a concise API for CRUD and declarative queries; Template lets you select more explicit operations. Both can be used in the same architecture, yet **not every bulk operation, derived query, SQL++ statement, or direct SDK call shares the same ability to join a transaction**.
 
-Bài học hướng dẫn phân loại các thao tác thường gặp, xây dựng use case có nhiều mutation, nhận ra những đường truy cập có nguy cơ thoát transaction và kiểm thử được kết quả commit/abort trên Couchbase thật.
+This lesson guides you in classifying common operations, building multi-mutation use cases, spotting access paths that risk escaping the transaction, and testing commit/abort outcomes on real Couchbase.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **API có khả năng giao dịch** và **một lời gọi thực sự đang tham gia transaction**.
-- Nhận diện các thao tác KV theo key của Repository và Template phù hợp để kiểm tra trong Spring-managed transaction.
-- Phân biệt `findById` với derived query, `@Query`, `findByQuery`, `countBy...` và SQL++ thực thi bên ngoài context.
-- Hiểu tại sao `saveAll`, `deleteAllById` và tên gọi “batch” **không tự bảo đảm all-or-nothing**.
-- Kết hợp Repository và `CouchbaseTemplate` một cách có kiểm soát khi cả hai dùng cùng client infrastructure/transaction context.
-- Nhận diện lệnh Couchbase Java SDK trực tiếp có thể **bỏ qua Spring-managed transaction**.
-- Dùng `@Version Long` để hỗ trợ CAS/optimistic locking và phân biệt với giao dịch nhiều document.
-- Giải thích vai trò của Spring proxy, `CouchbaseCallbackTransactionManager` và `CouchbaseTransactionalOperator`.
-- Thiết kế integration test xác minh **lỗi giữa hai mutation không để lại trạng thái hoàn tất một phần**.
-- Phân loại lỗi commit ambiguous, thiếu index, TTL, sai collection và retry không an toàn.
+- Explain the difference between a **transaction-capable API** and **a call actually participating in a transaction**.
+- Identify key-based KV operations on Repository and Template suitable for verification inside a Spring-managed transaction.
+- Distinguish `findById` from derived queries, `@Query`, `findByQuery`, `countBy...`, and SQL++ executed outside the context.
+- Understand why `saveAll`, `deleteAllById`, and "batch"-named methods **do not automatically guarantee all-or-nothing**.
+- Combine Repository and `CouchbaseTemplate` in a controlled way when both share the same client infrastructure/transaction context.
+- Identify direct Couchbase Java SDK calls that can **bypass a Spring-managed transaction**.
+- Use `@Version Long` to support CAS/optimistic locking and distinguish it from multi-document transactions.
+- Explain the roles of the Spring proxy, `CouchbaseCallbackTransactionManager`, and `CouchbaseTransactionalOperator`.
+- Design integration tests proving that **a failure between two mutations leaves no partially completed state**.
+- Classify ambiguous commit errors, missing indexes, TTL issues, wrong collections, and unsafe retries.
 
-## 2. Tình huống xuyên suốt: chuyển điểm giữa hai account
+## 2. Running Scenario: Transferring Points Between Two Accounts
 
-Giả sử khách hàng của tenant A có hai tài khoản điểm thưởng trong Couchbase:
+Suppose tenant A's customer has two loyalty point accounts in Couchbase:
 
 ```text
 Bucket:     appdata
@@ -45,64 +45,64 @@ Key account::tenant-a::A102
   status: OPEN
 ```
 
-Người dùng yêu cầu chuyển **40 điểm** từ A101 sang A102.
+The user requests to transfer **40 points** from A101 to A102.
 
-Trạng thái hoàn tất hợp lệ:
+Valid completion state:
 
 ```text
 A101 = 110
 A102 = 90
-Tổng điểm = 200
+Total points = 200
 ```
 
-Bất biến:
+Invariant:
 
 \[
 P_{\text{A101}} \ge 0,\qquad
 P_{\text{A101}} + P_{\text{A102}} = 200
 \]
 
-Nếu chỉ cập nhật A101 còn A102 vẫn là 50, tổng thành 160. Khi đó hệ thống không thể tuyên bố lệnh chuyển điểm đã hoàn tất thành công.
+If only A101 is updated while A102 stays at 50, the total becomes 160. In that state, the system must not declare the points transfer completed successfully.
 
-Để bảo vệ nghiệp vụ này, mọi bước ảnh hưởng tổng điểm cần nằm trong **một đơn vị commit** được Couchbase hỗ trợ. Không thể chỉ dựa vào việc hai phương thức được gọi kế tiếp trong cùng một service method.
+To protect this business rule, every step affecting total points must reside inside **a single commit unit** supported by Couchbase. You cannot rely merely on two methods being called sequentially in the same service method.
 
-## 3. Ba lớp cần phân biệt: method, context, bất biến
+## 3. Three Layers to Distinguish: Method, Context, Invariant
 
 ```mermaid
 flowchart TB
-    A["Use case: chuyển điểm"] --> B["Repository hoặc Template operation"]
-    B --> C{"Operation được hỗ trợ\ntrong transaction?"}
-    C -->|"Không / chưa xác minh"| D["Không được giả định atomicity"]
-    C -->|"Có"| E{"Có cùng transaction context?"}
-    E -->|"Không"| D
-    E -->|"Có"| F{"Tất cả mutation của\nbất biến đều nằm trong context?"}
-    F -->|"Không"| D
-    F -->|"Có"| G["Kiểm thử commit / abort / conflict"]
+    A["Use case: points transfer"] --> B["Repository or Template operation"]
+    B --> C{"Operation supported\nin transaction?"}
+    C -->|"No / unverified"| D["Must not assume atomicity"]
+    C -->|"Yes"| E{"Shares the same transaction context?"}
+    E -->|"No"| D
+    E -->|"Yes"| F{"All mutations of the\ninvariant inside context?"}
+    F -->|"No"| D
+    F -->|"Yes"| G["Test commit / abort / conflict"]
 ```
 
-### 3.1. Hỗ trợ ở mức phương thức
+### 3.1. Method-Level Support
 
-Một API có thể tồn tại và thực thi thành công ở chế độ thông thường, nhưng không được transaction integration hỗ trợ theo cùng cách. Ví dụ, một thao tác KV theo key khác về thực thi với một derived query theo thuộc tính JSON.
+An API may exist and succeed in normal mode, yet not be supported identically by transaction integration. For instance, a key-based KV operation executes differently from a derived query over JSON attributes.
 
-### 3.2. Tham gia transaction context
+### 3.2. Joining the Transaction Context
 
-Cùng một lời gọi `repository.save(entity)` có thể:
+The exact same `repository.save(entity)` call can:
 
-- Thực hiện một mutation độc lập nếu không có giao dịch.
-- Được transaction integration điều phối nếu chạy trong context được hỗ trợ.
-- Bị gọi ở thread/publisher khác và không còn thuộc context mà developer tưởng đang sử dụng.
+- Execute an independent mutation when no transaction is active.
+- Be coordinated by transaction integration when running inside a supported context.
+- Be invoked on another thread/publisher and fall outside the context the developer believes is active.
 
-**Hỗ trợ API** và **tham gia thực sự** là hai thuộc tính khác nhau.
+**API support** and **actual participation** are two separate properties.
 
-### 3.3. Bảo vệ trọn bất biến
+### 3.3. Protecting the Full Invariant
 
-Ngay cả khi hai thao tác được bọc giao dịch, nếu thao tác thứ ba ghi document ngoài context hoặc gửi side effect tới hệ thống khác, toàn bộ workflow vẫn không có tính nguyên tử xuyên mọi hệ thống liên quan.
+Even if two operations are wrapped in a transaction, if a third operation writes an out-of-context document or sends a side effect to another system, the overall workflow still lacks atomicity across all systems involved.
 
-Transaction bảo vệ **tập thao tác được hỗ trợ bên trong phạm vi của nó**, không tự tạo distributed transaction với PostgreSQL, email, Kafka hoặc payment gateway.
+A transaction protects **the supported set of operations within its scope**; it does not automatically form a distributed transaction with PostgreSQL, email, Kafka, or a payment gateway.
 
-## 4. Entity Spring Data Couchbase có `@Version`
+## 4. Spring Data Couchbase Entity with `@Version`
 
-Entity `Account` được ánh xạ tới `appdata.loyalty.accounts`:
+The `Account` entity mapped to `appdata.loyalty.accounts`:
 
 ```java
 package com.example.loyalty;
@@ -179,19 +179,19 @@ public class Account {
 }
 ```
 
-Các thành phần cần hiểu:
+Components to understand:
 
-- `@Id` ánh xạ **document key**, ví dụ `account::tenant-a::A101`. Nó không phải thuộc tính JSON `accountCode`.
-- `@Scope` và `@Collection` chọn keyspace, **không tự tạo** scope/collection trên server.
-- `@Version Long` giúp Spring Data Couchbase mang metadata **CAS** của document và sử dụng nó trong thao tác ghi được hỗ trợ.
-- CAS là token mờ do Couchbase quản lý, **không phải counter tăng tuần tự** và không thay thế trường `schemaVersion` nghiệp vụ.
-- Hai entity có `@Version` vẫn **không tự tạo transaction**; CAS là điều kiện ghi trên từng document.
+- `@Id` maps the **document key**, e.g., `account::tenant-a::A101`. It is not the JSON property `accountCode`.
+- `@Scope` and `@Collection` select the keyspace; they **do not auto-create** the scope/collection on the server.
+- `@Version Long` allows Spring Data Couchbase to carry the document's **CAS** metadata and use it in supported write operations.
+- CAS is an opaque token managed by Couchbase, **not a sequential counter** and not a replacement for a business `schemaVersion` field.
+- Having two entities with `@Version` still **does not automatically create a transaction**; CAS is a per-document write condition.
 
-Tài liệu giao dịch Spring Data Couchbase ở những dòng có Spring transaction integration đặt yêu cầu về trường `@Version Long` cho các entity tham gia. Luôn đối chiếu yêu cầu và kiểu dữ liệu với **phiên bản Spring Data Couchbase thực tế** trước khi triển khai.
+Spring Data Couchbase transaction documentation for lines with Spring transaction integration specifies the `@Version Long` field requirement for participating entities. Always verify requirements and data types against your **actual Spring Data Couchbase version** before deploying.
 
-## 5. Repository: những API cần phân loại
+## 5. Repository: APIs to Classify
 
-Ví dụ interface:
+Example interface:
 
 ```java
 package com.example.loyalty;
@@ -210,107 +210,107 @@ public interface AccountRepository
 }
 ```
 
-`CouchbaseRepository` cho phép CRUD theo entity và derived query. Nhưng đừng coi mọi phương thức là cùng một kiểu hoạt động.
+`CouchbaseRepository` enables entity CRUD and derived queries. However, do not treat every method as the same kind of operation.
 
-### 5.1. Các thao tác theo document key
+### 5.1. Operations by Document Key
 
-- `findById(id)`: tìm **một document theo key**.
-- `save(entity)`: lưu entity theo semantics của Spring Data, gồm xác định mới/cũ và mapping version.
-- `deleteById(id)`: xóa một document theo key.
-- `delete(entity)`: xóa document được entity định danh, có thể liên quan trạng thái/version tùy đường ghi.
-- `existsById(id)`: kiểm tra sự tồn tại của một key.
+- `findById(id)`: finds **one document by key**.
+- `save(entity)`: persists an entity per Spring Data semantics, including new/existing detection and version mapping.
+- `deleteById(id)`: deletes one document by key.
+- `delete(entity)`: deletes the document identified by the entity, potentially involving state/version depending on the write path.
+- `existsById(id)`: checks existence of a key.
 
-Đây là **nhóm cần ưu tiên kiểm tra** khi xây giao dịch dựa trên các KV operation được Spring Data hỗ trợ. Với từng method cụ thể, khả năng tham gia transaction phải được đối chiếu theo **phiên bản và đường implementation**, không suy ra chỉ từ tên.
+This is the **priority group to test** when building transactions on top of Spring Data-supported KV operations. For any specific method, transaction participation must be verified against **the version and implementation path**, not inferred from its name alone.
 
-### 5.2. Các thao tác theo thuộc tính JSON
+### 5.2. Operations by JSON Attributes
 
-- `findByTenantIdAndStatus(...)`: tìm theo `tenantId` và `status`.
-- `countByTenantIdAndStatus(...)`: đếm theo điều kiện.
-- `@Query`: SQL++ tự khai báo.
-- Paging, sorting, projection và các derived methods phức tạp.
+- `findByTenantIdAndStatus(...)`: queries by `tenantId` and `status`.
+- `countByTenantIdAndStatus(...)`: counts matching conditions.
+- `@Query`: custom SQL++ queries.
+- Paging, sorting, projections, and complex derived methods.
 
-Nhóm này thường cần **SQL++ Query Service** và chỉ mục phù hợp. Nó phải được đánh giá riêng: một truy vấn SQL++ bình thường **không tự trở thành transactional SQL++** chỉ vì service bên ngoài có annotation.
+This group typically requires the **SQL++ Query Service** and suitable indexes. It must be evaluated separately: an ordinary SQL++ query **does not automatically become transactional SQL++** simply because the outer service has an annotation.
 
-### 5.3. Các thao tác nhiều đối tượng
+### 5.3. Multi-Object Operations
 
 - `saveAll(entities)`.
 - `deleteAllById(ids)`.
 - `deleteAll(entities)`.
 - `deleteAll()`.
 
-Nếu **không có context giao dịch**, batch có thể hoàn tất một phần khi lỗi giữa chừng. Nếu **có transaction context**, còn phải xác minh implementation có chạy từng mutation qua operation hỗ trợ trong context đó hay không; không suy ra tính nguyên tử từ tiền tố `All`.
+**Without a transaction context**, a batch can complete partially when a failure occurs midway. **With a transaction context**, you must still verify whether the implementation routes each mutation through supported transaction-aware operations in that context; never infer atomicity from the `All` suffix.
 
-## 6. Template: những operation cần phân loại
+## 6. Template: Operations to Classify
 
-`CouchbaseTemplate` là API thấp hơn Repository nhưng vẫn giữ entity mapping, converter và các annotation của Spring Data.
+`CouchbaseTemplate` is a lower-level API than Repository while preserving Spring Data entity mapping, converters, and annotations.
 
-Một số nhóm operation thường gặp:
+Common operation groups:
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Example | Purpose |
 | --- | --- | --- |
-| Đọc theo key | `findById(Account.class).one(id)` | Đọc một document |
-| Tạo mới theo key | `insertById(Account.class).one(entity)` | Insert-only, key phải chưa tồn tại |
-| Thay thế theo key | `replaceById(Account.class).one(entity)` | Replace document đã tồn tại |
-| Xóa theo key | `removeById(Account.class).one(id)` | Remove document được định danh |
-| Lưu tổng quát | Các operation save/upsert được phiên bản hỗ trợ | Cần hiểu rõ insert/update/upsert |
-| Truy vấn theo thuộc tính | `findByQuery(Account.class).matching(query).all()` | SQL++ qua query API |
-| Đếm/kiểm tra theo điều kiện | Query/count operations | Có thể sử dụng Query Service |
-| Thao tác nâng cao | Tuỳ chọn expiration, CAS, scope/collection | Phải kiểm tra API và context hỗ trợ |
+| Read by key | `findById(Account.class).one(id)` | Read one document |
+| Insert by key | `insertById(Account.class).one(entity)` | Insert-only; key must not yet exist |
+| Replace by key | `replaceById(Account.class).one(entity)` | Replace an existing document |
+| Remove by key | `removeById(Account.class).one(id)` | Remove the identified document |
+| General save | Save/upsert operations supported by version | Understand insert/update/upsert semantics |
+| Query by attributes | `findByQuery(Account.class).matching(query).all()` | SQL++ via query API |
+| Conditional count/check | Query/count operations | May use the Query Service |
+| Advanced operations | Expiration, CAS, scope/collection options | Must verify API and supported context |
 
-**Điểm chính:** transaction integration có thể hỗ trợ một **tập con** operations của `CouchbaseTemplate`. Chỉ vì template có một fluent method không chứng minh method đó có đường thực thi transactional; đặc biệt chú ý tới SQL++, batch, bulk và các operation tùy chọn đặc thù.
+**Key point:** transaction integration may support a **subset** of `CouchbaseTemplate` operations. Just because a template offers a fluent method does not prove that method has a transactional execution path; pay special attention to SQL++, batch, bulk, and specialized option operations.
 
-## 7. Ma trận quyết định theo thao tác và phạm vi
+## 7. Decision Matrix by Operation and Scope
 
-Bảng sau dành cho **thiết kế và lập kế hoạch kiểm thử**, không phải bảng cam kết support mọi method trên mọi phiên bản. Cột “đánh giá” biểu thị **ứng viên hợp lý** hay **phải kiểm tra thêm**.
+The following table is for **design and test planning**, not a promise of support for every method in every version. The "Assessment" column indicates **primary candidate** vs. **requires further verification**.
 
-| API | Loại thao tác thường gặp | Đánh giá trước khi đưa vào transaction |
+| API | Common Operation Type | Assessment Before Putting in a Transaction |
 | --- | --- | --- |
-| Repository `findById` | KV đọc một key | **Ứng viên chính**; xác minh context của phiên bản |
-| Repository `save` | Ghi một entity theo mapping | **Ứng viên chính**; xác minh `@Version`, trạng thái mới/cũ |
-| Repository `deleteById` | KV remove một key | **Ứng viên chính**; test rollback khi xóa |
-| Repository `delete(entity)` | Xóa một entity | Kiểm tra implementation, version/CAS và context |
-| Repository `existsById` | Kiểm tra tồn tại theo key | Có thể dùng khi kiểm tra, **không tự bảo vệ TOCTOU** |
-| Repository `saveAll` | Nhiều thao tác ghi | **Không suy ra all-or-nothing**; xác minh từng đường ghi |
-| Repository `deleteAllById` | Nhiều key | **Không suy ra all-or-nothing**; xác minh theo version |
-| Repository `deleteAll()` | Phạm vi rộng | Tránh dùng trong use case thông thường; kiểm tra keyspace |
-| Derived `findBy...` | SQL++ theo thuộc tính | **Cần kiểm tra transactional query support** |
-| `countBy...`, `count()` | SQL++/aggregation tùy implementation | Không xem count là khóa predicate/quota |
-| `@Query` | SQL++ tự khai báo | **Cần xác minh đường query trong context** |
-| Template `findById` | KV đọc entity theo key | **Ứng viên chính** nếu cùng transaction-aware operations |
-| Template `insertById` | KV insert-only | **Ứng viên chính**; kiểm tra duplicate-key/rollback |
-| Template `replaceById` | KV replace | **Ứng viên chính**; kiểm tra CAS và context |
-| Template `removeById` | KV remove | **Ứng viên chính**; kiểm tra keyspace/rollback |
-| Template `findByQuery` | Query Service | **Cần xác minh riêng** SQL++ trong transaction |
-| SDK `collection.upsert` | SDK KV ngoài Spring mapping | **Không mặc định** tham gia Spring-managed transaction |
-| SDK `cluster.query` | SQL++ độc lập | **Không mặc định** tham gia SDK transaction |
-| SDK `ctx.get`/`ctx.insert`/`ctx.replace`/`ctx.remove` | KV trong SDK transaction callback | **Được thiết kế để tham gia** context `ctx` tương ứng |
-| SDK `ctx.query` | SQL++ trong SDK transaction callback | Theo khả năng SDK/server và các giới hạn transactional query |
+| Repository `findById` | KV read one key | **Primary candidate**; verify context in your version |
+| Repository `save` | Write one entity per mapping | **Primary candidate**; verify `@Version`, new/existing state |
+| Repository `deleteById` | KV remove one key | **Primary candidate**; test rollback on delete |
+| Repository `delete(entity)` | Delete one entity | Check implementation, version/CAS, and context |
+| Repository `existsById` | Existence check by key | Usable for checks, **does not prevent TOCTOU** |
+| Repository `saveAll` | Multiple write operations | **Do not infer all-or-nothing**; verify each write path |
+| Repository `deleteAllById` | Multiple keys | **Do not infer all-or-nothing**; verify by version |
+| Repository `deleteAll()` | Broad scope | Avoid in regular use cases; check keyspace |
+| Derived `findBy...` | SQL++ by attributes | **Must verify transactional query support** |
+| `countBy...`, `count()` | SQL++/aggregation per implementation | Do not treat count as a predicate/quota lock |
+| `@Query` | Custom SQL++ | **Must verify query path in context** |
+| Template `findById` | KV read entity by key | **Primary candidate** if using transaction-aware operations |
+| Template `insertById` | KV insert-only | **Primary candidate**; test duplicate-key/rollback |
+| Template `replaceById` | KV replace | **Primary candidate**; check CAS and context |
+| Template `removeById` | KV remove | **Primary candidate**; check keyspace/rollback |
+| Template `findByQuery` | Query Service | **Must verify separately** SQL++ in transactions |
+| SDK `collection.upsert` | Raw SDK KV outside Spring mapping | **Does not by default** join Spring-managed transactions |
+| SDK `cluster.query` | Standalone SQL++ | **Does not by default** join SDK transactions |
+| SDK `ctx.get`/`ctx.insert`/`ctx.replace`/`ctx.remove` | KV inside SDK transaction callback | **Designed to participate** in that `ctx` context |
+| SDK `ctx.query` | SQL++ inside SDK transaction callback | Subject to SDK/server capabilities and transactional query limits |
 
-### Cách sử dụng bảng
+### How to Use This Table
 
-Với mỗi thao tác bạn muốn dùng trong một use case:
+For each operation you want to use in a use case:
 
-1. **Xác định đường dữ liệu**: KV theo document key hay SQL++ theo thuộc tính.
-2. **Đọc API reference đúng dependency**: phương thức đó có được transaction integration hỗ trợ trong phiên bản hay không?
-3. **Kiểm tra context**: Spring-managed manager, operator, hay SDK callback? Có operation nào thoát context không?
-4. **Test thành công và abort**: nếu ghi A rồi cố tình lỗi trước ghi B, dữ liệu cuối ra sao?
-5. **Test đồng thời**: CAS/transaction conflict có ngăn lost update và vi phạm bất biến không?
-6. **Test keyspace**: mọi operation trỏ tới đúng bucket/scope/collection chưa?
+1. **Identify the data path**: KV by document key or SQL++ by attributes.
+2. **Read the API reference for your exact dependency**: is that method supported by transaction integration in your version?
+3. **Check the context**: Spring-managed manager, operator, or SDK callback? Does any operation escape the context?
+4. **Test success and abort**: if A is written and an error is forced before B, what does the final data look like?
+5. **Test concurrency**: do CAS/transaction conflicts prevent lost updates and invariant violations?
+6. **Test keyspace**: do all operations point to the right bucket/scope/collection?
 
-Một integration test trên một tổ hợp version **không tự chứng minh** mọi method khác trong bảng có cùng bảo đảm.
+An integration test on one version combination **does not automatically prove** every other method in the table carries the same guarantee.
 
-## 8. Kích hoạt Spring-managed Couchbase transaction
+## 8. Enabling Spring-Managed Couchbase Transactions
 
-Ở các dòng Spring Data Couchbase hỗ trợ Spring transaction integration, thành phần manager thường là **`CouchbaseCallbackTransactionManager`** với bean được gọi **`couchbaseTransactionManager`**.
+In Spring Data Couchbase lines supporting Spring transaction integration, the manager component is typically **`CouchbaseCallbackTransactionManager`** with a bean named **`couchbaseTransactionManager`**.
 
 ```java
 import org.springframework.data.couchbase.transaction.CouchbaseCallbackTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 ```
 
-Tên “CouchbaseTransactionManager” trong phần mô tả không nhất thiết là tên class import có thật. Hãy kiểm tra Javadoc và bean trong context.
+The descriptive name "CouchbaseTransactionManager" in prose is not necessarily a real importable class name. Check Javadoc and the beans in your context.
 
-Spring transaction management có thể được kích hoạt thông qua cấu hình phù hợp với ứng dụng:
+Spring transaction management can be enabled via configuration appropriate to the application:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -322,26 +322,26 @@ public class TransactionConfiguration {
 }
 ```
 
-Cấu hình trên **chỉ minh họa bật interceptor**. Nó không tự tạo cluster, bucket, operations hoặc transaction manager nếu ứng dụng chưa có Spring Data/Boot configuration tương ứng.
+The configuration above **only illustrates enabling interception**. It does not create the cluster, bucket, operations, or transaction manager if the application lacks the corresponding Spring Data/Boot configuration.
 
-Để một method service dùng Couchbase manager:
+To have a service method use the Couchbase manager:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
 public void performBusinessOperation() {
-    // Những Couchbase operations được hỗ trợ.
+    // Supported Couchbase operations.
 }
 ```
 
-Khi có nhiều manager (ví dụ Couchbase và JPA), qualifier giúp chọn rõ bean. Tuy nhiên, **có annotation và manager bean thôi vẫn chưa đủ**: method phải được Spring proxy intercept và operations cần tham gia cùng context.
+When multiple managers exist (e.g., Couchbase and JPA), the qualifier selects the bean explicitly. However, **having the annotation and manager bean is still not enough**: the method must be intercepted by the Spring proxy and the operations must share the same context.
 
-### 8.1. Trường hợp không nên tự khai báo thêm manager
+### 8.1. When Not to Declare an Extra Manager Yourself
 
-Spring Boot hoặc `AbstractCouchbaseConfiguration` có thể đã cung cấp bean hạ tầng ở phiên bản tương ứng. Đừng thêm một manager mới chỉ vì thấy ví dụ dùng constructor ở tài liệu cũ; điều đó có thể tạo bean trùng hoặc quản lý một client factory khác với repository đang dùng.
+Spring Boot or `AbstractCouchbaseConfiguration` may already provide infrastructure beans in your version. Do not add a new manager just because an old article shows a constructor call; doing so can create duplicate beans or manage a different client factory than the one used by repositories.
 
-Nên kiểm tra application context hiện tại, cách wiring của `CouchbaseTemplate`/repository và tình trạng tương thích SDK trước khi tùy biến bean.
+Inspect your current application context, `CouchbaseTemplate`/repository wiring, and SDK compatibility before customizing beans.
 
-## 9. Ví dụ Repository: chuyển điểm trong ranh giới service
+## 9. Repository Example: Transferring Points at the Service Boundary
 
 ```java
 package com.example.loyalty;
@@ -368,33 +368,33 @@ public class TransferService {
 
         if (points <= 0 || Objects.equals(fromKey, toKey)) {
             throw new IllegalArgumentException(
-                    "Yêu cầu chuyển điểm không hợp lệ");
+                    "Invalid points transfer request");
         }
 
         Account from = accounts.findById(fromKey)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
-                                "Tài khoản nguồn không tồn tại"));
+                                "Source account does not exist"));
         Account to = accounts.findById(toKey)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
-                                "Tài khoản đích không tồn tại"));
+                                "Target account does not exist"));
 
         if (!authorizedTenantId.equals(from.getTenantId())
                 || !authorizedTenantId.equals(to.getTenantId())) {
             throw new IllegalStateException(
-                    "Account không thuộc tenant được ủy quyền");
+                    "Account does not belong to an authorized tenant");
         }
 
         if (!"OPEN".equals(from.getStatus())
                 || !"OPEN".equals(to.getStatus())) {
             throw new IllegalStateException(
-                    "Tài khoản chưa sẵn sàng");
+                    "Account is not ready");
         }
 
         if (from.getRewardPoints() < points) {
             throw new IllegalStateException(
-                    "Số điểm không đủ");
+                    "Insufficient points");
         }
 
         long newTarget = Math.addExact(
@@ -411,21 +411,21 @@ public class TransferService {
 }
 ```
 
-**Điều kiện của ví dụ:**
+**Conditions for this example:**
 
-- `authorizedTenantId` xuất phát từ ngữ cảnh **xác thực/ủy quyền**, không tin chuỗi tenant client tự khai.
-- Method `transfer` được caller **gọi qua Spring bean/proxy**.
-- Bean `couchbaseTransactionManager` đúng và có khả năng điều phối những repository operations này ở phiên bản triển khai.
-- Repository `AccountRepository` ánh xạ đúng `appdata.loyalty.accounts`.
-- Những thao tác `findById`/`save` **thực sự tham gia cùng context**, không được suy từ việc chúng nằm trong một method Java.
-- Có xử lý idempotency nếu client có thể gửi lại cùng một yêu cầu chuyển điểm.
-- Luồng kiểm thử cố tình throw sau `accounts.save(from)` phải cho thấy mutation nguồn **không được commit như một phần giao dịch bị abort**.
+- `authorizedTenantId` comes from an **authenticated/authorized context**, never trusting a client-declared tenant string.
+- Method `transfer` is **called through the Spring bean/proxy**.
+- Bean `couchbaseTransactionManager` is valid and capable of coordinating these repository operations in the deployed version.
+- `AccountRepository` maps to `appdata.loyalty.accounts`.
+- The `findById`/`save` operations **actually join the same context**, not inferred simply from residing in one Java method.
+- Idempotency handling is present if clients may resend the same transfer request.
+- A test intentionally throwing after `accounts.save(from)` must show that the source mutation **was not committed as part of an aborted transaction**.
 
-Không dùng ví dụ làm bằng chứng atomicity khi chưa test integration. Một số operation hoặc phiên bản có các giới hạn riêng; nếu tổ hợp hiện tại không hỗ trợ, cần dùng đường API transactions được tài liệu xác nhận.
+Do not use code examples as proof of atomicity without running integration tests. Some operations or versions have specific limits; if the current combination does not support it, use a documented, verified transactions API path.
 
-## 10. Ví dụ Template: đọc và thay thế hai document
+## 10. Template Example: Reading and Replacing Two Documents
 
-`CouchbaseTemplate` có fluent API cho các thao tác theo key. Ví dụ dưới đây tách rõ đường truy cập bằng entity mapping:
+`CouchbaseTemplate` provides a fluent API for key-based operations. The example below cleanly separates the access path using entity mapping:
 
 ```java
 package com.example.loyalty;
@@ -453,7 +453,7 @@ public class TemplateTransferService {
 
         if (points <= 0 || Objects.equals(fromKey, toKey)) {
             throw new IllegalArgumentException(
-                    "Yêu cầu không hợp lệ");
+                    "Invalid request");
         }
 
         Account from = operations.findById(Account.class)
@@ -463,24 +463,24 @@ public class TemplateTransferService {
 
         if (from == null || to == null) {
             throw new IllegalStateException(
-                    "Tài khoản không tồn tại");
+                    "Account does not exist");
         }
 
         if (!authorizedTenantId.equals(from.getTenantId())
                 || !authorizedTenantId.equals(to.getTenantId())) {
             throw new IllegalStateException(
-                    "Sai tenant");
+                    "Wrong tenant");
         }
 
         if (!"OPEN".equals(from.getStatus())
                 || !"OPEN".equals(to.getStatus())) {
             throw new IllegalStateException(
-                    "Trạng thái không hợp lệ");
+                    "Invalid status");
         }
 
         if (from.getRewardPoints() < points) {
             throw new IllegalStateException(
-                    "Không đủ điểm");
+                    "Insufficient points");
         }
 
         long newTarget = Math.addExact(
@@ -497,20 +497,20 @@ public class TemplateTransferService {
 }
 ```
 
-Đoạn này minh họa `findById` và `replaceById` của Spring Data Couchbase operations. **Chữ ký fluent API và tập operation hỗ trợ transaction cần được đối chiếu theo version.** `CouchbaseOperations` được inject phải là operations đúng với transaction infrastructure, không phải một template tự tạo trỏ sang cluster khác.
+This snippet illustrates `findById` and `replaceById` on Spring Data Couchbase operations. **Fluent API signatures and the set of transaction-supported operations must be verified per version.** The injected `CouchbaseOperations` must be the one wired with the transaction infrastructure, not a manually created template pointing to another cluster.
 
-### 10.1. Khi nên chọn Template
+### 10.1. When to Choose Template
 
-- Muốn thể hiện rõ **insert-only**, thay thế hoặc xóa theo key.
-- Cần lựa chọn tùy chọn mutation có sẵn ở Template.
-- Muốn xây custom repository fragment chứa thao tác đặc biệt.
-- Cần một adapter có thể kiểm thử riêng theo từng use case.
+- Need to express **insert-only**, replace, or remove by key explicitly.
+- Need mutation options exposed on Template.
+- Want to build a custom repository fragment containing specialized operations.
+- Need an adapter testable per use case.
 
-**Không chuyển sang Template chỉ để “có transaction”.** Repository và Template có thể dùng cùng Spring Data transaction infrastructure; điều quyết định là **operation và context được hỗ trợ**.
+**Do not switch to Template solely to "get transactions."** Repository and Template can share the same Spring Data transaction infrastructure; what matters is **supported operations and context**.
 
-## 11. Kết hợp Repository và Template trong một transaction
+## 11. Combining Repository and Template in One Transaction
 
-Một use case có thể đọc bằng Repository, ghi qua Template:
+A use case can read via Repository and write via Template:
 
 ```java
 @Service
@@ -542,17 +542,17 @@ public class MixedAccountService {
 }
 ```
 
-Đoạn code chỉ đúng về transaction khi:
+This code is only transactionally sound when:
 
-1. **Cả Repository và Operations** thuộc cùng Spring Data Couchbase infrastructure/transaction context.
-2. Những method đang dùng là các operation **được transaction integration hỗ trợ**.
-3. Entity cùng loại và cùng keyspace mong muốn.
-4. Caller đi qua Spring proxy, manager chọn đúng, không có lỗi bị nuốt.
-5. Có test rollback và conflict trên cluster phù hợp.
+1. **Both Repository and Operations** belong to the same Spring Data Couchbase infrastructure/transaction context.
+2. The methods used are operations **supported by transaction integration**.
+3. Entities share the expected type and keyspace.
+4. Callers invoke through the Spring proxy, the right manager is chosen, and no errors are swallowed.
+5. Rollback and conflict tests are run on a suitable cluster.
 
-**Không thể chứng minh điều 1–4 chỉ bằng cách compile code.** Nếu `repository` dùng client factory A còn `operations` do ứng dụng tự tạo với cluster B, chúng có thể truy cập dữ liệu khác hoặc nằm ngoài cùng transaction context.
+**You cannot prove points 1–4 merely by compiling the code.** If `repository` uses client factory A while `operations` was manually constructed against cluster B, they may access different data or fall outside the shared transaction context.
 
-### 11.1. Không phải mọi tham chiếu cùng tên key đều cùng document
+### 11.1. Not Every Reference with the Same Key Name Is the Same Document
 
 ```text
 appdata.loyalty.accounts:
@@ -562,58 +562,58 @@ appdata.loyalty.archived_accounts:
     account::tenant-a::A101
 ```
 
-Hai key giống chuỗi nhưng nằm ở hai collection là **hai document riêng**. Transaction phải trỏ đúng bucket/scope/collection và có quyền trên mọi collection được dùng.
+Two identical key strings in two collections are **two separate documents**. The transaction must target the exact bucket/scope/collection and have permissions on every collection touched.
 
-## 12. Tạo mới: `save` và `insertById` có ý nghĩa khác nhau
+## 12. Creation: `save` and `insertById` Have Different Meanings
 
-Khi nghiệp vụ phải tạo một account mới **chỉ nếu key chưa tồn tại**, không nên chỉ kiểm tra trước bằng `existsById` rồi gọi `save`.
+When business logic requires creating a new account **only if the key does not yet exist**, do not merely check `existsById` first and then call `save`.
 
 ```java
-// Có race condition giữa kiểm tra và ghi:
+// Race condition between check and write:
 if (!repository.existsById(newAccount.getId())) {
     repository.save(newAccount);
 }
 ```
 
-Hai request có thể cùng thấy key chưa tồn tại. Nếu cần điều kiện “key phải trống” **ngay tại mutation**, hãy dùng insert-only operation được transaction integration hỗ trợ:
+Two requests can simultaneously observe the key absent. If you need the "key must be empty" condition **at write time**, use an insert-only operation supported by transaction integration:
 
 ```java
 Account created = operations.insertById(Account.class)
         .one(newAccount);
 ```
 
-Trong workflow cần tạo **account + transfer record** cùng commit, phải kiểm tra insert-only operation thật sự được thực hiện trong transaction context. Nếu một insert duplicate key khiến transaction thất bại, xử lý thành lỗi nghiệp vụ thay vì chuyển sang upsert một cách im lặng.
+In a workflow needing **account + transfer record** created in the same commit, verify the insert-only operation actually executes inside the transaction context. If a duplicate-key insert causes the transaction to fail, handle it as a business error rather than silently falling back to upsert.
 
-### 12.1. Ý nghĩa của `upsert`
+### 12.1. Meaning of `upsert`
 
-`upsert` có thể thêm mới hoặc thay thế document hiện có. Đó không phải ngữ nghĩa tương đương `insert` hoặc `replace`. Không mặc định một API upsert độc lập sẽ tham gia transaction như các API insert/replace được transaction SDK hỗ trợ.
+`upsert` can insert a new document or overwrite an existing one. That is not semantically equivalent to `insert` or `replace`. Never assume a standalone upsert API joins transactions the same way transaction-SDK-supported insert/replace APIs do.
 
-Khi transaction cần phân biệt “đã tồn tại” và “chưa tồn tại”, chọn đúng operation thay vì dựa vào precheck `existsById`.
+When a transaction needs to distinguish "already exists" from "does not exist," pick the right operation rather than relying on an `existsById` precheck.
 
-### 12.2. Cập nhật có điều kiện CAS
+### 12.2. CAS-Conditional Updates
 
-`@Version` trên entity giúp Spring Data duy trì CAS cho các đường ghi thích hợp. Nếu cần điều kiện CAS đặc biệt hoặc SDK option chưa được Template phơi bày, hãy dùng một adapter SDK transaction-aware **trong context được hỗ trợ**, không gọi `collection.replace(...)` độc lập giữa hai lời gọi Repository rồi giả định tất cả đều atomic.
+`@Version` on an entity lets Spring Data maintain CAS for appropriate write paths. If you need specialized CAS conditions or SDK options not exposed by Template, use a transaction-aware SDK adapter **within a supported context**, rather than calling standalone `collection.replace(...)` between two Repository calls assuming everything is atomic.
 
-## 13. Xóa trong transaction: theo key và theo điều kiện
+## 13. Deletion in Transactions: By Key vs. By Condition
 
-### 13.1. Xóa theo document key
+### 13.1. Deleting by Document Key
 
-`repository.deleteById(id)` và Template remove-by-ID là những thao tác cần xem xét trong nhóm KV đơn document.
+`repository.deleteById(id)` and Template remove-by-ID are operations to evaluate in the single-document KV group.
 
-Ví dụ nghiệp vụ “chuyển document hiện tại sang archive và xóa bản gốc” gồm:
+Example business flow "move current document to archive and delete original" involves:
 
 ```text
-1. Đọc account ở collection chính
-2. Tạo archive document
-3. Xóa account document nguồn
-4. Commit nếu cả hai thay đổi hợp lệ
+1. Read account in main collection
+2. Create archive document
+3. Delete source account document
+4. Commit if both changes are valid
 ```
 
-Nếu cả ba thao tác dữ liệu thuộc một transaction, cần đảm bảo API hỗ trợ **cả insert archive và remove source** trong cùng context, kể cả khi chạm hai collection khác nhau. Kiểm tra quyền, bucket/scope/collection và transaction metadata.
+If all three data steps belong to one transaction, ensure the API supports **both inserting the archive and removing the source** inside the same context, even across two different collections. Verify permissions, bucket/scope/collection, and transaction metadata.
 
-### 13.2. Xóa theo điều kiện SQL++
+### 13.2. Conditional Deletion with SQL++
 
-Một câu `DELETE ... WHERE` khác với xóa một key:
+A `DELETE ... WHERE` statement differs from deleting by a single key:
 
 ```sql
 DELETE FROM `appdata`.`loyalty`.`accounts` AS a
@@ -621,11 +621,11 @@ WHERE a.tenantId = $tenantId
   AND a.status = "CLOSED";
 ```
 
-Đây là thao tác SQL++ trên **tập document theo predicate**, không phải một KV remove theo key. Nếu muốn nó tham gia transaction, phải xác minh hỗ trợ **transactional query** của phiên bản và sử dụng đúng API/query context.
+This is a SQL++ operation over **a predicate-matched set of documents**, not a key-based KV remove. If you want it to join a transaction, verify **transactional query** support in your version and use the proper API/query context.
 
-Không suy rằng một câu SQL++ mutation nhiều document luôn là atomic transaction cho **toàn bộ workflow**. Đặc biệt không ghép `DELETE WHERE` ngoài context với `repository.save` trong context rồi tin cả hai sẽ rollback cùng nhau.
+Do not assume a multi-document SQL++ mutation is always an atomic transaction for **the entire workflow**. In particular, never combine an out-of-context `DELETE WHERE` with an in-context `repository.save` believing both will roll back together.
 
-### 13.3. Kiểm tra điều kiện trước khi xóa không đủ
+### 13.3. Pre-Checking Conditions Before Deleting Is Insufficient
 
 ```java
 if (repository.existsById(id)) {
@@ -633,46 +633,46 @@ if (repository.existsById(id)) {
 }
 ```
 
-Giữa kiểm tra và xóa, document có thể bị thay đổi hoặc bị xóa bởi request khác. Nếu nghiệp vụ yêu cầu **chỉ xóa bản đã duyệt**, cần CAS/điều kiện ghi hoặc transaction thích hợp, không chỉ có hai lời gọi API được đặt cạnh nhau.
+Between the check and the delete, the document may be modified or deleted by another request. If business rules require **deleting only an approved version**, you need CAS/conditional writes or an appropriate transaction, not two adjacent API calls.
 
-## 14. `saveAll` và các thao tác bulk: phân tích đúng phạm vi
+## 14. `saveAll` and Bulk Operations: Analyzing Scope Accurately
 
-Ví dụ:
+Example:
 
 ```java
 List<Account> accountsToUpdate = List.of(a101, a102, a103);
 repository.saveAll(accountsToUpdate);
 ```
 
-Phương thức này tiện lợi để ghi nhiều entity, nhưng có hai trường hợp rất khác nhau.
+This method is convenient for writing multiple entities, but there are two very different cases.
 
-**Không có transaction context:**
+**Without a transaction context:**
 
-- Một phần document có thể ghi thành công trước khi mutation tiếp theo lỗi.
-- Thứ tự và cách thực thi phụ thuộc implementation.
-- Exception không tự khôi phục các document đã ghi.
+- Some documents may commit successfully before a subsequent mutation fails.
+- Ordering and execution mechanics depend on the implementation.
+- An exception does not automatically restore already-written documents.
 
-**Có transaction context phù hợp:**
+**With an appropriate transaction context:**
 
-- Cần xác minh implementation của `saveAll` trong phiên bản đang dùng có đưa **tất cả mutation** qua các operation transaction-aware.
-- Cần hiểu giới hạn số document, timeout, retry và conflict.
-- Phải test có lỗi giữa batch và xác minh **không có commit một phần**.
+- Verify whether the `saveAll` implementation in your version routes **all mutations** through transaction-aware operations.
+- Understand document count limits, timeouts, retries, and conflicts.
+- Test failures mid-batch and verify **no partial commits occur**.
 
-### 14.1. Bulk không phải tối ưu transaction mặc định
+### 14.1. Bulk Is Not the Default Transaction Optimization
 
-Không nên đưa 10.000 document độc lập vào **một transaction lớn** chỉ vì dùng được `saveAll`. Nó có thể làm tăng latency, conflict và tài nguyên, trong khi yêu cầu nghiệp vụ cho phép mỗi document hoàn thành độc lập.
+Do not push 10,000 independent documents into **one giant transaction** merely because `saveAll` is available. That increases latency, conflicts, and resource usage when business rules allow each document to finish independently.
 
-Nếu chấp nhận kết quả từng phần, xử lý theo batch/checkpoint/idempotency và đối soát thường hợp lý hơn. **Phạm vi transaction phải bắt nguồn từ bất biến**, không phải kích thước danh sách API trả về.
+If partial outcomes are acceptable, processing with batches/checkpoints/idempotency and reconciliation is usually more sensible. **Transaction scope must derive from the invariant**, not from the size of a list passed to an API.
 
-### 14.2. `deleteAll()` không có bộ lọc tenant
+### 14.2. `deleteAll()` Has No Tenant Filter
 
-`repository.deleteAll()` có thể có phạm vi rộng theo entity mapping/implementation. Không dùng nó như thể chắc chắn chỉ xóa document của tenant hiện tại.
+`repository.deleteAll()` may have broad scope depending on entity mapping/implementation. Do not use it assuming it safely deletes only the current tenant's documents.
 
-Đối với xóa hàng loạt trong một use case, hãy giới hạn đúng keyspace, điều kiện tenant/type và tập key; thiết kế backup/khôi phục và xác minh transaction support. Không coi transaction là “tấm chắn” chống xóa sai phạm vi.
+For bulk deletion in a use case, strictly scope keyspaces, tenant/type conditions, and key sets; design backups/recovery and verify transaction support. Do not treat a transaction as a "shield" against deleting the wrong scope.
 
-## 15. Derived query, `@Query`, SQL++ và transaction
+## 15. Derived Queries, `@Query`, SQL++, and Transactions
 
-Các query sau đây nhìn giống thao tác Repository thông thường:
+The following queries look like ordinary Repository operations:
 
 ```java
 List<Account> openAccounts =
@@ -683,9 +683,9 @@ long count = repository.countByTenantIdAndStatus(
         "tenant-a", "OPEN");
 ```
 
-Nhưng chúng khác `findById` theo một key: truy vấn theo thuộc tính thường cần SQL++ và secondary index.
+Yet they differ from key-based `findById`: attribute queries typically require SQL++ and secondary indexes.
 
-Ví dụ chỉ mục:
+Example index:
 
 ```sql
 CREATE INDEX ix_accounts_tenant_status
@@ -695,7 +695,7 @@ ON `appdata`.`loyalty`.`accounts`(
 );
 ```
 
-Query tương ứng:
+Corresponding query:
 
 ```sql
 SELECT META(a).id, a.rewardPoints
@@ -704,17 +704,17 @@ WHERE a.tenantId = $tenantId
   AND a.status = $status;
 ```
 
-Nếu muốn dùng các kết quả này **để ra quyết định trong transaction**, cần đặc biệt chú ý:
+If you want to use these results **to make decisions inside a transaction**, check carefully:
 
-1. Query có tham gia **transaction context** ở phiên bản Spring Data/SDK hiện hành không?
-2. Có Query Service, Index Service và index phù hợp không?
-3. Transaction isolation bảo vệ loại predicate cần thiết tới mức nào?
-4. Có lệnh mutation khác làm tập kết quả thay đổi đồng thời không?
-5. Tên bucket/scope/collection và điều kiện tenant/type có đúng không?
+1. Does the query participate in the **transaction context** in your current Spring Data/SDK version?
+2. Are the Query Service, Index Service, and an appropriate index present?
+3. To what extent does transaction isolation protect the required predicate?
+4. Can concurrent mutations alter the result set simultaneously?
+5. Are the bucket/scope/collection names and tenant/type filters accurate?
 
-**Một derived query nằm về mặt cú pháp trong method `@Transactional` chưa tự chứng minh nó là transactional SQL++.**
+**A derived query syntactically located inside a `@Transactional` method does not prove itself to be transactional SQL++.**
 
-### 15.1. `@Query` không tự giải quyết vấn đề context
+### 15.1. `@Query` Does Not Solve the Context Problem Automatically
 
 ```java
 import org.springframework.data.couchbase.repository.Query;
@@ -725,30 +725,30 @@ import org.springframework.data.couchbase.repository.Query;
 List<Account> findOpenAccounts(String tenantId, String status);
 ```
 
-Các macro `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` giúp mapping/type filter ở những phiên bản Spring Data hỗ trợ cú pháp này. **Chúng không phải annotation kích hoạt transaction**. Muốn query tham gia giao dịch, đường query phải đi qua API context hỗ trợ.
+The `#{#n1ql.selectEntity}` and `#{#n1ql.filter}` macros assist mapping/type filtering in Spring Data versions supporting this syntax. **They are not transaction-enabling annotations.** For a query to join a transaction, the query path must execute through a supported context API.
 
-### 15.2. SQL++ trong SDK transaction
+### 15.2. SQL++ Inside an SDK Transaction
 
-Couchbase Java SDK hỗ trợ query trong transaction qua API transaction-context ở các phiên bản hỗ trợ, ví dụ `ctx.query(...)`. Nó khác với gọi `cluster.query(...)` độc lập.
+The Couchbase Java SDK supports querying inside a transaction via a transaction-context API in supporting versions, e.g., `ctx.query(...)`. It differs from calling standalone `cluster.query(...)`.
 
 ```java
 cluster.transactions().run(ctx -> {
-    // Dùng ctx.get/ctx.replace/ctx.insert/ctx.remove cho KV.
-    // Nếu cần SQL++, dùng API ctx.query được SDK/server hỗ trợ.
+    // Use ctx.get/ctx.replace/ctx.insert/ctx.remove for KV.
+    // If SQL++ is needed, use the ctx.query API supported by SDK/server.
 });
 ```
 
-Các chi tiết về API, isolation, index và những statement được hỗ trợ phải được kiểm tra theo version. Không dùng `cluster.query(...)` trong callback và suy luận nó tự được gắn vào `ctx`.
+Details on API, isolation, indexes, and supported statements must be checked per version. Never call `cluster.query(...)` inside the callback assuming it automatically attaches to `ctx`.
 
-## 16. Quy tắc quota: ngay cả transactional count cũng cần đánh giá invariant
+## 16. Quota Rules: Even Transactional Counts Need Invariant Evaluation
 
-Giả sử tenant chỉ được có tối đa 100 reservation ACTIVE:
+Suppose a tenant may have at most 100 ACTIVE reservations:
 
 \[
 N_{\mathrm{ACTIVE}}(\text{tenant-a}) \le 100
 \]
 
-Mẫu dễ gặp:
+Common pattern:
 
 ```java
 long count = reservationRepository
@@ -759,30 +759,30 @@ if (count < 100) {
 }
 ```
 
-Hai request đồng thời có thể cùng thấy count = 99 rồi tạo hai reservation key khác nhau. Mức SQL++ scan consistency mạnh hơn không tự khóa khoảng trống giữa COUNT và INSERT.
+Two concurrent requests can both see `count = 99` and insert two reservations with distinct keys. A stronger SQL++ scan consistency level does not lock the gap between `COUNT` and `INSERT`.
 
-Ngay cả khi query và insert được thực hiện trong một transaction context, phải đánh giá **isolation và cách phát hiện conflict cho predicate trên tập**. Một thiết kế dùng chung **quota guard document** thường rõ ràng hơn:
+Even if the query and insert execute within a transaction context, evaluate **isolation and conflict detection for set predicates**. A design using a shared **quota guard document** is usually much clearer:
 
 ```text
 quota::tenant-a
   limit = 100
   occupied = 99
 
-Trong một transaction:
-  đọc quota::tenant-a
-  kiểm tra occupied < limit
-  tăng occupied
+Inside a transaction:
+  read quota::tenant-a
+  check occupied < limit
+  increment occupied
   insert reservation::R501
   commit
 ```
 
-Các request cùng tenant cạnh tranh trên một quota document, tạo điểm xung đột chung. Khi reservation hết hạn TTL, workflow phải tính đến việc giảm/đối soát quota; Couchbase không tự cập nhật guard document chỉ vì document khác expire.
+Requests for the same tenant contend on one quota document, creating a shared conflict point. When a reservation expires via TTL, the workflow must handle decrementing/reconciling the quota; Couchbase does not automatically update a guard document merely because another document expires.
 
-**Transaction API bảo vệ các mutation tham gia, nhưng bất biến nghiệp vụ vẫn phải được mô hình hóa đúng.**
+**The transaction API protects participating mutations, but the business invariant must still be modeled properly.**
 
-## 17. Lệnh SDK trực tiếp có thể thoát Spring-managed transaction
+## 17. Direct SDK Calls Can Escape a Spring-Managed Transaction
 
-Khi ứng dụng dùng Spring Data repository nhưng có thêm một lời gọi SDK:
+When an application uses a Spring Data repository alongside a direct SDK call:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -796,9 +796,9 @@ public void unsafeMixedWorkflow() {
 }
 ```
 
-Đoạn code này là **mẫu không nên dùng** khi cần atomicity: `sdkCollection.upsert` là lời gọi KV SDK trực tiếp và **không được mặc định** tham gia Spring-managed transaction chỉ vì method có annotation.
+This code is an **anti-pattern** when atomicity is needed: `sdkCollection.upsert` is a direct SDK KV call and **does not by default** join a Spring-managed transaction just because the method has an annotation.
 
-Trong Couchbase Java SDK, các operation thực sự tham gia SDK transaction được biểu diễn rõ qua `ctx`:
+In the Couchbase Java SDK, operations that actually join an SDK transaction are expressed explicitly via `ctx`:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -829,23 +829,23 @@ public void suspendTwoSdk(
 }
 ```
 
-Trong ví dụ này, mọi KV mutation thuộc **cùng SDK transaction context**. Tuy nhiên, SDK làm việc trực tiếp với `JsonObject`; nó **không tự áp dụng** mọi Spring Data converter, annotation và mapping của entity `Account`.
+In this example, all KV mutations belong to **the same SDK transaction context**. However, the SDK works directly with `JsonObject`; it **does not automatically apply** Spring Data converters, annotations, and `Account` entity mapping.
 
-### 17.1. Có thể trộn Spring Data operations trong SDK callback không?
+### 17.1. Can Spring Data Operations Be Mixed Inside an SDK Callback?
 
-Một số dòng Spring Data Couchbase có cơ chế transaction integration cho phép các Spring Data operations **được hỗ trợ** tham gia context SDK. Nhưng cần xác minh tính năng trong đúng API/version và cùng Couchbase infrastructure.
+Some Spring Data Couchbase lines provide transaction integration allowing **supported** Spring Data operations to participate in the SDK context. However, verify the capability in the exact API/version and on the same Couchbase infrastructure.
 
-Đừng dựa vào logic “đang nằm trong lambda” để kết luận một thao tác Repository/Template/SDK bất kỳ thuộc cùng context. Cách an toàn là **chọn một đường API được tài liệu xác nhận cho từng use case**, rồi viết test rollback.
+Never rely on "being inside the lambda" to conclude an arbitrary Repository/Template/SDK operation shares the same context. The safe path is to **choose one documented, verified API path per use case**, then write a rollback test.
 
-### 17.2. Không tạo một cluster khác giữa transaction
+### 17.2. Do Not Create a Different Cluster Mid-Transaction
 
-Nếu repository dùng cluster đã cấu hình bởi Spring còn custom SDK adapter tạo cluster mới và trỏ bucket khác, chúng có thể không chia sẻ transaction infrastructure. Một method vẫn có thể đọc/ghi được tài liệu nhưng **không bảo vệ đúng tập document**.
+If the repository uses the Spring-configured cluster while a custom SDK adapter builds a new cluster pointing to another bucket, they may not share transaction infrastructure. A method may still read/write documents without errors yet **fail to protect the intended document set**.
 
-Dùng dependency injection, quản lý lifecycle cluster, chọn namespace theo cấu hình tin cậy và kiểm tra context propagation.
+Use dependency injection, manage cluster lifecycle centrally, select namespaces from trusted configuration, and verify context propagation.
 
-## 18. Spring proxy, self-invocation và transaction boundary
+## 18. Spring Proxy, Self-Invocation, and Transaction Boundaries
 
-Một method transactional thường phải được **gọi qua Spring AOP proxy**:
+A transactional method typically must be **invoked through a Spring AOP proxy**:
 
 ```java
 @Service
@@ -868,9 +868,9 @@ public class TransferEntryPoint {
 }
 ```
 
-Caller inject Spring bean `TransferService`, nên lời gọi có cơ hội đi qua transaction advice.
+The caller injects the `TransferService` Spring bean, allowing the call to pass through transaction advice.
 
-Ngược lại:
+Conversely:
 
 ```java
 @Service
@@ -882,26 +882,26 @@ public class WrongBoundary {
 
     @Transactional(transactionManager = "couchbaseTransactionManager")
     public void transferInternal() {
-        // Annotation có thể không được proxy intercept.
+        // Annotation may not be intercepted by proxy.
     }
 }
 ```
 
-Với proxy-based Spring AOP mặc định, `this.transferInternal()` đi thẳng vào target, **bỏ qua proxy**. Một object được tạo qua `new WrongBoundary()` cũng không được Spring quản lý.
+With default proxy-based Spring AOP, `this.transferInternal()` goes directly to the target, **bypassing the proxy**. An object created via `new WrongBoundary()` is not Spring-managed either.
 
-Những bẫy khác:
+Other traps:
 
-- `private` method hoặc `final` method/class không được intercept như kỳ vọng.
-- Gọi method giao dịch trong constructor hoặc `@PostConstruct`.
-- `@Async`/thread mới làm thay đổi context và thời điểm thực thi.
-- Gọi repository operations ngoài method transactional rồi mong chúng cùng commit.
-- Bắt/nuốt exception khiến callback trả về bình thường.
+- `private` methods or `final` methods/classes are not intercepted as expected.
+- Calling a transactional method inside a constructor or `@PostConstruct`.
+- `@Async`/new threads change execution context and timing.
+- Calling repository operations outside the transactional method expecting them to commit together.
+- Catching/swallowing exceptions so the callback returns normally.
 
-Ranh giới giao dịch nên nằm ở **public application-service method** đại diện cho một use case, không nhất thiết là mọi method repository.
+Transaction boundaries should sit on **public application-service methods** representing a use case, not necessarily every repository method.
 
-## 19. Reactive Repository và Reactive Template
+## 19. Reactive Repository and Reactive Template
 
-Spring Data Couchbase có API reactive, ví dụ `ReactiveCouchbaseRepository` và `ReactiveCouchbaseTemplate`.
+Spring Data Couchbase provides reactive APIs, such as `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate`.
 
 ```java
 package com.example.loyalty;
@@ -913,9 +913,9 @@ public interface ReactiveAccountRepository
 }
 ```
 
-Khi method trả `Mono` hoặc `Flux`, publisher có thể chỉ thực thi khi được **subscribe**. Không thể bê nguyên giả định về thread/context từ imperative sang reactive.
+When a method returns `Mono` or `Flux`, the publisher may only execute when **subscribed**. You cannot copy imperative thread/context assumptions straight into reactive code.
 
-### 19.1. Phối hợp publisher không có nghĩa transaction
+### 19.1. Coordinating Publishers Does Not Mean a Transaction
 
 ```java
 Mono<Void> workflow = Mono.when(
@@ -924,13 +924,13 @@ Mono<Void> workflow = Mono.when(
 );
 ```
 
-`Mono.when` phối hợp hai publisher, **không tự tạo transaction**. Nếu một mutation đã hoàn tất còn mutation kia lỗi, không có bảo đảm tự rollback, nhất là nếu chúng không được thực thi trong một reactive transaction context.
+`Mono.when` coordinates two publishers; **it does not create a transaction**. If one mutation completes while the other fails, there is no automatic rollback guarantee, especially if they are not executed within a reactive transaction context.
 
-### 19.2. Reactive transaction phải dùng cơ chế được hỗ trợ
+### 19.2. Reactive Transactions Must Use a Supported Mechanism
 
-Ở những dòng Spring Data Couchbase tích hợp reactive transactions, có `CouchbaseTransactionalOperator` và khả năng interception phù hợp cho reactive service method.
+In Spring Data Couchbase lines integrating reactive transactions, `CouchbaseTransactionalOperator` and appropriate interception for reactive service methods are available.
 
-Một ví dụ về ý tưởng:
+Conceptual example:
 
 ```java
 import org.springframework.data.couchbase.transaction.CouchbaseTransactionalOperator;
@@ -953,19 +953,19 @@ public Flux<Account> suspendOne(
 }
 ```
 
-Đây là mẫu để **minh họa phạm vi transaction operator**. Chữ ký `execute`, kiểu kết quả, reactive transaction manager và các operations được hỗ trợ **phải kiểm tra theo phiên bản**; không sao chép một snippet từ phiên bản khác rồi coi nó là hợp đồng.
+This snippet **illustrates the transaction operator scope**. Exact `execute` signatures, return types, reactive transaction manager, and supported operations **must be verified per version**; never copy a snippet from another version treating it as a contract.
 
-Đối với nhiều document, mọi publisher cần thiết phải nằm **trong cùng scope được operator quản lý**. Không tự subscribe một nhánh ở service khác hoặc gọi `block()` tùy tiện trong event loop.
+For multiple documents, all required publishers must reside **inside the same scope managed by the operator**. Do not subscribe to one branch in another service or arbitrarily call `block()` on an event loop.
 
-### 19.3. Reactive không mở rộng tập hỗ trợ API
+### 19.3. Reactive Does Not Broaden the Supported API Set
 
-Chuyển từ imperative Repository sang Reactive Template không tự làm `findByQuery` hoặc SQL++ statement ngoài context trở nên transactional. Phải kiểm tra **đúng reactive operation**, hạ tầng, transaction manager và giới hạn SDK.
+Switching from imperative Repository to Reactive Template does not automatically make `findByQuery` or out-of-context SQL++ statements transactional. Check the **exact reactive operations**, infrastructure, transaction manager, and SDK limits.
 
-Đồng thời, retry/resubscribe có thể làm mutation thực thi lại; dùng idempotency key và phân loại lỗi rõ ràng.
+Also, retry/resubscribe can cause mutations to re-execute; use idempotency keys and clear error classification.
 
-## 20. `@Version`, CAS và lỗi đồng thời
+## 20. `@Version`, CAS, and Concurrency Errors
 
-Giả sử hai request cùng đọc A101 với CAS ban đầu `v1`:
+Suppose two requests both read A101 with initial CAS `v1`:
 
 ```mermaid
 sequenceDiagram
@@ -977,37 +977,37 @@ sequenceDiagram
     Y->>DB: findById(A101)
     DB-->>Y: points=150, CAS=v1
     X->>DB: save(points=130, CAS=v1)
-    DB-->>X: Thành công, CAS mới
+    DB-->>X: Success, new CAS
     Y->>DB: save(points=140, CAS=v1)
     DB--xY: Optimistic locking conflict
 ```
 
-`@Version` giúp phát hiện bản cũ trong những operation Spring Data hỗ trợ CAS. Nhưng:
+`@Version` helps detect stale copies in CAS-supported Spring Data operations. However:
 
-- CAS **không** tự đảo mutation trên B khi ghi A thành công.
-- Một transaction có cách phát hiện conflict/retry riêng theo SDK và manager.
-- Không tự tăng `version` bằng số học.
-- Khi nhận conflict, đọc lại trạng thái rồi **tính lại nghiệp vụ**, không retry vô hạn với object mang CAS cũ.
-- Đối với chuyển điểm, retry nguyên request còn phải kiểm tra **transferId/idempotency** để tránh chuyển hai lần.
+- CAS **does not** automatically revert a mutation on B when A's write succeeded.
+- A transaction has its own conflict/retry detection per SDK and manager.
+- Do not increment `version` arithmetically.
+- Upon conflict, re-read state and **recompute business logic**, rather than retrying infinitely with an object holding stale CAS.
+- For points transfers, retrying the entire request must also check **`transferId`/idempotency** to avoid transferring twice.
 
-Đặc biệt khi kết hợp SDK trực tiếp và entity Spring Data, một SDK mutation có thể đổi CAS khiến object `Account` đọc trước đó trở nên stale. Phải đọc lại hoặc dùng đúng transaction API.
+Especially when mixing direct SDK calls and Spring Data entities, an SDK mutation can alter CAS and render a previously read `Account` object stale. Re-read or use the proper transaction API.
 
-## 21. Commit, rollback, exception và kết quả không rõ
+## 21. Commit, Rollback, Exceptions, and Ambiguous Outcomes
 
-### 21.1. Exception không tự đồng nghĩa rollback tất cả
+### 21.1. An Exception Does Not Automatically Mean Everything Rolled Back
 
-Một method service có `@Transactional` có thể thất bại vì:
+A `@Transactional` service method can fail due to:
 
-- Exception nghiệp vụ trước bất kỳ mutation nào.
-- Xung đột CAS/transaction conflict.
-- Lỗi giữa các mutation.
-- Query thiếu index hoặc timeout.
-- Lỗi RBAC/metadata.
-- Timeout/mất phản hồi ở **giai đoạn commit**.
+- A business exception before any mutation.
+- A CAS conflict or transaction conflict.
+- An error between mutations.
+- A missing-index query error or timeout.
+- An RBAC/metadata error.
+- A timeout/lost response during **the commit phase**.
 
-Chỉ khi có transaction context thực sự và outcome được xác định, chúng ta mới có thể nói điều gì đã commit hoặc abort. **Một exception đơn lẻ không chứng minh mọi thao tác đã rollback**, đặc biệt với timeout ở giai đoạn commit.
+Only when a real transaction context exists and the outcome is determined can we state what committed or aborted. **A single exception does not prove all operations rolled back**, especially with timeouts during commit.
 
-### 21.2. Không nuốt exception sau mutation đầu
+### 21.2. Do Not Swallow Exceptions After the First Mutation
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -1017,82 +1017,82 @@ public void unsafeTransfer() {
         accounts.save(target);
     } catch (RuntimeException ex) {
         logger.warn("Partial failure?", ex);
-        // Sai: callback/method có thể kết thúc bình thường.
+        // Wrong: callback/method may exit normally.
     }
 }
 ```
 
-Nếu framework coi method hoàn thành bình thường, trạng thái có thể không đúng kỳ vọng. Một số transaction SDK có cơ chế tự đánh dấu lỗi; tuy nhiên, **không nên xây bảo đảm nghiệp vụ trên hành vi lỗi mơ hồ**. Phân loại và truyền tín hiệu lỗi/abort theo API hỗ trợ.
+If the framework sees the method finish normally, the state may not match expectations. Some transaction SDKs have mechanisms to auto-mark failure; however, **never build business guarantees on ambiguous error behavior**. Classify and propagate error/abort signals per supported API.
 
-Các thuộc tính `rollbackFor`/`noRollbackFor` của `@Transactional` cần kiểm tra theo Spring Data Couchbase version vì callback-based manager có thể không áp dụng hoàn toàn như JPA manager. Đừng dùng quy tắc exception JPA làm bằng chứng cho Couchbase rollback.
+`@Transactional` attributes `rollbackFor`/`noRollbackFor` must be checked per Spring Data Couchbase version because callback-based managers may not apply them identically to JPA managers. Do not use JPA exception rules as evidence for Couchbase rollback behavior.
 
-### 21.3. Commit ambiguous
+### 21.3. Ambiguous Commits
 
-Khi mất phản hồi trong giai đoạn commit, caller có thể không biết transaction đã hoàn tất hay chưa. Với phép chuyển điểm, retry mù quáng có nguy cơ **trừ và cộng thêm một lần**.
+When connectivity drops during commit, the caller may not know whether the transaction completed. For a points transfer, blind retries risk **deducting and crediting a second time**.
 
-Một thiết kế production cần:
+A production design needs:
 
 ```text
 transferId = transfer::tenant-a::T9001
 
-COMMITTED: kết quả được xác nhận
-REJECTED: điều kiện nghiệp vụ không đạt
-UNKNOWN: kết quả commit chưa rõ, phải đối soát
+COMMITTED: outcome confirmed
+REJECTED: business condition not met
+UNKNOWN: commit outcome unclear, must reconcile
 ```
 
-Dùng transferId ổn định và một dấu vết/idempotency record được bảo vệ tại thời điểm mutation. Không chỉ dựa vào `existsById(transferId)` trước khi ghi, vì hai request có thể đồng thời thấy key chưa tồn tại.
+Use a stable `transferId` and a trace/idempotency record protected at mutation time. Do not rely solely on `existsById(transferId)` before writing, as two requests can concurrently see the key absent.
 
-### 21.4. Side effect ngoài transaction
+### 21.4. External Side Effects Outside the Transaction
 
-Không gửi email, gọi payment gateway hoặc phát message không idempotent **bên trong callback có thể được retry**. Các side effect này không tự rollback theo Couchbase. Cân nhắc outbox/saga và consumer idempotent nếu chúng cần theo sau một commit.
+Never send emails, call payment gateways, or emit non-idempotent messages **inside a retryable callback**. Those side effects do not roll back with Couchbase. Consider outbox/sagas and idempotent consumers if they must follow a commit.
 
-## 22. TTL, namespace, index và transaction metadata
+## 22. TTL, Namespaces, Indexes, and Transaction Metadata
 
 ### 22.1. TTL
 
-Một reservation có TTL có thể hết hạn trong lúc workflow khác đang cập nhật quota. Couchbase không tự giảm counter/quota document khác khi document hết hạn. Nếu bất biến cần số lượng chính xác, phải thiết kế xử lý expiration và đối soát.
+A reservation with a TTL can expire while another workflow is updating quota. Couchbase does not automatically decrement another counter/quota document when a document expires. If an invariant requires exact counts, design expiration handling and reconciliation.
 
-Các operation ghi có thể giữ, cập nhật hoặc đặt lại TTL tùy API/tùy chọn. Không giả định `repository.save`, Template replace và SDK upsert luôn áp dụng cùng chính sách expiration.
+Write operations may preserve, update, or reset TTL depending on the API/options. Do not assume `repository.save`, Template replace, and SDK upsert always apply the same expiration policy.
 
-### 22.2. Bucket/scope/collection
+### 22.2. Bucket/Scope/Collection
 
-Transaction chỉ bảo vệ **đúng những document mà các operation thực sự truy cập**. Key giống nhau ở hai collection khác nhau là hai document độc lập.
+A transaction protects **only the exact documents the operations actually access**. Identical keys in two different collections are two independent documents.
 
-Cần kiểm tra:
+Verify:
 
-- Account repository và Template có cùng bucket `appdata` không?
-- Mapping `@Scope("loyalty")`/`@Collection("accounts")` có được áp dụng không?
-- SDK adapter có dùng `bucket.scope("loyalty").collection("accounts")` hay vô tình dùng `defaultCollection()`?
-- Khi có archive/guard/transfer collection khác, manager có quyền và transaction API hỗ trợ truy cập không?
+- Do the account repository and Template share the same `appdata` bucket?
+- Are `@Scope("loyalty")`/`@Collection("accounts")` mappings applied?
+- Does an SDK adapter use `bucket.scope("loyalty").collection("accounts")` or accidentally use `defaultCollection()`?
+- When another archive/guard/transfer collection is involved, does the manager have permissions and does the transaction API support accessing it?
 
-### 22.3. Index SQL++
+### 22.3. SQL++ Indexes
 
-`findById` theo key thường không cần secondary index. `findByTenantIdAndStatus` cần một con đường SQL++ Query/Index phù hợp. Transaction không tự tạo index và không bảo đảm query không phải chờ secondary index.
+Key-based `findById` generally does not need a secondary index. `findByTenantIdAndStatus` requires a proper SQL++ Query/Index path. Transactions do not auto-create indexes and do not guarantee queries never wait on secondary indexes.
 
-`REQUEST_PLUS` là tùy chọn scan consistency cho query, **không phải lệnh bắt đầu transaction**.
+`REQUEST_PLUS` is a query scan consistency option, **not a command to start a transaction**.
 
-### 22.4. ATR, timeout và durability
+### 22.4. ATR, Timeouts, and Durability
 
-Couchbase transactions sử dụng metadata như **Active Transaction Record (ATR)**. Transaction cần quyền phù hợp trên dữ liệu nghiệp vụ và metadata. Timeout, durability, cleanup, network và topology có ảnh hưởng tới khả năng commit/abort.
+Couchbase transactions use metadata such as the **Active Transaction Record (ATR)**. Transactions require appropriate permissions on both business data and metadata. Timeouts, durability, cleanup, networking, and topology all affect commit/abort behavior.
 
-Một bài kiểm thử chỉ kiểm tra `repository.findById` hoạt động không chứng minh transaction metadata đã được cấu hình đúng.
+A test checking only that `repository.findById` works does not prove transaction metadata is properly configured.
 
-## 23. Integration test: chứng minh một operation đã tham gia transaction
+## 23. Integration Test: Proving an Operation Joined a Transaction
 
-Một test đúng cho nghiệp vụ chuyển điểm cần tạo lỗi **sau mutation đầu tiên**, rồi xác minh **không có trạng thái hoàn tất một phần**.
+A proper test for a points transfer must inject an error **after the first mutation**, then verify **no partially completed state exists**.
 
-### 23.1. Tạo fixture độc lập
+### 23.1. Create an Isolated Fixture
 
 ```text
 account::tenant-a::A101  rewardPoints = 150
 account::tenant-a::A102  rewardPoints = 50
 ```
 
-Dùng cluster thử nghiệm có server/SDK transaction support, bucket/scope/collection tồn tại và quyền metadata phù hợp. Mỗi test phải reset fixture để không phụ thuộc test khác.
+Use a test cluster with server/SDK transaction support, existing bucket/scope/collection, and proper metadata permissions. Each test must reset fixtures so it does not depend on other tests.
 
-### 23.2. Test method chủ động abort
+### 23.2. Test Method Intentionally Aborting
 
-Ví dụ bổ sung trong `TransferService` chỉ dành cho test:
+Supplemental example in `TransferService` strictly for testing:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -1101,7 +1101,7 @@ public void subtractThenFail(String sourceKey, long amount) {
             .orElseThrow();
 
     if (amount <= 0 || source.getRewardPoints() < amount) {
-        throw new IllegalArgumentException("Không đủ điểm");
+        throw new IllegalArgumentException("Insufficient points");
     }
 
     source.setRewardPoints(
@@ -1109,14 +1109,14 @@ public void subtractThenFail(String sourceKey, long amount) {
 
     accounts.save(source);
 
-    // Giả lập lỗi sau mutation đầu tiên.
+    // Simulate failure after the first mutation.
     throw new IllegalStateException("FORCED_ABORT_TEST_ONLY");
 }
 ```
 
-Chỉ đưa method này vào test fixture hoặc môi trường thử nghiệm; **không cung cấp public endpoint gây lỗi trên production**.
+Include this method only in test fixtures or test environments; **never expose a failure-inducing public endpoint in production**.
 
-### 23.3. Integration test gọi qua proxy
+### 23.3. Integration Test Calling Through the Proxy
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1155,103 +1155,103 @@ class TransferTransactionIntegrationTest {
 }
 ```
 
-Test này chỉ có ý nghĩa nếu dữ liệu ban đầu đã được tạo trong fixture cô lập. Nó xác nhận **lời gọi đang test không commit mutation nguồn khi giao dịch bị abort**; chưa chứng minh mọi `@Query`, `saveAll` hoặc SDK call khác cũng tham gia transaction.
+This test is only meaningful if the initial data was created in an isolated fixture. It confirms **the tested call does not commit the source mutation when the transaction aborts**; it does not yet prove every `@Query`, `saveAll`, or other SDK call also joins the transaction.
 
-### 23.4. Cần thêm test cho Template và trộn API
+### 23.4. Add Tests for Template and Mixed APIs
 
-- Thực hiện `findById`/`replaceById` hai lần qua Template, throw sau lần replace đầu.
-- Nếu trộn Repository + Template, throw sau khi một bên stage mutation; xác minh không có commit một phần.
-- Thử `insertById` một document mới và một mutation khác, abort ở bước sau; key mới không được công bố là đã tạo thành công.
-- Thử remove-by-ID trong transaction rồi abort; document phải còn sau khi kết quả abort được xác định.
-- Thử `saveAll` hoặc bulk API **riêng** nếu use case production cần dùng chúng trong transaction.
-- Nếu dùng `@Query` hay `findByQuery` trong giao dịch, phải kiểm thử SQL++ context và index riêng.
-- Gây conflict đồng thời và kiểm tra invariant sau khi tất cả tác vụ hoàn tất.
+- Execute `findById`/`replaceById` twice via Template, throwing after the first replace.
+- If mixing Repository + Template, throw after one side stages a mutation; verify no partial commit.
+- Test `insertById` of a new document alongside another mutation, aborting at the next step; the new key must not be published as created.
+- Test remove-by-ID in a transaction then abort; the document must remain once abort is confirmed.
+- Test `saveAll` or bulk APIs **separately** if production use cases need them inside a transaction.
+- If using `@Query` or `findByQuery` in a transaction, test the SQL++ context and indexes separately.
+- Induce concurrent conflicts and verify invariants after all tasks finish.
 
-**Không chỉ kiểm tra bean transaction manager đã tồn tại**; bằng chứng quan trọng là thay đổi dữ liệu thật sau commit/abort.
+**Do not check only that the transaction manager bean exists**; the decisive proof is real data state after commit/abort.
 
-## 24. Bảng chẩn đoán nhanh
+## 24. Quick Diagnostic Table
 
-| Hiện tượng | Khả năng nguyên nhân | Cần làm |
+| Symptom | Possible Cause | Action to Take |
 | --- | --- | --- |
-| `@Transactional` có nhưng ghi một phần | Method không qua proxy, manager sai hoặc operation ngoài context | Kiểm tra call path, manager và test abort |
-| `save` Repository tham gia nhưng `@Query` không | Đường KV và SQL++ có transaction support khác nhau | Kiểm tra transactional query của version |
-| `saveAll` lỗi giữa batch và còn document đã ghi | Không có transaction hoặc bulk API không tham gia context như mong đợi | Kiểm tra từng mutation, đổi cách triển khai |
-| `findById` hoạt động nhưng derived query lỗi | Thiếu secondary index hoặc Query Service | Tạo index đúng collection, chạy `EXPLAIN` |
-| Template đọc/ghi document khác Repository | Sai bucket/scope/collection hoặc client factory | Kiểm tra mapping/keyspace/wiring |
-| SDK `upsert` vẫn commit khi Spring transaction abort | SDK call độc lập ngoài context | Dùng `ctx` hoặc integration được hỗ trợ |
-| `@Version` conflict | CAS của entity đã cũ | Đọc lại và tính lại thay đổi nếu retry an toàn |
-| Hai request vẫn vượt quota | Predicate count không được bảo vệ ở mức invariant | Dùng guard/counter document và transaction |
-| Reactive `Mono.when` chỉ ghi một phần | Không có reactive transaction context | Dùng operator/manager hỗ trợ và test |
-| Callback gửi email hai lần | Transaction retry hoặc application retry | Outbox/idempotency |
-| Timeout khi commit | Outcome có thể chưa rõ | Đối soát theo transferId |
-| Giao dịch lỗi dù KV CRUD chạy | SDK/version/metadata RBAC/ATR/timeout không phù hợp | Kiểm tra cluster và cấu hình transaction |
-| `deleteAll()` tác động quá rộng | Phạm vi repository hoặc điều kiện không được kiểm soát | Giới hạn keyspace/tenant và preflight |
-| SQL++ query chưa thấy document vừa ghi | Index/scan consistency | Chọn consistency phù hợp, không nhầm atomicity |
-| TTL làm sai số quota | Expiration không cập nhật guard document | Xây reconciliation/expiry workflow |
+| `@Transactional` present yet partial write occurs | Method bypassed proxy, wrong manager, or out-of-context operation | Check call path, manager, and abort test |
+| Repository `save` joins yet `@Query` does not | KV and SQL++ paths have different transaction support | Verify transactional query support in your version |
+| `saveAll` fails mid-batch leaving written docs | No transaction or bulk API did not join context as expected | Check individual mutations, change implementation |
+| `findById` works yet derived query fails | Missing secondary index or Query Service | Create index on exact collection, run `EXPLAIN` |
+| Template reads/writes different doc than Repository | Wrong bucket/scope/collection or client factory | Check mapping/keyspace/wiring |
+| SDK `upsert` still commits when Spring transaction aborts | Standalone SDK call outside context | Use `ctx` or supported integration |
+| `@Version` conflict | Entity CAS is stale | Re-read and recompute change if retry is safe |
+| Two requests still exceed quota | Count predicate not protected at invariant level | Use guard/counter document and transaction |
+| Reactive `Mono.when` writes partially | No reactive transaction context | Use supported operator/manager and test |
+| Callback sends email twice | Transaction retry or application retry | Outbox/idempotency |
+| Timeout during commit | Outcome may be unknown | Reconcile by `transferId` |
+| Transactions fail while KV CRUD works | Incompatible SDK/version/metadata RBAC/ATR/timeout | Check cluster and transaction config |
+| `deleteAll()` affects too broadly | Uncontrolled repository scope or conditions | Constrain keyspace/tenant and preflight |
+| SQL++ query misses just-written doc | Index/scan consistency | Choose suitable consistency, do not confuse with atomicity |
+| TTL skews quota count | Expiration does not update guard document | Build reconciliation/expiry workflow |
 
-## 25. Bài thực hành
+## 25. Hands-On Exercises
 
-Chuẩn bị Couchbase thử nghiệm tại `appdata.loyalty.accounts` với hai account A101 = 150 và A102 = 50.
+Prepare a test Couchbase instance at `appdata.loyalty.accounts` with two accounts A101 = 150 and A102 = 50.
 
-**Bài 1 — Phân loại API.** Tạo bảng từ chính code của bạn: `findById`, `save`, `deleteById`, `saveAll`, `countBy...`, Template `replaceById`, `findByQuery` và SDK `collection.upsert`. Đánh dấu KV, SQL++, bulk hoặc SDK trực tiếp.
+**Exercise 1 — Classify APIs.** Create a table from your own code: `findById`, `save`, `deleteById`, `saveAll`, `countBy...`, Template `replaceById`, `findByQuery`, and SDK `collection.upsert`. Label KV, SQL++, bulk, or direct SDK.
 
-**Bài 2 — Bật manager.** Xác minh ứng dụng có bean `couchbaseTransactionManager`/manager phù hợp theo phiên bản, và `TransferService.transfer` được gọi qua Spring proxy.
+**Exercise 2 — Enable Manager.** Verify the application has the appropriate `couchbaseTransactionManager`/manager bean for your version, and `TransferService.transfer` is called through a Spring proxy.
 
-**Bài 3 — Repository transaction.** Viết service chuyển 40 điểm qua `findById`/`save`. Kiểm tra invariant 110 + 90 = 200 sau commit.
+**Exercise 3 — Repository Transaction.** Write a service transferring 40 points via `findById`/`save`. Verify invariant 110 + 90 = 200 after commit.
 
-**Bài 4 — Abort có chủ ý.** Ném exception sau lần `save` thứ nhất. Xác minh A101 vẫn 150 và A102 vẫn 50 sau abort.
+**Exercise 4 — Intentional Abort.** Throw an exception after the first `save`. Verify A101 remains 150 and A102 remains 50 after abort.
 
-**Bài 5 — Template transaction.** Thay đường thao tác bằng `findById`/`replaceById` của `CouchbaseTemplate`. Lặp lại test abort.
+**Exercise 5 — Template Transaction.** Replace the operation path with `CouchbaseTemplate`'s `findById`/`replaceById`. Repeat the abort test.
 
-**Bài 6 — Mixed operations.** Đọc qua Repository, replace qua Template. Xác minh cùng context và cùng collection.
+**Exercise 6 — Mixed Operations.** Read via Repository, replace via Template. Verify shared context and shared collection.
 
-**Bài 7 — Bulk.** Dùng `saveAll` với ba account thử nghiệm; thiết kế lỗi một phần tử và kiểm tra behavior ở ngoài và trong transaction context hỗ trợ.
+**Exercise 7 — Bulk.** Use `saveAll` with three test accounts; engineer a single-item error and check behavior outside and inside a supported transaction context.
 
-**Bài 8 — SQL++.** Gọi derived query `findByTenantIdAndStatus` và dùng `EXPLAIN`; thử query trong context theo API được hỗ trợ. Chỉ ra sự khác biệt với KV `findById`.
+**Exercise 8 — SQL++.** Invoke derived query `findByTenantIdAndStatus` and run `EXPLAIN`; test in-context querying per supported API. Point out differences vs. KV `findById`.
 
-**Bài 9 — SDK trực tiếp.** Viết một mẫu cố ý gọi `collection.upsert` giữa hai thao tác Spring Data, chứng minh vì sao không thể tuyên bố atomicity cho toàn workflow. Viết lại bằng SDK `ctx` khi phù hợp.
+**Exercise 9 — Direct SDK.** Write a snippet intentionally calling `collection.upsert` between two Spring Data calls, proving why atomicity cannot be claimed for the whole workflow. Rewrite using SDK `ctx` where appropriate.
 
-**Bài 10 — CAS.** Hai request cùng đọc A101, một request ghi trước. Quan sát optimistic locking conflict với `@Version` và giải thích vì sao nó không thay transaction hai account.
+**Exercise 10 — CAS.** Have two requests read A101 simultaneously, one writing first. Observe the optimistic locking conflict with `@Version` and explain why it does not replace a two-account transaction.
 
-**Bài 11 — Quota.** Cho hai request cùng count 99 reservation và thêm document riêng. Thiết kế quota guard và transaction để bảo vệ limit 100.
+**Exercise 11 — Quota.** Have two requests count 99 reservations simultaneously and insert separate documents. Design a quota guard and transaction to enforce the limit of 100.
 
-**Bài 12 — Reactive.** So sánh `Mono.when` với transaction operator Couchbase. Thử thất bại sau mutation thứ nhất và kiểm tra kết quả bằng subscription thật.
+**Exercise 12 — Reactive.** Compare `Mono.when` with the Couchbase transaction operator. Test failure after the first mutation and verify results via real subscription.
 
-**Bài 13 — Idempotency.** Tạo `transferId` ổn định, mô phỏng client timeout và gửi lại cùng yêu cầu. Chứng minh điểm không bị chuyển hai lần.
+**Exercise 13 — Idempotency.** Create a stable `transferId`, simulate a client timeout, and resend the same request. Prove points are not transferred twice.
 
-**Bài 14 — Vận hành.** Ghi nhận các giới hạn thật: timeout, quyền metadata, CAS conflict, số document transaction, chỉ mục và phạm vi keyspace.
+**Exercise 14 — Operations.** Record real limits: timeouts, metadata permissions, CAS conflicts, transaction document counts, indexes, and keyspace boundaries.
 
-Chỉ thực hiện trên dữ liệu thử nghiệm có thể tạo lại. Không cố tình xóa, phá index hoặc làm gián đoạn giao dịch production.
+Practice only on recreatable test data. Never intentionally delete data, drop indexes, or disrupt production transactions.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Vì sao phương thức có khả năng tham gia transaction không có nghĩa lời gọi hiện tại đang tham gia transaction?
-2. Ba điều kiện tối thiểu để bảo vệ một bất biến nhiều document là gì?
-3. `repository.findById` thường dùng đường truy cập nào, và khác derived `findByStatus` ở điểm nào?
-4. Vì sao `saveAll` không đồng nghĩa all-or-nothing nếu không có transaction context?
-5. Khi nào Template `insertById` thích hợp hơn `save`?
-6. `@Version Long` giúp điều gì và không giúp điều gì?
-7. Tại sao `@Query` được đặt trong interface Repository không tự kích hoạt transactional SQL++?
-8. `REQUEST_PLUS` có thay thế transaction context hay không?
-9. Điều gì xảy ra nếu repository dùng `loyalty.accounts` còn SDK adapter dùng default collection?
-10. Vì sao `collection.upsert` SDK trực tiếp có thể thoát Spring-managed transaction?
-11. `ctx.get`/`ctx.replace` khác lời gọi SDK KV thông thường ở đâu?
-12. Khi nào có thể kết hợp Repository và Template trong một service transactional?
-13. Vì sao `this.transfer()` có thể bỏ qua `@Transactional`?
-14. Khi có Couchbase và JPA managers, vì sao nên chọn manager rõ ràng?
-15. Vì sao đếm 99 reservation rồi insert thêm có thể vượt quota dưới concurrency?
-16. Lệnh `deleteAll()` có tự giới hạn theo tenant của người gọi không?
-17. `Mono.when(saveA, saveB)` có bảo đảm atomic commit không?
-18. Vì sao email không nên được gửi trong transaction callback có thể retry?
-19. Timeout ở giai đoạn commit có chứng minh transaction đã rollback không?
-20. Test “bean manager tồn tại” khác gì với test gây lỗi sau mutation đầu tiên?
-21. Nếu test Repository pass nhưng Template chưa test, có được kết luận Template operation khác cũng transactional không?
-22. Khi nào nên chọn batch có checkpoint thay vì giao dịch khổng lồ?
+1. Why does a method being capable of joining a transaction not mean the current call is actually participating in a transaction?
+2. What are the three minimum conditions to protect a multi-document invariant?
+3. Which access path does `repository.findById` typically use, and how does it differ from derived `findByStatus`?
+4. Why does `saveAll` not equate to all-or-nothing without a transaction context?
+5. When is Template `insertById` more appropriate than `save`?
+6. What does `@Version Long` help with, and what does it not help with?
+7. Why does placing `@Query` on a Repository interface not automatically trigger transactional SQL++?
+8. Does `REQUEST_PLUS` replace a transaction context?
+9. What happens if the repository uses `loyalty.accounts` while the SDK adapter uses the default collection?
+10. Why can a direct SDK `collection.upsert` escape a Spring-managed transaction?
+11. How do `ctx.get`/`ctx.replace` differ from ordinary SDK KV calls?
+12. When can Repository and Template be combined inside a transactional service?
+13. Why can `this.transfer()` bypass `@Transactional`?
+14. When both Couchbase and JPA managers exist, why should the manager be specified explicitly?
+15. Why can counting 99 reservations and then inserting exceed the quota under concurrency?
+16. Does `deleteAll()` automatically scope to the caller's tenant?
+17. Does `Mono.when(saveA, saveB)` guarantee an atomic commit?
+18. Why shouldn't emails be sent inside a transaction callback that can retry?
+19. Does a timeout during commit prove the transaction rolled back?
+20. How does a "manager bean exists" test differ from a test that throws after the first mutation?
+21. If a Repository test passes while Template is untested, can you conclude another Template operation is also transactional?
+22. When should you choose a checkpointed batch instead of a massive transaction?
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Repository và Template không tự mang atomicity; chính transaction context được hỗ trợ mới quyết định nhóm thao tác có thể cùng commit.** Các đường KV đơn document như `findById`, `save`, `insertById`, `replaceById` hay `removeById` là những ứng viên quan trọng để xem xét; còn derived query, `@Query`, `findByQuery`, count, bulk và SDK trực tiếp cần kiểm tra riêng theo phiên bản và đường thực thi.
+**Repository and Template do not inherently carry atomicity; only a supported transaction context determines which group of operations can commit together.** Single-document KV paths like `findById`, `save`, `insertById`, `replaceById`, and `removeById` are the primary candidates to evaluate; derived queries, `@Query`, `findByQuery`, counts, bulk calls, and direct SDK calls must be verified individually by version and execution path.
 
-Khi dùng **`@Transactional`**, hãy xác minh method được gọi qua Spring proxy, manager Couchbase đúng, các operation cùng infrastructure, cùng keyspace và cùng context. **`@Version`/CAS** giúp phát hiện ghi đè stale document nhưng không thay thế giao dịch nhiều document. **SQL++ index/scan consistency** giải quyết việc tìm và quan sát dữ liệu, không tự tạo transaction. Trong reactive, chỉ phối hợp `Mono`/`Flux` cũng không bảo đảm all-or-nothing.
+When using **`@Transactional`**, verify that the method is called through a Spring proxy, the right Couchbase manager is used, and operations share the same infrastructure, keyspace, and context. **`@Version`/CAS** detects stale-document overwrites but does not replace multi-document transactions. **SQL++ indexes/scan consistency** address data lookup and visibility, not transactions. In reactive code, merely coordinating `Mono`/`Flux` does not guarantee all-or-nothing.
 
-Trước khi đưa một use case nhiều document vào production, cần kiểm thử **commit thành công, abort sau mutation đầu tiên, conflict đồng thời, retry/idempotency, metadata/RBAC và commit ambiguous**. Chỉ sau những xác minh này mới có thể khẳng định các thao tác Repository và Template cụ thể đang bảo vệ đúng bất biến nghiệp vụ.
+Before taking a multi-document use case to production, test **successful commits, abort after the first mutation, concurrent conflicts, retries/idempotency, metadata/RBAC, and ambiguous commits**. Only after these verifications can you confirm that specific Repository and Template operations genuinely protect your business invariant.

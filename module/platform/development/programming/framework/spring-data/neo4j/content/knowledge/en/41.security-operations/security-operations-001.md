@@ -1,115 +1,115 @@
-# Quản lý bí mật kết nối và quyền tài khoản cơ sở dữ liệu
+# Managing Connection Secrets and Database Account Privileges
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt authentication (xác thực) và authorization (phân quyền) khi Spring Data Neo4j (SDN) kết nối tới Neo4j.
-- Thiết kế tài khoản ứng dụng riêng, tránh dùng tài khoản quản trị cho runtime.
-- Cấp quyền theo nguyên tắc least privilege bằng role và graph privilege.
-- Cấu hình username, password và URI cho Spring Boot mà không đưa bí mật vào mã nguồn.
-- Lưu secret bằng environment variable, secret manager hoặc file mount với Spring Boot config tree.
-- Bật mã hóa TLS cho kết nối Bolt và chọn URI scheme phù hợp.
-- Xoay vòng credential, thu hồi quyền và kiểm tra quyền hiệu lực.
-- Chẩn đoán lỗi xác thực, lỗi phân quyền và rò rỉ secret trong log.
+- Distinguish between authentication and authorization when Spring Data Neo4j (SDN) connects to Neo4j.
+- Design dedicated application accounts and avoid using administrative accounts at runtime.
+- Grant permissions according to the principle of least privilege using roles and graph privileges.
+- Configure username, password, and URI for Spring Boot without placing secrets in source code.
+- Store secrets using environment variables, a secret manager, or mounted files with Spring Boot config trees.
+- Enable TLS encryption for Bolt connections and choose the appropriate URI scheme.
+- Rotate credentials, revoke privileges, and inspect effective permissions.
+- Diagnose authentication errors, authorization errors, and secret leakage in logs.
 
-## 1. Bảo mật kết nối Neo4j gồm những lớp nào?
+## 1. What Layers Make Up Neo4j Connection Security?
 
-Một ứng dụng Spring Data Neo4j không chỉ cần kết nối được tới database. Nó cần chứng minh danh tính, có đúng quyền trên graph và bảo vệ dữ liệu khi truyền qua mạng.
+A Spring Data Neo4j application needs to do more than just connect to the database. It must prove its identity, hold the proper permissions on the graph, and protect data in transit over the network.
 
-Có thể chia bảo mật thành các lớp:
+Security can be divided into the following layers:
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế chính |
+| Layer | Question to Answer | Primary Mechanism |
 | --- | --- | --- |
-| Network | Ứng dụng có thể tiếp cận đúng endpoint không? | Firewall, private network, allowlist, giới hạn cổng Bolt |
-| Transport | Dữ liệu có được mã hóa trên đường truyền không? | TLS cho Bolt |
-| Authentication | Kết nối đang dùng danh tính nào? | Username/password, auth provider hoặc token |
-| Authorization | Danh tính đó được làm gì trên database/graph? | Role và privilege |
-| Secret lifecycle | Credential được lưu, phân phối và thay mới thế nào? | Secret manager, rotation, revoke |
-| Observability | Có thể phát hiện đăng nhập thất bại và quyền bất thường không? | Security log, audit, monitoring |
+| Network | Can the application reach the right endpoint? | Firewall, private network, allowlist, restricting the Bolt port |
+| Transport | Is data encrypted in transit? | TLS for Bolt |
+| Authentication | Which identity is the connection using? | Username/password, auth provider, or token |
+| Authorization | What is that identity allowed to do on the database/graph? | Roles and privileges |
+| Secret lifecycle | How are credentials stored, distributed, and rotated? | Secret manager, rotation, revocation |
+| Observability | Can failed logins and anomalous privileges be detected? | Security logs, auditing, monitoring |
 
-SDN dùng Neo4j Java Driver để giao tiếp với DBMS qua Bolt. Repository, `Neo4jClient` và `Neo4jTemplate` đều thực thi dưới danh tính mà Driver đã xác thực. Việc gọi qua repository không tự cấp thêm quyền và cũng không bỏ qua authorization của Neo4j.
+SDN uses the Neo4j Java Driver to communicate with the DBMS over Bolt. Repositories, `Neo4jClient`, and `Neo4jTemplate` all execute under the identity authenticated by the Driver. Calling through a repository does not automatically grant extra permissions, nor does it bypass Neo4j's authorization.
 
-## 2. Phân biệt authentication và authorization
+## 2. Distinguishing Authentication and Authorization
 
-**Authentication** xác minh người dùng hoặc ứng dụng là ai. Ví dụ, Neo4j xác minh username và password của tài khoản `app_service`.
+**Authentication** verifies who the user or application is. For example, Neo4j verifies the username and password of the `app_service` account.
 
-**Authorization** xác định tài khoản đó được phép thực hiện hành động nào. Ví dụ, tài khoản có thể đọc node `Person` nhưng không được xóa node hoặc tạo index.
+**Authorization** determines which actions that account is permitted to perform. For example, the account may read `Person` nodes but cannot delete nodes or create indexes.
 
-Hai bước này độc lập:
+These two steps are independent:
 
-- Đăng nhập thành công không có nghĩa tài khoản được đọc mọi database.
-- Có quyền đọc database không có nghĩa tài khoản được quản trị user hoặc schema.
-- Một kết nối TLS được mã hóa không thay thế xác thực hoặc phân quyền.
-- Một query chạy qua SDN vẫn bị Neo4j từ chối nếu thiếu privilege.
+- A successful login does not mean the account can read every database.
+- Having database read permission does not mean the account can manage users or schemas.
+- An encrypted TLS connection does not replace authentication or authorization.
+- A query executed via SDN will still be rejected by Neo4j if a privilege is missing.
 
-Khi chẩn đoán lỗi, cần phân biệt:
+When diagnosing errors, distinguish between:
 
-| Triệu chứng | Khả năng nguyên nhân |
+| Symptom | Likely Cause |
 | --- | --- |
-| Authentication failure / unauthorized | Username, password, auth provider hoặc trạng thái tài khoản không đúng |
-| Database access denied | Tài khoản thiếu quyền truy cập database |
-| Read/write operation not allowed | Role thiếu graph privilege tương ứng |
-| Connection refused / timeout | Network, DNS, firewall, endpoint hoặc Neo4j server |
-| Certificate validation error | TLS URI, trust chain hoặc hostname của certificate không khớp |
-| Query bị từ chối sau khi kết nối thành công | Cypher cần quyền mà tài khoản hiện tại chưa được cấp |
+| Authentication failure / unauthorized | Incorrect username, password, auth provider, or account status |
+| Database access denied | The account lacks permission to access the database |
+| Read/write operation not allowed | The role lacks the corresponding graph privilege |
+| Connection refused / timeout | Network, DNS, firewall, endpoint, or Neo4j server |
+| Certificate validation error | Mismatched TLS URI, trust chain, or certificate hostname |
+| Query rejected after successful connection | Cypher requires a privilege not yet granted to the current account |
 
-## 3. Tạo tài khoản riêng cho từng ứng dụng
+## 3. Creating Dedicated Accounts for Each Application
 
-Không nên dùng tài khoản quản trị mặc định `neo4j` làm credential của ứng dụng Spring Boot. Tài khoản quản trị thường có quyền quản lý database, user, role và schema. Nếu credential đó bị lộ, phạm vi ảnh hưởng sẽ lớn hơn nhiều so với một tài khoản runtime.
+You should not use the default administrative account `neo4j` as your Spring Boot application's credential. Administrative accounts typically have permissions to manage databases, users, roles, and schemas. If that credential is exposed, the blast radius is much larger than that of a runtime account.
 
-Nên tách danh tính theo mục đích:
+Identities should be separated by purpose:
 
-| Tài khoản | Mục đích | Quyền thường cần |
+| Account | Purpose | Typically Required Privileges |
 | --- | --- | --- |
-| `app_runtime` | Ứng dụng Spring Boot đang chạy | Đọc/ghi graph nghiệp vụ theo yêu cầu |
-| `app_reader` | Báo cáo hoặc API chỉ đọc | Truy cập database và đọc graph |
-| `app_migrator` | Triển khai migration schema | Chỉ quyền schema cần cho migration |
-| Tài khoản DBA | Quản trị Neo4j | Quản lý user, role, database và vận hành |
-| Tài khoản developer | Truy cập phát triển | Quyền phù hợp môi trường dev, không dùng chung production |
+| `app_runtime` | Running Spring Boot application | Read/write business graph as required |
+| `app_reader` | Reporting or read-only API | Database access and graph read |
+| `app_migrator` | Schema migration deployment | Only schema privileges needed for migration |
+| DBA account | Neo4j administration | Managing users, roles, databases, and operations |
+| Developer account | Development access | Privileges suited for dev environments, not shared with production |
 
-Mỗi ứng dụng hoặc workload production nên có danh tính riêng. Không chia sẻ cùng một tài khoản giữa API, batch job, công cụ quản trị và developer. Khi cần thu hồi một workload, việc có tài khoản riêng giúp thao tác chính xác mà không làm gián đoạn các ứng dụng khác.
+Each production application or workload should have its own identity. Do not share the same account across APIs, batch jobs, admin tools, and developers. When you need to revoke access for one workload, having separate accounts allows targeted action without disrupting other applications.
 
-Tách riêng tài khoản migration cũng rất hữu ích. Ứng dụng runtime thường không cần quyền tạo index, constraint, label hoặc relationship type mới. Cấp các quyền đó cho tài khoản triển khai schema, chỉ dùng trong giai đoạn release.
+Separating the migration account is also very helpful. The runtime application usually does not need permissions to create new indexes, constraints, labels, or relationship types. Grant those permissions to the schema deployment account and use it only during the release phase.
 
-## 4. Role và privilege trong Neo4j
+## 4. Roles and Privileges in Neo4j
 
-Neo4j sử dụng role-based access control (RBAC): privilege được gán cho role, sau đó role được gán cho user. Cách này giúp quản lý quyền theo chức năng thay vì cấp từng quyền trực tiếp cho từng tài khoản.
+Neo4j uses role-based access control (RBAC): privileges are assigned to roles, and roles are then assigned to users. This helps manage permissions by function rather than granting individual privileges directly to each account.
 
-Một role có thể đại diện cho một nhiệm vụ:
+A role can represent a specific responsibility:
 
-- `app_readonly`: chỉ đọc dữ liệu cần thiết.
-- `app_runtime`: đọc và ghi graph nghiệp vụ.
-- `app_schema_migrator`: thực hiện thay đổi schema trong quá trình triển khai.
+- `app_readonly`: reads only the required data.
+- `app_runtime`: reads and writes the business graph.
+- `app_schema_migrator`: performs schema changes during deployment.
 
-Các role tích hợp sẵn thường gặp:
+Common built-in roles:
 
-| Role | Phạm vi điển hình |
+| Role | Typical Scope |
 | --- | --- |
-| `reader` | Đọc graph trên các database được phép truy cập |
-| `editor` | Đọc và ghi dữ liệu, không quản lý schema mở rộng |
-| `publisher` | Có thêm quyền mở rộng schema như label và relationship type |
-| `architect` | Có thêm quyền quản lý index và constraint |
-| `admin` | Quản trị DBMS, database, user, role và privilege |
-| `PUBLIC` | Role mặc định được gán cho mọi user |
+| `reader` | Reads the graph across permitted databases |
+| `editor` | Reads and writes data, without extended schema management |
+| `publisher` | Includes permissions to extend schema such as labels and relationship types |
+| `architect` | Includes permissions to manage indexes and constraints |
+| `admin` | Administers DBMS, databases, users, roles, and privileges |
+| `PUBLIC` | Default role assigned to every user |
 
-Quyền cụ thể phụ thuộc phiên bản và edition Neo4j. RBAC với custom role và graph privilege chi tiết có giới hạn edition; hãy kiểm tra tài liệu cho phiên bản triển khai. Community Edition có native authentication và một số chức năng quản lý user nhưng không có đầy đủ khả năng RBAC/privilege như Enterprise Edition hoặc các gói Aura hỗ trợ.
+Exact permissions depend on the Neo4j version and edition. RBAC with custom roles and fine-grained graph privileges has edition limitations; check the documentation for your deployed version. Community Edition supports native authentication and basic user management, but lacks the full RBAC/privilege capabilities of Enterprise Edition or supported Aura tiers.
 
-Không chọn `admin`, `architect` hoặc `publisher` cho ứng dụng chỉ vì chúng làm query chạy được. Hãy xác định hành động thật sự mà ứng dụng cần và cấp đúng phạm vi.
+Do not choose `admin`, `architect`, or `publisher` for an application merely because they make queries work. Identify the actual actions the application needs and grant the exact scope.
 
-### 4.1. Role PUBLIC cũng ảnh hưởng đến quyền hiệu lực
+### 4.1. The PUBLIC Role Also Affects Effective Permissions
 
-Mọi user đều có role `PUBLIC`. Role này có một số quyền mặc định, chẳng hạn quyền truy cập home database và thực thi function/procedure theo cấu hình mặc định.
+Every user holds the `PUBLIC` role. This role has several default privileges, such as accessing the home database and executing functions/procedures according to the default configuration.
 
-Vì vậy, quyền hiệu lực của một user không chỉ đến từ role được gán trực tiếp. Khi kiểm tra bảo mật, hãy xem cả các privilege kế thừa từ `PUBLIC` và các role khác.
+Therefore, a user's effective permissions do not come only from directly assigned roles. When auditing security, inspect privileges inherited from `PUBLIC` and other roles as well.
 
-Không tự ý thu hồi quyền mặc định của `PUBLIC` trong production khi chưa đánh giá ảnh hưởng tới ứng dụng, procedure và function đang sử dụng.
+Do not arbitrarily revoke default `PUBLIC` privileges in production without evaluating the impact on applications, procedures, and functions in use.
 
-## 5. Tạo user và role cho ứng dụng
+## 5. Creating Users and Roles for the Application
 
-Các lệnh quản trị user, role và privilege được thực thi trong database `system`. Khi kết nối tới DBMS qua Bolt, các lệnh quản trị thường được định tuyến tới `system`. Người chạy lệnh phải có quyền quản trị tương ứng.
+Commands to administer users, roles, and privileges are executed against the `system` database. When connecting to the DBMS over Bolt, administrative commands are typically routed to `system`. The user running the commands must hold the appropriate administrative privileges.
 
-Ví dụ dưới đây minh họa cách tạo một user riêng. Mật khẩu được truyền dưới dạng parameter để không phải ghi secret trực tiếp trong script:
+The example below illustrates how to create a dedicated user. The password is passed as a parameter so the secret is not written directly in the script:
 
 ```cypher
 CREATE USER app_service
@@ -117,13 +117,13 @@ SET PASSWORD $appPassword
 CHANGE NOT REQUIRED;
 ```
 
-Tên parameter `$appPassword` được cung cấp bởi công cụ quản trị hoặc quy trình triển khai bí mật. Không đưa giá trị thật vào migration được commit lên Git.
+The parameter `$appPassword` is supplied by the administration tool or secret deployment workflow. Do not put real values into migrations committed to Git.
 
-Trong Neo4j, password phải đáp ứng password policy của phiên bản server; tài liệu hiện hành yêu cầu tối thiểu 8 ký tự. Với tài khoản ứng dụng, nên dùng secret ngẫu nhiên có entropy cao, không dùng password có thể đoán từ tên service hoặc môi trường.
+In Neo4j, passwords must satisfy the password policy of the server version; current documentation requires a minimum of 8 characters. For application accounts, use a high-entropy random secret rather than a password guessable from the service name or environment.
 
-### 5.1. Tạo custom role cho ứng dụng đọc/ghi
+### 5.1. Creating a Custom Role for a Read/Write Application
 
-Trên edition hỗ trợ RBAC và graph privileges, có thể tạo role chỉ dành cho database nghiệp vụ:
+On editions that support RBAC and graph privileges, you can create a role dedicated to the business database:
 
 ```cypher
 CREATE ROLE app_runtime IF NOT EXISTS;
@@ -141,45 +141,45 @@ GRANT WRITE ON GRAPH appdb TO app_runtime;
 GRANT ROLE app_runtime TO app_service;
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `ACCESS` cho phép kết nối tới database `appdb`.
-- `MATCH` trên node và relationship cho phép tìm graph và đọc property.
-- `WRITE` cho phép các thao tác ghi graph cần thiết.
-- `GRANT ROLE` gắn role vào user ứng dụng.
+- `ACCESS` allows connecting to the `appdb` database.
+- `MATCH` on nodes and relationships allows traversing the graph and reading properties.
+- `WRITE` allows the required graph write operations.
+- `GRANT ROLE` attaches the role to the application user.
 
-Ví dụ này cho phép đọc và ghi toàn bộ graph trong database `appdb`. Nếu ứng dụng chỉ cần một số label hoặc relationship type, hãy thu hẹp privilege theo graph element và property thay vì cấp `*` cho toàn bộ graph.
+This example allows reading and writing the entire graph in the `appdb` database. If the application only needs certain labels or relationship types, narrow the privileges by graph element and property instead of granting `*` across the entire graph.
 
-Nếu ứng dụng chỉ đọc, bỏ privilege `WRITE` và chỉ cấp quyền `MATCH` cần thiết. Không cấp quyền quản trị user, role, database, index hoặc constraint cho runtime role nếu ứng dụng không thực hiện các tác vụ đó.
+If the application is read-only, omit the `WRITE` privilege and grant only the required `MATCH` permissions. Do not grant user, role, database, index, or constraint management privileges to a runtime role if the application does not perform those tasks.
 
-### 5.2. Dùng built-in reader khi phù hợp
+### 5.2. Using the Built-in Reader When Appropriate
 
-Nếu yêu cầu đơn giản là đọc graph và edition có built-in role tương ứng, có thể gán `reader`:
+If the requirement is simply reading the graph and your edition provides the corresponding built-in role, you can assign `reader`:
 
 ```cypher
 GRANT ROLE reader TO reporting_service;
 ```
 
-Built-in `reader` có phạm vi rộng trên các database mà role cho phép truy cập. Nếu báo cáo chỉ được phép đọc một database hoặc một phần graph, hãy dùng custom role với privilege giới hạn phù hợp thay vì dựa vào quyền rộng.
+The built-in `reader` role has a broad scope across the databases it is permitted to access. If reporting should only read a single database or a subset of the graph, use a custom role with appropriately restricted privileges instead of relying on broad permissions.
 
-### 5.3. Tách quyền runtime và migration
+### 5.3. Separating Runtime and Migration Privileges
 
-Ứng dụng runtime thường cần đọc/ghi dữ liệu, còn migration có thể cần tạo index, constraint hoặc thay đổi schema.
+Runtime applications typically need to read/write data, while migrations may need to create indexes, constraints, or modify schemas.
 
-Có thể tổ chức:
+You can organize roles as follows:
 
-| Role | Quyền |
+| Role | Privileges |
 | --- | --- |
-| `app_runtime` | Access + MATCH + WRITE trên graph nghiệp vụ |
-| `app_readonly` | Access + MATCH trên graph cần đọc |
-| `app_schema_migrator` | Các quyền quản lý index, constraint hoặc token cần cho migration |
-| `admin` | Chỉ dành cho quản trị DBMS |
+| `app_runtime` | Access + MATCH + WRITE on the business graph |
+| `app_readonly` | Access + MATCH on the graph to be read |
+| `app_schema_migrator` | Index, constraint, or token management privileges needed for migration |
+| `admin` | Reserved solely for DBMS administration |
 
-Không cấp `ALL DBMS PRIVILEGES` cho `app_schema_migrator`. Hãy kiểm tra migration thực tế cần quyền nào và cấp đúng quyền đó. Tài khoản migration chỉ nên được dùng bởi pipeline triển khai, không lưu chung secret với ứng dụng đang chạy.
+Do not grant `ALL DBMS PRIVILEGES` to `app_schema_migrator`. Check which privileges the migration actually needs and grant only those. The migration account should only be used by the deployment pipeline and must not share secrets with the running application.
 
-## 6. Kiểm tra role và privilege đã cấp
+## 6. Inspecting Granted Roles and Privileges
 
-Sau khi tạo user và role, kiểm tra cấu hình từ một tài khoản quản trị:
+After creating users and roles, verify the configuration from an administrative account:
 
 ```cypher
 SHOW USERS;
@@ -188,34 +188,34 @@ SHOW ROLE app_runtime PRIVILEGES;
 SHOW USER app_service PRIVILEGES;
 ```
 
-Các lệnh này giúp xác minh:
+These commands help verify:
 
-- User đã tồn tại và đang ở trạng thái hoạt động.
-- Role đã được tạo.
-- User đã được gán đúng role.
-- Role có đúng privilege trên database/graph.
-- User còn nhận quyền từ role khác hoặc `PUBLIC` hay không.
+- The user exists and is active.
+- The role has been created.
+- The user has been assigned the right role.
+- The role holds the right privileges on the database/graph.
+- Whether the user also inherits permissions from other roles or `PUBLIC`.
 
-Có thể kiểm tra danh tính của kết nối hiện tại:
+You can check the identity of the current connection:
 
 ```cypher
 SHOW CURRENT USER;
 SHOW USER PRIVILEGES;
 ```
 
-Hãy kiểm tra cả quyền được cấp lẫn quyền bị deny. Trong Neo4j, `DENY` không xóa một `GRANT` đã tồn tại; hai quy tắc cùng tồn tại và deny có thể chặn truy cập. Dùng `REVOKE` khi muốn loại bỏ một grant hoặc deny đã cấu hình.
+Check both granted and denied privileges. In Neo4j, `DENY` does not delete an existing `GRANT`; both rules coexist and the deny can block access. Use `REVOKE` when you want to remove a configured grant or deny.
 
-Một quy trình kiểm tra tốt nên thử cả hành động được phép và hành động bị cấm. Ví dụ, tài khoản đọc phải đọc được dữ liệu cần thiết nhưng bị từ chối khi thử ghi node.
+A good verification process tests both allowed and forbidden actions. For instance, a read-only account should be able to read the required data but be rejected when attempting to write a node.
 
-## 7. Cấu hình credential trong Spring Boot
+## 7. Configuring Credentials in Spring Boot
 
-Spring Boot cấu hình Neo4j thông qua namespace `spring.neo4j.*`. Các property kết nối thường dùng:
+Spring Boot configures Neo4j through the `spring.neo4j.*` namespace. Commonly used connection properties:
 
 - `spring.neo4j.uri`
 - `spring.neo4j.authentication.username`
 - `spring.neo4j.authentication.password`
 
-Không ghi username/password production trực tiếp vào `application.yml` được commit. Thay vào đó, dùng placeholder trỏ tới nguồn cấu hình bên ngoài:
+Do not write production usernames/passwords directly into committed `application.yml` files. Instead, use placeholders pointing to external configuration sources:
 
 ```yaml
 spring:
@@ -226,7 +226,7 @@ spring:
       password: ${NEO4J_PASSWORD}
 ```
 
-Khi chạy, môi trường cung cấp các biến:
+At runtime, the environment provides the variables:
 
 ```text
 NEO4J_URI=neo4j+s://graph.example.com
@@ -234,7 +234,7 @@ NEO4J_USERNAME=app_service
 NEO4J_PASSWORD=<injected-secret>
 ```
 
-Spring Boot cũng hỗ trợ relaxed binding cho environment variable theo tên property, ví dụ:
+Spring Boot also supports relaxed binding for environment variables by property name, for example:
 
 ```text
 SPRING_NEO4J_URI=neo4j+s://graph.example.com
@@ -242,13 +242,13 @@ SPRING_NEO4J_AUTHENTICATION_USERNAME=app_service
 SPRING_NEO4J_AUTHENTICATION_PASSWORD=<injected-secret>
 ```
 
-Các ví dụ trên chỉ thể hiện tên biến. Secret thật cần được inject bởi nền tảng triển khai, secret manager hoặc cơ chế cấp phát credential của tổ chức.
+The examples above only show variable names. Real secrets must be injected by the deployment platform, secret manager, or your organization's credential provisioning mechanism.
 
-### 7.1. Dùng secret manager hoặc mounted secret file
+### 7.1. Using a Secret Manager or Mounted Secret Files
 
-Environment variable là một cách externalize cấu hình, nhưng trong môi trường production có thể ưu tiên secret manager hoặc file secret được mount với quyền truy cập hạn chế.
+Environment variables are one way to externalize configuration, but in production environments a secret manager or mounted secret files with restricted access permissions may be preferred.
 
-Spring Boot hỗ trợ config tree. Ví dụ, container nhận các file trong `/run/secrets/`:
+Spring Boot supports config trees. For example, a container receives files in `/run/secrets/`:
 
 ```text
 /run/secrets/
@@ -256,7 +256,7 @@ Spring Boot hỗ trợ config tree. Ví dụ, container nhận các file trong `
 └── spring.neo4j.authentication.password
 ```
 
-Khai báo import:
+Declare the import:
 
 ```yaml
 spring:
@@ -266,41 +266,41 @@ spring:
     uri: ${NEO4J_URI}
 ```
 
-Tên file được ánh xạ thành tên property. Vì vậy file `spring.neo4j.authentication.password` cung cấp property `spring.neo4j.authentication.password` mà không cần ghi giá trị vào YAML.
+File names are mapped to property names. Thus, the file `spring.neo4j.authentication.password` supplies the `spring.neo4j.authentication.password` property without writing the value in YAML.
 
-Có thể dùng config tree cho secret được mount từ Docker secrets, Kubernetes Secret volume hoặc nền tảng triển khai tương tự. Cần bảo đảm file chỉ được đọc bởi process và user hệ điều hành cần thiết.
+Config trees can be used for secrets mounted from Docker secrets, Kubernetes Secret volumes, or similar deployment platforms. Ensure the files are readable only by the required OS user and process.
 
-Nếu tổ chức dùng AWS Secrets Manager, Azure Key Vault, Google Secret Manager hoặc Vault, hãy dùng cơ chế tích hợp/config import phù hợp của nền tảng. Không nên tự viết mã lấy secret trong mỗi repository method.
+If your organization uses AWS Secrets Manager, Azure Key Vault, Google Secret Manager, or Vault, use the platform's appropriate integration or config import mechanism. Do not write custom secret-fetching code inside every repository method.
 
-### 7.2. Không để secret trong Git hoặc artifact
+### 7.2. Keeping Secrets Out of Git and Artifacts
 
-Tránh các cách sau:
+Avoid the following practices:
 
-- Commit password thật vào `application.yml`, `application.properties` hoặc file `.env`.
-- Đóng gói secret trong Docker image hoặc JAR.
-- Truyền password qua command-line argument nếu có lựa chọn secret injection tốt hơn.
-- Đưa credential vào log, exception message, screenshot hoặc ticket.
-- Lưu password trong source code, test fixture hoặc file mẫu dùng chung.
-- Copy secret production sang môi trường dev/test.
+- Committing real passwords into `application.yml`, `application.properties`, or `.env` files.
+- Packaging secrets inside Docker images or JARs.
+- Passing passwords via command-line arguments if better secret injection options exist.
+- Including credentials in logs, exception messages, screenshots, or tickets.
+- Storing passwords in source code, test fixtures, or shared sample files.
+- Copying production secrets to dev/test environments.
 
-Nếu secret đã bị commit hoặc gửi nhầm vào log, xóa file khỏi commit sau đó là chưa đủ. Hãy coi credential đã bị lộ, xoay vòng nó và kiểm tra lịch sử repository, CI log, artifact, cache và nơi đã nhận secret.
+If a secret has been committed or accidentally logged, deleting the file in a later commit is not enough. Treat the credential as compromised, rotate it, and inspect repository history, CI logs, artifacts, caches, and any destination that received the secret.
 
-## 8. Bảo vệ kết nối Bolt bằng TLS
+## 8. Securing Bolt Connections with TLS
 
-Neo4j Java Driver hỗ trợ các URI scheme cho kết nối Bolt:
+The Neo4j Java Driver supports the following URI schemes for Bolt connections:
 
-| URI scheme | Mã hóa | Kiểm tra certificate |
+| URI Scheme | Encryption | Certificate Verification |
 | --- | --- | --- |
-| `neo4j://` | Không | Không |
-| `neo4j+s://` | Có TLS | Chỉ chấp nhận certificate do CA tin cậy ký |
-| `neo4j+ssc://` | Có TLS | Chấp nhận cả self-signed certificate |
-| `bolt://` | Không | Không |
-| `bolt+s://` | Có TLS | Kiểm tra certificate CA |
-| `bolt+ssc://` | Có TLS | Chấp nhận self-signed certificate |
+| `neo4j://` | No | No |
+| `neo4j+s://` | TLS enabled | Accepts only certificates signed by a trusted CA |
+| `neo4j+ssc://` | TLS enabled | Accepts self-signed certificates as well |
+| `bolt://` | No | No |
+| `bolt+s://` | TLS enabled | Verifies CA certificate |
+| `bolt+ssc://` | TLS enabled | Accepts self-signed certificates as well |
 
-Trong production, ưu tiên URI scheme có xác minh certificate đầy đủ như `neo4j+s://` hoặc `bolt+s://`, theo cấu hình server và routing cần dùng.
+In production, prefer URI schemes with full certificate verification such as `neo4j+s://` or `bolt+s://`, depending on server configuration and routing needs.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -311,79 +311,79 @@ spring:
       password: ${NEO4J_PASSWORD}
 ```
 
-Giá trị `NEO4J_URI` trong production có thể là `neo4j+s://...` nếu endpoint hỗ trợ TLS với certificate CA hợp lệ.
+The `NEO4J_URI` value in production can be `neo4j+s://...` if the endpoint supports TLS with a valid CA certificate.
 
-Không xem `neo4j+ssc://` là lựa chọn production mặc định. Scheme này vẫn mã hóa dữ liệu nhưng bỏ qua xác minh certificate theo chuỗi CA, phù hợp hơn với môi trường kiểm thử certificate tự ký có kiểm soát. Nếu dùng self-signed certificate trong môi trường nội bộ, hãy quản lý trust và vòng đời certificate có chủ đích.
+Do not treat `neo4j+ssc://` as a default production choice. This scheme still encrypts data but skips CA chain certificate verification, making it better suited for controlled testing environments with self-signed certificates. If self-signed certificates are used in internal environments, deliberately manage certificate trust and lifecycle.
 
-`neo4j+s` hỗ trợ routing cho cluster; `bolt+s` kết nối trực tiếp tới một máy chủ cụ thể. Chọn scheme theo topology và hướng dẫn của DBA, không chỉ thay chuỗi URI để xử lý lỗi certificate.
+`neo4j+s` supports cluster routing; `bolt+s` connects directly to a specific server. Choose the scheme based on topology and DBA guidance rather than changing the URI string just to bypass certificate errors.
 
-### 8.1. TLS không thay thế authentication
+### 8.1. TLS Does Not Replace Authentication
 
-TLS bảo vệ kênh truyền và giúp xác minh server certificate. Nó không thay thế user/password hoặc token.
+TLS protects the transport channel and helps verify the server certificate. It does not replace user/password or token authentication.
 
-Một kết nối đúng cần đồng thời:
+A valid connection requires all of the following simultaneously:
 
-1. Đúng endpoint và database.
-2. TLS được cấu hình theo chính sách.
-3. Certificate được xác minh.
-4. Credential hợp lệ.
-5. User có đúng quyền.
+1. Correct endpoint and database.
+2. TLS configured according to policy.
+3. Verified certificate.
+4. Valid credentials.
+5. Appropriate user privileges.
 
-Mutual TLS (mTLS) có thể dùng client certificate như một yếu tố xác thực bổ sung trong một số cấu hình Neo4j Java Driver/DBMS. Nó không mặc nhiên thay thế authentication thông thường; cần cấu hình đồng bộ cả phía client và server, đồng thời quản lý private key như một secret.
+Mutual TLS (mTLS) can use a client certificate as an additional authentication factor in some Neo4j Java Driver/DBMS configurations. It does not automatically replace standard authentication; both client and server sides must be configured in sync, and the private key must be managed as a secret.
 
-## 9. Quản lý quyền theo nguyên tắc least privilege
+## 9. Managing Permissions with Least Privilege
 
-Least privilege có nghĩa mỗi user chỉ có quyền tối thiểu cần thiết để hoàn thành công việc.
+Least privilege means each user holds only the minimum permissions necessary to accomplish their work.
 
-Với SDN, hãy bắt đầu từ các thao tác repository và Cypher mà service thật sự sử dụng:
+With SDN, start from the repository operations and Cypher queries the service actually uses:
 
-| Thao tác ứng dụng | Quyền cần xem xét |
+| Application Operation | Privileges to Consider |
 | --- | --- |
-| `findById`, `findAll`, custom read query | ACCESS + MATCH/TRAVERSE/READ phù hợp |
-| `save`, `saveAll`, update entity | Quyền ghi graph cần thiết |
-| `deleteById`, `deleteAll` | Quyền xóa graph; chỉ cấp nếu nghiệp vụ cần |
-| Custom procedure/function | EXECUTE đúng procedure/function cần thiết |
-| Tạo index hoặc constraint | Quyền quản lý index/constraint cho migration |
-| Tạo database, user, role | Quyền quản trị DBMS, không dành cho runtime |
+| `findById`, `findAll`, custom read queries | Appropriate ACCESS + MATCH/TRAVERSE/READ |
+| `save`, `saveAll`, entity updates | Necessary graph write privileges |
+| `deleteById`, `deleteAll` | Graph delete privileges; grant only if business logic requires |
+| Custom procedure/function | EXECUTE on the exact procedure/function needed |
+| Creating indexes or constraints | Index/constraint management privileges for migration |
+| Creating databases, users, roles | DBMS admin privileges, not for runtime |
 
-Một số lưu ý:
+Key considerations:
 
-- Giới hạn privilege theo database thay vì `GRAPH *` hoặc `DATABASE *` nếu có thể.
-- Giới hạn theo label, relationship type và property khi edition hỗ trợ fine-grained graph privileges.
-- Không cấp quyền ghi cho service chỉ đọc.
-- Không cấp quyền schema cho ứng dụng runtime nếu schema được triển khai bằng migration.
-- Không cấp `admin` chỉ để xử lý lỗi `Forbidden`.
-- Rà soát các quyền mặc định từ `PUBLIC` và các role được gán gián tiếp.
+- Restrict privileges per database instead of `GRAPH *` or `DATABASE *` whenever possible.
+- Restrict by label, relationship type, and property when your edition supports fine-grained graph privileges.
+- Do not grant write permissions to a read-only service.
+- Do not grant schema permissions to the runtime application if schema is deployed via migrations.
+- Do not grant `admin` merely to work around `Forbidden` errors.
+- Review default permissions from `PUBLIC` and indirectly assigned roles.
 
-### 9.1. Đừng cấp quyền quá rộng để làm query chạy
+### 9.1. Do Not Grant Overly Broad Permissions Just to Make Queries Run
 
-Một lỗi phổ biến là gặp lỗi thiếu privilege rồi gán role `admin` cho service. Điều này che khuất nguyên nhân và tạo ra quyền vượt quá nhu cầu.
+A common mistake is hitting a missing-privilege error and assigning the `admin` role to the service. This masks the root cause and introduces excessive permissions.
 
-Thay vào đó:
+Instead:
 
-1. Xác định câu Cypher hoặc thao tác repository bị từ chối.
-2. Xác định database, label, relationship type, property hoặc procedure mà thao tác cần.
-3. Kiểm tra privilege hiệu lực của user.
-4. Bổ sung quyền tối thiểu cho role chuyên biệt.
-5. Chạy lại test đọc/ghi và xác minh các thao tác ngoài phạm vi vẫn bị từ chối.
+1. Identify the rejected Cypher query or repository operation.
+2. Identify the database, label, relationship type, property, or procedure required by the operation.
+3. Inspect the user's effective privileges.
+4. Add the minimal required privilege to the dedicated role.
+5. Re-run read/write tests and verify that out-of-scope operations remain denied.
 
-Nếu query cần đọc một loại node nhưng quyền chỉ cho phép node khác, hãy điều chỉnh privilege theo graph element. Không mở rộng sang toàn bộ graph trừ khi workload thật sự cần.
+If a query needs to read one node type while permissions only allow another, adjust the privilege for that graph element. Do not open up the entire graph unless the workload genuinely requires it.
 
-## 10. Xoay vòng credential mà không làm gián đoạn ứng dụng
+## 10. Rotating Credentials Without Disrupting the Application
 
-Credential cần được xoay vòng theo chính sách bảo mật và ngay khi nghi ngờ bị lộ. Với ứng dụng chạy nhiều instance, đổi password trực tiếp trên cùng user có thể khiến các instance chưa nhận secret mới không thể tạo kết nối mới.
+Credentials must be rotated according to security policy and immediately when compromise is suspected. For multi-instance applications, changing the password directly on the same user may prevent instances that have not yet received the new secret from creating new connections.
 
-Một cách triển khai ít gián đoạn là dùng hai service user tạm thời:
+A low-disruption rollout approach uses two temporary service users:
 
-1. Tạo user mới, ví dụ `app_service_v2`.
-2. Gán cùng role runtime cần thiết cho user mới.
-3. Sinh password mới và lưu vào secret manager.
-4. Cập nhật cấu hình deployment để ứng dụng dùng user mới.
-5. Rolling restart hoặc redeploy các instance.
-6. Xác nhận kết nối mới thành công và không còn instance dùng credential cũ.
-7. Thu hồi role hoặc suspend/drop user cũ sau khi hết thời gian chuyển tiếp.
+1. Create a new user, e.g., `app_service_v2`.
+2. Assign the same required runtime roles to the new user.
+3. Generate a new password and store it in the secret manager.
+4. Update the deployment configuration so the application uses the new user.
+5. Perform a rolling restart or redeploy the instances.
+6. Confirm that new connections succeed and no instances remain on the old credentials.
+7. Revoke roles or suspend/drop the old user after the transition window closes.
 
-Ví dụ thay password của một user hiện tại:
+Example of changing the password of an existing user:
 
 ```cypher
 ALTER USER app_service
@@ -391,33 +391,33 @@ SET PASSWORD $newPassword
 CHANGE NOT REQUIRED;
 ```
 
-Câu lệnh này minh họa thao tác quản trị; parameter `$newPassword` phải được truyền từ kênh bảo mật. Khi đổi password cùng user, các kết nối mới cần dùng secret mới. Hãy phối hợp việc cập nhật secret và tái tạo connection pool của ứng dụng.
+This statement illustrates the administrative operation; the `$newPassword` parameter must be passed through a secure channel. When changing the password of the same user, new connections must use the new secret. Coordinate the secret update with recreating the application's connection pool.
 
-Với luồng zero-downtime, thay user theo hai bước thường dễ kiểm soát hơn vì có thể xác nhận credential mới hoạt động trước khi thu hồi credential cũ.
+For zero-downtime workflows, two-step user replacement is usually easier to control because you can verify that the new credentials work before revoking the old ones.
 
-### 10.1. Thu hồi tài khoản hoặc quyền
+### 10.1. Revoking Accounts or Privileges
 
-Khi một service ngừng hoạt động hoặc credential bị lộ, có thể:
+When a service is decommissioned or a credential is compromised, you can:
 
-- Thu hồi role khỏi user.
-- Suspend user nếu edition hỗ trợ trạng thái này.
-- Đổi password hoặc xóa user.
-- Xoay vòng secret trong secret manager.
-- Kiểm tra security log và các kết nối còn hoạt động.
+- Revoke roles from the user.
+- Suspend the user if your edition supports this status.
+- Change the password or drop the user.
+- Rotate the secret in the secret manager.
+- Inspect security logs and remaining active connections.
 
-Ví dụ thu hồi role:
+Example of revoking a role:
 
 ```cypher
 REVOKE ROLE app_runtime FROM app_service;
 ```
 
-Chỉ xóa user sau khi xác nhận không còn workload hợp lệ sử dụng nó. Với sự cố bảo mật, ưu tiên cô lập và thu hồi quyền nhanh, sau đó điều tra tác động.
+Drop a user only after confirming no legitimate workload still uses it. In a security incident, prioritize rapid isolation and privilege revocation first, then investigate the impact.
 
-## 11. Xử lý credential trong Spring Data Neo4j
+## 11. Handling Credentials in Spring Data Neo4j
 
-Spring Boot tự cấu hình Neo4j Driver từ các property `spring.neo4j.*`. SDN repositories, client và template sử dụng Driver được cấu hình đó.
+Spring Boot auto-configures the Neo4j Driver from the `spring.neo4j.*` properties. SDN repositories, clients, and templates use that configured Driver.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -427,85 +427,85 @@ public interface PersonRepository
 }
 ```
 
-Repository không cần biết password hoặc tự tạo Driver. Credential được cung cấp ở tầng cấu hình ứng dụng.
+The repository does not need to know the password or create a Driver itself. Credentials are supplied at the application configuration layer.
 
-Tránh viết mã kiểu:
+Avoid writing code like this:
 
 ```java
-// Không làm như vậy trong service hoặc repository
+// Do not do this inside a service or repository
 Driver driver = GraphDatabase.driver(
     "bolt://localhost:7687",
     AuthTokens.basic("neo4j", "password123")
 );
 ```
 
-Đoạn code này hard-code credential, tạo kết nối ngoài hạ tầng Spring và có thể sinh thêm Driver/pool không được quản lý đúng vòng đời.
+This snippet hard-codes credentials, creates connections outside Spring's infrastructure, and can spawn extra Driver/pool instances without proper lifecycle management.
 
-Nếu cần custom Driver bean, hãy inject credential từ externalized configuration hoặc secret provider và để Spring quản lý lifecycle. Không tạo Driver mới cho từng request hoặc từng repository method.
+If a custom `Driver` bean is needed, inject credentials from externalized configuration or a secret provider and let Spring manage the lifecycle. Do not create a new Driver per request or per repository method.
 
-## 12. Log và diagnostics không được làm lộ secret
+## 12. Logs and Diagnostics Must Not Leak Secrets
 
-Khi chẩn đoán lỗi kết nối, log nên cung cấp đủ thông tin kỹ thuật nhưng không ghi credential.
+When diagnosing connection errors, logs should provide sufficient technical detail without recording credentials.
 
-Có thể ghi:
+Safe to log:
 
-- Host/URI đã loại bỏ thông tin nhạy cảm.
+- Sanitized host/URI with sensitive information stripped.
 - Database name.
-- Username hoặc service identity nếu chính sách cho phép.
-- Thời điểm và loại lỗi.
-- Correlation ID hoặc request ID.
+- Username or service identity if permitted by policy.
+- Timestamp and error type.
+- Correlation ID or request ID.
 - Neo4j server/driver version.
-- Kết quả kiểm tra connectivity.
+- Connectivity check results.
 
-Không ghi:
+Never log:
 
-- Password hoặc authentication token.
-- Private key hoặc nội dung secret file.
-- Full connection string nếu URI chứa credential.
-- Request payload có dữ liệu cá nhân không cần thiết.
-- Cypher parameter chứa thông tin nhạy cảm.
+- Passwords or authentication tokens.
+- Private keys or secret file contents.
+- Full connection strings if the URI contains credentials.
+- Request payloads containing unnecessary personal data.
+- Cypher parameters containing sensitive information.
 
-Nếu bật Actuator `env` hoặc `configprops` để kiểm tra cấu hình, phải bảo vệ endpoint và kiểm tra cơ chế masking của phiên bản Spring Boot. Không công khai endpoint chứa thông tin cấu hình ra internet hoặc cho người dùng không có quyền vận hành.
+If you enable Actuator `env` or `configprops` to inspect configuration, secure the endpoints and verify the masking behavior of your Spring Boot version. Do not expose configuration endpoints to the public internet or to users without operational privileges.
 
-Neo4j có các security log để theo dõi sự kiện liên quan authentication. Hãy cấu hình thu thập log, cảnh báo đăng nhập thất bại lặp lại và lưu log theo chính sách retention của tổ chức.
+Neo4j provides security logs to track authentication-related events. Configure log collection, alerts for repeated failed logins, and log retention according to your organization's policy.
 
-## 13. Kiểm tra bảo mật trước khi đưa lên production
+## 13. Pre-Production Security Checklist
 
-Một checklist cơ bản cho SDN service:
+A baseline checklist for an SDN service:
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to Verify |
 | --- | --- |
-| User | Mỗi workload có service account riêng |
-| Admin | Ứng dụng không dùng tài khoản DBA/admin |
-| Password | Secret ngẫu nhiên, không nằm trong Git hoặc image |
-| Secret injection | Credential được inject từ môi trường/secret manager |
-| TLS | Bolt được mã hóa và certificate được xác minh |
-| Database scope | User chỉ truy cập database cần thiết |
-| Graph scope | Role chỉ đọc/ghi label, relationship và property cần thiết |
-| Schema | Quyền migration tách khỏi runtime |
-| PUBLIC | Quyền kế thừa đã được xem xét |
-| Rotation | Có quy trình thay credential và xác minh rollout |
-| Revocation | Có quy trình thu hồi user/role khi service ngừng hoặc secret lộ |
-| Logging | Không ghi password, token hoặc private key |
-| Monitoring | Có cảnh báo authentication failure và truy cập bất thường |
-| Testing | Có test xác nhận hành động được phép và hành động bị cấm |
+| User | Each workload has a dedicated service account |
+| Admin | The application does not use a DBA/admin account |
+| Password | Random secret, not present in Git or images |
+| Secret injection | Credentials are injected from environment/secret manager |
+| TLS | Bolt is encrypted and certificates are verified |
+| Database scope | User only accesses the required database |
+| Graph scope | Role only reads/writes necessary labels, relationships, and properties |
+| Schema | Migration privileges are separated from runtime |
+| PUBLIC | Inherited privileges have been reviewed |
+| Rotation | A credential rotation and rollout verification process exists |
+| Revocation | A process exists to revoke user/role when a service stops or a secret leaks |
+| Logging | Passwords, tokens, or private keys are not logged |
+| Monitoring | Alerts exist for authentication failures and anomalous access |
+| Testing | Tests verify both allowed actions and denied actions |
 
-## 14. Quy trình chẩn đoán lỗi kết nối và quyền
+## 14. Connection and Privilege Troubleshooting Workflow
 
-Khi ứng dụng không truy cập được Neo4j, hãy xử lý theo thứ tự:
+When the application cannot access Neo4j, troubleshoot in this order:
 
-1. **Kiểm tra endpoint:** URI, DNS, port Bolt, firewall và network route.
-2. **Kiểm tra TLS:** scheme `neo4j+s`/`bolt+s`, certificate chain, hostname và thời hạn certificate.
-3. **Kiểm tra credential:** username, secret version, auth provider và trạng thái user.
-4. **Kiểm tra database:** database name đúng và user có `ACCESS`.
-5. **Kiểm tra graph privilege:** query cần MATCH, WRITE hoặc privilege cụ thể nào?
-6. **Kiểm tra role inheritance:** user nhận những role nào, bao gồm `PUBLIC`?
-7. **Kiểm tra runtime config:** instance đã nhận secret mới chưa, connection pool có được tái tạo không?
-8. **Kiểm tra log:** phân biệt authentication failure, authorization failure và network/TLS error.
-9. **Kiểm tra từ cùng danh tính:** thử query tối thiểu bằng đúng user và database của ứng dụng.
-10. **Không cấp admin để chữa cháy:** xác định quyền thiếu và cấp đúng role/privilege.
+1. **Check the endpoint:** URI, DNS, Bolt port, firewall, and network route.
+2. **Check TLS:** `neo4j+s`/`bolt+s` scheme, certificate chain, hostname, and certificate expiration.
+3. **Check credentials:** username, secret version, auth provider, and user status.
+4. **Check database:** correct database name and user holds `ACCESS`.
+5. **Check graph privileges:** which MATCH, WRITE, or specific privileges does the query require?
+6. **Check role inheritance:** which roles does the user hold, including `PUBLIC`?
+7. **Check runtime config:** have instances received the new secret, and was the connection pool recreated?
+8. **Check logs:** distinguish between authentication failure, authorization failure, and network/TLS errors.
+9. **Test under the same identity:** run a minimal query using the exact application user and database.
+10. **Do not grant admin as a quick fix:** identify the missing privilege and grant the exact role/privilege.
 
-Một số lệnh quản trị hữu ích:
+Useful administrative commands:
 
 ```cypher
 SHOW CURRENT USER;
@@ -515,47 +515,47 @@ SHOW USERS;
 SHOW ROLES WITH USERS;
 ```
 
-Các lệnh hiển thị user/privilege có thể cần quyền quản trị tương ứng. Thực hiện chúng bằng tài khoản vận hành được cấp quyền, không cần mở rộng quyền của ứng dụng runtime.
+Commands that display users/privileges may require corresponding administrative privileges. Run them with an authorized operations account without expanding the runtime application's permissions.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Dùng tài khoản `neo4j` cho ứng dụng | Runtime có quyền quản trị quá rộng | Tạo service account và role riêng |
-| Ghi password vào `application.yml` | Secret nằm trong source control hoặc artifact | Dùng environment/secret manager/config tree |
-| Dùng cùng user cho nhiều service | Khó xác định nguồn truy cập và thu hồi riêng | Tách danh tính theo workload |
-| Gán role `admin` để hết lỗi permission | Che giấu privilege thiếu và mở rộng quyền | Kiểm tra query rồi cấp quyền tối thiểu |
-| Dùng `neo4j://` qua mạng production | Kết nối Bolt không được mã hóa | Dùng TLS URI và xác minh certificate |
-| Dùng `+ssc` mặc định ở production | Không xác minh CA certificate | Dùng certificate CA tin cậy hoặc trust configuration phù hợp |
-| Tạo user nhưng quên gán role | Authentication thành công nhưng không đủ quyền | Gán role và xác minh privilege |
-| Chỉ kiểm tra role trực tiếp | Bỏ qua quyền kế thừa từ `PUBLIC` hoặc role khác | Kiểm tra privilege hiệu lực của user |
-| Runtime có quyền tạo index/constraint | Gộp quyền migration với quyền vận hành | Dùng migration identity riêng |
-| Đổi password nhưng instance vẫn dùng secret cũ | Deployment hoặc connection pool chưa nhận cấu hình mới | Rolling restart và xác minh từng instance |
-| Secret đã xóa khỏi file nhưng từng được commit | Git history và artifact vẫn có thể chứa secret | Xoay vòng credential và rà soát lịch sử |
-| Log in ra full URI hoặc auth token | Chẩn đoán không che dữ liệu nhạy cảm | Redact log và thay secret đã lộ |
-| Bật Actuator diagnostics công khai | Người ngoài có thể xem cấu hình | Giới hạn endpoint, authentication và network access |
-| Không kiểm tra edition | Lệnh RBAC không được hỗ trợ trên edition hiện tại | Đối chiếu tính năng theo phiên bản/edition |
+| Using the `neo4j` account for the application | Runtime holds overly broad admin privileges | Create a dedicated service account and role |
+| Putting passwords in `application.yml` | Secrets reside in source control or artifacts | Use environment variables / secret manager / config tree |
+| Sharing the same user across multiple services | Hard to trace access sources and revoke individually | Separate identities by workload |
+| Assigning the `admin` role to fix permission errors | Hides missing privileges and over-provisions access | Inspect the query and grant minimal privileges |
+| Using `neo4j://` over production networks | Bolt connection is unencrypted | Use a TLS URI and verify certificates |
+| Using `+ssc` by default in production | Does not verify CA certificates | Use trusted CA certificates or proper trust configuration |
+| Creating a user but forgetting to assign a role | Authentication succeeds but lacks permissions | Assign the role and verify privileges |
+| Checking only direct roles | Overlooks inherited privileges from `PUBLIC` or other roles | Inspect the user's effective privileges |
+| Runtime having index/constraint creation rights | Mixing migration privileges with operational privileges | Use a separate migration identity |
+| Changing password while instances keep using old secret | Deployment or connection pool has not picked up new config | Perform a rolling restart and verify each instance |
+| Deleting secret from file after it was committed | Git history and artifacts may still contain the secret | Rotate credentials and audit history |
+| Logs printing full URI or auth token | Diagnostics fail to mask sensitive data | Redact logs and rotate exposed secrets |
+| Exposing Actuator diagnostics publicly | External parties can view configuration | Restrict endpoints, authentication, and network access |
+| Ignoring edition differences | RBAC commands unsupported on current edition | Verify features against your version/edition |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Authentication khác authorization như thế nào?
-2. Vì sao ứng dụng SDN không nên dùng tài khoản quản trị Neo4j?
-3. Role và privilege liên hệ với nhau như thế nào?
-4. Role `PUBLIC` ảnh hưởng đến quyền hiệu lực của user ra sao?
-5. Khi nào dùng built-in `reader`, khi nào nên tạo custom role?
-6. Vì sao nên tách tài khoản runtime và migration?
-7. `GRANT ACCESS ON DATABASE` khác `MATCH` và `WRITE` như thế nào?
-8. Vì sao cần kiểm tra cả node và relationship privileges?
-9. Spring Boot nhận Neo4j username/password từ property nào?
-10. Config tree giúp cung cấp secret từ file mount như thế nào?
-11. `neo4j+s` khác `neo4j+ssc` ở cách xác minh certificate nào?
-12. Vì sao TLS không thay thế authentication?
-13. Xoay vòng credential bằng hai service user có lợi ích gì?
-14. Khi nào cần `REVOKE ROLE` hoặc suspend user?
-15. Làm thế nào phân biệt authentication failure với authorization failure?
-16. Vì sao không nên cấp `admin` để xử lý lỗi thiếu privilege?
+1. How does authentication differ from authorization?
+2. Why should an SDN application not use a Neo4j administrative account?
+3. How do roles and privileges relate to each other?
+4. How does the `PUBLIC` role affect a user's effective permissions?
+5. When should you use the built-in `reader` role, and when should you create a custom role?
+6. Why should runtime and migration accounts be separated?
+7. How does `GRANT ACCESS ON DATABASE` differ from `MATCH` and `WRITE`?
+8. Why is it necessary to inspect both node and relationship privileges?
+9. From which properties does Spring Boot read the Neo4j username and password?
+10. How does a config tree supply secrets from mounted files?
+11. How do `neo4j+s` and `neo4j+ssc` differ in certificate verification?
+12. Why does TLS not replace authentication?
+13. What are the benefits of rotating credentials using two service users?
+14. When should you use `REVOKE ROLE` or suspend a user?
+15. How do you distinguish an authentication failure from an authorization failure?
+16. Why should you not grant `admin` to resolve missing-privilege errors?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot – Working with NoSQL Technologies: Neo4j connection properties](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
@@ -566,8 +566,8 @@ Các lệnh hiển thị user/privilege có thể cần quyền quản trị tư
 - [Neo4j Java Driver Manual – Advanced connection information and TLS](https://neo4j.com/docs/java-manual/current/connect-advanced/)
 - [Neo4j Operations Manual – SSL framework](https://neo4j.com/docs/operations-manual/current/security/ssl-framework/)
 
-## Kết luận
+## Conclusion
 
-Bảo mật SDN bắt đầu từ việc tách biệt danh tính ứng dụng, lưu credential ngoài mã nguồn và chỉ cấp quyền cần thiết trên đúng database/graph. Tài khoản runtime nên có quyền đọc/ghi theo workload; quyền quản trị user, database, index và constraint nên được tách sang tài khoản vận hành hoặc migration.
+Securing SDN starts with isolating application identities, keeping credentials out of source code, and granting only the required privileges on the exact database and graph. Runtime accounts should hold read/write permissions tailored to their workload; user, database, index, and constraint administration privileges should be separated into operational or migration accounts.
 
-Spring Boot cung cấp cấu hình Neo4j qua `spring.neo4j.*`, cho phép nhận secret từ environment variable, secret manager hoặc config tree. Kết nối Bolt production cần TLS và xác minh certificate. Khi xoay vòng credential, hãy cập nhật secret, rollout các instance, xác minh kết nối mới rồi thu hồi tài khoản cũ. Kết hợp RBAC, least privilege, secret lifecycle và diagnostics không lộ dữ liệu nhạy cảm sẽ giúp ứng dụng Spring Data Neo4j vận hành an toàn hơn.
+Spring Boot provides Neo4j configuration via `spring.neo4j.*`, allowing secrets to be loaded from environment variables, secret managers, or config trees. Production Bolt connections require TLS and certificate verification. When rotating credentials, update the secret, roll out instances, verify new connections, and then revoke the old account. Combining RBAC, least privilege, secret lifecycle management, and leak-free diagnostics helps keep Spring Data Neo4j applications secure in operation.

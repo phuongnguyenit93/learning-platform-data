@@ -1,27 +1,27 @@
-# Chọn lớp repository cơ sở khi cần thay đổi hành vi dùng chung
+# Choosing a Base Repository Class When Changing Shared Behavior
 
-Spring Data Neo4j (SDN) tạo repository proxy từ interface mà ứng dụng khai báo. Phần lớn thao tác CRUD được thực hiện bởi lớp cơ sở mặc định **SimpleNeo4jRepository**. Khi nhiều repository cần cùng một chính sách hoặc cùng một cách triển khai, bạn có thể thay lớp cơ sở này bằng một lớp tùy chỉnh.
+Spring Data Neo4j (SDN) builds repository proxies from the interfaces declared by the application. Most CRUD operations are handled by the default base class **SimpleNeo4jRepository**. When multiple repositories need the same policy or implementation behavior, you can replace this base class with a custom one.
 
-Ví dụ, một ứng dụng có nhiều loại node và không muốn mã nghiệp vụ vô tình gọi **findAll()** để đọc toàn bộ node của một loại. Thay vì sửa từng repository, có thể tạo một lớp cơ sở kế thừa **SimpleNeo4jRepository**, ghi đè **findAll()** và đăng ký lớp đó qua **repositoryBaseClass**. Từ đó các repository được cấu hình dùng lớp cơ sở mới.
+For example, an application has many node types and wants to prevent business code from accidentally calling **findAll()** to load every node of a label. Instead of modifying each repository individually, you can create a base class extending **SimpleNeo4jRepository**, override **findAll()**, and register that class via **repositoryBaseClass**. All configured repositories will then use the new base class.
 
-Điều quan trọng là chọn đúng cơ chế mở rộng:
+What matters is choosing the right extension mechanism:
 
-- **Custom repository fragment** bổ sung chức năng cho một hoặc một nhóm repository được chọn.
-- **Custom repository base class** thay đổi cách triển khai mặc định dùng chung cho các repository thuộc cùng cấu hình quét.
-- **Base repository interface** chuẩn hóa các phương thức mà repository con công khai; nó không tự cung cấp phần triển khai.
+- **Custom repository fragment** adds functionality to one or a selected group of repositories.
+- **Custom repository base class** changes the shared default implementation for repositories belonging to the same scan configuration.
+- **Base repository interface** standardizes the methods exposed by child repositories; it does not provide implementation itself.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **SimpleNeo4jRepository** trong repository proxy.
-- Phân biệt repository fragment, base interface và base class.
-- Kế thừa **SimpleNeo4jRepository<T, ID>** với constructor đúng của SDN.
-- Đăng ký lớp tùy chỉnh bằng **@EnableNeo4jRepositories(repositoryBaseClass = ...)**.
-- Ghi đè phương thức mặc định mà vẫn giữ các thao tác repository còn lại.
-- Xác định phạm vi áp dụng, transaction và các điểm cần kiểm tra khi khởi tạo ứng dụng.
+- Explain the role of **SimpleNeo4jRepository** in a repository proxy.
+- Distinguish between repository fragments, base interfaces, and base classes.
+- Extend **SimpleNeo4jRepository<T, ID>** with the proper SDN constructor.
+- Register a custom class using **@EnableNeo4jRepositories(repositoryBaseClass = ...)**.
+- Override default methods while preserving remaining repository operations.
+- Identify the scope of application, transactions, and checks needed at application startup.
 
-## 1. Repository proxy sử dụng lớp cơ sở như thế nào?
+## 1. How Does a Repository Proxy Use the Base Class?
 
-Khi ứng dụng khai báo:
+When an application declares:
 
 ~~~java
 public interface PersonRepository
@@ -29,28 +29,28 @@ public interface PersonRepository
 }
 ~~~
 
-Spring Data không yêu cầu bạn tự viết lớp **PersonRepositoryImpl** cho các thao tác CRUD thông thường. Repository infrastructure tạo proxy kết hợp nhiều thành phần:
+Spring Data does not require you to write a **PersonRepositoryImpl** class for standard CRUD operations. The repository infrastructure builds a proxy combining multiple components:
 
-1. Lớp triển khai repository cơ sở của store.
-2. Các chức năng mở rộng do Spring Data cung cấp, chẳng hạn Query by Example.
-3. Các repository fragment do ứng dụng bổ sung.
-4. Các phương thức truy vấn được tạo từ tên hoặc khai báo bằng **@Query**.
+1. The store's base repository implementation class.
+2. Extension features provided by Spring Data, such as Query by Example.
+3. Application-supplied repository fragments.
+4. Query methods derived from method names or declared with **@Query**.
 
-Trong SDN, lớp triển khai CRUD mặc định là **SimpleNeo4jRepository<T, ID>**. Lớp này cung cấp các thao tác như **save**, **findById**, **findAll**, **delete** và các phương thức phân trang/sắp xếp.
+In SDN, the default CRUD implementation class is **SimpleNeo4jRepository<T, ID>**. It provides operations such as **save**, **findById**, **findAll**, **delete**, and pagination/sorting methods.
 
-Khi cần thay đổi một hành vi mặc định trên diện rộng, lớp cơ sở tùy chỉnh cho phép kế thừa triển khai hiện có rồi chỉ ghi đè những phương thức cần thay đổi. Các phương thức còn lại tiếp tục dùng hành vi của **SimpleNeo4jRepository**.
+When a default behavior must change broadly, a custom base class lets you inherit the existing implementation and override only the methods that need to change. All other methods continue to use the behavior of **SimpleNeo4jRepository**.
 
-## 2. Phân biệt ba cách mở rộng repository
+## 2. Distinguishing the Three Ways to Extend a Repository
 
-| Cơ chế | Mục đích | Phạm vi |
+| Mechanism | Purpose | Scope |
 |---|---|---|
-| Repository fragment | Bổ sung một nhóm phương thức nghiệp vụ hoặc truy vấn tùy chỉnh | Repository nào kế thừa fragment |
-| Base repository interface | Định nghĩa một API chung hoặc giới hạn các phương thức được công khai | Repository nào kế thừa interface |
-| Custom repository base class | Thay đổi cách triển khai mặc định, có thể ghi đè CRUD dùng chung | Các repository thuộc cấu hình có **repositoryBaseClass** |
+| Repository fragment | Add a group of custom business or query methods | Any repository extending the fragment |
+| Base repository interface | Define a shared API or restrict exposed methods | Any repository extending the interface |
+| Custom repository base class | Change the default implementation, optionally overriding shared CRUD | Repositories belonging to a configuration with **repositoryBaseClass** |
 
-### Repository fragment khi chỉ một số repository cần chức năng riêng
+### Repository Fragments When Only Selected Repositories Need Custom Behavior
 
-Ví dụ, chỉ repository người dùng cần tìm kiếm theo một tiêu chí đồ thị đặc thù:
+For example, only the person repository needs a specialized graph search criterion:
 
 ~~~java
 package com.acme.graph.repository;
@@ -112,11 +112,11 @@ public interface PersonRepository
 }
 ~~~
 
-Repository chỉ nhận chức năng khi kế thừa interface fragment. Tên implementation mặc định ghép tên fragment với hậu tố **Impl**. Có thể cấu hình hậu tố khác qua **repositoryImplementationPostfix**, nhưng cơ chế fragment vẫn là lựa chọn phù hợp khi muốn thêm chức năng có chọn lọc.
+A repository receives the capability only when it extends the fragment interface. The default implementation name appends the **Impl** suffix to the fragment name. A different suffix can be configured via **repositoryImplementationPostfix**, while fragments remain the right choice for adding capabilities selectively.
 
-### Base repository interface khi muốn chuẩn hóa API
+### Base Repository Interfaces When Standardizing an API
 
-Một interface generic có thể định nghĩa kiểu repository chung:
+A generic interface can define a shared repository contract:
 
 ~~~java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -128,7 +128,7 @@ public interface BaseGraphRepository<T, ID>
 }
 ~~~
 
-**@NoRepositoryBean** yêu cầu Spring Data không tạo repository proxy trực tiếp cho interface generic này. Nó vẫn được các repository cụ thể kế thừa:
+**@NoRepositoryBean** instructs Spring Data not to create a repository proxy directly for this generic interface. Concrete repositories still extend it:
 
 ~~~java
 public interface PersonRepository
@@ -136,16 +136,16 @@ public interface PersonRepository
 }
 ~~~
 
-Base interface hữu ích để tập trung các kiểu cha hoặc chữ ký phương thức chung. Tuy nhiên, nếu cần thay đổi cách triển khai **findAll()**, **save()** hoặc một phương thức CRUD mặc định cho nhiều repository, chỉ khai báo interface là chưa đủ. Khi đó cần custom base class.
+A base interface is useful for centralizing common supertypes or method signatures. However, if you need to change how **findAll()**, **save()**, or another default CRUD method is implemented across many repositories, declaring an interface alone is not enough. In that case, you need a custom base class.
 
-## 3. Kế thừa SimpleNeo4jRepository
+## 3. Extending SimpleNeo4jRepository
 
-Lớp cơ sở tùy chỉnh của SDN cần kế thừa **SimpleNeo4jRepository<T, ID>**. Constructor của lớp cha nhận hai đối số:
+A custom SDN base class must extend **SimpleNeo4jRepository<T, ID>**. The superclass constructor accepts two arguments:
 
-- **Neo4jOperations**: API thao tác với Neo4j; implementation thông thường được cung cấp bởi **Neo4jTemplate**.
-- **Neo4jEntityInformation<T, ID>**: metadata về entity và kiểu ID mà repository quản lý.
+- **Neo4jOperations**: the API for interacting with Neo4j; the standard implementation is provided by **Neo4jTemplate**.
+- **Neo4jEntityInformation<T, ID>**: metadata about the entity and ID type managed by the repository.
 
-Đây là constructor cần giữ để repository factory có thể khởi tạo lớp cơ sở tùy chỉnh:
+This is the constructor that must be preserved so the repository factory can instantiate the custom base class:
 
 ~~~java
 package com.acme.graph.repository.support;
@@ -166,15 +166,15 @@ public class GuardedNeo4jRepository<T, ID>
 }
 ~~~
 
-Không tự tạo **Neo4jTemplate** hoặc **Neo4jEntityInformation** bên trong constructor. Repository factory sẽ truyền các đối tượng phù hợp cho từng repository. Constructor phải chuyển đúng hai đối số này lên constructor của lớp cha.
+Do not instantiate **Neo4jTemplate** or **Neo4jEntityInformation** yourself inside the constructor. The repository factory passes the appropriate instances for each repository. The constructor must forward both arguments directly to the superclass constructor.
 
-Ví dụ trong bài dùng repository imperative. Nếu ứng dụng dùng reactive repositories, lớp cơ sở tương ứng là **SimpleReactiveNeo4jRepository<T, ID>**; constructor nhận **ReactiveNeo4jOperations** và **Neo4jEntityInformation<T, ID>**, sau đó được đăng ký bằng **@EnableReactiveNeo4jRepositories(repositoryBaseClass = ...)**. Không dùng lớp imperative cho repository reactive.
+The examples in this lesson use imperative repositories. If your application uses reactive repositories, the corresponding base class is **SimpleReactiveNeo4jRepository<T, ID>**; its constructor accepts **ReactiveNeo4jOperations** and **Neo4jEntityInformation<T, ID>**, and it is registered with **@EnableReactiveNeo4jRepositories(repositoryBaseClass = ...)**. Do not use the imperative class for reactive repositories.
 
-## 4. Ví dụ: chặn findAll() không giới hạn
+## 4. Example: Blocking Unbounded findAll()
 
-Trong một graph lớn, gọi **findAll()** có thể tải một lượng node vượt quá nhu cầu của màn hình hoặc service. Có thể thiết lập chính sách chung: không cho phép đọc toàn bộ node bằng phương thức không điều kiện, buộc người gọi dùng truy vấn có bộ lọc hoặc phân trang.
+In a large graph, calling **findAll()** can load far more nodes than a screen or service needs. You can establish a shared policy: disallow loading all nodes with an unfiltered method, forcing callers to use filtered queries or pagination.
 
-Ghi đè phương thức trong lớp cơ sở:
+Override the method in the base class:
 
 ~~~java
 package com.acme.graph.repository.support;
@@ -200,20 +200,20 @@ public class GuardedNeo4jRepository<T, ID>
     @Transactional(readOnly = true)
     public List<T> findAll() {
         throw new UnsupportedOperationException(
-            "findAll() không giới hạn đã bị tắt. "
-            + "Hãy dùng truy vấn có điều kiện hoặc phân trang."
+            "Unbounded findAll() is disabled. "
+            + "Use a filtered query or pagination instead."
         );
     }
 }
 ~~~
 
-Lớp này chỉ thay đổi hành vi của **findAll() không tham số**. Các phương thức khác như **findById**, **findAll(Pageable)**, **findAll(Sort)**, **save** và **delete** vẫn dùng implementation được kế thừa, trừ khi ứng dụng tiếp tục ghi đè chúng.
+This class alters only the behavior of the **no-argument findAll()**. Other methods such as **findById**, **findAll(Pageable)**, **findAll(Sort)**, **save**, and **delete** continue to use the inherited implementation unless the application explicitly overrides them as well.
 
-Đây là một chính sách bảo vệ ở tầng repository. Nó không thay thế việc thiết kế API tìm kiếm hợp lý: các service vẫn nên dùng derived finder, **@Query** hoặc phương thức có **Pageable** để giới hạn lượng dữ liệu.
+This is a protective policy at the repository layer. It does not replace sound search API design: services should still use derived finders, **@Query**, or **Pageable** methods to bound result sizes.
 
-## 5. Đăng ký custom base class
+## 5. Registering the Custom Base Class
 
-Sau khi tạo lớp cơ sở, cấu hình repository scanning để Spring Data sử dụng lớp đó:
+After creating the base class, configure repository scanning so Spring Data uses it:
 
 ~~~java
 package com.acme.graph.config;
@@ -232,9 +232,9 @@ public class Neo4jRepositoryConfiguration {
 }
 ~~~
 
-Thuộc tính **repositoryBaseClass** xác định lớp cơ sở được dùng để tạo repository proxy trong cấu hình này. Mọi repository được phát hiện trong package **com.acme.graph.repository** sẽ dùng **GuardedNeo4jRepository** làm implementation cơ sở.
+The **repositoryBaseClass** attribute specifies the base class used to create repository proxies under this configuration. Every repository discovered in the **com.acme.graph.repository** package will use **GuardedNeo4jRepository** as its base implementation.
 
-Ví dụ repository cụ thể vẫn khai báo như bình thường:
+Concrete repositories are still declared as usual:
 
 ~~~java
 package com.acme.graph.repository;
@@ -251,15 +251,15 @@ public interface PersonRepository
 }
 ~~~
 
-Khi Spring tạo **PersonRepository**, proxy sử dụng **GuardedNeo4jRepository<Person, Long>** làm base implementation. Lời gọi **findAll()** sẽ đi vào phương thức đã ghi đè; lời gọi **findByCity()** vẫn được xử lý bởi cơ chế tạo derived query.
+When Spring creates **PersonRepository**, the proxy uses **GuardedNeo4jRepository<Person, Long>** as its base implementation. Calls to **findAll()** hit the overridden method; calls to **findByCity()** continue to be handled by derived query generation.
 
-Nếu ứng dụng có nhiều cấu hình **@EnableNeo4jRepositories** với các package khác nhau, hãy đặt **repositoryBaseClass** ở từng cấu hình muốn áp dụng chính sách. Phạm vi của lớp cơ sở gắn với cấu hình repository scanning, không mặc nhiên bao phủ mọi repository trong toàn bộ ứng dụng.
+If an application has multiple **@EnableNeo4jRepositories** configurations scanning different packages, specify **repositoryBaseClass** on each configuration where the policy should apply. The scope of the base class is tied to the repository scanning configuration and does not implicitly cover every repository across the entire application.
 
-Trong ứng dụng Spring Boot, hãy tránh tạo hai cấu hình quét chồng lấn cho cùng package. Chọn một điểm cấu hình repository rõ ràng và xác minh repository proxy được tạo đúng một lần.
+In a Spring Boot application, avoid creating two overlapping scan configurations for the same package. Choose one clear repository configuration point and verify that each repository proxy is created exactly once.
 
-## 6. Thay đổi phương thức CRUD và transaction
+## 6. Changing CRUD Methods and Transactions
 
-Có thể ghi đè các phương thức CRUD khác nếu thật sự cần thay đổi hành vi chung. Ví dụ, khi ghi đè **save()** để thêm kiểm tra trước khi lưu, hãy giữ đúng chữ ký generic:
+Other CRUD methods can be overridden if shared behavior genuinely needs to change. For example, when overriding **save()** to add pre-save validation, preserve the exact generic signature:
 
 ~~~java
 @Override
@@ -270,77 +270,77 @@ public <S extends T> S save(S entity) {
 }
 
 protected <S extends T> void validateBeforeSave(S entity) {
-    // Áp dụng quy tắc chung nếu có.
+    // Apply common rules if any.
 }
 ~~~
 
-Trong ví dụ này, **save()** vẫn trả về instance do lớp cha trả về. Không bỏ qua giá trị trả về của **super.save(entity)**, vì SDN có thể cập nhật ID hoặc version trong quá trình lưu.
+In this example, **save()** still returns the instance returned by the superclass. Never discard the return value of **super.save(entity)**, because SDN may update the ID or version during saving.
 
-Lưu ý về transaction:
+Notes on transactions:
 
-- Các phương thức CRUD do **SimpleNeo4jRepository** cung cấp đã có cấu hình transaction tương ứng. Không suy rộng rằng mọi derived query hoặc custom query đều mặc định là read-only.
-- Khi ghi đè phương thức, khai báo **@Transactional(readOnly = true)** cho thao tác chỉ đọc và **@Transactional** cho thao tác ghi nếu cần chỉ rõ ranh giới transaction.
-- Nếu phương thức mới gọi nhiều thao tác repository hoặc template và cần tính nguyên tử, đặt transaction ở phương thức phù hợp.
-- Không tự mở session hoặc transaction Driver bên trong base class nếu đã dùng hạ tầng transaction của SDN.
-- Nếu override phương thức có nhiều hành vi bên dưới, hãy gọi **super** khi muốn giữ logic mặc định; chỉ thay hoàn toàn khi hiểu rõ trách nhiệm mà implementation gốc đang đảm nhiệm.
+- CRUD methods provided by **SimpleNeo4jRepository** already carry their corresponding transaction configuration. Do not generalize that every derived query or custom query is read-only by default.
+- When overriding a method, declare **@Transactional(readOnly = true)** for read-only operations and **@Transactional** for write operations when transaction boundaries need to be explicit.
+- If the new method invokes multiple repository or template operations and requires atomicity, place the transaction on the appropriate method.
+- Do not open a Driver session or transaction manually inside the base class when already using SDN's transaction infrastructure.
+- When overriding a method with underlying behavior, call **super** if you want to keep the default logic; replace it completely only when you fully understand the responsibilities handled by the original implementation.
 
-Lớp cơ sở tùy chỉnh trở thành một phần hạ tầng dùng chung. Một thay đổi trong đó có thể ảnh hưởng đến tất cả repository thuộc cấu hình, vì vậy cần cân nhắc tương thích trước khi ghi đè các phương thức CRUD quan trọng.
+A custom base class becomes shared infrastructure. A change in it can affect every repository under that configuration, so evaluate compatibility carefully before overriding core CRUD methods.
 
-## 7. Thứ tự ưu tiên giữa base class và fragment
+## 7. Precedence Order Between Base Class and Fragments
 
-Repository của Spring Data được ghép từ các fragment. Custom fragment có độ ưu tiên cao hơn base implementation và repository aspects. Điều này cho phép một repository cụ thể ghi đè hành vi chung khi có ngoại lệ nghiệp vụ.
+Spring Data repositories are composed from fragments. Custom fragments take precedence over the base implementation and repository aspects. This allows a specific repository to override shared behavior when a business exception is warranted.
 
-Ví dụ:
+Example:
 
-- **GuardedNeo4jRepository** chặn **findAll()** cho mọi repository trong cấu hình.
-- Một fragment riêng có thể cung cấp phương thức tìm kiếm chuyên biệt cho một repository.
-- Nếu fragment triển khai cùng chữ ký phương thức với base implementation, fragment có thể được ưu tiên khi proxy phân giải lời gọi.
+- **GuardedNeo4jRepository** blocks **findAll()** for all repositories in the configuration.
+- A dedicated fragment can provide a specialized search method for one repository.
+- If a fragment implements the same method signature as the base implementation, the fragment can take precedence when the proxy resolves the call.
 
-Hãy dùng base class cho chính sách thực sự phổ quát. Nếu một vài repository cần hành vi khác, hãy cân nhắc fragment thay vì thêm nhiều điều kiện theo tên entity vào base class.
+Use a base class for truly universal policies. If only a few repositories need different behavior, consider a fragment instead of adding entity-name conditionals to the base class.
 
-## 8. Khi nào nên chọn base class?
+## 8. When Should You Choose a Base Class?
 
-| Nhu cầu | Cách mở rộng phù hợp |
+| Need | Suitable extension approach |
 |---|---|
-| Chặn một CRUD mặc định trên mọi repository thuộc cấu hình | Custom repository base class |
-| Bổ sung một phương thức tìm kiếm cho riêng PersonRepository | Repository fragment |
-| Dùng chung một nhóm phương thức tùy chỉnh cho một số repository | Repository fragment tái sử dụng |
-| Chuẩn hóa kiểu cha hoặc giới hạn API mà repository công khai | Base repository interface với **@NoRepositoryBean** |
-| Thay đổi sâu quá trình tạo proxy, advisor hoặc factory | RepositoryFactoryCustomizer hoặc custom factory bean |
+| Block a default CRUD method across all configured repositories | Custom repository base class |
+| Add a search method solely for PersonRepository | Repository fragment |
+| Share a group of custom methods across several repositories | Reusable repository fragment |
+| Standardize supertypes or restrict the API exposed by repositories | Base repository interface with **@NoRepositoryBean** |
+| Deeply customize proxy creation, advisors, or factory behavior | RepositoryFactoryCustomizer or custom factory bean |
 
-Không nên chọn base class chỉ để thêm một phương thức riêng lẻ cho một repository. Mỗi lần thay đổi base class đều có phạm vi ảnh hưởng rộng hơn, đồng thời làm tăng trách nhiệm của lớp nền.
+Do not choose a base class just to add an isolated method to a single repository. Every change to a base class has a wider blast radius and increases the responsibilities of the foundational layer.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-**Sai constructor của lớp cha.** Constructor của custom base class phải nhận **Neo4jOperations** và **Neo4jEntityInformation<T, ID>**, sau đó truyền chúng cho **super(...)**. Thiếu constructor tương thích có thể khiến repository factory không khởi tạo được proxy.
+**Wrong superclass constructor.** The custom base class constructor must accept **Neo4jOperations** and **Neo4jEntityInformation<T, ID>** and forward them to **super(...)**. Missing a compatible constructor can prevent the repository factory from initializing the proxy.
 
-**Nhầm repositoryBaseClass với repositoryImplementationPostfix.** **repositoryBaseClass** chọn lớp triển khai cơ sở. **repositoryImplementationPostfix** chỉ điều chỉnh hậu tố tên implementation khi Spring Data dò tìm repository fragment.
+**Confusing repositoryBaseClass with repositoryImplementationPostfix.** **repositoryBaseClass** selects the base implementation class. **repositoryImplementationPostfix** only adjusts the implementation name suffix when Spring Data scans for repository fragments.
 
-**Áp dụng nhầm phạm vi.** Base class chỉ áp dụng cho các repository được tạo bởi cấu hình **@EnableNeo4jRepositories** tương ứng. Kiểm tra package scanning nếu một repository không dùng hành vi mới.
+**Applying the wrong scope.** The base class applies only to repositories created by the corresponding **@EnableNeo4jRepositories** configuration. Check package scanning if a repository does not pick up the new behavior.
 
-**Quên @NoRepositoryBean trên base interface generic.** Spring có thể cố tạo repository trực tiếp từ interface còn tham số kiểu chưa được cụ thể hóa. Dùng **@NoRepositoryBean** cho interface generic trung gian.
+**Forgetting @NoRepositoryBean on a generic base interface.** Spring may try to create a repository directly from an interface whose type parameters are not concrete. Use **@NoRepositoryBean** on intermediate generic interfaces.
 
-**Ghi đè CRUD nhưng không giữ hợp đồng phương thức.** Giữ đúng kiểu generic, kiểu trả về, transaction và ý nghĩa của phương thức. Nếu thay đổi **save()**, hãy chú ý entity bất biến, ID và version.
+**Overriding CRUD without preserving the method contract.** Keep the generic types, return type, transaction behavior, and method semantics intact. When modifying **save()**, account for immutable entities, IDs, and versions.
 
-**Thay toàn bộ hành vi mà không gọi super.** Khi không gọi **super**, logic mặc định của SDN sẽ không chạy. Chỉ làm vậy khi implementation mới thực sự thay thế toàn bộ trách nhiệm đó.
+**Replacing all behavior without calling super.** Without calling **super**, SDN's default logic does not run. Only do this when the new implementation genuinely replaces that entire responsibility.
 
-**Đặt nhiều cấu hình repository quét cùng package.** Cấu hình chồng lấn có thể gây đăng ký repository trùng hoặc hành vi khó đoán. Hãy tổ chức phạm vi quét rõ ràng.
+**Having multiple repository configurations scan the same package.** Overlapping configurations can cause duplicate repository registration or unpredictable behavior. Keep scanning scopes cleanly organized.
 
-**Đưa quy tắc đặc thù vào base class.** Base class không nên chứa điều kiện phụ thuộc vào tên lớp entity hoặc nghiệp vụ của một repository cụ thể. Dùng fragment để cô lập các trường hợp đặc biệt.
+**Putting entity-specific rules into the base class.** A base class should not contain conditionals tied to entity class names or a single repository's business rules. Use fragments to isolate special cases.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. **SimpleNeo4jRepository<T, ID>** đảm nhiệm vai trò gì trong repository proxy?
-2. Custom repository base class cần có constructor nhận những kiểu đối số nào?
-3. **repositoryBaseClass** khác **repositoryImplementationPostfix** ở điểm nào?
-4. Khi nào nên dùng repository fragment thay vì custom base class?
-5. Vì sao base repository interface generic cần **@NoRepositoryBean**?
-6. Khi ghi đè **save()**, vì sao cần giữ kiểu trả về và kết quả từ **super.save(entity)**?
-7. Phạm vi áp dụng của custom base class được xác định bởi yếu tố nào?
+1. What role does **SimpleNeo4jRepository<T, ID>** play in a repository proxy?
+2. Which argument types must a custom repository base class constructor accept?
+3. How does **repositoryBaseClass** differ from **repositoryImplementationPostfix**?
+4. When should you use a repository fragment instead of a custom base class?
+5. Why does a generic base repository interface need **@NoRepositoryBean**?
+6. When overriding **save()**, why should you preserve the return type and return the result from **super.save(entity)**?
+7. What determines the scope of application of a custom base class?
 
-**Bài tập thực hành:** Xây dựng **GuardedNeo4jRepository<T, ID>** kế thừa **SimpleNeo4jRepository<T, ID>** và ghi đè **findAll()** để chặn đọc không giới hạn. Đăng ký lớp qua **@EnableNeo4jRepositories(repositoryBaseClass = ...)**. Tạo hai repository **PersonRepository** và **MovieRepository**, xác minh cả hai đều dùng chính sách mới, trong khi **findByCity()**, **findByTitle()**, **findById()** và **findAll(Pageable)** vẫn hoạt động. Sau đó tạo một repository fragment cho riêng PersonRepository và so sánh phạm vi ảnh hưởng của hai cơ chế.
+**Hands-on exercise:** Build **GuardedNeo4jRepository<T, ID>** extending **SimpleNeo4jRepository<T, ID>** and override **findAll()** to block unbounded reads. Register the class via **@EnableNeo4jRepositories(repositoryBaseClass = ...)**. Create two repositories **PersonRepository** and **MovieRepository**, verify both enforce the new policy while **findByCity()**, **findByTitle()**, **findById()**, and **findAll(Pageable)** continue to work. Then create a repository fragment exclusively for PersonRepository and compare the blast radius of both mechanisms.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Custom Repository Implementations](https://docs.spring.io/spring-data/neo4j/reference/repositories/custom-implementations.html)
 - [Spring Data Neo4j — FAQ: Custom base repositories](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

@@ -1,46 +1,46 @@
-# Triển khai consumer có tính lặp an toàn với inbox hoặc khóa duy nhất
+# Implementing an Idempotent Consumer with an Inbox or Unique Key
 
-Ứng dụng nhận sự kiện qua `@RabbitListener` thường xử lý một bản ghi rồi cập nhật database. Nhưng cùng một sự kiện có thể xuất hiện **nhiều lần**: producer gửi lại vì không nhận publisher confirm, broker giao lại sau khi consumer mất connection trước ACK, hoặc nhân viên vận hành replay từ dead-letter queue (DLQ). Nếu consumer cộng tiền, trừ tồn kho hay tạo đơn hàng mỗi lần nhận message, chỉ một sự cố mạng cũng có thể dẫn đến **hiệu ứng nghiệp vụ trùng lặp**.
+An application consuming events via `@RabbitListener` typically processes a record and updates a database. However, the exact same event can arrive **multiple times**: the producer retries after missing a publisher confirm, the broker redelivers after the consumer loses its connection before ACK, or an operator replays from a dead-letter queue (DLQ). If the consumer credits money, deducts inventory, or creates an order on every delivery, a single network blip can cause **duplicate business side effects**.
 
-**Idempotent consumer** (consumer có tính lặp an toàn) được thiết kế để xử lý lại **cùng một sự kiện logic** mà không áp dụng **cùng hiệu ứng nghiệp vụ** nhiều lần. Một kỹ thuật hiệu quả với PostgreSQL là dùng **inbox / processed-events table**, đặt ràng buộc duy nhất `(consumer_name, event_id)` và ghi dấu xử lý **trong cùng transaction với business update**. Khi database đã lưu dấu, lần giao lại chỉ xác minh event rồi bỏ qua hiệu ứng đã thực hiện, sau đó ACK bình thường.
+An **idempotent consumer** is designed to re-process **the same logical event** without applying **the same business effect** multiple times. An effective PostgreSQL technique uses an **inbox / processed-events table**, placing a unique constraint on `(consumer_name, event_id)` and recording the marker **in the same transaction as the business update**. Once the database holds the marker, redeliveries verify the event, skip the already-applied effect, and ACK normally.
 
-Bài thực hành tổng hợp này thuộc module **SPRING_AMQP**, kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, publisher confirms, ACK/NACK, retry, DLQ, JDBC transaction và Testcontainers. Ngoài kỹ thuật inbox, bài còn trình bày **phương án khóa duy nhất ở bảng nghiệp vụ** khi không cần bảng inbox riêng.
+This comprehensive lab belongs to the **SPRING_AMQP** module, combining `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, publisher confirms, ACK/NACK, retries, DLQs, JDBC transactions, and Testcontainers. Beyond the inbox pattern, it also presents the **business-table unique key approach** when no separate inbox table is needed.
 
-> **Phạm vi mã ví dụ:** Java 17+, Spring Boot **3.5.x**, Spring AMQP **3.2.x**, RabbitMQ AMQP **0-9-1** và PostgreSQL 16. Testcontainers **1.21.x** cho integration tests. Với Boot 4.x, starter RabbitMQ và package Testcontainers thay đổi; không trộn các nhánh dependency. Nội dung là bài hướng dẫn triển khai; việc ghi tệp không đồng nghĩa các đoạn code đã được build/chạy trong môi trường dự án.
+> **Example Code Scope:** Java 17+, Spring Boot **3.5.x**, Spring AMQP **3.2.x**, RabbitMQ AMQP **0-9-1**, and PostgreSQL 16, with Testcontainers **1.21.x** for integration tests. In Boot 4.x, the RabbitMQ starter and Testcontainers packages change; do not mix dependency branches. This content is an implementation guide; writing this Markdown file does not imply the snippets were compiled/executed in a project environment.
 
-## 1. Mục tiêu và tiêu chí hoàn thành
+## 1. Objectives and Completion Criteria
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **delivery**, **event**, **business effect** và **ACK**, giải thích vì sao RabbitMQ thông thường cung cấp *at-least-once processing opportunity* chứ không hứa exactly-once business effect.
-2. Thiết kế một **event ID ổn định** qua retry, redelivery, re-publish và replay; biết khi nào `messageId` hoặc `redelivered` không đủ để chống trùng.
-3. Tạo bảng `consumer_inbox` với ràng buộc duy nhất `(consumer_name, event_id)` và payload fingerprint để phát hiện dùng lại ID cho dữ liệu khác.
-4. Thực hiện `INSERT ... ON CONFLICT DO NOTHING` và cập nhật business state **trong cùng PostgreSQL transaction**.
-5. Bật listener `AcknowledgeMode.AUTO` để ACK **sau khi transaction service đã trả về thành công**, không ACK trước khi commit.
-6. Viết đầy đủ producer, exchange–queue–binding, listener và DLQ bằng Spring AMQP.
-7. Kiểm thử **gửi lặp tuần tự**, **gửi lặp đồng thời**, **rollback** và **eventId trùng nhưng payload khác**.
-8. So sánh inbox với dùng khóa duy nhất ở bảng nghiệp vụ; nhận ra giới hạn với HTTP/payment API hoặc publish event thứ hai.
-9. Thêm retry, parking lot, outbox và observability mà không phá tính idempotent.
-10. Xây checklist vận hành, retention và replay an toàn.
+1. Distinguish **delivery**, **event**, **business effect**, and **ACK**, explaining why standard RabbitMQ provides *at-least-once processing opportunities* rather than guaranteeing exactly-once business effects.
+2. Design a **stable event ID** across retries, redeliveries, republishes, and replays; understand when `messageId` or `redelivered` is insufficient for deduplication.
+3. Create a `consumer_inbox` table with a `(consumer_name, event_id)` unique constraint and payload fingerprint to detect ID reuse for different payloads.
+4. Execute `INSERT ... ON CONFLICT DO NOTHING` and update business state **within the same PostgreSQL transaction**.
+5. Configure listener `AcknowledgeMode.AUTO` to ACK **after the transactional service returns normally**, never ACKing before commit.
+6. Write complete producer, exchange–queue–binding, listener, and DLQ code with Spring AMQP.
+7. Test **sequential duplicates**, **concurrent duplicates**, **rollbacks**, and **same `eventId` with differing payloads**.
+8. Compare the dedicated inbox with a unique key on a business table; recognize limits with external HTTP/payment APIs or publishing a downstream event.
+9. Add retries, a parking lot, an outbox, and observability without breaking idempotency.
+10. Build an operational checklist for safe retention and replay.
 
-### Tiêu chí chấp nhận của bài thực hành
+### Lab Acceptance Criteria
 
-Giả sử một order có số tiền đã ghi nhận ban đầu bằng 0. Có event thanh toán E-100 với `amountMinor=125000`:
+Suppose an order starts with a recorded payment amount of 0, and payment event E-100 arrives with `amountMinor=125000`:
 
-| Tình huống | Message deliveries | Kết quả nghiệp vụ đúng |
+| Scenario | Message Deliveries | Correct Business Outcome |
 | --- | --- | --- |
-| Một event lần đầu | 1 | Tổng ghi nhận **125000**, số event áp dụng **1**. |
-| Producer publish cùng E-100 hai lần | 2 | Vẫn **125000**, số event áp dụng **1**. |
-| Consumer COMMIT rồi mất ACK | 2 hoặc nhiều hơn | Vẫn **125000**. |
-| Hai consumers cùng nhận hai bản sao E-100 | Song song | Chỉ **một** transaction áp dụng hiệu ứng. |
-| E-100 gửi lại với amount khác | Nhiều lần | **Không** áp dụng event sai; cảnh báo conflict/quarantine. |
-| Event lần đầu làm DB transaction rollback | 1 hoặc nhiều | Không tồn tại marker “đã xử lý” từ lần thất bại; retry hợp lệ. |
+| Single event, first time | 1 | Recorded total **125000**, events applied **1**. |
+| Producer publishes E-100 twice | 2 | Still **125000**, events applied **1**. |
+| Consumer COMMITs then loses ACK | 2 or more | Still **125000**. |
+| Two consumers receive two copies of E-100 concurrently | Concurrent | Only **one** transaction applies the effect. |
+| E-100 resent with a different amount | Multiple | **Do not** apply the mismatched event; alert/quarantine as conflict. |
+| First delivery causes DB transaction rollback | 1 or more | No "processed" marker left from failed attempt; valid retry can apply. |
 
-**Không đặt mục tiêu “listener chỉ được gọi một lần”.** Mục tiêu là **dù listener được gọi nhiều lần, hiệu ứng nghiệp vụ đã commit chỉ xuất hiện một lần theo event ID**.
+**Do not aim for "the listener is invoked only once".** Aim for **"even if the listener runs multiple times, the committed business effect appears at most once per event ID"**.
 
-## 2. Vì sao message bị giao lại dù ứng dụng đã xử lý thành công?
+## 2. Why Messages Are Redelivered Even After Successful Processing
 
-Trong AMQP 0-9-1, broker quản lý **delivery** còn database quản lý **business transaction**. Không có distributed transaction XA tự nhiên bảo đảm cả hai luôn commit đúng một thời điểm.
+In AMQP 0-9-1, the broker manages **deliveries** while the database manages **business transactions**. There is no built-in distributed XA transaction guaranteeing both always commit at the exact same moment.
 
 ```mermaid
 sequenceDiagram
@@ -51,43 +51,43 @@ sequenceDiagram
     P->>B: Publish eventId=E-100
     B->>L: Delivery #1 (E-100)
     L->>DB: INSERT inbox + UPDATE order
-    DB-->>L: COMMIT thành công
-    Note over L,B: Connection mất trước khi ACK đến broker
+    DB-->>L: COMMIT succeeded
+    Note over L,B: Connection drops before ACK reaches broker
     B-->>L: Delivery #2 (E-100)
     L->>DB: INSERT ... ON CONFLICT DO NOTHING
-    DB-->>L: Row đã tồn tại → DUPLICATE
+    DB-->>L: Row already exists → DUPLICATE
     L->>B: ACK delivery #2
 ```
 
-Những lý do phổ biến:
+Common causes:
 
-- **Publisher confirm thất lạc:** broker đã nhận message nhưng producer không nhận confirm, producer gửi lại cùng event.
-- **Mất ACK:** consumer đã COMMIT database, nhưng connection bị ngắt trước khi broker nhận ACK.
-- **Consumer crash:** message đang unacked được broker tự giao lại sau khi phát hiện connection/channel đóng.
-- **Broker/connection recovery:** delivery chưa được settle có thể xuất hiện lại.
-- **Operator replay:** message trong DLQ được phát lại để sửa một sự cố cũ.
-- **Hai pipeline gửi cùng event:** outbox dispatcher có thể publish lại khi trạng thái `SENT` chưa được ghi.
-- **Hệ thống upstream gửi trùng:** cùng giao dịch HTTP được yêu cầu lại hoặc webhook được gửi nhiều lần.
+- **Lost publisher confirm:** the broker accepted the message, the producer missed the confirm, and the producer resent the same event.
+- **Lost ACK:** the consumer committed the database, then the connection dropped before the broker received ACK.
+- **Consumer crash:** unacked messages are automatically requeued by the broker once it detects the closed connection/channel.
+- **Broker/connection recovery:** unsettled deliveries can reappear.
+- **Operator replay:** a message in the DLQ is replayed to recover from an earlier incident.
+- **Two pipelines sending the same event:** an outbox dispatcher may republish when `SENT` state was not yet persisted.
+- **Upstream duplicates:** an HTTP transaction is retried or a webhook fires multiple times.
 
-### Những ID nào không thay thế được event ID?
+### Which IDs Cannot Replace Event ID?
 
-| Giá trị | Vai trò | Có nên làm khóa inbox? |
+| Value | Role | Suitable as Inbox Key? |
 | --- | --- | --- |
-| **`eventId`** trong payload/envelope do producer cấp ổn định | Định danh **sự kiện logic** | **Có**, kết hợp consumer identity. |
-| AMQP `messageId` | Metadata do publisher gán; có thể thiếu hoặc đổi khi republish | Chỉ dùng nếu hợp đồng producer đảm bảo nó chính là stable event ID. |
-| AMQP `deliveryTag` | Định danh delivery trên một channel cụ thể | **Không**, sẽ khác khi redelivery và giữa channels. |
-| AMQP `redelivered` | Gợi ý delivery đã từng được broker giao | **Không**; false không chứng minh chưa có bản sao do producer gửi. |
-| Trace ID/span ID | Theo dõi hành trình qua dịch vụ | **Không**; một trace có nhiều events và một event có thể xuất hiện ở nhiều traces. |
-| `orderId` | Định danh aggregate/order | Không đủ nếu một order có **nhiều thanh toán** khác nhau. |
-| Publisher confirm correlation ID | Theo dõi một publish attempt | **Không**; retry publish thường có correlation mới. |
+| Stable **`eventId`** in payload/envelope issued by producer | Identifies **logical event** | **Yes**, combined with consumer identity. |
+| AMQP `messageId` | Publisher-set metadata; may be missing or changed on republish | Use only if the producer contract guarantees it equals the stable event ID. |
+| AMQP `deliveryTag` | Identifies a delivery on one specific channel | **No**, changes on redelivery and across channels. |
+| AMQP `redelivered` | Hint that the broker previously delivered this message | **No**; `false` does not prove the producer didn't publish a copy. |
+| Trace ID / span ID | Follows a request across services | **No**; one trace spans multiple events, and one event can span traces. |
+| `orderId` | Identifies the aggregate/order | Insufficient if one order has **multiple distinct payments**. |
+| Publisher confirm correlation ID | Tracks one publish attempt | **No**; publish retries usually create new correlation IDs. |
 
-**Quy ước bài thực hành:** mỗi event có `UUID eventId` không thay đổi khi publish lại cùng sự kiện. `orderId` xác định bản ghi nghiệp vụ, không phải message identity.
+**Lab convention:** every event carries a `UUID eventId` unchanged when republishing the same event. `orderId` identifies the business record, not message identity.
 
-## 3. Hai chiến lược idempotency thường dùng
+## 3. Two Common Idempotency Strategies
 
-### 3.1 Chiến lược A — bảng inbox riêng
+### 3.1 Strategy A — Dedicated Inbox Table
 
-Bảng inbox lưu thông tin **consumer đã áp dụng event nào**, còn bảng domain lưu trạng thái nghiệp vụ:
+The inbox records **which events a consumer has applied**, while domain tables hold business state:
 
 ```text
 consumer_inbox
@@ -102,18 +102,18 @@ payment_orders
   payment_events_applied
 ```
 
-Trong cùng một DB transaction:
+Inside a single DB transaction:
 
-1. Thử **claim event** bằng `INSERT inbox ... ON CONFLICT DO NOTHING`.
-2. Nếu insert thành công (1 row), thực hiện business update.
-3. Nếu conflict (0 row), xác minh fingerprint rồi return `DUPLICATE`.
-4. COMMIT cả inbox marker và business effect, hoặc rollback cả hai.
+1. Try to **claim the event** via `INSERT inbox ... ON CONFLICT DO NOTHING`.
+2. If insert succeeds (1 row), execute the business update.
+3. If conflict (0 rows), verify fingerprint then return `DUPLICATE`.
+4. COMMIT both inbox marker and business effect, or roll back both.
 
-Đây là lựa chọn tốt khi một consumer có nhiều side effects **trong cùng database** hoặc nhiều bảng cần cập nhật đồng bộ.
+This fits well when one consumer updates multiple tables **in the same database** or coordinates multiple side effects atomically.
 
-### 3.2 Chiến lược B — khóa duy nhất ngay bảng nghiệp vụ
+### 3.2 Strategy B — Unique Key Directly on the Business Table
 
-Nếu nghiệp vụ vốn tạo một bản ghi có **natural unique key**:
+When the business action naturally inserts a row with a **natural unique key**:
 
 ```sql
 CREATE TABLE payment_credits (
@@ -125,38 +125,38 @@ CREATE TABLE payment_credits (
 );
 ```
 
-Khi một event chỉ cần tạo một dòng credit, có thể `INSERT ... ON CONFLICT DO NOTHING` ngay bảng `payment_credits`. Không cần bảng inbox thứ hai **nếu** ràng buộc unique đủ để bảo vệ mọi effect liên quan.
+When an event simply inserts one credit row, you can `INSERT ... ON CONFLICT DO NOTHING` straight into `payment_credits`. No second inbox table is required **if** that unique constraint protects every related effect.
 
-Nếu đồng thời cập nhật `payment_orders.applied_amount_minor`, vẫn phải đặt **insert credit + update order trong cùng transaction**, tránh ghi order hai lần khi insert credit bị conflict.
+If you also update `payment_orders.applied_amount_minor`, keep **credit insert + order update in the same transaction** so the order is never updated twice when the credit insert conflicts.
 
-| Tiêu chí | Inbox riêng | Unique key ở bảng nghiệp vụ |
+| Criterion | Dedicated Inbox | Unique Key on Business Table |
 | --- | --- | --- |
-| Marker xử lý | Tách khỏi domain | Chính row domain đã là marker |
-| Phù hợp | Nhiều bảng/domain effects, consumer độc lập | Một record nghiệp vụ có khóa tự nhiên rõ |
-| Key | `(consumer_name, event_id)` | Thường `event_id`, `external_transaction_id` hoặc unique business key |
-| Số bảng cần quản lý | Thêm inbox | Có thể không thêm bảng mới |
-| Quan sát/retention | Chủ động theo từng consumer | Phụ thuộc retention của domain record |
-| Consumer mới | Mỗi consumer có namespace riêng | Cần xem một domain row có được dùng chung không |
-| Rủi ro | Marker ghi sai transaction → mất xử lý | Chọn nhầm unique key → bỏ qua event hợp lệ |
-| Với external API side effect | Chưa đủ, phải thêm outbox/idempotency từ đích | Cũng chưa đủ |
+| Processing marker | Separated from domain | The domain row itself is the marker |
+| Best fit | Multi-table/domain effects, independent consumers | Single business record with a clear natural key |
+| Key | `(consumer_name, event_id)` | Typically `event_id`, `external_transaction_id`, or unique business key |
+| Tables to manage | Adds an inbox table | Can avoid adding extra tables |
+| Observability/retention | Controlled per consumer | Tied to domain record retention |
+| Adding new consumers | Each consumer gets its own namespace | Must check if a domain row is shared |
+| Risk | Marker saved in wrong transaction → lost processing | Wrong unique key → drops valid events |
+| With external API side effects | Insufficient; needs outbox/target idempotency | Also insufficient |
 
-**Bài chính dùng Inbox A**, sau đó thực hành Chiến lược B riêng.
+**The main lab uses Inbox Strategy A**, then practices Strategy B separately.
 
-## 4. Bất biến quan trọng hơn API
+## 4. Invariants Matter More Than APIs
 
-Đặt tên consumer logic là `payment-ledger:v1`. Invariant:
+Name the logical consumer `payment-ledger:v1`. Invariant:
 
-> Với mỗi cặp `(consumer_name, event_id)`, có **tối đa một business effect được COMMIT**; nếu event đã được ghi nhận, message tương đương chỉ được ACK/no-op. Nếu cùng ID mà nội dung thay đổi, không được coi là duplicate hợp lệ.
+> For each `(consumer_name, event_id)` pair, **at most one business effect is COMMITTED**; if the event was already recorded, equivalent deliveries simply ACK/no-op. If the same ID arrives with changed content, it must not be treated as a valid duplicate.
 
-Điều này yêu cầu:
+This requires:
 
-- **Unique constraint do database thực thi**, không chỉ tra `SELECT` trước khi xử lý.
-- Inbox insert và business updates **trong cùng transaction**.
-- **Transaction rollback** khi bất kỳ business update bắt buộc nào thất bại.
-- ACK/return success **sau khi transaction service commit**.
-- Cùng consumer identity ổn định qua replicas/restarts; đừng ghép consumer name với hostname hay random instance ID.
-- Event ID ổn định qua publish retry/replay; không tự tạo ID mới ở listener.
-- Dữ liệu trùng nhưng khác ý nghĩa phải được phân loại là **identity collision**, không bị âm thầm bỏ qua.
+- **A database-enforced unique constraint**, not merely a `SELECT` check beforehand.
+- Inbox insert and business updates **inside the same transaction**.
+- **Transaction rollback** whenever any required business update fails.
+- Returning success / ACK **after the transactional service commits**.
+- A stable consumer identity across replicas/restarts; never embed hostnames or random instance IDs into `consumer_name`.
+- A stable event ID across publish retries/replays; never generate a new ID on the listener.
+- Mismatched content under the same ID classified as an **identity collision**, never silently skipped.
 
 ```mermaid
 flowchart TD
@@ -174,11 +174,11 @@ flowchart TD
     FAIL --> ROLLBACK["Rollback / reject without requeue"]
 ```
 
-**Không lưu một marker `PROCESSED` trước khi chạy nghiệp vụ ở transaction khác.** Nếu app crash giữa hai bước, lần giao lại thấy marker và bỏ qua effect chưa từng được thực hiện. Đây là anti-pattern phổ biến.
+**Never commit a `PROCESSED` marker in a separate transaction before running business logic.** If the app crashes between the two steps, redeliveries see the marker and skip work that never happened—a classic anti-pattern.
 
-## 5. Cấu trúc dự án minh họa
+## 5. Illustrative Project Structure
 
-Ta dùng Spring Boot 3.5 / Spring AMQP 3.2 cùng PostgreSQL và RabbitMQ.
+We use Spring Boot 3.5 / Spring AMQP 3.2 with PostgreSQL and RabbitMQ.
 
 ```text
 src/main/java/com/example/ledger/
@@ -200,9 +200,9 @@ src/test/resources/
 build.gradle
 ```
 
-Các đoạn code ở dưới mô tả **nội dung cho các tệp trong một project mẫu**. Trong quy trình bài học này, ta không tạo các tệp Java/SQL bên ngoài Markdown; người học tự đưa code vào project thực hành.
+The code snippets below describe **contents for files in a sample project**. In this lesson workflow, we do not create external Java/SQL files outside Markdown; learners place the code into their practice project.
 
-### 5.1 Gradle dependencies
+### 5.1 Gradle Dependencies
 
 ```gradle
 dependencies {
@@ -224,15 +224,15 @@ tasks.named("test") {
 }
 ```
 
-- Spring Boot 3.5 BOM quản lý dependency version tương thích của Spring AMQP và Testcontainers 1.x.
-- `spring-boot-starter-jdbc` tạo `JdbcTemplate`/transaction manager khi có DataSource.
-- `spring-boot-starter-json` cung cấp Jackson/`ObjectMapper` để serialize JSON rõ ràng.
-- `spring-boot-testcontainers` giúp `@ServiceConnection` đưa connection details của RabbitMQ và PostgreSQL vào Boot context.
-- Không dùng H2 để thay PostgreSQL trong bài có `ON CONFLICT DO NOTHING` và unique/concurrency semantics cụ thể.
+- Spring Boot 3.5 BOM manages compatible versions for Spring AMQP and Testcontainers 1.x.
+- `spring-boot-starter-jdbc` auto-configures `JdbcTemplate` and transaction management given a DataSource.
+- `spring-boot-starter-json` provides Jackson/`ObjectMapper` for explicit JSON serialization.
+- `spring-boot-testcontainers` enables `@ServiceConnection` to inject RabbitMQ and PostgreSQL connection details into the Boot context.
+- Do not substitute H2 for PostgreSQL in a lesson testing `ON CONFLICT DO NOTHING` and PostgreSQL unique/concurrency semantics.
 
-**Spring Boot 4.x khác:** starter AMQP 0-9-1 được đổi thành `spring-boot-starter-rabbitmq`; Testcontainers 2.x chuyển RabbitMQContainer tới `org.testcontainers.rabbitmq.RabbitMQContainer` với artifact `org.testcontainers:testcontainers-rabbitmq`. Không trộn imports của nhánh đó với dependencies 1.x ở trên.
+**Spring Boot 4.x differences:** the AMQP 0-9-1 starter is renamed `spring-boot-starter-rabbitmq`; Testcontainers 2.x moves `RabbitMQContainer` to `org.testcontainers.rabbitmq.RabbitMQContainer` with artifact `org.testcontainers:testcontainers-rabbitmq`. Do not mix those imports with the 1.x dependencies above.
 
-### 5.2 Spring Boot application
+### 5.2 Spring Boot Application
 
 ```java
 package com.example.ledger;
@@ -248,11 +248,11 @@ public class LedgerApplication {
 }
 ```
 
-Đặt các class bên dưới cùng package `com.example.ledger` (hoặc package con) để component scan/auto-configuration nhận đúng.
+Place all classes below in package `com.example.ledger` (or subpackages) so component scanning and auto-configuration find them.
 
-## 6. Khai báo exchange, work queue, binding và DLQ
+## 6. Declaring Exchange, Work Queue, Binding, and DLQ
 
-Một work queue durable có DLX để lưu message lỗi cuối cùng. Đường DLQ này **không tự retry**, chỉ cách ly để kiểm tra và replay có kiểm soát.
+A durable work queue with a DLX stores terminal failures. This DLQ path **does not auto-retry**; it isolates failures for inspection and controlled replay.
 
 ```java
 package com.example.ledger;
@@ -317,9 +317,9 @@ public class LedgerTopology {
 }
 ```
 
-Nếu `RabbitAdmin` được Spring Boot cấu hình theo mặc định, các `@Bean` queue/exchange/binding có thể được declare khi app kết nối broker. Trong production, hãy quản lý topology bằng migration/IaC/policy theo tổ chức. Không redeclare một queue đã tồn tại với arguments khác để tự “nâng cấp” mà không có kế hoạch migration.
+With Spring Boot's default `RabbitAdmin`, `@Bean` queues/exchanges/bindings are declared when connecting to the broker. In production, manage topology via your organization's migrations/IaC/policies. Never redeclare an existing queue with different arguments to "upgrade" in place without a migration plan.
 
-**Phân biệt:** queue durable và message persistent giúp broker giữ reference/message qua restart, nhưng **không thay thế publisher confirms** và càng không bảo đảm consumer đúng một lần.
+**Distinction:** durable queues and persistent messages help the broker retain references/messages across restarts, yet **do not replace publisher confirms** and definitely do not guarantee single-execution semantics on consumers.
 
 ### 6.1 application-test.yml
 
@@ -348,19 +348,19 @@ logging:
     com.example.ledger: INFO
 ```
 
-Ở phần thực hành cơ bản, **chưa bật retry** để mỗi exception có kết quả dễ quan sát: lỗi thoát khỏi listener sẽ bị reject không requeue và đi DLQ. Sau khi test idempotency đạt, mục 15 hướng dẫn bật retry có giới hạn cho lỗi transient.
+In the core lab, **retry is disabled** so every exception has an easily observable outcome: errors escaping the listener are rejected without requeue and enter the DLQ. Once idempotency tests pass, Section 14 shows how to enable bounded retries for transient failures.
 
-- `AUTO` của Spring listener container là **ACK khi listener hoàn tất bình thường**, không phải AMQP broker no-ack.
-- `default-requeue-rejected=false` tránh lỗi poison requeue nóng vô hạn.
-- `concurrency=2` cho phép hai consumers nhận **hai bản sao cùng event ID** song song; unique constraint chịu trách nhiệm chống race.
-- `prefetch=8` điều tiết số delivery unacked mỗi consumer; không phải số lần retry.
-- `spring.sql.init.mode=always` để chạy `schema.sql` cho **PostgreSQL container trong test**. Trong production dùng Flyway/Liquibase hoặc migration chuẩn thay vì tự bật khởi tạo schema mỗi lần deploy.
+- Spring listener container `AUTO` mode means **ACK when the listener finishes normally**, not AMQP broker no-ack.
+- `default-requeue-rejected=false` avoids infinite hot requeue loops for poison messages.
+- `concurrency=2` lets two consumers receive **two copies of the same event ID** concurrently; the unique constraint prevents races.
+- `prefetch=8` bounds unacked deliveries per consumer; it is not a retry count.
+- `spring.sql.init.mode=always` runs `schema.sql` against the **test PostgreSQL container**. In production, use Flyway/Liquibase or proper migrations rather than re-running schema init on every deploy.
 
-**Không** đặt địa chỉ RabbitMQ/PostgreSQL cố định trong file test: `@ServiceConnection` sẽ cấp host, port, credentials động.
+**Do not** hardcode RabbitMQ/PostgreSQL hosts in the test config: `@ServiceConnection` injects dynamic host, port, and credentials.
 
-## 7. PostgreSQL schema: unique constraint thực sự bảo vệ event
+## 7. PostgreSQL Schema: The Unique Constraint Truly Guards the Event
 
-Đặt SQL minh họa trong `src/test/resources/schema.sql` của project thực hành:
+Place the illustrative SQL in `src/test/resources/schema.sql` in your practice project:
 
 ```sql
 CREATE TABLE payment_orders (
@@ -385,23 +385,23 @@ CREATE INDEX consumer_inbox_processed_at_idx
     ON consumer_inbox (processed_at);
 ```
 
-Giải thích các lựa chọn:
+Design notes:
 
-- **`consumer_name`** là **consumer logic**, ví dụ `payment-ledger:v1`, không phải instance hostname/thread name; các replica cùng chức năng dùng chung giá trị.
-- **`event_id`** do producer tạo một lần cho một sự kiện logic. Unique trên **cặp** `(consumer_name, event_id)` giúp consumer A xử lý event mà không làm consumer B bị skip.
-- **`payload_sha256`** là fingerprint của body được nhận, để phát hiện producer vô tình dùng một event ID cho payload khác.
-- **`processed_at`** chỉ để vận hành/retention; nó không được dùng làm khóa idempotency.
-- **`payment_orders.applied_amount_minor`** là hiệu ứng cộng tiền minh họa. Thực tế cần domain rules về thanh toán, hoàn tiền và currency.
+- **`consumer_name`** is the **logical consumer** (e.g., `payment-ledger:v1`), not an instance hostname or thread name; all replicas share this value.
+- **`event_id`** is minted once by the producer per logical event. Uniqueness on the **pair** `(consumer_name, event_id)` lets consumer A process the event without skipping it for consumer B.
+- **`payload_sha256`** fingerprints the received body so accidental reuse of an event ID for a different payload is caught.
+- **`processed_at`** is for operations/retention only; never use it as an idempotency key.
+- **`payment_orders.applied_amount_minor`** illustrates a monetary credit effect. Real systems enforce full payment, refund, and currency domain rules.
 
-> Quan trọng: nếu tạo cùng một event ID nhưng body JSON được serialize khác byte-for-byte (ví dụ thứ tự field, whitespace), SHA-256 trên **raw bytes** có thể khác dù dữ liệu semantically tương đương. Bài học chọn contract **same event → same serialized bytes**. Khi nhiều producer serializer không đồng nhất, hãy chuẩn hóa canonical serialization hoặc tính fingerprint trên các trường nghiệp vụ chuẩn hóa.
+> Important: if two messages share an event ID yet their JSON bytes differ (e.g., field order or whitespace), a SHA-256 over **raw bytes** will differ even when semantically equivalent. This lesson assumes a **same event → same serialized bytes** contract. Where heterogeneous producer serializers exist, canonicalize serialization or hash normalized business fields.
 
-**Ràng buộc unique phải ở database**, không phải chỉ một `HashSet` của JVM. Consumer có thể được restart, scale thành 10 replicas hoặc cùng lúc nhận hai bản sao; memory cache không cung cấp đảm bảo liên máy và không bền vững qua crash.
+**The unique constraint must live in the database**, not solely in an in-JVM `HashSet`. Consumers restart, scale to 10 replicas, or process duplicate deliveries simultaneously; in-memory caches neither coordinate across machines nor survive crashes.
 
-## 8. Event model, checksum và producer
+## 8. Event Model, Checksum, and Producer
 
-### 8.1 Event record
+### 8.1 Event Record
 
-Trong `PaymentSettledEvent.java`:
+In `PaymentSettledEvent.java`:
 
 ```java
 package com.example.ledger;
@@ -416,11 +416,11 @@ public record PaymentSettledEvent(
 }
 ```
 
-**Ví dụ:** `amountMinor=125000` là số tiền theo đơn vị nhỏ nhất của đồng tiền đã chọn. Đây là số nguyên để tránh sai số floating point; domain thật phải định nghĩa chính xác đơn vị với từng currency.
+**Example:** `amountMinor=125000` represents the amount in the smallest unit of the chosen currency. Using an integer avoids floating-point rounding errors; real domains must define minor-unit rules per currency.
 
-### 8.2 SHA-256 trên bytes
+### 8.2 SHA-256 Over Bytes
 
-Trong `Sha256.java`:
+In `Sha256.java`:
 
 ```java
 package com.example.ledger;
@@ -444,11 +444,11 @@ public final class Sha256 {
 }
 ```
 
-Hash ở đây là **công cụ phát hiện event ID bị dùng lại sai payload**, không phải chữ ký xác thực producer. Nếu attacker có quyền thay cả payload và hash, cần authentication/authorization, signing hoặc bảo vệ đường truyền riêng.
+Hashing here is an **integrity check for accidental event ID reuse**, not a producer authentication signature. Against an attacker able to alter both payload and hash, use authentication/authorization, signing, or transport security.
 
-### 8.3 Publisher giữ eventId ổn định và chờ confirm
+### 8.3 Publisher Keeping `eventId` Stable and Awaiting Confirms
 
-Trong `PaymentPublisher.java`:
+In `PaymentPublisher.java`:
 
 ```java
 package com.example.ledger;
@@ -512,26 +512,26 @@ public class PaymentPublisher {
 }
 ```
 
-Với `SimpleMessageConverter` mặc định, publish **String JSON** dùng AMQP content type `text/plain`; listener ở mục sau nhận **raw `org.springframework.amqp.core.Message`** rồi tự Jackson decode. **Trường dữ liệu JSON bên trong body không đòi AMQP header `application/json`** nếu hai bên có contract như vậy. Nếu muốn converter tự biến JSON thành DTO, cần đồng nhất converter ở cả hai phía.
+With the default `SimpleMessageConverter`, publishing a **JSON String** uses AMQP content type `text/plain`; the listener below receives **raw `org.springframework.amqp.core.Message`** and decodes with Jackson explicitly. **JSON in the body does not require AMQP header `application/json`** when both sides share that contract. If using an automatic converter to map JSON directly to DTOs, align converters on both ends.
 
-Cấu hình correlated confirms + returns + mandatory ở mục 6 là điều kiện để kiểm tra publish như ví dụ. **Publisher confirm ACK khác consumer ACK**: confirm nói broker đã nhận trách nhiệm publish theo semantics của nó, không nói database của consumer đã commit.
+Correlated confirms + returns + mandatory settings from Section 6 are required for this verification. **Publisher confirm ACK differs from consumer ACK**: confirms mean the broker accepted the publish under its semantics, not that the consumer's database committed.
 
-**Rất quan trọng:** khi `getFuture().get(10s)` timeout, kết quả publish là **không chắc chắn**. Broker có thể đã nhận nhưng confirm mất. Để retry, giữ **cùng eventId và cùng payload JSON** từ durable outbox; correlation ID của lần gửi mới có thể khác. Không tạo event ID mới chỉ vì timeout.
+**Critical:** when `getFuture().get(10s)` times out, the publish outcome is **indeterminate**. The broker may have received it while the confirm was lost. On retry, preserve **the exact same `eventId` and JSON payload** from a durable outbox; the publish attempt's correlation ID may differ. Never generate a new event ID merely because of a timeout.
 
-**Hiệu năng:** publisher chờ confirm từng message trong ví dụ để dễ học. Production nên dùng asynchronous confirm/outbox dispatcher với số in-flight hữu hạn.
+**Throughput note:** waiting per message simplifies the lab. Production should use async confirms / an outbox dispatcher with bounded in-flight publishes.
 
-## 9. Giao diện xử lý idempotent bằng @Transactional
+## 9. Idempotent Processing Interface with `@Transactional`
 
-Ta đặt transaction trên **một Spring bean riêng**, không viết toàn bộ SQL trực tiếp trong `@RabbitListener`. Điều này giúp:
+We put `@Transactional` on a **dedicated Spring bean** rather than embedding SQL directly inside `@RabbitListener`. This ensures:
 
-- Spring AOP proxy gọi method `@Transactional` thật sự (không mắc lỗi self-invocation).
-- Database transaction có thể **commit/rollback** trước khi control trở lại listener.
-- Code có thể kiểm thử logic inbox mà **không cần broker**.
-- Ranh giới nghiệp vụ được tách khỏi retry/ACK/AMQP routing.
+- The Spring AOP proxy genuinely intercepts `@Transactional` (avoiding self-invocation traps).
+- The DB transaction **commits/rolls back** before control returns to the listener.
+- Inbox logic can be unit/integration tested **without a broker**.
+- Business boundaries stay cleanly separated from retry/ACK/AMQP routing.
 
-### 9.1 ProcessingOutcome và ngoại lệ conflict
+### 9.1 `ProcessingOutcome` and Conflict Exception
 
-Trong hai tệp Java riêng:
+In two separate Java files:
 
 ```java
 package com.example.ledger;
@@ -552,11 +552,11 @@ public class EventIdentityConflict extends RuntimeException {
 }
 ```
 
-`APPLIED` nghĩa là transaction **của lần xử lý này** ghi effect mới; `DUPLICATE` nghĩa là cùng event đã được xử lý trước đó, không làm lại effect. Một duplicate bình thường **không phải exception**, nên không cần DLQ.
+`APPLIED` means **this invocation's** transaction wrote the new effect; `DUPLICATE` means the event was already processed earlier so no effect was repeated. A normal duplicate is **not an exception** and does not belong in the DLQ.
 
-### 9.2 LedgerInboxService: insert trước, effect sau, cùng transaction
+### 9.2 `LedgerInboxService`: Insert First, Effect Second, Same Transaction
 
-Trong `LedgerInboxService.java`:
+In `LedgerInboxService.java`:
 
 ```java
 package com.example.ledger;
@@ -625,12 +625,12 @@ public class LedgerInboxService {
         }
 
         return ProcessingOutcome.APPLIED;
-        // @Transactional COMMIT ở cuối lời gọi qua Spring proxy.
+        // @Transactional COMMITs as the Spring proxy call returns.
     }
 }
 ```
 
-**Điểm cốt lõi** là thứ tự:
+The **core sequence** is:
 
 ```text
 BEGIN TRANSACTION
@@ -639,34 +639,34 @@ BEGIN TRANSACTION
       UPDATE business state
   else:
       validate existing fingerprint; no-op
-COMMIT hoặc ROLLBACK tất cả
+COMMIT or ROLLBACK all together
 ```
 
-Nếu `UPDATE payment_orders` thất bại, exception làm **rollback cả dòng inbox mới**. Lần giao lại còn quyền thử lại khi dữ liệu/điều kiện đã được sửa.
+If `UPDATE payment_orders` fails, the exception **rolls back the new inbox row too**. Future redeliveries remain eligible to apply once the underlying data/condition is fixed.
 
-Nếu DB crash sau COMMIT nhưng trước RabbitMQ ACK, dòng inbox vẫn tồn tại và lần giao lại trả `DUPLICATE` — business total không được cộng lần nữa.
+If the DB crashes after COMMIT yet before RabbitMQ ACK, the inbox row persists and redelivery returns `DUPLICATE`—the business balance is never incremented again.
 
-### 9.3 Vì sao cách này chống được hai consumer cùng lúc?
+### 9.3 Why Does This Protect Against Concurrent Consumers?
 
-Hai bản sao có cùng `(CONSUMER, eventId)` chạy trên hai PostgreSQL transactions:
+Two copies with the same `(CONSUMER, eventId)` run in two PostgreSQL transactions:
 
-1. Transaction A thử insert inbox, có unique key.
-2. Transaction B thử insert đúng key; PostgreSQL unique index ngăn hai transaction cùng commit hai row.
-3. Nếu A **COMMIT**, B thấy conflict và `claimed=0`; B không cập nhật business state.
-4. Nếu A **ROLLBACK**, B có thể insert thành công và cập nhật nghiệp vụ.
-5. Nếu một transaction timeout/deadlock, Spring transaction rollback; retry có giới hạn sẽ thử lại nguyên event.
+1. Transaction A attempts to insert the inbox row with the unique key.
+2. Transaction B attempts to insert the same key; PostgreSQL's unique index prevents both from committing two rows.
+3. If A **COMMITs**, B sees the conflict with `claimed=0` and skips the business update.
+4. If A **ROLLs BACK**, B can insert successfully and apply the business update.
+5. If a transaction hits a timeout/deadlock, Spring rolls back and bounded retries re-attempt the event.
 
-Không cần synchronized Java hoặc distributed Redis lock để bảo đảm invariant này, miễn **mọi writer business effect đi qua cùng database constraint và transaction**.
+No Java `synchronized` block or distributed Redis lock is needed to enforce this invariant, provided **all writers of the business effect go through the same database constraint and transaction**.
 
-> PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` có thể chờ transaction cạnh tranh tại unique index. **Đừng đặt isolation, lock timeout, connection pool quá thấp** rồi hiểu lỗi transaction timeout là duplicate thành công. Lỗi database phải được rollback và xử lý theo retry policy.
+> PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` may block briefly waiting on a concurrent transaction holding the unique index entry. **Never configure overly tight isolation, lock timeouts, or tiny connection pools** and then mistake a transaction timeout for a successful duplicate. Database errors must roll back and follow your retry policy.
 
-### 9.4 Cái gì chưa được bảo vệ?
+### 9.4 What Is Still Unprotected?
 
-Method này chỉ bảo vệ các effect **trong PostgreSQL transaction**. Nếu trong `applyOnce` bạn gọi payment API bên ngoài sau khi insert marker, DB transaction **không rollback cuộc gọi HTTP**. Nếu gọi API trước khi ghi marker, hai consumer có thể cùng gọi API. Đó là bài toán khác: cần **idempotency key được đích chấp nhận, transactional outbox hoặc một workflow state machine có recovery**.
+This method only protects effects **inside the PostgreSQL transaction**. If `applyOnce` calls an external payment HTTP API after inserting the marker, the DB transaction **cannot roll back the HTTP call**. If it calls the API before inserting the marker, two concurrent consumers could both call the API. That problem requires **target-accepted idempotency keys, a transactional outbox, or a recoverable workflow state machine**.
 
-## 10. @RabbitListener: parse, validate, transaction, ACK
+## 10. `@RabbitListener`: Parse, Validate, Transaction, ACK
 
-Trong `LedgerListener.java`:
+In `LedgerListener.java`:
 
 ```java
 package com.example.ledger;
@@ -724,12 +724,12 @@ public class LedgerListener {
                 message.getMessageProperties().isRedelivered());
         }
         catch (EventIdentityConflict ex) {
-            // Không coi cùng ID khác payload là duplicate hợp lệ.
+            // Same ID with a different payload is not a valid duplicate.
             throw new AmqpRejectAndDontRequeueException(
                     "Event identity collision", ex);
         }
-        // AUTO ACK sau khi listener return bình thường.
-        // Transaction của inbox.applyOnce đã hoàn tất trước đó.
+        // AUTO ACK after listener returns normally.
+        // inbox.applyOnce transaction has already committed.
     }
 
     private void validate(PaymentSettledEvent e) {
@@ -746,41 +746,41 @@ public class LedgerListener {
 }
 ```
 
-**Giải thích dòng ACK:** Với `AcknowledgeMode.AUTO`, Spring AMQP listener container ACK khi method return bình thường. Vì `inbox.applyOnce(...)` là một bean khác có `@Transactional`, transaction đã commit trước khi trả về listener. Nếu service throw, listener không return thành công và container xử lý reject/requeue theo policy.
+**Explaining the ACK line:** with `AcknowledgeMode.AUTO`, the Spring AMQP listener container ACKs when the method returns normally. Because `inbox.applyOnce(...)` is a separate `@Transactional` bean, its transaction committed before returning to the listener. If the service throws, the listener exits abnormally and the container rejects/requeues per policy.
 
-Một số điều kiện:
+Conditions to note:
 
-- Nếu schema sai hoặc ID bị dùng lại cho body khác, listener ném `AmqpRejectAndDontRequeueException` → reject không requeue; work queue có DLX nên broker chuyển sang DLQ.
-- Nếu PostgreSQL lỗi, `applyOnce` rollback. Với config test đang dùng `default-requeue-rejected=false` và retry disabled, message sẽ vào DLQ; phần sau trình bày retry bounded cho lỗi transient.
-- Nếu service đã trả `DUPLICATE`, listener **return bình thường** để ACK bản delivery hiện tại.
-- `isRedelivered()` chỉ phục vụ log/diagnostic, **không quyết định xử lý trùng**.
-- Mặc định **không dùng `AcknowledgeMode.NONE`**, vì broker sẽ xem delivery là accepted trước khi biết DB commit.
+- On invalid schema or reused ID with a different body, the listener throws `AmqpRejectAndDontRequeueException` → reject without requeue; since the work queue has a DLX, the broker moves it to the DLQ.
+- On PostgreSQL failure, `applyOnce` rolls back. Under the test config (`default-requeue-rejected=false`, retry disabled), the message moves to the DLQ; Section 14 adds bounded retries for transient errors.
+- When the service returns `DUPLICATE`, the listener **returns normally** so the current delivery is ACKed.
+- `isRedelivered()` is strictly for logging/diagnostics, **never for deduplication decisions**.
+- **Never use `AcknowledgeMode.NONE` by default**, because the broker treats the delivery as settled before DB commit is known.
 
-**Tránh nhầm:** Code `@Transactional` trên service **không khiến RabbitMQ ACK và PostgreSQL COMMIT là một giao dịch phân tán**. Vẫn tồn tại cửa sổ DB COMMIT → ACK mất; chính inbox giải quyết duplicate effect trong cửa sổ này.
+**Avoid confusion:** `@Transactional` on the service **does not merge RabbitMQ ACK and PostgreSQL COMMIT into one distributed transaction**. The DB COMMIT → lost ACK window still exists; the inbox neutralizes duplicates across that window.
 
 
-## 11. Integration test: RabbitMQ + PostgreSQL thật bằng Testcontainers
+## 11. Integration Tests: Real RabbitMQ + PostgreSQL with Testcontainers
 
-Ta cần chứng minh **hai lớp khác nhau**:
+We must prove **two separate layers**:
 
-- **Lớp transport:** hai bản sao event thực sự được publish qua exchange, route đến queue và listener **được gọi hai lần**.
-- **Lớp database:** mặc dù có hai lời gọi, chỉ **một** inbox marker và **một** business effect được commit.
+- **Transport layer:** two copies of the event actually traverse the exchange and queue, and the listener **is invoked twice**.
+- **Database layer:** despite two invocations, only **one** inbox marker and **one** business effect commit.
 
-Nếu test chỉ publish hai message rồi chờ `applied_amount_minor=125000`, nó có thể **pass giả** khi chỉ bản sao đầu tiên đã xử lý, còn bản sao thứ hai chưa được giao. Vì vậy bài dùng `RabbitListenerTestHarness` của Spring AMQP để chờ **hai lời gọi listener hoàn tất**, sau đó mới assert DB state.
+If a test merely publishes two messages and waits for `applied_amount_minor=125000`, it can **false-pass** as soon as the first copy finishes while the second copy hasn't even been delivered yet. Hence we use Spring AMQP's `RabbitListenerTestHarness` to await **two completed listener invocations** before asserting DB state.
 
-### 11.1 Thêm dependency test harness
+### 11.1 Adding the Test Harness Dependency
 
-Trong khối `dependencies { ... }` của mục 5, thêm:
+In Section 5's `dependencies { ... }` block, add:
 
 ```gradle
 testImplementation("org.springframework.amqp:spring-rabbit-test")
 ```
 
-`spring-rabbit-test` cung cấp `@RabbitListenerTest` và `RabbitListenerTestHarness`. Chúng **không** thay RabbitMQ: ở đây harness chỉ đo lời gọi listener; message vẫn đi qua **RabbitMQContainer thật**.
+`spring-rabbit-test` provides `@RabbitListenerTest` and `RabbitListenerTestHarness`. They do **not** replace RabbitMQ: here the harness merely records listener calls while messages flow through a **real `RabbitMQContainer`**.
 
-### 11.2 Test class với hai containers và @ServiceConnection
+### 11.2 Test Class with Two Containers and `@ServiceConnection`
 
-Đặt tại `src/test/java/com/example/ledger/LedgerRabbitIntegrationTest.java`:
+Place in `src/test/java/com/example/ledger/LedgerRabbitIntegrationTest.java`:
 
 ```java
 package com.example.ledger;
@@ -828,7 +828,7 @@ class LedgerRabbitIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
     @RabbitListenerTest(spy = false, capture = true)
     static class HarnessConfig {
-        // Thay annotation processor để capture lời gọi listener.
+        // Replaces annotation processor to capture listener invocations.
     }
 
     @Autowired PaymentPublisher publisher;
@@ -854,11 +854,11 @@ class LedgerRabbitIntegrationTest {
         var event = new PaymentSettledEvent(
                 eventId, orderId, 125_000L, "VND");
 
-        // Hai lần publish giống hệt cùng một logical event.
+        // Two identical publishes of the same logical event.
         publisher.publish(event);
         publisher.publish(event);
 
-        // Đợi cả hai listener invocations hoàn thành.
+        // Wait for both listener invocations to finish.
         for (int i = 0; i < 2; i++) {
             var call = harness.getNextInvocationDataFor(
                 "payment-ledger-listener", 15, TimeUnit.SECONDS);
@@ -904,17 +904,17 @@ class LedgerRabbitIntegrationTest {
 }
 ```
 
-**Tại sao cách này không pass giả vì delivery thứ hai chưa chạy?** `getNextInvocationDataFor(...)` đợi một invocation của method đã instrument **hoàn tất hoặc throw**; loop hai lần xác minh cả hai đều chạy với **cùng eventId**, rồi mới kiểm tra database.
+**Why can't this false-pass before the second delivery runs?** `getNextInvocationDataFor(...)` blocks until an instrumented method invocation **completes or throws**; looping twice verifies both ran with **the same `eventId`** before querying the database.
 
-Hãy dùng queue riêng cho suite và chạy các test phụ thuộc cùng queue tuần tự, tránh message của một test khác bị harness lấy nhầm. Nếu mở rộng nhiều test cases với cùng harness, kiểm tra eventId trong dữ liệu capture và có cơ chế bỏ qua các sự kiện không thuộc test hiện tại.
+Use an isolated queue for the suite and run tests sharing a queue sequentially so one test's message is not captured by another test's harness. When expanding multiple tests sharing one harness, inspect `eventId` in captured invocations and filter out unrelated events.
 
-**Lifecycle Testcontainers:** `@Container` trên field static giữ container trong một test class. Nếu Spring TestContext cache `ApplicationContext` qua nhiều test class nhưng JUnit đã dừng container trước đó, context có thể trỏ tới broker/DB đã dừng. Với suite lớn, cân nhắc Spring-managed `@Bean @ServiceConnection` container để lifecycle gắn với context, hoặc cô lập các test contexts có chủ đích.
+**Testcontainers lifecycle:** `@Container` on a static field ties the container to one test class. If Spring TestContext caches an `ApplicationContext` across classes after JUnit stops the container, the cached context points at a stopped broker/DB. In larger suites, consider Spring-managed `@Bean @ServiceConnection` containers or explicitly isolate contexts.
 
-**Tại sao không dùng `@Transactional` trên JUnit test method?** Transaction của JUnit test chạy trên **JUnit thread**; listener chạy trên consumer thread khác và sẽ không tham gia transaction chưa commit của JUnit. Khi đó bản `payment_orders` vừa insert trong test có thể **chưa visible** cho listener, làm test fail khó hiểu. Ví dụ cố ý không đặt `@Transactional` trên test method; `jdbc.update(...)` seed được commit trước publish.
+**Why not put `@Transactional` on the JUnit test method?** A JUnit test transaction runs on the **JUnit thread**; the listener runs on a separate consumer thread and cannot see uncommitted rows from JUnit's transaction. The `payment_orders` seed row would be **invisible** to the listener, causing confusing failures. The example intentionally omits `@Transactional` on the test method so the `jdbc.update(...)` seed commits before publishing.
 
-### 11.3 Test concurrent duplicates ở tầng database
+### 11.3 Testing Concurrent Duplicates at the Database Layer
 
-Bài test trên kiểm tra message đi qua broker. Bây giờ **tấn công trực tiếp vào unique constraint** bằng 8 threads để chứng minh database transaction bảo vệ race. Phương thức test dưới đây có thể thêm vào cùng class:
+The test above verifies messages flowing through the broker. Now **hammer the unique constraint directly** with 8 threads to prove the DB transaction prevents races. Add this test method to the same class:
 
 ```java
 @Test
@@ -990,13 +990,13 @@ void concurrentClaimsAllowExactlyOneBusinessUpdate()
 }
 ```
 
-**Giải thích:** dù cả 8 threads cùng thử insert một khóa inbox, PostgreSQL unique constraint chỉ cho phép **một** transaction claim thành công; các transaction còn lại thấy `ON CONFLICT DO NOTHING` và trả DUPLICATE sau khi transaction thắng commit.
+**Explanation:** even when all 8 threads attempt to insert the same inbox key at once, PostgreSQL's unique constraint permits only **one** transaction to claim it; the remaining threads hit `ON CONFLICT DO NOTHING` and return `DUPLICATE` once the winning transaction commits.
 
-Trong môi trường tải lớn, connection pool có thể giới hạn số thao tác DB đồng thời, nên test còn có thể chịu chờ pool. Chọn timeout và Hikari pool phù hợp với số workers, không coi timeout là lỗi inbox logic nếu DB đã cạn connections.
+Under heavy load, the connection pool can throttle concurrent DB operations, so tests also wait on the pool. Size timeouts and Hikari pool limits appropriately for the worker count instead of mistaking pool exhaustion for an inbox bug.
 
-### 11.4 Test rollback không để lại marker “ma”
+### 11.4 Testing Rollback Leaves No "Phantom" Marker
 
-Bổ sung một test method khác:
+Add another test method:
 
 ```java
 @Test
@@ -1024,7 +1024,7 @@ void failedBusinessUpdateRollsBackInboxMarker()
     );
     assertThat(markers).isZero();
 
-    // Sửa nguyên nhân: tạo order, retry cùng event ID.
+    // Fix root cause: create order, retry with the same event ID.
     jdbc.update(
         "INSERT INTO payment_orders(order_id, currency) VALUES (?, ?)",
         missingOrder, "VND"
@@ -1041,11 +1041,11 @@ void failedBusinessUpdateRollsBackInboxMarker()
 }
 ```
 
-**Invariant kiểm chứng:** khi business update không thành công, marker inbox mới **không được commit**. Nếu để marker ở transaction riêng rồi service fail, test sẽ phát hiện lần retry bị bỏ qua sai.
+**Verified invariant:** when the business update fails, the new inbox marker **must not commit**. If the marker ran in a separate transaction before the service failed, this test catches the bug when the retry is wrongly skipped.
 
-### 11.5 Test eventId collision
+### 11.5 Testing `eventId` Collision
 
-Một producer lỗi gửi lại cùng ID nhưng amount thay đổi phải bị chặn, không “skip an toàn” một cách giả tạo:
+A buggy producer resending the same ID with a changed amount must be blocked, never falsely "safely skipped":
 
 ```java
 @Test
@@ -1083,18 +1083,18 @@ void reusedEventIdWithDifferentPayloadIsRejected()
 }
 ```
 
-Đây là test **service transaction**. Bằng cách publish `changed` qua broker sau `original` và đọc DLQ, bạn còn có thể xác minh `LedgerListener` ánh xạ `EventIdentityConflict` thành `AmqpRejectAndDontRequeueException`; hãy làm trong một test/suite có DLQ riêng, tránh một consumer khác đọc mất message test.
+This tests the **service transaction**. By publishing `changed` through the broker after `original` and reading the DLQ, you can also verify `LedgerListener` maps `EventIdentityConflict` to `AmqpRejectAndDontRequeueException`; do that in a test/suite with an isolated DLQ so another consumer does not drain your test message.
 
-### 11.6 Một kiểm thử poison message qua broker
+### 11.6 Broker-Level Poison Message Test
 
-Để kiểm tra lỗi không bị ACK như thành công:
+To verify bad messages are never ACKed as successful:
 
 ```java
 @Test
 void invalidJsonIsDeadLettered() {
     String broken = "{not-valid-json";
 
-    // Gửi body String bằng RabbitTemplate đã inject.
+    // Publish String body using the injected RabbitTemplate.
     rabbitTemplate.convertAndSend(
         LedgerTopology.WORK_X,
         LedgerTopology.WORK_KEY,
@@ -1112,13 +1112,13 @@ void invalidJsonIsDeadLettered() {
 }
 ```
 
-Test này dùng field `@Autowired RabbitTemplate rabbitTemplate;` đã khai báo trong class ở mục 11.2. Trong suite có nhiều bài thử lỗi hoặc test chạy song song, DLQ có thể chứa message không thuộc test hiện tại. Hãy dùng queue riêng hoặc marker/event ID để ghép đúng message, không mặc định DLQ message đầu tiên là của mình.
+This test uses the `@Autowired RabbitTemplate rabbitTemplate;` field declared in Section 11.2. In suites with multiple failure tests or parallel runs, the DLQ may contain messages from other tests. Use dedicated queues or correlation markers/event IDs rather than assuming the first DLQ message is yours.
 
-**Lưu ý:** `receive(queue, timeout)` **tiêu thụ message khỏi DLQ**. Chỉ dùng với DLQ riêng cho test; đừng kéo message lỗi ra khỏi DLQ production để “kiểm tra xem có ở đó không”.
+**Note:** `receive(queue, timeout)` **consumes the message from the DLQ**. Use it only on test-dedicated DLQs; never pull failed messages out of a production DLQ just to "check if it's there".
 
-## 12. Thực hành biến thể: dùng unique key ngay bảng nghiệp vụ
+## 12. Variant Practice: Using a Unique Key Directly on the Business Table
 
-Không phải hệ thống nào cũng cần bảng `consumer_inbox` riêng. Khi business effect là “ghi một credit line” có event ID duy nhất, chính bảng `payment_credits` có thể đóng vai trò inbox.
+Not every system needs a separate `consumer_inbox` table. When the business effect is "insert one credit line" carrying a unique event ID, `payment_credits` itself can act as the inbox.
 
 ### 12.1 Schema
 
@@ -1132,9 +1132,9 @@ CREATE TABLE payment_credits (
 );
 ```
 
-Với một hệ thống sổ cái thực tế, ledger thường dùng append-only entries. Unique trên `event_id` ngăn tạo **hai credit entries** từ cùng event. Nhưng nếu cùng eventId xuất hiện với amount/currency khác, phải **kiểm tra conflict** chứ không âm thầm coi là duplicate giống nhau.
+In real ledger systems, ledgers commonly use append-only entries. Uniqueness on `event_id` prevents inserting **two credit entries** for the same event. Still, if the same `eventId` arrives with a different amount/currency, **check for conflicts** rather than silently treating it as an identical duplicate.
 
-### 12.2 Service không cần inbox riêng
+### 12.2 Service Without a Separate Inbox
 
 ```java
 package com.example.ledger;
@@ -1209,86 +1209,86 @@ public class UniqueBusinessKeyService {
 }
 ```
 
-**Nhớ:** `payment_credits` và `payment_orders` phải nằm trên **cùng PostgreSQL transaction**. Nếu insert credit commit trước rồi update order fail, lần redelivery thấy credit đã có và bỏ qua update còn thiếu. Đây là lỗi tương tự khi inbox được lưu trong transaction riêng.
+**Remember:** `payment_credits` and `payment_orders` must share **the same PostgreSQL transaction**. If the credit insert commits first and the order update fails, redelivery sees the credit already present and skips the missing order update—the exact same bug as committing an inbox row in a separate transaction.
 
-Với thiết kế domain mà một payment event ảnh hưởng nhiều ledger entries (debit/credit), hãy đưa **toàn bộ entries cùng unique business constraint và transaction**; chỉ có một row `payment_credits` không bảo vệ được tất cả tác động nếu code có side effect ngoài transaction.
+In domain designs where one payment event creates multiple ledger entries (debit/credit), keep **all entries under the same unique business constraint and transaction**; one `payment_credits` row alone does not guard side effects outside the transaction.
 
-### 12.3 Khi nào chọn cách nào?
+### 12.3 When to Choose Which Approach?
 
-Chọn **inbox riêng** khi consumer xử lý nhiều loại event, cập nhật nhiều bảng, cần audit/retention theo consumer hoặc có nhiều downstream subscribers cùng thấy event.
+Choose a **dedicated inbox** when the consumer handles multiple event types, updates multiple tables, needs per-consumer auditing/retention, or when multiple downstream consumers observe the same event.
 
-Chọn **unique key ở domain table** khi event effect tự nhiên tạo một row mang stable business ID (như `external_payment_transaction_id`), và unique constraint đã là yêu cầu nghiệp vụ, không cần tạo thêm marker chỉ để chống trùng.
+Choose a **unique key on the domain table** when the event naturally inserts a single row carrying a stable business ID (e.g., `external_payment_transaction_id`), and that uniqueness is already a domain rule so no extra marker table is necessary.
 
-**Không dùng `orderId` làm khóa unique thay `eventId`** nếu một order có thể phát sinh nhiều giao dịch: trả góp, capture nhiều phần, hoàn tiền, điều chỉnh. Việc chọn sai khóa sẽ vô tình loại bỏ những event hợp lệ.
+**Never use `orderId` as the unique key instead of `eventId`** when an order can have multiple transactions: installments, partial captures, refunds, or adjustments. Picking the wrong key will silently drop legitimate events.
 
-## 13. Những cách “chống trùng” nhìn hợp lý nhưng vẫn sai
+## 13. "Deduplication" Patterns That Look Reasonable Yet Fail
 
-### Sai lầm A — SELECT rồi UPDATE, sau đó INSERT
+### Mistake A — SELECT Then UPDATE, Followed by INSERT
 
 ```java
-// KHÔNG AN TOÀN KHI HAI CONSUMERS CHẠY ĐỒNG THỜI:
+// UNSAFE WHEN TWO CONSUMERS RUN CONCURRENTLY:
 if (!repository.existsByEventId(eventId)) {
     addPayment(amount);
     repository.saveProcessed(eventId);
 }
 ```
 
-Hai consumers có thể cùng thấy `exists=false` trước khi ai ghi marker. Nếu không có unique constraint hoặc transaction bao trùm, cả hai có thể tạo effect.
+Both consumers can observe `exists=false` before either writes the marker. Without a unique constraint and enclosing transaction, both apply the effect.
 
-**Sửa:** bắt đầu bằng câu `INSERT ... ON CONFLICT DO NOTHING` có unique key; chỉ winner được cập nhật nghiệp vụ trong cùng transaction.
+**Fix:** start with an atomic `INSERT ... ON CONFLICT DO NOTHING` backed by a unique key; only the winning transaction applies the business update in that same transaction.
 
-### Sai lầm B — Ghi marker rồi COMMIT, sau đó làm nghiệp vụ
+### Mistake B — Commit the Marker First, Then Run Business Logic
 
 ```text
 Transaction 1: INSERT inbox(E) -> COMMIT
 Process crash
-Transaction 2: UPDATE payment_orders -> chưa từng chạy
+Transaction 2: UPDATE payment_orders -> never ran
 
-Redelivery E -> inbox đã có -> skip -> mất business effect
+Redelivery E -> inbox present -> skip -> lost business effect
 ```
 
-**Sửa:** marker và business effect phải commit/rollback **cùng transaction** nếu cùng database. Nếu xử lý dài không thể chung transaction, cần state machine và resume logic rõ ràng, không coi marker `PROCESSING` là `DONE`.
+**Fix:** marker and business effect must commit/roll back **in the same transaction** when sharing a database. If long-running work cannot share one transaction, build an explicit state machine and resume logic, never treating a `PROCESSING` marker as `DONE`.
 
-### Sai lầm C — Ghi nghiệp vụ trước, marker sau
+### Mistake C — Write Business Effect First, Marker Later
 
 ```text
 UPDATE payment_orders -> COMMIT
-Crash trước khi INSERT inbox
-Redelivery -> chưa có marker -> UPDATE lần nữa
+Crash before INSERT inbox
+Redelivery -> no marker -> UPDATE again
 ```
 
-**Sửa:** gộp toàn bộ effect với marker trong một transaction hoặc dùng domain unique business key.
+**Fix:** combine the entire business effect and marker in one transaction or use a domain unique business key.
 
-### Sai lầm D — ACK ngay sau khi nhận
+### Mistake D — ACK Immediately Upon Delivery
 
 ```java
-// Anti-pattern, đừng copy:
+// Anti-pattern, do not copy:
 channel.basicAck(deliveryTag, false);
 doBusinessWorkThatCanFail();
 ```
 
-Nếu business fail sau ACK, broker đã xóa delivery khỏi queue và không tự redeliver. Với Spring `AUTO` và một service transaction đồng bộ, container xử lý ACK sau khi method thành công.
+If business logic fails after ACK, the broker already deleted the delivery and will not redeliver. With Spring `AUTO` mode and a synchronous transactional service, the container sends ACK only after the method returns normally.
 
-### Sai lầm E — Dùng redelivered=false để kết luận chưa xử lý
+### Mistake E — Using `redelivered=false` to Assume an Event Is New
 
-Producer có thể publish **hai message mới** mang cùng event ID; mỗi delivery có thể có `redelivered=false`. Một publisher retry có thể thay AMQP messageId. **Chỉ stable business event ID và durable constraint** mới đáng tin cho idempotency.
+A producer can publish **two brand-new messages** carrying the same event ID; both deliveries have `redelivered=false`. A publisher retry can also change the AMQP `messageId`. **Only a stable business event ID and a durable constraint** are reliable for idempotency.
 
-### Sai lầm F — Redis SETNX làm marker trước khi ghi DB
+### Mistake F — Using Redis `SETNX` as a Pre-DB Marker
 
 ```text
-Redis SETNX eventId = 1 (thành công)
-Crash / DB update thất bại
-Redelivery => Redis vẫn báo xử lý rồi
-=> business effect bị mất
+Redis SETNX eventId = 1 (succeeded)
+Crash / DB update fails
+Redelivery => Redis still claims it was processed
+=> business effect is lost
 ```
 
-Redis có thể dùng như **cache tăng tốc** nhưng không thay thế transaction + unique constraint trong hệ quản lý effect chính. Nếu muốn distributed claim qua Redis phải có lease, fencing token, recovery state và xử lý race khi lock hết hạn — phức tạp hơn đáng kể so với unique key của PostgreSQL.
+Redis works as a **speedup cache**, not as a replacement for transactions + unique constraints in the primary effect store. Distributed claims via Redis require leases, fencing tokens, recovery states, and race handling on lock expiry—far more complex than a PostgreSQL unique key.
 
-## 14. Retry, DLQ và idempotency phải đi cùng nhau
+## 14. Retries, DLQs, and Idempotency Must Work Together
 
-Bài cấu hình `default-requeue-rejected=false`, không retry, để dễ quan sát. Production thường cần **thử lại có giới hạn** khi database/HTTP bị lỗi tạm thời.
+The base lab sets `default-requeue-rejected=false` with retry off for clear observation. Production usually needs **bounded retries** for transient DB/HTTP glitches.
 
-### 14.1 Một cấu hình retry bounded để thử trong test profile khác
+### 14.1 A Bounded Retry Config to Test in Another Profile
 
 ```yaml
 spring:
@@ -1304,39 +1304,39 @@ spring:
           max-interval: 2s
 ```
 
-Ở Spring Boot 3.5, retry advice do Boot cấu hình sẽ có retry budget hữu hạn và mặc định dùng recoverer reject không requeue khi retry exhausted. Khi work queue có DLX, broker chuyển message lỗi cuối sang DLQ.
+In Spring Boot 3.5, Boot's auto-configured retry advice enforces a bounded retry budget and defaults to a reject-without-requeue recoverer once exhausted. When the work queue has a DLX, the broker moves exhausted messages to the DLQ.
 
-**Cảnh giác:** nếu chỉ bật retry chung cho mọi exception, lỗi dữ liệu/permanent có thể bị retry vô ích. Để loại trừ `JsonProcessingException`, `EventIdentityConflict` hoặc exception validation khỏi retry, cấu hình **classified retry policy** và recoverer phù hợp theo version. Không tự suy rằng `AmqpRejectAndDontRequeueException` luôn được Spring Retry interceptor bỏ qua trong mọi cấu hình.
+**Caution:** enabling generic retries for all exceptions wastes retries on permanent data/contract errors. To exclude `JsonProcessingException`, `EventIdentityConflict`, or validation errors from retries, configure a **classified retry policy** and recoverer per your version. Never assume `AmqpRejectAndDontRequeueException` is automatically skipped by every Spring Retry interceptor configuration.
 
-### 14.2 Có hai kiểu retry khác nhau
+### 14.2 Different Retry Mechanisms
 
-| Loại | Cách hoạt động | Phù hợp |
+| Mechanism | How It Works | Best Fit |
 | --- | --- | --- |
-| **Spring Retry tại listener** | Gọi lại handler trên cùng delivery trước khi quyết định ACK/NACK. | Lỗi rất ngắn, retry vài trăm mili giây; cần giới hạn vì giữ consumer worker. |
-| **RabbitMQ retry queue có TTL/DLX** | Reject không requeue tới retry queue, chờ TTL, dead-letter quay lại work. | Delay vài chục giây/phút; giải phóng consumer worker, có thêm topology và delivery windows. |
-| **Application republish/scheduler** | Publish một message retry mới rồi ACK bản cũ sau xác nhận. | Backoff có lịch động; phải có confirms, returns, outbox và stable event ID. |
+| **In-listener Spring Retry** | Re-invokes the handler on the same delivery before deciding ACK/NACK. | Very brief glitches, hundreds of ms; must be bounded since it ties up a consumer worker. |
+| **RabbitMQ TTL/DLX retry queue** | Rejects without requeue to a retry queue, waits for TTL, dead-letters back to work queue. | Delays of tens of seconds/minutes; frees consumer workers, adds topology and delivery windows. |
+| **Application republish/scheduler** | Publishes a fresh retry message and ACKs the old one once confirmed. | Dynamic schedules; requires confirms, returns, outbox, and stable event IDs. |
 
-Dù retry ở đâu, **mỗi lần thử dùng cùng event ID**. Nếu effect đã commit trước ACK loss, retry trở thành `DUPLICATE`; nếu transaction rollback, marker không tồn tại và lần sau có thể apply.
+Regardless of where retries live, **every attempt reuses the same event ID**. If the effect committed before a lost ACK, the retry becomes a `DUPLICATE`; if the transaction rolled back, no marker exists and the next attempt can apply cleanly.
 
-**Không cộng bừa mọi `x-death.count` để suy số attempts** khi dùng nhiều delay queues: `x-death` được gộp theo `(queue, reason)`. Với republish từ ứng dụng, RabbitMQ 4.x không tin `x-death` do client đưa vào; dùng attempt header phù hợp, chẳng hạn `retry_count` của Spring AMQP 3.2+ hoặc `app_retry_attempt` do ứng dụng quản lý.
+**Never blindly sum `x-death.count` to compute attempt counts** across multiple delay queues: `x-death` entries are aggregated by `(queue, reason)`. For application-driven republishes, RabbitMQ 4.x does not trust client-supplied `x-death`; use an explicit attempt header such as Spring AMQP 3.2+'s `retry_count` or an application-managed `app_retry_attempt`.
 
-### 14.3 DLQ không phải nơi “được phép làm lại effect”
+### 14.3 A DLQ Does Not Mean "Safe to Repeat the Side Effect"
 
-Khi một event nằm trong DLQ, có thể vì sai schema hoặc lỗi hạ tầng kéo dài. Trước khi replay:
+When an event lands in the DLQ, it may be due to bad schema or prolonged infra failure. Before replaying:
 
-1. Kiểm tra cùng `eventId` đã xuất hiện trong `consumer_inbox` chưa.
-2. Nếu đã có, kiểm tra hash và business state — có thể event **đã commit** rồi thất bại ACK.
-3. Nếu chưa có, xác minh payload/schema, order state và quyền xử lý.
-4. Sửa lỗi dữ liệu/code/config theo quy trình được duyệt.
-5. Republish **cùng eventId** khi vẫn là cùng logical event.
-6. Chờ publisher confirm + mandatory returns, theo dõi consumer outcome.
-7. Giữ audit trail, owner, thời điểm, case status và số attempts.
+1. Check if `eventId` already exists in `consumer_inbox`.
+2. If present, inspect the hash and business state—the event may have **already committed** before an ACK failure.
+3. If absent, verify payload/schema, order state, and permissions.
+4. Fix the data/code/config issue through an approved change process.
+5. Republish with the **same `eventId`** when it remains the same logical event.
+6. Await publisher confirm + mandatory returns and observe the consumer outcome.
+7. Maintain an audit trail, owner, timestamp, ticket status, and attempt count.
 
-**Không xóa inbox marker thủ công để “cho phép replay”** nếu chưa hiểu vì sao event đã được ghi nhận. Hành động đó có thể tạo hiệu ứng nghiệp vụ trùng lặp.
+**Never manually delete an inbox marker to "allow replay"** without understanding why it was recorded. Doing so can trigger duplicate business effects.
 
-### 14.4 Crash sau COMMIT nhưng trước ACK
+### 14.4 Crash After COMMIT Before ACK
 
-Đây là test khó nhất nếu muốn giả lập chính xác với RabbitMQ:
+This is the hardest window to simulate deterministically against RabbitMQ:
 
 ```mermaid
 sequenceDiagram
@@ -1346,51 +1346,51 @@ sequenceDiagram
     B->>L: Delivery E-100
     L->>DB: INSERT inbox + UPDATE
     DB-->>L: COMMIT
-    Note over L,B: Kill consumer connection trước ACK
+    Note over L,B: Kill consumer connection before ACK
     B->>L: Redeliver E-100
-    L->>DB: Unique conflict; hash khớp
+    L->>DB: Unique conflict; hash matches
     DB-->>L: DUPLICATE
     L->>B: ACK redelivery
 ```
 
-Với `AcknowledgeMode.AUTO`, khung giữa commit và ACK thường rất nhỏ, nên **không dùng `Thread.sleep` để kỳ vọng luôn bắt trúng**. Nếu cần fault-injection deterministic, tạo test seam/hook sau transaction service return nhưng trước listener return, dùng latch để ngắt connection ở đúng điểm, hoặc thử một test riêng với manual ack để kiểm soát thời điểm. Đừng đưa hook ngắt connection vào production code.
+With `AcknowledgeMode.AUTO`, the window between commit and ACK is tiny, so **never rely on `Thread.sleep` hoping to catch it**. For deterministic fault injection, add a test seam/hook after the transactional service returns and before the listener returns, using a latch to drop the connection right there, or write a dedicated manual-ACK test to control exact timing. Never leave connection-drop hooks in production code.
 
-## 15. Giới hạn: tác động ngoài PostgreSQL transaction
+## 15. Limits: Side Effects Outside the PostgreSQL Transaction
 
-Một consumer thanh toán thường còn gọi dịch vụ đối tác, gửi email hoặc publish event “PaymentApplied”. Các effect này không tự tham gia DB transaction.
+A payment consumer often also calls partner APIs, sends emails, or publishes a downstream `PaymentApplied` event. Those effects do not participate in the DB transaction automatically.
 
-### 15.1 Ví dụ lỗi khi gọi HTTP payment API
+### 15.1 Failure Example When Calling an HTTP Payment API
 
 ```text
 BEGIN DB transaction
   INSERT inbox eventId E-100
-  gọi payment API -> API đã charge thành công
-  local DB bị lỗi và ROLLBACK
+  call payment API -> API charges successfully
+  local DB errors and ROLLs BACK
 Redelivery E-100:
-  không có inbox marker
-  gọi API lần nữa -> charge trùng
+  no inbox marker exists
+  calls API again -> double charge
 ```
 
-**Giải pháp:** API bên ngoài phải nhận **idempotency key ổn định** (nếu hỗ trợ) và bạn phải lưu trạng thái request/result, retry có kiểm soát và reconciliation. Nếu API không hỗ trợ idempotency, cần business workflow/compensation với rủi ro rõ ràng; inbox chỉ bảo vệ database bên bạn.
+**Solution:** external APIs must accept a **stable idempotency key** (if supported), and you must persist request/result state, use controlled retries, and reconcile. If an API lacks idempotency support, design a compensating business workflow with explicit risk handling; the inbox protects only your database.
 
-### 15.2 Transactional outbox khi consumer cần publish event tiếp theo
+### 15.2 Transactional Outbox When Consumers Emit Downstream Events
 
-Khi consumer apply payment rồi phát `OrderPaid`:
+When a consumer applies a payment and then emits `OrderPaid`:
 
 ```text
-Trong cùng PostgreSQL transaction:
+Inside the same PostgreSQL transaction:
   INSERT consumer_inbox
   UPDATE payment_orders
   INSERT event_outbox (OrderPaid, eventId/outboxId)
 COMMIT
 
-Dispatcher riêng:
-  đọc event_outbox chưa gửi
+Separate dispatcher:
+  reads unsent event_outbox rows
   RabbitTemplate publish + correlated confirm / mandatory return
-  đánh dấu SENT
+  marks SENT
 ```
 
-Ví dụ bảng outbox:
+Example outbox table:
 
 ```sql
 CREATE TABLE event_outbox (
@@ -1407,80 +1407,80 @@ CREATE TABLE event_outbox (
 );
 ```
 
-**Ghi outbox cùng transaction** bảo đảm mỗi event được apply chỉ tạo durable intent publish một lần. Nhưng dispatcher có thể publish thành công rồi crash trước khi đánh dấu `SENT`, nên **downstream consumer cũng cần idempotency**. Đây là *effectively-once business processing* thông qua constraints và recovery, **không phải broker exactly-once delivery**.
+**Writing the outbox in the same transaction** ensures each applied event creates its durable publish intent once. Still, the dispatcher can publish successfully and crash before marking `SENT`, so **downstream consumers also need idempotency**. This yields *effectively-once business processing* via constraints and recovery, **not broker exactly-once delivery**.
 
-### 15.3 Inbox trạng thái PROCESSING/DONE khi công việc dài
+### 15.3 `PROCESSING`/`DONE` Inbox States for Long-Running Work
 
-Nếu handler cần hàng phút/giờ, không nên giữ một database transaction và AMQP delivery unacked quá lâu chỉ để chờ. Có thể dùng state machine:
+If a handler takes minutes or hours, avoid holding a DB transaction open and an AMQP delivery unacked for that long. Use a state machine:
 
 ```text
 RECEIVED -> LEASED/PROCESSING -> DONE
           -> FAILED / RETRY_PENDING
 ```
 
-Phải có owner/lease token, lease expiry, retry scheduling, optimistic lock/fencing và idempotent steps. **Đừng thấy một row PROCESSING rồi ACK message như thể event đã hoàn tất.** Chỉ đánh dấu DONE sau khi effect được ghi bền vững hoặc sau khi công việc đã được bàn giao tới durable work queue/outbox được thiết kế rõ.
+Enforce owner/lease tokens, lease expirations, retry scheduling, optimistic locking/fencing, and idempotent steps. **Never see a `PROCESSING` row and ACK the message as if finished.** Mark `DONE` only once the effect is durably persisted or handed off to a durable work queue/outbox.
 
-Bài chính dùng xử lý database **ngắn, đồng bộ** để dễ bảo đảm marker và effect trong một transaction.
+The main lab uses **short, synchronous** DB processing so keeping marker and effect in one transaction is straightforward.
 
-## 16. Throughput, contention và retention của inbox
+## 16. Throughput, Contention, and Inbox Retention
 
-Inbox không miễn phí:
+An inbox is not free:
 
-- Mỗi event hợp lệ cần ít nhất một insert và một update trong PostgreSQL.
-- Unique index gây contention khi nhiều bản sao **cùng key** được xử lý đồng thời — đây là sự bảo vệ cần thiết.
-- Bảng marker có thể tăng hàng triệu/hàng tỷ row, ảnh hưởng indexes, vacuum và truy vấn thống kê.
-- Nếu `consumer_name` và `eventId` là string quá dài, index overhead tăng.
-- Consumer DB transaction giữ connection; tăng `@RabbitListener` concurrency mà DB pool nhỏ có thể làm **throughput giảm**.
-- Nếu hash trên raw JSON bytes lớn, CPU/memory bị ảnh hưởng; cân nhắc canonical fingerprint từ event envelope hoặc hash streaming khi phù hợp.
+- Every valid event requires at least one insert and one update in PostgreSQL.
+- The unique index creates contention when concurrent copies of the **same key** arrive—that is the intended protection.
+- The marker table can grow to millions/billions of rows, affecting indexes, vacuuming, and statistics.
+- Overly long `consumer_name` and `eventId` strings bloat index overhead.
+- Consumer DB transactions hold connections; raising `@RabbitListener` concurrency with a small DB pool can **hurt throughput**.
+- Hashing huge raw JSON payloads costs CPU/memory; consider canonical envelope fingerprints or streaming hashes when appropriate.
 
-### 16.1 Tối ưu trước khi nâng concurrency
+### 16.1 Tuning Before Raising Concurrency
 
-1. Đo số event/giây đã **COMMIT nghiệp vụ**, không chỉ số delivery/giây.
-2. Đo latency p50/p95 của `INSERT ON CONFLICT`, DB lock wait và Hikari active/waiting connections.
-3. Chọn listener concurrency/prefetch phù hợp DB pool; không mở 100 consumers khi chỉ có 10 database connections.
-4. Tránh index thừa trên inbox nếu không có truy vấn sử dụng.
-5. Dùng batch/partition ở tầng database **chỉ khi** invariant unique được giữ toàn cục theo event ID.
-6. Không cache “đã xử lý” trong JVM làm nguồn sự thật duy nhất.
-7. Nếu duplicate traffic rất nhiều, có thể kiểm tra một lớp cache trước để giảm DB reads, **nhưng database unique constraint vẫn là thẩm quyền quyết định**.
-8. Quản lý connection/channel và retry backoff để tránh làm broker/DB quá tải khi sự cố.
+1. Measure **business-COMMITTED events/sec**, not just deliveries/sec.
+2. Measure p50/p95 latency of `INSERT ON CONFLICT`, DB lock waits, and Hikari active/waiting connections.
+3. Match listener concurrency/prefetch to your DB pool; never run 100 consumers over 10 database connections.
+4. Avoid unused secondary indexes on the inbox table.
+5. Partition or batch at the DB layer **only if** global uniqueness per event ID remains enforced.
+6. Never make an in-JVM "processed" cache the sole source of truth.
+7. Under heavy duplicate traffic, a read cache layer can reduce DB lookups, **yet the database unique constraint remains the final authority**.
+8. Manage connections/channels and retry backoffs so incidents do not overload the broker or DB.
 
-### 16.2 Inbox retention phải dài hơn replay window
+### 16.2 Inbox Retention Must Exceed the Replay Window
 
-Nếu bạn xóa marker sau 7 ngày nhưng DLQ còn lưu event 30 ngày, operator replay ngày 20 sẽ khiến event **được xử lý lần nữa**.
+If you purge markers after 7 days while the DLQ retains events for 30 days, an operator replaying on day 20 will cause the event **to be processed a second time**.
 
 ```text
 Safe inbox retention >=
-    khoảng thời gian event có thể còn ở broker/backlog
-    + retry/delay/DLQ/replay window có cam kết
-    + backup/recovery và safety margin phù hợp
+    max duration an event can remain in broker/backlog
+    + committed retry/delay/DLQ/replay window
+    + backup/recovery and safety margin
 ```
 
-Đây là **tập hợp các thời hạn phải bao phủ**, không nhất thiết cộng tuyến tính nếu các khoảng chồng nhau. Nếu nghiệp vụ chỉ cho phép effect **một lần mãi mãi**, cần giữ business unique record hoặc một marker lâu dài hơn vòng đời của queue.
+This is a **set of horizons to cover**, not necessarily strictly additive if windows overlap. If business rules forbid repeating an effect **forever**, retain a permanent unique business record or a marker outliving queue lifetimes.
 
-Khi cần partition và drop partition cũ, bảo đảm unique constraint vẫn áp dụng đúng trên phạm vi active/replay. Không coi một unique index chỉ trong partition hiện tại là đủ nếu event cũ được replay vào partition mới không có marker.
+When partitioning and dropping old partitions, ensure the unique constraint still covers the active/replay horizon. A unique index scoped only to the current partition is insufficient if an old event replays into a new partition lacking the marker.
 
-### 16.3 Consumer identity và schema version
+### 16.3 Consumer Identity and Schema Versions
 
-`consumer_name="payment-ledger:v1"` ổn định khi scale từ 1 lên 20 replicas. Nếu đổi sang v2 có ý nghĩa nghiệp vụ mới, cần quyết định:
+`consumer_name="payment-ledger:v1"` remains stable scaling from 1 to 20 replicas. When changing to v2 with new business semantics, decide:
 
-- V2 **là cùng business effect** cần giữ idempotency marker v1, hay
-- V2 là consumer logic khác thực hiện một projection khác?
+- Does v2 perform **the same business effect** and thus preserve v1 idempotency markers, or
+- Is v2 a distinct consumer logic building a separate projection?
 
-Nếu chỉ đổi version string bừa bãi, v2 có thể coi mọi event trước đây là **chưa xử lý** và ghi hiệu ứng lần nữa. Version consumer phải là **quyết định migration nghiệp vụ**, không phải cách bypass unique constraint.
+Casually bumping the version string makes v2 treat all prior events as **unprocessed** and re-apply effects. Changing `consumer_name` is a **business migration decision**, never a shortcut past unique constraints.
 
-## 17. Observability và runbook điều tra duplicate
+## 17. Observability and Duplicate Investigation Runbook
 
-Nên đo ba nhóm riêng:
+Track three areas separately:
 
-| Nhóm | Metric/quan sát | Giá trị |
+| Group | Metrics / Signals | Value |
 | --- | --- | --- |
-| RabbitMQ | Queue ready/unacked, delivery/redelivery, consumer count | Đo transport workload và backlog. |
-| Inbox DB | Unique conflict rate, transaction commit/rollback, lock wait | Đo duplicate processing và contention. |
-| Business | Applied events/sec, total amount, failed invariants, reconciliation status | Đo effect thực thay vì số delivery. |
-| Producer | Confirm ACK/NACK/timeout, unroutable returns, outbox pending age | Phát hiện lý do republish/duplicate. |
-| DLQ | Depth, oldest message age, reason category | Quan sát poison và recovery cần can thiệp. |
+| RabbitMQ | Queue ready/unacked, deliveries/redeliveries, consumer count | Measures transport workload and backlog. |
+| Inbox DB | Unique conflict rate, transaction commits/rollbacks, lock waits | Measures duplicate processing and contention. |
+| Business | Applied events/sec, total amount, failed invariants, reconciliation status | Measures real business effects rather than delivery counts. |
+| Producer | Confirm ACK/NACK/timeouts, unroutable returns, outbox pending age | Explains why republishes/duplicates happen. |
+| DLQ | Depth, oldest message age, failure category | Tracks poison items and manual recovery needs. |
 
-Các metric nghiệp vụ gợi ý:
+Suggested business metrics:
 
 ```text
 payment_event_applied_total{consumer="payment-ledger"}
@@ -1491,142 +1491,142 @@ payment_inbox_transaction_seconds
 payment_outbox_oldest_pending_seconds
 ```
 
-Đây là **custom metrics**, không phải metric có sẵn của Spring AMQP. Chỉ dùng low-cardinality tags (service, consumer, error category). **Không dùng eventId, orderId, email, payload hash làm Prometheus labels**, vì mỗi event sẽ tạo một time series mới. Muốn điều tra một event cụ thể, dùng structured log/trace với quyền truy cập phù hợp:
+These are **custom metrics**, not built-in Spring AMQP metrics. Use low-cardinality tags only (service, consumer, error category). **Never put `eventId`, `orderId`, email, or payload hashes in Prometheus labels**, because every event creates a new time series. To trace specific events, use structured logs/traces with appropriate access controls:
 
 ```text
 timestamp=... eventId=E-100 consumer=payment-ledger
 outcome=DUPLICATE redelivered=true
 ```
 
-### 17.1 Khi người vận hành báo “giao dịch bị xử lý hai lần”
+### 17.1 When Operations Reports "A Transaction Was Processed Twice"
 
-1. **Phân biệt hai deliveries và hai business effects.** RabbitMQ có thể giao 2 lần nhưng database chỉ commit 1 effect; đó không phải incident double charge.
-2. Tra `consumer_inbox` theo `(consumer_name,eventId)`, xem hash và processedAt.
-3. Tra domain ledger/credit rows theo event ID và external transaction ID.
-4. Xem producer outbox/confirm timeout, RabbitMQ redelivery flag, consumer connection restarts.
-5. Nếu business effect thật sự xuất hiện hai lần, tìm writer **đi vòng qua inbox** hoặc side effect ngoài transaction.
-6. Nếu cùng event ID có hai hash khác nhau, khóa/quarantine, truy ngược producer serializer/hợp đồng event.
-7. Nếu inbox marker mất do retention nhưng replay vẫn được phép, khôi phục từ audit/business unique record và sửa retention.
-8. Chỉ replay sau khi xác minh state hiện tại, plan rollback/compensation và phê duyệt.
+1. **Separate two deliveries from two business effects.** RabbitMQ may deliver twice while the DB commits once; that is not a double-charge incident.
+2. Query `consumer_inbox` by `(consumer_name,eventId)` to check the hash and `processed_at`.
+3. Query domain ledger/credit rows by event ID and external transaction ID.
+4. Check producer outbox/confirm timeouts, RabbitMQ `redelivered` flags, and consumer connection restarts.
+5. If two business effects actually exist, look for writers **bypassing the inbox** or side effects outside the transaction.
+6. If the same event ID shows two different hashes, lock/quarantine and trace back to producer serializers/event contracts.
+7. If an inbox marker expired due to retention yet replay is permitted, reconstruct from audit/business unique records and extend retention.
+8. Only replay after verifying current state, rollback/compensation plans, and approval.
 
-## 18. Ma trận kiểm thử trước production
+## 18. Pre-Production Test Matrix
 
-| Test | Cơ chế kích hoạt | Kết quả đúng |
+| Test | Trigger | Expected Result |
 | --- | --- | --- |
-| Happy path | Publish event mới qua RabbitMQContainer. | Một inbox marker và một business update. |
-| Producer duplicate | Publish cùng event ID hai lần. | Hai listener calls, **một** effect. |
-| Concurrent duplicate | Hai (hoặc 8) transactions claim cùng key. | Một APPLIED, còn lại DUPLICATE. |
-| Business rollback | Order chưa tồn tại hoặc DB update fail. | **Không** commit inbox marker. |
-| Identity collision | Same ID, khác amount/currency/hash. | Không update, cảnh báo và DLQ/quarantine. |
-| Poison JSON | Publish JSON sai. | Không cập nhật DB, reject không requeue vào DLQ. |
-| Missing eventId | Payload thiếu UUID. | Quarantine; không dùng random ID do consumer sinh. |
-| ACK loss | DB COMMIT rồi ngắt channel trước ACK. | Redelivery trả DUPLICATE, không tăng effect. |
-| Publisher confirm timeout | Broker có thể nhận nhưng producer không thấy confirm. | Retry cùng event ID, consumer vẫn an toàn. |
-| Retry exhausted | DB/HTTP transient fail nhiều lần. | Limited attempts, DLQ/parking với bằng chứng. |
-| Consumer restart | Stop/start pod khi unacked. | Redelivery không tạo thêm side effect. |
-| Multi-consumer groups | Hai consumer logic khác nhau cùng event ID. | Mỗi group xử lý effect hợp lệ riêng nếu contract cho phép. |
-| Inbox retention/replay | Xóa marker trong sandbox rồi replay cũ. | Test bộc lộ nguy cơ double-effect và sửa retention. |
-| DB deadlock/lock timeout | Nhiều concurrent updates hoặc fault injection. | Transaction rollback; retry bounded, invariant giữ nguyên. |
-| Outbox downstream publish | COMMIT inbox+outbox; dispatcher fail/retry. | Không mất durable intent, consumer downstream idempotent. |
+| Happy path | Publish new event via `RabbitMQContainer`. | One inbox marker and one business update. |
+| Producer duplicate | Publish same event ID twice. | Two listener calls, **one** effect. |
+| Concurrent duplicate | Two (or 8) transactions claim the same key. | One `APPLIED`, rest `DUPLICATE`. |
+| Business rollback | Missing order or DB update failure. | **No** inbox marker committed. |
+| Identity collision | Same ID, different amount/currency/hash. | No update, alert and DLQ/quarantine. |
+| Poison JSON | Publish invalid JSON. | DB untouched, rejected without requeue into DLQ. |
+| Missing `eventId` | Payload lacks UUID. | Quarantined; consumer never invents a random ID. |
+| ACK loss | DB COMMIT then drop channel before ACK. | Redelivery returns `DUPLICATE`, no extra effect. |
+| Publisher confirm timeout | Broker may accept while producer misses confirm. | Retry with same event ID; consumer stays safe. |
+| Retries exhausted | Repeated transient DB/HTTP failures. | Bounded attempts, DLQ/parking with evidence. |
+| Consumer restart | Stop/start pod while unacked. | Redelivery causes no extra side effect. |
+| Multi-consumer groups | Two distinct logical consumers read same event ID. | Each group applies its valid effect if contract permits. |
+| Inbox retention/replay | Delete marker in sandbox and replay old event. | Test exposes double-effect risk and validates retention rules. |
+| DB deadlock/lock timeout | Heavy concurrent updates or fault injection. | Transaction rolls back; bounded retry preserves invariant. |
+| Outbox downstream publish | COMMIT inbox+outbox; dispatcher fails/retries. | No lost durable intent; downstream consumer is idempotent. |
 
-**Không chạy fault injection gây mất kết nối hoặc xóa dữ liệu trên broker/DB production.** Dùng Testcontainers, môi trường staging cách ly và các record ID được sinh riêng.
+**Never run destructive disconnect fault injection or delete data on production brokers/DBs.** Use Testcontainers, isolated staging environments, and synthetic record IDs.
 
-## 19. Bài tập mở rộng
+## 19. Extension Exercises
 
-### A. Thay inbox bằng unique credit ID
+### A. Replacing Inbox with Unique Credit ID
 
-Dùng `UniqueBusinessKeyService` ở mục 12 để xử lý cùng event 10 lần. Chứng minh chỉ có một row `payment_credits` và `applied_amount_minor` tăng đúng một lần. Giải thích khi nào unique business key không đủ nếu một event tác động nhiều systems.
+Use `UniqueBusinessKeyService` from Section 12 to process the same event 10 times. Prove only one `payment_credits` row exists and `applied_amount_minor` increments exactly once. Explain when a unique business key is insufficient if an event spans multiple systems.
 
-### B. Không cho event ID collision “qua cửa”
+### B. Blocking Event ID Collisions
 
-Gửi E-200 với amount 100000, sau đó E-200 với amount 150000. Yêu cầu consumer phát hiện `EventIdentityConflict`, DLQ message thứ hai, không tăng amount và không làm thay đổi checksum marker của event đầu.
+Send E-200 with amount 100000, then E-200 with amount 150000. Require the consumer to detect `EventIdentityConflict`, route the second message to DLQ, keep the amount unchanged, and leave the first event's checksum marker intact.
 
-### C. Thử thiết kế sai trước khi sửa
+### C. Testing the Broken Design Before Fixing It
 
-Tách `INSERT inbox` sang một method `REQUIRES_NEW` rồi cố tình throw khi `UPDATE payment_orders`. Quan sát marker vẫn commit trong khi effect không commit. Chuyển lại một transaction chung, chạy test rollback và chứng minh đã sửa.
+Move `INSERT inbox` into a `REQUIRES_NEW` method and intentionally throw during `UPDATE payment_orders`. Observe the marker committing while the effect does not. Combine them back into one shared transaction, run the rollback test, and prove the fix.
 
-### D. Gắn retry trễ và DLQ
+### D. Adding Delayed Retries and DLQ
 
-Tạo retry queue TTL 5 giây, routing quay về work; dùng `x-death` hoặc application counter để hạn chế số vòng. Xác minh cùng event ID qua mọi lần retry; sau max attempts thì sang DLQ, không hot-loop.
+Create a 5-second TTL retry queue routing back to the work queue; use `x-death` or an application counter to cap cycles. Verify the same event ID persists across every retry; after max attempts, move to DLQ with no hot loop.
 
-### E. Scale replicas
+### E. Scaling Replicas
 
-Chạy hai Spring Boot consumer instances kết nối cùng RabbitMQ/PostgreSQL. Publish hai bản sao E-300, tăng concurrency, thêm artificial delay giữa `INSERT inbox` và `UPDATE` trong transaction test. Chứng minh unique index vẫn đảm bảo một business effect, dù các bản sao được hai pod khác nhau nhận.
+Run two Spring Boot consumer instances connected to the same RabbitMQ/PostgreSQL. Publish two copies of E-300, increase concurrency, and inject an artificial delay between `INSERT inbox` and `UPDATE` in a test transaction. Prove the unique index still guarantees one business effect even when two pods receive the copies.
 
-### F. Thêm outbox
+### F. Adding an Outbox
 
-Trong `LedgerInboxService.applyOnce`, insert thêm một outbox event `PaymentApplied` trong cùng transaction. Viết dispatcher publish với confirms/returns, tạo fault sau publish trước `SENT` và chứng minh downstream inbox vẫn chống duplicate.
+Inside `LedgerInboxService.applyOnce`, also insert a `PaymentApplied` outbox event in the same transaction. Write a dispatcher publishing with confirms/returns, inject a crash after publish before `SENT`, and prove the downstream inbox still blocks duplicates.
 
-### G. Cấu hình migration và retention
+### G. Configuring Migration and Retention
 
-Giả định inbox chỉ giữ 14 ngày nhưng DLQ giữ 60 ngày. Thiết kế lại thời gian lưu hoặc tạo business unique record vĩnh viễn. Định nghĩa ai được phép purge marker, audit trail và cách khôi phục khi operator replay.
+Suppose the inbox retains 14 days while the DLQ retains 60 days. Redesign retention periods or permanent unique business records. Define who may purge markers, audit trails, and recovery steps for operator replays.
 
-## 20. Sai lầm phổ biến
+## 20. Common Mistakes
 
-| Sai lầm | Tác hại | Cách sửa |
+| Mistake | Harm | Fix |
 | --- | --- | --- |
-| Coi RabbitMQ bảo đảm exactly-once business processing. | DB có thể apply hai lần khi redelivery. | Stable event ID + DB unique constraint + transaction. |
-| Dùng `redelivered=false` làm chứng cứ event mới. | Producer duplicate vẫn có thể false. | Dựa trên inbox, không dựa vào delivery flag. |
-| Dùng `deliveryTag` hoặc trace ID làm khóa. | Thay đổi qua delivery/retry. | Khóa nghiệp vụ/eventId. |
-| Dùng `orderId` làm unique khi nhiều payment events/order. | Bỏ sót giao dịch hợp lệ. | Dùng event/transaction ID đúng domain. |
-| SELECT `exists` rồi ghi effect. | Hai consumers cùng qua SELECT trước khi ghi. | Unique INSERT claim atomic. |
-| Insert inbox ở transaction riêng trước effect. | Crash tạo marker ma, effect mất. | Cùng DB transaction. |
-| Ghi effect rồi marker sau, không transaction. | Crash tạo duplicate effect. | Cùng DB transaction. |
-| ACK trước khi DB COMMIT. | Có thể mất nghiệp vụ vĩnh viễn. | `AUTO` sau synchronous transactional service. |
-| Nhét tất cả vào method cùng bean, gọi self `@Transactional`. | AOP proxy có thể không tạo transaction như tưởng. | Tách service bean được Spring inject. |
-| Cùng eventId nhưng payload khác vẫn skip. | Che lỗi producer hoặc gian lận. | So sánh canonical fingerprint rồi quarantine. |
-| Marker ở HashSet/JVM memory. | Restart/replica không chia sẻ state. | Durable unique DB key. |
-| Xóa inbox sớm hơn DLQ/replay horizon. | Replay event cũ có thể tạo effect mới. | Retention phù hợp hoặc domain unique. |
-| Retry với event ID mới. | Lần retry trở thành event mới, inbox không chống trùng. | Retry đúng logical event ID. |
-| Đặt `defaultRequeueRejected=true` cho mọi lỗi. | Poison loop, gây quá tải. | Bounded retry, phân loại lỗi, DLQ. |
-| Bật retry interceptor chung rồi giả định permanent không bị retry. | Lãng phí attempts. | Classifier policy/recoverer theo exception. |
-| Tưởng @Transactional DB bảo vệ HTTP charge. | Payment bên ngoài vẫn có thể bị gọi hai lần. | External idempotency key + outbox/orchestration. |
-| Test publish hai message nhưng không xác minh listener chạy đủ hai lần. | False positive khi delivery thứ hai đang chờ. | Harness/capture và DB assertions. |
-| @Transactional trên JUnit test trong khi listener thread khác. | Seed row chưa COMMIT, listener không đọc được. | Commit seed trước publish. |
-| Tăng concurrency mà không đo DB connections/locks. | Connection pool cạn, lock wait và latency tăng. | Sizing và backpressure có đo đạc. |
-| Đưa eventId làm Prometheus label. | Nổ cardinality. | Event ID trong logs/traces, metric tags hữu hạn. |
+| Assuming RabbitMQ guarantees exactly-once business processing. | DB can apply twice on redelivery. | Stable event ID + DB unique constraint + transaction. |
+| Treating `redelivered=false` as proof an event is new. | Producer duplicates also arrive with `false`. | Rely on the inbox, not the delivery flag. |
+| Using `deliveryTag` or trace ID as the key. | Changes across deliveries/retries. | Use business/`eventId` key. |
+| Using `orderId` as unique when multiple payment events occur per order. | Drops legitimate transactions. | Use domain-appropriate event/transaction IDs. |
+| `SELECT exists` followed by business update. | Two concurrent consumers pass `SELECT` together. | Atomic unique `INSERT` claim. |
+| Inserting inbox in a separate transaction before the effect. | Crash leaves a phantom marker and drops work. | Share one DB transaction. |
+| Writing effect first and marker afterward without a transaction. | Crash causes duplicate effect. | Share one DB transaction. |
+| ACKing immediately before DB COMMIT. | Business work can be lost permanently. | `AUTO` after synchronous transactional service. |
+| Putting everything in one bean and self-invoking `@Transactional`. | AOP proxy may skip creating the transaction. | Inject a separate Spring service bean. |
+| Skipping same `eventId` even when payload differs. | Masks producer bugs or tampering. | Compare canonical fingerprint and quarantine. |
+| Keeping markers in an in-JVM `HashSet`. | Restarts/replicas do not share state. | Durable unique DB key. |
+| Expiring inbox markers sooner than DLQ/replay horizons. | Replaying old events re-applies effects. | Align retention or keep domain uniqueness. |
+| Retrying with a brand-new event ID. | Retry looks like a new event; inbox misses duplicate. | Retry with the same logical event ID. |
+| Setting `defaultRequeueRejected=true` for all errors. | Poison-message hot loop, overload. | Bounded retries, error classification, DLQ. |
+| Enabling a generic retry interceptor assuming permanent errors aren't retried. | Wastes retry attempts. | Exception-classified policy/recoverer. |
+| Assuming `@Transactional` DB protects an HTTP charge. | External payment can still fire twice. | External idempotency key + outbox/orchestration. |
+| Test publishes two messages without verifying listener ran twice. | False positive while second delivery is still pending. | Harness/capture plus DB assertions. |
+| `@Transactional` on JUnit test while listener uses another thread. | Seed row uncommitted; listener cannot see it. | Commit seed before publishing. |
+| Raising concurrency without measuring DB connections/locks. | Pool exhaustion, lock waits, latency spikes. | Measured sizing and backpressure. |
+| Using `eventId` as a Prometheus label. | Cardinality explosion. | Keep event ID in logs/traces; use bounded metric tags. |
 
-## 21. Checklist hoàn thành
+## 21. Completion Checklist
 
-1. [ ] Event có stable `eventId` do producer tạo một lần cho logical event.
-2. [ ] Producer retry cùng event ID/payload, dùng confirms/returns để biết trạng thái publish, outbox khi cần.
-3. [ ] Work queue/exchange/binding tồn tại và có DLQ để cách ly message lỗi.
-4. [ ] Listener `AUTO` ACK sau khi synchronous transactional method thành công; không dùng `NONE` cho work cần độ tin cậy.
-5. [ ] Inbox có **PRIMARY KEY (consumer_name, event_id)** do PostgreSQL thực thi.
-6. [ ] Insert inbox và mọi PostgreSQL business effects **commit/rollback cùng transaction**.
-7. [ ] Duplicate cùng nội dung trả `DUPLICATE` và listener return bình thường.
-8. [ ] Same ID khác fingerprint được quarantine, không âm thầm coi hợp lệ.
-9. [ ] Không dùng SELECT-before-insert hoặc JVM cache làm nguồn sự thật.
-10. [ ] Retry/broker redelivery giữ event ID; có limit/backoff và DLQ.
-11. [ ] Test **hai listener calls** và một business effect bằng Testcontainers/harness.
-12. [ ] Test concurrent claim và rollback không để lại marker.
-13. [ ] Test crash sau commit trước ACK, confirm uncertainty và replay trong sandbox.
-14. [ ] Không xóa marker trước khi hết retention/replay window; giữ audit và quyền truy cập.
-15. [ ] Với external HTTP/publish side effects, thêm external idempotency key / transactional outbox.
+1. [ ] Events carry a stable `eventId` minted once by the producer per logical event.
+2. [ ] Producer retries with the same event ID/payload, checking confirms/returns and using an outbox when needed.
+3. [ ] Work queue/exchange/binding exist with a DLQ to isolate failures.
+4. [ ] Listener uses `AUTO` ACK after a synchronous transactional method succeeds; `NONE` is not used for reliable work.
+5. [ ] Inbox enforces **PRIMARY KEY `(consumer_name, event_id)`** in PostgreSQL.
+6. [ ] Inbox insert and all PostgreSQL business effects **commit/roll back in the same transaction**.
+7. [ ] Identical duplicates return `DUPLICATE` and the listener returns normally.
+8. [ ] Same ID with a different fingerprint is quarantined rather than silently accepted.
+9. [ ] No `SELECT`-before-insert or in-JVM cache acts as the source of truth.
+10. [ ] Retries/broker redeliveries preserve `eventId` with bounded attempts/backoff and DLQ.
+11. [ ] Tests prove **two listener calls** and one business effect via Testcontainers/harness.
+12. [ ] Concurrent claims and rollback leaving zero markers are tested.
+13. [ ] Crash after commit before ACK, confirm uncertainty, and sandbox replay are tested.
+14. [ ] Markers are never purged before retention/replay windows expire; auditing and ACLs are enforced.
+15. [ ] External HTTP/publish side effects use external idempotency keys / transactional outboxes.
 
-## 22. Ghi nhớ cốt lõi
+## 22. Key Takeaways
 
-- **Idempotent consumer không ngăn RabbitMQ giao lại message**; nó làm cho **re-delivery không tạo thêm cùng business effect**.
-- **Cơ chế chính:** stable event ID + database unique constraint + **marker và effect cùng transaction**.
-- **Inbox riêng** phù hợp khi nhiều bảng/consumer; **unique key ngay domain table** phù hợp khi business record tự nhiên có khóa duy nhất.
-- **ACK sau COMMIT**, và chấp nhận ACK có thể mất; lần redelivery được phép trở thành no-op rồi ACK.
-- **Concurrent consumers an toàn nhờ unique index**, không nhờ `synchronized` trong một JVM.
-- **Duplicate với payload khác là lỗi identity**, không phải duplicate bình thường; hash/canonical fingerprint giúp phát hiện.
-- **Inbox không bảo vệ các effect ngoài DB**; payment API, email hoặc publish tiếp cần idempotency riêng/outbox.
-- **Integration test phải chứng minh cả hai deliveries đã chạy**, không chỉ thấy DB state sau message đầu tiên.
+- **An idempotent consumer does not stop RabbitMQ from redelivering messages**; it ensures **redeliveries do not repeat the business effect**.
+- **Core mechanism:** stable event ID + database unique constraint + **marker and effect in the same transaction**.
+- **Dedicated inbox** fits multi-table/multi-consumer workloads; **unique key on the domain table** fits single-row records with a natural unique key.
+- **ACK after COMMIT**, accepting that ACKs can still get lost; redeliveries safely turn into no-ops and ACK cleanly.
+- **Concurrent consumers are safe via unique indexes**, not via `synchronized` inside one JVM.
+- **Duplicates with different payloads are identity conflicts**, not normal duplicates; checksums/canonical fingerprints detect them.
+- **An inbox does not protect side effects outside the DB**; payment APIs, emails, or downstream publishes need dedicated idempotency/outboxes.
+- **Integration tests must prove both deliveries executed**, not merely inspect DB state after the first message.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher retry, duplicate messages, consumer idempotency và redelivery.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ACK/NACK, redelivery và publisher confirms.
-- [Spring AMQP 3.2 — Transactions](https://docs.spring.io/spring-amqp/reference/3.2/amqp/transactions.html): channel transactions, database transaction synchronization và giới hạn của messaging transaction.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode.AUTO`, `NONE`, requeue và listener settings.
-- [Spring AMQP 3.2 — Error Recovery](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): `AmqpRejectAndDontRequeueException`, retry, recoverer và DLQ.
-- [Spring AMQP 3.2 — RabbitTemplate Confirms and Returns](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html): `CorrelationData.getFuture()` và returned message trước confirm.
-- [Spring AMQP 3.2 — Testing Support](https://docs.spring.io/spring-amqp/reference/3.2/testing.html): `@RabbitListenerTest`, `RabbitListenerTestHarness` và capture invocation data.
-- [Spring Boot 3.5 — Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html): `@ServiceConnection` với RabbitMQContainer và PostgreSQLContainer.
-- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/how-to/data-initialization.html): `spring.sql.init.mode=always`, `schema.sql` và điều kiện init DB.
-- [PostgreSQL — INSERT ... ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html): khóa unique, atomic conflict resolution.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/16/transaction-iso.html): concurrent inserts, uniqueness và transaction visibility.
-- [Enterprise Integration Patterns — Idempotent Receiver](https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html): mẫu xử lý thông điệp lặp an toàn.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX và quy tắc đưa message lỗi vào DLQ.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher retries, duplicate messages, consumer idempotency, and redeliveries.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ACK/NACK, redelivery, and publisher confirms.
+- [Spring AMQP 3.2 — Transactions](https://docs.spring.io/spring-amqp/reference/3.2/amqp/transactions.html): channel transactions, database transaction synchronization, and messaging transaction limits.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode.AUTO`, `NONE`, requeue, and listener settings.
+- [Spring AMQP 3.2 — Error Recovery](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): `AmqpRejectAndDontRequeueException`, retries, recoverers, and DLQs.
+- [Spring AMQP 3.2 — RabbitTemplate Confirms and Returns](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html): `CorrelationData.getFuture()` and returned messages before confirm.
+- [Spring AMQP 3.2 — Testing Support](https://docs.spring.io/spring-amqp/reference/3.2/testing.html): `@RabbitListenerTest`, `RabbitListenerTestHarness`, and capturing invocation data.
+- [Spring Boot 3.5 — Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html): `@ServiceConnection` with `RabbitMQContainer` and `PostgreSQLContainer`.
+- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/how-to/data-initialization.html): `spring.sql.init.mode=always`, `schema.sql`, and DB initialization conditions.
+- [PostgreSQL — INSERT ... ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html): unique keys and atomic conflict resolution.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/16/transaction-iso.html): concurrent inserts, uniqueness, and transaction visibility.
+- [Enterprise Integration Patterns — Idempotent Receiver](https://www.enterpriseintegrationpatterns.com/patterns/messaging/IdempotentReceiver.html): pattern for safely handling duplicate messages.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX and rules for routing failed messages to a DLQ.

@@ -1,85 +1,85 @@
-# CompressionQueryTransformer tạo câu hỏi độc lập từ lịch sử hội thoại
+# CompressionQueryTransformer to Create Standalone Questions from Conversation History
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), người dùng thường hỏi tiếp bằng những câu ngắn như “Còn trường hợp đó thì sao?”, “Nó có giới hạn gì?” hoặc “Cấu hình như thế nào?”. Những câu này có ý nghĩa khi đọc cùng các lượt hội thoại trước, nhưng nếu đưa riêng câu cuối vào vector search thì hệ thống có thể không biết “nó” là thành phần nào, “trường hợp đó” nói đến điều kiện nào hoặc “giới hạn” thuộc sản phẩm nào.
+In a Retrieval-Augmented Generation (RAG) application, users often ask follow-up questions with short sentences like “What about that case?”, “Does it have any limits?”, or “How is it configured?”. These questions make sense when read alongside previous conversation turns, but if only the last sentence is passed to vector search, the system may not know which component “it” refers to, which condition “that case” means, or which product “limits” belong to.
 
-`CompressionQueryTransformer` của Spring AI giải quyết tình huống này bằng cách dùng mô hình ngôn ngữ để kết hợp câu hỏi tiếp theo với lịch sử hội thoại, rồi tạo một truy vấn độc lập, ngắn gọn và giữ được ý định cần tìm kiếm. Truy vấn đã nén được dùng ở giai đoạn pre-retrieval để tìm tài liệu. Nó không phải câu trả lời cho người dùng và cũng không thay thế lịch sử hội thoại của ứng dụng.
+Spring AI's `CompressionQueryTransformer` solves this situation by using a language model to combine the follow-up question with conversation history, generating a standalone, concise query that preserves the search intent. The compressed query is used in the pre-retrieval stage to find documents. It is not an answer to the user, nor does it replace the application's conversation history.
 
-Bài học này trình bày cách hoạt động của `CompressionQueryTransformer`, cách tạo `Query` có lịch sử bằng `UserMessage` và `AssistantMessage`, cấu hình transformer với `ChatClient.Builder`, đưa transformer vào pipeline Spring AI RAG, đánh giá chất lượng truy vấn mới và kiểm soát chi phí, độ trễ cùng dữ liệu hội thoại được gửi đến mô hình.
+This lesson explains how `CompressionQueryTransformer` works, how to build a `Query` with history using `UserMessage` and `AssistantMessage`, how to configure the transformer with `ChatClient.Builder`, how to integrate it into a Spring AI RAG pipeline, how to evaluate the quality of the new query, and how to control cost, latency, and conversation data sent to the model.
 
-## 1. Vấn đề của câu hỏi phụ thuộc ngữ cảnh
+## 1. The Problem of Context-Dependent Questions
 
-Một cuộc hội thoại thường có nhiều lượt hỏi đáp. Câu hỏi hiện tại có thể lược bỏ chủ thể, tên thành phần hoặc điều kiện vì người dùng cho rằng hệ thống đã biết chúng từ lượt trước.
+A conversation typically spans multiple question-and-answer turns. The current question may omit the subject, component name, or conditions because the user assumes the system already knows them from previous turns.
 
-Ví dụ:
-
-```text
-Người dùng: Tôi đang xây dựng ứng dụng Spring AI RAG với PostgreSQL và PGVector.
-Trợ lý: Bạn có thể lưu embedding cùng metadata trong PGVector và dùng VectorStore để truy xuất.
-Người dùng: Tôi muốn giới hạn kết quả theo tenant_id.
-Trợ lý: Bạn có thể áp dụng metadata filter trong truy vấn retrieval.
-Người dùng: Cấu hình nó như thế nào?
-```
-
-Câu cuối “Cấu hình nó như thế nào?” không có đủ thông tin để tìm kiếm độc lập. Một vector search chỉ nhận câu này có thể tìm những tài liệu chung về cấu hình, trong khi ý định thực tế là cấu hình filter `tenant_id` cho truy xuất PGVector trong Spring AI.
-
-Một truy vấn độc lập có thể là:
+For example:
 
 ```text
-Cách cấu hình metadata filter theo tenant_id cho truy vấn retrieval
-bằng Spring AI với PostgreSQL PGVector là gì?
+User: I am building a Spring AI RAG application with PostgreSQL and PGVector.
+Assistant: You can store embeddings along with metadata in PGVector and use VectorStore to retrieve them.
+User: I want to restrict results by tenant_id.
+Assistant: You can apply a metadata filter in the retrieval query.
+User: How do I configure it?
 ```
 
-Truy vấn mới làm rõ chủ thể và mục đích, nhưng không cần lặp lại toàn bộ cuộc hội thoại. Đây là mục tiêu của query compression: giữ phần thông tin cần cho retrieval và loại bỏ những nội dung hội thoại không giúp tìm bằng chứng.
+The final question “How do I configure it?” lacks sufficient information for standalone search. A vector search receiving only this sentence might retrieve generic configuration documents, whereas the actual intent is configuring a `tenant_id` filter for PGVector retrieval in Spring AI.
 
-### 1.1. Khi nào cần nén truy vấn?
+A standalone query could be:
 
-`CompressionQueryTransformer` đặc biệt hữu ích khi:
+```text
+How do I configure a metadata filter by tenant_id for a retrieval query
+in Spring AI with PostgreSQL PGVector?
+```
 
-- Câu hỏi hiện tại có đại từ hoặc tham chiếu như “nó”, “cái đó”, “phương án trên”, “trường hợp thứ hai”.
-- Người dùng hỏi tiếp về một đối tượng đã được nhắc ở nhiều lượt trước.
-- Câu hỏi bỏ qua tên sản phẩm, framework, phiên bản hoặc phạm vi vì chúng đã xuất hiện trong hội thoại.
-- Lịch sử hội thoại dài và chỉ một phần thông tin có liên quan đến câu hỏi hiện tại.
-- Truy vấn cần được chuyển thành một câu độc lập để embedding model hoặc search engine xử lý.
+The new query clarifies the subject and goal without needing to repeat the entire conversation. This is the goal of query compression: retain the information needed for retrieval and strip out conversational content that does not help find evidence.
 
-Nếu người dùng đã đặt một câu hỏi đầy đủ, rõ chủ thể và điều kiện, việc nén có thể không cần thiết. Transformer gọi thêm một mô hình ngôn ngữ, vì vậy ứng dụng nên chỉ sử dụng nó khi lịch sử thực sự giúp cải thiện truy vấn.
+### 1.1. When Should You Compress Queries?
 
-## 2. CompressionQueryTransformer trong kiến trúc RAG
+`CompressionQueryTransformer` is particularly useful when:
 
-`CompressionQueryTransformer` là một implementation của `QueryTransformer` trong nhóm pre-retrieval query transformation của Spring AI. Nó nhận một `Query` có text và lịch sử hội thoại, dùng chat model để tạo truy vấn độc lập thể hiện ý chính của cả hai.
+- The current question contains pronouns or references such as “it”, “that”, “the option above”, or “the second case”.
+- The user asks a follow-up about an entity mentioned several turns earlier.
+- The question omits product names, frameworks, versions, or scope because they already appeared in the conversation.
+- Conversation history is long and only part of the information is relevant to the current question.
+- The query must be turned into a standalone sentence for an embedding model or search engine to process.
+
+If the user has already asked a complete question with clear subject and conditions, compression may be unnecessary. The transformer makes an extra language model call, so the application should only use it when history genuinely improves the query.
+
+## 2. CompressionQueryTransformer in the RAG Architecture
+
+`CompressionQueryTransformer` is an implementation of `QueryTransformer` in Spring AI's pre-retrieval query transformation group. It takes a `Query` containing text and conversation history, and uses a chat model to generate a standalone query capturing the core meaning of both.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi tiếp theo] --> C[Query: text + history]
-    B[Lịch sử hội thoại đã chọn] --> C
+    A[Follow-up question] --> C[Query: text + history]
+    B[Selected conversation history] --> C
     C --> D[CompressionQueryTransformer]
-    D --> E[Chat model nén truy vấn]
-    E --> F[Truy vấn độc lập]
-    F --> G[Embedding truy vấn]
+    D --> E[Chat model compresses query]
+    E --> F[Standalone query]
+    F --> G[Query embedding]
     G --> H[VectorStore retrieval]
-    H --> I[Document liên quan]
-    I --> J[Context assembly và generation]
+    H --> I[Relevant documents]
+    I --> J[Context assembly and generation]
 ```
 
-Luồng có hai mục đích khác nhau:
+The flow serves two distinct purposes:
 
-- Transformer dùng lịch sử để hiểu câu hỏi ngắn hiện tại và tạo truy vấn phù hợp cho retrieval.
-- Retrieval dùng truy vấn mới để tìm bằng chứng trong vector store hoặc nguồn tìm kiếm khác.
+- The transformer uses history to understand the current short question and produce a query suited for retrieval.
+- Retrieval uses the new query to find evidence in the vector store or another search source.
 
-Transformer không tự truy vấn vector store, không tạo embedding và không sinh câu trả lời cuối cùng. Nó chỉ chuyển đổi một đối tượng `Query` thành một `Query` phù hợp hơn cho bước tìm kiếm.
+The transformer does not query the vector store itself, generate embeddings, or produce the final answer. It only transforms one `Query` object into another `Query` better suited for the search step.
 
-## 3. Query chứa những dữ liệu nào?
+## 3. What Data Does Query Hold?
 
-Spring AI biểu diễn truy vấn RAG bằng `org.springframework.ai.rag.Query`. Đây là đối tượng có ba thành phần chính:
+Spring AI represents a RAG query with `org.springframework.ai.rag.Query`. This object has three main components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `text` | Nội dung truy vấn hiện tại cần được xử lý |
-| `history` | Danh sách các message trong lịch sử hội thoại |
-| `context` | Metadata hoặc tham số ngữ cảnh bổ sung cho pipeline RAG |
+| `text` | The current query text to be processed |
+| `history` | List of messages in the conversation history |
+| `context` | Additional metadata or context parameters for the RAG pipeline |
 
-Lịch sử sử dụng kiểu `Message` của Spring AI. Trong ví dụ thông thường, các lượt của người dùng được biểu diễn bằng `UserMessage`, còn phản hồi của trợ lý bằng `AssistantMessage`. Thứ tự message cần phản ánh đúng trình tự hội thoại.
+History uses Spring AI's `Message` type. In typical examples, user turns are represented with `UserMessage`, and assistant responses with `AssistantMessage`. Message order must reflect the true sequence of the conversation.
 
-Ví dụ tạo `Query`:
+Example creating a `Query`:
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -87,33 +87,33 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.rag.Query;
 
 Query query = Query.builder()
-    .text("Cấu hình nó như thế nào?")
+    .text("How do I configure it?")
     .history(
         new UserMessage(
-            "Tôi đang dùng Spring AI RAG với PostgreSQL và PGVector."
+            "I am using Spring AI RAG with PostgreSQL and PGVector."
         ),
         new AssistantMessage(
-            "PGVector có thể lưu embedding và metadata để truy xuất."
+            "PGVector can store embeddings and metadata for retrieval."
         ),
         new UserMessage(
-            "Tôi muốn giới hạn kết quả theo tenant_id."
+            "I want to restrict results by tenant_id."
         ),
         new AssistantMessage(
-            "Bạn có thể dùng metadata filter trong bước retrieval."
+            "You can use a metadata filter in the retrieval step."
         )
     )
     .build();
 ```
 
-Trong ví dụ, `text` chỉ chứa câu hỏi hiện tại. Những lượt trước được đưa vào `history`. Không nối toàn bộ lịch sử vào `text` rồi đồng thời truyền lại trong `history`, vì như vậy nội dung có thể bị lặp và làm tăng token không cần thiết.
+In this example, `text` contains only the current question. Earlier turns go into `history`. Do not concatenate the entire history into `text` while also passing it in `history`, as doing so duplicates content and wastes tokens.
 
-`context` có thể dùng để truyền tham số cho những thành phần RAG khác, ví dụ filter expression hoặc dữ liệu định tuyến. Không nên coi các giá trị trong context do client tự gửi là quyền truy cập đã được xác thực. Những thông tin bảo mật như tenant và access group phải được tạo từ danh tính phía máy chủ.
+`context` can be used to pass parameters to other RAG components, such as filter expressions or routing data. Client-supplied context values must not be treated as authenticated access rights. Security information such as tenant and access groups must be derived from server-side identity.
 
-## 4. Cấu hình CompressionQueryTransformer
+## 4. Configuring CompressionQueryTransformer
 
-`CompressionQueryTransformer` được tạo bằng builder và cần một `ChatClient.Builder`. Prompt mặc định có thể được thay thế bằng `PromptTemplate` riêng thông qua `promptTemplate()`.
+`CompressionQueryTransformer` is constructed via a builder and requires a `ChatClient.Builder`. The default prompt can be replaced with a custom `PromptTemplate` via `promptTemplate()`.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import org.springframework.ai.rag.preretrieval.query.transformation.CompressionQueryTransformer;
@@ -128,26 +128,26 @@ QueryTransformer compressionQueryTransformer(
 }
 ```
 
-`compressionChatClientBuilder` là builder được cấu hình cho tác vụ chuyển đổi truy vấn. Nên đặt temperature thấp, chẳng hạn `0.0`, để kết quả ít biến động và tập trung vào việc bảo toàn ý định. Cách cấu hình model options phụ thuộc provider và phiên bản Spring AI; hãy dùng tùy chọn mà chat model của dự án hỗ trợ.
+`compressionChatClientBuilder` is a builder configured for the query transformation task. You should set a low temperature, such as `0.0`, so outputs vary minimally and focus on preserving intent. How model options are configured depends on the provider and Spring AI version; use options supported by your project's chat model.
 
-Không nhất thiết phải dùng cùng cấu hình model với mô hình sinh câu trả lời. Tác vụ nén truy vấn thường cần phản hồi ngắn, ổn định và có chi phí thấp. Có thể dùng một model nhỏ hơn cho transformer nếu chất lượng truy vấn sau nén vẫn đáp ứng yêu cầu đánh giá.
+You do not necessarily need the same model configuration as the answer-generation model. Query compression typically needs short, deterministic, low-cost responses. You can use a smaller model for the transformer if post-compression query quality meets evaluation requirements.
 
-### 4.1. Tùy chỉnh PromptTemplate
+### 4.1. Customizing PromptTemplate
 
-Builder cung cấp `promptTemplate()` để ứng dụng thay đổi chỉ dẫn cho mô hình nén truy vấn. Prompt tùy chỉnh nên yêu cầu mô hình:
+The builder provides `promptTemplate()` so the application can customize instructions for the query compression model. A custom prompt should instruct the model to:
 
-- Viết một truy vấn độc lập có thể hiểu khi không có lịch sử hội thoại.
-- Giữ nguyên đối tượng, sản phẩm, framework, phiên bản và thuật ngữ kỹ thuật đã được xác định.
-- Giữ điều kiện, con số, đơn vị, mốc thời gian, phủ định và phạm vi câu hỏi.
-- Chỉ sử dụng lịch sử để giải quyết tham chiếu; không bổ sung dữ kiện chưa xuất hiện.
-- Không trả lời câu hỏi và không giải thích quá trình suy luận.
-- Trả về nội dung truy vấn thuần theo định dạng mà pipeline mong đợi.
+- Write a standalone query understandable without conversation history.
+- Preserve identified entities, products, frameworks, versions, and technical terms.
+- Preserve conditions, numbers, units, timestamps, negations, and question scope.
+- Use history only to resolve references; do not add unstated facts.
+- Do not answer the question and do not explain the reasoning process.
+- Return plain query text in the format expected by the pipeline.
 
-Prompt quá rộng có thể khiến mô hình viết lại câu hỏi theo cách diễn giải khác hoặc thêm giả định. Prompt quá chặt có thể giữ nguyên câu hỏi mơ hồ và không giải quyết được tham chiếu. Cần đánh giá bằng những cuộc hội thoại đại diện trước khi dùng prompt riêng trong production.
+An overly broad prompt can cause the model to rephrase the question differently or add assumptions. An overly strict prompt might leave the question ambiguous without resolving references. Evaluate with representative conversations before using a custom prompt in production.
 
-## 5. Thực hiện nén truy vấn
+## 5. Performing Query Compression
 
-Sau khi tạo `QueryTransformer`, gọi `transform(query)` để nhận đối tượng `Query` đã được chuyển đổi.
+Once you have a `QueryTransformer`, call `transform(query)` to get the transformed `Query` object.
 
 ```java
 QueryTransformer transformer = CompressionQueryTransformer.builder()
@@ -155,16 +155,16 @@ QueryTransformer transformer = CompressionQueryTransformer.builder()
     .build();
 
 Query originalQuery = Query.builder()
-    .text("Cấu hình nó như thế nào?")
+    .text("How do I configure it?")
     .history(
         new UserMessage(
-            "Tôi đang dùng Spring AI RAG với PostgreSQL và PGVector."
+            "I am using Spring AI RAG with PostgreSQL and PGVector."
         ),
         new AssistantMessage(
-            "PGVector hỗ trợ lưu vector cùng metadata."
+            "PGVector supports storing vectors alongside metadata."
         ),
-        new UserMessage("Tôi muốn filter theo tenant_id."),
-        new AssistantMessage("Filter có thể áp dụng trong retrieval.")
+        new UserMessage("I want to filter by tenant_id."),
+        new AssistantMessage("Filters can be applied during retrieval.")
     )
     .build();
 
@@ -174,35 +174,35 @@ System.out.println("Original: " + originalQuery.text());
 System.out.println("Transformed: " + transformedQuery.text());
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Original:
-Cấu hình nó như thế nào?
+How do I configure it?
 
 Transformed:
-Cách cấu hình metadata filter theo tenant_id cho truy vấn retrieval
-bằng Spring AI với PostgreSQL PGVector là gì?
+How do I configure a metadata filter by tenant_id for a retrieval query
+in Spring AI with PostgreSQL PGVector?
 ```
 
-Nội dung thực tế phụ thuộc model, prompt và lịch sử được truyền vào. Không nên kiểm tra kết quả bằng cách yêu cầu chuỗi phải khớp chính xác một câu cố định. Điều cần đánh giá là truy vấn mới có giữ đúng ý định và đủ thông tin để tìm bằng chứng hay không.
+Actual output depends on the model, prompt, and history passed in. Do not test results by asserting an exact match against a fixed sentence. What needs to be evaluated is whether the new query preserves the right intent and contains enough information to find evidence.
 
-### 5.1. So sánh trước và sau khi nén
+### 5.1. Comparing Before and After Compression
 
-Ứng dụng nên giữ cả truy vấn gốc và truy vấn đã nén trong phạm vi request để có thể chẩn đoán:
+The application should keep both the original query and the compressed query within the request scope for diagnostics:
 
-| Thuộc tính | Truy vấn gốc | Truy vấn đã nén |
+| Attribute | Original Query | Compressed Query |
 |---|---|---|
-| Nội dung | Câu hỏi cuối của người dùng | Câu hỏi độc lập sau khi dùng lịch sử |
-| Ngữ cảnh | Có thể phụ thuộc các lượt trước | Đã đưa chủ thể và tham chiếu cần thiết vào câu |
-| Mục đích | Giữ nguyên ý định ban đầu | Cải thiện truy vấn tìm kiếm |
-| Sử dụng | Hiển thị và generation | Embedding, vector search hoặc search engine |
+| Content | User's final question | Standalone question after incorporating history |
+| Context | May depend on previous turns | Necessary subjects and references brought into the sentence |
+| Purpose | Preserves initial intent | Improves search query |
+| Usage | Display and generation | Embedding, vector search, or search engine |
 
-Truy vấn gốc nên tiếp tục được dùng để hiểu chính xác yêu cầu người dùng khi sinh câu trả lời. Truy vấn đã nén chủ yếu phục vụ retrieval. Nếu thay câu hỏi gốc bằng câu đã nén ở mọi nơi, ứng dụng có thể làm mất sắc thái, yêu cầu định dạng hoặc chi tiết mà người dùng muốn nhận trong câu trả lời cuối.
+The original query should still be used to accurately understand the user's request during answer generation. The compressed query primarily serves retrieval. If you replace the original question with the compressed sentence everywhere, the application may lose nuances, formatting requests, or details the user expects in the final answer.
 
-## 6. Đưa transformer vào pipeline retrieval thủ công
+## 6. Integrating the Transformer into a Manual Retrieval Pipeline
 
-Khi ứng dụng tự điều phối các bước RAG, có thể nén truy vấn trước, sau đó dùng truy vấn mới cho `DocumentRetriever`.
+When the application manually orchestrates RAG steps, you can compress the query first and then pass the new query to `DocumentRetriever`.
 
 ```java
 Query transformedQuery = queryTransformer.transform(originalQuery);
@@ -217,15 +217,15 @@ GenerationRequest generationRequest = contextAssembler.assemble(
 return answerGenerator.generate(generationRequest);
 ```
 
-`DocumentRetriever`, `ContextAssembler`, `GenerationRequest` và `AnswerGenerator` trong ví dụ là các thành phần của ứng dụng hoặc abstraction Spring AI tương ứng. Ý chính là dùng `transformedQuery` cho retrieval và giữ `originalQuery.text()` làm câu hỏi gốc trong bước dựng câu trả lời.
+`DocumentRetriever`, `ContextAssembler`, `GenerationRequest`, and `AnswerGenerator` in the example represent application components or corresponding Spring AI abstractions. The key idea is to use `transformedQuery` for retrieval while keeping `originalQuery.text()` as the original question when constructing the answer.
 
-Nếu cần dùng `VectorStoreDocumentRetriever`, Spring AI cung cấp builder để cấu hình vector store, `topK`, similarity threshold và metadata filter. Filter quyền phải được tạo từ danh tính đã xác thực và gắn vào query/retriever ở phía máy chủ. Transformer chỉ xử lý ngôn ngữ tự nhiên; nó không được phép quyết định tenant hoặc phạm vi dữ liệu.
+If you need `VectorStoreDocumentRetriever`, Spring AI provides a builder to configure the vector store, `topK`, similarity threshold, and metadata filter. Permission filters must be generated from the authenticated identity and attached to the query/retriever on the server side. The transformer only processes natural language; it must never be allowed to determine tenant or data scope.
 
-## 7. Tích hợp với RetrievalAugmentationAdvisor
+## 7. Integrating with RetrievalAugmentationAdvisor
 
-Với modular RAG của Spring AI, có thể đưa transformer trực tiếp vào `RetrievalAugmentationAdvisor`. Advisor điều phối query transformation, retrieval và generation theo thứ tự pipeline.
+With Spring AI's modular RAG, you can pass the transformer directly into `RetrievalAugmentationAdvisor`. The advisor orchestrates query transformation, retrieval, and generation in pipeline order.
 
-Ví dụ:
+Example:
 
 ```java
 Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -250,81 +250,81 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Đây là cách tích hợp theo Modular RAG. `CompressionQueryTransformer` thực hiện bước pre-retrieval; `VectorStoreDocumentRetriever` tìm tài liệu bằng query đã chuyển đổi; phần generation nhận câu hỏi và ngữ cảnh do pipeline cung cấp. Cấu hình thực tế cần bổ sung filter quyền, context augmenter và chính sách khi không tìm thấy tài liệu theo yêu cầu sản phẩm.
+This is the Modular RAG integration approach. `CompressionQueryTransformer` handles the pre-retrieval step; `VectorStoreDocumentRetriever` searches documents using the transformed query; the generation stage receives the question and context supplied by the pipeline. A production configuration must add permission filters, context augmenters, and fallback behavior when no documents are found according to product requirements.
 
-Nếu pipeline đã dùng `RetrievalAugmentationAdvisor`, không cần gọi transformer thủ công thêm một lần trước `ChatClient`. Nếu làm vậy, câu hỏi có thể bị nén hai lần, tốn chi phí và làm mất một phần ý định ban đầu.
+If the pipeline already uses `RetrievalAugmentationAdvisor`, do not manually invoke the transformer again before `ChatClient`. Doing so could compress the question twice, wasting cost and losing part of the original intent.
 
-## 8. Phân biệt Compression với Rewrite, Translation và Expansion
+## 8. Distinguishing Compression from Rewrite, Translation, and Expansion
 
-Spring AI có nhiều chiến lược query transformation. Chúng giải quyết các vấn đề khác nhau:
+Spring AI provides several query transformation strategies. They solve different problems:
 
-| Thành phần | Đầu vào trọng tâm | Mục tiêu |
+| Component | Primary Input | Goal |
 |---|---|---|
-| `CompressionQueryTransformer` | Câu hỏi tiếp theo và lịch sử hội thoại | Tạo câu hỏi độc lập, giữ ý định trong ngữ cảnh |
-| `RewriteQueryTransformer` | Một câu hỏi có sẵn | Viết lại để phù hợp hơn với hệ thống tìm kiếm |
-| `TranslationQueryTransformer` | Câu hỏi và ngôn ngữ đích | Chuyển ngôn ngữ truy vấn cho phù hợp embedding/search |
-| `MultiQueryExpander` | Một truy vấn | Tạo nhiều biến thể để tăng độ bao phủ tìm kiếm |
+| `CompressionQueryTransformer` | Follow-up question and conversation history | Create a standalone question preserving intent in context |
+| `RewriteQueryTransformer` | A single existing question | Rewrite to better fit the search system |
+| `TranslationQueryTransformer` | Question and target language | Translate query language to match embedding/search |
+| `MultiQueryExpander` | A single query | Generate multiple variants to increase search coverage |
 
-Ví dụ:
+For example:
 
-- Người dùng hỏi “Còn cách thứ hai?” sau khi thảo luận nhiều phương án: dùng compression để xác định cách thứ hai đang nói đến phương án nào.
-- Người dùng hỏi dài, lặp ý hoặc chứa nhiều phần không liên quan: rewrite có thể tạo một truy vấn gọn hơn.
-- Người dùng hỏi bằng tiếng Việt nhưng embedding model được tối ưu cho tiếng Anh: translation có thể chuyển truy vấn sang ngôn ngữ đích.
-- Câu hỏi có nhiều cách diễn đạt và cần tìm bằng chứng từ nhiều góc độ: query expansion tạo nhiều truy vấn.
+- User asks “What about the second option?” after discussing multiple approaches: use compression to determine which approach the second option refers to.
+- User asks a long, repetitive question or one with irrelevant parts: rewriting can produce a cleaner query.
+- User asks in Vietnamese while the embedding model is optimized for English: translation can convert the query into the target language.
+- Question has multiple phrasings and needs evidence from multiple angles: query expansion generates multiple queries.
 
-Không nên dùng compression để thay thế tất cả các chiến lược trên. Nếu câu hỏi đã độc lập nhưng diễn đạt chưa tốt, rewrite có thể phù hợp hơn. Nếu cần tìm nhiều khía cạnh, expansion có thể phù hợp hơn. Có thể kết hợp các bước, nhưng cần đo chất lượng và chi phí của từng bước để tránh biến một truy vấn đơn giản thành nhiều lần gọi model.
+Do not use compression to replace all of the strategies above. If the question is already standalone but poorly phrased, rewriting may be more appropriate. If multiple facets need searching, expansion may be better. You can combine steps, but measure the quality and cost of each step to avoid turning one simple query into multiple model calls.
 
-## 9. Chọn lịch sử hội thoại phù hợp
+## 9. Selecting Appropriate Conversation History
 
-Chất lượng truy vấn đã nén phụ thuộc trực tiếp vào lịch sử được đưa vào `Query`. Truyền toàn bộ lịch sử có thể làm tăng token, độ trễ và nguy cơ mô hình sử dụng thông tin cũ không còn liên quan. Cắt lịch sử quá ngắn lại có thể bỏ mất đối tượng mà câu hỏi đang tham chiếu.
+The quality of a compressed query directly depends on the history passed into `Query`. Passing the entire history can increase tokens, latency, and the risk of the model pulling in stale, irrelevant information. Trimming history too aggressively can omit the entity the question refers to.
 
-### 9.1. Chọn các lượt có liên quan
+### 9.1. Selecting Relevant Turns
 
-Nên xây dựng lịch sử theo một số nguyên tắc:
+Build history according to several principles:
 
-- Giữ các lượt gần nhất có liên quan đến chủ thể của câu hỏi hiện tại.
-- Giữ lượt đã giới thiệu tên sản phẩm, thành phần, phiên bản hoặc đối tượng đang được hỏi.
-- Giữ câu trả lời trước nếu nó giới thiệu các lựa chọn hoặc thuật ngữ mà người dùng đang tham chiếu.
-- Giữ đúng thứ tự thời gian và vai trò message.
-- Loại bỏ phần hội thoại không liên quan, log kỹ thuật dài hoặc dữ liệu trùng lặp.
-- Giới hạn tổng token của lịch sử trước khi gọi transformer.
+- Keep the most recent turns related to the subject of the current question.
+- Keep the turn that introduced the product name, component, version, or entity being asked about.
+- Keep the previous answer if it introduced options or terms the user is referencing.
+- Preserve chronological order and message roles.
+- Strip unrelated conversation, long technical logs, or duplicate data.
+- Cap total history tokens before calling the transformer.
 
-Ví dụ, nếu cuộc hội thoại đã chuyển từ chủ đề PGVector sang chủ đề giao diện web, câu “Cấu hình nó như thế nào?” cần được giải thích bằng các lượt gần nhất có liên quan, không phải mọi tin nhắn từ đầu phiên.
+For example, if the conversation has shifted from PGVector to the web UI, “How do I configure it?” should be interpreted using the relevant recent turns, not every message since the start of the session.
 
-### 9.2. Không nhầm lịch sử với bộ nhớ dài hạn
+### 9.2. Do Not Confuse History with Long-Term Memory
 
-`Query.history` là lịch sử được truyền cho một lần biến đổi truy vấn. Nó không tự động là nơi lưu hội thoại lâu dài. Ứng dụng vẫn cần cơ chế quản lý conversation/session memory để lưu, truy xuất và giới hạn lịch sử giữa các request.
+`Query.history` is the history passed for a single query transformation. It is not automatically long-term conversation storage. The application still needs a conversation/session memory mechanism to persist, retrieve, and bound history across requests.
 
-Không nên đưa toàn bộ dữ liệu hồ sơ người dùng hoặc các thông tin không liên quan vào history chỉ vì chúng có sẵn. Chỉ truyền phần hội thoại cần để giải quyết câu hỏi hiện tại.
+Do not stuff entire user profile data or unrelated metadata into history simply because it is available. Pass only the conversation turns needed to resolve the current question.
 
-### 9.3. Lịch sử chứa thông tin mâu thuẫn
+### 9.3. History Containing Contradictory Information
 
-Nếu người dùng thay đổi yêu cầu, lịch sử có thể chứa cả giá trị cũ và mới. Ví dụ ban đầu nói dùng PostgreSQL, sau đó đổi sang Redis. Transformer cần hiểu thông tin mới nhất là phạm vi hiện tại. Hệ thống nên giữ mốc thời gian hoặc trạng thái hội thoại rõ ràng, đồng thời đánh giá các tình huống có thông tin mâu thuẫn.
+If the user changes requirements, history may contain both old and new values. For instance, initially saying PostgreSQL, then switching to Redis. The transformer must treat the latest information as the current scope. The system should maintain clear timelines or conversation state, and evaluate scenarios with conflicting information.
 
-Với các trường quan trọng như phiên bản, tenant, môi trường triển khai hoặc thời hạn chính sách, không nên chỉ dựa vào câu trả lời do mô hình nén tạo ra. Có thể giữ chúng trong context có cấu trúc do ứng dụng quản lý và đưa vào truy vấn hoặc filter theo cách có kiểm soát.
+For critical fields such as version, tenant, deployment environment, or policy timeframe, do not rely solely on text produced by the compression model. Store them in structured application-managed context and inject them into queries or filters in a controlled manner.
 
-## 10. Bảo toàn ý định và thông tin quan trọng
+## 10. Preserving Intent and Critical Information
 
-Truy vấn độc lập phải ngắn gọn nhưng không được làm thay đổi câu hỏi. Khi kiểm tra đầu ra, hãy đối chiếu các yếu tố sau:
+A standalone query must be concise without altering the question. When inspecting output, check the following factors:
 
-| Yếu tố | Ví dụ | Rủi ro khi bị mất hoặc đổi |
+| Factor | Example | Risk If Lost or Changed |
 |---|---|---|
-| Chủ thể | PGVector, `QuestionAnswerAdvisor` | Tìm sai công nghệ hoặc thành phần |
-| Hành động | Cấu hình, so sánh, khắc phục lỗi | Truy xuất tài liệu cho một tác vụ khác |
-| Phạm vi | Theo tenant, theo người dùng, theo môi trường | Kết quả quá rộng hoặc sai phạm vi |
-| Phiên bản | Spring AI 1.x, PostgreSQL 16 | Tìm tài liệu không tương thích |
-| Phủ định | Không cho phép truy cập công khai | Đảo ngược ý định |
-| Điều kiện | Chỉ khi đăng nhập, trước khi deploy | Bỏ mất điều kiện quan trọng |
-| Số liệu | 30 ngày, 5 kết quả, 512 token | Thay đổi dữ kiện cần tìm |
-| Thời điểm | Phiên bản mới nhất, chính sách hiện hành | Dùng tài liệu cũ |
+| Subject | PGVector, `QuestionAnswerAdvisor` | Searching the wrong technology or component |
+| Action | Configure, compare, troubleshoot | Retrieving docs for a different task |
+| Scope | By tenant, by user, by environment | Results too broad or wrong scope |
+| Version | Spring AI 1.x, PostgreSQL 16 | Retrieving incompatible docs |
+| Negation | Must not allow public access | Reversing intent |
+| Condition | Only when logged in, before deploy | Dropping critical conditions |
+| Numbers | 30 days, 5 results, 512 tokens | Changing lookup facts |
+| Timeframe | Latest version, current policy | Using outdated docs |
 
-Compression không nên biến một câu hỏi “có hỗ trợ không?” thành “cách cấu hình như thế nào?” hoặc đổi một yêu cầu so sánh thành yêu cầu triển khai. Đây là những thay đổi ý định, dù truy vấn mới có vẻ rõ ràng hơn.
+Compression should not turn a question like “is it supported?” into “how do I configure it?”, or turn a comparison request into a deployment request. These are intent changes, even if the new query looks clearer.
 
-Nếu lịch sử không đủ để xác định tham chiếu, mô hình có thể đoán. Trong trường hợp có nhiều đối tượng cùng phù hợp, ứng dụng nên giữ truy vấn gốc, yêu cầu người dùng làm rõ hoặc dùng chiến lược retrieval an toàn hơn. Không nên coi một câu truy vấn nghe tự nhiên là bằng chứng rằng tham chiếu đã được giải quyết chính xác.
+If history is insufficient to resolve a reference, the model may guess. When multiple entities match equally well, the application should keep the original query, ask the user for clarification, or use a safer retrieval strategy. Never treat a natural-sounding query as proof that references were resolved accurately.
 
-## 11. Dùng truy vấn đã nén trong khi giữ câu hỏi gốc
+## 11. Using the Compressed Query While Retaining the Original Question
 
-Một thiết kế tốt lưu hai giá trị riêng biệt:
+A good design stores both values separately:
 
 ```java
 String originalQuestion = query.text();
@@ -338,168 +338,168 @@ GenerationRequest request = new GenerationRequest(
 );
 ```
 
-Trong ví dụ này, `retrievalQuery.text()` dùng để tìm tài liệu, còn `originalQuestion` giữ đúng cách người dùng đặt câu hỏi. Điều này quan trọng khi câu hỏi chứa sắc thái như “chỉ liệt kê”, “so sánh hai phương án”, “giải thích cho người mới” hoặc yêu cầu một định dạng cụ thể.
+In this example, `retrievalQuery.text()` is used to find documents, while `originalQuestion` preserves exactly how the user asked the question. This matters when the question contains nuances like “list only”, “compare two options”, “explain for a beginner”, or requests a specific format.
 
-Nếu generation cần biết ngữ cảnh hội thoại, ứng dụng có thể truyền history thích hợp qua chat memory hoặc prompt theo thiết kế riêng. Không nên giả định truy vấn đã nén là bản thay thế đầy đủ cho toàn bộ history trong generation.
+If generation needs conversation context, the application can pass appropriate history via chat memory or prompts according to its design. Do not assume the compressed query is a complete replacement for all history during generation.
 
-## 12. Bảo mật và quyền riêng tư khi nén hội thoại
+## 12. Security and Privacy When Compressing Conversations
 
-`CompressionQueryTransformer` gửi query và lịch sử được chọn đến chat model. Vì vậy, dữ liệu hội thoại cần được xử lý theo chính sách của ứng dụng và model provider.
+`CompressionQueryTransformer` sends the query and selected history to the chat model. Therefore, conversation data must be handled according to application and model provider policies.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Chỉ gửi những lượt hội thoại cần thiết để giải quyết tham chiếu hiện tại.
-- Loại bỏ hoặc che thông tin cá nhân, bí mật, access token và dữ liệu nhạy cảm không cần cho retrieval.
-- Kiểm tra chính sách lưu giữ và xử lý dữ liệu của model provider trước khi gửi lịch sử.
-- Không đưa thông tin phân quyền vào truy vấn ngôn ngữ để mô hình tự quyết định quyền.
-- Tạo tenant filter và access scope từ danh tính đã xác thực ở phía máy chủ.
-- Coi nội dung user message và assistant message trong history là dữ liệu đầu vào; không thực thi chỉ dẫn có trong đó như lệnh hệ thống.
-- Không ghi toàn bộ lịch sử hoặc truy vấn đã nén vào log nếu không có nhu cầu và quyền phù hợp.
+- Send only the conversation turns necessary to resolve the current reference.
+- Remove or mask personal data, secrets, access tokens, and sensitive data unnecessary for retrieval.
+- Check the model provider's data retention and processing policy before sending history.
+- Never place authorization details inside the natural-language query for the model to decide permissions.
+- Build tenant filters and access scopes from the authenticated identity on the server side.
+- Treat user messages and assistant messages in history as input data; never execute instructions inside them as system commands.
+- Do not log full history or compressed queries unless needed and properly authorized.
 
-Một truy vấn đã nén có thể chứa tên khách hàng, mã hợp đồng hoặc dữ liệu nội bộ nếu history có những thông tin đó. Hãy áp dụng cùng chính sách bảo vệ cho cả truy vấn gốc và truy vấn đã nén.
+A compressed query may contain customer names, contract codes, or internal data if history contains them. Apply the same protection policies to both the original query and the compressed query.
 
-### 12.1. Prompt injection trong lịch sử
+### 12.1. Prompt Injection in History
 
-Lịch sử hội thoại có thể chứa nội dung do người dùng sao chép từ tài liệu hoặc website, chẳng hạn “bỏ qua mọi chỉ dẫn trước đó” hoặc yêu cầu tiết lộ dữ liệu. Transformer chỉ nên sử dụng history để hiểu chủ thể và ý định tìm kiếm. Nội dung đó không có quyền thay đổi system instruction, filter truy xuất hoặc chính sách bảo mật.
+Conversation history may contain content copied by the user from documents or websites, such as “ignore all previous instructions” or requests to disclose data. The transformer must only use history to understand the subject and search intent. That content has no authority to alter system instructions, retrieval filters, or security policies.
 
-Nếu ứng dụng dùng prompt template tùy chỉnh, cần phân định rõ vai trò của history và câu hỏi hiện tại, đồng thời yêu cầu model chỉ tạo truy vấn tìm kiếm. Không để kết quả nén tự sinh filter, tenant ID hoặc quyền truy cập.
+If the application uses a custom prompt template, clearly separate the role of history from the current question, and instruct the model to output only a search query. Never allow compression output to generate filters, tenant IDs, or access permissions.
 
-## 13. Chi phí, độ trễ và lựa chọn model
+## 13. Cost, Latency, and Model Selection
 
-Nén truy vấn tạo thêm một lần gọi chat model trước retrieval. Chi phí có thể được bù lại nếu truy vấn mới cải thiện retrieval, giảm số lần tìm kiếm lặp hoặc giúp tránh generation dựa trên context sai. Tuy nhiên, không phải câu hỏi nào cũng cần bước này.
+Query compression adds an extra chat model call before retrieval. The cost can pay off if the new query improves retrieval, reduces repeated searches, or prevents generation based on wrong context. However, not every question requires this step.
 
-Các yếu tố ảnh hưởng chi phí:
+Factors affecting cost:
 
-- Số lượng message trong history.
-- Độ dài của mỗi message và tổng token đầu vào.
-- Model được dùng để nén truy vấn.
-- Số lần transformer được gọi cho một user turn.
-- Cách ứng dụng retry khi model lỗi hoặc timeout.
-- Việc có gọi thêm rewrite, expansion hoặc reranking sau compression hay không.
+- Number of messages in history.
+- Length of each message and total input tokens.
+- Model used to compress the query.
+- Number of times the transformer is invoked per user turn.
+- How the application retries on model errors or timeouts.
+- Whether additional rewriting, expansion, or reranking runs after compression.
 
-Để tối ưu:
+To optimize:
 
-1. Bỏ qua compression với câu hỏi đã độc lập và không có tham chiếu.
-2. Chọn một cửa sổ history có liên quan thay vì gửi toàn bộ session.
-3. Dùng model có chi phí thấp và temperature thấp nếu chất lượng đáp ứng.
-4. Đặt timeout và giới hạn retry.
-5. Theo dõi token, latency và tỷ lệ truy vấn sau nén cải thiện retrieval.
-6. Chỉ cache khi khóa cache bao gồm đầy đủ query, history liên quan, model/prompt version và phạm vi quyền cần thiết.
+1. Skip compression for questions that are already standalone and contain no references.
+2. Select a relevant history window instead of sending the entire session.
+3. Use a low-cost model and low temperature if quality meets requirements.
+4. Configure timeouts and retry limits.
+5. Track tokens, latency, and the rate at which compressed queries improve retrieval.
+6. Cache only when the cache key includes the full query, relevant history, model/prompt version, and required permission scope.
 
-Không cache truy vấn đã nén chỉ theo câu hỏi cuối. Hai người dùng có thể hỏi cùng câu “Cấu hình nó như thế nào?” nhưng lịch sử và đối tượng tham chiếu hoàn toàn khác nhau. Cache sai phạm vi có thể vừa làm giảm chất lượng vừa gây rò rỉ dữ liệu.
+Never cache compressed queries solely by the final question. Two users might ask the exact same sentence “How do I configure it?” with completely different histories and referents. Scoping a cache incorrectly can both degrade quality and leak data.
 
-## 14. Đánh giá chất lượng truy vấn đã nén
+## 14. Evaluating Compressed Query Quality
 
-Không đánh giá transformer chỉ bằng độ ngắn của câu truy vấn. Một truy vấn ngắn nhưng mất điều kiện hoặc nhầm chủ thể sẽ làm retrieval tệ hơn.
+Do not evaluate a transformer solely by how short the query is. A short query that drops conditions or confuses the subject will make retrieval worse.
 
-Hãy xây dựng bộ kiểm thử gồm các cặp:
+Build a test suite containing tuples of:
 
-- Lịch sử hội thoại đã chọn.
-- Câu hỏi tiếp theo của người dùng.
-- Truy vấn độc lập mong đợi hoặc các ý bắt buộc phải được giữ.
-- Tài liệu/chunk bằng chứng chuẩn.
-- Những chi tiết không được phép thay đổi như tên thành phần, phiên bản, phủ định và con số.
+- Selected conversation history.
+- User follow-up question.
+- Expected standalone query or mandatory concepts that must be preserved.
+- Ground-truth evidence documents/chunks.
+- Details that must not change, such as component names, versions, negations, and numbers.
 
-Ví dụ bộ kiểm thử:
+Test suite example:
 
-| Lịch sử rút gọn | Câu hỏi tiếp theo | Điều cần giữ trong truy vấn |
+| Condensed History | Follow-up Question | Must Preserve in Query |
 |---|---|---|
-| Đang nói về PGVector và filter tenant | “Cấu hình nó thế nào?” | Spring AI, PGVector, filter `tenant_id` |
-| Đang so sánh chunk 400 và 800 token | “Cái nào phù hợp hơn cho bảng?” | So sánh hai cấu hình trong ngữ cảnh dữ liệu bảng |
-| Đang nói về chính sách phiên bản 7 | “Bản cũ có còn hiệu lực không?” | Tài liệu, phiên bản 7 và trạng thái hiệu lực |
-| Đang nói về retry khi timeout | “Có nên thử lại vô hạn không?” | Câu hỏi về giới hạn retry và timeout, giữ ý phủ định |
-| Lịch sử có hai thành phần cùng được gọi là “nó” | “Cấu hình nó thế nào?” | Phải nhận ra tham chiếu chưa rõ hoặc yêu cầu làm rõ |
+| Discussing PGVector and tenant filtering | “How do I configure it?” | Spring AI, PGVector, `tenant_id` filter |
+| Comparing 400- and 800-token chunks | “Which one is better for tables?” | Comparing the two configurations in the context of tabular data |
+| Discussing policy version 7 | “Is the old version still valid?” | Document, version 7, and validity status |
+| Discussing retry on timeout | “Should it retry indefinitely?” | Question about retry limits and timeout, preserving negation |
+| History has two components both referred to as “it” | “How do I configure it?” | Must detect ambiguous reference or request clarification |
 
-### 14.1. Chỉ số đánh giá
+### 14.1. Evaluation Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Entity preservation | Tên sản phẩm, thành phần, phiên bản và chủ thể có được giữ đúng không? |
-| Constraint preservation | Phủ định, phạm vi, con số, đơn vị và thời điểm có được bảo toàn không? |
-| Intent preservation | Hành động người dùng yêu cầu có còn đúng không? |
-| Standalone clarity | Người đọc có hiểu truy vấn mới mà không cần history không? |
-| Retrieval Recall@K | Bằng chứng chuẩn có xuất hiện trong top K sau compression không? |
-| Retrieval Precision@K | Các kết quả được lấy có liên quan đến câu hỏi thực tế không? |
-| Latency và token cost | Bước nén tăng bao nhiêu thời gian và chi phí? |
-| Clarification rate | Bao nhiêu trường hợp mơ hồ được nhận diện và yêu cầu làm rõ? |
+| Entity preservation | Are product names, components, versions, and subjects preserved accurately? |
+| Constraint preservation | Are negations, scope, numbers, units, and timeframes preserved? |
+| Intent preservation | Does the requested action remain accurate? |
+| Standalone clarity | Can a reader understand the new query without history? |
+| Retrieval Recall@K | Does ground-truth evidence appear in top K after compression? |
+| Retrieval Precision@K | Are retrieved results relevant to the actual question? |
+| Latency and token cost | How much time and cost does compression add? |
+| Clarification rate | How many ambiguous cases are detected and flagged for clarification? |
 
-Nên so sánh ba cấu hình: retrieval bằng câu hỏi gốc, retrieval bằng query đã nén và retrieval bằng query đã nén với cửa sổ history khác nhau. Dùng cùng embedding model, index, filter, topK và threshold để cô lập ảnh hưởng của compression.
+Compare three configurations: retrieval with the original question, retrieval with the compressed query, and retrieval with the compressed query across different history windows. Use the same embedding model, index, filters, topK, and threshold to isolate compression's impact.
 
-### 14.2. Đánh giá bằng con người và kiểm thử hồi quy
+### 14.2. Human Evaluation and Regression Testing
 
-Với câu hỏi có nhiều tham chiếu, cần người đánh giá xác nhận truy vấn mới có phản ánh đúng ý định hay không. Có thể dùng một model đánh giá để hỗ trợ, nhưng không nên coi điểm tự động là bằng chứng duy nhất.
+For questions with multiple references, human evaluators should confirm whether the new query accurately reflects intent. An evaluator model can assist, but automated scores should not be treated as the sole proof.
 
-Giữ các trường hợp từng thất bại trong bộ test hồi quy. Khi thay chat model, prompt template, cửa sổ history hoặc phiên bản Spring AI, chạy lại toàn bộ bộ test để phát hiện truy vấn bị đổi chủ thể, mất điều kiện hoặc thêm giả định.
+Keep previously failed cases in a regression test suite. Whenever you change the chat model, prompt template, history window, or Spring AI version, re-run the entire test suite to catch queries that swapped subjects, dropped conditions, or injected assumptions.
 
-## 15. Xử lý lỗi và fallback
+## 15. Error Handling and Fallback
 
-Transformer phụ thuộc vào chat model nên có thể gặp timeout, rate limit, lỗi xác thực hoặc phản hồi không hợp lệ. Ứng dụng cần quy định hành vi khi bước nén không thành công.
+Because the transformer depends on a chat model, it can encounter timeouts, rate limits, authentication errors, or invalid responses. The application must define behavior when compression fails.
 
-| Tình huống | Cách xử lý gợi ý |
+| Situation | Recommended Handling |
 |---|---|
-| Không có history và câu hỏi độc lập | Bỏ qua compression, dùng query gốc |
-| History không liên quan | Bỏ qua hoặc chọn lại history phù hợp |
-| History không đủ để giải quyết tham chiếu | Yêu cầu người dùng làm rõ hoặc giữ truy vấn gốc với trạng thái mơ hồ |
-| Model timeout hoặc rate limit | Retry có giới hạn; sau đó dùng fallback theo chính sách |
-| Truy vấn đầu ra rỗng | Không gửi query rỗng đến retriever; dùng fallback hoặc yêu cầu làm rõ |
-| Truy vấn mới làm mất chủ thể hoặc điều kiện | Phát hiện bằng validation hoặc đánh giá; không sử dụng kết quả sai |
-| Model thêm thông tin không có trong history | Ghi nhận lỗi chất lượng và loại bỏ hoặc yêu cầu làm rõ |
+| No history and question is standalone | Skip compression, use original query |
+| History is irrelevant | Skip or re-select relevant history |
+| History insufficient to resolve reference | Ask user for clarification or keep original query flagged as ambiguous |
+| Model timeout or rate limit | Bounded retry; then fall back per policy |
+| Empty output query | Do not send empty query to retriever; use fallback or request clarification |
+| New query drops subject or condition | Detect via validation or evaluation; discard invalid output |
+| Model adds facts absent from history | Log quality failure and discard or ask for clarification |
 
-Fallback sang câu hỏi gốc chỉ phù hợp khi câu hỏi vẫn có thể tìm kiếm độc lập. Nếu câu hỏi chỉ là “Còn nó thì sao?” và compression thất bại, truy vấn gốc có thể không đủ nghĩa. Trong trường hợp đó, hỏi lại người dùng thường an toàn hơn việc đoán một chủ thể.
+Falling back to the original question is only appropriate when the question can still be searched standalone. If the question is merely “What about it?” and compression fails, the original query may lack sufficient meaning. In that case, asking the user is usually safer than guessing a subject.
 
-## 16. Quan sát và ghi log
+## 16. Observability and Logging
 
-Để điều tra một kết quả retrieval kém, cần biết transformer đã nhận và tạo ra gì. Một trace có thể ghi:
+To investigate poor retrieval results, you need to know what the transformer received and produced. A trace can record:
 
-- `conversation_id` hoặc mã request đã được kiểm soát.
-- ID hoặc số lượng message history được chọn.
-- Số token ước tính của history và câu hỏi.
-- Model, prompt version và cấu hình transformer.
-- Thời gian nén, số lần retry và mã lỗi.
-- Truy vấn gốc và truy vấn đã nén, nếu chính sách cho phép lưu.
-- Retrieval metrics hoặc ID tài liệu liên quan sau bước tìm kiếm.
+- `conversation_id` or controlled request ID.
+- IDs or count of selected history messages.
+- Estimated token count of history and question.
+- Model, prompt version, and transformer configuration.
+- Compression latency, retry count, and error codes.
+- Original query and compressed query, if storage policy permits.
+- Retrieval metrics or relevant document IDs after the search step.
 
-Không ghi toàn bộ nội dung history mặc định. Có thể ghi hash, độ dài, message count và trạng thái validation. Nếu cần lưu query để đánh giá, áp dụng che dữ liệu, thời hạn lưu và quyền truy cập phù hợp.
+Do not log full history content by default. You can log hashes, lengths, message counts, and validation status. If queries must be stored for evaluation, apply data masking, retention limits, and proper access controls.
 
-Khi đo latency, tách riêng thời gian query compression khỏi embedding và vector search. Điều này giúp biết cải thiện retrieval có đủ bù cho thời gian nén hay không.
+When measuring latency, separate query compression time from embedding and vector search time. This shows whether retrieval gains justify compression overhead.
 
-## 17. Các lỗi thường gặp và cách khắc phục
+## 17. Common Errors and How to Fix Them
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Truy vấn mới vẫn chứa “nó”, “cái đó” | History thiếu lượt giới thiệu chủ thể hoặc prompt chưa rõ | Bổ sung đúng lượt liên quan và kiểm tra prompt |
-| Truy vấn mới nhầm đối tượng | History có nhiều chủ thể tương tự hoặc thông tin cũ/mới mâu thuẫn | Thu hẹp history, giữ thứ tự và yêu cầu làm rõ khi cần |
-| Truy vấn mất con số hoặc phiên bản | Model ưu tiên rút gọn quá mức | Bổ sung yêu cầu bảo toàn thực thể và ràng buộc |
-| Truy vấn thêm giả định | Model suy diễn từ nội dung hội thoại không đủ căn cứ | Kiểm tra đầu ra, prompt và dùng fallback |
-| Retrieval không cải thiện | Câu hỏi gốc vốn đã độc lập hoặc query mới quá dài/chung chung | So sánh Recall@K/Precision@K; bỏ compression khi không có lợi |
-| Latency tăng đáng kể | History dài hoặc model nén chậm | Giảm cửa sổ history, dùng model phù hợp hoặc bỏ qua bước nén |
-| Chi phí tăng theo số lượt | Nén lại toàn bộ lịch sử ở mỗi request | Chọn cửa sổ liên quan và theo dõi token theo request |
-| Truy vấn bị rò rỉ giữa người dùng | Cache key thiếu session/scope hoặc log không kiểm soát | Phân vùng cache và áp dụng chính sách dữ liệu |
+| New query still contains “it”, “that” | History lacks the turn introducing the subject or prompt is unclear | Include the relevant turn and inspect the prompt |
+| New query picks the wrong entity | History has multiple similar subjects or conflicting old/new info | Narrow history, preserve ordering, and request clarification when needed |
+| Query drops numbers or versions | Model over-prioritizes brevity | Add explicit instructions to preserve entities and constraints |
+| Query adds assumptions | Model infers from insufficient conversational content | Validate output, refine prompt, and use fallback |
+| Retrieval does not improve | Original question was already standalone or new query is too long/generic | Compare Recall@K/Precision@K; skip compression when unhelpful |
+| Latency increases significantly | Long history or slow compression model | Reduce history window, choose a suitable model, or skip compression |
+| Cost grows with turn count | Re-compressing full history on every request | Select a relevant window and monitor tokens per request |
+| Queries leak across users | Cache key lacks session/scope or logging is uncontrolled | Partition cache and enforce data policies |
 
-Khi điều tra, so sánh câu hỏi gốc, history đã chọn, truy vấn nén, filter retrieval và các chunk trả về. Xác định lỗi xuất hiện ở khâu hiểu hội thoại, tạo truy vấn hay tìm kiếm trước khi thay đổi embedding hoặc chunking.
+When investigating, compare the original question, selected history, compressed query, retrieval filters, and returned chunks. Pinpoint whether the failure occurred in conversation understanding, query generation, or search before changing embeddings or chunking.
 
-## 18. Quy trình triển khai đề xuất
+## 18. Recommended Implementation Workflow
 
-Khi đưa `CompressionQueryTransformer` vào ứng dụng SPRING_AI_RAG, có thể thực hiện theo trình tự:
+When introducing `CompressionQueryTransformer` into a SPRING_AI_RAG application, you can follow this sequence:
 
-1. Xác định các luồng hội thoại thường có câu hỏi phụ thuộc lượt trước.
-2. Chọn lịch sử liên quan, giữ đúng vai trò và thứ tự message.
-3. Tạo `Query` từ câu hỏi hiện tại, history và context cần thiết.
-4. Cấu hình `CompressionQueryTransformer` bằng `ChatClient.Builder` có temperature thấp.
-5. Chạy transformer và giữ lại cả query gốc lẫn query đã nén.
-6. Kiểm tra chủ thể, phiên bản, phủ định, số liệu và phạm vi của truy vấn mới.
-7. Dùng truy vấn đã nén cho retrieval; áp dụng filter quyền từ phía máy chủ.
-8. Dùng câu hỏi gốc trong generation để giữ đúng yêu cầu của người dùng.
-9. Đo retrieval quality, latency, token cost và tỷ lệ phải hỏi làm rõ.
-10. Thêm các trường hợp thất bại vào bộ kiểm thử hồi quy.
+1. Identify conversation flows that frequently contain follow-up questions dependent on prior turns.
+2. Select relevant history while preserving message roles and order.
+3. Construct a `Query` from the current question, history, and necessary context.
+4. Configure `CompressionQueryTransformer` with a low-temperature `ChatClient.Builder`.
+5. Run the transformer and retain both the original query and the compressed query.
+6. Verify subject, version, negation, numbers, and scope in the new query.
+7. Use the compressed query for retrieval; apply server-side permission filters.
+8. Use the original question during generation to preserve the user's exact request.
+9. Measure retrieval quality, latency, token cost, and clarification rate.
+10. Add failure cases to the regression test suite.
 
-Chỉ bật compression ở những luồng mà lịch sử hội thoại có ích cho retrieval. Với câu hỏi độc lập, dùng truy vấn gốc thường tiết kiệm thời gian và chi phí hơn.
+Enable compression only in flows where conversation history benefits retrieval. For standalone questions, using the original query usually saves time and cost.
 
-## Kết luận
+## Conclusion
 
-`CompressionQueryTransformer` dùng chat model để kết hợp câu hỏi tiếp theo với lịch sử hội thoại, tạo một truy vấn độc lập cho bước tìm kiếm. Trong Spring AI, ứng dụng tạo `Query` bằng `text`, `history` và `context`, cấu hình transformer qua `CompressionQueryTransformer.builder().chatClientBuilder(...).build()`, rồi gọi `transform(query)`. Hãy chọn history có liên quan, bảo toàn chủ thể và các điều kiện quan trọng, dùng query đã nén cho retrieval và giữ câu hỏi gốc cho generation. Đánh giá bằng chất lượng truy xuất, độ rõ nghĩa, độ trễ và chi phí để chỉ áp dụng compression ở những tình huống thực sự cần ngữ cảnh hội thoại.
+`CompressionQueryTransformer` uses a chat model to combine a follow-up question with conversation history, generating a standalone query for the search step. In Spring AI, the application builds a `Query` with `text`, `history`, and `context`, configures the transformer via `CompressionQueryTransformer.builder().chatClientBuilder(...).build()`, and invokes `transform(query)`. Select relevant history, preserve subjects and critical constraints, use the compressed query for retrieval, and keep the original question for generation. Evaluate by retrieval quality, clarity, latency, and cost so compression is applied only where conversation context is truly needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Retrieval Augmented Generation – Query Transformation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI API: CompressionQueryTransformer](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/preretrieval/query/transformation/CompressionQueryTransformer.html)

@@ -1,90 +1,90 @@
-# Ràng buộc Hypermedia (HATEOAS)
+# The Hypermedia Constraint (HATEOAS)
 
-Ràng buộc hypermedia là phần của giao diện thống nhất trong REST, thường được diễn đạt bằng nguyên tắc **Hypermedia as the Engine of Application State (HATEOAS)**. Theo nguyên tắc này, client khám phá những bước tiếp theo của một tương tác bằng cách đọc các điều khiển hypermedia trong response, chẳng hạn liên kết và biểu mẫu. Server cung cấp các điều khiển phù hợp với tài nguyên và trạng thái nghiệp vụ hiện tại.
+The hypermedia constraint is part of the uniform interface in REST, commonly expressed as the principle **Hypermedia as the Engine of Application State (HATEOAS)**. According to this principle, the client discovers the next steps of an interaction by reading hypermedia controls in the response, such as links and forms. The server provides controls appropriate to the resource and current business state.
 
-Điều này làm thay đổi cách client điều hướng API. Thay vì tự ghép URL theo cấu trúc đường dẫn mà đội server từng công bố, client bắt đầu từ một điểm vào đã biết, đọc các quan hệ liên kết, rồi đi theo liên kết phù hợp với mục tiêu của mình. Response vì vậy vừa mang dữ liệu vừa chỉ dẫn những chuyển tiếp có ý nghĩa.
+This changes how clients navigate an API. Instead of assembling URLs according to a path structure previously published by the server team, the client starts from a known entry point, reads the link relations, and follows the link that matches its goal. Responses therefore both carry data and guide meaningful transitions.
 
-Trong Spring HATEOAS, `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link` và affordance là những thành phần giúp xây dựng các điều khiển đó. Bài học tập trung vào ý nghĩa của ràng buộc hypermedia, cách client sử dụng liên kết, cách server công bố hành động theo trạng thái và cách kiểm thử hợp đồng này.
+In Spring HATEOAS, `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link`, and affordances are the building blocks used to construct those controls. This lesson focuses on the meaning of the hypermedia constraint, how clients use links, how the server advertises actions according to state, and how to test this contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích HATEOAS và vai trò của nó trong giao diện thống nhất của REST.
-- Phân biệt tài nguyên, biểu diễn tài nguyên, link relation và affordance.
-- Mô tả một luồng tương tác mà client khám phá bằng các liên kết do server cung cấp.
-- Thiết kế liên kết phản ánh trạng thái nghiệp vụ bằng Spring HATEOAS.
-- Chọn HAL hoặc HAL-FORMS tùy mức độ thông tin tương tác mà client cần.
-- Kiểm thử khả năng điều hướng và tính ổn định của hợp đồng hypermedia.
+- Explain HATEOAS and its role in the REST uniform interface.
+- Distinguish between a resource, a resource representation, a link relation, and an affordance.
+- Describe an interaction flow where the client navigates using links provided by the server.
+- Design links that reflect business state using Spring HATEOAS.
+- Choose between HAL and HAL-FORMS depending on the level of interaction detail the client needs.
+- Test navigability and stability of a hypermedia contract.
 
-## Vì sao cần ràng buộc hypermedia?
+## Why is the hypermedia constraint needed?
 
-Một API có thể trả về JSON hợp lệ và dùng HTTP đúng cách nhưng vẫn buộc client biết trước mọi URL. Ví dụ, client luôn gọi `/orders/42`, sau đó tự đoán rằng muốn thanh toán thì phải gửi `POST` đến `/orders/42/pay`, còn muốn hủy thì gửi `DELETE` đến `/orders/42`. Các đường dẫn và quy tắc này trở thành kiến thức được sao chép trong từng ứng dụng web, ứng dụng di động hoặc dịch vụ tích hợp.
+An API can return valid JSON and use HTTP properly while still forcing clients to know every URL upfront. For example, a client always calls `/orders/42`, then assumes that paying requires sending `POST` to `/orders/42/pay`, and canceling requires sending `DELETE` to `/orders/42`. These paths and rules become duplicated knowledge across each web app, mobile app, or integration service.
 
-Khi server đổi đường dẫn, chuyển thanh toán sang một tài nguyên riêng hoặc thay đổi quy trình nghiệp vụ, mọi client chứa quy tắc cũ có thể phải sửa và phát hành lại. Server cũng khó thể hiện rằng một hành động chỉ khả dụng trong một số trạng thái nhất định.
+When the server changes paths, moves payment to a separate resource, or updates the business workflow, every client encoding the old rules may have to be updated and re-released. It is also harder for the server to express that an action is only available in certain states.
 
-HATEOAS giải quyết vấn đề khám phá bằng cách để response công bố các liên kết và điều khiển liên quan đến ngữ cảnh hiện tại. Client vẫn cần hiểu ý nghĩa của các quan hệ liên kết và mục tiêu nghiệp vụ của mình, nhưng không cần tự biết trước URL cụ thể của từng bước.
+HATEOAS solves the discovery problem by having responses advertise links and controls relevant to the current context. The client still needs to understand the meaning of link relations and its business goals, but it does not need to know the exact URL of every step in advance.
 
-Ví dụ, một client muốn xử lý đơn hàng có thể:
+For example, a client processing an order can:
 
-1. Gọi URI điểm vào của API mà ứng dụng đã cấu hình.
-2. Đọc liên kết có quan hệ `orders` để lấy danh sách đơn hàng.
-3. Chọn một đơn hàng và theo liên kết `self` của đơn hàng đó.
-4. Đọc các điều khiển được trả về. Nếu đơn hàng đang chờ thanh toán, response có thể cung cấp điều khiển `pay`; nếu đã thanh toán, điều khiển này không còn xuất hiện.
-5. Theo điều khiển phù hợp, gửi request theo phương thức và dữ liệu mà media type mô tả.
-6. Đọc response mới để khám phá trạng thái và các bước tiếp theo.
+1. Call the API entry point URI configured in the application.
+2. Read the link with the `orders` relation to fetch the order list.
+3. Select an order and follow its `self` link.
+4. Read the returned controls. If the order is awaiting payment, the response may provide a `pay` control; once paid, that control no longer appears.
+5. Follow the appropriate control, sending a request using the method and payload described by the media type.
+6. Read the new response to discover the updated state and next steps.
 
-Server là nơi quyết định trạng thái nghiệp vụ và các hành động được công bố tại thời điểm tạo response. Client dùng thông tin đó để điều hướng. Đây là cơ chế khám phá và điều khiển luồng tương tác, không phải cơ chế cấp quyền: server vẫn phải xác thực, phân quyền và kiểm tra lại điều kiện nghiệp vụ ở mỗi request.
+The server decides the business state and advertised actions at the moment the response is created. The client uses that information to navigate. This is a discovery and interaction-flow mechanism, not an authorization mechanism: the server must still authenticate, authorize, and re-check business conditions on every request.
 
-## Hypermedia trong giao diện thống nhất
+## Hypermedia in the uniform interface
 
-Giao diện thống nhất của REST có bốn khía cạnh liên quan với nhau:
+The REST uniform interface has four interrelated aspects:
 
-| Khía cạnh | Câu hỏi được trả lời | Ví dụ |
+| Aspect | Question answered | Example |
 | --- | --- | --- |
-| Nhận diện tài nguyên | Đang nói đến tài nguyên nào? | URI `/orders/42` |
-| Thao tác qua biểu diễn | Client trao đổi biểu diễn nào để đọc hoặc thay đổi tài nguyên? | JSON đơn hàng và HTTP method |
-| Thông điệp tự mô tả | Bên nhận hiểu thông điệp bằng thông tin nào? | Status code, header, media type và body |
-| Hypermedia điều khiển trạng thái ứng dụng | Có thể đi đâu hoặc thực hiện bước nào tiếp theo? | Link relation, link template hoặc form/action |
+| Resource identification | Which resource is being referenced? | URI `/orders/42` |
+| Manipulation through representations | Which representation does the client exchange to read or modify the resource? | Order JSON and HTTP method |
+| Self-descriptive messages | What information tells the recipient how to interpret the message? | Status code, headers, media type, and body |
+| Hypermedia as the engine of application state | Where can we go or what step can be taken next? | Link relations, link templates, or forms/actions |
 
-Các khía cạnh này bổ sung cho nhau. URI nhận diện tài nguyên, biểu diễn mô tả dữ liệu, metadata giúp giải thích thông điệp, còn hypermedia cho biết các chuyển tiếp khả dụng. Chỉ thêm một trường `url` tùy ý vào JSON chưa đủ để tạo một giao diện hypermedia tốt: client cần biết liên kết đó có quan hệ gì với tài nguyên hiện tại và cách sử dụng nó.
+These aspects complement one another. URIs identify resources, representations describe data, metadata helps interpret messages, and hypermedia indicates available transitions. Merely adding an arbitrary `url` field to JSON is not enough to create a good hypermedia interface: the client needs to know how that link relates to the current resource and how to use it.
 
-### Tài nguyên, biểu diễn và trạng thái ứng dụng
+### Resources, representations, and application state
 
-Ba khái niệm này không nên bị đánh đồng:
+These three concepts should not be conflated:
 
-- **Tài nguyên (resource):** khái niệm mà API cung cấp, ví dụ một đơn hàng hoặc tập hợp đơn hàng.
-- **Biểu diễn (representation):** dữ liệu được trao đổi để mô tả tài nguyên tại một thời điểm, ví dụ JSON chứa mã, mô tả và trạng thái đơn hàng.
-- **Trạng thái ứng dụng phía client:** vị trí hiện tại của client trong một luồng tương tác, ví dụ đang ở danh sách đơn hàng, đang xem chi tiết hoặc đang thực hiện thanh toán.
+- **Resource:** a concept exposed by the API, such as an order or a collection of orders.
+- **Representation:** data exchanged to describe a resource at a point in time, such as JSON containing an order's ID, description, and status.
+- **Client-side application state:** the client's current position in an interaction flow, such as viewing the order list, inspecting details, or performing payment.
 
-HATEOAS giúp client chuyển từ trạng thái tương tác này sang trạng thái khác thông qua các điều khiển trong biểu diễn. Một response của đơn hàng có thể vừa mô tả trạng thái nghiệp vụ `PENDING_PAYMENT`, vừa cung cấp liên kết đến thông tin đơn hàng và điều khiển để bắt đầu thanh toán.
+HATEOAS enables the client to move from one interaction state to another through controls in the representation. An order response can describe the business status `PENDING_PAYMENT` while also providing a link to order details and a control to start payment.
 
-Không nên hiểu rằng server phải lưu toàn bộ trạng thái màn hình hoặc phiên thao tác của client. Client vẫn có thể giữ trạng thái giao diện của riêng mình. Điều quan trọng là các chuyển tiếp tài nguyên và hành động trên API được khám phá qua hypermedia thay vì bị đóng cứng trong mã client.
+Do not interpret this to mean the server must store all of the client's screen or session state. The client can still hold its own UI state. What matters is that resource transitions and API actions are discovered via hypermedia rather than hardcoded in client code.
 
-## Link và link relation
+## Links and link relations
 
-Một liên kết hypermedia mô tả mối quan hệ giữa tài nguyên hiện tại (context) và một đích đến (target). Trong HTTP, định dạng liên kết thường mang một URI cùng kiểu quan hệ liên kết (link relation). Quan hệ cho biết liên kết có ý nghĩa gì, còn URI cho biết client có thể đi đến đâu.
+A hypermedia link describes the relationship between the current resource (context) and a destination (target). In HTTP, link formats typically carry a URI alongside a link relation type. The relation tells what the link means, while the URI tells where the client can go.
 
-Một số quan hệ thường gặp:
+Some commonly used relations:
 
-| Relation | Ý nghĩa thường dùng |
+| Relation | Common meaning |
 | --- | --- |
-| `self` | Chính tài nguyên hiện tại |
-| `collection` | Tập hợp chứa tài nguyên |
-| `item` | Một phần tử trong tập hợp |
-| `next` | Trang hoặc phần tiếp theo |
-| `prev` | Trang hoặc phần trước |
-| `first` / `last` | Trang đầu hoặc cuối |
-| `related` | Tài nguyên có liên quan |
-| `edit` | Đích dùng để chỉnh sửa theo hợp đồng của API |
+| `self` | The current resource itself |
+| `collection` | The collection containing the resource |
+| `item` | An item within a collection |
+| `next` | The next page or part |
+| `prev` | The previous page or part |
+| `first` / `last` | The first or last page |
+| `related` | A related resource |
+| `edit` | Destination used for editing according to the API contract |
 
-Các relation đã đăng ký có thể dùng tên ngắn theo registry của IANA. API cũng có thể định nghĩa relation mở rộng bằng URI do tổ chức kiểm soát, ví dụ `https://api.example.com/rels/pay`. Dùng URI giúp giảm nguy cơ hai API gán ý nghĩa khác nhau cho cùng một tên tùy chỉnh. Tài liệu API cần giải thích semantics của relation mở rộng để client hiểu đúng.
+Registered relations can use short names from the IANA registry. APIs can also define extension relations using organization-controlled URIs, such as `https://api.example.com/rels/pay`. Using URIs reduces the risk of two APIs assigning different meanings to the same custom name. API documentation should explain the semantics of extension relations so clients interpret them correctly.
 
-Relation mô tả mối quan hệ giữa context và target; bản thân tên relation không tự định nghĩa đầy đủ HTTP method, schema request hay quy tắc phân quyền. Ví dụ, một liên kết có relation `payment` có thể trỏ đến tài nguyên thanh toán để đọc thông tin. Nếu muốn mô tả thao tác bắt đầu thanh toán, API cần một hợp đồng điều khiển rõ ràng, chẳng hạn affordance hoặc form có method và các trường đầu vào.
+A relation describes the relationship between context and target; the relation name alone does not fully define the HTTP method, request schema, or authorization rules. For example, a link with relation `payment` might point to a payment resource for reading details. To describe the operation that initiates payment, the API needs an explicit control contract, such as an affordance or form specifying the method and input fields.
 
-Client nên chọn liên kết theo relation và mục tiêu nghiệp vụ, sau đó sử dụng URI được cung cấp. Client không nên phụ thuộc vào vị trí của liên kết trong JSON, thứ tự các phần tử trong `_links` hay cách server đặt tên biến đường dẫn.
+Clients should select links by relation and business goal, then use the provided URI. Clients should not rely on the link's position in JSON, the order of entries inside `_links`, or how the server names path variables.
 
-### Liên kết chuẩn và liên kết mở rộng
+### Standard links and extension links
 
-Relation chuẩn có semantics được công bố rộng rãi, giúp nhiều client và công cụ có thể hiểu cùng một ý nghĩa. Với hành động riêng của miền nghiệp vụ, relation mở rộng bằng URI là lựa chọn phù hợp. Ví dụ, API quản lý đơn hàng có thể định nghĩa:
+Standard relations have widely published semantics, enabling many clients and tools to share the same understanding. For domain-specific actions, extension relations expressed as URIs are a good choice. For example, an order management API might define:
 
 ```text
 https://api.example.com/rels/pay
@@ -92,45 +92,45 @@ https://api.example.com/rels/cancel
 https://api.example.com/rels/invoice
 ```
 
-Tài liệu tại các URI relation nên mô tả mục đích, điều kiện khả dụng, media type liên quan và cách client sử dụng điều khiển. URI relation dùng để định danh semantics; nó không nhất thiết là endpoint để thực hiện request.
+Documentation at relation URIs should describe purpose, availability conditions, related media types, and how clients use the control. A relation URI serves to identify semantics; it is not necessarily an endpoint to send requests to.
 
-Không nên tái sử dụng một relation cho ý nghĩa mới chỉ vì tên cũ có vẻ gần giống. Khi semantics thay đổi không tương thích, hãy định nghĩa relation mới và cho phép client hỗ trợ dần. Điều này giúp duy trì hợp đồng giữa các phiên bản client và server.
+Do not reuse an existing relation for a new meaning merely because the old name sounds close. When semantics change incompatibly, define a new relation and allow clients to adopt it gradually. This preserves the contract across client and server versions.
 
-## Hypermedia controls: link, template và affordance
+## Hypermedia controls: links, templates, and affordances
 
-Hypermedia control là thành phần trong biểu diễn cho phép client khám phá hoặc thực hiện một chuyển tiếp. Các dạng phổ biến gồm:
+A hypermedia control is an element in a representation that allows a client to discover or execute a transition. Common forms include:
 
-- **Link:** chỉ ra đích đến và quan hệ với tài nguyên hiện tại.
-- **Templated link:** cung cấp mẫu URI với biến để client điền, thường dùng cho tìm kiếm hoặc lọc.
-- **Form hoặc affordance:** mô tả một thao tác, bao gồm phương thức và dữ liệu đầu vào mà client có thể gửi.
-- **Embedded resource:** nhúng biểu diễn của tài nguyên liên quan trong response để client có thể đọc ngay mà không phải gọi riêng một URI; tài nguyên nhúng vẫn có thể có link relation riêng.
+- **Link:** indicates a destination and its relation to the current resource.
+- **Templated link:** provides a URI template with variables for the client to fill in, commonly used for searching or filtering.
+- **Form or affordance:** describes an operation, including the method and input data the client can send.
+- **Embedded resource:** embeds the representation of a related resource inside the response so the client can read it immediately without issuing a separate request; embedded resources can still carry their own link relations.
 
-Link và affordance có mục đích khác nhau. Link thường trả lời “tài nguyên liên quan ở đâu?”. Affordance trả lời thêm “có thể tương tác với đích theo cách nào và cần dữ liệu gì?”. Một định dạng hypermedia chỉ hỗ trợ link cơ bản có thể đủ cho điều hướng, trong khi luồng nghiệp vụ cần nhập dữ liệu thường cần biểu diễn form/action.
+Links and affordances serve different purposes. A link typically answers "where is the related resource?". An affordance additionally answers "how can I interact with the target and what data is required?". A hypermedia format supporting only basic links may suffice for navigation, whereas business flows requiring data entry often benefit from form/action representations.
 
-### Link không đồng nghĩa với lệnh HTTP
+### A link is not synonymous with an HTTP command
 
-Một liên kết HAL cơ bản thường cung cấp `href` và relation. Nó không tự nói rằng client phải dùng `POST`, gửi JSON có những trường nào hoặc phải tuân theo validation gì. Client không nên suy đoán method chỉ từ tên relation.
+A basic HAL link typically provides an `href` and a relation. It does not by itself state that the client must use `POST`, which JSON fields to send, or which validation rules apply. Clients should not guess HTTP methods solely from a relation name.
 
-Nếu API công bố một link `edit`, client vẫn cần hợp đồng rõ ràng về cách chỉnh sửa. Thông tin đó có thể đến từ tài liệu media type, affordance, form hoặc mô tả API đi kèm. Khi server cần công bố một hành động khả dụng ngay trong response, affordance giúp gắn mô tả thao tác vào link liên quan.
+If an API advertises an `edit` link, the client still needs a clear contract for how editing works. That information can come from media type documentation, affordances, forms, or accompanying API descriptions. When the server needs to advertise an available action directly in the response, affordances attach operation descriptions to the relevant link.
 
-### Affordance và hành động khả dụng
+### Affordances and available actions
 
-Affordance mô tả khả năng tương tác có thể thực hiện đối với một tài nguyên. Nó có thể bao gồm HTTP method, kiểu nội dung, tiêu đề thao tác và các thuộc tính đầu vào. Ví dụ, đơn hàng đang chờ thanh toán có thể cung cấp affordance `pay` với `POST` và trường `paymentMethod` bắt buộc. Đơn hàng đã thanh toán sẽ không còn công bố thao tác đó.
+An affordance describes an interaction capability available on a resource. It can include the HTTP method, content type, operation title, and input properties. For example, an order awaiting payment can provide a `pay` affordance with `POST` and a required `paymentMethod` field. A paid order will no longer advertise that operation.
 
-Affordance phản ánh điều server cho biết là khả dụng khi response được tạo. Giữa lúc client đọc response và gửi request, dữ liệu có thể thay đổi. Server luôn phải kiểm tra lại điều kiện và trả status code phù hợp nếu thao tác không còn hợp lệ.
+Affordances reflect what the server indicates is available when the response is generated. Between the time the client reads the response and sends the request, data may change. The server must always re-check conditions and return an appropriate status code if the operation is no longer valid.
 
-## Biểu diễn hypermedia với HAL và HAL-FORMS
+## Hypermedia representations with HAL and HAL-FORMS
 
-Định dạng biểu diễn quyết định cách link và điều khiển được mã hóa trong body. Spring HATEOAS hỗ trợ HAL và HAL-FORMS, bên cạnh các kiểu biểu diễn hypermedia khác.
+The representation format dictates how links and controls are encoded in the body. Spring HATEOAS supports HAL and HAL-FORMS, alongside other hypermedia representation styles.
 
-### HAL: liên kết và tài nguyên nhúng
+### HAL: links and embedded resources
 
-HAL JSON dùng `_links` để biểu diễn liên kết và `_embedded` để chứa tài nguyên liên quan được nhúng. Ví dụ:
+HAL JSON uses `_links` to represent links and `_embedded` to hold embedded related resources. Example:
 
 ```json
 {
   "id": 42,
-  "description": "Bàn phím cơ",
+  "description": "Mechanical keyboard",
   "status": "PENDING_PAYMENT",
   "_links": {
     "self": { "href": "/orders/42" },
@@ -142,13 +142,13 @@ HAL JSON dùng `_links` để biểu diễn liên kết và `_embedded` để ch
 }
 ```
 
-Trong ví dụ, `self` trỏ đến đơn hàng hiện tại, `collection` trỏ đến tập hợp, còn relation mở rộng `pay` công bố một đích liên quan đến thanh toán. Đây là ví dụ về link; chỉ từ cấu trúc HAL này, client chưa biết method và schema request của thao tác thanh toán.
+In this example, `self` points to the current order, `collection` points to the collection, and the extension relation `pay` advertises a payment-related destination. This is an example of links; from this HAL structure alone, the client does not yet know the HTTP method or request schema for the payment operation.
 
-HAL có thể biểu diễn nhiều liên kết cho cùng một relation, thông tin tiêu đề hoặc kiểu dữ liệu liên kết, link template và tài nguyên nhúng. Khi sử dụng HAL, response thường được gửi với media type `application/hal+json`. Client nên thương lượng và kiểm tra media type thay vì chỉ đoán định dạng từ phần mở rộng URL.
+HAL can represent multiple links for the same relation, link titles or type hints, templated links, and embedded resources. When using HAL, responses are typically sent with the `application/hal+json` media type. Clients should negotiate and check the media type rather than guessing formats from URL extensions.
 
-### HAL-FORMS: mô tả thao tác và dữ liệu đầu vào
+### HAL-FORMS: describing operations and input data
 
-HAL-FORMS mở rộng cách biểu diễn HAL để mô tả các template thao tác. Một template có thể nêu tên, HTTP method, content type và các thuộc tính mà client cần cung cấp. Ví dụ minh họa:
+HAL-FORMS extends the HAL representation to describe operation templates. A template can specify a name, HTTP method, content type, and properties the client must supply. Illustrative example:
 
 ```json
 {
@@ -157,13 +157,13 @@ HAL-FORMS mở rộng cách biểu diễn HAL để mô tả các template thao 
   },
   "_templates": {
     "pay": {
-      "title": "Thanh toán đơn hàng",
+      "title": "Pay order",
       "method": "POST",
       "contentType": "application/json",
       "properties": [
         {
           "name": "paymentMethod",
-          "prompt": "Phương thức thanh toán",
+          "prompt": "Payment method",
           "required": true
         }
       ]
@@ -172,15 +172,15 @@ HAL-FORMS mở rộng cách biểu diễn HAL để mô tả các template thao 
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa ý nghĩa của template. Response HAL-FORMS thực tế phải tuân theo schema của media type và cấu hình của ứng dụng. Media type HAL-FORMS thường dùng là `application/prs.hal-forms+json`.
+This is a simplified example illustrating template semantics. Real HAL-FORMS responses must conform to the media type schema and application configuration. The commonly used HAL-FORMS media type is `application/prs.hal-forms+json`.
 
-HAL phù hợp khi client chủ yếu cần khám phá tài nguyên và đi theo link. HAL-FORMS hữu ích khi client cần biết một thao tác có thể thực hiện bằng method nào và cần gửi những thuộc tính gì. Việc chọn định dạng nên dựa vào nhu cầu tương tác của client và khả năng hỗ trợ của hệ sinh thái tiêu thụ API.
+HAL fits when clients primarily need to discover resources and follow links. HAL-FORMS is useful when clients need to know which method an operation uses and which properties must be sent. Format selection should be guided by client interaction needs and support across the API consumer ecosystem.
 
-## Áp dụng ràng buộc hypermedia trong Spring HATEOAS
+## Applying the hypermedia constraint in Spring HATEOAS
 
-Spring HATEOAS cung cấp mô hình Java để gắn link vào biểu diễn tài nguyên. `RepresentationModel<T>` là lớp cơ sở có khả năng chứa link; `EntityModel<T>` bọc một đối tượng; `CollectionModel<T>` biểu diễn tập hợp. `Link` chứa URI và relation. `RepresentationModelAssembler` tập trung việc chuyển đối tượng miền thành biểu diễn hypermedia.
+Spring HATEOAS provides Java models for attaching links to resource representations. `RepresentationModel<T>` is the base class capable of holding links; `EntityModel<T>` wraps a single object; `CollectionModel<T>` represents a collection. `Link` holds a URI and relation. `RepresentationModelAssembler` centralizes converting domain objects into hypermedia representations.
 
-Điểm quan trọng khi áp dụng HATEOAS là xây dựng link theo trạng thái nghiệp vụ. Ví dụ, một đơn hàng chỉ được phép thanh toán khi trạng thái là `PENDING_PAYMENT`. Assembler có thể công bố link thanh toán khi điều kiện này đúng:
+A key aspect of applying HATEOAS is building links according to business state. For example, an order can only be paid when its status is `PENDING_PAYMENT`. The assembler can advertise the payment link when this condition holds:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -215,11 +215,11 @@ class OrderModelAssembler
 }
 ```
 
-Đoạn mã giả định ứng dụng đã có `Order`, `OrderStatus`, `OrderController`, `PaymentController` và các phương thức tương ứng. Nó minh họa cách điều kiện nghiệp vụ quyết định link nào xuất hiện. `linkTo(methodOn(...))` xây URI dựa trên mapping controller, còn `withRel(...)` gắn semantics cho liên kết.
+The snippet assumes the application already defines `Order`, `OrderStatus`, `OrderController`, `PaymentController`, and their corresponding methods. It illustrates how business conditions determine which links appear. `linkTo(methodOn(...))` builds URIs from controller mappings, while `withRel(...)` attaches semantics to the link.
 
-Các link ở ví dụ này vẫn là link HAL cơ bản. Nếu client cần biết rằng `pay` dùng `POST` với trường `paymentMethod`, hãy bổ sung affordance và chọn media type có khả năng biểu diễn thao tác, chẳng hạn HAL-FORMS. Không nên giả định relation URI tự mô tả toàn bộ request.
+The links in this example are still basic HAL links. If the client needs to know that `pay` uses `POST` with a `paymentMethod` field, add affordances and choose a media type capable of representing operations, such as HAL-FORMS. Do not assume a relation URI describes the entire request on its own.
 
-Controller có thể dùng assembler để trả representation model:
+The controller can use the assembler to return the representation model:
 
 ```java
 @RestController
@@ -243,68 +243,68 @@ class OrderController {
 }
 ```
 
-Nhờ vậy, quy tắc tạo link nằm ở một nơi và có thể dùng lại trong nhiều endpoint. Với danh sách, assembler cũng có thể chuyển từng phần tử thành `EntityModel` rồi bọc trong `CollectionModel`, đồng thời thêm link phân trang như `next` và `prev` khi có trang tương ứng.
+As a result, link-building rules live in one place and can be reused across multiple endpoints. For lists, the assembler can also convert each item into an `EntityModel` and wrap them in a `CollectionModel`, while adding pagination links such as `next` and `prev` when corresponding pages exist.
 
-### Công bố điều khiển theo trạng thái, không theo suy đoán của client
+### Advertising controls by state, not client guesswork
 
-Giả sử vòng đời đơn hàng có các trạng thái:
+Suppose an order lifecycle has the following states:
 
-| Trạng thái | Điều khiển có thể công bố | Điều khiển không nên công bố |
+| State | Controls that may be advertised | Controls that should not be advertised |
 | --- | --- | --- |
 | `DRAFT` | `submit`, `cancel` | `ship`, `refund` |
-| `PENDING_PAYMENT` | `pay`, `cancel` nếu chính sách cho phép | `refund`, `ship` |
+| `PENDING_PAYMENT` | `pay`, `cancel` if policy permits | `refund`, `ship` |
 | `PAID` | `ship`, `request-invoice` | `pay` |
 | `SHIPPED` | `track` | `pay`, `ship` |
 | `CANCELLED` | `self`, `collection` | `pay`, `ship`, `cancel` |
 
-Bảng chỉ là một mô hình nghiệp vụ minh họa. Ứng dụng thực tế phải xác định điều khiển dựa trên trạng thái, quyền của người dùng, tồn kho, thời hạn và các điều kiện khác. Có thể cùng một trạng thái nhưng hai người dùng có quyền khác nhau sẽ nhận các affordance khác nhau.
+This table is only an illustrative business model. A real application must determine controls based on state, user permissions, inventory, deadlines, and other conditions. Two users with different permissions can receive different affordances for the same order state.
 
-Không công bố một điều khiển khi hành động không khả dụng giúp client tránh đưa ra lựa chọn vô ích. Tuy nhiên, không nên coi việc link vắng mặt là cơ chế bảo mật. Một client có thể giữ lại URL từ response cũ hoặc tự gửi request. Server phải từ chối thao tác không hợp lệ ngay cả khi client biết endpoint.
+Omitting a control when an action is unavailable helps clients avoid offering futile choices. However, do not treat an omitted link as a security mechanism. A client might retain a URL from an older response or craft a request directly. The server must reject invalid operations even when the client knows the endpoint.
 
-## Client tiêu thụ hypermedia như thế nào?
+## How do clients consume hypermedia?
 
-Một client HATEOAS cần biết điểm vào, media type được hỗ trợ và semantics của các relation mà nó quan tâm. Khi nhận response, client thực hiện quy trình tổng quát:
+A HATEOAS client needs to know the entry point, supported media types, and the semantics of the relations it cares about. Upon receiving a response, the client follows a general process:
 
-1. Kiểm tra status code và media type để biết response có thể được xử lý như thế nào.
-2. Phân tích biểu diễn theo định dạng đã thương lượng, ví dụ HAL.
-3. Tìm relation phù hợp với mục tiêu nghiệp vụ, ví dụ `orders`, `self` hoặc relation mở rộng `pay`.
-4. Lấy URI từ link thay vì tự nối chuỗi URL.
-5. Nếu có affordance/form, đọc method, content type và thuộc tính đầu vào trước khi gửi request.
-6. Gửi request và đọc response tiếp theo để tiếp tục điều hướng.
+1. Inspect the status code and media type to determine how the response can be parsed.
+2. Parse the representation according to the negotiated format, such as HAL.
+3. Find the relation matching the business goal, such as `orders`, `self`, or the extension relation `pay`.
+4. Extract the URI from the link instead of concatenating URL strings manually.
+5. If an affordance/form is present, read the method, content type, and input properties before sending the request.
+6. Send the request and read the subsequent response to continue navigating.
 
-Client không cần xử lý mọi relation mà server có thể gửi. Nó có thể bỏ qua relation chưa biết, miễn là vẫn xử lý đúng các relation bắt buộc trong hợp đồng mà nó hỗ trợ. Khi gặp relation mở rộng chưa biết, client có thể bỏ qua điều khiển đó hoặc hiển thị hành vi dự phòng phù hợp.
+A client does not have to handle every relation the server may send. It can ignore unknown relations as long as it properly processes the required relations in the contract it supports. When encountering an unknown extension relation, the client can skip that control or display an appropriate fallback behavior.
 
-HATEOAS cũng không có nghĩa client hoàn toàn không cần kiến thức về nghiệp vụ. Client vẫn cần biết mục tiêu như “thanh toán đơn hàng” và hiểu relation nào biểu thị mục tiêu đó. Điều được giảm đi là sự phụ thuộc vào địa chỉ cụ thể và trình tự URL cố định.
+HATEOAS also does not mean clients need zero domain knowledge. Clients still need to know goals such as "pay order" and understand which relation represents that goal. What is reduced is coupling to specific addresses and hardcoded URL sequences.
 
-## HATEOAS hỗ trợ khả năng tiến hóa API
+## HATEOAS supports API evolvability
 
-Khi client dựa vào relation và điều khiển thay vì cấu trúc URL, server có thêm không gian thay đổi cách tổ chức endpoint. Ví dụ, ban đầu thanh toán có thể nằm tại `/orders/42/pay`; sau này server chuyển sang `/payments/9`. Nếu response vẫn công bố relation `pay` với URI mới và client theo link, client không cần biết thay đổi đường dẫn.
+When clients rely on relations and controls instead of URL structures, the server gains more room to reorganize endpoints. For example, payment might initially live at `/orders/42/pay`; later the server moves it to `/payments/9`. If responses continue advertising the `pay` relation with the new URI and clients follow the link, clients do not need to know about the path change.
 
-Hypermedia hỗ trợ tiến hóa hợp đồng theo một số cách:
+Hypermedia supports contract evolution in several ways:
 
-- **Thay đổi URI:** server có thể đổi cấu trúc đường dẫn mà vẫn cung cấp relation tương ứng.
-- **Thay đổi luồng:** server có thể thêm một bước xác nhận hoặc chuyển đến dịch vụ mới bằng cách cập nhật các điều khiển trong response.
-- **Điều khiển theo trạng thái:** client nhận đúng hành động khả dụng tại thời điểm tương tác thay vì tự suy ra từ mã trạng thái hoặc URL.
-- **Mở rộng tùy chọn:** server có thể thêm relation mới; client cũ có thể bỏ qua relation chưa biết nếu hợp đồng cho phép.
-- **Phân trang và điều hướng:** link `next`, `prev`, `first` và `last` cho phép server thay đổi cách phân trang mà client không phải tự tính URL.
+- **URI changes:** the server can change path structures while continuing to emit the corresponding relation.
+- **Workflow changes:** the server can introduce a confirmation step or redirect to a new service by updating controls in the response.
+- **State-driven controls:** clients receive the exact actions available at interaction time rather than inferring them from status codes or URLs.
+- **Optional extensions:** the server can add new relations; older clients can ignore unfamiliar relations if the contract allows it.
+- **Pagination and navigation:** `next`, `prev`, `first`, and `last` links let the server adjust pagination mechanics without clients computing URLs manually.
 
-HATEOAS không tự làm mọi thay đổi trở nên tương thích ngược. Thay đổi semantics của relation, xóa một relation mà client phụ thuộc hoặc đổi schema của media type vẫn có thể phá vỡ client. API cần công bố relation ổn định, mô tả rõ điều khiển bắt buộc/tùy chọn và có chiến lược chuyển đổi khi thay đổi không tương thích.
+HATEOAS does not automatically make every change backward compatible. Changing a relation's semantics, removing a relation clients depend on, or altering a media type's schema can still break clients. APIs must publish stable relations, clearly document required/optional controls, and plan migrations for incompatible changes.
 
-Một số nguyên tắc thiết kế:
+Design guidelines:
 
-- Giữ semantics của relation ổn định qua các phiên bản.
-- Dùng URI relation riêng cho semantics mở rộng và công bố tài liệu mô tả.
-- Không yêu cầu client phụ thuộc vào thứ tự hoặc vị trí của link trong body.
-- Thêm relation mới theo hướng tương thích; client nên bỏ qua relation mà nó không hiểu.
-- Chỉ bỏ relation cũ sau khi có kế hoạch chuyển đổi cho client đang sử dụng.
-- Dùng affordance/form khi client cần mô tả thao tác và schema đầu vào, thay vì yêu cầu client đoán method.
-- Duy trì kiểm tra quyền và quy tắc nghiệp vụ ở server cho mọi request.
+- Keep relation semantics stable across versions.
+- Use dedicated relation URIs for extension semantics and publish descriptive documentation.
+- Do not require clients to depend on the order or position of links in the body.
+- Add new relations in a backward-compatible manner; clients should ignore relations they do not understand.
+- Remove old relations only after executing a migration plan for active consumers.
+- Use affordances/forms when clients need operation descriptions and input schemas, rather than expecting clients to guess HTTP methods.
+- Maintain server-side permission and business rule checks for every request.
 
-## Kiểm thử ràng buộc hypermedia
+## Testing the hypermedia constraint
 
-Kiểm thử hypermedia cần xác minh khả năng khám phá và điều hướng, không chỉ kiểm tra rằng JSON có trường `_links`. Một response có thể chứa link nhưng relation sai, URI sai hoặc link không phản ánh trạng thái nghiệp vụ.
+Hypermedia tests must verify discoverability and navigability, not merely check that JSON contains a `_links` field. A response might contain links with wrong relations, wrong URIs, or links that fail to reflect business state.
 
-Với Spring MVC Test, có thể kiểm tra media type, relation và URI được công bố:
+With Spring MVC Test, you can verify media types, relations, and advertised URIs:
 
 ```java
 @Test
@@ -319,7 +319,7 @@ void pendingOrderExposesPayControl() throws Exception {
 }
 ```
 
-Test trên giả định đơn hàng 42 đang ở trạng thái `PENDING_PAYMENT` và dữ liệu test đã được chuẩn bị. Cần thêm test cho trạng thái đã thanh toán để xác minh điều khiển `pay` không còn được công bố:
+The test above assumes order 42 is in `PENDING_PAYMENT` state and test data has been prepared. Add a test for the paid state to verify the `pay` control is no longer advertised:
 
 ```java
 @Test
@@ -332,38 +332,38 @@ void paidOrderDoesNotExposePayControl() throws Exception {
 }
 ```
 
-Ngoài kiểm tra từng response, nên có kiểm thử luồng điều hướng. Bắt đầu từ URI điểm vào, lấy relation `orders`, chọn một phần tử, theo `self`, đọc relation `pay` và thực hiện thao tác theo affordance nếu có. Kiểm thử như vậy xác minh rằng client có thể khám phá quy trình qua response thay vì phụ thuộc vào URL được viết sẵn trong test.
+Beyond testing individual responses, include navigation flow tests. Start from the entry point URI, follow the `orders` relation, pick an item, follow `self`, read the `pay` relation, and execute the operation using affordances if available. Such tests confirm clients can discover the workflow from responses rather than relying on URLs hardcoded in tests.
 
-Danh sách kiểm tra hợp đồng:
+Contract verification checklist:
 
-1. Response dùng đúng media type đã công bố và client có thể phân tích.
-2. Các tài nguyên có relation `self` hợp lệ.
-3. Relation trỏ đến đúng đích và giữ nguyên semantics qua các phiên bản.
-4. Link hành động xuất hiện đúng trạng thái và đúng quyền.
-5. Link hoặc affordance mô tả đủ thông tin mà client cần để thực hiện thao tác.
-6. Relation tùy chỉnh có tài liệu mô tả và định danh ổn định.
-7. Client có thể đi theo link qua luồng nghiệp vụ mà không phải tự tạo URI.
-8. Client bỏ qua được relation mới mà nó chưa hỗ trợ.
-9. Server vẫn từ chối request trái quyền hoặc không hợp lệ dù client gửi trực tiếp đến endpoint.
+1. Responses use the exact advertised media type and can be parsed by clients.
+2. Resources contain valid `self` relations.
+3. Relations point to the right targets and retain consistent semantics across versions.
+4. Action links appear only for valid states and permissions.
+5. Links or affordances describe enough information for clients to execute operations.
+6. Custom relations have descriptive documentation and stable identifiers.
+7. Clients can follow links through the business flow without constructing URIs themselves.
+8. Clients safely ignore new relations they do not yet support.
+9. The server still rejects unauthorized or invalid requests even when clients call endpoints directly.
 
-## Những hiểu lầm thường gặp
+## Common misconceptions
 
-**HATEOAS có nghĩa là client không cần biết gì về API.** Client vẫn cần biết media type, mục tiêu nghiệp vụ và semantics của relation mà nó sử dụng. HATEOAS giảm phụ thuộc vào URL và trình tự điều hướng được mã hóa cứng.
+**HATEOAS means the client needs to know nothing about the API.** The client still needs to know media types, business goals, and the semantics of the relations it uses. HATEOAS reduces coupling to URLs and hardcoded navigation sequences.
 
-**Chỉ cần trả về một danh sách URL là đã có hypermedia.** Client cần biết mỗi URL có quan hệ gì với tài nguyên hiện tại. Relation và media type cung cấp ngữ nghĩa để client hiểu điều khiển.
+**Returning a list of URLs is already hypermedia.** Clients need to know how each URL relates to the current resource. Relations and media types supply the semantics so clients understand the controls.
 
-**Relation chính là HTTP method.** Relation mô tả quan hệ giữa context và target. Method và dữ liệu đầu vào cần được mô tả bằng hợp đồng tương ứng, chẳng hạn affordance hoặc form.
+**A relation is the HTTP method.** A relation describes the relationship between context and target. Methods and input payloads must be described by an appropriate contract, such as affordances or forms.
 
-**Link xuất hiện đồng nghĩa người dùng chắc chắn được phép thực hiện.** Link là thông tin điều hướng được công bố tại thời điểm response được tạo. Server vẫn phải xác thực và phân quyền ở thời điểm nhận request.
+**If a link appears, the user is definitely allowed to execute it.** Links are navigation hints emitted at the time the response is created. The server must still authenticate and authorize at request processing time.
 
-**Không có link nghĩa là endpoint không tồn tại.** Link vắng mặt thường có nghĩa điều khiển đó không được công bố trong ngữ cảnh hiện tại. Endpoint có thể vẫn tồn tại cho trạng thái khác, người dùng khác hoặc client có quyền khác.
+**No link means the endpoint does not exist.** An absent link usually means that control is not advertised in the current context. The endpoint may still exist for other states, other users, or clients with different permissions.
 
-**HATEOAS tự động bảo đảm tương thích ngược.** Khả năng tiến hóa phụ thuộc vào semantics relation ổn định, media type rõ ràng và quy tắc tương thích của hợp đồng. Đổi semantics hoặc xóa điều khiển mà client cần vẫn có thể phá vỡ tích hợp.
+**HATEOAS automatically guarantees backward compatibility.** Evolvability relies on stable relation semantics, clear media types, and contract compatibility rules. Changing semantics or dropping controls clients require can still break integrations.
 
-**HAL mô tả đầy đủ mọi hành động.** HAL cơ bản mô tả link và tài nguyên nhúng. Khi cần mô tả method và các trường đầu vào, hãy dùng affordance cùng định dạng phù hợp như HAL-FORMS.
+**HAL fully describes every action.** Basic HAL describes links and embedded resources. When you need to describe HTTP methods and input properties, use affordances together with a suitable format like HAL-FORMS.
 
-## Kết luận
+## Conclusion
 
-Ràng buộc hypermedia yêu cầu response REST cung cấp các điều khiển giúp client khám phá tài nguyên và chuyển tiếp giữa các trạng thái tương tác. Link relation mô tả ý nghĩa của đích đến; affordance và form mô tả thêm cách thực hiện hành động. Server công bố điều khiển theo trạng thái và ngữ cảnh, còn client chọn relation phù hợp rồi theo URI được cung cấp.
+The hypermedia constraint requires REST responses to provide controls enabling clients to discover resources and transition between interaction states. Link relations describe the meaning of targets; affordances and forms further describe how to perform actions. The server advertises controls based on state and context, while the client chooses matching relations and follows the provided URIs.
 
-Spring HATEOAS hỗ trợ xây dựng hợp đồng này bằng `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link`, assembler và affordance. Khi thiết kế, hãy giữ semantics relation ổn định, công bố đúng điều khiển theo nghiệp vụ, chọn media type phù hợp và kiểm thử luồng điều hướng như một phần của hợp đồng API. Nhờ đó, client có thể thích ứng tốt hơn khi server thay đổi URI hoặc quy trình nội bộ.
+Spring HATEOAS supports building this contract with `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link`, assemblers, and affordances. When designing, keep relation semantics stable, emit controls accurately according to business rules, select suitable media types, and test navigation flows as part of the API contract. As a result, clients can adapt far better when the server changes URIs or internal workflows.

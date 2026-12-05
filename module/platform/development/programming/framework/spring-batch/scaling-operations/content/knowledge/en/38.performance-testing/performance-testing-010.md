@@ -1,110 +1,110 @@
-# Test soak dài giờ cho Spring Batch scaling
+# Long-Running Soak Testing for Spring Batch Scaling
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Một Spring Batch job xử lý 20 triệu records đầu tiên trong 45 phút, throughput tốt và p95 chunk latency thấp. Nhưng sau khi hệ thống chạy liên tục 18 giờ, RAM của worker tăng dần, queue tích lũy thêm hàng triệu items, connection pool không còn chỗ trống, JobRepository phình to và một lần worker restart khiến vài partitions bị xử lý trùng. **Benchmark ngắn đã chứng minh hệ thống nhanh ở thời điểm đầu; nó chưa chứng minh hệ thống ổn định khi chạy lâu.**
+A Spring Batch job processes its first 20 million records in 45 minutes with strong throughput and low p95 chunk latency. Yet after 18 continuous hours of operation, worker RAM climbs steadily, queues accumulate millions of extra items, the connection pool runs dry, `JobRepository` bloats, and one worker restart causes several partitions to process twice. **A short benchmark proved the system starts fast; it never proved the system stays stable over time.**
 
-**Soak test** (endurance test, kiểm thử chịu tải dài giờ) chủ động vận hành pipeline **trong thời gian đủ dài và theo mô hình workload thực tế** để phát hiện suy thoái có tính tích lũy: memory/thread/connection leak, queue drift, database growth, lock contention, GC/latency degradation, thiếu ổ đĩa, broker lag, checkpoint/restart sai và sai lệch business data.
+**Soak testing** (endurance testing) runs the pipeline **long enough under a realistic workload model** to expose cumulative degradation: memory/thread/connection leaks, queue drift, database bloat, lock contention, GC/latency degradation, disk exhaustion, broker lag, broken checkpoints/restarts, and business data discrepancies.
 
-Bài thuộc chương **Performance testing** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module học mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đồng thời đo bottleneck, giữ thread safety, retry/restart, vận hành job và chọn kiến trúc phù hợp CPU, bộ nhớ, database, broker và worker thực tế.
+This lesson belongs to the **Performance testing** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module covers scaling Spring Batch on large-data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models—while measuring bottlenecks, preserving thread safety, handling retries/restarts, operating jobs, and choosing architectures fitted to real CPU, memory, database, broker, and worker capacity.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt soak với load/stress/spike/capacity tests.
-- Xây **workload model**, thời gian warm-up/steady-state, đầu vào và phân phối key/partition đại diện.
-- Đặt ngưỡng PASS/FAIL cho throughput hữu ích, backlog, latency, GC, RAM, connection pool, metadata và data correctness.
-- Theo dõi memory leak chậm bằng **xu hướng sau GC**, không chỉ giá trị heap tại một thời điểm.
-- Kiểm tra thread safety, pool exhaustion, JobRepository growth, database WAL/bloat và queue drift sau nhiều giờ.
-- Bố trí chạy thử với Spring Batch 5.x và Micrometer/Actuator mà không làm méo kết quả do đo đạc quá mức.
-- Đưa fault injection, restart/rollback, redelivery và validation vào thử nghiệm mà vẫn phân biệt baseline với recovery.
-- Thiết kế các kịch bản 8/24/48/72 giờ, so sánh trước/sau thay đổi concurrency và lập runbook phân tích.
-- Đối soát business outcomes trước khi kết luận một hệ thống vừa **nhanh, vừa bền, vừa đúng**.
+- Distinguish soak tests from load, stress, spike, and capacity tests.
+- Build a **workload model**, warm-up/steady-state windows, representative inputs, and key/partition distributions.
+- Set PASS/FAIL thresholds for useful throughput, backlog, latency, GC, RAM, connection pools, metadata, and data correctness.
+- Track slow memory leaks via **post-GC baselines**, rather than single point-in-time heap values.
+- Inspect thread safety, pool exhaustion, `JobRepository` growth, database WAL/bloat, and queue drift over many hours.
+- Configure runs with Spring Batch 5.x and Micrometer/Actuator without distorting measurements via excessive instrumentation overhead.
+- Incorporate fault injection, restarts/rollbacks, redelivery, and validation while separating baseline from recovery.
+- Design 8/24/48/72-hour test scenarios, compare before/after concurrency changes, and build an analytical runbook.
+- Reconcile business outcomes before concluding a system is **fast, durable, and accurate**.
 
-## 1. Soak test trả lời câu hỏi nào?
+## 1. What Questions Does a Soak Test Answer?
 
-Một bài test chạy 15 phút có thể cho biết một cấu hình chạy được 12.000 items/s trong trạng thái tương đối lý tưởng. Soak test hỏi thêm:
+A 15-minute test can show a configuration handles 12,000 items/s under relatively ideal conditions. A soak test asks further:
 
-- Sau 12 giờ, throughput có giữ được không hay giảm từng giờ?
-- Với arrival rate ổn định, queue backlog có tăng không giới hạn?
-- Heap sau **full/major GC thích hợp** có tăng dần không?
-- Thread count, file descriptors, connections và direct memory có tích lũy?
-- Database có tăng thời gian commit vì WAL, autovacuum, index/metadata growth?
-- JobRepository có chịu được hàng nghìn StepExecutions, retries và restarts không?
-- Remote workers có giữ được request/reply throughput khi broker redelivery và consumer lag tăng?
-- Một partition nóng có tạo tail latency khiến JobExecution tổng bị kéo dài?
-- Hệ thống có tự hồi phục sau worker kill, DB failover hoặc broker gián đoạn?
-- Có thể chứng minh không missing/duplicate data sau 24 giờ và sau restart không?
+- After 12 hours, does throughput hold steady or decay hour by hour?
+- Under a steady arrival rate, does queue backlog grow unboundedly?
+- Does heap after **comparable full/major GCs** creep upward?
+- Do thread counts, file descriptors, connections, and direct memory accumulate?
+- Does database commit latency climb due to WAL, autovacuum, or index/metadata growth?
+- Does `JobRepository` hold up across thousands of `StepExecutions`, retries, and restarts?
+- Do remote workers sustain request/reply throughput as broker redeliveries and consumer lag build?
+- Does a hot partition create tail latency that drags out overall `JobExecution` duration?
+- Does the system recover cleanly after a worker kill, DB failover, or broker outage?
+- Can you prove zero missing or duplicate data after 24 hours and after restarts?
 
-**Mục tiêu không phải chạy thật lâu bằng mọi giá**, mà là chứng minh các **bất biến vận hành và nghiệp vụ** còn đúng trong những tình huống có khả năng xảy ra sau thời gian dài.
+**The goal is not running long for its own sake**, but proving **operational and business invariants** hold under conditions that emerge over time.
 
-## 2. Phân biệt soak, load, stress, spike và chaos test
+## 2. Distinguishing Soak, Load, Stress, Spike, and Chaos Tests
 
-| Kiểu test | Tác nhân thay đổi chính | Câu hỏi |
+| Test Type | Primary Varying Factor | Core Question |
 | --- | --- | --- |
-| **Load test** | Tải dự kiến trong khoảng tương đối ngắn | Có đáp ứng latency/throughput mục tiêu? |
-| **Capacity test** | Tăng tải có kiểm soát | Tối đa bao nhiêu trước khi vi phạm SLA? |
-| **Stress test** | Tải vượt ngưỡng/bão hòa | Hệ thống suy giảm và từ chối tải thế nào? |
-| **Spike test** | Tải tăng/giảm đột ngột | Queue, pool và recovery có chịu được burst? |
-| **Soak/endurance** | **Thời gian** ở workload đại diện | Có tích lũy rò rỉ, backlog hoặc tail degradation? |
-| **Chaos/fault injection** | Chủ động phá dependency/worker | Có phục hồi đúng sau sự cố? |
-| **Recovery test** | Restart từ checkpoint và đối soát | Có tiếp tục đúng và trong thời hạn? |
+| **Load test** | Expected load over a relatively short window | Does it meet latency/throughput targets? |
+| **Capacity test** | Controlled load escalation | How high can load go before breaching SLAs? |
+| **Stress test** | Load past threshold/saturation | How does the system degrade and shed/reject load? |
+| **Spike test** | Sudden load surge and drop | Can queues, pools, and recovery absorb bursts? |
+| **Soak/endurance** | **Time** under representative workload | Do leaks, backlogs, or tail degradation accumulate? |
+| **Chaos/fault injection** | Intentional dependency/worker failures | Does it recover accurately after faults? |
+| **Recovery test** | Restart from checkpoint and reconcile | Does it resume cleanly within deadline? |
 
-Các kiểu test có thể kết hợp, nhưng nên tách **soak baseline không lỗi** khỏi **soak có lỗi theo lịch** để không quy nhầm nguồn suy giảm.
+These test types can be combined, but keep **error-free baseline soak** separate from **scheduled-fault soak** so degradation causes aren't conflated.
 
-Ví dụ broker down 5 phút trong bài soak sẽ tạo backlog chủ động. Một đường queue length tăng trong 5 phút đó **không phải bằng chứng memory leak**; cần xem queue có drain khi broker phục hồi và arrival rate quay về mức mục tiêu không.
+For example, a 5-minute broker outage during a soak deliberately builds backlog. A rising queue-length line during those 5 minutes **is not proof of a memory leak**; check whether the queue drains once the broker recovers and arrivals return to target.
 
-## 3. Không phải job batch nào cũng chạy liên tục 24 giờ
+## 3. Not Every Batch Job Runs Continuously for 24 Hours
 
-Spring Batch thường xử lý **đầu vào hữu hạn**, kết thúc khi hết data. Muốn soak 24–72 giờ phải xây workload đại diện mà **không làm biến dạng semantics**.
+Spring Batch typically processes **bounded inputs**, terminating when data ends. To soak for 24–72 hours, construct a representative workload **without warping semantics**.
 
-Có ba kiểu thử nghiệm:
+Three execution patterns work well:
 
-1. **Một JobExecution rất lớn:** workload đủ lớn để một job chạy trong thời gian dự kiến; thích hợp phát hiện drift trong reader/writer, memory, broker và partition tail. Không dùng vô hạn nếu production thực chạy 20–60 phút.
-2. **Chuỗi JobInstances theo kỳ:** chạy nhiều jobs liên tiếp qua scheduler để quan sát JobRepository/history buildup, resource cleanup giữa jobs, cache leak và connection pools được tái sử dụng.
-3. **Nhiều jobs song song theo lịch thực:** mô phỏng nhiều business periods/workloads dùng chung database, executor, broker và object storage; thích hợp phát hiện cross-job contention.
+1. **One very large `JobExecution`:** a workload large enough to run for the target duration; ideal for spotting drift inside readers/writers, memory, brokers, and partition tails. Avoid artificial infinite loops if production runs 20–60 minutes.
+2. **A sequence of periodic `JobInstances`:** launch consecutive jobs via scheduler to expose `JobRepository`/history buildup, inter-job resource cleanup, cache leaks, and connection pool reuse.
+3. **Concurrent scheduled jobs:** simulate overlapping business periods/workloads sharing databases, executors, brokers, and object storage; ideal for catching cross-job contention.
 
-**Cấu hình soak phải mô phỏng vòng đời thực**. Một job thực tế chạy 30 phút mỗi giờ nên được test bằng nhiều runs, không mặc nhiên thay reader thành vòng `while(true)` trong cùng StepExecution. Cách đó có thể bỏ qua JobInstance creation, Step close/reopen, scheduler overlap và metadata growth.
+**Soak topology must mimic the real lifecycle.** A job that runs 30 minutes every hour should be soak-tested via multiple sequential runs—never replace the reader with `while(true)` inside one `StepExecution`, which skips `JobInstance` creation, Step close/reopen, scheduler overlaps, and metadata growth.
 
-### Soak time nên chọn thế nào?
+### How Long Should a Soak Run?
 
-Thời gian phụ thuộc chu kỳ lỗi nghi ngờ, retention/TTL, autoscaling, database checkpoint/vacuum cadence, traffic profile và ngân sách. Ví dụ 8 giờ để sàng lọc, 24 giờ để vượt một chu kỳ ngày, 48–72 giờ để phát hiện leak chậm hoặc hoạt động nền có tính chu kỳ. **Không có quy tắc chung “72 giờ luôn đủ”**; nếu lỗi chỉ xuất hiện sau weekly cleanup, bài test phải bao phủ chu kỳ đó hoặc dùng kỹ thuật gia tốc có kiểm soát.
+Duration depends on suspected leak cycles, retention/TTL, autoscaling, DB checkpoint/vacuum cadences, traffic cycles, and budget. For example, 8 hours screens obvious issues, 24 hours spans a full daily cycle, and 48–72 hours catches slow leaks or periodic maintenance interactions. **There is no universal rule that "72 hours is always enough"**; if a bug triggers only after weekly cleanup, cover that cycle or apply controlled acceleration.
 
-## 4. Workload model: đầu vào nào là đại diện?
+## 4. Workload Model: What Input Is Representative?
 
-Một workload chỉ có 10 triệu hàng giống hệt nhau rất dễ cache và tránh hot keys, nên thường **không đại diện** cho production.
+A workload of 10 million identical rows caches trivially and avoids hot keys, making it **unrepresentative** of production.
 
-Định nghĩa trước:
+Define upfront:
 
-| Chiều dữ liệu | Ví dụ |
+| Data Dimension | Example |
 | --- | --- |
-| Dung lượng | 12–50 triệu events/JobInstance; nhiều instances theo lịch |
-| Record size | p50 2 KiB, p99 128 KiB; có outliers |
-| Key cardinality | Nhiều unique keys, một nhóm hot keys, version collisions |
-| Partition skew | Một số partitions chiếm 2–4 lần dữ liệu trung bình |
-| Business transform | CPU parsing, enrichment/DB lookup, validation, serialization |
-| Read/write ratio | Số SELECT, UPDATE, INSERT trên mỗi record |
-| Reject/skip | Tỷ lệ lỗi hợp lệ, duplicates, malformed rows có kiểm soát |
-| Retry | Deadlock/network transient với tỷ lệ thật hoặc inject riêng |
-| External I/O | Broker confirm latency, HTTP rate limits, file object storage |
-| Schedule | Arrival rate, giờ cao điểm, overlap jobs, recovery windows |
-| Data lifecycle | TTL, cleanup, JobRepository history, outbox/inbox retention |
+| Volume | 12–50 million events/`JobInstance`; multiple scheduled instances |
+| Record size | p50 2 KiB, p99 128 KiB; include outliers |
+| Key cardinality | Many unique keys, a hot-key cluster, version collisions |
+| Partition skew | Select partitions carrying 2–4× average data |
+| Business transforms | CPU parsing, enrichment/DB lookups, validation, serialization |
+| Read/write ratio | Number of SELECT, UPDATE, INSERT ops per record |
+| Rejects/skips | Realistic rates of invalid rows, duplicates, and malformed inputs |
+| Retries | Realistic transient deadlock/network rates or dedicated fault injection |
+| External I/O | Broker confirm latency, HTTP rate limits, file/object storage |
+| Schedule | Arrival rates, peak hours, overlapping jobs, recovery windows |
+| Data lifecycle | TTL, cleanup, `JobRepository` history, outbox/inbox retention |
 
-Ví dụ cần cả records hợp lệ, rejected, duplicate deliveries và values bất thường. Nếu chỉ dùng `id = 1..N` với các payload rỗng, test có thể đo tốc độ ghi một workload không phản ánh serialization, index contention và GC allocation thật.
+Include valid records, rejected records, duplicate deliveries, and outlier payloads. Using `id = 1..N` with empty payloads measures write speed for a toy workload that misses real serialization, index contention, and GC allocation pressure.
 
-### Chốt source snapshot và phiên bản
+### Lock Source Snapshots and Versions
 
-Khi soak cần restart, input phải **bất biến** theo `sourceVersion`/cutoff. Không chạy worker 20 giờ trên một file path có thể bị upstream ghi đè rồi kết luận checkpoint an toàn.
+Whenever a soak tests restarts, inputs must be **immutable** per `sourceVersion`/cutoff. Never run workers for 20 hours against a file path that upstream overwrites and claim checkpoints are safe.
 
-## 5. Open workload và closed workload: phân biệt arrival và concurrency
+## 5. Open vs. Closed Workloads: Separate Arrival Rate from Concurrency
 
-Với hệ thống có queue/broker, hai cách tạo tải khác nhau:
+With queued or brokered systems, two load-generation styles behave differently:
 
-- **Open model:** producer phát items/jobs với **arrival rate** được quy định, độc lập với hệ thống xử lý nhanh/chậm. Nếu service rate giảm, backlog tăng.
-- **Closed model:** giữ số clients/requests/active jobs cố định, producer chỉ tiếp tục khi request trước hoàn tất. Khi service chậm, input rate tự giảm.
+- **Open model:** producer emits items/jobs at a defined **arrival rate** independent of how fast the system processes. If service rate drops, backlog grows.
+- **Closed model:** holds active clients/requests/jobs fixed; producer emits the next item only after the previous finishes. When service slows down, input rate drops automatically.
 
-Một closed test dễ che giấu overload vì lượng việc được phát giảm theo latency. Với queue-backed remote chunking, cần ghi rõ producer có bị backpressure khi queue đầy hay không.
+Closed tests mask overload because submission slows alongside latency. With queue-backed remote chunking, document explicitly whether the producer experiences backpressure when queues fill.
 
-### Ba tốc độ phải đo riêng
+### Three Rates to Measure Separately
 
 \[
 \lambda = \text{arrival rate (items/s)}
@@ -116,15 +116,15 @@ Một closed test dễ che giấu overload vì lượng việc được phát gi
 \Delta Q \approx (\lambda-\mu)\Delta t
 \]
 
-Công thức queue drift là **gần đúng khi không có drops, retries/duplicates được xử lý theo thống kê và đủ backlog để service bão hòa**. Nếu `\lambda > \mu` kéo dài, queue có xu hướng tăng dù CPU/heap các worker lúc đầu còn ổn.
+The queue drift formula is an **approximation when there are no drops, retries/duplicates are accounted for statistically, and backlog saturates service**. If `\lambda > \mu` persists, queues grow even if worker CPU and heap look fine initially.
 
-**Không dùng “messages consumed/s” thay hoàn toàn cho useful business throughput**: retry/redelivery có thể khiến broker delivery rate rất cao nhưng unique records commit ít.
+**Never substitute "messages consumed/s" for useful business throughput:** retries and redeliveries can inflate broker delivery rates while very few unique records commit.
 
-## 6. Chuỗi pha của một bài soak đáng tin
+## 6. Phases of a Credible Soak Test
 
 ~~~mermaid
 flowchart LR
-    P["Preflight: môi trường + dataset"] --> W["Warm-up"]
+    P["Preflight: env + dataset"] --> W["Warm-up"]
     W --> B["Steady baseline"]
     B --> L["Long steady soak"]
     L --> F["Optional controlled faults"]
@@ -133,48 +133,48 @@ flowchart LR
     V --> A["Analysis & report"]
 ~~~
 
-Có thể chia thời gian như:
+Time allocation example:
 
-| Pha | Thời lượng minh họa | Nội dung |
+| Phase | Illustrative Duration | Purpose |
 | --- | --- | --- |
-| Preflight | Trước run | Kiểm tra version, resource quotas, dashboards |
-| Warm-up | 15–45 phút | JIT, caches, connection pools, queries |
-| Baseline | 30–60 phút | Ghi chuẩn throughput và resource envelope |
-| Steady soak | 8–48 giờ | Đo drift dưới workload đại diện |
-| Fault window | 15–60 phút | Worker kill/broker outage/DB failover có kế hoạch |
-| Recovery | Tới khi backlog drain | Đo MTTR, checkpoint, duplicate handling |
-| Validation | Theo data size | Full count/key/side-effect reconciliation |
-| Report | Sau test | PASS/FAIL có evidence và giới hạn |
+| Preflight | Pre-run | Verify versions, resource quotas, dashboards |
+| Warm-up | 15–45 minutes | Warm JIT, caches, connection pools, query plans |
+| Baseline | 30–60 minutes | Record baseline throughput and resource envelope |
+| Steady soak | 8–48 hours | Measure drift under representative workload |
+| Fault window | 15–60 minutes | Planned worker kill / broker outage / DB failover |
+| Recovery | Until backlog drains | Measure MTTR, checkpoints, duplicate handling |
+| Validation | Scaled to data size | Full count, key, and side-effect reconciliation |
+| Report | Post-test | PASS/FAIL verdict with evidence and caveats |
 
-Số phút/giờ trên là **ví dụ kế hoạch**, không phải mặc định của Spring Batch. Không tính warm-up vào steady-state mean nếu mục tiêu là phân tích memory slope ở trạng thái nóng; đồng thời vẫn giữ đủ dữ liệu warm-up để phát hiện startup leak.
+These minutes/hours are **planning examples**, not Spring Batch defaults. Exclude warm-up from steady-state means when analyzing hot memory slopes, while keeping warm-up traces to spot startup leaks.
 
-## 7. Môi trường test phải giữ được yếu tố gây lỗi dài hạn
+## 7. Test Environments Must Preserve Long-Term Failure Drivers
 
-Để kết quả có ý nghĩa, nên mô phỏng:
+For meaningful results, match:
 
-- Java runtime/JVM flags, Spring Batch/Spring Boot version và cấu hình thực.
-- CPU cores, memory limits, container cgroups, GC algorithm.
-- DB engine/version, schema, indexes, transaction isolation, pool sizes.
-- Broker partition/queue count, durability/acks, consumer prefetch, quotas.
-- Worker count, executor type, chunk size, grid size, retry/skip policies.
-- Storage throughput/latency, IOPS, fsync/object-store semantics.
-- Telemetry sampling/cardinality và overhead của exporters.
-- Volume và phân phối business keys như production.
-- JobRepository isolation và history growth.
-- Upstream/downstream rate limits, schema version và backpressure.
+- Java runtime/JVM flags, Spring Batch/Spring Boot versions, and real configs.
+- CPU cores, memory limits, container cgroups, and GC algorithm.
+- DB engine/version, schemas, indexes, transaction isolation, and pool sizes.
+- Broker partition/queue counts, durability/ACKs, consumer prefetch, and quotas.
+- Worker count, executor types, chunk size, grid size, and retry/skip policies.
+- Storage throughput/latency, IOPS, fsync, and object-store semantics.
+- Telemetry sampling, tag cardinality, and exporter overhead.
+- Production-like business key volumes and distributions.
+- `JobRepository` isolation and history growth.
+- Upstream/downstream rate limits, schema versions, and backpressure.
 
-### Isolation và dữ liệu an toàn
+### Isolation and Safe Data
 
-- Dùng test tenant/namespaces riêng; không để replay test gửi payment/email thật.
-- Nếu dùng production-shaped data, phải mask/minimize PII và tuân quyền dữ liệu.
-- Tắt/điều hướng external side effects sang sandbox đáng tin; vẫn đo latency gần production.
-- Không dùng production database nếu workload hoặc fault injection có thể gây mất dữ liệu/ảnh hưởng người dùng.
+- Use dedicated test tenants/namespaces; never let replay tests send real payments or emails.
+- If shaping data from production, mask/minimize PII and honor data access controls.
+- Route external side effects to reliable sandboxes while preserving production-like latency.
+- Never use a production database if load or fault injection could lose data or impact users.
 
-**Một bài soak 48 giờ trên laptop hoặc DB schema trống thường không đo cùng bottleneck** với 24 worker JVM và production PostgreSQL nhiều index/WAL.
+**A 48-hour soak on a laptop or empty schema rarely hits the same bottlenecks** as 24 worker JVMs against a production PostgreSQL with rich indexes and WAL pressure.
 
-## 8. Tài nguyên phải có budget toàn cluster
+## 8. Budget Resources Cluster-Wide
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~text
 Worker JVMs:                  8
@@ -182,107 +182,107 @@ TaskExecutor max threads/JVM: 12
 Hikari max pool/JVM:          16
 Manager pool:                 12
 Publisher pool:               10
-Database connection budget:  180 (sau khi trừ phần hệ thống khác)
+Database connection budget:  180 (after reserving for other systems)
 ~~~
 
-Chỉ riêng worker JDBC pool trần là `8 × 16 = 128` connections, chưa tính manager, publisher, admin, monitoring và DB internal overhead. Tổng dự kiến `128 + 12 + 10 = 150`, còn headroom danh nghĩa 30 **nếu tất cả pools cùng hướng tới một DB và các số trên là max**. Thực tế cần rà connection pool riêng cho JobRepository, transaction managers và bên thứ ba.
+Worker JDBC pools alone cap at `8 × 16 = 128` connections, excluding manager, publisher, admin, monitoring, and internal DB overhead. Expected max sum is `128 + 12 + 10 = 150`, leaving 30 nominal headroom **if all pools hit the same DB and those are hard maxes**. In practice, inspect separate pools for `JobRepository`, transaction managers, and third parties.
 
-### Tránh đánh giá một worker độc lập
+### Avoid Evaluating One Worker in Isolation
 
-Một worker chỉ dùng 60% heap và 20% CPU không có nghĩa scaling từ 8 lên 32 workers tuyến tính. DB locks, connection limits, broker quotas và I/O bandwidth là tài nguyên dùng chung.
+One worker using 60% heap and 20% CPU does not mean 8→32 workers scales linearly. DB locks, connection caps, broker quotas, and I/O bandwidth are shared constraints.
 
-**Budget quan trọng hơn một con số concurrency đẹp**. Đo sự thay đổi khi worker số 9, 10,... được bật, và rút lui khi useful throughput không còn tăng.
+**Cluster budgets matter more than pretty concurrency numbers.** Measure incremental gain as the 9th, 10th, ... worker joins, and pull back once useful throughput stops rising.
 
-## 9. Các điều kiện PASS/FAIL phải đặt trước khi chạy
+## 9. Lock PASS/FAIL Criteria Before Running
 
-Một bài soak không được tuyên bố thành công chỉ vì “không crash” hoặc vì cuối cùng job COMPLETED.
+Never declare a soak successful simply because "it didn't crash" or the job ended `COMPLETED`.
 
-Acceptance contract minh họa:
+Illustrative acceptance contract:
 
-| Tiêu chí | Ví dụ ngưỡng có thể đo | Điều kiện |
+| Criterion | Example Measurable Threshold | Condition |
 | --- | --- | --- |
-| Useful throughput | ≥ 8.000 unique commits/s trung bình steady | Theo contract và measurement method |
-| Window drift | Không giảm quá 10% từ baseline tới last stable hours | Loại fault window riêng |
-| Queue backlog | Không có xu hướng tăng khi `\lambda < \mu` | Đủ điều kiện steady |
-| p99 chunk latency | `p99 < 3s` ở workload baseline | Cùng bucket/histogram config |
-| Heap after GC | Không có positive drift vượt budget | Theo GC/heap class |
-| Non-heap/direct | Không tăng không giới hạn | Theo process/container |
-| JDBC active connections | Không stuck gần max pool liên tục | Trừ burst có giải thích |
-| Threads/FDs | Plateau sau warm-up | Không leak monotonic |
-| DB WAL/disk | Tốc độ tăng có retention/drain policy | Không hết disk |
-| JobRepository | Query/commit latency nằm budget | Với lịch sử lớn |
-| Business correctness | Missing/duplicate unintended = 0 | Reconciliation full scope |
-| Recovery | Restart, drain, publish trong SLO | Với fault window định nghĩa |
+| Useful throughput | ≥ 8,000 unique commits/s steady average | Per contract and measurement method |
+| Window drift | ≤ 10% drop from baseline to late stable hours | Excluding dedicated fault windows |
+| Queue backlog | Zero upward trend when `\lambda < \mu` | Under steady-state conditions |
+| p99 chunk latency | `p99 < 3s` at baseline workload | Identical bucket/histogram config |
+| Heap after GC | No positive drift exceeding budget | Per GC/heap class |
+| Non-heap/direct | Bounded, no unbounded climb | Per process/container |
+| JDBC active connections | Not pinned continuously at pool max | Aside from explained bursts |
+| Threads/FDs | Plateau post-warm-up | Zero monotonic leak |
+| DB WAL/disk | Growth bounded by retention/drain policy | No disk exhaustion |
+| `JobRepository` | Query/commit latency within budget | Under accumulated history |
+| Business correctness | Unintended missing/duplicates = 0 | Full-scope reconciliation |
+| Recovery | Restart, drain, publish within SLO | Within defined fault windows |
 
-**Mọi ngưỡng trên chỉ là ví dụ**. Chọn theo dữ liệu và SLAs thật; không dùng một SLA chung cho mọi batch service.
+**All thresholds above are examples.** Tailor to real data and SLAs rather than applying one template across every batch service.
 
-### Phải định nghĩa khoảng đo
+### Define Measurement Windows Explicitly
 
-Nếu mỗi 5 phút có một retry storm ngắn, mean throughput vẫn có thể cao. Hãy đo **windowed throughput** (ví dụ mỗi 1/5/15 phút), p95/p99, tail partition và tỷ lệ errors, không chỉ grand total toàn 24 giờ.
+If a brief retry storm hits every 5 minutes, overall mean throughput can still look high. Measure **windowed throughput** (e.g., 1/5/15-minute windows), p95/p99, partition tails, and error rates—never just a 24-hour grand total.
 
-## 10. Baseline trước soak: đo đúng và có chứng cứ
+## 10. Pre-Soak Baseline: Measure Accurately with Evidence
 
-Thực hiện một test ngắn ổn định trên **cùng phiên bản cấu hình** để chốt:
+Run a short stable test on the **exact same configuration** to lock down:
 
-- Throughput hữu ích và latency distribution.
-- CPU utilization theo JVM và toàn cluster.
-- Allocation rate, GC time, post-GC heap occupancy.
-- Direct/native memory, thread count, file descriptors.
-- Connection pool active/idle/pending và wait times.
-- DB query plans/latency/locks/WAL/checkpoint.
-- Broker send/confirm latency, queue/consumer lag.
-- Read/write IOPS, file output size/throughput.
-- JobRepository StepExecution create/update/commit latency.
-- Business input/output counts và reject/duplicate baseline.
+- Useful throughput and latency distributions.
+- Per-JVM and cluster-wide CPU utilization.
+- Allocation rate, GC time, and post-GC heap occupancy.
+- Direct/native memory, thread counts, and file descriptors.
+- Connection pool active/idle/pending counts and wait times.
+- DB query plans, latency, locks, WAL, and checkpoints.
+- Broker send/confirm latency and queue/consumer lag.
+- Read/write IOPS and output file sizes/throughput.
+- `JobRepository` `StepExecution` create/update/commit latency.
+- Business input/output counts and baseline reject/duplicate rates.
 
-Lưu **run manifest** gồm source commit, Java flags, Docker image digest, config values, test data identity, resource quotas, ngày giờ start/end, telemetry setup và dashboard links.
+Archive a **run manifest** recording source commit, Java flags, container image digest, config values, test dataset identity, resource quotas, start/end timestamps, telemetry setup, and dashboard links.
 
-### Vì sao cần baseline cùng môi trường?
+### Why Baselines Must Match Environments
 
-Soak chạy bản code mới trên DB nóng có metadata 6 tháng không thể so trực tiếp với baseline cũ trên DB sạch nếu không kiểm soát khác biệt. Cần **A/B hoặc trước–sau cùng profile**, lặp lại khi noise môi trường lớn.
+A soak running new code on a hot DB with 6 months of metadata cannot be compared directly against an old baseline on an empty DB without controlling differences. Use **A/B or matched before–after profiles**, repeating runs when environmental noise is high.
 
-## 11. Warm-up: JIT, caches và connection pool
+## 11. Warm-Up: JIT, Caches, and Connection Pools
 
-Warm-up làm các yếu tố sau thay đổi:
+Warm-up shifts several behaviors:
 
-- JVM JIT compilation và class loading.
-- Entity/SQL/prepared statement/DB plan caches.
-- HikariCP pool initialization và database connection establishment.
-- OS page cache, filesystem caches, broker page cache.
-- Spring bean initialization và Job/Step startup.
-- Compression/serialization library initialization.
+- JVM JIT compilation and class loading.
+- Entity, SQL, prepared-statement, and DB plan caches.
+- HikariCP pool initialization and DB connection setup.
+- OS page cache, filesystem caches, and broker page caches.
+- Spring bean initialization and Job/Step startup.
+- Compression and serialization library initialization.
 
-Nếu đo memory slope từ phút 0, quá trình load classes/caches ban đầu có thể bị hiểu nhầm là leak. Ngược lại, nếu bỏ qua warm-up hoàn toàn, bạn có thể bỏ lỡ **cache không có giới hạn** tăng theo mỗi JobInstance.
+Measuring memory slope from minute 0 can mistake initial class/cache loading for a leak. Conversely, skipping warm-up checks can miss an **unbounded cache** growing with every `JobInstance`.
 
-### Chọn thời điểm steady-state
+### Picking the Steady-State Start Mark
 
-Không chọn “phút thứ 30” bằng niềm tin. Hãy xem heap occupancy **sau những GC tương đương**, throughput window, connection count và cache hit rate đã tương đối ổn chưa. Ghi rõ thời điểm bắt đầu đo steady-state.
+Do not pick "minute 30" on faith. Check when heap occupancy **after comparable GCs**, windowed throughput, connection counts, and cache hit rates stabilize, and record that steady-state start mark explicitly.
 
-## 12. Hữu ích nhất: throughput không chỉ là số lần xử lý
+## 12. Useful Throughput ≠ Processing Attempt Counts
 
-Các hệ thống batch có thể báo:
+Batch systems often report:
 
-- `readCount` tăng.
-- `writeCount` tăng.
-- Broker `messages_consumed_total` tăng.
-- DB QPS cao.
-- Retry attempts cao.
+- Rising `readCount`.
+- Rising `writeCount`.
+- Rising broker `messages_consumed_total`.
+- High DB QPS.
+- High retry attempts.
 
-Nhưng **useful throughput** là số **business operations duy nhất đã commit thành công và qua reconciliation** trong đơn vị thời gian, theo contract.
+Yet **useful throughput** is **unique business operations successfully committed and reconciled** per unit time under contract.
 
-Ví dụ:
+Example:
 
 ~~~text
-Raw broker deliveries:  15,000 messages/s
-Duplicates/redelivery:  3,000 messages/s
+Raw broker deliveries:   15,000 messages/s
+Duplicates/redelivery:    3,000 messages/s
 Business records commit: 11,500 records/s
-Business validation fail: 500 records/s
-Useful throughput:      11,000 records/s
+Business validation fail:   500 records/s
+Useful throughput:       11,000 records/s
 ~~~
 
-Không tự suy `useful = writeCount` nếu một item tạo nhiều DB operations, dedup làm no-op hoặc writer có side effects ngoài transaction.
+Never assume `useful = writeCount` when one item produces multiple DB operations, deduplication no-ops occur, or writers trigger non-transactional side effects.
 
-### Công thức có điều kiện
+### Conditional Formula
 
 \[
 R_{\mathrm{useful}} =
@@ -290,92 +290,92 @@ R_{\mathrm{useful}} =
 {\Delta t_{\mathrm{steady}}}
 \]
 
-Dữ liệu tử số nên đến từ business ledger/reconciliation hoặc counters được thiết kế duplicate-safe. Nếu không có ledger, hãy ghi rõ **ước lượng** và giới hạn phương pháp.
+Numerator data should come from business ledgers/reconciliation or duplicate-safe counters. If no ledger exists, label figures explicitly as **estimates** with documented limitations.
 
-## 13. Backlog drift là một dấu hiệu soak thất bại
+## 13. Backlog Drift Signals a Failing Soak
 
-Giả sử producer phát `\lambda = 10.000` events/s, consumer xử lý bền vững `\mu = 9.500` unique events/s.
+Suppose a producer emits `\lambda = 10,000` events/s while consumers sustainably commit `\mu = 9,500` unique events/s:
 
 \[
-\Delta Q \approx (10.000 - 9.500)
-\times 3.600 = 1.800.000\ \text{events/giờ}
+\Delta Q \approx (10,000 - 9,500)
+\times 3,600 = 1,800,000\ \text{events/hour}
 \]
 
-Sau 24 giờ, backlog lý thuyết tăng khoảng **43,2 triệu events**, nếu rates giữ nguyên và không có drops/capacity limits. Một job có thể không crash nhưng pipeline **không sustainable**.
+Over 24 hours, theoretical backlog climbs by roughly **43.2 million events** if rates hold with zero drops or caps. The job hasn't crashed, yet the pipeline is **unsustainable**.
 
-### Ba hình dạng queue
+### Three Queue Shapes
 
 ~~~text
 A. Plateau:
-   backlog tăng trong warm-up rồi ổn định
-   → Có thể đạt steady state.
+   backlog rises during warm-up then flattens
+   → Likely reached steady state.
 
 B. Linear upward:
-   backlog tăng đều nhiều giờ
-   → Arrival > sustainable drain hoặc downstream chậm.
+   backlog climbs steadily for hours
+   → Arrival > sustainable drain or downstream degraded.
 
 C. Sawtooth:
-   backlog tăng trong peak rồi giảm ở off-peak
-   → Cần xét complete cycle và peak storage/SLA.
+   backlog grows at peak then drains off-peak
+   → Evaluate full cycle, peak storage, and SLAs.
 ~~~
 
-Đừng chỉ chụp queue length vào cuối bài soak, vì nếu cuối giờ là off-peak, có thể đã che mất peak-age vi phạm SLA. Theo dõi **oldest message age**, queue depth theo thời gian, retry/DLQ và delay của business output.
+Never inspect queue depth only at soak end: if the run ends off-peak, peak-hour SLA violations in `oldest message age` stay hidden. Track **oldest message age**, queue depth time series, retries/DLQs, and business output delay.
 
-**Một bài soak “không lỗi nhưng backlog tăng mãi” thường không đạt SLO vận hành**, trừ khi đây là thiết kế batch window có backlog được lập kế hoạch và drain đúng hạn.
+**A "zero-error soak with endlessly growing backlog" normally fails operational SLOs**, unless a batch window explicitly plans for queued peaks that drain on schedule.
 
-## 14. Heap leak: nhìn đường đáy sau GC, không chỉ peak
+## 14. Heap Leaks: Watch the Post-GC Floor, Not Only Peaks
 
-Trong một JVM khỏe mạnh, heap used có thể dao động dạng răng cưa khi objects được cấp phát rồi GC. Heap tăng trước một GC **không tự chứng minh memory leak**.
+In a healthy JVM, used heap forms a sawtooth as objects allocate and GC reclaims them. Climbing heap right before GC **does not prove a memory leak**.
 
 ~~~text
-Heap used (minh họa)
+Heap used (illustrative)
 
-Bình thường:      /|    /|    /|    /|
-                 / |   / |   / |   / |
-                /  |__/  |__/  |__/  |__
+Normal:          /|    /|    /|    /|
+                / |   / |   / |   / |
+               /  |__/  |__/  |__/  |__
 
-Nghi leak:       /|      /|       /|
+Suspect leak:    /|      /|       /|
                 / |     / |      / |
                /  |____/  |_____/  |____
-                 đáy tăng dần sau GC tương đương
+                 rising floor after comparable GCs
 ~~~
 
-### Cần đo gì?
+### What to Measure
 
-- `jvm.memory.used` và `jvm.memory.committed` theo memory pool.
-- Heap occupancy **sau những GC tương đương** trong nhiều thời điểm.
-- `jvm.gc.pause` count/total/latency distribution nếu instrument đúng.
-- Allocation rate và old-generation/live-set approximation.
-- Container RSS/working set, limit và OOMKill count.
-- Heap histogram/dump theo quy trình có quyền và an toàn dữ liệu.
+- `jvm.memory.used` and `jvm.memory.committed` per memory pool.
+- Heap occupancy **after comparable GCs** across multiple timestamps.
+- `jvm.gc.pause` count, total pause time, and latency distribution when properly instrumented.
+- Allocation rate and old-gen/live-set estimates.
+- Container RSS/working set, memory limit, and `OOMKill` counts.
+- Heap histograms/dumps via authorized, data-safe procedures.
 
-Không ép `System.gc()` giữa benchmark rồi coi như môi trường thực. Heap dump có thể STW, lớn và chứa PII; phải có ngân sách disk và kiểm soát truy cập.
+Never force `System.gc()` mid-benchmark and treat it as normal runtime behavior. Heap dumps can cause stop-the-world pauses, grow huge, and contain PII—budget disk space and restrict access.
 
-### Cache tăng có phải leak?
+### Is Growing Cache Always a Leak?
 
-Cache nạp hot keys rồi đạt plateau không hẳn leak. Nhưng cache tăng theo unique keys không có giới hạn vẫn khiến OOM nếu không có max size, TTL và eviction policy. Soak phải xác minh **khả năng bounded** sau nhiều business periods, không chỉ tìm unreachable references.
+A cache populating hot keys until reaching a plateau is not necessarily a leak. Yet a cache keyed by unbounded unique keys will still OOM without a max size, TTL, and eviction policy. Soaks must prove **boundedness** across multiple business periods rather than only hunting unreachable references.
 
-## 15. Định lượng xu hướng memory leak
+## 15. Quantifying Memory Leak Slopes
 
-Một cách ước lượng là lấy các điểm **post-GC comparable** hoặc windowed lows trong steady state:
+One way to estimate slope is taking **comparable post-GC** points or windowed lows in steady state:
 
 \[
 s=\frac{H_2-H_1}{t_2-t_1}
 \]
 
-`H` là bytes giữ lại sau GC, `t` là thời gian. Đơn vị `s` thường MiB/giờ.
+`H` is bytes retained post-GC and `t` is elapsed time, typically giving `s` in MiB/hour.
 
-Ví dụ:
+Example:
 
 ~~~text
-T =  2 giờ: post-GC live heap ≈ 1.8 GiB
-T =  8 giờ: post-GC live heap ≈ 2.1 GiB
-T = 14 giờ: post-GC live heap ≈ 2.4 GiB
+T =  2 hours: post-GC live heap ≈ 1.8 GiB
+T =  8 hours: post-GC live heap ≈ 2.1 GiB
+T = 14 hours: post-GC live heap ≈ 2.4 GiB
 
 Slope ≈ 0.05 GiB/h = 51.2 MiB/h
 ~~~
 
-Nếu headroom còn 1,5 GiB, ngoại suy thô:
+With 1.5 GiB headroom left, rough extrapolation yields:
 
 \[
 T_{\mathrm{headroom}}\approx
@@ -383,133 +383,133 @@ T_{\mathrm{headroom}}\approx
 {0.05\ \mathrm{GiB/hour}}=30\ \mathrm{hours}
 \]
 
-Đây là **ước tính minh họa, không phải dự báo chắc chắn**. GC algorithm, traffic mix, caches, batch cycle và native memory có thể làm slope thay đổi; kiểm tra nhiều windows và confidence/noise.
+This is an **illustrative estimate, not a deterministic forecast**. GC algorithms, traffic mixes, caches, batch cycles, and native memory shift slopes; check multiple windows alongside confidence and noise.
 
-### So sánh đúng
+### Fair Comparisons
 
-- Dùng cùng workload mix/worker count giữa các cửa sổ.
-- Không so heap trước GC với heap sau GC.
-- Nếu có periodic cleanup mỗi 6 giờ, chạy qua đủ chu kỳ.
-- Container có thể OOM trước Java heap max nếu không còn native headroom.
+- Keep workload mix and worker counts identical across compared windows.
+- Never compare pre-GC heap to post-GC heap.
+- If a periodic cleanup runs every 6 hours, span enough cycles.
+- Containers can `OOMKill` before hitting Java heap max if native headroom runs out.
 
-## 16. Non-heap, direct memory, metaspace và RSS
+## 16. Non-Heap, Direct Memory, Metaspace, and RSS
 
-Soak có thể fail dù biểu đồ heap ổn định. Nguồn native/non-heap:
+Soaks can fail even when Java heap charts look flat. Native/non-heap drivers include:
 
-- Metaspace, dynamic class loading và proxies.
-- Thread stacks khi thread count tăng.
-- Direct `ByteBuffer`, Netty/network buffers.
-- JNI, native compression/TLS và memory allocator.
-- Mapped files, native cache và JIT code cache.
-- OS/container accounting khác với Java heap.
+- Metaspace, dynamic class loading, and proxies.
+- Thread stacks as thread count climbs.
+- Direct `ByteBuffer`s, Netty/network buffers.
+- JNI, native compression/TLS, and native allocators.
+- Memory-mapped files, native caches, and JIT code cache.
+- OS/container memory accounting outside Java heap.
 
-| Resource | Nguồn quan sát |
+| Resource | Observation Source |
 | --- | --- |
-| Heap | MemoryPool MXBeans, Micrometer JVM meters |
-| Metaspace | JVM nonheap pools/class loading |
-| Direct buffers | `BufferPoolMXBean`/library metrics |
-| Native RSS | Process RSS/cgroup metrics |
-| Thread stacks | Live/peak thread count |
+| Heap | `MemoryPoolMXBean`, Micrometer JVM meters |
+| Metaspace | JVM non-heap pools / class-loading metrics |
+| Direct buffers | `BufferPoolMXBean` / library metrics |
+| Native RSS | Process RSS / cgroup metrics |
+| Thread stacks | Live / peak thread counts |
 | Container memory | Working set, memory limit, OOM events |
-| GC | Pause, CPU overhead, allocation |
+| GC | Pauses, CPU overhead, allocation rate |
 
-**`-Xmx=4GiB` trong container memory limit 4GiB có thể thiếu** chỗ cho native memory. Phải budget overhead, không kết luận “JVM leak” chỉ vì OOMKill trong khi heap used thấp.
+**`-Xmx=4GiB` inside a 4 GiB container limit can starve** native memory. Budget overhead explicitly rather than calling an `OOMKill` a "JVM leak" while Java heap used looks low.
 
-Nếu nghi native leak, dùng `jcmd VM.native_memory` khi Native Memory Tracking đã bật, process-level RSS và profiler phù hợp; công cụ profiler có overhead cần được ghi nhận trong báo cáo soak.
+If suspecting a native leak, use `jcmd VM.native_memory` with Native Memory Tracking enabled, process RSS, and an approved profiler—recording profiler overhead in the soak report.
 
-## 17. GC và tail latency tăng dần
+## 17. GC Pressure and Creeping Tail Latency
 
-GC tạo áp lực:
+GC hurts performance through:
 
-- Allocation rate cao khiến GC liên tục.
-- Live set lớn làm hoạt động GC nặng hơn.
-- Old-gen pressure hoặc concurrent GC CPU tăng.
-- Worker pause gây DB transaction latency, broker ack timeout hoặc queue backlog.
-- Mean throughput vẫn ổn trong khi p99 chunk latency vi phạm SLO.
+- High allocation rates triggering constant GC cycles.
+- Large live sets making each GC scan heavier.
+- Old-gen pressure or rising concurrent GC CPU.
+- Worker pauses causing DB transaction delays, broker ACK timeouts, or queue backlogs.
+- Mean throughput staying steady while p99 chunk latency breaches SLAs.
 
-Ví dụ giả định:
+Hypothetical progression:
 
 ~~~text
-Giờ 1:  p99 chunk 1.5 s, GC overhead  2%
-Giờ 8:  p99 chunk 2.0 s, GC overhead  4%
-Giờ 16: p99 chunk 4.5 s, GC overhead 12%
-Giờ 24: p99 chunk 9.0 s, GC overhead 21%
+Hour 1:  p99 chunk 1.5 s, GC overhead  2%
+Hour 8:  p99 chunk 2.0 s, GC overhead  4%
+Hour 16: p99 chunk 4.5 s, GC overhead 12%
+Hour 24: p99 chunk 9.0 s, GC overhead 21%
 ~~~
 
-Đừng khẳng định GC là root cause chỉ vì hai đồ thị tăng cùng lúc; DB/IO latency tăng cũng có thể làm objects sống lâu và heap căng.
+Never declare GC the root cause solely because two charts climb together; rising DB/IO latency also keeps objects alive longer and strains heap.
 
-Chẩn đoán:
+Diagnosis:
 
-1. So chunk p99 với GC pause, DB query/commit latency, broker ACK và CPU throttling cùng timeline.
-2. Xem allocation hotspots/caches.
-3. So post-GC heap và native RSS.
-4. Kiểm tra chunk size, reader/writer buffering và retry.
-5. Thực hiện controlled A/B, chỉ đổi một trục cấu hình mỗi lần.
+1. Align chunk p99, GC pauses, DB query/commit latency, broker ACKs, and CPU throttling on one timeline.
+2. Inspect allocation hotspots and caches.
+3. Compare post-GC heap against native RSS.
+4. Review chunk size, reader/writer buffering, and retries.
+5. Run controlled A/B tests changing one configuration axis at a time.
 
-Tăng `-Xmx` đơn thuần không giải quyết leak tiếp tục tăng theo thời gian.
+Simply bumping `-Xmx` does not cure an unbounded leak over time.
 
-## 18. Thread leak và executor queues qua nhiều JobInstances
+## 18. Thread Leaks and Executor Queues Across Many JobInstances
 
-Nguồn threads: `ThreadPoolTaskExecutor`, partition manager/worker, broker listeners, JDBC pool, scheduler, HTTP clients, async callbacks và exporters.
+Thread sources include `ThreadPoolTaskExecutor`, partition managers/workers, broker listeners, JDBC pools, schedulers, HTTP clients, async callbacks, and exporters.
 
-Nếu mỗi JobInstance tạo một executor mới không đóng, soak chạy 500 JobInstances có thể phát hiện thread leak mà long-running Step đơn lẻ bỏ qua.
+If each `JobInstance` creates an unclosed executor, a 500-`JobInstance` soak catches a thread leak that a single long-running Step misses completely.
 
-Theo dõi:
+Monitor:
 
-- Live threads, peak threads và states WAITING/BLOCKED/RUNNABLE.
-- Executor `activeCount`, `poolSize`, `queueSize`, rejected tasks.
-- Time-in-queue và thread dump có kiểm soát.
-- Number of open thread locals/MDC cleanup theo lifecycle.
-- Loại thread còn sống sau các JobInstances đã COMPLETED.
+- Live threads, peak threads, and `WAITING`/`BLOCKED`/`RUNNABLE` states.
+- Executor `activeCount`, `poolSize`, `queueSize`, and rejected tasks.
+- Time-in-queue and controlled thread dumps.
+- Open `ThreadLocal` / MDC cleanup across lifecycles.
+- Threads surviving after `JobInstances` reach `COMPLETED`.
 
-### Unbounded queue che overload
+### Unbounded Queues Mask Overload
 
-Một executor có 8 worker threads và queue không giới hạn dễ làm CPU nhìn ổn trong khi pending work tăng liên tục rồi heap cạn. Cần bounded queue/admission và theo dõi **queue age**, không chỉ active thread count.
+An executor with 8 worker threads and an unbounded queue can make CPU look calm while pending work grows endlessly until heap runs out. Enforce bounded queues/admission and watch **queue age**, not active thread count alone.
 
-Tăng max threads khi DB connection pool đã bão hòa có thể chỉ làm nhiều thread cùng **chờ connection** hơn.
+Raising max threads once the DB connection pool is saturated simply creates more threads **waiting for connections**.
 
-## 19. JDBC connection pool: active, idle, pending và timeouts
+## 19. JDBC Connection Pools: Active, Idle, Pending, and Timeouts
 
-Một leak chậm có thể chỉ lộ khi sau nhiều giờ pool hết chỗ.
+Slow leaks sometimes exhaust pools only after hours.
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `hikaricp.connections.active` | Connections đang được mượn |
-| `hikaricp.connections.idle` | Connections nhàn rỗi |
-| `hikaricp.connections.pending` | Threads chờ borrow |
+| `hikaricp.connections.active` | Connections currently borrowed |
+| `hikaricp.connections.idle` | Idle connections |
+| `hikaricp.connections.pending` | Threads waiting to borrow |
 | `hikaricp.connections.timeout` | Connection acquisition timeouts |
-| `hikaricp.connections.acquire` | Thời gian chờ lấy connection |
-| `hikaricp.connections.usage` | Thời gian giữ connection |
-| `hikaricp.connections.creation` | Latency tạo connection |
+| `hikaricp.connections.acquire` | Time spent waiting to acquire |
+| `hikaricp.connections.usage` | Time connections stay borrowed |
+| `hikaricp.connections.creation` | Connection creation latency |
 
-Tên metric/availability tùy HikariCP, Micrometer và exporter version; phải kiểm tra endpoint thực.
+Exact metric names and availability depend on HikariCP, Micrometer, and exporter versions—verify on live endpoints.
 
 ~~~text
 00:00 active=4,  idle=12, pending=0
 04:00 active=7,  idle=9,  pending=0
 12:00 active=13, idle=3,  pending=1
 18:00 active=16, idle=0,  pending=20
-19:00 connection acquisition timeout tăng
+19:00 connection acquisition timeouts climbing
 ~~~
 
-`active` tăng có thể do **query chậm giữ connection lâu**, không phải code quên close. So `usage` duration, DB wait events, transaction age và query plans để tách leak khỏi saturation.
+Rising `active` counts can stem from **slow queries holding connections longer**, not necessarily missing `close()` calls. Compare `usage` duration, DB wait events, transaction age, and query plans to tell leaks apart from saturation.
 
-Nếu 12 worker JVM, mỗi pool max 20, trần riêng workers đã là **240 connections**, chưa tính manager/JobRepository/publisher/monitoring. Soak phải đo **tổng cluster**, không chỉ một worker “healthy”.
+With 12 worker JVMs each capped at 20 connections, workers alone can request **240 connections**, excluding manager, `JobRepository`, publishers, and monitoring. Soaks must measure **cluster-wide totals**, not just one "healthy" worker.
 
-## 20. PostgreSQL: long transactions, locks, WAL và autovacuum
+## 20. PostgreSQL: Long Transactions, Locks, WAL, and Autovacuum
 
-Database là bottleneck tích lũy rất phổ biến:
+Databases are a very common source of cumulative soak degradation:
 
-- Long-running transactions giữ MVCC snapshots, ngăn cleanup.
-- Dead tuples/index bloat tăng sau hàng triệu UPDATE.
-- WAL growth vượt khả năng archive/replica drain.
-- Autovacuum không theo kịp.
-- Checkpoints/IOPS pressure làm commit latency tăng.
-- Hot-row locks tăng khi nhiều partitions cùng cập nhật.
-- Pool saturation kéo theo retry storm.
-- JobRepository metadata writes tranh DB I/O.
+- Long-running transactions pin MVCC snapshots, blocking cleanup.
+- Dead tuples and index bloat grow after millions of `UPDATE`s.
+- WAL generation outpaces archival or replica drain.
+- Autovacuum falls behind.
+- Checkpoints/IOPS pressure push commit latency higher.
+- Hot-row locks intensify when multiple partitions update shared keys.
+- Pool saturation triggers retry storms.
+- `JobRepository` metadata writes contend on DB I/O.
 
-### SQL read-only kiểm tra transaction ages
+### Read-Only SQL to Inspect Transaction Ages
 
 ~~~sql
 SELECT
@@ -524,9 +524,9 @@ GROUP BY state, wait_event_type, wait_event
 ORDER BY sessions DESC;
 ~~~
 
-`xact_start` có thể NULL; query là snapshot, cần lấy thành time series. Với quyền DB phù hợp, kiểm tra `pg_stat_database`, locks, WAL/archive/replication lag, query latency và autovacuum.
+`xact_start` may be `NULL`; this query is a point-in-time snapshot, so collect it as a time series. With proper DB privileges, also check `pg_stat_database`, locks, WAL/archive/replication lag, query latency, and autovacuum.
 
-### SQL xem thống kê dead tuples
+### SQL to Inspect Dead Tuple Estimates
 
 ~~~sql
 SELECT
@@ -543,11 +543,11 @@ WHERE relname IN (
 ORDER BY n_dead_tup DESC;
 ~~~
 
-Tên tables chỉ minh họa, có thể không đúng schema/prefix. `n_dead_tup` là **ước lượng thống kê**, không phải số đếm chính xác. Không chạy VACUUM FULL hoặc thao tác nguy hiểm trên production chỉ từ một đồ thị; cần DBA đánh giá.
+Table names are illustrative and may differ from your schema/prefixes. `n_dead_tup` is a **statistical estimate**, not an exact count. Never run `VACUUM FULL` or invasive maintenance in production solely off one chart without DBA review.
 
-## 21. Chunk size và transaction boundaries trong soak
+## 21. Chunk Size and Transaction Boundaries in Soaks
 
-Chunk size tác động đồng thời lên overhead commit, ItemStream checkpoint, DB lock hold time, số items buffering, chi phí rollback/retry, latency và khả năng graceful stop.
+Chunk size simultaneously affects commit overhead, `ItemStream` checkpoints, DB lock hold times, buffered item counts, rollback/retry cost, latency, and graceful shutdown responsiveness.
 
 ~~~mermaid
 flowchart LR
@@ -557,89 +557,89 @@ flowchart LR
     C --> S["Checkpoint + next chunk"]
 ~~~
 
-Sơ đồ là mô hình logic; commit metadata/business DB và writer buffering phụ thuộc JobRepository/transaction manager cùng cấu hình.
+This is a logical model; metadata/business DB commits and writer buffering depend on your `JobRepository`, transaction manager, and configuration.
 
-| Chunk size | Worker threads | Giả thuyết cần kiểm chứng |
+| Chunk Size | Worker Threads | Hypothesis to Test |
 | ---: | ---: | --- |
-| 100 | 4 | Commit overhead có lớn? |
-| 500 | 8 | Cân bằng throughput/heap? |
-| 1.000 | 8 | Retry và pool wait phù hợp? |
-| 2.000 | 16 | DB lock/p99 commit tăng? |
-| 5.000 | 16 | Buffer/rollback cost quá lớn? |
+| 100 | 4 | Is commit overhead high? |
+| 500 | 8 | Balanced throughput vs. heap? |
+| 1,000 | 8 | Are retries and pool waits acceptable? |
+| 2,000 | 16 | Do DB locks and p99 commit latency spike? |
+| 5,000 | 16 | Are buffer and rollback costs excessive? |
 
-Giá trị chỉ **minh họa**, không phải khuyến nghị chung. Với soak dài giờ, chunk lớn và UPDATE liên tục có thể trùng chu kỳ autovacuum/checkpoint của DB, làm latency drift khác benchmark 15 phút.
+Values are **illustrative**, not universal defaults. In multi-hour soaks, large chunks combined with continuous `UPDATE`s can collide with DB autovacuum/checkpoint cycles, producing latency drift invisible in 15-minute benchmarks.
 
-Không thay đồng thời chunk size, thread count, pool size và broker prefetch rồi kết luận nguyên nhân từ một số throughput.
+Never change chunk size, thread count, pool size, and broker prefetch together and attribute throughput changes to one knob.
 
-## 22. JobRepository metadata growth qua hàng nghìn executions
+## 22. JobRepository Metadata Growth Across Thousands of Executions
 
-Spring Batch lưu JobInstances, JobExecutions, StepExecutions và ExecutionContexts để quản lý restart/checkpoint. Với nhiều JobInstances nối tiếp:
+Spring Batch stores `JobInstances`, `JobExecutions`, `StepExecutions`, and `ExecutionContexts` for restarts and checkpoints. Across many sequential `JobInstances`:
 
-- Partitioning tạo hàng chục/hàng trăm StepExecutions mỗi job.
-- Large ExecutionContexts bị serialize/update thường xuyên.
-- Queries liệt kê history và tạo executions chậm dần.
-- Table/index bloat và WAL usage tăng.
-- Metadata DB pool cạnh tranh với business DB.
-- Retention chưa chốt có thể khiến disk đầy.
+- Partitioning spawns tens or hundreds of `StepExecutions` per job.
+- Oversized `ExecutionContexts` serialize and update repeatedly.
+- History listing and execution creation queries slow down gradually.
+- Table/index bloat and WAL volume climb.
+- Metadata DB pools contend with business DB workloads.
+- Unbounded retention can exhaust disk.
 
-Nếu một ngày chạy 200 job instances, mỗi job có 40 worker partitions:
+Running 200 job instances daily with 40 worker partitions each generates:
 
 \[
-200\times40=8.000\ \mathrm{StepExecutions/ngày}
+200\times40=8,000\ \mathrm{StepExecutions/day}
 \]
 
-Chưa gồm manager steps, restarts và những lần tạo StepExecution bổ sung.
+Excluding manager steps, restarts, and extra `StepExecution` attempts.
 
-### Cần quan sát
+### What to Watch
 
-- BATCH tables/index sizes trước/sau, growth per JobInstance.
+- `BATCH_*` table and index sizes before/after, and growth per `JobInstance`.
 - Checkpoint/metadata write p95/p99.
-- Query latency khi JobRepository có lịch sử lớn.
-- Restart từ snapshot/chunk checkpoint khi DB đã chứa nhiều metadata.
-- Cleanup không xóa state còn phục vụ restart/audit.
-- Number/size của serialized ExecutionContext entries.
+- Query latency once `JobRepository` holds deep history.
+- Restarts from snapshot/chunk checkpoints against a history-heavy DB.
+- Cleanup jobs never deleting state needed for active restarts or audits.
+- Count and byte size of serialized `ExecutionContext` entries.
 
-**Không lưu hàng triệu business IDs trong ExecutionContext.** Nếu có state lớn, cân nhắc pointer tới immutable manifest/partition metadata và business ledger theo contract; đừng xóa BATCH metadata thô để tạo biểu đồ đẹp.
+**Never store millions of business IDs inside `ExecutionContext`.** For large state, point to immutable manifests/partition metadata and business ledgers per contract—never crudely wipe `BATCH_*` tables just to make charts look fast.
 
-## 23. Remote partitioning: tail partition chi phối toàn job
+## 23. Remote Partitioning: Tail Partitions Dominate Overall Job Time
 
-Nếu 24 partitions được dispatch nhưng một partition có hot keys:
+If 24 partitions dispatch yet one holds hot keys:
 
 ~~~text
-P00–P20: 24–31 phút
-P21    : 45 phút
-P22    : 70 phút
-P23    : 245 phút
+P00–P20: 24–31 minutes
+P21    : 45 minutes
+P22    : 70 minutes
+P23    : 245 minutes
 ~~~
 
-Job hoàn thành theo **tail partition**, không theo median. Khi soak nhiều cycles, stragglers có thể chồng lên kỳ sau, giữ executor slots, DB locks hoặc correlation state.
+Job duration follows the **tail partition**, not the median. Across multi-cycle soaks, stragglers spill into the next cycle, pinning executor slots, DB locks, or correlation state.
 
-Đo:
+Measure:
 
-- Duration p50/p95/p99/max theo logical partition.
-- Outstanding partitions và oldest in-progress age.
-- Queue wait trước worker start.
+- Duration p50/p95/p99/max per logical partition.
+- Outstanding partitions and oldest in-progress age.
+- Queue wait before worker execution begins.
 - Per-partition read/write/retry/rollback counts.
-- Hot-key range, SQL waits, transaction duration.
-- Manager wait time sau worker cuối.
+- Hot-key ranges, SQL waits, and transaction durations.
+- Manager wait time after the final worker finishes.
 
-PartitionNames phải ổn định qua restart, không dùng hostname làm logical identity. Khi manager timeout, worker cũ vẫn có thể đang commit; không tự dispatch lại cùng partition khi ownership chưa rõ.
+`PartitionNames` must remain stable across restarts—never use hostnames as logical identities. When a manager times out, an old worker may still be committing; never re-dispatch the same partition until ownership is resolved.
 
-**Soak đúng phải kiểm tra source range và business correctness sau restart**, không chỉ tổng số StepExecutions COMPLETED.
+**A proper soak verifies source ranges and business correctness after restarts**, not just `StepExecutions` `COMPLETED` counts.
 
-## 24. Remote chunking: queue age, reply retention và prefetch
+## 24. Remote Chunking: Queue Age, Reply Retention, and Prefetch
 
-Remote chunking gửi chunk requests từ manager qua broker tới workers, sau đó nhận replies. Qua nhiều giờ có thể xảy ra:
+Remote chunking sends chunk requests from manager through a broker to workers and collects replies. Over hours, issues emerge:
 
-- Manager gửi nhanh hơn workers commit, request backlog tăng.
-- Prefetch lớn giữ nhiều chunks trong heap worker.
-- Reply aggregator giữ state mãi nếu reply không về.
-- Broker redelivery tăng vì timeout/GC pause.
-- DLQ/retry queues không có retention/alert đúng.
-- ACK trước DB commit làm mất effect, ACK sau commit có cửa sổ duplicate.
-- Excessive correlation headers tăng message memory overhead.
+- Manager emits faster than workers commit, inflating request backlog.
+- Large prefetch pins many chunks in worker heap.
+- Reply aggregators retain state indefinitely if replies go missing.
+- Broker redeliveries rise due to timeouts or GC pauses.
+- DLQ/retry queues lack proper retention or alerting.
+- ACKing before DB commit loses effects; ACKing after commit opens duplicate windows.
+- Bloated correlation headers add per-message memory overhead.
 
-Metrics gợi ý:
+Suggested metrics:
 
 ~~~text
 manager.chunk_sent_rate
@@ -652,13 +652,13 @@ worker.redelivery_count
 worker.db_commit_latency
 ~~~
 
-Các tên **không phải built-in**. Số chunk requests không bằng số business records; một chunk có thể chứa nhiều items.
+These names **are not built-ins**. Chunk request count does not equal business record count, as each chunk carries multiple items.
 
-Không tăng prefetch vô hạn để che broker queue vì backlog có thể chỉ chuyển từ broker sang JVM heap rồi gây OOM. Kiểm tra **total inflight chunks và memory per chunk**.
+Never raise prefetch indefinitely just to make the broker queue look empty, as that merely shifts backlog into worker JVM heap until OOM. Track **total in-flight chunks and memory per chunk**.
 
-## 25. Retry, skip và duplicate accounting xuyên restart
+## 25. Accounting for Retries, Skips, and Duplicates Across Restarts
 
-Một pipeline one-to-one có thể có bốn nhóm rời nhau:
+A one-to-one pipeline partitions inputs into four disjoint sets:
 
 \[
 N_\mathrm{input}
@@ -668,65 +668,65 @@ N_\mathrm{input}
 +N_\mathrm{duplicatesSuppressed}
 \]
 
-Và nếu mỗi accepted unique input tạo một output:
+And when each accepted unique input produces one output:
 
 \[
 N_\mathrm{outputExpected}=N_\mathrm{accepted}
 \]
 
-Các nhóm phải không giao nhau và bao phủ input; với one-to-many hoặc aggregation cần bất biến khác.
+These buckets must be mutually exclusive and exhaustive over inputs; one-to-many or aggregating pipelines define matching invariants.
 
-### Vì sao StepExecution counters chưa đủ?
+### Why `StepExecution` Counters Are Insufficient
 
-Item có thể được read/process/write lại khi rollback, restart hoặc redelivery. `readCount` và `writeCount` của các executions không mặc nhiên là **số unique business effects**. Đo stable business IDs/source versions, full output diff và idempotent ledger.
+Items can be re-read, re-processed, and re-written across rollbacks, restarts, and redeliveries. Execution `readCount` and `writeCount` do not automatically equal **unique business effects**. Verify via stable business IDs, source versions, full output diffs, and idempotent ledgers.
 
-Soak cần:
+Soaks must track:
 
-- Attempts/s, retries/s và unique committed records/s.
-- Skip/reject/duplicate suppression theo phase.
-- DLQ age/count và poison events.
-- Missing/extra/mismatched business keys = 0 nếu contract bắt buộc.
-- Kiểm tra không nhân đôi external API/event/file effects sau restart.
-- Không bỏ data silently để đạt throughput mục tiêu.
+- Attempts/s, retries/s, and unique committed records/s.
+- Skips, rejects, and duplicate suppressions per phase.
+- DLQ age/counts and poison events.
+- Missing, extra, or mismatched business keys = 0 when contractually required.
+- Zero duplicate external API/event/file effects after restarts.
+- Never silently dropping data to hit target throughput.
 
-## 26. File/object storage và temp disk fill-up
+## 26. File/Object Storage and Temp Disk Exhaustion
 
-File workers sử dụng descriptors, buffers, compression state, temp files, multipart uploads, staging attempts, manifests và IOPS. Soak có thể hết disk vì logs, temp spill, failed attempts hoặc object requests bị throttled dù heap/CPU còn khỏe.
+File workers consume file descriptors, buffers, compression state, temp files, multipart uploads, staging attempts, manifests, and IOPS. Soaks can run out of disk from logs, sort/merge spills, failed attempts, or throttled object uploads even while CPU and heap look healthy.
 
-| Resource | Chỉ số theo dõi |
+| Resource | Signal to Monitor |
 | --- | --- |
-| Free disk/inodes | Còn chỗ cho temp/retry? |
-| Open file descriptors | Có file/socket leak? |
-| Temp directory bytes | External sort/merge spill tăng? |
-| Orphan staging attempts | Cleanup có bỏ sót? |
-| Object store latency/errors | Upload requests có bị throttle? |
-| Output validated/published | Có partial dataset bị lộ? |
-| Merge backlog/age | Publication trễ vì merge? |
+| Free disk / inodes | Enough space for temp spills and retries? |
+| Open file descriptors | Any file or socket leaks? |
+| Temp directory bytes | Growing external sort/merge spills? |
+| Orphaned staging attempts | Cleanup missing failed runs? |
+| Object store latency / errors | Are upload calls getting throttled? |
+| Validated / published output | Any partial dataset exposed prematurely? |
+| Merge backlog / age | Is publication lagging behind merges? |
 
-**Không xóa staging theo tuổi mù quáng**: JobInstance có thể đang cần file để restart/đối soát, audit có thể giữ failed attempts. Cleanup phải dựa vào run state + retention policy.
+**Never purge staging directories blindly by age:** an active `JobInstance` may need files for restart/reconciliation, and audits may retain failed attempts. Base cleanup on run state plus retention policy.
 
-## 27. Backlog trong heap khác memory reference leak
+## 27. Heap Backlog vs. Memory Reference Leaks
 
-Nếu `arrival rate > processing rate`, objects ở executor/consumer queue sống lâu hơn và heap tăng theo backlog dù code không tạo reference leak.
+When `arrival rate > processing rate`, objects in executor/consumer queues live longer and heap climbs with backlog even without any code reference leak.
 
-Chẩn đoán:
+Diagnosis:
 
-1. So queue depth/age và post-GC heap trên cùng timeline.
-2. Trong môi trường test, giảm/pause producer có kiểm soát.
-3. Chờ queue drain; quan sát live heap có trở về plateau không.
-4. Nếu queue rỗng nhưng heap tiếp tục tăng qua nhiều JobInstances, điều tra caches/ThreadLocal/listeners.
-5. Dùng heap histogram/profiler được phê duyệt để tìm retention roots.
-6. Không giảm queue bằng cách drop messages âm thầm rồi tuyên bố PASS.
+1. Plot queue depth/age alongside post-GC heap on the same timeline.
+2. In the test environment, pause or throttle the producer cleanly.
+3. Let queues drain; observe whether live heap returns to its plateau.
+4. If queues empty while heap keeps climbing across `JobInstances`, inspect caches, `ThreadLocal`s, and listeners.
+5. Use an approved heap histogram/profiler to trace retention roots.
+6. Never clear queues by silently dropping messages and claim PASS.
 
-Các nguyên nhân tích lũy phổ biến: `Future` callbacks giữ payload, reply correlation groups không expire, listener maps không cleanup, `ThreadLocal` chưa remove, ResultSet/HTTP response/file stream chưa close, exceptions chứa payload lớn hoặc retry queue vô hạn.
+Common accumulation causes: `Future` callbacks retaining payloads, non-expiring reply correlation groups, uncleaned listener maps, uncleared `ThreadLocal`s, unclosed `ResultSet`/HTTP response/file streams, exceptions holding large payloads, and unbounded retry queues.
 
-**Một phép thử “không còn queue” chỉ thành công nếu business counts và DLQ contract vẫn đúng**, không phải vì đã vứt bỏ work.
+**A "zero-queue" test passes only when business counts and DLQ contracts still hold**, not because work was discarded.
 
-## 28. Micrometer/Actuator: thu thập dữ liệu đúng phạm vi
+## 28. Micrometer/Actuator: Scoped Collection Without Overhead
 
-Spring Boot Actuator và Micrometer có thể cung cấp JVM memory/GC, process/system metrics, HikariCP, application metrics; Spring Batch có observations/metrics tùy version và integration.
+Spring Boot Actuator and Micrometer expose JVM memory/GC, process/system metrics, HikariCP, and application metrics; Spring Batch adds observations/metrics depending on version and integration.
 
-Ví dụ cấu hình Spring Boot properties:
+Example Spring Boot properties:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,info,metrics,prometheus
@@ -734,19 +734,19 @@ management.metrics.tags.application=spring-batch-soak
 management.tracing.sampling.probability=0.1
 ~~~
 
-Đây chỉ là **minh họa, chưa có security configuration**:
+This is **illustrative only and omits security configuration**:
 
-- Endpoint Prometheus cần registry phù hợp; không mở Actuator public.
-- Sampling 0.1 là giả định, không phải mặc định an toàn/tối ưu.
-- Đo overhead của logs/tracing/profiling và lưu telemetry configuration trong test manifest.
-- Kiểm tra actual metric names/tag formats từ endpoint thay vì suy đoán theo ví dụ.
-- Không đưa dynamic business IDs, `jobExecutionId` hay mọi `partitionName` vào metric labels high-cardinality.
+- Prometheus endpoints need the matching registry; never expose Actuator publicly.
+- `0.1` sampling is hypothetical, not a safe/optimal default.
+- Measure log/tracing/profiling overhead and document telemetry settings in the test manifest.
+- Check actual exported metric names and tag formats on endpoints rather than guessing from examples.
+- Never put dynamic business IDs, `jobExecutionId`, or every `partitionName` into high-cardinality metric tags.
 
-**JVM metrics không chứng minh business correctness**. Cần metrics `unique_committed` cùng business ledger và output reconciliation.
+**JVM metrics never prove business correctness.** Pair `unique_committed` metrics with business ledgers and output reconciliation.
 
-## 29. Java: đo thời gian callback chunk bằng Micrometer
+## 29. Java: Measuring Chunk Callback Duration with Micrometer
 
-Ví dụ Java 17, Spring Batch 5.x; dùng `ThreadLocal` để không ghi đè thời điểm bắt đầu khi nhiều chunk threads chạy song song.
+Java 17 / Spring Batch 5.x example using `ThreadLocal` so concurrent chunk threads don't overwrite each other's start times.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -804,27 +804,27 @@ public final class ChunkDurationMetrics
 }
 ~~~
 
-### Giới hạn của ví dụ
+### Example Limitations
 
-- Listener đo callback elapsed time, không tách cụ thể reader/processor/writer, queue wait, broker ACK.
-- Process bị SIGKILL/OOMKill có thể không chạy callback lỗi; Timer không thể là business completion ledger.
-- `ThreadLocal.remove()` giúp ngăn giữ reference trên executor threads được reuse.
-- Khi Step bị stop, cần xác minh callback behavior trong integration test tương thích version.
-- `System.nanoTime()` dùng đo duration, không thay `Instant` timestamp của audit event.
-- Nếu framework đã expose meter tương tự, tránh đặt tên trùng/double counting.
-- Metric tags ví dụ chỉ `outcome` low-cardinality; không gắn `businessKey` hoặc `JobExecutionId` mỗi lần.
+- The listener times callback elapsed duration without splitting reader/processor/writer, queue wait, or broker ACKs.
+- Processes killed by `SIGKILL`/`OOMKill` skip error callbacks; a `Timer` cannot act as a business completion ledger.
+- `ThreadLocal.remove()` prevents retaining references across reused executor threads.
+- When a Step is stopped, verify callback behavior in a version-matched integration test.
+- `System.nanoTime()` measures durations only—never substitute it for `Instant` audit timestamps.
+- If the framework already exports a similar meter, avoid name collisions or double counting.
+- Tags here use only low-cardinality `outcome`; never attach per-run `businessKey` or `JobExecutionId`.
 
-## 30. Histogram và p99: không trung bình hóa percentiles
+## 30. Histograms and p99: Never Average Percentiles
 
-Mean chunk latency có thể tốt trong khi một số chunks bị DB lock 20 giây. Nên có p95/p99 từ histogram với buckets phù hợp.
+Mean chunk latency can look healthy even while select chunks hit 20-second DB locks. Collect p95/p99 from histograms with proper buckets.
 
-- Histogram buckets xác định độ chính xác của estimated p99.
-- Không lấy trung bình p99 của từng worker làm p99 toàn cluster.
-- Tổng hợp histogram bucket counters đúng rồi mới tính quantile.
-- Với ít mẫu trong một window, p99 không ổn định; phải kèm sample count.
-- So run A/B bằng cùng latency buckets, sampling và workload profile.
+- Histogram buckets determine estimated p99 accuracy.
+- Never average per-worker p99 values to produce cluster p99.
+- Aggregate histogram bucket counters properly before computing quantiles.
+- Windows with few samples produce noisy p99 estimates; always show sample counts.
+- Compare A/B runs using identical latency buckets, sampling, and workload profiles.
 
-PromQL minh họa nếu exporter thật có histogram metric tương ứng:
+Illustrative PromQL when an exporter exposes matching histogram metrics:
 
 ~~~promql
 histogram_quantile(
@@ -835,51 +835,51 @@ histogram_quantile(
 )
 ~~~
 
-`Timer` Micrometer cần distribution histogram configuration phù hợp mới có bucket series để query. **Tên metric này chỉ minh họa**, kiểm tra trực tiếp registry output thực tế.
+Micrometer `Timer` needs distribution histogram configuration enabled to emit bucket series. **This metric name is illustrative only**—inspect your actual registry output directly.
 
-## 31. Báo cáo soak phải có time series đồng bộ
+## 31. Soak Reports Require Synchronized Time Series
 
-Một dashboard cần:
+Dashboards should align:
 
-- Useful throughput theo 1/5/15-minute windows.
-- p50/p95/p99 chunk/step/partition durations.
-- Post-GC heap, allocation rate, GC pauses và CPU overhead.
-- Container RSS, memory limit, OOM/restarts, CPU throttling.
-- Thread count, executor queue depth/age, rejected tasks.
+- Useful throughput across 1/5/15-minute windows.
+- p50/p95/p99 chunk, step, and partition durations.
+- Post-GC heap, allocation rate, GC pauses, and CPU overhead.
+- Container RSS, memory limit, OOM/restarts, and CPU throttling.
+- Thread counts, executor queue depth/age, and rejected tasks.
 - HikariCP active/pending/timeout/connection usage.
-- DB transaction age, lock waits, query/commit latency, WAL và autovacuum.
-- JobRepository metadata size và checkpoint/write latency.
-- Broker request/reply queue age/depth, redelivery, DLQ.
-- File descriptor count, staging/temp disk, object-store latency.
-- Business reconciliation counts và publication state.
-- Timeline markers cho autoscaling, deploy, backup và fault injections.
+- DB transaction age, lock waits, query/commit latency, WAL, and autovacuum.
+- `JobRepository` metadata size and checkpoint/write latency.
+- Broker request/reply queue age/depth, redeliveries, and DLQs.
+- File descriptor counts, staging/temp disk usage, and object-store latency.
+- Business reconciliation counts and publication state.
+- Timeline markers for autoscaling, deploys, backups, and fault injections.
 
-**Cùng timeline giúp tìm causal chain.** Ví dụ DB locks tăng 10:00, chunk p99 tăng 10:05, broker queue tăng 10:10 và heap tăng 10:20. Chỉ nhìn heap 10:20 có thể kết luận nhầm memory leak.
+**A shared timeline reveals causal chains.** For example, DB locks rise at 10:00, chunk p99 spikes at 10:05, broker queues back up at 10:10, and heap grows at 10:20. Looking at heap alone at 10:20 could misdiagnose a memory leak.
 
-## 32. Load generator và instrumentation cũng tiêu tài nguyên
+## 32. Load Generators and Instrumentation Consume Resources Too
 
-Generator chạy chung node worker có thể giành CPU/network và tạo bottleneck giả. Logs từng item, tracing 100% và profiler liên tục có thể làm hệ thống chậm hơn production.
+Running a generator on worker nodes can steal CPU/network and create artificial bottlenecks. Per-item logging, 100% tracing, and continuous profiling can slow the system far below production speeds.
 
-Các biện pháp:
+Safeguards:
 
-1. Tách generator khỏi worker nếu kiến trúc production tách.
-2. Đo target arrival rate vs actual delivered rate.
-3. Đo CPU/network/disk và lỗi của generator riêng.
-4. Benchmark overhead của tracing/logs/profiling.
-5. Dùng sampling low-overhead và low-cardinality labels.
-6. Không log payload/PII từng record.
-7. Profiling nặng chỉ bật ở windows có kế hoạch và quyền.
-8. Lưu gaps/failed scrapes của metrics backend, không coi missing metrics là zero.
+1. Separate generators from workers whenever production separates them.
+2. Measure target arrival rate vs. actual delivered rate.
+3. Track generator CPU, network, disk, and errors separately.
+4. Benchmark tracing, logging, and profiling overhead.
+5. Use low-overhead sampling and low-cardinality labels.
+6. Never log per-record payloads or PII.
+7. Enable heavy profiling strictly in planned, authorized windows.
+8. Record metric backend gaps and failed scrapes—never treat missing metrics as zero.
 
-**Nếu generator phát được 7.000/s dù mục tiêu 10.000/s, kết quả PASS ở 7.000/s không chứng minh hệ thống xử lý nổi 10.000/s.**
+**If a generator aimed at 10,000/s only delivers 7,000/s, passing at 7,000/s does not prove 10,000/s capacity.**
 
-## 33. Clean soak và recovery soak nên báo cáo riêng
+## 33. Report Clean Soaks and Recovery Soaks Separately
 
-**Clean soak:** workload đại diện, không cố ý làm chết dependency; tập trung phát hiện slow leak, backlog, GC/DB drift và throughput degradation.
+**Clean soak:** representative workload with no intentional dependency kills; focuses on slow leaks, backlogs, GC/DB drift, and throughput decay.
 
-**Recovery soak:** inject có kiểm soát (kill worker, broker disconnect, DB outage, pod restart) và kiểm tra MTTR, queue drain, checkpoint, duplicate prevention và state cleanup.
+**Recovery soak:** controlled fault injections (worker kill, broker disconnect, DB outage, pod restart) testing MTTR, queue drainage, checkpoints, duplicate prevention, and state cleanup.
 
-Ví dụ lịch:
+Example schedule:
 
 ~~~text
 H+00:00   Warm-up begins
@@ -894,84 +894,84 @@ H+22:00   Restart manager with ownership check
 H+24:00   Stop arrivals, drain queues, reconcile
 ~~~
 
-Đây là **kịch bản phòng thử nghiệm**, không áp dụng trực tiếp vào production.
+This is a **lab schedule**, never to be run directly against production.
 
-Khi có fault windows, không chấm cùng ngưỡng steady throughput cho chính thời điểm dependency down; cần **recovery acceptance riêng**. Sau broker recovery, backlog phải drain theo deadline, resources về plateau và data reconciliation PASS.
+When fault windows exist, never enforce steady-state throughput thresholds right while a dependency is down; define **separate recovery acceptance criteria**. After broker recovery, backlog must drain within deadline, resources must settle back to plateaus, and data reconciliation must PASS.
 
-## 34. Restart sau nhiều giờ: checkpoint và business idempotency
+## 34. Multi-Hour Restarts: Checkpoints and Business Idempotency
 
-Một worker có thể chết **sau DB business commit nhưng trước khi JobRepository checkpoint được cập nhật**, nếu các resources không nằm trong cùng transaction atomic:
+A worker can die **after the business DB commits yet before `JobRepository` updates its checkpoint** when resources aren't bound in one atomic transaction:
 
 ~~~text
-Chunk C100 đã COMMIT business state
-Worker JVM chết trước metadata checkpoint
-Restart cùng JobInstance đọc lại C100
-Writer có thể được gọi lại
+Chunk C100 committed business state
+Worker JVM died before metadata checkpoint
+Restart on the same JobInstance re-reads C100
+Writer may be invoked again
 ~~~
 
-Đối soát sau restart cần chứng minh:
+Post-restart reconciliation must prove:
 
-- `JobInstance` và identifying JobParameters không bị đổi.
-- Input source snapshot/version và partition ranges giữ nguyên.
-- `ExecutionContext`/`ItemStream` checkpoint khôi phục đúng.
-- Business event ID ổn định, unique constraint/version guard hoặc ledger ngăn duplicate.
-- Remote worker cũ không còn xử lý cùng partition khi worker mới bắt đầu.
-- File writer không append partial attempt vào final file.
-- Outbox/consumer inbox bảo vệ các message redeliver.
-- Không silent skip business records khi retry budget exhausted.
+- `JobInstance` and identifying `JobParameters` stayed unchanged.
+- Input source snapshots/versions and partition ranges stayed intact.
+- `ExecutionContext`/`ItemStream` checkpoints restored properly.
+- Stable business event IDs, unique constraints/version guards, or ledgers prevented duplicates.
+- Old remote workers stopped touching the partition before new workers started.
+- File writers never appended partial failed attempts into final files.
+- Outbox/consumer inboxes protected against redelivered messages.
+- Business records were never silently skipped when retry budgets ran out.
 
-**JobExecution COMPLETED sau restart chưa chứng minh không missing/duplicate.** Phải kiểm tra business ledger, source inventory, output manifest và external effects.
+**A `JobExecution COMPLETED` status after restart does not prove zero missing or duplicate records.** Verify business ledgers, source inventories, output manifests, and external effects.
 
-## 35. Ma trận fault injection dài giờ
+## 35. Long-Running Fault Injection Matrix
 
-| Fault | Kỳ vọng framework/resource | Bằng chứng data correctness |
+| Fault | Framework / Resource Expectation | Data Correctness Evidence |
 | --- | --- | --- |
-| Kill worker trước chunk commit | Rollback/retry theo policy | Không mất/nhân business effect |
-| Kill worker sau business commit | Metadata có thể stale | Replay idempotent |
-| Manager timeout trước worker reply | Worker có thể còn chạy | Không dispatch trùng owner |
-| Broker publish ACK unknown | Có thể redelivery | Consumer dedup |
-| Broker down ngắn | Backlog tăng theo policy | Drain trong SLO |
-| DB pool exhausted | Bounded backpressure | Không retry storm/silent skips |
-| WAL/archive lag | Disk/replica lag tăng | Alert và resource policy |
-| Object upload timeout | Partial staging object | Manifest gate chặn publish |
-| JobRepository outage | Checkpoint/metadata fail | Reconcile DB vs metadata |
-| Worker OOMKill | Pod/JVM restarted | State cleanup và idempotency |
-| Pause producer | Queue drain | Post-GC heap về plateau |
-| GC pause dài | Chunk p99/timeout tăng | Redelivery xử lý đúng |
-| API downstream chậm | Pending work tăng có budget | Không unbounded queue |
-| Cleanup chạy đồng thời | Old attempts được xử lý theo policy | Không xóa restart evidence |
+| Kill worker before chunk commit | Rollback/retry per policy | Zero lost or duplicated business effects |
+| Kill worker after business commit | Metadata may be stale | Idempotent replay |
+| Manager timeout before worker reply | Worker may still be running | Never dispatch duplicate owners |
+| Broker publish ACK unknown | Possible redelivery | Consumer deduplication |
+| Brief broker outage | Backlog builds per policy | Drains within SLO |
+| DB pool exhausted | Bounded backpressure | Zero retry storms or silent skips |
+| WAL/archive lag | Disk/replica lag grows | Alerting and resource guardrails |
+| Object upload timeout | Partial staging object | Manifest gate blocks publication |
+| `JobRepository` outage | Checkpoint/metadata failure | Reconcile DB vs. metadata |
+| Worker `OOMKill` | Pod/JVM restarted | State cleanup and idempotency |
+| Pause producer | Queue drains | Post-GC heap returns to plateau |
+| Long GC pause | Chunk p99/timeouts spike | Redeliveries handled safely |
+| Slow downstream API | Pending work stays budgeted | No unbounded queues |
+| Concurrent cleanup | Old attempts purged per policy | Restart evidence preserved |
 
-**Không coi recovery PASS chỉ vì pods lại READY**. Kết quả phải bao gồm JobRepository, business effects, backlog drained và output publication/side effects đúng.
+**Never treat recovery as PASS solely because pods turned `READY` again.** Verification must cover `JobRepository`, business effects, drained backlogs, and accurate output publication/side effects.
 
-### Fault injection phải có điểm dừng rõ
+### Fault Injections Need Explicit Boundaries
 
-Mỗi fault nên có `injectedAt`, `recoveredAt`, `expectedImpact`, `maxDrainTime` và `reconciliationScope`. Nếu fault làm mất khả năng quan sát, nên fail test và giữ artifacts để điều tra, không ghi success ước đoán.
+Each fault should log `injectedAt`, `recoveredAt`, `expectedImpact`, `maxDrainTime`, and `reconciliationScope`. If a fault blinds observability, fail the test and keep artifacts for investigation rather than assuming a pass.
 
-## 36. Tính thời gian xả backlog sau outage
+## 36. Calculating Post-Outage Backlog Drain Time
 
-Giả sử broker phục hồi với backlog `B_0=3.600.000` events. Producer tiếp tục phát `\lambda=8.000` events/s, workers xử lý hữu ích `\mu=12.000` events/s.
+Suppose the broker recovers with backlog `B_0 = 3,600,000` events. The producer continues emitting `\lambda = 8,000` events/s while workers process `\mu = 12,000` useful events/s:
 
 \[
-R_\mathrm{drain}=\mu-\lambda=4.000\ \mathrm{events/s}
+R_\mathrm{drain}=\mu-\lambda=4,000\ \mathrm{events/s}
 \]
 
 \[
 T_\mathrm{drain}\approx\frac{B_0}{\mu-\lambda}
-=\frac{3.600.000}{4.000}=900\ \mathrm{s}
-=15\ \mathrm{phút}
+=\frac{3,600,000}{4,000}=900\ \mathrm{s}
+=15\ \mathrm{minutes}
 \]
 
-Đây là **ước lượng khi rates ổn định**, không có poison messages và capacity không suy giảm theo backlog. Nếu `\mu\leq\lambda` thì backlog không thể drain dưới rates đó; phải tăng sustainable throughput hoặc giảm arrival.
+This is an **estimate under steady rates** with zero poison messages and no backlog-induced capacity loss. If `\mu \leq \lambda`, backlog never drains at those rates—raise sustainable throughput or throttle arrivals.
 
-### Đo thực tế
+### Measure Actual Drain
 
-Đo oldest message age, queue depth, unique committed/s và DLQ. Khi backlog lớn, DB hot rows hoặc container memory/GC có thể làm `\mu` giảm, khiến thời gian thực vượt dự báo.
+Monitor oldest message age, queue depth, unique commits/s, and DLQs. Under deep backlogs, DB hot rows or container memory/GC can drag `\mu` down, pushing actual drain time past forecasts.
 
-Một soak hồi phục thành công cần **đạt ngưỡng drain time và business integrity**, không chỉ xử lý được vài triệu deliveries.
+A recovery soak succeeds only by **meeting drain time targets and business integrity**, not merely racking up millions of deliveries.
 
-## 37. Chạy chuỗi nhiều JobInstances để tìm lifecycle leak
+## 37. Running Sequential JobInstances to Catch Lifecycle Leaks
 
-Một JobInstance 24 giờ có thể không phát hiện lỗi mỗi job tạo một executor/client/cache mới không đóng. Với công việc sản xuất chạy 30 phút mỗi giờ, nên mô phỏng chuỗi D1..D500:
+A single 24-hour `JobInstance` can miss bugs where each job opens an unclosed executor, client, or cache. For production jobs running 30 minutes every hour, simulate sequence `D1..D500`:
 
 ~~~text
 Cycle 001: launch D001 -> complete -> validate
@@ -980,35 +980,35 @@ Cycle 002: launch D002 -> complete -> validate
 Cycle 500: launch D500 -> complete -> validate
 ~~~
 
-Sau mỗi cycle, lấy metrics ở **điểm đồng dạng** (ví dụ sau khi Step close, checkpoint completed và cleanup đã chạy):
+After each cycle, sample metrics at **identical lifecycle points** (e.g., after Step close, checkpoint commit, and cleanup):
 
-- Heap post-GC và native RSS.
-- Thread/FD count.
+- Post-GC heap and native RSS.
+- Thread and FD counts.
 - DB pool active/idle/pending.
-- Broker consumers/producers, open channels.
-- Temp disk/staging artifacts.
-- JobRepository table/index size và query latency.
-- Number of unique Micrometer time series.
+- Broker consumers/producers and open channels.
+- Temp disk and staging artifacts.
+- `JobRepository` table/index sizes and query latency.
+- Unique Micrometer time-series count.
 
-Nếu thread count tăng 2 sau mỗi job, 500 cycles làm tăng khoảng 1.000 threads; dù mỗi JobExecution COMPLETED, system **không sustainable**.
+Leaking 2 threads per job adds roughly 1,000 threads over 500 cycles; even if every `JobExecution` finishes `COMPLETED`, the system is **unsustainable**.
 
-### Tránh leak do telemetry
+### Avoid Telemetry Leaks
 
-Nếu tạo meter tag `jobExecutionId` cho mỗi job, cardinality tăng theo 500 cycles. Đây là leak trong **observability design**, không nhất thiết do business code; phải giám sát cả metrics registry/exporter memory.
+Minting a `jobExecutionId` meter tag per job grows cardinality across all 500 cycles. That is an **observability design leak**, not necessarily a business code bug—monitor metrics registry and exporter memory too.
 
-## 38. Stop/restart lặp lại: kiểm thử state cleanup
+## 38. Repeated Stop/Restarts: Testing State Cleanup
 
-Một số lỗi chỉ xảy ra khi lifecycle bị ngắt:
+Some bugs surface only when lifecycles are interrupted:
 
-- Worker stop/restart nhiều lần.
-- Broker consumer reconnect/rebalance.
-- ItemStream reader/writer open/close lại.
-- Partition manager timeout và remote workers đổi owner.
-- Scheduler job rollover khi kỳ trước chưa xong.
-- JDBC connection invalidation/refresh.
-- Cleanup task và checkpoint race.
+- Repeated worker stop/restarts.
+- Broker consumer reconnects and rebalances.
+- `ItemStream` reader/writer reopen/close cycles.
+- Partition manager timeouts and remote worker ownership handoffs.
+- Scheduler rollovers when the prior period is still running.
+- JDBC connection invalidation and refresh.
+- Cleanup tasks racing with checkpoints.
 
-Ví dụ kịch bản:
+Example sequence:
 
 ~~~text
 Run D1: COMPLETE
@@ -1018,42 +1018,42 @@ Run D4: broker reconnect + worker replacement -> COMPLETE
 Run D5: overlapping period policy tested -> COMPLETE
 ~~~
 
-Theo dõi old/new JobExecution IDs, cùng JobInstance identity, source snapshot và business key/version diff. **Không thêm identifying run.id ngẫu nhiên** để ép launch; đó là new JobInstance, không kiểm thử checkpoint recovery.
+Track old/new `JobExecution` IDs alongside constant `JobInstance` identity, source snapshots, and business key/version diffs. **Never append random identifying `run.id` values** to force launches; that creates a new `JobInstance` instead of testing checkpoint recovery.
 
-### Nhận biết residual state
+### Detecting Residual State
 
-Nếu sau mỗi restart số active threads/consumer subscriptions tăng thêm nhưng không giảm sau idle, có thể có leftover listeners/tasks. Soak phải có baseline **sau cleanup**, không chỉ resource peak trong RUNNING.
+If active threads or consumer subscriptions creep upward after each restart and fail to drop when idle, leftover listeners or tasks remain. Soaks need **post-cleanup** baselines, not just `RUNNING` resource peaks.
 
-## 39. Autoscaling và thay đổi worker count giữa soak
+## 39. Autoscaling and Mid-Soak Worker Count Changes
 
-Production có thể autoscale worker JVM/pods khi queue depth cao. Soak nên kiểm tra:
+Production may autoscale worker JVMs/pods when queue depth climbs. Soaks should verify:
 
-- Scale-out không vượt DB max_connections/broker quotas.
-- Scale-in không kill worker giữa business commit và checkpoint mà không recovery.
-- Partition ownership không bị cấp cho hai JVM cùng lúc.
-- Inflight chunks/requests được drain hoặc redeliver duplicate-safe.
-- Người quản lý job/reply aggregator không mất state khi worker count đổi.
-- CPU throttling không tăng khiến p99 latency xấu đi.
-- Batch metadata từ terminated workers được reconcile đúng.
+- Scale-out never breaches DB `max_connections` or broker quotas.
+- Scale-in never kills a worker between business commit and checkpoint without recovery.
+- Partition ownership is never handed to two JVMs at once.
+- In-flight chunks/requests drain cleanly or redeliver duplicate-safely.
+- Job managers and reply aggregators never lose state when worker counts shift.
+- CPU throttling doesn't spike and degrade p99 latency.
+- Batch metadata from terminated workers reconciles cleanly.
 
-### Scale-out không luôn tăng throughput
+### Scale-Out Does Not Always Increase Throughput
 
-Nếu broker/DB IOPS đã đạt trần, thêm 20 workers sẽ làm queue pending ở connection pool thay vì xử lý nhiều unique events hơn. Đo throughput trước/sau scale cùng số **source input records**, không chỉ so CPU average.
+If broker or DB IOPS is already maxed out, adding 20 workers simply piles threads onto connection pool wait queues rather than committing more unique events. Compare throughput before/after scaling across identical **source input records**, never CPU averages alone.
 
-### Test scale-in có backpressure
+### Test Scale-In with Backpressure
 
-Khi hạ replicas, `\mu` giảm. Nếu open workload vẫn phát `\lambda` như cũ, `Q` có thể tăng. Đo thời gian tăng backlog và policy admission của manager, không chờ tới OOM rồi mới phát hiện.
+As replicas scale down, `\mu` drops. If open workloads keep emitting `\lambda`, `Q` climbs. Measure backlog growth rate and manager admission policies rather than waiting for OOM.
 
-## 40. Phân tích drift bằng windows thay vì cả run
+## 40. Analyzing Drift Using Windows Instead of Whole-Run Averages
 
-Giả sử một run 24 giờ chia 24 windows, mỗi window một giờ. So sánh:
+Suppose a 24-hour run splits into 24 one-hour windows. Compare:
 
-- Mean/median throughput của giờ 2–4 (sau warm-up).
-- Mean/median throughput của giờ 20–22 (trước fault/final drain).
-- p99 latency, queue age, post-GC heap và connection usage trong cùng windows.
-- Độ dốc tăng/giảm và sự ổn định sau khi loại nhiễu có lý do.
+- Mean/median throughput of hours 2–4 (post-warm-up).
+- Mean/median throughput of hours 20–22 (before faults/final drain).
+- p99 latency, queue age, post-GC heap, and connection usage across the same windows.
+- Upward/downward slopes and stability after accounting for valid noise.
 
-Một phép tính đơn giản:
+A simple drift calculation:
 
 \[
 \mathrm{throughputDriftPct}
@@ -1062,47 +1062,47 @@ Một phép tính đơn giản:
 {R_\mathrm{early}}
 \]
 
-Nếu `R_early=10.000/s`, `R_late=8.800/s`:
+With `R_early = 10,000/s` and `R_late = 8,800/s`:
 
 \[
 \mathrm{drift}=-12\%
 \]
 
-Ngưỡng FAIL ví dụ `-10%` sẽ bị vi phạm, nếu workload/availability tương đương và metric sampling đáng tin.
+An example `-10%` FAIL threshold is breached, assuming matched workloads, availability, and trustworthy metric sampling.
 
-### Không cherry-pick windows
+### Never Cherry-Pick Windows
 
-Chọn early/late periods **trước test** hoặc có selection algorithm cố định. Nếu tự chọn hai giờ đẹp nhất, kết quả không đáng tin. Fault/recovery windows nên báo riêng nhưng vẫn ghi đầy đủ trong timeline.
+Lock early/late windows **before the test** or via a fixed selection rule. Picking the two prettiest hours invalidates results. Report fault/recovery windows separately while keeping them visible in the full timeline.
 
-### Confidence và chạy lặp
+### Confidence and Repetitions
 
-Run-to-run noise đến từ scheduler, CPU overcommit, DB background jobs, cloud noisy neighbors và cache state. Một regression đáng tin nên có các reruns/A-B có kiểm soát khi khác biệt gần ngưỡng; không dựa vào một chart duy nhất.
+Run-to-run noise comes from schedulers, CPU overcommit, DB maintenance, cloud noisy neighbors, and caches. Confirm borderline regressions with controlled reruns/A-B comparisons rather than trusting one chart.
 
-## 41. Quy trình root-cause khi một chỉ số xấu dần
+## 41. Root-Cause Workflow When a Metric Degrades Gradually
 
-Bảng phân biệt các dấu hiệu:
+Diagnostic table:
 
-| Triệu chứng | Giả thuyết đầu tiên | Cách kiểm chứng |
+| Symptom | First Hypothesis | How to Verify |
 | --- | --- | --- |
-| Post-GC heap tăng, queue ổn | Cache/listener/reference retention | Heap histogram/dump, map sizes |
-| Heap tăng cùng queue | Producer > consumer / backpressure | Pause producer, queue drain |
-| RSS tăng, heap phẳng | Direct/native buffers, thread stacks | NMT/BufferPoolMXBean, threads |
-| GC pause tăng, allocation cao | Object churn, chunk buffering | Allocation profiler |
-| Hikari active tăng, usage duration tăng | DB queries/transactions chậm | pg_stat_activity, SQL latency |
-| Hikari pending tăng mà DB idle | Pool sizing/leak/invalid connections | Borrow timeouts, lease stacks |
-| DB locks tăng và p99 chunks tăng | Hot-key contention | Wait events, key/partition mapping |
-| WAL/disk tăng không giới hạn | Archival/retention/replica lag | WAL metrics, archives, slots |
-| JobRepository latency tăng qua runs | Metadata growth/index bloat | Table size, query plans |
-| Broker oldest age tăng | Downstream slower than arrival | Arrival vs useful service rate |
-| Reply groups tăng | Missing replies/aggregator retention | Correlation state, timeouts |
-| FD count tăng | Streams/sockets not closed | Process FD table, resource lifecycle |
-| Throughput giảm sau scale-out | Shared DB/broker contention | Load A/B with capped workers |
+| Post-GC heap climbs, queue steady | Cache, listener, or reference retention | Heap histogram/dump, map sizes |
+| Heap climbs alongside queue | Producer > consumer / backpressure | Pause producer, watch queue drain |
+| RSS climbs, heap flat | Direct/native buffers, thread stacks | NMT/`BufferPoolMXBean`, thread counts |
+| GC pauses climb, high allocation | Object churn, chunk buffering | Allocation profiler |
+| Hikari active rises, usage duration rises | Slow DB queries/transactions | `pg_stat_activity`, SQL latency |
+| Hikari pending rises while DB idle | Pool sizing, leak, or dead connections | Borrow timeouts, lease stacks |
+| DB locks rise alongside chunk p99 | Hot-key contention | Wait events, key/partition mapping |
+| WAL/disk grows unboundedly | Archival/retention/replica lag | WAL metrics, archives, slots |
+| `JobRepository` latency climbs over runs | Metadata growth / index bloat | Table sizes, query plans |
+| Broker oldest age climbs | Downstream slower than arrivals | Arrival vs. useful service rate |
+| Reply groups grow | Missing replies / aggregator retention | Correlation state, timeouts |
+| FD count climbs | Unclosed streams/sockets | Process FD table, resource lifecycles |
+| Throughput drops after scale-out | Shared DB/broker contention | Load A/B with capped workers |
 
-**Phương pháp:** xem timeline → xác định chỉ số biến xấu sớm nhất → kiểm tra bằng chứng độc lập → thay một cấu hình/điểm code → chạy lại workload tương đương. Không sửa đồng thời năm tham số rồi gán công lao cho một trong chúng.
+**Method:** inspect timeline → find the earliest degrading metric → gather independent evidence → change one config/code point → re-run equivalent workload. Never tweak five knobs at once and credit one of them.
 
-## 42. Case study: 72 giờ, 80 triệu records/ngày
+## 42. Case Study: 72 Hours, 80 Million Records/Day
 
-Một pipeline đơn hàng dùng Spring Batch để normalize events, ghi PostgreSQL và outbox, gửi tới downstream qua Kafka. Workload minh họa:
+An order pipeline uses Spring Batch to normalize events, write PostgreSQL + outbox, and publish downstream via Kafka. Illustrative workload:
 
 ~~~text
 Worker JVMs           : 8
@@ -1116,77 +1116,77 @@ Test duration         : 72 hours
 Expected daily jobs   : 1 per business day
 ~~~
 
-Để hoàn thành 80 triệu records trong 6 giờ, throughput lý tưởng tối thiểu:
+To finish 80 million records within 6 hours, ideal minimum throughput is:
 
 \[
 R_\mathrm{required}
-=\frac{80.000.000}{6\times3.600}
-\approx 3.704\ \mathrm{records/s}
+=\frac{80,000,000}{6\times3,600}
+\approx 3,704\ \mathrm{records/s}
 \]
 
-Đây là cận tối thiểu **trước overhead**. Nếu data validation/publish cần thêm thời gian và SLA chỉ tính end-to-end 6 giờ, processing phải nhanh hơn.
+This is a lower bound **before overhead**. If validation/publication take time inside a 6-hour end-to-end SLA, processing itself must run faster.
 
-### Lần soak thứ nhất: regression có vẻ nhỏ
+### First Soak Run: Seemingly Minor Regression
 
-| Chỉ số | Giờ 2 | Giờ 30 | Giờ 70 |
+| Metric | Hour 2 | Hour 30 | Hour 70 |
 | --- | ---: | ---: | ---: |
-| Useful throughput | 7.900/s | 7.500/s | 6.100/s |
-| Post-GC live heap/worker | 1,4 GiB | 1,9 GiB | 2,8 GiB |
+| Useful throughput | 7,900/s | 7,500/s | 6,100/s |
+| Post-GC live heap/worker | 1.4 GiB | 1.9 GiB | 2.8 GiB |
 | Broker oldest age | 8s | 40s | 370s |
 | Hikari pending | 0 | 2 | 19 |
-| Chunk p99 | 1,2s | 2,5s | 9,0s |
+| Chunk p99 | 1.2s | 2.5s | 9.0s |
 | Reconciled missing keys | 0 | 0 | 0 |
 
-Các số **giả định**. Hệ thống chưa mất data, nhưng throughput giảm, queue lag tăng, memory/connection pressure xấu dần nên **soak FAIL về sustainability**.
+**Hypothetical numbers.** Zero data was lost, yet throughput fell, queue lag surged, and memory/connection pressure worsened—so **the soak FAILS sustainability**.
 
-### Phân tích nguyên nhân
+### Root-Cause Analysis
 
-Một `StepExecutionListener` giữ cached `JobExecution`/input payload trong singleton map theo run ID mà không dọn khi job kết thúc. Đồng thời DB UPDATE hot rows khiến Hikari usage duration tăng; broker queue tăng vì workers bị block.
+A `StepExecutionListener` cached `JobExecution` objects and input payloads inside a singleton map keyed by run ID without clearing entries at job completion. Meanwhile, DB `UPDATE`s on hot rows stretched Hikari usage durations, backing up broker queues as workers blocked.
 
-Các biểu đồ có thể có nhiều root causes, không chỉ Java leak. Nhóm cần tách:
+Charts often reflect multiple root causes, not only a Java leak. Separate:
 
-1. Heap retained objects: listener map size tăng theo số runs.
-2. DB lock hotspots: query plan/row keys.
-3. Queue age: arrival vs committed processing.
-4. Correctness: vẫn PASS nhưng không đủ kết luận performance PASS.
+1. Heap retained objects: listener map growing per run.
+2. DB lock hotspots: query plans and row keys.
+3. Queue age: arrival vs. committed processing.
+4. Correctness: passing correctness alone does not pass performance.
 
-### Lần soak thứ hai sau sửa
+### Second Soak After Fixes
 
-Thay map bằng bounded cache/lifecycle cleanup, tối ưu partition affinity cho hot keys và giới hạn queue inflight. Chạy lại **cùng source mix, 72 giờ, cùng worker/DB/broker budget** và so early/late windows. Chỉ PASS nếu cả memory/queue slopes, latency/throughput SLO, resource limits và business reconciliation đạt.
+Replace the map with a bounded cache/lifecycle cleanup, tune partition affinity for hot keys, and cap in-flight queues. Re-run **identical source mix, 72 hours, identical worker/DB/broker budgets** and compare early vs. late windows. PASS only when memory/queue slopes, latency/throughput SLAs, resource caps, and business reconciliation all pass.
 
-**Bài học case study:** một pipeline có thể xử lý đúng 80 triệu records mỗi ngày nhưng vẫn **không bền** nếu latency, backlog hoặc resource usage tăng không giới hạn. Soak test xác định khi nào scaling thực sự sustainable.
+**Case study takeaway:** a pipeline can process 80 million daily records accurately yet remain **unsustainable** if latency, backlog, or resource footprint grows unboundedly. Soak testing proves when scaling is genuinely sustainable.
 
-## 43. Runbook khi soak bắt đầu suy giảm
+## 43. Runbook When a Soak Begins Degrading
 
-Một runbook ngắn nhưng có thứ tự giúp không làm biến dạng thí nghiệm giữa chừng.
+A short, ordered runbook prevents corrupting an ongoing experiment mid-flight.
 
-**Bước 1 — Đánh dấu mốc sự cố.** Ghi runId, source snapshot, version/config, tUTC và loại chỉ số vi phạm. Đừng sửa config âm thầm trong run.
+**Step 1 — Mark the incident timestamp.** Log `runId`, source snapshot, version/config, UTC timestamp, and which metric breached. Never silently tweak configs mid-run.
 
-**Bước 2 — Phân loại drift.** Throughput giảm, queue tăng, heap tăng, native RSS tăng, Hikari pending, DB locks, broker lag, JobRepository hay file descriptor/temp disk?
+**Step 2 — Classify the drift.** Dropping throughput, growing queue, climbing heap, climbing native RSS, Hikari pending, DB locks, broker lag, `JobRepository`, or FDs/temp disk?
 
-**Bước 3 — So timeline.** Tìm tín hiệu xấu xuất hiện đầu tiên; đối chiếu fault events, background DB maintenance, autoscale và source mix.
+**Step 3 — Align the timeline.** Find the earliest degrading signal; check fault events, background DB maintenance, autoscale events, and source mix shifts.
 
-**Bước 4 — Kiểm tra generator.** Actual arrival rate có giữ đúng target không? Một producer bị throttle có thể khiến mọi chỉ số phía consumer nhìn “ổn”.
+**Step 4 — Verify the generator.** Is actual arrival rate holding at target? A throttled producer can make consumer metrics look falsely calm.
 
-**Bước 5 — Xem tài nguyên chung.** Worker CPU/memory, database connection/lock/WAL, broker quotas và storage I/O. Đừng chỉ dựa vào JVM heap.
+**Step 5 — Inspect shared resources.** Worker CPU/memory, DB connections/locks/WAL, broker quotas, and storage I/O—never look only at JVM heap.
 
-**Bước 6 — Bảo đảm tính đúng dữ liệu.** Kiểm tra count ledger/accepted/rejected/duplicates, output checksum, JobRepository consistency và DLQ; không xoá backlog để giảm áp lực rồi coi là recovery.
+**Step 6 — Protect data correctness.** Check ledger/accepted/rejected/duplicate counts, output checksums, `JobRepository` consistency, and DLQs; never purge backlog to relieve pressure and call it recovery.
 
-**Bước 7 — Thu evidence đúng mức.** Ghi heap histogram/thread dump/DB query plan theo policy, giới hạn profiling overhead. Giữ timestamp và source identity.
+**Step 7 — Capture proportional evidence.** Collect heap histograms, thread dumps, and DB query plans per policy with bounded overhead, preserving timestamps and source identities.
 
-**Bước 8 — Chọn hành động.** Khi cần khẩn cấp, dừng arrival có kiểm soát, rollback/recovery theo runbook; nếu đang làm baseline khoa học, ưu tiên giữ nguyên cấu hình cho tới khi thu đủ evidence và đạt stop criteria.
+**Step 8 — Decide action.** In emergencies, halt arrivals cleanly and recover per runbook; in scientific baselines, keep config intact until evidence is collected and stop criteria fire.
 
-**Bước 9 — Tạo controlled experiment mới.** Chỉ thay một biến (chunk size, pool/queue cap, cache TTL, partition affinity), cùng workload và telemetry settings để so sánh.
+**Step 9 — Launch a fresh controlled experiment.** Vary a single parameter (chunk size, pool/queue cap, cache TTL, partition affinity) with identical workload and telemetry to compare.
 
-**Bước 10 — Ghi verdict.** PASS/FAIL/INCONCLUSIVE theo ngưỡng đã chốt; report cả giới hạn test environment và các fault windows.
+**Step 10 — Record verdict.** Assign `PASS`/`FAIL`/`INCONCLUSIVE` against locked thresholds, noting test-environment limits and fault windows.
 
-### Stop criteria có chủ đích
+### Intentional Stop Criteria
 
-Dừng test sớm nếu container OOMKill lặp, disk/WAL gần đầy, ảnh hưởng môi trường dùng chung, dữ liệu an toàn bị đe dọa hoặc resource limits vượt guardrails. **Early abort là FAIL hoặc INCONCLUSIVE tùy nguyên nhân, không tự gọi là PASS vì chưa tới 24 giờ.**
+Abort early on repeated container `OOMKill`s, near-full disk/WAL, impact on shared environments, data-safety threats, or breached resource guardrails. **Early aborts are `FAIL` or `INCONCLUSIVE` depending on cause—never `PASS` simply because 24 hours weren't reached.**
 
-## 44. Báo cáo nghiệm thu soak: bản khai có thể đối chiếu
+## 44. Soak Sign-Off Report: An Auditable Declaration
 
-Một báo cáo không nên chỉ có ảnh dashboard. Nó cần **đủ metadata để tái lập**:
+Reports need more than dashboard screenshots—they require **full reproducibility metadata**:
 
 ~~~json
 {
@@ -1231,47 +1231,47 @@ Một báo cáo không nên chỉ có ảnh dashboard. Nó cần **đủ metadat
 }
 ~~~
 
-Đây là **JSON minh họa**, không phải report của một run thực. Một field `PASS` chỉ hợp lệ khi tất cả acceptance checks được thực hiện; `unexplainedHeapSlope=0` cần measurement method và confidence, không phải đặt mặc định. Nếu clean soak, recovery fields có thể not-applicable thay vì giả định PASS.
+This JSON is **illustrative only**, not an actual run report. A `PASS` verdict is valid only after every acceptance check executes; `unexplainedHeapSlope = 0` needs a stated measurement method and confidence interval, not a default placeholder. In clean soaks, mark recovery fields `not-applicable` rather than assuming `PASS`.
 
-### Nên đưa thêm
+### Additional Details to Include
 
-- Git commit/image digest, JDK, Spring Batch/Boot, GC configuration.
-- Database version/isolation/indexes và JobRepository schema.
-- Kafka/RabbitMQ topology, broker durability/quotas, consumers.
-- Dataset cardinality, skew, record size distribution và rejection profile.
-- Full observation time windows và sample counts.
-- Errors/ooms/failed checkpoints/cancelled executions.
-- Per-step/partition tail durations và delayed publication age.
-- Specific fault injection times, observed MTTR, drain trajectories.
-- QA/benchmark limitations, approvals và data retention.
+- Git commit/image digest, JDK, Spring Batch/Boot, and GC settings.
+- Database version, isolation, indexes, and `JobRepository` schema.
+- Kafka/RabbitMQ topology, broker durability/quotas, and consumers.
+- Dataset cardinality, skew, record size distribution, and rejection profile.
+- Complete observation windows and sample counts.
+- Errors, OOMs, failed checkpoints, and cancelled executions.
+- Per-step/partition tail durations and publication delay age.
+- Exact fault injection timestamps, observed MTTR, and drain trajectories.
+- QA/benchmark limitations, approvals, and data retention policies.
 
-**Một report có thông tin để kiểm tra lại** có giá trị hơn một con số throughput cao nhưng không biết nguồn/cấu hình và business effects.
+**A reproducible, auditable report** beats an impressive throughput number lacking source, config, and business-effect proof.
 
-## 45. Tự động hóa gate cho CI, nightly và pre-release
+## 45. Automated Gates for CI, Nightly, and Pre-Release
 
-Soak 48–72 giờ có chi phí cao, không phù hợp chạy đầy đủ cho mọi commit. Có thể dùng tầng test:
+72-hour soaks are expensive and unsuitable for every commit. Tier your test gates:
 
-| Tầng | Khi nào | Tìm gì |
+| Tier | Cadence | What It Catches |
 | --- | --- | --- |
-| Unit/performance microbench | Mỗi thay đổi quan trọng | Parser, mapper, allocation hotspots |
-| Short integration load | CI/chạy định kỳ | Throughput regression, retry/rollback correctness |
-| 2–4 hour mini-soak | Nightly hoặc trước merge lớn | Thread/connection/queue leak rõ |
-| 8–24 hour soak | Định kỳ/pre-release | Daily cycle, metadata growth |
-| 48–72 hour soak | Trước mở rộng lớn hoặc phiên bản quan trọng | Leak chậm, long recovery windows |
-| Fault/recovery rehearsal | Định kỳ theo rủi ro | Restart, broker/DB outage, backpressure |
+| Unit / perf microbench | Every major change | Parsers, mappers, allocation hotspots |
+| Short integration load | CI / periodic | Throughput regressions, retry/rollback correctness |
+| 2–4 hour mini-soak | Nightly or pre-large merge | Obvious thread/connection/queue leaks |
+| 8–24 hour soak | Periodic / pre-release | Daily cycles, metadata growth |
+| 48–72 hour soak | Major scaling or milestone releases | Slow leaks, long recovery windows |
+| Fault/recovery rehearsal | Risk-based schedule | Restarts, broker/DB outages, backpressure |
 
-Đây là **mô hình tổ chức**, không phải lịch mặc định. Nếu workload phụ thuộc weekly cleanup/rotation, nên chạy test qua chu kỳ đó hoặc thiết kế phép gia tốc chứng minh được tương đương.
+This is an **organizational model**, not a rigid calendar. If workloads depend on weekly cleanup/rotation, span that cycle or build a provably equivalent accelerated test.
 
-### Gate không nên quá đơn giản
+### Avoid Overly Naive Gates
 
-Một tự động gate đáng tin không chỉ xét:
+A reliable automated gate checks more than:
 
 ~~~text
 exitCode = 0
 AND averageThroughput >= target
 ~~~
 
-Mà nên xét:
+It verifies:
 
 ~~~text
 runDuration >= requiredDuration
@@ -1285,224 +1285,224 @@ AND recoveryScenariosPass
 AND businessReconciliationPass
 ~~~
 
-Tên trường là pseudo-code acceptance policy của ứng dụng, không phải API Spring Batch.
+Field names represent application acceptance-policy pseudocode, not Spring Batch APIs.
 
-Nếu telemetry mất 8 giờ hoặc generator không đạt arrival target, kết luận có thể là **INCONCLUSIVE** chứ không phải PASS. Nếu test kết thúc sớm do OOM/disk full, đó là FAIL theo safety guardrail.
+If telemetry drops for 8 hours or the generator misses its arrival target, the verdict is **`INCONCLUSIVE`**, never `PASS`. If the test aborts early on OOM or full disk, safety guardrails mark it **`FAIL`**.
 
-## 46. Những ngộ nhận nguy hiểm trong soak test
+## 46. Dangerous Misconceptions in Soak Testing
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Job chạy 24 giờ không crash là PASS.” | Có thể backlog, RAM, WAL hoặc p99 latency tăng không giới hạn. |
-| “Một JobExecution 24 giờ giống 500 jobs ngắn.” | Không kiểm tra cleanup giữa JobInstances và metadata growth tương đương. |
-| “Heap dùng tăng nghĩa chắc chắn memory leak.” | Có thể backlog/cache/warm-up; xét post-GC trend và roots. |
-| “Heap ổn nghĩa không OOM.” | Native RSS, direct buffers, threads và cgroup limit vẫn có thể lỗi. |
-| “Post-GC slope bằng 0 ở một cửa sổ là an toàn.” | Cần nhiều windows, chu kỳ tải và retention budget. |
-| “Tăng worker luôn tăng throughput.” | DB locks/IO/broker quotas có thể là trần. |
-| “Queue length thấp nghĩa consumer đủ capacity.” | Closed model có thể tự hạ arrival. |
-| “Mean latency đủ để đánh giá.” | Tail p99, oldest age và partition skew có thể vi phạm SLA. |
-| “p99 các workers cộng rồi chia là p99 cluster.” | Không phải phép tổng hợp quantile đúng. |
-| “Hikari active cao luôn là leak.” | Query chậm và locks giữ connections lâu. |
-| “JobRepository metadata không ảnh hưởng throughput.” | Nhiều StepExecutions/checkpoints có chi phí IO/index. |
-| “Retry giúp tăng successful throughput.” | Retry attempts không phải unique committed work. |
-| “Broker consumed count chính là business count.” | Redelivery/duplicates làm inflated counter. |
-| “Tăng prefetch để broker queue rỗng là ổn.” | Backlog có thể chỉ chuyển vào JVM heap. |
-| “Số partitions bằng số threads là tối ưu.” | Tail skew, I/O và connection budget quyết định. |
-| “File staging có thể xoá ngay khi Step COMPLETED.” | Có thể cần validation/restart/forensics. |
-| “Rollback chunk nghĩa external API/file cũng rollback.” | Các side effects ngoài transaction không tự undo. |
-| “Job COMPLETED chứng minh không duplicate.” | Cần business ledger/key multiset diff. |
-| “Đo ở production DB sẽ đáng tin nhất.” | Fault injection/load có thể gây ảnh hưởng người dùng; phải có môi trường/giới hạn an toàn. |
-| “Load generator target 10k/s là actual 10k/s.” | Phải đo actual delivered rate/errors. |
-| “Sampled trace có đủ audit mọi action.” | Tracing không thay durable audit/business proof. |
-| “Mất metrics một giờ là hệ thống hoạt động tốt.” | Data gap cần coi là unknown/inconclusive. |
-| “Sửa một lúc 6 tham số rồi chạy lại là tối ưu hóa.” | Không xác định được root cause. |
-| “Một lần chạy tốt đủ chứng minh mọi điều kiện.” | Noise, DST, retention/cleanup và burst cycles có thể chưa được bao phủ. |
-
-## 47. Checklist production-ready cho soak dài giờ
-
-### Kế hoạch và workload
-
-- [ ] Xác định rõ soak một long-running job, nhiều sequential jobs hay overlapping jobs.
-- [ ] Chốt immutable input sources/versions và business data contract.
-- [ ] Workload phản ánh key cardinality, payload sizes, skew, rejects và duplicates.
-- [ ] Mô hình arrival open/closed được công bố.
-- [ ] Target arrival đã được generator thực sự đáp ứng và đo.
-- [ ] Có baseline cùng version/resource/topology.
-- [ ] Warm-up và steady-state windows có tiêu chí định nghĩa trước.
-- [ ] Chạy đủ thời gian/cycles để kiểm tra leak/cleanup/TTL nghi ngờ.
-- [ ] Có acceptance thresholds cho useful throughput, p99 và queue age.
-- [ ] Có stop conditions an toàn cho OOM, disk, DB và shared environments.
+| "Running 24 hours without crashing equals PASS." | Backlog, RAM, WAL, or p99 latency may have grown unboundedly. |
+| "One 24-hour `JobExecution` equals 500 short jobs." | Misses inter-`JobInstance` cleanup and equivalent metadata growth. |
+| "Rising heap used proves a memory leak." | Could be backlog, caches, or warm-up; check post-GC trends and roots. |
+| "Flat heap means no OOM." | Native RSS, direct buffers, threads, and cgroup limits can still OOMKill. |
+| "Zero post-GC slope in one window means safe." | Need multiple windows, load cycles, and retention budgets. |
+| "Adding workers always boosts throughput." | DB locks, I/O, or broker quotas may cap capacity. |
+| "Low queue length means enough consumer capacity." | Closed models throttle arrivals automatically. |
+| "Mean latency suffices." | Tail p99, oldest age, and partition skew can still breach SLAs. |
+| "Averaging worker p99s gives cluster p99." | Invalid quantile math. |
+| "High Hikari active count always means a leak." | Slow queries and locks also hold connections long. |
+| "`JobRepository` metadata never affects throughput." | Thousands of `StepExecutions`/checkpoints add I/O and index cost. |
+| "Retries raise successful throughput." | Retry attempts do not equal unique committed work. |
+| "Broker consumed count equals business count." | Redeliveries and duplicates inflate counters. |
+| "Raising prefetch to empty the broker queue is good." | Backlog may simply move into worker JVM heap. |
+| "Partitions equal to threads is optimal." | Tail skew, I/O, and connection budgets govern optimum. |
+| "Staging files can be deleted once Step is `COMPLETED`." | Validation, restarts, and forensics may still need them. |
+| "Chunk rollback undoes external APIs/files." | Out-of-transaction side effects do not auto-rollback. |
+| "Job `COMPLETED` proves zero duplicates." | Needs business ledgers and key multiset diffs. |
+| "Testing directly on production DB is most accurate." | Faults and load can harm users; use isolated safe environments/limits. |
+| "10k/s generator target means 10k/s delivered." | Measure actual delivered rate and generator errors. |
+| "Sampled traces audit every action." | Tracing never replaces durable audits or business proof. |
+| "An hour of missing metrics means healthy." | Data gaps must be treated as unknown/inconclusive. |
+| "Changing 6 knobs at once and rerunning is tuning." | Impossible to identify root cause. |
+| "One clean run proves all conditions." | Noise, DST, retention/cleanup, and burst cycles may go untested. |
+
+## 47. Production-Ready Checklist for Long Soaks
+
+### Planning and Workload
+
+- [ ] Clearly chose single long-running job, sequential jobs, or overlapping jobs.
+- [ ] Immutable input sources/versions and business data contract locked.
+- [ ] Workload captures key cardinality, payload sizes, skew, rejects, and duplicates.
+- [ ] Open vs. closed arrival model explicitly documented.
+- [ ] Target arrival rate verified and measured at the generator.
+- [ ] Baseline captured on identical version, resources, and topology.
+- [ ] Warm-up and steady-state windows defined with explicit criteria.
+- [ ] Run duration/cycles long enough to trigger suspected leaks, cleanups, or TTLs.
+- [ ] Acceptance thresholds set for useful throughput, p99, and queue age.
+- [ ] Safe stop guardrails defined for OOM, disk, DB, and shared environments.
 
-### JVM, thread và pool
+### JVM, Threads, and Pools
 
-- [ ] Post-GC live heap có xu hướng/budget rõ.
-- [ ] Non-heap, direct buffers, process RSS/container limit được đo.
-- [ ] GC overhead và p99 chunk durations được theo dõi đồng thời.
-- [ ] Live thread count/FDs plateau sau job cleanup.
-- [ ] Executor queues bounded, queue age/rejections có telemetry.
-- [ ] Không có ThreadLocal/listener/aggregator state giữ vô hạn qua runs.
-- [ ] HikariCP active/pending/timeouts/usage được đo cả theo cluster.
-- [ ] Connection budget bao gồm manager/worker/publisher/JobRepository.
-- [ ] Thêm worker không làm giảm useful throughput do DB contention.
+- [ ] Post-GC live heap trend and budget tracked.
+- [ ] Non-heap, direct buffers, process RSS, and container limits measured.
+- [ ] GC overhead and p99 chunk durations monitored together.
+- [ ] Live thread counts and FDs plateau after job cleanup.
+- [ ] Executor queues bounded with queue age and rejection telemetry.
+- [ ] Zero unbounded `ThreadLocal`/listener/aggregator state across runs.
+- [ ] HikariCP active/pending/timeouts/usage measured cluster-wide.
+- [ ] Connection budgets include manager, workers, publishers, and `JobRepository`.
+- [ ] Adding workers does not cut useful throughput via DB contention.
 
-### Database và middleware
+### Database and Middleware
 
-- [ ] Long transactions, locks, commit p99, autovacuum và WAL/replication lag được quan sát.
-- [ ] JobRepository metadata tables/index growth có retention và restart plan.
-- [ ] ExecutionContext không chứa payload khổng lồ.
-- [ ] Broker request/reply/DLQ queues có depth/oldest age/drain policy.
-- [ ] Prefetch/inflight request count bounded và phù hợp worker memory.
-- [ ] File/object storage disk/inodes/staging attempts có budget.
-- [ ] Chunk/partition tail latency và hot-key skew được giám sát.
-- [ ] Sản phẩm downstream có throughput/latency và idempotency contract.
+- [ ] Long transactions, locks, commit p99, autovacuum, and WAL/replication lag monitored.
+- [ ] `JobRepository` table/index growth has retention and restart plans.
+- [ ] `ExecutionContext` stores no massive payloads.
+- [ ] Broker request/reply/DLQ queues track depth, oldest age, and drain policies.
+- [ ] Prefetch and in-flight caps bounded to worker memory.
+- [ ] File/object storage disk, inodes, and staging attempts budgeted.
+- [ ] Chunk/partition tail latency and hot-key skew monitored.
+- [ ] Downstream consumers have throughput, latency, and idempotency contracts.
 
-### Correctness và recovery
+### Correctness and Recovery
 
-- [ ] Phân biệt read/write attempts với unique committed business effects.
-- [ ] Full accepted/filter/reject/dedup accounting theo contract.
-- [ ] Output key/version diff, checksums và manifests đều PASS.
-- [ ] Restart cùng JobInstance/identifying params, source snapshot không đổi.
-- [ ] Worker kill sau business commit trước checkpoint có test.
-- [ ] Remote worker ownership không chồng lấn khi manager timeout.
-- [ ] Broker ACK unknown/redelivery không nhân đôi effect.
-- [ ] Outbox/inbox/file staging an toàn qua retry.
-- [ ] Sau outage, backlog drain trong recovery SLO.
-- [ ] Audit old/new JobExecution và mọi fault timeline đã có.
-- [ ] JobExecution COMPLETED không được dùng thay business validation.
+- [ ] Read/write attempts separated from unique committed business effects.
+- [ ] Full accepted/filtered/rejected/dedup accounting verified per contract.
+- [ ] Output key/version diffs, checksums, and manifests all PASS.
+- [ ] Restarts preserve `JobInstance`, identifying params, and immutable source snapshots.
+- [ ] Worker kills tested post-business commit and pre-checkpoint.
+- [ ] Remote worker ownership never overlaps on manager timeouts.
+- [ ] Unknown broker ACKs and redeliveries never duplicate effects.
+- [ ] Outbox/inbox/file staging safe across retries.
+- [ ] Post-outage backlog drains within recovery SLO.
+- [ ] Old/new `JobExecution` audits and fault timelines preserved.
+- [ ] `JobExecution COMPLETED` never substitutes for business validation.
 
-### Đo đạc và báo cáo
+### Measurement and Reporting
 
-- [ ] Metrics time series có 1/5/15-min windows và sample counts.
-- [ ] p99 histogram được tổng hợp đúng, không mean p99 các workers.
-- [ ] Metric tags không gây high-cardinality hoặc lộ PII.
-- [ ] Telemetry/load-generator overhead được kiểm soát và ghi lại.
-- [ ] Dashboard gắn markers deployment, autoscale, backup và injected faults.
-- [ ] PASS/FAIL/INCONCLUSIVE dựa trên acceptance contract đã chốt.
-- [ ] Có run manifest: code/image/JDK/GC/config/dataset/topology/version.
-- [ ] Có evidence links cho JobRepository, business reconciliation, DB, broker.
-- [ ] Một regression gần ngưỡng được rerun/A-B trước khi kết luận.
-- [ ] Cleanup test data chỉ sau khi đã giữ evidence/retention cần thiết.
+- [ ] Metric time series capture 1/5/15-min windows and sample counts.
+- [ ] Histogram p99s aggregated properly—never averaged across workers.
+- [ ] Metric tags avoid high cardinality and PII leaks.
+- [ ] Telemetry and load-generator overhead measured and documented.
+- [ ] Dashboards mark deploys, autoscale events, backups, and injected faults.
+- [ ] `PASS`/`FAIL`/`INCONCLUSIVE` grounded in the locked acceptance contract.
+- [ ] Run manifest archives code/image/JDK/GC/config/dataset/topology/versions.
+- [ ] Evidence links point to `JobRepository`, business reconciliation, DB, and broker.
+- [ ] Borderline regressions rerun or A/B verified before concluding.
+- [ ] Test data cleaned up only after archiving required evidence and retention artifacts.
 
-## 48. Câu hỏi tự kiểm tra
+## 48. Self-Check Questions
 
-**1. Soak test khác load test ngắn ở điểm nào quan trọng nhất?**
+**1. What is the most important difference between a soak test and a short load test?**
 
-Soak nhấn vào **tác động tích lũy theo thời gian** dưới workload đại diện: memory/resource drift, queue lag, metadata growth, restart/correctness; load test ngắn nhấn vào tốc độ/latency ở một mức tải.
+Soaks target **cumulative effects over time** under representative workloads—memory/resource drift, queue lag, metadata growth, restart/correctness—whereas short load tests measure speed and latency at a load level.
 
-**2. Vì sao 24 giờ một JobExecution không thay thế 500 JobInstances ngắn?**
+**2. Why doesn't one 24-hour `JobExecution` replace 500 short `JobInstances`?**
 
-Vì nó không tạo/đóng các lifecycle resources nhiều lần và không làm JobRepository metadata tích lũy theo chuỗi runs giống production.
+It doesn't repeatedly allocate/tear down lifecycle resources or accumulate `JobRepository` metadata across sequential runs like production.
 
-**3. CPU thấp và queue tăng dần có thể là vấn đề gì?**
+**3. What can low CPU paired with a steadily growing queue indicate?**
 
-Có thể producer vượt sustainable throughput ở dependency khác như DB/broker, hoặc worker bị chặn bởi connection/locks. Cần đo arrival, useful processing và queue age.
+The producer may exceed sustainable capacity at another dependency like DB or broker, or workers are blocked on connections/locks. Measure arrival rate, useful processing rate, and queue age.
 
-**4. Vì sao heap used tăng chưa đủ chứng minh memory leak?**
+**4. Why isn't rising heap used enough to prove a memory leak?**
 
-Heap có warm-up, caches và dao động trước GC. So post-GC live set giữa các windows tương đương, queue depth và retained references.
+Heap includes warm-up, caches, and pre-GC sawtooth swings. Compare post-GC live sets across matched windows alongside queue depth and retained roots.
 
-**5. Heap ổn nhưng container OOMKill. Nên xem gì?**
+**5. Heap looks flat yet the container gets `OOMKill`ed. What should you inspect?**
 
-Native RSS, direct buffers, metaspace, thread stacks, container memory limit, cgroup accounting và page cache.
+Native RSS, direct buffers, metaspace, thread stacks, container memory limits, cgroup accounting, and page cache.
 
-**6. HikariCP active tăng có chắc là code không đóng connection không?**
+**6. Does rising HikariCP active count guarantee code forgot to close connections?**
 
-Không. SQL/transactions chậm cũng giữ connection lâu; so connection usage duration, DB wait events, borrow times và code lifecycle.
+No. Slow SQL/transactions also hold connections longer; compare connection usage duration, DB wait events, borrow latencies, and code lifecycles.
 
-**7. Vì sao JobRepository growth cần soak nhiều kỳ?**
+**7. Why does `JobRepository` growth need multi-cycle soak testing?**
 
-Mỗi instance/partition/restart tạo metadata; query/checkpoint latency và disk/index bloat có thể chỉ lộ sau nhiều executions.
+Every instance, partition, and restart writes metadata; query/checkpoint slowdowns and disk/index bloat often emerge only after many executions.
 
-**8. Broker backlog tăng 500 events/s suốt 24 giờ nghĩa là gì?**
+**8. What does a broker backlog growing by 500 events/s for 24 hours mean?**
 
-Backlog lý thuyết tăng `500 × 86.400 = 43.200.000` events nếu rates ổn định và không có drops/caps. Hệ thống có thể không sustainable.
+Theoretical backlog grows by `500 × 86,400 = 43,200,000` events if rates hold without drops or caps—indicating an unsustainable system.
 
-**9. Khi nào queue sawtooth không phải FAIL?**
+**9. When is a sawtooth queue NOT a FAIL?**
 
-Khi burst tăng là chủ đích nhưng **drain đúng SLA** trong mỗi chu kỳ, oldest age/storage nằm budget và business data không mất.
+When bursts are expected and **drain within SLA** every cycle, with oldest age and storage within budget and zero lost business data.
 
-**10. Mean chunk latency tốt nhưng p99 tăng mạnh. Có thể PASS không?**
+**10. Mean chunk latency looks good yet p99 spikes sharply. Can this PASS?**
 
-Không nếu p99 vi phạm acceptance SLO. Cần tìm tail DB lock, GC, broker ACK hoặc hot partition skew.
+No if p99 breaches the acceptance SLO. Investigate tail DB locks, GC pauses, broker ACKs, or hot-partition skew.
 
-**11. Có được cộng p99 của tám workers rồi chia tám để tính cluster p99 không?**
+**11. Can you sum p99 across eight workers and divide by eight for cluster p99?**
 
-Không. Quantile phải được tính từ phân phối tổng hợp/histogram buckets phù hợp.
+No. Compute quantiles from properly aggregated distributions or histogram buckets.
 
-**12. Vì sao prefetch lớn có thể gây OOM dù broker queue giảm?**
+**12. Why can huge prefetch cause OOM even while shrinking the broker queue?**
 
-Nó có thể chuyển backlog vào heap worker; phải đo tổng inflight bytes và backpressure.
+It moves backlog into worker JVM heap; measure total in-flight bytes and enforce backpressure.
 
-**13. Khi processor retry cùng item ba lần, có nên đếm là ba business records đã hoàn thành?**
+**13. When a processor retries the same item three times, should it count as three completed business records?**
 
-Không. Attempts khác unique validated committed records; cần idempotent ledger/correctness metric.
+No. Attempts differ from unique validated committed records; rely on idempotent ledgers and correctness metrics.
 
-**14. Worker chết sau business commit trước JobRepository checkpoint tạo rủi ro gì?**
+**14. What risk arises if a worker dies after business commit yet before `JobRepository` checkpoint?**
 
-Restart có thể replay item/chunk đã commit. Cần stable business identity, idempotent writes và reconciliation.
+Restart may replay the already-committed item/chunk. Mitigate with stable business identities, idempotent writes, and reconciliation.
 
-**15. Nếu một partition chạy 245 phút trong khi 23 partitions chạy 30 phút, bottleneck là gì?**
+**15. If one partition runs 245 minutes while 23 others run 30 minutes, what is the bottleneck?**
 
-Tail partition/straggler chi phối JobExecution completion. Phải điều tra skew/hot rows/worker ownership và partition strategy.
+A tail partition/straggler dictates `JobExecution` completion. Investigate skew, hot rows, worker ownership, and partitioning strategy.
 
-**16. Một test broker-down 3 phút có thể chấm FAIL ngay vì queue tăng không?**
+**16. Should a 3-minute broker-down test immediately FAIL because the queue grew?**
 
-Không nếu queue tăng là tác động kỳ vọng trong fault window. Chấm theo recovery SLO, drain time, stability và data correctness.
+No if queue growth is the expected fault-window behavior. Grade by recovery SLO, drain time, stability, and data correctness.
 
-**17. Với backlog 3,6 triệu, arrival 8k/s và consumer 12k/s, mất bao lâu để drain?**
+**17. With a 3.6M backlog, 8k/s arrival, and 12k/s consumer rate, how long to drain?**
 
-Khoảng 15 phút theo mô hình ổn định: `3.600.000 / (12.000-8.000) = 900 giây`. Thời gian thực còn phụ thuộc tail latency/capacity.
+Roughly 15 minutes in a steady model: `3,600,000 / (12,000 − 8,000) = 900 seconds`. Actual drain also depends on tail latency and capacity stability.
 
-**18. Vì sao không dùng readCount/writeCount làm đối soát sau restart?**
+**18. Why shouldn't `readCount`/`writeCount` be used for post-restart reconciliation?**
 
-Rollback/replay/skip/one-to-many có thể làm counters khác unique business records; cần stable key/version diff và business effects validation.
+Rollbacks, replays, skips, and one-to-many writes make counters diverge from unique business records; use stable key/version diffs and business-effect validation.
 
-**19. Khi metric backend mất dữ liệu 8 giờ trong soak 24 giờ, có thể PASS không?**
+**19. If the metric backend loses 8 hours of data in a 24-hour soak, can it PASS?**
 
-Không nên tự PASS theo ngưỡng yêu cầu full coverage. Đánh INCONCLUSIVE hoặc rerun theo chính sách, trừ khi có bằng chứng thay thế được chấp nhận từ trước.
+Never auto-PASS under rules requiring full coverage. Mark `INCONCLUSIVE` or rerun per policy unless pre-approved alternate evidence exists.
 
-**20. Tại sao cần đánh dấu deploy, autoscaling và backup trên dashboard?**
+**20. Why mark deploys, autoscaling, and backups on dashboards?**
 
-Vì các hoạt động này tạo thay đổi throughput/latency/resource; thiếu timeline markers dễ quy sai thành memory leak hay regression.
+Those events shift throughput, latency, and resources; without timeline markers, normal shifts get misdiagnosed as leaks or regressions.
 
-**21. Một container RSS tăng nhưng heap post-GC phẳng. Chỉ cần tăng -Xmx không?**
+**21. Container RSS grows while post-GC heap stays flat. Should you just bump `-Xmx`?**
 
-Không. Phải tìm native/direct memory, stacks, JIT, fragmentation hoặc page cache; tăng heap max còn có thể giảm headroom native.
+No. Hunt native/direct memory, thread stacks, JIT, fragmentation, or page cache; raising `-Xmx` can even shrink native headroom.
 
-**22. Một bài soak không crash nhưng oldest message age tăng vô hạn và output key diff = 0 có đạt không?**
+**22. A soak never crashes, key diff = 0, yet oldest message age climbs forever. Does it pass?**
 
-Không nếu violating backlog/latency/SLA contract. Correctness là cần thiết nhưng chưa đủ cho sustainability.
+No if it violates backlog, latency, or SLA contracts. Correctness is necessary but insufficient for sustainability.
 
-**23. Vì sao test không nên tạo mọi item giống nhau?**
+**23. Why shouldn't tests generate identical items?**
 
-Vì có thể giảm cache misses, serialization pressure, hot-key skew, reject/retry paths và DB lock contention so production.
+Identical items understate cache misses, serialization load, hot-key skew, reject/retry paths, and DB lock contention relative to production.
 
-**24. Tiêu chí tổng quát để công nhận soak PASS là gì?**
+**24. What is the overall criterion to certify a soak PASS?**
 
-Đủ thời lượng/mẫu và actual arrival target; throughput/p99/backlog/resource slopes đạt SLO; restart/recovery/drain đúng; business reconciliation không thiếu/trùng; tất cả bằng chứng có thể truy lại và không có lỗi quan trọng bị che.
+Sufficient duration/samples and actual arrival target met; throughput, p99, backlog, and resource slopes within SLOs; clean restarts/recovery/drain; zero missing/duplicate business records; all evidence traceable with zero hidden critical errors.
 
-## 49. Bài tập thực hành có hướng dẫn
+## 49. Guided Practical Exercises
 
-**Bài tập A — Kiểm tra throughput drift.** Chạy 4 JobInstances nối tiếp, mỗi instance xử lý cùng lượng records từ các immutable snapshots khác nhau. Thu useful throughput mỗi 5 phút, tính median early vs late windows và viết nhận định có điều kiện. Không đổi workload mix giữa các windows.
+**Exercise A — Checking throughput drift.** Run 4 sequential `JobInstances`, each processing equal record counts from distinct immutable snapshots. Sample useful throughput every 5 minutes, compare median early vs. late windows, and write a qualified conclusion without changing workload mix mid-run.
 
-**Bài tập B — Phân biệt backlog và heap leak.** Dùng broker test queue với arrival rate cao hơn consumer 5% trong một giờ; sau đó pause producer và đo drain time, post-GC heap. Kết luận có reference leak hay chỉ backlog dựa trên dữ liệu, không nhìn đồ thị heap đơn lẻ.
+**Exercise B — Distinguishing backlog from heap leaks.** Run a test broker queue with arrival 5% above consumer capacity for one hour; then pause the producer and measure drain time and post-GC heap. Conclude from data whether a reference leak exists or only backlog—never from a heap chart alone.
 
-**Bài tập C — Connection pool pressure.** Giữ worker threads cố định, thay đổi pool max nhỏ–vừa–lớn trong môi trường test. Đo Hikari pending/usage, DB active sessions, locks, useful throughput, p99. Xác định điểm tăng pool không còn tăng throughput.
+**Exercise C — Connection pool pressure.** Hold worker threads fixed while testing small, medium, and large pool maxes in a test environment. Measure Hikari pending/usage, DB active sessions, locks, useful throughput, and p99 to pinpoint where enlarging the pool stops boosting throughput.
 
-**Bài tập D — Restart fault.** Kill worker giữa chunk, restart **cùng JobInstance**, lưu old/new JobExecution IDs, so input/output business keys, outbox deliveries và reject inventory. Chỉ PASS nếu không có unintended duplicate effect.
+**Exercise D — Restart faults.** Kill a worker mid-chunk, restart the **exact same `JobInstance`**, log old/new `JobExecution` IDs, and compare input/output business keys, outbox deliveries, and reject inventories. PASS only with zero unintended duplicate effects.
 
-**Bài tập E — Long-cycle resource leak.** Chạy 100 sequential JobInstances; sau mỗi run đo threads, RSS, FDs, temp disk, JobRepository table size, metric time-series count. Tính slope và đề xuất retention/cleanup nếu không plateau.
+**Exercise E — Long-cycle resource leaks.** Run 100 sequential `JobInstances`; after each run measure threads, RSS, FDs, temp disk, `JobRepository` table size, and metric time-series counts. Compute slopes and propose retention/cleanup if metrics don't plateau.
 
-**Bài tập F — Soak report.** Viết báo cáo 1 trang tóm tắt acceptance thresholds, actual load, evidence windows, drift, faults, recovery, correctness và verdict. Ghi rõ điều gì **chưa được chứng minh** khi môi trường test khác production.
+**Exercise F — Soak report.** Write a 1-page report summarizing acceptance thresholds, actual load, evidence windows, drift, faults, recovery, correctness, and verdict—explicitly stating what remains **unproven** wherever the test environment differs from production.
 
-## 50. Tổng kết: nhanh, bền và đúng là ba điều kiện riêng
+## 50. Summary: Fast, Durable, and Accurate Are Three Distinct Conditions
 
-Với Spring Batch scaling, một cấu hình thành công chỉ khi **cả ba** mục tiêu được kiểm chứng:
+In Spring Batch scaling, a configuration succeeds only when **all three** goals are verified:
 
-1. **Nhanh:** useful throughput và tail latency đáp ứng business SLA.
-2. **Bền:** qua nhiều giờ/cycles, heap/native memory, queues, connections, DB/WAL/JobRepository và file resources vẫn bounded với headroom phù hợp.
-3. **Đúng:** retry/restart/fault injection không làm mất hoặc nhân đôi business effects; output manifests, ledger và downstream publication được đối soát.
+1. **Fast:** useful throughput and tail latency satisfy business SLAs.
+2. **Durable:** across hours and cycles, heap/native memory, queues, connections, DB/WAL/`JobRepository`, and file resources stay bounded with headroom.
+3. **Accurate:** retries, restarts, and fault injections never drop or duplicate business effects; output manifests, ledgers, and downstream publications reconcile cleanly.
 
-Soak test nên bắt đầu bằng **immutable workload + acceptance contract**, chạy đủ warm-up/steady/recovery phases, đo time-series theo cùng timeline, rồi thử lỗi có kiểm soát. Nếu chỉ nhìn `JobExecution COMPLETED` hoặc average items/s, bạn có thể bỏ qua queue drift, memory leak chậm, tail partition và khả năng restart sai.
+Start soak testing with an **immutable workload + acceptance contract**, run full warm-up/steady/recovery phases, align time series on one timeline, and exercise controlled failures. Relying solely on `JobExecution COMPLETED` or average items/s misses queue drift, slow memory leaks, tail partitions, and broken restarts.
 
-**Ghi nhớ:** **Test soak dài giờ không phải cuộc thi “chạy lâu mà chưa crash”**. Đó là phép kiểm chứng liệu một kiến trúc Spring Batch đa luồng/phân vùng/phân tán có duy trì **sustainable useful throughput, resource limits và dữ liệu nghiệp vụ đúng** khi chạy đủ lâu, khi JobInstances tích lũy và khi dependencies gặp lỗi. Chỉ ghi PASS khi các chỉ số và kết quả đối soát đạt tiêu chí đã chốt **với bằng chứng có thể tái lập**.
+**Key takeaway:** **Long-running soak testing is not a contest to "run long without crashing."** It tests whether a multi-threaded, partitioned, or distributed Spring Batch architecture sustains **useful throughput, bounded resources, and accurate business data** over extended periods, accumulating `JobInstances`, and dependency faults. Mark `PASS` only when metrics and reconciliation meet locked criteria **with reproducible evidence**.

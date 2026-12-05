@@ -1,54 +1,54 @@
-# Pause khi downstream quá tải trong Spring Batch
+# Pausing When Downstream Is Overloaded in Spring Batch
 
-Một Spring Batch job xử lý 8 triệu bản ghi trong cửa sổ 2 giờ. Manager chia dữ liệu thành 40 partition, có 12 worker chạy đồng thời và mỗi worker gọi một dịch vụ chấm điểm trước khi ghi kết quả. Khi dịch vụ downstream tăng latency từ 100 ms lên 5 giây và trả về HTTP 429, 12 worker tiếp tục đọc item, giữ transaction và JDBC connection trong lúc chờ; số lần retry tăng, pool hết connection, rồi cả job **FAILED**. Đội vận hành bấm “Pause”, nhưng implementation chỉ gọi `Thread.sleep(30000)` trong `ItemProcessor`. Kết quả là throughput giảm về gần 0, trong khi database locks và các worker threads vẫn bị giữ.
+A Spring Batch job processes 8 million records within a 2-hour window. The manager splits data into 40 partitions, with 12 workers running concurrently and each worker calling a scoring service before writing results. When the downstream service's latency jumps from 100 ms to 5 seconds and returns HTTP 429, the 12 workers keep reading items, holding transactions and JDBC connections while waiting; retries climb, the pool runs out of connections, and the entire job ends **FAILED**. Operations clicks "Pause", yet the implementation merely calls `Thread.sleep(30000)` inside `ItemProcessor`. Throughput drops to near zero while database locks and worker threads remain held.
 
-Vấn đề không chỉ là thời điểm tạm dừng: **pause phải đặt đúng chỗ, có trạng thái quan sát được và có đường resume an toàn**. Trong Spring Batch, API `JobOperator.stop(...)` dùng để **yêu cầu dừng một JobExecution có kiểm soát**; nó không phải nút giảm tốc vô hình trong một chunk transaction. Đối với Kafka/Rabbit listeners hoặc outbox dispatchers, “pause” lại mang ý nghĩa khác. Trộn các nghĩa này làm dễ mất work, phát lại message hoặc phá checkpoint.
+The problem is not just *when* to pause: **a pause must sit at the right boundary, have observable state, and provide a safe resume path**. In Spring Batch, `JobOperator.stop(...)` exists to **request a controlled stop of a `JobExecution`**; it is not an invisible throttle button inside a chunk transaction. For Kafka/Rabbit listeners or outbox dispatchers, "pause" carries yet another meaning. Mixing these meanings easily drops work, replays messages, or breaks checkpoints.
 
-Bài học **“Pause khi downstream quá tải”** thuộc chương **Backpressure** của module **SPRING_BATCH_SCALING_OPERATIONS**, hướng tới mở rộng Spring Batch cho dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và vận hành theo tài nguyên thực tế.
+The lesson **"Pausing When Downstream Is Overloaded"** belongs to the **Backpressure** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, aimed at scaling Spring Batch for large datasets via multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, ensuring thread safety, preserving retry/restart semantics, and operating within real resource constraints.
 
-Các ví dụ dùng Spring Batch **5.2.x**, Spring Framework **6.x**, Java **17+** và, ở phần thông điệp, API Spring Kafka/Spring AMQP tương ứng. Mã minh họa chỉ thể hiện những thành phần cần thiết; bean hạ tầng, schema và bảo mật operator phải được bổ sung theo hệ thống thật. **Không có lời hứa “pause ngay lập tức” hoặc “exactly-once” chỉ từ một API.**
+Examples use Spring Batch **5.2.x**, Spring Framework **6.x**, Java **17+**, and, in messaging sections, corresponding Spring Kafka/Spring AMQP APIs. Illustrative code shows only the essential components; infrastructure beans, schemas, and operator security must be added for production systems. **No single API guarantees an "instant pause" or "exactly-once."**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **backpressure, throttle, pause, drain, graceful stop, retry, restart** và **circuit breaker**.
-2. Nhận diện downstream overload bằng số liệu: 429/503, timeout, p95/p99, pending/active permits, connection pool, queue lag và committed throughput.
-3. Chọn vị trí **ngừng nhận việc mới** thay vì ngủ trong `ItemReader`/`ItemProcessor`/`ItemWriter` đang giữ transaction.
-4. Giải thích ý nghĩa `JobOperator.stop(executionId)`, trạng thái `STOPPING`/`STOPPED` và `restart(executionId)` của Spring Batch 5.2.
-5. Thiết kế pause/resume với **hysteresis, cooldown, minimum dwell time** và admission controller có owner.
-6. Tách giới hạn **concurrency**, **requests/s**, **retry budget** và **backlog/queue capacity**.
-7. Cấu hình listener Kafka pause/resume mà vẫn duy trì polling/heartbeats; hiểu Rabbit listener stop/start và unacked messages.
-8. Giữ work bền vững khi dừng remote chunking/partitioning, xử lý mất ACK/reply và stale worker.
-9. Thực hiện HTTP calls ngoài JDBC transaction khi cần, với deadline, idempotency key và outbox/inbox.
-10. Đo recovery và kiểm thử crash để biết một lần pause không tạo duplicate hoặc bỏ sót business effect.
-11. Lập runbook vận hành để pause, drain, resume có kiểm chứng thay vì restart cả job mù.
-12. Đánh giá SLA dựa trên **thời gian pause + drain + backlog catch-up + reconciliation**.
+1. Distinguish **backpressure, throttling, pause, drain, graceful stop, retry, restart**, and **circuit breakers**.
+2. Identify downstream overload using metrics: 429/503s, timeouts, p95/p99, pending/active permits, connection pools, queue lag, and committed throughput.
+3. Choose where to **stop admitting new work** instead of sleeping inside `ItemReader`/`ItemProcessor`/`ItemWriter` while holding transactions.
+4. Explain `JobOperator.stop(executionId)`, `STOPPING`/`STOPPED` states, and `restart(executionId)` in Spring Batch 5.2.
+5. Design pause/resume with **hysteresis, cooldown, minimum dwell time**, and an owner-tracked admission controller.
+6. Separate limits for **concurrency**, **requests/s**, **retry budgets**, and **backlog/queue capacity**.
+7. Configure Kafka listener pause/resume while keeping polling/heartbeats alive; understand Rabbit listener stop/start and unacked messages.
+8. Keep work durable when stopping remote chunking/partitioning, handling lost ACKs/replies and stale workers.
+9. Run HTTP calls outside JDBC transactions when needed, with deadlines, idempotency keys, and outbox/inbox patterns.
+10. Measure recovery and run crash tests to prove a pause neither duplicates nor misses business effects.
+11. Build an operational runbook to pause, drain, and resume verifiably instead of restarting the whole job blindly.
+12. Evaluate SLAs based on **pause time + drain + backlog catch-up + reconciliation**.
 
-## 2. Pause không phải một cơ chế duy nhất
+## 2. Pause Is Not a Single Mechanism
 
-| Cơ chế | Ý nghĩa | Work đang chạy | Khi nào dùng |
+| Mechanism | Meaning | In-Flight Work | When to Use |
 | --- | --- | --- | --- |
-| **Throttle / rate limit** | Giảm số việc nhận hoặc requests/s | Thường để hoàn tất | Downstream chậm nhưng còn capacity |
-| **Pause admission** | Không nhận **work mới** | Cho inflight work drain hoặc hoàn tất có giới hạn | Backlog/429 tăng, cần ngừng gây thêm tải |
-| **Pause consumer** | Listener tạm ngưng nhận records từ broker | Phụ thuộc container, ack/offset/prefetch | Kafka/Rabbit-driven ingestion |
-| **Drain** | Chờ work đã nhận xong hoặc đến timeout | Vẫn xử lý phần đang có | Trước stop/redeploy/chuyển ownership |
-| **Graceful stop Job** | Yêu cầu Spring Batch dừng tại điểm có thể dừng | Không ngắt ngay code tùy ý đang chạy | Finite batch job cần restart từ checkpoint |
-| **Circuit breaker OPEN** | Chặn call mới tới dependency lỗi | Đang inflight xử lý theo policy | Giảm tải khi tỷ lệ failure vượt ngưỡng |
-| **Retry with backoff** | Thử lại một operation thất bại | Có thể giữ worker slot | Lỗi transient, có bounded budget |
-| **Hard kill JVM/pod** | Chấm dứt process cưỡng bức | Work chưa xong bị cắt | Chỉ là biện pháp cuối; cần recovery |
+| **Throttle / rate limit** | Reduces intake or requests/s | Usually allowed to complete | Downstream is slow but still has capacity |
+| **Pause admission** | Stops admitting **new work** | Lets in-flight work drain or finish within bounds | Backlog/429s climb; need to stop adding load |
+| **Pause consumer** | Listener stops receiving records from broker | Depends on container, ack/offset/prefetch | Kafka/Rabbit-driven ingestion |
+| **Drain** | Waits for accepted work to finish or hit timeout | Still processes existing work | Before stop/redeploy/ownership handoff |
+| **Graceful stop Job** | Asks Spring Batch to stop at a safe boundary | Does not arbitrarily abort active user code | Finite batch jobs needing checkpoint restart |
+| **Circuit breaker OPEN** | Blocks new calls to a failing dependency | In-flight calls follow policy | Shed load when failure rate crosses threshold |
+| **Retry with backoff** | Retries a failed operation | May hold a worker slot | Transient errors with a bounded budget |
+| **Hard kill JVM/pod** | Forcibly terminates the process | Unfinished work is cut off | Last resort only; requires recovery |
 
-**Pause** trong bài này là một **trạng thái điều phối**, không phải `Thread.sleep()`. Tùy kiến trúc, lệnh pause sẽ làm một trong hai việc: **ngừng phát/nhận thêm work** hoặc **yêu cầu Step dừng có kiểm soát và sau đó restart**.
+**Pause** in this lesson is a **coordination state**, not `Thread.sleep()`. Depending on the architecture, a pause command does one of two things: **stop emitting/accepting additional work**, or **request a controlled Step stop followed by a later restart**.
 
-### 2.1. Ba cấp điều khiển phải tách biệt
+### 2.1. Three Control Planes That Must Stay Separate
 
-- **Job-level:** dừng một JobExecution finite bằng `JobOperator`, chờ `STOPPED` rồi restart **cùng JobInstance**.
-- **Queue/listener-level:** tạm dừng consumer hoặc giảm prefetch/concurrency để broker giữ backlog có kiểm soát, không làm mất offset/ACK.
-- **Service/HTTP-level:** admission gate, rate limiter, circuit breaker và retry budget để không gửi request khi dependency thiếu capacity.
+- **Job-level:** stop a finite `JobExecution` via `JobOperator`, wait for `STOPPED`, then restart **the same `JobInstance`**.
+- **Queue/listener-level:** pause consumers or lower prefetch/concurrency so the broker holds backlog safely without losing offsets/ACKs.
+- **Service/HTTP-level:** admission gates, rate limiters, circuit breakers, and retry budgets so requests are not sent when a dependency lacks capacity.
 
-Một tổ chức có thể dùng cả ba cấp. Nhưng **pause Kafka listener không tự pause Spring Batch job** đã chạy; `JobOperator.stop` cũng không tự suspend một Spring Kafka consumer độc lập.
+An organization may use all three planes. However, **pausing a Kafka listener does not automatically pause an already-running Spring Batch job**; likewise, `JobOperator.stop` does not automatically suspend an independent Spring Kafka consumer.
 
-### 2.2. Sơ đồ điều phối
+### 2.2. Coordination Diagram
 
 ~~~mermaid
 flowchart TD
@@ -67,63 +67,63 @@ flowchart TD
     PA --> O["Audit reason + epoch + TTL + resume owner"]
 ~~~
 
-Điểm then chốt: **một controller phải có ranh giới trách nhiệm rõ**, không âm thầm can thiệp vào mọi Step. Các thao tác liên quan job và middleware phải được điều phối theo công nghệ cụ thể.
+Key point: **one controller must have clear boundaries of responsibility**, without silently interfering in every Step. Job-level and middleware-level actions must be coordinated according to each technology's semantics.
 
-## 3. Vì sao phải ngừng upstream trước khi downstream sụp đổ?
+## 3. Why Stop Upstream Before Downstream Collapses?
 
-Giả sử manager tiếp nhận 400 items/s nhưng downstream chỉ xử lý ổn định 100 items/s. Sau 15 phút:
+Suppose a manager intakes 400 items/s while downstream can steadily commit only 100 items/s. After 15 minutes:
 
 \[
 \Delta Q \approx (400-100)\times 900 = 270{,}000\ \text{items}.
 \]
 
-Đây là mô hình backlog giản lược, giả định work được giữ bền vững và rate ổn định. Nếu 270.000 items chỉ ở một executor queue RAM, crash có thể mất task references; nếu ở broker/manifest/DB work table, có cơ hội phục hồi theo protocol.
+This is a simplified backlog model assuming durable work storage and steady rates. If those 270,000 items sit only in an in-memory executor queue, a crash can lose task references; if they sit in a broker, manifest, or DB work table, recovery is possible per protocol.
 
-Khi downstream chậm, nếu upstream tiếp tục nhận việc:
+When downstream slows down and upstream keeps admitting work:
 
-1. In-flight work và queue age tăng.
-2. Worker giữ nhiều JDBC connections, HTTP sockets và memory hơn.
-3. Timeout/429/503 phát sinh.
-4. Retry tăng tải thực (retry amplification), khiến downstream phục hồi càng chậm.
-5. Một số workers rollback; JobRepository metadata và broker ACK/reply thêm contention.
-6. Các deadline SLA bị vượt mà không có thời gian khôi phục.
+1. In-flight work and queue age rise.
+2. Workers hold more JDBC connections, HTTP sockets, and memory.
+3. Timeouts, 429s, and 503s emerge.
+4. Retries amplify real load (retry amplification), slowing downstream recovery even more.
+5. Some workers roll back; `JobRepository` metadata and broker ACKs/replies suffer added contention.
+6. SLA deadlines are missed without recovery headroom.
 
-**Backpressure là feedback loop giúp downstream còn khả năng hồi phục.** Tối ưu “tối đa item đã read” trong khi “item đã commit” không tăng chỉ làm hệ thống bận hơn.
+**Backpressure is a feedback loop that gives downstream room to recover.** Optimizing for "maximum items read" while "items committed" does not grow only keeps the system busier.
 
-### 3.1. Dấu hiệu nào đáng đưa vào quyết định?
+### 3.1. Which Signals Belong in the Decision?
 
-| Signal | Điều có thể xảy ra | Không đủ để kết luận |
+| Signal | Likely Meaning | Insufficient to Conclude |
 | --- | --- | --- |
-| HTTP `429` + `Retry-After` | Quota/rate đã vượt hoặc bị hạn chế | Downstream đã hỏng hoàn toàn |
-| HTTP `503` | Service tạm không khả dụng/quá tải | Mọi request đều an toàn để retry |
-| p99 từ 100 ms lên 5 s | Tail latency tăng mạnh | Chắc chắn nguyên nhân là network |
-| Request timeout tăng | Dependency chậm/mất kết nối | Request ở đích chắc chắn chưa được xử lý |
-| Hikari `pending` tăng | Workers chờ JDBC connections | Chỉ cần tăng pool là hết lỗi |
-| Broker `unacked` tăng | Messages đang được consumers giữ | Business writes đã commit |
-| Queue age tăng | Backlog không được drain kịp | Chỉ có thêm pods mới cải thiện |
-| Job `rollbackCount` tăng | Chunk transactions bị rollback nhiều | Tất cả rollback do cùng downstream |
-| Committed items/s giảm | Throughput có ích giảm | CPU là nút thắt |
+| HTTP `429` + `Retry-After` | Quota/rate exceeded or throttled | Downstream is completely broken |
+| HTTP `503` | Service temporarily unavailable/overloaded | Every request is safe to retry |
+| p99 jumps from 100 ms to 5 s | Sharp spike in tail latency | Cause is definitely network |
+| Request timeouts climb | Slow/unreachable dependency | Request definitely never ran at target |
+| Hikari `pending` rises | Workers waiting for JDBC connections | Just enlarging the pool fixes it |
+| Broker `unacked` rises | Messages held by consumers | Business writes have committed |
+| Queue age climbs | Backlog is not draining fast enough | Only adding pods will help |
+| Job `rollbackCount` rises | Frequent chunk transaction rollbacks | All rollbacks come from the same downstream |
+| Committed items/s drops | Useful throughput falls | CPU is the bottleneck |
 
-Nên kết hợp signal từ **downstream + producer + business success rate**; một metric đơn lẻ có thể tạo false positive và pause không cần thiết.
+Combine signals from **downstream + producer + business success rate**; a single metric can trigger false positives and unnecessary pauses.
 
-## 4. Đặt điểm pause ở đâu?
+## 4. Where Should the Pause Gate Sit?
 
-**Nguyên tắc:** pause tại **ranh giới admission trước khi resource đắt tiền được chiếm**, không đặt một vòng chờ không giới hạn bên trong transaction chunk.
+**Rule:** pause at **the admission boundary before expensive resources are acquired**, never inside an unbounded wait loop within a chunk transaction.
 
-| Điểm pause | Ưu điểm | Rủi ro |
+| Pause Point | Pros | Risks |
 | --- | --- | --- |
-| **Trước scheduler/JobLauncher** | Không khởi chạy Job mới; dễ áp dụng | Không ảnh hưởng Job đã chạy |
-| **Trước partition dispatch** | Không phát thêm partition work | Local manager đã submit trước đó khó “rút lại” task |
-| **Trước broker consume/poll** | Backlog ở broker thay vì heap | Phải giữ heartbeat/ACK/liveness đúng |
-| **Trước HTTP phase ngoài DB TX** | Không giữ JDBC connection khi đợi | Cần durable state giữa DB và network |
-| **Giữa hai finite batch executions** | Restart theo JobRepository checkpoint | Không phải pause ngay trong chunk đang xử lý |
-| **Ngay trong ItemProcessor của chunk** | Dễ viết | Có thể giữ DB transaction/connection/locks trong lúc chờ |
-| **Sau khi ghi DB, trước checkpoint** | Hầu như không có lợi | Tăng crash window và lock hold; tránh |
+| **Before scheduler/`JobLauncher`** | Never starts new Jobs; simple to enforce | Does not affect an already-running Job |
+| **Before partition dispatch** | Stops emitting additional partition work | Hard to "pull back" tasks already submitted locally by manager |
+| **Before broker consume/poll** | Backlog stays in broker rather than heap | Must maintain heartbeats/ACKs/liveness |
+| **Before HTTP phase outside DB TX** | Does not hold JDBC connections while waiting | Requires durable state between DB and network |
+| **Between finite batch executions** | Restarts cleanly from `JobRepository` checkpoint | Not an instant mid-chunk pause |
+| **Inside chunk `ItemProcessor`** | Easy to write | Can hold DB transactions/connections/locks while waiting |
+| **After DB write, before checkpoint** | Almost zero benefit | Widens crash window and lock hold times; avoid |
 
-### 4.1. Anti-pattern: ngủ trong chunk transaction
+### 4.1. Anti-Pattern: Sleeping Inside a Chunk Transaction
 
 ~~~java
-// ANTI-PATTERN: ItemProcessor được gọi trong chunk transaction
+// ANTI-PATTERN: ItemProcessor runs inside a chunk transaction
 public ScoredRow process(SourceRow item) throws Exception {
     while (downstreamIsOverloaded()) {
         Thread.sleep(5_000);
@@ -132,13 +132,13 @@ public ScoredRow process(SourceRow item) throws Exception {
 }
 ~~~
 
-Đây **không** phải pause an toàn: transaction chunk có thể đang mở, resource state đã được mượn và worker thread bị chặn. Nếu 40 workers đều ngủ, chúng có thể tiêu thụ hết pool hoặc không phản hồi stop signal kịp thời.
+This is **not** a safe pause: the chunk transaction may be open, pooled resources are checked out, and the worker thread is blocked. If all 40 workers sleep, they can exhaust the pool or fail to respond promptly to stop signals.
 
-### 4.2. Pattern: tạm ngừng phase ngoài transaction
+### 4.2. Pattern: Pausing an Out-of-Transaction Phase
 
 ~~~text
-TX ngắn #1:
-  claim workId + generation token (nếu cần)
+Short TX #1:
+  claim workId + generation token (if needed)
   COMMIT
 
 NO JDBC TX:
@@ -146,7 +146,7 @@ NO JDBC TX:
   if PAUSED: leave work in durable PENDING/DEFERRED state
   else: call downstream with timeout + stable idempotency key
 
-TX ngắn #2:
+Short TX #2:
   persist response (validate generation token)
   COMMIT
 
@@ -154,29 +154,29 @@ Batch:
   read immutable READY snapshot, chunk write DB, checkpoint
 ~~~
 
-Đây là **workflow/eventual consistency**, không phải một transaction toàn bộ. Cần TTL, lease renewal/fencing và reconciliation nếu process chết giữa claim và persist. Điểm quan trọng là lúc chờ permit, **không giữ JDBC transaction**.
+This is **workflow/eventual consistency**, not a single monolithic transaction. It needs TTLs, lease renewal/fencing, and reconciliation if a process dies between claim and persist. The vital gain is that while waiting for permits, **no JDBC transaction is held**.
 
-## 5. Chọn cơ chế theo kiến trúc Spring Batch
+## 5. Choosing a Mechanism by Spring Batch Architecture
 
-| Kiến trúc | Pause có thể dùng | Cần đặc biệt chú ý |
+| Architecture | Usable Pause Approach | Special Care Needed |
 | --- | --- | --- |
-| Finite single-threaded chunk step | Yêu cầu `JobOperator.stop`, đợi `STOPPED`, restart | Không ngắt code user ngay tức thì; checkpoint/reader |
-| Multi-threaded step | Graceful stop + bounded executor/admission | Nhiều chunks in-flight, reader/writer thread-safety |
-| Parallel steps | Điều phối stop toàn JobExecution; per-flow admission nếu tự thiết kế | Mỗi Step có trạng thái khác nhau; drain time |
-| Local partitioning | Stop manager/job; giữ partition plan/ExecutionContext | TaskExecutor có thể đã queue nhiều worker tasks |
-| Remote partitioning | Stop/reduce dispatch theo handler/controller; worker liveness | Manager stop không chắc đã dừng mọi remote worker |
-| Remote chunking | Ngừng gửi chunk requests, broker backlog/ACK đúng | Manager reader checkpoint khác worker business commits |
-| Kafka-driven ingestion | Listener container `pause()/resume()` | Poll/heartbeat/offset/consumer group |
-| RabbitMQ-driven ingestion | Stop/start listener container hoặc giảm consumer concurrency | Prefetched/unacked messages và requeue policy |
-| Durable outbox dispatcher | Ngừng claim/publish work mới, giữ pending rows | Không đụng tới business transaction đã commit |
+| Finite single-threaded chunk step | Request `JobOperator.stop`, wait for `STOPPED`, restart | Does not interrupt user code instantly; checkpoints/readers |
+| Multi-threaded step | Graceful stop + bounded executor/admission | Multiple chunks in-flight; reader/writer thread-safety |
+| Parallel steps | Coordinate JobExecution-wide stop; per-flow admission if custom-built | Each Step has its own state; drain duration |
+| Local partitioning | Stop manager/job; preserve partition plan/`ExecutionContext` | `TaskExecutor` may already have queued many worker tasks |
+| Remote partitioning | Stop/throttle dispatch at handler/controller; worker liveness | Stopping manager does not guarantee all remote workers stopped |
+| Remote chunking | Stop emitting chunk requests; align broker backlog/ACKs | Manager reader checkpoint differs from worker business commits |
+| Kafka-driven ingestion | Listener container `pause()/resume()` | Poll/heartbeat/offset/consumer groups |
+| RabbitMQ-driven ingestion | Stop/start listener container or shrink consumer concurrency | Prefetched/unacked messages and requeue policy |
+| Durable outbox dispatcher | Stop claiming/publishing new work; keep pending rows | Never touch already-committed business transactions |
 
-Một cấu hình Step có thể **hỗ trợ stop/restart kỹ thuật** nhưng không có nút pause tức thời. Đừng hiển thị `PAUSED` cho JobExecution ngay khi mới gửi yêu cầu `stop`; chỉ đánh dấu **pause requested / stopping** cho đến khi JobRepository xác nhận trạng thái đủ điều kiện.
+A Step setup may **technically support stop/restart** without having an instant pause button. Never display `PAUSED` for a `JobExecution` the moment `stop` is requested; label it **pause requested / stopping** until `JobRepository` confirms the qualifying status.
 
-## 6. JobOperator.stop không tương đương pause/resume trong RAM
+## 6. JobOperator.stop Is Not an In-Memory Pause/Resume
 
-Trong Spring Batch 5.2, API `JobOperator.stop(long executionId)` **gửi tín hiệu yêu cầu dừng** một JobExecution đang chạy. Đây là yêu cầu cooperative, không phải lệnh kill thread ngay tại chỗ.
+In Spring Batch 5.2, `JobOperator.stop(long executionId)` **sends a stop signal** to a running `JobExecution`. It is a cooperative request, not an immediate thread-kill command.
 
-Ví dụ vận hành:
+Operational example:
 
 ~~~java
 import org.springframework.batch.core.launch.JobOperator;
@@ -192,23 +192,23 @@ public class BatchStopService {
     }
 
     public boolean requestStop(long executionId) throws Exception {
-        // Chỉ trả về thông tin yêu cầu stop được tiếp nhận.
-        // Không tuyên bố JobExecution đã STOPPED tại đây.
+        // Only reports that the stop request was accepted.
+        // Do NOT claim JobExecution is STOPPED here.
         return jobOperator.stop(executionId);
     }
 
     public long restartStoppedOrFailed(long executionId)
             throws Exception {
-        // Chỉ gọi sau khi xác minh status/recovery policy.
-        // Restart JobInstance cũ, không tạo identifying run.id mới.
+        // Call only after verifying status and recovery policy.
+        // Restarts the existing JobInstance without a new identifying run.id.
         return jobOperator.restart(executionId);
     }
 }
 ~~~
 
-`JobOperator` có thể ném các exception chuyên biệt khi execution không tồn tại, không chạy hoặc không restart được. Ví dụ dùng `throws Exception` để rút gọn chữ ký; code production phải xử lý các trường hợp cụ thể, log audit và bảo vệ endpoint khỏi truy cập trái phép.
+`JobOperator` can throw specific exceptions when an execution does not exist, is not running, or is not restartable. This example uses `throws Exception` for brevity; production code must handle specific cases, emit audit logs, and protect endpoints from unauthorized access.
 
-### 6.1. State machine thực tế
+### 6.1. Realistic State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -223,50 +223,50 @@ stateDiagram-v2
     FAILED --> RESTARTING: After recovery checks
 ~~~
 
-`STOP_REQUESTED`, `DRAINING`, `RESTARTING` ở sơ đồ là **trạng thái điều phối/quan sát do ứng dụng định nghĩa**, không phải các giá trị `BatchStatus` của Spring Batch. Các trạng thái framework đáng chú ý gồm `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `FAILED`, `COMPLETED`, `UNKNOWN`.
+`STOP_REQUESTED`, `DRAINING`, and `RESTARTING` in this diagram are **application-defined orchestration/observability states**, not Spring Batch `BatchStatus` enum values. Notable framework statuses include `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `FAILED`, `COMPLETED`, and `UNKNOWN`.
 
-Không cố gắng chuyển một JobExecution `COMPLETED` thành “stopped” để chạy lại; restart của completed job theo mặc định không phải hành vi mong muốn.
+Never attempt to flip a `COMPLETED` `JobExecution` to "stopped" in order to re-run it; restarting a completed job is intentionally disallowed by default.
 
-### 6.2. Vì sao stop có thể không ngay lập tức?
+### 6.2. Why Might Stopping Not Be Instant?
 
-- Worker đang ở trong business code không trả quyền điều khiển cho framework.
-- SQL query hoặc HTTP request đang block, không có timeout hợp lý.
-- Chunk size quá lớn khiến giao dịch hoàn tất lâu.
-- TaskExecutor đã submit nhiều tasks và chưa drain.
-- Remote worker mất kết nối nhưng vẫn thực thi; manager không biết kết quả.
-- Metadata repository không khả dụng để cập nhật status.
-- Reader/ItemStream không hợp lệ khi checkpoint/restart.
+- A worker is inside business code that has not returned control to the framework.
+- A SQL query or HTTP request is blocking without a sensible timeout.
+- Chunk size is overly large, lengthening transaction completion.
+- `TaskExecutor` has many queued tasks yet to drain.
+- A remote worker lost connectivity while still executing; the manager lacks outcome visibility.
+- The metadata repository is unavailable to update status.
+- Reader/`ItemStream` fails during checkpoint/restart.
 
-Spring Batch documentation nói rõ graceful stop **không force interrupt** đoạn user code một cách an toàn. Cần đặt network deadlines, bounded chunk duration và worker liveness trước khi dùng stop như một biện pháp bảo vệ SLA.
+Spring Batch documentation explicitly notes that graceful stop **cannot safely force-interrupt** arbitrary user code. Enforce network deadlines, bounded chunk durations, and worker liveness before relying on stop as an SLA safeguard.
 
-### 6.3. Khi nào restart?
+### 6.3. When Should You Restart?
 
-Trước khi `jobOperator.restart(executionId)`:
+Before calling `jobOperator.restart(executionId)`:
 
-1. Xác minh JobExecution thật sự `STOPPED` hoặc `FAILED` và phù hợp restart contract.
-2. Xác minh không còn worker cũ đang commit business effects, đặc biệt remote partitioning.
-3. Đảm bảo identifying `JobParameters`, input snapshot, partition names không thay đổi.
-4. Kiểm tra `ExecutionContext`/checkpoint và metadata DB vẫn nhất quán.
-5. Nếu business DB và JobRepository khác local transaction, đối soát các item đã commit chưa được checkpoint.
-6. Đảm bảo downstream đã có headroom và gate không còn ở trạng thái PAUSED.
-7. Giữ idempotency keys cho external API/broker.
-8. Ghi lại ai/điều kiện nào cho phép resume.
+1. Confirm `JobExecution` is genuinely `STOPPED` or `FAILED` and meets the restart contract.
+2. Confirm no lingering old worker is still committing business effects, especially in remote partitioning.
+3. Ensure identifying `JobParameters`, input snapshot, and partition names are unchanged.
+4. Check `ExecutionContext`/checkpoints and metadata DB remain consistent.
+5. If business DB and `JobRepository` use separate local transactions, reconcile committed items that lacked checkpoints.
+6. Confirm downstream has headroom and the admission gate is no longer `PAUSED`.
+7. Keep idempotency keys intact for external APIs/brokers.
+8. Record who/what condition authorized the resume.
 
-**Không đổi `run.id`** để “restart nhanh” vì có thể tạo **JobInstance mới** và xử lý lại toàn bộ work.
+**Never change `run.id`** for a "quick restart," as that creates a **new `JobInstance`** and can reprocess all work.
 
-## 7. Pause không phải lời hứa stop ở đúng một item
+## 7. Pause Does Not Promise Stopping at an Exact Single Item
 
-Spring Batch chunk step có commit interval, ví dụ `chunk(200)`. Nếu operator request stop khi chunk thứ 41 đang chạy, framework có thể cho chunk này hoàn tất rồi cập nhật status trước khi dừng. Code user bị block sẽ khiến stop chậm. Với multi-threaded step, nhiều chunks có thể đồng thời đang in-flight.
+A Spring Batch chunk step has a commit interval, e.g., `chunk(200)`. If an operator requests stop while chunk #41 is executing, the framework may let that chunk finish and update status before stopping. Blocking user code slows stopping. In multi-threaded steps, multiple chunks may be in-flight concurrently.
 
-### 7.1. Ranh giới an toàn cần đạt
+### 7.1. Safe Boundaries to Reach
 
-- Không nhận thêm work ngoài giới hạn/không mở transaction mới theo phương án đã chọn.
-- Work đang chạy đã commit/rollback theo transaction semantics thực.
-- `StepExecution` và `ExecutionContext` được persist đủ để restart.
-- Không còn request ngoài hệ thống với trạng thái **không biết đã thành công hay chưa** nếu chưa có reconciliation.
-- Nếu worker bị kill, JobRepository có thể còn status `STARTED`; phải điều tra liveness, không sửa metadata mù.
+- No extra work admitted past the bound / no new transactions started under the chosen strategy.
+- Running work committed or rolled back per real transaction semantics.
+- `StepExecution` and `ExecutionContext` persisted sufficiently for restart.
+- No external requests left in an **unknown outcome** state without reconciliation.
+- If a worker was killed, `JobRepository` may still show `STARTED`; investigate liveness rather than blindly editing metadata.
 
-### 7.2. Cấu hình Step chunk và timeout
+### 7.2. Step Chunk and Transaction Timeout Configuration
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -297,32 +297,32 @@ public Step scoredWorkerStep(
 }
 ~~~
 
-`ScoredRow`, beans reader/writer và `@Bean` import được định nghĩa trong ứng dụng. Timeout 30 giây chỉ minh họa; nó **không tự ngắt socket HTTP** nếu user code đang block. Nếu item cần gọi HTTP, nên tách call khỏi transaction hoặc có client deadline đủ ngắn và sự bảo vệ idempotency.
+`ScoredRow`, reader/writer beans, and the `@Bean` import are defined by the application. The 30-second timeout is illustrative; it **does not automatically abort an HTTP socket** if user code is blocking. If items call HTTP, decouple calls from the transaction or enforce short client deadlines paired with idempotency protection.
 
-## 8. HTTP 429/503: pause dựa trên quota và phục hồi có điều kiện
+## 8. HTTP 429/503: Quota-Driven Pause and Conditional Recovery
 
-Downstream HTTP thường phát overload qua:
+HTTP downstreams typically signal overload via:
 
-- `429 Too Many Requests`: quota/rate limiting; có thể kèm `Retry-After`.
-- `503 Service Unavailable`: service không sẵn sàng; có thể kèm Retry-After.
-- Network timeout/connection refused: không xác định remote effect nếu request đã gửi.
-- p99 latency tăng liên tục trước khi lỗi tăng.
-- Tỷ lệ error budget đang cạn, concurrency permits đã đầy.
+- `429 Too Many Requests`: quota/rate limit hit; may include `Retry-After`.
+- `503 Service Unavailable`: service temporarily unavailable/overloaded; may include `Retry-After`.
+- Network timeout/connection refused: remote effect is indeterminate if the request was already sent.
+- Continuously climbing p99 latency before error rates spike.
+- Error budget draining or concurrency permits exhausted.
 
-Không tự coi mọi `5xx` là nên retry mãi. Một `POST` tạo charge có thể đã thành công ở server dù client nhận timeout; **retry cần stable idempotency key** hoặc tra cứu trạng thái trước khi phát lại.
+Do not assume every `5xx` should be retried endlessly. A charge-creating `POST` may have succeeded on the server even though the client timed out; **retries require stable idempotency keys** or status lookups before re-sending.
 
-### 8.1. Policy ngưỡng và chống “flapping”
+### 8.1. Threshold Policy and Anti-Flapping
 
-Một policy tham khảo (ngưỡng **giả định**, phải hiệu chuẩn từ SLO):
+A reference policy (**hypothetical** thresholds—calibrate to your SLOs):
 
-- **HEALTHY:** downstream 429 dưới 0,5%, p95 dưới 250 ms, queue age ổn.
-- **DEGRADED:** 429 trên 2% trong 3 cửa sổ liên tiếp **hoặc** p95 trên 1 giây; giảm admission xuống 50%.
-- **PAUSED:** 429 trên 10%/503 trên 5% trong 2 cửa sổ liên tiếp **hoặc** circuit breaker OPEN; ngừng nhận work mới.
-- **PROBING:** sau cooldown tối thiểu 30 giây, chỉ cho một số request thăm dò với bounded budget.
-- **RECOVERING:** sau 3 cửa sổ ổn định, mở dần 10% → 25% → 50% → 100% capacity.
-- **MANUAL HOLD:** operator buộc pause vì maintenance/incidents; không tự resume khi metrics cải thiện.
+- **HEALTHY:** downstream 429s < 0.5%, p95 < 250 ms, queue age stable.
+- **DEGRADED:** 429s > 2% for 3 consecutive windows **or** p95 > 1 second; cut admission to 50%.
+- **PAUSED:** 429s > 10% / 503s > 5% for 2 consecutive windows **or** circuit breaker OPEN; halt new work intake.
+- **PROBING:** after a minimum 30-second cooldown, allow only a bounded probe budget.
+- **RECOVERING:** after 3 healthy windows, ramp capacity 10% → 25% → 50% → 100%.
+- **MANUAL HOLD:** operator forced a pause for maintenance/incidents; never auto-resume even if metrics improve.
 
-Các ngưỡng trên chỉ minh họa cách xây **hysteresis**. Không dùng một request thành công để resume toàn cluster, không pause/resume qua lại mỗi giây và không vượt quota đã được đối tác thông báo.
+These thresholds only illustrate how to build **hysteresis**. Never resume an entire cluster on a single successful request, never flip between pause and resume every second, and never exceed partner-granted quotas.
 
 ~~~mermaid
 stateDiagram-v2
@@ -340,65 +340,64 @@ stateDiagram-v2
     MANUAL_HOLD --> PROBING: explicit operator release
 ~~~
 
-Đây là **state machine của admission controller**, không phải `BatchStatus`. Recovery phải gắn với business work durably queued, không làm mất work khi đổi state.
+This is the **admission controller's state machine**, not `BatchStatus`. Recovery must tie into durably queued business work so zero work is lost across state transitions.
 
-### 8.2. Retry-After không phải “sleep trong transaction”
+### 8.2. Retry-After Does Not Mean "Sleep Inside the Transaction"
 
-`Retry-After` có thể là số giây hoặc HTTP date. Một client cần parse hợp lệ, đặt trần cooldown, kiểm soát clock skew và áp dụng **ngoài transaction**. Nếu server yêu cầu chờ 120 giây nhưng Job chỉ còn 30 giây SLA, quyết định đúng có thể là **stop** với trạng thái vận hành rõ, không giữ worker chờ vô hạn.
+`Retry-After` can be seconds or an HTTP date. Clients must parse it safely, cap cooldowns, account for clock skew, and apply it **outside transactions**. If the server asks to wait 120 seconds while the Job only has 30 seconds of SLA left, the right call may be **stopping** with clear operational status rather than holding workers indefinitely.
 
-## 9. Tính ngân sách: lúc nào pause giúp hệ thống phục hồi?
+## 9. Budgeting: When Does Pausing Help the System Recover?
 
-Giả sử 24 worker threads và downstream chỉ cho 8 HTTP calls đồng thời, latency trung bình 0,4 giây:
+Suppose 24 worker threads run against a downstream allowing only 8 concurrent HTTP calls with 0.4 s average latency:
 
 \[
 R_{\mathrm{HTTP,\ ideal}}\approx\frac{8}{0.4}=20\ \mathrm{requests/s}.
 \]
 
-Nếu mỗi item cần một call và upstream tạo 150 items/s, backlog tăng xấp xỉ:
+If each item requires one call and upstream emits 150 items/s, backlog grows by roughly:
 
 \[
 (150-20)\times60 = 7{,}800\ \mathrm{items/min}.
 \]
 
-Pause upstream admission giúp **ngừng tăng backlog**, nhưng không làm backlog đang có biến mất. Để drain 78.000 items còn tồn với throughput 20 items/s lý tưởng:
+Pausing upstream admission **stops backlog from growing**, though it does not erase existing backlog. Draining 78,000 remaining items at an ideal 20 items/s takes:
 
 \[
 T_{\mathrm{drain}}\approx\frac{78{,}000}{20}
-=3{,}900\ \mathrm{s}\approx65\ \mathrm{phút}.
+=3{,}900\ \mathrm{s}\approx65\ \mathrm{minutes}.
 \]
 
-Đây chỉ là ước tính khi một request/item, không có retries hoặc chia sẻ API quota. Khi có latency p99 cao, worker crash, validation/publish và over-quota, thời gian thực sẽ dài hơn.
+This estimate assumes one request/item, zero retries, and no shared API quota contention. With high p99 latency, worker crashes, validation/publishing, and quota contention, real drain time will be longer.
 
-### 9.1. Pause và rate limit bổ sung cho nhau
+### 9.1. Pause and Rate Limits Complement Each Other
 
-Một **concurrency limiter** có thể giữ 8 in-flight nhưng không khống chế requests/s nếu latency giảm. Một **rate limiter** 20 requests/s có thể vẫn tạo quá nhiều in-flight nếu latency tăng mạnh. Nếu downstream có cả hai quota, cần **cả hai cơ chế**, và chúng phải có tổng ngân sách theo max pods/rolling update.
+A **concurrency limiter** caps in-flight at 8, yet does not cap requests/s if latency drops. A **rate limiter** at 20 requests/s can still build excessive in-flight calls if latency spikes. If downstream enforces both quotas, you need **both mechanisms**, budgeted across max pods/rolling updates.
 
-Ví dụ: 4 pods × local `Semaphore(2)` = 8 in-flight tại steady state. Nếu rolling update có thêm 2 pods, 6 × 2 = 12, vượt ngân sách. Cần static budget dựa trên max concurrent replicas hoặc distributed quota controller.
+Example: 4 pods × local `Semaphore(2)` = 8 in-flight in steady state. During a rolling update with 2 extra pods, 6 × 2 = 12, breaching the budget. Size static per-pod budgets for max concurrent replicas or use a distributed quota controller.
 
-### 9.2. Câu hỏi before pause
+### 9.2. Questions Before Pausing
 
-- Có phải downstream thật sự quá tải, hay writer đang đợi Hikari pool/DB locks?
-- Lỗi là transient hay data validation?
-- Backlog có durable không?
-- Stop finite job có khả năng đạt SLA hơn giảm concurrency không?
-- Có worker đang giữ resource quá lâu trong lúc chờ?
-- Circuit breaker/retry có đang nhân tải?
-- Work có idempotency/reconciliation nếu bị phát lại?
-- Khi resume, **ai** cấp phép và giới hạn initial ramp-up là bao nhiêu?
+- Is downstream genuinely overloaded, or are writers waiting on Hikari pools/DB locks?
+- Are errors transient or data validation failures?
+- Is backlog stored durably?
+- Does stopping a finite job meet the SLA better than throttling concurrency?
+- Are workers holding resources too long while waiting?
+- Are circuit breakers/retries amplifying load?
+- Does work have idempotency/reconciliation if replayed?
+- On resume, **who** authorizes it and what is the initial ramp-up cap?
 
+## 10. Durable Admission Policy with Owner and Epoch
 
-## 10. Admission policy bền vững, có owner và epoch
+Across multiple pods, a `volatile boolean paused` flag inside each JVM is insufficient:
 
-Với nhiều pods, một flag `volatile boolean paused` trong từng JVM không đủ:
+- Different pods may observe inconsistent states.
+- During a rolling deployment, new pods may default to `RUNNING` even while the cluster is on hold.
+- When an operator clears pause, an unhealthy pod may hold a stale cache too long.
+- After a crash, manual hold state can be lost.
+- There is no audit trail of who paused, why, how long, or what unlocks resume.
+- Retries of the same command can toggle state back and forth if not idempotent.
 
-- Mỗi pod có thể thấy trạng thái khác nhau.
-- Khi rolling deployment, pod mới có thể mặc định `RUNNING` dù toàn cluster đang hold.
-- Khi operator tắt pause, một pod lỗi có thể dùng cache cũ quá lâu.
-- Sau crash, trạng thái manual hold có thể mất.
-- Không có audit ai đã pause, tại sao, bao lâu hoặc điều kiện nào cho resume.
-- Retry của cùng một lệnh có thể ghi trạng thái đảo đi đảo lại nếu không idempotent.
-
-### 10.1. Schema PostgreSQL minh họa
+### 10.1. Illustrative PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE downstream_admission_policy (
@@ -421,11 +420,11 @@ CREATE TABLE downstream_admission_policy (
 );
 ~~~
 
-Đây là **một mẫu dữ liệu điều phối**, không phải schema Spring Batch chính thức. `generation` là version tăng đơn điệu giúp phát hiện stale policy/cached state; nó **không tự hoạt động như fencing token** đối với business writer nếu writer không kiểm tra generation trong transaction của mình.
+This is **a coordination data model**, not an official Spring Batch schema. `generation` is a monotonically increasing version for detecting stale policies/cached state; it **does not automatically act as a fencing token** for business writers unless the writer validates generation inside its own transaction.
 
-Nếu job của bạn có nhiều downstream (HTTP scoring, payment, database analytics), nên có **policy riêng theo dependency và workload**; không dừng mọi job khi chỉ một API phụ bị chậm.
+If your job talks to multiple downstreams (HTTP scoring, payments, analytics DB), maintain **per-dependency and per-workload policies**; do not halt every job just because one secondary API is slow.
 
-### 10.2. Cập nhật pause bằng optimistic concurrency
+### 10.2. Updating Pause via Optimistic Concurrency
 
 ~~~sql
 UPDATE downstream_admission_policy
@@ -441,18 +440,18 @@ WHERE policy_name = :policyName
   AND mode <> 'MANUAL_HOLD';
 ~~~
 
-Nếu update count là 0, operator phải đọc lại policy; có thể người khác đã sửa trạng thái hoặc policy đang manual hold. Không cố ghi đè vô điều kiện.
+If the update count is 0, the operator must re-read the policy; someone else may have modified it or a manual hold is active. Never overwrite unconditionally.
 
-**Production cần:**
+**Production needs:**
 
-1. Authentication/authorization cho pause/resume endpoints.
-2. Audit history **append-only** riêng nếu compliance yêu cầu (một row hiện tại chỉ lưu trạng thái mới nhất).
-3. Idempotency key cho mỗi command nếu hệ thống nhận lệnh qua broker/API.
-4. TTL/expiry cho **tín hiệu quá tải** nếu chính sách cho phép, nhưng **manual hold không tự hết**.
-5. Distributed rate/in-flight limiter thực sự; một row policy **không đồng nghĩa** có limiter toàn cluster.
-6. Đọc policy theo cache TTL ngắn và fail-safe rõ nếu DB policy unavailable.
+1. Authentication/authorization on pause/resume endpoints.
+2. A separate **append-only** audit history if compliance requires it (one live row only holds the latest state).
+3. An idempotency key per command if received over a broker/API.
+4. TTL/expiry for **overload signals** if policy allows, whereas **manual holds must never auto-expire**.
+5. Real distributed rate/in-flight limiters; a policy table row **does not enforce** a cluster-wide limiter by itself.
+6. Short-TTL policy reads with explicit fail-safe behavior when the policy DB is unavailable.
 
-### 10.3. Read gate trước durable claim
+### 10.3. Reading the Gate Before a Durable Claim
 
 ~~~java
 public record AdmissionView(
@@ -470,24 +469,24 @@ public record AdmissionView(
 }
 ~~~
 
-Đây là DTO trong application code. Hàm `mayAdmit()` chỉ kiểm tra **policy có cho phép nhận work mới không**; nó chưa cấp token, chưa bảo đảm quota concurrency và rate. Để thực thi quota, dùng thêm semaphore/token bucket/atomic distributed admission ở downstream boundary.
+This is an application DTO. `mayAdmit()` only checks **whether the policy permits admitting new work**; it does not grant a token or enforce concurrency/rate quotas. To enforce quotas, add semaphores, token buckets, or atomic distributed admission at the downstream boundary.
 
-### 10.4. Thời điểm trạng thái pause có hiệu lực
+### 10.4. When Does a Pause State Take Effect?
 
-Nếu một dispatcher đọc policy `RUNNING` rồi, ngay sau đó operator chuyển `PAUSED`, dispatcher có thể vẫn claim thêm một item. Đó là **in-flight race** bình thường nếu contract là cooperative pause.
+If a dispatcher reads `RUNNING` and an operator switches to `PAUSED` moments later, the dispatcher may still claim one more item. That is a normal **in-flight race** under a cooperative pause contract.
 
-Nếu business đòi **không claim thêm item nào sau thời điểm pause commit**, phải dùng protocol mạnh hơn, ví dụ:
+If business rules forbid **claiming any item after pause commits**, use a stricter protocol, such as:
 
-- Serialize các admissions và policy transition trên một coordinator atomic.
-- Gắn `generation` vào claim; transaction claim kiểm tra cùng generation và mode theo lock/version đã chốt.
-- Có cơ chế fencing để công việc từ generation cũ không được thực thi sau epoch chuyển nếu yêu cầu.
-- Đo thời gian “pause request → last work admitted” như một SLO riêng.
+- Serializing admissions and policy transitions on an atomic coordinator.
+- Attaching `generation` to claims; claim transactions verify matching generation and mode under an explicit lock/version.
+- Fencing so work from an older generation cannot execute after an epoch switch when required.
+- Tracking "pause requested → last work admitted" latency as its own SLO.
 
-Không tuyên bố “pause tức thì trên toàn cluster” chỉ vì tất cả pods polling flag mỗi giây.
+Never claim "instant cluster-wide pause" merely because every pod polls a flag once per second.
 
-## 11. Java: tạm ngừng dispatcher mà không giữ JDBC transaction
+## 11. Java: Pausing a Dispatcher Without Holding a JDBC Transaction
 
-Một pattern phù hợp cho **outbox/durable work dispatcher** là polling theo nhịp hữu hạn: kiểm tra policy, claim một work item trong transaction ngắn, publish/call network **ngoài transaction**, rồi persist kết quả trong transaction ngắn khác.
+A sound pattern for an **outbox/durable work dispatcher** is finite-interval polling: check policy, claim one work item in a short transaction, publish/call the network **outside any transaction**, then persist the result in another short transaction.
 
 ~~~java
 import java.util.Optional;
@@ -515,7 +514,7 @@ public final class OutboxDispatchLoop {
     public void dispatchOnce() {
         AdmissionView policy = admission.current();
         if (!policy.mayAdmit()) {
-            // Không claim thêm work; không mở transaction rồi sleep.
+            // Do not claim more work; never open a transaction and sleep.
             return;
         }
 
@@ -527,8 +526,8 @@ public final class OutboxDispatchLoop {
         WorkClaim claim = candidate.get();
 
         try {
-            // Có request deadline, stable idempotency key
-            // và shared rate/concurrency limiter riêng.
+            // Uses request deadline, stable idempotency key,
+            // and separate shared rate/concurrency limiter.
             publisher.publish(
                     claim.payload(),
                     claim.idempotencyKey());
@@ -542,9 +541,9 @@ public final class OutboxDispatchLoop {
 }
 ~~~
 
-`AdmissionPolicyReader`, `WorkClaim`, `WorkLeaseService`, `ExternalPublisher` và `TransientDownstreamException` là **hợp đồng ứng dụng phải triển khai**, không phải Spring Batch built-ins. Cần bật scheduling, có Spring-managed bean và cấu hình executor/scheduler phù hợp. Một scheduled poller không thay thế được `ItemReader`/`JobRepository` của finite batch step; nó là **phase dispatching bên ngoài chunk**.
+`AdmissionPolicyReader`, `WorkClaim`, `WorkLeaseService`, `ExternalPublisher`, and `TransientDownstreamException` are **application contracts to implement**, not Spring Batch built-ins. Scheduling must be enabled with Spring-managed beans and an appropriate executor/scheduler. A scheduled poller does not replace a finite batch step's `ItemReader`/`JobRepository`; it is a **dispatching phase outside chunks**.
 
-### 11.1. Ranh giới transaction trong WorkLeaseService
+### 11.1. Transaction Boundaries in WorkLeaseService
 
 ~~~java
 @Service
@@ -559,15 +558,15 @@ public class WorkLeaseService {
     @Transactional("businessTxManager")
     public Optional<WorkClaim> claimNext() {
         // SELECT ... FOR UPDATE SKIP LOCKED
-        // kiểm tra claim chưa hết TTL, tăng generation/lease token,
-        // lưu CLAIMED và lease expiry rồi COMMIT.
+        // check unexpired claims, increment generation/lease token,
+        // persist CLAIMED and lease expiry, then COMMIT.
         return dao.claimNextWithLease();
     }
 
     @Transactional("businessTxManager")
     public void markSent(long id, long expectedLeaseToken) {
         // UPDATE ... WHERE id=:id AND lease_token=:token
-        // updateCount phải bằng 1, nếu không -> stale publisher.
+        // updateCount must equal 1, otherwise -> stale publisher.
         dao.markSentIfOwner(id, expectedLeaseToken);
     }
 
@@ -575,27 +574,27 @@ public class WorkLeaseService {
     public void deferWithBackoff(
             long id, long expectedLeaseToken,
             TransientDownstreamException ex) {
-        // Release/extend retry_after với bounded attempts;
-        // không ghi status FAILED vĩnh viễn chỉ vì HTTP 429.
+        // Release/extend retry_after with bounded attempts;
+        // do not mark permanent FAILED status solely due to HTTP 429.
         dao.deferIfOwner(id, expectedLeaseToken, ex);
     }
 }
 ~~~
 
-**Transaction thực sự kết thúc sau mỗi service method** nếu được gọi qua Spring proxy và không có outer transaction. `publisher.publish()` nằm **giữa** hai transaction, không giữ JDBC connection trong lúc chờ HTTP/broker. `@Transactional("businessTxManager")` phải dùng manager đúng datasource mà DAO sử dụng.
+**Transactions actually end after each service method** when invoked via a Spring proxy without an outer transaction. `publisher.publish()` runs **between** the two transactions without holding a JDBC connection while waiting on HTTP/broker I/O. `@Transactional("businessTxManager")` must reference the manager for the DAO's datasource.
 
-Nếu đang gọi từ một chunk `@Transactional` bên ngoài, pattern này **không còn đảm bảo network ngoài transaction**. Hãy đặt dispatcher thành một bean/process/phase được kích hoạt sau commit và không gọi nó từ active chunk transaction.
+If invoked from inside an outer `@Transactional` chunk, this pattern **no longer keeps network I/O outside the transaction**. Place the dispatcher in a post-commit bean/process/phase rather than calling it from an active chunk transaction.
 
-### 11.2. Vì sao lease token và idempotency đều cần?
+### 11.2. Why Both Lease Tokens and Idempotency Keys Are Needed
 
-Hai khái niệm giải quyết hai vấn đề:
+The two concepts solve two different problems:
 
-- **Lease/fencing token**: ngăn worker cũ ghi `SENT` hoặc kết quả khi nó đã mất quyền sở hữu work item.
-- **Idempotency key**: ngăn hệ thống bên ngoài áp dụng business effect hai lần khi request đã thành công nhưng response bị mất.
+- **Lease/fencing token:** stops an old worker from writing `SENT` or results after losing ownership of the work item.
+- **Idempotency key:** stops an external system from applying a business effect twice when a request succeeded but the response was lost.
 
-Một lease hết hạn không thể tự “thu hồi” HTTP request đang được remote server xử lý. Vì vậy cần **cả fencing ở local DB lẫn idempotency/reconciliation ở downstream**.
+An expired lease cannot "recall" an HTTP request already running on a remote server. Therefore, you need **both local DB fencing and downstream idempotency/reconciliation**.
 
-### 11.3. Mô hình pause không giữ DB connection
+### 11.3. Pausing Without Holding DB Connections
 
 ~~~mermaid
 sequenceDiagram
@@ -606,7 +605,7 @@ sequenceDiagram
     C->>P: PAUSED / generation=8
     P->>C: Read policy
     P-->>P: Return without claim
-    Note over P,DB: Không mở JDBC transaction chờ permit
+    Note over P,DB: No JDBC transaction opened while awaiting permit
     C->>P: RECOVERING / generation=9
     P->>C: Read policy + acquire quota
     P->>DB: TX: claim one work item, COMMIT
@@ -615,20 +614,20 @@ sequenceDiagram
     P->>DB: TX: persist state, COMMIT
 ~~~
 
-Khi pause, các work items **chưa claim** vẫn tồn tại trong outbox/durable queue. Các items đã claim cần được drain hoặc có lease expiry và retry handling rõ.
+While paused, **unclaimed** work items remain safely in the outbox/durable queue. Already-claimed items must drain or be handled cleanly via lease expiry and retries.
 
-## 12. Kafka: pause listener container mà vẫn duy trì polling
+## 12. Kafka: Pausing Listener Containers While Maintaining Polling
 
-Với Spring Kafka, listener containers cung cấp `pause()` và `resume()`. Theo tài liệu chính thức:
+In Spring Kafka, listener containers provide `pause()` and `resume()`. Per official documentation:
 
-- `pause()` yêu cầu consumer ngừng nhận records ở ranh giới poll/container xử lý, **không nhất thiết tức thì**.
-- Container **vẫn gọi `poll()`** trong trạng thái paused để duy trì cơ chế consumer group, tránh rebalance chỉ vì ngừng fetch records theo cách container hỗ trợ.
-- `isPauseRequested()` cho biết lệnh pause đã được yêu cầu.
-- `isContainerPaused()` (Spring Kafka 3.x) cho biết các consumer instances trong container thực sự đã paused. Một số tài liệu phiên bản cũ dùng thuật ngữ `isConsumerPaused()`; khi viết code, đối chiếu API của đúng version đang triển khai.
-- `pauseImmediate` (khi được cấu hình) có thể pause sau record hiện tại thay vì sau toàn bộ batch records từ poll trước; các records còn lại có thể giữ trong memory, tùy container/version.
-- Khi resume, tiếp tục nhận records; cần kiểm tra offset/ACK, rebalance, transaction và consumer liveness.
+- `pause()` asks consumers to stop receiving records at poll/container boundaries—**not necessarily instantaneously**.
+- The container **continues calling `poll()`** while paused to keep consumer-group liveness alive and avoid rebalances solely from pausing record delivery, as supported by the container.
+- `isPauseRequested()` indicates a pause was requested.
+- `isContainerPaused()` (Spring Kafka 3.x) indicates consumer instances inside the container have actually paused. Some older docs refer to `isConsumerPaused()`; check the exact API for your deployed version when writing code.
+- `pauseImmediate` (when configured) can pause after the current record instead of after the entire batch from the previous poll; remaining records may stay in memory depending on container/version.
+- On resume, record intake resumes; verify offsets/ACKs, rebalances, transactions, and consumer liveness.
 
-### 12.1. Code điều khiển qua KafkaListenerEndpointRegistry
+### 12.1. Controlling via KafkaListenerEndpointRegistry
 
 ~~~java
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
@@ -673,30 +672,30 @@ public class KafkaInputPauseService {
 }
 ~~~
 
-Listener tương ứng phải được đăng ký có `id`, chẳng hạn `@KafkaListener(id = "source-ingest", topics = "source-events")`, và registry phải chứa container ấy. Lệnh trên tác động **container trong JVM hiện tại**; trong deployment nhiều pods phải dùng policy/controller tới từng instance hoặc cơ chế Kafka-specific coordination, không tự suy một lời gọi sẽ pause toàn cluster.
+The target listener must declare an `id`, such as `@KafkaListener(id = "source-ingest", topics = "source-events")`, and the registry must contain that container. These calls affect **containers inside the current JVM**; in multi-pod deployments, propagate the policy/controller to each instance or use Kafka-specific coordination—never assume one call pauses the entire cluster.
 
-### 12.2. Pause records khác stop consumer process
+### 12.2. Pausing Records Differs from Stopping the Consumer Process
 
-Một kỹ thuật thô là `Thread.sleep()` ngay trong Kafka listener callback. Nếu callback chặn quá lâu so với `max.poll.interval.ms` và container không thể poll đúng lúc, consumer có thể bị coi là không còn tiến triển, dẫn tới rebalance/duplicate redelivery. Dùng container-level pause để polling được duy trì theo contract.
+A crude trick is calling `Thread.sleep()` directly inside a Kafka listener callback. If the callback blocks longer than `max.poll.interval.ms` and the container cannot poll in time, the consumer may be evicted as stalled, triggering rebalances and duplicate redeliveries. Use container-level pause so polling continues per contract.
 
-Một số biến thể Spring Kafka có `pauseImmediate`; hãy kiểm thử **lúc nào pause có hiệu lực** với record listener/batch listener, batch size và acknowledgment mode thật. Không ACK/commit offset cho item chưa được ghi bền vững chỉ để làm queue lag nhìn thấp.
+Some Spring Kafka variants offer `pauseImmediate`; test **when pause takes effect** with your actual record/batch listener, batch size, and acknowledgment mode. Never ACK/commit offsets for unpersisted items just to make queue lag look low.
 
-### 12.3. Ví dụ điều kiện resume Kafka
+### 12.3. Example Kafka Resume Criteria
 
-Một chiến lược:
+One strategy:
 
-1. Downstream ổn định qua ít nhất N cửa sổ.
-2. Dành lại HTTP quota cho các services khác.
-3. Cho phép 10% consumer capacity rồi quan sát 429/p99.
-4. Nếu khỏe, tăng dần concurrency/consumer capacity theo phép đo.
-5. Kiểm tra consumer lag đang giảm, không chỉ số polling tăng.
-6. Khi broker redeliver/consumer rebalance, writer idempotent.
+1. Downstream stays healthy for at least N windows.
+2. Reserve HTTP quota for other services first.
+3. Re-enable 10% consumer capacity and watch 429s/p99.
+4. If healthy, step up concurrency/consumer capacity based on measurements.
+5. Verify consumer lag is actually shrinking, not just poll counts rising.
+6. Keep writers idempotent for broker redeliveries/consumer rebalances.
 
-Không resume toàn bộ consumers đồng thời sau 10 phút outage nếu downstream chưa đủ headroom cho backlog catch-up.
+Never resume all consumers at once after a 10-minute outage if downstream lacks headroom for backlog catch-up.
 
-## 13. RabbitMQ: tạm dừng ingestion bằng listener lifecycle
+## 13. RabbitMQ: Pausing Ingestion via Listener Lifecycle
 
-Với Spring AMQP, có thể tìm container theo `id` qua `RabbitListenerEndpointRegistry` và điều khiển `stop()` / `start()`:
+In Spring AMQP, you can look up a container by `id` via `RabbitListenerEndpointRegistry` and call `stop()` / `start()`:
 
 ~~~java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -735,30 +734,30 @@ public class RabbitInputPauseService {
 }
 ~~~
 
-Đây là **stop/start listener container**, không phải một tính năng pause y hệt Kafka. Theo tài liệu Spring AMQP, mặc định khi stop, container có thể xử lý các **prefetched messages** còn tồn trước khi dừng. Một số phiên bản/container có tùy chọn `forceStop` để dừng sau message hiện tại và **requeue** các prefetched messages; lựa chọn cụ thể phải kiểm tra theo version/lifecycle implementation.
+This is **stopping/starting a listener container**, not a Kafka-identical pause feature. Per Spring AMQP docs, by default when stopping, the container may finish processing remaining **prefetched messages** before shutting down. Some versions/containers offer `forceStop` to stop after the current message and **requeue** prefetched messages; verify exact behavior for your version and container implementation.
 
-### 13.1. Prefetch và unacked là một phần của pause budget
+### 13.1. Prefetch and Unacked Are Part of the Pause Budget
 
-Nếu có 8 consumers, `prefetch=20`, tối đa khoảng 160 deliveries có thể ở trạng thái chưa ACK trong mô hình đơn giản per-consumer prefetch. Khi downstream chậm, dừng nhận mới **không làm 160 work items đang inflight biến mất**.
+With 8 consumers and `prefetch=20`, up to roughly 160 deliveries can sit unACKed under simple per-consumer prefetch semantics. When downstream slows, stopping new intake **does not make those 160 in-flight items disappear**.
 
-Cần chọn:
+Ensure you choose:
 
-- Ack sau khi business effect bền vững theo protocol.
-- `prefetch` đủ thấp để giảm memory và drain time.
-- Quota downstream theo số request thật, không chỉ consumer count.
-- DLQ/backoff cho poison messages.
-- Idempotent consumer vì message có thể được giao lại khi worker crash.
-- Xác nhận container `isRunning()`/consumer counts theo trạng thái thật, không chỉ “stop request đã gửi”.
+- ACKing after business effects are durably persisted per protocol.
+- `prefetch` low enough to bound memory and drain times.
+- Downstream quotas sized by actual requests, not just consumer counts.
+- DLQs/backoff for poison messages.
+- Idempotent consumers since messages can be redelivered if a worker crashes.
+- Confirming actual container `isRunning()`/consumer counts, not merely "stop request sent."
 
-### 13.2. Không nhầm Rabbit stop với Spring Batch stop
+### 13.2. Do Not Confuse Rabbit Stop with Spring Batch Stop
 
-Nếu Rabbit listener tạo JobInstances, stop listener chỉ ngăn **khởi tạo thêm jobs** từ messages mới; nó không tự dừng các JobExecutions đã được launch. Nếu listener nhận chunk requests của remote chunking, stop quá sớm khi manager còn đợi replies có thể khiến job chờ/fail; phải điều phối **ingress pause, drain, stop** theo cả hai bên.
+If a Rabbit listener launches `JobInstance`s, stopping the listener only prevents **launching additional jobs** from new messages; it does not stop already-running `JobExecution`s. If a listener receives remote-chunking requests, stopping too early while the manager still awaits replies can stall or fail the job; coordinate **ingress pause, drain, and stop** on both sides.
 
-## 14. Remote chunking và remote partitioning khi pause
+## 14. Remote Chunking and Remote Partitioning When Pausing
 
-### 14.1. Remote chunking
+### 14.1. Remote Chunking
 
-Trong remote chunking, manager đọc item, tạo `ChunkRequest` và gửi qua middleware cho workers xử lý/ghi; workers gửi `ChunkResponse`/reply. Một pause tại middleware phải xét **manager reader/checkpoint** lẫn **worker transaction/reply**:
+In remote chunking, the manager reads items, creates `ChunkRequest`s, and sends them over middleware to workers to process/write; workers send `ChunkResponse`/replies. A middleware pause must account for both **manager reader/checkpoint** and **worker transactions/replies**:
 
 ~~~mermaid
 sequenceDiagram
@@ -773,66 +772,66 @@ sequenceDiagram
     W-->>Q: Response / ACK
     Q-->>M: Reply #92
     M->>R: Update manager checkpoint
-    Note over M,W: Pause mới chỉ ngừng request mới
-    Note over M,Q: #92 vẫn phải được ack/correlate hoặc recover
+    Note over M,W: Pause only stops new requests
+    Note over M,Q: #92 still needs ack/correlation or recovery
 ~~~
 
-Nếu pause worker listeners trước khi manager ngừng publish, request queue tăng. Nếu manager chờ sync replies trong worker outage, step có thể timeout/fail. Nếu mất reply sau DB commit, chunk có thể được gửi lại. **Không coi queue rỗng hoặc checkpoint đã tiến riêng lẻ là bằng chứng exactly-once**.
+If you pause worker listeners before stopping manager publishes, the request queue grows. If the manager awaits sync replies during a worker outage, the step can time out/fail. If a reply is lost after DB commit, the chunk may be re-sent. **Never treat an empty queue or advanced checkpoint alone as proof of exactly-once.**
 
-Thứ tự điều phối tham khảo:
+Reference coordination order:
 
-1. Ngừng **admission của chunk requests mới** theo cơ chế manager phù hợp, không sửa nội bộ Step tùy tiện.
-2. Để chunks đã gửi hoàn tất hoặc timeout rõ.
-3. Nhận và correlate replies, cập nhật metadata như contract.
-4. Drain unacked/unreplied/leased work; quan sát timeout và errors.
-5. Mới dừng workers/consumer containers nếu phải chuyển sang trạng thái stop.
-6. Khi resume, so business effects và replay safely theo existing JobInstance.
+1. Stop **admitting new chunk requests** via the proper manager mechanism without hacking Step internals.
+2. Let already-sent chunks complete or time out explicitly.
+3. Receive and correlate replies, updating metadata per contract.
+4. Drain unacked/unreplied/leased work; monitor timeouts and errors.
+5. Only then stop workers/consumer containers if transitioning to stopped state.
+6. On resume, reconcile business effects and replay safely under the existing `JobInstance`.
 
-### 14.2. Remote partitioning
+### 14.2. Remote Partitioning
 
-Trong remote partitioning, **mỗi worker tự đọc partition input** và có `StepExecution` riêng. Manager gửi `StepExecutionRequest`, worker lấy context và ghi dữ liệu.
+In remote partitioning, **each worker reads its own partition input** and owns its own `StepExecution`. The manager sends `StepExecutionRequest`s, and workers pull contexts and write data.
 
-Pause worker dispatch hoặc requests mới **không rollback partition đã commit các chunk trước**. Nếu manager mất kết nối, worker có thể vẫn chạy. Trước khi phát lại request của cùng partition sau pause, kiểm tra:
+Pausing worker dispatch or new requests **does not roll back chunks already committed by a partition**. If the manager loses connectivity, workers may still be running. Before re-issuing a request for the same partition after a pause, verify:
 
-- `JobRepository` cho cùng `StepExecutionId` và partition key.
+- `JobRepository` for the same `StepExecutionId` and partition key.
 - Worker liveness/lease generation.
-- Input snapshot và immutable partition manifest.
-- Output rows đã commit, writer idempotency.
-- Reply/ACK redelivery và fencing nếu hai worker generations có thể cùng tồn tại.
+- Input snapshot and immutable partition manifest.
+- Already-committed output rows and writer idempotency.
+- Reply/ACK redelivery and fencing if two worker generations could coexist.
 
-### 14.3. Pause không làm partition chạy dở tự “ngủ an toàn”
+### 14.3. Pausing Does Not Make a Mid-Run Partition "Sleep Safely"
 
-Một worker đang trong chunk không thể tự trả resource chỉ vì manager đã ghi flag PAUSED. Nếu nó gọi API bên trong chunk và HTTP timeout tới 2 phút, nó có thể giữ JDBC resources cho tới khi request kết thúc. Cần thiết kế code **bounded operations + cooperative stop checkpoints**, không suy pause là thread suspension.
+A worker inside a chunk cannot automatically release resources just because the manager wrote a `PAUSED` flag. If it calls an API inside the chunk with a 2-minute HTTP timeout, it can hold JDBC resources until the request finishes. Write code with **bounded operations + cooperative stop checkpoints**, never mistaking pause for thread suspension.
 
-### 14.4. Phân biệt năng lực thực thi và partition plan
+### 14.4. Separate Execution Capacity from Partition Plans
 
-Có thể giảm executor concurrency từ 12 xuống 4 giữa các JobExecutions theo chính sách vận hành, nhưng **không chia lại partition keys/ExecutionContext** của cùng JobInstance chỉ để phù hợp worker count mới. `gridSize` là hint, không phải “số item đang chạy” hoặc một distributed pause switch. Giữ ranges/manifest cố định để restart không bỏ sót hoặc trùng work.
+You can lower executor concurrency from 12 to 4 between `JobExecution`s per operational policy, yet **never repartition keys/`ExecutionContext`s** of the same `JobInstance` just to match a new worker count. `gridSize` is a hint, not "running item count" or a distributed pause switch. Keep ranges/manifests fixed so restarts never miss or duplicate work.
 
-## 15. Backpressure không được làm hỏng tính nhất quán transaction
+## 15. Backpressure Must Never Break Transaction Consistency
 
-Một item được read nhưng chưa commit không thể bị đánh dấu “đã xử lý” chỉ vì downstream đang PAUSED. Các ranh giới cần xét:
+An item read but not yet committed must never be marked "processed" simply because downstream is `PAUSED`. Boundaries to verify:
 
-| Resource | Khi pause | Khi resume |
+| Resource | When Pausing | When Resuming |
 | --- | --- | --- |
-| JDBC chunk transaction | Để commit/rollback theo policy, không sleep vô hạn | Reopen transaction mới nếu còn work |
-| JobRepository checkpoint | Persist theo lifecycle, không sửa status thủ công | Restart cùng JobInstance và context |
-| External HTTP POST | Có thể đã thành công trước timeout | Dùng same idempotency key/tra trạng thái |
-| Kafka consumer offset | Không commit offset cho unprocessed record | Reprocess/dedupe theo offset+business key |
-| Rabbit ACK | ACK khi work đã bền theo protocol | Requeue/redelivery có thể xảy ra |
-| Outbox row | Giữ `NEW`/`RETRY_WAIT` bền vững | Reclaim khi lease/nextAttempt đủ điều kiện |
-| Remote StepExecution | In-flight worker có thể đang ghi | Liveness/fencing trước re-dispatch |
-| File/object output | Không tự rollback theo JDBC | Temp version/commit marker và reconciliation |
+| JDBC chunk transaction | Let it commit/roll back per policy; never sleep indefinitely | Open fresh transactions if work remains |
+| `JobRepository` checkpoint | Persist per lifecycle; never manually edit status | Restart same `JobInstance` and context |
+| External HTTP POST | May have succeeded before timeout | Reuse same idempotency key / query status |
+| Kafka consumer offset | Never commit offset for an unprocessed record | Reprocess/dedupe by offset + business key |
+| Rabbit ACK | ACK once work is durable per protocol | Requeue/redelivery may occur |
+| Outbox row | Keep `NEW`/`RETRY_WAIT` durably | Reclaim once lease/`nextAttempt` qualifies |
+| Remote `StepExecution` | In-flight worker may still be writing | Check liveness/fencing before re-dispatch |
+| File/object output | Does not auto-roll back with JDBC | Temp versions/commit markers and reconciliation |
 
-### 15.1. Transaction manager và JobRepository có thể khác nhau
+### 15.1. Transaction Manager and JobRepository Can Differ
 
-Nếu chunk business writer dùng datasource A, còn `JobRepository` lưu checkpoint ở datasource B, **hai local transactions không tự atomic**. Một crash khi pause/stop gần commit có thể để lại:
+If the chunk business writer uses datasource A while `JobRepository` stores checkpoints in datasource B, **the two local transactions are not automatically atomic**. A crash during pause/stop near commit can leave:
 
-- Business đã commit nhưng checkpoint cũ ⇒ replay/duplicate nguy cơ.
-- Checkpoint tiến nhưng business chưa commit ⇒ missing output nguy cơ.
+- Business committed with old checkpoint ⇒ replay/duplicate risk.
+- Checkpoint advanced without business commit ⇒ missing output risk.
 
-Writer idempotent bảo vệ replay, nhưng **không tự sửa item bị bỏ qua do checkpoint tiến sai**. Reconciliation phải phát hiện cả duplicate lẫn missing. Không di chuyển JobRepository sang database khác chỉ để “giải phóng connection pool” mà bỏ qua recovery contract.
+An idempotent writer protects against replay, yet **cannot fix skipped items caused by an over-advanced checkpoint**. Reconciliation must catch both duplicates and missing records. Never move `JobRepository` to another database just to "free connection pool slots" while ignoring the recovery contract.
 
-### 15.2. Tình huống nguy hiểm: pause rồi giữ transaction
+### 15.2. Dangerous Scenario: Pausing While Holding a Transaction
 
 ~~~text
 BEGIN chunk transaction
@@ -843,134 +842,133 @@ BEGIN chunk transaction
 COMMIT
 ~~~
 
-Trong 30 phút chờ, JDBC connection, row locks, timeout budget hoặc worker thread có thể vẫn bị giữ. Nếu database tự abort vì timeout, code có thể retry ngay và lại chờ — **tự tạo retry storm**.
+Across 30 minutes of waiting, JDBC connections, row locks, timeout budgets, and worker threads may stay tied up. If the database aborts due to timeout, code may retry immediately and wait again—**triggering a retry storm**.
 
-Thiết kế nên chia thành:
+Split the design instead:
 
 ~~~text
-DB transaction ngắn: ghi durable request/outbox
+Short DB transaction: persist durable request/outbox
 COMMIT
 
 No DB transaction: pause admission / wait / retry downstream
 No DB transaction: HTTP call + deadline + idempotency
 
-DB transaction ngắn: persist downstream result/ACK state
+Short DB transaction: persist downstream result/ACK state
 COMMIT
 
-Batch chunk đọc READY snapshot và commit output
+Batch chunk reads READY snapshot and commits output
 ~~~
 
-Bất cứ bước nào sau crash đều có durable state để replay/reconcile. Đây là eventual-consistency protocol, không phải atomic toàn hệ thống; cần versioned work IDs và state transitions rõ.
+After a crash at any step, durable state exists for replay/reconciliation. This is an eventual-consistency protocol, not global atomicity; it requires versioned work IDs and explicit state transitions.
 
+## 16. Gradual Ramp-Up on Resume, Never Bulk-Drain Backlog
 
-## 16. Resume theo từng mức, không đồng loạt xả backlog
+After a 20-minute downstream outage, the broker/outbox may hold hundreds of thousands of pending items. Resuming all consumers/pods at once can slam the system straight from `PAUSED` into a second overload.
 
-Sau 20 phút downstream outage, broker/outbox có thể chứa hàng trăm nghìn items chờ. Nếu resume tất cả consumers/pods ngay, hệ thống có thể chuyển tức thời từ PAUSED sang overload lần hai.
+A **feedback-driven ramp-up** is much safer:
 
-Một **ramp-up có phản hồi** thường an toàn hơn:
-
-| Giai đoạn | Capacity tham khảo | Điều kiện tiến tiếp |
+| Phase | Reference Capacity | Condition to Advance |
 | --- | ---: | --- |
-| MANUAL_HOLD/PAUSED | 0 work mới | Root cause xác định, cooldown xong |
-| PROBING | 1–2 requests in-flight | Probe có deadline, không vượt quota |
-| RECOVERING 1 | 10% budget batch | p95, 429, timeout và backlog drain ổn |
-| RECOVERING 2 | 25% | 2–3 cửa sổ metrics khỏe liên tiếp |
-| RECOVERING 3 | 50% | Pool/CPU/locks và downstream SLO ổn |
-| RECOVERING 4 | 75% | Headroom cho online/other jobs |
-| RUNNING | 100% **ngân sách đã cấp** | Error budget còn đủ, không tăng retry storm |
+| `MANUAL_HOLD`/`PAUSED` | 0 new work | Root cause identified, cooldown elapsed |
+| `PROBING` | 1–2 in-flight requests | Bounded probe deadlines, within quota |
+| `RECOVERING 1` | 10% batch budget | p95, 429s, timeouts, and backlog drain healthy |
+| `RECOVERING 2` | 25% | 2–3 consecutive healthy metric windows |
+| `RECOVERING 3` | 50% | Pool/CPU/locks and downstream SLOs healthy |
+| `RECOVERING 4` | 75% | Headroom preserved for online/other jobs |
+| `RUNNING` | 100% **allocated budget** | Error budget intact, no rising retry storm |
 
-Các mức trên là **giả định minh họa**. 100% nghĩa là 100% phần capacity được giao cho batch **sau khi trừ online traffic/reserve**, không phải 100% connections hoặc requests/s toàn hệ thống.
+These levels are **hypothetical illustrations**. 100% means 100% of the capacity allocated to batch **after subtracting online traffic/reserves**, not 100% of total system connections or requests/s.
 
-### 16.1. Hysteresis và minimum dwell time
+### 16.1. Hysteresis and Minimum Dwell Time
 
-Một controller có thể yêu cầu:
+A controller can enforce:
 
-- Chỉ pause khi threshold xấu liên tục N cửa sổ.
-- Sau pause, chờ tối thiểu M giây để downstream ổn định.
-- Sau resume, giữ mỗi capacity level ít nhất K giây để đo.
-- Chỉ tăng nếu **committed throughput tăng mà error/latency không tăng quá giới hạn**.
-- Nếu 429 trở lại, giảm capacity hoặc quay PAUSED ngay theo policy.
-- Nếu manual hold còn active, **tuyệt đối không tự resume**.
+- Pause only after thresholds fail for N consecutive windows.
+- After pausing, wait at least M seconds for downstream to stabilize.
+- After resuming, hold each capacity step for at least K seconds to measure.
+- Step up only if **committed throughput rises without errors/latency breaching limits**.
+- If 429s return, cut capacity or revert to `PAUSED` promptly per policy.
+- While manual hold is active, **never auto-resume**.
 
-Không chỉ nhìn “HTTP 200 tăng” khi probe rate rất thấp; cần so **error ratio, p95/p99, rate thực, queue lag và consumer/business success** trong các cửa sổ có ý nghĩa thống kê.
+Do not judge health solely by "HTTP 200 count rose" while probing at a tiny rate; compare **error ratios, p95/p99, actual rates, queue lag, and consumer/business success** over statistically meaningful windows.
 
-### 16.2. Có cần tăng số pods khi resume?
+### 16.2. Should You Add Pods on Resume?
 
-Tăng pods có thể có ích khi downstream đã đủ headroom và bottleneck nằm ở CPU/worker throughput. Nhưng nếu downstream API quota toàn cluster không đổi, tăng pods chỉ làm mỗi pod cần ít permits hơn hoặc phải được global limiter quản lý.
+Adding pods can help when downstream already has headroom and the bottleneck is worker CPU/throughput. Yet if the cluster-wide downstream API quota stays fixed, adding pods only forces fewer permits per pod or requires a global limiter.
 
-Ví dụ API budget cho batch là 18 in-flight. Với 6 pods, mỗi pod 3 permits vừa đủ. Nếu rollout có 9 pods đồng thời mà mỗi pod vẫn 3 permits, trần thành 27. Dù CPU dư, quota đã bị vi phạm. **Ramping phải kiểm soát max concurrent pods/consumers**, không chỉ số task trong một JVM.
+For example, the batch API budget is 18 in-flight. With 6 pods, 3 permits per pod fits cleanly. During a rollout with 9 concurrent pods still holding 3 permits each, the ceiling hits 27. Even with spare CPU, quota is breached. **Ramping must control max concurrent pods/consumers**, not just tasks inside one JVM.
 
-### 16.3. SLA sau pause
+### 16.3. Post-Pause SLA Math
 
-Giả sử còn 480.000 items, downstream có thể xử lý thực tế 200 committed items/s sau hồi phục:
+Suppose 480,000 items remain and downstream sustains 200 committed items/s after recovery:
 
 \[
 T_{\mathrm{catchup}}\ge\frac{480{,}000}{200}
-=2{,}400\ \mathrm{s}=40\ \mathrm{phút}.
+=2{,}400\ \mathrm{s}=40\ \mathrm{minutes}.
 \]
 
-Nếu SLA còn 35 phút, job **không thể** hoàn tất theo throughput đo được, ngay cả khi hệ thống bình thường. Quyết định cần là thay SLA/cửa sổ, tăng quota có phê duyệt, giảm work hợp lệ hoặc thực hiện runbook chậm, **không tăng retry vô hạn**.
+If only 35 minutes remain in the SLA, the job **cannot** finish at measured throughput even when healthy. The right decision is adjusting the SLA/window, securing approved quota increases, shedding eligible work, or executing a controlled degraded runbook—**not cranking up infinite retries**.
 
-Thời gian hoàn tất thực cần cộng **drain/restart overhead, p99 variability, retry, validation, publish, reconciliation**.
+Actual completion time must add **drain/restart overhead, p99 variance, retries, validation, publishing, and reconciliation**.
 
-## 17. Circuit breaker, rate limiter, bulkhead: vai trò khác nhau
+## 17. Circuit Breakers, Rate Limiters, and Bulkheads Have Distinct Roles
 
-| Cơ chế | Kiểm soát | Ví dụ |
+| Mechanism | What It Controls | Example |
 | --- | --- | --- |
-| Circuit breaker | Có nên **gửi call** khi dependency lỗi nhiều? | OPEN khi 503/timeout vượt threshold |
-| Rate limiter | Số requests trong một khoảng thời gian | 80 req/s batch budget |
-| Semaphore/bulkhead | Số requests đang in-flight | 18 concurrent calls |
-| Retry + backoff | Khi nào thử lại một call thất bại? | Tối đa 3 attempts, exponential + jitter |
-| Timeout/deadline | Call được phép chờ bao lâu? | Connect 1 s, overall 4 s |
-| Pause policy | Có nhận **work mới** hay không? | PAUSED khi overload kéo dài |
-| JobOperator.stop | Có yêu cầu **dừng JobExecution** không? | Dừng finite job và restart sau phục hồi |
-| Durable queue | Work chưa được xử lý nằm ở đâu? | Kafka topic, Rabbit queue, DB outbox |
+| Circuit breaker | Should a **call be attempted** when a dependency fails frequently? | OPEN when 503s/timeouts exceed threshold |
+| Rate limiter | Requests allowed over a time interval | 80 req/s batch budget |
+| Semaphore/bulkhead | Concurrent in-flight requests | 18 concurrent calls |
+| Retry + backoff | When to retry a failed call? | Max 3 attempts, exponential + jitter |
+| Timeout/deadline | How long may a call wait? | Connect 1 s, overall 4 s |
+| Pause policy | Whether to admit **new work**? | `PAUSED` under sustained overload |
+| `JobOperator.stop` | Whether to request **stopping a `JobExecution`**? | Stop finite job and restart after recovery |
+| Durable queue | Where does unprocessed work reside? | Kafka topic, Rabbit queue, DB outbox |
 
-Một circuit breaker OPEN **không tự dừng item đang được đọc vào chunk**. Nếu breaker ném exception và Spring Batch retry ngay trên nhiều workers, có thể tạo vòng lặp. Cần phối hợp breaker với admission pause, retry classification và Step failure/stop policy.
+An OPEN circuit breaker **does not automatically stop items already being read into chunks**. If the breaker throws and Spring Batch retries immediately across many workers, a hot loop can form. Coordinate breakers with admission pauses, retry classification, and Step failure/stop policies.
 
-### 17.1. Retry amplification
+### 17.1. Retry Amplification
 
-Giả sử một HTTP client retry 3 lần, worker chunk retry lại item 3 lần và broker redeliver chunk 2 lần. Trong tình huống bất lợi, một operation logic có thể dẫn đến nhiều call hơn tưởng tượng. Không được nhân ba con số đó rồi tuyên bố chính xác cho mọi path, nhưng đây là dấu hiệu **nested retry ownership** chưa rõ.
+Suppose an HTTP client retries 3 times, the worker chunk retries the item 3 times, and the broker redelivers the chunk 2 times. In bad conditions, one logical operation can trigger far more calls than expected. Do not multiply those three numbers and claim exact behavior across every path, yet treat it as a warning of unclear **nested retry ownership**.
 
-Hãy ghi trong contract:
+Document in your contract:
 
-- HTTP retry cho lỗi nào và bao nhiêu attempts?
-- Spring Batch retry cho item/transaction errors nào?
-- Broker redelivery cho transport failure nào?
-- Circuit breaker có chặn retry storms không?
-- Tất cả attempts của một operation có dùng **cùng idempotency key** không?
-- Global cap/quota tính **attempts thật** hay chỉ unique items?
+- Which errors trigger HTTP retries and how many attempts?
+- Which item/transaction errors trigger Spring Batch retries?
+- Which transport failures trigger broker redeliveries?
+- Does the circuit breaker block retry storms?
+- Do all attempts of one operation share the **same idempotency key**?
+- Does the global cap/quota count **actual attempts** or only unique items?
 
-### 17.2. HTTP Retry-After và data correctness
+### 17.2. HTTP Retry-After and Data Correctness
 
-Nếu một `POST` bị timeout, không chắc remote side effect chưa xảy ra. Retry dù tuân `Retry-After` vẫn có thể tạo duplicate nếu thiếu idempotency. Rate limit giải quyết **tải**, không giải quyết **tính đúng đắn**.
+If a `POST` times out, you cannot assume the remote side effect did not happen. Even retrying after `Retry-After` can create duplicates without idempotency. Rate limits solve **load**, not **correctness**.
 
-Một API không hỗ trợ idempotency cần có trạng thái trung gian `UNKNOWN` và reconciliation (query trạng thái giao dịch, ledger đối soát, manual review) trước khi phát lại request.
+An API lacking idempotency requires an intermediate `UNKNOWN` state and reconciliation (querying transaction status, ledger reconciliation, manual review) before re-sending the request.
 
-## 18. Monitoring: làm sao biết đã pause thật?
+## 18. Monitoring: How Do You Know Pause Actually Worked?
 
-Một lệnh “pause accepted” chỉ là ý định. Cần các metric xác nhận hành vi hệ thống sau lệnh.
+"Pause accepted" is only an intent. You need metrics confirming system behavior afterward.
 
-| Nhóm | Metric/điểm quan sát | Điều cần xác nhận |
+| Group | Metric / Observation Point | What to Confirm |
 | --- | --- | --- |
-| Controller | `admission_mode`, generation, reason, changed_at, owner | Policy đã commit, không bị race |
-| Operator | stop request ID, JobExecutionId, status, elapsed STOPPING | Job đã thật sự STOPPED chưa? |
-| Dispatcher | new claims/s, active leases, failed claims, stale tokens | Pause có chặn claims mới? |
-| Kafka | pause requested, consumer paused, poll frequency, lag | Container paused nhưng còn poll heartbeat |
-| Rabbit | listener running/consumer count, ready/unacked | Consumers đã dừng sau drain? |
-| Remote Batch | StepExecution per partition, active worker generations, reply lag | Worker cũ còn chạy không? |
-| JDBC | Hikari active/idle/pending, connection hold p99 | DB connections có được trả khi pause? |
-| HTTP | request/s, in-flight, 429/503, p95/p99, timeout | Downstream có giảm tải? |
-| Retry | retry attempts, backoff time, breaker OPEN | Tải retry có thực giảm? |
-| Backlog | age p95/p99, size, drain ETA | Có nguy cơ hết retention/disk? |
-| Correctness | unique business keys, duplicates, missing, outbox pending | Pause/replay có làm sai data? |
-| SLA | remaining time, expected catch-up, recovery buffer | Resume có kịp cửa sổ batch? |
+| Controller | `admission_mode`, generation, reason, changed_at, owner | Policy committed cleanly without races |
+| Operator | stop request ID, `JobExecutionId`, status, `STOPPING` elapsed | Has the Job actually reached `STOPPED`? |
+| Dispatcher | new claims/s, active leases, failed claims, stale tokens | Did pause block new claims? |
+| Kafka | pause requested, consumer paused, poll frequency, lag | Container paused yet still polling heartbeats |
+| Rabbit | listener running/consumer count, ready/unacked | Did consumers stop after draining? |
+| Remote Batch | `StepExecution` per partition, active worker generations, reply lag | Are old workers still running? |
+| JDBC | Hikari active/idle/pending, connection hold p99 | Were DB connections released during pause? |
+| HTTP | requests/s, in-flight, 429/503, p95/p99, timeouts | Did downstream load drop? |
+| Retry | retry attempts, backoff time, breaker OPEN | Did retry load actually drop? |
+| Backlog | age p95/p99, size, drain ETA | Risk of exceeding retention/disk? |
+| Correctness | unique business keys, duplicates, missing, outbox pending | Did pause/replay corrupt data? |
+| SLA | remaining time, expected catch-up, recovery buffer | Can resume still meet the batch window? |
 
-Tên metric là **đề xuất**, không phải tất cả đều có sẵn mặc định trong Micrometer/Spring Batch. Cần instrument theo component/version thực. Không dùng business key hoặc JobExecutionId làm high-cardinality metric label nếu gây bùng nổ time series; đặt IDs trong logs/traces có retention phù hợp.
+Metric names are **suggestions**, not all built-in defaults in Micrometer/Spring Batch. Instrument for your actual components and versions. Never use business keys or `JobExecutionId` as high-cardinality metric labels if they explode time series; put IDs in logs/traces with proper retention.
 
-### 18.1. Phân biệt pause đã request và pause đã effective
+### 18.1. Distinguishing Pause Requested from Effective Pause
 
-Một dashboard hữu ích có ít nhất:
+A useful dashboard includes at least:
 
 ~~~text
 Policy mode:              PAUSED
@@ -986,25 +984,25 @@ Downstream in-flight:     2 -> 0
 Broker ready backlog:     still growing from other producers
 ~~~
 
-Ví dụ giả định; **một triển khai không nhất thiết dùng cả Kafka và Rabbit**. Chính khả năng tách các tín hiệu này giúp phân biệt “đã gửi lệnh” với “work đã drain”.
+Hypothetical example; **one deployment does not necessarily use both Kafka and Rabbit**. Separating these signals lets you distinguish "command sent" from "work drained."
 
-### 18.2. Cảnh báo pause quá lâu
+### 18.2. Alerting on Overly Long Pauses
 
-Nếu một dependency bị PAUSED 30 phút, không có alert, backlog có thể vượt retention hoặc SLA. Cần alert:
+If a dependency stays `PAUSED` for 30 minutes without alerts, backlog can breach retention or SLAs. Alert on:
 
-- `pause_duration` lớn hơn ngưỡng vận hành.
-- `active_inflight` không giảm dù pause request đã lâu.
-- `queue_oldest_age` gần TTL/retention.
-- `job_STOPPING_duration` quá dài.
-- `retry_attempts/s` tăng dù pause policy đang đóng admission.
-- `outbox_pending_age` vượt event delivery SLO.
-- `latency_p99` xấu lại trong RECOVERING.
-- `resume_ramp_step` bị reset liên tục (flapping).
-- Không có operator owner/manual hold reason.
+- `pause_duration` exceeding operational thresholds.
+- `active_inflight` failing to drop long after pause was requested.
+- `queue_oldest_age` approaching TTL/retention.
+- `job_STOPPING_duration` running too long.
+- `retry_attempts/s` climbing even while admission policy is paused.
+- `outbox_pending_age` breaching event delivery SLOs.
+- `latency_p99` degrading again during `RECOVERING`.
+- `resume_ramp_step` resetting repeatedly (flapping).
+- Missing operator owner or manual hold reason.
 
-## 19. Truy vấn JobRepository chỉ đọc trước khi restart
+## 19. Read-Only JobRepository Queries Before Restarting
 
-Ví dụ Spring Batch JDBC metadata schema mặc định:
+Default Spring Batch JDBC metadata schema example:
 
 ~~~sql
 SELECT
@@ -1027,9 +1025,9 @@ WHERE je.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY se.STEP_NAME, se.JOB_EXECUTION_ID, se.STEP_EXECUTION_ID;
 ~~~
 
-Dùng query để xem worker partitions nào đã `COMPLETED`, `FAILED`, `STOPPED` hoặc còn `STARTED`. Không cộng tất cả `READ_COUNT` qua nhiều JobExecutions rồi gọi đó là unique business items: retry/restart có thể đọc lại cùng item.
+Use this query to see which worker partitions are `COMPLETED`, `FAILED`, `STOPPED`, or still `STARTED`. Never sum `READ_COUNT` across multiple `JobExecution`s and call it unique business items: retries/restarts can re-read the same items.
 
-### 19.1. JobExecution status và run identity
+### 19.1. JobExecution Status and Run Identity
 
 ~~~sql
 SELECT
@@ -1045,237 +1043,237 @@ WHERE JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY JOB_EXECUTION_ID;
 ~~~
 
-Nếu operator dùng `JobOperator.restart(failedOrStoppedExecutionId)` đúng cách, lần chạy mới thuộc cùng JobInstance. Nếu thay identifying `run.id` hoặc `snapshotId`, có thể tạo JobInstance khác và xử lý lại toàn bộ input theo lịch sử mới.
+When an operator calls `JobOperator.restart(failedOrStoppedExecutionId)` properly, the new run belongs to the same `JobInstance`. Changing identifying `run.id` or `snapshotId` can create a different `JobInstance` and reprocess the entire input under a new history.
 
-### 19.2. Không sửa BATCH_* như một nút pause
+### 19.2. Never Edit BATCH_* Tables as a Pause Button
 
 ~~~sql
--- ANTI-PATTERN: Không dùng đoạn này để "pause"
+-- ANTI-PATTERN: Do NOT use this to "pause"
 UPDATE BATCH_STEP_EXECUTION
 SET STATUS = 'STOPPED'
 WHERE STEP_EXECUTION_ID = :stepExecutionId;
 ~~~
 
-Sửa status không chặn worker đang chạy, không flush reader state, không rollback DB chunk, không ACK/requeue message. Thậm chí có thể phá optimistic locking/version consistency. Với `STARTED` stale sau hard kill, phải xác minh liveness, transactions và recovery plan; Spring Batch documentation nêu manual correction có thể là lựa chọn trong một số crash scenarios, nhưng **phải theo quy trình có phê duyệt và bằng chứng**, không sửa mù.
+Editing status does not stop running workers, flush reader state, roll back DB chunks, or ACK/requeue messages. It can even break optimistic locking/version consistency. For stale `STARTED` records after a hard kill, verify liveness, transactions, and a recovery plan; Spring Batch docs note manual correction may be an option in certain crash scenarios, yet **only through an approved, evidence-backed procedure**, never blindly.
 
-## 20. Fault-injection: chứng minh pause/resume không làm mất work
+## 20. Fault Injection: Proving Pause/Resume Loses No Work
 
-| Tình huống | Mô phỏng | Tiêu chí nghiệm thu |
+| Scenario | Simulation | Acceptance Criteria |
 | --- | --- | --- |
-| Downstream trả 429 kéo dài | Fake service `429 + Retry-After` | Admission giảm rồi pause, requests/s không vượt quota |
-| HTTP p99 tăng | Delay 5–30 s | Không giữ DB transaction chờ dài; stop có deadline |
-| Circuit breaker OPEN | 100% timeout trong window | Không retry storm; pause work mới |
-| Downstream phục hồi chập chờn | Alternate 200/503 | Hysteresis chống flapping, ramp-up từng mức |
-| Manual hold khi metrics healthy | Operator bật hold | Không auto resume cho tới explicit release |
-| Policy DB unavailable | Block policy reads | Fail-safe theo contract, audit; không fail-open vô ý |
-| Concurrent pause/resume commands | Hai operators cùng generation | Optimistic update phát hiện conflict |
-| Rolling update surge | Start old+new pods | Global permits/rate không vượt quota |
-| JobOperator.stop giữa chunk | Stop request ở chunk thứ 20 | Chunk commit/rollback, status cuối và checkpoint hợp lệ |
-| Long blocking HTTP in processor | Inject timeout | Chứng minh timeout/deadline và cảnh báo STOPPING kéo dài |
-| Kill worker sau DB commit | Crash trước repository update/reply | Writer idempotent và reconciliation |
-| Remote request duplicate | Redeliver same StepExecutionRequest | Worker ownership/fencing ngăn double effect |
-| Kafka pause trong lúc poll | Pause khi records đang xử lý | Poll heartbeat, offsets/ACK đúng, resume không mất item |
-| Rabbit stop với prefetch > 1 | Stop khi có unacked | Drain hoặc requeue đúng contract |
-| Dispatcher crash sau publish | Kill trước mark SENT | Outbox retry + consumer dedupe |
-| Queue retention exhaustion | Giảm retention trong test | Alert/escalate, không mất silent required work |
-| Resume 100% cùng lúc | Burst canary | Test bắt overload; chuyển sang ramp-up |
-| Stop manager khi workers chưa xong | Remote manager stop | Không tưởng rằng tất cả workers đã ngừng; liveness check |
-| Executor rejects pending task | Queue đầy | Work còn trong durable plan và restart được |
-| SLA gần hết | Pause vượt recovery buffer | Controller báo miss ETA, không tuyên bố completed |
+| Sustained downstream 429s | Fake service returning `429 + Retry-After` | Admission throttles then pauses; requests/s stays within quota |
+| HTTP p99 spike | 5–30 s delay | No DB transactions held waiting long; stops respect deadlines |
+| Circuit breaker OPEN | 100% timeouts in window | Zero retry storm; pauses new work |
+| Flaky downstream recovery | Alternating 200/503 | Hysteresis stops flapping; stepped ramp-up |
+| Manual hold when metrics healthy | Operator enables hold | Never auto-resumes until explicit release |
+| Policy DB unavailable | Block policy reads | Fails safe per contract, audited; never silently fails open |
+| Concurrent pause/resume commands | Two operators on same generation | Optimistic update detects conflict |
+| Rolling update surge | Start old + new pods | Global permits/rate stay within quota |
+| `JobOperator.stop` mid-chunk | Stop requested at chunk #20 | Chunk commits/rolls back; final status and checkpoint valid |
+| Long blocking HTTP in processor | Inject timeout | Deadlines fire and long `STOPPING` alerts trigger |
+| Kill worker after DB commit | Crash before repository update/reply | Writer is idempotent and reconciles |
+| Duplicate remote request | Redeliver same `StepExecutionRequest` | Worker ownership/fencing prevents double effects |
+| Kafka pause mid-poll | Pause while records process | Heartbeat polling, offsets/ACKs intact, resume loses nothing |
+| Rabbit stop with prefetch > 1 | Stop with unacked messages | Drains or requeues per contract |
+| Dispatcher crash after publish | Kill before marking `SENT` | Outbox retry + consumer dedup |
+| Queue retention exhaustion | Lower retention in test | Alerts/escalates; zero silent loss of required work |
+| 100% simultaneous resume | Burst canary | Test catches overload; switches to ramp-up |
+| Stop manager while workers still run | Stop remote manager | Never assumes all workers stopped; liveness check |
+| Executor rejects pending task | Full queue | Work remains in durable plan and restarts cleanly |
+| SLA nearly exhausted | Pause exceeds recovery buffer | Controller reports missed ETA; never claims completed |
 
-### 20.1. Integration test một finite batch job
+### 20.1. Integration Test for a Finite Batch Job
 
 ~~~text
 Given:
-  source snapshot v42 có 10.000 items, partition plan immutable;
-  chunk size 100; writer idempotent;
-  JobRepository và business datasource được xác định rõ.
+  source snapshot v42 has 10,000 items, immutable partition plan;
+  chunk size 100; idempotent writer;
+  JobRepository and business datasource clearly defined.
 
 When:
-  chạy 2 partitions;
-  downstream bắt đầu trả 429;
-  operator request JobOperator.stop(executionId);
-  đợi trạng thái dừng thực tế theo timeout hợp lý;
-  downstream hồi phục rồi restart cùng JobInstance.
+  run 2 partitions;
+  downstream starts returning 429;
+  operator requests JobOperator.stop(executionId);
+  wait for actual stopped state within a sensible timeout;
+  downstream recovers, then restart same JobInstance.
 
 Then:
-  không có work mới ngoài drain contract sau pause request;
-  StepExecution/ExecutionContext cho biết checkpoint hợp lệ;
-  các items đã commit trước stop không bị xóa;
-  các items còn lại được xử lý sau restart;
-  output final == clean run trên cùng snapshot;
-  không có duplicate external business effects.
+  zero new work beyond the drain contract after pause request;
+  StepExecution/ExecutionContext show valid checkpoints;
+  items committed before stop are not deleted;
+  remaining items process after restart;
+  final output == clean run on the same snapshot;
+  zero duplicate external business effects.
 ~~~
 
-Nếu JobRepository và business DB khác managers, bổ sung fault injection **business commit trước checkpoint** và **checkpoint tiến trước business commit**. Writer idempotent chỉ giải quyết replay; cần reconciliation tìm missing output nếu checkpoint đã tiến sai.
+If `JobRepository` and the business DB use separate managers, add fault injection for **business commit before checkpoint** and **checkpoint ahead of business commit**. An idempotent writer only solves replays; reconciliation is needed to catch missing outputs when a checkpoint advances prematurely.
 
-### 20.2. Test Kafka listener pause/resume
+### 20.2. Testing Kafka Listener Pause/Resume
 
 ~~~text
-1. Publish N messages có business keys duy nhất vào test topic.
-2. Cho listener xử lý và commit một phần theo ACK/transaction policy.
-3. Gọi listener container.pause().
-4. Đợi isContainerPaused() thật, không chỉ isPauseRequested().
-5. Kiểm tra container còn poll theo contract và không gọi listener cho records mới.
-6. Resume; xác minh đủ N business effects.
-7. Gây rebalance/worker crash để kiểm thử redelivery.
-8. So unique keys/versions, không chỉ số offsets.
+1. Publish N messages with unique business keys to a test topic.
+2. Let listener process and commit a subset per ACK/transaction policy.
+3. Call listener container.pause().
+4. Wait for real isContainerPaused(), not just isPauseRequested().
+5. Verify container still polls per contract and stops invoking listener for new records.
+6. Resume; verify all N business effects appear.
+7. Trigger rebalance/worker crash to test redelivery.
+8. Reconcile unique keys/versions, not just offset counts.
 ~~~
 
-### 20.3. Test Rabbit stop/start
+### 20.3. Testing Rabbit Stop/Start
 
 ~~~text
-1. Publish N messages vào durable queue.
-2. Set prefetch > 1; giữ một số messages unacked.
-3. Stop container và theo dõi consumer cancellation/drain/requeue.
-4. Restart container sau khi downstream khỏe.
-5. Verify N unique business effects và không mất messages.
-6. Test forceStop behavior nếu deployment sử dụng option đó.
+1. Publish N messages to a durable queue.
+2. Set prefetch > 1; keep several messages unacked.
+3. Stop container and observe consumer cancellation/drain/requeue.
+4. Restart container once downstream is healthy.
+5. Verify N unique business effects and zero lost messages.
+6. Test forceStop behavior if deployment uses that option.
 ~~~
 
-Hãy kiểm chứng semantics theo **phiên bản Spring AMQP và broker** thực tế. Không dùng giả định Kafka `pause()` cho Rabbit `stop()` như thể chúng giống nhau.
+Verify semantics on your **actual Spring AMQP and broker versions**. Never project Kafka `pause()` assumptions onto Rabbit `stop()` as if they behaved identically.
 
-## 21. Runbook sản xuất: pause, drain, resume
+## 21. Production Runbook: Pause, Drain, Resume
 
-### 21.1. Pha A — Phát hiện và quyết định
+### 21.1. Phase A — Detection and Decision
 
-1. Ghi incident ID, thời điểm, downstream dependency, JobInstance/JobExecution và snapshot.
-2. Xác định overload thật bằng 429/503, p95/p99, in-flight, DB pool và committed throughput.
-3. Xác định traffic online, các jobs khác và quota batch hiện tại.
-4. Phân loại `DEGRADED` hay `PAUSED`, xác định ngưỡng và cooldown.
-5. Nếu manual hold, ghi operator/owner, reason, expiry policy và điều kiện explicit release.
-6. Xác định **điểm chặn work mới**: scheduler, dispatcher, broker listener hoặc yêu cầu stop JobExecution.
-7. Không gửi lệnh “stop all” mù nếu remote manager còn chờ replies.
+1. Record incident ID, timestamp, downstream dependency, `JobInstance`/`JobExecution`, and snapshot.
+2. Confirm real overload via 429/503s, p95/p99, in-flight, DB pool, and committed throughput.
+3. Check online traffic, co-resident jobs, and current batch quota.
+4. Classify as `DEGRADED` or `PAUSED`, setting thresholds and cooldown.
+5. If manual hold, record operator/owner, reason, expiry policy, and explicit release criteria.
+6. Identify **where to block new work**: scheduler, dispatcher, broker listener, or `JobExecution` stop request.
+7. Never issue a blind "stop all" if a remote manager is still awaiting replies.
 
-### 21.2. Pha B — Thực thi pause/drain
+### 21.2. Phase B — Execute Pause/Drain
 
-8. Commit policy PAUSED với generation/audit.
-9. Ngừng admission/producer hoặc pause listener theo đúng transport.
-10. Nếu finite batch cần dừng, gọi `JobOperator.stop(executionId)` và đánh dấu request state.
-11. Theo dõi inflight tasks, leases, HTTP requests, unacked messages và `STOPPING` duration.
-12. Đợi các chunk đang chạy commit/rollback hoặc xử lý timeout theo recovery protocol.
-13. Xác minh `StepExecution`/`ExecutionContext` đã được persist, không tự sửa status.
-14. Đảm bảo durable backlog còn trong broker/DB/snapshot, không bị mất trong executor queue RAM.
-15. Xác minh Hikari pending và downstream request rate giảm thật.
-16. Với worker còn chạy lâu, điều tra owner/generation/fencing trước khi kích hoạt replacement.
+8. Commit `PAUSED` policy with generation/audit.
+9. Halt admission/producers or pause listeners per transport semantics.
+10. If a finite batch must stop, call `JobOperator.stop(executionId)` and record request state.
+11. Monitor in-flight tasks, leases, HTTP requests, unacked messages, and `STOPPING` duration.
+12. Wait for running chunks to commit/roll back or handle timeouts per recovery protocol.
+13. Verify `StepExecution`/`ExecutionContext` persisted without manually editing status.
+14. Confirm durable backlog remains in broker/DB/snapshot rather than vanishing in an in-memory executor queue.
+15. Confirm Hikari pending counts and downstream request rates actually drop.
+16. For lingering workers, verify owner/generation/fencing before launching replacements.
 
-### 21.3. Pha C — Resume an toàn
+### 21.3. Phase C — Safe Resume
 
-17. Xác nhận downstream đã có headroom và cooldown/hysteresis conditions đạt.
-18. Xác nhận không còn manual hold hoặc đã được owner release.
-19. Đối soát work đã commit nhưng chưa checkpoint/ACK; giữ stable idempotency keys.
-20. Chọn resume policy: listener resume, dispatcher gate mở dần, hoặc restart finite JobInstance.
-21. Với JobOperator, restart đúng execution khi trạng thái cho phép; không thêm identifying run.id.
-22. Mở capacity 10%, 25%, 50%, 75%, 100% **theo số liệu**, không qua một timer mù.
-23. Theo dõi 429/503, p95/p99, Hikari, broker lag, retry amplification và backlog ETA.
-24. Nếu downstream xấu lại, đóng admission sớm và giữ work bền vững.
-25. Sau khi hoàn tất, so business key/version/totals với clean snapshot và external side effects.
-26. Ghi closure và điều chỉnh alert/retry/concurrency budgets theo bài học incident.
+17. Confirm downstream has headroom and cooldown/hysteresis criteria are met.
+18. Confirm no manual hold remains, or it was explicitly released by its owner.
+19. Reconcile work already committed without checkpoint/ACK; preserve stable idempotency keys.
+20. Choose resume mechanism: listener resume, gradual dispatcher gate opening, or restarting the finite `JobInstance`.
+21. With `JobOperator`, restart the right execution when status permits; never add an identifying `run.id`.
+22. Step up capacity 10%, 25%, 50%, 75%, 100% **driven by metrics**, not a blind timer.
+23. Monitor 429/503s, p95/p99, Hikari, broker lag, retry amplification, and backlog ETA.
+24. If downstream degrades again, close admission early and keep work durable.
+25. After completion, reconcile business keys/versions/totals against a clean snapshot and external side effects.
+26. Close the incident and tune alert/retry/concurrency budgets from postmortem findings.
 
-### 21.4. Nếu quá tải không hồi phục kịp SLA
+### 21.4. If Overload Does Not Recover Before SLA
 
-Đừng giữ JobExecution ở `STOPPING` vô thời hạn chỉ để tránh báo trễ. Escalate theo runbook: dự báo ETA với tốc độ commit thực, giữ output chưa publish, xin quota bổ sung nếu được phép, thay cửa sổ SLA hoặc tiến hành recovery được kiểm soát. Một **JobExecution FAILED/STOPPED có khả năng restart an toàn** tốt hơn một dashboard báo “processing” nhưng không có work hữu ích.
+Never leave a `JobExecution` stuck in `STOPPING` indefinitely just to avoid reporting a delay. Escalate per runbook: forecast ETA using real commit rate, hold unpublished outputs, request approved quota increases, shift the SLA window, or execute controlled recovery. A **safely restartable `FAILED`/`STOPPED` `JobExecution`** beats a dashboard showing "processing" while zero useful work happens.
 
-## 22. Những hiểu nhầm phổ biến
+## 22. Common Misconceptions
 
-| Nhận định | Điều cần sửa |
+| Claim | Correction |
 | --- | --- |
-| “Pause chỉ là `Thread.sleep` trong ItemProcessor.” | Sleep trong chunk có thể giữ JDBC TX/locks và chặn stop. |
-| “`JobOperator.stop` là kill ngay lập tức.” | Cooperative request, chỉ dừng khi framework có thể lấy lại control. |
-| “Pause Kafka ngừng toàn bộ polling.” | Spring Kafka container tiếp tục poll để duy trì group theo contract. |
-| “`isPauseRequested()` nghĩa đã paused hoàn toàn.” | Cần kiểm tra `isContainerPaused()` ở Spring Kafka 3.x. |
-| “Rabbit listener stop giống Kafka pause.” | Rabbit stop/start có drain/requeue prefetched semantics khác. |
-| “Pause listener làm JobExecution đã chạy dừng lại.” | Listener và JobOperator là hai control planes khác nhau. |
-| “Ngừng dispatch tức không còn worker đang chạy.” | In-flight work cần drain/lease/reply reconciliation. |
-| “PAUSED thì không cần giữ input bền.” | Durable backlog/snapshot là tiền đề resume. |
-| “HTTP 429 thì retry thật nhanh.” | Tuân quota/Retry-After, bounded budget và idempotency. |
-| “Circuit breaker OPEN tự pause JobRepository.” | Breaker chặn call, không quản lý JobExecution lifecycle. |
-| “Semaphore 5 nghĩa toàn cluster có 5 in-flight.” | Mỗi JVM có 5; phải tính max replicas/rolling surge. |
-| “Rate limit 20/s tương đương 20 in-flight.” | Hai giới hạn có đơn vị khác. |
-| “Stop xong được phép tạo run.id mới để chạy tiếp.” | Thay identifying params có thể tạo JobInstance mới. |
-| “Batch STOPPED nghĩa mọi remote worker đã chết.” | Có thể còn stale workers; cần liveness/ownership. |
-| “Publisher confirm chứng minh consumer exactly-once.” | ACK/publish khác business idempotency. |
-| “Checkpoint là đủ chống duplicate.” | Business DB và metadata có thể commit độc lập. |
-| “Outbox bảo đảm message không bao giờ bị gửi lại.” | Publish thành công nhưng chưa mark SENT sẽ redeliver. |
-| “Resume 100% là cách nhanh nhất giải quyết backlog.” | Burst có thể gây overload lần nữa. |
-| “Downstream p99 đã giảm một lần là auto resume.” | Cần hysteresis, cooldown và manual hold policy. |
-| “PAUSED 20 phút không cần alert.” | Có nguy cơ backlog retention/SLA expiry. |
+| "Pausing is just `Thread.sleep` inside `ItemProcessor`." | Sleeping in a chunk can hold JDBC TXs/locks and block stopping. |
+| "`JobOperator.stop` kills the job instantly." | It is a cooperative request; it stops only when framework regains control. |
+| "Pausing Kafka stops all polling." | Spring Kafka containers keep polling to maintain group membership per contract. |
+| "`isPauseRequested()` means fully paused." | Check `isContainerPaused()` in Spring Kafka 3.x. |
+| "Rabbit listener stop equals Kafka pause." | Rabbit stop/start has different prefetched drain/requeue semantics. |
+| "Pausing a listener stops an already-running `JobExecution`." | Listeners and `JobOperator` are separate control planes. |
+| "Stopping dispatch means zero workers are still running." | In-flight work still needs drain/lease/reply reconciliation. |
+| "While `PAUSED`, durable inputs aren't needed." | Durable backlog/snapshots are the prerequisite for resuming. |
+| "On HTTP 429, retry right away." | Honor quotas/`Retry-After`, bounded budgets, and idempotency. |
+| "Circuit breaker OPEN auto-pauses `JobRepository`." | Breakers block calls; they do not manage `JobExecution` lifecycle. |
+| "Semaphore 5 means 5 in-flight cluster-wide." | Each JVM gets 5; account for max replicas and rolling surges. |
+| "Rate limit 20/s equals 20 in-flight." | Those two bounds have different units. |
+| "After stopping, you can create a new `run.id` to continue." | Changing identifying params can create a new `JobInstance`. |
+| "Batch `STOPPED` means all remote workers are dead." | Stale workers may still exist; check liveness/ownership. |
+| "Publisher confirm proves consumer exactly-once." | ACK/publish differs from business idempotency. |
+| "Checkpoints alone prevent duplicates." | Business DB and metadata can commit independently. |
+| "Outbox guarantees messages are never re-sent." | Crashing after publish before marking `SENT` causes redelivery. |
+| "Resuming at 100% clears backlog fastest." | The burst can trigger a second overload. |
+| "Downstream p99 dropped once, so auto-resume." | Enforce hysteresis, cooldown, and manual hold rules. |
+| "Being `PAUSED` for 20 minutes needs no alert." | Risks backlog retention expiry and SLA breaches. |
 
-## 23. Checklist trước production
+## 23. Pre-Production Checklist
 
-- [ ] Có định nghĩa rõ pause ở cấp scheduler, Batch job, consumer hay HTTP phase.
-- [ ] Admission point đặt **ngoài transaction/DB lock** trong đường chờ dài.
-- [ ] Không dùng `Thread.sleep` hoặc unbounded wait trong `ItemProcessor`/`ItemWriter`.
-- [ ] `JobOperator.stop` được hiểu là cooperative, có timeout/monitoring `STOPPING`.
-- [ ] Restart dùng cùng JobInstance/identifying JobParameters và immutable snapshot.
-- [ ] Partition names, worker step names và `ExecutionContext` không drift.
-- [ ] Admission state có owner, reason, generation/audit và manual hold rules.
-- [ ] Policy/controller có hysteresis, cooldown và minimum dwell time.
-- [ ] Pause request, effective pause và drain-complete là trạng thái quan sát **khác nhau**.
-- [ ] API limiter tính cả requests/s, in-flight và rolling deployment surge.
-- [ ] HTTP timeout/Retry-After/overall deadline và stable idempotency key được cấu hình.
-- [ ] Retry layers có một owner/budget chung, tránh amplification.
-- [ ] Kafka pause/resume kiểm tra `isContainerPaused` (Spring Kafka 3.x), poll/rebalance/offset semantics.
-- [ ] Rabbit stop/start đã kiểm thử prefetched/unacked/requeue behavior.
-- [ ] Remote chunking manager/worker requests/replies có correlation và duplicate handling.
-- [ ] Remote partitioning workers có liveness/fencing trước re-dispatch cùng partition.
-- [ ] Durable backlog/manifest/outbox tồn tại khi worker/manager chết.
-- [ ] Worker claim/lease expiry và generation conflicts được xử lý.
-- [ ] Business writer idempotent theo business key/version.
-- [ ] Nếu repository và writer khác datasource, reconciliation bắt cả duplicate lẫn missing.
-- [ ] Committed throughput/p99/queue age/429/503/Hikari pending/STOPPING duration được theo dõi.
-- [ ] Recovery ramp-up theo phase có thể rollback về PAUSED khi metric xấu.
-- [ ] SLA tính cả pause duration, catch-up, validation và publish.
-- [ ] Có failure drills trước/sau DB commit, mất ACK/reply, crash/rolling update.
-- [ ] Không đổi `BATCH_*` statuses trực tiếp để mô phỏng pause.
-- [ ] Manual hold không tự resume nếu chưa được operator cho phép.
-- [ ] Output downstream chỉ được publish sau reconciliation theo policy.
+- [ ] Clearly defined pauses at scheduler, Batch job, consumer, or HTTP phase levels.
+- [ ] Admission point sits **outside DB transactions/locks** on long wait paths.
+- [ ] Zero `Thread.sleep` or unbounded waits inside `ItemProcessor`/`ItemWriter`.
+- [ ] `JobOperator.stop` is treated as cooperative, with `STOPPING` timeouts/monitoring.
+- [ ] Restarts use the same `JobInstance`/identifying `JobParameters` and immutable snapshot.
+- [ ] Partition names, worker step names, and `ExecutionContext` do not drift.
+- [ ] Admission state tracks owner, reason, generation/audit, and manual hold rules.
+- [ ] Policy/controller enforces hysteresis, cooldown, and minimum dwell time.
+- [ ] Pause requested, effective pause, and drain-complete are **distinct** observable states.
+- [ ] API limiters account for requests/s, in-flight, and rolling deployment surges.
+- [ ] HTTP timeouts/`Retry-After`/overall deadlines and stable idempotency keys are configured.
+- [ ] Retry layers share one budget/owner to avoid amplification.
+- [ ] Kafka pause/resume checks `isContainerPaused` (Spring Kafka 3.x), poll/rebalance/offset semantics.
+- [ ] Rabbit stop/start tested for prefetched/unacked/requeue behavior.
+- [ ] Remote chunking manager/worker requests/replies have correlation and duplicate handling.
+- [ ] Remote partitioning workers enforce liveness/fencing before re-dispatching the same partition.
+- [ ] Durable backlog/manifest/outbox survives worker/manager crashes.
+- [ ] Worker claim/lease expiry and generation conflicts are handled.
+- [ ] Business writers are idempotent by business key/version.
+- [ ] If repository and writer use separate datasources, reconciliation catches both duplicates and missing rows.
+- [ ] Committed throughput, p99, queue age, 429/503s, Hikari pending, and `STOPPING` duration are monitored.
+- [ ] Phased recovery ramp-up can fall back to `PAUSED` when metrics degrade.
+- [ ] SLAs include pause duration, catch-up, validation, and publishing.
+- [ ] Failure drills cover pre/post-DB commit, lost ACKs/replies, crashes, and rolling updates.
+- [ ] `BATCH_*` statuses are never modified directly to fake a pause.
+- [ ] Manual holds never auto-resume without explicit operator release.
+- [ ] Downstream outputs are published only after policy-compliant reconciliation.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Vì sao `Thread.sleep` trong processor chunk có thể khiến Hikari pool hết connection?
-2. Khác nhau giữa pause admission, graceful stop JobExecution và Kafka listener pause?
-3. `JobOperator.stop(executionId)` trả về có nghĩa JobExecution đã `STOPPED` chưa?
-4. Khi nào nên dùng `JobOperator.restart(executionId)` thay vì tạo `run.id` mới?
-5. Vì sao một worker remote còn `STARTED` sau khi manager mất kết nối?
-6. Ba tín hiệu nào giúp xác nhận một pause thực sự hiệu lực?
-7. Spring Kafka container làm gì với `poll()` khi paused?
-8. `isPauseRequested()` khác `isContainerPaused()` thế nào ở Spring Kafka 3.x?
-9. Rabbit listener stop có thể còn xử lý prefetched messages không?
-10. Tại sao broker ACK và business DB commit không tự atomic?
-11. Cần gì để work đã được claim nhưng dispatcher chết không bị mất?
-12. Lease/fencing token khác idempotency key ở đâu?
-13. Tại sao một manual hold không nên tự động hết khi p95 giảm?
-14. Hysteresis giải quyết hiện tượng gì?
-15. Cách nào để ngăn rolling update làm vượt global API quota?
-16. Nếu API 8 in-flight, latency trung bình 0,4 giây, throughput lý tưởng tối đa khoảng bao nhiêu request/s?
-17. Nếu upstream 150 items/s còn downstream chỉ 20 items/s, backlog tăng bao nhiêu trong một phút?
-18. Vì sao tăng worker threads khi API `429` tăng có thể làm tình hình tệ hơn?
-19. Nếu JobRepository và business DB commit độc lập, crash lúc pause có nguy cơ nào?
-20. Tại sao idempotent writer không tự chữa missing rows khi checkpoint đã tiến sai?
-21. Tại sao outbox dispatcher cần mark SENT sau publish nhưng vẫn có thể gửi trùng?
-22. Một controller chỉ lưu boolean `paused` ở mỗi pod có vấn đề gì?
-23. Trong ramp-up, nên tăng capacity theo timer hay theo committed throughput và error budget?
-24. Nếu còn 480.000 items với throughput thực 200 items/s, tối thiểu cần bao lâu để catch up?
-25. Khi nào JobExecution nên fail/stop rõ ràng thay vì chờ downstream vô hạn?
+1. Why can `Thread.sleep` inside a chunk processor exhaust the Hikari connection pool?
+2. How do admission pause, graceful `JobExecution` stop, and Kafka listener pause differ?
+3. When `JobOperator.stop(executionId)` returns, is the `JobExecution` already `STOPPED`?
+4. When should you use `JobOperator.restart(executionId)` instead of generating a new `run.id`?
+5. Why might a remote worker remain `STARTED` after the manager loses connectivity?
+6. Which three signals help confirm a pause is genuinely in effect?
+7. What does a Spring Kafka container do with `poll()` while paused?
+8. How does `isPauseRequested()` differ from `isContainerPaused()` in Spring Kafka 3.x?
+9. Can a stopped Rabbit listener still finish processing prefetched messages?
+10. Why are broker ACK and business DB commit not automatically atomic?
+11. What is needed so work claimed before a dispatcher crashes is not lost?
+12. How does a lease/fencing token differ from an idempotency key?
+13. Why shouldn't a manual hold automatically expire when p95 drops?
+14. What phenomenon does hysteresis prevent?
+15. How can you prevent a rolling update from breaching global API quotas?
+16. With 8 in-flight API calls and 0.4 s average latency, roughly what is the max ideal requests/s?
+17. If upstream emits 150 items/s while downstream handles only 20 items/s, how much does backlog grow in one minute?
+18. Why can adding worker threads when HTTP `429`s spike make things worse?
+19. If `JobRepository` and the business DB commit independently, what risks arise on a crash during pause?
+20. Why can't an idempotent writer fix missing rows when a checkpoint advances prematurely?
+21. Why can an outbox dispatcher that marks `SENT` after publishing still send duplicates?
+22. What goes wrong when a controller only stores a boolean `paused` inside each pod?
+23. During ramp-up, should capacity step up by a timer or by committed throughput and error budget?
+24. If 480,000 items remain at 200 items/s real throughput, what is the minimum catch-up time?
+25. When should a `JobExecution` explicitly fail/stop rather than waiting on downstream forever?
 
-**Gợi ý:** (1) Chờ bên trong transaction/worker giữ resources. (2) Ba control planes: admission, Batch lifecycle, broker consumption. (3) Không, chỉ là yêu cầu dừng. (4) Sau xác minh trạng thái STOPPED/FAILED, snapshot/context và liveness. (5) Worker cũ có thể còn chạy/không ghi được status. (6) Admission rate xuống 0, in-flight drain, status/container thực. (7) Vẫn poll theo contract để duy trì group. (8) Requested vs actual. (9) Có, tùy forceStop/prefetch/container. (10) Hai resource transaction domains. (11) Durable lease TTL/retry state. (12) Ownership local vs chống duplicate effect tại đích. (13) Operator ownership và bảo trì chưa kết thúc. (14) Tránh flapping. (15) Shared limiter hoặc per-pod budget dựa max simultaneous pods. (16) `8/0.4=20/s`. (17) `(150-20)×60=7.800`. (18) Retry amplification/quota bão hòa. (19) Business commit nhưng checkpoint cũ, hoặc checkpoint tiến trước business. (20) Item bị bỏ qua không được replay. (21) Crash sau publish trước SENT. (22) Không consistent, mất audit/state khi restart. (23) Theo số liệu và hysteresis. (24) `480.000/200=2.400s=40 phút` chưa tính overhead. (25) Khi quá recovery budget/SLA hoặc work không có bounded deadline.
+**Hints:** (1) Waiting inside transactions/workers holds resources. (2) Three control planes: admission, Batch lifecycle, broker consumption. (3) No, it only submits a stop request. (4) After verifying `STOPPED`/`FAILED` status, snapshot/context, and liveness. (5) Old worker may still be running or unable to write status. (6) Admission rate at 0, in-flight draining, actual status/container state. (7) Continues polling per contract to keep group membership. (8) Requested vs. actual. (9) Yes, depending on `forceStop`/prefetch/container. (10) Two separate resource transaction domains. (11) Durable lease TTL/retry state. (12) Local ownership vs. preventing duplicate effects at destination. (13) Operator ownership and ongoing maintenance. (14) Prevents flapping. (15) Shared limiter or per-pod budget sized for max simultaneous pods. (16) `8/0.4=20/s`. (17) `(150-20)×60=7,800`. (18) Retry amplification / quota saturation. (19) Business committed with stale checkpoint, or checkpoint advanced ahead of business commit. (20) Skipped items are never replayed. (21) Crash after publish before marking `SENT`. (22) Inconsistent across pods, loses audit/state on restart. (23) Metrics and hysteresis. (24) `480,000/200=2,400s=40 minutes` before overhead. (25) When recovery budget/SLA is exhausted or work lacks a bounded deadline.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Advanced Metadata Usage: Stopping a Job](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobOperator.stop` là cooperative stop, status/restart và crash handling.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext`, checkpoint.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded step, partitioning và `throttleLimit` deprecated từ 5.0.
-- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): metadata transactions và isolation.
+- [Spring Batch 5.2 — Advanced Metadata Usage: Stopping a Job](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): cooperative `JobOperator.stop`, statuses/restarts, and crash handling.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext`, checkpoints.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, and `throttleLimit` deprecated since 5.0.
+- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): metadata transactions and isolation.
 - [Spring Batch 5.2 — JobOperator API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): `stop`/`restart`.
-- [Spring Kafka — Pausing and Resuming Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/pause-resume.html): `pause()`/`resume()`, polling trong trạng thái paused và `pauseImmediate`; kiểm tra `isContainerPaused()` theo API Spring Kafka 3.x.
-- [Spring Kafka 3.3 — MessageListenerContainer API](https://docs.spring.io/spring-kafka/docs/3.3.10/api/org/springframework/kafka/listener/MessageListenerContainer.html): `isPauseRequested()` và `isContainerPaused()`.
-- [Spring Kafka — Listener Container Properties](https://docs.spring.io/spring-kafka/reference/kafka/container-props.html): `pauseImmediate`, `pollTimeoutWhilePaused` và consumer container behavior.
-- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): listener registry, `start`/`stop` và `forceStop`.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, shutdown/forceStop behavior.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction boundary và `@Transactional`.
-- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): bounded executor và shutdown behavior.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): in-flight deliveries/unacked trong Rabbit.
-- [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory pressure và worker crash conditions.
+- [Spring Kafka — Pausing and Resuming Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/pause-resume.html): `pause()`/`resume()`, polling while paused, and `pauseImmediate`; check `isContainerPaused()` per Spring Kafka 3.x API.
+- [Spring Kafka 3.3 — MessageListenerContainer API](https://docs.spring.io/spring-kafka/docs/3.3.10/api/org/springframework/kafka/listener/MessageListenerContainer.html): `isPauseRequested()` and `isContainerPaused()`.
+- [Spring Kafka — Listener Container Properties](https://docs.spring.io/spring-kafka/reference/kafka/container-props.html): `pauseImmediate`, `pollTimeoutWhilePaused`, and consumer container behavior.
+- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): listener registry, `start`/`stop`, and `forceStop`.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, shutdown/`forceStop` behavior.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction boundaries and `@Transactional`.
+- [Spring Framework — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): bounded executors and shutdown behavior.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): in-flight/unacked deliveries in RabbitMQ.
+- [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory pressure and worker crash conditions.
 
-**Điểm cốt lõi:** **Pause khi downstream quá tải phải ngừng nhận work mới tại ranh giới an toàn, chứ không giữ thread/JDBC transaction để ngủ.** Với finite Spring Batch job, dùng **cooperative stop → kiểm tra `STOPPED` và checkpoint → restart cùng JobInstance** khi cần. Với message-driven workers, dùng **Kafka listener pause/resume hoặc Rabbit listener lifecycle** đúng semantics, nhưng vẫn xử lý inflight, ACK/reply, redelivery và remote worker ownership. Một admission policy bền vững có hysteresis, quota toàn cluster, retry budget, outbox/idempotency và ramp-up theo metrics mới giúp job phục hồi mà không mất dữ liệu hoặc gây overload lặp lại.
+**Core takeaway:** **Pausing on downstream overload must stop admitting new work at a safe boundary, never hold threads/JDBC transactions to sleep.** For finite Spring Batch jobs, use **cooperative stop → verify `STOPPED` and checkpoints → restart the same `JobInstance`** when ready. For message-driven workers, use **Kafka listener pause/resume or Rabbit listener lifecycles** matching their semantics, while still handling in-flight work, ACKs/replies, redeliveries, and remote worker ownership. Only a durable admission policy with hysteresis, cluster-wide quotas, retry budgets, outbox/idempotency, and metric-driven ramp-up lets a job recover without data loss or repeated overload.

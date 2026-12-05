@@ -1,55 +1,55 @@
-# Manager crash giữa lúc phân phối: failover an toàn trong Spring Batch
+# Manager Crash Mid-Dispatch: Safe Failover in Spring Batch
 
-Trong xử lý batch phân tán, **manager là nơi quyết định phân công công việc**, nhưng việc phân công không phải một thao tác nguyên tử duy nhất. Manager có thể tạo 32 partition, lưu `StepExecution` cho từng partition vào `JobRepository`, gửi được 17 request vào broker rồi đột ngột mất điện. Mười lăm request còn lại có thể **chưa từng tới worker**, trong khi một số request đã gửi đã được worker commit thành công. Nếu chỉ bật lại manager và gửi lại toàn bộ 32 request, hệ thống có thể xử lý trùng; nếu coi mọi partition đã được giao, job có thể bỏ sót dữ liệu.
+In distributed batch processing, **the manager decides work distribution**, yet dispatching is not a single atomic operation. The manager might create 32 partitions, save a `StepExecution` for each partition into `JobRepository`, publish 17 requests to the broker, and suddenly lose power. The remaining 15 requests may **never have reached a worker**, while some of the dispatched requests have already been committed by workers. Simply restarting the manager and re-sending all 32 requests can cause duplicate processing; assuming every partition was delivered can drop data.
 
-Bài thuộc chương **Failover**, module `SPRING_BATCH_SCALING_OPERATIONS`. Chủ đề trực tiếp là **“Manager crash giữa lúc phân phối”** trong remote partitioning, đồng thời so sánh với remote chunking. Người học cần hiểu ranh giới giữa `JobRepository`, message broker, transaction nghiệp vụ; phân tích từng cửa sổ lỗi, thiết kế recovery không làm mất hoặc nhân đôi tác dụng, bảo đảm thread safety/restart và đo hiệu quả failover theo tài nguyên thực tế. Nội dung dùng thuật ngữ và API của **Spring Batch Integration 5.2.x**; các cơ chế outbox, lease, leader election trong bài là **thiết kế bổ sung của ứng dụng**, không phải tính năng mặc định tự bật của Spring Batch.
+This lesson belongs to the **Failover** chapter of module `SPRING_BATCH_SCALING_OPERATIONS`. The specific topic is **"Manager Crash Mid-Dispatch"** in remote partitioning, while also comparing against remote chunking. Learners need to understand the boundaries between `JobRepository`, message brokers, and business transactions; analyze each failure window; design recovery that neither loses nor duplicates effects; preserve thread safety and restartability; and measure failover efficiency against real resources. The content uses terminology and APIs from **Spring Batch Integration 5.2.x**; mechanisms such as outbox, leases, and leader election shown here are **application-level designs**, not built-in features automatically enabled by Spring Batch.
 
-## 1. “Manager crash giữa lúc phân phối” là tình huống nào?
+## 1. What Is a "Manager Crash Mid-Dispatch" Scenario?
 
-**Manager** có thể chết ở bất kỳ điểm nào giữa việc tạo đơn vị công việc và nhận kết quả:
+**The manager** can die at any point between creating units of work and receiving outcomes:
 
-1. Đã xác định danh sách partition/chunk nhưng **chưa lưu metadata**.
-2. Đã lưu metadata, **chưa publish** request đầu tiên.
-3. Đã publish **một phần** request.
-4. Đã gửi tất cả request nhưng **chưa nhận publisher confirm**.
-5. Đã gửi đủ request, một số worker đang chạy hoặc đã commit.
-6. Worker đã gửi reply, nhưng manager **chưa nhận hoặc chưa tổng hợp**.
-7. Manager cập nhật trạng thái, nhưng **chưa trả kết quả ra scheduler/API**.
+1. Partition/chunk list determined, **metadata not yet persisted**.
+2. Metadata persisted, first request **not yet published**.
+3. **Partial** requests published.
+4. All requests sent, **publisher confirms not yet received**.
+5. All requests sent, some workers are running or have already committed.
+6. Workers sent replies, but manager **has not received or aggregated them**.
+7. Manager updated state, but **has not returned the outcome to the scheduler/API**.
 
-“Crash” có thể là JVM bị kill, pod bị OOM, host mất điện, kết nối broker đứt hoặc database không khả dụng. Đặc biệt, lỗi mạng tạo ra trạng thái **không chắc chắn**: khi `send()` timeout, request có thể đã vào broker hoặc chưa. Không thể dựa duy nhất vào một exception phía manager để kết luận công việc chắc chắn chưa được giao.
+A "crash" can mean the JVM is killed, a pod hits OOM, a host loses power, broker connectivity drops, or the database becomes unavailable. In particular, network errors create **uncertainty**: when `send()` times out, the request may or may not have reached the broker. You cannot rely solely on a manager-side exception to conclude that work was definitely not delivered.
 
-**Mục tiêu failover đúng** không phải “manager lên lại thật nhanh”, mà là:
+**The right failover objective** is not "bring the manager back up as fast as possible," but:
 
-> Sau khi phục hồi, tất cả đơn vị công việc hợp lệ được xử lý tới kết quả cuối được xác minh, và không có side effect nghiệp vụ bị mất hoặc áp dụng lặp ngoài chủ đích.
+> After recovery, every valid unit of work is processed to a verified final outcome, and no business side effect is lost or applied multiple times unintentionally.
 
-Đây là mục tiêu *effectively-once* ở tầng nghiệp vụ khi xử lý giao vận có thể theo mô hình **at-least-once**, không phải tuyên bố rằng broker + Spring Batch tự cung cấp exactly-once end-to-end.
+This is an *effectively-once* business-layer objective over transport that may follow **at-least-once** delivery—not a claim that the broker + Spring Batch automatically provide end-to-end exactly-once semantics.
 
-## 2. Hai mô hình phân phối khác nhau
+## 2. Two Different Distribution Models
 
-| Thuộc tính | Remote partitioning | Remote chunking |
+| Property | Remote Partitioning | Remote Chunking |
 | --- | --- | --- |
-| Manager gửi | `StepExecutionRequest` cho từng partition | `ChunkRequest<T>` cho từng chunk |
-| Mỗi request đại diện | Một `StepExecution` của worker | Một chunk được manager đọc và nhóm |
-| Worker đọc dữ liệu nguồn? | Có, theo `ExecutionContext` của partition | Thường không; item được manager gửi |
-| Metadata phục hồi | `JobRepository` giữ `StepExecution` và context của **từng partition** | Manager step và reader checkpoint; protocol request/reply chunk |
-| Worker trả về | `StepExecution` qua reply channel hoặc manager poll repository | `ChunkResponse` để manager tổng hợp contribution |
-| Crash giữa dispatch | Một số partition có metadata nhưng chưa nhận lệnh chạy | Một số chunk chưa gửi, đã gửi hoặc đã commit nhưng chưa được manager ghi nhận |
-| Rủi ro đặc thù | Duplicate `StepExecutionRequest`, orphan partition, split-brain | Reply thất lạc, duplicate chunk, reader checkpoint lệch với remote writes |
+| Manager sends | `StepExecutionRequest` per partition | `ChunkRequest<T>` per chunk |
+| Each request represents | One worker `StepExecution` | One chunk read and grouped by manager |
+| Worker reads source data? | Yes, according to the partition's `ExecutionContext` | Usually no; items are sent by manager |
+| Recovery metadata | `JobRepository` holds `StepExecution` and context for **each partition** | Manager step and reader checkpoint; chunk request/reply protocol |
+| Worker returns | `StepExecution` via reply channel or manager polls repository | `ChunkResponse` for manager to aggregate contributions |
+| Crash mid-dispatch | Some partitions have metadata but never received a run command | Some chunks unsent, sent, or committed without manager recording them |
+| Characteristic risks | Duplicate `StepExecutionRequest`, orphan partitions, split-brain | Lost replies, duplicate chunks, reader checkpoint out of sync with remote writes |
 
-Trong **remote partitioning**, `MessageChannelPartitionHandler` gửi `StepExecutionRequest` và hỗ trợ thu thập kết quả qua **reply aggregation** hoặc **polling `JobRepository`**. Trong **remote chunking**, `ChunkMessageChannelItemWriter` là writer ở manager gửi item theo chunk và chờ đóng góp từ worker. Hai giao thức không thể đổi cho nhau chỉ bằng tên queue.
+In **remote partitioning**, `MessageChannelPartitionHandler` dispatches `StepExecutionRequest` messages and supports collecting results via **reply aggregation** or **`JobRepository` polling**. In **remote chunking**, `ChunkMessageChannelItemWriter` serves as the manager-side writer sending chunked items and awaiting worker contributions. The two protocols cannot be swapped merely by changing queue names.
 
-## 3. Sơ đồ tổng thể: ba nơi lưu “sự thật”
+## 3. Overall Diagram: Three Places Storing "Truth"
 
 ```mermaid
 flowchart LR
     subgraph M["Manager process"]
-        P["PartitionStep / Partitioner"] --> S["Tạo StepExecution"]
+        P["PartitionStep / Partitioner"] --> S["Create StepExecution"]
         S --> O["Publish request"]
-        A["Nhận reply hoặc poll trạng thái"]
+        A["Receive reply or poll status"]
     end
-    S --> JR[("JobRepository: trạng thái batch")]
+    S --> JR[("JobRepository: batch state")]
     O --> RQ[("Broker request queue")]
-    RQ --> W["Worker xử lý"]
+    RQ --> W["Worker processes"]
     W --> DB[("Business DB / side effects")]
     W --> JR
     W --> PQ[("Broker reply queue")]
@@ -57,17 +57,17 @@ flowchart LR
     JR --> A
 ```
 
-Ba nơi này mô tả **ba sự thật riêng**, không phải một transaction phân tán mặc định:
+These three places hold **three separate truths**, not a single default distributed transaction:
 
-- **`JobRepository`:** `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`, trạng thái và checkpoint. Một `StepExecution` tồn tại **không chứng minh** request đã vào broker.
-- **Broker:** message đang chờ, đang được giao, đã ACK, bị redeliver, reply chờ xử lý hoặc DLQ. Một publish confirm **không chứng minh** worker đã commit business write.
-- **Business store / hệ thống ngoài:** bản ghi đã commit, payment/email/event đã phát. `StepExecution=COMPLETED` không mặc nhiên chứng minh side effect bên ngoài đã áp dụng đúng một lần.
+- **`JobRepository`:** `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`, statuses, and checkpoints. The existence of a `StepExecution` **does not prove** the request entered the broker.
+- **Broker:** queued messages, in-delivery messages, ACKs, redeliveries, pending replies, or DLQs. A publisher confirm **does not prove** the worker committed business writes.
+- **Business store / external systems:** committed rows, dispatched payments/emails/events. `StepExecution=COMPLETED` does not inherently prove external side effects applied strictly once.
 
-**Điểm mù cần xử lý:** không có transaction chung tự động giữa `JobRepository` và RabbitMQ/JMS; cũng không có giao dịch chung mặc định giữa ACK broker, transaction worker và API bên ngoài. Recovery phải thiết kế cho mọi trường hợp chỉ **một phần các nơi trên biết kết quả**.
+**Blind spot to address:** there is no automatic shared transaction spanning `JobRepository` and RabbitMQ/JMS; nor is there a default shared transaction bridging broker ACKs, worker DB transactions, and external APIs. Recovery must handle every case where only **a subset of these stores knows the outcome**.
 
-## 4. Timeline: 12 partition, manager chỉ gửi được 5
+## 4. Timeline: 12 Partitions, Manager Sends Only 5
 
-Ví dụ manager xử lý 1,2 triệu invoice, chia thành 12 partition cố định theo ID:
+Suppose the manager processes 1.2 million invoices, split into 12 fixed ID-range partitions:
 
 ```text
 JobExecution ID: 4200
@@ -75,12 +75,12 @@ Worker step:     invoiceWorker
 Partition keys:  partition00..partition11
 Grid size:       12
 
-T0 - JobRepository có 12 StepExecution + context
-T1 - Publish request cho partition00..partition04
-T2 - Worker xử lý partition00 và partition01
-T3 - Manager crash trước khi publish partition05..partition11
-T4 - Worker xử lý xong partition02..partition04
-T5 - Operator phát hiện job/manager không còn sống
+T0 - JobRepository holds 12 StepExecution records + contexts
+T1 - Publish requests for partition00..partition04
+T2 - Workers process partition00 and partition01
+T3 - Manager crashes before publishing partition05..partition11
+T4 - Workers finish partition02..partition04
+T5 - Operator detects job/manager is no longer alive
 ```
 
 ```mermaid
@@ -89,80 +89,80 @@ sequenceDiagram
     participant JR as JobRepository
     participant B as Broker
     participant W as Workers
-    M->>JR: Lưu 12 partition StepExecution
+    M->>JR: Save 12 partition StepExecutions
     loop Partition 00..04
         M->>B: StepExecutionRequest
     end
-    B->>W: Giao request 00..04
-    W->>JR: Cập nhật kết quả một số partition
-    Note over M: Crash trước khi gửi 05..11
-    Note over B: Không có request 05..11
-    Note over JR: Có metadata cả 12 partition
-    W->>JR: Các worker còn sống tiếp tục commit
+    B->>W: Deliver requests 00..04
+    W->>JR: Update results for some partitions
+    Note over M: Crash before sending 05..11
+    Note over B: No requests 05..11
+    Note over JR: Contains metadata for all 12 partitions
+    W->>JR: Surviving workers continue committing
 ```
 
-**Không thể chỉ nhìn bảng `BATCH_STEP_EXECUTION` để xác định request 05..11 đã đến broker chưa.** Tương tự, queue request rỗng không có nghĩa mọi partition đã xong: message có thể đã được worker nhận/ACK hoặc chưa bao giờ publish.
+**You cannot look only at `BATCH_STEP_EXECUTION` to determine whether requests 05..11 reached the broker.** Likewise, an empty request queue does not mean all partitions finished: messages may already have been consumed/ACKed by workers or may never have been published.
 
-Khi manager mất, các worker đang chạy **có thể tiếp tục** nếu process, broker, DB và hạ tầng còn sống. Vì vậy, “manager down” và “tất cả worker dừng” là hai sự kiện khác nhau.
+When the manager dies, active workers **can keep running** as long as their processes, the broker, DB, and infrastructure stay up. Therefore, "manager down" and "all workers stopped" are two separate events.
 
-## 5. Ma trận cửa sổ lỗi và quyết định phục hồi
+## 5. Failure Window and Recovery Decision Matrix
 
-| Vị trí manager chết | Những điều có thể đúng | Không được giả định | Hướng điều tra |
+| Where Manager Dies | What Could Be True | What Must Not Be Assumed | Investigation Direction |
 | --- | --- | --- | --- |
-| Trước khi tạo `JobExecution` | Chưa có metadata | Không có side effect từ đợt khởi chạy khác | Tìm theo identifying job parameters |
-| Sau khi tạo execution, trước chia partition | Job có thể `STARTED` nhưng chưa có child execution | Tự động khởi động lại job ngay được | Kiểm trạng thái, worker còn chạy, điều kiện restart |
-| Sau khi lưu toàn bộ partition, trước publish | StepExecution tồn tại nhưng queue chưa có request | `STARTED` nghĩa là worker đang xử lý | Dispatch audit / broker / logs |
-| Publish một phần | Một số worker đã commit, số còn lại chưa nhận | Có thể gửi lại *tất cả* mà không gây trùng | Đối chiếu từng partition, idempotent writer |
-| Send timeout không rõ confirm | Broker **có thể đã nhận** | “Send lỗi” = chắc chắn chưa publish | Publisher confirms/returns, outbox, consumer evidence |
-| Publish đủ, chưa nhận reply | Worker có thể đang chạy hoặc hoàn tất | Không có reply = không có commit | Repository, reply queue, business reconciliation |
-| Đã có reply, trước khi manager tổng hợp | Worker có kết quả, manager `FAILED/STARTED` | Cứ đếm số reply là đủ | Correlation, duplicate, stale reply, polling |
-| Sau khi manager commit state, trước ACK scheduler | Batch có thể đã `COMPLETED` | Scheduler timeout = job cần chạy mới | Truy vấn `JobExecution` trước khi launch lại |
+| Before creating `JobExecution` | No metadata exists yet | No side effects from another launch attempt | Search by identifying job parameters |
+| After creating execution, before partitioning | Job may be `STARTED` with no child executions | It is safe to auto-relaunch immediately | Check status, live workers, restart eligibility |
+| After saving all partitions, before publish | `StepExecution`s exist but queue has no requests | `STARTED` means workers are executing | Dispatch audit / broker / logs |
+| Partial publish | Some workers committed; others never received work | Re-sending *everything* will not duplicate | Reconcile per partition, idempotent writer |
+| Send timeout with unknown confirm | Broker **may have received** | "Send failed" = definitely unpublished | Publisher confirms/returns, outbox, consumer evidence |
+| Fully published, no replies received | Workers may be running or finished | No reply = no commit | Repository, reply queue, business reconciliation |
+| Replies arrived, before manager aggregated | Workers produced results, manager `FAILED/STARTED` | Counting replies alone suffices | Correlation, duplicates, stale replies, polling |
+| After manager committed state, before scheduler ACK | Batch may already be `COMPLETED` | Scheduler timeout = need fresh job run | Query `JobExecution` before relaunching |
 
-Phương án phục hồi **không bao giờ** nên là vòng lặp vô hạn “thấy timeout thì gửi lại tất cả request”. Cần kết hợp tính đúng trạng thái batch và idempotency nghiệp vụ khi message có thể được giao lại.
+A recovery strategy should **never** be a blind loop saying "on timeout, resend all requests." Combine accurate batch state checks with business idempotency whenever messages may be redelivered.
 
-## 6. Ba cấp độ identity khi restart
+## 6. Three Levels of Identity on Restart
 
-Spring Batch dùng các khái niệm:
+Spring Batch uses these concepts:
 
-- **`JobInstance`:** tên job + *identifying* `JobParameters`; cùng một lần xử lý logic.
-- **`JobExecution`:** một lần thử thực thi job. Restart đúng một `JobInstance` có thể tạo `JobExecution` mới.
-- **`StepExecution`:** lần thực thi một step; trong remote partitioning gồm nhiều child step execution theo partition.
+- **`JobInstance`:** job name + *identifying* `JobParameters`; one logical processing run.
+- **`JobExecution`:** a single attempt to execute the job. Restarting the right `JobInstance` can create a new `JobExecution`.
+- **`StepExecution`:** an execution of a step; in remote partitioning, this includes child step executions per partition.
 
 ```text
 JobInstance: invoiceJob(batchDate=2026-11-26, sourceSnapshot=S42)
-  JobExecution #4200: STARTED/FAILED khi manager crash
+  JobExecution #4200: STARTED/FAILED when manager crashed
     invoiceWorker:partition00   COMPLETED
     invoiceWorker:partition01   COMPLETED
     invoiceWorker:partition02   STARTED
     invoiceWorker:partition03   STARTED
     invoiceWorker:partition04   STARTED
-    invoiceWorker:partition05..11  chưa được chạy
+    invoiceWorker:partition05..11  never executed
 
-  JobExecution #4201: một lần restart hợp lệ về sau
-    Cần đối chiếu partition đã hoàn thành và phần cần làm tiếp
+  JobExecution #4201: a valid subsequent restart
+    Must reconcile completed partitions against remaining work
 ```
 
-**Chú ý:** bảng này là ví dụ trạng thái khả dĩ, không phải dump thực tế hay lời khẳng định Spring Batch tự tạo execution mới ngay khi container restart. Một số `STARTED` có thể bị “mồ côi” do crash; `JobOperator.restart(...)` có thể không chấp nhận một execution vẫn đang được ghi nhận là running. Phải có thủ tục **xác minh worker cũ đã dừng, điều phối trạng thái và restart hợp lệ**.
+**Note:** this table illustrates plausible states, not an actual dump or a claim that Spring Batch creates a new execution automatically upon container restart. Some `STARTED` records may be orphaned by a crash; `JobOperator.restart(...)` may reject an execution still marked as running. You must have a procedure to **verify old workers stopped, reconcile state, and restart validly**.
 
-Nếu operator thay identifying parameter bằng timestamp mới, lần chạy tiếp theo có thể là **JobInstance khác**, dẫn tới xử lý lại toàn bộ snapshot như một job mới. Khi cần *resume*, giữ đúng identifying parameters của instance cũ.
+If an operator alters an identifying parameter with a new timestamp, the next run becomes a **different `JobInstance`**, reprocessing the entire snapshot as a brand-new job. When intending to *resume*, keep the exact identifying parameters of the old instance.
 
-## 7. Remote partitioning: bản chất phân phối StepExecutionRequest
+## 7. Remote Partitioning: Nature of Distributing StepExecutionRequest
 
-Trong Spring Batch Integration 5.2.x, một request chứa các trường chính:
+In Spring Batch Integration 5.2.x, a request carries these core fields:
 
 ```java
 import org.springframework.batch.integration.partition.StepExecutionRequest;
 
 StepExecutionRequest request = new StepExecutionRequest(
-        "invoiceWorker", // bean Step được worker định vị
+        "invoiceWorker", // Step bean located by the worker
         4200L,           // jobExecutionId
-        4305L            // stepExecutionId cho một partition
+        4305L            // stepExecutionId for one partition
 );
 ```
 
-`StepExecutionRequest` **không chứa toàn bộ danh sách item**. Worker dùng `StepExecutionRequestHandler`, `JobExplorer` và `StepLocator` để tìm `StepExecution` đã được manager tạo, gồm `ExecutionContext` với dải khóa chính/file/tenant của partition.
+`StepExecutionRequest` **does not contain the full list of items**. The worker uses `StepExecutionRequestHandler`, `JobExplorer`, and `StepLocator` to look up the `StepExecution` already created by the manager, including its `ExecutionContext` with the partition's primary-key range, file, or tenant bounds.
 
-Ví dụ:
+Example:
 
 ```text
 StepExecution ID:   4305
@@ -173,29 +173,29 @@ ExecutionContext:
   snapshotId:       S42
 ```
 
-Điều này giải thích vì sao **việc khôi phục manager cần dựa vào metadata**, nhưng metadata một mình không biết transport request đã publish hay chưa. Muốn có trạng thái dispatch ở mức **“đã dự định gửi”, “đã broker confirm”, “đã worker nhận”**, cần logging, audit hoặc outbox **bổ sung** và các event đáng tin cậy từ từng tầng.
+This explains why **manager recovery relies on metadata**, yet metadata alone does not tell whether the transport request was published. To track dispatch status such as **"intended to send," "broker confirmed," "worker received,"** you need **additional** logging, audit trails, or an outbox plus reliable events across layers.
 
-### 7.1. Những điều worker phải đảm bảo
+### 7.1. What the Worker Must Guarantee
 
-1. Tìm đúng `StepExecution` bằng `jobExecutionId` và `stepExecutionId`.
-2. Tìm đúng bean `Step` bằng `stepName`; worker cần truy cập được `JobRepository` chung.
-3. Chỉ đọc phạm vi `ExecutionContext` dành cho partition.
-4. Không xử lý side effect lần hai nếu request bị giao lại.
-5. Nếu request đã hoàn tất, quản lý duplicate theo trạng thái thực và cơ chế reply/ack của ứng dụng.
-6. Không tự insert/sửa `BATCH_STEP_EXECUTION` để “giải quyết” request ID bị mất.
+1. Locate the exact `StepExecution` by `jobExecutionId` and `stepExecutionId`.
+2. Locate the exact `Step` bean by `stepName`; the worker needs access to the shared `JobRepository`.
+3. Read only the `ExecutionContext` range assigned to its partition.
+4. Never apply side effects twice if a request is redelivered.
+5. If a request is already complete, handle duplicates according to true state and the application's reply/ack protocol.
+6. Never manually insert or edit `BATCH_STEP_EXECUTION` to "resolve" a missing request ID.
 
-Nếu worker đang chạy khi manager crash, **không được cho manager dự phòng chạy ngay cùng partition ở một execution mới** mà chưa giải quyết quyền sở hữu/worker cũ và dữ liệu đã commit.
+If workers are still running when the manager crashes, **do not let a standby manager immediately run the same partition in a new execution** before resolving old ownership/workers and already-committed data.
 
-## 8. Cấu hình manager: ưu tiên quan sát được trạng thái từ repository
+## 8. Manager Configuration: Favoring Repository-Observable State
 
-Với remote partitioning, Spring Batch Integration hỗ trợ:
+For remote partitioning, Spring Batch Integration supports:
 
-1. **Reply aggregation:** worker gửi `StepExecution` qua reply channel; manager tổng hợp response.
-2. **Repository polling:** manager định kỳ tra trạng thái các `StepExecution` trên `JobRepository`; worker không nhất thiết phải publish reply riêng.
+1. **Reply aggregation:** workers send `StepExecution` over a reply channel; the manager aggregates responses.
+2. **Repository polling:** the manager periodically polls `StepExecution` statuses in `JobRepository`; workers do not strictly need to publish separate replies.
 
-Repository polling có lợi khi reply thất lạc, nhưng **không tự bảo đảm những request chưa bao giờ publish sẽ được phát lại**. Manager vẫn cần gửi được request cho partition cần chạy và có chiến lược phục hồi khi crash giữa dispatch.
+Repository polling helps when replies get lost, but **does not automatically ensure never-published requests get re-sent**. The manager still needs to dispatch requests for partitions that must run and have a recovery strategy for mid-dispatch crashes.
 
-Ví dụ cấu hình manager theo **Spring Batch 5.2.x**, minh họa nhánh repository polling:
+Example manager configuration for **Spring Batch 5.2.x**, illustrating the repository polling branch:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -230,15 +230,15 @@ class PartitionManagerConfiguration {
 }
 ```
 
-Ví dụ giả định đã có các bean `JobRepository`, `JobExplorer`, `Partitioner` và `MessageChannel` được nối broker. **Không** chứa cấu hình broker/queue, serializer, retry, outbox hay worker; chưa thể chạy như một ứng dụng độc lập. `gridSize(12)` là **gợi ý số partition** gửi cho `Partitioner`, không phải số worker process.
+This snippet assumes `JobRepository`, `JobExplorer`, `Partitioner`, and broker-wired `MessageChannel` beans already exist. It **omits** broker/queue setup, serializers, retries, outbox, and worker code; it is not a standalone runnable application. `gridSize(12)` is a **partition count hint** passed to `Partitioner`, not the number of worker processes.
 
-`pollInterval(5_000)` và `timeout(900_000)` là tham số minh họa (milli giây). Theo Javadoc 5.2, `timeout` ở đây áp dụng khi **repository polling**; không nhầm với broker publish timeout hoặc worker transaction timeout. Timeout repository không tự phát request còn thiếu.
+`pollInterval(5_000)` and `timeout(900_000)` are illustrative parameters (in milliseconds). Per the 5.2 Javadoc, `timeout` here applies to **repository polling**; do not confuse it with broker publish timeouts or worker transaction timeouts. A repository timeout does not automatically dispatch missing requests.
 
-**Không trộn hai chiến lược không chủ đích:** nếu chọn reply aggregation, phải khai báo `inputChannel` và reply routing tương thích. Nếu chọn polling, phải có repository chung và cập nhật trạng thái worker đúng; tránh thiết kế dựa trên reply queue vốn đã có nguy cơ mất/định tuyến sai sau manager restart.
+**Do not unintentionally mix the two strategies:** if choosing reply aggregation, configure a compatible `inputChannel` and reply routing. If choosing polling, use a shared repository and ensure worker status updates properly; avoid architectures relying on reply queues that risk loss or misrouting after a manager restart.
 
-## 9. Reply aggregation: manager chết thì ai giữ pending reply?
+## 9. Reply Aggregation: If the Manager Dies, Who Holds Pending Replies?
 
-`MessageChannelPartitionHandler` trong Spring Batch 5.2 hỗ trợ nhận reply thông qua channel và aggregate các kết quả `StepExecution`. Một số state của việc nhận reply gắn với **instance của handler/process**, không tự bền vững sau JVM crash.
+`MessageChannelPartitionHandler` in Spring Batch 5.2 supports receiving replies over a channel and aggregating `StepExecution` outcomes. Some reply-collection state is tied to the **handler/process instance** and does not automatically survive a JVM crash.
 
 ```mermaid
 sequenceDiagram
@@ -246,26 +246,26 @@ sequenceDiagram
     participant Q as Request queue
     participant W as Worker
     participant R as Reply queue
-    participant N as Manager B (sau failover)
+    participant N as Manager B (post-failover)
     M->>Q: StepExecutionRequest(4305)
     Q->>W: Request 4305
-    Note over M: Crash; mất state trong RAM
+    Note over M: Crash; in-RAM state lost
     W->>R: StepExecution reply 4305
-    N->>R: Bắt đầu consume sau khôi phục
-    R-->>N: Reply cũ (nếu còn durable)
-    Note over N: Phải phân loại theo execution/owner, không cộng bừa
+    N->>R: Starts consuming after recovery
+    R-->>N: Stale reply (if still durable)
+    Note over N: Must filter by execution/owner, never blind-aggregate
 ```
 
-**Hai vấn đề tách biệt**:
+**Two separate issues**:
 
-- **Reply routing:** reply phải đến đúng manager có quyền tổng hợp, đặc biệt khi nhiều `JobExecution` chạy song song. Không để hai manager độc lập cạnh tranh trên một reply queue rồi ACK message của nhau.
-- **Reply state:** pending correlation hoặc aggregator trong RAM **không tự chuyển** sang process mới. Reply bền vững trong broker giúp giữ message, nhưng manager mới phải có logic phù hợp để nhận/chấp nhận đúng trạng thái.
+- **Reply routing:** replies must reach the manager authorized to aggregate them, especially when multiple `JobExecution`s run concurrently. Do not let two independent managers compete on a single reply queue and ACK each other's messages.
+- **Reply state:** pending correlations or in-RAM aggregators **do not migrate automatically** to a new process. Durable broker replies keep messages around, but the new manager needs proper logic to accept or reject them based on state.
 
-Trong mô hình này, nếu manager đã chết và worker đã `COMPLETED`, **repository polling** có thể hỗ trợ quan sát kết quả đã commit sau khi phục hồi. Nhưng chuyển chế độ giữa hai lần chạy phải được thiết kế/kiểm chứng theo topology và version, không phải toggling cấu hình tùy tiện giữa một JobExecution còn sống.
+In this setup, if the manager died and workers already reached `COMPLETED`, **repository polling** can help observe committed results after recovery. Switching modes across runs must be intentionally designed and verified against your topology and version—never toggle configs ad-hoc mid-`JobExecution`.
 
-## 10. Remote chunking: manager crash có rủi ro khác
+## 10. Remote Chunking: Manager Crash Carries Different Risks
 
-Remote chunking dùng `RemoteChunkingManagerStepBuilder` và `ChunkMessageChannelItemWriter` gửi `ChunkRequest` tới worker. Khác remote partitioning, **reader/checkpoint ở manager** và worker không nhất thiết có một `StepExecution` riêng.
+Remote chunking uses `RemoteChunkingManagerStepBuilder` and `ChunkMessageChannelItemWriter` to send `ChunkRequest` messages to workers. Unlike remote partitioning, **the reader/checkpoint lives on the manager**, and workers do not necessarily have their own child `StepExecution`.
 
 ```mermaid
 sequenceDiagram
@@ -277,55 +277,55 @@ sequenceDiagram
     M->>Q: ChunkRequest(jobId, seq=71)
     Q->>W: Deliver #71
     W->>DB: Commit output #71
-    Note over M: Crash trước khi nhận ChunkResponse
+    Note over M: Crash before receiving ChunkResponse
     W->>Q: Publish ChunkResponse #71
-    Note over JR: Manager checkpoint có thể chưa ghi nhận kết quả
-    Note over M: Sau restart: có thể đọc/phát lại #71
+    Note over JR: Manager checkpoint may not have recorded outcome
+    Note over M: After restart: may re-read/resend #71
 ```
 
-Một `ChunkResponse` có `jobId/sequence` giúp correlation, nhưng **không chứng minh exactly-once**. Nếu output #71 đã commit rồi manager restart và gửi lại cùng item bằng một request mới, worker phải có business idempotency key ổn định.
+A `ChunkResponse` carrying `jobId/sequence` aids correlation, yet **does not guarantee exactly-once**. If output #71 already committed and the restarted manager sends the same items in a new request, the worker needs a stable business idempotency key.
 
-Cần kiểm tra:
+Check the following:
 
-- `ChunkMessageChannelItemWriter` có state và cơ chế đợi reply; khi manager JVM crash, **không coi pending request trong RAM là bền vững**.
-- Reader ở manager đã checkpoint tới đâu; chunk đang in-flight có thể nằm trong trạng thái “đã gửi nhưng chưa xác nhận”.
-- Broker request/reply queues, ACK boundary và cơ chế redelivery; publisher confirm không phải business commit.
-- Schema/version của `ChunkRequest`, `ChunkResponse` và StepContribution; reply từ attempt cũ có thể không phù hợp với execution mới.
-- Writer idempotent ở worker hoặc dedupe theo operation ID; không dùng broker message ID thay cho business key.
+- `ChunkMessageChannelItemWriter` maintains state and reply-wait mechanics; when the manager JVM crashes, **do not treat pending in-RAM requests as durable**.
+- Where the manager's reader last checkpointed; in-flight chunks may sit in a "sent but unconfirmed" state.
+- Broker request/reply queues, ACK boundaries, and redelivery settings; publisher confirms are not business commits.
+- Schema/versioning of `ChunkRequest`, `ChunkResponse`, and `StepContribution`; replies from an old attempt may be incompatible with a new execution.
+- Worker-side idempotent writers or operation-ID deduplication; never use broker message IDs in place of business keys.
 
-**Không đưa `StepExecutionRequest` của remote partitioning vào remote chunking worker**, và không dùng quy trình “resend mọi StepExecution thiếu trạng thái” cho chunk vì mỗi chunk không phải một child partition `StepExecution`.
+**Do not feed remote partitioning `StepExecutionRequest` messages into a remote chunking worker**, and do not apply a "resend every missing-status `StepExecution`" procedure to chunks, because individual chunks are not child partition `StepExecution`s.
 
-## 11. Vì sao không có exactly-once chỉ bằng broker và JobRepository?
+## 11. Why Broker and JobRepository Alone Do Not Give Exactly-Once
 
-Nhìn vào chuỗi ba hành động:
+Look at the three-action sequence:
 
 ```text
-(A) Persist metadata Spring Batch
-(B) Publish request tới broker
-(C) Worker commit business side effect
+(A) Persist Spring Batch metadata
+(B) Publish request to broker
+(C) Worker commits business side effect
 ```
 
-Nếu A và B không cùng transaction, manager có thể crash **sau A nhưng trước B** (việc chưa từng gửi) hoặc **sau B nhưng trước khi biết B thành công** (việc có thể được gửi hai lần). Nếu B và C không cùng transaction, broker có thể giao lại sau C. Do đó:
+Because A and B do not share a transaction, the manager can crash **after A but before B** (work never sent) or **after B before confirming B succeeded** (work potentially sent twice). Because B and C do not share a transaction, the broker can redeliver after C. Therefore:
 
-| Cơ chế | Giúp được gì | Không tự giải quyết |
+| Mechanism | What It Helps With | What It Does Not Solve Alone |
 | --- | --- | --- |
-| Durable request queue | Giữ message **đã được broker chấp nhận** | Bản ghi chỉ tồn tại trong `JobRepository` nhưng chưa publish |
-| Publisher confirms | Cho producer biết broker đã xác nhận publish | Worker đã xử lý hoặc business DB đã commit |
-| Transaction `JobRepository` | Ghi metadata job/step nhất quán | Atomic commit với broker khác |
-| Reply aggregation | Biết kết quả worker trả | Pending replies bị mất khi manager process crash |
-| Repository polling | Đọc child `StepExecution` đã lưu | Phát lại request chưa từng gửi |
-| Idempotent writer | Chặn side effect trùng khi replay | Bảo đảm mọi request đều được dispatch |
-| Outbox tùy chỉnh | Lưu ý định dispatch bền vững, retry publish | Exactly-once business effect nếu worker không idempotent |
+| Durable request queue | Preserves messages **accepted by the broker** | Records that exist only in `JobRepository` and were never published |
+| Publisher confirms | Tells the producer the broker confirmed the publish | Whether a worker processed it or the business DB committed |
+| `JobRepository` transaction | Persists job/step metadata consistently | Atomic commit with an external broker |
+| Reply aggregation | Receives worker-returned outcomes | Pending replies lost on manager process crash |
+| Repository polling | Reads persisted child `StepExecution`s | Re-sending requests that were never published |
+| Idempotent writer | Blocks duplicate side effects on replay | Guaranteeing every request gets dispatched |
+| Custom outbox | Durably records dispatch intent, retries publish | Exactly-once business effect if the worker isn't idempotent |
 
-**Suy ra hai mục tiêu độc lập:** *không mất việc* (at-least-once dispatch) và *không làm trùng kết quả* (idempotent business processing). Chỉ xử lý một mục tiêu sẽ dẫn đến thiếu dữ liệu hoặc duplicate.
+**This yields two independent goals:** *no lost work* (at-least-once dispatch) and *no duplicated outcomes* (idempotent business processing). Addressing only one leads either to missing data or duplicates.
 
-## 12. Transactional outbox cho manager: khi cần bảo đảm không mất lệnh dispatch
+## 12. Transactional Outbox for the Manager: Ensuring Dispatch Commands Aren't Lost
 
-Một kiến trúc có thể bổ sung **dispatch outbox** để ghi “cần gửi request này” vào database trước khi worker nhận. Publisher riêng quét outbox và gửi yêu cầu, có thể thử lại khi manager chết.
+An architecture can add a **dispatch outbox** to record "must send this request" in the database before a worker receives it. A separate publisher polls the outbox and dispatches requests, retrying if the manager crashes.
 
 ```mermaid
 flowchart LR
-    A["Partition manager: tạo StepExecution"] --> JR[("JobRepository")]
+    A["Partition manager: create StepExecution"] --> JR[("JobRepository")]
     A --> O[("Dispatch outbox: PENDING")]
     O --> P["Outbox publisher / dispatcher"]
     P --> MQ[("Broker")]
@@ -335,9 +335,9 @@ flowchart LR
     O -. "retry PENDING/uncertain" .-> P
 ```
 
-**Lưu ý cực kỳ quan trọng:** Spring Batch Integration **không mặc định** ghi outbox khi `RemotePartitioningManagerStepBuilder` tạo child `StepExecution`. Nếu cần **atomicity giữa metadata và outbox**, ứng dụng phải xây một lớp điều phối/`PartitionHandler` tùy chỉnh, hoặc dùng quy trình reconciliation có hợp đồng rõ. Không chỉ thêm một bảng outbox rồi mặc định tuyên bố các `StepExecution` và outbox rows đã được ghi trong cùng transaction.
+**Crucial note:** Spring Batch Integration **does not natively write an outbox** when `RemotePartitioningManagerStepBuilder` creates child `StepExecution`s. If you require **atomicity between metadata and outbox**, the application must implement a custom orchestrator/`PartitionHandler` layer, or rely on a reconciliation workflow with explicit contracts. Never simply add an outbox table and assume `StepExecution`s and outbox rows share a transaction automatically.
 
-Ví dụ schema **do ứng dụng tự thiết kế** (PostgreSQL):
+Example **application-designed** schema (PostgreSQL):
 
 ```sql
 CREATE TABLE partition_dispatch_outbox (
@@ -360,23 +360,23 @@ CREATE INDEX ix_dispatch_pending
     WHERE dispatch_state = 'PENDING';
 ```
 
-**`dispatch_state='SENT'` chỉ có nghĩa publisher đã đạt tiêu chí “send confirmed” đã định nghĩa**, không có nghĩa `StepExecution` đã `COMPLETED`. Nên giữ outcome worker trong `JobRepository`, không tạo một trường `DONE` giả và coi đó là tương đương.
+**`dispatch_state='SENT'` only means the publisher met the defined "send confirmed" criterion**—it does not mean `StepExecution` is `COMPLETED`. Keep worker outcomes in `JobRepository` rather than inventing a synthetic `DONE` flag and treating it as equivalent.
 
-### 12.1. Quy trình ghi outbox chuẩn về ý nghĩa
+### 12.1. Semantically Sound Outbox Write Flow
 
-1. Tạo partition identity ổn định và `StepExecution` hợp lệ.
-2. Đảm bảo outbox row tương ứng tồn tại bền vững **theo cùng một hợp đồng giao dịch/đối soát**.
-3. Publisher lấy các row `PENDING` theo cơ chế tránh tranh chấp giữa nhiều instance.
-4. Publish `StepExecutionRequest` cùng headers/idempotency key ổn định.
-5. Chỉ đánh dấu `SENT` sau tiêu chí xác nhận broker đã chấp nhận (và không unroutable nếu broker hỗ trợ returns).
-6. Nếu publisher crash giữa bước 4 và 5, outbox có thể publish lại → **worker phải chịu được duplicate**.
-7. Nếu worker/manager crash, đối chiếu outbox với `JobRepository`, broker và business state; quyết định lệnh nào còn cần phát theo trạng thái thực.
+1. Create stable partition identities and valid `StepExecution` records.
+2. Ensure matching outbox rows exist durably **under the same transactional or reconciliation contract**.
+3. Publisher fetches `PENDING` rows with multi-instance contention avoidance.
+4. Publish `StepExecutionRequest` with stable headers/idempotency keys.
+5. Mark `SENT` only after broker publish acceptance criteria are met (and not unroutable if the broker supports returns).
+6. If the publisher crashes between steps 4 and 5, the outbox may republish → **workers must tolerate duplicates**.
+7. If a worker or manager crashes, reconcile the outbox against `JobRepository`, the broker, and business state to decide which commands still need sending.
 
-Mục tiêu của outbox không phải “chỉ một message duy nhất”, mà là **không quên request cần gửi**, trong khi replay được thiết kế an toàn.
+The goal of an outbox is not "strictly one message ever," but **never forgetting a required request**, while keeping replay safe.
 
-## 13. Publisher failover và không gửi trùng vô hạn
+## 13. Publisher Failover Without Infinite Duplicate Dispatches
 
-Nếu có hai outbox publisher cùng quét bảng, phải có cơ chế claim/lease/locking để tránh cả hai phát cùng row liên tục. Ví dụ đọc batch bằng PostgreSQL `FOR UPDATE SKIP LOCKED`:
+If two outbox publishers poll the same table simultaneously, use claiming/leasing/locking so both do not repeatedly dispatch the same row. Example batch read using PostgreSQL `FOR UPDATE SKIP LOCKED`:
 
 ```sql
 BEGIN;
@@ -392,39 +392,39 @@ ORDER BY created_at, dispatch_id
 LIMIT :batchSize
 FOR UPDATE SKIP LOCKED;
 
--- Ứng dụng ghi nhận quyền xử lý theo transaction/lease được thiết kế.
--- Không giữ DB row lock suốt một lần publish network kéo dài.
+-- Application records processing ownership per its transaction/lease design.
+-- Do not hold DB row locks across a slow network publish call.
 
 COMMIT;
 ```
 
-Chỉ `SELECT ... FOR UPDATE` rồi **commit trước publish** sẽ thả lock. Nếu cần publish bên ngoài transaction, phải có **claim token/lease persistent** hoặc cơ chế đảm bảo cùng row không bị publisher khác nhận ngay. Việc này là một phần của thiết kế dispatcher, không phải feature của câu SQL minh họa.
+Merely running `SELECT ... FOR UPDATE` and **committing before publishing** releases the lock. If publishing happens outside the transaction, use a **persistent claim token/lease** or equivalent mechanism to prevent another publisher from picking up the same row immediately. That belongs to the dispatcher design, not a built-in feature of the SQL snippet.
 
-Một flow thường dùng:
+A common state progression:
 
 ```text
 PENDING -> CLAIMED(owner, claimVersion, leaseUntil)
-CLAIMED -> SENT              nếu broker confirm + route hợp lệ
-CLAIMED -> PENDING           nếu lỗi tạm thời và còn retry
-CLAIMED -> QUARANTINED       nếu payload/schema vô hiệu
-CLAIMED -> CLAIMED (owner mới, claimVersion tăng) khi lease hết
+CLAIMED -> SENT              if broker confirms + valid route
+CLAIMED -> PENDING           if transient error and retries remain
+CLAIMED -> QUARANTINED       if payload/schema invalid
+CLAIMED -> CLAIMED (new owner, incremented claimVersion) when lease expires
 ```
 
-**Fencing** theo `claimVersion` giúp worker/publisher cũ không đánh dấu `SENT` sau khi mất quyền sở hữu. Nhưng không thể thu hồi một publish mà publisher cũ đã gửi ra broker: hai message cùng operation key vẫn có thể tồn tại. Dedupe tại worker và business store là lớp bảo vệ cuối cùng.
+**Fencing** via `claimVersion` stops a stale worker/publisher from marking `SENT` after losing ownership. However, it cannot recall a publish the old publisher already put on the wire: two messages with the same operation key may still arrive. Worker and business-store deduplication remain the final safeguard.
 
-### 13.1. Publisher confirm không phải consumer ACK
+### 13.1. Publisher Confirms Are Not Consumer ACKs
 
-Trong RabbitMQ, publisher confirm xác nhận broker đã xử lý publish theo chế độ confirm; **consumer ACK** xác nhận một delivery ở phía worker. Cả hai đều không xác nhận side effect nghiệp vụ đã commit đúng một lần. Nếu publish bị unroutable, tùy topology cần xử lý return/mandatory và routing keys, không chỉ kiểm tra một callback confirm.
+In RabbitMQ, publisher confirms verify the broker accepted a publish per confirm mode; **consumer ACKs** confirm delivery on the worker side. Neither confirms that business side effects committed strictly once. If a publish is unroutable, handle returns/mandatory flags and routing keys per your topology—do not check a single confirm callback alone.
 
-Khi dùng retry/backoff, tránh gửi lại với tần suất quá cao sau broker outage; dùng giới hạn thử, jitter và cảnh báo. Khi re-publish, duy trì **`jobExecutionId`, `stepExecutionId`, `workerStepName`** đúng với execution đã được ghi, không tạo ID mới bằng cách gọi constructor với giá trị ngẫu nhiên.
+With retries and backoff, avoid high-rate bursts right after a broker outage; apply retry caps, jitter, and alerts. When republishing, preserve the exact **`jobExecutionId`, `stepExecutionId`, and `workerStepName`** matching the persisted execution—never fabricate new IDs by constructing arbitrary values.
 
-## 14. Split-brain: hai manager cùng nghĩ mình sở hữu job
+## 14. Split-Brain: Two Managers Both Think They Own the Job
 
-Sau khi manager A ngắt mạng nhưng chưa chết, hệ thống orchestrator có thể khởi động manager B. Nếu A hồi mạng, **cả A và B có thể cùng điều phối** một `JobInstance` hoặc queue.
+After Manager A loses network connectivity without dying, the orchestrator may spin up Manager B. If A regains connectivity, **both A and B may coordinate** the same `JobInstance` or queue simultaneously.
 
 ```mermaid
 flowchart TD
-    J["JobInstance / execution cần failover"] --> E["Manager election / owner lease"]
+    J["JobInstance / execution needing failover"] --> E["Manager election / owner lease"]
     E --> A["Manager A: owner epoch 18"]
     E --> B["Manager B: owner epoch 19"]
     A --> O[("Outbox / broker")]
@@ -433,24 +433,24 @@ flowchart TD
     W --> DB[("Business DB")]
 ```
 
-**Leader election hay lease không đủ một mình.** Nếu A đã publish request trước khi mất quyền, lệnh vẫn có thể tới worker. Nếu A còn giữ thread/network queue và publish sau khi B lên, cần fencing hoặc validate owner epoch trên thao tác có thể kiểm soát.
+**Leader election or leases alone are insufficient.** If A already published requests before losing authority, those commands can still reach workers. If A retains background threads/network queues and publishes after B takes over, you need fencing or owner-epoch validation wherever operations can be gated.
 
-| Lớp | Biện pháp |
+| Layer | Control |
 | --- | --- |
-| Lên lịch job | Một owner/launcher cho từng `JobInstance`, tránh launch trùng |
-| Manager dispatch | Lease/leader election, fencing token, publisher ownership |
-| Broker | Route request một lần mỗi delivery, nhưng cho phép redelivery |
-| Worker | Kiểm tra trạng thái execution, idempotency per operation |
-| Database | Unique business keys, transaction và conditional updates |
-| Reply handler | Phân biệt execution cũ/mới, tránh ACK reply của manager khác |
+| Job scheduling | Single owner/launcher per `JobInstance` to prevent duplicate launches |
+| Manager dispatch | Lease/leader election, fencing tokens, publisher ownership |
+| Broker | Route each delivery once, while supporting redelivery |
+| Worker | Check execution state, per-operation idempotency |
+| Database | Unique business keys, transactions, and conditional updates |
+| Reply handler | Distinguish old vs. new executions; avoid ACKing another manager's replies |
 
-Không dùng `synchronized` hoặc lock JVM làm **điều kiện độc quyền liên máy**. Nếu thiết kế owner lease ở một DB, cần có quyết định rõ về **TTL, clock, fencing, transaction và recovery sau partition network**. Không tự cho phép một `JobExecution` `STARTED` được restart bằng cách sửa status thủ công để manager mới chạy ngay.
+Never use `synchronized` or in-JVM locks as a **cross-node exclusivity guard**. If implementing an owner lease in a database, explicitly design **TTL, clock behavior, fencing, transactions, and post-network-partition recovery**. Never manually flip a `STARTED` `JobExecution` status in SQL just to let a new manager start immediately.
 
-## 15. Worker idempotency: điều kiện để re-dispatch an toàn
+## 15. Worker Idempotency: Prerequisite for Safe Re-Dispatch
 
-Manager crash làm trạng thái “đã publish hay chưa” có thể không biết chắc. Vì vậy giải pháp thực tiễn thường là **cho phép publish lại có kiểm soát** và bảo vệ side effect ở worker.
+A manager crash leaves "was it published?" uncertain. Consequently, the practical approach is **allowing controlled republishing** while protecting side effects on the worker.
 
-Ví dụ cập nhật invoice theo business ID:
+Example updating invoices by business ID:
 
 ```sql
 CREATE TABLE invoice_result (
@@ -472,13 +472,13 @@ ON CONFLICT (snapshot_id, invoice_id)
 DO UPDATE SET normalized_amount = EXCLUDED.normalized_amount;
 ```
 
-Đây là **ví dụ PostgreSQL** với điều kiện kết quả tính toán **xác định trên snapshot**. Khi cùng invoice được xử lý lại, không tạo thêm row; nhưng nếu business operation là “cộng tiền” hoặc “thực hiện thanh toán” thì `UPSERT` đơn giản chưa đủ. Cần một operation key duy nhất + transaction deduplication, hoặc idempotency key được hệ thống đích công nhận.
+This is a **PostgreSQL example** assuming deterministic calculation over a snapshot. When the same invoice is reprocessed, no extra row is created; however, if the business operation is "credit balance" or "execute payment," a simple `UPSERT` is insufficient. You need a unique operation key + transactional deduplication, or an idempotency key honored by the target system.
 
-**Không chọn khóa dedupe bằng broker `messageId`**: khi manager outbox publish lại, message ID có thể khác dù là cùng partition/chunk. Với partitioning, operation key có thể kết hợp `snapshotId + invoiceId + operationType`; với chunking cũng cần item/business key bền vững, không chỉ `sequence` của message.
+**Do not choose broker `messageId` as the deduplication key**: when the manager outbox republishes, the message ID can change even for the same partition/chunk. For partitioning, an operation key might combine `snapshotId + invoiceId + operationType`; chunking likewise requires durable item/business keys rather than message `sequence` alone.
 
-## 16. Không được đổi partition identity khi failover
+## 16. Never Change Partition Identity on Failover
 
-Giả sử lần đầu:
+Suppose the initial run uses:
 
 ```text
 partition00: [0, 100000)
@@ -488,33 +488,33 @@ partition02: [200000, 300000)
 partition11: [1100000, 1200000)
 ```
 
-Manager B failover, tạo lại `partition00..partition23` với khoảng ID nhỏ hơn **trong cùng `JobInstance`**, không có cơ chế migration rõ. Hệ thống có thể mất khả năng đối chiếu child `StepExecution` đã hoàn thành và phạm vi việc chưa xong.
+Manager B fails over and generates `partition00..partition23` with smaller ID ranges **under the same `JobInstance`** without an explicit migration plan. The system loses the ability to reconcile completed child `StepExecution`s against remaining work.
 
-**Bắt buộc thống nhất:**
+**Must remain consistent:**
 
-1. Identifying `JobParameters` để restart đúng `JobInstance`.
-2. Snapshot/cutoff nguồn dữ liệu, kể cả nếu DB thay đổi trong lúc manager down.
-3. Partition keys và phạm vi dữ liệu không overlap.
-4. Tên worker step; `StepExecutionRequest.stepName` phải khớp `StepLocator`.
-5. Tên/logic `ItemStream` và checkpoint, nếu reader lưu state.
-6. Thứ tự truy vấn/primary key ổn định để paging reader không skip khi restart.
+1. Identifying `JobParameters` to restart the right `JobInstance`.
+2. Data source snapshot/cutoff, even if the DB changes while the manager is down.
+3. Non-overlapping partition keys and data boundaries.
+4. Worker step name; `StepExecutionRequest.stepName` must match `StepLocator`.
+5. `ItemStream` names/logic and checkpoints, if readers maintain state.
+6. Stable query ordering / primary key so paging readers do not skip rows on restart.
 
-Nếu business quyết định đổi chiến lược chia dữ liệu, làm một đợt **repartition/reprocess có đối soát** hoặc JobInstance mới với idempotency được thiết kế, không gọi đó là failover tương đương bằng cách thay keys.
+If the business decides to alter the data-splitting strategy, perform a **reconciled repartition/reprocess run** or a new `JobInstance` with designed idempotency—do not disguise key changes as an equivalent failover.
 
-## 17. Điều kiện để restart JobInstance sau manager crash
+## 17. Prerequisites to Restart a JobInstance After a Manager Crash
 
-Quy trình restart không bắt đầu từ nút “restart” mà từ **xác nhận trạng thái**:
+The restart procedure begins not by clicking "restart," but by **verifying state**:
 
-1. **Fencing:** chắc chắn manager cũ không còn quyền điều phối, và xác định worker cũ còn sống hay không.
-2. **Metadata:** đọc trạng thái `JobExecution`/`StepExecution`; phân loại `COMPLETED`, `FAILED`, `STOPPED`, `STARTED`, `UNKNOWN`.
-3. **Broker:** lấy số request ready/unacked, reply backlog, DLQ, publisher confirms và queue bindings.
-4. **Business:** đối soát output đã commit, operation keys, external side effects.
-5. **Nguyên nhân lỗi:** sửa broker outage, thiếu connection, OOM, DB lock hoặc cấu hình lỗi.
-6. **Điều kiện restart:** xác nhận execution có thể restart theo API/framework; không chạy cùng `JobInstance` khi một execution vẫn thực sự đang chạy.
-7. **Phục hồi:** dùng `JobOperator.restart(failedExecutionId)` hoặc launch đúng identifying parameters theo cơ chế điều phối đã định nghĩa.
-8. **Quan sát:** bảo đảm partition chưa hoàn tất được xử lý và partition hoàn tất không bị lặp side effect.
+1. **Fencing:** verify the old manager no longer holds dispatch authority, and determine whether old workers are still alive.
+2. **Metadata:** read `JobExecution`/`StepExecution` statuses; classify `COMPLETED`, `FAILED`, `STOPPED`, `STARTED`, `UNKNOWN`.
+3. **Broker:** inspect ready/unacked request counts, reply backlogs, DLQs, publisher confirms, and queue bindings.
+4. **Business:** reconcile committed outputs, operation keys, and external side effects.
+5. **Root cause:** fix broker outage, connection exhaustion, OOM, DB locks, or misconfiguration.
+6. **Restart eligibility:** confirm the execution is restartable per API/framework rules; never launch the same `JobInstance` while an execution is genuinely still running.
+7. **Recovery:** invoke `JobOperator.restart(failedExecutionId)` or launch with exact identifying parameters per your orchestration design.
+8. **Observation:** verify incomplete partitions finish and completed partitions do not repeat side effects.
 
-Ví dụ sử dụng `JobOperator` **sau khi điều kiện restart đã được operator xác minh**:
+Example using `JobOperator` **after restart prerequisites have been verified by an operator**:
 
 ```java
 import org.springframework.batch.core.launch.JobOperator;
@@ -528,22 +528,22 @@ public final class JobRecoveryService {
 
     public Long restartAfterReconciliation(long failedExecutionId)
             throws Exception {
-        // Phía gọi phải bảo đảm manager cũ đã bị fencing,
-        // worker cũ không tranh chấp, trạng thái cho phép restart.
+        // Caller must guarantee the old manager is fenced,
+        // old workers are not contending, and state permits restart.
         return jobOperator.restart(failedExecutionId);
     }
 }
 ```
 
-**Không tự sửa `BATCH_JOB_EXECUTION.STATUS` hoặc `BATCH_STEP_EXECUTION.STATUS` bằng SQL để “mở khóa” rồi chạy lại.** Metadata có quan hệ với context, execution IDs và checkpoint; sửa không đầy đủ có thể gây split-brain hoặc sai dữ liệu. Trạng thái `STARTED` bị bỏ dở cần runbook recovery riêng; Java method trên không tự giải quyết tình huống ấy.
+**Never manually update `BATCH_JOB_EXECUTION.STATUS` or `BATCH_STEP_EXECUTION.STATUS` with SQL to "unlock" and rerun.** Metadata links contexts, execution IDs, and checkpoints; incomplete edits risk split-brain or data corruption. Abandoned `STARTED` executions need a dedicated recovery runbook; the Java method above does not solve that state by itself.
 
-## 18. Runbook cho sự cố manager chết lúc publish một phần
+## 18. Runbook for a Manager Dying During Partial Publish
 
-### Bước 1 — Cô lập và lấy bằng chứng
+### Step 1 — Isolate and Collect Evidence
 
-Ghi lại `jobInstanceId`, `jobExecutionId`, identifying parameters, `managerStepExecutionId`, thời điểm manager chết và ID process. Đảm bảo không có manager song song đang publish cùng logical job.
+Record `jobInstanceId`, `jobExecutionId`, identifying parameters, `managerStepExecutionId`, crash timestamp, and process IDs. Ensure no concurrent manager is publishing for the same logical job.
 
-### Bước 2 — Đọc trạng thái metadata
+### Step 2 — Inspect Metadata State
 
 ```sql
 SELECT JOB_EXECUTION_ID,
@@ -572,35 +572,35 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Lưu ý: các truy vấn trên là **quan sát**, không phải câu lệnh sửa trạng thái. Với partitioning, tra `STEP_NAME` dạng `invoiceWorker:partition05` và context tương ứng. `StepExecution` chưa `COMPLETED` **không chứng minh** message chưa được gửi.
+Note: these queries are **read-only observations**, not status-mutation commands. For partitioning, inspect `STEP_NAME` values like `invoiceWorker:partition05` and their contexts. A `StepExecution` not yet `COMPLETED` **does not prove** the message was never sent.
 
-### Bước 3 — Đối chiếu vận chuyển
+### Step 3 — Reconcile Transport
 
-So request queue ready/unacked, consumer count, reply queue, DLQ, publisher return/confirm và dispatcher outbox (nếu có). Không dựa trên queue depth bằng 0 để kết luận thành công: worker có thể đã consume, message có thể chưa publish hoặc bị DLQ.
+Inspect ready/unacked request queues, consumer counts, reply queues, DLQs, publisher returns/confirms, and dispatcher outbox state (if used). Never infer completion from a zero queue depth: workers may have consumed messages, messages may never have been published, or they may sit in a DLQ.
 
-### Bước 4 — Đối chiếu nghiệp vụ
+### Step 4 — Reconcile Business State
 
-So tập ID đã commit với snapshot đầu vào. Với tính toán aggregate, kiểm thêm tổng tiền/checksum để phát hiện không chỉ thiếu/trùng row mà còn sai giá trị. Kiểm external API/outbox riêng.
+Compare committed IDs against the input snapshot. For aggregate calculations, check totals/checksums as well to catch incorrect values alongside missing/duplicate rows. Inspect external APIs and outboxes separately.
 
-### Bước 5 — Chọn đường phục hồi
+### Step 5 — Select Recovery Path
 
-| Phát hiện | Hướng xử lý |
+| Finding | Action |
 | --- | --- |
-| Manager mất, worker còn đang xử lý hợp lệ | Tránh failover chồng chéo; quan sát và xác định quyền sở hữu trước khi restart |
-| Một số partition đã `COMPLETED`, số khác chưa chạy | Restart theo cơ chế Spring Batch sau khi trạng thái cho phép, giữ partition identity |
-| Có outbox `PENDING` của execution còn hợp lệ | Dispatcher có claim/lease có thể publish theo contract đã thiết kế |
-| Reply thất lạc nhưng worker đã `COMPLETED` | Xem xét repository polling/reconciliation, không tự re-run side effect |
-| Request trạng thái “unknown publish” | Không đoán; chấp nhận retry at-least-once với writer idempotent và audit |
-| Message thuộc execution cũ còn trong queue | Phân loại stale; đừng ACK/xóa bừa làm mất thông tin cần đối soát |
-| `STARTED` mồ côi | Xác nhận không còn process đang chạy, xử lý recovery hợp lệ trước khi restart |
+| Manager dead, workers still processing validly | Avoid overlapping failover; observe and establish ownership before restarting |
+| Some partitions `COMPLETED`, others never ran | Restart via Spring Batch mechanisms once state allows, preserving partition identity |
+| Outbox `PENDING` rows exist for a still-valid execution | Dispatcher holding claim/lease may publish per the designed contract |
+| Reply lost, yet worker already `COMPLETED` | Use repository polling/reconciliation; do not blindly rerun side effects |
+| Request in "unknown publish" state | Do not guess; rely on at-least-once retry with idempotent writer and audit |
+| Messages from old execution remain in queue | Classify as stale; do not blindly ACK/purge and destroy reconciliation evidence |
+| Orphan `STARTED` execution | Confirm no live process remains, run valid recovery steps before restarting |
 
-### Bước 6 — Xác minh và kết thúc incident
+### Step 6 — Verify and Close the Incident
 
-Chỉ đóng incident khi dữ liệu cuối không thiếu/trùng theo business key, `JobExecution` có kết quả hợp lệ và không còn request/reply chưa đối soát theo chính sách. Có thể giữ message audit có TTL/retention để điều tra, không nhất thiết ép mọi queue vật lý về 0.
+Close the incident only when final data shows zero missing/duplicate business keys, `JobExecution` has a valid terminal state, and no unreconciled requests/replies remain under policy. Retaining audited messages with TTL/retention for forensics is acceptable rather than forcing every physical queue strictly to 0.
 
-## 19. Observability: tìm chính xác chặng dispatch bị mất
+## 19. Observability: Pinpointing the Exact Dropped Dispatch Stage
 
-Mỗi request nên có **trace/correlation** xuyên manager, broker và worker:
+Each request should carry **trace/correlation** across manager, broker, and worker:
 
 ```text
 event=partition_prepared
@@ -613,7 +613,7 @@ snapshotId=S42
 event=request_published
 jobExecutionId=4200
 stepExecutionId=4305
-dispatchId=2fdc...    # ID ví dụ
+dispatchId=2fdc...    # Example ID
 publishConfirmed=true
 
 event=worker_started
@@ -627,152 +627,152 @@ stepExecutionId=4305
 status=COMPLETED
 ```
 
-Các event trên là **logging convention của ứng dụng**, không phải log có sẵn với đúng các trường này trong Spring Batch. Hãy bảo vệ PII và không log raw request chứa dữ liệu nhạy cảm.
+These events are an **application logging convention**, not built-in Spring Batch logs with these exact fields. Protect PII and avoid logging raw requests containing sensitive data.
 
-Nên theo dõi:
+Key metrics to track:
 
-| Metric | Cảnh báo/điều tra |
+| Metric | Alert / Investigation |
 | --- | --- |
-| Partition đã tạo vs đã dispatch confirmed | Khoảng trống giữa metadata và broker |
-| `StepExecution` chưa kết thúc, thời gian tuổi | Orphan/in-flight lâu cần đối chiếu |
-| Request ready/unacked, redelivery, DLQ | Worker tải chậm, crash hoặc poison message |
-| Reply chưa đối chiếu/stale/duplicate | Routing, manager crash hoặc restart |
-| Outbox `PENDING/CLAIMED/SENT` và oldest age | Dispatcher dừng/lease kẹt |
-| Manager process restarts, leader epoch changes | Split-brain/chuyển quyền sở hữu |
-| Business applied/duplicate-suppressed, reconciliation drift | Kết quả nghiệp vụ thiếu hoặc trùng |
-| DB connection wait, lock time, CPU/GC | Nút thắt tài nguyên gây crash liên tiếp |
+| Created partitions vs. confirmed dispatches | Gap between metadata and broker |
+| Unfinished `StepExecution`s and age | Long-lived orphan/in-flight needing reconciliation |
+| Ready/unacked requests, redeliveries, DLQ | Slow workers, crashes, or poison messages |
+| Unreconciled/stale/duplicate replies | Routing errors, manager crash, or restart |
+| Outbox `PENDING/CLAIMED/SENT` and oldest age | Stalled dispatcher or stuck leases |
+| Manager process restarts, leader epoch changes | Split-brain or ownership handoffs |
+| Business applied/duplicate-suppressed counts, reconciliation drift | Missing or duplicated business results |
+| DB connection waits, lock time, CPU/GC | Resource bottlenecks causing cascading crashes |
 
-**Tránh label cardinality cao:** không gắn từng `jobExecutionId`/`stepExecutionId` thành metric label cho hàng triệu partition. Dùng log/tracing cho ID chi tiết và metric tổng hợp theo job type, worker pool, result type.
+**Avoid high-cardinality labels:** do not attach per-`jobExecutionId`/`stepExecutionId` metric labels across millions of partitions. Keep fine-grained IDs in logs/traces and aggregate metrics by job type, worker pool, and result type.
 
-### 19.1. Cảnh báo “manager đã crash nhưng worker còn chạy”
+### 19.1. Alerting on "Manager Crashed While Workers Are Still Running"
 
-Tạo dashboard hiển thị đồng thời:
+Build a dashboard displaying together:
 
-- Manager owner/lease/epoch hiện tại và liveness.
-- Số worker consumer còn hoạt động và partition age.
-- `JobExecution`, `StepExecution` chưa kết thúc.
-- Queue ready/unacked và outbox backlog.
+- Current manager owner/lease/epoch and liveness.
+- Active worker consumer count and partition age.
+- Unfinished `JobExecution` and `StepExecution` counts.
+- Queue ready/unacked counts and outbox backlog.
 - Business commit throughput.
 
-**Không dựa trên `STARTED` như heartbeat**; một execution có thể còn `STARTED` khi process chết đột ngột. Kết hợp thêm process heartbeat hoặc lease do ứng dụng thiết kế và DB activity.
+**Do not treat `STARTED` as a heartbeat**; an execution can stay `STARTED` after an abrupt process death. Combine application-designed process heartbeats/leases with DB activity signals.
 
-## 20. Hiệu năng và giới hạn khi tăng độ bền failover
+## 20. Performance and Limits When Hardening Failover
 
-Durable queue, outbox, confirm và audit tăng độ tin cậy nhưng có chi phí:
+Durable queues, outboxes, confirms, and audits increase reliability at a cost:
 
-| Thành phần | Lợi ích | Chi phí/nút thắt mới |
+| Component | Benefit | Cost / New Bottleneck |
 | --- | --- | --- |
-| Outbox row mỗi partition | Bền vững ý định dispatch | DB write + index + cleanup |
-| Publisher confirms | Biết trạng thái publish ở broker | In-flight confirms, latency, retry |
-| Repository polling | Có thể không lệ thuộc reply | Truy vấn `JobRepository` thường xuyên |
-| Reply queues durable | Có cơ hội nhận reply sau sự cố | Storage, ACK boundary, stale messages |
-| Idempotency table/unique key | Side effect không lặp | Row locks, transaction contention |
-| Leader lease/claim | Giảm split-brain dispatch | Fencing logic, lease expiry, clock/skew |
+| Outbox row per partition | Durable dispatch intent | DB writes + indexes + cleanup |
+| Publisher confirms | Confirms broker acceptance | In-flight confirms, latency, retries |
+| Repository polling | Decouples from reply loss | Frequent `JobRepository` queries |
+| Durable reply queues | Preserves replies across crashes | Storage, ACK boundaries, stale messages |
+| Idempotency table/unique key | Prevents duplicate side effects | Row locks, transaction contention |
+| Leader lease/claim | Curbs split-brain dispatch | Fencing logic, lease expiry, clock skew |
 
-Ví dụ: 1,2 triệu row, 12 partition, 4 worker process × 2 consumer ⇒ đồng thời danh nghĩa tối đa khoảng **8 partition**; `gridSize=12` không tạo 12 worker. Nếu partition lớn, worker có thể xử lý hàng phút và mỗi request unacked lâu; nếu partition quá nhỏ (ví dụ 12.000 partition), metadata/queue/outbox overhead có thể lớn hơn ích lợi song song.
+Example: 1.2 million rows, 12 partitions, 4 worker processes × 2 consumers ⇒ nominal max concurrency around **8 partitions**; `gridSize=12` does not spawn 12 workers. If partitions are huge, workers run for minutes keeping requests unacked longer; if partitions are tiny (e.g., 12,000 partitions), metadata/queue/outbox overhead can outweigh parallelism gains.
 
-Điều chỉnh:
+Tuning guidelines:
 
-1. Phân tách **partition count** với **worker concurrency**; không thay đồng thời trong benchmark.
-2. Đo p95/p99 dispatch latency, worker duration, time-to-detect-manager-failure và time-to-recover.
-3. Giới hạn outbox publish rate và broker prefetch; tránh burst gửi lại hàng nghìn request sau outage.
-4. Cân bằng tần suất repository polling với chi phí DB và SLA phát hiện lỗi.
-5. Giảm hotspot business DB bằng partitioning theo business key và writer idempotent.
+1. Separate **partition count** from **worker concurrency**; never change both at once during benchmarks.
+2. Measure p95/p99 dispatch latency, worker duration, time-to-detect-manager-failure, and time-to-recover.
+3. Rate-limit outbox publishing and broker prefetch; avoid burst-replaying thousands of requests right after an outage.
+4. Balance repository polling frequency against DB load and failure-detection SLAs.
+5. Reduce business DB hotspots using business-key partitioning and idempotent writers.
 
-Chọn mục tiêu vận hành theo **throughput đã commit đúng**, RTO/RPO có ý nghĩa và dữ liệu không thiếu/trùng; không tối ưu chỉ theo số request gửi mỗi giây.
+Optimize operational targets around **validly committed throughput**, meaningful RTO/RPO, and zero missing/duplicate records—not raw requests published per second.
 
-## 21. Failure injection: chứng minh failover thật sự đúng
+## 21. Failure Injection: Proving Failover Truly Works
 
-Chỉ thử “tắt manager rồi bật lại” chưa đủ. Hãy dựng môi trường thử với **broker thật, metadata DB chung, worker chạy độc lập** và dữ liệu snapshot xác định. Ví dụ 120.000 invoice, 12 partition không chồng lấn, ít nhất hai worker:
+Simply testing "stop manager and start it again" is not enough. Build a test environment with **a real broker, shared metadata DB, independent workers**, and a deterministic input snapshot. Example: 120,000 invoices, 12 non-overlapping partitions, at least two workers:
 
-1. **Crash trước metadata commit:** manager chết trước khi tạo child `StepExecution`; xác minh cơ chế restart không tạo child trùng.
-2. **Crash sau lưu metadata, trước publish:** đảm bảo không có partition bị quên và không sửa `BATCH_*` thủ công.
-3. **Crash sau 5/12 request:** ghi nhận chính xác partition đã xử lý, chưa xử lý và outcome sau recovery.
-4. **Publish timeout không rõ kết quả:** broker nhận nhưng manager không có confirm; thử replay cùng request an toàn.
-5. **Crash sau publish đủ, worker còn chạy:** đảm bảo manager mới không chạy cùng partition khi worker cũ chưa dừng.
-6. **Worker commit trước reply:** manager crash rồi job restart; writer idempotent không làm side effect trùng.
-7. **Hai manager split-brain:** giả lập lease của A hết trong khi A còn thread publish; kiểm fencing và worker dedupe.
-8. **Reply đến muộn:** đảm bảo reply cũ không bị ghi vào `JobExecution` của attempt mới.
-9. **Dispatcher crash sau publish trước mark SENT:** outbox replay, business không bị xử lý trùng.
-10. **Poison message:** payload sai schema vào DLQ; không tạo retry storm làm tê liệt job.
-11. **Broker restart:** kiểm độ bền queue, reconnect, publisher confirm, DLQ, response routing.
-12. **Stress test:** thay concurrency 2/4/8/16, giữ dataset cố định, đo metadata DB/outbox contention và RTO.
+1. **Crash before metadata commit:** kill manager before creating child `StepExecution`s; verify restart does not create duplicate children.
+2. **Crash after metadata save, before publish:** verify no partition is forgotten and no manual `BATCH_*` edits are needed.
+3. **Crash after 5/12 requests:** record exact processed vs. unprocessed partitions and post-recovery outcomes.
+4. **Publish timeout with unknown outcome:** broker receives while manager gets no confirm; test safe replay of the same request.
+5. **Crash after full publish while workers run:** ensure the new manager does not run the same partition before old workers stop.
+6. **Worker commits before reply:** manager crashes then job restarts; idempotent writer prevents duplicate side effects.
+7. **Two split-brain managers:** simulate A's lease expiring while A still has a publishing thread; verify fencing and worker dedupe.
+8. **Late replies:** ensure stale replies do not get recorded against a new attempt's `JobExecution`.
+9. **Dispatcher crash after publish before marking SENT:** outbox replays without duplicating business outcomes.
+10. **Poison message:** schema-invalid payload routes to DLQ without triggering a retry storm that stalls the job.
+11. **Broker restart:** verify queue durability, reconnects, publisher confirms, DLQ, and response routing.
+12. **Stress test:** vary concurrency 2/4/8/16 on a fixed dataset; measure metadata DB/outbox contention and RTO.
 
-### Bất biến cuối phải thỏa
+### Final Invariants That Must Hold
 
 ```text
-Input unique invoice IDs             = 120.000
-Output unique invoice IDs            = 120.000
+Input unique invoice IDs             = 120,000
+Output unique invoice IDs            = 120,000
 Missing business IDs                 = 0
 Duplicate committed business effects = 0
 Unexpected partition overlap         = 0
-Unknown dispatches after closing     = 0 (theo policy reconciliation)
-Final job status                     = COMPLETED sau recovery hợp lệ
+Unknown dispatches after closing     = 0 (per reconciliation policy)
+Final job status                     = COMPLETED after valid recovery
 ```
 
-Đây là **tiêu chí kiểm thử**, không phải số liệu đã chạy. Đối với các tính toán tiền, cần thêm tổng/checksum có kiểm soát snapshot. Nếu một side effect nằm ngoài DB transaction, phải kiểm tra hệ thống đích và operation idempotency, không chỉ dựa vào `WRITE_COUNT`.
+These are **test pass criteria**, not observed run numbers. For monetary calculations, add snapshot-scoped sums/checksums. Whenever a side effect sits outside the DB transaction, verify the target system and operation idempotency rather than checking `WRITE_COUNT` alone.
 
-## 22. Những sai lầm phổ biến và cách sửa
+## 22. Common Pitfalls and How to Fix Them
 
-| Sai lầm | Vấn đề thực | Thay bằng |
+| Pitfall | Real Problem | Replace With |
 | --- | --- | --- |
-| “Manager chết thì chạy lại job với timestamp mới” | Tạo `JobInstance` mới, có thể chạy lại toàn bộ | Restart đúng instance sau reconciliation |
-| “Có child StepExecution nên request đã gửi” | Metadata không chứa broker delivery receipt | Dispatch audit/outbox + broker evidence |
-| “Queue rỗng tức đã xong” | Message có thể chưa gửi hoặc đang unacked | Repository + request audit + business data |
-| “Publisher confirm là worker đã xử lý” | Confirm chỉ phản ánh broker publish | Kiểm `StepExecution`/business commit |
-| “Resend toàn bộ thì chắc không mất việc” | Duplicate side effect | Phát lại có kiểm soát + idempotency |
-| “Dùng repository polling thì không cần chống mất dispatch” | Polling chỉ đọc trạng thái worker | Recovery cho request chưa publish |
-| “Reply queue durable nghĩa là pending state durable” | State trong manager RAM có thể mất | Correlation/reconciliation và ACK boundary |
-| “Leader lease chắc chắn không có 2 manager” | Split-brain khi lease hết mà owner cũ còn chạy | Fencing + worker idempotency |
-| “Sửa SQL `STATUS=FAILED` để restart nhanh” | Có thể chạy đồng thời với worker cũ, phá checkpoint | Runbook xác minh ownership + API hợp lệ |
-| “Thay partition keys để chia đều sau crash” | Không đối chiếu metadata cũ | Giữ snapshot, keys, bounds khi restart |
-| “Chỉ cần một `synchronized` ở manager” | Không chống cạnh tranh nhiều JVM | DB lease/unique key/fencing |
-| “Chỉ nhìn `JobExecution=COMPLETED`” | Ngoại tác có thể trùng hoặc mất | Đối soát business keys/snapshot |
+| "Manager died, so rerun with a new timestamp" | Creates a new `JobInstance`, risking full rerun | Restart the original instance after reconciliation |
+| "Child `StepExecution` exists, so request was sent" | Metadata holds no broker delivery receipt | Dispatch audit/outbox + broker evidence |
+| "Queue is empty, so work is done" | Messages may be unsent or still unacked | Repository + request audit + business data |
+| "Publisher confirm means worker processed it" | Confirm only reflects broker publish | Check `StepExecution` / business commits |
+| "Resend everything to avoid losing work" | Duplicate side effects | Controlled replay + idempotency |
+| "Repository polling eliminates lost-dispatch risk" | Polling only reads worker state | Recovery for never-published requests |
+| "Durable reply queue means durable pending state" | State in manager RAM can be lost | Correlation/reconciliation and ACK boundaries |
+| "Leader lease guarantees no two managers" | Split-brain when lease expires while old owner still runs | Fencing + worker idempotency |
+| "Run SQL `STATUS=FAILED` to restart fast" | Can run concurrently with old worker and corrupt checkpoints | Ownership verification runbook + valid APIs |
+| "Change partition keys to rebalance after crash" | Breaks alignment with prior metadata | Keep snapshot, keys, and bounds on restart |
+| "Just add `synchronized` in the manager" | Does not coordinate across JVMs | DB lease / unique key / fencing |
+| "Check `JobExecution=COMPLETED` only" | External side effects may be duplicated or lost | Reconcile business keys / snapshot |
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Manager tạo 12 `StepExecution` nhưng chỉ publish 5 request rồi chết. Có thể khẳng định 7 partition còn lại đã vào broker không?
+**Q1.** Manager creates 12 `StepExecution` records, publishes only 5 requests, and dies. Can we assert the remaining 7 partitions entered the broker?
 
-**Đáp án:** Không. `JobRepository` ghi sự tồn tại/trạng thái execution, không xác nhận request đã được publish; cần outbox/broker evidence và recovery theo cơ chế restart.
+**Answer:** No. `JobRepository` records execution existence/status, not broker publish confirmation; you need outbox/broker evidence and restart-based recovery.
 
-**Câu 2.** Manager gọi publish, bị timeout rồi chết. Publish timeout có chứng minh broker chưa nhận message không?
+**Q2.** Manager calls publish, times out, and crashes. Does a publish timeout prove the broker never received the message?
 
-**Đáp án:** Không. Broker có thể đã nhận nhưng confirm chưa về. Phải thiết kế retry at-least-once và worker idempotent.
+**Answer:** No. The broker may have received it while the confirm was lost. Design at-least-once retries paired with idempotent workers.
 
-**Câu 3.** Tại sao repository polling không tự khắc phục partition chưa từng được dispatch?
+**Q3.** Why doesn't repository polling automatically fix partitions that were never dispatched?
 
-**Đáp án:** Polling chỉ quan sát trạng thái `StepExecution`; nó không tự tạo/gửi lại một request bị mất trước broker nếu không có logic dispatch/restart phục hồi phù hợp.
+**Answer:** Polling only observes `StepExecution` state; it does not create or resend a request lost prior to the broker without proper dispatch/restart recovery logic.
 
-**Câu 4.** Nếu worker đã commit xong partition, manager crash trước reply, có nên lập tức chạy lại mọi side effect của partition đó?
+**Q4.** If a worker already committed a partition and the manager crashes before receiving the reply, should all side effects of that partition immediately rerun?
 
-**Đáp án:** Không. Kiểm `StepExecution`, trạng thái business và reply routing; nếu cần replay request, phải dùng idempotency/ownership để không ghi trùng.
+**Answer:** No. Inspect `StepExecution`, business state, and reply routing; if replaying a request, rely on idempotency and ownership checks to avoid double-writing.
 
-**Câu 5.** Outbox row `SENT` đã chứng minh partition `COMPLETED`?
+**Q5.** Does an outbox row marked `SENT` prove the partition is `COMPLETED`?
 
-**Đáp án:** Không. `SENT` theo contract nghĩa broker xác nhận publish, không phải worker đã commit output.
+**Answer:** No. Under the contract, `SENT` only means the broker confirmed the publish, not that the worker committed outputs.
 
-**Câu 6.** Manager A và B cùng chạy do lease hết hạn nhưng A chưa chết. Dùng `synchronized` trong mỗi process có giải quyết split-brain không?
+**Q6.** Managers A and B both run because a lease expired while A was still alive. Does `synchronized` inside each process solve split-brain?
 
-**Đáp án:** Không. `synchronized` không phối hợp nhiều JVM; cần ownership/fencing và idempotent worker.
+**Answer:** No. `synchronized` does not coordinate across JVMs; use ownership/fencing and idempotent workers.
 
-**Câu 7.** Trong remote chunking, một worker có nhất thiết có `StepExecution` riêng cho mỗi `ChunkRequest` không?
+**Q7.** In remote chunking, does a worker necessarily get a separate `StepExecution` for each `ChunkRequest`?
 
-**Đáp án:** Không. Manager giữ reader/step tiến độ và worker xử lý `ChunkRequest`; cơ chế metadata khác remote partitioning.
+**Answer:** No. The manager tracks reader/step progress while workers process `ChunkRequest`s; metadata mechanics differ from remote partitioning.
 
-**Câu 8.** Khi manager crash, vì sao một `STARTED` trong bảng metadata không có nghĩa worker vẫn đang chạy?
+**Q8.** When the manager crashes, why doesn't `STARTED` in the metadata table prove a worker is still running?
 
-**Đáp án:** Process có thể chết không graceful trước khi cập nhật trạng thái. Phải phối hợp metadata, liveness, broker delivery và DB activity.
+**Answer:** A process can terminate ungracefully before updating status. Combine metadata, liveness signals, broker delivery state, and DB activity.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-- [Spring Batch 5.2 — Spring Batch Integration: Remote Partitioning](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): hai chiến lược reply aggregation/repository polling.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): remote chunking, partitioning và recovery.
-- [Spring Batch 5.2.2 API — MessageChannelPartitionHandler](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/integration/partition/MessageChannelPartitionHandler.html): gửi `StepExecutionRequest`, nhận reply hoặc polling repository, timeout.
+- [Spring Batch 5.2 — Spring Batch Integration: Remote Partitioning](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): reply aggregation and repository polling strategies.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): remote chunking, partitioning, and recovery.
+- [Spring Batch 5.2.2 API — MessageChannelPartitionHandler](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/integration/partition/MessageChannelPartitionHandler.html): dispatching `StepExecutionRequest`, receiving replies or polling the repository, timeouts.
 - [Spring Batch 5.2.2 API — RemotePartitioningManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/integration/partition/RemotePartitioningManagerStepBuilder.html): `partitioner`, `outputChannel`, `inputChannel`, `jobExplorer`, `pollInterval`, `timeout`.
-- [Spring Batch 5.2.2 API — StepExecutionRequest](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/integration/partition/StepExecutionRequest.html): thông tin cần gửi để thực thi partition.
-- [Spring Batch 5.2.2 API — ChunkMessageChannelItemWriter](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/integration/chunk/ChunkMessageChannelItemWriter.html): request/reply chunk, `maxWaitTimeouts` và `throttleLimit`.
-- [Spring Batch 5.2 — Job Restartability](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html): `JobInstance` và nguyên tắc restart.
-- [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): restart job execution theo metadata.
-- [Spring AMQP — AmqpTemplate / Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publisher confirms, publisher returns, `CorrelationData` và trường hợp message không thể định tuyến.
+- [Spring Batch 5.2.2 API — StepExecutionRequest](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/integration/partition/StepExecutionRequest.html): payload required to execute a partition.
+- [Spring Batch 5.2.2 API — ChunkMessageChannelItemWriter](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/integration/chunk/ChunkMessageChannelItemWriter.html): chunk request/reply, `maxWaitTimeouts`, and `throttleLimit`.
+- [Spring Batch 5.2 — Job Restartability](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html): `JobInstance` and restart principles.
+- [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): restarting job executions from metadata.
+- [Spring AMQP — AmqpTemplate / Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publisher confirms, publisher returns, `CorrelationData`, and unroutable messages.
 
-**Ghi nhớ:** Khi **manager crash giữa lúc phân phối**, có thể tồn tại **metadata đã lưu nhưng request chưa gửi**, request gửi rồi nhưng confirm chưa biết, worker đã commit nhưng reply chưa được manager chấp nhận. Không một nơi lưu trữ duy nhất cho biết toàn bộ câu chuyện. Muốn failover an toàn phải kết hợp **`JobRepository` + bằng chứng broker/dispatch + trạng thái business**, giữ **partition identity/snapshot**, tránh **split-brain**, cho phép **at-least-once dispatch với worker idempotent**, và chỉ restart job sau khi xác minh execution/ownership hợp lệ. Thành công nghĩa là **không thiếu việc và không trùng side effect nghiệp vụ**, không chỉ là manager chạy lại.
+**Key takeaway:** When **a manager crashes mid-dispatch**, you can end up with **persisted metadata for unsent requests**, sent requests with unknown confirms, or committed workers whose replies the manager never accepted. No single data store tells the whole story. Safe failover requires combining **`JobRepository` + broker/dispatch evidence + business state**, preserving **partition identity and snapshots**, preventing **split-brain**, allowing **at-least-once dispatch with idempotent workers**, and restarting jobs only after verifying valid execution and ownership state. Success means **zero missed work and zero duplicated business side effects**—not merely bringing the manager back up.

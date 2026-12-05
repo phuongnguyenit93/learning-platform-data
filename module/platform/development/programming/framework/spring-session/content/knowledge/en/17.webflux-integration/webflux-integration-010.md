@@ -1,35 +1,35 @@
-# Không chặn luồng xử lý sự kiện bằng repository đồng bộ
+# Do Not Block Event-Loop Threads with a Synchronous Repository
 
-Spring WebFlux xử lý request theo mô hình reactive, thường chạy trên một số lượng nhỏ event-loop thread được tái sử dụng cho nhiều kết nối. Mỗi thao tác I/O trong pipeline cần trả quyền điều khiển cho event loop cho đến khi có kết quả. Nếu một repository session đồng bộ thực hiện truy vấn JDBC, Redis blocking hoặc thao tác mạng ngay trên event loop, thread đó bị giữ lại trong thời gian chờ. Nhiều request cùng lúc có thể làm cạn event loop, tăng độ trễ và khiến toàn bộ ứng dụng mất khả năng phản hồi.
+Spring WebFlux processes requests in a reactive model, typically running on a small number of event-loop threads reused across many connections. Every I/O operation in the pipeline must yield control back to the event loop until a result arrives. If a synchronous session repository executes JDBC queries, blocking Redis calls, or network I/O directly on the event loop, that thread is held while waiting. Many concurrent requests can exhaust the event loop, drive up latency, and make the entire application unresponsive.
 
-Spring Session WebFlux dùng mô hình `WebSession` và `ReactiveSessionRepository`. Repository reactive trả về `Mono` để thao tác đọc, ghi, xóa được ghép vào pipeline mà không chặn thread xử lý sự kiện. Khi phải tích hợp tạm thời một repository đồng bộ, cần cô lập lời gọi blocking trên scheduler dành cho tác vụ blocking và hiểu rõ giới hạn của cách chuyển tiếp này.
+Spring Session WebFlux uses the `WebSession` and `ReactiveSessionRepository` model. A reactive repository returns `Mono` so read, write, and delete operations compose into the pipeline without blocking event-loop threads. When a synchronous repository must be integrated temporarily, isolate the blocking calls on a scheduler dedicated to blocking work and clearly understand the limits of that bridge.
 
-## 1. Event loop trong WebFlux hoạt động như thế nào?
+## 1. How does the event loop in WebFlux work?
 
-WebFlux thường dùng Reactor Netty. Thay vì tạo một thread riêng cho mỗi request, server dùng một nhóm event-loop thread để nhận dữ liệu socket, xử lý sự kiện I/O và tiếp tục các pipeline đã sẵn sàng.
+WebFlux typically uses Reactor Netty. Instead of spawning a dedicated thread per request, the server uses a pool of event-loop threads to receive socket data, handle I/O events, and resume ready pipelines.
 
-Một event loop có thể phục vụ nhiều kết nối. Khi pipeline gọi một API I/O non-blocking, API đó đăng ký thao tác và trả về ngay; event loop có thể xử lý kết nối khác. Khi dữ liệu đến, Reactor tiếp tục pipeline trên thread phù hợp.
+A single event loop can serve many connections. When a pipeline invokes a non-blocking I/O API, that API registers the operation and returns immediately; the event loop is free to serve other connections. When data arrives, Reactor resumes the pipeline on an appropriate thread.
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 flowchart LR
     A["Request A"] --> E["Event loop"]
     B["Request B"] --> E
     C["Request C"] --> E
-    E --> N["I/O non-blocking"]
-    N --> W["Chờ sự kiện mà không giữ thread"]
+    E --> N["Non-blocking I/O"]
+    N --> W["Wait for events without holding the thread"]
     W --> E
-    E --> R["Tiếp tục pipeline và response"]
+    E --> R["Resume pipeline and response"]
 ```
 
-Lợi ích này chỉ xuất hiện khi các thao tác trong pipeline không chặn. Một lời gọi blocking có thể giữ event-loop thread trong lúc chờ database hoặc mạng. Trong thời gian đó, event loop không thể xử lý các kết nối khác được phân công cho nó.
+This benefit holds only when operations inside the pipeline are non-blocking. A single blocking call can pin an event-loop thread while waiting on a database or network. During that time, the event loop cannot process the other connections assigned to it.
 
-WebFlux không tự biến mọi thư viện thành non-blocking. Nếu controller trả về `Mono` nhưng bên trong gọi JDBC đồng bộ, toàn bộ đoạn gọi JDBC vẫn là blocking.
+WebFlux does not automatically make every library non-blocking. If a controller returns `Mono` but performs synchronous JDBC inside it, the entire JDBC segment remains blocking.
 
-## 2. Vì sao repository session đồng bộ gây vấn đề?
+## 2. Why do synchronous session repositories cause trouble?
 
-Một repository đồng bộ thường có các phương thức trả kết quả trực tiếp:
+A synchronous repository typically has methods returning results directly:
 
 ```java
 Session createSession();
@@ -38,16 +38,16 @@ void save(Session session);
 void deleteById(String id);
 ```
 
-Các phương thức này chỉ trả về sau khi thao tác lưu trữ hoàn tất hoặc thất bại. Nếu gọi chúng trên event loop, thread sẽ chờ trong thời gian truy vấn.
+These methods return only after the storage operation completes or fails. If called on the event loop, the thread waits for the duration of the query.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 @GetMapping("/profile")
 Mono<Profile> profile(ServerWebExchange exchange) {
     return exchange.getSession()
             .map(webSession -> {
-                // Lời gọi blocking trong callback của pipeline.
+                // Blocking call inside a pipeline callback.
                 Session session = blockingRepository.findById(
                         webSession.getId()
                 );
@@ -56,28 +56,28 @@ Mono<Profile> profile(ServerWebExchange exchange) {
 }
 ```
 
-Đoạn ví dụ còn minh họa một sai lầm kiến trúc: WebFlux đã cung cấp `WebSession` thông qua session manager, nên controller không nên tự tra cứu một repository Servlet đồng bộ theo cùng ID. Nếu có nhu cầu truy cập session, hãy dùng API `WebSession`. Nếu cần một kho dữ liệu riêng, tích hợp nó bằng API reactive.
+This snippet also illustrates an architectural mistake: WebFlux already supplies `WebSession` via the session manager, so controllers should not manually look up a synchronous Servlet repository using the same ID. When you need session access, use the `WebSession` API. When you need a separate data store, integrate it with a reactive API.
 
-Một lời gọi blocking dù chỉ mất vài chục mili giây cũng có thể gây tác động lớn khi nhiều request đồng thời. Khi event loop bị giữ, request khác có thể phải chờ trước cả khi được xử lý, khiến latency tăng theo tải.
+Even a blocking call taking a few tens of milliseconds can have a huge impact under concurrent requests. Once the event loop is held, other requests may wait before even beginning processing, causing latency to climb with load.
 
-## 3. Dấu hiệu event loop đang bị chặn
+## 3. Signs that the event loop is being blocked
 
-Các triệu chứng thường thấy:
+Common symptoms include:
 
-- Độ trễ tăng mạnh khi số request đồng thời tăng, dù CPU chưa đạt mức tối đa.
-- Nhiều request độc lập cùng bị chậm khi một truy vấn database lâu.
-- Thread dump cho thấy các thread có tên dạng `reactor-http-nio-*` đang chờ trong JDBC driver, socket read hoặc lời gọi đồng bộ.
-- Log cảnh báo về blocking call trên thread non-blocking khi có BlockHound.
-- Throughput giảm nhanh khi thêm một đoạn gọi Redis/JDBC đồng bộ vào filter hoặc controller.
-- Timeout và lỗi gateway xuất hiện theo cụm khi một dependency chậm.
+- Latency spikes sharply as concurrent requests increase, even when CPU is nowhere near saturation.
+- Many unrelated requests slow down together when a single database query runs slowly.
+- Thread dumps show threads named `reactor-http-nio-*` waiting inside a JDBC driver, socket read, or synchronous call.
+- Warnings logged about blocking calls on non-blocking threads when BlockHound is active.
+- Throughput drops abruptly after adding a synchronous Redis/JDBC call inside a filter or controller.
+- Clustered timeouts and gateway errors occur whenever one dependency slows down.
 
-Cần phân biệt event-loop blocking với database quá tải. Database chậm có thể là nguyên nhân ban đầu, nhưng nếu thao tác đồng bộ chạy trên event loop thì một truy vấn chậm còn làm nghẽn xử lý nhiều request khác.
+Distinguish event-loop blocking from database overload. A slow database may be the initial trigger, but when synchronous operations run on the event loop, one slow query stalls processing for many other requests too.
 
-Theo dõi thêm connection pool, thời gian truy vấn, queue scheduler, số thread đang hoạt động và latency theo percentile. Chỉ nhìn CPU hoặc số lượng request trung bình có thể bỏ sót tình trạng event loop bị giữ.
+Monitor connection pools, query durations, scheduler queues, active thread counts, and percentile latencies as well. Looking only at CPU or average request rate can miss event-loop starvation.
 
-## 4. Spring Session WebFlux dùng WebSession và repository reactive
+## 4. Spring Session WebFlux uses WebSession and a reactive repository
 
-Trong Servlet, Spring Session thay thế `HttpSession` thông qua `SessionRepositoryFilter` và `SessionRepository`. Trong WebFlux, mô hình khác:
+In Servlet, Spring Session replaces `HttpSession` through `SessionRepositoryFilter` and `SessionRepository`. In WebFlux, the model differs:
 
 | Servlet | WebFlux |
 |---|---|
@@ -85,9 +85,9 @@ Trong Servlet, Spring Session thay thế `HttpSession` thông qua `SessionReposi
 | `SessionRepository` | `ReactiveSessionRepository` |
 | `SessionRepositoryFilter` | `WebSessionManager` / `WebSessionStore` |
 | `HttpSessionIdResolver` | `WebSessionIdResolver` |
-| Cookie hoặc header resolver cho Servlet | Cookie hoặc header resolver cho WebFlux |
+| Cookie or header resolver for Servlet | Cookie or header resolver for WebFlux |
 
-`ReactiveSessionRepository` cung cấp thao tác bất đồng bộ, thường có dạng:
+`ReactiveSessionRepository` provides asynchronous operations, typically shaped as:
 
 ```java
 Mono<S> createSession();
@@ -96,15 +96,15 @@ Mono<Void> save(S session);
 Mono<Void> deleteById(String id);
 ```
 
-`WebSession` là abstraction mà handler WebFlux sử dụng. `SpringSessionWebSessionStore` kết nối session manager của WebFlux với repository reactive của Spring Session. Session ID được resolve qua `WebSessionIdResolver`, ví dụ cookie resolver hoặc header resolver.
+`WebSession` is the abstraction used by WebFlux handlers. `SpringSessionWebSessionStore` connects WebFlux's session manager to Spring Session's reactive repository. The session ID is resolved via `WebSessionIdResolver`, such as a cookie resolver or header resolver.
 
-Không dùng `SessionRepositoryFilter` hay `HttpSession` để cấu hình session cho WebFlux. Đó là các API thuộc Servlet stack. Tương tự, `@EnableJdbcHttpSession` là cấu hình Servlet/JDBC đồng bộ, không tự trở thành repository reactive chỉ vì controller trả về `Mono`.
+Do not use `SessionRepositoryFilter` or `HttpSession` to configure sessions for WebFlux. Those are Servlet stack APIs. Likewise, `@EnableJdbcHttpSession` is a synchronous Servlet/JDBC configuration; it does not magically become a reactive repository just because controllers return `Mono`.
 
-## 5. Dùng Redis reactive cho WebFlux
+## 5. Using reactive Redis for WebFlux
 
-Spring Session cung cấp tích hợp Redis reactive cho WebFlux. Cấu hình reactive dùng `@EnableRedisWebSession` cùng `ReactiveRedisConnectionFactory`. Với Lettuce, connection factory có thể hỗ trợ cả API Redis đồng bộ và reactive, nhưng phần tích hợp WebFlux cần sử dụng giao diện reactive.
+Spring Session provides reactive Redis integration for WebFlux. Reactive configuration uses `@EnableRedisWebSession` together with `ReactiveRedisConnectionFactory`. With Lettuce, a connection factory may support both synchronous and reactive Redis APIs, but the WebFlux integration must use the reactive interface.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -124,17 +124,17 @@ public class ReactiveSessionConfiguration {
 }
 ```
 
-Ví dụ minh họa cho cấu hình Spring Session Redis reactive; trong ứng dụng thực tế, host, port, password, TLS và timeout cần được đưa ra cấu hình môi trường hoặc secret store. Cần dùng phiên bản Spring Session và Spring Data Redis tương thích với Spring Boot của dự án.
+This example illustrates reactive Spring Session Redis configuration; in real applications, host, port, password, TLS, and timeouts must come from environment configuration or a secret store. Use Spring Session and Spring Data Redis versions compatible with your project's Spring Boot version.
 
-Với auto-configuration của Spring Boot, có thể cấu hình kết nối Redis qua properties và để Boot thiết lập các thành phần phù hợp. Nếu dùng cấu hình tường minh với `@EnableRedisWebSession`, tránh bật thêm một cấu hình session khác cùng tạo repository hoặc WebSession manager.
+With Spring Boot auto-configuration, you can configure the Redis connection via properties and let Boot set up the appropriate components. When using explicit `@EnableRedisWebSession` configuration, avoid enabling another session configuration that also creates a repository or `WebSession` manager.
 
-Redis reactive giúp các thao tác mạng được biểu diễn dưới dạng publisher. Điều đó không có nghĩa mọi công việc trong pipeline đều tự động non-blocking: serializer tùy chỉnh, callback hoặc mã ứng dụng vẫn có thể gọi thư viện blocking. Cần kiểm tra toàn bộ đường đi của request.
+Reactive Redis expresses network operations as publishers. That does not mean everything in the pipeline automatically becomes non-blocking: custom serializers, callbacks, or application code can still invoke blocking libraries. Inspect the entire request path.
 
-## 6. Truy cập WebSession theo kiểu reactive
+## 6. Accessing WebSession reactively
 
-Trong WebFlux, `ServerWebExchange.getSession()` trả về `Mono<WebSession>`. Ứng dụng nên ghép thao tác đọc và cập nhật thuộc tính vào pipeline.
+In WebFlux, `ServerWebExchange.getSession()` returns `Mono<WebSession>`. Applications should compose attribute reads and updates into the pipeline.
 
-Ví dụ đọc thuộc tính:
+Example reading an attribute:
 
 ```java
 @GetMapping("/cart")
@@ -145,7 +145,7 @@ Mono<CartView> cart(ServerWebExchange exchange) {
 }
 ```
 
-Ví dụ cập nhật thuộc tính:
+Example updating an attribute:
 
 ```java
 @PostMapping("/cart")
@@ -160,9 +160,9 @@ Mono<Void> rememberCart(
 }
 ```
 
-`getAttributes()` trả về map thuộc tính session trong bộ nhớ của phiên hiện tại. Việc truy cập map này là thao tác cục bộ; việc tìm session ban đầu và lưu thay đổi được quản lý bởi WebFlux session infrastructure.
+`getAttributes()` returns the in-memory session attribute map for the current session. Accessing that map is a local operation; initial session lookup and persisting changes are managed by the WebFlux session infrastructure.
 
-Thông thường, WebFlux session manager lưu các thay đổi theo vòng đời response. Khi cần chủ động yêu cầu lưu trước một bước xử lý khác, có thể gọi `WebSession.save()` và ghép publisher trả về vào pipeline:
+Ordinarily, the WebFlux session manager saves changes along with the response lifecycle. When you need to explicitly request saving before another processing step, call `WebSession.save()` and compose the returned publisher into the pipeline:
 
 ```java
 return exchange.getSession()
@@ -172,24 +172,24 @@ return exchange.getSession()
         });
 ```
 
-Không gọi `subscribe()` thủ công trong controller để kích hoạt lưu session. Hãy trả về publisher để framework quản lý subscription, lỗi, hủy request và thời điểm commit response.
+Do not call `subscribe()` manually in a controller to trigger saving the session. Return the publisher so the framework manages subscription, errors, request cancellation, and response commit timing.
 
-## 7. Không gọi block() trong pipeline
+## 7. Do not call block() in the pipeline
 
-Một cách phổ biến nhưng nguy hiểm là gọi `block()` để lấy giá trị từ publisher:
+A common but dangerous pattern is calling `block()` to extract a value from a publisher:
 
 ```java
 @GetMapping("/account")
 Mono<Account> account(ServerWebExchange exchange) {
-    WebSession session = exchange.getSession().block(); // Không dùng
+    WebSession session = exchange.getSession().block(); // Do not use
     String accountId = session.getAttribute("accountId");
     return accountService.findById(accountId);
 }
 ```
 
-`block()` chờ kết quả đồng bộ trên thread hiện tại. Nếu thread hiện tại là event loop, nó bị chặn. Trong một số trường hợp Reactor có thể phát hiện và ném lỗi khi block trên non-blocking thread; trong trường hợp khác, thread vẫn bị giữ và gây nghẽn.
+`block()` waits synchronously for the result on the current thread. If the current thread is an event loop, it is blocked. In some cases Reactor detects this and throws an error when blocking on a non-blocking thread; in other cases, the thread remains pinned and causes stalls.
 
-Hãy giữ dữ liệu trong pipeline bằng `map`, `flatMap`, `zip` và các toán tử phù hợp:
+Keep data inside the pipeline using `map`, `flatMap`, `zip`, and appropriate operators:
 
 ```java
 @GetMapping("/account")
@@ -200,25 +200,25 @@ Mono<Account> account(ServerWebExchange exchange) {
 }
 ```
 
-Tránh cả các dạng chờ đồng bộ tương đương như `blockFirst()`, `blockLast()`, `Future.get()` hoặc `join()` trong event-loop path. Không tạo một subscription độc lập bằng `subscribe()` trong controller rồi trả response trước khi công việc hoàn tất; cách đó làm mất liên kết với vòng đời request và xử lý lỗi.
+Also avoid equivalent synchronous waits such as `blockFirst()`, `blockLast()`, `Future.get()`, or `join()` on the event-loop path. Do not spawn a detached subscription with `subscribe()` in a controller and return the response before work finishes; that severs the link to the request lifecycle and error handling.
 
-## 8. Khi nào cần adapter cho repository đồng bộ?
+## 8. When is an adapter for a synchronous repository needed?
 
-Đôi khi hệ thống hiện có repository đồng bộ mà chưa thể thay thế ngay. Có thể tạo một adapter triển khai `ReactiveSessionRepository` và chuyển từng thao tác blocking sang scheduler chuyên dùng cho blocking work.
+Sometimes an existing system already has a synchronous repository that cannot be replaced immediately. You can build an adapter implementing `ReactiveSessionRepository` and offload each blocking operation to a scheduler dedicated to blocking work.
 
-Đây là giải pháp chuyển tiếp, không biến driver đồng bộ thành driver reactive. Thread pool vẫn phải chờ I/O, chỉ có điều nó không chiếm event-loop thread. Số thread và hàng đợi của scheduler có giới hạn; nếu database chậm hoặc lưu lượng vượt khả năng xử lý, queue vẫn có thể tăng và request vẫn timeout.
+This is a transitional workaround, not a way to turn a synchronous driver into a reactive driver. A thread pool still blocks waiting on I/O—it merely avoids occupying event-loop threads. Scheduler thread counts and queues are bounded; if the database slows down or traffic exceeds capacity, queues still grow and requests still time out.
 
-Adapter phải bảo đảm:
-- Không gọi repository đồng bộ trước khi publisher được subscribe.
-- Mỗi lời gọi blocking được thực thi trên scheduler dành cho blocking work.
-- Lỗi đồng bộ được chuyển thành lỗi của publisher.
-- Không tạo subscription thủ công bên trong adapter.
-- Có giới hạn concurrency và queue phù hợp với connection pool.
-- Scheduler có vòng đời và được dispose khi ứng dụng dừng.
+The adapter must ensure:
+- The synchronous repository is never invoked before the publisher is subscribed to.
+- Every blocking call executes on a scheduler designated for blocking work.
+- Synchronous exceptions are propagated as publisher error signals.
+- No manual subscriptions are created inside the adapter.
+- Concurrency and queue limits match the connection pool.
+- The scheduler has a managed lifecycle and is disposed when the application shuts down.
 
-## 9. Ví dụ adapter dùng boundedElastic
+## 9. Example adapter using boundedElastic
 
-Giả sử đã có một `SessionRepository<S>` đồng bộ và cần một cầu nối tạm thời:
+Suppose an existing synchronous `SessionRepository<S>` needs a temporary bridge:
 
 ```java
 final class BlockingSessionRepositoryAdapter<S extends Session>
@@ -262,9 +262,9 @@ final class BlockingSessionRepositoryAdapter<S extends Session>
 }
 ```
 
-Ví dụ giả định phiên bản Spring Session có các chữ ký reactive repository tương ứng với API trên. Cần kiểm tra interface thực tế của phiên bản dự án khi triển khai adapter.
+This example assumes a Spring Session version with reactive repository signatures matching the API above. Verify the actual interface in your project's version when implementing an adapter.
 
-Có thể tạo scheduler có giới hạn:
+You can create a bounded scheduler:
 
 ```java
 @Bean(destroyMethod = "dispose")
@@ -277,120 +277,120 @@ Scheduler sessionBlockingScheduler() {
 }
 ```
 
-Các con số là ví dụ, không phải cấu hình tối ưu mặc định. `threadCap` giới hạn số thread thực thi đồng thời; `queuedTaskCap` giới hạn số tác vụ chờ theo cấu hình Reactor. Cần sizing theo connection pool, thời gian truy vấn, số replica và tải thực tế. Không đặt pool thread lớn hơn nhiều lần giới hạn connection database mà không có lý do.
+These numbers are examples, not optimal defaults. `threadCap` limits concurrent executing threads; `queuedTaskCap` limits queued tasks per Reactor configuration. Size them according to connection pools, query times, replica counts, and real load. Do not set the thread pool many times larger than the database connection limit without good reason.
 
-## 10. Vì sao subscribeOn phải đặt đúng chỗ?
+## 10. Why must subscribeOn be placed in the right spot?
 
-Trong adapter, `Mono.fromCallable` hoặc `Mono.fromRunnable` trì hoãn lời gọi blocking cho đến khi có subscription. `subscribeOn(blockingScheduler)` chuyển việc thực thi nguồn sang scheduler đã chọn.
+In the adapter, `Mono.fromCallable` or `Mono.fromRunnable` defers the blocking call until subscription. `subscribeOn(blockingScheduler)` moves source execution onto the chosen scheduler.
 
-Cách đúng:
+Correct approach:
 
 ```java
 Mono.fromCallable(() -> blockingRepository.findById(id))
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Cách sai:
+Incorrect approach:
 
 ```java
 Mono.just(blockingRepository.findById(id))
         .publishOn(Schedulers.boundedElastic());
 ```
 
-Ở ví dụ sai, `blockingRepository.findById(id)` được gọi ngay khi tạo `Mono.just`, trên thread hiện tại. `publishOn` chỉ chuyển các toán tử phía sau nó sang scheduler khác; nó không di chuyển lời gọi đã xảy ra.
+In the incorrect example, `blockingRepository.findById(id)` is invoked immediately when constructing `Mono.just`, on the current thread. `publishOn` only switches downstream operators to another scheduler; it does not move a call that has already happened.
 
-Một lỗi tương tự là gọi phương thức blocking bên trong một biểu thức được đánh giá trước khi tạo publisher. Hãy đặt lời gọi bên trong `fromCallable` hoặc `fromRunnable` rồi dùng `subscribeOn`.
+A similar mistake is calling a blocking method inside an expression evaluated before the publisher is constructed. Place the call inside `fromCallable` or `fromRunnable`, then apply `subscribeOn`.
 
-## 11. BoundedElastic chỉ là cầu nối, không phải giải pháp reactive hoàn chỉnh
+## 11. BoundedElastic is only a bridge, not a complete reactive solution
 
-Dùng boundedElastic có thể giữ event loop không phải chờ JDBC, nhưng vẫn có các giới hạn:
+Using `boundedElastic` keeps the event loop from waiting on JDBC, yet limitations remain:
 
-- Mỗi truy vấn vẫn chiếm một worker thread trong suốt thời gian I/O.
-- Số worker và queue hữu hạn; khi quá tải, tác vụ phải chờ hoặc bị từ chối.
-- Connection pool database có giới hạn riêng; tăng thread không làm database xử lý nhanh hơn.
-- ThreadLocal transaction hoặc security context có thể không tự truyền qua scheduler boundary.
-- Hủy request không nhất thiết dừng được truy vấn JDBC đang chạy.
-- Adapter không tự cung cấp backpressure cho hệ thống database theo nghĩa một driver reactive thực thụ.
-- Nếu repository đồng bộ còn được gọi từ filter, listener hoặc service khác ngoài adapter, event loop vẫn có thể bị chặn.
+- Every query still occupies a worker thread for the entire duration of I/O.
+- Worker threads and queues are finite; under overload, tasks must wait or get rejected.
+- The database connection pool has its own limits; adding threads does not make the database faster.
+- `ThreadLocal` transaction or security contexts may not automatically cross scheduler boundaries.
+- Request cancellation does not necessarily abort an in-flight JDBC query.
+- The adapter does not provide true backpressure to the database system the way a genuine reactive driver does.
+- If the synchronous repository is also called from filters, listeners, or services outside the adapter, the event loop can still be blocked.
 
-Nếu cần dùng JDBC lâu dài, hãy xem đây là một vùng blocking được cô lập và giám sát. Với workload cao, cân nhắc chuyển session store sang reactive Redis hoặc xây dựng repository dựa trên driver reactive phù hợp.
+If JDBC must remain in place long term, treat it as an isolated, monitored blocking zone. For high-throughput workloads, consider migrating the session store to reactive Redis or building a repository on a suitable reactive driver.
 
-## 12. Không dùng scheduler không phù hợp
+## 12. Do not use inappropriate schedulers
 
-Không nên chuyển tác vụ JDBC sang `Schedulers.parallel()` hoặc `Schedulers.immediate()`. Scheduler parallel được thiết kế cho tác vụ CPU-bound ngắn, không phải các lời gọi I/O có thể chờ lâu. Việc giữ worker parallel trong lúc đợi database có thể làm cạn các worker dành cho tác vụ tính toán.
+Do not offload JDBC tasks to `Schedulers.parallel()` or `Schedulers.immediate()`. The `parallel` scheduler is designed for short CPU-bound tasks, not I/O calls that can wait for a long time. Pinning parallel workers while waiting on a database can starve compute workers.
 
-`Schedulers.boundedElastic()` là lựa chọn Reactor thường dùng để cô lập blocking I/O. Với ứng dụng có tải session riêng, một bounded elastic scheduler riêng giúp quan sát queue và giới hạn tài nguyên độc lập hơn.
+`Schedulers.boundedElastic()` is the standard Reactor choice for isolating blocking I/O. For applications with dedicated session traffic, a separate bounded elastic scheduler lets you observe queues and cap resources independently.
 
-Không nên tạo scheduler mới cho từng request. Tạo một scheduler dùng chung trong application context, đặt tên dễ nhận biết, cấu hình giới hạn và dispose khi ứng dụng dừng.
+Do not create a new scheduler per request. Create one shared scheduler in the application context, give it a recognizable name, configure bounds, and dispose it on application shutdown.
 
-## 13. Transaction và context propagation
+## 13. Transactions and context propagation
 
-JDBC transaction thường gắn với thread thông qua cơ chế đồng bộ của Spring transaction manager. Khi adapter chuyển thao tác sang scheduler khác, transaction đang tồn tại trên event-loop thread không tự động chuyển sang worker thread.
+JDBC transactions are typically bound to threads via Spring's synchronous transaction manager mechanism. When an adapter shifts an operation to another scheduler, a transaction open on the event-loop thread does not automatically move onto the worker thread.
 
-Điều này có nghĩa:
-- Không giả định một transaction JDBC mở trong controller bao phủ thao tác repository session chạy trên boundedElastic.
-- Không gọi blocking JDBC trong reactive transaction và kỳ vọng transaction manager R2DBC quản lý nó.
-- Nếu cần transaction cho phần blocking, tạo ranh giới transaction phù hợp trong vùng blocking, thường qua một service proxy chạy trên worker thread.
-- Không dùng transaction session như transaction nghiệp vụ xuyên nhiều kho.
+This means:
+- Do not assume a JDBC transaction opened in a controller spans a session repository operation running on `boundedElastic`.
+- Do not call blocking JDBC inside a reactive transaction and expect an R2DBC transaction manager to manage it.
+- If the blocking segment needs a transaction, establish an appropriate transaction boundary inside the blocking zone, typically via a service proxy executing on the worker thread.
+- Do not treat session transactions as cross-store business transactions.
 
-Reactive transaction manager dựa trên Reactor Context thay vì ThreadLocal truyền thống. Khi chuyển scheduler, Reactor Context có thể tiếp tục đi theo subscription, nhưng các API dựa trên ThreadLocal cần cấu hình context propagation riêng nếu cần. Hãy kiểm thử security context, tracing và transaction khi có scheduler boundary.
+Reactive transaction managers rely on Reactor Context instead of traditional `ThreadLocal`. Across scheduler switches, Reactor Context continues flowing with the subscription, whereas `ThreadLocal`-based APIs require explicit context propagation configuration when needed. Test security contexts, tracing, and transactions across scheduler boundaries.
 
-## 14. Repository reactive và lưu trữ JDBC
+## 14. Reactive repositories and JDBC storage
 
-`spring-session-jdbc` cung cấp repository JDBC đồng bộ cho Servlet `HttpSession`. Nó không trở thành non-blocking khi được gọi từ WebFlux handler. Nếu ứng dụng cần WebFlux native, hãy dùng một implementation `ReactiveSessionRepository` tương thích.
+`spring-session-jdbc` provides a synchronous JDBC repository for Servlet `HttpSession`. It does not become non-blocking when called from a WebFlux handler. If an application needs native WebFlux, use a compatible `ReactiveSessionRepository` implementation.
 
-Nếu bắt buộc lưu session trong relational database:
-- Có thể dùng adapter boundedElastic như giải pháp chuyển tiếp, với giới hạn tải rõ ràng.
-- Hoặc xây dựng implementation reactive dựa trên R2DBC nếu schema, transaction và các yêu cầu session được thiết kế để hỗ trợ.
-- Hoặc đặt một dịch vụ session riêng phía sau giao thức reactive/non-blocking.
-- Không giả định Spring Session JDBC có sẵn adapter R2DBC chỉ vì cả hai đều truy cập SQL.
+If sessions must reside in a relational database:
+- Use a `boundedElastic` adapter as a transitional measure with explicit load limits.
+- Or build a reactive implementation on R2DBC if schema, transactions, and session semantics are designed to support it.
+- Or place a dedicated session service behind a reactive/non-blocking protocol.
+- Do not assume Spring Session JDBC comes with an R2DBC adapter just because both speak SQL.
 
-Một implementation reactive cần xử lý create, find, save, delete, timeout, serialization và các trường hợp cạnh tranh. Cần đảm bảo các thao tác này có semantics nhất quán khi nhiều request cùng cập nhật một session.
+A reactive implementation must handle create, find, save, delete, timeouts, serialization, and race conditions. Ensure operations preserve consistent semantics when multiple requests update the same session concurrently.
 
-## 15. Không gọi Redis blocking trong WebFlux
+## 15. Do not call blocking Redis in WebFlux
 
-Redis có cả API đồng bộ và reactive trong Spring Data Redis. Cùng một ứng dụng có thể có bean `RedisConnectionFactory` và `ReactiveRedisConnectionFactory`, nhưng gọi `RedisTemplate` đồng bộ trên event loop vẫn là blocking.
+Spring Data Redis includes both synchronous and reactive APIs. The same application may contain both `RedisConnectionFactory` and `ReactiveRedisConnectionFactory` beans, yet calling synchronous `RedisTemplate` on the event loop is still blocking.
 
-Nếu tự viết code truy cập Redis trong WebFlux:
-- Dùng `ReactiveRedisTemplate` hoặc API reactive tương ứng.
-- Ghép kết quả bằng `Mono` và `Flux`.
-- Không gọi `RedisTemplate.opsForValue().get()` trong callback event loop.
-- Không dùng `block()` để chuyển publisher thành kết quả đồng bộ.
+If writing custom Redis access code in WebFlux:
+- Use `ReactiveRedisTemplate` or the corresponding reactive API.
+- Compose results with `Mono` and `Flux`.
+- Never call `RedisTemplate.opsForValue().get()` inside an event-loop callback.
+- Never use `block()` to convert a publisher into a synchronous result.
 
-Khi dùng Spring Session reactive Redis, để repository và WebSession integration quản lý thao tác session. Không tự truy cập cấu trúc key nội bộ của repository để cập nhật session vì định dạng key, serialization và expiration là chi tiết triển khai có thể thay đổi.
+When using reactive Spring Session Redis, let the repository and `WebSession` integration manage session operations. Do not reach into the repository's internal key structures to mutate sessions directly, as key layout, serialization, and expiration are implementation details that can change.
 
-## 16. Tích hợp với Spring Security WebFlux
+## 16. Integrating with Spring Security WebFlux
 
-Spring Security WebFlux làm việc với `SecurityWebFilterChain` và reactive security context. Nếu lưu security context trong WebSession, quá trình đọc và ghi session phải nằm trong pipeline reactive.
+Spring Security WebFlux works with `SecurityWebFilterChain` and a reactive security context. If storing the security context in `WebSession`, reading and writing the session must remain within the reactive pipeline.
 
-Không gọi `SecurityContextRepository.load()` theo kiểu đồng bộ giả định. Dùng các API reactive của Spring Security WebFlux và bảo đảm session repository được cấu hình đúng trước security filter chain.
+Do not call `SecurityContextRepository.load()` assuming synchronous execution. Use Spring Security WebFlux's reactive APIs and ensure the session repository is configured properly before the security filter chain.
 
-Khi chẩn đoán request bị chậm sau đăng nhập, kiểm tra cả:
-- Thời gian đọc session và security context.
-- Thời gian xác thực hoặc gọi identity provider.
-- Lời gọi blocking trong custom `WebFilter` hoặc authentication manager.
-- Các thao tác lưu session khi response hoàn tất.
-- Scheduler và connection pool của kho session.
+When diagnosing slow requests after login, inspect all of:
+- Session and security context load time.
+- Authentication time or identity provider calls.
+- Blocking calls inside custom `WebFilter` instances or authentication managers.
+- Session save operations when the response completes.
+- Schedulers and connection pools of the session store.
 
-Một session repository reactive không thể bù cho một custom security filter gọi JDBC hoặc HTTP client đồng bộ trên event loop.
+A reactive session repository cannot compensate for a custom security filter calling JDBC or a synchronous HTTP client on the event loop.
 
-## 17. Xử lý timeout, lỗi và hủy request
+## 17. Handling timeouts, errors, and request cancellation
 
-Repository reactive cần phát lỗi vào publisher để pipeline có thể xử lý bằng `onErrorResume`, `retryWhen` hoặc cơ chế lỗi ở WebExceptionHandler. Không nuốt lỗi bằng cách trả session rỗng cho mọi trường hợp, vì lỗi kết nối kho session khác với session ID không tồn tại.
+A reactive repository should emit errors into the publisher so the pipeline can handle them with `onErrorResume`, `retryWhen`, or a `WebExceptionHandler`. Do not swallow errors by returning an empty session in all cases, because a session store connection failure is different from a non-existent session ID.
 
-Phân biệt:
-- Session ID không tìm thấy hoặc đã hết hạn: request được xử lý như chưa có phiên.
-- Redis/JDBC timeout: kho session không phản hồi đúng hạn; cần trả lỗi phù hợp và quan sát sự cố.
-- Lỗi serialization: dữ liệu session không thể khôi phục; cần chẩn đoán phiên bản serializer và payload.
-- Request bị hủy: không nên tạo subscription độc lập để tiếp tục ghi session ngoài vòng đời request trừ khi nghiệp vụ yêu cầu và có cơ chế riêng.
+Distinguish:
+- Session ID not found or expired: request proceeds as having no session.
+- Redis/JDBC timeout: session store failed to respond in time; return an appropriate error and observe the incident.
+- Serialization error: session data cannot be restored; diagnose serializer version and payload.
+- Request cancelled: do not spawn detached subscriptions to keep writing sessions outside the request lifecycle unless business requirements explicitly demand it with dedicated handling.
 
-Retry chỉ nên áp dụng cho lỗi tạm thời, có giới hạn số lần và backoff. Retry quá rộng có thể làm tăng tải vào kho dữ liệu đang quá tải. Với thao tác ghi, cần xác định tính idempotent và nguy cơ request đã ghi thành công nhưng response bị mất.
+Retries should apply only to transient failures, with bounded attempts and backoff. Overly broad retries can amplify load on an already strained data store. For writes, assess idempotency and the risk of a request succeeding on the store while the response is lost.
 
-## 18. Kiểm thử để phát hiện blocking
+## 18. Testing to detect blocking calls
 
 ### BlockHound
 
-BlockHound có thể phát hiện một số lời gọi blocking trên thread được đánh dấu non-blocking trong lúc test. Cấu hình test cần tương thích với phiên bản Reactor và JDK:
+BlockHound can detect certain blocking calls on threads marked non-blocking during tests. Test configuration must be compatible with your Reactor and JDK versions:
 
 ```java
 @BeforeAll
@@ -399,11 +399,11 @@ static void installBlockHound() {
 }
 ```
 
-Khi BlockHound phát hiện JDBC hoặc một API blocking trên event loop, test có thể thất bại với thông tin thread và stack trace. Một số thư viện/JDK cần integration hoặc allowlist riêng; không nên thêm allowlist rộng chỉ để làm test xanh.
+When BlockHound detects JDBC or a blocking API on the event loop, the test fails with thread and stack trace details. Certain libraries or JDK internals may require specific integrations or allowlists; do not add overly broad allowlists just to make tests pass.
 
-### WebTestClient và StepVerifier
+### WebTestClient and StepVerifier
 
-Dùng `WebTestClient` để kiểm tra endpoint WebFlux và `StepVerifier` để kiểm tra publisher của repository:
+Use `WebTestClient` to test WebFlux endpoints and `StepVerifier` to test repository publishers:
 
 ```java
 StepVerifier.create(reactiveSessionRepository.findById(sessionId))
@@ -411,42 +411,42 @@ StepVerifier.create(reactiveSessionRepository.findById(sessionId))
         .verifyComplete();
 ```
 
-Ngoài kiểm thử chức năng, hãy:
-- Ghi nhận tên thread tại các điểm truy cập repository.
-- Xác nhận blocking adapter chạy trên thread `session-blocking-*`, không phải `reactor-http-nio-*`.
-- Tạo tải đồng thời và đo p95/p99 latency.
-- Làm chậm datastore trong test để xem event loop có tiếp tục phục vụ request độc lập không.
-- Kiểm tra queue scheduler, connection pool và hành vi timeout.
-- Kiểm thử hủy request khi repository đang thực hiện thao tác.
+Beyond functional tests, also:
+- Record thread names at repository access points.
+- Confirm any blocking adapter executes on `session-blocking-*` threads, never `reactor-http-nio-*`.
+- Generate concurrent load and measure p95/p99 latency.
+- Inject artificial datastore slowdown in tests to verify the event loop keeps serving independent requests.
+- Inspect scheduler queues, connection pools, and timeout behavior.
+- Test request cancellation while the repository has an operation in flight.
 
-Test không nên chỉ xác nhận endpoint trả HTTP 200. Cần chứng minh thao tác blocking được cô lập và hệ thống vẫn có giới hạn tài nguyên khi datastore chậm.
+Tests should not merely assert HTTP 200. They need to prove blocking work is isolated and resource usage remains bounded when the datastore slows down.
 
-## 19. Quan sát khi vận hành
+## 19. Operational observability
 
-Các chỉ số cần theo dõi gồm:
-- Event-loop pending tasks, event-loop latency và thời gian xử lý request.
-- Số lỗi BlockHound trong test hoặc cảnh báo blocking của công cụ giám sát.
-- Số worker đang hoạt động và queue của boundedElastic.
-- Connection pool active/idle/pending và acquire timeout.
-- Redis command latency hoặc JDBC query latency.
-- Tỷ lệ lỗi, timeout và retry của repository.
-- Kích thước session, serialization time và số lần save.
-- Số session bị lỗi khôi phục sau rolling deployment.
+Metrics to monitor include:
+- Event-loop pending tasks, event-loop latency, and request processing duration.
+- BlockHound failures in tests or blocking warnings from monitoring agents.
+- Active workers and queue depth of `boundedElastic`.
+- Connection pool active/idle/pending counts and acquire timeouts.
+- Redis command latency or JDBC query latency.
+- Repository error, timeout, and retry rates.
+- Session size, serialization time, and save frequency.
+- Session restoration failures after rolling deployments.
 
-Khi event loop chậm, tìm stack trace thread trước khi tăng số event loop. Tăng số event loop có thể che một phần triệu chứng nhưng không sửa lời gọi blocking. Khi boundedElastic queue tăng, kiểm tra query chậm và pool database trước khi tăng thread cap.
+When the event loop slows down, collect thread stack traces before increasing event-loop thread counts. Increasing event-loop threads may partially mask symptoms without fixing the blocking call. When `boundedElastic` queues grow, inspect slow queries and the database pool before raising the thread cap.
 
-## 20. Quy trình lựa chọn an toàn
+## 20. Safe selection workflow
 
-Trước khi tích hợp repository session vào WebFlux:
+Before integrating a session repository into WebFlux:
 
-1. Xác định ứng dụng chạy Servlet hay WebFlux.
-2. Dùng `WebSession` và `ReactiveSessionRepository` cho WebFlux.
-3. Ưu tiên store có API reactive, ví dụ reactive Redis.
-4. Không gọi `SessionRepository` đồng bộ trên event loop.
-5. Nếu cần adapter, bọc từng lời gọi bằng `fromCallable` hoặc `fromRunnable` và `subscribeOn(boundedElastic)`.
-6. Giới hạn scheduler theo khả năng của datastore và connection pool.
-7. Không dùng `block()`, `Future.get()` hoặc subscription thủ công trong request pipeline.
-8. Kiểm thử bằng BlockHound, WebTestClient và tải đồng thời.
-9. Theo dõi event-loop latency, scheduler queue và datastore latency sau triển khai.
+1. Identify whether the application runs Servlet or WebFlux.
+2. Use `WebSession` and `ReactiveSessionRepository` for WebFlux.
+3. Prefer stores with reactive APIs, such as reactive Redis.
+4. Never call a synchronous `SessionRepository` on the event loop.
+5. If an adapter is required, wrap each call in `fromCallable` or `fromRunnable` with `subscribeOn(boundedElastic)`.
+6. Cap the scheduler according to datastore capacity and connection pool limits.
+7. Never use `block()`, `Future.get()`, or manual subscriptions in the request pipeline.
+8. Test with BlockHound, `WebTestClient`, and concurrent load.
+9. Monitor event-loop latency, scheduler queues, and datastore latency after deployment.
 
-WebFlux chỉ giữ được khả năng xử lý non-blocking khi toàn bộ đường đi của request tôn trọng mô hình reactive. Repository session đồng bộ có thể làm nghẽn event loop dù controller trả về `Mono`. Ưu tiên `ReactiveSessionRepository` cùng store reactive; nếu phải chuyển tiếp từ repository blocking, cô lập nó trên boundedElastic có giới hạn, kiểm thử và giám sát rõ ràng.
+WebFlux preserves non-blocking throughput only when the entire request path honors the reactive model. A synchronous session repository can stall the event loop even when controllers return `Mono`. Prefer `ReactiveSessionRepository` with a reactive store; if you must bridge from a blocking repository, isolate it on a bounded `boundedElastic` scheduler with clear limits, testing, and monitoring.

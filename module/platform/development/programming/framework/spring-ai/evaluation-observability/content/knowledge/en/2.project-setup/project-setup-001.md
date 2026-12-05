@@ -1,103 +1,103 @@
-# Chọn tổ hợp Java, Spring Boot và Spring AI tương thích
+# Choosing Compatible Java, Spring Boot, and Spring AI Versions
 
-> **Chương:** Thiết lập dự án
+> **Chapter:** Project Setup
 >
-> **Phạm vi:** Spring AI Evaluation & Observability — chuẩn bị môi trường để đánh giá relevance, fact checking, luồng RAG/tool calling và thu thập metrics, traces, token usage, chi phí, độ trễ theo từng phiên bản prompt/model/pipeline.
-> **Mốc tham chiếu phiên bản:** 27/11/2026. Khi bắt đầu dự án sau thời điểm này, cần đối chiếu lại tài liệu phát hành chính thức.
+> **Scope:** Spring AI Evaluation & Observability — preparing the environment to evaluate relevance, fact checking, RAG/tool calling flows, and collect metrics, traces, token usage, cost, and latency per prompt/model/pipeline version.
+> **Version reference point:** November 27, 2026. When starting a project after this date, cross-check the official release documentation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **Java, Spring Boot và Spring AI phải được lựa chọn như một tổ hợp**, kể cả khi dự án biên dịch thành công.
-2. Chọn được bộ phiên bản phù hợp cho dự án mới, dự án đang dùng Spring Boot 4.1 và dự án duy trì trên Spring Boot 3.5.
-3. Quản lý phiên bản bằng **Spring Boot dependency management** và **Spring AI BOM**, đồng thời hiểu giới hạn trách nhiệm của từng bên.
-4. Thiết lập Maven hoặc Gradle, model starter, Actuator, Micrometer và tracing để có nền tảng quan sát các request AI.
-5. Kiểm chứng cả **build, khởi động, lời gọi model và tín hiệu observability**, rồi ghi lại phiên bản làm baseline cho các phép đánh giá chất lượng.
+1. Explain why **Java, Spring Boot, and Spring AI must be selected as a combined stack**, even when the project compiles successfully.
+2. Choose an appropriate version combination for a new project, a project currently on Spring Boot 4.1, and a project maintained on Spring Boot 3.5.
+3. Manage versions using **Spring Boot dependency management** and **Spring AI BOM**, while understanding the responsibility boundaries of each.
+4. Set up Maven or Gradle, a model starter, Actuator, Micrometer, and tracing to build a foundation for observing AI requests.
+5. Verify **build, startup, model calls, and observability signals**, and record the versions as a baseline for quality evaluations.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
-Một nhóm xây chatbot trả lời dựa trên tài liệu nội bộ. Nhóm muốn so sánh hai prompt, hai mô hình và hai cách truy xuất RAG. Mỗi lần chạy cần đo độ chính xác dựa trên ngữ cảnh, độ liên quan, số token, độ trễ và lỗi gọi công cụ. Nếu hôm nay build dùng một tổ hợp dependency còn ngày mai tự động kéo một tổ hợp khác, nhóm rất dễ nhầm lỗi tương thích hoặc thay đổi instrumentation thành sự cải thiện/suy giảm chất lượng mô hình.
+A team is building a chatbot that answers questions based on internal documents. The team wants to compare two prompts, two models, and two RAG retrieval approaches. Each run needs to measure context-based accuracy, relevance, token counts, latency, and tool calling errors. If today's build uses one set of dependencies and tomorrow's automatically pulls another, the team can easily mistake compatibility issues or instrumentation changes for model quality improvements or regressions.
 
-Do đó, **lựa chọn và khóa bộ phiên bản là bước đầu tiên của một thí nghiệm có thể lặp lại**.
+Therefore, **selecting and locking the version stack is the first step of a reproducible experiment**.
 
-## 2. Ba lớp tương thích cần kiểm soát
+## 2. Three Compatibility Layers to Control
 
-| Lớp | Chức năng | Điều cần xác minh | Triệu chứng khi chọn sai |
+| Layer | Function | What to Verify | Symptoms When Chosen Incorrectly |
 |---|---|---|---|
-| **Java/JDK** | Trình biên dịch, JVM và các API ngôn ngữ/runtime | Phiên bản JDK tối thiểu của Spring Boot/Spring AI, JDK chạy thực tế, Maven/Gradle toolchain | **UnsupportedClassVersionError**, lỗi toolchain hoặc bytecode |
-| **Spring Boot** | Spring Framework, tự cấu hình bean, starters, lifecycle, Actuator, dependency management | Dòng Spring Boot được Spring AI hỗ trợ; tương thích với Gradle/Maven; starter phù hợp với Boot 4 | **NoSuchMethodError**, **ClassNotFoundException**, lỗi auto-configuration |
-| **Spring AI** | ChatClient, model/vector-store adapters, advisor, evaluation, tool calling và AI observations | Dòng Spring AI tương ứng với Boot; BOM và các module đều cùng dòng; API thay đổi theo major/minor | Không tạo được ChatModel, lỗi runtime tại advisor/tool, thiếu hoặc đổi metric/span |
+| **Java/JDK** | Compiler, JVM, and language/runtime APIs | Minimum JDK version of Spring Boot/Spring AI, actual runtime JDK, Maven/Gradle toolchain | **UnsupportedClassVersionError**, toolchain or bytecode errors |
+| **Spring Boot** | Spring Framework, bean auto-configuration, starters, lifecycle, Actuator, dependency management | Spring Boot line supported by Spring AI; compatibility with Gradle/Maven; starters compatible with Boot 4 | **NoSuchMethodError**, **ClassNotFoundException**, auto-configuration failures |
+| **Spring AI** | ChatClient, model/vector-store adapters, advisors, evaluation, tool calling, and AI observations | Spring AI line corresponding to Boot; BOM and modules all on the same line; API changes across major/minor releases | Unable to create ChatModel, runtime errors in advisor/tool, missing or changed metrics/spans |
 
-Tương thích có nhiều mức:
+Compatibility has multiple levels:
 
-- **Biên dịch được**: mã nguồn và dependency giải quyết thành công.
-- **Khởi động được**: Spring context tạo đủ bean, auto-configuration không xung đột.
-- **Chạy đúng chức năng**: có thể gọi model, truy xuất dữ liệu và thực thi tool; tests xác nhận được kết quả.
-- **Đo lường được**: metrics/traces phản ánh được các bước quan trọng của request và không rò rỉ dữ liệu nhạy cảm.
-- **Tái lập được**: chạy lại cùng bộ nguồn, cấu hình, dependency, tập dữ liệu và mô hình để so sánh đáng tin cậy.
+- **Compilable**: source code and dependencies resolve successfully.
+- **Bootable**: Spring context creates all required beans without auto-configuration conflicts.
+- **Functionally working**: able to call the model, retrieve data, and execute tools; tests confirm the results.
+- **Observable**: metrics/traces reflect the key steps of a request without leaking sensitive data.
+- **Reproducible**: rerunning with the same source code, configuration, dependencies, dataset, and model yields reliable comparisons.
 
-Không nên dùng một lần chạy thành công của **mvn package** hoặc **gradle build** làm bằng chứng duy nhất cho toàn bộ năm mức trên.
+You should not rely on a single successful **mvn package** or **gradle build** run as the sole proof for all five levels above.
 
-## 3. Chọn ma trận phiên bản
+## 3. Choosing the Version Matrix
 
-Tại mốc 27/11/2026, các dòng Spring AI ổn định và Spring Boot tương ứng có thể lựa chọn như sau:
+As of November 27, 2026, the stable Spring AI lines and corresponding Spring Boot versions can be selected as follows:
 
-| Trường hợp | Java nên dùng | Spring Boot | Spring AI | Quyết định |
+| Scenario | Recommended Java | Spring Boot | Spring AI | Decision |
 |---|---|---|---|---|
-| **Dự án mới về evaluation/observability** | **21 LTS** | **4.2.0** | **2.1.0** | **Bộ tham chiếu chính của bài học** |
-| Dự án đang ở dòng Boot 4.1 | 17 hoặc 21; ưu tiên 21 nếu môi trường cho phép | **4.1.x**, chẳng hạn **4.1.3** | **2.0.x**, chẳng hạn **2.0.3** | Giữ cùng dòng hoặc lên đồng thời Boot 4.2 + AI 2.1 |
-| Dự án hiện hữu ở dòng Boot 3.5 | 17 hoặc 21 | **3.5.x**, chẳng hạn **3.5.16** | **1.1.x** | Duy trì để giảm thay đổi; lên Boot 4/AI 2 phải có kế hoạch migration |
+| **New project for evaluation/observability** | **21 LTS** | **4.2.0** | **2.1.0** | **Primary reference stack for this lesson** |
+| Project currently on Boot 4.1 line | 17 or 21; prefer 21 if environment permits | **4.1.x**, such as **4.1.3** | **2.0.x**, such as **2.0.3** | Stay on the same line or upgrade Boot 4.2 + AI 2.1 together |
+| Existing project on Boot 3.5 line | 17 or 21 | **3.5.x**, such as **3.5.16** | **1.1.x** | Maintain to minimize changes; upgrading to Boot 4/AI 2 requires a migration plan |
 
-**Vì sao chọn Java 21?** Spring AI 2.1 và Spring Boot 4.2 yêu cầu **Java 17 trở lên**; Java 21 là lựa chọn LTS thuận tiện cho nhiều nhóm và công cụ vận hành. Java 17 vẫn hợp lệ theo baseline. JDK mới hơn có thể được Boot hỗ trợ, nhưng phải kiểm tra thêm thư viện phụ thuộc, plugin và môi trường triển khai; không mặc định “JDK càng mới càng tương thích”.
+**Why choose Java 21?** Spring AI 2.1 and Spring Boot 4.2 require **Java 17 or higher**; Java 21 is a convenient LTS choice for many teams and operational tools. Java 17 remains valid as a baseline. Newer JDKs may be supported by Boot, but you must also check third-party libraries, plugins, and the deployment environment; do not assume "newer JDK means more compatible."
 
-**Giới hạn quan trọng:**
+**Important constraints:**
 
-- **Spring AI 2.1.x** dùng **Spring Boot 4.2.x**. Không ghép Spring AI 2.1 với Boot 4.1 chỉ vì cùng major 4.
-- **Spring AI 2.0.x** thuộc dòng **Spring Boot 4.1.x** theo ma trận hiện hành của dự án; một số trang hướng dẫn cũ có thể mô tả hỗ trợ Boot 4.0.x. Khi có thông tin khác nhau, ưu tiên ma trận phát hành của đúng nhánh và release notes đang dùng.
-- **Spring AI 1.1.x** dùng **Spring Boot 3.5.x**. Không áp dụng ngược mã hướng dẫn Boot 4 (ví dụ tên starter hoặc một số cấu hình tracing) cho nhánh này mà chưa kiểm tra.
-- Các bản **SNAPSHOT**, **M** (milestone), **RC** (release candidate) phục vụ thử nghiệm tính năng. Với baseline cần lặp lại, ưu tiên bản **GA** và phiên bản patch xác định rõ.
+- **Spring AI 2.1.x** uses **Spring Boot 4.2.x**. Do not pair Spring AI 2.1 with Boot 4.1 simply because both share major version 4.
+- **Spring AI 2.0.x** belongs to the **Spring Boot 4.1.x** line according to the project's current matrix; some older documentation pages may describe Boot 4.0.x support. When information differs, prioritize the release matrix for the exact branch and release notes you are using.
+- **Spring AI 1.1.x** uses **Spring Boot 3.5.x**. Do not backport Boot 4 guide snippets (for example, starter names or certain tracing properties) to this branch without verifying them.
+- **SNAPSHOT**, **M** (milestone), and **RC** (release candidate) builds are meant for testing features. For a reproducible baseline, prefer **GA** releases and explicitly pinned patch versions.
 
-Tài liệu Spring AI cũng ghi rõ Spring AI 2.1.0 được phát hành ngày **20/11/2026** trên nền **Spring Boot 4.2**; Spring Boot 4.2.0 được phát hành ngày **19/11/2026**. Vì vậy tổ hợp trong hàng đầu là lựa chọn có cơ sở tại thời điểm biên soạn.
+Spring AI documentation also states that Spring AI 2.1.0 was released on **November 20, 2026** on top of **Spring Boot 4.2**; Spring Boot 4.2.0 was released on **November 19, 2026**. Thus, the stack in the first row is a well-founded choice at the time of writing.
 
-### Sơ đồ quyết định
+### Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu dự án AI"] --> B{"Đang duy trì Boot 3.5?"}
-    B -->|Có| C["Chọn Spring AI 1.1.x<br/>Giữ Boot 3.5.x"]
-    B -->|Không| D{"Đang cố định Boot 4.1?"}
-    D -->|Có| E["Chọn Spring AI 2.0.x<br/>Giữ Boot 4.1.x"]
-    D -->|Không| F["Chọn Boot 4.2.x<br/>Spring AI 2.1.x"]
-    C --> G["Chọn JDK được hỗ trợ"]
+    A["Start AI project"] --> B{"Maintaining Boot 3.5?"}
+    B -->|Yes| C["Choose Spring AI 1.1.x<br/>Keep Boot 3.5.x"]
+    B -->|No| D{"Pinned to Boot 4.1?"}
+    D -->|Yes| E["Choose Spring AI 2.0.x<br/>Keep Boot 4.1.x"]
+    D -->|No| F["Choose Boot 4.2.x<br/>Spring AI 2.1.x"]
+    C --> G["Choose supported JDK"]
     E --> G
     F --> G
-    G --> H["Khóa BOM, plugin, toolchain"]
-    H --> I["Build + khởi động + kiểm tra metrics/traces"]
-    I --> J["Ghi baseline để chạy evaluation"]
+    G --> H["Lock BOM, plugins, toolchain"]
+    H --> I["Build + start + verify metrics/traces"]
+    I --> J["Record baseline for evaluation"]
 ~~~
 
-Không nhất thiết nâng mọi ứng dụng cũ ngay lập tức. Một bản nâng cấp major Spring Boot/Spring AI có thể kéo theo thay đổi Spring Framework, Jakarta/Jackson, auto-configuration, API memory hoặc tool calling. Tách việc nâng nền tảng và việc thay prompt/model thành **hai lần thay đổi đo riêng** sẽ giúp kết luận nguyên nhân chính xác hơn.
+It is not necessary to upgrade every legacy application immediately. A major Spring Boot/Spring AI upgrade can bring changes across Spring Framework, Jakarta/Jackson, auto-configuration, memory APIs, or tool calling. Separating platform upgrades from prompt/model changes into **two separately measured changes** will help attribute root causes accurately.
 
-## 4. Spring Boot dependency management và Spring AI BOM
+## 4. Spring Boot Dependency Management and Spring AI BOM
 
-**BOM (Bill of Materials)** là tập quản lý phiên bản của một nhóm dependency. Thay vì viết phiên bản riêng trên mọi starter Spring AI, dự án khai báo một BOM rồi để dependency resolver chọn các phiên bản module đã được kiểm thử cùng nhau.
+A **BOM (Bill of Materials)** is a version management set for a group of dependencies. Instead of specifying an explicit version on every Spring AI starter, a project declares one BOM and lets the dependency resolver pick module versions that have been tested together.
 
-Hai cấp quản lý có vai trò khác nhau:
+The two management levels have distinct roles:
 
-| Thành phần | Quản lý | Không nên kỳ vọng |
+| Component | Manages | Do Not Expect It To |
 |---|---|---|
-| Spring Boot parent POM hoặc **spring-boot-dependencies** BOM | Dependency nền Spring, Micrometer, Jackson, testing và nhiều thư viện hạ tầng | Tự chọn đúng Spring AI release cho ứng dụng |
-| **org.springframework.ai:spring-ai-bom** | Phiên bản các module/starter nằm trong hệ Spring AI | Tự đổi Spring Boot từ 4.1 lên 4.2, hoặc tự thay JDK/Gradle |
-| Java toolchain và Maven/Gradle plugin | Phiên bản JDK biên dịch, quá trình đóng gói/chạy build | Bảo đảm mọi integration bên thứ ba tương thích runtime |
+| Spring Boot parent POM or **spring-boot-dependencies** BOM | Core Spring dependencies, Micrometer, Jackson, testing, and many infrastructure libraries | Automatically select the right Spring AI release for your application |
+| **org.springframework.ai:spring-ai-bom** | Versions of modules/starters within the Spring AI ecosystem | Automatically upgrade Spring Boot from 4.1 to 4.2, or change your JDK/Gradle |
+| Java toolchain and Maven/Gradle plugins | Compiler JDK version, packaging/build execution process | Guarantee runtime compatibility across all third-party integrations |
 
-Trong một nhánh dự án, giữ **một phiên bản Spring AI BOM nhất quán**. Không viết trực tiếp bản 2.0.x cho model starter nhưng dùng bản 2.1.x cho vector-store starter nếu không có lý do và kiểm thử cụ thể. Một số lỗi phát sinh không ở source code mà ở class được gọi trong bytecode hoặc cấu trúc bean thay đổi giữa hai dòng.
+Within a single project branch, keep **one consistent Spring AI BOM version**. Do not hardcode 2.0.x for a model starter while using 2.1.x for a vector-store starter without a specific reason and thorough testing. Some failures arise not in source code compilation, but in bytecode method calls or bean structure changes between two release lines.
 
-**Một quy tắc thực hành:** đặt phiên bản **Spring Boot** ở Spring Boot parent/plugin, phiên bản **Spring AI** ở BOM, JDK ở toolchain. Để các starter được quản lý phiên bản tự động, chỉ override khi thực sự cần và đã xác minh tác động.
+**A practical rule:** set the **Spring Boot** version in the Spring Boot parent/plugin, the **Spring AI** version in the BOM, and the JDK in the toolchain. Let starter versions be managed automatically, and only override them when truly necessary and after verifying the impact.
 
-## 5. Thiết lập mẫu với Maven
+## 5. Sample Setup with Maven
 
-Ví dụ sau dùng **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0**, bổ sung web endpoint đơn giản và các dependency cần thiết để quan sát lời gọi AI. Mã mẫu chọn OpenAI làm provider để minh họa dependency; bạn có thể thay bằng Ollama hoặc provider phù hợp mà không thay đổi nguyên tắc ma trận phiên bản.
+The following example uses **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0**, adding a simple web endpoint and the dependencies needed to observe AI calls. The sample uses OpenAI as the provider to illustrate dependencies; you can swap in Ollama or another suitable provider without changing the version matrix principles.
 
 **pom.xml**
 
@@ -137,13 +137,13 @@ Ví dụ sau dùng **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0**, bổ sung 
     </dependencyManagement>
 
     <dependencies>
-        <!-- REST endpoint thử nghiệm -->
+        <!-- Test REST endpoint -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
-        <!-- AI model starter; thay theo provider được chọn -->
+        <!-- AI model starter; replace according to your chosen provider -->
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-openai</artifactId>
@@ -155,13 +155,13 @@ Ví dụ sau dùng **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0**, bổ sung 
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
-        <!-- Xuất Prometheus metrics -->
+        <!-- Export Prometheus metrics -->
         <dependency>
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
 
-        <!-- Traces qua OpenTelemetry/OTLP; cần collector để nhận dữ liệu -->
+        <!-- Traces via OpenTelemetry/OTLP; requires a collector to receive data -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-opentelemetry</artifactId>
@@ -185,27 +185,27 @@ Ví dụ sau dùng **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0**, bổ sung 
 </project>
 ~~~
 
-**Phân tích cấu hình:**
+**Configuration breakdown:**
 
-1. **spring-boot-starter-parent:4.2.0** cố định dòng Spring Boot cho build Maven, plugin và dependency management của Boot.
-2. **java.version = 21** thống nhất mức Java biên dịch; JDK chạy chương trình vẫn cần được xác minh trong CI/container.
-3. **spring-ai-bom:2.1.0** đặt phiên bản cho Spring AI modules; không thêm version lẻ vào **spring-ai-starter-model-openai**.
-4. **spring-boot-starter-actuator** tạo hạ tầng metrics/health. **micrometer-registry-prometheus** cho phép xuất metrics qua endpoint Prometheus khi được expose.
-5. **spring-boot-starter-opentelemetry** bật tracing dựa trên Micrometer Tracing/OpenTelemetry và cấu hình export OTLP của Spring Boot 4. Để xem span, cần hệ thống thu thập tracing (OpenTelemetry Collector/Jaeger/Tempo hoặc dịch vụ tương đương).
+1. **spring-boot-starter-parent:4.2.0** pins the Spring Boot line for the Maven build, plugins, and Boot dependency management.
+2. **java.version = 21** standardizes the compilation Java level; the runtime JDK still needs to be verified in CI/containers.
+3. **spring-ai-bom:2.1.0** sets the versions for Spring AI modules; do not add a standalone version to **spring-ai-starter-model-openai**.
+4. **spring-boot-starter-actuator** provides the metrics/health infrastructure. **micrometer-registry-prometheus** allows exporting metrics via the Prometheus endpoint when exposed.
+5. **spring-boot-starter-opentelemetry** enables tracing based on Micrometer Tracing/OpenTelemetry and Spring Boot 4's OTLP export configuration. To view spans, you need a tracing collection backend (OpenTelemetry Collector/Jaeger/Tempo or an equivalent service).
 
-Spring AI có thể phát sinh observations cho ChatClient, ChatModel, Advisors, tool calling và VectorStore khi thành phần tương ứng thực sự được gọi. **Thêm Actuator chưa có nghĩa đã tạo ra trace có thể quan sát trên backend**: cần tracer, cấu hình export, sampling và request chạy thật.
+Spring AI can emit observations for ChatClient, ChatModel, Advisors, tool calling, and VectorStore when the corresponding component is actually invoked. **Adding Actuator does not mean observable traces are already being generated in a backend**: you need a tracer, export configuration, sampling, and actual running requests.
 
-### Vì sao dùng starter khác ở Spring Boot 4?
+### Why use a different starter in Spring Boot 4?
 
-Spring Boot 4 tổ chức lại một số module/starter. Với Spring MVC, ví dụ trên dùng **spring-boot-starter-webmvc**. Khi mang một đoạn cấu hình cũ từ Boot 3 sang Boot 4, cần kiểm tra starter hiện hành thay vì chỉ thay chữ số phiên bản ở parent.
+Spring Boot 4 reorganizes several modules/starters. For Spring MVC, the example above uses **spring-boot-starter-webmvc**. When porting an old configuration snippet from Boot 3 to Boot 4, check the current starter names rather than just changing the version number in the parent.
 
-### Khi nào cần module RAG hoặc evaluation?
+### When are RAG or evaluation modules needed?
 
-Bài này mới chọn **nền dependency có thể chạy và đo được**. Khi học retrieval, bổ sung vector store starter tương ứng (ví dụ PostgreSQL/PGvector, Redis, Qdrant...) theo đúng tài liệu của Spring AI 2.1. Khi học relevance hoặc fact checking, dùng evaluation API và test dependencies phù hợp cho release đã chốt. Chưa cần lắp toàn bộ provider/vector-store trên classpath trong bước chọn phiên bản; mỗi integration thêm vào có thể tạo bean và rủi ro xung đột riêng.
+This lesson only selects a **runnable and measurable dependency foundation**. When studying retrieval, add the corresponding vector store starter (e.g., PostgreSQL/PGvector, Redis, Qdrant, etc.) according to the Spring AI 2.1 documentation. When studying relevance or fact checking, use the evaluation API and test dependencies suited for the locked release. There is no need to put every provider or vector store on the classpath during the version selection step; each added integration introduces beans and its own conflict risks.
 
-## 6. Thiết lập tương đương với Gradle
+## 6. Equivalent Setup with Gradle
 
-Với Gradle, dùng **Java toolchain** để máy lập trình và CI không phụ thuộc vào JDK ngẫu nhiên đang được trỏ bởi IDE. Ví dụ **build.gradle** dưới đây sử dụng **Gradle native platform** để import cả Spring Boot BOM và Spring AI BOM:
+With Gradle, use a **Java toolchain** so developer machines and CI do not depend on whatever random JDK an IDE happens to point to. The **build.gradle** example below uses **Gradle native platform** to import both the Spring Boot BOM and the Spring AI BOM:
 
 ~~~groovy
 plugins {
@@ -244,19 +244,19 @@ tasks.named('test') {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Spring Boot 4.2 hỗ trợ **Gradle 8.14+ trong dòng 8.x** và **Gradle 9.x** theo tài liệu hệ thống; dùng **Gradle Wrapper** để dự án và CI chạy cùng bản Gradle.
-- Đây là một cách import BOM với **Gradle native platform**. Nếu dự án dùng plugin **io.spring.dependency-management**, hãy chọn một chiến lược quản lý dependency rõ ràng và kiểm tra **dependencyInsight** để tránh override khó phát hiện.
-- **implementation platform(...)** áp dụng version constraints theo dependency graph. Khi tách thêm Gradle subproject, phải khai báo BOM/constraints cho các module hoặc cấu hình kế thừa phù hợp; BOM ở project A không tự động quản lý project B.
+- Spring Boot 4.2 supports **Gradle 8.14+ in the 8.x line** and **Gradle 9.x** according to system requirements documentation; use the **Gradle Wrapper** so the project and CI run the same Gradle version.
+- This is one way to import BOMs using **Gradle native platform**. If the project uses the **io.spring.dependency-management** plugin, choose one clear dependency management strategy and check **dependencyInsight** to avoid hard-to-spot overrides.
+- **implementation platform(...)** applies version constraints across the dependency graph. When splitting into Gradle subprojects, you must declare BOMs/constraints for those modules or configure proper inheritance; a BOM in project A does not automatically manage project B.
 
-### Maven hay Gradle?
+### Maven or Gradle?
 
-Chọn công cụ nhóm đang sử dụng ổn định, có wrapper và quy trình CI rõ ràng. Với đánh giá chất lượng AI, yếu tố quan trọng nhất không nằm ở tên build tool mà ở khả năng **lặp lại đúng dependency graph, JDK, test và instrumentation** giữa các lần chạy.
+Choose the tool your team already uses reliably with a wrapper and a clear CI workflow. For AI quality evaluation, the most important factor is not the name of the build tool, but the ability to **reproduce the exact dependency graph, JDK, tests, and instrumentation** across runs.
 
-## 7. Cấu hình runtime tối thiểu cho AI observability
+## 7. Minimal Runtime Configuration for AI Observability
 
-Ví dụ **src/main/resources/application.yml** sau dùng với tổ hợp Spring Boot 4.2/Spring AI 2.1. Chỉ định API key qua biến môi trường; model minh họa có thể đổi theo tài khoản/provider.
+The following **src/main/resources/application.yml** example works with the Spring Boot 4.2/Spring AI 2.1 stack. Specify the API key via an environment variable; the sample model can be changed based on your account/provider.
 
 ~~~yaml
 spring:
@@ -281,7 +281,7 @@ management:
         include: "health,info,metrics,prometheus"
   tracing:
     sampling:
-      probability: 1.0   # Chỉ nên dùng cho môi trường thử nghiệm
+      probability: 1.0   # Only recommended for test environments
   opentelemetry:
     tracing:
       export:
@@ -289,15 +289,15 @@ management:
           endpoint: ${OTEL_TRACES_URL:http://localhost:4318/v1/traces}
 ~~~
 
-**Các điểm cần hiểu rõ:**
+**Key points to understand:**
 
-- **spring.ai.openai.api-key** là bí mật; đặt trong environment/secrets manager, tuyệt đối không commit giá trị thật vào bài test, source hoặc log.
-- **sampling.probability: 1.0** giúp thu đủ trace trong môi trường lab có lưu lượng thấp. Môi trường thật cần điều chỉnh sampling theo khối lượng và chi phí; mặc định Spring Boot không nhất thiết lấy mẫu 100%.
-- **OTEL_TRACES_URL** là địa chỉ OTLP HTTP của collector/backend có thật. Nếu chưa chạy collector, metrics có thể hoạt động nhưng trace chưa hiển thị trên dashboard; exporter có thể thông báo lỗi kết nối.
-- **log-prompt/log-completion: false** ngăn việc chủ động thêm toàn bộ nội dung chat vào observations. Ngoài cấu hình Spring AI, phải kiểm soát log của provider SDK, gateway và công cụ quan sát.
-- **exposure** chỉ nên mở cho môi trường phát triển hoặc mạng quản trị thích hợp. Endpoint metrics/prometheus có thể tiết lộ thông tin vận hành.
+- **spring.ai.openai.api-key** is a secret; store it in environment variables or a secrets manager, and never commit real values into tests, source code, or logs.
+- **sampling.probability: 1.0** ensures all traces are captured in a low-traffic lab environment. Production environments must tune sampling based on volume and cost; by default, Spring Boot does not necessarily sample at 100%.
+- **OTEL_TRACES_URL** is the OTLP HTTP endpoint of an actual collector/backend. If no collector is running yet, metrics may work while traces do not appear on the dashboard, and the exporter may log connection errors.
+- **log-prompt/log-completion: false** prevents proactively adding full chat contents into observations. Beyond Spring AI settings, you must control logging in provider SDKs, gateways, and observability tools.
+- **exposure** should only be opened in development environments or on appropriate administrative networks. The metrics/prometheus endpoints can expose operational information.
 
-### Endpoint thử nghiệm nhỏ nhất
+### Minimal Test Endpoint
 
 ~~~java
 package com.example.aievaluationlab;
@@ -338,200 +338,200 @@ class QuestionController {
 }
 ~~~
 
-Trong ví dụ, **ChatClient.Builder** được auto-configure khi có một **ChatModel** phù hợp từ starter. Với nhiều ChatModel được đăng ký, cần lựa chọn bean rõ ràng theo cấu hình của dự án; lỗi có thể không liên quan tới độ tương thích phiên bản.
+In this example, **ChatClient.Builder** is auto-configured when a suitable **ChatModel** from a starter is present. With multiple ChatModels registered, you must explicitly select the bean according to your project configuration; errors here may be unrelated to version compatibility.
 
-Đây là endpoint để **kiểm chứng hạ tầng**, chưa phải phép đo accuracy hay kiểm thử RAG. Để chấm relevance/factuality, cần thêm tập câu hỏi, ngữ cảnh chuẩn, tiêu chí chấm và pipeline truy xuất/tool tương ứng.
+This endpoint is for **verifying infrastructure**, not yet for measuring accuracy or testing RAG. To score relevance/factuality, you need a question dataset, reference contexts, scoring criteria, and the corresponding retrieval/tool pipeline.
 
-## 8. Kiểm chứng tổ hợp: từ JDK đến trace
+## 8. Verifying the Stack: From JDK to Traces
 
-Thực hiện tuần tự trên máy phát triển và ít nhất một môi trường CI sạch.
+Run these steps sequentially on a development machine and at least one clean CI environment.
 
-### Bước 1 — Kiểm tra công cụ thực sự đang chạy
+### Step 1 — Check the tools actually running
 
 ~~~bash
 java -version
 ./mvnw -version
-# Nếu dùng Gradle:
+# If using Gradle:
 ./gradlew --version
 ~~~
 
-Trong PowerShell trên Windows, có thể dùng **mvnw.cmd** hoặc **gradlew.bat** thay cho script Unix. Kiểm tra output có đúng **Java 21**, đúng Maven/Gradle Wrapper và đúng đường dẫn JVM. Lệnh **java -version** trong terminal có thể khác Java SDK mà IDE đang dùng.
+In PowerShell on Windows, you can use **mvnw.cmd** or **gradlew.bat** instead of the Unix scripts. Verify that the output shows **Java 21**, the expected Maven/Gradle Wrapper, and the correct JVM path. The **java -version** command in a terminal may differ from the Java SDK used by your IDE.
 
-### Bước 2 — Xác nhận dependency graph và BOM
+### Step 2 — Confirm the dependency graph and BOM
 
 ~~~bash
 ./mvnw dependency:tree
 ./mvnw help:effective-pom
 
-# Hoặc với Gradle:
+# Or with Gradle:
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-ai --configuration runtimeClasspath
 ~~~
 
-Khi đọc kết quả, đối chiếu:
+When reading the output, cross-check:
 
-- Spring Boot artifacts thuộc dòng **4.2.x**.
-- Các Spring AI starter/module thuộc dòng **2.1.x** (với ví dụ trong bài là **2.1.0**).
-- Không có module Spring AI **1.x/2.0.x** bị kéo vào ngoài ý muốn.
-- Không có Spring Framework/Jackson/Micrometer được override thủ công thiếu chủ đích.
-- Không phải project chỉ build thành công nhờ cache local trong khi CI không lấy được artifact từ Maven Central.
+- Spring Boot artifacts belong to the **4.2.x** line.
+- Spring AI starters/modules belong to the **2.1.x** line (in this lesson's example, **2.1.0**).
+- No unintended Spring AI **1.x/2.0.x** modules are pulled in transitively.
+- No Spring Framework/Jackson/Micrometer versions are manually overridden unintentionally.
+- The project does not merely build from a local cache while CI fails to fetch artifacts from Maven Central.
 
-Lệnh **help:effective-pom** của Maven và **dependencies/dependencyInsight** của Gradle là công cụ để kiểm tra kết quả resolve; chúng không thay thế việc chạy ứng dụng.
+Maven's **help:effective-pom** and Gradle's **dependencies/dependencyInsight** are tools for inspecting dependency resolution; they do not replace running the application.
 
-### Bước 3 — Build và chạy kiểm thử tối thiểu
+### Step 3 — Build and run minimal tests
 
 ~~~bash
 ./mvnw clean verify
 ./mvnw spring-boot:run
 
-# Hoặc Gradle:
+# Or Gradle:
 ./gradlew clean test bootRun
 ~~~
 
-Trong một dự án thật, nên chạy **test** và **bootRun** thành các lệnh riêng để thấy rõ lỗi nào xuất hiện trong build, lỗi nào khi khởi động. Với API key chưa được cấp, phép gọi OpenAI sẽ không hoạt động; lỗi xác thực provider cần được phân biệt với lỗi Spring context hoặc dependency.
+In a real project, run **test** and **bootRun** as separate commands to see clearly which errors occur during build versus startup. Without a valid API key, the OpenAI call will not succeed; provider authentication errors should be distinguished from Spring context or dependency errors.
 
-### Bước 4 — Kiểm tra health, một request thật, metrics
+### Step 4 — Check health, a real request, and metrics
 
 ~~~bash
 curl http://localhost:8080/actuator/health
 
 curl -X POST http://localhost:8080/api/ask \
   -H "Content-Type: application/json" \
-  -d '{"question":"Hãy trả lời ngắn: RAG là gì?"}'
+  -d '{"question":"Please answer briefly: what is RAG?"}'
 
 curl http://localhost:8080/actuator/metrics
 curl http://localhost:8080/actuator/prometheus
 ~~~
 
-Nếu response từ model trả về thành công, kiểm tra metrics sau khi request kết thúc. Các tên quan sát Spring AI có thể gồm:
+If the model returns a successful response, inspect the metrics after the request finishes. Spring AI observation names may include:
 
-| Thành phần | Observation/metric đại diện | Mục đích |
+| Component | Representative Observation/Metric | Purpose |
 |---|---|---|
-| ChatClient | **spring.ai.chat.client** / các series **gen_ai_chat_client_operation_...** | Thời gian đi qua client/advisor pipeline |
-| ChatModel | **gen_ai.client.operation** | Thời gian gọi nhà cung cấp model, nhãn provider/model |
-| Token usage | **gen_ai.client.token.usage** | Tổng token input/output/total do provider báo về |
-| Tool calling | **spring.ai.tool** | Biết tool nào được gọi, thành công/lỗi và thời lượng |
-| VectorStore | **db.vector.client.operation** | Độ trễ query/add/upsert/delete của kho vector |
+| ChatClient | **spring.ai.chat.client** / **gen_ai_chat_client_operation_...** series | Time spent passing through the client/advisor pipeline |
+| ChatModel | **gen_ai.client.operation** | Model provider call duration, provider/model tags |
+| Token usage | **gen_ai.client.token.usage** | Input/output/total tokens reported by the provider |
+| Tool calling | **spring.ai.tool** | Which tool was called, success/error status, and duration |
+| VectorStore | **db.vector.client.operation** | Vector store query/add/upsert/delete latency |
 
-**Chú ý cách đọc:** tên observation trong code/Actuator có thể khác tên time series sau khi được Prometheus chuẩn hóa (ví dụ dấu chấm thành dấu gạch dưới, bổ sung hậu tố **_seconds_count**). Metric chỉ xuất hiện khi luồng tương ứng có chạy; chỉ gửi chat thuần thì không có lý do xuất hiện metric vector query hoặc tool calling.
+**Reading tip:** observation names in code/Actuator may differ from time series names after Prometheus normalization (for example, dots become underscores, with suffixes like **_seconds_count**). Metrics only appear when the corresponding flow actually executes; sending a plain chat request will not produce vector query or tool calling metrics.
 
-### Bước 5 — Xem trace end-to-end
+### Step 5 — View the end-to-end trace
 
-Khi collector/backend OTLP đang hoạt động, mở một request **/api/ask** và kiểm tra trace cùng correlation ID của nó:
+When the OTLP collector/backend is running, send a **/api/ask** request and inspect its trace along with its correlation ID:
 
 ~~~text
 HTTP POST /api/ask
   └─ ChatClient request
-      ├─ Advisor(s), nếu có
-      ├─ VectorStore query, nếu chạy RAG
+      ├─ Advisor(s), if any
+      ├─ VectorStore query, if running RAG
       ├─ ChatModel invocation
-      └─ Tool execution, nếu model yêu cầu gọi tool
+      └─ Tool execution, if the model requests a tool call
 ~~~
 
-Sơ đồ biểu diễn **luồng mục tiêu**; cây span thực tế tùy cách gọi API, tính đồng bộ/bất đồng bộ, provider, starter và phiên bản instrumentation. Nếu không thấy span con, kiểm tra sampling, context propagation, cấu hình exporter và liệu nhánh chương trình đó có thực sự chạy.
+This diagram illustrates the **target flow**; the actual span tree depends on the API used, synchronous/asynchronous execution, provider, starter, and instrumentation version. If child spans are missing, check sampling, context propagation, exporter configuration, and whether that code branch actually ran.
 
-Với tracing, câu hỏi quan trọng không chỉ là “có trace hay chưa” mà còn là “có thể quy thời gian về đúng bước nào không?”. Đây là cơ sở phân biệt chậm do retrieve, chậm do model, chậm do tool hay overhead nội bộ.
+With tracing, the key question is not merely "do we have a trace?" but "can we attribute time to the exact step?" This is the basis for distinguishing slowness caused by retrieval, the model, tools, or internal overhead.
 
-## 9. Tổ hợp phiên bản tác động thế nào đến evaluation và observability?
+## 9. How Does the Version Stack Affect Evaluation and Observability?
 
-Spring AI Evaluation & Observability có hai nhóm tín hiệu khác nhau:
+Spring AI Evaluation & Observability involves two distinct groups of signals:
 
-**Chất lượng đầu ra (evaluation):**
+**Output quality (evaluation):**
 
-- **Relevance**: câu trả lời có liên quan câu hỏi và ngữ cảnh truy xuất không?
-- **Fact checking / groundedness**: phát biểu có được tài liệu nguồn hỗ trợ không?
-- **Độ đúng luồng RAG**: tài liệu phù hợp có được lấy về, metadata/filter có đúng, thông tin được trích có đủ?
-- **Độ đúng tool calling**: gọi đúng tool, đúng tham số, xử lý lỗi và giới hạn quyền?
+- **Relevance**: is the answer relevant to the question and retrieved context?
+- **Fact checking / groundedness**: are the claims supported by the source documents?
+- **RAG flow correctness**: are the right documents retrieved, are metadata/filters accurate, and is sufficient information extracted?
+- **Tool calling correctness**: is the right tool invoked with valid arguments, proper error handling, and permission boundaries?
 
-**Vận hành (observability):**
+**Operations (observability):**
 
-- **Latency**: thời gian end-to-end và theo từng đoạn; phân phối **p50/p95/p99** với đủ mẫu.
-- **Token/chi phí**: token input/output, token cache nếu provider báo về, đơn giá theo model và thời điểm.
-- **Độ tin cậy**: tỷ lệ lỗi, timeout, retry, lỗi vector DB và external tools.
-- **Trace**: liên kết request với advisor, retriever, model, tool và các dịch vụ liên quan.
+- **Latency**: end-to-end and per-step duration; **p50/p95/p99** distributions with sufficient sample size.
+- **Tokens/cost**: input/output tokens, cached tokens if reported by the provider, unit pricing per model and timestamp.
+- **Reliability**: error rates, timeouts, retries, vector DB and external tool failures.
+- **Traces**: linking the request with advisors, retriever, model, tools, and related services.
 
-Tổ hợp phiên bản có thể ảnh hưởng đến **cả hai**:
+The version stack can affect **both**:
 
-| Thay đổi | Ảnh hưởng có thể xảy ra | Cách kiểm soát |
+| Change | Potential Impact | How to Control |
 |---|---|---|
-| Nâng Spring AI 2.0 → 2.1 | API/session/tool calling, instrumentation hoặc metadata response có thể đổi | Đọc upgrade notes; chạy lại regression trên cùng dataset, prompt, model |
-| Nâng Spring Boot | Thay đổi auto-configuration, Micrometer/tracing/exporter | Kiểm tra dependency graph, endpoint, span, dashboard |
-| Thay JDK | Garbage collection, runtime performance, thread scheduling có thể thay đổi | Ghi JDK thực tế; so sánh latency trong môi trường tương đương |
-| Thay model hoặc cấu hình generation | Chất lượng, token usage và độ trễ đổi | Cố định model ID/version khi có thể, temperature và giới hạn tokens |
-| Thay embedding/vector store | Retrieval quality, kết quả top-k và latency thay đổi | Cố định embedding model, dimension, corpus/chunking, index version |
+| Upgrading Spring AI 2.0 → 2.1 | APIs/sessions/tool calling, instrumentation, or response metadata may change | Read upgrade notes; rerun regression on the same dataset, prompt, and model |
+| Upgrading Spring Boot | Changes to auto-configuration, Micrometer/tracing/exporters | Inspect dependency graph, endpoints, spans, and dashboards |
+| Changing JDK | Garbage collection, runtime performance, thread scheduling may change | Record actual JDK; compare latency in equivalent environments |
+| Changing model or generation settings | Quality, token usage, and latency change | Pin model ID/version when possible, along with temperature and token limits |
+| Changing embedding/vector store | Retrieval quality, top-k results, and latency change | Pin embedding model, dimensions, corpus/chunking, and index version |
 
-**Đặc biệt:** một request “200 OK” không chứng minh câu trả lời là đúng. Metrics và traces cho biết hành trình và hiệu năng; **evaluation dataset cùng tiêu chí chấm** mới giúp đánh giá chất lượng. Mặt khác, kết quả relevance tốt không chứng minh pipeline đáp ứng latency/cost mục tiêu.
+**In particular:** a "200 OK" response does not prove the answer is correct. Metrics and traces show the execution path and performance; an **evaluation dataset and scoring criteria** are what measure quality. Conversely, good relevance results do not prove the pipeline meets latency/cost targets.
 
-### Mẫu biên bản baseline cho một lần chạy
+### Baseline Record Template for a Run
 
-| Nhóm thông tin | Ví dụ ghi nhận |
+| Information Group | Example Record |
 |---|---|
  Platform | JDK **21**, Spring Boot **4.2.0**, Spring AI **2.1.0**, Maven/Gradle Wrapper version |
- Source | Git commit, phiên bản cấu hình build và artifact/container digest |
+ Source | Git commit, build configuration version, and artifact/container digest |
  Experiment | Dataset version, evaluator/rubric version, prompt template revision |
- Model | Provider, model ID, generation parameters, ngày chạy, cấu hình API |
+ Model | Provider, model ID, generation parameters, run date, API configuration |
  RAG/tool | Embedding model, vector index/corpus snapshot, top-k, filters, tool schema revision |
- Observability | Sampling rate, collector/backend version, tên metric và retention |
- Kết quả | Relevance, fact-check pass rate, tool success rate, latency p50/p95, tokens/request, chi phí ước tính |
+ Observability | Sampling rate, collector/backend version, metric names, and retention |
+ Results | Relevance, fact-check pass rate, tool success rate, latency p50/p95, tokens/request, estimated cost |
 
-Không gắn **user ID, câu hỏi nhạy cảm hoặc toàn văn prompt** vào metric label có cardinality thấp. Traces/logs nếu chứa ngữ cảnh hoặc nội dung model phải được kiểm soát quyền truy cập và thời gian lưu. Token usage là **lượng token nhà cung cấp trả về hoặc phép đo có hỗ trợ**; chi phí cần phép tính thêm với giá theo model, chưa thể suy ra tự động từ một con số latency.
+Do not attach **user IDs, sensitive questions, or full prompt text** to low-cardinality metric labels. If traces/logs contain context or model content, access permissions and retention must be controlled. Token usage is the **token count returned by the provider or supported measurement**; cost requires an additional calculation using per-model pricing and cannot be inferred automatically from latency alone.
 
-## 10. Lỗi thường gặp và cách khoanh vùng
+## 10. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân cần nghĩ đến | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
- **UnsupportedClassVersionError** | JVM chạy có bytecode level thấp hơn bản đã build | Kiểm tra **java -version** ở IDE, CI, Docker và runtime; thống nhất JDK/toolchain |
- **NoSuchMethodError** hoặc **NoClassDefFoundError** | Runtime trộn version Spring Framework, Boot, AI hoặc thư viện transitive | Xem Maven dependency tree/Gradle dependencyInsight; loại bỏ override ngoài ý muốn |
- Không có **ChatClient.Builder** hoặc ChatModel bean | Thiếu starter, cấu hình provider sai hoặc tồn tại nhiều model beans | Kiểm tra starter chính xác, auto-configuration conditions và cấu hình API |
- Dùng mã starter đời cũ mà không khởi động được | Mẫu hướng dẫn dành cho Spring AI 1.0/Boot 3 | Đối chiếu tên starter hiện tại; ví dụ **spring-ai-starter-model-openai** |
- **/actuator/prometheus** trả 404 | Thiếu registry hoặc chưa expose endpoint | Kiểm tra Actuator, **micrometer-registry-prometheus**, cấu hình exposure |
- Có metrics nhưng không thấy trace | Chưa có tracing starter/collector, sampling hoặc endpoint OTLP sai | Kiểm tra **spring-boot-starter-opentelemetry**, exporter và collector |
- Không thấy metric token hoặc tool/vector | Provider không trả usage hoặc code chưa đi qua nhánh tương ứng | Gọi một request đủ điều kiện, kiểm tra model integration và phiên bản tài liệu |
- Metrics bị tăng đột ngột sau nâng cấp | Instrumentation, tên meter hoặc đơn vị/nhãn thay đổi | So sánh semantic convention, dashboards, số liệu trước/sau trên cùng workload |
- Kết quả quality lệch bất thường | Prompt/model/corpus đổi cùng lúc với dependency | Đối chiếu baseline manifest; tách từng yếu tố và chạy lại dataset chuẩn |
+ **UnsupportedClassVersionError** | Runtime JVM has a lower bytecode level than the build target | Check **java -version** in IDE, CI, Docker, and runtime; standardize JDK/toolchain |
+ **NoSuchMethodError** or **NoClassDefFoundError** | Runtime mixes versions of Spring Framework, Boot, AI, or transitive libraries | Inspect Maven dependency tree/Gradle dependencyInsight; remove unintended overrides |
+ Missing **ChatClient.Builder** or ChatModel bean | Missing starter, misconfigured provider, or multiple model beans present | Verify the exact starter, auto-configuration conditions, and API settings |
+ Legacy starter code fails to start | Guide snippet written for Spring AI 1.0/Boot 3 | Cross-check current starter names; e.g., **spring-ai-starter-model-openai** |
+ **/actuator/prometheus** returns 404 | Missing registry or endpoint not exposed | Check Actuator, **micrometer-registry-prometheus**, and exposure configuration |
+ Metrics exist but no traces appear | Missing tracing starter/collector, sampling, or wrong OTLP endpoint | Check **spring-boot-starter-opentelemetry**, exporter, and collector |
+ Missing token, tool, or vector metrics | Provider does not return usage or code never hit that branch | Trigger a qualifying request; check model integration and documentation version |
+ Metrics spike unexpectedly after upgrade | Instrumentation, meter names, or units/tags changed | Compare semantic conventions, dashboards, and before/after numbers on the same workload |
+ Unusual shift in quality results | Prompt/model/corpus changed alongside dependencies | Check baseline manifest; isolate each factor and rerun the standard dataset |
 
-### Một ví dụ chẩn đoán
+### A Diagnostic Example
 
-Giả sử nhóm thay Spring AI 2.0.3 bằng 2.1.0 nhưng giữ Boot 4.1.3. Maven vẫn có thể resolve dependency, song khi khởi động xuất hiện lỗi bean hoặc method. Hướng xử lý đúng là **đối chiếu ma trận tương thích và nâng Boot lên 4.2.x đồng bộ với AI 2.1.x**, sau đó kiểm tra lại dependency graph và request thật. Không nên kết luận prompt mới “làm chatbot chậm” khi hạ tầng đang ở tổ hợp chưa được hỗ trợ.
+Suppose a team replaces Spring AI 2.0.3 with 2.1.0 while keeping Boot 4.1.3. Maven may still resolve dependencies, yet bean or method errors appear at startup. The right approach is to **consult the compatibility matrix and upgrade Boot to 4.2.x in sync with AI 2.1.x**, then re-verify the dependency graph and a real request. You should not conclude that a new prompt "made the chatbot slow" while the infrastructure is on an unsupported combination.
 
-## 11. Quy trình lựa chọn cho dự án thực tế
+## 11. Selection Workflow for Real Projects
 
-1. **Xác định mục tiêu:** tạo mới hay duy trì; cần RAG, evaluation, tool calling, tracing, Prometheus hay chỉ chạy thử.
-2. **Chọn dòng Spring AI theo Boot:** dùng bảng chính thức của đúng release; nếu giữ Boot 3.5, chọn AI 1.1.x; nếu dự án mới, dùng AI 2.1/Boot 4.2 tại mốc bài viết.
-3. **Chốt JDK/toolchain:** ưu tiên Java 21 cho lab; kiểm tra JDK của CI/container và phiên bản build tool hỗ trợ.
-4. **Khai báo BOM và starters:** import Boot dependency management cùng Spring AI BOM; chỉ thêm các model, store, Actuator và tracing thực sự cần.
-5. **Kiểm chứng:** compile, test, startup, một model call, Actuator metrics, OTLP trace; nếu có RAG/tool thì kiểm tra riêng từng nhánh.
-6. **Lưu baseline:** ghi phiên bản, dataset, model, prompt, index và cấu hình quan sát; đo latency/cost/quality với điều kiện nhất quán.
-7. **Nâng cấp có kiểm soát:** đọc release/upgrade notes, thay một nhóm biến mỗi lần và chạy regression trước khi so sánh với baseline.
+1. **Define goals:** greenfield or maintenance; whether you need RAG, evaluation, tool calling, tracing, Prometheus, or just prototyping.
+2. **Choose the Spring AI line based on Boot:** use the official table for the exact release; if keeping Boot 3.5, choose AI 1.1.x; for new projects, use AI 2.1/Boot 4.2 as of this writing.
+3. **Lock JDK/toolchain:** prefer Java 21 for labs; verify the CI/container JDK and supported build tool versions.
+4. **Declare BOM and starters:** import Boot dependency management alongside the Spring AI BOM; add only the models, stores, Actuator, and tracing actually needed.
+5. **Verify:** compile, test, startup, one model call, Actuator metrics, OTLP trace; if using RAG/tools, test each branch separately.
+6. **Save baseline:** record versions, dataset, model, prompt, index, and observability configuration; measure latency/cost/quality under consistent conditions.
+7. **Upgrade in a controlled manner:** read release/upgrade notes, change one variable group at a time, and run regression tests before comparing against the baseline.
 
-### Checklist tự kiểm tra
+### Self-Check Checklist
 
-- [ ] Tôi biết rõ phiên bản **JDK runtime**, không chỉ cấu hình source compatibility.
-- [ ] Spring AI và Spring Boot nằm trên **hai dòng được công bố tương thích**.
-- [ ] Tôi dùng BOM và không vô tình trộn nhiều phiên bản Spring AI.
-- [ ] Model starter, vector-store starter (nếu có) và API sử dụng khớp release.
-- [ ] Một lời gọi AI chạy được và có ít nhất metrics phù hợp sau request.
-- [ ] Khi cần tracing, collector hoạt động và trace có thể tương quan với request.
-- [ ] Tôi có **baseline** để phân biệt thay đổi framework với thay đổi prompt/model/pipeline.
+- [ ] I know the exact **runtime JDK** version, not just the source compatibility setting.
+- [ ] Spring AI and Spring Boot are on **two officially compatible lines**.
+- [ ] I use a BOM and do not accidentally mix multiple Spring AI versions.
+- [ ] The model starter, vector-store starter (if any), and APIs match the release.
+- [ ] One AI call succeeds and at least the relevant metrics appear after the request.
+- [ ] When tracing is needed, the collector is running and traces correlate with requests.
+- [ ] I have a **baseline** to separate framework changes from prompt/model/pipeline changes.
 
-## 12. Câu hỏi tự luyện
+## 12. Self-Study Questions
 
-1. Dự án đang chạy Spring Boot **3.5.x** và chưa có kế hoạch migration. Bạn chọn dòng Spring AI nào? Vì sao không chỉ thay AI lên 2.1?
-2. Spring AI BOM giải quyết phần nào của dependency graph? Nó có tự đổi phiên bản Spring Boot parent hay không?
-3. Tại sao đã gọi thành công endpoint chatbot vẫn có thể không thấy **db.vector.client.operation**?
-4. Một nhóm báo “sau nâng cấp, p95 tăng 25% nhưng relevance tăng 4 điểm”. Bạn cần thu thập những thông tin nào trước khi quy kết do model?
-5. Trình bày ba kiểm tra độc lập chứng minh dự án không chỉ biên dịch được mà còn sẵn sàng cho **evaluation và observability**.
+1. A project runs Spring Boot **3.5.x** with no migration plan yet. Which Spring AI line do you choose? Why not simply bump AI to 2.1?
+2. Which part of the dependency graph does the Spring AI BOM resolve? Does it automatically change the Spring Boot parent version?
+3. Why might **db.vector.client.operation** still be missing after a successful chatbot endpoint call?
+4. A team reports "after upgrading, p95 increased by 25% while relevance rose by 4 points." What information should you gather before attributing this to the model?
+5. List three independent checks that prove a project not only compiles, but is also ready for **evaluation and observability**.
 
-**Gợi ý đối chiếu:** (1) AI 1.1.x cho Boot 3.5.x; (2) BOM quản lý các module AI, Boot do dependency management riêng quản lý; (3) chưa chạy vector query hoặc không có instrumentation phù hợp; (4) phải giữ nguyên dataset, prompt, model, index, workload và kiểm tra dependency/instrumentation; (5) dependency graph + request thực tế + metrics/traces + baseline.
+**Reference hints:** (1) AI 1.1.x for Boot 3.5.x; (2) the BOM manages AI modules, while Boot is managed by its own dependency management; (3) no vector query executed or appropriate instrumentation is missing; (4) keep dataset, prompt, model, index, and workload constant and inspect dependencies/instrumentation; (5) dependency graph + real request + metrics/traces + baseline.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring AI — Project Setup, phiên bản 2.1](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/get-started/project-setup.html): yêu cầu Java/Boot và cách dùng BOM (nội dung chuẩn cho dòng 2.1; khi sử dụng thực tế chọn trang phiên bản GA).
-- [Spring AI — Releases và ma trận tương thích trong repository chính thức](https://github.com/spring-projects/spring-ai): bảng Spring AI 2.1.x ↔ Boot 4.2.x, 2.0.x ↔ Boot 4.1.x và 1.1.x ↔ Boot 3.5.x.
-- [Spring AI 2.1.0 GA — thông báo ngày 20/11/2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): baseline Spring Boot 4.2 và lưu ý nâng cấp.
-- [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): JDK, Maven và Gradle được hỗ trợ.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): metric/span của ChatClient, ChatModel, Advisor, tool calling và VectorStore.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) và [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Actuator, Prometheus, Micrometer Tracing và OTLP.
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): các khái niệm RelevancyEvaluator và FactCheckingEvaluator; kiểm tra API chính xác theo release trước khi viết code.
+- [Spring AI — Project Setup, version 2.1](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/get-started/project-setup.html): Java/Boot requirements and BOM usage (standard content for the 2.1 line; in actual use, pick the GA version page).
+- [Spring AI — Releases and compatibility matrix in the official repository](https://github.com/spring-projects/spring-ai): compatibility table for Spring AI 2.1.x ↔ Boot 4.2.x, 2.0.x ↔ Boot 4.1.x, and 1.1.x ↔ Boot 3.5.x.
+- [Spring AI 2.1.0 GA — announcement on November 20, 2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): Spring Boot 4.2 baseline and upgrade notes.
+- [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): supported JDK, Maven, and Gradle versions.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): metrics/spans for ChatClient, ChatModel, Advisor, tool calling, and VectorStore.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) and [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Actuator, Prometheus, Micrometer Tracing, and OTLP.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): concepts of RelevancyEvaluator and FactCheckingEvaluator; check the exact API for your release before writing code.
 
-> **Kết luận học tập:** Chốt **Java + Spring Boot + Spring AI + BOM + instrumentation** như một đơn vị phiên bản. Chỉ bắt đầu so sánh relevance, fact checking, RAG/tool calling, tokens, chi phí và độ trễ sau khi đơn vị đó đã được kiểm chứng và ghi làm baseline.
+> **Lesson Takeaway:** Lock **Java + Spring Boot + Spring AI + BOM + instrumentation** as a single versioned unit. Only begin comparing relevance, fact checking, RAG/tool calling, tokens, cost, and latency after that unit has been verified and recorded as a baseline.

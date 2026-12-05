@@ -1,67 +1,67 @@
-# Tái sử dụng fragment generic cho nhiều kiểu miền
+# Reusing Generic Fragments Across Multiple Domain Types
 
-Trong chương **Repository fragment** của **SPRING_DATA_COMMONS**, bài này trình bày cách đóng gói một khả năng dùng chung thành fragment generic và ghép khả năng đó vào nhiều repository. Mục tiêu là giữ được kiểu miền tại nơi gọi, dùng chung implementation khi hợp lý và xác định rõ phần nào phụ thuộc công nghệ lưu trữ.
+In the **Repository fragments** chapter of **SPRING_DATA_COMMONS**, this lesson presents how to package a shared capability into a generic fragment and compose that capability into multiple repositories. The goal is to preserve the domain type at call sites, share the implementation where appropriate, and clearly delineate what depends on the storage technology.
 
-Ví dụ xuyên suốt là kiểm tra ràng buộc của `Customer` và `Product` trước một thao tác ghi được ứng dụng lựa chọn. Fragment chỉ kiểm tra đối tượng; service quyết định khi nào gọi kiểm tra và khi nào lưu. Cách phân chia này giúp quan sát riêng hợp đồng generic, quá trình ghép repository và trách nhiệm truy cập dữ liệu.
+The running example validates constraints of `Customer` and `Product` prior to an application-chosen write operation. The fragment only checks the object; the service decides when to invoke validation and when to save. This separation makes it easy to examine the generic contract, repository composition, and data access responsibilities independently.
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-Giả sử ứng dụng có hai repository:
+Suppose the application has two repositories:
 
-- `CustomerRepository` quản lý khách hàng.
-- `ProductRepository` quản lý sản phẩm.
+- `CustomerRepository` manages customers.
+- `ProductRepository` manages products.
 
-Cả hai đều cần kiểm tra đối tượng theo cùng một quy trình: từ chối đầu vào null, chạy bộ kiểm tra và trả lỗi nếu có vi phạm. Nếu mỗi repository có một implementation riêng chứa nguyên quy trình đó, thay đổi cách xử lý lỗi phải sửa nhiều nơi.
+Both need to validate objects using the same workflow: reject null inputs, run the validator, and fail if any violations exist. If each repository had its own separate implementation containing that entire workflow, changing error handling would require editing multiple places.
 
-Ta muốn thiết kế một khả năng có ý nghĩa như sau:
+We want to design a capability with the following semantics:
 
 ~~~text
-EntityChecks<Customer> → nhận và trả Customer hoặc kiểu con hợp lệ
-EntityChecks<Product>  → nhận và trả Product hoặc kiểu con hợp lệ
+EntityChecks<Customer> → accepts and returns Customer or a valid subtype
+EntityChecks<Product>  → accepts and returns Product or a valid subtype
 ~~~
 
-Khả năng dùng chung ở đây là **thuật toán kiểm tra**, còn ràng buộc cụ thể nằm trên từng kiểu miền. Không cần đưa tên trường, tên bảng hoặc câu truy vấn của từng entity vào fragment.
+The shared capability here is the **validation algorithm**, while the concrete constraints live on each domain type. There is no need to put each entity's field names, table names, or query statements into the fragment.
 
-Trước khi chọn fragment, cũng nên cân nhắc một service kiểm tra thông thường. Fragment phù hợp khi nhóm phát triển muốn công khai khả năng này ngay trên API repository theo cơ chế tham gia có chủ đích. Nếu kiểm tra chỉ thuộc một luồng nghiệp vụ, đặt nó tại service có thể đơn giản hơn.
+Before choosing a fragment, you should also consider a regular validation service. A fragment fits when the team wants to expose this capability directly on the repository API as an opt-in mechanism. If validation belongs only to a single business flow, placing it in a service may be simpler.
 
-## 2. Hợp đồng generic và repository cụ thể
+## 2. Generic contract and concrete repositories
 
-Fragment gồm một interface thể hiện khả năng và một implementation thực hiện khả năng ấy. Repository cụ thể kế thừa interface fragment để nhận thêm phương thức. Một implementation generic có thể phục vụ nhiều repository có kiểu miền khác nhau. Đây là cơ chế composition của Spring Data, được trình bày trong [Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
+A fragment consists of an interface representing the capability and an implementation fulfilling that capability. A concrete repository extends the fragment interface to gain the additional methods. One generic implementation can serve multiple repositories with different domain types. This is Spring Data's composition mechanism, described in [Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
 
-Trong thiết kế của bài:
+In this lesson's design:
 
 ~~~mermaid
 flowchart LR
-    C[CustomerRepository] --> CB[CRUD cho Customer]
+    C[CustomerRepository] --> CB[CRUD for Customer]
     C --> CF[EntityChecks Customer]
-    P[ProductRepository] --> PB[CRUD cho Product]
+    P[ProductRepository] --> PB[CRUD for Product]
     P --> PF[EntityChecks Product]
-    CF --> I[EntityChecksImpl: mã dùng chung]
+    CF --> I[EntityChecksImpl: shared code]
     PF --> I
     I --> V[Jakarta Validator]
 ~~~
 
-Sơ đồ biểu diễn việc dùng chung mã implementation. Nó không cam kết số lượng instance bean hay cơ chế sinh một bean riêng cho mỗi tham số generic.
+The diagram illustrates sharing implementation code. It does not promise a specific number of bean instances or a mechanism generating a separate bean per generic type argument.
 
-Có ba lớp thông tin cần giữ tách biệt:
+There are three layers of information to keep distinct:
 
-| Thành phần | Trách nhiệm trong ví dụ |
+| Component | Responsibility in the example |
 | --- | --- |
-| `EntityChecks<T>` | Định nghĩa một thao tác kiểm tra an toàn kiểu |
-| `EntityChecksImpl<T>` | Thực hiện quy trình kiểm tra chung |
-| Repository cụ thể | Gắn `T` với `Customer` hoặc `Product`, đồng thời chọn loại repository lưu trữ |
+| `EntityChecks<T>` | Defines a type-safe validation operation |
+| `EntityChecksImpl<T>` | Executes the shared validation workflow |
+| Concrete repository | Binds `T` to `Customer` or `Product` and selects the store repository type |
 
-Viết `<T>` chỉ mở khả năng tham số hóa. Implementation vẫn phải có một thuật toán thực sự không phụ thuộc tên kiểu miền.
+Writing `<T>` only opens up parameterization. The implementation must still have an algorithm that genuinely does not depend on specific domain type names.
 
-## 3. Ví dụ hoàn chỉnh: fragment kiểm tra dữ liệu
+## 3. Complete example: data validation fragment
 
-### 3.1. Điều kiện để áp dụng ví dụ
+### 3.1. Prerequisites to apply the example
 
-Ví dụ dùng các API thuộc namespace `jakarta.*`, một ứng dụng đã cấu hình JPA và một Bean Validation provider tương thích. Các class public dưới đây nằm trong các file Java riêng tương ứng với tên class.
+The example uses APIs from the `jakarta.*` namespace, an application with JPA configured, and a compatible Bean Validation provider. The public classes below reside in separate Java files matching their class names.
 
-Spring Data Commons cung cấp abstraction và cơ chế repository composition; `JpaRepository` thuộc Spring Data JPA; `Validator` thuộc Jakarta Validation. Có Commons trên classpath chưa đủ để chạy toàn bộ ví dụ.
+Spring Data Commons provides the abstraction and repository composition mechanism; `JpaRepository` belongs to Spring Data JPA; `Validator` belongs to Jakarta Validation. Having only Commons on the classpath is not enough to run the entire example.
 
-Bố trí package minh họa:
+Illustrative package layout:
 
 ~~~text
 com.acme.shop
@@ -79,9 +79,9 @@ com.acme.shop
     └── CatalogRegistrationService.java
 ~~~
 
-Ứng dụng phải quét entity trong `com.acme.shop.domain`, quét repository trong `com.acme.shop.repository` và có cấu hình JPA, datasource cùng transaction manager phù hợp. Sơ đồ trên mô tả mã cần thêm; không thay thế cấu hình lưu trữ của ứng dụng.
+The application must scan entities in `com.acme.shop.domain`, scan repositories in `com.acme.shop.repository`, and have appropriate JPA, datasource, and transaction manager configuration. The layout above describes the code to add; it does not replace the application's storage configuration.
 
-### 3.2. Khai báo fragment
+### 3.2. Declaring the fragment
 
 ~~~java
 package com.acme.shop.repository;
@@ -92,16 +92,16 @@ public interface EntityChecks<T> {
 }
 ~~~
 
-Hợp đồng của phương thức:
+The method's contract:
 
-- Đầu vào null bị từ chối.
-- Đối tượng vi phạm constraint bị từ chối.
-- Đối tượng hợp lệ được trả về nguyên tham chiếu.
-- Phương thức không ghi dữ liệu và không tạo bản sao.
+- Null input is rejected.
+- Objects violating constraints are rejected.
+- Valid objects are returned as the exact same reference.
+- The method does not write data and does not create copies.
 
-Tên `checkForWrite` mô tả mục đích sử dụng của ứng dụng. Nó không phải tên đặc biệt được Spring Data tự động gọi khi thực hiện `save`.
+The name `checkForWrite` describes the application's intended usage. It is not a special name automatically invoked by Spring Data when executing `save`.
 
-### 3.3. Viết implementation dùng chung
+### 3.3. Writing the shared implementation
 
 ~~~java
 package com.acme.shop.repository;
@@ -137,15 +137,15 @@ public class EntityChecksImpl<T> implements EntityChecks<T> {
 }
 ~~~
 
-Implementation không cần biết `Customer` hay `Product`. Bộ kiểm tra đọc constraint của chính đối tượng được truyền vào.
+The implementation does not need to know `Customer` or `Product`. The validator reads the constraints of the passed-in object itself.
 
-Không có `EntityManager`, `MongoTemplate` hoặc thao tác I/O do fragment trực tiếp thực hiện. Tuy nhiên, nếu ứng dụng tự viết một constraint validator truy vấn cơ sở dữ liệu, cần tính thêm chi phí và ranh giới transaction của validator đó. Ví dụ này chỉ dùng constraint cục bộ trên thuộc tính.
+There is no `EntityManager`, `MongoTemplate`, or I/O operation performed directly by the fragment. However, if the application writes a custom constraint validator that queries the database, you must account for that validator's cost and transaction boundaries. This example only uses local property constraints.
 
-Dữ liệu của mỗi lần gọi nằm trong biến cục bộ. Không lưu `candidate`, tập lỗi hoặc kiểu miền hiện tại vào field, vì implementation có thể được nhiều lời gọi sử dụng đồng thời.
+Per-call data resides in local variables. Do not store `candidate`, the violation set, or the current domain type in fields, because the implementation may be used concurrently across multiple calls.
 
-### 3.4. Cung cấp Validator
+### 3.4. Providing the Validator
 
-Nếu ứng dụng chưa có bean `jakarta.validation.Validator`, có thể cấu hình:
+If the application does not already have a `jakarta.validation.Validator` bean, you can configure:
 
 ~~~java
 package com.acme.shop.config;
@@ -164,13 +164,13 @@ public class ValidationConfiguration {
 }
 ~~~
 
-`LocalValidatorFactoryBean` tích hợp Bean Validation vào Spring và có thể được inject dưới kiểu `jakarta.validation.Validator`. Cần có provider tương thích trên classpath. Nếu ứng dụng đã cung cấp bean phù hợp, tái sử dụng bean đó thay vì thêm cấu hình trùng. Xem [Java Bean Validation của Spring Framework](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html).
+`LocalValidatorFactoryBean` integrates Bean Validation into Spring and can be injected as `jakarta.validation.Validator`. A compatible provider is required on the classpath. If the application already supplies a suitable bean, reuse that bean instead of adding duplicate configuration. See [Spring Framework Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html).
 
-Ví dụ gọi `validator.validate(candidate)` trực tiếp, dùng nhóm constraint mặc định. Nó không cần `@Validated` để kích hoạt lời gọi này và không tự kiểm tra mọi tham số của mọi phương thức repository.
+The example calls `validator.validate(candidate)` directly using the default constraint group. It does not need `@Validated` to trigger this call and does not automatically validate every parameter of every repository method.
 
-### 3.5. Hai kiểu miền có ràng buộc khác nhau
+### 3.5. Two domain types with different constraints
 
-Entity khách hàng:
+Customer entity:
 
 ~~~java
 package com.acme.shop.domain;
@@ -205,7 +205,7 @@ public class Customer {
 }
 ~~~
 
-Entity sản phẩm:
+Product entity:
 
 ~~~java
 package com.acme.shop.domain;
@@ -249,11 +249,11 @@ public class Product {
 }
 ~~~
 
-Các constraint đặt trên field nên ví dụ không cần getter cho mọi thuộc tính để bộ kiểm tra truy cập chúng. Ràng buộc tên khách hàng và ràng buộc giá sản phẩm khác nhau, nhưng không làm thay đổi thuật toán trong `EntityChecksImpl`.
+Constraints are placed on fields, so the example does not need getters for every property for the validator to access them. The customer name constraint and product price constraints differ, yet they do not change the algorithm inside `EntityChecksImpl`.
 
-Đây mới là kiểm tra trạng thái của một đối tượng. Nó chưa chứng minh SKU duy nhất hoặc dữ liệu không bị một transaction khác sửa đồng thời.
+This only checks an individual object's state. It does not prove SKU uniqueness or that data has not been concurrently modified by another transaction.
 
-### 3.6. Ghép cùng fragment vào hai repository
+### 3.6. Composing the same fragment into two repositories
 
 ~~~java
 package com.acme.shop.repository;
@@ -277,7 +277,7 @@ public interface ProductRepository
 }
 ~~~
 
-Hai repository dùng chung source của fragment, nhưng kiểu được phép truyền vào khác nhau:
+Both repositories share the fragment source, yet the allowed argument types differ:
 
 ~~~java
 Customer checkedCustomer =
@@ -288,15 +288,15 @@ Product checkedProduct =
                 new Product("BOOK-001", new BigDecimal("120000"))
         );
 
-// Không biên dịch nếu bỏ dấu comment:
+// Does not compile if uncommented:
 // customers.checkForWrite(new Product("BOOK-002", BigDecimal.TEN));
 ~~~
 
-Đoạn gọi giả định `customers` và `products` đã được inject theo đúng repository tương ứng.
+The call snippet assumes `customers` and `products` have been injected with their corresponding repositories.
 
-Khai báo kiểu miền chính xác trên repository giúp phát hiện nhầm lẫn tại thời điểm biên dịch. Không thay `EntityChecks<Customer>` bằng raw type `EntityChecks`, vì raw type làm suy yếu bảo đảm này.
+Declaring the exact domain type on the repository catches mistakes at compile time. Do not replace `EntityChecks<Customer>` with the raw type `EntityChecks`, because raw types weaken this guarantee.
 
-### 3.7. Gọi kiểm tra và lưu tại service
+### 3.7. Calling validation and save in a service
 
 ~~~java
 package com.acme.shop.service;
@@ -339,15 +339,15 @@ public class CatalogRegistrationService {
 }
 ~~~
 
-Ranh giới transaction được đặt tại service để bao trùm luồng nghiệp vụ. Fragment kiểm tra trong ví dụ không cần mở transaction riêng.
+Transaction boundaries are placed on the service to encompass the business workflow. The validation fragment in this example does not need to open its own transaction.
 
-Với `registerProduct("BOOK-001", new BigDecimal("-1"))`, kiểm tra thất bại trước khi service đi đến lệnh `save`. Với dữ liệu hợp lệ, service lưu đối tượng và trả về kết quả của `save`.
+With `registerProduct("BOOK-001", new BigDecimal("-1"))`, validation fails before the service reaches `save`. With valid data, the service persists the object and returns the result of `save`.
 
-Việc gọi kiểm tra tường minh không loại bỏ validation có thể được provider JPA kích hoạt tại các sự kiện vòng đời. Cũng cần tránh kiểm tra trùng nhiều lần nếu ứng dụng không có nhu cầu xác định lỗi sớm.
+Calling validation explicitly does not disable validation that the JPA provider may trigger on lifecycle events. You should also avoid running duplicate validations if the application does not specifically need fail-fast early error detection.
 
-## 4. Vì sao dùng cả T và S?
+## 4. Why use both T and S?
 
-So sánh hai chữ ký:
+Compare the two signatures:
 
 ~~~java
 T checkForWrite(T candidate);
@@ -357,9 +357,9 @@ T checkForWrite(T candidate);
 <S extends T> S checkForWrite(S candidate);
 ~~~
 
-`T` là kiểu miền mà repository đã gắn vào fragment. `S` là kiểu cụ thể của đối tượng tại một lần gọi, với điều kiện `S` phải nằm trong giới hạn `T`.
+`T` is the domain type bound by the repository to the fragment. `S` is the specific type of the object at a given call site, constrained so that `S` must be within `T`.
 
-Ví dụ chỉ minh họa Java generics:
+Example illustrating Java generics only:
 
 ~~~java
 class Item {
@@ -373,19 +373,19 @@ void inspect(EntityChecks<Item> checks, SpecialItem item) {
 }
 ~~~
 
-Nếu phương thức trả về `T`, kiểu kết quả tại vị trí này chỉ là `Item`. Với `<S extends T>`, kết quả giữ được kiểu `SpecialItem`.
+If the method returned `T`, the result type here would only be `Item`. With `<S extends T>`, the result preserves the `SpecialItem` type.
 
-Chữ ký generic cũng tạo nghĩa vụ cho implementation: phương thức phải thật sự trả về kiểu tương thích với `S`. Ví dụ chính trả nguyên tham chiếu nên đáp ứng điều đó mà không cần ép kiểu.
+The generic signature also creates an obligation for the implementation: the method must genuinely return a type compatible with `S`. The main example returns the exact passed-in reference, satisfying this without any cast.
 
-Một implementation lấy `candidate`, tạo một đối tượng thuộc kiểu miền khác rồi ép sang `S` sẽ phá vỡ hợp đồng. Thêm `@SuppressWarnings("unchecked")` không sửa được sai lệch về thiết kế.
+An implementation that takes `candidate`, creates an object of a different domain type, and casts it to `S` breaks the contract. Adding `@SuppressWarnings("unchecked")` does not fix a design flaw.
 
-Khả năng giữ kiểu con ở Java không tự chứng minh kiểu con đã được ánh xạ đúng trong kho dữ liệu. Nếu muốn lưu kiểu con bằng JPA, vẫn phải thiết kế ánh xạ kế thừa phù hợp.
+Preserving a subtype in Java does not prove the subtype is properly mapped in the data store. If you want to persist subtypes with JPA, you still need an appropriate inheritance mapping design.
 
-## 5. Khi nào cần thêm tham số ID?
+## 5. When do you need an ID type parameter?
 
-Fragment hiện tại chỉ nhận đối tượng nên không cần biết kiểu khóa chính. Đưa `ID` vào lúc này sẽ làm API dài hơn mà chưa thể hiện thêm ràng buộc có ích.
+The current fragment only accepts an object, so it does not need to know the primary key type. Adding `ID` right now would lengthen the API without expressing any useful additional constraint.
 
-Khi khả năng thực sự làm việc với định danh, hợp đồng có thể cần hai tham số:
+When a capability genuinely operates on identifiers, the contract may need two type parameters:
 
 ~~~java
 public interface ExistingEntityChecks<T, ID> {
@@ -394,22 +394,22 @@ public interface ExistingEntityChecks<T, ID> {
 }
 ~~~
 
-Ví dụ ghép kiểu:
+Type binding examples:
 
 ~~~text
 ExistingEntityChecks<Customer, Long>
 ExistingEntityChecks<Document, String>
 ~~~
 
-Đây chỉ là minh họa hợp đồng. Nó chưa có implementation và không được ghép vào repository của ví dụ chính.
+This is only a contract illustration. It has no implementation yet and is not composed into the main example's repositories.
 
-Muốn thực hiện `checkExisting`, implementation phải có một cơ chế tải dữ liệu. Generics không cung cấp cơ chế ấy. Cần xác định adapter hoặc API lưu trữ cụ thể, kiểu miền tại runtime và hành vi khi không tìm thấy đối tượng.
+To implement `checkExisting`, the implementation needs a data-loading mechanism. Generics do not supply that mechanism. You must determine the concrete storage adapter or API, the runtime domain type, and the behavior when the object is not found.
 
-Không nên inject chính repository đang được tạo vào fragment rồi gọi ngược repository đó một cách mặc định. Thiết kế như vậy dễ tạo phụ thuộc vòng; nếu phương thức được gọi lại chính là phương thức fragment đang thay thế, còn có nguy cơ đệ quy.
+Do not inject the repository being constructed itself into the fragment and call back into that repository by default. That design easily creates circular dependencies; if the method called back happens to be the very method the fragment is replacing, there is also a risk of recursion.
 
-## 6. Khi thuật toán cần một năng lực của kiểu miền
+## 6. When the algorithm requires a domain capability
 
-Không phải fragment nào cũng phù hợp với `T` không có giới hạn. Chẳng hạn, một khả năng đánh dấu lưu trữ cần đối tượng cung cấp hành vi tương ứng:
+Not every fragment fits an unbounded `T`. For example, an archive-marking capability needs the object to provide corresponding behavior:
 
 ~~~java
 import java.time.Instant;
@@ -429,7 +429,7 @@ public interface ArchiveMarker<T extends Archivable> {
 }
 ~~~
 
-Có thể thiết kế phần thực thi thuần miền như sau:
+The pure domain execution logic can be designed as follows:
 
 ~~~java
 import java.time.Instant;
@@ -449,62 +449,62 @@ public class ArchiveMarkerImpl<T extends Archivable>
 }
 ~~~
 
-Đây là một phương án thiết kế độc lập, không phải phần bắt buộc để chạy ví dụ `EntityChecks`.
+This is an independent design option, not a required piece to run the `EntityChecks` example.
 
-Chỉ kiểu miền triển khai `Archivable` mới dùng được `ArchiveMarker<T>`. Quy tắc như “đã lưu trữ thì không đổi thời điểm” có thể nằm trong phương thức `markArchived` của miền.
+Only domain types implementing `Archivable` can use `ArchiveMarker<T>`. Rules such as "once archived, the timestamp cannot be changed" can live inside the domain's `markArchived` method.
 
-Thao tác trên chỉ thay đổi đối tượng trong bộ nhớ. Cách ghi thay đổi xuống kho dữ liệu phải được xác định riêng. Không suy rằng mọi kho đều có dirty checking hoặc một thao tác `save` với cùng ngữ nghĩa.
+The operation above only mutates the object in memory. How changes are persisted to the data store must be defined separately. Do not assume every store has dirty checking or a `save` operation with identical semantics.
 
-Giới hạn `T extends Archivable` phù hợp khi tất cả kiểu tham gia thật sự chia sẻ năng lực đó. Nếu chỉ một vài trường có tên giống nhau nhưng hành vi khác nhau, reflection theo tên trường thường che giấu sự khác biệt thay vì tạo abstraction có ích.
+An upper bound `T extends Archivable` fits when all participating types genuinely share that capability. If only a few fields happen to have matching names with different behaviors, reflection by field name usually hides differences rather than forming a useful abstraction.
 
-## 7. T không tự trở thành Class<T> tại runtime
+## 7. T does not automatically become Class<T> at runtime
 
-Implementation của `EntityChecks` không cần domain class vì nó đã có đối tượng để kiểm tra. Nhu cầu sẽ khác nếu fragment phải tạo truy vấn mà chưa có entity.
+The `EntityChecks` implementation does not need the domain class because it already receives the object to validate. The requirement changes if a fragment must construct queries without an entity instance in hand.
 
-Đoạn dưới không hợp lệ:
+The following snippet is invalid:
 
 ~~~java
-// Không biên dịch:
+// Does not compile:
 // Class<T> domainType = T.class;
 ~~~
 
-Java áp dụng type erasure; tham số kiểu không tạo ra một class runtime riêng cho từng cách tham số hóa. Xem [Type Erasure của Oracle](https://docs.oracle.com/javase/tutorial/java/generics/erasure.html).
+Java applies type erasure; a type parameter does not produce a separate runtime class for each parameterization. See [Oracle Type Erasure](https://docs.oracle.com/javase/tutorial/java/generics/erasure.html).
 
-Hệ quả thiết kế:
+Design consequences:
 
-- Không giả định `new GenericFragment<Customer>()` tự truyền `Customer.class` vào constructor.
-- Đổi constructor thành `GenericFragmentImpl(Class<T> type)` chưa đủ; cần cấu hình cách cung cấp giá trị.
-- `candidate.getClass()` cho biết lớp runtime của đối tượng hiện có, có thể là lớp proxy; nó không phải một giải pháp tổng quát để biết miền repository.
-- Không ghi đè một field `currentDomainType` theo từng request rồi dùng field đó cho truy vấn tiếp theo.
+- Do not assume `new GenericFragment<Customer>()` automatically passes `Customer.class` to the constructor.
+- Changing the constructor to `GenericFragmentImpl(Class<T> type)` is not enough; you must configure how that value is supplied.
+- `candidate.getClass()` reveals the runtime class of the current object, which may be a proxy class; it is not a general-purpose solution for knowing the repository's domain type.
+- Do not overwrite a `currentDomainType` field per request and reuse that field for subsequent queries.
 
-Có thể cung cấp thông tin kiểu bằng cấu hình tường minh hoặc metadata của repository. Với API `RepositoryMethodContext`, metadata của lời gọi cần được bật trước khi dùng; không mặc định sẵn có. Tham khảo phần metadata trong [hướng dẫn custom implementation](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
+Type information can be provided via explicit configuration or repository metadata. With the `RepositoryMethodContext` API, call metadata must be enabled before use; it is not available by default. Refer to the metadata section in [Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
 
-Ngay cả khi đã biết `Customer.class`, fragment vẫn chưa biết tên bảng thực tế, tên collection, quy tắc ánh xạ thuộc tính hoặc khả năng truy vấn của kho. Không lấy tên class chuyển thành chữ thường rồi coi đó là quy tắc ánh xạ dùng được cho mọi hệ thống.
+Even when `Customer.class` is known, the fragment still does not know the actual table name, collection name, property mapping rules, or query capabilities of the store. Do not take the lowercase class name and treat it as a universal mapping rule across all systems.
 
-## 8. Đăng ký implementation và xử lý lỗi ghép fragment
+## 8. Registering the implementation and troubleshooting composition errors
 
-Theo quy ước mặc định, interface `EntityChecks` đi với implementation `EntityChecksImpl`; class phải nằm trong phạm vi phát hiện implementation. Ví dụ đặt chúng cùng package với repository. Constructor được dùng để inject dependency như bean thông thường. Xem [cấu hình custom implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
+Under the default convention, the `EntityChecks` interface pairs with the `EntityChecksImpl` implementation; the class must be within the implementation discovery scope. The example places them in the same package as the repositories. Constructors are used to inject dependencies like normal beans. See [configuring custom implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
 
-Trong phạm vi ví dụ, nên giữ cách đăng ký đơn giản: một implementation phù hợp, một `Validator` rõ ràng, cùng package repository được cấu hình.
+Within the scope of this example, keep registration simple: one matching implementation, one clear `Validator`, and the same configured repository package.
 
-Khi khởi động gặp lỗi, kiểm tra theo dữ kiện thực tế:
+When startup errors occur, check against concrete facts:
 
-| Biểu hiện | Điểm cần kiểm tra trong thiết kế này |
+| Symptom | What to check in this design |
 | --- | --- |
-| `checkForWrite` bị xử lý như một query method | Repository đã kế thừa fragment chưa, implementation có được ghép vào không |
-| Không tìm được bean `Validator` | Có provider và bean validation phù hợp chưa |
-| Có nhiều dependency cùng kiểu | Bean nào được chọn, có cần qualifier không |
-| Chạy được ở một repository nhưng lỗi ở repository khác | Phạm vi quét của từng cấu hình repository có giống dự kiến không |
-| Kiểu miền của lời gọi không bị kiểm tra | Có raw type hoặc ép kiểu làm mất thông tin generic không |
-| Constraint không xuất hiện trong kết quả | Constraint có đặt trên thuộc tính đúng và nhóm kiểm tra có đúng không |
+| `checkForWrite` is treated as a query method | Does the repository extend the fragment, and is the implementation composed |
+| Cannot find `Validator` bean | Are a compatible validation provider and bean present |
+| Multiple dependencies of the same type exist | Which bean is selected, and is a qualifier needed |
+| Works on one repository but fails on another | Do the scan scopes of each repository configuration match expectations |
+| Domain type of the call is not checked | Is a raw type or cast stripping generic type information |
+| Constraint does not appear in results | Is the constraint on the right property and in the right validation group |
 
-Nếu chuyển fragment vào một thư viện riêng, không suy rằng chỉ thêm JAR là nó được ghép tự động. Khi đó cần thiết kế và kiểm chứng cách đăng ký extension tương ứng với phiên bản Spring Data của ứng dụng.
+If you move the fragment into a separate library, do not assume merely adding the JAR wires it automatically. You will need to design and verify extension registration according to your application's Spring Data version.
 
-## 9. Fragment thuần và base repository generic là hai vai trò khác nhau
+## 9. Pure fragments and generic base repositories serve different roles
 
-`EntityChecks<T>` là interface khả năng thuần, không kế thừa `Repository`. Vì vậy không cần thêm `@NoRepositoryBean` chỉ vì nó có tham số generic.
+`EntityChecks<T>` is a pure capability interface; it does not extend `Repository`. Therefore, there is no need to add `@NoRepositoryBean` just because it has a generic type parameter.
 
-Nếu muốn nhiều repository cùng thừa hưởng cả CRUD lẫn khả năng kiểm tra, có thể tạo một interface trung gian:
+If you want multiple repositories to inherit both CRUD and validation capability together, you can create an intermediate interface:
 
 ~~~java
 package com.acme.shop.repository;
@@ -518,83 +518,83 @@ public interface CheckedRepository<T, ID>
 }
 ~~~
 
-`@NoRepositoryBean` ngăn Spring Data tạo repository trực tiếp từ interface trung gian còn để mở tham số kiểu. Nó không cung cấp implementation cho `checkForWrite`. Xem [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+`@NoRepositoryBean` prevents Spring Data from creating a repository directly from an intermediate interface whose type parameters remain open. It does not supply an implementation for `checkForWrite`. See [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
-Đây là lựa chọn tổ chức API, không phải yêu cầu để chạy ví dụ ban đầu. Hai repository cụ thể vẫn có thể kế thừa trực tiếp `JpaRepository` và `EntityChecks`.
+This is an API organization choice, not a requirement to run the initial example. Concrete repositories can still extend `JpaRepository` and `EntityChecks` directly.
 
-Trong ứng dụng có nhiều module lưu trữ, cần làm rõ repository thuộc module nào bằng interface đặc thù, ánh xạ miền hoặc phạm vi quét thích hợp. Một base interface chỉ kế thừa `CrudRepository` không tự giải quyết mọi trường hợp phân biệt JPA với MongoDB. Quy tắc phân biệt được mô tả trong [cấu hình nhiều Spring Data module](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+In an application with multiple store modules, you must clarify which module owns each repository using store-specific interfaces, domain mappings, or appropriate scan scopes. A base interface extending only `CrudRepository` does not automatically solve every case of distinguishing JPA from MongoDB. Disambiguation rules are described in [configuring multiple Spring Data modules](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
-## 10. Phân biệt tái sử dụng theo kiểu miền và theo kho dữ liệu
+## 10. Distinguishing reuse by domain type vs. by data store
 
-Hai câu hỏi phải được trả lời độc lập:
+Two questions must be answered independently:
 
-1. Thuật toán có dùng được cho nhiều kiểu miền không?
-2. Implementation có dùng được với công nghệ lưu trữ khác không?
+1. Can the algorithm be used for multiple domain types?
+2. Can the implementation be used with another storage technology?
 
-| Thiết kế | Khả năng dùng chung | Điều kiện còn lại |
+| Design | Sharing scope | Remaining conditions |
 | --- | --- | --- |
-| Kiểm tra constraint trên đối tượng như ví dụ chính | Nhiều kiểu miền | Cùng hạ tầng validation và hợp đồng lỗi |
-| Đánh dấu đối tượng thông qua `Archivable` | Các kiểu có năng lực đó | Có luồng ghi dữ liệu phù hợp |
-| Fragment gọi `EntityManager` | Nhiều entity JPA nếu thuật toán phù hợp | Cấu hình JPA, transaction và mapping đúng |
-| Fragment gọi `MongoTemplate` | Nhiều document nếu thuật toán phù hợp | Quy tắc ánh xạ và thao tác MongoDB đúng |
-| Fragment dùng truy vấn với tên trường cố định | Chỉ các miền đáp ứng tiền đề ấy | Tiền đề phải được công khai và kiểm tra |
+| Object constraint checking like the main example | Multiple domain types | Same validation infrastructure and error contract |
+| Marking objects via `Archivable` | Types that have that capability | An appropriate data persistence flow |
+| Fragment calling `EntityManager` | Multiple JPA entities if the algorithm fits | Valid JPA configuration, transactions, and mappings |
+| Fragment calling `MongoTemplate` | Multiple documents if the algorithm fits | Valid MongoDB mapping rules and operations |
+| Fragment querying fixed field names | Only domains satisfying that premise | Premise must be documented and verified |
 
-Không dùng implementation dựa trên `EntityManager` cho repository MongoDB chỉ bằng cách đổi `T`. Tương tự, một fragment blocking không trở thành reactive khi ghép vào repository reactive. Luồng reactive cần hợp đồng trả về, thời điểm thực thi và dependency phù hợp.
+Do not use an `EntityManager`-based implementation for a MongoDB repository merely by swapping `T`. Similarly, a blocking fragment does not become reactive when composed into a reactive repository. Reactive flows require compatible return contracts, execution timing, and dependencies.
 
-Các API như phân trang, sắp xếp, projection hoặc Query by Example chỉ nên xuất hiện trong fragment khi khả năng đó thực sự cần chúng. Đưa `Pageable` vào chữ ký không tự tạo thuật toán đếm tổng hoặc bảo đảm kho dữ liệu hỗ trợ mọi kiểu truy vấn.
+APIs such as pagination, sorting, projections, or Query by Example should only appear in a fragment when that capability genuinely needs them. Adding `Pageable` to a signature does not automatically generate a total count algorithm or guarantee the data store supports every query style.
 
-Với auditing, cũng cần phân biệt khả năng tự đặt giá trị trên đối tượng với hạ tầng tự ghi nhận người tạo, người sửa và thời điểm. Ví dụ kiểm tra dữ liệu không thay thế cấu hình auditing của từng module.
+For auditing, you also need to distinguish manually setting values on objects from infrastructure that automatically records creator, modifier, and timestamps. The data-checking example does not replace each module's auditing configuration.
 
-## 11. Không vô tình thay đổi hợp đồng ghi dữ liệu
+## 11. Do not unintentionally alter the write contract
 
-Trong ví dụ chính:
+In the main example:
 
 ~~~java
 customers.checkForWrite(customer);
 customers.save(customer);
 ~~~
 
-Đây là hai lời gọi tách biệt. Người gọi khác vẫn có thể gọi thẳng `save` mà không đi qua `checkForWrite`. Vì thế fragment này cung cấp một khả năng, chưa phải một cơ chế bắt buộc áp dụng chính sách cho mọi đường ghi.
+These are two separate calls. Another caller can still invoke `save` directly without going through `checkForWrite`. Thus this fragment offers an opt-in capability, not a mandatory policy enforcement mechanism across all write paths.
 
-Nếu yêu cầu nghiệp vụ là mọi thao tác ghi đều phải được kiểm tra, cần xem xét toàn bộ đường ghi: `save`, `saveAll`, bulk update, template, SQL trực tiếp và tác vụ nhập dữ liệu. Quy định tại một phương thức chưa bao phủ tất cả.
+If business requirements dictate that every write must be validated, you must examine all write paths: `save`, `saveAll`, bulk updates, templates, direct SQL, and data import jobs. Enforcing it in a single method does not cover all of them.
 
-Khi cân nhắc thay thế `save` bằng fragment, phải thiết kế riêng:
+When considering replacing `save` with a fragment, design separately for:
 
-- Cách thực hiện ghi thật mà không gọi vòng vào chính `save` đã bị thay thế.
-- Ngữ nghĩa đối tượng mới, đối tượng đã tồn tại và đối tượng tách khỏi persistence context.
-- Kiểu kết quả được trả lại, transaction, sự kiện và hành vi lỗi.
-- Những đường ghi còn nằm ngoài phạm vi can thiệp.
+- How to execute the actual write without calling back in a loop into the overridden `save`.
+- Semantics for new objects, existing objects, and objects detached from the persistence context.
+- Returned result type, transactions, events, and failure behavior.
+- Write paths that remain outside the interception scope.
 
-Không tự viết một câu `INSERT` rồi coi nó tương đương mọi ngữ nghĩa của `save`. Cũng không gom các luật nghiệp vụ khác nhau vào một fragment chỉ để giảm số lượng class.
+Do not write a raw `INSERT` statement yourself and assume it is equivalent to all semantics of `save`. Nor should you combine unrelated business rules into one fragment just to reduce the number of classes.
 
-Nếu hai fragment cùng khai báo một phương thức có cùng chữ ký, hãy làm rõ trách nhiệm và cách phân phối lời gọi trước khi ghép chúng. Dùng tên khả năng riêng thường giúp hợp đồng dễ đọc và dễ kiểm chứng hơn.
+If two fragments declare a method with the same signature, clarify responsibilities and call dispatch before composing them. Using distinct capability names usually keeps contracts easier to read and verify.
 
-## 12. Tình huống cần kiểm chứng khi áp dụng
+## 12. Scenarios to verify when applying
 
-Các tình huống dưới đây là kế hoạch kiểm chứng cho người học, không phải kết quả chạy thử kèm bài:
+The scenarios below form a verification plan for learners, not test execution results bundled with this lesson:
 
-| Tình huống | Kỳ vọng cần xác nhận |
+| Scenario | Expectation to verify |
 | --- | --- |
-| Customer hợp lệ gọi qua repository | Trả đúng đối tượng, không phát sinh thao tác lưu từ fragment |
-| Product có giá âm | Ném `ConstraintViolationException` |
-| Đầu vào null | Bị từ chối ngay tại biên fragment |
-| Truyền Product vào `EntityChecks<Customer>` | Trình biên dịch từ chối |
-| Gọi hai repository trong cùng application context | Cả hai phân phối lời gọi đến fragment đúng |
-| Gọi trực tiếp `save` | Không nhầm đó là lời gọi tự động đến `checkForWrite` |
-| Nhiều lời gọi đồng thời | Không dùng chung dữ liệu candidate hoặc lỗi qua field |
+| Valid Customer called via repository | Returns the exact object; no save operation triggered by the fragment |
+| Product with negative price | Throws `ConstraintViolationException` |
+| Null input | Rejected immediately at the fragment boundary |
+| Passing Product to `EntityChecks<Customer>` | Rejected by the compiler |
+| Calling both repositories in the same application context | Both route calls to the right fragment |
+| Calling `save` directly | Do not mistake it as an automatic call to `checkForWrite` |
+| Multiple concurrent calls | No sharing of candidate data or violation state via fields |
 
-Kiểm tra implementation bằng đối tượng Java thông thường chỉ chứng minh thuật toán của class. Để chứng minh tên implementation, phạm vi quét và repository composition đúng, cần một kiểm tra tích hợp gọi qua bean repository.
+Testing the implementation as a plain Java object only proves the class's algorithm. To prove that the implementation name, scan scope, and repository composition are correct, an integration test calling through the repository beans is required.
 
-Khi kiểm tra constraint bằng tập lỗi, nên xác nhận thuộc tính và loại vi phạm cần thiết thay vì phụ thuộc thứ tự phần tử của `Set` hoặc toàn bộ thông báo đã dịch.
+When inspecting constraints via the violation set, assert on the expected property and violation type rather than depending on `Set` element order or full localized messages.
 
-## 13. Bài thực hành mở rộng
+## 13. Extended practice exercise
 
-Thêm kiểu miền `Supplier` với mã nhà cung cấp bắt buộc và email có constraint phù hợp. Sau đó:
+Add a `Supplier` domain type with a required supplier code and an email with an appropriate constraint. Then:
 
-1. Tạo repository cụ thể kế thừa `EntityChecks<Supplier>`.
-2. Giữ nguyên source của `EntityChecksImpl`.
-3. Viết một luồng service gọi kiểm tra rồi lưu supplier.
-4. Xác nhận constraint của supplier không làm thay đổi cách kiểm tra customer và product.
-5. Ghi rõ các luật vẫn phải do cơ sở dữ liệu hoặc nghiệp vụ bảo đảm, chẳng hạn mã duy nhất và quyền tạo nhà cung cấp.
+1. Create a concrete repository extending `EntityChecks<Supplier>`.
+2. Keep the source of `EntityChecksImpl` unchanged.
+3. Write a service flow that validates and then saves a supplier.
+4. Confirm that supplier constraints do not alter how customer and product validation behave.
+5. Document the rules that must still be enforced by the database or business layer, such as unique codes and permission to create suppliers.
 
-Sản phẩm của bài thực hành là một khả năng kiểm tra được dùng lại với hợp đồng rõ ràng. Khi thêm kiểu miền mới chỉ cần khai báo constraint và ghép interface, ta đã tái sử dụng được đúng phần chung mà vẫn giữ trách nhiệm của từng miền và từng kho dữ liệu.
+The outcome of the exercise is a reusable validation capability with a clear contract. When adding a new domain type, you only declare constraints and compose the interface—reusing the truly shared logic while preserving each domain's and data store's responsibilities.

@@ -1,32 +1,32 @@
-# Truyền ngữ cảnh qua executor hoặc tác vụ nền trong Spring AI
+# Propagating Context Across Executors or Background Tasks in Spring AI
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking, kiểm thử RAG và tool calling; đồng thời theo dõi metrics, traces, token, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluate Spring AI application quality using datasets, relevance, fact checking, RAG testing, and tool calling; simultaneously monitor metrics, traces, tokens, cost, and latency to find root causes of regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `ThreadLocal`, MDC, active Observation hoặc security context có thể mất khi công việc chuyển sang `Executor`, `CompletableFuture` hoặc `@Async`.
-2. Phân biệt **Reactor Context**, **ThreadLocal**, **Micrometer Context Propagation**, **Observation.Scope** và dữ liệu nghiệp vụ cần truyền tường minh.
-3. Chọn cách truyền phù hợp: immutable context object, `ContextSnapshot`, `TaskDecorator`, wrapper executor hoặc cơ chế chuyên biệt của Spring Security.
-4. Tạo một child observation cho tác vụ nền, giữ parent/trace đúng và đóng scope trên **chính thread thực thi**.
-5. Kết hợp Reactor pipeline với executor mà không đánh mất tenant, correlation, model/prompt version hoặc trace; không mang request resources và transaction qua thread một cách tùy tiện.
-6. Kiểm thử context propagation, thread reuse, error/cancel và parent-child trace; gắn kết quả với metrics, token usage, chi phí và đánh giá RAG.
+1. Explain why `ThreadLocal`, MDC, active Observations, or security context can be lost when work moves to an `Executor`, `CompletableFuture`, or `@Async`.
+2. Distinguish **Reactor Context**, **ThreadLocal**, **Micrometer Context Propagation**, **`Observation.Scope`**, and business data that should be passed explicitly.
+3. Choose the right propagation strategy: immutable context objects, `ContextSnapshot`, `TaskDecorator`, wrapped executors, or Spring Security's dedicated mechanisms.
+4. Create a child observation for a background task, preserve the right parent/trace, and close the scope on **the executing thread itself**.
+5. Combine Reactor pipelines with executors without losing tenant, correlation, model/prompt versions, or traces; never carry request resources or open transactions across threads arbitrarily.
+6. Test context propagation, thread reuse, errors/cancellations, and parent–child traces; link results to metrics, token usage, cost, and RAG evaluation.
 
-## 1. Vấn đề: tác vụ chạy xong nhưng không còn ngữ cảnh của request
+## 1. Problem: The Task Finishes, Yet Request Context Is Gone
 
-Một API Spring AI nhận câu hỏi, tìm tài liệu, gọi model rồi ghi audit bất đồng bộ. Trên thread HTTP, ứng dụng có thể đang giữ:
+A Spring AI API receives a question, retrieves documents, calls a model, and then writes an audit record asynchronously. On the HTTP thread, the application may hold:
 
-- `request_id` để liên kết log của một yêu cầu.
-- `trace/span` để các spans của retrieval, rerank, model call nằm trong cùng trace.
-- `MDC` để log tự thêm correlation ID.
-- `tenant_id` và danh tính/ủy quyền của người dùng.
-- Phiên bản corpus, prompt, model và pipeline để tái lập kết quả.
+- `request_id` to correlate logs for a single request.
+- `trace/span` so retrieval, rerank, and model call spans belong to the same trace.
+- `MDC` so logs automatically include the correlation ID.
+- `tenant_id` and user identity/authorization.
+- Corpus, prompt, model, and pipeline versions for reproducibility.
 
-Khi code chuyển việc sang thread pool, các giá trị gắn với thread ban đầu không tự đi theo. Tác vụ nền vẫn có thể chạy thành công, nhưng log thiếu request ID, span thành root không mong muốn, hoặc audit ghi nhầm tenant nếu ứng dụng dùng state chia sẻ không an toàn.
+When execution moves to a thread pool, values bound to the original thread do not follow automatically. The background task may still succeed, yet logs lack the request ID, spans become unintended root spans, or audits record the wrong tenant if unsafe shared state is used.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -34,43 +34,43 @@ flowchart LR
     B --> C["submit(task)"]
     C --> D["Worker thread B"]
     D --> E["Background RAG audit / model call"]
-    B -. "ThreadLocal không tự chuyển" .-> F["ThreadLocal trên B có thể rỗng"]
+    B -. "ThreadLocal does not move automatically" .-> F["ThreadLocal on B may be empty"]
     B --> G["Capture/explicit context"]
-    G --> H["Restore hoặc truyền immutable values"]
+    G --> H["Restore or pass immutable values"]
     H --> E
 ```
 
-**Điểm quan trọng:** Truyền context không phải là truyền nguyên thread, cũng không phải giữ một `Observation.Scope` đang mở rồi đóng ở thread khác. Cần mang **giá trị cần thiết** sang boundary mới và thiết lập vòng đời tại nơi tác vụ thực sự chạy.
+**Key point:** Propagating context does not mean passing the thread itself, nor keeping an `Observation.Scope` open and closing it on another thread. You must carry the **needed values** across the new boundary and manage the lifecycle where the task actually executes.
 
-## 2. Phân biệt các loại context
+## 2. Distinguishing Different Kinds of Context
 
-| Loại | Thường chứa gì? | Cách đi qua async boundary |
+| Type | What It Typically Holds | How It Crosses Async Boundaries |
 | --- | --- | --- |
-| **Reactor `Context`** | Dữ liệu gắn với subscription: request marker, observation reference, metadata pipeline | `contextWrite` / `deferContextual`; khi sang executor ngoài Reactor, lấy giá trị rồi truyền rõ |
-| **Java `ThreadLocal`** | Giá trị hiện hành trên một thread, như ambient context | Micrometer Context Propagation hoặc wrapper capture/restore |
-| **MDC** | Trường logging gắn với thread | Accessor/bridge logging tương thích; không giả định tự lan truyền |
-| **Micrometer `Observation`** | Vòng đời một thao tác và quan hệ parent/child | Tạo child với parent đúng; mở scope trên thread chạy tác vụ và stop ở terminal |
-| **`Observation.Scope`** | Đưa một observation vào current scope của thread trong khoảng `openScope()` → `close()` | Code đồng bộ trong khoảng scope có thể truy cập current observation; không được mở ở A rồi đóng ở B |
-| **Micrometer Context Propagation** | Cơ chế bridge giữa ThreadLocal accessors và context carriers | Có thể capture/restore những ThreadLocal đã đăng ký theo hợp đồng |
-| **Spring SecurityContext** | Authentication và authorization context | Cơ chế chuyên biệt Spring Security như delegating executor; không tự copy tùy tiện |
-| **Transaction context** | Transaction/resource gắn với thread hoặc execution context của framework | Mở transaction mới trong tác vụ nền khi cần; không bê connection/EntityManager đang mở sang thread khác |
-| **Business context** | Tenant, locale, correlation, version, actor reference | Immutable record/value object, truyền tường minh và xác thực lại quyền |
+| **Reactor `Context`** | Subscription-bound data: request marker, observation reference, pipeline metadata | `contextWrite` / `deferContextual`; when handing off to a non-Reactor executor, read values and pass explicitly |
+| **Java `ThreadLocal`** | Value bound to the current thread as ambient context | Micrometer Context Propagation or capture/restore wrapper |
+| **MDC** | Logging fields bound to the thread | Compatible logging accessor/bridge; never assume automatic propagation |
+| **Micrometer `Observation`** | Lifecycle of an operation and parent/child linkage | Create child with the right parent; open scope on the task thread and stop at terminal |
+| **`Observation.Scope`** | Binds an observation as current on the thread between `openScope()` → `close()` | Synchronous code inside the scope sees current observation; never open on A and close on B |
+| **Micrometer Context Propagation** | Bridge between ThreadLocal accessors and context carriers | Can capture/restore registered ThreadLocals per contract |
+| **Spring SecurityContext** | Authentication and authorization context | Dedicated Spring Security mechanisms such as delegating executors; do not copy arbitrarily |
+| **Transaction context** | Transaction/resource bound to the thread or framework execution context | Start a new transaction inside the background task when needed; never move an open connection/EntityManager across threads |
+| **Business context** | Tenant, locale, correlation, versions, actor reference | Immutable record/value object, passed explicitly with re-validated permissions |
 
-Không phải mọi thứ có tên “context” đều có cùng semantics. Một `request_id` có thể truyền bằng record; một transaction đang mở không thể coi như một chuỗi để sao chép; một Observation object có thể làm parent nhưng không tự biến thành active ThreadLocal ở worker.
+Not everything named "context" shares the same semantics. A `request_id` can be passed in a record; an open transaction cannot be copied like a string; an `Observation` object can serve as a parent without automatically becoming an active `ThreadLocal` on a worker.
 
-### Ba câu hỏi trước khi truyền
+### Three Questions Before Propagating
 
-1. **Tác vụ cần dữ liệu nào?** Chỉ request ID/tenant/version hay còn cần authentication và quyền?
-2. **Tác vụ sống bao lâu?** Kết thúc trước HTTP response hay có thể chạy sau khi request đã đóng?
-3. **Thư viện đọc context bằng cách nào?** Nhận tham số tường minh, đọc Reactor Context, hay tìm ThreadLocal/MDC hiện hành?
+1. **Which data does the task actually need?** Only request ID/tenant/versions, or also authentication and permissions?
+2. **How long does the task live?** Does it finish before the HTTP response, or can it run after the request closes?
+3. **How does the target library read context?** Explicit parameters, Reactor Context, or current `ThreadLocal`/MDC?
 
-Chọn cơ chế theo ba câu hỏi này, không chọn một giải pháp propagation rồi áp cho mọi loại dữ liệu.
+Choose the mechanism based on these three questions rather than forcing one propagation tool onto every kind of data.
 
-## 3. Reactor Context không tự truyền sang executor tùy ý
+## 3. Reactor Context Does Not Automatically Flow Into Arbitrary Executors
 
-Reactor Context đi theo subscription trong chuỗi reactive tương thích. Khi code đang ở `deferContextual`, ta có thể đọc context rồi **chuyển các giá trị cần thiết thành biến bất biến** trước khi gửi công việc tới executor.
+Reactor Context follows the subscription along a compatible reactive chain. Inside `deferContextual`, you can read the context and **turn the needed values into immutable variables** before submitting work to an executor.
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -86,8 +86,8 @@ private static final Object REQUEST_CONTEXT_KEY = new Object();
 Mono<String> result = Mono.deferContextual(ctx -> {
     RequestContext request = ctx.get(REQUEST_CONTEXT_KEY);
 
-    // RequestContext được capture rõ ràng trong lambda.
-    // Công việc blocking không cần đọc Reactor Context.
+    // RequestContext is captured explicitly by the lambda.
+    // The blocking work does not need to read Reactor Context.
     return Mono.fromCallable(() -> legacyService.process(request))
             .subscribeOn(Schedulers.boundedElastic());
 }).contextWrite(ctx -> ctx.put(
@@ -95,17 +95,17 @@ Mono<String> result = Mono.deferContextual(ctx -> {
         new RequestContext("req-42", "tenant-demo", "rag-v3")));
 ```
 
-Trong ví dụ, `deferContextual` chạy theo subscription và lấy một immutable record. Lambda của `fromCallable` mang record đó sang worker thread. Đây là **truyền dữ liệu nghiệp vụ tường minh**; nó không tự khôi phục MDC, SecurityContext hoặc active Observation cho thư viện đồng bộ.
+In this example, `deferContextual` runs per subscription and extracts an immutable record. The `fromCallable` lambda carries that record onto the worker thread. This is **explicit business context passing**; it does not automatically restore MDC, `SecurityContext`, or an active `Observation` for synchronous libraries.
 
-### Khi nào cần Context Propagation?
+### When Is Context Propagation Needed?
 
-Nếu thư viện ở worker chỉ đọc `ThreadLocal` (ví dụ instrumentation dùng current Observation), cần một bridge capture/restore tương thích. Nếu service nhận được `RequestContext` qua tham số, không cần ép dữ liệu đó vào ThreadLocal chỉ để “có context”.
+If a library on the worker reads only `ThreadLocal` (such as instrumentation checking the current Observation), you need a compatible capture/restore bridge. If a service accepts `RequestContext` as a method parameter, do not force that data into a `ThreadLocal` just for the sake of "having context".
 
-Đối với một chuỗi thuần Reactor, `publishOn`/`subscribeOn` thường giữ Reactor Context theo subscriber; khi chuyển sang `ExecutorService.execute(...)` hoặc `CompletableFuture.supplyAsync(...)`, đừng giả định executor tự hiểu Reactor Context.
+For a pure Reactor chain, `publishOn`/`subscribeOn` preserve Reactor Context per subscriber; when crossing into `ExecutorService.execute(...)` or `CompletableFuture.supplyAsync(...)`, never assume the executor understands Reactor Context.
 
-## 4. Truyền immutable business context trước
+## 4. Pass Immutable Business Context First
 
-Một record nhỏ thường là hợp đồng tốt nhất giữa request và background task:
+A small record is often the cleanest contract between a request and a background task:
 
 ```java
 import java.time.Instant;
@@ -129,40 +129,40 @@ public record AiTaskContext(
         Objects.requireNonNull(requestedAt);
         if (requestId.isBlank() || tenantId.isBlank()) {
             throw new IllegalArgumentException(
-                    "requestId và tenantId không được rỗng");
+                    "requestId and tenantId must not be blank");
         }
     }
 }
 ```
 
-Tác vụ nền có thể dùng record để:
+The background task can use this record to:
 
-- Giới hạn truy vấn vào đúng tenant đã được xác thực.
-- Ghi rõ corpus/index, prompt và model version dùng khi tạo câu trả lời.
-- Liên kết log/audit với request gốc mà không cần giữ servlet request.
-- Tái lập evaluation hoặc phân tích regression sau này.
+- Scope queries strictly to the authenticated tenant.
+- Record the exact corpus/index, prompt, and model versions used to produce the answer.
+- Link logs/audits back to the original request without retaining the servlet request.
+- Reproduce evaluations or analyze regressions later.
 
-**Không đưa toàn bộ `HttpServletRequest`, request body nhạy cảm, `SecurityContext` nguyên trạng hoặc object mutable dùng chung vào record chỉ để truyền tiện.** Chỉ giữ dữ liệu tối thiểu, được phép lưu và cần thiết cho tác vụ.
+**Never dump the entire `HttpServletRequest`, sensitive request bodies, raw `SecurityContext`, or shared mutable objects into a record for convenience.** Keep only the minimal, permitted data needed by the task.
 
-### Correlation không thay authorization
+### Correlation Does Not Replace Authorization
 
-`tenantId` hoặc `actorReference` trong record là dữ liệu để truy vết, không tự chứng minh người gọi còn quyền thực hiện công việc. Với tác vụ chạy trễ hoặc được queue lại:
+`tenantId` or `actorReference` in a record is traceability metadata—it does not prove the caller still has permission to perform the work. For delayed or queued tasks:
 
-1. Xác định tác vụ có chạy theo **quyền tại thời điểm gửi** hay **quyền tại thời điểm thực thi**.
-2. Dùng service identity/authorization policy phù hợp.
-3. Xác minh tenant và phạm vi dữ liệu ở tầng truy cập dữ liệu.
-4. Không dùng một request ID do client tự khai làm căn cứ quyền.
+1. Decide whether the task runs under **submission-time permissions** or **execution-time permissions**.
+2. Use an appropriate service identity or authorization policy.
+3. Enforce tenant and data scoping at the data-access layer.
+4. Never trust a client-supplied request ID as authorization proof.
 
-## 5. Micrometer Context Propagation: capture và restore ThreadLocal
+## 5. Micrometer Context Propagation: Capture and Restore ThreadLocals
 
-Micrometer Context Propagation cung cấp registry cho các accessor và snapshot để chuyển những giá trị **đã đăng ký** giữa các context carrier. Với một executor thuần, quy trình khái niệm:
+Micrometer Context Propagation provides a registry for accessors and snapshots to move **registered** values across context carriers. With a plain executor, the conceptual flow is:
 
-1. Trên thread gửi việc, capture snapshot từ các ThreadLocals có accessor.
-2. Gửi một Runnable đã được bọc hoặc tự restore snapshot ở worker.
-3. Chạy task trong scope đã restore.
-4. Đóng scope trong `finally` để khôi phục trạng thái thread trước đó.
+1. On the submitting thread, capture a snapshot from `ThreadLocal`s that have accessors.
+2. Submit a wrapped `Runnable`, or restore the snapshot inside the worker.
+3. Run the task inside the restored scope.
+4. Close the scope in `finally` to restore the thread's prior state.
 
-Ví dụ đăng ký một accessor cho correlation ID. API cụ thể cần khớp phiên bản thư viện `io.micrometer:context-propagation`:
+Example registering an accessor for a correlation ID (exact APIs must match your `io.micrometer:context-propagation` version):
 
 ```java
 import io.micrometer.context.ContextRegistry;
@@ -214,9 +214,9 @@ public final class RequestCorrelation {
 }
 ```
 
-Accessor cần được đăng ký **một lần lúc bootstrap**, không đăng ký lại trên mỗi request. Nếu ứng dụng đã có accessor do framework/instrumentation cung cấp cho observation, tracing hoặc logging, hãy dùng accessor tương ứng; tránh đăng ký trùng cùng key với semantics khác.
+Register accessors **once at bootstrap**, not per request. If your framework/instrumentation already provides accessors for observations, tracing, or logging, use those instead of registering a duplicate under the same key with different semantics.
 
-### Capture snapshot và chạy một task
+### Capturing a Snapshot and Running a Task
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -229,7 +229,7 @@ public final class ContextAwareSubmitter {
             ContextSnapshotFactory.builder().build();
 
     public void submit(ExecutorService executor, Runnable task) {
-        // Gọi tại thread đang có các ThreadLocal cần truyền.
+        // Call on the thread holding the ThreadLocals to propagate.
         ContextSnapshot snapshot = snapshotFactory.captureAll();
 
         executor.execute(() -> {
@@ -237,25 +237,25 @@ public final class ContextAwareSubmitter {
                          snapshot.setThreadLocals()) {
                 task.run();
             }
-            // Scope.close() khôi phục/xóa giá trị trên worker thread.
+            // Scope.close() restores/clears values on the worker thread.
         });
     }
 }
 ```
 
-`captureAll()` chỉ capture các giá trị có accessor đã đăng ký và đang hiện diện tại **thời điểm capture**. Nó không đọc Reactor Context một cách thần kỳ nếu các giá trị chỉ nằm trong Reactor Context và chưa được bridge sang ThreadLocal.
+`captureAll()` captures only values with registered accessors that are present **at capture time**. It does not magically read Reactor Context if values exist only in Reactor Context and have not been bridged to `ThreadLocal`.
 
-### Vì sao phải đóng Scope?
+### Why Must the Scope Be Closed?
 
-Thread pool tái sử dụng worker. Nếu request A đặt `REQUEST_ID=req-A` mà không restore/clear, task B chạy sau có thể đọc nhầm `req-A`. Đây là lỗi rò ngữ cảnh và có thể nghiêm trọng nếu dữ liệu tenant/auth cũng bị xử lý sai.
+Thread pools reuse workers. If request A sets `REQUEST_ID=req-A` without restoring/clearing it, task B running next on the same worker may mistakenly read `req-A`. This is a context leak and can become severe if tenant/auth data is mishandled.
 
-`ContextSnapshot.Scope` dùng try-with-resources để khôi phục trạng thái trước đó khi task kết thúc, kể cả khi task ném exception. Không giữ scope mở sau khi task trả về hoặc truyền scope object sang một thread khác.
+`ContextSnapshot.Scope` uses try-with-resources to restore the previous thread state when the task finishes, even if an exception is thrown. Never keep a scope open after the task returns or pass the scope object to another thread.
 
-**Giới hạn:** Snapshot chỉ là ảnh chụp của context được đăng ký. Nếu một tác vụ nền chạy lâu và cần thông tin mới về quyền, trạng thái tenant hoặc cấu hình, phải truy vấn/xác thực lại theo policy; snapshot cũ không phải nguồn sự thật vĩnh viễn.
+**Limitation:** A snapshot is a point-in-time capture of registered context. If a long-running background task needs up-to-date permissions, tenant status, or configuration, re-query/re-validate per policy; an old snapshot is not a permanent source of truth.
 
-## 6. Dùng TaskDecorator cho Spring TaskExecutor và @Async
+## 6. Using `TaskDecorator` for Spring `TaskExecutor` and `@Async`
 
-Spring Framework có `TaskDecorator` để bọc Runnable trước khi executor thực thi. Đây là một điểm tích hợp phù hợp cho `ThreadPoolTaskExecutor` khi muốn capture context từ thread submit và restore trên worker.
+Spring Framework provides `TaskDecorator` to wrap a `Runnable` before the executor runs it. This is a clean integration point for `ThreadPoolTaskExecutor` to capture context on the submitting thread and restore it on the worker.
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -286,7 +286,7 @@ public class BackgroundExecutorConfiguration {
         executor.setThreadNamePrefix("ai-background-");
 
         TaskDecorator decorator = task -> {
-            // decorate được gọi ở đường submit; capture context hiện tại.
+            // decorate runs on the submitting thread; capture current context.
             ContextSnapshot snapshot = snapshotFactory.captureAll();
             return () -> {
                 try (ContextSnapshot.Scope ignored =
@@ -301,9 +301,9 @@ public class BackgroundExecutorConfiguration {
 }
 ```
 
-Đoạn mã là cấu hình minh họa. Cần bảo đảm accessor đã đăng ký trước khi task được gửi; nếu chỉ dùng Micrometer/Spring Boot auto-configuration, hãy xác nhận context propagation module và version thực tế. `TaskDecorator` không tự tạo accessors cho mọi ThreadLocal.
+This snippet is illustrative configuration. Ensure accessors are registered before tasks are submitted; if relying on Micrometer/Spring Boot auto-configuration, verify your actual context-propagation module and versions. `TaskDecorator` does not invent accessors for arbitrary `ThreadLocal`s.
 
-Sử dụng với `@Async`:
+Usage with `@Async`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -318,9 +318,9 @@ public class PolicyAuditService {
             AiTaskContext context,
             String resultReference) {
 
-        // Business context được truyền tường minh qua tham số.
-        // MDC/Observation ThreadLocals được decorator restore nếu
-        // các accessor tương ứng đã được cấu hình.
+        // Business context is passed explicitly via parameter.
+        // MDC/Observation ThreadLocals are restored by the decorator if
+        // matching accessors are configured.
         auditRepository.save(
                 context.requestId(),
                 context.tenantId(),
@@ -330,17 +330,17 @@ public class PolicyAuditService {
 }
 ```
 
-Để `@Async` hoạt động, ứng dụng phải bật async processing (ví dụ `@EnableAsync`) và gọi method qua Spring proxy. Gọi một method async khác bằng `this.recordAsync(...)` trong cùng bean thường không đi qua proxy nên không tạo async boundary như mong đợi.
+For `@Async` to take effect, async processing must be enabled (e.g., `@EnableAsync`) and the method must be called through the Spring proxy. Calling another async method via `this.recordAsync(...)` inside the same bean bypasses the proxy and will not create the expected async boundary.
 
-### Khi TaskDecorator chưa đủ
+### When `TaskDecorator` Is Not Enough
 
-Một decorator capture tại thời điểm task được submit là phù hợp với task được gửi từ thread đã có context. Nhưng nếu một stage của `CompletableFuture` hoàn thành trên worker không có context rồi mới submit stage kế tiếp, decorator có thể capture **một context rỗng**. Với chuỗi nhiều bước, hãy capture snapshot ở boundary ban đầu và dùng nó tường minh cho các stage cần cùng context, hoặc dùng executor đã được bọc đúng contract.
+A decorator capturing at submission time works well when submitted from a thread holding the context. However, if a `CompletableFuture` stage finishes on a context-free worker and then submits the next stage, the decorator may capture **an empty context**. For multi-stage pipelines, capture the snapshot once at the origin boundary and apply it explicitly to stages needing the same context, or use an executor wrapped according to that contract.
 
-## 7. CompletableFuture: mỗi async stage là một boundary
+## 7. `CompletableFuture`: Every Async Stage Is a Boundary
 
-`CompletableFuture.supplyAsync(...)` có thể chạy trên common ForkJoinPool nếu không truyền executor. Các stage `thenApplyAsync`/`thenComposeAsync` cũng có thể chuyển thread. Không được giả định chúng mang ThreadLocal từ request ban đầu.
+`CompletableFuture.supplyAsync(...)` runs on the common `ForkJoinPool` if no executor is passed. Stages like `thenApplyAsync`/`thenComposeAsync` can also switch threads. Never assume they retain `ThreadLocal`s from the original request.
 
-Ví dụ capture một snapshot và restore trong task:
+Example capturing a snapshot once and restoring it inside the task:
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -361,7 +361,7 @@ public final class AsyncModelAudit {
     }
 
     public CompletableFuture<String> auditAsync(String answerId) {
-        // Capture một lần tại boundary đang có context đúng.
+        // Capture once at a boundary holding the right context.
         ContextSnapshot snapshot = snapshotFactory.captureAll();
 
         return CompletableFuture.supplyAsync(() -> {
@@ -374,9 +374,9 @@ public final class AsyncModelAudit {
 }
 ```
 
-### Các stage nối tiếp
+### Chained Stages
 
-Nếu cần context trong nhiều async stages, mỗi callback phải chạy dưới snapshot phù hợp:
+If multiple async stages need context, each callback must execute under an appropriate snapshot:
 
 ```java
 ContextSnapshot snapshot = snapshotFactory.captureAll();
@@ -390,15 +390,15 @@ CompletableFuture<Result> future =
                 executor);
 ```
 
-Ở đây hai helper phải **tự restore và close** snapshot trong từng callback, hoặc executor được bọc để làm việc đó. Không giữ một `Scope` duy nhất bao quanh cả chuỗi future: các callback có thể chạy ở thread khác nhau và thời điểm khác nhau.
+Here both helpers must **individually restore and close** the snapshot inside each callback, or the executor itself must wrap every task. Never hold a single `Scope` open across the entire future chain: callbacks can execute on different threads at different times.
 
-### Callback không Async có semantics khác
+### Non-Async Callbacks Have Different Semantics
 
-`thenApply` không chỉ định executor; callback có thể chạy trên thread hoàn thành stage trước hoặc ngay thread gọi nếu future đã hoàn tất. Vì vậy, nếu callback phụ thuộc ThreadLocal, không nên dựa vào “nó chắc chắn chạy trên worker đã có context”. Dùng stage async với executor có propagation rõ hoặc truyền context như tham số.
+`thenApply` does not take an executor; the callback may run on whichever thread completed the previous stage or directly on the calling thread if the future was already complete. Therefore, if a callback depends on `ThreadLocal`, never rely on "it will surely run on the context-carrying worker." Use an async stage with a propagating executor or pass context as a parameter.
 
-## 8. Từ Reactor Context sang executor ngoài Reactor
+## 8. From Reactor Context to a Non-Reactor Executor
 
-Đây là ranh giới dễ bị hiểu nhầm. Reactor Context có thể chứa `AiTaskContext` và một parent observation. Khi vào `deferContextual`, hãy đọc các giá trị và truyền rõ sang task:
+This boundary is easy to misunderstand. Reactor Context may hold `AiTaskContext` and a parent observation. Inside `deferContextual`, read those values and pass them explicitly to the task:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -421,9 +421,9 @@ Mono<AuditResult> audit = Mono.deferContextual(ctx -> {
         .put(PARENT_OBSERVATION_KEY, parentObservation));
 ```
 
-`AiTaskContext` được truyền như tham số. `parent` được truyền tường minh để tạo child Observation trong worker; nó **không phải ThreadLocal Scope**. Ví dụ giả định parent còn sống đủ lâu theo lifecycle của pipeline.
+`AiTaskContext` is passed as an argument. `parent` is passed explicitly so the worker can create a child `Observation`; it is **not a `ThreadLocal` Scope**. This example assumes `parent` remains valid for the pipeline's lifecycle.
 
-Một helper đồng bộ:
+A synchronous helper:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -454,83 +454,83 @@ AuditResult runAuditWithObservation(
 }
 ```
 
-Scope được mở và đóng **trên cùng worker thread**. Child observation bắt đầu/dừng trong cùng tác vụ đồng bộ. Nếu tác vụ trả về một publisher khác, không được stop ngay khi chỉ tạo publisher; cần đặt lifecycle quanh subscription/terminal của publisher ấy.
+The scope is opened and closed **on the same worker thread**. The child observation starts and stops around the synchronous task. If the task instead returns another publisher, do not stop immediately when creating the publisher; wrap the lifecycle around that publisher's subscription/termination.
 
-### Khi không cần ThreadLocal
+### When ThreadLocal Is Unnecessary
 
-Nếu tất cả code downstream nhận `AiTaskContext` bằng tham số, có thể chỉ cần Reactor Context → tham số immutable. Không cần capture/restore ThreadLocal chỉ để mang request ID. Điều này giảm coupling với thread và làm unit test dễ hơn.
+If all downstream code receives `AiTaskContext` via parameters, Reactor Context → immutable parameter may be all you need. Avoid capturing/restoring `ThreadLocal` just to carry a request ID. This reduces thread coupling and simplifies unit tests.
 
-## 9. Observation của tác vụ nền và tuổi thọ parent
+## 9. Background Task Observations and Parent Lifetimes
 
-Một request HTTP có thể khởi chạy tác vụ nền chạy thêm 20 phút. Nếu giữ request Observation scope mở cho đến khi background task kết thúc:
+An HTTP request might launch a background task that runs for 20 minutes. Keeping the request's `Observation` scope open until the background task finishes causes serious problems:
 
-- HTTP request bị coi là chưa kết thúc dù response đã trả.
-- Span duration bị kéo dài sai semantics.
-- Scope có thể rò qua thread hoặc callback.
-- Một queue retry sau vài phút có thể cố khôi phục context đã hết vòng đời nghiệp vụ.
+- The HTTP request appears unfinished long after the response was sent.
+- Span durations are semantically inflated.
+- Scopes can leak across threads or callbacks.
+- A queue retry minutes later might try to resurrect a context whose business lifecycle has ended.
 
-Hãy quyết định một trong hai mô hình:
+Choose explicitly between two models:
 
-| Mô hình | Dùng khi | Cách biểu diễn |
+| Model | When to Use | How to Represent |
 | --- | --- | --- |
-| **Child operation trong cùng request** | Công việc thực sự là phần của response và request chờ nó hoàn tất | Child Observation/span thuộc parent; parent sống đến khi pipeline hoàn tất |
-| **Detached background job** | API trả nhanh, job chạy độc lập/queue/retry sau đó | Tạo job ID và observation riêng; giữ correlation reference. Dùng span link nếu tracing backend/API hỗ trợ và semantics phù hợp |
+| **Child operation within the same request** | Work is genuinely part of the response and the request awaits it | Child Observation/span under the parent; parent lives until pipeline finishes |
+| **Detached background job** | API responds quickly; job runs independently / queued / retried later | Create a separate job ID and observation; keep correlation references. Use span links if supported by tracing API/backend and semantically appropriate |
 
-Không mặc định một tác vụ detached phải là child span còn sống dưới request đã kết thúc. Trong mô hình queue, thường hữu ích hơn khi tạo trace/span cho job, mang `request_id` làm correlation metadata và liên kết parent theo cơ chế tracing hỗ trợ.
+Do not assume a detached task must be a live child span under an already-finished request. In queued architectures, it is usually better to create a trace/span for the job, carry `request_id` as correlation metadata, and link back to the parent using whatever linking mechanism your tracing backend supports.
 
-**Observation object và span context không phải cùng một thứ:** Nếu chỉ cần liên kết một trace đã kết thúc, có thể cần lưu context/trace identifiers theo tracing API thay vì giữ nguyên object Observation đang active. Hãy theo contract của bridge Micrometer Tracing/OpenTelemetry đang dùng.
+**`Observation` object vs. span context:** To link to a trace that has already finished, you may need to persist tracing context/trace identifiers via your tracing API rather than keeping an active `Observation` object alive. Follow the contract of your Micrometer Tracing/OpenTelemetry bridge.
 
-## 10. Spring Security, transaction và request scope cần cơ chế riêng
+## 10. Spring Security, Transactions, and Request Scope Need Dedicated Mechanisms
 
-Không phải mọi context đều nên đưa vào `ContextSnapshot` chung.
+Not every context belongs in a generic `ContextSnapshot`.
 
 ### SecurityContext
 
-Nếu tác vụ cần chạy với danh tính bảo mật của caller, Spring Security cung cấp các wrapper như `DelegatingSecurityContextExecutor` hoặc `DelegatingSecurityContextAsyncTaskExecutor` tùy loại executor và phiên bản. Dùng cơ chế này theo chính sách của ứng dụng thay vì tự sao chép `SecurityContextHolder` bằng một ThreadLocal accessor tùy tiện.
+If a task must run under the caller's security identity, Spring Security provides wrappers such as `DelegatingSecurityContextExecutor` or `DelegatingSecurityContextAsyncTaskExecutor` depending on executor type and version. Follow these mechanisms per application policy rather than copying `SecurityContextHolder` via an ad-hoc `ThreadLocal` accessor.
 
-Phải quyết định:
+Decide explicitly:
 
-- Công việc chạy theo **quyền caller** hay **service account**?
-- Quyền có được kiểm tra lại lúc job thực thi không?
-- Job có được phép tiếp tục sau khi user logout hoặc quyền bị thu hồi không?
-- Audit có ghi actor reference và policy version không?
+- Should the work execute under **caller permissions** or a **service account**?
+- Should permissions be re-checked when the job actually runs?
+- Should the job continue if the user logs out or permissions are revoked?
+- Does the audit log record the actor reference and policy version?
 
-Correlation ID/tenant ID không phải authorization. Đừng đưa token bearer hoặc secret vào MDC, trace attributes hay task payload chỉ để tiện debug.
+A correlation ID or tenant ID is not authorization. Never place bearer tokens or secrets into MDC, trace attributes, or task payloads just for debugging convenience.
 
-### Transaction và persistence context
+### Transactions and Persistence Contexts
 
-Transaction thường gắn với thread/execution context do transaction manager quản lý. Không capture một `EntityManager`, JDBC Connection hoặc transaction đang mở rồi dùng ở worker thread khác. Nếu tác vụ nền cần ghi database:
+Transactions are typically bound to thread/execution context managed by the transaction manager. Never capture an open `EntityManager`, JDBC `Connection`, or transaction and reuse it on another worker thread. If a background task writes to the database:
 
-1. Truyền ID/command/value object.
-2. Mở transaction mới trong method được gọi trên worker (ví dụ method `@Transactional` qua Spring proxy).
-3. Đọc lại entity trong transaction của worker.
-4. Thiết kế idempotency/retry vì background task có thể chạy nhiều lần.
+1. Pass IDs, commands, or value objects.
+2. Open a fresh transaction inside the method executed on the worker (e.g., a `@Transactional` method invoked through a Spring proxy).
+3. Re-load entities inside the worker's transaction.
+4. Design for idempotency/retries since background tasks may execute more than once.
 
-### Servlet request/session attributes
+### Servlet Request/Session Attributes
 
-Không giữ `HttpServletRequest`, `HttpServletResponse`, session mutable hoặc request-scoped bean sau khi HTTP request kết thúc. Copy những trường được phép như locale, tenant reference, request ID vào immutable context; nếu cần dữ liệu mới, truy vấn qua service có quyền.
+Never retain `HttpServletRequest`, `HttpServletResponse`, mutable sessions, or request-scoped beans past the end of the HTTP request. Copy permitted fields such as locale, tenant reference, and request ID into an immutable context; if fresh data is required, query through an authorized service.
 
-## 11. Spring AI: truyền context cho RAG và tool calls nền
+## 11. Spring AI: Passing Context to Background RAG and Tool Calls
 
-Một pipeline có thể cần background tasks để:
+A pipeline may use background tasks to:
 
-- Ghi evaluation result sau khi stream hoàn tất.
-- Tạo audit record từ final context manifest.
-- Chạy một bộ judge offline sau khi user nhận response.
-- Tính cost/reconcile usage sau khi provider billing xuất hiện.
-- Lập chỉ mục lại hoặc tạo embedding theo batch.
+- Persist evaluation results after streaming finishes.
+- Create audit records from the final context manifest.
+- Run an offline judge after the user receives the response.
+- Calculate costs / reconcile usage once provider billing arrives.
+- Re-index or generate embeddings in batches.
 
-Các tác vụ này có semantics khác nhau:
+These tasks have distinct semantics:
 
-| Tác vụ | Context cần | Điều không nên truyền |
+| Task | Context Needed | What Not to Pass |
 | --- | --- | --- |
-| Evaluation sau response | Request/case ID, corpus/prompt/model version, final evidence reference, answer reference | Toàn bộ HTTP request hoặc active Scope |
-| Billing reconciliation | Provider request ID, attempt IDs, usage source, pricing version | Chỉ output tokens của attempt cuối nếu có retry |
-| Background indexing | Tenant scope, document reference, index version, actor/job identity | EntityManager/transaction của request |
-| Tool execution | Tool call ID, tenant, allowlisted arguments, policy reference | Raw authentication token trong log |
-| Async judge | Dataset/case ID, answer/evidence snapshot, rubric/judge version | Dữ liệu nhạy cảm không cần cho chấm |
+| Post-response evaluation | Request/case ID, corpus/prompt/model versions, final evidence ref, answer ref | Full HTTP request or active Scope |
+| Billing reconciliation | Provider request ID, attempt IDs, usage source, pricing version | Only the last attempt's output tokens when retries occurred |
+| Background indexing | Tenant scope, document reference, index version, actor/job identity | Request's EntityManager/transaction |
+| Tool execution | Tool call ID, tenant, allowlisted arguments, policy reference | Raw authentication token in logs |
+| Async judge | Dataset/case ID, answer/evidence snapshot, rubric/judge version | Unnecessary sensitive user data |
 
-### Ví dụ service audit nhận context rõ ràng
+### Example Audit Service Taking Explicit Context
 
 ```java
 public record EvaluationJob(
@@ -549,35 +549,35 @@ public interface EvaluationJobService {
 }
 ```
 
-Một message queue có thể lưu `EvaluationJob` và worker đọc lại khi chạy. Job có thể sống lâu hơn request; dùng `jobId` để retry/idempotency và `requestId` để correlation. Kiểm tra lại quyền truy cập vào evidence manifest khi worker thực thi, đặc biệt nếu dữ liệu có thể bị xóa hoặc quyền thay đổi.
+A message queue can persist `EvaluationJob` and workers read it upon execution. The job can outlive the request; use `jobId` for retries/idempotency and `requestId` for correlation. Re-verify access permissions to the evidence manifest when the worker executes, especially if data may have been deleted or permissions changed.
 
-### Không để background evaluation làm sai latency người dùng
+### Do Not Let Background Evaluation Distort User Latency
 
-Nếu evaluation chạy sau response, không cộng duration của judge vào `user_response_latency`. Ghi:
+If evaluation runs after the response, never add judge duration into `user_response_latency`. Record separately:
 
-- `request_latency` cho response path.
-- `background_evaluation_duration` cho job.
-- `evaluation_queue_wait` cho thời gian chờ queue.
-- `evaluation_status` và `judge_version`.
+- `request_latency` for the response path.
+- `background_evaluation_duration` for the job.
+- `evaluation_queue_wait` for queue wait time.
+- `evaluation_status` and `judge_version`.
 
-Nếu evaluation đồng bộ và người dùng phải chờ kết quả, khi đó mới đưa nó vào end-to-end response path theo đúng contract.
+Only include evaluation in the end-to-end response path if it runs synchronously and the user must wait for its result per contract.
 
-## 12. Cleanup, thread reuse, cancellation và exception
+## 12. Cleanup, Thread Reuse, Cancellation, and Exceptions
 
-Context propagation đúng không chỉ là “giá trị có mặt ở worker”. Nó còn phải **được dọn đúng lúc**.
+Proper context propagation is not just "values are present on the worker." They must also be **cleaned up on time**.
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Situation | Risk | How to Handle |
 | --- | --- | --- |
-| Task kết thúc bình thường | ThreadLocal còn sót sang task sau | Đóng `ContextSnapshot.Scope` trong try-with-resources |
-| Task ném exception | Cleanup không chạy nếu chỉ đặt ở cuối thân hàm | Dùng `finally`/try-with-resources |
-| Task bị cancel trước khi bắt đầu | Snapshot đã capture nhưng task không chạy | Không mở scope trước khi task chạy; giải phóng tài nguyên gắn với queue nếu cần |
-| Task bị interrupt khi chạy | Code bỏ qua interrupt hoặc scope không đóng | `finally` luôn chạy; tôn trọng interrupt |
-| Worker tái sử dụng | Context của A lẫn vào B | Test hai task liên tiếp trên cùng single-thread executor |
-| Task retry | Dùng snapshot cũ sau khi quyền/context đã đổi | Revalidate business/security context theo policy |
-| Async job sống lâu | Giữ request payload hoặc Observation scope quá lâu | Lưu job context nhỏ, tạo observation mới cho mỗi attempt |
-| Exporter/telemetry lỗi | Làm task nghiệp vụ thất bại ngoài ý muốn | Cách ly lỗi telemetry, có fallback/log an toàn |
+| Task finishes normally | `ThreadLocal` leaks into the next task | Close `ContextSnapshot.Scope` in try-with-resources |
+| Task throws exception | Cleanup skipped if placed only at method end | Use `finally` / try-with-resources |
+| Task cancelled before starting | Snapshot captured, yet task never runs | Do not open scope before task executes; release queued resources if any |
+| Task interrupted while running | Code ignores interrupt or leaks scope | `finally` always runs; respect interruption |
+| Worker reused | A's context leaks into B | Test two consecutive tasks on the same single-thread executor |
+| Task retried | Stale snapshot used after permissions/context changed | Re-validate business/security context per policy |
+| Long-lived async job | Retains large request payload or Observation scope too long | Store small job context; create a fresh observation per attempt |
+| Exporter/telemetry failure | Unintentionally fails business task | Isolate telemetry errors with safe fallback/logging |
 
-### Helper chạy task trong snapshot
+### Helper to Run a Task Under a Snapshot
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -598,11 +598,11 @@ public final class SnapshotTask {
 }
 ```
 
-Đoạn helper không capture snapshot; caller phải capture ở đúng boundary và chỉ chia sẻ snapshot theo contract của thư viện. Mỗi lần chạy task tạo scope riêng, và scope đóng trên worker thread.
+This helper does not capture the snapshot; the caller must capture at the right boundary and share the snapshot only per library contract. Each task execution creates its own scope and closes it on the worker thread.
 
-## 13. Kiểm thử context propagation với executor thật
+## 13. Testing Context Propagation with a Real Executor
 
-Một test quan trọng dùng **single-thread executor** để bảo đảm hai tác vụ lần lượt dùng lại cùng worker. Test chứng minh snapshot khôi phục giá trị cho task A và không rò sang task B.
+An essential test uses a **single-thread executor** to guarantee two sequential tasks reuse the exact same worker. It proves the snapshot restores values for task A and never leaks them to task B.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -639,7 +639,7 @@ class ExecutorContextPropagationTest {
             }).get();
             assertEquals("req-A", capturedValue);
 
-            // Cùng worker thread: sau scope, không còn req-A.
+            // Same worker thread: after scope closes, req-A is gone.
             String leakedValue = executor.submit(
                     RequestCorrelation::current).get();
             assertNull(leakedValue);
@@ -651,9 +651,9 @@ class ExecutorContextPropagationTest {
 }
 ```
 
-Đây là ví dụ minh họa API Micrometer Context Propagation; trong test suite thực, đăng ký accessor **một lần** ở setup dùng chung để tránh trùng key khi chạy nhiều test. Nếu có các accessor khác (MDC/Observation), test riêng từng loại và xác nhận trạng thái trước/sau task.
+This illustrates the Micrometer Context Propagation API; in a real test suite, register accessors **once** in shared test setup to avoid key collisions across tests. If other accessors exist (MDC/Observation), test each individually and verify state before and after task execution.
 
-### Kiểm thử Reactor Context và executor boundary
+### Testing Reactor Context and Executor Boundary
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -693,43 +693,43 @@ class ReactorToExecutorContextTest {
 }
 ```
 
-Test này **không cần** Micrometer ContextSnapshot: nó chứng minh cách lấy value từ Reactor Context và truyền tường minh qua lambda sang một executor. Trong production, dùng adapter async phù hợp và quản lý vòng đời executor qua Spring; không block event loop.
+This test **does not require** Micrometer `ContextSnapshot`: it demonstrates reading a value from Reactor Context and passing it explicitly via lambda to an executor. In production, use an appropriate async adapter and manage executor lifecycles via Spring; never block the event loop.
 
-### Test bổ sung nên có
+### Additional Tests Worth Having
 
-| Ca | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Hai request A/B đồng thời | Không trộn tenant, request ID hoặc parent Observation |
-| Task ném exception | ThreadLocal được restore/clear |
-| Task bị cancel/interrupted | Scope và tài nguyên được cleanup |
-| `@Async` qua proxy | TaskDecorator thực sự được gọi |
-| CompletableFuture chain nhiều stage | Context có ở từng async callback cần thiết |
-| Executor ngoài Spring | Wrapper snapshot hoạt động và thread không rò |
-| Reactor `publishOn` | Reactor Context còn; active Observation được bridge đúng |
-| Retry | Mỗi attempt có ID/Observation riêng và correlation đúng |
-| Detached job | Không giữ request Scope; job có trace/correlation riêng |
-| Security context | Quyền được truyền/kiểm tra theo policy chuyên biệt |
+| Two concurrent requests A/B | Never mix tenant, request ID, or parent Observation |
+| Task throws exception | `ThreadLocal` restored/cleared |
+| Task cancelled/interrupted | Scope and resources cleaned up |
+| `@Async` via proxy | `TaskDecorator` is actually invoked |
+| Multi-stage `CompletableFuture` chain | Context present in every required async callback |
+| Non-Spring executor | Snapshot wrapper works and thread does not leak |
+| Reactor `publishOn` | Reactor Context intact; active Observation bridged properly |
+| Retries | Each attempt has its own ID/Observation and proper correlation |
+| Detached job | Does not hold request Scope; job has separate trace/correlation |
+| Security context | Permissions propagated/checked per dedicated policy |
 
-## 14. Metrics và traces cho công việc nền
+## 14. Metrics and Traces for Background Work
 
-Một request có thể kết thúc nhanh nhưng job evaluation chạy thêm 5 giây. Dashboard cần tách hai lifecycle:
+A request may finish quickly while an evaluation job runs for another 5 seconds. Dashboards must separate the two lifecycles:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `background_job_submitted_total` | Số job được gửi |
-| `background_job_started_total` | Số job bắt đầu chạy |
-| `background_job_completed_total` | Số job hoàn tất |
-| `background_job_failed_total` | Số job lỗi |
-| `background_job_cancelled_total` | Số job bị hủy |
-| `background_queue_wait` | Từ submit đến start |
-| `background_execution_duration` | Từ start đến terminal |
-| `context_propagation_missing_total` | Số task thiếu context bắt buộc theo contract |
-| `evaluation_cost` | Chi phí judge/model/tool nếu có usage đáng tin |
-| `usage_coverage` | Tỷ lệ attempts có usage final |
+| `background_job_submitted_total` | Number of jobs submitted |
+| `background_job_started_total` | Number of jobs started |
+| `background_job_completed_total` | Number of jobs completed |
+| `background_job_failed_total` | Number of jobs failed |
+| `background_job_cancelled_total` | Number of jobs cancelled |
+| `background_queue_wait` | From submit to start |
+| `background_execution_duration` | From start to terminal |
+| `context_propagation_missing_total` | Tasks missing mandatory context per contract |
+| `evaluation_cost` | Judge/model/tool cost when reliable usage is available |
+| `usage_coverage` | Ratio of attempts with final usage |
 
-Tên metric trên là do ứng dụng định nghĩa. Dùng tags có cardinality thấp như `job_type`, `outcome`, nhóm executor hoặc pipeline version. Không gắn `request_id`, `job_id`, raw tenant ID, prompt hoặc document ID làm metric labels.
+These metric names are application-defined. Use low-cardinality tags such as `job_type`, `outcome`, executor group, or pipeline version. Never use `request_id`, `job_id`, raw tenant ID, prompts, or document IDs as metric labels.
 
-### Trace mẫu
+### Sample Trace
 
 ```text
 HTTP request span
@@ -738,85 +738,85 @@ HTTP request span
     model stream
   response sent
 
-background evaluation job span (tác vụ detached)
+background evaluation job span (detached task)
   queue wait
   load evidence manifest
   judge call attempt
   persist score
 ```
 
-Nếu background job được thiết kế là phần đồng bộ của request, có thể là child span trong trace gốc. Nếu detached, cân nhắc trace riêng và liên kết correlation/parent context theo tracing backend hỗ trợ. Không kéo dài span HTTP chỉ để chờ job đã được tách ra.
+If a background job is designed as a synchronous part of the request, it can be a child span in the root trace. If detached, consider a separate trace linked via correlation/parent context as supported by your tracing backend. Never stretch the HTTP span just to wait for an already-detached job.
 
-### Liên kết với quality evaluation
+### Linking with Quality Evaluation
 
-Job nền cần lưu đủ version để score không bị gắn nhầm:
+Background jobs must retain enough version metadata so scores are never misattributed:
 
-- `dataset_version` và `case_id`.
-- `corpus_version`/`index_version` cùng evidence manifest.
-- `prompt_version`, `model_version`, `pipeline_version`.
-- `judge_version`, `rubric_version`.
-- `request_id`, `job_id`, `attempt_number` và trace reference.
-- Token usage, usage state, pricing version và cost nếu được xác nhận.
+- `dataset_version` and `case_id`.
+- `corpus_version`/`index_version` plus evidence manifest.
+- `prompt_version`, `model_version`, and `pipeline_version`.
+- `judge_version` and `rubric_version`.
+- `request_id`, `job_id`, `attempt_number`, and trace reference.
+- Token usage, usage state, pricing version, and verified cost.
 
-Nếu background judge chạy sau khi corpus đã đổi, nó vẫn phải chấm **snapshot evidence đã dùng trong request gốc**, hoặc ghi rõ đang chấm theo corpus mới. Không truy vấn lại “cùng câu hỏi” trên corpus hiện tại rồi giả vờ đó là bằng chứng của câu trả lời cũ.
+If a background judge runs after the corpus has changed, it must still score the **evidence snapshot actually used in the original request**, or explicitly note that it is evaluating against the new corpus. Never re-query "the same question" against the current corpus and pretend that was the evidence for the old answer.
 
-## 15. Các lỗi thường gặp và cách khoanh vùng
+## 15. Common Pitfalls and How to Isolate Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Log worker thiếu request ID | ThreadLocal không được capture/restore hoặc không có accessor | Kiểm tra accessor, snapshot và task boundary |
-| Reactor Context có key nhưng thư viện báo current Observation null | Carrier có dữ liệu nhưng chưa restore active scope | Kiểm tra bridge Micrometer/Reactor và scope trên callback |
-| Parent span sai hoặc thành root | Snapshot capture sai thời điểm hoặc parent lifecycle không phù hợp | Kiểm tra trace hierarchy và parent reference |
-| Tenant của task B giống task A | ThreadLocal leak hoặc state mutable dùng chung | Dùng immutable context, close scope và test thread reuse |
-| `@Async` không có propagation | Method không qua proxy, executor khác bean hoặc decorator không được gắn | Kiểm tra invocation/proxy và đúng executor qualifier |
-| Stage `thenApply` thiếu context | Callback chạy trên thread hoàn thành trước đó | Dùng tham số explicit hoặc async stage với wrapper |
-| Background transaction lỗi | Đang dùng transaction/resource từ request thread | Mở transaction mới trong worker |
-| Job chạy sau logout nhưng vẫn dùng quyền cũ | Security snapshot sống quá lâu | Revalidate quyền hoặc chạy theo service identity |
-| Số spans tăng sau retry | Đếm attempts như requests | Tách request ID và attempt ID |
-| Cost/job thiếu | Provider usage không final hoặc một attempt mất metadata | Ghi usage state, reconcile billing |
-| Evaluation không tái lập | Không lưu evidence/prompt/model/judge version | Gắn provenance và manifest reference |
+| Worker logs lack request ID | `ThreadLocal` not captured/restored or missing accessor | Inspect accessor, snapshot, and task boundary |
+| Reactor Context has key, yet library reports null current Observation | Carrier holds data, but active scope was not restored | Check Micrometer/Reactor bridge and callback scope |
+| Wrong parent span or became root | Snapshot captured at wrong time or parent lifecycle mismatch | Check trace hierarchy and parent reference |
+| Task B sees Task A's tenant | `ThreadLocal` leak or shared mutable state | Use immutable context, close scopes, test thread reuse |
+| `@Async` has no propagation | Call bypassed proxy, wrong executor bean, or missing decorator | Verify proxy invocation and `@Async` executor qualifier |
+| `thenApply` stage lacks context | Callback ran on previous stage's thread | Pass explicit parameters or use async stage with wrapper |
+| Background transaction error | Reused transaction/resource from request thread | Open a new transaction inside the worker |
+| Job runs after logout with stale permissions | Security snapshot lived too long | Re-validate permissions or run under service identity |
+| Span count jumps after retry | Attempts counted as requests | Separate `request_id` and `attempt_id` |
+| Missing job cost | Provider usage not final or one attempt lost metadata | Record usage state; reconcile with billing |
+| Unreproducible evaluation | Missing evidence/prompt/model/judge versions | Attach provenance and manifest references |
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Một ứng dụng Spring AI nhận request `req-77` từ tenant `tenant-A`. Pipeline tìm tài liệu và tạo câu trả lời. Sau khi trả HTTP response, ứng dụng gửi hai tác vụ:
+A Spring AI application receives request `req-77` from tenant `tenant-A`. The pipeline retrieves documents and generates an answer. After returning the HTTP response, it dispatches two tasks:
 
-1. `auditAnswer` chạy bằng `ThreadPoolTaskExecutor` để ghi manifest và model version.
-2. `judgeAnswer` chạy qua `CompletableFuture` trên một executor khác để đánh giá groundedness.
+1. `auditAnswer` runs on `ThreadPoolTaskExecutor` to persist the manifest and model version.
+2. `judgeAnswer` runs via `CompletableFuture` on another executor to evaluate groundedness.
 
-Đội phát triển quan sát:
+The development team observes:
 
-| Tình huống | Kết quả |
+| Scenario | Observation |
 | --- | --- |
-| A | `auditAnswer` ghi đúng `request_id`, nhưng span không có parent |
-| B | `judgeAnswer` không thấy MDC request ID và không thấy current Observation |
-| C | Task B sau đó đọc nhầm tenant từ task trước trên cùng worker |
-| D | Một transaction JPA đang mở ở HTTP thread được đưa vào task nền và phát sinh lỗi |
-| E | Model call retry hai lần; báo cáo chỉ tính usage attempt cuối |
+| A | `auditAnswer` records the right `request_id`, yet its span has no parent |
+| B | `judgeAnswer` sees neither the MDC request ID nor the current Observation |
+| C | A subsequent task B reads the wrong tenant from a prior task on the same worker |
+| D | An open JPA transaction from the HTTP thread is passed into a background task and fails |
+| E | The model call retries twice; the report counts only the final attempt's usage |
 
-**Yêu cầu:**
+**Questions:**
 
-1. Với A, vì sao correlation đúng nhưng parent span vẫn có thể sai? Cần kiểm tra những gì?
-2. Với B, phân biệt việc thiếu MDC với thiếu Reactor Context/active Observation. Cần propagation nào?
-3. Với C, mô tả cách ngăn thread-local leak và một test xác nhận.
-4. Với D, nên truyền gì vào task và mở transaction ở đâu?
-5. Với E, cần lưu những ID/trạng thái nào để tính usage/cost không thiếu hoặc cộng trùng?
-6. Nếu `judgeAnswer` là job detached, có nên giữ HTTP Observation Scope đến khi job xong không?
+1. For A, why can correlation be right while the parent span is still wrong? What should you inspect?
+2. For B, distinguish missing MDC from missing Reactor Context / active Observation. Which propagation is required?
+3. For C, describe how to prevent `ThreadLocal` leaks and write a test to confirm it.
+4. For D, what should be passed into the task and where should the transaction be opened?
+5. For E, which IDs/states must be stored so usage/cost are neither under- nor double-counted?
+6. If `judgeAnswer` is a detached job, should the HTTP `Observation` Scope be kept open until the job completes?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. `request_id` có thể đã được truyền bằng record hoặc tham số, nhưng parent Observation chưa được gắn vào child. Kiểm tra snapshot capture, accessor, thời điểm parent, explicit `parentObservation`, trace exporter và parentSpanId.
-2. MDC là context logging; Reactor Context là carrier theo subscription; active Observation có thể dựa vào ThreadLocal. Dùng accessor/bridge phù hợp cho MDC/Observation, hoặc truyền dữ liệu nghiệp vụ tường minh; không giả định một cách xử lý sẽ tự bao phủ tất cả.
-3. Bọc task bằng `ContextSnapshot.Scope` trong try-with-resources để restore trạng thái trước đó. Test bằng single-thread executor: task A thấy `req-A`, task B tiếp theo thấy `null`/giá trị nền đã định, không thấy `req-A`.
-4. Truyền ID/command/value object (ví dụ tenant và entity ID đã được xác thực), không truyền EntityManager/transaction đang mở. Worker mở transaction mới qua service method `@Transactional` được gọi qua Spring proxy.
-5. Lưu `request_id`, `call_id`, `attempt_number`, provider request ID nếu có, terminal outcome, usage state, final/partial snapshots và pricing version. Mỗi attempt có final usage riêng; không cộng cumulative snapshots trong cùng attempt và không bỏ các attempt đã tiêu token.
-6. Không. Job detached có lifecycle riêng; tạo observation/span cho job, giữ correlation reference hoặc link phù hợp. HTTP request/span kết thúc khi response path hoàn tất.
+1. `request_id` may have been passed explicitly via a record or parameter, while the parent Observation was not attached to the child. Inspect snapshot capture, accessors, parent lifetime, explicit `parentObservation`, trace exporter, and `parentSpanId`.
+2. MDC is logging context; Reactor Context is a subscription carrier; active Observation may rely on `ThreadLocal`. Use appropriate accessors/bridges for MDC/Observation, or pass business data explicitly; do not assume one mechanism automatically covers all three.
+3. Wrap tasks with `ContextSnapshot.Scope` in try-with-resources to restore prior thread state. Test with a single-thread executor: task A observes `req-A`, and the next task B observes `null`/default baseline, never `req-A`.
+4. Pass IDs/commands/value objects (e.g., validated tenant and entity IDs), never an open `EntityManager`/transaction. Open a new transaction on the worker via a `@Transactional` service method invoked through a Spring proxy.
+5. Record `request_id`, `call_id`, `attempt_number`, provider request ID if available, terminal outcome, usage state, final/partial snapshots, and pricing version. Each attempt has its own final usage; never sum cumulative snapshots within one attempt and never ignore attempts that consumed tokens.
+6. No. A detached job has its own lifecycle; create an observation/span for the job and retain a correlation reference or span link. The HTTP request/span ends when the response path finishes.
 
-## Ghi nhớ
+## Takeaways
 
-- **Executor không tự mang ThreadLocal:** chuyển thread cần truyền dữ liệu tường minh hoặc capture/restore những ThreadLocals đã đăng ký.
-- **Reactor Context khác ThreadLocal:** đọc giá trị ở `deferContextual`, rồi truyền immutable context vào executor; context carrier không tự làm active Observation trên worker.
-- **Micrometer ContextSnapshot cần accessor:** capture đúng thời điểm, restore trong worker và đóng Scope bằng try-with-resources để tránh rò trên thread pool.
-- **TaskDecorator hữu ích cho Spring @Async:** nhưng mọi async stage và executor boundary phải có propagation đúng; nested CompletableFuture có thể cần snapshot gốc.
-- **Observation Scope chỉ sống trong callback/thread:** tạo child với parent phù hợp, mở/đóng trên worker; job detached có lifecycle riêng.
-- **Security và transaction cần cơ chế chuyên biệt:** không bê request, token, EntityManager hoặc transaction đang mở sang thread khác.
-- **Đánh giá phải có provenance:** gắn request/job/attempt, corpus/prompt/model/judge version, evidence manifest, usage và cost để truy vết RAG và tái lập kết quả.
+- **Executors do not automatically carry `ThreadLocal`:** crossing threads requires explicit parameter passing or capturing/restoring registered `ThreadLocal`s.
+- **Reactor Context differs from `ThreadLocal`:** read values in `deferContextual`, then pass an immutable context to the executor; a context carrier does not automatically create an active Observation on a worker.
+- **Micrometer `ContextSnapshot` requires accessors:** capture at the right point, restore inside the worker, and close the `Scope` via try-with-resources to prevent leaks across pooled threads.
+- **`TaskDecorator` helps Spring `@Async`:** yet every async stage and executor boundary needs proper propagation; chained `CompletableFuture` stages may need the original snapshot explicitly.
+- **An `Observation.Scope` lives only within a single callback/thread:** create children with the right parent, open/close on the worker; detached jobs have independent lifecycles.
+- **Security and transactions require dedicated mechanisms:** never carry servlet requests, tokens, `EntityManager`s, or open transactions across threads.
+- **Evaluations require provenance:** attach request/job/attempt IDs, corpus/prompt/model/judge versions, evidence manifests, usage, and cost to trace RAG behavior and reproduce results.

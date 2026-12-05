@@ -1,12 +1,12 @@
-# Lookup một entry theo DN
+# Looking Up an Entry by DN
 
-Trong **Spring Data LDAP**, ứng dụng Java làm việc với dữ liệu người dùng, nhóm và cấu hình dưới dạng đối tượng, nhưng dữ liệu thật nằm trong **directory** gồm các LDAP entry tổ chức theo cây. Khi đã biết chính xác **Distinguished Name (DN)** của một entry, cách truy cập trực tiếp qua **`LdapTemplate.lookup(...)`** thường phù hợp hơn một truy vấn tìm kiếm theo thuộc tính: ta chỉ định đúng entry cần đọc và ánh xạ kết quả về kiểu Java mong muốn.
+In **Spring Data LDAP**, Java applications work with user, group, and configuration data as objects, while the actual data resides in a **directory** consisting of LDAP entries organized in a tree. When the exact **Distinguished Name (DN)** of an entry is already known, accessing it directly via **`LdapTemplate.lookup(...)`** is usually more appropriate than an attribute-based search query: you specify the exact entry to read and map the result to the desired Java type.
 
-Bài thuộc chương **LdapTemplate** này hướng dẫn cách đọc một LDAP entry theo DN: hiểu DN tương đối với base, xây DN an toàn, dùng `AttributesMapper` hoặc `ContextMapper`, đối chiếu với ánh xạ ODM và repository của Spring Data LDAP, xử lý trường hợp không tìm thấy, kiểm tra schema/`objectClass`, bảo vệ kết nối và viết kiểm thử với directory.
+This lesson in the **LdapTemplate** chapter guides you through reading an LDAP entry by DN: understanding DNs relative to the base, building DNs safely, using `AttributesMapper` or `ContextMapper`, comparing with Spring Data LDAP ODM mapping and repositories, handling not-found cases, checking schema/`objectClass`, securing connections, and writing directory tests.
 
-## 1. Lookup theo DN là gì?
+## 1. What Is a Lookup by DN?
 
-LDAP lưu dữ liệu theo **Directory Information Tree (DIT)**. Mỗi entry có một DN xác định tên và vị trí của nó trong cây ở thời điểm truy cập. Ví dụ:
+LDAP stores data in a **Directory Information Tree (DIT)**. Each entry has a DN that identifies its name and location in the tree at the time of access. For example:
 
 ```text
 dc=example,dc=org
@@ -19,20 +19,20 @@ dc=example,dc=org
         └── mail: an.nguyen@example.org
 ```
 
-DN đầy đủ của entry người dùng là:
+The full DN of the user entry is:
 
 ```text
 uid=u1001,ou=people,dc=example,dc=org
 ```
 
-Trong chuỗi đó:
+In that string:
 
-- **`uid=u1001`** là **Relative Distinguished Name (RDN)** của entry người dùng trong nhánh cha.
-- **`ou=people`** là RDN của entry tổ chức người dùng; **`dc=example,dc=org`** là các thành phần phía trên.
-- **DN** định danh entry thông qua đường dẫn phân cấp, không giống khóa chính độc lập với vị trí trong cơ sở dữ liệu quan hệ.
-- **`objectClass`** quyết định thuộc tính bắt buộc và được phép theo schema; `inetOrgPerson` kế thừa các lớp khác trong hệ phân cấp object class.
+- **`uid=u1001`** is the **Relative Distinguished Name (RDN)** of the user entry under its parent branch.
+- **`ou=people`** is the RDN of the people organizational unit entry; **`dc=example,dc=org`** are the components above it.
+- A **DN** identifies an entry by its hierarchical path, unlike a location-independent primary key in a relational database.
+- **`objectClass`** determines required and allowed attributes according to the schema; `inetOrgPerson` inherits from other classes in the object class hierarchy.
 
-Một entry tương ứng có thể được chuẩn bị trong directory thử nghiệm bằng LDIF:
+A corresponding entry can be prepared in a test directory using LDIF:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -46,13 +46,13 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Lời gọi **lookup theo DN** mang ý nghĩa: “Đọc entry đang có DN này và trả các thuộc tính của nó”. Nó **khác với tìm kiếm** “Tìm mọi entry có `uid=u1001`”, vì một thuộc tính không nhất thiết là duy nhất trên tất cả các nhánh LDAP. Nếu có hai entry ở hai OU khác nhau cùng `uid`, hai DN vẫn khác nhau và có thể được lookup riêng.
+A **lookup by DN** call means: "Read the entry currently at this DN and return its attributes." It **differs from a search** ("Find all entries with `uid=u1001`"), because an attribute is not necessarily unique across all LDAP branches. If two entries in two different OUs share the same `uid`, their two DNs remain distinct and can be looked up separately.
 
-> LDAP protocol không có thao tác mang tên `LOOKUP` riêng như một loại request chuẩn. `lookup` là API của JNDI/Spring LDAP; LDAP provider có thể thực hiện nó bằng thao tác đọc/tìm kiếm entry tại base DN. Không suy luận “một lời gọi lookup Java chắc chắn là đúng một gói tin LDAP” khi đo hiệu năng.
+> The LDAP protocol does not have a dedicated request type named `LOOKUP`. `lookup` is a JNDI/Spring LDAP API; the LDAP provider may execute it as a base-scoped read/search operation at that DN. Do not infer that "one Java lookup call is guaranteed to be exactly one LDAP packet" when measuring performance.
 
-## 2. Phân biệt DN đầy đủ và DN tương đối với LDAP base
+## 2. Distinguishing Full DNs from DNs Relative to the LDAP Base
 
-Trong Spring Boot, cấu hình kết nối Spring LDAP thường có dạng sau (giá trị chỉ để minh họa, không dùng trực tiếp cho môi trường thật):
+In Spring Boot, Spring LDAP connection configuration typically looks like the following (values are illustrative only; do not use directly in production):
 
 ```yaml
 spring:
@@ -63,29 +63,29 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-`spring.ldap.base` xác định **base DN** của `LdapContextSource`. Các thao tác qua `LdapTemplate` thường nhận **DN tương đối với base này**. Với ví dụ trên:
+`spring.ldap.base` specifies the **base DN** of `LdapContextSource`. Operations through `LdapTemplate` generally accept **DNs relative to this base**. With the example above:
 
-| Khái niệm | Giá trị |
+| Concept | Value |
 |---|---|
-| Base DN của context | `dc=example,dc=org` |
-| DN đầy đủ trên directory | `uid=u1001,ou=people,dc=example,dc=org` |
-| DN truyền vào `LdapTemplate.lookup` | `uid=u1001,ou=people` |
-| Nếu base DN đã là `ou=people,dc=example,dc=org` | DN tương đối chỉ còn `uid=u1001` |
+| Context base DN | `dc=example,dc=org` |
+| Full DN in the directory | `uid=u1001,ou=people,dc=example,dc=org` |
+| DN passed to `LdapTemplate.lookup` | `uid=u1001,ou=people` |
+| If base DN were already `ou=people,dc=example,dc=org` | Relative DN would be just `uid=u1001` |
 
-**Lỗi thường gặp:** gọi `lookup` bằng DN đã chứa `dc=example,dc=org` trong khi context cũng có base này. Tùy cách xây context, đường dẫn có thể bị ghép hậu tố hai lần và trả lỗi không tìm thấy. Trước khi sửa filter hoặc điều chỉnh repository, hãy kiểm tra rõ DN thực sự truyền tới `LdapTemplate` và base đang cấu hình.
+**Common mistake:** calling `lookup` with a DN that already includes `dc=example,dc=org` while the context also has this base configured. Depending on how the context is constructed, the suffix may be appended twice and return a not-found error. Before modifying filters or adjusting repositories, verify the exact DN passed to `LdapTemplate` and the configured base.
 
-Đối với entry **`ou=people`** nằm ngay dưới base, DN tương đối của nó chỉ là `ou=people`. Một entry là con của nhánh đó có thêm thành phần `uid=u1001` phía trước. Nếu đổi OU hoặc đổi RDN, DN mới cũng đổi; DN không nên bị xem là định danh nghiệp vụ bất biến của một người.
+For the **`ou=people`** entry directly under the base, its relative DN is simply `ou=people`. A child entry under that branch prepends `uid=u1001`. If the OU or RDN changes, the DN also changes; a DN should not be treated as an immutable business identifier for a person.
 
-## 3. Xây dựng DN với `LdapNameBuilder`
+## 3. Building DNs with `LdapNameBuilder`
 
-DN có cú pháp và quy tắc escape riêng (ví dụ dấu phẩy, dấu cộng, dấu bằng hoặc khoảng trắng ở vị trí đặc biệt). **Không ghép chuỗi DN từ đầu vào** như:
+DNs have their own syntax and escaping rules (for example, commas, plus signs, equals signs, or spaces in special positions). **Do not concatenate DNs from input strings** like:
 
 ```java
-// Không dùng khi uid đến từ dữ liệu bên ngoài.
+// Do not use when uid comes from external data.
 String dn = "uid=" + uid + ",ou=people";
 ```
 
-Thay vào đó, tạo DN bằng công cụ của Spring LDAP:
+Instead, construct DNs using Spring LDAP's builder:
 
 ```java
 import javax.naming.Name;
@@ -98,18 +98,18 @@ Name relativeDn = LdapNameBuilder
     .add("uid", uid)
     .build();
 
-// relativeDn biểu diễn uid=u1001,ou=people
+// relativeDn represents uid=u1001,ou=people
 ```
 
-`LdapNameBuilder` nhận thành phần RDN và tạo đối tượng `javax.naming.Name`, tránh diễn giải ký tự đặc biệt trong giá trị thành cấu trúc DN. **Escape đúng cú pháp không thay thế kiểm tra dữ liệu nghiệp vụ:** nếu chính sách ứng dụng chỉ cho phép UID theo mẫu nhất định, hãy kiểm tra UID trước khi tạo DN. Việc xây DN cũng khác với cách escape chuỗi dùng trong **LDAP search filter**.
+`LdapNameBuilder` accepts RDN components and produces a `javax.naming.Name`, preventing special characters in values from being interpreted as DN structure. **Proper syntax escaping does not replace business data validation:** if application policy only allows UIDs matching a certain pattern, validate the UID before building the DN. Building a DN also differs from escaping strings used in **LDAP search filters**.
 
-Nếu hệ thống nhận **DN đầy đủ** từ nơi khác, phải thống nhất liệu nó đã bao gồm base của context hay chưa; chỉ tách base sau khi xác minh DN thuộc cây được phép truy cập. Không tùy tiện dùng một DN do người dùng gửi lên để đọc mọi entry khác bên ngoài phạm vi được ủy quyền.
+If the system receives a **full DN** from elsewhere, establish clearly whether it already includes the context base; strip the base only after verifying that the DN belongs to an authorized subtree. Never allow a client-supplied DN to arbitrarily read entries outside the authorized scope.
 
-## 4. Lookup bằng `LdapTemplate` và `AttributesMapper`
+## 4. Lookup with `LdapTemplate` and `AttributesMapper`
 
-`LdapTemplate` là abstraction của **Spring LDAP** giúp ứng dụng dùng JNDI mà không phải tự quản lý từng `DirContext`. Với một DN đã biết, ta có thể gọi `lookup(Name, AttributesMapper<T>)`: hàm mapper nhận các thuộc tính LDAP (`javax.naming.directory.Attributes`) và tạo đối tượng Java.
+`LdapTemplate` is a **Spring LDAP** abstraction that lets applications use JNDI without manually managing each `DirContext`. With a known DN, you can call `lookup(Name, AttributesMapper<T>)`: the mapper function receives the LDAP attributes (`javax.naming.directory.Attributes`) and produces a Java object.
 
-Ví dụ sau minh họa một service tra cứu theo `uid` đã biết là RDN của người dùng dưới `ou=people`. Để dễ theo dõi dữ liệu, phần kết quả dùng một Java record (yêu cầu Java 16+).
+The following example illustrates a service looking up a user by a known `uid` RDN under `ou=people`. To keep the data model concise, the result uses a Java record (requires Java 16+).
 
 ```java
 import java.util.Optional;
@@ -164,19 +164,19 @@ public class PersonLookupService {
 }
 ```
 
-Điểm cần hiểu từ ví dụ:
+Key takeaways from the example:
 
-1. **`Name dn`** là DN tương đối với LDAP base đã cấu hình, không phải chỉ giá trị `uid`.
-2. **`lookup(dn, mapper)`** truy cập entry cụ thể và sử dụng mapper để tạo `PersonView`.
-3. **`AttributesMapper<T>`** chỉ nhận tập thuộc tính, thuận tiện cho dữ liệu đơn giản. Nếu cần biết DN thực của entry hoặc đọc các giá trị theo đặc tính của `DirContext`, cân nhắc `ContextMapper`.
-4. Hàm `readText` chỉ thích hợp với **thuộc tính text đơn trị** trong ví dụ. Một thuộc tính vắng mặt trả `null`; việc thiếu `cn`/`sn` ở entry `person` đúng schema là bất thường, nhưng `mail` có thể không tồn tại. Với dữ liệu binary hoặc đa trị, phải đọc và chuyển đổi kiểu theo schema.
-5. **`NameNotFoundException`** là tình huống không tìm thấy tên/entry trong context của thao tác. `Optional.empty()` là chính sách của service này; lỗi xác thực, thiếu quyền, kết nối hoặc schema không được biến thành “không có người dùng”.
+1. **`Name dn`** is the DN relative to the configured LDAP base, not just the `uid` value.
+2. **`lookup(dn, mapper)`** accesses the specific entry and uses the mapper to create `PersonView`.
+3. **`AttributesMapper<T>`** receives only the attribute set, which is convenient for simple data. If you need the entry's actual DN or `DirContext` features, consider `ContextMapper`.
+4. `readText` is only suitable for **single-valued text attributes** in this example. A missing attribute returns `null`; missing `cn`/`sn` on a schema-valid `person` entry is abnormal, whereas `mail` may be absent. For binary or multi-valued attributes, read and convert types according to the schema.
+5. **`NameNotFoundException`** indicates the name/entry was not found in the operation's context. Returning `Optional.empty()` is this service's policy; authentication, permission, connection, or schema errors must not be turned into "user not found".
 
-Để chạy thật, ứng dụng cần dependency Spring LDAP/Spring Data LDAP thích hợp, cấu hình `LdapContextSource` và `LdapTemplate` (có thể được Spring Boot cấu hình tự động khi điều kiện phù hợp), directory có dữ liệu, tài khoản bind hợp lệ và kết nối được bảo vệ.
+To run in practice, the application needs the appropriate Spring LDAP/Spring Data LDAP dependency, `LdapContextSource` and `LdapTemplate` configuration (which Spring Boot can auto-configure when conditions match), a populated directory, a valid bind account, and a secured connection.
 
-## 5. Lookup với `ContextMapper`: khi cần nhiều ngữ cảnh hơn
+## 5. Lookup with `ContextMapper`: When You Need More Context
 
-`ContextMapper<T>` nhận đối tượng context đại diện entry. Trong Spring LDAP, cách phổ biến là dùng `DirContextOperations` hoặc `DirContextAdapter` để lấy thuộc tính và DN.
+`ContextMapper<T>` receives a context object representing the entry. In Spring LDAP, the common approach is to use `DirContextOperations` or `DirContextAdapter` to retrieve both attributes and the DN.
 
 ```java
 import javax.naming.Name;
@@ -196,22 +196,22 @@ ContextMapper<PersonView> mapper = context -> {
 PersonView person = ldapTemplate.lookup(relativeDn, mapper);
 ```
 
-Ở đây, `relativeDn` là `Name` đã tạo ở phần trước. `DirContextOperations` còn có phương thức như `getDn()` để truy cập tên entry mà adapter quản lý. Context mapper hữu ích khi cần thao tác thuận tiện với thuộc tính đa trị, DN, hoặc dữ liệu LDAP phức tạp; `AttributesMapper` thường đủ nếu chỉ cần một vài giá trị đơn.
+Here, `relativeDn` is the `Name` created in the previous section. `DirContextOperations` also provides methods like `getDn()` to access the entry name managed by the adapter. Context mappers are useful when you need convenient access to multi-valued attributes, the DN, or complex LDAP data; `AttributesMapper` is usually sufficient when only a few simple values are needed.
 
-| Cách đọc | Đầu vào ánh xạ | Thích hợp khi | Lưu ý |
+| Read Approach | Mapper Input | Suitable When | Notes |
 |---|---|---|---|
-| `lookup(dn, AttributesMapper<T>)` | `Attributes` | Chuyển một số thuộc tính thành DTO đơn giản | Mapper không được truyền DN trực tiếp |
-| `lookup(dn, ContextMapper<T>)` | Context/adapter của entry | Cần DN và các tiện ích `DirContextOperations` | Cần hiểu kiểu context do Spring LDAP đưa vào |
-| ODM `findByDn(dn, Entity.class)` | Metadata annotation của entity | Muốn tái sử dụng `@Entry`, `@Attribute`, `@Id` | Entity, DN và schema phải khớp |
-| Spring Data LDAP repository `findById(dn)` | Repository và ODM | Muốn thao tác theo mô hình repository | `Id` vẫn là DN, không phải khóa chính SQL |
+| `lookup(dn, AttributesMapper<T>)` | `Attributes` | Converting a few attributes into a simple DTO | Mapper is not passed the DN directly |
+| `lookup(dn, ContextMapper<T>)` | Entry context/adapter | You need the DN and `DirContextOperations` helpers | Requires understanding the context type provided by Spring LDAP |
+| ODM `findByDn(dn, Entity.class)` | Entity annotation metadata | Reusing `@Entry`, `@Attribute`, `@Id` | Entity, DN, and schema must align |
+| Spring Data LDAP repository `findById(dn)` | Repository and ODM | Working in a repository model | `Id` is still a DN, not a SQL primary key |
 
-**Lưu ý về overload:** Java có thể không phân giải được một lambda trần khi nhiều overload đều nhận interface hàm. Hãy gán lambda vào biến có kiểu cụ thể `AttributesMapper<PersonView>` hoặc `ContextMapper<PersonView>` như hai ví dụ trên, để compiler chọn đúng phương thức.
+**Note on overloads:** Java may fail to resolve a bare lambda when multiple overloads accept functional interfaces. Assign the lambda to a typed variable such as `AttributesMapper<PersonView>` or `ContextMapper<PersonView>`, as shown in the two examples above, so the compiler selects the right overload.
 
-## 6. Lookup theo DN so với truy vấn LDAP filter
+## 6. Lookup by DN vs. LDAP Filter Search
 
-Một cách hiểu sai thường gặp là dùng `lookup("u1001", ...)` để “tìm theo UID”. Nhưng **lookup nhận DN**, không phải giá trị thuộc tính. Chỉ khi DN có RDN là `uid=u1001` và bạn biết chính xác nhánh `ou=people`, mới có thể xây ra DN để lookup.
+A common misconception is calling `lookup("u1001", ...)` to "find by UID". However, **lookup takes a DN**, not an attribute value. Only when the DN has `uid=u1001` as its RDN and you know the exact `ou=people` branch can you build the DN to look up.
 
-Nếu chỉ biết email, mã nhân viên hoặc UID nhưng **không biết OU/RDN chính xác**, cần tìm kiếm qua LDAP filter và một search base phù hợp:
+If you only know an email, employee ID, or UID without **knowing the exact OU/RDN**, search using an LDAP filter and an appropriate search base:
 
 ```java
 import java.util.List;
@@ -230,21 +230,21 @@ AttributesMapper<String> uidMapper =
 List<String> ids = ldapTemplate.search(ldapQuery, uidMapper);
 ```
 
-`LdapQueryBuilder` tạo và escape giá trị LDAP filter an toàn hơn việc nối chuỗi như `"(uid=" + userInput + ")"`. **Escape filter** dùng quy tắc khác với **escape RDN**; chọn đúng API cho đúng mục đích. Ngoài ra, search có thể trả **0, 1 hoặc nhiều entry**; nếu nghiệp vụ đòi duy nhất, phải kiểm tra số kết quả và xử lý trường hợp trùng, thay vì tự lấy phần tử đầu tiên.
+`LdapQueryBuilder` constructs and escapes LDAP filter values safely instead of concatenating strings like `"(uid=" + userInput + ")"`. **Filter escaping** follows different rules from **RDN escaping**; choose the right API for each purpose. Also, a search may return **0, 1, or many entries**; if business logic requires uniqueness, check the result count and handle duplicates rather than blindly taking the first element.
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Appropriate Choice | Reason |
 |---|---|---|
-| Biết đầy đủ DN của một entry | `lookup(dn, mapper)` | Truy cập đúng entry theo địa chỉ |
-| Biết UID và OU/RDN đã được quy ước cố định | Tạo DN bằng `LdapNameBuilder` rồi lookup | Không cần tìm trên nhiều nhánh |
-| Chỉ biết email hoặc UID, OU chưa rõ | `search(query, mapper)` | Cần tìm entry theo thuộc tính |
-| Muốn tìm nhiều người cùng phòng ban | `search` với base/scope và filter | Trả danh sách entry |
-| Muốn đọc entity ODM theo DN | `findByDn` hoặc repository `findById` | Tái sử dụng metadata ánh xạ Java |
+| Full DN of an entry is known | `lookup(dn, mapper)` | Accesses the exact entry by address |
+| UID and fixed OU/RDN convention are known | Build DN with `LdapNameBuilder` then lookup | No need to search across branches |
+| Only email or UID is known, OU is unknown | `search(query, mapper)` | Must find the entry by attribute |
+| Finding multiple people in a department | `search` with base/scope and filter | Returns a list of entries |
+| Reading an ODM entity by DN | `findByDn` or repository `findById` | Reuses Java mapping metadata |
 
-Không nên thực hiện chuỗi **search để lấy DN rồi lookup lại** nếu search đã trả đầy đủ các thuộc tính ứng dụng cần; lần lookup thứ hai có thể tăng độ trễ mà không thêm thông tin. Chỉ làm vậy khi có lý do rõ như cần thuộc tính khác hoặc cần xác minh entry tại một thời điểm sau đó.
+Avoid chaining **search to get the DN followed by another lookup** if the search already returns all the attributes the application needs; the second lookup adds latency without providing new information. Only do so when there is a clear reason, such as fetching different attributes or re-verifying the entry later.
 
-## 7. Kết hợp với Spring Data LDAP ODM và repository
+## 7. Combining with Spring Data LDAP ODM and Repositories
 
-`LdapTemplate.lookup` cho phép tự định nghĩa mapper tại chỗ. Nếu ứng dụng có nhiều thao tác CRUD trên cùng loại entry, có thể mô hình hóa entry bằng **Object–Directory Mapping (ODM)**:
+`LdapTemplate.lookup` lets you define a mapper inline. If the application performs many CRUD operations on the same entry type, you can model the entry with **Object–Directory Mapping (ODM)**:
 
 ```java
 import javax.naming.Name;
@@ -287,14 +287,14 @@ public class DirectoryPerson {
 }
 ```
 
-Khi có mapper ODM, API của `LdapTemplate` có thể ánh xạ trực tiếp entity theo DN:
+With ODM mapping in place, `LdapTemplate` can map an entity directly by DN:
 
 ```java
-// dn là javax.naming.Name, tương đối với context base.
+// dn is javax.naming.Name, relative to the context base.
 DirectoryPerson person = ldapTemplate.findByDn(dn, DirectoryPerson.class);
 ```
 
-Với **Spring Data LDAP repository**, có thể khai báo:
+With a **Spring Data LDAP repository**, you can declare:
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -304,91 +304,91 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Rồi truy cập bằng `repository.findById(dn)` theo API repository (thường trả `Optional<DirectoryPerson>`), với điều kiện repository đã được cấu hình, DN đúng và entry phù hợp với mapping.
+Then read via `repository.findById(dn)` according to the repository API (typically returning `Optional<DirectoryPerson>`), provided the repository is configured, the DN is valid, and the entry matches the mapping.
 
-Quan trọng là:
+Important points:
 
-- `@Id` của ODM dùng **DN kiểu `javax.naming.Name`**, không phải ID số của JPA.
-- `@Entry` cùng các `objectClasses` và `@Attribute` cung cấp thông tin ánh xạ, nhưng **schema và ACL của LDAP server** vẫn quyết định dữ liệu nào có thể đọc/ghi.
-- Lời gọi đọc entity qua ODM/repository thuận tiện cho mô hình đối tượng; `lookup` với mapper thủ công phù hợp khi chỉ cần một DTO nhỏ hoặc xử lý thuộc tính đặc biệt.
-- Đổi RDN/OU làm DN thay đổi; không mặc định rằng một lần `save` sẽ tự rename/move entry giống `UPDATE` trên bảng quan hệ.
+- ODM's `@Id` uses a **DN of type `javax.naming.Name`**, not a numeric JPA ID.
+- `@Entry` along with `objectClasses` and `@Attribute` provide mapping metadata, but the **LDAP server's schema and ACLs** still govern what data can be read or written.
+- Reading entities via ODM/repository is convenient for object models; `lookup` with a manual mapper fits well when you only need a small DTO or custom attribute handling.
+- Changing an RDN/OU changes the DN; do not assume a `save` call will automatically rename/move an entry like an `UPDATE` on a relational table.
 
-## 8. Xử lý lỗi và dữ liệu không đầy đủ
+## 8. Handling Errors and Incomplete Data
 
-Một lần lookup có thể thất bại vì nhiều lý do; **đừng gộp tất cả thành “không tìm thấy”**:
+A lookup can fail for many reasons; **do not collapse all of them into "not found"**:
 
-| Tình huống | Dấu hiệu/cơ chế | Hướng xử lý ở tầng ứng dụng |
+| Scenario | Symptom / Mechanism | Application-Layer Handling |
 |---|---|---|
-| Entry không tồn tại ở DN được chỉ định | `NameNotFoundException` sau khi Spring LDAP dịch ngoại lệ JNDI | Trả `Optional.empty()`/404 nếu đúng chính sách nghiệp vụ |
-| Base DN sai hoặc DN không khớp OU hiện tại | Thường biểu hiện không tìm thấy | Kiểm tra base và cách ghép DN, không tự mở rộng quyền search |
-| DN sai cú pháp | Lỗi tên/DN không hợp lệ | Validate đầu vào; tạo bằng `LdapNameBuilder` |
-| Tài khoản bind không được phép đọc | Lỗi quyền hoặc đôi khi thông tin bị che bởi chính sách server | Kiểm tra ACL/bind account; không xem lỗi quyền là entry chắc chắn không tồn tại |
-| Sai mật khẩu hoặc hết quyền xác thực | Lỗi authentication/bind | Xử lý lỗi hệ thống; bảo vệ credential, không retry vô hạn |
-| Máy chủ không kết nối được, timeout, lỗi TLS | Communication/timeout/SSL exception phù hợp | Báo lỗi phụ thuộc hệ thống, timeout và retry có giới hạn |
-| Thiếu thuộc tính bắt buộc trong DTO | Giá trị `null`, hoặc lỗi mapper nếu tự gọi `get()` trên thuộc tính vắng | Phân biệt dữ liệu tùy chọn với vi phạm giả định mapping |
-| Thuộc tính có nhiều giá trị | Một `Attribute` có thể chứa nhiều giá trị | Xử lý kiểu collection hoặc đọc toàn bộ giá trị; không mặc định chỉ một |
+| Entry does not exist at specified DN | `NameNotFoundException` after Spring LDAP translates JNDI exception | Return `Optional.empty()`/404 if consistent with business policy |
+| Wrong base DN or DN doesn't match current OU | Often manifests as not found | Check base and DN construction; do not broaden search permissions |
+| Invalid DN syntax | Invalid name/DN error | Validate input; build with `LdapNameBuilder` |
+| Bind account lacks read permission | Permission error, or sometimes hidden by server policy | Check ACLs/bind account; do not assume a permission error means the entry does not exist |
+| Wrong password or expired credentials | Authentication/bind error | Handle as system error; protect credentials, do not retry indefinitely |
+| Server unreachable, timeout, TLS failure | Appropriate communication/timeout/SSL exception | Report dependency error; configure timeouts and bounded retries |
+| Missing required attribute in DTO | `null` value, or mapper failure if calling `get()` on a missing attribute | Distinguish optional data from mapping assumption violations |
+| Multi-valued attribute | One `Attribute` may hold multiple values | Handle as a collection or read all values; do not assume single value |
 
-Ví dụ, `mail` có thể là thuộc tính tùy chọn. Thay vì yêu cầu luôn có mail, bạn có thể biểu diễn nó dưới dạng nullable/`Optional` trong model dịch vụ tùy cách thiết kế. Với các thuộc tính đa trị như `member` của entry nhóm, một lần `attrs.get("member").get()` chỉ lấy **một** giá trị; cần đọc danh sách qua `Attribute.getAll()` hoặc các tiện ích tương ứng, kiểm tra kiểu dữ liệu và đóng enumeration theo quy định JNDI.
+For example, `mail` may be an optional attribute. Instead of requiring `mail` to always exist, you can represent it as nullable/`Optional` in your service model depending on your design. For multi-valued attributes like `member` on a group entry, calling `attrs.get("member").get()` returns only **one** value; read the full list via `Attribute.getAll()` or corresponding helpers, check value types, and close the enumeration per JNDI conventions.
 
-Ngoài ra, **DN trỏ tới entry nhưng objectClass không đúng kỳ vọng** không đồng nghĩa với việc không có entry. Với mapper thủ công, bạn có thể cần đọc `objectClass` và kiểm tra loại entry trước khi xử lý. Với ODM, hãy kiểm tra metadata `@Entry` và schema của directory. Trường hợp một nhánh vừa chứa `person` vừa chứa `device`, lookup trực tiếp bằng DN chưa tự bảo đảm rằng entry là “người dùng hợp lệ”.
+In addition, **a DN pointing to an entry whose `objectClass` does not match expectations** is not the same as a missing entry. With a manual mapper, you may need to read `objectClass` and verify the entry type before processing. With ODM, verify `@Entry` metadata and the directory schema. If one branch contains both `person` and `device` entries, direct lookup by DN alone does not guarantee the entry is a "valid user".
 
-## 9. Bảo mật và hiệu năng khi lookup
+## 9. Security and Performance for Lookups
 
-**Lookup theo DN cũng cần kiểm soát bảo mật** dù không dùng LDAP filter:
+**Lookups by DN still require security controls** even without an LDAP filter:
 
-1. **Kết nối:** ưu tiên LDAPS hoặc StartTLS theo cấu hình hạ tầng, xác thực chứng chỉ máy chủ và đặt timeout phù hợp. Không tắt kiểm tra TLS để “cho lookup chạy được”.
-2. **Quyền bind:** tài khoản chỉ tra cứu nên có ACL chỉ đọc đối với nhánh và thuộc tính được phép. Không dùng tài khoản quản trị directory cho mọi request.
-3. **Đầu vào:** chuẩn hóa và kiểm tra UID/RDN theo quy tắc nghiệp vụ; dùng `LdapNameBuilder` để escape DN. Không để client quyết định DN bất kỳ nhằm đọc những OU không được phép.
-4. **Thông tin nhạy cảm:** không trả các thuộc tính nhạy cảm, secret hoặc hash mật khẩu từ API; tránh log nguyên DN/email nếu không cần. Không ghi password bind vào log hoặc source code.
-5. **Bảo vệ API:** phân quyền ở tầng ứng dụng trước khi đọc và trước khi trả thông tin. Quyền có thể đọc ở LDAP không đồng nghĩa mọi người dùng cuối đều được xem các thuộc tính đó.
+1. **Connections:** prefer LDAPS or StartTLS per infrastructure standards, validate the server certificate, and set appropriate timeouts. Never disable TLS checks just to "make lookup work".
+2. **Bind privileges:** read-only lookup accounts should have read-only ACLs scoped to permitted branches and attributes. Do not use a directory admin account for every request.
+3. **Input:** normalize and validate UIDs/RDNs per business rules; use `LdapNameBuilder` to escape DNs. Do not let clients supply arbitrary DNs to read unauthorized OUs.
+4. **Sensitive information:** do not return sensitive attributes, secrets, or password hashes from APIs; avoid logging full DNs/emails unnecessarily. Never log bind passwords or commit them to source code.
+5. **API authorization:** enforce authorization at the application layer before reading and before returning data. Being readable in LDAP does not mean every end user is allowed to view those attributes.
 
-**Về hiệu năng:** lookup theo DN tiết kiệm việc tìm một entry trong tập rộng khi đã biết đúng vị trí. Tuy nhiên thời gian vẫn chịu ảnh hưởng của RTT, số kết nối, bind/TLS, ACL, size của entry và số thuộc tính trả về. Với overload API hỗ trợ lựa chọn tên thuộc tính cần đọc, có thể giảm payload nếu chỉ cần `cn`/`mail`. Đo thời gian thực tế trước khi tối ưu; tránh suy ra mỗi lookup tương đương đúng một network round-trip trong mọi provider.
+**On performance:** looking up by DN avoids searching across a broad set when the exact location is known. Still, latency depends on RTT, connection count, bind/TLS overhead, ACL evaluation, entry size, and number of attributes returned. Using API overloads that select specific attribute names can reduce payload size if you only need `cn`/`mail`. Measure actual timings before optimizing; avoid assuming every lookup maps to exactly one network round-trip across all providers.
 
-Nếu ứng dụng xử lý một danh sách rất lớn các DN và lookup tuần tự từng entry, tổng số thao tác có thể tăng theo số entry. Cần đánh giá lại cách lấy dữ liệu, kích thước batch và đặc tính directory; không mặc định LDAP có khả năng `JOIN` hoặc lazy loading của JPA. Đừng cache thông tin danh tính/phân quyền vô hạn: phải xác định thời gian hết hạn và cách làm mới theo yêu cầu bảo mật.
+If the application processes a very large list of DNs and looks them up sequentially one by one, total operations grow linearly with entry count. Re-evaluate the data access pattern, batch size, and directory characteristics; do not assume LDAP supports `JOIN`s or JPA lazy loading. Never cache identity/authorization data indefinitely: define expiration times and refresh strategies per security requirements.
 
-## 10. Kiểm thử với directory thật hoặc directory dùng cho test
+## 10. Testing Against a Real or Test Directory
 
-Mock mapper có thể kiểm tra chuyển đổi `Attributes` → Java, nhưng **không kiểm tra được base DN, kết nối, ACL hoặc schema thực tế**. Vì vậy nên có kiểm thử tích hợp với LDAP directory test (ví dụ container/embedded directory có schema phù hợp), sử dụng dữ liệu LDIF cô lập.
+Mocking a mapper can verify `Attributes` → Java conversion, but **cannot test base DNs, connections, ACLs, or real schemas**. Therefore, write integration tests against a test LDAP directory (such as a container or embedded directory with matching schema) using isolated LDIF data.
 
-| Ca kiểm thử | Dữ liệu chuẩn bị | Kết quả kỳ vọng |
+| Test Case | Prepared Data | Expected Result |
 |---|---|---|
-| Lookup đúng DN | Entry `uid=u1001,ou=people,...` có `cn`, `sn`, `mail` | Trả đúng `PersonView` |
-| DN không có | `uid=missing,ou=people` | Service trả `Optional.empty()` cho lỗi không tìm thấy |
-| Sai base DN | Context base và DN cố tình bị ghép sai | Lỗi không tìm thấy/định vị sai được phát hiện |
-| Có ký tự đặc biệt ở RDN | Một entry thử nghiệm với giá trị UID phù hợp schema nhưng chứa ký tự cần escape | `LdapNameBuilder` tạo DN đọc đúng entry |
-| Entry thiếu `mail` | `inetOrgPerson` hợp lệ không có mail | Mapper xử lý `null` hoặc chính sách mặc định |
-| Entry có objectClass khác | DN trỏ tới nhóm hoặc thiết bị | Ứng dụng không gán nhầm thành người dùng |
-| Tài khoản thiếu quyền đọc | Bind với ACL giới hạn | Không lộ dữ liệu, lỗi được phân loại đúng |
-| LDAP timeout/mất kết nối | Server tạm không sẵn sàng trong môi trường test | Báo lỗi hệ thống, không trả nhầm 404 |
-| Entry đổi RDN/OU | Rename/move entry giữa hai lần đọc | DN cũ không còn trỏ entry mới; cơ chế định danh được kiểm chứng |
+| Lookup valid DN | Entry `uid=u1001,ou=people,...` with `cn`, `sn`, `mail` | Returns matching `PersonView` |
+| Missing DN | `uid=missing,ou=people` | Service returns `Optional.empty()` for not-found error |
+| Wrong base DN | Context base and DN intentionally mismatched | Not-found / mislocation error is detected |
+| Special characters in RDN | A test entry with a schema-valid UID containing characters needing escaping | `LdapNameBuilder` produces a DN that reads the entry properly |
+| Entry missing `mail` | Valid `inetOrgPerson` without mail | Mapper handles `null` or default policy |
+| Entry with different objectClass | DN points to a group or device | Application does not misclassify it as a user |
+| Bind account lacks read permission | Bind with restricted ACL | No data leaked; error categorized properly |
+| LDAP timeout / disconnect | Server temporarily unavailable in test environment | Reports system error, does not mistakenly return 404 |
+| Entry changes RDN/OU | Rename/move entry between two reads | Old DN no longer points to entry; identification mechanism verified |
 
-Khi đo hiệu năng, đặt timer ở tầng service để thấy thời gian `lookup` từ ứng dụng, đồng thời đối chiếu log/counter LDAP server nếu cần biết số thao tác giao thức thực. Số lần gọi `LdapTemplate.lookup` **không phải** số lượng search/bind/LDAP operation chính xác trong mọi tình huống.
+When measuring performance, place timers at the service layer to observe application-level `lookup` latency, and correlate with LDAP server logs/counters if you need the actual number of protocol operations. The number of `LdapTemplate.lookup` calls is **not** always the exact count of LDAP search/bind operations.
 
-### Một bài tập thực hành
+### A Practice Exercise
 
-Directory thử nghiệm có base `dc=example,dc=org`, hai entry:
+A test directory has base `dc=example,dc=org` and two entries:
 
 ```text
 uid=u1001,ou=people,dc=example,dc=org
 uid=u1001,ou=contractors,dc=example,dc=org
 ```
 
-Hãy xác định:
+Determine:
 
-1. DN tương đối cần truyền vào `lookup` cho từng entry.
-2. Vì sao chỉ truyền chuỗi `"u1001"` không đủ để lookup chính xác?
-3. Cần dùng lookup hay search nếu ứng dụng chỉ biết `uid=u1001` nhưng chưa biết người dùng ở OU nào?
-4. Khi `mail` không tồn tại, `AttributesMapper` có nên ném lỗi không? Tùy thuộc điều kiện nghiệp vụ nào?
-5. Nếu DN cũ ngừng truy cập được sau khi nhân viên chuyển OU, cần làm gì để tránh kết luận nhầm rằng tài khoản đã bị xóa?
+1. The relative DN to pass to `lookup` for each entry.
+2. Why passing just the string `"u1001"` is insufficient for an accurate lookup.
+3. Whether to use lookup or search if the application only knows `uid=u1001` and does not know which OU the user belongs to.
+4. When `mail` is absent, should `AttributesMapper` throw an exception? On what business conditions does this depend?
+5. If the old DN stops working after an employee moves OUs, what should you do to avoid falsely concluding that the account was deleted?
 
-**Gợi ý:** DN tương đối lần lượt là `uid=u1001,ou=people` và `uid=u1001,ou=contractors`. Chỉ biết UID thì chưa biết đường dẫn; cần search với base/scope/filter an toàn và xử lý khả năng có nhiều kết quả. Thuộc tính tùy chọn có thể vắng mặt. Khi entry chuyển OU, DN sẽ đổi; hãy tra cứu bằng khóa nghiệp vụ ổn định hoặc cập nhật liên kết DN thay vì dựa vào vị trí cũ.
+**Hint:** The relative DNs are `uid=u1001,ou=people` and `uid=u1001,ou=contractors`, respectively. Knowing only the UID does not tell you the path; use search with a safe base/scope/filter and handle multiple potential matches. Optional attributes may be absent. When an entry moves OUs, its DN changes; look it up by a stable business key or update the stored DN reference rather than relying on the old location.
 
-## 11. Tổng kết
+## 11. Summary
 
-- **`LdapTemplate.lookup(dn, mapper)`** đọc một entry đã biết DN, khác với `search` dùng LDAP filter để tìm theo thuộc tính.
-- DN truyền vào thường **tương đối với base của `LdapContextSource`**. Dùng `LdapNameBuilder` để xây RDN an toàn và không ghép DN từ chuỗi đầu vào.
-- `AttributesMapper` phù hợp ánh xạ thuộc tính thành DTO; `ContextMapper` hữu ích khi cần DN hoặc tiện ích của `DirContextOperations`. ODM/`LdapRepository` giúp quản lý entity trên mô hình repository.
-- Không nhầm **không tìm thấy entry** với lỗi quyền truy cập, mạng hoặc TLS. Luôn kiểm tra schema, `objectClass`, thuộc tính đa trị và quyền bind.
-- Một lần lookup đúng phải được xác minh với directory test, cả trường hợp thành công, thiếu thuộc tính, sai DN, đổi OU và lỗi kết nối.
+- **`LdapTemplate.lookup(dn, mapper)`** reads an entry with a known DN, unlike `search` which uses an LDAP filter to search by attributes.
+- The DN passed in is typically **relative to the `LdapContextSource` base**. Use `LdapNameBuilder` to construct RDNs safely and never concatenate DNs from input strings.
+- `AttributesMapper` fits mapping attributes to a DTO; `ContextMapper` is useful when you need the DN or `DirContextOperations` utilities. ODM/`LdapRepository` helps manage entities in a repository model.
+- Do not confuse **entry not found** with permission, network, or TLS errors. Always verify schema, `objectClass`, multi-valued attributes, and bind permissions.
+- A proper lookup should be verified against a test directory covering success, missing attributes, wrong DNs, OU changes, and connection errors.
 
-Nắm vững lookup theo DN giúp bạn chọn đúng điểm sử dụng `LdapTemplate` trong **Spring Data LDAP**: đọc chính xác một entry khi biết địa chỉ, ánh xạ nó sang Java object và giữ quyền truy cập an toàn, dự đoán được và có thể kiểm thử.
+Mastering DN lookups helps you pick the right place to use `LdapTemplate` in **Spring Data LDAP**: accurately reading an entry when its address is known, mapping it to a Java object, and keeping access secure, predictable, and testable.

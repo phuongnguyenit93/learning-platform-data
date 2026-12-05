@@ -1,38 +1,38 @@
-# Liên kết ứng dụng bằng cf bind-service và phân phối cấu hình qua VCAP_SERVICES
+# Binding Applications with cf bind-service and Distributing Configuration via VCAP_SERVICES
 
-Trong Cloud Foundry, ứng dụng không cần lưu trực tiếp password database hoặc token của từng dịch vụ trong source code. Người vận hành tạo service instance, liên kết instance với ứng dụng bằng lệnh `cf bind-service`, rồi Cloud Controller phối hợp với service broker để tạo binding. Broker trả thông tin credentials theo Open Service Broker API (OSB API); Cloud Foundry đưa dữ liệu binding vào môi trường chạy của ứng dụng thông qua biến `VCAP_SERVICES`.
+In Cloud Foundry, applications do not need to store database passwords or per-service tokens directly in source code. An operator creates a service instance, binds the instance to an application using `cf bind-service`, and Cloud Controller coordinates with the service broker to create the binding. The broker returns credentials per the Open Service Broker API (OSB API); Cloud Foundry injects the binding data into the application's runtime environment via the `VCAP_SERVICES` variable.
 
-Ứng dụng đọc `VCAP_SERVICES` khi khởi động hoặc khi nền tảng staging ứng dụng, lấy đúng credentials của binding và cấu hình kết nối tới backing service. Cách làm này tách thông tin truy cập khỏi mã nguồn, hỗ trợ triển khai nhiều môi trường và cho phép platform quản lý vòng đời binding.
+The application reads `VCAP_SERVICES` on startup or when the platform stages the application, retrieves the credentials for the binding, and configures connections to the backing service. This separates access secrets from source code, supports multi-environment deployments, and lets the platform manage the binding lifecycle.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, cần hiểu cả hai phía của luồng: broker xử lý request bind và trả credentials đúng hợp đồng; ứng dụng Cloud Foundry nhận dữ liệu qua `VCAP_SERVICES` và sử dụng an toàn. Bài học này hướng dẫn quy trình từ CLI tới ứng dụng Spring Boot, cách đọc cấu trúc biến môi trường, cập nhật sau bind/unbind và các lỗi thường gặp.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, it is important to understand both sides of the flow: the broker handles bind requests and returns contract-compliant credentials, while the Cloud Foundry application consumes the data via `VCAP_SERVICES` and uses it safely. This lesson walks through the workflow from CLI to a Spring Boot application, how to parse the environment variable structure, updates after bind/unbind, and common pitfalls.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `cf bind-service`, Cloud Controller và service broker.
-- Mô tả cách credentials từ response OSB API được phân phối qua `VCAP_SERVICES`.
-- Thực hiện bind, restage, kiểm tra environment và unbind một service instance.
-- Đọc cấu trúc JSON `VCAP_SERVICES` mà không phụ thuộc vị trí phần tử trong mảng.
-- Tích hợp credentials vào ứng dụng Spring Boot một cách có kiểm soát.
-- Phân biệt application binding với service key.
-- Bảo vệ credentials khỏi log, source code, image và endpoint quản trị.
-- Chẩn đoán lỗi binding, restage và kết nối tới backing service.
+- Explain the roles of `cf bind-service`, Cloud Controller, and the service broker.
+- Describe how credentials from an OSB API response are distributed via `VCAP_SERVICES`.
+- Bind, restage, inspect environment variables, and unbind a service instance.
+- Parse the `VCAP_SERVICES` JSON structure without relying on array element positions.
+- Integrate credentials into a Spring Boot application in a controlled way.
+- Distinguish an application binding from a service key.
+- Protect credentials from logs, source code, images, and management endpoints.
+- Diagnose binding, restage, and backing-service connection errors.
 
-## 1. Các thành phần trong luồng binding
+## 1. Components in the Binding Flow
 
-Giả sử ứng dụng `orders-api` cần truy cập một PostgreSQL service instance tên `orders-db`. Người vận hành đã tạo service instance từ catalog của broker. Khi chạy `cf bind-service`, Cloud Foundry điều phối việc tạo binding giữa ứng dụng và service instance.
+Suppose the `orders-api` application needs access to a PostgreSQL service instance named `orders-db`. An operator has already created the service instance from the broker's catalog. When running `cf bind-service`, Cloud Foundry orchestrates creating a binding between the application and the service instance.
 
-Các thành phần tham gia:
+Participating components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Cloud Foundry CLI (`cf`) | Gửi yêu cầu bind/unbind tới Cloud Controller. |
-| Cloud Controller | Quản lý application, service instance và service binding; gọi broker theo OSB API. |
-| Service broker | Xác minh request, tạo binding và credentials ở backing service. |
-| Backing service | PostgreSQL, Redis, RabbitMQ hoặc dịch vụ thực tế mà ứng dụng sử dụng. |
-| Staging/runtime | Cung cấp thông tin binding cho ứng dụng trong môi trường chạy. |
-| `VCAP_SERVICES` | Biến môi trường JSON chứa danh sách service binding và credentials tương ứng. |
+| Cloud Foundry CLI (`cf`) | Sends bind/unbind requests to Cloud Controller. |
+| Cloud Controller | Manages applications, service instances, and service bindings; calls the broker via the OSB API. |
+| Service broker | Validates requests, creates bindings and credentials in the backing service. |
+| Backing service | PostgreSQL, Redis, RabbitMQ, or the actual service used by the application. |
+| Staging/runtime | Delivers binding details to the application in its runtime environment. |
+| `VCAP_SERVICES` | JSON environment variable containing the list of service bindings and corresponding credentials. |
 
 ```mermaid
 sequenceDiagram
@@ -57,81 +57,81 @@ sequenceDiagram
     App->>App: Read credentials and connect to DB
 ```
 
-Cloud Controller quản lý binding và phân phối dữ liệu tới ứng dụng. Ứng dụng thường không gọi trực tiếp endpoint bind của broker và không tự tạo `binding_id` theo cách riêng. Broker nhận request có định danh do platform quản lý, tạo credentials và trả response theo OSB API.
+Cloud Controller manages bindings and delivers data to the application. Applications generally do not call the broker's bind endpoint directly and do not invent their own `binding_id`. The broker receives requests carrying platform-managed identifiers, creates credentials, and returns a response per the OSB API.
 
-## 2. Chuẩn bị service instance và ứng dụng
+## 2. Preparing the Service Instance and Application
 
-Trước khi bind, cần có một service instance đã được provision và một ứng dụng đã được push lên Cloud Foundry.
+Before binding, you need an already provisioned service instance and an application already pushed to Cloud Foundry.
 
-Ví dụ tạo PostgreSQL service instance:
+Example creating a PostgreSQL service instance:
 
 ```bash
 cf create-service postgresql standard orders-db
 ```
 
-Trong lệnh này:
+In this command:
 
-- `postgresql` là tên service offering trong catalog.
-- `standard` là plan mà platform công bố.
-- `orders-db` là tên service instance do người vận hành chọn.
+- `postgresql` is the service offering name in the catalog.
+- `standard` is the plan published by the platform.
+- `orders-db` is the service instance name chosen by the operator.
 
-Tên offering và plan phụ thuộc catalog của broker đang đăng ký với Cloud Foundry. Kiểm tra các lựa chọn bằng:
+Offering and plan names depend on the catalog of the broker registered with Cloud Foundry. Inspect options with:
 
 ```bash
 cf marketplace
 ```
 
-Kiểm tra trạng thái service instance:
+Check service instance status:
 
 ```bash
 cf services
 cf service orders-db
 ```
 
-Nếu provision đang bất đồng bộ, Cloud Controller có thể hiển thị trạng thái đang tạo. Chỉ bind khi instance đã ở trạng thái sẵn sàng theo chính sách của platform.
+If provisioning is asynchronous, Cloud Controller may show a creation-in-progress status. Only bind once the instance is ready according to platform policy.
 
-Ứng dụng cần tồn tại trong org/space phù hợp với service instance và chính sách chia sẻ service của Cloud Foundry. Nếu ứng dụng và service instance ở những phạm vi khác nhau, cần kiểm tra khả năng share service instance và quyền tương ứng trước khi bind.
+The application must reside in an org/space eligible with the service instance and Cloud Foundry's service sharing policy. If the application and service instance are in different scopes, check service instance sharing support and corresponding permissions before binding.
 
-## 3. Thực hiện `cf bind-service`
+## 3. Running `cf bind-service`
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 cf bind-service orders-api orders-db
 ```
 
-Tham số đầu là tên ứng dụng; tham số thứ hai là tên service instance. Cloud Controller nhận yêu cầu, xác minh quyền và gọi service broker để tạo service binding.
+The first argument is the application name; the second argument is the service instance name. Cloud Controller receives the request, verifies permissions, and calls the service broker to create a service binding.
 
-Một số broker hỗ trợ tham số riêng cho binding. Cloud Foundry CLI có thể chuyển JSON parameters bằng tùy chọn `-c`:
+Some brokers support custom binding parameters. The Cloud Foundry CLI can pass JSON parameters via the `-c` option:
 
 ```bash
 cf bind-service orders-api orders-db -c '{"access":"read-write","schema":"orders"}'
 ```
 
-Các key trong JSON do service broker định nghĩa và phải được broker công bố/tài liệu hóa. Không gửi `username`, `password` tự chọn rồi giả định broker sẽ chấp nhận; credentials thường do broker hoặc backing service cấp. Nếu service không hỗ trợ binding parameters, bỏ tùy chọn `-c`.
+Keys in the JSON are defined by the service broker and must be published/documented by the broker. Do not send arbitrary self-chosen `username` or `password` assuming the broker will accept them; credentials are normally issued by the broker or backing service. If the service does not support binding parameters, omit `-c`.
 
-Tùy phiên bản CLI, có thể có các tùy chọn bổ sung như binding name. Hãy kiểm tra cú pháp của CLI đang cài:
+Depending on the CLI version, additional options such as a binding name may exist. Check the syntax of your installed CLI:
 
 ```bash
 cf help bind-service
 ```
 
-Sau khi bind thành công, Cloud Controller lưu quan hệ binding và thông tin credentials do broker trả về. Một service instance có thể có nhiều binding, mỗi binding có thể có credentials riêng nếu broker thiết kế theo mô hình đó.
+After binding succeeds, Cloud Controller stores the binding relationship and credentials returned by the broker. A single service instance can have multiple bindings, each potentially having its own credentials if the broker is designed that way.
 
-### 3.1. Điều gì xảy ra ở phía broker?
+### 3.1. What Happens on the Broker Side?
 
-Cloud Controller gửi request create service binding tới broker theo OSB API. Request thường chứa:
+Cloud Controller sends a create service binding request to the broker per the OSB API. The request typically contains:
 
-- `service_id` và `plan_id` xác định offering/plan.
-- `instance_id` trong URL xác định service instance.
-- `binding_id` trong URL xác định binding mới.
-- `app_guid` hoặc thông tin application trong `bind_resource` tùy phiên bản và loại binding.
-- `parameters` nếu operator truyền binding parameters.
-- `context` mô tả platform và môi trường.
+- `service_id` and `plan_id` identifying the offering/plan.
+- `instance_id` in the URL identifying the service instance.
+- `binding_id` in the URL identifying the new binding.
+- `app_guid` or application info inside `bind_resource` depending on version and binding type.
+- `parameters` if the operator passed binding parameters.
+- `context` describing the platform and environment.
 
-Broker kiểm tra service/plan, instance, quyền, binding parameters và capability bindable. Sau đó broker tạo principal hoặc credentials ở backing service, lưu binding record và trả response chứa `credentials` cùng metadata phù hợp.
+The broker validates service/plan, instance, permissions, binding parameters, and the `bindable` capability. The broker then creates a principal or credentials in the backing service, persists a binding record, and returns a response containing `credentials` and appropriate metadata.
 
-Ví dụ response rút gọn từ broker:
+Simplified example response from the broker:
 
 ```json
 {
@@ -147,13 +147,13 @@ Ví dụ response rút gọn từ broker:
 }
 ```
 
-Đây là ví dụ dữ liệu response của broker. Cấu trúc `credentials` do broker định nghĩa cho service offering; OSB API không bắt buộc mọi broker phải trả cùng một bộ key. Không đưa secret thật vào log hoặc tài liệu.
+This is an example of broker response data. The `credentials` structure is defined by the broker for its service offering; the OSB API does not force every broker to return the same set of keys. Never put real secrets in logs or documentation.
 
-## 4. `VCAP_SERVICES` là gì?
+## 4. What Is `VCAP_SERVICES`?
 
-`VCAP_SERVICES` là biến môi trường JSON do Cloud Foundry cung cấp cho ứng dụng để mô tả các service binding mà ứng dụng được liên kết. Dữ liệu thường được nhóm theo service label; mỗi nhóm là một mảng chứa các binding instance. Mỗi phần tử có thể có tên instance, label, plan, tags, credentials và các trường bổ sung khác.
+`VCAP_SERVICES` is a JSON environment variable supplied by Cloud Foundry to an application to describe the service bindings attached to that application. Data is usually grouped by service label; each group is an array containing binding entries. Each entry may include instance name, label, plan, tags, credentials, and additional fields.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ```json
 {
@@ -177,24 +177,24 @@ Ví dụ rút gọn:
 }
 ```
 
-Các trường minh họa thường gặp:
+Common illustrative fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Key cấp cao nhất (`postgresql`) | Service label dùng để nhóm binding. |
-| `name` | Tên service instance hiển thị trong Cloud Foundry. |
-| `label` | Label của service offering. |
-| `plan` | Tên plan đã chọn. |
-| `tags` | Nhãn hỗ trợ ứng dụng hoặc thư viện nhận diện service. |
-| `credentials` | Object do broker trả về, chứa dữ liệu kết nối/secret. |
-| `syslog_drain_url` | Endpoint cho log drain nếu service hỗ trợ. |
-| `volume_mounts` | Thông tin volume mount nếu service hỗ trợ. |
+| Top-level key (`postgresql`) | Service label used to group bindings. |
+| `name` | Service instance name displayed in Cloud Foundry. |
+| `label` | Label of the service offering. |
+| `plan` | Selected plan name. |
+| `tags` | Labels helping applications or libraries recognize the service. |
+| `credentials` | Object returned by the broker containing connection data/secrets. |
+| `syslog_drain_url` | Endpoint for log draining if supported by the service. |
+| `volume_mounts` | Volume mount details if supported by the service. |
 
-Không phải mọi binding đều có đủ mọi field. Broker có thể trả cấu trúc credentials tùy chỉnh; Cloud Foundry đưa dữ liệu đó vào `VCAP_SERVICES` mà không áp đặt một schema credentials chung cho mọi loại dịch vụ. Ứng dụng phải đọc theo hợp đồng của service cụ thể và xử lý field có thể thiếu.
+Not every binding has every field. A broker can return a custom credentials structure; Cloud Foundry places that data into `VCAP_SERVICES` without imposing a universal credentials schema across all service types. Applications must parse according to the specific service's contract and handle potentially missing fields.
 
-### 4.1. Một ứng dụng có thể có nhiều binding
+### 4.1. An Application Can Have Multiple Bindings
 
-`VCAP_SERVICES` không phải một object chỉ chứa một database. Ứng dụng có thể bind nhiều service instance cùng label hoặc khác label:
+`VCAP_SERVICES` is not an object containing only a single database. An application can bind multiple service instances under the same label or different labels:
 
 ```json
 {
@@ -208,48 +208,48 @@ Không phải mọi binding đều có đủ mọi field. Broker có thể trả
 }
 ```
 
-Vì vậy, không nên lấy phần tử `[0]` rồi mặc định đó là database cần dùng. Hãy chọn theo service label và tên instance/binding name hoặc quy ước đã thống nhất với operator.
+Therefore, do not take element `[0]` and assume it is the target database. Select by service label and instance name or binding name, or by a convention agreed upon with operators.
 
-### 4.2. Tên binding và tên service instance
+### 4.2. Binding Name vs. Service Instance Name
 
-Một số phiên bản/cấu hình Cloud Foundry có thể cung cấp thêm thông tin như `instance_name` hoặc `binding_name`. Những field này hữu ích khi một ứng dụng có nhiều binding tới cùng offering hoặc service instance. Hãy kiểm tra payload thực tế được platform cung cấp và tài liệu của môi trường đang dùng; không giả định field tùy chọn luôn tồn tại.
+Some Cloud Foundry versions/configurations provide additional fields such as `instance_name` or `binding_name`. These fields are helpful when an application has multiple bindings to the same offering or service instance. Inspect the actual payload provided by the platform and your environment's documentation; do not assume optional fields are always present.
 
-## 5. Kiểm tra `VCAP_SERVICES` bằng Cloud Foundry CLI
+## 5. Inspecting `VCAP_SERVICES` with the Cloud Foundry CLI
 
-Sau khi bind, có thể xem environment của ứng dụng bằng:
+After binding, you can inspect the application's environment with:
 
 ```bash
 cf env orders-api
 ```
 
-Lệnh này hiển thị environment variables, bao gồm `VCAP_SERVICES` nếu ứng dụng có service bindings. Output có thể chứa password, token hoặc URI nhạy cảm. Chỉ người có quyền phù hợp mới được chạy lệnh; không dán output vào ticket, chat, terminal recording hoặc log công khai.
+This command prints environment variables, including `VCAP_SERVICES` if the application has service bindings. Output may contain passwords, tokens, or sensitive URIs. Only authorized personnel should run this command; never paste output into tickets, chats, terminal recordings, or public logs.
 
-Nếu vừa bind nhưng ứng dụng chưa nhận dữ liệu mới, thực hiện:
+If you just bound a service and the application has not picked up the new data, run:
 
 ```bash
 cf restage orders-api
 ```
 
-Restage tạo/stage lại droplet với cấu hình môi trường hiện tại và khởi động ứng dụng. Sau khi restage hoàn tất, kiểm tra trạng thái app và log:
+Restaging recreates/stages the droplet with current environment configuration and starts the application. Once restaging finishes, check app status and logs:
 
 ```bash
 cf app orders-api
 cf logs orders-api --recent
 ```
 
-Log chỉ nên chứa thông báo kết nối thành công/thất bại và thông tin đã làm sạch; không log toàn bộ `VCAP_SERVICES`.
+Logs should contain only connection success/failure messages and sanitized details; never log the full `VCAP_SERVICES`.
 
-### 5.1. Bind không đồng nghĩa process đang chạy tự đọc lại environment
+### 5.1. Binding Does Not Mean a Running Process Reloads Its Environment
 
-Environment variables được cung cấp cho process khi platform khởi chạy ứng dụng. Một process đang chạy không tự động đọc lại `VCAP_SERVICES` chỉ vì binding đã thay đổi. Restage/restart theo quy trình Cloud Foundry giúp workload nhận cấu hình mới.
+Environment variables are provided to the process when the platform starts the application. A running process does not automatically re-read `VCAP_SERVICES` simply because a binding changed. Restaging/restarting per Cloud Foundry's workflow lets the workload receive the new configuration.
 
-Với service binding mới, quy trình phổ biến là bind rồi restage ứng dụng. Với thay đổi credentials hoặc unbind, cần bảo đảm app instances đã được cập nhật trước khi thu hồi credentials cũ. Chi tiết rollout phụ thuộc loại app, phiên bản platform và cách triển khai.
+For a new service binding, the standard workflow is bind followed by restaging the application. For credential changes or unbinding, ensure app instances have been updated before revoking old credentials. Exact rollout details depend on app type, platform version, and deployment setup.
 
-## 6. Đọc `VCAP_SERVICES` trong ứng dụng Spring Boot
+## 6. Reading `VCAP_SERVICES` in a Spring Boot Application
 
-Spring Boot không nên giả định mọi broker trả cùng một schema credentials. Ứng dụng có thể dùng thư viện tích hợp Cloud Foundry phù hợp với phiên bản Spring Boot hoặc tự đọc JSON bằng Jackson. Dù chọn cách nào, cần có lớp adapter để chuyển cấu trúc platform thành cấu hình nội bộ có kiểu rõ ràng.
+Spring Boot should not assume every broker returns the same credentials schema. An application can use a Cloud Foundry integration library suited to its Spring Boot version or parse the JSON directly with Jackson. Either way, provide an adapter layer that turns the platform structure into strongly typed internal configuration.
 
-Ví dụ Java dùng Jackson `JsonNode`:
+Java example using Jackson `JsonNode`:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -273,36 +273,36 @@ public class VcapServicesReader {
     public JsonNode credentials(String serviceLabel, String instanceName) {
         JsonNode bindings = root.path(serviceLabel);
         if (!bindings.isArray()) {
-            throw new IllegalStateException("Không tìm thấy service label: " + serviceLabel);
+            throw new IllegalStateException("Service label not found: " + serviceLabel);
         }
 
         for (JsonNode binding : bindings) {
             if (instanceName.equals(binding.path("name").asText())) {
                 JsonNode credentials = binding.path("credentials");
                 if (credentials.isMissingNode() || credentials.isNull()) {
-                    throw new IllegalStateException("Binding không có credentials");
+                    throw new IllegalStateException("Binding has no credentials");
                 }
                 return credentials;
             }
         }
 
-        throw new IllegalStateException("Không tìm thấy binding: " + instanceName);
+        throw new IllegalStateException("Binding not found: " + instanceName);
     }
 }
 ```
 
-Đây là adapter tối giản để minh họa cách chọn service theo label và instance name. Trong ứng dụng production, nên:
+This is a minimal adapter illustrating selection by service label and instance name. In a production application, you should:
 
-- Kiểm tra JSON malformed và báo lỗi cấu hình mà không in raw JSON.
-- Validate kiểu và field bắt buộc của credentials theo service contract.
-- Tránh giữ bản sao credentials ở nhiều object hoặc cache không cần thiết.
-- Xử lý trường hợp nhiều binding có cùng tên hoặc binding name khác instance name.
-- Không giả định `credentials` luôn là một cấu trúc cố định giữa các broker.
-- Tách dữ liệu Cloud Foundry khỏi domain service để có thể chạy local/test và trên platform khác.
+- Detect malformed JSON and report configuration errors without printing raw JSON.
+- Validate credential types and required fields per the service contract.
+- Avoid keeping extra copies of credentials across multiple objects or unnecessary caches.
+- Handle cases where multiple bindings share a name or `binding_name` differs from `instance_name`.
+- Avoid assuming `credentials` always has a fixed structure across different brokers.
+- Decouple Cloud Foundry data from domain services so the app can run locally, in tests, and on other platforms.
 
-### 6.1. Chuyển credentials thành cấu hình có kiểu
+### 6.1. Mapping Credentials to Typed Configuration
 
-Sau khi lấy đúng binding, ứng dụng có thể ánh xạ sang record:
+Once the right binding is retrieved, the application can map it to a record:
 
 ```java
 public record DatabaseBinding(
@@ -313,7 +313,7 @@ public record DatabaseBinding(
 ) {}
 ```
 
-Ví dụ adapter ánh xạ:
+Mapping adapter example:
 
 ```java
 JsonNode credentials = vcapServicesReader.credentials("postgresql", "orders-db");
@@ -326,11 +326,11 @@ DatabaseBinding database = new DatabaseBinding(
 );
 ```
 
-Tên key `jdbcUrl`, `username`, `password`, `sslmode` phụ thuộc response của broker minh họa ở bài này. Nếu broker trả `uri` thay vì `jdbcUrl`, adapter phải parse hoặc ánh xạ theo đúng contract. Không suy đoán tên field bằng cách thử nhiều key trong production mà không có validation.
+Key names `jdbcUrl`, `username`, `password`, and `sslmode` depend on the illustrative broker response in this lesson. If a broker returns `uri` instead of `jdbcUrl`, the adapter must parse or map it according to the contract. Do not guess field names by probing multiple keys in production without validation.
 
-### 6.2. Dùng credentials để cấu hình DataSource
+### 6.2. Using Credentials to Configure a DataSource
 
-Trong Spring Boot, có thể tạo `DataSource` từ cấu hình đã ánh xạ. Ví dụ khái niệm:
+In Spring Boot, you can create a `DataSource` from the mapped configuration. Conceptual example:
 
 ```java
 @Configuration
@@ -348,131 +348,131 @@ public class DatabaseConfiguration {
 }
 ```
 
-Đây là ví dụ tạo pool; cần bảo đảm dependency HikariCP có trong ứng dụng và JDBC URL phù hợp driver. Trong dự án thực tế, có thể dùng Spring Boot configuration properties hoặc thư viện Cloud Foundry binding để giảm code ánh xạ. Không ghi password trong `toString()`, log startup hoặc actuator endpoint.
+This is a pool creation example; ensure the HikariCP dependency is present in the application and the JDBC URL matches the driver. In real projects, you can use Spring Boot configuration properties or a Cloud Foundry binding library to reduce boilerplate mapping code. Never include passwords in `toString()`, startup logs, or actuator endpoints.
 
-### 6.3. Local development và môi trường không có VCAP_SERVICES
+### 6.3. Local Development and Environments Without VCAP_SERVICES
 
-Khi chạy local, `VCAP_SERVICES` thường không tồn tại. Ứng dụng nên có cấu hình local riêng qua environment variables hoặc secret store dành cho developer, không hardcode credentials production trong `application.yml`.
+When running locally, `VCAP_SERVICES` usually does not exist. The application should have separate local configuration via environment variables or a developer secret store, never hardcoding production credentials in `application.yml`.
 
-Ví dụ kiểm tra môi trường:
+Environment check example:
 
 ```java
 String vcap = System.getenv("VCAP_SERVICES");
 if (vcap == null || vcap.isBlank()) {
-    // Dùng cấu hình local được cấp riêng hoặc báo thiếu binding.
+    // Use separately provisioned local configuration or report missing binding.
 }
 ```
 
-Không đặt `VCAP_SERVICES` giả vào manifest production để che lỗi binding. Nếu cần fixture cho test, dùng dữ liệu giả không chứa secret thật và chỉ trong profile test.
+Do not put a fake `VCAP_SERVICES` into production manifests to mask binding issues. If fixtures are needed for tests, use dummy data containing no real secrets and only within test profiles.
 
-## 7. Phân biệt application binding và service key
+## 7. Distinguishing Application Binding from Service Key
 
-Application binding và service key đều có thể tạo credentials, nhưng mục đích phân phối khác nhau.
+Both application bindings and service keys can create credentials, but their distribution purposes differ.
 
-| Cơ chế | Mục đích | Credentials đến đâu? |
+| Mechanism | Purpose | Where Do Credentials Go? |
 |---|---|---|
-| `cf bind-service APP INSTANCE` | Liên kết service instance với ứng dụng | Cloud Foundry cung cấp binding trong môi trường app, thường qua `VCAP_SERVICES`. |
-| `cf create-service-key INSTANCE KEY_NAME` | Tạo credentials độc lập để công cụ hoặc người dùng truy cập service | Người vận hành lấy thông tin bằng lệnh service-key; không tự động đưa vào `VCAP_SERVICES` của app. |
+| `cf bind-service APP INSTANCE` | Associates a service instance with an application | Cloud Foundry supplies the binding in the app's environment, typically via `VCAP_SERVICES`. |
+| `cf create-service-key INSTANCE KEY_NAME` | Creates standalone credentials for tools or users to access the service | Operators retrieve details with `service-key` commands; not automatically placed into an app's `VCAP_SERVICES`. |
 
-Ví dụ tạo service key:
+Example creating a service key:
 
 ```bash
 cf create-service-key orders-db reporting-key
 cf service-key orders-db reporting-key
 ```
 
-Service key hữu ích cho migration tool, batch job ngoài ứng dụng hoặc thao tác quản trị. Output của `cf service-key` cũng có thể chứa secret; bảo vệ tương tự `cf env`.
+Service keys are useful for migration tools, out-of-band batch jobs, or administrative tasks. Output from `cf service-key` can also contain secrets; protect it just like `cf env`.
 
-Không tạo service key chỉ để thay thế application binding nếu ứng dụng chạy trong Cloud Foundry và cần lifecycle binding. Binding giúp platform quản lý quan hệ giữa app và service instance, hỗ trợ cập nhật environment khi restage và cho phép broker quản lý credentials theo từng consumer.
+Do not create a service key merely to replace an application binding when the application runs in Cloud Foundry and needs binding lifecycle management. Bindings let the platform manage the relationship between the app and service instance, support environment updates on restage, and allow the broker to manage credentials per consumer.
 
-## 8. Unbind và thu hồi cấu hình
+## 8. Unbinding and Revoking Configuration
 
-Khi ứng dụng không còn cần service, người vận hành có thể unbind:
+When an application no longer needs a service, an operator can unbind it:
 
 ```bash
 cf unbind-service orders-api orders-db
 ```
 
-Cloud Controller gọi broker để xóa binding theo OSB API. Broker thu hồi credentials hoặc quyền truy cập gắn với binding theo chính sách của provider, rồi cập nhật binding record. Nếu broker dùng một principal riêng cho mỗi binding, thao tác unbind có thể thu hồi principal đó. Nếu credentials dùng chung giữa nhiều binding, broker không được thu hồi secret khi các consumer khác vẫn cần nó.
+Cloud Controller calls the broker to delete the binding per the OSB API. The broker revokes credentials or access permissions tied to that binding according to provider policy, then updates the binding record. If the broker uses a separate principal per binding, unbinding can revoke that principal. If credentials are shared across multiple bindings, the broker must not revoke a secret while other consumers still rely on it.
 
-Sau unbind, restage ứng dụng để process mới nhận environment không còn binding đó:
+After unbinding, restage the application so new processes receive an environment without that binding:
 
 ```bash
 cf restage orders-api
 ```
 
-Trước khi unbind, cần xác minh ứng dụng không còn sử dụng kết nối hoặc credentials của binding. Trong triển khai production, nên rollout ứng dụng đã bỏ dependency trước, rồi mới unbind và thu hồi credentials. Connection pool có thể giữ kết nối cũ một thời gian; việc xóa binding ở platform không nhất thiết đóng mọi kết nối đã được thiết lập.
+Before unbinding, verify the application no longer uses connections or credentials from that binding. In production deployments, roll out the application version that dropped the dependency first, then unbind and revoke credentials. Connection pools may hold old connections open for some time; removing a platform binding does not necessarily close already established connections.
 
-### 8.1. Unbind không phải deprovision
+### 8.1. Unbind Is Not Deprovision
 
-- `cf unbind-service APP INSTANCE` xóa quan hệ binding giữa ứng dụng và service instance.
-- `cf delete-service INSTANCE` yêu cầu xóa service instance và tài nguyên được provision.
+- `cf unbind-service APP INSTANCE` removes the binding relationship between an application and a service instance.
+- `cf delete-service INSTANCE` requests deleting the service instance and its provisioned resources.
 
-Một service instance có thể được bind với nhiều ứng dụng. Unbind một ứng dụng không nên xóa database dùng chung của các ứng dụng khác. Chỉ deprovision khi service instance không còn cần thiết và người vận hành đã xác nhận ảnh hưởng.
+A service instance may be bound to multiple applications. Unbinding one application should not delete a database shared by other applications. Only deprovision when the service instance is no longer needed and operators have confirmed the impact.
 
-## 9. Cập nhật credentials và restage ứng dụng
+## 9. Updating Credentials and Restaging Applications
 
-Credentials có thể thay đổi khi broker rotation secret, khi binding được tạo lại hoặc khi provider yêu cầu thay khóa. Cloud Foundry phân phối thông tin binding theo cơ chế platform; process đang chạy không tự động đọc lại environment đã khởi tạo.
+Credentials can change when a broker rotates secrets, when a binding is recreated, or when a provider requires key replacement. Cloud Foundry distributes binding details via platform mechanisms; running processes do not automatically reload an already initialized environment.
 
-Một quy trình thay credentials an toàn có thể gồm:
+A safe credential replacement workflow may include:
 
-1. Broker/provider tạo credentials mới theo chính sách overlap nếu hỗ trợ.
-2. Platform nhận hoặc truy xuất dữ liệu binding mới theo cơ chế đã triển khai.
-3. Ứng dụng được restage/restart để nhận environment mới.
-4. Health check xác minh ứng dụng kết nối bằng credentials mới.
-5. Sau thời gian chuyển tiếp, broker thu hồi credentials cũ.
+1. The broker/provider creates new credentials with an overlap window if supported.
+2. The platform receives or retrieves the new binding data through the implemented mechanism.
+3. The application is restaged/restarted to receive the new environment.
+4. Health checks confirm the application connects using the new credentials.
+5. After the transition window, the broker revokes the old credentials.
 
-OSB API không định nghĩa một thao tác rotate credentials chung cho binding đang tồn tại. Vì vậy, broker và operator cần thống nhất cơ chế phân phối/cập nhật thực tế, ví dụ tạo binding mới, dùng secret versioning hoặc quy trình riêng của platform. Không chỉ thay password ở provider rồi giả định `VCAP_SERVICES` của process đang chạy tự cập nhật.
+The OSB API does not define a standard credential rotation operation for an existing binding. Therefore, the broker and operators must agree on the actual distribution/update mechanism—such as creating a new binding, secret versioning, or a platform-specific workflow. Never simply change a password on the provider and assume a running process's `VCAP_SERVICES` updates automatically.
 
-## 10. Bảo mật `VCAP_SERVICES` và credentials
+## 10. Securing `VCAP_SERVICES` and Credentials
 
-`VCAP_SERVICES` có thể chứa password, token, private key hoặc URI có thông tin xác thực. Hãy coi toàn bộ biến này là dữ liệu nhạy cảm.
+`VCAP_SERVICES` may contain passwords, tokens, private keys, or URIs carrying authentication details. Treat the entire variable as sensitive data.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Không commit credentials vào Git, Dockerfile, buildpack config hoặc manifest.
-- Không log toàn bộ `VCAP_SERVICES` hay `cf env` output.
-- Không đưa secret vào exception message, metrics label, trace attribute hoặc crash report.
-- Giới hạn quyền operator có thể đọc environment của app.
-- Dùng TLS khi kết nối backing service và xác minh certificate theo chính sách.
-- Chỉ cấp quyền tối thiểu cho từng binding; tránh dùng tài khoản admin dùng chung.
-- Rotate credentials và revoke binding khi ứng dụng không còn cần.
-- Bảo vệ actuator `/env`, heap dump, thread dump và endpoint chẩn đoán có thể làm lộ cấu hình.
-- Không gửi secret trong URL query string hoặc command line có thể lưu vào shell history.
+- Never commit credentials to Git, Dockerfiles, buildpack configs, or manifests.
+- Never log the full `VCAP_SERVICES` or `cf env` output.
+- Never include secrets in exception messages, metric labels, trace attributes, or crash reports.
+- Restrict which operators can read an app's environment.
+- Use TLS when connecting to backing services and verify certificates per policy.
+- Grant least-privilege permissions per binding; avoid shared admin accounts.
+- Rotate credentials and revoke bindings when applications no longer need them.
+- Protect actuator `/env`, heap dumps, thread dumps, and diagnostic endpoints that could expose configuration.
+- Never pass secrets in URL query strings or command lines that could be captured in shell history.
 
-Cloud Foundry có thể hiển thị environment cho người có quyền quản trị phù hợp. Quyền truy cập CLI và platform cần được quản lý theo vai trò; việc ứng dụng có thể đọc secret trong process không có nghĩa mọi người dùng platform đều được phép xem secret đó.
+Cloud Foundry may expose environment variables to users with appropriate administrative privileges. CLI and platform access must be governed by role; the fact that an application can read a secret in its process does not mean every platform user should be able to view that secret.
 
-### 10.1. Không in credentials khi debug
+### 10.1. Do Not Print Credentials When Debugging
 
-Thay vì:
+Instead of:
 
 ```java
 log.info("VCAP_SERVICES={}", System.getenv("VCAP_SERVICES"));
 ```
 
-hãy ghi log thông tin đã làm sạch:
+log sanitized information:
 
 ```java
 log.info("Loaded PostgreSQL binding for service instance {}", "orders-db");
 ```
 
-Không log username/password hoặc URI chứa credentials. Nếu cần chẩn đoán, ghi tên binding, service label, trạng thái parse và correlation ID.
+Never log usernames/passwords or URIs containing credentials. When diagnostics are needed, log binding name, service label, parse status, and correlation ID.
 
-## 11. Chẩn đoán lỗi binding và VCAP_SERVICES
+## 11. Diagnosing Binding and VCAP_SERVICES Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| `cf bind-service` báo service instance không tồn tại | Sai tên instance, khác org/space hoặc chưa provision xong | `cf services`, `cf service INSTANCE`, kiểm tra target org/space. |
-| Broker trả lỗi khi bind | Plan không bindable, parameters sai, quota/provider lỗi | Xem mô tả lỗi đã làm sạch, broker operation/audit và trạng thái provider. |
-| Bind thành công nhưng app không thấy service | App chưa restage hoặc binding chưa được phân phối | Chạy `cf restage APP`, kiểm tra `cf env APP` bằng tài khoản có quyền. |
-| `VCAP_SERVICES` không có label mong đợi | Service label khác tên giả định hoặc app bind sai instance | Kiểm tra key cấp cao nhất và binding name trong payload đã được bảo vệ. |
-| Có nhiều binding cùng label | Ứng dụng chọn phần tử đầu tiên sai | Lọc theo `name`, `instance_name` hoặc binding name theo contract. |
-| Credentials thiếu field | Broker trả schema khác hoặc binding response không đúng | So sánh contract của service và response broker; không log secret. |
-| App báo authentication failed | Credentials hết hạn/sai, app chưa nhận version mới hoặc quyền chưa cấp | Xác minh binding version, restage, kiểm tra provider và quyền user. |
-| App kết nối timeout | Network policy, route, DNS, TLS hoặc provider chưa sẵn sàng | Kiểm tra hostname/port, certificate, network và health provider. |
-| Unbind xong app vẫn giữ kết nối | Process/pool cũ vẫn chạy hoặc chưa restage | Restage/restart theo rollout plan và đóng connection pool cũ. |
+| `cf bind-service` reports service instance not found | Wrong instance name, different org/space, or provisioning incomplete | `cf services`, `cf service INSTANCE`, verify target org/space. |
+| Broker returns error on bind | Plan not bindable, invalid parameters, quota/provider error | Inspect sanitized error description, broker operation/audit, and provider state. |
+| Bind succeeds but app does not see service | App not restaged or binding not yet distributed | Run `cf restage APP`, check `cf env APP` with an authorized account. |
+| `VCAP_SERVICES` lacks expected label | Service label differs from assumed name or app bound wrong instance | Check top-level keys and binding names in a protected payload inspection. |
+| Multiple bindings share the same label | App picks the wrong first element | Filter by `name`, `instance_name`, or binding name per contract. |
+| Credentials missing a field | Broker returns a different schema or invalid binding response | Compare the service contract and broker response; do not log secrets. |
+| App reports authentication failed | Expired/wrong credentials, app hasn't picked up new version, or missing permissions | Verify binding version, restage, check provider and user privileges. |
+| App connection times out | Network policy, routing, DNS, TLS, or provider unavailable | Check hostname/port, certificates, network, and provider health. |
+| App keeps old connections after unbind | Old process/pool still running or not restaged | Restage/restart per rollout plan and close old connection pools. |
 
-Các lệnh chẩn đoán cơ bản:
+Basic diagnostic commands:
 
 ```bash
 cf target
@@ -483,60 +483,60 @@ cf env orders-api
 cf logs orders-api --recent
 ```
 
-`cf env` có thể hiển thị secret; chỉ chạy trong terminal được kiểm soát và không chia sẻ output nguyên bản.
+`cf env` can display secrets; run it only in a controlled terminal and never share raw output.
 
-## 12. Kiểm thử luồng end-to-end
+## 12. End-to-End Flow Testing
 
-Nên kiểm thử cả broker, Cloud Controller và ứng dụng consumer thay vì chỉ kiểm tra handler bind.
+Test the broker, Cloud Controller, and consumer application together rather than testing only the bind handler.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Bind app với service instance hợp lệ | Broker nhận request, tạo binding và trả credentials đúng contract. |
-| Broker không bindable hoặc plan không hỗ trợ | Platform từ chối binding; không tạo principal ngoài ý muốn. |
-| Bind có parameters hợp lệ | Broker validate và áp dụng đúng binding parameters. |
-| Bind lặp cùng binding ID | Broker trả kết quả idempotent, không tạo credentials trùng. |
-| App được restage sau bind | `VCAP_SERVICES` có binding tương ứng và ứng dụng kết nối được. |
-| App có nhiều instance cùng label | Adapter chọn đúng service instance theo tên/định danh. |
-| Thiếu `VCAP_SERVICES` ở local | Ứng dụng dùng cấu hình local được cấp riêng hoặc báo thiếu cấu hình rõ ràng. |
-| Unbind một app trong nhiều consumer | Chỉ binding tương ứng bị thu hồi; service instance còn hoạt động cho consumer khác. |
-| Unbind rồi restage | Process mới không còn nhận binding đã xóa. |
-| Credentials rotation | App chuyển sang credentials mới trước khi secret cũ bị revoke. |
-| Log/actuator/debug | Không lộ password, token hoặc toàn bộ JSON credentials. |
+| Bind app to a valid service instance | Broker receives request, creates binding, and returns contract-compliant credentials. |
+| Non-bindable broker or unsupported plan | Platform rejects binding; no unintended principal is created. |
+| Bind with valid parameters | Broker validates and applies binding parameters properly. |
+| Repeated bind with same binding ID | Broker returns an idempotent result without creating duplicate credentials. |
+| App restaged after bind | `VCAP_SERVICES` contains the corresponding binding and the app connects. |
+| App has multiple instances under same label | Adapter selects the right service instance by name/identifier. |
+| Missing `VCAP_SERVICES` locally | Application uses separately provided local config or clearly reports missing configuration. |
+| Unbind one app among multiple consumers | Only the corresponding binding is revoked; service instance stays active for other consumers. |
+| Unbind followed by restage | New process no longer receives the deleted binding. |
+| Credentials rotation | App switches to new credentials before old secret is revoked. |
+| Logs/actuator/debug | No password, token, or full JSON credentials leaked. |
 
-Trong integration test, có thể dùng fixture `VCAP_SERVICES` giả và provider test double. Không sử dụng credentials production. Test cần kiểm tra cả trường hợp JSON malformed, thiếu key, nhiều binding cùng label và credentials không đúng kiểu.
+In integration tests, use synthetic `VCAP_SERVICES` fixtures and provider test doubles. Never use production credentials. Tests should also cover malformed JSON, missing keys, multiple bindings under one label, and mistyped credentials.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-- **Hardcode password trong `application.yml`:** secret đi cùng source code và dễ bị lộ.
-- **Giả định `VCAP_SERVICES` chỉ có một binding:** ứng dụng có thể kết nối nhầm service khi có nhiều instance.
-- **Lấy phần tử đầu tiên trong array:** thứ tự binding không phải định danh ổn định.
-- **Log toàn bộ environment:** vô tình công khai credentials.
-- **Quên restage sau bind:** process đang chạy vẫn dùng environment cũ.
-- **Nhầm service key với app binding:** service key không tự động xuất hiện trong `VCAP_SERVICES` của app.
-- **Unbind rồi deprovision ngay:** có thể xóa tài nguyên còn được ứng dụng khác sử dụng.
-- **Tự tạo schema credentials chung:** broker khác nhau có thể trả các field khác nhau; cần contract rõ theo service.
-- **Thay secret ở provider mà không rollout consumer:** app vẫn giữ credentials cũ và kết nối thất bại sau revoke.
-- **Đưa `VCAP_SERVICES` vào manifest:** tạo một bản sao cấu hình có thể lỗi thời và ghi đè dữ liệu platform quản lý.
+- **Hardcoding passwords in `application.yml`:** secrets travel with source code and leak easily.
+- **Assuming `VCAP_SERVICES` contains only one binding:** the app can connect to the wrong service when multiple instances exist.
+- **Picking the first element in the array:** binding order is not a stable identifier.
+- **Logging the entire environment:** accidentally exposes credentials.
+- **Forgetting to restage after binding:** running processes still use the old environment.
+- **Confusing service keys with app bindings:** service keys do not automatically appear in an app's `VCAP_SERVICES`.
+- **Deprovisioning immediately after unbind:** can delete resources still used by other applications.
+- **Inventing a universal credentials schema:** different brokers return different fields; define clear contracts per service.
+- **Rotating secrets at the provider without rolling out consumers:** apps keep old credentials and fail to connect after revocation.
+- **Embedding `VCAP_SERVICES` in manifests:** creates a stale copy that overrides platform-managed data.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Service instance đã provision và ở trạng thái sẵn sàng.
-- [ ] Ứng dụng và service instance nằm trong phạm vi org/space được phép bind hoặc đã được share hợp lệ.
-- [ ] Catalog service/plan hỗ trợ binding.
-- [ ] Broker trả `credentials` theo schema đã tài liệu hóa.
-- [ ] `cf bind-service APP INSTANCE` hoàn tất thành công.
-- [ ] Binding parameters chỉ chứa key broker hỗ trợ.
-- [ ] Ứng dụng được restage để nhận environment mới.
-- [ ] Adapter đọc `VCAP_SERVICES` theo service label và instance/binding name.
-- [ ] Ứng dụng không phụ thuộc thứ tự phần tử trong mảng.
-- [ ] Credentials được chuyển thành cấu hình nội bộ có kiểu và validate.
-- [ ] Không log hoặc commit credentials.
-- [ ] Kết nối backing service dùng TLS và quyền tối thiểu.
-- [ ] Unbind được thực hiện sau khi consumer không còn sử dụng binding.
-- [ ] Unbind không kéo theo deprovision service instance nếu còn consumer khác.
-- [ ] Có quy trình restage/rotation để cập nhật credentials.
-- [ ] Có test cho nhiều binding, thiếu env, JSON sai và secret redaction.
+- [ ] Service instance is provisioned and in a ready state.
+- [ ] Application and service instance are within an org/space permitted to bind or validly shared.
+- [ ] Catalog service/plan supports binding.
+- [ ] Broker returns `credentials` matching the documented schema.
+- [ ] `cf bind-service APP INSTANCE` completes successfully.
+- [ ] Binding parameters contain only keys supported by the broker.
+- [ ] Application is restaged to receive the new environment.
+- [ ] Adapter reads `VCAP_SERVICES` by service label and instance/binding name.
+- [ ] Application does not depend on array element ordering.
+- [ ] Credentials are converted into strongly typed internal configuration and validated.
+- [ ] Credentials are neither logged nor committed.
+- [ ] Backing service connections use TLS and least-privilege access.
+- [ ] Unbind is performed once a consumer no longer uses the binding.
+- [ ] Unbinding does not trigger deprovisioning of the service instance if other consumers remain.
+- [ ] A restage/rotation procedure exists for updating credentials.
+- [ ] Tests cover multiple bindings, missing env, malformed JSON, and secret redaction.
 
-## Kết luận
+## Conclusion
 
-`cf bind-service` yêu cầu Cloud Controller tạo quan hệ giữa ứng dụng và service instance. Cloud Controller gọi service broker theo OSB API, nhận credentials từ binding response rồi phân phối chúng cho ứng dụng qua `VCAP_SERVICES`. Ứng dụng Spring Boot cần đọc đúng binding theo service label và tên instance, validate schema credentials và cấu hình kết nối mà không làm lộ secret. Sau bind, unbind hoặc thay đổi credentials, cần restage/rollout để process nhận cấu hình mới. Khi tách rõ application binding, service key và deprovision, đồng thời quản lý credentials theo vòng đời, ứng dụng Cloud Foundry có thể sử dụng dịch vụ an toàn và nhất quán.
+`cf bind-service` instructs Cloud Controller to create an association between an application and a service instance. Cloud Controller calls the service broker via the OSB API, receives credentials from the binding response, and delivers them to the application through `VCAP_SERVICES`. A Spring Boot application must look up the exact binding by service label and instance name, validate the credentials schema, and configure connections without exposing secrets. After binding, unbinding, or credential changes, restage/roll out so processes pick up the new configuration. By clearly separating application bindings, service keys, and deprovisioning while managing credentials across their lifecycle, Cloud Foundry applications can consume services safely and consistently.

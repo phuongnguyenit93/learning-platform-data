@@ -1,10 +1,10 @@
-# Các đường ghi CQL trực tiếp cần kiểm tra phạm vi auditing trong Spring Data Cassandra
+# Direct CQL Write Paths That Require Auditing Scope Checks in Spring Data Cassandra
 
-## 1. Một thay đổi dữ liệu thành công nhưng không có dấu vết người sửa
+## 1. A Successful Data Change with No Modifier Trail
 
-Ứng dụng Spring Boot dùng **Spring Data Cassandra** lưu trạng thái đơn hàng. Entity có các trường `createdAt`, `createdBy`, `updatedAt` và `updatedBy`. Khi gọi `repository.save(entity)`, lập trình viên quan sát thấy thời điểm và người sửa được điền tự động.
+A Spring Boot application uses **Spring Data Cassandra** to store order status. The entity includes `createdAt`, `createdBy`, `updatedAt`, and `updatedBy`. When calling `repository.save(entity)`, developers observe that timestamps and actors are populated automatically.
 
-Sau đó, để tối ưu một API đổi trạng thái, nhóm phát triển chuyển sang câu CQL trực tiếp:
+Later, to optimize a status-transition endpoint, the team switches to a direct CQL statement:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -12,54 +12,54 @@ SET state = 'PAID'
 WHERE order_id = ?;
 ~~~
 
-Mutation có thể được Cassandra chấp nhận nhưng `updated_at`, `updated_by` **vẫn mang giá trị cũ**. Việc đã bật các annotation auditing trên entity **không có nghĩa** database tự can thiệp vào mọi câu CQL được gửi từ bất kỳ nguồn nào.
+Cassandra accepts the mutation, yet `updated_at` and `updated_by` **retain their old values**. Enabling auditing annotations on an entity **does not mean** the database automatically intercepts every CQL statement sent from any source.
 
-Đó là chủ đề bài **“Các đường ghi CQL trực tiếp cần kiểm tra phạm vi auditing”** trong chương **Vòng đời và auditing**, thuộc module **SPRING_DATA_CASSANDRA**. Nội dung gắn với entity mapping, repository, `CassandraTemplate`, truy vấn CQL, thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng của hệ dữ liệu phân tán.
+That is the subject of **"Direct CQL Write Paths That Require Auditing Scope Checks"** in the **Entity Lifecycle and Auditing** chapter of the **SPRING_DATA_CASSANDRA** module. This lesson connects entity mapping, repositories, `CassandraTemplate`, CQL queries, query-driven table design, partition keys, consistency, paging, and distributed performance tuning.
 
-**Mục tiêu sau bài học:**
+**Learning objectives:**
 
-1. Phân biệt **auditing do Spring Data thực hiện trong mapping/callback pipeline** và **mutation CQL thực thi trực tiếp tại Cassandra**.
-2. Lập danh sách các đường ghi như repository, template, `@Query`, `CqlSession`, asynchronous/reactive, batch, LWT và job ngoài ứng dụng.
-3. Xác định lúc nào các annotation `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy` có thể được áp dụng; không suy diễn rằng mọi đường ghi đều đi qua chúng.
-4. Thiết kế và bind **cột audit tường minh** ở những đường ghi CQL trực tiếp, không sửa `created_at` sai thời điểm.
-5. Gắn kết audit với **conditional write/LWT**, `[applied]`, optimistic concurrency, retry và idempotency.
-6. Nhận biết giới hạn của metadata audit hiện tại so với **nhật ký sự kiện bất biến** hoặc audit trail phục vụ pháp lý.
-7. Viết test tích hợp chứng minh trường audit đúng **với từng đường ghi thực sự**.
+1. Distinguish **auditing executed by Spring Data in the mapping/callback pipeline** from **CQL mutations executed directly on Cassandra**.
+2. Inventory write paths such as repositories, templates, `@Query`, `CqlSession`, async/reactive flows, batches, LWTs, and external jobs.
+3. Identify when `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy` apply, without assuming every write path runs them.
+4. Design and bind **explicit audit columns** on direct CQL write paths without overwriting `created_at` at the wrong time.
+5. Integrate auditing with **conditional writes/LWT**, `[applied]`, optimistic concurrency, retries, and idempotency.
+6. Recognize the limits of current-state audit metadata versus an **immutable event log** or compliance-grade audit trail.
+7. Write integration tests proving audit fields work **for each actual write path**.
 
-## 2. Auditing trong ứng dụng khác audit trail độc lập
+## 2. Application Auditing vs. an Independent Audit Trail
 
-Từ **auditing** có thể chỉ những yêu cầu không giống nhau:
+The word **auditing** can refer to very different requirements:
 
-| Nhu cầu | Dữ liệu thường lưu | Có thể dùng vào việc gì? |
+| Need | Typical Data Stored | What It Supports |
 | --- | --- | --- |
-| **Metadata của entity** | `created_at`, `created_by`, `updated_at`, `updated_by` | Biết trạng thái bản ghi hiện tại và thông tin ghi gần nhất |
-| **Optimistic concurrency** | `version` | Phát hiện cập nhật trên phiên bản cũ |
-| **Lịch sử thay đổi nghiệp vụ** | `command_id`, event type, actor, before/after hoặc delta | Truy lại nhiều thay đổi theo thời gian |
-| **Audit trail tuân thủ/điều tra** | Dấu vết bất biến, nguồn danh tính, thời điểm, correlation, tính toàn vẹn | Điều tra, đối soát hoặc chứng minh một hành động |
-| **Log kỹ thuật** | Request ID, query latency, exception | Gỡ lỗi, đo hiệu năng và giám sát |
+| **Entity metadata** | `created_at`, `created_by`, `updated_at`, `updated_by` | Knowing current record state and most recent write details |
+| **Optimistic concurrency** | `version` | Detecting updates against stale versions |
+| **Business change history** | `command_id`, event type, actor, before/after or delta | Tracing multiple changes over time |
+| **Compliance / forensic audit trail** | Immutable trace, identity source, timestamp, correlation, integrity | Investigation, reconciliation, or proving an action occurred |
+| **Technical logs** | Request ID, query latency, exceptions | Debugging, performance profiling, and monitoring |
 
-**Một cột `updated_by` chỉ chứa người sửa gần nhất; nó không phải lịch sử đầy đủ.** Nếu B cập nhật sau A, giá trị A có thể không còn trong hàng hiện tại. Việc dùng `@LastModifiedBy` không tự ghi ra một bảng event riêng và cũng không tự mã hóa giá trị trước thay đổi.
+**A single `updated_by` column stores only the most recent modifier; it is not a complete history.** If B updates after A, A's value disappears from the current row. Using `@LastModifiedBy` neither writes to a separate event table nor captures before-values.
 
-**Nguyên tắc đầu tiên:** hãy viết rõ ứng dụng cần **metadata hiện tại** hay một **dòng sự kiện có thể truy vết**, rồi mới quyết định cơ chế.
+**First principle:** state clearly whether your application needs **current-state metadata** or a **traceable event stream** before selecting a mechanism.
 
-### 2.1. Vì sao cần ranh giới auditing?
+### 2.1. Why Does Auditing Have a Boundary?
 
-Spring Data là một **tầng ở phía ứng dụng**: nó có thể xử lý entity, lifecycle callbacks và mapping trước khi gửi CQL. Cassandra server chỉ nhìn thấy **statement và bind values** đã đến. Nó không tự biết:
+Spring Data is an **application-side layer**: it handles entities, lifecycle callbacks, and mapping before dispatching CQL. The Cassandra server sees only the incoming **statement and bound values**. It has no knowledge of:
 
-- Java entity nào đã có `@CreatedDate`.
-- Request HTTP được xác thực bằng người dùng nào.
-- Ai là `AuditorAware` của Spring.
-- Logic `BeforeSaveCallback` của ứng dụng.
-- Một `UPDATE` CQL có xuất phát từ repository, một script hay một dịch vụ khác.
+- Which Java entity carried `@CreatedDate`.
+- Which user authenticated the HTTP request.
+- Who Spring's `AuditorAware` returned.
+- Your application's `BeforeSaveCallback` logic.
+- Whether an `UPDATE` came from a repository, a script, or another service.
 
-Do đó, auditing phía Spring có phạm vi **những đường đi qua cơ chế Spring Data tương ứng**. Nó **không tương đương một database trigger phổ quát** và không tự bao phủ các câu CQL trực tiếp.
+Consequently, Spring-side auditing applies only to **paths flowing through the corresponding Spring Data mechanism**. It is **not a universal database trigger** and does not automatically cover direct CQL statements.
 
-## 3. Bảng theo truy vấn để minh họa metadata auditing
+## 3. Query-Driven Table to Illustrate Auditing Metadata
 
-Giả sử màn hình lấy đơn hàng theo `order_id`. Bảng minh họa:
+Suppose a screen fetches an order by `order_id`. Illustrative table:
 
 ~~~sql
--- Keyspace app_ks phải tồn tại với replication phù hợp.
+-- Keyspace app_ks must exist with appropriate replication.
 CREATE TABLE app_ks.orders_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -73,23 +73,23 @@ CREATE TABLE app_ks.orders_by_id (
 );
 ~~~
 
-| Cột | Vai trò | Quy tắc đề xuất |
+| Column | Role | Recommended Rule |
 | --- | --- | --- |
-| `order_id` | Primary key, đồng thời là partition key | Định danh ổn định của đơn |
-| `customer_id` | Cột thường | Tham chiếu nghiệp vụ |
-| `state` | Cột thường | `CREATED`, `PAID`, `CANCELLED` |
-| `version` | Cột thường | Tăng có điều kiện nếu dùng optimistic concurrency |
-| `created_at` | Audit metadata | Được gán khi tạo hợp lệ; không viết lại trong update |
-| `created_by` | Audit metadata | Chủ thể tạo được xác định bằng ngữ cảnh đáng tin |
-| `updated_at` | Audit metadata | Thời điểm thay đổi nghiệp vụ được chấp nhận |
-| `updated_by` | Audit metadata | Chủ thể thực hiện lần thay đổi được chấp nhận |
-| `last_command_id` | Correlation/idempotency hỗ trợ | Không tự thay thế lịch sử tất cả command |
+| `order_id` | Primary key and partition key | Stable order identifier |
+| `customer_id` | Regular column | Business reference |
+| `state` | Regular column | `CREATED`, `PAID`, `CANCELLED` |
+| `version` | Regular column | Conditionally incremented if using optimistic concurrency |
+| `created_at` | Audit metadata | Set on valid creation; never overwritten on update |
+| `created_by` | Audit metadata | Creating principal resolved from trusted context |
+| `updated_at` | Audit metadata | Timestamp of accepted business change |
+| `updated_by` | Audit metadata | Principal executing the accepted change |
+| `last_command_id` | Correlation/idempotency aid | Does not replace a full command history |
 
-**Thiết kế bảng theo truy vấn** vẫn bắt buộc: đường đọc chính là `WHERE order_id = ?`. Auditing không tạo secondary index theo `updated_by` và không làm truy vấn `WHERE state = ?` tự trở nên hợp lệ/hiệu quả. Muốn lọc theo người sửa hoặc theo ngày, cần đánh giá thêm bảng truy vấn/index phù hợp.
+**Query-driven table design** still governs reads: the main read path is `WHERE order_id = ?`. Auditing does not create a secondary index on `updated_by` or make `WHERE state = ?` valid or efficient. To filter by modifier or date, evaluate dedicated query tables or indexes.
 
-### 3.1. Cột timestamp nghiệp vụ và write timestamp của Cassandra
+### 3.1. Business Timestamp Columns vs. Cassandra Write Timestamps
 
-`created_at`/`updated_at` là những giá trị **ứng dụng đưa vào CQL**. Chúng khác với **write timestamp** của Cassandra dùng để hòa giải cell:
+`created_at`/`updated_at` are values **written into CQL by the application**. They differ from Cassandra's **write timestamps** used for cell reconciliation:
 
 ~~~sql
 SELECT order_id, state, updated_at, updated_by,
@@ -98,22 +98,22 @@ FROM app_ks.orders_by_id
 WHERE order_id = ?;
 ~~~
 
-`WRITETIME(state)` có thể giúp điều tra write timestamp của một cột thường được hỗ trợ, nhưng **không cho biết người sửa** hoặc đủ lịch sử các phiên bản. Một CQL `UPDATE` chỉ thay `state` có thể làm `WRITETIME(state)` đổi trong khi `updated_at`/`updated_by` không đổi.
+`WRITETIME(state)` helps inspect the write timestamp of a supported regular column, yet **reveals neither the modifier nor prior versions**. A CQL `UPDATE` touching only `state` updates `WRITETIME(state)` while leaving `updated_at`/`updated_by` unchanged.
 
-**Không dùng `WRITETIME(...)` làm hệ thống auditing nghiệp vụ.** Nó là metadata kỹ thuật của phiên bản cell, không phải event ID, command ID hoặc identity đã xác thực.
+**Never use `WRITETIME(...)` as a business auditing system.** It is technical metadata for a cell version, not an event ID, command ID, or verified identity.
 
-## 4. Spring Data auditing thường được áp dụng ở giai đoạn nào?
+## 4. At Which Stage Is Spring Data Auditing Typically Applied?
 
-Spring Data Commons cung cấp các annotation như:
+Spring Data Commons provides annotations such as:
 
-- `@CreatedDate`: thời điểm tạo.
-- `@LastModifiedDate`: thời điểm sửa gần nhất.
-- `@CreatedBy`: chủ thể tạo.
-- `@LastModifiedBy`: chủ thể sửa gần nhất.
+- `@CreatedDate`: creation timestamp.
+- `@LastModifiedDate`: most recent modification timestamp.
+- `@CreatedBy`: creating principal.
+- `@LastModifiedBy`: most recent modifying principal.
 
-Các annotation này có ý nghĩa khi **cơ chế auditing được bật và đường ghi đi qua pipeline có hỗ trợ**. Những phần sau dùng Spring Data Cassandra làm bối cảnh, nhưng phải đối chiếu chính xác **phiên bản Spring Data, Spring Boot và driver** của dự án.
+These annotations take effect when **auditing is enabled and writes pass through a supported pipeline**. The following sections use Spring Data Cassandra as context; always verify against your project's exact **Spring Data, Spring Boot, and driver versions**.
 
-### 4.1. Entity minh họa
+### 4.1. Illustrative Entity
 
 ~~~java
 import java.time.Instant;
@@ -165,11 +165,11 @@ public class OrderRow {
 }
 ~~~
 
-Ví dụ chỉ hiển thị các trường liên quan; một entity production cần constructor/setter/immutable mapping phù hợp. Nếu dùng mapping entity theo keyspace không mặc định, bảo đảm repository/template trỏ đúng keyspace của bảng đã tạo.
+This example displays only relevant fields; a production entity needs suitable constructors, setters, or immutable mappings. If mapping entities into a non-default keyspace, ensure your repository/template targets the keyspace where the table resides.
 
-### 4.2. Bật auditing và cung cấp actor
+### 4.2. Enabling Auditing and Supplying the Actor
 
-Với dòng Spring Data Cassandra hỗ trợ annotation cấu hình tương ứng, hình thức bật auditing có thể như sau:
+For Spring Data Cassandra releases supporting these configuration annotations, auditing can be enabled as follows:
 
 ~~~java
 import java.util.Optional;
@@ -184,80 +184,80 @@ public class CassandraAuditConfiguration {
     @Bean
     AuditorAware<String> currentAuditor() {
         return () -> {
-            // Ví dụ tối giản: thay bằng nguồn principal đáng tin.
+            // Minimal example: replace with a trusted principal source.
             return Optional.of("system-job");
         };
     }
 }
 ~~~
 
-**Lưu ý:** ví dụ minh họa cơ chế; `"system-job"` không phải phương án mặc định phù hợp cho tất cả request. Trong ứng dụng có xác thực, phải lấy principal từ **security context đáng tin**, không nhận trực tiếp giá trị `updatedBy` do client tự khai báo.
+**Note:** this illustrates the mechanism; `"system-job"` is not an appropriate default for all requests. In authenticated apps, resolve the principal from a **trusted security context**, never accepting self-reported `updatedBy` values from clients.
 
-Các phiên bản/framework khác nhau có thể yêu cầu cấu hình `AuditorAware`, callback và date-time provider khác nhau; với reactive auditing cần **cơ chế cung cấp auditor không đồng bộ phù hợp**. Kiểm tra dependency, API được hỗ trợ và integration test thực tế.
+Different framework versions may require different `AuditorAware`, callback, and date-time provider setups; reactive auditing requires an **appropriate asynchronous auditor provider**. Verify dependencies, supported APIs, and real integration tests.
 
-### 4.3. Vòng đời entity không tương đương vòng đời CQL
+### 4.3. Entity Lifecycle Does Not Equal CQL Lifecycle
 
-Một pipeline entity được Spring Data hỗ trợ có thể trải qua các bước **chuyển đổi/ánh xạ, entity callback và sinh CQL**. Những callback cụ thể chạy ở bước nào phụ thuộc loại thao tác và phiên bản.
+A Spring Data-supported entity pipeline passes through **conversion/mapping, entity callbacks, and CQL generation**. Which callbacks fire at which step depends on the operation and version.
 
-**Không suy luận ngược**: vì một `@CreatedDate` hoạt động khi gọi `repository.save`, mọi câu `UPDATE` có bảng `orders_by_id` đều phải chạy callback đó. Câu CQL đến từ driver không có đối tượng `OrderRow` để Spring tự chỉnh sửa trước khi gửi.
+**Do not reason backward**: just because `@CreatedDate` works on `repository.save`, every `UPDATE` targeting `orders_by_id` does not run that callback. A raw driver CQL statement has no `OrderRow` object for Spring to intercept before sending.
 
-## 5. Auditing chỉ đúng khi nhận diện được “entity mới”
+## 5. Auditing Is Accurate Only When "New Entities" Are Detected Properly
 
-Một vấn đề đặc biệt của Cassandra là `INSERT` thông thường có thể **upsert**. Trong khi đó, auditing entity cần quyết định lúc nào đặt **created** và lúc nào đặt **last modified**.
+A Cassandra-specific nuance is that plain `INSERT` can **upsert**. Meanwhile, entity auditing must decide when to set **created** vs. **last modified** fields.
 
-Ví dụ hai thao tác:
+Consider two statements:
 
 ~~~sql
 INSERT INTO app_ks.orders_by_id
     (order_id, state)
 VALUES (?, 'CREATED');
 
--- Lần gọi sau vẫn có thể dùng INSERT với cùng khóa.
+-- Subsequent calls can still issue INSERT with the same key.
 INSERT INTO app_ks.orders_by_id
     (order_id, state)
 VALUES (?, 'PAID');
 ~~~
 
-Nếu đường Spring Data dùng tiêu chí **entity is-new** để quyết định created/modified, cần hiểu rõ cách entity được đánh dấu mới: ID có sẵn, `@Version`, `Persistable` hoặc cấu hình mapping có thể ảnh hưởng việc nhận diện. Không được suy rằng Cassandra server sẽ kiểm tra hàng thật sự chưa tồn tại chỉ vì entity có `@CreatedDate`.
+When a Spring Data path relies on **entity is-new** semantics to branch between created and modified metadata, understand how newness is detected: pre-assigned IDs, `@Version`, `Persistable`, or mapping configuration all affect detection. Never assume Cassandra verifies row non-existence merely because an entity carries `@CreatedDate`.
 
-**Tính mới của entity trong một mapping pipeline** và **tính chưa tồn tại của hàng tại primary key trong Cassandra** là hai khái niệm khác nhau.
+**Entity newness in a mapping pipeline** and **row non-existence at a primary key in Cassandra** are two different concepts.
 
-Để yêu cầu **create-only**, một câu `INSERT ... IF NOT EXISTS` hoặc cơ chế được xác minh tương đương mới là điều kiện dữ liệu tại server. Khi ấy audit fields của lần tạo phải được bind **trong chính conditional insert**, và chỉ coi sự kiện “đã tạo” là thành công nếu `[applied] = true`.
+To enforce **create-only**, `INSERT ... IF NOT EXISTS` or an equivalent verified server-side condition is required. Then creation audit fields must be bound **inside that conditional insert**, treating creation as successful only when `[applied] = true`.
 
-### 5.1. Không ghi lại created_at khi sửa
+### 5.1. Never Overwrite created_at on Edits
 
-Quy tắc nghiệp vụ thường dùng:
+Standard business rules:
 
-- Lúc tạo: gán `created_at` và `created_by`; có thể đồng thời gán `updated_at`, `updated_by` theo quy ước.
-- Lúc sửa: chỉ gán `updated_at` và `updated_by`; **không sửa `created_at`/`created_by`**.
-- Khi CAS không áp dụng: **không** ghi nhận một lần sửa thành công vào metadata entity.
+- On creation: set `created_at` and `created_by`; optionally set `updated_at` and `updated_by` per policy.
+- On edit: update only `updated_at` and `updated_by`; **never alter `created_at`/`created_by`**.
+- When CAS does not apply: **do not** record a successful edit in entity metadata.
 
-Nếu code CQL ghi lại `created_at` trên mỗi `UPDATE`, thời điểm tạo ban đầu có thể mất dù auditing ở nơi khác được cấu hình hoàn hảo.
+If CQL code rewrites `created_at` on every `UPDATE`, original creation timestamps are lost even if auditing is configured flawlessly elsewhere.
 
-## 6. Ma trận kiểm tra phạm vi các đường ghi
+## 6. Write-Path Scope Audit Matrix
 
-Đây là bảng rà soát nên lập trước khi tuyên bố “hệ thống đã bật auditing”:
+Build this review table before declaring "auditing is enabled across the system":
 
-| Đường ghi | Có đi qua pipeline entity auditing? | Cách xác minh/cần làm |
+| Write Path | Passes Through Entity Auditing Pipeline? | How to Verify / Action Needed |
 | --- | --- | --- |
-| `CassandraRepository.save(entity)` | **Có thể**, nếu cấu hình auditing và callback được hỗ trợ | Test created/modified và actor thực tế |
-| Reactive repository `save(entity)` | **Có thể**, tùy hỗ trợ reactive auditing | Test nguồn auditor/reactive context |
-| `CassandraTemplate.insert(entity)`/`update(entity)` | Tùy operation và phiên bản/callback | Xem tài liệu API và integration test |
-| Template update bằng query criteria và update definition | **Không được mặc định có entity callback** | Kiểm tra CQL sinh ra; set audit fields tường minh nếu cần |
-| Repository `@Query` với `INSERT/UPDATE/DELETE` | **Không được mặc định chạy auditing entity** | Kiểm tra kiểu modifying/query và CQL thật |
-| `CqlTemplate`/`CqlOperations` chạy CQL | **Không có lý do tự đi qua auditing entity** | Bind cột audit trong CQL hoặc gọi gateway chính sách |
-| Java driver `CqlSession.execute(...)` | **Bỏ qua mapping/callback Spring Data** | Tự bind audit fields |
-| `CqlSession.executeAsync(...)` | **Bỏ qua mapping/callback Spring Data** | Tự bind audit fields trong async flow |
-| `BatchStatement`/CQL `BEGIN BATCH` | **Không tự áp auditing cho từng mutation** | Mỗi mutation cần audit fields/cơ chế riêng |
-| LWT `IF NOT EXISTS`/`IF version = ?` | **Server kiểm điều kiện, không tự biết auditor** | Bind audit fields; chỉ coi applied=true là ghi thành công |
-| CQL ở `cqlsh`, migration, ETL, script | **Không qua Spring Data** | Quy trình vận hành/audit riêng |
-| Một ứng dụng khác dùng cùng keyspace | **Không qua callback của ứng dụng này** | Hợp đồng schema/gateway chung hoặc event audit đáng tin |
+| `CassandraRepository.save(entity)` | **Yes**, when auditing and callbacks are configured | Test created/modified and real actors |
+| Reactive repository `save(entity)` | **Yes**, per reactive auditing support | Test auditor source and reactive context |
+| `CassandraTemplate.insert(entity)` / `update(entity)` | Depends on operation and version/callbacks | Check API docs and integration tests |
+| Template update via query criteria and update definition | **Do not assume entity callbacks run** | Inspect generated CQL; set audit fields explicitly if needed |
+| Repository `@Query` with `INSERT/UPDATE/DELETE` | **Do not assume entity auditing runs** | Test modifying/query path and actual CQL |
+| `CqlTemplate` / `CqlOperations` executing CQL | **No reason to auto-run entity auditing** | Bind audit columns in CQL or call policy gateway |
+| Java driver `CqlSession.execute(...)` | **Bypasses Spring Data mapping/callbacks** | Bind audit fields explicitly |
+| `CqlSession.executeAsync(...)` | **Bypasses Spring Data mapping/callbacks** | Bind audit fields inside async flow |
+| `BatchStatement` / CQL `BEGIN BATCH` | **Does not auto-apply auditing per mutation** | Each mutation needs explicit audit fields/logic |
+| LWT `IF NOT EXISTS` / `IF version = ?` | **Server checks condition, unaware of auditors** | Bind audit fields; treat only `applied=true` as committed |
+| CQL in `cqlsh`, migrations, ETL, scripts | **Bypasses Spring Data** | Dedicated operational/auditing procedures |
+| Another application sharing the keyspace | **Bypasses this app's callbacks** | Shared schema/gateway contract or reliable audit events |
 
-**Quan trọng:** bảng này không tuyên bố mọi template operation chắc chắn có/không một callback ở mọi phiên bản. Những đường đi **trực tiếp CQL** thì không nên mong annotation entity tự chạy; những đường đi **entity mapping** phải được kiểm chứng.
+**Important:** this table does not claim every template overload across every version has or lacks a given callback. **Direct CQL paths** should never be expected to trigger entity annotations; **entity mapping paths** should always be verified.
 
-## 7. Repository.save và CassandraTemplate: kiểm tra đường thực thi
+## 7. Repository.save and CassandraTemplate: Checking Execution Paths
 
-Repository thường thuận tiện cho CRUD:
+Repositories are convenient for CRUD:
 
 ~~~java
 import java.util.UUID;
@@ -268,42 +268,42 @@ public interface OrderRepository
 }
 ~~~
 
-Lệnh:
+Call:
 
 ~~~java
 OrderRow saved = repository.save(order);
 ~~~
 
-có thể đưa entity qua mapping/auditing pipeline khi được cấu hình đúng. Nhưng để biết **chính xác**:
+can route the entity through the mapping/auditing pipeline when properly configured. To know **for sure**:
 
-1. Tạo một entity mới trong integration test.
-2. Ghi bằng `save`.
-3. Đọc lại bằng CQL/driver để xác minh `created_at`, `created_by`, `updated_at`, `updated_by` đã được persist.
-4. Sửa cùng entity, gọi `save` lại, đọc lại và kiểm tra created fields không bị thay đổi, modified fields đổi theo hợp đồng.
-5. Ghi nhận **CQL/statement options thực tế** nếu test cần xác minh cột nào được mutation.
+1. Create a new entity in an integration test.
+2. Save via `save`.
+3. Read back via CQL/driver to verify `created_at`, `created_by`, `updated_at`, and `updated_by` actually persisted.
+4. Edit the same entity, call `save` again, read back, and verify created fields stayed intact while modified fields updated per contract.
+5. Capture the **actual CQL and statement options** if tests need to verify which columns were mutated.
 
-### 7.1. Đường template cần kiểm tra riêng
+### 7.1. Template Paths Require Separate Verification
 
-Trong một codebase có thể đồng thời có:
+One codebase may contain both:
 
 ~~~java
-// API dạng entity - pipeline phụ thuộc Spring Data version.
+// Entity-oriented API - pipeline depends on Spring Data version.
 cassandraTemplate.insert(order);
 
-// API update qua query/Update object: không có lý do tự đồng nhất
-// với toàn bộ callback của thao tác lưu entity.
+// Update API via query/Update object: no reason to assume parity
+// with full entity-save callbacks.
 cassandraTemplate.update(query, update, OrderRow.class);
 ~~~
 
-Đây là ví dụ **hình thức API khái niệm**; kiểu query/update và overload cụ thể cần đối chiếu phiên bản. Mục đích là chỉ ra **đường ghi khác nhau phải test khác nhau**.
+This illustrates **conceptual API shapes**; exact query/update types and overloads must be checked against your version. The point is that **different write paths must be tested differently**.
 
-Nếu path `template.update(query, update, ...)` chỉ biết tên cột/giá trị mà **không có một entity đầy đủ**, đừng mặc định nó sẽ biết principal, created metadata hay chạy đủ callbacks như `save(entity)`.
+When `template.update(query, update, ...)` receives only column names and values **without a full entity**, never assume it knows the principal, creation metadata, or runs the same callbacks as `save(entity)`.
 
-**Checklist cho mỗi template operation:** nó có nhận entity không, callback nào chạy, auditor được resolve ở đâu, field audit có xuất hiện trong CQL cuối cùng không, và write có đang dùng TTL/IF không?
+**Checklist per template operation:** does it accept an entity, which callbacks fire, how is the auditor resolved, do audit fields appear in the final CQL, and does the write use TTL or `IF`?
 
-## 8. @Query và @Modifying: một câu lệnh trực tiếp dễ bị bỏ sót
+## 8. @Query and @Modifying: A Direct Statement Easily Overlooked
 
-Giả sử nhóm phát triển thêm một repository method:
+Suppose a team adds a repository method:
 
 ~~~java
 import java.util.UUID;
@@ -320,9 +320,9 @@ public interface OrderWriteRepository
 }
 ~~~
 
-**Vấn đề:** câu CQL chỉ nhắc đến `state`. Annotation `@LastModifiedDate` trên `OrderRow` **không tự thêm `updated_at = ?`** vào câu CQL được viết tường minh. Đường modifying query cần được xem là **một đường ghi phải kiểm tra riêng**.
+**The problem:** the CQL mentions only `state`. `@LastModifiedDate` on `OrderRow` **does not automatically inject `updated_at = ?`** into an explicit CQL query. Modifying query methods must be treated as **a separate write path to verify**.
 
-Đường sửa được thiết kế rõ hơn:
+A properly designed update:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -331,16 +331,16 @@ SET state = ?, updated_at = ?, updated_by = ?,
 WHERE order_id = ?;
 ~~~
 
-Khi query được khai báo trong repository, phải xét cú pháp binding và return type của `@Modifying` theo **đúng phiên bản Spring Data Cassandra**. Đặc biệt:
+When declaring queries in repositories, check binding syntax and `@Modifying` return types for your **exact Spring Data Cassandra version**. Specifically:
 
-- Trả `void` không nghĩa database chắc chắn đã cập nhật **một hàng tồn tại**; Cassandra có upsert semantics.
-- Trả `boolean` không được mặc nhiên hiểu là `[applied]` nếu method/framework không có hợp đồng rõ.
-- Một method dùng `@Query` có thể được gọi từ service vốn được bật auditing, nhưng CQL literal vẫn **không tự sinh thêm các cột audit**.
-- Nếu muốn biết điều kiện CAS, nên có đường nhận kết quả LWT tường minh, ví dụ `ResultSet.wasApplied()`.
+- Returning `void` does not guarantee the database updated **an existing row**; Cassandra uses upsert semantics.
+- Returning `boolean` must not automatically be assumed to mean `[applied]` without verifying the method/framework contract.
+- A `@Query` method called from a service with auditing enabled still **never auto-generates extra audit columns** in literal CQL.
+- To inspect CAS conditions, use a path exposing LWT results explicitly, such as `ResultSet.wasApplied()`.
 
-## 9. CqlTemplate và CqlSession: auditing phải nằm trong mutation
+## 9. CqlTemplate and CqlSession: Auditing Must Be Part of the Mutation
 
-Khi dùng `CqlTemplate`, `CqlOperations` hoặc Java driver `CqlSession`, lập trình viên thường tự viết CQL và bind parameters. Ví dụ thiếu auditing:
+When using `CqlTemplate`, `CqlOperations`, or Java driver `CqlSession`, developers write CQL and bind parameters manually. Example missing auditing:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -348,7 +348,7 @@ SET state = 'PAID'
 WHERE order_id = ?;
 ~~~
 
-Để lưu metadata phù hợp:
+To store matching metadata:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -359,36 +359,36 @@ SET state = 'PAID',
 WHERE order_id = ?;
 ~~~
 
-Đây vẫn là **UPDATE không điều kiện**: có thể upsert nếu hàng chưa tồn tại và không bảo vệ state transition. Nếu nghiệp vụ cần “chỉ thanh toán đơn còn CREATED ở version 7”, phải kết hợp `IF`, không chỉ thêm audit fields.
+This is still an **unconditional UPDATE**: it can upsert if the row does not exist and does not guard state transitions. If business rules require "pay only an order still in CREATED at version 7," combine with `IF` rather than merely adding audit fields.
 
-### 9.1. Ai tạo updated_by?
+### 9.1. Who Generates updated_by?
 
-Một actor audit cần xuất phát từ một **nguồn tin cậy**:
+An audit actor must come from a **trusted source**:
 
-- Principal đã xác thực từ Spring Security.
-- Identity của một service account khi chạy job.
-- Thông tin được xác thực qua hệ thống message/command envelope.
-- Một định danh kỹ thuật có thể đối chiếu trong logging/tracing.
+- Authenticated principal from Spring Security.
+- Service account identity for background jobs.
+- Verified identity from a signed message/command envelope.
+- A technical identifier traceable in logs and traces.
 
-Không nên:
+Avoid:
 
 ~~~java
-String actor = request.getParameter("updatedBy"); // Không tin cậy.
+String actor = request.getParameter("updatedBy"); // Untrusted.
 ~~~
 
-vì client có thể giả danh người khác. Các hệ thống cần phân biệt **người khởi phát** và **service thực thi**, ví dụ `actor_user_id`, `executed_by_service` hoặc correlation ID riêng. Không đặt một username không kiểm soát vào audit chỉ vì nó có trong JSON.
+because clients can impersonate others. Systems must distinguish the **originating user** from the **executing service**, e.g., `actor_user_id`, `executed_by_service`, or a correlation ID. Never place an unverified username into audit fields simply because it arrived in JSON.
 
-### 9.2. Audit fields đi cùng mutation
+### 9.2. Audit Fields Belong in the Same Mutation
 
-Nếu state thay đổi và updated fields nằm trong **cùng UPDATE CQL**, Cassandra xử lý chúng trong phạm vi statement/partition tương ứng. Cách này tránh tạo một khoảng trống cố ý giữa hai lệnh:
+When state changes and updated fields live in the **same CQL UPDATE**, Cassandra applies them together for that statement/partition. This avoids an artificial gap between two separate commands:
 
 ~~~text
-Sai về thiết kế:
+Bad design:
   1. UPDATE state = 'PAID'
   2. UPDATE updated_at = ..., updated_by = ...
-  Nếu tiến trình dừng ở giữa: state mới, audit cũ.
+  If the process crashes in between: new state, stale audit.
 
-Tốt hơn:
+Better:
   UPDATE state = 'PAID',
          updated_at = ?,
          updated_by = ?,
@@ -396,11 +396,11 @@ Tốt hơn:
   WHERE order_id = ?;
 ~~~
 
-Đặt cùng mutation **không làm câu write không điều kiện thành CAS**, cũng không tạo audit history bất biến. Nó chỉ giúp các field thuộc cùng quyết định ghi không bị tách thành hai request do code của chúng ta.
+Combining them in one mutation **does not turn an unconditional write into CAS**, nor create an immutable audit history. It simply keeps fields belonging to the same write decision from splitting into two separate requests in our code.
 
-## 10. Java driver 4.x: gateway ghi audit tường minh
+## 10. Java Driver 4.x: Explicit Audited Write Gateway
 
-Một gateway sử dụng `CqlSession` được Spring quản lý, `PreparedStatement` chuẩn bị một lần và `BoundStatement` cho từng request:
+A gateway using a Spring-managed `CqlSession`, preparing statements once and binding per request:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -459,34 +459,34 @@ public final class OrderAuditCqlGateway {
 }
 ~~~
 
-Đây là ví dụ Java driver **4.x** với class do ứng dụng đăng ký làm Spring bean. CQL được chuẩn bị một lần, **bind values** cho từng request, không ghép giá trị người dùng vào chuỗi query.
+This Java driver **4.x** example is registered as a Spring bean by the application. CQL is prepared once and **values are bound** per request, never concatenated from user input.
 
-**Những bất biến thể hiện ngay trong CQL:**
+**Invariants expressed directly in CQL:**
 
-- Tạo đơn: `IF NOT EXISTS`, đồng thời gán cả created/updated metadata.
-- Thanh toán: `IF version = ? AND state = 'CREATED'`, cập nhật `state`, `version`, `updated_at`, `updated_by`, `last_command_id` trong **cùng conditional mutation**.
-- Không sửa `created_at` và `created_by` trong lệnh thanh toán.
-- `ResultSet.wasApplied()` trả kết quả **điều kiện**, không phải chỉ một lời xác nhận “query đã được gửi”.
+- Creation: `IF NOT EXISTS`, setting both created and updated metadata together.
+- Payment: `IF version = ? AND state = 'CREATED'`, updating `state`, `version`, `updated_at`, `updated_by`, and `last_command_id` inside the **same conditional mutation**.
+- Neither `created_at` nor `created_by` is altered during payment.
+- `ResultSet.wasApplied()` returns the **conditional outcome**, not merely confirmation that a query was dispatched.
 
-**Quan trọng:** ví dụ không tự lấy actor từ security context — service phải cung cấp actor đã được xác thực. `Instant now` nên đến từ đồng hồ/nguồn thời gian ứng dụng được kiểm soát, có thể inject `Clock` để test; không nên chấp nhận thời gian tùy ý từ request nếu business yêu cầu audit đáng tin.
+**Important:** this example does not extract the actor from a security context itself—the service must supply an authenticated actor. `Instant now` should come from a controlled application clock/time source (`Clock`-injectable for testing), never arbitrary client timestamps when trustworthy auditing is required.
 
-### 10.1. Đừng tự đóng CqlSession sau mỗi ghi
+### 10.1. Never Close CqlSession After Each Write
 
-`CqlSession` thường là bean dùng chung cho repository/template/gateway. Đóng nó sau từng write sẽ ảnh hưởng những request khác, tạo thêm chi phí kết nối và phá lifecycle của ứng dụng.
+`CqlSession` is normally a shared bean used by repositories, templates, and gateways. Closing it after each write breaks concurrent requests, adds connection overhead, and disrupts the application lifecycle.
 
-Spring/ApplicationContext nên quản lý vòng đời session. **Không** tạo `CqlSession.builder().build()` cho mỗi audit update chỉ để điền vài cột.
+Let Spring/`ApplicationContext` manage session lifecycle. **Never** call `CqlSession.builder().build()` per audit update just to populate a few columns.
 
-## 11. LWT: không được cập nhật audit khi điều kiện không thỏa
+## 11. LWT: Never Update Audit Fields When the Condition Fails
 
-Xét hai writer cạnh tranh trên cùng hàng:
+Consider two writers competing on the same row:
 
 ~~~text
 Order X: state=CREATED, version=7, updated_by=creator
-Writer A: chuyển PAID nếu version=7, actor=alice
-Writer B: chuyển CANCELLED nếu version=7, actor=bob
+Writer A: transition to PAID if version=7, actor=alice
+Writer B: transition to CANCELLED if version=7, actor=bob
 ~~~
 
-Nếu cả hai dùng LWT/CAS đúng cách và không có write ngoài luồng, một writer có thể được áp dụng, writer kia nhận `[applied] = false`.
+When both use LWT/CAS properly without out-of-band writes, one writer applies and the other receives `[applied] = false`.
 
 ~~~mermaid
 sequenceDiagram
@@ -495,27 +495,27 @@ sequenceDiagram
     participant B as Bob
     A->>DB: UPDATE state=PAID, updated_by=alice IF version=7
     B->>DB: UPDATE state=CANCELLED, updated_by=bob IF version=7
-    DB-->>A: Một thao tác có thể [applied] = true
-    DB-->>B: Thao tác kia có thể [applied] = false
+    DB-->>A: One operation may get [applied] = true
+    DB-->>B: The other may get [applied] = false
 ~~~
 
-Nếu request B thất bại do điều kiện, **không ghi `updated_by = bob`** vào hàng ở một request khác để “ghi dấu đã thử”. Điều đó sẽ biến người thử thất bại thành người sửa thành công.
+If B's request fails the condition, **never write `updated_by = bob`** onto the row in a follow-up write to "record the attempt." Doing so misrepresents the failed contender as the successful modifier.
 
-Muốn audit **nỗ lực bị từ chối**, hãy ghi một **loại sự kiện riêng** như `PaymentRejected` hoặc `TransitionConflict`, phân biệt với thành công. Lưu nỗ lực thất bại vào metadata last-modified của entity là sai ngữ nghĩa.
+To audit **rejected attempts**, record a **distinct event type** such as `PaymentRejected` or `TransitionConflict`, separate from successful state changes. Storing failed attempts in the entity's last-modified metadata is semantically wrong.
 
-### 11.1. Ba kết quả phải tách bạch
+### 11.1. Three Outcomes to Keep Distinct
 
-| Kết quả LWT | Ý nghĩa | Cách xử lý auditing |
+| LWT Result | Meaning | Auditing Handling |
 | --- | --- | --- |
-| `[applied] = true` | Điều kiện thỏa, mutation được áp dụng | Metadata updated nằm trong mutation đã được ghi |
-| `[applied] = false` | Điều kiện không thỏa | Metadata của mutation này **không được áp dụng** |
-| Timeout/Unavailable/lỗi | Không có phản hồi CAS hợp lệ; trạng thái có thể chưa rõ | **Không** tự báo audit thành công hoặc thất bại chắc chắn |
+| `[applied] = true` | Condition held; mutation applied | Updated metadata was committed inside the mutation |
+| `[applied] = false` | Condition failed | This mutation's metadata **did not apply** |
+| Timeout / Unavailable / Error | No valid CAS response; state may be uncertain | **Never** assume clear audit success or failure |
 
-Một callback ở client chạy **trước khi gửi** mutation cũng không chứng minh server đã chấp nhận conditional write. Khi cần audit về **kết quả đã áp dụng**, phải căn cứ vào response/đối soát, không chỉ callback “trước lưu”.
+A client-side callback running **before sending** the mutation does not prove the server accepted the conditional write. When auditing **applied outcomes**, rely on the response and reconciliation, not just a "before-save" callback.
 
-## 12. Audit fields và optimistic locking phải nhất quán
+## 12. Audit Fields and Optimistic Locking Must Stay Consistent
 
-Lưu cột `version` giúp diễn đạt “bản đang lưu còn giống bản tôi đã đọc”:
+Storing a `version` column expresses "the stored row still matches the version I read":
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -528,25 +528,25 @@ WHERE order_id = ?
 IF version = ?;
 ~~~
 
-**Quy tắc quan trọng:**
+**Key rules:**
 
-1. Đọc `version` hiện tại và giữ expected version.
-2. Khi cập nhật, tăng version và ghi audit metadata trong **cùng mutation có điều kiện**.
-3. Nếu `false`, đọc lại/quyết định conflict hoặc retry dựa trên state mới.
-4. Không chuyển sang `repository.save(entity)` không điều kiện để “cứ ghi cho được”, nếu làm vậy sẽ phá version guard.
-5. Mọi writer liên quan phải theo cùng chính sách, kể cả batch job và endpoint nội bộ.
+1. Read the current `version` and retain `expectedVersion`.
+2. On update, increment `version` and write audit metadata in the **same conditional mutation**.
+3. If `false`, reload and either report conflict or recompute/retry from fresh state.
+4. Never fall back to an unconditional `repository.save(entity)` just to "force it through," which breaks the version guard.
+5. Every relevant writer—including batch jobs and internal endpoints—must follow the same policy.
 
-Một field Java tên `version` không tự bắt mọi đường CQL trực tiếp tham gia CAS. Nếu dùng hỗ trợ `@Version` của Spring Data Cassandra trong phiên bản tương ứng, hãy kiểm tra chính xác **đường nào** áp dụng và không trộn vô thức với gateway tự tăng version.
+A Java field named `version` does not force direct CQL paths to participate in CAS. When using Spring Data Cassandra's `@Version` support, check exactly **which paths** enforce it and never mix them carelessly with manual version-incrementing gateways.
 
-### 12.1. Auditing không thay CAS
+### 12.1. Auditing Does Not Replace CAS
 
-Hai writer có thể ghi `updated_at` khác nhau nhưng vẫn cùng thay state không điều kiện. Timestamp audit chỉ mô tả một thời điểm, **không kiểm tra trạng thái hiện tại** của hàng.
+Two writers can attach different `updated_at` timestamps while still overwriting `state` unconditionally. Audit timestamps merely describe a point in time; they **do not check current row state**.
 
-`updated_by` và `updated_at` là metadata; `IF state/version` là **điều kiện đồng thuận**. Không dùng một thay cho cái kia.
+`updated_by` and `updated_at` are metadata; `IF state/version` is a **consensus condition**. Never substitute one for the other.
 
-## 13. Batch: nhiều mutation không tự kích hoạt entity callbacks
+## 13. Batches: Multiple Mutations Do Not Auto-Trigger Entity Callbacks
 
-Ví dụ CQL batch cập nhật hai hàng thuộc một partition theo schema phù hợp:
+Example CQL batch updating two rows within one partition under a matching schema:
 
 ~~~sql
 CREATE TABLE app_ks.order_steps_by_order (
@@ -571,33 +571,33 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Vì cả hai row thuộc cùng partition trong cùng bảng, đây là một ví dụ batch theo partition đơn giản để nghiên cứu. **Không có entity Java nào bắt buộc đi qua callback chỉ vì câu CQL xuất hiện trong source của một ứng dụng Spring.**
+Since both rows share one partition in the same table, this is a simple single-partition batch for study. **No Java entity automatically passes through callbacks simply because a CQL batch appears in a Spring application.**
 
-**Rà soát batch:**
+**Batch review questions:**
 
-- Mọi mutation nào thực sự thay dữ liệu phải chứa cột audit tương ứng nếu use case yêu cầu.
-- Các actor/time bind có được lấy từ **một command đáng tin** không?
-- Trạng thái `created_at` có bị ghi lại ngoài ý muốn không?
-- Có những row/cột được DELETE/TTL hoặc câu counter update không thể dùng cùng mẫu audit không?
-- Batch loại `LOGGED`/`UNLOGGED`/`COUNTER` nào, trong bao nhiêu partition, có ràng buộc CQL nào?
-- Nếu batch timeout, outcome có thể chưa rõ; audit không thể kết luận toàn bộ đã hoàn tất chỉ từ exception.
+- Does every mutation changing data include its audit columns if required?
+- Are actor/time bindings derived from **one trusted command**?
+- Is `created_at` protected from accidental overwrites?
+- Are there `DELETE`/TTL or counter updates that cannot follow the same audit pattern?
+- Is the batch `LOGGED`, `UNLOGGED`, or `COUNTER`, across how many partitions, and under what CQL constraints?
+- If the batch times out, the outcome is uncertain; auditing cannot conclude everything succeeded just from catching an exception.
 
-**Không nhầm `LOGGED BATCH` với transaction SQL đa bảng có isolation.** Batchlog và các bảo đảm atomicity trong Cassandra có phạm vi/đánh đổi riêng, không tự bảo vệ một lịch sử audit xuyên các bảng/partition và external systems theo thứ tự tuyến tính.
+**Never confuse `LOGGED BATCH` with a multi-table SQL transaction offering isolation.** Batchlog atomicity guarantees carry specific boundaries and trade-offs, and do not linearize audit histories across unrelated tables, partitions, and external systems.
 
-## 14. Reactive và async: đổi API không thay auditing boundary
+## 14. Reactive and Async: Changing APIs Does Not Change the Auditing Boundary
 
-Một ứng dụng có thể sử dụng:
+An application might use:
 
 - `ReactiveCassandraRepository`.
-- Reactive template theo phiên bản Spring Data.
+- Reactive templates per Spring Data version.
 - Java driver `CqlSession.executeAsync(...)`.
-- Reactor `Mono`/`Flux` bọc `CompletionStage`.
+- Reactor `Mono`/`Flux` wrapping `CompletionStage`.
 
-**Nếu statement là CQL trực tiếp, các annotation trên entity không tự được thực thi** chỉ vì nó được đặt trong một `Mono.defer(...)`.
+**If the statement is direct CQL, entity annotations do not execute automatically** simply because it sits inside `Mono.defer(...)`.
 
-### 14.1. Async LWT với audit fields
+### 14.1. Async LWT with Audit Fields
 
-Từ gateway phần 10, có thể biểu đạt một phương thức reactive mới bằng Java driver:
+Extending the gateway from section 10, a reactive method using the Java driver looks like:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
@@ -626,62 +626,62 @@ public Mono<Boolean> payAsync(
 }
 ~~~
 
-Đoạn method minh họa nằm **trong class có field `session` và `payIfUnchanged`** ở phần trước; cần import Reactor và driver phù hợp. Đối với API thuần `CompletionStage`, logic tương đương nhưng không cần `Mono`.
+This method assumes it lives **inside the class holding `session` and `payIfUnchanged`** from earlier, with appropriate Reactor and driver imports. For pure `CompletionStage` APIs, the logic is identical without wrapping in `Mono`.
 
-Với `Mono.defer(...)`, query được tạo và gửi **theo subscription**. Một retry/resubscription có thể gửi lại mutation. Actor, command ID, thời điểm nghiệp vụ và expected version phải có chính sách **ổn định khi retry** hoặc được đối soát, không tự sinh lại như một command hoàn toàn mới.
+With `Mono.defer(...)`, the query is built and sent **per subscription**. A retry or resubscription can re-dispatch the mutation. Actor, command ID, business timestamp, and expected version must stay **stable across retries** or be reconciled rather than regenerating like a brand-new command.
 
-### 14.2. Principal của reactive request không nhất thiết ở ThreadLocal
+### 14.2. Reactive Request Principals Do Not Necessarily Live in ThreadLocal
 
-Trong WebFlux/Reactor, execution có thể chuyển thread. Không nên dựa vào một `ThreadLocal` tùy ý để lấy principal ở mọi callback. Auditing reactive thường cần tích hợp với **Reactor Context/security context** hoặc truyền thông tin actor đã xác thực qua command object.
+In WebFlux/Reactor, execution can hop threads. Do not rely on an arbitrary `ThreadLocal` to extract principals in every callback. Reactive auditing usually integrates with **Reactor Context / reactive security context** or passes the authenticated actor explicitly via a command object.
 
-Một hướng thiết kế:
+One design pattern:
 
 ~~~text
 HTTP authenticated request
-    -> trích xuất actor từ security context phù hợp
-    -> tạo command {orderId, actorId, commandId, expectedVersion}
-    -> reactive gateway bind state + audit fields
-    -> nhận applied/false/error
+    -> extract actor from matching security context
+    -> build command {orderId, actorId, commandId, expectedVersion}
+    -> reactive gateway binds state + audit fields
+    -> receive applied / false / error
 ~~~
 
-**Không** phát một câu CQL rồi mới lấy actor ở operator chạy sau nó. Auditing muốn ghi vào cùng mutation phải có actor ngay khi bind statement.
+**Never** issue a CQL statement first and fetch the actor in a downstream operator. Auditing stored inside the same mutation needs the actor when binding the statement.
 
-### 14.3. Cancellation không có nghĩa rollback
+### 14.3. Cancellation Does Not Equal Rollback
 
-Client ngắt kết nối có thể hủy subscription, nhưng Cassandra có thể đã nhận hoặc commit CQL. Một request bị cancel sau khi `state` và `updated_by` được ghi sẽ **không tự quay lại giá trị cũ**.
+A client disconnecting can cancel the subscription, yet Cassandra may already have received or applied the CQL. A request cancelled after `state` and `updated_by` were written **will not revert to old values**.
 
-Nếu nghiệp vụ yêu cầu xử lý bền vững kể cả khi HTTP client rời đi, dùng **command/job có trạng thái bền vững**, không chỉ `subscribe()` thủ công rồi tin rằng nó luôn hoàn thành.
+If business logic must finish durably even when HTTP clients disconnect, use **durable command/job states** instead of calling `subscribe()` manually and hoping it completes.
 
-## 15. DELETE, TTL, UNSET và tác động lên auditing
+## 15. DELETE, TTL, UNSET, and Their Impact on Auditing
 
-### 15.1. DELETE có thể làm biến mất cả metadata hiện tại
+### 15.1. DELETE Can Erase Current Metadata Too
 
 ~~~sql
 DELETE FROM app_ks.orders_by_id
 WHERE order_id = ?;
 ~~~
 
-Nếu hàng bị xóa, các cột `created_at` và `updated_by` trên **chính hàng đó** cũng không còn là dữ liệu sống để đọc. Vì vậy, nếu yêu cầu là **theo dõi ai đã xóa**, lưu thông tin **trong cùng hàng trước khi xóa** rồi xóa hàng không bảo đảm audit trail còn tồn tại.
+Once the row is deleted, `created_at` and `updated_by` on **that row** cease to exist as live readable data. Therefore, if you must **track who deleted it**, updating metadata **on the same row before deleting** still does not preserve an audit trail afterward.
 
-Các lựa chọn theo mục tiêu:
+Options aligned with goals:
 
-- **Soft delete**: cập nhật `deleted_at`, `deleted_by`/`state=DELETED`, có chính sách truy vấn/retention rõ ràng.
-- **Append audit event** `OrderDeleted` vào nguồn lưu lịch sử đáng tin.
-- **Quy trình xóa có đối soát** nếu cần xóa dữ liệu cá nhân nhưng giữ metadata tối thiểu theo luật/quy định.
+- **Soft delete**: update `deleted_at`, `deleted_by`, and `state=DELETED` with explicit query and retention rules.
+- **Append an audit event** `OrderDeleted` to a reliable history store.
+- **Reconciled deletion workflows** when personal data must be erased while retaining minimal legally permitted audit metadata.
 
-Không mặc định soft delete giải quyết mọi yêu cầu quyền riêng tư hoặc compliance; retention và quyền xóa phải được thiết kế riêng.
+Never assume soft deletes solve all privacy or compliance rules automatically; retention and erasure rights must be designed deliberately.
 
-### 15.2. TTL tự hết hạn không phải “một người đã xóa”
+### 15.2. TTL Expiration Is Not "Someone Deleted It"
 
-Cassandra TTL có thể làm cell hết hạn mà không có HTTP request tại thời điểm hết hạn. Auditing callback của Spring **không tự chạy mỗi khi TTL hết hạn**.
+Cassandra TTLs can expire cells without any HTTP request occurring at expiration time. Spring auditing callbacks **do not fire when TTLs expire**.
 
-Một hàng được ghi với TTL có thể về sau không còn dữ liệu sống nhưng `updated_by` vẫn phản ánh người sửa trước khi hết hạn, hoặc cột audit cũng đã hết hạn tùy TTL được áp dụng.
+A row written with a TTL may later vanish while `updated_by` only ever held the last editor before expiration—or the audit columns themselves may expire depending on applied TTLs.
 
-Nếu nghiệp vụ cần biết **khi nào tài nguyên dự kiến hết hạn**, lưu `expires_at` theo quy tắc riêng; nếu cần event **đã hết hạn**, cần cơ chế phát hiện/xử lý expiry được thiết kế, không coi Cassandra TTL là một sự kiện ứng dụng tự phát ra.
+If the business needs to know **when a resource is scheduled to expire**, store `expires_at` explicitly; if it needs an **"expired" event**, build a dedicated expiry detector/processor instead of expecting Cassandra TTLs to emit application events.
 
-### 15.3. UNSET giữ nguyên audit fields, NULL có thể xóa chúng
+### 15.3. UNSET Preserves Audit Fields; NULL Can Delete Them
 
-Với prepared statement:
+With a prepared statement:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -689,28 +689,28 @@ SET state = ?, updated_at = ?, updated_by = ?
 WHERE order_id = ?;
 ~~~
 
-Nếu dùng `BoundStatement.unset(...)` cho `updated_at`/`updated_by`, mutation có thể **không đụng đến các cell đó** trong vị trí CQL hỗ trợ UNSET. Đây có thể là ý định giữ nguyên metadata, nhưng **sai** nếu `state` thực sự thay đổi và contract bắt buộc audit modified fields.
+Calling `BoundStatement.unset(...)` on `updated_at`/`updated_by` leaves **those cells untouched** at CQL positions supporting UNSET. That works when intentionally preserving metadata, yet is **wrong** if `state` actually changed and the contract requires updating modified audit fields.
 
-Nếu bind `NULL` cho `updated_by`, mutation có thể tạo **tombstone**, làm mất identity người sửa. Không sử dụng Java `null` mơ hồ để biểu đạt “giữ nguyên” mà không kiểm soát mapping/bind semantics.
+Binding `NULL` for `updated_by` creates a **tombstone**, erasing the modifier identity. Never pass ambiguous Java `null`s expecting "preserve" without checking exact mapping and binding semantics.
 
-**Kết luận:** ở đường PATCH, hãy xác định field nào thay đổi và liệu thay đổi đó có phải một modification cần ghi audit không. Tránh viết metadata mới khi request **no-op**, nhưng cũng không được để một mutation nghiệp vụ thật sự diễn ra mà không cập nhật modified metadata theo chính sách.
+**Conclusion:** in PATCH paths, identify which fields changed and whether that change constitutes an auditable modification. Avoid rewriting modified metadata on **no-op** requests, yet never allow a real business mutation to skip updating modified metadata per policy.
 
-## 16. Timestamp audit không phải đồng hồ logic của Cassandra
+## 16. Audit Timestamps Are Not Cassandra's Logical Clock
 
-Một nguồn nhầm lẫn khác là dùng `updated_at` như phiên bản để quyết định mutation nào thắng:
+Another source of confusion is treating `updated_at` as the version deciding which mutation wins:
 
 ~~~text
 Writer A: updated_at = 10:00:00
-Writer B: updated_at = 09:59:59 vì clock skew
+Writer B: updated_at = 09:59:59 due to clock skew
 ~~~
 
-Nếu hai writer cùng ghi `state` không điều kiện, Cassandra hòa giải theo **write timestamp của mutation/cell**, không nhất thiết theo `updated_at` business. Không thể chỉ nhìn cột audit và kết luận trình tự commit.
+If both writers update `state` unconditionally, Cassandra reconciles by **mutation/cell write timestamp**, not necessarily business `updated_at`. You cannot inspect an audit column alone and infer commit order.
 
-**Với state machine cần chống tranh chấp**, dùng `IF version = ?`, `IF state = ?` hoặc cơ chế điều phối tương đương. Metadata audit chỉ phục vụ truy vết, không phải khóa lạc quan.
+**For state machines requiring conflict protection**, use `IF version = ?`, `IF state = ?`, or equivalent coordination. Audit metadata provides traceability, not optimistic locking.
 
-### 16.1. Chọn nguồn thời gian có thể kiểm soát
+### 16.1. Choosing a Controllable Time Source
 
-Trong ứng dụng Java:
+In Java applications:
 
 ~~~java
 import java.time.Clock;
@@ -729,15 +729,15 @@ public final class AuditClock {
 }
 ~~~
 
-`Clock` có thể được inject với timezone UTC hoặc mock/fixed clock trong test. Cột CQL `timestamp` thường có độ chính xác mili giây; nếu cần assert round-trip chính xác, chuẩn hóa `Instant` cho phù hợp và chú ý múi giờ khi hiển thị.
+`Clock` can be injected as UTC in production or a fixed/mock clock in tests. CQL `timestamp` columns typically use millisecond precision; for exact round-trip assertions, normalize `Instant` precision and handle display timezones explicitly.
 
-**Tránh tự tin quá mức:** một đồng hồ ứng dụng đồng bộ tốt vẫn không chứng minh thứ tự nhân quả của hai writer phân tán; event sequence/version mới là công cụ phù hợp cho những yêu cầu khác nhau.
+**Avoid overconfidence:** even a well-synchronized application clock never proves causal ordering between two distributed writers; sequences and versions serve that role for distinct requirements.
 
-## 17. Audit trail append-only khác metadata last-modified
+## 17. Append-Only Audit Trails Differ from Last-Modified Metadata
 
-Nếu nghiệp vụ phải trả lời “ai thay đổi gì vào mỗi lần, kể cả lệnh bị từ chối?”, một hàng snapshot không đủ.
+When the business must answer "who changed what on every attempt, including rejected commands?", a single snapshot row is insufficient.
 
-Ví dụ bảng timeline theo đơn:
+Example per-order timeline table:
 
 ~~~sql
 CREATE TABLE app_ks.order_audit_by_order (
@@ -754,7 +754,7 @@ CREATE TABLE app_ks.order_audit_by_order (
 ) WITH CLUSTERING ORDER BY (audit_no ASC);
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT audit_no, audit_id, actor_id, action, outcome, occurred_at
@@ -763,23 +763,23 @@ WHERE order_id = ? AND audit_no >= ?
 LIMIT 100;
 ~~~
 
-**Ưu điểm của event/audit table:**
+**Advantages of an event/audit table:**
 
-- Lưu được nhiều thay đổi thay vì chỉ lần gần nhất.
-- Phân biệt `ACCEPTED`, `REJECTED`, `ERROR`, `PENDING` theo quy tắc nghiệp vụ.
-- Có thể phục vụ audit timeline/paging theo order.
+- Preserves multiple changes rather than only the most recent one.
+- Distinguishes `ACCEPTED`, `REJECTED`, `ERROR`, and `PENDING` per business rules.
+- Supports paged audit timelines per order.
 
-**Những giới hạn phải tự thiết kế:**
+**Limitations you must design for yourself:**
 
-- `audit_no` không tự tăng an toàn khi nhiều writer làm `SELECT MAX + 1`.
-- `INSERT` Cassandra có **upsert semantics**, không tự biến hàng audit thành bất biến; muốn chặn đè cùng khóa, xét `IF NOT EXISTS` hoặc một cơ chế append an toàn.
-- `audit_id`/`command_id` ở cột thường **không tự unique trên toàn bảng** nếu không phải một phần khóa kiểm soát.
-- Event payload cần version/schema, giới hạn kích thước, mã hóa/ẩn dữ liệu nhạy cảm và retention.
-- Audit có yêu cầu pháp lý mạnh có thể cần giải pháp lưu trữ **tamper-evident/append-only** riêng ngoài một bảng Cassandra mà nhiều writer có quyền UPDATE/DELETE.
+- `audit_no` does not safely auto-increment via concurrent `SELECT MAX + 1`.
+- Cassandra `INSERT` has **upsert semantics**, not automatic immutability; to prevent overwriting keys, consider `IF NOT EXISTS` or safe append schemes.
+- Non-key `audit_id`/`command_id` columns are **not globally unique across the table** unless enforced by key design.
+- Event payloads need schema versioning, size limits, encryption/redaction of sensitive data, and retention rules.
+- Strict compliance auditing may require separate **tamper-evident/append-only** storage outside a Cassandra table where multiple writers hold `UPDATE`/`DELETE` privileges.
 
-## 18. Hai lần ghi vào hai bảng không được mặc định là một transaction
+## 18. Two Writes to Two Tables Are Not an Atomic Transaction
 
-Một service có thể làm:
+A service might run:
 
 ~~~text
 1. LWT update orders_by_id:
@@ -789,135 +789,135 @@ Một service có thể làm:
    action=OrderPaid, actor=alice -> timeout/error
 ~~~
 
-Kết quả có thể là trạng thái chính **đã PAID** trong khi audit timeline **chưa có event**. Nếu đảo thứ tự, audit có thể báo “đã thanh toán” khi CAS đổi trạng thái lại thất bại.
+The primary state may become **PAID** while the audit timeline **misses the event**. Reversing the order risks logging "paid" when the CAS state change fails.
 
 ~~~mermaid
 flowchart TD
-    A[CAS state + audit metadata cùng statement] --> B{Applied?}
-    B -->|false| C[Conflict; không cập nhật metadata]
-    B -->|true| D[Cần phát audit event ở bảng khác]
-    D --> E{Append event hoàn tất?}
-    E -->|Có| F[Workflow hoàn tất]
-    E -->|Lỗi hoặc không chắc| G[Retry/đối soát có lưu trạng thái bền vững]
+    A[CAS state + audit metadata in same statement] --> B{Applied?}
+    B -->|false| C[Conflict; metadata not updated]
+    B -->|true| D[Need to emit audit event in another table]
+    D --> E{Event append completed?}
+    E -->|Yes| F[Workflow complete]
+    E -->|Error or uncertain| G[Retry/reconciliation with durable state tracking]
 ~~~
 
-**Không nhầm:**
+**Do not confuse:**
 
-- Metadata cập nhật **cùng một conditional mutation của hàng chính** có thể nằm trong quyết định CAS đó.
-- Ghi **bảng event riêng** là một bước khác, cần thiết kế tính bền vững/handoff.
-- Một reactive `then(...)` giữa hai bước chỉ **sắp thứ tự**, không rollback bước đầu nếu bước hai thất bại.
-- `LOGGED BATCH` trong Cassandra có cơ chế phục hồi mutation theo batch nhưng không cung cấp isolation/transaction SQL đa partition tùy ý; conditional batch còn có giới hạn partition/CQL theo phiên bản.
+- Metadata updated **inside the primary row's conditional mutation** shares that CAS outcome.
+- Writing a **separate event table** is a distinct step requiring durable handoff design.
+- A reactive `then(...)` between two steps only **orders execution**; it never rolls back step 1 if step 2 fails.
+- Cassandra `LOGGED BATCH` provides batch-level mutation replay rather than arbitrary multi-partition SQL isolation; conditional batches also carry partition and CQL version restrictions.
 
-### 18.1. Chọn nguồn sự thật và cơ chế đối soát
+### 18.1. Choosing a Source of Truth and Reconciliation
 
-Có thể lựa chọn:
+Options include:
 
-1. **Snapshot là nguồn sự thật**: commit state và audit metadata ở hàng chính; tạo một **handoff bền vững** hoặc reconciliation worker để bổ sung event thiếu.
-2. **Event log là nguồn sự thật**: commit sự kiện hợp lệ theo giao thức append/version an toàn; các bảng snapshot là projection có thể xây lại.
-3. **Workflow/saga**: ghi nhận trạng thái từng bước, retry có kiểm soát, idempotency và cơ chế bù trừ khi thích hợp.
-4. **Audit sink riêng** cho yêu cầu pháp lý: xác định rõ thời điểm được coi là ghi thành công, khóa truy cập, retention và cách chống sửa/xóa.
+1. **Snapshot as source of truth:** commit state and audit metadata on the primary row; use a **durable handoff** or reconciliation worker to backfill missing events.
+2. **Event log as source of truth:** commit valid events via safe append/versioning; snapshot tables become rebuildable projections.
+3. **Workflow/saga:** persist per-step state, bounded retries, idempotency, and compensation where appropriate.
+4. **Dedicated audit sink** for legal compliance: clearly define commit semantics, access locks, retention, and tamper protection.
 
-Không tuyên bố “hệ thống có audit đầy đủ” nếu **lỗi ở giữa hai bước có thể làm mất event** mà không có cách phát hiện/khôi phục.
+Never claim "our system has complete auditing" if **a failure between two steps can silently drop an event** with no detection or recovery.
 
-## 19. Timeout, retry và idempotency ảnh hưởng audit thế nào?
+## 19. How Do Timeouts, Retries, and Idempotency Affect Auditing?
 
-Giả sử client gửi conditional insert với `command_id = C` và actor `alice`. Cassandra có thể áp dụng mutation nhưng client mất response. Retry cùng `command_id` và cùng khóa có thể nhận `[applied] = false` vì hàng đã tồn tại.
+Suppose a client issues a conditional insert with `command_id = C` and actor `alice`. Cassandra applies the mutation, yet the client loses the response. Retrying the same `command_id` on the same key returns `[applied] = false` because the row already exists.
 
-**False trong lần retry không chứng minh lệnh đầu chưa thành công.** Nếu ứng dụng gửi audit event `CreateRejected` chỉ dựa trên kết quả false mà không đối chiếu request ID, lịch sử có thể ghi một sự kiện từ chối sai bản chất.
+**`false` on a retry does not prove the initial command failed.** If the app emits a `CreateRejected` audit event purely from seeing `false` without checking `command_id`, history records a false rejection.
 
-### 19.1. Ba lớp kết quả cần phân biệt
+### 19.1. Three Outcome Classes to Separate
 
-| Tình huống | Dữ liệu đã đổi chưa? | Hướng xử lý audit |
+| Scenario | Did Data Change? | Audit Handling |
 | --- | --- | --- |
-| LWT trả `true` | Đã áp dụng theo ngữ nghĩa LWT | Ghi nhận accepted/committed |
-| LWT trả `false` | Mutation này không áp dụng | Conflict; đối chiếu command ID trước khi phân loại retry |
-| Timeout sau khi gửi | **Chưa biết chắc** từ phía client | Không khẳng định success hoặc reject; đối soát |
-| Lỗi schema/auth trước khi thực thi hợp lệ | Không có thao tác dữ liệu thành công như mong đợi | Ghi log lỗi kỹ thuật, không giả thành sự kiện nghiệp vụ |
-| Projector/notification lỗi sau commit chính | Commit chính vẫn có thể tồn tại | Retry bước phụ theo command/event ID ổn định |
+| LWT returns `true` | Applied per LWT semantics | Record accepted/committed |
+| LWT returns `false` | This mutation did not apply | Conflict; check command ID before classifying retries |
+| Timeout after send | **Uncertain** from client perspective | Assert neither success nor rejection; reconcile |
+| Schema/auth error before valid execution | No intended data mutation occurred | Log technical error; do not fake business events |
+| Projector/notification fails after primary commit | Primary commit still stands | Retry secondary step using stable command/event ID |
 
-### 19.2. Một cột last_command_id chỉ nhớ một lệnh
+### 19.2. A Single last_command_id Column Remembers Only One Command
 
-`last_command_id` có thể giúp đối chiếu lệnh vừa áp dụng, nhưng khi một lệnh khác đến và cập nhật cột đó, giá trị cũ mất. Với yêu cầu **deduplicate hàng nghìn command**, cần một **ledger/event log** có khóa, retention và quy trình ghi bền vững riêng.
+`last_command_id` helps reconcile the latest applied command, yet the next command overwrites it. To **deduplicate thousands of commands**, build a dedicated **ledger/event log** with keys, retention, and durable write protocols.
 
-Khi replay/retry, **không tự cấp audit_id mới cho cùng một thay đổi đã được chấp nhận** nếu điều đó dẫn đến hai event nghiệp vụ. Chính sách ID/sequence phải được thiết kế trước.
+On replays or retries, **never assign a new `audit_id` to an already-accepted change** if that creates duplicate business events. Design ID/sequence policies up front.
 
-## 20. Không dùng callback để thực hiện side effect không kiểm soát
+## 20. Never Use Callbacks for Uncontrolled Side Effects
 
-Entity callback có thể hấp dẫn để:
+Entity callbacks can tempt developers to:
 
 ~~~text
 BeforeSave(entity):
-  -> gửi Kafka event
-  -> gọi API bên ngoài
-  -> ghi bảng audit khác
-  -> gửi email
+  -> publish Kafka event
+  -> call external API
+  -> write another audit table
+  -> send email
 ~~~
 
-Nhưng một callback phía ứng dụng có thể chạy **trước khi Cassandra xác nhận mutation**. Nếu mutation bị từ chối bởi `IF`, timeout hoặc lỗi, side effect ở callback vẫn có thể đã xảy ra. Ngoài ra, callback có thể được gọi nhiều lần khi save được retry.
+However, an application-side callback can run **before Cassandra confirms the mutation**. If `IF` rejects the write, or it times out/errors, callback side effects have already escaped. Furthermore, callbacks can re-run whenever `save` retries.
 
-**Khuyến nghị thiết kế:** callback auditing nên tập trung vào **gán/chuẩn hóa metadata và kiểm tra cục bộ**, không tùy tiện phát side effect khó rollback như email hoặc message mà không có giao thức outbox/idempotency.
+**Design guideline:** auditing callbacks should focus on **populating/normalizing metadata and local checks**, rather than firing hard-to-rollback side effects like emails or messages without an outbox/idempotency protocol.
 
-Nếu vẫn có event listener/callback chuyên biệt, phải mô tả:
+If dedicated listeners/callbacks remain, document explicitly:
 
-- Nó chạy **trước hay sau** câu CQL?
-- Có biết mutation đã thật sự được applied không?
-- Có chạy cho `@Query`/`CqlSession` raw không?
-- Khi lỗi/timeout/retry, có thể chạy nhiều lần không?
-- Side effect có ID ổn định để deduplicate không?
+- Does it run **before or after** the CQL statement?
+- Does it know whether the mutation actually `[applied]`?
+- Does it run for raw `@Query`/`CqlSession` paths?
+- Can it execute multiple times on errors/timeouts/retries?
+- Do side effects carry stable IDs for deduplication?
 
-Không một tên như `AfterSave` tự chứng minh “đây là giao dịch đã commit toàn cục” nếu framework/database không có bảo đảm như vậy.
+No hook name like `AfterSave` proves "global transaction committed" when neither the framework nor the database offers that guarantee.
 
-## 21. Cách rà soát một codebase có nhiều đường ghi
+## 21. Auditing a Multi-Writer Codebase
 
-Đừng chỉ tìm annotation `@CreatedDate`; hãy liệt kê **mọi cách dữ liệu có thể được mutation**:
+Do not search only for `@CreatedDate`; inventory **every way data can be mutated**:
 
-1. `save`/`saveAll`/`delete` của repository đồng bộ và reactive.
-2. `CassandraTemplate` insert/update/delete, entity update và query-based update.
-3. `@Query` chứa `INSERT`, `UPDATE`, `DELETE`, `BATCH` hoặc modifying annotation.
-4. `CqlTemplate`, `CqlOperations` và những đoạn CQL text.
+1. Sync and reactive repository `save`/`saveAll`/`delete`.
+2. `CassandraTemplate` insert/update/delete, entity updates, and query-based updates.
+3. `@Query` containing `INSERT`, `UPDATE`, `DELETE`, `BATCH`, or modifying annotations.
+4. `CqlTemplate`, `CqlOperations`, and raw CQL strings.
 5. `CqlSession.execute(...)`, `executeAsync(...)`, prepared/bound statements.
-6. CQL batch, LWT, TTL, counter updates và những mutation chuyên biệt.
-7. Job scheduler, migration, import/export, ETL, admin scripts, `cqlsh`.
-8. Các dịch vụ khác sở hữu quyền ghi vào cùng bảng/keyspace.
+6. CQL batches, LWTs, TTLs, counter updates, and specialized mutations.
+7. Job schedulers, migrations, imports/exports, ETL, admin scripts, `cqlsh`.
+8. Other services holding write privileges on the same tables/keyspaces.
 
-**Lưu ý phạm vi bài:** đây là phương pháp review. Worker STEP 4 chỉ viết tài liệu, không thực hiện tìm kiếm hay đọc code của repository thực tế.
+**Scope note:** this is a review methodology. STEP 4 only authors documentation and does not search or read actual repository code.
 
-### 21.1. Ma trận review cho mỗi đường ghi
+### 21.1. Review Matrix per Write Path
 
-| Câu hỏi | Ví dụ câu trả lời cần ghi lại |
+| Question | Example Answer to Record |
 | --- | --- |
-| Chủ thể nào gọi đường ghi? | HTTP user, service account, job |
-| Nguồn actor đáng tin là gì? | Spring Security principal, command envelope đã xác thực |
-| CQL/operation thực thi gì? | `UPDATE orders_by_id SET state = ? ...` |
-| Có đi qua entity callbacks không? | Đã xác minh bằng integration test |
-| Khi tạo có set created fields không? | `created_at`, `created_by` có trong insert |
-| Khi sửa có preserve created fields không? | UPDATE không ghi `created_*` |
-| Khi sửa có set modified fields không? | `updated_at`, `updated_by` cùng statement |
-| Khi CAS false có cập nhật audit không? | Không; conflict xử lý riêng |
-| Khi DELETE/TTL audit còn đâu? | Soft delete/event trail theo retention |
-| Khi timeout/retry có đối soát không? | Command ID, idempotency ledger |
-| Khi ghi nhiều bảng có handoff bền vững không? | Outbox/event source/reconciliation |
-| Bằng chứng test nào? | Tên integration test, CQL thực tế, observed values |
+| Who invokes this write path? | HTTP user, service account, job |
+| What is the trusted actor source? | Spring Security principal, verified command envelope |
+| What CQL/operation executes? | `UPDATE orders_by_id SET state = ? ...` |
+| Does it pass through entity callbacks? | Verified via integration test |
+| On create, are created fields set? | `created_at`, `created_by` included in insert |
+| On update, are created fields preserved? | UPDATE omits `created_*` |
+| On update, are modified fields set? | `updated_at`, `updated_by` in same statement |
+| On CAS false, are audit fields updated? | No; conflicts handled separately |
+| On DELETE/TTL, where does audit live? | Soft delete/event trail per retention |
+| On timeout/retry, how is it reconciled? | Command ID, idempotency ledger |
+| For multi-table writes, is handoff durable? | Outbox/event source/reconciliation |
+| What is the test evidence? | Integration test name, actual CQL, observed values |
 
-Review cần gắn với **đúng query shape và đúng phiên bản framework**, không chỉ đánh dấu “OK” vì đã thấy một annotation.
+Reviews must examine **exact query shapes and framework versions**, never marking "OK" just because an annotation exists somewhere.
 
-## 22. Kiểm thử tích hợp: entity save và CQL trực tiếp cho kết quả khác nhau
+## 22. Integration Testing: Entity Save vs. Direct CQL Outcomes
 
-### 22.1. Chuẩn bị fixture
+### 22.1. Setting Up Fixtures
 
-Tạo bảng trong một Cassandra test cluster có keyspace `app_ks` và replication phù hợp. Dùng `CqlSession` để đọc lại kết quả, cùng một repository được bật auditing nếu phiên bản hỗ trợ.
+Create the table in a Cassandra test cluster with keyspace `app_ks` and appropriate replication. Use `CqlSession` to read results back alongside an auditing-enabled repository where supported by your version.
 
-Test hai nhánh:
+Test two branches:
 
-1. Dùng `repository.save(newEntity)`; kiểm tra Spring auditing có set các trường cần thiết theo cấu hình.
-2. Dùng CQL trực tiếp `UPDATE ... SET state = ?`; kiểm tra **không có phép màu tự bổ sung** `updated_at`/`updated_by`.
-3. Dùng CQL trực tiếp **đã thêm audit fields**; kiểm tra những giá trị này được persist.
+1. Use `repository.save(newEntity)`; confirm Spring auditing populates expected fields per config.
+2. Execute direct CQL `UPDATE ... SET state = ?`; verify **no magic auto-populates** `updated_at`/`updated_by`.
+3. Execute direct CQL **with audit fields included**; verify those values persist.
 
-**Mục đích:** chứng minh ranh giới của pipeline bằng kết quả thật, không chỉ phỏng đoán từ tên method.
+**Goal:** prove pipeline boundaries with real outcomes instead of guessing from method names.
 
-### 22.2. Ví dụ integration test cho direct CQL
+### 22.2. Direct CQL Integration Test Example
 
-Giả sử đã có `CqlSession session` trong test fixture và có một hàng đã tạo:
+Assuming `CqlSession session` exists in the test fixture with a seeded row:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -975,40 +975,40 @@ void rawCqlMustWriteAuditColumnsExplicitly() {
 }
 ~~~
 
-Test dùng Java driver 4.x và JUnit 5, với session/schema do fixture tạo. Các thời điểm được chọn ở độ chính xác mili giây để so sánh với CQL `timestamp`; test cần dùng consistency phù hợp, làm sạch dữ liệu và không chạy trên production.
+This test uses Java driver 4.x and JUnit 5 with fixture-managed session/schema. Timestamps use millisecond precision matching CQL `timestamp`; run with proper consistency, clean up data, and never run against production.
 
-### 22.3. Những test không nên thiếu
+### 22.3. Essential Tests Not to Skip
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Entity save lần đầu với auditing bật | Created fields được điền theo hợp đồng |
-| Entity save lần sau | Created fields ổn định; modified fields theo chính sách |
-| Raw CQL UPDATE chỉ đổi state | Audit fields không tự được Spring bổ sung |
-| Raw CQL UPDATE có audit binds | Audit fields thay đổi cùng mutation |
-| `@Query/@Modifying` tùy biến | Kiểm tra CQL thật và giá trị audit, không suy từ annotation |
-| Template update theo query | Xác minh callback hoặc bổ sung audit tường minh |
-| Reactive save | Auditor được resolve đúng từ context tương ứng |
-| Java driver `executeAsync` | Giá trị actor/command ID được bind trước khi gửi |
-| LWT true | State/version và modified fields đổi nhất quán |
-| LWT false | Không biến actor của request thua thành last modifier |
-| LWT timeout | Không ghi audit thành công giả; có trạng thái đối soát |
-| Retry cùng command | Không thêm hai event nghiệp vụ chỉ vì subscribe lại |
-| DELETE hàng | Biết metadata hiện tại có thể mất, dùng event/soft delete nếu cần |
-| TTL hết hạn | Không giả callback Spring tự tạo audit event |
-| Batch hai mutation | Mỗi mutation có metadata cần thiết, hiểu phạm vi batch |
-| Job admin ghi trực tiếp | Có actor/service identity và quy trình audit riêng |
+| Initial entity save with auditing enabled | Created fields populated per contract |
+| Subsequent entity save | Created fields preserved; modified fields follow policy |
+| Raw CQL UPDATE changing only state | Spring does not auto-inject audit fields |
+| Raw CQL UPDATE with audit binds | Audit fields update inside the same mutation |
+| Custom `@Query/@Modifying` | Verify real CQL and audit values; never assume from annotations |
+| Query-based template update | Verify callbacks or add explicit audit binds |
+| Reactive save | Auditor resolved properly from reactive context |
+| Java driver `executeAsync` | Actor/command ID bound before dispatch |
+| LWT true | State/version and modified fields update atomically |
+| LWT false | Losing request's actor never becomes last modifier |
+| LWT timeout | No fake audit success; enters reconciliation |
+| Retry of same command | No duplicate business events from resubscription |
+| Row DELETE | Recognize current metadata vanishes; use events/soft delete if needed |
+| TTL expiration | Do not expect Spring callbacks to emit expiry events |
+| Two-mutation batch | Each mutation carries needed metadata within batch limits |
+| Direct admin job writes | Explicit service actor and dedicated audit workflow |
 
-### 22.4. Unit test không chứng minh phạm vi auditing thật
+### 22.4. Unit Tests Do Not Prove Real Auditing Coverage
 
-Mock repository có thể chứng minh service đã gọi `save`, nhưng không chứng minh callback auditing có được gắn vào mapping pipeline hay không. Mock `CqlSession` có thể chứng minh method truyền tham số, nhưng không chứng minh CQL và kiểu kết quả LWT được Cassandra chấp nhận.
+Mocking a repository proves only that the service called `save`, not that auditing callbacks are wired into the mapping pipeline. Mocking `CqlSession` proves parameter passing, not that Cassandra accepts the CQL and LWT result handling.
 
-Vì vậy cần **integration test trên Cassandra thật với đúng driver/framework version**, kết hợp assertion về dữ liệu đã lưu và những trường hợp cạnh tranh khi yêu cầu.
+Therefore, write **integration tests on real Cassandra with your exact driver and framework versions**, asserting persisted data and concurrency edge cases.
 
-## 23. Kiểm thử actor và đồng hồ một cách ổn định
+## 23. Testing Actors and Clocks Deterministically
 
-### 23.1. Clock cố định
+### 23.1. Fixed Clock
 
-Khi tạo audit metadata bằng ứng dụng:
+When generating audit metadata in the application:
 
 ~~~java
 import java.time.Clock;
@@ -1022,135 +1022,135 @@ Clock testClock = Clock.fixed(
 Instant auditTime = Instant.now(testClock);
 ~~~
 
-Điều này tránh test bị flaky do phụ thuộc vào `Instant.now()` của hai lời gọi ở hai thời điểm khác nhau. Nhưng với timestamp do Spring auditing provider tạo, phải inject/thiết lập **chính provider đó** trong test; inject một `Clock` khác mà provider không dùng sẽ không giúp gì.
+This prevents flaky tests caused by calling `Instant.now()` at two different moments. For timestamps generated by Spring's auditing provider, wire **that exact provider** in test config; injecting a separate `Clock` unused by the provider accomplishes nothing.
 
-### 23.2. Actor khác nhau theo đường đi
+### 23.2. Distinct Actors per Path
 
-Test nên có ít nhất:
+Tests should cover at least:
 
-- HTTP user `alice` tạo, `bob` sửa.
-- Background job `reconciliation-service` cập nhật theo quyền service.
-- Reactive request có context `charlie`, dù operator chuyển thread.
-- Request giả mạo body `updatedBy=admin` nhưng principal thực `alice` — audit phải ghi nguồn identity được xác thực theo chính sách.
-- Authentication không có: API phải từ chối hoặc dùng actor kỹ thuật có định nghĩa rõ, không tự ghi chuỗi mơ hồ như `unknown` cho thao tác quan trọng.
+- HTTP user `alice` creates, `bob` modifies.
+- Background job `reconciliation-service` updates per service permissions.
+- Reactive request with context `charlie`, even across thread hops.
+- Spoofed request body `updatedBy=admin` under real principal `alice` — audit records the verified identity per policy.
+- Missing authentication: API rejects or uses a clearly defined technical actor, never writing vague strings like `unknown` on critical operations.
 
-Audit actor là một phần của **hợp đồng tin cậy và ủy quyền**, không chỉ là một chuỗi Java bất kỳ.
+Audit actors are part of your **trust and authorization contract**, not arbitrary Java strings.
 
-## 24. Tác động vận hành và bảo mật
+## 24. Operational and Security Impact
 
-### 24.1. Không bật audit theo cách làm tăng dữ liệu quá mức
+### 24.1. Do Not Enable Auditing in Ways That Cause Unbounded Data Growth
 
-Một cột `updated_by` có chi phí nhỏ, nhưng **event audit đầy đủ** có thể tăng đáng kể write volume, partition size, replication và retention. Thiết kế theo use case:
+One `updated_by` column is cheap, whereas **full event auditing** significantly increases write volume, partition size, replication traffic, and retention footprint. Design around use cases:
 
-- Metadata hiện tại có thể lưu cùng entity chính.
-- Audit timeline cần partition key theo đối tượng/ngày/bucket phù hợp, tránh partition vô hạn.
-- Event payload chỉ nên chứa dữ liệu cần để điều tra, không log mật khẩu, token hoặc PII không cần thiết.
-- Dùng paging và projection khi đọc lịch sử; không tải toàn bộ event thành `List`.
-- Có chính sách retention, mã hóa, quyền đọc/ghi, kiểm soát thao tác xóa và giám sát.
+- Current metadata can live on the primary entity.
+- Audit timelines need query-driven partition keys by object/day/bucket to avoid unbounded partitions.
+- Event payloads should store only fields needed for investigation, never passwords, tokens, or unnecessary PII.
+- Use paging and projections when reading history; never load entire histories into a `List`.
+- Enforce retention, encryption, read/write permissions, deletion controls, and monitoring.
 
-### 24.2. Không dùng audit để che vấn đề consistency
+### 24.2. Never Use Auditing to Mask Consistency Issues
 
-Một `updated_at` được gắn ở phía app **không tạo read-after-write guarantee** ở mọi replica/datacenter. Hãy chọn read/write consistency theo topology, hiểu khác biệt của `LOCAL_QUORUM` giữa các DC và xử lý timeout.
+An application-set `updated_at` **provides no read-after-write guarantee** across replicas or datacenters. Choose read/write consistency levels suited to your topology, understand `LOCAL_QUORUM` across DCs, and handle timeouts.
 
-Một `updated_by` đúng cũng không ngăn hai writer cùng ghi đè dữ liệu. Khi cần kiểm soát state transition hoặc version, sử dụng **LWT/CAS** hay kiến trúc phân xử khác.
+An accurate `updated_by` also does not stop two writers from overwriting each other. When state transitions or versions must be guarded, use **LWT/CAS** or an equivalent arbitration mechanism.
 
-### 24.3. Observability cho audit coverage
+### 24.3. Observability for Audit Coverage
 
-| Chỉ số/kiểm soát | Mục đích |
+| Metric / Control | Purpose |
 | --- | --- |
-| Số mutation theo đường repository/template/raw CQL | Biết tỷ trọng đường có/không callback |
-| Tỷ lệ bản ghi thiếu created/modified metadata | Phát hiện lỗ hổng coverage |
-| Tỷ lệ request không xác định được actor | Phát hiện lỗi security/context propagation |
-| LWT `[applied] = false` và timeout | Phân biệt conflict với lỗi điều kiện chưa rõ |
-| Pending audit/outbox/reconciliation | Biết event phụ có bị trễ/mất không |
-| Retry/duplicate command IDs | Phát hiện phát audit lặp |
-| Partition/tombstone/TTL metrics | Phát hiện vấn đề lưu trữ và truy vấn audit |
-| Cross-DC failover events | Đánh giá tính sẵn có của metadata sau chuyển vùng |
+| Mutation count by repository / template / raw CQL | Track share of paths with vs. without callbacks |
+| Rate of records missing created/modified metadata | Catch coverage gaps |
+| Rate of requests failing actor resolution | Catch security/context propagation bugs |
+| LWT `[applied] = false` and timeout rates | Separate conflicts from uncertain condition failures |
+| Pending audit / outbox / reconciliation backlog | Detect delayed or dropped secondary events |
+| Retried / duplicate command IDs | Spot duplicate audit emissions |
+| Partition / tombstone / TTL metrics | Spot storage and audit-query bottlenecks |
+| Cross-DC failover events | Assess metadata availability during failover |
 
-Đừng chỉ đo “bao nhiêu callback đã chạy” rồi suy ra “bao nhiêu mutation Cassandra đã commit”: callback trước ghi có thể chạy trong request thất bại, còn mutation raw có thể commit mà không gọi callback.
+Never count "how many callbacks ran" and equate it to "how many Cassandra mutations committed": pre-write callbacks can run on failed requests, while raw mutations can commit without invoking callbacks.
 
-## 25. Sai lầm thường gặp
+## 25. Common Misconceptions
 
-| Hiểu nhầm | Hệ quả | Cách sửa |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| “Bật `@EnableCassandraAuditing` là mọi CQL được audit.” | Raw CQL thiếu modified fields | Rà soát từng đường ghi và bind metadata |
-| “`@LastModifiedDate` là database trigger.” | Dựa vào cơ chế không tồn tại | Hiểu auditing chạy trong pipeline Spring Data |
-| “`@Query UPDATE` tự gắn updated_by.” | Không lưu người sửa | Thêm audit binds trong câu CQL hoặc dùng path có callback được kiểm chứng |
-| “CqlTemplate dùng Spring nên có toàn bộ entity callbacks.” | Bỏ sót metadata | Test thực tế CQL và callback |
-| “save có audit nghĩa là hàng mới thật sự chưa tồn tại.” | Có thể upsert làm sai created fields | Phân biệt is-new trong framework và `IF NOT EXISTS` ở Cassandra |
-| “updated_at là write timestamp dùng để hòa giải state.” | Hiểu sai xung đột | Phân biệt CQL timestamp với `WRITETIME` |
-| “Auditing thay optimistic locking.” | Lost update vẫn xảy ra | Dùng `IF state/version` nếu cần |
-| “CAS false vẫn phải ghi updated_by của người gọi.” | Audit báo sai ai đã sửa | Không cập nhật last-modified cho mutation không áp dụng |
-| “Timeout có nghĩa chắc chắn chưa commit.” | Audit/ retry mâu thuẫn | Đối soát bằng command ID/nguồn sự thật |
-| “Ghi state rồi ghi audit ở câu tiếp là nguyên tử.” | Thiếu audit khi bước hai lỗi | Cùng statement cho metadata; workflow bền vững cho event |
-| “LOGGED BATCH tạo transaction SQL cho mọi bảng.” | Tuyên bố isolation sai | Tuân thủ phạm vi atomicity Cassandra và giới hạn CQL |
-| “Reactive cancel rollback Cassandra.” | Sai trạng thái sau disconnect | Thiết kế idempotency và phục hồi |
-| “@CreatedBy được lấy từ JSON updatedBy.” | Giả mạo identity | Dùng principal/service identity đáng tin |
-| “TTL tự kích hoạt callback audit khi hết hạn.” | Mất sự kiện expiry | Tạo xử lý expiry riêng nếu nghiệp vụ yêu cầu |
-| “Xóa entity vẫn còn audit trong chính entity.” | Không còn lịch sử | Event trail/soft delete/retention phù hợp |
-| “@Version trên một đường ghi bảo vệ mọi raw CQL.” | Writer ngoài luồng phá concurrency | Thống nhất policy cho mọi write path |
+| "Enabling `@EnableCassandraAuditing` audits all CQL." | Raw CQL lacks modified fields | Audit every write path and bind metadata explicitly |
+| "`@LastModifiedDate` is a database trigger." | Relies on a nonexistent feature | Recognize auditing runs in the Spring Data pipeline |
+| "`@Query UPDATE` auto-injects `updated_by`." | Modifier is never saved | Bind audit fields in CQL or use verified callback paths |
+| "`CqlTemplate` is Spring so it runs all entity callbacks." | Missing metadata | Test actual CQL and callbacks |
+| "Audited `save` means the row truly didn't exist." | Upserts can corrupt created fields | Separate framework is-new from Cassandra `IF NOT EXISTS` |
+| "`updated_at` is the write timestamp resolving state." | Misunderstands conflicts | Separate CQL timestamps from `WRITETIME` |
+| "Auditing replaces optimistic locking." | Lost updates still occur | Use `IF state/version` when needed |
+| "Even on CAS false, record the caller's `updated_by`." | Misattributes last modifier | Never update last-modified for unapplied mutations |
+| "Timeout definitely means uncommitted." | Conflicting audit/retry state | Reconcile via command ID / source of truth |
+| "Updating state then writing audit next is atomic." | Missing audit if step 2 fails | Put metadata in same statement; durable workflow for events |
+| "`LOGGED BATCH` creates SQL transactions across tables." | False isolation claims | Respect Cassandra batchlog scope and CQL limits |
+| "Reactive cancel rolls back Cassandra." | Stale/inconsistent state post-disconnect | Design idempotency and recovery |
+| "`@CreatedBy` can come from JSON `updatedBy`." | Identity spoofing | Use trusted principals/service identities |
+| "TTL triggers audit callbacks on expiry." | Lost expiry events | Build dedicated expiry handling if required |
+| "Deleting an entity preserves audit on that row." | History disappears | Use event trails, soft deletes, and retention |
+| "`@Version` on one path protects all raw CQL." | Out-of-band writers break concurrency | Enforce unified policy across all write paths |
 
-## 26. Bài thực hành tổng hợp: kiểm toán mọi đường ghi
+## 26. Comprehensive Lab: Auditing Every Write Path
 
-**Bối cảnh:** hệ thống đơn hàng có API tạo, thanh toán, hủy và một job định kỳ điều chỉnh trạng thái. Phần lớn CRUD dùng `CassandraRepository`, nhưng một số thao tác tối ưu dùng `@Query`, `CqlTemplate` và `CqlSession`.
+**Context:** An order system has APIs to create, pay, and cancel orders plus a scheduled reconciliation job adjusting states. Most CRUD uses `CassandraRepository`, while certain optimized endpoints use `@Query`, `CqlTemplate`, and `CqlSession`.
 
-**Yêu cầu nghiệp vụ:**
+**Business requirements:**
 
-- Tạo đơn lưu đúng `created_at`/`created_by`.
-- Mọi **thay đổi thành công** lưu đúng `updated_at`/`updated_by`.
-- Tạo lần hai cùng ID không ghi lại metadata tạo.
-- Thanh toán thất bại vì version/state cũ không ghi lại last-modifier của người thua.
-- Một job/service account được định danh rõ, không giả làm người dùng.
-- Nếu cần lịch sử mọi hành động, có nguồn audit event bền vững.
+- Order creation records accurate `created_at`/`created_by`.
+- Every **successful modification** records accurate `updated_at`/`updated_by`.
+- A duplicate create on the same ID must not overwrite creation metadata.
+- Failed payments due to stale version/state must not record the losing contender as last modifier.
+- Jobs/service accounts carry explicit identities rather than impersonating users.
+- If full action history is required, maintain a durable audit event source.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo bảng `orders_by_id` và cấu hình Cassandra auditing entity phù hợp phiên bản.
-2. Tạo entity `OrderRow` với bốn annotation created/modified; tạo auditor provider từ nguồn tin cậy.
-3. Ghi bằng `repository.save(entity)` và đọc lại bằng CQL để xác minh các trường audit.
-4. Ghi bằng một `@Query UPDATE` chỉ đổi state; quan sát raw CQL **không tự điền audit fields**.
-5. Sửa `@Query` hoặc chuyển sang gateway CQL có bind `updated_at`/`updated_by`.
-6. Ghi bằng `CqlTemplate`/`CqlSession` và kiểm tra cùng tiêu chí.
-7. Thêm lệnh `INSERT IF NOT EXISTS` có created/updated metadata; kiểm tra `[applied]` và giữ metadata ban đầu khi tạo trùng.
-8. Thêm `UPDATE ... IF version = ?` có modified metadata cùng statement; tạo hai writer cạnh tranh và chứng minh writer thua không trở thành last-modifier.
-9. Thử timeout sau khi gửi LWT; dùng command ID để đối soát, không tự log accepted hoặc rejected chắc chắn.
-10. Thử reactive gateway dùng `executeAsync(...)` và truyền actor từ security/reactive context theo policy.
-11. Thử một batch có hai mutation; xác định metadata của mỗi mutation và giới hạn atomicity.
-12. Xóa/TTL một hàng test; giải thích tại sao callback Spring không tự sinh event “đã hết hạn”.
-13. Thêm `order_audit_by_order` khi yêu cầu timeline; chọn nguồn sự thật và worker đối soát nếu ghi hai bảng không nguyên tử.
-14. Viết ma trận review cho mọi đường ghi của ứng dụng, kể cả scheduler/admin script và dịch vụ khác có quyền ghi.
-15. Thu thập các chỉ số missing metadata, actor resolution failure, CAS conflict, reconciliation backlog, latency và chi phí event.
+1. Create `orders_by_id` and configure Cassandra entity auditing matching your version.
+2. Create `OrderRow` with the four created/modified annotations and a trusted auditor provider.
+3. Save via `repository.save(entity)` and query back via CQL to verify audit fields.
+4. Execute a `@Query UPDATE` modifying only `state`; observe that raw CQL **does not auto-populate audit fields**.
+5. Fix the `@Query` or switch to a CQL gateway binding `updated_at`/`updated_by`.
+6. Execute via `CqlTemplate`/`CqlSession` and verify the same criteria.
+7. Add `INSERT IF NOT EXISTS` with created/updated metadata; check `[applied]` and preserve initial metadata on duplicate creations.
+8. Add `UPDATE ... IF version = ?` with modified metadata in the same statement; race two writers and prove the loser never becomes last modifier.
+9. Simulate a timeout after sending LWT; reconcile via command ID rather than logging definite acceptance or rejection.
+10. Implement a reactive gateway using `executeAsync(...)`, passing the actor from security/reactive context per policy.
+11. Run a two-mutation batch; verify per-mutation metadata and atomicity boundaries.
+12. Delete/TTL-expire a test row; explain why Spring callbacks do not automatically emit an "expired" event.
+13. Add `order_audit_by_order` when timelines are needed; choose a source of truth and reconciliation worker when two tables cannot write atomically.
+14. Write a review matrix covering every application write path, including schedulers, admin scripts, and external services with write access.
+15. Collect metrics for missing metadata, actor resolution failures, CAS conflicts, reconciliation backlogs, latency, and event costs.
 
-**Tiêu chí đạt:** người học phân biệt đúng **auditing của entity pipeline** với **auditing của câu CQL trực tiếp**, không để mutation quan trọng thiếu actor/thời điểm, không gắn metadata sai cho CAS thất bại, và không tuyên bố một event audit đa bảng đã commit nếu thiếu cơ chế bảo đảm.
+**Passing criteria:** learners accurately distinguish **entity-pipeline auditing** from **direct-CQL auditing**, never leave critical mutations without actors/timestamps, never attach misleading metadata to failed CAS writes, and never claim multi-table audit events are atomic without supporting guarantees.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. `@CreatedDate` và `@LastModifiedBy` được xử lý ở tầng Spring hay Cassandra server?
-2. Vì sao `CqlSession.execute(...)` không tự kích hoạt callback auditing của `OrderRow`?
-3. Khi nào `repository.save(entity)` có thể đi qua auditing pipeline?
-4. Vì sao cần phân biệt cách framework nhận diện entity mới với việc hàng đã tồn tại trong Cassandra?
-5. Vì sao `@Query UPDATE` chỉ ghi `state` có thể bỏ sót `updated_at`?
-6. Vì sao `CassandraTemplate.update(entity)` và query-based update cần kiểm tra riêng?
-7. Khi nào nên bind `updated_by` trong cùng UPDATE CQL với `state`?
-8. Vì sao không nên lấy `updatedBy` trực tiếp từ HTTP body chưa được xác thực?
-9. Trong reactive WebFlux, vì sao một ThreadLocal tùy ý có thể không đủ cho auditor?
-10. `WRITETIME(state)` có chứa identity người sửa hoặc lịch sử các giá trị state không?
-11. Vì sao `created_at` không nên bị thay đổi khi UPDATE đơn hàng?
-12. `IF NOT EXISTS` giúp giải quyết ranh giới “created” nào mà repository upsert không tự bảo đảm?
-13. Nếu một LWT trả `[applied] = false`, có nên ghi `updated_by` của người vừa thử không?
-14. Timeout sau conditional write chứng minh mutation chưa áp dụng hay không?
-15. `last_command_id` có thể giúp gì và vì sao nó không phải idempotency ledger đầy đủ?
-16. Đặt `updated_at` trong cùng mutation với `state` giải quyết điều gì và **không** giải quyết điều gì?
-17. Batch CQL có tự đi qua Spring Data entity callbacks cho từng mutation không?
-18. Vì sao logged batch đa partition không được coi là transaction SQL có isolation?
-19. Khi DELETE hàng, vì sao audit metadata nằm trong chính hàng có thể không còn?
-20. Cassandra TTL có tự gọi entity lifecycle callback khi hết hạn không?
-21. Vì sao UNSET một cột audit khác với bind NULL vào cột đó?
-22. Một callback trước save gửi Kafka event có thể gây sai lệch lịch sử như thế nào?
-23. Audit metadata hiện tại khác gì với event sourcing hoặc audit trail append-only?
-24. Khi cập nhật state ở bảng A thành công nhưng ghi audit event ở bảng B lỗi, cần cơ chế phục hồi nào?
-25. Vì sao audit actor của background job cần phân biệt với người dùng trực tiếp?
-26. Các integration test nào giúp chứng minh coverage của từng đường ghi hơn là chỉ mock repository?
-27. Nếu nhiều dịch vụ cùng ghi một keyspace, vì sao bật auditing trong một service là chưa đủ?
+1. Are `@CreatedDate` and `@LastModifiedBy` processed in Spring or on the Cassandra server?
+2. Why does `CqlSession.execute(...)` not automatically trigger `OrderRow` auditing callbacks?
+3. When can `repository.save(entity)` pass through the auditing pipeline?
+4. Why must you distinguish how the framework detects new entities from row existence in Cassandra?
+5. Why can a `@Query UPDATE` setting only `state` miss `updated_at`?
+6. Why must `CassandraTemplate.update(entity)` and query-based updates be tested separately?
+7. When should `updated_by` be bound inside the same CQL `UPDATE` as `state`?
+8. Why should `updatedBy` never be taken straight from an unverified HTTP body?
+9. In reactive WebFlux, why can an arbitrary `ThreadLocal` fail for auditors?
+10. Does `WRITETIME(state)` contain the modifier's identity or a history of state values?
+11. Why must `created_at` never be overwritten when updating an order?
+12. Which "created" boundary does `IF NOT EXISTS` enforce that repository upserts do not guarantee alone?
+13. If an LWT returns `[applied] = false`, should you write the caller's `updated_by` anyway?
+14. Does a timeout after a conditional write prove the mutation did not apply?
+15. What does `last_command_id` help with, and why is it not a full idempotency ledger?
+16. What does putting `updated_at` in the same mutation as `state` solve—and what does it **not** solve?
+17. Do CQL batches automatically pass each mutation through Spring Data entity callbacks?
+18. Why is a multi-partition logged batch not considered an isolated SQL transaction?
+19. When deleting a row, why can audit metadata stored inside that row disappear?
+20. Does Cassandra TTL expiration automatically invoke entity lifecycle callbacks?
+21. Why does setting an audit column to UNSET differ from binding NULL?
+22. How can a pre-save callback publishing a Kafka event distort audit history?
+23. How does current-state audit metadata differ from event sourcing or append-only audit trails?
+24. When updating state in table A succeeds yet writing the audit event to table B fails, what recovery mechanisms are needed?
+25. Why must background job audit actors be distinguished from direct end users?
+26. Which integration tests prove write-path coverage better than mocking repositories?
+27. When multiple services write to the same keyspace, why is enabling auditing in only one service insufficient?
 
-**Ghi nhớ:** **auditing của Spring Data Cassandra gắn với những đường thao tác đi qua entity mapping/callback phù hợp; nó không phải trigger của Cassandra áp dụng lên mọi câu CQL.** Khi ghi bằng `@Query`, `CqlTemplate`, `CqlSession`, async/reactive hay batch, phải **kiểm tra và ghi các cột audit tường minh theo hợp đồng**. Với LWT, metadata của mutation chỉ được áp dụng nếu điều kiện thỏa; `false` và timeout cần xử lý khác nhau. Nếu cần lưu lịch sử bất biến thay vì người sửa gần nhất, phải thiết kế event/audit trail, idempotency và quy trình phục hồi nhiều bảng. Mọi lựa chọn vẫn phải tôn trọng **partition key, consistency, paging, TTL/tombstone và hiệu năng của mô hình dữ liệu phân tán**.
+**Key takeaway:** **Spring Data Cassandra auditing applies to operations flowing through matching entity mapping/callbacks; it is not a Cassandra trigger running on every CQL statement.** When writing via `@Query`, `CqlTemplate`, `CqlSession`, async/reactive flows, or batches, **audit columns must be verified and written explicitly per contract**. With LWTs, mutation metadata applies only if the condition holds; `false` and timeouts require distinct handling. When an immutable history is needed instead of just the latest modifier, design dedicated event/audit trails, idempotency, and multi-table recovery workflows. Every choice must still respect **partition keys, consistency, paging, TTL/tombstones, and distributed data performance**.

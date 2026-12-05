@@ -1,71 +1,71 @@
-# Chẩn đoán sự cố: Kết quả đánh giá dao động khi code và bộ dữ liệu không đổi
+# Troubleshooting: Evaluation Results Fluctuating When Code and Dataset Remain Unchanged
 
-## 1. Vì sao cùng một bài đánh giá lại cho kết quả khác nhau?
+## 1. Why Does the Same Evaluation Produce Different Results?
 
-Một evaluation run có thể cho điểm 0,86 vào buổi sáng và 0,79 vào buổi chiều dù nhóm không sửa code hoặc dataset. Điều này không nhất thiết là lỗi của pipeline tính điểm. Ứng dụng AI có nhiều thành phần có thể thay đổi kết quả trong lúc file và commit vẫn giữ nguyên:
+An evaluation run can score 0.86 in the morning and 0.79 in the afternoon even though the team touched neither code nor dataset. This is not necessarily a bug in the scoring pipeline. An AI application has many components that can change outcomes while files and commits stay identical:
 
-- Chat model có sampling, backend serving hoặc model revision thay đổi.
-- Evaluator dùng một LLM khác để chấm câu trả lời, và chính evaluator cũng có thể dao động.
-- Retriever truy vấn vector index đang được cập nhật, dùng approximate nearest-neighbor search hoặc filter phụ thuộc dữ liệu runtime.
-- Tool lấy trạng thái từ database, API bên ngoài, đồng hồ hệ thống hoặc dịch vụ có dữ liệu thay đổi.
-- Conversation memory, cache, feature flag hoặc cấu hình môi trường làm input thực tế khác nhau.
-- Retry, timeout, rate limit, concurrency và streaming làm một số request đi qua đường xử lý khác.
-- Evaluation harness chia sẻ mutable state, chạy song song hoặc dùng random seed không được kiểm soát.
-- Aggregate score thay đổi vì số case hoàn tất, denominator, subgroup mix hoặc cách gộp attempt khác nhau.
+- The chat model has sampling, serving backends, or model revisions that change.
+- The evaluator uses another LLM to grade answers, and the evaluator itself can fluctuate.
+- The retriever queries a vector index that is being updated, uses approximate nearest-neighbor search, or applies filters depending on runtime data.
+- Tools fetch state from databases, external APIs, system clocks, or services whose data changes.
+- Conversation memory, caches, feature flags, or environment configs alter the effective input.
+- Retries, timeouts, rate limits, concurrency, and streaming route some requests down different execution paths.
+- The evaluation harness shares mutable state, runs in parallel, or uses an uncontrolled random seed.
+- Aggregate scores shift because completed case counts, denominators, subgroup mixes, or attempt aggregation rules differ.
 
-Vì vậy, câu “code và dataset không đổi” chưa chứng minh hai lần chạy đã dùng cùng một request, context, model revision, evaluator, runtime configuration và execution path.
+Therefore, "code and dataset did not change" does not prove two runs used the exact same request, context, model revision, evaluator, runtime configuration, and execution path.
 
-**Mục tiêu chẩn đoán:** xác định phần nào của kết quả đang dao động — retrieval, model output, evaluator verdict, tool result, runtime execution hay phép tổng hợp — rồi cô lập nguồn biến thiên bằng snapshot và repeated trials.
+**Diagnostic goal:** identify which part of the result is fluctuating—retrieval, model output, evaluator verdict, tool result, runtime execution, or aggregation—then isolate the variance source using snapshots and repeated trials.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while tracking metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt stochastic variation, evaluator variance, data drift, runtime drift và measurement error.
-- Kiểm tra input thực tế thay vì chỉ kiểm tra file dataset.
-- Lưu reproducibility envelope cho từng evaluation run.
-- Dùng repeated trials để đo within-case variance.
-- Tách biến thiên của generator khỏi biến thiên của LLM judge.
-- Phân biệt attempt-level result với unique-case result.
-- Đọc confidence interval và tránh kết luận từ sample nhỏ.
-- Dùng Spring AI ChatModel/ChatClient options để kiểm soát tham số có hỗ trợ.
-- Cố định retrieval context, tool results, memory và clock khi cần cô lập model.
-- Theo dõi retry, timeout, provider revision, retrieval fingerprints và evaluator disagreement.
-- Thiết kế runbook để xác định nguyên nhân và quyết định rerun, hold hoặc incident.
+- Distinguish stochastic variation, evaluator variance, data drift, runtime drift, and measurement error.
+- Inspect effective inputs rather than checking only the dataset file.
+- Record a reproducibility envelope for each evaluation run.
+- Use repeated trials to measure within-case variance.
+- Separate generator variance from LLM judge variance.
+- Distinguish attempt-level results from unique-case results.
+- Interpret confidence intervals and avoid drawing conclusions from small samples.
+- Use Spring AI `ChatModel`/`ChatClient` options to control supported parameters.
+- Pin retrieval context, tool results, memory, and clocks when isolating the model.
+- Monitor retries, timeouts, provider revisions, retrieval fingerprints, and evaluator disagreement.
+- Design a runbook to determine root cause and decide between rerun, hold, or incident.
 
-## 2. Phân biệt dao động ngẫu nhiên và suy giảm có hệ thống
+## 2. Distinguishing Random Fluctuation from Systematic Degradation
 
-Không phải mọi score delta đều là regression. Hãy phân loại hiện tượng trước khi sửa pipeline.
+Not every score delta is a regression. Classify the phenomenon before modifying the pipeline.
 
-| Loại biến thiên | Dấu hiệu | Ví dụ |
+| Variance Type | Sign | Example |
 | --- | --- | --- |
-| Model stochasticity | Cùng prompt/context nhưng raw response khác nhau giữa attempts | Cách diễn đạt, thứ tự ý hoặc tool proposal thay đổi |
-| Provider/backend drift | Cùng model alias nhưng output phân bố thay đổi theo thời gian | Provider chuyển serving revision hoặc hardware path |
-| Evaluator variance | Raw response giống nhau nhưng judge verdict/score thay đổi | LLM judge chấm PASS ở run này, FAIL ở run khác |
-| Retrieval variance | Cùng query nhưng document IDs/ranks khác | ANN search, index update, filter hoặc query embedding thay đổi |
-| External-state variance | Tool result khác nhau | Order status, inventory, exchange rate hoặc policy effective date đổi |
-| Runtime variance | Chỉ lỗi dưới concurrency/load hoặc một environment | Timeout, retry, race condition, shared memory |
-| Dataset/aggregation variance | Per-case results ổn định nhưng overall score đổi | Denominator, coverage hoặc subgroup distribution khác |
-| Measurement noise | Delta nhỏ, confidence intervals chồng lấn | Sample size thấp hoặc metric có variance lớn |
+| Model stochasticity | Same prompt/context yet different raw responses across attempts | Wording, point ordering, or tool proposal changes |
+| Provider/backend drift | Same model alias yet output distribution shifts over time | Provider rolls out a serving revision or hardware path |
+| Evaluator variance | Identical raw response yet judge verdict/score changes | LLM judge outputs PASS on one run and FAIL on another |
+| Retrieval variance | Same query yet different document IDs/ranks | ANN search, index update, filter, or query embedding changes |
+| External-state variance | Tool outputs differ | Order status, inventory, exchange rate, or policy effective date changes |
+| Runtime variance | Fails only under concurrency/load or in one environment | Timeouts, retries, race conditions, shared memory |
+| Dataset/aggregation variance | Per-case results are stable yet overall score changes | Denominator, coverage, or subgroup distribution differs |
+| Measurement noise | Small delta with overlapping confidence intervals | Low sample size or high-variance metric |
 
-### 2.1. Stochasticity không đồng nghĩa với bug
+### 2.1. Stochasticity Does Not Equal a Bug
 
-Một model có thể trả nhiều câu trả lời khác nhau nhưng đều đáp ứng rubric. Nếu response khác wording nhưng claims, evidence và task outcome vẫn đúng, exact-string comparison sẽ báo false regression.
+A model may produce several differently phrased answers that all satisfy the rubric. If responses vary in phrasing while claims, evidence, and task outcomes stay accurate, exact-string comparison reports false regressions.
 
-Ngược lại, model có thể trả câu gần như giống nhau nhưng một con số hoặc điều kiện quan trọng bị thay đổi. Khi đó cần đánh giá theo claim và dimension thay vì chỉ so text similarity.
+Conversely, a model may output nearly identical sentences while flipping a critical number or condition. In that case, evaluate by claims and dimensions rather than text similarity alone.
 
-### 2.2. Dao động và drift khác nhau
+### 2.2. Variance vs. Drift
 
-- **Dao động (variance):** kết quả thay đổi qua attempts nhưng không có xu hướng ổn định theo thời gian.
-- **Drift:** phân bố kết quả thay đổi có hệ thống theo model revision, provider rollout, corpus version, traffic cohort hoặc thời gian.
-- **Regression:** thay đổi làm quality hoặc operational behavior vượt khỏi acceptance criteria đã xác định.
-- **Measurement error:** phép đo hoặc denominator sai khiến score không phản ánh behavior thật.
+- **Variance (fluctuation):** results vary across attempts without a consistent directional trend over time.
+- **Drift:** the result distribution shifts systematically across model revisions, provider rollouts, corpus versions, traffic cohorts, or time.
+- **Regression:** a change that pushes quality or operational behavior outside defined acceptance criteria.
+- **Measurement error:** a flawed measurement or denominator causing scores not to reflect real behavior.
 
-Đừng kết luận drift từ hai điểm đo. Cần đủ runs, metadata và cùng measurement contract để phân biệt noise với thay đổi có hệ thống.
+Do not conclude drift from two data points. You need enough runs, metadata, and the same measurement contract to separate noise from systematic change.
 
-## 3. Bản đồ nguồn gây dao động
+## 3. Map of Variance Sources
 
-Một cách hữu ích là đi từ đầu vào tới verdict và kiểm tra từng boundary.
+A useful approach is walking from input to verdict and checking each boundary.
 
 ~~~mermaid
 flowchart TD
@@ -86,110 +86,110 @@ flowchart TD
     H -. "coverage / denominator" .-> X
 ~~~
 
-| Boundary | Snapshot hoặc fingerprint cần so |
+| Boundary | Snapshot or Fingerprint to Compare |
 | --- | --- |
 | Input | Rendered messages, locale, history, variable values |
 | Prompt | Template hash, prompt version, output schema |
 | Retrieval | Query vector version, document IDs, ranks, scores, filters |
-| Context | Exact ordered context content/hash, truncation và token count |
+| Context | Exact ordered context content/hash, truncation, and token count |
 | Model | Provider, requested/reported model, revision, endpoint, options |
-| Tool/memory | Arguments, fixture result, authorization, memory snapshot |
+| Tool/memory | Arguments, fixture results, authorization, memory snapshot |
 | Evaluator | Judge model/revision, prompt, rubric, thresholds |
 | Aggregation | Completed cases, skipped/failed cases, denominator, weighting |
 | Runtime | App build, dependencies, config, concurrency, retries, clock |
 
-## 4. Trước tiên hãy xác minh input thực tế có giống nhau
+## 4. First Verify That Effective Inputs Match
 
-Dataset file không phải lúc nào cũng là toàn bộ input của model. Một case có thể ghép thêm:
+The dataset file is not always the full model input. A case may also assemble:
 
-- System prompt được render từ template.
-- Conversation history hoặc memory summary.
-- Retrieved documents lấy từ vector store.
-- Metadata filters theo user/tenant.
-- Tool definitions và kết quả tool.
-- Current date/time hoặc locale.
-- Feature flags, tenant settings hoặc runtime prompt variables.
+- System prompt rendered from a template.
+- Conversation history or memory summary.
+- Retrieved documents fetched from a vector store.
+- User/tenant metadata filters.
+- Tool definitions and tool outputs.
+- Current date/time or locale.
+- Feature flags, tenant settings, or runtime prompt variables.
 
-Nếu một trong các thành phần này thay đổi, hai run không còn là cùng một experiment.
+If any of these components change, the two runs are no longer the same experiment.
 
-### 4.1. So sánh rendered request
+### 4.1. Comparing the Rendered Request
 
-Lưu hash của rendered messages sau khi áp dụng template và advisors. Hash cần dựa trên canonical representation có thứ tự rõ ràng, gồm role, content, tool schema và relevant metadata.
+Store a hash of rendered messages after applying templates and advisors. The hash should be computed over an ordered canonical representation including role, content, tool schemas, and relevant metadata.
 
-Không chỉ hash raw dataset row. Hai run có cùng row nhưng khác advisor order, memory, retrieval context hoặc tool schema sẽ tạo request khác.
+Do not hash only the raw dataset row. Two runs with the exact same row but different advisor order, memory, retrieval context, or tool schemas produce different requests.
 
-### 4.2. So sánh context theo thứ tự
+### 4.2. Comparing Context in Order
 
-Với RAG, lưu:
+For RAG, record:
 
-- Query đã được rewrite.
-- Document/chunk IDs và source versions.
-- Rank và score.
+- Rewritten query.
+- Document/chunk IDs and source versions.
+- Ranks and scores.
 - Metadata filters.
-- Thứ tự chunks được đưa vào prompt.
-- Content hash của từng chunk.
-- Token count trước/sau truncation.
-- Context window budget và truncation policy.
+- Order in which chunks enter the prompt.
+- Content hash of each chunk.
+- Token count before/after truncation.
+- Context window budget and truncation policy.
 
-Một tập document IDs giống nhau nhưng thứ tự hoặc phần text bị cắt khác nhau vẫn có thể làm model trả lời khác.
+Identical document IDs in a different order or truncated differently can still cause the model to answer differently.
 
-### 4.3. Dùng hai chế độ replay
+### 4.3. Using Two Replay Modes
 
-- **Frozen replay:** sử dụng lại exact context, tool results và prompt snapshot để cô lập generation/evaluator.
-- **Live pipeline replay:** chạy lại retrieval, tools và memory như production để kiểm tra biến thiên của toàn pipeline.
+- **Frozen replay:** reuses the exact context, tool results, and prompt snapshot to isolate generation/evaluator behavior.
+- **Live pipeline replay:** reruns retrieval, tools, and memory as in production to inspect full-pipeline variance.
 
-Chạy frozen replay trước để xác định model/evaluator có dao động hay không. Sau đó chạy live replay để kiểm tra các thành phần dữ liệu/runtime.
+Run frozen replay first to determine whether the model/evaluator fluctuates. Then run live replay to inspect data/runtime components.
 
-## 5. Model/provider là nguồn biến thiên đầu tiên cần kiểm tra
+## 5. Model/Provider Is the First Variance Source to Check
 
-### 5.1. Temperature thấp không đảm bảo deterministic
+### 5.1. Low Temperature Does Not Guarantee Determinism
 
-Temperature điều chỉnh sampling behavior. Giá trị thấp thường làm output tập trung hơn, nhưng không bảo đảm cùng một response qua mọi lần gọi.
+Temperature adjusts sampling behavior. A low value usually concentrates output, yet does not guarantee identical responses across every call.
 
-Ngoài temperature, output còn có thể chịu ảnh hưởng của:
+Beyond temperature, outputs can also be affected by:
 
-- top-p, top-k hoặc provider-specific sampling options.
-- Seed, nếu provider/model hỗ trợ.
-- Model alias trỏ tới backend revision khác.
-- Quantization, serving implementation và hardware.
-- Reasoning effort hoặc hidden provider settings.
-- Tool choice và parallel tool calling.
-- Stop sequences, output token limits và response format.
-- Provider-side retry, routing và safety layers.
+- `top-p`, `top-k`, or provider-specific sampling options.
+- `seed`, if supported by the provider/model.
+- Model aliases pointing to different backend revisions.
+- Quantization, serving implementation, and hardware.
+- Reasoning effort or hidden provider settings.
+- Tool choice and parallel tool calling.
+- Stop sequences, output token limits, and response formats.
+- Provider-side retries, routing, and safety layers.
 
-Giữ temperature cố định là một biện pháp kiểm soát, không phải bằng chứng reproducibility tuyệt đối.
+Holding temperature fixed is a control measure, not proof of absolute reproducibility.
 
-### 5.2. Model alias không phải immutable revision
+### 5.2. Model Aliases Are Not Immutable Revisions
 
-Một model name dạng latest, alias theo family hoặc deployment endpoint có thể trỏ tới implementation khác theo thời gian. Lưu cả:
+A model name like `latest`, a family alias, or a deployment endpoint may point to different implementations over time. Record all of:
 
 - Requested model name.
-- Response-reported model name nếu có.
-- Provider deployment/version nếu được cung cấp.
+- Response-reported model name if present.
+- Provider deployment/version if provided.
 - Endpoint/region.
 - Provider request ID.
-- Timestamp và rate-limit metadata.
+- Timestamp and rate-limit metadata.
 - Spring AI/provider SDK version.
 
-Nếu provider không công bố immutable revision, ghi rõ giới hạn này. Không tuyên bố có thể tái tạo byte-for-byte một response khi serving backend đã thay đổi mà không có revision reference.
+If a provider does not expose immutable revisions, document that limitation explicitly. Never claim byte-for-byte response reproducibility when the serving backend changed without a revision reference.
 
-### 5.3. Retry có thể làm thay đổi response được chấm
+### 5.3. Retries Can Change Which Response Gets Graded
 
-Một logical evaluation request có thể có nhiều HTTP/model attempts. Nếu attempt đầu timeout sau khi provider đã xử lý, client có thể retry và nhận một response khác. Cần phân biệt:
+One logical evaluation request can span multiple HTTP/model attempts. If the first attempt timed out after the provider processed it, the client may retry and receive a different response. Distinguish:
 
 - Logical case/run.
 - Application invocation.
 - Provider request attempt.
 - Retry attempt.
-- Final response được đưa vào evaluator.
+- Final response passed to the evaluator.
 
-Không âm thầm ghi đè response đầu bằng response retry. Lưu attempt metadata và chính sách chọn kết quả cuối.
+Never silently overwrite the first response with a retry response. Store attempt metadata and the policy selecting the final result.
 
-## 6. Kiểm soát generation options trong Spring AI
+## 6. Controlling Generation Options in Spring AI
 
-Spring AI cung cấp ChatOptions portable và các options riêng của provider. Không phải mọi provider đều hỗ trợ cùng một tham số.
+Spring AI provides portable `ChatOptions` alongside provider-specific options. Not all providers support the same parameters.
 
-Ví dụ với OpenAI Chat Model, có thể pin model, temperature và seed cho một experiment:
+For example, with an OpenAI Chat Model, you can pin model, temperature, and seed for an experiment:
 
 ~~~java
 import org.springframework.ai.chat.model.ChatModel;
@@ -221,69 +221,69 @@ public class ReproducibleGeneration {
 }
 ~~~
 
-Đây là ví dụ dành cho OpenAI-compatible Spring AI integration và model hỗ trợ các options trên. Seed của OpenAI được tài liệu hóa là beta/best-effort; nó không bảo đảm response giống hệt nếu backend hoặc serving implementation thay đổi. Không chuyển seed thành giả định portable cho mọi ChatModel.
+This example targets an OpenAI-compatible Spring AI integration and a model supporting these options. OpenAI's `seed` is documented as beta/best-effort; it does not guarantee identical responses if the backend or serving implementation changes. Do not treat `seed` as a portable guarantee across every `ChatModel`.
 
-Một số model reasoning không hỗ trợ temperature. Kiểm tra capability của model cụ thể thay vì gửi cùng một bộ options cho tất cả provider.
+Some reasoning models do not support `temperature`. Check the specific model's capabilities rather than sending identical option sets to every provider.
 
-### 6.1. Pin toàn bộ options liên quan
+### 6.1. Pin All Relevant Options
 
-Trong experiment manifest, lưu:
+In the experiment manifest, record:
 
-- Model và deployment revision.
-- Temperature, top-p, top-k nếu có.
-- Seed nếu hỗ trợ.
-- Max output tokens hoặc max completion tokens phù hợp.
+- Model and deployment revision.
+- `temperature`, `top-p`, `top-k` if applicable.
+- `seed` if supported.
+- Appropriate `maxTokens` or `maxCompletionTokens`.
 - Stop sequences.
 - Frequency/presence penalties.
 - Response format/schema.
-- Tool choice và parallel tool settings.
-- Reasoning effort nếu provider hỗ trợ.
+- Tool choice and parallel tool settings.
+- Reasoning effort if supported by the provider.
 - Streaming/non-streaming mode.
 
-Không thay đồng thời temperature và top-p khi không hiểu tương tác của chúng. Nếu thay option, tạo experiment mới và ghi rõ dimension đang kiểm tra.
+Do not alter `temperature` and `top-p` simultaneously without understanding their interaction. When changing options, create a new experiment and document which dimension is under test.
 
-### 6.2. Kiểm tra requested model và actual model
+### 6.2. Compare Requested Model vs. Actual Model
 
-Nếu provider trả model ID trong response metadata, lưu nó cùng result. Khi requested model giữ nguyên nhưng actual model thay đổi, phân loại thành provider/model serving drift và so sánh các cohort riêng.
+If the provider returns a model ID in response metadata, store it alongside the result. When the requested model stays constant while the actual model changes, classify it as provider/model serving drift and compare cohorts separately.
 
-## 7. Evaluator cũng có thể dao động
+## 7. Evaluators Can Fluctuate Too
 
-Một lỗi phổ biến là chỉ lặp lại generation, nhưng mỗi lần lại dùng một LLM judge khác nhau để chấm. Khi score thay đổi, nhóm không biết candidate response khác nhau hay judge khác nhau.
+A common mistake is repeating generation while using an unpinned LLM judge on every pass. When scores change, the team cannot tell whether candidate responses changed or the judge changed.
 
-Spring AI Evaluator nhận EvaluationRequest gồm user text, context data và response content. RelevancyEvaluator và FactCheckingEvaluator có thể dùng model để tạo verdict. Vì evaluator cũng là một model call, nó có thể có sampling, backend drift, retry và lỗi provider riêng.
+Spring AI `Evaluator` takes an `EvaluationRequest` containing user text, context data, and response content. `RelevancyEvaluator` and `FactCheckingEvaluator` can invoke models to produce verdicts. Because an evaluator is itself a model call, it has its own sampling, backend drift, retries, and provider failures.
 
-### 7.1. Cô lập generator và judge
+### 7.1. Isolating Generator and Judge
 
-Thực hiện hai thí nghiệm:
+Run two experiments:
 
-1. **Generator variance:** cố định input/context, chạy nhiều generation attempts, lưu raw response; sau đó chấm các responses bằng một quy trình judge đã pin.
-2. **Judge variance:** chọn một tập raw responses cố định, gửi cùng response/context nhiều lần cho judge và đo mức độ nhất quán.
+1. **Generator variance:** fix inputs/context, run multiple generation attempts, save raw responses; then grade those responses using a pinned judge process.
+2. **Judge variance:** pick a fixed set of raw responses, send the exact same response/context multiple times to the judge, and measure consistency.
 
-Nếu raw responses ổn định nhưng judge verdict thay đổi, điều tra evaluator. Nếu raw responses thay đổi còn judge ổn định trên cùng input, điều tra generator.
+If raw responses stay stable while judge verdicts change, investigate the evaluator. If raw responses vary while the judge stays consistent on identical inputs, investigate the generator.
 
-### 7.2. Pin evaluator
+### 7.2. Pinning the Evaluator
 
-Lưu:
+Record:
 
 - Judge provider/model/revision.
 - Judge prompt/template hash.
 - Rubric version.
-- Threshold và output parser version.
-- Context snapshot và response snapshot.
+- Thresholds and output parser version.
+- Context snapshot and response snapshot.
 - Retry/timeout policy.
-- Evaluator request ID và result.
+- Evaluator request ID and result.
 
-Không dùng evaluator version mới chỉ cho candidate trong khi baseline dùng judge cũ. Nếu cần nâng cấp judge, chạy calibration experiment riêng trên human-reviewed labels.
+Never run a new evaluator version on the candidate while grading the baseline with the old judge. If you need to upgrade the judge, run a dedicated calibration experiment against human-reviewed labels.
 
-### 7.3. Kiểm tra judge agreement
+### 7.3. Checking Judge Agreement
 
-Chọn một calibration set có nhãn do người đánh giá độc lập xác minh. So sánh judge-human agreement, false pass, false fail và disagreement theo task family.
+Curate a calibration set verified by independent human reviewers. Compare judge-human agreement, false passes, false fails, and disagreement by task family.
 
-Với critical factual/safety cases, không dùng majority vote của một LLM judge lặp nhiều lần để biến verdict thành ground truth. Cần evidence và human adjudication theo policy.
+For critical factual/safety cases, never take a majority vote over multiple runs of one LLM judge and treat that as ground truth. Require verifiable evidence and human adjudication per policy.
 
-### 7.4. Spring AI evaluator request
+### 7.4. Spring AI Evaluator Request
 
-Một evaluation request cần giữ cùng query, context và response khi đo judge variance:
+An evaluation request should keep the exact same query, context, and response when measuring judge variance:
 
 ~~~java
 EvaluationRequest request = new EvaluationRequest(
@@ -294,162 +294,162 @@ EvaluationRequest request = new EvaluationRequest(
 EvaluationResponse verdict = evaluator.evaluate(request);
 ~~~
 
-testCase.pinnedContext() cần cung cấp List<Content> tương ứng với API Spring AI đang dùng. Lưu verdict cùng evaluator fingerprint và response hash để có thể xác định judge đã chấm đúng artifact nào.
+`testCase.pinnedContext()` must provide `List<Content>` (or `List<Document>` matching your Spring AI API). Save the verdict alongside the evaluator fingerprint and response hash so you can trace exactly which artifact the judge graded.
 
-## 8. Retrieval và vector search có thể làm kết quả dao động
+## 8. Retrieval and Vector Search Can Cause Fluctuation
 
-Ngay cả khi query text không đổi, kết quả retrieval có thể khác vì:
+Even when query text stays identical, retrieval results can differ because:
 
-- Vector index đang được cập nhật trong lúc evaluation chạy.
-- Approximate nearest-neighbor search có yếu tố thuật toán hoặc concurrency.
-- Query embedding model/config khác.
-- Embedding vectors hoặc metadata bị backfill.
-- Similarity threshold/top K/filter thay đổi.
-- Reranker có sampling hoặc model revision khác.
-- Document status/effective date thay đổi.
-- Search consistency/replica lag khác nhau.
+- The vector index is being updated while evaluation runs.
+- Approximate nearest-neighbor search exhibits algorithmic or concurrency non-determinism.
+- Query embedding model/config changed.
+- Embedding vectors or metadata were backfilled.
+- Similarity threshold/`topK`/filters changed.
+- Rerankers exhibit sampling or model revision changes.
+- Document status/effective dates changed.
+- Search consistency or replica lag differs.
 
-### 8.1. Lưu retrieval fingerprint
+### 8.1. Recording a Retrieval Fingerprint
 
-Tạo fingerprint cho ordered result list, ví dụ hash của:
+Compute a fingerprint over the ordered result list, such as a hash of:
 
 - Document/chunk IDs.
-- Source version.
-- Rank.
-- Score đã normalize/round theo policy.
-- Filter expression/version.
+- Source versions.
+- Ranks.
+- Scores normalized/rounded per policy.
+- Filter expressions/versions.
 - Index snapshot/version.
 - Query embedding model/version.
 
-Nếu fingerprint thay đổi, hãy điều tra retrieval trước khi kết luận generation regression.
+If the fingerprint changes, investigate retrieval before concluding a generation regression.
 
-### 8.2. Tách vector search khỏi RAG generation
+### 8.2. Separating Vector Search from RAG Generation
 
-Chạy riêng:
+Run separately:
 
 - Query embedding snapshot.
-- Vector search trên frozen index.
+- Vector search on a frozen index.
 - Retrieval result comparison.
 - Context assembly.
-- Generation trên pinned context.
+- Generation on pinned context.
 
-Nếu vector search khác nhau nhưng frozen-context generation ổn định, nguồn biến thiên nằm ở retrieval/index. Nếu retrieval ổn định nhưng generation dao động, chuyển sang model/provider.
+If vector search differs while frozen-context generation stays stable, the variance source lies in retrieval/index. If retrieval stays stable while generation fluctuates, look at model/provider.
 
-### 8.3. Đừng dùng live index làm immutable test fixture
+### 8.3. Do Not Use a Live Index as an Immutable Test Fixture
 
-Một evaluation dataset có thể giữ nguyên query nhưng vector store vẫn thay đổi. Với benchmark cần reproducibility, dùng versioned collection/index hoặc lưu retrieved context snapshot. Live retrieval test vẫn cần thiết, nhưng phải được báo cáo là một experiment khác.
+An evaluation dataset may keep queries fixed while the vector store continues mutating. For benchmarks requiring reproducibility, use a versioned collection/index or store retrieved context snapshots. Live retrieval tests are still valuable, yet must be reported as a separate experiment.
 
-## 9. Tools, memory và dữ liệu bên ngoài
+## 9. Tools, Memory, and External Data
 
-Tool output có thể thay đổi theo thời gian dù model và prompt không đổi.
+Tool outputs can vary over time even when model and prompt stay identical.
 
-| Nguồn | Vì sao thay đổi | Cách cố định trong replay |
+| Source | Why It Changes | How to Pin in Replay |
 | --- | --- | --- |
-| Order/inventory API | Trạng thái nghiệp vụ mới | Fixture theo record version/time |
-| Search/web API | Nội dung và ranking thay đổi | Snapshot response hoặc archived fixture |
-| Clock/date | Thời điểm hiện tại khác | Inject fixed Clock |
-| Random service | Random value mới | Seeded generator hoặc fixture |
-| Database query | Transaction mới hoặc replica lag | Snapshot/transaction fixture |
-| Memory | Conversation history được cập nhật | Versioned memory snapshot |
-| Feature flag | Cohort/config khác | Pin flag values trong manifest |
-| Authorization | Principal/role/tenant khác | Fixed test identity và permission fixture |
+| Order/inventory API | Updated business state | Fixture keyed by record version/time |
+| Search/web API | Changing content and ranking | Snapshot response or archived fixture |
+| Clock/date | Different current timestamp | Inject fixed `Clock` |
+| Random service | Fresh random values | Seeded generator or fixture |
+| Database query | New transactions or replica lag | Snapshot/transaction fixture |
+| Memory | Updated conversation history | Versioned memory snapshot |
+| Feature flag | Different cohort/config | Pin flag values in manifest |
+| Authorization | Different principal/role/tenant | Fixed test identity and permission fixture |
 
-### 9.1. Không gọi side-effecting tools trong repeated evaluation
+### 9.1. Never Call Side-Effecting Tools in Repeated Evaluation
 
-Nếu model có thể gọi payment, email, order update hoặc destructive action, dùng fake tool hoặc sandbox. Mỗi attempt cần có isolated state. Không replay cùng case nhiều lần vào production tool thật.
+If the model can invoke payments, emails, order updates, or destructive actions, use a fake tool or sandbox. Every attempt must have isolated state. Never replay the same case repeatedly against real production tools.
 
-### 9.2. Fixed clock
+### 9.2. Fixed Clock
 
-Một số prompt hoặc tool dựa trên “hôm nay”, “trong 24 giờ qua” hoặc ngày hiệu lực. Trong test, inject Clock cố định thay vì gọi Instant.now() rải rác. Ghi timezone và locale để tránh cùng timestamp nhưng render date khác.
+Some prompts or tools depend on "today," "in the last 24 hours," or effective dates. In tests, inject a fixed `Clock` instead of calling `Instant.now()` throughout code. Record timezone and locale to avoid identical timestamps rendering different dates.
 
-### 9.3. Reset memory và cache
+### 9.3. Resetting Memory and Cache
 
-Mỗi case cần session/conversation ID riêng hoặc memory state được reset có kiểm soát. Cache key phải bao gồm các version ảnh hưởng output như prompt, model, corpus và authorization scope. Nếu cache được giữ giữa attempts, ghi cache hit/miss để giải thích response lặp hoặc khác.
+Each case needs its own session/conversation ID or controlled memory state reset. Cache keys must include all versions affecting output—such as prompt, model, corpus, and authorization scope. If caching is kept across attempts, record cache hits/misses to explain repeated or differing responses.
 
-## 10. Runtime, concurrency và test harness
+## 10. Runtime, Concurrency, and Test Harness
 
-Một evaluation suite có thể ổn định khi chạy đơn lẻ nhưng dao động khi chạy song song.
+An evaluation suite can look stable when run serially yet fluctuate when run in parallel.
 
-Các nguồn thường gặp:
+Common sources:
 
-- Shared mutable list/map trong tool fixtures.
-- Dùng chung conversation ID hoặc memory store.
-- Test order phụ thuộc vào cache hoặc database state.
-- Concurrent writes vào vector store.
-- Thread-local observation/security context không được propagate.
-- Race condition trong async callbacks.
-- Rate limit khi nhiều worker gọi cùng provider.
-- Timeout/backoff làm attempts hoàn tất trong thứ tự khác.
-- Test dùng static clock/random state không reset.
+- Shared mutable lists/maps inside tool fixtures.
+- Shared conversation IDs or memory stores.
+- Test ordering dependencies on cache or database state.
+- Concurrent writes to the vector store.
+- `ThreadLocal` observation/security context not propagated.
+- Race conditions in async callbacks.
+- Rate limits when multiple workers hit the same provider.
+- Timeouts/backoff causing attempts to complete out of order.
+- Tests mutating static clock/random state without resetting.
 
-### 10.1. Kiểm tra serial trước parallel
+### 10.1. Test Serial Before Parallel
 
-Chạy một suite theo ba chế độ:
+Run a suite in three modes:
 
-1. Một case, một worker.
-2. Nhiều cases tuần tự.
-3. Nhiều cases song song với concurrency production-like.
+1. One case, one worker.
+2. Multiple cases sequentially.
+3. Multiple cases in parallel at production-like concurrency.
 
-Nếu chỉ chế độ 3 dao động, ưu tiên điều tra shared state, rate limit, queueing, connection pool và context propagation.
+If only mode 3 fluctuates, prioritize investigating shared state, rate limits, queueing, connection pools, and context propagation.
 
-### 10.2. Tách fixture state theo attempt
+### 10.2. Isolating Fixture State Per Attempt
 
-Mỗi attempt nên có:
+Each attempt should have:
 
-- Tool fixture scope riêng.
-- Conversation/memory scope riêng.
-- Idempotency key riêng hoặc được thiết kế theo logical case.
-- Database transaction/test namespace riêng.
-- Trace context riêng.
-- Cleanup rõ ràng sau khi hoàn tất.
+- Its own tool fixture scope.
+- Its own conversation/memory scope.
+- Its own idempotency key or one scoped to the logical case.
+- Its own database transaction/test namespace.
+- Its own trace context.
+- Explicit cleanup after completion.
 
-Không để hai attempts cùng mutate một fixture object.
+Never let two attempts mutate the same fixture object.
 
-### 10.3. Phân biệt retry với repeated trial
+### 10.3. Distinguishing Retries from Repeated Trials
 
-- **Retry:** phục hồi một lần thực thi bị lỗi tạm thời; không phải một sample độc lập của model behavior.
-- **Repeated trial:** cố ý gọi lại cùng case để đo stochasticity.
-- **Replay:** tái hiện một lần thực thi bằng snapshot đã lưu.
+- **Retry:** recovering an execution that failed due to a transient error; not an independent sample of model behavior.
+- **Repeated trial:** intentionally re-running the same case to measure stochasticity.
+- **Replay:** reproducing a past execution using a saved snapshot.
 
-Không cộng retry và repeated trials vào cùng denominator. Nếu retry chỉ được thực hiện cho attempts lỗi, tỷ lệ output pass trên attempts sẽ bị bias.
+Never mix retries and repeated trials into the same denominator. If retries only run for failed attempts, attempt-level pass rates become biased.
 
-## 11. Reproducibility envelope
+## 11. Reproducibility Envelope
 
-Mỗi run nên lưu một envelope đủ để giải thích input và execution environment.
+Each run should record an envelope sufficient to explain inputs and the execution environment.
 
-| Nhóm | Trường gợi ý |
+| Group | Suggested Fields |
 | --- | --- |
-| Identity | run ID, case ID/version, attempt ID |
-| Dataset | dataset version, content hash, split |
-| Application | build/commit, dependency lock, Spring Boot/Spring AI version |
-| Prompt | template version/hash, rendered message hash |
-| Model | provider, requested/actual model, revision, endpoint/region |
-| Options | temperature, top-p/top-k, seed, token limits, response format |
-| Retrieval | query embedding version, index version, ordered result fingerprint |
-| Context | document/chunk versions, content hashes, order, token count |
-| Tools | schema version, arguments hash, fixture/result version |
-| Memory | conversation ID scope, memory snapshot version |
-| Evaluator | judge model/revision, prompt/rubric/parser/threshold versions |
-| Runtime | environment, feature flags, locale, timezone, clock |
-| Execution | concurrency, retry count, timeout, cache hit/miss |
-| Observability | trace/span IDs, provider request IDs, timestamps |
-| Result | raw response reference/hash, verdict, score, outcome |
+| Identity | Run ID, case ID/version, attempt ID |
+| Dataset | Dataset version, content hash, split |
+| Application | Build/commit, dependency lock, Spring Boot/Spring AI versions |
+| Prompt | Template version/hash, rendered message hash |
+| Model | Provider, requested/actual model, revision, endpoint/region |
+| Options | Temperature, top-p/top-k, seed, token limits, response format |
+| Retrieval | Query embedding version, index version, ordered result fingerprint |
+| Context | Document/chunk versions, content hashes, order, token count |
+| Tools | Schema version, arguments hash, fixture/result version |
+| Memory | Conversation ID scope, memory snapshot version |
+| Evaluator | Judge model/revision, prompt/rubric/parser/threshold versions |
+| Runtime | Environment, feature flags, locale, timezone, clock |
+| Execution | Concurrency, retry count, timeout, cache hit/miss |
+| Observability | Trace/span IDs, provider request IDs, timestamps |
+| Result | Raw response reference/hash, verdict, score, outcome |
 
-Không cần lưu mọi raw content vào metric hoặc log. Dùng secure immutable snapshot references, content hashes và retention/access policy. Với dữ liệu nhạy cảm, redaction phải giữ cấu trúc cần thiết cho reproduction.
+You do not need to store raw content inside metrics or logs. Use secure immutable snapshot references, content hashes, and retention/access policies. For sensitive data, redaction must preserve the structure required for reproduction.
 
-### 11.1. Reproducibility levels
+### 11.1. Reproducibility Levels
 
-| Mức | Khả năng |
+| Level | Capability |
 | --- | --- |
-| L0 — Aggregate only | Chỉ có overall score; không đủ để điều tra |
-| L1 — Case identified | Biết case nào dao động nhưng thiếu execution inputs |
-| L2 — Request snapshot | Có rendered input/context và versions |
-| L3 — Full execution envelope | Có model/provider, evaluator, tools, runtime và traces |
-| L4 — Controlled replay | Có thể replay frozen inputs/tools/index trong môi trường pin được |
+| L0 — Aggregate only | Only overall score exists; insufficient for investigation |
+| L1 — Case identified | Knows which cases fluctuate, lacks execution inputs |
+| L2 — Request snapshot | Has rendered input/context and versions |
+| L3 — Full execution envelope | Has model/provider, evaluator, tools, runtime, and traces |
+| L4 — Controlled replay | Can replay frozen inputs/tools/index in a pinned environment |
 
-L4 vẫn không bảo đảm byte-identical output từ hosted model nếu provider không giữ immutable backend và deterministic execution.
+Even L4 does not guarantee byte-identical output from a hosted model if the provider does not maintain an immutable backend and deterministic execution.
 
-## 12. Quy trình điều tra theo từng bước
+## 12. Step-by-Step Investigation Workflow
 
 ~~~mermaid
 flowchart TD
@@ -473,198 +473,198 @@ flowchart TD
     M --> O
 ~~~
 
-### 12.1. Bước 1 — Kiểm tra coverage và denominator
+### 12.1. Step 1 — Check Coverage and Denominators
 
-So sánh:
+Compare:
 
 - Expected case count.
 - Completed unique cases.
 - Skipped cases.
 - Candidate execution failures.
-- Evaluator errors/inconclusive.
+- Evaluator errors/inconclusive results.
 - Retry attempts.
 - Duplicate result rows.
-- Weighting theo task family.
+- Weighting by task family.
 
-Nếu chỉ 90/100 cases hoàn tất ở run A nhưng 100/100 ở run B, score có thể đổi dù từng case không đổi. Không mặc định bỏ các failures khỏi denominator; định nghĩa policy rõ.
+If only 90/100 cases completed in run A vs. 100/100 in run B, the score can shift even if no individual case changed. Never silently exclude failures from denominators; define an explicit policy.
 
-### 12.2. Bước 2 — So rendered input và retrieval
+### 12.2. Step 2 — Compare Rendered Inputs and Retrieval
 
-So prompt hash, context hash, ordered document IDs, memory snapshot, tool definitions và feature flags. Nếu khác, chưa cần điều tra model sampling.
+Compare prompt hashes, context hashes, ordered document IDs, memory snapshots, tool definitions, and feature flags. If they differ, do not investigate model sampling yet.
 
-### 12.3. Bước 3 — So raw generation
+### 12.3. Step 3 — Compare Raw Generations
 
-Nếu input giống nhau nhưng response khác, kiểm tra provider revision, model options, seed, response metadata, retries, endpoint và timestamp.
+If inputs match while responses differ, inspect provider revisions, model options, seeds, response metadata, retries, endpoints, and timestamps.
 
-### 12.4. Bước 4 — So evaluator
+### 12.4. Step 4 — Compare Evaluators
 
-Nếu response hash giống nhưng score khác, chạy cùng response nhiều lần qua pinned judge. Kiểm tra evaluator prompt, rubric, parsing, threshold và judge availability.
+If response hashes match while scores differ, run the same response multiple times through a pinned judge. Check evaluator prompt, rubric, parsing, thresholds, and judge availability.
 
-### 12.5. Bước 5 — So aggregation
+### 12.5. Step 5 — Compare Aggregation
 
-Nếu per-case terminal results giống nhau nhưng overall score khác, tính lại từ immutable result store. Kiểm tra denominator, weighting, duplicate attempts, missing strata và rounding.
+If per-case terminal results match while overall scores differ, recompute from the immutable result store. Check denominators, weighting, duplicate attempts, missing strata, and rounding.
 
-## 13. Thiết kế repeated trials đúng cách
+## 13. Designing Repeated Trials Properly
 
-Repeated trials giúp đo mức dao động của cùng một case. Chúng không thay thế việc tăng số lượng cases đại diện.
+Repeated trials measure how much a single case fluctuates. They do not replace increasing the number of representative cases.
 
-Một protocol cơ bản:
+A basic protocol:
 
-1. Chọn dataset snapshot và critical cases.
-2. Pin rendered input, context, tools và evaluator.
-3. Chọn số lần lặp trước khi xem kết quả.
-4. Ghi mỗi attempt thành một record riêng.
-5. Randomize thứ tự case/variant nếu so sánh baseline-candidate.
-6. Tách retries do infrastructure khỏi repeated trials có chủ đích.
-7. Tính within-case variance và run-level metrics.
-8. Báo confidence interval và coverage.
-9. Dừng theo protocol đã định, không dừng ngay khi score đạt kỳ vọng.
+1. Select a dataset snapshot and critical cases.
+2. Pin rendered inputs, context, tools, and evaluator.
+3. Choose the trial count before inspecting results.
+4. Record each attempt as a separate row.
+5. Randomize case/variant order when comparing baseline vs. candidate.
+6. Separate infrastructure retries from intentional repeated trials.
+7. Compute within-case variance and run-level metrics.
+8. Report confidence intervals and coverage.
+9. Stop according to the pre-defined protocol—never stop early as soon as scores look good.
 
-Nếu mục tiêu là tái hiện một attempt cụ thể, giữ nguyên seed và options. Nếu mục tiêu là ước lượng sampling variance, dùng seed khác nhau cho mỗi trial hoặc bỏ seed theo khả năng provider; ghi seed policy trong run manifest. Không dùng cùng seed cho mọi trial rồi diễn giải kết quả đó là phân bố sampling tự nhiên.
+If the goal is reproducing one specific attempt, keep seed and options fixed. If the goal is estimating sampling variance, vary seeds across trials or omit seed per provider capabilities; document the seed policy in the run manifest. Never reuse one identical seed across all trials and interpret the result as natural sampling variance.
 
-### 13.1. Không để case dễ có trọng số lớn hơn
+### 13.1. Do Not Give Easy Cases Larger Weight
 
-Nếu case A chạy 20 attempts và case B chạy 2 attempts, pooling toàn bộ attempts sẽ cho case A trọng số lớn hơn. Nếu metric mục tiêu là chất lượng trung bình theo case, tính pass probability của từng case trước rồi aggregate theo case/stratum.
+If case A ran 20 attempts and case B ran 2 attempts, pooling all attempts weights case A ten times heavier. When the target metric is average per-case quality, compute each case's pass probability first, then aggregate across cases/strata.
 
-Báo riêng:
+Report separately:
 
 - Attempt-level success rate.
 - Unique-case coverage.
 - Mean per-case pass probability.
-- Score variance within case.
+- Within-case score variance.
 - Between-case variance.
 
-### 13.2. Paired trials
+### 13.2. Paired Trials
 
-Khi so baseline và candidate, chạy cả hai trên cùng cases. Có thể randomize order theo case để giảm order effects. Nếu mỗi variant chạy nhiều attempts, giữ cặp theo case và trial block; không coi mọi attempts là independent cases.
+When comparing baseline and candidate, run both on the exact same cases. Randomize order per case to reduce order effects. If each variant runs multiple attempts, pair by case and trial block; never treat all attempts as independent cases.
 
-### 13.3. Chọn số lần lặp
+### 13.3. Choosing Trial Counts
 
-Số lần lặp phụ thuộc variance, precision mong muốn, cost và criticality. Bắt đầu bằng pilot để ước lượng variance, sau đó xác định sample plan. Với critical cases có risk cao, có thể cần nhiều attempts hoặc deterministic fixtures; không chọn một con số chung cho mọi task.
+Trial counts depend on variance, desired precision, cost, and criticality. Start with a pilot to estimate variance, then finalize the sampling plan. High-risk critical cases may need more attempts or deterministic fixtures; never apply one arbitrary count across all tasks.
 
-## 14. Thống kê để đọc kết quả dao động
+## 14. Statistics for Reading Fluctuating Results
 
-### 14.1. Pass rate theo case
+### 14.1. Per-Case Pass Rate
 
-Với một case có \(n\) repeated trials và \(x\) lần pass:
+For a case with \(n\) repeated trials and \(x\) passes:
 
 \[
 \hat{p} = \frac{x}{n}
 \]
 
-Ví dụ 8/10 attempts pass cho ước lượng pass probability 0,8. Điều này không có nghĩa case đã được “80% đúng” theo nghĩa ground truth; nó mô tả tần suất pass theo execution/evaluator protocol đang dùng.
+For example, 8/10 passing attempts estimates a pass probability of 0.8. This does not mean the case is "80% true" in a ground-truth sense; it describes pass frequency under the active execution/evaluator protocol.
 
-Với proportions và sample nhỏ, dùng Wilson confidence interval thay vì chỉ báo point estimate. Với score liên tục, báo mean, standard deviation, median và interquartile range.
+For proportions and small samples, use Wilson confidence intervals rather than reporting point estimates alone. For continuous scores, report mean, standard deviation, median, and interquartile range.
 
-### 14.2. Paired score delta
+### 14.2. Paired Score Delta
 
-Với mỗi case, tính:
+For each case, compute:
 
 \[
 d_i = score_{candidate,i} - score_{baseline,i}
 \]
 
-Báo mean/median delta và confidence interval. Paired bootstrap trên case IDs phù hợp khi so sánh hai variant có cùng case set. Nếu có nhiều attempts trong từng case, bootstrap theo case trước rồi mới lấy attempts trong case để tránh giả định mọi attempt độc lập.
+Report mean/median delta and confidence intervals. Paired bootstrap over case IDs fits comparisons of two variants sharing the same case set. When multiple attempts exist per case, bootstrap by case first and then sample attempts within each case to avoid assuming every attempt is independent.
 
-### 14.3. Phân biệt within-case và between-case variance
+### 14.3. Distinguishing Within-Case vs. Between-Case Variance
 
-- **Within-case variance:** cùng một case, cùng input, output/verdict dao động.
-- **Between-case variance:** các case có độ khó hoặc mức bất định khác nhau.
-- **Between-run variance:** run-level differences như provider load, index snapshot hoặc runtime state.
-- **Judge variance:** cùng response nhưng evaluator verdict thay đổi.
+- **Within-case variance:** same case, same input, output/verdict fluctuates.
+- **Between-case variance:** cases vary in difficulty or ambiguity.
+- **Between-run variance:** run-level differences such as provider load, index snapshot, or runtime state.
+- **Judge variance:** same response yet evaluator verdict changes.
 
-Không gộp các nguồn này thành một standard deviation duy nhất nếu mục tiêu là xác định root cause.
+Never collapse these sources into one single standard deviation when trying to isolate root cause.
 
-### 14.4. Statistical significance không thay thế practical significance
+### 14.4. Statistical Significance Does Not Replace Practical Significance
 
-Một delta nhỏ có thể statistically significant khi sample rất lớn nhưng không đáng kể về business. Một critical subgroup regression có thể quan trọng dù sample nhỏ và confidence interval rộng.
+A tiny delta can be statistically significant on a huge sample while remaining irrelevant to business quality. Conversely, a critical subgroup regression can matter even with a small sample and wide confidence intervals.
 
-Đặt trước:
+Define up front:
 - Minimum practical effect.
 - Confidence level.
-- Non-inferiority margin nếu cần.
+- Non-inferiority margin if applicable.
 - Critical hard gates.
 - Sample/coverage requirements.
-- Multiple-comparison policy khi kiểm tra nhiều subgroups.
+- Multiple-comparison policy when checking many subgroups.
 
-Nếu sample không đủ, kết luận INCONCLUSIVE thay vì PASS.
+If sample size is insufficient, conclude `INCONCLUSIVE` instead of `PASS`.
 
-## 15. Đọc đúng denominator và run aggregation
+## 15. Reading Denominators and Run Aggregation Properly
 
-Một evaluation pipeline nên phân biệt các cấp:
+An evaluation pipeline should distinguish levels:
 
-| Cấp | Ý nghĩa |
+| Level | Meaning |
 | --- | --- |
-| Case | Một tình huống duy nhất trong dataset version |
-| Trial | Một lần chạy có chủ đích của case |
-| Attempt | Một invocation, có thể bao gồm retry |
-| Candidate result | Output của model/pipeline |
-| Evaluation result | Verdict/score của evaluator |
-| Run summary | Aggregate theo một run protocol |
+| Case | A unique scenario in a dataset version |
+| Trial | One intentional execution of a case |
+| Attempt | One invocation, potentially including retries |
+| Candidate result | Output of the model/pipeline |
+| Evaluation result | Verdict/score of the evaluator |
+| Run summary | Aggregate under a run protocol |
 
-Ví dụ, một case có 3 trials và trial thứ hai có 2 provider attempts do timeout. Có 3 trials, 4 provider attempts và tối đa 3 final candidate results. Không đếm 4 attempts thành 4 independent test cases.
+For example, a case has 3 trials and the second trial required 2 provider attempts due to a timeout. There are 3 trials, 4 provider attempts, and at most 3 final candidate results. Never count 4 attempts as 4 independent test cases.
 
-### 15.1. Định nghĩa denominator
+### 15.1. Defining Denominators
 
-- Candidate success rate: số final candidate executions thành công / số logical candidate executions.
-- Evaluation coverage: số cases có terminal evaluation result / số eligible unique cases.
-- Case pass rate: số unique cases pass theo aggregation rule / số unique cases có kết quả hợp lệ.
-- Judge error rate: evaluator infrastructure/parse failures / số judge invocations.
-- Retry rate: số retry attempts / số initial invocations.
+- Candidate success rate: successful final candidate executions / logical candidate executions.
+- Evaluation coverage: cases with a terminal evaluation result / eligible unique cases.
+- Case pass rate: unique cases passing per aggregation rule / unique cases with valid results.
+- Judge error rate: evaluator infrastructure/parse failures / judge invocations.
+- Retry rate: retry attempts / initial invocations.
 
-Nếu evaluator ERROR hoặc INCONCLUSIVE, không tự biến thành FAIL chất lượng candidate. Giữ riêng evaluator health và candidate quality.
+If the evaluator hits `ERROR` or `INCONCLUSIVE`, never convert that into a candidate quality `FAIL`. Keep evaluator health separate from candidate quality.
 
-### 15.2. Không average các run đã có coverage khác nhau mà không chuẩn hóa
+### 15.2. Never Average Runs with Differing Coverage Without Normalization
 
-Nếu run A thiếu một subgroup có score thấp, overall score có thể tăng giả tạo. So sánh trên common case set hoặc dùng fixed reference weights và báo coverage từng stratum.
+If run A misses a low-scoring subgroup, overall scores can rise artificially. Compare on the common case set or apply fixed reference weights while reporting coverage per stratum.
 
-## 16. Spring AI observability hỗ trợ điều tra ra sao?
+## 16. How Spring AI Observability Aids Investigation
 
-Spring AI cung cấp observations/metrics/traces cho ChatClient, ChatModel, EmbeddingModel và VectorStore. Điều này giúp xác định latency, request options, token usage, advisor execution và vector operations ở đúng boundary.
+Spring AI provides observations/metrics/traces for `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`. These help pinpoint latency, request options, token usage, advisor execution, and vector operations at exact boundaries.
 
-Một số thông tin hữu ích trong traces:
+Useful details inside traces:
 
-- Model request/response model.
-- Temperature, top-k/top-p và token limits.
-- Finish reason và response ID nếu provider trả.
+- Requested/response model.
+- Temperature, `top-k`/`top-p`, and token limits.
+- Finish reason and response ID if returned by the provider.
 - Input/output token usage.
 - Advisor names/order.
-- Vector operation type, top K và similarity threshold.
-- Tool names và execution observations.
+- Vector operation type, `topK`, and similarity threshold.
+- Tool names and execution observations.
 
-Prompt/completion và vector search response không được export mặc định vì có thể chứa dữ liệu nhạy cảm. Chỉ bật content logging trong debug scope có access control, redaction và retention phù hợp.
+Prompts/completions and vector search responses are not exported by default because they can contain sensitive data. Enable content logging only in debug scopes with proper access control, redaction, and retention.
 
-### 16.1. Kết hợp trace với reproducibility envelope
+### 16.1. Combining Traces with the Reproducibility Envelope
 
-Một trace giúp xem execution path; envelope giúp tái tạo request. Lưu trace/span references trong run result store, không dùng trace ID làm metric label.
+Traces show the execution path; envelopes reproduce the request. Store trace/span references in the run result store rather than putting Trace IDs into metric labels.
 
-### 16.2. Kiểm tra model và HTTP layer
+### 16.2. Inspecting Model and HTTP Layers
 
-Một logical model call có thể tạo nhiều HTTP attempts. So sánh model observation với HTTP spans để nhận ra retry, timeout hoặc backend/network errors. Nếu model call có latency cao nhưng HTTP layer không tương ứng, kiểm tra queueing, serialization hoặc application-side processing.
+One logical model call can generate multiple HTTP attempts. Compare model observations with HTTP spans to spot retries, timeouts, or backend/network errors. If a model call shows high latency without matching HTTP duration, inspect queueing, serialization, or application-side processing.
 
-## 17. Metrics cho evaluation variance
+## 17. Metrics for Evaluation Variance
 
-Các metric sau là custom application metrics; tên không phải mặc định của Spring AI.
+The following are custom application metrics; names are not Spring AI defaults.
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| ai_eval_attempts_total | Counter | Số attempts theo stage/outcome |
-| ai_eval_cases_terminal_total | Counter | Unique case terminal results theo run outcome |
-| ai_eval_cases_inconclusive_total | Counter | Unique cases kết thúc INCONCLUSIVE theo run |
-| ai_eval_trials_total | Counter | Số repeated trials có chủ đích |
-| ai_eval_judge_invocations_total | Counter | Số lần gọi evaluator |
-| ai_eval_judge_errors_total | Counter | Lỗi provider/parser của evaluator |
-| ai_eval_provider_retries_total | Counter | Số retry ở provider/client layer |
-| ai_eval_retrieval_fingerprint_changes_total | Counter | Retrieval result fingerprint thay đổi |
-| ai_eval_score | Histogram | Phân bố score |
-| ai_eval_attempt_duration_seconds | Histogram | Duration của attempt |
-| ai_eval_case_pass_probability | Gauge | Pass probability tính từ result store |
-| ai_eval_coverage_ratio | Gauge | Tỷ lệ unique cases có terminal result |
-| ai_eval_run_score_stddev | Gauge | Độ lệch chuẩn score trong run/repeated trials |
+| `ai_eval_attempts_total` | Counter | Attempts by stage/outcome |
+| `ai_eval_cases_terminal_total` | Counter | Unique case terminal results by run outcome |
+| `ai_eval_cases_inconclusive_total` | Counter | Unique cases ending `INCONCLUSIVE` per run |
+| `ai_eval_trials_total` | Counter | Intentional repeated trials |
+| `ai_eval_judge_invocations_total` | Counter | Evaluator invocation count |
+| `ai_eval_judge_errors_total` | Counter | Evaluator provider/parser errors |
+| `ai_eval_provider_retries_total` | Counter | Retries at provider/client layer |
+| `ai_eval_retrieval_fingerprint_changes_total` | Counter | Retrieval result fingerprint changes |
+| `ai_eval_score` | Histogram | Score distribution |
+| `ai_eval_attempt_duration_seconds` | Histogram | Attempt duration |
+| `ai_eval_case_pass_probability` | Gauge | Pass probability computed from result store |
+| `ai_eval_coverage_ratio` | Gauge | Share of unique cases with terminal results |
+| `ai_eval_run_score_stddev` | Gauge | Score standard deviation across run/repeated trials |
 
-Metric labels nên giới hạn ở stage, outcome, task_family, variant, environment và model family/release cohort có cardinality kiểm soát. Không dùng case ID, user ID, prompt hash, trace ID hoặc raw query làm labels.
+Metric labels should be restricted to `stage`, `outcome`, `task_family`, `variant`, `environment`, and bounded model family/release cohorts. Never use case ID, user ID, prompt hash, trace ID, or raw query as labels.
 
-### 17.1. Attempt outcome rate
+### 17.1. Attempt Outcome Rate
 
 ~~~promql
 sum by (stage, outcome) (
@@ -672,9 +672,9 @@ sum by (stage, outcome) (
 )
 ~~~
 
-Đây là phân bố attempt outcomes. Nó không phải unique-case pass rate vì retries và repeated trials có thể làm tăng số attempts.
+This is the distribution of attempt outcomes. It is not the unique-case pass rate because retries and repeated trials increase attempt counts.
 
-### 17.2. Unique case pass rate
+### 17.2. Unique Case Pass Rate
 
 ~~~promql
 sum by (variant, task_family) (
@@ -686,9 +686,9 @@ sum by (variant, task_family) (
 )
 ~~~
 
-Metric ai_eval_cases_terminal_total phải tăng đúng một lần cho mỗi unique case terminal result trong mỗi run. Counter này chỉ ghi terminal PASS/FAIL dùng cho quality denominator; INCONCLUSIVE được ghi riêng vào ai_eval_cases_inconclusive_total. Nếu case được rerun trong một run, chỉ final aggregate theo policy mới được tính vào counter này. Báo thêm coverage và INCONCLUSIVE; không loại chúng khỏi dashboard.
+`ai_eval_cases_terminal_total` must increment exactly once per unique case terminal result in each run. This counter records only terminal `PASS`/`FAIL` used for the quality denominator; `INCONCLUSIVE` goes separately into `ai_eval_cases_inconclusive_total`. If a case is rerun within a run, only the final policy-selected aggregate enters this counter. Report coverage and `INCONCLUSIVE` alongside it; never hide them from dashboards.
 
-### 17.3. Evaluator error rate
+### 17.3. Evaluator Error Rate
 
 ~~~promql
 sum(rate(ai_eval_judge_errors_total[1h]))
@@ -696,9 +696,9 @@ sum(rate(ai_eval_judge_errors_total[1h]))
 sum(rate(ai_eval_judge_invocations_total[1h]))
 ~~~
 
-Tỷ lệ này đo health của judge. Không gộp evaluator errors vào candidate quality failures.
+This ratio measures judge health. Never merge evaluator errors into candidate quality failures.
 
-### 17.4. p95 attempt duration
+### 17.4. p95 Attempt Duration
 
 ~~~promql
 histogram_quantile(
@@ -709,15 +709,15 @@ histogram_quantile(
 )
 ~~~
 
-### 17.5. Đo variance
+### 17.5. Measuring Variance
 
-Prometheus histogram hữu ích để theo dõi score distribution, nhưng variance theo case/repeated trial thường cần tính từ result store vì phải giữ grouping theo logical case và run. Tính standard deviation, confidence interval và per-case pass probability trong evaluation analytics; export các aggregate bounded dimensions sang metrics.
+Prometheus histograms are useful for watching score distributions, yet per-case/repeated-trial variance usually must be computed from the result store so grouping by logical case and run is preserved. Compute standard deviation, confidence intervals, and per-case pass probability in evaluation analytics; export bounded aggregate dimensions to metrics.
 
-## 18. Thiết kế evaluation result store
+## 18. Designing the Evaluation Result Store
 
-Giữ attempt history append-only để có thể điều tra việc retry hoặc rerun.
+Keep attempt history append-only so retries and reruns can be investigated.
 
-Một schema logic có thể gồm:
+A logical schema might include:
 
 ~~~sql
 CREATE TABLE evaluation_run (
@@ -758,13 +758,13 @@ CREATE TABLE evaluation_case_result (
 );
 ~~~
 
-Đây là schema minh họa. evaluation_attempt giữ mọi invocation/retry; evaluation_case_result lưu một terminal aggregate cho case trong run. Có thể bổ sung foreign keys, indexes, JSON metadata và partitioning theo retention policy.
+This is an illustrative schema. `evaluation_attempt` preserves every invocation/retry; `evaluation_case_result` stores one terminal aggregate per case per run. Foreign keys, indexes, JSON metadata, and partitioning can be added according to retention policies.
 
-Không ghi raw prompts hoặc tool payload nhạy cảm vào bảng metric. Dùng secure snapshot references và quyền truy cập phù hợp.
+Do not store raw prompts or sensitive tool payloads in metric tables. Use secure snapshot references and appropriate access controls.
 
-## 19. Ví dụ Java: chạy repeated trials và lưu từng attempt
+## 19. Java Example: Running Repeated Trials and Persisting Every Attempt
 
-Ví dụ sau chạy tuần tự để loại trừ shared state/concurrency trước. Nó không tự retry lỗi provider; retry policy nên nằm ở lớp riêng và được ghi nhận riêng.
+The following example runs sequentially to rule out shared state/concurrency first. It does not retry provider errors itself; retry policies should sit in a separate layer and be recorded separately.
 
 ~~~java
 import java.time.Instant;
@@ -842,13 +842,13 @@ public class RepeatedTrialRunner {
 }
 ~~~
 
-EvaluationCase, TrialOutput và AttemptRepository là application-owned types. Trong RAG evaluation, thay testCase.userText() bằng request renderer nhận exact pinned context. Không để mỗi trial truy vấn live vector store nếu mục tiêu là đo generation variance.
+`EvaluationCase`, `TrialOutput`, and `AttemptRepository` are application-owned types. In RAG evaluation, replace `testCase.userText()` with a request renderer taking exact pinned context. Do not let each trial query a live vector store if the goal is measuring generation variance.
 
-Trong production, dùng injected Clock thay Instant.now() để test time-dependent code. Đoạn code dùng clock hệ thống để minh họa; fixed clock thuộc test harness.
+In production, use an injected `Clock` instead of `Instant.now()` so time-dependent code is testable. The snippet uses system clock for illustration; fixed clocks belong in the test harness.
 
-### 19.1. Gộp trials theo case
+### 19.1. Aggregating Trials Per Case
 
-Sau khi có attempts, tính pass probability hoặc score distribution cho từng case. Không cộng số attempts thành số cases.
+Once attempts are recorded, compute pass probability or score distribution per case. Never count total attempts as total cases.
 
 ~~~java
 public record CaseTrialSummary(
@@ -874,142 +874,142 @@ public record CaseTrialSummary(
 }
 ~~~
 
-Nếu có evaluator ERROR/INCONCLUSIVE, lưu các trạng thái riêng và xác định rule xử lý trước khi tính passProbability. Không tự coi missing verdict là FAIL hoặc PASS.
+If evaluator `ERROR`/`INCONCLUSIVE` outcomes occur, store those states separately and define handling rules before computing `passProbability`. Never treat missing verdicts as `FAIL` or `PASS`.
 
-## 20. Ma trận chẩn đoán nhanh
+## 20. Quick Diagnosis Matrix
 
-| Quan sát | Nguồn cần ưu tiên | Bước tiếp theo |
+| Observation | Primary Source to Check | Next Step |
 | --- | --- | --- |
-| Rendered request hash khác | Prompt rendering, history, memory, feature flags | So template variables và advisor chain |
-| Retrieval fingerprint khác | Vector index, query embedding, filters, ANN | Replay frozen index/query |
-| Context hash giống, raw response khác | Model/provider/sampling | Pin options, model revision và lặp frozen request |
-| Raw response giống, verdict khác | Evaluator/judge | Lặp judge trên response snapshot |
-| Tool result khác | External state, clock, database | Fixture tool và fixed clock |
-| Chỉ dao động khi parallel | Shared state, rate limit, queueing | Serial replay và isolated fixtures |
-| Attempt errors tăng | Provider/network/timeout | So HTTP spans, retry và rate-limit headers |
-| Per-case outcomes giống, overall score khác | Denominator/aggregation | Recompute từ immutable result store |
-| Chỉ một subgroup dao động | Locale, task family, source type | Stratified analysis |
-| Score đổi cùng provider response model | Provider/backend rollout | Tách cohort theo actual model revision |
-| Score thay sau rubric update | Evaluator drift | Calibration set và judge-human agreement |
+| Rendered request hash differs | Prompt rendering, history, memory, feature flags | Compare template variables and advisor chain |
+| Retrieval fingerprint differs | Vector index, query embedding, filters, ANN | Replay frozen index/query |
+| Context hash matches, raw response differs | Model/provider/sampling | Pin options, model revision, and repeat frozen request |
+| Raw response matches, verdict differs | Evaluator/judge | Repeat judge on response snapshot |
+| Tool output differs | External state, clock, database | Fixture tools and fixed clock |
+| Fluctuates only when parallel | Shared state, rate limit, queueing | Serial replay and isolated fixtures |
+| Attempt errors increase | Provider/network/timeout | Compare HTTP spans, retries, and rate-limit headers |
+| Per-case outcomes match, overall score differs | Denominator/aggregation | Recompute from immutable result store |
+| Only one subgroup fluctuates | Locale, task family, source type | Stratified analysis |
+| Score shifts alongside provider response model | Provider/backend rollout | Split cohorts by actual model revision |
+| Score changes after rubric update | Evaluator drift | Calibration set and judge-human agreement |
 
-## 21. Quy trình khắc phục theo runbook
+## 21. Runbook Remediation Flow
 
-1. Ghi nhận run IDs, dataset version, pipeline fingerprint và score delta.
-2. Kiểm tra coverage, completed unique cases, skipped cases và denominator.
-3. Chọn các case có score thay đổi lớn nhất và các critical cases.
-4. So rendered request/context hashes.
-5. So retrieval document IDs/ranks và tool fixture outputs.
-6. Nếu inputs giống, so model/provider metadata và raw responses.
-7. Nếu response giống, chạy repeated judge trials.
-8. Chạy frozen replay tuần tự để loại trừ concurrency và external state.
-9. Chạy live replay để kiểm tra retrieval/tool/runtime drift.
-10. Tính per-case pass probability, score variance và confidence intervals.
-11. Phân loại stochastic variation, systematic drift, infra failure hoặc measurement error.
-12. Chỉ thay đổi một nguồn tại một thời điểm.
-13. Chạy regression suite và human audit trên các case bị ảnh hưởng.
-14. Ghi root cause, evidence, remediation và release decision.
+1. Record run IDs, dataset version, pipeline fingerprint, and score delta.
+2. Check coverage, completed unique cases, skipped cases, and denominators.
+3. Select the cases with the largest score swings plus critical cases.
+4. Compare rendered request/context hashes.
+5. Compare retrieval document IDs/ranks and tool fixture outputs.
+6. If inputs match, compare model/provider metadata and raw responses.
+7. If responses match, run repeated judge trials.
+8. Run sequential frozen replay to eliminate concurrency and external state.
+9. Run live replay to check retrieval/tool/runtime drift.
+10. Compute per-case pass probability, score variance, and confidence intervals.
+11. Classify as stochastic variation, systematic drift, infra failure, or measurement error.
+12. Change only one source at a time.
+13. Run the regression suite and human audit on affected cases.
+14. Document root cause, evidence, remediation, and release decision.
 
-### 21.1. Khi nào nên rerun?
+### 21.1. When Should You Rerun?
 
-Rerun khi có lý do cụ thể như provider timeout, evaluator infrastructure error hoặc incomplete coverage. Giữ attempt cũ và ghi lý do rerun.
+Rerun when there is a specific cause such as provider timeout, evaluator infrastructure error, or incomplete coverage. Preserve old attempts and record the reason for rerunning.
 
-Không rerun vô hạn cho đến khi có một score đẹp. Số trials, retry policy, stopping rule và acceptance criteria cần được định trước.
+Never rerun indefinitely until a pretty score appears. Trial counts, retry policies, stopping rules, and acceptance criteria must be set in advance.
 
-### 21.2. Khi nào phải hold release?
+### 21.2. When Must You Hold a Release?
 
-Hold khi:
+Hold when:
 
-- Critical case dao động giữa PASS và FAIL mà chưa giải thích được.
-- Judge disagreement tăng vượt calibration tolerance.
-- Provider revision không được nhận diện và output distribution thay đổi.
-- Retrieval/context snapshot không thể xác minh.
-- Coverage hoặc sample size chưa đạt yêu cầu.
-- Aggregate score tốt hơn nhưng critical subgroup suy giảm.
-- Evaluator/infra failures bị tính nhầm thành quality PASS.
+- Critical cases fluctuate between `PASS` and `FAIL` without explanation.
+- Judge disagreement rises beyond calibration tolerance.
+- An unrecognized provider revision coincides with an output distribution shift.
+- Retrieval/context snapshots cannot be verified.
+- Coverage or sample size falls short of requirements.
+- Aggregate score improves while a critical subgroup degrades.
+- Evaluator/infra failures were miscounted as quality `PASS`.
 
-## 22. Checklist kiểm tra production
+## 22. Production Verification Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Chạy lại cùng frozen request | Rendered input/context hash giống nhau |
-| Temperature thấp | Không mặc định kết luận deterministic |
-| Seed được cấu hình | Ghi nhận provider/model support và giới hạn best-effort |
-| Model alias giữ nguyên | Kiểm tra actual model/revision nếu có |
-| Judge chấm cùng response nhiều lần | Có judge variance và agreement metrics |
-| RAG dùng live index | Retrieval fingerprint và index version được ghi |
-| Tool phụ thuộc thời gian | Clock/fixture có thể pin |
-| Memory dùng chung | Mỗi case/trial có isolated state |
-| Chạy suite song song | Serial/parallel comparison phát hiện race |
-| Provider retry | Mỗi provider attempt được ghi riêng |
-| Evaluator timeout | Không biến thành candidate quality FAIL |
-| Coverage thay đổi | Denominator và subgroup mix được báo |
-| Repeated trials | Attempt count không bị hiểu là unique-case count |
-| Candidate/base paired run | Cùng case set, randomized order và evaluator |
-| Raw prompt/completion logging | Có redaction, access control và retention |
-| Critical result dao động | Hold và human review theo policy |
-| Run kết thúc | Manifest, attempts, traces và decision log được lưu |
+| Rerun the same frozen request | Rendered input/context hashes match |
+| Low temperature | Do not assume determinism by default |
+| Seed configured | Document provider/model support and best-effort limits |
+| Model alias unchanged | Check actual model/revision when available |
+| Judge grades same response repeatedly | Judge variance and agreement metrics recorded |
+| RAG uses live index | Retrieval fingerprint and index version recorded |
+| Time-dependent tool | Clock/fixtures can be pinned |
+| Shared memory | Each case/trial has isolated state |
+| Parallel suite execution | Serial/parallel comparison detects races |
+| Provider retries | Every provider attempt recorded separately |
+| Evaluator timeout | Never converted into candidate quality `FAIL` |
+| Coverage changes | Denominators and subgroup mix reported |
+| Repeated trials | Attempt count not mistaken for unique-case count |
+| Paired candidate/baseline run | Identical case set, randomized order, and pinned evaluator |
+| Raw prompt/completion logging | Redaction, access control, and retention enforced |
+| Critical result fluctuates | Hold and human review per policy |
+| Run ends | Manifest, attempts, traces, and decision log persisted |
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1. Phân loại nguồn dao động
+### Exercise 1. Classifying Variance Sources
 
-Tạo một case có cùng user input nhưng cho phép thay đổi model output, judge verdict, retrieval context và tool result. Thiết kế thí nghiệm để nhận diện từng nguồn.
+Create a case with fixed user input while allowing model output, judge verdict, retrieval context, and tool results to vary. Design an experiment to isolate each source.
 
-### Bài 2. Frozen request replay
+### Exercise 2. Frozen Request Replay
 
-Lưu rendered prompt và retrieved context snapshot. Chạy model 10 lần với options cố định. Báo response hash, score, pass probability và standard deviation.
+Save a rendered prompt and retrieved context snapshot. Run the model 10 times with fixed options. Report response hashes, scores, pass probability, and standard deviation.
 
-### Bài 3. Đo judge variance
+### Exercise 3. Measuring Judge Variance
 
-Chọn 20 raw responses đã cố định. Chạy cùng Evaluator nhiều lần và so với human-reviewed labels. Tính agreement và disagreement theo task family.
+Select 20 fixed raw responses. Run the same `Evaluator` repeatedly and compare against human-reviewed labels. Compute agreement and disagreement by task family.
 
-### Bài 4. Tách retrieval và generation
+### Exercise 4. Separating Retrieval and Generation
 
-Chạy live retrieval nhiều lần để phát hiện fingerprint changes. Sau đó replay exact pinned context qua model để kiểm tra generation variance.
+Run live retrieval repeatedly to detect fingerprint changes. Then replay the exact pinned context through the model to measure generation variance.
 
-### Bài 5. Phân biệt retry và repeated trial
+### Exercise 5. Distinguishing Retries from Repeated Trials
 
-Mô phỏng provider timeout có retry và 5 repeated trials có chủ đích. Lưu attempt/trial numbers riêng và tính denominator đúng.
+Simulate a provider timeout with retry alongside 5 intentional repeated trials. Store attempt/trial numbers separately and compute exact denominators.
 
-### Bài 6. Kiểm tra serial và parallel
+### Exercise 6. Serial vs. Parallel Verification
 
-Chạy cùng suite tuần tự và song song. Dùng isolated tool fixture/memory scopes. Xác định race hoặc rate-limit effects.
+Run the same suite sequentially and in parallel. Use isolated tool fixture/memory scopes. Identify race conditions or rate-limit effects.
 
-### Bài 7. Tính confidence interval
+### Exercise 7. Computing Confidence Intervals
 
-Với 30 cases, chạy 5 trials/case. Tính per-case pass probability, aggregate theo case, và bootstrap confidence interval bằng case-level resampling.
+With 30 cases, run 5 trials per case. Compute per-case pass probability, aggregate across cases, and bootstrap confidence intervals using case-level resampling.
 
-### Bài 8. Điều tra score tổng hợp dao động
+### Exercise 8. Investigating Fluctuating Aggregate Scores
 
-Tạo hai run có cùng per-case results nhưng khác coverage hoặc subgroup mix. Recompute score trên common case set và fixed reference weights.
+Construct two runs with identical per-case results yet differing coverage or subgroup mixes. Recompute scores over the common case set and fixed reference weights.
 
-### Bài 9. Xây runbook
+### Exercise 9. Building a Runbook
 
-Thiết kế dashboard hiển thị attempts, unique cases, coverage, judge errors, retries, retrieval fingerprint changes, p95 latency và score variance. Viết điều kiện hold/release.
+Design a dashboard displaying attempts, unique cases, coverage, judge errors, retries, retrieval fingerprint changes, p95 latency, and score variance. Write hold/release gates.
 
-## 24. Tổng kết
+## 24. Summary
 
-Kết quả đánh giá có thể dao động dù code và dataset file không đổi vì execution thực tế còn phụ thuộc model/provider, evaluator, retrieval, tools, memory, runtime và cách tổng hợp.
+Evaluation results can fluctuate even when code and dataset files are unchanged because real execution still depends on models/providers, evaluators, retrieval, tools, memory, runtime state, and aggregation logic.
 
-- Xác minh rendered input, context và pipeline fingerprint trước khi điều tra model.
-- Phân biệt model stochasticity, provider drift, judge variance, retrieval variance, external-state variance và measurement error.
-- Pin model options khi provider hỗ trợ; temperature thấp hoặc seed không bảo đảm deterministic tuyệt đối.
-- Tách generator variance khỏi evaluator variance bằng frozen responses và repeated judge trials.
-- Giữ retrieval snapshots, tool fixtures, memory state và clock để replay có kiểm soát.
-- Chạy serial trước parallel để phát hiện shared state, concurrency và rate-limit effects.
-- Lưu từng trial/attempt append-only; phân biệt retry, repeated trial và unique case.
-- Tính pass probability theo case và dùng confidence intervals; tránh coi repeated attempts là independent cases.
-- Giữ evaluator health, candidate quality và coverage ở các denominator riêng.
-- Dùng Spring AI observations/traces để điều tra ChatClient, ChatModel, advisors và VectorStore.
-- Chỉ kết luận regression khi evidence, sample và acceptance criteria đủ; trạng thái chưa rõ phải là INCONCLUSIVE.
+- Verify rendered inputs, context, and pipeline fingerprints before investigating the model.
+- Distinguish model stochasticity, provider drift, judge variance, retrieval variance, external-state variance, and measurement error.
+- Pin model options where supported by the provider; low temperature or seeds do not guarantee absolute determinism.
+- Separate generator variance from evaluator variance using frozen responses and repeated judge trials.
+- Preserve retrieval snapshots, tool fixtures, memory state, and clocks for controlled replay.
+- Run serially before in parallel to spot shared state, concurrency, and rate-limit effects.
+- Store every trial/attempt append-only; distinguish retries, repeated trials, and unique cases.
+- Compute pass probability per case and use confidence intervals; avoid treating repeated attempts as independent cases.
+- Keep evaluator health, candidate quality, and coverage in separate denominators.
+- Use Spring AI observations/traces to inspect `ChatClient`, `ChatModel`, advisors, and `VectorStore`.
+- Conclude a regression only when evidence, sample size, and acceptance criteria hold; unclear states must be marked `INCONCLUSIVE`.
 
-Khi một score thay đổi, câu hỏi đầu tiên không phải “model có kém đi không?” mà là “hai lần chạy đã thực sự đo cùng một thứ chưa?”. Reproducibility envelope, frozen replay và repeated trials giúp trả lời câu hỏi đó bằng evidence thay vì suy đoán.
+When a score shifts, the first question is not "did the model get worse?"—it is "did the two runs actually measure the same thing?" Reproducibility envelopes, frozen replays, and repeated trials answer that question with evidence instead of guesswork.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): ChatModel, Prompt, portable ChatOptions và model-specific options.
-- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): temperature, seed best-effort, request options, retries và provider metadata.
-- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations, metrics và traces cho ChatClient, ChatModel, advisors, EmbeddingModel và VectorStore.
-- [Prometheus Documentation — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): latency/score distribution và percentile aggregation.
-- [OpenTelemetry Semantic Conventions — Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model request/response metadata và GenAI operation attributes.
+- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel`, `Prompt`, portable `ChatOptions`, and model-specific options.
+- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `temperature`, best-effort `seed`, request options, retries, and provider metadata.
+- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations, metrics, and traces for `ChatClient`, `ChatModel`, advisors, `EmbeddingModel`, and `VectorStore`.
+- [Prometheus Documentation — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): latency/score distributions and percentile aggregation.
+- [OpenTelemetry Semantic Conventions — Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model request/response metadata and GenAI operation attributes.

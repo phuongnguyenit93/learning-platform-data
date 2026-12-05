@@ -1,42 +1,42 @@
-# Thuộc tính chỉ đọc bằng @ReadOnlyProperty
+# Read-Only Properties with @ReadOnlyProperty
 
-Trong mô hình node của Spring Data Neo4j, có những thuộc tính ứng dụng cần đọc từ Neo4j nhưng không được ghi ngược lại khi lưu entity. Ví dụ, một mã đồng bộ từ hệ thống danh mục bên ngoài có thể được cập nhật bởi tiến trình tích hợp riêng. Service vẫn cần đọc mã đó để hiển thị hoặc xử lý nghiệp vụ, nhưng thao tác lưu tên sản phẩm không nên ghi đè giá trị do hệ thống khác quản lý.
+In a Spring Data Neo4j node model, there are properties that an application needs to read from Neo4j but must not write back when saving the entity. For example, a synchronization code from an external catalog system may be updated by a separate integration process. A service still needs to read that code for display or business logic, yet saving a product name change should not overwrite a value managed by another system.
 
-Spring Data cung cấp annotation **`@ReadOnlyProperty`** cho trường hợp này. Annotation cho phép Spring Data Neo4j ánh xạ thuộc tính từ dữ liệu đọc, đồng thời bỏ qua thuộc tính đó trong các thao tác ghi entity do mapping thực hiện. Bài học này giải thích cách dùng annotation, phạm vi tác dụng và cách phân biệt nó với thuộc tính tạm hoặc dữ liệu tính toán.
+Spring Data provides the **`@ReadOnlyProperty`** annotation for this case. The annotation lets Spring Data Neo4j map the property from read data while skipping that property during entity write operations performed through mapping. This lesson explains how to use the annotation, its scope of effect, and how to distinguish it from transient properties or computed data.
 
-## 1. @ReadOnlyProperty là gì?
+## 1. What Is @ReadOnlyProperty?
 
-`@ReadOnlyProperty` là annotation thuộc Spring Data Commons, có tên đầy đủ:
+`@ReadOnlyProperty` is an annotation from Spring Data Commons, with the fully qualified name:
 
 ```java
 import org.springframework.data.annotation.ReadOnlyProperty;
 ```
 
-Khi đặt trên một thuộc tính được ánh xạ của entity, annotation biểu thị rằng thuộc tính đó **được đọc từ datastore nhưng không được ghi bởi cơ chế mapping của Spring Data**.
+When placed on a mapped property of an entity, the annotation indicates that the property is **read from the datastore but not written by Spring Data's mapping mechanism**.
 
-Trong Spring Data Neo4j, điều này có nghĩa:
+In Spring Data Neo4j, this means:
 
-- Khi đọc node và ánh xạ thành entity, giá trị property trong Neo4j có thể được nạp vào thuộc tính Java.
-- Khi lưu entity bằng repository hoặc cơ chế mapping tương ứng, Spring Data Neo4j bỏ qua thuộc tính được đánh dấu `@ReadOnlyProperty` trong phần ghi dữ liệu.
-- Các thuộc tính khác của entity vẫn được ánh xạ và ghi theo quy tắc thông thường.
+- When reading a node and mapping it to an entity, the property value in Neo4j can be loaded into the Java property.
+- When saving an entity via a repository or corresponding mapping mechanism, Spring Data Neo4j omits the property marked `@ReadOnlyProperty` from the written data.
+- Other properties of the entity continue to be mapped and written according to standard rules.
 
-Annotation này phù hợp khi một thuộc tính thuộc quyền quản lý của nguồn dữ liệu hoặc tiến trình khác, nhưng ứng dụng hiện tại vẫn cần đọc giá trị đó.
+This annotation is suitable when a property is owned by another data source or process, while the current application still needs to read that value.
 
-Điều cần nhớ là `@ReadOnlyProperty` điều khiển hành vi ánh xạ của Spring Data. Nó không tạo property trong Neo4j, không tự tính giá trị và cũng không thiết lập quyền chỉ đọc ở cấp database.
+Remember that `@ReadOnlyProperty` controls Spring Data's mapping behavior. It does not create properties in Neo4j, compute values automatically, or enforce read-only permissions at the database level.
 
-## 2. Ví dụ: mã danh mục do hệ thống bên ngoài quản lý
+## 2. Example: A Catalog Code Managed by an External System
 
-Giả sử ứng dụng quản lý node `Product` với các thuộc tính:
+Suppose an application manages `Product` nodes with these properties:
 
 ```text
 (Product {
     sku: "SKU-100",
-    name: "Bàn phím cơ",
+    name: "Mechanical Keyboard",
     externalCatalogCode: "CAT-KEYBOARD"
 })
 ```
 
-Ứng dụng Spring Data Neo4j được phép cập nhật `name`, còn `externalCatalogCode` được một tiến trình đồng bộ danh mục cập nhật. Entity có thể khai báo như sau:
+The Spring Data Neo4j application is allowed to update `name`, while `externalCatalogCode` is updated by a catalog synchronization job. The entity can be declared as follows:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -87,9 +87,9 @@ public class Product {
 }
 ```
 
-Trong ví dụ, `externalCatalogCode` có getter để service hoặc API đọc giá trị. Ta không cung cấp setter công khai nhằm thể hiện ý định không cho luồng cập nhật thông thường thay đổi trường này. Việc bỏ setter là lựa chọn thiết kế Java; chính annotation mới là metadata yêu cầu Spring Data bỏ qua thuộc tính khi ghi.
+In this example, `externalCatalogCode` has a getter so services or APIs can read its value. We omit a public setter to express the intent that normal update flows should not modify this field. Omitting the setter is a Java design choice; the annotation itself is the metadata telling Spring Data to skip the property on write.
 
-Repository có thể khai báo theo cách thông thường:
+The repository can be declared in the usual way:
 
 ```java
 public interface ProductRepository extends Neo4jRepository<Product, Long> {
@@ -97,21 +97,21 @@ public interface ProductRepository extends Neo4jRepository<Product, Long> {
 }
 ```
 
-Khi gọi `findBySku`, Spring Data Neo4j đọc node `Product` và ánh xạ `externalCatalogCode` nếu property này tồn tại trong node.
+When calling `findBySku`, Spring Data Neo4j reads the `Product` node and maps `externalCatalogCode` if that property exists on the node.
 
-## 3. Giá trị được đọc nhưng không được ghi qua entity mapping
+## 3. Values Are Read but Not Written via Entity Mapping
 
-Giả sử node đã có dữ liệu:
+Suppose the node already contains data:
 
 ```cypher
 CREATE (p:Product {
     sku: 'SKU-100',
-    name: 'Bàn phím cơ',
+    name: 'Mechanical Keyboard',
     externalCatalogCode: 'CAT-KEYBOARD'
 })
 ```
 
-Sau đó repository đọc node:
+Then the repository reads the node:
 
 ```java
 Product product = productRepository.findBySku("SKU-100")
@@ -121,9 +121,9 @@ System.out.println(product.getExternalCatalogCode());
 // CAT-KEYBOARD
 ```
 
-Giá trị `CAT-KEYBOARD` được nạp vào entity mặc dù trường được đánh dấu `@ReadOnlyProperty`.
+The value `CAT-KEYBOARD` is loaded into the entity even though the field is annotated with `@ReadOnlyProperty`.
 
-Khi service chỉ đổi tên sản phẩm rồi lưu:
+When the service only renames the product and saves:
 
 ```java
 @Service
@@ -146,27 +146,27 @@ public class ProductService {
 }
 ```
 
-Spring Data Neo4j ghi thay đổi của `name` theo mapping thông thường và bỏ qua `externalCatalogCode`. Giá trị mã danh mục đang có trong Neo4j được giữ nguyên bởi thao tác lưu entity này.
+Spring Data Neo4j writes the change to `name` via standard mapping and skips `externalCatalogCode`. The catalog code currently stored in Neo4j is preserved by this entity save operation.
 
-Nếu tạo một entity mới và gán giá trị cho trường read-only bằng constructor hoặc cơ chế nội bộ, thao tác `save` qua mapping cũng không dùng giá trị đó để ghi property. Vì vậy, không nên dựa vào việc gán trường Java để cập nhật một thuộc tính đã được đánh dấu `@ReadOnlyProperty`.
+If you create a new entity and assign a value to the read-only field through a constructor or internal mechanism, `save` via mapping also does not use that value to write the property. Therefore, do not rely on setting a Java field to update a property annotated with `@ReadOnlyProperty`.
 
-## 4. Nguồn nào cập nhật thuộc tính read-only?
+## 4. Which Source Updates the Read-Only Property?
 
-`@ReadOnlyProperty` không tự tạo ra cơ chế cập nhật. Property phải được ghi vào Neo4j bởi một nguồn khác, ví dụ:
+`@ReadOnlyProperty` does not create an update mechanism by itself. The property must be written to Neo4j by another source, such as:
 
-- Một tiến trình đồng bộ danh mục sản phẩm.
-- Một tác vụ nhập dữ liệu từ hệ thống cũ.
-- Một luồng Cypher chuyên trách cập nhật các trường được quản lý tập trung.
-- Một ứng dụng khác có trách nhiệm sở hữu thuộc tính đó.
+- A product catalog synchronization process.
+- A data import job from a legacy system.
+- A dedicated Cypher workflow updating centrally managed fields.
+- Another application that owns that property.
 
-Ví dụ, tiến trình đồng bộ có thể cập nhật mã danh mục bằng Cypher:
+For example, a synchronization job can update the catalog code using Cypher:
 
 ```cypher
 MATCH (p:Product {sku: $sku})
 SET p.externalCatalogCode = $externalCode
 ```
 
-Nếu thao tác này được thực hiện từ Spring Data Neo4j, có thể dùng `Neo4jClient`:
+If this operation is performed from Spring Data Neo4j, you can use `Neo4jClient`:
 
 ```java
 neo4jClient.query("""
@@ -178,21 +178,21 @@ neo4jClient.query("""
     .run();
 ```
 
-Đây là truy vấn Cypher được viết tường minh, có lệnh `SET` trực tiếp. `@ReadOnlyProperty` không phải bộ lọc bảo mật và không chặn một truy vấn Cypher tùy chỉnh như vậy. Nếu ứng dụng gọi `Neo4jClient` hoặc Driver và chủ động ghi property, truy vấn vẫn có thể cập nhật nó.
+This is an explicitly written Cypher query containing a direct `SET` clause. `@ReadOnlyProperty` is not a security filter and does not block such a custom Cypher query. If the application invokes `Neo4jClient` or the Driver and deliberately writes the property, the query can still update it.
 
-Do đó, nên tổ chức quyền sở hữu thuộc tính ở tầng kiến trúc: xác định thành phần nào được phép cập nhật, giới hạn API ghi, và cấu hình quyền database phù hợp. Annotation giúp ngăn thao tác ghi vô tình qua entity mapping, nhưng không thay thế phân quyền Neo4j.
+Therefore, organize property ownership at the architectural layer: define which components are permitted to update it, restrict write APIs, and configure appropriate database permissions. The annotation helps prevent accidental writes via entity mapping, but it does not replace Neo4j access control.
 
-## 5. Phân biệt @ReadOnlyProperty, @Transient và thuộc tính thông thường
+## 5. Distinguishing @ReadOnlyProperty, @Transient, and Regular Properties
 
-Ba cách khai báo dưới đây có mục đích khác nhau:
+The three declarations below serve different purposes:
 
-| Cách khai báo | Đọc từ Neo4j qua mapping | Ghi vào Neo4j qua mapping | Mục đích |
+| Declaration | Read from Neo4j via Mapping | Written to Neo4j via Mapping | Purpose |
 |---|---|---|---|
-| Thuộc tính thông thường | Có | Có | Dữ liệu entity được ứng dụng đọc và cập nhật |
-| `@ReadOnlyProperty` | Có | Không | Dữ liệu cần đọc nhưng được quản lý bởi nguồn khác |
-| `@Transient` | Không | Không | Trường chỉ tồn tại trong đối tượng Java, không thuộc mô hình lưu trữ |
+| Regular property | Yes | Yes | Entity data read and updated by the application |
+| `@ReadOnlyProperty` | Yes | No | Data that must be read but is managed by another source |
+| `@Transient` | No | No | Field existing only in Java objects, outside the persistence model |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.Transient;
@@ -213,48 +213,48 @@ public class Product {
 }
 ```
 
-`externalCatalogCode` có thể được nạp từ property cùng tên trên node nhưng không được ghi bởi mapping. `displayLabel` không được ánh xạ với property Neo4j; ứng dụng có thể tính giá trị này từ các trường Java khác.
+`externalCatalogCode` can be loaded from the property of the same name on the node, but is not written by mapping. `displayLabel` is not mapped to any Neo4j property; the application can compute this value from other Java fields.
 
-Không dùng `@Transient` nếu vẫn cần đọc một property đã được lưu trong Neo4j. Ngược lại, không dùng `@ReadOnlyProperty` cho một giá trị chỉ tồn tại trong bộ nhớ và không có property tương ứng trong database.
+Do not use `@Transient` if you still need to read a property already stored in Neo4j. Conversely, do not use `@ReadOnlyProperty` for a value that exists only in memory with no corresponding property in the database.
 
-## 6. Khi nào nên dùng @ReadOnlyProperty?
+## 6. When Should You Use @ReadOnlyProperty?
 
-Annotation phù hợp khi thuộc tính có ý nghĩa trong entity nhưng ứng dụng hiện tại không phải chủ sở hữu dữ liệu đó.
+The annotation fits when a property is meaningful on the entity, yet the current application is not the owner of that data.
 
-Một số trường hợp điển hình:
+Typical scenarios include:
 
-- **Mã đồng bộ từ hệ thống ngoài:** mã phân loại hoặc mã đối tác được hệ thống chủ quản cập nhật; ứng dụng chỉ cần tra cứu.
-- **Metadata do tiến trình nhập dữ liệu quản lý:** ví dụ thời điểm hoặc mã lô nhập được ghi bởi pipeline import riêng.
-- **Thuộc tính được duy trì bằng quy trình chuyên trách:** một job định kỳ cập nhật trạng thái hoặc metadata trên node; service thông thường chỉ đọc.
-- **Dữ liệu tương thích ngược:** node có property cũ mà ứng dụng vẫn cần đọc, nhưng không muốn ghi lại trong mỗi lần lưu entity.
+- **Sync codes from external systems:** classification codes or partner codes updated by a master system; the application only looks them up.
+- **Metadata managed by an ingestion pipeline:** such as timestamps or batch IDs written by a dedicated import pipeline.
+- **Properties maintained by a specialized job:** a scheduled job updates status or metadata on nodes; regular services only read it.
+- **Backward-compatibility data:** nodes carry legacy properties that the application still needs to read, without rewriting them on every entity save.
 
-Trước khi dùng annotation, hãy xác định rõ:
+Before using the annotation, clarify:
 
-1. Property có thực sự tồn tại trên node trong Neo4j không?
-2. Nguồn nào tạo và cập nhật property đó?
-3. Ứng dụng cần đọc giá trị ở những luồng nào?
-4. Có thao tác nào đang dùng Cypher trực tiếp để ghi property không?
-5. Khi nguồn dữ liệu thay đổi, ứng dụng cần phản ánh giá trị mới vào entity trong lần đọc tiếp theo hay cần cơ chế cache/invalidation riêng?
+1. Does the property actually exist on the node in Neo4j?
+2. Which source creates and updates that property?
+3. In which flows does the application need to read the value?
+4. Is any operation using direct Cypher to write the property?
+5. When the data source changes, should the application reflect the new value on the next read, or does it need a separate caching/invalidation mechanism?
 
-Nếu không xác định được nguồn sở hữu, thuộc tính có nguy cơ trở thành dữ liệu không ai chịu trách nhiệm cập nhật.
+If no owning source can be identified, the property risks becoming stale data that nobody is responsible for updating.
 
-## 7. Khi nào không nên dùng @ReadOnlyProperty?
+## 7. When Should You Not Use @ReadOnlyProperty?
 
-Không phải mọi trường ít thay đổi đều nên đánh dấu read-only. Nếu ứng dụng là nguồn có thẩm quyền và service cần cập nhật property, hãy dùng thuộc tính thông thường cùng quy tắc nghiệp vụ phù hợp.
+Not every infrequently changed field should be marked read-only. If the application is the authoritative source and services need to update the property, use a regular property with appropriate business rules.
 
-Đặc biệt, không nên dùng `@ReadOnlyProperty` như cách thay thế cho:
+In particular, do not use `@ReadOnlyProperty` as a substitute for:
 
-- **Giá trị tính toán chỉ phục vụ một truy vấn:** dùng DTO hoặc projection để trả kết quả truy vấn.
-- **Trường không cần lưu:** dùng `@Transient` hoặc tính giá trị trong Java.
-- **Phân quyền ghi:** dùng tài khoản và role Neo4j phù hợp, kiểm soát service/API và giới hạn truy vấn có thể thực thi.
-- **Auditing:** các annotation như `@CreatedDate` hoặc `@LastModifiedDate` thuộc cơ chế auditing của Spring Data và có quy trình ghi riêng; không đồng nghĩa với `@ReadOnlyProperty`.
-- **Giá trị tự động sinh:** cần cấu hình cơ chế tạo hoặc cập nhật giá trị ở database hay ứng dụng. `@ReadOnlyProperty` chỉ điều khiển việc mapping ghi, không sinh giá trị.
+- **Computed values used only for a query:** use a DTO or projection to return query results.
+- **Fields that do not need to be stored:** use `@Transient` or compute the value in Java.
+- **Write authorization:** use proper Neo4j accounts and roles, control service/API boundaries, and restrict executable queries.
+- **Auditing:** annotations such as `@CreatedDate` or `@LastModifiedDate` belong to Spring Data auditing and have their own write lifecycle; they are not equivalent to `@ReadOnlyProperty`.
+- **Auto-generated values:** configure value generation or updates in the database or application. `@ReadOnlyProperty` only controls mapping on write; it does not generate values.
 
-## 8. Dùng projection cho dữ liệu tính toán khi đọc
+## 8. Using Projections for Read-Time Computed Data
 
-Một tình huống dễ nhầm là số lượng quan hệ, tổng tồn kho hoặc điểm đánh giá. Nếu giá trị chỉ được tính trong lúc truy vấn và không được lưu thành property của node, `@ReadOnlyProperty` không tự ánh xạ kết quả tính toán đó vào entity.
+A common source of confusion involves relationship counts, total inventory, or rating scores. If a value is only calculated at query time and is not stored as a node property, `@ReadOnlyProperty` does not automatically map that computed result onto the entity.
 
-Ví dụ, cần tính tổng số lượng tồn kho liên kết với sản phẩm:
+For example, suppose you need to compute the total stock quantity linked to a product:
 
 ```java
 public interface ProductAvailability {
@@ -263,7 +263,7 @@ public interface ProductAvailability {
 }
 ```
 
-Repository có thể dùng Cypher để trả về projection:
+The repository can use Cypher to return a projection:
 
 ```java
 public interface ProductRepository extends Neo4jRepository<Product, Long> {
@@ -280,22 +280,22 @@ public interface ProductRepository extends Neo4jRepository<Product, Long> {
 }
 ```
 
-Ở đây, `availableQuantity` là kết quả tổng hợp được trả về cho projection, không nhất thiết là property đã lưu trên node `Product`. Đây là cách phù hợp khi giá trị phụ thuộc vào nhiều node hoặc relationship và cần được tính theo trạng thái dữ liệu tại thời điểm truy vấn.
+Here, `availableQuantity` is an aggregated result returned to the projection, not necessarily a property stored on the `Product` node. This is the right approach when a value depends on multiple nodes or relationships and must be calculated from data state at query time.
 
-Nếu muốn lưu sẵn tổng tồn kho trên node `Product`, cần một quy trình cập nhật property đó. Khi ứng dụng chỉ đọc property đã lưu và không được phép ghi nó qua repository, khi đó `@ReadOnlyProperty` có thể phù hợp.
+If you want to pre-store the total inventory on the `Product` node, you need a process that updates that property. When the application only reads the stored property and is not allowed to write it through the repository, `@ReadOnlyProperty` may then be appropriate.
 
-## 9. Kiểm thử hành vi read-only
+## 9. Testing Read-Only Behavior
 
-Nên có integration test với Neo4j thật hoặc môi trường Neo4j cô lập để xác minh cả chiều đọc lẫn chiều ghi. Một bài kiểm thử có thể theo các bước:
+Write integration tests against a real Neo4j instance or an isolated Neo4j environment to verify both read and write paths. A test can follow these steps:
 
-1. Tạo node `Product` với `sku`, `name` và `externalCatalogCode` bằng Cypher.
-2. Đọc node qua `ProductRepository` và xác nhận `getExternalCatalogCode()` trả về giá trị đã lưu.
-3. Thay đổi `name` trong entity và gọi `save`.
-4. Đọc lại node bằng Cypher hoặc repository.
-5. Xác nhận `name` đã đổi còn `externalCatalogCode` giữ nguyên.
-6. Tạo entity mới với trường read-only được gán giá trị trong fixture, lưu entity và xác nhận mapping không ghi trường đó.
+1. Create a `Product` node with `sku`, `name`, and `externalCatalogCode` using Cypher.
+2. Load the node via `ProductRepository` and assert that `getExternalCatalogCode()` returns the stored value.
+3. Modify `name` on the entity and call `save`.
+4. Re-read the node using Cypher or the repository.
+5. Assert that `name` changed while `externalCatalogCode` stayed unchanged.
+6. Create a new entity with the read-only field populated in the test fixture, save the entity, and verify that mapping did not write that field.
 
-Ví dụ truy vấn xác minh sau khi lưu:
+Example verification query after saving:
 
 ```cypher
 MATCH (p:Product {sku: $sku})
@@ -303,22 +303,22 @@ RETURN p.name AS name,
        p.externalCatalogCode AS externalCatalogCode
 ```
 
-Kết quả cần thể hiện tên mới và mã danh mục ban đầu. Nếu giá trị read-only bị mất hoặc bị thay đổi, hãy kiểm tra cách mapping entity, phiên bản Spring Data Neo4j đang dùng và những thao tác ghi khác trong cùng transaction.
+The result should show the new name and the original catalog code. If the read-only value is lost or altered, check the entity mapping, the Spring Data Neo4j version in use, and other write operations within the same transaction.
 
-Integration test cũng nên kiểm tra luồng cập nhật chuyên trách: Cypher có chủ đích vẫn có thể thay đổi property read-only. Điều này xác nhận ranh giới giữa hành vi mapping entity và khả năng ghi trực tiếp ở database.
+Integration tests should also cover the dedicated update path: intentional Cypher can still modify a read-only property. This confirms the boundary between entity mapping behavior and direct database writes.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Giá trị Java luôn `null` | Node không có property, tên property không khớp hoặc truy vấn không trả node đầy đủ | Kiểm tra dữ liệu bằng Cypher và metadata ánh xạ. |
-| Gán giá trị trong Java nhưng lưu không cập nhật Neo4j | Thuộc tính được đánh dấu `@ReadOnlyProperty` | Cập nhật qua nguồn sở hữu property hoặc Cypher chuyên trách. |
-| Nghĩ rằng annotation ngăn mọi thao tác ghi | Nhầm metadata mapping với quyền database | Kiểm soát Cypher trực tiếp, service và quyền Neo4j. |
-| Dùng annotation cho giá trị tổng hợp không được lưu | Nhầm property trên node với cột tính toán của truy vấn | Dùng DTO/interface projection hoặc `Neo4jClient`. |
-| Dùng `@Transient` nhưng mong muốn đọc property đã tồn tại | `@Transient` loại trường khỏi mapping | Chuyển sang `@ReadOnlyProperty` nếu trường cần đọc nhưng không ghi. |
+| Java value is always `null` | Node lacks the property, property name does not match, or query does not return the full node | Inspect data with Cypher and verify mapping metadata. |
+| Setting value in Java and saving does not update Neo4j | Property is marked `@ReadOnlyProperty` | Update via the owning source or dedicated Cypher. |
+| Assuming the annotation blocks all write operations | Confusing mapping metadata with database permissions | Control direct Cypher, services, and Neo4j privileges. |
+| Using the annotation for unstored aggregated values | Confusing node properties with query-computed columns | Use a DTO/interface projection or `Neo4jClient`. |
+| Using `@Transient` while expecting to read an existing property | `@Transient` excludes the field from mapping | Switch to `@ReadOnlyProperty` if the field should be read but not written. |
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-`@ReadOnlyProperty` cho phép Spring Data Neo4j đọc một property từ node và bỏ qua property đó khi ghi entity qua cơ chế mapping. Nó phù hợp với dữ liệu do một nguồn hoặc quy trình khác quản lý, trong khi ứng dụng vẫn cần sử dụng giá trị để đọc.
+`@ReadOnlyProperty` lets Spring Data Neo4j read a property from a node while skipping that property when writing the entity through mapping. It fits data managed by another source or process when the application still needs to read the value.
 
-Annotation không tạo dữ liệu, không tự tính property, không ngăn Cypher tùy chỉnh ghi vào database và không thay thế phân quyền. Hãy phân biệt nó với `@Transient` và projection: `@Transient` loại trường khỏi mapping, còn projection biểu diễn kết quả đọc được tính hoặc chọn riêng cho truy vấn. Khi xác định đúng nguồn sở hữu thuộc tính và kiểm thử cả hành vi đọc lẫn ghi, mô hình node sẽ rõ ràng hơn và tránh việc service vô tình ghi đè dữ liệu do thành phần khác quản lý.
+The annotation does not create data, compute properties automatically, block custom Cypher from writing to the database, or replace access control. Distinguish it from `@Transient` and projections: `@Transient` excludes a field from mapping, while a projection represents read results computed or selected specifically for a query. When you clearly identify property ownership and test both read and write behavior, your node model becomes clearer and services avoid accidentally overwriting data managed by other components.

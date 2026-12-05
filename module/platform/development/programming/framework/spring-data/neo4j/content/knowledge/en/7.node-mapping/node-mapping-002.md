@@ -1,12 +1,12 @@
-# Primary label, label bổ sung và quy ước tên mặc định
+# Primary Labels, Additional Labels, and Default Naming Conventions
 
-Trong Neo4j, một node có thể mang nhiều label cùng lúc. Label giúp phân loại node và cho phép truy vấn chọn đúng nhóm dữ liệu, ví dụ `Person`, `Employee` hoặc `Auditable`. Khi dùng Spring Data Neo4j (SDN), label còn là một phần quan trọng của cơ chế ánh xạ: SDN dựa vào label chính để xác định node nào tương ứng với một lớp Java.
+In Neo4j, a node can carry multiple labels at the same time. Labels help categorize nodes and allow queries to select the right group of data, such as `Person`, `Employee`, or `Auditable`. When using Spring Data Neo4j (SDN), labels are also a key part of the mapping mechanism: SDN relies on the primary label to determine which node corresponds to a Java class.
 
-Vì vậy, khi thiết kế node entity, cần phân biệt ba khái niệm: **primary label** xác định loại entity mà SDN ánh xạ; **label bổ sung** mô tả thêm đặc điểm hoặc vai trò của node; **dynamic label** là tập label được quản lý bằng dữ liệu tại runtime. Hiểu đúng quy ước mặc định giúp tránh lỗi khi đổi tên lớp, dùng nhiều entity có cùng tên hoặc kết nối với một graph schema đã tồn tại.
+Therefore, when designing a node entity, you need to distinguish three concepts: **primary label** identifies the entity type that SDN maps; **additional labels** describe extra characteristics or roles of the node; **dynamic labels** are a set of labels managed by data at runtime. Understanding the default conventions helps avoid errors when renaming classes, using multiple entities with the same name, or connecting to an existing graph schema.
 
-## 1. Label trong Neo4j và vai trò của primary label
+## 1. Labels in Neo4j and the Role of the Primary Label
 
-Label là nhãn gắn trên node. Một node có thể có một hoặc nhiều label, còn relationship có kiểu quan hệ riêng. Ví dụ, node một nhân viên có thể được lưu như sau:
+A label is a tag attached to a node. A node can have one or more labels, while a relationship has its own relationship type. For example, an employee node can be stored as follows:
 
 ```cypher
 CREATE (:Person:Employee:Auditable {
@@ -15,15 +15,15 @@ CREATE (:Person:Employee:Auditable {
 })
 ```
 
-Node này mang đồng thời ba label `Person`, `Employee` và `Auditable`. Truy vấn `MATCH (p:Person)` tìm các node có label `Person`; truy vấn `MATCH (p:Person:Employee)` chỉ khớp các node có cả hai label.
+This node simultaneously carries three labels: `Person`, `Employee`, and `Auditable`. The query `MATCH (p:Person)` finds nodes with the `Person` label; the query `MATCH (p:Person:Employee)` only matches nodes that have both labels.
 
-Trong SDN, primary label là nhãn chính dùng để nhận diện loại entity. Khi một entity được lưu thông qua repository hoặc `Neo4jTemplate`, node được ghi sẽ có ít nhất primary label đã cấu hình. Khi đọc, các node có primary label tương ứng sẽ được ánh xạ thành instance của lớp Java đó.
+In SDN, the primary label is the main label used to identify the entity type. When an entity is saved through a repository or `Neo4jTemplate`, the written node will have at least the configured primary label. When reading, nodes with the matching primary label will be mapped to instances of that Java class.
 
-Primary label nên thể hiện loại miền nghiệp vụ cụ thể nhất mà lớp đại diện. Ví dụ, `Employee` phù hợp hơn `Entity` nếu lớp Java mô tả nhân viên. Những nhãn mang ý nghĩa phân loại dùng chung như `Auditable` có thể là label bổ sung.
+The primary label should represent the most specific domain type that the class models. For example, `Employee` is more suitable than `Entity` if the Java class models an employee. Labels that serve as shared classifications, such as `Auditable`, can be additional labels.
 
-## 2. Quy ước tên mặc định của `@Node`
+## 2. Default Naming Convention of `@Node`
 
-Đánh dấu một lớp bằng `@Node` cho biết đây là domain class được SDN quản lý. Nếu không chỉ định label, SDN dùng **tên đơn giản của lớp Java** (simple class name) làm primary label.
+Annotating a class with `@Node` indicates that it is a domain class managed by SDN. If no label is specified, SDN uses the **simple name of the Java class** as the primary label.
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -39,9 +39,9 @@ public class Movie {
 }
 ```
 
-Với khai báo trên, label mặc định là `Movie`. Tên package không được ghép vào label; SDN cũng không tự chuyển tên lớp sang chữ hoa hoặc `snake_case`. Ví dụ, lớp `MovieRecord` mặc định tương ứng với label `MovieRecord`, không phải `MOVIE_RECORD` hay `movie_record`.
+With the declaration above, the default label is `Movie`. The package name is not prepended to the label; SDN also does not automatically convert class names to uppercase or `snake_case`. For example, the class `MovieRecord` defaults to the label `MovieRecord`, not `MOVIE_RECORD` or `movie_record`.
 
-Nếu graph đã có label theo quy ước khác, hoặc muốn giữ label ổn định khi đổi tên lớp Java, hãy khai báo rõ label:
+If the graph already has labels following a different convention, or if you want to keep the label stable when renaming the Java class, declare the label explicitly:
 
 ```java
 @Node("Film")
@@ -52,13 +52,13 @@ public class Movie {
 }
 ```
 
-`value` là alias của thuộc tính `labels` trong `@Node`, vì vậy `@Node("Film")` chỉ định label `Film` làm primary label. Có thể viết tường minh bằng `@Node(labels = "Film")`.
+`value` is an alias for the `labels` attribute in `@Node`, so `@Node("Film")` specifies `Film` as the primary label. You can also write it explicitly as `@Node(labels = "Film")`.
 
-Quy ước này có một hệ quả cần chú ý: hai lớp Java ở hai package khác nhau nhưng có cùng simple class name sẽ cùng suy ra một label mặc định. Nếu chúng đại diện cho hai loại node khác nhau, hãy đặt primary label tường minh để tránh xung đột ánh xạ.
+This convention has an important consequence: two Java classes in different packages with the same simple class name will derive the same default label. If they represent two different node types, set an explicit primary label to avoid mapping conflicts.
 
-## 3. Khai báo label bổ sung tĩnh
+## 3. Declaring Static Additional Labels
 
-Một entity có thể cần nhiều label cố định. SDN cho phép khai báo chúng bằng thuộc tính `labels` của `@Node`. Nếu không chỉ định `primaryLabel` riêng, phần tử đầu tiên trong mảng `labels` được xem là primary label; các phần tử còn lại là label bổ sung.
+An entity may need multiple fixed labels. SDN lets you declare them using the `labels` attribute of `@Node`. If `primaryLabel` is not specified separately, the first element in the `labels` array is treated as the primary label; the remaining elements are additional labels.
 
 ```java
 @Node(labels = {"Employee", "Person", "Auditable"})
@@ -71,7 +71,7 @@ public class Employee {
 }
 ```
 
-Trong ví dụ này, `Employee` là primary label, còn `Person` và `Auditable` là label bổ sung. Primary label nên là nhãn cụ thể nhất phản ánh lớp Java. Để tránh phụ thuộc vào thứ tự phần tử, có thể khai báo primary label riêng:
+In this example, `Employee` is the primary label, while `Person` and `Auditable` are additional labels. The primary label should be the most specific label reflecting the Java class. To avoid relying on element order, you can declare `primaryLabel` separately:
 
 ```java
 @Node(
@@ -87,15 +87,15 @@ public class Employee {
 }
 ```
 
-Ở cách viết này, `Employee` là primary label; `Person`, `Auditable` và `Searchable` là các label bổ sung. `primaryLabel` giúp thể hiện rõ label dùng để ánh xạ lớp, còn `labels` liệt kê những nhãn tĩnh đi kèm.
+With this syntax, `Employee` is the primary label; `Person`, `Auditable`, and `Searchable` are additional labels. `primaryLabel` clearly expresses the label used to map the class, while `labels` lists the accompanying static labels.
 
-Các label tĩnh là một phần của metadata lớp, không phải thuộc tính để thay đổi tùy từng instance. Chọn label bổ sung khi mọi node của entity đều cần cùng một nhãn, chẳng hạn tất cả nhân viên đều là `Auditable`. Nếu mỗi nhân viên có một tập nhãn khác nhau theo dữ liệu nghiệp vụ, hãy cân nhắc `@DynamicLabels`.
+Static labels are part of class metadata, not attributes to vary per instance. Choose additional labels when every node of the entity needs the same label—for example, all employees are `Auditable`. If each employee has a different set of labels depending on business data, consider `@DynamicLabels`.
 
-## 4. Quản lý label thay đổi tại runtime với `@DynamicLabels`
+## 4. Managing Runtime-Mutable Labels with `@DynamicLabels`
 
-`@DynamicLabels` đánh dấu một thuộc tính kiểu `Collection<String>` như `Set<String>` hoặc `List<String>` làm nơi lưu các label bổ sung có thể thay đổi theo từng entity. Khi đọc node, SDN thu thập các label không được khai báo tĩnh vào collection này. Khi ghi entity, SDN thay thế tập label trên node bằng các label tĩnh cộng với nội dung collection.
+`@DynamicLabels` marks a `Collection<String>` property such as `Set<String>` or `List<String>` as the store for additional labels that can vary per entity. When reading a node, SDN collects labels that are not statically declared into this collection. When writing an entity, SDN replaces the set of labels on the node with the static labels plus the contents of the collection.
 
-Ví dụ, mỗi nhân viên có thể được gắn nhãn động `Mentor`, `OnCall` hoặc `ProjectLead` tùy nhiệm vụ:
+For example, each employee can be dynamically tagged with `Mentor`, `OnCall`, or `ProjectLead` depending on their assignment:
 
 ```java
 import java.util.HashSet;
@@ -126,15 +126,15 @@ public class Employee {
 }
 ```
 
-Khi ứng dụng gọi `addLabel("Mentor")` rồi lưu entity, node có thể mang cả label tĩnh `Employee` và label động `Mentor`. Truy vấn Cypher có thể dùng `MATCH (e:Employee:Mentor)` để tìm nhóm nhân viên đang có vai trò mentor.
+When the application calls `addLabel("Mentor")` and then saves the entity, the node can carry both the static label `Employee` and the dynamic label `Mentor`. A Cypher query can use `MATCH (e:Employee:Mentor)` to find employees currently acting as mentors.
 
-Điểm quan trọng là collection được đánh dấu `@DynamicLabels` trở thành nguồn sự thật cho toàn bộ label của node khi ghi. Các label được đọc từ node nhưng không thuộc metadata tĩnh sẽ được đưa vào collection; lúc lưu, SDN ghi lại tập label tĩnh cộng với collection đó. Vì thế, nếu một hệ thống khác tự thêm label vào node sau khi entity đã được tải, lần lưu entity với collection cũ có thể loại bỏ label mới đó. Không nên dùng `@DynamicLabels` khi có ứng dụng khác cùng quản lý label trên những node này mà không có cơ chế đồng bộ rõ ràng.
+An important point is that the collection annotated with `@DynamicLabels` becomes the source of truth for all labels on the node when writing. Labels read from the node that do not belong to the static metadata are placed into the collection; upon saving, SDN writes back the static label set plus that collection. Therefore, if another system adds a label to the node after the entity has been loaded, saving the entity with the stale collection can remove that new label. Do not use `@DynamicLabels` when another application also manages labels on these nodes without a clear synchronization mechanism.
 
-Hãy dùng dynamic label cho các phân loại có số lượng hữu hạn và có ý nghĩa truy vấn. Nếu giá trị có tính cá thể cao, thay đổi thường xuyên hoặc thực chất là dữ liệu mô tả như `departmentCode`, `score` hay `createdAt`, nên lưu thành property thay vì tạo một label mới cho từng giá trị.
+Use dynamic labels for classifications with a finite set of values that are meaningful for querying. If a value has high cardinality, changes frequently, or is effectively descriptive data such as `departmentCode`, `score`, or `createdAt`, store it as a property rather than creating a new label for every value.
 
-## 5. Quy ước tên mặc định của property và relationship
+## 5. Default Naming Conventions for Properties and Relationships
 
-Label không phải thành phần duy nhất có quy ước mặc định. Trong một lớp `@Node`, tên thuộc tính Java được dùng làm tên property của node nếu không có cấu hình khác. SDN không tự đổi camelCase thành snake_case.
+Labels are not the only component with default conventions. In a `@Node` class, the Java field name is used as the node property name unless configured otherwise. SDN does not automatically convert camelCase to snake_case.
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -147,16 +147,16 @@ public class Employee {
     @Id
     private String employeeId;
 
-    private String displayName; // property mặc định: displayName
+    private String displayName; // default property: displayName
 
     @Property("display_name")
-    private String legalName;   // property trong Neo4j: display_name
+    private String legalName;   // property in Neo4j: display_name
 }
 ```
 
-Sử dụng `@Property` khi cần ánh xạ sang tên property đã có trong database hoặc muốn duy trì một quy ước đặt tên độc lập với tên field Java. Hãy nhất quán giữa các entity để câu Cypher dễ đọc và giảm lỗi do nhầm tên.
+Use `@Property` when you need to map to an existing property name in the database or want to maintain a naming convention independent of Java field names. Stay consistent across entities so Cypher queries remain readable and name-mismatch bugs are minimized.
 
-Với relationship, khai báo `@Relationship` để xác định kiểu và hướng khi mô hình cần một quy ước rõ ràng:
+For relationships, declare `@Relationship` to specify the type and direction when the model needs an explicit convention:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -174,23 +174,23 @@ public class Employee {
 }
 ```
 
-Trong SDN, hướng relationship mặc định là `OUTGOING`. Với mô hình miền nghiệp vụ, nên ghi rõ `type` và `direction` khi tên quan hệ hoặc hướng đi có ý nghĩa quan trọng. Việc đặt tên relationship type là quy ước riêng của graph schema; không nên suy luận rằng tên field Java luôn được chuyển thành một kiểu relationship theo một định dạng chữ hoa cụ thể.
+In SDN, the default relationship direction is `OUTGOING`. In domain models, explicitly specify `type` and `direction` whenever the relationship name or direction carries important meaning. Naming relationship types is a graph schema convention of its own; do not assume that Java field names are always converted into a relationship type in a specific uppercase format.
 
-Bảng sau tóm tắt các quy ước thường dùng:
+The following table summarizes commonly used conventions:
 
-| Thành phần Java | Mặc định hoặc cấu hình | Kết quả ánh xạ |
+| Java Element | Default or Configuration | Mapping Result |
 | --- | --- | --- |
-| Lớp `@Node` không ghi label | Tên đơn giản của lớp | Primary label, ví dụ `MovieRecord` |
-| `@Node("Film")` | `value` là alias của `labels` | Primary label `Film` |
-| `@Node(labels = {"Person", "Auditable"})` | Phần tử đầu tiên là primary nếu không đặt `primaryLabel` | `Person` là primary, `Auditable` là label bổ sung |
-| `@Node(primaryLabel = "Employee", labels = {"Person"})` | Chỉ định primary riêng | `Employee` là primary, `Person` là label bổ sung |
-| Field `displayName` | Tên field Java | Property `displayName` |
-| `@Property("display_name")` | Chỉ định tên property | Property `display_name` |
-| `@Relationship(direction = ...)` | Hướng mặc định là `OUTGOING` | Hướng relationship đi ra từ node hiện tại |
+| `@Node` class without label | Simple class name | Primary label, e.g., `MovieRecord` |
+| `@Node("Film")` | `value` is an alias for `labels` | Primary label `Film` |
+| `@Node(labels = {"Person", "Auditable"})` | First element is primary if `primaryLabel` is not set | `Person` is primary, `Auditable` is an additional label |
+| `@Node(primaryLabel = "Employee", labels = {"Person"})` | Explicit primary label specified | `Employee` is primary, `Person` is an additional label |
+| Field `displayName` | Java field name | Property `displayName` |
+| `@Property("display_name")` | Explicit property name | Property `display_name` |
+| `@Relationship(direction = ...)` | Default direction is `OUTGOING` | Relationship direction outgoing from the current node |
 
-## 6. Label trong kế thừa entity
+## 6. Labels in Entity Inheritance
 
-Khi mô hình có lớp cơ sở và lớp cụ thể, cần khai báo rõ label ở từng cấp phù hợp. `@Node` không tự được kế thừa từ superclass hoặc interface. SDN hỗ trợ mô hình đa hình với lớp cơ sở trừu tượng được đánh dấu `@Node`; các label của lớp cơ sở được dùng như label bổ sung cùng với label của lớp triển khai cụ thể.
+When a model has a base class and concrete subclasses, declare labels explicitly at each appropriate level. `@Node` is not automatically inherited from a superclass or interface. SDN supports polymorphic models with an abstract base class annotated with `@Node`; the base class's labels are used as additional labels alongside the label of the concrete implementation class.
 
 ```java
 @Node("Content")
@@ -209,20 +209,20 @@ public class Article extends Content {
 }
 ```
 
-Với mô hình này, label `Article` nhận diện loại entity cụ thể, còn `Content` cho phép truy vấn theo lớp cơ sở. Chẳng hạn `MATCH (c:Content)` có thể tìm các node thuộc các loại nội dung cụ thể trong hệ phân cấp. Chỉ nên áp dụng kế thừa entity khi quan hệ “là một loại của” thực sự tồn tại trong miền nghiệp vụ; đừng tạo superclass chỉ để gom những field tình cờ giống nhau.
+With this model, the `Article` label identifies the concrete entity type, while `Content` enables querying by the base class. For instance, `MATCH (c:Content)` can find nodes belonging to concrete content types in the hierarchy. Only apply entity inheritance when an "is-a" relationship genuinely exists in the business domain; do not create a superclass merely to group fields that happen to look similar.
 
-## 7. Chọn và duy trì label an toàn
+## 7. Choosing and Maintaining Labels Safely
 
-Khi thiết kế label, có thể áp dụng các nguyên tắc sau:
+When designing labels, you can apply the following guidelines:
 
-1. Chọn primary label phản ánh loại node cụ thể và ổn định, ví dụ `Employee`, `Movie` hoặc `Department`.
-2. Dùng label bổ sung tĩnh cho đặc điểm chung của toàn bộ entity, ví dụ `Auditable` hoặc `Searchable`.
-3. Dùng `@DynamicLabels` khi từng node cần tập label có thể thay đổi và ứng dụng kiểm soát toàn bộ tập đó.
-4. Dùng property cho dữ liệu biến thiên hoặc giá trị có nhiều khả năng khác nhau; không tạo label mới cho từng mã, tên hoặc giá trị đo lường.
-5. Khai báo label tường minh khi đổi tên lớp Java, khi có các lớp trùng simple name hoặc khi tích hợp với schema có sẵn.
-6. Giữ cách viết hoa và chính tả label nhất quán. Label trong Cypher phân biệt chữ hoa chữ thường, vì vậy `Employee` và `employee` là hai cách viết khác nhau.
+1. Choose a primary label that reflects a specific, stable node type, such as `Employee`, `Movie`, or `Department`.
+2. Use static additional labels for traits shared across the entire entity type, such as `Auditable` or `Searchable`.
+3. Use `@DynamicLabels` when individual nodes need a mutable set of labels and the application controls that entire set.
+4. Use properties for variable data or values with many possible variations; do not create new labels for individual codes, names, or measurements.
+5. Declare labels explicitly when renaming Java classes, when classes share the same simple name, or when integrating with an existing schema.
+6. Keep label capitalization and spelling consistent. Labels in Cypher are case-sensitive, so `Employee` and `employee` are different labels.
 
-Label chỉ phân loại node và hỗ trợ truy vấn. Bản thân label không đảm bảo một property là duy nhất hay bắt buộc phải có. Nếu `employeeId` phải duy nhất, cần khai báo uniqueness constraint trong Neo4j, ví dụ:
+Labels only categorize nodes and assist querying. A label by itself does not guarantee that a property is unique or required. If `employeeId` must be unique, you need to declare a uniqueness constraint in Neo4j, for example:
 
 ```cypher
 CREATE CONSTRAINT employee_id_unique IF NOT EXISTS
@@ -230,8 +230,8 @@ FOR (e:Employee)
 REQUIRE e.employeeId IS UNIQUE
 ```
 
-Khi đổi primary label của một entity đã có dữ liệu, hãy xem đó là thay đổi schema cần phối hợp với dữ liệu hiện hữu, truy vấn Cypher, index và constraint. Chỉ đổi annotation trong Java không tự động đổi toàn bộ label của các node cũ trong database.
+When changing the primary label of an entity that already has data, treat it as a schema change that requires coordinating with existing data, Cypher queries, indexes, and constraints. Changing the annotation in Java alone does not automatically update all labels on existing nodes in the database.
 
-## Kết luận
+## Conclusion
 
-SDN dùng simple class name làm primary label khi `@Node` không chỉ định label. Có thể cấu hình primary label và các label bổ sung tĩnh bằng `@Node`, còn `@DynamicLabels` quản lý các label thay đổi theo từng node. Tên property mặc định giữ nguyên tên field Java và có thể đổi bằng `@Property`; hướng relationship mặc định là `OUTGOING`. Chọn tên label ổn định, phân biệt rõ label tĩnh với label động và đồng bộ chúng với graph schema sẽ giúp ánh xạ node entity chính xác, dễ truy vấn và dễ bảo trì.
+SDN uses the simple class name as the primary label when `@Node` does not specify a label. You can configure the primary label and static additional labels with `@Node`, while `@DynamicLabels` manages labels that vary per node. Property names default to the Java field names and can be overridden with `@Property`; the default relationship direction is `OUTGOING`. Choosing stable label names, clearly distinguishing static from dynamic labels, and keeping them aligned with the graph schema will make node entity mapping accurate, easy to query, and easy to maintain.

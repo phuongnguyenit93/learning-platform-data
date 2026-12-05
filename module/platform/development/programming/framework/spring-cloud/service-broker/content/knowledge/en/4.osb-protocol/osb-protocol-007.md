@@ -1,24 +1,24 @@
-# Trường context và dữ liệu riêng của từng nền tảng
+# The context Field and Platform-Specific Data
 
-Một service broker theo Open Service Broker API (OSB API) có thể nhận yêu cầu từ nhiều nền tảng. Mỗi nền tảng có cách biểu diễn tổ chức, không gian triển khai, namespace, ứng dụng và danh tính riêng. Trường `context` giúp nền tảng chuyển một phần thông tin môi trường đó cho broker để broker hiểu yêu cầu đang được thực hiện trong phạm vi nào.
+A service broker following the Open Service Broker API (OSB API) can receive requests from multiple platforms. Each platform has its own way of representing organizations, deployment spaces, namespaces, applications, and identities. The `context` field lets the platform pass a subset of that environmental information to the broker so the broker knows the scope in which the request is being executed.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, context là đầu vào quan trọng để xác định chính sách cấp phát, ánh xạ khách hàng (tenant), ghi nhận quyền sở hữu service instance và tạo binding cho đúng consumer. Broker cần hiểu cấu trúc context theo hợp đồng của nền tảng tích hợp, đồng thời chuẩn hóa nó thành mô hình nội bộ ổn định. Context không thay thế xác thực, phân quyền hoặc dữ liệu cấu hình dịch vụ.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, context is a key input for determining provisioning policies, mapping tenants, recording service instance ownership, and creating bindings for the right consumer. The broker must understand context structures per each integrated platform's contract while normalizing them into a stable internal model. Context does not replace authentication, authorization, or service configuration data.
 
-## 1. Context là gì trong OSB API?
+## 1. What Is context in the OSB API?
 
-`context` là một đối tượng JSON chứa thông tin ngữ cảnh do nền tảng gửi cùng request OSB API khi schema của thao tác hỗ trợ trường này. Nội dung thường mô tả nền tảng và phạm vi mà yêu cầu phát sinh, chẳng hạn nền tảng nào đang gọi, tổ chức hoặc không gian nào đang sở hữu service instance, hay thông tin môi trường mà broker cần để áp dụng chính sách.
+`context` is a JSON object containing contextual information sent by the platform with an OSB API request when the operation's schema supports that field. Its content typically describes the platform and scope from which the request originates, such as which platform is calling, which organization or space owns the service instance, or environmental details the broker needs to apply policies.
 
-Một context có thể chứa các nhóm thông tin như:
+A context can contain groups of information such as:
 
-- **Platform identity hint:** tên hoặc loại nền tảng tích hợp, ví dụ Cloud Foundry hoặc một adapter chạy trên Kubernetes.
-- **Platform scope:** organization, space, namespace, project, cluster hoặc workspace do nền tảng quản lý.
-- **Resource ownership hint:** thông tin giúp xác định nhóm hoặc tài khoản sở hữu yêu cầu.
-- **Consumer context:** thông tin về ứng dụng hoặc workload cần liên kết với service, tùy thao tác và cách nền tảng tích hợp.
-- **Platform metadata:** nhãn hoặc thuộc tính phục vụ policy, audit và tích hợp, nếu chúng được định nghĩa trong hợp đồng.
+- **Platform identity hint:** name or type of the integrated platform, such as Cloud Foundry or an adapter running on Kubernetes.
+- **Platform scope:** organization, space, namespace, project, cluster, or workspace managed by the platform.
+- **Resource ownership hint:** information helping identify the group or account that owns the request.
+- **Consumer context:** information about the application or workload to associate with the service, depending on the operation and platform integration.
+- **Platform metadata:** labels or attributes for policies, auditing, and integration, when defined in the contract.
 
-Các trường cụ thể phụ thuộc nền tảng và phiên bản tích hợp. OSB API không yêu cầu mọi nền tảng phải gửi cùng một bộ thuộc tính nghiệp vụ. Vì vậy, broker nên xem context là dữ liệu có cấu trúc nhưng có nguồn gốc theo platform, không giả định mọi request đều có `organization_guid`, `namespace` hay một trường tên cố định nào đó.
+Specific fields depend on the platform and integration version. The OSB API does not require every platform to send the exact same set of business attributes. Therefore, the broker should treat context as structured yet platform-originated data, without assuming every request contains `organization_guid`, `namespace`, or any fixed field name.
 
-Context thường có dạng JSON object. Ví dụ minh họa:
+Context typically takes the form of a JSON object. Illustrative example:
 
 ~~~json
 {
@@ -30,29 +30,29 @@ Context thường có dạng JSON object. Ví dụ minh họa:
 }
 ~~~
 
-Đây là ví dụ về một hợp đồng context cụ thể, không phải danh sách field bắt buộc cho mọi broker. Broker cần dựa trên tài liệu của platform client thực tế để xác định field nào được gửi, field nào ổn định và field nào chỉ có ý nghĩa hiển thị.
+This is an example of one specific context contract, not a mandatory field list for every broker. The broker must rely on documentation for the actual platform client to determine which fields are sent, which are stable, and which are purely for display.
 
-## 2. Phân biệt context với parameters và bind_resource
+## 2. Distinguishing context from parameters and bind_resource
 
-Một request OSB có thể chứa nhiều object hoặc định danh cùng lúc. Nếu gộp chúng thành một khái niệm chung, broker dễ dùng nhầm dữ liệu cấu hình làm dữ liệu định danh hoặc bỏ qua ranh giới tin cậy.
+An OSB request can contain multiple objects or identifiers simultaneously. Merging them into a single concept makes it easy for a broker to misuse configuration data as identity data or overlook trust boundaries.
 
-| Thành phần | Nguồn và mục đích | Ví dụ | Cách broker sử dụng |
+| Component | Source and Purpose | Example | How the Broker Uses It |
 |---|---|---|---|
-| `context` | Thông tin môi trường do platform cung cấp | Platform, organization, space, namespace | Phân giải platform scope, tenant và policy |
-| `parameters` | Tham số cấu hình do người dùng hoặc client gửi cho dịch vụ | Số GB lưu trữ, database name, retention days | Validate theo schema và giới hạn của service/plan |
-| `bind_resource` | Thông tin tài nguyên consumer liên quan đến một binding | App GUID, route hoặc thông tin bind resource | Xác định consumer hoặc cách cấp quyền cho binding |
-| `service_id` | Định danh service trong catalog | `svc-postgresql` | Chọn service definition |
-| `plan_id` | Định danh plan thuộc service | `plan-postgresql-standard` | Chọn cấu hình dịch vụ |
-| `instance_id` | Định danh instance trong đường dẫn API | `orders-db-prod` | Tìm và quản lý service instance |
-| `binding_id` | Định danh binding trong đường dẫn API | `orders-api-binding` | Tìm và quản lý quyền truy cập của consumer |
+| `context` | Environmental information supplied by the platform | Platform, organization, space, namespace | Resolve platform scope, tenant, and policies |
+| `parameters` | Configuration parameters sent by the user or client for the service | Storage GB, database name, retention days | Validate against service/plan schema and limits |
+| `bind_resource` | Consumer resource info associated with a binding | App GUID, route, or bind resource details | Identify consumer or how permissions are issued for the binding |
+| `service_id` | Service identifier in the catalog | `svc-postgresql` | Select service definition |
+| `plan_id` | Plan identifier belonging to a service | `plan-postgresql-standard` | Select service configuration |
+| `instance_id` | Instance identifier in the API path | `orders-db-prod` | Locate and manage the service instance |
+| `binding_id` | Binding identifier in the API path | `orders-api-binding` | Locate and manage consumer access permissions |
 
-### Context không phải tham số cấu hình
+### Context Is Not a Configuration Parameter
 
-Giả sử người dùng muốn tạo database tên `orders` với dung lượng 100 GB. `database_name` và `storage_gb` là tham số cấu hình của dịch vụ, do đó thuộc `parameters`. Organization hoặc namespace mà platform gắn với yêu cầu là context. Nếu broker lấy `tenant_id` từ `parameters`, caller có thể thử thay đổi giá trị đó để tạo tài nguyên trong tenant khác.
+Suppose a user wants to create a database named `orders` with 100 GB of storage. `database_name` and `storage_gb` are service configuration parameters and therefore belong in `parameters`. The organization or namespace attached to the request by the platform is context. If the broker reads `tenant_id` from `parameters`, a caller could attempt to alter that value to create resources in another tenant.
 
-### Context không phải bằng chứng xác thực
+### Context Is Not Proof of Authentication
 
-Một request có thể chứa:
+A request may contain:
 
 ~~~json
 {
@@ -63,19 +63,19 @@ Một request có thể chứa:
 }
 ~~~
 
-Giá trị `platform` trong JSON chỉ là dữ liệu request. Broker không được coi nó là bằng chứng caller thực sự là Cloud Foundry. Danh tính platform phải được xác thực qua cơ chế kết nối đã cấu hình, chẳng hạn credential riêng, mutual TLS hoặc gateway tin cậy. Sau khi xác thực, broker mới dùng context để phân giải phạm vi tổ chức và tenant.
+The `platform` value in JSON is merely request data. The broker must not treat it as proof that the caller is genuinely Cloud Foundry. Platform identity must be authenticated through the configured connection mechanism, such as dedicated credentials, mutual TLS, or a trusted gateway. Only after authentication does the broker use context to resolve organization and tenant scope.
 
-### Context của provision và context của binding
+### Provision Context vs. Binding Context
 
-Context trong yêu cầu provision thường giúp xác định môi trường sở hữu instance. Context trong yêu cầu bind, nếu được platform gửi, có thể cung cấp thêm thông tin về phạm vi hoặc consumer thực hiện binding. Hai context này có mục đích liên quan nhưng không nhất thiết giống nhau.
+Context in a provision request typically identifies the environment owning the instance. Context in a bind request, if sent by the platform, may provide additional details about the scope or consumer performing the binding. These two contexts have related purposes but are not necessarily identical.
 
-Broker cần lưu quan hệ sở hữu instance từ lúc provision. Khi bind, broker kiểm tra consumer và binding có được phép sử dụng instance đó hay không. Không nên lấy context mới của binding để âm thầm thay đổi tenant sở hữu instance.
+The broker must persist instance ownership from provisioning time. During bind, the broker verifies whether the consumer and binding are permitted to use that instance. Never use a new binding context to silently alter the tenant owning the instance.
 
-## 3. Dữ liệu riêng của Cloud Foundry
+## 3. Cloud Foundry-Specific Data
 
-Cloud Foundry tổ chức ứng dụng trong các organization và space. Khi tích hợp một broker, platform có thể gửi context chứa định danh organization/space và các metadata liên quan để broker biết yêu cầu phát sinh từ đâu.
+Cloud Foundry organizes applications within organizations and spaces. When integrating a broker, the platform can send context containing organization/space identifiers and related metadata so the broker knows where the request originated.
 
-Một ví dụ minh họa:
+An illustrative example:
 
 ~~~json
 {
@@ -89,26 +89,26 @@ Một ví dụ minh họa:
 }
 ~~~
 
-Broker có thể ánh xạ cặp organization/space của một Cloud Foundry foundation đã xác thực thành platform scope và tenant nội bộ. Ví dụ:
+The broker can map the organization/space pair from an authenticated Cloud Foundry foundation to an internal platform scope and tenant. For example:
 
-| Dữ liệu từ Cloud Foundry | Ý nghĩa có thể dùng | Mô hình nội bộ |
+| Data from Cloud Foundry | Usable Meaning | Internal Model |
 |---|---|---|
-| Foundation hoặc platform registration | Nền tảng Cloud Foundry cụ thể | `platform_id` |
-| Organization GUID | Định danh organization trên foundation | `organization_ref` |
-| Space GUID | Định danh space trong organization | `platform_scope_id` |
-| Organization/space name | Tên hiển thị hoặc metadata | Thuộc tính mô tả, không dùng làm khóa chính |
+| Foundation or platform registration | Specific Cloud Foundry platform | `platform_id` |
+| Organization GUID | Organization identifier on the foundation | `organization_ref` |
+| Space GUID | Space identifier within the organization | `platform_scope_id` |
+| Organization/space name | Display name or metadata | Descriptive attribute, not used as primary key |
 
-Tên organization hoặc space có thể được đổi. GUID cũng chỉ duy nhất trong phạm vi nền tảng tương ứng. Vì vậy, không nên dùng tên hiển thị hoặc GUID đơn lẻ làm định danh toàn cục. Khóa ánh xạ cần bao gồm platform đã xác thực.
+Organization or space names can be renamed. GUIDs are also unique only within their respective platform. Therefore, do not use display names or standalone GUIDs as global identifiers. The mapping key must include the authenticated platform.
 
-Trong các phiên bản hoặc profile OSB API cũ, request có thể có những trường cấp cao nhất như `organization_guid` và `space_guid`. Các trường này được xem là dạng tương thích cũ trong những phiên bản API đã chuyển sang sử dụng context. Khi triển khai broker, cần xác định rõ phiên bản API và hành vi của Cloud Foundry client đang kết nối; nếu phải hỗ trợ field cũ, hãy chuyển chúng qua cùng một lớp chuẩn hóa và phát hiện trường hợp dữ liệu cũ mâu thuẫn với context.
+In older OSB API versions or profiles, requests may include top-level fields such as `organization_guid` and `space_guid`. These fields are treated as legacy compatibility fields in API versions that have moved to `context`. When implementing a broker, determine the exact API version and behavior of connecting Cloud Foundry clients; if legacy fields must be supported, route them through the same normalization layer and detect conflicts between legacy data and context.
 
-Broker không nên giả định organization hoặc space là tenant theo quan hệ một-một. Một khách hàng có thể có nhiều organization/space; một organization hoặc space cũng có thể được ánh xạ theo mô hình hợp đồng khác. Quy tắc ánh xạ cần do hệ thống quản trị tenant xác định.
+The broker should not assume a one-to-one relationship between an organization or space and a tenant. One customer may span multiple organizations/spaces; an organization or space may also map under a different contractual model. Mapping rules must be defined by the tenant management system.
 
-## 4. Dữ liệu riêng của Kubernetes và adapter OSB
+## 4. Kubernetes and OSB Adapter-Specific Data
 
-Kubernetes sử dụng các khái niệm như cluster, namespace, workload, service account và project do hệ sinh thái quản trị cung cấp. Tuy nhiên, Kubernetes core không tự động định nghĩa một bộ context OSB thống nhất cho mọi client. Nếu một service catalog, controller hoặc adapter tương thích OSB gọi broker, thành phần tích hợp đó quyết định cách biểu diễn thông tin Kubernetes trong request.
+Kubernetes uses concepts such as cluster, namespace, workload, service account, and project supplied by its governance ecosystem. However, Kubernetes core does not automatically define a single uniform OSB context for all clients. If an OSB-compatible service catalog, controller, or adapter calls the broker, that integration component decides how to represent Kubernetes details in requests.
 
-Ví dụ minh họa một hợp đồng riêng của adapter:
+Illustrative example of an adapter-specific contract:
 
 ~~~json
 {
@@ -122,34 +122,34 @@ Ví dụ minh họa một hợp đồng riêng của adapter:
 }
 ~~~
 
-Broker có thể chuẩn hóa dữ liệu trên như sau:
+The broker can normalize this data as follows:
 
-| Field ví dụ | Ý nghĩa | Kiểm tra cần thiết |
+| Example Field | Meaning | Required Verification |
 |---|---|---|
-| `cluster_id` | Cluster phát sinh request | Cluster phải thuộc platform registration đã xác thực |
-| `namespace` | Namespace mà workload hoạt động | Namespace phải được ánh xạ trong cluster đó |
-| `project_id` | Project hoặc nhóm sở hữu theo quy ước của tổ chức | Phải được đối chiếu với tenant mapping |
-| `controller_id` | Thành phần điều khiển gửi request | Chỉ chấp nhận nếu được đăng ký và xác thực |
+| `cluster_id` | Cluster originating the request | Cluster must belong to the authenticated platform registration |
+| `namespace` | Namespace where the workload runs | Namespace must be mapped within that cluster |
+| `project_id` | Project or owning group by organizational convention | Must be cross-checked against tenant mapping |
+| `controller_id` | Control component sending the request | Accept only if registered and authenticated |
 
-Không nên lấy riêng tên namespace làm tenant ID. Hai cluster khác nhau có thể cùng có namespace `orders`; một cluster cũng có thể được chia sẻ bởi nhiều khách hàng. Khóa scope nên kết hợp cluster hoặc platform registration với namespace và ánh xạ tenant do broker quản lý.
+Do not use namespace name alone as a tenant ID. Two different clusters can both have an `orders` namespace; a single cluster can also be shared by multiple customers. Scope keys should combine cluster or platform registration with namespace and broker-managed tenant mappings.
 
-Khi Kubernetes integration sử dụng Service Binding Specification, operator hoặc controller riêng, cần phân biệt đối tượng binding của Kubernetes với service binding trong OSB API. Thành phần adapter chịu trách nhiệm chuyển đổi mô hình và truyền context theo hợp đồng đã chọn. Không nên giả định mọi Kubernetes cluster đều có sẵn một client OSB hoặc gửi cùng các field context.
+When Kubernetes integrations use the Service Binding Specification, custom operators, or controllers, distinguish Kubernetes binding objects from service bindings in the OSB API. The adapter component is responsible for model translation and sending context per the chosen contract. Do not assume every Kubernetes cluster includes a built-in OSB client or sends the same context fields.
 
-## 5. Chuẩn hóa context thành mô hình nội bộ
+## 5. Normalizing context into an Internal Model
 
-Các handler OSB không nên chứa nhiều nhánh như “nếu Cloud Foundry thì đọc field A, nếu Kubernetes thì đọc field B”. Hãy đặt logic đọc và chuyển đổi context trong một thành phần chuyên trách, ví dụ platform context resolver.
+OSB handlers should not contain branches like "if Cloud Foundry read field A, if Kubernetes read field B." Place context parsing and conversion logic in a dedicated component, such as a platform context resolver.
 
-Mô hình nội bộ có thể gồm:
+An internal model may include:
 
-- `platform_id`: platform registration đã được xác thực.
-- `platform_scope_id`: phạm vi tổ chức hoặc môi trường đã chuẩn hóa.
-- `tenant_id`: khách hàng nội bộ sở hữu tài nguyên.
-- `consumer_id`: ứng dụng hoặc workload, nếu thao tác cần xác định consumer.
-- `attributes`: tập metadata đã được cho phép sử dụng.
-- `context_schema_version`: phiên bản quy tắc diễn giải context.
-- `raw_context_reference`: tham chiếu đến bản context đã lọc nếu cần lưu để audit hoặc điều tra.
+- `platform_id`: authenticated platform registration.
+- `platform_scope_id`: normalized organization or environment scope.
+- `tenant_id`: internal customer owning the resource.
+- `consumer_id`: application or workload, if the operation needs to identify the consumer.
+- `attributes`: allowlisted set of metadata permitted for use.
+- `context_schema_version`: version of the context interpretation rules.
+- `raw_context_reference`: reference to the filtered context snapshot if stored for auditing or investigation.
 
-Ví dụ kiểu dữ liệu Java ở tầng nghiệp vụ:
+Example Java data type at the business layer:
 
 ~~~java
 public record ResolvedPlatformContext(
@@ -161,27 +161,27 @@ public record ResolvedPlatformContext(
 ) {}
 ~~~
 
-Đây là mô hình nội bộ minh họa; có thể thay đổi theo cấu trúc ứng dụng. Điểm quan trọng là các service nghiệp vụ sử dụng định danh đã chuẩn hóa thay vì tự đọc các field platform-specific.
+This is an illustrative internal model and can be adapted to your application structure. The key point is that business services use normalized identifiers rather than directly reading platform-specific fields.
 
-Một resolver có thể thực hiện quy trình:
+A resolver can follow this workflow:
 
 ~~~java
 ResolvedPlatformContext resolve(
         AuthenticatedPlatform platform,
         Map<String, Object> context) {
 
-    // 1. Chọn parser theo platform đã xác thực.
+    // 1. Select parser based on the authenticated platform.
     PlatformContextParser parser = parsers.get(platform.platformId());
 
-    // 2. Kiểm tra cấu trúc và lấy platform scope ổn định.
+    // 2. Validate structure and extract stable platform scope.
     PlatformScopeReference scope = parser.parseScope(context);
 
-    // 3. Đối chiếu scope với mapping đã đăng ký.
+    // 3. Match scope against registered mapping.
     TenantMapping mapping = tenantMappingRepository
         .findActive(platform.platformId(), scope)
         .orElseThrow(UnknownPlatformScopeException::new);
 
-    // 4. Trả về định danh nội bộ đã được xác minh.
+    // 4. Return verified internal identifiers.
     return new ResolvedPlatformContext(
         platform.platformId(),
         mapping.platformScopeId(),
@@ -192,30 +192,30 @@ ResolvedPlatformContext resolve(
 }
 ~~~
 
-Đoạn mã mô tả cấu trúc xử lý ở tầng ứng dụng, không phải API cố định của Spring Cloud Service Broker. Trong triển khai thật, cần bổ sung kiểm tra null, kiểu dữ liệu, kích thước payload, quyền truy cập và xử lý lỗi phù hợp.
+This snippet illustrates application-layer processing structure, not a fixed Spring Cloud Service Broker API. In real implementations, add null checks, type validation, payload size limits, access checks, and appropriate error handling.
 
-### Trình tự xử lý request
+### Request Processing Sequence
 
-Một request có context nên được xử lý theo thứ tự:
+A request with context should be processed in this order:
 
-1. Xác thực kết nối và principal của platform.
-2. Kiểm tra request theo schema OSB API.
-3. Chọn parser theo platform principal đã xác thực.
-4. Phân tích context và kiểm tra các field bắt buộc theo hợp đồng tích hợp.
-5. Tra cứu mapping platform scope sang tenant nội bộ.
-6. Kiểm tra tenant, entitlement, quota và quyền thao tác.
-7. Gắn `ResolvedPlatformContext` vào execution context của nghiệp vụ.
-8. Ghi nhận ownership vào instance, binding hoặc operation tương ứng.
+1. Authenticate the platform connection and principal.
+2. Validate the request against the OSB API schema.
+3. Select the parser according to the authenticated platform principal.
+4. Parse context and validate required fields per the integration contract.
+5. Look up the mapping from platform scope to internal tenant.
+6. Check tenant status, entitlements, quota, and operation permissions.
+7. Attach `ResolvedPlatformContext` to the business execution context.
+8. Record ownership on the corresponding instance, binding, or operation.
 
-Nếu context thiếu field bắt buộc, chứa giá trị sai kiểu hoặc không ánh xạ được sang tenant hợp lệ, broker cần từ chối request theo quy tắc lỗi OSB API. Không tự tạo mapping mới trong luồng provision chỉ vì một namespace hoặc organization chưa được nhận diện.
+If context is missing required fields, contains invalid types, or cannot map to a valid tenant, the broker must reject the request per OSB API error rules. Never auto-create a new mapping inside the provision flow simply because a namespace or organization is unrecognized.
 
-## 6. Sử dụng context trong các thao tác vòng đời
+## 6. Using context Across Lifecycle Operations
 
 ### Provision
 
-Provision tạo service instance mới. Context giúp broker xác định tenant và platform scope sở hữu instance. Broker nên lưu các định danh đã chuẩn hóa cùng service ID, plan ID và resource reference.
+Provisioning creates a new service instance. Context helps the broker determine the tenant and platform scope owning the instance. The broker should persist the normalized identifiers alongside the service ID, plan ID, and resource reference.
 
-Ví dụ request rút gọn:
+Minimal example request:
 
 ~~~json
 {
@@ -233,61 +233,61 @@ Ví dụ request rút gọn:
 }
 ~~~
 
-Trước khi gọi backend, broker xác minh caller, ánh xạ context, kiểm tra tenant được phép dùng plan và xác nhận quota. Khi lưu instance, cần lưu `platform_id`, `tenant_id`, `platform_scope_id` cùng các định danh OSB.
+Before calling the backend, the broker verifies the caller, maps the context, checks whether the tenant is allowed to use the plan, and validates quota. When saving the instance, store `platform_id`, `tenant_id`, and `platform_scope_id` alongside OSB identifiers.
 
-### Retrieve và kiểm tra trạng thái
+### Retrieve and State Inspection
 
-Khi nền tảng truy vấn instance, broker phải tìm instance trong đúng phạm vi ownership. Nếu hai platform tạo cùng một chuỗi `instance_id`, truy vấn từ platform A không được trả về instance của platform B.
+When a platform queries an instance, the broker must look up the instance within the correct ownership scope. If two platforms create the same `instance_id` string, a query from platform A must never return platform B's instance.
 
-Việc tra cứu nên dùng định danh đã xác thực từ request hiện tại và ownership đã lưu trong instance. Không dựa vào tên organization hoặc namespace gửi lại trong một request bất kỳ để tìm kiếm toàn cục.
+Lookups should use the authenticated identity from the current request and ownership persisted on the instance. Never rely on an organization or namespace name resent in an arbitrary request to perform a global lookup.
 
-### Update và deprovision
+### Update and Deprovision
 
-Update và deprovision phải kiểm tra quyền trên instance đã tồn tại. Broker không nên phụ thuộc vào việc platform gửi lại đầy đủ context ban đầu ở mọi request vòng đời. Bản ghi instance đã lưu là nguồn dữ liệu chính về tenant và platform scope sở hữu tài nguyên; thông tin request hiện tại chỉ được dùng để kiểm tra bổ sung theo hợp đồng.
+Update and deprovision must verify permissions against the existing instance. The broker should not depend on the platform resending the complete initial context on every lifecycle request. The persisted instance record is the primary source of truth for the tenant and platform scope owning the resource; current request details are used only for supplementary checks per the contract.
 
-Khi platform hoặc tenant mapping bị vô hiệu hóa, broker cần có chính sách rõ ràng cho tài nguyên hiện hữu: cho phép thu hồi để dọn dẹp, khóa các thao tác tạo mới, hoặc yêu cầu quy trình quản trị. Không xóa mapping theo cách khiến broker mất khả năng xác định chủ sở hữu của instance đang tồn tại.
+When a platform or tenant mapping is disabled, the broker needs a clear policy for existing resources: allow reclamation for cleanup, block new creations, or require administrative workflows. Never delete mappings in a way that causes the broker to lose track of who owns existing instances.
 
 ### Bind
 
-Bind tạo quyền truy cập cho một consumer. Context trong bind request có thể giúp xác định platform scope hoặc môi trường của consumer. Broker cần kiểm tra instance thuộc tenant nào, consumer có thuộc phạm vi được phép không và binding ID đã được sử dụng hay chưa.
+Bind grants access permissions to a consumer. Context in a bind request can help identify the consumer's platform scope or environment. The broker must verify which tenant owns the instance, whether the consumer falls within an authorized scope, and whether the binding ID is already in use.
 
-Một binding nên lưu ownership và consumer identity riêng. Nếu một instance thuộc tenant A nhưng context binding ánh xạ sang tenant B, broker phải từ chối. Nếu cùng tenant nhưng consumer nằm trong một scope khác, quyết định cho phép cần dựa trên policy chia sẻ tài nguyên được định nghĩa rõ ràng.
+A binding should record its own ownership and consumer identity. If an instance belongs to tenant A while the binding context maps to tenant B, the broker must reject it. If it belongs to the same tenant but the consumer resides in a different scope, permission decisions must follow an explicitly defined resource-sharing policy.
 
 ### Unbind
 
-Unbind thu hồi quyền của một binding. Broker tìm binding theo instance, binding ID và ownership đã lưu. Việc unbind không được xóa hoặc thay đổi tenant ownership của instance. Context thiếu trong request unbind không nên làm broker mất khả năng thu hồi credential nếu caller đã được xác thực và binding được định danh hợp lệ.
+Unbind revokes permissions for a binding. The broker locates the binding by instance, binding ID, and persisted ownership. Unbinding must not erase or alter the instance's tenant ownership. Missing context in an unbind request should not prevent the broker from revoking credentials if the caller is authenticated and the binding is validly identified.
 
-## 7. Lưu trữ context và dữ liệu ownership
+## 7. Storing context and Ownership Data
 
-Không nhất thiết phải lưu nguyên vẹn mọi field context trong mọi bảng. Nên tách dữ liệu định danh chuẩn hóa khỏi metadata tùy chọn.
+It is unnecessary to store every raw context field across every table. Separate normalized identity data from optional metadata.
 
-Một mô hình lưu trữ tham khảo:
+Reference storage model:
 
-| Bản ghi | Trường gợi ý | Mục đích |
+| Record | Suggested Fields | Purpose |
 |---|---|---|
-| Platform registration | `platform_id`, credential reference, trạng thái | Nhận diện caller đã đăng ký |
-| Tenant mapping | `platform_id`, external scope key, `tenant_id`, trạng thái | Ánh xạ platform scope sang tenant |
-| Service instance | `instance_id`, `platform_id`, `tenant_id`, `platform_scope_id`, `service_id`, `plan_id` | Lưu ownership và lựa chọn dịch vụ |
-| Binding | `binding_id`, `instance_id`, `tenant_id`, `consumer_id`, `secret_ref` | Lưu quan hệ consumer và quyền truy cập |
-| Operation | `operation_id`, resource key, `tenant_id`, trạng thái | Theo dõi công việc bất đồng bộ |
-| Context audit | `schema_version`, filtered attributes, timestamp | Hỗ trợ audit và diễn giải dữ liệu cũ |
+| Platform registration | `platform_id`, credential reference, status | Identify registered callers |
+| Tenant mapping | `platform_id`, external scope key, `tenant_id`, status | Map platform scope to tenant |
+| Service instance | `instance_id`, `platform_id`, `tenant_id`, `platform_scope_id`, `service_id`, `plan_id` | Store ownership and service selection |
+| Binding | `binding_id`, `instance_id`, `tenant_id`, `consumer_id`, `secret_ref` | Store consumer relation and access permissions |
+| Operation | `operation_id`, resource key, `tenant_id`, status | Track asynchronous jobs |
+| Context audit | `schema_version`, filtered attributes, timestamp | Support auditing and interpreting historical data |
 
-Khóa duy nhất cần phản ánh phạm vi thực tế. Ví dụ, nếu instance ID chỉ duy nhất trong một platform, có thể dùng unique key gồm `platform_id` và `instance_id`; nếu broker cho phép cùng platform có các tenant scope độc lập dùng chung ID, khóa cần bao gồm thêm `tenant_id` hoặc một internal resource ID. Quy tắc chính xác phải thống nhất với hợp đồng OSB API và cách platform tạo ID.
+Unique keys must reflect actual scope. For example, if an instance ID is unique only within a platform, use a unique key combining `platform_id` and `instance_id`; if the broker allows independent tenant scopes on the same platform to share IDs, the key must also include `tenant_id` or an internal resource ID. Exact rules must align with the OSB API contract and how platforms generate IDs.
 
-Context có thể thay đổi theo thời gian. Organization có thể đổi tên, namespace có thể được tái tạo, platform có thể nâng cấp adapter. Vì vậy:
+Context can change over time. Organizations can be renamed, namespaces can be recreated, and platforms can upgrade adapters. Therefore:
 
-- Lưu ID ổn định làm khóa quan hệ; giữ tên hiển thị như metadata.
-- Lưu phiên bản schema hoặc phiên bản parser đã dùng để diễn giải context.
-- Chỉ lưu các field cần cho vận hành, policy hoặc audit.
-- Có thể lưu snapshot đã lọc để giải thích quyết định cấp phát trong quá khứ.
-- Giữ mapping cũ đủ lâu để quản lý và thu hồi tài nguyên đã tạo.
-- Không dùng raw context làm nguồn ownership duy nhất nếu nó chưa được xác thực và chuẩn hóa.
+- Store stable IDs as relational keys; keep display names as metadata.
+- Store the schema version or parser version used to interpret the context.
+- Persist only fields required for operations, policies, or auditing.
+- Optionally store a filtered snapshot to explain past provisioning decisions.
+- Retain legacy mappings long enough to manage and reclaim previously created resources.
+- Never use raw context as the sole source of ownership if it has not been validated and normalized.
 
-## 8. Context trong xử lý bất đồng bộ và idempotency
+## 8. context in Asynchronous Processing and Idempotency
 
-Provision hoặc update có thể mất nhiều thời gian. Nếu broker trả response bất đồng bộ, worker xử lý sau đó phải có đủ dữ liệu để tiếp tục mà không cần request HTTP ban đầu còn tồn tại.
+Provisioning or updating can take significant time. If the broker returns an asynchronous response, workers executing later must have sufficient data to proceed without the original HTTP request still existing.
 
-Trước khi enqueue job, broker nên lưu operation cùng các giá trị đã chuẩn hóa:
+Before enqueueing a job, the broker should persist the operation alongside normalized values:
 
 ~~~json
 {
@@ -303,9 +303,9 @@ Trước khi enqueue job, broker nên lưu operation cùng các giá trị đã 
 }
 ~~~
 
-Worker đọc operation và gọi backend bằng quyền được cấp cho đúng tenant hoặc nhóm tài nguyên. Không nên chỉ đưa raw context vào message rồi để worker tự tin tưởng và diễn giải lại mà không kiểm tra. Nếu cần raw metadata, hãy lưu snapshot đã lọc và tham chiếu đến nó.
+Workers read the operation and call the backend using credentials scoped to the proper tenant or resource group. Do not pass raw context in messages and let workers blindly trust and re-interpret it without validation. If raw metadata is needed, store a filtered snapshot and reference it.
 
-Idempotency key nên dựa trên định danh ổn định của platform, tenant, thao tác và resource ID. Request fingerprint có thể bao gồm những phần context thực sự ảnh hưởng đến kết quả, nhưng không nên bao gồm tên hiển thị hoặc field biến động không liên quan.
+Idempotency keys should rely on stable identifiers for platform, tenant, operation, and resource ID. Request fingerprints can include context portions that genuinely affect outcomes, but should exclude display names or unrelated volatile fields.
 
 ~~~text
 idempotency_key = hash(
@@ -318,47 +318,47 @@ idempotency_key = hash(
 )
 ~~~
 
-Nếu cùng một instance ID được gửi từ hai platform khác nhau, hai yêu cầu phải được phân biệt theo platform scope. Nếu cùng một ID trong cùng phạm vi được gửi lại với nội dung context hoặc parameters mâu thuẫn, broker cần phát hiện xung đột thay vì ghi đè ownership cũ.
+If the same instance ID is sent from two different platforms, the two requests must be distinguished by platform scope. If the same ID within the same scope is resent with conflicting context or parameter values, the broker must detect the conflict instead of overwriting previous ownership.
 
-## 9. Bảo mật và quyền riêng tư của context
+## 9. Security and Privacy of context
 
-Context đến từ request bên ngoài nên phải được kiểm tra như mọi dữ liệu đầu vào khác. Việc platform đã xác thực không có nghĩa mọi field trong context đều đúng hoặc được phép sử dụng cho mọi mục đích.
+Context comes from external requests and must be validated like any other input. Platform authentication does not mean every field inside context is accurate or safe to use for every purpose.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- **Xác thực độc lập:** danh tính platform đến từ cơ chế xác thực kết nối, không đến từ field `platform` trong JSON.
-- **Kiểm tra ownership:** đối chiếu organization, space, namespace hoặc project với platform registration và tenant mapping đã được quản trị.
-- **Allowlist field:** chỉ diễn giải field đã được định nghĩa trong hợp đồng tích hợp; bỏ qua hoặc từ chối field không hỗ trợ theo policy.
-- **Validate cấu trúc:** kiểm tra kiểu dữ liệu, độ dài, kích thước object, ký tự và giới hạn nesting để tránh payload bất thường.
-- **Least privilege:** backend credential và quyền binding chỉ có phạm vi cần thiết cho tenant/consumer.
-- **Data minimization:** không lưu thông tin cá nhân hoặc metadata không cần thiết; không đưa secret vào context.
-- **Log an toàn:** chỉ log platform ID, tenant ID nội bộ, operation ID và field đã được lọc; không ghi toàn bộ raw context tùy tiện.
-- **Phân quyền quản trị:** thao tác sửa tenant mapping hoặc platform registration phải có audit và quyền quản trị riêng.
+- **Independent authentication:** platform identity comes from connection authentication, not from the `platform` field in JSON.
+- **Ownership verification:** cross-check organization, space, namespace, or project against managed platform registrations and tenant mappings.
+- **Field allowlisting:** interpret only fields defined in the integration contract; ignore or reject unsupported fields per policy.
+- **Structural validation:** validate data types, lengths, object sizes, characters, and nesting depth limits to prevent malformed payloads.
+- **Least privilege:** backend credentials and binding permissions have only the scope needed for the tenant/consumer.
+- **Data minimization:** do not store personal data or unnecessary metadata; never place secrets in context.
+- **Safe logging:** log only platform ID, internal tenant ID, operation ID, and filtered fields; never log raw context indiscriminately.
+- **Administrative access control:** modifying tenant mappings or platform registrations requires auditing and dedicated admin permissions.
 
-Không nên trả lại toàn bộ context trong response OSB hoặc đưa nó vào credentials. Response chỉ nên chứa thông tin theo schema và mục đích của operation. Nếu một field context được dùng để hiển thị hoặc audit, hãy kiểm soát quyền truy cập và thời gian lưu giữ.
+Do not echo the entire context back in OSB responses or embed it inside credentials. Responses should contain only data required by the operation's schema and purpose. If a context field is used for display or auditing, govern access permissions and retention periods.
 
-## 10. Xử lý lỗi context
+## 10. Handling context Errors
 
-Broker nên phân loại lỗi để platform có thể xử lý đúng:
+The broker should categorize errors so platforms can handle them properly:
 
-| Tình huống | Ví dụ | Hướng xử lý |
+| Situation | Example | Handling |
 |---|---|---|
-| Context thiếu dữ liệu bắt buộc | Thiếu namespace trong adapter yêu cầu namespace | Từ chối request và trả lỗi validation phù hợp |
-| Sai kiểu hoặc sai định dạng | `organization_guid` là object thay vì string | Từ chối, ghi audit an toàn |
-| Platform chưa đăng ký | Credential hợp lệ về mặt cú pháp nhưng không ánh xạ được platform | Từ chối xác thực hoặc quyền truy cập |
-| Scope chưa được ánh xạ | Namespace chưa có tenant mapping | Từ chối; yêu cầu quy trình đăng ký/quản trị |
-| Scope thuộc platform khác | Context khai báo cluster không nằm trong registration của caller | Từ chối và ghi nhận sự kiện bảo mật |
-| Context mâu thuẫn | Field legacy khác giá trị context chuẩn | Từ chối hoặc áp dụng quy tắc tương thích đã công bố; không chọn tùy tiện |
-| Tenant bị khóa | Mapping tồn tại nhưng tenant đã bị vô hiệu hóa | Từ chối thao tác tạo mới; xử lý tài nguyên cũ theo chính sách |
-| Context thay đổi sau provision | Organization đổi tên hoặc namespace được tái tạo | Dùng ownership đã lưu và quy trình cập nhật mapping có kiểm soát |
+| Context missing required data | Missing namespace in an adapter requiring namespace | Reject request and return appropriate validation error |
+| Wrong type or format | `organization_guid` is an object instead of a string | Reject and record safe audit log |
+| Unregistered platform | Syntactically valid credentials not mapped to a platform | Reject authentication or access permissions |
+| Unmapped scope | Namespace has no tenant mapping yet | Reject; require registration/admin workflow |
+| Scope belongs to another platform | Context declares a cluster outside the caller's registration | Reject and log security event |
+| Conflicting context | Legacy field differs from standard context value | Reject or apply published compatibility rules; never pick arbitrarily |
+| Disabled tenant | Mapping exists but tenant is deactivated | Reject new creations; handle legacy resources per policy |
+| Context changed post-provision | Organization renamed or namespace recreated | Rely on stored ownership and controlled mapping update workflow |
 
-Thông báo lỗi gửi cho platform cần đủ rõ để sửa request nhưng không tiết lộ tenant hoặc tài nguyên của khách hàng khác. Ví dụ, có thể báo scope không hợp lệ mà không trả tên tenant nội bộ mà scope đó thực sự thuộc về.
+Error messages sent to the platform must be clear enough to fix the request without revealing other customers' tenants or resources. For example, report that the scope is invalid without returning the internal tenant name that scope actually belongs to.
 
-## 11. Tổ chức xử lý context trong Spring Cloud Service Broker
+## 11. Organizing context Handling in Spring Cloud Service Broker
 
-Spring Cloud Service Broker cung cấp các model request và service interface cho các thao tác OSB. Ở tầng xử lý, ứng dụng có thể lấy context từ request model tương ứng, sau đó chuyển qua resolver riêng trước khi gọi domain service.
+Spring Cloud Service Broker provides request models and service interfaces for OSB operations. At the handler layer, the application can extract context from the corresponding request model and pass it through a dedicated resolver before calling domain services.
 
-Một cấu trúc package tham khảo:
+Reference package structure:
 
 ~~~text
 broker/
@@ -383,7 +383,7 @@ broker/
     OperationEntity.java
 ~~~
 
-Các handler nên giữ luồng xử lý ngắn:
+Handlers should keep processing flows concise:
 
 ~~~java
 public CreateInstanceResult provision(
@@ -404,9 +404,9 @@ public CreateInstanceResult provision(
 }
 ~~~
 
-Tên model và chữ ký phương thức trong ví dụ minh họa cách phân lớp; cần đối chiếu với phiên bản Spring Cloud Service Broker đang dùng. Không nên để resolver tự đọc header HTTP tùy ý hoặc tự xác định principal. Principal đã xác thực cần được truyền từ lớp bảo mật vào tầng nghiệp vụ.
+Model names and method signatures in this example illustrate layering; verify against the exact Spring Cloud Service Broker version in use. Do not let the resolver read arbitrary HTTP headers or determine the principal itself. The authenticated principal must be passed from the security layer into the business layer.
 
-Đối với binding, dùng resolver tương tự nhưng bổ sung bước xác minh instance ownership và consumer context:
+For bindings, use the same resolver while adding instance ownership and consumer context verification:
 
 ~~~java
 public CreateBindingResult bind(
@@ -428,53 +428,52 @@ public CreateBindingResult bind(
 }
 ~~~
 
-Nếu phiên bản thư viện không cung cấp context theo đúng kiểu dữ liệu trong ví dụ, hãy chuyển đổi từ model request thực tế tại adapter. Mục tiêu là để domain service chỉ nhận dữ liệu đã chuẩn hóa, không phụ thuộc cấu trúc JSON riêng của platform.
+If the library version does not expose context using the exact types shown in the example, convert from the actual request model inside the adapter. The goal is for domain services to receive only normalized data without depending on platform-specific JSON structures.
 
-## 12. Kiểm thử tích hợp context
+## 12. context Integration Testing
 
-Kiểm thử cần bao phủ cả dữ liệu hợp lệ, dữ liệu thiếu và tình huống cố ý giả mạo.
+Testing should cover valid data, missing data, and deliberate spoofing attempts.
 
-| Nhóm kiểm thử | Dữ liệu hoặc tình huống | Kết quả mong đợi |
+| Test Category | Data or Scenario | Expected Result |
 |---|---|---|
-| Platform hợp lệ | Credential Cloud Foundry và organization/space đã mapping | Resolver trả đúng platform scope và tenant |
-| Kubernetes hợp lệ | Controller đã đăng ký, cluster và namespace đã mapping | Resolver trả đúng tenant |
-| Thiếu context | Request thiếu field bắt buộc theo adapter | Request bị từ chối rõ ràng |
-| Platform giả mạo | JSON ghi `platform=kubernetes` nhưng principal là platform khác | Broker vẫn dùng danh tính principal; scope không hợp lệ bị từ chối |
-| Tenant giả mạo | Caller thay namespace/organization để trỏ sang tenant khác | Ownership check từ chối |
-| Trùng tên scope | Hai cluster có namespace cùng tên | Hai scope được phân biệt bằng platform/cluster ID |
-| Context cũ | Request dùng field tương thích cũ | Adapter xử lý theo quy tắc version đã công bố |
-| Context mâu thuẫn | Field legacy và context có giá trị khác nhau | Phát hiện và từ chối hoặc xử lý theo quy tắc tương thích rõ ràng |
-| Retry | Provision được gửi lại với cùng định danh và fingerprint | Trả operation/kết quả cũ, không tạo tài nguyên trùng |
-| Async restart | Worker khởi động lại khi operation đang pending | Tiếp tục bằng context đã chuẩn hóa và state đã lưu |
-| Tenant bị khóa | Tenant mapping bị vô hiệu hóa trước request mới | Từ chối thao tác mới; tài nguyên cũ vẫn có thể được quản trị theo policy |
+| Valid platform | Cloud Foundry credentials and mapped organization/space | Resolver returns accurate platform scope and tenant |
+| Valid Kubernetes | Registered controller, mapped cluster and namespace | Resolver returns accurate tenant |
+| Missing context | Request missing adapter-required fields | Request clearly rejected |
+| Spoofed platform | JSON states `platform=kubernetes` while principal is another platform | Broker still uses principal identity; invalid scope rejected |
+| Spoofed tenant | Caller swaps namespace/organization to point at another tenant | Ownership check rejects |
+| Duplicate scope names | Two clusters have namespaces with the same name | Both scopes distinguished by platform/cluster ID |
+| Legacy context | Request uses legacy compatibility fields | Adapter handles per published version rules |
+| Conflicting context | Legacy fields and context hold different values | Detected and rejected or handled per explicit compatibility rules |
+| Retry | Provision resent with identical identifiers and fingerprint | Returns existing operation/result without creating duplicate resources |
+| Async restart | Worker restarts while operation is pending | Resumes using normalized context and persisted state |
+| Disabled tenant | Tenant mapping disabled before new request | New operations rejected; existing resources still manageable per policy |
 
-Ngoài unit test cho từng parser, cần có integration test kiểm tra toàn bộ đường đi từ xác thực platform đến tenant mapping, state store và backend adapter. Một bài test quan trọng là tạo hai instance có cùng chuỗi `instance_id` ở hai platform khác nhau, sau đó xác nhận mỗi platform chỉ truy cập được tài nguyên thuộc scope của mình.
+In addition to unit tests for each parser, write integration tests verifying the full path from platform authentication to tenant mapping, state store, and backend adapter. A critical test is creating two instances with the same `instance_id` string across two different platforms, then confirming each platform can access only the resource within its own scope.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Rủi ro | Cách xử lý |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Coi context là dữ liệu đã tin cậy | Caller có thể giả mạo tenant hoặc platform scope | Xác thực platform và đối chiếu mapping |
-| Dùng tên organization/namespace làm khóa | Tên có thể đổi hoặc trùng giữa platform | Dùng ID ổn định kèm platform scope |
-| Trộn context với parameters | Người dùng có thể thay đổi dữ liệu ownership qua cấu hình dịch vụ | Tách metadata platform khỏi input cấu hình |
-| Parse context trong mọi handler | Logic khác nhau giữa provision, update và bind | Dùng resolver/parser dùng chung |
-| Lưu nguyên raw context không lọc | Lộ dữ liệu nhạy cảm và khó migration | Allowlist, lọc và version hóa |
-| Yêu cầu mọi platform gửi cùng schema | Khó tích hợp các nền tảng có mô hình khác nhau | Adapter riêng và mô hình nội bộ chuẩn hóa |
-| Worker chỉ nhận raw context | Công việc async phụ thuộc request ban đầu và dễ diễn giải sai | Lưu resolved context cùng operation |
-| Không giữ mapping cũ | Không thể xác định ownership khi thu hồi tài nguyên cũ | Version hóa và quản lý vòng đời mapping |
+| Treating context as trusted data | Caller can spoof tenant or platform scope | Authenticate platform and cross-check mappings |
+| Using organization/namespace names as keys | Names can change or collide across platforms | Use stable IDs paired with platform scope |
+| Mixing context with parameters | Users can alter ownership data via service config | Separate platform metadata from configuration inputs |
+| Parsing context in every handler | Divergent logic across provision, update, and bind | Use a shared resolver/parser |
+| Storing unfiltered raw context | Exposes sensitive data and complicates migrations | Allowlist, filter, and version |
+| Requiring every platform to send the same schema | Hard to integrate platforms with different models | Use per-platform adapters and a normalized internal model |
+| Passing only raw context to workers | Async jobs depend on initial request and risk misinterpretation | Persist resolved context with the operation |
+| Dropping legacy mappings | Unable to determine ownership when reclaiming old resources | Version and manage mapping lifecycles |
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Key Principles to Remember
 
-Context giúp broker hiểu yêu cầu OSB API phát sinh từ platform và phạm vi nào. Dữ liệu riêng của từng nền tảng có thể khác nhau, nhưng broker cần chuyển chúng thành một mô hình nội bộ thống nhất để xử lý service instance, binding, operation và tenant policy.
+Context helps the broker understand which platform and scope an OSB API request originated from. Platform-specific data may vary, but the broker must translate it into a unified internal model for handling service instances, bindings, operations, and tenant policies.
 
-Khi triển khai bằng Spring Cloud Service Broker, hãy giữ các ranh giới sau:
+When implementing with Spring Cloud Service Broker, preserve these boundaries:
 
-- Principal đã xác thực xác định platform caller.
-- Context cung cấp metadata để phân giải platform scope và tenant.
-- Parameters mô tả cấu hình dịch vụ do người dùng yêu cầu.
-- Bind resource và binding context giúp xác định consumer theo hợp đồng tích hợp.
-- Resolver chuẩn hóa dữ liệu platform-specific thành định danh nội bộ.
-- State store giữ ownership đã xác minh để các thao tác vòng đời và worker bất đồng bộ dùng nhất quán.
+- The authenticated principal identifies the platform caller.
+- Context supplies metadata to resolve platform scope and tenant.
+- Parameters describe the service configuration requested by the user.
+- Bind resource and binding context help identify the consumer per the integration contract.
+- The resolver normalizes platform-specific data into internal identifiers.
+- The state store retains verified ownership for consistent use by lifecycle operations and async workers.
 
-Cloud Foundry có thể cung cấp thông tin organization/space; adapter Kubernetes có thể cung cấp cluster/namespace/project theo hợp đồng riêng. Broker không cần ép hai nền tảng dùng cùng JSON schema. Điều cần thống nhất là cách xác thực caller, ánh xạ scope sang tenant, lưu ownership, kiểm tra quyền và xử lý retry. Nhờ vậy, cùng một broker có thể phục vụ nhiều nền tảng mà vẫn bảo vệ ranh giới dữ liệu và vòng đời tài nguyên của từng khách hàng.
-
+Cloud Foundry may supply organization/space info; a Kubernetes adapter may supply cluster/namespace/project details per its own contract. The broker does not need to force both platforms to use the exact same JSON schema. What must be unified is how callers are authenticated, scopes mapped to tenants, ownership persisted, permissions checked, and retries handled. That way, a single broker can serve multiple platforms while protecting each customer's data boundaries and resource lifecycle.

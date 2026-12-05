@@ -1,70 +1,70 @@
-# Giới hạn cập nhật của biến môi trường và volume
+# Update Limitations of Environment Variables and Volumes
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Cập nhật cấu hình** của module **SPRING_CLOUD_KUBERNETES**, một trong những lỗi dễ gây hiểu nhầm nhất là ConfigMap đã đổi nhưng ứng dụng vẫn sử dụng giá trị cũ. Nguyên nhân thường nằm ở cách đưa dữ liệu vào container và thời điểm ứng dụng đọc dữ liệu.
+In the **Configuration Updates** chapter of the **SPRING_CLOUD_KUBERNETES** module, one of the most misleading issues is when a ConfigMap has changed yet the application still uses the old value. The cause usually lies in how data is delivered into the container and when the application reads it.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao biến môi trường của tiến trình đang chạy không đổi theo ConfigMap hoặc Secret.
-- Phân biệt mount thư mục thông thường, mount bằng `subPath` và bản sao do ứng dụng tạo.
-- Nhận biết độ trễ cập nhật volume, ảnh hưởng của file descriptor và giới hạn khi đọc nhiều nguồn.
-- Phân biệt file đã đổi với Spring Environment, bean và tài nguyên ứng dụng đã đổi.
-- Chọn rollout hoặc refresh theo khả năng thực tế của ứng dụng, đồng thời kiểm tra đúng lớp.
+- Explain why environment variables of a running process do not change when a ConfigMap or Secret changes.
+- Distinguish regular directory mounts, `subPath` mounts, and copies created by the application.
+- Recognize volume update latency, file descriptor effects, and limitations when reading multiple sources.
+- Distinguish a changed file from a changed Spring `Environment`, bean, and application resource.
+- Choose rollout or refresh according to the application's actual capabilities, and inspect the right layer.
 
-Bài học tập trung vào cơ chế nhận và sử dụng dữ liệu cấu hình. DiscoveryClient và Spring Cloud LoadBalancer không thay thế cơ chế này; Configuration Watcher cũng không biến mọi dạng cấu hình thành cấu hình có thể cập nhật trực tiếp.
+This lesson focuses on the mechanisms for receiving and consuming configuration data. `DiscoveryClient` and Spring Cloud LoadBalancer do not replace these mechanisms; Configuration Watcher also does not turn every kind of configuration into something directly updatable in place.
 
-## 1. Ba lớp cần kiểm tra riêng
+## 1. Three layers to inspect separately
 
-Hãy xét thuộc tính timeout đang có giá trị `2s`, cần đổi sang `3s`:
+Consider a timeout property currently set to `2s` that needs to change to `3s`:
 
 ```text
-ConfigMap/Secret trong Kubernetes API
+ConfigMap/Secret in Kubernetes API
                 |
                 v
-Biến môi trường hoặc file nhìn thấy trong container
+Environment variable or file visible in container
                 |
                 v
-Giá trị và tài nguyên ứng dụng đang sử dụng
+Value and resources used by the application
 ```
 
-Ba sự kiện khác nhau có thể xảy ra ở ba thời điểm:
+Three separate events can occur at three different times:
 
-| Lớp | Câu hỏi phải trả lời | Bằng chứng phù hợp |
+| Layer | Question to answer | Appropriate evidence |
 |---|---|---|
-| Tài nguyên Kubernetes | Bản dữ liệu mới đã được lưu chưa? | Giá trị không nhạy cảm hoặc định danh phiên bản ở đúng namespace |
-| Container | Tiến trình nhận dữ liệu qua env hay file? Dữ liệu nhìn thấy đã đổi chưa? | Quan sát đúng biến hoặc đúng đường dẫn trong đúng container |
-| Ứng dụng | Bean, client hoặc tác vụ nghiệp vụ đã sử dụng bản mới chưa? | Dấu vết cấu hình hiệu lực và phép thử hành vi |
+| Kubernetes resource | Has the new data version been stored? | Non-sensitive value or version identifier in the exact namespace |
+| Container | Does the process receive data via env or file? Has the visible data changed? | Inspect the exact variable or exact path inside the exact container |
+| Application | Have the bean, client, or business task adopted the new version? | Trace of the effective configuration and behavioral test |
 
-`kubectl apply` thành công chỉ xác nhận thao tác lên tài nguyên được chấp nhận. Kết quả đó chưa chứng minh một tiến trình đang chạy đã đổi môi trường, đã mở lại file hoặc đã tái tạo HTTP client.
+A successful `kubectl apply` only confirms that the resource operation was accepted. That result does not prove a running process changed its environment, reopened a file, or recreated an HTTP client.
 
-Ví dụ, cả hai trạng thái sau đều có thể hợp lệ về mặt cơ chế:
+For instance, both of the following states can be mechanically valid:
 
-- API có `3s`, volume đã có `3s`, nhưng bean Spring còn giữ `2s`.
-- Pod tạo trước thay đổi dùng env `2s`, Pod tạo sau thay đổi dùng env `3s`, dù cả hai thuộc cùng một Deployment.
+- API has `3s`, volume already has `3s`, yet the Spring bean still holds `2s`.
+- A Pod created before the change uses env `2s`, while a Pod created after the change uses env `3s`, even though both belong to the same Deployment.
 
-## 2. Bảng giới hạn theo cách nhận cấu hình
+## 2. Limitation table by configuration consumption method
 
-| Cách nhận dữ liệu | Khi sửa dữ liệu của cùng ConfigMap/Secret | Việc ứng dụng cần làm |
+| How data is received | When editing data of the same ConfigMap/Secret | What the application needs to do |
 |---|---|---|
-| `env.valueFrom.configMapKeyRef` | Không sửa môi trường của tiến trình đang chạy | Khởi động instance mới theo quy trình rollout |
-| `env.valueFrom.secretKeyRef` | Tương tự env từ ConfigMap | Khởi động instance mới; xác minh credential còn hợp lệ |
-| `envFrom` | Không phải liên kết động với từng key trong nguồn | Tạo lại instance để nhận bộ môi trường mới |
-| Mount ConfigMap/Secret thành thư mục | Các file được chiếu vào volume có thể đổi sau một khoảng trễ | Đọc lại đúng đường dẫn và áp dụng dữ liệu mới |
-| Mount bằng `subPath` | Không nhận cập nhật tự động từ nguồn đó | Tạo lại Pod hoặc thay cách mount |
-| Sao chép từ volume sang `emptyDir` khi khởi động | Bản sao không tự đi theo nguồn | Có cơ chế sao chép lại và áp dụng lại, hoặc tạo Pod mới |
-| Đọc file một lần vào bộ nhớ | File có thể mới nhưng bộ nhớ vẫn cũ | Tải lại dữ liệu hoặc khởi động lại |
-| Spring Cloud Kubernetes đọc qua API | Không đi qua đường cập nhật file của kubelet | Cần cơ chế đọc lại/refresh phù hợp với thư viện |
+| `env.valueFrom.configMapKeyRef` | Does not modify the environment of a running process | Start new instances through the rollout workflow |
+| `env.valueFrom.secretKeyRef` | Same as env from ConfigMap | Start new instances; verify the credential is still valid |
+| `envFrom` | Not a dynamic link to individual keys in the source | Recreate instances to pick up the new environment set |
+| Mounting ConfigMap/Secret as a directory | Files projected into the volume can change after a delay | Re-read the exact path and apply the new data |
+| Mounting via `subPath` | Does not receive automatic updates from that source | Recreate Pods or change the mount strategy |
+| Copying from volume to `emptyDir` at startup | The copy does not automatically follow the source | Provide a mechanism to re-copy and re-apply, or create new Pods |
+| Reading a file once into memory | The file may be new while memory remains old | Reload the data or restart |
+| Spring Cloud Kubernetes reading via API | Does not go through kubelet's file update path | Needs a re-read/refresh mechanism matching the library |
 
-Các đặc tính cập nhật của env, volume và `subPath` được Kubernetes mô tả trong [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) và [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+The update characteristics of `env`, volumes, and `subPath` are documented by Kubernetes in [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) and [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Trong bài này, “volume” là các volume nhận dữ liệu ConfigMap/Secret theo cơ chế Kubernetes thông thường. Không suy rộng toàn bộ kết luận sang mọi loại volume, CSI driver hay projected service account token vì các loại đó có vòng đời riêng.
+In this lesson, “volume” refers to volumes receiving ConfigMap/Secret data via standard Kubernetes mechanisms. Do not generalize all conclusions to every volume type, CSI driver, or projected service account token, as those have their own lifecycles.
 
-## 3. Biến môi trường là đầu vào khi tiến trình được khởi tạo
+## 3. Environment variables are inputs at process creation
 
-### 3.1. Tham chiếu key không phải cơ chế theo dõi
+### 3.1. A key reference is not a watch mechanism
 
-Ví dụ một phần Pod spec:
+Example snippet of a Pod spec:
 
 ```yaml
 env:
@@ -80,38 +80,38 @@ env:
         key: token
 ```
 
-Kubernetes dùng nguồn này để chuẩn bị môi trường khi tạo container. Khi ConfigMap đổi, Kubernetes không đi vào JVM đang chạy để thay giá trị `System.getenv("APP_CHECKOUT_TIMEOUT")`.
+Kubernetes uses this source to prepare the environment when creating the container. When the ConfigMap changes, Kubernetes does not reach into a running JVM to change the value of `System.getenv("APP_CHECKOUT_TIMEOUT")`.
 
-`envFrom` cũng không bổ sung khả năng cập nhật trực tiếp. Nó chỉ thay cách lựa chọn nhiều key khi chuẩn bị môi trường.
+`envFrom` also does not add live update capability. It only changes how multiple keys are selected when preparing the environment.
 
-Đối với tiến trình đã chạy, việc gọi lại `System.getenv` không phải một lần truy vấn mới đến Kubernetes API.
+For an already-running process, calling `System.getenv` again is not a fresh query to the Kubernetes API.
 
-### 3.2. Chỉnh môi trường của shell không chỉnh được JVM khác
+### 3.2. Editing a shell's environment does not edit another JVM
 
-Chạy `export APP_CHECKOUT_TIMEOUT=3s` trong một shell được mở bằng `kubectl exec` chỉ tác động tới shell đó và các tiến trình con do nó tạo sau đó. Nó không cập nhật môi trường của JVM chính vốn đã được khởi động trước.
+Running `export APP_CHECKOUT_TIMEOUT=3s` inside a shell opened via `kubectl exec` affects only that shell and child processes spawned by it afterward. It does not update the environment of the main JVM that was already started earlier.
 
-Tương tự, một sidecar không thể làm tiến trình Java tự nhận bộ env mới chỉ bằng cách sửa môi trường của chính sidecar.
+Similarly, a sidecar cannot make the Java process pick up a new env set merely by modifying the sidecar's own environment.
 
-Khi cần nhận env mới, cách vận hành rõ ràng là rollout để tạo Pod mới. Không dùng việc giết tiến trình, chờ crash hoặc trông cậy container khởi động lại ngoài kế hoạch làm quy trình phân phối cấu hình.
+When a new env is needed, the clear operational path is a rollout to create new Pods. Do not rely on killing processes, waiting for crashes, or unplanned container restarts as a configuration distribution workflow.
 
-### 3.3. Dữ liệu env có thể khác nhau giữa các Pod
+### 3.3. Env data can differ across Pods
 
-Nếu ConfigMap được sửa nhưng không rollout toàn bộ Deployment:
+If a ConfigMap is edited without rolling out the entire Deployment:
 
-1. Pod A được tạo trước thay đổi giữ env cũ.
-2. Một lần tăng replica hoặc thay Pod vì lý do khác tạo Pod B.
-3. Pod B có thể nhận dữ liệu mới tại thời điểm khởi động.
-4. Service phân phối yêu cầu đến cả A và B, làm hành vi ứng dụng không đồng nhất.
+1. Pod A, created before the change, keeps the old env.
+2. Scaling up replicas or Pod replacement for another reason creates Pod B.
+3. Pod B can receive the new data at startup time.
+4. The Service distributes requests to both A and B, causing inconsistent application behavior.
 
-Tài liệu [cập nhật cấu hình qua ConfigMap](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/#update-environment-variables-of-a-pod-via-a-configmap) minh họa chính tình huống env cũ và mới tồn tại ở các Pod khác nhau.
+The [Updating Configuration via a ConfigMap](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/#update-environment-variables-of-a-pod-via-a-configmap) tutorial illustrates this exact situation where old and new env values coexist across different Pods.
 
-Do đó, khi điều tra lỗi, phải ghi nhận cả tên Pod, thời điểm tạo, số lần restart và phiên bản cấu hình hiệu lực.
+Therefore, when investigating bugs, record the Pod name, creation time, restart count, and effective configuration version.
 
-## 4. Mount thư mục: file có thể đổi, nhưng không tức thời
+## 4. Directory mounts: files can change, but not instantaneously
 
-### 4.1. Đường cập nhật qua kubelet
+### 4.1. Update path through kubelet
 
-Ví dụ mount toàn bộ ConfigMap vào một thư mục:
+Example mounting an entire ConfigMap into a directory:
 
 ```yaml
 volumeMounts:
@@ -125,40 +125,40 @@ volumes:
       name: checkout-config
 ```
 
-Khi dữ liệu trong ConfigMap `checkout-config` thay đổi, kubelet có thể cập nhật nội dung được chiếu vào volume trên node đang chạy Pod. Container không cần có quyền gọi API để nhận cập nhật theo đường này.
+When data in ConfigMap `checkout-config` changes, kubelet can update the projected content in the volume on the node running the Pod. The container does not need API call permissions to receive updates along this path.
 
-`readOnly: true` có nghĩa container không được ghi vào mount. Nó không ngăn kubelet đưa dữ liệu mới từ nguồn vào volume.
+`readOnly: true` means the container cannot write to the mount. It does not prevent kubelet from pushing new source data into the volume.
 
-### 4.2. Không có thời gian chờ cố định áp dụng cho mọi cụm
+### 4.2. No fixed wait time applies to every cluster
 
-Độ trễ chịu ảnh hưởng của chu kỳ đồng bộ kubelet và cách kubelet phát hiện thay đổi: watch, cache có TTL hoặc đọc trực tiếp API. Kubernetes không quy định một mốc cố định kiểu “đúng 10 giây thì mọi Pod đều nhận được”.
+Latency depends on the kubelet sync period and how kubelet detects changes: watch, TTL-based cache, or direct API reads. Kubernetes does not specify a fixed threshold like “every Pod receives updates in exactly 10 seconds.”
 
-Một cách mô tả định tính:
+A qualitative description:
 
 ```text
-Thời gian đến lúc file mới xuất hiện
-  phụ thuộc độ trễ phát hiện/cache
-  + chu kỳ đồng bộ kubelet
-  + tình trạng kết nối và hoạt động thực tế của node
+Time until the new file appears
+  depends on detection/cache latency
+  + kubelet sync period
+  + node connection state and actual node activity
 ```
 
-Cơ chế và thành phần độ trễ được nêu trong [Mounted ConfigMaps are updated automatically](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+The mechanism and latency components are detailed in [Mounted ConfigMaps are updated automatically](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Các Pod ở những node khác nhau không nhất thiết cập nhật cùng thời điểm. “Cuối cùng sẽ nhất quán” không phải một giao dịch đồng thời trên toàn bộ replica.
+Pods on different nodes do not necessarily update at the same time. “Eventual consistency” is not a simultaneous transaction across all replicas.
 
-### 4.3. Nguồn phải vẫn là nguồn mà Pod tham chiếu
+### 4.3. The source must remain the one referenced by the Pod
 
-Pod đang mount `checkout-config-v1` không tự chuyển sang `checkout-config-v2` chỉ vì bạn tạo tài nguyên V2. Tên nguồn trong Pod spec vẫn là V1.
+A Pod mounting `checkout-config-v1` does not automatically switch to `checkout-config-v2` just because you created the V2 resource. The source name in the Pod spec is still V1.
 
-Với tài nguyên `immutable: true`, không sửa được dữ liệu của tài nguyên đó. Muốn áp dụng bản mới, tạo nguồn mới rồi thay tham chiếu trong template của workload và triển khai Pod mới.
+With an `immutable: true` resource, that resource's data cannot be edited. To apply a new version, create a new resource, update the reference in the workload template, and deploy new Pods.
 
-Đừng xóa rồi tạo lại một nguồn cùng tên để giả lập cập nhật an toàn. Thao tác đó làm vòng đời và khả năng truy vết khó kiểm soát, đặc biệt khi Pod cũ còn tham chiếu nguồn cũ.
+Do not delete and recreate a resource with the same name to simulate a safe update. Doing so makes lifecycle and traceability difficult to control, especially while old Pods still reference the old resource.
 
-## 5. Giới hạn đặc biệt của subPath và bản sao
+## 5. Special limitations of subPath and copies
 
-### 5.1. subPath chỉ mount một phần đường dẫn
+### 5.1. subPath mounts only a partial path
 
-Ví dụ mount riêng một file:
+Example mounting a single file:
 
 ```yaml
 volumeMounts:
@@ -168,73 +168,73 @@ volumeMounts:
     readOnly: true
 ```
 
-Cách này hữu ích khi cần đặt một file vào đường dẫn cụ thể mà không mount cả thư mục. Tuy nhiên, ConfigMap/Secret dùng qua `subPath` không nhận cập nhật tự động của nguồn. Chờ lâu hơn hoặc gọi Spring refresh không làm đường mount đó tự chuyển sang dữ liệu mới.
+This is useful when placing one file at a specific path without mounting an entire directory. However, ConfigMaps/Secrets mounted via `subPath` do not receive automatic source updates. Waiting longer or calling Spring refresh will not make that mount path switch to new data.
 
-Nếu cần đọc file thay đổi trong vòng đời Pod, ưu tiên mount thư mục riêng, chẳng hạn `/etc/checkout-config`, rồi chỉ cấu hình ứng dụng đọc file trong thư mục đó.
+If you need to read a file that changes during the Pod's lifecycle, prefer mounting a dedicated directory, such as `/etc/checkout-config`, and configure the application to read the file inside that directory.
 
-Nếu chọn `subPath` vì yêu cầu ứng dụng, hãy coi thay cấu hình là một thay đổi cần tạo lại Pod.
+If you choose `subPath` due to application requirements, treat configuration changes as changes requiring Pod recreation.
 
-### 5.2. Tránh hiểu sai khi mount che thư mục có sẵn
+### 5.2. Avoid misunderstanding when a mount shadows an existing directory
 
-Mount một volume lên `/etc/app` làm nội dung volume được nhìn thấy tại đó, che nội dung sẵn có của image ở cùng đường dẫn. Đây không phải thao tác hợp nhất mọi file từ image với ConfigMap.
+Mounting a volume at `/etc/app` makes the volume's contents visible there, shadowing any existing contents from the image at that same path. It does not merge all files from the image with the ConfigMap.
 
-Một thiết kế đơn giản là dành thư mục riêng cho cấu hình ngoài rồi truyền vị trí đó cho ứng dụng. Nếu cần hợp nhất hoặc dựng file từ nhiều nguồn, phải quản lý vòng đời của bản kết quả.
+A simpler design is dedicating a separate directory for external configuration and passing that location to the application. If merging or building files from multiple sources is needed, you must manage the lifecycle of the resulting file.
 
-### 5.3. Sao chép khi khởi động tạo thêm một lớp dữ liệu
+### 5.3. Copying at startup introduces another data layer
 
-Ví dụ luồng thường gặp:
+Example common flow:
 
 ```text
 ConfigMap volume
       |
-      | init container sao chép một lần
+      | init container copies once
       v
-emptyDir chứa file kết quả
+emptyDir holding resulting file
       |
       v
-Ứng dụng đọc file kết quả
+Application reads resulting file
 ```
 
-Sau khi init container hoàn thành, nguồn ConfigMap có cập nhật cũng không tự sao chép lại vào `emptyDir`. Một sidecar có thể thực hiện việc đồng bộ, nhưng khi đó cần giải quyết thêm cách ghi file an toàn, kiểm tra dữ liệu và báo cho ứng dụng đọc lại.
+After the init container finishes, updates to the ConfigMap source do not automatically copy over to `emptyDir`. A sidecar could perform synchronization, but then you must also handle atomic/safe file writes, data validation, and signaling the application to re-read.
 
-Cùng nguyên tắc đó áp dụng cho entrypoint sinh file bằng envsubst hoặc script đọc biến môi trường: file sinh ra không trở thành nguồn cập nhật trực tiếp chỉ vì đầu vào ban đầu đến từ Kubernetes.
+The same principle applies to an entrypoint generating a file with `envsubst` or a script reading environment variables: the generated file does not become a live-updating source merely because its initial inputs came from Kubernetes.
 
-## 6. Đọc file: mở lại đường dẫn và giữ cấu hình nhất quán
+## 6. Reading files: reopening the path and keeping configuration consistent
 
-### 6.1. Không mặc định file được ghi đè tại chỗ
+### 6.1. Do not assume files are overwritten in place
 
-Trên Linux, cơ chế chiếu dữ liệu của Kubernetes sử dụng các thế hệ thư mục và liên kết tượng trưng để chuyển sang dữ liệu mới. Cơ chế này được thể hiện trong [AtomicWriter của Kubernetes](https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go).
+On Linux, Kubernetes' projection mechanism uses directory generations and symbolic links to switch to new data. This mechanism is implemented in [Kubernetes AtomicWriter](https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go).
 
-Hệ quả khi thiết kế bộ đọc file:
+Consequences when designing a file reader:
 
-- Stream hoặc file descriptor đã mở có thể tiếp tục trỏ tới dữ liệu của thế hệ cũ.
-- Theo dõi đúng một inode chưa chắc bắt được cách thay thế dữ liệu.
-- Sau tín hiệu thay đổi, ứng dụng nên mở lại đường dẫn cấu hình và xử lý lỗi đọc tạm thời.
-- Bộ theo dõi file cần được kiểm tra với cơ chế volume thực tế; không chỉ kiểm tra bằng cách sửa file thông thường trên máy phát triển.
+- Already-open streams or file descriptors may continue pointing to data from the old generation.
+- Watching a single inode may not reliably catch how data is replaced.
+- After a change signal, the application should reopen the configuration path and handle transient read errors.
+- File watchers should be tested against the actual volume projection mechanism, not only by editing plain files on a developer machine.
 
-Không viết mã nghiệp vụ phụ thuộc tên thư mục nội bộ như `..data`. Đó là chi tiết cần hiểu khi chẩn đoán và xây bộ theo dõi, không phải hợp đồng cấu hình của ứng dụng.
+Do not write business code that depends on internal directory names like `..data`. That is an implementation detail useful for diagnostics and building watchers, not an application configuration contract.
 
-### 6.2. Nhiều lần đọc không phải một giao dịch ứng dụng
+### 6.2. Multiple reads are not an application transaction
 
-Việc công bố một thế hệ file không bảo đảm mọi lần mở file riêng rẽ của ứng dụng cùng nhìn thấy một thế hệ. Nếu đọc username trước thời điểm chuyển rồi đọc password sau đó, cần tính đến khả năng tổ hợp dữ liệu không nhất quán.
+Publishing a file generation does not guarantee that separate file opens by the application see the same generation. If you read a username before the switchover and then read a password afterward, account for the possibility of an inconsistent combination.
 
-Đối với hai tài nguyên khác nhau, như ConfigMap và Secret, càng không có giao dịch chung bảo đảm chúng đến mọi Pod cùng lúc.
+Across two distinct resources, such as a ConfigMap and a Secret, there is even less of a shared transaction guaranteeing they reach every Pod simultaneously.
 
-Đây là hệ quả thiết kế cần tự xử lý:
+Here is the design consequence you must handle yourself:
 
-1. Đọc toàn bộ ứng viên cấu hình vào một đối tượng tạm.
-2. Phân tích và kiểm tra tất cả trường liên quan.
-3. Xác minh các điều kiện tương thích cần thiết.
-4. Chỉ công bố đối tượng mới sau khi toàn bộ bước trên thành công.
-5. Mỗi yêu cầu nên giữ một snapshot cấu hình cho suốt phần xử lý cần nhất quán.
+1. Read all candidate configuration into a temporary object.
+2. Parse and validate all related fields.
+3. Verify any required compatibility conditions.
+4. Publish the new object only after all steps above succeed.
+5. Each request should hold one configuration snapshot for the duration of processing that requires consistency.
 
-Với một bộ giá trị liên quan chặt chẽ và không nhạy cảm, dùng một tài liệu cấu hình có định danh phiên bản giúp giảm rủi ro ghép dữ liệu. Tuy nhiên, điều đó vẫn không tạo giao dịch giữa file, bean và hệ thống bên ngoài.
+For a tightly coupled set of non-sensitive values, using a single configuration document with a version identifier helps reduce data-mixing risks. However, that still does not create a transaction across files, beans, and external systems.
 
-## 7. Thí nghiệm: cùng một ConfigMap, ba cách đọc
+## 7. Experiment: one ConfigMap, three ways of reading
 
-Thí nghiệm dùng dữ liệu không nhạy cảm và một container Linux có shell, nhằm tách hành vi Kubernetes khỏi Spring. Bạn cần cụm lab, kubectl và quyền tạo namespace hoặc thay namespace ví dụ bằng namespace lab đã được cấp.
+The experiment uses non-sensitive data and a Linux container with a shell to separate Kubernetes behavior from Spring. You need a lab cluster, `kubectl`, and permission to create namespaces—or replace the example namespace with an assigned lab namespace.
 
-Tạo tài liệu triển khai `config-limits-lab.yaml` với nội dung:
+Create the deployment manifest `config-limits-lab.yaml` with the following contents:
 
 ```yaml
 apiVersion: v1
@@ -298,9 +298,9 @@ spec:
             name: limits-demo
 ```
 
-Image BusyBox ở đây chỉ chạy công cụ quan sát. Khi áp dụng quy trình quản lý image của tổ chức, có thể thay bằng image Linux tương đương được cho phép và ghim digest. Thí nghiệm không phải manifest đầy đủ cho một dịch vụ Spring production.
+The BusyBox image here simply runs an observation tool. When following an organization's image governance policy, replace it with an approved equivalent Linux image pinned by digest. This experiment is not a complete manifest for a production Spring service.
 
-### 7.1. Quan sát mốc ban đầu
+### 7.1. Observing the baseline
 
 ```bash
 kubectl config current-context
@@ -310,17 +310,17 @@ kubectl logs deployment/config-observer -n config-update-lab --tail=5
 kubectl get pods -n config-update-lab -l app=config-observer -o custom-columns='POD:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount'
 ```
 
-Kết quả log dự kiến:
+Expected log output:
 
 ```text
 env=2s volume=2s subPath=2s
 ```
 
-Ghi nhận Pod và UID để biết các quan sát tiếp theo còn thuộc cùng một Pod.
+Record the Pod and UID so you know subsequent observations still belong to the same Pod.
 
-### 7.2. Chỉ đổi dữ liệu ConfigMap
+### 7.2. Editing only the ConfigMap data
 
-Trong file trên, đổi duy nhất `data.checkout-timeout` từ `"2s"` thành `"3s"`. Không sửa Pod template.
+In the file above, change only `data.checkout-timeout` from `"2s"` to `"3s"`. Do not modify the Pod template.
 
 ```bash
 kubectl apply -f config-limits-lab.yaml
@@ -328,24 +328,24 @@ kubectl get configmap limits-demo -n config-update-lab -o jsonpath='{.data.check
 kubectl logs deployment/config-observer -n config-update-lab --tail=5
 ```
 
-Đọc log lại sau các khoảng chờ phù hợp để thấy sự chuyển đổi. Không đặt điều kiện rằng mọi cụm phải cập nhật trong một số giây cố định.
+Read the logs again after suitable wait intervals to observe the transition. Do not assert that every cluster must update within a fixed number of seconds.
 
-Sau khi volume đã nhận dữ liệu mới, kết quả dự kiến:
+Once the volume has received the new data, expected output:
 
 ```text
 env=2s volume=3s subPath=2s
 ```
 
-Giải thích:
+Explanation:
 
-- `env` giữ giá trị đã có khi container được tạo.
-- Lệnh `cat` trong vòng lặp mở lại file ở mount thư mục nên có thể nhìn thấy dữ liệu mới.
-- File mount qua `subPath` giữ dữ liệu cũ.
-- Pod template không đổi nên việc áp dụng lại cùng Deployment không tự tạo rollout.
+- `env` keeps the value present when the container was created.
+- The `cat` command in the loop reopens the file in the directory mount, so it sees the new data.
+- The file mounted via `subPath` retains the old data.
+- The Pod template did not change, so reapplying the same Deployment does not trigger a rollout.
 
-Đối chiếu UID và số lần restart lần nữa. Nếu Pod bị thay hoặc container khởi động lại trong lúc thử, hãy ghi nhận điều đó trước khi kết luận.
+Compare the UID and restart count again. If the Pod was replaced or the container restarted during the test, note that before drawing conclusions.
 
-### 7.3. Tạo Pod mới để nhận lại cấu hình
+### 7.3. Creating a new Pod to pick up configuration again
 
 ```bash
 kubectl rollout restart deployment/config-observer -n config-update-lab
@@ -354,28 +354,28 @@ kubectl get pods -n config-update-lab -l app=config-observer
 kubectl logs deployment/config-observer -n config-update-lab --tail=5
 ```
 
-Khi Pod mới được tạo từ nguồn hiện có, kết quả dự kiến:
+When the new Pod is created from the current source, expected output:
 
 ```text
 env=3s volume=3s subPath=3s
 ```
 
-Trong lúc rollout có thể đồng thời tồn tại Pod cũ và Pod mới. Lệnh lấy log qua Deployment không phải công cụ chứng minh mọi replica đã nhận cấu hình; khi cần, chọn từng Pod cụ thể.
+During a rollout, old and new Pods can coexist. Fetching logs via the Deployment is not a tool for proving every replica received the configuration; target individual Pods when needed.
 
-Sau thí nghiệm, có thể xóa đúng hai tài nguyên lab:
+After the experiment, you can delete the two lab resources:
 
 ```bash
 kubectl delete deployment config-observer -n config-update-lab
 kubectl delete configmap limits-demo -n config-update-lab
 ```
 
-Chỉ xóa namespace nếu đó là namespace riêng và không còn tài nguyên cần giữ.
+Only delete the namespace if it is a dedicated namespace with no remaining resources to keep.
 
-## 8. Khi thay BusyBox bằng ứng dụng Spring
+## 8. When replacing BusyBox with a Spring application
 
-### 8.1. File application.yaml cần được nạp đúng vị trí
+### 8.1. The application.yaml file must be loaded from the right location
 
-Giả sử ConfigMap cung cấp file `application.yaml`:
+Suppose a ConfigMap provides `application.yaml`:
 
 ```yaml
 app:
@@ -383,7 +383,7 @@ app:
     timeout: 2s
 ```
 
-Nếu file được mount thành `/etc/checkout-config/application.yaml`, có thể cung cấp vị trí từ Pod:
+If the file is mounted at `/etc/checkout-config/application.yaml`, you can supply the location from the Pod:
 
 ```yaml
 env:
@@ -391,15 +391,15 @@ env:
     value: "file:/etc/checkout-config/"
 ```
 
-Vị trí bổ sung giúp Spring Boot đọc file cấu hình ngoài khi khởi động. Nó không phải lệnh bật theo dõi file liên tục.
+An additional location tells Spring Boot to read the external configuration file at startup. It is not a command that enables continuous file watching.
 
-Nếu các file riêng lẻ chứa giá trị và tên file là tên thuộc tính, đó là trường hợp configuration tree, chẳng hạn `spring.config.import=configtree:/etc/app-secrets/`. Import configuration tree cũng không phải cam kết mọi bean hoặc kết nối sẽ tự cập nhật khi file đổi.
+If individual files hold values and the filenames are property names, that is a configuration tree case, such as `spring.config.import=configtree:/etc/app-secrets/`. Importing a configuration tree also does not promise that every bean or connection will update automatically when files change.
 
-Cách khai báo vị trí, import và configuration tree được mô tả trong [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+How to declare locations, imports, and configuration trees is described in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-### 8.2. Giá trị được chụp khi khởi tạo bean vẫn có thể cũ
+### 8.2. Values captured during bean initialization can still stay old
 
-Ví dụ minh họa một bean chỉ lấy timeout lúc được tạo:
+Example illustrating a bean that reads `timeout` only when created:
 
 ```java
 import java.time.Duration;
@@ -423,15 +423,15 @@ class CheckoutPolicy {
 }
 ```
 
-Giả sử file trên volume đã đổi thành `3s`. Field `timeout` không tự thay đổi vì constructor không tự chạy lại sau mỗi lần file đổi.
+Suppose the file on the volume changed to `3s`. The `timeout` field does not change on its own because the constructor does not re-run every time the file changes.
 
-Các bean dùng `@Value` hoặc `@ConfigurationProperties` cũng cần được xét theo cách nạp nguồn, khả năng rebind và vòng đời bean. Chỉ thêm một annotation cấu hình không tạo ra cơ chế phát hiện thay đổi của Kubernetes.
+Beans using `@Value` or `@ConfigurationProperties` must also be evaluated for source reloading, rebind support, and bean lifecycle. Simply adding a configuration annotation does not create a Kubernetes change-detection mechanism.
 
-Tài nguyên được tạo từ cấu hình, như client có timeout, connection pool hoặc TLS context, có thể giữ bản sao giá trị riêng. Ngay cả khi một thuộc tính đã được đọc lại, tài nguyên cũ chưa chắc đã được xây lại.
+Resources built from configuration—such as clients with timeouts, connection pools, or TLS contexts—can retain their own copies of values. Even when a property has been re-read, an existing resource is not necessarily rebuilt.
 
-### 8.3. File mới có thể bị nguồn khác ghi đè
+### 8.3. A new file can be overridden by another source
 
-Nếu đồng thời cấu hình:
+If you configure both:
 
 ```yaml
 env:
@@ -439,120 +439,120 @@ env:
     value: "2s"
 ```
 
-và trong file có `app.checkout.timeout: 3s`, env có thể giữ ưu tiên cao hơn Config Data. Việc file mới hiện ra không bảo đảm giá trị hiệu lực thay đổi.
+and the file has `app.checkout.timeout: 3s`, the env variable can take higher precedence than Config Data. Seeing the new file appear does not guarantee the effective value changes.
 
-Khi chẩn đoán, kiểm tra cả biến môi trường, Java system properties, tham số dòng lệnh, profile và nguồn cấu hình ngoài khác. Xem [thứ tự PropertySource của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+When diagnosing, inspect environment variables, Java system properties, command-line arguments, profiles, and other external configuration sources. See [Spring Boot PropertySource precedence](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Tránh khai báo một thuộc tính ở nhiều nguồn nếu không có chủ đích và tài liệu về độ ưu tiên.
+Avoid declaring the same property across multiple sources unless intentional and documented with precedence rules.
 
-## 9. Configuration Watcher hỗ trợ điều gì và không hỗ trợ điều gì?
+## 9. What Configuration Watcher supports and what it does not
 
-Spring Cloud Kubernetes Configuration Watcher có thể nhận biết thay đổi của các nguồn được theo dõi và gửi thông báo refresh đến ứng dụng theo cách được cấu hình. Việc nhận thông báo, đọc lại nguồn và cập nhật đối tượng là các bước riêng.
+Spring Cloud Kubernetes Configuration Watcher can detect changes in watched sources and send refresh notifications to the application as configured. Receiving a notification, re-reading the source, and updating objects are separate steps.
 
-Watcher không tự:
+The watcher does not by itself:
 
-- Thay môi trường của JVM đang chạy.
-- Biến mount `subPath` thành mount cập nhật liên tục.
-- Sửa Pod spec để chuyển sang tên ConfigMap/Secret khác.
-- Đảm bảo mọi connection pool hay TLS context đều refresh được.
-- Tạo giao dịch đồng thời trên mọi replica.
+- Change the environment of a running JVM.
+- Turn a `subPath` mount into a continuously updating mount.
+- Modify the Pod spec to switch to a different ConfigMap/Secret name.
+- Guarantee that every connection pool or TLS context is refreshable.
+- Create a simultaneous transaction across all replicas.
 
-Với nguồn mount file, có thể xảy ra thứ tự sau:
+With file-mounted sources, the following sequence can occur:
 
 ```text
-t0: API lưu bản mới
-t1: watcher thấy sự kiện
-t2: ứng dụng nhận refresh
-t3: kubelet mới cập nhật file
+t0: API stores new version
+t1: watcher sees event
+t2: app receives refresh
+t3: kubelet finally updates file
 ```
 
-Nếu refresh đọc file tại `t2`, nó vẫn có thể đọc bản cũ. Tham số `spring.cloud.kubernetes.configuration.watcher.refreshDelay` giúp điều chỉnh thời điểm gửi thông báo, nhưng một khoảng đợi cố định không thay thế việc xác minh phiên bản đã áp dụng. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+If refresh reads the file at `t2`, it may still read the old version. The parameter `spring.cloud.kubernetes.configuration.watcher.refreshDelay` helps adjust when notifications are sent, but a fixed wait does not replace verifying the applied version. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Với một nguồn cấu hình đọc trực tiếp qua API, đường đi dữ liệu không phụ thuộc volume theo cách trên, nhưng vẫn phải xét cache, nguồn đã chọn và vòng đời bean.
+For a configuration source read directly via the API, the data path does not depend on volumes in the manner above, yet you must still consider caching, selected sources, and bean lifecycles.
 
-`@RefreshScope` là một cơ chế quản lý vòng đời bean trong Spring Cloud, không phải bộ theo dõi file. Một số loại tài nguyên có giới hạn refresh; không suy rằng mọi bean đều an toàn khi refresh. Xem [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+`@RefreshScope` is a bean lifecycle management mechanism in Spring Cloud, not a file watcher. Certain resource types have refresh limitations; do not assume every bean is safe to refresh. See [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Chỉ bật refresh khi ứng dụng có nhu cầu rõ ràng và đã xác định được các đối tượng thực sự đổi an toàn.
+Enable refresh only when the application clearly needs it and you have verified which objects actually swap safely.
 
-## 10. Chọn chính sách cập nhật theo loại cấu hình
+## 10. Choosing an update policy by configuration category
 
-| Loại thay đổi | Chính sách thường phù hợp | Điều phải chứng minh |
+| Change type | Typically suitable policy | What must be proven |
 |---|---|---|
-| Tham số chỉ đọc lúc khởi động | Rollout tạo Pod mới | Pod mới dùng đúng bộ dữ liệu |
-| Thay đổi cấu trúc bean hoặc tham số server | Rollout có kiểm soát | Khởi động và phục vụ được với bản mới |
-| Timeout nghiệp vụ đã hỗ trợ đổi lúc chạy | Refresh hoặc bộ đọc động đã thiết kế | Yêu cầu mới dùng giá trị mới, yêu cầu đang chạy có quy tắc rõ ràng |
-| Credential DB hoặc token | Xoay vòng phối hợp backend; rollout hoặc cơ chế reload đã hỗ trợ | Kết nối/phiên xác thực thực sự dùng được bản mới |
-| Chứng chỉ TLS | Cơ chế reload của thư viện hoặc rollout | TLS context và kết nối mới dùng đúng chứng chỉ |
-| Nhiều thuộc tính phải đổi cùng nhau | Snapshot có phiên bản hoặc rollout tổ hợp nhất quán | Không công bố cấu hình chưa hoàn chỉnh |
+| Parameters read only at startup | Rollout creating new Pods | New Pods use the exact data set |
+| Bean structure or server parameter changes | Controlled rollout | Starts and serves properly with the new version |
+| Business timeout designed to change at runtime | Refresh or a custom dynamic reader | New requests use new value; in-flight requests follow clear rules |
+| DB credentials or tokens | Coordinated backend rotation; rollout or supported reload mechanism | Connections/auth sessions actually work with the new version |
+| TLS certificates | Library reload mechanism or rollout | TLS context and new connections use the right certificate |
+| Multiple properties that must change together | Versioned snapshot or consistent composite rollout | No incomplete configuration is ever published |
 
-Nếu chọn rollout, việc thay ConfigMap cùng tên không tự tạo rollout của Deployment. Có thể chủ động `rollout restart` hoặc quản lý tên cấu hình có phiên bản và tham chiếu từ Pod template. Restart chỉ giải quyết việc tạo tiến trình mới; nó không lưu hộ dữ liệu cũ để quay lui.
+If you choose a rollout, editing a same-named ConfigMap does not trigger a Deployment rollout automatically. You can explicitly run `rollout restart` or manage versioned configuration names referenced from the Pod template. Restarting only solves creating a new process; it does not archive old data for rollback.
 
-Nếu chọn cập nhật trong tiến trình, một luồng xử lý rõ ràng là:
+If you choose in-process updates, a clear processing flow is:
 
 ```text
-Phát hiện dữ liệu mới
-  -> mở lại và đọc toàn bộ ứng viên
-  -> parse và validate
-  -> chuẩn bị tài nguyên liên quan
-  -> công bố snapshot mới
-  -> ghi nhận phiên bản đã áp dụng
+Detect new data
+  -> reopen and read all candidates
+  -> parse and validate
+  -> prepare dependent resources
+  -> publish new snapshot
+  -> record applied version
 ```
 
-Khi dữ liệu không hợp lệ, có thể giữ bản hợp lệ trước đó theo chính sách và phát cảnh báo. Với thay đổi bảo mật như credential đã thu hồi, không được mặc định bản cũ luôn an toàn để tiếp tục dùng.
+When data is invalid, you can retain the previously valid version per policy and emit an alert. For security changes such as revoked credentials, never assume the old version remains safe to keep using.
 
-## 11. Quan sát sức khỏe và quyền truy cập đúng chỗ
+## 11. Observing health and granting access in the right place
 
-### 11.1. Không dùng liveness làm cơ chế phân phối cấu hình
+### 11.1. Do not use liveness as a configuration distribution mechanism
 
-Cố tình làm liveness thất bại để buộc restart khi cấu hình đổi khiến quá trình cập nhật phụ thuộc cơ chế xử lý lỗi. Điều đó che mất nguyên nhân và có thể gây restart hàng loạt.
+Intentionally failing liveness to force restarts when configuration changes makes the update workflow depend on failure recovery. That obscures root causes and can trigger mass restarts.
 
-Dùng rollout cho thay đổi cần tiến trình mới. Với cập nhật trực tiếp, ghi nhận trạng thái đọc và áp dụng cấu hình; chỉ đánh giá readiness theo khả năng phục vụ thực sự và chính sách của dịch vụ.
+Use a rollout for changes requiring a new process. For live updates, track configuration read and apply status; evaluate readiness strictly based on actual serving capability and service policy.
 
-Một Pod vẫn Running không chứng minh cấu hình mới đã hiệu lực. Ngược lại, một cấu hình bị từ chối có thể không cần làm Pod chết nếu ứng dụng vẫn phục vụ an toàn bằng snapshot trước.
+A Pod remaining Running does not prove the new configuration has taken effect. Conversely, a rejected configuration may not need to kill the Pod if the application can continue serving safely using the previous snapshot.
 
-### 11.2. Không cấp quyền API nếu chỉ cần mount
+### 11.2. Do not grant API permissions if you only need mounts
 
-Đưa ConfigMap/Secret vào container bằng volume hoặc env không yêu cầu ứng dụng phải có quyền `get` tài nguyên đó qua Kubernetes API.
+Delivering a ConfigMap/Secret into a container via volume or env does not require the application to have `get` permission on that resource via the Kubernetes API.
 
-Nếu ứng dụng thực sự dùng Spring Cloud Kubernetes để đọc qua API hoặc dùng DiscoveryClient, phải cấp danh tính và RBAC phù hợp với đường gọi đó. Watcher có danh tính và quyền riêng theo phạm vi nguồn được theo dõi.
+If the application actually uses Spring Cloud Kubernetes to read via the API or uses `DiscoveryClient`, grant an identity and RBAC matching those call paths. The Watcher has its own identity and permissions scoped to the watched sources.
 
-Lỗi file không đổi do `subPath` không được giải quyết bằng cách cấp thêm `list/watch` cho ứng dụng. Lỗi env giữ bản cũ cũng không phải bằng chứng thiếu RBAC.
+A file not updating due to `subPath` is not solved by granting the application extra `list/watch` permissions. An env variable keeping its old value is also not evidence of missing RBAC.
 
-## 12. Quy trình chẩn đoán khi cấu hình chưa có hiệu lực
+## 12. Troubleshooting workflow when configuration has not taken effect
 
-Thực hiện từ ngoài vào trong:
+Work from the outside in:
 
-1. **Xác định đúng đích:** cluster context, namespace, tên nguồn, tên Pod và container.
-2. **Xác định cách đưa dữ liệu vào:** env, mount thư mục, `subPath`, file đã sao chép hay API.
-3. **Kiểm tra vòng đời:** Pod có được tạo lại không, container có restart không, có replica mới do tăng tải không.
-4. **Kiểm tra dữ liệu trong container:** chỉ quan sát giá trị không nhạy cảm hoặc định danh phiên bản được phép công bố.
-5. **Kiểm tra đường đọc:** ứng dụng đọc đúng file nào, mở lại hay giữ stream, có cache hoặc bản sao không.
-6. **Kiểm tra nguồn hiệu lực:** env, system property hoặc tham số dòng lệnh có ghi đè file không.
-7. **Kiểm tra cơ chế áp dụng:** có refresh không, bean và tài nguyên liên quan có hỗ trợ không.
-8. **Xác minh hành vi:** kiểm thử một yêu cầu mới hoặc kết nối mới, rồi đối chiếu từng replica cần thiết.
+1. **Identify the exact target:** cluster context, namespace, resource name, Pod name, and container.
+2. **Identify the delivery path:** env, directory mount, `subPath`, copied file, or API.
+3. **Check lifecycle:** was the Pod recreated, did the container restart, or were new replicas created due to scaling?
+4. **Inspect data inside the container:** observe only non-sensitive values or permitted version identifiers.
+5. **Check the read path:** which file does the app read, does it reopen or keep a stream open, and are there caches or copies?
+6. **Check effective source:** do env, system properties, or command-line arguments override the file?
+7. **Check the apply mechanism:** was refresh triggered, and do the beans and related resources support it?
+8. **Verify behavior:** test a new request or new connection, then cross-check every necessary replica.
 
-Bảng phân biệt nhanh:
+Quick differentiation table:
 
-| Hiện tượng | Nguyên nhân cần kiểm tra đầu tiên |
+| Symptom | First cause to check |
 |---|---|
-| API mới, env cũ | Tiến trình chưa được thay thế |
-| API mới, mount thư mục còn cũ | Đúng nguồn chưa, có `subPath` không, kubelet đã đồng bộ chưa |
-| Mount chính mới, file kết quả cũ | File đã được sao chép hoặc sinh một lần |
-| File mới, Spring trả giá trị cũ | Nguồn chưa nạp lại hoặc bị nguồn ưu tiên cao hơn ghi đè |
-| Thuộc tính mới, hành vi client cũ | Client/pool/context còn giữ cấu hình khi khởi tạo |
-| Một số Pod mới, một số Pod cũ | Khác vòng đời, khác node hoặc cập nhật chưa hội tụ |
-| Refresh báo thành công nhưng hành vi chưa đổi | Refresh sai nguồn, xảy ra trước khi file mới tới hoặc đối tượng không refresh được |
+| API new, env old | Process has not been replaced yet |
+| API new, directory mount still old | Right source? Using `subPath`? Has kubelet synced yet? |
+| Primary mount new, output file old | File was copied or generated once |
+| File new, Spring returns old value | Source not reloaded or overridden by a higher-precedence source |
+| Property new, client behavior old | Client/pool/context still holds initialization configuration |
+| Some Pods new, some Pods old | Different lifecycles, different nodes, or update not yet converged |
+| Refresh reports success yet behavior unchanged | Wrong source refreshed, ran before new file arrived, or object is not refreshable |
 
-Với Secret, tránh dùng lệnh in toàn bộ env, nội dung file hay manifest để chứng minh đã cập nhật. Dùng phiên bản không nhạy cảm và phép thử xác thực có kiểm soát. Không công bố hash của mật khẩu ít entropy như một nhãn quan sát.
+For Secrets, avoid printing the full env, file contents, or manifests to prove an update. Use non-sensitive versions and controlled authentication checks. Never expose hashes of low-entropy passwords as observation labels.
 
-## 13. Tự thực hành để nhận diện đúng giới hạn
+## 13. Hands-on practice to recognize exact boundaries
 
-Sau khi hoàn thành lab, có thể mở rộng theo ba hướng:
+After completing the lab, you can extend it in three directions:
 
-- Đổi từ mount thư mục sang `subPath` rồi so sánh khả năng nhận bản mới trên cùng Pod.
-- Viết chương trình đọc file một lần khi khởi động, đối chiếu nó với chương trình mở lại file theo chu kỳ.
-- Áp dụng cùng một cấu hình cho hai replica, thay dữ liệu và ghi nhận thời điểm mỗi replica nhìn thấy bản mới.
+- Switch from a directory mount to `subPath` and compare the ability to receive updates on the same Pod.
+- Write a program that reads a file once at startup and contrast it with one that reopens the file periodically.
+- Apply the same configuration to two replicas, modify the data, and record when each replica observes the new version.
 
-Mỗi lần ghi nhận kết quả, tách ba dữ kiện: **bản ở API**, **bản trong container**, **bản ứng dụng đã áp dụng**. Không dùng việc file đã đổi để kết luận bean đã đổi, và không dùng trạng thái Pod Running để kết luận chức năng nghiệp vụ đã dùng cấu hình mới.
+Whenever recording results, separate three facts: **version in API**, **version in container**, and **version applied by the app**. Do not use a changed file to conclude beans changed, and do not use Pod Running status to conclude business logic uses the new configuration.
 
-Một thiết kế cập nhật cấu hình đầy đủ phải nêu rõ dữ liệu đi vào bằng đường nào, khi nào được đọc lại, ai chịu trách nhiệm áp dụng và bằng chứng nào xác nhận ứng dụng đang sử dụng đúng bản mong muốn.
+A complete configuration update design must specify how data enters, when it is re-read, who is responsible for applying it, and what evidence confirms the application is using the exact intended version.

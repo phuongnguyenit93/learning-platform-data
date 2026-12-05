@@ -1,43 +1,43 @@
-# Ánh xạ mã nguồn về tiêu đề, URL, trang hoặc mục
+# Mapping Source Codes to Title, URL, Page, or Section
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), câu trả lời chỉ hữu ích khi người đọc có thể kiểm tra bằng chứng đã hỗ trợ nó. Một đoạn `Document` được truy xuất thường chứa nội dung chunk và metadata, nhưng mô hình ngôn ngữ không tự biết URL chuẩn, tiêu đề hiển thị, số trang hay mục trong tài liệu gốc. Ứng dụng cần ánh xạ định danh nguồn và định danh chunk về một vị trí nguồn có thể mở được.
+In a Retrieval-Augmented Generation (RAG) application, an answer is only useful when the reader can inspect the evidence supporting it. A retrieved `Document` passage usually contains chunk content and metadata, yet the language model does not inherently know the canonical URL, display title, page number, or section in the original document. The application needs to map the source identifier and chunk identifier to an openable source location.
 
-Thiết kế tốt tách ba việc: xác định chunk nào đã hỗ trợ câu trả lời, tra cứu thông tin nguồn có thẩm quyền và tạo liên kết tới đúng vị trí. Mã citation do ứng dụng cấp giúp mô hình tham chiếu bằng chứng; source registry hoặc catalog ánh xạ mã đó thành tiêu đề, URL, trang hoặc mục. Ứng dụng kiểm tra quyền và tính hợp lệ trước khi hiển thị liên kết.
+A good design separates three concerns: identifying which chunk supported the answer, looking up authoritative source information, and generating a link to the exact location. Application-assigned citation codes let the model reference evidence; a source registry or catalog maps that code to a title, URL, page, or section. The application checks permissions and validity before displaying the link.
 
-Trong Spring AI, `Document` có `id`, `text` và `metadata`. Khi nạp tài liệu, hãy lưu các định danh và locator cần thiết vào metadata. Khi truy xuất, giữ lại metadata qua các bước rerank, join và context augmentation. Sau khi sinh câu trả lời, dùng tập `Document` thực sự được đưa vào context để dựng citations từ phía server. Không để mô hình tự tạo URL, số trang hoặc tên tài liệu.
+In Spring AI, a `Document` has `id`, `text`, and `metadata`. During ingestion, store the necessary identifiers and locators in metadata. During retrieval, preserve metadata through reranking, joining, and context augmentation. After generating the answer, use the set of `Document`s actually placed into context to build citations on the server side. Do not let the model generate URLs, page numbers, or document names itself.
 
-## 1. Vì sao cần ánh xạ citation về nguồn gốc?
+## 1. Why map citations back to the original source?
 
-Một vector store có thể trả về đoạn văn như:
+A vector store might return a passage such as:
 
 ```text
-Quản trị viên phải vô hiệu hóa quyền đăng nhập trong vòng 4 giờ làm việc
-sau khi bộ phận Nhân sự xác nhận ngày nghỉ việc.
+Administrators must revoke login access within 4 business hours
+after HR confirms the termination date.
 ```
 
-Đoạn text này chưa đủ để hiển thị một citation đáng tin cậy. Ứng dụng còn cần biết:
+This text alone is not enough to display a trustworthy citation. The application also needs to know:
 
-- Đoạn này thuộc tài liệu nào và tiêu đề người dùng nên nhìn thấy là gì?
-- Tài liệu đang được trích dẫn thuộc phiên bản nào?
-- Nguồn là PDF, trang web, tài liệu nội bộ hay một bản ghi khác?
-- Đoạn nằm ở trang nào, heading nào, mục nào hoặc dòng nào?
-- URL nào là URL chuẩn và người dùng hiện tại có quyền mở nó không?
+- Which document does this passage belong to, and what title should the user see?
+- Which version of the document is being cited?
+- Is the source a PDF, web page, internal document, or another record?
+- Which page, heading, section, or line is the passage on?
+- What is the canonical URL, and is the current user authorized to open it?
 
-Nếu chỉ hiển thị tên file, người dùng có thể không tìm được đoạn cần kiểm tra. Nếu dùng URL chung mà không có locator, họ phải tự tìm trong tài liệu dài. Nếu lấy URL từ nội dung do LLM sinh, ứng dụng có thể hiển thị một liên kết không tồn tại hoặc trỏ tới nguồn sai.
+If only a filename is displayed, the user may not be able to locate the passage to verify. If a generic URL without a locator is used, they must search manually through a long document. If a URL is taken from LLM-generated output, the application might display a non-existent link or point to the wrong source.
 
-Một citation nên giúp người đọc đi từ phát biểu trong câu trả lời tới đúng bằng chứng trong tài liệu gốc. Khi không có locator chính xác, ứng dụng cần nói rõ nguồn ở cấp tài liệu hoặc mục; không được tự suy ra số trang hay anchor.
+A citation should guide the reader from a statement in the answer to the exact evidence in the original document. When a precise locator is unavailable, the application should specify the source at the document or section level; it must never guess page numbers or anchors.
 
-## 2. Phân biệt source ID, chunk ID và evidence ID
+## 2. Distinguishing source ID, chunk ID, and evidence ID
 
-Ba định danh này có vòng đời và mục đích khác nhau:
+These three identifiers have different lifecycles and purposes:
 
-| Định danh | Phạm vi | Mục đích |
+| Identifier | Scope | Purpose |
 |---|---|---|
-| `sourceId` | Tài liệu hoặc nguồn dữ liệu logic | Xác định nguồn gốc, ví dụ `POL-ACCESS` |
-| `chunkId` | Một đoạn đã chia nhỏ trong một phiên bản nguồn | Xác định nội dung cụ thể đã được embedding/lập chỉ mục |
-| `evidenceId` | Một lần truy xuất hoặc một lần trả lời | Cấp nhãn ngắn để mô hình tham chiếu bằng chứng trong request hiện tại |
+| `sourceId` | Logical document or data source | Identifies the origin, e.g., `POL-ACCESS` |
+| `chunkId` | A split passage within a source version | Identifies the specific content that was embedded/indexed |
+| `evidenceId` | A single retrieval or response call | Provides a short label for the model to reference evidence in the current request |
 
-Ví dụ:
+Example:
 
 ```text
 sourceId: POL-ACCESS
@@ -46,44 +46,44 @@ chunkId: POL-ACCESS-2026-04-p12-c03
 evidenceId: E2
 ```
 
-`sourceId` ổn định qua các lần cập nhật tài liệu. `sourceVersion` phân biệt nội dung đã thay đổi. `chunkId` gắn với một phần nội dung cụ thể trong phiên bản đó. `evidenceId` như `E2` thường chỉ có ý nghĩa trong một request và được tạo lại theo tập tài liệu thực sự đưa vào prompt.
+`sourceId` remains stable across document updates. `sourceVersion` distinguishes modified content. `chunkId` binds to a specific piece of content in that version. An `evidenceId` like `E2` typically only has meaning within a single request and is recreated for the set of documents actually put into the prompt.
 
-Không dùng `sourceId` thay cho `chunkId`: một tài liệu có thể có hàng trăm chunk ở nhiều trang hoặc mục. Cũng không dùng `evidenceId` làm khóa lưu trữ lâu dài: request khác có thể dùng `E2` cho một tài liệu hoàn toàn khác.
+Do not use `sourceId` in place of `chunkId`: one document can have hundreds of chunks across many pages or sections. Likewise, do not use `evidenceId` as a long-term storage key: another request may use `E2` for a completely different document.
 
-## 3. Thiết kế metadata để giữ locator ngay từ ingestion
+## 3. Designing metadata to preserve locators from ingestion
 
-Thông tin citation nên được ghi nhận khi parser còn biết chính xác vị trí của nội dung. Nếu chỉ giữ text sau khi trích xuất và bỏ số trang, heading hoặc offset, ứng dụng khó khôi phục locator chính xác ở bước trả lời.
+Citation details should be captured while the parser still knows the exact position of the content. If you only keep extracted text and discard page numbers, headings, or offsets, it is difficult to recover exact locators at answer time.
 
-Một schema metadata tham khảo:
+A reference metadata schema:
 
-| Key | Kiểu gợi ý | Ý nghĩa |
+| Key | Suggested type | Meaning |
 |---|---|---|
-| `sourceId` | String | ID logic của tài liệu |
-| `sourceVersion` | String | Phiên bản hoặc revision bất biến |
-| `chunkId` | String | ID ổn định của chunk |
-| `contentHash` | String | Hash nội dung gốc/đoạn để đối soát |
-| `title` | String | Tiêu đề nguồn tại thời điểm ingest, dùng hỗ trợ hiển thị |
+| `sourceId` | String | Logical ID of the document |
+| `sourceVersion` | String | Immutable version or revision |
+| `chunkId` | String | Stable ID of the chunk |
+| `contentHash` | String | Hash of original/passage content for verification |
+| `title` | String | Source title at ingestion time, used to assist display |
 | `sourceType` | String | `PDF`, `HTML`, `DOCX`, `CODE`, `DATABASE`... |
-| `pageNumber` | Integer | Trang hiển thị, quy ước bắt đầu từ 1 |
-| `pageStart`, `pageEnd` | Integer | Phạm vi trang nếu chunk đi qua nhiều trang |
-| `sectionPath` | String | Đường dẫn heading/mục, ví dụ `4 > 4.2 > Access review` |
-| `sectionAnchor` | String | Anchor ổn định của heading HTML nếu có |
-| `paragraphIndex` | Integer | Vị trí đoạn trong mục nếu parser cung cấp |
-| `lineStart`, `lineEnd` | Integer | Phạm vi dòng cho mã nguồn hoặc log |
-| `sourceUri` | String | URI chuẩn hoặc khóa tham chiếu do hệ thống quản lý |
-| `tenantId` / `accessScope` | String | Phạm vi quyền truy cập |
+| `pageNumber` | Integer | Display page, 1-based by convention |
+| `pageStart`, `pageEnd` | Integer | Page range if the chunk spans multiple pages |
+| `sectionPath` | String | Heading/section path, e.g., `4 > 4.2 > Access review` |
+| `sectionAnchor` | String | Stable HTML heading anchor if available |
+| `paragraphIndex` | Integer | Paragraph index within the section if provided by the parser |
+| `lineStart`, `lineEnd` | Integer | Line range for source code or logs |
+| `sourceUri` | String | Canonical URI or system-managed reference key |
+| `tenantId` / `accessScope` | String | Access permission scope |
 
-Không phải mọi loại nguồn đều có đủ trường. Với PDF, `pageNumber` thường hữu ích. Với HTML, `sectionPath` và `sectionAnchor` có thể chính xác hơn số trang. Với code, `lineStart`/`lineEnd` và revision của repository có thể là locator phù hợp. Chỉ ghi trường mà parser hoặc nguồn có thể xác định được.
+Not every source type has all fields. For PDFs, `pageNumber` is usually helpful. For HTML, `sectionPath` and `sectionAnchor` can be more accurate than page numbers. For code, `lineStart`/`lineEnd` and the repository revision may be appropriate locators. Only record fields that the parser or source can reliably determine.
 
-### Quy ước số trang
+### Page numbering conventions
 
-Nhiều thư viện PDF đánh số trang từ 0 trong API, trong khi người đọc nhìn thấy trang đầu là trang 1. Hãy chuyển đổi ở ranh giới ingestion và lưu `pageNumber` theo quy ước hiển thị một-based. Nếu cần lưu cả index kỹ thuật, đặt tên trường riêng như `pageIndexZeroBased`; không dùng chung một trường với hai quy ước.
+Many PDF libraries index pages starting at 0 in their APIs, whereas readers see the first page as page 1. Convert at the ingestion boundary and store `pageNumber` using the 1-based display convention. If you also need to store the technical index, use a separate field name such as `pageIndexZeroBased`; do not mix two conventions in one field.
 
-Với PDF có trang bìa hoặc số trang in trên chân trang khác với thứ tự vật lý, cần phân biệt `pdfPageNumber` với `printedPageLabel`. Ví dụ, trang vật lý thứ 8 có thể mang số trang in “iv”. Citation nên dùng loại locator mà trình xem tài liệu có thể mở chính xác, và có thể hiển thị cả hai khi người đọc cần đối chiếu.
+For PDFs with cover pages or printed footer numbers that differ from physical order, distinguish `pdfPageNumber` from `printedPageLabel`. For example, the 8th physical page might carry the printed page number "iv". Citations should use the locator type that the document viewer can open accurately, and can display both when readers need to cross-reference.
 
-## 4. Tạo Document trong Spring AI với metadata citation
+## 4. Creating Spring AI Documents with citation metadata
 
-Spring AI `Document` có thể mang text và metadata tùy chỉnh. Ví dụ khi tạo chunk từ PDF:
+A Spring AI `Document` can carry text and custom metadata. Example when creating a chunk from a PDF:
 
 ```java
 Map<String, Object> metadata = new HashMap<>();
@@ -91,10 +91,10 @@ metadata.put("sourceId", "POL-ACCESS");
 metadata.put("sourceVersion", "2026-04");
 metadata.put("chunkId", "POL-ACCESS-2026-04-p12-c03");
 metadata.put("contentHash", chunk.contentHash());
-metadata.put("title", "Chính sách quản lý quyền truy cập");
+metadata.put("title", "Access Control Policy");
 metadata.put("sourceType", "PDF");
 metadata.put("pageNumber", 12);
-metadata.put("sectionPath", "4.2 Rà soát quyền truy cập");
+metadata.put("sectionPath", "4.2 Access review");
 metadata.put("sourceUri", "catalog://documents/POL-ACCESS/2026-04");
 metadata.put("tenantId", tenantId);
 
@@ -105,15 +105,15 @@ Document document = Document.builder()
     .build();
 ```
 
-`catalog://...` trong ví dụ là định danh nội bộ để tra cứu source registry, không phải URL trình duyệt. Ứng dụng có thể lưu `sourceUri` theo một quy ước nội bộ hoặc chỉ lưu `sourceId` và `sourceVersion`, sau đó tra cứu URL chuẩn trong catalog. Không nên coi metadata `title` hoặc `sourceUri` đến từ file upload là dữ liệu có thẩm quyền để hiển thị trực tiếp.
+`catalog://...` in the example is an internal identifier for looking up the source registry, not a browser URL. The application can store `sourceUri` under an internal convention or store only `sourceId` and `sourceVersion` and look up the canonical URL in the catalog. Do not treat `title` or `sourceUri` metadata coming from an uploaded file as authoritative data for direct display.
 
-Khi `VectorStore` lưu và trả lại `Document`, cần kiểm tra adapter có giữ các kiểu metadata như số nguyên, chuỗi và boolean theo đúng cách hay không. Một số backend chuẩn hóa kiểu hoặc hỗ trợ tập kiểu metadata hạn chế. Nếu `pageNumber` bị chuyển thành chuỗi, lớp citation resolver phải xử lý theo schema đã định hoặc ingestion phải chuẩn hóa dữ liệu trước khi ghi.
+When `VectorStore` persists and returns `Document`s, verify whether the adapter preserves metadata types such as integers, strings, and booleans accurately. Some backends normalize types or support a limited set of metadata types. If `pageNumber` gets converted to a string, the citation resolver layer must handle it per the defined schema, or ingestion must normalize data before writing.
 
-## 5. Source registry: nơi lưu thông tin nguồn có thẩm quyền
+## 5. Source registry: storing authoritative source info
 
-Metadata của chunk nên chứa định danh và locator. Thông tin nguồn chuẩn như tiêu đề được duyệt, URL hiển thị, loại tài liệu và chính sách truy cập nên được quản lý ở một catalog hoặc registry riêng.
+Chunk metadata should hold identifiers and locators. Canonical source details such as approved title, display URL, document type, and access policy should be managed in a separate catalog or registry.
 
-Ví dụ mô hình:
+Example model:
 
 ```java
 public record SourceDescriptor(
@@ -130,50 +130,50 @@ public interface SourceCatalog {
 }
 ```
 
-`SourceCatalog` là abstraction do ứng dụng định nghĩa. Nó có thể đọc từ database quản lý tài liệu, content management system hoặc một bảng metadata riêng. Khi citation được tạo, catalog cung cấp tiêu đề và URI chuẩn theo đúng phiên bản, tránh phụ thuộc vào URL tự khai báo trong chunk hoặc do LLM sinh.
+`SourceCatalog` is an application-defined abstraction. It can read from a document management database, a content management system, or a dedicated metadata table. When citations are built, the catalog supplies the canonical title and URI for the exact version, avoiding reliance on self-reported URLs in chunks or LLM-generated URLs.
 
-Với tài liệu nội bộ có quyền truy cập, `canonicalUri` có thể là route của ứng dụng như `/documents/{id}/versions/{version}`. Endpoint đó xác thực người dùng và kiểm tra quyền khi mở. Với nguồn công khai, catalog có thể lưu URL HTTPS chính thức. Không nên lưu signed URL ngắn hạn như URL chuẩn lâu dài; hãy tạo liên kết tạm thời sau khi xác thực nếu storage yêu cầu.
+For internal documents with access controls, `canonicalUri` can be an application route like `/documents/{id}/versions/{version}`. That endpoint authenticates the user and checks permissions upon opening. For public sources, the catalog can store the official HTTPS URL. Do not store short-lived signed URLs as long-term canonical URLs; generate temporary links after authentication if storage requires them.
 
-## 6. Ánh xạ locator theo từng loại nguồn
+## 6. Mapping locators by source type
 
-Không có một cách tạo URL vị trí phù hợp cho mọi định dạng. Hãy lưu locator theo ngữ nghĩa của nguồn và dùng một `CitationLinkFactory` để tạo liên kết.
+No single way of building location URLs fits every format. Store locators according to the source's semantics and use a `CitationLinkFactory` to generate links.
 
-| Loại nguồn | Locator nên lưu | Cách hiển thị hoặc mở |
+| Source type | Locators to store | How to display or open |
 |---|---|---|
-| PDF | Trang vật lý, trang in, section nếu parser xác định | Mở PDF tại trang tương ứng hoặc hiển thị “trang 12” |
-| HTML/web | URL chuẩn, heading path, fragment/anchor | URL kèm `#section-anchor` nếu anchor ổn định |
-| DOCX | Heading path, bookmark hoặc paragraph index nếu có | Mở tài liệu và hiển thị mục; không tự tạo anchor nếu viewer không hỗ trợ |
-| Mã nguồn | Repository, revision/commit, file path, line range | Link tới đúng commit và dòng trong repository viewer |
-| Database | Entity/table và record key được phép hiển thị | Route tra cứu bản ghi hoặc mã record, theo quyền truy cập |
-| Email/ticket | Message ID/ticket ID, subject và timestamp | Mở trang chi tiết qua ứng dụng có xác thực |
+| PDF | Physical page, printed page, section if parsed | Open the PDF at the corresponding page or display "page 12" |
+| HTML/web | Canonical URL, heading path, fragment/anchor | URL with `#section-anchor` if the anchor is stable |
+| DOCX | Heading path, bookmark, or paragraph index if available | Open the document and show the section; do not invent anchors if viewer lacks support |
+| Source code | Repository, revision/commit, file path, line range | Link to the exact commit and lines in the repository viewer |
+| Database | Allowed entity/table and record key | Route to look up the record or record code, subject to permissions |
+| Email/ticket | Message ID/ticket ID, subject, and timestamp | Open the detail page through an authenticated application |
 
-### 6.1. PDF: liên kết tới trang
+### 6.1. PDF: linking to a page
 
-Với PDF viewer hỗ trợ fragment `#page=`, có thể tạo URL dạng:
+For PDF viewers supporting the `#page=` fragment, you can generate a URL like:
 
 ```text
 https://docs.example.org/policies/access-control.pdf#page=12
 ```
 
-Đây là quy ước được một số trình xem PDF phổ biến hỗ trợ, không phải bảo đảm của mọi viewer. Nếu hệ thống có viewer riêng, hãy dùng route/parameter mà viewer đó công bố. Không cộng hoặc trừ một trang ở thời điểm hiển thị nếu ingestion đã chuẩn hóa `pageNumber` một-based.
+This is a convention supported by some common PDF viewers, not a guarantee across every viewer. If your system has a custom viewer, use the route/parameter published by that viewer. Do not add or subtract one page at display time if ingestion already normalized `pageNumber` as 1-based.
 
-### 6.2. HTML: liên kết tới heading
+### 6.2. HTML: linking to a heading
 
-Nếu trang có anchor ổn định, link có thể có dạng:
+If the page has stable anchors, the link can look like:
 
 ```text
 https://docs.example.org/security/access-control#access-review
 ```
 
-Không tạo fragment từ `sectionPath` bằng cách tự slug hóa nếu HTML nguồn không dùng quy tắc đó. Hãy lấy `id` thực tế từ parser hoặc source catalog. Nếu không có anchor, hiển thị đường dẫn mục bên cạnh URL trang chính.
+Do not generate fragments from `sectionPath` by custom slugification if the source HTML does not follow that rule. Extract the actual `id` from the parser or source catalog. If there is no anchor, display the section path alongside the main page URL.
 
-### 6.3. Mã nguồn: liên kết tới revision và dòng
+### 6.3. Source code: linking to revision and lines
 
-Với code, một đường dẫn tới nhánh `main` có thể thay đổi theo thời gian. Nên lưu commit SHA hoặc revision bất biến cùng `filePath`, `lineStart` và `lineEnd`. Link được tạo theo cấu trúc của repository viewer mà hệ thống sử dụng. Nếu không có viewer hỗ trợ line anchor, hiển thị đường dẫn file và phạm vi dòng dưới dạng text.
+For code, a path pointing to the `main` branch can change over time. Store the commit SHA or immutable revision alongside `filePath`, `lineStart`, and `lineEnd`. Links are built according to the structure of the repository viewer used by the system. If no viewer supports line anchors, display the file path and line range as text.
 
-## 7. CitationLinkFactory và CitationResolver
+## 7. CitationLinkFactory and CitationResolver
 
-Tách việc phân giải metadata khỏi việc tạo URL giúp mỗi loại nguồn có quy tắc riêng và dễ kiểm thử.
+Separating metadata resolution from URL generation allows each source type to have its own rules and makes testing easier.
 
 ```java
 public record SourceLocator(
@@ -201,7 +201,7 @@ public interface CitationLinkFactory {
 }
 ```
 
-Resolver đọc metadata từ những `Document` thực sự đã được chọn làm context, tra cứu catalog và tạo `CitationTarget`:
+The resolver reads metadata from the `Document`s actually selected as context, queries the catalog, and creates `CitationTarget`:
 
 ```java
 public final class CitationResolver {
@@ -268,36 +268,36 @@ public final class CitationResolver {
         );
     }
 
-    // Các hàm chuyển kiểu cần kiểm tra range và kiểu dữ liệu theo schema.
+    // Type conversion helpers must validate ranges and data types against the schema.
 }
 ```
 
-`UserPrincipal`, `SourceAccessPolicy`, `integerValue` và `stringValue` là thành phần do ứng dụng định nghĩa. Ví dụ tập trung vào luồng ánh xạ; implementation thực tế cần xử lý metadata thiếu, số trang không hợp lệ, range dòng sai và lỗi catalog. Nếu nguồn không có locator, resolver có thể trả citation ở cấp tài liệu với locator rỗng, thay vì tự tạo trang hoặc mục.
+`UserPrincipal`, `SourceAccessPolicy`, `integerValue`, and `stringValue` are application-defined components. The example focuses on the mapping flow; a production implementation must handle missing metadata, invalid page numbers, invalid line ranges, and catalog errors. If a source lacks a locator, the resolver can return a document-level citation with an empty locator rather than inventing a page or section.
 
-`SourceAccessPolicy` phải kiểm tra quyền tại thời điểm dựng hoặc mở citation. Citation không phải một quyền truy cập. Việc người dùng nhìn thấy tiêu đề trong câu trả lời không có nghĩa họ được phép mở tài liệu gốc.
+`SourceAccessPolicy` must check permissions when building or opening citations. A citation is not an access grant. Just because a user sees a title in the answer does not mean they are allowed to open the original document.
 
-## 8. Gắn evidence ID vào context để LLM tham chiếu
+## 8. Injecting evidence IDs into context for the LLM to reference
 
-Mô hình nên tham chiếu một mã bằng chứng do ứng dụng tạo, thay vì tự viết tên file hoặc URL. Có thể tạo evidence ID theo request:
+The model should reference an application-generated evidence code rather than writing filenames or URLs itself. Evidence IDs can be generated per request:
 
 ```text
 [E1]
-Quản trị viên phải vô hiệu hóa quyền đăng nhập trong vòng 4 giờ làm việc...
+Administrators must revoke login access within 4 business hours...
 
 [E2]
-Nếu tài khoản thuộc diện legal hold, chỉ khóa khả năng đăng nhập...
+If the account is under legal hold, only disable login capability...
 ```
 
-Prompt có thể yêu cầu model:
+The prompt can instruct the model:
 
 ```text
-Trả lời câu hỏi bằng các bằng chứng được cung cấp.
-Sau mỗi phát biểu có tính dữ kiện, liệt kê mã evidence hỗ trợ, ví dụ [E1].
-Chỉ dùng mã evidence xuất hiện trong context. Nếu không có bằng chứng,
-nói rõ thông tin chưa thể xác minh. Không tạo URL, tiêu đề hoặc số trang.
+Answer the question using the provided evidence.
+After each factual statement, list the supporting evidence code, for example [E1].
+Only use evidence codes that appear in the context. If there is no evidence,
+clearly state that the information cannot be verified. Do not invent URLs, titles, or page numbers.
 ```
 
-Ở phía server, giữ một map request-scoped:
+On the server side, keep a request-scoped map:
 
 ```java
 Map<String, Document> evidenceById = new LinkedHashMap<>();
@@ -308,25 +308,25 @@ for (int i = 0; i < selectedDocuments.size(); i++) {
 }
 ```
 
-Formatter thêm nhãn evidence tương ứng vào context. Sau khi model trả lời, parser lấy các mã như `E1`, `E2`, kiểm tra từng mã có trong `evidenceById` rồi mới gọi `CitationResolver`. Mã không tồn tại phải bị loại hoặc đánh dấu là citation không hợp lệ; không được tra cứu một nguồn chỉ vì model tự nêu tên.
+The formatter adds the corresponding evidence label to the context. After the model responds, the parser extracts codes such as `E1`, `E2`, checks that each code exists in `evidenceById`, and only then calls `CitationResolver`. Non-existent codes must be stripped or flagged as invalid citations; never look up a source simply because the model named it.
 
-`evidenceId` là nhãn theo request. Nếu lưu câu trả lời vào lịch sử hoặc cache, hãy lưu cả snapshot mapping hoặc các `sourceId`, `sourceVersion`, `chunkId` đã xác minh. Không tái sử dụng nhãn `E1` ở một request mới mà không tạo mapping mới.
+`evidenceId` is a per-request label. If saving answers to history or cache, also store a mapping snapshot or the verified `sourceId`, `sourceVersion`, and `chunkId`. Do not reuse label `E1` in a new request without creating a new mapping.
 
-## 9. Dựng citation ở cấp phát biểu
+## 9. Building statement-level citations
 
-Một câu trả lời có thể có nhiều phát biểu và mỗi phát biểu cần bằng chứng khác nhau. Citation ở cuối toàn bộ câu trả lời có thể không cho biết nguồn nào hỗ trợ ý nào.
+An answer may contain multiple statements and each statement may need different evidence. Citations at the very end of the entire answer may fail to show which source supports which point.
 
-Ví dụ cấu trúc đầu ra:
+Example output structure:
 
 ```json
 {
   "claims": [
     {
-      "text": "Quản trị viên phải khóa quyền đăng nhập trong vòng 4 giờ làm việc sau khi HR xác nhận ngày nghỉ việc.",
+      "text": "Administrators must revoke login access within 4 business hours after HR confirms the termination date.",
       "evidenceIds": ["E1"]
     },
     {
-      "text": "Với tài khoản legal hold, dữ liệu phải được giữ nguyên.",
+      "text": "For accounts under legal hold, data must be preserved.",
       "evidenceIds": ["E2"]
     }
   ],
@@ -334,147 +334,147 @@ Ví dụ cấu trúc đầu ra:
 }
 ```
 
-Đây là schema minh họa cho structured output. Ứng dụng cần xác thực JSON, giới hạn số lượng evidence ID và kiểm tra chúng thuộc tập bằng chứng của request. Một claim không có evidence ID hoặc chỉ tham chiếu ID không tồn tại cần được đánh dấu chưa xác minh, yêu cầu sinh lại hoặc không hiển thị như một kết luận có nguồn.
+This is an illustrative schema for structured output. The application must validate the JSON, limit the number of evidence IDs, and verify they belong to the request's evidence set. A claim without an evidence ID or referencing only non-existent IDs should be marked unverified, regenerated, or not displayed as a sourced conclusion.
 
-Không phải mọi câu đều cần citation, ví dụ lời chào hoặc câu nối. Nhưng các phát biểu có số liệu, điều khoản, yêu cầu, thời hạn, kết luận kỹ thuật hoặc khuyến nghị dựa trên tài liệu cần có bằng chứng phù hợp.
+Not every sentence needs a citation, such as greetings or transitional sentences. However, statements containing figures, clauses, requirements, deadlines, technical conclusions, or document-based recommendations need appropriate evidence.
 
-Một evidence ID hợp lệ cũng chưa chứng minh claim đúng. Citation resolver chỉ xác nhận nguồn và locator; bước đánh giá groundedness hoặc kiểm tra claim-evidence cần xác định nội dung thực sự hỗ trợ phát biểu đó.
+Even a valid evidence ID does not prove the claim is true. The citation resolver only confirms the source and locator; a groundedness evaluation or claim-evidence check must determine whether the content actually supports the statement.
 
-## 10. Khử trùng lặp và nhóm citation
+## 10. Deduplicating and grouping citations
 
-Nhiều chunk có thể đến từ cùng một tài liệu. Có thể nhóm chúng dưới một tiêu đề nguồn để giao diện gọn hơn, nhưng không được làm mất locator riêng của từng bằng chứng.
+Multiple chunks can come from the same document. They can be grouped under a single source title to keep the UI clean, without losing each piece of evidence's distinct locator.
 
-Ví dụ:
+Example:
 
 ```text
-Chính sách quản lý quyền truy cập (phiên bản 2026-04)
-- Trang 12, mục 4.2 — hỗ trợ yêu cầu khóa đăng nhập trong 4 giờ. [E1]
-- Trang 13, mục 4.3 — quy định ngoại lệ legal hold. [E2]
+Access Control Policy (version 2026-04)
+- Page 12, section 4.2 — supports the requirement to revoke login within 4 hours. [E1]
+- Page 13, section 4.3 — specifies the legal hold exception. [E2]
 ```
 
-Chỉ gộp citation khi chúng cùng `sourceId`, `sourceVersion` và locator tương đương. Hai chunk ở hai trang khác nhau cần giữ hai vị trí. Hai phiên bản tài liệu khác nhau không được gộp như một nguồn duy nhất nếu nội dung có thể khác nhau.
+Only merge citations when they share the same `sourceId`, `sourceVersion`, and equivalent locator. Two chunks on different pages must retain two separate locations. Two different versions of a document must not be merged as one source if the content may differ.
 
-Khi `DocumentPostProcessor` nén hoặc tạo `Document` mới, cần bảo toàn ID và metadata locator, hoặc cung cấp mapping từ document đầu ra về các chunk nguồn. Nếu một bản nén kết hợp bằng chứng từ nhiều chunk, metadata một `pageNumber` đơn lẻ là không đủ; cần danh sách evidence span và locator tương ứng.
+When `DocumentPostProcessor` compresses or creates new `Document`s, preserve IDs and locator metadata, or provide a mapping from the output document back to the source chunks. If a compressed summary combines evidence from multiple chunks, a single `pageNumber` metadata field is insufficient; a list of evidence spans and corresponding locators is needed.
 
-## 11. Quản lý URL và an toàn liên kết
+## 11. URL management and link safety
 
-URL hiển thị trong citation phải đến từ catalog hoặc link factory do server kiểm soát. Không dùng URL do LLM trả về và không ghép tùy ý chuỗi từ metadata không đáng tin cậy thành liên kết.
+URLs displayed in citations must come from a server-controlled catalog or link factory. Do not use URLs returned by the LLM and do not arbitrarily concatenate strings from untrusted metadata into links.
 
-Các kiểm tra nên có:
+Checks to include:
 
-- Chỉ cho phép scheme được phê duyệt, thường là `https` hoặc route nội bộ tương đối.
-- Với domain ngoài, kiểm tra hostname nằm trong allowlist hoặc registry nguồn được quản trị.
-- Không cho phép `javascript:`, `data:`, `file:` hoặc scheme không dự kiến.
-- Không tạo open redirect từ tham số `sourceId` hoặc `url` do client gửi.
-- Không đưa API key, bearer token hoặc signed URL có thời hạn vào metadata lâu dài.
-- Kiểm tra quyền tại endpoint mở tài liệu; URL citation không được xem là cơ chế phân quyền.
-- Với tài liệu đã bị thu hồi, áp dụng chính sách lịch sử: ẩn citation, hiển thị bản lưu trữ có quyền hoặc báo nguồn không còn khả dụng.
+- Only allow approved schemes, typically `https` or relative internal routes.
+- For external domains, verify the hostname is in an allowlist or governed source registry.
+- Disallow `javascript:`, `data:`, `file:`, or unexpected schemes.
+- Do not create open redirects from client-supplied `sourceId` or `url` parameters.
+- Do not place API keys, bearer tokens, or time-limited signed URLs into long-lived metadata.
+- Check permissions at the document-opening endpoint; a citation URL must not be treated as an authorization mechanism.
+- For revoked documents, apply the history policy: hide the citation, show an authorized archived copy, or report that the source is no longer available.
 
-Nếu cần tạo link PDF `#page=12` hoặc HTML `#section-id`, hãy encode fragment theo quy tắc URL và kiểm thử với viewer thật. Không tự thêm query string hoặc fragment vào URL đã có cấu trúc phức tạp bằng phép nối chuỗi đơn giản; dùng URI builder phù hợp.
+If you need to create a PDF `#page=12` or HTML `#section-id` link, encode the fragment per URL rules and test with the real viewer. Do not append query strings or fragments to URLs with complex structures via simple string concatenation; use a proper URI builder.
 
-## 12. Phiên bản nguồn và tính ổn định của citation
+## 12. Source versioning and citation stability
 
-Citation cần trỏ tới đúng phiên bản đã hỗ trợ câu trả lời. Nếu tài liệu `POL-ACCESS` được cập nhật từ `2026-04` sang `2026-10`, một claim tạo từ bản cũ không nên tự động mở URL “latest” mà không cho người đọc biết phiên bản.
+Citations should point to the exact version that supported the answer. If document `POL-ACCESS` is updated from `2026-04` to `2026-10`, a claim created from the old version should not silently open a "latest" URL without informing the reader of the version.
 
-Nên lưu:
+Store:
 
-- `sourceId` ổn định.
-- `sourceVersion` hoặc revision bất biến.
-- `contentHash` để nhận diện nội dung đã ingest.
-- `chunkId` và locator trong phiên bản đó.
-- Thời điểm ingest và trạng thái hiệu lực nếu nghiệp vụ cần.
+- Stable `sourceId`.
+- Immutable `sourceVersion` or revision.
+- `contentHash` to identify the ingested content.
+- `chunkId` and locator within that version.
+- Ingestion timestamp and effective status if required by the business.
 
-Source catalog nên phân giải cặp `(sourceId, sourceVersion)` về tiêu đề và URI của đúng revision. Nếu nguồn không hỗ trợ URL phiên bản, giao diện cần hiển thị phiên bản và thời điểm truy xuất; không khẳng định liên kết hiện tại chứa chính xác nội dung cũ.
+The source catalog should resolve the `(sourceId, sourceVersion)` pair to the title and URI of that exact revision. If the source does not support versioned URLs, the UI must display the version and retrieval timestamp; do not claim the current link holds the exact old content.
 
-Khi tài liệu bị xóa hoặc quyền truy cập bị thu hồi, citations đã lưu trong lịch sử có thể không còn mở được. Ứng dụng nên có trạng thái như `SOURCE_UNAVAILABLE`, `VERSION_ARCHIVED` hoặc `ACCESS_REVOKED` và xử lý theo chính sách lưu trữ, xóa và kiểm toán.
+When a document is deleted or access is revoked, citations saved in history may no longer be openable. The application should have statuses such as `SOURCE_UNAVAILABLE`, `VERSION_ARCHIVED`, or `ACCESS_REVOKED` and handle them according to retention, deletion, and audit policies.
 
-## 13. Bảo mật và multi-tenant
+## 13. Security and multi-tenancy
 
-Citation là một đường dẫn tới dữ liệu, nên mọi nguyên tắc phân quyền của retrieval cũng áp dụng ở bước dựng và mở citation.
+A citation is a pathway to data, so all retrieval authorization principles also apply when building and opening citations.
 
-- Tạo tập `Document` được phép truy xuất bằng filter tenant/access ở phía server.
-- Chỉ cấp evidence ID cho các tài liệu đã qua kiểm tra quyền.
-- Không đưa `sourceUri` nội bộ hoặc tên tài liệu nhạy cảm vào prompt nếu model không cần.
-- Không chấp nhận citation ID do client tự thêm vào response.
-- Resolver xác minh evidence ID thuộc request hiện tại và document thuộc tenant hiện tại.
-- Kiểm tra quyền lần nữa khi người dùng mở URL hoặc route nội bộ.
-- Tránh ghi URL có token, nội dung tài liệu hoặc thông tin cá nhân vào log.
+- Build the set of retrievable `Document`s using server-side tenant/access filters.
+- Only issue evidence IDs for documents that passed permission checks.
+- Do not put internal `sourceUri` values or sensitive document names into the prompt if the model does not need them.
+- Do not accept citation IDs injected by the client into the response.
+- The resolver verifies that the evidence ID belongs to the current request and the document belongs to the current tenant.
+- Check permissions again when the user opens the URL or internal route.
+- Avoid logging URLs with tokens, document contents, or personal information.
 
-Không nên trả về “tài liệu X tồn tại nhưng bạn không được quyền xem” nếu điều đó làm lộ thông tin. Trong trường hợp nguồn bị chặn, câu trả lời có thể nói rằng không có tài liệu phù hợp trong phạm vi truy cập hiện tại.
+Do not return "document X exists but you are not allowed to view it" if doing so leaks information. When sources are restricted, the answer can state that no matching documents are available within the current access scope.
 
-## 14. Kiểm thử ánh xạ citation
+## 14. Testing citation mapping
 
-Kiểm thử nên đi từ metadata ingest tới URL cuối cùng. Một bộ fixture có thể gồm PDF, HTML và code:
+Tests should span from ingestion metadata to the final URL. A fixture suite can include PDF, HTML, and code:
 
-| Evidence | Source | Locator kỳ vọng | Kết quả citation |
+| Evidence | Source | Expected locator | Citation result |
 |---|---|---|---|
-| `E1` | `POL-ACCESS@2026-04` | PDF trang 12, mục 4.2 | Title + URL trang 12 + mục 4.2 |
-| `E2` | `RUNBOOK@v3` | HTML heading `restart-service` | Title + URL có fragment |
-| `E3` | `APP-SOURCE@commit-a1b2` | `src/AuthService.java`, dòng 80–96 | Repository link đúng commit và dòng |
+| `E1` | `POL-ACCESS@2026-04` | PDF page 12, section 4.2 | Title + page 12 URL + section 4.2 |
+| `E2` | `RUNBOOK@v3` | HTML heading `restart-service` | Title + URL with fragment |
+| `E3` | `APP-SOURCE@commit-a1b2` | `src/AuthService.java`, lines 80–96 | Repository link to exact commit and lines |
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-1. `sourceId` hoặc `sourceVersion` thiếu thì resolver không tạo citation giả.
-2. Catalog không có phiên bản nguồn thì trả trạng thái không khả dụng.
-3. `pageNumber` bằng 0, âm hoặc sai kiểu bị từ chối/đánh dấu lỗi.
-4. `lineStart` lớn hơn `lineEnd` bị từ chối.
-5. HTML anchor không tồn tại không được tự tạo fragment.
-6. URL có scheme hoặc hostname ngoài chính sách bị chặn.
-7. Evidence ID do LLM tạo nhưng không có trong map request bị loại.
-8. Evidence ID hợp lệ nhưng source thuộc tenant khác không được resolve.
-9. Hai chunk cùng source nhưng khác trang vẫn giữ locator riêng.
-10. Citation của phiên bản cũ không bị ánh xạ sang nội dung mới nhất một cách âm thầm.
-11. Nén context vẫn giữ mapping về chunk và locator gốc.
-12. Người dùng bị thu hồi quyền không mở được citation cũ nếu policy yêu cầu kiểm tra quyền hiện tại.
+1. Missing `sourceId` or `sourceVersion` causes the resolver not to fabricate a citation.
+2. Source version missing from catalog returns an unavailable status.
+3. `pageNumber` equal to 0, negative, or wrong type is rejected/flagged as an error.
+4. `lineStart` greater than `lineEnd` is rejected.
+5. Non-existent HTML anchor does not get a fabricated fragment.
+6. URLs with out-of-policy schemes or hostnames are blocked.
+7. LLM-generated evidence IDs absent from the request map are dropped.
+8. Valid evidence IDs whose source belongs to another tenant are not resolved.
+9. Two chunks from the same source on different pages preserve separate locators.
+10. Citations of an old version are not silently mapped to the latest content.
+11. Context compression preserves mappings to original chunks and locators.
+12. Users with revoked access cannot open old citations if policy requires current permission checks.
 
-## 15. Quan sát và vận hành
+## 15. Observability and operations
 
-Theo dõi chất lượng citation giúp phát hiện lỗi ingestion, metadata và generation:
+Monitoring citation quality helps detect ingestion, metadata, and generation bugs:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `rag_citation_rate` | Tỷ lệ claim cần nguồn có ít nhất một citation |
-| `rag_valid_evidence_id_rate` | Tỷ lệ evidence ID trong output tồn tại trong map request |
-| `rag_citation_resolution_success` | Tỷ lệ source/version được catalog phân giải thành công |
-| `rag_locator_coverage` | Tỷ lệ citation có locator trang/mục/dòng khi nguồn hỗ trợ |
-| `rag_broken_link_rate` | Tỷ lệ link không mở được hoặc viewer không định vị đúng |
-| `rag_access_denied_citation` | Số lần citation bị từ chối do quyền |
-| `rag_stale_source_rate` | Tỷ lệ citation trỏ tới version hết hiệu lực |
-| `rag_citation_groundedness` | Tỷ lệ claim thực sự được bằng chứng hỗ trợ theo đánh giá |
+| `rag_citation_rate` | Proportion of claims needing sources that have at least one citation |
+| `rag_valid_evidence_id_rate` | Proportion of evidence IDs in output present in the request map |
+| `rag_citation_resolution_success` | Proportion of source/version pairs successfully resolved by the catalog |
+| `rag_locator_coverage` | Proportion of citations having page/section/line locators when supported by the source |
+| `rag_broken_link_rate` | Proportion of links that fail to open or where the viewer fails to locate the position |
+| `rag_access_denied_citation` | Count of citations denied due to permissions |
+| `rag_stale_source_rate` | Proportion of citations pointing to expired versions |
+| `rag_citation_groundedness` | Proportion of claims actually supported by evidence according to evaluation |
 
-Log nên chứa correlation ID, evidence ID, source ID/version, chunk ID và mã lỗi resolver. Tránh ghi toàn bộ nội dung, signed URL hoặc token. Khi điều tra citation sai, có thể dùng content hash và locator để đối chiếu với bản tài liệu đã ingest.
+Logs should contain correlation ID, evidence ID, source ID/version, chunk ID, and resolver error codes. Avoid logging full contents, signed URLs, or tokens. When investigating wrong citations, use content hashes and locators to cross-check against the ingested document copy.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common pitfalls and remedies
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remedy |
 |---|---|---|
-| Citation chỉ có tên file | Ingestion không lưu source registry hoặc locator | Bổ sung source ID/version và page/section metadata |
-| Link mở đúng tài liệu nhưng sai trang | Quy ước page index 0/1 không thống nhất | Chuẩn hóa trang hiển thị từ ingestion và test viewer |
-| Citation trỏ tới bản mới thay vì bản đã truy xuất | Chỉ lưu source ID, không lưu version | Phân giải theo `(sourceId, sourceVersion)` |
-| LLM tạo URL không tồn tại | Dùng URL từ output model | Chỉ render URL từ catalog/link factory |
-| Citation không khớp claim | Model tham chiếu evidence ID sai hoặc evidence không hỗ trợ claim | Validate ID và đánh giá claim-evidence |
-| Citation sau nén không còn locator | Post-processor bỏ metadata hoặc gộp nhiều chunk | Bảo toàn evidence map và locator gốc |
-| Một nguồn bị liệt kê nhiều lần | Nhiều chunk cùng source | Nhóm theo source/version nhưng giữ từng locator |
-| Người dùng mở được link của tenant khác | Endpoint citation không kiểm tra quyền | Kiểm tra authorization khi resolve và khi mở |
-| Link PDF/HTML không nhảy tới vị trí | Viewer không hỗ trợ fragment hoặc anchor không ổn định | Dùng viewer route được hỗ trợ, hoặc hiển thị locator dạng text |
+| Citation only shows filename | Ingestion did not store source registry or locator | Add source ID/version and page/section metadata |
+| Link opens right document but wrong page | Inconsistent 0/1 page indexing convention | Normalize display pages at ingestion and test viewer |
+| Citation points to new version instead of retrieved one | Storing only source ID, not version | Resolve by `(sourceId, sourceVersion)` |
+| LLM generates non-existent URL | Using URL from model output | Render URLs only from catalog/link factory |
+| Citation does not match claim | Model referenced wrong evidence ID or evidence does not support claim | Validate IDs and evaluate claim-evidence alignment |
+| Citation after compression lacks locator | Post-processor dropped metadata or merged chunks | Preserve evidence map and original locators |
+| One source listed multiple times | Multiple chunks from the same source | Group by source/version while keeping each locator |
+| User can open another tenant's link | Citation endpoint lacks permission checks | Check authorization when resolving and opening |
+| PDF/HTML link does not jump to position | Viewer lacks fragment support or anchor is unstable | Use a supported viewer route, or display locator as text |
 
-## 17. Quy trình triển khai đề xuất
+## 17. Recommended implementation workflow
 
-1. Xác định loại nguồn và locator có thể trích xuất ngay từ ingestion.
-2. Chuẩn hóa metadata `sourceId`, `sourceVersion`, `chunkId`, locator và access scope.
-3. Duy trì source catalog có tiêu đề và URI chuẩn theo từng phiên bản.
-4. Giữ metadata khi lưu `Document`, truy xuất, rerank, join và nén context.
-5. Tạo evidence ID theo request cho đúng tập chunk được đưa vào prompt.
-6. Yêu cầu LLM tham chiếu evidence ID; không yêu cầu tự tạo URL hoặc số trang.
-7. Parse và xác minh evidence ID trước khi dựng citation.
-8. Dùng citation resolver và link factory để ánh xạ nguồn sang title, URL, page, section hoặc line range.
-9. Kiểm tra URL, version, tenant và quyền truy cập ở thời điểm hiển thị/mở.
-10. Giữ mapping claim-to-evidence để đánh giá groundedness và xử lý khiếu nại.
-11. Theo dõi locator coverage, link health, stale source và citation correctness.
+1. Identify source types and extractable locators right at ingestion.
+2. Normalize `sourceId`, `sourceVersion`, `chunkId`, locator, and access scope metadata.
+3. Maintain a source catalog with canonical titles and URIs per version.
+4. Preserve metadata when storing `Document`s, retrieving, reranking, joining, and compressing context.
+5. Create per-request evidence IDs for the exact set of chunks placed into the prompt.
+6. Instruct the LLM to reference evidence IDs; do not ask it to invent URLs or page numbers.
+7. Parse and verify evidence IDs before building citations.
+8. Use a citation resolver and link factory to map sources to title, URL, page, section, or line range.
+9. Validate URLs, versions, tenants, and access permissions at display/open time.
+10. Keep claim-to-evidence mappings to evaluate groundedness and handle disputes.
+11. Monitor locator coverage, link health, stale sources, and citation correctness.
 
-Ánh xạ mã nguồn về tiêu đề, URL, trang hoặc mục là một phần của thiết kế dữ liệu RAG, không phải thao tác trang trí ở giao diện. Khi ingestion lưu locator chính xác, source catalog quản lý URL và phiên bản, còn server xác minh evidence ID trước khi render, người dùng có thể kiểm tra từng phát biểu trong câu trả lời tới đúng tài liệu và vị trí. Cách làm này tăng khả năng kiểm chứng, hỗ trợ kiểm toán và giảm nguy cơ citation bịa hoặc dẫn sai nguồn.
+Mapping source codes to titles, URLs, pages, or sections is part of RAG data design, not a cosmetic UI step. When ingestion saves accurate locators, the source catalog manages URLs and versions, and the server verifies evidence IDs before rendering, users can inspect every statement in an answer back to the exact document and position. This approach improves verifiability, supports auditing, and reduces the risk of fabricated or misattributed citations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Document and Metadata](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)

@@ -1,25 +1,25 @@
-# Batch export và backpressure
+# Batch Export and Backpressure
 
-> **Chương:** Hiệu năng  
-> **Bối cảnh:** Spring Modulith Documentation & Observability — tối ưu đường xuất telemetry của module spans, traces, logs và metrics bằng batching, queue có giới hạn, retry và chính sách backpressure phù hợp.
+> **Chapter:** Performance  
+> **Context:** Spring Modulith Documentation & Observability — optimizing the telemetry export path for module spans, traces, logs, and metrics using batching, bounded queues, retries, and appropriate backpressure policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng từ module entry observation của Spring Modulith đến trace backend.
-2. Giải thích vì sao exporter gom span thành batch và gửi bất đồng bộ.
-3. Phân biệt batch size, schedule delay, queue size và export timeout.
-4. Cấu hình OpenTelemetry BatchSpanProcessor trong Spring Boot.
-5. Ước lượng thời gian queue bị đầy khi tốc độ tạo span vượt tốc độ export.
-6. Nhận biết lúc nào telemetry bị drop, retry hoặc export chậm.
-7. Thiết kế backpressure để bảo vệ application thread và giới hạn bộ nhớ.
-8. Tách backpressure của telemetry khỏi cơ chế giao nhận domain event của Spring Modulith.
-9. Kiểm tra shutdown/flush, theo dõi exporter health và điều chỉnh cấu hình dựa trên số liệu.
+1. Describe the flow from a Spring Modulith module entry observation to the trace backend.
+2. Explain why the exporter batches spans and sends them asynchronously.
+3. Distinguish batch size, schedule delay, queue size, and export timeout.
+4. Configure OpenTelemetry BatchSpanProcessor in Spring Boot.
+5. Estimate the time until a queue fills when the span creation rate exceeds the export rate.
+6. Recognize when telemetry is being dropped, retried, or exported slowly.
+7. Design backpressure to protect application threads and bound memory usage.
+8. Separate telemetry backpressure from Spring Modulith domain event delivery mechanics.
+9. Verify shutdown/flush, monitor exporter health, and tune configuration based on measurements.
 
-## 2. Batch export giải quyết vấn đề gì?
+## 2. What Problem Does Batch Export Solve?
 
-Spring Modulith có thể tạo span khi một Spring component thuộc API của application module được gọi. Một request đặt hàng có thể tạo nhiều module entry spans:
+Spring Modulith can create spans when a Spring component belonging to an application module's API is called. An order placement request can generate multiple module entry spans:
 
 ~~~mermaid
 flowchart LR
@@ -39,43 +39,43 @@ flowchart LR
     Collector --> Backend["Trace backend"]
 ~~~
 
-Nếu gửi từng span ngay khi kết thúc, ứng dụng phải thực hiện rất nhiều lần gửi nhỏ. Mỗi lần gửi có chi phí kết nối, serialization, network round trip và xử lý phía collector.
+Sending each span immediately when it ends would force the application to perform many tiny transmissions. Each transmission incurs connection, serialization, network round-trip, and collector-side processing costs.
 
-Batch export gom nhiều span vào một request:
+Batch export groups multiple spans into a single request:
 
-- Giảm số lần gọi exporter và network round trip.
-- Tận dụng payload lớn hơn nhưng vẫn nằm trong giới hạn request.
-- Tách công việc export khỏi luồng đang xử lý nghiệp vụ.
-- Cho phép điều chỉnh giữa độ trễ hiển thị trace, throughput và mức dùng bộ nhớ.
+- Reduces exporter calls and network round trips.
+- Leverages larger payloads while staying within request limits.
+- Decouples export work from business processing threads.
+- Allows tuning between trace visibility delay, throughput, and memory usage.
 
-Batch export không làm mất chi phí tạo span, ghi attribute hay kết thúc observation. Nó chủ yếu tối ưu giai đoạn chuyển telemetry ra khỏi tiến trình.
+Batch export does not eliminate the cost of creating spans, recording attributes, or ending observations. It mainly optimizes the stage of shipping telemetry out of the process.
 
-## 3. Phân biệt ba pipeline telemetry
+## 3. Distinguishing the Three Telemetry Pipelines
 
-Một ứng dụng có thể xuất traces, logs và metrics qua các pipeline khác nhau:
+An application can export traces, logs, and metrics through separate pipelines:
 
-| Tín hiệu | Thành phần batch/export thường gặp | Dữ liệu |
+| Signal | Common Batch/Export Components | Data |
 | --- | --- | --- |
-| Traces | BatchSpanProcessor + SpanExporter | Span của HTTP request, module invocation và client call |
-| Logs | BatchLogRecordProcessor + LogRecordExporter | Log record có trace/span correlation |
-| Metrics | MeterReader/PeriodicMetricReader + MetricExporter | Counter, Timer, histogram và gauge |
+| Traces | BatchSpanProcessor + SpanExporter | Spans for HTTP requests, module invocations, and client calls |
+| Logs | BatchLogRecordProcessor + LogRecordExporter | Log records with trace/span correlation |
+| Metrics | MeterReader/PeriodicMetricReader + MetricExporter | Counters, Timers, histograms, and gauges |
 
-Các pipeline có queue, lịch export và timeout riêng. Không giả định một cấu hình queue của traces sẽ tự áp dụng cho logs hoặc metrics.
+Each pipeline has its own queue, export schedule, and timeout. Do not assume a queue setting for traces automatically applies to logs or metrics.
 
-Trong bài này, ví dụ tập trung vào traces của Spring Modulith. Phần logs đề cập riêng ở mục 10. Metrics thường được scrape qua Prometheus hoặc export theo chu kỳ; nó không đi qua BatchSpanProcessor.
+In this lesson, examples focus on Spring Modulith traces. Logs are addressed separately in section 10. Metrics are typically scraped via Prometheus or exported periodically; they do not pass through BatchSpanProcessor.
 
-## 4. Spring Modulith tạo telemetry ở đâu?
+## 4. Where Does Spring Modulith Create Telemetry?
 
-Spring Modulith observability có thể instrument các Spring component thuộc API của application module và tạo Micrometer spans cho module entry. Các span mang metadata như:
+Spring Modulith observability can instrument Spring components belonging to an application module's API and create Micrometer spans for module entries. These spans carry metadata such as:
 
-- `module.identifier`: định danh kỹ thuật của module.
-- `module.name`: tên hiển thị.
-- `module.invocation-type`: `bean` hoặc `event listener`.
-- `module.method`: method được thực thi.
+- `module.identifier`: technical identifier of the module.
+- `module.name`: display name.
+- `module.invocation-type`: `bean` or `event listener`.
+- `module.method`: executed method.
 
-`spring-modulith-starter-insight` cung cấp Actuator và observability support. Để export traces tới backend, ứng dụng vẫn cần tracer/exporter infrastructure phù hợp theo Spring Boot version.
+`spring-modulith-starter-insight` provides Actuator and observability support. To export traces to a backend, the application still needs appropriate tracer/exporter infrastructure matching your Spring Boot version.
 
-Một trace có thể bao gồm:
+A trace may look like:
 
 ~~~text
 HTTP POST /orders
@@ -85,74 +85,74 @@ HTTP POST /orders
     └── notifications.onOrderPlaced
 ~~~
 
-Đây là tên operation minh họa. Mỗi module entry span được kết thúc sẽ trở thành dữ liệu đầu vào cho tracing pipeline nếu span được sampler giữ lại.
+These are illustrative operation names. Each finished module entry span enters the tracing pipeline if retained by the sampler.
 
-### 4.1. Sampling và batching là hai bước khác nhau
+### 4.1. Sampling and Batching Are Two Distinct Steps
 
-Sampling quyết định trace/span nào được ghi nhận hoặc export. Batching quyết định cách gom các span đã được chọn để gửi đi.
+Sampling decides which traces/spans are recorded or exported. Batching decides how selected spans are grouped for transmission.
 
-- Giảm sampling làm giảm số span đi vào queue.
-- Tăng batch size làm tăng số span trong mỗi lần export.
-- Tăng queue size giúp hấp thụ burst trong thời gian ngắn.
-- Tăng schedule delay có thể gom batch lớn hơn nhưng làm trace xuất hiện muộn hơn.
+- Lowering sampling reduces the number of spans entering the queue.
+- Increasing batch size increases the number of spans per export call.
+- Increasing queue size helps absorb short bursts.
+- Increasing schedule delay can assemble larger batches, but makes traces appear later.
 
-Batching không thay thế sampling. Nếu lượng span đầu vào vượt năng lực export trong thời gian dài, chỉ tăng batch size hoặc queue size sẽ trì hoãn lúc queue đầy.
+Batching does not replace sampling. If incoming span volume exceeds export capacity over a sustained period, merely increasing batch size or queue size only delays when the queue fills.
 
-## 5. BatchSpanProcessor hoạt động như thế nào?
+## 5. How Does BatchSpanProcessor Work?
 
-`BatchSpanProcessor` nhận span khi span kết thúc, đưa span vào queue có giới hạn và dùng worker riêng để export batch.
+`BatchSpanProcessor` receives spans as they end, inserts them into a bounded queue, and uses a dedicated worker to export batches.
 
 ~~~mermaid
 flowchart TD
-    End["Span ended"] --> Sample{"Span được sample?"}
-    Sample -- "Không" --> Discard["Không đưa vào export queue"]
-    Sample -- "Có" --> Offer["Thêm span vào bounded queue"]
-    Offer --> Full{"Queue đầy?"}
-    Full -- "Có" --> Drop["Drop span và tăng dropped counter"]
-    Full -- "Không" --> Trigger{"Đủ batch size hoặc hết schedule delay?"}
-    Trigger -- "Chưa" --> Offer
-    Trigger -- "Rồi" --> Export["Worker lấy batch và gọi exporter"]
-    Export --> Result{"Export thành công?"}
-    Result -- "Có" --> Continue["Tiếp tục nhận span"]
-    Result -- "Không" --> Retry["Exporter xử lý retry/timeout theo policy"]
+    End["Span ended"] --> Sample{"Is span sampled?"}
+    Sample -- "No" --> Discard["Do not enqueue for export"]
+    Sample -- "Yes" --> Offer["Add span to bounded queue"]
+    Offer --> Full{"Queue full?"}
+    Full -- "Yes" --> Drop["Drop span and increment dropped counter"]
+    Full -- "No" --> Trigger{"Batch size reached or schedule delay elapsed?"}
+    Trigger -- "Not yet" --> Offer
+    Trigger -- "Yes" --> Export["Worker takes batch and invokes exporter"]
+    Export --> Result{"Export succeeded?"}
+    Result -- "Yes" --> Continue["Continue accepting spans"]
+    Result -- "No" --> Retry["Exporter handles retry/timeout per policy"]
     Retry --> Continue
 ~~~
 
-Với OpenTelemetry Java BatchSpanProcessor:
+In the OpenTelemetry Java BatchSpanProcessor:
 
-- Queue có kích thước tối đa.
-- Span mới được thêm vào queue bằng thao tác không chờ.
-- Nếu queue đã đầy, span mới bị drop.
-- Worker lấy span theo batch và export tuần tự; các lệnh export không được gọi đồng thời từ processor.
-- Batch có thể được gửi khi đủ số span, hết schedule delay hoặc có yêu cầu force flush.
+- The queue has a maximum capacity.
+- New spans are offered to the queue via a non-blocking operation.
+- If the queue is already full, the new span is dropped.
+- A worker drains spans in batches and exports sequentially; export calls are not invoked concurrently by the processor.
+- A batch is dispatched when the batch size is reached, the schedule delay elapses, or a force flush is requested.
 
-Điều này bảo vệ application thread khỏi việc chờ network cho từng span. Đổi lại, khi exporter chậm hơn tốc độ tạo span đủ lâu, telemetry sẽ bị drop thay vì làm request nghiệp vụ bị block.
+This protects application threads from waiting on network I/O for individual spans. In return, when the exporter stays slower than span creation for long enough, telemetry is dropped rather than blocking business requests.
 
-## 6. Bốn tham số điều khiển batch
+## 6. Four Parameters Controlling Batching
 
-Spring Boot 4.2 cung cấp các property OpenTelemetry tracing export sau:
+Spring Boot 4.2 provides the following OpenTelemetry tracing export properties:
 
-| Property | Default | Ý nghĩa |
+| Property | Default | Meaning |
 | --- | ---: | --- |
-| `management.opentelemetry.tracing.export.max-queue-size` | 2048 | Số span tối đa được giữ trong queue trước khi span mới bị drop |
-| `management.opentelemetry.tracing.export.max-batch-size` | 512 | Số span tối đa trong một batch export |
-| `management.opentelemetry.tracing.export.schedule-delay` | 5s | Khoảng delay giữa các lần export theo lịch |
-| `management.opentelemetry.tracing.export.timeout` | 30s | Thời gian tối đa cho một lần export trước khi bị hủy |
+| `management.opentelemetry.tracing.export.max-queue-size` | 2048 | Maximum spans held in the queue before new spans are dropped |
+| `management.opentelemetry.tracing.export.max-batch-size` | 512 | Maximum spans in a single export batch |
+| `management.opentelemetry.tracing.export.schedule-delay` | 5s | Delay interval between scheduled exports |
+| `management.opentelemetry.tracing.export.timeout` | 30s | Maximum time for a single export before cancellation |
 
-`max-batch-size` phải nhỏ hơn hoặc bằng `max-queue-size`.
+`max-batch-size` must be less than or equal to `max-queue-size`.
 
-Ý nghĩa vận hành:
+Operational implications:
 
-- **Queue size** quyết định burst có thể hấp thụ trước khi drop.
-- **Batch size** quyết định lượng span tối đa gửi trong một request.
-- **Schedule delay** ảnh hưởng độ trễ xuất trace khi batch chưa đầy.
-- **Export timeout** giới hạn thời gian worker chờ một lần export.
+- **Queue size** determines how much burst can be absorbed before drops occur.
+- **Batch size** determines the maximum spans sent in one request.
+- **Schedule delay** affects trace export latency when batches are not yet full.
+- **Export timeout** bounds how long the worker waits for a single export.
 
-Giá trị mặc định là điểm bắt đầu, không phải cấu hình tối ưu cho mọi service.
+Default values are a starting point, not the optimal configuration for every service.
 
-## 7. Cấu hình OTLP batch export trong Spring Boot
+## 7. Configuring OTLP Batch Export in Spring Boot
 
-Với Spring Boot 4.2 và OpenTelemetry OTLP, dependency tracing được tài liệu Spring Boot hướng dẫn là:
+With Spring Boot 4.2 and OpenTelemetry OTLP, the tracing dependencies documented by Spring Boot are:
 
 ~~~groovy
 dependencies {
@@ -162,9 +162,9 @@ dependencies {
 }
 ~~~
 
-Các version cần được quản lý bởi Spring Boot/Spring Modulith BOM tương thích của dự án. Nếu dùng Spring Boot 3.x, dependency và property namespace có thể khác; không sao chép nguyên cấu hình 4.2 sang version cũ.
+Versions should be managed by your project's compatible Spring Boot/Spring Modulith BOM. If using Spring Boot 3.x, dependencies and property namespaces may differ; do not copy a 4.2 configuration verbatim onto older versions.
 
-Ví dụ profile production-like:
+Example production-like profile:
 
 ~~~yaml
 management:
@@ -184,9 +184,9 @@ management:
           timeout: 10s
 ~~~
 
-Đây là cấu hình ví dụ để minh họa cách tách queue/batch settings khỏi OTLP transport settings. Endpoint, timeout và queue size phải được chọn theo collector, network, request volume và latency budget của service.
+This example illustrates separating queue/batch settings from OTLP transport settings. Endpoints, timeouts, and queue sizes must be chosen according to your collector, network, request volume, and service latency budget.
 
-Spring Boot 4.2 cũng ánh xạ các biến OpenTelemetry chuẩn:
+Spring Boot 4.2 also maps standard OpenTelemetry environment variables:
 
 | Environment variable | Spring Boot property |
 | --- | --- |
@@ -195,144 +195,144 @@ Spring Boot 4.2 cũng ánh xạ các biến OpenTelemetry chuẩn:
 | `OTEL_BSP_MAX_QUEUE_SIZE` | `management.opentelemetry.tracing.export.max-queue-size` |
 | `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` | `management.opentelemetry.tracing.export.max-batch-size` |
 
-Khi dùng environment variables, ghi lại nguồn override trong deployment documentation để người vận hành biết giá trị nào đang thắng.
+When using environment variables, document the override source in deployment docs so operators know which setting takes precedence.
 
-## 8. Ước lượng queue size theo tải thực tế
+## 8. Sizing the Queue for Real Load
 
-Queue size cần đủ lớn để hấp thụ burst ngắn, nhưng không nên tăng vô hạn. Một cách ước lượng ban đầu là so sánh tốc độ tạo span với tốc độ export:
+Queue size should be large enough to absorb short bursts, yet must not grow unboundedly. An initial sizing method compares span arrival rate to export rate:
 
-- λ (lambda): số span mới đi vào queue mỗi giây.
-- μ (mu): số span được export thành công mỗi giây.
-- Q: số slot còn trống trong queue.
+- λ (lambda): new spans entering the queue per second.
+- μ (mu): spans successfully exported per second.
+- Q: available slots in the queue.
 
-Khi λ lớn hơn μ trong một khoảng thời gian, queue tăng xấp xỉ theo chênh lệch:
+When λ exceeds μ over a period, the queue grows roughly at the difference:
 
 ~~~text
 queue growth ≈ λ - μ
 time to fill ≈ available queue slots / (λ - μ)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Incoming spans (λ) = 1.200 spans/second
+Incoming spans (λ) = 1,200 spans/second
 Export capacity (μ) =   900 spans/second
-Queue capacity        = 2.048 spans
+Queue capacity        = 2,048 spans
 
-Time to fill ≈ 2.048 / (1.200 - 900)
-             ≈ 6,8 seconds
+Time to fill ≈ 2,048 / (1,200 - 900)
+             ≈ 6.8 seconds
 ~~~
 
-Đây là mô hình gần đúng khi tốc độ tương đối ổn định và queue ban đầu còn trống. Trong thực tế, span size, export batch, retry, scheduling và collector load làm tốc độ thay đổi.
+This is an approximate model assuming relatively steady rates and an initially empty queue. In practice, span size, batch exports, retries, scheduling, and collector load cause rates to fluctuate.
 
-Nếu μ lớn hơn λ trong thời gian đủ dài, worker có thể xử lý hết backlog. Nếu λ luôn lớn hơn μ, mọi queue hữu hạn cuối cùng đều đầy.
+If μ exceeds λ long enough, the worker can drain the backlog. If λ consistently exceeds μ, any finite queue will eventually fill.
 
-### 8.1. Ước lượng bộ nhớ
+### 8.1. Memory Estimation
 
-Queue giữ span objects trước khi serialize. Bộ nhớ phụ thuộc số attribute, event, link, stack trace và cấu trúc object; không thể suy ra chính xác chỉ từ số span.
+The queue holds span objects prior to serialization. Memory depends on attributes, events, links, stack traces, and object structure; it cannot be deduced accurately from span count alone.
 
-Ước lượng sơ bộ:
+Rough estimate:
 
 ~~~text
 Queue memory ≈ maxQueueSize × average in-memory span size
 ~~~
 
-Ví dụ nếu mỗi span chiếm trung bình 2 KiB trong heap và queue giữ 4.096 span:
+For example, if each span averages 2 KiB on the heap and the queue holds 4,096 spans:
 
 ~~~text
-4.096 × 2 KiB ≈ 8 MiB
+4,096 × 2 KiB ≈ 8 MiB
 ~~~
 
-Con số này chỉ minh họa, chưa gồm batch đang export, object overhead, exporter buffers, serialization buffers và các queue khác. Hãy đo heap trong load test với số attribute/event gần production.
+This figure is illustrative only, excluding in-flight export batches, object overhead, exporter buffers, serialization buffers, and other queues. Measure heap in a load test with production-like attribute/event counts.
 
-### 8.2. Batch size và schedule delay ảnh hưởng latency ra sao?
+### 8.2. How Do Batch Size and Schedule Delay Affect Latency?
 
-Một batch có thể được export khi đạt batch size hoặc khi hết schedule delay. Do đó:
+A batch is exported either when reaching batch size or when schedule delay expires. Therefore:
 
-- Batch size lớn tăng hiệu quả network khi có traffic cao.
-- Batch size nhỏ giúp batch được gửi sớm hơn khi tải thấp, nhưng có thể tạo nhiều request hơn.
-- Schedule delay ngắn giảm thời gian chờ trace ở queue.
-- Schedule delay dài có thể gom batch lớn hơn trong tải thấp, nhưng trace xuất hiện muộn hơn.
+- Larger batch sizes improve network efficiency under high traffic.
+- Smaller batch sizes dispatch batches sooner under low load, at the cost of more requests.
+- Shorter schedule delays reduce how long traces wait in the queue.
+- Longer schedule delays can assemble larger batches under low load, but delay trace visibility.
 
-Nếu collector xử lý tốt nhưng trace chỉ xuất hiện sau vài giây, kiểm tra schedule delay và thời gian export trước khi tăng queue.
+If the collector is healthy yet traces only appear after several seconds, check schedule delay and export duration before enlarging the queue.
 
-## 9. Retry, timeout và lỗi collector
+## 9. Retries, Timeouts, and Collector Errors
 
-Exporter có thể gặp lỗi tạm thời:
+Exporters can encounter transient errors:
 
-- Collector restart hoặc rolling upgrade.
-- Network timeout, DNS hoặc connection reset.
-- Collector trả HTTP 429, 502, 503 hoặc 504.
-- Backend phía sau collector bị quá tải.
+- Collector restarts or rolling upgrades.
+- Network timeouts, DNS failures, or connection resets.
+- Collector returning HTTP 429, 502, 503, or 504.
+- Backend behind the collector overloaded.
 
-OTLP specification yêu cầu retry cho transient errors bằng exponential backoff có jitter. Tổng thời gian các lần thử và khoảng chờ retry phải nằm trong export timeout; timeout tổng không được reset sau mỗi request attempt.
+The OTLP specification requires retrying transient errors using exponential backoff with jitter. Total attempt time plus retry backoff waits must fit within the export timeout; the overall timeout must not reset after each request attempt.
 
-Một số nguyên tắc:
+Key principles:
 
-1. Retry chỉ có ích khi lỗi có khả năng hồi phục.
-2. Backoff và jitter tránh nhiều instance retry cùng lúc tạo thêm một đợt tải.
-3. Export timeout phải đủ cho request và retry budget, nhưng không quá dài đến mức worker bị giữ quá lâu.
-4. Lỗi dữ liệu không hợp lệ hoặc lỗi xác thực thường không tự hồi phục bằng retry liên tục.
-5. Khi export thất bại, kiểm tra processor/exporter metrics và log để biết batch có được retry hay đã thất bại.
+1. Retrying only helps when the failure is recoverable.
+2. Backoff and jitter prevent multiple instances from retrying simultaneously and creating another load spike.
+3. Export timeout must cover the request and retry budget without tying up the worker too long.
+4. Invalid data or authentication errors generally do not recover through repeated retries.
+5. When exports fail, inspect processor/exporter metrics and logs to see whether batches are being retried or dropped.
 
-Với OTLP/HTTP, các status 429, 502, 503 và 504 có thể retry theo specification. Nếu server trả Retry-After, client nên tôn trọng thời gian đó. Với OTLP/gRPC, retry phụ thuộc status code và thông tin recovery như RetryInfo.
+With OTLP/HTTP, statuses 429, 502, 503, and 504 are retryable per specification. If the server returns `Retry-After`, the client should honor that delay. With OTLP/gRPC, retries depend on status codes and recovery details such as `RetryInfo`.
 
-### 9.1. Partial success không giống transient failure
+### 9.1. Partial Success Is Not a Transient Failure
 
-OTLP có thể trả response partial_success để báo một phần telemetry bị từ chối. Theo specification, client không được retry request khi nhận partial success response có trường partial_success được điền.
+OTLP can return a `partial_success` response indicating part of the telemetry was rejected. Per specification, the client must not retry a request upon receiving a partial success response with the `partial_success` field populated.
 
-Vì vậy, nếu exporter/backend báo rejected spans hoặc attributes, hãy xử lý nguyên nhân dữ liệu/giới hạn ở server. Retry cùng batch không giải quyết được phần dữ liệu đã bị từ chối.
+Therefore, if the exporter/backend reports rejected spans or attributes, fix the underlying data or server limit issue. Retrying the same batch will not resolve rejected data.
 
-## 10. Batch export cho logs và metrics
+## 10. Batch Export for Logs and Metrics
 
 ### 10.1. Logs
 
-Nếu bật OpenTelemetry log export trong Spring Boot 4.2, pipeline log có cấu hình riêng:
+When OpenTelemetry log export is enabled in Spring Boot 4.2, the log pipeline has its own settings:
 
-| Property | Default | Ý nghĩa |
+| Property | Default | Meaning |
 | --- | ---: | --- |
-| management.opentelemetry.logging.export.max-queue-size | 2048 | Số log record tối đa giữ trong queue |
-| management.opentelemetry.logging.export.max-batch-size | 512 | Số record tối đa trong một batch |
-| management.opentelemetry.logging.export.schedule-delay | 1s | Delay giữa các lần export theo lịch |
-| management.opentelemetry.logging.export.timeout | 30s | Thời gian tối đa cho export |
+| management.opentelemetry.logging.export.max-queue-size | 2048 | Maximum log records held in the queue |
+| management.opentelemetry.logging.export.max-batch-size | 512 | Maximum records in a single batch |
+| management.opentelemetry.logging.export.schedule-delay | 1s | Delay between scheduled exports |
+| management.opentelemetry.logging.export.timeout | 30s | Maximum export duration |
 
-Log có thể phát sinh với tốc độ cao hơn trace, đặc biệt khi bật DEBUG/TRACE. Nếu log queue đầy, một số log record có thể bị drop. Tránh tăng log verbosity trên production mà không kiểm tra năng lực exporter và collector.
+Logs can be generated faster than traces, especially with DEBUG/TRACE enabled. If the log queue fills, log records may be dropped. Avoid raising log verbosity in production without verifying exporter and collector capacity.
 
 ### 10.2. Metrics
 
-Metrics thường được export theo chu kỳ thông qua metric reader/exporter hoặc scrape bởi Prometheus. Cần phân biệt:
+Metrics are typically exported periodically via a metric reader/exporter or scraped by Prometheus. Distinguish:
 
-- Timer/counter được cập nhật trong ứng dụng.
-- Reader thu thập dữ liệu theo chu kỳ.
-- Exporter gửi metric payload tới backend.
-- Backend ingest và lưu time series.
+- Timers/counters updated in the application.
+- Readers collecting snapshots periodically.
+- Exporters sending metric payloads to the backend.
+- The backend ingesting and storing time series.
 
-Queue/batch của BatchSpanProcessor không điều khiển metric export. Với Prometheus pull, Prometheus scrape endpoint theo scrape interval; backpressure chủ yếu thể hiện qua scrape chậm/lỗi và tải endpoint. Với OTLP metrics push, theo dõi export interval, timeout và exporter-specific settings theo đúng version.
+BatchSpanProcessor's queue/batch settings do not govern metric export. With Prometheus pull, Prometheus scrapes endpoints on a scrape interval; backpressure shows up primarily as slow/failed scrapes and endpoint load. With OTLP metrics push, monitor export interval, timeouts, and exporter-specific settings for your exact version.
 
-## 11. Phân biệt telemetry backpressure và business event backpressure
+## 11. Separating Telemetry Backpressure from Business Event Backpressure
 
-Trong Spring Modulith, có hai loại dữ liệu bất đồng bộ dễ bị nhầm:
+In Spring Modulith, two asynchronous flows are easily confused:
 
-| Đường xử lý | Mục tiêu | Khi queue đầy hoặc downstream chậm |
+| Processing Path | Purpose | When Queue Is Full or Downstream Slow |
 | --- | --- | --- |
-| Telemetry export | Gửi span/log/metric để quan sát | Có thể drop telemetry theo processor policy; nghiệp vụ vẫn tiếp tục |
-| Business event delivery | Giao domain event tới listener hoặc external consumer | Cần bảo toàn semantics nghiệp vụ, retry, trạng thái publication và recovery |
+| Telemetry export | Ship spans/logs/metrics for observability | Telemetry can be dropped per processor policy; business flow continues |
+| Business event delivery | Deliver domain events to listeners or external consumers | Must preserve business semantics, retries, publication state, and recovery |
 
-Ví dụ module.events.published là metric đếm event publication. Nó không phải queue chứa event và cũng không phải cơ chế batch export trace.
+For example, module.events.published is a metric counting event publications. It is neither an event queue nor a trace batch export mechanism.
 
-Không áp dụng chính sách drop span của BatchSpanProcessor cho domain events. Event nghiệp vụ có thể đại diện cho thanh toán, hoàn tất đơn hàng hoặc cập nhật tồn kho; việc bỏ event cần được xử lý theo thiết kế giao nhận, Event Publication Registry, transaction/outbox và retry policy của ứng dụng.
+Never apply BatchSpanProcessor's span-dropping policy to domain events. Business events may represent payments, order fulfillment, or inventory updates; handling failures belongs to your application's delivery design, Event Publication Registry, transaction/outbox pattern, and retry policies.
 
-Ngược lại, không nên để một telemetry exporter chậm làm request đặt hàng phải chờ network gửi trace. Telemetry nên được xử lý qua pipeline bất đồng bộ có queue hữu hạn.
+Conversely, never let a slow telemetry exporter force an order placement request to block on network trace delivery. Telemetry should run through an asynchronous pipeline with bounded queues.
 
-## 12. Context propagation qua executor và listener
+## 12. Context Propagation Across Executors and Listeners
 
-Batch export chỉ nhận được trace context đúng nếu span được tạo trong đúng context. Khi công việc chuyển sang thread khác, context propagation cần được cấu hình phù hợp.
+Batch export only captures accurate trace context if spans are created within the right context. When work crosses thread boundaries, context propagation must be configured appropriately.
 
-Spring Boot tự propagate trace qua HTTP khi dùng các builder được auto-configure như RestClient.Builder hoặc WebClient.Builder. Nếu tự tạo client không qua builder đó, propagation có thể không hoạt động.
+Spring Boot propagates traces over HTTP automatically when using auto-configured builders such as RestClient.Builder or WebClient.Builder. Manually constructed clients bypassing those builders may lack propagation.
 
-Với task executor, Spring Framework cung cấp ContextPropagatingTaskDecorator để capture và restore context khi task được submit và chạy trên worker thread.
+For task executors, Spring Framework provides ContextPropagatingTaskDecorator to capture and restore context when tasks are submitted and executed on worker threads.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -357,31 +357,31 @@ class TaskExecutionConfiguration {
 }
 ~~~
 
-Đây là ví dụ cấu hình executor. Số thread và queue capacity cần được chọn theo workload; queue của executor xử lý business tasks, không phải queue telemetry của BatchSpanProcessor.
+This is an example executor configuration. Thread counts and queue capacity must match your workload; the executor queue handles business tasks, not BatchSpanProcessor's telemetry queue.
 
-### 12.1. Queue business task cũng cần backpressure
+### 12.1. Business Task Queues Also Need Backpressure
 
-Với executor có queue hữu hạn:
+With a bounded-queue executor:
 
-- Khi worker xử lý kịp, task được xếp hàng và chạy sau.
-- Khi queue đầy, rejection policy quyết định task tiếp theo được xử lý thế nào.
-- CallerRunsPolicy có thể khiến thread submit chạy task, tạo backpressure lên caller nhưng làm tăng latency của request.
-- AbortPolicy từ chối task bằng exception; ứng dụng phải xử lý rejection phù hợp với semantics.
-- Queue vô hạn có thể che giấu downstream chậm bằng cách tích lũy task và làm heap tăng dần.
+- While workers keep up, tasks are queued and executed subsequently.
+- When the queue is full, the rejection policy determines how the next task is handled.
+- CallerRunsPolicy makes the submitting thread run the task, applying backpressure onto the caller while increasing request latency.
+- AbortPolicy rejects the task with an exception; the application must handle the rejection according to its semantics.
+- An unbounded queue can hide slow downstreams by accumulating tasks and steadily growing heap.
 
-Chọn policy dựa trên nghiệp vụ và khả năng retry/durable delivery. Không dùng một policy chung cho mọi event listener.
+Choose the policy based on business requirements and retry/durable delivery capabilities. Do not apply one blanket policy to every event listener.
 
-## 13. Collector cũng cần giới hạn tài nguyên
+## 13. The Collector Also Needs Resource Limits
 
-Nếu ứng dụng gửi được nhiều telemetry hơn collector xử lý, queue phía collector cũng có thể đầy. Một collector pipeline thường cần:
+If applications send more telemetry than the collector can process, collector-side queues can also fill up. A collector pipeline typically needs:
 
-- Memory limiter để giới hạn mức dùng RAM.
-- Batch processor để gom telemetry trước khi gửi tiếp.
-- Exporter queue có giới hạn nếu exporter hỗ trợ.
-- Retry policy có backoff và giới hạn thời gian.
-- Monitoring cho refused/dropped telemetry, queue size, send failures và exporter latency.
+- A memory limiter to cap RAM consumption.
+- A batch processor to aggregate telemetry before forwarding.
+- A bounded exporter queue if supported by the exporter.
+- A retry policy with backoff and time bounds.
+- Monitoring for refused/dropped telemetry, queue size, send failures, and exporter latency.
 
-Ví dụ cấu trúc pipeline traces minh họa:
+Illustrative traces pipeline structure:
 
 ~~~yaml
 receivers:
@@ -414,54 +414,54 @@ service:
       exporters: [debug]
 ~~~
 
-Đây là cấu hình học tập dùng debug exporter. Khi chạy production, thay exporter bằng backend thực tế, cấu hình TLS/auth, queue/retry theo exporter hỗ trợ và giới hạn tài nguyên theo tải. Xác minh component names và fields theo bản OpenTelemetry Collector distribution/version đang triển khai.
+This is a learning configuration using the debug exporter. In production, replace the exporter with a real backend, configure TLS/auth, configure queues/retries as supported by the exporter, and size resource limits to your load. Verify component names and fields against your deployed OpenTelemetry Collector distribution/version.
 
-send_batch_size là ngưỡng kích hoạt gửi batch; send_batch_max_size là giới hạn trên của batch. Nó không đồng nghĩa với max-batch-size của ứng dụng Java.
+send_batch_size is the threshold triggering a batch send; send_batch_max_size is the upper bound of a batch. It is not identical to the Java application's max-batch-size.
 
-## 14. Theo dõi chính BatchSpanProcessor
+## 14. Monitoring BatchSpanProcessor Itself
 
-Không thể tối ưu queue nếu chỉ nhìn latency của request. Cần quan sát chính tracing SDK và exporter.
+You cannot tune queues by looking only at request latency. You must observe the tracing SDK and exporter themselves.
 
-OpenTelemetry Java SDK có self-observability metrics cho processor và exporter. Tùy schema/version, tên có thể khác nhau:
+The OpenTelemetry Java SDK provides self-observability metrics for processors and exporters. Names vary depending on schema/version:
 
-| Schema | Metric | Ý nghĩa |
+| Schema | Metric | Meaning |
 | --- | --- | --- |
-| Legacy | queueSize | Số span hiện đang chờ trong queue |
-| Legacy | processedSpans | Số span đã được processor xử lý; có thể có thuộc tính phân biệt dropped |
-| Latest | otel.sdk.processor.span.queue.size | Số span trong queue |
-| Latest | otel.sdk.processor.span.queue.capacity | Dung lượng queue |
-| Latest | otel.sdk.processor.span.processed | Số span đã xử lý, kèm error.type khi thất bại |
-| Latest | otel.sdk.exporter.span.inflight | Số span đang được exporter xử lý |
-| Latest | otel.sdk.exporter.span.exported | Số span được exporter xử lý |
-| Latest | otel.sdk.exporter.operation.duration | Thời lượng thao tác export |
+| Legacy | queueSize | Spans currently waiting in the queue |
+| Legacy | processedSpans | Spans processed by the processor; may include attributes distinguishing dropped spans |
+| Latest | otel.sdk.processor.span.queue.size | Spans in the queue |
+| Latest | otel.sdk.processor.span.queue.capacity | Queue capacity |
+| Latest | otel.sdk.processor.span.processed | Processed spans, with error.type on failure |
+| Latest | otel.sdk.exporter.span.inflight | Spans currently being exported |
+| Latest | otel.sdk.exporter.span.exported | Spans handled by the exporter |
+| Latest | otel.sdk.exporter.operation.duration | Export operation duration |
 
-Trong schema latest, error.type có thể mang giá trị queue_full khi span bị drop vì queue đầy hoặc already_shutdown khi processor đã đóng. Các self-metrics và schema có thể cần bật/configure; không giả định mọi ứng dụng Spring Boot đều expose chúng mặc định. Xác minh bằng metrics endpoint hoặc telemetry backend của SDK đang dùng.
+In the latest schema, error.type can take values such as queue_full when a span is dropped due to a full queue or already_shutdown when the processor has closed. These self-metrics and schemas may require enabling/configuration; do not assume every Spring Boot application exposes them by default. Verify via your SDK's metrics endpoint or telemetry backend.
 
-Các panel hữu ích:
+Useful panels:
 
-- Queue size và queue capacity trên cùng biểu đồ để thấy tỷ lệ sử dụng.
-- Tốc độ span được tạo so với tốc độ span được export.
-- Số span xử lý với error.type=queue_full.
-- Export duration p95/p99 và số lần export thất bại.
-- Collector refused/dropped spans và exporter queue utilization.
+- Queue size and queue capacity on the same chart to show utilization percentage.
+- Span creation rate versus span export rate.
+- Spans processed with error.type=queue_full.
+- Export duration p95/p99 and failed export counts.
+- Collector refused/dropped spans and exporter queue utilization.
 
-Nếu không có self-metrics, dùng log cảnh báo của processor, exporter diagnostics và collector telemetry để xác định tình trạng. Đừng tạo dashboard dựa trên metric name chưa xuất hiện trong runtime.
+If self-metrics are unavailable, inspect processor warning logs, exporter diagnostics, and collector telemetry to assess health. Do not build dashboards referencing metric names that do not exist at runtime.
 
-## 15. Shutdown và force flush
+## 15. Shutdown and Force Flush
 
-Khi ứng dụng dừng, queue có thể còn span chưa export. OpenTelemetry SDK hỗ trợ ForceFlush để yêu cầu processor export dữ liệu đang chờ; shutdown của BatchSpanProcessor thực hiện flush trước khi đóng exporter.
+When an application shuts down, the queue may still hold unexported spans. The OpenTelemetry SDK supports ForceFlush to instruct processors to export pending data; BatchSpanProcessor shutdown performs a flush before closing the exporter.
 
-Trong môi trường container/Kubernetes:
+In container/Kubernetes environments:
 
-1. Khi nhận SIGTERM, ứng dụng cần có thời gian graceful shutdown.
-2. Các request đang xử lý cần hoàn tất trong shutdown budget.
-3. Tracing provider/processor cần flush các span còn trong queue.
-4. Exporter cần thời gian hoàn tất request hoặc timeout.
-5. Sau đó tiến trình mới nên kết thúc.
+1. Upon receiving SIGTERM, the application needs time for graceful shutdown.
+2. In-flight requests must finish within the shutdown budget.
+3. The tracing provider/processor must flush remaining queued spans.
+4. The exporter needs time to complete requests or hit timeout.
+5. Only then should the process exit.
 
-Nếu container bị SIGKILL, node mất điện hoặc termination grace period quá ngắn, queue trong memory có thể mất mà không được flush.
+If a container receives SIGKILL, a node loses power, or termination grace period is too short, in-memory queues can be lost without flushing.
 
-Ví dụ cấu hình Kubernetes:
+Example Kubernetes configuration:
 
 ~~~yaml
 spec:
@@ -474,102 +474,102 @@ spec:
             command: ["sh", "-c", "sleep 5"]
 ~~~
 
-Đây chỉ là ví dụ minh họa khoảng thời gian dừng; preStop sleep không tự gọi ForceFlush. Chọn grace period theo thời gian drain request, export timeout và shutdown behavior thực tế của Spring Boot/SDK. Tránh dùng một khoảng chờ cố định nếu ứng dụng không cần nó.
+This only illustrates a shutdown window; preStop sleep does not itself invoke ForceFlush. Choose the grace period based on request drain time, export timeout, and actual Spring Boot/SDK shutdown behavior. Avoid adding a fixed sleep if the application does not need it.
 
-### 15.1. Kiểm thử flush khi shutdown
+### 15.1. Testing Flush on Shutdown
 
-Trong môi trường thử nghiệm:
+In a test environment:
 
-1. Gửi request tạo ra một số module spans.
-2. Dừng ứng dụng bằng SIGTERM hoặc lệnh stop bình thường.
-3. Kiểm tra trace backend có nhận đủ các span đã kết thúc trước khi shutdown hay không.
-4. Lặp lại với collector chậm hoặc không truy cập được.
-5. Xác nhận shutdown hoàn tất trong grace period và log ghi nhận export failure nếu có.
+1. Send requests generating several module spans.
+2. Stop the application using SIGTERM or a normal shutdown command.
+3. Verify the trace backend receives all spans that finished before shutdown.
+4. Repeat with a slow or unreachable collector.
+5. Confirm shutdown completes within the grace period and logs export failures if any occur.
 
-## 16. Quy trình tuning theo từng bước
+## 16. Step-by-Step Tuning Process
 
-Điều chỉnh batch export theo thứ tự sau:
+Tune batch export in the following order:
 
-1. **Đo đầu vào:** xác định số span/giây ở tải bình thường và peak; kiểm tra sampling và số span trung bình mỗi request.
-2. **Đo năng lực export:** đo batch throughput, export duration, lỗi, retry và tốc độ collector ingest.
-3. **Xác định mục tiêu:** trace cần xuất hiện trong bao lâu, mất telemetry tối đa chấp nhận được là bao nhiêu và heap budget dành cho queue là bao nhiêu.
-4. **Chọn schedule delay:** đặt theo độ trễ quan sát mong muốn; tải thấp thường cần delay ngắn hơn để trace không nằm chờ lâu.
-5. **Chọn batch size:** đảm bảo batch đủ hiệu quả nhưng không vượt giới hạn request hoặc năng lực collector.
-6. **Chọn queue size:** dựa trên burst cần hấp thụ và chênh lệch tốc độ tạo/export; giữ queue hữu hạn.
-7. **Chọn timeout:** dựa trên thời gian network/collector và retry budget; tránh timeout dài làm worker bị chiếm quá lâu.
-8. **Giảm đầu vào khi cần:** điều chỉnh sampling, span limits hoặc bỏ instrumentation không mang lại giá trị.
-9. **Tăng năng lực downstream:** scale collector, điều chỉnh exporter queue và backend ingestion nếu đó là nút thắt.
-10. **Load test và fault test:** mô phỏng burst, collector restart, network latency và backend throttling trước khi đưa cấu hình vào production.
+1. **Measure input:** determine spans/second under normal and peak load; check sampling and average spans per request.
+2. **Measure export capacity:** measure batch throughput, export duration, errors, retries, and collector ingest rate.
+3. **Define goals:** how quickly traces must appear, maximum acceptable telemetry loss, and heap budget for queues.
+4. **Choose schedule delay:** align with desired observability delay; low traffic often needs a shorter delay so traces do not sit waiting long.
+5. **Choose batch size:** ensure batches are efficient without exceeding request limits or collector capacity.
+6. **Choose queue size:** base on bursts to absorb and creation/export rate delta; keep queues bounded.
+7. **Choose timeout:** base on network/collector latency and retry budget; avoid overly long timeouts tying up workers.
+8. **Trim input when needed:** tune sampling, span limits, or drop low-value instrumentation.
+9. **Scale downstream capacity:** scale collectors, tune exporter queues, and scale backend ingestion if that is the bottleneck.
+10. **Load test and fault test:** simulate bursts, collector restarts, network latency, and backend throttling before deploying to production.
 
-Không tăng queue size đầu tiên khi queue liên tục đầy. Trước hết cần xác định exporter có thể xử lý được bao nhiêu span mỗi giây và vì sao tốc độ đó thấp hơn đầu vào.
+Do not enlarge queue size as your first move when queues fill persistently. First measure how many spans per second the exporter can process and why that rate is lower than incoming volume.
 
-### 16.1. Công thức ước lượng burst buffer
+### 16.1. Burst Buffer Estimation Formula
 
-Nếu dự kiến tốc độ span đầu vào cực đại là λpeak, năng lực export là μ và cần hấp thụ burst trong T giây, số slot queue bổ sung tối thiểu theo mô hình đơn giản là:
+If peak incoming span rate is expected to be λpeak, export capacity is μ, and you need to absorb a burst lasting T seconds, minimum additional queue headroom in a simple model is:
 
 ~~~text
 required queue headroom ≈ max(0, λpeak - μ) × T
 ~~~
 
-Ví dụ λpeak = 1.500 spans/s, μ = 1.200 spans/s và muốn hấp thụ burst 5 giây:
+For example, with λpeak = 1,500 spans/s, μ = 1,200 spans/s, and a desired 5-second burst buffer:
 
 ~~~text
-headroom ≈ (1.500 - 1.200) × 5
-         ≈ 1.500 spans
+headroom ≈ (1,500 - 1,200) × 5
+         ≈ 1,500 spans
 ~~~
 
-Cộng thêm mức queue đang sử dụng và headroom cho biến động, sau đó kiểm tra heap. Đây là mô hình sizing ban đầu, không thay thế load test.
+Add steady-state queue occupancy and margin for variance, then verify heap impact. This is an initial sizing model, not a substitute for load testing.
 
-## 17. Chẩn đoán các vấn đề thường gặp
+## 17. Diagnosing Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Inspection and Remediation |
 | --- | --- | --- |
-| Trace xuất hiện trễ nhưng không có lỗi | Schedule delay dài hoặc batch chờ đủ size | Xem schedule delay, batch occupancy và export duration |
-| Trace bị thiếu khi tải tăng | Queue đầy, sampling thay đổi hoặc exporter thất bại | Xem queue size/capacity, dropped counter, sampler và exporter logs |
-| Application latency tăng cùng lúc collector chậm | Exporter/processor đang chặn hoặc custom processor chạy đồng bộ | Kiểm tra SDK, custom SpanProcessor và thread dump; tránh export đồng bộ trên request thread |
-| Heap tăng dần | Queue quá lớn, span có nhiều attributes/events hoặc collector chậm kéo dài | Đo heap, queue utilization, span size; giảm payload hoặc tăng năng lực export |
-| Export request bị từ chối do payload lớn | Batch quá lớn hoặc giới hạn request của collector | Giảm batch size, kiểm tra OTLP max request size và collector limits |
-| Exporter retry liên tục | Collector/network không ổn định hoặc backend throttling | Xem status code, Retry-After, timeout và retry duration |
-| Queue luôn thấp nhưng trace vẫn thiếu | Sampling drop, export error hoặc trace backend ingest issue | Kiểm tra sampling decision, exporter response và collector rejected spans |
-| Log có traceId nhưng backend không có trace | Trace chưa được sample hoặc export bị thất bại | Đối chiếu sampling, dropped metrics và trace exporter logs |
-| Trace module listener không nối với parent trace | Context không được propagate qua executor/event boundary | Kiểm tra TaskDecorator, message headers và tracing instrumentation |
-| Shutdown làm mất trace cuối | Tiến trình bị kill trước khi flush hoàn tất | Kiểm tra SIGTERM, grace period, force flush và exporter timeout |
+| Traces appear late without errors | Long schedule delay or batch waiting to fill | Check schedule delay, batch occupancy, and export duration |
+| Traces missing as load rises | Queue full, sampling changed, or exporter failing | Check queue size/capacity, dropped counter, sampler, and exporter logs |
+| App latency rises alongside slow collector | Blocking exporter/processor or synchronous custom processor | Inspect SDK, custom SpanProcessors, and thread dumps; avoid synchronous export on request threads |
+| Heap grows steadily | Oversized queue, spans with heavy attributes/events, or prolonged collector slowdown | Measure heap, queue utilization, span size; trim payload or increase export capacity |
+| Export requests rejected for large payload | Oversized batches or collector request size limit | Reduce batch size; check OTLP max request size and collector limits |
+| Exporter retries continuously | Unstable collector/network or backend throttling | Check status codes, Retry-After, timeouts, and retry duration |
+| Queue stays low yet traces are missing | Sampling drops, export errors, or trace backend ingest issues | Check sampling decisions, exporter responses, and collector rejected spans |
+| Logs contain traceId but backend has no trace | Trace was unsampled or export failed | Reconcile sampling, dropped metrics, and trace exporter logs |
+| Module listener trace disconnected from parent trace | Context not propagated across executor/event boundaries | Inspect TaskDecorator, message headers, and tracing instrumentation |
+| Shutdown loses final traces | Process killed before flush finished | Check SIGTERM, grace period, force flush, and exporter timeout |
 
-## 18. Bài thực hành: mô phỏng collector chậm và queue saturation
+## 18. Lab: Simulating a Slow Collector and Queue Saturation
 
-**Bối cảnh:** ứng dụng Spring Modulith có các module orders, payments và notifications. Module entry observations tạo spans và ứng dụng export qua OTLP tới OpenTelemetry Collector.
+**Scenario:** A Spring Modulith application has orders, payments, and notifications modules. Module entry observations generate spans, and the application exports via OTLP to an OpenTelemetry Collector.
 
-Thực hiện:
+Steps:
 
-1. Cài Spring Modulith Insight và Spring Boot OpenTelemetry starter theo version tương thích.
-2. Cấu hình collector endpoint, batch processor queue size 2.048, batch size 512 và schedule delay 5 giây ở profile thử nghiệm.
-3. Tạo request đặt hàng để sinh trace có các module entry spans.
-4. Đo span rate, export rate, export duration và queue size ở tải bình thường.
-5. Tăng request rate hoặc tạo burst để queue tăng nhanh.
-6. Làm collector chậm hoặc tạm dừng collector trong môi trường thử nghiệm.
-7. Quan sát queue utilization, dropped spans, exporter retry và application latency.
-8. Khôi phục collector; đo thời gian queue drain và xác nhận trace mới được export.
-9. Thử tăng queue size và so sánh heap usage, thời gian trước khi queue đầy.
-10. Thử giảm sampling hoặc giảm attribute/event payload; đánh giá tác động đến export throughput.
-11. Dừng ứng dụng bằng SIGTERM khi queue còn span; xác nhận flush và shutdown behavior.
-12. Tạo một executor có ContextPropagatingTaskDecorator và xác nhận span worker còn trace context phù hợp.
-13. Kiểm tra domain event publication vẫn được xử lý theo semantics riêng, không bị drop theo chính sách telemetry.
+1. Install compatible versions of Spring Modulith Insight and the Spring Boot OpenTelemetry starter.
+2. Configure the collector endpoint, batch processor queue size 2,048, batch size 512, and 5-second schedule delay in a test profile.
+3. Send order placement requests to generate traces with module entry spans.
+4. Measure span rate, export rate, export duration, and queue size under normal load.
+5. Increase request rate or inject a burst so the queue grows rapidly.
+6. Slow down or pause the collector in the test environment.
+7. Observe queue utilization, dropped spans, exporter retries, and application latency.
+8. Restore the collector; measure queue drain time and confirm new traces export cleanly.
+9. Test increasing queue size and compare heap usage and time until queue saturation.
+10. Test lowering sampling or trimming attribute/event payloads; evaluate impact on export throughput.
+11. Stop the application with SIGTERM while spans remain in the queue; verify flush and shutdown behavior.
+12. Configure an executor with ContextPropagatingTaskDecorator and confirm worker spans retain proper trace context.
+13. Verify domain event publication continues honoring its own delivery semantics without being dropped by telemetry policies.
 
-Mẫu bảng ghi kết quả:
+Results table template:
 
-| Chỉ số | Bình thường | Collector chậm | Sau khi khôi phục |
+| Metric | Normal | Slow Collector | After Recovery |
 | --- | --- | --- | --- |
-| Incoming spans/sec | Ghi baseline | Ghi peak | Ghi tải hiện tại |
-| Exported spans/sec | Ghi baseline | Ghi mức suy giảm | Ghi tốc độ drain |
-| Queue size/capacity | Thấp/ổn định | Tăng | Giảm dần |
-| Dropped spans | 0 hoặc baseline | Tăng nếu queue đầy | Không tăng thêm khi ổn định |
-| Export duration | Baseline | Tăng/timeout | Trở về baseline |
-| Application latency | Baseline | Kiểm tra có bị ảnh hưởng | Trở về bình thường |
-| Shutdown flush | Thành công | Có thể timeout | Được xác minh riêng |
+| Incoming spans/sec | Record baseline | Record peak | Record current load |
+| Exported spans/sec | Record baseline | Record drop | Record drain rate |
+| Queue size/capacity | Low/stable | Increasing | Decreasing |
+| Dropped spans | 0 or baseline | Rises if queue fills | Stops rising once stable |
+| Export duration | Baseline | Increases/timeouts | Returns to baseline |
+| Application latency | Baseline | Verify whether impacted | Returns to normal |
+| Shutdown flush | Succeeded | May timeout | Verified separately |
 
-**Tiêu chí hoàn thành:** giải thích được vì sao queue tăng, ước lượng thời gian queue đầy, nhận diện span bị drop, điều chỉnh được batch/queue/timeout và xác minh trace export sau khi collector hồi phục.
+**Completion criteria:** You can explain why queues grow, estimate time to queue saturation, identify dropped spans, tune batch/queue/timeout settings, and verify trace export recovery after the collector recovers.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
 ~~~text
 MODULE ENTRY OBSERVATIONS
@@ -585,19 +585,19 @@ OTLP COLLECTOR
 TRACE BACKEND
 ~~~
 
-Batch export giảm chi phí gửi từng span, còn queue hữu hạn hấp thụ burst ngắn. Khi tốc độ tạo span vượt tốc độ export kéo dài, queue sẽ đầy và telemetry có thể bị drop. Tăng queue chỉ mua thêm thời gian; cần xử lý nút thắt exporter/collector hoặc giảm đầu vào bằng sampling và giới hạn span payload.
+Batch export reduces per-span transmission cost, while bounded queues absorb short bursts. When span creation sustains faster than export capacity, queues fill and telemetry can be dropped. Enlarging queues only buys time; resolve exporter/collector bottlenecks or cut input via sampling and span payload limits.
 
-Trong Spring Modulith, module entry spans và event publication metrics là hai tín hiệu khác nhau. Bảo vệ application thread bằng telemetry pipeline bất đồng bộ, nhưng giữ semantics giao nhận domain event bằng cơ chế retry/durable delivery của nghiệp vụ.
+In Spring Modulith, module entry spans and event publication metrics are distinct signals. Protect application threads with an asynchronous telemetry pipeline, while preserving domain event delivery semantics via business-level retry and durable delivery mechanisms.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) — OpenTelemetry OTLP starter, export properties, sampling và context propagation.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — tracing/logging queue, batch size, schedule delay và timeout properties.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — module entry spans, event publication metrics và Insight starter.
-- [OpenTelemetry — Tracing SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/) — BatchSpanProcessor, queue, export schedule, force flush và shutdown.
-- [OpenTelemetry — OTLP Exporter](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) — exporter timeout, retry và exponential backoff.
-- [OpenTelemetry — OTLP Specification](https://opentelemetry.io/docs/specs/otlp/) — retryable errors, throttling, Retry-After và partial success.
-- [OpenTelemetry — Java SDK](https://opentelemetry.io/docs/languages/java/sdk/) — SDK self-observability metrics và batch processor metrics.
-- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html) — propagation context trong các execution boundary.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) — OpenTelemetry OTLP starter, export properties, sampling, and context propagation.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — tracing/logging queue, batch size, schedule delay, and timeout properties.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — module entry spans, event publication metrics, and Insight starter.
+- [OpenTelemetry — Tracing SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/) — BatchSpanProcessor, queues, export schedules, force flush, and shutdown.
+- [OpenTelemetry — OTLP Exporter](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) — exporter timeouts, retries, and exponential backoff.
+- [OpenTelemetry — OTLP Specification](https://opentelemetry.io/docs/specs/otlp/) — retryable errors, throttling, Retry-After, and partial success.
+- [OpenTelemetry — Java SDK](https://opentelemetry.io/docs/languages/java/sdk/) — SDK self-observability metrics and batch processor metrics.
+- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html) — context propagation across execution boundaries.
 
-> **Lưu ý phiên bản:** property names, starter và self-observability metrics phụ thuộc Spring Boot/OpenTelemetry SDK version. Các giá trị mặc định trong bài tham chiếu Spring Boot 4.2/OpenTelemetry Java hiện hành; xác minh configuration metadata và runtime metrics của version production trước khi áp dụng. Bài được soạn trong STEP 4; Content QA chuyên môn thuộc bước riêng.
+> **Version note:** property names, starters, and self-observability metrics depend on the Spring Boot/OpenTelemetry SDK version. The defaults in this lesson reference current Spring Boot 4.2/OpenTelemetry Java; verify the configuration metadata and runtime metrics of your production version before applying. This lesson was drafted in STEP 4; technical Content QA belongs to a separate step.

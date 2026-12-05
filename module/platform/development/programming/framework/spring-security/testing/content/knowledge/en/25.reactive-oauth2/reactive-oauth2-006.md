@@ -1,25 +1,25 @@
-# mockOAuth2Login và OAuth2User
+# mockOAuth2Login and OAuth2User
 
-Trong ứng dụng Spring WebFlux sử dụng OAuth 2.0 Login, controller có thể cần biết **người dùng vừa đăng nhập là ai**, provider trả về những thuộc tính nào và principal có đủ quyền để gọi API hay không. Nếu mỗi ca kiểm thử đều phải chuyển hướng đến authorization server, nhập tài khoản rồi trao đổi authorization code để lấy token, bài kiểm thử controller sẽ chậm, dễ phụ thuộc mạng và khó chủ động tạo các tình huống thiếu quyền.
+In a Spring WebFlux application using OAuth 2.0 Login, a controller may need to know **who just logged in**, which attributes the provider returned, and whether the principal has enough permissions to call an API. If every test case had to redirect to an authorization server, sign in, and exchange an authorization code for tokens, controller tests would be slow, network-dependent, and hard to steer into insufficient-permission scenarios.
 
-`spring-security-test` cung cấp **`mockOAuth2Login()`** dành cho `WebTestClient`: ta đưa một `OAuth2AuthenticationToken` mô phỏng cùng `OAuth2User` vào ngữ cảnh security của request Reactive. Nhờ đó, có thể kiểm tra `@AuthenticationPrincipal OAuth2User`, attributes, authorities và kết quả HTTP **200/401/403** mà không cần provider thật.
+`spring-security-test` provides **`mockOAuth2Login()`** for `WebTestClient`: you inject a simulated `OAuth2AuthenticationToken` along with an `OAuth2User` into the security context of a Reactive request. That lets you test `@AuthenticationPrincipal OAuth2User`, attributes, authorities, and HTTP **200/401/403** outcomes without needing a real provider.
 
-Bài học thuộc chương **OAuth2 Reactive** trong module **SPRING_SECURITY_TESTING**. Module tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên Servlet/Reactive bằng MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Ở đây ta đi sâu vào **Reactive OAuth2 Login**, không nhầm `mockOAuth2Login()` với `oauth2Login()` của MockMvc hay với `mockJwt()` của OAuth2 Resource Server.
+This lesson belongs to the **Reactive OAuth2** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and HTTP protection on Servlet/Reactive stacks using MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, mock JWT/OAuth2/OIDC helpers, and allowed/denied cases. Here we dive into **Reactive OAuth2 Login**, making sure not to confuse `mockOAuth2Login()` with MockMvc's `oauth2Login()` or with OAuth2 Resource Server's `mockJwt()`.
 
-## 1. Nhìn đúng ba đối tượng: Authentication, OAuth2User và ClientRegistration
+## 1. Looking Clearly at Three Objects: Authentication, OAuth2User, and ClientRegistration
 
-Đăng nhập OAuth2 của Spring Security tạo một `OAuth2AuthenticationToken`. Đối tượng này chứa principal kiểu `OAuth2User`, tập `GrantedAuthority` và định danh client registration liên quan đến lần đăng nhập.
+Spring Security OAuth2 Login creates an `OAuth2AuthenticationToken`. This object holds a principal of type `OAuth2User`, a set of `GrantedAuthority` instances, and the client registration identifier associated with the login.
 
-| Thành phần | Vai trò trong bài kiểm thử | Ví dụ cần xác minh |
+| Component | Role in Tests | Example Assertions |
 | --- | --- | --- |
-| `OAuth2AuthenticationToken` | Đại diện cho người dùng đã được xác thực bằng OAuth2 Login | Đúng kiểu authentication, đúng `authorizedClientRegistrationId` |
-| `OAuth2User` | Cung cấp tên người dùng, attributes và authorities | `getName()`, `getAttribute("id")`, `getAuthorities()` |
-| `DefaultOAuth2User` | Implementation có thể tạo trực tiếp cho test | Cấu hình `nameAttributeKey`, ví dụ `id` |
-| `ClientRegistration` | Metadata của OAuth2 Client ứng với provider | Registration ID `corporate`, `clientId`, authorization/token endpoint |
-| `OAuth2AuthorizedClient` | Biểu diễn grant và access/refresh token đã cấp | Không đồng nhất với `OAuth2User`; cần test kho lưu/token riêng |
-| `SecurityWebFilterChain` | Kiểm tra request có được phép truy cập endpoint | `authenticated()`, `hasAuthority(...)` |
+| `OAuth2AuthenticationToken` | Represents a user authenticated via OAuth2 Login | Correct authentication type, matching `authorizedClientRegistrationId` |
+| `OAuth2User` | Provides user name, attributes, and authorities | `getName()`, `getAttribute("id")`, `getAuthorities()` |
+| `DefaultOAuth2User` | Implementation you can instantiate directly for tests | Configures `nameAttributeKey`, e.g., `id` |
+| `ClientRegistration` | OAuth2 Client metadata for a provider | Registration ID `corporate`, `clientId`, authorization/token endpoints |
+| `OAuth2AuthorizedClient` | Represents the grant and issued access/refresh tokens | Distinct from `OAuth2User`; requires separate token/repository tests |
+| `SecurityWebFilterChain` | Checks whether the request is allowed to access the endpoint | `authenticated()`, `hasAuthority(...)` |
 
-Ví dụ nhà cung cấp danh tính trả các thuộc tính sau:
+Suppose an identity provider returns the following attributes:
 
 ```json
 {
@@ -30,30 +30,30 @@ Ví dụ nhà cung cấp danh tính trả các thuộc tính sau:
 }
 ```
 
-Ta muốn `OAuth2User.getName()` trả `account-42`, còn `getAttribute("name")` trả `Lan Nguyen`. Hai giá trị **không nhất thiết giống nhau**: trường dùng định danh thường do `nameAttributeKey` hoặc cấu hình provider quyết định, không phải mọi ứng dụng đều dùng email làm tên chính.
+We want `OAuth2User.getName()` to return `account-42`, while `getAttribute("name")` returns `Lan Nguyen`. The two values **do not have to match**: the identifying field is normally determined by `nameAttributeKey` or provider configuration, and not every app uses email as the primary name.
 
-Trong Reactive, ngữ cảnh security được truyền theo **Reactor Context** (`ReactiveSecurityContextHolder`), không nên suy đoán rằng `SecurityContextHolder` dựa trên `ThreadLocal` luôn có cùng nội dung tại mọi bước bất đồng bộ.
+In Reactive, security context is carried via **Reactor Context** (`ReactiveSecurityContextHolder`); do not assume `ThreadLocal`-based `SecurityContextHolder` always holds the same contents across asynchronous steps.
 
 ```mermaid
 flowchart TD
-    A[WebTestClient tạo request] --> B[mutateWith mockOAuth2Login]
-    B --> C[OAuth2AuthenticationToken mô phỏng]
-    C --> D[Principal OAuth2User]
+    A[WebTestClient creates request] --> B[mutateWith mockOAuth2Login]
+    B --> C[Simulated OAuth2AuthenticationToken]
+    C --> D[OAuth2User principal]
     A --> E[SecurityWebFilterChain]
     C --> E
-    E --> F{Authenticated và đủ authority?}
-    F -->|Không| G[401 hoặc 403 theo nguyên nhân]
-    F -->|Có| H[WebFlux Controller]
+    E --> F{Authenticated and sufficient authorities?}
+    F -->|No| G[401 or 403 depending on cause]
+    F -->|Yes| H[WebFlux Controller]
     D --> I[@AuthenticationPrincipal OAuth2User]
     I --> H
     H --> J[HTTP response]
 ```
 
-**Phạm vi bảo đảm:** sơ đồ mô tả cách test đưa authentication mô phỏng vào WebFlux để kiểm tra logic bên trong ứng dụng. Nó **không** mô tả luồng Authorization Code thực: chuyển hướng browser, xác nhận `state`, trao đổi code, tải UserInfo hoặc xác minh token do provider ký.
+**Scope guarantee:** the diagram describes how a test injects simulated authentication into WebFlux to test logic inside the application. It **does not** describe the real Authorization Code flow: browser redirects, `state` verification, code exchange, UserInfo fetching, or verifying provider-signed tokens.
 
-## 2. Dependency và môi trường đúng cho WebTestClient
+## 2. Dependencies and Proper Environment for WebTestClient
 
-Để làm theo các ví dụ, cần Java 17+, Spring Boot 3.x, Spring WebFlux, Spring Security, JUnit 5 và module `spring-security-test`. Cấu hình Gradle minh họa:
+To follow the examples, you need Java 17+, Spring Boot 3.x, Spring WebFlux, Spring Security, JUnit 5, and `spring-security-test`. Sample Gradle configuration:
 
 ```groovy
 dependencies {
@@ -66,18 +66,18 @@ dependencies {
 }
 ```
 
-Các ví dụ chỉ tập trung vào Mock WebFlux, không liên hệ với identity provider thật; đăng nhập OAuth2 production vẫn cần `ClientRegistrationRepository` / `ReactiveClientRegistrationRepository` và cấu hình provider phù hợp. Không sử dụng client secret, access token hoặc tài khoản thật trong fixture.
+The examples focus strictly on Mock WebFlux without contacting a real identity provider; production OAuth2 login still requires `ClientRegistrationRepository` / `ReactiveClientRegistrationRepository` and matching provider settings. Never put real client secrets, access tokens, or real accounts in fixtures.
 
-Lưu ý lựa chọn test runner:
+Notes on choosing a test runner:
 
-- `@WebFluxTest` tạo một **slice** cho controller và các thành phần WebFlux, phù hợp với kiểm tra binding/HTTP policy; cần import `SecurityWebFilterChain` muốn kiểm tra.
-- `@SpringBootTest` với Reactive application context có phạm vi rộng hơn; phù hợp khi cần service, filter và security configuration gần production.
-- `WebTestClient.bindToApplicationContext(context)` + `springSecurity()` kiểm tra các web filter trong context mà không cần chạy một HTTP server ngoài.
-- `WebTestClient.bindToServer()` gửi HTTP qua mạng; mock configurer **không thể chèn security context vào server từ xa**. Khi test server thật, phải gửi credential/token hoặc cookie hợp lệ.
+- `@WebFluxTest` creates a **slice** for controllers and WebFlux components, well suited to testing binding/HTTP policy; import the `SecurityWebFilterChain` you want to test.
+- `@SpringBootTest` with a Reactive application context has broader scope; suited when you need services, filters, and near-production security configuration.
+- `WebTestClient.bindToApplicationContext(context)` + `springSecurity()` tests web filters inside the context without starting an external HTTP server.
+- `WebTestClient.bindToServer()` sends HTTP over the network; mock configurers **cannot inject security context into a remote server**. When testing a live server, send real credentials/tokens or valid cookies.
 
-## 3. Controller Reactive đọc `@AuthenticationPrincipal OAuth2User`
+## 3. Reactive Controller Reading `@AuthenticationPrincipal OAuth2User`
 
-Tạo API mẫu với bốn endpoint: public, profile, một endpoint đọc báo cáo đòi `SCOPE_reports.read` và endpoint chẩn đoán kiểu principal. Endpoint đăng ký client cho phép kiểm chứng `registrationId` trên `OAuth2AuthenticationToken`.
+Create a sample API with four endpoints: public, profile, a report-reading endpoint requiring `SCOPE_reports.read`, and a principal-kind diagnostic endpoint. A registration endpoint lets us verify `registrationId` on `OAuth2AuthenticationToken`.
 
 ```java
 import java.security.Principal;
@@ -133,13 +133,13 @@ class ReactiveProfileController {
 }
 ```
 
-Các endpoint `/profile` và `/reports` **chủ ý** gọi phương thức của `OAuth2User`, nhờ đó ca thành công phải có principal đúng kiểu. Riêng `/principal-kind` được thiết kế không dereference `null` để cho thấy `@WithMockUser` hoặc `mockUser()` khác `mockOAuth2Login()` như thế nào.
+`/profile` and `/reports` **intentionally** invoke methods on `OAuth2User`, ensuring a passing test must carry the right principal type. Meanwhile `/principal-kind` is designed not to dereference `null` so we can show how `@WithMockUser` or `mockUser()` differs from `mockOAuth2Login()`.
 
-Trong ứng dụng thật, cần kiểm tra dữ liệu attributes trước khi sử dụng trong quyết định nghiệp vụ. Không coi `email` có mặt trong attributes là bằng chứng email đã được xác minh.
+In real applications, validate attribute values before using them in business decisions. Do not treat the mere presence of `email` in attributes as proof that the email is verified.
 
-## 4. SecurityWebFilterChain mẫu cho kịch bản 200, 401 và 403
+## 4. Sample SecurityWebFilterChain for 200, 401, and 403 Scenarios
 
-Để minh họa authorization mà không yêu cầu provider OAuth2 thực, ta dùng một chain test cho API. Chain bảo vệ mọi endpoint trừ `/api/public`, yêu cầu riêng `SCOPE_reports.read` đối với `/api/reports`.
+To demonstrate authorization without requiring a real OAuth2 provider, we use a test chain for the API. The chain protects every endpoint except `/api/public` and specifically requires `SCOPE_reports.read` for `/api/reports`.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -174,13 +174,13 @@ class ReactiveProfileTestSecurity {
 }
 ```
 
-Ở đây `httpBasic()` cung cấp challenge cho request chưa xác thực, nên `GET /api/profile` không có credential thường trả **401 Unauthorized**. Một request có `OAuth2User` hợp lệ nhưng thiếu `SCOPE_reports.read` sẽ bị từ chối **403 Forbidden** tại `/api/reports`. Việc phân biệt status phụ thuộc entry point/handler mà ứng dụng cấu hình; nếu bật `oauth2Login()` trong production, request browser chưa xác thực có thể nhận **302 redirect** thay vì 401.
+Here `httpBasic()` provides the challenge for unauthenticated requests, so `GET /api/profile` without credentials typically returns **401 Unauthorized**. A request with a valid `OAuth2User` missing `SCOPE_reports.read` is denied with **403 Forbidden** at `/api/reports`. Status differentiation depends on the entry point/handler configured by the application; if `oauth2Login()` is enabled in production, unauthenticated browser requests may receive a **302 redirect** instead of 401.
 
-**Tại sao chain không gọi `oauth2Login()`?** Vì đây là chain **test riêng** để xác minh một authentication đã được giả lập bằng `mockOAuth2Login()`. Nó không cấu hình thật các OAuth2 authorization endpoint, client registration hoặc login callback. Với bài kiểm thử cả OAuth2 login flow, cần thêm `oauth2Login(Customizer.withDefaults())` trong **cấu hình production thích hợp**, registry client và provider thử nghiệm. Không nhầm hai phạm vi này.
+**Why doesn't the chain call `oauth2Login()`?** Because this is a **dedicated test chain** to verify authentication already mocked by `mockOAuth2Login()`. It does not configure real OAuth2 authorization endpoints, client registrations, or login callbacks. For tests covering the full OAuth2 login flow, add `oauth2Login(Customizer.withDefaults())` in the **appropriate production configuration**, client registry, and test provider. Do not conflate these two scopes.
 
-## 5. Tạo WebTestClient nền rồi tùy biến cho từng test
+## 5. Creating a Base WebTestClient and Mutating Per Test
 
-Sử dụng `WebTestClient` bind vào reactive application context và áp dụng hỗ trợ test của Spring Security:
+Use `WebTestClient` bound to the reactive application context and apply Spring Security test support:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -211,22 +211,22 @@ class ReactiveOAuth2LoginTest {
             .build();
     }
 
-    // Các @Test ở các mục tiếp theo nằm trong lớp này.
+    // The @Test methods in the following sections belong in this class.
 }
 ```
 
-`apply(springSecurity())` là bước cần thiết khi tự cấu hình client dạng bind-to-application-context để hỗ trợ `mockOAuth2Login()` và các security test configurer khác. Nên giữ `baseClient` **không có danh tính đăng nhập mặc định**, sau đó tạo client riêng theo từng tình huống:
+`apply(springSecurity())` is required when manually building a context-bound client to support `mockOAuth2Login()` and other security test configurers. Keep `baseClient` **without a default logged-in identity**, then derive dedicated clients per scenario:
 
 ```java
 WebTestClient aliceClient =
     baseClient.mutateWith(mockOAuth2Login());
 ```
 
-`mutateWith(...)` trả về một instance `WebTestClient` đã áp dụng configurer, không cần `build()` lần nữa. Tuy nhiên, không được chỉ gọi `baseClient.mutateWith(...)` rồi bỏ qua giá trị trả về; request gửi bằng `baseClient` vẫn là request của client nền.
+`mutateWith(...)` returns a new `WebTestClient` instance with the configurer applied; there is no need to call `build()` again. However, never call `baseClient.mutateWith(...)` and discard the returned value; requests sent through `baseClient` still run as the unauthenticated base client.
 
-## 6. Chủ động tạo OAuth2User thay vì phụ thuộc fixture mặc định
+## 6. Explicitly Constructing OAuth2User Instead of Relying on Default Fixtures
 
-Nếu một controller dùng claim `id`, `name` hay `department`, nên tạo principal có **đúng bộ attributes** và chỉ định `nameAttributeKey`. `DefaultOAuth2User` phù hợp vì không cần liên hệ provider.
+If a controller reads claims such as `id`, `name`, or `department`, construct a principal with the **exact attribute set** and specify `nameAttributeKey`. `DefaultOAuth2User` fits well because it needs no provider contact.
 
 ```java
 import java.util.ArrayList;
@@ -257,28 +257,28 @@ final class ReactiveOAuth2Fixtures {
                 "name", displayName,
                 "email", id + "@example.test"
             ),
-            "id" // OAuth2User.getName() đọc giá trị của attribute này.
+            "id" // OAuth2User.getName() reads the value of this attribute.
         );
     }
 }
 ```
 
-Giả sử Alice có `id = "alice-42"` và tên hiển thị `"Alice"`:
+Suppose Alice has `id = "alice-42"` and display name `"Alice"`:
 
-- `getName()` trả `alice-42`, vì `nameAttributeKey` là `id`.
-- `getAttribute("name")` trả `Alice`.
-- `getAuthorities()` luôn có `ROLE_USER`, và chỉ có `SCOPE_reports.read` khi `canReadReports = true`.
+- `getName()` returns `alice-42`, because `nameAttributeKey` is `id`.
+- `getAttribute("name")` returns `Alice`.
+- `getAuthorities()` always includes `ROLE_USER`, and includes `SCOPE_reports.read` only when `canReadReports = true`.
 
-Tách rõ hai tập dữ liệu:
+Keep the two datasets clearly separated:
 
-1. **Attributes** mô tả người dùng: `id`, `name`, `email`. Chúng không tự tạo quyền `SCOPE_reports.read`.
-2. **Authorities** dùng cho các rule `hasRole`/`hasAuthority`. Nếu muốn ánh xạ một attribute thành quyền, cần có chính sách converter thích hợp trong ứng dụng, và bài test riêng để kiểm chứng converter đó.
+1. **Attributes** describe the user: `id`, `name`, `email`. They do not automatically grant `SCOPE_reports.read`.
+2. **Authorities** drive `hasRole`/`hasAuthority` rules. If an attribute should map to a permission, configure an appropriate converter policy in the application and write a dedicated test verifying that converter.
 
-Việc truyền `OAuth2User` tự tạo vào `mockOAuth2Login()` sẽ làm các test rõ ràng hơn và không phụ thuộc những giá trị mặc định của thư viện có thể thay đổi theo phiên bản.
+Passing a custom-built `OAuth2User` into `mockOAuth2Login()` makes tests explicit and avoids relying on library defaults that may vary across versions.
 
-## 7. Kiểm tra @AuthenticationPrincipal thật sự nhận đúng OAuth2User
+## 7. Verifying @AuthenticationPrincipal Actually Receives the Right OAuth2User
 
-Thêm vào lớp `ReactiveOAuth2LoginTest` các import và phương thức test:
+Add the imports and test method to `ReactiveOAuth2LoginTest`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -305,23 +305,23 @@ void oauth2PrincipalHasExpectedNameAndAttributes() {
 }
 ```
 
-Trong request này, `mockOAuth2Login()` tạo `OAuth2AuthenticationToken` mô phỏng, còn `.oauth2User(alice)` chỉ định principal thực sự mà `@AuthenticationPrincipal OAuth2User` phải nhận. Assertions không chỉ kiểm tra **200** mà còn đối chiếu các giá trị **đọc từ principal trong controller**.
+In this request, `mockOAuth2Login()` creates the simulated `OAuth2AuthenticationToken`, while `.oauth2User(alice)` specifies the exact principal `@AuthenticationPrincipal OAuth2User` must receive. Assertions check not only **200**, but also values **read from the principal inside the controller**.
 
-Tránh kiểu test sau:
+Avoid tests like this:
 
 ```java
-baseClient.mutateWith(mockOAuth2Login()); // Bỏ qua client trả về.
+baseClient.mutateWith(mockOAuth2Login()); // Returned client discarded.
 
 baseClient.get().uri("/api/profile")
     .exchange()
     .expectStatus().isUnauthorized();
 ```
 
-Đoạn này vẫn dùng client nền, vì vậy không minh họa quá trình login. Cần thực hiện request bằng **instance trả về** từ `mutateWith`.
+This snippet still uses the base client, so it does not demonstrate logging in. Perform requests using the **instance returned** by `mutateWith`.
 
-## 8. Hai người dùng khác nhau và request ẩn danh không bị lẫn nhau
+## 8. Two Different Users and Anonymous Requests Stay Isolated
 
-Đăng nhập của Alice và Bob cần tách biệt trong cùng một lớp test. Tạo mỗi client từ **cùng `baseClient`** thay vì lấy Bob bằng cách mutate client Alice:
+Alice's and Bob's logins must remain isolated within the same test class. Derive each client from the **same `baseClient`** rather than mutating Alice's client into Bob's:
 
 ```java
 @Test
@@ -346,7 +346,7 @@ void aliceBobAndAnonymousRequestsStayIndependent() {
         .expectBody()
         .jsonPath("$.principalName").isEqualTo("bob-17");
 
-    // Gọi lại Alice sau Bob để phát hiện rò rỉ danh tính.
+    // Call Alice again after Bob to catch identity leakage.
     aliceClient.get().uri("/api/profile")
         .exchange()
         .expectStatus().isOk()
@@ -364,13 +364,13 @@ void aliceBobAndAnonymousRequestsStayIndependent() {
 }
 ```
 
-Kết quả kỳ vọng: Alice luôn là Alice, Bob luôn là Bob, còn client nền không có `Authentication` đã đăng nhập. Cách kiểm tra này phát hiện lỗi **gán nhầm client dùng chung** hoặc vô tình tái sử dụng cùng dữ liệu principal giữa các test.
+Expected outcome: Alice always stays Alice, Bob always stays Bob, and the base client has no logged-in `Authentication`. This test catches **accidental shared-client reuse** or stale principal data leaking across test calls.
 
-Kiểm thử trên không tự chứng minh session OAuth2 thật đã được cô lập: `mockOAuth2Login()` cung cấp authentication mô phỏng cho HTTP test. Với yêu cầu bảo mật giữa browser session, cần thêm test riêng cho `WebSession`, cookies và kho `ServerOAuth2AuthorizedClientRepository`.
+The test above does not by itself prove real OAuth2 session isolation: `mockOAuth2Login()` supplies simulated authentication for HTTP tests. For browser session isolation requirements, add dedicated tests for `WebSession`, cookies, and `ServerOAuth2AuthorizedClientRepository`.
 
-## 9. Phân quyền: OAuth2User đã xác thực nhưng chưa chắc có quyền
+## 9. Authorization: Authenticated OAuth2User Does Not Imply Permission
 
-`mockOAuth2Login()` xác lập trạng thái đã đăng nhập cho request. Nó **không có nghĩa** người dùng tự động được truy cập mọi endpoint. Với `GET /api/reports` yêu cầu `SCOPE_reports.read`, hãy viết cả trường hợp được phép lẫn bị từ chối:
+`mockOAuth2Login()` establishes an authenticated state for the request. It **does not mean** the user automatically gains access to every endpoint. With `GET /api/reports` requiring `SCOPE_reports.read`, write both allowed and denied cases:
 
 ```java
 @Test
@@ -405,19 +405,19 @@ void anonymousRequestToReportsGets401() {
 }
 ```
 
-Ma trận kết quả:
+Result matrix:
 
-| Request | Authentication | `SCOPE_reports.read` | Kỳ vọng |
+| Request | Authentication | `SCOPE_reports.read` | Expected |
 | --- | --- | --- | --- |
-| Anonymous | Không có | Không | `401` trong cấu hình HTTP Basic mẫu |
-| OAuth2User `viewer-1` | Có | Không | `403` |
-| OAuth2User `reporter-1` | Có | Có | `200`, đúng nội dung |
+| Anonymous | None | No | `401` in sample HTTP Basic config |
+| OAuth2User `viewer-1` | Present | No | `403` |
+| OAuth2User `reporter-1` | Present | Yes | `200`, matching body |
 
-Hai nhánh từ chối kiểm tra hai điều khác nhau: **401** do chưa xác thực; **403** do đã xác thực nhưng không đủ authority. Nếu API dùng OAuth2 Login trong production, anonymous request có thể được redirect đến trang đăng nhập; hãy thay assertion đúng với entry point được cấu hình, tránh rập khuôn status.
+The two denial branches test two different things: **401** for unauthenticated; **403** for authenticated without the required authority. If the API uses OAuth2 Login in production, anonymous requests may redirect to the login page; adjust assertions to match the configured entry point rather than hardcoding statuses blindly.
 
-### Có thể dùng `.authorities(...)` thay vì tạo principal mới?
+### Can You Use `.authorities(...)` Instead of Building a New Principal?
 
-Tùy phiên bản `spring-security-test`, mutator `mockOAuth2Login()` hỗ trợ cung cấp authorities trực tiếp, chẳng hạn:
+Depending on the `spring-security-test` version, the `mockOAuth2Login()` mutator supports supplying authorities directly, for example:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -427,13 +427,13 @@ WebTestClient reporter = baseClient.mutateWith(
         .authorities(new SimpleGrantedAuthority("SCOPE_reports.read")));
 ```
 
-Đây là cách ngắn gọn để kiểm tra **policy**. Nhưng khi muốn chứng minh mapping attributes hoặc `nameAttributeKey` của provider, nên tạo `DefaultOAuth2User` minh bạch rồi truyền vào `.oauth2User(...)`. Không tự suy diễn từ thuộc tính `department: "sales"` rằng framework đã cấp authority tương ứng.
+This is a concise way to test **policy**. However, when you want to verify attribute mapping or the provider's `nameAttributeKey`, construct an explicit `DefaultOAuth2User` and pass it to `.oauth2User(...)`. Never infer from an attribute like `department: "sales"` that the framework granted a corresponding authority.
 
-## 10. Đăng ký client tùy chỉnh và OAuth2AuthenticationToken
+## 10. Custom Client Registration and OAuth2AuthenticationToken
 
-Một ứng dụng có thể đăng nhập qua nhiều OAuth2 provider. `ClientRegistration` chứa metadata của provider, trong khi `OAuth2User` chứa danh tính. `mockOAuth2Login()` có thể nhận một registration tùy chỉnh để kiểm tra endpoint có thực sự phân biệt registration hay không.
+An application can support login across multiple OAuth2 providers. `ClientRegistration` holds provider metadata, while `OAuth2User` holds identity. `mockOAuth2Login()` can accept a custom registration to verify whether endpoints distinguish registrations.
 
-Factory fixture (chỉ dùng URL và secret minh họa):
+Fixture factory (using illustrative URLs and secret only):
 
 ```java
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -455,7 +455,7 @@ static ClientRegistration corporateRegistration() {
 }
 ```
 
-Ví dụ kiểm thử:
+Example test:
 
 ```java
 @Test
@@ -473,24 +473,24 @@ void oauth2AuthenticationContainsExpectedRegistrationId() {
 }
 ```
 
-Ca này xác nhận controller nhận `OAuth2AuthenticationToken` với **registrationId `corporate`** thay vì một principal OAuth2 không có thông tin provider. Tuy vậy, nó không chứng minh callback `/login/oauth2/code/corporate` đã được gọi, provider hợp lệ, access token được cấp hay UserInfo endpoint đã trả dữ liệu.
+This case confirms the controller receives `OAuth2AuthenticationToken` with **registrationId `corporate`** instead of an OAuth2 principal lacking provider details. Even so, it does not prove that the `/login/oauth2/code/corporate` callback was invoked, the provider is valid, an access token was issued, or the UserInfo endpoint returned data.
 
-Với đăng nhập thực từ nhiều issuer/provider, cần xác định rõ khóa định danh người dùng (chẳng hạn kết hợp registration/issuer với subject) và xây kiểm thử ngăn tài khoản khác provider bị gộp nhầm vì trùng email hoặc tên hiển thị.
+With real multi-issuer/provider logins, define a clear user identifier key (such as combining registration/issuer with subject) and write tests preventing accounts from different providers from merging accidentally due to matching emails or display names.
 
-## 11. `@AuthenticationPrincipal` với `OAuth2User`, `mockUser` và `mockOidcLogin`
+## 11. `@AuthenticationPrincipal` with `OAuth2User`, `mockUser`, and `mockOidcLogin`
 
-Ba loại principal thường bị nhầm trong bài test:
+Three principal types are frequently confused in tests:
 
-| Công cụ | Kiểu authentication/principal thường được tạo | Mục tiêu chính |
+| Tool | Typical Authentication / Principal Created | Primary Target |
 | --- | --- | --- |
-| `mockUser("alice")` | `UsernamePasswordAuthenticationToken` / principal kiểu `UserDetails` | Kiểm tra đăng nhập giả lập thông thường, roles |
-| `mockOAuth2Login()` | `OAuth2AuthenticationToken` / `OAuth2User` | Kiểm tra OAuth2 Login, attributes, controller binding |
-| `mockOidcLogin()` | `OAuth2AuthenticationToken` / `OidcUser` | Kiểm tra OIDC Login, ID Token và OIDC claims |
-| `mockJwt()` | JWT authentication của Resource Server / `Jwt` | Kiểm tra bearer JWT của API, scope/roles |
+| `mockUser("alice")` | `UsernamePasswordAuthenticationToken` / `UserDetails` principal | Standard mock login, roles |
+| `mockOAuth2Login()` | `OAuth2AuthenticationToken` / `OAuth2User` | OAuth2 Login, attributes, controller binding |
+| `mockOidcLogin()` | `OAuth2AuthenticationToken` / `OidcUser` | OIDC Login, ID Token, and OIDC claims |
+| `mockJwt()` | Resource Server JWT authentication / `Jwt` | API bearer JWTs, scopes/roles |
 
-`OidcUser` mở rộng `OAuth2User`, nên endpoint yêu cầu `@AuthenticationPrincipal OAuth2User` có thể nhận một `OidcUser`. Chiều ngược lại không đúng: `DefaultOAuth2User` thuần túy không có `OidcIdToken`.
+`OidcUser` extends `OAuth2User`, so an endpoint requiring `@AuthenticationPrincipal OAuth2User` can accept an `OidcUser`. The reverse is false: a plain `DefaultOAuth2User` has no `OidcIdToken`.
 
-Kiểm tra sự khác nhau mà **không để controller gây NullPointerException**:
+Test the difference **without letting the controller throw NullPointerException**:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -520,11 +520,11 @@ void mockOAuth2LoginProvidesOAuth2User() {
 }
 ```
 
-Với `@AuthenticationPrincipal`, khi kiểu principal không thể gán cho kiểu tham số, hành vi mặc định là trả `null`. Annotation có `errorOnInvalidType = true` để yêu cầu phát hiện sai kiểu bằng `ClassCastException`. Trong controller thật, không dùng một `NullPointerException` ngẫu nhiên làm cơ chế trả `401`/ `403`; đặt chính sách truy cập ở `SecurityWebFilterChain` hoặc method security, và xử lý kiểu principal một cách có chủ đích.
+With `@AuthenticationPrincipal`, when the principal type is not assignable to the parameter type, the default behavior returns `null`. The annotation supports `errorOnInvalidType = true` to raise `ClassCastException` on type mismatch. In real controllers, never rely on an accidental `NullPointerException` to trigger `401`/`403`; enforce access policies in `SecurityWebFilterChain` or method security, and handle principal types deliberately.
 
-### Thử thuộc tính qua `.attributes(...)`
+### Testing Attributes via `.attributes(...)`
 
-Khi không cần tạo `DefaultOAuth2User` riêng, có thể sửa bộ thuộc tính test:
+When you do not need to construct a separate `DefaultOAuth2User`, you can edit the test attributes directly:
 
 ```java
 WebTestClient oauth2Client = baseClient.mutateWith(
@@ -534,11 +534,11 @@ WebTestClient oauth2Client = baseClient.mutateWith(
     }));
 ```
 
-Đây là cách nhanh để kiểm tra nhánh đọc attributes. Nếu controller mong `getName()` từ khóa `id` hoặc một provider dùng `preferred_username`, hãy cung cấp `DefaultOAuth2User` với `nameAttributeKey` đúng thay vì dựa vào fixture mặc định của thư viện.
+This is a quick way to check attribute-reading branches. If a controller expects `getName()` from key `id` or a provider uses `preferred_username`, supply a `DefaultOAuth2User` with the right `nameAttributeKey` instead of relying on the library's default fixture.
 
-## 12. Xem OAuth2User trong luồng Reactor mà không dùng ThreadLocal
+## 12. Inspecting OAuth2User in a Reactor Flow Without ThreadLocal
 
-Với WebFlux, một service cần biết người dùng hiện tại trong chuỗi Reactor có thể lấy context bằng `ReactiveSecurityContextHolder`:
+In WebFlux, a service needing the current user inside a Reactor pipeline can read the context via `ReactiveSecurityContextHolder`:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -556,65 +556,65 @@ Mono<String> currentOauth2UserName() {
 }
 ```
 
-Ví dụ sẽ phát ra tên nếu principal là `OAuth2User`; với anonymous hoặc principal sai loại, chuỗi có thể hoàn thành mà không phát giá trị. Trong controller, `@AuthenticationPrincipal` thường đơn giản hơn. Khi xử lý ở service Reactive, tránh gọi `SecurityContextHolder.getContext()` như một nguồn tin cậy toàn cục vì subscription có thể chuyển thread và security context nằm trong Reactor Context.
+This example emits the name if the principal is an `OAuth2User`; for anonymous or mismatched principals, the pipeline completes empty. In controllers, `@AuthenticationPrincipal` is usually simpler. Inside Reactive services, avoid calling `SecurityContextHolder.getContext()` as a global source of truth because subscriptions can switch threads and the security context lives in Reactor Context.
 
-Nếu một nghiệp vụ cần xác thực bổ sung về quyền, hãy kiểm tra authority trong `Authentication` hoặc dùng method security Reactive phù hợp. Việc principal có attribute `department` hay `email` không tự động trở thành quyền trong `GrantedAuthority`.
+If business logic needs additional permission checks, inspect authorities on `Authentication` or use Reactive method security. Having a `department` or `email` attribute on the principal does not automatically grant an authority in `GrantedAuthority`.
 
-## 13. Những trường hợp `mockOAuth2Login()` không đủ
+## 13. Cases Where `mockOAuth2Login()` Is Not Enough
 
-Đây là nhóm công cụ **mô phỏng trạng thái sau đăng nhập**, không phải trình giả lập đầy đủ OAuth2 provider:
+This toolset **simulates post-login state**, not a full OAuth2 provider emulator:
 
-| Muốn kiểm tra | `mockOAuth2Login()` có đủ không? | Cách bổ sung |
+| What You Want to Verify | Is `mockOAuth2Login()` Enough? | What to Add |
 | --- | --- | --- |
-| Controller nhận `OAuth2User` đúng kiểu và attribute | **Có** | Custom `DefaultOAuth2User`, assert body |
-| `hasAuthority` cho phép hoặc từ chối HTTP | **Có** nếu filter chain đúng | Ca 200/403 với authorities cụ thể |
-| Request anonymous bị chặn | **Có** | Dùng client nền không đăng nhập; assert entry point |
-| Dữ liệu Alice không lẫn sang Bob trong test | **Có** cho mock principal của từng request | Hai client local, gọi xen kẽ, assert principal |
-| OAuth2 Authorization Code, PKCE, `state` | **Không** | Integration test với authorization server thử nghiệm |
-| Access token thực, refresh token và lưu authorized client | **Không đủ** | Test `ReactiveOAuth2AuthorizedClientService`/`ServerOAuth2AuthorizedClientRepository` |
-| OIDC ID Token, `nonce`, `iss`, `aud` | **Không** | `mockOidcLogin()` cho controller; provider/decoder thật cho xác minh token |
-| JWT Resource Server kiểm tra chữ ký và hạn dùng | **Không** | Bearer token ký test và `ReactiveJwtDecoder` thật |
-| Session OAuth2 và logout giữa nhiều browser | **Không đủ** | Kiểm thử cookie, `WebSession`, OAuth2 authorized client và logout |
+| Controller receives right `OAuth2User` type and attributes | **Yes** | Custom `DefaultOAuth2User`, assert body |
+| `hasAuthority` allows or denies HTTP | **Yes** if filter chain is accurate | 200/403 cases with specific authorities |
+| Anonymous request is blocked | **Yes** | Use unauthenticated base client; assert entry point |
+| Alice's data does not leak to Bob in tests | **Yes** for per-request mock principals | Two local clients, interleaved calls, assert principal |
+| OAuth2 Authorization Code, PKCE, `state` | **No** | Integration test with test authorization server |
+| Real access token, refresh token, authorized client storage | **Not enough** | Test `ReactiveOAuth2AuthorizedClientService`/`ServerOAuth2AuthorizedClientRepository` |
+| OIDC ID Token, `nonce`, `iss`, `aud` | **No** | `mockOidcLogin()` for controller; real provider/decoder for token checks |
+| JWT Resource Server signature and expiration checks | **No** | Test-signed bearer token and real `ReactiveJwtDecoder` |
+| OAuth2 session and logout across browsers | **Not enough** | Test cookies, `WebSession`, OAuth2 authorized client, and logout |
 
-Một test xanh với `mockOAuth2Login()` có thể phát hiện controller truy cập sai attribute hoặc SecurityWebFilterChain phân quyền nhầm. Nhưng nó **không** xác nhận rằng client registration production đã cấu hình đúng redirect URI, provider đã trả về thông tin hợp lệ, hay token thật đã được lưu/refresh.
+A green test with `mockOAuth2Login()` can catch a controller accessing the wrong attribute or a misconfigured authorization rule in `SecurityWebFilterChain`. However, it **does not** confirm that production client registration has the right redirect URI, the provider returned valid info, or real tokens were persisted/refreshed.
 
-Trong bài kiểm thử tích hợp luồng login, những điểm khác biệt thường cần mock authorization server thay vì chỉ mock SecurityContext. Đối với API bearer, dùng `mockJwt()`/JWT thật theo mục tiêu; đừng thay bằng `mockOAuth2Login()` vì hai loại `Authentication` có ý nghĩa khác nhau.
+In integration tests of the login flow, those differences usually require mocking the authorization server rather than only mocking `SecurityContext`. For bearer APIs, use `mockJwt()` or real JWTs as appropriate; do not substitute `mockOAuth2Login()` because the two `Authentication` types mean different things.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Diagnostics
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `mockOAuth2Login()` không có tác dụng | Gọi `mutateWith` rồi bỏ qua client trả về | Gán `WebTestClient loginClient = baseClient.mutateWith(...)` và dùng instance mới |
-| Request vẫn bị `401` | Test không áp dụng security configurer hoặc gửi bằng client nền | Dùng `bindToApplicationContext(...).apply(springSecurity())`, kiểm tra client đang gửi |
-| Request nhận `403` thay vì `200` | `OAuth2User` thiếu authority policy yêu cầu | Đối chiếu `hasAuthority("SCOPE_reports.read")` và `getAuthorities()` |
-| Controller bị `NullPointerException` | `@AuthenticationPrincipal OAuth2User` nhận principal loại khác | Dùng `mockOAuth2Login()`, hoặc xử lý sai kiểu có chủ đích |
-| `getName()` không giống email hoặc display name | `nameAttributeKey` khác tên attribute đang mong đợi | Tạo `DefaultOAuth2User` với đúng khóa tên; assert riêng từng giá trị |
-| `registrationId` không đúng | Test dùng registration mặc định | `.clientRegistration(...) ` và assert `OAuth2AuthenticationToken` |
-| Test riêng lẻ qua nhưng chạy suite thất bại | Dùng chung client có danh tính, mock state/cookie bị rò rỉ | Lấy client nền sạch trong `@BeforeEach`, tạo client cục bộ theo kịch bản |
-| `@WithMockUser` có quyền nhưng không đọc được attributes OAuth2 | `@WithMockUser` không tạo `OAuth2User` | Dùng `mockOAuth2Login()` với principal đúng |
-| Test giả lập “xác minh token OAuth2” nhưng không qua provider | Mock configurer đã chèn Authentication | Tách test controller khỏi test Authorization Code/token verification |
+| `mockOAuth2Login()` has no effect | Called `mutateWith` and discarded returned client | Assign `WebTestClient loginClient = baseClient.mutateWith(...)` and use the new instance |
+| Request still returns `401` | Test did not apply security configurer or sent via base client | Use `bindToApplicationContext(...).apply(springSecurity())`, check which client sends |
+| Request receives `403` instead of `200` | `OAuth2User` lacks the authority required by policy | Compare `hasAuthority("SCOPE_reports.read")` and `getAuthorities()` |
+| Controller throws `NullPointerException` | `@AuthenticationPrincipal OAuth2User` received another principal type | Use `mockOAuth2Login()`, or handle wrong type intentionally |
+| `getName()` differs from email or display name | `nameAttributeKey` differs from expected attribute name | Build `DefaultOAuth2User` with the right key name; assert each value separately |
+| Wrong `registrationId` | Test uses default registration | Call `.clientRegistration(...)` and assert `OAuth2AuthenticationToken` |
+| Tests pass individually but fail as a suite | Shared client with identity, leaked mock state/cookies | Use clean base client in `@BeforeEach`, create local clients per scenario |
+| `@WithMockUser` has permissions yet cannot read OAuth2 attributes | `@WithMockUser` does not create `OAuth2User` | Use `mockOAuth2Login()` with the right principal |
+| Test claims "OAuth2 token verified" without hitting provider | Mock configurer injected Authentication | Separate controller tests from Authorization Code/token verification tests |
 
-### Phân biệt mock client và HTTP client thật
+### Distinguishing Mock Clients from Real HTTP Clients
 
-`WebTestClient.bindToServer()` giao tiếp qua HTTP/TCP với server đang chạy. Nó không thể truyền một object `OAuth2User` Java trực tiếp vào `ReactiveSecurityContextHolder` của server từ xa. Với test này, `.mutateWith(mockOAuth2Login())` thích hợp khi client đã bind vào mock WebFlux context; nếu server chạy thật, cần kiểm tra theo giao thức: cookie đăng nhập, HTTP redirect hoặc bearer credential.
+`WebTestClient.bindToServer()` communicates over HTTP/TCP with a running server. It cannot pass a Java `OAuth2User` object directly into a remote server's `ReactiveSecurityContextHolder`. For this testing style, `.mutateWith(mockOAuth2Login())` fits when the client is bound to a mock WebFlux context; when hitting a live server, test over the protocol using login cookies, HTTP redirects, or bearer credentials.
 
-## 15. Bài thực hành có ca được phép và bị từ chối
+## 15. Hands-On Exercise with Allowed and Denied Cases
 
-Hãy thêm `GET /api/team` trả về `team` lấy từ OAuth2User attributes và yêu cầu authority `SCOPE_team.read`. Hoàn thành các bước:
+Add `GET /api/team` returning `team` from `OAuth2User` attributes and requiring the `SCOPE_team.read` authority. Complete these steps:
 
-1. Tạo `DefaultOAuth2User` của Alice với `id=alice-42`, `name=Alice`, `team=backend`, `ROLE_USER` và `SCOPE_team.read`. Dùng `mockOAuth2Login().oauth2User(alice)` để assert `200` và response `backend`.
-2. Tạo Bob với `team=frontend`, chỉ có `ROLE_USER`; assert `403` khi gọi `GET /api/team`.
-3. Dùng client nền không đăng nhập; assert request vào `/api/team` bị từ chối (ví dụ `401` với HTTP Basic entry point).
-4. Gọi xen kẽ client Alice → Bob → Alice và kiểm tra giá trị đội/response không bị ghi đè hoặc lẫn nhau.
-5. Dùng `mockUser("alice")` gọi `/api/principal-kind`, xác nhận không nhận được `OAuth2User`; giải thích khác biệt với `mockOAuth2Login()`.
-6. Cấu hình `ClientRegistration` có `registrationId=corporate` rồi assert endpoint `/api/registration` trả `corporate`.
-7. Tự xây một test bổ sung chỉ dùng `.with(mockOAuth2Login())` **không phù hợp trong Reactive**: hãy sửa thành `WebTestClient.mutateWith(mockOAuth2Login())`; phân biệt API Servlet MockMvc và WebFlux.
+1. Create Alice's `DefaultOAuth2User` with `id=alice-42`, `name=Alice`, `team=backend`, `ROLE_USER`, and `SCOPE_team.read`. Use `mockOAuth2Login().oauth2User(alice)` to assert `200` and response `backend`.
+2. Create Bob with `team=frontend` and only `ROLE_USER`; assert `403` when calling `GET /api/team`.
+3. Use the unauthenticated base client; assert the request to `/api/team` is denied (e.g., `401` with the HTTP Basic entry point).
+4. Interleave calls from Alice → Bob → Alice and verify team values/responses are never overwritten or mixed up.
+5. Use `mockUser("alice")` to call `/api/principal-kind` and confirm it does not receive an `OAuth2User`; explain the difference from `mockOAuth2Login()`.
+6. Configure a `ClientRegistration` with `registrationId=corporate` and assert `/api/registration` returns `corporate`.
+7. Write an extra test attempting `.with(mockOAuth2Login())` which is **invalid in Reactive**: fix it to `WebTestClient.mutateWith(mockOAuth2Login())`; contrast Servlet MockMvc and WebFlux APIs.
 
-**Tiêu chí hoàn thành:** sử dụng đúng `SecurityMockServerConfigurers.mockOAuth2Login()` trên `WebTestClient`; tạo `OAuth2User` có attributes và authorities rõ ràng; xác minh `@AuthenticationPrincipal`, `OAuth2AuthenticationToken`, 200/401/403; không làm bẩn client nền; và biết được giới hạn giữa **kiểm thử principal sau đăng nhập** với **kiểm thử luồng OAuth2/OIDC thật**.
+**Completion Criteria:** properly use `SecurityMockServerConfigurers.mockOAuth2Login()` on `WebTestClient`; construct an `OAuth2User` with explicit attributes and authorities; verify `@AuthenticationPrincipal`, `OAuth2AuthenticationToken`, 200/401/403; keep the base client clean; and understand the boundary between **post-login principal testing** and **real OAuth2/OIDC flow testing**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockOAuth2Login()`, `mockOidcLogin()`, `mockJwt()` cùng các cách tùy chỉnh user.
-- [Spring Security — Reactive WebTestClient Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): tích hợp `springSecurity()`, `mutateWith(...)` và các security test configurer.
-- [Spring Security — OAuth 2.0 Login for Reactive](https://docs.spring.io/spring-security/reference/reactive/oauth2/login/index.html): mô hình OAuth2 Login và cấu hình đăng nhập thực.
-- [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): các cách bind client vào context hay server và xác minh HTTP response.
+- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockOAuth2Login()`, `mockOidcLogin()`, `mockJwt()`, and user customization options.
+- [Spring Security — Reactive WebTestClient Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): integrating `springSecurity()`, `mutateWith(...)`, and security test configurers.
+- [Spring Security — OAuth 2.0 Login for Reactive](https://docs.spring.io/spring-security/reference/reactive/oauth2/login/index.html): OAuth2 Login model and real login configuration.
+- [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): binding the client to context or server and verifying HTTP responses.

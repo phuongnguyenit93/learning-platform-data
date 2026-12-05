@@ -1,36 +1,36 @@
-# DialogView và tương tác có ngữ cảnh
+# DialogView and Contextual Interaction
 
-Một command đôi khi cần hiển thị thông tin liên quan đến một thao tác rồi yêu cầu người dùng chọn tiếp tục hoặc hủy. Ví dụ, trước khi triển khai, CLI cần cho biết dự án nào, môi trường nào và phiên bản nào sẽ được phát hành. Một câu hỏi `yes/no` đơn giản có thể không đủ ngữ cảnh; `DialogView` cho phép đặt nội dung tùy ý cùng các nút hành động trong một cửa sổ terminal.
+A command sometimes needs to display information related to an operation and then ask the user to choose whether to proceed or cancel. For example, before deploying, the CLI needs to show which project, environment, and version will be released. A simple `yes/no` question may not provide enough context; `DialogView` allows placing arbitrary content alongside action buttons inside a terminal window.
 
-Trong Spring Shell 3.x, `DialogView` là một `View` có viền, vùng nội dung và danh sách `ButtonView`. `TerminalUI` điều phối các view, event loop, focus và modal. Dữ liệu nghiệp vụ nên được chuẩn bị thành một context rõ ràng rồi truyền vào phần nội dung và callback của dialog. Khi người dùng chọn nút, event cho biết view nào phát sinh tương tác để ứng dụng cập nhật quyết định tương ứng.
+In Spring Shell 3.x, `DialogView` is a `View` with a border, a content area, and a list of `ButtonView` controls. `TerminalUI` coordinates views, the event loop, focus, and modals. Business data should be prepared into a clear context object and passed into the dialog's content and callbacks. When the user selects a button, the event indicates which view originated the interaction so the application can update its decision accordingly.
 
-## 1. DialogView nằm ở đâu trong Terminal UI?
+## 1. Where Does DialogView Fit in Terminal UI?
 
-Spring Shell 3.4 cung cấp các view cơ bản để xây dựng giao diện terminal:
+Spring Shell 3.4 provides foundational views for building terminal interfaces:
 
-| View | Vai trò |
+| View | Role |
 | --- | --- |
-| `BoxView` | Khung nội dung có tiêu đề, nền và viền tùy chọn |
-| `GridView` | Bố trí nhiều view theo hàng và cột |
-| `InputView` | Nhập và chỉnh sửa văn bản trong một vùng |
-| `ListView<T>` | Hiển thị danh sách có thể chọn |
-| `ButtonView` | Nút có nhãn và hành động khi được chọn |
-| `DialogView` | Cửa sổ có nội dung chính và vùng nút ở phía dưới |
-| `AppView` | Bố cục ứng dụng gồm menu, nội dung chính và status bar |
+| `BoxView` | Content frame with optional title, background, and border |
+| `GridView` | Arranges multiple views by rows and columns |
+| `InputView` | Enters and edits text within a region |
+| `ListView<T>` | Displays a selectable list |
+| `ButtonView` | Button with a label and an action when selected |
+| `DialogView` | Window with main content and a button area at the bottom |
+| `AppView` | Application layout combining menu, main content, and status bar |
 
-`DialogView` kế thừa `WindowView` và nhận một `View` làm nội dung cùng một danh sách hoặc mảng `ButtonView`. Cấu trúc này phù hợp với hộp thoại xác nhận, thông báo lỗi, xem trước thay đổi hoặc yêu cầu người dùng chọn một hành động. <Link url="https://docs.spring.io/spring-shell/reference/3.4/tui/views/dialog.html" title="DialogView — Spring Shell 3.4.3"/>.
+`DialogView` extends `WindowView` and accepts a `View` as its content along with a list or array of `ButtonView` instances. This structure fits confirmation dialogs, error messages, change previews, or asking the user to choose an action. <Link url="https://docs.spring.io/spring-shell/reference/3.4/tui/views/dialog.html" title="DialogView — Spring Shell 3.4.3"/>.
 
-## 2. Phân biệt ba lớp: dữ liệu nghiệp vụ, View và EventLoop
+## 2. Separating Three Layers: Business Data, View, and EventLoop
 
-Khi xây dựng dialog có ngữ cảnh, hãy phân chia trách nhiệm thành ba lớp:
+When building a contextual dialog, divide responsibilities into three layers:
 
-1. **Dữ liệu nghiệp vụ:** thông tin cần hiển thị và dùng để quyết định, ví dụ project ID, tên project, environment, version và người yêu cầu.
-2. **View:** cách trình bày dữ liệu và các lựa chọn cho người dùng, ví dụ `BoxView`, `DialogView`, `ButtonView`.
-3. **EventLoop:** nhận sự kiện bàn phím/chuột và sự kiện view, điều phối callback, cập nhật trạng thái và redraw.
+1. **Business data:** information to display and use for decision-making, such as project ID, project name, environment, version, and requester.
+2. **View:** how data and choices are presented to the user, such as `BoxView`, `DialogView`, and `ButtonView`.
+3. **EventLoop:** receives keyboard/mouse and view events, dispatches callbacks, updates state, and triggers redraws.
 
-`DialogView` không tự biết dự án hoặc môi trường triển khai là gì. Ứng dụng cung cấp dữ liệu vào view. Khi người dùng chọn nút, ứng dụng đọc sự kiện và quyết định tiếp tục hay hủy. Không nên đặt truy vấn dữ liệu hoặc quy tắc quyền truy cập vào phần render của view.
+`DialogView` does not inherently know what a project or deployment environment is. The application supplies data to the view. When the user picks a button, the application reads the event and decides whether to proceed or cancel. Do not place data queries or authorization checks inside view rendering code.
 
-Một context nghiệp vụ có thể là record bất biến:
+A business context can be an immutable record:
 
 ```java
 public record DeploymentDialogContext(
@@ -42,7 +42,7 @@ public record DeploymentDialogContext(
 }
 ```
 
-Quyết định sau khi người dùng tương tác có thể biểu diễn bằng enum:
+The decision after user interaction can be represented by an enum:
 
 ```java
 public enum DeploymentDecision {
@@ -51,11 +51,11 @@ public enum DeploymentDecision {
 }
 ```
 
-Tạo context sau khi service đã kiểm tra dữ liệu cần hiển thị. Dialog sử dụng cùng snapshot này cho nội dung và hành động, nhờ đó người dùng nhìn thấy đúng đối tượng mà command đang yêu cầu xác nhận.
+Create the context after the service has verified the data to display. The dialog uses this same snapshot for both its content and its action, ensuring the user sees the exact target the command is asking to confirm.
 
-## 3. Tạo TerminalUI bằng TerminalUIBuilder
+## 3. Creating TerminalUI with TerminalUIBuilder
 
-`TerminalUI` là thành phần điều phối terminal, event loop, sự kiện bàn phím/chuột và cấu trúc view. Spring Shell 3.4 khuyến nghị sử dụng `TerminalUIBuilder` đã được cấu hình tự động thay vì tự tạo toàn bộ dịch vụ.
+`TerminalUI` coordinates the terminal, event loop, keyboard/mouse events, and view hierarchy. Spring Shell 3.4 recommends using the auto-configured `TerminalUIBuilder` instead of manually assembling every supporting service.
 
 ```java
 import org.springframework.shell.component.view.TerminalUI;
@@ -77,11 +77,11 @@ public class DialogSupport {
 }
 ```
 
-`TerminalUIBuilder.build()` tạo một `TerminalUI` mới và áp dụng các customizer, theme resolver và theme name đã cấu hình. Khi cần cấu hình một UI đã tạo sẵn, builder cũng có `configure(terminalUI)`. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/view/TerminalUIBuilder.html" title="TerminalUIBuilder API — Spring Shell 3.4.3"/>.
+`TerminalUIBuilder.build()` creates a new `TerminalUI` and applies configured customizers, the theme resolver, and the theme name. When you need to configure an already created UI, the builder also provides `configure(terminalUI)`. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/view/TerminalUIBuilder.html" title="TerminalUIBuilder API — Spring Shell 3.4.3"/>.
 
-## 4. Tạo nội dung dialog bằng BoxView
+## 4. Building Dialog Content with BoxView
 
-`DialogView` nhận nội dung dưới dạng một `View`, không bắt buộc nội dung phải là một loại component cụ thể. `BoxView` phù hợp để hiển thị thông tin tóm tắt bằng `setDrawFunction(...)`.
+`DialogView` accepts content as a `View`, without requiring the content to be a specific component class. `BoxView` is well suited for displaying summary details using `setDrawFunction(...)`.
 
 ```java
 import org.springframework.shell.component.view.control.BoxView;
@@ -90,11 +90,11 @@ import org.springframework.shell.geom.VerticalAlign;
 
 private BoxView createDeploymentSummary(DeploymentDialogContext context) {
     BoxView content = new BoxView();
-    content.setTitle("Thông tin triển khai");
+    content.setTitle("Deployment information");
     content.setDrawFunction((screen, rect) -> {
-        String details = "Dự án: " + context.projectName()
-                + "\nMôi trường: " + context.environmentName()
-                + "\nPhiên bản: " + context.version();
+        String details = "Project: " + context.projectName()
+                + "\nEnvironment: " + context.environmentName()
+                + "\nVersion: " + context.version();
 
         screen.writerBuilder().build().text(
                 details, rect, HorizontalAlign.LEFT, VerticalAlign.TOP);
@@ -104,15 +104,15 @@ private BoxView createDeploymentSummary(DeploymentDialogContext context) {
 }
 ```
 
-`setDrawFunction` nhận callback vẽ nội dung trong hình chữ nhật mà view được cấp. Callback trả về rectangle theo hợp đồng của renderer. Trong ví dụ, dữ liệu được chuẩn bị trước; renderer chỉ chuyển dữ liệu thành văn bản hiển thị.
+`setDrawFunction` receives a callback to draw content inside the rectangle assigned to the view. The callback returns the rectangle per the renderer contract. In this example, the data is prepared beforehand; the renderer simply formats it into displayed text.
 
-## 5. Thêm nút vào DialogView
+## 5. Adding Buttons to DialogView
 
-`ButtonView` có thể được tạo bằng nhãn và `Runnable`:
+`ButtonView` can be created with a label and a `Runnable`:
 
 ```java
-ButtonView confirmButton = new ButtonView("Triển khai");
-ButtonView cancelButton = new ButtonView("Hủy");
+ButtonView confirmButton = new ButtonView("Deploy");
+ButtonView cancelButton = new ButtonView("Cancel");
 
 DialogView dialog = new DialogView(
         createDeploymentSummary(context),
@@ -120,19 +120,19 @@ DialogView dialog = new DialogView(
         cancelButton);
 ```
 
-`DialogView` cũng có constructor nhận `List<ButtonView>`. `ButtonView` hỗ trợ `setAction(...)` hoặc constructor `ButtonView(String, Runnable)` nếu muốn gắn hành động trực tiếp. Mặc định, Enter chọn nút đang focus và thao tác nhấn chuột trái cũng chọn nút. <Link url="https://docs.spring.io/spring-shell/reference/3.4/tui/views/button.html" title="ButtonView — Spring Shell 3.4.3"/>.
+`DialogView` also has a constructor taking `List<ButtonView>`. `ButtonView` supports `setAction(...)` or the constructor `ButtonView(String, Runnable)` if you want to attach actions directly. By default, Enter selects the focused button and left-clicking with the mouse also selects it. <Link url="https://docs.spring.io/spring-shell/reference/3.4/tui/views/button.html" title="ButtonView — Spring Shell 3.4.3"/>.
 
-`DialogView` không có default bindings riêng. Hành vi xác nhận, hủy và đóng cần được định nghĩa rõ trong ứng dụng, thông qua hành động của nút hoặc xử lý event phù hợp.
+`DialogView` has no built-in default bindings of its own. Confirmation, cancellation, and closing behaviors must be explicitly defined by the application via button actions or appropriate event handling.
 
-## 6. Cấu hình view và mở dialog dạng modal
+## 6. Configuring Views and Opening the Dialog as a Modal
 
-`TerminalUI.configure(view)` gắn các tích hợp cần thiết cho view như `EventLoop`, `ThemeResolver`, theme name và `ViewService`. Sau khi cấu hình, có thể đặt một view làm root hoặc làm modal.
+`TerminalUI.configure(view)` attaches necessary integrations to a view such as `EventLoop`, `ThemeResolver`, theme name, and `ViewService`. Once configured, a view can be set as root or as a modal.
 
 ```java
 TerminalUI ui = terminalUIBuilder.build();
 
 BoxView root = new BoxView();
-root.setTitle("Quản lý triển khai");
+root.setTitle("Deployment management");
 
 DialogView dialog = new DialogView(
         createDeploymentSummary(context),
@@ -145,15 +145,15 @@ ui.setRoot(root, true);
 ui.setModal(dialog);
 ```
 
-Modal được đặt trên view nền và nhận toàn bộ input khi đang mở. `setModal(null)` xóa modal hiện tại. Vì vậy, có thể giữ nguyên màn hình chính trong khi dialog xuất hiện, rồi quay lại màn hình đó khi dialog đóng. <Link url="https://docs.spring.io/spring-shell/reference/3.4/tui/intro/terminalui.html" title="TerminalUI — Spring Shell 3.4.3"/>.
+A modal is layered above the background view and receives all input while open. `setModal(null)` clears the current modal. This lets you keep the main screen intact while the dialog appears, then return to it once the dialog closes. <Link url="https://docs.spring.io/spring-shell/reference/3.4/tui/intro/terminalui.html" title="TerminalUI — Spring Shell 3.4.3"/>.
 
-## 7. Chạy event loop và nhận kết quả tương tác
+## 7. Running the Event Loop and Receiving Interaction Results
 
-`TerminalUI.run()` khởi chạy vòng lặp giao diện và chặn cho đến khi vòng lặp kết thúc. Event loop cung cấp các luồng event có kiểu, bao gồm `keyEvents()`, `mouseEvents()` và `viewEvents(...)`.
+`TerminalUI.run()` starts the UI loop and blocks until the loop terminates. The event loop provides typed event streams, including `keyEvents()`, `mouseEvents()`, and `viewEvents(...)`.
 
-`ButtonViewSelectEvent` cho biết một nút được chọn. Trường `view()` trả về view phát sinh sự kiện; ứng dụng có thể so sánh với các nút đã tạo để xác định người dùng chọn hành động nào.
+`ButtonViewSelectEvent` indicates a button was selected. Its `view()` method returns the view that emitted the event; the application can compare it against the created buttons to determine which action the user chose.
 
-Ví dụ xử lý lựa chọn bằng event loop:
+Example handling selection via the event loop:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -181,30 +181,30 @@ Disposable selectionSubscription = eventLoop
 eventLoop.onDestroy(selectionSubscription);
 ```
 
-Trong ví dụ này, callback chỉ cập nhật quyết định và đóng modal. Nếu dialog đang chạy như một giao diện độc lập, cần kết thúc vòng lặp sau khi lựa chọn được ghi nhận; mục tiếp theo trình bày cách làm. Nếu dialog nằm trong một ứng dụng TUI lớn hơn, chỉ đóng modal để trả quyền điều khiển về view nền.
+In this example, the callback only updates the decision and closes the modal. If the dialog is running as a standalone UI, you need to stop the loop after recording the choice; the next section shows how. If the dialog is inside a larger TUI application, only close the modal to return control to the background view.
 
-## 8. Đóng dialog và kết thúc một UI độc lập
+## 8. Closing the Dialog and Exiting a Standalone UI
 
-Khi dialog là modal trong một ứng dụng đang chạy, chỉ cần gọi `ViewService.setModal(null)` để đóng nó. `ViewService` cung cấp `getModal()`, `setModal(...)` và `setFocus(...)`, nhờ đó view có thể quản lý modal hoặc focus mà không cần phụ thuộc trực tiếp vào `TerminalUI`.
+When a dialog is a modal within a running application, calling `ViewService.setModal(null)` is enough to close it. `ViewService` provides `getModal()`, `setModal(...)`, and `setFocus(...)`, allowing views to manage modals or focus without directly depending on `TerminalUI`.
 
-Nếu command tự khởi chạy một UI riêng cho dialog, cần kết thúc vòng lặp sau khi người dùng chọn. Có thể gửi interrupt message vào event loop:
+If a command launches its own standalone UI for a dialog, it must stop the loop after the user makes a choice. You can dispatch an interrupt message to the event loop:
 
 ```java
 eventLoop.dispatch(ShellMessageBuilder.ofInterrupt());
 ```
 
-Khi dùng trong subscription ở mục trước, thêm dòng này sau khi cập nhật quyết định và đóng modal. Sau đó gọi `ui.run()` và đọc kết quả khi vòng lặp kết thúc:
+When used inside the previous section's subscription, add this line after updating the decision and closing the modal. Then call `ui.run()` and read the result once the loop finishes:
 
 ```java
 ui.run();
 return decision.get();
 ```
 
-Không gửi interrupt khi dialog chỉ là modal của một ứng dụng TUI dài hạn, vì thao tác đó kết thúc toàn bộ UI loop thay vì chỉ đóng dialog. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/view/event/EventLoop.html" title="EventLoop API — Spring Shell 3.4.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/view/control/ViewService.html" title="ViewService API — Spring Shell 3.4.3"/>.
+Do not send an interrupt when the dialog is merely a modal of a long-lived TUI application, because that terminates the entire UI loop instead of just closing the dialog. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/view/event/EventLoop.html" title="EventLoop API — Spring Shell 3.4.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/view/control/ViewService.html" title="ViewService API — Spring Shell 3.4.3"/>.
 
-## 9. Ví dụ hoàn chỉnh: xác nhận triển khai có ngữ cảnh
+## 9. Complete Example: Contextual Deployment Confirmation
 
-Ví dụ dưới đây ghép các bước: tạo context từ dữ liệu preview, dựng nội dung dialog, nhận lựa chọn bằng event, đóng modal và chỉ gọi service triển khai sau khi người dùng xác nhận.
+The example below puts all steps together: building a context from preview data, constructing dialog content, capturing the choice via events, closing the modal, and calling the deployment service only after user confirmation.
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -232,17 +232,17 @@ public class DeploymentCommands {
         this.deploymentService = deploymentService;
     }
 
-    @ShellMethod(key = "deploy-confirmed", value = "Triển khai sau khi xác nhận")
+    @ShellMethod(key = "deploy-confirmed", value = "Deploy after confirmation")
     public String deploy(String projectId, String environmentId) {
         DeploymentDialogContext context =
                 deploymentService.createPreview(projectId, environmentId);
 
         if (showConfirmation(context) != DeploymentDecision.CONFIRM) {
-            return "Đã hủy triển khai.";
+            return "Deployment cancelled.";
         }
 
         deploymentService.deploy(context.projectId(), context.environmentId());
-        return "Đã gửi yêu cầu triển khai " + context.projectName();
+        return "Deployment request submitted for " + context.projectName();
     }
 
     private DeploymentDecision showConfirmation(DeploymentDialogContext context) {
@@ -255,8 +255,8 @@ public class DeploymentCommands {
         root.setTitle("Deployment Console");
 
         BoxView content = createDeploymentSummary(context);
-        ButtonView confirm = new ButtonView("Triển khai");
-        ButtonView cancel = new ButtonView("Hủy");
+        ButtonView confirm = new ButtonView("Deploy");
+        ButtonView cancel = new ButtonView("Cancel");
         DialogView dialog = new DialogView(content, confirm, cancel);
 
         ui.configure(root);
@@ -286,11 +286,11 @@ public class DeploymentCommands {
 
     private BoxView createDeploymentSummary(DeploymentDialogContext context) {
         BoxView content = new BoxView();
-        content.setTitle("Xác nhận triển khai");
+        content.setTitle("Confirm deployment");
         content.setDrawFunction((screen, rect) -> {
-            String details = "Dự án: " + context.projectName()
-                    + "\nMôi trường: " + context.environmentName()
-                    + "\nPhiên bản: " + context.version();
+            String details = "Project: " + context.projectName()
+                    + "\nEnvironment: " + context.environmentName()
+                    + "\nVersion: " + context.version();
             screen.writerBuilder().build().text(
                     details, rect,
                     org.springframework.shell.geom.HorizontalAlign.LEFT,
@@ -302,29 +302,29 @@ public class DeploymentCommands {
 }
 ```
 
-Các kiểu `DeploymentDialogContext`, `DeploymentDecision` và `DeploymentService` thuộc ứng dụng. Ví dụ giả định `createPreview(...)` đã tải và kiểm tra dữ liệu cần hiển thị. `deploy(...)` chỉ được gọi sau khi lựa chọn là `CONFIRM`; nhánh hủy không thực hiện thay đổi nghiệp vụ.
+`DeploymentDialogContext`, `DeploymentDecision`, and `DeploymentService` belong to the application. The example assumes `createPreview(...)` has already loaded and validated the data to display. `deploy(...)` is called only when the decision is `CONFIRM`; the cancellation branch performs no business state changes.
 
-Trong ứng dụng thực tế, hãy tách `createDeploymentSummary(...)` và phần dựng dialog thành lớp hỗ trợ nếu nhiều command cần dùng chung. Có thể thay event subscription bằng `ButtonView.setAction(...)` khi hành động đơn giản và không cần xử lý event tập trung.
+In a real application, extract `createDeploymentSummary(...)` and dialog construction into a helper class if multiple commands share them. You can replace the event subscription with `ButtonView.setAction(...)` when the action is simple and centralized event processing is unnecessary.
 
-## 10. Event của dialog và event của nút
+## 10. Dialog Events and Button Events
 
-Spring Shell định nghĩa các event có kiểu cho từng view:
+Spring Shell defines typed events for each view:
 
-| Event | Ý nghĩa | Dữ liệu chính |
+| Event | Meaning | Key Data |
 | --- | --- | --- |
-| `ButtonViewSelectEvent` | Một nút được chọn | `view()` là `ButtonView` phát sinh sự kiện |
-| `DialogViewCloseEvent` | Dialog yêu cầu được đóng | `view()` là dialog phát sinh sự kiện |
-| `InputViewTextChangeEvent` | Nội dung nhập thay đổi | View và thông tin thay đổi input |
-| `ListViewSelectedItemChangedEvent` | Mục đang chọn trong danh sách thay đổi | View và dữ liệu mục được chọn |
-| `ListViewOpenSelectedItemEvent` | Người dùng yêu cầu mở mục đang chọn | View và mục hiện tại |
+| `ButtonViewSelectEvent` | A button was selected | `view()` is the emitting `ButtonView` |
+| `DialogViewCloseEvent` | Dialog requested to close | `view()` is the emitting dialog |
+| `InputViewTextChangeEvent` | Input text changed | View and input change details |
+| `ListViewSelectedItemChangedEvent` | Selected item in list changed | View and selected item data |
+| `ListViewOpenSelectedItemEvent` | User requested to open the selected item | View and current item |
 
-Có thể subscribe riêng từng loại bằng `eventLoop.viewEvents(EventClass.class)`. Khi cần giới hạn theo một view cụ thể, API còn có overload nhận `View` để lọc. Hãy xử lý event theo kiểu cụ thể thay vì ép mọi event về một message không có ngữ nghĩa.
+You can subscribe to each type individually via `eventLoop.viewEvents(EventClass.class)`. When you need to scope to a specific view, an overload also takes a `View` filter. Handle events by their concrete type rather than collapsing every event into an untyped message.
 
-## 11. Truyền dữ liệu và cập nhật nội dung khi tương tác
+## 11. Passing Data and Updating Content During Interaction
 
-Một dialog có thể thay đổi nội dung theo thao tác của người dùng. Ví dụ, khi chọn một môi trường khác, phần tóm tắt cần hiển thị region và version tương ứng.
+A dialog can change its content in response to user actions. For example, when selecting a different environment, the summary area should display the corresponding region and version.
 
-Một cách tổ chức là giữ state riêng cho phiên dialog:
+One way to organize this is to keep a dedicated state object for the dialog session:
 
 ```java
 public record DeploymentDialogState(
@@ -334,26 +334,26 @@ public record DeploymentDialogState(
 }
 ```
 
-Khi nhận event:
+When receiving an event:
 
-1. Đọc view phát sinh và giá trị liên quan.
-2. Cập nhật state của dialog.
-3. Yêu cầu event loop redraw nếu nội dung hiển thị đã thay đổi.
-4. Chỉ gọi service nghiệp vụ khi người dùng xác nhận và dữ liệu đã được kiểm tra.
+1. Read the source view and relevant value.
+2. Update the dialog state.
+3. Request an event-loop redraw if the displayed content changed.
+4. Call the business service only once the user confirms and the data has been validated.
 
-`TerminalUI.redraw()` gửi yêu cầu vẽ lại toàn màn hình qua event loop. Nếu cập nhật state từ một tác vụ nền, hãy dispatch về event loop để tránh sửa trực tiếp view trong lúc renderer đang vẽ.
+`TerminalUI.redraw()` sends a full-screen repaint request via the event loop. If updating state from a background task, dispatch back to the event loop to avoid mutating views directly while the renderer is drawing.
 
-## 12. Modal, focus và view nền
+## 12. Modals, Focus, and Background Views
 
-`TerminalUI` hỗ trợ một modal view đang hoạt động tại một thời điểm. Modal nằm trên các view khác và nhận input. Khi modal được xóa, view nền tiếp tục nhận tương tác.
+`TerminalUI` supports one active modal view at a time. The modal sits above other views and receives input. When the modal is cleared, background views resume receiving interaction.
 
-`ViewService.setFocus(view)` chuyển focus sang view mong muốn. Điều này hữu ích sau khi đóng dialog hoặc khi dialog có nhiều vùng tương tác như `InputView`, `ListView` và `ButtonView`.
+`ViewService.setFocus(view)` moves focus to the desired view. This is useful after closing a dialog or when a dialog contains multiple interactive regions such as `InputView`, `ListView`, and `ButtonView`.
 
-Trong một ứng dụng có `AppView`, menu, main content và status bar có thể vẫn tồn tại trong khi modal mở. Dùng modal cho tác vụ ngắn cần xác nhận; dùng thay đổi main view khi người dùng đang chuyển sang một màn hình làm việc mới.
+In an application using `AppView`, the menu, main content, and status bar can remain visible while a modal is open. Use a modal for short tasks requiring confirmation; switch the main view when the user is navigating to a new workspace screen.
 
-## 13. ViewComponent cho một view chạy riêng
+## 13. ViewComponent for Running a Single View Standalone
 
-Nếu chỉ muốn chạy một view trong một vùng terminal không chiếm toàn màn hình, Spring Shell 3.4 có `ViewComponent`. Nó nhận `TerminalUI`, JLine `Terminal`, `ViewComponentExecutor` và `View`; hỗ trợ `runBlocking()` hoặc `runAsync()`.
+If you only want to run one view inside a non-fullscreen terminal region, Spring Shell 3.4 provides `ViewComponent`. It takes `TerminalUI`, JLine `Terminal`, `ViewComponentExecutor`, and a `View`, and supports `runBlocking()` or `runAsync()`.
 
 ```java
 ViewComponent component = new ViewComponent(
@@ -365,111 +365,111 @@ ViewComponent component = new ViewComponent(
 component.runBlocking();
 ```
 
-`runAsync()` trả về `ViewComponentRun`, cho phép chờ, hủy hoặc kiểm tra component đã hoàn tất hay chưa. `ViewComponent` phù hợp khi cần thực thi một view riêng lẻ; `TerminalUI` phù hợp khi ứng dụng quản lý nhiều view, modal và event loop chung. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/ViewComponent.html" title="ViewComponent API — Spring Shell 3.4.3"/>.
+`runAsync()` returns a `ViewComponentRun`, allowing you to wait, cancel, or check whether the component has completed. `ViewComponent` fits when you need to execute an isolated view; `TerminalUI` fits when the application manages multiple views, modals, and a shared event loop. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/ViewComponent.html" title="ViewComponent API — Spring Shell 3.4.3"/>.
 
-## 14. Quản lý tài nguyên và vòng đời view
+## 14. Resource Management and View Lifecycle
 
-Event subscription cần được dispose khi event loop kết thúc. Có thể đăng ký `Disposable` với `eventLoop.onDestroy(...)`; khi view bị hủy, `AbstractView.onDestroy(...)` cũng cung cấp cơ chế đăng ký tài nguyên cần dispose.
+Event subscriptions should be disposed when the event loop ends. You can register a `Disposable` with `eventLoop.onDestroy(...)`; when a view is destroyed, `AbstractView.onDestroy(...)` also provides a hook to register resources requiring disposal.
 
-Khi tạo UI cho mỗi lần gọi command:
+When creating UI per command invocation:
 
-- Tạo `TerminalUI` và các view cho lần chạy đó.
-- Đăng ký event handler trước khi gọi `run()`.
-- Dispose subscription khi event loop kết thúc.
-- Không giữ `DialogView` hoặc `ButtonView` cũ trong singleton service sau khi dialog đã đóng.
-- Không để callback giữ reference đến dữ liệu nhạy cảm lâu hơn cần thiết.
+- Create `TerminalUI` and the views for that run.
+- Register event handlers before calling `run()`.
+- Dispose subscriptions when the event loop finishes.
+- Do not retain old `DialogView` or `ButtonView` instances in singleton services after the dialog closes.
+- Do not let callbacks hold references to sensitive data longer than necessary.
 
-Nếu dùng view lâu dài trong ứng dụng TUI, hãy quản lý lifecycle rõ ràng: khi chuyển màn hình, gọi `destroy()` cho view không còn sử dụng nếu view giữ subscription hoặc tài nguyên riêng.
+If using long-lived views inside a TUI application, manage the lifecycle explicitly: when switching screens, call `destroy()` on views no longer in use if they hold subscriptions or private resources.
 
-## 15. Xử lý lỗi và hủy thao tác
+## 15. Error Handling and Operation Cancellation
 
-Dialog chỉ thu thập quyết định của người dùng. Service vẫn phải kiểm tra quyền, trạng thái và dữ liệu ngay trước khi thực hiện hành động.
+A dialog only collects the user's decision. Services must still verify permissions, state, and data right before executing the operation.
 
-Một số tình huống cần xử lý:
+Scenarios to handle:
 
-- Người dùng chọn `Hủy`: đóng dialog và trả quyết định cancel.
-- Người dùng đóng dialog bằng cơ chế đóng được ứng dụng hỗ trợ: xem như cancel nếu chưa xác nhận.
-- Dữ liệu preview hết hạn trong khi dialog đang mở: service kiểm tra lại và yêu cầu người dùng xem preview mới.
-- Service triển khai thất bại sau khi xác nhận: hiển thị thông báo lỗi bằng dialog khác hoặc status view.
-- Terminal bị ngắt hoặc event loop kết thúc bất thường: không mặc định xem thao tác là đã xác nhận.
+- User selects `Cancel`: close the dialog and return the cancel decision.
+- User closes the dialog via an application-supported close mechanism: treat as cancel if not yet confirmed.
+- Preview data expires while the dialog is open: the service revalidates and asks the user to review the refreshed preview.
+- Deployment service fails after confirmation: show an error message via another dialog or status view.
+- Terminal is interrupted or the event loop exits abnormally: never default to treating the operation as confirmed.
 
-Khởi tạo kết quả mặc định là `CANCEL` giúp các đường thoát không xác định không vô tình thực hiện hành động. Chỉ đổi sang `CONFIRM` khi nhận đúng event từ nút xác nhận.
+Initializing the default result to `CANCEL` ensures unexpected exit paths cannot accidentally execute the operation. Only switch to `CONFIRM` when the explicit event from the confirm button is received.
 
-## 16. DialogView trong interactive và non-interactive mode
+## 16. DialogView in Interactive and Non-Interactive Modes
 
-`DialogView` yêu cầu terminal có tương tác để nhận phím và nút. Không mở dialog khi command được chạy từ script hoặc CI không có TTY.
+`DialogView` requires an interactive terminal to receive keystrokes and button activations. Do not open a dialog when a command runs from a script or CI without a TTY.
 
-Với command tự động, cung cấp tham số tường minh như `--yes` hoặc `--confirm`, đồng thời kiểm tra quyền và dữ liệu trong service. Nếu hành động có tác động lớn, có thể yêu cầu người vận hành truyền một cờ xác nhận rõ ràng trong non-interactive mode.
+For automated commands, provide explicit parameters such as `--yes` or `--confirm`, while validating permissions and data in the service. For high-impact operations, require the operator to pass an explicit confirmation flag in non-interactive mode.
 
-Command tương tác có thể hiển thị dialog để người dùng xem lại thông tin; command non-interactive dùng cùng service nhưng nhận quyết định từ tham số. Không để service nghiệp vụ phụ thuộc vào `TerminalUI` hoặc `DialogView`.
+An interactive command can show a dialog for the user to review details; a non-interactive command invokes the same service but takes the decision from parameters. Never couple business services to `TerminalUI` or `DialogView`.
 
-## 17. Kiểm thử dialog và event flow
+## 17. Testing Dialogs and Event Flows
 
-Nên kiểm thử riêng phần dựng view, điều phối event và hành vi nghiệp vụ:
+Test view construction, event dispatching, and business behavior separately:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Dialog content | Hiển thị đúng dữ liệu preview và ngữ cảnh thao tác |
-| Nút xác nhận | Event nhận diện đúng `ButtonView` và trả `CONFIRM` |
-| Nút hủy | Event trả `CANCEL` và không gọi service ghi dữ liệu |
-| Modal | Dialog nhận input khi mở và được xóa khi đóng |
-| Focus | Focus trở về view nền hoặc view được chỉ định |
-| Event disposal | Subscription được dispose khi event loop kết thúc |
-| Dữ liệu thay đổi | Service kiểm tra lại trạng thái trước khi thực hiện |
-| UI độc lập | Interrupt kết thúc `TerminalUI.run()` sau khi có quyết định |
-| UI nhúng | Đóng modal không kết thúc event loop của ứng dụng |
-| Non-interactive | Command dùng option/argument thay cho DialogView |
+| Dialog content | Displays the expected preview data and operation context |
+| Confirm button | Event identifies the right `ButtonView` and returns `CONFIRM` |
+| Cancel button | Event returns `CANCEL` and does not call write services |
+| Modal | Dialog receives input while open and is cleared when closed |
+| Focus | Focus returns to the background view or specified target view |
+| Event disposal | Subscriptions are disposed when the event loop terminates |
+| Stale data | Service rechecks state before executing |
+| Standalone UI | Interrupt terminates `TerminalUI.run()` after a decision is made |
+| Embedded UI | Closing the modal does not terminate the application's event loop |
+| Non-interactive | Command uses options/arguments instead of DialogView |
 
-Unit test có thể kiểm tra hàm tạo context, nội dung preview và cách ánh xạ quyết định. Integration test nên dùng terminal giả lập hoặc pseudo-terminal để kiểm tra phím Enter, điều hướng focus, chọn nút và đóng modal. Không chỉ kiểm tra text output; cần xác nhận service chỉ được gọi trong nhánh xác nhận.
+Unit tests can verify context builders, preview formatting, and decision mapping. Integration tests should use a simulated terminal or pseudo-terminal to verify Enter key handling, focus navigation, button selection, and closing modals. Do not check text output alone; verify the service is invoked only in the confirmed branch.
 
-## 18. Lỗi thường gặp
+## 18. Common Issues
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Dialog không xuất hiện | Chưa gọi `ui.configure(dialog)` hoặc `ui.setModal(dialog)` | Cấu hình view rồi đặt modal trước khi chạy UI loop |
-| Nút không phản hồi | Chưa gắn action hoặc chưa xử lý `ButtonViewSelectEvent` | Gắn `setAction` hoặc subscribe event loop |
-| Chọn nút nhưng dialog vẫn còn | Callback không gọi `ViewService.setModal(null)` | Xóa modal sau khi ghi nhận quyết định |
-| UI độc lập không kết thúc | Chỉ đóng modal nhưng không interrupt loop | Dispatch `ShellMessageBuilder.ofInterrupt()` trong UI độc lập |
-| Toàn bộ TUI bị dừng khi chỉ muốn đóng dialog | Gửi interrupt trong ứng dụng đang có event loop dài hạn | Chỉ xóa modal, giữ event loop chạy |
-| Hành động chạy dù người dùng hủy | Giá trị quyết định mặc định sai hoặc service gọi trước xác nhận | Mặc định cancel và gọi service sau khi kiểm tra confirm |
-| Nội dung dialog cũ | Giữ snapshot hoặc view từ lần chạy trước | Tạo context và view mới cho mỗi thao tác |
-| Event handler vẫn chạy sau khi đóng | Không dispose subscription | Đăng ký Disposable với `eventLoop.onDestroy(...)` |
-| Dialog không nhận input | Modal chưa được đặt hoặc focus không đúng | Kiểm tra `setModal` và `setFocus` |
+| Dialog does not appear | `ui.configure(dialog)` or `ui.setModal(dialog)` was not called | Configure the view and set the modal before starting the UI loop |
+| Button does not respond | No action attached and `ButtonViewSelectEvent` not handled | Attach `setAction` or subscribe on the event loop |
+| Dialog remains after selecting a button | Callback did not call `ViewService.setModal(null)` | Clear the modal after recording the decision |
+| Standalone UI does not exit | Modal was closed without interrupting the loop | Dispatch `ShellMessageBuilder.ofInterrupt()` in standalone UIs |
+| Entire TUI stops when only trying to close a dialog | Sent an interrupt inside an app with a long-lived event loop | Only clear the modal and keep the event loop running |
+| Action runs even when user cancels | Wrong default decision or service called prior to confirmation | Default to cancel and call the service only after checking confirm |
+| Dialog shows stale content | Reused snapshot or views from a previous run | Create fresh context and views for each operation |
+| Event handler still runs after closing | Subscription was not disposed | Register the Disposable with `eventLoop.onDestroy(...)` |
+| Dialog does not receive input | Modal was not set or focus is incorrect | Check `setModal` and `setFocus` |
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive Practice Exercise
 
-Xây dựng command `deploy-review` hiển thị hộp thoại xác nhận trước khi triển khai:
+Build a `deploy-review` command that displays a confirmation dialog before deploying:
 
-1. Tạo `DeploymentDialogContext` chứa project, environment và version.
-2. Tạo `TerminalUI` từ `TerminalUIBuilder` được Spring cấu hình.
-3. Tạo root `BoxView` và nội dung dialog bằng một `BoxView` khác.
-4. Tạo `DialogView` với hai nút `Triển khai` và `Hủy`.
-5. Đăng ký `ButtonViewSelectEvent` trên event loop và nhận diện nút qua `event.view()`.
-6. Khi xác nhận, ghi `CONFIRM`; khi hủy, giữ `CANCEL`.
-7. Xóa modal bằng `dialog.getViewService().setModal(null)`.
-8. Với UI độc lập, dispatch interrupt để kết thúc `ui.run()`; với modal nhúng, chỉ đóng modal.
-9. Chỉ gọi `DeploymentService.deploy(...)` sau khi quyết định là `CONFIRM`.
-10. Viết test xác nhận nút hủy không gọi service và command non-interactive có thể dùng `--confirm`.
+1. Create a `DeploymentDialogContext` holding project, environment, and version.
+2. Create `TerminalUI` from the Spring-configured `TerminalUIBuilder`.
+3. Create a root `BoxView` and dialog content using another `BoxView`.
+4. Create a `DialogView` with two buttons: `Deploy` and `Cancel`.
+5. Subscribe to `ButtonViewSelectEvent` on the event loop and identify the button via `event.view()`.
+6. On confirm, record `CONFIRM`; on cancel, keep `CANCEL`.
+7. Clear the modal with `dialog.getViewService().setModal(null)`.
+8. For a standalone UI, dispatch an interrupt to end `ui.run()`; for an embedded modal, only close the modal.
+9. Call `DeploymentService.deploy(...)` only when the decision is `CONFIRM`.
+10. Write tests verifying that the cancel button does not invoke the service and that the non-interactive command accepts `--confirm`.
 
-Sau bài thực hành, bạn cần giải thích được dữ liệu nghiệp vụ đi vào dialog như thế nào, `ViewEvent` xác định view phát sinh ra sao, modal khác root view như thế nào và vì sao hủy dialog không được thực hiện hành động.
+After completing the exercise, you should be able to explain how business data enters the dialog, how `ViewEvent` identifies the originating view, how modals differ from the root view, and why cancelling a dialog must not trigger the operation.
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| DialogView | Tạo dialog từ content View và các ButtonView |
-| TerminalUI | Tạo UI bằng TerminalUIBuilder và cấu hình view |
-| Modal | Mở, đóng modal và giữ view nền hoạt động |
-| Context | Truyền dữ liệu nghiệp vụ vào nội dung và callback |
-| EventLoop | Subscribe event có kiểu và nhận diện nguồn qua `view()` |
-| Button | Xử lý xác nhận/hủy qua action hoặc event |
-| Lifecycle | Kết thúc UI độc lập và dispose subscription |
-| ViewService | Quản lý modal/focus mà không gắn chặt view với TerminalUI |
-| Business rule | Chỉ thực hiện nghiệp vụ sau khi xác nhận và kiểm tra lại |
-| Automation | Có cách chạy non-interactive không cần dialog |
-| Testing | Kiểm thử event, modal, cancel và service invocation |
+| DialogView | Constructs dialogs from a content View and ButtonViews |
+| TerminalUI | Creates UI via TerminalUIBuilder and configures views |
+| Modal | Opens and closes modals while keeping background views intact |
+| Context | Passes business data into content and callbacks |
+| EventLoop | Subscribes to typed events and identifies sources via `view()` |
+| Button | Handles confirm/cancel via actions or events |
+| Lifecycle | Terminates standalone UIs and disposes subscriptions |
+| ViewService | Manages modals/focus without tightly coupling views to TerminalUI |
+| Business rule | Executes business operations only after confirmation and revalidation |
+| Automation | Supports non-interactive execution without a dialog |
+| Testing | Tests events, modals, cancellation, and service invocation |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — DialogView](https://docs.spring.io/spring-shell/reference/3.4/tui/views/dialog.html)
 - [Spring Shell 3.4.3 — TerminalUI](https://docs.spring.io/spring-shell/reference/3.4/tui/intro/terminalui.html)

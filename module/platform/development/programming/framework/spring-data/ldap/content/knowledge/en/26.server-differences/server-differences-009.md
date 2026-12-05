@@ -1,57 +1,57 @@
-# LDAP controls và matching rule đặc thù
+# LDAP Controls and Server-Specific Matching Rules
 
-Khi một ứng dụng tìm kiếm hoặc cập nhật entry LDAP, filter thông thường chỉ mô tả điều kiện chọn dữ liệu. Trong nhiều tình huống, ứng dụng còn cần yêu cầu server **phân trang kết quả, sắp xếp ở phía server, kiểm tra một điều kiện trước khi ghi, trả về entry trước/sau khi cập nhật, đọc object đã xóa hoặc đánh giá một phép so sánh đặc biệt**. LDAP cung cấp hai cơ chế để mở rộng những nhu cầu này: **controls** gắn với operation và **matching rules** dùng trong filter/compare.
+When an application searches or updates LDAP entries, standard filters only describe selection criteria. In many scenarios, the application also needs the server to **paginate results, sort server-side, assert a precondition before writing, return the entry before or after an update, read deleted objects, or evaluate specialized comparisons**. LDAP provides two mechanisms to support these needs: **controls** attached to operations and **matching rules** used in filters and comparisons.
 
-Hai cơ chế này có vai trò khác nhau. **LDAP control** là metadata đi kèm một LDAP message để thay đổi hoặc bổ sung hành vi của operation. **Matching rule** xác định cách server so sánh attribute value với assertion value, ví dụ so sánh không phân biệt hoa thường, so sánh số nguyên hoặc kiểm tra bit flag. Matching rule có thể được gọi bằng OID trong extensible match filter.
+These two mechanisms serve different roles. An **LDAP control** is metadata attached to an LDAP message to alter or extend an operation's behavior. A **matching rule** defines how the server compares an attribute value against an assertion value—such as case-insensitive string matching, integer comparison, or bit-flag tests. A matching rule can be invoked by OID inside an extensible match filter.
 
-Trong module **SPRING_DATA_LDAP**, người học cần biết Spring LDAP truyền/nhận control qua **DirContextProcessor**, cách kiểm tra khả năng server qua Root DSE và schema, cũng như cách tách phần portable theo RFC khỏi phần riêng của OpenLDAP, Active Directory và từng phiên bản server.
+In the `SPRING_DATA_LDAP` module, you need to understand how Spring LDAP sends and receives controls via **DirContextProcessor**, how to inspect server capabilities through Root DSE and schemas, and how to separate RFC-portable behavior from OpenLDAP, Active Directory, and version-specific behavior.
 
-> **Quy tắc triển khai:** Không giả định hai LDAP server hỗ trợ cùng OID hoặc cùng ngữ nghĩa. Hãy discovery capability, kiểm tra criticality và response control, rồi kiểm thử trên đúng server/version sẽ triển khai.
+> **Implementation rule:** Never assume two LDAP servers support the same OIDs or identical semantics. Discover capabilities, check criticality and response controls, and test on the exact server and version you will deploy against.
 
-## 1. Phân biệt LDAP control và matching rule
+## 1. Distinguishing LDAP Controls and Matching Rules
 
-| Cơ chế | Gắn ở đâu? | Dùng để làm gì? | Ví dụ |
+| Mechanism | Attached Where? | Used For What? | Example |
 | --- | --- | --- | --- |
-| **Request control** | LDAP request message | Yêu cầu server thực hiện thêm hành vi | Simple paged results, server-side sort |
-| **Response control** | LDAP response message | Trả kết quả/trạng thái của control | Sort result, paging cookie |
-| **Matching rule** | Filter assertion hoặc Compare operation | Quy định phép so sánh attribute với assertion | **caseIgnoreMatch**, **integerMatch** |
-| **Extensible match** | Một nhánh của Search filter | Gọi matching rule cụ thể bằng tên/OID | AD bitwise AND, transitive membership |
+| **Request control** | LDAP request message | Requests additional server behavior | Simple paged results, server-side sort |
+| **Response control** | LDAP response message | Returns control status or output | Sort result, paging cookie |
+| **Matching rule** | Filter assertion or Compare operation | Defines how attributes compare against assertions | **caseIgnoreMatch**, **integerMatch** |
+| **Extensible match** | A Search filter branch | Invokes a specific matching rule by name/OID | AD bitwise AND, transitive membership |
 
-Ví dụ:
+Example:
 
 ~~~text
 Request control:
   SearchRequest + PagedResultsControl
-  -> server trả một trang và cookie
+  -> server returns one page and a cookie
 
 Matching rule:
   (userAccountControl:1.2.840.113556.1.4.803:=2)
-  -> server kiểm tra bit 0x2 có được đặt hay không
+  -> server checks whether bit 0x2 is set
 ~~~
 
-Control không phải một phần của filter text. Matching rule cũng không phải một request control. Hai cơ chế có thể cùng xuất hiện trong một SearchRequest, nhưng mỗi cơ chế vẫn giữ hợp đồng riêng.
+A control is not part of the filter text. Likewise, a matching rule is not a request control. Both can appear in the same `SearchRequest`, yet each preserves its own contract.
 
-## 2. Cấu trúc control trong LDAPv3
+## 2. Control Structure in LDAPv3
 
-Theo RFC 4511, một LDAP message có thể mang một hoặc nhiều control. Một control gồm:
+Per RFC 4511, an LDAP message may carry one or more controls. A control consists of:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **controlType** | OID dạng dotted-decimal định danh control |
-| **criticality** | Cho biết operation có được phép tiếp tục nếu không áp dụng control hay không |
-| **controlValue** | OCTET STRING chứa dữ liệu control theo định dạng do specification của OID quy định |
+| **controlType** | Dotted-decimal OID identifying the control |
+| **criticality** | Indicates whether the operation may proceed if the control cannot be applied |
+| **controlValue** | OCTET STRING holding control data formatted per the OID's specification |
 
-Client gửi **request control** trong LDAP request. Server có thể trả **response control** trong LDAP response. Một request control có thể có response control cùng OID hoặc một OID riêng, tùy specification.
+Clients send **request controls** in LDAP requests. Servers may return **response controls** in LDAP responses. A request control may have a response control with the same OID or a distinct OID, depending on the specification.
 
-Một control chỉ ảnh hưởng LDAP message mà nó được gắn vào. Ví dụ control gắn vào SearchRequest không tự động áp dụng cho BindRequest kế tiếp. Nếu cần dùng control cho nhiều lần search, ứng dụng phải gửi lại control cho từng request theo đúng API.
+A control affects only the LDAP message to which it is attached. For example, a control attached to a `SearchRequest` does not automatically carry over to a subsequent `BindRequest`. If a control is needed across multiple searches, the application must attach it to each request via the appropriate API.
 
-### 2.1. OID và controlValue
+### 2.1. OID and controlValue
 
-OID là định danh duy nhất của loại control. **controlValue** không phải chuỗi tùy ý: specification có thể yêu cầu BER-encoded ASN.1, byte cookie, integer hoặc không có value. Client không được tự đoán cấu trúc value từ OID.
+An OID uniquely identifies the control type. **controlValue** is not an arbitrary string: the specification may require BER-encoded ASN.1, an opaque byte cookie, an integer, or no value at all. Clients must never guess the value layout from the OID.
 
-Ví dụ một số OID thường gặp:
+Examples of common OIDs:
 
-| Control | OID | Specification/nhà cung cấp |
+| Control | OID | Specification / Vendor |
 | --- | --- | --- |
 | Simple Paged Results | **1.2.840.113556.1.4.319** | RFC 2696 |
 | Server-side Sort request | **1.2.840.113556.1.4.473** | RFC 2891 |
@@ -61,51 +61,51 @@ Ví dụ một số OID thường gặp:
 | Post-Read | **1.3.6.1.1.13.2** | RFC 4527 |
 | ManageDsaIT | **2.16.840.1.113730.3.4.2** | LDAPv3 control |
 
-Các OID trong bảng là định danh protocol; việc server có triển khai chúng hay không vẫn phải kiểm tra.
+The OIDs in this table are protocol identifiers; whether a given server implements them must still be verified.
 
-## 3. Criticality quyết định cách xử lý khi server không hỗ trợ
+## 3. Criticality Determines Behavior When a Server Lacks Support
 
-Trường **criticality** có ý nghĩa đặc biệt với request control:
+The **criticality** field has special significance on request controls:
 
-- **criticality = TRUE**: nếu server không nhận ra control, không áp dụng được control hoặc không chấp nhận control cho operation đó, server **không được thực hiện operation** và phải trả **unavailableCriticalExtension**.
-- **criticality = FALSE** hoặc bỏ trống: server có thể bỏ qua control không được hỗ trợ và tiếp tục operation theo hành vi thông thường.
+- **criticality = TRUE**: if the server does not recognize the control, cannot apply it, or rejects it for that operation, the server **must not execute the operation** and must return **unavailableCriticalExtension**.
+- **criticality = FALSE** (or omitted): the server may ignore an unsupported control and execute the operation normally.
 
-Điều này ảnh hưởng trực tiếp đến tính đúng đắn của ứng dụng. Nếu yêu cầu nghiệp vụ chỉ đúng khi server sort kết quả, gửi sort control dạng non-critical rồi nhận một danh sách chưa sort có thể làm ứng dụng xử lý sai. Nếu control chỉ tối ưu hiệu năng và fallback vẫn đúng, non-critical có thể phù hợp.
+This directly impacts application correctness. If business logic is only valid when the server sorts results, sending a non-critical sort control and receiving an unsorted list can cause incorrect processing. If a control is purely a performance optimization with a valid fallback, non-critical may be appropriate.
 
-### 3.1. Không suy ra control đã được áp dụng chỉ từ SearchResult
+### 3.1. Do Not Infer Control Execution Solely from SearchResult
 
-Một SearchRequest có thể thành công nhưng server bỏ qua control non-critical. Một số control còn trả response control chứa kết quả riêng, độc lập với result code của operation. Vì vậy:
+A `SearchRequest` can succeed while the server quietly ignores a non-critical control. Some controls also return a response control with its own status independent of the operation's result code. Therefore:
 
-- Kiểm tra response control nếu specification có định nghĩa.
-- Với server-side sort, đọc **SortResponseControl** và xác nhận **resultCode** là success.
-- Với paged results, kiểm tra response cookie và trạng thái còn trang.
-- Ghi nhận trường hợp response control bị thiếu hoặc server không trả control như mong đợi.
+- Inspect the response control whenever the specification defines one.
+- For server-side sort, read **SortResponseControl** and verify its **resultCode** is success.
+- For paged results, inspect the response cookie and whether more pages remain.
+- Handle cases where the response control is absent or the server omits an expected control.
 
-### 3.2. Không ghép tùy tiện nhiều control
+### 3.2. Do Not Combine Controls Arbitrarily
 
-Một LDAP message có thể mang nhiều control, nhưng mọi tổ hợp không mặc nhiên hợp lệ. Nếu specification không định nghĩa cách phối hợp hoặc thứ tự xử lý, server có thể trả **protocolError**. Đặc biệt khi kết hợp paging, sort, VLV và các control riêng máy chủ, phải đọc quy tắc phối hợp của từng RFC/vendor.
+An LDAP message can carry multiple controls, but arbitrary combinations are not guaranteed valid. If specifications do not define how controls interact or their ordering, the server may return **protocolError**. Especially when combining paging, sort, VLV, and vendor controls, consult each RFC/vendor's compatibility rules.
 
-## 4. Discovery capability qua Root DSE và subschema
+## 4. Capability Discovery via Root DSE and Subschema
 
-Không nên chọn control hoặc matching rule dựa trên tên sản phẩm LDAP. Hãy truy vấn Root DSE trước khi bật tính năng.
+Never choose controls or matching rules based purely on LDAP product names. Query the Root DSE before enabling features.
 
-### 4.1. Root DSE cung cấp những gì?
+### 4.1. What Does Root DSE Expose?
 
-Root DSE là entry đặc biệt tại base DN rỗng. Các attribute operational thường hữu ích:
+Root DSE is the special entry at the empty base DN. Useful operational attributes typically include:
 
-| Attribute | Thông tin |
+| Attribute | Information |
 | --- | --- |
-| **supportedLDAPVersion** | Phiên bản LDAP được hỗ trợ |
-| **supportedControl** | Các control OID server công bố |
-| **supportedExtension** | Các extended operation được hỗ trợ |
-| **supportedFeatures** | Các protocol feature OID |
-| **supportedSASLMechanisms** | Cơ chế SASL được hỗ trợ |
-| **namingContexts** | Các naming context/base DN do server phục vụ |
-| **subschemaSubentry** | DN của subschema entry để tra cứu schema |
+| **supportedLDAPVersion** | Supported LDAP protocol versions |
+| **supportedControl** | Control OIDs advertised by the server |
+| **supportedExtension** | Supported extended operation OIDs |
+| **supportedFeatures** | Protocol feature OIDs |
+| **supportedSASLMechanisms** | Supported SASL mechanisms |
+| **namingContexts** | Naming contexts / base DNs served |
+| **subschemaSubentry** | DN of the subschema entry for schema inspection |
 
-**supportedExtension** là danh sách extended operation, không phải control. **supportedControl** cũng không phải danh sách matching rule.
+**supportedExtension** lists extended operations, not controls. **supportedControl** is likewise not a list of matching rules.
 
-### 4.2. Truy vấn Root DSE bằng ldapsearch
+### 4.2. Querying Root DSE with ldapsearch
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -116,7 +116,7 @@ ldapsearch -LLL -x \
   subschemaSubentry
 ~~~
 
-Ví dụ kết quả có thể chứa:
+Example output might contain:
 
 ~~~text
 dn:
@@ -128,11 +128,11 @@ supportedControl: 1.3.6.1.1.13.2
 subschemaSubentry: cn=Subschema
 ~~~
 
-Đây chỉ là ví dụ minh họa; OID thực tế phụ thuộc server, phiên bản, cấu hình và backend.
+This is an illustrative example only; actual OIDs depend on server, version, configuration, and backend.
 
-### 4.3. Tra cứu matching rule trong schema
+### 4.3. Inspecting Matching Rules in Schema
 
-Nếu Root DSE trả **subschemaSubentry**, đọc các attribute schema tại DN đó:
+If Root DSE returns **subschemaSubentry**, read the schema attributes at that DN:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -141,27 +141,27 @@ ldapsearch -LLL -x \
   matchingRules matchingRuleUse attributeTypes
 ~~~
 
-Thay **cn=Subschema** bằng đúng DN được trả trong **subschemaSubentry**. Trong schema:
+Replace **cn=Subschema** with the exact DN returned in **subschemaSubentry**. In the schema:
 
-- **matchingRules** mô tả OID, tên và assertion syntax của matching rule.
-- **matchingRuleUse** mô tả những attribute type phù hợp để dùng rule trong extensibleMatch.
-- **attributeTypes** khai báo syntax cùng các rule mặc định **EQUALITY**, **ORDERING**, **SUBSTR**.
+- **matchingRules** describes each matching rule's OID, name, and assertion syntax.
+- **matchingRuleUse** describes which attribute types can use the rule in `extensibleMatch`.
+- **attributeTypes** declares syntax along with default **EQUALITY**, **ORDERING**, and **SUBSTR** rules.
 
-Một số server không công bố đầy đủ schema hoặc không cho phép anonymous đọc subschema. Khi đó cần dùng tài liệu server, tài khoản được cấp quyền đọc schema và integration test.
+Some servers do not publish the complete schema or disallow anonymous reads of subschema. In those cases, rely on server documentation, an account authorized to read schema, and integration tests.
 
-### 4.4. Matching rule không nhất thiết được quảng bá ở Root DSE
+### 4.4. Matching Rules Are Not Necessarily Advertised on Root DSE
 
-RFC 4512 định nghĩa subschema và **matchingRuleUse**, nhưng Active Directory không cung cấp attribute Root DSE để liệt kê các matching rule được hỗ trợ. Với AD, cần đối chiếu tài liệu theo phiên bản DC/AD DS/AD LDS và kiểm thử filter thực tế. Không lấy việc một OID xuất hiện trong **supportedControl** làm bằng chứng matching rule cùng OID có tồn tại.
+RFC 4512 defines subschema and **matchingRuleUse**, yet Active Directory provides no Root DSE attribute listing supported matching rules. For AD, consult documentation for your DC/AD DS/AD LDS version and test actual filters. Never treat an OID appearing in **supportedControl** as proof that a matching rule with the same OID exists.
 
-## 5. Dùng controls trong Spring LDAP
+## 5. Using Controls in Spring LDAP
 
-Spring LDAP tích hợp control vào search qua **DirContextProcessor**. **LdapTemplate** gọi:
+Spring LDAP integrates controls into searches via **DirContextProcessor**. **LdapTemplate** invokes:
 
-1. **preProcess(ctx)** trước khi thực hiện search để gắn request control.
-2. Thực hiện search và duyệt hết **NamingEnumeration**.
-3. **postProcess(ctx)** sau search để lấy response control.
+1. **preProcess(ctx)** before running the search to attach request controls.
+2. Execute the search and exhaust the **NamingEnumeration**.
+3. **postProcess(ctx)** after the search to read response controls.
 
-Ví dụ chữ ký rút gọn:
+Abbreviated signature:
 
 ~~~java
 public interface DirContextProcessor {
@@ -170,9 +170,9 @@ public interface DirContextProcessor {
 }
 ~~~
 
-Khi dùng LDAPv3 controls, cấu hình **LdapContextSource** để operation nhận **LdapContext**. Spring LDAP yêu cầu **LdapContext** vì JNDI Control API thuộc LDAPv3; một context chỉ là **DirContext** thông thường sẽ không đủ.
+When using LDAPv3 controls, configure **LdapContextSource** so operations receive an **LdapContext**. Spring LDAP requires **LdapContext** because the JNDI Control API is part of LDAPv3; a plain **DirContext** is insufficient.
 
-### 5.1. Search có processor
+### 5.1. Search with a Processor
 
 ~~~java
 SearchControls controls = new SearchControls();
@@ -188,13 +188,13 @@ List<Person> people = ldapTemplate.search(
 );
 ~~~
 
-**dirContextProcessor** được gọi trước và sau operation. Không giữ context hoặc response control trong một singleton mutable processor cho nhiều search đồng thời; tạo processor/exchange riêng cho từng operation, trừ khi API cụ thể được thiết kế bất biến và có lifecycle rõ ràng.
+**dirContextProcessor** is invoked before and after the operation. Never store context or response-control state in a shared mutable singleton processor across concurrent searches; create a fresh processor/exchange per operation unless a specific API is explicitly designed as immutable with a defined lifecycle.
 
-### 5.2. Control trên update operation
+### 5.2. Controls on Update Operations
 
-**DirContextProcessor** được gọi quanh search. Với control gắn vào Modify/Delete/ModifyDN, có thể dùng callback **LdapTemplate.executeReadWrite(...)** để thao tác trên **LdapContext**. Request control phải được tạo với controlValue đúng định dạng của RFC/vendor; riêng Assertion Control yêu cầu BER-encoded LDAP Filter. Không truyền filter text thuần làm controlValue.
+**DirContextProcessor** wraps searches. For controls attached to Modify, Delete, or ModifyDN, use **LdapTemplate.executeReadWrite(...)** to work directly with **LdapContext**. Request controls must supply a `controlValue` matching the RFC/vendor format; Assertion Control specifically requires a BER-encoded LDAP Filter. Never pass plain filter text as `controlValue`.
 
-Ví dụ dưới đây minh họa vòng đời JNDI khi adapter đã tạo **javax.naming.ldap.Control** đúng OID và BER value theo RFC 4528. JNDI **BasicControl** có thể bọc byte BER do encoder LDAP chuyên dụng tạo ra; không đưa filter text thuần vào byte array:
+The snippet below illustrates the JNDI lifecycle once the adapter has constructed a **javax.naming.ldap.Control** with the proper OID and RFC 4528 BER value. JNDI's **BasicControl** can wrap BER bytes produced by a dedicated LDAP encoder; never pass raw filter text in the byte array:
 
 ~~~java
 import java.util.Arrays;
@@ -225,31 +225,31 @@ ldapTemplate.executeReadWrite(ctx -> {
         ldapContext.modifyAttributes(relativeDn, modifications);
         return null;
     } finally {
-        // Tránh để control của operation này ảnh hưởng lần mượn context sau.
+        // Prevent controls from this operation from leaking into the next context borrow.
         ldapContext.setRequestControls(previous);
     }
 });
 ~~~
 
-**assertionControl**, **relativeDn** và **modifications** là dữ liệu đã được ứng dụng chuẩn bị; đoạn code không tự encode Assertion Control. Assertion Control theo RFC 4528 **không có response control**: nếu assertion sai hoặc undefined, server trả result code **assertionFailed (122)** và không thực hiện update. Khi dùng connection pool, việc khôi phục request controls trước khi context được trả về pool là đặc biệt quan trọng. Với các control khác có response control, đọc response ngay trong callback và kiểm tra đúng OID/result.
+**assertionControl**, **relativeDn**, and **modifications** are prepared by the application; the snippet does not encode the Assertion Control itself. Per RFC 4528, Assertion Control **has no response control**: if the assertion evaluates to false or undefined, the server returns **assertionFailed (122)** and skips the update. When using connection pooling, restoring previous request controls before returning the context to the pool is especially critical. For controls that do return response controls, read responses inside the callback and verify the OID and result.
 
-### 5.3. Spring LDAP 4.1 trở lên
+### 5.3. Spring LDAP 4.1 and Newer
 
-Spring LDAP 4.1 bổ sung abstraction **ControlExchange** và **ControlExchangeDirContextProcessor** để ghép request control với response control. Các lớp chuyên dụng gồm:
+Spring LDAP 4.1 introduced the **ControlExchange** and **ControlExchangeDirContextProcessor** abstractions to pair request controls with response controls. Specialized classes include:
 
 - **PagedResultsControlExchangeDirContextProcessor**
 - **PagedResultsControlExchange**
 - **SortControlExchange**
 
-**SortControlDirContextProcessor** và một số processor cũ đã deprecated; với phiên bản mới, ưu tiên **ControlExchangeDirContextProcessor** cùng **SortControlExchange**. Nếu project dùng Spring LDAP 3.x hoặc 4.0, API có thể khác; hãy theo đúng BOM/version đang chạy.
+**SortControlDirContextProcessor** and some older processors are deprecated; on newer versions, prefer **ControlExchangeDirContextProcessor** with **SortControlExchange**. If your project uses Spring LDAP 3.x or 4.0, APIs may differ; follow your active BOM/version.
 
-## 6. Simple Paged Results: chia search thành nhiều trang
+## 6. Simple Paged Results: Splitting a Search Across Pages
 
-Simple Paged Results theo RFC 2696 dùng control OID **1.2.840.113556.1.4.319**. Client gửi page size và cookie; server trả một phần kết quả cùng cookie để lấy trang kế tiếp. Cookie là dữ liệu opaque: client không đọc hoặc tự sửa nội dung.
+Simple Paged Results per RFC 2696 uses control OID **1.2.840.113556.1.4.319**. The client sends a page size and cookie; the server returns a slice of entries along with a cookie for the next page. The cookie is opaque: clients must never read or modify its contents.
 
-Paging giúp kiểm soát kích thước response và memory. Nó không phải phân trang ngẫu nhiên kiểu SQL OFFSET, không tự tạo snapshot nhất quán cho toàn bộ directory và không đảm bảo mọi server giữ cùng một tập kết quả nếu directory thay đổi giữa các trang.
+Paging controls response size and memory usage. It is not random-access pagination like SQL `OFFSET`, does not create an immutable snapshot of the directory, and does not guarantee identical result sets if entries change between pages.
 
-### 6.1. Ví dụ paging bằng Spring LDAP 4.1+
+### 6.1. Paging Example with Spring LDAP 4.1+
 
 ~~~java
 List<Person> getAllPeople() {
@@ -280,33 +280,33 @@ List<Person> getAllPeople() {
 }
 ~~~
 
-Ví dụ giả định **contextSource** và **personAttributesMapper** là dependency của service. Các biến **searchControls** và **processor** được tạo riêng trong mỗi lần gọi; không dùng chung cookie của hai request.
+This example assumes **contextSource** and **personAttributesMapper** are service dependencies. **searchControls** and **processor** are created fresh per call; never share cookies across two requests.
 
-### 6.2. Paging cần cùng connection
+### 6.2. Paging Requires the Same Connection
 
-Cookie của paged results tiếp tục trạng thái server trên connection. Spring LDAP yêu cầu dùng cùng underlying connection giữa các trang. **SingleContextSource.doWithSingleContext(...)** hoặc transaction-aware context có thể giữ connection trong toàn bộ chuỗi. Không mở một context mới cho từng trang rồi chuyển cookie cũ sang connection khác.
+The paged-results cookie tracks server state on the connection. Spring LDAP requires using the same underlying connection across pages. **SingleContextSource.doWithSingleContext(...)** or a transaction-aware context keeps the connection bound across the loop. Never open a new context per page and send the old cookie over another connection.
 
-### 6.3. Điều cần kiểm tra
+### 6.3. What to Verify
 
-- Server có công bố/triển khai OID paging không?
-- Page size có bị giới hạn bởi server policy không?
-- Cookie có được trả lại sau mỗi trang và cuối cùng trở thành rỗng không?
-- Search base, filter, attributes và sort keys có giữ nguyên giữa các trang không?
-- Kết quả có bị lặp/bỏ sót khi entry được thêm, sửa hoặc xóa trong lúc paging không?
-- Ứng dụng có kết thúc paging và giải phóng context khi client hủy request không?
+- Does the server advertise and implement the paging OID?
+- Is page size capped by server policy?
+- Is a cookie returned after each page and empty at the end?
+- Are search base, filter, attributes, and sort keys kept identical across pages?
+- Are duplicates/omissions handled if entries are added, modified, or deleted mid-pagination?
+- Does the application stop paging and release the context if the client cancels the request?
 
-## 7. Server-side Sort: sắp xếp ở phía LDAP server
+## 7. Server-Side Sort: Sorting on the LDAP Server
 
-RFC 2891 định nghĩa server-side sort:
+RFC 2891 defines server-side sorting:
 
-| Control | OID | Vai trò |
+| Control | OID | Role |
 | --- | --- | --- |
-| Sort request | **1.2.840.113556.1.4.473** | Gửi danh sách sort key và chiều sắp xếp |
-| Sort response | **1.2.840.113556.1.4.474** | Báo sort thành công hoặc mã lỗi |
+| Sort request | **1.2.840.113556.1.4.473** | Sends list of sort keys and direction |
+| Sort response | **1.2.840.113556.1.4.474** | Reports sort success or error code |
 
-Server sort hữu ích khi client muốn nhận kết quả theo một ordering rule của LDAP attribute. Server phải biết ordering matching rule phù hợp với attribute sort key; nếu attribute hoặc rule không phù hợp, response control có thể báo **noSuchAttribute** hoặc **inappropriateMatching**.
+Server-side sorting is useful when clients need results ordered according to an LDAP attribute's ordering rule. The server must know an ordering matching rule compatible with the sort key attribute; if the attribute or rule is unsuitable, the response control may report **noSuchAttribute** or **inappropriateMatching**.
 
-### 7.1. Ví dụ sort bằng Spring LDAP 4.1+
+### 7.1. Sort Example with Spring LDAP 4.1+
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -342,25 +342,25 @@ if (sortResponse == null || sortResponse.getResultCode() != 0) {
 }
 ~~~
 
-Đoạn code thể hiện API Spring LDAP 4.1+; import các type **SortControl**, **SortResponseControl**, **SortControlExchange** và **ControlExchangeDirContextProcessor** từ JNDI/Spring LDAP tương ứng. Nếu server không hỗ trợ sort, không được tự coi kết quả là đã sort. Nếu cần fallback, sắp xếp client-side trên tập kết quả đã được giới hạn hoặc trả lỗi theo hợp đồng API.
+This snippet demonstrates the Spring LDAP 4.1+ API; import **SortControl**, **SortResponseControl**, **SortControlExchange**, and **ControlExchangeDirContextProcessor** from JNDI/Spring LDAP. If the server does not support sorting, never treat results as sorted. If a fallback is needed, sort client-side over a bounded result set or return an error per your API contract.
 
-### 7.2. Kết hợp sort với paging
+### 7.2. Combining Sort with Paging
 
-Khi kết hợp sort control với paged results:
+When combining sort control with paged results:
 
-- Gửi cùng danh sách sort key trong mọi SearchRequest của cùng chuỗi paging.
-- Không đổi thứ tự key giữa các trang.
-- Server phải sort toàn bộ tập kết quả logic, không chỉ sort riêng từng page.
-- Kiểm tra sort response control để xác nhận server đã áp dụng sort.
-- Duy trì connection và paging cookie đúng vòng đời.
+- Send the identical list of sort keys in every `SearchRequest` of the paging sequence.
+- Never change key ordering between pages.
+- The server must sort the entire logical result set, not just each page individually.
+- Inspect the sort response control to confirm the server applied the sort.
+- Maintain the connection and paging cookie across the full lifecycle.
 
-Nếu server chỉ sort từng trang, kết quả tổng hợp có thể không được sắp xếp toàn cục. RFC 2891 quy định hành vi phối hợp sort và paging để tránh lỗi này.
+If a server only sorts per page, the combined result will not be globally sorted. RFC 2891 defines how sort and paging interact to avoid this pitfall.
 
-## 8. Assertion Control: cập nhật có điều kiện
+## 8. Assertion Control: Conditional Updates
 
-Assertion Control theo RFC 4528 có OID **1.3.6.1.1.12**. Control value là filter được BER-encode. Server chỉ thực hiện update nếu filter assertion đúng với entry tại thời điểm operation.
+Assertion Control per RFC 4528 has OID **1.3.6.1.1.12**. Its control value is a BER-encoded filter. The server performs the update only if the assertion filter matches the entry at operation execution time.
 
-Đây là cách thực hiện kiểu **compare-and-set** ở cấp LDAP operation. Ví dụ ứng dụng muốn chỉ đổi **description** khi **version** hiện tại vẫn là **42**:
+This implements **compare-and-set** at the LDAP operation level. For example, an application wants to update **description** only when **version** is still **42**:
 
 ~~~text
 ModifyRequest:
@@ -372,103 +372,103 @@ Assertion Control:
   (version=42)
 ~~~
 
-Nếu entry đã có **version=43**, server từ chối update thay vì ghi đè thay đổi của client khác. Assertion control có thể gắn với Add, Compare, Delete, Modify, ModifyDN và Search; không dùng cho Abandon, Bind, Unbind hoặc StartTLS.
+If the entry already has **version=43**, the server rejects the update instead of overwriting another client's edit. Assertion control can attach to Add, Compare, Delete, Modify, ModifyDN, and Search; it is not used with Abandon, Bind, Unbind, or StartTLS.
 
-### 8.1. Phân biệt assertion control với filter của SearchRequest
+### 8.1. Distinguishing Assertion Control from SearchRequest Filters
 
-Filter trong SearchRequest chọn những entry cần tìm. Assertion control gắn vào operation để kiểm tra điều kiện trên target entry ngay khi server thực hiện operation. Hai filter có cú pháp LDAP nhưng có vị trí và tác dụng khác nhau.
+A filter in `SearchRequest` selects matching entries. Assertion control attaches to an operation to check a condition on the target entry atomically as the server executes that operation. Both filters share LDAP syntax, yet differ in placement and effect.
 
-### 8.2. Không giả định mọi server hỗ trợ
+### 8.2. Do Not Assume Universal Server Support
 
-Kiểm tra **supportedControl** có OID **1.3.6.1.1.12**. Khi assertion là điều kiện bắt buộc để tránh lost update, gửi control critical và xử lý **unavailableCriticalExtension**/assertion failed đúng cách. Không âm thầm bỏ control rồi tiếp tục ghi.
+Verify **supportedControl** contains OID **1.3.6.1.1.12**. When the assertion is mandatory to prevent lost updates, send the control as critical and handle **unavailableCriticalExtension** and assertion-failed errors properly. Never silently drop the control and proceed with the write.
 
-## 9. Pre-Read và Post-Read: lấy trạng thái entry trong cùng update
+## 9. Pre-Read and Post-Read: Reading Entry State Within the Same Update
 
-RFC 4527 định nghĩa hai control để server trả lại bản sao entry trước hoặc sau khi update:
+RFC 4527 defines two controls allowing the server to return a copy of the entry immediately before or after an update:
 
-| Control | OID | Dùng với operation |
+| Control | OID | Used with Operations |
 | --- | --- | --- |
 | Pre-Read request/response | **1.3.6.1.1.13.1** | Modify, Delete, ModifyDN |
 | Post-Read request/response | **1.3.6.1.1.13.2** | Add, Modify, ModifyDN |
 
-Client gửi danh sách attribute cần đọc trong control value. Server trả một SearchResultEntry trong response control. Việc đọc và update được xử lý như một hành động atomic/isolation theo specification của control, chịu sự chi phối của ACL và các ràng buộc khác.
+The client sends a list of attribute names in the control value. The server returns a `SearchResultEntry` inside the response control. Reading and updating are processed atomically/isolated per the control specification, subject to ACLs and other constraints.
 
-### 9.1. Khi nào dùng Pre-Read?
+### 9.1. When to Use Pre-Read
 
-Pre-Read hữu ích khi cần biết giá trị trước update mà không muốn gửi một SearchRequest riêng ngay trước ModifyRequest. Ví dụ ứng dụng thay đổi trạng thái account nhưng cần lưu lại giá trị **description** và **modifyTimestamp** trước khi cập nhật.
+Pre-Read is useful when you need the pre-update values without issuing a separate `SearchRequest` right before `ModifyRequest`—for example, changing account status while capturing the prior **description** and **modifyTimestamp**.
 
-### 9.2. Khi nào dùng Post-Read?
+### 9.2. When to Use Post-Read
 
-Post-Read hữu ích khi cần đọc giá trị server đã ghi sau Add/Modify/ModifyDN, bao gồm operational attribute như **modifyTimestamp** hoặc **entryUUID** nếu server cho phép trả về. Điều này giúp ứng dụng nhận trạng thái đã được server commit trong cùng update response.
+Post-Read is useful when you need server-populated values immediately after Add/Modify/ModifyDN, including operational attributes such as **modifyTimestamp** or **entryUUID** if the server allows returning them. This lets the application receive committed server state in the same update response.
 
-### 9.3. Giới hạn và quyền truy cập
+### 9.3. Limits and Access Rights
 
-- Chỉ yêu cầu các attribute cần thiết, tránh lấy dữ liệu nhạy cảm không liên quan.
-- Server vẫn áp dụng ACL; control không vượt qua quyền đọc.
-- Nếu update thất bại, response control tương ứng không được trả như một update thành công.
-- Không giả định server hỗ trợ RFC 4527 chỉ vì hỗ trợ RFC 4511.
+- Request only needed attributes to avoid fetching unrelated sensitive data.
+- Servers still enforce ACLs; the control does not bypass read permissions.
+- If the update fails, the corresponding response control is not returned as a successful update.
+- Never assume a server supports RFC 4527 merely because it supports RFC 4511.
 
-## 10. ManageDsaIT: thao tác trên referral entry
+## 10. ManageDsaIT: Operating on Referral Entries
 
-**ManageDsaIT** có OID **2.16.840.1.113730.3.4.2**. Control này thay đổi cách server xử lý referral entry trong một số operation, để client có thể quản lý referral object như một entry directory thay vì để server tự xử lý referral theo hành vi thông thường.
+**ManageDsaIT** has OID **2.16.840.1.113730.3.4.2**. This control alters how a server handles referral entries on certain operations, letting clients manage referral objects directly as directory entries instead of having the server return or chase referrals as usual.
 
-Control hữu ích cho công cụ quản trị directory cần đọc hoặc sửa referral entry. Nó không phải cách tắt referral một cách tổng quát cho mọi thao tác, và không thay thế việc cấu hình referral/chaining đúng cách.
+This control is useful for directory administration tools that read or edit referral entries. It is not a blanket way to disable referrals across all operations, nor does it replace proper referral/chaining configuration.
 
-Trước khi dùng:
+Before using it:
 
-- Kiểm tra server công bố OID ManageDsaIT trong **supportedControl**.
-- Xác định operation nào chấp nhận control.
-- Kiểm tra client/provider có gửi control trên đúng LDAP message không.
-- Không cho request bên ngoài tự bật ManageDsaIT để vượt qua logic quản trị referral của ứng dụng.
+- Verify the server advertises the ManageDsaIT OID in **supportedControl**.
+- Identify which operations accept the control.
+- Verify the client/provider sends the control on the right LDAP message.
+- Never allow external requests to enable ManageDsaIT to bypass the application's referral-handling logic.
 
-## 11. Một số control chuẩn và tình huống sử dụng
+## 11. Summary of Standard Controls and Use Cases
 
-| Control | OID | Tình huống | Điểm cần lưu ý |
+| Control | OID | Use Case | What to Watch |
 | --- | --- | --- | --- |
-| Simple Paged Results | **1.2.840.113556.1.4.319** | Đọc tập kết quả lớn theo page | Cookie opaque; nhiều server yêu cầu cùng connection |
-| Server-side Sort | **1.2.840.113556.1.4.473** | Sắp xếp kết quả tại server | Đọc response OID **.474** để xác nhận |
-| Assertion | **1.3.6.1.1.12** | Conditional update | Filter assertion được đánh giá trong operation |
-| Pre-Read | **1.3.6.1.1.13.1** | Đọc entry trước update | Chỉ phù hợp operation được RFC chỉ định |
-| Post-Read | **1.3.6.1.1.13.2** | Đọc entry sau update | Chịu ACL và attribute selection |
-| ManageDsaIT | **2.16.840.1.113730.3.4.2** | Quản lý referral entry | Phụ thuộc server/provider |
+| Simple Paged Results | **1.2.840.113556.1.4.319** | Reading large result sets in pages | Opaque cookie; many servers require same connection |
+| Server-side Sort | **1.2.840.113556.1.4.473** | Sorting results on the server | Read response OID **.474** to confirm |
+| Assertion | **1.3.6.1.1.12** | Conditional updates | Assertion filter evaluated within operation |
+| Pre-Read | **1.3.6.1.1.13.1** | Reading entry before update | Valid only on RFC-specified operations |
+| Post-Read | **1.3.6.1.1.13.2** | Reading entry after update | Subject to ACLs and attribute selection |
+| ManageDsaIT | **2.16.840.1.113730.3.4.2** | Managing referral entries | Server/provider dependent |
 
-Các control trên có specification hoặc lịch sử triển khai riêng. Một số server hỗ trợ một phần; một số server yêu cầu quyền hoặc cấu hình đặc biệt. Hãy dùng Root DSE và test thực tế thay vì hard-code một ma trận capability cho mọi môi trường.
+These controls have their own specifications and implementation histories. Some servers offer partial support; others require specific permissions or configuration. Use Root DSE discovery and real tests instead of hardcoding one capability matrix for every environment.
 
-## 12. Matching rule xác định phép so sánh
+## 12. Matching Rules Define Comparison Semantics
 
-Matching rule định nghĩa cách chuẩn hóa và so sánh một attribute value với assertion value. Schema của attribute type có thể chỉ định:
+A matching rule defines how to normalize and compare an attribute value against an assertion value. An attribute type's schema can specify:
 
-- **EQUALITY**: phép so sánh bằng.
-- **ORDERING**: phép so sánh thứ tự, dùng với filter greater-than-or-equal và less-than-or-equal.
-- **SUBSTR**: phép so sánh substring, dùng với filter có wildcard.
+- **EQUALITY**: equality comparison.
+- **ORDERING**: ordering comparison, used by `>=` and `<=` filters.
+- **SUBSTR**: substring comparison, used by wildcard filters.
 
-Ví dụ attribute **cn** có thể dùng **caseIgnoreMatch** cho equality và **caseIgnoreSubstringsMatch** cho substring. Do đó **cn=Alice** có thể match **alice** tùy schema/matching rule.
+For example, **cn** may use **caseIgnoreMatch** for equality and **caseIgnoreSubstringsMatch** for substrings. Thus **cn=Alice** can match **alice** depending on schema and matching rules.
 
-Matching rule không phải quy tắc chung cho toàn bộ directory. Cùng một ký tự hoặc chuỗi có thể được so sánh khác nhau ở attribute có syntax hoặc rule khác nhau.
+Matching rules are not uniform across the whole directory. The same characters or strings can compare differently on attributes with different syntaxes or rules.
 
-### 12.1. Ví dụ các rule thường gặp
+### 12.1. Examples of Common Rules
 
-| Matching rule | OID | Loại | Ý nghĩa |
+| Matching Rule | OID | Kind | Meaning |
 | --- | --- | --- | --- |
-| **distinguishedNameMatch** | **2.5.13.1** | Equality | So sánh DN |
-| **caseIgnoreMatch** | **2.5.13.2** | Equality | Chuỗi không phân biệt hoa thường |
-| **caseIgnoreOrderingMatch** | **2.5.13.3** | Ordering | Ordering không phân biệt hoa thường |
-| **caseIgnoreSubstringsMatch** | **2.5.13.4** | Substrings | Substring không phân biệt hoa thường |
-| **caseExactMatch** | **2.5.13.5** | Equality | So sánh phân biệt hoa thường |
-| **caseExactOrderingMatch** | **2.5.13.6** | Ordering | Ordering phân biệt hoa thường |
-| **caseExactSubstringsMatch** | **2.5.13.7** | Substrings | Substring phân biệt hoa thường |
-| **integerMatch** | **2.5.13.14** | Equality | So sánh số nguyên |
-| **integerOrderingMatch** | **2.5.13.15** | Ordering | So sánh thứ tự số nguyên |
+| **distinguishedNameMatch** | **2.5.13.1** | Equality | Compares DNs |
+| **caseIgnoreMatch** | **2.5.13.2** | Equality | Case-insensitive string match |
+| **caseIgnoreOrderingMatch** | **2.5.13.3** | Ordering | Case-insensitive ordering |
+| **caseIgnoreSubstringsMatch** | **2.5.13.4** | Substrings | Case-insensitive substrings |
+| **caseExactMatch** | **2.5.13.5** | Equality | Case-sensitive string match |
+| **caseExactOrderingMatch** | **2.5.13.6** | Ordering | Case-sensitive ordering |
+| **caseExactSubstringsMatch** | **2.5.13.7** | Substrings | Case-sensitive substrings |
+| **integerMatch** | **2.5.13.14** | Equality | Integer equality |
+| **integerOrderingMatch** | **2.5.13.15** | Ordering | Integer ordering |
 
-Danh sách này minh họa các rule chuẩn được định nghĩa trong RFC 4517; server và schema có thể triển khai thêm rule khác.
+This list illustrates standard rules defined in RFC 4517; servers and schemas may implement additional rules.
 
-### 12.2. Matching rule phải tương thích syntax
+### 12.2. Matching Rules Must Match Attribute Syntax
 
-Một rule chỉ có thể dùng với attribute/assertion syntax mà nó hỗ trợ. Ví dụ integer ordering không có ý nghĩa trên một attribute chứa arbitrary binary. Nếu rule không phù hợp, server có thể trả **inappropriateMatching**. Không đổi OID để thử ngẫu nhiên cho tới khi filter chạy; hãy kiểm tra schema và specification.
+A rule only works with attribute/assertion syntaxes it supports. For instance, integer ordering makes no sense on an arbitrary binary attribute. When a rule is incompatible, the server may return **inappropriateMatching**. Never randomly cycle through OIDs until a filter runs; consult the schema and specification.
 
-## 13. Schema mô tả matching rule mặc định của attribute
+## 13. Schema Declares Default Matching Rules for Attributes
 
-Một AttributeTypeDescription có thể khai báo các thành phần:
+An `AttributeTypeDescription` may declare:
 
 ~~~text
 attributeType (
@@ -481,109 +481,109 @@ attributeType (
 )
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Attribute có syntax integer.
-- Equality sử dụng **integerMatch**.
-- Ordering sử dụng **integerOrderingMatch**.
-- Attribute chỉ có một giá trị.
+- The attribute has integer syntax.
+- Equality uses **integerMatch**.
+- Ordering uses **integerOrderingMatch**.
+- The attribute is single-valued.
 
-Đây là schema minh họa, OID attribute **1.2.3.4** chỉ là OID ví dụ. Không đăng ký OID này trong production schema; tổ chức phải dùng OID được cấp cho namespace của mình.
+This is an illustrative schema; attribute OID **1.2.3.4** is purely an example OID. Never register it in a production schema; organizations must use OIDs assigned to their own namespace.
 
 ### 13.1. matchingRuleUse
 
-**matchingRuleUse** mô tả những attribute type phù hợp để sử dụng một matching rule trong extensibleMatch. Đây là thông tin schema, không phải control capability. Nếu server không công bố **matchingRuleUse**, điều đó không tự chứng minh rule không tồn tại; cần đọc tài liệu và thử truy vấn phù hợp.
+**matchingRuleUse** describes which attribute types may use a matching rule in `extensibleMatch`. It is schema metadata, not a control capability. If a server does not publish **matchingRuleUse**, that alone does not prove the rule does not exist; read the documentation and test appropriate queries.
 
-### 13.2. Vì sao hai server có thể cho kết quả khác nhau?
+### 13.2. Why Can Two Servers Return Different Results?
 
-- Schema attribute có thể khác **EQUALITY**, **ORDERING**, **SUBSTR**.
-- Một server có thể triển khai custom matching rule, server khác không có.
-- Syntax/normalization của giá trị có thể khác.
-- Matching rule có thể được hỗ trợ nhưng chỉ áp dụng cho một số attribute type.
-- Matching rule OID vendor-specific có thể chỉ hoạt động trên một dòng/version server.
+- Attribute schemas may specify different **EQUALITY**, **ORDERING**, or **SUBSTR** rules.
+- One server may implement custom matching rules that another lacks.
+- Value syntax and normalization may differ.
+- A matching rule may be supported only for specific attribute types.
+- A vendor-specific matching rule OID may work only on a specific product line or version.
 
-Vì vậy, khi di chuyển directory hoặc thay LDAP server, phải kiểm thử lại các query phụ thuộc matching rule.
+Therefore, when migrating directories or switching LDAP servers, re-test queries that depend on matching rules.
 
-## 14. ExtensibleMatch: gọi matching rule trực tiếp trong filter
+## 14. ExtensibleMatch: Invoking a Matching Rule Directly in a Filter
 
-LDAPv3 có extensible match filter. Cú pháp tổng quát:
+LDAPv3 provides extensible match filters with the general syntax:
 
 ~~~text
 (attribute[:dn][:matchingRuleOID]:=assertionValue)
 ~~~
 
-Các phần:
+Components:
 
-- **attribute**: attribute description, có thể bỏ nếu rule cho phép.
-- **dn**: tùy chọn yêu cầu kiểm tra các attribute xuất hiện trong DN của entry.
-- **matchingRuleOID**: tên hoặc OID của matching rule.
-- **assertionValue**: giá trị assertion có syntax tương thích với rule.
+- **attribute**: attribute description; may be omitted if the rule permits.
+- **dn**: optional flag instructing the server to also test attributes present in the entry's DN.
+- **matchingRuleOID**: name or OID of the matching rule.
+- **assertionValue**: assertion value whose syntax is compatible with the rule.
 
-Ví dụ:
+Example:
 
 ~~~text
 (cn:2.5.13.5:=Alice)
 ~~~
 
-Filter yêu cầu so sánh **cn** bằng **caseExactMatch**. Tên rule có thể được dùng thay OID nếu server nhận diện descriptor đó.
+This filter requests comparing **cn** using **caseExactMatch**. A rule name may substitute for the OID if the server recognizes that descriptor.
 
-### 14.1. Cờ dnAttributes
+### 14.1. The dnAttributes Flag
 
-Ví dụ:
+Example:
 
 ~~~text
 (cn:dn:2.5.13.5:=Alice)
 ~~~
 
-Phần **dn** yêu cầu server xét attribute **cn** trong DN của entry ngoài attribute value thông thường, theo semantics extensibleMatch. Đây không phải cú pháp để so sánh một DN; rule được gọi vẫn là **caseExactMatch**.
+The **dn** flag tells the server to inspect **cn** attributes appearing in the entry's DN in addition to regular attribute values, per `extensibleMatch` semantics. This is not syntax for comparing a full DN; the rule invoked is still **caseExactMatch**.
 
-### 14.2. Không thể dùng bất kỳ matching rule nào với mọi attribute
+### 14.2. Not Every Matching Rule Works with Every Attribute
 
-Rule phải chấp nhận syntax của assertion value và phù hợp attribute. Server cũng có thể giới hạn extensibleMatch hoặc giới hạn rule chỉ dùng trên một số attribute. Kiểm tra **matchingRuleUse**, tài liệu vendor và integration test trước khi đưa filter vào production.
+The rule must accept the assertion value's syntax and apply to the attribute. Servers may also restrict `extensibleMatch` or scope rules to specific attributes. Check **matchingRuleUse**, vendor docs, and integration tests before shipping such filters to production.
 
-## 15. Matching rule chuẩn trong OpenLDAP
+## 15. Standard Matching Rules in OpenLDAP
 
-OpenLDAP 2.6 hỗ trợ nhiều matching rule chuẩn, ví dụ:
+OpenLDAP 2.6 supports many standard matching rules, such as:
 
-- **caseIgnoreMatch** và **caseIgnoreSubstringsMatch** cho directory string.
-- **caseExactMatch** cho phép so sánh phân biệt hoa thường.
-- **distinguishedNameMatch** cho giá trị DN.
-- **integerMatch** và **integerOrderingMatch** cho integer syntax.
-- **numericStringMatch** cho numeric string.
-- **octetStringMatch** cho dữ liệu octet.
+- **caseIgnoreMatch** and **caseIgnoreSubstringsMatch** for directory strings.
+- **caseExactMatch** for case-sensitive matching.
+- **distinguishedNameMatch** for DN values.
+- **integerMatch** and **integerOrderingMatch** for integer syntax.
+- **numericStringMatch** for numeric strings.
+- **octetStringMatch** for octet data.
 
-Các rule mặc định được schema attribute tham chiếu qua **EQUALITY**, **ORDERING** và **SUBSTR**. OpenLDAP cũng cho phép mở rộng schema và nạp module matching rule tùy chỉnh nếu có implementation tương ứng.
+Default rules are referenced by attribute schemas via **EQUALITY**, **ORDERING**, and **SUBSTR**. OpenLDAP also allows extending schemas and loading custom matching rule modules where implementations exist.
 
-### 15.1. Kiểm tra schema trên OpenLDAP
+### 15.1. Inspecting Schema on OpenLDAP
 
-Đọc **subschemaSubentry** từ Root DSE, sau đó truy vấn **matchingRules**, **matchingRuleUse** và **attributeTypes**. Nếu dùng dynamic configuration, schema có thể được nạp thông qua cấu hình cn=config hoặc file schema tùy cách cài đặt.
+Read **subschemaSubentry** from Root DSE, then query **matchingRules**, **matchingRuleUse**, and **attributeTypes**. With dynamic configuration, schemas may be loaded via `cn=config` or schema files depending on installation.
 
-Không giả định một schema tùy chỉnh đã được nạp chỉ vì file LDIF schema nằm trên filesystem. Xác nhận server khởi động với schema đó và truy vấn Root DSE/subschema sau khi reload.
+Never assume a custom schema is loaded simply because an LDIF schema file exists on disk. Confirm the server started with that schema and query Root DSE/subschema after reloading.
 
-### 15.2. Controls trên OpenLDAP có thể phụ thuộc backend
+### 15.2. Controls on OpenLDAP Can Depend on the Backend
 
-OpenLDAP 2.6 có các control như assertion, paging, pre-read/post-read và permissive modify tùy build/cấu hình/backend. Tài liệu Monitor có thể liệt kê **supportedControl** trên từng backend object; điều đó hữu ích khi một server có nhiều database/backend với tập control khác nhau.
+OpenLDAP 2.6 supports controls such as assertion, paging, pre-read/post-read, and permissive modify depending on build, configuration, and backend. The Monitor backend can list **supportedControl** per backend object, which is helpful when a single server hosts multiple databases/backends with differing control sets.
 
-Không suy từ một backend MDB hỗ trợ control rằng mọi backend hoặc mọi database trên cùng slapd đều hỗ trợ giống nhau. Hãy kiểm tra Root DSE, monitor data khi được bật, và chạy test trên database đích.
+Do not assume that because an MDB backend supports a control, every backend or database on the same `slapd` supports it identically. Check Root DSE, monitor data when enabled, and run tests against the target database.
 
-## 16. Matching rule đặc thù của Active Directory
+## 16. Active Directory-Specific Matching Rules
 
-Active Directory bổ sung một số matching rule hữu ích cho thuộc tính số và liên kết DN. Các rule này không phải matching rule chuẩn portable của mọi LDAP server.
+Active Directory adds several useful matching rules for numeric bitfields and DN links. These rules are not portable standard matching rules across all LDAP servers.
 
-| Tên Microsoft | OID | Hỗ trợ theo tài liệu Microsoft |
+| Microsoft Name | OID | Supported per Microsoft Docs |
 | --- | --- | --- |
-| **LDAP_MATCHING_RULE_BIT_AND** | **1.2.840.113556.1.4.803** | AD DS/AD LDS |
-| **LDAP_MATCHING_RULE_BIT_OR** | **1.2.840.113556.1.4.804** | AD DS/AD LDS |
-| **LDAP_MATCHING_RULE_IN_CHAIN / TRANSITIVE_EVAL** | **1.2.840.113556.1.4.1941** | Windows Server 2008 trở lên |
-| **LDAP_MATCHING_RULE_DN_WITH_DATA** | **1.2.840.113556.1.4.2253** | Windows Server 2012 R2 trở lên |
+| **LDAP_MATCHING_RULE_BIT_AND** | **1.2.840.113556.1.4.803** | AD DS / AD LDS |
+| **LDAP_MATCHING_RULE_BIT_OR** | **1.2.840.113556.1.4.804** | AD DS / AD LDS |
+| **LDAP_MATCHING_RULE_IN_CHAIN / TRANSITIVE_EVAL** | **1.2.840.113556.1.4.1941** | Windows Server 2008 and later |
+| **LDAP_MATCHING_RULE_DN_WITH_DATA** | **1.2.840.113556.1.4.2253** | Windows Server 2012 R2 and later |
 
-Microsoft nêu rõ các matching rule này được gọi trong extensibleMatch của SearchRequest; danh sách rule không được công bố qua một attribute Root DSE riêng.
+Microsoft explicitly notes these rules are invoked in `SearchRequest` `extensibleMatch` filters; they are not listed in a dedicated Root DSE attribute.
 
-Theo ma trận phiên bản Microsoft, BIT_AND và BIT_OR đã có từ Windows 2000/ADAM; IN_CHAIN có từ Windows Server 2008 trong AD DS và AD LDS; DN_WITH_DATA có từ Windows Server 2012 R2 trong AD DS và AD LDS. Kiểm tra phiên bản DC/AD LDS thực tế trước khi dùng.
+Per Microsoft's version matrix, BIT_AND and BIT_OR have been present since Windows 2000/ADAM; IN_CHAIN since Windows Server 2008 in AD DS and AD LDS; and DN_WITH_DATA since Windows Server 2012 R2 in AD DS and AD LDS. Verify your actual DC/AD LDS version before using them.
 
-### 16.1. Bitwise AND: kiểm tra cờ tài khoản
+### 16.1. Bitwise AND: Testing Account Flags
 
-**LDAP_MATCHING_RULE_BIT_AND** trả TRUE khi mọi bit được đặt trong assertion value cũng được đặt trong attribute. Ví dụ **userAccountControl** có cờ **ACCOUNTDISABLE = 0x2 = 2**:
+**LDAP_MATCHING_RULE_BIT_AND** evaluates to TRUE when every bit set in the assertion value is also set in the attribute. For example, **userAccountControl** has flag **ACCOUNTDISABLE = 0x2 = 2**:
 
 ~~~text
 (&(objectCategory=person)
@@ -591,105 +591,105 @@ Theo ma trận phiên bản Microsoft, BIT_AND và BIT_OR đã có từ Windows 
   (userAccountControl:1.2.840.113556.1.4.803:=2))
 ~~~
 
-Filter tìm user có bit disable được đặt. Assertion value phải là số thập phân, không truyền chuỗi hex hoặc tên constant.
+This filter finds users with the disable bit set. The assertion value must be decimal—never pass hex strings or constant names.
 
-### 16.2. Bitwise OR: kiểm tra ít nhất một cờ
+### 16.2. Bitwise OR: Testing Any Matching Flag
 
-**LDAP_MATCHING_RULE_BIT_OR** trả TRUE nếu có ít nhất một bit trong assertion value cũng được đặt ở attribute:
+**LDAP_MATCHING_RULE_BIT_OR** evaluates to TRUE if at least one bit in the assertion value is set in the attribute:
 
 ~~~text
 (groupType:1.2.840.113556.1.4.804:=2147483648)
 ~~~
 
-Ví dụ kiểm tra bit security-enabled trong **groupType**. Giá trị decimal **2147483648** tương ứng hằng số hex **0x80000000**.
+This tests the security-enabled bit in **groupType**. The decimal value **2147483648** corresponds to hex **0x80000000**.
 
-### 16.3. IN_CHAIN: truy vấn quan hệ nhóm lồng nhau
+### 16.3. IN_CHAIN: Querying Nested Group Relationships
 
-**LDAP_MATCHING_RULE_IN_CHAIN** lần theo chuỗi liên kết DN để kiểm tra quan hệ tổ tiên/nhóm lồng nhau. Ví dụ tìm user là thành viên trực tiếp hoặc gián tiếp của group:
+**LDAP_MATCHING_RULE_IN_CHAIN** walks DN-linked chains to evaluate ancestor/nested-group membership. For example, finding users who are direct or transitive members of a group:
 
 ~~~text
 (memberOf:1.2.840.113556.1.4.1941:=CN=Engineering,OU=Groups,DC=example,DC=com)
 ~~~
 
-Rule này chỉ phù hợp với các attribute kiểu DN/link được AD hỗ trợ; không dùng nó như một phép tìm chuỗi tổng quát. Cần kiểm tra quyền đọc link, base DN và tải truy vấn trên directory lớn.
+This rule applies only to AD-supported DN/link attributes; never use it as a generic string lookup. Check link read permissions, base DNs, and query load on large directories.
 
-### 16.4. DN_WITH_DATA: so sánh giá trị DN kèm dữ liệu
+### 16.4. DN_WITH_DATA: Comparing DN Values with Embedded Data
 
-**LDAP_MATCHING_RULE_DN_WITH_DATA** áp dụng cho link attribute có syntax **Object(DN-String)** hoặc **Object(DN-Binary)**. Rule so sánh phần DN và phần string/byte dữ liệu của value; nó không phải phép so sánh DN tổng quát và không dùng cho attribute DN thông thường.
+**LDAP_MATCHING_RULE_DN_WITH_DATA** applies to link attributes with syntax **Object(DN-String)** or **Object(DN-Binary)**. It compares both the DN portion and the string/binary data portion; it is not a general DN comparison and does not apply to plain DN attributes.
 
-Ví dụ minh họa với attribute AD **msDS-HasInstantiatedNCs**:
+Illustrative example with AD attribute **msDS-HasInstantiatedNCs**:
 
 ~~~text
 (msDS-HasInstantiatedNCs:1.2.840.113556.1.4.2253:=B:8:0000000D:CN=Schema,CN=Configuration,DC=example,DC=com)
 ~~~
 
-Value dạng DN-Binary chứa phần dữ liệu nhị phân và DN. Cần dùng đúng encoding/value format do AD quy định cho attribute; không tự suy diễn chuỗi B:... cho attribute khác.
+DN-Binary values combine a binary payload and a DN. Follow AD's exact encoding/value format for that attribute; never extrapolate `B:...` strings to arbitrary attributes.
 
-### 16.5. Giới hạn extensibleMatch riêng của AD
+### 16.5. AD-Specific Limits on extensibleMatch
 
-Active Directory chỉ công bố bốn matching rule vendor-specific trong danh sách trên cho extensibleMatch. Các rule so sánh thông thường của AD (ví dụ equality/ordering của Unicode string) được mô tả theo từng syntax nhưng không được expose thành OID extensibleMatch chung như **caseExactMatch** hoặc **caseIgnoreMatch** của RFC 4517.
+Active Directory exposes only the four vendor-specific matching rules listed above for `extensibleMatch`. AD's regular comparison rules (such as Unicode string equality/ordering) are defined per syntax rather than exposed as portable `extensibleMatch` OIDs like RFC 4517's **caseExactMatch** or **caseIgnoreMatch**.
 
-Ngoài ra, AD **bỏ qua cờ dnAttributes** trong MatchingRuleAssertion và luôn xử lý như FALSE. Vì vậy filter dạng **(cn:dn:2.5.13.5:=Alice)** ở mục 14 không phải query portable cho AD. AD cũng triển khai **approxMatch** giống equalityMatch, không thực hiện so sánh gần đúng thực sự.
+Additionally, AD **ignores the `dnAttributes` flag** in `MatchingRuleAssertion`, always treating it as FALSE. Consequently, filters like **(cn:dn:2.5.13.5:=Alice)** from section 14 are not portable to AD. AD also implements **approxMatch** identically to `equalityMatch` rather than performing true approximate matching.
 
-## 17. Controls riêng của Active Directory
+## 17. Active Directory-Specific Controls
 
-Active Directory công bố nhiều control OID qua Root DSE **supportedControl**. Một số control tiêu biểu:
+Active Directory advertises many control OIDs in Root DSE **supportedControl**. Representative controls include:
 
-| Control | OID | Tác dụng |
+| Control | OID | Effect |
 | --- | --- | --- |
-| Paged Results | **1.2.840.113556.1.4.319** | Chia kết quả search thành page |
-| Show Deleted | **1.2.840.113556.1.4.417** | Hiển thị tombstone/deleted object |
-| Show Recycled | **1.2.840.113556.1.4.2064** | Hiển thị recycled object |
-| Show Deactivated Link | **1.2.840.113556.1.4.2065** | Hiển thị link attribute trỏ tới deleted object |
-| Sort request | **1.2.840.113556.1.4.473** | Sort kết quả tại DC |
-| Extended DN | **1.2.840.113556.1.4.529** | Trả DN mở rộng chứa objectGUID và có thể objectSid |
-| DirSync | **1.2.840.113556.1.4.841** | Lấy thay đổi kể từ cookie trước |
-| SD Flags | **1.2.840.113556.1.4.801** | Chọn phần security descriptor cần đọc/ghi |
-| Permissive Modify | **1.2.840.113556.1.4.1413** | Thay đổi cách xử lý một số modify lặp/không tồn tại |
+| Paged Results | **1.2.840.113556.1.4.319** | Paginates search results |
+| Show Deleted | **1.2.840.113556.1.4.417** | Exposes tombstone/deleted objects |
+| Show Recycled | **1.2.840.113556.1.4.2064** | Exposes recycled objects |
+| Show Deactivated Link | **1.2.840.113556.1.4.2065** | Exposes link attributes pointing to deleted objects |
+| Sort request | **1.2.840.113556.1.4.473** | Sorts results on the DC |
+| Extended DN | **1.2.840.113556.1.4.529** | Returns extended DNs containing `objectGUID` and optionally `objectSid` |
+| DirSync | **1.2.840.113556.1.4.841** | Retrieves changes since a prior cookie |
+| SD Flags | **1.2.840.113556.1.4.801** | Selects which security descriptor parts to read/write |
+| Permissive Modify | **1.2.840.113556.1.4.1413** | Alters handling of redundant/missing modify items |
 
-Đây là control riêng AD, không nên coi chúng là phần bắt buộc của LDAPv3 portable.
+These are AD-specific controls and must not be assumed part of portable LDAPv3.
 
-### 17.1. DirSync: đồng bộ thay đổi theo cookie
+### 17.1. DirSync: Cookie-Based Incremental Synchronization
 
-DirSync dùng control OID **1.2.840.113556.1.4.841** để truy vấn object đã thay đổi kể từ lần đồng bộ trước. Server trả cookie opaque; client lưu cookie và gửi lại ở lần tiếp theo.
+DirSync uses control OID **1.2.840.113556.1.4.841** to query objects changed since the previous sync. The server returns an opaque cookie; the client stores and sends it back on the next poll.
 
-Các điểm quan trọng:
+Key points:
 
-- DirSync được thiết kế để theo dõi thay đổi trên toàn bộ naming context replica, không phải thay thế cho search subtree bất kỳ.
-- Cookie do DC cấp, client không diễn giải nội dung.
-- Cookie phải được lưu cùng định danh domain/DC và trạng thái đồng bộ phù hợp; xử lý khi cookie hết hiệu lực hoặc replication topology thay đổi.
-- Quyền đọc change set và cờ control ảnh hưởng dữ liệu server trả về.
-- Không nhầm DirSync với paged results: paging chia một kết quả search, DirSync lấy thay đổi kể từ một trạng thái trước.
+- DirSync is designed to track changes across an entire naming context replica, not as a substitute for arbitrary subtree searches.
+- Cookies are DC-issued; clients must not interpret them.
+- Store cookies alongside domain/DC identifiers and sync state; handle cookie expiration or replication topology changes.
+- Permissions to read change sets and control flags affect what the server returns.
+- Do not confuse DirSync with paged results: paging splits one search result, whereas DirSync fetches changes since a previous state.
 
-### 17.2. Show Deleted: đọc tombstone
+### 17.2. Show Deleted: Reading Tombstones
 
-Control **1.2.840.113556.1.4.417** yêu cầu DC hiển thị tombstone/deleted object phù hợp với filter. Deleted object giữ lại một tập attribute giới hạn trong thời gian retention trước khi garbage collection loại bỏ nó. Recycled object cần control **1.2.840.113556.1.4.2064**; link attribute trỏ tới deleted object cần control **1.2.840.113556.1.4.2065** theo đúng tổ hợp control mà AD quy định.
+Control **1.2.840.113556.1.4.417** instructs the DC to return matching tombstone/deleted objects. Deleted objects retain a limited subset of attributes during their retention period before garbage collection removes them. Recycled objects require control **1.2.840.113556.1.4.2064**; link attributes pointing to deleted objects require **1.2.840.113556.1.4.2065** in the AD-specified control combinations.
 
-Không coi control này là chức năng khôi phục object đầy đủ. Quyền đọc deleted object, naming context, trạng thái tombstone/recycled object và retention policy đều ảnh hưởng kết quả. Một số loại deleted/recycled object cần control khác và điều kiện phiên bản riêng.
+Do not treat this control as a full object-restore facility. Permissions to read deleted objects, naming contexts, tombstone/recycled states, and retention policies all affect results. Certain deleted/recycled object classes require additional controls and version conditions.
 
-### 17.3. Extended DN: nhận GUID/SID cùng DN
+### 17.3. Extended DN: Receiving GUID/SID Alongside DN
 
-Control **1.2.840.113556.1.4.529** yêu cầu DC trả DN theo định dạng mở rộng có thể chứa **objectGUID** và **objectSid**:
+Control **1.2.840.113556.1.4.529** asks the DC to return DNs in an extended format that may include **objectGUID** and **objectSid**:
 
 ~~~text
 <GUID=...>;<SID=...>;CN=SomeGroup,OU=Groups,DC=example,DC=com
 ~~~
 
-Định dạng này hữu ích khi DN có thể thay đổi do rename/move nhưng ứng dụng cần định danh ổn định theo GUID/SID. Extended DN là định dạng **server trả về**, không phải DN thay thế để gửi trong request; parser của ứng dụng phải tách GUID/SID và DN thông thường, không đưa nguyên chuỗi extended DN vào API chỉ chấp nhận DN RFC 4514.
+This format helps when DNs change via rename/move and the application needs stable GUID/SID identifiers. Extended DN is a **server response format**, not a substitute DN to send in requests; the application parser must extract GUID/SID and the regular DN rather than passing the raw extended DN string to APIs expecting RFC 4514 DNs.
 
-### 17.4. SD Flags: chọn phần security descriptor
+### 17.4. SD Flags: Selecting Security Descriptor Parts
 
-Control **1.2.840.113556.1.4.801** chọn phần security descriptor được đọc hoặc cập nhật: OWNER, GROUP, DACL, SACL. Nếu không gửi control, giá trị mặc định của AD là **15 (0x0000000F)**, tức cả bốn phần OWNER, GROUP, DACL và SACL. Ứng dụng nên chỉ yêu cầu phần thực sự cần thiết.
+Control **1.2.840.113556.1.4.801** selects which parts of a security descriptor are read or updated: OWNER, GROUP, DACL, SACL. When omitted, AD defaults to **15 (0x0000000F)**—all four parts (OWNER, GROUP, DACL, and SACL). Applications should request only the parts actually needed.
 
-Với Search, server trả security descriptor khi attribute SD được yêu cầu tường minh hoặc search yêu cầu tất cả attribute. Với Modify, chỉ các phần được đánh dấu trong control mới được cập nhật; các phần khác trong giá trị gửi lên bị bỏ qua. Nếu control được gửi cùng Add, AD bỏ qua control.
+For Search, the server returns the security descriptor when the SD attribute is explicitly requested or all attributes are requested. For Modify, only the parts marked in the control are updated; other parts in the submitted value are ignored. If sent with Add, AD ignores the control.
 
-Đọc/ghi SACL và các thành phần security descriptor yêu cầu quyền phù hợp, thường có yêu cầu đặc biệt như quyền đọc audit. Không dùng control này như cách vượt ACL; DC vẫn áp dụng access check.
+Reading/writing SACLs and security descriptor components requires elevated privileges, often including audit-read rights. Never treat this control as an ACL bypass; the DC still enforces access checks.
 
-## 18. Tạo filter matching rule trong Spring LDAP
+## 18. Building Matching Rule Filters in Spring LDAP
 
-Với matching rule vendor-specific, giữ OID và cấu trúc filter ở phía ứng dụng. Không nhận OID hoặc đoạn filter tùy ý từ client.
+For vendor-specific matching rules, keep OIDs and filter structures under application control. Never accept arbitrary OIDs or raw filter fragments from clients.
 
-Ví dụ AD bitwise AND:
+AD bitwise AND example:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -701,7 +701,7 @@ LdapQuery disabledUsers = query().filter(
 );
 ~~~
 
-Ví dụ IN_CHAIN với group DN đã được kiểm tra:
+IN_CHAIN example with a validated group DN:
 
 ~~~java
 LdapQuery members = query().filter(
@@ -710,128 +710,128 @@ LdapQuery members = query().filter(
 );
 ~~~
 
-Overload **filter(format, params)** sử dụng MessageFormat và encode các parameter value theo Spring LDAP. Template filter và matching rule OID vẫn phải là literal do ứng dụng kiểm soát. Nếu cần dynamic attribute/rule, map một enum sang allowlist các filter template đã định nghĩa.
+The **filter(format, params)** overload uses `MessageFormat` and encodes parameter values per Spring LDAP. Filter templates and matching rule OIDs must remain application-controlled literals. If dynamic attributes or rules are needed, map an enum to an allowlist of predefined filter templates.
 
-### 18.1. Không dùng derived query để thay thế matching rule vendor
+### 18.1. Do Not Replace Vendor Matching Rules with Derived Queries
 
-Tên method kiểu **findByUserAccountControl(...)** thường biểu diễn equality/keyword mà store hỗ trợ; nó không tự diễn tả extensibleMatch với OID AD. Khi cần bitwise hoặc transitive matching, dùng filter tường minh qua LdapQueryBuilder hoặc custom repository implementation.
+Method names like **findByUserAccountControl(...)** express store-supported equality/keyword semantics; they do not translate into AD `extensibleMatch` OIDs. When bitwise or transitive matching is needed, use explicit filters via `LdapQueryBuilder` or a custom repository implementation.
 
-### 18.2. Không parameterize OID như assertion value
+### 18.2. Do Not Parameterize OIDs Like Assertion Values
 
-OID matching rule là một phần cấu trúc filter. Không truyền OID từ input như một parameter value và kỳ vọng framework encode sẽ bảo vệ cú pháp. Hãy chọn OID từ allowlist code, rồi bind/encode riêng assertion value.
+A matching rule OID is part of filter structure. Never pass a user-supplied OID as a parameter value expecting framework escaping to protect syntax. Select OIDs from a code allowlist, and bind/escape assertion values separately.
 
-## 19. Khác biệt server, lỗi thường gặp và kiểm thử
+## 19. Server Differences, Common Errors, and Testing
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **unavailableCriticalExtension** | Server không hỗ trợ control critical | Kiểm tra Root DSE/version; bỏ control chỉ khi nghiệp vụ cho phép |
-| Search thành công nhưng không có sort | Sort control non-critical bị bỏ qua hoặc response báo lỗi | Kiểm tra SortResponseControl/resultCode |
-| Paging cookie invalid | Dùng connection khác hoặc cookie bị dùng lại/sai chuỗi | Giữ cùng connection; tạo processor riêng |
-| **inappropriateMatching** | Matching rule không tương thích attribute syntax | Kiểm tra schema EQUALITY/ORDERING/SUBSTR và matchingRuleUse |
-| **protocolError** | Filter extensibleMatch sai cú pháp hoặc tổ hợp control không hợp lệ | Kiểm tra phần matching rule delimiter và cờ dnAttributes |
-| AD bitwise filter không match | Dùng hex/string thay decimal hoặc sai bit flag | Chuyển value sang decimal và xác nhận attribute |
-| IN_CHAIN trả thiếu kết quả | Attribute không phải link phù hợp, quyền đọc link hoặc phiên bản không hỗ trợ | Kiểm tra AD DS version, link attribute và ACL |
-| Show Deleted trả ít attribute | Tombstone giữ lại subset attribute | Kiểm tra lifecycle/retention; không kỳ vọng object nguyên vẹn |
-| Root DSE không có OID mong đợi | Control chưa được cấu hình, backend khác hoặc server không công bố | Kiểm tra vendor docs, monitor/backend và integration test |
-| Sort + paging cho kết quả không toàn cục | Server/client sort từng trang hoặc đổi sort key giữa page | Giữ sort key ổn định; xác nhận hỗ trợ phối hợp RFC 2891/RFC 2696 |
+| **unavailableCriticalExtension** | Server does not support critical control | Check Root DSE/version; drop control only if business logic permits |
+| Search succeeds without sorting | Non-critical sort control ignored or response reported error | Inspect `SortResponseControl`/`resultCode` |
+| Invalid paging cookie | Switched connections or reused/out-of-order cookie | Reuse same connection; create fresh processor |
+| **inappropriateMatching** | Matching rule incompatible with attribute syntax | Check schema `EQUALITY`/`ORDERING`/`SUBSTR` and `matchingRuleUse` |
+| **protocolError** | Malformed `extensibleMatch` filter or invalid control combination | Inspect matching rule delimiters and `dnAttributes` flag |
+| AD bitwise filter matches nothing | Used hex/string instead of decimal, or wrong bit flag | Convert value to decimal and verify attribute |
+| IN_CHAIN returns missing results | Attribute is not a valid link, missing link read rights, or unsupported version | Verify AD DS version, link attribute, and ACLs |
+| Show Deleted returns few attributes | Tombstones retain only a subset of attributes | Check lifecycle/retention; do not expect full objects |
+| Root DSE lacks expected OID | Control unconfigured, different backend, or server omits it | Check vendor docs, monitor/backend, and integration tests |
+| Sort + paging not globally ordered | Server/client sorts per page or sort keys changed mid-loop | Keep sort keys identical; verify RFC 2891/RFC 2696 combined support |
 
-### 19.1. Kiểm thử theo capability
+### 19.1. Capability-Based Testing
 
-Với mỗi server/version được hỗ trợ, tạo integration test riêng:
+For every supported server and version, maintain dedicated integration tests:
 
-1. Đọc Root DSE và lưu danh sách **supportedControl**, **supportedExtension**, **supportedFeatures**.
-2. Đọc subschema để xác nhận syntax, **EQUALITY**, **ORDERING**, **SUBSTR** và **matchingRuleUse** nếu được công bố.
-3. Thực hiện một request thử cho control với dữ liệu fixture nhỏ.
-4. Kiểm tra cả operation result code và response control.
-5. Kiểm tra hành vi khi control không được hỗ trợ ở chế độ critical và non-critical.
-6. Kiểm thử matching rule với dữ liệu có khác biệt hoa thường, số, DN và bit flag.
-7. Xác minh filter vendor-specific chỉ chạy trên đúng server/version và trả lỗi rõ ràng trên server khác.
+1. Read Root DSE and record **supportedControl**, **supportedExtension**, and **supportedFeatures**.
+2. Read subschema to confirm syntax, **EQUALITY**, **ORDERING**, **SUBSTR**, and **matchingRuleUse** where published.
+3. Run a test request for each control against small fixture data.
+4. Inspect both the operation result code and response controls.
+5. Verify behavior when a control is unsupported in both critical and non-critical modes.
+6. Test matching rules with mixed case, numeric, DN, and bit-flag inputs.
+7. Confirm vendor-specific filters only run on matching server/version targets and fail clearly elsewhere.
 
-### 19.2. Không dùng dữ liệu production để thử control nguy hiểm
+### 19.2. Never Use Production Data to Test Risky Controls
 
-Các control như Show Deleted, SD Flags, DirSync, Tree Delete hoặc controls quản trị có thể truy cập dữ liệu nhạy cảm hoặc thay đổi trạng thái directory. Kiểm thử trong directory lab với bind identity và ACL được kiểm soát. Log OID, operation, server version và result code; tránh log cookie nhạy cảm, security descriptor hoặc dữ liệu cá nhân đầy đủ.
+Controls such as Show Deleted, SD Flags, DirSync, Tree Delete, or admin controls can expose sensitive records or alter directory state. Test in a lab directory with controlled bind identities and ACLs. Log OIDs, operations, server versions, and result codes; avoid logging sensitive cookies, security descriptors, or full personal attributes.
 
-## 20. Checklist, bài thực hành và câu hỏi ôn tập
+## 20. Checklist, Hands-On Practice, and Review Questions
 
-### 20.1. Checklist trước triển khai
+### 20.1. Pre-Deployment Checklist
 
 ~~~text
-[ ] Đã truy vấn Root DSE của đúng server/endpoint
-[ ] Phân biệt supportedControl, supportedExtension và supportedFeatures
-[ ] Đã đọc subschemaSubentry khi cần kiểm tra matching rule
-[ ] Không giả định supportedControl là danh sách matching rule
-[ ] Đã xác nhận criticality phù hợp với yêu cầu nghiệp vụ
-[ ] Đã đọc response control khi specification yêu cầu
-[ ] Paging giữ cùng connection và cookie đúng vòng đời
-[ ] Sort response được kiểm tra, không mặc định server đã sort
-[ ] Assertion control được dùng khi cần conditional update
-[ ] Pre-read/post-read chỉ dùng với operation được RFC cho phép
-[ ] OID vendor-specific được allowlist trong code
-[ ] AD bitwise value truyền ở dạng decimal
-[ ] IN_CHAIN chỉ dùng với link attribute phù hợp
-[ ] OpenLDAP backend/database đích đã được kiểm tra riêng
-[ ] Integration test chạy trên từng server/version được hỗ trợ
-[ ] ACL và quyền đọc/ghi vẫn được kiểm tra độc lập với control
+[ ] Root DSE queried on the exact target server/endpoint
+[ ] Distinguished supportedControl, supportedExtension, and supportedFeatures
+[ ] Read subschemaSubentry when inspecting matching rules
+[ ] Did not assume supportedControl lists matching rules
+[ ] Confirmed criticality matches business correctness requirements
+[ ] Read response controls wherever required by specification
+[ ] Paging reuses the same connection and maintains cookie lifecycle
+[ ] Sort response checked rather than assuming server sorted results
+[ ] Assertion control used when conditional updates are needed
+[ ] Pre-read/post-read used only with RFC-permitted operations
+[ ] Vendor-specific OIDs allowlisted in code
+[ ] AD bitwise values passed in decimal
+[ ] IN_CHAIN used only with appropriate link attributes
+[ ] Target OpenLDAP backend/database verified separately
+[ ] Integration tests run on every supported server/version
+[ ] ACLs and read/write rights verified independently of controls
 ~~~
 
-### 20.2. Bài thực hành
+### 20.2. Hands-On Practice
 
-1. Dùng ldapsearch đọc Root DSE và ghi lại supportedControl, supportedExtension, namingContexts, subschemaSubentry.
-2. Đọc subschema và xác định EQUALITY, ORDERING, SUBSTR của cn, uid, member và một attribute số.
-3. Tạo search có paged results control và đọc hết các trang bằng Spring LDAP 4.1+.
-4. Thêm server-side sort, kiểm tra response control và thử trường hợp sort key không có ordering rule phù hợp.
-5. Dùng Assertion Control để chỉ modify khi version attribute vẫn có giá trị cũ.
-6. Dùng Pre-Read/Post-Read để lấy giá trị trước và sau một ModifyRequest.
-7. Trên OpenLDAP lab, so sánh control được công bố ở Root DSE và monitor backend.
-8. Trên Active Directory lab, tìm user disabled bằng bitwise AND.
-9. Truy vấn thành viên nhóm lồng nhau bằng IN_CHAIN.
-10. Thử DirSync với cookie được lưu và tiếp tục qua lần search sau.
-11. Thử Show Deleted trong lab, xác minh tombstone không chứa toàn bộ attribute gốc.
-12. Viết capability test để ứng dụng từ chối bật OID không nằm trong allowlist của server/version.
+1. Use `ldapsearch` to read Root DSE and record `supportedControl`, `supportedExtension`, `namingContexts`, and `subschemaSubentry`.
+2. Read subschema and identify `EQUALITY`, `ORDERING`, and `SUBSTR` for `cn`, `uid`, `member`, and one numeric attribute.
+3. Build a search with the paged results control and read all pages using Spring LDAP 4.1+.
+4. Add server-side sorting, inspect the response control, and test a sort key lacking an ordering rule.
+5. Use Assertion Control to modify an entry only when its `version` attribute holds the expected old value.
+6. Use Pre-Read and Post-Read to capture values before and after a `ModifyRequest`.
+7. In an OpenLDAP lab, compare controls advertised in Root DSE and the monitor backend.
+8. In an Active Directory lab, find disabled users via bitwise AND.
+9. Query nested group members via `IN_CHAIN`.
+10. Test DirSync by persisting its cookie and resuming in a subsequent search.
+11. Test Show Deleted in a lab and verify tombstones omit many original attributes.
+12. Write a capability test confirming the application rejects enabling OIDs outside the server/version allowlist.
 
-### 20.3. Câu hỏi ôn tập
+### 20.3. Review Questions
 
-1. Request control và response control khác nhau ở đâu?
-2. OID, criticality và controlValue có ý nghĩa gì?
-3. Khi criticality là TRUE và server không hỗ trợ control, kết quả phải như thế nào?
-4. Vì sao SearchResult thành công chưa chứng minh server đã áp dụng sort control?
-5. supportedControl khác supportedExtension và supportedFeatures thế nào?
-6. Vì sao matching rule không thể được suy ra từ danh sách control?
-7. Schema EQUALITY, ORDERING, SUBSTR mô tả điều gì?
-8. matchingRuleUse có vai trò gì trong extensibleMatch?
-9. Cú pháp extensibleMatch và cờ dnAttributes hoạt động ra sao?
-10. Vì sao paged results cần cùng underlying connection?
-11. Assertion Control giải quyết vấn đề lost update ở cấp LDAP operation thế nào?
-12. Pre-Read và Post-Read áp dụng cho những update operation nào?
-13. Bitwise AND và Bitwise OR của AD khác nhau thế nào?
-14. IN_CHAIN có giới hạn với loại attribute nào?
-15. DirSync khác paged results ở mục đích và vòng đời cookie ra sao?
+1. How do request controls and response controls differ?
+2. What do `OID`, `criticality`, and `controlValue` represent?
+3. When `criticality` is TRUE and the server lacks support for the control, what must happen?
+4. Why does a successful `SearchResult` not prove the server applied a sort control?
+5. How does `supportedControl` differ from `supportedExtension` and `supportedFeatures`?
+6. Why can matching rules not be inferred from the list of controls?
+7. What do `EQUALITY`, `ORDERING`, and `SUBSTR` describe in a schema?
+8. What role does `matchingRuleUse` play in `extensibleMatch`?
+9. How do `extensibleMatch` syntax and the `dnAttributes` flag work?
+10. Why does paged results require the same underlying connection?
+11. How does Assertion Control address lost updates at the LDAP operation level?
+12. Which update operations accept Pre-Read and Post-Read?
+13. How do AD's Bitwise AND and Bitwise OR differ?
+14. Which attribute types are valid for `IN_CHAIN`?
+15. How does DirSync differ from paged results in purpose and cookie lifecycle?
 
-### 20.4. Ghi nhớ
+### 20.4. Takeaways
 
-**Controls mở rộng hành vi của LDAP operation; matching rules mở rộng cách server so sánh giá trị.** OID nhận diện cơ chế, criticality quyết định server có được phép bỏ qua control hay không, còn response control có thể chứa trạng thái riêng cần được kiểm tra. Spring LDAP dùng **DirContextProcessor** để gắn request control và đọc response control; từ 4.1 có **ControlExchangeDirContextProcessor** cùng các exchange chuyên dụng cho paging và sort.
+**Controls extend LDAP operation behavior; matching rules govern how servers compare values.** OIDs identify the mechanism, criticality controls whether the server may ignore an unsupported control, and response controls can carry status that must be checked explicitly. Spring LDAP uses **DirContextProcessor** to attach request controls and read response controls; since 4.1, **ControlExchangeDirContextProcessor** provides dedicated exchanges for paging and sorting.
 
-Matching rule mặc định đến từ schema attribute qua **EQUALITY**, **ORDERING**, **SUBSTR**; extensibleMatch cho phép gọi rule theo tên/OID. OpenLDAP có tập rule chuẩn và schema mở rộng; Active Directory bổ sung bitwise AND/OR, IN_CHAIN và DN_WITH_DATA cùng nhiều control riêng như DirSync, Show Deleted, Extended DN và SD Flags. Không có một bộ OID dùng được cho mọi server. Discovery Root DSE/schema, kiểm tra response control, ACL và integration test theo server/version là điều kiện để triển khai an toàn.
+Default matching rules come from attribute schemas via **EQUALITY**, **ORDERING**, and **SUBSTR**; `extensibleMatch` invokes rules by name or OID. OpenLDAP provides standard rules and extensible schemas; Active Directory adds bitwise AND/OR, `IN_CHAIN`, and `DN_WITH_DATA` alongside custom controls like DirSync, Show Deleted, Extended DN, and SD Flags. No single set of OIDs works across every server. Root DSE/schema discovery, response-control verification, ACL checks, and server/version-specific integration tests are essential for safe deployment.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — LDAPv3 Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): LDAP message, request/response control, criticality và SearchRequest.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): Root DSE, subschema, matchingRules và matchingRuleUse.
-- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): equality, ordering, substring và extensible matching rules chuẩn.
-- [RFC 2696 — Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696.html): paging cookie và tương tác client/server.
-- [RFC 2891 — Server Side Sorting](https://www.rfc-editor.org/rfc/rfc2891.html): sort request/response control và phối hợp paging.
-- [RFC 4528 — Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): conditional operation bằng filter assertion.
-- [RFC 4527 — Read Entry Controls](https://www.rfc-editor.org/rfc/rfc4527.html): Pre-Read và Post-Read.
-- [RFC 3296 — Named Subordinate References in LDAP Directories](https://www.rfc-editor.org/rfc/rfc3296.html): ManageDsaIT control và referral entry.
-- [IANA LDAP Parameters](https://www.iana.org/assignments/ldap-parameters): registry OID LDAP controls, extensions và filter features.
-- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): DirContextProcessor, controls và paging.
-- [Spring LDAP — ControlExchangeDirContextProcessor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/ControlExchangeDirContextProcessor.html): lifecycle request/response control.
+- [RFC 4511 — LDAPv3 Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): LDAP messages, request/response controls, criticality, and SearchRequest.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): Root DSE, subschema, matchingRules, and matchingRuleUse.
+- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html): standard equality, ordering, substring, and extensible matching rules.
+- [RFC 2696 — Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696.html): paging cookies and client/server interaction.
+- [RFC 2891 — Server Side Sorting](https://www.rfc-editor.org/rfc/rfc2891.html): sort request/response controls and paging interaction.
+- [RFC 4528 — Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): conditional operations via assertion filters.
+- [RFC 4527 — Read Entry Controls](https://www.rfc-editor.org/rfc/rfc4527.html): Pre-Read and Post-Read.
+- [RFC 3296 — Named Subordinate References in LDAP Directories](https://www.rfc-editor.org/rfc/rfc3296.html): ManageDsaIT control and referral entries.
+- [IANA LDAP Parameters](https://www.iana.org/assignments/ldap-parameters): registry of LDAP control, extension, and filter feature OIDs.
+- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): DirContextProcessor, controls, and paging.
+- [Spring LDAP — ControlExchangeDirContextProcessor API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/ControlExchangeDirContextProcessor.html): request/response control lifecycle.
 - [Spring LDAP — SortControlExchange API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/SortControlExchange.html): server-side sort exchange.
-- [OpenLDAP 2.6 Administrator's Guide](https://www.openldap.org/doc/admin26/guide.html): schema matching rules và control theo backend.
-- [Microsoft — LDAP Matching Rules (extensibleMatch)](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/4e638665-f466-4597-93c4-12f2ebfabab5): OID matching rules riêng của AD và version support.
-- [Microsoft — Search Filters](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/0bb88bda-ed8d-4af7-9f7b-813291772990): giới hạn extensibleMatch, dnAttributes và approxMatch của AD.
-- [Microsoft — LDAP_MATCHING_RULE_DN_WITH_DATA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e5bfc285-05b9-494e-a123-c5c4341c450e): so khớp giá trị Object(DN-String) và Object(DN-Binary).
-- [Microsoft — SD Flags Control](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/932a7a8d-8c93-4448-8093-c79b7d9ba499): các phần security descriptor và giá trị mặc định.
-- [Microsoft — LDAP Extended Controls](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3c5e87db-4728-4f29-b164-01dd7d7391ea): danh sách control AD và OID.
-- [Microsoft — LDAP_SERVER_DIRSYNC_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/2213a7f2-0a36-483c-b2a4-8574d53aa1e3): incremental synchronization và cookie.
-- [Microsoft — LDAP_SERVER_SHOW_DELETED_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/4b8f2a0e-9ea6-4be3-b639-4b019948c568): truy vấn tombstone và deleted object.
+- [OpenLDAP 2.6 Administrator's Guide](https://www.openldap.org/doc/admin26/guide.html): schema matching rules and per-backend controls.
+- [Microsoft — LDAP Matching Rules (extensibleMatch)](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/4e638665-f466-4597-93c4-12f2ebfabab5): AD-specific matching rule OIDs and version support.
+- [Microsoft — Search Filters](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/0bb88bda-ed8d-4af7-9f7b-813291772990): AD `extensibleMatch`, `dnAttributes`, and `approxMatch` limitations.
+- [Microsoft — LDAP_MATCHING_RULE_DN_WITH_DATA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e5bfc285-05b9-494e-a123-c5c4341c450e): matching Object(DN-String) and Object(DN-Binary) values.
+- [Microsoft — SD Flags Control](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/932a7a8d-8c93-4448-8093-c79b7d9ba499): security descriptor parts and default values.
+- [Microsoft — LDAP Extended Controls](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3c5e87db-4728-4f29-b164-01dd7d7391ea): list of AD controls and OIDs.
+- [Microsoft — LDAP_SERVER_DIRSYNC_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/2213a7f2-0a36-483c-b2a4-8574d53aa1e3): incremental synchronization and cookies.
+- [Microsoft — LDAP_SERVER_SHOW_DELETED_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/4b8f2a0e-9ea6-4be3-b639-4b019948c568): querying tombstones and deleted objects.

@@ -1,43 +1,43 @@
-# Chọn index hoặc tối ưu câu truy vấn tại đúng mô-đun lưu trữ
+# Choosing Indexes or Optimizing Queries in the Right Storage Module
 
-Một phương thức repository có tên đúng, kiểu trả về hợp lệ và kết quả chính xác vẫn có thể chậm. Nó có thể sinh truy vấn phải quét nhiều bản ghi, sort một tập lớn, tải dữ liệu không cần thiết hoặc thực hiện quá nhiều lượt truy cập kho dữ liệu.
+A repository method with a valid name, valid return type, and accurate results can still be slow. It may generate a query that scans too many records, sorts a large dataset, loads unneeded data, or performs too many round trips to the datastore.
 
-Trong chương **Hiệu năng** của module **SPRING_DATA_COMMONS**, bài học này trình bày cách đưa vấn đề hiệu năng từ abstraction repository xuống đúng module và hệ lưu trữ chịu trách nhiệm thực thi. Repository, derived query, QBE, phân trang, sắp xếp, projection và auditing giúp tổ chức mã nguồn; việc chọn index và kế hoạch truy vấn còn phụ thuộc store, mapping, driver, dữ liệu và workload thực tế.
+In the **Performance** chapter of the **SPRING_DATA_COMMONS** module, this lesson shows how to take a performance problem from the repository abstraction down to the specific module and storage system responsible for executing it. Repositories, derived queries, QBE, pagination, sorting, projections, and auditing help organize code; choosing indexes and query plans still depends on the store, mapping, driver, data, and actual workload.
 
-## 1. Xác định trách nhiệm của từng tầng
+## 1. Identify Each Layer's Responsibility
 
-Không có một loại “index Spring Data Commons” áp dụng giống nhau cho mọi database.
+There is no single kind of "Spring Data Commons index" that applies uniformly to every database.
 
 ```text
-Yêu cầu nghiệp vụ và hợp đồng API
+Business requirements and API contract
                  |
                  v
 Repository, Pageable, Sort, Example, projection
                  |
                  v
-Store module: JPA, MongoDB, JDBC, R2DBC hoặc module khác
+Store module: JPA, MongoDB, JDBC, R2DBC, or other module
                  |
                  v
-SQL, document query, pipeline hoặc ngôn ngữ truy vấn của store
+SQL, document query, pipeline, or store query language
                  |
                  v
-Optimizer, index, partition, cache và tài nguyên của hệ lưu trữ
+Storage engine's optimizer, indexes, partitions, caches, and resources
 ```
 
-| Tầng | Quyết định thường thuộc tầng đó |
+| Layer | Decisions Typically Owned by That Layer |
 | --- | --- |
-| API và dịch vụ | Điều kiện, phạm vi tenant, dữ liệu trả về, giới hạn kết quả và tính nhất quán |
-| Abstraction Commons | Hình thức hợp đồng repository, phân trang, sắp xếp và các interface dùng chung |
-| Store module | Cách dịch phương thức và mapping thành truy vấn, khả năng projection, custom query và hint |
-| Hệ lưu trữ | Cấu trúc index, kế hoạch scan, join, sort, thống kê và chi phí thực thi |
+| API and services | Predicates, tenant scope, returned data, result bounds, and consistency |
+| Commons abstractions | Repository contract shape, pagination, sorting, and shared interfaces |
+| Store module | Translating methods and mappings into queries, projection support, custom queries, and hints |
+| Storage system | Index structure, scan/join/sort plans, statistics, and execution cost |
 
-Khi chọn giải pháp, phải tìm đúng tầng đang tạo chi phí. Đổi một entity sang DTO không tự sửa index; thêm index không tự loại bỏ hàng trăm lời gọi repository phát sinh trong một vòng lặp.
+When choosing a solution, locate the exact layer creating the cost. Switching an entity to a DTO does not fix indexes by itself; adding an index does not automatically eliminate hundreds of repository calls made inside a loop.
 
-## 2. Bắt đầu từ một workload cụ thể
+## 2. Start from a Concrete Workload
 
-Giả sử màn hình cần xem đơn hàng đã thanh toán của một tenant, mới nhất trước, trong một khoảng thời gian gần đây. Mỗi lần trả khoảng 50 dòng gồm ID, thời gian tạo và tổng tiền.
+Suppose a screen needs to view paid orders for a single tenant, newest first, within a recent time window. Each fetch returns roughly 50 rows containing ID, creation timestamp, and total amount.
 
-Một hợp đồng repository minh họa:
+An illustrative repository contract:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -64,9 +64,9 @@ public interface SalesOrderRepository
 }
 ```
 
-Các kiểu domain `SalesOrder` và `OrderStatus` do ứng dụng định nghĩa. Ví dụ giả định module lưu trữ được chọn hỗ trợ cách thực thi và projection tương ứng; không coi mọi store có repository đều thực hiện được nguyên xi chữ ký này.
+The domain types `SalesOrder` and `OrderStatus` are defined by the application. The example assumes the chosen storage module supports the corresponding execution and projection; do not assume every store with repositories can execute this exact signature verbatim.
 
-Cách gọi với thứ tự ổn định:
+Invocation with deterministic ordering:
 
 ```java
 Pageable first = PageRequest.of(0, 50, Sort.by(
@@ -78,49 +78,49 @@ Slice<SalesOrderRepository.OrderSummary> result = orders
                 42L, OrderStatus.PAID, since, first);
 ```
 
-Đoạn gọi dùng `PageRequest` và `Sort` từ `org.springframework.data.domain`. ID là khóa phân xử khi nhiều đơn có cùng thời gian tạo.
+The call uses `PageRequest` and `Sort` from `org.springframework.data.domain`. `id` acts as a tie-breaker when multiple orders share the same creation timestamp.
 
-### 2.1. Thông tin cần biết trước khi thiết kế index
+### 2.1. Information Needed Before Designing an Index
 
-Không chỉ biết bảng có những cột nào. Cần biết:
+Do not look only at what columns a table has. You need to know:
 
-- Truy vấn xuất hiện bao nhiêu lần và trên tenant lớn hay nhỏ.
-- Tỷ lệ trạng thái PAID trong từng nhóm dữ liệu.
-- Khoảng thời gian thường dùng và số dòng thực sự khớp.
-- Có luôn lọc status không, hay giao diện còn cho chọn mọi trạng thái.
-- Có cần tổng số kết quả, nhảy tới trang sâu hoặc đọc tuần tự không.
-- Tốc độ ghi, cập nhật status và dung lượng lưu trữ cho index.
+- How often the query runs, and on large or small tenants.
+- The proportion of `PAID` status within each data slice.
+- Typical time ranges and how many rows actually match.
+- Whether `status` is always filtered, or if the UI also lets users select all statuses.
+- Whether total result counts, deep page jumps, or sequential reads are required.
+- Write rate, status updates, and storage budget for indexes.
 
-Một index phục vụ tốt mẫu truy vấn này chưa chắc phù hợp cho báo cáo toàn bộ tenant, tìm theo email hoặc tổng hợp dữ liệu của cả năm.
+An index serving this query pattern well may not suit a tenant-wide report, email search, or full-year aggregation.
 
-## 3. Quan sát truy vấn thật trước khi quyết định
+## 3. Inspect the Actual Query Before Deciding
 
-Tên phương thức repository mô tả ý định, nhưng chưa cho biết đầy đủ:
+A repository method name states intent, yet does not reveal everything:
 
-- Tên cột hoặc field sau mapping.
-- Cách enum, thời gian và tham số được biểu diễn.
-- Join phát sinh từ đường dẫn thuộc tính.
-- Những trường được chọn do entity hoặc projection.
-- Count query do `Page` yêu cầu.
-- Query phụ khi truy cập quan hệ hoặc serialize kết quả.
+- Column or field names after mapping.
+- How enums, timestamps, and parameters are represented.
+- Joins generated from property paths.
+- Fields selected by the entity or projection.
+- Count queries required by `Page`.
+- Auxiliary queries when accessing relationships or serializing results.
 
-Với JPA, cần xem SQL và kiểu tham số thực tế, không dừng ở JPQL hoặc tên derived query. Với MongoDB, xem filter, sort, projection và pipeline được gửi đi. Với JDBC hoặc R2DBC, xem SQL mà thành phần thực thi dùng, gồm cả phần custom query.
+With JPA, inspect the actual SQL and parameter types, not just JPQL or derived query names. With MongoDB, inspect the filter, sort, projection, and pipeline sent. With JDBC or R2DBC, inspect the SQL used by the executing component, including custom queries.
 
-### 3.1. Đừng nhầm thời gian API với thời gian ở database
+### 3.1. Do Not Confuse API Latency with Database Time
 
-Độ trễ người dùng nhìn thấy có thể bao gồm chờ connection pool, thực thi nhiều query, truyền dữ liệu, mapping, CPU ứng dụng và serialization.
+Latency seen by the user can include connection pool waits, executing multiple queries, data transfer, mapping, application CPU, and serialization.
 
-Nếu database thực thi nhanh nhưng ứng dụng chờ pool hoặc tải thêm dữ liệu từng dòng, việc tạo thêm index có thể không làm độ trễ tổng giảm đáng kể. Cần liên kết quan sát từ request đến các lượt truy cập dữ liệu liên quan.
+If the database executes quickly while the application waits on the pool or loads extra data row by row, adding more indexes may not noticeably reduce total latency. Correlate observations from the request down to its associated data accesses.
 
-### 3.2. Dữ liệu và tham số phải có tính đại diện
+### 3.2. Data and Parameters Must Be Representative
 
-Một truy vấn chạy nhanh trên vài trăm dòng không dự báo được hành vi trên hàng triệu dòng. Một tenant chiếm phần lớn dữ liệu cũng có thể có kế hoạch phù hợp khác với tenant nhỏ.
+A query that runs fast on a few hundred rows does not predict behavior on millions of rows. A tenant holding most of the data may also get a different optimal plan than a small tenant.
 
-Đo nhiều nhóm tham số có ý nghĩa, kể cả trường hợp trả rỗng, trả ít và trả nhiều. Khi ứng dụng dùng prepared statement, kế hoạch với tham số thực tế còn cần được đối chiếu với cách database chọn và tái sử dụng plan.
+Measure multiple meaningful parameter sets, including empty, small, and large result sets. When the application uses prepared statements, plans for actual parameters must also be checked against how the database picks and reuses plans.
 
-## 4. Ví dụ PostgreSQL: chọn index từ điều kiện và thứ tự
+## 4. PostgreSQL Example: Choosing an Index from Predicates and Ordering
 
-Phần này chỉ áp dụng cho ví dụ cơ sở dữ liệu quan hệ PostgreSQL. Giả định mapping SQL:
+This section applies strictly to the PostgreSQL relational database example. Assume the SQL mapping:
 
 ```text
 sales_order
@@ -131,9 +131,9 @@ sales_order
     total_amount
 ```
 
-`status` được lưu theo chuỗi của ví dụ, `created_at` có kiểu thời gian phù hợp tham số ứng dụng, và các trường dùng cho thứ tự không null trong hợp đồng này.
+`status` is stored as a string in this example, `created_at` has a timestamp type matching application parameters, and the fields used for ordering are non-null under this contract.
 
-Một dạng truy vấn nội dung có thể quan sát:
+An observable content query shape:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -145,43 +145,43 @@ ORDER BY created_at DESC, id DESC
 LIMIT 51;
 ```
 
-Giới hạn 51 minh họa kỹ thuật lấy dư một dòng để xác định còn dữ liệu cho một Slice kích thước 50. Câu lệnh chính xác, tham số và cách giới hạn vẫn phải kiểm tra trên implementation đang dùng.
+The limit of 51 illustrates fetching one extra row to determine whether more data exists for a `Slice` of size 50. Exact SQL syntax, parameters, and limiting strategy still must be checked on the implementation in use.
 
-### 4.1. Một index ứng viên cho mẫu truy vấn này
+### 4.1. A Candidate Index for This Query Pattern
 
 ```sql
 CREATE INDEX sales_order_tenant_status_time_id_idx
 ON sales_order (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Lý do xem xét:
+Reasons to evaluate it:
 
-1. tenant và status là các điều kiện bằng trong mẫu truy vấn đã chọn.
-2. `created_at` tham gia khoảng thời gian và là khóa sort chính.
-3. `id` tiếp tục thứ tự khi thời gian tạo bằng nhau.
-4. Sau khi giới hạn phạm vi phù hợp, engine có cơ hội đọc theo thứ tự cần thiết và dừng theo limit.
+1. `tenant_id` and `status` are equality predicates in the chosen query pattern.
+2. `created_at` participates in the time range and is the primary sort key.
+3. `id` continues the ordering when creation timestamps tie.
+4. After narrowing the appropriate range, the engine has an opportunity to read in the needed order and stop at the limit.
 
-Đây là ứng viên để kiểm chứng, không phải index mặc định cho mọi bảng đơn hàng. Phải đối chiếu index hiện có, phân bố dữ liệu và các truy vấn khác trước khi chấp nhận chi phí thêm index.
+This is a candidate to verify, not a default index for every orders table. Check existing indexes, data distribution, and other queries before accepting the cost of adding an index.
 
-Đối với B-tree nhiều cột, điều kiện trên các cột đầu có ảnh hưởng lớn tới phần index cần duyệt. Các chiến lược optimizer, kể cả skip scan khi phù hợp, còn phụ thuộc phiên bản và dữ liệu. Không biến nguyên tắc thứ tự cột thành kết luận tuyệt đối rằng mọi truy vấn thiếu cột đầu đều không thể dùng index. Xem [multicolumn index của PostgreSQL](https://www.postgresql.org/docs/current/indexes-multicolumn.html).
+For multi-column B-trees, predicates on leading columns strongly influence how much of the index must be traversed. Optimizer strategies, including skip scans where applicable, also depend on version and data. Do not turn column-order guidelines into an absolute rule that every query missing a leading column can never use an index. See [PostgreSQL multicolumn indexes](https://www.postgresql.org/docs/current/indexes-multicolumn.html).
 
-### 4.2. Khi một bộ lọc biến mất, mẫu truy vấn đã đổi
+### 4.2. When One Filter Disappears, the Query Pattern Has Changed
 
-Nếu bỏ điều kiện status và vẫn cần tất cả đơn của tenant theo thời gian, index trên có thứ tự status nằm trước created_at. Không được mặc định nó còn cung cấp cùng đường đọc thuận lợi như trường hợp status cố định.
+If the `status` predicate is dropped while still needing all orders for a tenant by time, the index above places `status` ahead of `created_at`. You cannot assume it still provides the same favorable read path as when `status` is fixed.
 
-Cần xem plan của biến thể đó và cân nhắc tần suất sử dụng. Có thể phải chọn một index khác hoặc điều chỉnh thiết kế truy vấn; không thêm một index cho mọi tổ hợp tùy chọn một cách tự động.
+Inspect the plan for that variant and weigh usage frequency. You may need a different index or query design adjustment; do not automatically add an index for every optional filter combination.
 
-### 4.3. Covering hoặc index-only không phải bảo đảm chỉ từ projection
+### 4.3. Covering or Index-Only Scans Are Not Guaranteed by Projections Alone
 
-Nếu query chỉ lấy các trường nằm trong index, có thể có cơ hội giảm truy cập dữ liệu ngoài index theo khả năng engine. PostgreSQL có cơ chế cột INCLUDE để phục vụ một số nhu cầu dữ liệu đọc.
+If a query only fetches fields contained in an index, there may be an opportunity to reduce heap/table fetches depending on engine capabilities. PostgreSQL provides `INCLUDE` columns to serve some read-data needs.
 
-Nhưng thêm mọi cột projection vào index không phải tối ưu miễn phí: index rộng hơn, ghi tốn hơn và có thể chiếm nhiều cache. Index-only scan còn phụ thuộc điều kiện thực thi của PostgreSQL, không chỉ danh sách cột Java.
+Yet adding every projection column to an index is not a free optimization: wider indexes cost more on writes and can occupy more cache. Index-only scans also depend on PostgreSQL execution conditions, not merely the Java column list.
 
-Trước khi mở rộng index, phải xác nhận phần chi phí cần giảm thực sự nằm ở lượt đọc dữ liệu còn lại và lợi ích đủ lớn so với workload ghi.
+Before widening an index, confirm that the cost you need to cut truly lies in remaining table-page reads and that the gain outweighs write workload impact.
 
-## 5. Đọc execution plan thay vì chỉ nhìn thấy tên index
+## 5. Read the Execution Plan Instead of Only Seeing an Index Name
 
-Ví dụ công cụ phân tích trong PostgreSQL:
+Example analysis tool in PostgreSQL:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -194,89 +194,89 @@ ORDER BY created_at DESC, id DESC
 LIMIT 51;
 ```
 
-`EXPLAIN` cho biết kế hoạch; khi có `ANALYZE`, truy vấn được thực thi để thu thập số liệu thực tế. Ví dụ dùng SELECT trên môi trường đo phù hợp. Các chỉ số và cách đọc được giải thích trong [Using EXPLAIN của PostgreSQL](https://www.postgresql.org/docs/current/using-explain.html).
+`EXPLAIN` shows the plan; with `ANALYZE`, the query executes to collect actual runtime metrics. The example runs a `SELECT` in an appropriate measurement environment. Metrics and how to read them are explained in [PostgreSQL Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html).
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-| Quan sát | Câu hỏi phân tích |
+| Observation | Analytical Question |
 | --- | --- |
-| Scan và điều kiện index | Engine giới hạn phạm vi từ đâu hay đọc rộng rồi mới lọc? |
-| Rows thực tế và ước lượng | Optimizer có ước lượng sai lớn do thống kê hoặc phân bố dữ liệu không? |
-| Rows bị loại bởi filter | Có đọc nhiều dữ liệu không cần thiết không? |
-| Sort và tài nguyên sort | Có sort riêng, dữ liệu lớn hoặc tràn ra lưu trữ tạm không? |
-| Join và số vòng lặp | Có khuếch đại số dòng hoặc thao tác lặp tốn kém không? |
-| Buffers và thời gian | Chi phí nghiêng về đọc, cache hay xử lý khác? |
-| Limit | Engine có dừng sớm được hay vẫn làm nhiều việc trước khi trả vài dòng? |
+| Scan and index conditions | Where does the engine narrow the range, or does it read broadly and filter afterward? |
+| Actual vs. estimated rows | Did the optimizer misestimate badly due to stale statistics or data skew? |
+| Rows removed by filter | Is a large amount of unneeded data being read? |
+| Sort and sort resources | Is there an explicit sort, large intermediate dataset, or spill to temporary disk? |
+| Joins and loop counts | Is there row multiplication or expensive repeated lookups? |
+| Buffers and timing | Does cost skew toward disk reads, cache hits, or other processing? |
+| Limit | Can the engine stop early, or does it still do heavy work before returning a few rows? |
 
-### 5.1. Index được dùng vẫn có thể chậm
+### 5.1. An Index That Is Used Can Still Be Slow
 
-Một index scan có thể phải duyệt rất nhiều entry rồi loại gần hết. Một nested loop có thể lặp một phép tìm nhỏ hàng trăm nghìn lần. Việc tên index xuất hiện trong plan không tự chứng minh query đã tối ưu.
+An index scan can still traverse huge numbers of entries and discard nearly all of them. A nested loop can repeat a small lookup hundreds of thousands of times. Seeing an index name in the plan does not by itself prove the query is optimal.
 
-Ngược lại, sequential scan có thể là lựa chọn hợp lý khi bảng nhỏ hoặc query cần phần lớn dữ liệu. Không ép engine dùng index chỉ để plan trông giống kỳ vọng.
+Conversely, a sequential scan can be the reasonable choice when a table is small or a query needs most of the rows. Do not force the engine to use an index just so the plan looks as expected.
 
-### 5.2. Cost không phải thời gian request tính bằng mili giây
+### 5.2. Plan Cost Is Not Request Time in Milliseconds
 
-Cost trong plan là thước đo nội bộ của optimizer. Số liệu thực thi cũng không bao gồm toàn bộ chi phí ứng dụng và mạng theo cùng cách một phép đo API nhìn thấy.
+Cost in a plan is an internal optimizer metric. Execution statistics also omit full application and network costs in the way an API timer sees them.
 
-So sánh các plan và số liệu trong cùng điều kiện, đồng thời quan sát end-to-end nếu mục tiêu là cải thiện thời gian đáp ứng người dùng.
+Compare plans and metrics under identical conditions, while also observing end-to-end latency if the goal is improving user response time.
 
-## 6. Khi nên sửa câu truy vấn thay vì thêm index
+## 6. When to Fix the Query Instead of Adding an Index
 
-### 6.1. Tránh bọc cột trong phép biến đổi không phù hợp index hiện có
+### 6.1. Avoid Wrapping Columns in Expressions Incompatible with Existing Indexes
 
-Ví dụ tìm một ngày theo cách:
+For example, searching for a day via:
 
 ```sql
 WHERE DATE(created_at) = :day
 ```
 
-có thể cần xử lý khác với một range trực tiếp trên cột. Nếu nghiệp vụ là khoảng thời gian của một ngày đã được xác định đúng theo múi giờ, có thể biểu diễn:
+may require different handling than a direct range on the column. If the business rule is the time span of a day properly resolved in a time zone, it can be expressed as:
 
 ```sql
 WHERE created_at >= :start_inclusive
   AND created_at < :end_exclusive
 ```
 
-Cách viết này giúp làm rõ hai cận và có thể thuận lợi cho index thời gian thông thường. Nó chỉ là thay thế đúng khi việc tính cận giữ nguyên ngữ nghĩa ngày và múi giờ; không lấy 24 giờ cố định để thay mọi khái niệm ngày địa phương.
+This form makes both bounds explicit and can align well with a standard timestamp index. It is a valid replacement only when bound calculation preserves date and time-zone semantics; do not replace every local calendar day concept with a fixed 24-hour span.
 
-Nếu workload thật sự cần biểu thức trên cột, có thể đánh giá index biểu thức theo engine. Phải khớp đúng phép biến đổi và kiểu dữ liệu.
+If the workload genuinely requires an expression on the column, evaluate an expression index according to the engine. It must match the exact transformation and data types.
 
-### 6.2. IgnoreCase phải đối chiếu SQL thật
+### 6.2. `IgnoreCase` Must Be Checked Against Actual SQL
 
-Một phương thức như `findByEmailIgnoreCase` có thể được module dịch thành biểu thức chuẩn hóa case. Nếu SQL dùng `upper(email)`, một index được tạo trên `lower(email)` không tự tương đương cho optimizer chỉ vì người viết cùng nghĩ là “không phân biệt hoa thường”.
+A method like `findByEmailIgnoreCase` may be translated by the module into a case-normalizing expression. If the SQL uses `upper(email)`, an index created on `lower(email)` is not automatically equivalent to the optimizer just because the author thinks of both as "case-insensitive."
 
-Cần xem hàm, collation, kiểu so sánh và cách chuẩn hóa dữ liệu. Chính sách Unicode hoặc bỏ dấu cũng không tự phát sinh từ tên IgnoreCase.
+Inspect the function, collation, comparison semantics, and data normalization strategy. Unicode rules or accent folding do not automatically materialize from the `IgnoreCase` name either.
 
-### 6.3. Contains không mặc định phù hợp B-tree thông thường
+### 6.3. `Contains` Does Not Default to Suitability for Standard B-Trees
 
-Tìm chuỗi nằm ở giữa, chẳng hạn một dạng LIKE có ký tự đại diện ở đầu, có đặc tính khác tìm theo giá trị chính xác hoặc prefix. Không tự chọn một B-tree đơn giản rồi kỳ vọng mọi kiểu tìm kiếm chuỗi được giải quyết.
+Substring matching, such as a `LIKE` pattern with a leading wildcard, behaves differently from exact-match or prefix lookups. Do not pick a plain B-tree and expect every kind of string search to be solved.
 
-Nếu nghiệp vụ cần tìm văn bản hoặc mẫu chuỗi phức tạp, đánh giá khả năng tìm kiếm và loại index chuyên biệt của store. Thay đổi cơ chế tìm kiếm phải giữ đúng quy tắc case, dấu, token và ký tự đặc biệt mà ứng dụng yêu cầu.
+If the business requires full-text search or complex string patterns, evaluate the store's search capabilities and specialized index types. Changing the search mechanism must preserve the case, accent, tokenization, and special-character rules required by the application.
 
-### 6.4. Offset sâu có thể là chi phí còn lại
+### 6.4. Deep Offsets Can Be the Remaining Cost
 
-Một trang rất sâu có thể yêu cầu engine duyệt hoặc bỏ qua nhiều bản ghi trước khi trả vài dòng, dù có index. Nếu giao diện chấp nhận đọc tiếp theo cursor, có thể xem xét keyset pagination.
+A very deep page can force the engine to traverse or skip many records before returning a few rows, even with an index. If the UI accepts cursor-based continuation, keyset pagination can be evaluated.
 
-Ví dụ PostgreSQL cho thứ tự cả hai khóa đều giảm dần:
+PostgreSQL example when both sort keys are descending:
 
 ```sql
 AND (created_at, id) < (:last_created_at, :last_id)
 ORDER BY created_at DESC, id DESC
 ```
 
-Điều kiện này phải được ghép cùng phạm vi tenant, status và các filter ban đầu. Nó giả định các khóa không null, kiểu dữ liệu phù hợp và cursor lấy từ đúng thứ tự đã định. Không đổi phân trang mà bỏ mất hợp đồng lọc hoặc mặc định mọi dataset biến động đều được đọc đúng một lần.
+This condition must be combined with the tenant scope, `status`, and initial filters. It assumes non-null keys, compatible data types, and a cursor derived from the exact defined ordering. Do not switch pagination while dropping filter contracts or assuming a mutating dataset is read strictly once.
 
-### 6.5. Loại bỏ những lượt truy vấn không cần thiết
+### 6.5. Eliminate Unnecessary Query Round Trips
 
-Nếu một endpoint chạy một query danh sách rồi thêm một query cho mỗi dòng, tổng chi phí có thể nằm ở số lượt truy cập, không chỉ index của query đầu.
+If an endpoint runs one list query and then one query per row, the total cost may sit in round-trip count rather than the first query's index.
 
-Cần xem lại fetch plan, projection, phép tổng hợp hoặc custom query phù hợp module. Tương tự, nếu API chỉ cần biết còn trang sau, một count tổng đắt có thể không cần thiết; chọn Slice hay kiểu kết quả khác chỉ khi hợp đồng API cho phép.
+Review fetch plans, projections, aggregations, or custom queries appropriate for the module. Likewise, if the API only needs to know whether a next page exists, an expensive total count may be unnecessary; pick `Slice` or another return type only when the API contract permits.
 
-## 7. Ví dụ MongoDB: compound index theo filter và sort của document
+## 7. MongoDB Example: Compound Indexes Aligned with Document Filters and Sorts
 
-Không mang nguyên câu lệnh CREATE INDEX của PostgreSQL sang MongoDB. Giả định document có field `tenantId`, `status`, `createdAt`, `totalAmount` và `_id`.
+Do not carry PostgreSQL `CREATE INDEX` syntax directly over to MongoDB. Assume documents contain `tenantId`, `status`, `createdAt`, `totalAmount`, and `_id`.
 
-Một truy vấn mong muốn trong mongosh:
+An intended query in `mongosh`:
 
 ```javascript
 db.orders.find(
@@ -289,9 +289,9 @@ db.orders.find(
 ).sort({ createdAt: -1, _id: -1 }).limit(51);
 ```
 
-Các kiểu giá trị BSON phải khớp dữ liệu và mapping thực tế. Ví dụ shell minh họa ý tưởng; cần quan sát query được driver của ứng dụng gửi đi, kể cả kiểu số và thời gian.
+BSON value types must match actual data and mapping. The shell example illustrates the idea; inspect the query actually sent by the application driver, including numeric and date types.
 
-Một index ứng viên:
+A candidate index:
 
 ```javascript
 db.orders.createIndex(
@@ -300,15 +300,15 @@ db.orders.createIndex(
 );
 ```
 
-Ở đây, hai điều kiện bằng tạo phạm vi trước phần thứ tự thời gian và ID. Đây vẫn là lựa chọn cho mẫu query đã xác định, không phải cách xếp field tối ưu cho mọi nhu cầu.
+Here, the two equality predicates narrow the range ahead of the timestamp and ID ordering. This remains a choice for the defined query pattern, not the optimal field ordering for every need.
 
-### 7.1. ESR là hướng dẫn theo workload, không phải câu thần chú
+### 7.1. ESR Is a Workload Guideline, Not a Magic Formula
 
-MongoDB mô tả hướng Equality, Sort, Range cho compound index. Nếu ưu tiên tránh sort trong bộ nhớ, việc đặt phần sort trước phần range có thể phù hợp; nếu range rất chọn lọc, cần cân nhắc lựa chọn khác. Xem [ESR guideline của MongoDB](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/).
+MongoDB describes the Equality, Sort, Range guideline for compound indexes. If avoiding in-memory sorts is the priority, placing sort fields ahead of range fields may fit; if the range is highly selective, evaluate the alternative trade-off. See [MongoDB's ESR guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/).
 
-Trong ví dụ trên, createdAt vừa là field range vừa là sort chính. Đối với một workload khác, chẳng hạn range trên tổng tiền nhưng sort theo thời gian, phải đánh giá lại sự đánh đổi đó thay vì sao chép nguyên index.
+In the example above, `createdAt` is both the range field and the primary sort key. For a different workload—such as a range on total amount while sorting by timestamp—re-evaluate that trade-off instead of copying the index verbatim.
 
-### 7.2. Quan sát explain trên query thật
+### 7.2. Inspect `explain` on the Real Query
 
 ```javascript
 db.orders.find(
@@ -323,102 +323,102 @@ db.orders.find(
  .explain("executionStats");
 ```
 
-Cần xem kế hoạch được chọn, số kết quả, số key và document được kiểm tra, cùng công việc sort hoặc các stage khác. Projection nhỏ không có nghĩa query đã được covered: nếu còn cần đọc field không có trong index, engine vẫn có thể phải đọc document.
+Inspect the winning plan, returned document count, keys and documents examined, plus sort or other stages. A small projection does not mean a query is covered: if reading any field outside the index is still required, the engine may still have to fetch documents.
 
-Tỷ lệ key hoặc document được xét so với kết quả giúp nhận diện mức công việc dư, nhưng không có một ngưỡng cố định đúng cho mọi truy vấn. Khi không có kết quả, cần đọc các số tuyệt đối và phạm vi được xét thay vì dùng một phép chia thiếu ý nghĩa.
+The ratio of keys or documents examined to results returned helps spot wasted work, though there is no fixed threshold valid for all queries. When zero results return, read absolute counts and examined bounds rather than doing a meaningless division.
 
-## 8. Khai báo index phải nằm trong cơ chế quản lý của store
+## 8. Index Declarations Must Live Inside the Store's Management Mechanism
 
-### 8.1. Với JPA và cơ sở dữ liệu quan hệ
+### 8.1. With JPA and Relational Databases
 
-Metadata như index trong mapping JPA có ý nghĩa trong cơ chế schema generation tương ứng. Nó không tự chứng minh rằng index đã được tạo trên database triển khai, nơi schema có thể được quản lý bằng migration riêng.
+Metadata like index annotations in JPA mappings is meaningful within the corresponding schema generation mechanism. It does not prove an index already exists on a deployed database, where schemas may be managed by separate migrations.
 
-Quy trình ứng dụng cần biết thay đổi schema được áp dụng bởi ai, ở môi trường nào và theo cách nào. Xác nhận index tồn tại trong catalog thực tế, không chỉ tồn tại dưới dạng annotation trong Java.
+The application workflow must track who applies schema changes, in which environments, and by what mechanism. Verify the index exists in the live database catalog, not merely as a Java annotation.
 
-### 8.2. Với Spring Data MongoDB
+### 8.2. With Spring Data MongoDB
 
-Spring Data MongoDB có các annotation và API quản lý index của chính module. Từ phiên bản 3.0, tự động tạo index cần được bật rõ ràng; chỉ có annotation trên document không có nghĩa mọi cấu hình đều tự tạo index khi chạy. Xem [quản lý index của Spring Data MongoDB](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping-index-management.html).
+Spring Data MongoDB has its own index annotations and management APIs. Since version 3.0, automatic index creation must be explicitly enabled; having annotations on a document class does not mean every configuration creates indexes automatically at runtime. See [Spring Data MongoDB index management](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping-index-management.html).
 
-Cũng phải xét vòng đời collection: một collection được tạo lại trong lúc ứng dụng chạy không tự được bảo đảm có đầy đủ index chỉ vì metadata Java vẫn còn.
+Also consider collection lifecycles: a collection recreated while the application is running is not guaranteed to regain all indexes merely because Java metadata still exists.
 
-Không đưa annotation MongoDB vào một entity JPA rồi kỳ vọng nó tạo index SQL, hoặc xem hai annotation có tên giống nhau là cùng một hợp đồng.
+Do not place MongoDB annotations on a JPA entity expecting SQL indexes, or treat two identically named annotations as the same contract.
 
-### 8.3. Với các store khác
+### 8.3. With Other Stores
 
-| Module hoặc hệ lưu trữ | Điều cần đánh giá ở đúng tài liệu và công cụ |
+| Module or Storage System | What to Evaluate in the Appropriate Docs and Tools |
 | --- | --- |
-| Spring Data JDBC hoặc R2DBC | SQL, schema và index của database quan hệ bên dưới |
-| Spring Data MongoDB | Filter, aggregation, compound index, collation và explain của MongoDB |
-| Elasticsearch | Query DSL, mapping, analyzer và cách field phục vụ tìm kiếm hoặc sort |
-| Cassandra | Partition key, clustering key và mô hình dữ liệu theo đường truy cập |
-| Redis | Thiết kế key, cấu trúc dữ liệu và cơ chế lập chỉ mục mà module sử dụng |
-| JPA | SQL provider thực sự sinh, mapping quan hệ và optimizer của database |
+| Spring Data JDBC or R2DBC | SQL, schemas, and indexes of the underlying relational database |
+| Spring Data MongoDB | MongoDB filters, aggregations, compound indexes, collations, and `explain` |
+| Elasticsearch | Query DSL, mappings, analyzers, and how fields serve search or sorting |
+| Cassandra | Partition keys, clustering keys, and access-path-driven data modeling |
+| Redis | Key design, data structures, and indexing mechanisms used by the module |
+| JPA | SQL actually generated by the provider, relationship mapping, and database optimizer |
 
-Bảng này chỉ định nơi cần tìm giải pháp, không khẳng định mọi module có cùng loại secondary index hoặc cùng cách tối ưu. Đặc biệt, thay API imperative bằng reactive không tự thay đổi đường truy cập dữ liệu tại server.
+This table points to where solutions live, without asserting every module shares the same secondary index types or optimization rules. In particular, swapping an imperative API for a reactive one does not automatically change the server-side data access path.
 
-## 9. Tính chi phí của index trên toàn bộ workload
+## 9. Account for Index Cost Across the Whole Workload
 
-Một index thêm vào có thể giảm chi phí đọc nhưng làm tăng:
+An added index can lower read cost while increasing:
 
-- Dung lượng lưu trữ và lượng dữ liệu cần nằm trong cache.
-- Công việc khi insert, update và delete.
-- Chi phí xây dựng, bảo trì và thay đổi schema.
-- Khả năng trùng lặp với index hiện có mà chưa tạo lợi ích tương ứng.
+- Storage size and the data volume competing for cache.
+- Work during inserts, updates, and deletes.
+- Build, maintenance, and schema-change overhead.
+- Risk of duplicating existing indexes without proportional benefit.
 
-Với ví dụ trạng thái đơn hàng thay đổi thường xuyên, cần tính cả chi phí cập nhật những index chứa status. Với một field Boolean, không kết luận “không bao giờ nên index” chỉ vì ít giá trị; vai trò của nó trong một compound hoặc partial index và phân bố workload mới là điều cần xem xét.
+In the example where order status changes frequently, factor in the cost of updating indexes containing `status`. For a boolean field, do not conclude "never index it" merely because it has few distinct values; its role inside a compound or partial index and workload distribution are what matter.
 
-Tương tự, không luôn đặt field “chọn lọc nhất” lên đầu rồi bỏ qua các mẫu equality, sort, range và các truy vấn dùng chung prefix.
+Likewise, do not always put the "most selective" field first while ignoring equality, sort, range patterns, and other queries sharing a prefix.
 
-### 9.1. Partial index và index chuyên biệt cần điều kiện sử dụng rõ
+### 9.1. Partial and Specialized Indexes Need Clear Usage Conditions
 
-Một số engine hỗ trợ index chỉ cho tập dữ liệu có điều kiện hoặc các loại index chuyên biệt. Chúng có thể phù hợp workload hẹp, nhưng query phải tương thích với điều kiện và khả năng planner nhận ra sự tương thích đó.
+Some engines support partial indexes over filtered subsets or specialized index types. They can fit narrow workloads well, provided queries align with the predicate and the planner can recognize that compatibility.
 
-Nếu ứng dụng truyền trạng thái bằng tham số và có cơ chế plan tái sử dụng, cần kiểm tra đúng đường thực thi đó. Không suy ra một kết quả explain với literal sẽ luôn đại diện cho mọi lần gọi prepared query.
+If the application passes status as a parameter and plan caching/reuse applies, verify that exact execution path. Do not assume an `explain` run with literals always represents every prepared-query invocation.
 
-### 9.2. Chỉ giữ index có giá trị được xác nhận
+### 9.2. Keep Only Indexes with Verified Value
 
-Đánh giá index mới cùng mức sử dụng của các index cũ. Một index có prefix tương tự không mặc định thay thế hoàn toàn index khác: còn khác sort, uniqueness, điều kiện, collation hoặc kích thước.
+Evaluate a new index alongside usage metrics of existing indexes. An index with a similar prefix does not automatically supersede another index: sorting, uniqueness, filter predicates, collations, or sizes may differ.
 
-Mọi quyết định bỏ index phải dựa trên tập truy vấn cần phục vụ và cách quản lý thay đổi của store, không chỉ dựa vào một endpoint vừa đo.
+Any decision to drop an index must account for the full set of queries it serves and the store's change-management process, not just one endpoint you recently measured.
 
-## 10. Một quy trình tối ưu có thể kiểm chứng
+## 10. A Verifiable Optimization Process
 
-1. Ghi rõ hợp đồng query: filter, tenant, sort, kiểu kết quả và giới hạn.
-2. Đo độ trễ và xác định phần chi phí đáng chú ý của đường đi request.
-3. Quan sát truy vấn, tham số và các lượt truy cập phát sinh.
-4. Dùng công cụ plan hoặc explain của đúng hệ lưu trữ với dữ liệu đại diện.
-5. Đưa ra một giả thuyết cụ thể: index, cấu trúc query, projection, fetch hoặc phân trang.
-6. Thử thay đổi có phạm vi rõ ràng trong môi trường đo phù hợp.
-7. Đo lại cả đọc lẫn ảnh hưởng lên ghi và tài nguyên.
-8. Kiểm tra kết quả nghiệp vụ không thay đổi ngoài phần API đã chủ động thiết kế lại.
+1. Document the query contract clearly: filters, tenant scope, sort, result type, and bounds.
+2. Measure latency and identify the notable cost components along the request path.
+3. Observe generated queries, parameters, and induced accesses.
+4. Run the appropriate storage engine's plan or `explain` tool on representative data.
+5. Form a concrete hypothesis: index, query structure, projection, fetch plan, or pagination.
+6. Test a tightly scoped change in an appropriate measurement environment.
+7. Re-measure both reads and impact on writes and resources.
+8. Verify business results are unchanged outside any intentionally redesigned API surface.
 
-Một bản ghi kết quả thử nghiệm nên giải thích được:
+An experiment record should be able to answer:
 
 ```text
-Mẫu truy vấn nào được tối ưu?
-Dữ liệu và nhóm tham số nào được dùng?
-Chi phí trước thay đổi nằm ở đâu?
-Điều gì đã thay đổi trong query hoặc kế hoạch thực thi?
-Số liệu quan sát có cải thiện theo mục tiêu không?
-Ảnh hưởng tới ghi, dung lượng và các query khác thế nào?
-Các giả định nào còn giới hạn kết luận?
+Which query pattern was optimized?
+Which dataset and parameter sets were used?
+Where did cost sit before the change?
+What changed in the query or execution plan?
+Did observed metrics improve against targets?
+What is the impact on writes, storage, and other queries?
+Which assumptions still limit the conclusions?
 ```
 
-Không dùng thời gian duy nhất của một lần chạy để kết luận. Cache, cạnh tranh và dữ liệu có thể làm chênh lệch đáng kể giữa các lần đo.
+Do not use a single run's timing to draw conclusions. Caching, contention, and data variations can cause substantial swings between runs.
 
-## 11. Giữ nguyên tính đúng đắn trong khi tối ưu
+## 11. Preserve Correctness While Optimizing
 
-| Thay đổi | Điều cần xác nhận lại |
+| Change | What Must Be Re-Verified |
 | --- | --- |
-| Thêm hoặc đổi compound index | Query thực tế và các biến thể còn được phục vụ phù hợp |
-| Đổi điều kiện ngày sang khoảng | Múi giờ và hai cận có cùng ngữ nghĩa |
-| Chuyển sang projection | Đủ trường cần dùng, đúng null và mapping |
-| Tối ưu join hoặc fetch | Không mất bản ghi hoặc tạo trùng entity ngoài hợp đồng |
-| Đổi Page thành Slice | API không còn hứa tổng số phần tử nếu không tính tổng |
-| Chuyển sang keyset | Cursor chứa đúng khóa, giữ filter và thứ tự ổn định |
-| Tối ưu case-insensitive search | Quy tắc case, collation và Unicode vẫn phù hợp |
-| Đưa truy vấn về custom repository | Giữ phạm vi dữ liệu, transaction và xử lý lỗi cần thiết |
+| Adding or modifying a compound index | Actual queries and variants remain appropriately served |
+| Changing a date condition to a range | Time zones and both bounds preserve identical semantics |
+| Switching to a projection | All required fields, nulls, and mappings are intact |
+| Optimizing joins or fetches | No missing records or unexpected duplicate entities outside contract |
+| Changing `Page` to `Slice` | API no longer promises total element count unless computed separately |
+| Moving to keyset | Cursor holds the right keys; filters and ordering remain deterministic |
+| Optimizing case-insensitive search | Case, collation, and Unicode rules still hold |
+| Moving a query to a custom repository | Required data scoping, transactions, and error handling remain intact |
 
-Một kế hoạch nhanh hơn vì bỏ mất tenant hoặc thay inner join làm loại bản ghi không có quan hệ không phải tối ưu đúng cho cùng yêu cầu. Hiệu năng phải đi cùng ngữ nghĩa kết quả được xác định trước.
+A plan that is faster because it drops tenant isolation or turns a join into an inner join that excludes records without relationships is not a valid optimization for the same requirement. Performance must remain paired with predefined result semantics.
 
-Chọn index hoặc sửa câu truy vấn là quyết định tại nơi dữ liệu được tổ chức và thực thi. Spring Data Commons giúp biểu đạt hợp đồng truy cập; để cải thiện hiệu năng, cần lần theo hợp đồng đó đến đúng store module, quan sát query và plan, rồi chấp nhận thay đổi dựa trên số liệu cùng tác động của toàn bộ workload.
+Choosing indexes or rewriting queries is a decision made where data is organized and executed. Spring Data Commons helps express the access contract; to improve performance, follow that contract down to the right store module, inspect the queries and plans, and accept changes based on measurements and whole-workload impact.

@@ -1,35 +1,35 @@
-# CompletionStage và AsyncResultSet tại lớp Java Driver trong Spring Data Cassandra
+# CompletionStage and AsyncResultSet at the Java Driver Layer in Spring Data Cassandra
 
-Trong **Spring Data Cassandra**, lớp repository và `CassandraTemplate` giúp ứng dụng ánh xạ entity, xây query và xử lý dữ liệu Cassandra. Khi cần điều khiển trực tiếp một luồng **truy cập bất đồng bộ (asynchronous access)**, lớp **Apache Cassandra Java Driver 4.x** cung cấp một mô hình cốt lõi: gọi `CqlSession.executeAsync(...)` để nhận **`CompletionStage<AsyncResultSet>`**, sau đó kết hợp các callback để đọc kết quả, chuyển trang và xử lý lỗi mà không chặn luồng chờ I/O.
+In **Spring Data Cassandra**, the repository layer and `CassandraTemplate` help applications map entities, build queries, and process Cassandra data. When you need direct control over an **asynchronous access** flow, **Apache Cassandra Java Driver 4.x** provides a core model: call `CqlSession.executeAsync(...)` to obtain a **`CompletionStage<AsyncResultSet>`**, then attach callbacks to read results, advance pages, and handle errors without blocking an I/O-waiting thread.
 
-Hai kiểu Java rất dễ bị hiểu nhầm:
+Two Java types are easily misunderstood:
 
-- **`CompletionStage<T>`** là mô tả một phép tính **có kết quả về sau**, cho phép nối các bước xử lý và truyền lỗi. Nó không phải chính kết quả truy vấn, không phải một `Thread` mới cho mỗi request và không có nghĩa toàn bộ pipeline đã hoàn tất khi method trả về.
-- **`AsyncResultSet`** là kết quả **của một lần phản hồi trang** trong API truy vấn bất đồng bộ. Nó cung cấp `currentPage()`, `hasMorePages()`, `fetchNextPage()`, `one()`, `wasApplied()` và metadata thực thi. Việc có một `AsyncResultSet` **không đồng nghĩa đã tải hết mọi hàng**.
+- **`CompletionStage<T>`** describes a computation **whose result arrives later**, letting you chain processing steps and propagate errors. It is not the query result itself, not a new `Thread` per request, and does not mean the entire pipeline has finished when the method returns.
+- **`AsyncResultSet`** is the result **of a single page response** in the asynchronous query API. It provides `currentPage()`, `hasMorePages()`, `fetchNextPage()`, `one()`, `wasApplied()`, and execution metadata. Having an `AsyncResultSet` **does not mean all rows have been loaded**.
 
-Bài học thuộc chương **Truy cập bất đồng bộ** của module `SPRING_DATA_CASSANDRA`: làm việc với Apache Cassandra qua entity mapping, repository, CassandraTemplate và CQL; thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng trong cơ sở dữ liệu phân tán. Mục tiêu là xây được DAO bất đồng bộ có hợp đồng rõ ràng, giới hạn tài nguyên, xử lý timeout/retry đúng và phân trang thực sự không blocking.
+This lesson belongs to the **Asynchronous Access** chapter of the `SPRING_DATA_CASSANDRA` module: working with Apache Cassandra via entity mapping, repositories, CassandraTemplate, and CQL; query-driven table design, partition keys, consistency, paging, and performance in a distributed database. The goal is to build an asynchronous DAO with clear contracts, resource bounds, proper timeout/retry handling, and genuinely non-blocking pagination.
 
-> **Nguyên tắc xuyên suốt:** `executeAsync` và `fetchNextPage` là các thao tác bất đồng bộ. **Không gọi `get()`, `join()` hoặc `session.execute()` ngay bên trong callback chạy trên driver I/O thread.** Chỉ xử lý dữ liệu nhẹ tại callback; chuyển công việc CPU/blocking nặng sang executor riêng. Với tập kết quả dài, luôn kiểm soát **page size, số trang và dung lượng dữ liệu tích lũy**.
+> **Guiding Principle:** `executeAsync` and `fetchNextPage` are asynchronous operations. **Never call `get()`, `join()`, or `session.execute()` directly inside a callback running on a driver I/O thread.** Only perform lightweight data processing in callbacks; offload heavy CPU/blocking work to a dedicated executor. For long result sets, always control **page size, page count, and accumulated data volume**.
 
-## 1. Phân biệt synchronous, asynchronous và reactive
+## 1. Distinguishing Synchronous, Asynchronous, and Reactive
 
-Cùng một câu CQL có thể được truy cập qua các phong cách API khác nhau:
+The same CQL statement can be accessed through different API styles:
 
-| Mô hình | API tiêu biểu | Kiểu kết quả | Cách chờ/tiếp tục |
+| Model | Representative API | Result Type | How Waiting/Continuation Works |
 |---|---|---|---|
-| Đồng bộ (sync) | `session.execute(statement)` | `ResultSet` | Caller chờ thực thi; việc duyệt có thể lấy trang kế tiếp |
-| Bất đồng bộ (async) | `session.executeAsync(statement)` | `CompletionStage<AsyncResultSet>` | Nối callback; trang sau cần gọi tường minh `fetchNextPage()` |
-| Reactive | `ReactiveCassandraOperations` hoặc reactive API của Driver | `Mono`/`Flux` hoặc reactive result | Publisher, subscription, backpressure theo cơ chế reactive |
-| Spring repository mapped | `CassandraRepository` | Entity/`List`/`Slice` tùy method | Không mặc nhiên là driver async chỉ vì tên method |
-| Spring template mapped | `CassandraTemplate` | Entity/collection hoặc kết quả mapped | Mapping và conversion do Spring đảm nhiệm |
+| Synchronous (sync) | `session.execute(statement)` | `ResultSet` | Caller waits for execution; iteration can automatically fetch subsequent pages |
+| Asynchronous (async) | `session.executeAsync(statement)` | `CompletionStage<AsyncResultSet>` | Chain callbacks; subsequent pages require explicitly calling `fetchNextPage()` |
+| Reactive | `ReactiveCassandraOperations` or Driver reactive API | `Mono`/`Flux` or reactive result | Publisher, subscription, backpressure per reactive mechanics |
+| Spring repository mapped | `CassandraRepository` | Entity/`List`/`Slice` depending on method | Not automatically driver async just because of a method name |
+| Spring template mapped | `CassandraTemplate` | Entity/collection or mapped result | Mapping and conversion handled by Spring |
 
-**Async và reactive không đồng nghĩa.** Một `CompletionStage` đại diện cho **một completion**; `Flux` có thể phát **nhiều item** theo demand. Chuyển từ stage thành publisher mà không hiểu số trang và lỗi có thể khiến ứng dụng chỉ xử lý trang đầu tiên hoặc buffer toàn bộ kết quả.
+**Async and reactive are not synonymous.** A `CompletionStage` represents **a single completion**; a `Flux` can emit **multiple items** on demand. Converting a stage into a publisher without understanding page counts and errors can cause an application to process only the first page or buffer the entire result set.
 
-Java Driver 4.x tách rõ `ResultSet` (sync) và `AsyncResultSet` (async), tránh việc vô tình kích hoạt fetch đồng bộ khi developer tưởng đang duyệt bất đồng bộ. Với Spring Boot, thường inject **một `CqlSession` được framework quản lý** để tái sử dụng; không mở session mới cho mỗi HTTP request.
+Java Driver 4.x separates `ResultSet` (sync) from `AsyncResultSet` (async), preventing accidental synchronous fetches when developers think they are iterating asynchronously. With Spring Boot, typically inject **a framework-managed `CqlSession`** for reuse; never open a new session per HTTP request.
 
-## 2. Luồng thực thi từ Spring service đến replica
+## 2. Execution Flow from Spring Service to Replicas
 
-Một request bất đồng bộ có thể được nhìn theo sơ đồ:
+An asynchronous request can be viewed in the following diagram:
 
 ```mermaid
 sequenceDiagram
@@ -38,35 +38,35 @@ sequenceDiagram
     participant C as Cassandra Coordinator
     participant R as Replica(s)
     S->>D: executeAsync(boundStatement)
-    D-->>S: CompletionStage<AsyncResultSet> (chưa hoàn tất)
-    D->>C: Gửi CQL request
-    C->>R: Đọc/ghi theo partition key và CL
-    R-->>C: Phản hồi
-    C-->>D: Trang đầu hoặc acknowledgment
-    D-->>S: Stage hoàn tất, callback xử lý AsyncResultSet
-    opt Còn trang
+    D-->>S: CompletionStage<AsyncResultSet> (incomplete)
+    D->>C: Send CQL request
+    C->>R: Read/write by partition key and CL
+    R-->>C: Response
+    C-->>D: First page or acknowledgment
+    D-->>S: Stage completes, callback handles AsyncResultSet
+    opt More pages
         S->>D: fetchNextPage()
         D-->>S: CompletionStage<AsyncResultSet>
-        D->>C: Yêu cầu trang kế tiếp
-        C-->>D: Trang mới
-        D-->>S: Stage trang mới hoàn tất
+        D->>C: Request next page
+        C-->>D: New page
+        D-->>S: New page stage completes
     end
 ```
 
-Các đặc điểm:
+Key characteristics:
 
-1. `executeAsync` trả về stage **mà không đợi tất cả hàng của truy vấn**.
-2. Completion thành công nghĩa là request/page hiện tại đã nhận phản hồi theo semantics của driver và consistency level.
-3. Câu SELECT có thể còn các trang chưa fetch; chỉ khi xử lý hết `hasMorePages()` mới có thể coi quá trình đọc tất cả trang là xong.
-4. Với INSERT/UPDATE/DELETE không conditional, thường không có hàng nghiệp vụ để duyệt; completion biểu thị **acknowledgment**, không phải “mọi replica đã hội tụ”.
-5. Nếu request/page thất bại, stage hoàn tất ngoại lệ; callback thành công không chạy.
-6. Các thành phần cluster có thể chậm hoặc lỗi; ứng dụng cần deadline, retry policy và quan sát từng giai đoạn.
+1. `executeAsync` returns a stage **without waiting for every row of the query**.
+2. Successful completion means the current request/page received a response per driver semantics and consistency level.
+3. A SELECT statement may still have unfetched pages; only after exhausting `hasMorePages()` can reading all pages be considered done.
+4. For non-conditional INSERT/UPDATE/DELETE, there are normally no business rows to iterate; completion indicates **acknowledgment**, not “all replicas have converged”.
+5. If a request/page fails, the stage completes exceptionally; success callbacks do not run.
+6. Cluster components can be slow or fail; the application needs deadlines, retry policies, and per-stage observability.
 
-**Không đồng nhất bất đồng bộ với song song không giới hạn.** Driver có thể tiếp nhận nhiều request, nhưng ứng dụng phải điều tiết số in-flight, hàng đợi và tốc độ đầu vào để không làm quá tải coordinator hoặc replica.
+**Do not equate asynchronous with unbounded parallelism.** The driver can accept many requests, yet the application must throttle in-flight counts, queues, and ingestion rates so coordinators and replicas are not overloaded.
 
-## 3. Chuẩn bị bảng phục vụ truy vấn có paging
+## 3. Preparing a Table for Paged Queries
 
-Ví dụ một dịch vụ xem đơn hàng theo khách và tháng. Bảng được thiết kế theo query, với full partition key được cung cấp ở mỗi lần đọc:
+Consider a service viewing orders by customer and month. The table is designed around the query, with the full partition key supplied on every read:
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -83,12 +83,12 @@ CREATE TABLE orders_by_customer_month (
 );
 ```
 
-Giải thích:
+Explanation:
 
-- `(customer_id, bucket_month)` là **composite partition key**; hai giá trị xác định một partition.
-- `placed_at` và `order_id` là **clustering columns** cho phép đọc đơn mới nhất trước trong partition.
-- `state` và `total_minor` là regular columns; không tự trở thành các điều kiện lọc/sort toàn bảng hiệu quả.
-- Query có `WHERE customer_id = ? AND bucket_month = ?` tránh scan xuyên mọi khách/tháng.
+- `(customer_id, bucket_month)` is a **composite partition key**; both values identify a partition.
+- `placed_at` and `order_id` are **clustering columns** allowing newest orders to be read first within the partition.
+- `state` and `total_minor` are regular columns; they do not automatically become efficient table-wide filter/sort conditions.
+- Queries with `WHERE customer_id = ? AND bucket_month = ?` avoid scanning across all customers/months.
 
 ```sql
 SELECT order_id, placed_at, state, total_minor
@@ -97,13 +97,13 @@ WHERE customer_id = ?
   AND bucket_month = ?;
 ```
 
-Đọc theo toàn bộ một partition có thể trả hàng trăm hoặc hàng nghìn row. Vì vậy **paging** rất quan trọng. Nhưng nếu partition có hàng triệu row, tombstone nhiều hoặc hot partition, chỉ dùng async + page size nhỏ không đủ: cần xem lại bucketing, sharding và retention.
+Reading an entire partition can return hundreds or thousands of rows. Thus **paging** is crucial. However, if a partition holds millions of rows, heavy tombstones, or hot-partition traffic, async + small page sizes alone will not suffice: revisit bucketing, sharding, and retention.
 
-Ví dụ trong bài dùng Java Driver 4.x với các package `com.datastax.oss.driver.api.core.*`. Code áp dụng cho project có dependency tương ứng; tên package của Driver 4.x vẫn giữ tiền tố này.
+Examples in this lesson use Java Driver 4.x with `com.datastax.oss.driver.api.core.*` packages. The code applies to projects with the matching dependency; Driver 4.x package names retain this prefix.
 
-## 4. Cách gọi executeAsync đầu tiên
+## 4. Calling executeAsync for the First Time
 
-Câu CQL có bind parameters nên được prepare và tái sử dụng:
+CQL statements with bind parameters should be prepared and reused:
 
 ```java
 import java.time.LocalDate;
@@ -143,49 +143,49 @@ public final class OrderAsyncReader {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `PreparedStatement` được tạo một lần ở vòng đời DAO, không prepare lại mỗi request.
-2. `query.bind(customerId, month)` tạo bound statement với **đủ partition key**.
-3. `setPageSize(50)` trả statement mới; Driver 4.x dùng statement objects theo kiểu immutable.
-4. `executeAsync(statement)` trả ngay một stage sẽ hoàn tất với `AsyncResultSet` trang đầu hoặc một lỗi.
+1. `PreparedStatement` is created once during DAO initialization, not re-prepared on every request.
+2. `query.bind(customerId, month)` builds a bound statement with the **full partition key**.
+3. `setPageSize(50)` returns a new statement; Driver 4.x uses immutable statement objects.
+4. `executeAsync(statement)` immediately returns a stage that will complete with the first-page `AsyncResultSet` or an error.
 
-**Chú ý Spring lifecycle:** constructor chứa `session.prepare(...)` là thao tác **đồng bộ**, chấp nhận được trong giai đoạn khởi tạo bean trên thread cho phép blocking; không gọi constructor này từ một driver I/O callback. Với startup hoàn toàn async, cần chuẩn bị statement qua API async và quản lý lifecycle riêng.
+**Spring lifecycle note:** a constructor calling `session.prepare(...)` performs a **synchronous** operation, acceptable during bean initialization on a thread permitted to block; never invoke this constructor from a driver I/O callback. For fully async startup, prepare statements via async APIs and manage lifecycle separately.
 
-## 5. CompletionStage<T>: vai trò và các method thiết yếu
+## 5. CompletionStage<T>: Role and Essential Methods
 
-`CompletionStage<T>` là interface trong `java.util.concurrent`. Nó mô tả chuỗi tính toán sẽ chạy khi một stage trước đã hoàn tất.
+`CompletionStage<T>` is an interface in `java.util.concurrent`. It describes a chain of computations to run once an upstream stage completes.
 
-| Method | Mục đích | Kết quả |
+| Method | Purpose | Result |
 |---|---|---|
-| `thenApply(fn)` | Chuyển đổi một giá trị `T` thành `U` bằng hàm đồng bộ, thường nhẹ | `CompletionStage<U>` |
-| `thenCompose(fn)` | Nối một phép tính khác **trả về stage**, tránh stage lồng nhau | `CompletionStage<U>` |
-| `thenAccept(fn)` | Chỉ tiêu thụ giá trị thành công, không trả data | `CompletionStage<Void>` |
-| `thenRun(fn)` | Thực hiện hành động sau thành công, không nhận kết quả | `CompletionStage<Void>` |
-| `whenComplete((value, err))` | Quan sát cả success/failure, phù hợp logging/metrics | Stage mang kết quả/error |
-| `handle((value, err))` | Chuyển cả hai trạng thái thành một kết quả mới | `CompletionStage<U>` |
-| `exceptionally(fn)` | Phục hồi từ lỗi bằng giá trị fallback | `CompletionStage<T>` |
-| `thenApplyAsync(fn, executor)` | Chạy công việc tiếp theo trên executor chọn trước | `CompletionStage<U>` |
-| `toCompletableFuture()` | Cầu nối đến API `CompletableFuture`, cần thận trọng với blocking/cancel | `CompletableFuture<T>` |
+| `thenApply(fn)` | Transform a `T` value into `U` via a synchronous, typically lightweight function | `CompletionStage<U>` |
+| `thenCompose(fn)` | Chain another computation **that returns a stage**, avoiding nested stages | `CompletionStage<U>` |
+| `thenAccept(fn)` | Consume the success value without returning data | `CompletionStage<Void>` |
+| `thenRun(fn)` | Perform an action after success without receiving the result | `CompletionStage<Void>` |
+| `whenComplete((value, err))` | Observe both success and failure, suited for logging/metrics | Stage carrying original result/error |
+| `handle((value, err))` | Transform either state into a new result | `CompletionStage<U>` |
+| `exceptionally(fn)` | Recover from an error with a fallback value | `CompletionStage<T>` |
+| `thenApplyAsync(fn, executor)` | Run downstream work on a chosen executor | `CompletionStage<U>` |
+| `toCompletableFuture()` | Bridge to `CompletableFuture` API; use caution with blocking/cancel | `CompletableFuture<T>` |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
-    A["executeAsync"] --> B{"Stage hoàn tất?"}
-    B -->|Thành công| C["thenApply: map Row"]
-    C --> D["thenCompose: query/fetch trang tiếp"]
-    D --> E["Kết quả nghiệp vụ"]
-    B -->|Lỗi| F["whenComplete / handle / exceptionally"]
-    F --> G["Log, retry hoặc báo lỗi"]
+    A["executeAsync"] --> B{"Stage completed?"}
+    B -->|Success| C["thenApply: map Row"]
+    C --> D["thenCompose: query/fetch next page"]
+    D --> E["Business result"]
+    B -->|Error| F["whenComplete / handle / exceptionally"]
+    F --> G["Log, retry, or report error"]
 ```
 
-Điểm dễ nhầm: `thenApply` nhận một hàm trả về **giá trị**, còn `thenCompose` nhận một hàm trả về **CompletionStage**. Dùng `thenApply(rs -> rs.fetchNextPage())` tạo kiểu `CompletionStage<CompletionStage<AsyncResultSet>>`, thường không phải thứ cần.
+Common pitfall: `thenApply` takes a function returning a **value**, whereas `thenCompose` takes a function returning a **CompletionStage**. Using `thenApply(rs -> rs.fetchNextPage())` yields `CompletionStage<CompletionStage<AsyncResultSet>>`, rarely what you want.
 
 ```java
 CompletionStage<AsyncResultSet> first = session.executeAsync(statement);
 
-// Đúng: nối thẳng stage của trang kế tiếp.
+// Correct: flatten directly to the next-page stage.
 CompletionStage<AsyncResultSet> second =
     first.thenCompose(page -> {
         if (!page.hasMorePages()) {
@@ -195,24 +195,24 @@ CompletionStage<AsyncResultSet> second =
     });
 ```
 
-Ví dụ này chỉ **tìm trang thứ hai** nếu có; nó **chưa** xử lý/giữ các hàng trang đầu. Một pagination pipeline đầy đủ phải tiêu thụ trang đầu trước khi fetch trang sau.
+This example only **fetches the second page** if available; it has **not yet** processed or retained the first page's rows. A complete pagination pipeline must consume the first page before fetching the next.
 
-## 6. AsyncResultSet chỉ mang trang hiện tại
+## 6. AsyncResultSet Holds Only the Current Page
 
-API quan trọng:
+Key APIs:
 
-| Thành phần | Ý nghĩa | Cạm bẫy |
+| Member | Meaning | Pitfall |
 |---|---|---|
-| `currentPage()` | Trả iterable các `Row` **của trang hiện tại** | Không tự fetch trang sau |
-| `one()` | Lấy một row kế tiếp ở trang hiện tại, hoặc `null` khi hết trang | Có thể tiêu thụ row; không dùng lẫn với việc duyệt lại cùng page |
-| `remaining()` | Số row còn lại trong trang hiện tại | Không phải tổng số row của mọi trang |
-| `hasMorePages()` | Cho biết còn trang kế tiếp hay không | Cần kiểm tra trước `fetchNextPage()` |
-| `fetchNextPage()` | Gửi yêu cầu đọc trang sau, trả stage mới | Không được lặp vô điều kiện; lỗi có thể xảy ra ở mỗi trang |
-| `getExecutionInfo()` | Metadata cho lần thực thi/trang tương ứng | Không nên coi mọi trang cùng coordinator/latency |
-| `getColumnDefinitions()` | Metadata tên và kiểu cột | Không tương đương entity mapping của Spring |
-| `wasApplied()` | Kết quả áp dụng của conditional mutation (LWT) | Với mutation thường, không phải bằng chứng uniqueness/business invariant |
+| `currentPage()` | Returns an iterable of `Row`s **for the current page** | Does not auto-fetch subsequent pages |
+| `one()` | Retrieves the next row in the current page, or `null` when exhausted | Consumes the row; do not mix with re-iterating the same page |
+| `remaining()` | Number of remaining rows in the current page | Not the total row count across all pages |
+| `hasMorePages()` | Indicates whether a subsequent page exists | Must be checked before `fetchNextPage()` |
+| `fetchNextPage()` | Sends a request for the next page, returning a new stage | Do not loop unconditionally; errors can occur on any page |
+| `getExecutionInfo()` | Metadata for the corresponding execution/page | Do not assume all pages share the same coordinator/latency |
+| `getColumnDefinitions()` | Column name and type metadata | Not equivalent to Spring entity mapping |
+| `wasApplied()` | Application result of a conditional mutation (LWT) | For regular mutations, not proof of uniqueness or an unstated condition |
 
-Một phép đọc sai thường gặp:
+A common broken read:
 
 ```java
 CompletionStage<Integer> wrongCount =
@@ -222,17 +222,17 @@ CompletionStage<Integer> wrongCount =
             for (var row : rs.currentPage()) {
                 count++;
             }
-            return count; // Chỉ đếm trang đầu, không phải toàn bộ query!
+            return count; // Counts only the first page, not the entire query!
         });
 ```
 
-Một sai lầm khác là tưởng `AsyncResultSet` hoạt động như `ResultSet` đồng bộ có thể `for` qua toàn bộ rows một cách trong suốt. Không đúng: `currentPage()` chỉ tương ứng response hiện tại.
+Another mistake is assuming `AsyncResultSet` behaves like synchronous `ResultSet` where a `for` loop transparently spans all rows. Not true: `currentPage()` strictly corresponds to the current response.
 
-**Không dùng `one()` rồi lại duyệt `currentPage()` với kỳ vọng thấy lại row vừa tiêu thụ.** Result/page iterable có trạng thái, và việc truy cập nên được quản lý trong một luồng xử lý tuần tự cho mỗi page. Tách các bước mapping qua nhiều callback đồng thời trên cùng page có thể tạo lỗi khó kiểm soát.
+**Do not call `one()` and then iterate `currentPage()` expecting to see the consumed row again.** The result/page iterable is stateful, and access should be managed within a sequential flow per page. Splitting mapping steps across concurrent callbacks on the same page invites hard-to-control bugs.
 
-## 7. Truy vấn chỉ trả về một row: thenApply và Optional
+## 7. Single-Row Queries: thenApply and Optional
 
-Nếu điều kiện xác định một row duy nhất, `one()` là thuận tiện:
+When conditions identify a single unique row, `one()` is convenient:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -280,11 +280,11 @@ public CompletionStage<Optional<OrderSnapshot>> findById(UUID orderId) {
 }
 ```
 
-Đoạn này giả định `session` và `findByIdPrepared` đã được inject/prepare trong DAO, record đặt ở file Java thích hợp. Nếu `total_minor` nullable, cần kiểm tra `row.isNull("total_minor")` trước khi gọi `getLong` hoặc dùng `Long` nullable theo hợp đồng nghiệp vụ.
+This snippet assumes `session` and `findByIdPrepared` are injected/prepared in the DAO, with the record placed in an appropriate Java file. If `total_minor` is nullable, check `row.isNull("total_minor")` before calling `getLong` or use nullable `Long` per business contract.
 
-**Vì sao không fetch thêm trang?** Truy vấn bằng **primary key đơn** chỉ có tối đa một row logic. Với truy vấn lấy một partition nhiều clustering rows, không được tùy tiện dùng `one()` rồi bỏ qua `hasMorePages()` nếu API cần toàn bộ dữ liệu.
+**Why not fetch additional pages?** A query by a **single primary key** has at most one logical row. For queries over a partition with many clustering rows, never blindly call `one()` and ignore `hasMorePages()` if the API requires all data.
 
-Đối với method trả `CompletionStage<Optional<T>>`, caller có thể nối tiếp xử lý:
+For methods returning `CompletionStage<Optional<T>>`, callers can chain transformations:
 
 ```java
 CompletionStage<String> label =
@@ -292,11 +292,11 @@ CompletionStage<String> label =
         optional.map(OrderSnapshot::state).orElse("NOT_FOUND"));
 ```
 
-Không gọi `join()` chỉ để lấy một giá trị từ stage rồi biến method trở lại đồng bộ.
+Never call `join()` just to unwrap a value from a stage and turn the method back into synchronous code.
 
-## 8. Đọc toàn bộ trang bằng currentPage() và fetchNextPage()
+## 8. Reading All Pages via currentPage() and fetchNextPage()
 
-Một cách đơn giản để **biểu diễn đầy đủ lifecycle của paging** là xây method trả `CompletionStage<List<OrderSummary>>`, lần lượt xử lý mỗi trang rồi fetch trang kế.
+A clean way to **demonstrate the full paging lifecycle** is building a method returning `CompletionStage<List<OrderSummary>>`, processing each page in turn before fetching the next.
 
 DTO:
 
@@ -312,7 +312,7 @@ public record OrderSummary(
 ) {}
 ```
 
-Phương thức chuyển `Row`:
+Row conversion helper:
 
 ```java
 private OrderSummary toSummary(Row row) {
@@ -325,7 +325,7 @@ private OrderSummary toSummary(Row row) {
 }
 ```
 
-Lần lượt fetch các trang:
+Fetching pages sequentially:
 
 ```java
 import java.util.ArrayList;
@@ -374,49 +374,49 @@ public CompletionStage<List<OrderSummary>> recentOrders(
 }
 ```
 
-Các field `session` và `findByCustomerMonth` phải được định nghĩa trong DAO như ở mục 4. Code minh họa một **consumer tuần tự** của mỗi page. Nó không có concurrency trên cùng `collected` list: method chỉ tiếp tục xử lý khi stage trang kế đã hoàn tất.
+The fields `session` and `findByCustomerMonth` must be defined on the DAO as in section 4. The code demonstrates a **sequential consumer** across pages. There is no concurrent access to the `collected` list: the method advances only after the next-page stage completes.
 
-### Giới hạn của phương pháp tích lũy List
+### Limits of the List-Accumulation Approach
 
-Mặc dù `maxRows = 200` giới hạn số phần tử cuối cùng, một request cho page có thể nhận nhiều row hơn số còn thiếu trong `maxRows`. Đó là lý do cần chọn `pageSize` phù hợp với giới hạn. Với API trả một trang UI, thường **không nên fetch toàn bộ 200 row rồi cắt theo giao diện**; thay vào đó, nên xây API **một trang + continuation token**.
+Although `maxRows = 200` caps the final element count, a page request may deliver more rows than remain under `maxRows`. That is why `pageSize` should be tuned alongside the cap. For APIs returning a single UI page, you typically **should not fetch all 200 rows and slice in the UI**; instead, build a **single-page + continuation token** API.
 
-Đặc biệt, không dùng một `ArrayList` không giới hạn để collect hàng triệu rows. Nếu cần export/streaming, hãy xử lý **mỗi trang rồi giải phóng trang đó** hoặc chuyển đến một pipeline có backpressure.
+Specifically, never use an unbounded `ArrayList` to collect millions of rows. For exports or streaming, process **each page and release it** or forward it into a backpressure-aware pipeline.
 
-## 9. Paging không có offset: page size khác LIMIT
+## 9. Paging Without Offset: Page Size Differs from LIMIT
 
-Với Cassandra:
+In Cassandra:
 
-| Cơ chế | Tác dụng |
+| Mechanism | Effect |
 |---|---|
-| `setPageSize(50)` ở Driver | Mục tiêu kích thước **mỗi network page**; server có thể trả ít/nhiều hơn |
-| `LIMIT 50` trong CQL | Giới hạn **tổng số row** của câu query |
-| `AsyncResultSet.hasMorePages()` | Cho biết còn trang khác trong kết quả hiện tại |
-| `fetchNextPage()` | Fetch trang kế theo paging state do driver quản lý |
-| Paging state | Continuation của query, **forward only**; không phải số trang cố định |
-| `OFFSET` | Cassandra không có offset paging hiệu quả như SQL quan hệ; emulation có chi phí lớn |
+| Driver `setPageSize(50)` | Target size **per network page**; the server may return fewer or more |
+| CQL `LIMIT 50` | Caps the **total row count** of the query |
+| `AsyncResultSet.hasMorePages()` | Indicates whether more pages exist in the current result |
+| `fetchNextPage()` | Fetches the next page using driver-managed paging state |
+| Paging state | Query continuation, **forward-only**; not a fixed page number |
+| `OFFSET` | Cassandra lacks efficient relational-style offset paging; emulation carries high cost |
 
-Một query có `LIMIT 20` mà `setPageSize(5)` có thể cần nhiều round trips để trả tối đa 20 row. Ngược lại, `setPageSize(20)` **không giới hạn toàn bộ kết quả ở 20 row**.
+A query with `LIMIT 20` and `setPageSize(5)` may take multiple round-trips to return up to 20 rows. Conversely, `setPageSize(20)` **does not limit total query output to 20 rows**.
 
-Page size không thể chữa query thiếu partition key, hot partition, tombstone-heavy scan hoặc `ALLOW FILTERING` rộng. Thiết kế bảng theo access pattern và giới hạn tổng khối lượng đọc vẫn quan trọng nhất.
+Page size cannot fix missing partition keys, hot partitions, tombstone-heavy scans, or broad `ALLOW FILTERING`. Access-pattern-driven table design and capping total read volume remain paramount.
 
-### Paging state và tính đúng ngữ cảnh
+### Paging State and Context Integrity
 
-Với API phân trang dạng stateless, server có thể lấy continuation token từ metadata:
+For stateless paginated APIs, the server can extract a continuation token from metadata:
 
 ```java
-// Sau khi nhận một AsyncResultSet:
+// After receiving an AsyncResultSet:
 var next = resultSet.getExecutionInfo().getSafePagingState();
 ```
 
-`next` là kiểu `PagingState` có thể là `null` khi không còn trang. Khi resume, phải gắn token vào **cùng một câu query, bind values và ngữ cảnh phù hợp**; driver có cơ chế safe paging-state verification, nhưng ứng dụng vẫn phải bảo vệ tenant/user authorization.
+`next` is a `PagingState` that may be `null` when no pages remain. When resuming, attach the token to **the exact same query, bind values, and authorization context**; the driver offers safe paging-state verification, yet the application must still enforce tenant/user authorization.
 
-**Không tin paging token do client tự sửa.** Nên mã hóa/ký/token hóa phù hợp, giới hạn thời hạn và gắn với query, tenant và role. Không coi token là một số thứ tự trang có thể tăng tùy ý; không được tái sử dụng trên một CQL statement khác chỉ vì cùng bảng.
+**Never trust client-tampered paging tokens.** Encrypt/sign/tokenize them appropriately, enforce expiration, and bind them to query, tenant, and role. Do not treat the token as an arbitrary numeric page index; never reuse it across a different CQL statement just because it targets the same table.
 
-## 10. Xử lý một trang rồi trả dữ liệu cho HTTP client
+## 10. Processing One Page and Returning It to an HTTP Client
 
-Trong API danh sách “xem trang kế”, có thể trả **dữ liệu một trang** và continuation token thay vì collect tất cả.
+In a “next page” list API, you can return **one page of data** plus a continuation token rather than collecting everything.
 
-Một DTO khái niệm:
+A conceptual DTO:
 
 ```java
 public record PageResponse<T>(
@@ -426,7 +426,7 @@ public record PageResponse<T>(
 ) {}
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 HTTP GET /customers/{id}/orders?month=...&pageToken=...
@@ -435,7 +435,7 @@ HTTP GET /customers/{id}/orders?month=...&pageToken=...
 Validate tenant/customer/month + token
     |
     v
-Prepared SELECT với WHERE đủ partition key
+Prepared SELECT with full partition key in WHERE
     |
     v
 Driver executeAsync(statement + paging state)
@@ -447,21 +447,21 @@ Map currentPage → DTO list
 hasMorePages ? serialize/sign continuation : null
     |
     v
-Trả PageResponse ngay; không fetch trang kế nếu chưa được yêu cầu
+Return PageResponse immediately; do not fetch next page until requested
 ```
 
-Đừng đưa nguyên văn `PagingState` hoặc token chứa thông tin nhạy cảm ra ngoài nếu chưa có chính sách bảo vệ. Cách serialize/deserialize cụ thể phụ thuộc driver và thiết kế giao thức ứng dụng; test end-to-end bằng cùng phiên bản Driver/Cassandra thật.
+Never expose raw `PagingState` or tokens containing sensitive details without a protection policy. Exact serialization/deserialization depends on the driver and application protocol design; test end-to-end against the same real Driver/Cassandra versions.
 
-Trong hệ phân tán, paging **không phải transaction snapshot**. Nếu row mới được thêm, xóa hoặc TTL hết hạn giữa hai request trang, client có thể nhìn thấy thứ tự/kết quả khác kỳ vọng. Nếu cần snapshot nhất quán cho báo cáo, phải thiết kế snapshot/versioning hoặc một hệ thống phân tích phù hợp.
+In distributed systems, paging is **not a transactional snapshot**. If rows are inserted, deleted, or expire via TTL between page requests, clients may observe unexpected ordering or gaps. If reports require consistent snapshots, design explicit snapshotting/versioning or an analytical store.
 
-## 11. thenApply, thenCompose và lỗi lồng stage
+## 11. thenApply, thenCompose, and Nested-Stage Bugs
 
-Một ví dụ gồm hai truy vấn phụ thuộc:
+Consider an example with two dependent queries:
 
-1. Đọc một `order_id` từ bảng đơn.
-2. Sau đó truy vấn bảng chi tiết thanh toán bằng ID đó.
+1. Read an `order_id` from the orders table.
+2. Then query the payment details table using that ID.
 
-Sai:
+Wrong:
 
 ```java
 CompletionStage<CompletionStage<AsyncResultSet>> nested =
@@ -473,7 +473,7 @@ CompletionStage<CompletionStage<AsyncResultSet>> nested =
         });
 ```
 
-Sai ở kiểu kết quả và bỏ qua null: `thenApply` làm stage lồng trong stage. Đúng:
+Wrong return type and missing null handling: `thenApply` nests a stage inside a stage. Correct:
 
 ```java
 CompletionStage<AsyncResultSet> payments =
@@ -489,24 +489,24 @@ CompletionStage<AsyncResultSet> payments =
         });
 ```
 
-Ví dụ dùng `CompletableFuture.failedFuture` (Java 9+). Với Java 8 phải tạo một `CompletableFuture` rồi gọi `completeExceptionally`.
+This uses `CompletableFuture.failedFuture` (Java 9+). On Java 8, construct a `CompletableFuture` and call `completeExceptionally`.
 
-**Quan trọng:** query thứ hai phải có access path hợp lệ theo primary key của bảng payments. `thenCompose` không biến một CQL query thiếu partition key thành hợp lệ. Tốt nhất, query phụ thuộc chỉ được thực thi khi input có thể được kiểm chứng và không vi phạm authorization.
+**Important:** the second query must still have a valid access path by the payments table's primary key. `thenCompose` does not make a CQL query missing a partition key valid. Ideally, the dependent query executes only after inputs are validated and authorization is verified.
 
-## 12. whenComplete, handle và exceptionally: không nuốt lỗi
+## 12. whenComplete, handle, and exceptionally: Never Swallow Errors
 
-Một lỗi thường gặp:
+A common bug:
 
 ```java
-// Sai khi bỏ qua stage trả về và không xử lý failure ở nơi nào khác.
+// Wrong when the returned stage is ignored and failures are unhandled elsewhere.
 session.executeAsync(statement).thenAccept(rs -> {
     System.out.println("Rows in first page: " + rs.remaining());
 });
 ```
 
-Nếu request thất bại, callback `thenAccept` **không chạy**, và nếu stage mới bị bỏ qua, lỗi có thể không được log/quan sát theo mong muốn.
+If the request fails, the `thenAccept` callback **does not run**, and if the derived stage is discarded, errors may never be logged or observed as expected.
 
-### whenComplete: quan sát mà vẫn giữ trạng thái
+### whenComplete: Observing While Preserving State
 
 ```java
 CompletionStage<AsyncResultSet> observed =
@@ -522,9 +522,9 @@ CompletionStage<AsyncResultSet> observed =
 return observed;
 ```
 
-`metrics` là dependency minh họa, callback nên **rất nhẹ**. Đừng để `recordFailure` ném exception ngoài ý muốn vì stage quan sát có thể bị ảnh hưởng.
+`metrics` is an illustrative dependency; the callback should be **very lightweight**. Never allow `recordFailure` to throw unexpectedly, as it can affect the observed stage.
 
-### handle: biến success/error thành outcome
+### handle: Turning Success/Error into an Outcome
 
 ```java
 public record QueryOutcome<T>(
@@ -541,38 +541,38 @@ CompletionStage<QueryOutcome<AsyncResultSet>> outcome =
             new QueryOutcome<>(rs, error));
 ```
 
-Từ đây caller phải **xem failure**; không coi mọi `QueryOutcome` là thành công chỉ vì stage đã hoàn tất bình thường.
+Callers must then **inspect `failure`**; never treat every `QueryOutcome` as a success simply because the stage completed normally.
 
-### exceptionally: fallback phải phù hợp hợp đồng
+### exceptionally: Fallbacks Must Match the Contract
 
 ```java
 CompletionStage<Optional<OrderSnapshot>> maybe =
     findById(orderId).exceptionally(error -> {
         logQueryFailure(error);
-        return Optional.empty(); // Chỉ đúng nếu API cố ý coi lỗi như không có dữ liệu!
+        return Optional.empty(); // Only valid if the API intentionally treats errors as missing data!
     });
 ```
 
-Ví dụ trên **không phù hợp** cho API mà lỗi truy vấn phải được trả là 5xx/retry thay vì 404. Phân biệt `not found` và `query failed` là yêu cầu đúng đắn nghiệp vụ. Trong nhiều trường hợp, nên **truyền lỗi lên caller** sau khi log/metrics, không đổi nó thành kết quả rỗng.
+This example is **inappropriate** for APIs where query failures must return 5xx/retry rather than 404. Distinguishing `not found` from `query failed` is critical for business correctness. In most cases, **propagate the error to the caller** after logging/metrics instead of replacing it with an empty result.
 
-**Điểm tinh tế:** callback `whenComplete` hoặc `handle` có thể tự ném exception. Phải giữ và quan sát **stage kết quả** chứ không chỉ stage gốc nếu callback thực hiện logic có thể thất bại.
+**Subtlety:** callbacks in `whenComplete` or `handle` can themselves throw exceptions. Retain and observe the **resulting stage**, not just the upstream stage, whenever callbacks execute logic that can fail.
 
-## 13. Không được blocking trên driver I/O thread
+## 13. Never Block on Driver I/O Threads
 
-Java Driver 4.x thường chạy callback đơn giản trên thread đã hoàn tất stage, nhiều trường hợp là **Netty I/O thread**. Các thao tác sau trong callback có thể phá throughput hoặc gây deadlock:
+Java Driver 4.x frequently executes simple callbacks on the thread that completed the stage, often a **Netty I/O thread**. Doing the following inside a callback can destroy throughput or cause deadlocks:
 
 ```java
-// Sai: gọi API đồng bộ trong callback async của Driver.
+// Wrong: calling a synchronous API inside a Driver async callback.
 session.executeAsync(firstStatement)
     .thenApply(rs -> {
-        return session.execute(secondStatement); // Không làm vậy.
+        return session.execute(secondStatement); // Do not do this.
     });
 ```
 
-Tương tự:
+Similarly:
 
 ```java
-// Sai: block chờ một stage bên trong callback.
+// Wrong: blocking on a stage inside a callback.
 session.executeAsync(firstStatement)
     .thenApply(rs ->
         session.executeAsync(secondStatement)
@@ -580,9 +580,9 @@ session.executeAsync(firstStatement)
             .join());
 ```
 
-Driver có thể phát hiện một số lời gọi sync từ driver thread và ném ngoại lệ để tránh deadlock. `join()` hay `get()` trong callback cũng làm thread không thể phục vụ các I/O completion khác.
+The driver can detect certain synchronous calls made from driver threads and throw exceptions to prevent deadlocks. Calling `join()` or `get()` inside a callback also prevents that thread from servicing other I/O completions.
 
-### Đúng: nối async bằng thenCompose
+### Correct: Compose Async Steps with thenCompose
 
 ```java
 CompletionStage<AsyncResultSet> combined =
@@ -590,11 +590,11 @@ CompletionStage<AsyncResultSet> combined =
         .thenCompose(rs -> session.executeAsync(secondStatement));
 ```
 
-Không tạo một thread mới cho từng query và không dùng `CompletableFuture.supplyAsync(() -> session.execute(...))` làm chiến lược chuẩn để “giả async”. Cách đúng là dùng **API async của Driver**.
+Do not spawn a new thread per query and do not use `CompletableFuture.supplyAsync(() -> session.execute(...))` as a standard strategy to “fake async”. Use the **Driver's async API**.
 
-## 14. Offload tác vụ nặng bằng executor riêng
+## 14. Offloading Heavy Work to a Dedicated Executor
 
-Mapping vài field từ một row thường đủ nhẹ để chạy ngay trên callback. Nhưng parsing JSON lớn, mã hóa ảnh, tính toán nhiều MB, gọi HTTP blocking hoặc ghi file phải được chuyển khỏi driver I/O thread.
+Mapping a few fields from a row is usually light enough to run directly in the callback. However, parsing large JSON, encoding images, multi-megabyte computations, blocking HTTP calls, or file writes must be moved off driver I/O threads.
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -606,25 +606,25 @@ public CompletionStage<Report> buildReport(
 
     return session.executeAsync(statement)
         .thenApplyAsync(rs -> {
-            // Công việc CPU nặng trên executor riêng.
+            // Heavy CPU work on a dedicated executor.
             return expensiveReportFromPage(rs.currentPage());
         }, workerExecutor);
 }
 ```
 
-`workerExecutor` là một executor được cấu hình và quản lý vòng đời ở Spring; `Report` và `expensiveReportFromPage` là các kiểu nghiệp vụ minh họa.
+`workerExecutor` is a Spring-configured, lifecycle-managed executor; `Report` and `expensiveReportFromPage` are illustrative domain types.
 
-Các lưu ý:
+Notes:
 
-- Một executor **có giới hạn số thread và hàng đợi** quan trọng hơn chỉ gọi `thenApplyAsync`.
-- Nếu có nhiều trang, `expensiveReportFromPage` ở ví dụ chỉ xử lý trang hiện tại. Cần logic `fetchNextPage` tường minh cho toàn kết quả.
-- Không tự động dùng `ForkJoinPool.commonPool` cho mọi tác vụ blocking lâu dài.
-- Việc offload giúp **không giữ driver I/O thread**, nhưng không làm lượng dữ liệu/tài nguyên biến mất.
-- Với rất nhiều trang, xử lý từng trang tuần tự hoặc pipeline có backpressure, không ném mọi trang vào executor vô hạn.
+- Having an executor with **bounded threads and queues** matters more than merely calling `thenApplyAsync`.
+- If multiple pages exist, `expensiveReportFromPage` above only processes the current page. Explicit `fetchNextPage` logic is needed for full results.
+- Do not automatically use `ForkJoinPool.commonPool` for long-lived blocking tasks.
+- Offloading **avoids tying up driver I/O threads**, but does not eliminate the underlying data/resource cost.
+- For large page counts, process pages sequentially or in a backpressure-aware pipeline rather than dumping every page into an unbounded executor.
 
-## 15. Paging kiểu chuỗi bất đồng bộ không chặn thread
+## 15. Non-Blocking Chained Async Paging
 
-Một mẫu xử lý **mỗi trang trên worker executor**, sau đó mới fetch trang kế, có thể trả `CompletionStage<Void>` khi toàn bộ pipeline đã xong:
+A pattern that processes **each page on a worker executor** before fetching the next page can return `CompletionStage<Void>` once the entire pipeline finishes:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -664,13 +664,13 @@ public CompletionStage<Void> streamPartition(
 }
 ```
 
-**Điều kiện quan trọng:** `sink.accept(...)` có thể thực hiện I/O hoặc blocking trên `cpuExecutor`, chứ không trên driver thread. Nhưng sink cần hỗ trợ thất bại, tính nhất quán và durability phù hợp. Ví dụ xử lý **từng trang theo thứ tự** nên không dispatch vô hạn các trang mới trước khi trang trước xử lý xong.
+**Important condition:** `sink.accept(...)` can perform I/O or blocking work on `cpuExecutor`, rather than on driver threads. However, the sink must handle failures, consistency, and durability properly. The example processes **one page at a time in order**, so it does not dispatch unbounded new pages before the prior page completes.
 
-Không gọi nó là “streaming vô hạn ít bộ nhớ” nếu chính `sink` giữ mọi kết quả vào một `List` vô hạn. Nếu downstream lưu dữ liệu chậm, nên kiểm soát queue, rate và retry; tùy hệ thống có thể dùng Reactor, publisher hoặc một pipeline tích hợp với durable storage.
+Do not call this “low-memory infinite streaming” if `sink` itself accumulates every item into an unbounded `List`. If downstream storage is slow, control queuing, rates, and retries; depending on the system, use Reactor, a publisher, or a pipeline backed by durable storage.
 
-## 16. Tối đa bao nhiêu request đang bay cùng lúc?
+## 16. How Many Requests Can Be In Flight Simultaneously?
 
-`executeAsync` không tự tạo một giới hạn concurrency **theo yêu cầu nghiệp vụ**. Một vòng lặp phát một triệu async requests có thể làm client, connection pools, queue và coordinator quá tải.
+`executeAsync` does not enforce a **business-level concurrency cap** on its own. A loop firing one million async requests can overwhelm the client, connection pools, queues, and coordinators.
 
 Anti-pattern:
 
@@ -680,23 +680,23 @@ for (Event event : events) {
         event.accountId(), event.day(),
         event.occurredAt(), event.eventId(),
         event.payload()
-    )); // Không theo dõi stage, không có max in-flight.
+    )); // No stage tracking, no max in-flight limit.
 }
 ```
 
-Hậu quả tiềm ẩn:
+Potential consequences:
 
-- Không thu thập lỗi từng event; vòng lặp kết thúc không có nghĩa ghi đã xong.
-- Pending queue/in-flight tăng; driver có thể bắt đầu throttle hoặc từ chối request.
-- Một partition nóng bị ghi đồng thời dồn dập.
-- Retry sau timeout khó đối soát và có thể tạo trùng event.
-- JVM giữ nhiều payload/stages chưa hoàn tất.
+- Per-event failures are not collected; finishing the loop does not mean writes completed.
+- Pending queues/in-flight counts grow; the driver may start throttling or rejecting requests.
+- A hot partition gets hammered by concurrent writes.
+- Retries after timeouts become hard to reconcile and can duplicate events.
+- The JVM retains large volumes of incomplete payloads and stages.
 
-**Giải pháp:** đặt giới hạn số in-flight, có upstream backpressure và thu thập **mỗi completion**. Với nguồn hàng đợi Kafka/stream, phải chỉ ACK offset/event sau khi đã đạt hợp đồng ghi mong muốn.
+**Solution:** enforce an in-flight cap, upstream backpressure, and track **every completion**. With Kafka/stream sources, acknowledge offsets/events only after meeting the required write contract.
 
-## 17. Ví dụ bounded async với Semaphore và completion tracking
+## 17. Bounded Async Example with Semaphore and Completion Tracking
 
-Một ví dụ **producer thread** có giới hạn `maxInFlight` và đợi tất cả stage đã gửi kết thúc:
+An example **producer thread** enforcing `maxInFlight` and awaiting completion of all submitted stages:
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -721,7 +721,7 @@ public WriteSummary ingest(
 
     try {
         for (Event event : source) {
-            permits.acquire(); // Chỉ gọi trên thread được phép block.
+            permits.acquire(); // Call only on a thread permitted to block.
             pending.register();
 
             try {
@@ -758,36 +758,36 @@ public WriteSummary ingest(
 }
 ```
 
-`Event`, `bindInsertWithStableEventId` và `recordFailure` là thành phần ứng dụng cần triển khai. Hàm `recordFailure` phải **nhanh và không ném exception** trong callback; trong production, ghi thất bại vào một queue/durable outcome store theo quy trình riêng. Nếu nó có thể ném lỗi, cần chặn lỗi trong handler để tránh mất slot và mất thông tin báo cáo.
+`Event`, `bindInsertWithStableEventId`, and `recordFailure` are application components to implement. `recordFailure` must be **fast and non-throwing** inside the callback; in production, log failures to a queue or durable outcome store via a separate workflow. If it can throw, catch errors in the handler to avoid leaking permits or losing reporting.
 
-Những điểm thiết kế:
+Design points:
 
-1. `Semaphore` giới hạn in-flight requests theo **số completion đang chờ**, không phải số item trong toàn bộ upstream.
-2. `Phaser` cho phép producer chờ tất cả request đã đăng ký hoàn tất trước khi báo summary.
-3. `whenComplete` phải **luôn giải phóng permit và deregister** dù request thành công/thất bại.
-4. `permits.acquire()` và `pending.arriveAndAwaitAdvance()` **blocking**: chỉ dùng ở thread điều phối riêng, **không** đưa vào callback của Driver hoặc reactive event loop.
-5. Nếu quá trình bị interrupted, caller cần quản lý event chưa submit và shutdown; skeleton này không thay một message broker/durable queue.
-6. Số in-flight nhỏ không bảo đảm upstream buffer nhỏ: source và retry queue cũng phải bounded.
+1. `Semaphore` bounds in-flight requests by **pending completions**, not total upstream items.
+2. `Phaser` lets the producer wait for all registered requests to finish before returning the summary.
+3. `whenComplete` must **always release the permit and deregister**, whether the request succeeds or fails.
+4. `permits.acquire()` and `pending.arriveAndAwaitAdvance()` are **blocking**: call them only on a dedicated coordinator thread, **never** inside a Driver callback or reactive event loop.
+5. If interrupted, callers must manage unsubmitted events and shutdown; this skeleton does not replace a message broker or durable queue.
+6. A small in-flight count does not guarantee small upstream buffers: sources and retry queues must also be bounded.
 
-**Nhận xét:** Đây là mẫu điều phối cho **nhiều query độc lập**, không phải CQL BATCH. Khi có yêu cầu atomicity nhiều row cùng partition hoặc eventual completion nhiều partition, phải chọn kỹ thuật phù hợp chứ không chỉ thay batch bằng async.
+**Note:** this orchestration pattern is for **many independent queries**, not a CQL BATCH. When you need multi-row atomicity in one partition or eventual completion across partitions, choose the right technique instead of merely swapping batches for async loops.
 
-## 18. Write ACK, LWT và wasApplied()
+## 18. Write ACKs, LWT, and wasApplied()
 
-Với mutation bình thường:
+For a regular mutation:
 
 ```java
 CompletionStage<AsyncResultSet> saved =
     session.executeAsync(insertBound);
 ```
 
-Khi `saved` thành công, Driver nhận acknowledgment theo statement consistency. Điều đó **không có nghĩa**:
+When `saved` succeeds, the Driver received acknowledgment at the statement's consistency level. That **does not mean**:
 
-- Mọi replica đã hội tụ.
-- Mọi bảng projection liên quan đều đã được cập nhật.
-- Không có ghi cạnh tranh với timestamp cao hơn.
-- Một uniqueness constraint nghiệp vụ được tự động áp dụng.
+- All replicas have converged.
+- All related projection tables have been updated.
+- No concurrent write with a higher timestamp occurred.
+- A business uniqueness constraint was automatically enforced.
 
-Với **LWT/conditional mutation**, `AsyncResultSet.wasApplied()` giúp biết điều kiện có áp dụng không:
+For **LWT/conditional mutations**, `AsyncResultSet.wasApplied()` tells whether the condition applied:
 
 ```sql
 INSERT INTO orders_by_id (
@@ -804,37 +804,37 @@ CompletionStage<Boolean> created =
     ).thenApply(AsyncResultSet::wasApplied);
 ```
 
-`true` nghĩa conditional statement được áp dụng; `false` nghĩa điều kiện không được thỏa (và có thể có thông tin hiện trạng trong result). Với statement **không conditional**, `wasApplied()` thường trả `true` và **không dùng nó để kết luận về uniqueness hay một phép kiểm tra điều kiện chưa từng tồn tại**.
+`true` means the conditional statement was applied; `false` means the condition was not satisfied (and current state may appear in the result). For **non-conditional** statements, `wasApplied()` normally returns `true`; **never use it to assert uniqueness or a conditional check that was never requested**.
 
-Một LWT có thể tốn thêm latency và cần serial consistency phù hợp (`SERIAL`/`LOCAL_SERIAL`), không phải một ghi async mặc định. Việc dùng `executeAsync` không làm mất hay tăng guarantee của LWT, mà chỉ đổi cách đợi kết quả trên client.
+LWT adds extra latency and requires proper serial consistency (`SERIAL`/`LOCAL_SERIAL`); it is not a default async write. Using `executeAsync` neither weakens nor strengthens LWT guarantees—it only changes how the client awaits the result.
 
-## 19. Lỗi trong truy cập async: timeout không đồng nghĩa chưa ghi
+## 19. Errors in Async Access: Timeout Does Not Mean Unwritten
 
-Cassandra là hệ phân tán; khi client nhận `WriteTimeoutException` hoặc lỗi network, một phần replica có thể đã nhận mutation. Vì vậy:
+Cassandra is distributed; when a client receives `WriteTimeoutException` or a network error, some replicas may already have received the mutation. Therefore:
 
-| Kết quả từ stage | Có thể kết luận gì? | Không được kết luận gì? |
+| Stage Outcome | What Can Be Concluded? | What Must Not Be Concluded? |
 |---|---|---|
-| Thành công của SELECT | Đã nhận trang hiện tại theo CL | Toàn bộ trang còn lại đã được fetch |
-| Thành công của INSERT bình thường | Đủ ACK theo CL | Mọi replica và projection đều đã hội tụ |
-| Thành công của LWT, `wasApplied()=false` | Điều kiện không áp dụng | Database/server lỗi chỉ vì kết quả false |
-| Completion lỗi timeout | Request chưa được xác nhận đầy đủ | Mutation chắc chắn chưa apply ở đâu |
-| Completion lỗi khi fetch trang N | Trang N thất bại | Các trang 1..N-1 chưa từng được đọc |
-| Callback mapping ném exception | Stage xử lý có thể thất bại | CQL nhất thiết đã thất bại |
-| Stage bị cancel ở client | Caller không tiếp tục đợi kết quả | Server chắc chắn dừng mutation |
+| SELECT succeeds | Current page received at CL | All remaining pages have been fetched |
+| Regular INSERT succeeds | Sufficient ACKs received at CL | All replicas and projections have converged |
+| LWT succeeds, `wasApplied()=false` | Condition did not apply | Database/server failed merely because result is false |
+| Completes with timeout error | Request not fully confirmed | Mutation definitely did not apply anywhere |
+| Error fetching page N | Page N failed | Pages 1..N-1 were never read |
+| Mapping callback throws | Processing stage may fail | CQL necessarily failed |
+| Stage cancelled on client | Caller stops waiting for result | Server definitely aborted the mutation |
 
-**Retry có điều kiện:**
+**Conditional retries:**
 
-- Với `INSERT` idempotent có primary key ổn định và payload cố định, có thể thiết kế retry an toàn hơn.
-- Với `counter = counter + 1`, retry sau timeout có thể tăng thêm một lần.
-- Với update trạng thái cạnh tranh, timestamp và LWT có vai trò riêng.
-- Với TTL, retried mutation có thể làm thay đổi thời điểm hết hạn, tùy query và chính sách timestamp/TTL.
-- Với các side effect khác (gửi email, thu tiền), không được retry cả pipeline mà không có idempotency key hoặc cơ chế deduplication.
+- For idempotent `INSERT`s with a stable primary key and fixed payload, retries can be designed more safely.
+- For `counter = counter + 1`, retrying after a timeout can double-increment.
+- For competing state updates, timestamps and LWT play distinct roles.
+- With TTLs, a retried mutation can shift expiration times depending on query and timestamp/TTL policies.
+- With external side effects (sending emails, charging payments), never retry the whole pipeline without an idempotency key or deduplication mechanism.
 
-**Không dùng `exceptionally(err -> completedEmptyList())` để che timeout thành “không có dữ liệu”** nếu hợp đồng API phân biệt lỗi và kết quả rỗng.
+**Never use `exceptionally(err -> completedEmptyList())` to disguise timeouts as “no data”** if the API contract distinguishes errors from empty results.
 
-## 20. CompletionException, exception chain và phân loại lỗi
+## 20. CompletionException, Exception Chains, and Error Classification
 
-Lỗi truyền qua `CompletionStage` có thể được bọc trong `CompletionException`. Khi chuyển sang `CompletableFuture.join()` ở một test hoặc boundary cho phép blocking, caller cũng thường nhận `CompletionException`. Cần xem **root cause** một cách có kiểm soát:
+Errors propagated through `CompletionStage` may be wrapped in `CompletionException`. When bridging to `CompletableFuture.join()` in a test or blocking-permitted boundary, callers also commonly receive `CompletionException`. Inspect the **root cause** systematically:
 
 ```java
 import java.util.concurrent.CompletionException;
@@ -849,64 +849,64 @@ static Throwable unwrapCompletion(Throwable error) {
 }
 ```
 
-Trong ứng dụng thật, có thể cần xử lý `ExecutionException` (khi gọi `get()`), driver-specific errors như `AllNodesFailedException`, `ReadTimeoutException`, `WriteTimeoutException` và các lỗi validation/mapping Java.
+In production applications, you may also need to handle `ExecutionException` (when calling `get()`), driver-specific errors like `AllNodesFailedException`, `ReadTimeoutException`, `WriteTimeoutException`, and Java validation/mapping exceptions.
 
-Không retry mọi `Throwable`. Cần phân biệt:
+Do not retry every `Throwable`. Distinguish:
 
-- **InvalidQueryException** / cú pháp, schema hoặc input sai: retry y hệt thường không có ích.
-- **Timeout/unavailable**: có thể cần retry, nhưng phải xem idempotency, RF/CL và sức khỏe cluster.
-- **Overloaded/too many requests**: cần backoff, điều chỉnh concurrency/rate.
-- **Mapping/codec exception**: sửa code/schema, không retry liên tục.
-- **Callback failure**: có thể do logic ứng dụng, không phải Cassandra.
+- **InvalidQueryException** / invalid syntax, schema, or input: identical retries rarely help.
+- **Timeout/unavailable**: may warrant retries, subject to idempotency, RF/CL, and cluster health.
+- **Overloaded/too many requests**: apply backoff and tune concurrency/rate.
+- **Mapping/codec exceptions**: fix code/schema; do not retry in a tight loop.
+- **Callback failures**: may stem from application logic, not Cassandra.
 
-Nếu dùng retry policy tích hợp của Driver, hãy hiểu precedence giữa policy, idempotence hint, execution profile và retry nghiệp vụ để không tạo retry storm ở nhiều tầng.
+If using the Driver's built-in retry policy, understand the precedence among policy, idempotence hints, execution profiles, and business-layer retries to avoid multi-layer retry storms.
 
-## 21. Cancellation, deadline và session lifecycle
+## 21. Cancellation, Deadlines, and Session Lifecycle
 
-`CompletionStage` không có `cancel()` như một API trừu tượng. Có thể gọi `toCompletableFuture()` để tương tác với một `CompletableFuture`, nhưng **cancel một future phía client không đồng nghĩa Cassandra chắc chắn ngừng thao tác đã gửi**.
+`CompletionStage` has no `cancel()` method in its abstract interface. You can call `toCompletableFuture()` to obtain a `CompletableFuture`, yet **cancelling a client-side future does not mean Cassandra definitely stops the dispatched operation**.
 
 ```java
 CompletableFuture<AsyncResultSet> future =
     session.executeAsync(bound).toCompletableFuture();
 
-// Không được suy ra từ future.cancel(true) rằng server đã rollback.
+// Do not infer from future.cancel(true) that the server rolled back.
 future.cancel(true);
 ```
 
-Tùy implementation Driver, cancel có thể ảnh hưởng future/completion hơn là một giao thức abort server-side. Hãy đặt request timeout/deadline và retry budget, đồng thời thiết kế mutation idempotent nếu cần.
+Depending on the Driver implementation, cancel affects future completion more than server-side protocol abortion. Set request timeouts/deadlines and retry budgets, and design idempotent mutations where required.
 
-### CqlSession phải sống đủ lâu
+### CqlSession Must Live Long Enough
 
-Không mở rồi đóng session cho từng HTTP request:
+Never open and close a session for each HTTP request:
 
 ```java
-// Anti-pattern: tạo session mới cho một lần truy vấn.
+// Anti-pattern: creating a new session for a single query.
 try (CqlSession s = CqlSession.builder().build()) {
     return s.executeAsync(statement);
 }
 ```
 
-Phương thức trên đóng session trước khi async stage có cơ hội hoàn tất; ngoài ra tạo session liên tục rất tốn kém. Trong Spring Boot, sử dụng singleton `CqlSession` được framework quản lý. Với ứng dụng CLI chạy một lần, chỉ đóng session **sau khi các stage đã hoàn tất**.
+That method closes the session before the async stage even has a chance to complete; moreover, creating sessions repeatedly is very expensive. In Spring Boot, use the framework-managed singleton `CqlSession`. In one-off CLI apps, close the session **only after all stages complete**.
 
-`CqlSession` có thể được đóng bất đồng bộ bằng `closeAsync()` khi cần quản lý thủ công, nhưng đóng khi còn in-flight requests cần có chiến lược drain/shutdown hợp lý. Trong Spring app, thường để container quản lý lifecycle.
+`CqlSession` can be closed asynchronously via `closeAsync()` when managed manually, though closing while requests are in flight requires a proper drain/shutdown strategy. In Spring apps, let the container manage lifecycle.
 
-## 22. Spring Data Cassandra: khi nào dùng Driver trực tiếp?
+## 22. Spring Data Cassandra: When to Use the Driver Directly?
 
-Trong một ứng dụng có cả repository, `CassandraTemplate` và Driver, nên phân ranh giới rõ:
+In an application combining repositories, `CassandraTemplate`, and the Driver, define clear boundaries:
 
-| Yêu cầu | API nên xem xét |
+| Requirement | API to Consider |
 |---|---|
-| CRUD entity thông thường với mapping và converter | `CassandraRepository` / `CassandraTemplate` |
-| Query mapped có `QueryOptions`/`Pageable` theo version | Repository hoặc Template thích hợp |
-| CQL custom, cần điều khiển `CompletionStage<AsyncResultSet>` | `CqlSession.executeAsync` |
-| Dòng reactive end-to-end và backpressure item-level | `ReactiveCassandraOperations`, `ReactiveCassandraTemplate` |
-| Ghi nhiều mutation cùng partition theo semantics batch | `CassandraBatchOperations` hoặc `BatchStatement` |
-| Cần kiểm soát driver paging state, warnings, coordinator | Driver `AsyncResultSet`/`ExecutionInfo` |
-| Cần mapping entity nhưng async performance đặc thù | Cân nhắc reactive mapping hoặc DAO tự map có kiểm chứng |
+| Routine entity CRUD with mapping and converters | `CassandraRepository` / `CassandraTemplate` |
+| Mapped queries with `QueryOptions`/`Pageable` per version | Appropriate Repository or Template |
+| Custom CQL requiring control over `CompletionStage<AsyncResultSet>` | `CqlSession.executeAsync` |
+| End-to-end reactive streams and item-level backpressure | `ReactiveCassandraOperations`, `ReactiveCassandraTemplate` |
+| Multi-mutation writes in the same partition with batch semantics | `CassandraBatchOperations` or `BatchStatement` |
+| Controlling driver paging state, warnings, coordinator | Driver `AsyncResultSet`/`ExecutionInfo` |
+| Entity mapping with specialized async performance | Consider reactive mapping or verified custom-mapped DAO |
 
-Đừng coi `CassandraTemplate` là wrapper tự động trả `CompletionStage` chỉ vì dùng Driver 4.x bên dưới. Nhiều API Template truyền thống là **imperative**. Ngược lại, dùng Driver trực tiếp nghĩa là phải chịu trách nhiệm bind, codec, mapping và xử lý null/TTL/consistency mà Spring Data có thể đã hỗ trợ ở tầng cao.
+Do not assume `CassandraTemplate` automatically wraps calls to return `CompletionStage` just because Driver 4.x sits underneath. Many traditional Template APIs are **imperative**. Conversely, using the Driver directly means taking responsibility for binding, codecs, mapping, and null/TTL/consistency handling that Spring Data may handle at higher layers.
 
-### Ví dụ service dùng DAO async
+### Example Service Using an Async DAO
 
 ```java
 import java.time.LocalDate;
@@ -932,11 +932,11 @@ public class OrderReadService {
 }
 ```
 
-`OrderAsyncDao` là lớp ứng dụng triển khai các method từ `CqlSession`; tên `authenticatedCustomerId` nhắc rằng **partition key/tenant phải đến từ context được cấp quyền**, không tin input tự khai. Chuyển `CompletionStage` lên HTTP controller cần xem framework có hỗ trợ return type và lifecycle async cụ thể hay không; không nên block bằng `join()` để “cho chạy”.
+`OrderAsyncDao` is an application class implementing methods over `CqlSession`; the parameter name `authenticatedCustomerId` reminds us that **partition keys/tenants must come from an authorized context**, not unverified user input. Propagating `CompletionStage` up to an HTTP controller requires checking whether your web framework supports that return type and async lifecycle; never block with `join()` just “to make it work”.
 
-## 23. QueryOptions ở Driver và Spring Data: page size/CL/timeout
+## 23. QueryOptions in Driver vs. Spring Data: Page Size/CL/Timeout
 
-Ở Driver, cấu hình statement:
+At the Driver layer, configuring a statement:
 
 ```java
 import java.time.Duration;
@@ -953,23 +953,23 @@ CompletionStage<AsyncResultSet> stage =
     session.executeAsync(bound);
 ```
 
-Ba option độc lập:
+Three independent options:
 
-- `pageSize`: số row mục tiêu **mỗi trang**; không phải tổng LIMIT.
-- `consistencyLevel`: số/phạm vi replica cần đáp ứng cho request/trang; xem RF và DC.
-- `timeout`: giới hạn chờ của request theo driver; timeout không chứng minh mutation chưa đến server.
+- `pageSize`: target row count **per page**; not total LIMIT.
+- `consistencyLevel`: number/scope of replicas required per request/page; consider RF and DC.
+- `timeout`: driver-level request wait deadline; timeouts do not prove a mutation never reached the server.
 
-Trong Spring Data Cassandra, `QueryOptions` là một class ở tầng Spring dùng để truyền một số tùy chọn xuống infrastructure theo API được hỗ trợ. **Đừng nhầm `QueryOptions` của Spring với `BoundStatement` option của Java Driver**; chúng khác package/lifecycle và không phải mọi option được áp dụng như nhau ở mọi version.
+In Spring Data Cassandra, `QueryOptions` is a Spring-layer class used to pass selected options down into supported APIs. **Do not confuse Spring's `QueryOptions` with Java Driver's `BoundStatement` options**; they belong to different packages/lifecycles and not every option applies identically across versions.
 
-### Lựa chọn local DC
+### Choosing Local DC
 
-Với RF=3 trong `dc1`, `LOCAL_QUORUM` cần hai replica tại local DC; nhưng chỉ định `local-datacenter` trên driver không có nghĩa mọi request đã mặc định `LOCAL_QUORUM`. Cần kiểm tra execution profile/statement config thực tế.
+With RF=3 in `dc1`, `LOCAL_QUORUM` requires two replicas in the local DC; however, setting `local-datacenter` on the driver does not mean every request defaults to `LOCAL_QUORUM`. Inspect your actual execution profile/statement config.
 
-Với request chỉ đọc một partition nóng, nâng CL có thể làm latency tăng, nhưng giảm CL không giải quyết chi phí đọc tombstone/wide partition. Cần vừa thiết kế primary key, vừa đánh giá consistency đúng yêu cầu nghiệp vụ.
+For requests hitting a hot partition, raising CL can increase latency, while lowering CL will not solve the cost of scanning tombstones or wide partitions. Design primary keys carefully while matching consistency to business requirements.
 
-## 24. AsyncResultSet và quan sát quá trình đọc
+## 24. AsyncResultSet and Observing Reads
 
-`AsyncResultSet.getExecutionInfo()` cung cấp metadata của lần thực thi, ví dụ coordinator, số lần thử, warnings và paging state theo API version. Có thể lấy thông tin cho metric/trace:
+`AsyncResultSet.getExecutionInfo()` exposes execution metadata such as coordinator, attempt counts, warnings, and paging state depending on API version. You can extract telemetry for metrics/traces:
 
 ```java
 CompletionStage<Void> observed =
@@ -981,28 +981,28 @@ CompletionStage<Void> observed =
         });
 ```
 
-`recordCoordinator`/`recordWarnings` là các helper minh họa, phải **nhẹ** và không ném exception trong callback. Nếu gọi trace lookup đồng bộ như `getQueryTrace()` trong callback driver I/O thread, có thể gây blocking; dùng API async nếu cần, và chỉ bật tracing có chọn lọc.
+`recordCoordinator`/`recordWarnings` are illustrative helpers and must be **lightweight** and non-throwing inside the callback. Calling a synchronous trace lookup like `getQueryTrace()` inside a driver I/O thread callback can block; use async APIs when needed and enable tracing selectively.
 
-Các metric hữu ích:
+Useful metrics:
 
-1. Số in-flight requests (và cap thực tế).
-2. Latency p50/p95/p99 theo query type, table và page.
-3. Thời gian hoàn tất toàn bộ một multi-page operation.
-4. Số pages fetched, rows returned và bytes xử lý.
-5. Timeout, unavailable, retry count và speculative execution.
+1. In-flight request count (and actual cap).
+2. Latency p50/p95/p99 by query type, table, and page.
+3. End-to-end completion time of a multi-page operation.
+4. Pages fetched, rows returned, and bytes processed.
+5. Timeouts, unavailable errors, retry counts, and speculative executions.
 6. Driver request throttling/queue depth.
-7. Hot partition, tombstone scan, compaction backlog.
-8. Số lần bỏ dở paging giữa chừng.
-9. Lỗi callback/mapping ở phía ứng dụng.
-10. Tỷ lệ timeouts dẫn tới retry vs dead-letter/reconciliation.
+7. Hot partitions, tombstone scans, compaction backlog.
+8. Mid-pagination abandonment rate.
+9. Application-side callback/mapping errors.
+10. Ratio of timeouts leading to retries vs. dead-letter/reconciliation.
 
-Không ghi raw CQL bind values, paging token hoặc dữ liệu khách hàng vào log debug production. Paging token có thể cần được coi là dữ liệu nhạy cảm về ngữ cảnh query.
+Never log raw CQL bind values, paging tokens, or customer data in production debug logs. Paging tokens may need to be treated as sensitive query-context data.
 
-## 25. Kiểm thử thực hành: một trang và nhiều trang
+## 25. Hands-On Testing: Single Page and Multiple Pages
 
-Chỉ thực hiện trên **keyspace test riêng**, không chạy truy vấn tải lớn trên production.
+Run these only on a **dedicated test keyspace**; never execute heavy load tests against production.
 
-### Bước 1 — Tạo keyspace và bảng
+### Step 1 — Create Keyspace and Table
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS async_lab
@@ -1025,13 +1025,13 @@ CREATE TABLE IF NOT EXISTS async_lab.orders_by_customer_month (
 );
 ```
 
-`dc1` phải khớp tên DC của môi trường lab; RF=1 chỉ để học API, không kiểm tra quorum/failover. Không thay RF/khởi động lại cluster production để làm bài học.
+`dc1` must match your lab environment's DC name; RF=1 is only for learning the API, not for testing quorum or failover. Never change RF or restart a production cluster for lab exercises.
 
-### Bước 2 — Seed ít nhất 12 rows một partition
+### Step 2 — Seed at Least 12 Rows in One Partition
 
-Tạo 12 order ID khác nhau cho cùng `customer_id` và `bucket_month`, timestamp `placed_at` tăng dần. Có thể dùng các INSERT chuẩn bị trước bằng Java Driver để tránh viết CQL dài; đảm bảo tất cả 12 rows thuộc **cùng partition**.
+Generate 12 distinct order IDs for the same `customer_id` and `bucket_month` with ascending `placed_at` timestamps. You can use prepared INSERTs via the Java Driver to avoid long CQL scripts; ensure all 12 rows belong to **the same partition**.
 
-### Bước 3 — Truy vấn với page size 4
+### Step 3 — Query with Page Size 4
 
 ```java
 BoundStatement select = prepared.bind(customerId, month)
@@ -1041,24 +1041,24 @@ CompletionStage<AsyncResultSet> first =
     session.executeAsync(select);
 ```
 
-Khi stage đầu hoàn tất, đọc `currentPage()` và kiểm tra `hasMorePages()`. Lặp `fetchNextPage()` theo một helper `thenCompose` cho đến hết. Không khẳng định số row của mỗi trang luôn **chính xác** bằng 4: page size là hướng dẫn, không phải một cam kết tuyệt đối.
+When the first stage completes, read `currentPage()` and inspect `hasMorePages()`. Chain `fetchNextPage()` through a `thenCompose` helper until exhausted. Do not assert that every page always contains **exactly** 4 rows: page size is a hint, not an absolute guarantee.
 
-### Bước 4 — Tách việc đọc trang và thời điểm hoàn tất
+### Step 4 — Separate Single-Page Read from Full Completion
 
-Tạo hai phép thử:
+Write two assertions/measurements:
 
-- Stage đầu hoàn tất và caller đọc được **chỉ trang đầu**.
-- Stage đầy đủ ở `collectPages(...)` hoàn tất sau khi mọi trang được xử lý.
+- The first stage completes and the caller reads **only the first page**.
+- The full stage in `collectPages(...)` completes only after all pages are processed.
 
-Đo riêng latency của hai phép này. Kết luận “query đã đọc toàn bộ partition” chỉ đúng với stage thứ hai, không đúng với stage đầu.
+Measure latencies for each separately. Concluding “the query read the entire partition” applies only to the second stage, not the first.
 
-### Bước 5 — Thử câu query chỉ một row
+### Step 5 — Test a Single-Row Query
 
-Tạo thêm bảng `orders_by_id` với primary key `order_id`, kiểm tra `rs.one()` trả row hoặc `null`. Không giả định một select theo `customer_id + bucket_month` trả tối đa một row.
+Create another table `orders_by_id` with primary key `order_id`, and verify `rs.one()` returns a row or `null`. Never assume a select by `customer_id + bucket_month` returns at most one row.
 
-### Bước 6 — Thử callback ném lỗi
+### Step 6 — Test a Throwing Callback
 
-Cho một mapping function cố ý ném `IllegalArgumentException`:
+Have a mapping function intentionally throw `IllegalArgumentException`:
 
 ```java
 CompletionStage<Integer> mapped =
@@ -1068,23 +1068,23 @@ CompletionStage<Integer> mapped =
         });
 
 mapped.whenComplete((value, error) -> {
-    // Assert error != null trong test.
+    // Assert error != null in the test.
 });
 ```
 
-Lỗi này không chứng minh Cassandra đã thất bại; nó nằm ở tầng callback ứng dụng. Kiểm thử phải quan sát **stage sau mapping**, không chỉ stage trả trực tiếp từ `executeAsync`.
+This error does not prove Cassandra failed; it originates in the application callback layer. Tests must observe the **post-mapping stage**, not only the stage returned directly by `executeAsync`.
 
-### Bước 7 — Thử điều kiện LWT
+### Step 7 — Test LWT Condition
 
-Một `INSERT ... IF NOT EXISTS` dùng prepared statement, gọi hai lần với cùng ID. Phép đầu `wasApplied()` có thể true, phép thứ hai false khi row đã tồn tại. Chạy trên keyspace test, không biến nó thành bài benchmark tốc độ ghi thông thường.
+Prepare an `INSERT ... IF NOT EXISTS` statement and invoke it twice with the same ID. The first call can yield `wasApplied()` true, and the second false once the row exists. Run this in the test keyspace rather than turning it into a normal write throughput benchmark.
 
-### Bước 8 — Thử in-flight cap
+### Step 8 — Test In-Flight Cap
 
-Gửi nhiều INSERT với mã `Semaphore` ở mục 17. Theo dõi số request đang chạy và xác minh không vượt K. Một test đúng phải **đợi completion** và ghi nhận thất bại, không đo mỗi thời gian vòng for gửi request.
+Submit many INSERTs using the `Semaphore` code from section 17. Track in-flight counts and verify they never exceed K. A valid test must **await completion** and record failures rather than merely timing the submission `for` loop.
 
-## 26. Khung JUnit cho DAO bất đồng bộ
+## 26. JUnit Skeleton for an Asynchronous DAO
 
-Ví dụ khung integration test khi Spring Boot đã cung cấp `CqlSession` test và DAO:
+Example integration test skeleton when Spring Boot provides a test `CqlSession` and DAO:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1099,8 +1099,8 @@ class AsyncOrderDaoIntegrationTest {
 
     @Test
     void readsAllPagesWithoutBlockingDriverCallback() throws Exception {
-        // Setup: seed 12 rows trong cùng partition.
-        // DAO đang dùng pageSize=4 và collection limit đủ lớn.
+        // Setup: seed 12 rows in the same partition.
+        // DAO uses pageSize=4 and a sufficiently large collection limit.
 
         List<OrderSummary> rows = dao.listRecent(customerId, month)
             .toCompletableFuture()
@@ -1111,86 +1111,86 @@ class AsyncOrderDaoIntegrationTest {
 }
 ```
 
-`dao`, `customerId`, `month` và seed fixture là các thành phần cần triển khai. `get(15, TimeUnit.SECONDS)` **chỉ chấp nhận được ở luồng của một test/boundary đồng bộ**, không đặt trong callback hoặc driver I/O thread. Timeout 15 giây là ví dụ cho lab, không phải production default.
+`dao`, `customerId`, `month`, and the seed fixture are components to implement. Calling `get(15, TimeUnit.SECONDS)` is **acceptable only on a test thread or synchronous boundary**, never inside a callback or driver I/O thread. The 15-second timeout is a lab example, not a production default.
 
-### Những ca nên có
+### Cases to Include
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Query trả 0 row | `one()` trả `null` hoặc List rỗng theo hợp đồng |
-| Query trả 1 row | Mapping DTO đúng CQL type và null handling |
-| 12 rows, page size 4 | Toàn bộ 12 row được duyệt qua các stage trang |
-| Không gọi `fetchNextPage()` | Chỉ thấy trang hiện tại |
-| Error ở trang thứ 2 | Stage toàn pipeline thất bại/được ghi nhận, không âm thầm trả partial |
-| Error trong mapper | Stage sau `thenApply` thất bại dù query stage thành công |
-| Callback blocking sai | Test code review/guard không gọi `execute()` hoặc `join()` trong callback |
-| LWT `wasApplied()` false | Bị phân biệt với CQL error |
-| Concurrent writes cùng key | Không mặc định hoàn tất theo thứ tự submit |
-| Cancel sau dispatch | Không giả định mutation server rollback |
-| In-flight cap K | Không vượt giới hạn; mỗi completion trả slot |
-| RF/CL không phù hợp | Unavailable/timeout được xử lý, không đổi thành “không có row” |
-| Ngắt source/shutdown | Outstanding outcomes được drain hoặc lưu để replay |
+| Query returns 0 rows | `one()` returns `null` or empty List per contract |
+| Query returns 1 row | DTO mapping handles CQL types and nulls accurately |
+| 12 rows, page size 4 | All 12 rows are traversed across page stages |
+| Without calling `fetchNextPage()` | Only the current page is visible |
+| Error on page 2 | Full pipeline stage fails/is recorded, never silently returning partial data |
+| Error in mapper | Post-`thenApply` stage fails even though query stage succeeded |
+| Improper blocking in callback | Code review/guard verifies no `execute()` or `join()` inside callbacks |
+| LWT `wasApplied()` false | Distinguished from CQL errors |
+| Concurrent writes to same key | Do not assume completion matches submission order |
+| Cancel after dispatch | Do not assume server-side mutation rollback |
+| In-flight cap K | Limit not exceeded; every completion releases a slot |
+| Mismatched RF/CL | Unavailable/timeouts are handled, not turned into “no row” |
+| Source interruption/shutdown | Outstanding outcomes are drained or persisted for replay |
 
-Không dùng test RF=1 để chứng minh behavior của `LOCAL_QUORUM` khi replica lỗi hoặc hội tụ multi-DC.
+Do not use RF=1 tests to prove `LOCAL_QUORUM` behavior under replica failure or multi-DC convergence.
 
-## 27. Lỗi thiết kế thường gặp
+## 27. Common Design Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách làm đúng |
+| Mistake | Why It Is Dangerous | Right Approach |
 |---|---|---|
-| Gọi `executeAsync` rồi không giữ stage | Không biết completion hoặc failure | Return/compose/observe stage |
-| Duyệt `currentPage()` rồi coi là toàn bộ rows | Mất các trang sau | `hasMorePages()` + `fetchNextPage()` |
-| Dùng `thenApply` cho method trả stage | Stage lồng nhau, caller khó xử lý | `thenCompose` |
-| Gọi `session.execute()` trong callback | Có thể block driver I/O thread/deadlock | Dùng `executeAsync` và compose |
-| Gọi `join()` trong callback | Giữ driver thread chờ I/O | Truyền stage liên tục |
-| CPU work nặng trong callback | Giảm throughput, tăng p99 | `thenApplyAsync` + bounded executor |
-| Dùng `all()`/List lớn không giới hạn | OOM và memory spike | Paging theo nhu cầu, maxRows hoặc streaming |
-| `setPageSize(20)` rồi tưởng là `LIMIT 20` | Trả nhiều dữ liệu hơn dự kiến | CQL LIMIT hoặc maxRows đúng hợp đồng |
-| Gửi 1 triệu futures cùng lúc | Hàng đợi/pending quá tải | In-flight cap + backpressure |
-| Có in-flight cap nhưng upstream queue vô hạn | Vẫn có thể OOM | Bounded queue/durable source |
-| Thấy timeout và retry counter | Có thể double increment | Idempotency/dedup phù hợp |
-| Chuyển DB error thành Optional.empty | Hiểu nhầm sự cố thành 404 | Phân biệt error với not found |
-| Tin cancel future là rollback | Server có thể đã ghi | Deadline + reconciliation |
-| Đóng session ngay khi stage chưa xong | Query lỗi/cleanup race | Long-lived session, drain khi shutdown |
-| Dùng paging token không kiểm tra tenant | Rò rỉ/đọc chéo dữ liệu | Token gắn query/auth context |
-| Nghĩ async giải quyết hot partition | Chỉ tăng request song song tới cùng key | Thiết kế partition/bucket/shard |
-| Gọi `wasApplied` để chứng minh insert thường unique | Không có conditional semantics | `IF NOT EXISTS` khi cần LWT |
-| Đếm stage tạo ra làm throughput | Không đo ACK thực tế | Đo completed ops/sec, latency, errors |
+| Calling `executeAsync` and discarding the stage | Completions or failures go unobserved | Return/compose/observe the stage |
+| Iterating `currentPage()` as if it were all rows | Drops subsequent pages | `hasMorePages()` + `fetchNextPage()` |
+| Using `thenApply` for a stage-returning method | Nested stages, awkward for callers | `thenCompose` |
+| Calling `session.execute()` inside a callback | Can block driver I/O threads/deadlock | Use `executeAsync` and compose |
+| Calling `join()` inside a callback | Holds driver thread waiting for I/O | Chain stages continuously |
+| Heavy CPU work in callbacks | Reduces throughput, spikes p99 | `thenApplyAsync` + bounded executor |
+| Unbounded `all()` / large `List` | OOM and memory spikes | Page on demand, enforce `maxRows`, or stream |
+| Using `setPageSize(20)` thinking it is `LIMIT 20` | Returns more data than expected | CQL `LIMIT` or contract-enforced `maxRows` |
+| Firing 1 million futures simultaneously | Overloads queues/pending limits | In-flight cap + backpressure |
+| Having an in-flight cap with an unbounded upstream queue | Still risks OOM | Bounded queue/durable source |
+| Retrying counters after timeout | Can double-increment | Proper idempotency/dedup |
+| Converting DB errors into `Optional.empty` | Mistakes outages for 404 | Distinguish errors from not-found |
+| Assuming cancelling a future rolls back | Server may have already written | Deadlines + reconciliation |
+| Closing session before stages finish | Query errors/cleanup races | Long-lived session, drain on shutdown |
+| Using paging tokens without tenant checks | Data leakage / cross-tenant reads | Bind tokens to query/auth context |
+| Thinking async fixes hot partitions | Only increases parallel hits to same key | Redesign partition/bucket/shard |
+| Calling `wasApplied` to assert unique normal inserts | Lacks conditional semantics | `IF NOT EXISTS` when LWT is needed |
+| Measuring created stages as throughput | Fails to measure real ACKs | Measure completed ops/sec, latency, errors |
 
-## 28. Checklist trước khi đưa async DAO vào production
+## 28. Pre-Production Async DAO Checklist
 
-1. **Query-driven design:** SELECT có đủ partition key và clustering restrictions phù hợp chưa?
-2. **Đúng API:** dùng `CqlSession.executeAsync` thay vì bọc `execute` sync vào thread pool?
-3. **Prepared statement:** chỉ prepare một lần, bind values có type CQL đúng?
-4. **Stage lifecycle:** mọi stage đều được return/await tại boundary hoặc quan sát lỗi đúng?
-5. **Paging:** hiểu `currentPage` chỉ là một trang, có chủ động fetch các trang sau khi cần?
-6. **Tổng dữ liệu:** có maxRows, LIMIT, continuation hoặc streaming để tránh giữ dữ liệu vô hạn?
-7. **Threading:** không blocking trong callback, CPU work nặng được offload hợp lý?
-8. **Executor:** có giới hạn thread/queue, không sinh pool mới per request?
-9. **Bounded concurrency:** có in-flight limit và release permit ngay cả khi lỗi?
-10. **Upstream backpressure:** source/queue có bounded/durable không?
-11. **Ordering:** có nhiều mutation cùng cell cần serialize hoặc LWT?
-12. **Timeout:** có request timeout và overall operation deadline; lỗi từng page được truyền?
-13. **Retry:** đã phân loại idempotent vs counter/LWT và không retry storm?
-14. **Cancellation:** không dựa vào cancel future như rollback giao dịch?
-15. **Consistency/RF:** CL, local DC, replication và failover đáp ứng nhu cầu?
-16. **Entity mapping:** nếu dùng Driver trực tiếp, đã test row mapper, codec, null và timestamp?
-17. **Security:** bind marker cho giá trị, kiểm tra tenant authorization và paging token?
-18. **Observability:** metrics latency p95/p99, pages, in-flight, throttle, failures và warnings?
-19. **Shutdown:** session được quản lý vòng đời, outstanding requests được drain/replay?
-20. **Integration tests:** có 0/1/nhiều page, error trang sau, mapper failure và cancellation?
-21. **Data quality:** paging không được xem là snapshot, TTL/concurrent writes đã được xét?
-22. **SLO:** benchmark throughput **acknowledged** và memory, không chỉ tốc độ submit?
+1. **Query-driven design:** Does SELECT supply the full partition key and proper clustering restrictions?
+2. **Right API:** Are you using `CqlSession.executeAsync` rather than wrapping sync `execute` in a thread pool?
+3. **Prepared statements:** Prepared once, with bind values matching CQL types?
+4. **Stage lifecycle:** Is every stage returned/awaited at boundaries or properly observed for errors?
+5. **Paging:** Do you treat `currentPage` as a single page and explicitly fetch subsequent pages when needed?
+6. **Total volume:** Are `maxRows`, `LIMIT`, continuation, or streaming in place to prevent unbounded memory retention?
+7. **Threading:** No blocking inside callbacks, and heavy CPU work offloaded appropriately?
+8. **Executor:** Bounded threads and queues, never creating pools per request?
+9. **Bounded concurrency:** In-flight limit enforced, with permits released even on failure?
+10. **Upstream backpressure:** Are sources/queues bounded or durable?
+11. **Ordering:** Are concurrent mutations to the same cell serialized or guarded by LWT when needed?
+12. **Timeouts:** Request timeouts and overall operation deadlines set; per-page errors propagated?
+13. **Retries:** Idempotent operations distinguished from counters/LWT, avoiding retry storms?
+14. **Cancellation:** Never relying on future cancellation as transactional rollback?
+15. **Consistency/RF:** Do CL, local DC, replication, and failover satisfy requirements?
+16. **Entity mapping:** When using the Driver directly, are row mappers, codecs, nulls, and timestamps tested?
+17. **Security:** Positional/named bind markers for values, tenant authorization, and protected paging tokens?
+18. **Observability:** Metrics for p95/p99 latency, pages, in-flight counts, throttling, failures, and warnings?
+19. **Shutdown:** Lifecycle-managed session, outstanding requests drained/replayed?
+20. **Integration tests:** Covering 0/1/multi-page reads, later-page errors, mapper failures, and cancellation?
+21. **Data quality:** Paging not treated as a snapshot; TTLs and concurrent writes accounted for?
+22. **SLOs:** Benchmarking **acknowledged** throughput and memory, not merely submission rate?
 
-**Kết luận:** Trong Java Driver 4.x, `CompletionStage` là phương tiện **tổ hợp các bước bất đồng bộ và truyền lỗi**, còn `AsyncResultSet` là **kết quả của một trang** cần xử lý thông qua `currentPage()`, `hasMorePages()` và `fetchNextPage()`. Một ứng dụng đúng không block driver callback, không bỏ qua lỗi stage, không gửi request vô hạn và không để kết quả nhiều trang tích tụ không giới hạn trong RAM. Với Spring Data Cassandra, chọn Driver async khi cần kiểm soát sâu CQL/paging/metadata, hoặc dùng repository/template/reactive operations khi mapping và backpressure ở tầng cao phù hợp hơn. **Dù chọn API nào, partition key, consistency, paging, retry, authorization và khả năng vận hành cluster vẫn quyết định tính đúng đắn và hiệu năng.**
+**Conclusion:** In Java Driver 4.x, `CompletionStage` is the vehicle for **composing asynchronous steps and propagating errors**, while `AsyncResultSet` is the **result of a single page** processed via `currentPage()`, `hasMorePages()`, and `fetchNextPage()`. A well-built application never blocks driver callbacks, never ignores stage errors, never fires unbounded requests, and never accumulates multi-page results unboundedly in RAM. With Spring Data Cassandra, pick Driver async when you need fine-grained control over CQL/paging/metadata, or use repositories/templates/reactive operations when higher-level mapping and backpressure fit better. **Regardless of API choice, partition keys, consistency, paging, retries, authorization, and cluster operations still determine correctness and performance.**
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra Java Driver 4 — Asynchronous Programming](https://apache.github.io/cassandra-java-driver/4.18.1/core/async/): `CompletionStage`, callback threading và error handling.
-- [Apache Cassandra Java Driver 4 — Paging](https://apache.github.io/cassandra-java-driver/4.18.1/core/paging/): `AsyncResultSet`, `currentPage`, `fetchNextPage` và paging state.
-- [Apache Cassandra Java Driver 4 — AsyncResultSet API](https://apache.github.io/cassandra-java-driver/4.18.1/api/com/datastax/oss/driver/api/core/cql/AsyncResultSet.html): giao diện kết quả truy vấn bất đồng bộ.
-- [Apache Cassandra Java Driver 4 — AsyncPagingIterable API](https://apache.github.io/cassandra-java-driver/4.18.1/api/com/datastax/oss/driver/api/core/AsyncPagingIterable.html): duyệt page, `one` và `remaining`.
-- [Apache Cassandra Java Driver 4 — Request Throttling](https://apache.github.io/cassandra-java-driver/4.18.1/core/throttling/): điều tiết request và giới hạn hàng đợi.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế bảng theo truy vấn và primary key.
-- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): entity mapping, query và CRUD.
-- [Spring Data Cassandra — Reactive Support](https://docs.spring.io/spring-data/cassandra/reference/cassandra/reactive-cassandra.html): reactive operations và mô hình streaming.
+- [Apache Cassandra Java Driver 4 — Asynchronous Programming](https://apache.github.io/cassandra-java-driver/4.18.1/core/async/): `CompletionStage`, callback threading, and error handling.
+- [Apache Cassandra Java Driver 4 — Paging](https://apache.github.io/cassandra-java-driver/4.18.1/core/paging/): `AsyncResultSet`, `currentPage`, `fetchNextPage`, and paging state.
+- [Apache Cassandra Java Driver 4 — AsyncResultSet API](https://apache.github.io/cassandra-java-driver/4.18.1/api/com/datastax/oss/driver/api/core/cql/AsyncResultSet.html): asynchronous query result interface.
+- [Apache Cassandra Java Driver 4 — AsyncPagingIterable API](https://apache.github.io/cassandra-java-driver/4.18.1/api/com/datastax/oss/driver/api/core/AsyncPagingIterable.html): page iteration, `one`, and `remaining`.
+- [Apache Cassandra Java Driver 4 — Request Throttling](https://apache.github.io/cassandra-java-driver/4.18.1/core/throttling/): request throttling and queue limits.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven table and primary key design.
+- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): entity mapping, queries, and CRUD.
+- [Spring Data Cassandra — Reactive Support](https://docs.spring.io/spring-data/cassandra/reference/cassandra/reactive-cassandra.html): reactive operations and streaming model.
 - [Java SE — CompletionStage](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletionStage.html): `thenApply`, `thenCompose`, `handle`, `whenComplete`.

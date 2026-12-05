@@ -1,39 +1,39 @@
-# Đồng bộ fixture với schema và public API
+# Keeping Fixtures Synchronized with Schema and Public APIs
 
-> **Chương:** Test data  
-> **Phạm vi:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc ứng dụng Spring Modulith bằng `ApplicationModules` và các quy tắc phụ thuộc module; thực hành `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu, tích hợp và CI quality gate để ngăn phụ thuộc sai và hồi quy.
+> **Chapter:** Test data  
+> **Scope:** `SPRING_MODULITH_VERIFICATION_TESTING` — verify Spring Modulith architectural boundaries with `ApplicationModules` and module dependency rules; practice `@ApplicationModuleTest`, events, databases, integration tests, and CI quality gates to prevent illegal dependencies and regressions.
 
-## 1. Khi thêm một trường vào schema, fixture và API phải thay đổi thế nào?
+## 1. When Adding a Field to the Schema, How Must Fixtures and APIs Change?
 
-Một ứng dụng bán hàng có module `orders` và `billing`. Ở phiên bản V1, đơn hàng được lưu với `id`, `sku`, `quantity`, `total_minor` và `placed_at`; public event `OrderPlaced` cũng truyền số tiền nhưng không có đơn vị tiền tệ. V2 mở rộng hệ thống sang nhiều loại tiền và thêm `currency VARCHAR(3) NOT NULL` vào bảng `shop_orders`, đồng thời đưa `currency` vào event để `billing` tính toán đúng.
+A retail application has modules `orders` and `billing`. In V1, orders are persisted with `id`, `sku`, `quantity`, `total_minor`, and `placed_at`; the public `OrderPlaced` event also carries the amount without a currency unit. V2 expands to multi-currency, adding `currency VARCHAR(3) NOT NULL` to `shop_orders` while including `currency` in the event so `billing` calculates accurately.
 
-Người phát triển sửa migration và Java record production, nhưng quên cập nhật `OrderFixtures` và JSON event fixture cũ. Hậu quả có thể khác nhau theo đường test:
+A developer updates the migration and production Java record, yet forgets to update `OrderFixtures` and older JSON event fixtures. The fallout varies by test path:
 
-| Đường kiểm thử | Triệu chứng khi fixture không theo kịp | Nguyên nhân sâu |
+| Test path | Symptom when fixtures lag behind | Root cause |
 | --- | --- | --- |
-| Unit test dùng constructor mới | Compile FAIL vì thiếu `currency` | Fixture không theo public API mới |
-| SQL seed của repository test | Insert FAIL do `currency NOT NULL` | Fixture không theo DB schema mới |
-| Test chỉ có mock repository | Vẫn PASS dù runtime insert thiếu `currency` | Mock che tương thích DB |
-| Event serialization snapshot | Expected JSON thiếu `currency` | Contract event đổi nhưng snapshot chưa được review |
-| Một consumer ngoài module | Deserialization hoặc xử lý số tiền sai | Thay đổi public API mà thiếu compatibility test |
-| CI chạy mỗi structural test | `ApplicationModules.verify()` PASS nhưng migration/runtime FAIL | Architectural gate không kiểm schema/value contract |
+| Unit test calling the new constructor | Compilation FAILS missing `currency` | Fixture does not match the new public API |
+| SQL seed in repository test | Insert FAILS on `currency NOT NULL` | Fixture does not match the new DB schema |
+| Test using only a mock repository | Still PASSES even if runtime insert omits `currency` | Mock masks DB incompatibility |
+| Event serialization snapshot | Expected JSON lacks `currency` | Event contract changed yet snapshot was not reviewed |
+| External module consumer | Deserialization or monetary calculation breaks | Public API changed without compatibility tests |
+| CI runs only structural tests | `ApplicationModules.verify()` PASSES yet migration/runtime FAILS | Architectural gate checks neither schemas nor value contracts |
 
-Đây là **contract drift** giữa ba bề mặt: **database schema**, **public API của module** và **test fixture**. Câu hỏi thực hành không chỉ là “thêm `currency` vào fixture”, mà là:
+This is **contract drift** across three surfaces: the **database schema**, the **module's public API**, and **test fixtures**. The practical question is not merely "add `currency` to the fixture", but:
 
-1. Trường mới có ý nghĩa gì và bắt buộc ở đâu?
-2. Migration xử lý dữ liệu cũ theo quy tắc nào?
-3. Public API thay đổi có tương thích với caller/consumer cũ không?
-4. Test data được tạo qua API công bố hay lén viết vào internal repository?
-5. Bài test nào chứng minh cả schema và API hoạt động trên cùng một scenario?
+1. What does the new field mean, and where is it mandatory?
+2. Under what rules does the migration handle legacy data?
+3. Does the public API change stay compatible with existing callers/consumers?
+4. Is test data built through the published API or snuck into internal repositories?
+5. Which test proves both the schema and API work together on the same scenario?
 
-**Kết luận trước:** Một fixture đồng bộ không phải bản sao tất cả fields của bảng hoặc DTO. Nó là một tập dữ liệu **hợp lệ theo các hợp đồng mà test cần kiểm**, đủ để gây lỗi khi một contract bị phá vỡ. Nếu thay đổi contract có chủ đích, phải cập nhật cả fixture lẫn tests compatibility/negative cases, không chỉ sửa để test xanh.
+**Upfront conclusion:** a synchronized fixture is not a mirror of every table column or DTO field. It is a dataset **valid under the contracts the test checks**, strong enough to fail when any contract breaks. When a contract changes intentionally, update fixtures alongside compatibility and negative tests — never tweak things merely to get green builds.
 
-## 2. “Đồng bộ” nghĩa là kiểm được ba chiều, không chỉ sửa code cho compile
+## 2. "Synchronized" Means Verifying Three Dimensions, Not Just Compiling
 
 ```mermaid
 flowchart TD
-    S["Schema thật / migration"] <--> F["Fixture & test-data factory"]
-    F <--> A["Public command / event / query API"]
+    S["Real schema / migration"] <--> F["Fixtures & test-data factories"]
+    F <--> A["Public command / event / query APIs"]
     A <--> S
     S --> T["DB integration / migration tests"]
     A --> C["Module / consumer contract tests"]
@@ -43,40 +43,40 @@ flowchart TD
     C --> G
 ```
 
-| Mối liên hệ | Nội dung phải giữ | Phép kiểm tốt nhất |
+| Relationship | What must hold | Best verification |
 | --- | --- | --- |
-| Fixture ↔ Schema | Tên cột, nullability, kiểu, enum/check, FK, unique, default, generated IDs | Migration + DB integration tests với engine thật |
-| Fixture ↔ Public API | Constructor/DTO, validation, field names/format, event version, semantic values | Unit/module tests và serialization contract |
-| Schema ↔ Public API | Data mapping, transaction, dữ liệu trả về, precision, default/backfill | Gọi service/repository thật rồi query/read API |
-| Ranh giới module | Ai sở hữu schema, ai được gọi API, package nào được công bố | `ApplicationModules.verify()` |
-| CI ↔ Tất cả | Tests được phát hiện, chạy đúng migration và lỗi chặn merge | Report + required check có exit code thật |
+| Fixture ↔ Schema | Column names, nullability, types, enums/checks, FKs, uniques, defaults, generated IDs | Migrations + DB integration tests on a real engine |
+| Fixture ↔ Public API | Constructors/DTOs, validation, field names/formats, event versions, semantic values | Unit/module tests and serialization contracts |
+| Schema ↔ Public API | Data mapping, transactions, returned values, precision, defaults/backfills | Call real service/repository then query/read APIs |
+| Module boundaries | Who owns the schema, who may call the API, which packages are published | `ApplicationModules.verify()` |
+| CI ↔ Everything | Tests discovered, real migrations executed, failures block merge | Reports + required checks with real exit codes |
 
-### 2.1. Chọn source of truth đúng theo từng tầng
+### 2.1. Pick the Right Source of Truth per Layer
 
-- **DB migration** là nguồn xác định trạng thái schema triển khai; fixture SQL không nên tự định nghĩa một bảng “gần giống” bằng `CREATE TABLE` tùy tiện rồi bỏ qua migrations thực.
-- **Public API/event contract** là nguồn xác định điều module khác được phép thấy và cách diễn giải dữ liệu; không suy API chỉ từ một JPA entity nội bộ.
-- **Domain rule** là nguồn xác định giá trị hợp lệ của quantity/money/currency; không để fixture dùng giá trị qua được DB nhưng trái nghiệp vụ.
-- **Fixture factory** phải bám các nguồn trên và dùng default có tên, có căn cứ, thay vì sinh dữ liệu ngẫu nhiên không thể giải thích.
+- **DB migrations** define the deployed schema state; SQL fixtures should never invent an approximate `CREATE TABLE` bypassing real migrations.
+- **Public API/event contracts** define what other modules may observe and how data is interpreted; never infer the API solely from an internal JPA entity.
+- **Domain rules** define valid values for quantity/money/currency; never let fixtures supply values that pass DB checks yet violate business rules.
+- **Fixture factories** must follow those sources with named, justified defaults instead of unexplainable random values.
 
-Không nên đặt chính test fixture là “nguồn chân lý” rồi sửa migration/production để chấp nhận bất kỳ dữ liệu nào fixture cũ tạo. Khi một test fail vì dữ liệu không còn hợp lệ, phải quyết định: **fixture lỗi thời hay contract thay đổi sai**.
+Never treat test fixtures themselves as the "source of truth" by loosening migrations or production code to accept whatever old fixtures emit. When a test fails because data is invalid, decide explicitly: **stale fixture or broken contract change**.
 
-### 2.2. Phân loại các thay đổi dễ làm fixture lệch
+### 2.2. Classifying Changes Likely to Cause Fixture Drift
 
-| Thay đổi | Mức rủi ro | Điều cần cập nhật ngoài factory |
+| Change | Risk level | What must be updated beyond factories |
 | --- | --- | --- |
-| Thêm cột nullable thật sự optional | Thấp đến vừa | Tests default/NULL và read mapping |
-| Thêm cột `NOT NULL` | Cao | Backfill, fixture insert, producer validation |
-| Đổi đơn vị tiền tệ/độ chính xác | Cao | Value semantics, serialization, consumer calculations |
-| Đổi tên cột | Cao | Migrations, SQL seeds, mapper, queries |
-| Đổi enum hoặc check constraint | Vừa đến cao | Positive/negative data, historical rows |
-| Đổi khóa/foreign key | Cao | Thứ tự seed, identity và cleanup |
-| Thêm field public event | Có thể phá compatibility | Consumer contract tests, event version/backward compatibility |
-| Chuyển event sang package nội bộ | Cao về kiến trúc | Public API, `@NamedInterface`/dependency rules |
-| Đổi generated ID DB ↔ application-assigned | Cao | Fixture identity, persistence assertions |
+| Adding a truly optional nullable column | Low to medium | Default/NULL tests and read mappings |
+| Adding a `NOT NULL` column | High | Backfills, fixture inserts, producer validation |
+| Changing currency units / precision | High | Value semantics, serialization, consumer math |
+| Renaming a column | High | Migrations, SQL seeds, mappers, queries |
+| Changing enums or check constraints | Medium to high | Positive/negative data, historical rows |
+| Changing keys / foreign keys | High | Seed ordering, identities, and cleanup |
+| Adding a public event field | Potentially breaking | Consumer contract tests, event versioning/backward compatibility |
+| Moving an event into an internal package | High architecturally | Public API, `@NamedInterface`/dependency rules |
+| Switching DB-generated vs. app-assigned IDs | High | Fixture identity, persistence assertions |
 
-## 3. Ví dụ V1 → V2 có chủ đích: một biến đổi, nhiều hợp đồng
+## 3. Intentional V1 → V2 Example: One Change, Multiple Contracts
 
-### 3.1. Bố cục module và test
+### 3.1. Module and Test Layout
 
 ```text
 src/main/java/com/example/shop/
@@ -104,11 +104,11 @@ src/test/java/com/example/shop/
     └── OrderMigrationCompatibilityTest.java
 ```
 
-Theo mô hình nhận diện module mặc định của Spring Modulith, `orders` và `billing` là application modules trực tiếp dưới `com.example.shop`. `orders` sở hữu bảng `shop_orders`; `billing` chỉ dùng hợp đồng public như `orders.OrderPlaced`. Không import `orders.internal.OrderReportingRepository` từ `billing` để lấy dữ liệu mà event thiếu.
+Under Spring Modulith's default module detection, `orders` and `billing` are direct application modules beneath `com.example.shop`. `orders` owns the `shop_orders` table; `billing` uses only public contracts like `orders.OrderPlaced`. Never import `orders.internal.OrderReportingRepository` from `billing` to fetch data missing from an event.
 
-### 3.2. Contract V1 đã triển khai
+### 3.2. The Deployed V1 Contract
 
-V1 giả định mọi đơn dùng **VND**, nên hệ thống cũ lưu số tiền không có đơn vị tiền. Đây là **giả định nghiệp vụ cần xác minh**, không phải lý do để backfill mọi dữ liệu production thành VND một cách máy móc.
+V1 assumed all orders used **VND**, so legacy rows stored amounts without a currency code. That is a **business assumption requiring verification**, never an excuse to blindly backfill every production record as VND.
 
 ```sql
 -- V1__create_shop_orders.sql
@@ -121,11 +121,11 @@ CREATE TABLE shop_orders (
 );
 ```
 
-Public event V1 về mặt khái niệm:
+Conceptual V1 public event:
 
 ```java
-// Minh họa contract đã từng triển khai, KHÔNG đồng thời tạo
-// class cùng tên với OrderPlaced V2 trong source set hiện tại.
+// Illustrates a previously deployed contract; DO NOT declare
+// alongside V2 OrderPlaced with the same name in the current source set.
 public record OrderPlacedV1(
         java.util.UUID orderId,
         String sku,
@@ -135,16 +135,16 @@ public record OrderPlacedV1(
 ) {}
 ```
 
-Nếu V1 từng được publish ra broker và lưu vào event store, payload V1 có thể vẫn được redeliver sau khi ứng dụng triển khai V2. Fixture lịch sử ấy có thể **cố ý thiếu currency** vì nó kiểm backward compatibility. Không được “cập nhật hết dữ liệu cũ” khiến mất đường test consumer đọc được sự kiện trước đây.
+If V1 was published to brokers and stored in event logs, V1 payloads may still be redelivered after deploying V2. Such historical fixtures may **intentionally omit `currency`** because they verify backward compatibility. Never "upgrade all old fixtures" and erase test coverage for consumers reading older events.
 
-### 3.3. Migration V2: thêm currency không null và kiểm miền giá trị
+### 3.3. V2 Migration: Adding Non-Null Currency and Value Checks
 
 ```sql
 -- V2__add_order_currency.sql
 ALTER TABLE shop_orders
     ADD COLUMN currency VARCHAR(3);
 
--- Chỉ đúng nếu đã xác minh toàn bộ dữ liệu V1 là VND.
+-- Valid ONLY if all V1 rows have been verified to be VND.
 UPDATE shop_orders
 SET currency = 'VND'
 WHERE currency IS NULL;
@@ -157,28 +157,28 @@ ALTER TABLE shop_orders
     CHECK (currency IN ('VND', 'USD'));
 ```
 
-Tại sao không bắt đầu bằng `ADD COLUMN currency VARCHAR(3) NOT NULL`? Với bảng đã có dữ liệu, migration có thể thất bại vì old rows chưa có giá trị cho cột mới. Thêm nullable → backfill có căn cứ → đặt NOT NULL là một phương án **expand rồi siết** dễ kiểm. Việc chạy trong transaction, lock và kế hoạch triển khai zero downtime phụ thuộc DB engine, kích thước bảng và chiến lược release.
+Why not start with `ADD COLUMN currency VARCHAR(3) NOT NULL`? On populated tables, that migration fails because existing rows lack a value for the new column. Adding nullable → verified backfill → tightening to NOT NULL is an **expand-then-contract** path easy to test. Transactionality, locking, and zero-downtime rollout depend on your DB engine, table size, and release strategy.
 
-**Không tự gán `'VND'` cho mọi old row nếu V1 từng chứa USD hoặc một nghiệp vụ khác.** Khi giả định “V1 chỉ VND” không đúng, cần mapping từ nguồn tin cậy, migration dữ liệu có kiểm soát hoặc giữ trạng thái chưa xác định để xử lý — không biến backfill thành dữ liệu sai nhưng hợp lệ về kỹ thuật.
+**Never assign `'VND'` to every old row if V1 ever held USD or another currency.** Whenever the "V1 was VND only" assumption does not hold, map from an authoritative source, run controlled data migrations, or leave unresolved states explicitly handled — never turn a backfill into technically valid yet factually wrong data.
 
-### 3.4. Quyết định cùng lúc cho ba bề mặt
+### 3.4. Coordinating Decisions Across Three Surfaces at Once
 
-| Bề mặt V2 | Quy tắc |
+| V2 surface | Rule |
 | --- | --- |
-| DB `shop_orders.currency` | `NOT NULL`, giá trị hiện hỗ trợ `VND`/`USD` |
-| Public `PlaceOrderCommand.currency` | Bắt buộc; validation không chấp nhận null/empty |
-| Public `OrderPlaced.currency` | Bắt buộc với **events V2 mới** |
-| Fixture happy path | Tạo currency rõ ràng, ví dụ `VND` |
-| Fixture âm tính | Null, `""`, `"XYZ"` để kiểm đúng layer |
-| Fixture lịch sử | V1 payload có thể thiếu currency để test adapter compatibility |
-| DB integration | Seed qua migrations thật, assert read lại currency |
-| Consumer contract | Không diễn giải money khi thiếu currency mà không có version policy |
+| DB `shop_orders.currency` | `NOT NULL`, currently supporting `VND`/`USD` |
+| Public `PlaceOrderCommand.currency` | Required; validation rejects null/empty |
+| Public `OrderPlaced.currency` | Required for **new V2 events** |
+| Happy-path fixtures | Supply explicit currency, e.g., `VND` |
+| Negative fixtures | `null`, `""`, `"XYZ"` to verify each layer |
+| Historical fixtures | V1 payloads may omit currency to test adapter compatibility |
+| DB integration | Seed via real migrations; assert reading `currency` back |
+| Consumer contract | Never interpret amounts without currency unless governed by a version policy |
 
-## 4. Public API mới phải có validation và semantics nhất quán
+## 4. New Public APIs Need Consistent Validation and Semantics
 
-Các kiểu sau thuộc **package root của module `orders`** và được dùng làm contract trong ví dụ.
+The types below live in the **root package of `orders`** and serve as contracts in this example.
 
-### 4.1. Public command V2
+### 4.1. Public V2 Command
 
 `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
@@ -214,9 +214,9 @@ public record PlaceOrderCommand(
 }
 ```
 
-Đây là rule đơn giản của **ví dụ**. Ứng dụng thật có thể dùng kiểu `Money`/`Currency` chuyên biệt, bảng tham chiếu currency, precision theo ISO 4217, currency không chỉ hai giá trị và validation phức tạp hơn. Điểm cần kiểm là **fixture không dùng một default mơ hồ hoặc một currency không đúng domain**.
+These are simple **illustrative** rules. Real applications may use dedicated `Money`/`Currency` types, currency lookup tables, ISO 4217 precision, more than two currencies, and richer validation. What matters is that **fixtures never rely on vague defaults or domain-invalid currencies**.
 
-### 4.2. Public event V2
+### 4.2. Public V2 Event
 
 `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
@@ -247,9 +247,9 @@ public record OrderPlaced(
 }
 ```
 
-Ví dụ chọn record `OrderPlaced` mới có `currency` để minh họa tác động lên fixture. **Không mặc định việc thêm field vào event công bố là backward compatible.** Nếu consumer V1 còn tồn tại hoặc broker còn message V1, phải version/upcast/rollout theo hợp đồng triển khai (mục 11).
+The example updates `OrderPlaced` to include `currency` to show the impact on fixtures. **Never assume adding a field to a published event is backward compatible.** If V1 consumers remain active or V1 messages remain in brokers, version/upcast/roll out per your deployment contract (Section 11).
 
-### 4.3. Service ghi schema V2 và publish public event
+### 4.3. Service Persisting V2 Schema and Publishing Public Event
 
 `src/main/java/com/example/shop/orders/OrderPlacementService.java`:
 
@@ -310,9 +310,9 @@ public class OrderPlacementService {
 }
 ```
 
-Trong ví dụ, service được Spring quản lý, gọi qua proxy để `@Transactional` có hiệu lực. Nó chưa triển khai durable outbox, idempotency hoặc event delivery sau commit; `publishEvent` trong transaction có thể được một synchronous listener quan sát trước khi transaction commit. Những guarantees đó cần được kiểm riêng khi dự án có cơ chế tương ứng. Mục tiêu bài này là **mapping đồng nhất currency giữa command → bảng → event**.
+In this example, the service is Spring-managed and called through its proxy so `@Transactional` applies. It does not yet implement a durable outbox, idempotency, or post-commit event delivery; `publishEvent` inside a transaction can be observed by synchronous listeners before commit. Those guarantees require separate verification when implemented. This lesson focuses on **consistent `currency` mapping across command → table → event**.
 
-### 4.4. Cấu hình Clock production tối thiểu
+### 4.4. Minimal Production Clock Configuration
 
 `src/main/java/com/example/shop/orders/OrdersTimeConfiguration.java`:
 
@@ -333,11 +333,11 @@ class OrdersTimeConfiguration {
 }
 ```
 
-`Clock` được inject để fixture kiểm timestamp chính xác mà không thay global JVM clock.
+Injecting `Clock` lets fixtures assert exact timestamps without mutating the global JVM clock.
 
-## 5. Một factory tạo scenario hợp lệ cho API và persistence
+## 5. One Factory Building Valid Scenarios for Both API and Persistence
 
-Fixture nên cấp **một danh tính scenario**, từ đó tạo command và assertions dự kiến. Đừng có ba phương thức dùng ba bộ default currency khác nhau cho command, SQL seed và expected event.
+A fixture should supply **one scenario identity**, deriving commands and expected assertions from it. Avoid three separate helpers using three conflicting default currencies across commands, SQL seeds, and expected events.
 
 `src/test/java/com/example/shop/orders/OrderScenario.java`:
 
@@ -364,7 +364,7 @@ record OrderScenario(
     }
 
     static OrderScenario newUsd() {
-        // 1599 minor units = 15.99 USD theo semantics USD.
+        // 1599 minor units = 15.99 USD under USD semantics.
         return new OrderScenario(
             UUID.randomUUID(), "SKU-USD-001", 1, 1599L, "USD", FIXED_AT);
     }
@@ -381,45 +381,45 @@ record OrderScenario(
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `newVnd()` và `newUsd()` tạo **dữ liệu hợp lệ, có ý nghĩa theo đơn vị tiền**, không phải một `currency` ngẫu nhiên.
-- `UUID.randomUUID()` được cấp **một lần cho scenario**; dùng cùng `orderId` để insert, query, kiểm event và cleanup.
-- `Instant FIXED_AT` là hằng bất biến; đồng bộ với test `Clock.fixed`.
-- `command()` đi qua **constructor public** `PlaceOrderCommand`. Khi public API yêu cầu thêm trường bắt buộc, compiler/test sẽ phản hồi tại một điểm tập trung.
-- `expectedEvent()` là tiện ích đọc; assertions quan trọng vẫn cần kiểm **từng field/DB row riêng** để tránh cùng một sai sót mapping được sao chép vào expected và actual.
+- `newVnd()` and `newUsd()` create **valid, currency-consistent data**, not arbitrary currencies.
+- `UUID.randomUUID()` is generated **once per scenario**; the same `orderId` drives insert, query, event check, and cleanup.
+- `Instant FIXED_AT` is an immutable constant aligned with test `Clock.fixed`.
+- `command()` goes through the **public constructor** of `PlaceOrderCommand`. Whenever the public API gains a required field, the compiler/tests fail in one central spot.
+- `expectedEvent()` reduces boilerplate; key assertions should still verify **individual fields/DB rows** so the same mapping bug is not copied into both expected and actual.
 
-### 5.1. Factory có vai trò, không phải “god fixture”
+### 5.1. Focused Factories, Not a "God Fixture"
 
-Không tạo một `FullOrderFixture` chứa mọi thứ: JPA entity, SQL row, REST request, event, HTTP response, broker envelope, billing ledger… rồi chia sẻ tất cả fields. Khi schema hoặc API đổi, một god fixture dễ ép các tầng cùng cấu trúc và che boundary ownership.
+Never build a `FullOrderFixture` holding everything — JPA entity, SQL row, REST request, event, HTTP response, broker envelope, billing ledger — sharing all fields. When schemas or APIs evolve, a god fixture forces every layer into lockstep and obscures ownership boundaries.
 
-Thay vào đó:
+Instead:
 
-| Fixture | Trách nhiệm | Không nên làm |
+| Fixture | Responsibility | What it must NOT do |
 | --- | --- | --- |
-| `OrderScenario` | Identity, input nghiệp vụ hợp lệ, expected public outcome | Mở transaction hoặc kết nối DB |
-| `DbOrderSeed` dành cho repository tests | Tạo rows qua schema/migration thật | Tự thay đổi bảng production |
-| `PublicOrderEventFixture` | Payload phiên bản được công bố | Import `orders.internal` để tạo event |
-| `LegacyOrderPlacedV1Fixture` | Payload lịch sử để test compatibility | Âm thầm biến V1 thành V2 rồi mất case |
-| `BillingScenario` | Side effects/receipts thuộc `billing` | Ghi trực tiếp bảng nội bộ của `orders` |
+| `OrderScenario` | Identity, valid business inputs, expected public outcomes | Open transactions or connect to a DB |
+| `DbOrderSeed` for repository tests | Insert rows via real schemas/migrations | Alter production tables |
+| `PublicOrderEventFixture` | Published versioned payloads | Import `orders.internal` to build events |
+| `LegacyOrderPlacedV1Fixture` | Historical payload for compatibility testing | Silently transform V1 into V2 and lose test coverage |
+| `BillingScenario` | Side effects/receipts owned by `billing` | Write straight into `orders`'s internal tables |
 
-Chia theo **hợp đồng được kiểm**, không phải cố dùng một object mutable làm state chung cho mọi test.
+Split fixtures by **the contract under test**, rather than forcing one mutable object to serve as shared state for every test.
 
-### 5.2. Đừng chữa lỗi fixture bằng cách nới validation
+### 5.2. Never "Fix" Broken Fixtures by Weakening Validation
 
-Nếu V1 fixture gọi `new PlaceOrderCommand(id,sku,qty,total)` và V2 cần `currency`, ba lựa chọn có ý nghĩa:
+If V1 fixtures called `new PlaceOrderCommand(id, sku, qty, total)` and V2 adds `currency`, three sensible options exist:
 
-1. **Happy-path V2 fixture:** cập nhật constructor và cung cấp currency được công bố.
-2. **Negative fixture:** cố ý truyền currency không hợp lệ để kiểm validation, dùng direct constructor/JSON adapter theo mục tiêu.
-3. **Historical V1 fixture:** giữ riêng payload V1 cho test deserialize/compatibility, không gọi constructor V2 rồi ép null.
+1. **Happy-path V2 fixtures:** update the constructor call and supply the published currency.
+2. **Negative fixtures:** intentionally pass invalid currency values to test validation via the constructor or JSON adapter.
+3. **Historical V1 fixtures:** keep a dedicated V1 payload for deserialization/compatibility tests instead of calling the V2 constructor with `null`.
 
-Không nên thêm constructor quá tải mặc định `"VND"` vào mọi public API chỉ để test cũ compile. Một default như vậy có thể làm production callers không phải khai báo currency dù nghiệp vụ V2 đã yêu cầu nó.
+Never add an overloaded constructor defaulting to `"VND"` on every public API merely so old tests compile. Such a default lets production callers omit `currency` even when V2 business rules require it.
 
-## 6. Kiểm một scenario từ public command đến DB row và public event
+## 6. Testing One Scenario from Public Command to DB Row and Public Event
 
-Đây là phép kiểm trung tâm của bài: **cùng một fixture** đi qua public entry point của module, được lưu với schema đã migrate và tạo public event có ý nghĩa giống dữ liệu persistence.
+This is the central check of the lesson: **the same fixture** enters via the module's public entry point, persists under the migrated schema, and emits a public event matching persisted data.
 
-### 6.1. Test configuration dùng thời điểm ổn định
+### 6.1. Test Configuration Providing Deterministic Time
 
 `src/test/java/com/example/shop/orders/OrderContractTestClock.java`:
 
@@ -443,9 +443,9 @@ class OrderContractTestClock {
 }
 ```
 
-Production có bean `ordersClock()`; trong test, `@Primary` ưu tiên bean cố định khi inject theo type. Nếu dự án có bean names trùng nhau, custom qualifier hoặc bean replacement policy của Spring Boot, cần điều chỉnh cấu hình thực tế; `@Primary` không chữa mọi lỗi bean collision.
+Production defines `ordersClock()`; in tests, `@Primary` prioritizes the fixed clock when injecting by type. If a project has colliding bean names, custom qualifiers, or Spring Boot bean-replacement rules, adjust configuration accordingly; `@Primary` does not solve every bean collision.
 
-### 6.2. `@ApplicationModuleTest` kiểm thật cả mapping và event
+### 6.2. `@ApplicationModuleTest` Verifying Both Mapping and Event
 
 `src/test/java/com/example/shop/orders/OrderModuleContractTest.java`:
 
@@ -494,7 +494,7 @@ class OrderModuleContractTest {
             assertThat(returned.occurredAt())
                     .isEqualTo(OrderScenario.FIXED_AT);
 
-            // DB row sau khi service transaction kết thúc.
+            // DB row after the service transaction completes.
             StoredRow row = jdbc.queryForObject(
                 "SELECT sku, quantity, total_minor, currency, placed_at "
                     + "FROM shop_orders WHERE id = ?",
@@ -515,7 +515,7 @@ class OrderModuleContractTest {
             assertThat(row.currency()).isEqualTo("VND");
             assertThat(row.placedAt()).isEqualTo(OrderScenario.FIXED_AT);
 
-            // Event được Spring thu thập từ service thật.
+            // Event collected by Spring from the real service.
             assertThat(published.ofType(OrderPlaced.class))
                     .anySatisfy(event -> {
                         assertThat(event.orderId())
@@ -531,38 +531,38 @@ class OrderModuleContractTest {
 }
 ```
 
-**Điều kiện trước khi chạy:**
+**Preconditions before running:**
 
-- Spring Boot test context của `@ApplicationModuleTest` phải có `DataSource`, `JdbcTemplate`, transaction manager và migrations phù hợp; có thể dùng Testcontainers PostgreSQL cùng cấu hình module test.
-- Test không bị một `@Transactional` bao ngoài làm thay đổi thời điểm commit cần quan sát; trong ví dụ method không gắn annotation đó.
-- Migrations V1/V2 đã được áp dụng vào test database **trước** khi service insert.
-- `OrderScenario.newVnd()` tạo ID riêng, cleanup chỉ xóa row của scenario.
-- Nếu event listener chạy bất đồng bộ gây side effect khác, nó cần test/lifecycle isolation riêng; `PublishedEvents` không chứng minh consumer đã commit.
+- The `@ApplicationModuleTest` Spring Boot context must provide `DataSource`, `JdbcTemplate`, transaction manager, and matching migrations; Testcontainers PostgreSQL can pair cleanly with module tests.
+- The test must not be wrapped in an outer `@Transactional` that alters commit visibility; here the method carries no such annotation.
+- V1/V2 migrations must run against the test DB **before** the service inserts.
+- `OrderScenario.newVnd()` generates a unique ID, and cleanup deletes only this scenario's row.
+- If asynchronous event listeners cause downstream side effects, give them separate lifecycle isolation; `PublishedEvents` does not prove consumers committed.
 
-**Vì sao cần ba nhóm assertion?** Test có thể compile nhưng SQL insert quên `currency`; test có thể lưu currency đúng nhưng event mapping quên currency; hoặc event đúng nhưng DB converter lưu `USD` thay vì `VND`. Kiểm ba tầng với cùng ID làm lộ chỗ lệch.
+**Why three assertion groups?** Code can compile while the SQL insert omits `currency`; SQL can save `currency` while event mapping drops it; or the event can pass while a DB converter writes `USD` instead of `VND`. Verifying all three tiers against the same ID catches drift immediately.
 
-### 6.3. Tránh test “expected = cùng logic production”
+### 6.3. Avoid "Expected = Same Production Logic" Tests
 
-Một anti-pattern là:
+An anti-pattern:
 
 ```java
-// Yếu: nếu method mapper dùng chung đã có bug,
-// expected và actual có thể cùng sai.
+// Weak: if the shared mapper has a bug,
+// expected and actual can both be identically wrong.
 assertEquals(productionMapper.toEvent(command),
              service.place(command));
 ```
 
-Ví dụ tốt ở trên assert **literal expected value có ý nghĩa** (`VND`, `150000L`) và đọc row từ DB. `OrderScenario.expectedEvent()` có thể dùng để giảm boilerplate trong một số test, nhưng vẫn nên có ít nhất một **contract test độc lập** cho các field quan trọng.
+The stronger test above asserts **meaningful literal expected values** (`VND`, `150000L`) and reads rows back from the DB. `OrderScenario.expectedEvent()` can trim boilerplate in helper tests, yet keep at least one **independent contract test** for critical fields.
 
-### 6.4. Test cả currency thứ hai
+### 6.4. Test a Second Currency Too
 
-Đừng chỉ tạo `newVnd()` rồi kết luận việc thêm currency hoàn tất. Một test `USD` cần xác nhận:
+Never stop after `newVnd()` and assume multi-currency works. Add a `USD` test confirming:
 
 ```text
 Given:
-  orderId mới, currency=USD, totalMinor=1599
+  fresh orderId, currency=USD, totalMinor=1599
 When:
-  place(command của scenario USD)
+  place(USD scenario command)
 Then:
   shop_orders.currency = USD
   shop_orders.total_minor = 1599
@@ -570,13 +570,13 @@ Then:
   OrderPlaced.totalMinor = 1599
 ```
 
-Với đơn hàng USD trong ví dụ, `1599` minor units tương ứng `15.99 USD`. Với VND, đơn vị phụ của currency không giống USD; đừng viết fixture mặc định “mọi currency có 2 chữ số thập phân”. Khi dự án dùng tiền thật, ưu tiên kiểu tiền tệ/rounding chính xác và test conversion ở đúng layer.
+In this USD order, `1599` minor units represent `15.99 USD`. For VND, sub-unit conventions differ from USD; never write fixtures assuming "every currency has 2 decimal places". When handling real money, prefer exact monetary types/rounding and test conversions at the right layer.
 
-## 7. Test database constraints bằng **dữ liệu bất hợp lệ có chủ đích**
+## 7. Testing Database Constraints with **Intentionally Invalid Data**
 
-Test `OrderModuleContractTest` chỉ chứng minh **happy path**. Muốn kiểm schema V2 thực sự áp dụng, cần negative tests đưa dữ liệu sai vào DB **trực tiếp tại tầng persistence**, vì public command constructor đã ngăn input sai trước khi SQL được gọi.
+`OrderModuleContractTest` proves only the **happy path**. To verify V2 schema constraints really enforce rules, write negative tests sending bad data **directly at the persistence layer**, because the public command constructor already blocks invalid values before SQL ever runs.
 
-### 7.1. Ví dụ kiểm NOT NULL và CHECK ở PostgreSQL
+### 7.1. Testing `NOT NULL` and `CHECK` in PostgreSQL
 
 `src/test/java/com/example/shop/orders/OrderSchemaConstraintTest.java`:
 
@@ -633,26 +633,26 @@ class OrderSchemaConstraintTest {
 }
 ```
 
-**Không đặt `@Transactional` trên test methods ở ví dụ này** nếu JDBC exception khiến transaction trên PostgreSQL bị aborted và bạn muốn cleanup bằng một statement tiếp theo. Các statements chạy trong auto-commit transactions do `JdbcTemplate`/DataSource quản lý khi không có transaction test bao ngoài; sau lỗi, cleanup theo ID được thực hiện riêng.
+**Do not put `@Transactional` on these test methods** if a JDBC exception aborts the PostgreSQL transaction and you expect `finally` cleanup to run afterward. Without an outer test transaction, statements run in auto-commit transactions managed by `JdbcTemplate`/`DataSource`, allowing ID-based cleanup after failure.
 
-### 7.2. Một negative test phải xác định **đúng constraint**
+### 7.2. Negative Tests Must Pinpoint **the Exact Constraint**
 
-`DataIntegrityViolationException` là nhóm exception rộng. Để tránh false positive do lỗi khác (FK, cột tên sai, thiếu bảng):
+`DataIntegrityViolationException` is a broad exception family. To avoid false passes from unrelated failures (FK, wrong column name, missing table):
 
-1. Đảm bảo tất cả fields trừ `currency` đều hợp lệ.
-2. Chạy một positive control insert với currency `VND` và kiểm có thể đọc lại row.
-3. Với DB driver/constraint naming có khả năng kiểm, xác định lỗi thuộc `NOT NULL` hoặc `chk_shop_orders_currency` (SQLState/constraint name theo engine).
-4. Xác nhận không còn row do failed insert, không chỉ có exception.
-5. Bảo đảm test chạy trên schema do migration V2 tạo, không phải bảng do test tự `CREATE TABLE` gần giống.
+1. Ensure every field except `currency` is valid.
+2. Run a positive control insert with `VND` and confirm the row reads back cleanly.
+3. Where the DB driver/constraint naming allows, verify the failure matches `NOT NULL` or `chk_shop_orders_currency` (via SQLState or constraint name per engine).
+4. Assert no row remains after the failed insert, not just the exception.
+5. Ensure the test runs against the schema created by V2 migrations rather than a test-invented approximate `CREATE TABLE`.
 
-Chỉ có test `assertThrows(IllegalArgumentException, () -> new PlaceOrderCommand(..., null))` sẽ kiểm **API validation**; nó không thể chứng minh bảng DB đã có `NOT NULL`. Ngược lại, test DB constraint không chứng minh public API trả error response đúng. Hai tầng bổ sung nhau.
+Testing only `assertThrows(IllegalArgumentException, () -> new PlaceOrderCommand(..., null))` verifies **API validation**; it cannot prove the DB table enforces `NOT NULL`. Conversely, DB constraint tests do not prove the public API returns the expected validation error. Both layers complement each other.
 
-### 7.3. Không “cứu” seed lỗi bằng default SQL bừa
+### 7.3. Never "Rescue" Broken Seeds with Arbitrary SQL Defaults
 
-SQL seed kiểu V1:
+V1-style SQL seed:
 
 ```sql
--- Sai khi dùng trên schema V2 nếu currency NOT NULL:
+-- Broken against V2 schema when currency is NOT NULL:
 INSERT INTO shop_orders
     (id, sku, quantity, total_minor, placed_at)
 VALUES
@@ -660,9 +660,9 @@ VALUES
      'SKU-001', 2, 150000, '2026-01-01T09:00:00Z');
 ```
 
-Đừng thêm `DEFAULT 'VND'` vào cột DB **chỉ để fixture cũ không cần sửa**. Nếu business V2 yêu cầu currency từ caller, default đó có thể che lỗi production code bỏ currency. Chỉ dùng DB default khi đây là quy tắc domain/rollout có chủ đích và đã kiểm compatibility.
+Never slap `DEFAULT 'VND'` onto the DB column **just to keep old fixtures passing**. If V2 requires callers to supply currency, a DB default hides production bugs that forget currency. Use a DB default only when it is an intentional, compatibility-tested domain/rollout rule.
 
-SQL seed V2 nên khai báo field:
+V2 SQL seeds must declare the field explicitly:
 
 ```sql
 INSERT INTO shop_orders
@@ -672,49 +672,49 @@ VALUES
      'SKU-001', 2, 150000, 'VND', '2026-01-01T09:00:00Z');
 ```
 
-Các IDs cố định trên phù hợp cho **một fixture có phạm vi và cleanup rõ**. Nếu cùng DB chạy các tests song song, nên cấp IDs khác nhau theo scenario hoặc cô lập schema/transaction để tránh primary-key collision.
+Fixed IDs above work for **one scoped fixture with explicit cleanup**. When tests run in parallel against a shared DB, allocate per-scenario IDs or isolate schemas/transactions to avoid primary-key collisions.
 
-## 8. Migration test phải có **dữ liệu V1 trước migration**
+## 8. Migration Tests Must Seed **V1 Data Before Migrating**
 
-Chạy test trên database **đã ở V2** chỉ kiểm schema cuối, chưa kiểm một database cũ có thể nâng cấp lên V2 và giữ đúng dữ liệu.
+Running tests on a database **already at V2** verifies only the end schema, never whether an existing database can upgrade to V2 while preserving data accurately.
 
-Một migration compatibility scenario đúng:
+A sound migration compatibility scenario:
 
 ```text
 Given:
-  Một PostgreSQL test database sạch.
-  Chạy V1__create_shop_orders.sql (chưa có currency).
+  A clean PostgreSQL test database.
+  Apply V1__create_shop_orders.sql (no currency column yet).
   Insert V1 row: O_OLD, total_minor=150000, known historical VND.
 
 When:
-  Chạy V2__add_order_currency.sql qua migration tool thật.
+  Execute V2__add_order_currency.sql through the real migration tool.
 
 Then:
-  V1 row vẫn tồn tại, cùng ID/SKU/quantity/amount.
-  currency của O_OLD = VND, không null.
-  Insert V2 row currency=USD thành công.
-  Insert V2 row currency=NULL hoặc XYZ bị constraint từ chối.
-  Không có dữ liệu nào bị chuyển sai theo policy.
+  The V1 row survives with identical ID/SKU/quantity/amount.
+  O_OLD's currency = VND, non-null.
+  Inserting a V2 row with currency=USD succeeds.
+  Inserting a V2 row with currency=NULL or XYZ is rejected by constraints.
+  No data was misconverted under policy.
 ```
 
-### 8.1. Một migration test không được tự dựng V2 schema
+### 8.1. A Migration Test Must Not Pre-Build the V2 Schema
 
-Quy trình phù hợp với Flyway + Testcontainers (khung hướng dẫn):
+Suggested workflow with Flyway + Testcontainers (outline):
 
-1. Tạo một database/schema **cô lập** dành cho migration test.
-2. Cấu hình Flyway chạy **chỉ tới V1** rồi insert V1 seed.
-3. Tiếp tục `migrate()` tới V2 bằng **cùng migration files production**.
-4. Query row cũ, metadata constraints và các insert âm tính/dương tính.
-5. Hủy database/schema test, không để ảnh hưởng module tests đang chạy.
+1. Create an **isolated** database/schema dedicated to the migration test.
+2. Configure Flyway to run **only up to V1**, then insert the V1 seed.
+3. Continue `migrate()` to V2 using the **exact production migration files**.
+4. Query legacy rows, constraint metadata, and negative/positive inserts.
+5. Tear down the test database/schema without affecting running module tests.
 
-Các API quản lý `target`/`baseline` và lifecycle của Flyway/Testcontainers phải cấu hình theo phiên bản đang dùng. Nếu chỉ chạy `@SpringBootTest` đã auto-migrate hết V2 trước `@BeforeEach`, test đó **không** mô phỏng được dữ liệu V1 ngay trước migration.
+Configure Flyway/Testcontainers `target`/`baseline` APIs and lifecycles according to your versions. A plain `@SpringBootTest` that auto-migrates straight to V2 before `@BeforeEach` **fails** to simulate V1 data right before migration.
 
-### 8.2. Dữ liệu lịch sử không thể suy từ fixture V2 hiện tại
+### 8.2. Historical Data Cannot Be Inferred from Current V2 Fixtures
 
-Để test backfill đúng, phải giữ một V1 dataset:
+To test backfills properly, preserve a V1 dataset:
 
 ```sql
--- Chỉ chạy KHI database còn ở schema V1.
+-- Execute ONLY while the database is still at schema V1.
 INSERT INTO shop_orders (id, sku, quantity, total_minor, placed_at)
 VALUES (
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
@@ -725,65 +725,65 @@ VALUES (
 );
 ```
 
-Sau migration:
+After migration:
 
 ```sql
 SELECT id, sku, quantity, total_minor, currency, placed_at
 FROM shop_orders
 WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
--- Expected: currency = VND; các field khác không đổi.
+-- Expected: currency = VND; all other fields unchanged.
 ```
 
-Không xóa V1 fixture chỉ vì “thiếu field currency nên lỗi thời”: đây là **dữ liệu lịch sử hợp lệ tại thời điểm V1**. Đặt nó trong test migration/compatibility với tên phiên bản rõ và không dùng làm seed happy path cho schema V2.
+Never delete V1 fixtures just because they "omit currency and look outdated": they represent **valid historical data at V1**. Keep them in migration/compatibility tests with explicit version names, never using them as V2 happy-path seeds.
 
-### 8.3. Backfill âm tính khi giả định lịch sử không đúng
+### 8.3. Negative Backfill When Historical Assumptions Break
 
-Giả sử thực tế V1 từng cho phép đơn USD nhưng không lưu currency. Migration gán tất cả thành VND sẽ **hoàn tất kỹ thuật nhưng làm sai nghiệp vụ**. Cần một test/kiểm chứng dữ liệu lịch sử để bảo đảm nguồn dữ liệu cho phép phân biệt currency, hoặc kế hoạch migration xử lý trường hợp mơ hồ.
+Suppose V1 actually permitted USD orders without storing currency. A migration setting every row to VND **succeeds technically yet corrupts business data**. Run historical-data audits/tests verifying that source records let you determine currency unambiguously, or design a migration handling ambiguous cases — never convert everything blindly.
 
-Một bài migration review phải trả lời:
+A migration review should answer:
 
-- Dữ liệu V1 được sinh bởi những API/regions nào?
-- Có invariant chứng minh mọi V1 order dùng VND không?
-- Nếu invariant bị vi phạm, migration nên dừng, cần mapping khác hay chuyển xử lý thủ công?
-- Rollback chiến lược migration ra sao nếu V2 đã ghi USD?
-- Old code có còn chạy cùng DB sau migrate không, và compatibility window kéo dài bao lâu?
+- Which APIs/regions produced V1 data?
+- Is there an invariant proving every V1 order used VND?
+- If that invariant fails, should the migration halt, use another mapping, or route to manual reconciliation?
+- What is the rollback plan if V2 already wrote USD rows?
+- Does old code still run against the DB post-migration, and how long is the compatibility window?
 
-Không viết test chỉ assert `currency IS NOT NULL`: một backfill sai sang VND cho tất cả rows vẫn PASS điều kiện ấy.
+Never write a test asserting only `currency IS NOT NULL`: a broken backfill writing VND across all rows still PASSES that check.
 
-## 9. Fixture cho repository và fixture cho public API không giống nhau
+## 9. Repository Fixtures and Public API Fixtures Are Not Identical
 
-Một test truy vấn database có thể **cần insert rows trực tiếp** để tạo các biến thể khó hình thành qua public command (ví dụ historical rows, dữ liệu gần ngưỡng constraint, nhiều trạng thái). Nhưng integration test hành vi của module nên ưu tiên đi qua **public application service** để kiểm entry point thực.
+A database query test may **need direct row inserts** to set up variants hard to construct via public commands (such as historical rows, near-constraint boundaries, or multiple statuses). Still, behavioral module integration tests should favor the **public application service** to exercise real entry points.
 
-### 9.1. Quyết định đường seed theo rủi ro cần phát hiện
+### 9.1. Choosing Seed Paths by the Risk You Want to Catch
 
-| Mục đích | Seed qua đâu? | Kiểm gì? |
+| Goal | Where to seed? | What is verified? |
 | --- | --- | --- |
-| `OrderPlacementService` ghi event và DB | Public `place(command)` | API validation → persistence → event |
-| Repository filter/query | SQL hoặc repository seed thuộc test scope | Dữ liệu đối chứng/constraints/mapper |
-| Migration từ V1 | V1 SQL seed rồi migrations | Backfill và evolution |
-| Public event serialization | Public `OrderPlaced`/versioned JSON fixture | JSON shape, compatibility |
-| Consumer `billing` | Public event DTO, consumer-owned receipt data | Không import `orders.internal` |
-| Generated-ID behavior | Repository/service thật với DB tương ứng | ID sinh/đọc đúng |
-| Event after-commit | Transaction/outbox/listener thật | Không chỉ event được publish |
+| `OrderPlacementService` writes event and DB | Public `place(command)` | API validation → persistence → event |
+| Repository filtering/queries | Test-scoped SQL or repository seeds | Contrast data, constraints, mappers |
+| Migrating from V1 | V1 SQL seed then migrations | Backfill and schema evolution |
+| Public event serialization | Public `OrderPlaced` / versioned JSON fixtures | JSON shape, compatibility |
+| `billing` consumer | Public event DTO, consumer-owned receipts | Zero imports from `orders.internal` |
+| Generated-ID behavior | Real repository/service with matching DB | IDs generated and read back properly |
+| After-commit events | Real transactions/outbox/listeners | Beyond mere event publication |
 
-Không nên xây fixture bằng cách truy cập private field hoặc reflection vào aggregate để nhét trạng thái trái invariant chỉ vì public API không cho tạo trạng thái đó. Nếu test cần kiểm xử lý dữ liệu legacy/hỏng, đặt rõ đó là **corrupt/historical data scenario** và dùng harness thuộc tầng phù hợp.
+Never craft fixtures by mutating private fields or using reflection on aggregates to inject invariant-breaking states merely because the public API forbids them. When testing legacy/corrupt data handling, label it explicitly as a **corrupt/historical data scenario** using an appropriate harness.
 
-### 9.2. Ngăn fixture mirror làm hỏng kiểm thử
+### 9.2. Preventing Mirror Fixtures from Ruining Tests
 
-Một mẹo nguy hiểm là dùng cùng một method `toRow()` của code production để tạo **expected** DB row và actual row. Nếu method map `currency` sai, cả hai có thể sai giống nhau. Cần có:
+A dangerous shortcut is calling the same production `toRow()` helper to generate both the **expected** DB row and the actual row. If `toRow()` mis-maps `currency`, both sides match identically in error. Maintain:
 
-- Một expected literal có ý nghĩa trong ít nhất một contract test.
-- Assertions từ DB thật sau service call.
-- Negative cases cho `NOT NULL`, enum/check và rounding.
-- Case thứ hai khác VND để chứng minh mapping không hardcode.
+- Meaningful literal expected values in at least one contract test.
+- Assertions queried back from the real DB after service calls.
+- Negative cases for `NOT NULL`, enums/checks, and rounding.
+- A second non-VND case proving mapping is not hardcoded.
 
-Test data factory giảm lặp, **không** nên loại bỏ các independent oracles của test.
+Test-data factories trim repetition; they must **never eliminate independent test oracles**.
 
-## 10. Public API không chỉ là Java constructor: còn có JSON và semantics
+## 10. Public APIs Are Not Only Java Constructors: JSON and Semantics Matter Too
 
-Một consumer có thể nhận `OrderPlaced` qua event bus, outbox serializer hoặc HTTP adapter. Thêm `String currency` vào Java record sẽ làm các constructor calls cũ báo compile error, nhưng **payload V1 đã lưu trên broker** không tự được biên dịch lại. Khi V2 đọc message cũ không có currency, decoder có thể báo lỗi hoặc trả `null` tùy serializer/configuration.
+A consumer may receive `OrderPlaced` over an event bus, outbox serializer, or HTTP adapter. Adding `String currency` to the Java record triggers compile errors on old constructor calls, yet **V1 payloads already sitting on a broker** do not recompile. When V2 reads an older message lacking `currency`, decoders can throw or yield `null` depending on serializer configuration.
 
-### 10.1. V1 JSON là một historical contract test, không phải fixture sai
+### 10.1. V1 JSON Is a Historical Contract Test, Not a Broken Fixture
 
 ```json
 {
@@ -797,9 +797,9 @@ Một consumer có thể nhận `OrderPlaced` qua event bus, outbox serializer h
 }
 ```
 
-V1 JSON thiếu `currency` **một cách có chủ đích**. Đây là dữ liệu tổng hợp, không chứa PII. Nếu hệ thống còn event V1 trong message storage hoặc consumers V1 còn tồn tại, hãy giữ fixture này như một **contract input lịch sử** và định nghĩa chiến lược đọc nó.
+V1 JSON **intentionally** omits `currency`. It is synthetic data with zero PII. While V1 events remain in message storage or V1 consumers remain live, keep this fixture as a **historical contract input** with an explicit reading strategy.
 
-V2 JSON mới:
+New V2 JSON:
 
 ```json
 {
@@ -814,24 +814,24 @@ V2 JSON mới:
 }
 ```
 
-Trường `version` và `eventType` ở ví dụ này là **envelope metadata giả định**. Event record `OrderPlaced` trong Java ở mục 4 chưa có hai trường ấy; serializer/adapter cần định nghĩa nơi lưu envelope. Đừng suy Spring Modulith tự thêm những JSON fields này theo đúng tên trên.
+The `version` and `eventType` fields above are **assumed envelope metadata**. The Java `OrderPlaced` record in Section 4 lacks those two fields; your serializer/adapter defines where envelopes live. Never assume Spring Modulith automatically injects those exact JSON fields.
 
-### 10.2. Những quyết định compatibility phải minh thị
+### 10.2. Compatibility Decisions Must Be Explicit
 
-| Chiến lược | Khi phù hợp | Điều fixture phải chứng minh |
+| Strategy | When appropriate | What fixtures must prove |
 | --- | --- | --- |
-| Thêm optional field | Consumer hiểu default/absence hợp lệ | V1 thiếu field vẫn có nghĩa đúng, V2 có field được đọc |
-| Versioned event types `OrderPlacedV1/V2` | Thay đổi mang tính breaking | V1 và V2 được decode/upcast đúng |
-| Upcaster từ payload cũ | Lưu event lịch sử lâu dài | Backfill semantics có căn cứ, không đoán bừa |
-| Dual-read khi rollout | Còn producer/consumer hai phiên bản | Cả hai message versions được consumer hỗ trợ |
-| Dual-publish tạm thời | Hạ tầng cần chuyển đổi phức tạp | Không khiến consumer tạo **hai business effects** |
-| Thay đổi đồng loạt không hỗ trợ V1 | Chỉ khi toàn bộ hệ thống/queue đã được kiểm soát | Có bằng chứng không còn caller/message V1 cần đọc |
+| Add optional field | Consumers handle absence/default validly | V1 missing field stays semantically right; V2 field is read |
+| Versioned event types `OrderPlacedV1/V2` | Breaking schema change | Both V1 and V2 decode/upcast accurately |
+| Upcaster from old payloads | Long-lived historical events | Backfill semantics justified, not guessed |
+| Dual-read during rollout | Mixed producer/consumer versions live | Consumer handles both message versions |
+| Temporary dual-publish | Complex infrastructure transitions | Consumer never records **two business effects** |
+| Big-bang cutover dropping V1 | Only when all queues/callers are controlled | Evidence no V1 callers/messages remain |
 
-Ví dụ “cứ deserialize V1 thành record V2 rồi gán `currency = VND`” chỉ đúng khi đã chứng minh mọi event V1 đều có đơn vị VND. Nếu V1 từng có USD, việc default tạo dữ liệu **có vẻ hợp lệ nhưng sai tiền tệ** — nguy hiểm hơn một test fail rõ ràng.
+For example, "deserialize V1 into the V2 record and default `currency = VND`" works only once every V1 event is verified to be VND. If V1 ever held USD, defaulting produces **seemingly valid yet wrong currency data** — far worse than a loud test failure.
 
-### 10.3. Một compatibility adapter minh họa
+### 10.3. An Illustrative Compatibility Adapter
 
-Trong test hoặc một adapter phiên bản rõ, biểu diễn event V1:
+In tests or an explicitly versioned adapter, represent the V1 event:
 
 ```java
 package com.example.shop.orders;
@@ -849,7 +849,7 @@ final class OrderEventUpcaster {
     private OrderEventUpcaster() {}
 
     static OrderPlaced fromVerifiedVndV1(LegacyOrderPlacedV1 old) {
-        // Chỉ dùng nếu lịch sử V1 được xác minh là toàn VND.
+        // Use ONLY when V1 history is verified to be 100% VND.
         return new OrderPlaced(
             old.orderId(), old.sku(), old.quantity(),
             old.totalMinor(), "VND", old.occurredAt());
@@ -857,11 +857,11 @@ final class OrderEventUpcaster {
 }
 ```
 
-Ở production, nếu adapter/versioning phải được publish cho nhiều consumers, hãy đặt nó ở **tầng contract/serialization phù hợp**, không bắt module `billing` import một kiểu `orders.internal`. `LegacyOrderPlacedV1` ở trên chỉ là kiểu minh họa trong `orders`; trong dự án thực có thể đặt thành DTO versioned công bố hoặc converter của adapter nhận broker message.
+In production, if an adapter/versioned type must be shared with multiple consumers, place it in the **proper contract/serialization layer** rather than forcing `billing` to import `orders.internal`. `LegacyOrderPlacedV1` above is illustrative inside `orders`; real projects may expose a published versioned DTO or place conversion inside the broker consumer adapter.
 
-### 10.4. Test đọc payload lịch sử, không tự “làm sạch” trước khi đưa vào decoder
+### 10.4. Test Reading Historical Payloads Without Pre-Cleaning Before Decoding
 
-Giả sử project có Jackson và `jackson-datatype-jsr310`, một contract test có thể đọc JSON V1 vào legacy DTO:
+Assuming the project includes Jackson and `jackson-datatype-jsr310`, a contract test can decode V1 JSON into the legacy DTO:
 
 ```java
 package com.example.shop.orders;
@@ -903,14 +903,14 @@ class LegacyEventCompatibilityTest {
 }
 ```
 
-Test này chỉ minh họa **upcast V1 synthetic data theo rule đã xác minh**. Chưa kiểm adapter broker thực tế có đọc được metadata `version`/`eventType` hay không; phải có integration test riêng đi qua envelope serializer/consumer nếu ứng dụng dùng chúng.
+This test only illustrates **upcasting synthetic V1 data under a verified rule**. It does not verify whether a real broker adapter reads `version`/`eventType` envelope metadata; add a dedicated integration test exercising your real envelope serializer/consumer if used.
 
-### 10.5. Positive serialization contract V2 phải kiểm **field names**
+### 10.5. Positive V2 Serialization Contracts Must Verify **Field Names**
 
-Với JSON, `totalMinor` trong Java không đồng nghĩa mặc định là `total_minor` trong payload. `@JsonProperty`, naming strategy và schema registry có thể thay đổi shape. Một phép kiểm sử dụng serializer thật:
+In JSON, Java's `totalMinor` does not automatically guarantee `total_minor` vs. `totalMinor` in payloads. `@JsonProperty`, naming strategies, and schema registries alter shapes. Verify using the real serializer:
 
 ```java
-// Trong contract test có ObjectMapper đã cấu hình giống production.
+// Inside a contract test with an ObjectMapper configured like production.
 OrderPlaced event = OrderScenario.newUsd().expectedEvent();
 var tree = objectMapper.valueToTree(event);
 
@@ -924,40 +924,40 @@ assertThat(tree.get("currency").asText()).isEqualTo("USD");
 assertThat(tree.get("totalMinor").asLong()).isEqualTo(1599L);
 ```
 
-Đây là một **fragment mở rộng**: `objectMapper`, `Set`, `HashSet` và AssertJ imports cần có trong test thực. Không tự khởi tạo `new ObjectMapper()` rồi kết luận serializer production dùng cùng cấu hình nếu ứng dụng đã custom naming/serialization modules. Muốn kiểm outbox/broker shape, phải test chính adapter serialize/persist mà production dùng.
+This is an **extension fragment**: `objectMapper`, `Set`, `HashSet`, and AssertJ imports must be present in the real test. Never instantiate a bare `new ObjectMapper()` and assume production uses identical settings if your app configures custom naming or serialization modules. To verify outbox/broker shapes, test the actual serializer/persistence adapter used in production.
 
-## 11. Không đồng bộ fixture bằng cách vượt public API của module
+## 11. Never Synchronize Fixtures by Crossing Module Public APIs
 
-Một lỗi tổ chức thường gặp: khi `OrderPlaced` thay đổi, test `billing` vẫn cần data cũ và người viết test gọi trực tiếp `orders.internal.OrderJpaRepository` để “lấy thêm currency”. Điều này làm test phụ thuộc implementation của module khác và có thể khiến production cũng dần lạm dụng internal API.
+A common organizational mistake: when `OrderPlaced` changes, `billing` tests still want old/missing fields, so the test author calls `orders.internal.OrderJpaRepository` directly to "grab currency". That couples tests to another module's internals and gradually tempts production code to abuse internal APIs too.
 
-### 11.1. Đường đúng và đường sai
+### 11.1. Right Path vs. Wrong Path
 
 ```text
-Đúng:
+Right:
   orders (public OrderPlaced contract)
         |
         v
   billing consumer test
-    Given: OrderPlaced fixture đúng schema public
-    Then: billing side effect đúng currency/amount
+    Given: OrderPlaced fixture matching public schema
+    Then: billing side effect has right currency/amount
 
-Sai:
+Wrong:
   billing test
      |
      v
   orders.internal.OrderJpaRepository
-    -> đọc entity/row để tạo event cho billing
+    -> reads internal entity/row to build events for billing
 ```
 
-Đối với `billing`, fixture nên dựa vào **public OrderPlaced contract**. Khi test cần setup state sâu của `orders`, hãy chọn:
+For `billing`, fixtures should rely strictly on the **public `OrderPlaced` contract**. When a test truly needs deep `orders` state setup, pick one of:
 
-- Chạy module/integration scenario thông qua public `OrderPlacementService.place(...)`.
-- Dùng test harness/fixtures do module sở hữu trong một test task tích hợp rõ trách nhiệm.
-- Nếu cần truy vấn cross-module thực, thêm **API chính thức được review**, không công bố cả repository nội bộ chỉ cho tiện test.
+- Running a module/integration scenario through public `OrderPlacementService.place(...)`.
+- Using module-owned test harnesses/fixtures within a clearly scoped integration test task.
+- When real cross-module querying is needed, introducing a **reviewed official API** rather than exposing internal repositories solely for test convenience.
 
-### 11.2. Root package API và `@NamedInterface`
+### 11.2. Root Package APIs and `@NamedInterface`
 
-Trong cấu trúc minh họa, `orders.OrderPlaced` nằm ở package gốc của application module `orders` nên là kiểu có thể được công bố theo mô hình mặc định. Nếu tổ chức muốn nhóm event ở `orders.events`, cần xem **named interfaces**:
+In our illustrative layout, `orders.OrderPlaced` sits in the root package of `orders`, making it public under the default model. If a team prefers grouping events under `orders.events`, configure **named interfaces**:
 
 ```java
 // File: com/example/shop/orders/events/package-info.java
@@ -965,7 +965,7 @@ Trong cấu trúc minh họa, `orders.OrderPlaced` nằm ở package gốc của
 package com.example.shop.orders.events;
 ```
 
-Và khi cần giới hạn module `billing` chỉ phụ thuộc vào interface `events`:
+And when restricting `billing` to depend solely on the `events` interface:
 
 ```java
 // File: com/example/shop/billing/package-info.java
@@ -974,16 +974,16 @@ Và khi cần giới hạn module `billing` chỉ phụ thuộc vào interface `
 package com.example.shop.billing;
 ```
 
-Đây là **phương án thay thế** nếu chuyển event sang `orders.events`, không phải thêm song song vào ví dụ hiện tại. Khi dùng named interface:
+This is an **alternative layout** if moving events into `orders.events`, not something added alongside the current example. When using named interfaces:
 
-- Cần chuyển/import `OrderPlaced` sang đúng public named package.
-- Test fixture của `billing` dùng kiểu mới được công bố, không dùng `orders.internal`.
-- `allowedDependencies` phải thể hiện đúng những module APIs khác mà `billing` được phép dùng; đừng vô tình chặn dependencies hợp lệ.
-- Việc type là `public` trong Java không tự đảm bảo package con của một Spring Modulith module đã được công bố theo đúng mô hình architecture.
+- Move/import `OrderPlaced` inside the published named package.
+- Update `billing` test fixtures to use the newly published type, never `orders.internal`.
+- Keep `allowedDependencies` accurate for all module APIs `billing` legitimately uses; avoid accidentally blocking valid dependencies.
+- Being Java `public` does not automatically publish a subpackage of a Spring Modulith module under the architectural model.
 
-Không nới `allowedDependencies = {}` hoặc mở named interface gồm cả `internal` chỉ vì tests lệch API. Hãy sửa fixture/contract theo quyền sở hữu module.
+Never relax `allowedDependencies = {}` or expose `internal` inside a named interface just because tests fell out of sync with the API. Fix fixtures and contracts in alignment with module ownership.
 
-### 11.3. Structural test bảo vệ ranh giới, không kiểm nullability
+### 11.3. Structural Tests Guard Boundaries, Not Nullability
 
 `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
@@ -1002,121 +1002,121 @@ class ModuleArchitectureTest {
 }
 ```
 
-Test này có thể phát hiện dependency `billing → orders.internal` trái policy, hoặc chu trình module. Nhưng nó **không** biết bảng `shop_orders.currency` đã được migrate, không xác nhận outbox JSON có `currency` và không chứng minh consumer V1 đọc được V2 payload. Đó là lý do cần thêm schema/API fixture tests chứ không thay `verify()`.
+This test catches policy-violating dependencies like `billing → orders.internal`, or module cycles. Yet it **does not** know whether `shop_orders.currency` was migrated, whether outbox JSON includes `currency`, or whether V1 consumers handle V2 payloads. That is why schema/API fixture tests are needed alongside `verify()`, never instead of it.
 
-### 11.4. Shared test fixtures vẫn phải tôn trọng boundary
+### 11.4. Shared Test Fixtures Must Still Respect Boundaries
 
-Trong nhiều build modules, việc phát hành `java-test-fixtures`/test-scoped artifact có thể giúp dùng lại synthetic data factories. Nhưng những helpers được chia sẻ nên phụ thuộc vào **public contracts** thay vì yêu cầu consumer tests import package internal. Nếu một fixture muốn dùng JPA entity nội bộ chỉ để tạo event, đây là tín hiệu nên tách:
+Across multiple build modules, publishing `java-test-fixtures` or a test-scoped artifact lets teams reuse synthetic factories. Still, shared helpers should depend on **public contracts** rather than forcing consumer tests to import internal packages. If a fixture reaches for an internal JPA entity just to build an event, split them into:
 
-- **Producer-owned repository fixtures** (nội bộ, test module `orders`).
-- **Public event fixtures** (có thể dùng bởi `billing`).
-- **Cross-module integration test setup** qua explicit API/harness có phạm vi rõ.
+- **Producer-owned repository fixtures** (internal, `orders` module tests).
+- **Public event fixtures** (usable by `billing`).
+- **Cross-module integration test setups** through explicit, scoped APIs/harnesses.
 
-Đừng biến test fixture artifact thành cửa hậu để vô hiệu hóa architectural verification.
+Never turn a test-fixture artifact into a backdoor bypassing architectural verification.
 
-## 12. Khi schema có nhiều constraint hơn public API
+## 12. When the Schema Has More Constraints Than the Public API
 
-Không phải mọi schema constraint đều là field của event. Ví dụ `shop_orders` có thể có `created_by` (audit), `version` (optimistic locking), generated primary key hoặc FK đến một table nội bộ. Public `OrderPlaced` không nhất thiết phải lộ chúng.
+Not every schema column belongs on an event. `shop_orders` might include `created_by` (audit), `version` (optimistic locking), a generated primary key, or an FK to an internal table. Public `OrderPlaced` need not expose them.
 
-| Schema field/rule | Fixture repository test | Fixture public API test |
+| Schema field/rule | Repository test fixture | Public API test fixture |
 | --- | --- | --- |
-| `currency NOT NULL` | Phải seed hợp lệ/âm tính có chủ đích | Command/event chứa currency theo domain |
-| `created_by NOT NULL` | Có audit identity phù hợp | Có thể do infrastructure tạo, không đưa vào event |
-| `version` để optimistic lock | Cần setup/kiểm revision khi test concurrency | Có thể không công bố revision nếu consumer không cần |
-| Generated surrogate ID | Không tự áp ID nếu DB là chủ sở hữu | Dùng stable business ID/return ID từ API |
-| FK tới bảng nội bộ | Seed parent đúng ownership/transaction | Không đưa JPA reference vào event public |
-| JSONB metadata nội bộ | Seed theo storage contract | Không mặc định publish tất cả metadata |
+| `currency NOT NULL` | Must seed valid/intentional negative values | Command/event includes currency per domain |
+| `created_by NOT NULL` | Supplies valid audit identity | Often infrastructure-populated; omitted from events |
+| `version` for optimistic locking | Sets up/verifies revisions in concurrency tests | May omit revision if consumers do not need it |
+| Generated surrogate ID | Do not force IDs when DB owns generation | Use stable business IDs / API-returned IDs |
+| FK to internal table | Seed parent with proper ownership/transaction | Never put JPA references into public events |
+| Internal JSONB metadata | Seed per storage contract | Never blindly publish all internal metadata |
 
-### 12.1. Dữ liệu thiếu có thể thuộc trách nhiệm infrastructure
+### 12.1. Missing Fields Can Belong to Infrastructure
 
-Nếu DB tự gán `created_at DEFAULT now()` và application không cần caller truyền thời điểm, fixture không nhất thiết có field `createdAt`. Thay vào đó, test phải kiểm:
+If the DB populates `created_at DEFAULT now()` and the application does not take that timestamp from callers, fixtures need not supply `createdAt`. Instead, tests verify:
 
-1. Migrations có default/trigger đúng theo thiết kế.
-2. Row sau save có value hợp lệ.
-3. Public API không bắt caller cung cấp một chi tiết mà infrastructure sở hữu.
+1. Migrations define the designed default/trigger.
+2. Persisted rows hold valid values after save.
+3. Public APIs do not force callers to supply infrastructure-owned details.
 
-Đồng bộ không có nghĩa **đưa mọi cột DB vào DTO**; nó nghĩa mỗi field có **chủ sở hữu và đường cấp giá trị rõ ràng**.
+Synchronization does not mean **copying every DB column into every DTO**; it means every field has a **clear owner and provisioning path**.
 
-### 12.2. Thay enum hoặc mã trạng thái
+### 12.2. Changing Enums or Status Codes
 
-Khi `status` đổi từ `PLACED` sang `CONFIRMED`, tránh sửa mọi fixture bằng global replace mà không xét historical event/DB rows. Cần tách:
+When `status` evolves from `PLACED` to `CONFIRMED`, avoid global search-and-replace across every fixture without accounting for historical events/rows. Separate:
 
-- State hiện tại mà domain chấp nhận.
-- State legacy còn có trong DB/broker và cách migrate.
-- Public event version semantics/consumer expectations.
-- Negative case kiểm trạng thái không được hỗ trợ.
+- Current states accepted by the domain.
+- Legacy states remaining in DBs/brokers and how they migrate.
+- Public event version semantics and consumer expectations.
+- Negative cases testing unsupported statuses.
 
-Một test mà tất cả rows đều có status mới có thể bỏ sót bug khi đọc old rows chưa migrate.
+A test where every row already holds the new status misses bugs when reading unmigrated legacy rows.
 
-### 12.3. Numeric precision và timezone là contract
+### 12.3. Numeric Precision and Time Zones Are Contracts
 
-Nếu DB đổi `DECIMAL(12,2)` sang `BIGINT total_minor`, fixture không chỉ đổi kiểu Java từ `BigDecimal` sang `long`. Cần xác minh:
+If a DB column changes from `DECIMAL(12,2)` to `BIGINT total_minor`, fixtures change more than `BigDecimal` to `long`. Verify:
 
-- Đơn vị (`minor units` hay major currency units).
-- Cách rounding và overflow.
-- Sự khác nhau giữa VND/USD hoặc currency khác.
-- Serialization representation (`1599` hay `15.99`).
-- Historical values được chuyển đổi đúng.
+- Units (`minor units` vs. major currency units).
+- Rounding and overflow behavior.
+- Differences across VND, USD, or other currencies.
+- Serialized representation (`1599` vs. `15.99`).
+- Accurate conversion of historical values.
 
-Tương tự, thay `TIMESTAMP` bằng `TIMESTAMPTZ` không chỉ là sửa SQL seed. Dùng `Instant`/`Clock.fixed`, timestamp explicit zone và test offset conversion; không dựa vào default timezone của máy CI.
+Similarly, changing `TIMESTAMP` to `TIMESTAMPTZ` is more than editing an SQL seed. Use `Instant`/`Clock.fixed`, explicit zones, and offset conversion tests — never rely on the CI runner's default time zone.
 
-## 13. Ma trận thay đổi: ai cập nhật fixture, ai kiểm compatibility?
+## 13. Change Matrix: Who Updates Fixtures, Who Verifies Compatibility?
 
-Trước khi merge một thay đổi schema/public contract, ghi tác động theo ma trận:
+Before merging a schema/public-contract change, map the impact:
 
-| Vị trí thay đổi | Người/module chịu trách nhiệm | Fixture phải sửa hoặc giữ | Test bắt buộc |
+| Change location | Responsible owner/module | Fixtures to update or preserve | Required tests |
 | --- | --- | --- | --- |
-| `orders` migration thêm `currency` | Chủ sở hữu schema `orders` | V2 DB seeds, V1 historical seed **giữ** | Migration từ V1, NOT NULL/CHECK |
-| `PlaceOrderCommand` thêm field | Chủ sở hữu public API `orders` | V2 command factory | Validation/unit/module |
-| `OrderPlaced` thêm currency | Chủ sở hữu event contract `orders` | V2 event fixture; V1 fixture giữ theo policy | Serialization & consumer compatibility |
-| `billing` xử lý đa currency | Chủ sở hữu logic `billing` | Event fixtures có VND/USD | Consumer behavior & money semantics |
-| `orders` đổi package event | Chủ sở hữu API/module boundary | Imports trong client fixture qua named/root API | `ApplicationModules.verify()` |
-| `OrderPlacementService` đổi mapping | Chủ sở hữu runtime `orders` | Scenario expected field literals | API→DB→event integration |
-| CI đổi task/name pattern | Build/quality owners | Không nhất thiết đổi data | Test discovery/report/required check |
+| `orders` migration adds `currency` | `orders` schema owner | Update V2 DB seeds; **keep** V1 historical seed | V1→V2 migration, `NOT NULL`/`CHECK` |
+| `PlaceOrderCommand` adds field | `orders` public API owner | V2 command factory | Validation/unit/module |
+| `OrderPlaced` adds `currency` | `orders` event contract owner | V2 event fixtures; keep V1 fixture per policy | Serialization & consumer compatibility |
+| `billing` handles multi-currency | `billing` logic owner | Event fixtures with VND and USD | Consumer behavior & money semantics |
+| `orders` moves event package | API/module boundary owner | Imports in client fixtures via named/root API | `ApplicationModules.verify()` |
+| `OrderPlacementService` changes mapping | `orders` runtime owner | Scenario expected literal fields | API→DB→event integration |
+| CI changes tasks/naming patterns | Build/quality owners | Data unchanged unless needed | Test discovery/reports/required checks |
 
-### 13.1. Một bộ test “contract drift tripwire” tối thiểu
+### 13.1. A Minimal "Contract Drift Tripwire" Suite
 
-Đối với thay đổi `currency`, tối thiểu có:
+For the `currency` change, include at minimum:
 
-1. **Compile contract:** `OrderScenario.command()` dùng public record với currency mới.
-2. **Happy-path mapping:** VND service call → persisted row và event chứa `VND`.
-3. **Variant mapping:** USD service call → row và event chứa `USD` (ngăn hardcode `VND`).
-4. **DB constraints:** `currency = NULL` và `XYZ` phải FAIL ở database.
-5. **Migration history:** V1 row hợp lệ còn đúng sau V2.
-6. **Event compatibility:** V1 payload được xử lý theo policy hoặc bị từ chối có chủ đích; V2 JSON đúng schema mới.
-7. **Module boundary:** `billing` không lấy `currency` bằng cách import `orders.internal`.
-8. **CI discovery:** các test trên thực sự được chạy trong required checks.
+1. **Compile contract:** `OrderScenario.command()` builds the public record with the new currency.
+2. **Happy-path mapping:** VND service call → persisted row and event both hold `VND`.
+3. **Variant mapping:** USD service call → row and event both hold `USD` (catches hardcoded `VND`).
+4. **DB constraints:** `currency = NULL` and `XYZ` FAIL at the database.
+5. **Migration history:** valid V1 rows remain intact after V2 migration.
+6. **Event compatibility:** V1 payloads are handled per policy or explicitly rejected; V2 JSON matches the new schema.
+7. **Module boundary:** `billing` never reads `currency` by importing `orders.internal`.
+8. **CI discovery:** all tests above run inside required checks.
 
-Một test constructor compile PASS **không** thay thế các test migration, compatibility và module boundary.
+A compiling constructor test PASSING **does not** replace migration, compatibility, and module-boundary tests.
 
-### 13.2. Mutation/negative probes xác nhận gate thật sự bắt lỗi
+### 13.2. Mutation/Negative Probes Confirming Gates Actually Catch Drift
 
-Chỉ thực hiện trên nhánh thử rồi hoàn nguyên:
+Run on a test branch only, then revert:
 
-| Sai lệch cố ý | Gate phải phản ứng | Nếu vẫn xanh, điều tra |
+| Intentional breakage | Gate that must react | If still green, investigate |
 | --- | --- | --- |
-| Service insert bỏ `currency` trên schema V2 | DB module/integration FAIL | Test chỉ dùng fake repository hoặc DB chưa migrate |
-| Service luôn publish `currency="VND"` | USD event contract FAIL | Test chỉ có VND hoặc expected dùng cùng mapper |
-| Migration V2 không backfill old rows | Migration compatibility FAIL | Test dựng thẳng V2, không có V1 seed |
-| Serializer đổi field `totalMinor` thành `total_minor` | JSON contract FAIL nếu contract yêu cầu camelCase | Snapshot thiếu field assertions hoặc dùng serializer sai |
-| Consumer không đọc được V1 event còn hỗ trợ | Legacy compatibility FAIL | Đã xóa V1 fixture hoặc không test decoder thật |
-| `billing` import `orders.internal` | Architectural `verify()` FAIL | Module discovery/allowed dependencies sai hoặc test bị skip |
-| CI bỏ integration test task | Report/required gate FAIL | Build chỉ kiểm green exit code, không kiểm test presence |
+| Service insert omits `currency` on V2 schema | DB module/integration FAILS | Test uses only fake repo or unmigrated DB |
+| Service always publishes `currency="VND"` | USD event contract FAILS | Only VND tested or expected uses same mapper |
+| V2 migration skips backfilling old rows | Migration compatibility FAILS | Test starts straight on V2 without V1 seed |
+| Serializer renames `totalMinor` to `total_minor` | JSON contract FAILS if camelCase required | Snapshot lacks field assertions or uses wrong serializer |
+| Consumer fails to read supported V1 event | Legacy compatibility FAILS | V1 fixture deleted or real decoder untested |
+| `billing` imports `orders.internal` | Architectural `verify()` FAILS | Wrong module discovery/allowed deps or skipped test |
+| CI drops integration test task | Report/required gate FAILS | Build checks exit code only, not test presence |
 
-**Không merge các mutation trên.** Giá trị của phép thử âm tính là chứng minh mỗi gate có đường phát hiện lỗi thật, không phải tạo thêm test flaky cố ý.
+**Never merge these mutations.** Negative probes prove each gate detects real drift rather than adding permanently flaky tests.
 
-## 14. CI quality gate cho schema, API và module architecture
+## 14. CI Quality Gate for Schema, API, and Module Architecture
 
 ```mermaid
 flowchart TD
-    P["Pull request thay đổi schema/API"] --> COM["Compile main + test"]
+    P["Pull request changing schema/API"] --> COM["Compile main + test"]
     COM --> ARCH["ApplicationModules.verify()"]
     ARCH -->|"FAIL"| RED["CI FAIL"]
     ARCH --> MIG["V1 -> V2 migration + schema constraints"]
     MIG --> MOD["@ApplicationModuleTest: public API -> DB + event"]
     MOD --> JSON["Event serialization & legacy compatibility"]
     JSON --> INT["Consumer / integration scenarios"]
-    INT --> CHECK["Reports: tests discovered, no skip"]
+    INT --> CHECK["Reports: tests discovered, no skips"]
     CHECK --> GREEN["Required checks PASS"]
     MIG -->|"FAIL"| RED
     MOD -->|"FAIL"| RED
@@ -1125,199 +1125,199 @@ flowchart TD
     CHECK -->|"FAIL"| RED
 ```
 
-### 14.1. Maven: đừng quên Failsafe nếu dùng `*IT`
+### 14.1. Maven: Remember Failsafe When Using `*IT`
 
 ```bash
-# Structural test được JUnit phát hiện.
+# Structural test discovered by JUnit.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Chạy lifecycle do project cấu hình.
+# Run project's configured verification lifecycle.
 ./mvnw -B verify
 ```
 
-`verify` không mặc định chạy mọi integration tests `*IT`. Project cần cấu hình Maven Failsafe plugin/phases tương ứng nếu test class như `OrderPrivacyDbIT` hoặc `OrderMigrationCompatibilityIT` được đặt theo convention đó. Với những class kết thúc bằng `*Test`, Surefire thường nhận diện chúng khi version/configuration phù hợp; vẫn phải xác nhận report.
+`verify` does not automatically execute `*IT` integration tests. Configure Maven Failsafe plugin/phases whenever classes like `OrderPrivacyDbIT` or `OrderMigrationCompatibilityIT` follow that naming convention. Classes ending in `*Test` are typically picked up by Surefire under matching versions/configs; still verify reports.
 
-### 14.2. Gradle: `check` phải phụ thuộc đúng custom tasks
+### 14.2. Gradle: `check` Must Depend on Custom Tasks
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew --no-daemon check
 ```
 
-`test` cần `useJUnitPlatform()`; nếu project có task `integrationTest` tách biệt (Testcontainers/Flyway/DB), phải nối task đó với `check` hoặc required CI workflow theo cấu hình build. Trong multi-project, chọn subproject chứa test đúng. Không suy từ `BUILD SUCCESS` rằng `OrderMigrationCompatibilityTest` đã chạy.
+`test` requires `useJUnitPlatform()`; if a project defines a separate `integrationTest` task (Testcontainers/Flyway/DB), wire it into `check` or the required CI workflow per build config. In multi-project builds, target the subprojects containing the tests. Never infer from `BUILD SUCCESS` alone that `OrderMigrationCompatibilityTest` actually ran.
 
-### 14.3. Báo cáo nào chứng minh đồng bộ?
+### 14.3. Which Reports Prove Synchronization?
 
-| Gate | Cần thấy trong report/log |
+| Gate | What must appear in reports/logs |
 | --- | --- |
-| Architectural | `ModuleArchitectureTest` có executed tests, không skipped |
-| Migration | V1 dataset thực đã migrate sang V2, assertions đúng |
-| Schema constraints | Null/unknown currency bị DB từ chối |
-| Public API | Command VND/USD được service xử lý theo validation |
-| DB mapping | Row sau service call có đúng amount/currency |
-| Published event | `PublishedEvents` có event đúng field |
-| Serialization | V2 field names/type theo published contract |
-| Legacy compatibility | V1 payload được hỗ trợ theo policy hoặc test explicit rejection |
-| Consumer | Billing xử lý currency đúng, không truy cập internal repository |
+| Architectural | `ModuleArchitectureTest` has executed tests, none skipped |
+| Migration | Real V1 dataset migrated to V2; assertions passed |
+| Schema constraints | Null/unknown currency rejected by DB |
+| Public API | VND/USD commands processed per validation |
+| DB mapping | Post-call row has exact amount/currency |
+| Published event | `PublishedEvents` sees event with exact fields |
+| Serialization | V2 field names/types match published contract |
+| Legacy compatibility | V1 payload supported per policy or explicit rejection tested |
+| Consumer | Billing processes currencies accurately without touching internal repositories |
 
-Maven reports thường ở `target/surefire-reports`/`target/failsafe-reports`; Gradle tại `build/test-results/<task>` và `build/reports/tests/<task>` theo module. Xem **số test thực thi**, số skipped và tên test; không chỉ đọc dòng kết thúc.
+Maven reports typically live in `target/surefire-reports`/`target/failsafe-reports`; Gradle reports live in `build/test-results/<task>` and `build/reports/tests/<task>` per module. Check **executed counts**, skipped counts, and test names — not just the final summary line.
 
-### 14.4. Tránh quality gate xanh giả
+### 14.4. Avoid Fake-Green Quality Gates
 
-Không dùng `-DskipTests`, Gradle `-x test`, `ignoreFailures`, CI `continue-on-error: true` hoặc shell `|| true` để bỏ qua một test fail vì fixture chưa theo schema. Nếu migration thực sự cần thay đổi có chủ đích, cập nhật code/fixture/test và đưa bằng chứng vào review.
+Never use `-DskipTests`, Gradle `-x test`, `ignoreFailures`, CI `continue-on-error: true`, or shell `|| true` to bypass a test failing because fixtures lagged behind schema changes. If a migration intentionally changes contracts, update code/fixtures/tests and document the evidence in review.
 
-Một migration test có thể tốn thời gian hơn unit test. Có thể tối ưu cách tái sử dụng Testcontainers infrastructure, nhưng không được biến test V1→V2 thành test chỉ chạy thủ công sau release nếu nó là rủi ro migration quan trọng.
+Migration tests can take longer than unit tests. Optimize by reusing Testcontainers infrastructure where safe, yet never demote V1→V2 tests to manual post-release checks if migration risk is critical.
 
-## 15. Chẩn đoán lỗi cụ thể khi fixture và contract lệch nhau
+## 15. Diagnosing Specific Failures When Fixtures and Contracts Diverge
 
-| Triệu chứng | Dấu hiệu | Cách xử lý đúng |
+| Symptom | Clue | Proper fix |
 | --- | --- | --- |
-| `constructor ... cannot be applied` | Java record public thêm required field | Cập nhật V2 factory; giữ legacy DTO riêng nếu cần |
-| `null value in column currency violates not-null constraint` | SQL seed/service thiếu currency | Kiểm migration/schema, seed V2 và mapping service |
-| `check constraint chk_shop_orders_currency` | Fixture dùng currency không hỗ trợ | Phân loại negative test hay bug domain value |
-| `column currency does not exist` | DB test chưa áp dụng V2 migration | Chạy migrations thực/đúng DataSource |
-| `duplicate key shop_orders_pkey` | Fixed fixture order ID trùng giữa scenarios | ID riêng hoặc schema/transaction isolation |
-| Test VND PASS nhưng USD FAIL | Mapping hardcode VND/default VND | Thêm variant fixture, sửa mapping |
-| DB V2 PASS nhưng legacy consumer FAIL | Event V1 thiếu currency/version adapter | Giữ V1 fixture và compatibility adapter |
-| JSON snapshot diff field `totalMinor` | Serializer naming/schema đổi | Review contract, không auto-approve |
-| Timestamp lệch giờ | Fixture dùng local datetime/system timezone | `Instant`, zone explicit, `Clock.fixed` |
-| Structural `verify()` FAIL | Test hoặc production truy cập internal package | Chuyển sang public/named interface hợp lệ |
-| Structural PASS nhưng DB insert FAIL | `verify()` không kiểm schema | Bổ sung migration+DB integration gate |
-| CI xanh nhưng integration không chạy | Task/Failsafe/JUnit discovery thiếu | Xem reports, thêm required check |
-| Test pass khi build riêng, fail cả suite | Shared IDs/DB rows/fixture mutable | Cô lập data theo scenario và cleanup đúng scope |
-| `@ApplicationModuleTest` không boot | DataSource, Clock, migration/test bean thiếu | Cấu hình test infrastructure đúng module |
+| `constructor ... cannot be applied` | Public Java record gained a required field | Update V2 factory; keep legacy DTO separate if needed |
+| `null value in column currency violates not-null constraint` | SQL seed/service omits currency | Check migration/schema, V2 seeds, and service mapping |
+| `check constraint chk_shop_orders_currency` | Fixture supplies unsupported currency | Classify as negative test or domain-value bug |
+| `column currency does not exist` | DB test missed V2 migration | Run real migrations against the right `DataSource` |
+| `duplicate key shop_orders_pkey` | Fixed fixture order ID collides across scenarios | Unique IDs or schema/transaction isolation |
+| VND test PASSES while USD FAILS | Mapping hardcoded/defaulted to VND | Add variant fixture; fix mapping |
+| V2 DB PASSES while legacy consumer FAILS | V1 event lacks currency/version adapter | Keep V1 fixture and compatibility adapter |
+| JSON snapshot diff on `totalMinor` | Serializer naming/schema changed | Review contract; never auto-approve |
+| Timestamps shifted by hours | Fixture used local datetime/system timezone | Use `Instant`, explicit zones, `Clock.fixed` |
+| Structural `verify()` FAILS | Test or production code accessed internal package | Move to valid public/named interface |
+| Structural PASSES yet DB insert FAILS | `verify()` does not check schemas | Add migration + DB integration gate |
+| CI green while integration tests did not run | Missing task/Failsafe/JUnit discovery | Check reports; wire required checks |
+| Passes alone, fails in suite | Shared IDs/DB rows/mutable fixtures | Isolate per scenario and scope cleanup |
+| `@ApplicationModuleTest` fails to boot | Missing `DataSource`, `Clock`, migration, or test bean | Configure module-scoped test infrastructure |
 
-### 15.1. Cách khoanh vùng theo bằng chứng, không sửa mò
+### 15.1. Evidence-Based Triage Instead of Blind Guessing
 
-1. **Xem lỗi đầu tiên:** compiler, migration, DB constraint, serialization, consumer, architectural verify hay CI task discovery?
-2. **Xác định contract gốc:** có field nào mới, nullability mới, event version mới, tiền tệ/đơn vị mới?
-3. **Xác định fixture thuộc thời kỳ nào:** V1 historical hay V2 happy path? Đừng thay V1 fixture thành V2 để che lỗi compatibility.
-4. **Kiểm ownership:** dữ liệu được seed ở module sở hữu hay có một test module khác truy cập `internal`?
-5. **Kiểm actual state:** query DB sau service, inspect event/JSON do production serialize, đối chiếu literal expected.
-6. **Kiểm migrations thực:** đúng version, đúng database, có V1 data trước upgrade, đúng constraint.
-7. **Xem test report:** test fail đã được chạy, hay CI bỏ sót hoàn toàn?
-8. **Sửa đúng tầng:** API, migration, fixture hoặc consumer compatibility, rồi chạy lại tất cả gates liên quan.
+1. **Inspect the first failure:** compiler, migration, DB constraint, serialization, consumer, architectural verify, or CI task discovery?
+2. **Identify the root contract change:** new field, new nullability, new event version, new currency/unit?
+3. **Identify the fixture's era:** historical V1 or happy-path V2? Never rewrite a V1 fixture into V2 just to hide compatibility breaks.
+4. **Check ownership:** is data seeded by the owning module, or is another module's test touching `internal`?
+5. **Inspect actual state:** query the DB after the service call, inspect production-serialized events/JSON, compare literal expected values.
+6. **Check real migrations:** right version, right database, V1 data seeded before upgrade, right constraints.
+7. **Inspect test reports:** did the failing test run, or did CI skip it entirely?
+8. **Fix the right layer:** API, migration, fixture, or consumer compatibility — then re-run all related gates.
 
-### 15.2. Khi nào phải thay fixture, khi nào phải thay schema/API?
+### 15.2. When to Change Fixtures vs. When to Change Schema/API?
 
-| Câu hỏi | Nếu trả lời Có | Hành động |
+| Question | If Yes | Action |
 | --- | --- | --- |
-| Fixture đang tạo giá trị không hợp lệ theo contract mới đã được review? | Có | Cập nhật V2 fixture/seed |
-| Dữ liệu lịch sử vốn hợp lệ nay không đọc được? | Có | Viết migration/compatibility policy; **giữ** historical fixture |
-| Public API không cho biểu diễn business case hợp lệ? | Có | Review API/domain rule, không ép test fake |
-| DB constraint khác ý định domain? | Có | Review migration và test; không sửa fixture cho hợp thức hóa sai lầm |
-| Consumer phải import module `internal` mới làm được việc? | Có | Thiết kế public contract/data sharing, không bypass architecture |
-| Test chỉ fail vì resource shared/ID trùng? | Có | Cô lập scenario, không nới DB constraint |
+| Is the fixture creating values invalid under a reviewed new contract? | Yes | Update V2 fixtures/seeds |
+| Has previously valid historical data become unreadable? | Yes | Implement migration/compatibility policy; **keep** historical fixtures |
+| Does the public API prevent expressing a valid business case? | Yes | Review API/domain rules; do not force fake tests |
+| Does a DB constraint contradict domain intent? | Yes | Review migration and tests; do not tweak fixtures to legitimize a bug |
+| Must a consumer import a module's `internal` package to work? | Yes | Design a public contract/data-sharing API; never bypass architecture |
+| Does the test fail only from shared resources/ID collisions? | Yes | Isolate scenarios; never weaken DB constraints |
 
-**Không sửa trực tiếp một test expected JSON snapshot bằng nút “accept all changes”** trước khi đọc diff. Snapshot đó có thể là bằng chứng duy nhất rằng một public field đã đổi tên hoặc một PII field bị thêm không mong muốn.
+**Never click "accept all changes" on an expected JSON snapshot** before inspecting the diff. That snapshot may be your only alarm that a public field was renamed or an unwanted PII field crept in.
 
-## 16. Bài thực hành: nâng schema và public event mà fixture không bị drift
+## 16. Hands-On Exercise: Upgrading Schema and Public Events Without Fixture Drift
 
-**Yêu cầu:** Dùng một Spring Boot application có `orders` và `billing`; tích hợp Spring Modulith test support, JDBC/DB migrations và một build tool đang dùng. Dữ liệu minh họa phải synthetic, không dùng database dump production.
+**Requirements:** Use a Spring Boot app with `orders` and `billing`, integrating Spring Modulith test support, JDBC/DB migrations, and your build tool. All sample data must be synthetic — never use production database dumps.
 
-### Phần A — Lập bảng hợp đồng V1/V2
+### Part A — Map V1/V2 Contracts
 
-1. Đọc V1 schema đã công bố: `id`, `sku`, `quantity`, `total_minor`, `placed_at`.
-2. Xác định V2 có `currency` bắt buộc, hiện cho `VND`/`USD`.
-3. Viết quyết định backfill V1 currency dựa trên **bằng chứng lịch sử V1 chỉ dùng VND** hoặc sửa rule nếu không đúng.
-4. Chỉ rõ public command/event nào thêm `currency`, ai là consumer.
-5. Chọn chính sách đọc event V1 còn tồn tại: versioned adapter hoặc rollout có chứng cứ.
+1. Review the published V1 schema: `id`, `sku`, `quantity`, `total_minor`, `placed_at`.
+2. Define V2 with mandatory `currency`, currently allowing `VND`/`USD`.
+3. Document the V1 currency backfill decision grounded in **evidence that V1 used VND only**, or adjust the rule if false.
+4. Specify which public command/event gains `currency` and which consumers read it.
+5. Choose the strategy for surviving V1 events: versioned adapter or evidenced rollout.
 
-**Bằng chứng nộp:** Ma trận schema ↔ public API ↔ fixture ↔ test cho từng field thay đổi.
+**Submission evidence:** Schema ↔ public API ↔ fixture ↔ test matrix for every changed field.
 
-### Phần B — Viết migrations và fixture V2
+### Part B — Write Migrations and V2 Fixtures
 
-1. Tạo `V1__create_shop_orders.sql` và `V2__add_order_currency.sql` theo rule đã review.
-2. Tạo `OrderScenario.newVnd()` và `newUsd()`; mỗi scenario có order ID mới.
-3. Tạo public `PlaceOrderCommand` và `OrderPlaced` chứa currency.
-4. Không đưa JPA entity/`orders.internal` vào `BillingEventFixture`.
-5. Tạo negative data `currency=NULL`/`XYZ` cho schema tests, không dùng những giá trị đó làm happy-path factory.
+1. Write `V1__create_shop_orders.sql` and `V2__add_order_currency.sql` per reviewed rules.
+2. Implement `OrderScenario.newVnd()` and `newUsd()`, each with a fresh order ID.
+3. Update public `PlaceOrderCommand` and `OrderPlaced` to carry currency.
+4. Keep JPA entities/`orders.internal` out of `BillingEventFixture`.
+5. Build negative data `currency=NULL`/`XYZ` for schema tests without exposing them in happy-path factories.
 
-**Bằng chứng nộp:** Migration files, fixture factory, Java public API records.
+**Submission evidence:** Migration files, fixture factory, public Java API records.
 
-### Phần C — Kiểm end-to-end trong module
+### Part C — End-to-End Verification Inside the Module
 
-1. Dùng `@ApplicationModuleTest` với `Clock.fixed` và database đã migrate.
-2. Gọi `OrderPlacementService.place(scenario.command())`.
-3. Query row `shop_orders` và assert `currency`, `total_minor`, `placed_at`.
-4. Dùng `PublishedEvents` xác nhận `OrderPlaced` có currency/amount tương ứng.
-5. Chạy lại bằng scenario USD; xác nhận không hardcode VND.
-6. Cleanup theo order ID của scenario, không xóa toàn bảng.
+1. Use `@ApplicationModuleTest` with `Clock.fixed` and the migrated database.
+2. Call `OrderPlacementService.place(scenario.command())`.
+3. Query the `shop_orders` row and assert `currency`, `total_minor`, and `placed_at`.
+4. Use `PublishedEvents` to verify `OrderPlaced` carries matching currency/amount.
+5. Repeat with the USD scenario to prove VND is not hardcoded.
+6. Clean up by the scenario's order ID without truncating the table.
 
-**Bằng chứng nộp:** JUnit test VND và USD; actual DB/event assertions.
+**Submission evidence:** VND and USD JUnit tests; real DB/event assertions.
 
-### Phần D — Migration và compatibility
+### Part D — Migration and Compatibility
 
-1. Tạo DB ở V1, insert historical row không có currency.
-2. Chạy migration thực lên V2, assert row còn và currency được backfill đúng.
-3. Assert DB từ chối currency null/unknown khi insert mới.
-4. Giữ một JSON V1 fixture lịch sử; chạy decoder/upcaster theo policy.
-5. Kiểm V2 JSON field names và semantics của `totalMinor`.
-6. Nếu consumer vẫn cần hỗ trợ V1, bổ sung consumer integration test đọc payload V1 qua adapter thật.
+1. Initialize a DB at V1 and insert a historical row without currency.
+2. Run real migrations to V2; assert the row survives with backfilled currency.
+3. Assert the DB rejects null/unknown currency on new inserts.
+4. Keep a historical JSON V1 fixture; run the decoder/upcaster per policy.
+5. Verify V2 JSON field names and `totalMinor` semantics.
+6. If consumers still support V1, add a consumer integration test decoding V1 payloads via the real adapter.
 
-**Bằng chứng nộp:** Migration compatibility report + schema/API versioned contract tests.
+**Submission evidence:** Migration compatibility report + versioned schema/API contract tests.
 
-### Phần E — Kiến trúc và CI
+### Part E — Architecture and CI
 
-1. `billing` dùng public `OrderPlaced`; không import `orders.internal`.
-2. Chạy `ApplicationModules.of(ShopApplication.class).verify()`.
-3. Trên branch thử, bỏ currency khỏi SQL insert hoặc hardcode currency `VND` ở producer; xác nhận tests thích hợp FAIL.
-4. Khôi phục code đúng, chạy Maven `verify` hoặc Gradle `check` với các integration tasks nối vào workflow.
-5. Kiểm reports có architectural, migration, schema constraints, module event và compatibility tests.
+1. `billing` consumes public `OrderPlaced`, with zero imports from `orders.internal`.
+2. Run `ApplicationModules.of(ShopApplication.class).verify()`.
+3. On a test branch, omit `currency` from the SQL insert or hardcode `VND` in the producer; confirm the right tests FAIL.
+4. Restore clean code and run Maven `verify` or Gradle `check` with integration tasks wired in.
+5. Verify reports contain architectural, migration, schema-constraint, module-event, and compatibility tests.
 
-**Bằng chứng nộp:** Required CI checks PASS và minh chứng negative probe FAIL đúng nơi; không merge lỗi thử nghiệm.
+**Submission evidence:** Passing CI required checks and proof that negative probes FAIL in the right places; never merge probe breakages.
 
-## 17. Checklist review trước khi merge một thay đổi schema/public API
+## 17. Pre-Merge Review Checklist for Schema/Public API Changes
 
-### Schema và migrations
+### Schema and Migrations
 
-- [ ] Migration mới nằm đúng vị trí, theo naming/versioning tool đang dùng.
-- [ ] Có test **V1 data → migrate V2**, không chỉ test DB sạch ở V2.
-- [ ] Backfill có căn cứ nghiệp vụ, không điền giá trị mặc định chỉ để qua NOT NULL.
-- [ ] Negative tests kiểm NOT NULL/CHECK/FK/unique liên quan.
-- [ ] Test dùng database engine tương thích production khi kiểm kiểu SQL/locking/precision.
-- [ ] Có kịch bản dữ liệu cũ, dữ liệu null hợp lệ và constraints theo đúng contract.
-- [ ] SQL fixtures/cleanup có phạm vi scenario, không phá tests song song.
+- [ ] New migration sits in the right location under the project's naming/versioning conventions.
+- [ ] A **V1 data → migrate to V2** test exists, not just fresh V2 DB tests.
+- [ ] Backfills are business-justified rather than stuffing defaults just to satisfy `NOT NULL`.
+- [ ] Negative tests verify relevant `NOT NULL`/`CHECK`/`FK`/unique constraints.
+- [ ] Tests run on a production-compatible DB engine when verifying SQL types/locking/precision.
+- [ ] Scenarios cover legacy rows, valid nulls, and exact contract constraints.
+- [ ] SQL fixtures/cleanup are scenario-scoped without disrupting parallel tests.
 
-### Public API và fixture
+### Public API and Fixtures
 
-- [ ] Command/event DTO công bố có fields và validation đúng phiên bản mới.
-- [ ] Test factory tạo dữ liệu VND/USD có nghĩa, không hardcode một giá trị ở mọi case.
-- [ ] Fixture tạo input qua **public API**, không reflection hack hoặc import package nội bộ.
-- [ ] Historical fixtures giữ riêng theo version để kiểm compatibility.
-- [ ] Serializer tests dùng configuration thật và kiểm JSON field names/type/units.
-- [ ] Có independent expected literals, không chỉ so expected qua production mapper.
-- [ ] Consumer không suy dữ liệu còn thiếu bằng cách đọc repository của module khác.
-- [ ] Event public không mang fields nội bộ/PII mới chỉ vì schema bổ sung cột.
+- [ ] Published command/event DTOs define fields and validation matching the new version.
+- [ ] Test factories produce meaningful VND/USD data rather than hardcoding one value everywhere.
+- [ ] Fixtures build inputs via **public APIs**, not reflection hacks or internal imports.
+- [ ] Historical fixtures remain isolated by version to test compatibility.
+- [ ] Serializer tests use real production config and check JSON field names/types/units.
+- [ ] Independent expected literals exist rather than mirroring production mappers alone.
+- [ ] Consumers never infer missing fields by reading another module's repository.
+- [ ] Public events never leak new internal/PII fields solely because columns were added to a table.
 
-### Spring Modulith và CI
+### Spring Modulith and CI
 
-- [ ] `@ApplicationModuleTest` gọi application service thật, không chỉ assert fixture đã tự tạo.
-- [ ] `PublishedEvents` kiểm event thực sự publish và những fields quan trọng.
-- [ ] DB integration test đọc row **sau** service call với transaction boundaries đúng.
-- [ ] `ApplicationModules.verify()` vẫn PASS với package/interface được công bố.
-- [ ] Migration/schema/event/consumer tests được đưa vào đúng Surefire/Failsafe/Gradle tasks.
-- [ ] Test reports cho thấy các tests bắt buộc **đã thực thi**, không skipped/NO-SOURCE.
-- [ ] Required checks chặn merge khi một trong các gate FAIL; không dùng skip/ignore errors.
-- [ ] Có ít nhất một negative probe cho mapping/schema/API drift trên branch thử.
-- [ ] Review có giải thích về compatibility window và tác động tới consumers/old payloads.
+- [ ] `@ApplicationModuleTest` invokes the real application service rather than asserting self-built fixtures.
+- [ ] `PublishedEvents` verifies really published events and critical fields.
+- [ ] DB integration tests read rows **after** service calls across proper transaction boundaries.
+- [ ] `ApplicationModules.verify()` still PASSES with published packages/interfaces.
+- [ ] Migration/schema/event/consumer tests are wired into the right Surefire/Failsafe/Gradle tasks.
+- [ ] Test reports confirm required tests **executed**, never `skipped`/`NO-SOURCE`.
+- [ ] Required checks block merges when any gate FAILS; no skip/ignore-error flags.
+- [ ] At least one negative probe for mapping/schema/API drift was verified on a test branch.
+- [ ] PR review explains compatibility windows and impact on consumers/old payloads.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Check Questions
 
-1. Vì sao chỉ sửa `OrderScenario.command()` cho compile PASS chưa chứng minh schema V2 đúng?
-2. Test nào phân biệt lỗi SQL thiếu currency với lỗi event mapping bỏ currency?
-3. Vì sao một fixture V1 không có currency cần **giữ** trong migration/legacy compatibility tests?
-4. Khi nào backfill `currency='VND'` cho historical rows là đúng, khi nào là làm sai dữ liệu?
-5. Nếu thêm `DEFAULT 'VND'` để SQL seed V1 tiếp tục chạy, có thể che lỗi nào của production V2?
-6. Vì sao cần test USD dù business happy path chủ yếu là VND?
-7. Một `@ApplicationModuleTest` dùng `PublishedEvents` có thể chứng minh database migration V1→V2 thành công không?
-8. Tại sao public record thêm field có thể gây lỗi cho consumer đọc event V1 dù project compile sạch?
-9. Test JSON field names khác gì test Java record getters?
-10. Khi billing test cần currency nhưng không có trong public event, tại sao truy cập `orders.internal.OrderJpaRepository` là giải pháp sai?
-11. `@NamedInterface("events")` giải quyết vấn đề nào, và nó có tự sửa event serialization không?
-12. Vì sao `ApplicationModules.verify()` PASS không chứng minh `shop_orders.currency NOT NULL` đã được triển khai?
-13. Khi fixture test sử dụng cùng production mapper cho expected và actual, lỗi nào có thể không bị phát hiện?
-14. Một build CI xanh nhưng không chạy migration/compatibility tests còn rủi ro gì?
-15. Bạn sẽ dùng một negative probe nào để chứng minh cả DB mapping và public event currency đều được bảo vệ?
+1. Why does updating `OrderScenario.command()` until compilation PASSES fail to prove the V2 schema is right?
+2. Which tests distinguish an SQL insert missing `currency` from an event mapper dropping `currency`?
+3. Why must a V1 fixture lacking `currency` be **kept** in migration and legacy compatibility tests?
+4. When is backfilling `currency='VND'` on historical rows valid, and when does it corrupt data?
+5. If you add `DEFAULT 'VND'` so V1 SQL seeds keep running, what V2 production bug can it hide?
+6. Why must you test USD even if the primary happy path is VND?
+7. Can an `@ApplicationModuleTest` using `PublishedEvents` prove a V1→V2 database migration succeeded?
+8. Why can adding a field to a public record break consumers reading V1 events even when the project compiles cleanly?
+9. How does testing JSON field names differ from testing Java record getters?
+10. When a `billing` test needs `currency` that is missing from the public event, why is accessing `orders.internal.OrderJpaRepository` the wrong solution?
+11. What problem does `@NamedInterface("events")` solve, and does it automatically fix event serialization?
+12. Why does `ApplicationModules.verify()` PASSING not prove `shop_orders.currency NOT NULL` was deployed?
+13. When a fixture test uses the same production mapper for both expected and actual, which bugs go undetected?
+14. What risks remain when a CI build is green yet never runs migration/compatibility tests?
+15. What negative probe would you use to prove both DB mapping and public event currency are protected?
 
-**Ghi nhớ:** Đồng bộ fixture với schema và public API là bảo đảm **một scenario có thể đi qua đúng public entry point, được lưu theo migration thật và tạo event theo contract đã công bố**, trong khi vẫn giữ fixtures lịch sử cần thiết cho migration và compatibility. Đừng biến fixture thành bản sao internal entity hay sửa dữ liệu cũ chỉ để build xanh. Dùng V1→V2 migration tests, DB constraints, VND/USD module tests, serialization contracts, `ApplicationModules.verify()` và CI required checks để mỗi thay đổi ở một tầng đều được kiểm chứng ở các tầng liên quan.
+**Key Takeaway:** Synchronizing fixtures with schemas and public APIs means ensuring **one scenario travels through the right public entry point, persists under real migrations, and emits events matching the published contract**, while preserving historical fixtures needed for migrations and compatibility. Never turn fixtures into copies of internal entities or rewrite legacy data just to force green builds. Combine V1→V2 migration tests, DB constraints, VND/USD module tests, serialization contracts, `ApplicationModules.verify()`, and CI required checks so changes at any single layer are verified across every connected layer.

@@ -1,8 +1,8 @@
-# QSort và biểu thức sắp xếp Querydsl trong phạm vi hỗ trợ
+# QSort and Supported Querydsl Sort Expressions
 
-## 1. QSort dùng để làm gì?
+## 1. What Is QSort Used For?
 
-Spring Data Commons thường biểu diễn sắp xếp bằng `Sort` và tên thuộc tính:
+Spring Data Commons commonly expresses sorting using `Sort` and property names:
 
 ~~~java
 Sort sort = Sort.by(
@@ -10,7 +10,7 @@ Sort sort = Sort.by(
         Sort.Order.asc("id"));
 ~~~
 
-Khi đã dùng Querydsl, mô hình Q-type cho phép biểu diễn thứ tự qua các đường dẫn và biểu thức có kiểu:
+Once Querydsl is in use, the Q-type model allows expressing order via typed paths and expressions:
 
 ~~~java
 QCustomer customer = QCustomer.customer;
@@ -19,7 +19,7 @@ OrderSpecifier<String> byName =
         customer.displayName.asc();
 ~~~
 
-`QSort` là cầu nối giữa hai cách biểu diễn này. Nó kế thừa `Sort` và giữ các `OrderSpecifier<?>` của Querydsl để một implementation có hỗ trợ có thể áp dụng chúng vào truy vấn.
+`QSort` is the bridge between these two representations. It extends `Sort` and holds Querydsl `OrderSpecifier<?>` instances so that a supporting implementation can apply them to the query.
 
 ~~~java
 QSort sort = new QSort(
@@ -27,29 +27,29 @@ QSort sort = new QSort(
         customer.id.asc());
 ~~~
 
-Điểm cần nhớ:
+Key point to remember:
 
-> QSort mang theo biểu thức sắp xếp Querydsl; khả năng thực thi biểu thức đó thuộc về Spring Data module, executor và kho dữ liệu cụ thể.
+> QSort carries Querydsl sort expressions; the ability to execute those expressions belongs to the specific Spring Data module, executor, and data store.
 
-Nó không biến mọi repository nhận tham số `Sort` thành một Querydsl executor. Nó cũng không tạo join, điều kiện lọc, projection hoặc index.
+It does not turn every repository accepting a `Sort` parameter into a Querydsl executor. Nor does it create joins, filter conditions, projections, or indexes.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Sort.Order`, `OrderSpecifier` và `QSort`.
-- Dùng `QSort` với repository có tích hợp Querydsl phù hợp.
-- Kết hợp thứ tự Querydsl với `PageRequest`.
-- Chọn thứ tự có tiêu chí phân định khi trùng giá trị.
-- Nhận diện giới hạn về biểu thức, alias, giá trị `null` và phạm vi store.
+- Distinguish `Sort.Order`, `OrderSpecifier`, and `QSort`.
+- Use `QSort` with a repository that has suitable Querydsl integration.
+- Combine Querydsl ordering with `PageRequest`.
+- Choose ordering with a tie-breaker criterion when values match.
+- Recognize limitations around expressions, aliases, `null` values, and store scope.
 
-## 2. Ba kiểu biểu diễn không nên nhầm lẫn
+## 2. Three Representations Not to Confuse
 
-| Kiểu | Nguồn | Biểu diễn | Ví dụ |
+| Type | Source | Representation | Example |
 | --- | --- | --- | --- |
-| `Sort.Order` | Spring Data Commons | Hướng và đường dẫn thuộc tính | `Sort.Order.asc("displayName")` |
-| `OrderSpecifier<T>` | Querydsl | Hướng và biểu thức Querydsl có kiểu | `customer.displayName.asc()` |
-| `QSort` | Spring Data Commons | Một `Sort` giữ các `OrderSpecifier<?>` | `new QSort(customer.id.desc())` |
+| `Sort.Order` | Spring Data Commons | Direction and property path | `Sort.Order.asc("displayName")` |
+| `OrderSpecifier<T>` | Querydsl | Direction and typed Querydsl expression | `customer.displayName.asc()` |
+| `QSort` | Spring Data Commons | A `Sort` holding `OrderSpecifier<?>` items | `new QSort(customer.id.desc())` |
 
-Các import chính:
+Primary imports:
 
 ~~~java
 import com.querydsl.core.types.OrderSpecifier;
@@ -57,9 +57,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.querydsl.QSort;
 ~~~
 
-### 2.1. Q-type cung cấp kiểm tra kiểu ở mức mã nguồn
+### 2.1. Q-types Provide Source-Level Type Checking
 
-Với Q-type đã được sinh đúng từ mô hình domain:
+With a Q-type properly generated from the domain model:
 
 ~~~java
 QCustomer customer = QCustomer.customer;
@@ -71,19 +71,19 @@ OrderSpecifier<Long> byId =
         customer.id.asc();
 ~~~
 
-Trình biên dịch có thể phát hiện việc tham chiếu một thuộc tính Q-type không tồn tại. Các thao tác chuỗi, số hoặc thời gian cũng phụ thuộc kiểu biểu thức tương ứng.
+The compiler can catch references to nonexistent Q-type properties. String, numeric, or temporal operations also depend on the corresponding expression type.
 
-Tuy nhiên, kiểm tra kiểu không bảo đảm:
+However, type checking does not guarantee:
 
-- Biểu thức thuộc đúng root hoặc alias của truy vấn đang chạy.
-- Executor hỗ trợ nhận và diễn giải biểu thức đó.
-- Một hàm được hỗ trợ bởi provider và kho dữ liệu.
-- Truy vấn có hiệu năng phù hợp.
-- Thứ tự có cùng ngữ nghĩa collation trên mọi store.
+- That the expression belongs to the right root or alias of the running query.
+- That the executor supports receiving and interpreting that expression.
+- That a function is supported by the provider and data store.
+- That the query has acceptable performance.
+- That ordering has identical collation semantics across all stores.
 
-Q-type cần được sinh lại phù hợp khi mô hình thay đổi. Một file sinh tự động cũ không phải bằng chứng schema và entity vẫn đồng bộ.
+Q-types must be regenerated properly when the model changes. A stale auto-generated file is not proof that the schema and entity are still in sync.
 
-### 2.2. QSort không phải một predicate
+### 2.2. QSort Is Not a Predicate
 
 ~~~java
 BooleanExpression predicate =
@@ -95,19 +95,19 @@ QSort sort = new QSort(
         customer.id.asc());
 ~~~
 
-`predicate` chọn những khách hàng phù hợp. `sort` xác định thứ tự của tập đã được chọn. Hai đối tượng có vai trò khác nhau và được truyền vào API theo các tham số tương ứng.
+`predicate` selects matching customers. `sort` determines the order of the selected set. The two objects have different roles and are passed into the API via their respective parameters.
 
-Các ví dụ dùng `BooleanExpression` từ:
+The examples use `BooleanExpression` from:
 
 ~~~java
 import com.querydsl.core.types.dsl.BooleanExpression;
 ~~~
 
-## 3. Chuẩn bị ví dụ với một adapter cụ thể
+## 3. Setting Up an Example with a Concrete Adapter
 
-Bài dùng **Spring Data JPA** để minh họa một nhánh tích hợp Querydsl. Các kiểu Commons trong bài không tự cung cấp implementation JPA hoặc khả năng truy vấn cho mọi store.
+This lesson uses **Spring Data JPA** to illustrate one Querydsl integration branch. The Commons types in this lesson do not by themselves provide a JPA implementation or querying capabilities for every store.
 
-### 3.1. Mô hình domain
+### 3.1. Domain Model
 
 ~~~java
 import java.time.Instant;
@@ -143,11 +143,11 @@ public class Customer {
 }
 ~~~
 
-Ví dụ giả định `QCustomer` đã được sinh bằng annotation processor Querydsl tương thích với bộ thư viện JPA/Jakarta đang dùng và được đưa vào quá trình biên dịch. Không tự viết một Q-type giả để che việc thiếu cấu hình sinh mã.
+The example assumes `QCustomer` has been generated by a Querydsl annotation processor compatible with the JPA/Jakarta libraries in use and is included in compilation. Do not hand-write a fake Q-type to mask missing code generation configuration.
 
-`createdAt` trong entity minh họa là một thuộc tính thời gian thông thường. Nếu cần tự động gán thời điểm tạo bằng auditing, phải cấu hình khả năng đó riêng; `QSort` không tạo hoặc cập nhật metadata auditing.
+`createdAt` in the sample entity is an ordinary temporal property. If creation timestamps need to be populated automatically via auditing, that capability must be configured separately; `QSort` does not create or update auditing metadata.
 
-### 3.2. Repository có QuerydslPredicateExecutor
+### 3.2. Repository with QuerydslPredicateExecutor
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -159,29 +159,29 @@ public interface CustomerRepository
 }
 ~~~
 
-`QuerydslPredicateExecutor` là abstraction của Commons. Spring Data module có hỗ trợ sẽ cung cấp implementation tương ứng.
+`QuerydslPredicateExecutor` is a Commons abstraction. A supporting Spring Data module supplies the corresponding implementation.
 
-Chỉ thêm interface trên không thể bù cho thư viện thiếu, Q-type chưa sinh hoặc adapter không có hỗ trợ Querydsl phù hợp. Khả năng cần được xác định theo đúng module và phiên bản của ứng dụng.
+Merely adding the interface above cannot compensate for missing libraries, ungenerated Q-types, or an adapter without suitable Querydsl support. Capabilities must be verified for your application's exact module and version.
 
-Trong các ví dụ tiếp theo, `repository` là một `CustomerRepository` đã được inject vào service hoặc cung cấp trong repository test. Các đoạn thao tác là những ví dụ độc lập.
+In the following examples, `repository` is a `CustomerRepository` injected into a service or provided in a repository test. The operational snippets are standalone examples.
 
-### 3.3. Đi qua đúng nhánh thực thi
+### 3.3. Following the Right Execution Path
 
 ~~~mermaid
 flowchart LR
-    Q["QCustomer và biểu thức có kiểu"] --> O["OrderSpecifier"]
+    Q["QCustomer and typed expressions"] --> O["OrderSpecifier"]
     O --> S["QSort"]
-    P["Predicate"] --> E["Executor hỗ trợ Querydsl"]
+    P["Predicate"] --> E["Querydsl-capable Executor"]
     S --> E
-    E --> A["Adapter JPA trong ví dụ"]
-    A --> D["Provider và kho dữ liệu"]
+    E --> A["JPA adapter in example"]
+    A --> D["Provider and data store"]
 ~~~
 
-Cấu trúc này có nhiều điểm kiểm tra: API Commons mang được thứ tự; executor phải hiểu Querydsl; adapter và kho dữ liệu phải thực thi được biểu thức.
+This structure has multiple checkpoints: the Commons API carries the order; the executor must understand Querydsl; the adapter and data store must be able to execute the expression.
 
-## 4. Sắp xếp theo thuộc tính domain
+## 4. Sorting by Domain Properties
 
-### 4.1. Kết hợp nhiều tiêu chí trong một QSort
+### 4.1. Combining Multiple Criteria in One QSort
 
 ~~~java
 QCustomer customer = QCustomer.customer;
@@ -198,16 +198,16 @@ Iterable<Customer> customers =
         repository.findAll(predicate, sort);
 ~~~
 
-Thứ tự trong constructor có ý nghĩa:
+Argument order in the constructor is significant:
 
-1. So sánh theo `displayName` tăng dần.
-2. Khi tên bằng nhau theo quy tắc so sánh của kho dữ liệu, dùng `id` tăng dần để phân định.
+1. Compare by `displayName` ascending.
+2. When names are equal under the data store's comparison rules, use `id` ascending to break ties.
 
-Đây là thứ tự từ trái sang phải, không phải hai lựa chọn độc lập.
+This is a left-to-right precedence order, not two independent alternatives.
 
-Viết nhiều specifier trong một `QSort` cũng giúp tránh phải trộn một phần thứ tự Querydsl với một phần `Sort` thông thường mà chưa rõ quy tắc hỗ trợ.
+Listing multiple specifiers in one `QSort` also avoids having to mix part of a Querydsl order with part of a regular `Sort` without clear support rules.
 
-### 4.2. Sắp theo thời điểm thực sự cần dùng
+### 4.2. Sorting by the Timestamp Actually Needed
 
 ~~~java
 QSort newestFirst = new QSort(
@@ -218,13 +218,13 @@ Iterable<Customer> customers =
         repository.findAll(predicate, newestFirst);
 ~~~
 
-Nếu nghiệp vụ yêu cầu “mới tạo trước”, hãy dùng thuộc tính thời gian phản ánh việc tạo. ID lớn hơn không mặc nhiên đồng nghĩa được tạo gần đây hơn.
+If business rules require "newest created first," use the temporal property reflecting creation. A larger ID does not inherently mean more recently created.
 
-Với dữ liệu có thời điểm tạo bằng nhau, ID đóng vai trò phân định. Nếu thời điểm tạo có thể `null`, phải xác định cách xử lý `null` phù hợp thay vì dựa vào thứ tự mặc định không được công bố.
+For records with equal creation timestamps, ID serves as a tie-breaker. If the creation timestamp can be `null`, define appropriate `null` handling rather than relying on an undocumented default order.
 
-### 4.3. Khi không cần QSort trung gian
+### 4.3. When an Intermediate QSort Is Not Needed
 
-`QuerydslPredicateExecutor` còn có overload nhận trực tiếp các specifier:
+`QuerydslPredicateExecutor` also has an overload taking specifiers directly:
 
 ~~~java
 Iterable<Customer> customers = repository.findAll(
@@ -233,13 +233,13 @@ Iterable<Customer> customers = repository.findAll(
         customer.id.asc());
 ~~~
 
-Cách này phù hợp khi chỉ lấy tập kết quả theo thứ tự và API đang dùng hỗ trợ overload đó.
+This approach fits when simply fetching an ordered result set and the API in use supports that overload.
 
-`QSort` đặc biệt hữu ích khi cần đưa các specifier vào một API nhận `Sort`, chẳng hạn phần sắp xếp bên trong `PageRequest`, **và** nhánh thực thi phía sau có hiểu QSort.
+`QSort` is especially useful when you need to pass specifiers into an API accepting `Sort`, such as the sorting part inside `PageRequest`, **and** the underlying execution branch understands QSort.
 
-Không suy ra một overload nhận `OrderSpecifier` sẽ tồn tại trên mọi loại repository chỉ vì chúng đều thuộc Spring Data.
+Do not assume an overload accepting `OrderSpecifier` exists on every repository type simply because they all belong to Spring Data.
 
-## 5. Phân trang với QSort
+## 5. Paginating with QSort
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -256,47 +256,47 @@ Page<Customer> page =
         repository.findAll(predicate, pageable);
 ~~~
 
-Lời gọi này đi qua nhánh `findAll(Predicate, Pageable)` của Querydsl executor trong ví dụ, thay vì giả định mọi phương thức CRUD có nhận `Sort` đều xử lý cùng một cách.
+This call routes through the `findAll(Predicate, Pageable)` branch of the Querydsl executor in the example, rather than assuming every CRUD method accepting `Sort` handles it the same way.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `PageRequest.of(0, 20, sort)` | Yêu cầu trang đầu, kích thước 20 và thứ tự đã chọn |
-| `page.getNumberOfElements()` | Số phần tử thực tế của trang hiện tại |
-| `page.getTotalElements()` | Tổng số phần tử phù hợp theo metadata trang |
-| `page.getContent()` | Nội dung trang hiện tại |
-| `page.hasNext()` | Có trang tiếp theo theo metadata hay không |
+| `PageRequest.of(0, 20, sort)` | Requests first page, size 20, and chosen order |
+| `page.getNumberOfElements()` | Actual number of elements on the current page |
+| `page.getTotalElements()` | Total matching elements per page metadata |
+| `page.getContent()` | Contents of the current page |
+| `page.hasNext()` | Whether a next page exists per metadata |
 
-Số trang bắt đầu từ `0`. Kích thước trang phải lớn hơn `0`; ứng dụng nên quy định giới hạn tối đa phù hợp.
+Page numbers start at `0`. Page size must be greater than `0`; the application should enforce a suitable upper bound.
 
-### 5.1. Vì sao cần tiêu chí phân định?
+### 5.1. Why Is a Tie-Breaker Criterion Needed?
 
-Nếu chỉ dùng `displayName.asc()` và nhiều khách hàng cùng tên, kho dữ liệu không buộc phải trả họ theo một thứ tự nội bộ cố định. Khi chia trang, điều này có thể khiến ranh giới trang khó dự đoán.
+If you only use `displayName.asc()` and multiple customers share the same name, the data store is not forced to return them in a fixed internal order. When paginating, this can make page boundaries unpredictable.
 
-Thêm một khóa duy nhất như `id` giúp xác định rõ thứ tự khi dữ liệu được so sánh trên cùng trạng thái.
+Adding a unique key like `id` establishes a clear order when data is compared at the same state.
 
-Nó không tạo snapshot và không ngăn:
+It does not create a snapshot and does not prevent:
 
-- Bản ghi mới được thêm vào trước vị trí đang đọc.
-- Bản ghi bị xóa làm offset thay đổi.
-- Thuộc tính sắp xếp được cập nhật giữa các yêu cầu.
+- New records inserted ahead of the current read position.
+- Deleted records shifting offsets.
+- Sort properties being updated between requests.
 
-Nếu nghiệp vụ cần cơ chế đọc liên tục theo cursor hoặc snapshot, phải chọn API và cơ chế nhất quán phù hợp. `QSort` chỉ biểu diễn thứ tự.
+If business logic needs continuous cursor-based or snapshot reading, select an appropriate API and consistency mechanism. `QSort` only represents ordering.
 
-### 5.2. QSort không làm truy vấn đếm có cùng chi phí với đọc trang
+### 5.2. QSort Does Not Give Count Queries the Same Cost as Page Reads
 
-`Page` có thể cần một truy vấn đếm để cung cấp tổng số. Implementation có thể tối ưu và không thực hiện đếm riêng khi suy ra được tổng.
+`Page` may require a count query to supply the total count. The implementation can optimize and skip a separate count when the total can be deduced.
 
-Biểu thức sắp xếp áp dụng cho việc đọc nội dung; không nên cho rằng tổng số được tính bằng cách tải rồi sắp xếp toàn bộ kết quả trong ứng dụng. Cũng không cam kết mọi lần lấy trang đều sinh đúng hai truy vấn.
+Sort expressions apply to reading content; do not assume totals are computed by loading and sorting all results in the application. Nor is it guaranteed that every page fetch runs exactly two queries.
 
-Nếu đã có tổng cần dùng từ `Page`, thường không cần gọi thêm `count(predicate)` chỉ để hiển thị lại cùng thông tin.
+If you already have the needed total from `Page`, you generally do not need another `count(predicate)` call just to display the same number.
 
-## 6. Sắp xếp bằng biểu thức Querydsl
+## 6. Sorting by Querydsl Expressions
 
-### 6.1. Ví dụ dùng một biểu thức chuỗi
+### 6.1. Example Using a String Expression
 
-Trong một nhánh JPA/Querydsl hỗ trợ biểu thức tương ứng, có thể biểu diễn ý định sắp theo tên đã chuyển về chữ thường:
+In a JPA/Querydsl branch supporting the corresponding expression, you can express the intent to sort by lowercased name:
 
 ~~~java
 QSort sort = new QSort(
@@ -307,43 +307,43 @@ Iterable<Customer> customers =
         repository.findAll(predicate, sort);
 ~~~
 
-Điểm khác với `Sort.by("displayName")` là mục tiêu sắp xếp ở đây là một **biểu thức**, không chỉ là đường dẫn thuộc tính.
+The difference from `Sort.by("displayName")` is that the sort target here is an **expression**, not just a property path.
 
-Để ví dụ hoạt động như mong đợi, cần đồng thời:
+For the example to work as expected, all of the following must hold:
 
-1. Nhánh repository sử dụng các `OrderSpecifier` gốc.
-2. Querydsl adapter chuyển được biểu thức vào ngôn ngữ truy vấn.
-3. Provider và kho dữ liệu hỗ trợ biểu thức đó.
-4. Ngữ nghĩa chuyển chữ thường và collation đáp ứng yêu cầu.
+1. The repository branch uses native `OrderSpecifier`s.
+2. The Querydsl adapter can translate the expression into the query language.
+3. The provider and data store support that expression.
+4. Lowercasing semantics and collation meet requirements.
 
-Đây là ví dụ mở rộng có điều kiện hỗ trợ, không phải cam kết rằng bất kỳ biểu thức Querydsl nào cũng dùng được qua QSort.
+This is a conditionally supported extension example, not a guarantee that arbitrary Querydsl expressions work through QSort.
 
-### 6.2. lower không giải quyết mọi quy tắc ngôn ngữ
+### 6.2. lower Does Not Solve Every Linguistic Rule
 
-`lower()` không tự chuẩn hóa dấu, không tự định nghĩa cách xử lý Unicode và không bảo đảm cùng thứ tự cho mọi ngôn ngữ.
+`lower()` does not normalize accents/diacritics, define Unicode handling on its own, or guarantee identical ordering across all languages.
 
-Ví dụ, yêu cầu sắp tên tiếng Việt theo một quy tắc nghiệp vụ cụ thể cần được xác định cùng collation hoặc chiến lược chuẩn hóa phù hợp. Chỉ thêm `lower()` không đủ để suy ra kết quả.
+For instance, sorting Vietnamese names under a specific business rule must be defined alongside an appropriate collation or normalization strategy. Adding `lower()` alone is not enough to infer the result.
 
-Biểu thức tính trên cột cũng có thể ảnh hưởng cách dùng index. Hiệu năng phải được đánh giá theo truy vấn, dữ liệu và cấu hình thực tế của store.
+Computed expressions on columns can also affect index usage. Performance must be evaluated against the actual query, data, and store configuration.
 
-### 6.3. Không chuyển biểu thức thành tên thuộc tính dạng chuỗi
+### 6.3. Do Not Turn Expressions into String Property Names
 
 ~~~java
-// Không dùng chuỗi mô phỏng hàm như một đường dẫn thuộc tính:
+// Do not use a function-like string as a property path:
 // Sort.by("lower(displayName)");
 ~~~
 
-`Sort` thông thường dùng các đường dẫn thuộc tính theo hợp đồng của API đang nhận nó. Chuỗi trông giống một hàm không tự trở thành biểu thức Querydsl hợp lệ.
+Plain `Sort` uses property paths according to the contract of the receiving API. A string resembling a function call does not automatically become a valid Querydsl expression.
 
-Tương tự, không chuyển một danh sách specifier sang vài `Sort.Order` rồi mặc định mọi thông tin biểu thức, null handling và kiểu đều được giữ nguyên.
+Similarly, do not convert a list of specifiers into plain `Sort.Order` instances and assume all expression details, null handling, and types are preserved.
 
-Nếu cần biểu thức Querydsl, hãy giữ nó dưới dạng `OrderSpecifier` và sử dụng một nhánh thực thi có hỗ trợ.
+If you need a Querydsl expression, keep it as an `OrderSpecifier` and route it through a supporting execution branch.
 
-## 7. Hướng sắp xếp và xử lý null
+## 7. Sort Direction and Null Handling
 
-### 7.1. Yêu cầu null đứng cuối
+### 7.1. Requesting Nulls Last
 
-Querydsl cung cấp khả năng biểu diễn thứ tự đối với giá trị `null` trên specifier:
+Querydsl provides the ability to express ordering for `null` values on a specifier:
 
 ~~~java
 OrderSpecifier<String> byName =
@@ -354,22 +354,22 @@ QSort sort = new QSort(
         customer.id.asc());
 ~~~
 
-`nullsLast()` yêu cầu đưa tên `null` ra sau các giá trị khác. Có thể dùng `nullsFirst()` khi muốn chúng đứng trước.
+`nullsLast()` asks for `null` names to be placed after other values. `nullsFirst()` can be used when you want them first.
 
-Cần phân biệt:
+Distinguish between:
 
-- Tên `null`.
-- Tên là chuỗi rỗng.
-- Tên chỉ có khoảng trắng.
-- Các tên bằng nhau theo collation.
+- A `null` name.
+- An empty-string name.
+- A whitespace-only name.
+- Names considered equal under collation.
 
-Một yêu cầu null handling không tự chuẩn hóa những trạng thái dữ liệu này thành cùng một giá trị.
+A null-handling directive does not normalize those distinct data states into the same value.
 
-Khả năng biểu diễn trong `OrderSpecifier` không bảo đảm mọi provider và store đều thực thi được theo cùng cách. Cần xác định hỗ trợ thực tế, thay vì để mặc định của database trở thành một bảo đảm ngầm của API.
+Expressibility in `OrderSpecifier` does not guarantee every provider and store executes it identically. Verify actual support rather than letting database defaults become an implicit API guarantee.
 
-### 7.2. Tạo lại specifier khi đổi hướng
+### 7.2. Recreate Specifiers When Changing Direction
 
-Nếu cần đổi từ tăng sang giảm, biểu diễn trực tiếp hướng mong muốn:
+To switch from ascending to descending, express the desired direction directly:
 
 ~~~java
 QSort ascending = new QSort(
@@ -381,15 +381,15 @@ QSort descending = new QSort(
         customer.id.asc());
 ~~~
 
-Hai cấu hình này đều giữ ID tăng dần làm tiêu chí phân định; không phải cứ đổi hướng tên là bắt buộc đổi hướng tất cả tiêu chí.
+Both configurations keep ID ascending as the tie-breaker; flipping the direction of name does not require flipping all criteria.
 
-Do `QSort` là một lớp con của `Sort`, đừng suy ra mọi thao tác biến đổi hoặc dựng lại một `Sort` bất kỳ sẽ giữ nguyên các specifier và toàn bộ ngữ nghĩa biểu thức. Khi cần cấu hình Querydsl, dựng rõ các specifier cho cấu hình đó là cách dễ đánh giá.
+Because `QSort` is a subclass of `Sort`, do not assume every transformation or reconstruction operation on an arbitrary `Sort` preserves the specifiers and full expression semantics. When a Querydsl configuration is needed, building the specifiers explicitly for that configuration is easy to reason about.
 
-Không cần dựa vào việc trộn nhiều kiểu sort hoặc một phép biến đổi kế thừa mà chưa xác định hợp đồng của nó.
+Do not rely on mixing multiple sort styles or inherited transformations without verifying their contract.
 
-## 8. Chọn thứ tự động bằng một danh sách có giới hạn
+## 8. Choosing Dynamic Ordering from a Bounded List
 
-Ứng dụng thường nhận yêu cầu như “tên tăng dần”, “tên giảm dần” hoặc “mới tạo trước”. Có thể biểu diễn các lựa chọn nghiệp vụ bằng enum:
+Applications often accept requests like "name ascending," "name descending," or "newest first." Business options can be modeled with an enum:
 
 ~~~java
 public enum CustomerOrder {
@@ -399,11 +399,11 @@ public enum CustomerOrder {
 }
 ~~~
 
-Sau đó ánh xạ từng lựa chọn sang specifier đã biết. Cách này giữ logic sắp xếp trong mã nguồn thay vì nhận một chuỗi biểu thức tùy ý rồi đoán cách thực thi.
+Then map each choice to known specifiers. This keeps sorting logic in source code rather than accepting arbitrary expression strings and guessing execution behavior.
 
-### 8.1. Service minh họa hoàn chỉnh
+### 8.1. Complete Sample Service
 
-Ví dụ dưới đây dùng các kiểu `Customer`, `QCustomer` và `CustomerRepository` ở phần chuẩn bị.
+The example below uses the `Customer`, `QCustomer`, and `CustomerRepository` types from the setup section.
 
 ~~~java
 import java.util.Locale;
@@ -433,12 +433,12 @@ public class CustomerSearchService {
 
         if (country == null || country.trim().isEmpty()) {
             throw new IllegalArgumentException(
-                    "Phải cung cấp mã quốc gia");
+                    "Country code must be provided");
         }
 
         if (page < 0 || size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "Trang phải >= 0; kích thước từ 1 đến 100");
+                    "Page must be >= 0; size from 1 to 100");
         }
 
         Objects.requireNonNull(order, "order");
@@ -481,94 +481,94 @@ public class CustomerSearchService {
 }
 ~~~
 
-Ví dụ dùng cú pháp switch expression phù hợp với Java 17 trở lên. Mỗi kiểu `public` đặt trong file Java tương ứng khi đưa vào ứng dụng.
+The example uses switch expression syntax compatible with Java 17 and later. Place each `public` type in its own Java file when integrating into an application.
 
-Quy ước dữ liệu của service là mã quốc gia được lưu dưới dạng chữ hoa như `VN`. Chuẩn hóa đầu vào không tự sửa dữ liệu đã lưu khác quy ước.
+The service's data convention is that country codes are stored in uppercase such as `VN`. Input normalization does not fix previously stored data that deviates from that convention.
 
-Ví dụ cũng giả định nghiệp vụ đã quy định dữ liệu và thứ tự cho các trường có thể `null`. Nếu đây là yêu cầu quan trọng, bổ sung null handling đã được xác nhận là phù hợp với provider và store, hoặc đặt ràng buộc dữ liệu tương ứng.
+The example also assumes business rules have defined data and ordering for nullable fields. If that is an important requirement, add null handling verified to work with your provider and store, or enforce corresponding data constraints.
 
-### 8.2. Vì sao không nhận trực tiếp tên biểu thức?
+### 8.2. Why Not Accept Expression Names Directly?
 
-Một lựa chọn nghiệp vụ như `CREATED_DESC` có thể được ánh xạ sang đúng hai tiêu chí `createdAt DESC, id DESC`. Caller không cần biết tên thuộc tính nội bộ hoặc cú pháp Querydsl.
+A business choice like `CREATED_DESC` maps cleanly to the exact two criteria `createdAt DESC, id DESC`. The caller does not need to know internal property names or Querydsl syntax.
 
-Điều này giúp:
+This helps:
 
-- Chỉ cung cấp những thứ tự ứng dụng thực sự hỗ trợ.
-- Kiểm soát các biểu thức có chi phí cao.
-- Xử lý đầu vào không hợp lệ một cách rõ ràng.
-- Thay đổi cấu trúc domain mà không biến tên field nội bộ thành hợp đồng bên ngoài.
+- Expose only sort orders the application actually supports.
+- Control expensive expressions.
+- Handle invalid input explicitly.
+- Evolve domain structure without turning internal field names into an external contract.
 
-Nếu đầu vào đến từ tham số web dạng `sort=...`, không suy ra nó đã trở thành `OrderSpecifier` hợp lệ. Cần có bước ánh xạ chủ động theo những lựa chọn được công bố.
+If input arrives from a web parameter such as `sort=...`, do not assume it has automatically become a valid `OrderSpecifier`. An explicit mapping step against published choices is still needed.
 
-## 9. Hiểu đúng phạm vi hỗ trợ
+## 9. Understanding Support Boundaries Properly
 
-### 9.1. Nhận Sort không đồng nghĩa hiểu QSort
+### 9.1. Accepting Sort Does Not Mean Understanding QSort
 
-Một phương thức có tham số `Sort` có thể chỉ diễn giải các thuộc tính như `"displayName"`. Một nhánh khác có tích hợp Querydsl có thể nhận ra `QSort` và sử dụng các `OrderSpecifier` gốc.
+A method taking a `Sort` parameter might only interpret property names like `"displayName"`. Another branch with Querydsl integration may recognize `QSort` and use the underlying `OrderSpecifier`s.
 
-Vì vậy, hai điểm sau không đủ để kết luận một biểu thức được hỗ trợ:
+Therefore, the following two facts are not enough to conclude an expression is supported:
 
-- `QSort` có thể truyền vào tham số `Sort` về mặt kiểu Java.
-- Đoạn code đã biên dịch thành công.
+- `QSort` can be passed to a `Sort` parameter in Java's type system.
+- The code compiled successfully.
 
-Cần dùng đúng nhánh thực thi của module. Bài minh họa qua `QuerydslPredicateExecutor.findAll(predicate, sort)` và `findAll(predicate, pageable)` trong tích hợp JPA.
+You must use the module's right execution branch. This lesson illustrates via `QuerydslPredicateExecutor.findAll(predicate, sort)` and `findAll(predicate, pageable)` in the JPA integration.
 
-Không lấy ví dụ này để cam kết hành vi giống hệt cho một lời gọi `findAll(sort)` bất kỳ hoặc cho một repository của module khác.
+Do not take this example as a guarantee of identical behavior for an arbitrary `findAll(sort)` call or for a repository from another module.
 
-### 9.2. QSort không tạo root và join theo nhu cầu
+### 9.2. QSort Does Not Create Roots and Joins on Demand
 
-Biểu thức trong sort phải thuộc ngữ cảnh truy vấn mà executor tạo ra.
+Sort expressions must belong to the query context created by the executor.
 
 ~~~java
 QCustomer customer = QCustomer.customer;
 QSort sort = new QSort(customer.displayName.asc());
 ~~~
 
-Trong ví dụ, root được lấy theo Q-type thông thường của domain. Không tự tạo một alias khác rồi giả định executor biết alias đó:
+In the example, the root comes from the domain's standard Q-type. Do not invent another alias and assume the executor knows about it:
 
 ~~~java
-// Không coi alias tự chọn này là mặc nhiên tương thích:
+// Do not assume this custom alias is automatically compatible:
 // QCustomer another = new QCustomer("anotherCustomer");
 // QSort sort = new QSort(another.displayName.asc());
 ~~~
 
-Nếu truy vấn gốc không có alias tương ứng, một biểu thức đúng kiểu vẫn có thể không hợp lệ trong truy vấn.
+If the underlying query lacks a matching alias, a type-valid expression can still be invalid in the query.
 
-Tương tự, sắp theo dữ liệu của một quan hệ không tự yêu cầu QSort tạo join đúng ngữ nghĩa. Những truy vấn cần kiểm soát join, fetch join, grouping hoặc số hàng nên được thực hiện bằng API thích hợp của module, thường qua repository fragment hay truy vấn tùy chỉnh.
+Similarly, sorting by data on a relationship does not tell QSort to generate semantically right joins. Queries needing control over joins, fetch joins, grouping, or row cardinality should be implemented using an appropriate module API, typically via a repository fragment or custom query.
 
-Không dùng QSort để thay thế một thiết kế truy vấn vốn cần kiểm soát nhiều thành phần hơn thứ tự.
+Do not use QSort as a substitute for a query design that needs control over more components than ordering.
 
-### 9.3. Quan hệ nhiều phần tử làm vấn đề phức tạp hơn
+### 9.3. To-Many Relationships Complicate Matters
 
-Yêu cầu “sắp khách hàng theo giá trị đơn hàng” còn thiếu ý nghĩa khi mỗi khách hàng có nhiều đơn:
+A requirement like "sort customers by order value" is underspecified when each customer has multiple orders:
 
-- Theo đơn mới nhất?
-- Theo tổng giá trị?
-- Theo đơn có giá trị lớn nhất?
-- Hay sắp các hàng sau join thay vì sắp khách hàng?
+- By most recent order?
+- By total value?
+- By highest-value order?
+- Or sorting post-join rows rather than sorting customers?
 
-Chỉ tham chiếu một đường dẫn trong Q-type không trả lời được những câu hỏi đó. Cần xác định phép tổng hợp hoặc cách chọn dữ liệu quan hệ trước, rồi chọn công cụ truy vấn phù hợp.
+Merely referencing a path in a Q-type does not answer those questions. You must define the aggregation or relationship selection rule first, then choose the appropriate query tool.
 
-Trong trường hợp này, lỗi không nằm ở việc chưa bọc biểu thức bằng QSort. Yêu cầu truy vấn cần được diễn đạt đầy đủ hơn.
+In this case, the issue is not a failure to wrap an expression in QSort. The query requirement needs to be expressed more completely.
 
-### 9.4. Mỗi store có phạm vi riêng
+### 9.4. Each Store Has Its Own Scope
 
-| Lớp khả năng | Câu hỏi cần trả lời |
+| Capability Layer | Questions to Answer |
 | --- | --- |
-| Module | Module và phiên bản có tích hợp Querydsl phù hợp không? |
-| Repository/executor | Phương thức đang gọi có sử dụng QSort và specifier gốc không? |
-| Model | Q-type, root và đường dẫn có thuộc đúng domain không? |
-| Biểu thức | Adapter chuyển được phép toán hoặc hàm này không? |
-| Provider/store | Ngôn ngữ truy vấn, null handling và collation có phù hợp không? |
-| Hiệu năng | Index và kế hoạch truy vấn có đáp ứng kích thước dữ liệu không? |
+| Module | Do the module and version have suitable Querydsl integration? |
+| Repository/executor | Does the called method use QSort and native specifiers? |
+| Model | Do the Q-type, root, and paths belong to the right domain? |
+| Expression | Can the adapter translate this operation or function? |
+| Provider/store | Are query language, null handling, and collation suitable? |
+| Performance | Do indexes and query plans handle the data volume? |
 
-Đây là các tầng giới hạn của một abstraction dùng chung, không phải một danh sách tính năng mặc định của mọi Spring Data module.
+These are boundary layers of a shared abstraction, not a default feature list across all Spring Data modules.
 
-Với reactive repository hoặc một công cụ truy vấn đặc thù khác, dùng hợp đồng tương ứng đã được module hỗ trợ. Không ép các API đồng bộ trong bài thành một API khác chỉ bằng cách đổi kiểu trả về.
+With reactive repositories or another specialized query tool, use the corresponding contract supported by that module. Do not force synchronous APIs in this lesson into another API merely by changing return types.
 
-## 10. Minh họa thứ tự và phân trang
+## 10. Ordering and Pagination Illustration
 
-Giả sử các khách hàng dưới đây đều thuộc quốc gia `VN` và có `active = true`. Dữ liệu giữ nguyên trong lúc minh họa.
+Suppose the customers below all belong to country `VN` and have `active = true`. Data remains unchanged during the illustration.
 
 | id | displayName | createdAt |
 | --- | --- | --- |
@@ -577,67 +577,67 @@ Giả sử các khách hàng dưới đây đều thuộc quốc gia `VN` và c�
 | 13 | An | 2026-01-02T08:00:00Z |
 | 14 | Chi | 2026-01-03T08:00:00Z |
 
-Với tên ASCII trong dữ liệu minh họa và quy tắc so sánh phù hợp:
+With ASCII names in the sample data and standard comparison rules:
 
-| Cấu hình | Dãy ID mong đợi |
+| Configuration | Expected ID Sequence |
 | --- | --- |
 | `displayName ASC, id ASC` | `11, 13, 12, 14` |
 | `displayName DESC, id ASC` | `14, 12, 11, 13` |
 | `createdAt DESC, id DESC` | `14, 12, 13, 11` |
 
-Khi dùng `displayName ASC, id ASC` với kích thước trang `2`:
+When using `displayName ASC, id ASC` with page size `2`:
 
-- Trang `0` chứa ID `11` và `13`.
-- Trang `1` chứa ID `12` và `14`.
-- Trang vượt phạm vi có thể rỗng dù bộ lọc vẫn có kết quả ở các trang trước.
+- Page `0` contains IDs `11` and `13`.
+- Page `1` contains IDs `12` and `14`.
+- An out-of-range page can be empty even though the filter still had matches on earlier pages.
 
-Hai người cùng tên `An` được phân định theo ID. Hai người có cùng `createdAt` trong cấu hình mới nhất trước được phân định theo ID giảm dần.
+The two people named `An` are tie-broken by ID. The two people with the same `createdAt` in the newest-first configuration are tie-broken by descending ID.
 
-Nếu thêm dữ liệu có tên `null`, kết quả phụ thuộc chính sách null đã chọn và hỗ trợ thực tế. Không tự chèn giá trị đó vào một thứ tự kỳ vọng dựa trên thói quen của một database khác.
+If data with a `null` name is added, results depend on the chosen null policy and actual support. Do not assume its position in an expected order based on habits from a different database.
 
-Bảng trên mô tả hành vi mong muốn của ví dụ, không phải kết quả kiểm thử đã chạy trên một provider cụ thể.
+The table above describes expected example behavior, not test output run on a specific provider.
 
-## 11. Chi phí truy vấn và giới hạn thực tế
+## 11. Query Cost and Practical Limits
 
-### 11.1. Sắp xếp có thể cần xử lý nhiều dữ liệu
+### 11.1. Sorting Can Require Processing Large Amounts of Data
 
-Trang chỉ trả về `20` phần tử không có nghĩa store chỉ phải xét `20` phần tử. Điều kiện lọc, thứ tự, index và vị trí trang quyết định công việc thực tế.
+Returning `20` items on a page does not mean the store only examined `20` items. Filter conditions, sort order, indexes, and page position determine actual work.
 
-Ví dụ, một thứ tự tính từ `lower(displayName)` có thể không dùng được index giống một thứ tự trực tiếp theo `displayName`. Cần xem cấu hình index hoặc phương án lưu giá trị chuẩn hóa khi hiệu năng thực sự đòi hỏi.
+For example, ordering by a computed `lower(displayName)` may not use an index the same way ordering directly by `displayName` does. Review index configuration or storing normalized values when performance genuinely demands it.
 
-Không thêm một biểu thức chỉ vì nó biên dịch được rồi mặc định chi phí ngang với sắp theo khóa.
+Do not add an expression just because it compiles and assume its cost matches sorting by a key.
 
-### 11.2. Thứ tự không khắc phục dữ liệu hoặc điều kiện sai
+### 11.2. Ordering Does Not Fix Wrong Data or Wrong Conditions
 
-Nếu predicate bỏ sót điều kiện `active`, QSort vẫn sắp xếp một tập dữ liệu sai so với nghiệp vụ. Nếu metadata thời gian chưa được gán đúng, thứ tự `createdAt` cũng không thể đại diện chính xác cho việc tạo mới.
+If a predicate omits the `active` condition, QSort still sorts a dataset that is wrong for the business logic. If temporal metadata was not populated properly, sorting by `createdAt` cannot accurately represent creation time either.
 
-Nên đọc một lời gọi truy vấn theo các phần riêng:
+Read a query call in distinct parts:
 
-1. Domain và root nào đang được dùng?
-2. Predicate chọn tập kết quả nào?
-3. Specifier xác định thứ tự gì?
-4. Phân trang hoặc giới hạn nào được áp dụng?
-5. Adapter thực thi có hỗ trợ toàn bộ những phần đó không?
+1. Which domain and root are used?
+2. Which result set does the predicate select?
+3. What order do the specifiers define?
+4. What pagination or limit is applied?
+5. Does the execution adapter support all of those parts?
 
-### 11.3. Không coi transaction là bảo đảm cho mọi yêu cầu đọc
+### 11.3. Do Not Treat Transactions as a Guarantee for All Read Needs
 
-Annotation transaction trong service minh họa thuộc phạm vi JPA của ứng dụng. QSort không tự tạo transaction, không chọn mức cô lập và không tạo tính nhất quán xuyên nhiều store.
+The transaction annotation in the sample service belongs to the application's JPA scope. QSort does not start transactions, choose isolation levels, or establish cross-store consistency.
 
-Nếu yêu cầu cần so sánh nhiều trang trong một trạng thái dữ liệu cố định, cần một thiết kế nhất quán riêng. Một thứ tự rõ ràng chỉ giải quyết phần thứ tự.
+If requirements need comparing multiple pages against a fixed data state, a dedicated consistency design is needed. Explicit ordering only solves the ordering part.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể gặp | Hướng xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Không tìm thấy `QCustomer` lúc biên dịch | Chưa sinh Q-type hoặc chưa đưa generated sources vào biên dịch | Cấu hình annotation processing tương thích |
-| Biểu thức đúng kiểu nhưng truy vấn lỗi | Sai root/alias hoặc thiếu hỗ trợ từ adapter/provider | Dùng đúng ngữ cảnh truy vấn và xác định khả năng thực thi |
-| Chuỗi như `lower(displayName)` bị coi là đường dẫn sai | Dùng `Sort` theo thuộc tính để biểu diễn hàm | Dùng biểu thức Querydsl qua nhánh hỗ trợ hoặc API tùy chỉnh phù hợp |
-| Hai trang có thứ tự không ổn định khi trùng tên | Thiếu tiêu chí phân định | Thêm khóa phân định như ID |
-| Kết quả giữa các lần đọc thay đổi | Dữ liệu bị thêm, xóa hoặc cập nhật | Xác định cơ chế nhất quán và cách phân trang theo nhu cầu |
-| Null đứng khác vị trí mong muốn | Dựa vào mặc định của store | Quy định null handling và xác định hỗ trợ thực tế |
-| Sắp xếp tên có dấu không đúng yêu cầu | Ngữ nghĩa collation/chuẩn hóa chưa được định nghĩa | Chọn quy tắc ngôn ngữ phù hợp và xác nhận trên dữ liệu liên quan |
-| Đổi nhánh repository thì biểu thức không còn dùng được | Nhánh mới chỉ hiểu Sort theo thuộc tính | Dùng executor có hỗ trợ Querydsl cho yêu cầu đó |
-| Sắp theo quan hệ nhiều phần tử cho kết quả khó hiểu | Thiếu định nghĩa chọn hay tổng hợp dữ liệu quan hệ | Làm rõ truy vấn rồi dùng công cụ phù hợp của module |
-| Trang nhỏ nhưng truy vấn chậm | Thứ tự, hàm hoặc offset khiến store xử lý nhiều dữ liệu | Đánh giá kế hoạch truy vấn và index theo trường hợp thực tế |
+| `QCustomer` not found at compile time | Q-type not generated or generated sources not in compilation | Configure compatible annotation processing |
+| Type-valid expression fails at runtime | Wrong root/alias or missing adapter/provider support | Use the right query context and verify execution support |
+| String like `lower(displayName)` treated as invalid path | Using property-based `Sort` to express a function | Use a Querydsl expression via a supporting branch or custom API |
+| Unstable page ordering on duplicate names | Missing tie-breaker criterion | Add a tie-breaker key such as ID |
+| Results change between reads | Data inserted, deleted, or updated | Define consistency mechanism and pagination strategy as needed |
+| Null appears in unexpected position | Relying on store defaults | Specify null handling and verify actual support |
+| Sorting accented names fails requirements | Collation/normalization semantics undefined | Choose suitable language rules and validate on relevant data |
+| Switching repository branch breaks expression | New branch only understands property-based Sort | Use an executor with Querydsl support for that requirement |
+| Sorting across to-many relationship gives confusing results | Selection or aggregation on related data undefined | Clarify query and use an appropriate module tool |
+| Small page but slow query | Ordering, function, or offset causes large data processing | Evaluate query plan and indexes on actual cases |
 
-`QSort` hữu ích khi cần giữ các biểu thức thứ tự Querydsl trong một hợp đồng dùng `Sort`. Cách sử dụng rõ ràng là tạo specifier đúng domain, thêm tiêu chí phân định khi cần và đưa chúng qua executor thực sự có hỗ trợ. Những bảo đảm về hàm, join, null, collation và hiệu năng vẫn thuộc phạm vi adapter và kho dữ liệu.
+`QSort` is useful when you need to preserve Querydsl ordering expressions within a `Sort`-based contract. Clean usage means creating specifiers on the right domain, adding tie-breaker criteria where needed, and passing them through an executor that genuinely supports them. Guarantees for functions, joins, nulls, collation, and performance remain within the scope of the adapter and data store.

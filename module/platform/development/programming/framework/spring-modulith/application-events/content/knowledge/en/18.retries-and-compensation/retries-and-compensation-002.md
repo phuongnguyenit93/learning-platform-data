@@ -1,95 +1,95 @@
-# Backoff khi thử lại application events
+# Backoff when retrying application events
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua những sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và giữ ranh giới module rõ ràng. Khi listener xử lý sự kiện sau commit gặp lỗi, cơ chế retry giúp khôi phục công việc. **Backoff** quyết định khoảng chờ giữa các lần thử lại, để hệ thống có thời gian hồi phục và tránh tạo thêm tải lên dịch vụ đang gặp sự cố.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate through business events, reducing direct dependencies and keeping module boundaries clear. When a post-commit event listener fails, the retry mechanism helps recover the work. **Backoff** determines the wait interval between retry attempts so the system has time to recover and avoids adding load onto an already failing service.
 
-Backoff là một phần của chiến lược retry. Nó cần đi cùng việc phân loại lỗi, giới hạn số lần thử, lưu trạng thái đủ bền vững, chống xử lý trùng và khả năng quan sát. Nếu chỉ lặp lại listener liên tục, hệ thống có thể biến một lỗi tạm thời thành sự cố lan rộng.
+Backoff is one part of a retry strategy. It must go together with error classification, attempt limits, sufficiently durable state storage, duplicate-processing prevention, and observability. Simply repeating the listener continuously can turn a transient error into a cascading outage.
 
-## 1. Backoff nằm ở đâu trong vòng đời event?
+## 1. Where does backoff fit in the event lifecycle?
 
-Một event được publish trong luồng nghiệp vụ. Với listener xử lý sau commit, listener chỉ chạy khi transaction phát event đã commit thành công. Spring Modulith Event Publication Registry theo dõi publication của listener; publication được đánh dấu hoàn tất khi listener xử lý thành công. Nếu listener thất bại, publication chưa hoàn tất có thể được phát hiện và gửi lại.
+An event is published within a business flow. With a post-commit listener, the listener only runs after the event-publishing transaction has committed successfully. The Spring Modulith Event Publication Registry tracks the listener's publication; the publication is marked completed when the listener succeeds. If the listener fails, the incomplete publication can be detected and resubmitted.
 
-Vòng đời retry có backoff thường diễn ra như sau:
+The retry lifecycle with backoff typically proceeds as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Transaction publish event] --> B[Publication được ghi nhận]
-    B --> C[Listener xử lý sau commit]
-    C -->|Thành công| D[Publication hoàn tất]
-    C -->|Lỗi tạm thời| E[Lưu lần lỗi và thời điểm retry]
-    E --> F[Chờ đến nextAttemptAt]
+    A[Transaction publishes event] --> B[Publication is recorded]
+    B --> C[Listener processes after commit]
+    C -->|Success| D[Publication completed]
+    C -->|Transient error| E[Record failure count and retry time]
+    E --> F[Wait until nextAttemptAt]
     F --> G[Resubmit publication]
     G --> C
-    C -->|Lỗi vĩnh viễn hoặc hết ngân sách| H[Đưa vào xử lý thủ công hoặc bù trừ]
+    C -->|Permanent error or budget exhausted| H[Route to manual handling or compensation]
 ~~~
 
-Cần phân biệt ba khái niệm:
+Three concepts should be distinguished:
 
-- **Publication** là lần giao một event tới một listener. Một event có thể tạo ra nhiều publication nếu có nhiều listener quan tâm.
-- **Retry** là việc thực hiện lại một publication chưa hoàn tất sau khi xác định lỗi có thể phục hồi.
-- **Backoff** là chính sách tính thời điểm được phép retry tiếp theo.
+- **Publication** is the delivery of one event to one listener. A single event can produce multiple publications if multiple listeners are interested.
+- **Retry** is re-executing an incomplete publication after determining that the error is recoverable.
+- **Backoff** is the policy for calculating when the next retry is permitted.
 
-Event Publication Registry cung cấp dấu vết về các publication chưa hoàn tất và khả năng phục hồi chúng. Ứng dụng vẫn cần quyết định lỗi nào được retry, chờ bao lâu, tối đa bao nhiêu lần và khi nào chuyển sang xử lý thủ công. Khi cần phục hồi sau khi process khởi động lại, registry phải được cấu hình với kho lưu trữ bền vững phù hợp; trạng thái chỉ nằm trong bộ nhớ không đủ để bảo đảm phục hồi qua lần restart.
+The Event Publication Registry provides a record of incomplete publications and the ability to recover them. The application must still decide which errors to retry, how long to wait, the maximum number of attempts, and when to switch to manual handling. When recovery across process restarts is needed, the registry must be configured with an appropriate durable store; in-memory state alone is insufficient to guarantee recovery across restarts.
 
-## 2. Chọn chiến lược backoff
+## 2. Choosing a backoff strategy
 
-Có một số chiến lược phổ biến:
+There are several common strategies:
 
-| Chiến lược | Cách tính | Khi phù hợp |
+| Strategy | Calculation | When appropriate |
 |---|---|---|
-| Fixed delay | Mỗi lần chờ cùng một khoảng thời gian | Tác vụ ít tải, lỗi có thời gian hồi phục ổn định |
-| Linear backoff | Khoảng chờ tăng đều theo số lần lỗi | Muốn tăng thời gian chờ từ từ và dễ dự đoán |
-| Exponential backoff | Khoảng chờ tăng theo cấp số nhân | Dịch vụ phụ thuộc có thể quá tải hoặc gián đoạn không rõ thời lượng |
-| Exponential backoff with jitter | Exponential cộng thêm độ ngẫu nhiên | Nhiều instance có thể retry cùng lúc |
+| Fixed delay | Wait the same duration every time | Low-load tasks, errors with predictable recovery time |
+| Linear backoff | Wait duration grows evenly with failure count | Wanting gradual, predictable increases in wait time |
+| Exponential backoff | Wait duration grows exponentially | Dependent service may be overloaded or have unknown outage duration |
+| Exponential backoff with jitter | Exponential plus randomness | Multiple instances may retry at the same time |
 
-Với exponential backoff, gọi **n** là số lần thất bại đã ghi nhận, bắt đầu từ 1. Khoảng chờ cơ sở được tính như sau:
+With exponential backoff, let **n** be the number of recorded failures, starting at 1. The base wait duration is calculated as:
 
 d(n) = min(d_max, d_0 × m^(n - 1))
 
-Trong đó:
+Where:
 
-- **d_0** là khoảng chờ ban đầu.
-- **m** là hệ số nhân, thường lớn hơn 1.
-- **d_max** là khoảng chờ tối đa.
+- **d_0** is the initial wait duration.
+- **m** is the multiplier, typically greater than 1.
+- **d_max** is the maximum wait duration.
 
-Ví dụ dùng khoảng chờ ban đầu 2 giây, hệ số nhân 2 và giới hạn 5 phút:
+Example using an initial delay of 2 seconds, a multiplier of 2, and a 5-minute cap:
 
-| Lần thất bại | Khoảng chờ cơ sở |
+| Failure count | Base wait duration |
 |---:|---:|
-| 1 | 2 giây |
-| 2 | 4 giây |
-| 3 | 8 giây |
-| 4 | 16 giây |
-| 5 | 32 giây |
-| 6 | 64 giây |
-| 7 | 128 giây |
-| 8 | 256 giây |
-| 9 trở đi | 300 giây |
+| 1 | 2 seconds |
+| 2 | 4 seconds |
+| 3 | 8 seconds |
+| 4 | 16 seconds |
+| 5 | 32 seconds |
+| 6 | 64 seconds |
+| 7 | 128 seconds |
+| 8 | 256 seconds |
+| 9 onward | 300 seconds |
 
-Giới hạn trên ngăn thời gian chờ tăng vô hạn. Tuy nhiên, exponential backoff đơn thuần vẫn có thể khiến nhiều instance cùng retry tại những thời điểm giống nhau. Hiện tượng đó thường được gọi là *thundering herd*.
+An upper cap prevents wait times from growing indefinitely. However, plain exponential backoff can still cause multiple instances to retry at the exact same moments. That phenomenon is often called a *thundering herd*.
 
-Jitter thêm một yếu tố ngẫu nhiên vào khoảng chờ. Ví dụ với jitter 20%, hệ thống chọn một giá trị trong khoảng 80% đến 120% của khoảng chờ cơ sở, sau đó vẫn giới hạn ở **maxDelay**. Nhờ vậy các instance phân tán lần retry theo thời gian.
+Jitter adds a random factor to the wait duration. For example, with 20% jitter, the system picks a value between 80% and 120% of the base delay, while still capping at **maxDelay**. This spreads retry attempts across instances over time.
 
-Không nên đặt khoảng chờ quá ngắn chỉ để giảm độ trễ. Nếu dịch vụ đích đang quá tải, retry dày sẽ làm tăng cạnh tranh tài nguyên, số kết nối và hàng đợi. Hãy chọn khoảng chờ dựa trên đặc tính dịch vụ, thời gian phục hồi dự kiến và ngân sách độ trễ của nghiệp vụ.
+Do not set wait durations too short just to lower latency. If the target service is overloaded, frequent retries increase resource contention, open connections, and queue depth. Choose wait intervals based on the service's characteristics, expected recovery time, and the business latency budget.
 
-## 3. Phân loại lỗi trước khi áp dụng backoff
+## 3. Classifying errors before applying backoff
 
-Backoff không biến mọi lỗi thành lỗi có thể phục hồi. Trước khi lên lịch retry, listener hoặc lớp điều phối cần phân loại nguyên nhân:
+Backoff does not turn every error into a recoverable one. Before scheduling a retry, the listener or orchestration layer must classify the cause:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Examples | Handling approach |
 |---|---|---|
-| Tạm thời | Timeout mạng, kết nối bị ngắt, HTTP 503, database deadlock | Retry có backoff và giới hạn số lần |
-| Bị giới hạn tốc độ | HTTP 429 hoặc thông báo throttling | Tôn trọng **Retry-After** nếu dịch vụ cung cấp; áp dụng backoff và giới hạn tải |
-| Cấu hình hoặc quyền truy cập | Credential hết hạn, thiếu quyền, endpoint sai | Chỉ retry nếu có cơ chế sửa lỗi tự động; nếu không, cảnh báo và chờ can thiệp |
-| Dữ liệu hoặc nghiệp vụ không hợp lệ | Thiếu trường bắt buộc, trạng thái nghiệp vụ không cho phép | Không retry vô hạn; chuyển sang xử lý lỗi nghiệp vụ hoặc quy trình bù trừ phù hợp |
-| Lỗi lập trình | Null không mong đợi, mapping sai, invariant bị vi phạm | Dừng retry tự động hoặc giới hạn rất chặt; ghi nhận để sửa lỗi |
+| Transient | Network timeout, dropped connection, HTTP 503, database deadlock | Retry with backoff and attempt limit |
+| Rate limited | HTTP 429 or throttling message | Respect **Retry-After** if provided; apply backoff and load limits |
+| Configuration or access | Expired credentials, missing permissions, wrong endpoint | Retry only if an automated fix exists; otherwise alert and await intervention |
+| Invalid data or business rule | Missing required field, disallowed business state | Do not retry indefinitely; route to business error handling or an appropriate compensation flow |
+| Programming bug | Unexpected null, wrong mapping, violated invariant | Stop automatic retries or cap very tightly; log for bug fix |
 
-Không nên bắt mọi **Exception** rồi xem đó là lỗi tạm thời. Cách làm này khiến lỗi dữ liệu hoặc lỗi lập trình lặp đi lặp lại, tiêu tốn tài nguyên và che khuất nguyên nhân gốc. Nên định nghĩa các loại lỗi có thể retry, các loại lỗi không thể retry và một chính sách mặc định rõ ràng cho trường hợp chưa phân loại.
+Do not catch every **Exception** and treat it as transient. Doing so causes data errors or programming bugs to repeat over and over, wasting resources and obscuring the root cause. Define retryable error types, non-retryable error types, and a clear default policy for unclassified cases.
 
-Nếu dịch vụ ngoài trả về thời gian chờ cụ thể, chẳng hạn **Retry-After**, hãy xem đó là ràng buộc từ dịch vụ đích. Chính sách nội bộ có thể chọn thời điểm muộn hơn giữa thời điểm dịch vụ yêu cầu và thời điểm backoff tính được, đồng thời vẫn áp dụng giới hạn vận hành đã thống nhất.
+If an external service returns a specific wait duration, such as **Retry-After**, treat it as a constraint from the target service. Internal policy can pick the later of the service-requested time and the computed backoff time, while still enforcing agreed operational limits.
 
-## 4. Gắn backoff với Spring Modulith
+## 4. Integrating backoff with Spring Modulith
 
-Listener trong Spring Modulith có thể được khai báo bằng **@ApplicationModuleListener** để xử lý application event theo mô hình listener của ứng dụng. Ví dụ:
+A listener in Spring Modulith can be declared with **@ApplicationModuleListener** to handle application events using the application's listener model. Example:
 
 ~~~java
 @Component
@@ -108,9 +108,9 @@ class InvoiceProjectionListener {
 }
 ~~~
 
-Trong ví dụ này, listener cập nhật projection từ event **InvoiceIssued**. Khi listener thất bại, publication tương ứng chưa được đánh dấu hoàn tất. Event Publication Registry giúp ứng dụng tìm lại publication còn dang dở và phục hồi việc giao event.
+In this example, the listener updates a projection from the **InvoiceIssued** event. When the listener fails, the corresponding publication is not marked completed. The Event Publication Registry helps the application find incomplete publications and recover event delivery.
 
-Có thể dùng **IncompleteEventPublications** để xem xét và gửi lại các publication cũ chưa hoàn tất. Ví dụ thao tác phục hồi theo ngưỡng tuổi:
+You can use **IncompleteEventPublications** to inspect and resubmit old incomplete publications. Example recovery operation using an age threshold:
 
 ~~~java
 @Component
@@ -130,33 +130,33 @@ class PublicationRecovery {
 }
 ~~~
 
-Đây là thao tác gửi lại theo ngưỡng tuổi. Một ngưỡng cố định không tự tạo ra lịch exponential backoff riêng cho từng publication. Nếu cần backoff theo từng lần thất bại, ứng dụng phải lưu thêm trạng thái retry, chẳng hạn số lần thất bại và thời điểm được phép thử tiếp theo, rồi chỉ resubmit publication đến hạn.
+This is an age-threshold resubmission operation. A fixed threshold does not automatically create an individual exponential backoff schedule for each publication. If per-failure backoff is needed, the application must store additional retry state—such as failure count and the next permitted attempt timestamp—and resubmit only due publications.
 
-Một thiết kế điều phối retry có thể lưu các trường sau:
+A retry coordination design can store the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **publication_id** | Định danh ổn định của publication cần phục hồi |
-| **listener_id** | Listener nhận publication |
-| **failed_attempts** | Số lần xử lý thất bại đã ghi nhận |
-| **next_attempt_at** | Thời điểm sớm nhất được phép retry |
-| **last_error_code** | Mã lỗi đã phân loại gần nhất |
-| **last_error_message** | Thông tin lỗi đã rút gọn, không chứa bí mật |
-| **state** | Trạng thái như **PENDING**, **EXHAUSTED** hoặc **MANUAL_REVIEW** |
-| **lease_until** | Thời hạn giữ quyền xử lý để tránh nhiều instance retry cùng publication |
+| **publication_id** | Stable identifier of the publication to recover |
+| **listener_id** | Listener receiving the publication |
+| **failed_attempts** | Number of recorded failed processing attempts |
+| **next_attempt_at** | Earliest timestamp when retry is permitted |
+| **last_error_code** | Most recent classified error code |
+| **last_error_message** | Truncated error message containing no secrets |
+| **state** | State such as **PENDING**, **EXHAUSTED**, or **MANUAL_REVIEW** |
+| **lease_until** | Processing lease expiration to prevent multiple instances retrying the same publication |
 
-Quy trình của một retry coordinator có thể được mô tả như sau:
+The workflow of a retry coordinator can be described as follows:
 
-1. Đọc các publication còn incomplete và các bản ghi retry đã đến hạn.
-2. Claim từng bản ghi bằng lease hoặc cơ chế khóa tương đương để chỉ một instance xử lý tại một thời điểm.
-3. Kiểm tra lại publication vẫn chưa hoàn tất và lỗi trước đó vẫn thuộc nhóm có thể retry.
-4. Nếu đã hết ngân sách retry, chuyển bản ghi sang trạng thái chờ can thiệp và phát cảnh báo.
-5. Nếu còn ngân sách, tính thời điểm retry tiếp theo, ghi nhận attempt và resubmit publication.
-6. Để Event Publication Registry xác nhận kết quả xử lý. Chỉ xem publication là hoàn tất khi listener thực sự thành công; việc gọi resubmit thành công không đồng nghĩa listener đã xử lý xong.
+1. Read incomplete publications and due retry records.
+2. Claim each record using a lease or equivalent lock mechanism so only one instance processes it at a time.
+3. Re-verify that the publication is still incomplete and the prior error still falls into a retryable category.
+4. If the retry budget is exhausted, transition the record to a state awaiting intervention and emit an alert.
+5. If budget remains, compute the next retry timestamp, record the attempt, and resubmit the publication.
+6. Let the Event Publication Registry confirm the processing result. Only consider a publication completed when the listener actually succeeds; a successful resubmit call does not mean the listener has finished processing.
 
-Khi listener chạy bất đồng bộ, bước resubmit có thể kết thúc trước khi listener hoàn tất. Vì vậy không được đánh dấu thành công chỉ dựa trên việc lời gọi resubmit không ném exception. Registry vẫn là nguồn trạng thái publication; retry coordinator cần đối chiếu trạng thái này ở những lần quét tiếp theo.
+When the listener runs asynchronously, the resubmit step may return before the listener finishes. Therefore, do not mark success simply because the resubmit call did not throw an exception. The registry remains the source of truth for publication state; the retry coordinator should reconcile this state on subsequent scans.
 
-Có thể chạy coordinator định kỳ bằng scheduler:
+The coordinator can be run periodically using a scheduler:
 
 ~~~java
 @Component
@@ -175,11 +175,11 @@ class PublicationRetryScheduler {
 }
 ~~~
 
-Scheduler chỉ đánh thức coordinator theo chu kỳ. Chính coordinator phải kiểm tra **next_attempt_at**, claim bản ghi, giới hạn số publication mỗi lượt và xác minh trạng thái registry. Không nên dùng **Thread.sleep()** trong listener để chờ backoff: cách đó giữ thread, giảm năng lực xử lý và làm mất lịch retry khi process dừng.
+The scheduler only wakes the coordinator periodically. The coordinator itself must check **next_attempt_at**, claim records, limit the number of publications per batch, and verify registry state. Do not use **Thread.sleep()** inside a listener to wait for backoff: that holds a thread, reduces throughput capacity, and loses the retry schedule if the process stops.
 
-## 5. Cài đặt chính sách exponential backoff
+## 5. Implementing an exponential backoff policy
 
-Một lớp chính sách nhỏ có thể tính khoảng chờ độc lập với phần lưu trạng thái và phần resubmit. Ví dụ dưới đây dùng jitter đối xứng quanh khoảng chờ cơ sở:
+A small policy class can compute wait durations independently from state storage and resubmission. The example below uses symmetric jitter around the base delay:
 
 ~~~java
 import java.time.Duration;
@@ -244,7 +244,7 @@ public final class ExponentialBackoff {
 }
 ~~~
 
-Khởi tạo chính sách với 2 giây ban đầu, tối đa 5 phút, hệ số nhân 2 và jitter 20%:
+Initialize the policy with 2 seconds initial, 5 minutes max, multiplier 2, and 20% jitter:
 
 ~~~java
 ExponentialBackoff backoff = new ExponentialBackoff(
@@ -255,7 +255,7 @@ ExponentialBackoff backoff = new ExponentialBackoff(
 );
 ~~~
 
-Sau khi một attempt thất bại và được phân loại là lỗi tạm thời, coordinator tăng số lần thất bại rồi tính lịch tiếp theo:
+After an attempt fails and is classified as transient, the coordinator increments the failure count and schedules the next attempt:
 
 ~~~java
 int nextFailedAttempts = retryState.failedAttempts() + 1;
@@ -270,37 +270,37 @@ retryStateStore.scheduleNextAttempt(
 );
 ~~~
 
-**retryStateStore** và **retryState** ở đây là abstraction do ứng dụng định nghĩa để lưu trạng thái retry. Chúng cần dùng cùng một định danh ổn định với publication được theo dõi. Nên dùng **Clock** được inject thay vì gọi trực tiếp thời gian hệ thống ở nhiều nơi; điều này giúp logic thời điểm nhất quán và dễ kiểm thử.
+**retryStateStore** and **retryState** here are application-defined abstractions for storing retry state. They must use the same stable identifier as the tracked publication. Inject a **Clock** rather than calling system time directly in many places; this keeps timing logic consistent and easy to test.
 
-Khi ghi nhận attempt, cần cân nhắc tình huống process dừng giữa lúc cập nhật trạng thái và lúc resubmit. Một cách triển khai là claim bản ghi, ghi nhận attempt cùng lease trong transaction ngắn, sau đó mới thực hiện resubmit. Nếu process dừng sau khi ghi nhận nhưng trước khi gửi lại, publication sẽ được thử muộn hơn một chu kỳ; registry vẫn giữ publication chưa hoàn tất để phục hồi. Cơ chế claim phải hết hạn được để instance khác có thể tiếp quản khi worker gặp sự cố.
+When recording an attempt, consider what happens if the process stops between updating state and calling resubmit. One implementation approach is to claim the record, record the attempt along with the lease in a short transaction, and then perform the resubmit. If the process stops after recording but before resubmitting, the publication will be tried one cycle later; the registry still preserves the incomplete publication for recovery. The claim mechanism must expire so another instance can take over if a worker crashes.
 
-## 6. Giới hạn retry và xử lý khi hết ngân sách
+## 6. Retry limits and handling budget exhaustion
 
-Retry không nên kéo dài vô hạn. Cần xác định tối thiểu:
+Retries must not continue indefinitely. Define at a minimum:
 
-- Số lần thử tối đa.
-- Khoảng chờ tối đa.
-- Tổng thời gian một publication được phép nằm trong trạng thái chờ retry.
-- Nhóm lỗi được retry tự động.
-- Người hoặc quy trình chịu trách nhiệm xử lý publication bị dừng retry.
+- Maximum number of attempts.
+- Maximum wait interval.
+- Total duration a publication is allowed to remain in retry-pending state.
+- Categories of errors eligible for automatic retry.
+- Who or which workflow is responsible for handling publications whose retries have stopped.
 
-Khi hết ngân sách, chuyển trạng thái retry sang **EXHAUSTED** hoặc **MANUAL_REVIEW**, phát cảnh báo và giữ đủ thông tin để điều tra. Không xóa publication incomplete chỉ để làm sạch dashboard. Người vận hành cần biết event nào, listener nào, lỗi cuối cùng là gì và đã thử bao nhiêu lần. Sau khi nguyên nhân được sửa, có thể chủ động gửi lại publication theo quy trình vận hành.
+When the budget is exhausted, transition the retry state to **EXHAUSTED** or **MANUAL_REVIEW**, emit an alert, and retain enough information for investigation. Do not delete incomplete publications just to clean up a dashboard. Operators need to know which event, which listener, what the last error was, and how many attempts were made. After the root cause is fixed, the publication can be proactively resubmitted via operational procedures.
 
-Cần tách retry khỏi compensation. Retry phù hợp khi thao tác chưa hoàn thành do lỗi tạm thời và có thể thực hiện lại an toàn. Compensation phù hợp khi một bước nghiệp vụ đã tạo ra hiệu ứng cần được hoàn tác hoặc bù bằng một hành động nghiệp vụ khác. Ví dụ, nếu hệ thống đã giữ chỗ thành công nhưng không thể hoàn tất bước thanh toán sau nhiều lần thử, việc giải phóng chỗ có thể là compensation. Không nên tự động compensation chỉ vì một lần timeout: thao tác ở dịch vụ đích có thể đã thành công dù phản hồi bị mất.
+Separate retry from compensation. Retry is appropriate when an operation did not complete due to a transient error and can be safely re-executed. Compensation is appropriate when a business step has already produced an effect that must be undone or offset by another business action. For example, if the system successfully reserved a slot but cannot complete payment after multiple attempts, releasing the reservation may be compensation. Do not automatically trigger compensation solely because of a single timeout: the operation on the target service may have succeeded even though the response was lost.
 
-## 7. Bảo đảm xử lý lặp an toàn
+## 7. Ensuring safe repeated processing
 
-Publication chưa hoàn tất có thể được gửi lại sau khi listener đã thực hiện một phần công việc. Vì vậy, retry trong hệ thống event thường phải chấp nhận khả năng giao ít nhất một lần và thiết kế listener có tính idempotent.
+An incomplete publication may be resubmitted after the listener has already performed part of the work. Therefore, retries in an event-driven system generally have to accept at-least-once delivery and design listeners to be idempotent.
 
-Một số cách thường dùng:
+Common techniques include:
 
-- Event mang **eventId** ổn định. Listener lưu **eventId** đã xử lý với ràng buộc unique trong cùng transaction với cập nhật dữ liệu nghiệp vụ.
-- Khi gọi dịch vụ ngoài, truyền idempotency key nếu dịch vụ đó hỗ trợ.
-- Với thao tác cập nhật projection, dùng phép cập nhật có thể chạy lại an toàn hoặc kiểm tra phiên bản event để tránh áp dụng dữ liệu cũ.
-- Không tạo event ID mới cho mỗi lần retry. Các lần gửi lại phải đại diện cho cùng một sự kiện nghiệp vụ.
-- Giữ transaction listener ngắn và đặt cập nhật dữ liệu cùng dấu vết đã xử lý trong một transaction khi chúng thuộc cùng database.
+- Events carry a stable **eventId**. The listener records the processed **eventId** with a unique constraint inside the same transaction as the business data update.
+- When calling external services, pass an idempotency key if the service supports it.
+- For projection updates, use safely repeatable update operations or check event versions to avoid applying stale data.
+- Do not generate a new event ID for each retry. Resubmissions must represent the same business event.
+- Keep listener transactions short and place data updates alongside the processed marker in one transaction when they belong to the same database.
 
-Ví dụ, một bảng inbox có thể lưu cặp định danh event và consumer:
+For example, an inbox table can store pairs of event and consumer identifiers:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -311,53 +311,52 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Listener bắt đầu bằng việc ghi nhận event vào inbox. Nếu khóa đã tồn tại, listener biết event đã được xử lý và có thể kết thúc an toàn. Việc ghi inbox và thay đổi dữ liệu nghiệp vụ cần nằm trong cùng transaction để tránh tình huống đánh dấu đã xử lý nhưng nghiệp vụ chưa được cập nhật, hoặc ngược lại.
+The listener begins by recording the event in the inbox. If the key already exists, the listener knows the event has already been processed and can exit safely. Writing to the inbox and changing business data must happen within the same transaction to avoid marking an event processed without updating business state, or vice versa.
 
-Idempotency không thay thế Event Publication Registry. Registry theo dõi publication tới listener; inbox hoặc idempotency key bảo vệ hiệu ứng nghiệp vụ khi cùng event được giao lại. Hai cơ chế giải quyết hai phần khác nhau của bài toán.
+Idempotency does not replace the Event Publication Registry. The registry tracks publications to listeners; an inbox or idempotency key protects business effects when the same event is delivered again. The two mechanisms solve different parts of the problem.
 
-## 8. Quan sát và vận hành backoff
+## 8. Observing and operating backoff
 
-Một retry policy chỉ hữu ích khi có thể biết nó đang hoạt động ra sao. Nên theo dõi các chỉ số:
+A retry policy is only useful when you can observe how it is behaving. Monitor the following metrics:
 
-| Chỉ số | Điều cần nhận biết |
+| Metric | What it reveals |
 |---|---|
-| Số publication incomplete | Khối lượng công việc chưa hoàn tất |
-| Tuổi publication lâu nhất | Publication bị kẹt hoặc chưa được phục hồi |
-| Số retry theo listener và loại lỗi | Listener hoặc dependency thường xuyên thất bại |
-| Số publication exhausted | Công việc cần can thiệp thủ công |
-| Thời gian từ lần lỗi đến lần retry | Backoff thực tế có đúng cấu hình |
-| Tỷ lệ retry thành công | Retry có giúp phục hồi hay chỉ lặp lại lỗi |
+| Number of incomplete publications | Volume of unfinished work |
+| Age of oldest incomplete publication | Stuck or unrecovered publications |
+| Retry count by listener and error type | Listeners or dependencies failing frequently |
+| Number of exhausted publications | Work requiring manual intervention |
+| Time from failure to retry | Whether actual backoff matches configuration |
+| Retry success rate | Whether retries are recovering work or merely repeating errors |
 
-Log nên có event ID, publication ID, listener, attempt hiện tại, thời điểm retry kế tiếp, loại lỗi và correlation ID nếu có. Không ghi token, credential, dữ liệu cá nhân hoặc toàn bộ payload nhạy cảm vào log.
+Logs should include event ID, publication ID, listener, current attempt, next retry time, error type, and correlation ID if present. Do not log tokens, credentials, personal data, or full sensitive payloads.
 
-Khi chạy nhiều instance, coordinator cần giới hạn concurrency và dùng claim/lease hoặc khóa tương đương để tránh nhiều instance cùng resubmit một publication. Cũng cần giới hạn số publication được xử lý trong mỗi lượt quét để retry không chiếm hết tài nguyên của luồng xử lý event mới. Nếu dependency đang bị throttling, có thể áp dụng giới hạn đồng thời ở cấp dependency thay vì chỉ ở từng listener.
+When running multiple instances, the coordinator must limit concurrency and use a claim/lease or equivalent lock to prevent multiple instances from resubmitting the same publication simultaneously. Also cap the number of publications processed per scan so retries do not starve resources from the new-event processing stream. If a dependency is throttling, concurrency limits can be applied at the dependency level rather than only per listener.
 
-## 9. Kiểm thử chính sách retry
+## 9. Testing retry policies
 
-Có thể kiểm thử chính sách và luồng phục hồi ở các lớp khác nhau:
+The policy and recovery flow can be tested at multiple layers:
 
-1. **Kiểm thử công thức:** lần thất bại đầu tiên trả về khoảng chờ ban đầu; các lần sau tăng theo hệ số; kết quả không vượt **maxDelay**.
-2. **Kiểm thử jitter:** kết quả nằm trong khoảng đã cấu hình và không vượt giới hạn tối đa.
-3. **Kiểm thử phân loại lỗi:** lỗi tạm thời được lên lịch; lỗi vĩnh viễn không bị retry vô hạn.
-4. **Kiểm thử thời điểm:** publication chưa đến **next_attempt_at** không được gửi lại; publication đến hạn được claim đúng một lần trong điều kiện cạnh tranh.
-5. **Kiểm thử registry:** listener thành công làm publication hoàn tất; listener thất bại vẫn để lại publication có thể phục hồi.
-6. **Kiểm thử restart:** publication chưa hoàn tất và lịch retry vẫn được khôi phục từ kho lưu trữ bền vững sau khi ứng dụng khởi động lại.
-7. **Kiểm thử idempotency:** gửi lại cùng event không tạo hiệu ứng nghiệp vụ trùng lặp.
+1. **Formula test:** the first failure returns the initial delay; subsequent failures grow by the multiplier; results never exceed **maxDelay**.
+2. **Jitter test:** results fall within the configured range and do not exceed the maximum limit.
+3. **Error classification test:** transient errors are scheduled; permanent errors are not retried indefinitely.
+4. **Timing test:** publications whose **next_attempt_at** has not arrived are not resubmitted; due publications are claimed strictly once under contention.
+5. **Registry test:** a succeeding listener marks the publication complete; a failing listener leaves a recoverable publication behind.
+6. **Restart test:** incomplete publications and retry schedules are recovered from durable storage after an application restart.
+7. **Idempotency test:** resubmitting the same event creates no duplicate business effects.
 
-Để kiểm thử thời gian, inject **Clock** giả và điều khiển thời điểm trong test thay vì chờ thật. Với jitter, có thể inject nguồn số ngẫu nhiên vào chính sách để test có kết quả xác định. Kiểm thử tích hợp nên xác minh trạng thái publication và dữ liệu nghiệp vụ sau cả lần thành công lẫn lần thất bại.
+To test timing, inject a fake **Clock** and advance time in tests instead of waiting in real time. For jitter, you can inject a random number source into the policy so tests produce deterministic results. Integration tests should assert both publication state and business data after both successful and failing runs.
 
-## 10. Các quyết định cần chốt khi đưa vào production
+## 10. Decisions to finalize before going to production
 
-Trước khi bật retry tự động cho một listener, cần trả lời được các câu hỏi sau:
+Before enabling automatic retries for a listener, be able to answer the following questions:
 
-- Listener có thể chạy lại an toàn không? Event ID hoặc idempotency key được lưu ở đâu?
-- Những exception nào được xem là tạm thời? Exception nào cần dừng ngay?
-- Khoảng chờ ban đầu, hệ số nhân, jitter và giới hạn tối đa dựa trên đặc tính dependency nào?
-- Số lần retry và tổng thời gian retry tối đa là bao nhiêu?
-- Publication incomplete được lưu bền vững và truy vấn bằng cách nào?
-- Coordinator có tránh được hai instance xử lý cùng publication không?
-- Khi hết ngân sách, ai nhận cảnh báo và quy trình gửi lại thủ công là gì?
-- Khi thao tác đã tạo hiệu ứng một phần, nghiệp vụ cần retry tiếp hay chạy compensation?
+- Can the listener be re-run safely? Where is the event ID or idempotency key stored?
+- Which exceptions are considered transient? Which exceptions must stop immediately?
+- Which dependency characteristics determine the initial delay, multiplier, jitter, and maximum cap?
+- What are the maximum retry count and maximum total retry duration?
+- How are incomplete publications durably stored and queried?
+- Does the coordinator prevent two instances from processing the same publication?
+- When budget is exhausted, who receives the alert and what is the manual resubmission procedure?
+- When an operation has already produced partial effects, should the business flow continue retrying or run compensation?
 
-Một cấu hình backoff tốt giúp các module tiếp tục giao tiếp qua event contract ngay cả khi một listener hoặc dependency gặp sự cố ngắn hạn. Khi kết hợp lịch retry có giới hạn, publication registry bền vững, idempotency và giám sát, việc phục hồi trở thành một quy trình có thể dự đoán và vận hành được, đồng thời vẫn giữ ranh giới nghiệp vụ giữa các module Spring Modulith.
-
+A well-configured backoff lets modules continue communicating through event contracts even when a listener or dependency suffers a short-term disruption. Combining a bounded retry schedule, a durable publication registry, idempotency, and monitoring turns recovery into a predictable, operable process while preserving business boundaries between Spring Modulith modules.

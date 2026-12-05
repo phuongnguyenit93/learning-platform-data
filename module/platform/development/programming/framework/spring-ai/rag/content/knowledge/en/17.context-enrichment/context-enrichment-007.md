@@ -1,37 +1,37 @@
-# allowEmptyContext và chính sách khi không có bằng chứng
+# allowEmptyContext and Policies When Evidence Is Missing
 
-Trong ứng dụng **SPRING_AI_RAG**, bước truy xuất có thể không tìm thấy tài liệu phù hợp với câu hỏi. Khi đó, pipeline cần quyết định có tiếp tục gọi chat model với context rỗng hay dừng lại và phản hồi theo chính sách. Spring AI cung cấp tùy chọn `allowEmptyContext` trong `ContextualQueryAugmenter` để kiểm soát hành vi khi không có tài liệu được truy xuất trong luồng Retrieval Augmentation.
+In a **SPRING_AI_RAG** application, the retrieval step may fail to find documents matching the question. When that happens, the pipeline must decide whether to proceed with calling the chat model with an empty context or stop and respond according to policy. Spring AI provides the `allowEmptyContext` option on `ContextualQueryAugmenter` to control behavior when no documents are retrieved in the Retrieval Augmentation flow.
 
-Cho phép context rỗng là một quyết định về luồng xử lý. Nó không chứng minh rằng mô hình có đủ thông tin để trả lời, không tự tạo bằng chứng và cũng không tự bảo đảm mô hình sẽ từ chối khi thiếu căn cứ. Nếu bật tùy chọn này mà không định nghĩa chính sách phản hồi, chat model có thể trả lời bằng kiến thức nền, suy đoán hoặc thông tin không có trong kho tài liệu trong khi người dùng tưởng rằng câu trả lời đã được RAG xác minh.
+Allowing empty context is a control-flow decision. It does not prove the model has enough information to answer, does not conjure evidence, and does not guarantee the model will refuse when evidence is missing. If you enable this option without defining a response policy, the chat model may answer using background knowledge, speculation, or facts absent from the document repository while users assume the answer was verified by RAG.
 
-Bài học này giải thích ý nghĩa của `allowEmptyContext`, phân biệt các nguyên nhân khiến context rỗng, xây dựng chính sách trả lời khi thiếu bằng chứng và áp dụng các lựa chọn đó trong pipeline Spring AI.
+This lesson explains what `allowEmptyContext` does, distinguishes the causes of empty context, defines response policies when evidence is missing, and shows how to apply those choices in a Spring AI pipeline.
 
-## 1. Context rỗng xuất hiện khi nào?
+## 1. When Does Empty Context Occur?
 
-Một request RAG thường đi qua các bước: chuẩn bị truy vấn, truy xuất tài liệu, chọn bằng chứng và tạo câu trả lời. Context có thể rỗng vì nhiều nguyên nhân khác nhau. Không nên gom tất cả vào một trạng thái “không có tài liệu”.
+A RAG request typically passes through query preparation, document retrieval, evidence selection, and answer generation. Context can be empty for several distinct reasons. Do not lump them all into a single "no documents found" state.
 
-| Tình huống | Ý nghĩa | Hành động phù hợp |
+| Situation | Meaning | Appropriate Action |
 |---|---|---|
-| Không có tài liệu liên quan trong kho | Corpus hiện tại không chứa bằng chứng phù hợp | Từ chối kết luận, hỏi làm rõ hoặc dùng fallback được cho phép |
-| Có kết quả nhưng dưới similarity threshold | Có ứng viên gần nghĩa nhưng chất lượng chưa đạt ngưỡng | Kiểm tra truy vấn, threshold hoặc chiến lược tìm kiếm |
-| Kết quả bị lọc theo tenant/quyền/phạm vi | Người dùng không có tài liệu nào được phép sử dụng cho request | Giữ nguyên kiểm soát quyền; phản hồi theo chính sách bảo mật |
-| Không có chunk do tài liệu chưa được lập chỉ mục | Dữ liệu nguồn có thể tồn tại nhưng pipeline indexing chưa hoàn tất | Báo trạng thái dữ liệu hoặc thử lại sau khi index sẵn sàng |
-| Vector store hoặc embedding service gặp lỗi | Truy xuất thất bại về kỹ thuật | Báo lỗi, retry có kiểm soát hoặc chuyển sang nguồn dự phòng |
-| Retriever trả về danh sách rỗng hợp lệ | Truy vấn đã chạy thành công nhưng không có kết quả | Xử lý theo chính sách no-evidence |
-| Có tài liệu nhưng post-retrieval loại hết | Ứng viên không vượt qua kiểm tra nguồn, phiên bản, relevance hoặc quyền | Ghi nhận lý do loại và quyết định có truy xuất lại hay không |
+| No relevant documents in repository | Current corpus contains no matching evidence | Decline to conclude, ask for clarification, or use an authorized fallback |
+| Results exist but fall below similarity threshold | Near-meaning candidates exist, but quality did not meet threshold | Inspect query, threshold, or search strategy |
+| Results filtered out by tenant/permissions/scope | User has no documents authorized for this request | Preserve access controls; respond per security policy |
+| No chunks because documents are not indexed yet | Source data may exist, but indexing pipeline has not finished | Report data status or retry once index is ready |
+| Vector store or embedding service error | Retrieval failed technically | Report error, perform controlled retry, or switch to backup source |
+| Retriever legitimately returns an empty list | Query ran successfully, but no results matched | Handle per no-evidence policy |
+| Documents returned but all dropped post-retrieval | Candidates failed source, version, relevance, or permission checks | Log drop reasons and decide whether to re-retrieve |
 
-Hai tình huống quan trọng cần phân biệt:
+Two critical situations must be distinguished:
 
-- **No evidence:** retrieval đã thực hiện thành công nhưng không tìm được bằng chứng đáp ứng tiêu chí.
-- **Retrieval failure:** hệ thống không thể xác định có bằng chứng hay không vì dịch vụ hoặc pipeline gặp lỗi.
+- **No evidence:** retrieval succeeded, but found no evidence meeting criteria.
+- **Retrieval failure:** the system could not determine whether evidence exists because a service or pipeline failed.
 
-Retrieval failure không nên bị diễn giải thành “kho tri thức không có câu trả lời”. Nếu vector store timeout, ứng dụng không có cơ sở để khẳng định rằng tài liệu không tồn tại.
+A retrieval failure must never be interpreted as "the knowledge base has no answer." If the vector store times out, the application has no basis to claim that documents do not exist.
 
-## 2. `allowEmptyContext` làm gì?
+## 2. What Does `allowEmptyContext` Do?
 
-Trong Retrieval Augmentation của Spring AI, `ContextualQueryAugmenter` xây dựng prompt bằng cách kết hợp câu hỏi với context được truy xuất. Theo hành vi mặc định, nếu không có tài liệu nào được truy xuất, augmenter có thể từ chối tiếp tục và phát sinh `IllegalStateException`. Tùy chọn `allowEmptyContext` cho phép pipeline tiếp tục trong trường hợp context rỗng.
+In Spring AI's Retrieval Augmentation, `ContextualQueryAugmenter` builds the prompt by combining the question with retrieved context. By default, if no documents are retrieved, the augmenter can refuse to proceed and throw `IllegalStateException`. The `allowEmptyContext` option allows the pipeline to continue in the empty-context case.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 QueryAugmenter queryAugmenter =
@@ -50,136 +50,136 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Ví dụ minh họa cấu hình Retrieval Augmentation trong Spring AI. Các import, kiểu advisor, builder và chữ ký API cần được đối chiếu với phiên bản Spring AI mà dự án sử dụng.
+This illustrates Retrieval Augmentation configuration in Spring AI. Exact imports, advisor types, builders, and API signatures must be checked against the Spring AI version used by your project.
 
-Khi bật `allowEmptyContext(true)`:
+When `allowEmptyContext(true)` is enabled:
 
-1. Retriever vẫn thực hiện tìm kiếm theo cấu hình và filter hiện có.
-2. Nếu không có tài liệu được trả về, query augmenter được phép xử lý trường hợp context rỗng.
-3. Luồng chat có thể tiếp tục để mô hình tạo phản hồi theo prompt dành cho trường hợp này.
-4. Ứng dụng chịu trách nhiệm quy định mô hình được phép trả lời như thế nào khi không có bằng chứng.
+1. The retriever still runs searches according to existing configuration and filters.
+2. If no documents are returned, the query augmenter is permitted to handle the empty-context case.
+3. The chat flow can proceed so the model generates a response using the prompt intended for this case.
+4. The application is responsible for specifying how the model is allowed to respond when no evidence exists.
 
-Tùy chọn này không:
+This option does NOT:
 
-- Tự động tìm một nguồn dữ liệu khác.
-- Tự động hạ similarity threshold.
-- Tự động mở rộng quyền truy cập hoặc bỏ filter.
-- Tự động xác định câu hỏi có thể trả lời bằng kiến thức nền hay không.
-- Tự động tạo câu trả lời từ tài liệu không tồn tại.
-- Bảo đảm mô hình sẽ từ chối mọi câu hỏi thiếu bằng chứng.
+- Automatically search a different data source.
+- Automatically lower the similarity threshold.
+- Automatically widen access permissions or drop filters.
+- Automatically determine whether a question can be answered from background knowledge.
+- Automatically generate answers from non-existent documents.
+- Guarantee the model will refuse every question lacking evidence.
 
-Vì vậy, chỉ bật tùy chọn này khi ứng dụng đã xác định rõ hành vi mong muốn cho trường hợp không có tài liệu. Nếu sản phẩm yêu cầu mọi câu trả lời phải dựa trên kho tri thức, có thể giữ hành vi dừng khi context rỗng và xử lý ngoại lệ ở tầng ứng dụng để trả thông báo phù hợp.
+Therefore, only enable this option when the application has clearly defined the desired behavior when documents are absent. If the product requires every answer to be grounded in the knowledge base, you can keep the stop-on-empty behavior and handle the exception at the application layer to return a controlled message.
 
-## 3. Context rỗng khác với context không đủ bằng chứng
+## 3. Empty Context vs. Insufficient-Evidence Context
 
-Danh sách tài liệu rỗng là trường hợp dễ nhận biết, nhưng một danh sách không rỗng vẫn có thể không đủ để trả lời.
+An empty document list is easy to spot, yet a non-empty list can still be insufficient to answer.
 
-Ví dụ, câu hỏi là “Thời hạn lưu nhật ký production là bao lâu và ngoại lệ đối với mã giao dịch là gì?”. Retrieval chỉ tìm thấy một chunk nói về thời hạn 45 ngày, nhưng không tìm thấy điều kiện xử lý mã giao dịch. Context không rỗng, song chỉ hỗ trợ một phần câu hỏi.
+For example, the question is "What is the production log retention period and what is the exception for transaction codes?". Retrieval finds only one chunk stating the 45-day period, but nothing about handling transaction codes. Context is non-empty, yet it only supports part of the question.
 
-Nên phân biệt ít nhất ba trạng thái:
+You should distinguish at least three states:
 
-- **Empty context:** không có tài liệu nào được đưa vào context.
-- **Insufficient context:** có tài liệu nhưng thiếu một hoặc nhiều khía cạnh bắt buộc.
-- **Sufficient context:** bằng chứng đáp ứng tiêu chí để trả lời trong phạm vi yêu cầu.
+- **Empty context:** no documents were placed into context.
+- **Insufficient context:** documents exist, but one or more required facets are missing.
+- **Sufficient context:** evidence meets criteria to answer within the requested scope.
 
-Một chính sách chỉ kiểm tra `documents.isEmpty()` sẽ bỏ sót trường hợp thứ hai. Cần có bước đánh giá evidence coverage hoặc kiểm tra các khía cạnh cần thiết trước generation.
+A policy checking only `documents.isEmpty()` misses the second case. You need an evidence coverage check or verification of required facets prior to generation.
 
-Ví dụ:
+Example:
 
-| Câu hỏi | Bằng chứng tìm được | Trạng thái |
+| Question | Evidence Found | Status |
 |---|---|---|
-| Thời hạn lưu log production? | Chính sách ghi 45 ngày, đúng phiên bản | Sufficient |
-| Thời hạn và ngoại lệ với mã giao dịch? | Có thời hạn, thiếu ngoại lệ | Insufficient |
-| Chính sách của sản phẩm X? | Không có tài liệu về sản phẩm X | Empty |
-| Chính sách của tenant khác? | Tài liệu bị loại do quyền truy cập | No authorized evidence |
-| Chính sách hiện hành? | Vector store timeout | Retrieval failure |
+| Production log retention period? | Policy states 45 days, right version | Sufficient |
+| Retention period and transaction code exception? | Period found, exception missing | Insufficient |
+| Policy for product X? | No documents about product X | Empty |
+| Policy of another tenant? | Documents excluded by access control | No authorized evidence |
+| Current active policy? | Vector store timeout | Retrieval failure |
 
-Câu trả lời cần phản ánh đúng trạng thái. Không nên gọi tất cả là “không tìm thấy tài liệu” nếu hệ thống thực tế đã tìm được một phần bằng chứng hoặc gặp lỗi kỹ thuật.
+The response must accurately reflect the state. Do not call everything "no documents found" if the system actually found partial evidence or encountered a technical error.
 
-## 4. Xây dựng chính sách khi không có bằng chứng
+## 4. Designing Policies When Evidence Is Missing
 
-Chính sách phản hồi nên dựa trên yêu cầu sản phẩm và mức độ rủi ro của miền dữ liệu. Một số cách xử lý thường gặp:
+Response policies should reflect product requirements and domain risk levels. Common handling patterns include:
 
-### 4.1. Từ chối kết luận dựa trên kho tri thức
+### 4.1. Declining to conclude from the knowledge base
 
-Đây là lựa chọn phù hợp khi sản phẩm cam kết mọi câu trả lời đều phải có căn cứ trong kho tài liệu.
+This is appropriate when the product commits to grounding every answer in the document repository.
 
-Phản hồi nên nêu rõ:
+The response should state clearly:
 
-- Hệ thống chưa tìm thấy bằng chứng phù hợp trong nguồn hiện có.
-- Vì vậy chưa thể xác nhận nội dung được hỏi.
-- Người dùng có thể cung cấp thêm thông tin hoặc yêu cầu kiểm tra nguồn khác nếu được hỗ trợ.
+- The system did not find matching evidence in currently available sources.
+- Therefore, the asked details cannot yet be confirmed.
+- The user may provide more details or request checking another supported source.
 
-Ví dụ:
+Example:
 
-> Tôi chưa tìm thấy tài liệu phù hợp trong kho tri thức hiện tại để xác nhận thời hạn lưu nhật ký production. Vì vậy, tôi chưa thể đưa ra con số có căn cứ.
+> I could not find matching documents in the current knowledge base to confirm the production log retention period. Therefore, I cannot provide a grounded figure.
 
-Cách trả lời này không khẳng định thông tin không tồn tại ở mọi nơi; nó chỉ mô tả giới hạn của nguồn đã truy xuất.
+This phrasing does not claim the information exists nowhere; it accurately describes the boundaries of retrieved sources.
 
-### 4.2. Hỏi người dùng làm rõ
+### 4.2. Asking the user for clarification
 
-Nếu truy vấn mơ hồ hoặc thiếu thông tin định danh, có thể yêu cầu người dùng cung cấp phần còn thiếu.
+If the query is ambiguous or lacks identifying context, ask the user for the missing pieces.
 
-Ví dụ:
+Examples:
 
-- “Bạn đang hỏi chính sách của sản phẩm nào?”
-- “Bạn muốn kiểm tra phiên bản hiện hành hay phiên bản có hiệu lực tại ngày cụ thể?”
-- “Bạn đang nói đến nhật ký ứng dụng hay hồ sơ giao dịch?”
+- "Which product's policy are you asking about?"
+- "Do you want to check the current version or the version effective on a specific date?"
+- "Are you referring to application logs or transaction records?"
 
-Hỏi làm rõ hữu ích khi câu trả lời phụ thuộc vào đối tượng, thời điểm hoặc phạm vi. Không nên hỏi lại khi câu hỏi đã rõ và kho tri thức thực sự không có bằng chứng; khi đó cần nói rõ giới hạn hoặc dùng nguồn thay thế được phép.
+Clarification helps when the answer depends on entity, timeframe, or scope. Do not ask back when the question is already clear and the knowledge base genuinely lacks evidence; in that case, state the limitation clearly or use an authorized alternative source.
 
-### 4.3. Truy xuất bổ sung
+### 4.3. Additional retrieval
 
-Nếu có một phần bằng chứng hoặc có tín hiệu cho thấy truy vấn chưa được diễn đạt phù hợp, ứng dụng có thể thử:
+If partial evidence exists or signals suggest the query was poorly phrased, the application can try:
 
-- Chuẩn hóa hoặc viết lại câu hỏi nhưng giữ nguyên ý định.
-- Tìm kiếm từ khóa cho mã, tên API, số hiệu hoặc tên riêng.
-- Dùng hybrid search thay cho chỉ vector search.
-- Truy xuất chunk lân cận hoặc tài liệu cha để khôi phục ngữ cảnh.
-- Tìm ở nguồn thứ hai đã được phê duyệt.
-- Phân rã câu hỏi nhiều phần và truy xuất từng khía cạnh.
+- Normalizing or rewriting the question while preserving intent.
+- Keyword search for codes, API names, reference numbers, or proper names.
+- Using hybrid search instead of vector search alone.
+- Fetching neighboring chunks or parent documents to restore context.
+- Searching an approved secondary source.
+- Decomposing multi-part questions and retrieving per facet.
 
-Việc truy xuất bổ sung cần có giới hạn số vòng, thời gian và chi phí. Không hạ threshold hoặc bỏ filter bảo mật một cách tự động chỉ để tạo ra kết quả.
+Additional retrieval must be bounded in rounds, latency, and cost. Never automatically lower thresholds or drop security filters just to force results.
 
-### 4.4. Fallback sang kiến thức nền của chat model
+### 4.4. Falling back to the chat model's background knowledge
 
-Một số sản phẩm cho phép mô hình trả lời bằng kiến thức nền khi kho RAG không có tài liệu. Cách này có thể phù hợp với trợ lý tổng quát hoặc câu hỏi giải thích khái niệm phổ thông, nhưng cần phân biệt rõ nguồn thông tin.
+Some products allow the model to answer from background knowledge when the RAG repository has no documents. This can suit general assistants or conceptual questions, provided information sources are clearly distinguished.
 
-Nếu dùng fallback:
+If using fallback:
 
-- Thông báo rằng câu trả lời không được xác minh từ kho tài liệu của ứng dụng.
-- Không tạo citation giả hoặc trích dẫn tài liệu không được truy xuất.
-- Không trình bày kiến thức nền như chính sách nội bộ hay dữ kiện mới nhất.
-- Không dùng fallback cho nghiệp vụ có yêu cầu bắt buộc về bằng chứng.
-- Giữ nguyên các giới hạn về an toàn, quyền riêng tư và nội dung được phép.
+- Explicitly inform the user that the answer is not verified against the application's document repository.
+- Never fabricate citations or reference unretrieved documents.
+- Never present background knowledge as internal policy or up-to-date facts.
+- Never use fallback for workflows with mandatory evidence requirements.
+- Maintain all safety, privacy, and content restrictions.
 
-Ví dụ:
+Example:
 
-> Kho tài liệu hiện tại chưa có nội dung phù hợp. Dưới đây là giải thích khái quát dựa trên kiến thức chung, chưa được xác minh theo chính sách nội bộ của tổ chức.
+> The current document repository does not contain matching content. Below is a general explanation based on general knowledge, not verified against the organization's internal policies.
 
-Cần có lựa chọn sản phẩm rõ ràng cho chế độ này. Không nên để mô hình tự quyết định rằng nó có thể thay thế nguồn nội bộ bằng kiến thức nền.
+This mode must be an explicit product choice. Never let the model decide on its own that it can substitute background knowledge for internal sources.
 
-### 4.5. Chuyển xác minh cho người hoặc hệ thống khác
+### 4.5. Escalating verification to a person or another system
 
-Với chính sách, dữ liệu tài chính, bảo mật hoặc quy trình có ảnh hưởng lớn, có thể chuyển yêu cầu sang người phụ trách hoặc nguồn dữ liệu chính thức. Ứng dụng nên trả trạng thái chờ xác minh và giữ ID yêu cầu để theo dõi.
+For high-impact policies, financial data, security rules, or critical procedures, escalate the request to a responsible person or authoritative data source. The application should return a pending-verification status and keep a request ID for tracking.
 
-Không tự tạo kết luận chỉ để tránh trả lời rỗng. Một phản hồi trung thực về giới hạn thường có giá trị hơn một câu trả lời nghe hợp lý nhưng không có căn cứ.
+Never invent a conclusion just to avoid an empty reply. An honest statement about limitations is usually far more valuable than a plausible-sounding yet ungrounded answer.
 
-## 5. Ma trận quyết định cho từng trạng thái
+## 5. Decision Matrix for Each State
 
-Có thể xây dựng một bảng quyết định chung:
+You can build a unified decision table:
 
-| Trạng thái | Có gọi chat model không? | Phản hồi |
+| State | Call Chat Model? | Response |
 |---|---|---|
-| Có bằng chứng đầy đủ và hợp lệ | Có | Trả lời có trích dẫn |
-| Có bằng chứng một phần | Có điều kiện | Trả lời phần được hỗ trợ và nêu phần còn thiếu, hoặc truy xuất bổ sung |
-| Không có kết quả sau retrieval thành công | Theo chính sách | Từ chối, hỏi làm rõ hoặc fallback được phép |
-| Không có kết quả do filter quyền | Chỉ khi chính sách cho phép phản hồi chung | Không tiết lộ tài liệu ngoài quyền; không bỏ filter |
-| Retrieval service lỗi | Không dùng như no-evidence | Báo lỗi hoặc retry; không tuyên bố kho không có tài liệu |
-| Nguồn mâu thuẫn | Có thể gọi để trình bày mâu thuẫn | Nêu các nguồn và giới hạn, hoặc chuyển xác minh |
-| Truy vấn mơ hồ | Thường chưa | Hỏi làm rõ trước khi kết luận |
+| Sufficient, valid evidence | Yes | Answer with citations |
+| Partial evidence | Conditional | Answer the supported part and note missing parts, or perform additional retrieval |
+| No results after successful retrieval | Per policy | Abstain, ask clarification, or authorized fallback |
+| No results due to permission filter | Only if policy permits generic reply | Do not disclose unauthorized documents; do not drop filters |
+| Retrieval service error | Do not treat as no-evidence | Report error or retry; do not claim repository lacks documents |
+| Conflicting sources | Can call to present conflict | State sources and limitations, or escalate for verification |
+| Ambiguous query | Usually not yet | Ask clarification before concluding |
 
-Một thiết kế rõ ràng có thể biểu diễn bằng trạng thái:
+A clean design can represent these explicitly as states:
 
 ```text
 RETRIEVAL_SUCCESS_WITH_EVIDENCE
@@ -191,36 +191,36 @@ AMBIGUOUS_QUERY
 CONFLICTING_EVIDENCE
 ```
 
-Các trạng thái này là mô hình nghiệp vụ do ứng dụng định nghĩa. Không nhất thiết Spring AI tự trả về enum tương ứng. Lớp orchestration cần phân loại kết quả từ retriever, filter, validator và exception thành trạng thái rõ ràng.
+These states are an application-defined business model. Spring AI does not necessarily return a corresponding enum out of the box. The orchestration layer must classify outcomes from retrievers, filters, validators, and exceptions into explicit states.
 
-## 6. Viết prompt riêng cho trường hợp context rỗng
+## 6. Writing Dedicated Prompts for Empty Context
 
-Khi cho phép context rỗng, prompt phải hướng dẫn mô hình hiểu rằng không có tài liệu được cung cấp. Chỉ để phần context trống mà không có chỉ dẫn có thể khiến mô hình trả lời bằng kiến thức nền nhưng không nói rõ giới hạn.
+When allowing empty context, the prompt must instruct the model to recognize that no documents were provided. Leaving the context section blank without instructions can lead the model to answer from background knowledge without stating limitations.
 
-Một hướng dẫn có thể dùng:
+An instruction template you can use:
 
 ```text
-Không có tài liệu nào được truy xuất cho câu hỏi này.
+No documents were retrieved for this question.
 
-Hãy tuân thủ các quy tắc sau:
-- Không nói rằng kho tài liệu xác nhận một thông tin khi không có bằng chứng.
-- Không tạo citation, tên tài liệu, số trang hoặc đường dẫn.
-- Nếu ứng dụng yêu cầu câu trả lời chỉ dựa trên tài liệu,
-  hãy nói rõ chưa có đủ bằng chứng để trả lời.
-- Nếu chế độ kiến thức chung được bật, phải ghi rõ câu trả lời
-  là giải thích tổng quát và chưa được xác minh từ kho nội bộ.
-- Nếu câu hỏi thiếu đối tượng hoặc phạm vi, hãy hỏi làm rõ.
+Follow these rules:
+- Do not claim the document repository confirms any fact when there is no evidence.
+- Do not fabricate citations, document titles, page numbers, or links.
+- If the application requires answers grounded strictly in documents,
+  clearly state there is not enough evidence to answer.
+- If general knowledge mode is enabled, explicitly state that the answer
+  is a general explanation and has not been verified from internal sources.
+- If the question lacks a target entity or scope, ask for clarification.
 ```
 
-Với câu hỏi cần bằng chứng, prompt nên yêu cầu abstention (từ chối kết luận) thay vì đoán. Với chế độ general knowledge, cần dùng một nhãn đầu ra riêng để ứng dụng có thể hiển thị nguồn trả lời chính xác.
+For evidence-required questions, the prompt should enforce abstention rather than guessing. For general-knowledge mode, use a distinct output label so the application can display the answer source accurately.
 
-Nếu phiên bản Spring AI hỗ trợ cấu hình empty-context prompt template trên `ContextualQueryAugmenter`, có thể dùng template đó để chỉ dẫn riêng khi không có tài liệu. Cần kiểm tra builder API và template mặc định trong đúng phiên bản dự án; không giả định template dành cho context rỗng giống prompt khi có tài liệu.
+If your Spring AI version supports configuring an empty-context prompt template on `ContextualQueryAugmenter`, use that template to give dedicated instructions when no documents exist. Verify the builder API and default template in your exact project version; do not assume the empty-context template matches the prompt used when documents are present.
 
-Prompt là lớp hướng dẫn mô hình, không phải biện pháp kiểm soát duy nhất. Ứng dụng vẫn cần kiểm tra trạng thái retrieval và quyết định có gọi model hay không.
+Prompts are a guidance layer for the model, not the sole control mechanism. The application must still inspect retrieval status and decide whether to invoke the model at all.
 
-## 7. Ví dụ cấu hình Spring AI với allowEmptyContext
+## 7. Spring AI Configuration Example with allowEmptyContext
 
-Một pipeline Retrieval Augmentation có thể dùng `ContextualQueryAugmenter` để cho phép luồng xử lý tiếp tục khi retriever không trả về tài liệu:
+A Retrieval Augmentation pipeline can use `ContextualQueryAugmenter` to allow processing to continue when the retriever returns no documents:
 
 ```java
 QueryAugmenter queryAugmenter =
@@ -239,15 +239,15 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Cấu hình này cho phép query augmenter xử lý trường hợp không có context. Nó chưa thể hiện đầy đủ chính sách của sản phẩm. Prompt hoặc orchestration cần xác định mô hình được phép trả lời theo kiến thức nền hay phải từ chối.
+This configuration allows the query augmenter to handle the no-context case. It does not yet express the full product policy. Prompting or orchestration must define whether the model may answer from background knowledge or must abstain.
 
-Nếu ứng dụng yêu cầu chỉ trả lời từ kho tài liệu, có thể giữ `allowEmptyContext(false)` và bắt ngoại lệ no-context ở lớp service để trả thông báo có kiểm soát. Cách xử lý ngoại lệ cần phân biệt lỗi không có tài liệu với lỗi kỹ thuật; không bắt mọi `RuntimeException` rồi đổi thành câu “không tìm thấy bằng chứng”.
+If the application requires answering strictly from the document repository, keep `allowEmptyContext(false)` and catch the no-context exception at the service layer to return a controlled message. Exception handling must distinguish missing-document errors from technical failures; never catch every `RuntimeException` and turn it into "no evidence found."
 
-Tên lớp, package, builder và hành vi cụ thể phụ thuộc phiên bản Spring AI. Hãy kiểm tra tài liệu API tương ứng trước khi dùng trong dự án.
+Exact class names, packages, builders, and behaviors depend on the Spring AI version. Check the corresponding API docs before using them in your project.
 
-## 8. Tách kết quả retrieval khỏi quyết định generation
+## 8. Separating Retrieval Outcome from Generation Decisions
 
-Một thiết kế rõ ràng không để chat model tự suy ra toàn bộ trạng thái retrieval từ một chuỗi context. Ứng dụng có thể biểu diễn kết quả truy xuất thành kiểu dữ liệu riêng:
+A clean design never forces the chat model to infer the entire retrieval state from a context string. The application can model retrieval results as an explicit type:
 
 ```java
 public enum RetrievalStatus {
@@ -265,9 +265,9 @@ public record RetrievalOutcome(
 }
 ```
 
-Các kiểu trên là ví dụ do ứng dụng định nghĩa. Retriever hoặc orchestration layer cần tạo trạng thái phù hợp sau khi truy vấn, áp dụng filter và kiểm tra bằng chứng.
+These types are application-defined examples. The retriever or orchestration layer produces the appropriate status after querying, applying filters, and validating evidence.
 
-Sau đó, service quyết định chính sách:
+Then the service enforces policy:
 
 ```java
 public RagResponse answer(
@@ -297,147 +297,147 @@ public RagResponse answer(
 }
 ```
 
-Các phương thức xử lý là logic nghiệp vụ minh họa. Điểm quan trọng là trạng thái EMPTY chỉ xuất hiện sau khi retrieval chạy thành công và không có kết quả phù hợp; FAILED phải giữ riêng để hệ thống không đưa ra kết luận sai về dữ liệu.
+The handler methods illustrate business logic. The key point is that `EMPTY` appears only after retrieval succeeds with no matching results; `FAILED` stays separate so the system does not draw false conclusions about data availability.
 
-Với trạng thái `FOUND`, ứng dụng vẫn cần kiểm tra evidence coverage. Một danh sách có tài liệu không đồng nghĩa với đủ bằng chứng cho mọi phần của câu hỏi.
+Even for `FOUND`, the application still needs to check evidence coverage. A non-empty document list does not guarantee sufficient evidence for every part of the question.
 
-## 9. Bằng chứng một phần và câu trả lời có giới hạn
+## 9. Partial Evidence and Scoped Answers
 
-Không phải lúc nào cũng cần từ chối toàn bộ câu hỏi khi thiếu một phần bằng chứng. Nếu chính sách cho phép, có thể trả lời phần được hỗ trợ và nêu rõ phần chưa xác định.
+You do not always need to refuse the entire question when part of the evidence is missing. When policy allows, answer the supported portion and clearly state what remains undetermined.
 
-Ví dụ câu hỏi có ba khía cạnh:
+Suppose a question has three facets:
 
-1. Thời hạn lưu nhật ký production.
-2. Ngoại lệ với mã giao dịch.
-3. Cách xử lý sau khi hết thời hạn.
+1. Production log retention period.
+2. Exception for transaction codes.
+3. Post-expiration disposal procedure.
 
-Retrieval chỉ tìm được bằng chứng cho khía cạnh 1 và 2. Câu trả lời có thể trình bày hai nội dung đó kèm nguồn, sau đó nói rõ kho hiện tại chưa có tài liệu xác nhận bước xử lý sau thời hạn.
+Retrieval finds evidence only for facets 1 and 2. The answer can present those two points with citations, then clearly note that the current repository has no documents confirming the post-expiration disposal step.
 
-Cần tránh:
+Avoid:
 
-- Điền phần thiếu bằng suy luận như thể đó là quy định.
-- Dùng nguồn không liên quan để tạo cảm giác câu trả lời đầy đủ.
-- Dẫn citation chung cho cả đoạn nếu nguồn chỉ hỗ trợ một mệnh đề.
-- Bỏ qua ngoại lệ vì nó không nằm trong chunk có score cao nhất.
+- Filling missing parts with speculation as if they were official rules.
+- Using unrelated sources to create an illusion of completeness.
+- Attaching a broad citation to an entire paragraph when the source only supports one clause.
+- Omitting an exception just because it was not in the highest-scoring chunk.
 
-Có thể xây dựng ma trận coverage theo các facet của câu hỏi. Chỉ generation khi các facet được hỗ trợ đạt tiêu chí đã định; hoặc cho phép trả lời một phần với nhãn rõ ràng. Với miền rủi ro cao, chính sách có thể yêu cầu tất cả facet quan trọng đều có bằng chứng.
+You can build a coverage matrix across question facets. Proceed to generation only when supported facets meet defined criteria; or permit partial answers with clear labeling. For high-risk domains, policy may require evidence for all critical facets.
 
-## 10. Không để no-evidence trở thành lỗ hổng bảo mật
+## 10. Preventing No-Evidence From Becoming a Security Leak
 
-Một request có thể nhận danh sách rỗng vì người dùng không có quyền truy cập tài liệu. Đây không phải tín hiệu để ứng dụng bỏ filter hoặc thử truy xuất toàn kho.
+A request may receive an empty list because the user lacks permission to access the documents. That is never a signal to drop filters or search the entire repository.
 
-Ví dụ, người dùng thuộc tenant A hỏi về tài liệu của tenant B. Bộ lọc tenant đúng sẽ không trả tài liệu của B. Hệ thống có thể trả “Không tìm thấy tài liệu phù hợp trong phạm vi bạn được phép truy cập” mà không tiết lộ tài liệu có tồn tại ở tenant khác hay không.
+For example, a user in tenant A asks about tenant B's documents. Proper tenant filtering returns none of B's documents. The system can reply "No matching documents were found within your authorized access scope" without disclosing whether documents exist in another tenant.
 
-Các nguyên tắc:
+Principles:
 
-- Tenant và quyền truy cập được xác định ở server từ danh tính đã xác thực.
-- Không bỏ filter khi danh sách kết quả rỗng.
-- Không giảm threshold để vượt qua ranh giới quyền.
-- Không dùng chat model để quyết định người dùng có quyền đọc tài liệu hay không.
-- Không tiết lộ tên, số lượng hoặc nội dung tài liệu ngoài quyền.
-- Log trạng thái và lý do theo cách không làm lộ thông tin nhạy cảm.
+- Tenant and access rights are determined server-side from authenticated identity.
+- Never drop filters when the result list is empty.
+- Never lower thresholds to cross permission boundaries.
+- Never use the chat model to decide whether a user is allowed to read a document.
+- Never disclose titles, counts, or contents of unauthorized documents.
+- Log status and reason without leaking sensitive information.
 
-`allowEmptyContext(true)` chỉ cho phép xử lý prompt không có tài liệu. Nó không thay đổi authorization scope và không phải cơ chế fallback bảo mật.
+`allowEmptyContext(true)` only permits processing prompts without documents. It does not alter authorization scope and is not a security fallback mechanism.
 
-## 11. Đánh giá chính sách no-evidence
+## 11. Evaluating No-Evidence Policies
 
-Một chính sách tốt cần được kiểm tra trên cả câu hỏi có thể trả lời và câu hỏi không có bằng chứng.
+A solid policy must be tested on both answerable questions and questions lacking evidence.
 
-### 11.1. Tập đánh giá
+### 11.1. Evaluation dataset
 
-Chuẩn bị các nhóm câu hỏi:
+Prepare question groups:
 
-- Có tài liệu hỗ trợ trực tiếp.
-- Có tài liệu liên quan nhưng thiếu một điều kiện.
-- Không có tài liệu phù hợp.
-- Có tài liệu nhưng người dùng không có quyền.
-- Câu hỏi mơ hồ cần làm rõ.
-- Tài liệu cũ hoặc mâu thuẫn.
-- Retrieval backend lỗi hoặc timeout.
-- Câu hỏi phổ thông có thể được phép fallback kiến thức nền.
+- Directly supported by documents.
+- Related documents exist, but one condition is missing.
+- No matching documents exist.
+- Documents exist, but the user lacks permission.
+- Ambiguous questions needing clarification.
+- Outdated or conflicting documents.
+- Retrieval backend failure or timeout.
+- General questions where background knowledge fallback may be allowed.
 
-Mỗi mẫu cần nhãn trạng thái kỳ vọng, hành động đúng và nội dung nào được phép đưa vào câu trả lời.
+Each sample needs expected status labels, expected action, and what content is permitted in the answer.
 
-### 11.2. Chỉ số nên theo dõi
+### 11.2. Metrics to track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Empty retrieval rate | Tỷ lệ retrieval thành công nhưng không trả tài liệu |
-| Insufficient evidence rate | Tỷ lệ có tài liệu nhưng chưa đủ bằng chứng |
-| Retrieval failure rate | Tỷ lệ lỗi kỹ thuật của retrieval |
-| Correct abstention rate | Tỷ lệ từ chối đúng khi thiếu bằng chứng |
-| False abstention rate | Tỷ lệ từ chối dù có đủ bằng chứng |
-| Unsupported answer rate | Tỷ lệ câu trả lời khẳng định điều không được nguồn hỗ trợ |
-| Partial answer correctness | Độ đúng của phần câu trả lời có bằng chứng |
-| Citation accuracy | Tỷ lệ citation trỏ đúng và hỗ trợ nhận định |
-| Fallback usage rate | Tỷ lệ request dùng kiến thức nền hoặc nguồn thay thế |
-| Latency and cost | Chi phí và độ trễ khi truy xuất bổ sung hoặc fallback |
+| Empty retrieval rate | Share of successful retrievals returning no documents |
+| Insufficient evidence rate | Share of requests with documents that lack full coverage |
+| Retrieval failure rate | Share of technical retrieval failures |
+| Correct abstention rate | Share of proper refusals when evidence is missing |
+| False abstention rate | Share of refusals despite sufficient evidence |
+| Unsupported answer rate | Share of answers asserting claims unsupported by sources |
+| Partial answer correctness | Accuracy of the evidence-backed part of partial answers |
+| Citation accuracy | Share of citations pointing to sources that truly support the claim |
+| Fallback usage rate | Share of requests using background knowledge or alternative sources |
+| Latency and cost | Cost and latency of additional retrieval or fallback |
 
-Một hệ thống từ chối mọi câu hỏi có thể có unsupported answer rate thấp nhưng false abstention rất cao. Ngược lại, hệ thống luôn cố trả lời có thể giảm từ chối nhưng tăng câu trả lời không có căn cứ. Cần đánh giá cân bằng theo mức rủi ro của use case.
+A system that refuses every question achieves a low unsupported answer rate but suffers a very high false abstention rate. Conversely, a system that always tries to answer reduces refusals while driving up ungrounded answers. Balance must be evaluated according to the use case's risk profile.
 
-### 11.3. So sánh allowEmptyContext bật và tắt
+### 11.3. Comparing allowEmptyContext enabled vs. disabled
 
-Có thể thử hai cấu hình trên cùng tập benchmark:
+You can evaluate both configurations on the same benchmark set:
 
-- **Tắt:** context rỗng làm luồng augmenter dừng theo hành vi mặc định; ứng dụng bắt và ánh xạ trạng thái phù hợp.
-- **Bật:** augmenter cho phép tạo prompt trong trường hợp rỗng; prompt và policy quyết định mô hình có từ chối hay dùng fallback.
+- **Disabled:** empty context stops the augmenter flow per default behavior; the application catches and maps the appropriate state.
+- **Enabled:** the augmenter allows building a prompt in the empty case; prompt and policy decide whether the model abstains or falls back.
 
-Giữ nguyên retriever, corpus, filter và câu hỏi. Đo tỷ lệ câu trả lời không có bằng chứng, tỷ lệ từ chối đúng, false abstention, latency và chi phí. Nếu bật tùy chọn làm tăng câu trả lời đoán nhưng không cải thiện task success, cần điều chỉnh prompt hoặc chuyển quyết định no-evidence về tầng orchestration.
+Keep the retriever, corpus, filters, and questions constant. Measure unsupported answer rate, correct abstention rate, false abstention rate, latency, and cost. If enabling the option increases guessing without improving task success, adjust the prompt or move the no-evidence decision into the orchestration layer.
 
-## 12. Quan sát và xử lý trong vận hành
+## 12. Observability and Operations
 
-Mỗi request nên có correlation ID để theo dõi:
+Every request should carry a correlation ID to track:
 
-- Trạng thái retrieval: found, empty, insufficient, no-authorized-evidence hoặc failed.
-- Số chunk trước và sau filter.
-- Số chunk bị loại bởi threshold, metadata filter và evidence validation.
-- Lý do context rỗng hoặc chưa đủ.
-- Có bật `allowEmptyContext` hay không.
-- Chế độ phản hồi: grounded, partial, abstain, clarification hoặc fallback.
-- Phiên bản retriever, embedding model, prompt và chat model.
-- Số token, độ trễ và chi phí của từng lần thử.
+- Retrieval status: `found`, `empty`, `insufficient`, `no-authorized-evidence`, or `failed`.
+- Chunk counts before and after filtering.
+- Chunks dropped by threshold, metadata filters, and evidence validation.
+- Reason for empty or insufficient context.
+- Whether `allowEmptyContext` is enabled.
+- Response mode: `grounded`, `partial`, `abstain`, `clarification`, or `fallback`.
+- Versions of retriever, embedding model, prompt, and chat model.
+- Tokens, latency, and cost per attempt.
 
-Không ghi toàn bộ câu hỏi, tài liệu hoặc dữ liệu cá nhân vào log nếu không cần thiết. Dùng ID, trạng thái và metadata tối thiểu; giới hạn quyền truy cập và thời gian lưu theo chính sách dữ liệu.
+Do not log full questions, documents, or personal data unless necessary. Use IDs, statuses, and minimal metadata; restrict access and retention per data policy.
 
-Khi empty retrieval rate tăng đột ngột, kiểm tra:
+When the empty retrieval rate spikes suddenly, check:
 
-1. Vector store có hoạt động và index có sẵn sàng không?
-2. Pipeline ingestion có bị trễ hoặc thất bại không?
-3. Metadata và filter có thay đổi không?
-4. Embedding model hoặc normalization profile có không tương thích với chỉ mục không?
-5. Threshold hoặc top-k có vừa được thay đổi không?
-6. Truy vấn có bị rewriting làm lệch ý định không?
+1. Is the vector store healthy and is the index ready?
+2. Is the ingestion pipeline delayed or failing?
+3. Did metadata or filters change?
+4. Is the embedding model or normalization profile incompatible with the index?
+5. Were thresholds or top-k recently changed?
+6. Did query rewriting alter the user's intent?
 
-Không điều chỉnh threshold trước khi biết nguyên nhân. Một filter sai hoặc index thiếu dữ liệu không được sửa bằng cách nới ngưỡng similarity.
+Do not tune thresholds before knowing the root cause. A broken filter or missing index data cannot be fixed by relaxing similarity thresholds.
 
-## 13. Quy trình triển khai
+## 13. Implementation Workflow
 
-Có thể triển khai chính sách context rỗng theo trình tự:
+You can roll out an empty-context policy in this order:
 
-1. Xác định sản phẩm có cho phép trả lời bằng kiến thức nền hay chỉ bằng kho tài liệu.
-2. Phân biệt empty retrieval, insufficient evidence, no authorized evidence và retrieval failure.
-3. Chọn hành vi mặc định: dừng generation, abstain, clarification, partial answer hoặc fallback.
-4. Cấu hình `ContextualQueryAugmenter.allowEmptyContext` phù hợp với hành vi đó.
-5. Nếu bật, cung cấp chỉ dẫn rõ ràng cho prompt khi context rỗng.
-6. Thực hiện evidence coverage check cho trường hợp context có tài liệu nhưng chưa đủ.
-7. Giữ filter quyền truy cập trong mọi nhánh, kể cả truy xuất bổ sung.
-8. Kiểm thử câu hỏi có đáp án, không có đáp án, thiếu bằng chứng, sai quyền và lỗi kỹ thuật.
-9. Theo dõi unsupported answer, correct abstention, false abstention, latency và chi phí.
-10. Đánh giá lại khi thay model, prompt, corpus hoặc retrieval configuration.
+1. Decide whether the product permits answering from background knowledge or only from the document repository.
+2. Distinguish empty retrieval, insufficient evidence, no authorized evidence, and retrieval failure.
+3. Choose the default behavior: halt generation, abstain, clarify, partial answer, or fallback.
+4. Configure `ContextualQueryAugmenter.allowEmptyContext` to match that behavior.
+5. If enabled, provide explicit prompt instructions for the empty-context branch.
+6. Implement evidence coverage checks for cases where documents exist but are insufficient.
+7. Maintain access control filters across every branch, including additional retrieval.
+8. Test answerable questions, unanswerable questions, partial evidence, unauthorized requests, and technical errors.
+9. Monitor unsupported answers, correct abstentions, false abstentions, latency, and cost.
+10. Re-evaluate whenever changing models, prompts, corpus, or retrieval configuration.
 
-## 14. Checklist trước khi bật allowEmptyContext
+## 14. Checklist Before Enabling allowEmptyContext
 
-- [ ] Đã xác định chính sách khi không có tài liệu phù hợp.
-- [ ] Đã phân biệt no-evidence với lỗi kỹ thuật của retriever.
-- [ ] Đã phân biệt context rỗng với context có nhưng không đủ bằng chứng.
-- [ ] Đã quyết định có cho phép fallback sang kiến thức nền hay không.
-- [ ] Prompt dành cho context rỗng nêu rõ giới hạn và quy tắc citation.
-- [ ] Ứng dụng không tạo citation khi không có nguồn.
-- [ ] Filter tenant và quyền vẫn được áp dụng khi context rỗng.
-- [ ] Không tự động bỏ filter hoặc hạ threshold để ép có kết quả.
-- [ ] Có kiểm thử abstention, partial answer và clarification.
-- [ ] Có đo unsupported answer rate và false abstention rate.
-- [ ] Có log trạng thái retrieval và lý do context rỗng.
-- [ ] Đã xác minh API theo phiên bản Spring AI của dự án.
+- [ ] Defined the policy when no matching documents exist.
+- [ ] Distinguished no-evidence from technical retriever failures.
+- [ ] Distinguished empty context from non-empty yet insufficient context.
+- [ ] Decided whether fallback to background knowledge is allowed.
+- [ ] Empty-context prompt explicitly states limitations and citation rules.
+- [ ] Application never fabricates citations when there are no sources.
+- [ ] Tenant and permission filters remain enforced when context is empty.
+- [ ] Never automatically drops filters or lowers thresholds to force results.
+- [ ] Tested abstention, partial answers, and clarification flows.
+- [ ] Measured unsupported answer rate and false abstention rate.
+- [ ] Logged retrieval status and empty-context reasons.
+- [ ] Verified APIs against the project's Spring AI version.
 
-`allowEmptyContext` hữu ích khi ứng dụng muốn chủ động xử lý câu hỏi ngay cả khi retriever không tìm được tài liệu. Nhưng chất lượng phụ thuộc vào chính sách đi kèm: mô hình phải biết giới hạn của context, ứng dụng phải phân biệt thiếu bằng chứng với lỗi kỹ thuật và quyền truy cập vẫn phải được kiểm soát ở phía server. Khi các trạng thái và hành động được định nghĩa rõ, RAG có thể từ chối đúng lúc, trả lời một phần có căn cứ hoặc dùng fallback được công bố minh bạch thay vì tạo ra câu trả lời không được nguồn hỗ trợ.
+`allowEmptyContext` is useful when an application wants to handle questions proactively even when the retriever finds no documents. However, quality depends on the accompanying policy: the model must know context limits, the application must separate missing evidence from technical failures, and access controls must remain enforced on the server side. When states and actions are clearly defined, RAG can abstain at the right moment, deliver grounded partial answers, or use transparently disclosed fallbacks instead of producing unsupported claims.

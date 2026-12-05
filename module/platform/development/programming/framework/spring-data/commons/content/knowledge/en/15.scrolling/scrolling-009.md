@@ -1,39 +1,39 @@
-# Limit động hoặc giới hạn First/Top trong phạm vi hỗ trợ
+# Dynamic Limit or First/Top Limits Within Supported Scope
 
-Trong chương **Scrolling** của module **SPRING_DATA_COMMONS**, giới hạn kết quả giúp chia việc đọc một tập dữ liệu lớn thành những lượt có kích thước kiểm soát được. Bài này nối ba abstraction: repository query xác định dữ liệu cần đọc, `ScrollPosition` xác định nơi tiếp tục và `Window<T>` chứa kết quả của một lượt.
+In the **Scrolling** chapter of the **SPRING_DATA_COMMONS** module, result limits help break reading a large dataset into passes of controllable size. This lesson connects three abstractions: the repository query specifying what data to read, `ScrollPosition` specifying where to continue, and `Window<T>` holding the results of a single pass.
 
-Mục tiêu thực hành là chọn được giới hạn cố định bằng `First`/`Top`, truyền giới hạn động bằng `Limit`, đồng thời phân biệt kích thước mỗi cửa sổ với hạn mức xử lý của cả tác vụ. Việc thực thi truy vấn thuộc module Spring Data dành cho kho dữ liệu cụ thể; khai báo được một kiểu trong Java chưa chứng minh store hỗ trợ tổ hợp truy vấn đó.
+The practical goal is to pick a fixed limit with `First`/`Top`, pass a dynamic limit with `Limit`, and distinguish per-window size from the processing cap of the overall task. Query execution belongs to the Spring Data module for the specific data store; being able to declare a type in Java does not prove the store supports that query combination.
 
-## 1. Xác định giới hạn đang áp dụng ở đâu
+## 1. Identify where the limit applies
 
-Giả sử có 135 đơn hàng đã thanh toán, được xếp theo thời điểm tạo và mã định danh. Một tác vụ xuất dữ liệu muốn đọc từng đợt 50 đơn, nhưng lần chạy này chỉ được xử lý tối đa 120 đơn.
+Suppose there are 135 paid orders, ordered by creation timestamp and identifier. An export task wants to read in batches of 50 orders, yet this run may process at most 120 orders.
 
-Có hai con số độc lập:
+There are two independent numbers:
 
-| Khái niệm | Giá trị trong ví dụ | Nơi quyết định |
+| Concept | Value in example | Where decided |
 | --- | --- | --- |
-| Kích thước mong muốn của một cửa sổ | 50 đơn | `First50`, `Top50` hoặc `Limit.of(50)` |
-| Hạn mức của cả lần chạy | 120 đơn | Logic điều phối trong service |
-| Số phần tử thực tế nhận được | Không vượt giới hạn của lượt đọc | Kết quả truy vấn |
-| Vị trí để đọc tiếp | Sau phần tử đã đọc cuối cùng | Metadata của `Window` |
+| Desired size of one window | 50 orders | `First50`, `Top50`, or `Limit.of(50)` |
+| Cap for the entire run | 120 orders | Orchestration logic in the service |
+| Actual number of elements received | Does not exceed the read pass limit | Query result |
+| Position to continue reading | After the last read element | `Window` metadata |
 
-Với một scroll query được hỗ trợ, giới hạn cố định trong tên phương thức được áp dụng lại khi lấy cửa sổ tiếp theo. Gọi liên tiếp một phương thức `findFirst50By…` với các vị trí tiếp tục có thể duyệt quá 50 phần tử của toàn bộ tập kết quả. Cơ chế này được trình bày trong [tài liệu Scrolling của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
+With a supported scroll query, the fixed limit in the method name is reapplied when fetching the next window. Calling a `findFirst50By…` method repeatedly with continuation positions can traverse past 50 elements across the overall result set. This mechanism is presented in [Spring Data Commons Scrolling documentation](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
 
-Trong tình huống trên, kế hoạch hợp lý là yêu cầu lần lượt 50, 50 và 20 đơn. Sau lượt thứ ba, tác vụ dừng vì đã đạt 120, dù kho dữ liệu vẫn còn đơn phù hợp.
+In the scenario above, a sensible plan is to request 50, 50, and 20 orders in sequence. After the third pass, the task stops because 120 has been reached, even though matching orders remain in the data store.
 
-## 2. Giới hạn cố định bằng First và Top
+## 2. Fixed limits with First and Top
 
-`First` và `Top` là các từ khóa giới hạn trong phần chủ ngữ của derived query, trước `By`. Một số theo sau từ khóa biểu diễn giới hạn cố định. Danh sách từ khóa là abstraction chung; từng store có phạm vi hỗ trợ riêng. Xem [Repository query keywords](https://docs.spring.io/spring-data/commons/reference/repositories/query-keywords-reference.html).
+`First` and `Top` are limiting keywords in the subject part of a derived query, before `By`. A number following the keyword expresses a fixed limit. The keyword list is a shared abstraction; each store has its own supported scope. See [Repository query keywords](https://docs.spring.io/spring-data/commons/reference/repositories/query-keywords-reference.html).
 
-Giả sử `PurchaseOrder` đã được ánh xạ trong ứng dụng và có các property:
+Assume `PurchaseOrder` is mapped in the application and has the properties:
 
-| Property | Kiểu Java | Ý nghĩa |
+| Property | Java type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Mã đơn duy nhất |
-| `status` | `String` | Trạng thái, chẳng hạn `PAID` |
-| `createdAt` | `Instant` | Thời điểm tạo, có giá trị với mọi đơn trong ví dụ |
+| `id` | `Long` | Unique order id |
+| `status` | `String` | Status, such as `PAID` |
+| `createdAt` | `Instant` | Creation timestamp, non-null for all orders in the example |
 
-Repository cố định kích thước cửa sổ có thể được khai báo như sau khi module store hỗ trợ scroll query:
+A repository with a fixed window size can be declared as follows when the store module supports scroll queries:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -49,23 +49,23 @@ public interface FixedPurchaseOrderRepository
 }
 ```
 
-Đọc tên phương thức theo từng phần:
+Reading the method name part by part:
 
-- `findFirst50`: yêu cầu tối đa 50 phần tử của lượt đọc.
-- `ByStatus`: lọc theo trạng thái được truyền vào.
-- `OrderByCreatedAtAscIdAsc`: sắp xếp thời điểm tạo tăng dần, rồi đến mã đơn tăng dần.
-- `ScrollPosition`: cung cấp mốc bắt đầu hoặc mốc tiếp tục.
-- `Window<PurchaseOrder>`: trả nội dung cùng thông tin điều hướng.
+- `findFirst50`: requests at most 50 elements for the read pass.
+- `ByStatus`: filters by the passed status.
+- `OrderByCreatedAtAscIdAsc`: sorts by creation timestamp ascending, then order id ascending.
+- `ScrollPosition`: provides the starting marker or continuation marker.
+- `Window<PurchaseOrder>`: returns content together with navigation metadata.
 
-Có thể thay `First50` bằng `Top50` cho cùng ý định giới hạn. Nếu bỏ con số, `First` hoặc `Top` mặc định giới hạn một kết quả; đây không phải cách khai báo một cửa sổ có kích thước tùy ý. Quy tắc về số mặc định được mô tả trong [Limiting Query Results](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.limit-query-result).
+`First50` can be replaced with `Top50` for the same limiting intent. If the number is omitted, `First` or `Top` defaults to limiting to one result; that is not how to declare a window of arbitrary size. Rules about default counts are described in [Limiting Query Results](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.limit-query-result).
 
-Giới hạn cố định phù hợp với một công việc có cấu hình ổn định, chẳng hạn mỗi lượt luôn đọc tối đa 50 đơn. Nếu mỗi yêu cầu cần một kích thước khác nhau, tạo nhiều phương thức chỉ khác `First20`, `First50`, `First100` sẽ làm repository khó mở rộng.
+Fixed limits fit a job with a stable configuration, such as always reading at most 50 orders per pass. If each request needs a different size, creating many methods differing only by `First20`, `First50`, `First100` makes the repository hard to scale.
 
-## 3. Giới hạn động bằng Limit
+## 3. Dynamic limits with Limit
 
-`org.springframework.data.domain.Limit` có từ Spring Data Commons 3.2. `Limit.of(n)` biểu diễn một giới hạn cụ thể; `Limit.unlimited()` biểu diễn không đặt giới hạn bằng abstraction này. Không dùng `null` để diễn đạt trạng thái không giới hạn. Xem [API Limit](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Limit.html).
+`org.springframework.data.domain.Limit` has been available since Spring Data Commons 3.2. `Limit.of(n)` expresses a specific limit; `Limit.unlimited()` expresses imposing no limit through this abstraction. Do not use `null` to express an unlimited state. See [Limit API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Limit.html).
 
-Khai báo tương đương về mục tiêu đọc theo cửa sổ, nhưng nhận kích thước lúc gọi:
+Declaration equivalent in windowed-reading goal, yet taking the size at call time:
 
 ```java
 import org.springframework.data.domain.Limit;
@@ -83,7 +83,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Ví dụ lấy lượt đầu:
+Example fetching the first pass:
 
 ```java
 Window<PurchaseOrder> firstWindow =
@@ -93,33 +93,33 @@ Window<PurchaseOrder> firstWindow =
                 Limit.of(50));
 ```
 
-`Limit` là tham số điều khiển truy vấn, không phải một điều kiện so sánh với property tên `limit`. Không thêm `AndLimit` vào tên phương thức để biểu diễn kích thước cửa sổ.
+`Limit` is a query-control parameter, not a comparison condition against a property named `limit`. Do not add `AndLimit` to the method name to express window size.
 
-Trong bài này, ứng dụng chọn quy ước `1 <= batchSize <= 500`. Đây là chính sách của service. Bản thân abstraction `Limit` không đặt một quy tắc dấu chung cho mọi ngữ cảnh; không nên dựa vào nó để xác thực kích thước cửa sổ cho ứng dụng. Với scrolling dữ liệu lớn, chủ động chọn một giới hạn hữu hạn thay vì truyền `Limit.unlimited()`.
+In this lesson, the application chooses the convention `1 <= batchSize <= 500`. That is a service policy. The `Limit` abstraction itself does not impose one universal sign rule for every context; do not rely on it alone to validate window size for the application. When scrolling large datasets, intentionally pick a finite limit instead of passing `Limit.unlimited()`.
 
-## 4. Những tổ hợp cần khai báo rõ
+## 4. Combinations that must be declared explicitly
 
-Chỉ chọn một nguồn xác định giới hạn của một query method. Theo quy tắc query methods của Commons, không ghép `First`/`Top` với tham số `Limit`; cũng không ghép `Pageable` với `Limit`, vì `Pageable` đã mang kích thước trang. Tương tự, `Pageable` đã mang `Sort`. Xem [các tham số đặc biệt và tổ hợp không hợp lệ](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
+Pick only one source specifying the limit of a query method. Under Commons query method rules, do not combine `First`/`Top` with a `Limit` parameter; nor combine `Pageable` with `Limit`, because `Pageable` already carries page size. Similarly, `Pageable` already carries `Sort`. See [special parameters and invalid combinations](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 
 ```java
-// Các chữ ký sau minh họa những tổ hợp không hợp lệ.
+// The following signatures illustrate invalid combinations.
 
-// Sai: hai cách khai báo giới hạn trong cùng query method.
+// Invalid: two ways of declaring a limit in the same query method.
 Window<PurchaseOrder> findFirst50ByStatus(
         String status, ScrollPosition position, Limit limit);
 
-// Sai: Pageable đã có kích thước trang.
+// Invalid: Pageable already has a page size.
 List<PurchaseOrder> findByStatus(
         String status, Pageable pageable, Limit limit);
 
-// Sai: Pageable đã chứa thông tin sắp xếp.
+// Invalid: Pageable already contains sorting information.
 List<PurchaseOrder> findByStatus(
         String status, Pageable pageable, Sort sort);
 ```
 
-Các chữ ký trên là ví dụ cần tránh, không phải phần bổ sung vào repository thực hành.
+The signatures above are examples to avoid, not additions to the practice repository.
 
-Nếu cần cả kích thước lẫn thứ tự động cho một scroll query, một dạng khai báo có thể dùng trong phạm vi store hỗ trợ là:
+If both dynamic size and dynamic ordering are needed for a scroll query, a declaration form usable within supported store scope is:
 
 ```java
 Window<PurchaseOrder> findByStatus(
@@ -129,30 +129,30 @@ Window<PurchaseOrder> findByStatus(
         Limit limit);
 ```
 
-Ở dạng này, ứng dụng cần cố định giá trị `Sort` trong suốt lượt duyệt. Chẳng hạn, chọn `createdAt ASC, id ASC` khi bắt đầu rồi sử dụng cùng thứ tự đó cho các lần gọi tiếp theo. Mã hoàn chỉnh bên dưới dùng `OrderBy` trong tên phương thức để giữ ví dụ gọn và tránh thay đổi thứ tự giữa chừng.
+In this form, the application must keep the `Sort` value fixed throughout the traversal pass. For instance, choose `createdAt ASC, id ASC` at the start and use that same ordering for subsequent calls. The complete code below uses `OrderBy` in the method name to keep the example compact and prevent changing order mid-pass.
 
-Đừng suy ra một quy tắc chung rằng mọi loại giới hạn đều tự động được lấy giá trị nhỏ nhất. Quy tắc kết hợp `Top` với `Pageable` thuộc ngữ cảnh phân trang; không làm cho tổ hợp `Top` với `Limit` trở thành hợp lệ.
+Do not infer a general rule that every kind of limit automatically takes the minimum value. The rule combining `Top` with `Pageable` belongs to the pagination context; it does not make combining `Top` with `Limit` valid.
 
-## 5. Đọc và sử dụng metadata của Window
+## 5. Reading and using Window metadata
 
-`Window<T>` cho biết số phần tử, trạng thái rỗng, khả năng có cửa sổ tiếp theo và vị trí của một phần tử trong cửa sổ. `positionAt(index)` nhận chỉ số nằm trong cửa sổ hiện tại; không truyền số thứ tự trang hay chỉ số của toàn bộ tác vụ. Xem [API Window](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Window.html).
+`Window<T>` reports element count, empty state, whether a next window may exist, and the position of an element within the window. `positionAt(index)` takes an index within the current window; do not pass a page number or an index across the entire task. See [Window API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Window.html).
 
-| Thao tác | Cách dùng trong vòng lặp |
+| Operation | Usage in loop |
 | --- | --- |
-| `window.isEmpty()` | Dừng trước khi tính chỉ số phần tử cuối |
-| `window.size()` | Đếm số phần tử thực nhận |
-| `window.hasNext()` | Xác định có nên yêu cầu cửa sổ tiếp theo |
-| `window.positionAt(window.size() - 1)` | Lấy mốc sau phần tử cuối của cửa sổ đã xử lý |
+| `window.isEmpty()` | Stop before computing the last element index |
+| `window.size()` | Count elements actually received |
+| `window.hasNext()` | Determine whether to request the next window |
+| `window.positionAt(window.size() - 1)` | Obtain marker after last element of the processed window |
 
-Không dùng riêng điều kiện `window.size() == requested` để kết luận có dữ liệu tiếp. Một cửa sổ có thể vừa đủ kích thước nhưng cũng là cửa sổ cuối. Hãy sử dụng metadata điều hướng của kết quả.
+Do not rely solely on `window.size() == requested` to conclude more data follows. A window can exactly match the requested size yet still be the last window. Use the result's navigation metadata.
 
-`ScrollPosition.offset()` là vị trí khởi đầu cho offset scrolling, còn `ScrollPosition.keyset()` là vị trí khởi đầu cho keyset scrolling. Các đối tượng này phục vụ bắt đầu hoặc tiếp tục truy vấn, không phải hạn mức xử lý. Xem [API ScrollPosition](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ScrollPosition.html).
+`ScrollPosition.offset()` is the starting position for offset scrolling, while `ScrollPosition.keyset()` is the starting position for keyset scrolling. These objects serve to start or continue a query, not as processing caps. See [ScrollPosition API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ScrollPosition.html).
 
-Trong scrolling, vị trí tiếp tục được hiểu theo nghĩa loại trừ phần tử tại mốc đó. Vì vậy, không thay `ScrollPosition.offset()` bằng `ScrollPosition.offset(0)` để diễn đạt lượt đầu: giá trị thứ hai đã trỏ vào phần tử ở offset 0, nên lượt đọc tiếp bắt đầu sau phần tử ấy. Quy tắc này được giải thích trong [Scrolling using Offset](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html#repositories.scrolling.offset).
+In scrolling, a continuation position is interpreted as excluding the element at that marker. Therefore, do not replace `ScrollPosition.offset()` with `ScrollPosition.offset(0)` to express the first pass: the second value already points to the element at offset 0, so the next read starts after that element. This rule is explained in [Scrolling using Offset](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html#repositories.scrolling.offset).
 
-## 6. Thực hành: đọc từng cửa sổ và giới hạn cả tác vụ
+## 6. Practice: reading window by window and capping the overall task
 
-Service dưới đây sử dụng `PurchaseOrderRepository` ở mục 3. `PurchaseOrder` và cấu hình ánh xạ thuộc ứng dụng sử dụng store; phần service chỉ phụ thuộc các abstraction chung.
+The service below uses `PurchaseOrderRepository` from section 3. `PurchaseOrder` and mapping configuration belong to the application using the store; the service depends only on shared abstractions.
 
 ```java
 import java.util.Objects;
@@ -220,100 +220,100 @@ public final class PurchaseOrderScroller {
 }
 ```
 
-Các lựa chọn trong ví dụ phục vụ trực tiếp yêu cầu nghiệp vụ:
+Design choices in the example directly serve business requirements:
 
-1. `maximumItems == 0` khiến vòng lặp không chạy, do đó không phát sinh truy vấn từ phương thức này.
-2. `requested` là số nhỏ hơn giữa kích thước đợt và phần hạn mức còn lại.
-3. Service đếm số phần tử thực nhận, thay vì cộng kích thước đã yêu cầu.
-4. Chỉ tính vị trí cuối sau khi xác nhận cửa sổ có phần tử.
-5. Service xử lý xong cửa sổ hiện tại rồi mới sử dụng vị trí cuối để đọc tiếp.
-6. Không cộng offset thủ công; vị trí tiếp tục được lấy từ metadata trả về.
+1. `maximumItems == 0` causes the loop not to execute, thus issuing no queries from this method.
+2. `requested` is the smaller of batch size and remaining cap.
+3. The service counts elements actually received, rather than adding the requested size.
+4. It computes the last position only after confirming the window has elements.
+5. The service finishes processing the current window before using the last position to read further.
+6. No manual offset addition; continuation position is taken from returned metadata.
 
-Giả sử có đúng 135 đơn phù hợp và dữ liệu không thay đổi trong ví dụ, lời gọi với `batchSize = 50` và `maximumItems = 120` có diễn tiến:
+Assume there are exactly 135 matching orders and data does not change in the example; a call with `batchSize = 50` and `maximumItems = 120` progresses as:
 
-| Lượt | Đã xử lý trước lượt | Hạn mức còn lại | Limit gửi xuống | Số đơn nhận | Tổng đã xử lý |
+| Pass | Processed before pass | Remaining cap | Limit sent down | Orders received | Total processed |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 1 | 0 | 120 | 50 | 50 | 50 |
 | 2 | 50 | 70 | 50 | 50 | 100 |
 | 3 | 100 | 20 | 20 | 20 | 120 |
 
-Sau lượt 3, `hasNext()` có thể vẫn là `true` vì còn 15 đơn, nhưng tác vụ đã hoàn thành hạn mức của mình. Dừng do hạn mức và dừng do hết dữ liệu là hai kết quả khác nhau.
+After pass 3, `hasNext()` may still be `true` because 15 orders remain, yet the task has completed its cap. Stopping due to cap and stopping due to exhausting data are two different outcomes.
 
-Nếu nguồn dữ liệu chỉ có 73 đơn, service nhận lần lượt 50 và 23, rồi trả về 73. Nếu nguồn rỗng, service trả về 0. Các con số này là mô phỏng logic của ví dụ, không phải kết quả benchmark hoặc một lần chạy kiểm thử.
+If the data source only has 73 orders, the service receives 50 and 23 in turn, then returns 73. If the source is empty, the service returns 0. These numbers are logical simulations of the example, not benchmark results or a test run.
 
-### Giới hạn đọc khác giới hạn xử lý
+### Read limit differs from processing limit
 
-Một cách khác là luôn đọc 50 đơn rồi chỉ xử lý 20 đơn ở lượt cuối. Cách đó giữ được hạn mức xử lý nhưng đã đưa thêm dữ liệu về ứng dụng. Ví dụ trên chủ động thu nhỏ `Limit` của lượt cuối để tránh đưa về những đơn mà tác vụ không định sử dụng.
+Another approach is always reading 50 orders and only processing 20 orders in the last pass. That preserves the processing cap yet brings extra data into the application. The example above deliberately shrinks `Limit` on the last pass to avoid fetching orders the task does not intend to use.
 
-Nếu xử lý một phần cửa sổ rồi lưu checkpoint, checkpoint phải ứng với phần tử cuối đã xử lý thành công. Lưu vị trí cuối của cả cửa sổ trong trường hợp này có thể bỏ qua phần chưa xử lý khi tiếp tục.
+If processing part of a window and then saving a checkpoint, the checkpoint must correspond to the last element successfully processed. Saving the last position of the entire window in that case can skip unprocessed items upon continuation.
 
-Service minh họa không lưu checkpoint bền vững. Nếu `consumer.accept` ném lỗi, phương thức dừng và lỗi được truyền cho bên gọi. Để dùng trong một quy trình có khởi động lại, ứng dụng cần thiết kế ghi nhận tiến độ và hành vi xử lý lại theo yêu cầu nghiệp vụ; con số `Limit` không giải quyết việc đó.
+The illustrative service does not persist a durable checkpoint. If `consumer.accept` throws an error, the method stops and the error propagates to the caller. To use in a restartable workflow, the application must design progress recording and retry behavior per business requirements; the `Limit` number does not solve that.
 
-### Khi nào dùng WindowIterator?
+### When to use WindowIterator?
 
-Khi muốn duyệt toàn bộ kết quả theo các cửa sổ có cấu hình ổn định, `WindowIterator` có thể giữ vị trí hiện tại và gọi hàm lấy cửa sổ tiếp theo giúp ứng dụng. Xem [API WindowIterator](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.html).
+When wanting to traverse all results in windows with a stable configuration, `WindowIterator` can track the current position and call the next-window fetcher on behalf of the application. See [WindowIterator API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.html).
 
-Với bài toán 50–50–20, vòng lặp tường minh giúp nhìn rõ cách cập nhật hạn mức còn lại. Nếu chỉ dừng một iterator sau 120 phần tử trong khi mỗi lượt luôn yêu cầu 50, lượt cuối có thể đã đọc thêm những phần tử chưa được sử dụng.
+For the 50–50–20 problem, an explicit loop makes how the remaining cap is updated clear. If merely stopping an iterator after 120 elements while each pass always requests 50, the last pass may have fetched extra unused elements.
 
-## 7. Sort, projection và loại vị trí vẫn phải phù hợp
+## 7. Sort, projection, and position type still must align
 
-Giảm `Limit` chỉ thay đổi kích thước lượt đọc. Nó không thay thế điều kiện để truy vấn tiếp tục đúng và hiệu quả.
+Reducing `Limit` only changes the read pass size. It does not replace the conditions for the query to continue accurately and efficiently.
 
-Với keyset scrolling, các trường sắp xếp cần không null và phải có mặt trong kết quả để trích xuất vị trí tiếp tục. Projection thiếu các trường đó có thể gây lỗi. Chỉ mục phù hợp với thứ tự sắp xếp giúp khai thác cách đọc keyset. Offset sâu vẫn có chi phí bỏ qua dữ liệu dù cửa sổ nhỏ. Xem [Scrolling using Keyset-Filtering](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html#repositories.scrolling.keyset).
+With keyset scrolling, sort fields must be non-null and present in the result to extract the continuation position. Projections missing those fields can cause errors. Indexes aligned with the sort order help exploit keyset reading. Deep offsets still incur data-skipping cost even when the window is small. See [Scrolling using Keyset-Filtering](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html#repositories.scrolling.keyset).
 
-Trong ví dụ đơn hàng:
+In the order example:
 
-- Giữ nguyên bộ lọc `status = PAID` giữa các lượt.
-- Giữ nguyên thứ tự `createdAt ASC, id ASC`.
-- Khi thực hành projection với keyset, trả cả `createdAt` và `id`.
-- Chỉ đổi số phần tử yêu cầu nếu cần điều chỉnh kích thước lượt đọc.
+- Keep the filter `status = PAID` unchanged across passes.
+- Keep the ordering `createdAt ASC, id ASC` unchanged.
+- When practicing projections with keyset, return both `createdAt` and `id`.
+- Only change the requested element count if adjusting read pass size is needed.
 
-Dữ liệu thay đổi trong khi duyệt là một vấn đề riêng. Ví dụ, nếu tác vụ vừa đọc vừa đổi trạng thái từ `PAID` sang trạng thái khác, tập phù hợp sẽ co lại. Với offset scrolling, tiếp tục bỏ qua số phần tử cũ trên tập đã co có thể làm bỏ sót đơn. Với keyset, cập nhật trường tham gia sắp xếp cũng cần được phân tích cẩn thận. Đây là hệ quả của cách ứng dụng thay đổi tập dữ liệu, không phải một bảo đảm được cung cấp bởi `Limit`.
+Data changing during traversal is a separate problem. For example, if the task changes status from `PAID` to another status as it reads, the matching set shrinks. With offset scrolling, continuing to skip the old element count on the shrunken set can skip orders. With keyset, updating fields participating in sorting also needs careful analysis. This is a consequence of how the application mutates the dataset, not a guarantee provided by `Limit`.
 
-Vì vậy, trong bài thực hành hãy bắt đầu bằng dữ liệu cố định và một consumer chỉ đọc hoặc xuất dữ liệu. Khi chuyển sang xử lý cập nhật, xác định riêng yêu cầu nhất quán, chiến lược giao dịch và cách tiếp tục sau lỗi.
+Therefore, in practice exercises start with fixed data and a read-only or export consumer. When moving to mutating processing, separately specify consistency requirements, transaction strategy, and failure recovery.
 
-## 8. Hiểu đúng “trong phạm vi hỗ trợ”
+## 8. Understanding "within supported scope" accurately
 
-Spring Data Commons cung cấp hợp đồng chung. Module store quyết định cách biến hợp đồng đó thành truy vấn hoặc thao tác với nguồn dữ liệu.
+Spring Data Commons provides the shared contract. The store module decides how to turn that contract into queries or operations against the data source.
 
-Trước khi áp dụng chữ ký trong bài vào dự án, xác định các điểm sau từ tài liệu đúng phiên bản của store:
+Before applying the signatures in this lesson to a project, verify the following from documentation for the exact store version:
 
-| Khả năng | Điều cần xác nhận |
+| Capability | What to confirm |
 | --- | --- |
-| Derived query có `First`/`Top` | Store hỗ trợ từ khóa và dạng trả về đang dùng |
-| Tham số `Limit` | Phiên bản Commons có API này và module store xử lý được |
-| Kết quả `Window<T>` | Hỗ trợ Scroll API cho loại query cụ thể |
-| Loại vị trí | Hỗ trợ offset, keyset hoặc dạng phù hợp khác |
-| Projection | Trả đủ dữ liệu để xây dựng metadata tiếp tục |
-| Cơ chế khai báo query | Derived query, truy vấn chuỗi hay API fluent có thể có khả năng khác nhau |
+| Derived query with `First`/`Top` | Store supports the keyword and return type in use |
+| `Limit` parameter | Commons version has this API and store module handles it |
+| `Window<T>` result | Scroll API is supported for the specific query type |
+| Position type | Offset, keyset, or another suitable form is supported |
+| Projection | Returns enough data to construct continuation metadata |
+| Query declaration mechanism | Derived queries, string queries, or fluent APIs may have different capabilities |
 
-Ví dụ cụ thể: tài liệu Spring Data JPA nêu Scroll API có thể dùng với query methods, Query by Example và Querydsl, đồng thời ghi nhận scrolling chưa được hỗ trợ cho string-based query methods và stored `@Procedure` query methods. Không chuyển tùy ý một ví dụ derived query trả `Window<T>` thành `@Query` và mặc định khả năng vẫn giống nhau. Xem [JPA — Scrolling Large Query Results](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.query-methods.scroll).
+Concrete example: Spring Data JPA documentation states that the Scroll API can be used with query methods, Query by Example, and Querydsl, while noting that scrolling is not yet supported for string-based query methods and stored `@Procedure` query methods. Do not arbitrarily convert a derived query example returning `Window<T>` into `@Query` and assume capabilities stay the same. See [JPA — Scrolling Large Query Results](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.query-methods.scroll).
 
-Nếu store chỉ hỗ trợ một truy vấn trả `List<T>` với `Limit`, kết quả đó tự nó chưa có metadata scroll. Cần chọn API phân trang/tiếp tục mà store hỗ trợ, hoặc xây dựng repository fragment có hợp đồng tiếp tục rõ ràng. Không tự dựng `Window` với `hasNext = true` chỉ vì danh sách vừa đủ kích thước: cần căn cứ xác định còn dữ liệu thực sự.
+If the store only supports a query returning `List<T>` with `Limit`, that result by itself does not carry scroll metadata. Pick a pagination/continuation API supported by the store, or build a repository fragment with an explicit continuation contract. Do not construct a `Window` yourself with `hasNext = true` just because the list happens to fill the size: you need evidence confirming more data actually exists.
 
-## 9. Chọn cách dùng theo nhu cầu
+## 9. Choosing an approach by need
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Mỗi lượt đọc luôn cố định 50 đơn | Derived scroll query dùng `First50` hoặc `Top50` |
-| Kích thước thay đổi giữa các lời gọi | Query method nhận `Limit`, nếu store hỗ trợ |
-| Lần chạy có hạn mức riêng 120 đơn | Service theo dõi số đã xử lý và giới hạn lượt cuối |
-| Cần thay đổi thứ tự trước khi bắt đầu lượt duyệt | Dùng `Sort` trong phạm vi hỗ trợ, rồi giữ nhất quán |
-| Chỉ cần một nhóm kết quả, không tiếp tục | Truy vấn giới hạn trả kiểu phù hợp, chẳng hạn `List<T>` |
-| Muốn duyệt toàn bộ tập theo đợt ổn định | Có thể dùng `WindowIterator` |
+| Every read pass is always fixed at 50 orders | Derived scroll query using `First50` or `Top50` |
+| Size varies across calls | Query method accepting `Limit`, if supported by the store |
+| Run has a separate cap of 120 orders | Service tracks processed count and caps the last pass |
+| Need to change order before starting a traversal pass | Use `Sort` within supported scope, then keep consistent |
+| Only need a single group of results, no continuation | Limited query returning an appropriate type, such as `List<T>` |
+| Want to traverse entire set in stable batches | Can use `WindowIterator` |
 
-Các lựa chọn này giải quyết các yêu cầu khác nhau của cùng ví dụ. Cần mô tả rõ yêu cầu “50 phần tử mỗi lượt” hay “tối đa 50 phần tử cho cả tác vụ” trước khi thiết kế repository.
+These choices solve different requirements of the same example. Clarify whether the requirement is "50 elements per pass" or "at most 50 elements for the entire task" before designing the repository.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-check practice exercise
 
-Dùng một tập dữ liệu cố định gồm 135 đơn `PAID`, có `createdAt` và `id` phù hợp với thứ tự đã chọn:
+Use a fixed dataset of 135 `PAID` orders, with `createdAt` and `id` suited to the chosen order:
 
-1. Dùng phương thức `First50` để lấy cửa sổ đầu, rồi lấy cửa sổ tiếp theo từ `positionAt` của đơn cuối.
-2. Ghi lại mã các đơn đã đọc để quan sát sự khác nhau giữa giới hạn một lượt và tổng số đơn đã duyệt.
-3. Dùng service với `batchSize = 50`, `maximumItems = 120`; giải thích vì sao lượt cuối yêu cầu 20.
-4. Thay hạn mức bằng 0, rồi bằng 200; dự đoán số đơn xử lý trong mỗi trường hợp.
-5. Thay nguồn dữ liệu bằng tập rỗng và tập có đúng 50 đơn; xác định vai trò của `isEmpty()` và `hasNext()`.
-6. Giải thích vì sao không thêm `Limit` vào chữ ký đã có `First50`, và vì sao `offset(0)` không thay cho vị trí khởi đầu.
-7. Với store đang dùng, xác định đúng loại query và loại scroll được hỗ trợ trước khi chuyển ví dụ sang projection hoặc truy vấn tự khai báo.
+1. Use the `First50` method to fetch the first window, then fetch the next window from the last order's `positionAt`.
+2. Record the ids of read orders to observe the difference between a single-pass limit and total traversed orders.
+3. Use the service with `batchSize = 50`, `maximumItems = 120`; explain why the last pass requests 20.
+4. Change the cap to 0, then to 200; predict the number of processed orders in each case.
+5. Replace the data source with an empty set and a set with exactly 50 orders; identify the roles of `isEmpty()` and `hasNext()`.
+6. Explain why `Limit` is not added to a signature that already has `First50`, and why `offset(0)` does not substitute for the initial position.
+7. For the store in use, identify the exact query types and scroll types supported before adapting the example to projections or custom-declared queries.
 
-Kết quả cần đạt là một repository biểu đạt rõ cách giới hạn mỗi lượt và một service biểu đạt rõ điều kiện dừng của tác vụ. Metadata về vị trí tiếp tục phải gắn với chính bộ lọc, thứ tự và dữ liệu mà lượt duyệt đang sử dụng.
+The target outcome is a repository clearly expressing how each pass is limited and a service clearly expressing the task's stopping condition. Continuation position metadata must remain tied to the exact filters, ordering, and data the traversal pass is using.

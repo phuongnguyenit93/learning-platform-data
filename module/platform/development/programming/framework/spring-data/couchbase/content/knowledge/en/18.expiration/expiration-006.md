@@ -1,28 +1,28 @@
-# Touch và get-and-touch khi thao tác qua SDK
+# Touch and Get-and-Touch When Operating via the SDK
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Purpose and Use Cases
 
-Trong **Spring Data Couchbase**, một document có thể có **expiry metadata** quy định thời điểm nó hết hiệu lực. Không chỉ các thao tác ghi nội dung mới thay đổi expiry: Couchbase Java SDK còn cung cấp `touch` và `getAndTouch` để **đặt lại thời hạn sống mà không phải thay JSON**.
+In **Spring Data Couchbase**, a document can carry **expiry metadata** specifying when it becomes invalid. Not only content-writing operations change expiry: the Couchbase Java SDK also provides `touch` and `getAndTouch` to **reset the lifetime without modifying JSON**.
 
-Điều này rất hữu ích cho dữ liệu có *sliding TTL*, ví dụ một giỏ hàng chỉ còn hiệu lực 30 phút sau tương tác hợp lệ. Nhưng với mã OTP, token reset mật khẩu hoặc đặt chỗ có deadline cố định, một lần đọc không được tự động gia hạn. Việc chọn nhầm `getAndTouch` thay cho `get` có thể làm thay đổi ý nghĩa nghiệp vụ và mở rộng cửa sổ hiệu lực của dữ liệu nhạy cảm.
+This is very useful for data with a *sliding TTL*, such as a shopping cart remaining valid for 30 minutes after a valid interaction. However, for OTP codes, password reset tokens, or reservations with fixed deadlines, a read must not automatically extend the lifetime. Picking `getAndTouch` instead of `get` by mistake can alter business semantics and widen the validity window of sensitive data.
 
-Bài học thuộc chương **Thời gian hết hạn** của module **SPRING_DATA_COUCHBASE**. Trong module này, tầng dữ liệu được xây dựng bằng document mapping, repository, `CouchbaseTemplate` và SQL++; bạn cũng học thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive. TOUCH và GET-AND-TOUCH nằm ngay tại ranh giới giữa **đọc**, **ghi metadata** và **quản lý nhất quán**.
+This lesson belongs to the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. In this module, the data layer is built with document mapping, repositories, `CouchbaseTemplate`, and SQL++; you also learn bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs. TOUCH and GET-AND-TOUCH sit right at the boundary between **reading**, **writing metadata**, and **managing consistency**.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `get`, `touch`, `getAndTouch` và `get` theo sau `touch`.
-2. Gọi API blocking/reactive với `Duration` đúng đơn vị, đúng keyspace.
-3. Quyết định khi nào nên làm mới TTL, khi nào phải giữ expiry cũ hoặc deadline tuyệt đối.
-4. Hiểu giới hạn tính nguyên tử của get-and-touch, đặc biệt khi phải kiểm tra content trước khi gia hạn.
-5. Xử lý document-not-found, CAS conflict và mutation timeout mơ hồ.
-6. Đối chiếu với Spring Data mapping, `maxTTL` server và yêu cầu hiệu năng.
-7. Kiểm chứng expiry metadata và viết test để tránh gia hạn ngoài ý muốn.
+1. Distinguish `get`, `touch`, `getAndTouch`, and `get` followed by `touch`.
+2. Call blocking/reactive APIs with `Duration` in the right units and keyspace.
+3. Decide when to refresh TTL and when to preserve the old expiry or absolute deadline.
+4. Understand the atomicity limits of get-and-touch, especially when content must be inspected before extending.
+5. Handle document-not-found, CAS conflicts, and ambiguous mutation timeouts.
+6. Reconcile SDK behavior with Spring Data mapping, server `maxTTL`, and performance requirements.
+7. Verify expiry metadata and write tests to prevent unintended extensions.
 
-Ví dụ sử dụng kiến trúc Spring Boot 3.x, Spring Data Couchbase 5.x và Couchbase Java SDK 3.x tương thích. Các option mở rộng và semantics chi tiết phải được đối chiếu theo phiên bản SDK/Server đang sử dụng.
+Examples use a compatible Spring Boot 3.x, Spring Data Couchbase 5.x, and Couchbase Java SDK 3.x architecture. Extended options and detailed semantics must be checked against your active SDK/Server version.
 
-## 2. Expiry là metadata, không phải một field JSON
+## 2. Expiry Is Metadata, Not a JSON Field
 
-Một document ví dụ:
+An example document:
 
 ~~~text
 Cluster: commerce
@@ -35,70 +35,70 @@ JSON: { "userId": "u-42", "itemCount": 2 }
 
 Metadata:
   CAS: ...
-  expiry: thời điểm hết hiệu lực
+  expiry: expiration timestamp
 ~~~
 
-Dù JSON chứa field `expiresAt`, Couchbase **không tự biến field đó thành expiry metadata**. Cần thao tác SDK hoặc mapping Spring Data có chủ đích để đặt expiry thật.
+Even if JSON contains an `expiresAt` field, Couchbase **does not automatically turn that field into expiry metadata**. You need an intentional SDK operation or Spring Data mapping to set real expiry.
 
-Couchbase có thể coi document đã hết hạn là không còn tồn tại hợp lệ với KV reads, dù dữ liệu vật lý chưa được thu hồi hoàn toàn ngay lúc đó. Đây là khác biệt giữa **expiry logic** và **dọn dẹp vật lý**.
+Couchbase treats an expired document as no longer validly existing for KV reads, even if physical storage has not been completely reclaimed at that exact moment. That is the difference between **logical expiry** and **physical cleanup**.
 
-### 2.1. Duration và Instant
+### 2.1. Duration and Instant
 
-- `Duration.ofMinutes(30)` mô tả một khoảng thời gian tương đối.
-- `Instant.parse("2026-12-01T00:00:00Z")` mô tả một mốc tuyệt đối.
-- `touch(key, Duration)` đặt lại expiry theo thời lượng của thao tác.
-- `getAndTouch(key, Duration)` đọc document đồng thời đặt lại expiry theo thời lượng đó.
-- `preserveExpiry(true)` trên mutation được hỗ trợ thể hiện ý định giữ **hạn cũ**, khác với TOUCH.
+- `Duration.ofMinutes(30)` describes a relative time span.
+- `Instant.parse("2026-12-01T00:00:00Z")` describes an absolute point in time.
+- `touch(key, Duration)` resets expiry according to the operation's duration.
+- `getAndTouch(key, Duration)` reads the document while resetting expiry to that duration.
+- `preserveExpiry(true)` on supported mutations expresses the intent to keep the **existing deadline**, unlike TOUCH.
 
-Nếu muốn deadline cố định, đừng tự động áp TTL tương đối mới mỗi lần truy cập.
+If you want a fixed deadline, do not automatically apply a fresh relative TTL on every access.
 
-## 3. Bảng so sánh thao tác SDK
+## 3. SDK Operation Comparison Table
 
-| API | Trả JSON? | Sửa JSON? | Thay expiry? | Use case |
+| API | Returns JSON? | Modifies JSON? | Changes Expiry? | Use Case |
 | --- | --- | --- | --- | --- |
-| `get(id)` | Có | Không | Không theo mặc định | Đọc không side effect |
-| `touch(id, ttl)` | Không | Không | **Có** | Gia hạn hoặc rút hạn metadata |
-| `getAndTouch(id, ttl)` | Có | Không | **Có** | Đọc và làm mới hạn trong cùng thao tác |
-| `get(id)` rồi `touch(id, ttl)` | Có | Không | Có tại bước touch | Kiểm tra content trước khi quyết định gia hạn |
-| `replace(id, content, options)` | Không trực tiếp | Có | Tùy options | Ghi nội dung và expiry có điều kiện |
-| `upsert(id, content, options)` | Không trực tiếp | Có | Tùy options | Tạo hoặc thay document |
-| `getAndLock(id, ...)` | Có | Không | Không nhằm gia hạn TTL | Khóa tạm; mục đích khác |
+| `get(id)` | Yes | No | No by default | Read with no side effects |
+| `touch(id, ttl)` | No | No | **Yes** | Extend or shorten metadata deadline |
+| `getAndTouch(id, ttl)` | Yes | No | **Yes** | Read and refresh deadline in one operation |
+| `get(id)` then `touch(id, ttl)` | Yes | No | Yes on the touch step | Inspect content before deciding to extend |
+| `replace(id, content, options)` | Not directly | Yes | Depends on options | Write content and conditional expiry |
+| `upsert(id, content, options)` | Not directly | Yes | Depends on options | Create or replace document |
+| `getAndLock(id, ...)` | Yes | No | Not meant to extend TTL | Temporary lock; different purpose |
 
-Các lệnh này thao tác theo **document key**, không cần secondary index SQL++ để tìm key. `touch`/`getAndTouch` không phải insert hoặc upsert; nếu document đã hết hạn hoặc không tồn tại, chúng không tự tạo lại nó.
+These commands operate by **document key** and do not require a SQL++ secondary index to locate the key. `touch`/`getAndTouch` are not inserts or upserts; if the document has expired or does not exist, they do not recreate it.
 
-**Chọn `get` khi chỉ cần đọc.** Một thao tác đổi expiry không được ẩn sau tên method nghe như truy vấn thuần túy.
+**Choose `get` when you only need to read.** An expiry-mutating operation must never be hidden behind a method name that sounds purely read-only.
 
-## 4. Timeline: một TOUCH thay đổi deadline ra sao?
+## 4. Timeline: How Does a TOUCH Change the Deadline?
 
-Giả sử cart được tạo lúc 10:00 với TTL 30 phút:
+Suppose a cart is created at 10:00 with a 30-minute TTL:
 
 ~~~text
-10:00  Cart được ghi; hạn ban đầu 10:30
-10:10  Người dùng sửa giỏ, service gọi TOUCH 30 phút
-10:20  GET cart bình thường
-10:30  Mốc hết hạn ban đầu đã qua
-10:40  Mốc hết hạn mới sau TOUCH
+10:00  Cart written; initial deadline 10:30
+10:10  User edits cart, service calls TOUCH 30 min
+10:20  Normal GET cart
+10:30  Initial deadline passes
+10:40  New deadline after TOUCH
 ~~~
 
 ~~~mermaid
 sequenceDiagram
     participant App as Cart Service
     participant CB as Couchbase KV
-    App->>CB: 10:00 UPSERT TTL 30 phút
-    Note over CB: Deadline ban đầu 10:30
-    App->>CB: 10:10 TOUCH TTL 30 phút
+    App->>CB: 10:00 UPSERT TTL 30 min
+    Note over CB: Initial deadline 10:30
+    App->>CB: 10:10 TOUCH TTL 30 min
     CB-->>App: MutationResult
-    Note over CB: Deadline mới khoảng 10:40
+    Note over CB: New deadline ~10:40
     App->>CB: 10:20 GET
     CB-->>App: GetResult
-    Note over CB: GET không tự gia hạn
+    Note over CB: GET does not auto-extend
 ~~~
 
-Nếu mọi lần GET đều được thay bằng GET-AND-TOUCH, thời hạn có thể liên tục được làm mới theo tần suất đọc. Hành vi này chỉ đúng nếu sản phẩm thật sự muốn **sliding expiration theo mỗi lần truy cập**.
+If every GET were replaced with GET-AND-TOUCH, the lifetime would continuously refresh on read frequency. That behavior is only valid when the product truly intends **sliding expiration on every access**.
 
-## 5. Lấy Collection handle từ Spring Data Couchbase
+## 5. Obtaining a Collection Handle from Spring Data Couchbase
 
-Với một ứng dụng Spring Boot, cấu hình kết nối có thể là:
+In a Spring Boot application, connection configuration might look like:
 
 ~~~yaml
 spring:
@@ -111,7 +111,7 @@ spring:
       bucket-name: "${COUCHBASE_BUCKET:commerce}"
 ~~~
 
-Từ một bean Spring Data đã quản lý, có thể lấy SDK handle:
+From a Spring Data–managed bean, you can obtain an SDK handle:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -129,20 +129,20 @@ public class CartAccessService {
                 .collection("carts");
     }
 
-    // Các method get, touch, getAndTouch ở đây.
+    // get, touch, and getAndTouch methods go here.
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Bucket `commerce`, scope `checkout` và collection `carts` phải có trên server; việc lấy handle không tạo các tài nguyên này.
-- Spring quản lý client/factory; không gọi `Cluster.connect()` cho mỗi request.
-- Không `disconnect()` client sau khi TOUCH.
-- SDK `Collection` thao tác trực tiếp, **không tự áp entity converter hoặc @Version** của Spring Data.
+- Bucket `commerce`, scope `checkout`, and collection `carts` must already exist on the server; obtaining the handle does not create these resources.
+- Spring manages the client/factory; do not call `Cluster.connect()` per request.
+- Do not `disconnect()` the client after a TOUCH.
+- SDK `Collection` operates directly; it **does not automatically apply entity converters or `@Version`** from Spring Data.
 
-## 6. `touch(id, Duration)`: chỉ thay expiry
+## 6. `touch(id, Duration)`: Changing Only Expiry
 
-Ví dụ một service muốn làm mới hạn cart sau sự kiện người dùng thực sự chỉnh sửa giỏ:
+Example of a service refreshing a cart's deadline after the user actually edits the cart:
 
 ~~~java
 import java.time.Duration;
@@ -166,13 +166,13 @@ public final class CartRenewal {
 }
 ~~~
 
-Nếu key tồn tại, operation yêu cầu đặt expiry mới, tương ứng với khoảng thời gian truyền vào; kết quả theo SDK thông dụng là `MutationResult`.
+If the key exists, the operation requests setting a new expiry corresponding to the passed duration; the standard SDK result is `MutationResult`.
 
-**TOUCH không cập nhật nội dung JSON.** Sau khi `renewAfterEdit` thành công, `itemCount` và danh sách sản phẩm vẫn là những giá trị trước đó. Vì vậy, không thể dùng TOUCH thay thế một lệnh cập nhật giỏ hàng.
+**TOUCH does not update JSON content.** After `renewAfterEdit` succeeds, `itemCount` and the item list remain their previous values. Therefore, TOUCH cannot replace a cart-update write.
 
-### 6.1. Làm mới TTL bằng upsert cùng lần ghi nội dung
+### 6.1. Refreshing TTL via Upsert During Content Writes
 
-Khi cần sửa content và gia hạn TTL, có thể đặt expiry ngay trong mutation:
+When you need to both update content and extend TTL, set expiry directly in the mutation:
 
 ~~~java
 import java.time.Duration;
@@ -189,13 +189,13 @@ carts.upsert(
 );
 ~~~
 
-Đoạn trên vừa ghi content vừa đặt TTL trong **một** operation. Nếu sau đó còn gọi `touch` ngay lập tức mà không có yêu cầu mới, thường chỉ làm tăng network và metadata mutations.
+This snippet writes content and sets TTL in **one** operation. Calling `touch` immediately afterward without a new requirement usually just adds unnecessary network and metadata mutations.
 
-Lưu ý `upsert` có thể tạo document mới nếu key chưa tồn tại. Nếu use case phải từ chối cập nhật cart đã hết hạn, hãy dùng `replace` hoặc cơ chế điều kiện phù hợp thay vì mặc định upsert.
+Note that `upsert` can create a new document if the key does not exist. If your use case must reject updates to an already-expired cart, use `replace` or an appropriate conditional check instead of defaulting to `upsert`.
 
-### 6.2. TOUCH có thể rút ngắn hạn
+### 6.2. TOUCH Can Shorten the Deadline
 
-Một document còn 30 phút có thể bị đổi thành chỉ còn 2 phút:
+A document with 30 minutes remaining can be changed to have only 2 minutes left:
 
 ~~~java
 carts.touch(
@@ -204,11 +204,11 @@ carts.touch(
 );
 ~~~
 
-Vì vậy TOUCH nên được hiểu là **đặt expiry mới**, không phải lời hứa chỉ kéo dài hạn. Không gọi nó trong code không có quyền rút ngắn hay kéo dài vòng đời document.
+Thus TOUCH should be understood as **setting a new expiry**, not a promise to only extend lifetimes. Do not call it in code that lacks authority to shorten or lengthen document lifetimes.
 
-## 7. `getAndTouch(id, Duration)`: đọc và làm mới cùng thao tác
+## 7. `getAndTouch(id, Duration)`: Reading and Refreshing in One Operation
 
-Khi mỗi lần đọc được phép **gia hạn vô điều kiện**, SDK cung cấp get-and-touch:
+When every read is permitted to **unconditionally extend**, the SDK provides get-and-touch:
 
 ~~~java
 import java.time.Duration;
@@ -227,19 +227,19 @@ public JsonObject loadAndRenew(
 }
 ~~~
 
-`getAndTouch` thực hiện đồng thời hai tác dụng ở mức thao tác KV: lấy content và đặt expiry mới. Nó tránh gửi một lệnh GET rồi một lệnh TOUCH khi nghiệp vụ **luôn cần cả hai**.
+`getAndTouch` performs two effects atomically at the KV operation level: fetching content and setting a new expiry. It avoids sending a GET followed by a TOUCH when business logic **always needs both**.
 
-Điều cần nhớ:
+Things to remember:
 
-- API này **không phải read-only**.
-- Nội dung JSON không được thay bởi operation.
-- Key không tồn tại thì không có document mới được tạo.
-- Nó không khóa document cho bước xử lý tiếp theo.
-- Nó không phải một giao dịch bao gồm code Java chạy sau khi trả về.
+- This API is **not read-only**.
+- JSON content is not altered by the operation.
+- If the key does not exist, no new document is created.
+- It does not lock the document for subsequent processing.
+- It is not a transaction spanning Java code that runs after it returns.
 
-### 7.1. Tác dụng phụ xảy ra trước khi ứng dụng xem content
+### 7.1. Side Effects Happen Before the Application Sees the Content
 
-Giả sử session có JSON:
+Suppose a session has JSON:
 
 ~~~json
 {
@@ -249,57 +249,57 @@ Giả sử session có JSON:
 }
 ~~~
 
-Nếu service gọi `getAndTouch` trước, metadata expiry có thể đã được gia hạn **trước khi service đọc field `revoked` và từ chối session**.
+If the service calls `getAndTouch` first, the expiry metadata has already been extended **before the service reads the `revoked` field and rejects the session**.
 
-Nếu chính sách nói chỉ được gia hạn **sau khi xác minh session chưa bị thu hồi**, một GET-AND-TOUCH đơn giản chưa đủ. Nên đọc/kiểm tra trước, rồi thực hiện mutation có điều phối phù hợp. Hai lệnh GET + TOUCH vẫn có race giữa bước kiểm tra và bước gia hạn, nên với yêu cầu nhất quán chặt phải thiết kế điều kiện cập nhật phù hợp, không tuyên bố hai lệnh là một transaction.
+If policy states you may only extend **after verifying the session has not been revoked**, a simple GET-AND-TOUCH is insufficient. Read/inspect first, then execute an appropriately coordinated mutation. Even `GET` + `TOUCH` has a race between inspection and extension, so strict consistency requirements demand appropriate conditional update design rather than claiming two commands are a transaction.
 
-## 8. GET-AND-TOUCH khác GET rồi TOUCH
+## 8. GET-AND-TOUCH vs. GET Then TOUCH
 
 ~~~mermaid
 flowchart TD
-    A["Use case cần gì?"] --> B{"Chỉ cần đọc JSON?"}
-    B -- "Có" --> C["GET thuần"]
-    B -- "Không" --> D{"Chỉ đổi expiry?"}
-    D -- "Có" --> E["TOUCH"]
-    D -- "Không" --> F{"Đọc và luôn gia hạn?"}
-    F -- "Có" --> G["GET-AND-TOUCH"]
-    F -- "Không" --> H["GET, kiểm tra policy, mutation phù hợp"]
+    A["What does the use case need?"] --> B{"Only read JSON?"}
+    B -- "Yes" --> C["Plain GET"]
+    B -- "No" --> D{"Only change expiry?"}
+    D -- "Yes" --> E["TOUCH"]
+    D -- "No" --> F{"Read and always extend?"}
+    F -- "Yes" --> G["GET-AND-TOUCH"]
+    F -- "No" --> H["GET, check policy, appropriate mutation"]
 ~~~
 
-| Đặc điểm | `getAndTouch` | `get` rồi `touch` |
+| Characteristic | `getAndTouch` | `get` then `touch` |
 | --- | --- | --- |
-| Số lệnh KV | Một | Hai |
-| Round trip | Thường thấp hơn | Thường cao hơn |
-| Gia hạn có điều kiện sau khi xem content | Không làm được trước khi đổi expiry | Có thể quyết định sau GET, nhưng tồn tại race |
-| Giữa đọc và gia hạn có thể hết hạn? | Không tách thành hai lệnh | Có |
-| Khóa document? | Không | Không |
-| Phù hợp | Sliding TTL cho mọi lần truy cập hợp lệ theo chính sách | Chính sách renewal phải kiểm tra trước |
+| Number of KV commands | One | Two |
+| Round trips | Typically lower | Typically higher |
+| Conditional extension after inspecting content | Cannot inspect before changing expiry | Can decide after GET, though race exists |
+| Can expire between read and extend? | Not split into two commands | Yes |
+| Locks document? | No | No |
+| Best suited for | Sliding TTL on every policy-valid access | Renewal policy requiring pre-checks |
 
-Không gọi GET-AND-TOUCH chỉ để tiết kiệm một round trip nếu business logic **không cho phép đổi expiry**. Chi phí của một deadline sai thường lớn hơn chi phí một KV request.
+Do not call GET-AND-TOUCH merely to save a round trip if business logic **forbids altering expiry**. The cost of a wrong deadline usually far outweighs one KV request.
 
-## 9. Những nơi được và không được gia hạn
+## 9. Where Extension Is and Isn't Allowed
 
-| Loại document | Chính sách điển hình | Dùng TOUCH/GET-AND-TOUCH? |
+| Document Type | Typical Policy | Use TOUCH/GET-AND-TOUCH? |
 | --- | --- | --- |
-| Cart | 30 phút từ lần sửa cuối | TOUCH sau sửa, GET khi chỉ xem |
-| Session idle | 20 phút từ hoạt động được chấp nhận | Có thể gia hạn, nhưng phải xét revoked/hard deadline |
-| Cache theo lần tạo | 1 giờ từ lúc tạo | GET bình thường, không làm mới |
-| Cache sliding | 1 giờ từ mỗi lần truy cập | GET-AND-TOUCH có thể hợp lý |
-| OTP | 5 phút từ lúc phát hành | Không TOUCH khi kiểm tra mã |
-| Reset password token | Deadline cố định | Không renew khi đọc |
-| Reservation | Thời điểm giữ chỗ cố định | Không gia hạn qua read |
-| Audit/order | Retention theo chính sách riêng | Không TOUCH tùy tiện |
+| Cart | 30 minutes from latest edit | TOUCH after edit, GET on view-only |
+| Idle session | 20 minutes from accepted activity | May extend, but must check `revoked` and hard deadline |
+| Creation-based cache | 1 hour from creation | Normal GET, do not refresh |
+| Sliding cache | 1 hour from each access | GET-AND-TOUCH may be appropriate |
+| OTP | 5 minutes from issuance | Never TOUCH when validating code |
+| Password reset token | Fixed deadline | Never renew on read |
+| Reservation | Fixed hold deadline | Never extend via read |
+| Audit/order | Retention per dedicated policy | Never TOUCH arbitrarily |
 
-Tên method nên minh bạch: `loadAndRenewSession` thể hiện side effect, còn `findSession` thường gợi ý chỉ đọc. Không ẩn việc gia hạn trong các getter được nhiều tầng nghiệp vụ gọi lại.
+Method names should be transparent: `loadAndRenewSession` signals a side effect, while `findSession` normally implies read-only. Never hide renewal inside getters invoked across multiple business layers.
 
-## 10. Sliding TTL cần phối hợp absolute lifetime
+## 10. Sliding TTL Must Coordinate with Absolute Lifetime
 
-Một phiên đăng nhập có thể có:
+A login session may have:
 
-- Idle timeout 20 phút.
-- Absolute lifetime 8 giờ kể từ thời điểm phát hành.
+- 20-minute idle timeout.
+- 8-hour absolute lifetime from issuance time.
 
-Nếu mỗi request cứ `touch(id, Duration.ofMinutes(20))`, một session liên tục hoạt động có thể sống vượt 8 giờ.
+If every request blindly calls `touch(id, Duration.ofMinutes(20))`, a continuously active session can live past 8 hours.
 
 ~~~text
 issuedAt:          09:00
@@ -309,7 +309,7 @@ idleDeadline:      17:10
 effectiveDeadline: 17:00
 ~~~
 
-Deadline cần là **min(now + idleTTL, issuedAt + absoluteLifetime)**. Có thể tính bằng Java:
+The deadline must be **min(now + idleTTL, issuedAt + absoluteLifetime)**. You can compute it in Java:
 
 ~~~java
 import java.time.Clock;
@@ -335,11 +335,11 @@ public final class SessionExpiryPolicy {
 }
 ~~~
 
-Nếu effective deadline đã qua, từ chối gia hạn. Không đặt lại `issuedAt` mỗi khi người dùng hoạt động.
+If the effective deadline has already passed, deny the extension. Never reset `issuedAt` on user activity.
 
-### 10.1. Khi TOUCH chỉ nhận Duration
+### 10.1. When TOUCH Only Accepts Duration
 
-Bạn có thể tính thời lượng còn lại đến deadline:
+You can compute the remaining duration until the deadline:
 
 ~~~java
 import java.time.Duration;
@@ -354,7 +354,7 @@ if (remaining.isZero() || remaining.isNegative()) {
 }
 ~~~
 
-Tuy nhiên TTL protocol/server có giới hạn độ phân giải thời gian; việc chuyển từ `Instant` sang `Duration` có thể chịu rounding và độ trễ. Nếu cần không vượt hard deadline, cách bảo thủ là chỉ sử dụng số **giây nguyên không làm tròn tăng**:
+However, TTL protocols/servers have time-resolution limits; converting from `Instant` to `Duration` can incur rounding and latency drift. To avoid exceeding the hard deadline, a conservative approach uses **whole seconds without rounding up**:
 
 ~~~java
 long wholeSeconds = remaining.getSeconds();
@@ -364,23 +364,23 @@ if (wholeSeconds <= 0) {
 Duration conservativeTtl = Duration.ofSeconds(wholeSeconds);
 ~~~
 
-Đây không phải thay thế cho việc kiểm tra deadline ở bước xác thực/ủy quyền. Với yêu cầu deadline chính xác, một mutation hỗ trợ `expiry(Instant)` có thể thể hiện ý định rõ hơn, đi cùng kiểm soát CAS và policy. Không dựa hoàn toàn vào `maxTTL` như một hard lifetime tính từ `issuedAt`.
+This does not replace checking the deadline during authentication/authorization. For strict deadline requirements, a mutation supporting `expiry(Instant)` can express intent more cleanly alongside CAS and policy checks. Do not rely purely on `maxTTL` as a hard lifetime measured from `issuedAt`.
 
-## 11. TOUCH là mutation metadata và có thể ảnh hưởng CAS
+## 11. TOUCH Is a Metadata Mutation and Can Affect CAS
 
-CAS (*Compare-And-Swap*) hỗ trợ optimistic concurrency trên document. TOUCH không thay JSON nhưng vẫn là thao tác thay expiry metadata; không nên coi nó tương đương GET trong các luồng phụ thuộc CAS.
+CAS (*Compare-And-Swap*) supports optimistic concurrency on documents. TOUCH does not alter JSON, yet it is still an operation that mutates expiry metadata; it must not be treated as equivalent to GET in CAS-dependent flows.
 
-Tình huống:
+Scenario:
 
 ~~~text
-T0  Request A GET cart và nhận CAS c1
-T1  Request B TOUCH cart, expiry đổi
-T2  Request A REPLACE với CAS c1
+T0  Request A GETs cart and receives CAS c1
+T1  Request B TOUCHes cart, expiry changes
+T2  Request A REPLACEs with CAS c1
 ~~~
 
-Trên các version/server phù hợp, một mutation expiry có thể tạo CAS mới khiến thao tác REPLACE của A gặp conflict. Hãy **xem TOUCH như mutation có thể tác động CAS** và kiểm chứng với server version, đặc biệt nếu repository dùng Spring Data `@Version`.
+On applicable versions/servers, an expiry mutation can produce a new CAS, causing A's REPLACE to hit a conflict. Treat **TOUCH as a mutation that can affect CAS** and verify against your server version, especially when repositories use Spring Data `@Version`.
 
-### 11.1. Khi cần thay content và expiry cùng một mutation
+### 11.1. When Content and Expiry Must Change in One Mutation
 
 ~~~java
 import java.time.Duration;
@@ -400,13 +400,13 @@ carts.replace(
 );
 ~~~
 
-Thao tác thay nội dung dựa trên CAS và áp expiry mới cùng request. `replace` ghi **toàn bộ JSON**, không phải partial update. Nếu dữ liệu có nhiều field, `updated` phải được xây dựng đủ hoặc chọn subdocument API thích hợp.
+This operation replaces content guarded by CAS and applies the new expiry in the same request. `replace` writes the **entire JSON**, not a partial update. If the document has multiple fields, `updated` must be fully populated or you should choose an appropriate sub-document API.
 
-Nếu CAS conflict, đọc lại và đánh giá retry có giới hạn; không làm mới TTL chỉ vì lỗi kỹ thuật nếu business chưa có hoạt động được phép gia hạn.
+On a CAS conflict, re-read and evaluate bounded retries; do not refresh TTL merely due to a technical error if no business activity authorized an extension.
 
-## 12. Không nên tự tạo lại document hết hạn
+## 12. Never Automatically Recreate Expired Documents
 
-Nếu key không tồn tại hoặc đã hết hạn logic, `touch` và `getAndTouch` không tự tạo mới. Ví dụ xử lý lỗi:
+If the key does not exist or has logically expired, `touch` and `getAndTouch` do not create a new document. Error handling example:
 
 ~~~java
 import java.time.Duration;
@@ -424,31 +424,31 @@ public boolean renewIfPresent(
 }
 ~~~
 
-Với cart, kết quả false có thể dẫn người dùng tới luồng tạo giỏ mới. Với OTP hoặc session bị hết hạn, false là lý do **không** được hồi sinh khóa cũ bằng upsert mặc định.
+For a cart, returning `false` can route the user into creating a new cart. For an expired OTP or session, `false` is precisely why you must **not** resurrect the old key with a default `upsert`.
 
-### 12.1. Race condition GET rồi TOUCH
+### 12.1. Race Condition Between GET and TOUCH
 
 ~~~text
-10:29:59.900  GET thành công
-10:30:00.000  Document hết hạn
-10:30:00.100  TOUCH trả not-found
+10:29:59.900  GET succeeds
+10:30:00.000  Document expires
+10:30:00.100  TOUCH returns not-found
 ~~~
 
-Đây không phải lỗi kỳ lạ; hai lệnh không nguyên tử. GET-AND-TOUCH tránh khoảng hở của hai lệnh nếu nghiệp vụ cho phép gia hạn đồng thời với đọc. Ngược lại, khi buộc phải kiểm tra field trước khi gia hạn, vẫn cần xử lý concurrency phù hợp.
+This is not a mysterious bug; the two commands are not atomic. GET-AND-TOUCH avoids the two-command gap when business logic permits extending simultaneously with reading. Conversely, when you must inspect fields before extending, handle concurrency appropriately.
 
-### 12.2. Timeout không chứng minh TOUCH chưa được áp
+### 12.2. Timeout Does Not Prove TOUCH Was Not Applied
 
-Nếu client bị timeout, thao tác có thể đã tới server và thay expiry nhưng response bị mất. Không mặc định retry vô hạn, vì mỗi lần retry có thể tạo deadline mới. Với nghiệp vụ nhạy cảm, đọc/đối soát expiry metadata khi khả thi và thiết kế idempotency/giới hạn retry rõ ràng.
+If the client times out, the operation may already have reached the server and updated expiry while the response was lost. Do not retry indefinitely by default, since each retry could establish a new deadline. For sensitive flows, inspect/reconcile expiry metadata where feasible and design explicit idempotency and retry bounds.
 
-## 13. Spring Data repository và SDK TOUCH là hai đường khác nhau
+## 13. Spring Data Repositories and SDK TOUCH Are Separate Paths
 
-Entity ví dụ:
+Example entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
 import org.springframework.data.couchbase.core.mapping.Document;
 
-@Document(expiry = 1800) // TTL tĩnh ở các version hỗ trợ, đơn vị giây
+@Document(expiry = 1800) // Static TTL in supported versions, in seconds
 public class CartDocument {
 
     @Id
@@ -477,42 +477,42 @@ public interface CartRepository
 }
 ~~~
 
-Điểm phân biệt:
+Key distinctions:
 
-- `repository.findById(id)` đọc entity, **không tự được hiểu là GET-AND-TOUCH**.
-- `repository.save(entity)` đi qua mapper có thể áp TTL trên `@Document` theo semantics version/operation.
-- `collection.touch(...)` và `getAndTouch(...)` là SDK trực tiếp; chúng không tự đọc `@Document(expiry)`.
-- `CouchbaseTemplate` có thể hỗ trợ các mutation/options khác tùy version; cần kiểm tra tác dụng expiry của đường template.
-- SQL++ `SELECT` không tự gia hạn TTL như GET-AND-TOUCH; Query service/index không phải điều kiện của SDK TOUCH theo key.
+- `repository.findById(id)` reads the entity; it **must not be assumed to behave like GET-AND-TOUCH**.
+- `repository.save(entity)` goes through the mapper and can apply `@Document` TTL per version/operation semantics.
+- `collection.touch(...)` and `getAndTouch(...)` are direct SDK calls; they do not read `@Document(expiry)`.
+- `CouchbaseTemplate` may support other mutations/options depending on version; verify expiry effects of the template path.
+- SQL++ `SELECT` does not auto-extend TTL like GET-AND-TOUCH; the Query service/indexes are not required for key-based SDK TOUCH.
 
-Khi nhiều service dùng repository, template và SDK trên cùng document, phải xác định **ai có quyền làm mới expiry**, và kiểm thử thứ tự mutation/CAS để tránh save sau đó reset hạn ngoài ý muốn.
+When multiple services use repositories, templates, and the SDK on the same document, define **who owns refreshing expiry**, and test mutation ordering/CAS so a later `save` does not accidentally reset the deadline.
 
-## 14. Server `maxTTL` có thể giới hạn expiry được đặt
+## 14. Server `maxTTL` Can Cap the Set Expiry
 
-Couchbase Server có thể áp maximum TTL ở bucket và/hoặc collection, tùy phiên bản.
+Couchbase Server can enforce a maximum TTL at the bucket and/or collection level, depending on the version.
 
-| Thao tác client | Server policy | Hành vi cần xác minh |
+| Client Operation | Server Policy | Behavior to Verify |
 | --- | --- | --- |
-| TOUCH 30 phút | Collection maxTTL 10 phút | Có thể bị giới hạn khoảng 10 phút |
-| GET-AND-TOUCH 20 phút | Bucket maxTTL 1 giờ | TTL 20 phút có thể hợp lệ |
-| TOUCH 2 giờ | Collection maxTTL 30 phút | Có thể bị giới hạn còn khoảng 30 phút |
-| TOUCH một document trước đó không TTL | Server maxTTL | Cần xem expiry metadata hiệu lực |
-| TOUCH với `Duration.ZERO` | Có maxTTL | Không suy ra document được giữ vô thời hạn |
+| TOUCH 30 minutes | Collection `maxTTL` 10 minutes | May be capped around 10 minutes |
+| GET-AND-TOUCH 20 minutes | Bucket `maxTTL` 1 hour | 20-minute TTL can hold |
+| TOUCH 2 hours | Collection `maxTTL` 30 minutes | May be capped around 30 minutes |
+| TOUCH a previously non-expiring doc | Server `maxTTL` | Inspect effective expiry metadata |
+| TOUCH with `Duration.ZERO` | `maxTTL` present | Do not assume document stays forever |
 
-`maxTTL` là **chính sách phía server**; không tự phát sinh từ `@Document` hoặc property Spring Boot kết nối. Cần xem cấu hình của đúng bucket/collection mà handle đang sử dụng.
+`maxTTL` is a **server-side policy**; it does not originate from `@Document` or Spring Boot connection properties. Check the configuration of the exact bucket/collection used by your handle.
 
 ~~~mermaid
 flowchart LR
-    A["touch / getAndTouch với Duration"] --> B["Couchbase Server"]
+    A["touch / getAndTouch with Duration"] --> B["Couchbase Server"]
     C["Bucket/collection maxTTL"] --> B
-    B --> D["Expiry metadata thực tế"]
+    B --> D["Actual expiry metadata"]
 ~~~
 
-Đừng tự xem maxTTL như hard deadline tính từ lúc tạo session. Sliding updates có thể được xử lý theo chính sách khác; nếu muốn giới hạn 8 giờ kể từ phát hành, cần **lưu và kiểm tra hard deadline nghiệp vụ**.
+Do not treat `maxTTL` as a hard deadline measured from session creation time. Sliding updates may be handled under different rules; to enforce an 8-hour cap from issuance, **store and validate the business hard deadline**.
 
-## 15. Reactive API: TOUCH và GET-AND-TOUCH
+## 15. Reactive API: TOUCH and GET-AND-TOUCH
 
-Couchbase Java SDK reactive cung cấp những thao tác tương ứng:
+The reactive Couchbase Java SDK provides the corresponding operations:
 
 ~~~java
 import java.time.Duration;
@@ -533,17 +533,17 @@ Mono<GetResult> readAndRenew =
         );
 ~~~
 
-Một `Mono` là mô tả pipeline; chỉ tạo nó chưa chắc mutation đã được thực thi. Cần subscription theo ngữ nghĩa Reactor.
+A `Mono` is a pipeline description; constructing it does not execute the mutation. A subscription is required per Reactor semantics.
 
-**Các lỗi cần tránh:**
+**Mistakes to avoid:**
 
-- Retry/resubscribe có thể thực hiện TOUCH nhiều lần và kéo dài deadline hơn dự định.
-- `Mono.timeout(Duration.ofSeconds(2))` là **pipeline timeout**, không phải TTL document.
-- Hủy subscription không chứng minh server chưa nhận mutation.
-- Không gọi `block()` trên WebFlux event-loop để “chắc chắn đã gia hạn”.
-- Không nuốt mọi lỗi thành `Mono.empty()`, vì outage và document-not-found khác nhau.
+- Retries/resubscriptions can execute TOUCH multiple times and push the deadline farther than intended.
+- `Mono.timeout(Duration.ofSeconds(2))` is a **pipeline timeout**, not a document TTL.
+- Canceling a subscription does not prove the server never received the mutation.
+- Never call `block()` on a WebFlux event-loop thread to "make sure it renewed."
+- Do not swallow all errors into `Mono.empty()`, because outages differ from document-not-found.
 
-Ví dụ chỉ xem cart đã hết hạn như không có dữ liệu:
+Example treating an expired cart as absent data:
 
 ~~~java
 import java.time.Duration;
@@ -564,35 +564,35 @@ Mono<JsonObject> cart =
                 );
 ~~~
 
-Ví dụ trên **chỉ phù hợp khi nghiệp vụ cho phép gia hạn mọi cart được đọc**. Nếu đây chỉ là endpoint hiển thị cart, thay `getAndTouch` bằng `get` để không gia hạn.
+This example is **only appropriate when business rules permit extending every cart that is read**. If this is purely a cart-display endpoint, replace `getAndTouch` with `get` to avoid extending.
 
-## 16. Hiệu năng: một read có thể trở thành metadata write
+## 16. Performance: A Read Can Turn into a Metadata Write
 
-Get-and-touch có thể giảm round trip so với GET + TOUCH, nhưng nó khiến mỗi lần đọc đi kèm một **metadata mutation**. Với các session được đọc hàng trăm lần/phút, điều này tạo thêm tải và có thể ảnh hưởng CAS conflict.
+Get-and-touch can save a round trip compared to GET + TOUCH, yet it turns every read into a **metadata mutation**. For sessions read hundreds of times per minute, this adds write load and can increase CAS conflicts.
 
-Ví dụ minh họa số lệnh, không phải benchmark:
+Illustrative operation counts, not a benchmark:
 
 ~~~text
-100 lượt đọc session mỗi phút:
+100 session reads per minute:
 
-GET thuần:              khoảng 100 KV read
-GET-AND-TOUCH mỗi lần:  khoảng 100 lần có mutation expiry
-GET + TOUCH mỗi lần:    khoảng 100 GET và 100 TOUCH
+Plain GET:              ~100 KV reads
+GET-AND-TOUCH each:     ~100 calls with expiry mutations
+GET + TOUCH each:       ~100 GETs and 100 TOUCHes
 ~~~
 
-Vì vậy ưu tiên thiết kế theo chính sách:
+Therefore, prefer policy-driven design:
 
-1. Gia hạn khi có tương tác thật sự được phép.
-2. Không renew trên các request thụ động.
-3. Nếu phù hợp, chỉ renew khi remaining TTL dưới ngưỡng, chẳng hạn còn dưới 5 phút.
-4. Nếu dùng GET rồi kiểm tra expiry trước TOUCH, phải xử lý race; không coi hai lệnh là atomic.
-5. Đo latency p95/p99, lỗi KV, số touch, CAS conflict và tải Data service.
+1. Extend only on genuinely permitted interactions.
+2. Never renew on passive requests.
+3. Where appropriate, renew only when remaining TTL falls below a threshold, e.g. under 5 minutes.
+4. If using GET to check expiry before TOUCH, handle the race; do not treat two commands as atomic.
+5. Measure p95/p99 latency, KV errors, touch counts, CAS conflicts, and Data service load.
 
-Không mặc định đọc expiry metadata cho mọi request production nếu chi phí không cần thiết; bật theo nhu cầu kiểm chứng hoặc nghiệp vụ cụ thể.
+Do not enable reading expiry metadata on every production request by default if the cost is unnecessary; enable it for verification or specific business needs.
 
-## 17. Đọc metadata expiry để kiểm chứng
+## 17. Reading Expiry Metadata to Verify
 
-SDK Java có thể trả thông tin expiry khi gọi `get` với option phù hợp:
+The Java SDK can return expiry information when calling `get` with the appropriate option:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -607,32 +607,32 @@ result.expiryTime().ifPresent(deadline ->
 );
 ~~~
 
-`withExpiry(true)` yêu cầu SDK/server trả thêm expiry metadata. `expiryTime()` có kết quả tùy chọn ở những SDK hỗ trợ; cần đọc contract release đang dùng để diễn giải thiếu metadata.
+`withExpiry(true)` asks the SDK/server to return expiry metadata. `expiryTime()` yields an optional result in supporting SDKs; read your release contract to interpret missing metadata.
 
-**Quy trình kiểm chứng touch:**
+**Touch verification procedure:**
 
-1. Ghi một document có TTL 15 giây trong collection test có maxTTL đã biết.
-2. Đọc metadata expiry và CAS ban đầu.
-3. Sau 2 giây, gọi `touch(id, Duration.ofSeconds(15))`.
-4. Đọc metadata sau và so sánh: hạn mới phải dịch theo ý định nếu policy cho phép.
-5. Kiểm tra JSON content không đổi.
-6. Với CAS, so token trước/sau để nắm semantics thực tế trong môi trường đó.
+1. Write a document with a 15-second TTL in a test collection with a known `maxTTL`.
+2. Read initial expiry metadata and CAS.
+3. After 2 seconds, call `touch(id, Duration.ofSeconds(15))`.
+4. Read metadata afterward and compare: the new deadline should shift as intended if policy allows.
+5. Verify JSON content remained unchanged.
+6. For CAS, compare before/after tokens to understand actual semantics in that environment.
 
-**Quy trình kiểm chứng get-and-touch:**
+**Get-and-touch verification procedure:**
 
-1. Ghi document với TTL ngắn và JSON rõ.
-2. Đọc expiry metadata trước.
-3. `getAndTouch(id, Duration.ofSeconds(20))`.
-4. Kiểm tra JSON được trả về.
-5. Đọc lại expiry và xác nhận deadline mới.
-6. Gọi `get(id)` thường rồi kiểm tra không có gia hạn thêm.
-7. Thử key không tồn tại/hết hạn.
+1. Write a document with a short TTL and distinct JSON.
+2. Read expiry metadata beforehand.
+3. Call `getAndTouch(id, Duration.ofSeconds(20))`.
+4. Verify the returned JSON.
+5. Re-read expiry and confirm the new deadline.
+6. Call plain `get(id)` and verify no further extension occurred.
+7. Test nonexistent/expired keys.
 
-Đừng assert tại đúng một mili giây; dùng độ dung sai và polling có deadline để tránh flaky tests.
+Do not assert to the exact millisecond; use tolerances and deadline-bounded polling to avoid flaky tests.
 
-## 18. Tạo dữ liệu test và kiểm tra hard deadline
+## 18. Creating Test Data and Checking Hard Deadlines
 
-Ví dụ insert một key test riêng:
+Example inserting an isolated test key:
 
 ~~~java
 import java.time.Duration;
@@ -650,9 +650,9 @@ testCollection.upsert(
 );
 ~~~
 
-Đặt test trong collection riêng, dọn key còn lại nếu test lỗi, và kiểm tra policy maxTTL trước. Một test trong collection production có TTL hoặc RBAC khác có thể cho kết quả sai lệch.
+Place tests in an isolated collection, clean up leftover keys on failure, and verify `maxTTL` policy beforehand. Running tests in a production collection with different TTL or RBAC settings can skew results.
 
-Unit test phép tính deadline không cần Couchbase:
+Unit testing deadline math without Couchbase:
 
 ~~~java
 import java.time.Clock;
@@ -686,30 +686,30 @@ class SessionExpiryPolicyTest {
 }
 ~~~
 
-Unit test chứng minh chính sách, còn integration test chứng minh metadata expiry đã được Couchbase Server áp dụng. Cần cả hai.
+Unit tests prove the policy calculation, while integration tests prove expiry metadata was applied by Couchbase Server. Both are needed.
 
-## 19. Chẩn đoán lỗi thường gặp
+## 19. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Cart bị gia hạn khi chỉ xem | Getter dùng getAndTouch | Chuyển read-only sang get |
-| Session sống quá hard deadline | TOUCH 20 phút không xét thời điểm phát hành | Tính effective deadline và kiểm tra quyền truy cập |
-| OTP sống lâu hơn dự kiến | Luồng kiểm tra OTP có TOUCH | Bỏ gia hạn, giữ hạn cố định |
-| TOUCH báo not found | Document đã hết hạn hoặc keyspace sai | Kiểm tra bucket/scope/collection và xử lý nghiệp vụ |
-| GET thành công nhưng TOUCH không tìm thấy | Race giữa hai lệnh | Xử lý not-found; dùng getAndTouch nếu policy cho phép |
-| Repository save gặp CAS conflict | TOUCH có thể thay CAS | Kiểm chứng mutation/version, đọc lại và xử lý conflict |
-| TTL yêu cầu 30m nhưng hiệu lực 10m | Server maxTTL thấp hơn | Xem cấu hình bucket/collection |
-| TOUCH xong content vẫn cũ | TOUCH không sửa JSON | Dùng replace/subdocument update |
-| Content mất field sau replace | Replace JSON không đầy đủ | Merge đầy đủ hoặc dùng subdocument |
-| Reactive TOUCH không chạy | Publisher chưa được subscribe | Kiểm tra subscription/error |
-| Retry làm deadline kéo dài | TOUCH được gọi lại sau timeout | Fixed deadline hoặc kiểm soát retry |
-| Timeout nhưng không rõ hạn có đổi | Response thất lạc sau khi server áp mutation | Đối soát metadata |
-| SQL++ không thấy document | Query/index/consistency hoặc document hết hạn | Kiểm tra KV theo ID trước |
-| Document expired nhưng disk chưa giảm | Expiry logic không đồng thời thu hồi vật lý | Theo dõi metrics server |
+| Cart gets extended on view-only | Getter uses `getAndTouch` | Switch read-only paths to `get` |
+| Session lives past hard deadline | 20-minute TOUCH ignores issuance time | Compute effective deadline and enforce access checks |
+| OTP lives longer than expected | OTP verification path calls TOUCH | Remove extension, keep fixed deadline |
+| TOUCH reports not found | Document expired or wrong keyspace | Check bucket/scope/collection and handle per business logic |
+| GET succeeds yet TOUCH returns not found | Race between the two commands | Handle not-found; use `getAndTouch` if policy permits |
+| Repository save hits CAS conflict | TOUCH may alter CAS | Verify mutation/version behavior, re-read and handle conflict |
+| Requested 30m TTL yet effective is 10m | Lower server `maxTTL` | Inspect bucket/collection configuration |
+| Content remains old after TOUCH | TOUCH does not modify JSON | Use `replace` or sub-document updates |
+| Content loses fields after replace | Replace JSON incomplete | Merge fully or use sub-document operations |
+| Reactive TOUCH never runs | Publisher not subscribed | Check subscription and error handling |
+| Retry shifts deadline farther | TOUCH called again after timeout | Use fixed deadline or bounded retry |
+| Timed out, unclear if deadline changed | Response lost after server applied mutation | Reconcile metadata |
+| SQL++ does not see document | Query/index/consistency or expired doc | Check KV by ID first |
+| Document expired yet disk hasn't dropped | Logical expiry does not synchronously reclaim storage | Monitor appropriate server metrics |
 
-## 20. Bài tập tình huống: giỏ hàng, session và OTP
+## 20. Scenario Exercise: Carts, Sessions, and OTPs
 
-Một hệ thống checkout có:
+A checkout system has:
 
 ~~~text
 commerce.checkout.carts
@@ -717,54 +717,53 @@ commerce.checkout.sessions
 commerce.checkout.otp_codes
 ~~~
 
-Chính sách:
+Policies:
 
-- Cart: TTL 30 phút từ **lần sửa giỏ** hợp lệ gần nhất, không renew khi chỉ xem.
-- Session: idle TTL 20 phút, hard lifetime 8 giờ, có field `revoked` phải kiểm tra.
-- OTP: hết hạn đúng 5 phút từ phát hành, không renew khi kiểm tra mã.
-- Server maxTTL của `carts` đang là 10 phút.
-- Ứng dụng có cả repository, SDK blocking và reactive.
+- Cart: 30-minute TTL from the latest valid **cart edit**, never renewed on view-only.
+- Session: 20-minute idle TTL, 8-hour hard lifetime, includes a `revoked` field that must be checked.
+- OTP: expires exactly 5 minutes from issuance, never renewed when verifying codes.
+- Server `maxTTL` on `carts` is currently 10 minutes.
+- The application uses repositories, blocking SDK, and reactive SDK.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Endpoint chỉ xem cart nên dùng `get` hay `getAndTouch`? Vì sao?
-2. Khi sửa JSON và TTL cùng lúc, `replace` có CAS và expiry mới có lợi gì hơn `replace` rồi `touch`?
-3. Khi đọc session có `revoked`, get-and-touch có thể gia hạn trước khi biết trạng thái gì?
-4. Nếu chỉ còn 10 phút tới hard deadline, có nên TOUCH 20 phút không?
-5. Vì sao server có thể chỉ cho cart sống 10 phút dù SDK yêu cầu 30 phút?
-6. TOUCH có ảnh hưởng tới CAS và `@Version` của repository không?
-7. Nếu GET thành công nhưng TOUCH bị not-found, nên xử lý thế nào?
-8. Với OTP, tại sao get-and-touch làm sai thời hạn an toàn?
-9. Vì sao một `Mono` mới tạo chưa chứng minh TTL được gia hạn?
-10. Hãy thiết kế test đọc expiry metadata trước/sau GET, TOUCH và GET-AND-TOUCH.
+1. Should the view-only cart endpoint use `get` or `getAndTouch`? Why?
+2. When updating JSON and TTL simultaneously, what advantage does `replace` with CAS and new expiry have over `replace` followed by `touch`?
+3. When reading a session with `revoked`, what state might `getAndTouch` extend before the status is known?
+4. If only 10 minutes remain until the hard deadline, should you TOUCH for 20 minutes?
+5. Why might the server let carts live only 10 minutes even when the SDK requests 30 minutes?
+6. Can TOUCH affect CAS and repository `@Version`?
+7. If GET succeeds but TOUCH gets not-found, how should it be handled?
+8. For OTPs, why does `getAndTouch` break security expiration?
+9. Why does a newly created `Mono` not prove the TTL was extended?
+10. Design a test reading expiry metadata before and after GET, TOUCH, and GET-AND-TOUCH.
 
-**Hướng giải:** đọc thuần dùng GET; renewal chỉ ở sự kiện được phép; session phải kiểm tra revoked/hard deadline; document đã hết hạn không được hồi sinh mặc định; maxTTL có thể giới hạn, CAS cần kiểm soát và expiry metadata phải được kiểm chứng trên server.
+**Solution Outline:** pure reads use GET; renewals occur only on authorized events; sessions must check `revoked` and the hard deadline; expired documents must not be resurrected by default; `maxTTL` can cap lifetimes, CAS must be managed, and expiry metadata must be verified on the server.
 
-## 21. Checklist trước production
+## 21. Pre-Production Checklist
 
-- [ ] Mọi lời gọi `touch`/`getAndTouch` có sự kiện nghiệp vụ cho phép đổi expiry.
-- [ ] Getter read-only không âm thầm gia hạn.
-- [ ] OTP, token và deadline cố định không bị renew khi truy cập.
-- [ ] Sliding TTL không vượt absolute lifetime.
-- [ ] Không dùng get-and-touch khi phải kiểm tra nội dung **trước** khi gia hạn.
-- [ ] Khi sửa content và expiry có cạnh tranh, cân nhắc một mutation với CAS.
-- [ ] Đã xử lý document-not-found và race GET/TOUCH.
-- [ ] Đã kiểm tra ảnh hưởng CAS của metadata mutation.
-- [ ] Spring Data repository/template/SDK có chính sách expiry thống nhất.
-- [ ] Biết server `maxTTL` ở đúng keyspace.
-- [ ] TTL có đơn vị tường minh và validation hợp lệ.
-- [ ] Không tạo metadata writes không cần thiết trên mọi read.
-- [ ] Reactive operations được subscribe; retry không kéo dài hạn trái policy.
-- [ ] Ambiguous timeout không bị suy thành chắc chắn chưa đổi expiry.
-- [ ] Có integration test đọc `expiryTime()` trước/sau thao tác.
-- [ ] Có unit test với `Clock.fixed` cho hard deadline.
-- [ ] Không xem TTL là cam kết xóa vật lý ngay khỏi mọi backup/replica.
+- [ ] Every `touch`/`getAndTouch` call corresponds to a business event authorized to alter expiry.
+- [ ] Read-only getters never silently extend lifetimes.
+- [ ] OTPs, tokens, and fixed deadlines are never renewed on access.
+- [ ] Sliding TTL never exceeds absolute lifetime.
+- [ ] `getAndTouch` is not used when content must be inspected **before** extending.
+- [ ] When content and expiry updates face contention, consider a single mutation with CAS.
+- [ ] Document-not-found and GET/TOUCH races are handled.
+- [ ] CAS impact of metadata mutations has been verified.
+- [ ] Spring Data repositories, templates, and SDK share a unified expiry policy.
+- [ ] Server `maxTTL` is known for the exact keyspace.
+- [ ] TTLs have explicit units and valid bounds checking.
+- [ ] Unnecessary metadata writes are avoided on every read.
+- [ ] Reactive operations are subscribed; retries do not extend deadlines against policy.
+- [ ] Ambiguous timeouts are not assumed to mean expiry was definitely unchanged.
+- [ ] Integration tests read `expiryTime()` before and after operations.
+- [ ] Unit tests use `Clock.fixed` for hard deadlines.
+- [ ] TTL is not treated as an immediate physical erasure guarantee across all backups/replicas.
 
-## 22. Tổng kết
+## 22. Summary
 
-`touch(id, Duration)` đặt lại expiry metadata cho một document đang tồn tại **mà không đọc hoặc thay JSON**. `getAndTouch(id, Duration)` vừa lấy nội dung vừa thay expiry trong **một thao tác Key-Value**. Chúng hữu ích cho sliding TTL, nhưng **không phải những lệnh GET thụ động** và không đồng nghĩa với preserve expiry.
+`touch(id, Duration)` resets expiry metadata for an existing document **without reading or modifying JSON**. `getAndTouch(id, Duration)` both retrieves content and updates expiry in **one Key-Value operation**. They are useful for sliding TTLs, yet they are **not passive GET commands** and are not equivalent to preserving expiry.
 
-Khi dùng Spring Data Couchbase, cần phân biệt SDK trực tiếp với repository/`CouchbaseTemplate`, kiểm soát CAS, `maxTTL` và concurrency, đồng thời bảo vệ deadline cố định khỏi retry hoặc gia hạn không được phép.
+When using Spring Data Couchbase, distinguish direct SDK calls from repositories/`CouchbaseTemplate`, manage CAS, `maxTTL`, and concurrency, and protect fixed deadlines against retries or unauthorized renewals.
 
-Bằng cách quy định rõ **khi nào một lượt truy cập được quyền làm mới thời hạn**, kiểm tra hard deadline và đọc lại metadata expiry khi test, ứng dụng có thể sử dụng TOUCH/GET-AND-TOUCH hiệu quả mà không làm sai vòng đời document.
-
+By explicitly defining **when an access is permitted to refresh a lifetime**, enforcing hard deadlines, and inspecting expiry metadata in tests, an application can use TOUCH and GET-AND-TOUCH effectively without corrupting document lifecycles.

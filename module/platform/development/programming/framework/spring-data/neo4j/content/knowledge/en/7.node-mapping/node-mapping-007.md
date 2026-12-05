@@ -1,14 +1,14 @@
-# Đối chiếu entity với node, label và property thực tế
+# Aligning Entities with Actual Nodes, Labels, and Properties
 
-Khi ứng dụng Spring Data Neo4j (SDN) kết nối với một graph đã có dữ liệu, lớp Java phải khớp với cấu trúc node và relationship đang tồn tại trong Neo4j. Một entity có thể biên dịch thành công nhưng vẫn đọc thiếu dữ liệu, không tìm thấy node hoặc ghi ra label/property khác với schema mà các ứng dụng khác đang sử dụng.
+When a Spring Data Neo4j (SDN) application connects to an existing graph with data, the Java classes must match the actual node and relationship structures in Neo4j. An entity can compile cleanly yet still load incomplete data, fail to find nodes, or write labels and properties that differ from the schema other applications rely on.
 
-Vì vậy, trước khi khai báo `@Node`, `@Id`, `@Property` và `@Relationship`, hãy khảo sát dữ liệu thực tế, xác định label chính, tên property, định danh và hướng relationship. Sau đó mới ánh xạ các thành phần đó vào Java và kiểm tra bằng truy vấn Cypher. Annotation mô tả cách SDN ánh xạ dữ liệu; chúng không tự sửa hoặc di chuyển dữ liệu đã có trong database.
+Therefore, before declaring `@Node`, `@Id`, `@Property`, and `@Relationship`, inspect the actual data to identify primary labels, property names, identifiers, and relationship directions. Only then should you map those elements into Java and verify them with Cypher queries. Annotations describe how SDN maps data; they do not modify or migrate data already stored in the database.
 
-## 1. Phân biệt mô hình Java và graph đang lưu
+## 1. Distinguishing the Java Model from the Stored Graph
 
-Trong SDN, entity là góc nhìn hướng đối tượng của ứng dụng. Node và relationship là cấu trúc dữ liệu thực tế trong Neo4j. Hai phía cần thống nhất về ý nghĩa và tên gọi, nhưng không bắt buộc phải dùng cùng tên trong mã Java.
+In SDN, an entity is the application's object-oriented view. Nodes and relationships are the actual data structures in Neo4j. Both sides need to agree on meaning and naming, though they do not have to use the exact same names in Java code.
 
-Ví dụ, graph hiện tại có thể lưu một bộ phim như sau:
+For example, an existing graph might store a movie as follows:
 
 ```cypher
 (:Film {
@@ -18,21 +18,21 @@ Ví dụ, graph hiện tại có thể lưu một bộ phim như sau:
 })
 ```
 
-Ứng dụng có thể dùng lớp Java tên `Movie`, field `id` và `releaseYear`. SDN cần được chỉ dẫn rằng `Movie` ánh xạ vào label `Film`, `id` ánh xạ vào property `movie_id`, còn `releaseYear` ánh xạ vào `released`.
+The application might use a Java class named `Movie`, with fields `id` and `releaseYear`. SDN needs to be told that `Movie` maps to the `Film` label, `id` maps to the `movie_id` property, and `releaseYear` maps to `released`.
 
-| Trong graph Neo4j | Trong Java | Cách ánh xạ |
+| In the Neo4j Graph | In Java | Mapping Approach |
 | --- | --- | --- |
-| Label `Film` | Lớp `Movie` | `@Node("Film")` |
-| Property `movie_id` | Field `id` | `@Id` kết hợp `@Property("movie_id")` |
+| Label `Film` | Class `Movie` | `@Node("Film")` |
+| Property `movie_id` | Field `id` | `@Id` combined with `@Property("movie_id")` |
 | Property `released` | Field `releaseYear` | `@Property("released")` |
-| Relationship `DIRECTED` | Field `directors` trên `Movie` | `@Relationship(type = "DIRECTED", direction = INCOMING)` |
-| Relationship `ACTED_IN` có property `role` | Field `cast` | `@RelationshipProperties` và `@TargetNode` |
+| Relationship `DIRECTED` | Field `directors` on `Movie` | `@Relationship(type = "DIRECTED", direction = INCOMING)` |
+| Relationship `ACTED_IN` with property `role` | Field `cast` | `@RelationshipProperties` and `@TargetNode` |
 
-Đừng giả định tên lớp Java phải trùng label, tên field phải trùng property hoặc tên field relationship phải trùng relationship type. SDN hỗ trợ ánh xạ khác tên thông qua annotation.
+Do not assume that Java class names must match labels, field names must match properties, or relationship field names must match relationship types. SDN supports differing names through annotations.
 
-## 2. Khảo sát label và property trong Neo4j
+## 2. Inspecting Labels and Properties in Neo4j
 
-Trước khi sửa entity, hãy chạy một số truy vấn đọc để biết graph thực sự đang chứa gì. Truy vấn sau cho thấy label và tập property của một số node:
+Before modifying entities, run read queries to see what the graph actually holds. The following query shows labels and property sets for a sample of nodes:
 
 ```cypher
 MATCH (n)
@@ -42,7 +42,7 @@ RETURN labels(n) AS labels,
 LIMIT 20
 ```
 
-Để xem những label phổ biến và số node tương ứng:
+To see the common labels and their node counts:
 
 ```cypher
 MATCH (n)
@@ -51,7 +51,7 @@ RETURN label, count(*) AS nodeCount
 ORDER BY nodeCount DESC
 ```
 
-Sau khi biết label cần khảo sát, hãy xem các property thực tế trên node thuộc nhóm đó:
+Once you know the target label, inspect the actual properties on nodes in that group:
 
 ```cypher
 MATCH (m:Film)
@@ -62,9 +62,9 @@ RETURN m.movie_id AS movieId,
 LIMIT 20
 ```
 
-`keys(m)` giúp nhận biết property đang có trên từng node. Các node cùng label không nhất thiết có tập property giống hệt nhau: một số node có thể thiếu `released`, hoặc có thêm property do ứng dụng khác ghi. Neo4j không lưu property có giá trị `null`; vì vậy, property không xuất hiện có thể biểu thị dữ liệu chưa được cung cấp.
+`keys(m)` reveals the properties present on each node. Nodes with the same label do not necessarily share the exact same set of properties: some nodes may lack `released`, or carry extra properties written by another application. Neo4j does not store properties with `null` values; therefore, a missing property can indicate data that has not been provided.
 
-Khảo sát relationship cũng quan trọng như khảo sát node. Truy vấn sau cho biết label ở hai đầu, type và các property của relationship:
+Inspecting relationships is just as important as inspecting nodes. The following query shows labels at both endpoints, relationship types, and relationship properties:
 
 ```cypher
 MATCH (source)-[r]->(target)
@@ -75,20 +75,20 @@ RETURN labels(source) AS sourceLabels,
 LIMIT 30
 ```
 
-Ví dụ kết quả có thể cho thấy `Person` nối đến `Film` bằng `DIRECTED`, còn `ACTED_IN` có property `role`. Đây là cơ sở để khai báo `direction` và `@RelationshipProperties` chính xác.
+For example, results might show `Person` connecting to `Film` via `DIRECTED`, and `ACTED_IN` having a `role` property. This provides the basis for declaring `direction` and `@RelationshipProperties` accurately.
 
-Nếu cần kiểm tra các ràng buộc và index hiện có trong Neo4j 5, có thể dùng:
+If you need to inspect existing constraints and indexes in Neo4j 5, you can run:
 
 ```cypher
 SHOW CONSTRAINTS;
 SHOW INDEXES;
 ```
 
-Các truy vấn khảo sát này chỉ đọc dữ liệu. Không suy ra schema từ một node duy nhất; hãy kiểm tra nhiều node đại diện, các trường hợp thiếu property và những loại relationship thực sự xuất hiện.
+These inspection queries are read-only. Never infer a schema from a single node; inspect multiple representative nodes, missing-property cases, and the relationship types that actually appear.
 
-## 3. Đối chiếu label với `@Node`
+## 3. Aligning Labels with `@Node`
 
-Nếu `@Node` không chỉ định label, SDN dùng simple class name làm primary label. Ví dụ lớp `Movie` mặc định ánh xạ với label `Movie`. Nếu graph đang dùng label `Film`, cần khai báo tường minh:
+If `@Node` does not specify a label, SDN uses the simple class name as the primary label. For instance, the `Movie` class defaults to the `Movie` label. If the graph uses the `Film` label, declare it explicitly:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -109,15 +109,15 @@ public class Movie {
 }
 ```
 
-Ở đây, `@Node("Film")` đặt primary label là `Film`, còn tên lớp Java vẫn là `Movie`. Việc chỉ đổi tên lớp Java hoặc chỉ đổi annotation không tự đổi label của các node cũ. Nếu muốn chuyển schema từ `Movie` sang `Film`, cần lập kế hoạch cập nhật dữ liệu, truy vấn, index và constraint tương ứng.
+Here, `@Node("Film")` sets the primary label to `Film`, while the Java class remains `Movie`. Changing only the Java class name or only the annotation does not automatically update labels on existing nodes. If you want to migrate the schema from `Movie` to `Film`, plan corresponding updates for data, queries, indexes, and constraints.
 
-Một node có thể có nhiều label, ví dụ `:Film:Searchable`. Primary label dùng để nhận diện loại entity; label bổ sung có thể thể hiện nhóm hoặc đặc tính chung. Khi ánh xạ một entity, hãy bảo đảm primary label được khai báo đúng với dữ liệu hiện có. Không dùng label bổ sung làm primary chỉ vì nó xuất hiện trên một số node.
+A node can carry multiple labels, such as `:Film:Searchable`. The primary label identifies the entity type; additional labels can denote shared groups or traits. When mapping an entity, ensure the primary label matches the existing data. Do not pick an additional label as primary simply because it appears on some nodes.
 
-Label phân biệt chữ hoa và chữ thường. `Film`, `film` và `FILM` là các label khác nhau. Khi truy vấn không trả kết quả như mong đợi, hãy kiểm tra chính tả và cách viết hoa trong database trước khi thay đổi mapping.
+Labels are case-sensitive. `Film`, `film`, and `FILM` are distinct labels. When queries do not return expected results, verify spelling and casing in the database before changing mappings.
 
-## 4. Đối chiếu property với field Java
+## 4. Aligning Properties with Java Fields
 
-Nếu tên property trong Neo4j trùng với tên field Java, SDN có thể ánh xạ theo tên mặc định. Khi hai bên khác nhau, dùng `@Property` để chỉ rõ tên property thực tế.
+If the property name in Neo4j matches the Java field name, SDN maps it by default name. When the two differ, use `@Property` to specify the actual property name.
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -131,7 +131,7 @@ public class Movie {
     @Property("movie_id")
     private String id;
 
-    private String title; // ánh xạ property title
+    private String title; // maps the title property
 
     @Property("released")
     private Integer releaseYear;
@@ -141,24 +141,24 @@ public class Movie {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `id` đọc và ghi property `movie_id`.
-- `title` giữ nguyên tên property `title`.
-- `releaseYear` đọc và ghi property `released`.
-- `originalTitle` đọc và ghi property `original_title`.
+- `id` reads and writes the `movie_id` property.
+- `title` keeps the property name `title`.
+- `releaseYear` reads and writes the `released` property.
+- `originalTitle` reads and writes the `original_title` property.
 
-SDN không tự chuyển camelCase thành snake_case. Nếu graph dùng `original_title`, chỉ khai báo field `originalTitle` là chưa đủ; cần `@Property("original_title")`.
+SDN does not automatically convert camelCase to snake_case. If the graph uses `original_title`, declaring the field `originalTitle` alone is not enough; `@Property("original_title")` is required.
 
-Một property có thể vắng mặt trên một số node. Với field kiểu tham chiếu như `Integer`, `String` hoặc `BigDecimal`, ứng dụng có thể nhận `null` khi dữ liệu không tồn tại. Hãy quyết định rõ field nào là tùy chọn và xử lý null ở tầng nghiệp vụ. Nếu property bắt buộc theo quy tắc miền nghiệp vụ, cần xác thực trước khi ghi và cân nhắc ràng buộc phù hợp trong database.
+A property may be absent on some nodes. With reference-type fields such as `Integer`, `String`, or `BigDecimal`, the application may receive `null` when the data is absent. Decide clearly which fields are optional and handle nulls in the business layer. If a property is mandatory by domain rules, validate it before writing and consider an appropriate database constraint.
 
-Không khai báo một field Java chỉ vì nó xuất hiện trong một node mẫu. Trước hết hãy xác định ứng dụng có cần dữ liệu đó hay không. Các property không được entity ánh xạ không trở thành field Java một cách tự động. Ngược lại, field được ánh xạ nhưng không có giá trị sẽ không tạo ra property Neo4j mang giá trị `null`.
+Do not declare a Java field simply because it appeared on a sample node. First determine whether the application actually needs that data. Properties not mapped by the entity do not automatically become Java fields. Conversely, mapped fields with no value do not create Neo4j properties storing `null`.
 
-## 5. Đối chiếu ID và định danh thực tế
+## 5. Aligning IDs and Actual Identifiers
 
-`@Id` cho SDN biết field nào là định danh của entity. Field này phải tương ứng với chiến lược định danh đang dùng trong ứng dụng và database.
+`@Id` tells SDN which field serves as the entity identifier. This field must match the identification strategy used by the application and database.
 
-Nếu graph đã có business key như `movie_id`, có thể ánh xạ trực tiếp:
+If the graph already has a business key such as `movie_id`, map it directly:
 
 ```java
 @Node("Film")
@@ -172,7 +172,7 @@ public class Movie {
 }
 ```
 
-Trước khi chọn business key, kiểm tra rằng giá trị đó thực sự ổn định, có mặt trên các node cần quản lý và không bị trùng. Ví dụ:
+Before choosing a business key, verify that the value is genuinely stable, present on all managed nodes, and free of duplicates. For example:
 
 ```cypher
 MATCH (m:Film)
@@ -189,9 +189,9 @@ RETURN movieId, occurrences
 ORDER BY occurrences DESC
 ```
 
-Nếu graph dùng internal ID hoặc một chiến lược sinh ID khác, hãy cấu hình theo cơ chế ID mà phiên bản SDN và ứng dụng đang sử dụng. Không tự coi một property có tên `id` là duy nhất nếu database chưa bảo đảm điều đó. `@Id` là metadata ánh xạ của SDN; để bảo vệ tính duy nhất trước các luồng ghi đồng thời, cần có uniqueness constraint tương ứng trong Neo4j.
+If the graph uses internal IDs or another ID generation strategy, configure it according to the ID mechanism supported by your SDN version and application. Never assume a property named `id` is unique unless the database enforces it. `@Id` is SDN mapping metadata; to guarantee uniqueness under concurrent writes, create a corresponding uniqueness constraint in Neo4j.
 
-Ví dụ tạo constraint cho business key trên Neo4j 5:
+Example of creating a constraint for a business key in Neo4j 5:
 
 ```cypher
 CREATE CONSTRAINT film_movie_id_unique IF NOT EXISTS
@@ -199,18 +199,18 @@ FOR (m:Film)
 REQUIRE m.movie_id IS UNIQUE
 ```
 
-Trước khi tạo constraint, phải xử lý node thiếu ID hoặc trùng ID. Nếu không, lệnh tạo constraint có thể thất bại do dữ liệu hiện hữu vi phạm quy tắc.
+Before creating a constraint, resolve any nodes with missing or duplicate IDs. Otherwise, constraint creation will fail due to existing data violating the rule.
 
-## 6. Đối chiếu relationship type và direction
+## 6. Aligning Relationship Types and Directions
 
-Relationship cần khớp cả type lẫn hướng so với node hiện tại. Giả sử graph lưu:
+Relationships must match both type and direction relative to the current node. Suppose the graph stores:
 
 ```cypher
 (:Person)-[:DIRECTED]->(:Film)
 (:Person)-[:ACTED_IN {role: "Mira"}]->(:Film)
 ```
 
-Nếu lớp `Movie` đại diện cho node `Film` và có field chứa những người tham gia, relationship đi **vào** node phim. Vì vậy, mapping từ góc nhìn `Movie` cần dùng `INCOMING`:
+If the `Movie` class represents `Film` nodes and has a field listing participants, the relationship comes **into** the movie node. Therefore, mapping from the `Movie` perspective requires `INCOMING`:
 
 ```java
 import java.util.Set;
@@ -234,13 +234,13 @@ public class Movie {
 }
 ```
 
-Từ `Movie`, SDN đi ngược theo relationship `DIRECTED` để lấy các node `Person` ở đầu nguồn. Nếu field nằm trên `Person` và biểu diễn phim mà người đó đạo diễn, cùng relationship này sẽ là `OUTGOING` từ góc nhìn của `Person`.
+From `Movie`, SDN traverses backward along `DIRECTED` relationships to fetch the source `Person` nodes. If the field were on `Person` representing films directed by that person, the same relationship would be `OUTGOING` from `Person`'s perspective.
 
-Không nên dựa vào tên field `directors` để đoán type hoặc hướng. Hãy nhìn mẫu relationship thực tế trong Cypher và khai báo rõ `type` cùng `direction`. Hướng mặc định của `@Relationship` là `OUTGOING`; nếu graph lưu hướng ngược lại, bỏ qua `direction` có thể làm mapping không đi theo đường liên kết mong muốn.
+Do not rely on a field name like `directors` to guess the type or direction. Check the actual relationship pattern in Cypher and explicitly declare both `type` and `direction`. The default direction of `@Relationship` is `OUTGOING`; if the graph stores the reverse direction, omitting `direction` can prevent mapping from following the intended links.
 
-## 7. Ánh xạ relationship có property
+## 7. Mapping Relationships with Properties
 
-Relationship `ACTED_IN` có property `role`. Đây là dữ liệu của lần một người tham gia một bộ phim, không phải thuộc tính cố định của `Person` hoặc `Film`. SDN dùng `@RelationshipProperties` và `@TargetNode` để ánh xạ kiểu dữ liệu này:
+The `ACTED_IN` relationship has a `role` property. This belongs to the instance of a person participating in a film, not as a fixed attribute on `Person` or `Film`. SDN uses `@RelationshipProperties` and `@TargetNode` to map this kind of data:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -260,45 +260,45 @@ public class ActingCredit {
 }
 ```
 
-Trong entity `Movie`, khai báo collection relationship theo đúng hướng của graph:
+On the `Movie` entity, declare the relationship collection with the direction matching the graph:
 
 ```java
 @Relationship(type = "ACTED_IN", direction = Direction.INCOMING)
 private Set<ActingCredit> cast;
 ```
 
-`ActingCredit` mô tả relationship từ `Person` đến `Film`; `actor` là node ở đầu kia khi nhìn từ `Movie`. `@RelationshipId` là metadata định danh relationship do Neo4j quản lý, không phải business key để ứng dụng tự tạo tùy ý.
+`ActingCredit` describes the relationship from `Person` to `Film`; `actor` is the node at the other end when viewed from `Movie`. `@RelationshipId` is metadata identifying the Neo4j-managed relationship, not an arbitrary application-generated business key.
 
-Nếu relationship thực tế không có property nào, có thể ánh xạ trực tiếp đến entity đích như `Set<Person>`. Nếu có các thuộc tính như `role`, `joinedAt`, `source` hoặc `weight`, hãy xác định chúng mô tả liên kết hay một node riêng. Dữ liệu phụ thuộc vào từng lần kết nối thường phù hợp với relationship properties.
+If the actual relationship has no properties, you can map directly to the target entity such as `Set<Person>`. If attributes like `role`, `joinedAt`, `source`, or `weight` exist, determine whether they describe the link or a separate node. Data specific to each connection typically fits relationship properties.
 
-## 8. Một quy trình đối chiếu thực tế
+## 8. A Practical Alignment Workflow
 
-Có thể thực hiện theo thứ tự sau để giảm lỗi mapping:
+You can follow this sequence to reduce mapping errors:
 
-1. **Chọn nhóm node cần ánh xạ.** Dùng label thực tế để truy vấn một số node đại diện, kể cả node cũ và node mới.
-2. **Ghi lại label.** Xác định primary label, label bổ sung và cách viết hoa chính xác.
-3. **Lập danh sách property.** Ghi tên, kiểu dữ liệu, mức độ bắt buộc và tỷ lệ node có property đó.
-4. **Xác minh định danh.** Kiểm tra null, trùng lặp và uniqueness constraint hiện có.
-5. **Khảo sát relationship.** Ghi type, hướng, label ở hai đầu và property trên relationship.
-6. **Khai báo annotation.** Dùng `@Node`, `@Id`, `@Property`, `@Relationship` và `@RelationshipProperties` theo schema đã xác nhận.
-7. **Đọc thử.** Tìm một entity theo ID và kiểm tra field, label, relationship được ánh xạ đúng.
-8. **Ghi thử trong môi trường kiểm thử.** Lưu entity rồi truy vấn lại bằng Cypher để so sánh node/relationship thực tế với ý định ban đầu.
-9. **Kiểm tra constraint và index.** Bảo đảm các truy vấn quan trọng có ràng buộc dữ liệu và kế hoạch thực thi phù hợp.
+1. **Select the node group to map.** Use actual labels to query several representative nodes, including older and newer ones.
+2. **Record the labels.** Identify the primary label, additional labels, and exact capitalization.
+3. **List the properties.** Record names, data types, whether they are required, and what proportion of nodes carry each property.
+4. **Verify identifiers.** Check for nulls, duplicates, and existing uniqueness constraints.
+5. **Inspect relationships.** Record types, directions, endpoint labels, and properties on relationships.
+6. **Declare annotations.** Apply `@Node`, `@Id`, `@Property`, `@Relationship`, and `@RelationshipProperties` according to the confirmed schema.
+7. **Test reads.** Fetch an entity by ID and verify that fields, labels, and relationships map accurately.
+8. **Test writes in a test environment.** Save an entity and re-query with Cypher to compare actual nodes/relationships against your original intent.
+9. **Check constraints and indexes.** Ensure critical queries have proper data constraints and execution plans.
 
-Một bảng mapping nhỏ giúp đội phát triển và người quản trị database cùng kiểm tra:
+A concise mapping table helps developers and database administrators verify together:
 
-| Thành phần | Graph hiện tại | Entity SDN | Kết quả cần xác minh |
+| Element | Current Graph | SDN Entity | What to Verify |
 | --- | --- | --- | --- |
-| Primary label | `Film` | `@Node("Film")` trên `Movie` | Đọc đúng node phim |
-| ID | `movie_id` | `@Id @Property("movie_id")` trên `id` | Tìm đúng entity, không trùng ID |
-| Tên phim | `title` | `title` | Giá trị đọc/ghi nhất quán |
-| Năm phát hành | `released` | `@Property("released")` trên `releaseYear` | Đúng tên và kiểu dữ liệu |
-| Đạo diễn | `DIRECTED`, `Person -> Film` | `@Relationship(..., INCOMING)` | Duyệt đúng hướng |
-| Vai diễn | `ACTED_IN` có `role` | `ActingCredit` | Property thuộc relationship |
+| Primary label | `Film` | `@Node("Film")` on `Movie` | Reads the right movie nodes |
+| ID | `movie_id` | `@Id @Property("movie_id")` on `id` | Finds the exact entity, no duplicate IDs |
+| Movie title | `title` | `title` | Consistent read/write values |
+| Release year | `released` | `@Property("released")` on `releaseYear` | Correct name and data type |
+| Directors | `DIRECTED`, `Person -> Film` | `@Relationship(..., INCOMING)` | Traverses the right direction |
+| Acting credits | `ACTED_IN` with `role` | `ActingCredit` | Property belongs to the relationship |
 
-## 9. Xác minh mapping bằng Cypher
+## 9. Verifying Mapping with Cypher
 
-Sau khi đọc entity bằng repository hoặc service, hãy kiểm tra dữ liệu thật bằng Cypher. Ví dụ, kiểm tra một node phim:
+After reading entities through a repository or service, inspect the real data with Cypher. For example, inspect a movie node:
 
 ```cypher
 MATCH (m:Film {movie_id: $movieId})
@@ -306,7 +306,7 @@ RETURN labels(m) AS labels,
        properties(m) AS properties
 ```
 
-Kiểm tra các đạo diễn và diễn viên cùng relationship properties:
+Check directors and actors along with relationship properties:
 
 ```cypher
 MATCH (p:Person)-[r:DIRECTED|ACTED_IN]->(m:Film {movie_id: $movieId})
@@ -315,36 +315,36 @@ RETURN p.person_id AS personId,
        properties(r) AS relationshipProperties
 ```
 
-Kết quả Cypher giúp phân biệt lỗi mapping với lỗi dữ liệu. Nếu Cypher không tìm thấy node, hãy kiểm tra label và ID thực tế. Nếu Cypher tìm thấy node nhưng entity thiếu field, kiểm tra tên property, kiểu dữ liệu và annotation. Nếu node đúng nhưng collection relationship rỗng, kiểm tra type, direction và label ở hai đầu.
+Cypher output helps separate mapping errors from data errors. If Cypher finds no node, check the actual labels and ID. If Cypher finds the node but the entity is missing fields, check property names, data types, and annotations. If the node is right but the relationship collection is empty, check the type, direction, and endpoint labels.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Issues and How to Handle Them
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra hoặc xử lý |
+| Symptom | Possible Cause | How to Check or Fix |
 | --- | --- | --- |
-| Repository không tìm thấy node | Primary label mặc định khác label thực tế | Khảo sát `labels(n)` và khai báo `@Node` tường minh |
-| ID không khớp hoặc không tìm được entity | `@Id` ánh xạ sai property, ID null hoặc trùng | Kiểm tra property ID và constraint |
-| Field Java luôn null | Tên property không trùng field hoặc dữ liệu thực sự không có | Dùng `keys(n)`, `properties(n)` và `@Property` |
-| Field không được ghi vào đúng key | Thiếu alias property hoặc schema dùng quy ước tên khác | Khai báo `@Property` rõ ràng |
-| Relationship không được ánh xạ | Sai type, direction hoặc label ở đầu kia | Kiểm tra mẫu `(source)-[r:TYPE]->(target)` |
-| Relationship properties bị thiếu | Ánh xạ trực tiếp sang node đích dù relationship có dữ liệu riêng | Dùng `@RelationshipProperties` và `@TargetNode` |
-| Ghi dữ liệu tạo label/property mới ngoài dự kiến | Annotation không khớp schema hiện tại | Đối chiếu metadata trước khi lưu và sửa mapping |
-| Một số entity có field null | Property không tồn tại trên các node đó | Xác định field có thực sự bắt buộc và xử lý null |
+| Repository finds no nodes | Default primary label differs from actual label | Inspect `labels(n)` and declare `@Node` explicitly |
+| ID mismatch or entity not found | `@Id` maps to the wrong property, or ID is null/duplicated | Check the ID property and constraints |
+| Java field is always null | Property name does not match field or data is actually absent | Use `keys(n)`, `properties(n)`, and `@Property` |
+| Field is not written to the expected key | Missing property alias or schema uses a different naming convention | Declare `@Property` explicitly |
+| Relationships are not mapped | Wrong type, direction, or label at the other endpoint | Verify the pattern `(source)-[r:TYPE]->(target)` |
+| Relationship properties are missing | Mapped directly to the target node even though the relationship holds data | Use `@RelationshipProperties` and `@TargetNode` |
+| Writing data creates unexpected labels/properties | Annotations do not match the current schema | Cross-check metadata before saving and fix mapping |
+| Some entities have null fields | Property is absent on those nodes | Determine whether the field is truly required and handle nulls |
 
-## 11. Annotation không thay thế migration schema
+## 11. Annotations Do Not Replace Schema Migrations
 
-Một lỗi dễ gặp khi tích hợp graph có sẵn là sửa annotation rồi kỳ vọng dữ liệu tự đổi theo. Ví dụ, đổi `@Node("Movie")` thành `@Node("Film")` không có nghĩa tất cả node `Movie` cũ tự động được gắn label `Film`. Tương tự, đổi `@Property("release_year")` thành `@Property("released")` không tự di chuyển property đã lưu.
+A common mistake when integrating an existing graph is changing annotations and expecting existing data to adapt automatically. For example, changing `@Node("Movie")` to `@Node("Film")` does not automatically give every old `Movie` node the `Film` label. Similarly, changing `@Property("release_year")` to `@Property("released")` does not automatically migrate stored properties.
 
-Nếu cần đổi schema, hãy thực hiện migration có kế hoạch:
+If the schema must change, execute a planned migration:
 
-- Xác định node và relationship cần chuyển đổi bằng Cypher.
-- Kiểm tra dữ liệu thiếu, trùng hoặc xung đột trước khi cập nhật.
-- Chuyển label/property bằng migration script hoặc quy trình triển khai dữ liệu có kiểm soát.
-- Cập nhật index, constraint, truy vấn Cypher và tất cả ứng dụng cùng dùng graph.
-- Kiểm tra số lượng node, relationship và dữ liệu sau migration.
-- Chỉ chuyển ứng dụng sang mapping mới sau khi schema đã sẵn sàng.
+- Identify nodes and relationships to transform using Cypher.
+- Check for missing, duplicate, or conflicting data before updating.
+- Migrate labels/properties via migration scripts or a controlled data deployment process.
+- Update indexes, constraints, Cypher queries, and all applications sharing the graph.
+- Verify node counts, relationship counts, and data integrity after migration.
+- Switch applications to the new mapping only once the schema is ready.
 
-`@Id`, `@Node` và các annotation mapping không tự tạo uniqueness constraint hoặc index theo ý nghĩa nghiệp vụ. Hãy quản lý constraint và index bằng công cụ migration/schema phù hợp với dự án. Không sửa dữ liệu production chỉ để làm cho một entity mẫu đọc được; trước hết phải xác nhận thay đổi có đúng với graph schema và các ứng dụng khác không.
+`@Id`, `@Node`, and mapping annotations do not automatically create business-level uniqueness constraints or indexes. Manage constraints and indexes with the migration/schema tools suited to your project. Never alter production data solely to make a sample entity readable; first confirm that the change aligns with the graph schema and all other applications.
 
-## Kết luận
+## Conclusion
 
-Để entity SDN phản ánh đúng node thực tế, hãy khảo sát label, property, ID và relationship trực tiếp trong Neo4j trước khi khai báo annotation. Dùng `@Node` để chỉ định label, `@Id` và `@Property` để ánh xạ định danh cùng tên property, `@Relationship` để khớp type và direction, và `@RelationshipProperties` khi liên kết có dữ liệu riêng. Cuối cùng, xác minh bằng cả truy vấn Cypher và thao tác đọc/ghi của ứng dụng. Khi graph schema thay đổi, thực hiện migration dữ liệu có kiểm soát thay vì chỉ đổi annotation Java.
+To ensure SDN entities accurately reflect real nodes, inspect labels, properties, IDs, and relationships directly in Neo4j before declaring annotations. Use `@Node` to specify labels, `@Id` and `@Property` to map identifiers and property names, `@Relationship` to match types and directions, and `@RelationshipProperties` when links carry their own data. Finally, verify with both Cypher queries and application read/write operations. When the graph schema evolves, perform controlled data migrations instead of merely changing Java annotations.

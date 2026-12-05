@@ -1,12 +1,12 @@
-# Static dependency khác choreography runtime
+# Static Dependencies Differ from Runtime Choreography
 
-Bài này thuộc chương **Model và events** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith mô hình hóa các application module trong ứng dụng Spring Boot để làm rõ ranh giới nghiệp vụ, API công khai và quan hệ phụ thuộc giữa package. Khi một module phát application event và module khác lắng nghe event đó, cần phân biệt hai góc nhìn: **dependency tĩnh trong mã nguồn** và **luồng phối hợp tại runtime**.
+This lesson belongs to the **Model and events** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith models application modules in a Spring Boot application to clarify business boundaries, public APIs, and dependency relationships across packages. When one module publishes an application event and another module listens for that event, two perspectives must be distinguished: **static dependencies in source code** and **choreography flow at runtime**.
 
-Hai góc nhìn này có thể có hướng khác nhau. Module phát event không cần biết lớp listener của module nhận, nhưng listener vẫn cần tham chiếu kiểu event để xử lý dữ liệu. Vì vậy, event giúp giảm coupling trực tiếp giữa producer và consumer, chứ không có nghĩa hai module hoàn toàn không có quan hệ phụ thuộc.
+These two perspectives can point in opposite directions. The event-publishing module does not need to know the receiving module's listener classes, yet the listener still needs to reference the event type to process the data. Thus, events reduce direct coupling between producer and consumer rather than meaning the two modules have no dependency relationship at all.
 
-## 1. Hai đồ thị mô tả hai câu hỏi khác nhau
+## 1. Two Graphs Answer Two Different Questions
 
-Giả sử module order phát sự kiện `OrderConfirmed`; module shipping và payment đăng ký listener để xử lý sự kiện đó.
+Suppose the order module emits the `OrderConfirmed` event; the shipping and payment modules register listeners to process that event.
 
 ~~~text
 Module order
@@ -19,7 +19,7 @@ Module payment
   └── listens to OrderConfirmed
 ~~~
 
-Ở góc nhìn mã nguồn, shipping và payment cần biết kiểu `OrderConfirmed` do order sở hữu. Order không import các listener:
+From a source-code perspective, shipping and payment need to know the `OrderConfirmed` type owned by order. Order does not import the listeners:
 
 ~~~text
 STATIC DEPENDENCY (compile-time)
@@ -34,16 +34,16 @@ order ──────────> shipping
       └─────────> payment
 ~~~
 
-Hai đồ thị trả lời hai câu hỏi:
+The two graphs answer two different questions:
 
-- **Dependency tĩnh:** module nào cần tham chiếu kiểu hoặc hợp đồng thuộc module nào để biên dịch?
-- **Choreography runtime:** khi một sự kiện được phát, module nào nhận và phản ứng với sự kiện đó?
+- **Static dependency:** which module needs to reference types or contracts owned by which module in order to compile?
+- **Runtime choreography:** when an event is published, which modules receive and react to that event?
 
-Không nên đọc mũi tên trong đồ thị tĩnh như thể đó là thứ tự gọi hàm ở runtime. Với event, hướng tham chiếu trong mã nguồn có thể ngược với hướng truyền thông điệp khi ứng dụng chạy.
+Do not read arrows in the static graph as if they were runtime method call order. With events, the source-code reference direction can be the reverse of the message flow when the application runs.
 
-## 2. Dependency tĩnh hình thành từ event contract
+## 2. Static Dependencies Form from the Event Contract
 
-Module order sở hữu sự kiện nghiệp vụ:
+The order module owns the domain event:
 
 ~~~java
 package com.acme.shop.order;
@@ -57,7 +57,7 @@ public record OrderConfirmed(
 }
 ~~~
 
-Khi order xác nhận đơn, nó phát event bằng Spring's `ApplicationEventPublisher`:
+When order confirms an order, it publishes the event using Spring's `ApplicationEventPublisher`:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -78,19 +78,19 @@ class OrderConfirmationService {
     }
 
     void confirm(String orderId) {
-        // Thực hiện các quy tắc xác nhận đơn hàng.
+        // Enforce order confirmation rules.
         events.publishEvent(new OrderConfirmed(orderId, Instant.now()));
     }
 }
 ~~~
 
-Module order tham chiếu kiểu event do chính nó sở hữu và API publish event của Spring. Nó không cần import `ShippingOrderConfirmedListener` hay `PaymentOrderConfirmedListener`.
+The order module references an event type owned by itself and Spring's event-publishing API. It does not need to import `ShippingOrderConfirmedListener` or `PaymentOrderConfirmedListener`.
 
-Vì vậy, trong mã nguồn của producer không có dependency trực tiếp tới các module nhận event. Producer chỉ công bố một sự kiện có ý nghĩa nghiệp vụ.
+Therefore, in the producer's source code there is no direct dependency on the event-receiving modules. The producer simply announces a meaningful business occurrence.
 
-## 3. Listener tạo dependency tĩnh về module sở hữu event
+## 3. Listeners Create Static Dependencies Toward the Event-Owning Module
 
-Module shipping cần tham chiếu kiểu `OrderConfirmed` để khai báo listener:
+The shipping module must reference the `OrderConfirmed` type to declare its listener:
 
 ~~~java
 package com.acme.shop.shipping.internal;
@@ -104,28 +104,28 @@ class ShippingOrderConfirmedListener {
 
     @ApplicationModuleListener
     void on(OrderConfirmed event) {
-        // Tạo yêu cầu giao hàng từ thông tin đơn đã xác nhận.
+        // Create a shipping request from confirmed order details.
     }
 }
 ~~~
 
-Do listener import và nhận `OrderConfirmed`, mã nguồn của shipping có tham chiếu tới kiểu thuộc order. Ở cấp application module, đây là dependency tĩnh:
+Because the listener imports and accepts `OrderConfirmed`, shipping's source code references a type owned by order. At the application module level, this is a static dependency:
 
 ~~~text
 shipping ───────> order
         OrderConfirmed
 ~~~
 
-Module payment có listener tương tự cũng tạo dependency tĩnh payment → order.
+The payment module with a similar listener likewise creates a static dependency payment → order.
 
-Điều này có ý nghĩa kiến trúc: event contract là một phần API mà producer công khai. Consumer phụ thuộc vào schema/kiểu sự kiện đó, dù producer không biết consumer nào đang lắng nghe.
+This has architectural significance: the event contract is part of the API exposed by the producer. Consumers depend on that event schema/type, even though the producer does not know which consumers are listening.
 
-## 4. Choreography runtime đi theo hướng publish đến listener
+## 4. Runtime Choreography Flows from Publisher to Listeners
 
-Khi order phát `OrderConfirmed`, Spring application event infrastructure phân phối sự kiện tới các listener phù hợp. Ở góc nhìn nghiệp vụ, luồng phối hợp là:
+When order publishes `OrderConfirmed`, the Spring application event infrastructure dispatches the event to matching listeners. From a business perspective, the coordination flow is:
 
 ~~~text
-Order được xác nhận
+Order is confirmed
         |
         v
 publish OrderConfirmed
@@ -136,32 +136,32 @@ publish OrderConfirmed
 Shipping listener      Payment listener
         |                    |
         v                    v
-Tạo yêu cầu giao hàng   Khởi tạo xử lý thanh toán
+Create shipping request  Initialize payment processing
 ~~~
 
-Đây là runtime choreography: producer phát thông báo về điều đã xảy ra, các consumer tự quyết định hành động tiếp theo.
+This is runtime choreography: the producer emits a notification about what happened, and consumers decide their subsequent actions on their own.
 
-Order không cần gọi trực tiếp service của shipping hoặc payment. Khi thêm một consumer mới, producer thường không cần thay đổi mã nguồn chỉ để biết thêm listener đó.
+Order does not need to call services in shipping or payment directly. When adding a new consumer, the producer typically does not need source-code changes just to become aware of that listener.
 
-Tuy nhiên, event flow còn phụ thuộc vào cách listener được cấu hình: listener đồng bộ hay bất đồng bộ, transactional event listener hay cơ chế xử lý khác. Hãy phân biệt hướng nghiệp vụ của event với chi tiết thực thi và thời điểm listener được gọi.
+However, the event flow also depends on how listeners are configured: synchronous or asynchronous listeners, transactional event listeners, or other processing mechanisms. Distinguish the business direction of the event from execution details and listener invocation timing.
 
-## 5. Spring Modulith phân loại event listener dependency
+## 5. Spring Modulith Classifies Event Listener Dependencies
 
-Spring Modulith không chỉ nhìn mọi dependency là quan hệ gọi component thông thường. Mô hình module có thể phân loại quan hệ listener tới event của module khác bằng `DependencyType.EVENT_LISTENER`.
+Spring Modulith does not treat every dependency merely as a regular component invocation. The module model can classify a listener's relationship to another module's event using `DependencyType.EVENT_LISTENER`.
 
-Ví dụ:
+For example:
 
-- Shipping lắng nghe `OrderConfirmed` do order công bố: dependency tĩnh shipping → order, được nhận diện là event listener dependency.
-- Payment lắng nghe `OrderConfirmed`: dependency tĩnh payment → order, cũng là event listener dependency.
-- Order gọi trực tiếp một bean của inventory: dependency thông thường từ order → inventory, thường được phân loại `DEFAULT` hoặc loại tương ứng với component được dùng.
+- Shipping listens to `OrderConfirmed` published by order: static dependency shipping → order, recognized as an event listener dependency.
+- Payment listens to `OrderConfirmed`: static dependency payment → order, also an event listener dependency.
+- Order directly calls a bean in inventory: regular dependency from order → inventory, typically classified as `DEFAULT` or the type matching the used component.
 
-Việc phân loại giúp mô hình diễn đạt bản chất dependency. Nó không đổi hướng tham chiếu tĩnh thành hướng runtime và cũng không xóa dependency tới event contract.
+Classification helps the model express the nature of each dependency. It does not flip the static reference direction into the runtime direction, nor does it eliminate the dependency on the event contract.
 
-## 6. Event giảm coupling trực tiếp, nhưng không xóa hợp đồng
+## 6. Events Reduce Direct Coupling, Not the Contract
 
-So sánh hai cách phối hợp.
+Compare the two coordination styles.
 
-Gọi trực tiếp:
+Direct call:
 
 ~~~java
 class OrderConfirmationService {
@@ -173,15 +173,15 @@ class OrderConfirmationService {
     }
 
     void confirm(String orderId) {
-        // Xác nhận đơn.
+        // Confirm order.
         shipping.prepareShipment(orderId);
     }
 }
 ~~~
 
-Producer phải biết kiểu service của shipping. Mã nguồn order phụ thuộc shipping; luồng runtime cũng gọi trực tiếp shipping.
+The producer must know shipping's service type. Order's source code depends on shipping; the runtime flow also calls shipping directly.
 
-Phát event:
+Publishing an event:
 
 ~~~java
 class OrderConfirmationService {
@@ -193,21 +193,21 @@ class OrderConfirmationService {
     }
 
     void confirm(String orderId) {
-        // Xác nhận đơn.
+        // Confirm order.
         events.publishEvent(new OrderConfirmed(orderId, Instant.now()));
     }
 }
 ~~~
 
-Producer không biết các listener cụ thể. Consumer phụ thuộc event contract của order và tự xử lý khi nhận sự kiện.
+The producer does not know specific listeners. Consumers depend on order's event contract and handle processing independently when receiving the event.
 
-Event loại bỏ dependency trực tiếp từ producer tới consumer, nhưng consumer vẫn phụ thuộc vào event type và ý nghĩa dữ liệu trong event. Nếu producer thay đổi tên package, tên class hoặc schema event, consumer có thể cần cập nhật.
+Events eliminate direct dependencies from producer to consumers, yet consumers still depend on the event type and the meaning of the data inside the event. If the producer changes the package name, class name, or event schema, consumers may need updates.
 
-## 7. Công khai event contract qua API module
+## 7. Exposing Event Contracts via Module APIs
 
-Event được consumer tham chiếu nên thuộc bề mặt API công khai của module producer. Nếu event đặt trong package con, có thể công khai package đó bằng named interface.
+Events referenced by consumers should belong to the producer module's exposed API surface. If events reside in a subpackage, that package can be exposed using a named interface.
 
-Ví dụ:
+For example:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
@@ -228,7 +228,7 @@ public record OrderConfirmed(
 }
 ~~~
 
-Listener của shipping import event từ named interface:
+Shipping's listener imports the event from the named interface:
 
 ~~~java
 package com.acme.shop.shipping.internal;
@@ -242,12 +242,12 @@ class ShippingOrderConfirmedListener {
 
     @ApplicationModuleListener
     void on(OrderConfirmed event) {
-        // Xử lý giao hàng.
+        // Handle shipping.
     }
 }
 ~~~
 
-Module shipping có thể khai báo dependency được phép:
+The shipping module can declare allowed dependencies:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -256,15 +256,15 @@ Module shipping có thể khai báo dependency được phép:
 package com.acme.shop.shipping;
 ~~~
 
-Như vậy, module order công khai nhóm event contract qua `events`; shipping chỉ cần phụ thuộc vào named interface này. Những package nội bộ khác của order vẫn được giữ kín.
+Thus, the order module exposes the group of event contracts via `events`; shipping only needs to depend on this named interface. Other internal packages of order remain hidden.
 
-Named interface quản lý bề mặt API; nó không biến event thành một giao tiếp không có dependency. Listener vẫn có static dependency tới module sở hữu event.
+Named interfaces govern the API surface; they do not turn events into dependency-free communication. Listeners still have a static dependency on the module owning the event.
 
-## 8. @ApplicationModuleListener và cách listener được thực thi
+## 8. @ApplicationModuleListener and How Listeners Execute
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để khai báo listener ở ranh giới application module. Annotation này là một composed annotation kết hợp cơ chế xử lý event của Spring với các semantics phù hợp cho module listener.
+Spring Modulith provides `@ApplicationModuleListener` to declare listeners at application module boundaries. This annotation is a composed annotation combining Spring's event-handling mechanism with semantics suited for module listeners.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Component
@@ -272,50 +272,50 @@ class ShippingOrderConfirmedListener {
 
     @ApplicationModuleListener
     void on(OrderConfirmed event) {
-        // Xử lý nghiệp vụ của shipping.
+        // Handle shipping business logic.
     }
 }
 ~~~
 
-Trong cấu hình Spring Modulith thông thường, `@ApplicationModuleListener` được thiết kế cho xử lý event theo module, bao gồm execution bất đồng bộ và transaction riêng cho listener. Hãy kiểm tra cấu hình transaction, executor và event publication của ứng dụng để hiểu chính xác hành vi trong môi trường đang chạy.
+In a typical Spring Modulith setup, `@ApplicationModuleListener` is designed for module-level event processing, including asynchronous execution and a dedicated transaction for the listener. Inspect your application's transaction, executor, and event publication configuration to understand exact runtime behavior.
 
-Nếu dùng `@EventListener` hoặc `@TransactionalEventListener` trực tiếp, semantics đồng bộ, transaction phase và cách xử lý lỗi có thể khác. Đừng suy ra listener bất đồng bộ chỉ từ việc phương thức có annotation event listener bất kỳ.
+When using `@EventListener` or `@TransactionalEventListener` directly, synchronicity, transaction phase, and error-handling semantics may differ. Do not infer that a listener is asynchronous merely because a method carries any event listener annotation.
 
-## 9. Event không phải lời gọi request-response
+## 9. Events Are Not Request-Response Calls
 
-Event thường mô tả một điều đã xảy ra, ví dụ `OrderConfirmed`, `StockReserved` hoặc `PaymentCaptured`. Consumer nhận thông báo và tự quyết định phản ứng.
+Events typically describe something that has happened, such as `OrderConfirmed`, `StockReserved`, or `PaymentCaptured`. Consumers receive the notification and decide their reactions independently.
 
-Nếu order cần câu trả lời ngay lập tức để quyết định có xác nhận đơn hay không, event một chiều có thể không phù hợp. Một API đồng bộ hoặc port có thể phù hợp hơn:
+If order needs an immediate answer to decide whether an order can be confirmed, a one-way event may not fit. A synchronous API or port may be more appropriate:
 
-| Nhu cầu | Cách phối hợp thường phù hợp |
+| Need | Typically Appropriate Coordination |
 |---|---|
-| Cần kết quả ngay để tiếp tục hoặc từ chối use case. | Gọi API/port đồng bộ. |
-| Thông báo một sự kiện nghiệp vụ đã xảy ra. | Publish application event. |
-| Nhiều module độc lập cần phản ứng với cùng một sự kiện. | Event với nhiều listener. |
-| Cần trạng thái xử lý và khả năng retry sau commit. | Cân nhắc event publication registry và chính sách retry phù hợp. |
-| Cần hỏi dữ liệu hiện tại của module khác. | Dùng query API/port có hợp đồng rõ ràng. |
+| Immediate result needed to proceed with or reject a use case. | Call a synchronous API/port. |
+| Announce a business event that has happened. | Publish an application event. |
+| Multiple independent modules need to react to the same event. | Event with multiple listeners. |
+| Processing status and post-commit retry capability needed. | Consider Event Publication Registry and appropriate retry policies. |
+| Need to query current data owned by another module. | Use a query API/port with an explicit contract. |
 
-Không nên dùng event chỉ để thay thế mọi lời gọi method. Event làm thay đổi semantics từ “yêu cầu bên kia làm việc” sang “thông báo một sự kiện để bên kia tự phản ứng”.
+Do not use events merely to replace every method call. Events change the semantics from "ask the other side to do work" to "announce an occurrence so the other side can react on its own."
 
-## 10. Transaction và độ tin cậy của event flow
+## 10. Transactions and Event Flow Reliability
 
-Khi event được phát trong một transaction nghiệp vụ, nhóm cần quyết định listener nên xử lý ở thời điểm nào và điều gì xảy ra nếu listener thất bại.
+When an event is published inside a business transaction, the team needs to decide when listeners should execute and what happens if a listener fails.
 
-Các câu hỏi quan trọng:
+Important questions:
 
-- Listener có cần chạy sau khi transaction của producer commit không?
-- Nếu ứng dụng dừng giữa lúc commit và xử lý listener, sự kiện có cần được ghi nhận để xử lý lại không?
-- Listener có thể được gọi lại không, và thao tác có idempotent không?
-- Lỗi của một listener có ảnh hưởng tới các listener khác không?
-- Có cần retry, dead-letter hoặc quan sát trạng thái xử lý không?
+- Must the listener run after the producer's transaction commits?
+- If the application stops between commit and listener execution, does the event need to be recorded for reprocessing?
+- Can the listener be invoked more than once, and is the operation idempotent?
+- Does one listener's failure affect other listeners?
+- Are retries, dead-letter handling, or processing status observability needed?
 
-Spring Modulith Event Publication Registry có thể ghi nhận publication tới listener trong cùng transaction để hỗ trợ theo dõi và xử lý lại publication chưa hoàn tất, khi được cấu hình phù hợp. Registry và chính sách retry là vấn đề runtime reliability; chúng không làm biến mất static dependency tới event contract.
+The Spring Modulith Event Publication Registry can record publications to listeners within the same transaction to support tracking and reprocessing incomplete publications when configured appropriately. The registry and retry policies address runtime reliability; they do not remove the static dependency on the event contract.
 
-Hãy thiết kế consumer chịu được việc xử lý lặp nếu cơ chế retry hoặc phục hồi có thể gọi lại listener. Đối với side effect bên ngoài như gửi email hoặc gọi payment provider, cần có idempotency key hoặc cơ chế bảo vệ tương ứng.
+Design consumers to tolerate repeated processing if recovery or retry mechanisms may re-invoke a listener. For external side effects such as sending emails or calling payment providers, implement idempotency keys or equivalent safeguards.
 
-## 11. Kiểm tra mô hình dependency và event
+## 11. Verifying the Dependency Model and Events
 
-Có thể tạo mô hình module và xác minh ranh giới:
+You can build the module model and verify boundaries:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -330,9 +330,9 @@ class ModularityTests {
 }
 ~~~
 
-Verification giúp kiểm tra dependency giữa các module, bao gồm việc consumer truy cập event contract qua API được công khai hay package nội bộ.
+Verification checks dependencies between modules, including whether consumers access event contracts through exposed APIs or internal packages.
 
-Để xem quan hệ được phân loại, có thể duyệt dependency trực tiếp:
+To inspect classified relationships, you can iterate direct dependencies:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModule;
@@ -353,36 +353,36 @@ shipping.getDirectDependencies(modules).forEach(dependency ->
 );
 ~~~
 
-Khi có listener tới event của order, dependency model có thể hiển thị loại `EVENT_LISTENER`. Điều đó giúp nhóm phân biệt event contract dependency với dependency sử dụng component thông thường.
+When there is a listener for an event from order, the dependency model can display type `EVENT_LISTENER`. This helps the team distinguish event contract dependencies from regular component-usage dependencies.
 
-Verification không chứng minh event flow runtime đã thành công. Cần test listener, transaction, publication registry và lỗi xử lý riêng theo yêu cầu của hệ thống.
+Verification does not prove that the runtime event flow succeeds. Listeners, transactions, the publication registry, and error handling must still be tested separately according to system requirements.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Dùng event nghĩa là không còn dependency giữa module. | Listener vẫn tham chiếu event contract của producer. |
-| Mũi tên dependency tĩnh chính là hướng event được truyền lúc chạy. | Static graph và runtime choreography có thể ngược hướng. |
-| Producer biết tất cả listener. | Producer chỉ publish event; consumer tự đăng ký listener. |
-| Named interface loại bỏ cycle tự động. | Named interface giới hạn API; cần thiết kế lại dependency nếu còn cycle. |
-| Mọi event listener đều chạy bất đồng bộ. | Semantics phụ thuộc annotation và cấu hình; `@ApplicationModuleListener` có semantics riêng. |
-| Event bảo đảm listener luôn xử lý thành công đúng một lần. | Cần cấu hình reliability, retry và idempotency phù hợp. |
-| `verify()` kiểm tra được runtime delivery. | `verify()` kiểm tra mô hình kiến trúc tĩnh, không thay thế integration test runtime. |
+| Using events means there are no dependencies between modules. | Listeners still reference the producer's event contract. |
+| The static dependency arrow is the direction events travel at runtime. | The static graph and runtime choreography can point in opposite directions. |
+| The producer knows every listener. | The producer only publishes events; consumers register their own listeners. |
+| Named interfaces automatically eliminate cycles. | Named interfaces constrain APIs; redesign dependencies if cycles remain. |
+| Every event listener runs asynchronously. | Semantics depend on annotations and configuration; `@ApplicationModuleListener` has its own semantics. |
+| Events guarantee listeners always succeed exactly once. | Appropriate reliability, retry, and idempotency configuration is required. |
+| `verify()` checks runtime delivery. | `verify()` checks the static architectural model and does not replace runtime integration tests. |
 
-## 13. Quy trình thiết kế event giữa các module
+## 13. Process for Designing Cross-Module Events
 
-1. **Xác định sự kiện nghiệp vụ.** Chọn một sự kiện mô tả điều đã xảy ra, không biến event thành lệnh gọi method trá hình.
-2. **Chọn module sở hữu event.** Module phát sự kiện chịu trách nhiệm về ý nghĩa và schema của contract.
-3. **Đặt event trong API công khai.** Dùng package gốc hoặc named interface phù hợp.
-4. **Thiết kế payload ổn định.** Chỉ chứa dữ liệu consumer cần; tránh đưa entity hoặc object nội bộ vào event.
-5. **Đăng ký listener tại consumer.** Consumer tham chiếu event contract và thực hiện hành vi của chính nó.
-6. **Kiểm tra static dependency.** Xác nhận consumer → event owner là dependency có chủ đích và được phép.
-7. **Kiểm tra runtime choreography.** Xác minh producer publish, listener nhận và xử lý đúng.
-8. **Xác định transaction/retry.** Chọn semantics phù hợp và bảo đảm consumer có thể xử lý lỗi hoặc lặp nếu cần.
-9. **Đưa vào kiểm tra tự động.** Dùng `ApplicationModules.verify()` cho cấu trúc module và integration test cho event flow.
+1. **Identify the domain event.** Choose an event describing what happened rather than disguising a method call as an event.
+2. **Choose the module owning the event.** The publishing module is responsible for the meaning and schema of the contract.
+3. **Place the event in the public API.** Use the root package or an appropriate named interface.
+4. **Design a stable payload.** Include only data consumers need; avoid putting entities or internal objects in events.
+5. **Register listeners in consumers.** Consumers reference the event contract and execute their own behavior.
+6. **Check static dependencies.** Confirm consumer → event owner is intentional and allowed.
+7. **Check runtime choreography.** Verify the producer publishes and listeners receive and process properly.
+8. **Define transaction/retry behavior.** Choose appropriate semantics and ensure consumers handle failures or repeats if needed.
+9. **Automate checks.** Use `ApplicationModules.verify()` for module structure and integration tests for event flows.
 
-## Ghi nhớ
+## Takeaways
 
-Static dependency mô tả module nào tham chiếu kiểu hoặc hợp đồng của module nào. Runtime choreography mô tả event được publish và listener phản ứng ra sao. Với application event, listener thường có static dependency tới module sở hữu event contract, trong khi luồng runtime đi từ producer tới listener.
+Static dependencies describe which module references types or contracts of which module. Runtime choreography describes how events are published and how listeners react. With application events, listeners typically have a static dependency on the module owning the event contract, while the runtime flow goes from producer to listener.
 
-Event giúp producer không cần biết các consumer cụ thể, nhưng event contract vẫn là API cần quản lý. Hãy công khai event qua package API hoặc named interface, kiểm tra dependency bằng Spring Modulith, đồng thời test transaction, delivery và xử lý lỗi ở runtime.
+Events relieve the producer from knowing specific consumers, yet the event contract remains an API to manage. Expose events via an API package or named interface, verify dependencies with Spring Modulith, and test transactions, delivery, and runtime error handling.

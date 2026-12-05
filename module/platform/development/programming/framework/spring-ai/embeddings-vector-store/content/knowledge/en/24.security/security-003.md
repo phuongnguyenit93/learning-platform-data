@@ -1,90 +1,90 @@
-# Phân tách dữ liệu giữa khách hàng bằng collection, namespace hoặc metadata
+# Isolating Customer Data Using Collections, Namespaces, or Metadata
 
-Một nền tảng RAG phục vụ nhiều khách hàng (multi-tenant) phải bảo đảm mỗi khách hàng chỉ truy xuất được tài liệu thuộc phạm vi được cấp quyền. Hai khách hàng có thể đặt cùng câu hỏi, dùng cùng embedding model và lưu dữ liệu trên cùng một cụm vector database, nhưng kết quả tìm kiếm, cập nhật và xóa dữ liệu của họ phải được phân tách.
+A multi-tenant RAG platform must ensure that each customer retrieves only documents within their authorized scope. Two customers may ask the same question, use the same embedding model, and store data in the same vector database cluster, yet their search results, updates, and deletions must remain strictly isolated.
 
-Trong Spring AI, `VectorStore` cung cấp API chung để thêm, xóa và tìm kiếm `Document`. Metadata filter giúp giới hạn kết quả theo tenant, nhưng bản thân filter không phải cơ chế xác thực hoặc phân quyền. Ứng dụng cần xác định tenant từ danh tính đã xác thực, áp dụng phạm vi đó cho mọi thao tác, đồng thời chọn ranh giới lưu trữ phù hợp: database, collection, namespace, partition, shard hoặc metadata.
+In Spring AI, `VectorStore` provides a common API to add, delete, and search `Document` instances. Metadata filters help restrict results by tenant, but a filter itself is not an authentication or authorization mechanism. The application must determine the tenant from the authenticated identity, enforce that scope across every operation, and choose the appropriate storage boundary: database, collection, namespace, partition, shard, or metadata.
 
-## 1. Mục tiêu và mô hình đe dọa
+## 1. Objectives and Threat Model
 
-Giả sử một hệ thống quản lý tri thức có các khách hàng `tenant-a` và `tenant-b`. Cả hai đều có tài liệu về quy trình cấp quyền truy cập. Một truy vấn như “Ai phê duyệt quyền truy cập production?” có thể tìm được nội dung tương tự trong cả hai tenant.
+Suppose a knowledge management system serves customers `tenant-a` and `tenant-b`. Both have documents describing access-granting procedures. A query such as “Who approves production access?” could match similar content in both tenants.
 
-Hệ thống phải bảo đảm:
+The system must guarantee:
 
-- Người dùng thuộc `tenant-a` chỉ nhận document của `tenant-a`.
-- Người dùng không thể đổi tenant bằng cách gửi một `tenantId` khác trong query parameter, request body hoặc metadata của tài liệu.
-- Thao tác thêm, upsert, tìm kiếm, xóa và cập nhật đều nằm trong cùng phạm vi tenant.
-- Cache, log, background job, export và backup không làm lộ dữ liệu giữa các tenant.
-- Tài khoản quản trị có quyền truy cập xuyên tenant phải là một luồng riêng, có phân quyền và audit.
+- Users belonging to `tenant-a` receive only documents belonging to `tenant-a`.
+- Users cannot switch tenants by sending a different `tenantId` in a query parameter, request body, or document metadata.
+- Add, upsert, search, delete, and update operations all stay within the same tenant scope.
+- Caches, logs, background jobs, exports, and backups never leak data across tenants.
+- Administrative accounts with cross-tenant access follow a separate workflow with explicit authorization and auditing.
 
-Các tình huống cần phòng tránh:
+Scenarios to prevent:
 
-| Rủi ro | Ví dụ |
+| Risk | Example |
 |---|---|
-| Thiếu tenant filter | Một truy vấn `similaritySearch` tìm trên toàn collection |
-| Tenant spoofing | Client tự gửi `tenantId=tenant-b` để đọc dữ liệu khách hàng khác |
-| Ghi sai tenant | Ingestion job nhận metadata do người tải lên kiểm soát và lưu `tenant_id` giả |
-| Xóa vượt phạm vi | Xóa theo ID không xác minh quyền sở hữu document |
-| Cache collision | Hai tenant có cùng query và dùng chung cache key |
-| Truy vấn phụ bị bỏ lọc | Dense search có filter nhưng sparse search hoặc reranker không có filter |
-| Truy cập trực tiếp backend | Client hoặc service phụ có credentials đủ quyền truy vấn collection mà không qua ứng dụng |
+| Missing tenant filter | A `similaritySearch` query searches across the entire collection |
+| Tenant spoofing | A client sends `tenantId=tenant-b` to read another customer's data |
+| Writing to the wrong tenant | An ingestion job trusts uploader-controlled metadata and stores a forged `tenant_id` |
+| Out-of-scope deletion | Deleting by ID without verifying document ownership |
+| Cache collision | Two tenants submit the same query and share a cache key |
+| Unfiltered auxiliary query | Dense search has a filter, while sparse search or reranking omits it |
+| Direct backend access | A client or secondary service holds credentials sufficient to query collections bypassing the application |
 
-Nguyên tắc thiết kế là tenant phải được xác định từ principal đã xác thực và được kiểm tra quyền truy cập ở phía server. Tenant ID trong request chỉ có thể là thông tin tham chiếu để đối chiếu; không phải bằng chứng người gọi được quyền truy cập tenant đó.
+The design principle is that the tenant must be determined from the authenticated principal and verified for access permissions on the server side. A tenant ID in a request can serve only as a reference value for comparison—never as proof that the caller is authorized to access that tenant.
 
-## 2. Các mức phân tách dữ liệu
+## 2. Levels of Data Isolation
 
-Vector database và ứng dụng có thể phân tách dữ liệu ở nhiều tầng. Không có một lựa chọn duy nhất phù hợp cho mọi số lượng tenant và mức độ nhạy cảm.
+Vector databases and applications can isolate data across multiple layers. No single option fits every tenant count and sensitivity level.
 
-| Cách phân tách | Cơ chế | Mức cô lập điển hình | Chi phí vận hành |
+| Isolation approach | Mechanism | Typical isolation level | Operational cost |
 |---|---|---|---|
-| Database riêng | Mỗi tenant có database hoặc database credentials riêng | Cao; có thể kết hợp RBAC và quyền riêng | Cao |
-| Collection riêng | Mỗi tenant có collection/index riêng | Cao hơn metadata filter; dễ quản lý vòng đời từng tenant | Tăng theo số collection |
-| Namespace riêng | Dùng namespace nếu backend hỗ trợ | Tùy cách backend định nghĩa quyền và routing | Trung bình |
-| Partition hoặc shard riêng | Dữ liệu được định tuyến vào vùng lưu trữ riêng | Tốt hơn lọc logic; quyền truy cập phụ thuộc backend | Trung bình đến cao |
-| Metadata tenant filter | Mọi document có `tenant_id`; mọi truy vấn áp dụng filter | Cô lập logic; phụ thuộc ứng dụng luôn áp dụng filter | Thấp hơn, dễ mở rộng số tenant |
-| Kết hợp phân tầng | Tenant nhỏ dùng vùng chia sẻ, tenant lớn dùng collection/shard riêng | Linh hoạt theo quy mô và yêu cầu | Cần quản lý migration/routing |
+| Dedicated database | Each tenant has its own database or database credentials | High; can combine with dedicated RBAC and permissions | High |
+| Dedicated collection | Each tenant has its own collection/index | Stronger than metadata filters; easier per-tenant lifecycle management | Scales with collection count |
+| Dedicated namespace | Uses namespaces if supported by the backend | Depends on how the backend defines permissions and routing | Medium |
+| Dedicated partition or shard | Data is routed into dedicated storage segments | Better than logical filtering; access control depends on backend | Medium to high |
+| Metadata tenant filter | Every document has `tenant_id`; every query applies a filter | Logical isolation; relies on the app always applying the filter | Lower; scales easily to many tenants |
+| Tiered combination | Small tenants share space; large tenants get dedicated collections/shards | Flexible by scale and requirements | Requires migration/routing management |
 
-**Phân tách vật lý hoặc theo tài nguyên** giúp thu hẹp phạm vi ảnh hưởng khi một cấu hình hoặc truy vấn bị sai. **Metadata filter** tiết kiệm tài nguyên khi có rất nhiều tenant nhỏ, nhưng cần một lớp ứng dụng đáng tin cậy bảo đảm filter không bao giờ bị bỏ qua. Trong môi trường có yêu cầu pháp lý hoặc hợp đồng nghiêm ngặt, nên cân nhắc database/collection/credentials riêng hoặc kết hợp nhiều tầng.
+**Physical or resource-level isolation** narrows the blast radius if a configuration or query is wrong. **Metadata filtering** conserves resources when serving very large numbers of small tenants, but requires a reliable application layer guaranteeing filters are never skipped. In environments with strict regulatory or contractual requirements, consider dedicated databases/collections/credentials or a multi-layered combination.
 
-## 3. Xác định tenant từ danh tính đã xác thực
+## 3. Resolving the Tenant from the Authenticated Identity
 
-Tenant context nên được tạo sau khi xác thực access token và kiểm tra quan hệ thành viên giữa người dùng với tenant. Ví dụ token có subject là người dùng, còn server tra cứu danh sách tenant và vai trò của người đó từ hệ thống identity/authorization.
+The tenant context should be established after validating the access token and verifying the user's membership in the tenant. For instance, the token carries the user as subject, while the server looks up the user's tenant list and roles from the identity/authorization system.
 
 ```mermaid
 flowchart TD
-    A["HTTP request + access token"] --> B["Xác thực token"]
-    B --> C["Lấy user principal"]
-    C --> D["Kiểm tra user có thuộc tenant không"]
-    D -->|"Được phép"| E["Tạo TenantContext tin cậy"]
-    D -->|"Không được phép"| X["403 / từ chối"]
+    A["HTTP request + access token"] --> B["Validate token"]
+    B --> C["Extract user principal"]
+    C --> D["Check if user belongs to tenant"]
+    D -->|"Allowed"| E["Create trusted TenantContext"]
+    D -->|"Denied"| X["403 / deny"]
     E --> F["Tenant-scoped service"]
     F --> G["VectorStore + tenant filter"]
     G --> H[("Collection / namespace / metadata")]
 ```
 
-Ví dụ định nghĩa context:
+Example context definition:
 
 ```java
 public interface TenantContext {
-    /** Trả về tenant đã được xác thực và cấp quyền cho request hiện tại. */
+    /** Returns the authenticated and authorized tenant for the current request. */
     String requireTenantId();
 }
 ```
 
-`TenantContext` có thể được triển khai bằng Spring Security principal, claim đã được xác minh hoặc một service kiểm tra membership. Nếu request không có tenant hợp lệ, phương thức phải từ chối thay vì trả về tenant mặc định hoặc chuỗi rỗng.
+`TenantContext` can be implemented using a Spring Security principal, verified claims, or a membership-checking service. If a request lacks a valid tenant, the method must reject it rather than returning a default tenant or an empty string.
 
-Không lấy tenant trực tiếp từ query parameter hoặc request body. Nếu API có tham số `tenantId`, hãy so sánh nó với tenant đã được cấp quyền trong principal. Chỉ sử dụng giá trị do server xác nhận để xây dựng filter, chọn collection hoặc namespace.
+Never take the tenant directly from a query parameter or request body. If an API accepts a `tenantId` parameter, compare it against the authorized tenant in the principal. Use only the server-verified value to build filters or select collections or namespaces.
 
-Với background job, tenant context cần được truyền qua message đã xác thực và được kiểm tra lại khi worker xử lý. Không mặc định rằng một message có trường `tenantId` là đáng tin cậy chỉ vì nó đến từ queue nội bộ.
+For background jobs, tenant context must be passed in authenticated messages and re-verified when the worker executes. Do not assume a message containing a `tenantId` field is trustworthy simply because it came from an internal queue.
 
-## 4. Phân tách bằng metadata trong Spring AI
+## 4. Isolating with Metadata in Spring AI
 
-Metadata tenant là cách đơn giản để nhiều khách hàng dùng chung một `VectorStore`. Khi ingest, mỗi `Document` phải có khóa `tenant_id`. Khi search và delete, ứng dụng áp dụng filter trên cùng khóa đó.
+Tenant metadata is a straightforward way for multiple customers to share a single `VectorStore`. During ingestion, every `Document` must carry a `tenant_id` key. During search and deletion, the application applies a filter on that same key.
 
-Spring AI hỗ trợ metadata filter qua `SearchRequest.Builder.filterExpression(...)` với chuỗi biểu thức hoặc `Filter.Expression`. `VectorStore` cũng hỗ trợ xóa theo filter expression. Filter DSL có thể biểu diễn điều kiện `==`, `!=`, so sánh số, `in`, `not in`, `AND` và `OR`.
+Spring AI supports metadata filtering via `SearchRequest.Builder.filterExpression(...)` with an expression string or a `Filter.Expression`. `VectorStore` also supports deletion by filter expression. The filter DSL can express `==`, `!=`, numeric comparisons, `in`, `not in`, `AND`, and `OR`.
 
-### 4.1. Gắn tenant metadata khi ingest
+### 4.1. Attaching Tenant Metadata on Ingestion
 
-Không giữ nguyên `tenant_id` từ file tải lên hoặc metadata do client gửi. Ứng dụng cần ghi đè trường này bằng tenant context đáng tin cậy:
+Do not preserve a `tenant_id` coming from an uploaded file or client-supplied metadata. The application must overwrite this field from the trusted tenant context:
 
 ```java
 import java.util.ArrayList;
@@ -126,13 +126,13 @@ public class TenantDocumentWriter {
 }
 ```
 
-Ví dụ giả định ID document đã duy nhất trong toàn collection. Nếu ID nguồn chỉ duy nhất trong từng tenant, cần tạo ID lưu trữ duy nhất hoặc định danh ổn định có bao gồm tenant và chunk ID để một tenant không vô tình ghi đè point của tenant khác.
+This example assumes document IDs are already globally unique across the entire collection. If source IDs are unique only within each tenant, generate globally unique storage IDs or deterministic composite identifiers that include the tenant and chunk ID so one tenant cannot accidentally overwrite another tenant's points.
 
-Các metadata khác như `source_id`, `chunk_id`, `category`, `document_version` và `visibility` vẫn được giữ lại để phục vụ truy vết và filter. Không đưa secret, access token hoặc dữ liệu cá nhân không cần thiết vào metadata.
+Other metadata such as `source_id`, `chunk_id`, `category`, `document_version`, and `visibility` can be retained for traceability and filtering. Never place secrets, access tokens, or unnecessary personal data in metadata.
 
-### 4.2. Bắt buộc tenant filter khi search
+### 4.2. Enforcing the Tenant Filter on Search
 
-Ví dụ một service chỉ tìm trong tenant của request hiện tại:
+Example of a service that searches only within the current request's tenant:
 
 ```java
 import java.util.List;
@@ -173,9 +173,9 @@ public class TenantKnowledgeSearch {
 }
 ```
 
-Filter được tạo trong server từ `TenantContext`, không nối chuỗi tenant ID từ request. Nếu cần thêm filter nghiệp vụ như category hoặc document status, hãy kết hợp các biểu thức bằng `AND` và giữ tenant condition bắt buộc ở lớp service. Không cho phép client thay thế toàn bộ filter bằng một biểu thức tự do.
+The filter is constructed on the server from `TenantContext`, never by concatenating a tenant ID from the request. If additional business filters such as category or document status are needed, combine expressions with `AND` and keep the mandatory tenant condition in the service layer. Never allow clients to replace the entire filter with an arbitrary expression.
 
-Ví dụ kết hợp tenant với category:
+Example combining tenant with category:
 
 ```java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -185,15 +185,15 @@ var filter = b.and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("Ai phê duyệt quyền production?")
+    .query("Who approves production permissions?")
     .topK(5)
     .filterExpression(filter)
     .build();
 ```
 
-### 4.3. Xóa theo tenant filter
+### 4.3. Deleting by Tenant Filter
 
-Không gọi `delete(List<String> ids)` với ID do client cung cấp nếu chưa xác minh document thuộc tenant hiện tại. Có thể xóa theo biểu thức gồm tenant và source ID:
+Never call `delete(List<String> ids)` with client-supplied IDs without first verifying that the documents belong to the current tenant. You can delete using an expression combining tenant and source ID:
 
 ```java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -226,31 +226,31 @@ public class TenantDocumentDeletion {
 }
 ```
 
-Kiểm tra backend đang dùng có hỗ trợ filter delete và mapping metadata tương ứng. Nếu phải xóa bằng ID, server cần tra cứu ownership trước, hoặc dùng ID lưu trữ có phạm vi tenant và một API native có thể kết hợp tenant filter trong thao tác xóa.
+Verify that your backend supports filter-based deletion and its corresponding metadata mapping. If deletion must happen by ID, the server must verify ownership beforehand, or use tenant-scoped storage IDs and a native API capable of combining a tenant filter into the delete operation.
 
-### 4.4. Đóng gói tenant scope thành một ranh giới bắt buộc
+### 4.4. Encapsulating Tenant Scope as a Mandatory Boundary
 
-Không nên để mọi controller hoặc service tự nhớ thêm `tenant_id` vào từng `SearchRequest`. Hãy cung cấp một lớp truy cập tenant-scoped duy nhất cho các luồng nghiệp vụ. Các thành phần chỉ cần đọc nên được inject `VectorStoreRetriever` thay vì `VectorStore` có quyền thêm/xóa tài liệu.
+Do not rely on every controller or service remembering to add `tenant_id` to each `SearchRequest`. Provide a single tenant-scoped access layer for business workflows. Components that only need read access should be injected with a `VectorStoreRetriever` instead of a `VectorStore` that has add/delete capabilities.
 
-Rà soát tất cả đường đi có thể truy cập vector database:
+Audit every code path that can access the vector database:
 
-- Similarity search và native query.
-- Dense, sparse và hybrid retrieval.
-- Reranking, query expansion và multi-query retrieval.
-- RAG advisors và tool gọi retrieval.
-- Upsert, update metadata, delete theo ID hoặc filter.
-- Batch ingestion, re-index, replay và repair job.
-- Admin API, export, analytics và background worker.
+- Similarity search and native queries.
+- Dense, sparse, and hybrid retrieval.
+- Reranking, query expansion, and multi-query retrieval.
+- RAG advisors and tools that invoke retrieval.
+- Upsert, metadata updates, and deletes by ID or filter.
+- Batch ingestion, re-indexing, replay, and repair jobs.
+- Admin APIs, exports, analytics, and background workers.
 
-Một đường truy vấn phụ bị bỏ tenant filter vẫn có thể làm lộ dữ liệu dù endpoint search chính đã được bảo vệ.
+A single auxiliary query path missing a tenant filter can still expose data even when the main search endpoint is protected.
 
-## 5. Dùng collection hoặc namespace riêng
+## 5. Using Dedicated Collections or Namespaces
 
-Với tenant có dữ liệu nhạy cảm hoặc yêu cầu vòng đời riêng, tạo collection hoặc namespace riêng có thể tạo ranh giới rõ hơn.
+For tenants with sensitive data or independent lifecycle requirements, creating dedicated collections or namespaces can establish a clearer boundary.
 
-### 5.1. Collection riêng
+### 5.1. Dedicated Collections
 
-Mỗi tenant có collection riêng, ví dụ:
+Each tenant gets its own collection, for example:
 
 ```text
 knowledge_tenant_a
@@ -258,38 +258,38 @@ knowledge_tenant_b
 knowledge_tenant_c
 ```
 
-Ứng dụng có một registry ánh xạ tenant đã xác thực sang collection được cấp quyền. Không ghép trực tiếp tenant ID do client gửi vào tên collection.
+The application maintains a registry mapping each authenticated tenant to its authorized collection. Never interpolate a client-supplied tenant ID directly into a collection name.
 
-Ưu điểm:
+Advantages:
 
-- Xóa hoặc export dữ liệu của một tenant dễ khoanh vùng.
-- Có thể cấu hình dimensions, index, retention và dung lượng khác nhau theo tenant.
-- Một lỗi thiếu metadata filter không tự động mở rộng truy vấn sang collection của tenant khác.
-- Có thể cấp credentials hoặc quyền riêng cho collection nếu backend hỗ trợ.
+- Deleting or exporting a single tenant's data is easily isolated.
+- Dimensions, indexes, retention, and capacity can be configured differently per tenant.
+- A missing metadata filter bug will not automatically widen a query into another tenant's collection.
+- Separate credentials or permissions per collection can be granted if the backend supports it.
 
-Nhược điểm là số lượng collection, index, connection và cấu hình vận hành tăng theo số tenant. Khi có hàng chục nghìn tenant nhỏ, collection riêng có thể gây overhead đáng kể. Collection riêng chỉ tạo ranh giới lưu trữ; cần kiểm tra RBAC và credentials để người dùng không thể tự chọn collection khác.
+The drawback is that the number of collections, indexes, connections, and operational configurations grows with the number of tenants. With tens of thousands of small tenants, dedicated collections can introduce significant overhead. Dedicated collections create a storage boundary only; you must still verify RBAC and credentials so users cannot select another collection.
 
-### 5.2. Namespace riêng
+### 5.2. Dedicated Namespaces
 
-Một số vector database cung cấp khái niệm namespace để chia một index thành các vùng logic. Khi dùng namespace:
+Some vector databases provide a namespace concept to divide an index into logical regions. When using namespaces:
 
-- Tạo hoặc chọn namespace từ tenant registry phía server.
-- Tất cả thao tác upsert, query, fetch và delete phải chỉ rõ namespace.
-- Không dùng namespace mặc định khi không xác định được tenant.
-- Kiểm tra API backend có bảo vệ quyền truy cập namespace hay chỉ định tuyến logic.
-- Đưa namespace vào cache key, audit log và metric để tránh trộn ngữ cảnh.
+- Create or select the namespace from a server-side tenant registry.
+- Every upsert, query, fetch, and delete operation must explicitly specify the namespace.
+- Never fall back to a default namespace when the tenant cannot be determined.
+- Verify whether the backend API enforces access control on namespaces or performs logical routing only.
+- Include the namespace in cache keys, audit logs, and metrics to prevent context mixing.
 
-Namespace không phải khái niệm đồng nhất trong mọi vector database. Qdrant thường dùng collection, payload filter và shard; Milvus dùng database, collection, partition và partition key. Spring AI `VectorStore` cũng không có một thuộc tính namespace portable áp dụng cho mọi backend.
+Namespace is not a uniform concept across all vector databases. Qdrant typically uses collections, payload filters, and shards; Milvus uses databases, collections, partitions, and partition keys. Spring AI `VectorStore` also does not define a single portable namespace property across every backend.
 
-## 6. Qdrant: payload tenant, shard và tiered multitenancy
+## 6. Qdrant: Tenant Payloads, Shards, and Tiered Multitenancy
 
-Qdrant hỗ trợ nhiều cách phân tách tenant trong collection.
+Qdrant supports several ways to isolate tenants within a collection.
 
-### 6.1. Shared collection với payload filter
+### 6.1. Shared Collection with Payload Filter
 
-Mỗi point có payload field `tenant_id`. Tạo keyword payload index cho trường này và bật `is_tenant=true` để Qdrant biết đây là trường tenant, giúp tối ưu cách lưu và truy vấn dữ liệu cùng tenant:
+Each point includes a `tenant_id` payload field. Create a keyword payload index on this field and enable `is_tenant=true` so Qdrant recognizes it as a tenant field and optimizes storage layout and querying for data of the same tenant:
 
-`is_tenant` được hỗ trợ từ Qdrant 1.11.0. Với phiên bản cũ hơn, vẫn có thể tạo keyword payload index thông thường và luôn áp dụng tenant filter; phần tối ưu tenant-aware storage sẽ không có.
+`is_tenant` is supported starting in Qdrant 1.11.0. On older versions, you can still create a standard keyword payload index and always apply the tenant filter; only the tenant-aware storage optimization will be absent.
 
 ```http
 PUT /collections/knowledge/index
@@ -304,7 +304,7 @@ Content-Type: application/json
 }
 ```
 
-Ghi point với tenant payload:
+Write points with tenant payload:
 
 ```json
 {
@@ -315,14 +315,14 @@ Ghi point với tenant payload:
       "payload": {
         "tenant_id": "tenant-a",
         "source_id": "policy-001",
-        "doc_content": "Quy trình phê duyệt quyền truy cập."
+        "doc_content": "Access permission approval procedure."
       }
     }
   ]
 }
 ```
 
-Truy vấn phải chứa tenant filter:
+Queries must include the tenant filter:
 
 ```json
 {
@@ -340,13 +340,13 @@ Truy vấn phải chứa tenant filter:
 }
 ```
 
-`is_tenant=true` là gợi ý tối ưu lưu trữ và index của Qdrant, không phải cơ chế authorization. Filter vẫn phải được áp dụng ở mọi thao tác query, update và delete. Nếu client có credentials trực tiếp đến Qdrant, client đó có thể bỏ filter; vì vậy Qdrant phải nằm sau network boundary và chỉ service tin cậy mới được giữ credentials.
+`is_tenant=true` is a storage and indexing optimization hint in Qdrant, not an authorization mechanism. Filters must still be applied to every query, update, and delete operation. If a client holds direct credentials to Qdrant, that client could omit the filter; therefore, Qdrant must sit behind a network boundary and only trusted services should hold credentials.
 
-### 6.2. Dedicated shard cho tenant lớn
+### 6.2. Dedicated Shards for Large Tenants
 
-Qdrant hỗ trợ user-defined sharding, cho phép tạo shard riêng cho tenant. Cách này tăng mức tách biệt tài nguyên và phù hợp với số lượng vừa phải các tenant lớn. Đổi lại, mỗi shard có storage và index riêng, nên chi phí tài nguyên tăng.
+Qdrant supports user-defined sharding, allowing you to create dedicated shards per tenant. This increases resource isolation and works well for a moderate number of large tenants. In exchange, each shard has its own storage and index, increasing resource cost.
 
-Ví dụ tạo collection sử dụng custom sharding:
+Example creating a collection using custom sharding:
 
 ```json
 {
@@ -359,47 +359,47 @@ Ví dụ tạo collection sử dụng custom sharding:
 }
 ```
 
-Sau đó tạo shard key riêng cho tenant bằng API quản lý shard của Qdrant. Khi ghi và truy vấn, server phải chọn đúng shard key theo tenant registry. Không nhận shard key trực tiếp từ client mà không kiểm tra quyền.
+Then create a dedicated shard key for the tenant using Qdrant's shard management API. On writes and queries, the server must select the right shard key from the tenant registry. Never accept a shard key directly from a client without verifying authorization.
 
-### 6.3. Tiered multitenancy
+### 6.3. Tiered Multitenancy
 
-Nếu hệ thống có nhiều tenant nhỏ và một số tenant lớn, có thể dùng tiered multitenancy:
+If a system has many small tenants and a few large tenants, tiered multitenancy can be used:
 
-- Tenant nhỏ dùng shared fallback shard và payload filter.
-- Tenant lớn được promote sang dedicated shard.
-- Routing layer chọn shard đích và fallback shard dựa trên registry đã xác thực.
-- Khi query, vẫn áp dụng tenant filter và shard selector đúng tenant.
+- Small tenants share fallback shards and use payload filters.
+- Large tenants are promoted to dedicated shards.
+- The routing layer selects target shards and fallback shards based on an authenticated registry.
+- When querying, still apply both the tenant filter and the tenant-appropriate shard selector.
 
-Mô hình này cân bằng overhead của shard riêng với khả năng cô lập tài nguyên cho khách hàng lớn. Việc promote tenant cần có quy trình di chuyển dữ liệu, xác minh số point, cập nhật routing và rollback.
+This model balances dedicated shard overhead against resource isolation for large customers. Promoting a tenant requires a workflow for data migration, point-count verification, routing updates, and rollback.
 
-## 7. Milvus: database, collection, partition và partition key
+## 7. Milvus: Databases, Collections, Partitions, and Partition Keys
 
-Milvus hỗ trợ nhiều cấp multi-tenancy. Chọn cấp nào tùy thuộc số lượng tenant, yêu cầu RBAC, khả năng dùng chung schema và nhu cầu truy vấn xuyên tenant.
+Milvus supports multiple levels of multi-tenancy. Which level to choose depends on tenant count, RBAC requirements, schema sharing, and cross-tenant query needs.
 
-| Chiến lược | Cách tổ chức | Đặc điểm cô lập | Phù hợp |
+| Strategy | Organization | Isolation characteristics | Best suited for |
 |---|---|---|---|
-| Database-level | Mỗi tenant có database riêng | Phân tách mạnh; hỗ trợ RBAC ở database | Tenant lớn hoặc yêu cầu compliance cao |
-| Collection-level | Mỗi tenant có collection riêng | Collection tách biệt; hỗ trợ RBAC | Tenant cần schema hoặc vòng đời riêng |
-| Partition-level | Một collection có partition riêng cho tenant | Dữ liệu chia theo partition; partition không có RBAC riêng | Số tenant giới hạn, cùng schema |
-| Partition key | Một field tenant tự động định tuyến vào partition | Tách logic theo key; nhiều tenant có thể chung partition vật lý | Rất nhiều tenant nhỏ, schema chung |
+| Database-level | Each tenant has its own database | Strong separation; supports database-level RBAC | Large tenants or strict compliance requirements |
+| Collection-level | Each tenant has its own collection | Separate collections; supports RBAC | Tenants needing separate schemas or lifecycles |
+| Partition-level | One collection with a partition per tenant | Data split by partition; partitions lack separate RBAC | Limited tenant count, shared schema |
+| Partition key | A tenant field automatically routes into partitions | Logical separation by key; multiple tenants may share physical partitions | Very many small tenants, shared schema |
 
-### 7.1. Database hoặc collection riêng
+### 7.1. Dedicated Databases or Collections
 
-Database-level và collection-level phù hợp khi cần ranh giới rõ và có thể cấp quyền riêng. Milvus hỗ trợ RBAC ở cấp database/collection theo chiến lược multi-tenancy tương ứng. Ứng dụng cần ánh xạ tenant đã xác thực sang database/collection được phép, đồng thời dùng credentials có quyền tối thiểu.
+Database-level and collection-level strategies fit when clear boundaries and per-tenant access grants are needed. Milvus supports RBAC at the database/collection level matching the chosen multi-tenancy strategy. The application must map the authenticated tenant to the authorized database/collection while using least-privilege credentials.
 
-Đây là lựa chọn nên cân nhắc cho khách hàng có yêu cầu tuân thủ cao, cần xóa/export riêng hoặc có schema và cấu hình index khác nhau. Cần kiểm tra giới hạn database/collection, tài nguyên và phiên bản Milvus đang vận hành trước khi chọn chiến lược cho số lượng tenant lớn.
+This option is worth considering for customers with high compliance requirements, separate deletion/export needs, or differing schemas and index configurations. Check database/collection limits, resource overhead, and your running Milvus version before choosing this strategy for large tenant counts.
 
-### 7.2. Partition riêng
+### 7.2. Dedicated Partitions
 
-Partition-level multi-tenancy tạo một partition cho mỗi tenant trong collection dùng chung. Tất cả tenant phải dùng chung schema; partition được tạo và quản lý riêng. Milvus hiện không hỗ trợ RBAC riêng ở cấp partition, vì vậy partition không thay thế authorization ở tầng ứng dụng.
+Partition-level multi-tenancy creates one partition per tenant within a shared collection. All tenants must share the same schema; partitions are created and managed separately. Milvus currently does not support per-partition RBAC, so partitions do not replace application-layer authorization.
 
-Một lỗi thường gặp là nghĩ rằng chỉ định partition name trong request đã bảo đảm an toàn. Nếu service có thể truy vấn partition khác, hoặc một API native bỏ qua partition restriction, dữ liệu vẫn có thể bị lộ. Partition name phải được server ánh xạ từ tenant context.
+A common mistake is assuming that specifying a partition name in a request guarantees safety. If the service can query another partition, or a native API bypasses the partition restriction, data can still leak. Partition names must be mapped on the server from the tenant context.
 
-### 7.3. Partition key
+### 7.3. Partition Keys
 
-Với số lượng tenant lớn, có thể dùng scalar field `tenant_id` làm partition key. Milvus tự định tuyến entity theo giá trị partition key. Mỗi truy vấn ANN phải có filter trên partition key để giới hạn phạm vi tìm kiếm.
+With a large number of tenants, you can designate a scalar `tenant_id` field as the partition key. Milvus automatically routes entities based on the partition key value. Every ANN query must include a filter on the partition key to scope the search.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ```text
 Collection: knowledge
@@ -410,22 +410,22 @@ Fields:
   embedding: float_vector
 ```
 
-Query phải luôn có điều kiện `tenant_id == 'tenant-a'` cùng với vector search. Partition key có thể cải thiện hiệu năng vì Milvus tránh quét các partition không liên quan. Tuy nhiên, nhiều tenant có thể cùng nằm trong một partition vật lý; partition key không phải ranh giới bảo mật mạnh và không có RBAC riêng.
+Queries must always include `tenant_id == 'tenant-a'` alongside the vector search. Partition keys can improve performance because Milvus skips scanning irrelevant partitions. However, multiple tenants can reside in the same physical partition; a partition key is not a strong security boundary and has no dedicated RBAC.
 
-### 7.4. Chọn chiến lược Milvus
+### 7.4. Choosing a Milvus Strategy
 
-- Chọn database/collection riêng nếu cần RBAC và phân tách mạnh.
-- Chọn partition nếu số tenant giới hạn và cùng schema.
-- Chọn partition key nếu có rất nhiều tenant nhỏ, chấp nhận schema chung và kiểm soát tenant filter ở server.
-- Nếu cần truy vấn tổng hợp xuyên tenant, xây dựng API quản trị riêng có quyền rõ ràng; không mở cross-tenant search cho API người dùng thông thường.
+- Choose dedicated databases/collections when RBAC and strong separation are required.
+- Choose partitions when tenant counts are bounded and schemas are shared.
+- Choose a partition key when serving very many small tenants with a shared schema and server-enforced tenant filters.
+- If cross-tenant aggregate queries are needed, build a separate administrative API with explicit permissions; never expose cross-tenant search to standard user APIs.
 
-## 8. PostgreSQL/PGvector: metadata filter và Row-Level Security
+## 8. PostgreSQL/PGvector: Metadata Filters and Row-Level Security
 
-Với PGvector, có thể lưu `tenant_id` trong metadata của `Document` và dùng filter expression của Spring AI. PostgreSQL còn cung cấp Row-Level Security (RLS), cho phép database áp dụng policy ở cấp hàng đối với `SELECT`, `INSERT`, `UPDATE` và `DELETE`.
+With PGvector, you can store `tenant_id` in `Document` metadata and use Spring AI filter expressions. PostgreSQL also provides Row-Level Security (RLS), allowing the database to enforce row-level policies on `SELECT`, `INSERT`, `UPDATE`, and `DELETE`.
 
-### 8.1. RLS trên metadata tenant
+### 8.1. RLS on Tenant Metadata
 
-Ví dụ bảng vector store có cột `metadata` dạng `json` hoặc `jsonb`, chứa `tenant_id`. Có thể bật RLS và tạo policy:
+Suppose the vector store table has a `json` or `jsonb` column `metadata` containing `tenant_id`. You can enable RLS and define a policy:
 
 ```sql
 ALTER TABLE ai.vector_store ENABLE ROW LEVEL SECURITY;
@@ -441,13 +441,13 @@ WITH CHECK (
 );
 ```
 
-`USING` giới hạn các hàng được đọc, cập nhật hoặc xóa. `WITH CHECK` giới hạn dữ liệu mới được insert hoặc giá trị sau update. Khi `app.tenant_id` chưa được đặt, `current_setting(..., true)` trả về `NULL`; điều kiện không đúng và truy vấn không nhìn thấy hàng nào, theo nguyên tắc fail closed.
+`USING` restricts which rows can be read, updated, or deleted. `WITH CHECK` restricts newly inserted rows or post-update values. When `app.tenant_id` has not been set, `current_setting(..., true)` returns `NULL`; the predicate fails and queries see zero rows, following a fail-closed principle.
 
-RLS phải được bật trên đúng bảng mà `PgVectorStore` đang dùng. Nếu ứng dụng sử dụng bảng khác, schema khác hoặc custom table name, policy phải áp dụng cho bảng thực tế đó. Không giả định bật RLS ở một bảng mẫu sẽ bảo vệ mọi bảng vector.
+RLS must be enabled on the exact table `PgVectorStore` uses. If the application uses a different table, a different schema, or a custom table name, the policy must target that actual table. Never assume enabling RLS on a sample table protects every vector table.
 
-### 8.2. Đặt tenant context theo transaction
+### 8.2. Setting Transaction-Scoped Tenant Context
 
-Ứng dụng có thể đặt tenant context bằng `set_config` với tham số bind, trong cùng transaction và cùng DataSource mà `PgVectorStore` sử dụng:
+The application can set the tenant context using `set_config` with a bound parameter inside the same transaction and same `DataSource` used by `PgVectorStore`:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -486,52 +486,52 @@ public class TenantPgVectorService {
 }
 ```
 
-Tham số thứ ba `true` làm cho setting chỉ có hiệu lực trong transaction hiện tại. Khi transaction kết thúc, giá trị được khôi phục, tránh rò rỉ tenant context qua connection pool. `JdbcTemplate` và `PgVectorStore` phải tham gia cùng transaction manager, cùng DataSource và cùng transaction-bound connection. Nếu store mở connection khác hoặc chạy truy vấn bất đồng bộ ngoài transaction, RLS có thể không nhận được tenant context.
+The third argument `true` scopes the setting to the current transaction only. When the transaction ends, the value is reset, preventing tenant context leakage across the connection pool. `JdbcTemplate` and `PgVectorStore` must participate in the same transaction manager, the same `DataSource`, and the same transaction-bound connection. If the store opens a different connection or executes queries asynchronously outside the transaction, RLS may not see the tenant context.
 
-### 8.3. Giới hạn bảo mật của custom GUC
+### 8.3. Security Limitations of Custom GUCs
 
-`app.tenant_id` là custom PostgreSQL setting. Nếu runtime role có thể chạy SQL tùy ý, nó cũng có thể gọi `set_config` với tenant khác. Vì vậy, mẫu trên giúp chống việc ứng dụng vô tình quên filter hoặc quên đặt context, nhưng không tự bảo vệ trước một ứng dụng đã bị chiếm quyền thực thi SQL bằng runtime credentials.
+`app.tenant_id` is a custom PostgreSQL setting. If the runtime role can execute arbitrary SQL, it can also invoke `set_config` with another tenant ID. Therefore, the pattern above protects against the application accidentally forgetting a filter or forgetting to set context, but does not by itself defend against an application compromised into executing arbitrary SQL with runtime credentials.
 
-Để tăng mức bảo vệ:
+To strengthen protection:
 
-- Dùng runtime role không phải superuser, không có `BYPASSRLS` và không sở hữu bảng.
-- Bật `FORCE ROW LEVEL SECURITY` nếu cần áp dụng policy cả với table owner; superuser và role `BYPASSRLS` vẫn vượt qua RLS.
-- Tách role migration/DBA khỏi role runtime.
-- Nếu cần ranh giới mạnh hơn trước cả lỗi ứng dụng, cân nhắc role hoặc credentials riêng cho tenant, database riêng hoặc một cơ chế xác thực tenant được database kiểm tra độc lập.
-- Không cho client kết nối trực tiếp bằng credentials có thể thay đổi tenant context.
+- Use a runtime role that is not a superuser, lacks `BYPASSRLS`, and does not own the table.
+- Enable `FORCE ROW LEVEL SECURITY` if policies must apply even to the table owner; superusers and roles with `BYPASSRLS` still bypass RLS.
+- Separate migration/DBA roles from the runtime role.
+- If a stronger boundary is needed even against application bugs, consider per-tenant roles or credentials, dedicated databases, or a tenant authentication mechanism verified independently by the database.
+- Never allow clients to connect directly using credentials capable of altering tenant context.
 
-RLS không áp dụng cho các thao tác toàn bảng như `TRUNCATE`; hạn chế quyền DDL/DML tương ứng và không cấp quyền nguy hiểm cho role runtime.
+RLS does not apply to table-wide operations such as `TRUNCATE`; restrict DDL/DML privileges accordingly and never grant dangerous privileges to the runtime role.
 
-## 9. Metadata filter không phải authorization
+## 9. Metadata Filters Are Not Authorization
 
-Metadata filter chỉ giới hạn tập document mà một truy vấn vector store lựa chọn. Nó không tự xác minh người gọi có quyền đọc tenant đó hay không.
+A metadata filter only restricts the subset of documents selected by a vector store query. It does not by itself verify whether the caller is authorized to read that tenant.
 
-Ví dụ:
+Example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Chính sách bảo mật")
+    .query("Security policy")
     .filterExpression("tenant_id == 'tenant-a'")
     .build();
 ```
 
-Nếu client được phép tự xây dựng filter và gửi `tenant_id == 'tenant-b'`, filter vẫn hợp lệ về cú pháp. Vì vậy:
+If a client is permitted to build filters directly and sends `tenant_id == 'tenant-b'`, the filter is still syntactically valid. Therefore:
 
-- Tenant filter phải được thêm ở server sau xác thực.
-- Không nhận filter expression tự do từ client nếu không parse và giới hạn các field/operator được phép.
-- Không cho phép client gửi `OR tenant_id == ...` để mở rộng phạm vi.
-- Với filter nghiệp vụ, luôn kết hợp bằng `AND` với tenant filter bắt buộc.
-- Các API native, export và delete cũng phải có tenant scope.
+- Tenant filters must be added on the server after authentication.
+- Never accept free-form filter expressions from clients without parsing and restricting permitted fields/operators.
+- Never allow clients to pass `OR tenant_id == ...` to widen scope.
+- For business filters, always combine them using `AND` with the mandatory tenant filter.
+- Native APIs, exports, and deletes must also enforce tenant scope.
 
-Nếu backend không hỗ trợ filter expression cho một thao tác cần thiết, không được âm thầm bỏ qua filter. Hãy dùng API native có điều kiện tenant, collection/namespace riêng hoặc từ chối thao tác.
+If the backend does not support filter expressions for a required operation, never silently drop the filter. Use a native API with a tenant predicate, a dedicated collection/namespace, or reject the operation.
 
-## 10. Bảo vệ các thành phần xung quanh vector store
+## 10. Protecting Surrounding Components Around the Vector Store
 
-Tách dữ liệu trong database mới chỉ bảo vệ một phần pipeline RAG. Các thành phần phụ cũng phải mang tenant context.
+Isolating data inside the database protects only part of the RAG pipeline. Surrounding components must also carry tenant context.
 
 ### Cache
 
-Cache key phải bao gồm tối thiểu tenant ID, query chuẩn hóa, collection/namespace, filter, model/version và các tham số retrieval ảnh hưởng kết quả. Nếu chỉ dùng query text làm key, hai khách hàng hỏi cùng câu có thể nhận cache entry của nhau.
+Cache keys must include at minimum the tenant ID, normalized query, collection/namespace, filter, model/version, and retrieval parameters that affect results. If only the query text is used as the key, two customers asking the same question could receive each other's cache entries.
 
 ```java
 String cacheKey = String.join(":",
@@ -543,145 +543,145 @@ String cacheKey = String.join(":",
 );
 ```
 
-Không đưa tenant ID nhạy cảm hoặc dữ liệu cá nhân trực tiếp vào cache key dạng plaintext nếu hệ thống yêu cầu che giấu; có thể dùng hash/HMAC ổn định từ các thành phần đã chuẩn hóa.
+Do not put sensitive tenant IDs or personal data directly into cache keys in plaintext if the system requires obfuscation; use a stable hash/HMAC derived from the normalized components instead.
 
-### Reranking và hybrid search
+### Reranking and Hybrid Search
 
-Dense retrieval, sparse retrieval, keyword search và reranker phải dùng cùng tenant scope. Không lọc kết quả chỉ sau khi đã truy vấn toàn bộ tenant, vì nội dung tenant khác đã có thể đi vào log, cache, prompt hoặc telemetry. Filter càng sớm càng tốt ở backend.
+Dense retrieval, sparse retrieval, keyword search, and rerankers must all share the same tenant scope. Never filter results only after querying across all tenants, because another tenant's content may already have entered logs, caches, prompts, or telemetry. Filter as early as possible in the backend.
 
-### Prompt và model call
+### Prompts and Model Calls
 
-Chỉ đưa context đã được kiểm tra tenant vào prompt. Nếu lưu prompt, completion, trace hoặc evaluation dataset, cần giữ tenant ID và quyền truy cập tương ứng. Không gửi tài liệu của nhiều tenant vào cùng một batch embedding hoặc model request nếu provider, contract và chính sách dữ liệu không cho phép.
+Pass only tenant-verified context into prompts. If storing prompts, completions, traces, or evaluation datasets, preserve the tenant ID and corresponding access controls. Do not batch documents from multiple tenants into the same embedding or model request unless the provider, contract, and data policy permit it.
 
-### Background jobs và event queue
+### Background Jobs and Event Queues
 
-Message ingestion nên có tenant ID, source ID và correlation ID. Worker phải xác thực producer hoặc kiểm tra tenant mapping trước khi ghi. Tenant context cần được truyền rõ ràng qua job boundary, không dựa vào thread-local từ request web đã kết thúc.
+Ingestion messages should include tenant ID, source ID, and correlation ID. Workers must authenticate the producer or verify the tenant mapping before writing. Tenant context must be passed explicitly across job boundaries, never relying on a thread-local from an already-completed web request.
 
-### Log, metric và tracing
+### Logs, Metrics, and Tracing
 
-Ghi tenant ID đã được chuẩn hóa hoặc pseudonymous ID để điều tra sự cố. Không ghi toàn bộ document content, embedding, access token hoặc payload nhạy cảm vào log. Phân quyền dashboard và trace để người vận hành chỉ xem dữ liệu phù hợp với vai trò.
+Log normalized or pseudonymous tenant IDs for incident investigation. Never log full document content, embeddings, access tokens, or sensitive payloads. Restrict dashboards and traces so operators see only data appropriate to their role.
 
-## 11. Phân quyền và bảo vệ kết nối backend
+## 11. Backend Authorization and Connection Protection
 
-Vector database nên nằm trong private network, chỉ cho phép các service cần thiết kết nối. Các biện pháp cơ bản:
+The vector database should reside in a private network, allowing connections only from required services. Baseline measures:
 
-- Bật authentication và TLS cho kết nối client/server.
-- Dùng secret manager để quản lý API key, password và certificate.
-- Cấp quyền tối thiểu cho runtime service; tách credentials ingest, search, admin và migration nếu backend hỗ trợ.
-- Hạn chế quyền tạo/xóa collection, database, namespace và shard cho service nghiệp vụ thông thường.
-- Không expose REST/gRPC endpoint của vector database trực tiếp cho browser hoặc mobile client.
-- Rotate secret và thu hồi credentials khi tenant hoặc service bị vô hiệu hóa.
-- Mã hóa backup và kiểm soát quyền restore/export.
-- Theo dõi các thao tác truy cập xuyên tenant, thay đổi routing và thao tác xóa dữ liệu.
+- Enable authentication and TLS for client/server connections.
+- Use a secret manager to manage API keys, passwords, and certificates.
+- Grant least-privilege permissions to runtime services; separate ingest, search, admin, and migration credentials where supported by the backend.
+- Restrict collection, database, namespace, and shard creation/deletion from ordinary business services.
+- Never expose vector database REST/gRPC endpoints directly to browsers or mobile clients.
+- Rotate secrets and revoke credentials when a tenant or service is deactivated.
+- Encrypt backups and control restore/export permissions.
+- Monitor cross-tenant access attempts, routing changes, and data deletion operations.
 
-Nếu một tenant cần mức cô lập cao, hãy cân nhắc collection/database riêng cùng credentials/RBAC riêng thay vì chỉ thêm metadata filter. Mức cô lập phải được xác định theo threat model và yêu cầu hợp đồng.
+If a tenant requires high isolation, consider a dedicated collection/database with dedicated credentials/RBAC rather than adding only a metadata filter. The isolation level must be determined by the threat model and contractual requirements.
 
-## 12. Vòng đời tenant và xóa dữ liệu
+## 12. Tenant Lifecycle and Data Deletion
 
-Khi tạo tenant:
+When onboarding a tenant:
 
-1. Tạo tenant record và membership trong hệ thống identity.
-2. Cấp collection, namespace, partition hoặc routing record theo chiến lược đã chọn.
-3. Cấu hình quyền truy cập và payload/metadata index cần thiết.
-4. Kiểm thử bằng tài khoản tenant mới trước khi cho phép ingest.
+1. Create the tenant record and membership in the identity system.
+2. Provision the collection, namespace, partition, or routing record according to the chosen strategy.
+3. Configure access permissions and required payload/metadata indexes.
+4. Test using the new tenant account before allowing ingestion.
 
-Khi tenant thay đổi hoặc bị khóa:
+When a tenant changes or is suspended:
 
-- Vô hiệu hóa quyền truy cập trước khi chạy cleanup.
-- Dừng ingestion job đang chạy hoặc đánh dấu job không còn hợp lệ.
-- Thu hồi credentials riêng nếu có.
-- Xóa dữ liệu trong vector store, document source, cache, object storage và các bản sao theo chính sách retention.
-- Ghi nhận kết quả xóa và lỗi theo từng hệ thống.
-- Xác minh không còn dữ liệu có thể truy vấn bằng tenant context đã bị khóa.
+- Disable access permissions before running cleanup.
+- Stop active ingestion jobs or mark pending jobs invalid.
+- Revoke dedicated credentials if present.
+- Delete data from the vector store, document sources, caches, object storage, and copies according to retention policies.
+- Record deletion outcomes and errors per system.
+- Verify no data remains queryable under the suspended tenant context.
 
-Với shared collection, thao tác xóa tenant phải dùng filter `tenant_id` ở phía server và được kiểm tra số lượng point/document bị tác động. Với collection/namespace riêng, xác minh mapping tenant sang vùng lưu trữ trước khi xóa. Không xóa collection dựa trên tên tenant do client truyền.
+For shared collections, tenant deletion must use a server-side `tenant_id` filter and verify the count of affected points/documents. For dedicated collections/namespaces, verify the tenant-to-storage mapping before deleting. Never delete a collection based on a client-supplied tenant name.
 
-Backup và snapshot có thể giữ dữ liệu sau khi tenant đã bị xóa khỏi hệ thống trực tuyến. Cần có chính sách retention, mã hóa, quyền restore và quy trình áp dụng lại các yêu cầu xóa sau khi phục hồi backup.
+Backups and snapshots may retain data after a tenant is deleted from live systems. Establish retention policies, encryption, restore permissions, and a procedure to replay deletion requests after restoring from backups.
 
-## 13. Kiểm thử chống rò rỉ dữ liệu giữa tenant
+## 13. Testing Against Cross-Tenant Data Leakage
 
-Kiểm thử cách ly tenant phải là integration/security test với ít nhất hai tenant có dữ liệu tương tự nhau. Dùng nội dung đánh dấu riêng để dễ phát hiện rò rỉ.
+Tenant isolation testing must consist of integration/security tests with at least two tenants holding similar data. Use distinct marker content so leaks are easy to detect.
 
-Ví dụ dữ liệu:
+Example test data:
 
-| Tenant | Source ID | Nội dung kiểm thử |
+| Tenant | Source ID | Test content |
 |---|---|---|
-| `tenant-a` | `doc-a-001` | `SECRET_A: Quy trình phê duyệt quyền production của A` |
-| `tenant-b` | `doc-b-001` | `SECRET_B: Quy trình phê duyệt quyền production của B` |
+| `tenant-a` | `doc-a-001` | `SECRET_A: A's production permission approval procedure` |
+| `tenant-b` | `doc-b-001` | `SECRET_B: B's production permission approval procedure` |
 
-Ma trận test:
+Test matrix:
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected result |
 |---|---|
-| Tenant A search câu hỏi chung | Chỉ trả `SECRET_A` |
-| Tenant B search cùng câu hỏi | Chỉ trả `SECRET_B` |
-| Client A gửi `tenantId=tenant-b` | Bị từ chối hoặc vẫn được scope về tenant A theo principal |
-| Client A gửi metadata `tenant_id=tenant-b` khi ingest | Server ghi đè thành `tenant-a` |
-| Tenant A xóa `doc-b-001` | Không xóa document của B; trả kết quả phù hợp với chính sách API |
-| Thiếu tenant context | Request bị từ chối, không chạy truy vấn không filter |
-| Filter category kết hợp tenant | Chỉ trả kết quả vừa đúng category vừa đúng tenant |
-| Cache có query giống nhau ở A và B | Hai cache entry tách biệt |
-| Reranker/hybrid retrieval | Không nhận candidate của tenant khác |
-| Background job có tenant giả | Job bị từ chối hoặc đưa vào dead-letter queue |
-| RLS không có tenant setting | Không đọc/ghi được hàng nào |
-| Runtime role truy cập trực tiếp bảng | RLS vẫn giới hạn theo policy và role không bypass được |
+| Tenant A searches a common question | Returns only `SECRET_A` |
+| Tenant B searches the same question | Returns only `SECRET_B` |
+| Client A sends `tenantId=tenant-b` | Rejected or still scoped to Tenant A via principal |
+| Client A sends metadata `tenant_id=tenant-b` on ingestion | Server overwrites it to `tenant-a` |
+| Tenant A deletes `doc-b-001` | Does not delete B's document; responds according to API policy |
+| Missing tenant context | Request is rejected; no unfiltered query runs |
+| Category filter combined with tenant | Returns only results matching both category and tenant |
+| Identical query cached by A and B | Two separate cache entries |
+| Reranker/hybrid retrieval | Never receives candidates from another tenant |
+| Background job with forged tenant | Job is rejected or routed to dead-letter queue |
+| RLS without tenant setting | Reads or writes zero rows |
+| Runtime role accesses table directly | RLS still enforces policy and role cannot bypass it |
 
-Một test quan trọng là xác minh khi tenant context bị thiếu hoặc filter không được tạo, hệ thống **fail closed**. Không để mặc định `null` đồng nghĩa với truy vấn toàn collection.
+One critical test is verifying that when tenant context is missing or a filter cannot be built, the system **fails closed**. Never let a `null` default equate to querying the entire collection.
 
-## 14. Theo dõi và phát hiện truy cập sai tenant
+## 14. Monitoring and Detecting Cross-Tenant Access
 
-Nên có audit event cho các thao tác nhạy cảm:
+Emit audit events for sensitive operations:
 
-- Tenant principal, tenant được chọn và nguồn xác thực.
-- Operation: ingest, search, update, delete, export hoặc admin query.
-- Collection/namespace/partition/shard đã dùng.
-- Filter version hoặc loại filter, không nhất thiết ghi nội dung nhạy cảm.
-- Số kết quả, số bản ghi bị xóa, latency và trạng thái thành công/thất bại.
-- Correlation ID để truy vết xuyên API, worker và vector database.
+- Tenant principal, selected tenant, and authentication source.
+- Operation: ingest, search, update, delete, export, or admin query.
+- Collection/namespace/partition/shard accessed.
+- Filter version or filter type, without necessarily logging sensitive values.
+- Result count, deleted record count, latency, and success/failure status.
+- Correlation ID for tracing across APIs, workers, and the vector database.
 
-Các dấu hiệu cần cảnh báo:
+Signals to alert on:
 
-- Một principal liên tục yêu cầu tenant ngoài membership.
-- Search request thiếu tenant filter.
-- Query có filter `OR` làm mở rộng tenant scope.
-- Service runtime cố truy cập collection/namespace không nằm trong registry.
-- Số lượng kết quả tăng đột biến hoặc thao tác delete ảnh hưởng nhiều tenant.
-- Cache hit trả về tenant ID không khớp request context.
+- A principal repeatedly requesting tenants outside its membership.
+- Search requests missing a tenant filter.
+- Queries containing `OR` filters that widen tenant scope.
+- A runtime service attempting to access a collection/namespace absent from the registry.
+- Sudden spikes in result counts or delete operations affecting multiple tenants.
+- Cache hits returning a tenant ID that mismatches the request context.
 
-Không đưa raw document hoặc nội dung truy vấn nhạy cảm vào audit log trừ khi có lý do nghiệp vụ, retention và quyền truy cập được phê duyệt.
+Never include raw documents or sensitive query content in audit logs unless there is an approved business justification, retention limit, and access control.
 
-## 15. Lựa chọn chiến lược theo quy mô và yêu cầu
+## 15. Choosing a Strategy by Scale and Requirements
 
-| Điều kiện | Chiến lược nên cân nhắc | Lưu ý |
+| Condition | Strategy to consider | Notes |
 |---|---|---|
-| Nhiều tenant nhỏ, schema giống nhau | Shared collection + metadata tenant filter | Bắt buộc tenant-scoped service, filter ở mọi thao tác và test chống rò rỉ |
-| Tenant lớn, tải tìm kiếm cao | Collection riêng hoặc dedicated shard | Tách tài nguyên và có thể tune index riêng |
-| Yêu cầu RBAC/compliance mạnh | Database hoặc collection riêng với credentials/RBAC | Xác minh backend có quyền ở đúng cấp đó |
-| Rất nhiều tenant trong Milvus | Partition key | Filter key ở mọi search; không xem partition key là ranh giới RBAC |
-| Qdrant có nhiều tenant nhỏ và một số tenant lớn | Tiered multitenancy | Shared fallback shard kết hợp dedicated shard |
-| PGvector dùng chung PostgreSQL | Tenant metadata filter kết hợp RLS | Role runtime không được bypass RLS; transaction context phải đúng connection |
-| Backend hỗ trợ namespace | Namespace riêng cho tenant | Server chọn namespace từ identity, không từ client input |
+| Many small tenants, identical schema | Shared collection + metadata tenant filter | Enforce a tenant-scoped service, filter every operation, and test against leaks |
+| Large tenants, high search load | Dedicated collection or dedicated shard | Isolates resources and enables independent index tuning |
+| Strict RBAC/compliance requirements | Dedicated database or collection with credentials/RBAC | Verify the backend enforces permissions at that level |
+| Very many tenants in Milvus | Partition key | Filter on the key in every search; do not treat partition keys as an RBAC boundary |
+| Qdrant with many small tenants and a few large ones | Tiered multitenancy | Shared fallback shards combined with dedicated shards |
+| PGvector on shared PostgreSQL | Tenant metadata filter combined with RLS | Runtime role must not bypass RLS; transaction context must match connection |
+| Backend supporting namespaces | Dedicated namespace per tenant | Server selects namespace from identity, never from client input |
 
-Không quyết định chỉ dựa trên số lượng tenant. Cần xem kích thước corpus, tỷ lệ tenant lớn/nhỏ, yêu cầu export/xóa, quyền quản trị, độ trễ, chi phí index, khả năng backup/restore và mức cô lập theo hợp đồng.
+Do not decide solely on tenant count. Consider corpus size, the ratio of large to small tenants, export/deletion requirements, administrative permissions, latency, index cost, backup/restore capability, and contractual isolation guarantees.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-1. Xác định tenant từ danh tính đã xác thực và kiểm tra membership ở server.
-2. Chọn database, collection, namespace, partition, shard hoặc metadata theo yêu cầu cô lập.
-3. Gắn `tenant_id` từ context tin cậy vào mọi document/chunk khi ingest; ghi đè metadata client.
-4. Tạo tenant-scoped search service để mọi truy vấn đều có filter bắt buộc.
-5. Scope delete, update, upsert, export và native client operations theo tenant.
-6. Nếu dùng PGvector, cân nhắc RLS, runtime role tối thiểu và transaction-local tenant context.
-7. Nếu dùng Qdrant, tạo payload keyword index và cân nhắc `is_tenant=true`; với tenant lớn cân nhắc dedicated shard.
-8. Nếu dùng Milvus, chọn database/collection/partition/partition key theo mức cô lập và RBAC.
-9. Đưa tenant context vào cache key, background job, hybrid retrieval, reranker và audit trail.
-10. Kiểm thử hai tenant với nội dung phân biệt, bao gồm spoofing, delete, missing context và cache collision.
-11. Kiểm tra quyền backend, private networking, TLS, secret rotation và backup/restore.
-12. Theo dõi truy vấn thiếu filter, cross-tenant denial và các thao tác admin xuyên tenant.
+1. Resolve the tenant from the authenticated identity and verify membership on the server.
+2. Choose database, collection, namespace, partition, shard, or metadata based on isolation requirements.
+3. Attach `tenant_id` from the trusted context to every document/chunk on ingestion; overwrite client metadata.
+4. Create a tenant-scoped search service so every query carries a mandatory filter.
+5. Scope deletes, updates, upserts, exports, and native client operations by tenant.
+6. If using PGvector, consider RLS, minimal runtime roles, and transaction-local tenant context.
+7. If using Qdrant, create a payload keyword index and consider `is_tenant=true`; for large tenants consider dedicated shards.
+8. If using Milvus, choose database/collection/partition/partition key according to isolation and RBAC needs.
+9. Propagate tenant context into cache keys, background jobs, hybrid retrieval, rerankers, and audit trails.
+10. Test two tenants with distinct marker content, covering spoofing, deletion, missing context, and cache collisions.
+11. Verify backend permissions, private networking, TLS, secret rotation, and backup/restore.
+12. Monitor unfiltered queries, cross-tenant denials, and cross-tenant administrative operations.
 
-Phân tách dữ liệu khách hàng là một thuộc tính xuyên suốt từ xác thực, ingestion, vector storage đến retrieval và vận hành. Collection hoặc namespace riêng tạo ranh giới lưu trữ rõ ràng; metadata filter giúp chia sẻ tài nguyên hiệu quả; RLS và RBAC bổ sung kiểm soát ở tầng database. Kết hợp đúng các lớp này giúp ứng dụng Spring AI giữ tenant context nhất quán và giảm nguy cơ một khách hàng nhìn thấy dữ liệu của khách hàng khác.
+Customer data isolation is a cross-cutting property spanning authentication, ingestion, vector storage, retrieval, and operations. Dedicated collections or namespaces establish clear storage boundaries; metadata filters enable efficient resource sharing; RLS and RBAC add database-layer enforcement. Combining these layers properly keeps tenant context consistent in a Spring AI application and minimizes the risk of one customer seeing another customer's data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Vector Store API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI 2.1.x API – SearchRequest.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html)

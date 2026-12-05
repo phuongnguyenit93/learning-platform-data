@@ -1,19 +1,19 @@
-# Phân biệt LDAP URL với base của phép tìm kiếm
+# Distinguishing LDAP URL from Search Base
 
-Trong chương **Kết nối** của **SPRING_DATA_LDAP**, người học cần tách hai câu hỏi thường bị gộp làm một:
+In the **Connections** chapter of **SPRING_DATA_LDAP**, learners need to separate two questions that are often conflated:
 
-1. **Ứng dụng kết nối tới LDAP server nào và bằng cách nào?** Đây là vai trò chính của **LDAP URL/endpoint**, chẳng hạn `ldaps://directory.example.org:636`.
-2. **Ứng dụng tìm kiếm từ entry nào trong cây thư mục?** Đây là vai trò của **search base DN**, chẳng hạn `ou=people,dc=example,dc=org`.
+1. **Which LDAP server does the application connect to, and how?** This is the primary role of the **LDAP URL/endpoint**, such as `ldaps://directory.example.org:636`.
+2. **From which entry in the directory tree does the application search?** This is the role of the **search base DN**, such as `ou=people,dc=example,dc=org`.
 
-Một URL hợp lệ có thể kết nối thành công nhưng truy vấn vẫn không thấy dữ liệu vì chọn sai base hoặc search scope. Ngược lại, một base DN đúng không giúp kết nối nếu hostname, cổng, TLS hoặc thông tin xác thực sai. Phân biệt được hai khái niệm là nền tảng để dùng Spring Data LDAP repository, `LdapTemplate`, ánh xạ `@Entry` và xử lý entry phân cấp mà không lẫn cấu hình mạng với vị trí dữ liệu.
+A valid URL may connect successfully, yet a query still sees no data because the wrong base or search scope was chosen. Conversely, a correct base DN cannot help connect if the hostname, port, TLS, or credentials are wrong. Distinguishing these two concepts is fundamental to using Spring Data LDAP repositories, `LdapTemplate`, `@Entry` mapping, and hierarchical entry handling without confusing network configuration with data location.
 
-> **Ý chính:** URL trả lời **“kết nối tới đâu?”**; search base trả lời **“bắt đầu tìm ở nhánh nào?”**; search scope trả lời **“tìm sâu đến mức nào?”**.
+> **Key idea:** The URL answers **"where to connect?"**; the search base answers **"which branch to start searching from?"**; the search scope answers **"how deep to search?"**.
 
-## 1. LDAP là cây entry, không phải danh sách phẳng
+## 1. LDAP Is an Entry Tree, Not a Flat List
 
-LDAP lưu các **entry** trong một cây thông tin thư mục (*Directory Information Tree*, DIT). Mỗi entry có **Distinguished Name (DN)** để xác định vị trí trong cây, các thuộc tính như `uid`, `cn`, `mail` và các `objectClass` quy định schema.
+LDAP stores **entries** in a Directory Information Tree (DIT). Each entry has a **Distinguished Name (DN)** to identify its position in the tree, attributes such as `uid`, `cn`, `mail`, and `objectClass` values that define its schema.
 
-Ví dụ directory minh họa:
+Sample directory example:
 
 ```text
 dc=example,dc=org
@@ -26,25 +26,25 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-Tên đầy đủ của một số entry:
+Full names of some entries:
 
-- Người dùng An: `uid=an,ou=people,dc=example,dc=org`.
-- Người dùng Bình: `uid=binh,ou=engineering,ou=people,dc=example,dc=org`.
-- Nhóm developers: `cn=developers,ou=groups,dc=example,dc=org`.
+- User An: `uid=an,ou=people,dc=example,dc=org`.
+- User Binh: `uid=binh,ou=engineering,ou=people,dc=example,dc=org`.
+- Developers group: `cn=developers,ou=groups,dc=example,dc=org`.
 
-Trong DN, từng thành phần là một **Relative Distinguished Name (RDN)**; ví dụ `uid=an` là RDN của entry An. DN đi từ entry lên các cấp cha. Chuỗi `dc=example,dc=org` là phần gốc trong **cây ví dụ**, không nhất thiết trùng tên host của máy chủ.
+In a DN, each component is a **Relative Distinguished Name (RDN)**; for example, `uid=an` is the RDN of entry An. A DN progresses from the entry up through its parent levels. The string `dc=example,dc=org` is the root portion in this **example tree** and does not necessarily match the server's hostname.
 
-Một LDAP server có thể phục vụ nhiều naming context/suffix, và một naming context có thể được phục vụ bởi nhiều server. Do đó **không thể suy ra search base chỉ bằng cách lấy tên miền trong LDAP URL và chuyển dấu chấm thành `dc=...`**.
+An LDAP server can serve multiple naming contexts/suffixes, and a single naming context can be served by multiple servers. Therefore, **you cannot deduce the search base simply by taking the domain name from the LDAP URL and turning dots into `dc=...`**.
 
-## 2. LDAP URL: xác định endpoint và cách thiết lập kết nối
+## 2. LDAP URL: Specifying the Endpoint and How to Establish the Connection
 
-Khi cấu hình client thông thường, LDAP URL chủ yếu xác định:
+In typical client configuration, an LDAP URL mainly specifies:
 
-- **Scheme:** `ldap://` hoặc `ldaps://`.
-- **Host:** địa chỉ máy chủ/dịch vụ, ví dụ `directory.example.org`.
-- **Port:** cổng TCP, thường là **389** cho LDAP/StartTLS hoặc **636** cho LDAPS; server vẫn có thể dùng cổng khác.
+- **Scheme:** `ldap://` or `ldaps://`.
+- **Host:** server/service address, e.g., `directory.example.org`.
+- **Port:** TCP port, usually **389** for LDAP/StartTLS or **636** for LDAPS; a server may still use a different port.
 
-Ví dụ:
+Examples:
 
 ```text
 ldap://directory.example.org:389
@@ -52,53 +52,53 @@ ldaps://directory.example.org:636
 ldap://ldap.internal.example.org:1389
 ```
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Scheme | `ldap://` | Kết nối LDAP ban đầu; chỉ có TLS nếu client chủ động dùng StartTLS hoặc cơ chế bảo vệ phù hợp |
-| Scheme | `ldaps://` | Bắt tay TLS ngay từ đầu kết nối, rồi mới gửi thông điệp LDAP |
-| Host | `directory.example.org` | DNS/IP của endpoint LDAP, có thể là địa chỉ cân bằng tải |
-| Port | `389`, `636` | Cổng dịch vụ, không phải cấp thư mục hay scope tìm kiếm |
-| Credential Bind | DN và mật khẩu cấu hình riêng | Danh tính mà ứng dụng dùng để truy cập LDAP; **không phải search base** |
+| Scheme | `ldap://` | Initial LDAP connection; TLS is only present if the client actively uses StartTLS or another appropriate protection mechanism |
+| Scheme | `ldaps://` | TLS handshake immediately upon connection before sending LDAP messages |
+| Host | `directory.example.org` | DNS/IP of the LDAP endpoint, which may be a load balancer address |
+| Port | `389`, `636` | Service port, not a directory level or search scope |
+| Bind Credentials | Separately configured DN and password | Identity used by the application to access LDAP; **not the search base** |
 
-**StartTLS** vẫn có thể bắt đầu với `ldap://directory.example.org:389`, sau đó client gửi StartTLS extended operation để nâng cấp chính kết nối sang TLS. Vì vậy `ldap://` không đồng nghĩa với “luôn không mã hóa”; khả năng bảo vệ phụ thuộc vào chiến lược kết nối và việc nâng cấp có thành công hay không. Với simple Bind chứa mật khẩu, phải hoàn tất và xác minh TLS trước khi gửi thông tin xác thực.
+**StartTLS** can still begin with `ldap://directory.example.org:389`, after which the client sends a StartTLS extended operation to upgrade the same connection to TLS. Thus `ldap://` does not mean "always unencrypted"; protection depends on the connection strategy and whether the upgrade succeeds. For a simple Bind carrying a password, TLS must be completed and verified before sending credentials.
 
-Không đưa mật khẩu hay bí mật vào URL; lưu credential trong cấu hình bảo mật/secret manager. Việc sử dụng `ldaps://` cũng không tự kiểm chứng quyền truy cập entry: TLS, Bind và ACL là các cơ chế khác nhau.
+Do not put passwords or secrets in the URL; store credentials in secure configuration/a secret manager. Using `ldaps://` also does not verify entry access permissions by itself: TLS, Bind, and ACLs are separate mechanisms.
 
-## 3. Search base DN: chọn nhánh bắt đầu truy vấn
+## 3. Search Base DN: Choosing the Starting Branch for a Query
 
-**Search base** là DN của entry dùng làm điểm xuất phát cho thao tác LDAP Search. Search base có thể là gốc naming context, một OU cụ thể, hoặc thậm chí DN của một entry người dùng.
+The **Search base** is the DN of the entry used as the starting point for an LDAP Search operation. The search base can be the root of a naming context, a specific OU, or even the DN of a user entry.
 
-Với cây ví dụ:
+With the example tree:
 
-| Search base DN | Khu vực tìm kiếm theo subtree | Tình huống |
+| Search base DN | Subtree search area | Scenario |
 | --- | --- | --- |
-| `dc=example,dc=org` | Cả nhánh people và groups, kể cả cấp con | Truy vấn rộng trong một naming context |
-| `ou=people,dc=example,dc=org` | Người dùng trực tiếp trong people và các OU con | Tìm người dùng |
-| `ou=engineering,ou=people,dc=example,dc=org` | Riêng engineering và các entry con | Tìm tài khoản trong bộ phận |
-| `ou=groups,dc=example,dc=org` | Nhánh nhóm | Tìm nhóm LDAP |
-| `uid=an,ou=people,dc=example,dc=org` | Entry An khi scope là base/object | Đọc đúng một entry |
+| `dc=example,dc=org` | Both people and groups branches, including child levels | Broad query within a naming context |
+| `ou=people,dc=example,dc=org` | Users directly under people and child OUs | Searching for users |
+| `ou=engineering,ou=people,dc=example,dc=org` | Only engineering and its child entries | Searching for accounts in a department |
+| `ou=groups,dc=example,dc=org` | Groups branch | Searching for LDAP groups |
+| `uid=an,ou=people,dc=example,dc=org` | Entry An when scope is base/object | Reading a single specific entry |
 
-**Base DN không phải câu lệnh lọc.** Để tìm “người có `uid=an`”, thường còn cần một **LDAP filter** như `(uid=an)`. Với filter giống nhau nhưng base khác nhau, tập kết quả có thể khác vì phép tìm kiếm chỉ xét phạm vi được chọn.
+**Base DN is not a filter expression.** To find "the person with `uid=an`", you usually also need an **LDAP filter** such as `(uid=an)`. With the same filter but a different base, the result set can differ because the search only examines the chosen scope.
 
-**Base DN cũng không phải tài khoản Bind.** Một tài khoản `uid=service-reader,ou=services,dc=example,dc=org` có thể được ủy quyền tìm kiếm dưới `ou=people,dc=example,dc=org`. DN dùng để xác thực và DN dùng làm search base không cần trùng nhau.
+**Base DN is also not the Bind account.** An account `uid=service-reader,ou=services,dc=example,dc=org` can be authorized to search under `ou=people,dc=example,dc=org`. The DN used for authentication and the DN used as the search base do not need to be the same.
 
-## 4. Search scope: base, one-level và subtree
+## 4. Search Scope: Base, One-Level, and Subtree
 
-Search base xác định **điểm xuất phát**; **scope** xác định độ sâu đi qua cây LDAP.
+The search base defines the **starting point**; the **scope** defines the traversal depth in the LDAP tree.
 
-Giả sử base là `ou=people,dc=example,dc=org`:
+Suppose the base is `ou=people,dc=example,dc=org`:
 
-| Scope | Tên trong công cụ/thư viện | Những entry có thể được xét |
+| Scope | Name in tools/libraries | Entries that can be considered |
 | --- | --- | --- |
-| **Base/Object** | `ldapsearch -s base`; `SearchScope.OBJECT` | Chỉ chính entry `ou=people` |
-| **One level** | `ldapsearch -s one`; `SearchScope.ONELEVEL` | Các entry con **trực tiếp**: `uid=an`, `uid=mai`, `ou=engineering` |
-| **Subtree** | `ldapsearch -s sub`; `SearchScope.SUBTREE` | Entry base và mọi hậu duệ: gồm cả `uid=binh` nằm sâu trong `ou=engineering` |
+| **Base/Object** | `ldapsearch -s base`; `SearchScope.OBJECT` | Only the `ou=people` entry itself |
+| **One level** | `ldapsearch -s one`; `SearchScope.ONELEVEL` | **Direct** child entries: `uid=an`, `uid=mai`, `ou=engineering` |
+| **Subtree** | `ldapsearch -s sub`; `SearchScope.SUBTREE` | The base entry and all descendants: including `uid=binh` nested inside `ou=engineering` |
 
-Chỉ những entry **đồng thời nằm trong scope và thỏa filter** mới xuất hiện trong kết quả. Ví dụ:
+Only entries that are **both within the scope and match the filter** appear in the results. For example:
 
-- Base `ou=people,dc=example,dc=org`, scope `ONELEVEL`, filter `(uid=binh)` → **không thấy** Bình vì entry nằm sâu hơn một cấp.
-- Cùng base và filter, scope `SUBTREE` → **có thể thấy** Bình nếu ACL cho phép và server có entry tương ứng.
-- Base `ou=groups,dc=example,dc=org`, scope `SUBTREE`, filter `(uid=an)` → **không thấy** An dù kết nối server đúng.
+- Base `ou=people,dc=example,dc=org`, scope `ONELEVEL`, filter `(uid=binh)` → **does not find** Binh because the entry is one level deeper.
+- Same base and filter, scope `SUBTREE` → **can find** Binh if ACLs allow and the server has the corresponding entry.
+- Base `ou=groups,dc=example,dc=org`, scope `SUBTREE`, filter `(uid=an)` → **does not find** An even though the server connection is correct.
 
 ```mermaid
 flowchart TD
@@ -107,52 +107,52 @@ flowchart TD
     A --> C["uid=mai"]
     A --> D["ou=engineering"]
     D --> E["uid=binh"]
-    A -. "OBJECT: chính base" .-> A
-    A -. "ONELEVEL: con trực tiếp" .-> B
-    A -. "ONELEVEL: con trực tiếp" .-> C
-    A -. "ONELEVEL: con trực tiếp" .-> D
-    D -. "SUBTREE: đi sâu" .-> E
+    A -. "OBJECT: the base itself" .-> A
+    A -. "ONELEVEL: direct child" .-> B
+    A -. "ONELEVEL: direct child" .-> C
+    A -. "ONELEVEL: direct child" .-> D
+    D -. "SUBTREE: goes deeper" .-> E
 ```
 
-Trong ví dụ này, dùng filter `(objectClass=inetOrgPerson)` còn hạn chế tập kết quả về các entry có objectClass phù hợp. **Scope và filter là hai chiều khác nhau**: scope giới hạn vị trí, filter giới hạn đặc điểm của entry.
+In this example, using the filter `(objectClass=inetOrgPerson)` further restricts the result set to entries with the matching objectClass. **Scope and filter are two different dimensions**: scope limits location, while filter limits entry characteristics.
 
-## 5. Lưu ý quan trọng: một LDAP URL đầy đủ cũng có thể chứa DN
+## 5. Important Note: A Full LDAP URL Can Also Contain a DN
 
-Trong cấu hình Spring Boot, ta thường gọi `ldap://host:port` là “LDAP URL”. Tuy nhiên, theo cú pháp LDAP URL dùng để biểu diễn truy vấn (RFC 4516), URL đầy đủ có thể chứa **DN, danh sách thuộc tính, scope, filter và extension**:
+In Spring Boot configuration, we often call `ldap://host:port` the "LDAP URL". However, according to the LDAP URL syntax used to represent queries (RFC 4516), a full URL can contain **a DN, attribute list, scope, filter, and extensions**:
 
 ```text
 ldap[s]://host:port/dn?attributes?scope?filter?extensions
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 ldap://directory.example.org:389/ou=people,dc=example,dc=org?cn,mail?sub?(uid=an)
 ```
 
-Đọc các phần của URL này:
+Reading the parts of this URL:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| Scheme/host/port | `ldap://directory.example.org:389` | Endpoint LDAP |
-| Đoạn path `/dn` | `ou=people,dc=example,dc=org` | **Search base** được biểu diễn ngay trong LDAP URL đầy đủ |
-| Attributes | `cn,mail` | Các thuộc tính muốn lấy |
-| Scope | `sub` | Tìm theo subtree |
-| Filter | `(uid=an)` | Điều kiện tìm entry |
+| Scheme/host/port | `ldap://directory.example.org:389` | LDAP endpoint |
+| Path segment `/dn` | `ou=people,dc=example,dc=org` | **Search base** represented directly in the full LDAP URL |
+| Attributes | `cn,mail` | Attributes to retrieve |
+| Scope | `sub` | Subtree search |
+| Filter | `(uid=an)` | Entry matching condition |
 
-Các dấu `?` giữ vai trò phân tách thành phần trong cú pháp LDAP URL; dữ liệu cần thiết phải được **percent-encode** theo quy tắc URL, trong khi giá trị đưa vào LDAP filter phải tuân thủ quy tắc escape của filter (RFC 4515). Không tự nối URL/filter từ chuỗi người dùng.
+The `?` characters act as component delimiters in LDAP URL syntax; data must be **percent-encoded** according to URL rules as needed, while values placed into an LDAP filter must follow filter escaping rules (RFC 4515). Never concatenate URLs/filters directly from user strings.
 
-Điều này dẫn đến một phân biệt tinh tế:
+This leads to a subtle distinction:
 
-- **LDAP URL ở mức chuẩn giao thức** có thể mang search base ngay trong phần DN của URL.
-- **Thuộc tính `spring.ldap.urls` dùng để khai báo endpoint trong cấu hình Spring Boot** thường được đặt chỉ gồm scheme, host và port; **`spring.ldap.base` được cấu hình riêng**.
-- **Search base của một phép tìm kiếm cụ thể** có thể tiếp tục chọn một OU tương đối so với base của `ContextSource`.
+- **A protocol-level LDAP URL** can carry the search base directly inside the DN part of the URL.
+- **The `spring.ldap.urls` property used to declare the endpoint in Spring Boot configuration** is usually set to only scheme, host, and port; **`spring.ldap.base` is configured separately**.
+- **The search base of a specific search operation** can further select an OU relative to the `ContextSource` base.
 
-Vì vậy câu “LDAP URL và search base luôn nằm ở hai chuỗi hoàn toàn tách biệt” là **quá đơn giản**. Điều cần hiểu đúng là chúng đảm nhiệm **hai vai trò khác nhau**; cùng một dạng URL chuẩn có thể mã hóa nhiều thông tin, nhưng code ứng dụng Spring thường tách chúng để dễ quản trị.
+Therefore, saying "the LDAP URL and the search base are always in two completely separate strings" is **oversimplified**. What needs to be understood accurately is that they fulfill **two different roles**; the same standard URL format can encode multiple pieces of information, though Spring application code usually separates them for easier management.
 
-## 6. Cấu hình Spring Boot: URL và base là hai thuộc tính
+## 6. Spring Boot Configuration: URL and Base Are Two Properties
 
-Ví dụ `application.yml` cho ứng dụng Spring Data LDAP đọc người dùng:
+Example `application.yml` for a Spring Data LDAP application reading users:
 
 ```yaml
 spring:
@@ -163,20 +163,20 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Giải thích theo đúng vai trò:
+Explained by their exact roles:
 
-| Thuộc tính | Dùng làm gì? | Không nên hiểu thành |
+| Property | What is it used for? | Should not be mistaken for |
 | --- | --- | --- |
-| `spring.ldap.urls` | Chọn LDAP endpoint/kết nối | Base của mọi phép tìm kiếm |
-| `spring.ldap.base` | Base DN chung cho `ContextSource`; các DN truyền cho Spring LDAP thường được diễn giải tương đối từ đây | URL, hostname, cổng hoặc tài khoản Bind |
-| `spring.ldap.username` | DN/tên định danh dùng để Bind | OU tìm kiếm |
-| `spring.ldap.password` | Credential của tài khoản Bind | Một phần của search filter |
+| `spring.ldap.urls` | Selecting the LDAP endpoint/connection | The base of every search operation |
+| `spring.ldap.base` | Common base DN for `ContextSource`; DNs passed to Spring LDAP are generally interpreted relative to this | URL, hostname, port, or Bind account |
+| `spring.ldap.username` | DN/identifier used to Bind | Search OU |
+| `spring.ldap.password` | Credential of the Bind account | Part of a search filter |
 
-Trong cấu hình này, một truy vấn với base tương đối `ou=people` sẽ được thực hiện dưới DN hiệu lực **`ou=people,dc=example,dc=org`**. Người dùng không cần lặp `dc=example,dc=org` ở mọi query; việc lặp lại có thể tạo đường dẫn sai, ví dụ `ou=people,dc=example,dc=org,dc=example,dc=org`.
+In this configuration, a query with relative base `ou=people` is executed under the effective DN **`ou=people,dc=example,dc=org`**. Users do not need to repeat `dc=example,dc=org` in every query; repeating it can produce an invalid path, such as `ou=people,dc=example,dc=org,dc=example,dc=org`.
 
-Tùy phiên bản Spring Boot và cách dự án tự định nghĩa `LdapContextSource`, các bean tự cấu hình có thể được thay thế bởi bean thủ công. Luôn xác nhận **ContextSource mà repository/`LdapTemplate` đang dùng** và base DN đã được cấu hình ở đâu.
+Depending on the Spring Boot version and how a project defines a custom `LdapContextSource`, auto-configured beans may be replaced by manual beans. Always verify **which `ContextSource` the repository/`LdapTemplate` is using** and where the base DN is configured.
 
-### 6.1. Cấu hình thủ công tương đương với Spring LDAP
+### 6.1. Equivalent Manual Configuration with Spring LDAP
 
 ```java
 import org.springframework.ldap.core.support.LdapContextSource;
@@ -189,13 +189,13 @@ contextSource.setPassword(bindPasswordFromSecretManager);
 contextSource.afterPropertiesSet();
 ```
 
-Đoạn mã minh họa API của `LdapContextSource`, không phải nguyên một ứng dụng chạy độc lập. Trong Spring Boot, thông thường nên cấu hình qua properties và bean thay vì tự gọi `afterPropertiesSet()`; Spring sẽ quản lý vòng đời bean. Với LDAPS phải kiểm tra chuỗi chứng chỉ, hostname và truststore JVM. Đổi `setBase(...)` **không** thay đổi host/port, cũng không tự tạo OU trên server.
+This snippet illustrates the `LdapContextSource` API, not a complete standalone application. In Spring Boot, you should normally configure via properties and beans rather than calling `afterPropertiesSet()` manually; Spring manages the bean lifecycle. With LDAPS, you must verify the certificate chain, hostname, and JVM truststore. Changing `setBase(...)` does **not** change the host/port, nor does it create the OU on the server.
 
-## 7. Search base khi dùng LdapTemplate và Repository
+## 7. Search Base When Using LdapTemplate and Repositories
 
-### 7.1. Search base tương đối trong LdapTemplate
+### 7.1. Relative Search Base in LdapTemplate
 
-Với `ContextSource` có base `dc=example,dc=org`, code sau tìm trong nhánh `ou=people,dc=example,dc=org`:
+With a `ContextSource` having base `dc=example,dc=org`, the following code searches in the `ou=people,dc=example,dc=org` branch:
 
 ```java
 import java.util.List;
@@ -214,9 +214,9 @@ public class PersonDirectorySearch {
 
     public List<String> findCommonNamesByUid(String uid) {
         LdapQuery query = LdapQueryBuilder.query()
-            .base("ou=people")                 // tương đối với ContextSource base
+            .base("ou=people")                 // relative to ContextSource base
             .searchScope(SearchScope.SUBTREE)
-            .where("uid").is(uid);             // không nối chuỗi filter
+            .where("uid").is(uid);             // do not concatenate filter strings
 
         return ldapTemplate.search(query,
             (AttributesMapper<String>) attrs ->
@@ -225,19 +225,19 @@ public class PersonDirectorySearch {
 }
 ```
 
-Đoạn mã giả định các entry tìm thấy có `cn` và ứng dụng muốn lấy một giá trị `cn`. Với directory có thuộc tính thiếu hoặc đa trị, mapper cần xử lý rõ. Kết quả là danh sách vì filter có thể khớp nhiều entry.
+This snippet assumes matched entries have `cn` and the application wants to extract a single `cn` value. For directories with missing or multi-valued attributes, the mapper must handle them explicitly. The result is a list because the filter may match multiple entries.
 
-Ba yếu tố quyết định tập kết quả:
+Three factors determine the result set:
 
-1. **`ContextSource.base`:** `dc=example,dc=org`, phần chung cho thao tác LDAP.
-2. **`LdapQueryBuilder.base("ou=people")`:** nhánh tương đối cho *query này*.
-3. **`SearchScope.SUBTREE` và `(uid=...)`:** độ sâu và điều kiện lọc.
+1. **`ContextSource.base`:** `dc=example,dc=org`, common across LDAP operations.
+2. **`LdapQueryBuilder.base("ou=people")`:** relative branch for *this query*.
+3. **`SearchScope.SUBTREE` and `(uid=...)`:** depth and filter condition.
 
-Nếu muốn tìm trong `ou=groups`, thay query base thành `ou=groups` mà **không cần đổi endpoint LDAP**. Nếu ứng dụng chuyển sang LDAP server dự phòng phục vụ cùng naming context, có thể đổi endpoint nhưng giữ nguyên search base.
+If you want to search in `ou=groups`, change the query base to `ou=groups` **without changing the LDAP endpoint**. If the application switches to a standby LDAP server serving the same naming context, you can change the endpoint while keeping the search base unchanged.
 
-### 7.2. Base của entity trong Spring Data LDAP Repository
+### 7.2. Entity Base in Spring Data LDAP Repository
 
-Với Spring Data LDAP, `@Entry(base=...)` chỉ nơi các entry thuộc loại Java được ánh xạ:
+With Spring Data LDAP, `@Entry(base=...)` specifies where entries mapped to the Java type live:
 
 ```java
 import javax.naming.Name;
@@ -265,15 +265,15 @@ interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Trong cấu hình phổ biến với `ContextSource` base `dc=example,dc=org`, base `ou=people` ở `@Entry` giúp khoanh vùng entry người dùng. `@Id` ánh xạ DN; `objectClasses` hỗ trợ ánh xạ schema LDAP sang model Java. **Không dùng `@Entry(base=...)` để thay cho URL server**, và cũng không hiểu `base` là một thuộc tính `objectClass`.
+In a common setup with `ContextSource` base `dc=example,dc=org`, `ou=people` on `@Entry` scopes user entries. `@Id` maps the DN; `objectClasses` assists in mapping the LDAP schema to the Java model. **Do not use `@Entry(base=...)` as a substitute for the server URL**, and do not mistake `base` for an `objectClass` attribute.
 
-Khi phối hợp annotation, repository và `LdapTemplate`, hãy kiểm tra chính xác **base mà từng API đang sử dụng**. Các API có thể diễn giải DN tương đối theo `ContextSource`; nếu trộn DN tuyệt đối với cơ chế tự thêm base, câu truy vấn có thể bị ghép suffix hai lần.
+When combining annotations, repositories, and `LdapTemplate`, check the exact **base each API is using**. APIs may interpret DNs as relative to `ContextSource`; if you mix an absolute DN with automatic base appending, the query may get the suffix appended twice.
 
-### 7.3. Không nhầm search base với DN của entry
+### 7.3. Do Not Confuse Search Base with Entry DN
 
-Search base có thể là `ou=people,dc=example,dc=org` nhưng DN của người dùng là `uid=an,ou=people,dc=example,dc=org`. Một repository tìm nhiều entry dưới base; một thao tác đọc/sửa đúng một entry thường cần **DN thực tế** của entry đó.
+The search base can be `ou=people,dc=example,dc=org`, while a user's DN is `uid=an,ou=people,dc=example,dc=org`. A repository searches for multiple entries under a base; an operation that reads or updates a specific entry usually needs that entry's **actual DN**.
 
-Nếu muốn dựng DN từ các thành phần đã xác định, dùng `LdapNameBuilder` thay vì ghép chuỗi:
+If you want to build a DN from known components, use `LdapNameBuilder` instead of string concatenation:
 
 ```java
 import javax.naming.Name;
@@ -283,21 +283,21 @@ Name relativeDn = LdapNameBuilder.newInstance()
     .add("ou", "people")
     .add("uid", "an")
     .build();
-// uid=an,ou=people (tương đối với dc=example,dc=org)
+// uid=an,ou=people (relative to dc=example,dc=org)
 ```
 
-Chỉ dựng DN như vậy nếu ứng dụng **biết chắc** RDN của người dùng là `uid` và nhánh chứa là `ou=people`. Khi đọc/sửa entry hiện hữu, lấy DN từ kết quả tìm kiếm thường đáng tin hơn suy đoán DN từ `uid` vì entry có thể ở OU khác hoặc dùng RDN khác.
+Only build a DN like this if the application **knows for certain** the user's RDN is `uid` and the containing branch is `ou=people`. When reading/modifying existing entries, taking the DN from search results is usually more reliable than guessing the DN from `uid`, because the entry might live in another OU or use a different RDN.
 
-## 8. Dùng ldapsearch để quan sát ba khái niệm
+## 8. Using ldapsearch to Observe the Three Concepts
 
-`ldapsearch` cho phép phân biệt rõ:
+`ldapsearch` lets you clearly distinguish:
 
 - `-H`: **LDAP URL/endpoint**.
 - `-b`: **search base**.
-- `-s`: **search scope** (`base`, `one` hoặc `sub`).
-- Biểu thức `"(uid=an)"`: **search filter**.
+- `-s`: **search scope** (`base`, `one`, or `sub`).
+- Expression `"(uid=an)"`: **search filter**.
 
-Với endpoint LDAPS và một directory cho phép truy vấn theo tài khoản thích hợp:
+With an LDAPS endpoint and a directory allowing queries with an appropriate account:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -306,7 +306,7 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   "(uid=an)" dn cn mail
 ```
 
-Giữ nguyên `-H`, thay `-b` để tìm người dùng thuộc nhánh engineering:
+Keep `-H` the same and change `-b` to search for a user in the engineering branch:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -315,30 +315,30 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   "(uid=binh)" dn cn
 ```
 
-Giữ nguyên `-H` và `-b`, thay `-s` để kiểm tra sự khác biệt phạm vi:
+Keep `-H` and `-b` the same and change `-s` to test the scope difference:
 
 ```bash
-# Chỉ các entry con trực tiếp dưới ou=people.
+# Only direct child entries under ou=people.
 ldapsearch -x -H ldaps://directory.example.org:636 \
   -b "ou=people,dc=example,dc=org" -s one "(uid=binh)" dn
 
-# Bao gồm cả các OU nằm sâu dưới ou=people.
+# Includes OUs nested deeply under ou=people.
 ldapsearch -x -H ldaps://directory.example.org:636 \
   -b "ou=people,dc=example,dc=org" -s sub "(uid=binh)" dn
 ```
 
-Hai lệnh cuối là ví dụ truy vấn **ẩn danh**; tùy ACL, server có thể từ chối hoặc trả tập kết quả khác nhau. Khi cần Bind, dùng `-D ... -W` như các lệnh phía trên. Không đặt mật khẩu ngay trên command line hay thử simple Bind trên kết nối không mã hóa.
+The last two commands are examples of **anonymous** queries; depending on ACLs, the server may reject them or return a different result set. When a Bind is required, use `-D ... -W` as in the commands above. Never place passwords directly on the command line or attempt a simple Bind over an unencrypted connection.
 
-### 8.1. Tìm naming context thay vì đoán base DN
+### 8.1. Discovering Naming Contexts Instead of Guessing Base DN
 
-Nhiều server công bố `namingContexts` trong **Root DSE**. Đọc Root DSE thường dùng search base **DN rỗng** và scope `base`:
+Many servers publish `namingContexts` in the **Root DSE**. Reading the Root DSE typically uses an **empty DN** search base and `base` scope:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
   -b "" -s base "(objectClass=*)" namingContexts
 ```
 
-Ví dụ phản hồi có thể bao gồm:
+An example response might include:
 
 ```text
 dn:
@@ -346,72 +346,72 @@ namingContexts: dc=example,dc=org
 namingContexts: dc=partners,dc=example,dc=org
 ```
 
-DN rỗng của Root DSE **không có nghĩa base dữ liệu mọi ứng dụng phải để trống**. Root DSE là entry đặc biệt cung cấp thông tin server; `namingContexts` gợi ý các suffix được phục vụ. Khả năng xem thuộc tính này phụ thuộc loại directory và cấu hình truy cập; Active Directory hoặc LDAP khác có thể công bố thuộc tính, naming context và chính sách khác nhau.
+The Root DSE's empty DN **does not mean every application's data base should be left empty**. The Root DSE is a special entry providing server information; `namingContexts` indicates the suffixes being served. Whether this attribute is readable depends on the directory type and access configuration; Active Directory or other LDAP servers may publish different attributes, naming contexts, and policies.
 
-## 9. Những lỗi điển hình và cách định vị nguyên nhân
+## 9. Common Errors and How to Pinpoint the Cause
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Cách khắc phục |
+| Symptom | Causes to Check | How to Fix |
 | --- | --- | --- |
-| Không kết nối được, connection refused/timeout | Sai URL host/port, firewall, DNS, listener chưa mở | Kiểm tra `spring.ldap.urls`, mạng và listener; chưa cần thay search base |
-| TLS handshake hoặc chứng chỉ lỗi | CA/truststore, hostname, phiên bản TLS không tương thích | Cấu hình truststore và endpoint đúng, xác minh CA/hostname; không tắt kiểm tra chứng chỉ |
-| Bind thất bại dù endpoint đúng | Sai DN Bind, mật khẩu, account bị khóa, cơ chế xác thực | Kiểm tra `spring.ldap.username/password` và chính sách xác thực; search base không giải quyết lỗi Bind |
-| Search trả 0 kết quả | Base chọn sai OU, scope quá hẹp, filter không khớp, ACL thiếu quyền | Thử `ldapsearch -b ... -s ...`, kiểm tra DN thực tế, filter/schema và quyền |
-| `NoSuchObject` hoặc LDAP result code 32 | Search base/entry DN không tồn tại trên naming context đang dùng | Xác định naming context, kiểm tra từng thành phần DN và ContextSource base |
-| Có người dùng An nhưng không thấy Bình | Bình nằm trong OU con, scope `ONELEVEL` | Đổi sang `SUBTREE` khi use case cần tìm ở nhiều cấp |
-| DN bị lặp `dc=...` | Truyền DN tuyệt đối vào API đang tự thêm `ContextSource.base` | Chuẩn hóa quy tắc DN tương đối/tuyệt đối, không thêm suffix hai lần |
-| Repository đọc được người dùng nhưng không đọc được nhóm | `@Entry(base)` và `objectClass` đang nhắm nhánh people | Tạo repository/entity hoặc query với base groups phù hợp |
-| Kết quả quá nhiều hoặc chậm | Base quá rộng, scope subtree, filter thiếu giới hạn | Chọn OU hẹp, filter có chỉ mục, giới hạn size/time và phân trang khi hỗ trợ |
-| Tìm thấy entry qua CLI nhưng Java không thấy | CLI dùng `-b`/`-s` khác query Java hoặc khác credential | So khớp URL, base hiệu lực, scope, filter, Bind DN và ACL |
+| Cannot connect, connection refused/timeout | Wrong URL host/port, firewall, DNS, listener not open | Check `spring.ldap.urls`, network, and listener; no need to change search base yet |
+| TLS handshake or certificate error | Incompatible CA/truststore, hostname, TLS version | Configure truststore and endpoint properly, verify CA/hostname; do not disable certificate checks |
+| Bind fails even though endpoint is correct | Wrong Bind DN, password, locked account, auth mechanism | Check `spring.ldap.username/password` and auth policy; search base will not fix a Bind error |
+| Search returns 0 results | Base targets wrong OU, scope too narrow, filter mismatch, insufficient ACL | Try `ldapsearch -b ... -s ...`, verify actual DN, filter/schema, and permissions |
+| `NoSuchObject` or LDAP result code 32 | Search base/entry DN does not exist in the active naming context | Identify the naming context, check each DN component and ContextSource base |
+| User An is found but Binh is not | Binh is in a child OU with `ONELEVEL` scope | Switch to `SUBTREE` when the use case needs multi-level search |
+| Duplicated `dc=...` in DN | Passed an absolute DN to an API that auto-appends `ContextSource.base` | Standardize relative vs. absolute DN conventions; do not append the suffix twice |
+| Repository reads users but cannot read groups | `@Entry(base)` and `objectClass` target the people branch | Create a repository/entity or query with the appropriate groups base |
+| Too many results or slow query | Base too broad, subtree scope, unindexed/unbounded filter | Choose a narrower OU, indexed filter, size/time limits, and pagination where supported |
+| Entry found via CLI but not in Java | CLI used different `-b`/`-s` or credentials than the Java query | Compare URL, effective base, scope, filter, Bind DN, and ACL |
 
-**Thứ tự chẩn đoán thực tế:** (1) kết nối TCP/TLS, (2) Bind, (3) naming context/base DN, (4) scope, (5) filter và objectClass, (6) ACL cùng cách ánh xạ dữ liệu. Phân loại theo thứ tự giúp tránh sửa nhầm endpoint khi vấn đề chỉ là query.
+**Practical diagnostic order:** (1) TCP/TLS connection, (2) Bind, (3) naming context/base DN, (4) scope, (5) filter and objectClass, (6) ACL and data mapping. Classifying in order helps avoid editing the endpoint when the problem is only the query.
 
-## 10. Chọn base đúng, filter an toàn và kiểm soát truy cập
+## 10. Choosing the Right Base, Safe Filters, and Access Control
 
-### 10.1. Không mở rộng phạm vi không cần thiết
+### 10.1. Do Not Expand Scope Unnecessarily
 
-Nếu API chỉ tìm nhân viên, dùng base `ou=people` thay vì mặc định truy vấn từ `dc=example,dc=org`. Base hẹp giúp tránh tìm nhầm nhóm/tài khoản dịch vụ và giảm tải server. Tuy nhiên base **chỉ là giới hạn truy vấn phía client**, không thay thế **LDAP ACL** ở server hay kiểm tra quyền của người gọi API.
+If an API only searches for employees, use base `ou=people` instead of defaulting to querying from `dc=example,dc=org`. A narrow base prevents accidentally matching groups/service accounts and reduces server load. However, the base **is only a client-side query constraint**, not a substitute for **LDAP ACLs** on the server or authorization checks for the API caller.
 
-Các ứng dụng nhiều đơn vị/tổ chức cần xác định OU được phép dùng dựa trên cấu hình đáng tin cậy và quyền của người dùng, thay vì nhận nguyên một base DN tùy ý từ HTTP request.
+Multi-unit/multi-organization applications should determine the permitted OU from trusted configuration and user permissions, rather than accepting an arbitrary base DN directly from an HTTP request.
 
-### 10.2. Không nối chuỗi LDAP filter hoặc DN từ input
+### 10.2. Do Not Concatenate LDAP Filters or DNs from Input
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-String filter = "(uid=" + userSuppliedUid + ")";  // Không nên
+String filter = "(uid=" + userSuppliedUid + ")";  // Avoid
 String dn = "uid=" + userSuppliedUid + ",ou=people,dc=example,dc=org";
 ```
 
-Đầu vào có ký tự đặc biệt có thể làm sai cấu trúc filter hoặc DN. Hãy dùng derived query của Spring Data LDAP, `LdapQueryBuilder`/filter builder cho giá trị filter và `LdapNameBuilder` cho DN. **Escape LDAP filter và escape DN là hai việc khác nhau**; validation không thay thế việc escape.
+Input containing special characters can alter filter or DN structure. Use Spring Data LDAP derived queries, `LdapQueryBuilder`/filter builders for filter values, and `LdapNameBuilder` for DNs. **LDAP filter escaping and DN escaping are two different things**; validation does not replace escaping.
 
-### 10.3. Search base không quyết định quyền xem dữ liệu
+### 10.3. Search Base Does Not Determine Data Visibility Permissions
 
-Một account Bind chỉ được phép đọc người dùng ở một số OU có thể nhận kết quả rỗng hoặc lỗi khi tìm OU khác. Một account có quyền rộng có thể đọc được nhiều dữ liệu hơn dù cùng base. Vì vậy khi kết quả khác giữa máy local và môi trường production, phải đối chiếu **credential, ACL, naming context và search scope**, không chỉ so URL.
+A Bind account permitted to read users only in certain OUs may receive empty results or errors when searching other OUs. A broader-privileged account can read more data even with the same base. Therefore, when results differ between local and production environments, compare **credentials, ACLs, naming context, and search scope**, not just the URL.
 
-## 11. Tình huống thực tế: một endpoint, nhiều phép tìm kiếm
+## 11. Practical Scenario: One Endpoint, Multiple Searches
 
-Giả sử ứng dụng quản lý nhân sự sử dụng cùng endpoint `ldaps://directory.example.org:636` với `ContextSource.base = dc=example,dc=org`:
+Suppose an HR application uses the same endpoint `ldaps://directory.example.org:636` with `ContextSource.base = dc=example,dc=org`:
 
-| Use case | Query base tương đối | Scope | Filter ví dụ |
+| Use Case | Relative Query Base | Scope | Example Filter |
 | --- | --- | --- | --- |
-| Tìm người dùng theo UID | `ou=people` | `SUBTREE` | `(uid=an)` |
-| Tìm tài khoản trong engineering | `ou=engineering,ou=people` | `SUBTREE` | `(objectClass=inetOrgPerson)` |
-| Tìm nhóm developers | `ou=groups` | `ONELEVEL` hoặc `SUBTREE` tùy cấu trúc nhóm | `(cn=developers)` |
-| Đọc riêng entry nhóm đã biết DN | `cn=developers,ou=groups` | `OBJECT` | `(objectClass=*)` |
+| Find user by UID | `ou=people` | `SUBTREE` | `(uid=an)` |
+| Find accounts in engineering | `ou=engineering,ou=people` | `SUBTREE` | `(objectClass=inetOrgPerson)` |
+| Find developers group | `ou=groups` | `ONELEVEL` or `SUBTREE` depending on group structure | `(cn=developers)` |
+| Read a specific group entry with known DN | `cn=developers,ou=groups` | `OBJECT` | `(objectClass=*)` |
 
-Không cần tạo kết nối đến server khác cho từng OU. **Cùng một LDAP URL có thể phục vụ nhiều base của phép tìm kiếm.** Trường hợp khác, hai endpoint `ldaps://directory-a.example.org:636` và `ldaps://directory-b.example.org:636` có thể cùng phục vụ một naming context; khi failover, URL thay đổi còn cấu trúc base có thể giữ nguyên, nếu dữ liệu và chính sách directory tương đương.
+There is no need to create a connection to a different server for each OU. **The same LDAP URL can serve multiple search bases.** Conversely, two endpoints `ldaps://directory-a.example.org:636` and `ldaps://directory-b.example.org:636` may both serve the same naming context; during failover, the URL changes while the base structure can remain unchanged, provided directory data and policies are equivalent.
 
-Với Spring Data LDAP, có thể thiết kế repository dành cho `ou=people` và adapter `LdapTemplate` dành cho `ou=groups` trong cùng ứng dụng. Tầng service nhận DTO nghiệp vụ, không cần biết endpoint, DN hoặc schema chi tiết. Khi thao tác CRUD, entry phải được định danh bằng DN chính xác và phù hợp schema/`objectClass`; việc đổi base không tự di chuyển entry trong cây.
+With Spring Data LDAP, you can design a repository for `ou=people` and an `LdapTemplate` adapter for `ou=groups` within the same application. The service layer receives business DTOs without needing to know endpoint, DN, or schema details. When performing CRUD operations, entries must be identified by an accurate DN matching the schema/`objectClass`; changing the base does not move entries in the tree.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **`ldaps://directory.example.org:636` có cho biết người dùng nằm ở OU nào?** Không. Nó xác định endpoint và cách khởi tạo TLS; vị trí entry được chỉ bằng DN/base.
-2. **Đổi `spring.ldap.base` có tự đổi địa chỉ kết nối không?** Không. Host/port vẫn lấy từ `spring.ldap.urls`.
-3. **Vì sao `uid=binh` không được tìm thấy dưới `ou=people` với scope `ONELEVEL`?** Vì entry thuộc `ou=engineering`, là cấp cháu của `ou=people`; cần `SUBTREE` hoặc base cụ thể hơn.
-4. **`spring.ldap.username` và search base có phải cùng một DN?** Không. Username là định danh Bind; search base là điểm xuất phát của truy vấn.
-5. **Một LDAP URL có thể chứa base DN không?** Có. Cú pháp LDAP URL đầy đủ (RFC 4516) có phần DN trong path; tuy nhiên cấu hình ứng dụng Spring thường tách endpoint và base qua các thuộc tính riêng.
-6. **Vì sao truy vấn trùng hậu tố `dc=example,dc=org`?** Có thể do truyền DN tuyệt đối vào thao tác vốn dùng DN tương đối với `ContextSource.base`.
-7. **Có thể dùng base hẹp để thay cho ACL không?** Không. Base giới hạn phạm vi query; bảo vệ dữ liệu phải dựa thêm vào Bind, ACL, TLS và quyền ứng dụng.
-8. **Khi CLI có kết quả mà repository không có, cần so gì?** URL, credential, base hiệu lực (gồm base từ ContextSource và annotation/query), scope, filter, objectClass và ACL.
+1. **Does `ldaps://directory.example.org:636` tell you which OU users are in?** No. It specifies the endpoint and how TLS is initiated; entry location is specified by DN/base.
+2. **Does changing `spring.ldap.base` automatically change the connection address?** No. Host/port are still taken from `spring.ldap.urls`.
+3. **Why is `uid=binh` not found under `ou=people` with `ONELEVEL` scope?** Because the entry belongs to `ou=engineering`, which is a grandchild level of `ou=people`; `SUBTREE` or a more specific base is needed.
+4. **Are `spring.ldap.username` and search base the same DN?** No. Username is the Bind identity; search base is the starting point of the query.
+5. **Can an LDAP URL contain a base DN?** Yes. Full LDAP URL syntax (RFC 4516) has a DN part in the path; however, Spring application configurations typically separate endpoint and base via distinct properties.
+6. **Why does a query duplicate the `dc=example,dc=org` suffix?** Likely because an absolute DN was passed to an operation that expects a DN relative to `ContextSource.base`.
+7. **Can a narrow base replace ACLs?** No. The base restricts query scope; data protection must still rely on Bind, ACLs, TLS, and application authorization.
+8. **When the CLI returns results but the repository does not, what should you compare?** URL, credentials, effective base (including base from ContextSource and annotations/queries), scope, filter, objectClass, and ACLs.
 
-**Ghi nhớ:** Trong SPRING_DATA_LDAP, hãy xác định rõ **LDAP URL/endpoint**, **base DN của `ContextSource`**, **base tương đối của repository hoặc query**, **search scope** và **filter**. Một phép tìm kiếm đúng cần đồng thời có kết nối hợp lệ, quyền truy cập, base tồn tại và scope/filter phù hợp; mỗi yếu tố giải quyết một vấn đề khác nhau.
+**Key takeaway:** In SPRING_DATA_LDAP, clearly distinguish **LDAP URL/endpoint**, **`ContextSource` base DN**, **relative repository or query base**, **search scope**, and **filter**. A correct search simultaneously requires a valid connection, access permissions, an existing base, and an appropriate scope/filter; each element solves a different problem.

@@ -1,50 +1,50 @@
-# Dữ liệu biên và dữ liệu không hợp lệ
+# Boundary and Invalid Data
 
-> **Chương:** Test data  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — rèn kỹ năng kiểm chứng ranh giới ứng dụng Spring Modulith bằng `ApplicationModules`, các quy tắc phụ thuộc module, `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI.
+> **Chapter:** Test data  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — hone skills for verifying Spring Modulith application boundaries with `ApplicationModules`, module dependency rules, `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates.
 
-## 1. Vấn đề: happy path xanh nhưng lỗi xuất hiện ngay tại ranh giới
+## 1. The Problem: Happy Paths Are Green While Bugs Appear Right at the Boundaries
 
-Module `orders` tiếp nhận yêu cầu đặt hàng. Unit test với số lượng 2 luôn PASS. Khi triển khai, API lại chấp nhận `quantity = 0` hoặc `quantity = 11` dù nghiệp vụ chỉ cho phép từ 1 đến 10; một yêu cầu chứa SKU toàn khoảng trắng được đưa tới module `inventory`; hoặc một bản tin `OrderPlaced` thiếu mã đơn khiến listener ghi dữ liệu sai.
+The `orders` module accepts order requests. Unit tests with quantity 2 always PASS. In deployment, however, the API accepts `quantity = 0` or `quantity = 11` even though business rules allow only 1 through 10; a request with a whitespace-only SKU slips through to `inventory`; or an `OrderPlaced` message missing an order ID causes a listener to write corrupt data.
 
-Những tình huống này không được phát hiện bằng cách chỉ nhân bản happy-path fixture thành nhiều phiên bản ngẫu nhiên. Cần chủ động chọn **dữ liệu biên** và **dữ liệu không hợp lệ** để kiểm:
+These issues will not be caught merely by cloning happy-path fixtures into dozens of random variants. You must deliberately choose **boundary data** and **invalid data** to verify:
 
-- Điều kiện tối thiểu/tối đa và lỗi lệch một đơn vị (*off-by-one*).
-- Giá trị `null`, rỗng, toàn khoảng trắng, trùng định danh hoặc thiếu trường bắt buộc.
-- Trạng thái aggregate không thể tồn tại và chuyển trạng thái không hợp lệ.
-- Hợp đồng giữa các application module: điều gì phải bị từ chối tại ranh giới, điều gì không được làm sau khi bị từ chối?
-- Ràng buộc database và dữ liệu/event không đáng tin đi vào từ hệ thống ngoài.
+- Minimum/maximum limits and *off-by-one* bugs.
+- `null`, empty, whitespace-only values, duplicate identifiers, or missing required fields.
+- Impossible aggregate states and illegal state transitions.
+- Contracts between application modules: what must be rejected at the boundary, and what must not happen after rejection?
+- Database constraints and untrusted data/events arriving from external systems.
 
-**Mục tiêu quan trọng:** một *negative test* thường phải **PASS** khi hệ thống từ chối dữ liệu sai đúng cách. Không nhầm “đầu vào không hợp lệ” với “test phải đỏ”. Test phải FAIL khi hệ thống chấp nhận dữ liệu sai, phát side effect trái phép hoặc trả lỗi không đúng hợp đồng.
+**Critical goal:** a *negative test* should normally **PASS** when the system rejects bad data properly. Do not confuse "invalid input" with "the test must be red". A test must FAIL when the system accepts bad data, triggers unauthorized side effects, or returns an error violating the contract.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chia miền dữ liệu thành các **lớp tương đương** (*equivalence partitions*) và chọn điểm biên có mục đích.
-2. Phân biệt invalid command, invalid aggregate, invalid event payload và invalid database row.
-3. Viết JUnit 5 parameterized tests bằng `@ParameterizedTest`, `@ValueSource`, `@NullAndEmptySource` hoặc `@MethodSource`.
-4. Kiểm cả **exception** và **không có side effect**: không gọi tồn kho, không lưu đơn, không phát sự kiện khi input bị từ chối.
-5. Kiểm lỗi tại `@ApplicationModuleTest`, database constraint và event consumer mà vẫn tôn trọng API module.
-6. Ghép các behavioral tests này với `ApplicationModules.verify()` và quality gate CI để phát hiện hồi quy lẫn phụ thuộc kiến trúc sai.
+1. Divide input domains into **equivalence partitions** and pick boundary points intentionally.
+2. Distinguish invalid commands, invalid aggregates, invalid event payloads, and invalid database rows.
+3. Write JUnit 5 parameterized tests with `@ParameterizedTest`, `@ValueSource`, `@NullAndEmptySource`, or `@MethodSource`.
+4. Assert both the **exception** and **absence of side effects**: no inventory call, no order saved, and no event published when input is rejected.
+5. Verify error handling in `@ApplicationModuleTest`, database constraints, and event consumers while respecting module APIs.
+6. Combine these behavioral tests with `ApplicationModules.verify()` and CI quality gates to catch both regressions and illegal architectural dependencies.
 
-## 2. Phân loại: dữ liệu biên khác dữ liệu không hợp lệ thế nào?
+## 2. Classification: How Does Boundary Data Differ from Invalid Data?
 
-Giả sử một lệnh đặt hàng cho phép số lượng **từ 1 đến 10, bao gồm cả hai đầu**.
+Suppose an order request allows quantities **from 1 to 10, inclusive**.
 
-| Giá trị | Phân loại | Kết quả mong muốn |
+| Value | Classification | Expected outcome |
 | --- | --- | --- |
-| `1` | Biên dưới **hợp lệ** | Cho phép tiếp tục kiểm tồn kho |
-| `2` | Hợp lệ đại diện bên trong | Cho phép tiếp tục |
-| `10` | Biên trên **hợp lệ** | Cho phép tiếp tục |
-| `0` | Ngay dưới biên dưới, **không hợp lệ** | Từ chối trước side effect |
-| `-1` | Không hợp lệ, phía dưới | Từ chối |
-| `11` | Ngay trên biên trên, **không hợp lệ** | Từ chối |
-| `Integer.MAX_VALUE` | Không hợp lệ, giá trị cực trị | Từ chối, không tính toán tràn số |
+| `1` | Lower **valid** boundary | Allowed to proceed to stock lookup |
+| `2` | Representative interior valid value | Allowed to proceed |
+| `10` | Upper **valid** boundary | Allowed to proceed |
+| `0` | Just below lower boundary, **invalid** | Rejected before any side effects |
+| `-1` | Invalid, negative | Rejected |
+| `11` | Just above upper boundary, **invalid** | Rejected |
+| `Integer.MAX_VALUE` | Invalid, extreme value | Rejected without arithmetic overflow |
 
-Với số lượng nguyên, bộ `0, 1, 10, 11` đã chạm cả hai cặp điểm biên quan trọng. `-1` và cực trị có thể cần thêm khi code có phép tính, ép kiểu hoặc nguy cơ overflow. Không cần chạy mọi số từ -1.000 đến 1.000 để phát hiện lỗi điều kiện `quantity <= 10`.
+For integer quantities, the set `0, 1, 10, 11` hits both key boundary pairs. `-1` and extremes may be needed when the code performs arithmetic, casts, or risks overflow. You do not need to run every integer from -1,000 to 1,000 to catch a bug in `quantity <= 10`.
 
-### 2.1. Lớp tương đương (*equivalence partitioning*)
+### 2.1. Equivalence Partitioning
 
-Một lớp tương đương là nhóm đầu vào mà ta **kỳ vọng** code xử lý theo cùng một nhánh hoặc quy tắc. Với số lượng:
+An equivalence partition is a group of inputs that we **expect** the code to handle through the same branch or rule. For quantity:
 
 ```text
                 Invalid       Valid        Invalid
@@ -53,85 +53,85 @@ Một lớp tương đương là nhóm đầu vào mà ta **kỳ vọng** code x
               0 1         10 11
 ```
 
-Chọn đại diện trong mỗi vùng và cả điểm sát ranh giới. Cần phân vùng thêm nếu quy tắc nghiệp vụ có ngưỡng khác, ví dụ:
+Pick a representative from each region plus points right next to the boundary. Add more partitions if business rules introduce other thresholds, for instance:
 
-- Tồn kho khả dụng 5: `quantity = 5` và `6` phân biệt “đủ” với “thiếu hàng”.
-- Đơn hàng được miễn phí vận chuyển từ 500.000 đồng: giá trị ngay dưới, bằng và trên ngưỡng.
-- Yêu cầu hết hạn sau 30 phút: thời điểm ngay trước, đúng bằng và sau cutoff.
+- Available stock 5: `quantity = 5` and `6` separate "sufficient" from "out of stock".
+- Free shipping starting at 500,000 VND: values just below, equal to, and above the threshold.
+- Request expires after 30 minutes: timestamps right before, equal to, and right after the cutoff.
 
-**Đừng suy ra các ngưỡng từ framework.** Các số 1, 10, 5 và 30 phút trong bài là **hợp đồng giả định của ví dụ**; khi áp dụng dự án thật, lấy quy tắc từ nghiệp vụ hoặc tài liệu API của hệ thống.
+**Do not infer thresholds from the framework.** The numbers 1, 10, 5, and 30 minutes in this lesson are **assumed example contracts**; in real projects, derive rules from business specifications or API documentation.
 
-### 2.2. Ma trận các nhóm dữ liệu thường gặp
+### 2.2. Matrix of Common Data Categories
 
-| Kiểu đầu vào | Dữ liệu hợp lệ/biên cần cân nhắc | Dữ liệu không hợp lệ cần cân nhắc |
+| Input type | Valid/boundary data to consider | Invalid data to consider |
 | --- | --- | --- |
-| Số nguyên | Minimum, maximum, một giá trị bên trong | Minimum-1, maximum+1, âm, cực trị, tràn số khi tính |
-| Chuỗi bắt buộc | Một ký tự hợp lệ, độ dài lớn nhất cho phép | `null`, `""`, khoảng trắng, quá dài, sai format |
-| UUID/ID | ID tồn tại, ID không tồn tại | `null`, malformed string ở HTTP boundary, ID trùng |
-| Tập hợp | Rỗng nếu cho phép, một phần tử, max size | `null` nếu cấm, vượt giới hạn, phần tử trùng |
-| Enum/trạng thái | Giá trị được hỗ trợ và transition hợp lệ | Giá trị lạ trong payload, transition trái state machine |
-| Thời gian | Trước cutoff, đúng cutoff, sau cutoff | Đảo mốc thời gian, timezone/precision sai |
-| Số tiền | 0 nếu cho phép, minimum, maximum, scale | Âm, vượt giới hạn, scale/rounding không hợp đồng |
-| Event/message | Payload đủ trường, schema/version hợp lệ | Thiếu ID, quantity sai, sai schema, duplicate/out-of-order |
-| Dữ liệu DB | Row thỏa NOT NULL, CHECK, FK, UNIQUE | Row vi phạm từng constraint cụ thể |
+| Integers | Minimum, maximum, one interior value | Minimum-1, maximum+1, negative, extremes, arithmetic overflow |
+| Required strings | Single valid character, maximum allowed length | `null`, `""`, whitespace, too long, malformed format |
+| UUID/ID | Existing ID, non-existent ID | `null`, malformed string at HTTP boundary, duplicate ID |
+| Collections | Empty if allowed, single element, max size | `null` if forbidden, exceeds limit, duplicate elements |
+| Enum/status | Supported values and valid transitions | Unknown value in payload, transition violating state machine |
+| Time | Before cutoff, at cutoff, after cutoff | Reversed timestamps, wrong timezone/precision |
+| Monetary amounts | 0 if allowed, minimum, maximum, scale | Negative, over limit, uncontracted scale/rounding |
+| Events/messages | Complete payload, valid schema/version | Missing ID, invalid quantity, bad schema, duplicate/out-of-order |
+| DB data | Rows satisfying NOT NULL, CHECK, FK, UNIQUE | Rows violating each specific constraint |
 
-Không phải mọi trường đều cần kiểm toàn bộ bảng. Chỉ lấy những phân vùng thực sự liên quan đến **scenario và rủi ro** cần bảo vệ.
+Not every field needs every row of this table. Pick only the partitions truly tied to the **scenario and risk** you need to guard.
 
-## 3. Đặt câu hỏi theo Given–When–Then
+## 3. Framing Questions with Given–When–Then
 
-Trước khi viết fixture sai, hãy ghi kỳ vọng:
+Before writing invalid fixtures, write down expectations:
 
 ```text
-Scenario: từ chối quantity = 0 ở orders
+Scenario: reject quantity = 0 in orders
 
 Given:
-  PlaceOrderCommand(orderId hợp lệ, "SKU-001", quantity = 0)
-  StockQuery fake có khả năng ghi nhận lời gọi
-  OrderStore fake có khả năng ghi nhận bản ghi được lưu
-  Event publisher fake có khả năng ghi nhận event
+  PlaceOrderCommand(valid orderId, "SKU-001", quantity = 0)
+  Fake StockQuery capable of recording calls
+  Fake OrderStore capable of recording saved records
+  Fake event publisher capable of recording events
 When:
   OrderPlacementService.place(command)
 Then:
-  Trả lỗi validation theo hợp đồng
-  StockQuery không bị gọi
-  Không có Order được lưu
-  Không có OrderPlaced nào được publish
+  Throws validation error per contract
+  StockQuery is not called
+  No Order is saved
+  No OrderPlaced event is published
 ```
 
-Đặt cạnh một scenario khác:
+Place it beside another scenario:
 
 ```text
-Scenario: quantity = 10 hợp lệ nhưng inventory chỉ có 9
+Scenario: quantity = 10 is valid, but inventory only has 9
 
 Given:
-  Command hợp lệ với quantity = 10
-  StockQuery trả false
+  Valid command with quantity = 10
+  StockQuery returns false
 When:
   OrderPlacementService.place(command)
 Then:
-  Trả lỗi "out of stock", không phải lỗi validation
-  StockQuery được gọi một lần
-  Không lưu order và không publish event
+  Throws "out of stock" error, not a validation error
+  StockQuery is called once
+  No order is saved and no event is published
 ```
 
-**Hai lỗi này cần kết quả phân biệt:** đầu vào sai phải dừng **trước khi gọi module ngoài**; đầu vào hợp lệ nhưng điều kiện nghiệp vụ chưa thỏa phải đi đến hợp đồng `StockQuery` rồi mới bị từ chối.
+**These two errors need distinct outcomes:** invalid input must stop **before calling external modules**; valid input whose business condition is unmet must reach the `StockQuery` contract before being rejected.
 
 ```mermaid
 flowchart TD
-    IN["PlaceOrderCommand"] --> V{"Input hợp lệ?"}
-    V -->|"Không"| REJ["Validation error"]
+    IN["PlaceOrderCommand"] --> V{"Valid input?"}
+    V -->|"No"| REJ["Validation error"]
     REJ --> NO["0 stock calls / 0 saves / 0 events"]
-    V -->|"Có"| Q["inventory.StockQuery (public API)"]
-    Q --> S{"Còn đủ hàng?"}
-    S -->|"Không"| OUT["Out-of-stock error"]
+    V -->|"Yes"| Q["inventory.StockQuery (public API)"]
+    Q --> S{"Enough stock?"}
+    S -->|"No"| OUT["Out-of-stock error"]
     OUT --> NO2["0 saves / 0 events"]
-    S -->|"Có"| SAVE["Lưu Order"]
+    S -->|"Yes"| SAVE["Save Order"]
     SAVE --> PUB["Publish OrderPlaced"]
 ```
 
-## 4. Mô hình Java nhỏ để thực hành
+## 4. A Small Java Model for Practice
 
-Giả sử ứng dụng Spring Boot có `com.example.shop.ShopApplication` và hai application module theo package `orders`, `inventory`:
+Suppose a Spring Boot application has `com.example.shop.ShopApplication` and two application modules in packages `orders` and `inventory`:
 
 ```text
 src/
@@ -155,11 +155,11 @@ src/
         └── OrderBoundaryTestConfig.java
 ```
 
-Đây là mô hình minh họa, không phải classes do Spring Modulith tạo sẵn. Theo cách nhận diện application module mặc định, package `inventory.internal` là implementation phía trong module `inventory`, còn `inventory.StockQuery` là API public cho module khác sử dụng nếu chính sách dependency cho phép.
+This is an illustrative model, not classes pre-generated by Spring Modulith. Under default application module detection, `inventory.internal` is internal implementation inside `inventory`, while `inventory.StockQuery` is the public API usable by other modules when dependency policy permits.
 
-### 4.1. Input command có thể mang dữ liệu chưa được kiểm
+### 4.1. Input Commands Can Carry Unvalidated Data
 
-Trong `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
+In `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
 ```java
 package com.example.shop.orders;
@@ -173,11 +173,11 @@ public record PlaceOrderCommand(
 ) {}
 ```
 
-Record này cố ý **không validate trong constructor** để minh họa việc application service kiểm dữ liệu từ một ranh giới đầu vào. Trong hệ thống thực, validation có thể đặt ở controller/Bean Validation, record constructor hoặc domain factory. Nếu constructor đã từ chối dữ liệu sai, negative test cần assert tại **nơi từ chối thực tế**, không tìm cách bỏ qua validation để ép test tới service.
+This record intentionally **does not validate in its constructor** to illustrate an application service validating data arriving across an input boundary. In a real system, validation may reside in a controller/Bean Validation, the record constructor, or a domain factory. If the constructor itself rejects bad data, negative tests must assert at the **actual point of rejection** instead of trying to bypass validation to force tests into the service.
 
-### 4.2. Aggregate vẫn giữ invariant của chính nó
+### 4.2. The Aggregate Still Guards Its Own Invariants
 
-Trong `OrderStatus.java`:
+In `OrderStatus.java`:
 
 ```java
 package com.example.shop.orders;
@@ -187,7 +187,7 @@ public enum OrderStatus {
 }
 ```
 
-Trong `Order.java`:
+In `Order.java`:
 
 ```java
 package com.example.shop.orders;
@@ -213,9 +213,9 @@ public record Order(UUID id, String sku, int quantity, OrderStatus status) {
 }
 ```
 
-Mọi nơi tạo `Order` qua constructor này đều phải tuân thủ invariant. Điều đó quan trọng vì một command đến từ API có thể không hợp lệ, nhưng **aggregate đã được chấp nhận vào domain không nên tồn tại ở state sai**.
+Every call constructing an `Order` through this constructor must satisfy invariants. That matters because an API command may be invalid, whereas **an aggregate accepted into the domain should never exist in an invalid state**.
 
-Các kiểu khác của `orders`:
+Other types in `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -237,9 +237,9 @@ public record OrderPlaced(
 ) {}
 ```
 
-`OrderPlaced` không tự validate trong ví dụ để còn minh họa một payload event bị lỗi đến từ nguồn ngoài/legacy. Trong luồng publish chuẩn, chỉ service đã validate mới tạo sự kiện này; listener/adapter nhận payload không đáng tin vẫn cần có chiến lược từ chối phù hợp.
+`OrderPlaced` does not self-validate in this example so we can also illustrate a malformed event payload arriving from an external/legacy source. In normal publishing flow, only a validated service constructs this event; listeners/adapters receiving untrusted payloads still need an appropriate rejection strategy.
 
-API của `inventory`:
+`inventory` API:
 
 ```java
 package com.example.shop.inventory;
@@ -249,7 +249,7 @@ public interface StockQuery {
 }
 ```
 
-### 4.3. Application service kiểm input trước mọi side effect
+### 4.3. Application Service Validates Inputs Before Any Side Effects
 
 ```java
 package com.example.shop.orders;
@@ -277,7 +277,7 @@ public class OrderPlacementService {
             throw new IllegalArgumentException("command is required");
         }
 
-        // Domain constructor kiểm đầy đủ id, sku, quantity.
+        // Domain constructor validates id, sku, and quantity completely.
         Order order = new Order(
                 command.orderId(), command.sku(),
                 command.quantity(), OrderStatus.PLACED
@@ -296,11 +296,11 @@ public class OrderPlacementService {
 }
 ```
 
-Trình tự được lựa chọn có chủ đích: **validate → hỏi tồn kho → lưu → publish**. Nếu `Order` constructor ném `IllegalArgumentException`, `StockQuery` chưa bị gọi. Ví dụ chưa có transaction, idempotency, outbox hay xử lý việc lưu thành công nhưng publish thất bại; những rủi ro đó thuộc các scenario tích hợp riêng và phải có design/test tương ứng.
+The sequence is chosen intentionally: **validate → query stock → save → publish**. If the `Order` constructor throws `IllegalArgumentException`, `StockQuery` is never called. This example omits transactions, idempotency, outbox handling, or recovering when save succeeds and publish fails; those risks belong to separate integration scenarios and require matching design and tests.
 
-## 5. JUnit 5: kiểm bốn điểm biên bằng parameterized tests
+## 5. JUnit 5: Testing All Four Boundary Points with Parameterized Tests
 
-Tạo `src/test/java/com/example/shop/orders/OrderBoundaryTest.java`. Một harness giúp ghi lại những side effect không nên xảy ra:
+Create `src/test/java/com/example/shop/orders/OrderBoundaryTest.java`. A test harness records side effects that must not occur:
 
 ```java
 package com.example.shop.orders;
@@ -431,21 +431,21 @@ class OrderBoundaryTest {
 }
 ```
 
-**Cách đọc test:**
+**How to read this test:**
 
-- `@ValueSource(ints = {1, 10})` kiểm hai phía **hợp lệ** của khoảng.
-- `{0, -1, 11, Integer.MAX_VALUE}` kiểm những vùng **không hợp lệ** mà code phải loại trước khi hỏi tồn kho.
-- `@NullAndEmptySource` cùng `@ValueSource(strings = {" ", "\t"})` bao phủ `null`, rỗng và whitespace-only cho SKU.
-- Test thiếu ID hoặc command `null` bao phủ hai ranh giới khác nhau.
-- Hết hàng là **business rejection** của input hợp lệ: `stockCalls = 1`, khác `stockCalls = 0` khi validation từ chối.
-- `saved.isEmpty()` và `published.isEmpty()` kiểm **không có side effect**, tránh một test chỉ assert exception nhưng service đã lưu đơn trước đó.
+- `@ValueSource(ints = {1, 10})` tests both **valid** ends of the range.
+- `{0, -1, 11, Integer.MAX_VALUE}` tests **invalid** regions that the code must filter out before checking stock.
+- `@NullAndEmptySource` combined with `@ValueSource(strings = {" ", "\t"})` covers `null`, empty, and whitespace-only SKUs.
+- Missing-ID and `null`-command tests cover two distinct boundaries.
+- Out-of-stock is a **business rejection** of valid input: `stockCalls = 1`, unlike `stockCalls = 0` for validation rejection.
+- `saved.isEmpty()` and `published.isEmpty()` assert **no side effects**, preventing a test that only checks an exception while the service already persisted the order beforehand.
 
-### 5.1. Khi nào cần `@MethodSource`?
+### 5.1. When Do You Need `@MethodSource`?
 
-Nếu một scenario có nhiều field tương tác, một `@MethodSource` mang tên rõ có thể dễ bảo trì hơn nhiều `@ValueSource` độc lập. Ví dụ:
+When a scenario involves multiple interacting fields, a clearly named `@MethodSource` can be easier to maintain than multiple standalone `@ValueSource` annotations. For example:
 
 ```java
-// Đặt bên trong OrderBoundaryTest, thêm imports:
+// Place inside OrderBoundaryTest, adding imports:
 // import java.util.stream.Stream;
 // import org.junit.jupiter.params.provider.Arguments;
 // import org.junit.jupiter.params.provider.MethodSource;
@@ -476,35 +476,35 @@ void rejectsInvalidCommandWithoutSideEffects(
 }
 ```
 
-Đây là **đoạn mở rộng trong class test ở trên**, không phải file Java độc lập; khi áp dụng cần thêm các imports đã ghi chú. Tên case như “missing id” giúp CI report nói rõ **phân vùng dữ liệu nào** thất bại, thay vì chỉ hiển thị một chỉ số chạy test.
+This is an **extension inside the test class above**, not a standalone Java file; add the noted imports when applying it. Case names like "missing id" make CI reports tell you **which data partition** failed instead of just showing an invocation index.
 
-### 5.2. Biên hợp lệ phải tạo hành vi đúng, không chỉ “không throw”
+### 5.2. Valid Boundaries Must Produce Right Behavior, Not Just "Do Not Throw"
 
-Một test yếu có dạng:
+A weak test looks like:
 
 ```java
 assertDoesNotThrow(() -> service.place(validCommand));
 ```
 
-Nó chỉ chứng minh không có exception; chưa xác nhận trạng thái, số lần lưu và event. Khi kiểm `quantity = 1` và `10`, cần assert lượng được giữ nguyên và side effect theo hợp đồng. Ngược lại, với dữ liệu sai, không chỉ assert exception; phải kiểm **không có tác động phụ**.
+It only proves no exception occurred; it fails to verify state, save counts, and events. When testing `quantity = 1` and `10`, assert that the quantity is preserved and side effects match the contract. Conversely, for invalid data, do not merely assert the exception; assert **no side effects occurred**.
 
-## 6. Validation ở đâu? API, command, aggregate và database
+## 6. Where Should Validation Live? API, Command, Aggregate, and Database
 
-Cùng một điều kiện `quantity` có thể được bảo vệ tại nhiều tầng, nhưng mục tiêu và loại lỗi khác nhau:
+The same `quantity` rule can be guarded at several layers, each with different goals and failure modes:
 
-| Tầng | Đầu vào | Trách nhiệm | Test phù hợp |
+| Layer | Input | Responsibility | Appropriate test |
 | --- | --- | --- | --- |
-| HTTP/API adapter | JSON, path/query params, body | Kiểm cú pháp, format, Bean Validation, response 4xx | Controller/API test |
-| Application service | Command đã chuyển kiểu Java | Từ chối lệnh không hợp lệ trước khi gọi module ngoài/lưu/event | Unit/`@ApplicationModuleTest` |
-| Aggregate/value object | Constructor, factory, transition | Giữ domain invariant kể cả khi caller không đi qua HTTP | Unit domain test |
-| Database | SQL insert/update, schema | Ràng buộc `NOT NULL`, `CHECK`, `UNIQUE`, `FK` và tính nhất quán lưu trữ | DB integration test |
-| Event/message consumer | Payload từ module hoặc hệ thống ngoài | Kiểm schema/version/semantic, không xử lý payload sai | Consumer/integration test |
+| HTTP/API adapter | JSON, path/query params, body | Check syntax, format, Bean Validation, 4xx responses | Controller/API test |
+| Application service | Typed Java command | Reject invalid commands before calling external modules/saving/publishing | Unit/`@ApplicationModuleTest` |
+| Aggregate/value object | Constructor, factory, transitions | Preserve domain invariants even when callers bypass HTTP | Domain unit test |
+| Database | SQL insert/update, schema | Enforce `NOT NULL`, `CHECK`, `UNIQUE`, `FK`, and storage consistency | DB integration test |
+| Event/message consumer | Payload from module or external system | Check schema/version/semantics; do not process bad payloads | Consumer/integration test |
 
-Không nên dùng một tầng làm lý do xóa hoàn toàn các tầng khác. Ví dụ chỉ có `@NotBlank` trên HTTP DTO không đủ nếu service còn được gọi từ scheduler hoặc event listener.
+Never use one layer as an excuse to drop all others. Having `@NotBlank` on an HTTP DTO alone is insufficient if the service is also invoked by a scheduler or an event listener.
 
-### 6.1. Bean Validation không tự chạy khi chỉ tạo record
+### 6.1. Bean Validation Does Not Automatically Run on Plain Record Construction
 
-Một DTO ở API boundary có thể khai báo:
+A DTO at the API boundary might declare:
 
 ```java
 package com.example.shop.orders;
@@ -522,9 +522,9 @@ public record PlaceOrderRequest(
 ) {}
 ```
 
-Các annotation chỉ khai báo constraint. `new PlaceOrderRequest(null, "", 0)` **không tự động throw** vì annotation; phải có Validator được gọi hoặc adapter/framework kích hoạt validation (ví dụ `@Valid` ở tham số controller và cấu hình Spring Validation thích hợp).
+Annotations only declare constraints. `new PlaceOrderRequest(null, "", 0)` **does not throw automatically** because of annotations; a Validator must be invoked or an adapter/framework must trigger validation (such as `@Valid` on a controller parameter with Spring Validation configured).
 
-Một unit test thuần Bean Validation có thể dùng `jakarta.validation.Validator`:
+A pure Bean Validation unit test can use `jakarta.validation.Validator`:
 
 ```java
 package com.example.shop.orders;
@@ -550,17 +550,17 @@ class PlaceOrderRequestValidationTest {
 }
 ```
 
-Ví dụ yêu cầu một Bean Validation provider (như Hibernate Validator) trên test runtime classpath. Thông điệp lỗi, nhóm validation và thứ tự violations có thể khác theo provider/config; test ưu tiên xác nhận **field và loại vi phạm** nếu hợp đồng API cần chính xác hơn số lượng. Nếu project dùng validation groups hoặc custom constraints, điều kiện “3 violations” phải điều chỉnh.
+This example requires a Bean Validation provider (such as Hibernate Validator) on the test runtime classpath. Error messages, validation groups, and violation ordering can vary across providers/configurations; tests should prefer verifying **the field and violation type** if the API contract needs stronger guarantees than count alone. If a project uses validation groups or custom constraints, adjust the "3 violations" assertion accordingly.
 
-### 6.2. Không biến test lỗi cú pháp thành test lỗi nghiệp vụ
+### 6.2. Do Not Turn Syntax-Error Tests into Business-Rule Tests
 
-Với JSON `{"quantity":"not-a-number"}`, lỗi có thể xảy ra ở **deserialization** trước Bean Validation. Với `quantity = 0` sau khi parse thành công, lỗi đến từ **constraint/domain validation**. Hai trường hợp có thể đều trả 4xx nhưng cần diagnostic và assertion khác nhau.
+With JSON `{"quantity":"not-a-number"}`, failure can occur during **deserialization** before Bean Validation runs. With `quantity = 0` after successful parsing, failure comes from **constraint/domain validation**. Both cases may return 4xx, yet they need distinct diagnostics and assertions.
 
-API test cần kiểm mã phản hồi/hình dạng lỗi theo hợp đồng HTTP của dự án. Không mặc định rằng mọi ứng dụng đều trả `400` cho mọi lỗi nghiệp vụ: mã HTTP và error format phải được quyết định ở adapter/controller.
+API tests should verify response codes and error shapes per the project's HTTP contract. Never assume every application returns `400` for every business error: HTTP status codes and error formats must be decided at the adapter/controller layer.
 
-## 7. Aggregate state không hợp lệ: đừng dùng fixture hợp lệ để lách invariant
+## 7. Invalid Aggregate State: Never Use Valid Fixtures to Circumvent Invariants
 
-Một aggregate ở trạng thái `PLACED` với `quantity = 0` là dữ liệu không hợp lệ trong ví dụ. Test aggregate nên kiểm constructor/domain method từ chối trạng thái đó:
+An aggregate in `PLACED` state with `quantity = 0` is invalid data in this example. Aggregate tests should verify that constructors/domain methods reject such states:
 
 ```java
 package com.example.shop.orders;
@@ -590,11 +590,11 @@ class OrderInvariantTest {
 }
 ```
 
-Các test này kiểm **domain invariant**, còn `OrderBoundaryTest` ở mục 5 kiểm **đường đi của command và side effects**. Hai mức test không trùng hoàn toàn.
+These tests verify **domain invariants**, whereas `OrderBoundaryTest` in Section 5 verifies **command flow and side effects**. The two test layers do not completely overlap.
 
-### 7.1. Invalid fixture phải được đặt tên và dùng đúng mục đích
+### 7.1. Invalid Fixtures Must Be Named and Used for Their Intended Purpose
 
-Một builder test có thể tạo input sai:
+A test builder can produce invalid inputs:
 
 ```java
 static PlaceOrderCommand invalidZeroQuantity() {
@@ -604,20 +604,20 @@ static PlaceOrderCommand invalidZeroQuantity() {
 }
 ```
 
-Đây là input fixture hợp lý cho **negative command test**, nhưng không nên có phương thức `OrderAggregateBuilder.asPlacedWithQuantityZero()` dùng reflection/setter để tạo `Order` mà constructor không cho phép. Khi cần kiểm dữ liệu legacy bị hỏng, dùng một dataset test riêng ở persistence/migration layer và assert quá trình phát hiện/từ chối/khôi phục theo yêu cầu.
+This is a reasonable input fixture for a **negative command test**, yet you should never add `OrderAggregateBuilder.asPlacedWithQuantityZero()` using reflection/setters to construct an `Order` disallowed by its constructor. When testing corrupt legacy data, use a dedicated test dataset at the persistence/migration layer and assert detection/rejection/repair as required.
 
-## 8. Biên thời gian: chính xác tại cutoff
+## 8. Time Boundaries: Exactly at the Cutoff
 
-Biên dữ liệu không chỉ là số nguyên. Giả sử **quy tắc giả định**: đơn `PLACED` được phép hủy trong **30 phút tính từ `placedAt`**, bao gồm đúng thời điểm cutoff.
+Boundary data is not limited to integers. Suppose an **illustrative rule**: a `PLACED` order may be cancelled within **30 minutes from `placedAt`**, inclusive of the cutoff instant.
 
-| Thời gian yêu cầu hủy | Expected |
+| Cancellation request time | Expected |
 | --- | --- |
-| `placedAt + 30 phút - 1 nano giây` | Cho phép |
-| `placedAt + 30 phút` | Cho phép, nếu hợp đồng là inclusive |
-| `placedAt + 30 phút + 1 nano giây` | Từ chối |
-| Trước `placedAt` | Có thể phải từ chối như dữ liệu thời gian bất hợp lệ |
+| `placedAt + 30 minutes - 1 nanosecond` | Allowed |
+| `placedAt + 30 minutes` | Allowed, assuming inclusive contract |
+| `placedAt + 30 minutes + 1 nanosecond` | Rejected |
+| Before `placedAt` | Should likely be rejected as invalid timeline data |
 
-Một value/policy class minh họa:
+An illustrative value/policy class:
 
 ```java
 package com.example.shop.orders;
@@ -681,13 +681,13 @@ class CancellationWindowTest {
 }
 ```
 
-Tại unit level, dùng `Instant` cố định và không gọi `Instant.now()`. Nếu policy dựa vào “hiện tại”, inject `Clock` để test dùng `Clock.fixed(...)`. Với DB, precision của cột timestamp có thể chỉ đến microsecond/millisecond; đừng khẳng định một nano giây sẽ được lưu/truy vấn nguyên vẹn nếu schema và driver không hỗ trợ. Hãy test precision thực tế ở integration level.
+At the unit level, use fixed `Instant` values and avoid calling `Instant.now()`. If the policy depends on "now", inject `Clock` so tests can use `Clock.fixed(...)`. For databases, timestamp column precision might only be microseconds or milliseconds; do not assert that a single nanosecond survives storage/querying intact unless both schema and driver support it. Verify real precision at the integration level.
 
-## 9. `@ApplicationModuleTest`: dữ liệu biên trong phạm vi module
+## 9. `@ApplicationModuleTest`: Boundary Data Within Module Scope
 
-Một unit test kiểm code trực tiếp. Khi cần xác nhận Spring bean wiring của `orders` và sự kiện được publish qua infrastructure Spring, dùng `@ApplicationModuleTest`. Test class nên đặt trong package `com.example.shop.orders` để Spring Modulith xác định module đích.
+Unit tests exercise code directly. When you need to verify Spring bean wiring in `orders` and events published through Spring infrastructure, use `@ApplicationModuleTest`. Place the test class in `com.example.shop.orders` so Spring Modulith identifies the target module.
 
-### 9.1. Test-only collaborator không cần database thật
+### 9.1. Test-Only Collaborators Without a Real Database
 
 `src/test/java/com/example/shop/orders/OrderBoundaryTestConfig.java`:
 
@@ -705,7 +705,7 @@ class OrderBoundaryTestConfig {
     @Bean
     @Primary
     StockQuery stockQuery() {
-        // Biên tồn kho trong scenario: tối đa 5 đơn vị của SKU-001.
+        // Stock boundary for this scenario: up to 5 units of SKU-001.
         return (sku, quantity) ->
                 "SKU-001".equals(sku) && quantity <= 5;
     }
@@ -713,15 +713,15 @@ class OrderBoundaryTestConfig {
     @Bean
     @Primary
     OrderStore orderStore() {
-        // Test này quan sát service/event, chưa kiểm persistence.
+        // This test observes service/events, not persistence.
         return order -> {};
     }
 }
 ```
 
-Vì đây là `@TestConfiguration` ở test source set, nó không phải một module production hay một cách để `orders` gọi `inventory.internal`. Khi project có sẵn các bean tương ứng, cần kiểm bean replacement/`@Primary` theo phiên bản Spring Boot và thiết kế test context thực tế, tránh xung đột cấu hình.
+Because this `@TestConfiguration` lives in the test source set, it is neither a production module nor a way for `orders` to call `inventory.internal`. When a project already defines matching beans, check bean replacement/`@Primary` behavior according to your Spring Boot version and real test context setup to avoid configuration conflicts.
 
-### 9.2. Kiểm hai phía của ngưỡng tồn kho
+### 9.2. Testing Both Sides of the Stock Threshold
 
 `src/test/java/com/example/shop/orders/OrderModuleBoundaryTest.java`:
 
@@ -774,29 +774,29 @@ class OrderModuleBoundaryTest {
 }
 ```
 
-Trong ví dụ, `5` và `6` **đều là quantity hợp lệ ở module `orders`** (vì giới hạn là 1..10), nhưng phản hồi `inventory.StockQuery` thay đổi tại ngưỡng 5. Vì vậy:
+In this example, `5` and `6` **are both valid quantities in the `orders` module** (since the limit is 1..10), yet the `inventory.StockQuery` response flips at threshold 5. Thus:
 
-- `5` → service có thể đặt hàng, event được phát.
-- `6` → application service từ chối do thiếu hàng, không phát `OrderPlaced`.
-- `11` → bị từ chối **trước khi gọi StockQuery**, vì sai quy tắc quantity của `orders`.
+- `5` → service places the order, event is published.
+- `6` → application service rejects due to insufficient stock; no `OrderPlaced` emitted.
+- `11` → rejected **before calling `StockQuery`**, because it violates `orders`'s quantity rule.
 
-**Điểm cần lưu ý:** `PublishedEvents` kiểm các event thực sự được publish trong phạm vi test; nó không chứng minh listener bất đồng bộ của module khác đã xử lý hoặc database đã commit. Trong ví dụ negative, `isEmpty()` chứng minh không có `OrderPlaced` theo quan sát của test; nếu còn nhiều loại event khác, cần xác định loại event nào hợp đồng cấm/cho phép.
+**Important note:** `PublishedEvents` verifies events actually published within the test scope; it does not prove an external module's asynchronous listener processed them or that the database committed. In the negative example, `isEmpty()` proves no `OrderPlaced` was observed by the test; if multiple event types exist, clarify which event types the contract forbids or allows.
 
-## 10. Event payload không hợp lệ: producer và consumer có trách nhiệm khác nhau
+## 10. Invalid Event Payloads: Producers and Consumers Have Different Responsibilities
 
-Một producer `orders` chuẩn có thể không bao giờ tạo `OrderPlaced(quantity = 0)` vì đã validate. Tuy nhiên, message broker/HTTP adapter có thể nhận dữ liệu từ phiên bản cũ, hệ thống ngoài hoặc payload hỏng. **Consumer boundary** cần có chiến lược ứng xử riêng:
+A conforming `orders` producer might never emit `OrderPlaced(quantity = 0)` because it validates first. Still, a message broker/HTTP adapter may receive messages from an older version, an external system, or a corrupted payload. The **consumer boundary** needs its own defensive strategy:
 
-| Input event | Khi nào thử? | Kỳ vọng cần định nghĩa |
+| Event input | When to test? | Expected behavior to define |
 | --- | --- | --- |
-| `quantity = 1` | Hợp đồng hợp lệ ở biên dưới | Consumer xử lý bình thường |
-| `quantity = 10` | Hợp đồng hợp lệ ở biên trên | Xử lý bình thường nếu policy áp dụng |
-| `quantity = 0` | Payload sai semantics | Reject/quarantine/dead-letter theo chính sách; không ghi sai |
-| `orderId = null` | Thiếu định danh | Không tạo side effect sai |
-| Event trùng ID | Hệ thống có at-least-once delivery | Idempotency theo hợp đồng |
-| Event không theo thứ tự | Luồng có version/sequence | Không ghi đè state mới bằng state cũ |
-| Schema version không hỗ trợ | Tương thích tiến/lùi | Trả lỗi hoặc chuyển qua xử lý riêng theo policy |
+| `quantity = 1` | Valid contract at lower boundary | Consumer processes normally |
+| `quantity = 10` | Valid contract at upper boundary | Processed normally if policy applies |
+| `quantity = 0` | Semantically invalid payload | Reject/quarantine/dead-letter per policy; never write corrupt state |
+| `orderId = null` | Missing identifier | Produces no invalid side effects |
+| Duplicate event ID | System uses at-least-once delivery | Idempotent per contract |
+| Out-of-order events | Stream has versions/sequences | Never overwrite newer state with older state |
+| Unsupported schema version | Forward/backward compatibility | Return error or route to specialized handling per policy |
 
-Một fixture event sai có thể tạo ngay trong **consumer test**:
+An invalid event fixture can be built right inside **consumer tests**:
 
 ```java
 package com.example.shop.billing;
@@ -818,7 +818,7 @@ final class BillingEventFixtures {
 }
 ```
 
-Test gọi consumer thật và assert **không ghi** khi nhận dữ liệu sai. Ví dụ một consumer thuần Java:
+The test invokes the real consumer and asserts **nothing is recorded** upon receiving bad data. Example plain-Java consumer:
 
 ```java
 package com.example.shop.billing;
@@ -875,15 +875,15 @@ class BillingOrderHandlerTest {
 }
 ```
 
-Đây là consumer **unit test**, chưa phải một `@ApplicationModuleListener`/message-broker integration test. Trong Spring Modulith, khi sử dụng `@ApplicationModuleListener` hoặc cơ chế phát sau transaction/bất đồng bộ, phải kiểm thêm retry, transaction boundary, trạng thái đã commit và lựa chọn dead-letter hoặc không retry dữ liệu cố ý sai. Đừng dùng `Thread.sleep(100)` để “đoán” listener đã xong.
+This is a consumer **unit test**, not an `@ApplicationModuleListener`/message-broker integration test. In Spring Modulith, when using `@ApplicationModuleListener` or post-transaction/asynchronous delivery, also test retries, transaction boundaries, committed state, and dead-lettering or skipping retries for intentionally malformed payloads. Never use `Thread.sleep(100)` to "guess" that a listener finished.
 
-**Ranh giới module:** `billing` có thể tham chiếu `orders.OrderPlaced` vì đây là hợp đồng sự kiện được công bố, nếu policy dependency cho phép. Nó không được import `orders.internal.OrderJpaRepository` để tự sửa dữ liệu của `orders`.
+**Module boundary:** `billing` may reference `orders.OrderPlaced` because it is a published event contract, assuming dependency policy permits. It must never import `orders.internal.OrderJpaRepository` to mutate `orders` data directly.
 
-## 11. Database constraints: invalid row phải bị từ chối ở tầng lưu trữ
+## 11. Database Constraints: Invalid Rows Must Be Rejected at the Storage Layer
 
-Ngay cả khi service validate tốt, một script migration, batch job hoặc integration legacy có thể ghi trực tiếp vào database. Cần test ràng buộc persistence cho những invariant quan trọng.
+Even when services validate thoroughly, a migration script, batch job, or legacy integration can write straight to the database. Persistence constraints must be tested for critical invariants.
 
-Ví dụ schema PostgreSQL **minh họa**:
+**Illustrative** PostgreSQL schema example:
 
 ```sql
 CREATE TABLE customer_orders (
@@ -897,11 +897,11 @@ CREATE TABLE customer_orders (
 );
 ```
 
-Schema này khác với các ví dụ domain có timestamp; mục tiêu ở đây là kiểm **sku, quantity, status và ID**. Dự án thật phải dùng migration/schema đang áp dụng, không tạo một bảng test thay thế không phản ánh production.
+This schema differs from earlier domain examples that include timestamps; the focus here is testing **sku, quantity, status, and ID**. Real projects must use their active migrations/schema rather than creating an alternative test-only table that diverges from production.
 
-### 11.1. Test constraint quantity bằng một row không hợp lệ
+### 11.1. Testing the Quantity Constraint with an Invalid Row
 
-Giả sử `DataSource`, Spring JDBC và migration đã được cấu hình trong test environment:
+Suppose `DataSource`, Spring JDBC, and migrations are configured in the test environment:
 
 ```java
 package com.example.shop.orders;
@@ -935,69 +935,69 @@ class OrderDatabaseConstraintIT {
 }
 ```
 
-Test này chỉ có ý nghĩa khi các cột khác đều hợp lệ, ID không trùng và database thực sự có `ck_orders_quantity`. `DataIntegrityViolationException` là nhóm lỗi rộng: trong dự án thật nên xác nhận nguyên nhân gốc là **constraint số lượng** (ví dụ tên constraint hoặc SQLState từ database đang dùng), để tránh test PASS vì một lỗi unique/not-null không liên quan.
+This test is meaningful only when all other columns are valid, the ID does not collide, and the database actually defines `ck_orders_quantity`. `DataIntegrityViolationException` is a broad exception category: in real projects, verify the root cause is specifically the **quantity constraint** (for example via constraint name or SQLState for your database engine), preventing a false PASS caused by an unrelated unique/not-null failure.
 
-Tên `*IT` có thể **không được Maven Surefire phát hiện mặc định**. Nếu dùng Maven Failsafe, cần cấu hình `integration-test`/`verify` và báo cáo tương ứng; với Gradle cần task/source set integration test được nối vào `check` hoặc workflow. Có thể đổi tên `*Test` nếu cố ý chạy test database trong tập Surefire. Đừng tuyên bố đã kiểm DB constraint khi test không được runner thực thi.
+Classes named `*IT` may **not be picked up by Maven Surefire by default**. With Maven Failsafe, configure `integration-test`/`verify` and corresponding reporting; with Gradle, wire the integration test task/source set into `check` or your workflow. You may name it `*Test` if intentionally running DB tests under Surefire. Never claim DB constraints are verified if the test runner never executes the test.
 
-### 11.2. Các ca database biên khác
+### 11.2. Other Boundary Database Cases
 
-| Constraint | Dữ liệu tối thiểu | Assertion |
+| Constraint | Minimal data | Assertion |
 | --- | --- | --- |
-| `NOT NULL` cho `sku` | Một row có `sku = NULL`, các field khác đúng | Insert bị từ chối đúng constraint |
-| `CHECK quantity BETWEEN 1 AND 10` | Quantity 0 và 11, mỗi ca một insert độc lập | DB từ chối cả hai; 1 và 10 được chấp nhận |
-| `CHECK trim(sku) nonblank` | `sku = '   '` | DB từ chối |
-| `UNIQUE/PRIMARY KEY` | Một row đã tồn tại, insert cùng ID | Bị từ chối trùng khóa |
-| `FOREIGN KEY` | Row con tham chiếu ID cha không tồn tại | DB từ chối |
-| Status enumeration | `status = 'UNKNOWN'` | DB từ chối theo constraint |
-| Timestamp ordering | `cancelled_at < placed_at` nếu schema có CHECK tương ứng | DB từ chối theo quy tắc thực |
+| `NOT NULL` on `sku` | Row with `sku = NULL`, other fields valid | Insert rejected by exact constraint |
+| `CHECK quantity BETWEEN 1 AND 10` | Quantities 0 and 11, each in an independent insert | DB rejects both; 1 and 10 succeed |
+| `CHECK trim(sku) nonblank` | `sku = '   '` | DB rejects |
+| `UNIQUE/PRIMARY KEY` | One existing row, insert same ID | Rejected as duplicate key |
+| `FOREIGN KEY` | Child row referencing non-existent parent ID | DB rejects |
+| Status enumeration | `status = 'UNKNOWN'` | DB rejects per constraint |
+| Timestamp ordering | `cancelled_at < placed_at` if schema defines a matching CHECK | DB rejects per real rule |
 
-Một DB test chấp nhận giá trị biên hợp lệ cần cleanup/rollback có kiểm soát. Với test dùng PostgreSQL, một statement lỗi có thể khiến transaction hiện tại ở trạng thái abort; không chạy hàng loạt các insert invalid rồi cố tiếp tục trên cùng transaction mà chưa rollback/reset. Giữ từng trường hợp đủ độc lập để xác định constraint gây lỗi.
+Any DB test accepting valid boundary values needs controlled cleanup/rollback. On PostgreSQL, a failing statement aborts the current transaction; never run a batch of invalid inserts expecting to continue in the same transaction without rolling back or resetting. Keep each case isolated enough to pinpoint the failing constraint.
 
-### 11.3. Không đánh đồng H2 với PostgreSQL
+### 11.3. Never Equate H2 with PostgreSQL
 
-Nếu production dùng PostgreSQL, test constraint, case sensitivity, timestamp precision, lock hoặc SQL dialect nên chạy trên môi trường phù hợp, ví dụ database test container được quản lý. In-memory DB khác có thể hữu ích cho một số test nhanh nhưng không tự bảo đảm tương đương production.
+If production runs PostgreSQL, constraint, case-sensitivity, timestamp-precision, locking, or SQL-dialect tests should run on a matching environment such as a managed database test container. In-memory DBs can help for fast checks, yet never guarantee production parity.
 
-## 12. Dữ liệu trùng, tương tranh và idempotency cũng là biên
+## 12. Duplicate Data, Concurrency, and Idempotency Are Boundaries Too
 
-Không phải invalid data nào cũng là một giá trị âm hoặc `null`. Trùng định danh và race condition làm phát sinh tình huống khó hơn:
+Not every invalid data case is a negative number or `null`. Duplicate identifiers and race conditions produce subtler edge cases:
 
-### 12.1. Cùng request ID gửi hai lần
+### 12.1. Same Request ID Submitted Twice
 
-Khi hệ thống quy định idempotency:
-
-```text
-Given: orderId = A, cùng command hợp lệ
-When:  gửi command A hai lần
-Then:  hệ thống xử lý theo policy:
-       không tạo hai đơn/không ghi nhận side effect hai lần
-```
-
-Dataset tối thiểu có thể là **hai lời gọi với cùng ID**, không phải hai bản ghi tùy ý có ID khác. Tuy nhiên, service mẫu `OrderPlacementService` của mục 4 **chưa triển khai idempotency**, nên không được xem test này sẽ PASS nếu chưa thiết kế repository/constraint và cơ chế xử lý trùng tương ứng.
-
-### 12.2. Hai transaction tranh chấp cùng tồn kho
+When the system mandates idempotency:
 
 ```text
-Stock còn 1
-Transaction T1 đặt 1
-Transaction T2 đặt 1
-Kỳ vọng theo policy: không bán vượt số lượng tồn
+Given: orderId = A, same valid command
+When:  submit command A twice
+Then:  system handles per policy:
+       does not create two orders / does not record side effects twice
 ```
 
-Chỉ dùng `StockQuery` fake trả true cho cả hai không thể chứng minh khả năng đồng thời của inventory. Cần integration test với transaction isolation/locking/reservation logic thật và cách điều phối hai transaction xác định. Dữ liệu biên ở đây là **state tồn kho cuối cùng và lịch thực thi cạnh tranh**, không chỉ số lượng đầu vào.
+The minimal dataset can be **two calls with the same ID**, not two arbitrary records with different IDs. However, the sample `OrderPlacementService` in Section 4 **does not implement idempotency yet**, so do not expect such a test to PASS until matching repository/constraint and deduplication logic are designed.
 
-### 12.3. Phân biệt dữ liệu sai và điều kiện nghiệp vụ không thỏa
+### 12.2. Two Transactions Competing for the Same Stock
 
-`quantity = 11` là **input không hợp lệ** theo giới hạn `orders`. `quantity = 10` khi kho chỉ còn 9 là **input hợp lệ nhưng không đủ điều kiện nghiệp vụ**. Một test tốt phải phân biệt chúng bằng loại lỗi, thứ tự lời gọi và side effects.
+```text
+Stock remaining = 1
+Transaction T1 orders 1
+Transaction T2 orders 1
+Expectation per policy: do not oversell available stock
+```
 
-## 13. Bảo đảm fixture sai không gây test flaky
+Merely using a fake `StockQuery` returning true for both cannot prove inventory concurrency safety. You need an integration test with real transaction isolation/locking/reservation logic and deterministic coordination of two competing transactions. The boundary data here is **the final inventory state and concurrent execution schedule**, not merely input quantities.
 
-Fixture không hợp lệ cần **độc lập, có chủ đích và tái lập**, thay vì tạo data ngẫu nhiên rồi hy vọng nó rơi vào nhánh lỗi.
+### 12.3. Distinguishing Invalid Data from Unmet Business Conditions
 
-### 13.1. Tạo đầu vào sai theo một chiều
+`quantity = 11` is **invalid input** under `orders` limits. `quantity = 10` when inventory has only 9 is **valid input whose business condition is unmet**. A solid test distinguishes them by error type, call sequence, and side effects.
 
-Thay vì tạo một command với `id = null`, `sku = ""`, `quantity = -10` rồi chỉ assert “có lỗi”, mỗi test validation nên thay **một field** khi muốn chứng minh quy tắc riêng. Một test tổng hợp nhiều invalid fields hữu ích cho API báo nhiều lỗi cùng lúc, nhưng không thay thế các tests chỉ rõ từng rule.
+## 13. Ensuring Invalid Fixtures Do Not Make Tests Flaky
 
-### 13.2. Object/record factory không có side effect
+Invalid fixtures must be **isolated, intentional, and reproducible**, rather than generating random data hoping to hit an error branch.
+
+### 13.1. Vary Invalid Inputs Along One Dimension at a Time
+
+Instead of creating a command with `id = null`, `sku = ""`, `quantity = -10` and asserting "some error occurred", each validation test should vary **one field** when proving a specific rule. A combined multi-field invalid test is useful for APIs returning aggregate validation errors, but does not replace rule-specific tests.
+
+### 13.2. Side-Effect-Free Object/Record Factories
 
 ```java
 package com.example.shop.orders;
@@ -1025,22 +1025,22 @@ final class InvalidOrderCommands {
 }
 ```
 
-Tên factory phản ánh **lỗi muốn kích hoạt**. Không nhúng DB insert, HTTP call hoặc publish event vào factory: side effect thuộc `When` hoặc test setup có kiểm soát. Giữ fixture ở `src/test/java`, không chuyển vào main chỉ để các module khác cùng dùng.
+Factory names reflect **the failure they are meant to trigger**. Never embed DB inserts, HTTP calls, or event publication inside factories: side effects belong in `When` or controlled test setup. Keep fixtures in `src/test/java`; do not move them into main sources just so other modules can share them.
 
-### 13.3. UUID, clock, cleanup
+### 13.3. UUIDs, Clocks, and Cleanup
 
-- Unit test thuần có thể dùng UUID cố định cho assertion rõ ràng.
-- Database test đồng thời cần ID riêng hoặc schema/transaction isolation phù hợp; dùng cùng UUID cố định có thể gây lỗi unique **không liên quan** tới invalid input đang thử.
-- Với thời gian, dùng `Instant.parse(...)`, `Clock.fixed(...)` và timezone rõ thay vì giờ hiện tại.
-- Cleanup nên xóa đúng ID do test tạo; không `DELETE` toàn bảng trong DB chia sẻ.
-- Test events/broker có thể để lại side effects ngoài transaction của test; cần cleanup/idempotency riêng.
-- Không dùng thông tin khách hàng, token hoặc dữ liệu production nhạy cảm trong invalid fixtures.
+- Pure unit tests can use fixed UUIDs for clear assertions.
+- Concurrent database tests need unique IDs or proper schema/transaction isolation; reusing a fixed UUID can cause a unique constraint failure **unrelated** to the invalid input under test.
+- For time, use `Instant.parse(...)`, `Clock.fixed(...)`, and explicit time zones instead of wall-clock time.
+- Cleanup should delete only the exact IDs created by the test; avoid whole-table `DELETE` on shared DBs.
+- Event/broker tests can leave side effects outside the test transaction; provide dedicated cleanup or idempotency.
+- Never put real customer data, tokens, or sensitive production data inside invalid fixtures.
 
-## 14. Kiểm chứng ranh giới module vẫn là một gate riêng
+## 14. Module Boundary Verification Remains a Separate Gate
 
-Input validation, aggregate invariant và DB constraints **không** thay thế kiểm tra kiến trúc Spring Modulith.
+Input validation, aggregate invariants, and DB constraints **do not** replace Spring Modulith architectural verification.
 
-Đặt `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
+Place `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
 ```java
 package com.example.shop;
@@ -1057,30 +1057,30 @@ class ModuleArchitectureTest {
 }
 ```
 
-Đối với structural verification:
+For structural verification:
 
-- **Không cần seed** đơn hàng hay tồn kho: `verify()` xem các quan hệ code/module, không xử lý command runtime.
-- `orders` dùng API `inventory.StockQuery` thay vì `inventory.internal.StockJpaRepository`.
-- Phải xác nhận JUnit thực sự chạy `ModuleArchitectureTest` và `ApplicationModules` thấy đúng các module mục tiêu.
-- Một phụ thuộc cố ý vào kiểu `public` trong `inventory.internal` nên làm test FAIL nếu chính sách module mặc định như ví dụ.
+- **No seeded orders or inventory needed**: `verify()` inspects static code/module relationships, not runtime command handling.
+- `orders` uses the `inventory.StockQuery` API rather than `inventory.internal.StockJpaRepository`.
+- Verify that JUnit actually executes `ModuleArchitectureTest` and `ApplicationModules` discovers all target modules.
+- An intentional dependency on a `public` type inside `inventory.internal` should FAIL the test under default module policy as shown here.
 
-Ngược lại, `verify()` PASS không chứng minh quantity 0 bị từ chối, event sai không được ghi hay DB constraint hoạt động. Vì vậy luôn cần **cả structural và behavioral/integration tests**.
+Conversely, `verify()` PASSING does not prove quantity 0 is rejected, bad events are ignored, or DB constraints work. Always combine **both structural and behavioral/integration tests**.
 
-### 14.1. Phép thử âm tính khác bản chất với invalid input test
+### 14.1. Negative Architectural Probes Differ Fundamentally from Invalid Input Tests
 
-| Thử nghiệm | Đầu vào sai là gì? | Gate nào phải báo lỗi? |
+| Experiment | What is the invalid input? | Which gate should fail? |
 | --- | --- | --- |
-| Validation negative test | `PlaceOrderCommand(quantity = 0)` | **Test PASS** nếu service từ chối đúng |
-| Aggregate invariant test | `new Order(..., quantity = 0)` | **Test PASS** nếu constructor từ chối |
-| DB constraint test | SQL insert row quantity 0 | **Test PASS** nếu database từ chối đúng constraint |
-| Event consumer test | `OrderPlaced(quantity = 0)` | **Test PASS** nếu consumer xử lý sai payload đúng policy |
-| Architectural negative probe | Code `orders` tham chiếu `inventory.internal` | **`ModuleArchitectureTest` FAIL**; build/CI phải FAIL |
+| Validation negative test | `PlaceOrderCommand(quantity = 0)` | **Test PASSES** when service rejects properly |
+| Aggregate invariant test | `new Order(..., quantity = 0)` | **Test PASSES** when constructor rejects |
+| DB constraint test | SQL insert row with quantity 0 | **Test PASSES** when database rejects per constraint |
+| Event consumer test | `OrderPlaced(quantity = 0)` | **Test PASSES** when consumer handles bad payload per policy |
+| Architectural negative probe | `orders` code references `inventory.internal` | **`ModuleArchitectureTest` FAILS**; build/CI must FAIL |
 
-Đây là chỗ rất dễ nhầm trong review: **negative data test thành công** và **negative architectural probe thành công** có hai màu kết quả khác nhau theo mục tiêu.
+This is an easy place to get confused during reviews: a **successful negative data test** and a **successful negative architectural probe** have opposite pass/fail outcomes by design.
 
-## 15. CI: kiểm những gì khi thêm dữ liệu biên?
+## 15. CI: What to Check When Adding Boundary Data?
 
-Một quality gate đáng tin nên phân lớp như sau:
+A reliable quality gate layers checks as follows:
 
 ```mermaid
 flowchart TD
@@ -1096,124 +1096,124 @@ flowchart TD
     DB -->|"FAIL"| RED
 ```
 
-Với Maven Wrapper và Surefire/JUnit Platform phù hợp:
+With Maven Wrapper and matching Surefire/JUnit Platform setup:
 
 ```bash
-# Kiểm architectural test được khám phá.
+# Confirm architectural test is discovered.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Chạy các test thông thường theo lifecycle cấu hình.
+# Run tests configured in the lifecycle.
 ./mvnw -B verify
 ```
 
-Với Gradle Wrapper, task `test` cần `useJUnitPlatform()`:
+With Gradle Wrapper, the `test` task needs `useJUnitPlatform()`:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-**Lưu ý:** Maven `verify` không tự chạy class `*IT` nếu chưa cấu hình Failsafe/plugin phù hợp; Gradle `check` không tự chạy custom integration task trừ khi đã nối dependency. Với multi-project, đảm bảo chạy project chứa `ModuleArchitectureTest`, boundary tests và integration tests liên quan.
+**Note:** Maven `verify` does not run `*IT` classes unless Failsafe/matching plugins are configured; Gradle `check` does not run custom integration tasks unless wired into dependencies. In multi-project builds, ensure commands target the project containing `ModuleArchitectureTest`, boundary tests, and relevant integration tests.
 
-### 15.1. Cần đọc report, không chỉ `BUILD SUCCESS`
+### 15.1. Inspect Reports, Not Just `BUILD SUCCESS`
 
-Trên Maven, xem `target/surefire-reports` và `target/failsafe-reports` nếu plugin tương ứng có cấu hình. Trên Gradle, xem `build/test-results/<task>` và `build/reports/tests/<task>` theo task. Xác nhận:
+On Maven, inspect `target/surefire-reports` and `target/failsafe-reports` if the plugin is configured. On Gradle, inspect `build/test-results/<task>` and `build/reports/tests/<task>`. Confirm:
 
-1. `OrderBoundaryTest` và các parameterized invocations có mặt, không bị skip.
-2. `OrderModuleBoundaryTest` thực sự chạy nếu bắt buộc.
-3. Database/integration tests được discover đúng qua Surefire/Failsafe/Gradle task.
-4. `ModuleArchitectureTest` được thực thi; có phép thử cố ý sai để xác minh failure propagation.
-5. Không dùng `-DskipTests`, `-x test`, `ignoreFailures`, `continue-on-error: true` hoặc shell nuốt exit code.
-6. Job chứa các gates cần thiết được đánh dấu required trong branch protection/ruleset.
+1. `OrderBoundaryTest` and its parameterized invocations are present and not skipped.
+2. `OrderModuleBoundaryTest` actually executed if required.
+3. Database/integration tests are properly discovered by Surefire/Failsafe/Gradle tasks.
+4. `ModuleArchitectureTest` ran; an intentional negative probe confirmed failure propagation.
+5. No `-DskipTests`, `-x test`, `ignoreFailures`, `continue-on-error: true`, or shell commands swallowing exit codes.
+6. The job containing required gates is marked required in branch protection/rulesets.
 
-### 15.2. Đánh giá độ mạnh của test bằng phản ví dụ
+### 15.2. Assessing Test Strength with Counterexamples
 
-Khi viết test quantity ≤ 10, hãy hỏi: “Nếu developer đổi điều kiện thành `quantity < 10` thì test nào FAIL?” `quantity = 10` là test bắt lỗi. Nếu đổi thành `quantity <= 11` thì `quantity = 11` là test bắt lỗi. Với validation null/blank, nếu developer chỉ kiểm `isEmpty()` thay vì `isBlank()`, trường hợp `"   "` phải FAIL.
+When writing tests for `quantity <= 10`, ask: "If a developer changes the condition to `quantity < 10`, which test FAILS?" `quantity = 10` catches it. If changed to `quantity <= 11`, `quantity = 11` catches it. For null/blank validation, if a developer only checks `isEmpty()` instead of `isBlank()`, `"   "` must make the code fail validation and pass the negative test.
 
-Đây là tư duy **mutation-oriented testing**: lựa chọn dữ liệu dựa trên lỗi code có thể mắc. Không cần cài thêm công cụ mutation testing để thực hành cách suy nghĩ này, dù dự án có thể dùng công cụ chuyên dụng ở bước nâng cao.
+This is **mutation-oriented thinking**: choosing data based on plausible coding bugs. You do not need a mutation-testing tool to think this way, though advanced teams may add one later.
 
-## 16. Những anti-pattern nên tránh
+## 16. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao nguy hiểm | Cách sửa |
+| Anti-pattern | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Chỉ test quantity = 2 | Bỏ sót điều kiện biên 0/1/10/11 | Dùng partitions và boundary values |
-| Negative test chỉ assert exception | Service có thể đã lưu/phát event trước khi throw | Assert 0 external calls/saves/events đúng trường hợp |
-| Command invalid gồm 5 trường sai trong một test | Khó biết rule nào thực sự được kiểm | Thay một field mỗi ca; giữ test tổng hợp riêng nếu cần |
-| Aggregate builder dùng reflection gán quantity = 0 | Phá invariant không giống đường production | Test constructor/factory từ chối hoặc SQL legacy case riêng |
-| Test `out of stock` dùng quantity = 11 | Bị validation chặn trước stock; không test đủ hàng | Chọn quantity hợp lệ nhưng vượt stock threshold |
-| Event producer test tự tạo event rồi assert | Không kiểm producer đã publish | Gọi hành vi thật và quan sát `PublishedEvents` |
-| Event consumer xử lý invalid payload như bình thường | Ghi trạng thái sai, có thể retry vô hạn | Thiết lập validation và retry/quarantine policy |
-| DB test PASS nhờ lỗi unique khác với CHECK cần kiểm | False positive cho constraint | Dùng ID duy nhất, kiểm constraint gốc |
-| Dùng H2 để suy kết quả PostgreSQL constraint/lock | SQL semantics có thể khác | Dùng DB/test container phù hợp |
-| Test thời gian gọi `Instant.now()` tùy tiện | Flaky ở cutoff | Inject Clock, dùng thời gian cố định |
-| Test `orders` import `inventory.internal` để setup | Vượt ranh giới module, coupling implementation | Dùng `StockQuery` stub hoặc integration setup đúng module |
-| CI có test nhưng job cho phép bỏ lỗi | Pull request vẫn xanh khi validation hỏng | Giữ exit code FAIL và required checks |
+| Testing only `quantity = 2` | Misses boundary bugs at 0/1/10/11 | Use partitions and boundary values |
+| Negative test asserts only the exception | Service may have saved/published before throwing | Assert 0 external calls/saves/events as applicable |
+| Invalid command packs 5 bad fields into one test | Hard to tell which rule is actually enforced | Vary one field per case; keep multi-error tests separate if needed |
+| Aggregate builder uses reflection to set `quantity = 0` | Breaks invariants differently from production paths | Test constructor/factory rejection or isolated legacy SQL cases |
+| Out-of-stock test uses `quantity = 11` | Blocked by validation before reaching stock lookup | Pick a valid quantity exceeding the stock threshold |
+| Event producer test creates an event then asserts on it | Never tests whether the producer published | Invoke real behavior and observe `PublishedEvents` |
+| Event consumer processes invalid payloads normally | Writes corrupt state, may retry endlessly | Enforce validation and retry/quarantine policy |
+| DB test PASSES via an unrelated unique key error instead of the CHECK constraint | False positive for constraint verification | Use unique IDs and verify the exact constraint |
+| Using H2 to infer PostgreSQL constraint/lock behavior | SQL semantics can differ | Use a matching DB/test container |
+| Time tests call `Instant.now()` arbitrarily | Flaky near cutoffs | Inject `Clock`, use fixed timestamps |
+| `orders` tests import `inventory.internal` for setup | Crosses module boundaries, couples to internals | Use a `StockQuery` stub or proper module integration setup |
+| CI runs tests but the job ignores failures | PR stays green when validation breaks | Preserve FAIL exit codes and required checks |
 
-## 17. Bài thực hành: thiết kế bộ dữ liệu biên có sức phát hiện lỗi
+## 17. Hands-On Exercise: Designing Bug-Catching Boundary Datasets
 
-**Bối cảnh:** `ShopApplication` có `orders` và `inventory` như mục 4, giới hạn số lượng mỗi đơn `1..10` và tồn kho mẫu `5`. Dùng Maven **hoặc** Gradle theo project đang học.
+**Context:** `ShopApplication` with `orders` and `inventory` as in Section 4, per-order quantity limit `1..10`, and sample stock `5`. Use Maven **or** Gradle matching your study repository.
 
-### Phần A — Lập ma trận phân vùng
+### Part A — Build a Partition Matrix
 
-1. Viết contract `quantity` từ 1 đến 10.
-2. Chọn `0, 1, 2, 10, 11, Integer.MAX_VALUE` và đánh dấu hợp lệ/không hợp lệ.
-3. Chọn `null`, `""`, `"   "`, `"SKU-001"` cho SKU; quyết định rõ có chấp nhận khoảng trắng đầu/cuối hay không.
-4. Tách ca missing ID, null command và identifier không tồn tại (nếu nghiệp vụ có lookup).
-5. Ghi từng kỳ vọng theo Given–When–Then trước khi viết test.
+1. Document the `quantity` contract from 1 to 10.
+2. Select `0, 1, 2, 10, 11, Integer.MAX_VALUE` and mark each valid/invalid.
+3. Select `null`, `""`, `"   "`, `"SKU-001"` for SKU; explicitly decide whether leading/trailing whitespace is allowed.
+4. Separate missing ID, null command, and non-existent identifier (if lookup exists).
+5. Write Given–When–Then expectations for each case before writing tests.
 
-### Phần B — Viết unit tests và kiểm side effects
+### Part B — Write Unit Tests and Assert No Side Effects
 
-1. Dùng `OrderBoundaryTest` và fake `StockQuery` ghi nhận số lời gọi.
-2. Kiểm `quantity = 1` và `10` được chấp nhận nếu inventory trả true.
-3. Kiểm `0` và `11` bị từ chối trước khi gọi inventory.
-4. Kiểm SKU blank và ID null không lưu đơn/phát event.
-5. Kiểm quantity hợp lệ `10` nhưng inventory trả false bị từ chối như **business failure**, không phải validation failure.
-6. Thử bỏ điều kiện `quantity > 10` trong code trên nhánh thử và xác nhận test `11` phát hiện lỗi; khôi phục implementation.
+1. Use `OrderBoundaryTest` with a fake `StockQuery` counting calls.
+2. Verify `quantity = 1` and `10` are accepted when inventory returns true.
+3. Verify `0` and `11` are rejected before calling inventory.
+4. Verify blank SKU and null ID neither save an order nor publish an event.
+5. Verify valid `quantity = 10` when inventory returns false is rejected as a **business failure**, not a validation failure.
+6. Temporarily remove `quantity > 10` on a test branch and confirm the `11` test catches the bug; restore the implementation.
 
-### Phần C — Kiểm module boundary và event
+### Part C — Verify Module Boundaries and Events
 
-1. Tạo `OrderBoundaryTestConfig` cho `@ApplicationModuleTest`, trả true đến quantity 5.
-2. Dùng input `5` và `6`; assert event được publish hoặc không tùy stock.
-3. Tạo event payload sai quantity 0 ở consumer test; assert không ghi side effect.
-4. Nếu listener thật dùng `@ApplicationModuleListener`/broker, bổ sung scenario xử lý lỗi, retry, dead-letter và transaction theo chính sách.
-5. Không import bất kỳ repository `inventory.internal` nào từ `orders`.
+1. Create `OrderBoundaryTestConfig` for `@ApplicationModuleTest`, returning true up to quantity 5.
+2. Test inputs `5` and `6`; assert events are published or absent per stock.
+3. Create an invalid quantity-0 event payload in a consumer test; assert zero side effects recorded.
+4. If the real listener uses `@ApplicationModuleListener`/a broker, add error-handling, retry, dead-letter, and transaction scenarios per policy.
+5. Never import any `inventory.internal` repository from `orders`.
 
-### Phần D — Kiểm database và CI
+### Part D — Verify Database and CI
 
-1. Tạo migration có `NOT NULL`, `CHECK quantity 1..10` và constraint phù hợp.
-2. Chạy test DB với ID riêng: quantity 0 bị từ chối vì đúng CHECK; quantity 1 được chấp nhận và cleanup.
-3. Chạy structural `ModuleArchitectureTest`; xác nhận hai module được nhận diện.
-4. Trên branch thử khác, cố tình tham chiếu một kiểu `public` trong `inventory.internal` từ production `orders`.
-5. Xác nhận Java compile có thể PASS nhưng architectural test FAIL và CI required check FAIL; sau đó sửa qua public API `StockQuery`.
-6. Chạy full suite và kiểm báo cáo JUnit/DB/integration tests không bị bỏ sót.
+1. Create a migration with `NOT NULL`, `CHECK quantity 1..10`, and appropriate constraints.
+2. Run a DB test with unique IDs: quantity 0 rejected by the exact CHECK; quantity 1 accepted and cleaned up.
+3. Run structural `ModuleArchitectureTest`; confirm both modules are detected.
+4. On another test branch, intentionally reference a `public` type in `inventory.internal` from production `orders`.
+5. Confirm Java compilation may PASS while the architectural test FAILS and the CI required check FAILS; then fix via the public `StockQuery` API.
+6. Run the full suite and inspect JUnit/DB/integration reports to confirm nothing was skipped.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Miền dữ liệu đã được chia thành các equivalence partitions rõ ràng.
-- [ ] Các cặp biên `0/1` và `10/11` được kiểm, gồm cả biên hợp lệ.
-- [ ] Missing/blank SKU và missing ID được kiểm đúng tầng validation.
-- [ ] Negative command tests kiểm loại lỗi **và** không có side effect.
-- [ ] Out-of-stock test dùng input hợp lệ và xác nhận có gọi `StockQuery`.
-- [ ] Aggregate invariant từ chối state sai; invalid fixtures không được tái sử dụng cho happy path.
-- [ ] `@ApplicationModuleTest` xác minh ngưỡng inventory qua API công bố, event được quan sát.
-- [ ] Event consumer có policy xử lý payload sai/duplicate theo hợp đồng thực.
-- [ ] DB integration test kiểm constraint thực, cô lập ID/transaction và không false positive.
-- [ ] Structural `ApplicationModules.verify()` chạy riêng, bắt được import trái ranh giới.
-- [ ] CI required checks bao phủ structural và behavioral tests mà không suppress lỗi.
+- [ ] Input domains are divided into clear equivalence partitions.
+- [ ] Both `0/1` and `10/11` boundary pairs are tested, including valid boundaries.
+- [ ] Missing/blank SKU and missing ID are tested at the right validation layer.
+- [ ] Negative command tests assert both error type **and** zero side effects.
+- [ ] Out-of-stock tests use valid inputs and verify `StockQuery` was called.
+- [ ] Aggregate invariants reject invalid states; invalid fixtures are never reused for happy paths.
+- [ ] `@ApplicationModuleTest` verifies inventory thresholds through the published API and observes events.
+- [ ] Event consumers enforce policies for invalid/duplicate payloads per real contract.
+- [ ] DB integration tests verify real constraints, isolate IDs/transactions, and avoid false positives.
+- [ ] Structural `ApplicationModules.verify()` runs independently and catches cross-boundary imports.
+- [ ] CI required checks cover structural and behavioral tests without suppressing failures.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Check Questions
 
-1. Tại sao kiểm quantity = 2 không đủ để bắt lỗi ở hai đầu của khoảng 1..10?
-2. Một negative test với quantity = 0 nên PASS hay FAIL khi service từ chối dữ liệu đúng cách?
-3. Khi quantity = 11, vì sao `StockQuery` không nên bị gọi trong ví dụ?
-4. Tại sao test hết hàng dùng quantity = 11 không kiểm được nhánh hết hàng?
-5. Khác biệt giữa `@NotBlank` trên DTO và kiểm invariant trong `Order` constructor là gì?
-6. Vì sao `new PlaceOrderRequest(null, "", 0)` không tự động throw dù record có Bean Validation annotations?
-7. Vì sao cần kiểm trạng thái không lưu và không phát event sau khi validation thất bại?
-8. Khi kiểm cutoff thời gian, test ở thời điểm **bằng** cutoff quan trọng như thế nào?
-9. DB test báo `DataIntegrityViolationException` có đủ chứng minh đã trúng `ck_orders_quantity` không?
-10. Event producer test và invalid event consumer test có những Given/Then khác nhau như thế nào?
-11. Vì sao một API command sai và một dependency `orders → inventory.internal` phải được kiểm bằng hai nhóm test khác nhau?
-12. Một phép thử âm tính về dữ liệu khác phép thử âm tính về architectural quality gate ở trạng thái JUnit PASS/FAIL ra sao?
+1. Why is testing `quantity = 2` insufficient to catch bugs at both ends of the `1..10` range?
+2. Should a negative test with `quantity = 0` PASS or FAIL when the service rejects the data properly?
+3. When `quantity = 11`, why should `StockQuery` not be called in this example?
+4. Why does an out-of-stock test using `quantity = 11` fail to exercise the out-of-stock branch?
+5. What is the difference between `@NotBlank` on a DTO and invariant checks in the `Order` constructor?
+6. Why doesn't `new PlaceOrderRequest(null, "", 0)` throw automatically even though the record has Bean Validation annotations?
+7. Why must we assert that nothing was saved and no event was published after validation fails?
+8. When testing a time cutoff, why is testing **exactly at** the cutoff so important?
+9. Is a `DataIntegrityViolationException` in a DB test enough by itself to prove `ck_orders_quantity` triggered?
+10. How do Given and Then differ between an event producer test and an invalid-event consumer test?
+11. Why must an invalid API command and an `orders → inventory.internal` dependency be verified by two distinct test groups?
+12. How does a negative data test differ from a negative architectural quality-gate probe in JUnit PASS/FAIL status?
 
-**Ghi nhớ:** Dữ liệu biên và dữ liệu không hợp lệ phải được chọn theo **quy tắc, ngưỡng và điểm từ chối của từng module**. Dùng `@ParameterizedTest` để kiểm cả biên hợp lệ lẫn không hợp lệ; assert không có side effect ở negative paths; dùng `@ApplicationModuleTest`, event và database tests để kiểm các ranh giới runtime. Luôn giữ `ApplicationModules.verify()` như structural gate độc lập và truyền mọi lỗi thật tới CI required checks.
+**Key Takeaway:** Boundary and invalid data must be selected from **each module's rules, thresholds, and rejection points**. Use `@ParameterizedTest` to cover both valid and invalid boundaries; assert zero side effects on negative paths; use `@ApplicationModuleTest`, event tests, and database tests to verify runtime boundaries. Always keep `ApplicationModules.verify()` as an independent structural gate and surface real failures to CI required checks.

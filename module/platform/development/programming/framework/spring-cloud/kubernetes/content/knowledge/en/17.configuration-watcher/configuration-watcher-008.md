@@ -1,25 +1,25 @@
-# Thông báo đến nhiều bản sao và kiểm chứng phạm vi cập nhật
+# Notifying Multiple Replicas and Verifying Update Scope
 
-Trong chương **Configuration Watcher** của module **SPRING_CLOUD_KUBERNETES**, một dòng log “đã gửi refresh” chưa đủ để kết luận cấu hình đã đến mọi bản sao. Cũng không đủ để kết luận các ứng dụng ngoài phạm vi không bị tác động.
+In the **Configuration Watcher** chapter of the **SPRING_CLOUD_KUBERNETES** module, a log line saying "refresh sent" is not enough to conclude that the configuration reached every replica. Nor is it enough to conclude that out-of-scope applications were left untouched.
 
-Khi dịch vụ có nhiều replica, cần kiểm chứng hai điều riêng biệt:
+When a service runs multiple replicas, two separate properties must be verified:
 
-- **Đủ phạm vi**: mọi instance thuộc phạm vi yêu cầu đã áp dụng đúng cấu hình trong thời hạn cho phép.
-- **Đúng phạm vi**: thông báo và tác động không lan sang instance không được chọn.
+- **Full coverage**: every instance within the required scope applied the right configuration within the allowed deadline.
+- **Scoped precision**: notifications and effects did not spill over to unselected instances.
 
-Bài học giải thích đường thông báo HTTP và Bus, sau đó xây dựng một lab HTTP có ba replica đích và một replica đối chứng. Bằng chứng được gắn với Pod UID, revision được consumer chấp nhận và kết quả xử lý, thay vì chỉ đếm request thành công qua một Service.
+This lesson explains the HTTP and Bus notification paths, then builds an HTTP lab with three target replicas and one control replica. Evidence is tied to Pod UID, the revision accepted by the consumer, and processing outcomes—rather than merely counting successful requests through a Service.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cân bằng tải một request với gửi thông báo tới nhiều instance.
-- Xác định tập đích mong muốn độc lập với kết quả discovery.
-- Thu thập bằng chứng từ watcher, ứng dụng và hành vi nghiệp vụ.
-- Phát hiện cả replica bị bỏ sót lẫn ứng dụng bị refresh ngoài dự kiến.
-- Xử lý thay Pod, lỗi một phần, thông báo lặp và cấu hình đổi nhanh.
+- Distinguish load-balancing a single request from broadcasting notifications to multiple instances.
+- Define the desired target set independently from discovery results.
+- Collect evidence from the watcher, the application, and business behavior.
+- Detect both missed replicas and unexpectedly refreshed applications.
+- Handle Pod replacement, partial failures, duplicate notifications, and rapid configuration changes.
 
-## 1. Một request qua Service không phải thông báo cho mọi replica
+## 1. One Request Through a Service Does Not Notify Every Replica
 
-Giả sử `catalog-api` có ba Pod:
+Suppose `catalog-api` has three Pods:
 
 ```text
 catalog-a
@@ -27,41 +27,41 @@ catalog-b
 catalog-c
 ```
 
-Một lời gọi HTTP tới ClusterIP/Service thường được chuyển tới một backend phù hợp; nó không tự tạo ba lời gọi tới ba Pod. Một request qua Spring Cloud LoadBalancer cũng là một lần chọn instance theo thuật toán và trạng thái hiện hành, không phải phép phát thông báo cho toàn bộ danh sách.
+An HTTP call to a ClusterIP/Service is normally routed to a single eligible backend; it does not automatically fan out into three calls to three Pods. A request through Spring Cloud LoadBalancer likewise picks one instance based on algorithm and current state, rather than broadcasting to the entire list.
 
 ```mermaid
 flowchart TD
-    R["Một request tới Service"] --> S["Chọn backend"]
-    S --> A["Một Pod được xử lý"]
+    R["One request to Service"] --> S["Select backend"]
+    S --> A["One Pod handles it"]
 
-    W["Configuration Watcher"] --> D["Discovery danh sách instance"]
-    D --> P1["POST refresh tới Pod A"]
-    D --> P2["POST refresh tới Pod B"]
-    D --> P3["POST refresh tới Pod C"]
+    W["Configuration Watcher"] --> D["Discover instance list"]
+    D --> P1["POST refresh to Pod A"]
+    D --> P2["POST refresh to Pod B"]
+    D --> P3["POST refresh to Pod C"]
 ```
 
-Kubernetes Service cung cấp một điểm truy cập tới các backend; để chứng minh nhiều replica đã cập nhật, cần quan sát từng backend thuộc phạm vi. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+A Kubernetes Service provides a single entry point to backends; to prove multiple replicas updated, inspect each in-scope backend individually. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Gọi `/demo/check` qua Service 30 lần rồi thấy toàn kết quả mới vẫn chưa chứng minh Pod thứ ba đã đổi. Kết nối được tái sử dụng, session affinity hoặc điều kiện mạng có thể làm nhiều request đi tới cùng một tập con.
+Calling `/demo/check` through a Service 30 times and seeing all new results still does not prove the third Pod updated. Connection reuse, session affinity, or network conditions can send many requests to the same subset.
 
-Tương tự, gọi một lần `POST /actuator/refresh` qua Service không phải phương án thay thế cho cơ chế gửi đến từng instance.
+Similarly, sending a single `POST /actuator/refresh` through a Service is no substitute for per-instance notification dispatch.
 
-## 2. Watcher chọn nguồn, ứng dụng và instance qua các bước khác nhau
+## 2. The Watcher Selects Sources, Applications, and Instances in Distinct Steps
 
-Đường HTTP của Spring Cloud Kubernetes Configuration Watcher có thể nhìn theo chuỗi:
+The HTTP path of Spring Cloud Kubernetes Configuration Watcher follows this chain:
 
 ```text
-Sự kiện ConfigMap/Secret
-  -> điều kiện label và namespace nguồn
-  -> tên ứng dụng nhận thông báo
-  -> DiscoveryClient tìm instance
-  -> xác định host, port, path quản trị
-  -> gửi POST
-  -> ứng dụng refresh
-  -> consumer áp dụng dữ liệu mới
+ConfigMap/Secret event
+  -> source label and namespace condition
+  -> target application name to notify
+  -> DiscoveryClient finds instances
+  -> resolve management host, port, path
+  -> send POST
+  -> application refreshes
+  -> consumer applies new data
 ```
 
-Trong ví dụ của bài, nguồn là:
+In this lesson's example, the source is:
 
 ```yaml
 metadata:
@@ -73,95 +73,95 @@ metadata:
     spring.cloud.kubernetes.configmap.apps: "catalog-api"
 ```
 
-Label cho phép nguồn tham gia luồng phát thông báo. Annotation chọn tên ứng dụng; khi không có danh sách đích, watcher v3.3.3 dùng tên tài nguyên. Một annotation có thể chứa nhiều tên ứng dụng cách nhau bằng dấu phẩy. [Mã nguồn WatcherUtil v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java).
+The label opts the source into the notification flow. The annotation selects the application name; when no target list is present, watcher v3.3.3 falls back to the resource name. One annotation may hold multiple comma-separated application names. [WatcherUtil v3.3.3 source code](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java).
 
-Tên ứng dụng trong luồng discovery cần khớp Service dự kiến. `spring.application.name` không tự tạo Service Kubernetes hoặc sửa selector của Service.
+The application name in the discovery flow must match the intended Service. `spring.application.name` does not create a Kubernetes Service or fix a Service selector.
 
-Các phạm vi cần kiểm tra độc lập:
+Scopes to verify independently:
 
-| Phạm vi | Ví dụ cần xác nhận |
+| Scope | Example to Confirm |
 | --- | --- |
-| Nguồn được theo dõi | ConfigMap nào, namespace nào, loại tài nguyên nào |
-| Ứng dụng được ánh xạ | `catalog-api`, không phải `billing-api` |
-| Instance được discovery tìm thấy | Host/cổng và namespace của từng instance |
-| Endpoint nhận thông báo | Cổng Actuator, path, xác thực và tuyến mạng |
-| Consumer được phép đổi | Chính sách runtime cụ thể, không phải mọi thuộc tính |
+| Watched sources | Which ConfigMaps, which namespaces, which resource types |
+| Mapped applications | `catalog-api`, not `billing-api` |
+| Instances found by discovery | Host/port and namespace of each instance |
+| Notification endpoint | Actuator port, path, auth, and network path |
+| Mutable consumers | Specific runtime policy, not every property |
 
-Discovery có lựa chọn namespace và việc bao gồm địa chỉ chưa ready. Mẫu lab yêu cầu các Pod đã ready trước khi bắt đầu; không mở phạm vi hoặc bật nhận địa chỉ chưa ready để che một lỗi thiếu instance. [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Discovery has options for namespaces and including unready addresses. The lab sample requires Pods to be Ready before starting; do not widen scope or include unready addresses to mask a missing-instance bug. [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Trong nhánh HTTP v3.3.3, watcher gọi `getInstances(appName)` rồi gửi POST cho các instance trả về. Đoạn gửi này không tự thêm điều kiện lọc theo namespace của nguồn. Vì vậy, nếu mở discovery nhiều namespace có Service trùng tên, phải kiểm tra khả năng chọn đích rộng hơn dự kiến. Đây là nhận xét từ mã nguồn của phiên bản đang minh họa. [Mã nguồn HttpRefreshTrigger v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java).
+In the v3.3.3 HTTP branch, the watcher calls `getInstances(appName)` and sends `POST` to the returned instances. That dispatch loop does not automatically filter by the source's namespace. Therefore, if opening discovery across multiple namespaces containing identically named Services, verify whether targets expand beyond expectations. This observation comes from the source code of the illustrated version. [HttpRefreshTrigger v3.3.3 source code](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java).
 
-## 3. Định nghĩa tập đích trước khi quan sát kết quả
+## 3. Define the Target Set Before Observing Results
 
-Không lấy “những instance watcher tìm thấy” làm định nghĩa duy nhất của “những instance phải được cập nhật”. Nếu discovery bỏ sót một Pod, cách làm đó sẽ biến lỗi thành kết quả đạt.
+Never use "whatever instances the watcher found" as your sole definition of "which instances must be updated." If discovery misses a Pod, that mistake turns a failure into a pass.
 
-Trong cửa sổ kiểm tra không scale và không rollout, đặt:
+During a test window without scaling or rollouts, define:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `E` | Tập Pod UID phải áp dụng thay đổi theo kế hoạch |
-| `D` | Tập instance được discovery tìm thấy tại thời điểm gửi |
-| `T` | Tập instance có bằng chứng được thử gửi thông báo |
-| `H` | Tập instance trả HTTP thành công |
-| `C` | Tập Pod UID đã chứng minh consumer dùng revision/hành vi mong muốn |
-| `O` | Các instance ngoài `E` có bằng chứng bị thử gửi hoặc nhận refresh |
+| `E` | Set of Pod UIDs planned to apply the change |
+| `D` | Set of instances returned by discovery at dispatch time |
+| `T` | Set of instances with evidence of a notification attempt |
+| `H` | Set of instances returning HTTP success |
+| `C` | Set of Pod UIDs proven to have consumers using the expected revision/behavior |
+| `O` | Instances outside `E` with evidence of a dispatch attempt or refresh |
 
-Với ba replica đích:
+For three target replicas:
 
 ```text
 E = {uid-a, uid-b, uid-c}
-Revision mong muốn = catalog-r2
-Deadline = thời điểm công bố + ngân sách cập nhật đã chọn
+Desired revision = catalog-r2
+Deadline = publication time + chosen update budget
 ```
 
-Điều kiện áp dụng hoàn tất trong thí nghiệm ổn định là `E` được bao phủ đầy đủ bởi `C`. Điều kiện đúng phạm vi cần thêm việc không quan sát thấy đích ngoài dự kiến trong các bằng chứng đã thu thập.
+The completion criterion in a stable experiment is that `E` is fully covered by `C`. The scoped-precision criterion additionally requires zero unexpected targets observed in the collected evidence.
 
-Các tỷ lệ hữu ích:
+Useful ratios:
 
 ```text
-Độ phủ áp dụng = số Pod UID trong E đã đạt / số Pod UID trong E
-Số đích ngoài dự kiến = số instance ngoài E có bằng chứng bị tác động
+Application coverage = number of Pod UIDs in E reached / number of Pod UIDs in E
+Out-of-scope targets = number of instances outside E with evidence of being affected
 ```
 
-Ba replica dự kiến nhưng chỉ hai replica đạt phải được báo là `2/3`, không phải “100% các replica trả lời”.
+Three expected replicas with only two reaching target must be reported as `2/3`, not "100% of responding replicas."
 
-Không mặc định có quan hệ bao hàm tuyệt đối giữa mọi tập. Pod mới có thể khởi động trực tiếp với cấu hình mới mà chưa nhận một lần refresh nào; khi đó nó có thể thuộc tập đã áp dụng nhưng chưa có bằng chứng được thông báo.
+Do not assume strict subset containment across every set. A brand-new Pod can start directly with the new configuration without ever receiving a refresh; it belongs to the applied set despite having no notification evidence.
 
-## 4. Phân cấp bằng chứng: đã thử gửi, đã refresh, đã áp dụng
+## 4. Hierarchy of Evidence: Attempted, Refreshed, Applied
 
-| Bằng chứng | Chứng minh được | Chưa chứng minh được |
+| Evidence | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| Watcher nhận sự kiện | Đường watch hoạt động cho sự kiện đó | Đích đã được chọn đúng |
-| Watcher log một URI gửi | Có lần thử tới URI đó | Request đã tới ứng dụng hoặc thành công |
-| Access log phía ứng dụng | Request đã tới server theo log | Consumer đã dùng dữ liệu mới |
-| HTTP 2xx của refresh | Endpoint hoàn thành theo hợp đồng của nó | Mọi target lazy đã tạo được |
-| Sự kiện refresh trong tiến trình | Cơ chế scope đã được kích hoạt | Đúng revision đã được áp dụng |
-| Revision từ consumer | Consumer đang giữ bộ dữ liệu được báo | Mọi đường nghiệp vụ khác cũng đã đổi |
-| Kết quả nghiệp vụ phân biệt bản cũ/mới | Đường xử lý đã dùng hành vi cần kiểm chứng | Mọi replica khác cũng giống như vậy |
+| Watcher receives event | Watch path works for that event | Targets were selected accurately |
+| Watcher logs a target URI | An attempt to that URI occurred | Request reached the app or succeeded |
+| Application access log | Request reached the server per logs | Consumer used fresh data |
+| HTTP 2xx from refresh | Endpoint completed per its contract | Every lazy target initialized cleanly |
+| In-process refresh event | Scope mechanism triggered | Right revision was applied |
+| Revision from consumer | Consumer holds the reported dataset | Every other business path changed too |
+| Business output distinguishing old/new | Processing path used verified behavior | All other replicas match |
 
-Refresh scope có thể tạo target mới ở lần gọi tiếp theo. Vì vậy một lần POST thành công chưa đủ để xác nhận factory của target mới không lỗi. [Mã nguồn RefreshScope](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
+Refresh scope may recreate new targets on the next call. Hence a successful `POST` does not guarantee the factory for the new target is error-free. [RefreshScope source code](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
 
-Một phép kiểm tra tốt kết hợp danh tính replica, revision được chấp nhận và hành vi có thể phân biệt cấu hình cũ/mới trong cùng kết quả.
+A strong check combines replica identity, accepted revision, and behavior distinguishing old vs. new configuration in the same response.
 
-## 5. Lab: ba replica đích và một ứng dụng đối chứng
+## 5. Lab: Three Target Replicas and One Control Application
 
-Lab dùng HTTP với watcher image `3.3.3` và ứng dụng JVM Java 17 trở lên. Mã minh họa phù hợp Spring Boot 3.5.x cùng Spring Cloud BOM 2025.0.x; khóa patch version tương thích trong dự án.
+The lab uses HTTP with watcher image `3.3.3` and a Java 17+ JVM application. Sample code targets Spring Boot 3.5.x with compatible Spring Cloud BOM 2025.0.x; lock compatible patch versions in your project.
 
-Bố cục:
+Layout:
 
-| Thành phần | Số replica | Nguồn | Vai trò |
+| Component | Replicas | Source | Role |
 | --- | --- | --- | --- |
-| `catalog-api` | 3 | `catalog-runtime` | Nhóm phải nhận thay đổi |
-| `billing-api` | 1 | `billing-runtime` | Nhóm không được chọn |
-| `scope-watcher` | 1 | Watch API | Gửi thông báo |
+| `catalog-api` | 3 | `catalog-runtime` | Group that must receive the change |
+| `billing-api` | 1 | `billing-runtime` | Unselected control group |
+| `scope-watcher` | 1 | Watch API | Sends notifications |
 
-Cả hai ứng dụng dùng cùng image lab nhưng có tên và ConfigMap khác nhau. Watcher chỉ được cấu hình theo dõi/discovery trong namespace `watch-scope-lab`.
+Both applications use the same lab image with different names and ConfigMaps. The watcher is configured to watch and discover only within the `watch-scope-lab` namespace.
 
-Mẫu tập trung vào kiểm chứng phạm vi. Không triển khai broker, không dùng Secret và không cần DiscoveryClient hoặc Spring Cloud LoadBalancer bên trong ứng dụng nghiệp vụ.
+The sample focuses on scope verification. No broker is deployed, no Secrets are used, and neither DiscoveryClient nor Spring Cloud LoadBalancer is needed inside the business applications.
 
-### 5.1. Consumer và tín hiệu refresh trong ứng dụng
+### 5.1. Consumer and Refresh Signal Inside the Application
 
-Các dependency, version do parent/BOM quản lý:
+Dependencies, with versions managed by parent/BOM:
 
 ```xml
 <dependency>
@@ -178,7 +178,7 @@ Các dependency, version do parent/BOM quản lý:
 </dependency>
 ```
 
-Tệp `ScopeDemoApplication.java`:
+File `ScopeDemoApplication.java`:
 
 ```java
 package com.example.scope;
@@ -323,17 +323,17 @@ public class ScopeDemoApplication {
 }
 ```
 
-`BatchPolicy` là target không final, giữ một snapshot nhất quán cho mỗi lần `evaluate`. Bộ đếm nằm ngoài refresh scope nên không bị đặt lại chỉ vì policy được refresh.
+`BatchPolicy` is a non-final target keeping a consistent snapshot per `evaluate`. The counter lives outside refresh scope so it is not reset simply when the policy refreshes.
 
-`refreshEvents` đếm sự kiện scope trong tiến trình, không phải bộ đếm mọi HTTP request đã tới server. Nó có thể tăng bởi một thao tác khác ngoài watcher; lab cần một cửa sổ thử nghiệm không có thay đổi cạnh tranh.
+`refreshEvents` counts in-process scope events, not every HTTP request reaching the server. It can increment from actions outside the watcher; the lab needs a test window free of competing changes.
 
-Không dùng bộ đếm này làm bằng chứng consumer đã chấp nhận revision. Trường `policy.revision` và `policy.accepted` mới được lấy từ consumer thực sự.
+Do not use this counter as proof the consumer accepted the revision. `policy.revision` and `policy.accepted` are what actually come from the consumer.
 
-Cơ chế refresh không tự cập nhật mọi bean hoặc pool. Thí nghiệm chọn consumer thuần dữ liệu để kiểm chứng đường thông báo mà không trộn thêm bài toán thay tài nguyên. [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
+The refresh mechanism does not automatically update every bean or pool. The experiment picks a pure-data consumer to verify the notification path without mixing in resource-replacement concerns. [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-### 5.2. Cấu hình ứng dụng đóng gói
+### 5.2. Packaged Application Configuration
 
-Tệp `src/main/resources/application.yaml`:
+File `src/main/resources/application.yaml`:
 
 ```yaml
 spring:
@@ -356,17 +356,17 @@ management:
         enabled: true
 ```
 
-Hai Deployment sẽ ghi đè tên ứng dụng bằng môi trường. Các giá trị `demo.*` bắt buộc được đọc từ file mount.
+Both Deployments will override the application name via environment variables. Mandatory `demo.*` values are read from mounted files.
 
-Endpoint lab trả dữ liệu công khai, không trả toàn bộ `Environment` hoặc Secret. Nếu môi trường có Spring Security, cấu hình quyền quản trị và cơ chế xác thực từ watcher tương ứng; image mẫu không tự biến token Kubernetes thành credential Actuator.
+The lab endpoint returns public non-sensitive data, never the full `Environment` or Secrets. If Spring Security is present, configure management permissions and matching watcher authentication; the sample image does not turn Kubernetes tokens into Actuator credentials.
 
-## 6. Manifest nguồn, workload và watcher
+## 6. Source, Workload, and Watcher Manifests
 
-Các tệp sau do người học chuẩn bị trong dự án lab. Image nghiệp vụ là placeholder cần thay bằng image thật chứa ứng dụng ở phần 5.
+The following files are prepared by the learner in the lab project. The business image is a placeholder to replace with a real image built from Section 5.
 
-### 6.1. Namespace và hai nguồn độc lập
+### 6.1. Namespace and Two Independent Sources
 
-Tệp `sources.yaml`:
+File `sources.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -401,11 +401,11 @@ data:
       max-batch-size: 25
 ```
 
-Nguồn billing không mang label phát thông báo trong lab. Điều quan trọng hơn là nguồn catalog chỉ ánh xạ tới `catalog-api`.
+The `billing` source carries no notification label in the lab. More importantly, the `catalog` source maps strictly to `catalog-api`.
 
-### 6.2. Ba replica catalog
+### 6.2. Three Catalog Replicas
 
-Tệp `catalog-app.yaml`:
+File `catalog-app.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -486,25 +486,25 @@ spec:
       targetPort: http
 ```
 
-Downward API đưa namespace, tên và UID Pod vào tiến trình, giúp đối chiếu kết quả với inventory Kubernetes. [Kubernetes: cấp thông tin Pod qua môi trường](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
+The Downward API injects Pod namespace, name, and UID into the process, letting you match results against Kubernetes inventory. [Kubernetes: exposing Pod information via environment variables](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
 
-`spring.config.additional-location` bổ sung file cấu hình ngoài ứng dụng; nguồn ưu tiên cao hơn vẫn có thể ghi đè giá trị. [Spring Boot: externalized configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+`spring.config.additional-location` adds an external configuration file; higher-precedence sources can still override values. [Spring Boot: externalized configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Tạo `billing-app.yaml` từ hai object Deployment và Service của mẫu, không cần lặp lại ServiceAccount. Thay đầy đủ các vị trí sau:
+Create `billing-app.yaml` from the sample's Deployment and Service objects without repeating the ServiceAccount. Replace all of the following fields:
 
-| Vị trí | Catalog | Billing |
+| Field | Catalog | Billing |
 | --- | --- | --- |
-| Tên Deployment và Service | `catalog-api` | `billing-api` |
+| Deployment and Service name | `catalog-api` | `billing-api` |
 | `replicas` | 3 | 1 |
-| Selector Deployment, label Pod và selector Service | `app: catalog-api` | `app: billing-api` |
+| Deployment selector, Pod label, Service selector | `app: catalog-api` | `app: billing-api` |
 | `SPRING_APPLICATION_NAME` | `catalog-api` | `billing-api` |
-| Tên ConfigMap trong volume | `catalog-runtime` | `billing-runtime` |
+| ConfigMap name in volume | `catalog-runtime` | `billing-runtime` |
 
-Giữ nguyên namespace, image, đường mount, cổng, Downward API, ServiceAccount và annotation quản trị. Đối chứng cần endpoint refresh hoạt động; không chọn một ứng dụng vốn không thể nhận refresh làm đối chứng cho việc định tuyến đúng.
+Keep the namespace, image, mount path, ports, Downward API, ServiceAccount, and management annotation unchanged. The control app needs a working refresh endpoint; do not pick an application incapable of receiving refreshes as a control for routing precision.
 
-### 6.3. Watcher chỉ đọc trong namespace lab
+### 6.3. Watcher Reading Only Within the Lab Namespace
 
-Tệp `watcher.yaml`:
+File `watcher.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -586,19 +586,19 @@ spec:
             periodSeconds: 5
 ```
 
-Image v3.3.3 có cấu hình đóng gói bật theo dõi Secret; lab ghi đè tắt rõ ràng và không cấp quyền Secret. [Cấu hình image v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application.yml).
+Image v3.3.3 enables Secret watching in its packaged config; the lab explicitly disables it and grants no Secret permissions. [Image v3.3.3 configuration](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application.yml).
 
-Role theo namespace không thay thế kiểm soát HTTP. Label không hạn chế quyền list/watch theo nhãn; cần xem quyền hiệu lực của đúng ServiceAccount. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+A namespace-scoped Role does not replace HTTP controls. Labels do not restrict list/watch permissions by label; inspect the effective permissions of the exact ServiceAccount. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Mẫu khóa discovery ở Endpoints của dòng minh họa. Nếu nền tảng dùng EndpointSlice, đổi property tương ứng và quyền `endpointslices` trong group `discovery.k8s.io`; kiểm tra đúng client/image, không chỉ đổi một Role. Các lựa chọn discovery được mô tả trong [danh sách property Spring Cloud Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
+The sample pins discovery to `Endpoints` for the illustrated release line. If your platform uses EndpointSlices, change the matching property and grant `endpointslices` in group `discovery.k8s.io`; check the exact client/image rather than changing only a Role. Discovery options are documented in [Spring Cloud Kubernetes 3.3 appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
 
-Refresh delay 15 giây là tham số lab, không phải bảo đảm volume đã mới. Hai đường lan truyền dữ liệu và thông báo có thể hoàn thành khác thời điểm.
+The 15-second refresh delay is a lab parameter, not a guarantee the volume is already fresh. The data propagation and notification paths can finish at different times.
 
-Môi trường lab phải cho watcher kết nối API server và cổng 9090 các Pod. Không public management port; khi có NetworkPolicy/default-deny, khai báo đúng các đường cần thiết và kiểm tra cả xác thực HTTP.
+The lab environment must allow the watcher to reach the API server and port 9090 on Pods. Do not expose the management port publicly; when NetworkPolicy/default-deny is present, declare the needed paths and also verify HTTP authentication.
 
-## 7. Lập inventory và baseline trước lần cập nhật
+## 7. Building Inventory and Baseline Before Updating
 
-Các lệnh dưới dùng Bash và context `lab`; thay context bằng cluster thử nghiệm thực.
+Commands below use Bash and context `lab`; replace context with your real test cluster.
 
 ```bash
 kubectl --context lab apply -f sources.yaml
@@ -610,9 +610,9 @@ kubectl --context lab -n watch-scope-lab rollout status deployment/billing-api -
 kubectl --context lab -n watch-scope-lab rollout status deployment/scope-watcher --timeout=180s
 ```
 
-Chờ hoạt động khởi tạo/informer ổn định rồi ghi baseline. Những thông báo lúc khởi động có thể làm bộ đếm khác 0; so sánh độ tăng trong cửa sổ thử, không yêu cầu bộ đếm ban đầu phải bằng 0.
+Wait for startup/informer activity to settle, then record the baseline. Startup notifications may leave counters non-zero; measure deltas within the test window rather than demanding initial counters equal zero.
 
-Lấy inventory:
+Capture inventory:
 
 ```bash
 kubectl --context lab -n watch-scope-lab get pods -l app=catalog-api -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,IP:.status.podIP,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount'
@@ -620,13 +620,13 @@ kubectl --context lab -n watch-scope-lab get pods -l app=billing-api -o custom-c
 kubectl --context lab -n watch-scope-lab get endpoints catalog-api -o yaml
 ```
 
-Inventory Pod phải được đối chiếu với workload mong muốn và trạng thái rollout. Selector gõ sai có thể làm mất Pod khỏi chính bản kiểm tra; không dùng nó mà không kiểm tra số replica và owner tương ứng.
+Pod inventory must be reconciled against expected workloads and rollout status. A typo in a selector can drop a Pod from your own check; never rely on it without checking replica counts and owners.
 
-Trong lab ổn định, có đúng ba Pod catalog ready, không terminating. Gắn ba UID đó vào `E`. Ghi UID của Pod billing vào nhóm đối chứng.
+In a steady lab, there are exactly three Ready, non-terminating catalog Pods. Record those three UIDs into `E`. Record the billing Pod UID in the control group.
 
-Một Pod thay thế có UID mới, kể cả khi tên được tái sử dụng. [Kubernetes: vòng đời và danh tính Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+A replacement Pod receives a new UID even when its name is reused. [Kubernetes: Pod lifecycle and identity](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
 
-Đọc từng Pod bằng port-forward riêng. Ví dụ, chạy các lệnh sau ở các terminal riêng sau khi thay tên:
+Read each Pod via its own port-forward. For example, run the following in separate terminals after replacing names:
 
 ```bash
 kubectl --context lab -n watch-scope-lab port-forward pod/<catalog-a> 18081:8080
@@ -635,7 +635,7 @@ kubectl --context lab -n watch-scope-lab port-forward pod/<catalog-c> 18083:8080
 kubectl --context lab -n watch-scope-lab port-forward pod/<billing-pod> 18084:8080
 ```
 
-Lấy kết quả baseline:
+Collect baseline outputs:
 
 ```bash
 curl --fail --silent --show-error "http://localhost:18081/demo/check?batchSize=10"
@@ -644,15 +644,15 @@ curl --fail --silent --show-error "http://localhost:18083/demo/check?batchSize=1
 curl --fail --silent --show-error "http://localhost:18084/demo/check?batchSize=10"
 ```
 
-Kỳ vọng catalog báo `catalog-r1`, limit 25 và `accepted=true`. Billing báo `billing-r1` với trạng thái riêng. Lưu `podUid`, `processId`, `targetId` và `refreshEvents` ban đầu cho từng Pod.
+Catalog Pods are expected to report `catalog-r1`, limit 25, and `accepted=true`. Billing reports `billing-r1` with its own state. Save the initial `podUid`, `processId`, `targetId`, and `refreshEvents` for each Pod.
 
-Port-forward kiểm tra consumer trên Pod cụ thể, không kiểm chứng tuyến watcher tới management port. Tuyến đó phải có bằng chứng gửi/nhận tương ứng.
+Port-forward checks the consumer on a specific Pod; it does not test the watcher's route to the management port. That route must have corresponding send/receive evidence.
 
-## 8. Thử nghiệm cập nhật và tiêu chí hoàn tất
+## 8. Update Experiment and Completion Criteria
 
-### 8.1. Công bố đúng một ứng viên
+### 8.1. Publishing a Single Candidate
 
-Chỉ đổi dữ liệu của `catalog-runtime` trong `sources.yaml`:
+Change only `catalog-runtime` data in `sources.yaml`:
 
 ```yaml
 demo:
@@ -660,7 +660,7 @@ demo:
   max-batch-size: 5
 ```
 
-Giữ `billing-runtime` nguyên vẹn. Trong cửa sổ thử không rollout, scale hoặc cập nhật nguồn lần nữa.
+Leave `billing-runtime` untouched. Inside the test window, perform no rollouts, scaling, or further source edits.
 
 ```bash
 kubectl --context lab apply -f sources.yaml
@@ -668,69 +668,69 @@ kubectl --context lab -n watch-scope-lab get configmap catalog-runtime -o jsonpa
 kubectl --context lab -n watch-scope-lab logs deployment/scope-watcher --since=5m
 ```
 
-Ghi thời điểm công bố và deadline. `resourceVersion` là metadata để tương quan nguồn; không dùng nó thay revision nghiệp vụ hoặc suy thứ tự bằng phép tính số học.
+Record the publication timestamp and deadline. `resourceVersion` is metadata for correlating source changes; do not use it in place of a business revision or infer ordering with arithmetic comparisons.
 
-Không gọi refresh thủ công trong phép chứng minh tự động. Nếu có thao tác sửa chữa thủ công sau đó, ghi riêng nguyên nhân và kết quả.
+Do not trigger a manual refresh during the automated proof step. If manual remediation is needed afterward, record its cause and outcome separately.
 
-### 8.2. Thu bằng chứng trên từng replica
+### 8.2. Collecting Evidence on Every Replica
 
-Trong deadline đã chọn, gọi lại từng cổng riêng. Với batch size 10, cấu hình mới phải cho `accepted=false`.
+Within the chosen deadline, re-query each dedicated port. With batch size 10, the new configuration must yield `accepted=false`.
 
-| Instance | Revision mục tiêu | Limit mục tiêu | Hành vi với size 10 |
+| Instance | Target Revision | Target Limit | Behavior With Size 10 |
 | --- | --- | --- | --- |
-| Catalog A | `catalog-r2` | 5 | Từ chối |
-| Catalog B | `catalog-r2` | 5 | Từ chối |
-| Catalog C | `catalog-r2` | 5 | Từ chối |
-| Billing đối chứng | `billing-r1` | 25 | Giữ nguyên |
+| Catalog A | `catalog-r2` | 5 | Rejected |
+| Catalog B | `catalog-r2` | 5 | Rejected |
+| Catalog C | `catalog-r2` | 5 | Rejected |
+| Control Billing | `billing-r1` | 25 | Unchanged |
 
-Đối chiếu UID/process ID để biết đây là cập nhật trên tiến trình cũ hay một Pod/container mới. Đối chiếu target ID để quan sát target được tạo lại.
+Compare UID/process ID to tell whether this was an update in the existing process or a new Pod/container. Compare target ID to observe target recreation.
 
-Bảng bằng chứng sau là mẫu, không phải kết quả đã chạy:
+The evidence table below is a template, not live execution results:
 
-| Pod UID | Process ID giữ nguyên | Có lần gửi/nhận | Refresh event tăng | Revision áp dụng | Hành vi đạt |
+| Pod UID | Process ID Unchanged | Send/Receive Observed | Refresh Events Incremented | Applied Revision | Behavior Met |
 | --- | --- | --- | --- | --- | --- |
-| uid-a | Có | Có | Có | catalog-r2 | Có |
-| uid-b | Có | Có | Có | catalog-r2 | Có |
-| uid-c | Có | Có | Có | catalog-r2 | Có |
-| uid-billing | Có | Không quan sát trong cửa sổ | Không | billing-r1 | Giữ nguyên |
+| uid-a | Yes | Yes | Yes | catalog-r2 | Yes |
+| uid-b | Yes | Yes | Yes | catalog-r2 | Yes |
+| uid-c | Yes | Yes | Yes | catalog-r2 | Yes |
+| uid-billing | Yes | None observed in window | No | billing-r1 | Unchanged |
 
-Các giá trị quan sát không được thu nguyên tử giữa nhiều Pod. Ghi thời điểm và lặp lại phép đọc cần thiết để xác nhận trạng thái cuối trong deadline; không yêu cầu tất cả chuyển cùng một millisecond.
+Observations across multiple Pods are not captured atomically. Record timestamps and repeat reads as needed to confirm final state within the deadline; do not demand all replicas flip in the exact same millisecond.
 
-### 8.3. Chứng minh đúng phạm vi cần hơn revision không đổi
+### 8.3. Proving Scoped Precision Takes More Than an Unchanged Revision
 
-Giả sử annotation bị sửa nhầm thành:
+Suppose the annotation was mistakenly edited to:
 
 ```yaml
 spring.cloud.kubernetes.configmap.apps: "catalog-api,billing-api"
 ```
 
-Billing có thể nhận refresh, tăng bộ đếm và thay target nhưng vẫn trả `billing-r1`, vì nó đọc file billing không thay đổi. Nếu chỉ nhìn revision, bạn sẽ bỏ sót việc thông báo đã lan ra ngoài dự kiến.
+Billing may receive a refresh, increment its counter, and recreate its target yet still return `billing-r1` because it reads the unchanged billing file. If you look only at revision, you will miss that notifications leaked out of scope.
 
-Vì vậy, với đối chứng cần kiểm tra:
+Therefore, on the control application, inspect:
 
-- Watcher có thử gửi tới IP/cổng của nó không?
-- Access log của ứng dụng có ghi request refresh không?
-- Bộ đếm refresh trong cùng process có tăng không?
-- Target ID có thay ngoài dự kiến không?
+- Did the watcher attempt a call to its IP/port?
+- Did the application's access log record a refresh request?
+- Did the in-process refresh counter increment?
+- Did the target ID change unexpectedly?
 
-Không có event trong ứng dụng chưa đủ phủ nhận một lần gửi thất bại trước khi refresh chạy. Ngược lại, một revision không đổi chưa đủ phủ nhận việc refresh đã diễn ra.
+No in-app event alone does not rule out a failed dispatch attempt before refresh ran. Conversely, an unchanged revision does not rule out that a refresh occurred.
 
-Kết luận phải nêu phạm vi và cửa sổ bằng chứng, không tuyên bố “không thể gửi nhầm” chỉ từ một phép thử hữu hạn.
+Conclusions must state the evidence scope and time window—never claim "it is impossible to mis-route" from one finite test.
 
-## 9. Lỗi một phần: không đếm danh sách discovery như danh sách đã thành công
+## 9. Partial Failures: Do Not Count the Discovery List as the Succeeded List
 
-Một instance có thể lỗi DNS/TLS, connection refused, authorization, timeout hoặc lỗi tạo target sau refresh. Các instance khác có thể đã đổi hoặc chưa hoàn thành.
+One instance may hit DNS/TLS failure, connection refused, authorization failure, timeout, or post-refresh target creation error. Other instances may have updated or failed to complete.
 
-Trong mã HTTP v3.3.3, các lời gọi được ghép trong một luồng reactive. Có thể suy từ cách ghép luồng và truyền lỗi rằng một lỗi không bảo đảm các lời gọi còn lại đều tiếp tục hoàn tất độc lập. Không mặc định có cơ chế retry bền vững cho từng replica chỉ vì đã có vòng gửi tới danh sách. [HttpRefreshTrigger v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java).
+In the v3.3.3 HTTP code, calls are composed in a reactive stream. From that stream composition and error propagation, one error does not guarantee remaining calls continue independently to completion. Never assume durable per-replica retries exist merely because a loop iterates over the list. [HttpRefreshTrigger v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java).
 
-Một bài thử lỗi trong cluster lab có CNI hỗ trợ NetworkPolicy:
+A fault test in a lab cluster with a NetworkPolicy-capable CNI:
 
-1. Chọn Catalog C nhưng giữ Pod ready.
-2. Gắn label `test.refresh-blocked=true` cho riêng Pod đó.
-3. Tạo policy dưới đây.
-4. Công bố một revision hợp lệ mới và đối soát cả ba replica.
+1. Pick Catalog C while keeping the Pod Ready.
+2. Add the label `test.refresh-blocked=true` to that Pod only.
+3. Create the policy below.
+4. Publish a new valid revision and reconcile all three replicas.
 
-Tệp `block-one-pod.yaml`:
+File `block-one-pod.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -751,130 +751,130 @@ spec:
           port: 8080
 ```
 
-Policy chỉ cho ingress 8080 theo rule này, không cho watcher vào 9090 của Pod được chọn. Kiểm tra policy khác không đang cho phép lại đường đó; NetworkPolicy có các rule cho phép cộng dồn và cần plugin mạng thực thi. [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+This policy permits ingress only on 8080 under this rule, blocking the watcher from reaching 9090 on the labeled Pod. Verify no other policy re-allows that path; NetworkPolicy allow rules are additive and require enforcement by the network plugin. [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Kết quả cần báo là lỗi gửi hoặc trạng thái không hội tụ, rồi chỉ rõ replica nào thực sự đạt. Không yêu cầu kết quả chính xác phải là “hai thành công, một thất bại”, vì thời điểm và cách lỗi của luồng gửi có thể ảnh hưởng các lần gọi khác.
+Report the outcome as a dispatch error or non-converged state, specifying which replicas actually converged. Do not assert the exact result must be "two succeeded, one failed," because timing and reactive stream error behavior can affect other calls.
 
-Sau khi gỡ chặn, xác minh tuyến mạng đã hồi phục. Nếu phải refresh hoặc rollout để sửa trạng thái, ghi đó là thao tác đối soát/phục hồi, không coi là bằng chứng watcher tự retry thành công.
+After removing the block, verify network connectivity recovered. If a refresh or rollout is needed to heal state, record it as a reconciliation/recovery action rather than proof the watcher retried successfully on its own.
 
-Một báo cáo lỗi nên có:
+An incident report should look like:
 
 ```text
 expectedPods: 3
 confirmedApplied: 2
 desiredRevision: catalog-r3
 pendingPodUids: [uid-c]
-outOfScopeAttempts: 0 trong tập log đã thu
+outOfScopeAttempts: 0 in collected logs
 result: PARTIAL
-nextAction: xác minh nguồn và tuyến management của uid-c
+nextAction: verify source and management route for uid-c
 ```
 
-Không đổi số replica mong muốn xuống 2 chỉ để có độ phủ 100%.
+Never lower the desired replica count to 2 simply to report 100% coverage.
 
-## 10. Pod đổi trong lúc cập nhật: đối soát theo thế hệ
+## 10. Pods Changing Mid-Update: Reconciling by Generation
 
-Trong môi trường thật, Pod có thể bị thay, restart hoặc scale trong khi thông báo đang gửi.
+In real environments, Pods may be replaced, restarted, or scaled while notifications are in flight.
 
-| Biến động | Cách diễn giải |
+| Churn Event | Interpretation |
 | --- | --- |
-| Pod cũ biến mất | Ghi kết thúc vòng đời UID cũ, xác định Pod thay thế |
-| Pod mới có revision mới từ startup | Đạt về cấu hình hiện tại, chưa chứng minh nhận thông báo của đợt cũ |
-| Container restart trong cùng Pod UID | Process ID/bộ đếm có thể đổi hoặc reset |
-| Pod chưa ready bị discovery bỏ qua | Cần chính sách để nó đạt cấu hình đúng khi trở lại phục vụ |
-| Số replica tăng | Mở rộng tập cần đối soát theo thay đổi workload được ghi nhận |
-| Rollout có Pod cũ và mới cùng tồn tại | Đánh giá tương thích giữa các revision trong khoảng giao nhau |
+| Old Pod disappears | Record end of old UID's lifecycle, identify replacement Pod |
+| New Pod starts with new revision | Meets current configuration, does not prove prior-wave notification delivery |
+| Container restarts under same Pod UID | Process ID/counters may change or reset |
+| Unready Pod skipped by discovery | Needs a policy ensuring right config when returning to service |
+| Replica count increases | Expand reconciliation set per recorded workload change |
+| Rollout has old and new Pods co-existing | Evaluate compatibility across revisions during overlap |
 
-Đừng dùng một danh sách Pod tại thời điểm cuối để xóa mọi bằng chứng lỗi trước đó. Cần ghi rõ UID nào bị thay, vì sao và instance nào chịu trách nhiệm phục vụ tiếp.
+Never use a final Pod list at the end to erase earlier error evidence. Record which UID was replaced, why, and which instance took over serving.
 
-Một cách đối soát vận hành:
+An operational reconciliation flow:
 
 ```text
-Inventory theo kế hoạch tại t0
-  -> ghép kết quả theo Pod UID/process
-  -> ghi nhận thay đổi workload có nguyên nhân
-  -> bổ sung Pod mới cần kiểm tra
-  -> xác nhận mọi replica đang phục vụ đạt điều kiện
-  -> giữ lịch sử các lỗi và thao tác khắc phục
+Planned inventory at t0
+  -> match results by Pod UID/process
+  -> record attributed workload changes
+  -> add new Pods to check
+  -> confirm all serving replicas meet criteria
+  -> preserve history of failures and remediations
 ```
 
-Watcher không phải giao dịch phân tán chuyển toàn bộ cluster sang revision mới đồng thời. Nếu nghiệp vụ không chấp nhận giai đoạn trộn revision, cần thiết kế phối hợp hoặc triển khai phù hợp hơn một lần refresh thông thường.
+The watcher is not a distributed transaction that flips the whole cluster to a new revision atomically. If the business cannot tolerate mixed revisions during transition, use coordination or a deployment strategy better suited than a plain refresh.
 
-## 11. Thông báo lặp và nguồn đổi nhanh
+## 11. Duplicate Notifications and Rapid Source Changes
 
-Một thông báo refresh trong đường HTTP của mẫu không mang toàn bộ snapshot ứng dụng trong body. Nó khiến ứng dụng đọc lại nguồn mà ứng dụng đang sử dụng.
+An HTTP refresh notification in this sample carries no full application snapshot in its body. It prompts the application to reload the source it is already reading.
 
-Vì vậy, nếu nguồn lần lượt thành `catalog-r2` rồi `catalog-r3` rất nhanh, lần xử lý thông báo liên quan thay đổi trước đó vẫn có thể đọc trạng thái mới nhất. Không yêu cầu mọi replica phải chứng minh đã lần lượt chạy đủ từng revision trung gian nếu cơ chế không cung cấp hợp đồng đó.
+Thus, if a source rapidly moves from `catalog-r2` to `catalog-r3`, handling the notification from the earlier change may still read the latest state. Do not require every replica to prove it sequentially ran every intermediate revision when the mechanism offers no such contract.
 
-Cần xác định mục tiêu:
+Clarify your objective:
 
-| Mục tiêu | Thiết kế cần có |
+| Objective | Required Design |
 | --- | --- |
-| Hội tụ về bộ cấu hình mới nhất | Revision, deadline và đối soát trạng thái hiện tại |
-| Ghi nhận từng bước thay đổi | Nhật ký sự kiện/bản cấu hình và hợp đồng xử lý tương ứng |
-| Chuyển tại một ranh giới phối hợp | Cơ chế điều phối hoặc rollout phù hợp |
-| Giữ bản hợp lệ trước đó khi ứng viên lỗi | Validation và công bố trạng thái theo hợp đồng riêng |
+| Converge to latest config set | Revisions, deadlines, and current-state reconciliation |
+| Record every step of change | Event/config audit log and matching processing contract |
+| Switch at a coordinated boundary | Appropriate orchestrator or rollout mechanism |
+| Retain last valid version if candidate fails | Validation and status publishing under an explicit contract |
 
-Với volume, thông báo và dữ liệu là hai đường có độ trễ riêng. ConfigMap volume cập nhật theo cơ chế lan truyền; mount bằng `subPath` không nhận thay đổi tự động. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+With volumes, notifications and data are two paths with separate latencies. ConfigMap volumes update via propagation; `subPath` mounts do not receive automatic updates. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Thông báo lặp có thể làm target được tạo lại dù giá trị nghiệp vụ không đổi. Consumer cần tránh side effect không kiểm soát trong constructor/hook khởi tạo. Số lần nhận event không cần bằng đúng 1 mới được coi là cập nhật cấu hình thành công.
+Duplicate notifications can recreate targets even when business values did not change. Consumers must avoid uncontrolled side effects inside constructors/init hooks. Event receipt count does not need to equal 1 for a configuration update to count as successful.
 
-Revision là định danh bản được chấp nhận, không nhất thiết là số có thể tăng để so sánh. Nếu hệ thống cần chống quay về bản cũ hoặc kiểm soát thứ tự, phải có quy tắc versioning riêng.
+A revision is an identifier for an accepted snapshot, not necessarily a monotonically comparable number. If the system must prevent downgrades or enforce ordering, build explicit versioning rules.
 
-## 12. Khi dùng Spring Cloud Bus, thay đổi cơ chế gửi nhưng vẫn phải chứng minh từng instance
+## 12. With Spring Cloud Bus, Delivery Changes Yet Per-Instance Proof Remains
 
-Trong cơ chế Bus, watcher phát `RefreshRemoteApplicationEvent` cho destination thay vì gọi HTTP trực tiếp tới từng Pod. Nhánh v3.3.3 tạo destination từ tên ứng dụng qua `PathDestinationFactory`. [Mã nguồn BusRefreshTrigger](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/BusRefreshTrigger.java).
+In the Bus mechanism, the watcher emits `RefreshRemoteApplicationEvent` to a destination rather than calling HTTP directly on every Pod. The v3.3.3 branch constructs the destination from the application name via `PathDestinationFactory`. [BusRefreshTrigger source code](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/BusRefreshTrigger.java).
 
-Với Bus 4.3.x, destination kiểu `catalog-api:**` nhắm các service ID cùng prefix. Mỗi instance cần ID riêng; các replica trùng ID có thể làm xử lý sự kiện không đúng mong đợi. [Spring Cloud Bus: addressing instances](https://docs.spring.io/spring-cloud-bus/reference/4.3/spring-cloud-bus/addressing.html).
+With Bus 4.3.x, destinations like `catalog-api:**` match service IDs sharing that prefix. Every instance needs a distinct ID; duplicate IDs across replicas can cause unexpected event handling. [Spring Cloud Bus: addressing instances](https://docs.spring.io/spring-cloud-bus/reference/4.3/spring-cloud-bus/addressing.html).
 
-Factory destination trong dòng này có thể mở tên ứng dụng thành mẫu cho các instance. Đây là semantics của Bus, không phải phép lọc namespace Kubernetes. [Mã nguồn PathDestinationFactory](https://github.com/spring-cloud/spring-cloud-bus/blob/v4.3.2/spring-cloud-bus/src/main/java/org/springframework/cloud/bus/event/PathDestinationFactory.java).
+The destination factory in this line can expand an application name into a pattern matching instances. This is Bus semantics, not Kubernetes namespace filtering. [PathDestinationFactory source code](https://github.com/spring-cloud/spring-cloud-bus/blob/v4.3.2/spring-cloud-bus/src/main/java/org/springframework/cloud/bus/event/PathDestinationFactory.java).
 
-Khi kiểm chứng Bus, bổ sung:
+When verifying Bus, additionally check:
 
-- Broker, binder/profile và kết nối của mọi instance.
-- Destination thực tế và service ID của từng replica.
-- Quy ước tách môi trường khi nhiều môi trường dùng chung hạ tầng messaging.
-- Tín hiệu xử lý refresh trong ứng dụng, revision áp dụng và hành vi.
+- Broker, binder/profile, and connectivity of every instance.
+- Actual destination and service ID of each replica.
+- Environment isolation conventions when multiple environments share messaging infrastructure.
+- Refresh handling signals inside the app, applied revisions, and behavior.
 
-Không suy rằng một broker publish thành công hoặc một acknowledgment là bằng chứng consumer nghiệp vụ đã nhận cấu hình hợp lệ. Vẫn cần bảng kết quả theo instance tương tự lab HTTP.
+Do not infer from a successful broker publish or ack that business consumers received valid configuration. You still need a per-instance results table just like in the HTTP lab.
 
-Các profile watcher như `bus-amqp` hoặc `bus-kafka` cần hạ tầng và cấu hình Bus tương ứng. Chỉ đổi profile không tự tạo broker hoặc đưa ứng dụng vào Bus. [Configuration Watcher: HTTP và messaging](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+Watcher profiles like `bus-amqp` or `bus-kafka` require matching Bus infrastructure and settings. Switching the profile alone does not provision a broker or join apps to the Bus. [Configuration Watcher: HTTP and messaging](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-## 13. Báo cáo phạm vi cập nhật có thể kiểm chứng
+## 13. Verifiable Update Scope Report
 
-Một báo cáo vận hành nên gắn với một cửa sổ thay đổi cụ thể:
+An operational report should be tied to a concrete change window:
 
 ```text
-changeId: <mã thao tác của quy trình triển khai>
+changeId: <deployment pipeline operation id>
 source:
   namespace: watch-scope-lab
   name: catalog-runtime
-  uid: <uid của ConfigMap>
-  resourceVersion: <giá trị đã quan sát>
+  uid: <ConfigMap uid>
+  resourceVersion: <observed value>
 desiredRevision: catalog-r2
 targetApplications: [catalog-api]
 expectedPodUids: [uid-a, uid-b, uid-c]
 controlPodUids: [uid-billing]
-windowStart: <thời điểm bắt đầu>
-deadline: <hạn xác nhận>
+windowStart: <start time>
+deadline: <verification deadline>
 
 confirmedAppliedPodUids: [uid-a, uid-b, uid-c]
 observedOutOfScopeAttempts: []
 workloadChanges: []
 result: PASS
-evidence: <log và kết quả consumer đã được làm sạch>
+evidence: <sanitized logs and consumer outputs>
 ```
 
-Đây là mẫu báo cáo, không phải kết quả thực thi. `changeId` là dữ liệu của quy trình bên ngoài; không giả định image watcher tự gửi nó hoặc revision nghiệp vụ trong một HTTP header.
+This is a report template, not execution output. `changeId` belongs to external pipeline tooling; do not assume the watcher image automatically sends it or a business revision in an HTTP header.
 
-Nên chặn kết luận thành công khi:
+Block a passing conclusion whenever:
 
-- Có Pod thuộc tập yêu cầu chưa được xác nhận.
-- Có đích ngoài dự kiến trong bằng chứng gửi/nhận.
-- Inventory, UID hoặc process đã đổi mà chưa được đối soát.
-- Nguồn tiếp tục thay đổi khiến revision đang kiểm chứng không còn rõ.
-- Chỉ có HTTP 2xx hoặc readiness mà chưa có bằng chứng consumer.
-- Một thao tác thủ công đã tác động nhưng chưa được ghi riêng.
+- Any Pod in the required set remains unconfirmed.
+- An out-of-scope target appears in send/receive evidence.
+- Inventory, UIDs, or processes changed without reconciliation.
+- The source kept changing, making the revision under test ambiguous.
+- Only HTTP 2xx or readiness exists without consumer evidence.
+- A manual action interfered without being recorded separately.
 
-Ở quy mô lớn, có thể tự động thu inventory và truy vấn theo từng instance với thời hạn, số lần đồng thời và quyền truy cập phù hợp. Tránh dùng mỗi Pod UID/UUID làm nhãn metric không giới hạn; log hoặc báo cáo theo lần triển khai thường phù hợp hơn cho dữ liệu chi tiết đó.
+At scale, inventory collection and per-instance querying can be automated with bounded timeouts, concurrency, and appropriate access rights. Avoid using unbounded Pod UIDs/UUIDs as metric labels; per-deployment logs or reports usually suit that granular data better.
 
-Một lần cập nhật nhiều bản sao chỉ có thể được đánh giá rõ ràng khi biết ai phải thay đổi, ai thực sự thay đổi, ai không được tác động và bằng chứng của từng kết luận.
+A multi-replica update can only be evaluated clearly when you know who must change, who actually changed, who must remain untouched, and the evidence behind every conclusion.

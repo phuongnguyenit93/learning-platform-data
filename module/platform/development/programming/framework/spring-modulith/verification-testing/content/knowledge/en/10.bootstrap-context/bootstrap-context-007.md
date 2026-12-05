@@ -1,24 +1,24 @@
-# Component scan và phạm vi package
+# Component Scanning and Package Scope
 
-## 1. Câu hỏi trọng tâm của bài học
+## 1. Core Question of This Lesson
 
-Trong một ứng dụng Spring Modulith, vì sao một bean ở `orders.internal` được tạo khi kiểm thử `orders`, còn một `@Service` ở `inventory` lại không có mặt? Tại sao một bean hạ tầng ở package của Spring vẫn xuất hiện? Và làm thế nào để biết việc quét component có vô tình vượt ranh giới module hay không?
+In a Spring Modulith application, why is a bean in `orders.internal` created when testing `orders`, while a `@Service` in `inventory` is absent? Why do infrastructure beans from Spring packages still appear? And how do you tell whether component scanning is accidentally crossing module boundaries?
 
-Để trả lời, cần phân biệt **ba phạm vi**:
+To answer this, distinguish **three scopes**:
 
-1. **Phạm vi package của Spring Boot:** cơ chế component scan thông thường bắt đầu từ package gốc do cấu hình ứng dụng xác định.
-2. **Phạm vi application module của Spring Modulith:** mô hình kiến trúc nhận diện các module, ranh giới API/internal và quan hệ phụ thuộc.
-3. **Phạm vi thực tế của test `ApplicationContext`:** các bean được đăng ký bởi module test, cấu hình Boot, cơ chế import, repository infrastructure và những bean chỉ dành cho test.
+1. **Spring Boot package scope:** the ordinary component scan mechanism starting from the root package identified by the application configuration.
+2. **Spring Modulith application module scope:** the architectural model identifying modules, API/internal boundaries, and dependency relationships.
+3. **Actual test `ApplicationContext` scope:** beans registered by the module test, Boot configuration, import mechanisms, repository infrastructure, and test-only beans.
 
-Ba phạm vi liên quan với nhau nhưng **không phải một khái niệm**. Spring Modulith Test thu hẹp việc bootstrap thành phần nghiệp vụ theo module; điều đó không có nghĩa context chỉ tồn tại các class trong một thư mục, cũng không có nghĩa mọi class trong thư mục đều trở thành bean.
+These three scopes are related, yet **they are not the same concept**. Spring Modulith Test narrows business-component bootstrapping along module boundaries; that does not mean the context holds only classes from one directory, nor does it mean every class in that directory becomes a bean.
 
-Bài học nằm trong chương **Bootstrap context** của `SPRING_MODULITH_VERIFICATION_TESTING`: mục tiêu là nắm rõ phạm vi package để viết `@ApplicationModuleTest` có khả năng phát hiện lỗi wiring, đồng thời sử dụng `ApplicationModules.verify()` và quality gate CI để ngăn vi phạm phụ thuộc kiến trúc lẫn hồi quy về sự kiện, dữ liệu, tích hợp.
+This lesson sits in the **Bootstrap context** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`: the goal is understanding package scope to write `@ApplicationModuleTest` tests capable of catching wiring errors, while using `ApplicationModules.verify()` and CI quality gates to prevent architectural dependency violations as well as event, data, and integration regressions.
 
-## 2. Component scan của Spring hoạt động như thế nào?
+## 2. How Does Spring Component Scanning Work?
 
-### 2.1. Cơ chế thông thường trong Spring Boot
+### 2.1. Standard Behavior in Spring Boot
 
-`@SpringBootApplication` bao gồm khả năng component scanning thông qua `@ComponentScan`. Theo cách tổ chức phổ biến, một lớp khởi động đặt tại package gốc:
+`@SpringBootApplication` includes component scanning through `@ComponentScan`. Under the standard layout, a bootstrap class is placed in the root package:
 
 ```java
 package com.example.shop;
@@ -35,88 +35,88 @@ public class ShopApplication {
 }
 ```
 
-Ở **ứng dụng chạy bình thường**, component scan mặc định từ package `com.example.shop` có thể phát hiện các component nằm trong những package con như `com.example.shop.orders`, `com.example.shop.orders.internal` và `com.example.shop.inventory`. Mặc định, component scan tìm các lớp có `@Component` hoặc annotation được meta-annotate từ `@Component`, ví dụ:
+In **normal application execution**, default component scanning from `com.example.shop` can detect components in sub-packages such as `com.example.shop.orders`, `com.example.shop.orders.internal`, and `com.example.shop.inventory`. By default, component scanning looks for classes carrying `@Component` or annotations meta-annotated with `@Component`, such as:
 
-- `@Service` cho service nghiệp vụ.
-- `@Repository` cho thành phần truy cập dữ liệu do Spring quản lý.
-- `@Controller`/`@RestController` cho lớp xử lý web.
-- `@Configuration` để đăng ký cấu hình và các bean do `@Bean` tạo ra.
-- Một annotation riêng của dự án được meta-annotate bằng `@Component`.
+- `@Service` for business services.
+- `@Repository` for Spring-managed data-access components.
+- `@Controller`/`@RestController` for web handlers.
+- `@Configuration` to register configuration classes and `@Bean` methods.
+- Custom project annotations meta-annotated with `@Component`.
 
-Tuy nhiên, **phát hiện được class** chưa đồng nghĩa **bean đã được tạo thành công**. Spring còn xét profile, điều kiện cấu hình, dependency injection, xung đột bean và các bước khởi tạo. Một record domain event hay một entity JPA thuần không tự thành Spring bean vì nằm dưới package được quét.
+However, **discovering a class** does not automatically mean **a bean is instantiated successfully**. Spring also evaluates profiles, configuration conditions, dependency injection, bean conflicts, and initialization steps. A domain event record or a plain JPA entity does not automatically become a Spring bean simply by sitting under a scanned package.
 
-### 2.2. Package gốc quan trọng hơn thư mục trên ổ đĩa
+### 2.2. Root Package Placement Matters More Than Disk Folders
 
-Xét hai lựa chọn vị trí lớp `ShopApplication`:
+Consider two placement options for `ShopApplication`:
 
 ```text
-Đúng với cấu trúc module thông dụng:
+Matches standard module structure:
 com.example.shop.ShopApplication
 com.example.shop.orders.OrderService
 com.example.shop.inventory.InventoryService
 
-Dễ gây lỗi quét mặc định:
+Prone to default scanning issues:
 com.example.shop.orders.ShopApplication
 com.example.shop.orders.OrderService
 com.example.shop.inventory.InventoryService
 ```
 
-Ở ví dụ thứ hai, component scan mặc định bắt đầu từ `com.example.shop.orders`; bean của package anh em `com.example.shop.inventory` **không mặc nhiên được phát hiện** trong ứng dụng thường. Đặt lớp cấu hình Spring Boot ở package gốc hợp lý giúp việc quét ứng dụng, tìm entities/repositories và nhận diện application modules dễ dự đoán hơn.
+In the second option, default component scanning starts at `com.example.shop.orders`; beans in the sibling package `com.example.shop.inventory` are **not automatically discovered** in a normal application run. Placing the Spring Boot configuration class at a well-chosen root package makes application scanning, entity/repository discovery, and application module recognition predictable.
 
-Ngược lại, đặt class khởi động ở package quá cao, ví dụ `com.example`, có thể làm phạm vi component scan rộng hơn dự định. Trong dự án nhiều ứng dụng hoặc nhiều thư viện, điều này dễ đưa các bean không liên quan vào context.
+Conversely, placing the bootstrap class in too high a package—such as `com.example`—can widen component scanning beyond what you intended. In multi-app or multi-library repositories, this easily drags unrelated beans into the context.
 
-## 3. Phân biệt package của Spring và application module của Spring Modulith
+## 3. Distinguishing Spring Packages from Spring Modulith Application Modules
 
-Với cấu hình mặc định thông dụng, Spring Modulith nhận diện các package con trực tiếp của package ứng dụng gốc thành những application module:
+Under standard default conventions, Spring Modulith recognizes direct sub-packages of the root application package as application modules:
 
 ```text
 com.example.shop
 ├── ShopApplication
-├── orders/                      ← module orders
+├── orders/                      ← orders module
 │   ├── OrderService
 │   ├── OrderSubmitted
 │   └── internal/
 │       └── OrderPolicy
-├── inventory/                   ← module inventory
+├── inventory/                   ← inventory module
 │   ├── StockPort
 │   └── internal/
 │       └── JdbcStockAdapter
-└── notifications/               ← module notifications
+└── notifications/               ← notifications module
     └── OrderSubmittedListener
 ```
 
-Ở đây `orders.internal` là **subpackage thuộc module `orders`** trong cấu trúc giả định. Nó không tự trở thành một application module riêng chỉ vì có tên `internal`. Spring Modulith có các cơ chế tùy biến cách nhận diện module và khai báo interface; nếu dự án dùng chúng, phải dựa trên mô hình module thực tế thay vì chỉ nhìn cây thư mục.
+Here, `orders.internal` is a **sub-package belonging to the `orders` module** in this sample layout. It does not become a separate application module simply because it is named `internal`. Spring Modulith provides mechanisms to customize module detection and named interfaces; if a project uses them, rely on the actual module model rather than guessing from the directory tree alone.
 
-Điều rất quan trọng:
+Crucially:
 
-- **Ranh giới API/internal** là quy tắc truy cập giữa các module, không phải chỉ thị cho `@ComponentScan` bỏ qua toàn bộ bean trong package `internal`.
-- Một class `@Component` bên trong `orders.internal` vẫn có thể là bean hợp lệ của module `orders`.
-- Bean `inventory.internal.JdbcStockAdapter` thuộc module `inventory` và không được coi là bean của `orders` chỉ vì `orders` dùng một interface do `inventory` công bố.
+- **The API/internal boundary** is an inter-module access rule, not a directive telling `@ComponentScan` to skip all beans inside `internal` packages.
+- A `@Component` class inside `orders.internal` can still be a valid bean owned by the `orders` module.
+- The `inventory.internal.JdbcStockAdapter` bean belongs to the `inventory` module and is not treated as an `orders` bean just because `orders` uses an interface published by `inventory`.
 
 ```mermaid
 flowchart TB
-    subgraph ORD["Module orders"]
+    subgraph ORD["orders module"]
         OS["OrderService · @Service"]
         OP["orders.internal.OrderPolicy · @Component"]
         OS --> OP
     end
-    subgraph INV["Module inventory"]
+    subgraph INV["inventory module"]
         SP["StockPort · API"]
         JA["inventory.internal.JdbcStockAdapter · @Repository"]
         JA -.-> SP
     end
-    subgraph NOTI["Module notifications"]
+    subgraph NOTI["notifications module"]
         NL["OrderSubmittedListener"]
     end
-    OS -->|gọi API| SP
-    OS -.->|phát sự kiện| NL
+    OS -->|calls API| SP
+    OS -.->|publishes event| NL
 ```
 
-Mũi tên `OrderService → StockPort` thể hiện **phụ thuộc code qua API module**, không có nghĩa module test `orders` tự động nạp `JdbcStockAdapter` thật. Mũi tên sự kiện minh họa trao đổi nghiệp vụ; nó không bảo đảm bean listener của `notifications` tồn tại trong một test context giới hạn ở `orders`.
+The `OrderService → StockPort` arrow represents a **code dependency through a module API**, not that an `orders` module test automatically loads the real `JdbcStockAdapter`. The event arrow illustrates business communication; it does not guarantee `notifications`'s listener bean exists in a test context scoped to `orders`.
 
-## 4. `@ApplicationModuleTest` thay đổi phạm vi bootstrap như thế nào?
+## 4. How Does `@ApplicationModuleTest` Change Bootstrap Scope?
 
-Lớp test đặt trong package của module mục tiêu:
+A test class is placed in the target module's package:
 
 ```java
 package com.example.shop.orders;
@@ -125,19 +125,19 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 
 @ApplicationModuleTest
 class OrdersModuleTest {
-    // Các phương thức @Test được khai báo ở đây.
+    // @Test methods are declared here.
 }
 ```
 
-Spring Modulith Test xác định module từ vị trí lớp test rồi cấu hình việc bootstrap theo `BootstrapMode`. Ba lựa chọn chính:
+Spring Modulith Test determines the module from the test class's package and configures bootstrapping according to `BootstrapMode`. The three main options:
 
-| Chế độ | Phạm vi module ứng dụng khi test `orders` | Hệ quả cho việc quét bean |
+| Mode | Application module scope when testing `orders` | Impact on bean scanning |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | `orders` | Bean nghiệp vụ của `orders`, kể cả những subpackage nội bộ phù hợp; không tự bootstrap `inventory` |
-| `DIRECT_DEPENDENCIES` | `orders` và các module mà `orders` phụ thuộc trực tiếp | Có thể bao gồm `inventory` nếu đó là dependency trực tiếp được nhận diện |
-| `ALL_DEPENDENCIES` | `orders` và các module phụ thuộc trực tiếp, gián tiếp | Mở rộng tới các module phụ thuộc bắc cầu; không tự bao gồm mọi module độc lập |
+| `STANDALONE` (default) | `orders` | Business beans of `orders`, including eligible internal sub-packages; does not auto-bootstrap `inventory` |
+| `DIRECT_DEPENDENCIES` | `orders` and modules `orders` directly depends on | May include `inventory` if recognized as a direct dependency |
+| `ALL_DEPENDENCIES` | `orders` and direct/transitive dependencies | Expands to transitive dependencies; does not automatically include unrelated modules |
 
-Ví dụ chọn rõ chế độ:
+Example explicitly selecting a mode:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -148,15 +148,15 @@ class OrdersWithInventoryTest {
 }
 ```
 
-`DIRECT_DEPENDENCIES` dựa vào **đồ thị phụ thuộc giữa các application module**, không phải cơ chế Spring lần theo mọi constructor để tự bổ sung vô hạn các module còn thiếu. Phụ thuộc bị khai báo sai hoặc chưa được nhận diện có thể dẫn đến context không khởi động.
+`DIRECT_DEPENDENCIES` relies on **the dependency graph between application modules**, not a Spring mechanism walking every constructor to infinitely pull in missing modules. Misdeclared or unrecognized dependencies can keep the context from starting.
 
-Một module test vẫn sử dụng Spring Boot `ApplicationContext`. Vì thế hạ tầng, auto-configuration, mock, fake hoặc bean do test tự thêm có thể nằm ngoài package ứng dụng đang chọn. Dùng tổng số bean để suy ra “đã bootstrap bao nhiêu module” là không chính xác.
+A module test still uses a Spring Boot `ApplicationContext`. Hence infrastructure, auto-configurations, mocks, fakes, or test-added beans may originate outside the selected application packages. Using total bean count to infer “how many modules were bootstrapped” is inaccurate.
 
-## 5. Ví dụ đầy đủ: bean ở subpackage được nạp, bean module khác được thay thế
+## 5. Complete Example: Sub-Package Beans Loaded, Other-Module Beans Replaced
 
-Giả sử `orders` cần policy nội bộ và API tồn kho của `inventory`. Ta viết code production tối giản để kiểm chứng phạm vi quét.
+Suppose `orders` needs an internal policy and `inventory`'s stock API. Let's write minimal production code to verify scanning scope.
 
-### 5.1. API do module `inventory` công bố
+### 5.1. API Published by the `inventory` Module
 
 ```java
 // src/main/java/com/example/shop/inventory/StockPort.java
@@ -167,9 +167,9 @@ public interface StockPort {
 }
 ```
 
-Đây chỉ là interface. Nó **không phải Spring bean** nếu chưa có implementation hoặc cơ chế đăng ký bean đáp ứng interface.
+This is just an interface. It is **not a Spring bean** until an implementation or bean registration mechanism satisfies it.
 
-### 5.2. Bean nằm trong subpackage của module `orders`
+### 5.2. Bean Inside a Sub-Package of `orders`
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrderPolicy.java
@@ -186,9 +186,9 @@ public class OrderPolicy {
 }
 ```
 
-`OrderPolicy` được đặt ở package `orders.internal` để nhấn mạnh rằng “internal” vẫn là một phần của module `orders`. Trong ví dụ này class được khai báo `public` để lớp test có thể kiểm tra theo kiểu Java; việc public ở mức ngôn ngữ không biến class thành API module được phép dùng từ một module khác.
+`OrderPolicy` sits in `orders.internal` to highlight that “internal” is still part of the `orders` module. In this example the class is declared `public` so the test class can reference its Java type directly; language-level `public` visibility does not turn a class into a module API permitted for other modules.
 
-### 5.3. Service thật của module mục tiêu
+### 5.3. Real Service in the Target Module
 
 ```java
 // src/main/java/com/example/shop/orders/CheckoutService.java
@@ -223,11 +223,11 @@ public class CheckoutService {
 }
 ```
 
-Ở `STANDALONE`, Spring Modulith chọn các bean module `orders` cần cho bài test. `OrderPolicy` được phát hiện trong subpackage của module; nhưng implementation `StockPort` nằm ở `inventory` có thể vắng mặt. Không có test double, Spring sẽ báo lỗi thiếu bean khi tạo `CheckoutService`.
+In `STANDALONE`, Spring Modulith selects the `orders` module beans needed for the test. `OrderPolicy` is discovered in the module's sub-package, while the `StockPort` implementation in `inventory` may be absent. Without a test double, Spring reports a missing bean error when constructing `CheckoutService`.
 
-### 5.4. Module test kiểm chứng bean được đăng ký và hành vi
+### 5.4. Module Test Verifying Registered Beans and Behavior
 
-Ví dụ dùng `@MockitoBean` của Spring Framework 6.2 trở lên; dự án Spring Boot cũ hơn có thể dùng `@MockBean` tương ứng:
+Example using Spring Framework 6.2+'s `@MockitoBean`; older Spring Boot projects can use `@MockBean` accordingly:
 
 ```java
 // src/test/java/com/example/shop/orders/CheckoutModuleTest.java
@@ -278,38 +278,38 @@ class CheckoutModuleTest {
 }
 ```
 
-Bài test chứng minh ba điều ở mức runtime:
+The test proves three things at runtime:
 
-1. `CheckoutService` thật được đăng ký trong module mục tiêu.
-2. `OrderPolicy` ở `orders.internal` cũng được phát hiện và khởi tạo.
-3. Spring Test tạo mock `StockPort` để thỏa constructor, nhưng **việc có bean kiểu `StockPort` không chứng minh module `inventory` đã được bootstrap**.
+1. The real `CheckoutService` is registered in the target module.
+2. `OrderPolicy` in `orders.internal` is also discovered and instantiated.
+3. Spring Test creates a `StockPort` mock to satisfy the constructor, yet **having a bean of type `StockPort` does not prove the `inventory` module was bootstrapped**.
 
-Assertion nghiệp vụ giúp xác minh code thật của `CheckoutService` và `OrderPolicy`. Assertion `mockingDetails(...).isMock()` giúp phân biệt bean thay thế với adapter thật.
+Business assertions verify the real code of `CheckoutService` and `OrderPolicy`. The `mockingDetails(...).isMock()` assertion helps distinguish replacement beans from real adapters.
 
-Trong ứng dụng có nhiều bean `StockPort` do các test configuration khác thêm vào, `getBean(StockPort.class)` có thể không còn là phép tra cứu duy nhất. Khi đó cần xác định qualifier, bean name hoặc nguồn đăng ký thay vì cố giữ giả định “chỉ có một bean”.
+In applications where other test configurations register additional `StockPort` beans, `getBean(StockPort.class)` may no longer be a unique lookup. In that case, inspect qualifiers, bean names, or registration origins instead of assuming “there is only one bean”.
 
-## 6. Những class nào được scan và những class nào không?
+## 6. Which Classes Are Scanned and Which Are Not?
 
-| Thành phần | Có trở thành bean nhờ component scan mặc định? | Giải thích |
+| Element | Becomes a bean via default component scan? | Explanation |
 | --- | --- | --- |
-| `@Component`/`@Service` dưới phạm vi package được quét | Thường có, nếu điều kiện khác thỏa | Là stereotype được component scan nhận diện |
-| `@Configuration` dưới phạm vi được quét | Thường có | Cấu hình có thể khai báo thêm bean qua `@Bean` |
-| POJO thường không annotation | Không | Cần cơ chế đăng ký bean khác |
-| Interface `StockPort` thuần | Không | Interface chỉ là contract; phải có bean implementation/mock/fake |
-| Record `OrderSubmitted` thuần | Không | Payload sự kiện không cần là singleton bean |
-| Entity `@Entity` thuần | Không phải component bean vì `@Entity` | Entity được JPA quản lý theo cơ chế riêng, không đồng nghĩa Spring IoC bean |
-| Spring Data repository interface | Không dựa riêng vào component scan | Repository proxy thường được đăng ký bởi cơ chế cấu hình Spring Data repository |
-| Bean do phương thức `@Bean` tạo | Có thể được đăng ký dù class của đối tượng ngoài package | Tùy cấu hình chứa `@Bean` có được xử lý hay không |
-| Bean do `@Import`/test override tạo | Có thể có | Được đăng ký qua cơ chế bổ sung, không cần stereotype trên class trả về |
-| Bean auto-configuration của Spring Boot | Có thể có | Không nhất thiết đi qua component scan ứng dụng |
+| `@Component`/`@Service` under scanned package scope | Usually yes, if other conditions hold | Stereotypes recognized by component scanning |
+| `@Configuration` under scanned scope | Usually yes | Configuration can declare further beans via `@Bean` |
+| Plain unannotated POJO | No | Needs another bean registration mechanism |
+| Plain `StockPort` interface | No | An interface is only a contract; needs an implementation/mock/fake bean |
+| Plain `OrderSubmitted` record | No | Event payloads do not need to be singleton beans |
+| Plain `@Entity` entity | Not a component bean because of `@Entity` | Entities are managed separately by JPA, not as Spring IoC beans |
+| Spring Data repository interface | Not via component scan alone | Repository proxies are normally registered by Spring Data repository configuration |
+| Bean returned by a `@Bean` method | Can be registered even if the return type is outside the package | Depends on whether the configuration holding `@Bean` is processed |
+| Bean created by `@Import` / test override | Can be present | Registered via supplemental mechanisms without needing a stereotype on the returned class |
+| Spring Boot auto-configuration bean | Can be present | Does not necessarily go through application component scanning |
 
-**Không đồng nhất package của kiểu Java với package của lớp cấu hình tạo bean.** Một `Clock` thuộc `java.time` vẫn có thể là bean do `@Bean` trong cấu hình của `orders` tạo ra. Ngược lại, một class ở `orders` không có annotation/cơ chế đăng ký thì không phải bean dù package của nó nằm trong phạm vi scan.
+**Do not conflate the package of a Java type with the package of the configuration class creating the bean.** A `Clock` from `java.time` can still be a bean created by `@Bean` in `orders`'s configuration. Conversely, a class in `orders` without annotations or registration is not a bean even though its package is within scan scope.
 
-## 7. Những cách đăng ký bean ngoài component scan
+## 7. Ways Beans Are Registered Outside Component Scanning
 
-Để chẩn đoán phạm vi context, cần biết bean có thể đến từ nhiều nơi.
+To diagnose context scope, remember beans can come from multiple sources.
 
-### 7.1. Phương thức `@Bean` trong cấu hình module
+### 7.1. `@Bean` Methods in Module Configuration
 
 ```java
 package com.example.shop.orders;
@@ -328,11 +328,11 @@ class OrderTimeConfiguration {
 }
 ```
 
-Bean `Clock` được đăng ký vì cấu hình `OrderTimeConfiguration` được xử lý. Loại bean được trả về không cần thuộc package `orders`. Nếu trong test đã có một bean `Clock` khác, có thể xảy ra injection mơ hồ.
+The `Clock` bean is registered because `OrderTimeConfiguration` is processed. The returned bean's type does not have to live in the `orders` package. If another `Clock` bean already exists in the test, ambiguous injection can occur.
 
-### 7.2. `@Import` và `@TestConfiguration`
+### 7.2. `@Import` and `@TestConfiguration`
 
-Một test có thể bổ sung fake bằng cách import cấu hình top-level trong `src/test/java`:
+A test can supply a fake by importing a top-level configuration in `src/test/java`:
 
 ```java
 package com.example.shop.orders;
@@ -347,21 +347,21 @@ class CheckoutWithFakeStockTest {
 }
 ```
 
-Ví dụ này giả định `StockFakeConfiguration` đã được định nghĩa ở test source. `@Import` có thể đưa các bean cấu hình vào test context dù package của lớp cấu hình nằm ngoài module mục tiêu. Với cấu hình `static nested @TestConfiguration` ngay trong test, Spring Boot Test thường tự nhận diện mà không cần `@Import` riêng.
+This example assumes `StockFakeConfiguration` is defined in test sources. `@Import` can bring configuration beans into the test context even when the configuration class sits outside the target module's package. With a `static nested @TestConfiguration` directly inside the test, Spring Boot Test normally auto-detects it without needing a separate `@Import`.
 
-**Lưu ý:** `@Import` một lớp cấu hình production có component scan rộng có thể bổ sung các service ngoài dự định. Vì vậy, hạn chế import thành các fake/test configuration nhỏ, dễ kiểm tra. Khi cần bean thật của module phụ thuộc, cân nhắc `BootstrapMode.DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` theo đúng nhu cầu kiểm thử.
+**Note:** `@Import`-ing a production configuration class with broad component scanning can register unintended services. Limit imports to small, easy-to-inspect fake/test configurations. When you need real beans from dependent modules, consider `BootstrapMode.DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` as appropriate for your test goals.
 
-### 7.3. Mockito mock từ Spring Test
+### 7.3. Mockito Mocks from Spring Test
 
-`@MockitoBean StockPort` hoặc `@MockBean StockPort` cung cấp bean mock cho constructor injection. Đây là cơ chế **test bean override/registration**, không có nghĩa class mock được phát hiện bởi component scan. Cần phân biệt với `@Mock` của Mockito thuần, vốn không tự đăng ký vào Spring `ApplicationContext`.
+`@MockitoBean StockPort` or `@MockBean StockPort` supplies a mock bean for constructor injection. This is a **test bean override/registration** mechanism; it does not mean the mocked type was discovered by component scanning. Distinguish this from plain Mockito `@Mock`, which does not register itself into Spring's `ApplicationContext`.
 
-### 7.4. Hạ tầng và auto-configuration
+### 7.4. Infrastructure and Auto-Configuration
 
-`ApplicationContext` có thể chứa `Environment`, `ApplicationEventPublisher`, transaction infrastructure và nhiều bean của framework. Spring Boot cũng có thể cấu hình `DataSource`, Jackson, validation hoặc repository hạ tầng tùy dependency và điều kiện. Những bean ấy không phải bằng chứng rằng mọi package ứng dụng đã được quét thành công.
+`ApplicationContext` may contain `Environment`, `ApplicationEventPublisher`, transaction infrastructure, and various framework beans. Spring Boot can also configure `DataSource`, Jackson, validation, or repository infrastructure depending on dependencies and conditions. Those beans are not proof that every application package was scanned.
 
-## 8. Tác động của `@ComponentScan` tùy chỉnh và quét quá rộng
+## 8. Impact of Custom `@ComponentScan` and Overly Broad Scanning
 
-Một cấu hình tường minh như sau mở rộng ý định quét:
+An explicit configuration like this broadens scanning intent:
 
 ```java
 package com.example.shop.orders;
@@ -375,16 +375,16 @@ class BroadScanConfiguration {
 }
 ```
 
-Trong **ứng dụng thông thường**, cấu hình trên có thể quét toàn bộ package gốc và đăng ký các component ở nhiều module. Trong **module test**, Spring Modulith có cơ chế giới hạn bootstrap; kết quả cuối cùng còn phụ thuộc cách cấu hình được đưa vào context và cơ chế lọc/đăng ký bean ở phiên bản đang sử dụng. Không nên kết luận tuyệt đối rằng mỗi `@ComponentScan` tùy chỉnh đều luôn vượt qua bộ lọc module.
+In a **normal application run**, that configuration scans the entire root package and registers components across multiple modules. In a **module test**, Spring Modulith applies mechanisms to constrain bootstrapping; the final outcome still depends on how the configuration is introduced into the context and the bean filtering/registration behavior of your version. Never assume unconditionally that every custom `@ComponentScan` always bypasses module filters.
 
-Điều chắc chắn cần làm là **xác minh bean thực tế** khi có cấu hình scan rộng, `@Import` hoặc bean definition registrar. Cấu hình scan chung có thể:
+What you must always do is **verify actual beans** whenever broad scans, `@Import`, or bean definition registrars are involved. Broad scanning configs can:
 
-- Làm nhiều bean module khác xuất hiện, hoặc tạo thêm ứng viên trùng kiểu.
-- Kích hoạt repository, listener hay client cần hạ tầng ngoài.
-- Gây lỗi dependency bắc cầu khó chẩn đoán.
-- Làm test chậm và giảm khả năng khoanh vùng lỗi kiến trúc.
+- Cause beans from other modules to appear, or introduce duplicate-type candidates.
+- Activate repositories, listeners, or clients requiring external infrastructure.
+- Trigger hard-to-diagnose transitive dependency failures.
+- Slow down tests and weaken isolation of architectural errors.
 
-Phạm vi quét quá hẹp cũng gây lỗi. Ví dụ:
+Too narrow a scan scope also breaks things. For example:
 
 ```java
 @ComponentScan(basePackages = "com.example.shop.orders.api")
@@ -392,13 +392,13 @@ class NarrowScanConfiguration {
 }
 ```
 
-Trong context được cấu hình để dùng scan này, `OrderPolicy` ở `orders.internal` có thể không được phát hiện. Tuy nhiên, cần xét tổng hợp mọi `@ComponentScan` và các cấu hình/import đang tham gia; riêng một annotation không đủ để khẳng định context cuối cùng có hay thiếu bean nào.
+In a context configured to use this scan, `OrderPolicy` in `orders.internal` may go undiscovered. However, evaluate all participating `@ComponentScan` annotations and configurations/imports together; a single annotation alone does not dictate which beans end up present or missing.
 
-**Thực hành nên ưu tiên:** để cấu hình bootstrap căn bản ở package gốc hợp lý, dùng `@ApplicationModuleTest` chọn phạm vi module, rồi chỉ bổ sung bean test thật cần thiết. Chỉ điều chỉnh component scan khi có lý do kiến trúc rõ ràng và có assertion xác minh.
+**Preferred practice:** keep the root bootstrap configuration in a clean root package, use `@ApplicationModuleTest` to choose module scope, and add only genuinely needed test beans. Customize component scanning only with a clear architectural reason and verifying assertions.
 
-## 9. `@Profile`, `@Conditional` và property có thể thay đổi kết quả quét
+## 9. `@Profile`, `@Conditional`, and Properties Can Alter Scan Outcomes
 
-Một class được phát hiện trong phạm vi scan vẫn có thể không tạo bean do điều kiện cấu hình:
+A class discovered within scan scope can still produce no bean due to configuration conditions:
 
 ```java
 import org.springframework.context.annotation.ComponentScan;
@@ -408,12 +408,12 @@ import org.springframework.context.annotation.Profile;
 @Configuration
 @Profile("integration-test")
 class IntegrationConfiguration {
-    // Những bean của cấu hình này chỉ được đăng ký
-    // khi điều kiện profile được thỏa.
+    // Beans in this configuration are only registered
+    // when the profile condition is satisfied.
 }
 ```
 
-Ví dụ là minh họa điều kiện profile; package và import thực tế tùy dự án. Trong module test, cần khai báo profile tương ứng nếu muốn cấu hình ấy hoạt động:
+This example illustrates profile conditions; actual packages and imports depend on the project. In a module test, activate the matching profile if you want that configuration active:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -425,27 +425,27 @@ class OrdersIntegrationTest {
 }
 ```
 
-Tương tự, `@ConditionalOnProperty` và các điều kiện auto-configuration có thể làm bean xuất hiện hoặc biến mất tùy `Environment`. Một phần thiếu bean không liên quan tới package scan, mà do profile/property sai hoặc bean dependency của condition không thỏa.
+Similarly, `@ConditionalOnProperty` and auto-configuration conditions can make beans appear or vanish depending on `Environment`. Some missing beans have nothing to do with package scanning, stemming instead from wrong profiles/properties or unmet bean conditions.
 
-Bảng chẩn đoán:
+Diagnostic table:
 
-| Triệu chứng | Có thể do | Kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| `OrderPolicy` trong `orders.internal` không có bean | Scan filter, annotation, profile hoặc cấu hình test | Loại class và các điều kiện đăng ký |
-| Implementation `inventory` không có trong `STANDALONE` | Module nằm ngoài phạm vi bootstrap | `BootstrapMode` và mô hình dependency |
-| `@Bean Clock` có mặt dù kiểu thuộc `java.time` | Bean do `@Configuration` trong module tạo | Nguồn bean definition |
-| Có bean fake `StockPort` | Mock/test configuration bổ sung | `@MockitoBean`/`@Import`, class thực tế của bean |
-| Bean listener không hoạt động | Listener không có trong context hoặc bị condition loại | Module scope, profile, transaction/event setup |
+| `OrderPolicy` in `orders.internal` has no bean | Scan filter, annotation, profile, or test configuration | Class annotations and registration conditions |
+| `inventory` implementation absent in `STANDALONE` | Module outside bootstrap scope | `BootstrapMode` and dependency model |
+| `@Bean Clock` present even though type is in `java.time` | Bean created by `@Configuration` inside the module | Bean definition source |
+| Fake `StockPort` bean present | Supplemental mock/test configuration | `@MockitoBean`/`@Import`, actual runtime class of the bean |
+| Listener bean not firing | Listener absent from context or excluded by condition | Module scope, profile, transaction/event setup |
 
-## 10. Component scan khác với quét JPA entity và repository
+## 10. Component Scanning Differs from JPA Entity and Repository Scanning
 
-Khi kiểm thử dữ liệu, cần tách ba việc:
+When testing data, separate three distinct scans:
 
-1. **Component scanning** tìm các component Spring như `@Service` và `@Configuration`.
-2. **Entity scanning** xác định những lớp JPA `@Entity` thuộc persistence unit.
-3. **Repository scanning** đăng ký các proxy `JpaRepository`/Spring Data repository theo cơ chế của Spring Data.
+1. **Component scanning** discovers Spring components such as `@Service` and `@Configuration`.
+2. **Entity scanning** identifies JPA `@Entity` classes belonging to the persistence unit.
+3. **Repository scanning** registers `JpaRepository`/Spring Data repository proxies via Spring Data's configuration mechanism.
 
-Các annotation như `@EntityScan` hoặc `@EnableJpaRepositories` có thể chỉ ra các package khác với component scan. Chẳng hạn:
+Annotations like `@EntityScan` or `@EnableJpaRepositories` can target different packages than component scanning. For example:
 
 ```java
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -460,21 +460,21 @@ class OrderJpaConfiguration {
 }
 ```
 
-Đây là ví dụ cú pháp cho dự án có Spring Data JPA. Cấu hình trên chọn package entity/repository cho thành phần persistence; nó **không tương đương** với `@ComponentScan` và không tự đăng ký mọi `@Service` ở package đó.
+This is syntax for a project using Spring Data JPA. It selects entity/repository packages for persistence; it is **not equivalent** to `@ComponentScan` and does not register every `@Service` in that package.
 
-Khi test `orders` gặp lỗi JPA, ngoài việc hỏi module nào được bootstrap, cần kiểm tra:
+When an `orders` test hits JPA errors, in addition to checking which modules are bootstrapped, check:
 
-- Entity có nằm trong phạm vi quét JPA không?
-- Repository interface có được Spring Data nhận diện và tạo proxy không?
-- `DataSource`, dialect, schema/migration và transaction đã sẵn sàng chưa?
-- Cấu hình JPA có vô tình quét entity/repository của module khác không?
-- Test đang dùng database thật, database in-memory hay fake repository?
+- Is the entity within JPA scan scope?
+- Is the repository interface recognized by Spring Data and proxied?
+- Are `DataSource`, dialect, schema/migrations, and transactions ready?
+- Is the JPA configuration accidentally scanning another module's entities/repositories?
+- Is the test using a real database, an in-memory database, or a fake repository?
 
-**Có entity metadata hoặc repository proxy trong context không có nghĩa module nghiệp vụ tương ứng đã được chọn bởi `BootstrapMode`.** Các cơ chế quét và cấu hình được phối hợp ở tầng khác nhau.
+**Having entity metadata or repository proxies in the context does not mean the corresponding business module was selected by `BootstrapMode`.** Scanning and configuration mechanisms coordinate across separate layers.
 
-## 11. Sự kiện cũng tuân theo phạm vi bean listener
+## 11. Events Also Follow Listener Bean Scope
 
-Giả sử `orders` phát event `OrderSubmitted`, còn `notifications` có listener xử lý nó. Record event không cần là bean:
+Suppose `orders` publishes `OrderSubmitted`, while `notifications` holds the listener handling it. The event record does not need to be a bean:
 
 ```java
 package com.example.shop.orders;
@@ -483,7 +483,7 @@ public record OrderSubmitted(String orderId) {
 }
 ```
 
-Listener là một component và phải được đăng ký trong `ApplicationContext` để xử lý event:
+The listener is a component and must be registered in `ApplicationContext` to process events:
 
 ```java
 package com.example.shop.notifications;
@@ -497,18 +497,18 @@ class OrderSubmittedListener {
 
     @EventListener
     void on(OrderSubmitted event) {
-        // Xử lý thông báo trong module notifications.
+        // Handle notifications inside the notifications module.
     }
 }
 ```
 
-Trong module test `orders` ở `STANDALONE`, `OrderSubmittedListener` thuộc module `notifications` thường không có mặt, dù `orders` có thể phát event thành công. Có thể dùng `PublishedEvents` của Spring Modulith Test để kiểm tra **sự kiện đã được phát**, nhưng điều đó không chứng minh listener production đã xử lý.
+In a `STANDALONE` `orders` module test, `OrderSubmittedListener` in `notifications` is normally absent, even though `orders` can publish the event cleanly. You can use Spring Modulith Test's `PublishedEvents` to verify **that the event was published**, yet that does not prove the production listener handled it.
 
-Muốn kiểm chứng tác động liên module, cần bài tích hợp có listener thật trong context cùng cấu hình transaction/event adapter và assertion phù hợp. Đừng thêm một `@ComponentScan` toàn bộ ứng dụng chỉ để “làm listener xuất hiện” mà không giải thích phạm vi và mục tiêu test.
+To verify cross-module side effects, write an integration test with the real listener in the context alongside transaction/event adapter configuration and matching assertions. Do not add an application-wide `@ComponentScan` just to “make the listener show up” without clarifying the test's scope and goal.
 
-## 12. Quan sát bean thực tế và truy nguyên nguồn đăng ký
+## 12. Observing Actual Beans and Tracing Registration Origins
 
-Khi không chắc context đã quét những gì, có thể lấy thông tin trực tiếp từ Spring Test:
+When unsure what the context scanned, query Spring Test directly:
 
 ```java
 package com.example.shop.orders;
@@ -535,12 +535,12 @@ class OrderPolicyVisibilityTest {
 }
 ```
 
-**Lưu ý:** nếu module `orders` còn có `CheckoutService` cần `StockPort` và chưa được cung cấp fake/mock, context có thể thất bại trước khi test trên chạy. Khi đó cần thêm `@MockitoBean StockPort` hoặc test configuration cho ranh giới, hoặc chọn mode bootstrap phù hợp. Assertion không cứu được lỗi xảy ra trong quá trình khởi động.
+**Note:** if the `orders` module also has `CheckoutService` requiring `StockPort` without a supplied fake/mock, the context may fail before the test above runs. In that case, add `@MockitoBean StockPort`, supply a boundary test configuration, or select a matching bootstrap mode. Assertions cannot rescue startup failures.
 
-Có thể dùng `ConfigurableApplicationContext` và `BeanFactory` để xem `BeanDefinition` khi cần truy nguyên:
+You can use `ConfigurableApplicationContext` and `BeanFactory` to inspect `BeanDefinition` when tracing origins:
 
 ```java
-// Đoạn code minh họa bên trong phương thức test.
+// Illustrative snippet inside a test method.
 ConfigurableApplicationContext configurable =
     (ConfigurableApplicationContext) context;
 
@@ -554,25 +554,25 @@ for (String name : names) {
 }
 ```
 
-Ví dụ giả định biến `context` đã được inject và có import `org.springframework.context.ConfigurableApplicationContext`. Nguồn mô tả trong `BeanDefinition` có thể `null` hoặc không đủ chi tiết đối với một số bean, proxy hay cơ chế đăng ký động. Đó là tín hiệu chẩn đoán, không phải “bộ kiểm định” duy nhất. Tránh log toàn bộ bean và secret trong CI; chỉ chọn kiểu bean hay package cần phân tích.
+This assumes `context` is injected and `org.springframework.context.ConfigurableApplicationContext` is imported. `BeanDefinition`'s resource description may be `null` or sparse for certain beans, proxies, or dynamic registrations. Treat it as a diagnostic clue rather than the sole “truth oracle”. Avoid dumping all beans or secrets in CI logs; filter to the specific bean types or packages under analysis.
 
-Các phương pháp kiểm tra nên kết hợp:
+Combine these inspection methods:
 
-- Quan sát log khởi động để xác định module và `BootstrapMode` của `@ApplicationModuleTest`.
-- Kiểm tra bean theo type/name và, nếu cần, nguồn `BeanDefinition`.
-- Kiểm tra profile, property, `@Import` và các điều kiện bean.
-- Chạy `ApplicationModules.verify()` để kiểm tra **quan hệ phụ thuộc code**, việc mà danh sách bean không thể thay thế.
+- Check startup logs to identify the module and `BootstrapMode` of `@ApplicationModuleTest`.
+- Inspect beans by type/name and, where needed, `BeanDefinition` origins.
+- Check profiles, properties, `@Import`, and bean conditions.
+- Run `ApplicationModules.verify()` to check **code dependency relationships**, which bean listings cannot substitute for.
 
-## 13. Ranh giới package, API nội bộ và quy tắc phụ thuộc
+## 13. Package Boundaries, Internal APIs, and Dependency Rules
 
-Spring Modulith phân tích ranh giới application module, gồm những package được coi là API công khai và những package là nội bộ theo quy ước/cấu hình module. Một class `public` trong `inventory.internal` có thể được Java import từ `orders` về mặt cú pháp, nhưng quan hệ phụ thuộc ấy **có thể trái quy tắc Spring Modulith**.
+Spring Modulith analyzes application module boundaries, including which packages are public APIs and which are internal per module conventions/configuration. A `public` class in `inventory.internal` may be syntactically importable from `orders` in Java, yet that dependency **may violate Spring Modulith rules**.
 
-Ví dụ phụ thuộc hợp lệ qua API:
+Example of a valid dependency via API:
 
 ```java
 package com.example.shop.orders;
 
-import com.example.shop.inventory.StockPort; // API của module inventory
+import com.example.shop.inventory.StockPort; // API of the inventory module
 
 class StockCheckingUseCase {
     private final StockPort stockPort;
@@ -583,14 +583,14 @@ class StockCheckingUseCase {
 }
 ```
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ```java
 package com.example.shop.orders;
 
 import com.example.shop.inventory.internal.JdbcStockAdapter;
-// Truy cập implementation nội bộ của module inventory
-// từ module orders tạo phụ thuộc xuyên ranh giới.
+// Accessing an internal implementation of the inventory module
+// from the orders module creates a cross-boundary dependency.
 
 class DirectAdapterUseCase {
     private final JdbcStockAdapter adapter;
@@ -601,7 +601,7 @@ class DirectAdapterUseCase {
 }
 ```
 
-`@ComponentScan` có thể tìm thấy những class có annotation, nhưng **không quyết định phụ thuộc ấy đúng kiến trúc hay không**. Việc một context khởi động thành công cũng không tự chứng minh các package internal được tôn trọng. Cần kiểm chứng bằng mô hình module:
+`@ComponentScan` can discover annotated classes, yet **it does not decide whether a dependency is architecturally valid**. A context starting cleanly does not prove internal packages are respected either. Verify against the module model:
 
 ```java
 package com.example.shop;
@@ -618,70 +618,70 @@ class ModuleArchitectureTest {
 }
 ```
 
-Khi dự án có thêm quy tắc `allowedDependencies` hoặc named interfaces, hãy bảo đảm các quan hệ thực tế tuân thủ chúng. `ApplicationModules.verify()` phát hiện vi phạm phụ thuộc theo mô hình kiến trúc; đây không phải phép kiểm tra Spring tạo được từng bean.
+When a project defines `allowedDependencies` or named interfaces, ensure actual dependencies conform to them. `ApplicationModules.verify()` catches dependency violations against the architectural model; it is not a test of whether Spring can instantiate every bean.
 
-## 14. Thiết kế quality gate CI cho phạm vi quét
+## 14. Designing a CI Quality Gate for Scan Scope
 
-Một quality gate có thể kết hợp ba tầng:
+A quality gate can combine three layers:
 
-| Tầng | Bài kiểm tra tiêu biểu | Phát hiện |
+| Layer | Representative test | Catches |
 | --- | --- | --- |
-| Kiến trúc | `ApplicationModules.of(ShopApplication.class).verify()` | Vi phạm ranh giới module và các quy tắc phụ thuộc |
-| Module bootstrap/hành vi | `@ApplicationModuleTest` với mode, mock/fake rõ ràng | Component thiếu, dependency không thỏa, assertion nghiệp vụ sai |
-| Tích hợp dữ liệu/sự kiện | Test có repository/adapter/listener thật và môi trường test phù hợp | Wiring, persistence, transaction, event delivery và hồi quy liên module |
+| Architecture | `ApplicationModules.of(ShopApplication.class).verify()` | Module boundary violations and dependency rule breaches |
+| Module bootstrap/behavior | `@ApplicationModuleTest` with explicit mode and mocks/fakes | Missing components, unsatisfied dependencies, wrong business assertions |
+| Data/event integration | Tests with real repositories/adapters/listeners and matching test environment | Wiring, persistence, transactions, event delivery, and cross-module regressions |
 
-Chọn các test có mục tiêu cụ thể: test `orders` `STANDALONE` dùng fake `StockPort` để kiểm tra quy tắc số lượng; test tích hợp dùng adapter `inventory` thật để xác minh truy vấn; test kiến trúc kiểm tra `orders` không import package `inventory.internal`.
+Pick focused tests: a `STANDALONE` `orders` test using a fake `StockPort` checks quantity rules; an integration test using the real `inventory` adapter verifies queries; an architecture test verifies `orders` does not import `inventory.internal`.
 
-Khi CI thất bại, định vị lỗi theo lớp:
+When CI fails, localize by layer:
 
-1. **Lỗi kiến trúc:** sửa mã import/quan hệ module và quy tắc truy cập.
-2. **Lỗi bootstrap:** kiểm tra package scan, module scope, profile, property, test configuration và bean thiếu.
-3. **Lỗi tích hợp:** kiểm tra database, dữ liệu, transaction, event listener và cấu hình dịch vụ test.
+1. **Architecture failure:** fix code imports, module relationships, and access rules.
+2. **Bootstrap failure:** inspect package scanning, module scope, profiles, properties, test configuration, and missing beans.
+3. **Integration failure:** inspect database, test data, transactions, event listeners, and test service configuration.
 
-Đừng mở rộng `@ComponentScan` hoặc chuyển mọi test sang `ALL_DEPENDENCIES` chỉ để làm test xanh; những thay đổi đó có thể che dấu phụ thuộc đáng lẽ cần được nhận diện chính xác.
+Never widen `@ComponentScan` or switch every test to `ALL_DEPENDENCIES` just to turn tests green; those changes can mask dependencies that ought to be surfaced clearly.
 
-## 15. Checklist chẩn đoán khi component không xuất hiện
+## 15. Diagnostic Checklist When a Component Is Missing
 
-Khi một `@Service` hoặc `@Component` có trong mã nguồn nhưng không có bean trong module test:
+When a `@Service` or `@Component` exists in source code yet has no bean in a module test:
 
-1. **Kiểm tra vị trí lớp test:** package của test có nằm bên trong module mục tiêu không? Spring Boot tìm thấy cấu hình khởi động gốc phù hợp chưa?
-2. **Kiểm tra stereotype:** class có `@Component`/`@Service` hoặc được đăng ký qua `@Bean`/`@Import` không?
-3. **Kiểm tra package:** class thuộc module mục tiêu, subpackage nội bộ, module phụ thuộc hay module độc lập?
-4. **Kiểm tra `BootstrapMode`:** `STANDALONE`, `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES` đang áp dụng?
-5. **Kiểm tra scan tùy chỉnh:** `@ComponentScan`, exclude filters, cấu hình import hoặc registrar có ảnh hưởng kết quả không?
-6. **Kiểm tra điều kiện:** `@Profile`, `@ConditionalOnProperty`, bean condition, property source có làm bean bị loại?
-7. **Kiểm tra hạ tầng khác:** thành phần cần tìm có thực ra là entity hoặc repository do Spring Data quản lý?
-8. **Kiểm tra dependency:** lỗi thiếu bean có đến từ constructor của component *đã* được chọn không?
-9. **Kiểm tra bằng context:** dùng `getBeanNamesForType`/`BeanDefinition` khi cần.
-10. **Kiểm tra kiến trúc riêng:** chạy `ApplicationModules.verify()` để không bỏ qua phụ thuộc sai ranh giới.
+1. **Check test class location:** is the test's package inside the target module? Did Spring Boot find the proper root bootstrap configuration?
+2. **Check stereotypes:** does the class carry `@Component`/`@Service` or get registered via `@Bean`/`@Import`?
+3. **Check package:** does the class belong to the target module, an internal sub-package, a dependent module, or an independent module?
+4. **Check `BootstrapMode`:** is `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES` active?
+5. **Check custom scanning:** are `@ComponentScan`, exclude filters, imported configurations, or registrars affecting results?
+6. **Check conditions:** are `@Profile`, `@ConditionalOnProperty`, bean conditions, or property sources excluding the bean?
+7. **Check other infrastructure:** is the component actually a JPA entity or Spring Data-managed repository?
+8. **Check dependencies:** is the missing-bean failure coming from the constructor of a component that *was* selected?
+9. **Inspect via context:** use `getBeanNamesForType`/`BeanDefinition` when needed.
+10. **Verify architecture separately:** run `ApplicationModules.verify()` so cross-boundary violations aren't overlooked.
 
-### Những ngộ nhận thường gặp
+### Common Misconceptions
 
-| Ngộ nhận | Diễn giải đúng |
+| Misconception | Accurate interpretation |
 | --- | --- |
-| “`@SpringBootApplication` quét toàn bộ classpath.” | Component scan mặc định bắt đầu ở package cấu hình ứng dụng và các package con. |
-| “`orders.internal` là internal nên không thể được scan.” | Nó có thể chứa bean thật của chính module `orders`; internal chủ yếu liên quan khả năng truy cập của module khác. |
-| “Mọi class dưới package được quét đều thành bean.” | Cần cơ chế đăng ký và điều kiện bean phù hợp; record, POJO, entity thuần không tự là component bean. |
-| “`@ApplicationModuleTest` nạp tất cả module giống `@SpringBootTest` thông thường.” | Module test chọn phạm vi ứng dụng theo `BootstrapMode`, cộng các bean hạ tầng/cấu hình test cần thiết. |
-| “Có bean `StockPort` là đã nạp module `inventory`.” | Bean đó có thể là mock hoặc fake do test cung cấp. |
-| “Entity scan và component scan là một.” | Entity/JPA repository được quản lý bằng cơ chế riêng, có thể dùng những package khác nhau. |
-| “Context khởi động thì kiến trúc module chắc chắn hợp lệ.” | Cần phép kiểm tra kiến trúc bằng `ApplicationModules.verify()`. |
+| “`@SpringBootApplication` scans the entire classpath.” | Default component scanning starts at the application configuration package and its sub-packages. |
+| “`orders.internal` is internal, so it cannot be scanned.” | It can hold real beans of the `orders` module itself; `internal` primarily governs external module access. |
+| “Every class under a scanned package becomes a bean.” | Proper registration mechanisms and bean conditions are required; plain records, POJOs, and entities are not component beans. |
+| “`@ApplicationModuleTest` loads all modules like standard `@SpringBootTest`.” | Module tests select an application slice per `BootstrapMode`, plus needed infrastructure/test configuration beans. |
+| “Having a `StockPort` bean means the `inventory` module loaded.” | That bean could be a mock or fake supplied by the test. |
+| “Entity scan and component scan are the same thing.” | Entities/JPA repositories are managed by separate mechanisms and may target different packages. |
+| “If the context boots, module architecture must be valid.” | Architecture must be checked with `ApplicationModules.verify()`. |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercise
 
-Ứng dụng ví dụ có `ShopApplication` tại `com.example.shop`; module `orders` chứa `CheckoutService` và `orders.internal.OrderPolicy`; module `inventory` có API `StockPort` cùng adapter `inventory.internal.JdbcStockAdapter`. Bài `CheckoutModuleTest` ở package `com.example.shop.orders` chạy `@ApplicationModuleTest` mặc định.
+The sample application has `ShopApplication` in `com.example.shop`; module `orders` contains `CheckoutService` and `orders.internal.OrderPolicy`; module `inventory` has the `StockPort` API and `inventory.internal.JdbcStockAdapter`. `CheckoutModuleTest` in `com.example.shop.orders` runs with default `@ApplicationModuleTest`.
 
-1. Vì sao `OrderPolicy` vẫn có thể là bean trong `STANDALONE` dù nằm trong package có tên `internal`?
-2. Interface `StockPort` có tự thành bean chỉ vì nằm trong package của ứng dụng không?
-3. Nếu `JdbcStockAdapter` thuộc `inventory`, test `orders` mặc định có nên trông đợi bean này được nạp không?
-4. Nếu thêm `@MockitoBean StockPort`, điều đó thay đổi phạm vi module bootstrap hay chỉ bổ sung/thay bean trong test context?
-5. Vì sao đặt `ShopApplication` tại `com.example.shop.orders` có thể khiến ứng dụng thường không quét package `com.example.shop.inventory`?
-6. Vì sao một entity `@Entity` tồn tại trong context JPA không có nghĩa nó là Spring `@Component`?
-7. Khi muốn kiểm thử adapter tồn kho thật với JPA, ngoài phạm vi module cần kiểm tra những cấu hình nào?
-8. Kiểm tra nào phát hiện `orders` import trực tiếp `inventory.internal.JdbcStockAdapter` dù module test có fake vẫn chạy xanh?
-9. Một bean `Clock` được tạo từ `@Bean` trong `orders` có phải nằm trong package `orders` theo kiểu Java của nó không?
-10. Khi module test bị thiếu bean, ba nhóm nguyên nhân nào cần phân biệt trước khi sửa?
+1. Why can `OrderPolicy` still be a bean in `STANDALONE` even though it sits in a package named `internal`?
+2. Does the `StockPort` interface automatically become a bean simply by residing in an application package?
+3. If `JdbcStockAdapter` belongs to `inventory`, should the default `orders` test expect this bean to be loaded?
+4. If you add `@MockitoBean StockPort`, does that change the module bootstrap scope or only add/replace a bean in the test context?
+5. Why can placing `ShopApplication` in `com.example.shop.orders` prevent a normal application run from scanning `com.example.shop.inventory`?
+6. Why does an `@Entity` existing in the JPA context not mean it is a Spring `@Component`?
+7. When testing the real inventory adapter with JPA, besides module scope, which configurations must you check?
+8. Which check catches `orders` directly importing `inventory.internal.JdbcStockAdapter` even if module tests using fakes pass?
+9. Must a `Clock` bean created via `@Bean` in `orders` belong to the `orders` package by its Java type?
+10. When a module test lacks a bean, which three categories of causes should you distinguish before making changes?
 
-**Đáp án tham khảo:** (1) `internal` là subpackage của module mục tiêu, không phải lệnh loại bean khỏi scan; (2) không, interface cần implementation/mock/fake được đăng ký; (3) không ở `STANDALONE` nếu không có cấu hình bổ sung; (4) thay đổi bean test, không tự đổi mode; (5) package sibling nằm ngoài phạm vi component scan mặc định của lớp cấu hình; (6) entity do JPA quản lý theo cơ chế riêng; (7) entity/repository scan, `DataSource`, migration, transaction và dữ liệu test; (8) `ApplicationModules.verify()`; (9) không, source tạo bean quan trọng hơn package của class `java.time.Clock`; (10) module scope, cơ chế đăng ký/scan và điều kiện/hạ tầng cấu hình.
+**Reference answers:** (1) `internal` is a sub-package of the target module, not a directive excluding beans from scanning; (2) no, interfaces require a registered implementation/mock/fake; (3) no in `STANDALONE` without extra configuration; (4) it changes a test bean, not the bootstrap mode; (5) sibling packages fall outside the configuration class's default component scan scope; (6) entities are managed separately by JPA; (7) entity/repository scanning, `DataSource`, migrations, transactions, and test data; (8) `ApplicationModules.verify()`; (9) no, the bean's source configuration matters more than `java.time.Clock`'s package; (10) module scope, registration/scan mechanism, and configuration conditions/infrastructure.
 
-**Ghi nhớ:** phạm vi **component scan** quyết định những class/cấu hình nào được Spring xem xét đăng ký; **`@ApplicationModuleTest` và `BootstrapMode`** giới hạn phần ứng dụng theo mô hình module; còn **`ApplicationModules.verify()`** kiểm tra ranh giới phụ thuộc kiến trúc. Khi chẩn đoán một bean có mặt hoặc vắng mặt, hãy truy ngược đúng cơ chế tạo bean và kiểm tra hành vi thực tế trong test context, thay vì chỉ nhìn tên package.
+**Takeaway:** **Component scan** scope decides which classes/configurations Spring considers for registration; **`@ApplicationModuleTest` and `BootstrapMode`** constrain the application slice along the module model; and **`ApplicationModules.verify()`** checks architectural dependency boundaries. When diagnosing why a bean is present or absent, trace back the exact bean creation mechanism and verify actual behavior in the test context rather than looking solely at package names.

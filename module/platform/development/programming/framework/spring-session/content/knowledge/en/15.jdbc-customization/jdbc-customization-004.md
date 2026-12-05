@@ -1,17 +1,17 @@
-# Tranh chấp thêm thuộc tính, duplicate key và truy vấn cập nhật phù hợp
+# Concurrent Attribute Addition, Duplicate Keys, and Appropriate Update Queries
 
-Spring Session JDBC lưu mỗi session trong bảng session và lưu các thuộc tính của session trong bảng thuộc tính riêng. Khi hai request cùng sử dụng một session, chúng có thể cùng đọc trạng thái ban đầu rồi cùng thêm hoặc sửa một thuộc tính. Nếu cả hai cùng cho rằng một thuộc tính chưa tồn tại, hai thao tác `INSERT` có thể tranh chấp trên khóa chính của bảng thuộc tính và một thao tác gặp lỗi duplicate key. Nếu cả hai cùng cập nhật một thuộc tính đã có, kết quả có thể phụ thuộc thứ tự commit và gây mất cập nhật.
+Spring Session JDBC stores each session in the session table and stores the session's attributes in a separate attributes table. When two requests use the same session simultaneously, they may both read the initial state and then both add or modify an attribute. If both assume an attribute does not exist yet, two `INSERT` operations can collide on the attributes table's primary key and one operation receives a duplicate key error. If both update an existing attribute, the outcome can depend on commit order and cause a lost update.
 
-Đây là vấn đề quan trọng khi ứng dụng Spring chạy nhiều instance và dùng một database chung làm session store. JDBC repository giúp chia sẻ session giữa các máy chủ, nhưng việc lưu session không tự biến mọi chuỗi đọc–sửa–ghi thành một giao dịch nghiệp vụ có khóa độc quyền. Cần hiểu khóa duy nhất của schema, phân biệt xung đột insert với update, chọn truy vấn phù hợp với database và xác định dữ liệu nào có thể chấp nhận chính sách last-write-wins.
+This is a critical concern when a Spring application runs multiple instances sharing a common database as the session store. A JDBC repository enables sharing sessions across servers, yet saving a session does not automatically turn every read–modify–write sequence into an exclusively locked business transaction. You need to understand the schema's unique keys, distinguish insert conflicts from update conflicts, choose queries appropriate for the database, and identify which data can accept a last-write-wins policy.
 
-## 1. Cấu trúc lưu thuộc tính của Spring Session JDBC
+## 1. Attribute Storage Structure of Spring Session JDBC
 
-Schema JDBC tiêu chuẩn tách thông tin phiên và thuộc tính phiên thành hai bảng chính:
+The standard JDBC schema separates session information and session attributes into two main tables:
 
-- `SPRING_SESSION` lưu định danh nội bộ, session ID, thời điểm tạo, thời điểm truy cập gần nhất, thời gian không hoạt động tối đa, thời điểm hết hạn và principal name nếu được lập chỉ mục.
-- `SPRING_SESSION_ATTRIBUTES` lưu các thuộc tính theo từng dòng, gồm khóa tham chiếu tới session, tên thuộc tính và dữ liệu đã serialize.
+- `SPRING_SESSION` stores the internal identifier, session ID, creation timestamp, last access timestamp, max inactive interval, expiration timestamp, and principal name if indexed.
+- `SPRING_SESSION_ATTRIBUTES` stores attributes row by row, containing the foreign key referencing the session, attribute name, and serialized data.
 
-Một cấu trúc khái quát:
+A general structure:
 
 ```sql
 CREATE TABLE SPRING_SESSION (
@@ -38,118 +38,118 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 );
 ```
 
-Đây là DDL minh họa theo dạng phổ biến; kiểu cột nhị phân, độ dài chuỗi, tên constraint và cú pháp có thể khác theo database và phiên bản Spring Session. Hãy dùng schema script đúng dialect đi kèm phiên bản thư viện trước khi tùy chỉnh.
+This is illustrative DDL in a common form; binary column types, string lengths, constraint names, and syntax may vary by database and Spring Session version. Use the dialect-specific schema script included with your library version before customizing.
 
-Khóa chính ghép `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` bảo đảm một session chỉ có một dòng cho mỗi tên thuộc tính. Đây là điều kiện quan trọng giúp repository tìm, cập nhật và xóa thuộc tính một cách xác định.
+The composite primary key `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` ensures a session has at most one row per attribute name. This is an essential invariant allowing the repository to look up, update, and delete attributes deterministically.
 
-Ví dụ session `PRIMARY_ID = P1` có ba thuộc tính:
+For example, session `PRIMARY_ID = P1` has three attributes:
 
-| SESSION_PRIMARY_ID | ATTRIBUTE_NAME | Ý nghĩa |
+| SESSION_PRIMARY_ID | ATTRIBUTE_NAME | Meaning |
 |---|---|---|
-| P1 | `app.user.context` | Ngữ cảnh người dùng |
-| P1 | `app.ui.locale` | Ngôn ngữ giao diện |
-| P1 | `app.cart.id` | Mã giỏ hàng |
+| P1 | `app.user.context` | User context |
+| P1 | `app.ui.locale` | UI language |
+| P1 | `app.cart.id` | Cart ID |
 
-Nếu một request thêm `app.checkout.draft`, repository cần tạo một dòng mới. Nếu một request khác cùng thêm tên thuộc tính đó trước khi request đầu hoàn tất, cả hai có thể cùng phát lệnh insert cho khóa ghép giống nhau.
+If a request adds `app.checkout.draft`, the repository needs to create a new row. If another request also adds that same attribute name before the first request finishes, both can issue insert statements for the same composite key.
 
-## 2. Duplicate key khi hai request cùng thêm thuộc tính
+## 2. Duplicate Key When Two Requests Concurrently Add an Attribute
 
-Giả sử session `P1` chưa có thuộc tính `app.workflow.step`. Hai request A và B cùng nhận cookie session ID, được chuyển tới hai thread hoặc hai instance Spring:
+Suppose session `P1` does not yet have the `app.workflow.step` attribute. Two requests A and B receive the same session ID cookie and are routed to two threads or two Spring instances:
 
-1. A đọc session và thấy `app.workflow.step` chưa tồn tại.
-2. B cũng đọc session và thấy thuộc tính chưa tồn tại.
-3. A gọi `setAttribute("app.workflow.step", "ADDRESS")`.
-4. B gọi `setAttribute("app.workflow.step", "PAYMENT")`.
-5. Khi lưu, cả A và B có thể chọn đường insert vì snapshot của mỗi request đều xem thuộc tính là mới.
-6. Một transaction insert thành công; transaction còn lại đụng khóa chính `(P1, app.workflow.step)` và nhận duplicate key.
+1. A reads the session and sees `app.workflow.step` does not exist.
+2. B also reads the session and sees the attribute does not exist.
+3. A calls `setAttribute("app.workflow.step", "ADDRESS")`.
+4. B calls `setAttribute("app.workflow.step", "PAYMENT")`.
+5. When saving, both A and B may take the insert path because each request's snapshot treats the attribute as new.
+6. One transaction inserts successfully; the other hits the primary key `(P1, app.workflow.step)` and receives a duplicate key error.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as JDBC database
-    A->>DB: Đọc session P1 (chưa có workflow.step)
-    B->>DB: Đọc session P1 (chưa có workflow.step)
+    A->>DB: Read session P1 (missing workflow.step)
+    B->>DB: Read session P1 (missing workflow.step)
     A->>A: setAttribute(workflow.step, ADDRESS)
     B->>B: setAttribute(workflow.step, PAYMENT)
     A->>DB: INSERT (P1, workflow.step)
-    DB-->>A: Thành công
+    DB-->>A: Success
     B->>DB: INSERT (P1, workflow.step)
     DB-->>B: Duplicate key
 ```
 
-Duplicate key ở đây không nhất thiết có nghĩa schema sai. Nó có thể là kết quả hợp lệ của hai request cạnh tranh trên cùng một thuộc tính mới. Tuy nhiên, không nên mặc định mọi lỗi duplicate key đều có thể bỏ qua: lỗi có thể xuất phát từ việc insert trùng session row, ID bị tái sử dụng, dữ liệu migration hoặc constraint khác.
+A duplicate key here does not necessarily mean the schema is wrong. It can be a legitimate consequence of two requests racing on the same new attribute. However, you should not blindly ignore every duplicate key error: the error may stem from inserting a duplicate session row, reused IDs, migration data, or another constraint.
 
-## 3. Phân biệt xung đột trên session row và attribute row
+## 3. Distinguishing Conflicts on the Session Row vs. the Attribute Row
 
-Hai bảng có các khóa duy nhất khác nhau, nên cần đọc đúng constraint trong exception:
+The two tables have different unique keys, so inspect the exact constraint in the exception:
 
-| Vị trí xung đột | Khóa thường gặp | Nguyên nhân cần kiểm tra |
+| Conflict Location | Common Key | Causes to Check |
 |---|---|---|
-| `SPRING_SESSION` primary key | `PRIMARY_ID` | Hai lần tạo cùng bản ghi nội bộ, retry insert không idempotent hoặc ID bị dùng lại |
-| `SPRING_SESSION` unique session ID | `SESSION_ID` | Session ID trùng, luồng tạo session bị lặp hoặc dữ liệu được khôi phục/import không nhất quán |
-| `SPRING_SESSION_ATTRIBUTES` primary key | `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` | Hai request cùng insert một tên thuộc tính cho cùng session |
-| Foreign key attribute → session | `SESSION_PRIMARY_ID` | Attribute insert xảy ra khi session cha không còn hoặc chưa được tạo thành công |
+| `SPRING_SESSION` primary key | `PRIMARY_ID` | Creating the same internal record twice, non-idempotent insert retry, or reused ID |
+| `SPRING_SESSION` unique session ID | `SESSION_ID` | Duplicate session ID, repeated session creation flow, or inconsistent restored/imported data |
+| `SPRING_SESSION_ATTRIBUTES` primary key | `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` | Two requests concurrently inserting the same attribute name for the same session |
+| Foreign key attribute → session | `SESSION_PRIMARY_ID` | Attribute insert occurred when the parent session no longer exists or was not successfully created yet |
 
-Đừng bắt mọi `DuplicateKeyException` rồi coi là thành công. Trước khi xử lý, xác định bảng, constraint, session ID liên quan (dùng mã tương quan an toàn thay vì ghi cookie) và thao tác SQL gây lỗi. Duplicate ở bảng attribute có thể được giải quyết bằng upsert theo chính sách rõ ràng; duplicate ở bảng session có thể cần kiểm tra luồng tạo và ID.
+Do not catch every `DuplicateKeyException` and treat it as success. Before handling it, identify the table, constraint, related session ID (using a safe correlation ID rather than logging the cookie), and the failing SQL operation. Duplicates on the attribute table can be resolved with an upsert under a clear policy; duplicates on the session table may require checking creation and ID generation flows.
 
-## 4. Cập nhật thuộc tính đã tồn tại cũng có thể mất dữ liệu
+## 4. Updating an Existing Attribute Can Also Lose Data
 
-Duplicate key thường nổi bật khi hai request cùng thêm một thuộc tính mới. Với thuộc tính đã tồn tại, hai request có thể cùng đọc giá trị cũ rồi ghi giá trị mới. Ví dụ:
+Duplicate keys usually stand out when two requests concurrently add a new attribute. For an existing attribute, two requests can both read the old value and then write a new value. Example:
 
-1. A và B cùng đọc `app.cart.count = 1`.
-2. A tính giá trị mới là `2`.
-3. B cũng tính giá trị mới là `2`.
-4. A cập nhật dòng thuộc tính thành `2`.
-5. B cập nhật dòng đó thành `2`.
+1. A and B both read `app.cart.count = 1`.
+2. A computes the new value as `2`.
+3. B also computes the new value as `2`.
+4. A updates the attribute row to `2`.
+5. B updates that row to `2`.
 
-Nếu nghiệp vụ mong hai thao tác tăng tạo ra `3`, kết quả `2` là lost update. Câu lệnh `UPDATE` thành công ở cả hai request nhưng một thao tác logic đã bị mất.
+If business logic expects two increments to produce `3`, the result `2` is a lost update. The `UPDATE` statement succeeded in both requests, yet one logical operation was lost.
 
-Một trường hợp khác là A xóa thuộc tính trong khi B cập nhật snapshot cũ. Nếu B lưu sau A, thuộc tính có thể được tạo lại hoặc ghi đè trở lại. Nếu A lưu sau B, giá trị B vừa cập nhật có thể biến mất. `SaveMode` và `FlushMode` quyết định thuộc tính nào và khi nào được lưu; chúng không cung cấp khóa độc quyền cho toàn bộ chuỗi đọc–sửa–ghi.
+Another case is A deleting an attribute while B updates a stale snapshot. If B saves after A, the attribute may be recreated or overwritten back. If A saves after B, the value B just updated may vanish. `SaveMode` and `FlushMode` determine which attributes are saved and when; they do not provide an exclusive lock across the entire read–modify–write sequence.
 
-Với dữ liệu có thể chấp nhận cập nhật cuối cùng thắng, cần ghi rõ chính sách đó. Với số lượng giỏ hàng, hạn mức, trạng thái thanh toán hoặc quyền truy cập, hãy đưa phép cập nhật vào bảng nghiệp vụ và dùng transaction, optimistic locking hoặc câu lệnh nguyên tử.
+For data where last-write-wins is acceptable, document that policy explicitly. For cart quantities, quotas, payment statuses, or access permissions, move updates into business tables and use transactions, optimistic locking, or atomic statements.
 
-## 5. Truy vấn insert, update và delete thuộc tính
+## 5. Attribute Insert, Update, and Delete Queries
 
-Repository JDBC cần thực hiện các thao tác cơ bản trên bảng thuộc tính. Dạng SQL khái quát:
+A JDBC repository needs to perform basic operations on the attributes table. Conceptual SQL forms:
 
 ```sql
--- Thêm thuộc tính mới
+-- Add a new attribute
 INSERT INTO SPRING_SESSION_ATTRIBUTES
     (SESSION_PRIMARY_ID, ATTRIBUTE_NAME, ATTRIBUTE_BYTES)
 VALUES (?, ?, ?);
 
--- Cập nhật thuộc tính đã tồn tại
+-- Update an existing attribute
 UPDATE SPRING_SESSION_ATTRIBUTES
 SET ATTRIBUTE_BYTES = ?
 WHERE SESSION_PRIMARY_ID = ?
   AND ATTRIBUTE_NAME = ?;
 
--- Xóa một thuộc tính
+-- Delete an attribute
 DELETE FROM SPRING_SESSION_ATTRIBUTES
 WHERE SESSION_PRIMARY_ID = ?
   AND ATTRIBUTE_NAME = ?;
 ```
 
-Các câu lệnh trên mô tả ý nghĩa, không phải bản sao đảm bảo đúng thứ tự tham số của mọi phiên bản repository. Khi thay câu SQL mà Spring Session sử dụng, phải giữ nguyên hợp đồng tham số, kiểu dữ liệu, tên bảng/cột và số hàng bị tác động mà implementation mong đợi.
+The statements above illustrate intent, not a guaranteed exact parameter order across every repository version. When replacing SQL used by Spring Session, preserve the parameter contract, data types, table/column names, and affected row counts expected by the implementation.
 
-Với thuộc tính mới, insert tạo dòng theo khóa ghép. Với thuộc tính đã tồn tại, update thay byte đã serialize. Với xóa, delete loại bỏ dòng thuộc tính. Foreign key và cascade behavior phụ thuộc schema; repository cũng cần xóa các thuộc tính khi session cha bị xóa hoặc hết hạn.
+For a new attribute, insert creates a row keyed by the composite key. For an existing attribute, update replaces the serialized bytes. For removal, delete removes the attribute row. Foreign key and cascade behavior depend on the schema; the repository must also delete attributes when the parent session is deleted or expires.
 
-## 6. Khi nào nên dùng UPSERT?
+## 6. When Should UPSERT Be Used?
 
-UPSERT kết hợp insert và update trong một câu lệnh logic: nếu khóa chưa tồn tại thì thêm dòng; nếu đã tồn tại thì cập nhật. Nó hữu ích khi hai request cùng cố thêm một thuộc tính và ứng dụng muốn quy định rõ giá trị nào được giữ.
+UPSERT combines insert and update in a single logical statement: if the key does not exist, insert a row; if it already exists, update it. It is useful when two requests simultaneously try to add an attribute and the application wants to explicitly specify which value is kept.
 
-Ví dụ chính sách **last writer wins**: nếu dòng chưa tồn tại thì insert; nếu đã tồn tại thì thay `ATTRIBUTE_BYTES` bằng giá trị của câu lệnh đang chạy. Khi request thứ hai gặp cùng khóa, nó không nhận duplicate key mà thực hiện nhánh update.
+For example, a **last writer wins** policy: if the row does not exist, insert; if it already exists, replace `ATTRIBUTE_BYTES` with the value from the running statement. When the second request hits the same key, it does not receive a duplicate key error and instead executes the update branch.
 
-UPSERT giải quyết xung đột insert ở cấp một dòng. Nó không giải quyết lost update ở cấp nghiệp vụ nếu cả hai request đều tính giá trị từ cùng snapshot cũ. Nếu A và B cùng tính `count=2`, UPSERT vẫn có thể ghi `2` hai lần. Muốn tăng bộ đếm đúng, cần phép toán nguyên tử trên dữ liệu nghiệp vụ hoặc khóa/version phù hợp.
+UPSERT resolves insert conflicts at the single-row level. It does not solve business-level lost updates if both requests computed their values from the same stale snapshot. If A and B both compute `count=2`, UPSERT can still write `2` twice. To increment a counter accurately, use an atomic operation on business data or appropriate locking/versioning.
 
-## 7. Cú pháp UPSERT theo từng database
+## 7. UPSERT Syntax by Database
 
-Không có một cú pháp UPSERT duy nhất dùng được trên mọi database. Truy vấn tùy chỉnh phải theo dialect thực tế.
+There is no single UPSERT syntax that works across all databases. Custom queries must follow the actual dialect.
 
 ### 7.1. PostgreSQL: ON CONFLICT
 
-PostgreSQL hỗ trợ `ON CONFLICT` với constraint hoặc danh sách cột xung đột:
+PostgreSQL supports `ON CONFLICT` with a constraint or list of conflicting columns:
 
 ```sql
 INSERT INTO SPRING_SESSION_ATTRIBUTES
@@ -159,13 +159,13 @@ ON CONFLICT (SESSION_PRIMARY_ID, ATTRIBUTE_NAME)
 DO UPDATE SET ATTRIBUTE_BYTES = EXCLUDED.ATTRIBUTE_BYTES;
 ```
 
-`EXCLUDED.ATTRIBUTE_BYTES` là giá trị mà câu insert định ghi. Khi khóa ghép đã tồn tại, câu lệnh cập nhật dòng hiện có. Cú pháp này nhắm đúng xung đột trên cặp khóa thuộc tính; vẫn cần bảo đảm foreign key session cha tồn tại và xử lý lỗi constraint khác.
+`EXCLUDED.ATTRIBUTE_BYTES` is the value the insert intended to write. When the composite key already exists, the statement updates the existing row. This syntax targets conflicts on the attribute key pair; you still need to ensure the parent session foreign key exists and handle other constraint errors.
 
-Nếu muốn chính sách **không ghi đè giá trị đã có**, có thể dùng `DO NOTHING`, nhưng khi đó request thứ hai không áp dụng giá trị mới. Chỉ chọn cách này khi semantics nghiệp vụ thực sự là “first writer wins” hoặc thuộc tính chỉ được khởi tạo một lần.
+If you want a **do not overwrite existing value** policy, you can use `DO NOTHING`, though the second request's new value will not be applied. Only choose this when the business semantics are truly "first writer wins" or the attribute is initialized once.
 
-### 7.2. MySQL và MariaDB: ON DUPLICATE KEY UPDATE
+### 7.2. MySQL and MariaDB: ON DUPLICATE KEY UPDATE
 
-MySQL/MariaDB hỗ trợ `ON DUPLICATE KEY UPDATE`:
+MySQL/MariaDB supports `ON DUPLICATE KEY UPDATE`:
 
 ```sql
 INSERT INTO SPRING_SESSION_ATTRIBUTES
@@ -175,13 +175,13 @@ ON DUPLICATE KEY UPDATE
     ATTRIBUTE_BYTES = VALUES(ATTRIBUTE_BYTES);
 ```
 
-Trong các phiên bản MySQL mới, hàm `VALUES(column)` trong nhánh update đã bị đánh dấu deprecated; cú pháp alias của hàng insert có thể được dùng theo phiên bản. MariaDB có khác biệt riêng về hỗ trợ cú pháp. Hãy kiểm tra phiên bản server và viết câu lệnh theo đúng dialect.
+In newer MySQL versions, the `VALUES(column)` function in the update clause has been marked deprecated; inserted-row alias syntax can be used depending on the version. MariaDB has its own syntax support differences. Check your server version and write the statement in the exact dialect.
 
-`ON DUPLICATE KEY UPDATE` được kích hoạt bởi bất kỳ unique key nào có xung đột. Với bảng thuộc tính chuẩn, khóa chính ghép là xung đột dự kiến. Nếu bảng có thêm unique constraint, cần xác minh câu lệnh không vô tình cập nhật một dòng khác khi constraint không mong muốn bị trùng.
+`ON DUPLICATE KEY UPDATE` is triggered by any conflicting unique key. With the standard attributes table, the composite primary key is the expected conflict. If the table has additional unique constraints, verify that the statement cannot accidentally update a different row when an unintended constraint collides.
 
 ### 7.3. Oracle: MERGE
 
-Oracle hỗ trợ `MERGE` để cập nhật dòng khớp hoặc insert khi chưa có:
+Oracle supports `MERGE` to update matching rows or insert when absent:
 
 ```sql
 MERGE INTO SPRING_SESSION_ATTRIBUTES target
@@ -204,11 +204,11 @@ WHEN NOT MATCHED THEN
             source.ATTRIBUTE_BYTES);
 ```
 
-`MERGE` giúp diễn đạt upsert trong một statement, nhưng hành vi khi nhiều transaction đồng thời chạm cùng khóa vẫn cần được kiểm tra theo isolation level và phiên bản Oracle. Không giả định `MERGE` luôn miễn nhiễm duplicate key hoặc deadlock.
+`MERGE` expresses an upsert in a single statement, yet its behavior when multiple concurrent transactions touch the same key must still be tested under your isolation level and Oracle version. Do not assume `MERGE` is always immune to duplicate keys or deadlocks.
 
-### 7.4. SQL Server: UPDATE/INSERT có khóa hoặc retry
+### 7.4. SQL Server: Locking UPDATE/INSERT or Retry
 
-SQL Server hỗ trợ `MERGE`, nhưng trong nhiều hệ thống người vận hành chọn mẫu update-then-insert có transaction và locking rõ ràng để kiểm soát race. Ví dụ minh họa:
+SQL Server supports `MERGE`, but in many systems operators choose an update-then-insert pattern with explicit transactions and locking to control races. Illustrative example:
 
 ```sql
 BEGIN TRANSACTION;
@@ -228,25 +228,25 @@ END;
 COMMIT TRANSACTION;
 ```
 
-Đây là mẫu SQL minh họa, cần đánh giá index, isolation, deadlock và cách Spring Session bind tham số trước khi dùng làm custom query. Có thể cần xử lý retry khi gặp deadlock hoặc duplicate race tùy cấu hình và workload.
+This is an illustrative SQL pattern; evaluate indexes, isolation, deadlocks, and how Spring Session binds parameters before using it as a custom query. Retry handling for deadlocks or duplicate races may be needed depending on configuration and workload.
 
-## 8. Chọn chính sách khi hai request thêm cùng thuộc tính
+## 8. Choosing a Policy When Two Requests Add the Same Attribute
 
-Trước khi thay SQL insert bằng UPSERT, xác định kết quả mong muốn:
+Before replacing the insert SQL with UPSERT, decide on the desired outcome:
 
-| Chính sách | Cách xử lý khi khóa đã tồn tại | Khi phù hợp |
+| Policy | Handling When Key Already Exists | When Suitable |
 |---|---|---|
-| First writer wins | Bỏ qua giá trị insert sau (`DO NOTHING` hoặc tương đương) | Thuộc tính khởi tạo một lần, giá trị đầu tiên là chuẩn |
-| Last writer wins | Update bằng payload của request ghi sau | Thuộc tính giao diện hoặc trạng thái tạm chấp nhận ghi đè |
-| Reject conflict | Trả lỗi xung đột để caller đọc lại và quyết định | Cần phát hiện request cạnh tranh thay vì âm thầm ghi đè |
-| Optimistic concurrency | So sánh version rồi update khi version còn đúng | Dữ liệu cần phát hiện cập nhật dựa trên snapshot cũ |
-| Atomic business operation | Dùng câu lệnh nghiệp vụ như `count = count + ?` trong transaction | Bộ đếm, hạn mức hoặc số lượng không được mất cập nhật |
+| First writer wins | Ignore the later insert value (`DO NOTHING` or equivalent) | One-time initialized attribute where the first value is authoritative |
+| Last writer wins | Update with the later writer request's payload | UI attributes or transient state where overwriting is acceptable |
+| Reject conflict | Return a conflict error so the caller re-reads and decides | Need to detect racing requests instead of silently overwriting |
+| Optimistic concurrency | Compare version and update only if the version still matches | Data requiring detection of updates based on stale snapshots |
+| Atomic business operation | Use a business statement like `count = count + ?` inside a transaction | Counters, quotas, or quantities that must not lose updates |
 
-Không có chính sách nào đúng cho mọi thuộc tính. Với `app.ui.locale`, last writer wins có thể hợp lý. Với `app.checkout.payment-status`, ghi đè tùy thứ tự request có thể gây trạng thái sai; dữ liệu này cần được quản lý ở kho nghiệp vụ có quy tắc chuyển trạng thái rõ ràng.
+No single policy fits every attribute. For `app.ui.locale`, last writer wins may be reasonable. For `app.checkout.payment-status`, overwriting based on request arrival order can produce invalid states; such data should be managed in a business store with explicit state transition rules.
 
-## 9. Tùy chỉnh SQL của JdbcIndexedSessionRepository
+## 9. Customizing SQL of JdbcIndexedSessionRepository
 
-Spring Session JDBC cung cấp `JdbcIndexedSessionRepository` và các extension point để tùy chỉnh schema hoặc câu SQL theo database. Trong Spring Boot, có thể dùng `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` để điều chỉnh repository sau khi được cấu hình. Một ví dụ phổ biến là đổi table name hoặc các truy vấn mà repository sử dụng.
+Spring Session JDBC provides `JdbcIndexedSessionRepository` and extension points to customize the schema or SQL queries per database. In Spring Boot, you can use `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` to adjust the repository after it is configured. A common example is changing the table name or the queries used by the repository.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -262,141 +262,141 @@ public class JdbcSessionRepositoryConfiguration {
             jdbcSessionRepositoryCustomizer() {
         return repository -> {
             repository.setTableName("APP_SESSION");
-            // Có thể tùy chỉnh các query được phiên bản repository hỗ trợ.
+            // You can customize queries supported by the repository version.
         };
     }
 }
 ```
 
-Ví dụ trên minh họa điểm mở rộng; package, setter và khả năng thay từng câu SQL phụ thuộc phiên bản Spring Session JDBC. Trước khi triển khai, kiểm tra API đúng phiên bản và mã nguồn/schema script đi kèm dependency. Không giả định mọi phiên bản đều cho phép thay một query attribute độc lập.
+The example above illustrates the extension point; packages, setters, and the ability to replace individual SQL queries depend on the Spring Session JDBC version. Before implementing, check the exact version's API and the source/schema scripts bundled with the dependency. Do not assume every version allows replacing an attribute query independently.
 
-Khi tùy chỉnh câu insert/update/delete thuộc tính, cần bảo đảm:
+When customizing attribute insert/update/delete queries, make sure to:
 
-- Giữ đúng ý nghĩa các cột và thứ tự bind parameter mà repository yêu cầu.
-- Dùng tên bảng và schema đồng nhất với cấu hình table prefix/table name.
-- Không bỏ qua foreign key hoặc constraint cần thiết.
-- Trả về row count phù hợp với logic repository nếu implementation dựa vào số hàng cập nhật.
-- Bảo đảm update không vô tình cập nhật nhiều dòng.
-- Giữ thao tác xóa session, xóa thuộc tính và cleanup hết hạn tương thích với schema mới.
-- Kiểm thử cả trường hợp insert mới, update cũ, delete, session không tồn tại và xung đột đồng thời.
+- Preserve the exact column semantics and bind parameter order expected by the repository.
+- Use table and schema names consistent with the table prefix/table name configuration.
+- Do not bypass required foreign keys or constraints.
+- Return row counts matching repository logic if the implementation relies on updated row counts.
+- Ensure updates cannot accidentally modify multiple rows.
+- Keep session deletion, attribute deletion, and expiration cleanup compatible with the new schema.
+- Test new inserts, updates of existing rows, deletes, nonexistent sessions, and concurrent conflicts.
 
-Nếu custom upsert chỉ thay câu insert attribute nhưng repository còn dùng một câu update khác khi thuộc tính đã tồn tại, cần xác minh cả hai đường đi. Nếu custom SQL thay đổi số hàng bị tác động hoặc không báo lỗi theo cách repository mong đợi, trạng thái trong bộ nhớ có thể khác trạng thái trong database.
+If a custom upsert only replaces the attribute insert query while the repository still uses a separate update query when the attribute already exists, verify both code paths. If custom SQL changes the affected row count or fails to report errors as the repository expects, in-memory state can diverge from database state.
 
-## 10. Retry duplicate key đúng cách
+## 10. Retrying Duplicate Keys Properly
 
-Một cách khác để xử lý insert cạnh tranh là bắt duplicate key rồi thử update. Đây là mô hình insert-first, update-on-conflict:
+Another way to handle racing inserts is to catch the duplicate key error and then attempt an update. This is the insert-first, update-on-conflict pattern:
 
-1. Thử insert thuộc tính.
-2. Nếu thành công, hoàn tất.
-3. Nếu database báo đúng constraint khóa thuộc tính đã tồn tại, thực hiện update dòng đó.
-4. Nếu update không tìm thấy dòng hoặc lỗi thuộc constraint khác, truyền lỗi lên để xử lý.
+1. Attempt to insert the attribute.
+2. If it succeeds, finish.
+3. If the database reports that the specific attribute key constraint already exists, update that row.
+4. If the update finds no row or the error belongs to another constraint, propagate the error for handling.
 
-Không nên bắt `DataIntegrityViolationException` chung chung rồi chạy update mà không xác định constraint. Lỗi có thể là foreign key vi phạm, dữ liệu quá dài, cột không null bị thiếu hoặc lỗi unique ở bảng session. Chỉ retry khi lỗi được phân loại là duplicate của đúng khóa thuộc tính.
+Do not catch a generic `DataIntegrityViolationException` and run an update without identifying the constraint. The error could be a foreign key violation, data truncation, a missing non-null column, or a unique error on the session table. Only retry when the error is classified as a duplicate of the exact attribute key.
 
-Retry phải nằm trong ranh giới transaction phù hợp. Một số database đánh dấu transaction hiện tại là failed sau lỗi constraint; PostgreSQL chẳng hạn yêu cầu rollback tới savepoint hoặc kết thúc transaction trước khi chạy statement tiếp theo. Vì vậy, không phải lúc nào cũng có thể bắt exception rồi tiếp tục update trong cùng transaction. Cần dùng upsert native hoặc cơ chế retry transaction mới theo đặc tính database.
+Retries must occur within appropriate transaction boundaries. Some databases mark the current transaction as failed after a constraint error; PostgreSQL, for instance, requires rolling back to a savepoint or ending the transaction before running the next statement. Consequently, you cannot always catch an exception and continue updating inside the same transaction. Use a native upsert or a new-transaction retry mechanism according to database characteristics.
 
-Nếu retry toàn bộ thao tác save, cần xem thao tác có idempotent hay không. Không lặp vô hạn; dùng số lần retry giới hạn, backoff phù hợp và metrics để phát hiện contention tăng cao.
+If retrying the entire save operation, determine whether the operation is idempotent. Never loop indefinitely; use bounded retry counts, appropriate backoff, and metrics to detect rising contention.
 
-## 11. Transaction isolation và khóa
+## 11. Transaction Isolation and Locking
 
-Isolation level quyết định các transaction nhìn thấy thay đổi của nhau như thế nào. Với session attribute, vấn đề thường là cả hai request cùng đọc snapshot cũ rồi cùng ghi. `READ COMMITTED` không tự ngăn lost update; `REPEATABLE READ` hoặc `SERIALIZABLE` cũng không nên được chọn chỉ dựa trên tên mức cô lập mà không kiểm thử database thực tế.
+Isolation levels determine how transactions observe one another's changes. With session attributes, the typical issue is two requests both reading a stale snapshot and both writing. `READ COMMITTED` does not automatically prevent lost updates; `REPEATABLE READ` or `SERIALIZABLE` should likewise not be chosen based solely on the isolation level name without testing against the real database.
 
-Một số lựa chọn:
+Several options:
 
-- **Unique constraint:** bắt buộc để ngăn hai dòng cùng session và attribute name. Đây là lớp bảo vệ cuối cùng cho tính duy nhất.
-- **UPSERT:** xử lý insert/update tại một khóa theo semantics của database.
-- **Row-level lock:** khóa dòng session hoặc attribute trong transaction khi cần tuần tự hóa thao tác. Khóa có thể làm tăng thời gian chờ và deadlock.
-- **Optimistic locking:** thêm version và cập nhật với điều kiện version cũ còn đúng. Cần schema/repository tùy chỉnh; không phải tính năng tự động của mọi session attribute.
-- **Serializable transaction:** có thể phát hiện hoặc ngăn một số anomaly nhưng tăng khả năng serialization failure và retry.
-- **Atomic business SQL:** thực hiện phép toán trong database thay vì đọc giá trị cũ về ứng dụng rồi ghi lại.
+- **Unique constraint:** mandatory to prevent two rows with the same session and attribute name. This is the last line of defense for uniqueness.
+- **UPSERT:** handles insert/update on a single key according to database semantics.
+- **Row-level lock:** locks the session or attribute row inside a transaction when operations must be serialized. Locking can increase wait times and deadlocks.
+- **Optimistic locking:** adds a version and updates conditioned on the old version still matching. Requires custom schema/repository; not an automatic feature of every session attribute.
+- **Serializable transaction:** can detect or prevent certain anomalies but increases the likelihood of serialization failures and retries.
+- **Atomic business SQL:** performs calculations in the database rather than reading old values into the application and writing them back.
 
-Không nên khóa toàn bộ session trong thời gian dài để bảo vệ một thuộc tính nhỏ. Nếu cần nhất quán mạnh cho dữ liệu nghiệp vụ, đặt transaction và khóa ở bảng nghiệp vụ thay vì biến session thành kho giao dịch.
+Avoid locking the entire session for a long duration just to protect a small attribute. If strong consistency is needed for business data, place transactions and locks on business tables instead of turning the session into a transactional store.
 
-## 12. Kiểm tra row count và trạng thái thực tế
+## 12. Checking Row Counts and Actual State
 
-Khi tùy chỉnh câu SQL, row count có thể có ý nghĩa. Ví dụ update một thuộc tính dự kiến phải tác động một dòng. Nếu update trả về 0, có thể thuộc tính chưa tồn tại, session đã bị xóa hoặc điều kiện WHERE không khớp. Nếu tác động nhiều hơn một dòng, constraint hoặc điều kiện truy vấn có vấn đề.
+When customizing SQL statements, row counts can carry meaning. For example, updating a single attribute is expected to affect one row. If the update returns `0`, the attribute may not exist yet, the session may have been deleted, or the `WHERE` condition did not match. If it affects more than one row, there is a problem with constraints or query predicates.
 
-Đối với một upsert, database driver có thể báo row count khác nhau tùy nhánh insert/update và cấu hình JDBC. Không giả định mọi dialect đều trả cùng con số. Hãy đọc cách repository dùng kết quả `update()` và viết integration test theo driver thực tế.
+For an upsert, a database driver may report different row counts depending on the insert/update branch and JDBC configuration. Do not assume every dialect returns the same number. Read how the repository uses the `update()` result and write integration tests against the real driver.
 
-Sau khi xảy ra duplicate key hoặc retry, cần xác minh trạng thái cuối bằng truy vấn repository hoặc đọc lại session trong transaction/request mới. Không chỉ dựa vào việc không còn exception để kết luận dữ liệu đúng.
+After a duplicate key or retry occurs, verify the final state by querying the repository or reloading the session in a new transaction/request. Do not rely solely on the absence of exceptions to conclude the data is correct.
 
-## 13. Tương tác với SaveMode và FlushMode
+## 13. Interaction with SaveMode and FlushMode
 
-`SaveMode` quyết định thuộc tính nào được lưu, còn `FlushMode` quyết định thời điểm repository ghi session. Với JDBC, các chính sách này ảnh hưởng thời điểm và số lượng câu SQL phát sinh, nhưng không thay thế khóa database hoặc optimistic concurrency.
+`SaveMode` determines which attributes are saved, while `FlushMode` determines when the repository writes the session. With JDBC, these policies affect when and how many SQL statements are generated, but they do not replace database locks or optimistic concurrency.
 
-- `ON_SET_ATTRIBUTE` phù hợp khi ứng dụng dùng `setAttribute` và `removeAttribute` tường minh. Nếu hai request cùng thêm thuộc tính mới, repository vẫn có thể phát hai insert cạnh tranh.
-- `ON_GET_ATTRIBUTE` có thể khiến nhiều thuộc tính được đưa vào tập lưu sau khi đọc, tăng số update/insert trong request có truy cập session.
-- `ALWAYS` có thể ghi nhiều thuộc tính hơn và làm tăng contention trên bảng attribute.
-- `ON_SAVE` gom thay đổi tới thời điểm save theo vòng đời request.
-- `IMMEDIATE` có thể đẩy thao tác ghi sớm hơn, nhưng không biến các lần ghi thành một thao tác nguyên tử.
+- `ON_SET_ATTRIBUTE` fits when the application explicitly uses `setAttribute` and `removeAttribute`. If two requests both add a new attribute, the repository can still issue two competing inserts.
+- `ON_GET_ATTRIBUTE` can cause more attributes to be included in the save set after reading, increasing updates/inserts in requests that access the session.
+- `ALWAYS` can write more attributes and increase contention on the attributes table.
+- `ON_SAVE` batches changes until the save point in the request lifecycle.
+- `IMMEDIATE` can push writes earlier, but it does not turn multiple writes into a single atomic operation.
 
-Nếu đang điều tra duplicate key, hãy ghi nhận SaveMode, FlushMode, số request đồng thời và SQL thực tế. Thay đổi mode có thể làm lỗi ít xuất hiện hơn hoặc xuất hiện ở thời điểm khác, nhưng phải xử lý nguyên nhân cạnh tranh ở repository/database.
+When investigating duplicate keys, record `SaveMode`, `FlushMode`, the number of concurrent requests, and the actual SQL. Changing modes may make the error appear less often or at a different time, yet the underlying contention must be addressed at the repository/database layer.
 
-## 14. Kiểm thử tranh chấp thuộc tính
+## 14. Testing Attribute Contention
 
-Kiểm thử đơn luồng không phát hiện được race condition. Cần dùng database thật hoặc container của đúng engine và chạy các request đồng thời cùng một session ID.
+Single-threaded tests cannot detect race conditions. Use a real database or container of the exact engine and run concurrent requests sharing the same session ID.
 
-| Trường hợp | Cách kiểm thử | Điều cần xác minh |
+| Case | How to Test | What to Verify |
 |---|---|---|
-| Insert thuộc tính mới | Hai transaction cùng thêm một tên thuộc tính | Duplicate được xử lý theo chính sách đã chọn |
-| Insert khác tên | Hai request thêm hai thuộc tính khác nhau | Cả hai thuộc tính được lưu, không mất dữ liệu không liên quan |
-| Update cùng thuộc tính | Hai request ghi giá trị khác nhau | Chính sách last-writer, conflict hoặc versioning rõ ràng |
-| Delete và update | Một request xóa, request khác cập nhật | Kết quả phù hợp chính sách, không có trạng thái bất ngờ |
-| Duplicate ở session row | Tạo/retry session với ID trùng trong test | Lỗi được phân loại khác duplicate attribute |
-| Foreign key conflict | Xóa session cha trong lúc insert attribute | Transaction thất bại có kiểm soát; không để orphan row |
-| Upsert native | Chạy trên đúng dialect và JDBC driver | Insert và update hoạt động đúng; row count được hiểu đúng |
-| Retry duplicate | Mô phỏng constraint cụ thể | Chỉ lỗi đúng constraint được retry; transaction phục hồi đúng |
-| SaveMode khác nhau | Chạy test với ON_SET_ATTRIBUTE và ALWAYS | SQL phát sinh và kết quả được xác minh |
-| Nhiều instance | Hai app context cùng database và session cookie | Hành vi nhất quán xuyên instance |
-| Deadlock/serialization failure | Tạo contention có kiểm soát | Retry giới hạn, không nhân đôi side effect |
+| Insert new attribute | Two transactions concurrently add the same attribute name | Duplicate is handled according to the chosen policy |
+| Insert different names | Two requests add two different attributes | Both attributes are saved with no unrelated data loss |
+| Update same attribute | Two requests write different values | Last-writer, conflict, or versioning policy is clear |
+| Delete and update | One request deletes while another updates | Outcome matches policy with no unexpected state |
+| Duplicate on session row | Create/retry session with duplicate ID in test | Error is classified separately from attribute duplicates |
+| Foreign key conflict | Delete parent session during attribute insert | Transaction fails cleanly without leaving orphan rows |
+| Native upsert | Run on the target dialect and JDBC driver | Insert and update both work; row count is interpreted properly |
+| Retry duplicate | Simulate specific constraint violation | Only the matching constraint error is retried; transaction recovers properly |
+| Different SaveModes | Run tests with `ON_SET_ATTRIBUTE` and `ALWAYS` | Generated SQL and results are verified |
+| Multiple instances | Two app contexts sharing database and session cookie | Behavior is consistent across instances |
+| Deadlock/serialization failure | Generate controlled contention | Bounded retries without duplicating side effects |
 
-Dùng barrier/latch trong test để đồng bộ hai request ngay sau khi cả hai đọc cùng snapshot, rồi cho chúng ghi đồng thời. Điều này giúp tái hiện race ổn định hơn so với việc gửi hai HTTP request ngẫu nhiên.
+Use a barrier/latch in tests to synchronize two requests right after both read the same snapshot, then let them write concurrently. This reproduces races much more reliably than firing two HTTP requests randomly.
 
-Không chỉ kiểm tra response status. Sau khi cả hai request hoàn tất, đọc lại session bằng repository ở một transaction mới và xác minh từng thuộc tính, index principal, thời hạn và trạng thái session cha.
+Do not check only the response status. After both requests finish, reload the session via the repository in a new transaction and verify every attribute, principal index, expiration, and parent session state.
 
-## 15. Chẩn đoán lỗi trong production
+## 15. Diagnosing Errors in Production
 
-Khi xuất hiện duplicate key hoặc mất thuộc tính, thu thập bằng chứng trước khi đổi SQL:
+When duplicate keys or lost attributes occur, gather evidence before changing SQL:
 
-1. Xác định database engine/version, JDBC driver và phiên bản Spring Session JDBC.
-2. Xác định constraint và bảng phát sinh lỗi từ SQLState, vendor error code và exception chain.
-3. Kiểm tra lỗi xảy ra ở insert session, insert attribute, update attribute hay delete.
-4. Ghi nhận request correlation ID, instance, thời điểm, SaveMode và FlushMode; tránh ghi session ID/cookie đầy đủ.
-5. Kiểm tra số request đồng thời trên cùng session và các lần retry.
-6. Đọc lại session qua repository để xác định trạng thái cuối.
-7. Đối chiếu row count và SQL query tùy chỉnh với schema thực tế.
-8. Nếu cần, bật SQL logging có kiểm soát trong môi trường staging; không log `ATTRIBUTE_BYTES` hoặc dữ liệu session nhạy cảm ở production.
+1. Identify the database engine/version, JDBC driver, and Spring Session JDBC version.
+2. Identify the failing constraint and table from `SQLState`, vendor error code, and the exception chain.
+3. Check whether the error occurred during session insert, attribute insert, attribute update, or delete.
+4. Record the request correlation ID, instance, timestamp, `SaveMode`, and `FlushMode`; avoid logging full session IDs/cookies.
+5. Check the number of concurrent requests on the same session and any retries.
+6. Re-read the session via the repository to determine the final state.
+7. Compare row counts and custom SQL queries against the actual schema.
+8. If needed, enable controlled SQL logging in staging; do not log `ATTRIBUTE_BYTES` or sensitive session data in production.
 
-Duplicate key tăng đột biến có thể cho thấy một endpoint tạo cùng thuộc tính trong nhiều request, một retry không idempotent hoặc một thay đổi SQL đã làm sai nhánh insert/update. Lost update thường khó thấy hơn vì SQL vẫn thành công; cần metrics nghiệp vụ và test concurrency để phát hiện.
+A spike in duplicate keys may indicate an endpoint creating the same attribute across multiple requests, a non-idempotent retry, or an SQL change that broke the insert/update branching. Lost updates are usually harder to spot because the SQL still succeeds; business metrics and concurrency tests are needed to catch them.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `DuplicateKeyException` trên attribute PK | Hai request cùng insert cùng tên thuộc tính | Dùng upsert theo dialect hoặc retry có phân loại constraint |
-| Duplicate key trên `SESSION_ID` | Luồng tạo session lặp hoặc ID bị trùng | Điều tra tạo session, retry và dữ liệu import; không xử lý như attribute conflict |
-| Thuộc tính mất dù không có lỗi SQL | Lost update do hai request cùng ghi snapshot cũ | Dùng versioning hoặc chuyển phép cập nhật sang bảng nghiệp vụ |
-| Thuộc tính bị tạo lại sau khi xóa | Request cũ lưu snapshot sau thao tác delete | Xác định chính sách delete/update và đồng bộ bằng version/transaction phù hợp |
-| Upsert không chạy trên database khác | Dùng cú pháp riêng dialect | Cung cấp query theo engine và kiểm thử đúng driver |
-| Retry tiếp tục thất bại trong cùng transaction | Database đã đánh dấu transaction rollback-only/failed | Dùng upsert native, savepoint hoặc retry transaction mới theo engine |
-| Custom query cập nhật 0 dòng | WHERE sai, session/attribute không tồn tại hoặc bind sai thứ tự | Kiểm tra placeholder, kiểu tham số và hợp đồng row count |
-| Update nhiều dòng | Điều kiện WHERE thiếu session ID hoặc attribute name | Ràng buộc đủ khóa ghép và giữ unique constraint |
-| `ALWAYS` làm database tải cao | Ghi lại toàn bộ session attributes quá thường xuyên | Chọn SaveMode phù hợp và giảm kích thước session |
-| Test không tái hiện race | Test tuần tự hoặc dùng mock repository | Dùng database thật và đồng bộ request bằng barrier/latch |
+| `DuplicateKeyException` on attribute PK | Two requests concurrently insert the same attribute name | Use dialect-specific upsert or constraint-classified retry |
+| Duplicate key on `SESSION_ID` | Repeated session creation flow or ID collision | Investigate session creation, retries, and imported data; do not treat as an attribute conflict |
+| Attribute lost despite no SQL error | Lost update due to two requests writing stale snapshots | Use versioning or move the update to a business table |
+| Attribute recreated after deletion | Stale request saves its snapshot after a delete operation | Define delete/update policy and synchronize with versioning/transactions |
+| Upsert fails on another database | Uses dialect-specific syntax | Provide engine-specific queries and test with the exact driver |
+| Retry keeps failing in the same transaction | Database marked the transaction rollback-only/failed | Use native upsert, savepoints, or new-transaction retries per engine |
+| Custom query updates 0 rows | Wrong `WHERE`, missing session/attribute, or wrong bind order | Check placeholders, parameter types, and row-count contract |
+| Multiple rows updated | `WHERE` clause missing session ID or attribute name | Constrain the full composite key and preserve the unique constraint |
+| `ALWAYS` causes high database load | Rewriting all session attributes too frequently | Choose an appropriate `SaveMode` and shrink session size |
+| Test fails to reproduce race | Sequential tests or mocked repository | Use a real database and synchronize requests with a barrier/latch |
 
-## 17. Quy trình chọn truy vấn và chính sách cập nhật
+## 17. Workflow for Choosing Queries and Update Policies
 
-Khi tùy chỉnh Spring Session JDBC để xử lý tranh chấp thuộc tính, thực hiện theo thứ tự:
+When customizing Spring Session JDBC to handle attribute contention, proceed in order:
 
-1. Xác nhận schema thực tế và khóa duy nhất trên `SPRING_SESSION` cùng `SPRING_SESSION_ATTRIBUTES`.
-2. Xác định xung đột nằm ở insert session, insert attribute, update hay delete.
-3. Xác định semantics cho thuộc tính: first writer wins, last writer wins, reject conflict hay optimistic concurrency.
-4. Giữ unique constraint làm hàng rào bảo vệ; không bỏ constraint chỉ để tránh duplicate key.
-5. Chọn truy vấn phù hợp dialect: `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `MERGE` hoặc update/insert có locking.
-6. Khi custom SQL, giữ đúng placeholder, bind order, table/column mapping và row-count contract của repository.
-7. Không bắt mọi `DuplicateKeyException`; chỉ retry lỗi đúng constraint và tôn trọng trạng thái transaction của database.
-8. Dùng transaction/versioning hoặc atomic SQL cho dữ liệu nghiệp vụ cần tránh lost update.
-9. Kiểm thử hai request đồng thời trên đúng database engine, sau đó đọc lại session qua repository.
-10. Theo dõi duplicate, deadlock, retry, latency và lỗi custom query sau triển khai.
+1. Confirm the actual schema and unique keys on `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`.
+2. Determine whether the conflict occurs on session insert, attribute insert, update, or delete.
+3. Define attribute semantics: first writer wins, last writer wins, reject conflict, or optimistic concurrency.
+4. Keep the unique constraint as a safeguard; never drop constraints just to avoid duplicate keys.
+5. Select a dialect-appropriate query: `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `MERGE`, or locking update/insert.
+6. When customizing SQL, preserve the placeholders, bind order, table/column mappings, and row-count contract of the repository.
+7. Do not catch all `DuplicateKeyException`s; only retry errors for the right constraint and respect the database's transaction state.
+8. Use transactions/versioning or atomic SQL for business data that must avoid lost updates.
+9. Test two concurrent requests against the target database engine, then re-read the session via the repository.
+10. Monitor duplicates, deadlocks, retries, latency, and custom query errors after deployment.
 
-Duplicate key trên bảng thuộc tính thường là dấu hiệu hai request cùng tạo một khóa `(session, attribute name)`. UPSERT có thể giải quyết insert cạnh tranh theo chính sách ghi đã chọn, nhưng không tự giải quyết mọi lost update. Câu SQL tùy chỉnh phải giữ đúng hợp đồng của `JdbcIndexedSessionRepository`, đúng dialect và đúng ranh giới transaction. Khi tách bạch xung đột insert, update và delete, ứng dụng Spring Session có thể lưu session qua nhiều instance ổn định hơn mà không làm yếu tính toàn vẹn của database.
+Duplicate keys on the attributes table are usually a sign that two requests concurrently created a `(session, attribute name)` key. UPSERT can resolve competing inserts under a chosen write policy, but it does not automatically prevent all lost updates. Custom SQL statements must honor `JdbcIndexedSessionRepository`'s contract, the target dialect, and transaction boundaries. Separating insert, update, and delete conflicts lets a Spring Session application store sessions reliably across multiple instances without weakening database integrity.

@@ -1,61 +1,61 @@
-# Timeout do transaction chưa commit
+# Timeouts Caused by Uncommitted Transactions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, một lỗi dễ gây hiểu lầm là `Scenario` chờ event hoặc trạng thái sau khi listener xử lý, nhưng hết thời gian chờ mặc dù `PublishedEvents` đã ghi nhận event nguồn. Nếu listener dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`, nguyên nhân có thể đơn giản là **transaction chứa lời gọi publish chưa commit**. Listener chưa được phép chạy; tăng timeout sẽ không tạo ra commit.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, a misleading failure occurs when `Scenario` waits for an event or post-listener state, yet times out even though `PublishedEvents` already recorded the source event. If the listener uses `@TransactionalEventListener(phase = AFTER_COMMIT)`, the cause may simply be that **the transaction containing the publish call has not committed yet**. The listener is not yet eligible to run; raising the timeout will not create a commit.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **publish event**, **commit transaction nguồn**, **listener hậu commit được kích hoạt**, **transaction ghi kết quả của listener** và **đọc được side effect từ test**.
-- Đọc tình huống `Scenario` timeout khi test `@Transactional` còn mở transaction hoặc tự rollback.
-- Giải thích vì sao `PublishedEvents` có event nguồn **không chứng minh** listener `AFTER_COMMIT` đã chạy.
-- Biết điều kiện để `@TransactionalEventListener(AFTER_COMMIT)` hoạt động, kể cả `fallbackExecution` mặc định và việc publish ngoài transaction.
-- Sử dụng `TransactionTemplate` tạo **ranh giới commit thực sự** trong test; tránh transaction bao ngoài khiến propagation `REQUIRED` chỉ tham gia transaction chưa kết thúc.
-- Viết `@ApplicationModuleTest` và `Scenario` chờ event kết quả bằng khóa tương quan, hoặc chờ state sau commit khi listener chỉ ghi database.
-- Phân biệt lỗi chưa commit với listener nằm ngoài bootstrap scope, sai predicate, lỗi `@Async` và sai kiểu event.
-- Hiểu vì sao callback hậu commit muốn ghi database thường cần **transaction mới**, đặc biệt khi cập nhật dữ liệu trong callback đồng bộ.
-- Kết hợp event assertions, kiểm thử database/tích hợp và `ApplicationModules.verify()` trong quality gate CI.
+- Distinguish **publishing an event**, **committing the source transaction**, **triggering the post-commit listener**, **the listener's outcome-writing transaction**, and **observing side effects from tests**.
+- Diagnose `Scenario` timeout situations when an `@Transactional` test keeps the transaction open or auto-rolls back.
+- Explain why `PublishedEvents` containing the source event **does not prove** the `AFTER_COMMIT` listener ran.
+- Understand the prerequisites for `@TransactionalEventListener(AFTER_COMMIT)` to fire, including default `fallbackExecution` and publishing outside a transaction.
+- Use `TransactionTemplate` to create a **real commit boundary** in tests; avoid outer transactions that cause `REQUIRED` propagation to merely join an unfinished transaction.
+- Write `@ApplicationModuleTest` and `Scenario` tests waiting for outcome events by correlation key, or waiting on post-commit state when the listener only writes to the database.
+- Distinguish uncommitted-transaction failures from listeners outside bootstrap scope, wrong predicates, `@Async` errors, and wrong event types.
+- Understand why a post-commit callback writing to the database usually needs a **new transaction**, especially when persisting data inside a synchronous callback.
+- Combine event assertions, database/integration tests, and `ApplicationModules.verify()` in CI quality gates.
 
-## 1. Triệu chứng: event nguồn có rồi nhưng Scenario vẫn chờ
+## 1. Symptom: Source Event Exists Yet Scenario Still Waits
 
-Xét luồng nghiệp vụ đơn giản:
+Consider a simple business flow:
 
-1. Module `payments` xác nhận thanh toán và publish `PaymentCaptured`.
-2. Sau khi transaction xác nhận thanh toán **commit thành công**, module `receipts` chuẩn bị biên nhận.
-3. Listener của `receipts` phát event kết quả `ReceiptPrepared`.
-4. Test chờ `ReceiptPrepared` bằng `Scenario`.
+1. The `payments` module captures a payment and publishes `PaymentCaptured`.
+2. After the payment-capture transaction **commits successfully**, the `receipts` module prepares a receipt.
+3. The `receipts` listener emits the outcome event `ReceiptPrepared`.
+4. The test waits for `ReceiptPrepared` using `Scenario`.
 
 ```text
-PaymentCaptured đã publish?                 CÓ
-Transaction xác nhận thanh toán đã commit?  CHƯA
-ReceiptListener AFTER_COMMIT được chạy?     CHƯA
-ReceiptPrepared đã publish?                 CHƯA
-Scenario chờ ReceiptPrepared?               TIMEOUT
+PaymentCaptured published?                 YES
+Payment capture transaction committed?     NO
+ReceiptListener AFTER_COMMIT executed?     NO
+ReceiptPrepared published?                 NO
+Scenario waiting for ReceiptPrepared?      TIMEOUT
 ```
 
-Điểm cần phân biệt: **`publishEvent(…)` không đồng nghĩa với transaction đã commit**. Spring có thể thông báo event cho các cơ chế quan sát ngay tại thời điểm publish, trong khi callback `AFTER_COMMIT` chỉ được kích hoạt khi transaction đồng bộ với event đi tới pha commit thành công.
+Key distinction: **`publishEvent(…)` does not mean the transaction has committed**. Spring can notify observation hooks immediately upon publishing, whereas an `AFTER_COMMIT` callback fires only when the transaction bound to the event reaches a successful commit phase.
 
-### 1.1. Sơ đồ các mốc thời gian
+### 1.1. Timeline Diagrams
 
 ```mermaid
 sequenceDiagram
     participant T as JUnit / Scenario
-    participant TX as Transaction nguồn
+    participant TX as Source Transaction
     participant P as EventPublisher
     participant R as ReceiptListener AFTER_COMMIT
     participant S as ReceiptStore
 
     T->>TX: Begin transaction
     T->>P: publish PaymentCaptured
-    P-->>T: publishEvent trả về
-    Note over T,P: PublishedEvents có thể đã thấy event nguồn
-    T->>T: Chờ ReceiptPrepared
-    Note over TX,R: Transaction vẫn đang mở, listener chưa được gọi
+    P-->>T: publishEvent returns
+    Note over T,P: PublishedEvents may already see source event
+    T->>T: Wait for ReceiptPrepared
+    Note over TX,R: Transaction still open, listener not yet invoked
     T-->>T: Timeout
-    Note over TX,R: Nếu test rollback sau đó, AFTER_COMMIT không bao giờ chạy
+    Note over TX,R: If test rolls back afterwards, AFTER_COMMIT never runs
 ```
 
-Luồng đúng cần được điều phối theo hướng:
+The proper flow should be orchestrated as:
 
 ```mermaid
 sequenceDiagram
@@ -67,89 +67,89 @@ sequenceDiagram
 
     T->>TX: Begin transaction
     TX->>P: publish PaymentCaptured
-    P-->>TX: publish trả về
-    TX->>TX: Commit thành công
-    TX-->>R: Kích hoạt callback AFTER_COMMIT
-    R->>S: Lưu trạng thái biên nhận
+    P-->>TX: publish returns
+    TX->>TX: Commit succeeds
+    TX-->>R: Trigger AFTER_COMMIT callback
+    R->>S: Save receipt state
     R->>P: publish ReceiptPrepared
-    P-->>T: Scenario quan sát event kết quả
-    T->>S: Kiểm tra trạng thái theo paymentId
+    P-->>T: Scenario observes outcome event
+    T->>S: Verify state by paymentId
 ```
 
-Trong sơ đồ thứ hai, listener có thể chạy bất đồng bộ nên thời điểm thực tế của `R` có thể sau khi `TransactionTemplate` trả về. `Scenario` giúp chờ kết quả có điều kiện và timeout hữu hạn; **commit** vẫn là điều kiện phải có trước khi listener hậu commit được phép hoàn thành.
+In the second diagram, the listener may run asynchronously, so `R`'s actual execution can occur after `TransactionTemplate` returns. `Scenario` helps wait for the outcome conditionally with a finite timeout; **commit** remains a prerequisite before the post-commit listener is allowed to run.
 
-## 2. Những trạng thái phải kiểm tra riêng
+## 2. Milestones That Must Be Verified Independently
 
-| Mốc | Bằng chứng | Không tự chứng minh |
+| Milestone | Evidence | Does not prove on its own |
 | --- | --- | --- |
-| **Event nguồn đã publish** | `PublishedEvents.ofType(PaymentCaptured.class)` theo `paymentId` | Transaction nguồn đã commit |
-| **Transaction nguồn đã commit** | Ranh giới `TransactionTemplate` kết thúc thành công / dữ liệu nguồn đọc được sau commit | Listener đã hoàn tất |
-| **Listener hậu commit được kích hoạt** | Log/spy ở callback, registry theo cơ chế hỗ trợ | Side effect của listener đã commit |
-| **Event kết quả đã xuất hiện** | `Scenario.andWaitForEventOfType(ReceiptPrepared.class)` | Email/broker/DB ngoài được giao dịch bền vững |
-| **Trạng thái kết quả đã bền vững** | Repository đọc được state từ transaction mới sau commit | Không còn retry hoặc event trùng ở tương lai |
+| **Source event published** | `PublishedEvents.ofType(PaymentCaptured.class)` by `paymentId` | Source transaction committed |
+| **Source transaction committed** | `TransactionTemplate` boundary finishes cleanly / source data visible post-commit | Listener finished |
+| **Post-commit listener triggered** | Log/spy in callback, registry per supported mechanism | Listener's side effects committed |
+| **Outcome event arrived** | `Scenario.andWaitForEventOfType(ReceiptPrepared.class)` | Email/broker/external DB durably processed |
+| **Outcome state durable** | Repository reads state from a new post-commit transaction | No future retries or duplicate events |
 
-Một `PublishedEvents` pass và một `Scenario` timeout không mâu thuẫn: chúng quan sát **hai giai đoạn khác nhau**.
+A passing `PublishedEvents` check and a `Scenario` timeout do not contradict each other: they observe **two different stages**.
 
-### 2.1. Ba tình huống gần giống nhau
+### 2.1. Three Closely Related Situations
 
-| Tình huống | `PaymentCaptured` đã publish? | Callback `AFTER_COMMIT` |
+| Situation | `PaymentCaptured` published? | `AFTER_COMMIT` callback |
 | --- | --- | --- |
-| Publish **trong transaction đang mở** | Có thể đã được ghi nhận | Chờ commit |
-| Publish trong transaction rồi **rollback** | Có thể đã được ghi nhận | Không kích hoạt |
-| Publish **ngoài transaction** với `fallbackExecution = false` | Có thể đã được ghi nhận | Không kích hoạt theo cấu hình mặc định |
-| Publish trong transaction **commit thành công** | Đã publish | Được kích hoạt sau commit |
+| Published **inside an open transaction** | May already be recorded | Waiting for commit |
+| Published inside transaction then **rolled back** | May already be recorded | Not triggered |
+| Published **outside a transaction** with `fallbackExecution = false` | May already be recorded | Not triggered under default configuration |
+| Published inside transaction that **commits cleanly** | Published | Triggered after commit |
 
-Chú ý: `PublishedEvents` là phép quan sát việc publish event trong test, không phải bản ghi đảm bảo giao event sau commit và không phải bằng chứng database transaction thành công.
+Note: `PublishedEvents` observes event publication in tests; it is not a record guaranteeing post-commit event delivery and not proof that a database transaction committed.
 
-## 3. @TransactionalEventListener(AFTER_COMMIT) hoạt động thế nào?
+## 3. How Does @TransactionalEventListener(AFTER_COMMIT) Work?
 
-Spring Framework hỗ trợ listener gắn với các pha của transaction. Ví dụ:
+Spring Framework supports listeners bound to transaction phases. For example:
 
 ```java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void on(PaymentCaptured event) {
-    // Chỉ thực thi sau khi transaction nguồn commit thành công.
+    // Only executes after the source transaction commits cleanly.
 }
 ```
 
-Đoạn trên cần các import:
+The snippet above requires these imports:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 ```
 
-**Ý nghĩa quan trọng:**
+**Key semantics:**
 
-- `AFTER_COMMIT` là pha sau khi **transaction nguồn** commit; không phải “ngay lập tức khi publish”.
-- Nếu transaction **rollback**, callback pha `AFTER_COMMIT` không chạy.
-- Nếu **không có transaction hiện hành** và `fallbackExecution` giữ giá trị mặc định `false`, listener transaction-bound **không được gọi**.
-- Nếu thiết lập `fallbackExecution = true`, callback có thể được thực thi cả khi publish ngoài transaction; đây là **thay đổi ngữ nghĩa nghiệp vụ**, không phải cách sửa timeout mặc định.
-- Các pha khác như `BEFORE_COMMIT`, `AFTER_ROLLBACK`, `AFTER_COMPLETION` có ý nghĩa khác và không nên dùng thay thế tùy tiện.
+- `AFTER_COMMIT` is the phase after the **source transaction** commits; not "immediately upon publish".
+- If the transaction **rolls back**, the `AFTER_COMMIT` callback does not run.
+- If **there is no active transaction** and `fallbackExecution` keeps its default `false`, the transaction-bound listener **is not invoked**.
+- If `fallbackExecution = true` is set, the callback can execute even when published outside a transaction; this is a **business semantics change**, not a default timeout fix.
+- Other phases such as `BEFORE_COMMIT`, `AFTER_ROLLBACK`, and `AFTER_COMPLETION` have distinct meanings and should not be swapped arbitrarily.
 
-### 3.1. Vì sao publish ngoài transaction cũng làm test chờ mãi?
+### 3.1. Why Does Publishing Outside a Transaction Also Make Tests Hang?
 
 ```java
-// Không có transaction active:
+// No active transaction:
 publisher.publishEvent(new PaymentCaptured(
         paymentId, orderId, amount));
 
-// Listener AFTER_COMMIT với fallbackExecution=false sẽ không xử lý.
+// An AFTER_COMMIT listener with fallbackExecution=false will not handle it.
 ```
 
-Hãy kiểm tra **transaction đang tồn tại tại thời điểm publish**. Một ứng dụng có DataSource hoặc `@EnableTransactionManagement` không có nghĩa mọi lời gọi `publishEvent(…)` đều nằm trong transaction.
+Verify **which transaction exists at publish time**. Having a DataSource or `@EnableTransactionManagement` in an application does not mean every `publishEvent(…)` call occurs inside a transaction.
 
-Đặc biệt, method `@Transactional` bị gọi bằng **self-invocation** trong cùng bean có thể không đi qua Spring proxy, nên transaction dự kiến không được mở. Nếu listener không chạy dù tưởng đã dùng `@Transactional`, cần xem cả call path.
+In particular, an `@Transactional` method called via **self-invocation** within the same bean may bypass the Spring proxy, so the expected transaction never opens. If a listener fails to run despite seeming to use `@Transactional`, trace the call path as well.
 
-### 3.2. @ApplicationModuleListener có liên quan thế nào?
+### 3.2. How Does @ApplicationModuleListener Relate?
 
-Trong Spring Modulith, `@ApplicationModuleListener` là cách thuận tiện để khai báo listener theo mô hình giao tiếp application module; cơ chế của nó gắn với xử lý sự kiện bất đồng bộ/transaction theo phiên bản thư viện và hạ tầng được cấu hình.
+In Spring Modulith, `@ApplicationModuleListener` provides a convenient way to declare listeners under the application module communication model; its execution semantics tie into async/transactional event processing depending on library version and configured infrastructure.
 
-Khi test listener thuộc cơ chế này, cũng phải xác nhận **event nguồn và transaction** thỏa điều kiện kích hoạt thực tế, cũng như listener có nằm trong test context. Không giả định rằng mọi `@EventListener` đồng bộ, `@TransactionalEventListener` và `@ApplicationModuleListener` có thời điểm xử lý giống nhau.
+When testing a listener using this mechanism, likewise verify **the source event and transaction** satisfy the actual trigger conditions, and confirm the listener exists in the test context. Do not assume synchronous `@EventListener`, `@TransactionalEventListener`, and `@ApplicationModuleListener` share identical callback timing.
 
-## 4. Case lỗi điển hình: test @Transactional tự giữ transaction mở
+## 4. Classic Failure Case: @Transactional Test Keeping the Transaction Open
 
-Xét một bài test viết theo kiểu:
+Consider a test written like this:
 
 ```java
 @ApplicationModuleTest
@@ -174,50 +174,50 @@ class ReceiptScenarioTests {
 }
 ```
 
-Đây là **mẫu test cố ý sai**, chưa bao gồm các field/inject/import cần thiết để tạo class hoàn chỉnh. Giả sử test đang chạy dưới **test-managed transaction** do `@Transactional` trên method:
+This is an **intentionally broken test sample**, omitting the fields/injections/imports required for a complete class. Assume the test runs under a **test-managed transaction** due to `@Transactional` on the method:
 
-1. Spring Test mở transaction khi method bắt đầu.
-2. `Scenario.stimulate(…)` publish `PaymentCaptured` trong transaction đó.
-3. Method đi vào bước chờ `ReceiptPrepared` **trước khi transaction của test kết thúc**.
-4. Listener `AFTER_COMMIT` chưa được kích hoạt vì chưa có commit.
-5. `Scenario` timeout; sau khi method kết thúc với lỗi, Spring Test thường **rollback** transaction.
+1. Spring Test opens a transaction when the method begins.
+2. `Scenario.stimulate(…)` publishes `PaymentCaptured` inside that transaction.
+3. The method enters the wait step for `ReceiptPrepared` **before the test's transaction ends**.
+4. The `AFTER_COMMIT` listener has not fired because no commit has happened.
+5. `Scenario` times out; after the method exits with an error, Spring Test typically **rolls back** the transaction.
 
-Test tự tạo một **vòng chờ không thể hoàn thành**:
+The test created an **impossible wait cycle**:
 
 ```text
-Scenario chờ listener hoàn thành
-  ↳ listener chờ transaction commit
-       ↳ transaction chỉ kết thúc khi method test kết thúc
-            ↳ method test đang bị chặn ở Scenario
+Scenario waits for listener to finish
+  ↳ listener waits for transaction to commit
+       ↳ transaction only ends when test method exits
+            ↳ test method is blocked inside Scenario
 ```
 
-### 4.1. @Commit có đủ để sửa không?
+### 4.1. Is @Commit Enough to Fix It?
 
-Không nhất thiết. `@Commit` trên test transaction đổi hành vi kết thúc transaction của Spring Test từ rollback sang commit ở **cuối method test**. Nhưng nếu `Scenario` vẫn đợi listener `AFTER_COMMIT` **ngay trong method**, commit cuối method chưa xảy ra khi bước chờ đang chạy.
+Not necessarily. `@Commit` on a test transaction changes Spring Test's end-of-test action from rollback to commit at the **end of the test method**. However, if `Scenario` still waits for the `AFTER_COMMIT` listener **inside the method**, that end-of-method commit has not occurred yet while the wait is running.
 
-Muốn kiểm tra callback hậu commit, cần tạo **điểm commit xảy ra trước bước chờ** hoặc chủ động kết thúc test-managed transaction đúng thời điểm, ví dụ dùng `TestTransaction.flagForCommit()` / `TestTransaction.end()` trong trường hợp thực sự sử dụng test-managed transaction và hiểu rõ lifecycle tương ứng.
+To test post-commit callbacks, create a **commit point before the wait step** or explicitly end the test-managed transaction at the right moment, for example using `TestTransaction.flagForCommit()` / `TestTransaction.end()` when genuinely using test-managed transactions and understanding their lifecycle.
 
-Thông thường, đối với bài test cụ thể này, cách đơn giản hơn là **không đặt `@Transactional` lên method test**, rồi tạo transaction rõ ràng bên trong stimulus bằng `TransactionTemplate`.
+Usually, for this specific test case, the simpler approach is **removing `@Transactional` from the test method** and creating an explicit transaction inside the stimulus with `TransactionTemplate`.
 
-### 4.2. TransactionTemplate bên trong test @Transactional vẫn có thể không commit
+### 4.2. TransactionTemplate Inside an @Transactional Test Can Still Fail to Commit
 
-`TransactionTemplate` mặc định dùng propagation `REQUIRED`. Nếu một transaction đã mở sẵn:
+`TransactionTemplate` defaults to `REQUIRED` propagation. If a transaction is already open:
 
 ```text
-@Transactional test mở transaction T1
-    └── TransactionTemplate(REQUIRED) tham gia T1
+@Transactional test opens transaction T1
+    └── TransactionTemplate(REQUIRED) joins T1
            └── publish PaymentCaptured
-       TransactionTemplate trả về nhưng T1 vẫn mở
-           └── AFTER_COMMIT vẫn chưa chạy
+       TransactionTemplate returns yet T1 remains open
+           └── AFTER_COMMIT still has not run
 ```
 
-Do đó, **chỉ thêm `TransactionTemplate` không đủ** nếu bạn vẫn giữ transaction bao ngoài không kết thúc. Phải xem propagation và ranh giới sở hữu transaction. Không đổi sang `REQUIRES_NEW` một cách máy móc nếu nghiệp vụ thật đòi event phải commit cùng transaction nguồn; quyết định test transaction phải phản ánh hợp đồng.
+Thus, **merely adding `TransactionTemplate` is not enough** if you keep an open outer transaction. Inspect propagation and transaction ownership boundaries. Do not mechanically switch to `REQUIRES_NEW` if real business semantics require the event to commit with the source transaction; test transaction setup must reflect the contract.
 
-## 5. Ví dụ Spring Modulith: listener chỉ chạy sau commit
+## 5. Spring Modulith Example: Listener Runs Only After Commit
 
-Ví dụ sau minh họa một mô hình có thể tái hiện và sửa timeout. Dùng Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter, AssertJ, Spring JDBC và H2 cho **transaction test**.
+The following example illustrates a model that reproduces and fixes the timeout. It uses Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter, AssertJ, Spring JDBC, and H2 for **transaction testing**.
 
-### 5.1. Cấu trúc module
+### 5.1. Module Structure
 
 ```text
 com.example.shop
@@ -236,12 +236,12 @@ src/test/java/com/example/shop/receipts/
     └── ReceiptAfterCommitScenarioTests.java
 ```
 
-Test đặt ở **module consumer `receipts`** và publish trực tiếp public event `PaymentCaptured` làm stimulus. Như vậy, `@ApplicationModuleTest` có thể bootstrap listener trong module đang test mà không buộc phải khởi động toàn bộ service của `payments`.
+The test sits in the **consumer module `receipts`** and directly publishes the public `PaymentCaptured` event as stimulus. That way, `@ApplicationModuleTest` bootstraps the listener in the module under test without needing to start all services of `payments`.
 
-Một số dependency Maven minh họa:
+Illustrative Maven dependencies:
 
 ```xml
-<!-- Trong dependencies của Maven project -->
+<!-- Inside Maven project dependencies -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-jdbc</artifactId>
@@ -258,11 +258,11 @@ Một số dependency Maven minh họa:
 </dependency>
 ```
 
-Cần có Spring Boot test/JUnit/AssertJ dependencies phù hợp với nền tảng kiểm thử của dự án. Version Spring Modulith nên được quản lý qua BOM tương thích với Spring Boot. H2 trong ví dụ chỉ dùng làm **transaction manager có commit/rollback thật trong test**, chưa phải persistence store của biên nhận.
+Include the Spring Boot test/JUnit/AssertJ dependencies appropriate for your project's testing stack. The Spring Modulith version should be managed through a BOM compatible with Spring Boot. H2 in this example solely provides a **transaction manager with real commit/rollback in tests**, not yet a persistent store for receipts.
 
-### 5.2. Public event từ payments
+### 5.2. Public Event from payments
 
-Tệp `src/main/java/com/example/shop/payments/PaymentCaptured.java`:
+File `src/main/java/com/example/shop/payments/PaymentCaptured.java`:
 
 ```java
 package com.example.shop.payments;
@@ -277,11 +277,11 @@ public record PaymentCaptured(
 }
 ```
 
-`paymentId` là correlation key ổn định. Test dùng ID này để chỉ quan sát event và trạng thái thuộc **đúng lần thanh toán**, không nhận nhầm kết quả của test khác.
+`paymentId` is a stable correlation key. The test uses this ID to observe only the event and state belonging to **the exact payment**, avoiding false matches from other tests.
 
-### 5.3. Event kết quả, state và store
+### 5.3. Outcome Event, State, and Store
 
-Tệp `src/main/java/com/example/shop/receipts/ReceiptPrepared.java`:
+File `src/main/java/com/example/shop/receipts/ReceiptPrepared.java`:
 
 ```java
 package com.example.shop.receipts;
@@ -295,7 +295,7 @@ public record ReceiptPrepared(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/receipts/ReceiptStatus.java`:
+File `src/main/java/com/example/shop/receipts/ReceiptStatus.java`:
 
 ```java
 package com.example.shop.receipts;
@@ -306,7 +306,7 @@ public enum ReceiptStatus {
 }
 ```
 
-Tệp `src/main/java/com/example/shop/receipts/ReceiptState.java`:
+File `src/main/java/com/example/shop/receipts/ReceiptState.java`:
 
 ```java
 package com.example.shop.receipts;
@@ -321,7 +321,7 @@ public record ReceiptState(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/receipts/ReceiptStateStore.java`:
+File `src/main/java/com/example/shop/receipts/ReceiptStateStore.java`:
 
 ```java
 package com.example.shop.receipts;
@@ -354,11 +354,11 @@ public class ReceiptStateStore {
 }
 ```
 
-`ConcurrentHashMap` cho phép listener worker thread và JUnit thread trao đổi state trong cùng JVM mà không dùng sleep. Store là **demo in-memory**, không có transaction riêng và không chứng minh dữ liệu bền vững. Phần 10 sẽ mô tả kiểm thử với database.
+`ConcurrentHashMap` lets the listener worker thread and JUnit thread exchange state within the same JVM without sleeps. The store is an **in-memory demo**, carries no transaction of its own, and does not prove durable persistence. Section 10 describes testing with a database.
 
-### 5.4. Listener hậu commit và async
+### 5.4. Post-Commit and Async Listener
 
-Tệp `src/main/java/com/example/shop/receipts/ReceiptAfterCommitListener.java`:
+File `src/main/java/com/example/shop/receipts/ReceiptAfterCommitListener.java`:
 
 ```java
 package com.example.shop.receipts;
@@ -401,7 +401,7 @@ public class ReceiptAfterCommitListener {
 }
 ```
 
-Tệp `src/main/java/com/example/shop/receipts/ReceiptAsyncConfiguration.java`:
+File `src/main/java/com/example/shop/receipts/ReceiptAsyncConfiguration.java`:
 
 ```java
 package com.example.shop.receipts;
@@ -415,19 +415,19 @@ class ReceiptAsyncConfiguration {
 }
 ```
 
-Điều kiện để listener chạy như ví dụ:
+Conditions for the listener to run as in the example:
 
-1. `ReceiptAfterCommitListener` là Spring bean thuộc context đang kiểm thử.
-2. `@EnableAsync` được bootstrap, để `@Async` hoạt động theo cấu hình.
-3. `PaymentCaptured` được publish **khi transaction nguồn active**.
-4. Transaction nguồn **commit thành công**.
-5. Listener worker xử lý và publish `ReceiptPrepared`.
+1. `ReceiptAfterCommitListener` is a Spring bean in the context under test.
+2. `@EnableAsync` is bootstrapped so `@Async` executes as configured.
+3. `PaymentCaptured` is published **while the source transaction is active**.
+4. The source transaction **commits cleanly**.
+5. The listener worker executes and publishes `ReceiptPrepared`.
 
-Trong ví dụ, event kết quả chỉ chứng minh **store bộ nhớ** đã ghi READY, không chứng minh commit JPA, email đã gửi hay broker đã ACK.
+In this example, the outcome event only proves the **in-memory store** recorded `READY`; it does not prove a JPA commit, sent email, or broker ACK.
 
-## 6. Test đúng: TransactionTemplate commit trước khi chờ outcome
+## 6. Proper Test: TransactionTemplate Commits Before Waiting for Outcome
 
-Tệp `src/test/java/com/example/shop/receipts/ReceiptAfterCommitScenarioTests.java`:
+File `src/test/java/com/example/shop/receipts/ReceiptAfterCommitScenarioTests.java`:
 
 ```java
 package com.example.shop.receipts;
@@ -471,7 +471,7 @@ class ReceiptAfterCommitScenarioTests {
 
         @Bean
         DataSource testDataSource() {
-            // JDBC/H2 chỉ tạo transaction nguồn cho test.
+            // JDBC/H2 only provides the source transaction for the test.
             return new EmbeddedDatabaseBuilder()
                     .generateUniqueName(true)
                     .setType(EmbeddedDatabaseType.H2)
@@ -500,8 +500,8 @@ class ReceiptAfterCommitScenarioTests {
                 new TransactionTemplate(transactionManager);
 
         try {
-            // Không đặt @Transactional trên method test:
-            // TransactionTemplate sở hữu và commit transaction này.
+            // Do not put @Transactional on the test method:
+            // TransactionTemplate owns and commits this transaction.
             scenario.stimulate(() ->
                             tx.executeWithoutResult(status ->
                                     publisher.publishEvent(captured)))
@@ -537,31 +537,31 @@ class ReceiptAfterCommitScenarioTests {
 }
 ```
 
-### 6.1. Vì sao ví dụ này giải quyết timeout?
+### 6.1. Why Does This Example Solve the Timeout?
 
-**Đúng nguồn transaction:** `TransactionTemplate` được tạo từ `PlatformTransactionManager` của JDBC/H2. `publishEvent(captured)` xảy ra trong transaction thực được quản lý bởi Spring.
+**Real transaction source:** `TransactionTemplate` is constructed from the JDBC/H2 `PlatformTransactionManager`. `publishEvent(captured)` happens inside a real Spring-managed transaction.
 
-**Có commit trước kết quả:** `executeWithoutResult(…)` trở về sau khi transaction do template sở hữu kết thúc theo cơ chế commit. Không có `@Transactional` trên test bao ngoài khiến transaction đó bị giữ mở.
+**Commit occurs before outcome:** `executeWithoutResult(…)` returns after the template-owned transaction finishes and commits. No outer `@Transactional` on the test holds the transaction open.
 
-**Chờ đúng event:** `Scenario` chờ `ReceiptPrepared` phát bởi consumer, không nhầm với `PaymentCaptured` đã publish.
+**Waiting for the right event:** `Scenario` waits for `ReceiptPrepared` published by the consumer, not confusing it with the published `PaymentCaptured`.
 
-**Khóa tương quan:** `matching(result -> paymentId.equals(result.paymentId()))` bảo đảm outcome thuộc đúng thanh toán.
+**Correlation key:** `matching(result -> paymentId.equals(result.paymentId()))` guarantees the outcome belongs to the exact payment.
 
-**Assertion tách bạch:** `PublishedEvents` kiểm tra event nguồn; `Scenario` kiểm tra event kết quả; `ReceiptStateStore` kiểm tra side effect đã được tạo trong demo.
+**Separated assertions:** `PublishedEvents` verifies the source event; `Scenario` verifies the outcome event; `ReceiptStateStore` verifies the side effect created in the demo.
 
-**Giới hạn:** Mẫu giả định ứng dụng không còn một bean `DataSource`/transaction manager khác gây trùng ứng viên. Nếu dự án đã cấu hình hạ tầng JDBC/JPA, **dùng transaction manager thực của dự án** thay vì import một `EmbeddedDatabaseBuilder` thứ hai. Test dùng H2 trong ví dụ để cung cấp **transaction**, chứ chưa kiểm chứng việc lưu receipt vào SQL.
+**Limitation:** The sample assumes the app has no other `DataSource`/transaction manager bean causing multiple candidates. If the project already configures JDBC/JPA infrastructure, **use the project's real transaction manager** instead of importing a second `EmbeddedDatabaseBuilder`. The test uses H2 in this example to supply a **transaction**, not yet to verify saving receipts into SQL.
 
-### 6.2. Test có nhất thiết dùng Scenario không?
+### 6.2. Must the Test Use Scenario?
 
-Nếu listener `@TransactionalEventListener(AFTER_COMMIT)` chạy **đồng bộ**, transaction template có thể kích hoạt callback hậu commit trước khi nó trả về. Trong trường hợp đó, một assertion trực tiếp sau `tx.executeWithoutResult(…)` có thể phù hợp.
+If an `@TransactionalEventListener(AFTER_COMMIT)` listener executes **synchronously**, the transaction template can trigger the post-commit callback before returning. In that case, a direct assertion after `tx.executeWithoutResult(…)` can be appropriate.
 
-Nhưng listener ví dụ có `@Async`, nên callback được giao cho executor và có thể tiếp tục xử lý **sau** khi transaction template trả về. `Scenario` là cách có ý nghĩa để chờ một **kết quả nghiệp vụ**, không dựa vào thời gian ngủ tùy ý.
+However, our example listener uses `@Async`, so the callback is handed to an executor and can keep running **after** the transaction template returns. `Scenario` is a meaningful way to wait for a **business outcome** without relying on arbitrary sleeps.
 
-## 7. Test state sau commit khi không có event kết quả
+## 7. Testing Post-Commit State When There Is No Outcome Event
 
-Một số listener chỉ ghi trạng thái `READY` mà **không publish `ReceiptPrepared`**. Trong trường hợp đó, `Scenario` chờ event kết quả sẽ timeout **đúng theo thiết kế**; hãy chờ state mà nghiệp vụ thật sự tạo.
+Some listeners only write `READY` state without **publishing `ReceiptPrepared`**. In that case, `Scenario` waiting for an outcome event times out **by design**; wait on the state that business logic actually creates.
 
-Trong cùng test class có `store`, `publisher` và `transactionManager`, mẫu:
+Within the same test class holding `store`, `publisher`, and `transactionManager`, pattern:
 
 ```java
 @Test
@@ -592,28 +592,28 @@ void waitsForReadyStateAfterCommit(Scenario scenario) {
 }
 ```
 
-Đoạn trên dùng store demo nhưng có thể thích nghi cho repository thật. Nó nhấn mạnh **supplier phải đọc trạng thái mới mỗi lần**, không trả snapshot cũ:
+The snippet uses the demo store yet adapts cleanly to a real repository. It emphasizes that **the supplier must read fresh state every time**, never returning a stale snapshot:
 
 ```java
-// Sai: before được đọc trước stimulus.
+// Wrong: before is read prior to the stimulus.
 ReceiptState before = store.findByPaymentId(paymentId).orElse(null);
 
-// Supplier luôn trả cùng snapshot cũ.
+// Supplier always returns the same stale snapshot.
 () -> before
 
-// Đúng: đọc lại state theo ID ở mỗi lần đánh giá.
+// Right: re-read state by ID on each evaluation.
 () -> store.findByPaymentId(paymentId).orElse(null)
 ```
 
-Chú ý khi chuyển sang JPA: cần tránh đọc bằng persistence context bị giữ lâu hoặc transaction còn mở khiến supplier không thấy state đã commit từ listener.
+Note when moving to JPA: avoid reading through a long-lived persistence context or open transaction that prevents the supplier from seeing state committed by the listener.
 
-## 8. Đối chứng: rollback và publish ngoài transaction
+## 8. Contrast: Rollback and Publishing Outside a Transaction
 
-Hai đường đi âm giúp người học hiểu **vì sao commit là điều kiện của listener**, nhưng assertion “không có event” với worker async cần thiết kế cẩn thận.
+Two negative paths help learners understand **why commit is a prerequisite for the listener**, though asserting "no event" with async workers requires careful design.
 
-### 8.1. Transaction bị rollback
+### 8.1. Rolled-Back Transaction
 
-Ví dụ trong test với `TransactionTemplate`:
+Example in a test using `TransactionTemplate`:
 
 ```java
 UUID paymentId = UUID.randomUUID();
@@ -627,30 +627,30 @@ tx.executeWithoutResult(status -> {
     status.setRollbackOnly();
 });
 
-// Rollback không kích hoạt callback AFTER_COMMIT.
-// Một phép đọc tức thì chỉ phản ánh thời điểm đọc;
-// để chứng minh không có callback cần kiểm thử được đồng bộ hóa.
+// Rollback does not trigger AFTER_COMMIT callbacks.
+// An immediate read only reflects the moment of reading;
+// proving no callback fired requires synchronized testing.
 assertThat(store.findByPaymentId(paymentId)).isEmpty();
 ```
 
-Đây là **đoạn test minh họa**, cần các biến/import và cleanup phù hợp. Nó thể hiện quy tắc rollback của `AFTER_COMMIT`, nhưng vì listener có thể dùng async trong những setup khác, **một phép `isEmpty()` ngay lập tức không tự chứng minh sẽ không bao giờ có side effect**. Với negative test chặt chẽ, dùng một listener đồng bộ có thể quan sát lời gọi, hoặc kiểm thử callback đăng ký transaction bằng cơ chế kiểm soát được, đồng thời gắn ID riêng để tránh nhiễu.
+This is an **illustrative test snippet** requiring appropriate variables/imports and cleanup. It shows the rollback rule for `AFTER_COMMIT`, yet because listeners may be async in other setups, **an immediate `isEmpty()` check alone does not prove a side effect will never happen**. For rigorous negative tests, use a synchronous observable listener or verify transaction synchronization registration via a controlled mechanism, while keeping unique IDs to prevent interference.
 
-### 8.2. Publish ngoài transaction
+### 8.2. Publishing Outside a Transaction
 
 ```java
-// Không có test-managed transaction và không dùng TransactionTemplate.
+// No test-managed transaction and no TransactionTemplate.
 publisher.publishEvent(new PaymentCaptured(
         paymentId, orderId, new BigDecimal("50000.00")));
 
-// Listener TransactionalEventListener AFTER_COMMIT mặc định
-// fallbackExecution=false nên không được kích hoạt.
+// Default TransactionalEventListener AFTER_COMMIT has
+// fallbackExecution=false so it is not triggered.
 ```
 
-Nếu bài test ban đầu publish trực tiếp như trên rồi chờ `ReceiptPrepared`, `Scenario` có thể timeout mặc dù event nguồn đã được ghi nhận.
+If the original test publishes directly like above and waits for `ReceiptPrepared`, `Scenario` may time out even though the source event was recorded.
 
-### 8.3. Không “sửa” bằng fallbackExecution=true tùy tiện
+### 8.3. Do Not “Fix” Arbitrarily with fallbackExecution=true
 
-Ví dụ:
+For example:
 
 ```java
 @TransactionalEventListener(
@@ -661,15 +661,15 @@ public void on(PaymentCaptured event) {
 }
 ```
 
-Cấu hình `fallbackExecution = true` cho phép listener xử lý event trong trường hợp không có transaction theo semantics của Spring, nhưng nó cũng **thay đổi contract**: listener không còn yêu cầu nguồn đã commit ở tất cả đường đi. Đối với nghiệp vụ phát biên nhận chỉ sau khi thanh toán commit, đây có thể là lỗi thiết kế nghiêm trọng.
+Setting `fallbackExecution = true` lets the listener process events when no transaction exists per Spring semantics, yet it also **alters the contract**: the listener no longer requires the source to have committed on all paths. For business logic issuing receipts only after payment commits, this can be a severe design bug.
 
-Tương tự, đổi annotation thành `@EventListener` đồng bộ để test xanh có thể làm side effect xảy ra **trước commit**, kể cả khi transaction nguồn sau đó rollback. Cần chọn listener phase theo quy tắc nghiệp vụ, không theo thời gian test muốn pass.
+Similarly, changing the annotation to synchronous `@EventListener` to make tests pass can cause side effects to run **before commit**, even if the source transaction later rolls back. Choose listener phases according to business rules, not how quickly you want a test to pass.
 
-## 9. Khi TransactionTemplate vẫn không đủ: kiểm tra ranh giới thật
+## 9. When TransactionTemplate Still Is Not Enough: Checking Real Boundaries
 
-### 9.1. Bị transaction test bao ngoài
+### 9.1. Wrapped by an Outer Test Transaction
 
-Nếu method test có `@Transactional`:
+If the test method has `@Transactional`:
 
 ```java
 @Test
@@ -687,18 +687,18 @@ void problematic(Scenario scenario) {
 }
 ```
 
-`TransactionTemplate` mặc định là `PROPAGATION_REQUIRED`: có thể tham gia transaction do Spring Test mở sẵn. Việc `tx.executeWithoutResult(…)` trả về **không có nghĩa** transaction ngoài đã commit. Cách sửa là loại bỏ `@Transactional` khỏi method test nếu không cần, hoặc chủ động điều phối việc kết thúc test-managed transaction trước khi chờ.
+`TransactionTemplate` defaults to `PROPAGATION_REQUIRED`: it can join the transaction already opened by Spring Test. Returning from `tx.executeWithoutResult(…)` **does not mean** the outer transaction committed. The fix is removing `@Transactional` from the test method if unnecessary, or explicitly coordinating termination of the test-managed transaction before waiting.
 
-### 9.2. Method @Transactional không đi qua proxy
+### 9.2. @Transactional Method Bypassing the Proxy
 
-Trong Spring proxy-based transaction management:
+In Spring proxy-based transaction management:
 
 ```java
 @Service
 class PaymentService {
 
     public void accept() {
-        // Self-invocation có thể không mở transaction của confirm().
+        // Self-invocation may not open confirm()'s transaction.
         confirm();
     }
 
@@ -709,29 +709,29 @@ class PaymentService {
 }
 ```
 
-Đây là đoạn minh họa cơ chế self-invocation, không phải class hoàn chỉnh. Nếu lời gọi `confirm()` không đi qua transactional proxy, transaction dự kiến có thể không tồn tại. Cách sửa là thiết kế service boundary đúng để invocation đi qua bean proxy, hoặc dùng transaction template theo hợp đồng; không thêm annotation vào mọi method và mặc định nó hoạt động.
+This snippet illustrates self-invocation mechanics, not a complete class. If calling `confirm()` bypasses the transactional proxy, the expected transaction may not exist. Fix it by designing service boundaries properly so invocations pass through the bean proxy, or using a transaction template per contract; do not sprinkle annotations on every method assuming they automatically work.
 
-### 9.3. Nhiều transaction manager
+### 9.3. Multiple Transaction Managers
 
-Dự án có cả JPA và JDBC, hoặc nhiều datasource, có thể có nhiều bean `PlatformTransactionManager`. Khi test inject không đúng manager hoặc manager không gắn với nơi dữ liệu nguồn được ghi, **“commit” đang kiểm tra chưa chắc là commit cần thiết**.
+Projects using both JPA and JDBC, or multiple datasources, can have multiple `PlatformTransactionManager` beans. When a test injects the wrong manager or one not bound to where source data is written, **the "commit" under test may not be the needed commit**.
 
-Hãy xác định:
+Determine:
 
-- Giao dịch nguồn dùng transaction manager nào?
-- Listener `AFTER_COMMIT` được đăng ký trong transaction nào?
-- Repository đọc từ datasource/schema nào?
-- Có `@Qualifier`/`transactionManager` trong `@Transactional` không?
-- Test dùng một transaction manager test tạo riêng có làm lệch so với production không?
+- Which transaction manager does the source transaction use?
+- In which transaction is the `AFTER_COMMIT` listener registered?
+- Which datasource/schema does the repository read from?
+- Is there a `@Qualifier`/`transactionManager` on `@Transactional`?
+- Does a test-created transaction manager diverge from production?
 
-Ví dụ H2 ở phần 6 chỉ nhằm minh họa transaction boundary; với hệ thống đa datasource, cần test tích hợp phản ánh transaction thực tế.
+The H2 example in section 6 only illustrates transaction boundaries; for multi-datasource systems, write integration tests reflecting actual production transactions.
 
-## 10. Listener hậu commit muốn ghi database: cần transaction riêng
+## 10. Post-Commit Listener Writing to the Database: Needs Its Own Transaction
 
-Một điều rất quan trọng: callback `AFTER_COMMIT` có thể chạy khi transaction nguồn đã commit nhưng **resource giao dịch vẫn chưa dọn dẹp hoàn toàn**. Nếu trong callback đồng bộ bạn gọi một repository để ghi dữ liệu mà không mở transaction mới phù hợp, các thao tác có thể dính vào transaction đã hoàn tất và không có commit mới như mong đợi.
+A crucial point: an `AFTER_COMMIT` callback can run once the source transaction committed while **transactional resources have not yet fully cleaned up**. If inside a synchronous callback you invoke a repository to write data without opening a proper new transaction, operations can cling to the already-completed transaction and fail to commit anew as expected.
 
-### 10.1. Mẫu thiết kế tách listener và persistence service
+### 10.1. Design Pattern Separating Listener and Persistence Service
 
-Đoạn minh họa dưới đây dùng JPA repository được triển khai trong dự án:
+The illustration below uses a JPA repository implemented in the project:
 
 ```java
 @Service
@@ -768,7 +768,7 @@ public class ReceiptDatabaseListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void on(PaymentCaptured event) {
-        // REQUIRES_NEW được gọi qua bean/proxy riêng.
+        // REQUIRES_NEW is invoked via a separate bean/proxy.
         persistence.storeReceipt(event);
 
         publisher.publishEvent(new ReceiptPrepared(
@@ -779,39 +779,39 @@ public class ReceiptDatabaseListener {
 }
 ```
 
-Đây là **mẫu thiết kế**, chưa phải project hoàn chỉnh: `ReceiptRepository`, `ReceiptEntity`, import JPA và transaction annotations phải được định nghĩa tương ứng. Không dùng mẫu đồng thời với `ReceiptAfterCommitListener` phần 5 mà không kiểm soát hai listener cùng xử lý; hai đoạn là **hai phương án triển khai khác nhau**.
+This is a **design pattern**, not a complete project: `ReceiptRepository`, `ReceiptEntity`, JPA imports, and transaction annotations must be defined accordingly. Do not run this concurrently with `ReceiptAfterCommitListener` from section 5 without controlling two listeners handling the same event; the two snippets represent **two different implementation approaches**.
 
-Tại sao tách bean?
+Why separate the beans?
 
-1. `ReceiptPersistenceService` có `@Transactional(propagation = REQUIRES_NEW)`.
-2. Listener gọi method qua **Spring proxy** của bean khác, tránh lỗi self-invocation.
-3. Khi `storeReceipt(…)` trở về thành công, transaction mới đã có cơ hội commit trước khi listener phát event kết quả.
-4. Test database có thể đọc lại dữ liệu từ transaction độc lập và kiểm chứng trạng thái bền vững.
+1. `ReceiptPersistenceService` carries `@Transactional(propagation = REQUIRES_NEW)`.
+2. The listener invokes the method through another bean's **Spring proxy**, avoiding self-invocation issues.
+3. When `storeReceipt(…)` returns cleanly, the new transaction has had the chance to commit before the listener publishes the outcome event.
+4. Database tests can re-read data from an independent transaction and verify durable state.
 
-Nếu listener bất đồng bộ chạy trên thread riêng, transaction của publisher không được tự động kế thừa; vẫn cần xác định ranh giới giao dịch ghi kết quả thay vì suy luận “đã có `@Async` là DB sẽ commit”.
+If an async listener runs on its own thread, the publisher's transaction is not inherited automatically; you still need to define the write transaction boundary rather than assuming "having `@Async` means the DB will commit".
 
-### 10.2. Không suy event kết quả đồng nghĩa DB đã commit nếu publish sớm
+### 10.2. Do Not Infer DB Commit from Outcome Event if Published Early
 
-So sánh:
+Compare:
 
 ```text
-Sai hợp đồng durability:
-listener bắt đầu transaction ghi
+Violates durability contract:
+listener starts write transaction
   → save entity
   → publish ReceiptPrepared
-  → transaction sau đó rollback
+  → transaction later rolls back
 
-Đúng hơn nếu contract đòi kết quả bền vững:
-listener gọi persistence service trong transaction mới
-  → commit thành công
+Better when contract requires durable result:
+listener calls persistence service in new transaction
+  → commit succeeds
   → publish ReceiptPrepared
 ```
 
-Ngay cả cách thứ hai còn một khoảng rủi ro: process có thể lỗi **sau khi database commit nhưng trước khi publish event kết quả**. Production cần xem xét **transactional outbox** hoặc cơ chế publication/retry phù hợp. Test chỉ có thể chứng minh contract ở những mốc được mô phỏng, không bảo đảm exactly-once delivery chỉ từ một assertion.
+Even the second approach has a risk window: the process can crash **after the database commits yet before publishing the outcome event**. Production should consider a **transactional outbox** or suitable publication/retry mechanism. Tests can only prove contracts at simulated points, not guarantee exactly-once delivery from a single assertion.
 
-### 10.3. Khi test repository phải đọc từ transaction mới
+### 10.3. When Repository Tests Must Read from a New Transaction
 
-Một cách chờ trạng thái sau commit với Awaitility (trong integration test có repository thật):
+One way to wait for post-commit state with Awaitility (in an integration test with a real repository):
 
 ```java
 await()
@@ -825,56 +825,56 @@ await()
         });
 ```
 
-Đoạn trên giả định đã có `receiptRepository`, `ReceiptStatus`, import `org.awaitility.Awaitility.await`, `java.time.Duration` và AssertJ. Repository đọc cần thực sự quan sát dữ liệu **đã commit**, tránh test transaction dài giữ một persistence context cũ hoặc isolation khiến snapshot không được cập nhật.
+The snippet assumes `receiptRepository`, `ReceiptStatus`, `org.awaitility.Awaitility.await`, `java.time.Duration`, and AssertJ imports exist. Repository reads must genuinely observe **committed** data, avoiding long test transactions holding a stale persistence context or isolation preventing snapshot updates.
 
-`flush()` chỉ đồng bộ SQL xuống database trong transaction, **không thay thế commit**. Đừng sửa timeout bằng cách gọi `entityManager.flush()` rồi mong callback `AFTER_COMMIT` đã được kích hoạt.
+`flush()` only syncs SQL to the database inside the transaction and **does not replace commit**. Never fix a timeout by calling `entityManager.flush()` expecting the `AFTER_COMMIT` callback to have fired.
 
-## 11. Lỗi khác cũng khiến Scenario timeout
+## 11. Other Errors That Also Cause Scenario Timeouts
 
-Sau khi đã có commit thật, nếu test vẫn timeout, quay lại kiểm tra event flow:
+Once a real commit exists, if the test still times out, re-check the event flow:
 
-| Triệu chứng | Khả năng nguyên nhân | Điều cần xác minh |
+| Symptom | Likely cause | What to verify |
 | --- | --- | --- |
-| `PublishedEvents` không có `PaymentCaptured` | Publisher không chạy nhánh phát event | Input, validation, matching ID |
-| Event nguồn có nhưng không có transaction | Publish ở ngoài transactional boundary | Self-invocation, gọi trực tiếp publisher, transaction manager |
-| Transaction nguồn rollback | Exception hoặc rollback-only | Log lỗi, rollback flag, behavior của test |
-| Transaction commit nhưng listener không có | `@ApplicationModuleTest` bootstrap sai module | Listener registration, package, profile |
-| Listener có, chờ sai event class | Test chờ `ReceiptSent` nhưng listener phát `ReceiptPrepared` | Contract event, type |
-| Event kết quả có `paymentId` khác | `matching(…)` loại kết quả đúng | Correlation IDs, mapping |
-| Listener `@Async` lỗi | Worker ném exception không truyền về test thread | Log, exception handler, registry |
-| Listener callback có nhưng state DB chưa thấy | Write transaction chưa commit hoặc read transaction cũ | `REQUIRES_NEW`, isolation, persistence context |
-| Test chờ event không có trong contract | Listener chỉ cập nhật state | Chờ repository state thay vì event |
-| Timeout ngắn trong CI | Worker/DB bị chậm thật | Điều kiện chờ hữu hạn, executor, performance |
-| `ApplicationModules.verify()` fail | Dependency giữa module vi phạm | Refactor API, named interface, cycle |
+| `PublishedEvents` lacks `PaymentCaptured` | Publisher did not execute emit branch | Inputs, validation, matching IDs |
+| Source event exists yet no transaction | Published outside transactional boundary | Self-invocation, direct publisher call, transaction manager |
+| Source transaction rolled back | Exception or rollback-only | Error logs, rollback flag, test behavior |
+| Transaction committed yet listener missing | `@ApplicationModuleTest` bootstrapped wrong module | Listener registration, package, profile |
+| Listener exists, waiting for wrong event class | Test waits for `ReceiptSent` while listener emits `ReceiptPrepared` | Event contract, type |
+| Outcome event has different `paymentId` | `matching(…)` filters out valid result | Correlation IDs, mapping |
+| `@Async` listener failed | Worker threw exception not propagated to test thread | Logs, exception handler, registry |
+| Listener callback ran yet DB state invisible | Write tx uncommitted or stale read tx | `REQUIRES_NEW`, isolation, persistence context |
+| Test waits for event not in contract | Listener only updates state | Wait on repository state instead of event |
+| Timeout too tight in CI | Worker/DB genuinely slow | Bounded wait conditions, executor, performance |
+| `ApplicationModules.verify()` fails | Cross-module dependency violated | Refactor API, named interface, cycles |
 
-### 11.1. Phạm vi @ApplicationModuleTest có thể là nguyên nhân
+### 11.1. @ApplicationModuleTest Scope Can Be the Cause
 
-Giả sử `receipts` lắng nghe `payments.PaymentCaptured`. Về dependency tĩnh, module consumer `receipts` import public event của module producer `payments`:
+Suppose `receipts` listens to `payments.PaymentCaptured`. In terms of static dependencies, consumer `receipts` imports the public event of producer `payments`:
 
 ```text
 receipts → payments
 ```
 
-Nếu test đặt trong `payments` ở chế độ `STANDALONE`, listener `receipts` thường không thuộc test context. Bật `DIRECT_DEPENDENCIES` trên `payments` **không tự đưa những module phụ thuộc vào payments** vào context.
+If the test is placed in `payments` under `STANDALONE` mode, the `receipts` listener is typically absent from the test context. Enabling `DIRECT_DEPENDENCIES` on `payments` **does not automatically pull modules that depend on payments** into the context.
 
-Nên:
+Instead:
 
-- Test publisher riêng trong `payments` với `PublishedEvents`.
-- Test consumer trong `receipts` bằng cách publish public event làm stimulus và chờ kết quả.
-- Dùng integration test bootstrap cả publisher/consumer khi cần kiểm tra luồng thật từ service đầu đến kết quả cuối.
+- Test the publisher independently in `payments` with `PublishedEvents`.
+- Test the consumer in `receipts` by publishing the public event as stimulus and waiting for the outcome.
+- Use an integration test bootstrapping both publisher and consumer when verifying the real end-to-end flow from initial service to final outcome.
 
-Không mở toàn bộ component scanning chỉ để “tìm được listener” mà bỏ qua ranh giới kiến trúc của Spring Modulith.
+Do not open app-wide component scanning just to "find the listener" while bypassing Spring Modulith's architectural boundaries.
 
-### 11.2. Sai predicate chờ
+### 11.2. Wrong Wait Predicate
 
 ```java
 .andWaitForEventOfType(ReceiptPrepared.class)
-.matching(e -> orderId.equals(e.paymentId())) // Sai trường ID.
+.matching(e -> orderId.equals(e.paymentId())) // Wrong ID field.
 ```
 
-Ngay cả khi listener publish đúng `ReceiptPrepared`, predicate này có thể luôn `false`. Hãy so `paymentId` với `paymentId`, rồi assert `orderId` trong bước verification.
+Even when the listener publishes the exact `ReceiptPrepared`, this predicate can stay `false` forever. Compare `paymentId` against `paymentId`, then assert `orderId` in the verification step.
 
-Với state waiting:
+With state waiting:
 
 ```java
 .andWaitForStateChange(
@@ -883,129 +883,129 @@ Với state waiting:
                 && state.status() == ReceiptStatus.READY)
 ```
 
-Supplier phải **đọc dữ liệu mới mỗi lần**, không đóng kín một snapshot đã lấy trước khi stimulate.
+The supplier must **read fresh data each time**, never closing over a snapshot captured before stimulating.
 
-## 12. Quy trình debug timeout theo từng bằng chứng
+## 12. Evidence-Driven Timeout Debugging Workflow
 
-### Bước 1 — Xác định sự kiện và điều kiện chờ
+### Step 1 — Identify the Event and Wait Condition
 
-Ghi `Scenario` đang đợi `ReceiptPrepared` hay state `READY`, với correlation key nào. Không dừng ở dòng thông báo “timeout”.
+Record whether `Scenario` is waiting for `ReceiptPrepared` or `READY` state, and with which correlation key. Do not stop at the "timeout" message.
 
-### Bước 2 — Xác minh event nguồn
+### Step 2 — Verify the Source Event
 
-Trong test publisher, assert bằng `PublishedEvents` rằng có đúng một `PaymentCaptured` cho `paymentId`, payload chính xác. Nếu không có event nguồn, chưa cần điều tra `AFTER_COMMIT`.
+In a publisher test, assert with `PublishedEvents` that exactly one `PaymentCaptured` exists for `paymentId` with the right payload. If there is no source event, there is no reason to investigate `AFTER_COMMIT` yet.
 
-### Bước 3 — Kiểm tra transaction **tại lúc publish**
+### Step 3 — Inspect Transactions **at Publish Time**
 
-Các câu hỏi:
+Questions:
 
-- Publisher được gọi bên trong transaction nào?
-- `@Transactional` có đi qua proxy không?
-- Method test có `@Transactional` làm transaction bao ngoài không?
-- `TransactionTemplate` có tạo transaction độc lập hay chỉ tham gia transaction đang mở?
-- Transaction đã commit, rollback hay còn pending?
+- Inside which transaction was the publisher invoked?
+- Did `@Transactional` pass through a proxy?
+- Does the test method have `@Transactional` creating an outer transaction?
+- Did `TransactionTemplate` create an independent transaction or merely join an open one?
+- Did the transaction commit, roll back, or remain pending?
 
-Ở bước chẩn đoán có thể xem trạng thái transaction với `TransactionSynchronizationManager.isActualTransactionActive()` tại đúng thời điểm publish, nhưng đây chỉ là **thông tin kỹ thuật**: transaction active **không** chứng minh commit sau đó thành công.
+During diagnosis you can inspect transaction status with `TransactionSynchronizationManager.isActualTransactionActive()` at publish time, though this is purely **technical telemetry**: an active transaction **does not** prove a subsequent commit succeeded.
 
-### Bước 4 — Kiểm tra listener nằm trong context
+### Step 4 — Verify the Listener Is in the Context
 
-Xác định `@ApplicationModuleTest` đặt ở module producer hay consumer, bootstrap mode, `@Component`/`@Profile` và cấu hình `@EnableAsync`. Một event được publish không đòi Spring phải có listener; vì vậy thiếu listener đôi khi gây timeout chứ không báo lỗi bean.
+Check whether `@ApplicationModuleTest` resides in the producer or consumer module, its bootstrap mode, `@Component`/`@Profile`, and `@EnableAsync` configuration. Publishing an event does not require Spring to have a listener; hence a missing listener often causes a timeout rather than a bean error.
 
-### Bước 5 — Kiểm tra pha và fallbackExecution
+### Step 5 — Inspect Phase and fallbackExecution
 
-`@TransactionalEventListener(AFTER_COMMIT)` sẽ không chạy trước commit. Nếu publish ngoài transaction, `fallbackExecution` mặc định `false`. Đừng tự sửa thành `@EventListener` khi contract bắt buộc hậu commit.
+`@TransactionalEventListener(AFTER_COMMIT)` will not run before commit. When publishing outside a transaction, `fallbackExecution` defaults to `false`. Do not casually change it to `@EventListener` when the contract requires post-commit execution.
 
-### Bước 6 — Xem lỗi worker và event/result
+### Step 6 — Check Worker Errors and Event/Result
 
-Theo dõi listener đã bắt đầu, có exception, đã publish outcome hay chưa. Với `@Async`, lỗi có thể nằm trong worker thread. Dùng log theo `paymentId` để liên kết source và outcome.
+Trace whether the listener started, threw an exception, or published an outcome. With `@Async`, errors can sit in worker threads. Use logs tagged by `paymentId` to link source and outcome.
 
-### Bước 7 — Kiểm tra state DB sau commit
+### Step 7 — Inspect Post-Commit DB State
 
-Nếu listener ghi JPA, xác minh transaction của listener và đọc từ persistence context mới/transaction độc lập. Phân biệt database commit với event result đã xuất hiện.
+If the listener writes via JPA, verify the listener's transaction and read from a fresh persistence context/independent transaction. Distinguish database commits from outcome event emission.
 
-### Bước 8 — Chạy lại test nhỏ nhất
+### Step 8 — Re-run the Smallest Test
 
-Khi được phép thực thi trong dự án, câu lệnh minh họa:
+When permitted to execute in the project, illustrative command:
 
 ```bash
 ./mvnw -Dtest=ReceiptAfterCommitScenarioTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.receipts.ReceiptAfterCommitScenarioTests" --stacktrace
 ```
 
-Đây là **lệnh tham khảo**, không phải lệnh đã chạy trong bài. Chỉ sau khi xác định nguyên nhân và sửa có chủ đích mới chạy lại toàn suite/CI; không tăng timeout vô hạn hoặc dùng `Thread.sleep` như giải pháp cho transaction chưa commit.
+These are **reference commands**, not commands executed in this lesson. Only after identifying the cause and applying a targeted fix should you re-run the full suite/CI; never raise timeouts indefinitely or insert `Thread.sleep` as a fix for uncommitted transactions.
 
-## 13. Một bảng quyết định khi thấy Scenario timeout
+## 13. Decision Flowchart for Scenario Timeouts
 
 ```mermaid
 flowchart TD
-    A["Scenario timeout"] --> B{"Event nguồn đã publish?"}
-    B -->|"Không"| C["Sửa publisher, input, matching"]
-    B -->|"Có"| D{"Listener có trong context?"}
-    D -->|"Không"| E["Sửa bootstrap scope/profile"]
-    D -->|"Có"| F{"Listener yêu cầu AFTER_COMMIT?"}
-    F -->|"Không"| G["Kiểm tra event type, async, exception"]
-    F -->|"Có"| H{"Publish trong transaction active?"}
-    H -->|"Không"| I["Sửa transactional boundary hoặc contract fallback"]
-    H -->|"Có"| J{"Transaction nguồn đã commit?"}
-    J -->|"Không"| K["Sửa @Transactional test, rollback hoặc commit point"]
-    J -->|"Có"| L{"Listener đã hoàn tất?"}
-    L -->|"Không"| M["Kiểm tra worker, exception, retry"]
-    L -->|"Có"| N{"Event/state và predicate đúng?"}
-    N -->|"Không"| O["Sửa matching, dữ liệu, read visibility"]
-    N -->|"Có"| P["Test đạt hoặc timeout cần điều tra latency thực"]
+    A["Scenario timeout"] --> B{"Source event published?"}
+    B -->|"No"| C["Fix publisher, inputs, matching"]
+    B -->|"Yes"| D{"Listener in context?"}
+    D -->|"No"| E["Fix bootstrap scope/profile"]
+    D -->|"Yes"| F{"Listener requires AFTER_COMMIT?"}
+    F -->|"No"| G["Check event type, async, exceptions"]
+    F -->|"Yes"| H{"Published inside active tx?"}
+    H -->|"No"| I["Fix transactional boundary or fallback contract"]
+    H -->|"Yes"| J{"Source transaction committed?"}
+    J -->|"No"| K["Fix @Transactional test, rollback, or commit point"]
+    J -->|"Yes"| L{"Listener completed?"}
+    L -->|"No"| M["Check worker, exceptions, retries"]
+    L -->|"Yes"| N{"Event/state and predicate match?"}
+    N -->|"No"| O["Fix matching, data, read visibility"]
+    N -->|"Yes"| P["Test passes or timeout needs real latency investigation"]
 ```
 
-Nếu phía dưới có database, nên thêm bước kiểm tra **transaction ghi của listener đã commit chưa** trước khi cho rằng state cuối đã bền vững.
+If a database sits underneath, add a step checking **whether the listener's write transaction committed** before assuming the final state is durable.
 
-## 14. Anti-pattern và cách sửa
+## 14. Anti-Patterns and Fixes
 
-| Anti-pattern | Rủi ro | Thay bằng |
+| Anti-pattern | Risk | Replace with |
 | --- | --- | --- |
-| `@Transactional` trên test rồi chờ callback `AFTER_COMMIT` ngay trong method | Commit chỉ tới sau khi method kết thúc | Không mở test transaction bao ngoài; commit stimulus trước khi chờ |
-| Thêm `@Commit` nhưng vẫn chờ trong method | Commit cuối test vẫn chưa xảy ra | Điều phối điểm commit tường minh |
-| `TransactionTemplate(REQUIRED)` trong test transaction rồi tưởng đã commit | Template tham gia transaction đang mở | Xác định ownership và propagation |
-| Publish ngoài transaction rồi đợi `AFTER_COMMIT` | Callback mặc định không chạy | Publish trong transaction phù hợp |
-| Bật `fallbackExecution=true` chỉ để test xanh | Đổi semantics hậu commit | Giữ contract; sửa stimulus/transaction |
-| Đổi `@TransactionalEventListener` thành `@EventListener` | Consumer có thể chạy trước rollback | Giữ listener phase theo nghiệp vụ |
-| `Thread.sleep(1000)` hoặc tăng timeout rất lớn | Không tạo commit; CI chậm/flaky | Tạo commit thật và chờ condition |
-| Chỉ assert `PublishedEvents` có event nguồn | Không chứng minh callback chạy | Chờ outcome hoặc state sau commit |
-| Tin `flush()` là commit | Dữ liệu chưa visible ngoài transaction | Kiểm tra transaction commit và isolation |
-| Ghi JPA trong AFTER_COMMIT mà không xác định transaction mới | Side effect có thể không được commit mới | Dùng transaction boundary phù hợp, ví dụ REQUIRES_NEW |
-| Gọi method `@Transactional` bằng self-invocation | Proxy có thể không mở transaction | Thiết kế bean call path đúng |
-| Mở tất cả module để tìm consumer | Mất isolation, che dependency sai | Test consumer hoặc integration đúng scope |
-| Xóa architecture gate khi event test lỗi | Mất kiểm chứng module boundaries | Giữ `ApplicationModules.verify()` độc lập |
+| `@Transactional` on test then waiting for `AFTER_COMMIT` inside the method | Commit only comes after the method ends | Avoid outer test transaction; commit stimulus before waiting |
+| Adding `@Commit` yet still waiting inside the method | End-of-test commit still has not occurred | Coordinate an explicit commit point |
+| `TransactionTemplate(REQUIRED)` inside a test transaction assuming commit | Template joins the open transaction | Clarify ownership and propagation |
+| Publishing outside a transaction and waiting for `AFTER_COMMIT` | Default callback does not run | Publish inside an appropriate transaction |
+| Enabling `fallbackExecution=true` just to turn tests green | Changes post-commit semantics | Keep contract; fix stimulus/transaction |
+| Switching `@TransactionalEventListener` to `@EventListener` | Consumer may run before rollback | Keep listener phase per business rules |
+| `Thread.sleep(1000)` or huge timeout | Does not create a commit; slow/flaky CI | Create a real commit and wait on condition |
+| Asserting only `PublishedEvents` has source event | Does not prove callback ran | Wait for outcome or post-commit state |
+| Believing `flush()` is a commit | Data invisible outside transaction | Verify transaction commit and isolation |
+| Writing JPA in AFTER_COMMIT without a new transaction | Side effects may lack a new commit | Use proper transaction boundary, e.g., REQUIRES_NEW |
+| Calling `@Transactional` method via self-invocation | Proxy may not open transaction | Design proper bean call paths |
+| Opening all modules to find a consumer | Loses isolation, masks invalid dependencies | Test consumer or properly scoped integration |
+| Deleting architecture gate when event tests fail | Loses module boundary verification | Keep `ApplicationModules.verify()` independent |
 
-## 15. Quality gate trong CI
+## 15. Quality Gates in CI
 
-Để **SPRING_MODULITH_VERIFICATION_TESTING** bảo vệ cả kiến trúc và hành vi, hãy tách các phép kiểm thành nhiều tầng:
+For **SPRING_MODULITH_VERIFICATION_TESTING** to safeguard both architecture and behavior, separate checks into layers:
 
-| Gate | Hợp đồng | Lỗi được bắt |
+| Gate | Contract | Errors caught |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(…).verify()` | Phụ thuộc vòng, truy cập implementation detail, vi phạm allowedDependencies |
-| **Publisher module test** | `@ApplicationModuleTest` + `PublishedEvents` | Thiếu/sai/trùng event nguồn |
-| **Listener transaction test** | Event publish trong transaction commit thật | `AFTER_COMMIT` không được kích hoạt do transaction chưa commit |
-| **Scenario outcome test** | `andWaitForEventOfType` hoặc `andWaitForStateChange` | Listener không đạt mốc nghiệp vụ |
-| **Database integration test** | Repository đọc được side effect sau commit | Mapping/DDL/transaction/visibility sai |
-| **Retry/idempotency test** | Không có side effect trùng khi redelivery | Duplicate processing và race |
+| **Architecture** | `ApplicationModules.of(…).verify()` | Dependency cycles, accessing implementation details, `allowedDependencies` violations |
+| **Publisher module test** | `@ApplicationModuleTest` + `PublishedEvents` | Missing/wrong/duplicate source events |
+| **Listener transaction test** | Event published in a real committed tx | `AFTER_COMMIT` never fired due to uncommitted transaction |
+| **Scenario outcome test** | `andWaitForEventOfType` or `andWaitForStateChange` | Listener fails to reach business milestone |
+| **Database integration test** | Repository reads side effects post-commit | Mapping/DDL/transaction/visibility bugs |
+| **Retry/idempotency test** | No duplicate side effects on redelivery | Duplicate processing and races |
 
-### 15.1. Nguyên tắc CI ổn định
+### 15.1. Principles for Stable CI
 
-1. **Cô lập test:** tạo `paymentId` duy nhất, không phụ thuộc state từ test trước.
-2. **Kiểm soát transaction:** đặt commit tại điểm rõ ràng trước khi chờ callback hậu commit.
-3. **Không giữ test transaction quá lâu:** tránh visibility/caching sai và callback không được kích hoạt.
-4. **Giới hạn thời gian chờ:** timeout hữu hạn, có ý nghĩa với async/DB; không biến thành cách sửa lỗi chưa commit.
-5. **Quan sát đúng outcome:** chờ event kết quả hoặc repository state theo contract.
-6. **Lưu log theo correlation ID:** ghi source publish, transaction commit/rollback, listener start/fail/finish, outcome.
-7. **Chạy cả kiến trúc gate:** runtime xanh chưa chứng minh API dependency hợp lệ.
+1. **Isolate tests:** generate unique `paymentId`s; never rely on state from prior tests.
+2. **Control transactions:** place commits at explicit points before waiting for post-commit callbacks.
+3. **Do not hold test transactions open too long:** avoid stale visibility/caching and blocked callbacks.
+4. **Bound wait durations:** use finite timeouts meaningful for async/DB; never turn them into a workaround for uncommitted transactions.
+5. **Observe the right outcome:** wait for outcome events or repository state per contract.
+6. **Log by correlation ID:** record source publish, transaction commit/rollback, listener start/fail/finish, and outcome.
+7. **Also run the architecture gate:** green runtime tests do not prove valid API dependencies.
 
-### 15.2. Phân biệt lỗi architecture và lỗi transaction
+### 15.2. Distinguishing Architecture Errors from Transaction Errors
 
-Test kiến trúc minh họa:
+Illustrative architecture test:
 
 ```java
 package com.example.shop;
@@ -1022,77 +1022,77 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` của ví dụ. `receipts` import `payments.PaymentCaptured` theo public API của module `payments`; `verify()` kiểm tra phụ thuộc đó và các rule khác có hợp lệ không.
+`ShopApplication` is the example's `@SpringBootApplication` class. `receipts` imports `payments.PaymentCaptured` via `payments`'s public API; `verify()` checks whether that dependency and other rules are valid.
 
-**Lỗi transaction chưa commit** là lỗi **runtime/test orchestration**. Architecture gate pass không có nghĩa listener sẽ được gọi; ngược lại một context đầy đủ với `@Async` hoạt động không cho phép module tiêu thụ truy cập internal package của module khác.
+**Uncommitted-transaction errors** are **runtime/test orchestration** bugs. A passing architecture gate does not mean the listener will be called; conversely, a full working context with `@Async` does not authorize a consuming module to access another module's internal package.
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-Hãy sử dụng `PaymentCaptured`, `ReceiptAfterCommitListener` và `ReceiptAfterCommitScenarioTests`:
+Use `PaymentCaptured`, `ReceiptAfterCommitListener`, and `ReceiptAfterCommitScenarioTests`:
 
-1. **Happy path:** dùng `TransactionTemplate` publish event trong transaction thật, để commit rồi chờ `ReceiptPrepared` theo `paymentId`. Assert `ReceiptState.READY`.
-2. **Tái hiện timeout:** thêm `@Transactional` lên method test và dùng template `REQUIRED` bên trong. Giải thích vì sao callback `AFTER_COMMIT` chưa chạy khi `Scenario` đang đợi.
-3. **Kiểm tra @Commit:** thử thêm `@Commit` nhưng vẫn chờ trong method, mô tả thời điểm commit thực và lý do nó không tự giải quyết vòng chờ.
-4. **Publish ngoài transaction:** gọi trực tiếp `publisher.publishEvent(…)` không qua template. Dự đoán listener `fallbackExecution=false` có xử lý không.
-5. **Rollback:** trong template publish event rồi đánh dấu rollback-only. Xác minh bằng một test điều khiển được rằng callback `AFTER_COMMIT` không chạy.
-6. **Sai transaction boundary:** tạo một method `@Transactional` bị gọi nội bộ cùng bean; tìm hiểu proxy/self-invocation và ảnh hưởng đến callback.
-7. **Bỏ @EnableAsync:** thay đổi config async rồi phân tích sự khác biệt giữa callback đồng bộ và bất đồng bộ sau commit.
-8. **Sai predicate:** đổi matching từ `paymentId` sang `orderId` để thấy timeout có thể xuất hiện dù listener hoàn tất.
-9. **Trạng thái thay event:** không publish `ReceiptPrepared` nữa; dùng `andWaitForStateChange` chờ READY. Nêu giới hạn của store bộ nhớ.
-10. **Repository thật:** thay map bằng JPA repository và transaction mới ở persistence service. Đọc state sau commit bằng một transaction độc lập.
-11. **Crash window:** giả định process sập sau commit DB nhưng trước khi publish event kết quả. Đề xuất outbox/retry/idempotency thay vì tin một test đơn lẻ chứng minh exactly-once.
-12. **Kiến trúc:** chạy `ApplicationModules.verify()` để kiểm tra dependency `receipts → payments` qua public event.
-13. **CI:** ghi nhận khi fail: event nguồn có không, transaction active không, commit đã xảy ra không, listener có trong context không, event/state kết quả ra sao.
+1. **Happy path:** use `TransactionTemplate` to publish the event inside a real transaction, commit it, then wait for `ReceiptPrepared` by `paymentId`. Assert `ReceiptState.READY`.
+2. **Reproduce timeout:** add `@Transactional` to the test method and use a `REQUIRED` template inside. Explain why the `AFTER_COMMIT` callback has not run while `Scenario` is waiting.
+3. **Check @Commit:** try adding `@Commit` while still waiting inside the method; describe the real commit time and why it does not resolve the wait cycle.
+4. **Publish outside transaction:** call `publisher.publishEvent(…)` directly without a template. Predict whether a listener with `fallbackExecution=false` handles it.
+5. **Rollback:** publish the event inside the template then mark rollback-only. Verify via a controlled test that the `AFTER_COMMIT` callback does not run.
+6. **Wrong transaction boundary:** create an `@Transactional` method invoked internally within the same bean; examine proxy/self-invocation and its effect on the callback.
+7. **Remove @EnableAsync:** change the async config and analyze the difference between synchronous and asynchronous post-commit callbacks.
+8. **Wrong predicate:** switch matching from `paymentId` to `orderId` to observe how a timeout can occur even when the listener finishes.
+9. **State instead of event:** stop publishing `ReceiptPrepared`; use `andWaitForStateChange` to wait for `READY`. Note the limitations of an in-memory store.
+10. **Real repository:** replace the map with a JPA repository and a new transaction in the persistence service. Read post-commit state via an independent transaction.
+11. **Crash window:** assume the process crashes after DB commit yet before publishing the outcome event. Propose an outbox/retry/idempotency design instead of trusting a single test to prove exactly-once.
+12. **Architecture:** run `ApplicationModules.verify()` to check the `receipts → payments` dependency via the public event.
+13. **CI:** record upon failure: whether the source event exists, whether a transaction was active, whether commit occurred, whether the listener is in context, and what the outcome event/state showed.
 
-**Tiêu chí hoàn thành:** người học có thể tái hiện timeout do transaction test còn mở, sửa bằng commit thật trước bước chờ, phân biệt nguồn publish với callback hậu commit và kiểm chứng side effect đã commit khi dùng database.
+**Completion criteria:** the learner can reproduce a timeout caused by an open test transaction, fix it with a real commit before waiting, distinguish source publishing from post-commit callbacks, and verify committed side effects when using a database.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** `PublishedEvents` thấy `PaymentCaptured`. Đã đủ kết luận listener `AFTER_COMMIT` chạy chưa?
+**Question 1.** `PublishedEvents` sees `PaymentCaptured`. Is that enough to conclude the `AFTER_COMMIT` listener ran?
 
-**Trả lời:** Chưa. Event nguồn có thể publish khi transaction còn mở, rollback hoặc thậm chí ngoài transaction; listener hậu commit có điều kiện kích hoạt riêng.
+**Answer:** No. The source event may have been published inside an open transaction, a rolled-back transaction, or outside any transaction; post-commit listeners have separate activation requirements.
 
-**Câu 2.** Vì sao test method `@Transactional` chờ `Scenario` có thể timeout dù code production đúng?
+**Question 2.** Why can an `@Transactional` test method waiting in `Scenario` time out even when production code is correct?
 
-**Trả lời:** Transaction của test vẫn mở khi bước chờ chạy. Callback `AFTER_COMMIT` chỉ được kích hoạt sau commit, thường không xảy ra cho đến khi method test kết thúc; nếu rollback thì callback không chạy.
+**Answer:** The test transaction stays open while the wait executes. An `AFTER_COMMIT` callback fires only after commit, which normally does not happen until the test method exits; if rolled back, the callback never runs.
 
-**Câu 3.** Chỉ thêm `@Commit` vào test có làm callback chạy trong lúc `Scenario` đang chờ không?
+**Question 3.** Does merely adding `@Commit` to the test make the callback run while `Scenario` is waiting?
 
-**Trả lời:** Không tự động. `@Commit` áp dụng cho điểm kết thúc test-managed transaction; method có thể vẫn đang chờ trước thời điểm đó.
+**Answer:** Not automatically. `@Commit` applies when the test-managed transaction ends; the method may still be waiting before that point.
 
-**Câu 4.** `TransactionTemplate` trả về có chắc transaction đã commit không?
+**Question 4.** Does `TransactionTemplate` returning guarantee the transaction committed?
 
-**Trả lời:** Chỉ khi template **sở hữu transaction** và commit thành công. Với propagation `REQUIRED` dưới một transaction bao ngoài, template có thể chỉ tham gia transaction đó và trả về trong khi transaction ngoài vẫn mở.
+**Answer:** Only when the template **owns the transaction** and commits cleanly. With `REQUIRED` propagation beneath an outer transaction, the template merely joins that transaction and returns while the outer transaction stays open.
 
-**Câu 5.** Publish ngoài transaction, listener `@TransactionalEventListener(AFTER_COMMIT)` có `fallbackExecution=false`. Nó sẽ chạy không?
+**Question 5.** An event is published outside a transaction, and an `@TransactionalEventListener(AFTER_COMMIT)` listener has `fallbackExecution=false`. Will it run?
 
-**Trả lời:** Không. Đó là semantics mặc định của listener transaction-bound. Test cần kích hoạt transaction đúng contract thay vì tăng timeout.
+**Answer:** No. That is the default semantics of transaction-bound listeners. Tests must trigger the transaction per contract rather than increasing timeouts.
 
-**Câu 6.** Một listener hậu commit đã publish `ReceiptPrepared`. Đã chứng minh database ghi biên nhận commit chưa?
+**Question 6.** A post-commit listener published `ReceiptPrepared`. Does that prove the database committed the receipt record?
 
-**Trả lời:** Chưa chắc. Cần xem thời điểm publish outcome so với transaction ghi kết quả và kiểm tra repository từ transaction độc lập sau commit.
+**Answer:** Not necessarily. Check when the outcome is published relative to the write transaction, and inspect the repository from an independent post-commit transaction.
 
-**Câu 7.** `entityManager.flush()` có thay thế commit không?
+**Question 7.** Does `entityManager.flush()` replace a commit?
 
-**Trả lời:** Không. Flush đồng bộ thay đổi trong transaction, nhưng không kết thúc transaction và không làm callback `AFTER_COMMIT` của transaction nguồn chạy.
+**Answer:** No. Flushing syncs changes within the transaction, yet does not end the transaction and does not trigger `AFTER_COMMIT` callbacks for the source transaction.
 
-**Câu 8.** Bật `fallbackExecution=true` để test xanh có luôn đúng không?
+**Question 8.** Is enabling `fallbackExecution=true` to turn tests green always right?
 
-**Trả lời:** Không. Nó thay đổi quy tắc xử lý khi không có transaction, có thể khiến side effect xuất hiện dù nguồn chưa được commit theo hợp đồng nghiệp vụ.
+**Answer:** No. It alters processing rules when no transaction exists, potentially producing side effects even when the source never committed per the business contract.
 
-**Câu 9.** Test trong `payments` chế độ `STANDALONE` không có `receipts` listener. Có nên kết luận transaction chưa commit không?
+**Question 9.** A test in `payments` under `STANDALONE` mode lacks the `receipts` listener. Should you conclude the transaction never committed?
 
-**Trả lời:** Không. Phải xác minh listener có trong context trước. Timeout do thiếu consumer và timeout do chưa commit là hai nguyên nhân độc lập.
+**Answer:** No. Verify the listener exists in the context first. Missing-consumer timeouts and uncommitted-transaction timeouts are two independent causes.
 
-**Câu 10.** Vì sao `ApplicationModules.verify()` cần chạy dù integration test hậu commit đã pass?
+**Question 10.** Why must `ApplicationModules.verify()` run even when post-commit integration tests pass?
 
-**Trả lời:** Verify bảo vệ cấu trúc dependency giữa module, còn test hậu commit bảo vệ tiến trình xử lý runtime. Một bài test không thay thế vai trò của bài kia.
+**Answer:** Verification protects module dependency structure, whereas post-commit tests protect runtime processing behavior. Neither test replaces the other's role.
 
-## Kết luận
+## Conclusion
 
-**Timeout do transaction chưa commit** thường xuất hiện khi test đã publish event nguồn nhưng lại **chờ một listener chỉ được kích hoạt sau commit**, trong khi transaction vẫn mở hoặc sẽ bị rollback. Để chẩn đoán, hãy kiểm tra theo thứ tự: **event nguồn → transaction tại lúc publish → commit/rollback → listener có trong context → kết quả async → state đã commit**. Trong `@ApplicationModuleTest`, dùng `TransactionTemplate` để tạo ranh giới commit thực sự **trước khi chờ `Scenario`**, tránh test-managed transaction bao ngoài vô tình chặn callback. Khi listener ghi database, kiểm tra transaction mới và visibility sau commit; khi dùng event, lọc theo correlation ID. Duy trì `ApplicationModules.verify()` cùng event và database quality gates trong CI để bảo vệ cả ranh giới kiến trúc lẫn vòng đời giao dịch.
+**Timeouts caused by uncommitted transactions** typically arise when a test has published a source event yet **waits for a listener triggered only after commit**, while the transaction remains open or will roll back. To diagnose, trace in order: **source event → transaction at publish time → commit/rollback → listener in context → async outcome → committed state**. In `@ApplicationModuleTest`, use `TransactionTemplate` to establish a genuine commit boundary **before waiting in `Scenario`**, avoiding outer test-managed transactions that inadvertently block callbacks. When listeners write to a database, verify the new transaction and post-commit visibility; when using events, filter by correlation ID. Maintain `ApplicationModules.verify()` alongside event and database quality gates in CI to protect both architectural boundaries and transaction lifecycles.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

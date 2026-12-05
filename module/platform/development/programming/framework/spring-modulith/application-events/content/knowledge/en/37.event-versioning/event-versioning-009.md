@@ -1,12 +1,12 @@
-# Thay đổi tùy chọn
+# Optional Changes
 
-## Thay đổi tùy chọn trong event contract là gì?
+## What Is an Optional Change in an Event Contract?
 
-Event contract là cấu trúc dữ liệu mà producer công bố và consumer sử dụng để hiểu một sự kiện. Theo thời gian, nghiệp vụ có thể cần thêm thông tin, chẳng hạn OrderConfirmed ban đầu chỉ có orderId và totalAmount, sau đó cần thêm deliveryNote hoặc promotionCode.
+An event contract is the data structure a producer publishes and consumers use to understand an event. Over time, business requirements may call for additional information—for example, `OrderConfirmed` initially has only `orderId` and `totalAmount`, and later needs `deliveryNote` or `promotionCode`.
 
-Một cách tiến hóa thường gặp là thêm field tùy chọn. Event cũ vẫn hợp lệ khi field mới chưa xuất hiện; event mới có thể mang giá trị bổ sung khi producer đã có dữ liệu. Nếu được thiết kế đúng, consumer cũ tiếp tục xử lý event mới và consumer mới vẫn đọc được event cũ.
+A common evolution approach is adding an optional field. Old events remain valid when the new field is absent; new events can carry the extra value when the producer has the data. When designed properly, old consumers continue processing new events and new consumers can still read old events.
 
-Tính tương thích không đến từ việc field có chữ “optional” trong tên hoặc annotation. Nó phụ thuộc vào schema format, serializer/deserializer, validation rule và cách consumer xử lý trường hợp thiếu dữ liệu.
+Compatibility does not come simply from having the word "optional" in a field name or annotation. It depends on the schema format, serializer/deserializer, validation rules, and how consumers handle missing data.
 
 ~~~mermaid
 flowchart TD
@@ -18,7 +18,7 @@ flowchart TD
     V --> R[Safe rollout]
 ~~~
 
-Ví dụ, schema mới bổ sung deliveryNote:
+For example, the new schema adds `deliveryNote`:
 
 ~~~json
 {
@@ -27,25 +27,25 @@ Ví dụ, schema mới bổ sung deliveryNote:
   "schemaVersion": 2,
   "orderId": "order-42",
   "totalAmount": "125000.00",
-  "deliveryNote": "Giao tại quầy lễ tân"
+  "deliveryNote": "Deliver to reception desk"
 }
 ~~~
 
-Event v1 không có deliveryNote vẫn phải được consumer v2 xử lý. Event v2 có field mới cũng cần được consumer v1 đọc an toàn theo quy tắc unknown-field của serializer và schema validation.
+V1 events without `deliveryNote` must still be handled by v2 consumers. V2 events containing the new field must also be safely readable by v1 consumers under the serializer's unknown-field rules and schema validation.
 
-## Phân biệt field tùy chọn, field nullable và field có default
+## Distinguishing Optional Fields, Nullable Fields, and Fields with Defaults
 
-Ba khái niệm này không đồng nghĩa:
+These three concepts are not synonymous:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Optional / absent | Field có thể không xuất hiện trong payload |
-| Nullable | Field có thể xuất hiện với giá trị null |
-| Default | Consumer hoặc schema có quy tắc thay thế khi field không được cung cấp |
+| Optional / absent | The field may be omitted from the payload |
+| Nullable | The field may appear with a `null` value |
+| Default | The consumer or schema has a substitution rule when the field is not provided |
 
-Một field có thể optional nhưng không nullable: nếu xuất hiện thì phải có giá trị hợp lệ. Một field có thể required nhưng nullable: key phải xuất hiện, giá trị có thể là null. Một default có thể được consumer áp dụng khi field vắng mặt, nhưng không nhất thiết được áp dụng khi field hiện diện với null.
+A field can be optional yet non-nullable: if present, it must carry a valid value. A field can be required yet nullable: the key must be present, and its value may be `null`. A default may be applied by the consumer when a field is absent, though not necessarily when it is explicitly present as `null`.
 
-Ví dụ:
+Examples:
 
 ~~~json
 {
@@ -53,7 +53,7 @@ Ví dụ:
 }
 ~~~
 
-Field deliveryNote vắng mặt.
+The `deliveryNote` field is absent.
 
 ~~~json
 {
@@ -62,68 +62,68 @@ Field deliveryNote vắng mặt.
 }
 ~~~
 
-Field deliveryNote hiện diện nhưng có giá trị null.
+The `deliveryNote` field is present with a `null` value.
 
 ~~~json
 {
   "orderId": "order-42",
-  "deliveryNote": "Giao tại quầy lễ tân"
+  "deliveryNote": "Deliver to reception desk"
 }
 ~~~
 
-Field hiện diện với một giá trị cụ thể.
+The field is present with a specific value.
 
-Trước khi thêm field, producer và consumer cần thống nhất ý nghĩa của từng trường hợp. Ví dụ, thiếu deliveryNote có thể có nghĩa khách hàng không cung cấp ghi chú; null có thể biểu thị dữ liệu chưa được xác định. Nếu hai trạng thái không khác nhau về nghiệp vụ, nên chuẩn hóa chúng thành một quy tắc đơn giản.
+Before adding a field, producers and consumers must agree on the meaning of each case. For instance, an absent `deliveryNote` might mean the customer provided no note; `null` might indicate an undetermined value. If two states have no business distinction, normalize them into a single simple rule.
 
-Không dùng null để biểu thị nhiều ý nghĩa không liên quan như “không biết”, “không áp dụng”, “đã xóa” và “chưa được tải”. Nếu cần phân biệt, hãy dùng enum trạng thái hoặc cấu trúc dữ liệu rõ ràng.
+Never use `null` to represent multiple unrelated meanings such as "unknown", "not applicable", "deleted", and "not loaded". If you need to distinguish those, use a status enum or explicit data structure.
 
-## Khi nào thêm field tùy chọn là thay đổi tương thích?
+## When Is Adding an Optional Field a Compatible Change?
 
-Thêm field thường là additive change, nhưng chỉ tương thích khi cả producer và consumer xử lý được schema mới.
+Adding a field is usually an additive change, yet it is compatible only when both producers and consumers can handle the new schema.
 
-Điều kiện cần xem xét:
+Conditions to verify:
 
-- Consumer cũ bỏ qua field chưa biết thay vì từ chối payload.
-- Schema validator của consumer cũ cho phép additional properties hoặc đã được cập nhật tương ứng.
-- Consumer mới chấp nhận event cũ không có field.
-- Field mới không được dùng để thay đổi ý nghĩa của field hiện có.
-- Giá trị mặc định khi thiếu field có ý nghĩa nghiệp vụ an toàn.
-- Serializer giữ đúng kiểu dữ liệu và không tự biến đổi giá trị.
-- Schema registry hoặc contract validation cho phép mức tương thích dự kiến.
+- Old consumers ignore unknown fields instead of rejecting the payload.
+- The old consumer's schema validator permits additional properties or has been updated accordingly.
+- New consumers accept old events lacking the field.
+- The new field is not used to alter the meaning of existing fields.
+- Default values when the field is missing have safe business semantics.
+- The serializer preserves data types without implicitly coercing values.
+- The schema registry or contract validation allows the intended compatibility level.
 
-Ví dụ thêm deliveryNote chỉ để hiển thị ghi chú giao hàng có thể tương thích. Nhưng nếu consumer mới dùng field đó để quyết định có cho phép xác nhận đơn hàng hay không, event cũ thiếu field có thể không còn đủ thông tin. Khi đó, thay đổi có thể làm thay đổi hành vi nghiệp vụ dù schema chỉ thêm một field.
+For example, adding `deliveryNote` solely to display a shipping note can be compatible. However, if a new consumer uses that field to decide whether an order may be confirmed, old events lacking the field may lack sufficient information. In that case, the change alters business behavior even though the schema only added a single field.
 
-Một thay đổi được xem là tương thích về cấu trúc chưa chắc tương thích về ngữ nghĩa. Luôn kiểm tra cả cách consumer sử dụng dữ liệu.
+A change deemed structurally compatible is not automatically semantically compatible. Always inspect how consumers actually use the data.
 
-## Quy tắc thiết kế field tùy chọn
+## Design Rules for Optional Fields
 
-Field mới nên có mục đích rõ ràng và không làm thay đổi ý nghĩa dữ liệu đã công bố.
+A new field should serve a clear purpose without changing the meaning of already published data.
 
-Nên:
+Do:
 
-- Chọn tên mô tả đúng ý nghĩa nghiệp vụ.
-- Dùng kiểu dữ liệu ổn định, phù hợp với schema hiện tại.
-- Định nghĩa rõ field có thể vắng mặt, null hay cả hai.
-- Quy định cách consumer xử lý khi thiếu field.
-- Không làm thay đổi ý nghĩa của field cũ.
-- Không dùng field mới để âm thầm thay thế một field cũ.
-- Cân nhắc độ nhạy cảm và quyền truy cập nếu field chứa dữ liệu mới.
-- Ghi rõ thời điểm field được thêm và schema version áp dụng.
+- Choose a name that accurately describes business meaning.
+- Use a stable data type consistent with the existing schema.
+- Define explicitly whether the field may be absent, `null`, or both.
+- Specify how consumers handle missing fields.
+- Leave the meaning of existing fields unchanged.
+- Avoid using a new field to silently replace an old field.
+- Evaluate sensitivity and access permissions if the field introduces new data.
+- Document when the field was added and which schema version applies.
 
-Tránh:
+Avoid:
 
-- Thêm field bắt buộc nhưng triển khai producer trước khi mọi consumer sẵn sàng.
-- Dùng default khác nhau giữa các consumer.
-- Dùng giá trị rỗng như chuỗi "" để thay cho absent mà không có quy tắc.
-- Thay kiểu dữ liệu của field hiện tại trong cùng một thay đổi.
-- Tái sử dụng tên field đã bị xóa cho một ý nghĩa mới.
-- Đưa dữ liệu chỉ phục vụ một consumer vào event chung nếu nó làm lộ thông tin không cần thiết cho consumer khác.
+- Adding a required field and deploying producers before all consumers are ready.
+- Using different defaults across different consumers.
+- Using empty values like `""` to stand in for absent without a rule.
+- Changing the data type of an existing field in the same change.
+- Reusing a deleted field name for a new meaning.
+- Placing data meant for a single consumer into a shared event if it exposes unnecessary data to other consumers.
 
-## Định nghĩa schema JSON cho field tùy chọn
+## Defining JSON Schema for Optional Fields
 
-Trong JSON Schema, một property không nằm trong danh sách required là tùy chọn. Nếu muốn cho phép null, khai báo kiểu tương ứng.
+In JSON Schema, any property not listed in `required` is optional. To allow `null`, declare the corresponding type.
 
-Ví dụ deliveryNote tùy chọn nhưng nếu có thì phải là string:
+Example where `deliveryNote` is optional, and if present must be a string:
 
 ~~~json
 {
@@ -143,7 +143,7 @@ Ví dụ deliveryNote tùy chọn nhưng nếu có thì phải là string:
 }
 ~~~
 
-Nếu field có thể là string hoặc null:
+If the field can be either `string` or `null`:
 
 ~~~json
 {
@@ -152,15 +152,15 @@ Nếu field có thể là string hoặc null:
 }
 ~~~
 
-Trong JSON Schema hiện đại, default là annotation mô tả giá trị mặc định; validator không nhất thiết tự chèn giá trị đó vào payload. Consumer cần tự áp dụng default nếu hợp đồng yêu cầu.
+In modern JSON Schema, `default` is an annotation describing a default value; validators do not necessarily inject that value into payloads. Consumers must apply the default themselves if required by the contract.
 
-Không nhầm việc additionalProperties true với việc consumer hiểu được field mới. Nó chỉ cho phép field không được liệt kê xuất hiện trong object. Consumer vẫn cần quyết định có đọc, lưu hoặc bỏ qua field đó.
+Do not confuse `additionalProperties: true` with consumers understanding the new field. It only permits unlisted fields to appear in the object. Consumers still must decide whether to read, persist, or ignore that field.
 
-Nếu schema dùng additionalProperties false, thêm field mới có thể khiến validator cũ từ chối event mới. Cần kiểm tra chính sách unknown field trước khi rollout producer.
+If a schema specifies `additionalProperties: false`, adding a new field can cause old validators to reject new events. Verify the unknown-field policy before rolling out the producer.
 
-## Biểu diễn field tùy chọn trong Java
+## Representing Optional Fields in Java
 
-Với Java record, có thể biểu diễn một field không bắt buộc bằng kiểu tham chiếu có thể null, kết hợp quy ước rõ ràng trong contract:
+With Java records, an optional field can be represented as a nullable reference type combined with clear contract conventions:
 
 ~~~java
 public record OrderConfirmed(
@@ -171,79 +171,79 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Khi deserialize event cũ không có deliveryNote, serializer cần có cấu hình phù hợp để tạo giá trị null hoặc default đã quy định. Hãy kiểm tra chính xác hành vi của Jackson, JSON-B hoặc serializer đang dùng.
+When deserializing old events lacking `deliveryNote`, the serializer must be configured appropriately to yield `null` or the specified default. Verify the exact behavior of Jackson, JSON-B, or whichever serializer is in use.
 
-Không mặc định rằng Optional<String> là lựa chọn tốt nhất cho mọi event DTO. Hỗ trợ serialize/deserialize Optional phụ thuộc thư viện và module cấu hình; Optional trong payload cũng có thể tạo biểu diễn JSON không mong muốn. Nếu dùng Optional, hãy xác nhận contract JSON và test round-trip.
+Do not assume `Optional<String>` is always the best choice for every event DTO. Serialization/deserialization support for `Optional` depends on library modules and configuration; `Optional` in payloads can also produce unexpected JSON representations. If using `Optional`, confirm the JSON contract and run round-trip tests.
 
-Nếu cần phân biệt absent với explicit null, kiểu nullable đơn giản không đủ. Có thể dùng wrapper presence, JsonNode/JsonNullable hoặc một cấu trúc có trạng thái rõ ràng. Chọn cách biểu diễn nhất quán cho toàn bộ producer và consumer.
+If you need to distinguish absent from explicit `null`, a plain nullable type is insufficient. You can use a presence wrapper, `JsonNode`/`JsonNullable`, or an explicit stateful structure. Pick one consistent representation across all producers and consumers.
 
-Ví dụ một accessor áp dụng default ở lớp consumer:
+Example of an accessor applying a default in the consumer layer:
 
 ~~~java
 public String effectiveDeliveryNote(OrderConfirmed event) {
     return event.deliveryNote() == null
-        ? "Không có ghi chú giao hàng"
+        ? "No delivery note"
         : event.deliveryNote();
 }
 ~~~
 
-Default trong ví dụ là quy tắc hiển thị của consumer. Không tự ghi ngược chuỗi mặc định vào event gốc vì điều đó làm thay đổi dữ liệu được producer công bố.
+The default in this example is a consumer display rule. Never mutate and write the default string back into the original event, as doing so alters the data published by the producer.
 
-## Default phải được định nghĩa ở đâu?
+## Where Should Defaults Be Defined?
 
-Một default có thể được áp dụng ở nhiều lớp:
+A default can be applied at several layers:
 
-| Vị trí | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Producer | Phát giá trị đã chuẩn hóa khi nghiệp vụ có default thực sự |
-| Schema | Mô tả default hoặc quy tắc đọc tùy schema format |
-| Deserializer | Chuyển dữ liệu thiếu thành giá trị theo cấu hình |
-| Consumer | Áp dụng fallback cho use case cụ thể |
-| Domain model | Quyết định giá trị nghiệp vụ theo quy tắc của module sở hữu |
+| Producer | Emit a normalized value when the business domain has an actual default |
+| Schema | Document the default or read rule depending on the schema format |
+| Deserializer | Convert missing data into a configured value |
+| Consumer | Apply a fallback for a specific use case |
+| Domain model | Decide business values according to the owning module's rules |
 
-Tránh để mỗi consumer tự chọn một default nghiệp vụ khác nhau. Nếu default ảnh hưởng đến trạng thái nghiệp vụ, nên thuộc module sở hữu dữ liệu hoặc được quy định trong event contract.
+Avoid letting each consumer pick a different business default. If a default affects business state, it should belong to the module owning the data or be defined in the event contract.
 
-Ví dụ, thiếu deliveryNote có thể chỉ là “không có ghi chú” và consumer hiển thị chuỗi thân thiện. Nhưng thiếu currency trong event PaymentCaptured không nên tự động mặc định VND nếu producer có thể phát nhiều loại tiền. Default sai có thể gây sai số tài chính.
+For example, missing `deliveryNote` may simply mean "no note", and the consumer renders a friendly string. By contrast, missing `currency` in a `PaymentCaptured` event should not automatically default to VND if the producer can emit multiple currencies. A wrong default can cause financial discrepancies.
 
-Nếu default thay đổi theo thời gian, hãy xác định default được áp dụng tại thời điểm producer tạo event hay tại thời điểm consumer đọc event. Với event lịch sử, consumer áp dụng default mới có thể làm thay đổi cách diễn giải dữ liệu cũ.
+If defaults change over time, determine whether the default applies at the time the producer creates the event or when the consumer reads it. For historical events, applying a new default in the consumer can alter the interpretation of past data.
 
-## Schema evolution với Avro, Protobuf và JSON
+## Schema Evolution with Avro, Protobuf, and JSON
 
-Mỗi schema format có quy tắc tương thích riêng. Không thể lấy quy tắc của JSON áp dụng nguyên trạng cho Avro hoặc Protobuf.
+Each schema format has distinct compatibility rules. Never take JSON rules and apply them unchanged to Avro or Protobuf.
 
-| Định dạng | Lưu ý khi thêm field tùy chọn |
+| Format | Notes When Adding Optional Fields |
 |---|---|
-| JSON / JSON Schema | Property không required có thể vắng mặt; unknown-field policy của consumer quyết định có chấp nhận field mới không |
-| Avro | Khi reader schema mới đọc dữ liệu writer schema cũ, field mới cần default để reader tạo giá trị cho field chưa có trong dữ liệu cũ |
-| Protocol Buffers | Thêm field mới với field number chưa dùng; giữ nguyên field number/type của field cũ và không tái sử dụng số đã xóa |
-| CloudEvents envelope | Extension attribute cần tuân thủ quy tắc tên và cách consumer bỏ qua thuộc tính chưa biết theo profile đã chọn |
+| JSON / JSON Schema | Non-required properties may be omitted; the consumer's unknown-field policy governs whether new fields are accepted |
+| Avro | When a new reader schema reads data written with an old writer schema, new fields need defaults so the reader can populate fields missing from old data |
+| Protocol Buffers | Add new fields with unused field numbers; preserve existing field numbers/types and never reuse deleted numbers |
+| CloudEvents envelope | Extension attributes must follow naming rules and unknown-attribute ignoring behavior under the chosen profile |
 
-Với Avro, default có ý nghĩa trong quá trình schema resolution. Nó không đồng nghĩa producer tự động ghi field đó vào mọi record mới.
+In Avro, defaults take effect during schema resolution. That does not mean producers automatically write that field into every new record.
 
-Với Protobuf, field mới thường có thể được thêm tương thích nếu dùng field number mới và tuân thủ quy tắc wire compatibility. Khi xóa field, nên reserve field number và tên để tránh tái sử dụng gây diễn giải sai dữ liệu cũ.
+In Protobuf, new fields can usually be added compatibly by assigning new field numbers and following wire compatibility rules. When removing fields, reserve both the field number and name to prevent reuse from misinterpreting old data.
 
-Với JSON, một consumer dùng strict schema có thể từ chối property mới. Cần test serializer/deserializer thực tế, không chỉ đọc file schema.
+In JSON, a consumer using a strict schema may reject new properties. Test the actual serializer/deserializer rather than merely reading the schema file.
 
-## Consumer mới phải đọc được event cũ
+## New Consumers Must Read Old Events
 
-Consumer mới thường được triển khai sau khi event đã tồn tại trong broker, retry queue hoặc archive. Vì vậy, nó có thể nhận event được tạo từ schema cũ trong nhiều ngày hoặc nhiều tháng.
+New consumers are often deployed after events already reside in brokers, retry queues, or archives. Therefore, they may receive events created under older schemas for days or months.
 
-Khi thêm field tùy chọn, consumer mới cần:
-- Xử lý event thiếu field.
-- Áp dụng fallback đã được quy định.
-- Không giả định schemaVersion mới luôn xuất hiện.
-- Giữ khả năng deserialize event từ retry/DLQ.
-- Xử lý null và absent đúng semantics.
-- Không làm hỏng dữ liệu khi lưu lại projection hoặc archive.
+When adding optional fields, new consumers must:
+- Handle events missing the field.
+- Apply the documented fallback.
+- Never assume the new `schemaVersion` is always present.
+- Retain the ability to deserialize events from retries/DLQs.
+- Handle `null` and absent with the right semantics.
+- Avoid corrupting data when writing projections or archives.
 
-Ví dụ consumer:
+Consumer example:
 
 ~~~java
 public void on(OrderConfirmed event) {
     String note = event.deliveryNote();
 
     if (note == null) {
-        note = "Không có ghi chú giao hàng";
+        note = "No delivery note";
     }
 
     shipmentService.prepare(
@@ -253,24 +253,24 @@ public void on(OrderConfirmed event) {
 }
 ~~~
 
-Đây chỉ là fallback minh họa. Nếu thiếu deliveryNote có ý nghĩa khác với “không có ghi chú”, hãy dùng trạng thái tường minh thay vì gộp chúng.
+This is only an illustrative fallback. If an absent `deliveryNote` means something different from "no note", use an explicit state instead of conflating them.
 
-## Producer mới phải tương thích với consumer cũ
+## New Producers Must Stay Compatible with Old Consumers
 
-Producer mới có thể bắt đầu gửi field tùy chọn trong khi một số consumer cũ chưa được nâng cấp. Có hai chiến lược:
+A new producer may begin sending an optional field before some old consumers are upgraded. There are two strategies:
 
-1. Consumer cũ bỏ qua unknown field và tiếp tục xử lý.
-2. Triển khai consumer hỗ trợ schema mới trước, sau đó mới cho producer phát field.
+1. Old consumers ignore unknown fields and keep processing.
+2. Deploy consumers supporting the new schema first, then let producers emit the field.
 
-Chiến lược thứ nhất chỉ an toàn nếu serializer/deserializer và validation của consumer cũ thật sự cho phép unknown field. Không suy luận điều này chỉ từ việc consumer dùng JSON.
+The first strategy is safe only if old consumers' serializers/deserializers and validators genuinely allow unknown fields. Never infer this merely because consumers use JSON.
 
-Với strict schema hoặc generated model, cần nâng cấp consumer trước. Trong giai đoạn chuyển tiếp, producer có thể chỉ phát field khi đã xác nhận consumer đã sẵn sàng, hoặc dùng versioned topic/contract nếu không thể triển khai đồng thời.
+With strict schemas or generated models, upgrade consumers first. During the transition phase, producers can emit the field only after confirming consumers are ready, or use versioned topics/contracts if simultaneous deployment is impossible.
 
-Không để producer gửi field mới làm thay đổi logic bắt buộc của consumer cũ. Nếu consumer cũ cần field để xử lý đúng, thay đổi đó không còn là optional additive change đối với consumer ấy.
+Do not let producers send new fields that alter mandatory logic in old consumers. If an old consumer needs the field to process accurately, the change is no longer an optional additive change for that consumer.
 
-## Trình tự rollout an toàn
+## Safe Rollout Sequence
 
-Một trình tự triển khai thường dùng:
+A common deployment sequence:
 
 ~~~mermaid
 flowchart TD
@@ -282,121 +282,121 @@ flowchart TD
     F --> G[Retain old-field fallback for replay window]
 ~~~
 
-Các bước cụ thể:
+Concrete steps:
 
-1. Cập nhật event contract và schema registry theo compatibility mode đã chọn.
-2. Nâng cấp consumer để chấp nhận event cũ và hiểu field mới nếu có.
-3. Kiểm thử với cả payload v1 và v2.
-4. Triển khai consumer trước nếu consumer cũ không chấp nhận unknown field.
-5. Triển khai producer có khả năng phát field nhưng ban đầu có thể chưa bật.
-6. Bật phát field theo cấu hình hoặc rollout có kiểm soát.
-7. Theo dõi lỗi deserialize, validation, retry và business behavior.
-8. Giữ fallback đủ lâu để xử lý backlog, retry và replay event cũ.
+1. Update the event contract and schema registry per the selected compatibility mode.
+2. Upgrade consumers to accept old events and understand the new field when present.
+3. Test with both v1 and v2 payloads.
+4. Deploy consumers first if old consumers reject unknown fields.
+5. Deploy producers capable of emitting the field, optionally disabled initially.
+6. Enable field emission via configuration or controlled rollout.
+7. Monitor deserialization errors, validation failures, retries, and business behavior.
+8. Retain fallbacks long enough to cover backlogs, retries, and replays of old events.
 
-Không xóa ngay code xử lý event cũ sau khi producer mới đã rollout. Broker retention, DLQ, archive và quy trình replay có thể khiến event cũ quay lại sau thời gian dài.
+Do not delete legacy-event handling code right after the new producer rolls out. Broker retention, DLQs, archives, and replay workflows can reintroduce old events long afterward.
 
-## Thay đổi tùy chọn nhưng không làm thay đổi ngữ nghĩa
+## Optional Changes Without Semantic Changes
 
-Một field mới có thể làm consumer hiểu event theo cách khác dù cấu trúc vẫn tương thích.
+A new field can cause consumers to interpret an event differently even while staying structurally compatible.
 
-Ví dụ, priority được thêm để tối ưu thứ tự xử lý. Nếu consumer cũ bỏ qua field và xử lý FIFO, consumer mới ưu tiên HIGH trước, hệ thống có thể có hành vi khác giữa hai nhóm consumer trong thời gian rollout.
+For example, `priority` is added to optimize processing order. If old consumers ignore the field and process FIFO while new consumers prioritize `HIGH` first, the system can exhibit differing behaviors across the two consumer groups during rollout.
 
-Hãy xác định:
-- Field mới chỉ cung cấp thông tin bổ sung hay thay đổi quyết định nghiệp vụ?
-- Consumer không hiểu field có thể tiếp tục an toàn không?
-- Default khi thiếu field có tạo ra kết quả tương đương với hành vi cũ không?
-- Hai phiên bản consumer chạy song song có thể tạo kết quả khác nhau không?
-- Field có ảnh hưởng tới authorization, tài chính hoặc trạng thái không thể đảo ngược không?
+Verify:
+- Does the new field only provide supplementary information or does it alter business decisions?
+- Can consumers unaware of the field continue safely?
+- Does the missing-field default produce outcomes equivalent to legacy behavior?
+- Could two consumer versions running side by side produce diverging outcomes?
+- Does the field affect authorization, financials, or irreversible state transitions?
 
-Nếu field mới thay đổi quy tắc nghiệp vụ, có thể cần event type mới hoặc một workflow migration rõ ràng thay vì chỉ thêm optional field.
+If the new field changes business rules, a new event type or an explicit workflow migration may be needed rather than just adding an optional field.
 
-## Khi nào nên dùng event version mới?
+## When Should You Introduce a New Event Version?
 
-Không phải mọi thay đổi đều cần tăng event type version. Additive optional field có thể giữ cùng event type nếu contract và schema registry hỗ trợ compatibility.
+Not every change warrants incrementing the event type version. Additive optional fields can keep the same event type if the contract and schema registry support compatibility.
 
-Cân nhắc version mới khi:
-- Thay đổi ý nghĩa của field hiện có.
-- Thay kiểu dữ liệu không tương thích.
-- Đổi đơn vị đo hoặc currency semantics.
-- Tách/gộp field khiến consumer cũ không thể diễn giải đúng.
-- Thay đổi required/optional làm payload cũ không hợp lệ.
-- Thay đổi hành vi nghiệp vụ mà consumer cần phân biệt.
+Consider a new version when:
+- Changing the meaning of an existing field.
+- Making an incompatible data type change.
+- Changing units of measurement or currency semantics.
+- Splitting/merging fields such that old consumers can no longer interpret them accurately.
+- Changing required/optional rules in a way that invalidates old payloads.
+- Changing business behavior that consumers must distinguish.
 
-Có thể dùng schemaVersion trong envelope để xác định phiên bản schema. Tuy nhiên, schemaVersion không thay thế schema registry hoặc contract documentation. Consumer vẫn cần biết quy tắc chuyển đổi và compatibility.
+You can use `schemaVersion` in the envelope to identify the schema version. However, `schemaVersion` does not replace a schema registry or contract documentation. Consumers still need conversion and compatibility rules.
 
-Tránh tạo version mới cho mọi field bổ sung nhỏ nếu schema format hỗ trợ tiến hóa tương thích. Quá nhiều event type/version làm tăng chi phí vận hành và số nhánh consumer cần duy trì.
+Avoid creating a new version for every minor field addition if the schema format supports compatible evolution. Too many event types/versions increase operational overhead and consumer branching complexity.
 
-## Không xóa hoặc tái sử dụng field tùy tiện
+## Never Delete or Reuse Fields Arbitrarily
 
-Xóa field có thể phá consumer cũ còn đang đọc nó. Tái sử dụng tên field cho một ý nghĩa mới nguy hiểm hơn vì consumer cũ vẫn parse được nhưng diễn giải sai.
+Removing a field can break old consumers still reading it. Reusing a field name for a new meaning is even more dangerous because old consumers still parse it yet interpret it incorrectly.
 
-Khi field không còn cần thiết:
-1. Ngừng producer phát giá trị mới nhưng tiếp tục giữ field trong schema.
-2. Chuyển consumer sang không phụ thuộc field.
-3. Theo dõi usage và xác nhận không còn consumer cần field.
-4. Chờ hết thời gian retention/replay hoặc xử lý event lịch sử theo policy.
-5. Chỉ xóa field trong một thay đổi có version/compatibility plan phù hợp.
-6. Với Protobuf, reserve field number và tên đã xóa.
+When a field is no longer needed:
+1. Stop producers from emitting new values while keeping the field in the schema.
+2. Migrate consumers off depending on the field.
+3. Monitor usage and confirm no consumers still need the field.
+4. Wait out retention/replay windows or handle historical events per policy.
+5. Remove the field only in a change with an appropriate version/compatibility plan.
+6. With Protobuf, reserve the removed field number and name.
 
-Không dùng lại tên deliveryNote cho deliveryInstructionsCode nếu ý nghĩa và kiểu dữ liệu đã thay đổi. Hãy tạo field mới hoặc version contract mới.
+Do not reuse `deliveryNote` for `deliveryInstructionsCode` if the meaning and data type have changed. Create a new field or a new contract version instead.
 
-## Validation và bảo vệ dữ liệu tùy chọn
+## Validation and Protecting Optional Data
 
-Field tùy chọn vẫn cần validation khi xuất hiện:
+Optional fields still require validation when present:
 
-- Giới hạn độ dài chuỗi.
-- Kiểm tra định dạng và miền giá trị.
-- Kiểm tra enum nằm trong tập được hỗ trợ.
-- Kiểm tra tenant/ownership nếu field tham chiếu dữ liệu khác.
-- Giới hạn kích thước payload tổng thể.
-- Xử lý ký tự Unicode và normalization theo hợp đồng.
-- Không tin field chỉ vì producer nội bộ đã phát nó.
+- String length limits.
+- Format and value-range checks.
+- Enum membership against supported values.
+- Tenant/ownership checks if the field references external data.
+- Overall payload size limits.
+- Unicode character handling and normalization per contract.
+- Never trust a field merely because an internal producer emitted it.
 
-Consumer cần quyết định xử lý giá trị không hợp lệ như thế nào: reject, quarantine, dead-letter hay bỏ qua field nếu contract cho phép. Không silently coerce giá trị sai thành default nếu điều đó che giấu lỗi producer.
+Consumers must decide how to handle invalid values: reject, quarantine, dead-letter, or ignore the field if permitted by the contract. Never silently coerce an invalid value to a default if doing so masks producer bugs.
 
-Nếu field mới chứa thông tin cá nhân hoặc bí mật, đánh giá lại quyền truy cập của mọi consumer đang nhận event. Thêm field vào event chung có thể làm mở rộng phạm vi dữ liệu được chia sẻ.
+If a new field contains personal information or secrets, re-evaluate access permissions for every consumer receiving the event. Adding a field to a shared event can unintentionally expand the scope of shared data.
 
-## Kiểm thử compatibility cho thay đổi tùy chọn
+## Compatibility Testing for Optional Changes
 
-Mỗi thay đổi schema nên có test ở cả hai chiều tương thích:
+Every schema change should have tests in both compatibility directions:
 
-| Producer | Consumer | Điều cần xác nhận |
+| Producer | Consumer | What to Verify |
 |---|---|---|
-| v1, không có field | v2 | Consumer mới dùng fallback đúng |
-| v2, field vắng mặt | v2 | Không phát sinh lỗi validation |
-| v2, field null | v2 | Xử lý theo semantics null đã công bố |
-| v2, field có giá trị | v2 | Giá trị được deserialize và dùng đúng |
-| v2, field có giá trị | v1 | Consumer cũ bỏ qua unknown field hoặc được nâng cấp trước |
-| v1 event từ archive/DLQ | consumer hiện tại | Replay vẫn xử lý được |
-| v2 payload sai kiểu | consumer hiện tại | Validation từ chối rõ ràng |
-| v2 field quá dài | consumer hiện tại | Giới hạn được thực thi |
-| schema registry compatibility | producer mới | Đăng ký schema được chấp nhận theo policy |
+| v1, without field | v2 | New consumer applies the right fallback |
+| v2, field absent | v2 | No validation errors occur |
+| v2, field null | v2 | Handled per published null semantics |
+| v2, field populated | v2 | Value is deserialized and used properly |
+| v2, field populated | v1 | Old consumer ignores unknown field or is upgraded beforehand |
+| v1 event from archive/DLQ | current consumer | Replay still processes cleanly |
+| v2 payload with wrong type | current consumer | Validation rejects explicitly |
+| v2 field too long | current consumer | Bounds are enforced |
+| schema registry compatibility | new producer | Schema registration is accepted under policy |
 
-Test nên dùng payload mẫu thực tế được lưu cùng contract, không chỉ tạo object Java rồi serialize ngược bằng cùng một phiên bản model. Payload v1 cố định giúp phát hiện consumer mới không còn đọc được dữ liệu cũ.
+Tests should use realistic sample payloads stored alongside the contract, rather than solely constructing Java objects and serializing them with the same model version. Fixed v1 payloads detect when new consumers can no longer read old data.
 
-Có thể bổ sung contract test giữa producer và consumer, schema compatibility test trong pipeline và integration test với serializer thực tế. Nếu dùng Avro/Protobuf, kiểm tra writer schema cũ với reader schema mới theo đúng thư viện.
+Supplement with producer-consumer contract tests, pipeline schema compatibility checks, and integration tests using real serializers. When using Avro/Protobuf, test old writer schemas against new reader schemas using the actual serialization library.
 
-## Quan sát sau khi rollout
+## Post-Rollout Observability
 
-Sau khi bật field mới, theo dõi:
+After enabling a new field, monitor:
 
-- Tỷ lệ event có field mới và không có field.
-- Lỗi deserialize/validation theo schema version.
-- Tỷ lệ consumer fallback do field vắng mặt.
-- Retry và dead-letter tăng bất thường.
-- Khác biệt kết quả nghiệp vụ giữa consumer version.
-- Số event cũ còn trong backlog hoặc archive.
-- Consumer nào vẫn dùng contract cũ nếu có telemetry.
+- Ratio of events with and without the new field.
+- Deserialization/validation errors by schema version.
+- Consumer fallback rate due to absent fields.
+- Unusual spikes in retries and dead-letters.
+- Business outcome differences across consumer versions.
+- Number of old events remaining in backlogs or archives.
+- Which consumers still rely on the old contract if telemetry is available.
 
-Không đưa event ID hoặc order ID làm metric label. Dùng schema version, event type, producer version và consumer version làm nhóm metric có cardinality giới hạn; event ID phù hợp với log/trace.
+Do not use event IDs or order IDs as metric labels. Use bounded-cardinality metric labels such as schema version, event type, producer version, and consumer version; event IDs belong in logs and traces.
 
-Nếu field mới được bật theo feature flag, log trạng thái rollout và thời điểm thay đổi để liên kết với lỗi phát sinh.
+If the new field is rolled out behind a feature flag, log rollout state and change timestamps to correlate with any emerging errors.
 
-## Tích hợp với Spring Modulith
+## Integration with Spring Modulith
 
-Spring Modulith tổ chức event contract giữa các module thông qua application event và cơ chế externalization. Khi thay đổi event class, hãy xem xét cả listener nội bộ lẫn adapter gửi event ra broker.
+Spring Modulith organizes event contracts between modules via application events and externalization mechanisms. When altering an event class, consider both internal listeners and adapters publishing events to brokers.
 
-Một event record có thể được mở rộng:
+An event record can be extended:
 
 ~~~java
 public record OrderConfirmed(
@@ -407,38 +407,38 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Khi thêm component vào record, code tạo event, constructor call, test fixture, serializer và listener đều có thể cần cập nhật. Nếu event được lưu trong Event Publication Registry hoặc outbox, cần xác nhận cách serializer đọc các payload cũ còn tồn tại.
+When adding a component to a record, event creation code, constructor calls, test fixtures, serializers, and listeners may all require updates. If events are stored in the Event Publication Registry or an outbox, verify how the serializer reads surviving old payloads.
 
-Các điểm cần kiểm tra:
-- Listener nội bộ có chấp nhận giá trị thiếu không.
-- @ApplicationModuleListener có xử lý đúng event được deserialize từ persistence hay không.
-- Externalization adapter có giữ schemaVersion và field tùy chọn theo contract không.
-- Event Publication Registry chỉ theo dõi publication; nó không tự giải quyết schema evolution.
-- Retry/resubmission có thể xử lý event được tạo từ phiên bản ứng dụng cũ.
-- Module API không bị thay đổi ngoài ý muốn khi event class là kiểu dùng chung.
+Items to verify:
+- Do internal listeners accept missing values?
+- Does `@ApplicationModuleListener` properly handle events deserialized from persistence?
+- Does the externalization adapter preserve `schemaVersion` and optional fields per the contract?
+- Remember that the Event Publication Registry only tracks publications; it does not solve schema evolution by itself.
+- Can retries/resubmissions process events created by older application versions?
+- Is the module API inadvertently broken when the event class is a shared type?
 
-Nếu event class được chia sẻ trực tiếp giữa module, giữ ranh giới bằng contract được công bố và tránh để consumer phụ thuộc vào chi tiết nội bộ của producer.
+If event classes are shared directly between modules, maintain boundaries via published contracts and prevent consumers from depending on producer-internal details.
 
-## Quy trình thêm một field tùy chọn
+## Workflow for Adding an Optional Field
 
-Khi cần thêm field vào event, thực hiện theo thứ tự:
+When adding a field to an event, follow this sequence:
 
-1. Xác định ý nghĩa nghiệp vụ của absent, null và giá trị cụ thể.
-2. Chọn kiểu dữ liệu và quy tắc validation.
-3. Kiểm tra schema format và unknown-field policy của consumer cũ.
-4. Định nghĩa default tại đúng lớp chịu trách nhiệm.
-5. Cập nhật schema/contract và kiểm tra compatibility.
-6. Nâng cấp consumer để đọc cả event cũ lẫn event mới.
-7. Kiểm thử payload cũ, field vắng mặt, null và field có giá trị.
-8. Triển khai producer có khả năng phát field mới.
-9. Bật field theo rollout có kiểm soát.
-10. Theo dõi fallback, deserialize error, retry và DLQ.
-11. Giữ khả năng đọc event cũ trong suốt thời gian retention/replay.
-12. Chỉ xóa hoặc thay field cũ sau một kế hoạch migration riêng.
+1. Define the business meaning of absent, `null`, and concrete values.
+2. Choose the data type and validation rules.
+3. Check the schema format and unknown-field policy of old consumers.
+4. Define defaults at the responsible layer.
+5. Update schemas/contracts and run compatibility checks.
+6. Upgrade consumers to read both old and new events.
+7. Test old payloads, absent fields, nulls, and populated fields.
+8. Deploy producers capable of emitting the new field.
+9. Enable the field through a controlled rollout.
+10. Monitor fallbacks, deserialization errors, retries, and DLQs.
+11. Preserve readability of old events throughout the retention/replay window.
+12. Remove or replace old fields only under a separate migration plan.
 
-Thay đổi tùy chọn giúp event contract phát triển theo hướng additive mà không buộc mọi producer và consumer nâng cấp cùng lúc. Khi semantics của absent/null/default được định nghĩa rõ, consumer mới đọc được event cũ, consumer cũ chấp nhận field mới và rollout được kiểm thử hai chiều, hệ thống có thể tiến hóa schema an toàn hơn.
+Optional changes let event contracts evolve additively without forcing every producer and consumer to upgrade simultaneously. When the semantics of absent/null/default are well-defined, new consumers read old events, old consumers tolerate new fields, and rollouts are tested bidirectionally, systems can evolve schemas far more safely.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Application Events: https://docs.spring.io/spring-modulith/reference/events.html
 - Apache Avro Specification — Schema Resolution: https://avro.apache.org/docs/current/specification/

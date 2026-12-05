@@ -1,111 +1,111 @@
-# Vì sao cần giới hạn tốc độ phát trong Spring Batch?
+# Why Limit Emission Rate in Spring Batch?
 
-Trong chương **Backpressure** của module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu là mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán, nhưng vẫn bảo đảm tính đúng đắn, khả năng retry/restart và vận hành ổn định. Khi tăng số worker, partition hoặc tốc độ đọc, một câu hỏi quan trọng xuất hiện: **nếu phía tạo công việc nhanh hơn phía tiêu thụ, công việc dư thừa sẽ đi đâu?**
+In the **Backpressure** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is to scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models, while still preserving correctness, retry/restart capability, and stable operations. When increasing the number of workers, partitions, or read throughput, an important question arises: **if the work-producing side is faster than the consuming side, where does the excess work go?**
 
-**Giới hạn tốc độ phát** là chủ động kiểm soát tốc độ sinh và chuyển giao dữ liệu, chunk, task hoặc message dựa trên năng lực xử lý thực tế. Đây là một trong những cách thực hiện backpressure: ngăn lượng công việc đang chờ tăng vô hạn, tránh làm quá tải tài nguyên và giữ hệ thống có thể phục hồi khi downstream chậm hoặc lỗi.
+**Limiting the emission rate** means proactively controlling the rate at which data, chunks, tasks, or messages are generated and handed off based on actual processing capacity. This is one way to implement backpressure: preventing the amount of pending work from growing without bound, avoiding resource exhaustion, and keeping the system recoverable when downstream slows down or fails.
 
-## 1. Producer nhanh hơn consumer: vấn đề gốc
+## 1. Producer Faster Than Consumer: The Root Problem
 
-Xét một batch job đọc dữ liệu từ database và gửi yêu cầu tới dịch vụ bên ngoài. Reader có thể lấy 120 item/giây, trong khi tổng năng lực xử lý an toàn của worker và dịch vụ đích chỉ là 80 item/giây. Nếu producer tiếp tục phát 120 item/giây, **40 item/giây phải nằm ở đâu đó**: trong bộ nhớ ứng dụng, hàng đợi executor, broker, kết nối đang chờ, hoặc backlog tại downstream.
+Consider a batch job that reads data from a database and sends requests to an external service. The reader can fetch 120 items/second, while the total safe processing capacity of the workers and target service is only 80 items/second. If the producer keeps emitting 120 items/second, **40 items/second must sit somewhere**: in application memory, executor queues, a broker, waiting connections, or a downstream backlog.
 
 ```mermaid
 flowchart LR
-    P[Reader / Manager<br/>120 item/s] --> Q[Hàng đợi / in-flight work]
+    P[Reader / Manager<br/>120 item/s] --> Q[Queue / in-flight work]
     Q --> C[Workers / Downstream<br/>80 item/s]
-    Q -. Backlog tăng .-> R[RAM, độ trễ, timeout, retry]
-    F[Giới hạn tốc độ phát] -. Điều tiết .-> P
-    C -. Tín hiệu năng lực .-> F
+    Q -. Backlog grows .-> R[RAM, latency, timeout, retry]
+    F[Emission rate limit] -. Throttles .-> P
+    C -. Capacity signal .-> F
 ```
 
-Ở khoảng thời gian ngắn, buffer giúp hấp thụ một đợt tăng đột biến. Nhưng nếu chênh lệch tốc độ kéo dài, buffer chỉ trì hoãn sự cố.
+Over a short window, a buffer helps absorb a sudden burst. However, if the rate mismatch persists, a buffer only delays the failure.
 
-Gọi:
+Let:
 
-- `λ` (*lambda*) là tốc độ phát trung bình, đơn vị item/giây.
-- `μ` (*mu*) là tốc độ tiêu thụ hiệu dụng trung bình, cùng đơn vị.
-- `Q(t)` là số item đang chờ tại thời điểm `t`.
+- `λ` (*lambda*) be the average emission rate, in items/second.
+- `μ` (*mu*) be the average effective consumption rate, in the same unit.
+- `Q(t)` be the number of pending items at time `t`.
 
-Khi `λ > μ` ổn định và chưa có giới hạn hay loại bỏ công việc, gần đúng:
+When `λ > μ` steadily and work is neither bounded nor shed, approximately:
 
 ```text
-Tốc độ tăng backlog ≈ λ - μ
-Backlog mới sau t giây ≈ max(0, Q(0) + (λ - μ) × t)
+Backlog growth rate ≈ λ - μ
+New backlog after t seconds ≈ max(0, Q(0) + (λ - μ) × t)
 ```
 
-Ví dụ: `λ = 120 item/s`, `μ = 80 item/s`. Sau 10 phút (`600 s`), backlog tăng khoảng `(120 - 80) × 600 = 24.000 item`. Nếu mỗi item giữ trung bình 12 KiB payload, riêng payload của backlog đã xấp xỉ **281 MiB**, chưa tính object overhead, reference, serialization, queue metadata hay dữ liệu ghi log. Nếu buffer chỉ chứa 2.000 item thì nó đầy sau khoảng **50 giây** kể từ lúc rỗng.
+For example: `λ = 120 item/s`, `μ = 80 item/s`. After 10 minutes (`600 s`), the backlog grows by roughly `(120 - 80) × 600 = 24,000 items`. If each item holds an average 12 KiB payload, the backlog payload alone is approximately **281 MiB**, not counting object overhead, references, serialization, queue metadata, or logging data. If the buffer only holds 2,000 items, it fills up after about **50 seconds** starting from empty.
 
-Đây là mô hình để hiểu rủi ro, không phải dự báo chính xác. Tốc độ thực tế biến động theo chunk, transaction, garbage collection, network, retry và thời gian phục vụ; kích thước bộ nhớ thực tế thường lớn hơn payload thuần.
+This is a model for understanding risk, not an exact forecast. Actual throughput fluctuates with chunking, transactions, garbage collection, network, retries, and service time; actual memory footprint is typically larger than the raw payload.
 
-## 2. Vì sao không thể chỉ tăng số thread hoặc queue?
+## 2. Why Can't You Just Increase Threads or Queue Size?
 
-Tăng concurrency có thể tăng throughput **nếu** còn CPU, kết nối DB, I/O hoặc năng lực dịch vụ đích chưa được khai thác hết. Nhưng nó không tự tạo thêm năng lực tại nút thắt.
+Increasing concurrency can increase throughput **if** there is still unutilized CPU, DB connections, I/O, or target service capacity. However, it does not create additional capacity at the bottleneck itself.
 
-Giả sử database cho 16 kết nối và một job đã sử dụng gần hết. Tăng worker từ 8 lên 32 có thể khiến 24 worker còn lại chờ connection, tăng timeout và tranh chấp lock. Nếu API đích cho phép 100 request/giây, phát 500 request/giây thường làm tăng lỗi `429 Too Many Requests`, kéo theo retry, thay vì hoàn thành job nhanh hơn.
+Suppose a database provides 16 connections and a job already uses nearly all of them. Increasing workers from 8 to 32 may leave the remaining 24 workers waiting for connections, increasing timeouts and lock contention. If the target API allows 100 requests/second, sending 500 requests/second typically increases `429 Too Many Requests` errors, triggering retries, rather than finishing the job faster.
 
-| Khi không giới hạn tốc độ phát | Hệ quả có thể xảy ra |
+| Without Limiting Emission Rate | Potential Consequences |
 | --- | --- |
-| Queue executor hoặc buffer không giới hạn | RAM tăng, GC nặng, có thể `OutOfMemoryError` |
-| Broker nhận message nhanh hơn khả năng tiêu thụ | Queue lag, tăng dung lượng lưu trữ và thời gian chờ của item |
-| Worker cùng tranh pool kết nối hữu hạn | Chờ connection, timeout, transaction kéo dài |
-| Gửi API vượt quota hoặc giới hạn đồng thời | `429`, `503`, circuit breaker mở, retry khuếch đại tải |
-| Nhiều request/chunk đang xử lý cùng lúc | Tăng số item phải làm lại khi lỗi, khó dự đoán checkpoint và restart |
-| Batch job chiếm toàn bộ tài nguyên dùng chung | Ảnh hưởng workload giao dịch hoặc các job khác, mất công bằng tài nguyên |
-| Manager phát hàng nghìn partition một lúc | Overhead điều phối, metadata/DB và broker tăng, trong khi worker vẫn hữu hạn |
+| Unbounded executor queue or buffer | RAM grows, heavy GC, potential `OutOfMemoryError` |
+| Broker receives messages faster than consumption capacity | Queue lag, increased storage usage, and longer item wait times |
+| Workers compete for a finite connection pool | Connection waits, timeouts, prolonged transactions |
+| Sending API requests beyond quota or concurrency limit | `429`, `503`, open circuit breakers, retry-amplified load |
+| Many requests/chunks processing concurrently | More items to reprocess on failure, harder-to-predict checkpoints and restarts |
+| Batch job monopolizes shared resources | Impacts transactional workloads or other jobs, hurting resource fairness |
+| Manager dispatches thousands of partitions at once | Coordination, metadata/DB, and broker overhead increases while workers remain finite |
 
-Một hàng đợi lớn có thể làm biểu đồ throughput trông ổn định trong vài phút đầu, nhưng ẩn độ trễ thật của công việc đang chờ. Với batch job có hạn hoàn thành, cần theo dõi cả **thời gian xử lý toàn job** và **tuổi của item cũ nhất trong queue**, chứ không chỉ tốc độ phát.
+A large queue can make throughput charts look steady for the first few minutes while hiding the true latency of pending work. For a batch job with a completion deadline, you must monitor both **end-to-end job duration** and **age of the oldest item in the queue**, not just the emission rate.
 
-## 3. Phân biệt backpressure, rate limiting, concurrency limiting và buffering
+## 3. Distinguishing Backpressure, Rate Limiting, Concurrency Limiting, and Buffering
 
-Những khái niệm này hỗ trợ nhau nhưng giải quyết các khía cạnh khác nhau.
+These concepts complement one another but address different aspects.
 
-| Kỹ thuật | Điều bị kiểm soát | Ví dụ trong Spring Batch | Giới hạn |
+| Technique | What Is Controlled | Example in Spring Batch | Limitation |
 | --- | --- | --- | --- |
-| **Backpressure** | Producer giảm/tạm dừng khi downstream không nhận thêm được | Dừng lấy chunk mới khi số chunk đang chạy đạt ngưỡng | Chỉ hiệu quả nếu tín hiệu có thể lan ngược tới nơi sinh công việc |
-| **Rate limiting** | Số request/item phát trong một khoảng thời gian | Tối đa 80 API request/giây | Chưa giới hạn số request đồng thời nếu latency tăng mạnh |
-| **Concurrency limiting** | Số tác vụ/request cùng in-flight | Tối đa 8 worker gọi API cùng lúc | Không tương đương 8 request/giây; tốc độ còn tùy latency |
-| **Bounded buffering** | Số công việc chờ trong RAM/queue | Executor queue chứa tối đa 16 task | Khi đầy vẫn cần chính sách block, reject hoặc chuyển tải |
-| **Load shedding** | Từ chối/bỏ bớt công việc vượt khả năng | Từ chối trigger job mới nếu hệ thống quá tải | Chỉ được bỏ việc khi yêu cầu nghiệp vụ cho phép; dữ liệu batch thường không thể tùy tiện làm mất |
-| **Retry with backoff** | Tốc độ gửi lại khi gặp lỗi tạm thời | Retry API sau `429`, chờ theo `Retry-After` | Không thay thế admission control khi tải bình thường đã vượt khả năng |
+| **Backpressure** | Producer slows down/pauses when downstream cannot accept more | Stop fetching new chunks when active chunks reach a threshold | Effective only if the signal can propagate back to where work is generated |
+| **Rate limiting** | Number of requests/items emitted in a time window | Maximum 80 API requests/second | Does not bound concurrent requests if latency spikes sharply |
+| **Concurrency limiting** | Number of tasks/requests simultaneously in-flight | Maximum 8 workers calling the API concurrently | Not equivalent to 8 requests/second; actual rate still depends on latency |
+| **Bounded buffering** | Amount of work waiting in RAM/queue | Executor queue holds at most 16 tasks | Once full, still requires a block, reject, or offload policy |
+| **Load shedding** | Rejecting/dropping work beyond capacity | Rejecting new job triggers when the system is overloaded | Work may only be dropped if business rules allow it; batch data usually cannot be arbitrarily discarded |
+| **Retry with backoff** | Retry rate upon transient errors | Retry API after `429`, waiting per `Retry-After` | Does not replace admission control when normal load already exceeds capacity |
 
-**Backpressure** là mối quan hệ điều khiển giữa phía nhận và phía phát. **Rate limiting** là một cơ chế định lượng có thể giúp thực hiện điều khiển đó, kể cả khi không có feedback trực tiếp từ consumer. Trong Spring Batch kiểu chunk blocking, backpressure thường được tạo bằng **giới hạn số tác vụ đang chạy, buffer hữu hạn, poll có kiểm soát và điều tiết API**; không nên mặc định có cơ chế `request(n)` như Reactive Streams chỉ vì đã dùng Spring Framework.
+**Backpressure** is a control relationship between the receiving side and the producing side. **Rate limiting** is a quantitative mechanism that can help enforce that control, even without direct feedback from the consumer. In blocking chunk-oriented Spring Batch, backpressure is typically achieved via **bounding in-flight tasks, bounded buffers, controlled polling, and API throttling**; do not assume a Reactive Streams-style `request(n)` mechanism is present simply because Spring Framework is used.
 
-## 4. Backpressure phải lan đến đúng nơi sinh công việc
+## 4. Backpressure Must Propagate to Where Work Is Generated
 
-Hãy xem chuỗi:
+Consider the pipeline:
 
 ```text
 Database reader -> chunk -> local executor -> message broker -> worker -> API/DB
 ```
 
-Nếu chỉ chặn ở worker, local executor có thể vẫn tạo task hoặc broker vẫn tiếp nhận message. Nếu giới hạn queue RAM nhưng lúc đầy lại đẩy mọi việc sang một broker queue không giới hạn, backlog chỉ **chuyển địa điểm**. Muốn kiểm soát toàn hệ thống, cần biết giới hạn tại từng ranh giới:
+If you only throttle at the worker, the local executor may keep creating tasks or the broker may keep accepting messages. If you bound an in-memory queue but dump everything into an unbounded broker queue when full, the backlog merely **moves to another place**. To control the entire system, you need to know the limits at every boundary:
 
-1. **Nguồn:** reader hoặc scheduler có thể tạm ngưng phát, giảm kích thước lô, hay chỉ lên lịch thêm khi có capacity không?
-2. **Ranh giới truyền tải:** channel, executor và broker có queue bound, timeout, flow control, quota hay chính sách rejection nào?
-3. **Consumer:** worker có số thread tối đa, khả năng commit, pool connection, và quota downstream bao nhiêu?
-4. **Điều khiển:** tín hiệu đầy/chậm được dùng để block producer, giảm poll, giãn thời gian gửi hay báo job fail có thể restart?
+1. **Source:** can the reader or scheduler pause emission, reduce batch size, or only schedule more work when capacity is available?
+2. **Transport boundary:** what queue bounds, timeouts, flow control, quotas, or rejection policies apply to channels, executors, and brokers?
+3. **Consumer:** what are the worker's maximum threads, commit capacity, connection pool size, and downstream quota?
+4. **Control loop:** are full/slow signals used to block the producer, slow down polling, space out dispatches, or fail the job in a restartable state?
 
-Trong hệ thống phân tán, không phải lúc nào downstream cũng báo trực tiếp sức chứa cho manager. Khi đó có thể dùng mức cấp phép (*permits*), số request in-flight, queue depth, tốc độ hoàn tất, latency hoặc lỗi `429` làm tín hiệu. Một con số cố định thường là điểm khởi đầu; điều chỉnh động nên có giới hạn trên/dưới và tránh dao động liên tục theo nhiễu.
+In distributed systems, downstream does not always report capacity directly to the manager. In that case, you can use *permits*, in-flight request count, queue depth, completion rate, latency, or `429` responses as signals. A fixed limit is usually the starting point; dynamic adjustment should have upper/lower bounds and avoid oscillating continuously on noise.
 
 ```mermaid
 flowchart TD
-    A[Producer muốn phát item/chunk] --> B{Còn dung lượng<br/>in-flight + queue?}
-    B -- Có --> C[Chấp nhận, gửi công việc]
-    C --> D[Consumer xử lý và commit]
-    D --> E[Giải phóng permit]
+    A[Producer wants to emit item/chunk] --> B{Remaining capacity<br/>in-flight + queue?}
+    B -- Yes --> C[Accept, dispatch work]
+    C --> D[Consumer processes and commits]
+    D --> E[Release permit]
     E --> A
-    B -- Không --> F[Chờ có giới hạn / giảm poll]
-    F --> G{Timeout hoặc job bị hủy?}
-    G -- Không --> B
-    G -- Có --> H[Fail có kiểm soát hoặc báo lỗi]
+    B -- No --> F[Bounded wait / reduce poll]
+    F --> G{Timeout or job cancelled?}
+    G -- No --> B
+    G -- Yes --> H[Controlled failure or report error]
 ```
 
-Trong batch phải phân biệt **chờ có giới hạn** với **mất item**. Khi buffer đầy, nếu item đã được reader đánh dấu là xử lý nhưng không được chấp nhận vào pipeline, checkpoint/transaction có thể trở nên không nhất quán. Quyết định chờ, từ chối hoặc retry phải được đặt tại ranh giới phù hợp với transaction và cơ chế restart của step.
+In batch processing, you must distinguish **bounded waiting** from **losing items**. When a buffer is full, if an item has already been marked as processed by the reader but is not accepted into the pipeline, checkpoints and transactions can become inconsistent. Decisions to wait, reject, or retry must be placed at boundaries aligned with the step's transaction and restart mechanics.
 
-## 5. Trường hợp 1: multi-threaded step
+## 5. Case 1: Multi-Threaded Step
 
-Một multi-threaded step dùng `TaskExecutor` để cho phép xử lý nhiều chunk đồng thời. Tăng số thread chỉ hữu ích khi reader, processor và writer an toàn luồng và downstream đủ sức phục vụ. Với Spring Batch 5.x, `StepBuilder.throttleLimit(int)` đã được đánh dấu **deprecated từ 5.0**, không nên dùng làm cơ sở cho thiết kế mới. Tài liệu 5.x hướng dẫn dùng `RepeatOperations` tùy chỉnh kết hợp một `TaskExecutor` có queue hữu hạn khi cần thay thế cơ chế throttle; vì API giữa các phiên bản thay đổi, cần đối chiếu bản Spring Batch đang dùng.
+A multi-threaded step uses a `TaskExecutor` to allow multiple chunks to be processed concurrently. Adding threads only helps when the reader, processor, and writer are thread-safe and downstream has sufficient capacity. In Spring Batch 5.x, `StepBuilder.throttleLimit(int)` was marked **deprecated since 5.0** and should not be used as the basis for new designs. The 5.x documentation recommends using custom `RepeatOperations` paired with a bounded-queue `TaskExecutor` when replacing the throttle mechanism; because APIs change across versions, always verify against the Spring Batch version in use.
 
-Ví dụ cấu hình **một thread pool hữu hạn** trong Spring Framework:
+Example configuration of **a bounded thread pool** in Spring Framework:
 
 ```java
 @Bean
@@ -120,9 +120,9 @@ public ThreadPoolTaskExecutor batchTaskExecutor() {
 }
 ```
 
-Ở thời điểm nhất định, pool này chạy tối đa 4 task và hàng đợi có sức chứa 16 task. **Đây là giới hạn tài nguyên của executor, chưa phải thiết kế backpressure hoàn chỉnh.** Khi queue đầy, hành vi chịu ảnh hưởng rejection handler và cách phía gọi xử lý lỗi. Không được mặc định queue đầy sẽ tự động làm reader chậm lại một cách an toàn.
+At any given time, this pool runs at most 4 tasks and its queue holds up to 16 tasks. **This is an executor resource bound, not yet a complete backpressure design.** When the queue is full, behavior depends on the rejection handler and how the caller handles errors. You must not assume a full queue automatically slows down the reader safely.
 
-Ví dụ cách gắn executor vào chunk step (cú pháp minh họa theo Spring Batch 5.x):
+Example of wiring the executor into a chunk step (illustrative syntax for Spring Batch 5.x):
 
 ```java
 @Bean
@@ -144,28 +144,28 @@ public Step importStep(
 }
 ```
 
-Các bean `reader`, `processor`, `writer`, repository và transaction manager cần triển khai riêng; import Java được lược bỏ để tập trung vào cấu hình. Cần kiểm tra **throttle/scheduling semantics của đúng phiên bản Spring Batch**, khả năng đọc/ghi đồng thời và cách exception được truyền từ executor lên step. Cấu hình pool đơn thuần không bảo đảm các thành phần batch thread-safe hay restart-safe.
+The `reader`, `processor`, `writer`, repository, and transaction manager beans must be implemented separately; Java imports are omitted to focus on configuration. You should verify the **throttle/scheduling semantics of your exact Spring Batch version**, concurrent read/write safety, and how exceptions propagate from the executor back to the step. Configuring a pool alone does not guarantee that batch components are thread-safe or restart-safe.
 
-### Khi executor đầy thì làm gì?
+### What to Do When the Executor Is Full?
 
-| Chính sách | Tác động | Cân nhắc nghiệp vụ |
+| Policy | Effect | Operational Considerations |
 | --- | --- | --- |
-| Chặn trước khi submit (*bounded admission*) | Producer chờ tới khi có permit/slot | Thường phù hợp nếu có timeout, interrupt/cancel và checkpoint đúng |
-| Reject có kiểm soát | Step nhận lỗi, có thể fail và restart theo quy trình | Không được nuốt exception khiến job báo thành công nhưng mất item |
-| `CallerRunsPolicy` | Thread submit thực thi task, tạo khả năng tự làm chậm producer | Phải kiểm tra tương tác với thread/transaction context của Spring Batch; không đặt mặc định mà chưa thử nghiệm |
-| Queue lớn/không giới hạn | Ít reject trước mắt, nhưng backlog tăng | Dễ giấu nút thắt, tăng RAM và độ trễ |
+| Block before submitting (*bounded admission*) | Producer waits until a permit/slot is free | Usually suitable when paired with timeouts, interrupt/cancel handling, and proper checkpoints |
+| Controlled rejection | Step receives an error, can fail and restart per procedure | Must never swallow exceptions causing the job to report success while dropping items |
+| `CallerRunsPolicy` | Submitting thread executes the task, potentially throttling the producer | Must verify interactions with Spring Batch thread/transaction context; never set as default without testing |
+| Large/unbounded queue | Fewer immediate rejections, but backlog grows | Easily hides bottlenecks, increases RAM and latency |
 
-Điểm quan trọng là **giới hạn số chunk in-flight**, thường còn phải nhỏ hơn sức chứa các tài nguyên chung như connection pool. Khi kích thước chunk là 100, 20 chunk in-flight có thể tương đương khoảng 2.000 item chưa được quyết toán; đây là mức cần cân nhắc nếu lỗi buộc xử lý lại.
+The key point is **bounding the number of in-flight chunks**, which often must be smaller than the capacity of shared resources such as a connection pool. With a chunk size of 100, 20 in-flight chunks can represent roughly 2,000 uncommitted items; this is a significant amount to consider if a failure forces reprocessing.
 
-## 6. Trường hợp 2: gọi API ngoài từ processor/writer
+## 6. Case 2: Calling an External API from Processor/Writer
 
-Giả sử mỗi `ItemProcessor` gọi dịch vụ xác thực. Dịch vụ cho phép tối đa 50 request/giây và 10 request đồng thời. Hai giới hạn **không giống nhau**:
+Suppose each `ItemProcessor` calls a validation service. The service allows at most 50 requests/second and 10 concurrent requests. These two limits **are not the same**:
 
-- Rate limiter theo token bucket hoặc sliding window giữ mức phát phù hợp quota, ví dụ 50 request/giây.
-- Semaphore/bulkhead giới hạn tối đa 10 request đang chờ phản hồi cùng lúc.
-- Timeout, retry backoff và circuit breaker xử lý tình huống dịch vụ chậm hoặc không khỏe.
+- A token-bucket or sliding-window rate limiter keeps emission within quota, such as 50 requests/second.
+- A semaphore/bulkhead caps the maximum number of requests simultaneously waiting for a response at 10.
+- Timeouts, retry backoff, and circuit breakers handle slow or unhealthy service conditions.
 
-Ví dụ **chỉ giới hạn concurrency**, không phải request/giây:
+Example of **limiting concurrency only**, not requests/second:
 
 ```java
 public final class LimitedValidationGateway {
@@ -192,117 +192,117 @@ public final class LimitedValidationGateway {
 }
 ```
 
-`ValidationClient` và các record/item là kiểu đại diện cho ứng dụng; đây là ví dụ một thành phần chuyên trách. Dùng `tryAcquire` với timeout để không chờ vô hạn; khi không còn slot, exception cần được xử lý bằng chính sách lỗi/retry của job. Nếu dùng `InterruptedException` trong luồng xử lý thực tế, hãy tôn trọng yêu cầu dừng job và khôi phục interrupt flag khi bắt exception ở tầng gọi (`Thread.currentThread().interrupt()`).
+`ValidationClient` and the record/item types represent application domain types; this illustrates a dedicated component. Use `tryAcquire` with a timeout so it does not wait indefinitely; when no slot is available, the exception should be handled by the job's fault/retry policy. If `InterruptedException` occurs in real processing threads, respect job stop requests and restore the interrupt flag when catching the exception at the calling layer (`Thread.currentThread().interrupt()`).
 
-**Chú ý:** `Semaphore` trên một JVM chỉ giới hạn trong JVM đó. Nếu chạy 5 worker JVM và mỗi JVM có 10 permit, toàn hệ thống có thể tạo **50** request đồng thời. Với quota toàn cụm, cần quota phân bổ rõ cho mỗi worker hoặc một cơ chế rate/concurrency limiting phân tán đáng tin cậy. Ngoài ra, permit dùng để hạn chế *đang xử lý* không tự áp giới hạn requests-per-second.
+**Note:** A `Semaphore` inside a single JVM only limits within that JVM. If you run 5 worker JVMs and each JVM has 10 permits, the cluster as a whole can generate **50** concurrent requests. For a cluster-wide quota, you need explicit per-worker quota allocation or a reliable distributed rate/concurrency limiting mechanism. Furthermore, permits that bound *in-flight* execution do not enforce a requests-per-second limit on their own.
 
-Tránh đặt lệnh `Thread.sleep` không có kiểm soát sau mỗi item để giả làm backpressure: nó giữ tài nguyên, khó phối hợp retry và không phản ứng theo tốc độ thực tế. Nếu dùng delay để tuân quota, cần timeout, khả năng hủy và nên đặt tại điểm phát yêu cầu trước tác dụng phụ. Không giữ transaction DB mở xuyên suốt thời gian chờ nếu có thể thiết kế lại ranh giới giao dịch.
+Avoid placing uncontrolled `Thread.sleep` calls after every item to fake backpressure: it holds onto resources, coordinates poorly with retries, and does not adapt to actual throughput. If a delay is used to respect a quota, it must have timeouts, cancellation support, and be placed at the dispatch point before side effects. Avoid holding a DB transaction open across the wait if transaction boundaries can be redesigned.
 
-## 7. Trường hợp 3: remote chunking, partitioning và broker
+## 7. Case 3: Remote Chunking, Partitioning, and Brokers
 
-Trong **remote chunking**, manager đọc rồi gửi chunk dưới dạng message; worker tiêu thụ và xử lý. Nếu tốc độ manager đọc/gửi lớn hơn tổng năng lực worker, backlog tăng ở broker. Bật thêm partition hoặc tăng producer không cải thiện tốc độ xử lý thực chất khi worker/DB/API đã đạt trần.
+In **remote chunking**, the manager reads and sends chunks as messages; workers consume and process them. If the manager reads/sends faster than total worker capacity, backlog grows in the broker. Enabling more partitions or scaling the producer will not improve actual processing speed once workers/DB/APIs hit their ceiling.
 
-Trong **remote partitioning**, manager gửi request để worker chạy từng partition. Mỗi request không chứa mọi item của partition, nhưng một số lượng partition quá lớn vẫn tạo áp lực lên broker, `JobRepository`, connection pool, lịch chạy, tiến trình checkpoint và việc thu hồi trạng thái.
+In **remote partitioning**, the manager sends requests for workers to execute individual partitions. Each request does not carry all items of the partition, but an excessive number of partitions still puts pressure on the broker, `JobRepository`, connection pool, scheduling, checkpoint progress, and state aggregation.
 
-| Nút điều khiển | Tác dụng | Điều phải kiểm tra |
+| Control Knob | Effect | What Must Be Checked |
 | --- | --- | --- |
-| `gridSize` / số partition | Thay số mảnh công việc manager dự kiến phát | Không đồng nghĩa số worker xử lý thật; partition quá nhỏ gây overhead |
-| Worker concurrency | Giới hạn số consumer xử lý đồng thời | Đồng bộ với DB/API capacity và kích thước transaction |
-| Broker prefetch / consumer credits | Giới hạn message được giao trước cho consumer | Khác nhau giữa JMS, RabbitMQ, Kafka; kiểm tra cách ack/commit |
-| Broker queue quota / flow control | Ngăn tích lũy message vô hạn | Producer sẽ block, timeout hay bị reject? Có thể retry không mất việc? |
-| Message batching/chunk size | Đổi số item mỗi message và chi phí round-trip | Chunk lớn tăng thời gian xử lý/rollback và lượng dữ liệu in-flight |
-| Poll interval/`maxMessagesPerPoll` (nếu dùng poller) | Giảm nhịp lấy message hoặc lấy nguồn mới | Cần phân biệt polling với message-driven listener và kiểm tra cấu hình cụ thể |
+| `gridSize` / partition count | Changes the number of work slices the manager plans to emit | Does not equal the actual number of executing workers; overly small partitions add overhead |
+| Worker concurrency | Limits the number of concurrently processing consumers | Align with DB/API capacity and transaction size |
+| Broker prefetch / consumer credits | Limits messages pre-delivered to a consumer | Differs across JMS, RabbitMQ, and Kafka; check ack/commit behavior |
+| Broker queue quota / flow control | Prevents unbounded message accumulation | Will the producer block, timeout, or be rejected? Can it retry without losing work? |
+| Message batching/chunk size | Changes items per message and round-trip overhead | Larger chunks increase processing/rollback time and in-flight data volume |
+| Poll interval/`maxMessagesPerPoll` (if using a poller) | Slows down message fetching or source polling cadence | Distinguish polling from message-driven listeners and check exact configuration |
 
-Ví dụ: 4 workers, mỗi worker xử lý bền vững 25 chunk/giây. Manager đẩy 180 chunk/giây thì broker tăng backlog khoảng 80 chunk/giây. Tăng prefetch của worker không thay đổi tổng công suất 100 chunk/giây. Cách xử lý hợp lý có thể là hạ nhịp manager xuống khoảng 90–100 chunk/giây, hoặc tăng worker nếu DB/downstream còn dư tải và broker được cấu hình đúng.
+Example: 4 workers, each sustainably processing 25 chunks/second. If the manager pushes 180 chunks/second, the broker backlog grows by roughly 80 chunks/second. Increasing worker prefetch does not change the 100 chunks/second total capacity. A sensible fix is to throttle the manager down to around 90–100 chunks/second, or add workers if the DB/downstream still has headroom and the broker is properly configured.
 
-**Broker không thay thế flow control.** Dù message được lưu bền vững, dung lượng đĩa và độ trễ vẫn hữu hạn. Ngoài ra, broker redelivery có thể khiến một chunk được xử lý lại, nên writer và side effect phải idempotent hoặc được quản lý bằng giao dịch/checkpoint thích hợp. Thông điệp "đã được broker nhận" không đồng nghĩa "item đã commit thành công ở đích".
+**A broker is not a substitute for flow control.** Even when messages are persisted, disk capacity and latency remain finite. Moreover, broker redelivery can cause a chunk to be processed again, so writers and side effects must be idempotent or managed with appropriate transactions/checkpoints. "Accepted by the broker" does not mean "successfully committed at the destination."
 
-## 8. Retry storm: khi lỗi lại làm tải tăng
+## 8. Retry Storm: When Errors Make Load Worse
 
-Nếu hệ thống phát 100 request/giây vào API chỉ chịu 80 request/giây, 20 request/giây bị từ chối. Nếu mỗi lỗi được retry lập tức 3 lần, số request thực tế còn cao hơn 100, tiếp tục gây lỗi. Đây là **retry amplification**: cố khôi phục công việc nhưng tự tăng tải lên nơi đang nghẽn.
+If a system sends 100 requests/second to an API that can only handle 80 requests/second, 20 requests/second are rejected. If every failure is immediately retried 3 times, the actual request rate climbs even higher than 100, causing more failures. This is **retry amplification**: attempting to recover work while inadvertently increasing load on the congested component.
 
-Một chiến lược là:
+One strategy is:
 
-1. Giới hạn tốc độ và concurrency **ngay trước** điểm gọi downstream.
-2. Phân loại lỗi: lỗi nghiệp vụ không nên retry vô hạn; `429`, timeout/`503` có thể retry khi thích hợp.
-3. Tuân theo `Retry-After` nếu hệ thống đích cung cấp, nếu không dùng exponential backoff có jitter, giới hạn số lần và tổng thời gian retry.
-4. Giữ số retry **đồng thời** trong ngân sách tài nguyên; không cho retry vượt admission control.
-5. Khi lỗi kéo dài, giảm phát mới, tạm dừng hoặc fail step có thể restart; không tạo vòng retry nóng liên tục.
+1. Enforce rate and concurrency limits **right before** the downstream call.
+2. Classify errors: business errors should not be retried endlessly; `429`, timeouts/`503` can be retried when appropriate.
+3. Honor `Retry-After` if provided by the target system; otherwise use exponential backoff with jitter, capping retry attempts and total retry duration.
+4. Keep **concurrent** retries within the resource budget; do not let retries bypass admission control.
+5. When failures persist, reduce new emissions, pause, or fail the step in a restartable state; do not create a tight, continuous retry loop.
 
-Ví dụ lịch chờ minh họa (không phải thông số mặc định của Spring Batch): `1s`, `2s`, `4s`, `8s` kèm jitter và số lần thử tối đa. Chọn chính sách thực tế dựa trên quota, SLA và khả năng chịu lỗi của API. Retry có thể phát lại side effect sau rollback hoặc lỗi mạng: backpressure **không tự giải quyết exactly-once**. Đầu ra vẫn cần idempotency key, unique constraint, outbox hoặc transaction phù hợp.
+Illustrative backoff schedule (not a Spring Batch default): `1s`, `2s`, `4s`, `8s` with jitter and a maximum attempt cap. Choose actual policies based on quota, SLA, and the API's fault tolerance. Retries can replay side effects after a rollback or network error: backpressure **does not guarantee exactly-once by itself**. Outputs still require idempotency keys, unique constraints, an outbox, or appropriate transactions.
 
-Trong Spring Batch, fault tolerance (`retry`, `skip`, restart) nằm ở vòng đời step/chunk. Nếu item đã được đọc trước khi downstream nhận, phải kiểm thử tình huống queue đầy, timeout, rollback và restart để chứng minh không có item mất hoặc trùng. Không tự nhận rằng "queue có retry" là đủ bảo toàn dữ liệu.
+In Spring Batch, fault tolerance (`retry`, `skip`, restart) lives in the step/chunk lifecycle. If items have already been read before downstream accepts them, you must test full-queue, timeout, rollback, and restart scenarios to prove no items are lost or duplicated. Do not assume "the queue has retries" is enough to preserve data integrity.
 
-## 9. Ước lượng giới hạn ban đầu bằng số đo
+## 9. Estimating Initial Limits Through Measurement
 
-Số liệu quan trọng nhất không phải CPU trên biểu đồ, mà là **công suất bền vững của đoạn chậm nhất**. Có thể làm theo trình tự:
+The most important metric is not CPU on a dashboard, but **the sustained capacity of the slowest segment**. You can follow this sequence:
 
-1. Chạy baseline với mức concurrency thấp, không có backlog tích lũy; đo số item/chunk **commit thành công** mỗi giây.
-2. Tìm điểm nghẽn: DB connection wait, lock, API quota, latency, CPU, GC, I/O, broker publish/consume, repository checkpoint.
-3. Thử các mức 2, 4, 8 worker trên cùng dữ liệu và điều kiện tương đương. Khi throughput không tăng nhưng error/latency tăng, đã tới hoặc vượt vùng hiệu quả.
-4. Chọn tốc độ phát có khoảng dự phòng so với mức tiêu thụ an toàn, nhất là khi công suất downstream biến động.
-5. Đặt **giới hạn backlog**, **timeout chờ permit**, cảnh báo queue age và chính sách phục hồi khi hệ thống không theo kịp.
+1. Run a baseline at low concurrency with no backlog buildup; measure **successfully committed** items/chunks per second.
+2. Locate the bottleneck: DB connection waits, locks, API quota, latency, CPU, GC, I/O, broker publish/consume, or repository checkpoints.
+3. Test 2, 4, and 8 workers on equivalent data and conditions. Once throughput stops rising while errors/latency climb, you have reached or passed the efficient zone.
+4. Choose an emission rate with headroom below safe consumption capacity, especially when downstream capacity fluctuates.
+5. Configure **backlog limits**, **permit wait timeouts**, queue-age alerts, and a recovery policy when the system falls behind.
 
-Một nguyên lý hữu ích là **Little's Law** trong trạng thái ổn định:
+A useful principle in steady state is **Little's Law**:
 
 ```text
 L = λ_effective × W
 
-L: số công việc trung bình trong hệ thống (in-flight + đang chờ)
-λ_effective: throughput hoàn tất trung bình (công việc/giây)
-W: thời gian ở trong hệ thống trung bình (giây)
+L: average work in the system (in-flight + waiting)
+λ_effective: average completion throughput (work/second)
+W: average time spent in the system (seconds)
 ```
 
-Ví dụ muốn duy trì throughput 80 item/giây với thời gian từ chấp nhận đến hoàn tất trung bình 0,5 giây, thì số item trong hệ thống theo trung bình khoảng `L = 80 × 0,5 = 40`. Đây là ước lượng để lập ngân sách in-flight, **không phải công thức chọn cứng queue capacity**; burst, phân phối latency và thời gian chờ tail vẫn cần kiểm thử. Nếu hệ thống không ổn định (`λ > μ` kéo dài), không được dùng Little's Law như thể backlog có thể ổn định.
+For example, to sustain a throughput of 80 items/second with an average time from acceptance to completion of 0.5 seconds, the average number of items in the system is around `L = 80 × 0.5 = 40`. This is an estimate for budgeting in-flight work, **not a rigid formula for choosing queue capacity**; bursts, latency distributions, and tail wait times still require testing. If the system is unstable (`λ > μ` persistently), do not apply Little's Law as if the backlog could stabilize.
 
-### Phân biệt chỉ số phát, nhận và hoàn thành
+### Distinguishing Produced, Accepted, and Completed Metrics
 
-| Chỉ số | Cho biết điều gì | Cách đọc khi backpressure hoạt động |
+| Metric | What It Shows | How to Read It When Backpressure Works |
 | --- | --- | --- |
-| `produced/s` | Số item/chunk/message được producer phát | Có thể giảm chủ động khi downstream đầy |
-| `accepted/s` | Số item/channel/broker đã nhận | Không khẳng định xử lý/commit xong |
-| `completed/s` hoặc committed/s | Công việc hoàn tất thành công | Thước đo công suất hiệu dụng |
-| `queue_depth` | Số công việc đang chờ | Xu hướng tăng liên tục là tín hiệu mất cân bằng |
-| `oldest_message_age` / queue wait p95 | Công việc phải đợi bao lâu trước xử lý | Cảnh báo độ trễ bị ẩn bởi buffer lớn |
-| `in_flight`, pool active, pool queue | Tài nguyên xử lý đang sử dụng | Giúp đánh giá permit, concurrency và queue bound |
-| DB pool wait/lock, API p95/p99 | Áp lực tại nút thắt | Có thể xấu đi dù CPU ứng dụng còn thấp |
-| Retry, 429, 503, timeout, rollback | Áp lực và lỗi được khuếch đại | Tăng mạnh thường cần giảm tải phát hoặc kiểm tra downstream |
-| Job duration, checkpoint/restart | SLA và khả năng phục hồi toàn job | Đánh giá trade-off throughput, ổn định và tính đúng đắn |
+| `produced/s` | Items/chunks/messages emitted by the producer | May drop intentionally when downstream is full |
+| `accepted/s` | Items accepted by a channel/broker | Does not confirm processing/commit completion |
+| `completed/s` or committed/s | Successfully completed work | Measure of effective capacity |
+| `queue_depth` | Number of pending work items | Continuous upward trend signals imbalance |
+| `oldest_message_age` / queue wait p95 | How long work waits before processing | Warns of latency hidden by large buffers |
+| `in_flight`, pool active, pool queue | Processing resources currently in use | Helps evaluate permits, concurrency, and queue bounds |
+| DB pool wait/lock, API p95/p99 | Pressure at the bottleneck | Can degrade even while application CPU remains low |
+| Retry, 429, 503, timeout, rollback | Amplified pressure and failures | Sharp spikes usually mean emission must drop or downstream must be checked |
+| Job duration, checkpoint/restart | SLA and end-to-end job recoverability | Evaluates trade-offs among throughput, stability, and correctness |
 
-Một hệ thống backpressure đúng có thể cho `produced/s` giảm trong lúc downstream chậm, trong khi `completed/s` ít biến động hơn và queue ổn định. Đó là **hành vi có chủ đích**, không phải một lỗi hiệu năng của producer.
+A properly functioning backpressure system may show `produced/s` dropping while downstream is slow, while `completed/s` stays steadier and queues remain stable. That is **intended behavior**, not a producer performance bug.
 
-## 10. Khi nào không nên cố giữ tốc độ phát tối đa?
+## 10. When Should You Not Try to Maintain Maximum Emission Rate?
 
-Giả sử một batch job nhập 1 triệu bản ghi phải chạy cùng hệ thống giao dịch trực tuyến. Job có thể phát 250 item/giây nếu chiếm 30 kết nối DB, nhưng dịch vụ online sẽ tăng latency. Giới hạn job ở 150 item/giây và tối đa 8 kết nối có thể làm job chạy lâu hơn, đồng thời giữ SLA chung và giảm xác suất timeout/retry. Kiến trúc mở rộng hợp lý phải tính **tổng tài nguyên thực**, không chỉ thời gian của riêng batch.
+Suppose a batch job importing 1 million records must run alongside an online transactional system. The job could emit 250 items/second if it consumes 30 DB connections, but the online service would suffer increased latency. Capping the job at 150 items/second and at most 8 connections may make the job run longer, while preserving overall SLAs and reducing timeout/retry probability. Sound scaling architecture accounts for **total actual resources**, not just the batch job's standalone runtime.
 
-Ngoài ra, việc phát nhanh có thể xóa mất khả năng kiểm soát khi cần dừng: hàng trăm nghìn message đã được enqueue vẫn tiếp tục chờ ở broker ngay cả khi manager bị dừng. Với backpressure và backlog bound, quy mô công việc "đã phát nhưng chưa hoàn tất" có thể dự đoán được, giúp vận hành, triển khai phiên bản mới và restart an toàn hơn.
+In addition, emitting too quickly can take away stop-control: hundreds of thousands of enqueued messages continue waiting in the broker even after the manager stops. With backpressure and bounded backlogs, the volume of "emitted but not yet completed" work becomes predictable, making operations, deployments, and restarts safer.
 
-### Tình huống tự kiểm tra
+### Self-Check Scenario
 
-Một job có 6 worker. Mỗi worker làm được 15 chunk/giây khi API ổn định. Manager phát 150 chunk/giây, broker cho phép lưu không giới hạn. Sau 5 phút, công suất worker không đổi.
+A job has 6 workers. Each worker handles 15 chunks/second when the API is stable. The manager emits 150 chunks/second, and the broker allows unbounded storage. After 5 minutes, worker capacity remains unchanged.
 
-**Câu hỏi:** broker đã nhận hết message thì hệ thống có đang khỏe không? Thay `gridSize` lên 32 có giúp ích? Nên điều chỉnh ở đâu?
+**Question:** If the broker has accepted all messages, is the system healthy? Would changing `gridSize` to 32 help? Where should adjustments be made?
 
-**Phân tích:** công suất tổng là `6 × 15 = 90 chunk/giây`, chênh lệch `150 - 90 = 60 chunk/giây`. Nếu không có sự thay đổi khác, backlog tăng khoảng `60 × 300 = 18.000 chunk`. Broker nhận message chỉ cho biết dữ liệu được đệm; thời gian chờ và chi phí lưu trữ đang tăng. Tăng số partition không làm API/worker nhanh hơn. Cần đo đúng nút thắt, giới hạn phát gần công suất an toàn, giới hạn số in-flight/buffer, rồi chỉ bổ sung worker nếu API, DB và broker còn tài nguyên.
+**Analysis:** Total capacity is `6 × 15 = 90 chunks/second`, leaving a gap of `150 - 90 = 60 chunks/second`. Without other changes, the backlog grows by roughly `60 × 300 = 18,000 chunks`. The broker accepting messages only indicates data is being buffered; wait times and storage costs are rising. Increasing the partition count will not make the API or workers faster. You must measure the true bottleneck, cap emission near safe capacity, bound in-flight/buffer counts, and add workers only if the API, DB, and broker still have spare capacity.
 
-## 11. Checklist triển khai và kiểm chứng
+## 11. Implementation and Verification Checklist
 
-- [ ] Đã xác định cụ thể **producer** là reader, manager, scheduler hay adapter nào và **consumer** là ai.
-- [ ] Đã đo throughput **commit thành công**, không nhầm với số message gửi hoặc item đọc.
-- [ ] Đã biết capacity của DB pool, quota API, broker, worker và repository khi tải cao.
-- [ ] Có giới hạn rõ cho concurrency, backlog và tốc độ phát nếu cần; queue không tăng vô hạn.
-- [ ] Khi buffer đầy, có hành vi block/timeout/reject được kiểm thử cùng transaction và restart.
-- [ ] Không dựa vào `.throttleLimit(...)` deprecated cho thiết kế Spring Batch mới.
-- [ ] Retry có backoff, giới hạn attempts, tôn trọng quota và tránh retry storm.
-- [ ] Đã kiểm chứng idempotency, không mất hoặc trùng item sau rollback, worker crash và restart.
-- [ ] Có metric và cảnh báo queue age, queue depth, in-flight, pool wait, 429/503, p95/p99 và job duration.
-- [ ] Đã thử nhiều mức tải và concurrency; có phương án giảm tốc/fail an toàn nếu downstream giảm năng lực.
+- [ ] Identified specifically which reader, manager, scheduler, or adapter is the **producer** and who the **consumer** is.
+- [ ] Measured **successfully committed** throughput, not confused with sent messages or read items.
+- [ ] Determined the capacity of the DB pool, API quota, broker, workers, and repository under high load.
+- [ ] Set clear bounds for concurrency, backlog, and emission rate where needed; queues do not grow unbounded.
+- [ ] Verified block/timeout/reject behavior when the buffer is full alongside transactions and restarts.
+- [ ] Not relying on deprecated `.throttleLimit(...)` for new Spring Batch designs.
+- [ ] Retries use backoff, attempt caps, respect quotas, and avoid retry storms.
+- [ ] Verified idempotency, with no lost or duplicated items after rollback, worker crash, and restart.
+- [ ] Added metrics and alerts for queue age, queue depth, in-flight, pool wait, 429/503, p95/p99, and job duration.
+- [ ] Tested across multiple load and concurrency levels; has a safe throttle-down/fail strategy if downstream degrades.
 
-**Ghi nhớ:** giới hạn tốc độ phát bảo vệ cả tính ổn định và tính đúng đắn của batch job. Mở rộng hệ thống không phải tạo công việc càng nhanh càng tốt, mà là giữ tốc độ nhận công việc tương ứng với **tốc độ hoàn thành bền vững**, có bộ đệm hữu hạn, ranh giới tài nguyên rõ ràng và khả năng retry/restart được kiểm chứng.
+**Key takeaway:** Limiting the emission rate protects both the stability and correctness of a batch job. Scaling a system is not about generating work as fast as possible, but about matching work intake to **sustainable completion throughput**, with finite buffers, clear resource boundaries, and verified retry/restart behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, remote chunking, partitioning và giới hạn tài nguyên khi scale.
-- [Spring Batch 5.2 — `AbstractTaskletStepBuilder` API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/AbstractTaskletStepBuilder.html): `throttleLimit` deprecated và hướng dẫn dùng `RepeatOperations` tùy chỉnh với bounded `TaskExecutor`.
-- [Spring Integration — Message Endpoints](https://docs.spring.io/spring-integration/reference/endpoint.html): poller, nhịp lấy message và cấu hình luồng message.
-- [Spring Framework — `ThreadPoolTaskExecutor`](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): cấu hình thread pool, số worker và hàng đợi.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, remote chunking, partitioning, and resource bounds when scaling.
+- [Spring Batch 5.2 — `AbstractTaskletStepBuilder` API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/AbstractTaskletStepBuilder.html): deprecated `throttleLimit` and guidance on using custom `RepeatOperations` with a bounded `TaskExecutor`.
+- [Spring Integration — Message Endpoints](https://docs.spring.io/spring-integration/reference/endpoint.html): pollers, message polling cadence, and message flow configuration.
+- [Spring Framework — `ThreadPoolTaskExecutor`](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): configuring thread pools, worker counts, and queues.

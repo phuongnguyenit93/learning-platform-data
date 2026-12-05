@@ -1,63 +1,63 @@
-# Hủy binding hoặc xóa instance thất bại và để lại tài nguyên mồ côi
+# Unbinding or Instance Deletion Fails and Leaves Orphan Resources
 
-Khi platform yêu cầu hủy binding (unbind) hoặc xóa service instance (deprovision), broker phải thu hồi đúng tài nguyên đã tạo ở provider và cập nhật trạng thái nội bộ nhất quán. Trong thực tế, request có thể timeout, provider từ chối xóa, worker dừng giữa chừng hoặc database không ghi được kết quả sau khi provider đã thực hiện side effect. Khi đó broker có thể báo lỗi nhưng database vẫn còn resource, hoặc database đánh dấu đã xóa trong khi credential/database/network resource vẫn tồn tại bên ngoài. Những tài nguyên còn sót lại như vậy được gọi là **orphan resources** (tài nguyên mồ côi).
+When the platform requests an unbind or a service instance deletion (deprovision), the broker must revoke the exact resources created at the provider and update internal state consistently. In practice, the request may time out, the provider may reject deletion, a worker may stop mid-flight, or the database may fail to persist the outcome after the provider already executed the side effect. The broker may then report failure while the database still has the resource, or mark it deleted in the database while credentials, databases, or network resources still remain externally. Such leftover resources are called **orphan resources**.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, cần phân biệt rõ binding resource và service instance resource, lưu mapping external ID, xác minh ownership trước thao tác phá hủy, và thiết kế unbind/deprovision idempotent. Không xóa thủ công chỉ dựa vào tên hoặc tag; trước hết phải xác định operation nào thất bại, provider đã thực hiện tới đâu và tài nguyên còn tồn tại có thực sự thuộc instance/binding đó hay không. Bài này hướng dẫn chẩn đoán từ OSB request tới provider, phục hồi operation và dọn tài nguyên an toàn.
+With `SPRING_CLOUD_SERVICE_BROKER`, clearly distinguish binding resources from service instance resources, store external ID mappings, verify ownership before destructive actions, and design unbind/deprovision idempotently. Never delete manually based solely on a name or tag; first identify which operation failed, how far the provider got, and whether the remaining resource genuinely belongs to that instance or binding. This lesson guides diagnostics from the OSB request to the provider, operation recovery, and safe resource cleanup.
 
-## 1. Phân biệt unbind và deprovision
+## 1. Distinguishing Unbind from Deprovision
 
-OSB API có hai thao tác vòng đời riêng:
+The OSB API defines two distinct lifecycle operations:
 
-- **Unbind:** thu hồi quyền truy cập hoặc credential được tạo cho một binding cụ thể giữa service instance và consumer.
-- **Deprovision:** thu hồi service instance và các tài nguyên riêng của instance theo hợp đồng service/plan.
+- **Unbind:** revokes access or credentials created for a specific binding between a service instance and a consumer.
+- **Deprovision:** reclaims the service instance and instance-owned resources per the service/plan contract.
 
-Một instance có thể có nhiều binding. Hủy một binding không được xóa database hoặc queue dùng chung của instance nếu service contract chỉ yêu cầu revoke user/credential riêng cho binding đó. Ngược lại, deprovision cần xử lý các binding còn tồn tại theo semantics của platform và policy broker trước khi xóa tài nguyên instance.
+An instance can have multiple bindings. Unbinding one binding must not delete a shared instance database or queue if the service contract only requires revoking the per-binding user/credential. Conversely, deprovisioning must handle remaining bindings per platform semantics and broker policy before deleting instance resources.
 
-| Thao tác | Định danh chính | Side effect thường gặp | Tài nguyên cần bảo vệ |
+| Operation | Primary Identifier | Typical Side Effects | Resources to Protect |
 |---|---|---|---|
-| Unbind | `instance_id` + `binding_id` | Revoke database user, token, role hoặc ACL của binding | Database/queue chính và các binding khác của instance |
-| Deprovision | `instance_id` | Xóa database, cluster, queue, endpoint, backup hoặc tài nguyên riêng của instance | Tài nguyên dùng chung, instance khác và dữ liệu ngoài phạm vi broker |
+| Unbind | `instance_id` + `binding_id` | Revokes the binding's database user, token, role, or ACL | Main database/queue and other bindings of the instance |
+| Deprovision | `instance_id` | Deletes the database, cluster, queue, endpoint, backups, or instance-owned resources | Shared resources, other instances, and data outside broker scope |
 
-Platform thường yêu cầu unbind trước deprovision đối với các binding đang tồn tại, nhưng broker vẫn phải xử lý retry, request trùng và tình huống vận hành không theo thứ tự lý tưởng. Không giả định rằng platform luôn gửi đúng một lần hoặc worker luôn chạy đến cuối.
+Platforms normally require unbinding active bindings before deprovisioning, yet the broker must still handle retries, duplicate requests, and out-of-order operational flows. Never assume the platform sends a request exactly once or that workers always run to completion.
 
-## 2. Dấu hiệu nhận biết tài nguyên mồ côi
+## 2. Signs of Orphan Resources
 
-Một resource có thể bị bỏ sót ở nhiều lớp:
+A resource can be left behind at several layers:
 
-- Binding record đã chuyển `REVOKED`, nhưng database user hoặc provider token vẫn hoạt động.
-- Service instance đã chuyển `DEPROVISIONED`, nhưng database, queue hoặc network endpoint vẫn còn.
-- Broker trả `202 Accepted`, nhưng operation không bao giờ rời `IN_PROGRESS`.
-- Provider xóa resource thành công nhưng broker timeout, sau đó operation bị retry vô hạn.
-- Broker database mất mapping external ID nên không tìm được resource cần cleanup.
-- Một worker xóa resource con nhưng thất bại trước khi xóa resource cha.
-- Resource được tạo ở provider nhưng transaction lưu external ID bị rollback.
+- The binding record transitioned to `REVOKED`, yet the database user or provider token still works.
+- The service instance transitioned to `DEPROVISIONED`, yet the database, queue, or network endpoint remains.
+- The broker returned `202 Accepted`, yet the operation never leaves `IN_PROGRESS`.
+- The provider deleted the resource successfully while the broker timed out, and the operation retries indefinitely.
+- The broker database lost the external ID mapping and can no longer locate the resource to clean up.
+- A worker deleted child resources yet failed before deleting the parent resource.
+- A resource was created at the provider, yet the transaction saving the external ID rolled back.
 
-Các dấu hiệu vận hành có thể gồm:
+Operational signs can include:
 
-| Dấu hiệu | Điều cần đối chiếu |
+| Sign | What to Cross-Check |
 |---|---|
-| Chi phí provider không giảm sau deprovision | Resource inventory, billing tags, external ID và thời điểm delete. |
-| Binding đã xóa nhưng consumer vẫn kết nối được | Credential/user/ACL ở provider và thời điểm revoke. |
-| `last_operation` vẫn `in progress` quá lâu | Worker lease, retry schedule, queue backlog và provider operation status. |
-| Instance không còn trong broker DB nhưng resource vẫn tồn tại | Audit log, tombstone, provider ownership tags và backup/restore history. |
-| Retry deprovision trả lỗi not found | Kiểm tra provider resource đã được xóa trước đó hay ID mapping sai. |
-| Một instance có nhiều resource cùng ownership tag | Kiểm tra duplicate create, retry sau timeout hoặc collision naming. |
+| Provider costs do not drop after deprovision | Resource inventory, billing tags, external ID, and deletion timestamp. |
+| Binding deleted yet consumer still connects | Credentials/users/ACLs at the provider and revocation timestamp. |
+| `last_operation` stays `in progress` too long | Worker lease, retry schedule, queue backlog, and provider operation status. |
+| Instance missing from broker DB yet resource still exists | Audit logs, tombstones, provider ownership tags, and backup/restore history. |
+| Retrying deprovision returns not found | Check whether the provider resource was deleted earlier or the ID mapping is wrong. |
+| One instance has multiple resources with the same ownership tag | Check for duplicate creates, retries after timeouts, or naming collisions. |
 
-Không kết luận resource là orphan chỉ vì không thấy một bản ghi trong một bảng. Cần kiểm tra mapping, operation history, binding records, provider inventory và audit trail trong cùng một phạm vi tenant/account/region.
+Do not declare a resource an orphan solely because a record is missing from one table. Inspect mappings, operation history, binding records, provider inventory, and audit trails within the same tenant/account/region scope.
 
-## 3. Thu thập thông tin trước khi xử lý
+## 3. Collecting Information Before Acting
 
-Trước khi retry hoặc cleanup thủ công, ghi nhận một bộ định danh nhất quán:
+Before retrying or performing manual cleanup, record a consistent set of identifiers:
 
-- `service_instance_id` và `binding_id` (nếu là unbind).
-- `service_id`, `plan_id`, tenant/organization/space hoặc namespace context.
-- `operation_id`, operation type, trạng thái hiện tại và số lần retry.
-- Provider name, account/project, region và `external_resource_id`.
-- Resource name, ownership tags/labels và provider request ID.
-- Correlation/trace ID, timestamp request và lỗi đã chuẩn hóa.
-- Phiên bản broker, provider adapter và policy cleanup đang chạy.
+- `service_instance_id` and `binding_id` (if unbinding).
+- `service_id`, `plan_id`, and tenant/organization/space or namespace context.
+- `operation_id`, operation type, current state, and retry count.
+- Provider name, account/project, region, and `external_resource_id`.
+- Resource name, ownership tags/labels, and provider request ID.
+- Correlation/trace ID, request timestamp, and normalized error.
+- Running versions of the broker, provider adapter, and cleanup policy.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ```json
 {
@@ -75,11 +75,11 @@ Ví dụ log có cấu trúc:
 }
 ```
 
-Không ghi password, token, connection string, private key hoặc raw provider response chứa secret. Nếu thiếu external ID, không tự đoán từ tên; hãy dùng operation metadata, provider request ID hoặc ownership tag để tìm lại resource theo quy trình xác minh.
+Never log passwords, tokens, connection strings, private keys, or raw provider responses containing secrets. If the external ID is missing, do not guess it from a name; use operation metadata, provider request IDs, or ownership tags to locate the resource via a verified workflow.
 
-## 4. Xác định cleanup thất bại ở lớp nào
+## 4. Identifying Which Layer Failed Cleanup
 
-Luồng cleanup đi qua nhiều thành phần:
+The cleanup flow spans multiple components:
 
 ```mermaid
 flowchart TD
@@ -93,35 +93,35 @@ flowchart TD
     H --> I[Return or expose operation result]
 ```
 
-Tìm điểm dừng bằng cách đối chiếu log và state:
+Pinpoint where it stopped by correlating logs and state:
 
-1. **Không có request ở broker:** kiểm tra platform route, authentication, network và URL.
-2. **Có request nhưng không có operation:** kiểm tra validation, instance/binding lookup và transaction tạo operation.
-3. **Có operation nhưng worker không claim:** kiểm tra outbox, queue, scheduler, lease và worker health.
-4. **Worker gọi provider nhưng nhận lỗi:** phân loại auth, permission, quota, rate limit, dependency hoặc resource conflict.
-5. **Provider đã xóa nhưng broker chưa cập nhật:** kiểm tra timeout, transaction result recorder, database failover và worker restart.
-6. **Broker báo thành công nhưng provider resource còn:** kiểm tra mapping cleanup thiếu bước, adapter trả success quá sớm hoặc provider API có semantics async riêng.
+1. **No request at the broker:** check platform routes, authentication, network, and URL.
+2. **Request received but no operation:** check validation, instance/binding lookup, and the operation-creation transaction.
+3. **Operation exists but no worker claimed it:** check outbox, queue, scheduler, leases, and worker health.
+4. **Worker called provider and got an error:** classify auth, permissions, quota, rate limit, dependency, or resource conflict.
+5. **Provider deleted resource yet broker did not update:** check timeouts, transaction result persistence, database failover, and worker restarts.
+6. **Broker reported success yet provider resource remains:** check missing cleanup steps in mappings, adapter returning success prematurely, or async provider API semantics.
 
-Không chỉ dựa vào HTTP status cuối cùng. Với thao tác async, response `202` có nghĩa broker đã chấp nhận operation; cần kiểm tra `last_operation` và trạng thái provider để biết cleanup đã thực sự hoàn tất chưa.
+Do not rely solely on the final HTTP status. For async operations, a `202` response means the broker accepted the operation; check `last_operation` and provider state to know whether cleanup actually finished.
 
-## 5. Kiểm tra trạng thái operation và `last_operation`
+## 5. Checking Operation State and `last_operation`
 
-Khi unbind hoặc deprovision được xử lý bất đồng bộ, broker cần lưu operation bền vững. Platform có thể polling `last_operation` nhiều lần hoặc gửi lại request sau timeout.
+When unbind or deprovision runs asynchronously, the broker must persist the operation durably. The platform may poll `last_operation` repeatedly or resend the request after a timeout.
 
-Kiểm tra các trường:
+Inspect these fields:
 
-| Trường | Câu hỏi chẩn đoán |
+| Field | Diagnostic Question |
 |---|---|
-| `operation_id` | Có đúng operation cho instance/binding đang cleanup không? |
-| `state` | Đang `PENDING`, `RUNNING`, `RETRY`, `UNKNOWN`, `SUCCEEDED` hay `FAILED`? |
-| `attempt_count` | Có retry tăng liên tục không? |
-| `next_retry_at` | Worker có đang chờ backoff hợp lệ không? |
-| `claimed_by` / `lease_until` | Worker nào đang sở hữu; lease đã hết hạn chưa? |
-| `current_step` | Đã revoke credential, xóa resource hay verify provider chưa? |
-| `last_error_code` | Lỗi có phân loại được và có thể retry không? |
-| `external_resource_id` | Worker đang xóa đúng tài nguyên không? |
+| `operation_id` | Is this the right operation for the instance/binding being cleaned up? |
+| `state` | Is it `PENDING`, `RUNNING`, `RETRY`, `UNKNOWN`, `SUCCEEDED`, or `FAILED`? |
+| `attempt_count` | Are retries steadily incrementing? |
+| `next_retry_at` | Is the worker waiting on a valid backoff? |
+| `claimed_by` / `lease_until` | Which worker owns it; has the lease expired? |
+| `current_step` | Did it revoke credentials, delete the resource, or verify the provider? |
+| `last_error_code` | Is the error classified and retryable? |
+| `external_resource_id` | Is the worker deleting the right resource? |
 
-Ví dụ truy vấn chẩn đoán minh họa:
+Illustrative diagnostic query:
 
 ```sql
 SELECT operation_id, resource_id, operation_type, state,
@@ -132,74 +132,74 @@ WHERE resource_id = :instance_or_binding_id
 ORDER BY created_at DESC;
 ```
 
-Tên bảng/cột cần điều chỉnh theo schema thực tế. Không sửa trực tiếp operation thành `SUCCEEDED` chỉ để platform ngừng polling. Trạng thái cuối phải dựa trên bằng chứng cleanup đã đạt mục tiêu ở provider.
+Adjust table/column names to match your real schema. Never directly update an operation to `SUCCEEDED` just to stop the platform from polling. Final state must rest on proof that cleanup achieved the target state at the provider.
 
-## 6. Kiểm tra provider resource trước khi retry
+## 6. Inspecting the Provider Resource Before Retrying
 
-Timeout không chứng minh provider chưa thực hiện delete/revoke. Ví dụ provider đã xóa database user nhưng response bị mất; lần retry có thể trả `404 Not Found` vì user không còn tồn tại. Nếu broker coi mọi 404 là lỗi vĩnh viễn, operation có thể bị kẹt dù trạng thái mong muốn đã đạt.
+A timeout does not prove the provider failed to execute the delete/revoke. For example, the provider may have deleted the database user while the response was lost; a retry might receive `404 Not Found` because the user no longer exists. If the broker treats every 404 as a permanent failure, the operation can get stuck even though the desired state was achieved.
 
-Trước khi retry:
+Before retrying:
 
-1. Tra cứu resource theo external ID đã lưu.
-2. Xác minh account/project và region.
-3. Đọc ownership metadata và so sánh instance/binding ID.
-4. Kiểm tra provider operation/request ID nếu API hỗ trợ.
-5. Xác định resource còn tồn tại, đã xóa hoặc trạng thái chưa xác định.
-6. Chọn retry hoặc ghi nhận thành công theo semantics của provider.
+1. Look up the resource by its saved external ID.
+2. Verify account/project and region.
+3. Read ownership metadata and compare instance/binding IDs.
+4. Check the provider operation/request ID if the API supports it.
+5. Determine whether the resource still exists, was deleted, or is indeterminate.
+6. Choose retry or record success according to provider semantics.
 
-Với DELETE, `not found` có thể được xem là idempotent success nếu broker xác minh đúng external resource identity và việc không tồn tại chính là trạng thái đích. Không áp dụng quy tắc này cho một resource ID chưa xác minh hoặc khi provider có thể trả 404 vì sai account/region/endpoint.
+For `DELETE`, `not found` can be treated as an idempotent success if the broker verified the exact external resource identity and absence is the target state. Do not apply this rule to an unverified resource ID or when the provider could return 404 due to the wrong account/region/endpoint.
 
-Với revoke credential, cần kiểm tra token/user/role thực sự không còn quyền. Nếu provider không cho lookup, có thể cần thử revoke idempotent theo contract, hoặc chạy quy trình xác minh thay thế. Không đánh dấu binding `REVOKED` chỉ vì request revoke đã được gửi.
+For credential revocation, verify the token/user/role genuinely no longer holds access. If the provider offers no lookup, you may need an idempotent revoke per contract or an alternative verification flow. Do not mark a binding `REVOKED` solely because a revoke request was sent.
 
-## 7. Phân loại lỗi provider và quyết định retry
+## 7. Classifying Provider Errors and Deciding on Retries
 
-Không phải lỗi nào cũng nên retry theo cùng cách:
+Not every error should be retried in the same way:
 
-| Lỗi provider | Cách xử lý |
+| Provider Error | Handling |
 |---|---|
-| Connect timeout trước khi request tới provider | Retry có giới hạn với cùng idempotency key. |
-| Read timeout sau khi provider có thể đã xóa | Lookup/verify trước khi retry. |
-| HTTP 429/rate limit | Tôn trọng `Retry-After`, backoff và jitter. |
-| HTTP 5xx tạm thời | Retry có giới hạn nếu delete/revoke idempotent hoặc có thể xác minh. |
-| HTTP 401/403 | Dừng retry nhanh; sửa credential hoặc IAM policy. |
-| HTTP 400/validation | Sửa request/adapter; retry cùng payload không giải quyết được. |
-| Resource lock/in-use | Kiểm tra dependency và thứ tự cleanup. |
-| Resource not found | Xác minh identity/scope; có thể coi là đạt trạng thái đích với DELETE idempotent. |
-| Ownership mismatch | Dừng tự động cleanup, yêu cầu reconcile hoặc operator xác minh. |
+| Connect timeout before request reaches provider | Bounded retry with the same idempotency key. |
+| Read timeout after provider may have deleted | Lookup/verify before retrying. |
+| HTTP 429/rate limit | Respect `Retry-After`, backoff, and jitter. |
+| Transient HTTP 5xx | Bounded retry if delete/revoke is idempotent or verifiable. |
+| HTTP 401/403 | Stop retrying quickly; fix credentials or IAM policy. |
+| HTTP 400/validation | Fix request/adapter; retrying the same payload will not help. |
+| Resource lock/in-use | Check dependencies and cleanup order. |
+| Resource not found | Verify identity/scope; may count as target state for idempotent `DELETE`. |
+| Ownership mismatch | Halt automatic cleanup; require reconciliation or operator verification. |
 
-Dùng exponential backoff có jitter và giới hạn attempt. Retry lâu dài nên được lưu bền vững trong database/queue thay vì giữ một HTTP request hoặc vòng lặp trong memory. Sau khi vượt retry budget, chuyển operation sang trạng thái cần can thiệp, giữ đủ metadata để tiếp tục.
+Use exponential backoff with jitter and attempt caps. Long-lived retries should be durably persisted in a database/queue rather than holding an HTTP request or an in-memory loop. Once retry budget is exhausted, move the operation to an intervention-required state while keeping enough metadata to resume.
 
-## 8. Xử lý unbind thất bại
+## 8. Handling Failed Unbinds
 
-Unbind cần thu hồi quyền truy cập của đúng binding. Quy trình nên xác định chính xác provider resource nào đại diện cho binding, ví dụ database user, role, API key hoặc ACL entry.
+Unbind must revoke access for the exact binding. The workflow should pinpoint the exact provider resource representing that binding, such as a database user, role, API key, or ACL entry.
 
-### Các bước chẩn đoán
+### Diagnostic Steps
 
-1. Tìm binding record theo `binding_id` và `instance_id`.
-2. Xác minh consumer identity, trạng thái binding và provider credential reference.
-3. Kiểm tra external binding resource ID (user ID, token ID, role ID) đã được lưu chưa.
-4. Đọc operation history để biết bước revoke đã bắt đầu hoặc hoàn tất chưa.
-5. Tra cứu provider để xác minh credential còn hoạt động hay đã bị revoke.
-6. Kiểm tra permission của provider principal dùng để revoke.
-7. Retry revoke bằng cùng binding identity/idempotency key nếu trạng thái cho phép.
-8. Chỉ chuyển binding sang `REVOKED` khi provider xác nhận hoặc đã xác minh credential không còn hiệu lực.
+1. Find the binding record by `binding_id` and `instance_id`.
+2. Verify consumer identity, binding state, and provider credential reference.
+3. Check whether the external binding resource ID (user ID, token ID, role ID) was saved.
+4. Read operation history to see whether revocation started or completed.
+5. Query the provider to verify whether the credential is still active or revoked.
+6. Check permissions of the provider principal used to perform revocation.
+7. Retry revocation using the same binding identity/idempotency key if state allows.
+8. Transition the binding to `REVOKED` only when the provider confirms or you verify the credential is no longer valid.
 
-### Những lỗi thường gặp
+### Common Mistakes
 
-- Broker xóa binding row trước khi provider revoke, làm mất external ID cần cleanup.
-- Binding ID bị ánh xạ nhầm sang credential của consumer khác.
-- Provider credential hết hạn hoặc không có quyền revoke user/token.
-- Worker retry tạo credential mới thay vì tiếp tục revoke credential cũ.
-- Broker xóa cả database instance khi chỉ cần thu hồi một binding.
-- Provider trả timeout sau revoke, broker đánh dấu thất bại dù credential đã bị thu hồi.
+- The broker deletes the binding row before provider revocation, losing the external ID needed for cleanup.
+- A binding ID is mapped mistakenly to another consumer's credential.
+- The provider credential expired or lacks permission to revoke users/tokens.
+- A worker retry creates a new credential instead of continuing to revoke the old one.
+- The broker deletes the entire database instance when only one binding needed revocation.
+- The provider times out after revoking, and the broker marks failure even though the credential was already revoked.
 
-Giữ binding record hoặc tombstone đủ lâu để retry/reconciliation. Có thể xóa secret material sau khi revoke, nhưng vẫn giữ ID, state, operation reference và audit metadata không nhạy cảm.
+Keep binding records or tombstones long enough for retries and reconciliation. You may delete secret material after revocation, while keeping IDs, state, operation references, and non-sensitive audit metadata.
 
-## 9. Xử lý deprovision thất bại
+## 9. Handling Failed Deprovisions
 
-Deprovision có thể gồm nhiều bước: xác minh binding, thu hồi credential còn sót, xóa resource chính và các resource phụ thuộc, xác minh provider đã cleanup, sau đó cập nhật instance/tombstone.
+Deprovision can involve multiple steps: verifying bindings, revoking leftover credentials, deleting the primary resource and dependent resources, verifying provider cleanup, and updating the instance/tombstone.
 
-Ví dụ thứ tự cleanup cho một managed database:
+Example cleanup order for a managed database:
 
 ```text
 1. Stop accepting new bindings
@@ -211,120 +211,120 @@ Ví dụ thứ tự cleanup cho một managed database:
 7. Persist DEPROVISIONED + tombstone
 ```
 
-Thứ tự thật phụ thuộc provider và service contract. Một số tài nguyên cần xóa network sau database; một số cần detach trước khi xóa. Hãy mô tả dependency graph rõ ràng trong adapter thay vì xóa theo thứ tự ngẫu nhiên.
+The real ordering depends on the provider and service contract. Some resources require deleting network resources after the database; some require detaching before deletion. Model the dependency graph explicitly in the adapter instead of deleting in arbitrary order.
 
-Nếu một bước thất bại, lưu `current_step` và tiếp tục từ bước đó sau khi xử lý lỗi. Nếu provider đã xóa database nhưng bước xóa backup policy thất bại, không tạo lại database để “rollback”; tiếp tục cleanup phần còn lại hoặc đưa operation vào trạng thái cần can thiệp.
+If a step fails, save `current_step` and resume from that step after resolving the error. If the provider already deleted the database while deleting the backup policy failed, do not recreate the database to "roll back"; continue cleaning up the remaining items or transition the operation to intervention-required state.
 
-## 10. Database transaction không bao trùm provider API
+## 10. Database Transactions Do Not Span Provider APIs
 
-`@Transactional` chỉ quản lý transaction của resource manager được cấu hình. HTTP call tới provider không tự tham gia transaction database. Vì vậy có thể xảy ra:
+`@Transactional` only manages transactions for the configured resource manager. HTTP calls to providers do not participate in database transactions. Consequently:
 
-- Provider xóa resource thành công, nhưng database rollback khi lưu kết quả.
-- Broker commit trạng thái `DEPROVISIONED` quá sớm, nhưng provider delete thất bại.
-- Worker dừng sau provider side effect nhưng trước khi ghi operation state.
-- Event được publish hai lần và hai worker cùng thử cleanup.
+- The provider deletes the resource successfully, yet the database rolls back when saving the result.
+- The broker commits `DEPROVISIONED` prematurely while the provider delete fails.
+- The worker stops after the provider side effect but before persisting operation state.
+- An event is published twice and two workers attempt cleanup concurrently.
 
-Thiết kế an toàn nên:
+A safe design should:
 
-1. Trong transaction ngắn, lưu cleanup intent và operation.
-2. Commit trước khi gọi provider.
-3. Worker claim operation bằng lease/optimistic lock.
-4. Gọi provider ngoài transaction với idempotency key ổn định.
-5. Xác minh kết quả provider.
-6. Mở transaction local khác để cập nhật operation, binding/instance state và tombstone.
+1. Persist cleanup intent and the operation inside a short transaction.
+2. Commit before calling the provider.
+3. Have a worker claim the operation using a lease/optimistic lock.
+4. Call the provider outside the transaction with a stable idempotency key.
+5. Verify the provider outcome.
+6. Open another local transaction to update the operation, binding/instance state, and tombstone.
 
-Không giữ row lock hoặc database connection trong lúc chờ provider HTTP. Nếu transaction ghi kết quả thất bại sau khi provider đã xóa, retry/reconcile phải tra cứu resource và ghi nhận kết quả cũ, không gọi side effect không kiểm soát.
+Never hold row locks or database connections while waiting on provider HTTP calls. If the result-recording transaction fails after the provider deleted the resource, retry/reconciliation must look up the resource and record the prior result without executing uncontrolled side effects.
 
-## 11. Idempotency cho DELETE và revoke
+## 11. Idempotency for DELETE and Revoke
 
-Platform có thể gửi lại cùng DELETE sau timeout. Broker cần bảo đảm request lặp không gây lỗi phụ hoặc xóa nhầm resource:
+The platform may resend the same `DELETE` after a timeout. The broker must ensure duplicate requests cause neither secondary errors nor accidental deletion of the wrong resource:
 
-- Cùng `instance_id`/`binding_id` và cùng operation logic phải nhận diện được operation cũ.
-- Provider idempotency key giữ nguyên qua các lần retry.
-- `external_resource_id` lấy từ mapping đã xác minh, không tính lại tùy tiện.
-- Nếu provider resource đã biến mất, xác minh đúng account/region/owner rồi ghi nhận đạt trạng thái đích.
-- Nếu ID không tồn tại trong broker DB nhưng resource provider còn tồn tại, dùng ownership metadata để reconcile.
-- Nếu cùng ID nhưng tenant/fingerprint khác, không xem là retry hợp lệ.
+- Same `instance_id`/`binding_id` and same logical operation must identify the existing operation.
+- The provider idempotency key remains constant across retries.
+- `external_resource_id` comes from the verified mapping rather than being recomputed arbitrarily.
+- If the provider resource is already gone, verify account/region/owner and record target state reached.
+- If the ID is absent from the broker DB while the provider resource still exists, use ownership metadata to reconcile.
+- Same ID with a different tenant/fingerprint must not be treated as a valid retry.
 
-Không tạo operation ID mới cho mỗi lần retry của cùng một operation. Nếu platform tạo một request mới sau khi operation cũ đã hoàn tất, broker cần áp dụng semantics OSB và tombstone để không tái tạo/xóa tài nguyên ngoài ý muốn.
+Do not generate a new operation ID on every retry of the same operation. If the platform sends a new request after an earlier operation completed, the broker must apply OSB semantics and tombstones so resources are not unexpectedly recreated or deleted.
 
-## 12. Tìm tài nguyên mồ côi khi mất external ID
+## 12. Finding Orphan Resources When External IDs Are Lost
 
-Một lỗi khó là provider đã tạo resource nhưng broker chưa lưu external ID, hoặc mapping bị mất sau restore. Khi đó cần tìm resource theo nhiều dấu vết:
+A hard failure occurs when the provider created a resource before the broker saved the external ID, or when the mapping was lost after a restore. Locate the resource using multiple traces:
 
-1. `provider_request_id` hoặc idempotency key từ log/operation metadata.
-2. Ownership tags/labels như `managed-by`, `broker-instance-id`, `broker-binding-id`.
-3. Deterministic resource name đã dùng lúc tạo.
-4. Provider account/project, region và resource type.
-5. Timestamp tạo gần thời điểm provision/bind.
-6. Audit event từ provider.
+1. `provider_request_id` or idempotency key from logs/operation metadata.
+2. Ownership tags/labels such as `managed-by`, `broker-instance-id`, `broker-binding-id`.
+3. Deterministic resource name used at creation time.
+4. Provider account/project, region, and resource type.
+5. Creation timestamp near the provision/bind time.
+6. Audit events from the provider.
 
-Nếu tìm thấy một resource duy nhất và ownership khớp, có thể khôi phục mapping sau khi xác minh. Nếu tìm thấy nhiều resource, không chọn ngẫu nhiên và không xóa hàng loạt. Ghi nhận conflict, đối chiếu operation và chuyển sang quy trình manual review.
+If a single resource is found and ownership matches, you may restore the mapping after verification. If multiple resources are found, never pick one at random and never bulk-delete. Record a conflict, cross-check operations, and escalate to manual review.
 
-Tên hoặc tag không phải bằng chứng authorization duy nhất. Trước khi xóa phải xác minh external ID, owner, tenant scope và loại tài nguyên. Không dùng lệnh bulk delete chỉ dựa trên prefix `sb-` hoặc tag `managed-by`.
+A name or tag alone is not sole proof of authorization. Before deleting, verify external ID, owner, tenant scope, and resource type. Never run bulk deletes based solely on a prefix like `sb-` or tag `managed-by`.
 
-## 13. Reconciliation và orphan cleanup
+## 13. Reconciliation and Orphan Cleanup
 
-Reconciliation so sánh trạng thái mong muốn trong broker với trạng thái thật của provider. Có thể chạy theo lịch hoặc theo queue riêng, nhưng phải có giới hạn tải và idempotency.
+Reconciliation compares desired state in the broker against actual state at the provider. It can run on a schedule or via a dedicated queue, but must enforce rate limits and idempotency.
 
-Một reconcile job có thể phân loại:
+A reconcile job can classify cases as follows:
 
-| Broker state | Provider state | Hành động |
+| Broker State | Provider State | Action |
 |---|---|---|
-| `DEPROVISIONING` | Resource tồn tại và owner khớp | Tiếp tục delete theo cleanup step. |
-| `DEPROVISIONING` | Resource không tồn tại, identity đã xác minh | Ghi nhận delete đã đạt mục tiêu. |
-| `DEPROVISIONED` | Resource vẫn tồn tại và owner khớp | Tạo cleanup operation/review theo policy; không âm thầm bỏ qua. |
-| Không có mapping | Resource có ownership tag | Xác minh audit/owner rồi khôi phục mapping hoặc đưa vào orphan review. |
-| `REVOKING` | Credential vẫn hoạt động | Retry revoke hoặc escalate permission/provider issue. |
-| `REVOKED` | Credential vẫn hoạt động | Security incident; ưu tiên revoke khẩn cấp và audit. |
-| `AVAILABLE` | Resource không tồn tại | Đánh dấu drift và áp dụng recovery policy; không tự tạo lại nếu có nguy cơ mất dữ liệu. |
+| `DEPROVISIONING` | Resource exists and owner matches | Continue deletion per cleanup steps. |
+| `DEPROVISIONING` | Resource absent, identity verified | Record that deletion reached target state. |
+| `DEPROVISIONED` | Resource still exists and owner matches | Create cleanup operation/review per policy; do not silently ignore. |
+| Missing mapping | Resource carries ownership tag | Verify audit/owner then restore mapping or queue for orphan review. |
+| `REVOKING` | Credential still active | Retry revoke or escalate permission/provider issue. |
+| `REVOKED` | Credential still active | Security incident; prioritize emergency revoke and audit. |
+| `AVAILABLE` | Resource does not exist | Flag drift and apply recovery policy; do not auto-recreate if data loss is possible. |
 
-Reconciliation cần:
+Reconciliation needs:
 
-- Batch size và rate limit để không quá tải provider.
-- Lease/claim để nhiều replica không cùng xử lý một resource.
-- Ownership verification trước mọi thao tác phá hủy.
-- Dry-run/report mode trước khi bật automatic cleanup diện rộng.
-- Audit record cho mỗi hành động và lý do.
-- Cơ chế pause/resume và allowlist resource type/account.
-- Cảnh báo khi phát hiện resource có owner không rõ hoặc metadata mâu thuẫn.
+- Batch sizing and rate limits to avoid overloading the provider.
+- Leases/claims so multiple replicas do not process the same resource simultaneously.
+- Ownership verification before any destructive action.
+- Dry-run/report mode before enabling broad automatic cleanup.
+- Audit records for every action and rationale.
+- Pause/resume controls and resource-type/account allowlists.
+- Alerts when discovering resources with unknown owners or conflicting metadata.
 
-## 14. Phục hồi bằng thao tác thủ công có kiểm soát
+## 14. Recovery via Controlled Manual Intervention
 
-Khi cần operator cleanup, hãy tạo runbook có bước xác minh trước khi thực hiện:
+When operator cleanup is needed, follow a runbook with verification before execution:
 
-1. Xác định instance/binding/operation và tenant owner.
-2. Đọc mapping external ID từ broker database hoặc audit.
-3. Xác minh provider account/project/region và resource type.
-4. Query provider để đọc resource hiện tại, owner và dependency.
-5. So sánh ownership tags/labels và timestamp.
-6. Kiểm tra resource có được chia sẻ với instance khác hay không.
-7. Nếu đúng owner và không còn dependency, thực hiện revoke/delete theo provider API.
-8. Query lại provider để xác minh trạng thái sau cleanup.
-9. Cập nhật broker state/tombstone bằng operation/audit có reference.
-10. Chạy reconciliation lần nữa để bảo đảm không còn drift.
+1. Identify the instance/binding/operation and tenant owner.
+2. Read the external ID mapping from the broker database or audit logs.
+3. Verify provider account/project/region and resource type.
+4. Query the provider to inspect the current resource, owner, and dependencies.
+5. Compare ownership tags/labels and timestamps.
+6. Check whether the resource is shared with another instance.
+7. If owner matches and no dependencies remain, execute revoke/delete via the provider API.
+8. Re-query the provider to verify post-cleanup status.
+9. Update broker state/tombstone via an audited operation/procedure with references.
+10. Re-run reconciliation to ensure no drift remains.
 
-Không xóa trực tiếp row database để làm mất dấu resource. Không chỉnh operation thành success trước khi provider state được xác minh. Nếu phải can thiệp DB, dùng migration/maintenance procedure có backup, transaction và audit; ưu tiên application service hoặc công cụ vận hành đã được kiểm soát.
+Never delete database rows directly to erase traces of a resource. Never mark an operation succeeded before verifying provider state. If DB intervention is unavoidable, use a migration/maintenance procedure with backups, transactions, and audit logs; prefer application services or controlled operational tooling.
 
-## 15. Bảo vệ dữ liệu và credential khi cleanup
+## 15. Protecting Data and Credentials During Cleanup
 
-Cleanup có thể tác động dữ liệu không thể khôi phục. Trước deprovision production cần xác minh retention, backup và yêu cầu xóa dữ liệu theo hợp đồng service. Unbind thường chỉ thu hồi quyền truy cập của consumer, không đồng nghĩa xóa dữ liệu database.
+Cleanup can cause irreversible data loss. Before production deprovisioning, verify retention, backups, and data deletion requirements under the service contract. Unbinding usually only revokes consumer access and does not mean deleting database data.
 
-Các nguyên tắc:
+Principles:
 
-- Không log secret khi revoke credential.
-- Xóa/rotate secret material theo policy sau khi credential đã bị thu hồi.
-- Giữ audit metadata không nhạy cảm để điều tra.
-- Không xóa backup/snapshot dùng chung hoặc bị retention policy bảo vệ.
-- Xác minh owner và dependency trước khi xóa network, volume hoặc database.
-- Với dữ liệu cần giữ, dùng backup/export/migration workflow đã được phê duyệt trước deprovision.
-- Phân biệt revoke binding credential với xóa credential quản trị của instance.
+- Never log secrets when revoking credentials.
+- Delete/rotate secret material per policy after credentials are revoked.
+- Retain non-sensitive audit metadata for investigation.
+- Never delete shared backups/snapshots or those protected by retention policies.
+- Verify owners and dependencies before deleting networks, volumes, or databases.
+- For data that must be preserved, use an approved backup/export/migration workflow prior to deprovisioning.
+- Distinguish revoking a binding credential from deleting an instance's administrative credential.
 
-Nếu phát hiện binding đã `REVOKED` nhưng credential còn hiệu lực, xử lý như vấn đề bảo mật: revoke khẩn cấp, xác minh consumer access và lưu audit. Không chờ chu kỳ orphan cleanup định kỳ.
+If a binding is found `REVOKED` while its credential remains valid, treat it as a security incident: perform emergency revocation, verify consumer access, and record an audit trail. Do not wait for a periodic orphan cleanup cycle.
 
-## 16. Ví dụ mô hình cleanup worker trong Spring
+## 16. Cleanup Worker Pattern Example in Spring
 
-Ví dụ sau minh họa worker xử lý từng bước với idempotency và result recording. Repository/port là abstraction do ứng dụng định nghĩa:
+The following example illustrates a worker executing step-by-step with idempotency and result recording. Repositories/ports are application-defined abstractions:
 
 ```java
 public void processUnbind(String operationId) {
@@ -348,79 +348,79 @@ public void processUnbind(String operationId) {
 }
 ```
 
-Đoạn code minh họa không bao gồm toàn bộ exception/retry/lease handling. Trong production:
+This illustrative snippet omits full exception/retry/lease handling. In production:
 
-- Claim operation phải nguyên tử và có lease.
-- `externalCredentialId` phải được xác minh thuộc binding hiện tại.
-- `providerIdempotencyKey` ổn định qua retry.
-- `revokeBinding` timeout cần lookup/verify trước khi gọi lại.
-- `markBindingRevoked` mở transaction local ngắn và kiểm tra state/version.
-- Nếu operation đã terminal, worker không lặp side effect.
+- Claiming the operation must be atomic and lease-backed.
+- `externalCredentialId` must be verified as belonging to the current binding.
+- `providerIdempotencyKey` must stay stable across retries.
+- `revokeBinding` timeouts require lookup/verification before calling again.
+- `markBindingRevoked` opens a short local transaction and checks state/version.
+- If the operation is already terminal, the worker must not repeat side effects.
 
-Với deprovision nhiều bước, lưu `current_step` sau mỗi bước thành công để worker tiếp tục từ bước còn lại. Không lưu tiến độ chỉ trong memory.
+For multi-step deprovisions, persist `current_step` after each successful step so workers resume from the remaining step. Never store progress only in memory.
 
-## 17. Kiểm thử lỗi cleanup và orphan resource
+## 17. Testing Cleanup Failures and Orphan Resources
 
-Test nên mô phỏng lỗi ở từng cửa sổ:
+Tests should simulate failures at every window:
 
-1. Provider revoke thành công nhưng response timeout; retry xác minh credential đã bị thu hồi.
-2. Provider delete thành công nhưng DB result transaction rollback; worker sau tìm thấy resource không còn và ghi nhận success.
-3. Worker dừng sau bước xóa resource con; lần tiếp theo tiếp tục từ `current_step`.
-4. Provider trả 429/5xx; retry theo backoff và giới hạn.
-5. Provider trả 403; operation dừng và cảnh báo cấu hình IAM, không retry vô hạn.
-6. External ID không có trong DB; lookup theo ownership tag tìm đúng resource.
-7. Lookup trả nhiều resource cùng tag; hệ thống không tự xóa và tạo cảnh báo.
-8. Ownership tag không khớp; cleanup bị chặn.
-9. Unbind một binding không xóa database hoặc binding khác.
-10. Deprovision khi còn binding active tuân thủ policy đã định nghĩa.
-11. DELETE lặp không tạo resource side effect trùng hoặc lỗi giả khi resource đã biến mất.
-12. Hai worker cùng nhận operation; chỉ một worker claim thành công và provider side effect vẫn idempotent.
-13. Reconciliation chạy hai lần cho cùng resource không gây tác động ngoài dự kiến.
-14. Log/audit không chứa password, token hoặc connection string.
+1. Provider revoke succeeds but response times out; retry verifies the credential is already revoked.
+2. Provider delete succeeds but DB result transaction rolls back; subsequent worker sees resource absent and records success.
+3. Worker stops after deleting a child resource; next run resumes from `current_step`.
+4. Provider returns 429/5xx; retries follow backoff and caps.
+5. Provider returns 403; operation stops and alerts on IAM config rather than retrying forever.
+6. External ID missing from DB; lookup by ownership tag finds the exact resource.
+7. Lookup returns multiple resources with the same tag; system refuses auto-delete and raises an alert.
+8. Ownership tag mismatches; cleanup is blocked.
+9. Unbinding one binding does not delete the database or other bindings.
+10. Deprovisioning while active bindings remain follows the defined policy.
+11. Repeated `DELETE` does not trigger duplicate side effects or spurious errors when the resource is gone.
+12. Two workers receive the same operation; only one claims it and provider side effects remain idempotent.
+13. Running reconciliation twice for the same resource causes no unintended impact.
+14. Logs/audits contain no passwords, tokens, or connection strings.
 
-Provider fake cần hỗ trợ các tình huống “thực hiện side effect rồi mới timeout” và “resource đã biến mất trước lần retry”. Test chỉ mock `thenThrow(timeout)` trước side effect sẽ không phát hiện được lỗi quan trọng nhất của cleanup phân tán.
+Fake providers must support "perform side effect and then time out" and "resource disappeared before retry." Tests that only mock `thenThrow(timeout)` before any side effect will miss the most critical distributed cleanup bugs.
 
-## 18. Observability và cảnh báo
+## 18. Observability and Alerting
 
-Theo dõi các metric sau:
+Track the following metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `broker_unbind_failed_total` | Số lần unbind thất bại theo provider/error category. |
-| `broker_deprovision_failed_total` | Số lần deprovision thất bại. |
-| `broker_cleanup_operation_age_seconds` | Tuổi operation đang cleanup. |
-| `broker_orphan_resource_detected_total` | Số orphan candidate được phát hiện. |
-| `broker_ownership_mismatch_total` | Số resource có owner metadata không khớp. |
-| `broker_cleanup_retry_total` | Số lần retry cleanup. |
-| `broker_active_binding_after_unbind_total` | Số binding được yêu cầu revoke nhưng credential còn hoạt động. |
+| `broker_unbind_failed_total` | Unbind failures by provider/error category. |
+| `broker_deprovision_failed_total` | Deprovision failures. |
+| `broker_cleanup_operation_age_seconds` | Age of active cleanup operations. |
+| `broker_orphan_resource_detected_total` | Detected orphan candidates. |
+| `broker_ownership_mismatch_total` | Resources with mismatched owner metadata. |
+| `broker_cleanup_retry_total` | Cleanup retry count. |
+| `broker_active_binding_after_unbind_total` | Bindings requested for revocation whose credentials remain active. |
 
-Log/trace cần nối `instance_id`, `binding_id`, `operation_id`, provider request ID và external resource ID đã được kiểm soát. Không dùng các ID có cardinality cao làm metric labels không giới hạn; dùng log có cấu trúc để tra cứu chi tiết.
+Logs/traces should link `instance_id`, `binding_id`, `operation_id`, provider request ID, and controlled external resource IDs. Do not use high-cardinality IDs as unbounded metric labels; use structured logs for detailed lookups.
 
-Cảnh báo nên kích hoạt khi:
+Alerts should fire when:
 
-- Operation cleanup vượt thời gian SLA.
-- Retry vượt budget hoặc lease hết hạn nhiều lần.
-- Deprovision đã thành công trong broker nhưng provider resource vẫn tồn tại.
-- Credential còn hiệu lực sau unbind.
-- Ownership mismatch hoặc duplicate external resource xuất hiện.
-- Chi phí provider tiếp tục tăng bất thường sau deprovision.
+- Cleanup operations exceed SLA duration.
+- Retries exceed budget or leases expire repeatedly.
+- Deprovision succeeded in the broker while the provider resource still exists.
+- Credentials remain valid after unbinding.
+- Ownership mismatches or duplicate external resources appear.
+- Provider costs keep rising unexpectedly after deprovisioning.
 
-## 19. Checklist xử lý sự cố
+## 19. Troubleshooting Checklist
 
-- Phân biệt đang xử lý unbind hay deprovision.
-- Xác định đúng instance ID, binding ID và operation ID.
-- Kiểm tra operation state, retry count, worker lease và current step.
-- Xác minh provider account/project/region và external resource ID.
-- Tra cứu provider state trước khi retry sau timeout.
-- Phân loại lỗi transient, permanent, permission, quota và ownership mismatch.
-- Dùng idempotency key ổn định qua retry.
-- Unbind chỉ revoke credential của binding tương ứng.
-- Deprovision đi theo dependency order và policy về binding/backup.
-- Không đánh dấu success trước khi provider state được xác minh.
-- Nếu mất external ID, tìm bằng request ID/tags/name rồi xác minh owner.
-- Chạy reconciliation theo batch, rate limit, lease và audit.
-- Manual cleanup có bước dry-run/verify và không xóa theo prefix đơn thuần.
-- Giữ tombstone/audit đủ lâu để ngăn request lặp và hỗ trợ điều tra.
-- Có test cho timeout sau side effect, worker restart và cleanup lặp.
+- Distinguish whether you are handling unbind or deprovision.
+- Identify the exact instance ID, binding ID, and operation ID.
+- Inspect operation state, retry count, worker lease, and current step.
+- Verify provider account/project/region and external resource ID.
+- Query provider state before retrying after a timeout.
+- Classify errors as transient, permanent, permission, quota, or ownership mismatch.
+- Keep idempotency keys stable across retries.
+- Unbind revokes only the credential of the corresponding binding.
+- Deprovision follows dependency order and binding/backup policies.
+- Never mark success before verifying provider state.
+- If the external ID is lost, locate via request ID/tags/name and verify owner.
+- Run reconciliation with batching, rate limits, leases, and audits.
+- Manual cleanup includes dry-run/verify steps and never deletes by prefix alone.
+- Retain tombstones/audits long enough to block duplicate requests and aid investigations.
+- Maintain tests for post-side-effect timeouts, worker restarts, and repeated cleanups.
 
-Khi unbind hoặc deprovision thất bại, hãy giữ operation và mapping đủ lâu để biết chính xác tài nguyên nào đã được thu hồi. Xác minh trạng thái provider trước mỗi retry, dùng idempotency và ownership metadata, rồi ghi nhận kết quả bằng transaction local. Với resource mồ côi, reconciliation và manual cleanup phải có xác minh owner, dependency và audit; tuyệt đối không xóa hàng loạt chỉ dựa vào tên hoặc tag. Cách làm này giúp broker thu hồi đúng credential/tài nguyên, phục hồi được sau lỗi một phần và tránh ảnh hưởng tới instance hoặc tenant khác.
+When unbind or deprovision fails, retain operations and mappings long enough to know precisely which resources were reclaimed. Verify provider state before every retry, rely on idempotency and ownership metadata, and persist outcomes via local transactions. For orphan resources, reconciliation and manual cleanup require verifying ownership, dependencies, and audits; never bulk-delete based solely on names or tags. This approach ensures the broker revokes the right credentials and resources, recovers from partial failures, and avoids impacting other instances or tenants.

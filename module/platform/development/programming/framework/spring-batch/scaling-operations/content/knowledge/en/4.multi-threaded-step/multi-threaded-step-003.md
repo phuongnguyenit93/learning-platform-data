@@ -1,26 +1,26 @@
-# Reader vẫn đọc tuần tự trong mô hình cơ bản
+# Readers Still Read Sequentially in the Basic Model
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Trong chương **Step nhiều luồng** của Spring Batch, một cách tăng thông lượng là cho nhiều luồng xử lý các chunk trên cùng một step bằng `TaskExecutor`. Tuy nhiên, việc có nhiều luồng không tự động khiến nguồn dữ liệu có thể được đọc song song. Nhiều reader giữ con trỏ hoặc trạng thái đọc dùng chung; để dùng chúng an toàn, thao tác `read()` thường phải được tuần tự hóa.
+In the **Multi-threaded Step** chapter of Spring Batch, one way to increase throughput is to have multiple threads process chunks within the same step using a `TaskExecutor`. However, having multiple threads does not automatically mean the data source can be read in parallel. Many readers maintain a shared cursor or read state; to use them safely, `read()` operations often must be serialized.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đọc tuần tự** với **xử lý chunk đồng thời** trong một multi-threaded step.
-- Giải thích vì sao một reader có trạng thái thường cần được bảo vệ khi nhiều luồng cùng sử dụng.
-- Cấu hình `SynchronizedItemStreamReader` và xác định giới hạn của giải pháp này.
-- Đo điểm nghẽn ở reader trước khi quyết định chuyển sang partitioning hoặc kiến trúc phân tán.
+- Distinguish **sequential reading** from **concurrent chunk processing** in a multi-threaded step.
+- Explain why a stateful reader typically needs protection when accessed by multiple threads.
+- Configure `SynchronizedItemStreamReader` and identify the limitations of this solution.
+- Measure reader bottlenecks before deciding to move to partitioning or a distributed architecture.
 
-> **Điểm chính xác cần nhớ:** Câu “reader vẫn đọc tuần tự” mô tả mô hình **có chủ đích đồng bộ hóa thao tác đọc**, không phải bảo đảm mặc định của Spring Batch. Nếu thêm `taskExecutor(...)` mà chia sẻ một reader không an toàn giữa các luồng, các lời gọi `read()` có thể xảy ra đồng thời và gây lỗi hoặc sai dữ liệu.
+> **Key point to remember:** The phrase "the reader still reads sequentially" describes a model that **deliberately synchronizes read operations**, not a default guarantee of Spring Batch. If you add `taskExecutor(...)` while sharing an unsafe reader across threads, `read()` calls can happen concurrently and cause errors or corrupted data.
 
-## 2. Từ step một luồng đến step nhiều luồng
+## 2. From a Single-Threaded Step to a Multi-Threaded Step
 
-### 2.1. Step một luồng
+### 2.1. Single-Threaded Step
 
-Trong mô hình chunk-oriented cơ bản, một luồng thực hiện lần lượt các lần `read()`, `process()` và `write()`:
+In the basic chunk-oriented model, a single thread executes `read()`, `process()`, and `write()` in sequence:
 
 ```text
-Luồng chính
+Main thread
   |-- read item 1
   |-- process item 1
   |-- read item 2
@@ -31,74 +31,74 @@ Luồng chính
   |-- read / process / write(chunk 2)
 ```
 
-Mỗi chunk được xử lý tuần tự. Reader giữ trạng thái vị trí đọc (ví dụ dòng hiện tại của tệp hoặc con trỏ truy vấn), nên một luồng dễ quản lý trạng thái đó hơn.
+Each chunk is processed sequentially. Because the reader maintains read-position state (such as the current file line or query cursor), a single thread makes managing that state straightforward.
 
-### 2.2. Step nhiều luồng với `TaskExecutor`
+### 2.2. Multi-Threaded Step with `TaskExecutor`
 
-Khi cấu hình `TaskExecutor` cho step, Spring Batch có thể phân phối **công việc xử lý các chunk** cho nhiều worker. Mỗi worker thực hiện chu trình đọc, xử lý, ghi của chunk được giao. Vì các worker cùng gọi reader của step, **không được mặc định rằng `read()` chỉ chạy trên một luồng**.
+When you configure a `TaskExecutor` on a step, Spring Batch can distribute **chunk processing work** across multiple workers. Each worker executes the read, process, and write cycle for its assigned chunk. Because all workers invoke the step's reader, **never assume `read()` runs on only one thread**.
 
-Nếu reader chia sẻ có thể đọc an toàn khi nhiều lời gọi đến cùng lúc, các thao tác đọc có thể chồng lấn. Ngược lại, nếu dùng một reader có trạng thái không thread-safe, phải có cơ chế đảm bảo không hai luồng cùng thao tác vào trạng thái đọc.
+If the shared reader can safely handle concurrent calls, read operations may overlap. Conversely, if you use a stateful reader that is not thread-safe, you must ensure no two threads mutate the read state at the same time.
 
-Khi bọc reader bằng một lớp đồng bộ, luồng nào đang gọi `read()` sẽ giữ khóa; các luồng khác phải chờ đến khi lời gọi đó kết thúc. Sau khi lấy được item, mỗi luồng vẫn có thể `process()` và `write()` đồng thời với các luồng khác, miễn các thành phần ấy được thiết kế an toàn.
+When wrapping the reader with a synchronized wrapper, whichever thread is calling `read()` holds the lock; other threads wait until that call finishes. After obtaining items, each thread can still run `process()` and `write()` concurrently with other threads, provided those components are designed safely.
 
 ```mermaid
 sequenceDiagram
     participant A as Worker A
-    participant R as Reader dùng chung
+    participant R as Shared Reader
     participant B as Worker B
-    participant DB as Đích ghi dữ liệu
-    A->>R: read() [giữ khóa]
+    participant DB as Data Destination
+    A->>R: read() [holds lock]
     R-->>A: item A
     Note over A: process(item A)
-    B->>R: read() [giữ khóa]
+    B->>R: read() [holds lock]
     R-->>B: item B
     Note over B: process(item B)
-    par Ghi chunk A
+    par Write chunk A
         A->>DB: write(chunk A)
-    and Ghi chunk B
+    and Write chunk B
         B->>DB: write(chunk B)
     end
 ```
 
-Sơ đồ chỉ minh họa việc khóa quanh từng lời gọi `read()`; trong thực tế một worker đọc nhiều item để tạo một chunk, và thời điểm commit của các chunk không nhất thiết theo thứ tự item được đọc.
+The diagram only illustrates locking around each `read()` call; in practice, a worker reads multiple items to form a chunk, and chunk commit times do not necessarily follow the order in which items were read.
 
-### 2.3. “Đọc tuần tự” không đồng nghĩa “cả step tuần tự”
+### 2.3. "Sequential Reading" Does Not Mean "Sequential Step"
 
-| Hoạt động | Với reader được đồng bộ | Ý nghĩa |
+| Activity | With a synchronized reader | Meaning |
 | --- | --- | --- |
-| `read()` trên **cùng một reader** | Mỗi lần chỉ một luồng vào `read()` | Tránh hai luồng cùng làm thay đổi con trỏ đọc |
-| `process()` | Có thể chạy trên nhiều luồng | Cần processor không giữ trạng thái chia sẻ không an toàn |
-| `write()` | Có thể chạy trên nhiều luồng | Writer và tài nguyên đích phải chịu được ghi đồng thời |
-| Commit của các chunk | Có thể hoàn tất khác thứ tự đọc | Không giả định thứ tự đầu ra giống thứ tự đầu vào |
-| Reader **riêng cho mỗi partition** | Các partition có thể đọc song song | Đây là kiến trúc khác với một reader chia sẻ của step |
+| `read()` on **the same reader** | Only one thread enters `read()` at a time | Prevents two threads from corrupting the read cursor |
+| `process()` | Can run on multiple threads | Requires a processor without unsafe shared state |
+| `write()` | Can run on multiple threads | Writer and target resource must tolerate concurrent writes |
+| Chunk commits | Can finish out of read order | Do not assume output order matches input order |
+| A **separate** reader per partition | Partitions can read in parallel | This is a different architecture from a single shared step reader |
 
-## 3. Vì sao reader có trạng thái thường phải được bảo vệ?
+## 3. Why Stateful Readers Usually Need Protection
 
-Giả sử reader đang đọc tệp CSV và lưu vị trí dòng hiện tại:
+Suppose a reader is reading a CSV file and tracking the current line position:
 
 ```text
 currentLine = 41
-Worker A: nhìn thấy currentLine = 41
-Worker B: nhìn thấy currentLine = 41
-Worker A: lấy dòng 42, cập nhật vị trí
-Worker B: cũng dùng vị trí cũ hoặc cập nhật chồng lên A
+Worker A: sees currentLine = 41
+Worker B: sees currentLine = 41
+Worker A: fetches line 42, updates position
+Worker B: also uses old position or overwrites A's update
 ```
 
-Đây là ví dụ về **race condition**. Tùy cách reader được triển khai, hậu quả có thể là đọc trùng, bỏ sót, thay đổi trạng thái sai hoặc ném exception. Mô tả này là một kịch bản có thể xảy ra, không có nghĩa mọi reader đều dùng cùng cơ chế đếm dòng.
+This is an example of a **race condition**. Depending on how the reader is implemented, consequences can include duplicate reads, skipped items, corrupted state, or thrown exceptions. This description is one possible scenario and does not mean every reader uses the same line-counting mechanism.
 
-Một số reader dựa trên cursor, file stream hay state cho việc restart không được thiết kế để nhiều luồng cùng gọi. Một số reader không có trạng thái hoặc có cơ chế điều phối riêng có thể thread-safe. Do đó, phải xem hợp đồng thread safety của **reader cụ thể**, thay vì dựa vào tên interface `ItemReader`.
+Some readers rely on cursors, file streams, or restart state and were not designed for concurrent calls. Other readers are stateless or have built-in coordination and may be thread-safe. Therefore, inspect the thread-safety contract of the **specific reader**, rather than relying on the `ItemReader` interface name.
 
-Ba câu hỏi cần trả lời trước khi dùng một reader trong multi-threaded step:
+Three questions to answer before using a reader in a multi-threaded step:
 
-1. `read()` có thay đổi trạng thái chung, dùng cursor hoặc stream dùng chung không?
-2. Nếu hai luồng gọi `read()` đồng thời, chúng có chắc chắn nhận **hai item riêng biệt** không?
-3. `open()`, `update()`, `close()` và checkpoint khi restart có còn đúng nếu nhiều chunk đang xử lý dở không?
+1. Does `read()` mutate shared state, use a cursor, or use a shared stream?
+2. If two threads call `read()` concurrently, are they guaranteed to receive **two distinct items**?
+3. Do `open()`, `update()`, `close()`, and restart checkpoints remain accurate if multiple chunks are in flight?
 
-**Quan trọng:** Khóa `read()` giúp điều phối việc lấy item nhưng **không tự chứng minh tính chính xác của restart** hoặc an toàn của toàn bộ vòng đời `ItemStream`.
+**Important:** Locking `read()` coordinates item retrieval, but **does not by itself prove restart correctness** or the safety of the full `ItemStream` lifecycle.
 
-## 4. Mẫu cấu hình: đồng bộ hóa `read()`, xử lý chunk bằng nhiều luồng
+## 4. Configuration Pattern: Synchronize `read()`, Process Chunks Across Threads
 
-Ví dụ sau dùng kiểu cấu hình Java của **Spring Batch 5.x**. Giả sử hệ thống có bảng nguồn `trade_input(id, amount)`, bảng kết quả `trade_result(id, adjusted_amount)`, một `DataSource` và một `JobRepository` đã được cấu hình.
+The following example uses the Java configuration style of **Spring Batch 5.x**. Assume the system has a source table `trade_input(id, amount)`, an output table `trade_result(id, adjusted_amount)`, a configured `DataSource`, and a configured `JobRepository`.
 
 ```java
 import java.math.BigDecimal;
@@ -148,7 +148,7 @@ class TradeStepConfiguration {
 
     @Bean
     ItemProcessor<Trade, Result> tradeProcessor() {
-        // Không giữ dữ liệu mutable dùng chung giữa các worker.
+        // Do not hold shared mutable state across workers.
         return item -> new Result(
             item.id(), item.amount().multiply(new BigDecimal("1.05")));
     }
@@ -198,99 +198,99 @@ class TradeStepConfiguration {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `tradeDelegateReader` là reader có trạng thái. `tradeReader` bọc delegate và tuần tự hóa **lời gọi `read()`**.
-- Pool có tối đa bốn worker hoạt động; giá trị `queueCapacity(8)` là sức chứa hàng đợi, **không phải số chunk chạy đồng thời**.
-- Processor không thay đổi trạng thái chia sẻ; `JdbcBatchItemWriter` được cấu hình một lần và dùng giao dịch của từng chunk. Các ghi vào bảng đích vẫn phải tuân thủ ràng buộc khóa, chỉ mục và tính idempotent.
-- `chunk(100, ...)` nghĩa là step thường gom tối đa 100 item/chunk trước khi ghi, không có nghĩa reader lấy 100 item trong một lệnh nguyên tử.
+- `tradeDelegateReader` is a stateful reader. `tradeReader` wraps the delegate and serializes **`read()` calls**.
+- The pool has up to four active workers; `queueCapacity(8)` is the queue capacity, **not the number of concurrently running chunks**.
+- The processor does not mutate shared state; `JdbcBatchItemWriter` is configured once and participates in each chunk's transaction. Writes to the target table must still obey key constraints, indexes, and idempotency.
+- `chunk(100, ...)` means the step normally groups up to 100 items per chunk before writing, not that the reader fetches 100 items in a single atomic operation.
 
-Ví dụ tập trung vào đồng bộ reader và concurrency của step; trước khi đưa vào production, phải kiểm thử kỹ khả năng restart, cấu hình pool kết nối, chính sách ghi trùng và hành vi khi lỗi. Đoạn mã khai báo một `Step` để dùng trong `Job` tương ứng.
+This example focuses on reader synchronization and step concurrency; before going to production, thoroughly test restartability, connection pool sizing, duplicate write policies, and failure behavior. The snippet declares a `Step` for use in a corresponding `Job`.
 
-**Không nhầm với `@StepScope`:** Tạo bean step-scoped không tự tạo một instance reader độc lập cho từng worker thread của **cùng** step. Nếu mục tiêu là mỗi đơn vị công việc có reader riêng, cân nhắc partitioning và step-scoped reader theo từng partition.
+**Do not confuse with `@StepScope`:** Creating a step-scoped bean does not automatically create an independent reader instance for each worker thread of the **same** step. If the goal is for each unit of work to have its own reader, consider partitioning with step-scoped readers per partition.
 
-## 5. Nút thắt hiệu năng: khi `read()` trở thành đoạn tuần tự
+## 5. Performance Bottleneck: When `read()` Becomes the Sequential Segment
 
-Đọc tuần tự vẫn có thể tăng tốc đáng kể khi xử lý và ghi tốn phần lớn thời gian. Ví dụ mỗi item cần gọi logic tính toán CPU nặng, còn việc lấy item từ nguồn rất nhanh: nhiều worker có thể xử lý item đã đọc trong lúc một worker khác lấy item kế tiếp.
+Sequential reading can still yield substantial speedups when processing and writing consume most of the time. For instance, if each item requires heavy CPU computation while fetching an item from the source is very fast, multiple workers can process already-read items while another worker fetches the next item.
 
-Ngược lại, nếu đọc dữ liệu từ mạng hoặc từ một câu truy vấn chậm chiếm đa số thời gian, các worker sẽ thường xuyên đợi khóa reader, và thêm luồng khó cải thiện throughput.
+Conversely, if reading from the network or a slow query dominates total time, workers will frequently wait on the reader lock, and adding threads will barely improve throughput.
 
-Có thể dùng **định luật Amdahl** làm trực giác gần đúng:
+You can use **Amdahl's law** as an approximate intuition:
 
 \[
 S(N) \leq \frac{1}{f + \frac{1-f}{N}}
 \]
 
-Trong đó `f` là phần thời gian không thể song song hóa (ví dụ nút thắt đọc tuần tự), `N` là số worker lý tưởng và `S(N)` là mức tăng tốc tối đa tương đối so với một luồng.
+Where `f` is the fraction of time that cannot be parallelized (such as the sequential read bottleneck), `N` is the ideal number of workers, and `S(N)` is the maximum speedup relative to a single thread.
 
-Nếu phần tuần tự chiếm 30% tổng thời gian và dùng bốn worker, giới hạn lý thuyết là:
+If the sequential portion takes 30% of total time and you use four workers, the theoretical limit is:
 
 \[
 S(4) \leq \frac{1}{0.30 + 0.70/4} \approx 2.11
 \]
 
-Đây chỉ là minh họa: hệ thống thực còn mất thời gian tranh khóa, xếp lịch, transaction, connection pool, I/O và tác động dữ liệu không đồng đều giữa các chunk.
+This is only an illustration: real systems also incur overhead from lock contention, scheduling, transactions, connection pools, I/O, and uneven data across chunks.
 
-### Những chỉ số nên đo
+### Metrics to Measure
 
-| Chỉ số | Dấu hiệu cần quan sát | Hướng điều tra |
+| Metric | Symptom to observe | Investigation direction |
 | --- | --- | --- |
-| Throughput (item/s, chunk/s) | Không tăng khi nâng từ 2 lên 4/8 worker | Reader, writer, tài nguyên ngoài hoặc giới hạn pool |
-| Thời gian `read()` và thời gian chờ khóa | Worker thường xuyên đứng chờ trước khi có item | Reader đang là điểm nghẽn |
-| Thời gian `process()` | CPU cao, nhiều công việc độc lập | Đa luồng có thể hữu ích nếu đủ CPU |
-| Thời gian `write()` và commit | Lock wait, deadlock, transaction lâu | Kiểm tra DB, chỉ mục, thứ tự khóa, kích thước chunk |
-| Connection pool | Nhiều thread chờ lấy connection | Điều chỉnh đồng thời theo số kết nối thực có |
-| Bộ nhớ và GC | Queue/chunk lớn gây tăng heap | Giới hạn worker, chunk size và backlog |
-| Số item đọc/ghi/skip/retry | Sai khác bất thường | Kiểm tra xử lý lỗi, trùng dữ liệu và trạng thái restart |
+| Throughput (items/s, chunks/s) | Fails to increase when scaling from 2 to 4/8 workers | Reader, writer, external resources, or pool limits |
+| `read()` time and lock wait time | Workers frequently wait before getting an item | Reader is the bottleneck |
+| `process()` time | High CPU, lots of independent work | Multithreading may help if sufficient CPU is available |
+| `write()` and commit time | Lock waits, deadlocks, long transactions | Inspect DB, indexes, lock ordering, chunk size |
+| Connection pool | Many threads waiting to acquire a connection | Align concurrency with actual available connections |
+| Memory and GC | Large queues/chunks increase heap pressure | Bound workers, chunk size, and backlog |
+| Read/write/skip/retry counts | Unexpected discrepancies | Inspect error handling, duplicate data, and restart state |
 
-Quy trình đo thực dụng: chạy baseline một luồng trên tập dữ liệu đại diện; giữ nguyên dữ liệu và cấu hình chung rồi thử 2, 4 worker; so sánh throughput, số bản ghi duy nhất và thời gian đọc/xử lý/ghi. Dừng tăng luồng khi thông lượng không còn cải thiện hoặc rủi ro vận hành tăng đáng kể.
+Practical measurement workflow: run a single-threaded baseline on a representative dataset; keep the data and general settings fixed and test 2 and 4 workers; compare throughput, unique record counts, and read/process/write durations. Stop increasing threads when throughput stops improving or operational risk rises significantly.
 
-## 6. Thread safety, retry và restart: ba vấn đề khác nhau
+## 6. Thread Safety, Retry, and Restart: Three Distinct Concerns
 
-**Thread safety của `read()`:** `SynchronizedItemStreamReader` bảo vệ các lần gọi `read()` vào cùng delegate. Nó không biến mọi collaborator, processor hay writer thành thread-safe. Tránh lưu các bộ đếm, map mutable hoặc bộ nhớ đệm chia sẻ không đồng bộ trong processor và listener.
+**Thread safety of `read()`:** `SynchronizedItemStreamReader` protects `read()` calls to the same delegate. It does not make every collaborator, processor, or writer thread-safe. Avoid storing counters, mutable maps, or unsynchronized shared caches inside processors and listeners.
 
-**Đúng một lần về mặt nghiệp vụ:** Nhiều luồng có thể xử lý chunk, retry hoặc hoàn tất không theo thứ tự. Đừng dựa vào thứ tự item để suy ra thứ tự commit. Với bảng đích, nên dùng khóa nghiệp vụ/unique constraint, transaction và cách ghi có thể lặp an toàn như upsert nếu nghiệp vụ cho phép. Nếu processor có tác dụng phụ ngoài transaction (gọi API, gửi thông báo), cần thiết kế cơ chế chống trùng riêng.
+**Business-level exactly-once semantics:** Multiple threads may process, retry, or finish chunks out of order. Never infer commit order from item order. On the target table, use business keys/unique constraints, transactions, and replay-safe writes such as upserts if business rules permit. If the processor produces non-transactional side effects (calling APIs, sending notifications), design a dedicated deduplication mechanism.
 
-**Restart sau lỗi:** Một reader dùng chung có thể đã tiến xa hơn vị trí commit của một chunk đang xử lý. Đồng bộ hóa riêng `read()` **không bảo đảm** checkpoint trong `ExecutionContext` phản ánh chính xác tất cả item đã commit. Tài liệu về `SynchronizedItemStreamReader` cũng cảnh báo rằng restart có thể không an toàn nếu việc đọc lại và xử lý lại item là vấn đề. Việc tắt lưu trạng thái reader cũng **không tự** tạo ra khả năng resume chính xác; khi chạy lại có thể cần xử lý trùng theo khóa nghiệp vụ.
+**Restart after failure:** A shared reader may have advanced past the commit point of an in-flight chunk. Synchronizing `read()` alone **does not guarantee** that checkpoints in `ExecutionContext` accurately reflect all committed items. Documentation for `SynchronizedItemStreamReader` also warns that restarts may be unsafe if re-reading and reprocessing items is problematic. Disabling reader state saving also **does not automatically** provide exact resume capability; on rerun, you may need deduplication by business key.
 
-Nên thực hành ít nhất các kiểm tra sau trước production:
+At a minimum, run the following checks before production:
 
-1. Chạy nhiều worker trên tập có ID duy nhất, so sánh **số ID đầu ra phân biệt** với dữ liệu đầu vào.
-2. Cố ý tạo lỗi giữa lúc nhiều chunk đang chạy; thực hiện restart và xác minh không mất, không ghi trùng theo ngữ nghĩa nghiệp vụ.
-3. Thử retry/skip ở processor và writer; xác nhận tác dụng phụ vẫn idempotent.
-4. Theo dõi thời gian chờ DB connection, lock/deadlock và sức chứa CPU/memory khi tăng worker.
+1. Run multiple workers on a dataset with unique IDs, and compare **distinct output ID counts** against input data.
+2. Intentionally trigger errors while multiple chunks are running; perform a restart and verify zero missing records and zero duplicate writes under business semantics.
+3. Test retry/skip in the processor and writer; verify side effects remain idempotent.
+4. Monitor DB connection wait times, locks/deadlocks, and CPU/memory headroom as workers increase.
 
-Nếu yêu cầu restart chính xác hoặc phạm vi dữ liệu cần chia độc lập, một reader riêng cho từng partition có thể phù hợp hơn một cursor chung được khóa.
+If exact restartability is required or data ranges should be divided independently, giving each partition its own reader is often better than locking a shared cursor.
 
-## 7. Khi nào cần chuyển khỏi mô hình một reader dùng chung?
+## 7. When Should You Move Away from a Single Shared Reader?
 
-| Điều kiện của workload | Phương án đáng cân nhắc |
+| Workload condition | Approach worth considering |
 | --- | --- |
-| Đọc nhanh, xử lý CPU/tính toán nặng, thành phần còn lại thread-safe | Multi-threaded step với reader được bảo vệ |
-| Reader có trạng thái, dữ liệu không chia được, yêu cầu thứ tự nghiêm ngặt | Step một luồng hoặc thiết kế lại luồng dữ liệu |
-| Có thể chia dữ liệu theo ID range, ngày hoặc shard; cần checkpoint độc lập | **Partitioning**: mỗi partition có reader và trạng thái riêng |
-| Các pha xử lý độc lập theo nhánh, không tranh cùng reader | **Parallel steps** |
-| Cần phân phối trên nhiều máy, mỗi đơn vị xử lý có ranh giới rõ | Remote partitioning hoặc mô hình phân tán phù hợp |
+| Fast reads, heavy CPU/computation, remaining components thread-safe | Multi-threaded step with a protected reader |
+| Stateful reader, indivisible data, strict ordering required | Single-threaded step or redesigning the data flow |
+| Data can be split by ID range, date, or shard; independent checkpoints needed | **Partitioning**: each partition has its own reader and state |
+| Independent processing stages by branch, not contending on the same reader | **Parallel steps** |
+| Need distribution across multiple machines, each work unit having clear boundaries | Remote partitioning or an appropriate distributed model |
 
-Ví dụ bảng chứa 10 triệu giao dịch có ID liên tục: thay vì cho tám worker tranh một `JdbcCursorItemReader`, có thể chia tám khoảng ID và tạo reader theo khoảng cho từng partition. Khi đó, mỗi partition sở hữu truy vấn và checkpoint của riêng mình. Việc chia khoảng phải bao phủ đủ dữ liệu và tránh giao nhau; với dữ liệu thay đổi khi job chạy, cần xem xét snapshot hoặc điều kiện lọc nhất quán.
+For example, suppose a table holds 10 million transactions with contiguous IDs: instead of having eight workers contend on one `JdbcCursorItemReader`, you can split into eight ID ranges and create a range-scoped reader per partition. Each partition then owns its own query and checkpoint. Range splitting must cover all data without overlap; if data mutates while the job runs, consider snapshots or consistent filter conditions.
 
-## 8. Lỗi hiểu nhầm thường gặp
+## 8. Common Misconceptions
 
-| Nhận định | Điều chỉnh đúng |
+| Claim | Accurate correction |
 | --- | --- |
-| “Thêm `taskExecutor` thì `read()` vẫn chạy mặc định trên một luồng.” | **Sai.** Các worker có thể gọi reader chung đồng thời; phải kiểm tra khả năng thread-safe của reader. |
-| “`SynchronizedItemStreamReader` biến toàn bộ step thành tuần tự.” | **Sai.** Chỉ các lời gọi `read()` vào delegate được tuần tự hóa; xử lý và ghi vẫn có thể đồng thời. |
-| “Reader đã synchronized thì restart chắc chắn đúng.” | **Sai.** Checkpoint/commit có thể chênh nhau giữa các chunk đang chạy; cần kiểm thử và thiết kế recovery. |
-| “Tám worker nhanh gấp tám lần.” | **Không được bảo đảm.** Tốc độ bị chặn bởi phần tuần tự và tài nguyên thực. |
-| “`@StepScope` cấp reader riêng cho mỗi thread.” | **Không đúng trong cùng một step execution.** Phân chia step execution bằng partitioning nếu cần reader độc lập theo partition. |
-| “Xử lý đa luồng thì thứ tự đầu ra vẫn theo thứ tự nguồn.” | **Không được bảo đảm.** Chunk có thể hoàn tất và commit theo thứ tự khác. |
+| "Adding `taskExecutor` still keeps `read()` on a single thread by default." | **False.** Workers can invoke a shared reader concurrently; you must verify the reader's thread safety. |
+| "`SynchronizedItemStreamReader` turns the entire step sequential." | **False.** Only `read()` calls on the delegate are serialized; processing and writing can still run concurrently. |
+| "Once the reader is synchronized, restart is guaranteed to be right." | **False.** Checkpoints and commits can diverge across in-flight chunks; testing and recovery design are required. |
+| "Eight workers are eight times faster." | **Not guaranteed.** Speed is bounded by the sequential portion and physical resources. |
+| "`@StepScope` gives each thread its own reader." | **False within a single step execution.** Separate step executions via partitioning if you need independent readers per partition. |
+| "In multi-threaded processing, output order still matches source order." | **Not guaranteed.** Chunks can finish and commit in a different order. |
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Trong một multi-threaded step sử dụng `TaskExecutor`, vì sao một `FlatFileItemReader` chia sẻ có thể gặp race condition?
-2. Khi bọc reader bằng `SynchronizedItemStreamReader`, thao tác nào bắt buộc tuần tự, thao tác nào vẫn có thể chạy đồng thời?
-3. Vì sao việc đồng bộ hóa `read()` chưa đủ để kết luận một job có thể restart an toàn?
-4. Nếu throughput gần như không đổi khi tăng worker từ hai lên tám, bạn sẽ đo những chỉ số nào trước?
-5. Khi dữ liệu có thể phân vùng theo dải ID, partitioning giải quyết điểm nghẽn đọc và quản lý checkpoint như thế nào?
+1. In a multi-threaded step using a `TaskExecutor`, why can a shared `FlatFileItemReader` encounter a race condition?
+2. When wrapping a reader with `SynchronizedItemStreamReader`, which operation becomes strictly sequential and which operations can still run concurrently?
+3. Why is synchronizing `read()` insufficient to conclude that a job can restart safely?
+4. If throughput stays nearly flat when scaling workers from two to eight, which metrics would you measure first?
+5. When data can be partitioned by ID range, how does partitioning address the read bottleneck and checkpoint management?
 
-**Ghi nhớ:** Trong cách triển khai multi-threaded step với **một reader dùng chung được đồng bộ hóa**, Spring Batch tuần tự hóa việc *lấy từng item* nhưng vẫn có thể xử lý và ghi các chunk trên nhiều luồng. Tốc độ thực tế phụ thuộc tỷ trọng công việc tuần tự, khả năng thread-safe của các thành phần và giới hạn tài nguyên. Khi reader hoặc cơ chế restart trở thành nút thắt, hãy cân nhắc partitioning với các reader độc lập.
+**Takeaway:** In a multi-threaded step implementation with **a synchronized shared reader**, Spring Batch serializes *fetching individual items* while still allowing chunks to be processed and written across multiple threads. Actual speed depends on the proportion of sequential work, component thread safety, and resource limits. When the reader or restart mechanism becomes the bottleneck, consider partitioning with independent readers.

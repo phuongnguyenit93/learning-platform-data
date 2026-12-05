@@ -1,89 +1,89 @@
-# RDN nhiều giá trị và ảnh hưởng đến phân tích định danh
+# Multi-Valued RDNs and Their Impact on Identity Parsing
 
-> **Chương:** DN và định danh  
-> **Module:** SPRING_DATA_LDAP — truy cập directory LDAP qua Spring Data LDAP, ánh xạ entry phân cấp sang Java, hiểu DN, objectClass, schema và truy vấn bằng repository/LdapTemplate.
+> **Chapter:** Distinguished Names and Identities  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory via Spring Data LDAP, mapping hierarchical entries to Java, understanding DNs, objectClass, schemas, and querying with repositories/LdapTemplate.
 
-Một **Relative Distinguished Name (RDN)** không bắt buộc chỉ chứa một cặp thuộc tính–giá trị. RDN có thể gồm nhiều **Attribute Value Assertions (AVA)**, nối với nhau bằng dấu cộng `+`. Ví dụ:
+A **Relative Distinguished Name (RDN)** does not have to contain only a single attribute–value pair. An RDN can consist of multiple **Attribute Value Assertions (AVAs)** joined by a plus sign `+`. Example:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Trong DN này, `cn=Tran Thi Lan+uid=lan` là **một RDN duy nhất**, gồm hai AVA: `cn=Tran Thi Lan` và `uid=lan`. Các RDN `ou=people`, `dc=example` và `dc=org` là các thành phần cha tiếp theo.
+In this DN, `cn=Tran Thi Lan+uid=lan` is **one single RDN**, composed of two AVAs: `cn=Tran Thi Lan` and `uid=lan`. The RDNs `ou=people`, `dc=example`, and `dc=org` are the subsequent parent components.
 
-Multi-valued RDN khác với một attribute có nhiều giá trị:
+A multi-valued RDN differs from a multi-valued attribute:
 
 ~~~ldif
 telephoneNumber: +84 28 1234 5678
 telephoneNumber: +84 90 111 2222
 ~~~
 
-Ở đây entry có một attribute `telephoneNumber` với hai giá trị. Còn trong RDN nhiều AVA, nhiều cặp attribute/value cùng tham gia tạo **một thành phần tên**. Sự khác biệt ảnh hưởng đến cách parse DN, tìm định danh, tạo entry, rename và ánh xạ sang Java.
+Here the entry has one `telephoneNumber` attribute with two values. In a multi-AVA RDN, multiple attribute/value pairs participate together to form **one name component**. This distinction affects DN parsing, identity extraction, entry creation, renaming, and Java mapping.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt RDN một AVA, RDN nhiều AVA, DN nhiều RDN và attribute đa trị.
-2. Đọc DN có dạng `cn=Lan+uid=lan,ou=people,dc=example,dc=org`.
-3. Hiểu vai trò của dấu cộng `+`, dấu phẩy `,` và escaping theo RFC 4514.
-4. Dùng `javax.naming.ldap.LdapName` và `Rdn` để parse DN.
-5. Trích xuất tất cả AVA từ một RDN bằng `Rdn.toAttributes()`.
-6. Xây DN nhiều AVA bằng API cấu trúc và kiểm tra schema/naming attribute.
-7. Hiểu ảnh hưởng tới identity, tìm kiếm, rename, repository và xác thực LDAP.
-8. Viết unit test và integration test cho multi-valued RDN, AVA order và ký tự đặc biệt.
+1. Distinguish single-AVA RDNs, multi-AVA RDNs, multi-RDN DNs, and multi-valued attributes.
+2. Read DNs of the form `cn=Lan+uid=lan,ou=people,dc=example,dc=org`.
+3. Understand the role of `+`, `,`, and escaping under RFC 4514.
+4. Use `javax.naming.ldap.LdapName` and `Rdn` to parse DNs.
+5. Extract all AVAs from an RDN using `Rdn.toAttributes()`.
+6. Build multi-AVA DNs with structured APIs and validate schemas/naming attributes.
+7. Understand impacts on identity, search, rename, repositories, and LDAP authentication.
+8. Write unit tests and integration tests for multi-valued RDNs, AVA ordering, and special characters.
 
-## 2. Cấu trúc DN, RDN và AVA
+## 2. Structure of DN, RDN, and AVA
 
-Một DN là chuỗi các RDN từ entry cụ thể nhất đi dần về phía gốc:
+A DN is a sequence of RDNs from the most specific entry progressing toward the root:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 |---------------------| |---------| |---------| |-----|
        RDN 1              RDN 2       RDN 3      RDN 4
-         \________________ DN của entry ______________/
+         \________________ Entry DN __________________/
 ~~~
 
-- **DN (Distinguished Name):** tên phân biệt của entry trong Directory Information Tree (DIT).
-- **RDN (Relative Distinguished Name):** thành phần tên của entry tương đối với entry cha.
-- **AVA (Attribute Value Assertion):** cặp attribute type và attribute value tham gia cấu tạo RDN.
-- **Multi-valued RDN:** một RDN có nhiều AVA, biểu diễn bằng dấu `+`.
+- **DN (Distinguished Name):** the entry's distinguished name in the Directory Information Tree (DIT).
+- **RDN (Relative Distinguished Name):** the entry's name component relative to its parent entry.
+- **AVA (Attribute Value Assertion):** an attribute type and attribute value pair participating in forming an RDN.
+- **Multi-valued RDN:** an RDN with multiple AVAs, represented using `+`.
 
 ~~~text
 cn=Lan+uid=lan,ou=people,dc=example,dc=org
    ^^^^^^ ^^^^^^
    AVA 1  AVA 2
    \___________/
-      Một RDN
+      One RDN
 ~~~
 
-| Phần | Loại | Ý nghĩa |
+| Part | Kind | Meaning |
 |---|---|---|
-| `cn=Lan` | AVA thứ nhất | Common name tham gia đặt tên |
-| `uid=lan` | AVA thứ hai | UID cũng tham gia đặt tên |
-| `cn=Lan+uid=lan` | Một RDN | Tên entry tương đối với OU cha |
-| `ou=people` | RDN cha | Entry nằm trong OU people |
-| `dc=example`, `dc=org` | RDN cha | Thành phần domain |
-| Toàn bộ chuỗi | DN | Tên của entry trong DIT |
+| `cn=Lan` | First AVA | Common name participating in naming |
+| `uid=lan` | Second AVA | UID also participating in naming |
+| `cn=Lan+uid=lan` | One RDN | Entry name relative to parent OU |
+| `ou=people` | Parent RDN | Entry resides under OU people |
+| `dc=example`, `dc=org` | Parent RDNs | Domain components |
+| Entire string | DN | Entry's name in the DIT |
 
-**Dấu cộng và dấu phẩy không thể thay thế nhau:**
+**Plus signs and commas are not interchangeable:**
 
 ~~~text
 cn=Lan+uid=lan,ou=people,dc=example,dc=org
-        ^ dấu +: hai AVA trong cùng một RDN
-                      ^ dấu ,: bắt đầu RDN cha tiếp theo
+        ^ '+' sign: two AVAs within the same RDN
+                      ^ ',' sign: starts the next parent RDN
 ~~~
 
-So sánh:
+Comparison:
 
-| Biểu diễn | Cấu trúc |
+| Representation | Structure |
 |---|---|
-| `cn=Lan+uid=lan,ou=people,dc=example,dc=org` | RDN đầu có hai AVA; tiếp theo là OU và domain |
-| `cn=Lan,uid=lan,ou=people,dc=example,dc=org` | RDN đầu là cn; RDN kế tiếp là uid; sau đó là OU và domain |
+| `cn=Lan+uid=lan,ou=people,dc=example,dc=org` | First RDN has two AVAs; followed by OU and domain |
+| `cn=Lan,uid=lan,ou=people,dc=example,dc=org` | First RDN is cn; next RDN is uid; then OU and domain |
 
-Chuỗi thứ hai mô tả một entry có nhiều cấp RDN hơn; nó **không** tương đương multi-valued RDN ở chuỗi thứ nhất.
+The second string describes an entry with one more RDN level; it is **not** equivalent to the multi-valued RDN in the first string.
 
-## 3. Multi-valued RDN khác attribute đa trị
+## 3. Multi-Valued RDN vs. Multi-Valued Attribute
 
 ~~~ldif
 dn: cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
@@ -98,140 +98,140 @@ telephoneNumber: +84 28 1234 5678
 telephoneNumber: +84 90 111 2222
 ~~~
 
-Entry trên có:
+The entry above has:
 
-- Một RDN đầu tiên gồm hai AVA: `cn=Tran Thi Lan` và `uid=lan`.
-- Attribute `cn` có giá trị được dùng trong RDN.
-- Attribute `uid` có giá trị được dùng trong RDN.
-- Attribute `telephoneNumber` có hai giá trị nhưng không tham gia RDN.
+- A first RDN containing two AVAs: `cn=Tran Thi Lan` and `uid=lan`.
+- Attribute `cn` whose value is used in the RDN.
+- Attribute `uid` whose value is used in the RDN.
+- Attribute `telephoneNumber` with two values that do not participate in the RDN.
 
-| Đặc điểm | Multi-valued RDN | Multi-valued attribute |
+| Characteristic | Multi-Valued RDN | Multi-Valued Attribute |
 |---|---|---|
-| Cấu tạo | Nhiều AVA trong cùng RDN | Một attribute type có nhiều value |
-| Dấu phân cách | `+` giữa các AVA | Nhiều dòng attribute trong LDIF |
-| Phạm vi | Thành phần tên entry | Dữ liệu của entry |
-| Vai trò | Tham gia định danh/vị trí | Lưu dữ liệu theo schema |
-| Ví dụ | `cn=Lan+uid=lan` | Hai dòng `telephoneNumber` |
+| Composition | Multiple AVAs within the same RDN | One attribute type with multiple values |
+| Separator | `+` between AVAs | Multiple attribute lines in LDIF |
+| Scope | Entry name component | Entry data |
+| Role | Participates in naming/location | Stores data per schema |
+| Example | `cn=Lan+uid=lan` | Two `telephoneNumber` lines |
 
-Các AVA trong RDN tương ứng với các giá trị attribute của entry được đặt tên. Khi tạo entry có RDN `cn=Tran Thi Lan+uid=lan`, dữ liệu entry phải có các giá trị `cn` và `uid` tương ứng, đồng thời các attribute phải hợp lệ với schema/objectClass. Không chỉ gửi DN có hai AVA nhưng bỏ các naming attribute khỏi entry.
+AVAs in the RDN correspond to attribute values of the named entry. When creating an entry with RDN `cn=Tran Thi Lan+uid=lan`, the entry's data must include the corresponding `cn` and `uid` values, and those attributes must be valid under the schema/objectClass. Do not send a DN with two AVAs while omitting the naming attributes from the entry.
 
-## 4. Vì sao cần multi-valued RDN?
+## 4. Why Use Multi-Valued RDNs?
 
-Multi-valued RDN có thể hữu ích khi một thành phần tên cần kết hợp nhiều thuộc tính để phân biệt entry cùng cấp.
+A multi-valued RDN can be useful when one name component needs to combine multiple attributes to distinguish sibling entries.
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 cn=Tran Thi Lan+uid=lan2,ou=people,dc=example,dc=org
 ~~~
 
-Hai entry có cùng CN nhưng khác UID. AVA UID bổ sung thành phần phân biệt trong RDN. Đây là ví dụ về **compound naming**.
+Two entries share the same CN but differ in UID. The UID AVA adds a distinguishing component inside the RDN. This is an example of **compound naming**.
 
-Có thể cân nhắc multi-valued RDN khi:
+You might consider a multi-valued RDN when:
 
-- Tên hiển thị không duy nhất trong cùng OU.
-- Hệ thống muốn RDN thể hiện cả tên dễ đọc và mã định danh.
-- Directory hiện hữu đã có hợp đồng naming nhiều AVA.
-- Một hệ thống tích hợp yêu cầu giữ cấu trúc DN cụ thể.
+- Display names are not unique within the same OU.
+- The system wants RDNs to show both a readable name and an identifier code.
+- An existing directory already enforces a multi-AVA naming contract.
+- An integrated system requires preserving a specific DN structure.
 
-Tuy nhiên, multi-valued RDN không phải lựa chọn mặc định. Nếu `cn` có thể thay đổi khi nhân viên đổi tên, RDN cũng phải đổi. Nếu chỉ cần định danh ổn định, một RDN dựa trên mã ít thay đổi thường đơn giản hơn.
+However, a multi-valued RDN is not the default choice. If `cn` can change when an employee changes their name, the RDN must change as well. If you only need a stable identifier, an RDN based on a rarely changing code is usually simpler.
 
-**Một RDN nhiều AVA không tạo ra hai khóa độc lập cho entry.** Nó tạo một RDN duy nhất gồm nhiều thành phần.
+**An RDN with multiple AVAs does not create two independent keys for the entry.** It creates a single RDN made of multiple parts.
 
-## 5. Thứ tự RDN và thứ tự AVA
+## 5. RDN Order and AVA Order
 
-Cần phân biệt hai loại thứ tự:
+Distinguish two kinds of ordering:
 
-1. **Thứ tự RDN trong DN có ý nghĩa cấu trúc.** RDN bên trái xác định entry cụ thể nhất; RDN bên phải xác định cha và gốc.
-2. **Thứ tự AVA trong một RDN không mang ý nghĩa ưu tiên.** Các AVA là một tập hợp; thứ tự hiển thị có thể khác mà vẫn biểu diễn cùng RDN.
+1. **RDN order in a DN is structurally significant.** The leftmost RDN identifies the most specific entry; rightmost RDNs identify parents and root.
+2. **AVA order within an RDN carries no priority.** AVAs form a set; display order can differ while representing the same RDN.
 
-Ví dụ:
+Example:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 uid=lan+cn=Tran Thi Lan,ou=people,dc=example,dc=org
 ~~~
 
-Hai chuỗi trên biểu diễn cùng tập AVA trong RDN đầu. Không coi `cn` là “AVA chính” chỉ vì nó xuất hiện trước dấu cộng.
+These two strings represent the same set of AVAs in the first RDN. Do not treat `cn` as the "primary AVA" merely because it appears before the plus sign.
 
-Ngược lại, không thể tùy ý đảo thứ tự các RDN trong DN:
+Conversely, you cannot arbitrarily reorder RDNs in a DN:
 
 ~~~text
 cn=Lan+uid=lan,ou=people,dc=example,dc=org
 cn=Lan+uid=lan,dc=example,dc=org,ou=people
 ~~~
 
-Hai chuỗi không còn mô tả cùng cấu trúc cây.
+These two strings no longer describe the same tree structure.
 
-### Index của LdapName.getRdn
+### Indexing of LdapName.getRdn
 
-Java JNDI `LdapName` lưu các thành phần theo hướng **từ phải sang trái**: index 0 là RDN ngoài cùng bên phải (ít cụ thể nhất). Với DN:
+Java JNDI `LdapName` stores components **from right to left**: index 0 is the rightmost (least specific) RDN. Given the DN:
 
 ~~~text
 cn=Lan+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-| Index JNDI | RDN |
+| JNDI Index | RDN |
 |---:|---|
 | 0 | `dc=org` |
 | 1 | `dc=example` |
 | 2 | `ou=people` |
 | 3 | `cn=Lan+uid=lan` |
 
-RDN của entry cụ thể nhất là `name.getRdn(name.size() - 1)`, không phải `getRdn(0)`.
+The most specific entry's RDN is `name.getRdn(name.size() - 1)`, not `getRdn(0)`.
 
-## 6. Escaping trong multi-valued RDN theo RFC 4514
+## 6. Escaping in Multi-Valued RDNs Under RFC 4514
 
-Trong biểu diễn DN, dấu cộng không escape là dấu phân cách AVA trong cùng RDN. Nếu dấu cộng là một phần của giá trị, phải escape.
+In DN representation, an unescaped plus sign separates AVAs within the same RDN. If a plus sign is part of a value, it must be escaped.
 
 ~~~text
 cn=Lan+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-RDN này có hai AVA: `cn=Lan` và `uid=lan`.
+This RDN has two AVAs: `cn=Lan` and `uid=lan`.
 
 ~~~text
 cn=Lan\+Security+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-AVA CN có giá trị `Lan+Security`; dấu cộng đã escape không tạo AVA mới. AVA thứ hai vẫn là `uid=lan`.
+The CN AVA has value `Lan+Security`; the escaped plus sign does not create a new AVA. The second AVA remains `uid=lan`.
 
-Một số ký tự cần xử lý trong biểu diễn DN:
+Characters requiring handling in DN representation:
 
-| Ký tự trong giá trị | Cách biểu diễn ví dụ |
+| Character in Value | Example Representation |
 |---|---|
-| Dấu phẩy `,` | `\,` |
-| Dấu cộng `+` | `\+` |
-| Dấu ngoặc kép `"` | `\"` |
+| Comma `,` | `\,` |
+| Plus sign `+` | `\+` |
+| Double quote `"` | `\"` |
 | Backslash `\` | `\\` |
-| Dấu nhỏ hơn/lớn hơn `<`, `>` | `\<`, `\>` |
-| Dấu chấm phẩy `;` | `\;` |
-| Dấu bằng `=` | `\=` |
-| Khoảng trắng đầu/cuối | Escape theo RFC |
-| Dấu `#` đầu giá trị | Escape |
-| NUL | Dạng hex `\00` |
+| Less-than/greater-than `<`, `>` | `\<`, `\>` |
+| Semicolon `;` | `\;` |
+| Equals `=` | `\=` |
+| Leading/trailing spaces | Escaped per RFC |
+| Leading `#` in value | Escaped |
+| NUL | Hex form `\00` |
 
-Ví dụ CN có dấu phẩy và dấu cộng literal:
+Example of a CN containing both a literal comma and a literal plus sign:
 
 ~~~text
 cn=Lan\, An\+Security+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-RDN gồm:
+The RDN contains:
 
-- AVA `cn` có giá trị `Lan, An+Security`.
-- AVA `uid` có giá trị `lan`.
+- AVA `cn` with value `Lan, An+Security`.
+- AVA `uid` with value `lan`.
 
-Không tự viết parser bằng `split("+")` hoặc `split(",")`. Ký tự có thể đã escape hoặc được biểu diễn bằng hex escape; dấu phân cách chỉ có ý nghĩa khi ở đúng ngữ cảnh cú pháp.
+Do not write custom parsers with `split("+")` or `split(",")`. Characters may be escaped or hex-encoded; separators only carry structural meaning in the right syntactic context.
 
-### DN escaping khác filter escaping
+### DN Escaping Differs from Filter Escaping
 
-RFC 4514 mô tả chuỗi DN; RFC 4515 mô tả chuỗi LDAP search filter. Không dùng chung một hàm escape cho cả hai.
+RFC 4514 specifies DN strings; RFC 4515 specifies LDAP search filter strings. Do not share one escape function for both.
 
-Ví dụ trong filter `(uid=lan\2a)`, `\2a` biểu diễn dấu sao literal theo RFC 4515. Trong DN, quy tắc escape của RDN value theo RFC 4514 được áp dụng. Dùng `LdapNameBuilder` để dựng DN và `LdapQueryBuilder` để dựng filter.
+For example, in filter `(uid=lan\2a)`, `\2a` represents a literal asterisk under RFC 4515. In a DN, RDN value escaping rules under RFC 4514 apply. Use `LdapNameBuilder` to construct DNs and `LdapQueryBuilder` to construct filters.
 
-## 7. Phân tích DN bằng LdapName và Rdn
+## 7. Parsing DNs with LdapName and Rdn
 
-Không nên dùng:
+Avoid:
 
 ~~~java
 String[] rdns = dn.split(",");
@@ -239,9 +239,9 @@ String firstRdn = rdns[0];
 String[] pairs = firstRdn.split("\\+");
 ~~~
 
-Các cách trên sai khi DN chứa dấu phẩy/dấu cộng đã escape, backslash, hex escape hoặc giá trị có nhiều dấu bằng.
+These fail when a DN contains escaped commas/plus signs, backslashes, hex escapes, or values with multiple equals signs.
 
-Dùng API JNDI:
+Use the JNDI API:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -252,13 +252,13 @@ LdapName name = new LdapName(
 
 Rdn entryRdn = name.getRdn(name.size() - 1);
 
-System.out.println(entryRdn.size()); // 2 AVA
+System.out.println(entryRdn.size()); // 2 AVAs
 System.out.println(entryRdn.toAttributes());
 ~~~
 
-`LdapName` parse chuỗi thành cấu trúc DN; `Rdn` đại diện một RDN và `size()` cho biết số AVA. Để đọc toàn bộ AVA, gọi `toAttributes()` rồi duyệt từng attribute/value.
+`LdapName` parses the string into a DN structure; `Rdn` represents one RDN and `size()` reports the number of AVAs. To read all AVAs, call `toAttributes()` and iterate over each attribute/value.
 
-### Trích xuất AVA theo attribute type
+### Extracting an AVA by Attribute Type
 
 ~~~java
 import javax.naming.NamingException;
@@ -299,9 +299,9 @@ public final class RdnReader {
 }
 ~~~
 
-Phương thức lấy RDN cụ thể nhất rồi tìm AVA theo tên attribute, không dựa vào vị trí trước/sau dấu cộng. Nó yêu cầu đúng một giá trị cho attribute được chọn; nếu thiếu hoặc sai kiểu thì báo lỗi.
+This method fetches the most specific RDN and looks up the AVA by attribute name without relying on position before or after `+`. It requires exactly one value for the chosen attribute; if missing or wrong type, it throws an error.
 
-Nếu cần đọc tất cả AVA, có thể duyệt `Attributes.getAll()` và `Attribute.getAll()`. Phải đóng `NamingEnumeration`:
+If you need to read all AVAs, iterate `Attributes.getAll()` and `Attribute.getAll()`. Always close `NamingEnumeration`:
 
 ~~~java
 Attributes avas = entryRdn.toAttributes();
@@ -316,7 +316,7 @@ try {
         try {
             while (values.hasMore()) {
                 Object value = values.next();
-                // Kiểm tra kiểu trước khi chuyển sang DTO.
+                // Check type before mapping to DTO.
             }
         } finally {
             values.close();
@@ -327,11 +327,11 @@ try {
 }
 ~~~
 
-Đoạn duyệt giả định `entryRdn` đã được lấy từ `LdapName` như ví dụ trước. Không in AVA nhạy cảm vào log production chỉ để debug.
+This traversal assumes `entryRdn` was already retrieved from `LdapName` as in the earlier example. Never log sensitive AVAs in production logs merely for debugging.
 
-## 8. Xây multi-valued RDN bằng API Java
+## 8. Building Multi-Valued RDNs with Java APIs
 
-JNDI cung cấp constructor `Rdn(Attributes)`. Mỗi attribute trong tập Attributes trở thành một AVA của RDN.
+JNDI provides the `Rdn(Attributes)` constructor. Each attribute in the `Attributes` set becomes an AVA of the RDN.
 
 ~~~java
 import javax.naming.Name;
@@ -352,38 +352,38 @@ Name relativeDn = LdapNameBuilder
         .build();
 ~~~
 
-DN thu được tương đương về cấu trúc với:
+The resulting DN is structurally equivalent to:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people
 ~~~
 
-Thứ tự AVA trong chuỗi được sinh ra có thể khác do cách thư viện biểu diễn/sắp xếp. Khi kiểm tra tương đương, parse cả hai DN thành `LdapName` và so sánh cấu trúc, không dựa vào `String.equals(...)`.
+The order of AVAs in the generated string may vary depending on how the library formats or sorts them. When verifying equivalence, parse both DNs into `LdapName` and compare structurally instead of relying on `String.equals(...)`.
 
-Nếu `ContextSource` có base `dc=example,dc=org`, DN tương đối truyền vào `LdapTemplate` thường là:
+If `ContextSource` has base `dc=example,dc=org`, the relative DN passed to `LdapTemplate` is typically:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people
 ~~~
 
-DN đầy đủ dùng làm tham chiếu bên ngoài là:
+The full DN used as an external reference is:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Không nối base hai lần. Luôn xác định đầu vào là RDN, DN tương đối hay DN đầy đủ trước khi dùng.
+Do not append the base twice. Always determine whether an input is an RDN, a relative DN, or a full DN before using it.
 
-## 9. Schema và naming attributes
+## 9. Schema and Naming Attributes
 
-Mỗi AVA sử dụng một attribute type có định nghĩa hợp lệ; value phải phù hợp syntax/matching rule. Entry phải đáp ứng object class và các ràng buộc schema của directory.
+Each AVA uses a validly defined attribute type; its value must conform to the syntax/matching rule. The entry must satisfy the directory's object classes and schema constraints.
 
-Với `inetOrgPerson`:
+For `inetOrgPerson`:
 
-- `cn` là thuộc tính MUST kế thừa từ `person`.
-- `sn` cũng là thuộc tính MUST của `person`.
-- `uid` được phép theo schema `inetOrgPerson`.
-- RDN `cn=Tran Thi Lan+uid=lan` chỉ hợp lệ khi server cho phép các attribute type này và entry có các giá trị naming tương ứng.
+- `cn` is a MUST attribute inherited from `person`.
+- `sn` is also a MUST attribute of `person`.
+- `uid` is allowed under the `inetOrgPerson` schema.
+- The RDN `cn=Tran Thi Lan+uid=lan` is valid only when the server allows these attribute types and the entry holds the corresponding naming values.
 
 ~~~ldif
 dn: cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
@@ -396,56 +396,56 @@ uid: lan
 sn: Tran
 ~~~
 
-Đừng chỉ nhìn thấy `uid` trong RDN rồi kết luận entry có thể bỏ `cn`. `person` vẫn yêu cầu `cn` và `sn`. Nếu attribute type không được object class cho phép, phải bổ sung class/schema phù hợp theo quy trình quản trị directory.
+Do not see `uid` in the RDN and assume the entry can omit `cn`. `person` still requires `cn` and `sn`. If an attribute type is not permitted by the object class, an appropriate class/schema must be added through directory administration.
 
-### Naming value và thao tác Modify
+### Naming Values and Modify Operations
 
-Giá trị dùng trong RDN là một phần của tên entry. Không dùng Modify thông thường để xóa value đang cần cho RDN. LDAP có result code `notAllowedOnRDN (67)` cho thao tác vi phạm quy tắc naming. Muốn thay đổi RDN, dùng **ModifyDN**/rename và kiểm tra semantics `deleteOldRDN`.
+Values used in an RDN are part of the entry's name. Do not use a regular Modify operation to delete a value currently required for the RDN. LDAP defines result code `notAllowedOnRDN (67)` for operations that violate naming rules. To change an RDN, use **ModifyDN**/rename and check `deleteOldRDN` semantics.
 
-Cách server xử lý naming values cần được kiểm thử trên sản phẩm LDAP thực tế; không mặc định mọi server tự bổ sung hoặc xóa các attribute theo cùng một cách.
+How a server handles naming values should be tested on the actual LDAP product; do not assume every server automatically adds or removes attributes in the exact same way.
 
-## 10. Ảnh hưởng tới định danh nghiệp vụ
+## 10. Impact on Business Identity
 
-Multi-valued RDN có thể làm identity trở thành một tổ hợp AVA:
+A multi-valued RDN can turn an identity into a combination of AVAs:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Nếu `cn` thay đổi khi nhân viên đổi tên, RDN cần được thay đổi bằng ModifyDN. Điều này ảnh hưởng:
+If `cn` changes when an employee changes their name, the RDN must be changed via ModifyDN. This impacts:
 
-- DN đã lưu trong group attribute `member`.
-- DN pattern trong Spring Security LDAP.
-- Cache theo DN.
-- Audit log hoặc hệ thống tích hợp lưu full DN.
-- Ứng dụng ngoài dùng DN làm khóa tham chiếu.
-- Quy trình đồng bộ và migration giữa OU.
+- DNs stored in group `member` attributes.
+- DN patterns in Spring Security LDAP.
+- DN-keyed caches.
+- Audit logs or integrated systems storing full DNs.
+- External applications using the DN as a reference key.
+- Synchronization and cross-OU migration workflows.
 
-Không nên dùng một thuộc tính thay đổi thường xuyên làm thành phần định danh dài hạn nếu chưa có quy trình rename và cập nhật tham chiếu.
+Avoid using a frequently changing attribute as a long-term naming component unless you have a rename and reference-update workflow.
 
-Một phương án khác là dùng RDN ổn định:
+An alternative is using a stable RDN:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Tên hiển thị `cn` vẫn nằm trong entry và có thể đổi mà không nhất thiết đổi DN. Quyết định phụ thuộc yêu cầu naming của tổ chức.
+The display name `cn` still resides in the entry and can change without necessarily changing the DN. The choice depends on organizational naming requirements.
 
-### Phạm vi uniqueness
+### Scope of Uniqueness
 
-DN đầy đủ phải xác định duy nhất một entry trong DIT. Nhưng `uid=lan` đơn lẻ không nhất thiết duy nhất toàn directory; hai OU khác nhau có thể có cùng UID. RDN uniqueness được xét trong ngữ cảnh entry cùng parent và quy tắc directory. Nếu identity nghiệp vụ phải duy nhất toàn tổ chức, cần một khóa ổn định và chính sách uniqueness riêng.
+A full DN must uniquely identify one entry in the DIT. However, `uid=lan` alone is not necessarily unique directory-wide; two different OUs can hold the same UID. RDN uniqueness is evaluated within sibling entries under the same parent and directory rules. If a business identity must be organization-wide unique, you need a stable key and a dedicated uniqueness policy.
 
-## 11. Parse identity: đừng chọn AVA đầu tiên
+## 11. Parsing Identity: Do Not Pick the First AVA
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
 String identity = dn.split(",")[0].split("=")[1];
 ~~~
 
-Với DN `cn=Tran Thi Lan+uid=lan,ou=people,...`, code có thể trả về dữ liệu sai vì dấu cộng và dấu bằng là một phần cấu trúc. Nó còn sai khi CN chứa dấu phẩy đã escape.
+For DN `cn=Tran Thi Lan+uid=lan,ou=people,...`, this code returns incorrect data because plus signs and equals signs are part of the structure. It also breaks when CN contains an escaped comma.
 
-Không giả định `Rdn.getType()` hoặc `getValue()` đại diện toàn bộ multi-valued RDN. Nếu cần UID, hãy yêu cầu attribute type `uid` từ tập AVA:
+Do not assume `Rdn.getType()` or `getValue()` represents the entire multi-valued RDN. If you need the UID, request the `uid` attribute type from the AVA set:
 
 ~~~java
 LdapName dn = new LdapName(
@@ -455,9 +455,9 @@ String uid = RdnReader.requiredSingleValue(dn, "uid");
 String cn = RdnReader.requiredSingleValue(dn, "cn");
 ~~~
 
-Kết quả là `uid=lan` và `cn=Tran Thi Lan`, bất kể AVA được hiển thị theo thứ tự nào.
+This yields `uid=lan` and `cn=Tran Thi Lan`, regardless of the order in which AVAs are displayed.
 
-Nếu cần business identity, hãy tách nó khỏi full DN:
+If you need a business identity, decouple it from the full DN:
 
 ~~~java
 public record PersonIdentity(
@@ -466,11 +466,11 @@ public record PersonIdentity(
 }
 ~~~
 
-UID là định danh nghiệp vụ theo hợp đồng ứng dụng; DN là tên/vị trí entry trong directory. Move/rename có thể đổi DN nhưng không nhất thiết đổi UID.
+UID is the business identifier per the application contract; DN is the entry's name/location in the directory. A move/rename can change the DN without necessarily changing the UID.
 
-## 12. Tìm entry theo attribute bằng Spring LDAP
+## 12. Finding Entries by Attribute with Spring LDAP
 
-Nếu mục tiêu là tìm theo UID, thường nên search trên attribute `uid` thay vì parse DN thủ công:
+If the goal is finding by UID, it is usually better to search on the `uid` attribute instead of manually parsing DNs:
 
 ~~~java
 import java.util.List;
@@ -501,27 +501,27 @@ public List<PersonSummary> findByUid(
 }
 ~~~
 
-Đây là ví dụ rút gọn. Production mapper phải kiểm tra attribute có tồn tại, cardinality, Java type và lỗi dữ liệu. Nếu UID không duy nhất trong search base, API cần xử lý 0, 1 hoặc nhiều kết quả tường minh.
+This is an abbreviated example. A production mapper must verify attribute presence, cardinality, Java types, and data errors. If UID is not unique within the search base, the API must explicitly handle 0, 1, or multiple results.
 
-`LdapQueryBuilder` xây filter từ giá trị UID mà không nối chuỗi filter thủ công. Equality semantics do matching rule của `uid` trên server quyết định. Nếu cần DN đầy đủ của entry, dùng `ContextMapper`/`DirContextOperations` hoặc ODM phù hợp; không suy DN bằng cách nối các field.
+`LdapQueryBuilder` builds a filter from the UID value without manual string concatenation. Equality semantics are governed by the server's matching rule for `uid`. If you need the entry's full DN, use `ContextMapper`/`DirContextOperations` or ODM as appropriate; do not infer the DN by concatenating fields.
 
-Filter trên attribute có thể là:
+An attribute filter can be:
 
 ~~~text
 (&(objectClass=inetOrgPerson)(uid=lan))
 ~~~
 
-Nếu muốn xác minh cả CN và UID:
+To check both CN and UID:
 
 ~~~text
 (&(objectClass=inetOrgPerson)(uid=lan)(cn=Tran Thi Lan))
 ~~~
 
-Đây là filter trên entry attributes, không phải cú pháp để đưa nguyên chuỗi RDN có dấu cộng vào filter. Search filter có escaping riêng theo RFC 4515.
+This is a filter over entry attributes, not a syntax for placing a raw plus-delimited RDN string into a filter. Search filters have their own escaping under RFC 4515.
 
-## 13. Ánh xạ bằng Spring Data LDAP ODM
+## 13. Mapping with Spring Data LDAP ODM
 
-Một entity Spring Data LDAP có thể giữ DN trong field `Name`:
+A Spring Data LDAP entity can store the DN in a `Name` field:
 
 ~~~java
 import javax.naming.Name;
@@ -553,11 +553,11 @@ public class DirectoryPerson {
     public DirectoryPerson() {
     }
 
-    // Getter/setter theo yêu cầu ODM.
+    // Getters/setters as required by ODM.
 }
 ~~~
 
-Multi-valued RDN được giữ trong field `dn` dưới dạng một tên có cấu trúc. Không ánh xạ toàn bộ DN vào một `String uid` rồi bỏ các AVA còn lại.
+A multi-valued RDN is preserved in the `dn` field as a structured name. Do not map the entire DN into a `String uid` and discard the remaining AVAs.
 
 ~~~java
 import java.util.List;
@@ -570,96 +570,96 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-`findByUid(...)` là truy vấn theo attribute `uid`, không có nghĩa DN bắt buộc chỉ gồm UID. Entry có DN `cn=Lan+uid=lan,ou=people` vẫn có thể được tìm theo UID nếu mapping và schema đúng.
+`findByUid(...)` is a query by the `uid` attribute; it does not mean the DN must consist solely of UID. An entry with DN `cn=Lan+uid=lan,ou=people` can still be found by UID if mapping and schema are correct.
 
-### Cẩn trọng khi save và rename
+### Caution During Save and Rename
 
-Nếu code thay đổi `cn` trong entity trong khi CN cũng là AVA của RDN, việc ghi có thể cần ModifyDN thay vì chỉ sửa attribute. Không giả định `repository.save(entity)` tự xử lý mọi thay đổi RDN nhiều AVA.
+If code changes `cn` on an entity while CN is also an AVA of the RDN, persisting may require ModifyDN rather than a simple attribute update. Do not assume `repository.save(entity)` automatically handles every multi-AVA RDN change.
 
-Cần xác định:
+You need to determine:
 
-- Có đổi RDN không?
-- UID có được giữ trong RDN mới không?
-- `deleteOldRDN` được xử lý thế nào?
-- Giá trị AVA cũ có cần giữ như dữ liệu thông thường không?
-- Các DN tham chiếu trong group có được cập nhật không?
+- Is the RDN changing?
+- Should UID remain in the new RDN?
+- How is `deleteOldRDN` handled?
+- Should the old AVA value remain as ordinary attribute data?
+- Are DN references in groups updated?
 
-Dùng `LdapTemplate.rename(...)` hoặc ModifyDN có kiểm soát khi thay đổi tên entry và kiểm thử trên directory test.
+Use `LdapTemplate.rename(...)` or controlled ModifyDN when changing an entry's name and test against a test directory.
 
-## 14. Spring Security LDAP và DN pattern
+## 14. Spring Security LDAP and DN Patterns
 
-Một cấu hình DN pattern đơn giản:
+A simple DN pattern configuration:
 
 ~~~java
 factory.setUserDnPatterns("uid={0},ou=people");
 ~~~
 
-giả định user DN có RDN đầu `uid={0}`. Nếu entry có multi-valued RDN:
+assumes the user's DN has the leaf RDN `uid={0}`. If the entry has a multi-valued RDN:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-thì pattern `uid={0},ou=people` không mô tả đúng RDN. Không thay bằng pattern tùy tiện nếu CN có thể đổi hoặc chứa ký tự đặc biệt.
+then the pattern `uid={0},ou=people` does not match the actual RDN. Do not replace it with an arbitrary pattern if CN can change or contain special characters.
 
-Cách tiếp cận phù hợp hơn trong nhiều trường hợp là **tìm user theo attribute ổn định**, lấy DN thực từ kết quả search, sau đó bind bằng DN tìm được. Search cần:
+A better approach in many scenarios is to **search for the user by a stable attribute**, obtain the actual DN from the search result, and then bind using that DN. The search should ensure:
 
-- Base DN và scope được giới hạn.
-- Filter kết hợp `objectClass` và định danh như `uid`.
-- Kết quả duy nhất trong phạm vi xác thực.
-- Bind DN lấy từ entry thực, không ghép thủ công.
-- ACL chỉ cho phép đọc thông tin cần thiết.
+- Base DN and scope are restricted.
+- Filter combines `objectClass` and an identifier such as `uid`.
+- Result is unique within the authentication scope.
+- Bind DN comes from the actual entry, not manual assembly.
+- ACLs allow reading only the necessary attributes.
 
-Multi-valued RDN không làm mất khả năng xác thực LDAP; nó làm giả định “DN luôn là uid=...” không còn đúng. Kiểm tra cấu hình Spring Security LDAP theo phiên bản đang dùng.
+Multi-valued RDNs do not prevent LDAP authentication; they invalidate the assumption that "the DN is always `uid=...`". Check Spring Security LDAP configuration for your version.
 
-## 15. ModifyDN và thay đổi một AVA trong RDN
+## 15. ModifyDN and Changing One AVA in an RDN
 
-Entry hiện tại:
+Current entry:
 
 ~~~text
 cn=Tran Thi Lan+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Sau khi đổi tên, RDN mới có thể là:
+After renaming, the new RDN could be:
 
 ~~~text
 cn=Tran Lan Nguyen+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Đây là thay đổi **RDN**. LDAP ModifyDN cho phép chỉ định RDN mới và cờ `deleteOldRDN` để quyết định xử lý các giá trị naming cũ theo giao thức.
+This is an **RDN** change. LDAP ModifyDN lets you specify the new RDN and the `deleteOldRDN` flag to control how old naming values are handled at the protocol level.
 
-Trước khi rename, cần kiểm tra:
+Before renaming, verify:
 
-1. DN đích chưa được entry sibling khác sử dụng.
-2. Parent DN đúng và account có quyền rename.
-3. AVA mới hợp lệ theo schema.
-4. CN cũ có bị xóa theo `deleteOldRDN` hay cần giữ như dữ liệu lịch sử.
-5. UID được giữ trong RDN mới nếu định danh cần ổn định.
-6. Các tham chiếu DN như `member` có được cập nhật bởi plugin hoặc migration tool.
-7. Cache, audit và consumer ngoài lưu full DN đã được xử lý.
+1. The target DN is not already used by another sibling entry.
+2. The parent DN is valid and the account has rename permissions.
+3. The new AVA is valid per schema.
+4. Whether the old CN should be removed via `deleteOldRDN` or retained as historical data.
+5. That UID stays in the new RDN if the identifier must remain stable.
+6. Whether DN references like `member` are updated by a plugin or migration tool.
+7. That caches, audit records, and external consumers storing full DNs are handled.
 
-Không dùng Modify thông thường để xóa AVA đang tạo RDN. Thay đổi RDN thuộc thao tác ModifyDN; server có thể trả `notAllowedOnRDN (67)` khi một Modify cố xóa giá trị naming.
+Do not use a normal Modify operation to delete an AVA currently forming the RDN. Changing an RDN is a ModifyDN operation; the server may return `notAllowedOnRDN (67)` if a Modify attempts to remove a naming value.
 
-## 16. Lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Parse sai UID | Lấy AVA đầu tiên hoặc split dấu cộng | Dùng `Rdn.toAttributes()` và tìm theo type |
-| Tách nhầm DN | `split(",")` gặp comma escaped | Parse bằng `LdapName` |
-| Tách nhầm multi-RDN | `split("+")` gặp plus escaped | Parse bằng `Rdn` |
-| So sánh DN sai | Dùng `String.equals(...)` trên biểu diễn khác nhau | Parse thành `LdapName`; kiểm tra semantics |
-| Chỉ thấy một AVA | Code giả định RDN đơn trị | Dùng `Rdn.size()` và `toAttributes()` |
-| Add thất bại schema | Thiếu naming attribute hoặc MUST | Kiểm tra AVA, objectClass và MUST/MAY |
-| Modify xóa naming value thất bại | Dùng Modify thay cho ModifyDN | Dùng thao tác rename |
-| Group mất tham chiếu | `member` vẫn lưu DN cũ | Kiểm tra referential integrity/cập nhật DN |
-| Login không tìm thấy user | DN pattern chỉ có `uid={0}` | Dùng user search và bind DN thực |
-| Save làm đổi DN ngoài ý muốn | ODM/save không được thiết kế cho rename | Tách cập nhật attribute và ModifyDN |
-| Search trả nhiều entry | UID không duy nhất trong base | Thu hẹp base hoặc kiểm tra business identity |
-| Dấu cộng bị hiểu thành AVA mới | Không escape theo RFC 4514 | Dùng LdapNameBuilder/Rdn |
+| Incorrect UID parsed | Taking the first AVA or splitting on plus sign | Use `Rdn.toAttributes()` and look up by type |
+| DN split incorrectly | `split(",")` encounters an escaped comma | Parse with `LdapName` |
+| Multi-RDN split incorrectly | `split("+")` encounters an escaped plus sign | Parse with `Rdn` |
+| Wrong DN comparison | Using `String.equals(...)` across differing representations | Parse into `LdapName`; check server semantics |
+| Only one AVA visible | Code assumes single-valued RDN | Use `Rdn.size()` and `toAttributes()` |
+| Add fails schema check | Missing naming attribute or MUST attribute | Check AVAs, objectClass, and MUST/MAY |
+| Modify removing naming value fails | Using Modify instead of ModifyDN | Use a rename operation |
+| Groups lose reference | `member` still holds old DN | Check referential integrity / update DNs |
+| Login cannot find user | DN pattern only has `uid={0}` | Use user search and bind with actual DN |
+| Save changes DN unexpectedly | ODM/save is not designed as a rename | Separate attribute updates from ModifyDN |
+| Search returns multiple entries | UID is not unique within base | Narrow base or enforce business identity rules |
+| Plus sign treated as new AVA | Not escaped under RFC 4514 | Use `LdapNameBuilder`/`Rdn` |
 
-## 17. Unit test cho multi-valued RDN
+## 17. Unit Testing Multi-Valued RDNs
 
-Unit test nên xác minh: parse đúng số AVA, lấy đúng value theo attribute type và không phụ thuộc thứ tự hiển thị AVA.
+Unit tests should verify: parsing the exact number of AVAs, extracting the right value by attribute type, and independence from AVA display order.
 
 ~~~java
 import javax.naming.directory.Attribute;
@@ -726,13 +726,13 @@ class MultiValuedRdnTest {
 }
 ~~~
 
-Test `avaOrderDoesNotChangeRdnIdentity` kiểm tra hành vi JNDI `LdapName.equals(...)` trên runtime Java đang dùng. Đây là so sánh cấu trúc tên ở phía client; **không thay thế** schema-specific matching rules và hành vi directory server.
+The `avaOrderDoesNotChangeRdnIdentity` test verifies JNDI `LdapName.equals(...)` behavior on the current Java runtime. This is client-side name structure comparison; it **does not replace** schema-specific matching rules and directory server behavior.
 
-## 18. Integration test với LDAP directory
+## 18. Integration Testing with an LDAP Directory
 
-Unit test xác minh parser; chỉ directory server mới xác nhận schema, naming, Add và ModifyDN. Dùng directory test độc lập có schema tương ứng.
+Unit tests verify the parser; only a directory server confirms schema, naming, Add, and ModifyDN behavior. Use an isolated test directory with the corresponding schema.
 
-Fixture LDIF:
+LDIF fixture:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -750,81 +750,81 @@ uid: lan
 sn: Tran
 ~~~
 
-| Kịch bản | Thao tác | Kết quả cần xác nhận |
+| Scenario | Operation | Result to Verify |
 |---|---|---|
-| Add multi-valued RDN | Tạo entry có CN+UID trong RDN | Server chấp nhận nếu schema/naming cho phép |
-| Thiếu naming attribute | Bỏ UID hoặc CN khỏi entry | Server áp dụng quy tắc naming/schema |
-| AVA không được schema cho phép | Dùng attribute type không hợp lệ | Schema validation thất bại |
-| Search theo UID | Filter `(uid=lan)` | Tìm đúng entry |
-| AVA order khác | Parse DN đảo thứ tự AVA | Client nhận diện cùng RDN |
-| Escaped plus | CN chứa dấu cộng literal | Không tạo thêm AVA |
-| Rename CN | ModifyDN với RDN mới | DN đổi, naming values xử lý theo deleteOldRDN |
-| Remove naming value bằng Modify | Cố xóa CN đang thuộc RDN | Server từ chối nếu vi phạm quy tắc |
-| Group membership | Lưu full DN trong `member` | Group tham chiếu đúng entry |
-| Authentication | Search user theo UID rồi bind DN thực | Xác thực theo user-search flow |
-| ACL | Bind account không có quyền rename | Server từ chối thao tác |
+| Add multi-valued RDN | Create entry with CN+UID in RDN | Server accepts if schema/naming permits |
+| Missing naming attribute | Omit UID or CN from entry | Server enforces naming/schema rules |
+| AVA disallowed by schema | Use invalid attribute type | Schema validation fails |
+| Search by UID | Filter `(uid=lan)` | Locates the right entry |
+| Different AVA order | Parse DN with reversed AVA order | Client recognizes the same RDN |
+| Escaped plus | CN contains literal plus sign | Does not create an extra AVA |
+| Rename CN | ModifyDN with new RDN | DN changes; naming values handled per `deleteOldRDN` |
+| Remove naming value via Modify | Attempt to delete CN belonging to RDN | Server rejects if rule violated |
+| Group membership | Store full DN in `member` | Group references the right entry |
+| Authentication | Search user by UID then bind actual DN | Authenticates via user-search flow |
+| ACL | Bind account without rename permission | Server rejects operation |
 
-Không thử ghi entry sai schema trên production. Kết quả Add/ModifyDN phụ thuộc server, schema, ACL, naming context và referential integrity.
+Never attempt writing schema-invalid entries in production. Add/ModifyDN outcomes depend on server, schema, ACLs, naming contexts, and referential integrity.
 
-## 19. Bảo mật và thiết kế định danh
+## 19. Security and Identity Design
 
-Multi-valued RDN không làm thay đổi nguyên tắc bảo mật LDAP:
+Multi-valued RDNs do not change core LDAP security principles:
 
-- Không nhận DN tùy ý từ client để lookup/Modify/Delete; nhận business identifier đã validate rồi dựng DN trong nhánh được phép.
-- Dùng `LdapNameBuilder` và `LdapQueryBuilder` đúng ngữ cảnh, không ghép chuỗi DN/filter từ input.
-- Xác minh UID trong search base và xử lý nhiều kết quả; không chọn tùy tiện entry đầu tiên khi identity bị trùng.
-- Giới hạn service account theo OU và thao tác; quyền rename thường nhạy cảm hơn quyền đọc.
-- Không log full DN hoặc AVA nhạy cảm nếu không cần.
-- Dùng LDAPS/StartTLS có xác minh chứng chỉ và bảo vệ bind credential.
-- Không dùng `cn` hoặc tên hiển thị làm yếu tố duy nhất để xác thực khi nó có thể trùng/đổi.
-- Khi DN thay đổi, kiểm tra cache, group reference, session và hệ thống ngoài directory.
+- Do not accept arbitrary DNs from clients for lookup/Modify/Delete; accept a validated business identifier and construct the DN inside an allowed branch.
+- Use `LdapNameBuilder` and `LdapQueryBuilder` in their proper contexts; never concatenate DNs/filters from input.
+- Verify UID within the search base and handle multiple results; do not arbitrarily pick the first entry when identities collide.
+- Restrict service accounts by OU and operation; rename privileges are often more sensitive than read privileges.
+- Do not log full DNs or sensitive AVAs unnecessarily.
+- Use LDAPS/StartTLS with certificate verification and protect bind credentials.
+- Do not use `cn` or display names as the sole authentication factor when they can collide or change.
+- When a DN changes, check caches, group references, sessions, and external systems outside the directory.
 
-**DN là tên/vị trí trong DIT, không nhất thiết là khóa nghiệp vụ bền vững.** Ứng dụng nên xác định business identity riêng, ví dụ UID hoặc employee ID có quy tắc duy nhất, rồi ánh xạ tới DN hiện tại. Điều đó giúp đổi OU/RDN mà không bắt mọi hệ thống phụ thuộc phải thay khóa người dùng.
+**A DN is a name/position in the DIT, not necessarily a durable business key.** An application should define its own business identity, such as a UID or employee ID with uniqueness rules, and map it to the current DN. This allows changing OUs or RDNs without forcing every dependent system to change user keys.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercise
 
-**Bối cảnh:** directory nhân sự lưu user dưới `ou=people`. Đội tích hợp nhận DN dạng `cn=Full Name+uid=login,ou=people,...` và cần tìm người, cập nhật hồ sơ, quản lý nhóm bằng Spring Data LDAP.
+**Context:** An HR directory stores users under `ou=people`. The integration team receives DNs of the form `cn=Full Name+uid=login,ou=people,...` and needs to find users, update profiles, and manage groups using Spring Data LDAP.
 
-Thực hiện trên LDAP test:
+Perform on a test LDAP directory:
 
-1. Tạo entry `inetOrgPerson` với DN `cn=Tran Thi Lan+uid=lan,ou=people,...`, bảo đảm AVA và MUST attributes có mặt.
-2. Parse DN bằng `LdapName`, lấy RDN cụ thể nhất và xác nhận `Rdn.size() == 2`.
-3. Dùng `Rdn.toAttributes()` trích xuất CN và UID theo attribute type.
-4. Tạo DN có AVA order đảo; xác minh không phụ thuộc AVA đầu tiên.
-5. Thử CN chứa dấu phẩy và dấu cộng literal; parse bằng JNDI.
-6. Viết unit test chứng minh split chuỗi không phải parser an toàn.
-7. Tạo RDN từ `BasicAttributes` và `Rdn(Attributes)`, sau đó thêm vào DN bằng `LdapNameBuilder`.
-8. Tạo entry bằng `LdapTemplate.bind(...)`; kiểm tra objectClass và naming values.
-9. Viết `LdapTemplate.search(...)` filter theo UID, không parse DN để tìm user.
-10. Ánh xạ entry sang entity có `@Id Name dn` và thử repository finder theo UID.
-11. Đổi CN bằng ModifyDN; kiểm tra `deleteOldRDN` và giá trị CN cũ/mới.
-12. Cập nhật group `groupOfNames.member` theo full DN; xác minh sau rename.
-13. Thử xác thực bằng user search thay cho DN pattern chỉ chứa UID.
-14. Viết integration test cho Add, Search, ModifyDN, group reference và ACL.
-15. Đề xuất cách lưu business identity độc lập với DN để hỗ trợ đổi tên/di chuyển OU.
+1. Create an `inetOrgPerson` entry with DN `cn=Tran Thi Lan+uid=lan,ou=people,...`, ensuring AVAs and MUST attributes are present.
+2. Parse the DN with `LdapName`, fetch the most specific RDN, and verify `Rdn.size() == 2`.
+3. Use `Rdn.toAttributes()` to extract CN and UID by attribute type.
+4. Build a DN with reversed AVA order; verify no dependency on the first AVA.
+5. Test a CN containing a literal comma and plus sign; parse with JNDI.
+6. Write a unit test proving string splitting is not a safe parser.
+7. Build an RDN from `BasicAttributes` and `Rdn(Attributes)`, then append it to a DN using `LdapNameBuilder`.
+8. Create the entry using `LdapTemplate.bind(...)`; verify `objectClass` and naming values.
+9. Write `LdapTemplate.search(...)` filtering by UID rather than parsing DNs to locate users.
+10. Map the entry to an entity with `@Id Name dn` and test a repository finder by UID.
+11. Change CN using ModifyDN; inspect `deleteOldRDN` and old/new CN values.
+12. Update `groupOfNames.member` with the full DN; verify after renaming.
+13. Test authentication via user search instead of a UID-only DN pattern.
+14. Write integration tests for Add, Search, ModifyDN, group references, and ACLs.
+15. Propose a way to store business identity independently of the DN to support renames and OU moves.
 
-**Tiêu chí hoàn thành:** phân biệt AVA với attribute value đa trị; parse RDN nhiều AVA đúng chuẩn; không dựa vào thứ tự hiển thị; xây DN an toàn; xử lý rename và giữ đúng tham chiếu/định danh trong Spring Data LDAP.
+**Completion criteria:** distinguish AVAs from multi-valued attribute values; parse multi-AVA RDNs properly; avoid relying on display order; build DNs safely; handle renames and preserve references/identities in Spring Data LDAP.
 
-## 21. Tổng kết và tài liệu tham khảo
+## 21. Summary and References
 
-Multi-valued RDN là **một RDN chứa nhiều AVA**, thường được phân cách bằng dấu `+`. Các AVA cùng tham gia đặt tên entry; thứ tự AVA không phải thứ tự ưu tiên. Dấu phẩy `,` phân cách RDN trong DN, còn dấu cộng đã escape chỉ là dữ liệu của AVA value.
+A multi-valued RDN is **one RDN containing multiple AVAs**, typically separated by `+`. The AVAs participate together in naming the entry; AVA order is not a priority order. Commas `,` separate RDNs in a DN, whereas an escaped plus sign is simply data inside an AVA value.
 
-Trong Java/Spring Data LDAP:
+In Java/Spring Data LDAP:
 
-- Parse bằng `LdapName` và `Rdn`, không tách chuỗi bằng dấu phẩy/dấu cộng.
-- Dùng `Rdn.toAttributes()` để lấy AVA theo attribute type.
-- Dùng `LdapNameBuilder` để tạo DN và phân biệt DN tương đối/full DN.
-- Kiểm tra schema, naming attributes và objectClass khi Add/ModifyDN.
-- Tách business identity khỏi DN nếu entry có thể rename hoặc move.
-- Kiểm thử với directory server thật cho schema, ACL, group reference và authentication.
+- Parse with `LdapName` and `Rdn`, without splitting strings on commas or plus signs.
+- Use `Rdn.toAttributes()` to retrieve AVAs by attribute type.
+- Use `LdapNameBuilder` to build DNs and distinguish relative DNs from full DNs.
+- Verify schema, naming attributes, and `objectClass` during Add/ModifyDN.
+- Decouple business identity from the DN if entries can be renamed or moved.
+- Test against a real directory server for schema, ACLs, group references, and authentication.
 
-Nguồn tham khảo:
+References:
 
-- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN, RDN, AVA và escaping.
-- [RFC 4512 — Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DIT, entry, attribute type, objectClass và naming.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Add, Modify, ModifyDN, Delete và naming value.
-- [Java SE — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html): parse, thao tác và so sánh DN.
-- [Java SE — Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html): RDN và chuyển sang Attributes.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapNameBuilder`, `LdapTemplate`, query và mapping.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, `@Entry`, `@Id` và repository.
-- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter escaping, phân biệt với DN escaping của RFC 4514.
+- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN, RDN, AVA, and escaping.
+- [RFC 4512 — Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DIT, entry, attribute type, objectClass, and naming.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Add, Modify, ModifyDN, Delete, and naming values.
+- [Java SE — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html): parsing, manipulating, and comparing DNs.
+- [Java SE — Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html): RDNs and converting to Attributes.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapNameBuilder`, `LdapTemplate`, queries, and mapping.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, `@Entry`, `@Id`, and repositories.
+- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter escaping, distinct from RFC 4514 DN escaping.

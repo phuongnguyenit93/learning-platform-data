@@ -1,297 +1,297 @@
-# Leader election là gì và những tác vụ cần một bên điều phối
+# What is leader election and which tasks need a single coordinator
 
-## Mục tiêu và bối cảnh
+## Objectives and context
 
-Trong chương **Bầu leader** của module **SPRING_CLOUD_KUBERNETES**, leader election giúp các replica phối hợp để một replica nắm vai trò điều phối một nhóm công việc tại một thời điểm theo giao thức đã chọn. Các replica còn lại có thể tiếp tục phục vụ chức năng khác và sẵn sàng tranh quyền khi cần thay thế leader.
+In the **Leader Election** chapter of the **SPRING_CLOUD_KUBERNETES** module, leader election enables replicas to coordinate so that one replica holds the role of coordinating a group of tasks at a time according to the chosen protocol. The remaining replicas can continue serving other functions and stand ready to compete for leadership when a replacement is needed.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện tác vụ cần một bên điều phối trong một ứng dụng Spring chạy nhiều Pod.
-- Giải thích vai trò candidate, leader, khóa phối hợp, gia hạn và chuyển quyền.
-- Phân biệt bầu leader với phân tải HTTP, chia việc cho worker và bảo đảm xử lý đúng một lần.
-- Chọn giữa leader election, CronJob, cơ chế claim theo công việc và việc để mọi replica tự làm.
-- Xác định bằng chứng cần có để đánh giá một lần failover thực sự thành công.
+- Identify tasks that require a single coordinator in a Spring application running across multiple Pods.
+- Explain the roles of candidate, leader, coordination lock, renewal, and leadership transfer.
+- Distinguish leader election from HTTP load balancing, worker task distribution, and guaranteed exactly-once processing.
+- Choose between leader election, CronJob, per-task claiming mechanisms, and letting every replica act independently.
+- Determine the evidence needed to evaluate whether a failover actually succeeded.
 
-Tình huống xuyên suốt là `catalog-service` có ba Pod. Mỗi Pod phục vụ API tra cứu danh mục. Ứng dụng còn cần đồng bộ danh mục từ một nguồn ngoài theo chu kỳ. Đội phát triển muốn có nhiều replica để tăng khả năng sẵn sàng của API, nhưng chỉ một bên khởi phát vòng đồng bộ chung.
+The running scenario is `catalog-service` with three Pods. Each Pod serves the catalog lookup API. The application also needs to synchronize the catalog from an external source periodically. The development team wants multiple replicas to increase API availability, but only one party should trigger the shared sync cycle.
 
-Các ví dụ là mô hình học tập. Phần mã chạy thử chỉ ghi log; phần điều phối có mã giả được đánh dấu rõ, không được coi là tích hợp leader election hoàn chỉnh.
+The examples are learning models. The runnable code snippet only logs output; the coordination section contains clearly marked pseudocode and must not be treated as a complete leader election integration.
 
-## 1. Vấn đề xuất hiện khi từ một tiến trình chuyển sang nhiều replica
+## 1. The problem that appears when moving from one process to multiple replicas
 
-Với một Pod, một phương thức `@Scheduled` gọi đồng bộ theo chu kỳ có vẻ đáp ứng yêu cầu. Khi tăng lên ba Pod, mỗi tiến trình có ApplicationContext và scheduler của riêng nó. Nếu cùng chứa bean được lập lịch, cả ba có thể khởi phát cùng loại công việc.
+With a single Pod, a `@Scheduled` method that invokes sync periodically seems to meet the requirement. When scaling up to three Pods, each process has its own `ApplicationContext` and its own scheduler. If they all contain the scheduled bean, all three can trigger the same kind of work.
 
-Spring lập lịch callback trên các instance bean tương ứng; tài liệu cũng lưu ý việc tạo nhiều instance của lớp chứa `@Scheduled` dẫn tới nhiều callback được lập lịch. Từ đó, trong mô hình mỗi Pod có một ứng dụng riêng, không thể coi annotation này là lịch duy nhất của toàn cụm. [Spring Framework: Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html#scheduling-annotation-support-scheduled).
+Spring schedules callbacks on the corresponding bean instances; the documentation also notes that creating multiple instances of a class containing `@Scheduled` leads to multiple scheduled callbacks. Therefore, in a model where each Pod runs its own application instance, this annotation cannot be treated as a cluster-wide single schedule. [Spring Framework: Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html#scheduling-annotation-support-scheduled).
 
-Một timeline minh họa:
+An illustrative timeline:
 
 ```text
-10:00:00  Pod A: bắt đầu đồng bộ danh mục
-10:00:00  Pod B: bắt đầu đồng bộ danh mục
-10:00:01  Pod C: bắt đầu đồng bộ danh mục
+10:00:00  Pod A: starts catalog sync
+10:00:00  Pod B: starts catalog sync
+10:00:01  Pod C: starts catalog sync
 ```
 
-Hậu quả tùy nghiệp vụ:
+Consequences depending on business logic:
 
-- Nguồn ngoài nhận ba lần gọi cho cùng một đợt dữ liệu.
-- Nhiều tiến trình ghi đè checkpoint hoặc tạo công việc trùng nhau.
-- Giới hạn tần suất của hệ thống ngoài bị tiêu thụ nhanh hơn dự kiến.
-- Log và báo cáo khiến người vận hành khó phân biệt một đợt xử lý với ba lần xử lý.
+- The external source receives three calls for the same batch of data.
+- Multiple processes overwrite checkpoints or create duplicate tasks.
+- The external system's rate limit is consumed faster than expected.
+- Logs and reports make it difficult for operators to distinguish a single processing run from three runs.
 
-Không phải mọi lần chạy song song đều sai. Nếu công việc được thiết kế phân vùng và mỗi Pod xử lý một tập khóa riêng, chạy song song có thể là yêu cầu đúng. Trước khi thêm leader election, cần viết rõ điều gì phải duy nhất và trong phạm vi nào.
+Not all parallel executions are wrong. If the work is designed to be partitioned and each Pod handles a distinct set of keys, parallel execution may be the exact requirement. Before adding leader election, clearly document what must be unique and within what scope.
 
-### Những cách xử lý dễ gây hiểu nhầm
+### Approaches that easily cause misconceptions
 
-| Cách làm | Phạm vi thực tế | Điều cần lưu ý |
+| Approach | Actual scope | What to keep in mind |
 | --- | --- | --- |
-| Dùng `synchronized` hoặc khóa Java | Một JVM | Không phối hợp các JVM ở các Pod khác nhau |
-| Đặt pool scheduler có một thread | Một scheduler trong tiến trình | Vẫn có thể có một scheduler ở mỗi Pod |
-| Đặt `replicas: 1` | Số replica được mong muốn cho workload | Giảm phương án dự phòng; thay thế/rollout vẫn cần xét tác vụ đang chạy |
-| Chọn Pod có tên nhỏ nhất | Quy ước của ứng dụng | Cần xử lý thay đổi thành viên và lỗi; bản thân phép so tên chưa là giao thức phối hợp an toàn |
-| Đặt Service phía trước các Pod | Đường request qua Service | Không quyết định scheduler nội bộ Pod nào được chạy |
+| Using `synchronized` or Java locks | Single JVM | Does not coordinate JVMs across different Pods |
+| Setting a single-threaded scheduler pool | Single scheduler inside one process | There can still be one scheduler per Pod |
+| Setting `replicas: 1` | Desired replica count for the workload | Reduces redundancy; replacement/rollout still requires handling in-flight tasks |
+| Picking the Pod with the lowest name | Application convention | Requires handling membership changes and failures; name comparison alone is not a safe coordination protocol |
+| Placing a Service in front of the Pods | Request path through the Service | Does not decide which Pod's internal scheduler is allowed to run |
 
-Leader election phù hợp khi cần nhiều candidate dự phòng nhưng muốn một vai trò điều phối chung được cấp quyền rõ ràng.
+Leader election is appropriate when you need multiple standby candidates while wanting a single shared coordination role to be explicitly granted.
 
-## 2. Leader election là một vai trò có phạm vi
+## 2. Leader election is a scoped role
 
-Các thuật ngữ cần phân biệt:
+Terms to distinguish:
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| Candidate | Replica đủ điều kiện tham gia bầu chọn |
-| Leader | Candidate hiện được giao vai trò điều phối trong một nhóm |
-| Follower/standby | Candidate chưa giữ vai trò leader; có thể tiếp quản khi điều kiện cho phép |
-| Lock/coordination record | Bản ghi dùng để các candidate phối hợp trạng thái lãnh đạo |
-| Renewal | Hành động duy trì quyền đang giữ theo giao thức |
-| Leadership loss | Candidate không còn được tiếp tục hành xử với vai trò leader |
-| Failover | Quá trình chuyển công việc điều phối sang candidate khác khi cần |
+| Candidate | A replica eligible to participate in the election |
+| Leader | The candidate currently granted the coordination role within a group |
+| Follower/standby | A candidate not currently holding the leader role; can take over when conditions permit |
+| Lock/coordination record | The record used by candidates to coordinate leadership state |
+| Renewal | The action of maintaining the currently held right according to the protocol |
+| Leadership loss | The candidate is no longer permitted to continue acting as leader |
+| Failover | The process of transferring coordination work to another candidate when needed |
 
-Leader không nhất thiết là Pod lâu đời nhất, mạnh nhất hoặc có tên đầu tiên. Tiêu chí thắng phụ thuộc implementation; không dựa vào những thuộc tính đó nếu giao thức không quy định.
+The leader is not necessarily the oldest Pod, the strongest Pod, or the first by name. Winning criteria depend on the implementation; do not rely on those attributes if the protocol does not specify them.
 
-Trong ví dụ:
-
-```text
-Phạm vi vai trò: điều phối đồng bộ danh mục
-Nhóm candidate: ba replica catalog-service của môi trường thử nghiệm
-Tài nguyên phối hợp: một khóa chung của nhóm
-Tác vụ dành cho leader: khởi phát đợt đồng bộ và quản lý checkpoint chung
-Tác vụ của mọi Pod: phục vụ API tra cứu, health check, cache cục bộ nếu cần
-```
-
-Một Pod có thể là leader cho vai trò đồng bộ danh mục nhưng không có vai trò gì trong một nhóm bầu chọn khác. Không tồn tại khái niệm tự động rằng một Pod trở thành leader cho mọi chức năng trong namespace hoặc mọi ứng dụng Spring trong cụm.
-
-### Xác định đúng nhóm bầu chọn
-
-Với thiết kế dùng đối tượng Kubernetes làm khóa, hợp đồng nhóm cần nêu ít nhất:
+In the example:
 
 ```text
-cluster/API đích
-loại tài nguyên khóa
-namespace của khóa
-tên khóa
-vai trò logic nếu implementation phân biệt nhiều vai trò
-implementation và định dạng bản ghi tương thích
+Role scope: catalog sync coordination
+Candidate group: three catalog-service replicas in the test environment
+Coordination resource: one shared lock for the group
+Leader-only tasks: triggering the sync batch and managing the shared checkpoint
+Tasks for every Pod: serving lookup APIs, health checks, local cache if needed
 ```
 
-Cùng `spring.application.name` không tự chứng minh các replica đang dùng cùng khóa. Hai candidate cấu hình khác tên khóa có thể trở thành hai leader của hai nhóm riêng mà không hề cạnh tranh với nhau.
+A Pod can be the leader for the catalog sync role while holding no role in another election group. There is no automatic concept where one Pod becomes the leader for every feature in a namespace or every Spring application in the cluster.
 
-Ngược lại, hai tác vụ độc lập dùng nhầm cùng một khóa có thể ngăn nhau hoạt động. Khi triển khai nhiều môi trường, tách khóa và quyền theo ranh giới môi trường; đừng để staging cạnh tranh với production.
+### Defining the election group properly
 
-## 3. Hình dung cơ chế phối hợp qua Lease
+For a design using a Kubernetes object as the lock, the group contract needs to specify at least:
 
-Kubernetes cung cấp đối tượng `Lease` trong API group `coordination.k8s.io` cho các nhu cầu phối hợp, bao gồm leader election. Các trường như danh tính holder và thời điểm gia hạn là dữ liệu có thể quan sát trên bản ghi. [Kubernetes: Leases](https://kubernetes.io/docs/concepts/architecture/leases/).
+```text
+target cluster/API
+lock resource type
+lock namespace
+lock name
+logical role if the implementation distinguishes multiple roles
+compatible implementation and record format
+```
 
-Luồng khái niệm của một cơ chế dựa trên Lease:
+Having the same `spring.application.name` does not prove by itself that replicas are using the same lock. Two candidates configured with different lock names can become two leaders of two separate groups without competing with each other at all.
+
+Conversely, two independent tasks mistakenly using the same lock can block each other from operating. When deploying multiple environments, isolate locks and permissions along environment boundaries; do not let staging compete with production.
+
+## 3. Visualizing coordination via Lease
+
+Kubernetes provides the `Lease` object in the `coordination.k8s.io` API group for coordination needs, including leader election. Fields such as holder identity and renewal time are observable data on the record. [Kubernetes: Leases](https://kubernetes.io/docs/concepts/architecture/leases/).
+
+Conceptual flow of a Lease-based mechanism:
 
 ```mermaid
 flowchart TD
-    S[Ứng dụng khởi động] --> C[Tham gia với vai trò candidate]
-    C --> A[Đọc và thử giành khóa chung]
-    A -->|Chưa thắng| W[Chờ và thử lại theo giao thức]
+    S[Application starts] --> C[Join as candidate]
+    C --> A[Read and try to acquire shared lock]
+    A -->|Did not win| W[Wait and retry per protocol]
     W --> A
-    A -->|Được cấp quyền| L[Bật công việc điều phối]
-    L --> R[Gia hạn và theo dõi quyền đang giữ]
-    R -->|Vẫn hợp lệ| L
-    R -->|Mất quyền| X[Dừng khởi phát công việc mới]
-    X --> P[Xử lý tác vụ đang chạy theo chính sách]
+    A -->|Granted| L[Enable coordination work]
+    L --> R[Renew and monitor held leadership]
+    R -->|Still valid| L
+    R -->|Lost leadership| X[Stop starting new work]
+    X --> P[Handle in-flight tasks per policy]
     P --> C
 ```
 
-Đường quay lại candidate phụ thuộc lifecycle của client và thành phần tích hợp; không giả định mọi thư viện tự lặp lại vô hạn giống sơ đồ. Sơ đồ diễn đạt trách nhiệm cần thiết của hệ thống, không thay thế API của implementation.
+The return path to candidate depends on the lifecycle of the client and integration component; do not assume every library loops indefinitely exactly like the diagram. The diagram expresses the required responsibilities of the system, not a replacement for the implementation's API.
 
-Những bước quan trọng là:
+The key steps are:
 
-1. Các candidate đọc trạng thái phối hợp.
-2. Candidate thử ghi để giành quyền; cơ chế kiểm soát cạnh tranh của API giúp phân xử các lần ghi đồng thời.
-3. Candidate thắng được phép khởi phát phần công việc được gắn với vai trò leader.
-4. Leader duy trì quyền bằng gia hạn theo quy tắc của client.
-5. Khi không còn giữ quyền, nó phải dừng hành vi dành riêng cho leader; candidate khác chỉ tiếp quản theo điều kiện của giao thức.
+1. Candidates read the coordination state.
+2. A candidate attempts a write to acquire leadership; the API's concurrency control mechanism arbitrates concurrent writes.
+3. The winning candidate is allowed to initiate the work tied to the leader role.
+4. The leader maintains its right through renewals according to the client's rules.
+5. When it no longer holds the right, it must stop leader-only behavior; another candidate only takes over under the protocol's conditions.
 
-Với Lease, thời hạn của lượt giữ khóa không đồng nghĩa đối tượng Lease sẽ bị xóa khi hết hạn. Không nên tự thêm một quy trình xóa khóa liên tục để làm cho election hoạt động.
+With a Lease, the expiration of a lock hold duration does not mean the Lease object will be deleted upon expiry. Do not add a separate process that continuously deletes the lock to make election work.
 
-Đừng áp mô hình gia hạn theo Lease một cách máy móc cho mọi implementation cũ dùng ConfigMap. Cần xem cách client thật sự phát hiện leader không còn hợp lệ và cách nó thu hồi quyền.
+Do not mechanically apply the Lease renewal model to every legacy implementation that uses ConfigMap. You need to examine how the client actually detects that a leader is no longer valid and how it revokes leadership.
 
-### Có thể có một khoảng không có leader hữu ích
+### There can be a gap with no useful leader
 
-Sau khi A ngừng gia hạn, B có thể phải chờ điều kiện tiếp quản, thực hiện request API, nhận quyền và khởi tạo công việc. Trong khoảng đó, chưa có replica nào làm được việc điều phối hữu ích.
-
-```text
-A ngừng gia hạn
-  -> candidate khác xác định có thể tiếp quản
-  -> ghi giành quyền thành công
-  -> khởi tạo vòng làm việc
-  -> xử lý được công việc đầu tiên
-```
-
-Khả năng bầu leader không loại bỏ khoảng gián đoạn này. Thiết kế cần chấp nhận độ trễ chuyển quyền và cách xử lý các công việc đã đến hạn trong khoảng trống.
-
-## 4. Những tác vụ thường cần một bên điều phối
-
-### 4.1. Khởi phát một đợt đồng bộ dùng chung
-
-`catalog-service` cần lấy phiên dữ liệu mới từ nguồn ngoài và tạo một đợt cập nhật chung. Nếu cả ba Pod làm cùng lúc, chi phí gọi ngoài và số công việc tạo ra có thể tăng ba lần.
-
-Một coordinator có thể:
-
-- Xác định phiên nguồn nào cần đồng bộ.
-- Tạo danh tính công việc ổn định cho phiên đó.
-- Chia công việc cho các worker nếu dữ liệu lớn.
-- Ghi checkpoint dùng chung sau khi tiến độ thực sự được lưu.
-
-Bầu một coordinator không có nghĩa bắt một Pod tự xử lý toàn bộ bản ghi danh mục. Phần điều phối có thể đơn nhất, còn phần xử lý dữ liệu được chia song song.
-
-### 4.2. Duy trì một phiên kết nối hoặc một vòng polling dùng chung
-
-Một nguồn ngoài có thể chỉ cho phép một phiên subscription của cùng tài khoản, hoặc đội vận hành muốn tránh nhiều vòng polling cùng lấy một luồng thay đổi. Leader có thể quản lý phiên đó, còn candidate khác chờ tiếp quản.
-
-Cần kiểm tra yêu cầu của nguồn: nếu nguồn hỗ trợ nhiều consumer và tự phân vùng an toàn, dùng cơ chế đó có thể phù hợp hơn việc giới hạn toàn hệ thống vào một consumer.
-
-### 4.3. Điều phối trạng thái dùng chung
-
-Một vòng reconcile có thể cần quyết định việc nào sẽ được tạo tiếp theo từ trạng thái chung. Chọn một bên điều phối giúp đơn giản hóa việc tránh nhiều tiến trình cùng ra quyết định giống nhau.
-
-Tuy nhiên, nếu các quyết định độc lập theo tenant hoặc theo partition, có thể dùng coordinator theo từng nhóm hoặc cơ chế claim theo khóa. Không ép mọi tenant vào một leader toàn cục khi không cần thiết.
-
-### 4.4. Một thành phần hạ tầng đã có HA theo leader
-
-Configuration Watcher có chế độ HA ở các phiên bản hỗ trợ: một replica chủ động theo dõi nguồn, các replica khác phục vụ vai trò dự phòng. Đây là ví dụ gần với phạm vi module về một tính năng thực sự có nhu cầu điều phối. Bật đúng chế độ HA của Watcher; không chỉ tăng số replica rồi giả định chúng sẽ tự phân công. [Spring Cloud Kubernetes: Configuration Watcher HA](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#high-availability).
-
-### Bảng đánh giá nhanh
-
-| Tác vụ | Có nên cân nhắc leader election? | Điều cần xác nhận |
-| --- | --- | --- |
-| Khởi phát một đợt đồng bộ chung trong ứng dụng chạy liên tục | Có | Tính duy nhất của đợt, checkpoint và cách tiếp quản |
-| Duy trì một phiên kết nối chung bắt buộc | Có | Cách đóng/mở phiên và xử lý leader cũ còn hoạt động |
-| Điều phối tạo công việc từ trạng thái dùng chung | Có thể | Có cần một coordinator hay chỉ cần claim theo từng công việc? |
-| Phục vụ HTTP API trên nhiều Pod | Thường không | Phân tải request và tính sẵn sàng của API |
-| Nạp cache trong bộ nhớ của từng Pod | Thường không | Mỗi tiến trình có cần cache riêng không? |
-| Đọc cấu hình riêng của mỗi ứng dụng | Thường không | Mỗi replica vẫn cần nhận cấu hình của nó |
-| Xử lý nhiều message độc lập từ hàng đợi | Thường ưu tiên cơ chế phân chia của hệ thống hàng đợi | Ack, retry, claim và khả năng xử lý lặp |
-| Chạy một batch độc lập theo lịch | Có phương án khác | CronJob hoặc scheduler chuyên dụng có đáp ứng tốt hơn không? |
-
-## 5. Phân biệt với discovery, phân tải và sức khỏe Pod
-
-Ba khái niệm dễ bị trộn lẫn khi cùng nằm trong một ứng dụng Spring Cloud Kubernetes:
-
-| Khả năng | Câu hỏi nó trả lời | Không tự trả lời |
-| --- | --- | --- |
-| DiscoveryClient | Các instance đích ở đâu và có thông tin gì? | Instance nào đang giữ vai trò điều phối? |
-| Service hoặc Spring Cloud LoadBalancer | Request này được gửi tới instance nào theo cách cấu hình? | Scheduler nội bộ của Pod nào được phép chạy? |
-| Leader election | Candidate nào được cấp vai trò điều phối của nhóm? | Mọi request HTTP phải đi qua Pod đó hay không? |
-| Readiness/liveness | Pod có đáp ứng điều kiện sức khỏe đã thiết kế? | Công việc nghiệp vụ chung có tiến triển đúng hay không? |
-
-Trong ví dụ, cả A, B và C có thể là instance tốt để phục vụ API tra cứu. Chỉ A giữ quyền khởi phát đồng bộ. Nếu cấu hình readiness của B và C thành thất bại chỉ vì chúng không phải leader, ứng dụng sẽ mất phần lớn khả năng phục vụ API một cách không cần thiết.
-
-Có một vòng phụ thuộc cần tránh: client chờ Pod Ready rồi mới tham gia bầu, trong khi readiness lại chờ Pod trở thành leader. Hai điều kiện như vậy có thể ngăn hệ thống khởi động công việc điều phối. Chọn điều kiện sẵn sàng theo chức năng thực tế và cách client election hoạt động.
-
-Một Service cũng không tự biết leader election record để chuyển toàn bộ request tới leader. Nếu một API bắt buộc xử lý tại leader, cần thiết kế đường định tuyến và hành vi khi đổi leader riêng; không suy ra nó từ nhãn chung của Service.
-
-## 6. Bầu leader không đồng nghĩa mỗi công việc chỉ chạy một lần
-
-Cần phân biệt ba yêu cầu:
-
-| Yêu cầu | Ví dụ | Cơ chế cần quan tâm |
-| --- | --- | --- |
-| Một bên khởi phát trong trạng thái ổn định | Một coordinator quét phiên nguồn mới | Leader election và gắn đúng công việc với leadership |
-| Không lặp tác dụng phụ cho cùng công việc | Không tạo hai bản ghi cho cùng phiên nguồn | Idempotency, ràng buộc duy nhất hoặc giao thức ở nơi xử lý |
-| Không mất công việc khi đổi leader | Phiên nguồn chưa xong được xử lý tiếp | Trạng thái bền vững, checkpoint, retry và recovery |
-
-Một tình huống lỗi điển hình:
+After A stops renewing, B may have to wait for takeover conditions, issue an API request, receive leadership, and initialize the work. During that interval, no replica performs useful coordination work.
 
 ```text
-1. A đang làm leader và gửi công việc W tới hệ thống đích.
-2. Hệ thống đích đã nhận W, nhưng A chưa ghi checkpoint hoàn thành.
-3. A bị treo hoặc mất kết nối tới Kubernetes API.
-4. B được cấp quyền lãnh đạo và đọc checkpoint cũ.
-5. B gửi lại W.
+A stops renewing
+  -> another candidate determines it can take over
+  -> write to acquire leadership succeeds
+  -> initializes the work loop
+  -> processes the first piece of work
 ```
 
-Cả A và B đều có thể đã hành động hợp lý theo thông tin tại thời điểm của chúng. Election không tự tạo một giao dịch chung giữa Kubernetes Lease, nguồn dữ liệu, nơi lưu checkpoint và hệ thống đích.
+Leader election capability does not eliminate this interruption window. The design must account for handover latency and how tasks that became due during the gap are handled.
 
-Tài liệu client-go cũng nêu rõ leader election không tự cung cấp bảo đảm fencing. Đây là giới hạn cần hiểu khi thiết kế, không phải lý do thay thư viện Java bằng Go. [Kubernetes client-go: leader election](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection).
+## 4. Tasks that commonly need a single coordinator
 
-### Ba công cụ bổ sung có mục đích khác nhau
+### 4.1. Triggering a shared synchronization batch
 
-**Idempotency:** lần xử lý lặp của cùng một công việc không tạo tác dụng phụ lặp ngoài ý muốn. Trong ví dụ, có thể dùng `catalog:source-version-42` làm mã công việc ổn định, nếu phiên nguồn đủ để nhận diện công việc.
+`catalog-service` needs to fetch a new data version from the external source and create a shared update batch. If all three Pods do this simultaneously, external call costs and created jobs can triple.
 
-**Checkpoint bền vững:** leader mới có thể biết phần nào đã được xử lý. Lưu tiến độ chỉ trong biến Java của leader cũ không giúp candidate khác tiếp tục sau khi tiến trình chết.
+A coordinator can:
 
-**Fencing:** nơi nhận thao tác có cơ chế nhận diện và từ chối quyền ghi đã lỗi thời. Một số tăng dần tùy ý trong bộ nhớ của mỗi Pod chưa phải fencing token dùng chung; token chỉ có ý nghĩa khi được cấp và được kiểm tra theo một giao thức phù hợp.
+- Determine which source version needs to be synced.
+- Create a stable job identity for that version.
+- Distribute work to workers if the data volume is large.
+- Write the shared checkpoint after progress is actually persisted.
 
-Không dùng Pod name hoặc mã phiên leadership làm idempotency key cho công việc W, vì khi đổi leader những giá trị đó thay đổi và W có thể bị coi là công việc mới. Cũng không mặc định `resourceVersion` hoặc `leaseTransitions` của Lease là fencing token sẵn dùng cho mọi hệ thống ngoài.
+Electing a coordinator does not mean forcing one Pod to process every catalog record by itself. The coordination part can be singular while data processing is split in parallel.
 
-## 7. Đặt trách nhiệm điều phối vào ứng dụng Spring
+### 4.2. Maintaining a shared connection session or polling loop
 
-Spring Cloud Kubernetes có implementation leader election tích hợp với ứng dụng Spring. Tài liệu phân biệt implementation ConfigMap kiểu cũ và native election; API sự kiện cũng khác: nhóm cũ có `OnGrantedEvent`/`OnRevokedEvent`, nhóm native có `StartLeadingEvent`/`StopLeadingEvent` cùng sự kiện nhận biết leader. Chọn tài liệu khớp dependency/release đang triển khai. [Spring Cloud Kubernetes: Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
+An external source may only allow one subscription session per account, or the operations team may want to avoid multiple polling loops pulling the same change stream. The leader can manage that session while other candidates wait to take over.
 
-Cài dependency hoặc bật một thuộc tính chưa tự chứng minh mọi `@Scheduled` của ứng dụng đã được bảo vệ. Phải có phần tích hợp điều khiển đúng tác vụ:
+You should check the source's requirements: if the source supports multiple consumers and partitions safely on its own, using that mechanism may be more appropriate than restricting the entire system to a single consumer.
+
+### 4.3. Coordinating shared state
+
+A reconcile loop may need to decide which task to create next from shared state. Choosing one coordinator simplifies preventing multiple processes from making the same decision simultaneously.
+
+However, if decisions are independent per tenant or per partition, you can use a per-group coordinator or a per-key claiming mechanism. Do not force every tenant behind a single global leader when unnecessary.
+
+### 4.4. An infrastructure component that already has leader-based HA
+
+Configuration Watcher has an HA mode in supported versions: one replica actively watches the source while other replicas serve in standby. This is a close example within the module's scope of a feature that genuinely has a coordination need. Enable the Watcher's HA mode properly; do not just increase the replica count and assume they will coordinate automatically. [Spring Cloud Kubernetes: Configuration Watcher HA](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#high-availability).
+
+### Quick evaluation table
+
+| Task | Should leader election be considered? | What to verify |
+| --- | --- | --- |
+| Triggering a shared sync batch in a continuously running application | Yes | Batch uniqueness, checkpointing, and takeover behavior |
+| Maintaining a mandatory single shared connection session | Yes | How sessions open/close and how a still-active old leader is handled |
+| Coordinating job creation from shared state | Possibly | Is one coordinator needed, or is per-job claiming sufficient? |
+| Serving HTTP APIs across multiple Pods | Usually no | Request load balancing and API availability |
+| Populating each Pod's in-memory cache | Usually no | Does each process need its own cache? |
+| Reading each application's own configuration | Usually no | Every replica still needs to receive its configuration |
+| Processing many independent messages from a queue | Usually prefer the queue system's partitioning mechanism | Ack, retry, claim, and duplicate handling capability |
+| Running an independent scheduled batch | Alternatives exist | Would a CronJob or dedicated scheduler fit better? |
+
+## 5. Distinguishing from discovery, load balancing, and Pod health
+
+Three concepts easily confused when placed together inside a Spring Cloud Kubernetes application:
+
+| Capability | Question it answers | What it does not answer by itself |
+| --- | --- | --- |
+| DiscoveryClient | Where are the target instances and what metadata do they have? | Which instance holds the coordination role? |
+| Service or Spring Cloud LoadBalancer | Which instance is this request routed to under the configuration? | Which Pod's internal scheduler is allowed to run? |
+| Leader election | Which candidate is granted the group's coordination role? | Whether all HTTP requests must go through that Pod |
+| Readiness/liveness | Does the Pod meet the designed health conditions? | Whether shared business work is progressing properly |
+
+In the example, A, B, and C can all be healthy instances for serving lookup APIs. Only A holds the right to trigger synchronization. If B and C are configured to fail readiness simply because they are not the leader, the application loses most of its API serving capacity unnecessarily.
+
+There is a dependency cycle to avoid: the election client waits for the Pod to become Ready before joining the election, while readiness waits for the Pod to become the leader. Such paired conditions can prevent the system from ever starting coordination work. Choose readiness conditions based on actual functionality and how the election client operates.
+
+A Service also does not automatically read a leader election record to route all requests to the leader. If an API must be handled by the leader, design the routing path and behavior during leader transitions explicitly; do not infer it from generic Service labels.
+
+## 6. Leader election does not mean each task runs only once
+
+Distinguish three requirements:
+
+| Requirement | Example | Mechanism to focus on |
+| --- | --- | --- |
+| Single initiator in steady state | One coordinator scans for a new source version | Leader election and properly binding work to leadership |
+| No duplicate side effects for the same task | Do not create two records for the same source version | Idempotency, unique constraints, or target-side protocol |
+| No lost work during leader transition | An unfinished source version continues to be processed | Durable state, checkpoints, retries, and recovery |
+
+A classic failure scenario:
+
+```text
+1. A is leader and sends task W to the target system.
+2. The target system receives W, but A has not yet written the completion checkpoint.
+3. A hangs or loses connectivity to the Kubernetes API.
+4. B is granted leadership and reads the old checkpoint.
+5. B sends W again.
+```
+
+Both A and B may have acted reasonably based on the information available to them at the time. Election does not automatically create a distributed transaction across the Kubernetes Lease, the data source, the checkpoint store, and the target system.
+
+The client-go documentation also states clearly that leader election does not provide fencing guarantees on its own. This is a limitation to understand during design, not a reason to replace a Java library with Go. [Kubernetes client-go: leader election](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection).
+
+### Three complementary tools with distinct purposes
+
+**Idempotency:** repeated processing of the same task does not produce unintended duplicate side effects. In the example, `catalog:source-version-42` can serve as a stable task identifier, provided the source version is sufficient to identify the task.
+
+**Durable checkpoint:** a new leader can see what has already been processed. Storing progress solely in a Java variable on the old leader does not help another candidate resume after the process dies.
+
+**Fencing:** the target receiving operations has a mechanism to recognize and reject stale writes. An arbitrary incrementing number in each Pod's memory is not a shared fencing token; a token is only meaningful when issued and validated under an appropriate protocol.
+
+Do not use the Pod name or leadership session ID as the idempotency key for task W, because during a leader transition those values change and W could be treated as a new task. Also do not assume a Lease's `resourceVersion` or `leaseTransitions` is a ready-made fencing token for every external system.
+
+## 7. Placing coordination responsibility in a Spring application
+
+Spring Cloud Kubernetes has a leader election implementation integrated with Spring applications. The documentation distinguishes between the legacy ConfigMap implementation and native election; the event APIs also differ: the legacy group uses `OnGrantedEvent`/`OnRevokedEvent`, while the native group uses `StartLeadingEvent`/`StopLeadingEvent` along with leader-awareness events. Choose documentation matching the dependency/release being deployed. [Spring Cloud Kubernetes: Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
+
+Installing a dependency or enabling a property does not prove every `@Scheduled` method in the application is protected. You must build the integration that controls the right tasks:
 
 ```mermaid
 flowchart LR
-    E[Client bầu leader] --> A[Adapter sự kiện hoặc lifecycle]
-    A --> G[Trạng thái phiên điều phối cục bộ]
-    G --> T[Trigger công việc dành cho leader]
-    T --> D[Checkpoint và định danh công việc bền vững]
-    T --> W[Worker hoặc hệ thống đích]
+    E[Leader election client] --> A[Event or lifecycle adapter]
+    A --> G[Local coordination session state]
+    G --> T[Leader-only task trigger]
+    T --> D[Durable checkpoint and task identity]
+    T --> W[Workers or target system]
 ```
 
-Mã giả dưới đây mô tả trách nhiệm, không phải API Java có sẵn:
+The pseudocode below describes responsibilities, not a ready-made Java API:
 
 ```text
-khi nhận quyền leader của vai trò catalog-sync:
-    tạo phiên điều phối cục bộ mới
-    cho phép trigger của vai trò này hoạt động
+on leadership granted for role catalog-sync:
+    create a new local coordination session
+    allow triggers for this role to operate
 
-khi tới lịch:
-    lấy phiên điều phối hiện tại
-    nếu phiên không còn hoạt động: bỏ qua lần trigger
-    xác định công việc từ phiên nguồn/checkpoint bền vững
-    trước khi khởi phát, kiểm tra lại phiên có còn hợp lệ
-    xử lý bằng định danh công việc ổn định và cơ chế chống lặp đã chọn
+on scheduled tick:
+    get current coordination session
+    if session is no longer active: skip this trigger
+    determine task from source version/durable checkpoint
+    before initiating, re-check that session is still valid
+    process using stable task identifier and chosen deduplication mechanism
 
-khi mất quyền:
-    vô hiệu hóa phiên hiện tại
-    dừng khởi phát công việc mới
-    xử lý tác vụ đang chạy theo chính sách dừng/hoàn tất có kiểm soát
+on leadership lost:
+    invalidate current session
+    stop initiating new tasks
+    handle in-flight tasks per controlled stop/completion policy
 ```
 
-Kiểm tra cờ cục bộ ngay trước khi chạy chỉ thu hẹp cửa sổ lỗi; quyền vẫn có thể mất ngay sau phép kiểm tra. Nó không thay thế fencing hoặc ràng buộc bảo vệ dữ liệu ở nơi nhận tác dụng phụ.
+Checking a local flag right before running only narrows the failure window; leadership can still be lost immediately after the check. It does not replace fencing or data-protection constraints at the side-effect target.
 
-Nếu có nhiều tác vụ trong một ứng dụng, adapter phải chọn đúng vai trò/nhóm. Không để một sự kiện của nhóm A vô tình bật hoặc tắt công việc của nhóm B.
+If there are multiple tasks in one application, the adapter must select the right role/group. Do not let an event from group A accidentally enable or disable group B's work.
 
-### Hai trách nhiệm cần được kiểm tra riêng
+### Two responsibilities that must be verified separately
 
-| Trách nhiệm | Ví dụ bằng chứng |
+| Responsibility | Example evidence |
 | --- | --- |
-| Client election chọn và duy trì quyền | Bản ghi khóa, log được/mất quyền, request gia hạn |
-| Ứng dụng tuân thủ quyền | Chỉ phiên điều phối hợp lệ khởi phát công việc; mất quyền thì ngừng nhận việc mới |
+| Election client selects and maintains leadership | Lock record, granted/lost logs, renewal requests |
+| Application respects leadership | Only a valid coordination session initiates work; stops accepting new work on loss |
 
-Một Lease được gia hạn đều không chứng minh scheduler đã gắn đúng leadership. Ngược lại, log ứng dụng tự nhận mình là leader cũng chưa chứng minh nó đang dùng đúng bản ghi phối hợp.
+A Lease being renewed regularly does not prove the scheduler is properly bound to leadership. Conversely, an application log claiming to be leader does not prove it is using the right coordination record.
 
-## 8. Bài thử nhỏ: thấy lịch chạy trên nhiều Pod
+## 8. Mini lab: observing the schedule run across multiple Pods
 
-Mục đích của bài thử đầu tiên là quan sát vấn đề trước khi tích hợp election. Cần một ứng dụng Spring Boot hiện có và môi trường thử nghiệm có thể chạy nhiều replica. Không gọi nguồn thật hoặc tạo tác dụng phụ nghiệp vụ trong bài thử này.
+The purpose of the first lab is to observe the problem before integrating election. You need an existing Spring Boot application and a test environment capable of running multiple replicas. Do not call real external sources or create business side effects in this lab.
 
-Bật scheduling trong package được ứng dụng quét:
+Enable scheduling in a package scanned by the application:
 
 ```java
 package example.catalog;
@@ -305,7 +305,7 @@ public class SchedulingDemoConfig {
 }
 ```
 
-Tạo một trigger chỉ ghi log:
+Create a trigger that only logs:
 
 ```java
 package example.catalog;
@@ -336,7 +336,7 @@ public class CatalogTickDemo {
 }
 ```
 
-Cấp tên Pod qua phần trích container specification:
+Inject the Pod name via the container specification snippet:
 
 ```yaml
 env:
@@ -346,18 +346,18 @@ env:
         fieldPath: metadata.name
 ```
 
-Chạy image chứa mã này với ba replica trong namespace thử nghiệm. Dùng công cụ thu log của môi trường hoặc, nếu workload dùng nhãn dưới đây, lệnh Bash:
+Run an image containing this code with three replicas in a test namespace. Use the environment's log collection tool or, if the workload uses the label below, the Bash command:
 
 ```bash
 kubectl -n shop-apps logs -l app=catalog-service \
   --all-containers=true --prefix=true --since=2m
 ```
 
-Kết quả cần tìm là cùng loại `catalog_sync_tick` xuất hiện từ ba Pod qua nhiều chu kỳ. Chúng không nhất thiết phát đúng cùng một mili giây vì thời điểm khởi động mỗi scheduler khác nhau.
+The expected observation is the same `catalog_sync_tick` event appearing from all three Pods over multiple cycles. They will not necessarily emit at the exact same millisecond because each scheduler starts at a different time.
 
-Bài thử **chưa có leader election**. Không dùng nó làm mã điều phối production. Sau khi có tích hợp election phù hợp, giữ một log riêng cho scheduler tick và một log riêng cho công việc thực sự được khởi phát; nhiều scheduler tick có thể vẫn xuất hiện nếu ứng dụng dùng cách gate ở bên trong callback.
+This lab **does not have leader election yet**. Do not use it as production coordination code. Once a proper election integration is in place, keep a separate log for the scheduler tick and a separate log for work actually initiated; multiple scheduler ticks may still appear if the application gates inside the callback.
 
-Ví dụ mong đợi sau tích hợp:
+Illustrative expected output after integration:
 
 ```text
 Pod A: scheduler_tick -> leader_work_started work=catalog:source-version-42
@@ -365,127 +365,127 @@ Pod B: scheduler_tick -> skipped_not_leader
 Pod C: scheduler_tick -> skipped_not_leader
 ```
 
-Đây là định dạng log minh họa do ứng dụng tự thiết kế. Framework không tự cung cấp các tên sự kiện này. Phần tích hợp còn phải xử lý mất quyền và trạng thái công việc như các mục trước.
+This is an illustrative log format designed by the application itself. The framework does not automatically provide these event names. The integration must also handle leadership loss and task state as discussed in the earlier sections.
 
-## 9. Chọn cơ chế đúng với loại công việc
+## 9. Choosing the right mechanism for the type of work
 
-Leader election thêm một vòng đời cần vận hành: credential Kubernetes, quyền đọc/ghi khóa, request gia hạn, ứng phó mất quyền và chuyển leader. Chỉ chọn nó khi vai trò điều phối liên tục mang lại lợi ích rõ ràng.
+Leader election adds an operational lifecycle: Kubernetes credentials, lock read/write permissions, renewal requests, leadership loss handling, and leader handovers. Choose it only when a continuous coordination role provides clear benefits.
 
-| Nhu cầu | Lựa chọn nên đánh giá trước | Lý do |
+| Need | Option to evaluate first | Reason |
 | --- | --- | --- |
-| Batch độc lập mỗi đêm, chạy xong rồi thoát | Kubernetes CronJob hoặc scheduler batch | Vòng đời công việc độc lập với API service |
-| Một coordinator liên tục, có nhiều candidate dự phòng | Leader election | Phù hợp vai trò điều phối dài hạn có chuyển quyền |
-| Nhiều công việc độc lập, cần tăng số worker | Hàng đợi và cơ chế claim/phân chia công việc | Bảo vệ ở cấp công việc, không gom toàn bộ xử lý vào một leader |
-| Một thao tác cập nhật trên một khóa dữ liệu | Transaction hoặc kiểm soát cạnh tranh tại kho dữ liệu | Đặt bảo vệ gần nơi lưu trạng thái cần bảo vệ |
-| Cache cục bộ hoặc tài nguyên riêng từng Pod | Mỗi Pod tự quản lý | Một leader không tự cập nhật trạng thái trong bộ nhớ của mọi tiến trình |
-| Tác vụ đã có hệ thống điều phối bên ngoài | Tận dụng hệ thống đó sau khi đánh giá | Tránh hai cơ chế phối hợp chồng lên nhau mà không rõ trách nhiệm |
+| Independent nightly batch that runs and exits | Kubernetes CronJob or batch scheduler | Job lifecycle is independent from the API service |
+| One continuous coordinator with multiple standby candidates | Leader election | Fits long-lived coordination roles with handover |
+| Many independent tasks needing more workers | Queue and task claim/partitioning mechanism | Protection at the task level without funneling all processing into one leader |
+| Single update operation on one data key | Transaction or concurrency control at the data store | Places protection close to the state being protected |
+| Local cache or Pod-specific resources | Each Pod manages its own | A single leader cannot automatically update in-memory state across every process |
+| Task already has an external orchestration system | Leverage that system after evaluation | Avoids two overlapping coordination mechanisms with unclear responsibilities |
 
-Với CronJob, `concurrencyPolicy: Forbid` giới hạn các lần chạy đồng thời của Jobs do **cùng một CronJob** tạo ra; không phải khóa chung giữa các CronJob độc lập hoặc mọi scheduler Spring. Tài liệu Kubernetes cũng yêu cầu thiết kế Job có tính idempotent vì có tình huống tạo trùng hoặc bỏ lỡ lần chạy. [Kubernetes: CronJob concurrency policy và giới hạn](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#concurrency-policy).
+For CronJob, `concurrencyPolicy: Forbid` restricts concurrent runs of Jobs created by **the same CronJob**; it is not a shared lock across independent CronJobs or Spring schedulers. Kubernetes documentation also requires designing Jobs to be idempotent because duplicate or missed runs can occur. [Kubernetes: CronJob concurrency policy and limitations](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#concurrency-policy).
 
-Với hàng đợi, cần hiểu riêng ack, retry, phân vùng và xử lý lặp. Việc broker phân việc không tự chứng minh mỗi tác dụng phụ xảy ra đúng một lần. Tuy nhiên, khi nhu cầu chính là phân chia hàng nghìn công việc độc lập, bầu một worker duy nhất thường làm giảm khả năng mở rộng không cần thiết.
+For queues, you need to understand ack, retry, partitioning, and duplicate handling separately. Broker task distribution does not prove every side effect occurs once. However, when the primary need is distributing thousands of independent tasks, electing a single worker usually reduces scalability unnecessarily.
 
-### Bốn câu hỏi trước khi quyết định
+### Four questions before deciding
 
-1. Điều gì cần duy nhất: người tạo lịch, một phiên kết nối, một job hay quyền ghi một bản ghi?
-2. Phạm vi duy nhất là toàn hệ thống, một tenant, một partition hay một nhóm ứng dụng?
-3. Khi bên đang làm chết, bên khác cần biết trạng thái nào để tiếp tục?
-4. Nếu có hai lần thực thi hoặc một lần bị bỏ lỡ, hệ thống sẽ phát hiện và phục hồi thế nào?
+1. What needs to be unique: the scheduler, a connection session, a job, or write access to a record?
+2. Is the uniqueness scope system-wide, per tenant, per partition, or per application group?
+3. When the active party dies, what state does another party need in order to continue?
+4. If an execution happens twice or is missed once, how will the system detect and recover?
 
-Nếu câu trả lời cuối cùng chỉ là “chắc sẽ không xảy ra vì đã có leader”, thiết kế chưa đủ.
+If the last answer is merely "it probably won't happen because we have a leader", the design is incomplete.
 
-## 10. Quan sát failover qua công việc hữu ích
+## 10. Observing failover through useful work
 
-Để đánh giá leader election, theo dõi cả quyền lãnh đạo và tiến độ công việc:
+To evaluate leader election, track both leadership status and work progress:
 
-| Nhóm bằng chứng | Ví dụ |
+| Evidence group | Examples |
 | --- | --- |
-| Phạm vi nhóm | Vai trò, cluster, loại khóa, namespace, tên khóa |
-| Danh tính | Pod/UID, candidate ID, phiên điều phối |
-| Quyền | Được cấp quyền, gia hạn, mất quyền, candidate mới tiếp quản |
-| Công việc | Work ID, checkpoint trước/sau, bắt đầu, hoàn thành, retry |
-| Tác dụng phụ | Kết quả ở hệ thống đích và dấu vết chống lặp |
+| Group scope | Role, cluster, lock type, namespace, lock name |
+| Identity | Pod/UID, candidate ID, coordination session |
+| Leadership | Granted, renewed, lost, new candidate took over |
+| Work | Work ID, checkpoint before/after, started, completed, retried |
+| Side effects | Result in target system and deduplication trace |
 
-Với profile dùng Lease, có thể quan sát bằng lệnh chỉ đọc trong môi trường được phép:
+For a Lease-based profile, you can observe using a read-only command in an authorized environment:
 
 ```bash
 kubectl -n shop-jobs get lease catalog-sync-coordinator \
   -o jsonpath='{.spec.holderIdentity}{"\t"}{.spec.renewTime}{"\t"}{.spec.leaseTransitions}{"\n"}'
 ```
 
-Tên khóa và namespace trong lệnh là ví dụ; phải thay bằng cấu hình thật. Nếu implementation dùng ConfigMap, tìm đúng nguồn thay vì kết luận không có leader chỉ vì không thấy Lease này.
+The lock name and namespace in the command are examples; replace them with actual configuration. If the implementation uses a ConfigMap, inspect the right source instead of concluding there is no leader just because this Lease is absent.
 
-Một lần chuyển quyền có thể có các mốc:
+A handover can have these milestones:
 
 ```text
-t0: lần cuối quan sát leader A hoàn thành công việc hữu ích
-t1: A ngừng gia hạn hoặc mất quyền
-t2: B được cấp quyền lãnh đạo
-t3: B đọc được checkpoint và khởi phát công việc
-t4: công việc đầu tiên của B hoàn thành ở hệ thống đích
+t0: last time leader A was observed completing useful work
+t1: A stops renewing or loses leadership
+t2: B is granted leadership
+t3: B reads the checkpoint and initiates work
+t4: B's first task completes at the target system
 ```
 
-Độ trễ từ `t1` đến `t2` mô tả một phần chuyển quyền. Độ trễ tới `t4` mới phản ánh lúc chức năng nghiệp vụ hoạt động hữu ích trở lại. Nếu B được bầu nhưng không đọc được checkpoint hoặc không truy cập được nguồn ngoài, công việc vẫn gián đoạn.
+Latency from `t1` to `t2` describes only part of the handover. Latency up to `t4` reflects when business functionality actually resumes useful work. If B is elected but cannot read the checkpoint or cannot reach the external source, work remains interrupted.
 
-Không lấy số Pod `Ready` làm số leader. Cũng không chỉ tìm một dòng log “became leader” rồi kết luận failover xong. Khi đo bằng log từ nhiều máy, cần xét đồng bộ đồng hồ và khoảng thời gian quan sát.
+Do not equate the number of `Ready` Pods with the number of leaders. Also do not look for a single "became leader" log line and conclude failover is done. When measuring via logs across multiple machines, account for clock skew and the observation window.
 
-Quyền API cũng là một phụ thuộc vận hành: khả năng đọc ConfigMap không tự cho phép tạo/gia hạn Lease. Khi gặp lỗi, phân biệt thiếu quyền, credential, mạng và admission trước khi tăng phạm vi Role. Bài khái niệm này không yêu cầu cấp quyền ghi lên Secret hay workload.
+API permissions are also an operational dependency: permission to read a ConfigMap does not automatically grant permission to create/renew a Lease. When troubleshooting errors, distinguish missing permissions, credentials, network, and admission before broadening a Role's scope. This conceptual lesson does not require write permissions on Secrets or workloads.
 
-## 11. Các hiểu nhầm cần loại bỏ
+## 11. Misconceptions to eliminate
 
-| Hiểu nhầm | Cách hiểu phù hợp |
+| Misconception | Appropriate understanding |
 | --- | --- |
-| Có ba Pod thì Kubernetes tự chọn một Pod để chạy `@Scheduled` | Scheduler trong từng tiến trình hoạt động theo cấu hình của ứng dụng; cần phối hợp nếu muốn giới hạn vai trò chung |
-| Leader của một tác vụ phải nhận mọi HTTP request | Vai trò điều phối và đường phục vụ request có thể độc lập |
-| Follower là Pod hỏng hoặc vô ích | Nó có thể phục vụ API, làm worker hoặc chờ tiếp quản |
-| Bật election tự bảo vệ mọi phương thức có annotation | Ứng dụng phải gắn đúng tác vụ với lifecycle của leadership |
-| Khóa có một holder thì chỉ có một tác vụ thực tế đang chạy ở mọi tình huống | Tác vụ cũ có thể còn tồn tại; cần xử lý mất quyền và bảo vệ tác dụng phụ |
-| Leader mới tự nhận được toàn bộ bộ nhớ của leader cũ | Trạng thái cần tiếp tục phải được lưu/chuyển bằng cơ chế riêng |
-| Đổi leader làm `@Scheduled` tự chạy bù mọi lần bị bỏ lỡ | Chính sách công việc đến hạn và recovery phải được thiết kế rõ |
-| Mọi tác vụ chạy theo lịch đều cần leader election | CronJob, scheduler chuyên dụng hoặc bảo vệ theo từng job có thể phù hợp hơn |
-| Giảm thời gian chờ luôn làm hệ thống tốt hơn | Cần cân bằng thời gian phục hồi với độ trễ API và độ ổn định chuyển quyền |
+| With three Pods, Kubernetes automatically picks one Pod to run `@Scheduled` | The scheduler in each process acts per application config; coordination is needed to restrict a shared role |
+| The leader of a task must receive all HTTP requests | Coordination role and request-serving path can be independent |
+| A follower is a broken or useless Pod | It can serve APIs, act as a worker, or wait to take over |
+| Enabling election automatically protects every annotated method | The application must bind the right tasks to the leadership lifecycle |
+| Because the lock has one holder, only one task is actually running in all situations | Stale tasks may still exist; handle leadership loss and protect side effects |
+| A new leader automatically receives all memory from the old leader | State required to resume must be persisted/transferred via a separate mechanism |
+| Switching leaders makes `@Scheduled` automatically catch up on missed runs | Policy for due tasks and recovery must be explicitly designed |
+| Every scheduled task needs leader election | CronJob, a dedicated scheduler, or per-job protection may fit better |
+| Reducing wait times always makes the system better | Recovery time must be balanced against API latency and handover stability |
 
-Một trường hợp đặc biệt đáng kiểm tra là rollout. Candidate mới có thể lên trước khi candidate cũ dừng hẳn. Hợp đồng nhóm, quyền khóa và cách dừng công việc phải đúng cả khi thay image, không chỉ lúc một Pod bị chết đột ngột.
+A special case worth testing is rollout. A new candidate may start up before the old candidate has fully stopped. Group contracts, lock permissions, and task-stopping behavior must work properly during image upgrades as well, not just when a Pod crashes abruptly.
 
-## 12. Bài luyện tập và tiêu chí hoàn thành
+## 12. Practice exercises and completion criteria
 
-### Bài 1: Phân loại tác vụ
+### Exercise 1: Classify tasks
 
-Với mỗi tác vụ sau, chọn “mọi replica”, “một coordinator”, hoặc “claim/phân vùng theo công việc”, rồi giải thích phạm vi trạng thái:
+For each of the following tasks, choose "every replica", "one coordinator", or "per-task claim/partitioning", then explain the state scope:
 
-1. Nạp cache trong bộ nhớ của từng Pod sau khởi động.
-2. Mỗi phút phát hiện một phiên danh mục mới và tạo đợt đồng bộ chung.
-3. Xử lý 100.000 bản ghi độc lập đã được đưa vào hàng đợi.
-4. Duy trì một phiên subscription mà nguồn ngoài chỉ cho một kết nối dùng chung.
-5. Phục vụ API đọc danh mục trên ba Pod.
+1. Populating each Pod's in-memory cache after startup.
+2. Detecting a new catalog version every minute and creating a shared sync batch.
+3. Processing 100,000 independent records already placed in a queue.
+4. Maintaining a subscription session where the external source allows only one shared connection.
+5. Serving the catalog read API across three Pods.
 
-Hướng phân tích: cache cục bộ và API thường cần mọi replica phù hợp cùng tham gia; phát hiện phiên nguồn chung và phiên subscription hạn chế có thể cần một coordinator; hàng đợi cần xem cơ chế phân chia ở cấp công việc.
+Analysis guide: local caches and APIs usually need all healthy replicas to participate; detecting a shared source version and restricted subscription sessions may need one coordinator; queues require evaluating task-level partitioning mechanisms.
 
-### Bài 2: Mô tả lần chuyển leader
+### Exercise 2: Describe a leader transition
 
-Giả định A đã gửi công việc `catalog:source-version-42`, hệ thống đích đã nhận nhưng checkpoint chưa được ghi. A ngừng hoạt động; B được bầu.
+Assume A sent task `catalog:source-version-42`, the target system received it, but the checkpoint was not yet written. A stops running; B is elected.
 
-Hãy nêu:
+State:
 
-- B đọc được thông tin nào để quyết định tiếp tục?
-- Vì sao công việc có thể bị gửi lại?
-- Idempotency key phải giữ ổn định qua lần chuyển leader như thế nào?
-- Bằng chứng nào xác nhận nguồn dữ liệu và hệ thống đích đã nhất quán trở lại?
+- What information does B read to decide how to continue?
+- Why might the task be re-sent?
+- How must the idempotency key remain stable across the leader transition?
+- What evidence confirms the data source and target system are consistent again?
 
-### Bài 3: Viết hợp đồng điều phối
+### Exercise 3: Write a coordination contract
 
-Hoàn thiện một bản thiết kế ngắn cho ví dụ `catalog-service`:
+Complete a brief design for the `catalog-service` example:
 
 ```text
-Vai trò cần bầu:
-Nhóm candidate:
-Phạm vi/định danh khóa:
-Công việc chỉ dành cho leader:
-Công việc vẫn chạy ở mọi replica:
-Nguồn checkpoint bền vững:
-Định danh công việc và cách chống lặp:
-Hành vi khi mất quyền:
-Cách xử lý công việc đã đến hạn trong lúc chuyển quyền:
-Bằng chứng failover thành công:
+Role to elect:
+Candidate group:
+Lock scope/identifier:
+Leader-only tasks:
+Tasks running on every replica:
+Durable checkpoint source:
+Task identifier and deduplication approach:
+Behavior on leadership loss:
+Handling tasks due during handover:
+Evidence of successful failover:
 ```
 
-Bài học đạt mục tiêu khi bạn giải thích được vì sao một tác vụ cần một bên điều phối, giới hạn chính xác phần việc đó và mô tả được cách hệ thống phục hồi sau khi bên đang điều phối mất quyền. Từ hợp đồng này mới lựa chọn implementation Spring Cloud Kubernetes, loại khóa, quyền RBAC và tham số vận hành tương ứng.
+This lesson meets its goal when you can explain why a task needs a single coordinator, precisely scope that work, and describe how the system recovers after the coordinator loses leadership. From this contract, you then select the corresponding Spring Cloud Kubernetes implementation, lock type, RBAC permissions, and operational parameters.

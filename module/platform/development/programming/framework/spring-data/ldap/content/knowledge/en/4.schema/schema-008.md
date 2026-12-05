@@ -1,26 +1,26 @@
-# Thuộc tính chuỗi, nhị phân, thời gian và giá trị định danh
+# String, Binary, Timestamp, and Identifier Attributes
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java (các ví dụ dùng Java 17+) truy cập dịch vụ thư mục LDAP bằng Spring Data LDAP repository, Spring LDAP ODM và `LdapTemplate`. Directory lưu các entry theo DN (*Distinguished Name*), `objectClass` và schema. Mỗi thuộc tính LDAP có **syntax** quy định cấu trúc/định dạng giá trị; schema còn khai báo matching rule, số lượng giá trị, quyền sửa và các ràng buộc liên quan.
+In **SPRING_DATA_LDAP**, Java applications (examples use Java 17+) access an LDAP directory service using Spring Data LDAP repositories, Spring LDAP ODM, and `LdapTemplate`. The directory stores entries by DN (*Distinguished Name*), `objectClass`, and schema. Each LDAP attribute has a **syntax** defining value structure/format; the schema also declares matching rules, value cardinality, modifiability, and related constraints.
 
-Khi ánh xạ entry sang Java, không thể mặc định mọi giá trị đều là `String`. Một thuộc tính có thể là chuỗi UTF-8, dữ liệu nhị phân, thời gian theo Generalized Time, DN, số nguyên, boolean hoặc UUID. Cùng một ý nghĩa nghiệp vụ còn có thể có cách biểu diễn khác nhau giữa các LDAP server. Ví dụ `entryUUID` theo RFC 4530 là giá trị UUID dạng chuỗi chuẩn LDAP, trong khi `objectGUID` của Active Directory được truyền như một chuỗi octet nhị phân 16 byte.
+When mapping entries to Java, you cannot assume every value is a `String`. An attribute may hold UTF-8 strings, binary data, Generalized Time timestamps, DNs, integers, booleans, or UUIDs. Even the same business concept can be represented differently across LDAP servers. For example, RFC 4530 `entryUUID` is a standard LDAP string-formatted UUID, whereas Active Directory's `objectGUID` is transmitted as a 16-byte binary octet string.
 
-Bài học này giúp bạn đọc schema, lựa chọn kiểu Java, cấu hình `@Attribute`/ODM, chuyển đổi Generalized Time, xử lý binary và nhận diện định danh ổn định. Mục tiêu là **giữ đúng dữ liệu và ngữ nghĩa**, tránh lỗi chuyển mã, sai múi giờ, UUID đảo byte hoặc dùng DN có thể thay đổi làm khóa bền vững.
+This lesson helps you read schemas, choose Java types, configure `@Attribute`/ODM, convert Generalized Time, handle binary data, and recognize stable identifiers. The goal is **preserving data and semantics**, avoiding encoding corruption, timezone errors, byte-swapped UUIDs, or relying on mutable DNs as durable keys.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt LDAP syntax với Java runtime type và matching rule.
-- Nhận biết các syntax phổ biến: Directory String, Octet String, Generalized Time, DN, Integer, Boolean, JPEG và UUID.
-- Hiểu JNDI thường trả giá trị thuộc tính dưới dạng `String` hoặc `byte[]` tùy syntax/provider.
-- Ánh xạ binary bằng `@Attribute(type = Attribute.Type.BINARY)` và cấu hình binary attributes khi dùng JNDI.
-- Chuyển Generalized Time sang `Instant` bằng converter có quy tắc múi giờ rõ ràng.
-- Phân biệt `entryUUID`, `objectGUID`, `uid` và DN.
-- Kiểm thử giá trị đơn trị/đa trị, binary, thời gian và định danh trên LDAP test directory.
+- Distinguish LDAP syntax from Java runtime types and matching rules.
+- Recognize common syntaxes: Directory String, Octet String, Generalized Time, DN, Integer, Boolean, JPEG, and UUID.
+- Understand how JNDI typically returns attribute values as `String` or `byte[]` depending on syntax/provider.
+- Map binary attributes with `@Attribute(type = Attribute.Type.BINARY)` and configure binary attributes in JNDI.
+- Convert Generalized Time to `Instant` with converters having explicit timezone rules.
+- Distinguish `entryUUID`, `objectGUID`, `uid`, and DN.
+- Test single-valued/multivalued, binary, timestamp, and identifier attributes against an LDAP test directory.
 
-## 1. Syntax của LDAP không phải kiểu Java
+## 1. LDAP Syntax Is Not a Java Type
 
-Trong LDAP, một attribute type được schema mô tả bằng tên/OID, syntax và các matching rule. **Syntax** nói giá trị có dạng gì; **matching rule** nói server so sánh hai giá trị như thế nào.
+In LDAP, an attribute type is described in the schema by its name/OID, syntax, and matching rules. **Syntax** says what shape a value has; **matching rules** say how the server compares two values.
 
-Ví dụ:
+Examples:
 
 ```text
 Attribute type:  mail
@@ -30,53 +30,53 @@ Java mapping:    String
 
 Attribute type:  jpegPhoto
 Syntax:          JPEG
-Matching rule:   phụ thuộc schema/server
+Matching rule:   depends on schema/server
 Java mapping:    byte[]
 
 Attribute type:  modifyTimestamp
 Syntax:          Generalized Time
 Matching rule:   generalizedTimeMatch / generalizedTimeOrderingMatch
-Java mapping:    Instant (qua converter)
+Java mapping:    Instant (via converter)
 ```
 
-Một giá trị Directory String có thể được truyền bằng UTF-8, nhưng JNDI không trả về một kiểu Java riêng cho `DirectoryString`; thông thường nó trả `String`. Một giá trị Octet String có thể là bất kỳ byte nào và JNDI trả `byte[]` khi provider nhận biết thuộc tính đó là binary. Giá trị Generalized Time vẫn thường đến Java dưới dạng chuỗi; ứng dụng phải chuyển đổi sang `Instant` hoặc kiểu thời gian phù hợp.
+A Directory String value may be transmitted as UTF-8, yet JNDI does not return a special Java type for `DirectoryString`; it normally returns `String`. An Octet String value can be arbitrary bytes, and JNDI returns `byte[]` when the provider recognizes that attribute as binary. Generalized Time values still commonly arrive in Java as strings; the application must convert them into `Instant` or an appropriate temporal type.
 
-### 1.1. Các syntax thường gặp
+### 1.1. Common Syntaxes
 
-| Syntax | OID | Ý nghĩa | Java mapping thường dùng |
+| Syntax | OID | Meaning | Common Java Mapping |
 |---|---|---|---|
-| Directory String | `1.3.6.1.4.1.1466.115.121.1.15` | Chuỗi Unicode theo encoding LDAP UTF-8 | `String` |
-| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | Dãy byte tùy ý, không nhất thiết đọc được như văn bản | `byte[]` |
-| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | Ngày/giờ có timezone | `String` ở JNDI; `Instant` qua converter |
-| DN | `1.3.6.1.4.1.1466.115.121.1.12` | Tên phân biệt của một entry | `javax.naming.Name` hoặc `String` theo mục đích |
-| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | Số nguyên LDAP | `String` ở JNDI; `BigInteger`/kiểu số qua converter |
-| Boolean | `1.3.6.1.4.1.1466.115.121.1.7` | Giá trị TRUE/FALSE | `String` ở JNDI; `Boolean` qua converter |
-| JPEG | `1.3.6.1.4.1.1466.115.121.1.28` | Nội dung ảnh JPEG | `byte[]` |
-| UUID (RFC 4530) | `1.3.6.1.1.16.1` | UUID 128-bit; LDAP encoding là chuỗi ASCII canonical | `String` rồi parse `UUID` |
+| Directory String | `1.3.6.1.4.1.1466.115.121.1.15` | Unicode string using LDAP UTF-8 encoding | `String` |
+| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | Arbitrary byte sequence, not necessarily readable text | `byte[]` |
+| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | Date/time with timezone | `String` in JNDI; `Instant` via converter |
+| DN | `1.3.6.1.4.1.1466.115.121.1.12` | Distinguished name of an entry | `javax.naming.Name` or `String` as needed |
+| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | LDAP integer | `String` in JNDI; `BigInteger`/numeric type via converter |
+| Boolean | `1.3.6.1.4.1.1466.115.121.1.7` | TRUE/FALSE value | `String` in JNDI; `Boolean` via converter |
+| JPEG | `1.3.6.1.4.1.1466.115.121.1.28` | JPEG image content | `byte[]` |
+| UUID (RFC 4530) | `1.3.6.1.1.16.1` | 128-bit UUID; LDAP encoding is canonical ASCII string | `String` parsed to `UUID` |
 
-Các OID trên là syntax được chuẩn hóa, nhưng **không có nghĩa mọi server đều triển khai mọi syntax hoặc mọi attribute type**. Schema thực tế của directory quyết định attribute nào được phép, matching rule nào áp dụng và attribute có operational/read-only hay không.
+These OIDs are standardized syntaxes, yet **that does not mean every server implements every syntax or every attribute type**. The directory's actual schema determines which attributes are permitted, which matching rules apply, and whether an attribute is operational or read-only.
 
-### 1.2. Syntax và matching rule là hai thứ khác nhau
+### 1.2. Syntax and Matching Rules Are Two Separate Things
 
-RFC 4517 xác định syntax và matching rule riêng. Cùng một kiểu dữ liệu có thể có quy tắc so sánh khác nhau:
+RFC 4517 defines syntaxes and matching rules independently. The same data type can have different comparison rules:
 
-| Matching rule | Ý nghĩa minh họa |
+| Matching Rule | Illustrative Meaning |
 |---|---|
-| `caseIgnoreMatch` | So sánh chuỗi không phân biệt hoa/thường |
-| `caseExactMatch` | So sánh chuỗi có phân biệt hoa/thường |
-| `octetStringMatch` | So sánh dãy byte |
-| `generalizedTimeMatch` | So sánh thời điểm theo Generalized Time |
-| `generalizedTimeOrderingMatch` | So sánh thứ tự thời gian |
-| `distinguishedNameMatch` | So sánh DN theo semantics của directory |
-| `uuidMatch` | So sánh UUID theo syntax UUID |
+| `caseIgnoreMatch` | Case-insensitive string comparison |
+| `caseExactMatch` | Case-sensitive string comparison |
+| `octetStringMatch` | Byte sequence comparison |
+| `generalizedTimeMatch` | Timestamp equality per Generalized Time |
+| `generalizedTimeOrderingMatch` | Chronological ordering comparison |
+| `distinguishedNameMatch` | DN comparison per directory semantics |
+| `uuidMatch` | UUID comparison per UUID syntax |
 
-Do đó, không nên giả định Java `String.equals()` có cùng semantics với LDAP equality filter. Ví dụ server có thể dùng `caseIgnoreMatch` cho `uid`, trong khi ứng dụng Java so sánh hai chuỗi phân biệt hoa/thường. Với ngày giờ có offset khác nhau, so sánh chuỗi theo thứ tự từ điển cũng không thay thế `generalizedTimeOrderingMatch`.
+Therefore, do not assume Java `String.equals()` has the same semantics as an LDAP equality filter. For instance, the server may use `caseIgnoreMatch` for `uid`, whereas the Java application compares two strings case-sensitively. For timestamps with different offsets, lexicographic string comparison does not substitute for `generalizedTimeOrderingMatch`.
 
-## 2. Chuỗi: Directory String, IA5 String và dữ liệu Unicode
+## 2. Strings: Directory String, IA5 String, and Unicode Data
 
-Directory String là syntax phổ biến cho `cn`, `sn`, `description` và nhiều thuộc tính người dùng. Theo RFC 4517, giá trị Directory String được mã hóa UTF-8 trong LDAP. JNDI LDAP provider thường đưa giá trị này thành `String`.
+Directory String is the common syntax for `cn`, `sn`, `description`, and many user attributes. Per RFC 4517, Directory String values are UTF-8 encoded in LDAP. The JNDI LDAP provider normally surfaces this value as `String`.
 
-Ví dụ:
+Example:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -87,11 +87,11 @@ objectClass: inetOrgPerson
 uid: lan
 cn: Lan Nguyen
 sn: Nguyen
-description: Nhân viên hỗ trợ khách hàng
+description: Customer support representative
 mail: lan@example.org
 ```
 
-Ánh xạ cơ bản:
+Basic mapping:
 
 ```java
 String uid = (String) attributes.get("uid").get();
@@ -100,17 +100,17 @@ String description =
         (String) attributes.get("description").get();
 ```
 
-Không tự chuyển mọi chuỗi LDAP qua ASCII. Directory String cho phép các code point Unicode; nếu dùng charset không phù hợp, tên có dấu tiếng Việt có thể bị hỏng.
+Never force all LDAP strings into ASCII. Directory String allows Unicode code points; using an incompatible charset can corrupt accented characters such as Vietnamese names.
 
-### 2.1. IA5 String không phải Directory String
+### 2.1. IA5 String Is Not Directory String
 
-IA5 String giới hạn ký tự trong bộ ký tự IA5/ASCII. Một số schema dùng IA5 String cho địa chỉ email, URL hoặc dữ liệu cần giới hạn ASCII. **Không được giả định** tất cả attribute có vẻ giống văn bản đều là Directory String.
+IA5 String restricts characters to the IA5/ASCII character set. Some schemas use IA5 String for email addresses, URLs, or ASCII-restricted data. **Never assume** every text-like attribute is a Directory String.
 
-Schema và matching rule mới quyết định dữ liệu được phép. Nếu ứng dụng chấp nhận email có ký tự Unicode hoặc internationalized domain, phải xác định rõ quy tắc ở tầng nghiệp vụ và server; không tự nới schema hoặc ép mọi giá trị thành ASCII.
+The schema and matching rules determine permitted data. If an application accepts emails with Unicode characters or internationalized domains, establish clear rules at the business and server tiers; do not arbitrarily relax schemas or coerce every value to ASCII.
 
-### 2.2. Đọc giá trị đơn trị và đa trị
+### 2.2. Reading Single-Valued and Multivalued Attributes
 
-LDAP attribute có thể chứa một hoặc nhiều giá trị. `Attribute.get()` chỉ lấy **một giá trị**; nếu attribute không ordered và có nhiều giá trị, giá trị được trả có thể là bất kỳ giá trị nào. Khi cần toàn bộ membership, certificate hay nhiều email, hãy duyệt `getAll()`:
+An LDAP attribute can hold one or multiple values. `Attribute.get()` retrieves only **one value**; if the attribute is unordered and has multiple values, the returned value could be any of them. When you need all memberships, certificates, or email addresses, iterate over `getAll()`:
 
 ```java
 import java.util.ArrayList;
@@ -132,7 +132,7 @@ static List<String> readAllStrings(
             Object value = all.next();
             if (!(value instanceof String text)) {
                 throw new IllegalStateException(
-                        "Attribute không phải chuỗi: "
+                        "Attribute is not a string: "
                                 + attribute.getID());
             }
             values.add(text);
@@ -144,24 +144,24 @@ static List<String> readAllStrings(
 }
 ```
 
-Không dùng `get(0)` để đại diện cho một tập giá trị unordered. Schema có `SINGLE-VALUE` hay không và matching rule quyết định semantics; đừng dựa vào thứ tự ngẫu nhiên của server.
+Do not use `get(0)` to represent an unordered value set. Whether the schema specifies `SINGLE-VALUE` and the matching rule govern semantics; do not rely on arbitrary server return order.
 
-## 3. Binary: Octet String, ảnh và certificate
+## 3. Binary Data: Octet String, Photos, and Certificates
 
-Binary attribute có thể chứa:
+Binary attributes may contain:
 
-- Ảnh đại diện như `jpegPhoto` hoặc `thumbnailPhoto`.
-- Chứng chỉ X.509 như `userCertificate`, `cACertificate`.
-- GUID, SID hoặc dữ liệu đặc thù của nhà cung cấp.
-- Các blob nhị phân do ứng dụng tự định nghĩa theo schema.
+- Profile photos such as `jpegPhoto` or `thumbnailPhoto`.
+- X.509 certificates such as `userCertificate`, `cACertificate`.
+- GUIDs, SIDs, or vendor-specific data.
+- Application-defined binary blobs per schema.
 
-Không chuyển các giá trị này thành chuỗi bằng charset mặc định. Một byte sequence có thể chứa byte NUL, byte ngoài UTF-8 hoặc cấu trúc ASN.1; nếu giải mã như văn bản, dữ liệu sẽ bị hỏng.
+Never convert these values to strings using a default charset. A byte sequence may contain NUL bytes, non-UTF-8 bytes, or ASN.1 structures; decoding them as text corrupts the data.
 
-### 3.1. JNDI trả binary dưới dạng byte[]
+### 3.1. JNDI Returns Binary Data as byte[]
 
-JNDI LDAP provider thường trả attribute value dưới dạng `String` hoặc `byte[]`. Danh sách binary mặc định phụ thuộc provider. Thuộc tính có option `;binary` thường được xử lý như binary; provider còn có thể có danh sách built-in như `jpegPhoto`, `userCertificate` và các thuộc tính liên quan.
+The JNDI LDAP provider typically returns attribute values as `String` or `byte[]`. The default binary list depends on the provider. Attributes carrying the `;binary` option are usually treated as binary; providers may also maintain a built-in list such as `jpegPhoto`, `userCertificate`, and related attributes.
 
-Với thuộc tính binary riêng, JNDI provider của Oracle hỗ trợ environment property:
+For custom binary attributes, Oracle's JNDI provider supports an environment property:
 
 ```java
 import java.util.Hashtable;
@@ -172,33 +172,33 @@ environment.put(
         "objectGUID myBinaryKey");
 ```
 
-Giá trị là danh sách tên attribute cách nhau bằng dấu cách. Đây là **JNDI provider property**, không phải LDAP schema OID và không phải quy tắc chung cho mọi LDAP client library.
+The value is a space-separated list of attribute names. This is a **JNDI provider property**, not an LDAP schema OID and not a universal rule across all LDAP client libraries.
 
-Một thuộc tính trả về:
+Checking a returned attribute:
 
 ```java
 Object raw = attributes.get("jpegPhoto").get();
 if (raw instanceof byte[] bytes) {
-    // Dữ liệu nhị phân; giữ nguyên bytes.
+    // Binary data; preserve bytes as-is.
 } else {
     throw new IllegalStateException(
-            "Provider không trả jpegPhoto dưới dạng byte[]");
+            "Provider did not return jpegPhoto as byte[]");
 }
 ```
 
-### 3.2. Option ;binary không đồng nghĩa với syntax
+### 3.2. The ;binary Option Is Not Synonymous with Syntax
 
-LDAP attribute description có thể có option:
+An LDAP attribute description can carry an option:
 
 ```text
 userCertificate;binary
 ```
 
-Option `;binary` là **transfer option** yêu cầu truyền giá trị ở dạng binary trong trường hợp phù hợp, ví dụ dữ liệu ASN.1 được mã hóa. Nó không thay đổi schema attribute type và không có nghĩa mọi attribute có syntax Octet String đều phải thêm option này. Hãy theo đúng yêu cầu của server và schema.
+The `;binary` option is a **transfer option** requesting binary transfer encoding when appropriate, such as ASN.1-encoded data. It does not alter the schema attribute type, nor does it mean every attribute with Octet String syntax must add this option. Follow the requirements of your server and schema.
 
-### 3.3. Spring LDAP ODM ánh xạ binary
+### 3.3. Mapping Binary Attributes in Spring LDAP ODM
 
-Trong Spring LDAP ODM, `@Attribute` có trường `type` để báo cho JNDI provider rằng giá trị phải được trả dưới dạng chuỗi hay binary:
+In Spring LDAP ODM, `@Attribute` has a `type` field to instruct the JNDI provider whether values should be returned as strings or binary:
 
 ```java
 import javax.naming.Name;
@@ -240,34 +240,34 @@ public class PersonEntry {
 }
 ```
 
-`Attribute.Type.BINARY` hướng dẫn mapping/provider dùng `byte[]`; `syntax` khai báo syntax OID để converter có thêm ngữ cảnh. Đây là hai thông tin liên quan nhưng khác nhau: **binary/string representation** không thay thế schema syntax.
+`Attribute.Type.BINARY` instructs the mapping/provider to use `byte[]`; `syntax` declares the syntax OID to provide extra context for converters. These are two related yet distinct pieces of information: **binary/string representation** does not replace schema syntax.
 
-Trong ví dụ, `jpegPhoto` được khai báo là JPEG syntax. Nếu schema của server hoặc attribute thực tế khác, phải thay đúng OID và kiểu; không gán syntax JPEG cho mọi blob.
+In this example, `jpegPhoto` is declared with JPEG syntax. If your server schema or actual attribute differs, supply the exact OID and type; never assign JPEG syntax to arbitrary blobs.
 
-### 3.4. Giới hạn kích thước và bảo vệ binary
+### 3.4. Size Limits and Protecting Binary Data
 
-Binary thường lớn hơn thuộc tính text. Khi tìm danh bạ, không nên tải ảnh hoặc certificate nếu màn hình không cần chúng. Hãy chọn projection chỉ chứa các attribute cần dùng bằng `LdapQueryBuilder.attributes(...)` hoặc `SearchControls.setReturningAttributes(...)` phù hợp với API đang dùng.
+Binary attributes are typically larger than text attributes. When searching a directory listing, avoid fetching photos or certificates unless the UI needs them. Use projections containing only required attributes via `LdapQueryBuilder.attributes(...)` or `SearchControls.setReturningAttributes(...)` as appropriate for your API.
 
-Nếu cần đọc ảnh:
+If reading a photo is necessary:
 
 ```java
 byte[] photo = entry.getPhoto();
 if (photo != null && photo.length > 2_000_000) {
-    throw new IllegalArgumentException("Ảnh vượt giới hạn ứng dụng");
+    throw new IllegalArgumentException("Photo exceeds application limit");
 }
 ```
 
-Giới hạn 2 MB ở đây chỉ là ví dụ nghiệp vụ. Hãy kiểm tra cả kích thước upload trước khi gửi LDAP, kích thước response, số entry đồng thời và áp lực heap. Không log nội dung binary hoặc Base64 certificate; không trả private key/secret attribute ra API.
+The 2 MB limit here is only a business example. Enforce limits on upload size before sending to LDAP, response size, concurrent entry counts, and heap pressure. Never log binary content or Base64 certificates; never expose private key or secret attributes via APIs.
 
-## 4. Thời gian: Generalized Time
+## 4. Timestamps: Generalized Time
 
-LDAP Generalized Time biểu diễn ngày và giờ, có timezone. Syntax OID:
+LDAP Generalized Time represents a date and time with a timezone. Syntax OID:
 
 ```text
 1.3.6.1.4.1.1466.115.121.1.24
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 20261126143000Z
@@ -275,34 +275,34 @@ Ví dụ:
 20261126073000-0700
 ```
 
-Các ví dụ biểu diễn dạng thời điểm theo UTC hoặc offset. Theo RFC 4517, timezone là thành phần bắt buộc của Generalized Time; dạng `Z` được khuyến nghị ưu tiên. Format đầy đủ thường gặp là:
+These examples express instants in UTC or with an offset. Per RFC 4517, the timezone is a mandatory part of Generalized Time; the `Z` form is recommended. The common full format is:
 
 ```text
 YYYYMMDDHH[MM[SS[.fraction]]](Z|+hh[mm]|-hh[mm])
 ```
 
-Fraction có thể biểu diễn phần của giờ, phút hoặc giây tùy độ chính xác đã xuất hiện. Một ứng dụng nên xác định **profile format được chấp nhận** thay vì viết parser quá đơn giản rồi tuyên bố hỗ trợ toàn bộ Generalized Time.
+Fractions can represent fractions of an hour, minute, or second depending on the precision present. An application should define an **accepted format profile** rather than writing an overly simplistic parser and claiming full Generalized Time support.
 
-### 4.1. Không ánh xạ thời gian bằng chuỗi tự do
+### 4.1. Do Not Map Timestamps as Free-Form Strings
 
-Nếu giữ thời gian dưới `String`:
+If timestamps are kept as `String`:
 
 ```java
 String modified = (String) attrs.get("modifyTimestamp").get();
 ```
 
-thì mỗi nơi sử dụng có thể tự parse theo một cách khác nhau, dễ gây:
+different call sites may parse them differently, easily causing:
 
-- Nhầm timezone của JVM với timezone của LDAP value.
-- So sánh chuỗi có offset khác nhau như thể cùng định dạng UTC.
-- Mất phần mili giây hoặc phần giây thập phân.
-- Lưu thời gian local mà không có offset.
+- Confusing the JVM timezone with the LDAP value's timezone.
+- Comparing strings with different offsets as if they shared UTC format.
+- Dropping milliseconds or fractional seconds.
+- Storing local time without an offset.
 
-Với timestamp của nghiệp vụ, `Instant` thường là lựa chọn tốt vì biểu diễn một điểm trên timeline UTC. Với lịch địa phương có quy tắc múi giờ, có thể cần `OffsetDateTime` hoặc `ZonedDateTime`, nhưng phải lưu/diễn giải zone theo hợp đồng rõ.
+For business instants, `Instant` is usually the best choice because it represents a point on the UTC timeline. For local calendars governed by timezone rules, `OffsetDateTime` or `ZonedDateTime` may be needed, with clear storage and zone interpretation contracts.
 
-### 4.2. Converter cho profile UTC đầy đủ giây
+### 4.2. Converter for the UTC Full-Seconds Profile
 
-Ví dụ sau cố ý hỗ trợ **một profile hẹp**: `yyyyMMddHHmmssZ`, tức đủ giây và UTC. Đây là profile ứng dụng chọn cho trường `modifyTimestamp` trong môi trường đã kiểm soát; parser không tuyên bố chấp nhận mọi biến thể hợp lệ của RFC 4517.
+The following example intentionally supports **a narrow profile**: `yyyyMMddHHmmssZ`, i.e., full seconds and UTC. This is the profile chosen for `modifyTimestamp` in a controlled environment; the parser does not claim to accept all valid RFC 4517 variants.
 
 **`GeneralizedTimeToInstantConverter.java`**
 
@@ -339,7 +339,7 @@ public class GeneralizedTimeToInstantConverter
             return utc.toInstant(ZoneOffset.UTC);
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException(
-                    "Generalized Time không đúng profile UTC giây đầy đủ",
+                    "Generalized Time does not match the UTC full-seconds profile",
                     ex);
         }
     }
@@ -380,13 +380,13 @@ public class InstantToGeneralizedTimeConverter
 }
 ```
 
-Hai converter được đăng ký dưới dạng Spring converter bean. Spring LDAP ODM hiện hành sử dụng `ConversionService` để chuyển giữa kiểu Java và giá trị LDAP; khi dùng Spring Boot, các converter bean có thể được ODM configuration nhận. Nếu tự cấu hình `ObjectDirectoryMapper`/`ConversionService` ngoài Boot, cần kết nối converter vào đúng conversion service mà mapper sử dụng.
+Both converters are registered as Spring converter beans. Modern Spring LDAP ODM uses `ConversionService` to convert between Java types and LDAP values; in Spring Boot, converter beans can be picked up by ODM configuration. If configuring `ObjectDirectoryMapper`/`ConversionService` manually outside Boot, wire the converters into the exact conversion service used by the mapper.
 
-**Chú ý độ chính xác:** profile trên ghi timestamp đến giây; phần nano giây trong `Instant` bị bỏ khi serialize. Nếu nghiệp vụ cần phần giây thập phân, hãy định nghĩa profile có fraction, parse và ghi chính xác, đồng thời kiểm thử server matching rule. Nếu directory trả offset `+0700` hoặc `-0500`, converter này phải từ chối; hãy dùng parser có hỗ trợ offset thay vì âm thầm diễn giải thành UTC.
+**Precision note:** the profile above writes timestamps to second precision; nanoseconds in `Instant` are truncated during serialization. If business logic needs fractional seconds, define a fraction-enabled profile, parse and format accurately, and test server matching rules. If the directory returns `+0700` or `-0500` offsets, this converter must reject them; use an offset-aware parser rather than silently treating them as UTC.
 
-### 4.3. Dùng converter trong ODM
+### 4.3. Using Converters in ODM
 
-Ví dụ một thuộc tính operational do server quản lý:
+Example of a server-managed operational attribute:
 
 ```java
 import java.time.Instant;
@@ -418,55 +418,55 @@ public class TimestampedPerson {
 }
 ```
 
-`modifyTimestamp` thường là operational attribute được server quản lý. `readonly=true` giúp ODM biết không nên ghi trường đó như một thuộc tính thông thường. Tên/khả năng trả về operational attribute và ACL phụ thuộc directory server; khi search thủ công, cần **yêu cầu rõ** attribute cần đọc. Không cố tự set `modifyTimestamp` để giả lập thời điểm cập nhật.
+`modifyTimestamp` is typically a server-managed operational attribute. `readonly=true` tells ODM not to write that field as a normal attribute. Operational attribute availability and ACLs depend on the directory server; during manual searches, **explicitly request** the attributes to read. Never try setting `modifyTimestamp` yourself to spoof modification times.
 
-### 4.4. Ngày giờ không phải lúc nào cũng Generalized Time
+### 4.4. Dates and Times Are Not Always Generalized Time
 
-Các directory có thể dùng:
+Directories may use:
 
-- `Generalized Time` cho timestamp chuẩn LDAP.
-- `UTC Time` trong schema cũ hoặc một số thuộc tính chuyên biệt.
-- Integer epoch seconds/milliseconds cho schema ứng dụng tự thiết kế.
-- Chuỗi local date theo format do tổ chức định nghĩa.
+- `Generalized Time` for standard LDAP timestamps.
+- `UTC Time` in legacy schemas or specialized attributes.
+- Integer epoch seconds/milliseconds for custom application schemas.
+- Local date strings in organization-defined formats.
 
-Không đoán kiểu chỉ từ tên thuộc tính có chữ `Date` hoặc `Time`. Kiểm tra schema, tài liệu server và dữ liệu thực trước khi chọn converter.
+Never guess a type solely because an attribute name contains `Date` or `Time`. Check the schema, server documentation, and real data before choosing a converter.
 
-## 5. Giá trị định danh: uid, DN, entryUUID và objectGUID
+## 5. Identifiers: uid, DN, entryUUID, and objectGUID
 
-Định danh là phần dễ gây lỗi dữ liệu nhất khi đồng bộ giữa LDAP và hệ thống khác. Bốn loại sau có ý nghĩa khác nhau:
+Identifiers are the most error-prone part of syncing between LDAP and external systems. These four types carry different meanings:
 
-| Giá trị | Ví dụ | Đặc tính |
+| Value | Example | Properties |
 |---|---|---|
-| `uid` | `lan` | Thuộc tính tên đăng nhập; uniqueness phụ thuộc schema/chính sách và phạm vi |
-| DN | `uid=lan,ou=people,dc=example,dc=org` | Địa chỉ entry trong cây LDAP; thay đổi khi rename/move |
-| `entryUUID` | `597ae2f6-16a6-1027-98f4-d28b5365dc14` | Operational UUID server gán theo RFC 4530 nếu server hỗ trợ |
-| `objectGUID` | UUID hiển thị dạng chuẩn | GUID 128-bit riêng của Active Directory, được truyền dưới dạng 16 byte |
+| `uid` | `lan` | Login username attribute; uniqueness depends on schema/policy and scope |
+| DN | `uid=lan,ou=people,dc=example,dc=org` | Entry's address in the LDAP tree; changes on rename/move |
+| `entryUUID` | `597ae2f6-16a6-1027-98f4-d28b5365dc14` | Server-assigned operational UUID per RFC 4530 if supported by server |
+| `objectGUID` | Standard-formatted UUID display | Active Directory's 128-bit GUID, transmitted as 16 bytes |
 
-### 5.1. DN là địa chỉ, không phải khóa bền vững
+### 5.1. DN Is an Address, Not a Durable Key
 
-DN xác định vị trí entry trong namespace hiện tại. Khi entry chuyển OU hoặc đổi RDN, DN thay đổi:
+The DN specifies an entry's location in the current namespace. When an entry moves OUs or changes its RDN, its DN changes:
 
 ```text
-Trước:
+Before:
   uid=lan,ou=employees,dc=example,dc=org
 
-Sau khi move:
+After move:
   uid=lan,ou=contractors,dc=example,dc=org
 ```
 
-Nếu hệ thống ngoài LDAP lưu DN làm khóa liên kết dài hạn, rename/move có thể làm tham chiếu lỗi thời. DN vẫn rất quan trọng để gọi `lookup`/`modifyAttributes` tại directory, nhưng không phải định danh bất biến trong mọi workflow.
+If an external system stores the DN as a long-term foreign key, renames/moves cause stale references. DNs remain essential for calling `lookup`/`modifyAttributes` against the directory, but they are not immutable identifiers across every workflow.
 
-### 5.2. entryUUID theo RFC 4530
+### 5.2. entryUUID per RFC 4530
 
-RFC 4530 định nghĩa `entryUUID` là operational attribute chứa UUID do server gán cho entry. Syntax UUID có OID `1.3.6.1.1.16.1`; attribute type `entryUUID` có OID `1.3.6.1.1.16.4`. Giá trị UUID trên LDAP được mã hóa dưới dạng **chuỗi ASCII theo định dạng UUID canonical**, ví dụ:
+RFC 4530 defines `entryUUID` as an operational attribute holding a server-assigned UUID for the entry. The UUID syntax has OID `1.3.6.1.1.16.1`; the `entryUUID` attribute type has OID `1.3.6.1.1.16.4`. UUID values in LDAP are encoded as **ASCII strings in canonical UUID format**, for example:
 
 ```text
 597ae2f6-16a6-1027-98f4-d28b5365dc14
 ```
 
-Không nhầm syntax UUID này với một thuộc tính GUID nhị phân bất kỳ.
+Do not confuse this UUID syntax with an arbitrary binary GUID attribute.
 
-Ví dụ đọc:
+Reading example:
 
 ```java
 import java.util.UUID;
@@ -477,37 +477,37 @@ static UUID readEntryUuid(Attributes attrs) throws Exception {
     Attribute attribute = attrs.get("entryUUID");
     if (attribute == null || attribute.size() != 1) {
         throw new IllegalStateException(
-                "entryUUID không có hoặc không đơn trị");
+                "entryUUID is missing or not single-valued");
     }
     Object value = attribute.get();
     if (!(value instanceof String text)) {
         throw new IllegalStateException(
-                "entryUUID phải được truyền dưới dạng UUID string");
+                "entryUUID must be transmitted as a UUID string");
     }
     return UUID.fromString(text);
 }
 ```
 
-`entryUUID` là operational attribute; không phải server nào cũng hỗ trợ RFC 4530. Khi tìm kiếm, client thường cần **yêu cầu rõ attribute** thay vì mặc định nhận mọi operational attribute. Quyền đọc cũng phụ thuộc ACL. Đừng gắn `entryUUID` vào schema của mọi server mà chưa xác nhận hỗ trợ.
+`entryUUID` is an operational attribute; not every server supports RFC 4530. When searching, clients usually need to **request the attribute explicitly** rather than expecting all operational attributes by default. Read access also depends on ACLs. Never assume `entryUUID` exists in every server's schema without confirming support.
 
-### 5.3. objectGUID của Active Directory
+### 5.3. Active Directory's objectGUID
 
-Active Directory có `objectGUID`, một GUID 128-bit được server gán cho object. Microsoft mô tả GUID này duy trì khi object được rename/move, trong khi DN thay đổi. Giá trị được lưu/trả ở dạng **octet string 16 byte**, không phải chuỗi UUID ASCII của RFC 4530.
+Active Directory provides `objectGUID`, a 128-bit GUID assigned by the server to an object. Microsoft documents that this GUID persists across renames/moves while the DN changes. The value is stored/returned as a **16-byte octet string**, not an RFC 4530 ASCII UUID string.
 
-Đọc qua JNDI:
+Reading via JNDI:
 
 ```java
 Object raw = attributes.get("objectGUID").get();
 if (!(raw instanceof byte[] guidBytes) || guidBytes.length != 16) {
-    throw new IllegalStateException("objectGUID phải có 16 byte");
+    throw new IllegalStateException("objectGUID must be 16 bytes");
 }
 ```
 
-Trong JNDI, cần bảo đảm provider nhận diện `objectGUID` là binary; có thể cấu hình `java.naming.ldap.attributes.binary` hoặc dùng `@Attribute(type = Attribute.Type.BINARY)` trong Spring LDAP ODM.
+In JNDI, ensure the provider recognizes `objectGUID` as binary; you can configure `java.naming.ldap.attributes.binary` or use `@Attribute(type = Attribute.Type.BINARY)` in Spring LDAP ODM.
 
-**Chú ý endian:** cấu trúc byte của GUID trong Active Directory dùng thứ tự little-endian cho ba trường đầu (`Data1`, `Data2`, `Data3`), còn tám byte cuối giữ thứ tự byte. Vì vậy không thể luôn dùng `ByteBuffer.getLong()` trực tiếp trên 16 byte rồi coi kết quả là `UUID` canonical.
+**Endianness note:** Active Directory's GUID byte layout uses little-endian ordering for the first three fields (`Data1`, `Data2`, `Data3`), while the last eight bytes preserve byte order. Therefore, you cannot simply call `ByteBuffer.getLong()` directly on the 16 bytes and treat the result as a canonical `UUID`.
 
-Hàm chuyển đổi ví dụ:
+Example conversion function:
 
 ```java
 import java.util.UUID;
@@ -515,7 +515,7 @@ import java.util.UUID;
 static UUID fromActiveDirectoryObjectGuid(byte[] bytes) {
     if (bytes == null || bytes.length != 16) {
         throw new IllegalArgumentException(
-                "objectGUID phải có đúng 16 byte");
+                "objectGUID must be exactly 16 bytes");
     }
 
     long mostSignificantBits =
@@ -538,7 +538,7 @@ static UUID fromActiveDirectoryObjectGuid(byte[] bytes) {
 }
 ```
 
-Ví dụ kiểm tra byte order:
+Byte order verification example:
 
 ```java
 byte[] adBytes = new byte[] {
@@ -553,31 +553,31 @@ UUID id = fromActiveDirectoryObjectGuid(adBytes);
 // 00112233-4455-6677-8899-aabbccddeeff
 ```
 
-Đây là cách chuyển đổi **đặc thù AD**. Không áp dụng nó cho mọi binary UUID attribute. Với RFC 4530, LDAP wire representation là chuỗi UUID canonical và có thể dùng `UUID.fromString` trực tiếp. Với vendor khác, phải theo tài liệu của schema/backend.
+This conversion is **AD-specific**. Do not apply it to arbitrary binary UUID attributes. For RFC 4530, the LDAP wire representation is a canonical UUID string and `UUID.fromString` can be used directly. For other vendors, follow the schema/backend documentation.
 
-### 5.4. Chọn định danh nào để lưu ở hệ thống ngoài?
+### 5.4. Which Identifier Should External Systems Store?
 
-| Mục đích | Lựa chọn phù hợp |
+| Purpose | Suitable Choice |
 |---|---|
-| Hiển thị login | `uid` hoặc `userPrincipalName` theo chính sách |
-| Thực hiện LDAP operation hiện tại | DN đã xác minh trong đúng directory/base |
-| Liên kết lâu dài với entry OpenLDAP có RFC 4530 | `entryUUID` nếu server hỗ trợ |
-| Liên kết lâu dài với object AD | `objectGUID` |
-| Hợp nhất nhiều directory/tenant | Cặp `directoryId + stableEntryId` |
+| Login display | `uid` or `userPrincipalName` per policy |
+| Performing current LDAP operations | Verified DN in the right directory/base |
+| Long-term link to an OpenLDAP entry with RFC 4530 | `entryUUID` if supported by server |
+| Long-term link to an AD object | `objectGUID` |
+| Consolidating multiple directories/tenants | Composite `directoryId + stableEntryId` |
 
-Không mặc định `uid` là duy nhất toàn forest hoặc giữa các tenant. Cũng không dùng một UUID để xác định endpoint LDAP; cùng một giá trị có thể tồn tại ở hai directory độc lập nếu không có ranh giới source.
+Never assume `uid` is unique across an entire forest or across tenants. Also never use a UUID alone to identify an LDAP endpoint; the same value could theoretically exist in two independent directories without a source boundary.
 
-## 6. ODM: ánh xạ String, binary, time và identity
+## 6. ODM: Mapping Strings, Binary Data, Timestamps, and Identity
 
-Spring LDAP Object-Directory Mapping (ODM) cung cấp:
+Spring LDAP Object-Directory Mapping (ODM) provides:
 
-- `@Entry`: khai báo objectClass của entity.
-- `@Id`: giữ DN dưới dạng `javax.naming.Name`.
-- `@Attribute`: ánh xạ property Java với LDAP attribute, có thể khai báo tên, syntax, type và readonly.
-- `@Transient`: bỏ qua property không được lưu vào LDAP.
-- `@DnAttribute`: ánh xạ thành phần RDN vào property String.
+- `@Entry`: declares the entity's objectClasses.
+- `@Id`: holds the DN as `javax.naming.Name`.
+- `@Attribute`: maps a Java property to an LDAP attribute, optionally specifying name, syntax, type, and readonly.
+- `@Transient`: ignores a property not stored in LDAP.
+- `@DnAttribute`: maps an RDN component into a String property.
 
-Ví dụ entity:
+Example entity:
 
 **`EmployeeEntry.java`**
 
@@ -619,7 +619,7 @@ public class EmployeeEntry {
             syntax = "1.3.6.1.4.1.1466.115.121.1.28")
     private byte[] photo;
 
-    // Nếu directory có hỗ trợ RFC 4530:
+    // If the directory supports RFC 4530:
     @Attribute(name = "entryUUID", readonly = true,
             syntax = "1.3.6.1.1.16.1")
     private String entryUuid;
@@ -649,27 +649,27 @@ public class EmployeeEntry {
 }
 ```
 
-Các trường `modifyTimestamp` và `entryUUID` là ví dụ về attribute do directory quản lý; khả năng tồn tại và quyền đọc phụ thuộc server. `jpegPhoto` chỉ hợp lệ nếu objectClass/schema của directory cho phép thuộc tính này. Khi ODM tạo entry mới, các objectClass khai báo trong `@Entry` và schema server phải tương thích.
+`modifyTimestamp` and `entryUUID` are examples of directory-managed attributes; their availability and read permissions depend on the server. `jpegPhoto` is only valid if the directory's objectClass/schema permits it. When ODM creates a new entry, the objectClasses declared in `@Entry` and the server schema must be compatible.
 
-### 6.1. Converter là một phần của hợp đồng mapping
+### 6.1. Converters Are Part of the Mapping Contract
 
-ODM dùng converter/conversion service để chuyển từ kiểu dữ liệu LDAP sang property Java. Khi không có converter phù hợp, mapping sang `Instant`/kiểu tùy chỉnh có thể thất bại.
+ODM uses converters/conversion services to translate between LDAP data types and Java properties. Without an appropriate converter, mapping to `Instant` or custom types may fail.
 
-Với Spring Boot, đăng ký converter như bean theo cơ chế Spring ConversionService mà ODM sử dụng. Nếu không dùng Boot auto-configuration, cấu hình `ObjectDirectoryMapper`/`ObjectDirectoryMapperConfiguration` và `ConversionService` rõ ràng, rồi gắn mapper vào `LdapTemplate`.
+With Spring Boot, register converters as beans according to the Spring ConversionService mechanism used by ODM. If not using Boot auto-configuration, configure `ObjectDirectoryMapper`/`ObjectDirectoryMapperConfiguration` and `ConversionService` explicitly, and attach the mapper to `LdapTemplate`.
 
-Không tạo một `Converter<String, Instant>` chỉ vì thấy timestamp đang là chuỗi rồi mong mọi bean trong ứng dụng tự dùng converter đó. Cần xác minh **ObjectDirectoryMapper thực sự nhận converter**, và test cả chiều đọc lẫn ghi.
+Do not write a `Converter<String, Instant>` simply because timestamps are strings and expect every bean in the application to pick it up automatically. Verify that **ObjectDirectoryMapper actually receives the converter**, and test both read and write directions.
 
-### 6.2. Operational attribute cần đánh dấu readonly
+### 6.2. Operational Attributes Should Be Marked readonly
 
-Một số attribute như `entryUUID`, `createTimestamp`, `modifyTimestamp` được server quản lý. Nếu ODM cố ghi chúng trong `update`, server có thể từ chối vì `NO-USER-MODIFICATION` hoặc ACL.
+Attributes like `entryUUID`, `createTimestamp`, and `modifyTimestamp` are server-managed. If ODM tries to write them during `update`, the server may reject the request due to `NO-USER-MODIFICATION` or ACLs.
 
-Khi ánh xạ, cân nhắc `@Attribute(readonly = true)`. Với thao tác đọc thủ công, chỉ yêu cầu attribute khi cần; operational attributes không nhất thiết được trả cùng user attributes mặc định. Không coi việc property Java có giá trị là quyền ghi vào directory.
+When mapping, consider `@Attribute(readonly = true)`. For manual read operations, request the attributes only when needed; operational attributes are not automatically returned alongside default user attributes. Never treat a non-null Java property value as permission to write back to the directory.
 
-## 7. JNDI: đọc kiểu runtime và xử lý giá trị đúng
+## 7. JNDI: Reading Runtime Types and Handling Values Properly
 
-`Attributes` là tập attribute; mỗi `Attribute` chứa một hay nhiều giá trị kiểu `Object`. Oracle JNDI LDAP provider thường trả `String` hoặc `byte[]`; không tự tạo `Instant`/`UUID`.
+`Attributes` is a collection of attributes; each `Attribute` holds one or more `Object` values. Oracle's JNDI LDAP provider typically returns `String` or `byte[]`; it does not create `Instant` or `UUID` automatically.
 
-Một hàm đọc một giá trị chuỗi có kiểm tra:
+A helper to read a single validated string value:
 
 ```java
 import javax.naming.NamingException;
@@ -681,22 +681,22 @@ static String requiredString(Attributes attrs, String name)
     Attribute attr = attrs.get(name);
     if (attr == null || attr.size() != 1) {
         throw new IllegalStateException(
-                name + " phải tồn tại và đơn trị");
+                name + " must exist and be single-valued");
     }
     Object value = attr.get();
     if (!(value instanceof String text)) {
         throw new IllegalStateException(
-                name + " không được provider trả về dạng String");
+                name + " was not returned as String by the provider");
     }
     return text;
 }
 ```
 
-Hàm này phù hợp với thuộc tính nghiệp vụ đã được schema quy định single-valued. Nếu attribute hợp lệ là multi-valued, hãy dùng một hàm đọc danh sách như mục 2.2.
+This helper suits business attributes defined as single-valued in the schema. If an attribute is validly multivalued, use a list-reading helper like the one in Section 2.2.
 
-### 7.1. Parse integer và boolean nghiêm ngặt
+### 7.1. Strict Integer and Boolean Parsing
 
-LDAP Integer syntax biểu diễn số nguyên; JNDI thường đưa về `String`. Nên dùng `BigInteger` nếu schema không giới hạn miền giá trị:
+LDAP Integer syntax represents whole numbers; JNDI usually returns `String`. Use `BigInteger` if the schema does not bound the value range:
 
 ```java
 import java.math.BigInteger;
@@ -716,13 +716,13 @@ static boolean parseLdapBoolean(String value) {
         return false;
     }
     throw new IllegalArgumentException(
-            "Boolean LDAP không hợp lệ: " + value);
+            "Invalid LDAP boolean: " + value);
 }
 ```
 
-Không dùng `Boolean.parseBoolean(value)` nếu cần phát hiện dữ liệu sai: phương thức đó trả `false` cho mọi chuỗi không phải `true`, có thể biến dữ liệu lỗi thành giá trị hợp lệ một cách âm thầm.
+Never use `Boolean.parseBoolean(value)` when you need to catch invalid data: that method returns `false` for any string other than `true`, silently turning malformed values into valid booleans.
 
-### 7.2. Đọc byte[] mà không làm mất dữ liệu
+### 7.2. Reading byte[] Without Data Loss
 
 ```java
 static byte[] requiredBinary(Attributes attrs, String name)
@@ -730,40 +730,40 @@ static byte[] requiredBinary(Attributes attrs, String name)
     Attribute attr = attrs.get(name);
     if (attr == null || attr.size() != 1) {
         throw new IllegalStateException(
-                name + " phải tồn tại và đơn trị");
+                name + " must exist and be single-valued");
     }
     Object value = attr.get();
     if (!(value instanceof byte[] bytes)) {
         throw new IllegalStateException(
-                name + " không được provider trả về byte[]");
+                name + " was not returned as byte[] by the provider");
     }
     return bytes.clone();
 }
 ```
 
-Không viết:
+Never write:
 
 ```java
 String corrupted = new String(binaryValue);
 ```
 
-vì constructor không chỉ định charset dùng charset mặc định và có thể làm mất byte. Nếu schema thực sự là text nhưng provider trả byte[], hãy chọn charset theo syntax/hợp đồng của attribute và kiểm thử encoding. Nếu schema là Octet String/Certificate/JPEG/GUID, giữ nguyên byte sequence và parse theo định dạng tương ứng.
+because the constructor without a charset uses the default charset and can corrupt bytes. If the schema is actually text yet the provider returns `byte[]`, choose the charset according to the attribute's syntax/contract and test the encoding. If the schema is Octet String/Certificate/JPEG/GUID, preserve the byte sequence and parse according to its format.
 
-## 8. Kiểm tra schema trước khi ánh xạ
+## 8. Checking the Schema Before Mapping
 
-Trước khi thiết kế entity, cần xác nhận:
+Before designing an entity, verify:
 
-- Attribute type có tồn tại trong schema không?
-- Syntax OID là gì?
-- Matching rule equality/ordering/substring là gì?
-- Attribute single-valued hay multi-valued?
-- Attribute là user attribute hay operational attribute?
-- Có `NO-USER-MODIFICATION`/read-only không?
-- ObjectClass nào cho phép attribute?
-- Tài khoản bind có quyền đọc/ghi không?
-- Directory có yêu cầu option `;binary` hay binary provider property không?
+- Does the attribute type exist in the schema?
+- What is the syntax OID?
+- What are the equality/ordering/substring matching rules?
+- Is the attribute single-valued or multivalued?
+- Is it a user attribute or an operational attribute?
+- Does it carry `NO-USER-MODIFICATION`/read-only restrictions?
+- Which objectClass permits the attribute?
+- Does the bind account have read/write permissions?
+- Does the directory require the `;binary` option or a JNDI binary provider property?
 
-Một lệnh kiểm tra schema trên OpenLDAP-compatible server:
+A schema inspection command on an OpenLDAP-compatible server:
 
 ```bash
 ldapsearch -LLL -H ldaps://ldap.example.org:636 \
@@ -771,21 +771,21 @@ ldapsearch -LLL -H ldaps://ldap.example.org:636 \
   -b "" -s base subschemaSubentry
 ```
 
-Sau đó dùng DN schema được trả về để đọc các định nghĩa `attributeTypes`/`objectClasses` nếu tài khoản được phép:
+Then use the returned schema DN to read `attributeTypes`/`objectClasses` definitions if the account is authorized:
 
 ```bash
 ldapsearch -LLL -H ldaps://ldap.example.org:636 \
   -D "cn=schema-reader,ou=service,dc=example,dc=org" -W \
-  -b "<DN-do-subSchemaSubentry-tra-ve>" -s base attributeTypes objectClasses
+  -b "<DN-returned-by-subschemaSubentry>" -s base attributeTypes objectClasses
 ```
 
-`<DN-do-subSchemaSubentry-tra-ve>` là placeholder cần thay bằng giá trị `subschemaSubentry` ở lệnh trước; `cn=Subschema` chỉ là tên thường gặp ở một số directory, không phải DN schema cố định của mọi server. Cú pháp tra cứu schema, quyền truy cập và việc server có công bố schema cho client khác nhau theo sản phẩm.
+`<DN-returned-by-subschemaSubentry>` is a placeholder to replace with the `subschemaSubentry` value from the previous command; `cn=Subschema` is merely a common name in some directories, not a fixed schema DN across all servers. Schema lookup syntax, access permissions, and whether the server exposes schema definitions to clients vary by product.
 
-**Không suy đoán OID từ tên thuộc tính.** Ví dụ `objectGUID` là thuộc tính Active Directory; `entryUUID` theo RFC 4530 có syntax riêng. Hai tên đều liên quan định danh nhưng schema và wire representation khác nhau.
+**Never guess OIDs from attribute names.** For example, `objectGUID` is an Active Directory attribute; RFC 4530 `entryUUID` has its own syntax. Both names relate to identity, yet their schemas and wire representations differ.
 
-## 9. LDIF cho chuỗi, thời gian và binary
+## 9. LDIF for Strings, Timestamps, and Binary Data
 
-Ví dụ entry text:
+Text entry example:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -799,27 +799,27 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Một custom schema có thể khai báo thuộc tính thời gian nghiệp vụ `employeeStartTime` với Generalized Time syntax. Ví dụ giá trị:
+A custom schema can declare a business timestamp attribute `employeeStartTime` with Generalized Time syntax. Example value:
 
 ```ldif
 employeeStartTime: 20250308143000Z
 ```
 
-Attribute custom chỉ hợp lệ sau khi schema server đã khai báo và objectClass cho phép nó. Không thêm một thuộc tính tùy ý vào entry production rồi mong directory tự hiểu syntax.
+Custom attributes are valid only after the server schema declares them and an objectClass permits them. Never add an arbitrary attribute to a production entry expecting the directory to infer its syntax.
 
-Binary value trong LDIF dùng dạng Base64 với dấu hai chấm kép:
+Binary values in LDIF use Base64 format with a double colon:
 
 ```text
 jpegPhoto:: /9j/4AAQSkZJRgABAQ...
 ```
 
-Chuỗi Base64 ở đây chỉ minh họa cách biểu diễn; muốn import phải thay bằng toàn bộ Base64 của một file JPEG hợp lệ. Không cắt chuỗi và không coi Base64 là nội dung LDAP thực sau khi import: server lưu byte sequence đã giải mã.
+The Base64 string here merely illustrates representation; to import, replace it with the complete Base64 encoding of a valid JPEG file. Never truncate the string, and never treat Base64 as the actual LDAP content after import: the server stores the decoded byte sequence.
 
-Các operational attributes như `createTimestamp`, `modifyTimestamp` hoặc `entryUUID` thường do server quản lý. Không cố nạp chúng từ LDIF user thông thường nếu server cấm sửa.
+Operational attributes such as `createTimestamp`, `modifyTimestamp`, or `entryUUID` are usually server-managed. Do not attempt to load them from ordinary user LDIFs if the server prohibits modification.
 
-## 10. Kiểm thử converter và mapping
+## 10. Testing Converters and Mapping
 
-### 10.1. Unit test Generalized Time
+### 10.1. Unit Testing Generalized Time
 
 **`GeneralizedTimeToInstantConverterTest.java`**
 
@@ -858,9 +858,9 @@ class GeneralizedTimeToInstantConverterTest {
 }
 ```
 
-Test này kiểm tra **profile UTC full seconds** của ví dụ. Nếu yêu cầu nhận mọi dạng Generalized Time theo RFC, cần mở rộng converter và bổ sung test cho offset, fraction, leap second và các độ chính xác khác.
+This test covers the example's **UTC full seconds profile**. If the requirement calls for accepting all RFC Generalized Time forms, extend the converter and add tests for offsets, fractions, leap seconds, and other precisions.
 
-### 10.2. Unit test chuyển đổi AD objectGUID
+### 10.2. Unit Testing AD objectGUID Conversion
 
 ```java
 import java.util.UUID;
@@ -887,96 +887,96 @@ class ActiveDirectoryGuidTest {
 }
 ```
 
-Test dùng một GUID đã biết để phát hiện lỗi đảo byte. Không thay test này bằng việc chỉ kiểm tra độ dài `byte[]` là 16; độ dài đúng không chứng minh thứ tự byte đúng.
+This test uses a known GUID to catch byte-ordering bugs. Do not replace it with just checking `byte[]` length == 16; correct length does not prove correct byte order.
 
-### 10.3. Integration test trên LDAP directory
+### 10.3. Integration Testing Against an LDAP Directory
 
-Chuẩn bị LDAP test directory có schema thật và một entry chứa:
+Prepare a test LDAP directory with a real schema and an entry containing:
 
-- `uid`/`cn` dạng Directory String.
-- `modifyTimestamp` do server tạo, nếu server hỗ trợ và cho phép đọc.
-- `jpegPhoto` có payload JPEG nhỏ, hợp lệ.
-- `entryUUID` nếu server triển khai RFC 4530; hoặc `objectGUID` nếu chạy Active Directory test.
+- `uid`/`cn` as Directory String.
+- Server-generated `modifyTimestamp`, if supported and readable.
+- `jpegPhoto` with a small, valid JPEG payload.
+- `entryUUID` if the server implements RFC 4530; or `objectGUID` if testing against Active Directory.
 
-Các assertion nên bao gồm:
+Assertions should include:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Đọc `cn` có tiếng Việt | Không mất ký tự Unicode |
-| Đọc `jpegPhoto` | JNDI/ODM trả `byte[]`, byte length hợp lệ |
-| Ghi/đọc lại ảnh | Byte sequence khớp; schema/server chấp nhận JPEG |
-| Đọc `modifyTimestamp` | Converter trả đúng `Instant` theo UTC |
-| Timestamp có offset không hỗ trợ | Converter báo lỗi rõ, không âm thầm lệch giờ |
-| Đọc `entryUUID` | Chuỗi parse thành UUID canonical khi server hỗ trợ |
-| Đọc `objectGUID` | 16 byte được chuyển đúng theo AD layout |
-| Yêu cầu operational attr không có quyền | Test nhận lỗi/quyền phù hợp, không coi là giá trị null hợp lệ |
-| Attribute multi-valued | Tất cả giá trị được đọc, không chỉ một giá trị tùy ý |
-| ODM update entity | Không ghi ngược operational attribute readonly |
+| Read `cn` with Vietnamese accents | No Unicode characters lost |
+| Read `jpegPhoto` | JNDI/ODM returns `byte[]` with expected byte length |
+| Write/read back image | Byte sequence matches; schema/server accepts JPEG |
+| Read `modifyTimestamp` | Converter returns accurate UTC `Instant` |
+| Timestamp with unsupported offset | Converter fails explicitly without silent timezone drift |
+| Read `entryUUID` | String parses into canonical UUID when supported by server |
+| Read `objectGUID` | 16 bytes convert accurately per AD layout |
+| Request operational attr without permission | Test handles permission/error properly, not treating it as valid null |
+| Multivalued attribute | All values are read, not an arbitrary single value |
+| ODM entity update | Does not write back readonly operational attributes |
 
-Integration test phải chạy trên server tương thích với schema/ACL của môi trường mục tiêu. Một embedded LDAP server tối giản có thể không triển khai `entryUUID`, `objectGUID`, custom schema, Generalized Time matching rule hoặc binary behavior giống production.
+Integration tests must run against a server compatible with the target environment's schema and ACLs. A minimal embedded LDAP server may not implement `entryUUID`, `objectGUID`, custom schemas, Generalized Time matching rules, or binary behavior identically to production.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Ép `(String) attr.get()` gây ClassCastException | Provider trả `byte[]` cho binary syntax | Kiểm tra schema và `Attribute.Type.BINARY`/JNDI binary property |
-| Ảnh/certificate bị hỏng | Giải mã byte bằng charset hoặc Base64 sai | Giữ nguyên bytes; chỉ Base64 ở ranh giới text/LDIF/API |
-| ODM không map `byte[]` đúng | `@Attribute` để mặc định STRING | Đặt `type=Attribute.Type.BINARY` và syntax đúng |
-| Timestamp lệch múi giờ | Parse thành local time hoặc dùng timezone mặc định JVM | Parse offset rõ ràng, chuẩn hóa `Instant`/UTC |
-| Timestamp bị từ chối | Converter chỉ hỗ trợ UTC full seconds nhưng server trả offset/fraction | Mở rộng parser theo profile thật, không bỏ timezone |
-| So sánh timestamp bằng chuỗi sai | Offset hoặc độ chính xác khác nhau | Dùng matching rule LDAP và kiểu thời gian chuẩn |
-| `UUID.fromString` báo lỗi | Giá trị không phải UUID canonical string | Kiểm tra syntax/wire format và server |
-| AD objectGUID ra UUID khác | Sai endian hoặc coi byte như RFC 4530 UUID | Dùng conversion AD riêng và test byte order |
-| Không thấy `entryUUID` | Server không hỗ trợ, ACL hoặc chưa request operational attr | Kiểm tra RFC 4530 support, projection và quyền đọc |
-| Update entity bị từ chối | Cố ghi operational attribute | Dùng `readonly=true` hoặc tách read model/write model |
-| `Attribute.get()` trả giá trị không mong đợi | Attribute multi-valued, không ordered | Duyệt `getAll()` và xử lý collection |
-| Filter equality không giống Java equals | LDAP matching rule khác | Kiểm tra schema/matching rule; không tự suy luận từ Java |
-| Binary response quá lớn | Projection rộng hoặc không giới hạn payload | Chỉ request thuộc tính cần thiết, giới hạn kích thước |
+| Casting `(String) attr.get()` throws ClassCastException | Provider returned `byte[]` for binary syntax | Check schema and `Attribute.Type.BINARY`/JNDI binary property |
+| Corrupted image/certificate | Decoded bytes with charset or wrong Base64 handling | Preserve raw bytes; use Base64 only at text/LDIF/API boundaries |
+| ODM fails to map `byte[]` properly | `@Attribute` left at default STRING | Set `type=Attribute.Type.BINARY` and proper syntax |
+| Timestamp timezone drift | Parsed as local time or relied on JVM default timezone | Parse offset explicitly; normalize to `Instant`/UTC |
+| Timestamp rejected | Converter supports only UTC full seconds while server returns offset/fraction | Extend parser to match real profile; never drop timezone |
+| Timestamp string comparison fails | Differing offsets or precisions | Use LDAP matching rules and proper temporal types |
+| `UUID.fromString` fails | Value is not a canonical UUID string | Check syntax/wire format and server |
+| AD objectGUID yields wrong UUID | Wrong endianness or treated bytes as RFC 4530 UUID | Use AD-specific conversion and test byte order |
+| Missing `entryUUID` | Server lacks support, ACLs, or operational attr wasn't requested | Check RFC 4530 support, projection, and read permissions |
+| Entity update rejected | Attempted to write operational attribute | Use `readonly=true` or separate read/write models |
+| `Attribute.get()` returns unexpected value | Attribute is multivalued and unordered | Iterate `getAll()` and handle as collection |
+| Equality filter differs from Java equals | LDAP matching rule behaves differently | Check schema/matching rule; never infer from Java |
+| Oversized binary response | Broad projection or unbounded payload | Request only needed attributes; enforce size limits |
 
-## 12. Bảo mật và vận hành
+## 12. Security and Operations
 
-Các thuộc tính nhị phân/thời gian/định danh có thể chứa dữ liệu nhạy cảm:
+Binary, timestamp, and identifier attributes can contain sensitive data:
 
-1. **Không log binary** hoặc certificate content; log kích thước/loại và correlation ID nếu cần.
-2. Không trả `userCertificate`, `jpegPhoto` hoặc GUID/SID nội bộ cho API công khai nếu không có nhu cầu.
-3. Áp dụng ACL tối thiểu cho operational attributes; không phải mọi tài khoản bind đều cần đọc `entryUUID`/`objectGUID`.
-4. Không coi UUID là secret hoặc credential; nó là định danh, vẫn có thể là dữ liệu nhạy cảm khi liên kết hồ sơ.
-5. Giới hạn kích thước binary khi upload/download để tránh memory exhaustion.
-6. Không dùng timezone mặc định JVM làm timezone LDAP; lưu timestamp chuẩn UTC hoặc offset rõ ràng.
-7. Khi đồng bộ định danh, lưu source/directory ID cùng stable ID để tránh collision giữa các directory độc lập.
-8. Khi DN thay đổi, cập nhật locator hiện tại nhưng giữ stable ID theo backend nếu nghiệp vụ cần liên kết lâu dài.
-9. Không tự sửa schema hoặc converter production chỉ để bỏ qua lỗi mapping; thay đổi schema cần quy trình versioning và compatibility.
+1. **Never log binary data** or certificate contents; log size/type and a correlation ID if needed.
+2. Do not expose `userCertificate`, `jpegPhoto`, or internal GUIDs/SIDs in public APIs without a clear need.
+3. Apply least-privilege ACLs for operational attributes; not every bind account needs to read `entryUUID`/`objectGUID`.
+4. Do not treat UUIDs as secrets or credentials; they are identifiers, yet can still be sensitive when correlating profiles.
+5. Limit binary sizes on upload and download to prevent memory exhaustion.
+6. Never use the JVM default timezone as the LDAP timezone; store UTC timestamps or explicit offsets.
+7. When syncing identifiers, store source/directory IDs alongside stable IDs to avoid collisions across independent directories.
+8. When a DN changes, update the current locator while keeping the backend's stable ID if business logic requires long-term linking.
+9. Never alter production schemas or converters just to suppress mapping errors; schema changes require versioning and compatibility workflows.
 
-**Đừng nhầm stable ID với quyền truy cập.** Biết `entryUUID` hay `objectGUID` không có nghĩa người dùng có quyền đọc hoặc sửa entry. LDAP server vẫn áp dụng authentication, ACL và schema validation cho từng thao tác.
+**Do not confuse a stable ID with access permissions.** Knowing an `entryUUID` or `objectGUID` does not mean a user has permission to read or edit the entry. The LDAP server still enforces authentication, ACLs, and schema validation on every operation.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. LDAP syntax và matching rule khác nhau ở điểm nào?
-2. Vì sao JNDI thường trả `String` hoặc `byte[]` thay vì tự trả `Instant`/`UUID`?
-3. Directory String được mã hóa thế nào trên LDAP? Vì sao không ép mọi text sang ASCII?
-4. Octet String khác `;binary` option như thế nào?
-5. Khi nào cần `@Attribute(type = Attribute.Type.BINARY)`?
-6. Generalized Time có timezone ra sao? Vì sao nên chuẩn hóa thời gian thành `Instant`?
-7. Converter UTC full seconds trong bài từ chối giá trị `+0700` vì lý do gì?
-8. Vì sao `Attribute.get()` không đủ cho attribute đa trị unordered?
-9. `entryUUID` theo RFC 4530 được truyền dưới dạng gì và operational attribute có ý nghĩa gì?
-10. Vì sao `objectGUID` của Active Directory cần xử lý endian riêng?
-11. DN, `uid`, `entryUUID` và `objectGUID` khác nhau thế nào về tính ổn định?
-12. Vì sao phải yêu cầu operational attributes rõ ràng và kiểm tra ACL?
-13. `@Attribute(readonly=true)` có tác dụng gì khi ánh xạ timestamp/UUID do server quản lý?
-14. Một UUID giống nhau ở hai directory độc lập có đủ để làm khóa toàn hệ thống không?
-15. Những test nào cần chạy trước khi đổi converter hoặc schema production?
+1. How do LDAP syntax and matching rules differ?
+2. Why does JNDI typically return `String` or `byte[]` instead of `Instant`/`UUID` automatically?
+3. How is Directory String encoded in LDAP? Why should you not force all text into ASCII?
+4. How does Octet String differ from the `;binary` option?
+5. When is `@Attribute(type = Attribute.Type.BINARY)` needed?
+6. How does Generalized Time handle timezones? Why should timestamps be normalized to `Instant`?
+7. Why does the UTC full-seconds converter in this lesson reject `+0700` values?
+8. Why is `Attribute.get()` insufficient for unordered multivalued attributes?
+9. In what format is RFC 4530 `entryUUID` transmitted, and what does being an operational attribute imply?
+10. Why does Active Directory's `objectGUID` require special endianness handling?
+11. How do DN, `uid`, `entryUUID`, and `objectGUID` differ in stability?
+12. Why must operational attributes be explicitly requested and ACLs checked?
+13. What effect does `@Attribute(readonly=true)` have when mapping server-managed timestamps/UUIDs?
+14. Is an identical UUID across two independent directories sufficient as a system-wide key?
+15. Which tests should run before changing a converter or production schema?
 
-**Ghi nhớ:** schema LDAP quyết định **syntax, matching rule và cardinality**; Java mapping phải tôn trọng hợp đồng đó. Chuỗi thường là `String`, binary là `byte[]`, Generalized Time cần converter có timezone/precision rõ ràng, UUID phải phân biệt **RFC 4530 entryUUID dạng chuỗi** với **AD objectGUID dạng 16 byte**. DN là locator có thể đổi; stable ID chỉ có ý nghĩa trong directory/backend hỗ trợ nó. Hãy khai báo `@Attribute` đúng type/syntax/readonly, đọc đầy đủ giá trị đa trị, giới hạn binary payload và kiểm thử trên LDAP server thực trước khi phát hành.
+**Takeaway:** LDAP schemas govern **syntax, matching rules, and cardinality**; Java mappings must honor that contract. Strings are normally `String`, binary data is `byte[]`, Generalized Time requires converters with explicit timezone and precision rules, and UUIDs must distinguish **string-based RFC 4530 entryUUID** from **16-byte AD objectGUID**. DNs are mutable locators; stable IDs are meaningful only within supporting directories/backends. Declare `@Attribute` with the right type, syntax, and `readonly` setting, read all values of multivalued attributes, bound binary payloads, and test against a real LDAP server before releasing.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): Directory String, Octet String, Generalized Time, syntax OID và matching rules.
-- IETF [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530): UUID syntax, `entryUUID`, `uuidMatch` và định danh sau rename.
-- IETF [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, attribute types, object classes và operational attributes.
-- Spring LDAP Reference — [Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, binary type và custom converters.
-- Spring LDAP API — [`Attribute`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.html) và [`Attribute.Type`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.Type.html): STRING/BINARY, syntax và readonly.
-- Oracle Java — [`javax.naming.directory.Attribute`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attribute.html): giá trị đơn/đa trị, syntax và schema.
-- Oracle JNDI Tutorial — [Attributes](https://docs.oracle.com/javase/jndi/tutorial/ldap/misc/attrs.html): binary attributes, `;binary` và `java.naming.ldap.attributes.binary`.
-- Microsoft Learn — [Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities): DN có thể đổi khi rename/move, `objectGUID` ổn định trong vòng đời object.
-- Microsoft Learn — [Reading an Object's objectGUID](https://learn.microsoft.com/en-us/windows/win32/ad/reading-an-objectampaposs-objectguid-and-creating-a-string-representation-of-the-guid): `objectGUID` được lưu như octet string và cách tạo biểu diễn GUID.
+- IETF [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): Directory String, Octet String, Generalized Time, syntax OIDs, and matching rules.
+- IETF [RFC 4530 — LDAP entryUUID Operational Attribute](https://www.rfc-editor.org/rfc/rfc4530): UUID syntax, `entryUUID`, `uuidMatch`, and identity across renames.
+- IETF [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, attribute types, object classes, and operational attributes.
+- Spring LDAP Reference — [Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, binary types, and custom converters.
+- Spring LDAP API — [`Attribute`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.html) and [`Attribute.Type`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Attribute.Type.html): STRING/BINARY, syntax, and readonly.
+- Oracle Java — [`javax.naming.directory.Attribute`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attribute.html): single/multivalued values, syntax, and schema.
+- Oracle JNDI Tutorial — [Attributes](https://docs.oracle.com/javase/jndi/tutorial/ldap/misc/attrs.html): binary attributes, `;binary`, and `java.naming.ldap.attributes.binary`.
+- Microsoft Learn — [Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities): DNs can change on rename/move while `objectGUID` remains stable across the object's lifetime.
+- Microsoft Learn — [Reading an Object's objectGUID](https://learn.microsoft.com/en-us/windows/win32/ad/reading-an-objectampaposs-objectguid-and-creating-a-string-representation-of-the-guid): `objectGUID` stored as an octet string and building a GUID string representation.

@@ -1,52 +1,52 @@
-# Tra cứu lệnh trong catalog hoặc registry tương ứng phiên bản
+# Command Lookup in the Version-Appropriate Catalog or Registry
 
-Khi người dùng nhập một lệnh, Spring Shell cần xác định lệnh đó tương ứng với command nào đã được đăng ký trong ứng dụng. Việc tra cứu này diễn ra sau khi shell nhận và phân tích dòng lệnh, nhưng trước khi gọi logic xử lý. Command có thể được khai báo bằng annotation, tạo dưới dạng bean hoặc đăng ký động; Spring Shell tập hợp chúng vào cấu trúc quản lý command để parser và các thành phần khác sử dụng.
+When a user enters a command, Spring Shell needs to determine which registered command in the application corresponds to that input. This lookup happens after the shell receives and parses the command line, but before it invokes the handling logic. Commands can be declared via annotations, created as beans, or registered dynamically; Spring Shell gathers them into a command management structure for use by the parser and other components.
 
-Tên cấu trúc quản lý này thay đổi theo phiên bản Spring Shell. Các dòng 2.x và 3.x sử dụng `CommandCatalog` cùng `CommandRegistration`. Tài liệu Spring Shell 4.0.x sử dụng `CommandRegistry` cùng `Command`. Khi đọc mã nguồn, viết extension hoặc nâng cấp dự án, cần xác định đúng phiên bản trước khi tìm class và method tương ứng.
+The name of this management structure varies by Spring Shell version. The 2.x and 3.x lines use `CommandCatalog` together with `CommandRegistration`. The Spring Shell 4.0.x documentation uses `CommandRegistry` together with `Command`. When reading source code, writing extensions, or upgrading a project, you must identify the exact version before looking up the corresponding classes and methods.
 
-## Catalog hoặc registry có vai trò gì?
+## What Role Does the Catalog or Registry Play?
 
-Một command đã đăng ký thường mang theo nhiều thông tin hơn tên lệnh: mô tả hiển thị trong trợ giúp, alias, các đối số và tùy chọn, quy tắc chuyển đổi/validation, điều kiện khả dụng và mục tiêu thực thi. Catalog hoặc registry quản lý tập hợp command mà shell biết đến để các thành phần khác có thể tra cứu.
+A registered command typically carries more information than just the command name: descriptions shown in help, aliases, arguments and options, conversion/validation rules, availability conditions, and the execution target. The catalog or registry manages the set of commands known to the shell so that other components can look them up.
 
-Không nên nhầm cấu trúc này với Spring `ApplicationContext` hoặc bean registry. Application context quản lý bean của ứng dụng. Spring Shell phát hiện hoặc nhận các bean/định nghĩa command, chuyển chúng thành biểu diễn command phù hợp với phiên bản, rồi đưa vào catalog hoặc registry. Khi người dùng nhập lệnh, parser làm việc với mô hình command của Spring Shell thay vì tự quét tất cả bean trong ứng dụng ở mỗi lần nhập.
+Do not confuse this structure with the Spring `ApplicationContext` or bean registry. The application context manages application beans. Spring Shell detects or receives command beans/definitions, converts them into the version-appropriate command representation, and stores them in the catalog or registry. When the user enters a command, the parser works with Spring Shell's command model rather than scanning every bean in the application on each input.
 
 ```mermaid
 flowchart TD
-    A[Bean chứa command hoặc định nghĩa programmatic] --> B[Phát hiện và đăng ký command]
-    B --> C[Catalog hoặc registry]
-    U[Người dùng nhập dòng lệnh] --> P[Parser phân tích token và tên command]
-    P --> L[Tra cứu tên command hoặc alias]
+    A[Bean containing command or programmatic definition] --> B[Command detection and registration]
+    B --> C[Catalog or registry]
+    U[User enters command line] --> P[Parser extracts tokens and command name]
+    P --> L[Look up command name or alias]
     C --> L
-    L --> D{Tìm thấy command?}
-    D -- Không --> E[Thông báo command không tồn tại]
-    D -- Có --> V[Kiểm tra khả dụng, gắn đối số và validation]
-    V --> X[Thực thi mục tiêu command]
-    X --> O[Xử lý và hiển thị kết quả]
+    L --> D{Command found?}
+    D -- No --> E[Report command not found]
+    D -- Yes --> V[Check availability, bind arguments, and validate]
+    V --> X[Execute command target]
+    X --> O[Process and display result]
 ```
 
-Sơ đồ mô tả luồng khái niệm. Chi tiết parser, cấu trúc dữ liệu và tên API cụ thể phụ thuộc phiên bản. Điểm cốt lõi là command phải được đăng ký để shell có thể tìm thấy; sau khi tìm được command, shell mới tiếp tục xử lý đối số và thực thi.
+This diagram illustrates the conceptual flow. Specific parser details, data structures, and API names depend on the version. The key point is that a command must be registered for the shell to find it; only after finding the command does the shell proceed to parameter processing and execution.
 
-## Xác định API theo phiên bản
+## Identifying the API by Version
 
-| Dòng phiên bản | Cấu trúc quản lý command | Mô hình đăng ký thường gặp | Ghi chú |
+| Version line | Command management structure | Common registration model | Notes |
 |---|---|---|---|
-| Spring Shell 2.1.x | `CommandCatalog` | `CommandRegistration`, annotation legacy `@ShellComponent` và `@ShellMethod` | Catalog quản lý các đăng ký và hỗ trợ đăng ký/hủy đăng ký động |
-| Spring Shell 3.0.x–3.4.x | `CommandCatalog` | `CommandRegistration`; từ 3.1 có annotation model mới `@Command`, đồng thời còn mô hình legacy | Có thể khai báo `CommandRegistration` thành bean hoặc đăng ký trực tiếp với catalog |
-| Spring Shell 4.0.x | `CommandRegistry` | `Command` bean hoặc phương thức `@Command` trong component | Registry giữ tập hợp command và hỗ trợ tra cứu theo tên, alias hoặc prefix |
+| Spring Shell 2.1.x | `CommandCatalog` | `CommandRegistration`, legacy `@ShellComponent` and `@ShellMethod` annotations | The catalog manages registrations and supports dynamic registration/unregistration |
+| Spring Shell 3.0.x–3.4.x | `CommandCatalog` | `CommandRegistration`; starting in 3.1 there is the new `@Command` annotation model alongside the legacy model | `CommandRegistration` can be declared as a bean or registered directly with the catalog |
+| Spring Shell 4.0.x | `CommandRegistry` | `Command` bean or `@Command` method in a component | The registry holds the set of commands and supports lookup by name, alias, or prefix |
 
-Bảng này giúp định hướng khi đọc tài liệu, không thay thế việc kiểm tra phiên bản thực tế trong dự án. Khi dùng bản phát hành khác hoặc nhánh snapshot, hãy mở tài liệu API đúng phiên bản thay vì giả định một class tồn tại ở mọi major version.
+This table helps orient you when reading documentation; it is not a substitute for checking the actual version in your project. When using another release or a snapshot branch, open the API documentation for that exact version instead of assuming a class exists across every major version.
 
-### Spring Shell 2.1.x và 3.x: `CommandCatalog`
+### Spring Shell 2.1.x and 3.x: `CommandCatalog`
 
-`CommandCatalog` là interface quản lý các `CommandRegistration`. Trong API của dòng 3.x, catalog có các thao tác chính:
+`CommandCatalog` is the interface that manages `CommandRegistration` instances. In the 3.x API, the catalog has the following primary operations:
 
-- `register(...)`: thêm một hoặc nhiều `CommandRegistration`.
-- `unregister(...)`: gỡ đăng ký theo tên command hoặc theo đối tượng registration.
-- `getRegistrations()`: lấy map các registration theo tên command.
+- `register(...)`: adds one or more `CommandRegistration` instances.
+- `unregister(...)`: removes a registration by command name or by registration object.
+- `getRegistrations()`: returns a map of registrations keyed by command name.
 
-Map trả về từ `getRegistrations()` là bản sao. Thay đổi map này không đăng ký hoặc gỡ command khỏi catalog; hãy gọi `register()` hoặc `unregister()` để cập nhật catalog.
+The map returned by `getRegistrations()` is a copy. Modifying this map does not register or remove commands from the catalog; call `register()` or `unregister()` to update the catalog.
 
-Ví dụ tạo một registration bằng API programmatic trong Spring Shell 3.x:
+Example of creating a registration using the programmatic API in Spring Shell 3.x:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -59,7 +59,7 @@ CommandRegistration findCustomerCommand() {
             .withTarget()
                 .function(context -> {
                     String id = context.getOptionValue("id");
-                    return "Đang tra cứu khách hàng " + id;
+                    return "Looking up customer " + id;
                 })
             .and()
             .withOption()
@@ -69,7 +69,7 @@ CommandRegistration findCustomerCommand() {
 }
 ```
 
-Khi `CommandRegistration` được khai báo thành bean, cơ chế auto-configuration của Spring Shell đăng ký nó vào catalog. Nếu ứng dụng cần thêm hoặc gỡ command trong lúc chạy, có thể thao tác trực tiếp với `CommandCatalog`:
+When `CommandRegistration` is declared as a bean, Spring Shell's auto-configuration registers it in the catalog. If the application needs to add or remove commands at runtime, it can interact directly with `CommandCatalog`:
 
 ```java
 catalog.register(registration);
@@ -80,11 +80,11 @@ CommandRegistration found = catalog.getRegistrations()
 catalog.unregister("customer-find");
 ```
 
-`found` là registration được tra cứu theo khóa tên command. Nếu khóa không tồn tại, kết quả là `null`; cần kiểm tra trước khi sử dụng. Đây là ví dụ về thao tác với catalog, giả định `catalog` và `registration` đã được cung cấp bởi cấu hình ứng dụng.
+`found` is the registration looked up by command name key. If the key does not exist, the result is `null`; check before using it. This example demonstrates catalog operations, assuming `catalog` and `registration` have already been provided by the application configuration.
 
-#### CommandResolver và CommandCatalogCustomizer
+#### CommandResolver and CommandCatalogCustomizer
 
-Khi tập command cần được xác định động, Spring Shell 3.x cung cấp `CommandResolver`. Một resolver trả về danh sách `CommandRegistration` cần được đưa vào quá trình phân giải command. Cách này hữu ích khi command phụ thuộc cấu hình hoặc trạng thái của ứng dụng.
+When the set of commands needs to be determined dynamically, Spring Shell 3.x provides `CommandResolver`. A resolver returns a list of `CommandRegistration` instances to include in command resolution. This is useful when commands depend on application configuration or state.
 
 ```java
 import java.util.List;
@@ -106,23 +106,23 @@ class FeatureCommandResolver implements CommandResolver {
 }
 ```
 
-Đoạn mã minh họa hợp đồng của resolver; trong ứng dụng, danh sách có thể được tạo theo cấu hình hoặc trạng thái đã được chuẩn bị trước. Tài liệu Spring Shell lưu ý resolver được gọi mỗi khi command được phân giải. Nếu `resolve()` thực hiện truy vấn mạng, đọc dữ liệu chậm hoặc tính toán nặng, thao tác nhập lệnh có thể bị trễ. Hãy tránh công việc tốn thời gian trong resolver; có thể chuẩn bị/cập nhật dữ liệu trước, dùng cache có quy tắc làm mới rõ ràng hoặc đăng ký/hủy đăng ký khi trạng thái thay đổi.
+This snippet illustrates the resolver contract; in an application, the list can be built from configuration or precomputed state. The Spring Shell documentation notes that the resolver is invoked every time commands are resolved. If `resolve()` performs network queries, slow data reads, or heavy computation, command input handling may lag. Avoid expensive work inside the resolver; you can precompute or pre-update data, use a cache with clear invalidation rules, or register/unregister when state changes.
 
-`CommandCatalogCustomizer` cho phép tùy chỉnh catalog trong giai đoạn cấu hình, ví dụ thêm registration hoặc điều chỉnh tập command mặc định. Hãy dùng customizer cho thay đổi cấu hình tập trung lúc khởi tạo; dùng cơ chế đăng ký động khi tập command thực sự cần thay đổi trong thời gian chạy.
+`CommandCatalogCustomizer` lets you customize the catalog during configuration, such as adding registrations or adjusting the default command set. Use a customizer for centralized configuration changes at startup; use dynamic registration when the command set genuinely needs to change at runtime.
 
 ### Spring Shell 4.0.x: `CommandRegistry`
 
-Trong tài liệu Spring Shell 4.0.x, `CommandRegistry` là class quản lý các `Command` mà shell biết đến. Theo API của dòng này, có thể:
+In the Spring Shell 4.0.x documentation, `CommandRegistry` is the class that manages the `Command` instances known to the shell. According to this version's API, you can:
 
-- `getCommandByName(name)`: tìm command theo tên.
-- `getCommandByAlias(name)`: tìm command theo alias.
-- `getCommands()`: lấy tập command đã đăng ký.
-- `getCommandsByPrefix(prefix)`: lấy các command có tên bắt đầu bằng prefix.
-- `registerCommand(command)` và `unregisterCommand(command)`: đăng ký hoặc gỡ command.
+- `getCommandByName(name)`: find a command by name.
+- `getCommandByAlias(name)`: find a command by alias.
+- `getCommands()`: retrieve the set of registered commands.
+- `getCommandsByPrefix(prefix)`: retrieve commands whose names start with a prefix.
+- `registerCommand(command)` and `unregisterCommand(command)`: register or remove a command.
 
-Mặc định, Spring Shell nạp các command được định nghĩa trong application context vào registry. Vì thế, một lỗi component scan hoặc cấu hình đăng ký có thể khiến command không xuất hiện trong registry, dù phương thức command đã được viết trong mã nguồn.
+By default, Spring Shell loads commands defined in the application context into the registry. Therefore, a component-scan issue or registration configuration mistake can prevent a command from appearing in the registry even though the command method is written in the source code.
 
-Ví dụ tra cứu theo tên và alias trong Spring Shell 4.0.x:
+Example of looking up by name and alias in Spring Shell 4.0.x:
 
 ```java
 import org.springframework.shell.core.command.Command;
@@ -152,101 +152,101 @@ class CustomerCommandLookup {
 }
 ```
 
-Các phương thức tra cứu có thể trả về `null` khi không có kết quả, do đó caller cần xử lý trường hợp không tìm thấy. Ví dụ này minh họa cách dùng API registry; trong phần lớn command thông thường, parser và shell runner đã thực hiện việc tra cứu khi xử lý dòng lệnh. Không cần tự viết một lớp lookup như vậy chỉ để gọi command thông thường.
+Lookup methods can return `null` when there is no match, so callers must handle the not-found case. This example illustrates how to use the registry API; for most standard commands, the parser and shell runner already perform the lookup when processing the command line. You do not need to write a lookup class like this just to invoke regular commands.
 
-Prefix lookup phục vụ những tình huống cần tìm danh sách ứng viên, chẳng hạn gợi ý hoặc hoàn thành lệnh:
+Prefix lookup serves scenarios that need a list of candidates, such as suggestions or command completion:
 
 ```java
 List<Command> candidates = registry.getCommandsByPrefix("customer-");
 ```
 
-Kết quả có thể chứa nhiều command. Prefix lookup không có nghĩa là shell sẽ tự chọn và thực thi một lệnh bất kỳ trong số đó. Khi thực thi, cần phân giải đúng tên command hoặc alias theo quy tắc parser của phiên bản đang dùng.
+The result may contain multiple commands. Prefix lookup does not mean the shell will automatically pick and execute an arbitrary command from those candidates. At execution time, the exact command name or alias must be resolved according to the parser rules of the version in use.
 
-## Từ dòng lệnh đến command được chọn
+## From Command Line to Selected Command
 
-Giả sử ứng dụng đăng ký command `customer-find` với tùy chọn `--id`. Người dùng nhập:
+Suppose the application registers the command `customer-find` with the `--id` option. The user enters:
 
 ```text
 shell:>customer-find --id C1024
 ```
 
-Quá trình xử lý có thể chia thành các bước:
+The processing flow can be broken down into the following steps:
 
-1. **Đọc và phân tích dòng:** shell tách dòng thành tên command, tùy chọn và giá trị. Parser nhận diện phần tên cần dùng để tìm command.
-2. **Tra cứu:** shell tìm registration hoặc command có tên khớp trong catalog/registry tương ứng phiên bản. Nếu có alias, alias được xử lý theo metadata đã đăng ký.
-3. **Xác nhận command:** nếu không tìm thấy, shell trả thông báo command không tồn tại và không gọi target. Nếu tìm thấy, shell tiếp tục kiểm tra khả dụng và xử lý tham số.
-4. **Gắn đối số:** tùy chọn `--id` được liên kết với tham số tương ứng, chuyển đổi kiểu và kiểm tra validation.
-5. **Thực thi:** Spring Shell gọi target đã đăng ký, sau đó chuyển kết quả đến cơ chế hiển thị.
+1. **Read and parse the line:** the shell splits the line into command name, options, and values. The parser identifies the name portion used to locate the command.
+2. **Lookup:** the shell searches for a matching registration or command name in the version-appropriate catalog/registry. If aliases exist, aliases are resolved according to the registered metadata.
+3. **Confirm command:** if not found, the shell returns a command-not-found message and does not invoke any target. If found, the shell proceeds to availability checks and parameter processing.
+4. **Bind arguments:** the `--id` option is bound to the corresponding parameter, type-converted, and validated.
+5. **Execute:** Spring Shell invokes the registered target, then passes the result to the output/display mechanism.
 
-Catalog hoặc registry vì thế là cầu nối giữa tên người dùng nhập và hành vi Java được khai báo. Nếu việc tra cứu thất bại, sửa logic service sẽ không giải quyết được; cần kiểm tra tên đăng ký, alias và bước phát hiện/đăng ký command.
+The catalog or registry is therefore the bridge between the name the user enters and the declared Java behavior. If lookup fails, modifying service logic will not fix it; you need to inspect the registered name, aliases, and the command discovery/registration step.
 
-## Phân biệt không tìm thấy và chưa khả dụng
+## Distinguishing Not Found from Unavailable
 
-Hai trạng thái này có ý nghĩa khác nhau:
+These two states have different meanings:
 
-- **Không tìm thấy:** command không có trong catalog/registry hoặc tên người dùng nhập không khớp tên/alias đã đăng ký. Shell không có target để gọi.
-- **Đã đăng ký nhưng chưa khả dụng:** command tồn tại, nhưng điều kiện nghiệp vụ hiện tại chưa cho phép chạy. Ví dụ, `download` chỉ hoạt động sau khi người dùng kết nối đến máy chủ.
+- **Not found:** the command is not in the catalog/registry, or the name entered by the user does not match any registered name/alias. The shell has no target to invoke.
+- **Registered but unavailable:** the command exists, but current business conditions do not allow it to run. For example, `download` only works after the user connects to a server.
 
-Với trường hợp thứ hai, Spring Shell hỗ trợ cơ chế availability provider ở các phiên bản có API tương ứng. Provider trả trạng thái khả dụng hoặc lý do command chưa thể chạy. Shell có thể giải thích rằng command tồn tại nhưng hiện không khả dụng, thay vì báo sai rằng command không tồn tại.
+For the second case, Spring Shell supports an availability provider mechanism in versions that provide the corresponding API. The provider returns the availability status or the reason the command cannot run yet. The shell can explain that the command exists but is currently unavailable, instead of mistakenly reporting that the command does not exist.
 
-Nếu command luôn thuộc về ứng dụng nhưng chỉ có thể chạy khi thỏa điều kiện, hãy biểu diễn điều kiện đó bằng availability. Nếu command thực sự được thêm hoặc gỡ theo tính năng đã bật, tài khoản hoặc trạng thái phiên, hãy cân nhắc đăng ký/hủy đăng ký động theo API của phiên bản. Phân biệt hai trường hợp giúp trợ giúp và thông báo lỗi phản ánh đúng trạng thái ứng dụng.
+If a command always belongs to the application but can only run when a condition is met, express that condition using availability. If a command is genuinely added or removed depending on enabled features, accounts, or session state, consider dynamic registration/unregistration using the version's API. Distinguishing the two cases ensures help output and error messages accurately reflect the application state.
 
-## Catalog/registry liên quan đến trợ giúp và tự hoàn thành
+## How the Catalog/Registry Relates to Help and Auto-Completion
 
-Danh sách command đã đăng ký là nguồn dữ liệu quan trọng cho các chức năng khám phá:
+The list of registered commands is a vital data source for discovery features:
 
-- Lệnh `help` có thể liệt kê command và mô tả đã đăng ký, cùng thông tin về tùy chọn.
-- Cơ chế hoàn thành có thể lấy tên command và tùy chọn để gợi ý khi người dùng nhấn Tab.
-- Các công cụ liệt kê hoặc tài liệu runtime có thể dùng metadata trong catalog/registry để trình bày lệnh theo nhóm.
-- Command động cần được cập nhật trong catalog/registry để các chức năng khám phá nhìn thấy thay đổi tương ứng.
+- The `help` command can list registered commands and descriptions, along with option information.
+- The completion mechanism can retrieve command and option names to suggest when the user presses Tab.
+- Listing tools or runtime documentation generators can use metadata in the catalog/registry to present commands by group.
+- Dynamic commands need to be updated in the catalog/registry so discovery features observe the corresponding changes.
 
-Trong Spring Shell 3.x, API liên quan đến gợi ý command có thể nhận `CommandCatalog`; trong Spring Shell 4.0.x, các thành phần như command completer làm việc với `CommandRegistry`. Đây là một ví dụ nữa cho thấy không nên sao chép class hoặc cấu hình giữa các phiên bản mà chưa kiểm tra API.
+In Spring Shell 3.x, APIs related to command suggestions may accept `CommandCatalog`; in Spring Shell 4.0.x, components such as the command completer work with `CommandRegistry`. This is another example showing why you should not copy classes or configurations across versions without checking the API.
 
-## Lỗi thường gặp khi tra cứu command
+## Common Command Lookup Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Gõ lệnh nhưng shell báo không tìm thấy | Tên đăng ký khác tên đang nhập; command chưa được phát hiện hoặc đăng ký | Kiểm tra annotation, tên/key, component scan và tập command trong catalog/registry |
-| Command có trong mã nguồn nhưng không có trong trợ giúp | Bean không được tạo, class bị loại khỏi scan hoặc target chưa được enable | Kiểm tra cấu hình Spring và cơ chế đăng ký đúng phiên bản |
-| Alias không hoạt động | Alias chưa được khai báo hoặc không được đưa vào registration | Kiểm tra metadata alias và cách lookup của phiên bản |
-| Command xuất hiện sau khi đăng nhập nhưng vẫn không chạy | Command đã đăng ký nhưng availability chưa đạt | Kiểm tra provider, trạng thái kết nối và lý do unavailable |
-| Gợi ý Tab chậm | Resolver hoặc nguồn gợi ý thực hiện công việc tốn thời gian mỗi lần phân giải | Đo thời gian resolver, cache dữ liệu hoặc cập nhật command theo sự kiện |
-| Lệnh mới không xuất hiện sau khi bật tính năng | Registry/catalog chưa được cập nhật hoặc cache gợi ý chưa phản ánh thay đổi | Kiểm tra thao tác register/unregister và vòng đời thành phần hoàn thành |
-| Code biên dịch không tìm thấy `CommandCatalog` hoặc `CommandRegistry` | Ví dụ dùng API của phiên bản khác | Kiểm tra dependency và mở tài liệu đúng phiên bản |
+| Typing a command results in command not found | Registered name differs from the typed name; command has not been discovered or registered | Check annotations, name/key, component scan, and the command set in the catalog/registry |
+| Command is in source code but missing from help | Bean was not created, class was excluded from scanning, or target was not enabled | Check Spring configuration and the version-appropriate registration mechanism |
+| Alias does not work | Alias was not declared or was not included in the registration | Check alias metadata and the version's lookup behavior |
+| Command appears after login but still cannot run | Command is registered but availability requirements are not satisfied | Check the provider, connection state, and unavailable reason |
+| Tab suggestions are slow | Resolver or suggestion source performs expensive work on every resolution | Measure resolver latency, cache data, or update commands on state events |
+| New command does not appear after enabling a feature | Registry/catalog was not updated or completion cache does not reflect the change | Check register/unregister calls and completion component lifecycle |
+| Code fails to compile because `CommandCatalog` or `CommandRegistry` is missing | Example uses an API from a different version | Check dependencies and open documentation for the exact version |
 
-Khi có command trùng tên hoặc alias, cần thiết kế tên ổn định và kiểm tra xung đột ngay trong cấu hình. Không dựa vào thứ tự scan bean hoặc thứ tự đăng ký để đoán command nào sẽ được chọn; cách xử lý xung đột là chi tiết cần xác minh theo API của phiên bản cụ thể.
+When commands have duplicate names or aliases, design stable names and check for conflicts directly in configuration. Do not rely on bean scan order or registration order to guess which command will be chosen; conflict handling is a detail that must be verified against the specific version's API.
 
-## Kiểm thử quá trình tra cứu
+## Testing the Lookup Process
 
-Một bộ kiểm thử command nên bao phủ cả đăng ký, tra cứu và thực thi:
+A command test suite should cover registration, lookup, and execution:
 
-1. Khởi tạo shell context và xác nhận command mong đợi đã được đăng ký.
-2. Gọi command bằng tên chính xác, kiểm tra target được gọi và kết quả đúng.
-3. Nếu có alias, gọi bằng alias và xác nhận cùng command được chọn.
-4. Gọi một tên không tồn tại, xác nhận shell trả thông báo phù hợp và không gọi target khác.
-5. Kiểm tra prefix completion trả về các ứng viên mong đợi, nhưng không xem danh sách ứng viên là một lần thực thi.
-6. Với command động, xác nhận command xuất hiện sau khi đăng ký và biến mất sau khi hủy đăng ký.
-7. Với command có availability, kiểm tra cả trạng thái khả dụng và thông báo khi chưa thỏa điều kiện.
-8. Chạy kiểm thử với đúng phiên bản dependency mà ứng dụng sẽ đóng gói để phát hiện sớm khác biệt API.
+1. Initialize the shell context and verify that the expected command is registered.
+2. Invoke the command by its exact name, verifying the target is called and the result is correct.
+3. If aliases exist, invoke via alias and verify the same command is selected.
+4. Invoke a non-existent name, verifying the shell returns an appropriate message and does not call another target.
+5. Verify prefix completion returns the expected candidates, without treating the candidate list as an execution.
+6. For dynamic commands, verify the command appears after registration and disappears after unregistration.
+7. For commands with availability, test both the available state and the message when preconditions are not met.
+8. Run tests against the exact dependency version the application will package to catch API differences early.
 
-Nên kiểm thử target/service độc lập để xác nhận nghiệp vụ, rồi kiểm thử tích hợp với Spring Shell để xác nhận parser thực sự tìm đúng command. Việc chỉ gọi trực tiếp phương thức Java không kiểm tra được catalog, registry, alias hay quá trình phân giải tên.
+You should test targets/services independently to verify business logic, and also run integration tests with Spring Shell to confirm the parser actually locates the right command. Calling the Java method directly does not test the catalog, registry, aliases, or name resolution process.
 
-## Quy trình tra cứu khi làm việc với dự án
+## Workflow for Lookup Investigation in a Project
 
-Khi cần đọc hoặc tùy chỉnh cơ chế tra cứu command, hãy xác định phiên bản Spring Shell trước:
+When you need to read or customize the command lookup mechanism, determine the Spring Shell version first:
 
-1. Kiểm tra phiên bản dependency trực tiếp hoặc BOM quản lý `spring-shell` trong Maven/Gradle.
-2. Mở tài liệu reference và API đúng phiên bản đó.
-3. Tìm tên cấu trúc quản lý command: `CommandCatalog` ở các dòng 2.x/3.x hoặc `CommandRegistry` trong tài liệu 4.0.x.
-4. Kiểm tra nơi command được phát hiện và đăng ký: annotation, bean programmatic, resolver hoặc thao tác động.
-5. Theo dõi parser và command execution để hiểu cách tên được phân giải và target được gọi.
-6. Kiểm thử tên chính, alias, trường hợp không tìm thấy và command động trước khi thay đổi cấu hình.
+1. Check the direct dependency version or BOM managing `spring-shell` in Maven/Gradle.
+2. Open the reference and API documentation for that exact version.
+3. Locate the command management structure name: `CommandCatalog` in 2.x/3.x or `CommandRegistry` in the 4.0.x documentation.
+4. Check where commands are discovered and registered: annotations, programmatic beans, resolvers, or dynamic operations.
+5. Trace the parser and command execution to understand how names are resolved and targets are invoked.
+6. Test the primary name, aliases, not-found cases, and dynamic commands before changing configuration.
 
-Không nên lấy một ví dụ API từ tài liệu major version khác rồi chỉ đổi tên import cho vừa biên dịch. Mô hình registration, loại đối tượng lưu trữ và các extension point có thể thay đổi cùng phiên bản. Khi dùng abstraction công khai phù hợp với phiên bản, ứng dụng sẽ giữ được luồng tra cứu rõ ràng và giảm phụ thuộc vào chi tiết nội bộ.
+Do not take an API example from another major version's documentation and merely rename imports until it compiles. Registration models, stored object types, and extension points can change across versions. By using the public abstractions appropriate for your version, the application keeps a clear lookup flow and minimizes reliance on internal implementation details.
 
-## Tài liệu tham khảo theo phiên bản
+## Version-Specific References
 
-- [Spring Shell 2.1.1 Reference Documentation](https://docs.spring.io/spring-shell/docs/2.1.1/site/reference/htmlsingle/) — phần Technical Introduction, Command Catalog.
-- [Spring Shell 3.1.5 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.5/docs/index.html) — phần Registration, Command Parser và Command Catalog; có cả annotation legacy và annotation model mới.
-- [Spring Shell 3.0.8 API: CommandCatalog](https://docs.spring.io/spring-shell/docs/3.0.8/api/org/springframework/shell/command/CommandCatalog.html) — các method `getRegistrations`, `register` và `unregister`.
-- [Spring Shell 4.0.x: Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — mô hình annotation/programmatic và `CommandRegistry`.
+- [Spring Shell 2.1.1 Reference Documentation](https://docs.spring.io/spring-shell/docs/2.1.1/site/reference/htmlsingle/) — Technical Introduction, Command Catalog section.
+- [Spring Shell 3.1.5 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.5/docs/index.html) — Registration, Command Parser, and Command Catalog sections; includes both legacy annotations and the new annotation model.
+- [Spring Shell 3.0.8 API: CommandCatalog](https://docs.spring.io/spring-shell/docs/3.0.8/api/org/springframework/shell/command/CommandCatalog.html) — `getRegistrations`, `register`, and `unregister` methods.
+- [Spring Shell 4.0.x: Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation/programmatic models and `CommandRegistry`.

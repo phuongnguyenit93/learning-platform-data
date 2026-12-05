@@ -1,73 +1,73 @@
-# Lan truyền observation qua Reactor Context và scheduler trong Spring AI
+# Propagating Observations Across Reactor Context and Schedulers in Spring AI
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, token, chi phí và độ trễ để tìm nguyên nhân suy giảm theo phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluate Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling tests; simultaneously measure metrics, traces, tokens, cost, and latency to pinpoint regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một luồng `Flux` vẫn chạy đúng nhưng **trace/span cha–con hoặc correlation ID bị mất** sau `publishOn`, `subscribeOn`, `flatMap` hay chuyển sang executor.
-2. Phân biệt **Reactor Context**, **ThreadLocal**, **Micrometer Observation/Scope** và **Micrometer Context Propagation**; không nhầm việc mang một object trong context với việc nó đang là observation *active* trên thread.
-3. Lựa chọn giữa lan truyền **tường minh bằng `contextWrite/deferContextual`** và cơ chế khôi phục ThreadLocal **tự động hoặc có kiểm soát**, tùy phiên bản Reactor/Micrometer/Spring Boot.
-4. Tạo và kết thúc observation **theo subscription** cho luồng Spring AI, gắn parent observation đúng nguồn, dừng ở complete/error/cancel và không mở Scope lâu qua các scheduler.
-5. Thiết kế test với `StepVerifier` cho scheduler switch, multiple subscribers, error, cancel và kiểm tra **trace hierarchy**, không chỉ kiểm tra các log có cùng trace ID.
-6. Gắn observation với pipeline RAG, tool calling và các metrics về retrieval, generation, token, chi phí, latency mà không làm rò rỉ dữ liệu hoặc tăng cardinality.
+1. Explain why a `Flux` still executes properly while **parent–child trace/span links or correlation IDs are lost** after `publishOn`, `subscribeOn`, `flatMap`, or handing off to an executor.
+2. Distinguish **Reactor Context**, **ThreadLocal**, **Micrometer Observation/Scope**, and **Micrometer Context Propagation**; avoid confusing carrying an object in context with having it *active* as an observation on the thread.
+3. Choose between **explicit propagation via `contextWrite/deferContextual`** and **automatic or controlled ThreadLocal restoration**, depending on your Reactor/Micrometer/Spring Boot versions.
+4. Start and stop an observation **per subscription** for Spring AI streams, attach the right parent observation, stop on complete/error/cancel, and avoid holding a `Scope` open across schedulers.
+5. Design `StepVerifier` tests for scheduler switches, multiple subscribers, errors, and cancellations, and verify the **trace hierarchy** rather than only checking that logs share a trace ID.
+6. Connect observations to RAG pipelines, tool calling, and retrieval, generation, token, cost, and latency metrics without leaking data or inflating cardinality.
 
-## 1. Tình huống: streaming vẫn chạy nhưng trace bị đứt
+## 1. Scenario: Streaming Works, Yet the Trace Breaks
 
-Giả sử một API Spring WebFlux nhận câu hỏi chính sách. Ứng dụng dùng Spring AI để tra tài liệu, rerank, thêm context vào prompt và stream câu trả lời. Mọi chunk vẫn tới trình duyệt, nhưng hệ thống tracing hiện:
+Suppose a Spring WebFlux API receives a policy question. The app uses Spring AI to retrieve documents, rerank them, build prompt context, and stream the answer. Every chunk reaches the browser, yet the tracing backend shows:
 
-- Span HTTP request có `trace_id=A`.
-- Span tìm kiếm vector đôi lúc thuộc `trace_id=A`, đôi lúc đứng một mình.
-- Span model call xuất hiện dưới một trace khác sau `publishOn`.
-- Khi client ngắt kết nối, observation đo stream không có sự kiện stop.
+- The HTTP request span has `trace_id=A`.
+- The vector search span sometimes belongs to `trace_id=A` and sometimes stands alone.
+- The model call span appears under a different trace after `publishOn`.
+- When the client disconnects, the stream observation never emits a stop event.
 
-Những triệu chứng này không nhất thiết là model hoặc vector database lỗi. Chúng có thể đến từ **cách lan truyền context hoặc vị trí tạo/đóng observation**.
+These symptoms do not necessarily mean the model or vector database is broken. They often stem from **how context is propagated or where observations are created/closed**.
 
 ```mermaid
 flowchart LR
     HTTP["HTTP request observation"] --> R["Reactor Context"]
     R --> AUTH["Auth / retrieval"]
-    AUTH --> PUB["publishOn: đổi thread"]
+    AUTH --> PUB["publishOn: thread switch"]
     PUB --> RERANK["Rerank / tool"]
     RERANK --> SUB["Spring AI stream subscribe"]
     SUB --> MODEL["Model events"]
     MODEL --> END["complete / error / cancel"]
-    R -. "context vẫn có thể mang theo dữ liệu" .-> MODEL
-    PUB -. "ThreadLocal không tự theo thread" .-> TL["Active Observation Scope"]
+    R -. "context can still carry data" .-> MODEL
+    PUB -. "ThreadLocal does not follow threads automatically" .-> TL["Active Observation Scope"]
 ```
 
-**Hai vấn đề riêng biệt:** (1) Context có chứa thông tin parent/correlation đúng không? (2) Tại nơi thư viện đo instrumentation cần sử dụng, thông tin ấy có được **khôi phục thành active observation** hay không? Giải quyết được (1) chưa đủ để tự khẳng định (2).
+**Two separate concerns:** (1) Does the context carry the right parent/correlation info? (2) Where instrumentation libraries read it, is that info **restored into an active observation**? Solving (1) does not automatically guarantee (2).
 
-## 2. Bốn khái niệm không được đánh đồng
+## 2. Four Concepts That Must Not Be Conflated
 
-| Khái niệm | Phạm vi / cơ chế | Điều nó bảo đảm | Điều không tự bảo đảm |
+| Concept | Scope / Mechanism | What It Guarantees | What It Does Not Guarantee |
 | --- | --- | --- | --- |
-| **Reactor `Context`** | Dữ liệu bất biến gắn với **Subscriber**, truy cập qua `ContextView` | Các operator tương thích có thể đọc dữ liệu theo subscription, kể cả qua scheduler | Tự đổi `ThreadLocal`/MDC hoặc tự tạo span con |
-| **Java `ThreadLocal`** | Biến gắn với thread đang chạy | Thư viện đồng bộ có thể tìm context hiện hành trên cùng thread | Giá trị tự chuyển sang thread khác khi `publishOn/subscribeOn` |
-| **Micrometer `Observation`** | Vòng đời đo một thao tác: start/error/stop, tags, handlers | Có thể phát metrics/tracing tùy registry và handlers | Tự trở thành observation active ở mọi callback bất đồng bộ |
-| **`Observation.Scope`** | Đưa một observation vào current scope của thread trong khoảng `openScope()` → `close()` | Code đồng bộ trong khoảng scope có thể truy cập current observation | Được phép mở trên thread A rồi đóng tùy ý trên thread B |
-| **Micrometer Context Propagation** | Cơ chế bridge giữa ThreadLocal accessors và context carriers | Có thể capture/restore những ThreadLocal đã đăng ký theo hợp đồng | Tự lan truyền mọi ThreadLocal hoặc bảo đảm instrumentation của mọi thư viện đúng |
+| **Reactor `Context`** | Immutable data attached to a **Subscriber**, read via `ContextView` | Compatible operators can read per-subscription data, even across schedulers | Automatically updating `ThreadLocal`/MDC or creating child spans |
+| **Java `ThreadLocal`** | Variable bound to the currently executing thread | Synchronous libraries can find current context on the same thread | Moving automatically to another thread on `publishOn/subscribeOn` |
+| **Micrometer `Observation`** | Lifecycle measuring an operation: start/error/stop, tags, handlers | Can emit metrics/traces depending on registry and handlers | Automatically becoming the active observation inside every async callback |
+| **`Observation.Scope`** | Binds an observation as current on the thread between `openScope()` → `close()` | Synchronous code inside the scope can access the current observation | Being safe to open on thread A and arbitrarily close on thread B |
+| **Micrometer Context Propagation** | Bridge between ThreadLocal accessors and context carriers | Can capture/restore registered ThreadLocals per contract | Automatically propagating every ThreadLocal or fixing every library's instrumentation |
 
-Trong kiến trúc thực, cả bốn thường xuất hiện cùng nhau. Lưu một `Observation` object vào Reactor Context để gọi `parentObservation(...)` là **lan truyền tham chiếu tường minh**; điều đó không tự làm `ObservationRegistry.getCurrentObservation()` trả observation ấy trên mọi thread.
+In real architectures, all four often appear together. Storing an `Observation` object in Reactor Context to call `parentObservation(...)` is **explicit reference propagation**; it does not make `ObservationRegistry.getCurrentObservation()` return that observation on every thread.
 
-### Khác biệt với trace ID
+### Difference from Trace ID
 
-`trace_id`, `span_id`, baggage/correlation ID và `request_id` cũng không giống nhau:
+`trace_id`, `span_id`, baggage/correlation ID, and `request_id` are also distinct:
 
-- **Trace ID:** liên kết các spans thuộc một trace phân tán.
-- **Span ID:** định danh một đơn vị công việc; mỗi child span có span ID riêng.
-- **Request ID:** định danh nghiệp vụ hoặc HTTP request theo ứng dụng; có thể tồn tại ngay cả khi không bật tracing.
-- **Baggage:** metadata truyền giữa các service khi được cấu hình; có thể tốn tài nguyên hoặc gây rò rỉ nếu đưa dữ liệu nhạy cảm vào.
+- **Trace ID:** links spans belonging to a single distributed trace.
+- **Span ID:** identifies one unit of work; each child span has its own span ID.
+- **Request ID:** application-level business or HTTP request identifier; can exist even when tracing is disabled.
+- **Baggage:** metadata propagated across services when configured; can add overhead or leak data if sensitive fields are included.
 
-Không dùng một chuỗi `request_id` trong Reactor Context làm bằng chứng rằng Micrometer đã tạo đúng quan hệ parent–child của spans. Phải kiểm tra quan hệ span thật.
+Do not treat a `request_id` string in Reactor Context as proof that Micrometer built proper parent–child span relationships. Inspect actual span relationships.
 
-## 3. Reactor Context đi theo subscriber, không theo thread
+## 3. Reactor Context Follows the Subscriber, Not the Thread
 
-Reactor `Context` thường được viết bằng `contextWrite(...)` và đọc qua `deferContextual(...)`. Về mặt ý niệm, dữ liệu được truyền từ **downstream subscriber về upstream operators** trong pha subscription; nó không phải map mutable toàn cục.
+Reactor `Context` is typically written via `contextWrite(...)` and read via `deferContextual(...)`. Conceptually, data flows from **downstream subscribers up to upstream operators** during subscription assembly; it is not a global mutable map.
 
-Ví dụ Java 17+ sử dụng Reactor:
+Java 17+ example using Reactor:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -86,15 +86,15 @@ Mono<String> pipeline = Mono.deferContextual(ctx -> {
     .subscribeOn(Schedulers.boundedElastic())
     .contextWrite(Context.of("requestMarker", "demo-42"));
 
-// Một subscription bình thường phát:
+// A normal subscription emits:
 // first=demo-42, second=demo-42
 ```
 
-`publishOn` và `subscribeOn` đổi bối cảnh chạy, nhưng các operator đọc `ContextView` vẫn nhận được marker của cùng subscription. **Ví dụ này chứng minh Reactor Context, chưa chứng minh active Micrometer Observation/ThreadLocal.**
+`publishOn` and `subscribeOn` switch execution threads, yet operators reading `ContextView` still receive the marker for that subscription. **This example proves Reactor Context behavior; it does not prove active Micrometer Observation/ThreadLocal behavior.**
 
-### Lỗi thường gặp: viết context sai chiều
+### Common Mistake: Writing Context in the Wrong Direction
 
-`contextWrite` ảnh hưởng những operator nằm **upstream** tương ứng với vị trí của nó trong chuỗi, không phải mọi operator đặt phía sau về mặt source code.
+`contextWrite` affects operators **upstream** of where it sits in the chain, not operators placed afterward in source order.
 
 ```java
 Mono<String> upstream = Mono.deferContextual(ctx ->
@@ -102,56 +102,56 @@ Mono<String> upstream = Mono.deferContextual(ctx ->
 
 Mono<String> works = upstream
         .contextWrite(ctx -> ctx.put("locale", "vi"));
-// works thấy locale=vi trong deferContextual upstream.
+// works sees locale=vi in the upstream deferContextual.
 
 Mono<String> downstreamRead = upstream
         .contextWrite(ctx -> ctx.put("locale", "vi"))
         .flatMap(ignored -> Mono.deferContextual(ctx ->
                 Mono.just(ctx.getOrDefault("locale", "missing"))));
-// deferContextual ở nhánh downstream sau contextWrite
-// không bắt buộc thấy "vi"; có thể nhận "missing".
+// deferContextual in the downstream branch after contextWrite
+// does not necessarily see "vi"; it may receive "missing".
 ```
 
-Muốn nhiều operator cùng sử dụng một context key, nên đặt `contextWrite` ở biên subscriber/downstream phù hợp và dùng `deferContextual` tại nơi cần đọc. Đừng sửa lỗi bằng cách dùng biến `static` hoặc `ThreadLocal` toàn cục chứa request ID.
+To share a context key across multiple operators, place `contextWrite` at the appropriate subscriber/downstream boundary and read with `deferContextual` where needed. Never work around this with a `static` field or a global `ThreadLocal` holding the request ID.
 
-### Khi nào cần tạo key riêng?
+### When Should You Create a Private Key?
 
-Nên dùng key không dễ va chạm:
+Use keys that do not collide easily:
 
 ```java
 private static final Object REQUEST_CONTEXT_KEY = new Object();
 
-// Viết: .contextWrite(ctx -> ctx.put(REQUEST_CONTEXT_KEY, correlation))
-// Đọc:  .deferContextual(ctx -> Mono.just(ctx.get(REQUEST_CONTEXT_KEY)))
+// Write: .contextWrite(ctx -> ctx.put(REQUEST_CONTEXT_KEY, correlation))
+// Read:  .deferContextual(ctx -> Mono.just(ctx.get(REQUEST_CONTEXT_KEY)))
 ```
 
-Đối với các thành phần trong cùng ứng dụng, key object tường minh giúp tránh hai thư viện dùng chung chuỗi `"traceId"` nhưng với ý nghĩa khác nhau. Không lưu bí mật hoặc bản ghi người dùng vào Reactor Context nếu không có lý do và kiểm soát quyền.
+For components within the same application, an explicit object key prevents two libraries from sharing the string `"traceId"` with conflicting meanings. Never store secrets or user records in Reactor Context without clear justification and access controls.
 
-## 4. Scheduler switch làm gì và không làm gì?
+## 4. What Scheduler Switches Do and Do Not Do
 
-Một pipeline RAG thường dùng nhiều scheduler hoặc có các bước I/O bất đồng bộ:
+A RAG pipeline often spans multiple schedulers or asynchronous I/O steps:
 
-| Operator / cơ chế | Tác động thường gặp | Rủi ro với observation |
+| Operator / Mechanism | Typical Effect | Observation Risk |
 | --- | --- | --- |
-| `publishOn(scheduler)` | Đổi nơi thực thi các tín hiệu downstream từ vị trí đặt operator | ThreadLocal/active Scope có thể không còn trên thread mới |
-| `subscribeOn(scheduler)` | Ảnh hưởng nơi bắt đầu subscription và phần upstream tương ứng | Parent scope từ thread gọi service có thể không active trên thread subscribe |
-| `flatMap` | Đăng ký inner publishers, có thể chạy xen kẽ/bất đồng bộ | Gắn nhầm observation/correlation khi dùng mutable state chung |
-| `parallel()/runOn` | Chia tín hiệu sang nhiều rails/worker threads | Không được dùng một Scope mở một lần cho nhiều worker |
-| `boundedElastic()` | Scheduler phù hợp cho tác vụ blocking được kiểm soát | Blocking call có thể không tự nhận MDC/ThreadLocal nếu không bridge |
-| `CompletableFuture` / executor thuần Java | Thoát khỏi Reactor operator chain | Không mặc định có Reactor Context hoặc active Observation |
-| Hot publisher / `share()/cache()` | Nhiều subscribers có thể chung upstream | Một upstream model call khác với số downstream subscriptions |
+| `publishOn(scheduler)` | Switches execution thread for downstream signals from that operator onward | ThreadLocal/active Scope may be missing on the new thread |
+| `subscribeOn(scheduler)` | Affects where subscription starts and the corresponding upstream chain | Parent scope from the service-calling thread may not be active on the subscribe thread |
+| `flatMap` | Subscribes to inner publishers, potentially interleaved/async | Mixes up observations/correlations if shared mutable state is used |
+| `parallel()/runOn` | Splits signals across multiple rails/worker threads | Never share a single opened Scope across multiple workers |
+| `boundedElastic()` | Suitable scheduler for bounded blocking work | Blocking calls may miss MDC/ThreadLocal without a bridge |
+| `CompletableFuture` / plain Java executor | Leaves the Reactor operator chain | Does not automatically receive Reactor Context or active Observation |
+| Hot publisher / `share()/cache()` | Multiple subscribers may share one upstream | One upstream model call differs from downstream subscription count |
 
-**Thread nào đang chạy là chi tiết thực thi**, không phải danh tính request. Trong `flatMap` nhiều câu hỏi song song, không nên gán global `currentRequestId` để đo: các tín hiệu xen kẽ sẽ trộn trace và dữ liệu.
+**Which thread is running is an execution detail**, not request identity. Inside a `flatMap` processing multiple questions concurrently, never assign a global `currentRequestId` for telemetry: interleaved signals will corrupt traces and metrics.
 
-### Phân biệt scheduler với async tool/client
+### Distinguishing Schedulers from Async Tools/Clients
 
-Không phải mọi lời gọi Spring AI đều dùng Reactor trong toàn bộ stack. Một đoạn code dùng reactive publisher vẫn có thể gọi một SDK đồng bộ, CompletableFuture hoặc gRPC client dưới lớp adapter. Khi đi qua ranh giới **không còn Reactor**, cần kiểm tra cơ chế propagation chuyên biệt cho ranh giới đó.
+Not every Spring AI call uses Reactor end-to-end across the entire stack. Code exposing a reactive publisher may still invoke a synchronous SDK, `CompletableFuture`, or gRPC client inside its adapter. When crossing a boundary that **leaves Reactor**, verify the propagation mechanism specific to that boundary.
 
-Việc đặt `publishOn(boundedElastic())` trước một lời gọi blocking không tự tạo parent span, không thay thế cấu hình timeout, và không bảo đảm ThreadLocal được sao chép.
+Placing `publishOn(boundedElastic())` before a blocking call does not automatically create a parent span, does not replace timeout configuration, and does not guarantee ThreadLocals are copied.
 
-## 5. Observation: tạo, gắn parent, start, error, stop
+## 5. Observation: Create, Attach Parent, Start, Error, Stop
 
-Micrometer `Observation` có thể ghi metrics/traces nếu `ObservationRegistry` được cấu hình handlers phù hợp. Một luồng streaming cần **một vòng đời observation rõ ràng**, thường bắt đầu khi subscribe vào công việc được đo và dừng ở complete/error/cancel.
+Micrometer `Observation` can record metrics/traces when `ObservationRegistry` has appropriate handlers configured. A streaming flow needs a **clear observation lifecycle**, typically starting upon subscription to the measured unit of work and stopping on complete/error/cancel.
 
 ```text
 HTTP observation (parent)
@@ -165,42 +165,42 @@ HTTP observation (parent)
               onNext: chunks 0..N
               doOnError: record error
               doFinally: completed / error / cancelled
-              stop: sau khi lưu outcome
+              stop: after recording outcome
 ```
 
-**Scope khác lifecycle:** `observation.start()` tạo vòng đời công việc, `observation.openScope()` làm nó current **trên thread hiện tại**, và `observation.stop()` kết thúc vòng đời. Một `Observation.Scope` không cần (và không nên) giữ mở suốt hàng giây streaming khi callbacks có thể nhảy thread.
+**Scope differs from lifecycle:** `observation.start()` begins the operation's lifecycle, `observation.openScope()` makes it current **on the current thread**, and `observation.stop()` ends the lifecycle. An `Observation.Scope` need not (and should not) stay open across seconds of streaming when callbacks can hop threads.
 
-### Lỗi dễ gặp
+### Easy-to-Make Mistake
 
 ```java
-// SAI: mở Scope ở thread dựng Flux và đóng ở callback khác thread.
+// WRONG: opening Scope on the Flux assembly thread and closing in a callback on another thread.
 Observation.Scope scope = observation.openScope();
 return modelFlux
         .publishOn(Schedulers.parallel())
         .doFinally(signal -> scope.close());
 ```
 
-Việc dùng scope như trên có thể làm hỏng current observation của thread, gây span bị gắn nhầm cha hoặc giữ thread-local state lâu hơn dự kiến.
+Using a scope like this can corrupt the thread's current observation, attach spans to the wrong parent, or retain thread-local state longer than intended.
 
-Nếu thực sự cần truy cập current observation trong một **đoạn code đồng bộ ngắn**, có thể mở và đóng scope trên **cùng callback/thread**:
+If you genuinely need access to the current observation inside a **short synchronous section**, open and close the scope within **the same callback/thread**:
 
 ```java
 Flux<String> withScopedLogging = modelFlux
         .doOnNext(chunk -> {
             try (Observation.Scope ignored = observation.openScope()) {
-                // Đoạn này chạy đồng bộ trong chính callback onNext.
-                // Một thư viện dựa vào ThreadLocal có thể thấy observation.
+                // Runs synchronously inside this exact onNext callback.
+                // A ThreadLocal-based library can see the observation here.
             }
         });
 ```
 
-Đoạn trên **không truyền active scope sang callback kế tiếp**. Mỗi callback cần cơ chế khôi phục context phù hợp hoặc scope cục bộ riêng nếu thư viện buộc phải đọc ThreadLocal. Đừng coi đây là chiến lược duy nhất cho toàn bộ pipeline; cấu hình context propagation của framework có thể phù hợp hơn.
+This snippet **does not propagate the active scope to the next callback**. Each callback needs a proper context-restoration mechanism or its own local scope if a library must read a ThreadLocal. Do not treat this as the sole strategy for an entire pipeline; framework context propagation may be a better fit.
 
-## 6. Java: lan truyền parent observation bằng Reactor Context
+## 6. Java: Propagating Parent Observation via Reactor Context
 
-Ví dụ sau xây một boundary rõ ràng cho **một subscription**. Nó dùng một key riêng lưu `Observation` trong Reactor Context và **gắn parent tường minh** cho observation mới. Khi hoàn tất, lỗi hoặc cancel, observation được stop qua `doFinally`.
+The example below defines a clear boundary for **one subscription**. It uses a private key to store an `Observation` in Reactor Context and **explicitly attaches the parent** to the newly created observation. On completion, error, or cancellation, the observation is stopped via `doFinally`.
 
-Mã giả định Java 17+, Micrometer Observation và Reactor tương thích. Ví dụ tập trung vào **liên kết parent object và vòng đời**, không thay thế cơ chế tự động khôi phục thread-local của Micrometer.
+The code assumes Java 17+, Micrometer Observation, and a compatible Reactor version. It focuses on **explicit parent linking and lifecycle**, rather than replacing Micrometer's automatic thread-local restoration.
 
 ```java
 import java.util.Objects;
@@ -262,7 +262,7 @@ public final class ReactorObservationBoundary {
                         child.lowCardinalityKeyValue("outcome", outcome);
                         child.stop();
                     })
-                    // Các publisher upstream có thể đọc child tường minh.
+                    // Upstream publishers can read child explicitly.
                     .contextWrite(ctx ->
                             ctx.put(CURRENT_OBSERVATION_KEY, child));
         });
@@ -270,12 +270,12 @@ public final class ReactorObservationBoundary {
 }
 ```
 
-### Cách sử dụng với một subscription
+### Usage with a Single Subscription
 
 ```java
 import reactor.core.publisher.Flux;
 
-// Trong service có ChatClient và ObservationRegistry.
+// Inside a service with ChatClient and ObservationRegistry.
 Flux<String> answer = ReactorObservationBoundary
         .observeSubscription(
                 "app.ai.model.stream.subscription",
@@ -285,88 +285,88 @@ Flux<String> answer = ReactorObservationBoundary
                         .content(),
                 observationRegistry);
 
-// HTTP/WebFlux sẽ subscribe vào answer.
-// Nếu chưa subscribe, supplier chưa tạo stream và observation chưa start.
+// HTTP/WebFlux will subscribe to answer.
+// Before subscription, supplier has not created the stream and observation has not started.
 ```
 
-Nếu request đã có **parent Observation** do HTTP hoặc orchestration quản lý, có thể nối nó qua `withParent(...)` ở điểm tạo luồng thích hợp. Cần bảo đảm parent thuộc **đúng request, đúng subscription** và vòng đời của parent bao bọc child đúng ý nghĩa; không dùng một parent static cho nhiều requests.
+If the request already has a **parent Observation** managed by HTTP or orchestration, attach it via `withParent(...)` where the stream is created. Ensure the parent belongs to the **exact request and subscription** and that the parent's lifetime meaningfully encloses the child; never share a static parent across requests.
 
-**Không có parent là trạng thái hợp lệ:** Khi không thấy `CURRENT_OBSERVATION_KEY`, boundary vẫn tạo observation mới; nếu tracing đã cấu hình, nó có thể trở thành root observation/span. Đừng tự gán parent giả bằng ID từ request khác.
+**Having no parent is a valid state:** When `CURRENT_OBSERVATION_KEY` is absent, the boundary still starts a new observation; if tracing is configured, it can become a root observation/span. Never attach a fake parent using an ID from another request.
 
-### Điều kiện để code có giá trị
+### Conditions for This Code to Work Correctly
 
-1. `Flux.deferContextual` bảo đảm tạo state riêng khi có subscription; nhiều subscribers vào cold pipeline có thể tạo **nhiều observations và nhiều model calls**.
-2. `parentObservation(...)` là **quan hệ tường minh** giữa Micrometer Observations. Nó không làm Spring AI SDK tự đọc active observation trong `ThreadLocal`.
-3. `contextWrite` ở đây mang một **Observation object** cho các operators upstream tương thích; nó không tự động đăng ký `ThreadLocalAccessor` hoặc khôi phục `Observation.Scope`.
-4. `doOnError` ghi lỗi vào child và giữ lỗi đi xuống subscriber; `doFinally` ghi outcome rồi stop kể cả cancel.
-5. Khi có `retry` ở ngoài boundary, mỗi attempt có thể tạo một child mới; cần đo request-level và attempt-level riêng.
-6. Nếu ứng dụng hoặc Spring AI đã instrument model calls, tránh tạo **hai observations cùng một ý nghĩa** rồi cộng đôi metrics. Boundary này có thể được đặt là một span custom ở cấp subscription, còn model/provider span nội bộ thuộc cấp thấp hơn.
+1. `Flux.deferContextual` ensures per-subscription state; multiple subscribers to a cold pipeline create **multiple observations and multiple model calls**.
+2. `parentObservation(...)` establishes an **explicit relationship** between Micrometer Observations. It does not automatically make the Spring AI SDK read an active observation from `ThreadLocal`.
+3. `contextWrite` here carries an **Observation object** for compatible upstream operators; it does not automatically register a `ThreadLocalAccessor` or restore `Observation.Scope`.
+4. `doOnError` records the exception on `child` while forwarding the error downstream; `doFinally` records the outcome and stops even on cancel.
+5. When `retry` wraps this boundary, each attempt creates a new child; track request-level and attempt-level separately.
+6. If the application or Spring AI already instruments model calls, avoid creating **two observations representing the exact same thing** and double-counting metrics. This boundary can serve as a custom subscription-level span while internal model/provider spans sit below it.
 
-## 7. Context Propagation: cầu nối từ Reactor Context sang ThreadLocal
+## 7. Context Propagation: Bridging Reactor Context to ThreadLocal
 
-Micrometer Context Propagation cung cấp khái niệm **ThreadLocalAccessor** và **context snapshots** để capture/restore trạng thái đã đăng ký. Reactor có tích hợp với cơ chế này trong các phiên bản tương ứng, nhưng **mức độ tự động phụ thuộc dependency và cấu hình**.
+Micrometer Context Propagation provides **ThreadLocalAccessor** and **context snapshots** to capture/restore registered state. Reactor integrates with this mechanism in compatible versions, though the **degree of automation depends on dependencies and configuration**.
 
-Hai cách thực hành:
+Two practical approaches:
 
-| Cách | Ý tưởng | Ưu điểm | Cần lưu ý |
+| Approach | Idea | Pros | Watch Out For |
 | --- | --- | --- | --- |
-| **Tường minh qua Reactor Context** | Truyền parent/correlation bằng `contextWrite`, đọc bằng `deferContextual`; gắn parent khi tạo child | Rõ ràng, test được, ít phụ thuộc ambient thread state | Thư viện chỉ biết `ThreadLocal` sẽ không tự đọc Reactor Context |
-| **Micrometer Context Propagation** | Đăng ký accessors, capture vào context, restore scope tại các operator/boundary hỗ trợ | Tích hợp thuận tiện với instrumentation dùng `ThreadLocal` | Phải kiểm tra Reactor/Micrometer/Spring versions, overhead và chính xác parent span |
+| **Explicit via Reactor Context** | Pass parent/correlation with `contextWrite`, read with `deferContextual`; attach parent when creating child | Clear, testable, minimal reliance on ambient thread state | Libraries that only check `ThreadLocal` do not read Reactor Context automatically |
+| **Micrometer Context Propagation** | Register accessors, capture into context, restore scope at supported operators/boundaries | Convenient integration with `ThreadLocal`-based instrumentation | Must verify Reactor/Micrometer/Spring versions, overhead, and parent span accuracy |
 
-Trong các phiên bản Reactor hỗ trợ, có thể bật automatic context propagation **ở bootstrap**:
+In supported Reactor versions, automatic context propagation can be enabled **at bootstrap**:
 
 ```java
 import reactor.core.publisher.Hooks;
 
-// Đặt tại bootstrap, trước khi tạo các subscriptions cần đo.
-// Chỉ khi đã cấu hình context-propagation và accessors tương thích.
+// Place at bootstrap, before creating measured subscriptions.
+// Only after compatible context-propagation and accessors are configured.
 Hooks.enableAutomaticContextPropagation();
 ```
 
-**Lưu ý quan trọng:** Đây là cơ chế toàn cục đối với Reactor trong process; không bật/tắt trong mỗi request. Nó không khẳng định mọi ThreadLocal tùy ý được phục hồi: cần accessor tương ứng và carrier chứa giá trị cần khôi phục. Ở một số phiên bản/cấu hình, default mode chỉ khôi phục ThreadLocal trong những operator được hỗ trợ; automatic mode có phạm vi khác. Hãy kiểm tra tài liệu và test integration của **dependency đang dùng**, không suy từ một snippet.
+**Important note:** This is process-wide for Reactor; do not toggle it per request. It does not guarantee every arbitrary `ThreadLocal` is restored: an accessor must exist and the carrier must hold the value to restore. Depending on versions and configuration, default mode only restores `ThreadLocal` in supported operators, while automatic mode has a different scope. Check documentation and run integration tests for your **actual dependency versions**, rather than extrapolating from a snippet.
 
-### `contextCapture()` và điểm subscription
+### `contextCapture()` and the Subscription Point
 
-`contextCapture()` có thể đưa **những ThreadLocal đã đăng ký** từ thread hiện tại vào Reactor Context khi subscription xảy ra. Nó hữu ích khi gọi reactive chain từ code imperative đang có current observation và accessor đúng. Tuy nhiên:
+`contextCapture()` can capture **registered ThreadLocals** from the current thread into Reactor Context when subscription occurs. It is useful when calling a reactive chain from imperative code that already holds an active observation and proper accessors. However:
 
-- Khi subscribe diễn ra trên thread không giữ ThreadLocal mong muốn, snapshot có thể rỗng.
-- Dùng `contextWrite` tường minh từ một entrypoint reactive đáng tin thường rõ hơn.
-- Không có gì bảo đảm một `CompletableFuture` hoặc executor tùy biến tự nhận Reactor Context.
-- Bật automatic mode không thay thế kiểm tra trace hierarchy và lifetime.
+- If subscription occurs on a thread without the expected `ThreadLocal`, the snapshot may be empty.
+- Explicit `contextWrite` from a trusted reactive entrypoint is often clearer.
+- Nothing guarantees a `CompletableFuture` or custom executor will automatically read Reactor Context.
+- Enabling automatic mode does not replace verifying trace hierarchy and lifetimes.
 
-Ví dụ *chỉ minh họa vị trí operator*:
+Example *illustrating operator placement only*:
 
 ```java
 Flux<String> publisher = sourceFlux
-        // Có ý nghĩa khi đã đăng ký ThreadLocalAccessors phù hợp
-        // và caller subscribe trong ThreadLocal scope mong muốn.
+        // Meaningful only when appropriate ThreadLocalAccessors are registered
+        // and the caller subscribes within the expected ThreadLocal scope.
         .contextCapture();
 ```
 
-Không dùng `contextCapture()` làm “phép sửa thần kỳ” cho mọi span mồ côi. Phải xác nhận dữ liệu đã được capture và khôi phục **tại callback thật**, đặc biệt khi chuyển scheduler.
+Do not treat `contextCapture()` as a magic fix for every orphan span. Verify that data is actually captured and restored **inside real callbacks**, especially across scheduler switches.
 
-## 8. Xuất nhập sang executor hoặc CompletableFuture
+## 8. Crossing Into an Executor or CompletableFuture
 
-Các phép toán Reactor không có quyền điều khiển mọi thread trong hệ thống. Ví dụ một advisor gọi SDK dùng `CompletableFuture.supplyAsync(...)` hoặc một thư viện JDBC blocking qua executor:
+Reactor operators do not control every thread in the system. For example, an advisor may call an SDK using `CompletableFuture.supplyAsync(...)` or a blocking JDBC driver via an executor:
 
 ```text
-Reactor pipeline (ContextView có observation)
+Reactor pipeline (ContextView holds observation)
     |
-    +-- submit task -> external Executor (thread khác)
+    +-- submit task -> external Executor (different thread)
                            |
-                           +-- ThreadLocal có thể rỗng
+                           +-- ThreadLocal may be empty
                            +-- model SDK / JDBC / HTTP call
 ```
 
-Một chiến lược an toàn:
+A safe strategy:
 
-1. Thu parent/correlation từ **Reactor Context hiện hành** tại boundary.
-2. Tạo child Observation và truyền **tường minh** vào adapter nếu adapter kiểm soát được.
-3. Nếu thư viện cần ThreadLocal, sử dụng cơ chế **ContextSnapshot/capture/restore** tương thích, có try-with-resources để đóng scope **trên cùng thread task**.
-4. Trong callback completion, đưa dữ liệu trở lại publisher và giữ correlation ID/attempt ID; tránh dựa vào thread đang chạy.
-5. Kiểm thử parent span và không rò ThreadLocal giữa hai tasks liên tiếp trên cùng thread pool.
+1. Read parent/correlation from the **current Reactor Context** at the boundary.
+2. Create a child `Observation` and pass it **explicitly** to the adapter if you control the adapter.
+3. If a library requires `ThreadLocal`, use a compatible **ContextSnapshot/capture/restore** mechanism with try-with-resources to close the scope **on the same task thread**.
+4. In the completion callback, pass results back to the publisher while keeping correlation/attempt IDs; avoid relying on which thread executes the callback.
+5. Test parent span linkage and verify no `ThreadLocal` leaks between consecutive tasks on the same thread pool.
 
-Pseudo-flow, không phải mã có thể biên dịch nguyên xi:
+Pseudo-flow (not verbatim compilable code):
 
 ```text
 captured = capture registered observation context at submit boundary
@@ -379,11 +379,11 @@ executor.submit(() -> {
 })
 ```
 
-Không truyền một `Observation.Scope` đã mở từ thread request vào task. Phần cần chuyển là **context có thể restore**, không phải scope đang gắn với thread nguồn.
+Never pass an already-opened `Observation.Scope` from the request thread into a background task. Pass a **restorable context**, not a scope bound to the origin thread.
 
-### Khi nào cần dùng `boundedElastic`?
+### When Should You Use `boundedElastic`?
 
-Với công việc blocking, `Schedulers.boundedElastic()` giúp tránh block event-loop nhưng **không tự định nghĩa ngữ nghĩa tracing**. Nếu Spring AI adapter đã có API async/reactive chuẩn, ưu tiên API đó; nếu cần chuyển blocking SDK sang boundedElastic, hãy tạo publisher lazy và kiểm thử propagation tại boundary:
+For blocking work, `Schedulers.boundedElastic()` prevents blocking the event loop, but **does not by itself define tracing semantics**. If a Spring AI adapter already offers a native async/reactive API, prefer it; if wrapping a blocking SDK on `boundedElastic`, keep the publisher lazy and test propagation at the boundary:
 
 ```java
 Mono<String> callBlockingAdapter = Mono
@@ -391,11 +391,11 @@ Mono<String> callBlockingAdapter = Mono
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Mã chỉ minh họa scheduling; việc lời gọi `legacyClient` có thấy current Observation hay không phụ thuộc propagation đã cấu hình, không phải bản thân `subscribeOn`.
+This snippet illustrates scheduling only; whether `legacyClient` sees the current `Observation` depends on configured propagation, not on `subscribeOn` itself.
 
-## 9. Spring AI: đặt observation ở đúng ranh giới RAG và model
+## 9. Spring AI: Placing Observations at the Right RAG and Model Boundaries
 
-Trong một ứng dụng Spring AI, retrieval có thể nằm bên trong advisor, service riêng hoặc tool, rồi mới stream response từ `ChatModel`. Một trace tốt cần thể hiện **đường đi thực sự của dữ liệu**:
+In a Spring AI app, retrieval may run inside an advisor, a dedicated service, or a tool before streaming from `ChatModel`. A good trace must reflect the **actual path of data**:
 
 ```text
 HTTP request span
@@ -411,11 +411,11 @@ HTTP request span
     evaluation           groundedness, citation support, completeness
 ```
 
-Không tự nhận kết quả của một `VectorStore.similaritySearch(...)` bên ngoài là kết quả advisor đã dùng nếu advisor có query rewrite/filter/rerank khác. Muốn xác minh groundedness phải biết **context cuối đi vào đúng model call**, không chỉ source IDs đã được tìm thấy.
+Do not assume results from an external `VectorStore.similaritySearch(...)` match what an advisor actually used if the advisor performs query rewriting, filtering, or reranking. To verify groundedness, inspect the **final context sent to that exact model call**, not just retrieved source IDs.
 
-### Nhúng observation vào luồng Spring AI
+### Embedding Observation Into a Spring AI Stream
 
-Với các phiên bản hỗ trợ `ChatClient` streaming content:
+For versions supporting `ChatClient` content streaming:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -431,42 +431,42 @@ Flux<String> stream = ReactorObservationBoundary
         .contextWrite(ctx ->
                 ctx.put("requestCorrelation", correlationId));
 
-// Trả stream cho Spring WebFlux, không blockLast()/collectList()
-// chỉ để đo metrics hay để giữ trace context.
+// Return stream to Spring WebFlux; do not call blockLast()/collectList()
+// just to record metrics or hold trace context.
 ```
 
-`requestCorrelation` nằm trong Reactor Context để hỗ trợ liên kết audit, không được tự đưa làm time-series metric tag có cardinality cao. Nếu cần gắn parent observation tường minh, phải có parent thật từ request/orchestration và dùng `withParent` theo contract của lớp boundary.
+`requestCorrelation` sits in Reactor Context for audit correlation and must not automatically be used as a high-cardinality time-series metric tag. If you need an explicit parent observation, obtain the real parent from the request/orchestration layer and attach it via `withParent` per the boundary contract.
 
-### Streaming ChatResponse và usage
+### Streaming ChatResponse and Usage
 
-`ChatClient.stream().content()` thường chỉ cung cấp text. Nếu cần thu token usage/finish reason cuối luồng và biết response thực sự hoàn chỉnh hay không, có thể cần stream `ChatResponse` hoặc provider adapter tương ứng (phụ thuộc phiên bản). Observation context không tự tạo usage; nó chỉ giúp liên kết **telemetry đúng model attempt**.
+`ChatClient.stream().content()` typically yields text only. If you need end-of-stream token usage/finish reasons to know whether the response actually completed, you may need `ChatResponse` streaming or the corresponding provider adapter (version-dependent). Observation context does not generate usage data; it simply links **telemetry to the right model attempt**.
 
-Với cancel, final usage có thể không được trả. Báo `usage_state=UNAVAILABLE/PARTIAL` thay vì `tokens=0`. Một attempt lỗi có thể vẫn phát sinh chi phí phía provider.
+On cancellation, final usage may be absent. Report `usage_state=UNAVAILABLE/PARTIAL` instead of `tokens=0`. A failed attempt may still incur provider cost.
 
-## 10. Bản đồ lỗi khi trace bị mất qua scheduler
+## 10. Troubleshooting Map When Traces Break Across Schedulers
 
-| Triệu chứng | Giả thuyết nên kiểm tra | Bằng chứng / phép thử |
+| Symptom | Hypothesis to Check | Evidence / Test |
 | --- | --- | --- |
-| Correlation marker trong `deferContextual` đúng, active observation trong callback null | Reactor Context có data nhưng ThreadLocal chưa được restore | Kiểm tra accessor, automatic mode, callback scope |
-| Sau `publishOn` child span trở thành root | Mất active parent ở thread mới | So trace parent–child trước/sau scheduler switch |
-| `subscribeOn` làm thiếu request span | Snapshot ThreadLocal được capture trên thread không đúng | Đọc flow entrypoint và vị trí `contextCapture/contextWrite` |
-| `flatMap` đồng thời làm spans gắn nhầm request | State dùng chung hoặc biến mutable ngoài subscription | Chạy nhiều request xen kẽ, dùng key và state theo subscription |
-| `doFinally` không stop observation khi client hủy | Stop chỉ được gắn ở `doOnComplete` hoặc sai vị trí operator | Test explicit cancellation/HTTP disconnect |
-| Trace đứt khi gọi SDK bất đồng bộ | Executor/CompletableFuture không có bridge | Test context restore ở boundary của task |
-| Có hai spans cùng tên cho một model call | Instrumentation Spring AI và wrapper custom bị trùng | Kiểm tra handlers, model attempt IDs và boundary |
-| Parent span đã stop trước child | Lifecycle request/subscription không lồng nhau đúng | Xem thời điểm start/stop của parent/child |
-| `MDC` đúng ở thread đầu nhưng trống ở worker | MDC là ThreadLocal riêng, chưa có accessor | Kiểm tra MDC propagation riêng, không suy từ Observation |
-| Tăng số traces khi `retry(2)` | Mỗi attempt được subscribe lại | Gắn `request_id` và `attempt_number`, không đếm attempt như request |
+| Correlation marker in `deferContextual` is right, active observation in callback is null | Reactor Context has data, but ThreadLocal was not restored | Check accessors, automatic mode, and callback scope |
+| After `publishOn`, child span becomes a root span | Active parent lost on the new thread | Compare parent–child links before/after scheduler switch |
+| `subscribeOn` causes missing request span | ThreadLocal snapshot captured on the wrong thread | Trace entrypoint flow and `contextCapture/contextWrite` placement |
+| Concurrent `flatMap` attaches spans to the wrong request | Shared state or mutable variable outside subscription | Run interleaved requests; use per-subscription keys and state |
+| `doFinally` does not stop observation on client cancel | Stop attached only to `doOnComplete` or misplaced operator | Test explicit cancellation / HTTP disconnect |
+| Trace breaks when calling async SDK | Executor/`CompletableFuture` lacks a bridge | Test context restore at the task boundary |
+| Two identically named spans appear for one model call | Spring AI instrumentation and custom wrapper overlap | Inspect handlers, model attempt IDs, and boundaries |
+| Parent span stopped before child span | Request and subscription lifecycles are not properly nested | Inspect start/stop timestamps of parent and child |
+| `MDC` works on initial thread but is empty on worker | MDC is a separate ThreadLocal lacking an accessor | Test MDC propagation independently of Observation |
+| Trace count spikes with `retry(2)` | Each attempt re-subscribes | Attach `request_id` and `attempt_number`; do not count attempts as requests |
 
-### Khi một trace ID vẫn đúng nhưng kết quả đo vẫn sai
+### When the Trace ID Is Right, Yet Measurements Are Still Wrong
 
-Một trace có thể liên kết spans đúng nhưng observation tạo quá sớm (khi dựng cold `Flux`) hoặc stop quá muộn. Khi đó latency vẫn bị phóng đại hoặc observation rò. Cần kiểm tra **vòng đời** độc lập với quan hệ parent–child.
+A trace can link spans properly while starting the observation too early (when assembling a cold `Flux`) or stopping too late. Latency will still be inflated or observations leaked. Always verify **lifecycle** independently of parent–child linkage.
 
-Tương tự, có thể đo được p95 stream duration chính xác nhưng lại không thu được context của advisor: metric vận hành đúng không chứng minh RAG groundedness đúng.
+Similarly, you can measure p95 stream duration accurately while failing to capture advisor context: sound operational metrics do not prove sound RAG groundedness.
 
-## 11. Kiểm thử Reactor Context qua `publishOn` và `subscribeOn`
+## 11. Testing Reactor Context Across `publishOn` and `subscribeOn`
 
-Test này chỉ kiểm tra **Reactor Context** qua hai scheduler. Nó không tự xác minh Micrometer active Observation; phần đó cần test khác với `ObservationRegistry` và tracing handler.
+This test verifies **Reactor Context** across two schedulers only. It does not verify Micrometer active `Observation`; that requires a separate test with `ObservationRegistry` and a tracing handler.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -503,11 +503,11 @@ class ReactorContextPropagationTest {
 }
 ```
 
-Đây là test thuần Reactor; `contextWrite` ở cuối bảo đảm các operator upstream nhận marker. Nếu đổi vị trí `contextWrite`, test có thể thất bại mà scheduler không hề có lỗi. Đây là lỗi **hướng truyền Context**, không phải lỗi scheduler.
+This is a pure Reactor test; placing `contextWrite` at the end ensures upstream operators receive the marker. Moving `contextWrite` elsewhere can make the test fail even though schedulers work fine—that is a **Context flow direction bug**, not a scheduler bug.
 
-## 12. Kiểm thử observation start/stop theo subscription
+## 12. Testing Per-Subscription Observation Start/Stop
 
-Test tiếp theo dùng `ObservationRegistry.create()` với một `ObservationHandler` đếm số lần start/stop. Nó xác nhận completion, cancellation và error **không để observation treo**, kể cả khi callbacks chạy trên scheduler. Không gọi provider thật.
+The next test uses `ObservationRegistry.create()` with an `ObservationHandler` counting starts and stops. It verifies that completion, cancellation, and error **never leave dangling observations**, even when callbacks run on another scheduler, without calling a real provider.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -541,7 +541,7 @@ class ReactorObservationBoundaryTest {
                                 .publishOn(Schedulers.parallel()),
                         registry);
 
-        // Chưa subscribe: chưa start observation.
+        // Before subscribing: observation has not started.
         assertEquals(0, started.get());
         StepVerifier.create(stream)
                 .expectNext("a", "b")
@@ -625,73 +625,73 @@ class ReactorObservationBoundaryTest {
 }
 ```
 
-`doFinally` có thể chạy sau khi terminal đã được chuyển downstream và `StepVerifier` kết thúc; `CountDownLatch` giúp tránh race khi kiểm tra callback. Test này **không xác thực parent span trong một exporter tracing thực**; nó chỉ xác thực lifecycle của lớp boundary.
+`doFinally` can run after the terminal signal is delivered downstream and `StepVerifier` finishes; `CountDownLatch` avoids races when inspecting the callback. This test **does not validate parent spans in a real tracing exporter**; it only verifies the boundary class's lifecycle.
 
-### Kiểm thử đúng parent–child thực sự
+### Testing Real Parent–Child Linkage
 
-Với Spring Boot/Micrometer Tracing được cấu hình tương thích và một registry test:
+With a compatible Spring Boot/Micrometer Tracing setup and a test registry:
 
-1. Tạo request parent observation từ **đúng entrypoint**.
-2. Ghi parent vào Reactor Context hoặc dùng bridge được cấu hình.
-3. Chạy model stream có `publishOn/subscribeOn`.
-4. Lấy exported/test spans và xác nhận **child span thuộc trace của parent, với parentSpanId đúng**.
-5. Hủy stream và xác nhận child span kết thúc, không có span mồ côi.
-6. Lặp với hai requests xen kẽ; không để request A lấy observation của B.
+1. Start the request parent observation at the **exact entrypoint**.
+2. Put the parent into Reactor Context or use the configured bridge.
+3. Run a model stream with `publishOn/subscribeOn`.
+4. Collect exported/test spans and assert the **child span belongs to the parent's trace with the right `parentSpanId`**.
+5. Cancel the stream and assert the child span closes with no orphan spans.
+6. Repeat with two interleaved requests; ensure request A never picks up request B's observation.
 
-Chỉ thấy log `trace_id` giống nhau chưa đủ: child span có thể chưa được tạo, hoặc có trace ID nhưng parent link sai.
+Seeing matching `trace_id` values in logs is not enough: the child span might not have been created, or it might share the trace ID with the wrong parent link.
 
-## 13. Retry, timeout, cancellation và nhiều subscriptions
+## 13. Retry, Timeout, Cancellation, and Multiple Subscriptions
 
-Observation cần được gắn tại **ranh giới muốn đo**, vì các Reactor operators có thể biến đổi terminal signals:
+Attach observations at the **exact boundary you want to measure**, because Reactor operators can transform terminal signals:
 
 ```text
 modelFlux -- [observation A] -- timeout -- retry -- [observation B] -- UI
 
 Attempt A:
-  timeout hủy upstream -> observation A có thể ghi CANCEL
-  timeout phát TimeoutException -> downstream có thể nhận ON_ERROR
-  retry subscribe lại upstream -> một attempt A mới
+  timeout cancels upstream -> observation A may record CANCEL
+  timeout emits TimeoutException -> downstream may receive ON_ERROR
+  retry re-subscribes upstream -> a new attempt A
 
 Request B:
-  sau các attempts, UI có thể nhận ON_COMPLETE hoặc ON_ERROR
+  after attempts, UI may receive ON_COMPLETE or ON_ERROR
 ```
 
-Nếu chỉ đo `observation B`, có thể thấy một request hoàn tất mà không thấy các provider attempts đã lỗi trước đó. Nếu chỉ đo A, không biết user-facing request cuối cùng có thành công không.
+If you measure only `observation B`, you may see a completed request while missing earlier failed provider attempts. If you measure only A, you do not know whether the user-facing request ultimately succeeded.
 
-### Test bổ sung đáng có
+### Additional Tests Worth Having
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Cold publisher không có subscriber | Không start/stop observation |
-| Hai subscribers vào cold publisher | Hai observations riêng, có thể là hai model calls |
-| `share()/cache()` | Phân biệt một upstream subscription với nhiều downstream subscribers |
-| `Flux.never()` + cancel | `doFinally(CANCEL)` dừng observation |
-| `timeout` bên ngoài observer | Upstream cancel nhưng downstream có thể error |
-| `retry(2)` | Nhiều attempt observations, request-level outcome riêng |
-| `onErrorResume` | Provider error không bị che bởi fallback completed |
-| `flatMap` xử lý nhiều requests | Không lẫn parent/correlation giữa subscriptions |
-| `publishOn` nhiều lần | Reactor Context vẫn đúng; active observation theo cấu hình |
-| Executor ngoài Reactor | Context restore đúng ở task, cleanup trên cùng thread |
+| Cold publisher with no subscriber | Observation never starts or stops |
+| Two subscribers to a cold publisher | Two separate observations, potentially two model calls |
+| `share()/cache()` | Distinguish one upstream subscription from multiple downstream subscribers |
+| `Flux.never()` + cancel | `doFinally(CANCEL)` stops the observation |
+| `timeout` outside observer | Upstream cancels while downstream may error |
+| `retry(2)` | Multiple attempt observations, separate request-level outcome |
+| `onErrorResume` | Provider error is not masked by fallback completion |
+| `flatMap` handling concurrent requests | No cross-subscription mixing of parents/correlations |
+| Multiple `publishOn` switches | Reactor Context stays intact; active observation matches config |
+| External non-Reactor executor | Context restored properly in task and cleaned up on the same thread |
 
-Trong Spring AI tool calling, mỗi model call và tool call cũng có thể là một attempt riêng; nội dung tool chỉ được dùng làm bằng chứng cho những model calls **sau khi** tool result được đưa vào messages. Không gộp evidence hay token usage của tất cả các calls vào một span model duy nhất nếu mục tiêu là chẩn đoán.
+In Spring AI tool calling, each model call and tool call can also be a separate attempt; tool outputs serve as evidence only for model calls **after** the tool result enters messages. Never collapse evidence or token usage from all calls into a single model span when diagnosing issues.
 
-## 14. Metrics và tracing nào nên gắn vào observation?
+## 14. Which Metrics and Traces Should Attach to an Observation?
 
-Một observation tốt có **low-cardinality labels**, còn dữ liệu request cụ thể ở span/log/audit theo quyền.
+A well-designed observation carries **low-cardinality labels**, while request-specific details live in access-controlled spans/logs/audits.
 
-| Dữ liệu | Vị trí phù hợp | Chú ý |
+| Data | Appropriate Location | Caution |
 | --- | --- | --- |
-| `stage=vector_search/model_stream/tool` | Low-cardinality tag | Dễ nhóm latency theo stage |
-| `outcome=completed/error/cancelled` | Low-cardinality tag | Bắt cả ba đường kết thúc |
-| `pipeline_version`, nhóm model | Tag nếu số giá trị được kiểm soát | Tránh tạo hàng nghìn series |
-| `request_id`, `call_id`, `attempt_number` | Trace/audit correlation | Không dùng unique ID làm metric label |
-| `trace_id`, `span_id`, parent link | Tracing | Kiểm tra cả quan hệ và start/stop |
-| `retrieval_recall@K`, fact coverage | Evaluation record theo bộ nhãn | Phải xác định K, đơn vị source/chunk |
-| `input/output tokens`, estimated cost | Usage/billing record theo attempt | Streaming cancel có thể thiếu usage |
-| `final_context_manifest_ref` | Audit store tham chiếu | Không đưa raw tài liệu vào span thông thường |
-| `p50/p95 latency`, error/cancel rates | Metrics/dashboard | Tách outcome và có đủ mẫu |
+| `stage=vector_search/model_stream/tool` | Low-cardinality tag | Makes grouping latency by stage easy |
+| `outcome=completed/error/cancelled` | Low-cardinality tag | Captures all three termination paths |
+| `pipeline_version`, model group | Tag if values are bounded | Avoid creating thousands of series |
+| `request_id`, `call_id`, `attempt_number` | Trace/audit correlation | Never use unique IDs as metric labels |
+| `trace_id`, `span_id`, parent link | Tracing | Verify both linkage and start/stop |
+| `retrieval_recall@K`, fact coverage | Labeled evaluation record | Specify K and source/chunk unit |
+| `input/output tokens`, estimated cost | Per-attempt usage/billing record | Streaming cancellations may lack usage |
+| `final_context_manifest_ref` | Audit store reference | Do not put raw documents into standard spans |
+| `p50/p95 latency`, error/cancel rates | Metrics/dashboard | Split by outcome with sufficient sample size |
 
-### Một trace giả định
+### A Hypothetical Trace
 
 ```text
 trace_id = tr-stream-context-005
@@ -706,110 +706,110 @@ trace_id = tr-stream-context-005
       evaluation              partial_claims=2, full_answer=N/A
 ```
 
-Các tên spans và dữ liệu trên do ứng dụng **minh họa**, không phải đảm bảo Spring AI tự xuất như vậy ở mọi phiên bản. Một trace có `model.subscription` là child của `rag.pipeline` chỉ đáng tin khi parent được truyền đúng và tracing backend xác nhận mối quan hệ ấy.
+These span names and fields are **illustrative application telemetry**, not a guarantee of what Spring AI emits by default across all versions. A trace showing `model.subscription` as a child of `rag.pipeline` is trustworthy only when the parent was propagated properly and verified in the tracing backend.
 
-### Không nhầm observation với evaluation
+### Do Not Confuse Observation with Evaluation
 
-Một stream có parent–child traces đúng và outcome completed **không có nghĩa câu trả lời đúng**. Đối với RAG, cần tiếp tục kiểm chứng:
+A stream with proper parent–child traces and a completed outcome **does not mean the answer is right**. For RAG, continue verifying:
 
-- Candidate retrieval có đủ nguồn chuẩn không?
-- Final prompt thực sự có các đoạn chứng minh facts không?
-- Những claims trong answer có grounded và đúng thực tế không?
-- Citation links có dẫn đúng đoạn bằng chứng không?
-- Tool calls có được gắn với model call tương ứng không?
+- Did candidate retrieval return the authoritative sources?
+- Did the final prompt actually contain the passages proving the facts?
+- Are claims in the answer grounded and factually accurate?
+- Do citation links point to the exact supporting passages?
+- Are tool calls linked to their corresponding model calls?
 
-Observation giúp giải thích **vì sao/ở đâu** chất lượng suy giảm; nó không tự thay thế golden labels, rubric hoặc đánh giá nội dung.
+Observations help explain **why and where** quality regressed; they do not replace golden labels, rubrics, or content evaluation.
 
-## 15. Chẩn đoán regression sau khi đổi scheduler hoặc nâng cấp
+## 15. Diagnosing Regressions After Changing Schedulers or Upgrading
 
-Ví dụ hai phiên bản pipeline Spring AI **giả định**:
+Example of two **hypothetical** Spring AI pipeline versions:
 
-| Chỉ số | Phiên bản A | Phiên bản B |
+| Metric | Version A | Version B |
 | --- | ---: | ---: |
-| Có đầy đủ parent–child traces | 98% | 64% |
-| Stream observations được stop đúng | 99,8% | 92% |
-| p95 stream subscription duration (completed) | 2,1 s | 2,0 s |
+| Complete parent–child traces | 98% | 64% |
+| Stream observations properly stopped | 99.8% | 92% |
+| p95 stream subscription duration (completed) | 2.1 s | 2.0 s |
 | p95 retrieval + rerank duration | 360 ms | 350 ms |
-| Model call errors có trace liên kết request | 97% | 58% |
-| Grounded answer rate trên completed | 0,90 | 0,89 |
+| Model call errors linked to request trace | 97% | 58% |
+| Grounded answer rate on completed | 0.90 | 0.89 |
 
-B có duration trông tốt hơn một chút, nhưng độ bao phủ trace và stop observation giảm mạnh. Không thể chắc chắn B vận hành tốt hơn; có thể các observations lỗi bị thiếu khỏi tập mẫu, hoặc context bị mất khi chuyển scheduler/executor.
+Version B's duration looks slightly better, yet trace coverage and observation stop rate dropped sharply. You cannot be sure B runs better: failed observations may be missing from the sample, or context may be dropping across scheduler/executor switches.
 
-### Quy trình kiểm tra
+### Investigation Procedure
 
-1. Khóa `dataset`, corpus, prompt/model/pipeline version khi có thể.
-2. Xác định vị trí thay đổi: thêm `publishOn`, `subscribeOn`, `flatMap`, executor hay cập nhật Reactor/Micrometer/Spring Boot.
-3. So sánh số request, số subscriptions, số attempts, số observations start/stop và số exported spans.
-4. Dùng test marker Reactor Context để xác nhận carrier còn dữ liệu.
-5. Dùng test Micrometer/Tracing để kiểm tra **active Observation và parent link**, không chỉ marker.
-6. Kiểm tra default/automatic context propagation mode, ThreadLocal accessors, scope và vị trí `contextCapture`.
-7. Kiểm tra error/cancel/retry thay vì chỉ chạy stream completed.
-8. So lại latency/usage/cost và quality trên những requests có telemetry đáng tin; báo tỷ lệ dữ liệu thiếu.
+1. Lock `dataset`, corpus, and prompt/model/pipeline versions where possible.
+2. Identify what changed: added `publishOn`, `subscribeOn`, `flatMap`, executor, or upgraded Reactor/Micrometer/Spring Boot.
+3. Compare counts of requests, subscriptions, attempts, observation starts/stops, and exported spans.
+4. Run a Reactor Context marker test to confirm the carrier still holds data.
+5. Run a Micrometer/Tracing test to verify **active Observation and parent links**, not just markers.
+6. Inspect default/automatic context propagation mode, ThreadLocal accessors, scopes, and `contextCapture` placement.
+7. Test error/cancel/retry paths instead of completed streams alone.
+8. Re-compare latency/usage/cost and quality on requests with reliable telemetry; report missing-data rates.
 
-Nếu vấn đề chỉ xuất hiện ở tool SDK dùng executor riêng, sửa context bridge ở **executor boundary** hiệu quả hơn là thêm `publishOn` tùy tiện trong mọi bước.
+If the issue occurs only when calling a tool SDK with its own executor, fixing the context bridge at that **executor boundary** is far more effective than adding `publishOn` arbitrarily at every step.
 
-## 16. Bảo mật và hiệu năng của context propagation
+## 16. Security and Performance of Context Propagation
 
-Context mang nhiều dữ liệu dễ tạo rủi ro:
+Carrying rich data in context introduces risks:
 
-- **Rò dữ liệu:** Không đưa raw prompt, nguồn RAG, API keys hoặc thông tin cá nhân vào baggage/span attributes/metric tags.
-- **Cardinality:** Không dùng `request_id`, `source_id`, `trace_id` làm metric labels.
-- **Memory lifetime:** Không giữ request payload lớn trong Reactor Context của long-lived/hot publishers; chỉ mang references/IDs thật sự cần.
-- **ThreadLocal leak:** Accessor/scope phải restore giá trị cũ hoặc clear đúng khi kết thúc callback, đặc biệt trên thread pool tái sử dụng.
-- **Overhead:** Automatic context propagation có chi phí capture/restore; benchmark trên tải thực thay vì bật mọi thứ rồi giả định không ảnh hưởng latency.
-- **Multiple subscriptions:** Một cold publisher bị subscribe hai lần có thể gọi model hai lần, tăng tokens/chi phí; `share/cache` thay đổi lifecycle nên phải kiểm thử.
-- **Sampling:** Khi tracing có sampling, không được suy “không có span” luôn là propagation failure; xác định trước sampling policy và số request được lấy mẫu.
+- **Data leakage:** Never put raw prompts, RAG sources, API keys, or personal data into baggage, span attributes, or metric tags.
+- **Cardinality:** Never use `request_id`, `source_id`, or `trace_id` as metric labels.
+- **Memory lifetime:** Avoid keeping large request payloads in Reactor Context on long-lived/hot publishers; carry only strictly needed references/IDs.
+- **ThreadLocal leaks:** Accessors/scopes must restore previous values or clear cleanly at callback exit, especially on reused thread pools.
+- **Overhead:** Automatic context propagation incurs capture/restore cost; benchmark under realistic load rather than enabling everything and assuming zero latency impact.
+- **Multiple subscriptions:** A cold publisher subscribed twice can invoke the model twice, doubling tokens and cost; `share/cache` alters lifecycles and must be tested.
+- **Sampling:** When tracing uses sampling, do not assume every missing span is a propagation bug; verify sampling policy and sampled request counts first.
 
-Nếu cần giữ nguyên văn context để kiểm thử groundedness, hãy lưu ở kho audit mã hóa, phân quyền, có retention và tham chiếu từ trace. Dữ liệu đo chất lượng có thể chứa thông tin nhạy cảm ngay cả khi metric labels chỉ là IDs.
+If you need raw context text for groundedness evaluation, store it in an encrypted, access-controlled audit store with retention rules and reference it from the trace. Quality evaluation data can contain sensitive info even when metric labels are only IDs.
 
-## 17. Bài thực hành: khoanh vùng span bị đứt
+## 17. Practice Exercise: Isolating Broken Spans
 
-Một ứng dụng streaming RAG được cấu hình:
+A streaming RAG application is configured as follows:
 
 ```text
-HTTP request trên thread A
-  observation HTTP đang active
-  service dựng Flux<ChatResponse>
+HTTP request on thread A
+  HTTP observation is active
+  service builds Flux<ChatResponse>
   .publishOn(Schedulers.parallel())
-  .flatMap(... truy vấn tool qua executor riêng ...)
-  .doFinally(... stop observation ...)
+  .flatMap(... queries tool via external executor ...)
+  .doFinally(... stops observation ...)
 ```
 
-Đội vận hành ghi nhận:
+Operations observed:
 
-| Case | Hiện tượng | Dữ kiện quan sát |
+| Case | Symptom | Observed Facts |
 | --- | --- | --- |
-| **A** | Sau `publishOn`, `deferContextual` vẫn thấy `requestMarker`, nhưng thư viện đồng bộ dùng current observation báo null | Reactor Context có marker |
-| **B** | `doFinally` đóng một Scope được mở từ thread HTTP | Scope đóng ở thread khác |
-| **C** | Client cancel trước chunk đầu; observation không stop | Cleanup chỉ dùng `doOnComplete` |
-| **D** | Sau khi thêm `retry(2)`, có 3 model spans cho một request | Hai attempts lỗi trước attempt thành công |
-| **E** | Trace retrieval đúng nhưng model span trở thành root sau khi dùng SDK `CompletableFuture` | Chuyển sang executor ngoài Reactor |
+| **A** | After `publishOn`, `deferContextual` still sees `requestMarker`, yet a synchronous library reading current observation sees null | Reactor Context holds the marker |
+| **B** | `doFinally` closes a Scope opened on the HTTP thread | Scope closed on a different thread |
+| **C** | Client cancels before the first chunk; observation never stops | Cleanup only uses `doOnComplete` |
+| **D** | After adding `retry(2)`, 3 model spans appear for one request | Two attempts failed before the third succeeded |
+| **E** | Retrieval trace is right, yet model span becomes a root span after using a `CompletableFuture` SDK | Execution moved to an executor outside Reactor |
 
-**Yêu cầu:**
+**Questions:**
 
-1. Với A, phân biệt lỗi mang dữ liệu bằng Reactor Context và lỗi khôi phục active Observation. Cần kiểm tra cấu hình nào?
-2. Với B, vì sao đóng Scope qua thread có rủi ro? Nêu cách thay thế.
-3. Với C, nên dùng hook nào để stop khi complete/error/cancel?
-4. Với D, nên ghi số attempts và cost thế nào để không hiểu 3 spans là 3 lượt người dùng?
-5. Với E, cần đặt propagation ở ranh giới nào thay vì mặc định `publishOn` tự sửa lỗi?
-6. Nêu hai kiểm tra độc lập để chứng minh một request có trace đúng **và** nội dung RAG đúng.
-7. Nếu `ReactorContextPropagationTest` PASS nhưng tracing test FAIL, có thể kết luận Reactor Context bị mất không?
+1. For A, distinguish carrying data in Reactor Context from restoring an active Observation. Which settings should you inspect?
+2. For B, why is closing a Scope across threads risky? State an alternative.
+3. For C, which hook should stop the observation on complete/error/cancel?
+4. For D, how should attempts and cost be recorded so 3 spans are not mistaken for 3 user submissions?
+5. For E, at which boundary should propagation be placed instead of assuming `publishOn` fixes it?
+6. Name two independent checks needed to prove a request has both a valid trace **and** valid RAG content.
+7. If `ReactorContextPropagationTest` PASSES while the tracing test FAILS, can you conclude Reactor Context was lost?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Marker Reactor Context vẫn tồn tại, nên nghi **bridge/ThreadLocal restoration**: kiểm tra ThreadLocalAccessor cho observation, cấu hình Reactor/Micrometer context-propagation, mode, `contextCapture` và chỗ thư viện đọc current observation.
-2. Scope gắn với current thread; mở ở A đóng ở B có thể để trạng thái sai/rò. Dùng cơ chế propagation có restore/cleanup theo callback, hoặc `try-with-resources` để mở–đóng Scope **trong cùng một callback/thread**.
-3. Dùng `doFinally(signal)` ở **đúng boundary** để ghi complete/error/cancel rồi stop; dùng `doOnError` nếu cần ghi exception.
-4. Một request có ba **model attempts**; ghi `request_id` chung, `call_id/attempt_number` riêng, usage/cost cho từng attempt nếu có, và request-level result một lần. Không tự cộng snapshots cumulative của cùng attempt.
-5. Ở ranh giới **submit task vào external executor** và khi callback quay về; dùng explicit context/reference hoặc capture/restore ThreadLocal theo Micrometer Context Propagation phù hợp.
-6. (i) Tracing test xác minh **trace ID, parentSpanId và spans đóng đúng** qua scheduler. (ii) RAG evaluation kiểm tra gold facts, **final prompt evidence**, grounded claims và citation support, không dùng sự tồn tại của span làm chứng cứ trả lời đúng.
-7. Không. Test PASS chứng minh **carrier Reactor Context** có marker; tracing FAIL có thể do accessor/active scope, parent observation lifecycle, sampling, exporter hoặc instrumentation. Cần kiểm tra chính xác ranh giới lỗi.
+1. The Reactor Context marker survived, so suspect the **bridge/ThreadLocal restoration**: check the observation `ThreadLocalAccessor`, Reactor/Micrometer context-propagation setup, mode, `contextCapture`, and where the library reads the current observation.
+2. A Scope is bound to the current thread; opening on A and closing on B can corrupt or leak state. Use propagation that restores/cleans up per callback, or `try-with-resources` to open and close the Scope **within the same callback/thread**.
+3. Use `doFinally(signal)` at the **exact boundary** to record complete/error/cancel and stop; use `doOnError` if exception details are needed.
+4. One request had three **model attempts**; record shared `request_id`, distinct `call_id/attempt_number`, per-attempt usage/cost where available, and one request-level outcome. Never sum cumulative snapshots within the same attempt.
+5. At the boundary where **tasks are submitted to the external executor** and when callbacks return; pass explicit context/references or capture/restore ThreadLocals via Micrometer Context Propagation.
+6. (i) A tracing test verifying **trace ID, `parentSpanId`, and properly closed spans** across schedulers. (ii) A RAG evaluation checking gold facts, **final prompt evidence**, grounded claims, and citation support—never treating span existence as proof of answer correctness.
+7. No. The passing test proves the **Reactor Context carrier** held the marker; the failing tracing test could be caused by accessors/active scope, parent observation lifecycle, sampling, exporter, or instrumentation. Inspect the exact failing boundary.
 
-## Ghi nhớ
+## Takeaways
 
-- **Reactor Context khác ThreadLocal:** `contextWrite/deferContextual` mang dữ liệu theo subscriber; active Micrometer Observation cần scope/bridge đúng.
-- **Đổi scheduler không đồng nghĩa mất Reactor Context**, nhưng ThreadLocal hoặc MDC có thể không còn active ở callback mới nếu thiếu propagation.
-- **Observation có lifecycle riêng:** start theo subscription, ghi error khi có lỗi, stop ở `doFinally` cho complete/error/cancel; không giữ Scope mở qua nhiều threads.
-- **Gắn parent tường minh hoặc cấu hình Context Propagation đúng phiên bản:** đừng giả định một chuỗi request ID hoặc `Hooks.enableAutomaticContextPropagation()` tự sửa mọi ranh giới.
-- **Kiểm thử hai lớp độc lập:** Reactor Context marker qua scheduler và Micrometer Tracing parent–child spans trong integration, kể cả cancel/retry/tool executor.
-- **Tối ưu quan sát gắn với chất lượng:** liên kết traces, metrics, token/chi phí và latency với provenance RAG, final context, groundedness, citations và các phiên bản prompt/model/pipeline.
+- **Reactor Context differs from ThreadLocal:** `contextWrite/deferContextual` carries data with the subscriber; an active Micrometer Observation requires the right scope/bridge.
+- **Switching schedulers does not drop Reactor Context**, yet `ThreadLocal` or MDC may no longer be active in the new callback without propagation.
+- **Observations have their own lifecycle:** start per subscription, record errors on failure, stop in `doFinally` for complete/error/cancel; never keep a Scope open across threads.
+- **Attach parent explicitly or configure version-compatible Context Propagation:** do not assume a request ID string or `Hooks.enableAutomaticContextPropagation()` automatically fixes every boundary.
+- **Test both layers independently:** Reactor Context markers across schedulers and Micrometer Tracing parent–child spans in integration tests, including cancel/retry/tool executors.
+- **Pair observability with quality:** link traces, metrics, tokens/cost, and latency to RAG provenance, final context, groundedness, citations, and prompt/model/pipeline versions.

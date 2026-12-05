@@ -1,119 +1,119 @@
-# Message và vai trò của từng thông điệp trong hội thoại
+# Messages and the Role of Each Message in a Conversation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao hội thoại với mô hình chat được biểu diễn bằng danh sách message thay vì một chuỗi văn bản đơn giản.
-- Phân biệt vai trò `system`, `user`, `assistant` và `tool` trong một lượt hội thoại.
-- Tạo message và prompt bằng các kiểu dữ liệu Spring AI như `SystemMessage`, `UserMessage`, `AssistantMessage` và `Prompt`.
-- Tổ chức lịch sử hội thoại nhiều lượt, quản lý ngữ cảnh và tránh nhầm lẫn giữa message của assistant với kết quả công cụ.
-- Áp dụng nguyên tắc an toàn khi đưa dữ liệu người dùng và kết quả tool vào prompt.
+- Explain why a conversation with a chat model is represented as a list of messages rather than a single plain text string.
+- Distinguish the `system`, `user`, `assistant`, and `tool` roles within a conversation turn.
+- Create messages and prompts using Spring AI types such as `SystemMessage`, `UserMessage`, `AssistantMessage`, and `Prompt`.
+- Organize multi-turn conversation history, manage context, and avoid confusing assistant messages with tool results.
+- Apply safety principles when passing user data and tool results into a prompt.
 
-## Message là gì?
+## What Is a Message?
 
-Trong ứng dụng chat AI, một message là một đơn vị thông tin được gửi đến mô hình hoặc được mô hình trả về. Message thường có phần nội dung và một vai trò (role) cho biết ai tạo ra nội dung đó. Tùy loại message và provider, nó còn có thể chứa metadata, thông tin media hoặc dữ liệu phục vụ gọi công cụ.
+In an AI chat application, a message is a unit of information sent to the model or returned by the model. A message typically has content and a role indicating who produced that content. Depending on the message type and provider, it may also contain metadata, media information, or data for tool calling.
 
-Một cuộc hội thoại thường là một chuỗi message theo thứ tự thời gian. Ví dụ:
+A conversation is typically a chronological sequence of messages. For example:
 
 ```text
-system: Bạn là trợ lý Java, hãy giải thích dễ hiểu.
-user: Interface trong Java là gì?
-assistant: Interface định nghĩa một hợp đồng mà lớp có thể triển khai...
-user: Cho tôi một ví dụ ngắn.
-assistant: Ví dụ, interface Payable có phương thức calculateAmount()...
+system: You are a Java assistant, explain concepts clearly.
+user: What is an interface in Java?
+assistant: An interface defines a contract that a class can implement...
+user: Give me a short example.
+assistant: For example, the Payable interface has a calculateAmount() method...
 ```
 
-Vai trò giúp mô hình hiểu nguồn gốc và mục đích của từng phần nội dung. Nếu ghép tất cả thành một chuỗi không có cấu trúc, ứng dụng sẽ khó phân biệt chỉ dẫn của hệ thống, yêu cầu người dùng, câu trả lời trước đó và kết quả từ công cụ.
+Roles help the model understand the origin and purpose of each piece of content. If everything were concatenated into an unstructured string, the application would struggle to distinguish system instructions, user requests, previous answers, and tool results.
 
-Trong Spring AI, các message được biểu diễn bằng những kiểu dữ liệu trong package `org.springframework.ai.chat.messages`. Một `Prompt` có thể chứa danh sách message và tùy chọn gọi model. `ChatModel` nhận prompt và trả về `ChatResponse`.
+In Spring AI, messages are represented by types in the `org.springframework.ai.chat.messages` package. A `Prompt` can contain a list of messages and model call options. `ChatModel` receives a prompt and returns a `ChatResponse`.
 
-## Các vai trò message cơ bản
+## Core Message Roles
 
-Các vai trò thường gặp trong hội thoại chat gồm `system`, `user`, `assistant` và `tool`. Spring AI có các kiểu message tương ứng. Tên role trong giao thức provider có thể khác hoặc được ánh xạ tùy adapter, nhưng ý nghĩa tổng quát như sau.
+Common roles in a chat conversation include `system`, `user`, `assistant`, and `tool`. Spring AI has corresponding message types. The role names in a provider's protocol may differ or be mapped depending on the adapter, but the general meanings are as follows.
 
-| Vai trò | Ý nghĩa | Ví dụ nội dung |
+| Role | Meaning | Example Content |
 |---|---|---|
-| `system` | Chỉ dẫn nền do ứng dụng thiết lập để định hướng cách model phản hồi. | “Bạn là trợ lý hỗ trợ Java. Trả lời bằng tiếng Việt và nêu ví dụ.” |
-| `user` | Yêu cầu, câu hỏi hoặc dữ liệu do người dùng cung cấp. | “Giải thích sự khác nhau giữa List và Set.” |
-| `assistant` | Nội dung do model tạo ra trong lượt trước hoặc nội dung assistant được đưa vào ngữ cảnh. | “List giữ thứ tự phần tử và có thể chứa phần tử trùng lặp...” |
-| `tool` | Kết quả được trả về từ một công cụ mà assistant đã yêu cầu gọi. | “Đơn hàng A102 có trạng thái SHIPPED.” |
+| `system` | Background instructions set by the application to guide how the model responds. | “You are a Java support assistant. Answer in English and provide examples.” |
+| `user` | A request, question, or data provided by the user. | “Explain the difference between List and Set.” |
+| `assistant` | Content generated by the model in a previous turn or assistant content placed into context. | “List preserves element order and can contain duplicate elements...” |
+| `tool` | The result returned from a tool that the assistant requested to call. | “Order A102 has status SHIPPED.” |
 
-Một số provider có thêm role hoặc quy tắc riêng, chẳng hạn `developer`, hoặc cách biểu diễn tool call khác. Không nên giả định mọi API đều dùng cùng một tập role nội bộ. Spring AI và adapter sẽ ánh xạ kiểu message của framework sang định dạng mà provider hỗ trợ.
+Some providers have additional roles or specific rules, such as `developer`, or a different way of representing tool calls. You should not assume every API uses the exact same internal set of roles. Spring AI and its adapters map the framework's message types to the format supported by the provider.
 
-### System message
+### System Message
 
-System message chứa chỉ dẫn nền do ứng dụng kiểm soát. Nó thường xác định vai trò, phong cách trả lời, phạm vi nhiệm vụ hoặc định dạng mong muốn.
+A system message contains background instructions controlled by the application. It usually defines the persona, response style, task scope, or desired output format.
 
-Ví dụ:
+For example:
 
 ```java
 SystemMessage systemMessage = new SystemMessage("""
-    Bạn là trợ lý kỹ thuật Java.
-    Trả lời bằng tiếng Việt, giải thích thuật ngữ trước khi dùng.
-    Nếu thiếu dữ kiện, hãy nói rõ điều chưa biết.
+    You are a Java technical assistant.
+    Answer in English, and explain terminology before using it.
+    If facts are missing, clearly state what is unknown.
     """);
 ```
 
-System message phù hợp cho những chỉ dẫn dùng chung của một tác vụ. Có thể đặt nó trong từng prompt hoặc cấu hình mặc định bằng `ChatClient.Builder.defaultSystem(...)`.
+System messages are suited for shared instructions across a task. You can place them in each prompt or configure a default using `ChatClient.Builder.defaultSystem(...)`.
 
-System message không phải ranh giới bảo mật. Người dùng có thể gửi nội dung cố gắng làm model bỏ qua chỉ dẫn hoặc tiết lộ ngữ cảnh. Ứng dụng vẫn phải kiểm tra quyền, lọc dữ liệu và kiểm soát mọi thao tác ở phía server.
+A system message is not a security boundary. Users may submit content that attempts to make the model ignore instructions or leak context. The application must still enforce permissions, filter data, and control all operations on the server side.
 
-### User message
+### User Message
 
-User message chứa nội dung người dùng gửi đến ứng dụng: câu hỏi, yêu cầu, văn bản hoặc dữ liệu media được hỗ trợ. Đây thường là phần thay đổi theo từng request.
+A user message contains content sent by the user to the application: questions, requests, text, or supported media data. This is typically the part that changes on every request.
 
 ```java
 UserMessage userMessage = new UserMessage(
-    "Hãy giải thích dependency injection trong Spring bằng một ví dụ Java."
+    "Explain dependency injection in Spring with a Java example."
 );
 ```
 
-Không nên mặc định mọi nội dung trong user message đều là chỉ dẫn đáng tin cậy. Văn bản được tải lên, trích xuất từ tài liệu hoặc lấy từ hệ thống bên ngoài cũng cần được xem là dữ liệu không đáng tin cậy.
+You should not assume that everything inside a user message is a trusted instruction. Uploaded text, content extracted from documents, or data fetched from external systems must also be treated as untrusted data.
 
-Với mô hình đa phương thức, user message có thể chứa văn bản cùng media như hình ảnh. Việc gửi media chỉ hoạt động nếu model, provider endpoint và adapter Spring AI đều hỗ trợ loại dữ liệu đó.
+With multimodal models, a user message can contain text alongside media such as images. Sending media only works if the model, provider endpoint, and Spring AI adapter all support that data type.
 
-### Assistant message
+### Assistant Message
 
-Assistant message là nội dung do mô hình chat tạo ra. Trong hội thoại nhiều lượt, ứng dụng thường gửi lại những assistant message trước đó để model hiểu câu trả lời đã đưa ra và tiếp tục đúng mạch trao đổi.
+An assistant message is content generated by the chat model. In a multi-turn conversation, the application usually sends back previous assistant messages so the model understands what answers it has already given and continues the exchange coherently.
 
 ```java
 AssistantMessage previousAnswer = new AssistantMessage(
-    "Dependency injection là cách cung cấp dependency cho một đối tượng từ bên ngoài thay vì tự tạo chúng bên trong."
+    "Dependency injection is a way of providing dependencies to an object from the outside instead of creating them inside."
 );
 ```
 
-Assistant message trong lịch sử là dữ liệu ngữ cảnh. Ứng dụng không nên tự tạo một câu trả lời giả rồi đưa vào lịch sử như thể model đã nói điều đó, trừ khi đang cố ý xây dựng một ví dụ hoặc kịch bản đã được kiểm soát.
+Assistant messages in history serve as context data. The application should not fabricate a fake answer and insert it into history as if the model had said it, unless it is intentionally constructing a controlled example or scenario.
 
-Assistant message cũng có thể chứa thông tin yêu cầu gọi tool. Trong trường hợp này, nội dung của assistant không nhất thiết là câu trả lời cuối cùng cho người dùng; nó có thể là chỉ thị có cấu trúc yêu cầu ứng dụng chạy một công cụ.
+An assistant message can also contain tool call request information. In that case, the assistant's content is not necessarily a final answer for the user; it may be a structured directive asking the application to run a tool.
 
-### Tool message
+### Tool Message
 
-Tool message chứa kết quả trả về từ công cụ mà ứng dụng đã thực thi theo yêu cầu của assistant. Ví dụ, assistant yêu cầu tra cứu trạng thái đơn hàng, ứng dụng gọi service nghiệp vụ hoặc database, sau đó đưa kết quả công cụ vào hội thoại.
+A tool message contains the result returned from a tool that the application executed at the assistant's request. For example, the assistant requests an order status lookup, the application calls a business service or database, and then inserts the tool result into the conversation.
 
-Điểm cần phân biệt:
+Key distinctions to keep in mind:
 
-- Assistant tạo ra yêu cầu gọi tool và các tham số.
-- Ứng dụng kiểm tra yêu cầu, xác thực quyền và thực thi hàm tương ứng.
-- Tool message mang kết quả thực tế từ lần thực thi đó trở lại hội thoại.
-- Model có thể đọc kết quả tool và tạo câu trả lời cuối cùng.
+- The assistant generates the tool call request and its arguments.
+- The application validates the request, checks permissions, and executes the corresponding function.
+- The tool message carries the actual result from that execution back into the conversation.
+- The model can read the tool result and generate the final answer.
 
-Tool message không phải nội dung người dùng tự khẳng định và cũng không phải câu trả lời do model tự sinh. Ứng dụng phải bảo đảm kết quả đúng với công cụ đã chạy và không giả mạo nguồn dữ liệu.
+A tool message is neither content asserted by the user nor an answer generated by the model itself. The application must ensure the result accurately matches the tool that was executed and must not spoof data sources.
 
-## Message trong Spring AI
+## Messages in Spring AI
 
-Spring AI cung cấp các kiểu message cơ bản:
+Spring AI provides the core message types:
 
-| Kiểu Java | Vai trò thường tương ứng | Mục đích |
+| Java Type | Typical Corresponding Role | Purpose |
 |---|---|---|
-| `SystemMessage` | `system` | Chỉ dẫn nền của ứng dụng. |
-| `UserMessage` | `user` | Câu hỏi hoặc dữ liệu đầu vào. |
-| `AssistantMessage` | `assistant` | Nội dung assistant, có thể bao gồm thông tin tool call tùy API. |
-| `ToolResponseMessage` | `tool` | Phản hồi từ một hoặc nhiều tool. |
+| `SystemMessage` | `system` | Background instructions from the application. |
+| `UserMessage` | `user` | User question or input data. |
+| `AssistantMessage` | `assistant` | Assistant content, which may include tool call information depending on the API. |
+| `ToolResponseMessage` | `tool` | Response from one or more tools. |
 
-Các lớp này triển khai abstraction `Message`. `Message` cho phép `Prompt` làm việc với danh sách message mà không cần biết chi tiết từng kiểu cụ thể.
+These classes implement the `Message` abstraction. `Message` allows `Prompt` to work with a list of messages without needing to know the details of each concrete type.
 
-Ví dụ tạo prompt với các vai trò:
+Example of creating a prompt with multiple roles:
 
 ```java
 import java.util.List;
@@ -125,10 +125,10 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 
 List<Message> messages = List.of(
-    new SystemMessage("Bạn là trợ lý Java. Trả lời ngắn gọn bằng tiếng Việt."),
-    new UserMessage("Interface trong Java dùng để làm gì?"),
-    new AssistantMessage("Interface định nghĩa một hợp đồng mà lớp có thể triển khai."),
-    new UserMessage("Cho tôi một ví dụ về interface Payment.")
+    new SystemMessage("You are a Java assistant. Answer concisely in English."),
+    new UserMessage("What is an interface in Java used for?"),
+    new AssistantMessage("An interface defines a contract that a class can implement."),
+    new UserMessage("Give me an example of a Payment interface.")
 );
 
 Prompt prompt = new Prompt(messages);
@@ -136,164 +136,164 @@ ChatResponse response = chatModel.call(prompt);
 String answer = response.getResult().getOutput().getText();
 ```
 
-Danh sách được giữ đúng thứ tự hội thoại: chỉ dẫn hệ thống, câu hỏi đầu tiên, câu trả lời trước đó và câu hỏi tiếp theo. Model có thể dựa trên chuỗi message này để tạo câu trả lời tiếp nối.
+The list preserves the exact conversation order: system instruction, first question, previous answer, and follow-up question. The model can rely on this message sequence to produce a coherent continuation.
 
-Tên package và constructor có thể thay đổi giữa các dòng phiên bản Spring AI. Hãy dùng API của release mà dự án đang khai báo; nguyên tắc là xây dựng một danh sách `Message` rồi truyền vào `Prompt`.
+Package names and constructors may vary across Spring AI release lines. Use the API of the release declared in your project; the core principle is to build a `List<Message>` and pass it into a `Prompt`.
 
-## Dùng `ChatClient` để tạo message dễ đọc
+## Using `ChatClient` to Build Readable Messages
 
-Với tác vụ đơn giản, `ChatClient` cho phép khai báo vai trò ngay trên fluent API:
+For straightforward tasks, `ChatClient` lets you declare roles directly in its fluent API:
 
 ```java
 String answer = chatClient.prompt()
-    .system("Bạn là trợ lý Java. Trả lời bằng tiếng Việt và có ví dụ.")
-    .user("Sự khác nhau giữa ArrayList và LinkedList là gì?")
+    .system("You are a Java assistant. Answer in English and include examples.")
+    .user("What is the difference between ArrayList and LinkedList?")
     .call()
     .content();
 ```
 
-API này giúp tạo system và user message mà không cần khởi tạo từng đối tượng message bằng tay. Khi cần kiểm soát toàn bộ danh sách message, bao gồm lịch sử nhiều lượt, có thể tạo `Prompt` từ các đối tượng `Message` và gọi `ChatModel` trực tiếp, hoặc dùng API message của `ChatClient` được cung cấp trong phiên bản đang sử dụng.
+This API lets you create system and user messages without manually instantiating each message object. When you need control over the entire message list, including multi-turn history, you can construct a `Prompt` from `Message` objects and call `ChatModel` directly, or use the message APIs provided by `ChatClient` in the version you are using.
 
-Có thể đặt system message mặc định cho một client:
+You can also configure a default system message for a client:
 
 ```java
 @Bean
 ChatClient chatClient(ChatClient.Builder builder) {
     return builder
-        .defaultSystem("Bạn là trợ lý kỹ thuật. Luôn trả lời bằng tiếng Việt.")
+        .defaultSystem("You are a technical assistant. Always answer in English.")
         .build();
 }
 ```
 
-Mỗi request qua client này sẽ dùng chỉ dẫn mặc định theo cơ chế của Spring AI. Nếu tác vụ cần thêm chỉ dẫn riêng, hãy kết hợp có chủ đích để tránh các system message mâu thuẫn.
+Every request through this client will use the default instruction according to Spring AI's mechanism. If a task requires additional specific instructions, combine them deliberately to avoid conflicting system messages.
 
-## Hội thoại nhiều lượt và lịch sử message
+## Multi-Turn Conversations and Message History
 
-Một request chat thường chứa các message cần thiết cho lượt suy luận hiện tại. Model không tự động nhớ các request HTTP trước đó chỉ vì ứng dụng đã gọi nó nhiều lần. Để tiếp tục một hội thoại, ứng dụng thường phải lưu và gửi lại lịch sử có liên quan.
+A chat request typically contains the messages required for the current inference turn. The model does not automatically remember previous HTTP requests simply because the application has called it multiple times. To continue a conversation, the application normally needs to store and resend the relevant history.
 
-Ví dụ một cuộc hội thoại ba lượt:
+Example of a three-turn conversation:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng Spring Boot
+    participant U as User
+    participant A as Spring Boot Application
     participant M as Chat Model
-    U->>A: Hỏi “Interface là gì?”
+    U->>A: Asks “What is an interface?”
     A->>M: system + user(message 1)
     M-->>A: assistant(message 1)
-    A-->>U: Câu trả lời 1
-    U->>A: Hỏi “Cho ví dụ Payment”
+    A-->>U: Answer 1
+    U->>A: Asks “Give a Payment example”
     A->>M: system + user 1 + assistant 1 + user 2
     M-->>A: assistant(message 2)
-    A-->>U: Câu trả lời 2
-    U->>A: Hỏi “Nếu có nhiều phương thức thì sao?”
-    A->>M: Lịch sử đã chọn + user 3
+    A-->>U: Answer 2
+    U->>A: Asks “What if there are multiple methods?”
+    A->>M: Selected history + user 3
     M-->>A: assistant(message 3)
-    A-->>U: Câu trả lời 3
+    A-->>U: Answer 3
 ```
 
-Ở lượt thứ hai, ứng dụng gửi lại câu hỏi đầu tiên và câu trả lời trước đó để model hiểu từ “Payment” đang nói đến chủ đề nào. Nếu chỉ gửi câu hỏi thứ hai, model có thể không biết ngữ cảnh.
+On the second turn, the application resends the first question and previous answer so the model understands what topic “Payment” refers to. If only the second question were sent, the model might lack the necessary context.
 
-Trong ứng dụng thực tế, không nên lưu toàn bộ lịch sử vô hạn rồi gửi lại mọi lần. Mỗi message tiêu thụ token và làm tăng chi phí, độ trễ. Khi hội thoại dài, ứng dụng có thể:
+In production applications, you should not store unbounded history and resend all of it every time. Every message consumes tokens and increases cost and latency. As conversations grow longer, the application can:
 
-- Giữ một số lượt gần nhất.
-- Tóm tắt phần hội thoại cũ thành một message ngữ cảnh.
-- Lưu dữ kiện quan trọng vào kho dữ liệu riêng và truy xuất khi cần.
-- Loại bỏ nội dung hết hạn hoặc không còn liên quan.
+- Keep only the most recent turns.
+- Summarize older conversation segments into a context message.
+- Store key facts in a dedicated data store and retrieve them when needed.
+- Drop expired or irrelevant content.
 
-Spring AI có các abstraction liên quan đến chat memory và advisor ở những phiên bản hỗ trợ. Chúng giúp kết nối lịch sử với lời gọi model; ứng dụng vẫn cần quyết định nơi lưu, cách phân tách người dùng/tenant, thời hạn lưu và nội dung được phép đưa trở lại prompt.
+Spring AI provides abstractions related to chat memory and advisors in supported versions. These help connect history to model calls; the application still needs to decide where data is stored, how users/tenants are isolated, retention periods, and what content is permitted back into the prompt.
 
-## Vai trò và thứ tự message
+## Message Roles and Ordering
 
-Một danh sách message phải phản ánh đúng diễn tiến hội thoại. Một thứ tự thường gặp là system message ở đầu, sau đó là các cặp user/assistant theo thời gian. Khi có tool call, chuỗi message có thể bao gồm assistant message yêu cầu tool, tool message trả kết quả và assistant message tiếp theo.
+A message list must accurately reflect the progression of the conversation. A common ordering places the system message at the beginning, followed by chronological user/assistant pairs. When tool calls occur, the sequence may include an assistant message requesting the tool, a tool message returning the result, and a subsequent assistant message.
 
 ```text
-system: Bạn là trợ lý tra cứu đơn hàng.
-user: Đơn hàng A102 đang ở đâu?
-assistant: Yêu cầu gọi tool findOrderStatus(orderId="A102").
+system: You are an order lookup assistant.
+user: Where is order A102?
+assistant: Request to call tool findOrderStatus(orderId="A102").
 tool: {"orderId":"A102","status":"IN_TRANSIT"}
-assistant: Đơn hàng A102 đang trên đường giao.
+assistant: Order A102 is currently in transit.
 ```
 
-Đây là mô tả logic. Trong giao thức thực tế, tool call thường là dữ liệu có cấu trúc gắn với assistant message, còn tool response chứa định danh liên kết tới lần gọi tương ứng. Không nên biểu diễn tool call chỉ bằng một câu văn tự do nếu đang tích hợp tool calling thật.
+This is a logical illustration. In the actual protocol, a tool call is usually structured data attached to the assistant message, while the tool response contains an identifier linking it to the corresponding call. Do not represent a tool call merely as free-form prose when integrating real tool calling.
 
-Không tự ý đảo thứ tự các message hoặc tách một tool response khỏi tool call tương ứng. Một số provider yêu cầu cặp tool call/tool result phải khớp ID và đúng thứ tự; adapter Spring AI sẽ chuyển đổi theo yêu cầu giao thức của provider.
+Do not arbitrarily reorder messages or separate a tool response from its corresponding tool call. Some providers require tool call/tool result pairs to match by ID and appear in strict order; the Spring AI adapter converts them according to the provider's protocol requirements.
 
-## Tool call không đồng nghĩa với tool message
+## A Tool Call Is Not the Same as a Tool Message
 
-Tool calling là một vòng tương tác giữa model và ứng dụng. Có thể mô tả theo các bước:
+Tool calling is an interaction loop between the model and the application. It can be described in the following steps:
 
-1. Ứng dụng gửi system/user message và danh sách công cụ được phép sử dụng.
-2. Model trả về assistant message chứa yêu cầu gọi một tool cùng tham số.
-3. Spring AI/provider adapter nhận dạng yêu cầu đó và điều phối callback theo cấu hình.
-4. Ứng dụng xác thực người dùng, kiểm tra quyền, kiểm tra tham số và thực thi công cụ.
-5. Kết quả thực thi được đưa trở lại hội thoại dưới dạng tool response.
-6. Model đọc kết quả và tạo assistant message tiếp theo.
+1. The application sends system/user messages along with the list of permitted tools.
+2. The model returns an assistant message containing a request to invoke a tool with arguments.
+3. Spring AI or the provider adapter recognizes that request and dispatches the configured callback.
+4. The application authenticates the user, checks permissions, validates arguments, and executes the tool.
+5. The execution result is returned to the conversation as a tool response.
+6. The model reads the result and generates the next assistant message.
 
-Trong Spring AI, tùy phiên bản và cách đăng ký tool, việc thực thi callback có thể được framework điều phối. Dù dùng cơ chế tự động hay tự điều phối, quyền thực thi vẫn phải được kiểm tra trong code ứng dụng.
+In Spring AI, depending on the version and how tools are registered, callback execution may be orchestrated by the framework. Whether using automatic orchestration or manual handling, execution permissions must still be enforced in application code.
 
-Ví dụ nghiệp vụ: người dùng hỏi trạng thái đơn hàng. Model có thể đề xuất `findOrderStatus("A102")`; ứng dụng phải xác minh người dùng được phép xem đơn hàng đó trước khi truy vấn. Không cho model tự quyết định người dùng có quyền hay không.
+Business example: a user asks for an order status. The model may propose `findOrderStatus("A102")`; the application must verify that the user is authorized to view that order before querying it. Never let the model decide whether a user has permission.
 
-## Message đa phương thức
+## Multimodal Messages
 
-Nội dung message không phải lúc nào cũng là văn bản thuần. Với model đa phương thức, user message có thể kết hợp văn bản với media như ảnh hoặc dữ liệu âm thanh trong các trường hợp được provider hỗ trợ.
+Message content is not always plain text. With multimodal models, a user message can combine text with media such as images or audio data where supported by the provider.
 
-Ví dụ về ý tưởng message:
+Conceptual example of a message:
 
 ```text
 user:
-  text: “Hãy đọc tổng tiền trên hóa đơn.”
+  text: “Please read the total amount on the invoice.”
   media:
     - type: image/png
-      data: <nội dung ảnh hoặc tham chiếu media>
+      data: <image content or media reference>
 ```
 
-Trong Spring AI, `UserMessage` có thể mang danh sách `Media` theo API của phiên bản tương ứng. Ứng dụng cần xác minh MIME type, kích thước, nguồn file và quyền sử dụng; provider/model cần hỗ trợ modality đó. Không nên đưa đường dẫn file nội bộ hoặc dữ liệu nhạy cảm vào message mà không kiểm soát.
+In Spring AI, `UserMessage` can carry a list of `Media` according to the corresponding version's API. The application needs to validate MIME type, size, file source, and access permissions; the provider/model must also support that modality. Do not pass internal file paths or sensitive data into messages without proper controls.
 
-## Những lỗi thường gặp khi làm việc với message
+## Common Mistakes When Working with Messages
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Gửi mỗi user message trong mọi request dù cần ngữ cảnh trước đó | Model không hiểu tham chiếu như “nó”, “ý trên” hoặc câu hỏi nối tiếp. | Gửi lại lịch sử phù hợp hoặc tóm tắt ngữ cảnh. |
-| Đưa câu trả lời do ứng dụng tự tạo vào vai trò assistant mà không phân biệt nguồn | Model có thể xem nội dung đó như lời nói trước đây của chính nó. | Chỉ dùng assistant role cho nội dung assistant thực sự hoặc kịch bản được kiểm soát. |
-| Đưa dữ liệu người dùng vào system message | Nội dung không đáng tin cậy có thể bị xem như chỉ dẫn nền. | Giữ system message do ứng dụng quản lý; đặt dữ liệu người dùng trong user message hoặc vùng dữ liệu riêng. |
-| Nhầm assistant tool call với kết quả tool | Ứng dụng có thể bỏ qua bước thực thi hoặc dùng dữ liệu chưa được xác minh. | Phân biệt tool call, callback thực thi và tool response. |
-| Gửi lịch sử không giới hạn | Vượt context window, tăng chi phí và độ trễ. | Giới hạn lượt, tóm tắt hoặc retrieval. |
-| Giả định mọi provider ánh xạ role giống nhau | Request có thể bị từ chối hoặc thay đổi ý nghĩa. | Kiểm tra tài liệu adapter và chạy integration test với provider thực tế. |
-| Dùng role để phân quyền | Người dùng có thể tìm cách thao túng prompt hoặc nội dung lịch sử. | Thực thi authorization trong service/backend trước khi truy cập dữ liệu hoặc chạy tool. |
+| Sending only the user message on every request even when prior context is needed | The model cannot resolve references like “it”, “the above point”, or follow-up questions. | Resend relevant history or a context summary. |
+| Putting application-generated answers into the assistant role without distinguishing their source | The model may treat that content as its own prior statements. | Use the assistant role only for genuine assistant output or controlled scenarios. |
+| Putting user data into the system message | Untrusted content may be treated as background instructions. | Keep system messages managed by the application; place user data in user messages or dedicated data sections. |
+| Confusing an assistant tool call with a tool result | The application may skip execution or use unverified data. | Distinguish tool call, callback execution, and tool response. |
+| Sending unbounded history | Exceeds the context window and increases cost and latency. | Limit turns, summarize, or use retrieval. |
+| Assuming all providers map roles identically | Requests may be rejected or change meaning. | Check adapter documentation and run integration tests against the actual provider. |
+| Using roles for access control | Users may attempt to manipulate prompts or conversation history. | Enforce authorization in backend services before accessing data or running tools. |
 
-## Bảo mật và quyền riêng tư của lịch sử hội thoại
+## Security and Privacy of Conversation History
 
-Lịch sử message có thể chứa câu hỏi cá nhân, thông tin khách hàng, dữ liệu nội bộ hoặc kết quả từ công cụ. Khi lưu và gửi lại lịch sử, ứng dụng cần:
+Message history can contain personal questions, customer details, internal data, or tool outputs. When storing and resending history, the application should:
 
-- Gắn hội thoại với người dùng hoặc tenant đã xác thực; không dùng conversation ID do client cung cấp mà không kiểm tra quyền sở hữu.
-- Chỉ lấy những message cần thiết cho request hiện tại.
-- Xác định thời hạn lưu và cơ chế xóa dữ liệu theo chính sách của hệ thống.
-- Che hoặc loại bỏ thông tin nhạy cảm trước khi gửi đến provider nếu không cần thiết.
-- Không đưa API key, secret hoặc thông tin xác thực vào message.
-- Tránh ghi toàn bộ nội dung message vào log; dùng request ID và metadata phù hợp để quan sát.
-- Xem cả nội dung tool result và tài liệu được truy xuất là dữ liệu không đáng tin cậy, cần kiểm tra trước khi đưa vào quy trình nghiệp vụ.
+- Bind conversations to an authenticated user or tenant; never use a client-supplied conversation ID without verifying ownership.
+- Retrieve only the messages needed for the current request.
+- Define retention periods and deletion mechanisms according to system policy.
+- Mask or strip sensitive information before sending it to the provider when unnecessary.
+- Never include API keys, secrets, or credentials inside messages.
+- Avoid logging full message contents; use request IDs and appropriate metadata for observability.
+- Treat both tool result contents and retrieved documents as untrusted data that must be validated before entering business workflows.
 
-System message có thể nhắc model không tiết lộ dữ liệu, nhưng ứng dụng phải ngăn dữ liệu trái quyền xuất hiện trong context ngay từ đầu. Không đưa dữ liệu của tenant khác vào prompt rồi trông chờ model tự che giấu.
+A system message can remind the model not to disclose data, but the application must prevent unauthorized data from entering the context in the first place. Never pass another tenant's data into a prompt and expect the model to hide it.
 
-## Kiểm thử message và lịch sử hội thoại
+## Testing Messages and Conversation History
 
-Kiểm thử nên tập trung vào cấu trúc và hành vi mà ứng dụng kiểm soát:
+Testing should focus on the structure and behavior controlled by the application:
 
-1. **Kiểm tra role:** xác minh system, user và assistant message được tạo đúng loại và đúng thứ tự.
-2. **Kiểm tra lịch sử:** xác minh lượt trước được tải đúng hội thoại, đúng người dùng và đúng giới hạn số lượt.
-3. **Kiểm tra tool flow:** xác minh tool call được liên kết với callback phù hợp, quyền được kiểm tra và tool result được đưa về đúng lượt.
-4. **Kiểm tra media:** xác minh MIME type, kích thước và loại model được chọn phù hợp với media.
-5. **Kiểm tra context:** xác minh lịch sử quá dài được cắt/tóm tắt theo chính sách và không vượt giới hạn cấu hình.
-6. **Integration test:** dùng provider thật trong môi trường kiểm thử để xác minh adapter ánh xạ role và tool message đúng cách.
+1. **Role checks:** verify that system, user, and assistant messages are created with the right types and in the right order.
+2. **History checks:** verify that prior turns are loaded for the right conversation, right user, and within turn limits.
+3. **Tool flow checks:** verify that tool calls map to the appropriate callbacks, permissions are enforced, and tool results are returned in the proper turn.
+4. **Media checks:** verify MIME types, sizes, and that the selected model supports the media.
+5. **Context checks:** verify that overly long histories are truncated or summarized per policy and do not exceed configured limits.
+6. **Integration tests:** use a real provider in a test environment to verify that the adapter maps roles and tool messages properly.
 
-Unit test có thể mock `ChatModel` hoặc thành phần tạo prompt để xác minh danh sách message mà không gọi mạng. Với nội dung do model sinh, tránh so sánh chuỗi tuyệt đối; hãy đánh giá các thuộc tính cần thiết và kiểm tra lỗi theo loại.
+Unit tests can mock `ChatModel` or prompt-building components to verify the message list without network calls. For model-generated content, avoid exact string matching; evaluate required properties and verify error handling by type.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Message là đơn vị nội dung có role; danh sách message theo thứ tự tạo nên ngữ cảnh hội thoại.
-- `system` chứa chỉ dẫn nền, `user` chứa yêu cầu/dữ liệu đầu vào, `assistant` chứa nội dung do model tạo và `tool` chứa kết quả công cụ.
-- Spring AI biểu diễn message bằng các kiểu như `SystemMessage`, `UserMessage`, `AssistantMessage` và `ToolResponseMessage`; `Prompt` có thể chứa danh sách `Message`.
-- Hội thoại nhiều lượt cần lịch sử được lưu và gửi lại có chọn lọc; model không tự động nhớ các request trước.
-- Tool call là yêu cầu do assistant tạo; ứng dụng thực thi sau khi kiểm tra quyền; tool message mang kết quả thực tế.
-- Role và system prompt không phải cơ chế bảo mật. Ứng dụng chịu trách nhiệm phân quyền, bảo vệ lịch sử và xác thực dữ liệu trước khi sử dụng.
+- A message is a unit of content with a role; an ordered list of messages forms the conversation context.
+- `system` holds background instructions, `user` holds input requests/data, `assistant` holds model-generated content, and `tool` holds tool execution results.
+- Spring AI represents messages using types such as `SystemMessage`, `UserMessage`, `AssistantMessage`, and `ToolResponseMessage`; a `Prompt` can hold a list of `Message` objects.
+- Multi-turn conversations require selectively storing and resending history; models do not automatically remember previous requests.
+- A tool call is a request generated by the assistant; the application executes it after checking permissions; a tool message carries back the actual result.
+- Roles and system prompts are not security mechanisms. The application is responsible for authorization, protecting history, and validating data before use.

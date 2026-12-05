@@ -1,28 +1,28 @@
-# Tham chiếu DN trong nhóm hoặc entry khác sau khi đổi tên
+# DN References in Groups or Other Entries After Renaming
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao đổi **DN (Distinguished Name)** của một LDAP entry có thể làm các **tham chiếu DN** ở nhóm, hồ sơ quản lý hoặc hệ thống ngoài trở nên cũ.
-2. Phân biệt **tham chiếu trực tiếp** qua `groupOfNames.member`, `groupOfUniqueNames.uniqueMember`, `manager`, `owner`, `seeAlso` với quan hệ **backlink** như `memberOf`.
-3. Hiểu giới hạn của **LDAP Modify DN**: đổi tên entry không mặc nhiên cập nhật mọi attribute chứa DN ở entry khác.
-4. Nhận diện trường hợp server tự bảo trì referential integrity và trường hợp ứng dụng phải tự đối soát.
-5. Dùng Spring LDAP `LdapTemplate` để tìm group/entry còn tham chiếu DN cũ và cập nhật các giá trị `member` bằng `ModificationItem` một cách có kiểm soát.
-6. Thiết kế quy trình đổi tên/di chuyển có xử lý ACL, xung đột, timeout, retry và tham chiếu trên các hệ thống khác.
-7. Kiểm thử rename, move, nhóm lồng nhau và quyền truy cập bằng directory thực thay vì chỉ mock repository.
+1. Explain why changing an LDAP entry's **DN (Distinguished Name)** can make **DN references** in groups, manager profiles, or external systems stale.
+2. Distinguish **direct references** via `groupOfNames.member`, `groupOfUniqueNames.uniqueMember`, `manager`, `owner`, `seeAlso` from **backlink** relationships like `memberOf`.
+3. Understand the limits of **LDAP Modify DN**: renaming an entry does not automatically update every attribute containing a DN on other entries.
+4. Identify cases where the server maintains referential integrity automatically versus cases where the application must reconcile them itself.
+5. Use Spring LDAP `LdapTemplate` to find groups/entries still referencing the old DN and update `member` values using `ModificationItem` in a controlled manner.
+6. Design a rename/move workflow that handles ACLs, collisions, timeouts, retries, and references across external systems.
+7. Test renames, moves, nested groups, and access permissions against a real directory instead of only mocking repositories.
 
-Bài thuộc chương **Đổi tên và di chuyển** của module `SPRING_DATA_LDAP`. Trong module này, ứng dụng Java truy cập dịch vụ thư mục LDAP bằng repository và ánh xạ entry phân cấp thành object Java; để thao tác đúng còn cần hiểu DN, `objectClass`, schema, `LdapTemplate`, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+This lesson belongs to the **Rename and Move** chapter of the `SPRING_DATA_LDAP` module. In this module, a Java application accesses an LDAP directory service via repositories and maps hierarchical entries to Java objects; operating correctly also requires understanding DNs, `objectClass`, schemas, `LdapTemplate`, CRUD, safe filters, connection security, and testing against a directory.
 
-## 1. Vấn đề: entry đã đổi DN nhưng các tham chiếu vẫn trỏ đến DN cũ
+## 1. The Problem: Entry DN Changed, but References Still Point to Old DN
 
-Giả sử người dùng có DN:
+Suppose a user has DN:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-và nhóm `developers` chứa người dùng đó:
+and the group `developers` contains that user:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -32,89 +32,89 @@ cn: developers
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Sau khi chuyển user sang đơn vị khác, DN mới:
+After transferring the user to another unit, the new DN is:
 
 ```text
 uid=an.nguyen,ou=alumni,dc=example,dc=org
 ```
 
-Nếu giá trị `member` **không được cập nhật**, nhóm vẫn giữ:
+If the `member` value is **not updated**, the group still holds:
 
 ```text
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Lúc này group chứa một giá trị DN từng hợp lệ nhưng **không còn trỏ đến địa chỉ hiện tại của user**. Nhiều luồng kiểm tra thành viên bằng DN mới sẽ không khớp với giá trị cũ.
+At this point the group holds a DN value that used to be valid, yet **no longer points to the user's current address**. Many membership checks querying by the new DN will fail to match the old value.
 
 ```mermaid
 flowchart LR
-    U["User: DN mới ở ou=alumni"] -->|LDAP Modify DN| N["Entry đã được chuyển"]
-    G["Group developers"] -->|"member = DN cũ"| O["uid=an.nguyen,ou=people"]
-    O -.->|"tham chiếu không còn khớp"| N
-    R["Thao tác đồng bộ tham chiếu"] -->|"member = DN mới"| G
+    U["User: new DN under ou=alumni"] -->|LDAP Modify DN| N["Entry has been moved"]
+    G["Group developers"] -->|"member = old DN"| O["uid=an.nguyen,ou=people"]
+    O -.->|"reference no longer matches"| N
+    R["Reference sync operation"] -->|"member = new DN"| G
 ```
 
-**Điểm cốt lõi:** DN là **tên định vị entry trong cây**. Một thao tác đổi DN có thể giữ nguyên thực thể directory, nhưng các **DN-valued references** ở entry khác vẫn cần được xem xét.
+**Core point:** A DN is **an entry's locator name in the tree**. A DN change may preserve the directory entity, but **DN-valued references** in other entries still need to be addressed.
 
-Một số LDAP server có cơ chế cập nhật tham chiếu tự động; một số server không có, chưa bật hoặc chỉ cập nhật một tập attribute nhất định. **Không được giả định** tất cả LDAP directory tự sửa `member`, `manager` và dữ liệu ngoài directory khi user đổi tên.
+Some LDAP servers have automatic reference-updating mechanisms; others lack them, do not have them enabled, or only update a subset of attributes. **Never assume** all LDAP directories automatically fix `member`, `manager`, and non-directory data when a user is renamed.
 
-## 2. Phân biệt định danh thực thể, DN và tham chiếu DN
+## 2. Distinguishing Entity Identity, DN, and DN References
 
-Một account có thể có nhiều loại thông tin “định danh”:
+An account may carry multiple kinds of "identifying" information:
 
-| Khái niệm | Ví dụ | Dùng để làm gì? |
+| Concept | Example | What is it used for? |
 | --- | --- | --- |
-| **DN hiện tại** | `uid=an.nguyen,ou=alumni,dc=example,dc=org` | Định vị entry trong directory |
-| **RDN** | `uid=an.nguyen` | Phân biệt entry với những entry cùng parent |
-| **Login ID** | `uid: an.nguyen` | Giá trị đăng nhập/tìm kiếm; không mặc nhiên bất biến |
-| **ID server-managed** | `entryUUID` hoặc `objectGUID` khi có hỗ trợ | Có thể giúp theo dõi cùng entry qua rename/move |
-| **Tham chiếu DN** | `member: uid=an.nguyen,ou=people,...` | Entry khác lưu tên của entry mục tiêu |
+| **Current DN** | `uid=an.nguyen,ou=alumni,dc=example,dc=org` | Locates the entry in the directory |
+| **RDN** | `uid=an.nguyen` | Distinguishes the entry from peers under the same parent |
+| **Login ID** | `uid: an.nguyen` | Login/search value; not inherently immutable |
+| **Server-managed ID** | `entryUUID` or `objectGUID` when supported | Can help track the same entry across rename/move |
+| **DN reference** | `member: uid=an.nguyen,ou=people,...` | Another entry storing the target entry's name |
 
-LDAP DN thường được biểu diễn bằng chuỗi theo **RFC 4514**; ngữ nghĩa so khớp DN lại phụ thuộc cú pháp và matching rule của directory. Đừng xem hai chuỗi DN có khoảng trắng/cách escape khác nhau là hai định danh khác nhau chỉ bằng `String.equals(...)`.
+LDAP DNs are typically represented as strings per **RFC 4514**; DN matching semantics depend on the directory's syntax and matching rules. Do not treat two DN strings with different whitespace or escaping as two different identities simply using `String.equals(...)`.
 
-### 2.1. Rename và move làm DN thay đổi như thế nào?
+### 2.1. How Do Rename and Move Alter the DN?
 
-Ba trường hợp:
+Three scenarios:
 
 ```text
-# Rename: đổi RDN, giữ OU
-Trước: uid=an.nguyen,ou=people,dc=example,dc=org
-Sau:   uid=an.tran,ou=people,dc=example,dc=org
+# Rename: change RDN, keep OU
+Before: uid=an.nguyen,ou=people,dc=example,dc=org
+After:  uid=an.tran,ou=people,dc=example,dc=org
 
-# Move: giữ RDN, đổi parent
-Trước: uid=an.nguyen,ou=people,dc=example,dc=org
-Sau:   uid=an.nguyen,ou=alumni,dc=example,dc=org
+# Move: keep RDN, change parent
+Before: uid=an.nguyen,ou=people,dc=example,dc=org
+After:  uid=an.nguyen,ou=alumni,dc=example,dc=org
 
 # Rename + move
-Trước: uid=an.nguyen,ou=people,dc=example,dc=org
-Sau:   uid=an.tran,ou=alumni,dc=example,dc=org
+Before: uid=an.nguyen,ou=people,dc=example,dc=org
+After:  uid=an.tran,ou=alumni,dc=example,dc=org
 ```
 
-**Cả ba đều làm DN đầy đủ khác đi.** Nếu một entry khác chứa **DN đầy đủ trước đó**, tham chiếu có thể lỗi ngay cả khi người dùng vẫn tồn tại và thông tin `cn`, `mail` không đổi.
+**All three change the full DN.** If another entry stores the **previous full DN**, the reference can break even if the user still exists and their `cn` and `mail` are unchanged.
 
-### 2.2. Điều gì xảy ra với entry con khi chuyển một OU?
+### 2.2. What Happens to Child Entries When Moving an OU?
 
-Nếu chuyển:
+If you move:
 
 ```text
 ou=engineering,ou=people,dc=example,dc=org
 ```
 
-sang:
+to:
 
 ```text
 ou=engineering,ou=departments,dc=example,dc=org
 ```
 
-thì DN đầy đủ của các entry con cũng thay đổi khi server thực sự di chuyển subtree. Một group chứa DN của một thành viên nằm dưới OU cũ có thể cần cập nhật dù **RDN của chính user không đổi**.
+then the full DNs of child entries also change when the server actually moves the subtree. A group storing the DN of a member beneath the old OU may need updating even though **the user's own RDN did not change**.
 
-Cần xác định directory có hỗ trợ move subtree và cơ chế referential integrity có bao phủ **DN con** không. Đừng coi một lần move parent là thay đổi chỉ ảnh hưởng duy nhất entry cha.
+Verify whether the directory supports subtree moves and whether its referential integrity mechanism covers **child DNs**. Never treat moving a parent as a change affecting only the parent entry.
 
-## 3. Các loại attribute chứa tham chiếu DN thường gặp
+## 3. Common Attributes Containing DN References
 
-### 3.1. Nhóm kiểu groupOfNames
+### 3.1. groupOfNames Groups
 
-`groupOfNames` theo RFC 4519 có `cn` và `member`; `member` là attribute đa trị chứa DN:
+`groupOfNames` per RFC 4519 has `cn` and `member`; `member` is a multi-valued attribute containing DNs:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -125,13 +125,13 @@ member: uid=an.nguyen,ou=people,dc=example,dc=org
 member: uid=lan.tran,ou=people,dc=example,dc=org
 ```
 
-Khi user An chuyển sang `ou=alumni`, phải đánh giá liệu giá trị `member` cũ đã được server cập nhật chưa; nếu chưa, cần sửa tham chiếu theo chính sách ứng dụng.
+When user An moves to `ou=alumni`, evaluate whether the server already updated the old `member` value; if not, update the reference per application policy.
 
-**Không chỉ thay toàn bộ `member` bằng DN mới.** Một group có thể có hàng nghìn thành viên; thao tác thay cả attribute đa trị có nguy cơ làm mất thành viên khác khi có cập nhật đồng thời.
+**Do not simply replace the entire `member` attribute with the new DN.** A group may have thousands of members; replacing the entire multi-valued attribute risks dropping other members added concurrently.
 
-### 3.2. Nhóm kiểu groupOfUniqueNames
+### 3.2. groupOfUniqueNames Groups
 
-Một loại nhóm khác:
+Another group type:
 
 ```ldif
 dn: cn=security-review,ou=groups,dc=example,dc=org
@@ -141,53 +141,53 @@ cn: security-review
 uniqueMember: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Tham chiếu được lưu trong `uniqueMember`, **không phải `member`**. Cú pháp `NameAndOptionalUID` còn cho phép phần UID tùy chọn; nếu dữ liệu có thành phần này, không thể luôn xử lý bằng thao tác thay một chuỗi DN thuần mà không hiểu cú pháp và quy tắc server.
+The reference is stored in `uniqueMember`, **not `member`**. The `NameAndOptionalUID` syntax also permits an optional UID suffix; if data includes that component, you cannot always handle it by swapping a plain DN string without understanding the syntax and server rules.
 
-Một cơ chế referential integrity có thể biết `member` nhưng không được cấu hình cho `uniqueMember`. Cần đọc đúng schema và danh sách attribute được plugin/server theo dõi.
+A referential integrity mechanism might track `member` yet not be configured for `uniqueMember`. Inspect the actual schema and the list of attributes watched by the plugin/server.
 
-### 3.3. Những thuộc tính liên kết khác
+### 3.3. Other Linking Attributes
 
-Các attribute LDAP có cú pháp **DN** hoặc chứa liên kết tới DN có thể gặp:
+Common LDAP attributes with **DN** syntax or containing links to DNs:
 
-| Attribute / dữ liệu | Quan hệ thường biểu diễn | Rủi ro khi target đổi DN |
+| Attribute / data | Relationship typically represented | Risk when target changes DN |
 | --- | --- | --- |
-| `groupOfNames.member` | Thành viên của nhóm | Group lookup/authorization dùng DN cũ |
-| `groupOfUniqueNames.uniqueMember` | Thành viên nhóm theo uniqueMember | Tham chiếu không khớp nếu giá trị không được cập nhật |
-| `manager` | DN của người quản lý | Hồ sơ nhân sự trỏ đến DN cũ |
-| `owner` | DN chủ sở hữu/entry liên quan theo schema | Lookup owner sai |
-| `seeAlso` | Liên kết đến entry khác | Liên kết mang DN cũ |
-| `roleOccupant` | Thành viên/đối tượng của role | Role membership sai nếu không cập nhật |
-| Cấu hình LDAP ACL | Quy tắc có thể nêu DN subject/target | Chính sách có thể không còn áp đúng |
-| DB/cache/URL nội bộ | Nơi ứng dụng lưu DN như khóa | Cần thay đổi mapping hoặc invalidation |
+| `groupOfNames.member` | Group members | Group lookup/authorization uses old DN |
+| `groupOfUniqueNames.uniqueMember` | Group members via uniqueMember | Reference fails to match if value is not updated |
+| `manager` | Manager's DN | HR records point to old DN |
+| `owner` | Owner/related entry DN per schema | Owner lookup returns wrong/missing result |
+| `seeAlso` | Link to another entry | Link carries old DN |
+| `roleOccupant` | Role member/occupant | Role membership breaks if not updated |
+| LDAP ACL configuration | Rules may specify subject/target DN | Policy may no longer apply properly |
+| Internal DB/cache/URLs | Places where apps store DN as a key | Requires mapping updates or invalidation |
 
-**Không phải mọi thuộc tính nhìn như DN đều có cùng matching rule.** Trước khi thay, hãy xem schema thực tế. Một attribute tùy biến có thể lưu DN dưới dạng string; LDAP server sẽ không tự biết nó là một tham chiếu cần cập nhật.
+**Not every DN-looking attribute shares the same matching rule.** Inspect the actual schema before editing. A custom attribute might store a DN as a plain string; the LDAP server will not automatically recognize it as a reference needing updates.
 
-### 3.4. `memberOf` là backlink, không phải luôn là dữ liệu gốc
+### 3.4. `memberOf` Is a Backlink, Not Always Source Data
 
-Trong Active Directory và một số LDAP directory có plugin, user entry có thể cung cấp:
+In Active Directory and some LDAP directories with plugins, a user entry may expose:
 
 ```text
 memberOf: cn=developers,ou=groups,dc=example,dc=org
 ```
 
-Nhưng `memberOf` thường là **backlink/operational hoặc computed attribute** được suy ra từ liên kết membership mà server quản lý; không nên cập nhật bằng cách cố ghi trực tiếp `memberOf` trên user.
+However, `memberOf` is usually a **backlink/operational or computed attribute** derived from server-managed membership links; you should not try to update it by writing directly to `memberOf` on the user.
 
-Nguồn quan hệ trực tiếp thường là **forward link** như `member` trên group. Nếu server duy trì backlink, việc cập nhật forward link có thể làm `memberOf` thay đổi theo. Không suy từ việc đọc được `memberOf` rằng mọi server có backlink hoặc mọi nhóm được phản ánh.
+The direct source of the relationship is usually a **forward link** such as `member` on the group. When the server maintains backlinks, updating the forward link causes `memberOf` to update accordingly. Do not infer from being able to read `memberOf` that every server supports backlinks or reflects every group.
 
-Trong Active Directory, **primary group** còn có ngoại lệ qua `primaryGroupID`, thường không xuất hiện trong `memberOf`. Cũng không mặc định đọc `memberOf` sẽ mở rộng toàn bộ nhóm lồng nhau.
+In Active Directory, the **primary group** also has an exception via `primaryGroupID`, which typically does not appear in `memberOf`. Nor should you assume reading `memberOf` automatically expands all nested groups.
 
-## 4. Modify DN có tự cập nhật các tham chiếu khác không?
+## 4. Does Modify DN Automatically Update Other References?
 
-RFC 4511 định nghĩa **Modify DN** với thông tin:
+RFC 4511 defines **Modify DN** with the following fields:
 
 ```text
-entry        = DN hiện tại
-newrdn       = RDN mới
-deleteoldrdn = giữ hoặc xóa giá trị RDN cũ
-newSuperior  = DN parent mới (tùy chọn)
+entry        = current DN
+newrdn       = new RDN
+deleteoldrdn = keep or delete old RDN values
+newSuperior  = new parent DN (optional)
 ```
 
-Một ví dụ LDIF đổi RDN và chuyển OU:
+An LDIF example changing both RDN and OU:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -197,64 +197,64 @@ deleteoldrdn: 1
 newsuperior: ou=alumni,dc=example,dc=org
 ```
 
-Modify DN thay **tên của entry mục tiêu** theo quy tắc server. Nó **không mang một danh sách tất cả tham chiếu bên ngoài cần chỉnh**. Trường `deleteoldrdn` chỉ liên quan giá trị của **RDN cũ trong chính entry bị đổi tên**, không phải hành vi tự xóa/thay mọi `member` hoặc `manager` ở entry khác.
+Modify DN changes **the target entry's name** per server rules. It **does not carry a list of all external references to update**. The `deleteoldrdn` field applies only to the **old RDN value inside the renamed entry itself**, not to automatically deleting/replacing `member` or `manager` values on other entries.
 
-### 4.1. Referential integrity là khả năng bổ sung của directory
+### 4.1. Referential Integrity Is an Optional Directory Capability
 
-Một số server có cơ chế **referential integrity**:
+Some servers provide **referential integrity** mechanisms:
 
-- **OpenLDAP**: có overlay `refint`, có thể cấu hình để theo dõi các attribute chứa DN như `member`, `manager` tùy triển khai.
-- **Active Directory**: có cơ chế liên kết nội bộ cho nhiều thuộc tính linked-value như `member`/`memberOf`; hành vi cập nhật khi rename/move có thể khác OpenLDAP và còn phụ thuộc topology, replication, partition.
-- **Directory khác**: có thể cung cấp plugin, rule hoặc dịch vụ quản trị riêng, hoặc **không tự duy trì liên kết**.
+- **OpenLDAP**: provides the `refint` overlay, configurable to watch DN-valued attributes such as `member` and `manager` depending on deployment.
+- **Active Directory**: has internal link mechanisms for several linked-value attributes such as `member`/`memberOf`; update behavior on rename/move can differ from OpenLDAP and also depends on topology, replication, and partitions.
+- **Other directories**: may provide custom plugins, rules, or admin services, or **may not maintain links automatically at all**.
 
-Cần kiểm tra trên **đúng server và phiên bản đang dùng**:
+Check on **the exact server and version in use**:
 
-1. Cơ chế referential integrity có được bật không?
-2. Nó theo dõi **những attribute nào**?
-3. Có cập nhật khi rename, move, delete và subtree move không?
-4. Có xử lý các tham chiếu nằm ngoài backend/naming context hay không?
-5. Có tác động đồng bộ ngay lập tức hay cập nhật sau theo hàng đợi?
-6. Trạng thái replica và độ trễ replication ảnh hưởng lúc đọc như thế nào?
+1. Is the referential integrity mechanism enabled?
+2. **Which attributes** does it track?
+3. Does it update on rename, move, delete, and subtree move?
+4. Does it handle references across backends or naming contexts?
+5. Does it take effect synchronously immediately or asynchronously via a queue?
+6. How do replica state and replication lag affect subsequent reads?
 
-**Không cập nhật mù nếu server đã tự sửa**: thao tác ứng dụng cố thêm DN mới lần nữa có thể gặp lỗi `typeOrValueExists`; cố xóa DN cũ đã mất có thể gây `noSuchAttribute`. Muốn viết quy trình có thể chạy lại, luôn kiểm tra trạng thái thực tế và xử lý các tình huống này.
+**Do not blindly update if the server already fixed it**: an application call trying to add the new DN again may fail with `typeOrValueExists`; trying to remove an old DN already gone may fail with `noSuchAttribute`. To make workflows re-runnable, always check actual state and handle these cases.
 
-## 5. Hệ quả đối với người dùng và phân quyền
+## 5. Consequences for Users and Authorization
 
-Một hệ thống có thể tra nhóm trực tiếp bằng filter:
+A system may query groups directly with a filter:
 
 ```text
 (&(objectClass=groupOfNames)
   (member=uid=an.nguyen,ou=alumni,dc=example,dc=org))
 ```
 
-Nếu group vẫn chứa DN cũ ở `ou=people`, kết quả không khớp.
+If the group still holds the old DN in `ou=people`, the filter does not match.
 
-### 5.1. Vì sao quyền truy cập có thể thay đổi dù password đúng?
+### 5.1. Why Can Access Permissions Change Even When the Password Is Correct?
 
 ```mermaid
 flowchart TD
-    A["User được xác thực bằng DN mới"] --> B["Spring Security tra nhóm trực tiếp"]
-    B --> C["Tìm group với member=DN mới"]
-    C --> D{"Group đã cập nhật reference?"}
-    D -->|Có| E["Trả nhóm tương ứng"]
-    D -->|Chưa| F["Không tìm thấy group dự kiến"]
-    E --> G["Ánh xạ authority theo chính sách"]
-    F --> H["Role có thể bị thiếu"]
+    A["User authenticates with new DN"] --> B["Spring Security queries direct groups"]
+    B --> C["Search groups with member=new DN"]
+    C --> D{"Group updated reference?"}
+    D -->|Yes| E["Return matching groups"]
+    D -->|No| F["Expected group not found"]
+    E --> G["Map authorities per policy"]
+    F --> H["Roles may be missing"]
 ```
 
-Việc bind thành công chỉ xác thực credentials. Nếu tìm nhóm bằng `member=<user DN>` mà các group chưa cập nhật DN, quyền có thể bị thiếu. Trường hợp xấu hơn, dữ liệu cache cũ hoặc DN bị tái sử dụng có thể gây **gán sai danh tính** nếu ứng dụng không phân biệt ID ổn định và tên định vị.
+A successful bind only verifies credentials. If groups are queried by `member=<user DN>` while groups have not updated the DN, roles may be missing. Worse, stale cached data or DN reuse can cause **identity misassignment** if the application fails to distinguish stable IDs from locator names.
 
-Đừng tạo đặc quyền mặc định để “bù” cho việc không đọc được nhóm. Với đường phân quyền quan trọng, áp dụng chính sách xử lý lỗi **fail closed** hoặc quy trình giảm cấp đã được phê duyệt.
+Never grant fallback default privileges to "compensate" for failing to read groups. For critical authorization paths, enforce a **fail-closed** error policy or an approved privilege-downgrade procedure.
 
-### 5.2. DN có thể bị tái sử dụng
+### 5.2. DNs Can Be Reused
 
-Sau một rename, DN cũ có thể được sử dụng cho một entry khác nếu policy cho phép. Một giá trị `member` cũ không được cập nhật có thể vô tình trỏ đến **entry mới** được tạo ở DN cũ.
+After a rename, the old DN may be assigned to another entry if policy permits. An un-updated old `member` value could inadvertently point to the **new entry** created at the old DN.
 
-Vì thế **tham chiếu cũ không chỉ gây mất nhóm**, mà còn có thể gây sai membership trong tình huống DN được tái sử dụng. Cần quản lý uniqueness, audit và refint hoặc xác minh thủ công theo mức độ rủi ro.
+Thus **stale references do not merely drop group membership**—they can also grant wrong memberships if DNs are reused. Manage uniqueness, auditing, and refint or manual verification commensurate with risk.
 
-### 5.3. Tham chiếu trong nhóm lồng nhau
+### 5.3. References in Nested Groups
 
-Nhóm cũng có thể là thành viên của một nhóm khác:
+Groups can also be members of other groups:
 
 ```ldif
 dn: cn=all-staff,ou=groups,dc=example,dc=org
@@ -264,20 +264,20 @@ cn: all-staff
 member: cn=developers,ou=groups,dc=example,dc=org
 ```
 
-Nếu **đổi DN của group `developers`**, không chỉ user references mà cả `member` của **nhóm cha** có thể cần cập nhật. Trong cấu trúc nested groups, hãy kiểm tra chuỗi tham chiếu lên nhóm cha và tránh chu trình khi tính quyền gián tiếp.
+If **the DN of group `developers` changes**, not only user references but also `member` on the **parent group** may require updating. In nested group structures, inspect reference chains upward into parent groups and guard against cycles when resolving indirect permissions.
 
-## 6. Tìm các entry còn giữ DN cũ bằng LdapTemplate
+## 6. Finding Entries Still Holding the Old DN with LdapTemplate
 
-Giả sử `ContextSource` có base DN `dc=example,dc=org`. DN đầy đủ trước và sau:
+Suppose `ContextSource` has base DN `dc=example,dc=org`. Full DNs before and after:
 
 ```text
 oldUserDn = uid=an.nguyen,ou=people,dc=example,dc=org
 newUserDn = uid=an.nguyen,ou=alumni,dc=example,dc=org
 ```
 
-Trong `groupOfNames`, điều kiện search cần tìm `member` chứa **full DN cũ**. Dùng `LdapQueryBuilder` để tránh nối raw input thành LDAP filter.
+In `groupOfNames`, the search must match `member` containing the **old full DN**. Use `LdapQueryBuilder` to avoid concatenating raw input into LDAP filters.
 
-### 6.1. Truy vấn groupOfNames có member trỏ tới DN cũ
+### 6.1. Querying groupOfNames with member Pointing to Old DN
 
 ```java
 import java.util.List;
@@ -319,22 +319,22 @@ public final class StaleGroupReferenceFinder {
 }
 ```
 
-Với fixture chỉ có một group `developers` chứa DN cũ, kết quả dự kiến có `developers`.
+With a fixture having only one group `developers` holding the old DN, the expected result contains `developers`.
 
-**Cần phân biệt:**
+**Important distinctions:**
 
-- `oldFullDn` là **full DN của user**, dùng làm **giá trị của attribute `member`**.
-- `base("ou=groups")` là **DN tương đối với base của ContextSource**, quy định nơi tìm group.
-- `and("member").is(...)` có cơ chế xử lý escaping LDAP filter.
-- `cn` chỉ là giá trị hiển thị; nếu cần cập nhật chính xác group, phải xác định **DN thực của group** bằng mapper phù hợp hoặc từ nguồn tin cậy. Hai group khác OU có thể cùng `cn`.
+- `oldFullDn` is the **user's full DN**, used as the **value of the `member` attribute**.
+- `base("ou=groups")` is a **DN relative to ContextSource's base**, specifying where to search for groups.
+- `and("member").is(...)` handles LDAP filter escaping.
+- `cn` is only a display value; to update a group accurately, resolve the **group's actual DN** via an appropriate mapper or trusted source. Two groups in different OUs can share the same `cn`.
 
-`AttributesMapper` không nhất thiết cung cấp DN của group theo kết quả Java ở trên. Với một công cụ sửa thật, nên dùng `ContextMapper`/`DirContextOperations` để lấy group DN, **xác minh DN trả về là tương đối hay đầy đủ** theo API và `ContextSource` rồi mới đưa vào `modifyAttributes(...)`.
+`AttributesMapper` does not necessarily provide the group's DN in the Java result above. For an actual remediation tool, use `ContextMapper`/`DirContextOperations` to obtain the group DN, **verify whether the returned DN is relative or full** per the API and `ContextSource`, and then pass it to `modifyAttributes(...)`.
 
-### 6.2. Đừng giới hạn việc rà soát ở groupOfNames
+### 6.2. Do Not Limit Checks to groupOfNames
 
-Nếu directory dùng thêm `groupOfUniqueNames`, cần query theo `uniqueMember` và cú pháp giá trị tương ứng. Nếu ứng dụng lưu `manager` hoặc `seeAlso` trong `ou=people`, cần search theo các attribute này trong những nhánh được quản lý.
+If the directory also uses `groupOfUniqueNames`, query by `uniqueMember` and its corresponding value syntax. If the application stores `manager` or `seeAlso` under `ou=people`, search by those attributes across managed branches.
 
-Ví dụ tìm entry có `manager` trỏ đến DN cũ:
+Example finding entries whose `manager` points to the old DN:
 
 ```java
 LdapQuery managersToUpdate = query()
@@ -343,32 +343,32 @@ LdapQuery managersToUpdate = query()
     .where("manager").is(oldFullDn.toString());
 ```
 
-Đây là **đoạn minh họa bên trong method có `oldFullDn` và import `LdapQuery`, `SearchScope`, `query` tương ứng**. Không tự quét toàn DIT nếu quy trình chỉ được phép quản lý một vài nhánh.
+This is an **illustrative snippet inside a method having `oldFullDn` and the corresponding `LdapQuery`, `SearchScope`, and `query` imports**. Do not scan the entire DIT if the workflow is only authorized to manage a few branches.
 
-### 6.3. Cẩn thận kết quả rỗng
+### 6.3. Beware of Empty Results
 
-Không tìm thấy `member=DN cũ` có thể nghĩa là:
+Finding zero entries with `member=old DN` could mean:
 
-- Server **đã tự sửa** tham chiếu.
-- Group không còn chứa user.
-- Tài khoản bind **không đủ quyền search** group hoặc attribute `member`.
-- Search base/scope không bao phủ group.
-- Group dùng `uniqueMember` hoặc schema khác.
-- Dữ liệu ở replica khác chưa đồng bộ.
-- DN cũ được viết theo cách tương đương về cú pháp nhưng matching rule/attribute không xử lý như dự kiến.
+- The server **already updated** the reference automatically.
+- The group no longer contains the user.
+- The bind account **lacks search permissions** on the group or the `member` attribute.
+- The search base/scope does not cover the group.
+- The group uses `uniqueMember` or another schema.
+- Data on another replica has not synchronized yet.
+- The old DN was written in a syntactically equivalent form that the attribute's matching rule did not match as expected.
 
-Vì vậy kết quả rỗng **không phải bằng chứng tuyệt đối** rằng mọi reference đã được cập nhật.
+Hence, an empty result is **not definitive proof** that all references are up to date.
 
-## 7. Cập nhật một group bằng Spring LDAP mà không ghi đè thành viên khác
+## 7. Updating a Group with Spring LDAP Without Overwriting Other Members
 
-Giả sử bạn đã xác định group `cn=developers,ou=groups` và biết chắc `member` đang chứa DN cũ. Thay vì đọc toàn bộ danh sách rồi `REPLACE_ATTRIBUTE`, có thể tạo một **LDAP ModifyRequest** gồm hai thay đổi giá trị:
+Suppose you located group `cn=developers,ou=groups` and confirmed `member` still holds the old DN. Instead of reading the entire list and calling `REPLACE_ATTRIBUTE`, you can construct a single **LDAP ModifyRequest** with two value modifications:
 
-1. **ADD** DN mới vào `member`.
-2. **REMOVE** DN cũ khỏi `member`.
+1. **ADD** the new DN to `member`.
+2. **REMOVE** the old DN from `member`.
 
-Spring LDAP cung cấp `LdapTemplate.modifyAttributes(Name, ModificationItem[])`, dùng JNDI `ModificationItem`.
+Spring LDAP provides `LdapTemplate.modifyAttributes(Name, ModificationItem[])`, using JNDI `ModificationItem`.
 
-### 7.1. Ví dụ Java xử lý một group đã xác định
+### 7.1. Java Example Updating an Identified Group
 
 ```java
 import javax.naming.Name;
@@ -421,7 +421,7 @@ public final class GroupMemberReferenceUpdater {
 }
 ```
 
-Lời gọi minh họa (trong method có import `Name` và `LdapNameBuilder`):
+Illustrative call (inside a method with `Name` and `LdapNameBuilder` imported):
 
 ```java
 Name groupRelativeDn = LdapNameBuilder
@@ -429,58 +429,58 @@ Name groupRelativeDn = LdapNameBuilder
     .add("cn", "developers")
     .build();
 
-// oldUserFullDn và newUserFullDn là full DN đã xác minh.
+// oldUserFullDn and newUserFullDn are verified full DNs.
 updater.replaceOneMemberDn(
     groupRelativeDn, oldUserFullDn, newUserFullDn
 );
 ```
 
-Ví dụ `groupRelativeDn` tương đối với `ContextSource.base = dc=example,dc=org`. `oldUserFullDn`/`newUserFullDn` là giá trị DN được lưu trong `member`. **Không hoán đổi hai loại DN này.**
+Here `groupRelativeDn` is relative to `ContextSource.base = dc=example,dc=org`. `oldUserFullDn`/`newUserFullDn` are the DN values stored in `member`. **Never swap these two kinds of DNs.**
 
-### 7.2. Tại sao ADD trước REMOVE?
+### 7.2. Why ADD Before REMOVE?
 
-Với `groupOfNames` theo schema chuẩn, `member` là attribute bắt buộc. Nếu nhóm chỉ có một thành viên, một lệnh REMOVE trước khi thêm DN mới có thể làm trạng thái trung gian không đáp ứng ràng buộc. Việc ADD trước rồi REMOVE giúp biểu đạt ý định **không làm trống danh sách thành viên** trong chuỗi sửa đổi.
+In standard `groupOfNames` schemas, `member` is a mandatory attribute. If a group has only one member, issuing REMOVE before adding the new DN could create an intermediate state that violates schema constraints. Adding first and then removing expresses the intent **never to empty the member list** during the modification sequence.
 
-LDAP ModifyRequest xử lý danh sách `ModificationItem` theo thứ tự và có bảo đảm atomicity đối với **một entry** trong một yêu cầu (`RFC 4511, Modify Operation`). Tuy vậy, không mở rộng tính atomic của việc sửa **một group** sang việc rename user, sửa mười group khác và cập nhật hệ thống ngoài.
+LDAP ModifyRequest processes the `ModificationItem` list in order and guarantees atomicity for **one entry** within a single request (`RFC 4511, Modify Operation`). However, do not extend the atomicity of modifying **one group** to renaming the user, modifying ten other groups, and updating external systems.
 
-**Ví dụ trên cố ý là hàm thao tác mức thấp, chưa phải retry-idempotent.** Nó giả định:
+**The example above is intentionally a low-level helper, not retry-idempotent.** It assumes:
 
-- DN mới **chưa** nằm trong `member`; nếu đã có, ADD có thể trả lỗi `typeOrValueExists`.
-- DN cũ **vẫn** nằm trong `member`; nếu đã bị refint xóa, REMOVE có thể lỗi `noSuchAttribute`.
-- Account có quyền sửa `member` của group.
-- Group DN đúng và group thuộc loại schema cần thao tác.
-- Không có worker khác đang sửa cùng group trái với quy tắc đồng thời.
+- The new DN is **not yet** in `member`; if already present, ADD may fail with `typeOrValueExists`.
+- The old DN is **still** in `member`; if already removed by refint, REMOVE may fail with `noSuchAttribute`.
+- The account has permission to modify `member` on the group.
+- The group DN is accurate and the group matches the expected schema.
+- No other worker is concurrently modifying the same group in violation of concurrency rules.
 
-Cần kiểm tra trạng thái trước thao tác và **đọc lại sau thao tác**; nếu lỗi `typeOrValueExists` hoặc `noSuchAttribute`, phải reconcile thay vì retry vô hạn.
+Check state before the operation and **re-read afterward**; on `typeOrValueExists` or `noSuchAttribute`, reconcile rather than retrying endlessly.
 
-### 7.3. Quy trình idempotent ở mức ứng dụng
+### 7.3. Application-Level Idempotent Workflow
 
-Để một thao tác có thể chạy lại:
+To make an operation safe to re-run:
 
 ```text
-Đọc group theo DN / stable ID
+Read group by DN / stable ID
     |
-    +-- Chứa old DN? ---- Không ---> Kiểm tra new DN
-    |                                  |
-    |                                  +-- Có  -> Đã được cập nhật
-    |                                  +-- Không -> Cần điều tra trạng thái
+    +-- Contains old DN? ---- No ---> Check new DN
+    |                                    |
+    |                                    +-- Yes -> Already updated
+    |                                    +-- No  -> Needs state investigation
     |
-    +-- Có
+    +-- Yes
          |
-         +-- new DN chưa có -> ADD new, REMOVE old trong một ModifyRequest
+         +-- new DN absent  -> ADD new, REMOVE old in one ModifyRequest
          |
-         +-- new DN đã có   -> Chỉ REMOVE old theo quy tắc nghiệp vụ
+         +-- new DN present -> REMOVE old only per business rules
          |
-         +-- Đọc lại group, xác minh new có và old không
+         +-- Re-read group; verify new is present and old is absent
 ```
 
-**Lưu ý cạnh tranh:** Khoảng thời gian giữa đọc và modify có thể có tác nhân khác sửa group. Server có thể hỗ trợ assertion control/transaction semantics riêng để phát hiện thay đổi đồng thời, nhưng không mặc định Spring LDAP có một transaction ACID bao trùm nhiều LDAP entry.
+**Concurrency note:** Between reading and modifying, another actor could edit the group. A server may support assertion controls or custom transaction semantics to detect concurrent edits, but never assume Spring LDAP provides an ACID transaction spanning multiple LDAP entries.
 
-Không nên thay `member` bằng `REPLACE_ATTRIBUTE` chứa danh sách vừa đọc trước đó khi có khả năng người khác thêm thành viên trong thời gian chờ: thao tác đó có thể làm mất các cập nhật đồng thời.
+Never update `member` with `REPLACE_ATTRIBUTE` using a previously fetched list when another caller might add members in the meantime: that can silently drop concurrent additions.
 
-## 8. Đổi DN của user qua LdapTemplate rồi cập nhật reference
+## 8. Changing User DN via LdapTemplate and Then Updating References
 
-Spring LDAP có `LdapTemplate.rename(oldDn, newDn)` để thực hiện đổi DN. Ví dụ `ContextSource` có base `dc=example,dc=org`:
+Spring LDAP provides `LdapTemplate.rename(oldDn, newDn)` to execute a DN change. Example with `ContextSource` base `dc=example,dc=org`:
 
 ```java
 import javax.naming.Name;
@@ -512,169 +512,169 @@ public final class PersonMoveExample {
 }
 ```
 
-**Quan trọng:** Phương thức trên **chỉ thực hiện rename/move**, **không tự chứng minh** rằng mọi group/manager reference đã được cập nhật. Sau đó phải kiểm tra khả năng referential integrity của server và reconcile các reference còn thiếu.
+**Important:** The method above **only performs the rename/move**; it **does not prove** that all group/manager references were updated. Afterward, check the server's referential integrity capability and reconcile any missing references.
 
-Đoạn ví dụ dựa trên naming convention cố định `uid=<loginId>`; với directory có RDN `cn` hoặc OU biến động, hãy lấy **DN hiện tại thực tế** của user trước, không tự dựng từ input.
+This snippet assumes a fixed naming convention `uid=<loginId>`; in directories with `cn` RDNs or varying OUs, fetch the user's **actual current DN** first rather than guessing it from input.
 
-### 8.1. Tránh nhầm rename với một số thao tác ODM update
+### 8.1. Avoid Confusing rename with Certain ODM Update Paths
 
-Spring LDAP ODM dùng `@Id Name dn` và có thể có `@DnAttribute` để tính DN. Trong một số đường cập nhật ODM khi DN tính ra khác DN ban đầu, framework có thể dùng **unbind + bind (xóa/tạo lại)** thay vì Modify DN; cần đối chiếu phiên bản API được dùng.
+Spring LDAP ODM uses `@Id Name dn` and optionally `@DnAttribute` to compute DNs. In some ODM update paths where the recomputed DN differs from the initial DN, the framework may perform **unbind + bind (delete/recreate)** rather than Modify DN; verify against the exact API version in use.
 
-Điều này có thể ảnh hưởng:
+This can affect:
 
-- Định danh do server quản lý như `entryUUID` nếu entry bị recreate.
-- Tham chiếu DN và hành vi của plugin referential integrity.
-- Audit/replication events: delete/add khác modifyDN.
-- Các attribute operational không được mapping đầy đủ.
+- Server-managed identifiers such as `entryUUID` if the entry is recreated.
+- DN references and referential integrity plugin behavior.
+- Audit/replication events: delete/add differs from modifyDN.
+- Operational attributes that are not fully mapped.
 
-Nếu yêu cầu của nghiệp vụ là **đổi tên cùng entry và giữ identity server khi có thể**, phải chọn API và kiểm thử cơ chế thật, không chỉ đổi property Java rồi gọi save/update.
+If business requirements specify **renaming the same entry and preserving server identity wherever possible**, select the right API and test the real mechanism rather than editing a Java property and calling save/update.
 
-## 9. Trình tự đồng bộ: server tự cập nhật hay ứng dụng tự sửa?
+## 9. Synchronization Sequence: Server-Maintained or App-Reconciled?
 
-Có hai mô hình chính.
+There are two main models.
 
-### 9.1. Mô hình A: directory duy trì tham chiếu
+### 9.1. Model A: Directory Maintains References
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant LDAP as LDAP server
     participant Ref as Referential integrity
     App->>LDAP: ModifyDN(oldDN, newDN)
-    LDAP->>Ref: Xử lý rename / update references
-    LDAP-->>App: Kết quả thao tác
-    App->>LDAP: Search member=oldDN và member=newDN
-    LDAP-->>App: Trạng thái tham chiếu thực tế
-    App->>App: Đối chiếu ACL/cache/các hệ thống ngoài
+    LDAP->>Ref: Process rename / update references
+    LDAP-->>App: Operation result
+    App->>LDAP: Search member=oldDN and member=newDN
+    LDAP-->>App: Actual reference state
+    App->>App: Reconcile ACLs/caches/external systems
 ```
 
-Ứng dụng không tự gửi `modifyAttributes` một cách mù. Nó đọc lại để xác minh server đã sửa những attribute nào; nếu cập nhật là eventual/asynchronous, phải xác định thời gian chờ và cách quan sát.
+The application does not blindly send `modifyAttributes`. It re-reads to verify which attributes the server updated; if updates are eventual/asynchronous, define wait times and observation checks.
 
-**Không giả định callback rename đã trả success đồng nghĩa mọi backend/replica/group đã cập nhật đồng thời.**
+**Never assume a rename callback returning success means every backend, replica, or group updated simultaneously.**
 
-### 9.2. Mô hình B: ứng dụng chịu trách nhiệm reconcile
+### 9.2. Model B: Application Is Responsible for Reconciling
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đổi DN"] --> B["Xác thực quyền và kiểm tra DN hiện tại"]
-    B --> C["Xác định các reference thuộc phạm vi quản lý"]
-    C --> D["Ghi audit / kế hoạch phục hồi"]
+    A["DN change request"] --> B["Authorize and verify current DN"]
+    B --> C["Identify references in managed scope"]
+    C --> D["Record audit / recovery plan"]
     D --> E["LDAP ModifyDN"]
-    E --> F{"Đổi DN thành công?"}
-    F -->|Không hoặc timeout| G["Đối chiếu DN cũ/mới, không retry mù"]
-    F -->|Có| H["Tìm group/entry còn dùng old DN"]
-    H --> I["Sửa từng reference theo ACL và schema"]
-    I --> J["Đọc lại new/old references"]
-    J --> K["Cập nhật DB/cache, kiểm tra authorization"]
-    K --> L["Hoàn tất hoặc ghi nhận partial failure"]
+    E --> F{"DN change succeeded?"}
+    F -->|No or timeout| G["Reconcile old/new DN; no blind retry"]
+    F -->|Yes| H["Find groups/entries still using old DN"]
+    H --> I["Update each reference per ACL and schema"]
+    I --> J["Re-read new/old references"]
+    J --> K["Update DB/caches; verify authorization"]
+    K --> L["Complete or record partial failure"]
 ```
 
-Vì không có transaction toàn cục bao trùm **entry user + mọi group + DB ngoài LDAP**, có thể xảy ra tình trạng rename thành công nhưng cập nhật một group thất bại.
+Because no global transaction spans **user entry + all groups + external non-LDAP databases**, a rename can succeed while updating one of the groups fails.
 
-Một thiết kế production thường cần:
+A production design typically requires:
 
-- **Operation ID** để audit và tránh chạy hai workflow đổi tên cạnh tranh.
-- **Bảng công việc bù trừ/reconciliation** hoặc queue đáng tin, nếu sửa nhiều reference.
-- **Retry idempotent** với backoff, giới hạn và kiểm tra trạng thái sau timeout.
-- **Danh sách exception** đã được phân loại; không bỏ qua lỗi và báo “đổi tên hoàn tất” khi còn tham chiếu cũ ảnh hưởng quyền.
-- **Báo cáo partial success** nếu thao tác không thể hoàn thành trong một bước.
+- **Operation ID** for auditing and preventing two competing rename workflows.
+- **Compensation/reconciliation job table** or reliable queue when updating many references.
+- **Idempotent retries** with backoff, limits, and post-timeout state checks.
+- **Classified exception handling**; never swallow errors and report "rename complete" while stale references still affect permissions.
+- **Partial success reporting** if the workflow cannot finish in one step.
 
-### 9.3. Đặc biệt với timeout
+### 9.3. Specifically for Timeouts
 
-Sau `ldapTemplate.rename(...)` mà client gặp timeout, **server có thể đã đổi DN nhưng response không đến được client**. Không được lập tức thực hiện một thao tác rename giống hệt hoặc chạy “rollback” theo giả định rằng rename chưa xảy ra.
+If the client hits a timeout after `ldapTemplate.rename(...)`, **the server may have changed the DN while the response failed to reach the client**. Do not immediately execute an identical rename or run a "rollback" assuming the rename never happened.
 
-Trước khi hành động:
+Before acting:
 
-1. Lookup DN cũ và DN mới.
-2. So sánh stable ID server-managed nếu có (`entryUUID`/`objectGUID` theo server).
-3. Xem operation/audit log khi được phép.
-4. Kiểm tra trạng thái reference ở group.
-5. Quyết định resume/reconcile với dữ liệu đã xác minh.
+1. Look up both the old DN and new DN.
+2. Compare server-managed stable IDs if available (`entryUUID`/`objectGUID` depending on server).
+3. Inspect operation/audit logs where permitted.
+4. Check reference state on groups.
+5. Decide how to resume/reconcile based on verified data.
 
-Trường hợp DN đích đã tồn tại cần phân biệt nó là **cùng entry vừa được rename** hay một entry khác chiếm tên; không chỉ nhìn `NameAlreadyBoundException` rồi kết luận thao tác đã thành công.
+If the target DN already exists, distinguish whether it is **the same entry that was just renamed** or another entry occupying that name; do not simply see `NameAlreadyBoundException` and conclude the operation succeeded.
 
-## 10. Quyền và kết nối cần thiết để cập nhật reference
+## 10. Permissions and Connections Needed to Update References
 
-Một workflow đổi tên có ít nhất hai nhóm quyền:
+A rename workflow requires at least two sets of permissions:
 
-- **Quyền ModifyDN** trên entry, parent cũ/mới theo chính sách server.
-- **Quyền sửa attribute tham chiếu** của các group/entry liên quan, ví dụ sửa `member` dưới `ou=groups`.
+- **ModifyDN permissions** on the entry and old/new parents per server policy.
+- **Attribute modification permissions** on referencing groups/entries, e.g., modifying `member` under `ou=groups`.
 
-Một account được phép rename user **không mặc nhiên có quyền cập nhật group membership**. Ngược lại, account quản lý nhóm có thể được sửa `member` nhưng không được move user.
+An account permitted to rename users **does not automatically have permission to update group memberships**. Conversely, a group-management account may be allowed to edit `member` but forbidden from moving users.
 
-| Bước | DN/attribute tác động | Quyền cần kiểm tra |
+| Step | Affected DN/attribute | Permissions to verify |
 | --- | --- | --- |
-| Tìm user | `uid`/`cn` ở `ou=people` | Search/read |
-| Đổi DN | Entry và parent cũ/mới | Quyền rename/move cụ thể |
-| Tìm group có reference cũ | `member` ở `ou=groups` | Search/filter `member` |
-| Thay DN thành viên | `groupOfNames.member` | Quyền modify group |
-| Cập nhật quản lý | `manager` ở các entry nhân sự | Quyền modify attribute `manager` |
-| Đối soát | Đọc DN mới và references | Search/read ở cả phạm vi cũ/mới |
+| Find user | `uid`/`cn` under `ou=people` | Search/read |
+| Change DN | Entry and old/new parents | Specific rename/move permissions |
+| Find groups with old reference | `member` under `ou=groups` | Search/filter on `member` |
+| Replace member DN | `groupOfNames.member` | Group modify permission |
+| Update manager | `manager` on staff entries | Modify permission on `manager` attribute |
+| Reconcile | Read new DN and references | Search/read across both old/new scopes |
 
-Đừng giải quyết thiếu quyền bằng cách cấp **quyền sửa toàn directory** cho tài khoản truy vấn thông thường. Có thể phân tách account/service theo chức năng và thực thi quy trình quản trị có phê duyệt.
+Never fix missing permissions by granting **directory-wide write access** to a routine query account. Separate accounts/services by function and follow an approved administrative workflow.
 
-Kết nối nên dùng **LDAPS hoặc StartTLS** đã xác minh chứng chỉ; không đưa bind password vào source code, log hay tracing. Với filter tìm DN cũ, dùng query builder thay vì nối raw value.
+Connections should use **LDAPS or StartTLS** with certificate verification; never place bind passwords in source code, logs, or traces. When building filters to search for the old DN, use query builders rather than raw string interpolation.
 
-## 11. Nơi lưu tham chiếu bên ngoài LDAP
+## 11. Where References Are Stored Outside LDAP
 
-Ngay cả khi server tự duy trì `member` và `manager`, những nơi sau **không được LDAP server tự cập nhật** nếu không có tích hợp riêng:
+Even when the server maintains `member` and `manager` automatically, the following places **are not automatically updated by the LDAP server** without dedicated integration:
 
-| Hệ thống | Dữ liệu thường lưu | Hậu quả |
+| System | Typically stored data | Consequence |
 | --- | --- | --- |
-| Ứng dụng Java | `person.getDn()` trong object đã load | Object vẫn giữ DN cũ |
-| Cache | Key là full DN | Cache miss hoặc stale lookup |
-| Database | `directory_dn` liên kết hồ sơ | Quan hệ trỏ nhầm entry |
-| Search index | DN trong document | Tìm kiếm theo DN cũ trả sai |
-| Token/session | DN trong claims/principal | Authorization có thể dựa vào dữ liệu cũ |
-| Event/outbox | Payload chứa DN trước/sau | Consumer phải reconcile và xử lý out-of-order |
-| Workflow bên ngoài | Người duyệt/manager bằng DN | Task, approval hoặc notification sai |
+| Java application | `person.getDn()` in loaded objects | Objects still hold old DN |
+| Cache | Key is full DN | Cache misses or stale lookups |
+| Database | `directory_dn` linking profiles | Relationships point to wrong entry |
+| Search index | DN inside documents | Searches by old DN return stale results |
+| Token/session | DN in claims/principal | Authorization may rely on stale data |
+| Events/outbox | Payloads with before/after DNs | Consumers must reconcile and handle out-of-order events |
+| External workflows | Approvers/managers stored by DN | Tasks, approvals, or notifications break |
 
-Nếu cần theo dõi **cùng người** qua rename/move, cân nhắc một **khóa identity bền vững** mà directory thực sự bảo đảm. DN vẫn là **địa chỉ hiện tại**; không nên dùng nó như khóa bất biến cho mọi hệ thống.
+If you must track **the same person** across renames/moves, consider a **persistent identity key** genuinely guaranteed by the directory. The DN remains the **current address**; do not use it as an immutable key across all systems.
 
-Ví dụ mô hình dữ liệu:
+Example data model:
 
 ```text
-sourceIdentityKey = "ID ổn định do directory cung cấp"
+sourceIdentityKey = "directory-provided stable ID"
 currentDn         = "uid=an.nguyen,ou=alumni,dc=example,dc=org"
 loginId           = "an.nguyen"
 lastReconciledAt  = "..."
 ```
 
-Không mặc định `uid`, `entryUUID` hoặc `objectGUID` có cùng semantics ở mọi directory. Kiểm tra hành vi khi delete/recreate, backup/restore, chuyển server hoặc đồng bộ nhiều nguồn.
+Do not assume `uid`, `entryUUID`, or `objectGUID` carry identical semantics across every directory. Test behavior across delete/recreate, backup/restore, server migration, or multi-source synchronization.
 
-### 11.1. Cẩn thận với cache quyền
+### 11.1. Beware of Permission Caches
 
-Nếu cache group membership theo DN, sau rename có thể có hai lỗi:
+If group memberships are cached by DN, two bugs can occur after a rename:
 
-- Token/cache mang DN cũ khiến tìm `member` theo DN mới không thấy quyền hợp lệ.
-- DN cũ bị tái sử dụng cho entry khác khiến cache sai danh tính nếu key không được phân biệt.
+- Tokens/caches holding the old DN cause `member` lookups using the new DN to miss valid permissions.
+- An old DN reused for another entry causes the cache to misidentify users unless keys are properly distinguished.
 
-Hãy xác định TTL, invalidation, ID ổn định, phiên xác thực và sự kiện rename. Với đặc quyền nhạy cảm, cân nhắc buộc refresh authority sau khi tên tài khoản thay đổi.
+Define TTLs, invalidation, stable IDs, auth sessions, and rename events. For sensitive privileges, consider forcing an authority refresh after an account name changes.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Rename user thành công nhưng mất role | Group `member` vẫn giữ DN cũ | Tìm bằng `member=oldDN`; đối chiếu `member=newDN` |
-| `memberOf` trên user chưa cập nhật | Backlink được server duy trì chậm, hoặc không có plugin | Kiểm tra forward `member`, server/refint/replication |
-| Cố sửa `memberOf` bị từ chối | Attribute chỉ đọc/được tính toán | Sửa forward link theo cơ chế directory |
-| `modifyAttributes` báo `typeOrValueExists` | DN mới đã có trong group | Re-read; nếu old đã mất thì thao tác có thể đã hoàn tất |
-| `modifyAttributes` báo `noSuchAttribute` | DN cũ đã bị xóa bởi refint hoặc worker khác | Reconcile, không retry mù |
-| Toàn bộ group chỉ còn một member | Code dùng `REPLACE_ATTRIBUTE` ghi đè danh sách | Sửa từng giá trị, kiểm tra đồng thời |
-| `groupOfNames` không chấp nhận bỏ member cuối | `member` là attribute bắt buộc | Nếu thay thành viên, thêm mới trước khi bỏ cũ |
-| Lookup manager theo DN cũ không ra | `manager` chưa cập nhật | Search entry có manager=oldDN và sửa theo quyền |
-| Group lồng nhau không còn đủ quyền | DN của group con thay nhưng group cha chưa cập nhật | Rà soát membership reference của group cha |
-| Search stale reference trả rỗng | ACL không cho search, base hẹp, schema khác hoặc replica chưa đồng bộ | Kiểm tra bind identity, scope, attribute và replica |
-| Group `uniqueMember` không tìm được bằng filter `member` | Sai schema/attribute | Dùng `uniqueMember` và xử lý optionalUID phù hợp |
-| Rename user làm cache/database sai | Lưu DN như ID bất biến | Dùng identity key ổn định, invalidation và reconciliation |
-| Move OU cha khiến nhiều user biến mất | DN con cũng thay đổi theo subtree | Quét lại references của toàn subtree |
-| Timeout sau ModifyDN bị retry tạo lỗi | Không biết server đã hoàn thành chưa | Kiểm tra DN cũ/mới và stable ID trước retry |
+| User rename succeeds, yet roles disappear | Group `member` still holds old DN | Search by `member=oldDN`; reconcile with `member=newDN` |
+| `memberOf` on user has not updated | Backlink maintained asynchronously by server, or plugin missing | Check forward `member`, server/refint/replication |
+| Attempting to edit `memberOf` fails | Read-only/computed attribute | Update the forward link per directory mechanics |
+| `modifyAttributes` reports `typeOrValueExists` | New DN already present in group | Re-read; if old DN is gone, update may already be complete |
+| `modifyAttributes` reports `noSuchAttribute` | Old DN already deleted by refint or another worker | Reconcile; do not retry blindly |
+| Entire group ends up with only one member | Code used `REPLACE_ATTRIBUTE` overwriting the list | Edit individual values; check concurrency |
+| `groupOfNames` rejects removing last member | `member` is a mandatory attribute | When replacing a member, add the new one before removing the old one |
+| Looking up manager by old DN returns nothing | `manager` not updated | Search entries with `manager=oldDN` and update within permissions |
+| Nested group loses permissions | Child group DN changed, but parent group not updated | Audit membership references of parent groups |
+| Stale-reference search returns empty | ACL blocks search, narrow base, different schema, or replica lag | Check bind identity, scope, attributes, and replicas |
+| `uniqueMember` group not found with `member` filter | Wrong schema/attribute | Use `uniqueMember` and handle optionalUID properly |
+| User rename breaks cache/database | Stored DN as an immutable ID | Use a stable identity key, invalidation, and reconciliation |
+| Moving parent OU makes many users disappear | Child DNs also changed across the subtree | Rescan references for the entire subtree |
+| Timeout after ModifyDN retried and caused error | Unknown whether server finished | Check old/new DNs and stable ID before retrying |
 
-## 13. Kiểm thử tích hợp trên directory thật
+## 13. Integration Testing Against a Real Directory
 
-Unit test service có thể mock `LdapTemplate.rename(...)` và `modifyAttributes(...)` để kiểm tra thứ tự xử lý, nhưng **không chứng minh** server thật có refint, cho phép ModifyDN hay sửa `member` theo schema.
+Service unit tests can mock `LdapTemplate.rename(...)` and `modifyAttributes(...)` to verify call ordering, but **cannot prove** a real server has refint enabled, permits ModifyDN, or updates `member` per schema.
 
-Dùng directory thử nghiệm riêng, tránh thực hiện rename/move trên production. Fixture:
+Use a dedicated test directory and avoid running rename/move tests in production. Fixture:
 
 ```ldif
 dn: dc=example,dc=org
@@ -723,41 +723,41 @@ member: uid=an.nguyen,ou=people,dc=example,dc=org
 member: uid=lan.tran,ou=people,dc=example,dc=org
 ```
 
-Seed này có **hai thành viên** để kiểm tra việc cập nhật DN của An **không làm mất Lan**. Phải cấu hình bind account, quyền LDAP, TLS và schema tương ứng trong server thử nghiệm.
+This seed includes **two members** to verify that updating An's DN **does not drop Lan**. Configure bind accounts, LDAP permissions, TLS, and schemas accordingly on the test server.
 
-### 13.1. Các bước kiểm thử chính
+### 13.1. Key Verification Steps
 
-1. **Trước rename:** Search group `developers` theo `member=oldDN` trả đúng một group.
-2. **Rename/move:** Thực hiện ModifyDN từ `ou=people` sang `ou=alumni` bằng quyền thích hợp.
-3. **Định vị:** Kiểm tra DN cũ không còn entry, DN mới tồn tại, ID ổn định không đổi nếu server hỗ trợ/bảo đảm.
-4. **Kiểm tra refint:** Search `member=oldDN` và `member=newDN` để quan sát server có tự sửa reference không.
-5. **Reconcile nếu cần:** Cập nhật đúng group còn giữ DN cũ bằng ModifyRequest.
-6. **Không mất thành viên khác:** Xác nhận `member` của Lan vẫn nguyên vẹn.
-7. **Authorization:** Tra nhóm trực tiếp của An theo DN mới cho kết quả như chính sách dự kiến.
-8. **Negative tests:** Thử account chỉ đọc, group không tồn tại, DN mới đã có, attribute sai schema và timeout.
-9. **Idempotency:** Thực thi lại reconciliation không xóa nhầm DN mới và không gây lỗi lặp vô hạn.
-10. **Cleanup:** Dọn entry test, trả trạng thái ban đầu hoặc dựng lại directory test.
+1. **Before rename:** Searching group `developers` by `member=oldDN` returns exactly one group.
+2. **Rename/move:** Execute ModifyDN from `ou=people` to `ou=alumni` with appropriate permissions.
+3. **Locate:** Verify no entry remains at old DN, new DN exists, and stable ID stayed unchanged if supported/guaranteed by server.
+4. **Check refint:** Search `member=oldDN` and `member=newDN` to observe whether the server updated the reference automatically.
+5. **Reconcile if needed:** Update the group still holding old DN via ModifyRequest.
+6. **Preserve other members:** Confirm Lan's `member` entry remains intact.
+7. **Authorization:** Querying An's direct groups by new DN yields the policy-expected result.
+8. **Negative tests:** Test read-only account, non-existent group, already-existing new DN, schema-invalid attribute, and timeout.
+9. **Idempotency:** Re-running reconciliation neither deletes the new DN nor enters an infinite error loop.
+10. **Cleanup:** Clean up test entries, restore initial state, or rebuild the test directory.
 
-### 13.2. Ma trận kết quả mong đợi
+### 13.2. Expected Outcome Matrix
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Directory bật refint cho `member` | Server cập nhật member; app đối soát nhưng không thêm trùng |
-| Directory không bật refint | App thấy oldDN, cập nhật sang newDN đúng quy tắc |
-| Rename group con | Group cha có `member` trỏ DN group mới hoặc được reconcile |
-| `manager=oldDN` | Được cập nhật theo phạm vi và quyền ứng dụng |
-| Group chỉ có một member | Thao tác thay member không làm group vi phạm schema |
-| Group có nhiều member | Chỉ DN mục tiêu thay, các member khác giữ nguyên |
-| NewDN đã có trước khi retry | Không ADD trùng, đọc lại trạng thái |
-| OldDN không có | Không REMOVE mù rồi kết luận thất bại |
-| Bind account thiếu quyền sửa group | Rename có thể thành công nhưng reconcile phải báo lỗi |
-| Referral/replica lag | Không xem kết quả search thiếu là bằng chứng mọi reference đã sửa |
-| Move cả subtree | Kiểm tra DN con và toàn bộ references có liên quan |
-| LDAPS certificate không tin cậy | Client từ chối kết nối, không bypass TLS |
+| Directory enables refint for `member` | Server updates member; app reconciles without adding duplicates |
+| Directory disables refint | App detects oldDN and updates to newDN per rules |
+| Rename child group | Parent group has `member` pointing to new group DN or gets reconciled |
+| `manager=oldDN` | Updated within application scope and permissions |
+| Group with only one member | Member replacement does not violate group schema |
+| Group with multiple members | Only target DN changes; other members remain intact |
+| NewDN already present before retry | No duplicate ADD; re-read state |
+| OldDN missing | Do not blindly REMOVE or declare failure |
+| Bind account lacks group modify permission | Rename may succeed, but reconcile must report error |
+| Referral/replica lag | Never treat missing search results as proof all references are updated |
+| Move entire subtree | Verify child DNs and all related references |
+| Untrusted LDAPS certificate | Client rejects connection; never bypass TLS |
 
-### 13.3. Kiểm tra bằng ldapsearch
+### 13.3. Inspecting with ldapsearch
 
-Trước hoặc sau rename, có thể tìm group đang chứa DN cũ bằng client test:
+Before or after renaming, find groups containing the old DN with a test client:
 
 ```bash
 ldapsearch -LLL -x \
@@ -768,7 +768,7 @@ ldapsearch -LLL -x \
   dn cn member
 ```
 
-Và tìm tham chiếu mới:
+And search for the new reference:
 
 ```bash
 ldapsearch -LLL -x \
@@ -779,25 +779,25 @@ ldapsearch -LLL -x \
   dn cn member
 ```
 
-`-W` yêu cầu nhập mật khẩu tương tác. Đây là DN, endpoint và dữ liệu giả. Với DN chứa ký tự đặc biệt, cần escape đúng **LDAP filter**; code production nên dùng `LdapQueryBuilder` thay vì nội suy chuỗi shell/raw filter.
+`-W` prompts interactively for the password. These are dummy DNs, endpoints, and data. For DNs containing special characters, apply proper **LDAP filter** escaping; production code should use `LdapQueryBuilder` instead of shell/raw filter string interpolation.
 
-Một kết quả search có thể bị ảnh hưởng bởi ACL: dùng đúng bind identity của ứng dụng và kiểm tra attribute thực sự được phép đọc.
+Search results can be affected by ACLs: use the application's actual bind identity and verify which attributes are truly readable.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Giả sử `ContextSource` có base `dc=example,dc=org`, người dùng ban đầu:
+Suppose `ContextSource` has base `dc=example,dc=org`, and the initial user is:
 
 ```text
 uid=mai,ou=people,dc=example,dc=org
 ```
 
-Sau move:
+After moving:
 
 ```text
 uid=mai,ou=alumni,dc=example,dc=org
 ```
 
-Có hai entry liên quan:
+There are two related entries:
 
 ```ldif
 dn: cn=team-a,ou=groups,dc=example,dc=org
@@ -817,49 +817,49 @@ sn: Tran
 manager: uid=mai,ou=people,dc=example,dc=org
 ```
 
-**Câu A.** Những attribute nào ở những entry nào đang chứa DN cũ của Mai?
+**Question A.** Which attributes on which entries currently contain Mai's old DN?
 
-**Câu B.** LDAP ModifyDN đã thành công. Có thể kết luận `team-a` và `manager` của Linh đã được sửa tự động không?
+**Question B.** LDAP ModifyDN succeeded. Can you conclude `team-a` and Linh's `manager` were updated automatically?
 
-**Câu C.** Nếu directory không bật referential integrity, cần search theo những attribute nào để tìm reference cũ?
+**Question C.** If the directory does not enable referential integrity, which attributes must be searched to find stale references?
 
-**Câu D.** Khi cập nhật `team-a`, tại sao không nên dùng `REPLACE_ATTRIBUTE member` với một danh sách được chụp từ trước?
+**Question D.** When updating `team-a`, why should you avoid using `REPLACE_ATTRIBUTE member` with a previously captured list?
 
-**Câu E.** Một lần reconcile báo `typeOrValueExists` vì DN mới đã có trong `member`. Có nên lặp lại ADD vô hạn không?
+**Question E.** A reconciliation run reports `typeOrValueExists` because the new DN is already in `member`. Should you loop and retry ADD endlessly?
 
-**Câu F.** Tại sao việc đổi DN của user có thể ảnh hưởng Spring Security group lookup dù user bind bằng password đúng?
+**Question F.** Why can changing a user's DN affect Spring Security group lookups even when the user binds with the right password?
 
-**Câu G.** Nếu parent OU của một user khác được move, các DN của entry con có thể chịu tác động gì?
+**Question G.** If another user's parent OU is moved, what impact can child entry DNs experience?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **A:** `team-a.member` và `uid=linh,... .manager` đang lưu full DN cũ của Mai.
-- **B:** Không. Phụ thuộc server/overlay/plugin, danh sách attribute theo dõi và replication. Phải kiểm tra.
-- **C:** `member` ở nhóm, `manager` ở hồ sơ nhân sự và các attribute DN-valued khác trong phạm vi ứng dụng quản lý.
-- **D:** Có thể làm mất giá trị do người khác vừa thêm; sửa từng giá trị với kiểm soát đồng thời và đọc lại.
-- **E:** Không. Re-read group, xác minh newDN có và oldDN đã được xóa chưa; chỉ thực hiện phần còn thiếu.
-- **F:** Nhiều phép tra quyền tìm `member=<DN hiện tại>`; group còn DN cũ khiến filter không khớp.
-- **G:** DN đầy đủ của entry con cũng thay đổi khi server thực hiện subtree move; các tham chiếu tới DN con cần được xem xét.
+- **A:** `team-a.member` and `uid=linh,... .manager` store Mai's old full DN.
+- **B:** No. It depends on the server/overlay/plugin, tracked attribute list, and replication. You must verify.
+- **C:** `member` on groups, `manager` on staff profiles, and other DN-valued attributes within the application's managed scope.
+- **D:** It can overwrite values added concurrently by someone else; update individual values with concurrency checks and re-read.
+- **E:** No. Re-read the group, verify whether `newDN` is present and `oldDN` has been removed; perform only the missing step.
+- **F:** Many authorization checks search for `member=<current DN>`; a group still holding the old DN causes the filter not to match.
+- **G:** Child entries' full DNs also change when the server executes a subtree move; references to child DNs must be reviewed.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-**Đổi DN không chỉ là đổi tên một entry.** Khi một DN xuất hiện trong `groupOfNames.member`, `groupOfUniqueNames.uniqueMember`, `manager`, `owner` hoặc dữ liệu ở hệ thống ngoài, rename/move có thể ảnh hưởng trực tiếp tới membership, quyền và định danh.
+**Changing a DN is not merely renaming one entry.** Whenever a DN appears in `groupOfNames.member`, `groupOfUniqueNames.uniqueMember`, `manager`, `owner`, or external systems, a rename/move can directly affect memberships, authorization, and identity.
 
-- **LDAP ModifyDN** thay tên entry mục tiêu; việc sửa các tham chiếu ở entry khác phụ thuộc **referential integrity của server** hoặc workflow ứng dụng.
-- **`memberOf` thường là backlink**; đừng tự ghi nó thay cho forward link `member`.
-- **Tìm stale references bằng filter an toàn**, sử dụng full DN đúng ngữ nghĩa attribute và search base phù hợp.
-- **Sửa từng giá trị thành viên**, tránh thay cả danh sách `member`; xử lý trường hợp refint đã sửa trước và retry idempotent.
-- **Không có transaction toàn cục** bao trùm rename, nhiều group và database ngoài LDAP; cần đối soát, audit và quy trình phục hồi.
-- **Kiểm thử trên directory thực** để biết server có cập nhật refint, xử lý ACL/schema và giữ identity như mong đợi hay không.
+- **LDAP ModifyDN** renames the target entry; updating references in other entries depends on **server referential integrity** or application workflows.
+- **`memberOf` is typically a backlink**; never try to write it directly in place of the forward link `member`.
+- **Find stale references with safe filters**, using full DNs matching attribute semantics and appropriate search bases.
+- **Modify individual member values**, avoiding replacing the entire `member` list; handle cases where refint already updated it and use idempotent retries.
+- **No global transaction** spans a rename, multiple groups, and external non-LDAP databases; design reconciliation, auditing, and recovery procedures.
+- **Test against a real directory** to confirm whether the server updates refint, enforces ACLs/schemas, and preserves identity as expected.
 
-## Tài liệu tham khảo
+## References
 
-1. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — Modify DN và Modify Operation.
-2. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html) — DN, entry, attribute và schema.
-3. [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html) — `member`, `groupOfNames`, `uniqueMember` và các DN-valued attributes.
-4. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `rename`, `modifyAttributes` và `search`.
-5. [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html) — `@Id`, `@DnAttribute` và cập nhật entity.
-6. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository và entity mapping.
-7. [OpenLDAP Administrator's Guide — Referential Integrity Overlay](https://www.openldap.org/doc/admin26/overlays.html) — cách cấu hình overlay `refint` và giới hạn triển khai.
-8. [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — tra nhóm và ánh xạ authority.
-9. [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) và [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).
+1. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — Modify DN and Modify Operation.
+2. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html) — DNs, entries, attributes, and schemas.
+3. [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html) — `member`, `groupOfNames`, `uniqueMember`, and DN-valued attributes.
+4. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `rename`, `modifyAttributes`, and `search`.
+5. [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html) — `@Id`, `@DnAttribute`, and entity updates.
+6. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories and entity mapping.
+7. [OpenLDAP Administrator's Guide — Referential Integrity Overlay](https://www.openldap.org/doc/admin26/overlays.html) — configuring the `refint` overlay and deployment limitations.
+8. [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — group lookups and authority mapping.
+9. [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) and [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).

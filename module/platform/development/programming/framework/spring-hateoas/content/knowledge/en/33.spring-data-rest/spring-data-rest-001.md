@@ -1,26 +1,26 @@
-# Spring Data REST và HATEOAS
+# Spring Data REST and HATEOAS
 
-Spring Data REST giúp công bố các Spring Data repository thành REST resource mà không phải tự viết controller CRUD cho từng aggregate. Framework tạo endpoint collection, endpoint item, hỗ trợ phân trang, tìm kiếm, quan hệ giữa tài nguyên và biểu diễn hypermedia. Spring Data REST tích hợp Spring HATEOAS để client khám phá API thông qua các link; định dạng mặc định phổ biến là HAL JSON.
+Spring Data REST exposes Spring Data repositories as REST resources without requiring you to write CRUD controllers for each aggregate. The framework generates collection endpoints and item endpoints, and supports pagination, search, resource relationships, and hypermedia representations. Spring Data REST integrates with Spring HATEOAS so clients can discover the API through links; the common default format is HAL JSON.
 
-Điều này phù hợp với các API có cấu trúc tài nguyên gần với repository và cần một cách nhanh chóng, nhất quán để công bố thao tác CRUD. Tuy nhiên, repository export không tự động tạo ra một API nghiệp vụ hoàn chỉnh. Bạn vẫn cần quyết định repository nào được công khai, trường dữ liệu nào được hiển thị, thao tác nào được phép, cách bảo vệ endpoint và khi nào cần custom controller.
+This fits APIs whose resource structure closely mirrors repositories and that need a fast, consistent way to expose CRUD operations. However, repository exporting does not automatically create a complete business API. You still need to decide which repositories are exposed, which fields are displayed, which operations are allowed, how to secure endpoints, and when custom controllers are needed.
 
-## 1. Spring Data REST là gì?
+## 1. What is Spring Data REST?
 
-Spring Data REST là một phần của hệ sinh thái Spring Data, có nhiệm vụ xuất bản repository thành REST API. Thay vì viết controller cho từng thao tác đọc, tạo, cập nhật và xóa, bạn khai báo repository và cấu hình cách framework công bố nó.
+Spring Data REST is part of the Spring Data ecosystem, responsible for publishing repositories as REST APIs. Instead of writing controllers for every read, create, update, and delete operation, you declare a repository and configure how the framework publishes it.
 
-Ví dụ, repository quản lý `Person` có thể tự động cung cấp:
+For example, a repository managing `Person` can automatically provide:
 
-- Collection resource để liệt kê và tạo người.
-- Item resource để đọc, cập nhật hoặc xóa một người.
-- Search resource cho các query method được export.
-- Link tới các association resource.
-- Pagination links và page metadata khi repository hỗ trợ phân trang.
+- A collection resource to list and create people.
+- An item resource to read, update, or delete a person.
+- Search resources for exported query methods.
+- Links to association resources.
+- Pagination links and page metadata when the repository supports paging.
 
-Spring Data REST sử dụng Spring HATEOAS để biểu diễn các resource dưới dạng hypermedia. Client có thể bắt đầu từ root endpoint, đọc link để tìm collection, rồi tiếp tục theo relation để truy cập item, search hoặc association.
+Spring Data REST uses Spring HATEOAS to represent resources as hypermedia. Clients can start from the root endpoint, read links to find collections, and then follow relations to access items, searches, or associations.
 
-## 2. Thêm dependency
+## 2. Adding Dependencies
 
-Với ứng dụng Spring Boot dùng Spring Data JPA, dependency thường gồm starter JPA và starter Data REST:
+For a Spring Boot application using Spring Data JPA, dependencies typically include the JPA starter and the Data REST starter:
 
 ```xml
 <dependencies>
@@ -36,13 +36,13 @@ Với ứng dụng Spring Boot dùng Spring Data JPA, dependency thường gồm
 </dependencies>
 ```
 
-Spring Boot quản lý phiên bản tương thích thông qua dependency management. Ứng dụng vẫn cần cấu hình datasource và dependency driver phù hợp với database đang sử dụng.
+Spring Boot manages compatible versions through dependency management. The application still needs datasource configuration and the appropriate driver dependency for the database in use.
 
-Spring Data REST không thay thế Spring Data JPA hoặc MongoDB repository module. Nó sử dụng repository được cung cấp bởi module lưu trữ tương ứng và xuất bản chúng qua HTTP.
+Spring Data REST does not replace Spring Data JPA or MongoDB repository modules. It uses the repositories provided by the corresponding storage module and publishes them over HTTP.
 
-## 3. Tạo repository và công bố resource
+## 3. Creating a Repository and Exposing Resources
 
-Giả sử ứng dụng có entity đơn giản:
+Suppose the application has a simple entity:
 
 ```java
 @Entity
@@ -77,7 +77,7 @@ public class Person {
 }
 ```
 
-Khai báo repository:
+Declare the repository:
 
 ```java
 @RepositoryRestResource(
@@ -88,37 +88,37 @@ public interface PersonRepository extends JpaRepository<Person, Long> {
 }
 ```
 
-Khi repository được phát hiện và export, Spring Data REST tạo collection resource tại `/people` và item resource tại `/people/{id}`. `path` xác định URI path; `collectionResourceRel` xác định relation của collection trong HAL.
+When the repository is discovered and exported, Spring Data REST creates a collection resource at `/people` and an item resource at `/people/{id}`. `path` specifies the URI path; `collectionResourceRel` specifies the collection relation in HAL.
 
-Nếu không chỉ định, framework suy ra path và relation từ kiểu domain/repository. Với API được client sử dụng lâu dài, nên đặt tên tường minh để tránh thay đổi ngoài ý muốn khi refactor tên class.
+If unspecified, the framework derives the path and relation from the domain/repository type. For APIs used long-term by clients, name them explicitly to avoid unintended changes when refactoring class names.
 
-## 4. Collection resource và item resource
+## 4. Collection Resources and Item Resources
 
-Với repository ở trên, các endpoint cơ bản thường có dạng:
+With the repository above, the basic endpoints typically take the form:
 
-| Resource | URI | Mục đích |
+| Resource | URI | Purpose |
 | --- | --- | --- |
-| Collection | `GET /people` | Đọc danh sách người. |
-| Collection | `POST /people` | Tạo người mới từ request body. |
-| Item | `GET /people/{id}` | Đọc một người. |
-| Item | `PUT /people/{id}` | Thay thế representation theo semantics được hỗ trợ. |
-| Item | `PATCH /people/{id}` | Cập nhật một phần nếu được hỗ trợ/cấu hình. |
-| Item | `DELETE /people/{id}` | Xóa người. |
+| Collection | `GET /people` | Read the list of people. |
+| Collection | `POST /people` | Create a new person from the request body. |
+| Item | `GET /people/{id}` | Read a single person. |
+| Item | `PUT /people/{id}` | Replace the representation according to supported semantics. |
+| Item | `PATCH /people/{id}` | Perform a partial update if supported/configured. |
+| Item | `DELETE /people/{id}` | Delete a person. |
 
-Các method HTTP được export phụ thuộc vào method repository có sẵn và cấu hình exposure. Ví dụ, nếu repository không cung cấp thao tác xóa hoặc method đó bị ẩn, endpoint DELETE tương ứng sẽ không được cung cấp.
+The exported HTTP methods depend on the available repository methods and exposure configuration. For example, if the repository does not provide a delete operation or that method is hidden, the corresponding DELETE endpoint will not be provided.
 
-Spring Data REST tạo resource từ repository contract. Hãy kiểm tra các method thực tế được công bố thay vì giả định mọi repository luôn có đầy đủ CRUD.
+Spring Data REST generates resources from the repository contract. Verify the actual exposed methods rather than assuming every repository always has full CRUD.
 
-## 5. Khám phá API từ root bằng HAL
+## 5. Discovering the API from the Root with HAL
 
-Client có thể bắt đầu bằng request GET tới root của Spring Data REST application:
+Clients can start by sending a GET request to the root of the Spring Data REST application:
 
 ```http
 GET / HTTP/1.1
 Accept: application/hal+json
 ```
 
-Response root thường chứa các link tới repository resource đã export, ví dụ:
+The root response typically contains links to exported repository resources, for example:
 
 ```json
 {
@@ -133,7 +133,7 @@ Response root thường chứa các link tới repository resource đã export, 
 }
 ```
 
-Từ link `people`, client gửi GET để đọc collection. HAL thường đặt item trong `_embedded` và các link điều hướng trong `_links`:
+From the `people` link, the client sends a GET request to read the collection. HAL typically places items inside `_embedded` and navigation links inside `_links`:
 
 ```json
 {
@@ -158,32 +158,32 @@ Từ link `people`, client gửi GET để đọc collection. HAL thường đ�
 }
 ```
 
-Ví dụ rút gọn trên minh họa cấu trúc HAL; response thực tế có thể có thêm `profile`, `search`, page metadata và các relation association. Client nên đọc relation từ response thay vì tự ghép URI từ tên entity.
+The abbreviated example above illustrates the HAL structure; an actual response may also include `profile`, `search`, page metadata, and association relations. Clients should read relations from the response rather than constructing URIs from entity names.
 
-## 6. Pagination và sorting được tích hợp
+## 6. Built-in Pagination and Sorting
 
-Nếu repository hỗ trợ `PagingAndSortingRepository` hoặc `JpaRepository`, collection resource có thể nhận query parameter phân trang và sắp xếp:
+If the repository supports `PagingAndSortingRepository` or `JpaRepository`, the collection resource can accept pagination and sorting query parameters:
 
 ```http
 GET /people?page=0&size=20&sort=lastName,asc
 Accept: application/hal+json
 ```
 
-Các tham số thường dùng:
+Commonly used parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `page` | Chỉ số trang, mặc định bắt đầu từ `0`. |
-| `size` | Số phần tử yêu cầu trong một trang. |
-| `sort` | Thuộc tính và hướng sắp xếp, ví dụ `lastName,asc`. |
+| `page` | Page index, starting at `0` by default. |
+| `size` | Requested number of elements per page. |
+| `sort` | Property and sort direction, e.g., `lastName,asc`. |
 
-HAL response có thể chứa `_embedded`, các link `first`, `prev`, `self`, `next`, `last` khi phù hợp và object `page` với `size`, `number`, `totalElements`, `totalPages`.
+The HAL response may contain `_embedded`, `first`, `prev`, `self`, and `next`/`last` links when applicable, and a `page` object with `size`, `number`, `totalElements`, and `totalPages`.
 
-Đặt default và maximum page size phù hợp trong cấu hình Spring Data REST/Web để giới hạn tài nguyên. Không dựa vào giao diện client để ngăn request có size quá lớn. Hãy kiểm thử cả page metadata và URI của link tiếp theo.
+Configure appropriate default and maximum page sizes in Spring Data REST/Web configuration to limit resource usage. Do not rely on the client UI to prevent requests with excessively large sizes. Test both the page metadata and the next link URI.
 
-## 7. Export query method thành search resource
+## 7. Exporting Query Methods as Search Resources
 
-Spring Data REST có thể xuất bản các query method của repository thành search endpoint. Ví dụ:
+Spring Data REST can publish repository query methods as search endpoints. For example:
 
 ```java
 public interface PersonRepository extends JpaRepository<Person, Long> {
@@ -195,20 +195,20 @@ public interface PersonRepository extends JpaRepository<Person, Long> {
 }
 ```
 
-Client có thể khám phá search link trong collection và gọi:
+Clients can discover the search link in the collection and call:
 
 ```http
 GET /people/search/by-last-name?name=Nguyen&page=0&size=10
 Accept: application/hal+json
 ```
 
-`path` tùy chỉnh URI của search method; `rel` đặt relation của link; `@Param` xác định tên query parameter. Nếu không tùy chỉnh, Spring Data REST có thể suy ra path và relation từ tên query method.
+`path` customizes the search method's URI; `rel` sets the link relation; `@Param` specifies the query parameter name. If not customized, Spring Data REST can derive the path and relation from the query method name.
 
-Không phải mọi method trong repository đều nên được công khai. Query method chỉ nên export nếu client thực sự cần khả năng đó và đầu vào đã được thiết kế như một phần hợp đồng API.
+Not every method in a repository should be exposed. A query method should only be exported if clients actually need that capability and its inputs have been designed as part of the API contract.
 
-## 8. Association được biểu diễn bằng link
+## 8. Associations Represented as Links
 
-Giả sử một người có địa chỉ:
+Suppose a person has an address:
 
 ```java
 @Entity
@@ -221,11 +221,11 @@ public class Person {
     @ManyToOne
     private Address address;
 
-    // Các thuộc tính và accessor khác.
+    // Other properties and accessors.
 }
 ```
 
-Nếu `Address` được export thành repository resource phù hợp, representation của `Person` có thể công bố link association `address`:
+If `Address` is exported as an appropriate repository resource, the `Person` representation can expose an `address` association link:
 
 ```json
 {
@@ -241,13 +241,13 @@ Nếu `Address` được export thành repository resource phù hợp, represent
 }
 ```
 
-Client theo link `address` để đọc hoặc tương tác với association resource theo các HTTP method mà Spring Data REST hỗ trợ cho cardinality và cấu hình tương ứng. Điều này giúp tránh serialize toàn bộ object graph hai chiều vào một response.
+Clients follow the `address` link to read or interact with the association resource using the HTTP methods supported by Spring Data REST for the corresponding cardinality and configuration. This avoids serializing the entire bidirectional object graph into a single response.
 
-Link association không nhất thiết có nghĩa dữ liệu liên quan đã được nhúng. Nếu client cần dữ liệu địa chỉ ngay trong response, hãy cân nhắc projection/excerpt thay vì giả định mọi quan hệ JPA sẽ tự động inline.
+An association link does not necessarily mean the related data is embedded. If clients need the address data directly in the response, consider a projection/excerpt rather than assuming every JPA relationship will be inlined automatically.
 
-## 9. Projections và excerpt projections
+## 9. Projections and Excerpt Projections
 
-Mặc định, Spring Data REST trình bày các thuộc tính của domain type được export. Nếu cần một view gọn hơn, có thể khai báo projection:
+By default, Spring Data REST exposes the properties of the exported domain type. If a more compact view is needed, you can declare a projection:
 
 ```java
 @Projection(name = "summary", types = Person.class)
@@ -259,16 +259,16 @@ public interface PersonSummary {
 }
 ```
 
-Client có thể yêu cầu projection qua query parameter:
+Clients can request a projection via a query parameter:
 
 ```http
 GET /people/1?projection=summary
 Accept: application/hal+json
 ```
 
-Projection interface phải được Spring Data REST phát hiện, thường bằng cách đặt trong cùng package với domain type hoặc package con; cũng có thể đăng ký tường minh qua cấu hình projection.
+The projection interface must be discovered by Spring Data REST, typically by placing it in the same package as the domain type or a subpackage; it can also be registered explicitly via projection configuration.
 
-Excerpt projection là projection được áp dụng mặc định cho item khi chúng được hiển thị trong collection hoặc quan hệ liên quan. Có thể khai báo trên repository:
+An excerpt projection is a projection applied by default to items when they are displayed inside a collection or related resource. It can be declared on the repository:
 
 ```java
 @RepositoryRestResource(excerptProjection = PersonSummary.class)
@@ -276,13 +276,13 @@ public interface PersonRepository extends JpaRepository<Person, Long> {
 }
 ```
 
-Excerpt projection được thiết kế cho bản xem trước trong collection; nó không tự động áp dụng cho item resource khi gọi `/people/{id}`. Client có thể yêu cầu projection cụ thể ở item resource bằng query parameter.
+Excerpt projections are designed for collection previews; they are not automatically applied to item resources when calling `/people/{id}`. Clients can request a specific projection on an item resource using the query parameter.
 
-Thay đổi excerpt projection có thể thay đổi payload collection mà client đang sử dụng. Hãy xem đó là thay đổi hợp đồng và kiểm thử tương thích trước khi phát hành.
+Changing an excerpt projection can change the collection payload that clients consume. Treat it as a contract change and test compatibility before release.
 
-## 10. Tùy chỉnh path và collection relation
+## 10. Customizing Path and Collection Relation
 
-`@RepositoryRestResource` cho phép tùy chỉnh path và relation:
+`@RepositoryRestResource` lets you customize the path and relation:
 
 ```java
 @RepositoryRestResource(
@@ -293,17 +293,17 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
 }
 ```
 
-Trong đó:
+Where:
 
-- `path = "customers"` tạo đường dẫn collection `/customers`.
-- `collectionResourceRel = "customers"` xác định relation của collection trong HAL.
-- Item resource thường nằm dưới `/customers/{id}`.
+- `path = "customers"` creates the `/customers` collection path.
+- `collectionResourceRel = "customers"` defines the collection relation in HAL.
+- The item resource typically resides under `/customers/{id}`.
 
-Giữ relation ổn định ngay cả khi đổi tên repository hoặc class entity. Client hypermedia nên phụ thuộc vào relation và `href`, không phụ thuộc vào tên Java.
+Keep relations stable even when renaming repositories or entity classes. Hypermedia clients should depend on relations and `href` values, not on Java class names.
 
-## 11. Đổi base path và cấu hình RepositoryRestConfigurer
+## 11. Changing the Base Path and Configuring RepositoryRestConfigurer
 
-Có thể đặt base path bằng cấu hình Spring Boot:
+You can set the base path via Spring Boot configuration:
 
 ```yaml
 spring:
@@ -312,9 +312,9 @@ spring:
       base-path: /api
 ```
 
-Khi đó repository resources được đặt dưới `/api`, ví dụ `/api/people`. Client vẫn nên bắt đầu từ root endpoint được công bố và theo các link, thay vì tự gắn prefix.
+Repository resources are then placed under `/api`, for example `/api/people`. Clients should still start from the published root endpoint and follow links instead of hardcoding the prefix.
 
-Nếu cần cấu hình bằng Java, có thể đăng ký `RepositoryRestConfigurer`:
+If Java configuration is needed, you can register a `RepositoryRestConfigurer`:
 
 ```java
 @Configuration
@@ -329,11 +329,11 @@ class DataRestConfiguration implements RepositoryRestConfigurer {
 }
 ```
 
-Configurer cung cấp các hook để tùy chỉnh repository detection, exposure, conversion, CORS và các khía cạnh khác của Spring Data REST. Chỉ bật những thay đổi cần thiết và kiểm thử URI thực tế sau khi cấu hình.
+The configurer provides hooks to customize repository detection, exposure, conversion, CORS, and other aspects of Spring Data REST. Only enable the changes you need and test the actual URIs after configuring.
 
-## 12. Ẩn repository method hoặc toàn bộ repository
+## 12. Hiding Repository Methods or Entire Repositories
 
-Không phải repository method nào cũng nên trở thành endpoint. Có thể ẩn một query method:
+Not every repository method should become an endpoint. You can hide a query method:
 
 ```java
 public interface PersonRepository extends JpaRepository<Person, Long> {
@@ -343,7 +343,7 @@ public interface PersonRepository extends JpaRepository<Person, Long> {
 }
 ```
 
-Có thể tắt export toàn bộ repository:
+You can disable exporting an entire repository:
 
 ```java
 @RepositoryRestResource(exported = false)
@@ -352,15 +352,15 @@ public interface InternalAuditRepository
 }
 ```
 
-Điều này giúp giới hạn bề mặt API. Tuy nhiên, ẩn một link hoặc endpoint không thay thế Spring Security. Mọi request tới resource được export vẫn phải được xác thực, phân quyền và kiểm tra dữ liệu ở server.
+This helps limit the API surface. However, hiding a link or endpoint does not replace Spring Security. Every request to an exported resource must still be authenticated, authorized, and validated on the server.
 
-Hãy rà soát cả CRUD method mặc định, search method, association resource và các repository được phát hiện tự động. Repository nội bộ không nên vô tình trở thành API công khai chỉ vì nó nằm trong package được scan.
+Review default CRUD methods, search methods, association resources, and auto-discovered repositories alike. An internal repository should not accidentally become a public API simply because it lives in a scanned package.
 
-## 13. Thêm link dùng chung bằng RepresentationModelProcessor
+## 13. Adding Shared Links with RepresentationModelProcessor
 
-Spring Data REST tích hợp Spring HATEOAS và có thể áp dụng các bean `RepresentationModelProcessor` để bổ sung link vào representation được export.
+Spring Data REST integrates with Spring HATEOAS and can apply `RepresentationModelProcessor` beans to add links to exported representations.
 
-Ví dụ thêm link hướng dẫn cho `Person`:
+Example of adding a documentation link for `Person`:
 
 ```java
 @Component
@@ -375,15 +375,15 @@ class PersonModelProcessor
 }
 ```
 
-Trong ứng dụng thực tế, nên tạo URI từ controller mapping bằng `WebMvcLinkBuilder` thay vì hard-code host hoặc path. Processor phù hợp với link dùng chung cho mọi representation thuộc kiểu model được nhắm tới; link đặc thù một endpoint có thể được tạo ở custom controller hoặc assembler.
+In a real application, build URIs from controller mappings using `WebMvcLinkBuilder` rather than hardcoding hosts or paths. Processors are suitable for links shared across all representations of a targeted model type; endpoint-specific links can be created in a custom controller or assembler.
 
-Nếu processor được áp dụng tự động, hãy kiểm thử response Spring Data REST qua HTTP để xác nhận link xuất hiện đúng. Gọi trực tiếp `process(...)` chỉ kiểm tra logic processor, chưa chứng minh exporter đã áp dụng bean trong response.
+If a processor is applied automatically, test the Spring Data REST response over HTTP to confirm the link appears properly. Calling `process(...)` directly only tests the processor logic and does not prove the exporter applied the bean in the response.
 
-## 14. Bổ sung endpoint nghiệp vụ bằng custom controller
+## 14. Adding Business Endpoints with Custom Controllers
 
-Spring Data REST phù hợp với CRUD resource theo repository. Khi cần endpoint không ánh xạ trực tiếp thành repository method, có thể bổ sung controller riêng.
+Spring Data REST fits repository-aligned CRUD resources. When you need an endpoint that does not map directly to a repository method, you can add a dedicated controller.
 
-Ví dụ dùng `@RepositoryRestController` để tạo endpoint gắn với base path Spring Data REST:
+For example, using `@RepositoryRestController` to create an endpoint attached to the Spring Data REST base path:
 
 ```java
 @RepositoryRestController
@@ -408,13 +408,13 @@ class PersonSummaryController {
 }
 ```
 
-`@RepositoryRestController` tích hợp controller với hạ tầng Spring Data REST và base path. Với controller MVC thông thường, route và message converter có thể nằm ngoài phạm vi cấu hình của exporter. Hãy chọn annotation phù hợp với mục tiêu tích hợp và kiểm thử đường dẫn cuối cùng.
+`@RepositoryRestController` integrates the controller with the Spring Data REST infrastructure and base path. With a standard MVC controller, routes and message converters may fall outside the exporter's configuration scope. Choose the annotation suited to your integration goal and test the final path.
 
-Nếu endpoint trả một DTO thuần, hãy cân nhắc thêm link hypermedia bằng `EntityModel` hoặc `RepresentationModel` để client có thể tiếp tục điều hướng theo cùng phong cách API.
+If the endpoint returns a plain DTO, consider adding hypermedia links with `EntityModel` or `RepresentationModel` so clients can continue navigating in the same API style.
 
-## 15. Validation và sự kiện repository
+## 15. Validation and Repository Events
 
-Spring Data REST hỗ trợ tích hợp với Bean Validation. Có thể đặt annotation như `@NotBlank`, `@Email`, `@Size` trên thuộc tính hoặc dùng validator tùy chỉnh để kiểm tra dữ liệu trước khi lưu.
+Spring Data REST supports integration with Bean Validation. You can place annotations such as `@NotBlank`, `@Email`, and `@Size` on properties or use custom validators to validate data before saving.
 
 ```java
 @Entity
@@ -433,29 +433,29 @@ public class Person {
 }
 ```
 
-Spring Data REST cũng cung cấp repository event handler để xử lý các giai đoạn như trước/sau create, save hoặc delete. Dùng event handler cho logic phù hợp với vòng đời repository, nhưng tránh nhồi toàn bộ quy tắc nghiệp vụ phức tạp vào listener. Những quy trình cần transaction orchestration hoặc nhiều bước nên được đặt trong service và công bố qua custom endpoint.
+Spring Data REST also provides repository event handlers to handle lifecycle stages such as before/after create, save, or delete. Use event handlers for logic suited to the repository lifecycle, but avoid stuffing complex business rules into listeners. Processes requiring transaction orchestration or multiple steps should live in a service and be exposed through a custom endpoint.
 
-Validation metadata và lỗi trả về cần được kiểm thử qua request HTTP thực tế. Không dựa vào client để thực thi các annotation validation.
+Validation metadata and returned errors should be tested through real HTTP requests. Do not rely on the client to enforce validation annotations.
 
-## 16. Bảo mật API repository export
+## 16. Securing Exported Repository APIs
 
-Repository export làm cho các method repository có thể truy cập qua HTTP. Điều đó không có nghĩa mọi người dùng đều được phép gọi mọi method.
+Repository exporting makes repository methods accessible over HTTP. That does not mean every user should be allowed to invoke every method.
 
-Khi đưa Spring Data REST vào ứng dụng, cần:
+When introducing Spring Data REST into an application, you should:
 
-- Bật xác thực và phân quyền bằng Spring Security.
-- Giới hạn HTTP method và repository resource theo vai trò người dùng.
-- Kiểm tra quyền truy cập theo từng bản ghi hoặc tenant, không chỉ theo URL.
-- Ẩn repository và query method nội bộ bằng cấu hình export phù hợp.
-- Kiểm tra association resource vì nó cũng có thể cho phép đọc hoặc thay đổi quan hệ.
-- Không công bố field nhạy cảm chỉ vì entity có getter.
-- Kiểm thử request trực tiếp tới endpoint kể cả khi link không được hiển thị.
+- Enable authentication and authorization with Spring Security.
+- Restrict HTTP methods and repository resources by user role.
+- Enforce per-record or per-tenant access control, not just URL-level checks.
+- Hide internal repositories and query methods using appropriate export configuration.
+- Review association resources because they can also allow reading or modifying relationships.
+- Avoid exposing sensitive fields simply because an entity has getters.
+- Test direct requests to endpoints even when links are not rendered.
 
-HATEOAS giúp client khám phá khả năng được công bố, nhưng link không phải cơ chế authorization. Server phải bảo vệ mọi endpoint độc lập với response trước đó.
+HATEOAS helps clients discover published capabilities, but links are not an authorization mechanism. The server must protect every endpoint independently of any previous response.
 
-## 17. Kiểm thử Spring Data REST bằng MockMvc
+## 17. Testing Spring Data REST with MockMvc
 
-Có thể dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để kiểm tra exporter cùng repository thực tế:
+You can use `@SpringBootTest` and `@AutoConfigureMockMvc` to test the exporter alongside the real repository:
 
 ```java
 @SpringBootTest
@@ -486,79 +486,79 @@ class PersonRepositoryRestTest {
 }
 ```
 
-Ví dụ giả định collection relation đã được đặt thành `people`. Nếu ứng dụng có base path, hãy gọi `/api/people`. Nếu security được bật, test cần cấu hình người dùng hoặc authentication phù hợp.
+The example assumes the collection relation is set to `people`. If the application has a base path, call `/api/people`. If security is enabled, tests must configure an appropriate user or authentication.
 
-Nên kiểm thử thêm:
+You should also test:
 
-- Root endpoint có link tới repository đã export.
-- Item resource có self link.
-- Search method xuất hiện dưới relation `search` và trả đúng kết quả.
-- Pagination links và `page` metadata đúng.
-- Association link trỏ đúng resource.
-- Projection và excerpt projection chỉ công bố trường dự kiến.
-- Repository hoặc method `exported = false` không xuất hiện.
-- Request không có quyền bị từ chối kể cả khi gọi URI trực tiếp.
+- The root endpoint includes links to exported repositories.
+- The item resource includes a self link.
+- Search methods appear under the `search` relation and return expected results.
+- Pagination links and `page` metadata are accurate.
+- Association links point to the right resources.
+- Projections and excerpt projections expose only the intended fields.
+- Repositories or methods with `exported = false` do not appear.
+- Unauthorized requests are rejected even when calling the URI directly.
 
-## 18. Khi nào nên dùng Spring Data REST?
+## 18. When Should You Use Spring Data REST?
 
-Spring Data REST phù hợp khi:
+Spring Data REST is a good fit when:
 
-- API gần với aggregate và repository model.
-- CRUD là phần lớn thao tác cần công bố.
-- Cần nhanh chóng tạo API hypermedia nhất quán.
-- Client có thể tiêu thụ HAL và khám phá resource bằng link.
-- Dữ liệu có thể được điều chỉnh bằng projection, excerpt và repository configuration.
+- The API closely matches the aggregate and repository model.
+- CRUD makes up the majority of operations to expose.
+- You need to quickly build a consistent hypermedia API.
+- Clients can consume HAL and discover resources via links.
+- Data can be shaped using projections, excerpts, and repository configuration.
 
-Custom Spring MVC controller với Spring HATEOAS có thể phù hợp hơn khi:
+Custom Spring MVC controllers with Spring HATEOAS may be a better fit when:
 
-- Endpoint thể hiện use case nghiệp vụ thay vì CRUD trực tiếp.
-- Một thao tác phối hợp nhiều aggregate hoặc nhiều service.
-- Request/response cần DTO và semantics riêng.
-- Quyền truy cập và quy tắc trạng thái phức tạp.
-- Cần kiểm soát chặt chẽ HTTP contract, status code hoặc workflow.
+- Endpoints represent business use cases rather than direct CRUD.
+- A single operation coordinates multiple aggregates or multiple services.
+- Requests/responses require dedicated DTOs and custom semantics.
+- Access permissions and state transition rules are complex.
+- Tight control over the HTTP contract, status codes, or workflows is required.
 
-Hai cách có thể cùng tồn tại. Spring Data REST công bố các resource CRUD ổn định; custom controller cung cấp các thao tác nghiệp vụ và vẫn có thể dùng Spring HATEOAS để tạo link tới repository resource.
+Both approaches can coexist. Spring Data REST exposes stable CRUD resources; custom controllers provide business operations and can still use Spring HATEOAS to link back to repository resources.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-**Cho rằng mọi repository đều nên export.** Rà soát repository detection và chỉ công bố interface cần thiết.
+**Assuming every repository should be exported.** Review repository detection and expose only the interfaces that are needed.
 
-**Xem Spring Data REST là CRUD controller không cần thiết kế API.** Path, relation, projection, association và exposure đều là một phần hợp đồng cần quyết định.
+**Treating Spring Data REST as CRUD controllers without API design.** Paths, relations, projections, associations, and exposure are all part of the contract that must be decided.
 
-**Trả entity với mọi field mặc định.** Kiểm tra dữ liệu được công khai; dùng projection hoặc custom representation khi cần giới hạn trường.
+**Returning entities with all default fields.** Check what data is exposed; use projections or custom representations when fields need to be restricted.
 
-**Nhầm association link với embedded resource.** Link dẫn tới association endpoint; projection/excerpt có thể đưa dữ liệu liên quan vào response.
+**Confusing association links with embedded resources.** Links point to association endpoints; projections/excerpts can bring related data into the response.
 
-**Cho rằng excerpt projection tự áp dụng cho item resource.** Excerpt chủ yếu áp dụng khi item nằm trong collection hoặc resource liên quan; item endpoint cần projection được yêu cầu rõ.
+**Assuming excerpt projections apply automatically to item resources.** Excerpts primarily apply when an item appears inside a collection or related resource; item endpoints require an explicitly requested projection.
 
-**Ẩn link rồi nghĩ endpoint đã được bảo vệ.** Security phải kiểm tra request trực tiếp ở server.
+**Hiding links and thinking endpoints are secured.** Security must validate direct requests on the server.
 
-**Dùng Spring Data REST cho workflow nhiều bước.** Chuyển quy trình nghiệp vụ phức tạp sang service và custom controller.
+**Using Spring Data REST for multi-step workflows.** Move complex business processes into services and custom controllers.
 
-**Hard-code URI trong processor.** Dùng link builder theo controller mapping và kiểm thử URI sau base path/proxy.
+**Hardcoding URIs in processors.** Use link builders based on controller mappings and test URIs behind base paths/proxies.
 
-**Không kiểm tra thay đổi excerpt hoặc relation.** Đây là thay đổi hợp đồng có thể ảnh hưởng client đang chạy.
+**Failing to test excerpt or relation changes.** These are contract changes that can break running clients.
 
-## 20. Bài tập thực hành và tiêu chí hoàn thành
+## 20. Hands-on Exercise and Completion Criteria
 
-Hãy xây dựng API quản lý người dùng bằng Spring Data REST:
+Build a user management API with Spring Data REST:
 
-1. Tạo entity `Person` và repository `PersonRepository` kế thừa `JpaRepository`.
-2. Dùng `@RepositoryRestResource` để đặt path `people` và collection relation `people`.
-3. Gọi root endpoint với HAL JSON và khám phá link tới collection.
-4. Đọc collection, item và tạo một item bằng request phù hợp.
-5. Thêm query method `findByLastName` với `@RestResource` và `@Param`.
-6. Kiểm tra search link và kết quả lọc.
-7. Thêm association tới `Address` và xác nhận association link.
-8. Tạo projection `PersonSummary` và excerpt projection cho collection.
-9. Cấu hình base path `/api` và xác nhận link được cập nhật.
-10. Ẩn một repository method nội bộ và bảo vệ các endpoint bằng Spring Security.
-11. Thêm một `RepresentationModelProcessor` để công bố link trợ giúp.
-12. Viết MockMvc test cho root, collection, item, search, projection và security.
+1. Create a `Person` entity and a `PersonRepository` extending `JpaRepository`.
+2. Use `@RepositoryRestResource` to set the path `people` and collection relation `people`.
+3. Call the root endpoint with HAL JSON and discover the link to the collection.
+4. Read the collection, read an item, and create an item using the appropriate requests.
+5. Add a `findByLastName` query method with `@RestResource` and `@Param`.
+6. Verify the search link and filtering results.
+7. Add an association to `Address` and confirm the association link.
+8. Create a `PersonSummary` projection and an excerpt projection for the collection.
+9. Configure the `/api` base path and confirm links are updated.
+10. Hide an internal repository method and secure endpoints with Spring Security.
+11. Add a `RepresentationModelProcessor` to expose a help link.
+12. Write MockMvc tests for root, collection, item, search, projection, and security.
 
-Bạn đã hiểu Spring Data REST và HATEOAS khi có thể giải thích cách repository trở thành REST resource, khám phá API từ root HAL, dùng search và association link, kiểm soát representation bằng projection, cấu hình export, bổ sung processor/custom controller và bảo vệ endpoint. Hãy chọn Spring Data REST cho resource CRUD phù hợp và kết hợp custom controller khi cần diễn đạt use case nghiệp vụ rõ ràng.
+You understand Spring Data REST and HATEOAS when you can explain how repositories become REST resources, discover the API from the HAL root, use search and association links, control representations with projections, configure exports, add processors/custom controllers, and secure endpoints. Choose Spring Data REST for suitable CRUD resources and combine it with custom controllers when business use cases need to be expressed clearly.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data REST Reference Documentation](https://docs.spring.io/spring-data/rest/reference/)
 - [Spring Data REST – Repository resources and discoverability](https://docs.spring.io/spring-data/rest/reference/repository-resources.html)

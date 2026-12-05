@@ -1,59 +1,59 @@
-# PropertyPath và truy cập thuộc tính lồng nhau
+# PropertyPath and Accessing Nested Properties
 
-Một phương thức như `findByCustomerAddressZipCode(...)` không chứa câu SQL, nhưng vẫn mô tả một đường đi trong mô hình domain. Spring Data phải xác định tên đó nói tới thuộc tính trực tiếp `customerAddressZipCode`, hay chuỗi thuộc tính `customer.address.zipCode`.
+A method such as `findByCustomerAddressZipCode(...)` contains no SQL, yet it still describes a traversal path in the domain model. Spring Data must determine whether that name refers to a direct property `customerAddressZipCode`, or the property chain `customer.address.zipCode`.
 
-`PropertyPath` là abstraction thuộc Spring Data Commons giúp biểu diễn và phân giải đường dẫn thuộc tính dựa trên kiểu Java. Hiểu cơ chế này giúp viết derived query rõ nghĩa, chẩn đoán lỗi tên phương thức và tránh nhầm lẫn giữa cấu trúc domain với cách dữ liệu được lưu ở từng store.
+`PropertyPath` is an abstraction in Spring Data Commons that represents and resolves property paths based on Java types. Understanding this mechanism helps you write unambiguous derived queries, diagnose method-name errors, and avoid confusing domain structure with how data is stored in each store.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Đọc tên phương thức và xác định đường dẫn thuộc tính mà parser sẽ chọn.
-- Giải thích quy tắc ưu tiên thuộc tính trực tiếp và cách tách CamelCase.
-- Dùng dấu `_` để chỉ rõ ranh giới thuộc tính lồng nhau.
-- Phân biệt tên thuộc tính Java, tên cột/trường lưu trữ và chuỗi đường dẫn.
-- Nhận ra giới hạn khi đi qua association, collection hoặc map.
-- Kiểm tra lỗi đường dẫn mà không suy diễn rằng mọi store có cùng khả năng thực thi.
+- Read a method name and identify the property path the parser will choose.
+- Explain the direct-property precedence rule and CamelCase splitting.
+- Use `_` to explicitly mark nested property boundaries.
+- Distinguish Java property names, storage column/field names, and path chains.
+- Recognize limits when traversing associations, collections, or maps.
+- Investigate path errors without assuming every store shares the same execution capabilities.
 
-## 1. PropertyPath nằm ở đâu trong derived query?
+## 1. Where Does PropertyPath Fit in Derived Queries?
 
-Spring Data Commons cung cấp các thành phần hỗ trợ phân tích tên phương thức repository. Có thể hình dung quá trình suy diễn như sau:
+Spring Data Commons provides components supporting repository method name parsing. You can picture the derivation process as follows:
 
 ```text
 findByCustomerAddressZipCodeAndStatus
              ↓
-Tách phần chủ đề và điều kiện của phương thức
+Split the subject and condition parts of the method
              ↓
-Các phần điều kiện: CustomerAddressZipCode, Status
+Condition parts: CustomerAddressZipCode, Status
              ↓
-Phân giải PropertyPath dựa trên kiểu domain
+Resolve PropertyPath based on domain types
              ↓
 customer.address.zipCode, status
              ↓
-Module của store tạo và thực thi truy vấn tương ứng
+Store module builds and executes the corresponding query
 ```
 
-`PartTree` và các thành phần liên quan nhận diện cấu trúc tên phương thức, các phần điều kiện, toán tử và thứ tự sắp xếp. `PropertyPath` tập trung vào câu hỏi: **đường dẫn thuộc tính này có thể được phân giải trên kiểu Java nào, qua những đoạn nào?**
+`PartTree` and related components recognize the method name structure, condition parts, operators, and sort order. `PropertyPath` focuses on the question: **on which Java types and through which segments can this property path be resolved?**
 
-Đây là hai việc khác nhau:
+These are two separate tasks:
 
-- `CustomerAddressZipCode` mô tả đường dẫn thuộc tính.
-- Hậu tố như `IsNull`, `Containing`, `GreaterThan` mô tả toán tử của điều kiện, nếu module hỗ trợ.
+- `CustomerAddressZipCode` describes the property path.
+- Suffixes such as `IsNull`, `Containing`, `GreaterThan` describe the condition operator, if supported by the module.
 
-Không truyền nguyên chuỗi `findByCustomerEmail` vào `PropertyPath.from(...)` rồi kỳ vọng nó tự nhận diện toàn bộ cú pháp derived query. API này nhận phần đường dẫn, chẳng hạn `customerEmail` hoặc `customer.email`.
+Do not pass the whole string `findByCustomerEmail` into `PropertyPath.from(...)` expecting it to recognize the entire derived query syntax. That API takes the path portion, such as `customerEmail` or `customer.email`.
 
-### 1.1. Đường dẫn dựa trên kiểu, không dựa trên dữ liệu hiện tại
+### 1.1. Paths Are Based on Types, Not Current Data
 
-Parser làm việc với kiểu domain và thông tin thuộc tính. Nó không cần đọc một bản ghi để biết `customer` có thuộc tính `address` hay không.
+The parser works with domain types and property information. It does not need to read a record to know whether `customer` has an `address` property.
 
-Vì vậy:
+Therefore:
 
-- Có một đơn hàng đang mang `customer = null` không làm tên đường dẫn trở nên sai.
-- Chưa có dữ liệu trong cơ sở dữ liệu không ngăn parser phát hiện một tên thuộc tính sai.
-- Đường dẫn hợp lệ trong Java chưa bảo đảm store hỗ trợ thực thi truy vấn đó.
-- Thuộc tính Java tồn tại nhưng không thuộc mapping truy vấn của store vẫn có thể gây lỗi ở giai đoạn sau.
+- Having an order with `customer = null` does not make the path name invalid.
+- Having no data in the database does not prevent the parser from catching an invalid property name.
+- A path that is valid in Java does not guarantee the store supports executing that query.
+- A Java property that exists yet is not part of the store's queryable mapping can still cause an error at a later stage.
 
-## 2. Mô hình domain dùng trong bài
+## 2. Domain Model Used in This Lesson
 
-Các lớp dưới đây mô tả cấu trúc kiểu để học cách phân giải đường dẫn. Getter, constructor, annotation định danh và mapping của từng store được lược bỏ; đây chưa phải một ứng dụng persistence hoàn chỉnh.
+The classes below describe type structure for learning how paths are resolved. Getters, constructors, identifier annotations, and per-store mappings are omitted; this is not yet a complete persistence application.
 
 ```java
 import java.util.List;
@@ -85,76 +85,76 @@ class Product {
 }
 ```
 
-Một số đường dẫn hợp lệ trong mô hình:
+Some valid paths in this model:
 
-| Kiểu gốc | Đường dẫn | Kiểu giá trị ở cuối |
+| Root Type | Path | Terminal Value Type |
 |---|---|---|
 | `PurchaseOrder` | `status` | `String` |
 | `PurchaseOrder` | `customer.email` | `String` |
 | `PurchaseOrder` | `customer.address.city` | `String` |
 | `PurchaseOrder` | `customer.address.zipCode` | `String` |
-| `PurchaseOrder` | `lines.product.sku` | `String`, sau khi đi qua phần tử collection |
+| `PurchaseOrder` | `lines.product.sku` | `String`, after traversing the collection element |
 
-Các đường dẫn sau không có trong mô hình:
+The following paths do not exist in the model:
 
-- `customer.zipCode`: `Customer` không có thuộc tính `zipCode`.
-- `customer.address.postalCode`: thuộc tính thực tế là `zipCode`.
-- `customer.address.zip.code`: `zipCode` là một thuộc tính, không phải `zip` chứa `code`.
-- `lines.sku`: `OrderLine` không có `sku`; phải đi qua `product`.
+- `customer.zipCode`: `Customer` has no `zipCode` property.
+- `customer.address.postalCode`: the actual property is `zipCode`.
+- `customer.address.zip.code`: `zipCode` is a single property, not `zip` containing `code`.
+- `lines.sku`: `OrderLine` has no `sku`; you must go through `product`.
 
-### 2.1. Thuộc tính Java không phải tên cột
+### 2.1. Java Properties Are Not Column Names
 
-Giả sử store quan hệ lưu mã bưu chính vào cột `zip_code`, hoặc MongoDB lưu vào một trường có tên tùy chỉnh. Derived query vẫn bắt đầu từ tên thuộc tính domain `zipCode`, sau đó module của store áp dụng mapping.
-
-```text
-Tên phương thức: CustomerAddressZipCode
-                     ↓
-Đường dẫn domain: customer.address.zipCode
-                     ↓
-Mapping của store
-                     ↓
-Tên bảng/cột, document field hoặc cấu trúc lưu trữ tương ứng
-```
-
-Không đổi thành `findByCustomerAddressZip_code` chỉ vì cột có tên `zip_code`. Dấu `_` trong phân giải đường dẫn có vai trò riêng, không phải cú pháp snake_case của cơ sở dữ liệu.
-
-Trong store hỗ trợ persistence theo getter, field hoặc constructor, cách xác định thuộc tính persistent còn phụ thuộc metadata của module. Không hiểu “thuộc tính” đơn giản là mọi field Java đều chắc chắn truy vấn được.
-
-## 3. Quy tắc phân giải CamelCase
-
-### 3.1. Ưu tiên khớp toàn bộ tên thuộc tính
-
-Với một đoạn như `AddressZipCode`, parser trước hết thử tìm thuộc tính tương ứng với toàn bộ đoạn trên kiểu hiện tại, theo quy tắc tên thuộc tính Java.
-
-Nếu có thuộc tính trực tiếp `addressZipCode`, parser ưu tiên thuộc tính đó. Nó không tự chọn `address.zipCode` vì người viết cảm thấy cách này hợp lý hơn.
-
-Đây là nguyên nhân một tên phương thức vẫn hợp lệ nhưng có thể mang ý nghĩa khác sau khi mô hình domain được bổ sung một thuộc tính mới.
-
-### 3.2. Nếu không khớp, thử tách từ phải sang trái
-
-Giả sử kiểu `Person` chỉ có `address`, và kiểu `Address` có `zipCode`. Với đoạn `AddressZipCode`, có thể hình dung các bước:
+Suppose a relational store saves the postal code in column `zip_code`, or MongoDB saves it in a custom-named field. A derived query still starts from the domain property name `zipCode`, and then the store module applies the mapping.
 
 ```text
-1. Thử thuộc tính trực tiếp: addressZipCode
-   → không có
-
-2. Tách: AddressZip | Code
-   → thử thuộc tính addressZip trên Person
-   → không có
-
-3. Tách: Address | ZipCode
-   → tìm thấy address trên Person
-   → tiếp tục phân giải ZipCode trên kiểu Address
-   → tìm thấy zipCode
+Method name:   CustomerAddressZipCode
+                     ↓
+Domain path:   customer.address.zipCode
+                     ↓
+Store mapping
+                     ↓
+Table/column name, document field, or corresponding storage structure
 ```
 
-Kết quả là `address.zipCode`.
+Do not change it to `findByCustomerAddressZip_code` just because the column is named `zip_code`. The `_` character in path resolution has a dedicated role, not database snake_case syntax.
 
-Nguyên tắc là thử phần đầu dài hơn trước khi lùi điểm tách sang trái. Parser không chỉ tách tên thành từng từ đơn rồi ghép tùy ý. Trong ví dụ, `zipCode` vẫn là một thuộc tính duy nhất.
+In stores that support persistence via getters, fields, or constructors, how persistent properties are identified also depends on module metadata. Do not interpret "property" as meaning every Java field is guaranteed to be queryable.
 
-### 3.3. Lặp lại trên kiểu của thuộc tính vừa tìm được
+## 3. CamelCase Resolution Rules
 
-Với `CustomerAddressZipCode` trên `PurchaseOrder`, việc phân giải tiếp tục trên từng kiểu:
+### 3.1. Prefer Matching the Full Property Name
+
+For a segment like `AddressZipCode`, the parser first tries to find a property matching the entire segment on the current type, following Java property naming conventions.
+
+If a direct property `addressZipCode` exists, the parser prefers that property. It does not choose `address.zipCode` simply because the author might think it makes more sense.
+
+This is why an existing valid method name can take on a different meaning after a new property is added to the domain model.
+
+### 3.2. If No Match, Try Splitting from Right to Left
+
+Suppose `Person` only has `address`, and `Address` has `zipCode`. For `AddressZipCode`, you can picture the steps as:
+
+```text
+1. Try direct property: addressZipCode
+   → not found
+
+2. Split: AddressZip | Code
+   → try property addressZip on Person
+   → not found
+
+3. Split: Address | ZipCode
+   → found address on Person
+   → continue resolving ZipCode on type Address
+   → found zipCode
+```
+
+The result is `address.zipCode`.
+
+The principle is to try a longer head segment before moving the split point leftward. The parser does not merely break the name into single words and recombine them arbitrarily. In the example, `zipCode` remains a single property.
+
+### 3.3. Repeat on the Type of the Found Property
+
+For `CustomerAddressZipCode` on `PurchaseOrder`, resolution continues across each type:
 
 ```text
 PurchaseOrder
@@ -163,15 +163,15 @@ PurchaseOrder
             └─ zipCode : String
 ```
 
-Nếu ở một bước không tìm thấy thuộc tính cần thiết trên kiểu đang xét, đường dẫn không hợp lệ. Một thông báo lỗi có thể nhắc tới `String` thay vì `PurchaseOrder` vì parser đã đi vào một nhánh mà kiểu trung gian là `String`.
+If at any step a required property is not found on the type being examined, the path is invalid. An error message may mention `String` instead of `PurchaseOrder` because the parser followed a branch where an intermediate type was `String`.
 
-Quy tắc này dựa trên cấu trúc kiểu, không suy đoán theo ý nghĩa nghiệp vụ của các từ `Customer`, `Address` hoặc `Code`.
+This rule relies on type structure, not guessing based on the business meaning of words like `Customer`, `Address`, or `Code`.
 
-## 4. Hai kiểu mơ hồ thường gặp
+## 4. Two Common Kinds of Ambiguity
 
-### 4.1. Thuộc tính trực tiếp trùng với đường dẫn mong muốn
+### 4.1. Direct Property Colliding with the Intended Path
 
-Xét một kiểu khác:
+Consider another type:
 
 ```java
 class DeliveryContact {
@@ -180,24 +180,24 @@ class DeliveryContact {
 }
 ```
 
-Cả hai đường dẫn sau đều tồn tại:
+Both of the following paths exist:
 
-- `addressZipCode`: một thuộc tính trực tiếp.
-- `address.zipCode`: một thuộc tính lồng nhau.
+- `addressZipCode`: a direct property.
+- `address.zipCode`: a nested property.
 
-Tên `findByAddressZipCode(...)` ưu tiên thuộc tính trực tiếp `addressZipCode`. Nếu mục tiêu là `address.zipCode`, phải biểu diễn rõ ranh giới:
+The name `findByAddressZipCode(...)` prioritizes the direct property `addressZipCode`. If the target is `address.zipCode`, the boundary must be made explicit:
 
 ```java
 findByAddress_ZipCode(...)
 ```
 
-Điều này còn có ý nghĩa khi refactor. Ban đầu chỉ có `address.zipCode`, nên `findByAddressZipCode` được phân giải theo đường dẫn lồng nhau. Sau đó thêm field `addressZipCode` vào kiểu gốc: cùng tên phương thức có thể được phân giải sang thuộc tính trực tiếp mà không có lỗi cú pháp tên.
+This also matters during refactoring. Initially only `address.zipCode` exists, so `findByAddressZipCode` resolves along the nested path. Later, an `addressZipCode` field is added to the root type: the exact same method name can resolve to the direct property without any syntax error.
 
-Một bài kiểm tra chỉ xác nhận repository khởi tạo được sẽ không phát hiện được thay đổi ý nghĩa này.
+A test that only verifies the repository starts up will not catch this semantic shift.
 
-### 4.2. Nhánh trung gian dài hơn dẫn tới ngõ cụt
+### 4.2. A Longer Intermediate Branch Leading to a Dead End
 
-Xét kiểu sau, không có thuộc tính trực tiếp `addressZipCode`:
+Consider the following type, which lacks a direct `addressZipCode` property:
 
 ```java
 class Recipient {
@@ -206,75 +206,75 @@ class Recipient {
 }
 ```
 
-Với `AddressZipCode`, parser có thể chọn được phần đầu `addressZip` trước `address`. Sau đó nó tìm `code` trên kiểu `String` của `addressZip`, và không tìm thấy.
+For `AddressZipCode`, the parser may select the head `addressZip` before `address`. Then it looks for `code` on the `String` type of `addressZip`, and fails to find it.
 
 ```text
 Recipient
   ├─ addressZip : String
-  │     └─ code ?       ← nhánh được chọn dẫn tới lỗi
+  │     └─ code ?       ← chosen branch leads to an error
   │
   └─ address : Address
-        └─ zipCode     ← đường dẫn người viết thực sự muốn
+        └─ zipCode     ← path the author actually wanted
 ```
 
-Không nên dựa vào giả định parser sẽ thử mọi cách tách, rồi chọn cách cuối cùng có nghĩa nhất với nghiệp vụ. Khi một tiền tố đã phân giải được và phần tiếp theo thất bại, đường dẫn có thể bị từ chối ở nhánh đó.
+Do not rely on an assumption that the parser will try every split and pick whichever end result makes the most business sense. Once a prefix resolves and the continuation fails, the path can be rejected on that branch.
 
-Giải pháp rõ ràng vẫn là `Address_ZipCode`.
+The clear solution remains `Address_ZipCode`.
 
-| Mô hình trên kiểu gốc | Tên không có ranh giới | Hệ quả | Cách thể hiện đường dẫn lồng nhau |
+| Model on Root Type | Name Without Boundary | Consequence | Explicit Nested Path Form |
 |---|---|---|---|
-| Chỉ có `address` chứa `zipCode` | `AddressZipCode` | Có thể phân giải thành `address.zipCode` | `Address_ZipCode` |
-| Có cả `addressZipCode` và `address` | `AddressZipCode` | Chọn thuộc tính trực tiếp | `Address_ZipCode` |
-| Có `addressZip` kiểu `String` và `address` | `AddressZipCode` | Có thể lỗi khi tìm `code` trên `String` | `Address_ZipCode` |
+| Only `address` containing `zipCode` | `AddressZipCode` | Can resolve to `address.zipCode` | `Address_ZipCode` |
+| Both `addressZipCode` and `address` | `AddressZipCode` | Picks direct property | `Address_ZipCode` |
+| `addressZip` of type `String` and `address` | `AddressZipCode` | Can fail looking up `code` on `String` | `Address_ZipCode` |
 
-## 5. Dùng dấu gạch dưới để chỉ rõ ranh giới
+## 5. Using Underscores to Explicitly Mark Boundaries
 
-Trong derived query, dấu `_` có thể đánh dấu vị trí chuyển sang thuộc tính tiếp theo:
+In derived queries, `_` can mark the transition point to the next property:
 
 ```java
 findByCustomer_Address_ZipCode(...)
 ```
 
-Đường dẫn mong muốn là:
+The intended path is:
 
 ```text
 customer.address.zipCode
 ```
 
-Dấu gạch dưới ở đây là chỉ dẫn cho parser, không có nghĩa các lớp phải chứa field tên `customer_address_zipCode`.
+The underscore here is an instruction for the parser; it does not mean the classes must contain a field named `customer_address_zipCode`.
 
-### 5.1. Chọn đúng ranh giới
+### 5.1. Choosing the Right Boundaries
 
 ```java
-// Với mô hình cơ bản, cả ba có thể cùng trỏ tới đường dẫn mong muốn:
+// With the basic model, all three may resolve to the intended path:
 findByCustomerAddressZipCode(...)
 findByCustomer_AddressZipCode(...)
 findByCustomer_Address_ZipCode(...)
 ```
 
-Tuy nhiên, mức độ chỉ rõ ranh giới khác nhau:
+However, the degree of explicit boundary specification differs:
 
-- Dạng thứ nhất để parser tự phân giải toàn bộ.
-- Dạng thứ hai cố định ranh giới sau `customer`, nhưng vẫn tự phân giải `AddressZipCode` trên kiểu `Customer`.
-- Dạng thứ ba chỉ rõ cả hai ranh giới quan trọng.
+- The first form leaves all resolution to the parser.
+- The second form fixes the boundary after `customer`, while still resolving `AddressZipCode` on `Customer` automatically.
+- The third form explicitly marks both key boundaries.
 
-Nếu `Customer` có thêm `addressZipCode` hoặc `addressZip`, chỉ tách sau `Customer` chưa giải quyết được sự mơ hồ bên trong.
+If `Customer` also has `addressZipCode` or `addressZip`, splitting only after `Customer` does not resolve the inner ambiguity.
 
-Không tách thành `Customer_Address_Zip_Code` nếu mô hình có thuộc tính `zipCode`. Cách viết đó yêu cầu `Address` có thuộc tính `zip`, rồi kiểu của `zip` có thuộc tính `code`.
+Do not split into `Customer_Address_Zip_Code` if the model has a `zipCode` property. That spelling asks for `Address` to have a `zip` property, whose type then has a `code` property.
 
-### 5.2. Dùng có chủ đích
+### 5.2. Use Intentionally
 
-Không bắt buộc thêm `_` vào mọi phương thức. Với đường dẫn ngắn và rõ, CamelCase thường đủ đọc. Dùng ranh giới tường minh khi:
+It is not mandatory to add `_` to every method. For short, unambiguous paths, CamelCase is usually readable enough. Use explicit boundaries when:
 
-- Có thuộc tính trực tiếp hoặc tiền tố gây mơ hồ.
-- Tên ghép dài khiến người đọc khó thấy cấu trúc domain.
-- Muốn ghi rõ ý định ở một đường dẫn dễ bị thay đổi ý nghĩa khi thêm thuộc tính.
+- A direct property or prefix introduces ambiguity.
+- Long compound names make the domain structure hard for readers to see.
+- You want to lock in intent on a path prone to changing meaning if a new property is added.
 
-Một phương thức vẫn dài và khó hiểu sau khi thêm `_` có thể đang mô tả quá nhiều điều kiện. Khi đó nên cân nhắc cơ chế dựng truy vấn hoặc repository fragment thay vì tiếp tục kéo dài tên.
+A method that remains long and hard to understand even after adding `_` may be expressing too many conditions. In that case, consider a query-building mechanism or repository fragment instead of continuing to lengthen the method name.
 
-## 6. Quan sát trực tiếp bằng API PropertyPath
+## 6. Inspecting Directly with the PropertyPath API
 
-API thuộc Spring Data Commons:
+API in Spring Data Commons:
 
 ```java
 import org.springframework.data.mapping.PropertyPath;
@@ -294,9 +294,9 @@ System.out.println(path.next().getSegment());
 // address
 ```
 
-Một đường dẫn có nhiều đoạn. Đối tượng đầu tiên biểu diễn đoạn `customer`; gọi `next()` chuyển sang đoạn `address`. Khi viết mã duyệt tổng quát, kiểm tra `hasNext()` trước khi gọi `next()`.
+A path has multiple segments. The first object represents the `customer` segment; calling `next()` moves to `address`. When writing general traversal code, check `hasNext()` before calling `next()`.
 
-Có thể truyền đường dẫn đã chỉ rõ bằng dấu chấm:
+You can pass a path already separated by dots:
 
 ```java
 PropertyPath explicit = PropertyPath.from(
@@ -308,7 +308,7 @@ System.out.println(explicit.toDotPath());
 // customer.address.zipCode
 ```
 
-Hoặc dùng dấu gạch dưới để xác định ranh giới:
+Or use underscores to specify boundaries:
 
 ```java
 PropertyPath explicitBoundary = PropertyPath.from(
@@ -320,29 +320,29 @@ System.out.println(explicitBoundary.toDotPath());
 // customer.address.zipCode
 ```
 
-Trong ví dụ cuối, `zipCode` vẫn là một đoạn. `customer_address_zip_code` lại có ý nghĩa khác vì tạo thêm ranh giới giữa `zip` và `code`.
+In the last example, `zipCode` remains one segment. `customer_address_zip_code` has a different meaning because it introduces an extra boundary between `zip` and `code`.
 
-Các đoạn mã này minh họa việc phân giải kiểu. Chúng không gửi truy vấn tới cơ sở dữ liệu, không xác nhận index và không kiểm chứng khả năng join của store.
+These snippets demonstrate type resolution. They do not send queries to a database, verify indexes, or confirm the store's join capabilities.
 
-### 6.1. Đừng đưa tên cột vào API rồi coi đó là metadata lưu trữ
+### 6.1. Do Not Pass Column Names to the API Treating It as Storage Metadata
 
-`PropertyPath.from("zip_code", Address.class)` không phải yêu cầu “tìm thuộc tính được ánh xạ vào cột zip_code”. Theo quy tắc phân cách, nó sẽ cố diễn giải các đoạn `zip` và `code`.
+`PropertyPath.from("zip_code", Address.class)` is not a request to "find the property mapped to column `zip_code`." According to the delimiter rules, it will try to interpret segments `zip` and `code`.
 
-Muốn biết thuộc tính Java được lưu thành cột/trường nào cần metadata mapping của module tương ứng. `PropertyPath` không thay thế cho toàn bộ persistent metadata của từng store.
+To know which column or field a Java property is stored as, you need the mapping metadata of the corresponding module. `PropertyPath` does not replace per-store persistent metadata.
 
-## 7. Quy ước tên và những trường hợp đặc biệt
+## 7. Naming Conventions and Edge Cases
 
-### 7.1. CamelCase là lựa chọn mặc định dễ kiểm soát
+### 7.1. CamelCase Is the Easiest Default to Control
 
-Với mã ứng dụng mới, các tên như `customer`, `zipCode`, `orderNumber` giúp derived query dễ đọc. Tránh dùng snake_case làm tên thuộc tính Java chỉ để khớp tên cột. Đặt mapping lưu trữ ở nơi dành cho mapping.
+For new application code, names like `customer`, `zipCode`, and `orderNumber` keep derived queries readable. Avoid using snake_case for Java property names merely to match column names. Place storage mappings where mappings belong.
 
-Dấu `_` có ý nghĩa với parser, nên không thể giả định nó luôn được hiểu là ký tự bình thường giữa một tên thuộc tính.
+Because `_` has meaning to the parser, you cannot assume it is always treated as an ordinary character inside a property name.
 
-### 7.2. Thuộc tính bắt đầu bằng dấu gạch dưới
+### 7.2. Properties Starting with an Underscore
 
-Một thuộc tính có thể thực sự mang tên `_name`. Khi cần tham chiếu tới nó, phải giữ dấu `_` thuộc tên.
+A property might genuinely be named `_name`. When referencing it, the leading `_` belonging to the name must be preserved.
 
-Với đường dẫn từ `user` tới `_name`, dạng `user__name` thể hiện ranh giới và dấu gạch dưới đầu tên:
+For a path from `user` to `_name`, the form `user__name` expresses the boundary plus the leading underscore of the name:
 
 ```text
 user__name
@@ -350,17 +350,17 @@ user__name
 user._name
 ```
 
-Đây là trường hợp đặc biệt cần phân biệt với `user_name`, vốn biểu diễn `user.name`. Nó không phải quy tắc escape tổng quát để đặt tùy ý dấu gạch dưới trong mọi tên thuộc tính.
+This is a special case to distinguish from `user_name`, which represents `user.name`. It is not a general escape rule for placing underscores arbitrarily inside any property name.
 
-### 7.3. Thuộc tính toàn chữ hoa
+### 7.3. All-Uppercase Properties
 
-Một thuộc tính thực sự có tên `USER` có thể được tham chiếu bằng chính tên đó. Đường dẫn `USER_name` có thể thể hiện `USER.name` nếu kiểu của `USER` có thuộc tính `name`.
+A property actually named `USER` can be referenced using that exact name. The path `USER_name` can represent `USER.name` if the type of `USER` has a `name` property.
 
-Đừng tùy ý đổi chữ hoa thành chữ thường: `USER` và `user` có thể là hai thuộc tính khác nhau.
+Do not arbitrarily change uppercase to lowercase: `USER` and `user` could be two distinct properties.
 
-### 7.4. Thuộc tính có chữ thứ hai viết hoa
+### 7.4. Properties Whose Second Letter Is Uppercase
 
-Xét mô hình:
+Consider the model:
 
 ```java
 class CodeHolder {
@@ -373,23 +373,23 @@ class CodeValue {
 }
 ```
 
-Đoạn tên `QCode` có thể phân giải tới thuộc tính trực tiếp `qCode`. Nó không bắt buộc có nghĩa là `q.code`.
+The name segment `QCode` can resolve to the direct property `qCode`. It does not necessarily mean `q.code`.
 
-Muốn chọn đường dẫn lồng nhau, dùng `Q_Code`.
+To choose the nested path, use `Q_Code`.
 
-| Phần tên | Ý định phân giải |
+| Name Segment | Resolution Intent |
 |---|---|
-| `QCode` | Thuộc tính trực tiếp `qCode` khi tồn tại |
+| `QCode` | Direct property `qCode` when present |
 | `Q_Code` | `q.code` |
-| `USER_name` | `USER.name` với thuộc tính gốc tên `USER` |
+| `USER_name` | `USER.name` with root property named `USER` |
 | `user__name` | `user._name` |
 | `user_name` | `user.name` |
 
-Các trường hợp tên đặc biệt cần được xem trên đúng mô hình và phiên bản của dự án. Không áp dụng một phép đổi chữ cơ học thay cho quy tắc phân giải thuộc tính.
+Edge-case names should be examined against your project's exact model and version. Do not apply a mechanical case conversion rule in place of property resolution rules.
 
-## 8. Viết phương thức repository với đường dẫn lồng nhau
+## 8. Writing Repository Methods with Nested Paths
 
-Các phương thức dưới đây minh họa tên và thứ tự tham số. Việc tạo repository thực tế cần một module store hỗ trợ những toán tử và đường dẫn được dùng, cùng mapping đầy đủ.
+The methods below illustrate names and parameter ordering. Actually creating the repository requires a store module that supports the operators and paths used, along with complete mappings.
 
 ```java
 import java.util.List;
@@ -414,75 +414,75 @@ interface OrderLookupRepository
 }
 ```
 
-Phân tích từng tên:
+Analyzing each name:
 
-| Phương thức | Đường dẫn | Toán tử hoặc vai trò |
+| Method | Path | Operator or Role |
 |---|---|---|
-| `findByCustomer_Email` | `customer.email` | Điều kiện bằng |
-| `findByCustomer_Address_ZipCodeAndStatus` | `customer.address.zipCode`, `status` | Hai điều kiện nối bằng `And` |
-| `findByCustomer_Address_ZipCodeStartingWith` | `customer.address.zipCode` | Toán tử bắt đầu bằng, nếu store hỗ trợ |
-| `existsByCustomer_Email` | `customer.email` | Kiểm tra tồn tại |
+| `findByCustomer_Email` | `customer.email` | Equality condition |
+| `findByCustomer_Address_ZipCodeAndStatus` | `customer.address.zipCode`, `status` | Two conditions joined by `And` |
+| `findByCustomer_Address_ZipCodeStartingWith` | `customer.address.zipCode` | Starts-with operator, if supported by the store |
+| `existsByCustomer_Email` | `customer.email` | Existence check |
 
-Dấu `_` chỉ phân cách thuộc tính; nó không tạo thêm tham số phương thức. Tên `Customer_Address_ZipCode` có ba đoạn nhưng điều kiện bằng vẫn chỉ cần một giá trị mã bưu chính.
+Underscores only delimit properties; they do not add extra method parameters. The name `Customer_Address_ZipCode` has three segments, yet the equality condition still requires only a single postal code value.
 
-Thứ tự tham số của phương thức hai điều kiện đi theo các phần điều kiện: `zipCode` trước, `status` sau. Đổi chỗ hai đối số cùng kiểu `String` có thể gây kết quả sai mà không có lỗi biên dịch.
+Parameter order in the two-condition method follows the condition parts: `zipCode` first, `status` second. Swapping two arguments that share the `String` type can yield wrong results with no compiler error.
 
-### 8.1. Toán tử và đường dẫn là hai lớp riêng
+### 8.1. Operators and Paths Are Two Separate Layers
 
-Với tên:
+For the name:
 
 ```java
 findByCustomer_Address_ZipCodeIsNull()
 ```
 
-Phần đường dẫn là `customer.address.zipCode`; `IsNull` là toán tử và không nhận đối số giá trị.
+the path part is `customer.address.zipCode`; `IsNull` is the operator and takes no value argument.
 
-Với:
+For:
 
 ```java
 findByCustomerIsNull()
 ```
 
-Đường dẫn là `customer`, không phải mã bưu chính. Hai phương thức mô tả hai điều kiện khác nhau dù có thể cùng liên quan tới dữ liệu thiếu.
+the path is `customer`, not the postal code. The two methods describe different conditions even though both may relate to missing data.
 
-Tương tự, `IgnoreCase` không phải một đoạn thuộc tính. Khả năng áp dụng toán tử chuỗi và cách thực hiện chúng phụ thuộc module, kiểu dữ liệu và cấu hình của store.
+Similarly, `IgnoreCase` is not a property segment. Whether string operators apply and how they execute depend on the module, data types, and store configuration.
 
-### 8.2. Đường dẫn dài không đồng nghĩa truy vấn rõ hơn
+### 8.2. Long Paths Do Not Automatically Mean Clearer Queries
 
-Tên sau có thể trở nên khó bảo trì:
+The following name can become hard to maintain:
 
 ```java
 findByCustomer_Address_ZipCodeAndCustomer_EmailAndStatus(...)
 ```
 
-Nếu điều kiện còn nhiều và thay đổi tùy request, hãy cân nhắc API phù hợp của module, chẳng hạn Specification trong JPA, Criteria/Query của MongoDB hoặc repository fragment.
+If conditions grow further and vary per request, consider an appropriate module API, such as `Specification` in JPA, `Criteria`/`Query` in MongoDB, or a repository fragment.
 
-Query by Example cũng không phải lối thay thế mặc định cho mọi đường dẫn và mọi biểu thức logic; cần xem khả năng của store và cách cấu hình matcher. Việc chọn abstraction nên dựa vào use case, thay vì chỉ dựa vào độ dài tên phương thức.
+Query by Example is also not a default drop-in replacement for every path and logical expression; check store capabilities and matcher configuration. Choosing an abstraction should be based on the use case rather than merely method name length.
 
-## 9. Đường dẫn trong sắp xếp
+## 9. Paths in Sorting
 
-### 9.1. Sắp xếp tĩnh trong tên phương thức
+### 9.1. Static Sorting in the Method Name
 
-Nếu module hỗ trợ, có thể thêm phần `OrderBy`:
+If supported by the module, an `OrderBy` section can be added:
 
 ```java
 List<PurchaseOrder>
 findByStatusOrderByCustomer_Address_ZipCodeAscIdAsc(String status);
 ```
 
-Ý định:
+Intent:
 
-1. Lọc theo `status`.
-2. Sắp xếp tăng dần theo `customer.address.zipCode`.
-3. Dùng `id` làm thứ tự phụ.
+1. Filter by `status`.
+2. Sort ascending by `customer.address.zipCode`.
+3. Use `id` as the secondary order.
 
-Phần `OrderBy` không tạo thêm đối số cho mã bưu chính. `Customer_Address_ZipCode` trong vị trí này là đường dẫn dùng để sắp xếp, không phải điều kiện so sánh.
+The `OrderBy` section does not add an extra argument for the postal code. `Customer_Address_ZipCode` in this position is a sort path, not a comparison condition.
 
-Khóa thứ tự phụ hữu ích khi nhiều đơn hàng có cùng mã bưu chính, nhất là khi phân trang. Nó không giải quyết mọi vấn đề về dữ liệu thay đổi giữa các lần đọc.
+A secondary sort key helps when multiple orders share the same postal code, especially during pagination. It does not solve every issue with data changing between reads.
 
-### 9.2. Sort động dùng đường dẫn chuỗi
+### 9.2. Dynamic Sort Using String Paths
 
-Một hợp đồng khác:
+Another contract:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -490,7 +490,7 @@ import org.springframework.data.domain.Sort;
 List<PurchaseOrder> findByStatus(String status, Sort sort);
 ```
 
-Trong bối cảnh module hỗ trợ đường dẫn domain bằng dấu chấm, chẳng hạn truy vấn phù hợp trong JPA:
+In a module context supporting dotted domain paths, such as a suitable JPA query:
 
 ```java
 Sort sort = Sort.by("customer.address.zipCode")
@@ -500,19 +500,19 @@ Sort sort = Sort.by("customer.address.zipCode")
 repository.findByStatus("PAID", sort);
 ```
 
-Cần phân biệt:
+Keep these distinctions in mind:
 
-- Trong tên phương thức Java, không thể viết dấu chấm giữa các phần tên; CamelCase hoặc `_` thể hiện ranh giới.
-- Trong tham số chuỗi của API hỗ trợ đường dẫn, dấu chấm thường biểu diễn đường đi.
-- Việc tạo được đối tượng `Sort` chưa chứng minh thuộc tính tồn tại hoặc store thực thi được cách sắp xếp đó. Kiểm tra có thể diễn ra khi module xử lý truy vấn.
-- Không thay tên thuộc tính domain bằng tên cột tùy ý.
-- Sắp xếp qua collection có thể cần quy tắc riêng vì một đối tượng gốc có nhiều giá trị con.
+- In a Java method name, you cannot write dots between name segments; CamelCase or `_` marks boundaries.
+- In string arguments to path-supporting APIs, dots usually represent the traversal path.
+- Successfully constructing a `Sort` object does not prove the property exists or that the store can execute that sort. Validation may happen when the module processes the query.
+- Do not replace domain property names with arbitrary column names.
+- Sorting across collections may require special rules because a single root object has multiple child values.
 
-Nếu nhận trường sort từ request, nên ánh xạ lựa chọn công khai như `postalCode` sang đường dẫn nội bộ đã cho phép. Điều này giúp API ổn định khi cấu trúc domain thay đổi.
+If accepting a sort field from a request, map public choices like `postalCode` to an allowlisted internal path. This keeps the API stable when the domain structure evolves.
 
-## 10. Đi qua collection: kiểu phần tử và ngữ nghĩa kết quả
+## 10. Traversing Collections: Element Type and Result Semantics
 
-Với mô hình:
+With the model:
 
 ```text
 PurchaseOrder.lines : List<OrderLine>
@@ -520,40 +520,40 @@ OrderLine.product   : Product
 Product.sku         : String
 ```
 
-Đường dẫn:
+the path:
 
 ```text
 lines.product.sku
 ```
 
-đi qua kiểu phần tử `OrderLine`, không tìm `product` trên lớp collection `List`.
+traverses through the element type `OrderLine`, rather than looking for `product` on the `List` collection class.
 
-Một tên phương thức biểu diễn ý định này:
+A method name expressing this intent:
 
 ```java
 List<PurchaseOrder> findByLines_Product_Sku(String sku);
 ```
 
-Tuy nhiên, phải kiểm tra module có hỗ trợ truy vấn đó hay không và nó được chuyển thành cơ chế truy cập nào.
+However, you must verify whether the module supports that query and what access mechanism it translates to.
 
-### 10.1. Không có cú pháp chung để chọn phần tử thứ n
+### 10.1. No General Syntax for Picking the nth Element
 
-Không suy ra rằng `Lines0ProductSku` sẽ lấy phần tử đầu tiên, hay `LinesSize` sẽ luôn truy vấn kích thước collection. Các từ hoặc con số đó cần được parser và module hiểu theo một cơ chế được hỗ trợ; chúng không tự trở thành phép truy cập phần tử Java.
+Do not assume that `Lines0ProductSku` selects the first element, or that `LinesSize` always queries collection size. Those words or numbers must be understood by the parser and module through a supported mechanism; they do not automatically become Java element access.
 
-### 10.2. Nhiều điều kiện trên collection cần quan tâm quan hệ cùng phần tử
+### 10.2. Multiple Conditions on a Collection Need Same-Element Awareness
 
-Giả sử một đơn hàng có hai dòng:
+Suppose an order has two lines:
 
-| Dòng | SKU | Số lượng |
+| Line | SKU | Quantity |
 |---|---|---:|
 | 1 | `A` | 1 |
 | 2 | `B` | 10 |
 
-Yêu cầu: có một dòng mang SKU `A` và số lượng lớn hơn 5.
+Requirement: there is a line with SKU `A` and quantity greater than 5.
 
-Đơn hàng trên không đáp ứng yêu cầu, vì dòng có SKU `A` chỉ có số lượng 1.
+The order above does not meet the requirement, because the line with SKU `A` only has quantity 1.
 
-Trong MongoDB, một bộ lọc gồm hai điều kiện dotted field độc lập trên mảng có thể được thỏa mãn bởi hai phần tử khác nhau:
+In MongoDB, a filter consisting of two independent dotted-field conditions on an array can be satisfied by two different elements:
 
 ```javascript
 {
@@ -562,7 +562,7 @@ Trong MongoDB, một bộ lọc gồm hai điều kiện dotted field độc l�
 }
 ```
 
-Để biểu diễn yêu cầu cùng một phần tử, có thể cần cấu trúc như:
+To express a same-element requirement, a structure like the following may be needed:
 
 ```javascript
 {
@@ -575,141 +575,141 @@ Trong MongoDB, một bộ lọc gồm hai điều kiện dotted field độc l�
 }
 ```
 
-Các ví dụ trên mô tả ngữ nghĩa MongoDB, không phải một quy tắc dịch chung của Commons. Với store quan hệ, cần xem alias, join và điều kiện được tạo; với Elasticsearch, cần phân biệt mapping `object` và `nested` cùng loại query tương ứng.
+The examples above describe MongoDB semantics, not a universal Commons translation rule. For relational stores, inspect aliases, joins, and generated conditions; for Elasticsearch, distinguish `object` vs. `nested` mappings and their corresponding query types.
 
-Tên `findByLines_Product_SkuAndLines_QuantityGreaterThan(...)` tự nó không phải cam kết portable rằng mọi store sẽ ràng buộc hai điều kiện vào đúng cùng một phần tử. Nếu use case cần bảo đảm đó, phải kiểm chứng truy vấn thực tế và dùng cơ chế đặc thù khi cần.
+The name `findByLines_Product_SkuAndLines_QuantityGreaterThan(...)` by itself is not a portable guarantee that every store binds both conditions to the exact same element. If the use case requires that guarantee, verify the actual query and use a store-specific mechanism when needed.
 
-### 10.3. Một đối tượng gốc có thể liên quan tới nhiều dòng kết quả
+### 10.3. One Root Object Can Correspond to Multiple Result Rows
 
-Khi truy vấn store quan hệ đi qua collection, join có thể tạo nhiều dòng cho cùng một đối tượng gốc. Cần xem cách module xử lý kết quả, đếm và phân trang.
+When a relational store query traverses a collection, a join can produce multiple rows for the same root object. Check how the module handles results, counting, and pagination.
 
-Thêm `Distinct` không nên là phản xạ duy nhất. Phải xác định đang muốn loại trùng đối tượng gốc hay giá trị con, và kiểm tra ý nghĩa của distinct/count trong truy vấn thực tế.
+Adding `Distinct` should not be an automatic reflex. Determine whether you want to deduplicate root objects or child values, and verify what distinct/count means in the actual query.
 
-## 11. Null ở thuộc tính trung gian
+## 11. Null in Intermediate Properties
 
-Một đường dẫn hợp lệ như `customer.address.zipCode` không cho biết mọi bản ghi đều có đủ ba mức dữ liệu.
+A valid path like `customer.address.zipCode` does not imply every record has all three levels of data populated.
 
-Có thể gặp:
+You may encounter:
 
-| Trạng thái dữ liệu | Ý nghĩa |
+| Data State | Meaning |
 |---|---|
-| Không có `customer` | Thiếu đối tượng/association cấp đầu |
-| Có `customer`, không có `address` | Thiếu giá trị trung gian |
-| Có `address`, `zipCode = null` | Giá trị cuối là null |
-| Có địa chỉ và mã bưu chính | Đủ dữ liệu để so sánh giá trị |
+| No `customer` | Missing top-level object/association |
+| Has `customer`, no `address` | Missing intermediate value |
+| Has `address`, `zipCode = null` | Terminal value is null |
+| Has address and postal code | Enough data to compare values |
 
-Không giải thích truy vấn như một đoạn Java đơn giản gọi liên tiếp getter rồi ném `NullPointerException`. Module chuyển đường dẫn thành truy vấn của store; join, trường thiếu và null có quy tắc riêng.
+Do not explain the query as a simple piece of Java calling chained getters and throwing `NullPointerException`. The module translates the path into a store query; joins, missing fields, and nulls follow their own rules.
 
-Cũng không mặc định `findByCustomer_Address_ZipCodeIsNull()` tương đương mọi trường hợp “thiếu customer, thiếu address hoặc thiếu zipCode”. Phải xem mapping và truy vấn thực tế:
+Also do not assume `findByCustomer_Address_ZipCodeIsNull()` is equivalent to every case of "missing customer, missing address, or missing zipCode." You must check the mapping and actual query:
 
-- Store quan hệ còn phụ thuộc cấu trúc join và cách biểu diễn giá trị null.
-- MongoDB phân biệt trường không tồn tại và trường tồn tại mang giá trị null trong các toán tử liên quan.
-- Trường nằm trong reference bên ngoài không nhất thiết có cùng cách truy cập với dữ liệu nhúng.
+- Relational stores also depend on join structure and how null values are represented.
+- MongoDB distinguishes a missing field from an existing field holding `null` in relevant operators.
+- A field inside an external reference does not necessarily have the same access behavior as embedded data.
 
-Nếu nghiệp vụ cần tách các trường hợp này, hãy mô tả điều kiện tường minh và kiểm chứng từng trường hợp.
+If business logic needs to separate these cases, express the conditions explicitly and test each case.
 
-## 12. Đường dẫn hợp lệ chưa đủ để store thực thi
+## 12. A Valid Path Is Not Enough for Store Execution
 
-| Ngữ cảnh | Điều cần kiểm tra ngoài PropertyPath |
+| Context | What to Check Beyond PropertyPath |
 |---|---|
-| JPA | Thuộc tính persistent, embedded/association, join, kiểu kết quả và fetch plan |
-| MongoDB | Dữ liệu nhúng hay reference, tên trường mapping, điều kiện trên mảng |
-| JDBC/R2DBC | Mapping aggregate và khả năng truy vấn của module; không suy ra cơ chế join tự động như JPA |
-| Cassandra | Cột/UDT và mô hình khóa; đường dẫn Java không tạo ra join quan hệ |
-| Neo4j | Mapping node/relationship và khả năng suy diễn đường dẫn |
-| Elasticsearch | Mapping document, `object`/`nested`, loại query và cách sort |
+| JPA | Persistent properties, embedded/association, joins, result types, and fetch plan |
+| MongoDB | Embedded data vs. reference, mapped field names, array conditions |
+| JDBC/R2DBC | Aggregate mapping and module query capabilities; do not assume automatic JPA-style joins |
+| Cassandra | Columns/UDTs and key model; Java paths do not create relational joins |
+| Neo4j | Node/relationship mapping and path derivation capabilities |
+| Elasticsearch | Document mapping, `object`/`nested`, query types, and sorting approach |
 
-### 12.1. Lọc qua association không có nghĩa là fetch toàn bộ association
+### 12.1. Filtering Through an Association Does Not Mean Fetching the Whole Association
 
-Trong JPA, điều kiện đi qua `customer.address.zipCode` không đồng nghĩa repository áp dụng `JOIN FETCH` hoặc luôn khởi tạo toàn bộ graph liên quan. Cách tải association còn phụ thuộc mapping, entity graph và truy vấn được dùng.
+In JPA, a condition traversing `customer.address.zipCode` does not mean the repository applies `JOIN FETCH` or always initializes the entire related graph. How associations are loaded also depends on mapping, entity graphs, and the query used.
 
-Vì vậy, tên phương thức lọc không phải bằng chứng rằng vấn đề N+1 đã được giải quyết.
+Thus, a filtering method name is not proof that the N+1 problem has been solved.
 
-### 12.2. Reference không tự trở thành join portable
+### 12.2. References Do Not Automatically Become Portable Joins
 
-Một document giữ tham chiếu tới document khách hàng không giống việc nhúng toàn bộ khách hàng. Không suy từ đường dẫn Java `customer.address.zipCode` rằng module tự tải document được tham chiếu để lọc như một join SQL.
+A document holding a reference to a customer document is not the same as embedding the entire customer. Do not infer from the Java path `customer.address.zipCode` that the module automatically loads the referenced document to filter like a SQL join.
 
-Tương tự, một lớp Java chứa đối tượng khác không tự bảo đảm có cấu trúc lưu trữ tương ứng hoặc có index thích hợp.
+Similarly, a Java class containing another object does not guarantee a corresponding storage layout or an appropriate index exists.
 
-### 12.3. Map không phải không gian tên khóa động dùng chung
+### 12.3. Maps Are Not a Shared Dynamic-Key Namespace
 
-Với `Map<String, String> attributes`, không có hợp đồng chung rằng tên `findByAttributesPriority(...)` sẽ hiểu `Priority` là khóa map `"priority"`.
+For `Map<String, String> attributes`, there is no general contract that `findByAttributesPriority(...)` interprets `Priority` as the map key `"priority"`.
 
-Khóa map tùy dữ liệu khác với thuộc tính được khai báo trên một kiểu Java. Nếu cần truy vấn khóa động, hãy chọn API và cú pháp mà store hỗ trợ, cùng chính sách giới hạn trường được phép truy vấn.
+Data-driven map keys differ from properties declared on a Java type. If you need to query dynamic keys, choose an API and syntax supported by the store, along with a policy restricting queryable fields.
 
-## 13. Chẩn đoán PropertyReferenceException
+## 13. Diagnosing PropertyReferenceException
 
-Khi không phân giải được một đoạn, có thể gặp `PropertyReferenceException` hoặc lỗi tạo truy vấn/repository bọc lấy lỗi này.
+When a segment cannot be resolved, you may encounter `PropertyReferenceException` or a query/repository creation error wrapping it.
 
-Thông tin quan trọng thường gồm:
+Key details typically include:
 
-- Tên thuộc tính chưa tìm được.
-- Kiểu Java mà parser đang tìm thuộc tính trên đó.
-- Phần đường dẫn đã phân giải trước khi lỗi.
-- Phương thức repository liên quan, ở lớp lỗi bao ngoài.
+- The property name that could not be found.
+- The Java type on which the parser was looking for that property.
+- The portion of the path already resolved before the error.
+- The relevant repository method, in the outer error layer.
 
-Với ví dụ `Recipient.addressZip` kiểu `String`, thông tin chẩn đoán có thể cho thấy:
+With the `Recipient.addressZip` (`String`) example, diagnostic details might show:
 
 ```text
-Thuộc tính chưa tìm được: code
-Kiểu đang được xét: String
-Đường dẫn đã đi qua: Recipient.addressZip
+Property not found: code
+Type being examined: String
+Path traversed so far: Recipient.addressZip
 ```
 
-Không kết luận ngay rằng database thiếu cột `code`. Đây trước hết là lỗi phân giải thuộc tính Java. Cần xem tại sao parser đi vào `addressZip`, rồi thử chỉ rõ ranh giới `Address_ZipCode`.
+Do not immediately conclude that the database is missing a `code` column. This is first and foremost a Java property resolution error. Check why the parser entered `addressZip`, then try marking the explicit boundary `Address_ZipCode`.
 
-### 13.1. Trình tự kiểm tra
+### 13.1. Inspection Sequence
 
-1. Xác định kiểu domain gốc của repository, kể cả khi interface kế thừa qua generic.
-2. Tách phần đường dẫn khỏi `findBy`, toán tử, `And`/`Or` và `OrderBy`.
-3. Kiểm tra thuộc tính trực tiếp có trùng với toàn bộ đoạn tên hay không.
-4. Kiểm tra các tiền tố dài hơn mà parser có thể chọn.
-5. Đi lần lượt qua kiểu của từng thuộc tính; với collection, xét kiểu phần tử.
-6. Thử biểu diễn ranh giới bằng `_` hoặc quan sát `PropertyPath.from(...).toDotPath()`.
-7. Sau khi đường dẫn đúng, tiếp tục xem mapping và khả năng thực thi của module.
+1. Identify the root domain type of the repository, including when the interface inherits through generics.
+2. Separate the path portion from `findBy`, operators, `And`/`Or`, and `OrderBy`.
+3. Check whether a direct property matches the entire name segment.
+4. Check for longer prefixes the parser might select.
+5. Step through each property's type in order; for collections, inspect the element type.
+6. Try marking boundaries with `_` or inspecting `PropertyPath.from(...).toDotPath()`.
+7. Once the path is right, proceed to check mapping and module execution capabilities.
 
-Không sửa tên cột hoặc dữ liệu lưu trữ chỉ để xử lý một lỗi đặt sai tên thuộc tính domain.
+Do not rename columns or stored data merely to work around a misnamed domain property.
 
-### 13.2. Phân biệt các lớp lỗi
+### 13.2. Distinguishing Error Layers
 
-| Hiện tượng | Lớp cần xem trước | Ví dụ |
+| Symptom | Layer to Inspect First | Example |
 |---|---|---|
-| Không tìm được thuộc tính trên một kiểu Java | Phân giải đường dẫn | `postalCode` trong khi lớp chỉ có `zipCode` |
-| Tìm `code` trên `String` | Nhánh parser đã chọn | Đi vào `addressZip` thay vì `address` |
-| Đường dẫn đúng nhưng module không tạo được query | Mapping và khả năng store | Đi xuyên reference không được hỗ trợ |
-| Query chạy nhưng nhiều bản ghi gốc lặp lại | Ngữ nghĩa collection/join | Một đơn hàng có nhiều dòng con khớp |
-| Query chạy nhưng thiếu dữ liệu | Mapping và điều kiện | Trường thiếu, null, hoặc kiểu giá trị không khớp |
-| Có kết quả nhưng tải quá nhiều truy vấn | Fetch plan và cách sử dụng dữ liệu | Lọc qua association không giải quyết N+1 |
+| Property not found on a Java type | Path resolution | `postalCode` while the class only has `zipCode` |
+| Looking up `code` on `String` | Chosen parser branch | Entered `addressZip` instead of `address` |
+| Path is valid yet module cannot build query | Mapping and store capability | Unsupported traversal across reference |
+| Query runs yet root records repeat | Collection/join semantics | One order has multiple matching child lines |
+| Query runs yet data is missing | Mapping and conditions | Missing field, null, or mismatched value type |
+| Results returned yet too many queries run | Fetch plan and data usage | Filtering across an association does not fix N+1 |
 
-Tùy module và chế độ khởi tạo repository, lỗi có thể xuất hiện lúc bootstrap hoặc khi phương thức được sử dụng. Không lấy thời điểm xuất hiện lỗi làm căn cứ duy nhất để phân loại nguyên nhân.
+Depending on the module and repository initialization mode, errors may appear at bootstrap or when the method is invoked. Do not use the timing of the error alone as the sole basis for classifying its cause.
 
-## 14. Refactor domain mà giữ rõ ý nghĩa truy vấn
+## 14. Refactoring the Domain While Preserving Query Intent
 
-Derived query là một hợp đồng gắn với tên và cấu trúc domain. Thay đổi mô hình cần xem lại:
+A derived query is a contract tied to names and domain structure. Model changes require reviewing:
 
-- Phương thức suy diễn đang tham chiếu tới thuộc tính đổi tên.
-- Chuỗi đường dẫn trong `Sort`, matcher hoặc các API truy vấn.
-- Các tên ghép có thể trở nên mơ hồ khi thêm một thuộc tính mới.
-- Mapping và khả năng store sau khi chuyển một giá trị thành embedded object, association hoặc reference.
-- Projection và kiểu kết quả có phụ thuộc cấu trúc cũ không.
+- Derived methods referencing a renamed property.
+- Path strings in `Sort`, matchers, or query APIs.
+- Compound names that could become ambiguous when a new property is added.
+- Mapping and store capabilities after converting a value into an embedded object, association, or reference.
+- Whether projections and return types depend on the old structure.
 
-Ví dụ, đổi `Address.zipCode` thành `Address.postalCode` không tự cập nhật phương thức `findByCustomer_Address_ZipCode`. IDE có thể hỗ trợ một phần, nhưng không nên mặc định mọi chuỗi đường dẫn và mọi tên phương thức đều đã được refactor đúng.
+For example, renaming `Address.zipCode` to `Address.postalCode` does not automatically update `findByCustomer_Address_ZipCode`. An IDE may help partially, but you should not assume all path strings and method names have been refactored correctly.
 
-Ngược lại, thêm `PurchaseOrder.customerAddressZipCode` có thể khiến phương thức `findByCustomerAddressZipCode` vẫn hợp lệ nhưng chuyển ý nghĩa. Tên đã chỉ rõ `findByCustomer_Address_ZipCode` giúp giữ ranh giới mong muốn.
+Conversely, adding `PurchaseOrder.customerAddressZipCode` can leave `findByCustomerAddressZipCode` valid while silently changing its meaning. An explicit name like `findByCustomer_Address_ZipCode` helps preserve the intended boundary.
 
-Khi kiểm chứng trong một dự án thực tế, cần phân biệt:
+When verifying in a real project, distinguish:
 
-- **Kiểm tra phân giải:** đường dẫn được hiểu thành chuỗi thuộc tính nào.
-- **Kiểm tra hành vi với store:** dữ liệu nào được chọn, association/collection/null được xử lý ra sao.
-- **Kiểm tra yêu cầu truy cập:** thứ tự, phân trang, index và lượng dữ liệu cần tải.
+- **Resolution check:** which property chain the path resolves to.
+- **Store behavior check:** what data is selected and how associations/collections/nulls are handled.
+- **Access requirements check:** ordering, pagination, indexes, and amount of data loaded.
 
-Không cần suy ra cấu trúc truy vấn thực tế chỉ bằng cách nhìn một chuỗi `toDotPath()`.
+You cannot infer the actual query structure solely by looking at a `toDotPath()` string.
 
-## 15. Bài tập vận dụng
+## 15. Applied Exercises
 
-### Bài tập 1: Xác định đúng các đoạn thuộc tính
+### Exercise 1: Identify Property Segments Correctly
 
-Với mô hình cơ bản của bài, hãy phân giải:
+Using the lesson's base model, resolve:
 
 ```java
 findByCustomerAddressZipCode(...)
@@ -717,15 +717,15 @@ findByCustomer_Address_ZipCode(...)
 findByCustomer_Address_Zip_Code(...)
 ```
 
-**Gợi ý lời giải:**
+**Solution Hint:**
 
-- Hai tên đầu có thể phân giải thành `customer.address.zipCode` trong mô hình hiện tại.
-- Tên thứ ba yêu cầu `Address.zip.code`, nên không đúng mô hình.
-- Dấu gạch dưới không đơn thuần làm tên dễ đọc; nó thay đổi ranh giới parser sử dụng.
+- The first two names can resolve to `customer.address.zipCode` in the current model.
+- The third name asks for `Address.zip.code`, which does not match the model.
+- Underscores do not merely make names easier to read; they change the boundaries the parser uses.
 
-### Bài tập 2: Tìm nguyên nhân lỗi trên kiểu String
+### Exercise 2: Find the Cause of an Error on String
 
-Cho:
+Given:
 
 ```java
 class Recipient {
@@ -734,40 +734,40 @@ class Recipient {
 }
 ```
 
-Tên `findByAddressZipCode(...)` gây lỗi liên quan tới thuộc tính `code` trên `String`. Vì sao và sửa thế nào?
+The name `findByAddressZipCode(...)` fails with an error about property `code` on `String`. Why, and how do you fix it?
 
-**Gợi ý lời giải:** Parser có thể chọn tiền tố `addressZip` trước `address`, rồi tìm `code` trên kiểu của tiền tố đã chọn. Dùng `findByAddress_ZipCode(...)` để thể hiện rõ `address.zipCode`; không sửa bằng cách thêm một cột `code` vào database.
+**Solution Hint:** The parser can select the prefix `addressZip` before `address`, then look for `code` on the chosen prefix's type. Use `findByAddress_ZipCode(...)` to express `address.zipCode` explicitly; do not fix it by adding a `code` column to the database.
 
-### Bài tập 3: Refactor không gây lỗi nhưng làm đổi ý nghĩa
+### Exercise 3: Refactor Without Errors That Changes Meaning
 
-Ban đầu `PurchaseOrder` chỉ có `customer.address.zipCode`. Sau đó thêm:
+Initially `PurchaseOrder` only has `customer.address.zipCode`. Later, this is added:
 
 ```java
 String customerAddressZipCode;
 ```
 
-Phương thức `findByCustomerAddressZipCode(...)` có chắc tiếp tục lọc trên địa chỉ của khách hàng không?
+Is `findByCustomerAddressZipCode(...)` guaranteed to keep filtering on the customer's address?
 
-**Gợi ý lời giải:** Không. Thuộc tính trực tiếp mới có thể được ưu tiên. Nếu ý định là đường dẫn qua khách hàng, dùng `findByCustomer_Address_ZipCode(...)` và kiểm chứng kết quả với dữ liệu mà hai giá trị khác nhau.
+**Solution Hint:** No. The new direct property can take precedence. If the intent is the path through the customer, use `findByCustomer_Address_ZipCode(...)` and verify results with data where the two values differ.
 
-### Bài tập 4: Tên cột và tên thuộc tính
+### Exercise 4: Column Name vs. Property Name
 
-Giả sử `Address.zipCode` được ánh xạ tới cột `zip_code`. Nên viết `ZipCode` hay `Zip_Code` trong đường dẫn tên phương thức?
+Suppose `Address.zipCode` is mapped to column `zip_code`. Should you write `ZipCode` or `Zip_Code` in the method name path?
 
-**Gợi ý lời giải:** Dùng `ZipCode` cho thuộc tính Java `zipCode`. `Zip_Code` chỉ đúng khi domain thực sự có `zip` chứa `code`. Mapping lưu trữ xử lý việc chuyển tên thuộc tính thành tên cột.
+**Solution Hint:** Use `ZipCode` for the Java property `zipCode`. `Zip_Code` is only valid when the domain actually has `zip` containing `code`. Storage mapping handles translating property names to column names.
 
-### Bài tập 5: Xác định điều mà PropertyPath không bảo đảm
+### Exercise 5: Identify What PropertyPath Does Not Guarantee
 
-Đường dẫn `lines.product.sku` đã phân giải thành công. Có thể kết luận truy vấn sẽ không có dòng trùng, đã dùng index, và mọi store đều hỗ trợ không?
+The path `lines.product.sku` resolves successfully. Can you conclude that the query will produce no duplicate rows, uses an index, and is supported by every store?
 
-**Gợi ý lời giải:** Không. Phân giải chỉ xác nhận đường đi theo kiểu. Khả năng thực thi, ngữ nghĩa collection, index, distinct và phân trang thuộc module cùng mô hình lưu trữ thực tế.
+**Solution Hint:** No. Resolution only confirms the type traversal path. Execution capability, collection semantics, indexing, distinctness, and pagination belong to the module and actual storage model.
 
-## 16. Những điều cần ghi nhớ
+## 16. Key Takeaways
 
-- `PropertyPath` phân giải đường dẫn thuộc tính dựa trên kiểu domain; nó không phân giải tên cột.
-- Parser ưu tiên thuộc tính trực tiếp, rồi thử tách CamelCase từ phải sang trái.
-- Tiền tố dài hơn có thể dẫn tới một nhánh sai; không dựa vào giả định parser sẽ thử mọi khả năng.
-- Dấu `_` chỉ rõ ranh giới, chẳng hạn `Customer_Address_ZipCode`; không tách `ZipCode` thành `Zip_Code` nếu domain không có cấu trúc đó.
-- Collection được xét qua kiểu phần tử, nhưng ngữ nghĩa “cùng phần tử” và loại trùng phải xem theo store.
-- Đường dẫn hợp lệ không bảo đảm khả năng join, fetch graph, index hoặc xử lý null giống nhau giữa các module.
-- Khi domain thay đổi, hãy xem lại cả tên phương thức và chuỗi đường dẫn để giữ đúng ý định truy vấn.
+- `PropertyPath` resolves property paths based on domain types; it does not resolve column names.
+- The parser prioritizes direct properties, then tries CamelCase splits from right to left.
+- A longer prefix can lead to an invalid branch; do not assume the parser tries every possibility.
+- Underscores `_` mark boundaries explicitly, such as `Customer_Address_ZipCode`; do not split `ZipCode` into `Zip_Code` unless the domain has that structure.
+- Collections are traversed via their element type, while "same-element" semantics and deduplication depend on the store.
+- A valid path does not guarantee identical join behavior, fetch graphs, indexing, or null handling across modules.
+- When the domain changes, review both method names and path strings to preserve query intent.

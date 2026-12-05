@@ -1,80 +1,80 @@
-# Thiết kế thời hạn lưu giữ và xóa dữ liệu khỏi chỉ mục, bản sao, bản sao lưu
+# Designing Retention Periods and Deleting Data from Indexes, Replicas, and Backups
 
-Trong hệ thống tìm kiếm ngữ nghĩa, dữ liệu không chỉ nằm ở tài liệu nguồn. Khi ứng dụng đưa tài liệu vào Spring AI, nội dung thường được chia thành các đoạn nhỏ (chunk), chuyển thành vector embedding, gắn metadata rồi ghi vào VectorStore. Trong quá trình vận hành, dữ liệu còn có thể xuất hiện trong cache, bản sao đọc, snapshot, log, hàng đợi xử lý và bản sao lưu.
+In a semantic search system, data does not reside solely in source documents. When an application ingests documents into Spring AI, content is typically split into small segments (chunks), converted into embedding vectors, tagged with metadata, and written to `VectorStore`. During operation, data can also appear in caches, read replicas, snapshots, logs, processing queues, and backups.
 
-Vì vậy, xóa một tài liệu khỏi nơi lưu trữ ban đầu chưa đủ để kết luận dữ liệu đã được xóa khỏi hệ thống. Một chính sách lưu giữ đáng tin cậy phải xác định dữ liệu nào được giữ, giữ trong bao lâu, sự kiện nào bắt đầu tính thời hạn, nơi nào phải nhận lệnh xóa và bằng chứng nào xác nhận việc xóa đã hoàn tất.
+Consequently, deleting a document from its original storage location is not enough to conclude that the data has been removed from the system. A reliable retention policy must define what data is kept, for how long, which event starts the retention clock, where deletion commands must be sent, and what evidence confirms deletion is complete.
 
-Bài học này tập trung vào vòng đời của dữ liệu trong ứng dụng Spring AI sử dụng EmbeddingModel và VectorStore. Mục tiêu là xây dựng quy trình có thể thực thi, thử lại an toàn và kiểm chứng được khi dữ liệu hết hạn hoặc có yêu cầu xóa.
+This lesson focuses on the data lifecycle in Spring AI applications using `EmbeddingModel` and `VectorStore`. The goal is to build an executable, safely retryable, and verifiable workflow when data expires or a deletion request arrives.
 
-## 1. Xác định toàn bộ phạm vi dữ liệu cần quản lý
+## 1. Identifying the Full Scope of Data to Manage
 
-Trước khi đặt thời hạn lưu giữ, cần lập bản đồ dữ liệu từ lúc tiếp nhận đến khi bị xóa. Một tài liệu có thể tạo ra nhiều bản ghi dẫn xuất và mỗi bản ghi có vòng đời riêng.
+Before setting retention periods, map out the data from ingestion through deletion. A single document can produce multiple derived records, each with its own lifecycle.
 
-| Nhóm dữ liệu | Ví dụ | Việc cần quản lý |
+| Data group | Examples | What needs to be managed |
 |---|---|---|
-| Dữ liệu nguồn | PDF, HTML, nội dung trong cơ sở dữ liệu, tệp tải lên | Thời hạn lưu giữ gốc, phiên bản và nơi lưu |
-| Nội dung đã xử lý | Văn bản đã chuẩn hóa, chunk, đoạn trích | Xóa mọi chunk thuộc tài liệu và phiên bản tương ứng |
-| Vector embedding | Vector sinh từ từng chunk | Xóa vector cùng metadata liên quan |
-| Metadata | sourceId, tenantId, thời điểm tạo, phân loại | Xác định phạm vi xóa và hỗ trợ truy vết |
-| Chỉ mục và bản sao | VectorStore chính, read replica, chỉ mục phụ | Theo dõi độ trễ đồng bộ và xác nhận xóa |
-| Dữ liệu tạm | Cache, kết quả truy xuất, hàng đợi, dead-letter queue | Xóa hoặc làm mất hiệu lực dữ liệu cũ |
-| Dữ liệu vận hành | Log, trace, báo cáo lỗi, dữ liệu phân tích | Giới hạn nội dung nhạy cảm và thời hạn riêng |
-| Bản sao lưu | Snapshot, backup cơ sở dữ liệu, WAL, bản xuất dữ liệu | Hạn dùng, quyền truy cập và xử lý khi phục hồi |
+| Source data | PDF, HTML, database records, uploaded files | Original retention period, versions, and storage locations |
+| Processed content | Normalized text, chunks, excerpts | Deleting all chunks belonging to the corresponding document and version |
+| Embedding vectors | Vectors generated from each chunk | Deleting vectors along with associated metadata |
+| Metadata | `sourceId`, `tenantId`, creation timestamp, classification | Defining deletion scope and supporting traceability |
+| Indexes and replicas | Primary `VectorStore`, read replicas, secondary indexes | Tracking replication lag and confirming deletion |
+| Ephemeral data | Caches, retrieval results, queues, dead-letter queues | Deleting or invalidating stale data |
+| Operational data | Logs, traces, error reports, analytics data | Limiting sensitive content and separate retention periods |
+| Backups | Snapshots, database backups, WALs, data exports | Expiration, access controls, and handling on restore |
 
-Embedding là dữ liệu dẫn xuất, nhưng vẫn có thể tiết lộ thông tin về nội dung nguồn hoặc cho phép truy xuất lại đoạn văn bản nếu hệ thống lưu cả nội dung chunk. Do đó, không nên mặc định rằng vector không phải dữ liệu cần bảo vệ.
+Embeddings are derived data, yet they can still reveal information about source content or allow reconstructing text segments if the system also stores chunk content. Therefore, never assume vectors do not need protection.
 
-Phân biệt ba trạng thái quan trọng:
+Distinguish three key states:
 
-- **Ngừng phục vụ (logical deletion):** dữ liệu bị đánh dấu không còn hợp lệ và không được đưa vào kết quả truy xuất. Bản ghi vật lý có thể vẫn tồn tại trong lúc chờ đồng bộ hoặc xóa.
-- **Xóa khỏi hệ thống đang hoạt động (online physical deletion):** dữ liệu đã bị xóa khỏi chỉ mục chính, các bản sao trực tuyến, cache và các kho dẫn xuất thuộc phạm vi.
-- **Hết vòng đời bản sao lưu:** các bản backup chứa dữ liệu đã hết hạn lưu giữ hoặc đã được xử lý theo quy trình xóa được phê duyệt. Trạng thái này thường có mốc hoàn tất khác với xóa trực tuyến.
+- **Stopped serving (logical deletion):** data is marked invalid and excluded from retrieval results. Physical records may still exist while awaiting synchronization or deletion.
+- **Removed from active systems (online physical deletion):** data has been deleted from the primary index, online replicas, caches, and scoped derived stores.
+- **Backup lifecycle expiration:** backups containing the data have reached retention expiration or been processed through an approved deletion workflow. This milestone typically completes on a different timeline from online deletion.
 
-Ba trạng thái trên không đồng nghĩa. Báo cáo xóa cần nêu rõ trạng thái đã đạt được ở từng lớp dữ liệu.
+These three states are not synonymous. Deletion reports must clearly state which state has been achieved at each data layer.
 
-## 2. Xây dựng chính sách lưu giữ có thể thực thi
+## 2. Building an Enforceable Retention Policy
 
-Một chính sách tốt phải trả lời được bốn câu hỏi: loại dữ liệu nào được giữ, thời hạn là bao lâu, thời hạn bắt đầu từ sự kiện nào và khi hết hạn hệ thống phải làm gì.
+A solid policy must answer four questions: what data types are kept, how long they are kept, what event starts the clock, and what the system must do upon expiration.
 
-Thời hạn không nên được chọn tùy tiện hoặc dùng một con số chung cho mọi dữ liệu. Cần xét mục đích xử lý, cam kết với khách hàng, yêu cầu pháp lý áp dụng, phân loại dữ liệu, nhu cầu vận hành và khả năng khôi phục sau sự cố. Khi có nhiều yêu cầu cùng áp dụng, chính sách phải quy định cách xử lý trường hợp thời hạn khác nhau hoặc có lệnh giữ dữ liệu hợp lệ.
+Retention periods should not be chosen arbitrarily or set to one blanket number for all data. Account for processing purpose, customer commitments, applicable regulations, data classification, operational needs, and incident recovery capability. When multiple requirements apply concurrently, the policy must specify how to handle differing durations or valid legal/data holds.
 
-Ví dụ về ma trận chính sách:
+Example policy matrix:
 
-| Loại dữ liệu | Sự kiện bắt đầu tính hạn | Khi hết hạn |
+| Data type | Clock-start event | Action on expiration |
 |---|---|---|
-| Tài liệu nghiệp vụ | Ngày tạo hoặc ngày kết thúc mục đích sử dụng | Xóa nguồn và phát lệnh xóa các dữ liệu dẫn xuất |
-| Chunk và embedding | Kế thừa hạn của tài liệu nguồn | Xóa khỏi VectorStore và chỉ mục phụ |
-| Cache truy xuất | Thời điểm tạo hoặc thời điểm hết hiệu lực của nguồn | Hết TTL và chủ động vô hiệu hóa khi có lệnh xóa |
-| Log kỹ thuật | Thời điểm ghi log | Xóa hoặc ẩn danh theo chính sách log |
-| Backup | Thời điểm tạo bản backup | Hết hạn theo lịch backup; xử lý tombstone khi restore nếu cần |
+| Business documents | Creation date or end of processing purpose | Delete source and emit deletion commands for derived data |
+| Chunks and embeddings | Inherit source document expiration | Delete from `VectorStore` and secondary indexes |
+| Retrieval caches | Creation time or source invalidation time | Expire via TTL and actively invalidate on deletion commands |
+| Technical logs | Log write timestamp | Delete or anonymize per log policy |
+| Backups | Backup creation timestamp | Expire per backup schedule; apply tombstones on restore if needed |
 
-Mỗi chính sách nên có mã phiên bản và tối thiểu các thuộc tính:
+Each policy should have a version identifier and at least these attributes:
 
-- Phạm vi áp dụng: loại dữ liệu, tenant, nguồn hoặc nhóm tài liệu.
-- Sự kiện bắt đầu và khoảng thời gian lưu giữ.
-- Hành động khi hết hạn: cảnh báo, hạn chế truy cập, xóa hay chuyển sang lưu trữ.
-- Ngoại lệ được phê duyệt, thời điểm hết ngoại lệ và người chịu trách nhiệm.
-- Phiên bản chính sách, người phê duyệt và ngày hiệu lực.
+- Scope of application: data type, tenant, source, or document group.
+- Trigger event and retention duration.
+- Expiration action: alert, restrict access, delete, or archive.
+- Approved exceptions, exception expiration timestamp, and accountable owner.
+- Policy version, approver, and effective date.
 
-Nên lưu thời điểm hết hạn cụ thể, chẳng hạn expiresAt, trên bản ghi quản lý tài liệu. Một tiến trình định kỳ có thể tìm các bản ghi đã đến hạn, nhưng quyết định xóa phải dựa trên chính sách đã được xác định và trạng thái ngoại lệ hiện hành. Nếu tài liệu đang thuộc diện giữ lại hợp lệ, tiến trình phải ghi nhận lý do hoãn và kiểm tra lại khi ngoại lệ kết thúc.
+Store an explicit expiration timestamp, such as `expiresAt`, on the document management record. A periodic job can locate records that have reached expiration, while deletion decisions must rely on the defined policy and active exception status. If a document is under a valid hold, the job must record the deferral reason and re-evaluate once the exception ends.
 
-## 3. Thiết kế định danh và quan hệ nguồn - chunk - embedding
+## 3. Designing Identifiers and Source–Chunk–Embedding Lineage
 
-Muốn xóa chính xác, ứng dụng phải biết một tài liệu đã tạo ra những bản ghi nào. Không nên dựa vào nội dung tìm kiếm gần đúng để suy ra danh sách cần xóa.
+To delete accurately, the application must know which records a document produced. Never rely on approximate similarity search content to infer which records to delete.
 
-Một mô hình lineage (truy vết nguồn gốc) có thể dùng các định danh sau:
+A lineage model can use the following identifiers:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| tenantId | Phạm vi khách hàng hoặc tổ chức sở hữu dữ liệu |
-| sourceId | Định danh ổn định của tài liệu nguồn |
-| sourceVersion | Phiên bản nội dung đã được lập chỉ mục |
-| chunkId | Định danh duy nhất của một chunk |
-| indexGeneration | Thế hệ chỉ mục đã nhận dữ liệu |
-| createdAt | Thời điểm tạo bản ghi dẫn xuất |
-| expiresAt | Thời điểm hết hạn theo chính sách |
-| deletionState | Trạng thái xử lý yêu cầu xóa |
+| `tenantId` | Customer or organization scope owning the data |
+| `sourceId` | Stable identifier of the source document |
+| `sourceVersion` | Indexed content version |
+| `chunkId` | Unique identifier of an individual chunk |
+| `indexGeneration` | Index generation that received the data |
+| `createdAt` | Timestamp when derived record was created |
+| `expiresAt` | Policy-defined expiration timestamp |
+| `deletionState` | Processing state of a deletion request |
 
-Mỗi chunk nên mang đủ metadata để xác định tenant, nguồn, phiên bản và thời hạn. Ví dụ:
+Each chunk should carry enough metadata to identify tenant, source, version, and expiration. For example:
 
 ~~~java
 Map<String, Object> metadata = Map.of(
@@ -89,50 +89,50 @@ Document chunk = new Document(chunkId, chunkText, metadata);
 vectorStore.add(List.of(chunk));
 ~~~
 
-Đoạn mã minh họa việc gắn metadata vào Document trước khi ghi vào VectorStore. Tên trường phải thống nhất giữa luồng nạp dữ liệu, truy xuất, xóa và kiểm tra. Với hệ thống đa tenant, tenantId phải được kiểm tra ở tầng ứng dụng và trong bộ lọc truy vấn; không được để một yêu cầu xóa của tenant này tác động đến tenant khác.
+This snippet illustrates attaching metadata to a `Document` before writing to `VectorStore`. Field names must stay consistent across ingestion, retrieval, deletion, and verification flows. In multi-tenant systems, `tenantId` must be checked at the application layer and inside query filters; a deletion request for one tenant must never affect another tenant.
 
-Chunk ID nên ổn định trong phạm vi một phiên bản tài liệu. Có thể tạo ID từ sourceId, sourceVersion và số thứ tự chunk, hoặc lưu ánh xạ chunk trong một kho quản lý riêng. Khi tài liệu thay đổi, tạo phiên bản mới để có thể phân biệt dữ liệu cũ và mới. Không tái sử dụng ID theo cách khiến lệnh xóa phiên bản cũ vô tình xóa bản ghi của phiên bản mới.
+Chunk IDs should be stable within a single document version. You can derive IDs from `sourceId`, `sourceVersion`, and chunk sequence number, or store chunk mappings in a dedicated management store. When a document changes, create a new version so old and new data can be distinguished. Never reuse IDs in a way that causes a deletion of an old version to accidentally delete records belonging to a new version.
 
-Một bảng quản lý tài liệu hoặc chunk catalog có thể giữ quan hệ sourceId → sourceVersion → chunkId. Danh sách này giúp xóa theo ID chính xác, kể cả khi metadata filter của một backend bị giới hạn. Metadata trong VectorStore vẫn hữu ích cho truy vấn và thao tác theo nhóm, nhưng không nên là bản ghi duy nhất về lineage nếu yêu cầu xóa cần độ tin cậy cao.
+A document management table or chunk catalog can maintain the `sourceId` → `sourceVersion` → `chunkId` relationship. This list enables precise deletion by ID even when a backend's metadata filtering is limited. Metadata in `VectorStore` remains helpful for querying and group operations, but should not be the sole lineage record when high deletion reliability is required.
 
-## 4. Tổ chức quy trình xóa theo vòng đời
+## 4. Organizing Lifecycle-Driven Deletion Workflows
 
-Quy trình xóa nên có trạng thái rõ ràng và hỗ trợ thực hiện nhiều lần. Một yêu cầu có thể đến từ bộ lập lịch hết hạn, người quản trị, hệ thống nguồn hoặc quy trình xử lý yêu cầu dữ liệu.
+A deletion workflow should maintain explicit state and support idempotent execution. Requests may originate from an expiration scheduler, an administrator, a source system, or a data-subject deletion workflow.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện hết hạn hoặc nhận yêu cầu xóa"] --> B["Kiểm tra phạm vi, chính sách và ngoại lệ"]
-    B --> C["Ghi tombstone và sự kiện xóa"]
-    C --> D["Chặn truy xuất dữ liệu đã bị thu hồi"]
-    D --> E["Xóa chunk và embedding khỏi VectorStore"]
-    E --> F["Xóa cache, chỉ mục phụ và bản sao trực tuyến"]
-    F --> G["Kiểm tra kết quả và ghi bằng chứng"]
-    G --> H{"Các lớp trực tuyến đã xác nhận?"}
-    H -->|Chưa| I["Đưa vào retry hoặc hàng đợi xử lý lỗi"]
+    A["Detect expiration or receive deletion request"] --> B["Check scope, policy, and exceptions"]
+    B --> C["Record tombstone and deletion event"]
+    C --> D["Block retrieval of revoked data"]
+    D --> E["Delete chunks and embeddings from VectorStore"]
+    E --> F["Purge caches, secondary indexes, and online replicas"]
+    F --> G["Verify results and record evidence"]
+    G --> H{"All online layers confirmed?"}
+    H -->|No| I["Route to retry or error-handling queue"]
     I --> E
-    H -->|Rồi| J["Theo dõi thời hạn backup và manifest xóa"]
-    J --> K["Đóng yêu cầu theo trạng thái đã đạt được"]
+    H -->|Yes| J["Track backup expiry and deletion manifest"]
+    J --> K["Close request with achieved status"]
 ~~~
 
-**Bước 1: xác thực yêu cầu.** Xác định tài liệu, phiên bản, tenant, người yêu cầu và căn cứ chính sách. Kiểm tra lệnh giữ dữ liệu hoặc ngoại lệ đã được phê duyệt. Yêu cầu xóa theo sourceId phải xác định rõ là xóa một phiên bản hay toàn bộ các phiên bản.
+**Step 1: validate the request.** Identify the document, version, tenant, requester, and policy basis. Check for active data holds or approved exceptions. Deletion requests by `sourceId` must explicitly specify whether to delete a single version or all versions.
 
-**Bước 2: ghi nhận tombstone.** Tombstone là dấu ghi nhận rằng một nguồn hoặc phiên bản đã bị thu hồi. Ghi tombstone trước khi phát lệnh xóa để luồng truy xuất và luồng nạp dữ liệu có thể nhận biết trạng thái này. Tombstone cũng ngăn một tác vụ nạp chậm hoặc một lần đồng bộ lại đưa dữ liệu đã xóa trở lại chỉ mục.
+**Step 2: record a tombstone.** A tombstone marks that a source or version has been revoked. Write the tombstone before issuing deletion commands so both retrieval and ingestion flows recognize that state. Tombstones also prevent a slow ingestion job or re-sync from reintroducing deleted data into the index.
 
-**Bước 3: phát sự kiện xóa bền vững.** Nếu trạng thái yêu cầu nằm trong cơ sở dữ liệu quan hệ còn VectorStore là hệ thống riêng, hai thao tác thường không nằm trong cùng một transaction. Có thể dùng transactional outbox: ghi trạng thái xóa và sự kiện outbox trong cùng transaction của cơ sở dữ liệu, sau đó worker đọc outbox và thực hiện xóa ở VectorStore. Worker đánh dấu sự kiện hoàn tất sau khi nhận được kết quả và cập nhật trạng thái.
+**Step 3: emit a durable deletion event.** When request state lives in a relational database while `VectorStore` is a separate system, the two updates do not typically share a single transaction. Use a transactional outbox: write the deletion state and outbox event in the same database transaction, then have a worker read the outbox and execute the deletion in `VectorStore`. The worker marks the event complete only after receiving confirmation and updating state.
 
-**Bước 4: xóa dữ liệu dẫn xuất.** Xóa theo danh sách chunkId đã lưu hoặc theo bộ lọc metadata có phạm vi đầy đủ. Xóa cache theo sourceId và sourceVersion, vô hiệu hóa kết quả truy xuất đã lưu và gửi yêu cầu đến các chỉ mục phụ hoặc bản sao.
+**Step 4: delete derived data.** Delete using the stored `chunkId` list or a fully scoped metadata filter. Evict caches by `sourceId` and `sourceVersion`, invalidate stored retrieval results, and propagate requests to secondary indexes or replicas.
 
-**Bước 5: xác minh và xử lý lỗi.** Kiểm tra lại từng lớp dữ liệu. Nếu một backend tạm thời không sẵn sàng, giữ yêu cầu ở trạng thái chờ, thử lại theo backoff và giới hạn số lần thử trong một khoảng thời gian. Khi vượt ngưỡng, chuyển sự kiện vào dead-letter queue để điều tra; không đánh dấu yêu cầu hoàn tất chỉ vì worker đã gửi lệnh xóa.
+**Step 5: verify and handle errors.** Re-check every data layer. If a backend is temporarily unavailable, keep the request pending, retry with backoff, and bound retry attempts within a time window. Once thresholds are exceeded, move the event to a dead-letter queue for investigation; never mark a request complete simply because a worker dispatched the delete command.
 
-Các thao tác xóa phải idempotent: chạy lại cùng một yêu cầu không làm hỏng trạng thái và không xóa nhầm phiên bản mới. Có thể dùng deletionRequestId làm khóa chống xử lý trùng và lưu kết quả cho từng đích xóa.
+Deletion operations must be idempotent: re-running the same request must not corrupt state or accidentally delete a newer version. Use `deletionRequestId` as an idempotency key and persist per-target deletion outcomes.
 
-## 5. Thực hiện xóa bằng Spring AI VectorStore
+## 5. Executing Deletions with Spring AI VectorStore
 
-Spring AI cung cấp abstraction VectorStore để ứng dụng thêm tài liệu, tìm kiếm tương đồng và xóa dữ liệu. Tùy backend, có thể xóa bằng danh sách ID hoặc bằng biểu thức lọc metadata.
+Spring AI provides the `VectorStore` abstraction so applications can add documents, run similarity searches, and delete data. Depending on the backend, deletion can target an ID list or a metadata filter expression.
 
-### Xóa theo danh sách ID
+### Deleting by ID List
 
-Khi ứng dụng đã lưu danh sách chunk ID của một phiên bản, xóa theo ID giúp giới hạn phạm vi rõ ràng:
+When the application has persisted the list of chunk IDs for a version, deleting by ID clearly bounds the scope:
 
 ~~~java
 List<String> chunkIds = chunkCatalog.findChunkIds(sourceId, sourceVersion);
@@ -142,11 +142,11 @@ if (!chunkIds.isEmpty()) {
 }
 ~~~
 
-Trong ví dụ, chunkCatalog là thành phần quản lý quan hệ giữa tài liệu nguồn và chunk. Danh sách ID cần được phân trang hoặc chia thành lô phù hợp nếu tài liệu có số chunk lớn. Cần xử lý giới hạn kích thước request của backend và ghi nhận kết quả của từng lô để có thể thử lại phần thất bại.
+In this example, `chunkCatalog` manages the relationship between source documents and chunks. The ID list should be paginated or split into appropriately sized batches if a document has many chunks. Respect backend request size limits and record per-batch outcomes so failed batches can be retried.
 
-### Xóa theo metadata filter
+### Deleting by Metadata Filter
 
-Nếu backend hỗ trợ xóa theo filter, có thể nhắm đến tất cả chunk thuộc một nguồn và phiên bản:
+If the backend supports filter-based deletion, you can target all chunks belonging to a source and version:
 
 ~~~java
 Filter.Expression filter = new FilterExpressionBuilder()
@@ -160,13 +160,13 @@ Filter.Expression filter = new FilterExpressionBuilder()
 vectorStore.delete(filter);
 ~~~
 
-Biểu thức trên minh họa cách xây dựng điều kiện xóa bằng FilterExpressionBuilder. Cần kiểm tra backend VectorStore đang dùng hỗ trợ các toán tử, kiểu dữ liệu và thao tác delete theo filter đến mức nào. Khả năng lọc metadata khi similarity search không tự động chứng minh rằng backend hỗ trợ cùng biểu thức cho thao tác xóa.
+This expression illustrates building a deletion predicate with `FilterExpressionBuilder`. Check how thoroughly your `VectorStore` backend supports operators, data types, and filter-based deletion. Metadata filtering support during similarity search does not automatically prove the backend supports the same expression for deletion.
 
-Không nên chỉ lọc theo sourceId nếu một tài liệu có nhiều phiên bản và ứng dụng cần giữ phiên bản mới. Cũng không nên bỏ tenantId trong thao tác đa tenant. Trước khi chạy xóa hàng loạt, hãy xác minh bộ lọc bằng một truy vấn đọc có giới hạn và kiểm tra số bản ghi dự kiến bị ảnh hưởng.
+Avoid filtering solely by `sourceId` if a document has multiple versions and the application needs to keep the latest version. Likewise, never omit `tenantId` in multi-tenant operations. Before running bulk deletions, verify the filter with a bounded read query and check the expected count of affected records.
 
-### Kết hợp VectorStore với bộ điều phối xóa
+### Combining VectorStore with a Deletion Orchestrator
 
-VectorStore không quản lý toàn bộ vòng đời của nguồn dữ liệu, backup, cache và replica. Ứng dụng nên có một thành phần điều phối chịu trách nhiệm phối hợp các hệ thống:
+`VectorStore` does not manage the full lifecycle of source data, backups, caches, and replicas. The application should include an orchestrator responsible for coordinating across systems:
 
 ~~~java
 public void deleteSourceVersion(
@@ -190,98 +190,98 @@ public void deleteSourceVersion(
 }
 ~~~
 
-Đây là ví dụ kiến trúc với các thành phần ứng dụng giả định như deletionLedger, chunkCatalog và cache. Trong hệ thống thực tế, không nên coi lời gọi tuần tự trên là một transaction phân tán. Hãy lưu trạng thái từng đích, phát tác vụ qua outbox hoặc workflow bền vững, và chỉ chuyển sang trạng thái hoàn tất trực tuyến sau khi đã nhận được xác nhận cần thiết. Nếu worker dừng giữa chừng, lần chạy tiếp theo phải tiếp tục từ các đích chưa hoàn tất.
+This is an architectural example with hypothetical application components such as `deletionLedger`, `chunkCatalog`, and `cache`. In a real system, do not treat sequential calls like these as a distributed transaction. Persist per-target state, dispatch tasks via an outbox or durable workflow, and transition to online-complete only after receiving required confirmations. If a worker stops mid-run, the next run must resume from unfinished targets.
 
-## 6. Xử lý replica và chỉ mục được dựng lại
+## 6. Handling Replicas and Rebuilt Indexes
 
-Một số hệ quản trị vector hoặc kiến trúc triển khai có bản sao đọc, node phân tán hoặc cơ chế đồng bộ bất đồng bộ. Sau khi xóa ở node ghi, một replica có thể vẫn trả về dữ liệu trong một khoảng thời gian do độ trễ đồng bộ.
+Some vector databases or deployment topologies use read replicas, distributed nodes, or asynchronous replication. After deleting on a write node, a replica may still return data for some time due to replication lag.
 
-Ứng dụng cần xác định:
+The application must determine:
 
-- Backend bảo đảm lệnh xóa được truyền đến replica theo cơ chế nào.
-- Có thể quan sát trạng thái đồng bộ hoặc độ trễ replica bằng metric nào.
-- Truy vấn đọc có thể đi đến replica chưa đồng bộ hay không.
-- Mốc nào được xem là xác nhận xóa trên toàn bộ lớp trực tuyến.
+- By what mechanism the backend guarantees deletes propagate to replicas.
+- Which metrics expose replication status or replica lag.
+- Whether read queries can hit out-of-sync replicas.
+- What milestone counts as deletion confirmation across all online layers.
 
-Trong thời gian chờ đồng bộ, tombstone ở tầng ứng dụng nên được dùng để chặn kết quả của nguồn đã thu hồi. Cơ chế này là lớp bảo vệ bổ sung; nó không thay thế việc xóa dữ liệu vật lý khỏi replica.
+During replication lag, application-layer tombstones should block results from revoked sources. This mechanism is an additional safeguard; it does not replace physically deleting data from replicas.
 
-Chỉ mục có thể được dựng lại từ kho nguồn hoặc từ snapshot. Vì vậy, tiến trình reindex phải kiểm tra trạng thái tombstone và chính sách lưu giữ trước khi nạp từng tài liệu. Nếu chỉ mục mới được dựng từ một bản xuất cũ, các tài liệu đã xóa có thể xuất hiện trở lại. Nên duy trì danh sách xóa hoặc nhật ký sự kiện đủ bền vững để áp dụng lại sau khi dựng chỉ mục.
+Indexes may also be rebuilt from source stores or snapshots. Therefore, re-indexing workflows must check tombstone state and retention policies before ingesting each document. If a new index is built from an old export, previously deleted documents could reappear. Maintain a durable deletion list or event log so deletions can be re-applied after index rebuilds.
 
-Khi chuyển đổi indexGeneration, cần theo dõi những thế hệ nào đang hoạt động, thế hệ nào còn được phục vụ và thế hệ nào đã bị loại bỏ. Một nguồn chỉ được coi là đã xóa khỏi hệ thống trực tuyến khi không còn xuất hiện trong bất kỳ thế hệ chỉ mục nào có thể nhận truy vấn.
+When switching `indexGeneration`, track which generations are active, which are still serving traffic, and which have been retired. A source is considered removed from online systems only when it no longer appears in any index generation capable of receiving queries.
 
-## 7. Thiết kế thời hạn cho backup và quy trình restore
+## 7. Designing Expiration for Backups and Restore Workflows
 
-Backup thường được tạo theo lịch và có thể chứa dữ liệu đã bị xóa khỏi chỉ mục trực tuyến. Vì vậy, chính sách backup cần có thời hạn riêng, kiểm soát quyền truy cập và quy trình xử lý khi phục hồi.
+Backups are typically created on a schedule and may contain data already deleted from online indexes. Therefore, backup policies require independent expiration periods, access controls, and restore-time handling.
 
-Một số nguyên tắc cần áp dụng:
+Key principles to apply:
 
-1. Quy định thời hạn tồn tại cho từng loại backup, snapshot và bản xuất dữ liệu. Lịch tạo backup và thời hạn giữ backup phải được thiết kế cùng nhau để xác định thời điểm bản sao cuối cùng hết hạn.
-2. Hạn chế quyền đọc, tải xuống và sao chép backup. Backup cần được mã hóa khi lưu trữ và khi truyền, đồng thời khóa mã hóa phải được quản lý theo chính sách riêng.
-3. Ghi nhận backup nào có thể chứa dữ liệu của một nguồn hoặc tenant. Không ghi nội dung nhạy cảm vào manifest hoặc log chỉ để phục vụ việc truy vết.
-4. Khi backup hết hạn, xóa hoặc hủy bản sao theo khả năng của hệ thống lưu trữ và ghi lại kết quả thực hiện.
-5. Khi restore một backup cũ, áp dụng lại tombstone hoặc deletion manifest trước khi mở dịch vụ cho truy vấn. Nếu không, dữ liệu đã bị xóa sau thời điểm backup được tạo có thể quay lại hệ thống.
+1. Define retention lifetimes for every type of backup, snapshot, and data export. Backup schedules and backup retention must be designed together to determine when the last copy expires.
+2. Restrict read, download, and copy permissions on backups. Encrypt backups at rest and in transit, and manage encryption keys under dedicated policies.
+3. Track which backups may contain a given source or tenant's data. Never put sensitive content into manifests or logs solely for tracking purposes.
+4. When a backup expires, delete or destroy the copy per storage system capabilities and record execution results.
+5. When restoring an old backup, re-apply tombstones or the deletion manifest before opening the service to queries. Otherwise, data deleted after the backup was taken could return to the system.
 
-Deletion manifest là danh sách có kiểm soát các nguồn hoặc phiên bản đã bị thu hồi sau thời điểm tạo backup. Quy trình restore có thể nạp bản backup vào môi trường cô lập, áp dụng manifest, xác minh các mục đã xóa rồi mới cho phép lưu lượng truy cập. Cần bảo vệ manifest khỏi sửa đổi trái phép và giữ nó đủ lâu để bao phủ vòng đời của các backup có thể phục hồi.
+A deletion manifest is a controlled list of sources or versions revoked after a backup's creation time. Restore workflows can load the backup into an isolated environment, apply the manifest, verify deleted items, and only then allow live traffic. Protect the manifest from unauthorized modification and retain it long enough to cover the lifecycle of all restorable backups.
 
-Trong một số kiến trúc, mã hóa bằng khóa riêng cho từng tenant hoặc từng nhóm dữ liệu có thể hỗ trợ crypto-erasure (xóa bằng cách hủy khóa). Cách này chỉ có ý nghĩa khi mọi bản sao dữ liệu đều được mã hóa bằng khóa tương ứng, khóa không còn bản sao có thể khôi phục và hệ thống không giữ bản rõ ở nơi khác. Hủy khóa không tự động xóa dữ liệu bản rõ trong cache, log, export hoặc bản backup được mã hóa bằng khóa chung. Vì vậy, cần đánh giá mô hình khóa và các bản sao thực tế trước khi coi đây là bằng chứng xóa.
+In some architectures, encrypting with per-tenant or per-data-group keys can support crypto-erasure (deletion by destroying keys). This approach is meaningful only if every copy of the data is encrypted with the corresponding key, no recoverable backup of the key remains, and plaintext is not stored elsewhere. Destroying a key does not automatically erase plaintext in caches, logs, exports, or backups encrypted with a shared key. Evaluate the key model and all physical copies before treating crypto-erasure as proof of deletion.
 
-## 8. Xác minh và lưu bằng chứng xóa
+## 8. Verifying and Storing Proof of Deletion
 
-Một yêu cầu xóa cần có trạng thái theo từng đích, thay vì chỉ một cờ deleted chung. Ví dụ:
+A deletion request should track per-target states rather than a single generic `deleted` flag. For example:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| REQUESTED | Đã tiếp nhận và xác thực yêu cầu |
-| TOMBSTONED | Đã ghi nhận việc thu hồi và chặn luồng nạp/truy xuất |
-| VECTOR_STORE_DELETED | Đã xác nhận xóa khỏi VectorStore chính |
-| REPLICAS_CONFIRMED | Các replica trực tuyến thuộc phạm vi đã đồng bộ |
-| CACHE_PURGED | Cache và kết quả truy xuất liên quan đã bị vô hiệu hóa |
-| BACKUP_EXPIRY_SCHEDULED | Đã xác định các backup liên quan và lịch hết hạn hoặc xử lý |
-| VERIFIED | Các kiểm tra bắt buộc đã đạt theo phạm vi chính sách |
-| FAILED / NEEDS_REVIEW | Có đích xóa lỗi hoặc cần người vận hành xử lý |
+| `REQUESTED` | Request received and validated |
+| `TOMBSTONED` | Revocation recorded and ingestion/retrieval paths blocked |
+| `VECTOR_STORE_DELETED` | Deletion confirmed in the primary `VectorStore` |
+| `REPLICAS_CONFIRMED` | In-scope online replicas synchronized |
+| `CACHE_PURGED` | Associated caches and retrieval results invalidated |
+| `BACKUP_EXPIRY_SCHEDULED` | Affected backups identified and expiration or handling scheduled |
+| `VERIFIED` | Mandatory checks passed per policy scope |
+| `FAILED / NEEDS_REVIEW` | One or more deletion targets failed or require operator intervention |
 
-Trạng thái BACKUP_EXPIRY_SCHEDULED chỉ cho biết đã có lịch xử lý backup; nó không có nghĩa mọi bản backup đã bị xóa ngay. Báo cáo cho người yêu cầu phải diễn đạt chính xác phạm vi và thời điểm hoàn tất của từng lớp.
+The `BACKUP_EXPIRY_SCHEDULED` state indicates only that backup handling has been scheduled; it does not mean all backups have been deleted immediately. Reports to requesters must accurately describe the scope and completion timeline for each layer.
 
-Nên lưu bằng chứng tối thiểu gồm deletionRequestId, tenantId, sourceId, sourceVersion, mã chính sách, thời điểm tiếp nhận, thời điểm thực thi, đích xử lý, số lượng bản ghi dự kiến và thực tế, kết quả xác minh, số lần thử và mã lỗi. Giới hạn quyền truy cập vào ledger kiểm toán và tránh lưu nội dung tài liệu, chunk hoặc embedding trong log.
+Store minimal proof including `deletionRequestId`, `tenantId`, `sourceId`, `sourceVersion`, policy ID, receipt timestamp, execution timestamp, target system, expected and actual record counts, verification outcome, attempt count, and error codes. Restrict access to the audit ledger and avoid storing document content, chunks, or embeddings in logs.
 
-Kiểm tra sau xóa nên gồm nhiều cách:
+Post-deletion verification should combine multiple checks:
 
-- Tra cứu chính xác các chunkId đã biết trong VectorStore hoặc kho dữ liệu tương ứng.
-- Truy vấn theo tenantId, sourceId và sourceVersion để tìm bản ghi còn sót.
-- Kiểm tra cache và chỉ mục phụ theo cùng định danh.
-- Kiểm tra trạng thái đồng bộ của replica.
-- Chạy truy vấn similarity với bộ dữ liệu kiểm thử đã biết để phát hiện đường truy xuất còn trả về nội dung cũ.
-- Kiểm tra luồng nạp lại và luồng reindex không tái tạo dữ liệu đã bị tombstone.
+- Exact lookups of known `chunkId` values in `VectorStore` or the corresponding data store.
+- Queries by `tenantId`, `sourceId`, and `sourceVersion` to detect remaining records.
+- Checks across caches and secondary indexes using the same identifiers.
+- Checks on replica synchronization status.
+- Similarity queries with known test data to detect any retrieval path still returning old content.
+- Checks verifying re-ingestion and re-indexing flows do not recreate tombstoned data.
 
-Một truy vấn similarity không trả về đoạn văn bản mong đợi chưa đủ để chứng minh đã xóa, vì kết quả còn phụ thuộc ngưỡng tương đồng, topK và các bộ lọc. Bằng chứng mạnh hơn là kiểm tra theo ID, filter chính xác và trạng thái của từng đích lưu trữ.
+A similarity query failing to return the expected passage is insufficient proof of deletion, because results also depend on similarity thresholds, `topK`, and filters. Stronger proof comes from ID lookups, exact filters, and per-target storage state verification.
 
-## 9. Các tình huống lỗi cần kiểm thử
+## 9. Failure Scenarios to Test
 
-Quy trình chỉ đáng tin cậy khi xử lý được các tình huống xảy ra giữa chừng:
+A workflow is reliable only when it handles mid-flight failures:
 
-- Worker xóa đã ghi tombstone nhưng dừng trước khi gọi VectorStore.
-- VectorStore xóa thành công một số lô nhưng một lô khác thất bại.
-- Replica vẫn trả về dữ liệu trong thời gian đồng bộ.
-- Cache được làm mới từ một nguồn dữ liệu cũ sau khi đã xóa.
-- Tác vụ ingest bắt đầu trước yêu cầu xóa nhưng hoàn thành sau yêu cầu xóa.
-- Reindex sử dụng snapshot cũ và đưa dữ liệu đã thu hồi trở lại.
-- Backup được restore sau khi một yêu cầu xóa đã hoàn tất trực tuyến.
-- Yêu cầu xóa bị gửi lặp hoặc hai worker xử lý đồng thời.
-- Một bộ lọc thiếu tenantId hoặc sourceVersion và có nguy cơ xóa vượt phạm vi.
+- A deletion worker writes the tombstone but crashes before calling `VectorStore`.
+- `VectorStore` deletes some batches successfully while another batch fails.
+- Replicas continue returning data during synchronization lag.
+- Caches get repopulated from a stale source after deletion.
+- An ingestion task starts before a deletion request arrives and finishes afterward.
+- Re-indexing uses an old snapshot and reintroduces revoked data.
+- A backup is restored after an online deletion request has completed.
+- Duplicate deletion requests arrive or two workers process concurrently.
+- A filter omits `tenantId` or `sourceVersion`, risking out-of-scope deletion.
 
-Đặc biệt, cần kiểm thử cuộc đua giữa ingest và delete. Worker ingest phải kiểm tra trạng thái tombstone ngay trước khi ghi vào chỉ mục, hoặc dùng phiên bản và cơ chế kiểm soát thứ tự để bảo đảm dữ liệu đã thu hồi không thể được ghi lại. Nếu lệnh xóa đến trước nhưng một tác vụ ingest cũ ghi sau, hệ thống phải phát hiện và xóa phần dữ liệu vừa xuất hiện.
+In particular, test races between ingestion and deletion. Ingestion workers must check tombstone status right before writing to the index, or use versioning and ordering controls to guarantee revoked data cannot be written back. If deletion arrives first yet an older ingestion task writes afterward, the system must detect and purge the newly appeared data.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- [ ] Đã lập danh sách nguồn dữ liệu, chunk, embedding, metadata, cache, replica, log và backup.
-- [ ] Mỗi loại dữ liệu có chính sách lưu giữ, sự kiện bắt đầu tính hạn và hành động khi hết hạn.
-- [ ] Mỗi chunk có định danh và metadata đủ để truy về tenant, nguồn và phiên bản.
-- [ ] Có tombstone hoặc cơ chế tương đương để chặn truy xuất và ngăn ingest/reindex tái tạo dữ liệu đã xóa.
-- [ ] Yêu cầu xóa được ghi bền vững và hỗ trợ retry idempotent.
-- [ ] Đã kiểm tra khả năng delete theo ID và filter của backend VectorStore thực tế.
-- [ ] Có trạng thái xác nhận riêng cho VectorStore, replica, cache, chỉ mục phụ và backup.
-- [ ] Quy trình restore áp dụng deletion manifest trước khi mở dịch vụ.
-- [ ] Có kiểm tra sau xóa và bằng chứng kiểm toán mà không lưu lại nội dung nhạy cảm.
-- [ ] Đã kiểm thử lỗi từng phần, đồng bộ trễ, ingest đồng thời và phục hồi từ backup cũ.
+- [ ] Inventoried data sources, chunks, embeddings, metadata, caches, replicas, logs, and backups.
+- [ ] Every data type has a retention policy, clock-start event, and expiration action.
+- [ ] Every chunk has identifiers and metadata sufficient to trace back to tenant, source, and version.
+- [ ] Tombstones or an equivalent mechanism block retrieval and prevent ingestion/re-indexing from recreating deleted data.
+- [ ] Deletion requests are durably persisted and support idempotent retries.
+- [ ] Verified actual ID-based and filter-based deletion capabilities of the target `VectorStore` backend.
+- [ ] Separate confirmation states exist for `VectorStore`, replicas, caches, secondary indexes, and backups.
+- [ ] Restore workflows apply the deletion manifest before opening the service.
+- [ ] Post-deletion verification and audit evidence exist without retaining sensitive content.
+- [ ] Tested partial failures, replication lag, concurrent ingestion, and restores from old backups.
 
-Thiết kế thời hạn lưu giữ và xóa dữ liệu là một phần của kiến trúc dữ liệu trong ứng dụng tìm kiếm ngữ nghĩa. Khi định danh nguồn gốc, chính sách, tombstone, quy trình xóa và bằng chứng được thiết kế cùng nhau, nhóm phát triển có thể quản lý vòng đời của embedding và dữ liệu dẫn xuất một cách nhất quán, kể cả khi hệ thống có nhiều chỉ mục, bản sao và bản sao lưu.
+Designing retention periods and data deletion is an integral part of data architecture in semantic search applications. When provenance identifiers, policies, tombstones, deletion workflows, and verification evidence are designed together, development teams can manage the lifecycle of embeddings and derived data consistently—even across multiple indexes, replicas, and backups.

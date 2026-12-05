@@ -1,66 +1,66 @@
-# Parallel read từ database trong Spring Batch
+# Parallel Read from a Database in Spring Batch
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goals
 
-Khi một batch job phải đọc hàng triệu dòng từ database, phần đọc dữ liệu có thể trở thành nút thắt ngay cả khi `ItemProcessor` và `ItemWriter` đã được tối ưu. Ví dụ, hệ thống cần đối soát 12 triệu giao dịch trong cửa sổ bảo trì 90 phút; một reader đơn đọc tuần tự mất hơn ba giờ vì truy vấn, truyền dữ liệu và thời gian chờ I/O. Ta muốn cho nhiều reader độc lập đọc **những tập bản ghi không trùng nhau**, để tận dụng nhiều kết nối và worker.
+When a batch job must read millions of rows from a database, the data reading phase can become the bottleneck even when `ItemProcessor` and `ItemWriter` are already optimized. For example, a system needs to reconcile 12 million transactions within a 90-minute maintenance window; a single sequential reader takes more than three hours due to query execution, data transfer, and I/O wait times. We want multiple independent readers to read **disjoint sets of records**, leveraging multiple connections and workers.
 
-Trong module `SPRING_BATCH_SCALING_OPERATIONS`, mở rộng Spring Batch cho workload lớn không chỉ là bật nhiều luồng. Cần xác định database thực sự có khả năng phục vụ nhiều truy vấn đồng thời hay không; bảo đảm reader an toàn với thread, dữ liệu được chia không trùng/không sót, restart có thể tiếp tục, và mức concurrency không làm nghẽn database.
+In the `SPRING_BATCH_SCALING_OPERATIONS` module, scaling Spring Batch for large workloads is not just about enabling multiple threads. You need to determine whether the database can actually serve multiple concurrent queries; ensure the reader is thread-safe, data is split without duplicates or omissions, restarts can resume properly, and the concurrency level does not saturate the database.
 
-**Parallel read từ database** là cách chia tập dữ liệu đầu vào thành nhiều phần độc lập, mỗi phần được đọc bởi một `ItemReader` riêng trong một `StepExecution`/tiến trình phù hợp. Các phần thường được xác định bằng ID range, khóa nghiệp vụ, thời gian, phân vùng bảng hoặc danh sách ID cố định.
+**Parallel read from a database** is the practice of dividing the input dataset into multiple independent slices, where each slice is read by its own `ItemReader` within an appropriate `StepExecution`/process. Slices are typically defined by ID ranges, business keys, time windows, table partitions, or a fixed list of IDs.
 
-Kết quả mong đợi sau bài học:
+Expected outcomes after this lesson:
 
-- Phân biệt đọc song song qua **partitioning** với dùng một reader chung trong multi-threaded step.
-- Thiết kế ranh giới phân vùng và truy vấn SQL không trùng lặp; chọn paging, cursor hoặc keyset phù hợp.
-- Cấu hình partitioned step có `@StepScope` reader; hiểu giới hạn của `gridSize`, thread pool và connection pool.
-- Xử lý dữ liệu biến động, checkpoint/restart và viết kết quả an toàn khi nhiều partition cùng chạy.
-- Đo throughput và truy tìm nút thắt database trước khi tăng concurrency.
+- Distinguish parallel reading via **partitioning** from using a shared reader in a multi-threaded step.
+- Design non-overlapping partition boundaries and SQL queries; choose the right paging, cursor, or keyset strategy.
+- Configure a partitioned step with a `@StepScope` reader; understand the limits of `gridSize`, thread pools, and connection pools.
+- Handle changing data, checkpointing/restart, and safe output writes when multiple partitions run concurrently.
+- Measure throughput and diagnose database bottlenecks before increasing concurrency.
 
-## 2. Hiểu đúng: chia dữ liệu trước, chạy song song sau
+## 2. Understanding It Right: Partition Data First, Run in Parallel Second
 
-Không thể đạt parallel read an toàn bằng cách chỉ để nhiều thread cùng gọi `read()` trên một instance `JdbcCursorItemReader` hoặc `JdbcPagingItemReader`. Nhiều reader có trạng thái nội bộ như vị trí dòng, trang hiện tại và `ExecutionContext`. Chia sẻ chúng giữa các thread dễ gây race condition, mất/lặp item và checkpoint sai; việc bọc khóa đồng bộ quanh một reader lại thường tuần tự hóa phần đọc.
+Safe parallel reading cannot be achieved simply by having multiple threads call `read()` on a single `JdbcCursorItemReader` or `JdbcPagingItemReader` instance. Many readers maintain internal state such as row position, current page, and `ExecutionContext`. Sharing them across threads easily causes race conditions, missing/duplicate items, and corrupted checkpoints; wrapping a single reader in a synchronization lock usually serializes the read phase anyway.
 
-Thay vào đó, **partitioning** tạo các `StepExecution` con, mỗi cái có `ExecutionContext` và reader riêng, đồng thời được giới hạn bởi một điều kiện WHERE cụ thể.
+Instead, **partitioning** creates child `StepExecution` instances, each with its own `ExecutionContext` and reader, constrained by a specific `WHERE` clause.
 
 ```mermaid
 flowchart TB
     J[Batch Job] --> P["Partition manager step"]
-    P -->|partition-0: id từ 1 đến dưới 250001| S0["Worker StepExecution 0"]
-    P -->|partition-1: id từ 250001 đến dưới 500001| S1["Worker StepExecution 1"]
-    P -->|partition-2: id từ 500001 đến dưới 750001| S2["Worker StepExecution 2"]
-    P -->|partition-3: id từ 750001 đến dưới 1000001| S3["Worker StepExecution 3"]
+    P -->|partition-0: id from 1 to less than 250001| S0["Worker StepExecution 0"]
+    P -->|partition-1: id from 250001 to less than 500001| S1["Worker StepExecution 1"]
+    P -->|partition-2: id from 500001 to less than 750001| S2["Worker StepExecution 2"]
+    P -->|partition-3: id from 750001 to less than 1000001| S3["Worker StepExecution 3"]
     S0 --> R0["Step-scoped Reader 0"]
     S1 --> R1["Step-scoped Reader 1"]
     S2 --> R2["Step-scoped Reader 2"]
     S3 --> R3["Step-scoped Reader 3"]
-    R0 --> DB[("Database nguồn")]
+    R0 --> DB[("Source Database")]
     R1 --> DB
     R2 --> DB
     R3 --> DB
-    S0 --> OUT[("Database đích / Output")]
+    S0 --> OUT[("Target Database / Output")]
     S1 --> OUT
     S2 --> OUT
     S3 --> OUT
 ```
 
-Trong ví dụ, các khoảng là **nửa mở** `[fromId, toId)`: bao gồm `fromId`, loại trừ `toId`. Bốn truy vấn có thể chạy đồng thời, mỗi truy vấn chỉ đọc hàng có ID trong khoảng được giao. Khoảng `[1, 1_000_001)` bao phủ các ID từ 1 đến 1.000.000; ID vắng mặt hoặc bị xóa không gây trùng, nhưng số dòng thực trong mỗi khoảng có thể khác nhau.
+In this example, the ranges are **half-open** `[fromId, toId)`: inclusive of `fromId`, exclusive of `toId`. Four queries can run concurrently, each reading only rows whose ID falls within its assigned range. The range `[1, 1_000_001)` covers IDs from 1 to 1,000,000; missing or deleted IDs do not cause duplicates, though the actual number of rows in each range may differ.
 
-Phân biệt các thành phần:
+Component breakdown:
 
-| Thành phần | Vai trò | Chú ý |
+| Component | Role | Notes |
 | --- | --- | --- |
-| `Partitioner` | Tạo các tên partition và `ExecutionContext` chứa điều kiện lọc, ví dụ `minId/maxId`. | Phải tạo phân vùng ổn định cho một lần chạy/restart. |
-| Manager step | Điều phối các partition và tổng hợp kết quả `StepExecution`. | Nó không nhất thiết đọc từng dòng dữ liệu nghiệp vụ. |
-| Worker step | Thực thi đọc, xử lý, ghi trên tập dữ liệu được giao. | Mỗi partition có `StepExecution` và checkpoint riêng. |
-| `@StepScope ItemReader` | Lấy biến từ `stepExecutionContext` để tạo reader cho partition hiện tại. | Tránh chia sẻ trạng thái reader giữa các partition. |
-| `TaskExecutor` / partition handler | Cho phép các worker step chạy đồng thời trong cùng JVM. | Giới hạn concurrency thực tế; `gridSize` không đồng nghĩa số thread. |
-| `JobRepository` | Lưu trạng thái manager/worker step và `ExecutionContext`. | Hỗ trợ retry/restart các partition, không thay thế idempotency nghiệp vụ. |
+| `Partitioner` | Creates partition names and `ExecutionContext` instances containing filter conditions, such as `minId/maxId`. | Must generate stable partitions for a run/restart. |
+| Manager step | Coordinates partitions and aggregates `StepExecution` results. | It does not necessarily read individual business data rows. |
+| Worker step | Executes reading, processing, and writing on its assigned dataset. | Each partition has its own `StepExecution` and checkpoint. |
+| `@StepScope ItemReader` | Extracts variables from `stepExecutionContext` to create a reader for the current partition. | Avoids sharing reader state across partitions. |
+| `TaskExecutor` / partition handler | Allows worker steps to execute concurrently within the same JVM. | Limits actual concurrency; `gridSize` does not equate to thread count. |
+| `JobRepository` | Persists manager/worker step state and `ExecutionContext`. | Supports retrying/restarting partitions, but does not replace business idempotency. |
 
-## 3. Chọn cách phân chia dữ liệu
+## 3. Choosing How to Partition Data
 
-### 3.1. Chia theo khoảng khóa tăng dần (ID range)
+### 3.1. Partitioning by Ascending Key Range (ID Range)
 
-Khi bảng có khóa số ổn định, index phù hợp và độ phân bố tương đối đều, đây thường là cách dễ vận hành nhất:
+When a table has a stable numeric key, an appropriate index, and a relatively even distribution, this is usually the easiest approach to operate:
 
 ```sql
 -- Partition 0
@@ -71,13 +71,13 @@ WHERE id >= :minId
 ORDER BY id ASC;
 ```
 
-Điều kiện `id >= :minId AND id < :maxId` là quy tắc bất biến, không thay bằng `BETWEEN` trên cả hai đầu nếu các khoảng chạm nhau. Với `BETWEEN 1 AND 250001` và `BETWEEN 250001 AND 500001`, ID 250001 bị lấy hai lần.
+The condition `id >= :minId AND id < :maxId` is an invariant rule; do not replace it with `BETWEEN` on both ends if the ranges touch. With `BETWEEN 1 AND 250001` and `BETWEEN 250001 AND 500001`, ID 250001 is read twice.
 
-Ưu điểm: điều kiện dễ kiểm tra, tận dụng range scan trên index, biết chính xác khoảng ID của mỗi partition. Nhược điểm: các khoảng có độ rộng ID bằng nhau có thể chứa số hàng khác nhau do xóa dữ liệu, ID nhảy số hoặc tập dữ liệu tập trung vào một giai đoạn. Khi lệch tải lớn, lấy ranh giới theo **số lượng hàng ước tính** từ thống kê/histogram hoặc từ danh sách mốc khóa đã chốt có thể cân bằng hơn.
+Pros: easy-to-verify predicates, leverages index range scans, and gives exact visibility into each partition's ID range. Cons: ranges of equal ID width may contain different numbers of rows due to deletions, ID gaps, or data clustered in a specific period. When skew is severe, deriving boundaries by **estimated row count** from statistics/histograms or from a pre-captured list of key milestones can produce better balance.
 
-### 3.2. Chia theo thời gian hoặc khóa nghiệp vụ
+### 3.2. Partitioning by Time or Business Key
 
-Thích hợp với dữ liệu đã partition vật lý theo ngày/tháng hoặc tuyến khách hàng:
+Suitable for data already physically partitioned by day/month or customer segment:
 
 ```sql
 SELECT id, occurred_at, amount
@@ -87,26 +87,26 @@ WHERE occurred_at >= :windowStart
 ORDER BY occurred_at, id;
 ```
 
-Nếu nhiều hàng có cùng `occurred_at`, chỉ sắp xếp theo thời gian chưa đủ ổn định: thêm `id` để tạo **thứ tự tổng xác định**. Với partition theo thời gian, các cửa sổ cũng nên dùng khoảng nửa mở.
+If multiple rows share the same `occurred_at`, sorting by timestamp alone is not deterministic enough: add `id` to establish a **deterministic total order**. For time-based partitions, windows should also use half-open intervals.
 
-Có thể phân chia theo `tenant_id`, `customer_id` hoặc shard key nếu workload có cô lập theo khách hàng. Khi một vài tenant rất lớn, cần chia nhỏ riêng các tenant đó để tránh một partition chạy lâu gấp nhiều lần phần còn lại.
+You can partition by `tenant_id`, `customer_id`, or a shard key if the workload is isolated per customer. When a few tenants are very large, those tenants must be further subdivided so a single partition does not run many times longer than the rest.
 
-### 3.3. Chia bằng hash/modulo
+### 3.3. Partitioning by Hash/Modulo
 
-Ví dụ `MOD(customer_id, 4) = 0, 1, 2, 3` có thể giúp cân bằng hơn khi ID phân bố không đều. Nhưng áp dụng hàm lên cột trong `WHERE` có thể ngăn việc dùng index thông thường, làm database quét nhiều dòng cho mỗi worker. Chỉ dùng nếu có generated/expression index, physical partition hỗ trợ hoặc đã đo bằng `EXPLAIN`. Đồng thời phải chú ý cách database xử lý giá trị âm, NULL và cú pháp modulo.
+For example, `MOD(customer_id, 4) = 0, 1, 2, 3` can improve balance when IDs are unevenly distributed. However, applying a function to a column in `WHERE` may prevent the use of a regular index, forcing the database to scan many rows for each worker. Only use this if you have a generated/expression index, physical partition support, or have verified the plan with `EXPLAIN`. You must also account for how the database handles negative values, NULLs, and modulo syntax.
 
-### 3.4. Cố định danh sách ID đầu vào (manifest)
+### 3.4. Fixing the Input ID List (Manifest)
 
-Nếu dữ liệu có thể thay đổi trong lúc job chạy và yêu cầu xử lý **chính xác tập dữ liệu tại một thời điểm**, có thể materialize danh sách ID cần xử lý vào bảng staging:
+If data can change while the job runs and you must process **the exact dataset at a point in time**, you can materialize the list of IDs to process into a staging table:
 
 ```sql
--- Tạo snapshot logic của danh sách công việc trước khi chạy các partition.
+-- Create a logical snapshot of the work list before running partitions.
 INSERT INTO batch_input_manifest (run_id, transaction_id)
 SELECT :runId, t.id
 FROM transactions t
 WHERE t.created_at < :cutoff;
 
--- Một partition chỉ đọc công việc thuộc run và dải ID được giao.
+-- Each partition reads only the work belonging to the run and its assigned ID range.
 SELECT t.id, t.account_id, t.amount
 FROM batch_input_manifest m
 JOIN transactions t ON t.id = m.transaction_id
@@ -116,28 +116,28 @@ WHERE m.run_id = :runId
 ORDER BY m.transaction_id;
 ```
 
-Bảng staging cần ràng buộc unique, ví dụ `(run_id, transaction_id)`, và index phục vụ `(run_id, transaction_id)`. Cách này cố định **tập ID**, nhưng giá trị các cột đọc từ bảng gốc vẫn có thể đổi. Muốn snapshot nội dung thực sự, phải lưu cả dữ liệu cần thiết vào staging, dùng cơ chế snapshot/temporal của database hoặc một chiến lược nhất quán khác đã được kiểm chứng.
+The staging table needs a unique constraint, such as `(run_id, transaction_id)`, and an index covering `(run_id, transaction_id)`. This fixes the **set of IDs**, though column values read from the source table may still change. If you need a true content snapshot, you must store the required columns in staging, use database snapshot/temporal features, or apply another verified consistency strategy.
 
-## 4. Paging, cursor và keyset trong mỗi partition
+## 4. Paging, Cursor, and Keyset Within Each Partition
 
-Partitioning quyết định **mỗi reader đọc dòng nào**; paging/cursor quyết định **mỗi reader lấy dòng bằng cách nào**.
+Partitioning decides **which rows each reader reads**; paging/cursor decides **how each reader fetches those rows**.
 
-| Cơ chế | Cách làm | Phù hợp | Rủi ro và lưu ý |
+| Mechanism | How it works | Best suited for | Risks and notes |
 | --- | --- | --- | --- |
-| `JdbcPagingItemReader` | Lấy dữ liệu theo từng trang bằng SQL do paging query provider tạo. | Bảng lớn, cần checkpoint và điều chỉnh page size. | Sort key phải ổn định/duy nhất; filter thay đổi có thể làm tập kết quả biến động. |
-| `JdbcCursorItemReader` | Mở JDBC cursor và lấy các bản ghi tuần tự, thường với `fetchSize`. | Truy vấn streaming có thể duy trì cursor/connection dài. | Mỗi partition giữ tài nguyên DB lâu; phải xác minh driver hỗ trợ streaming và cơ chế restart. |
-| Keyset pagination tự viết | Truy vấn `WHERE id > :lastSeenId ORDER BY id LIMIT :size`. | Muốn điều khiển điểm tiếp tục và độ ổn định theo khóa. | Phải lưu `lastSeenId` vào `ExecutionContext` và xử lý transaction/restart đúng. |
-| OFFSET pagination tự viết | `ORDER BY id LIMIT :size OFFSET :offset`. | Tập nhỏ, gần như bất biến. | OFFSET sâu thường chậm; insert/delete giữa các trang dễ làm dịch vị trí, gây lặp/bỏ sót. |
+| `JdbcPagingItemReader` | Fetches data page by page using SQL generated by a paging query provider. | Large tables needing checkpointing and tunable page size. | Sort key must be stable/unique; mutating filter columns can shift the result set. |
+| `JdbcCursorItemReader` | Opens a JDBC cursor and streams records sequentially, typically with `fetchSize`. | Streaming queries that can maintain a long-lived cursor/connection. | Each partition holds DB resources longer; verify driver streaming support and restart behavior. |
+| Custom keyset pagination | Queries `WHERE id > :lastSeenId ORDER BY id LIMIT :size`. | Full control over continuation point and key-based stability. | Must persist `lastSeenId` in `ExecutionContext` and handle transactions/restart accurately. |
+| Custom OFFSET pagination | `ORDER BY id LIMIT :size OFFSET :offset`. | Small, mostly immutable datasets. | Deep OFFSETs are usually slow; inserts/deletes between pages shift positions, causing duplicates/omissions. |
 
-Một lưu ý: `JdbcPagingItemReader` của Spring Batch không nên bị đánh đồng với vòng lặp tự viết `OFFSET`. Query provider của nó dùng sort key và các truy vấn trang dành riêng cho từng database để xác định điểm đọc tiếp theo. Dù vậy, **sort key phải tạo thứ tự độc nhất, không đổi trong quá trình đọc**; đó là tiền đề cho hành vi paging và restart ổn định.
+Note: Spring Batch's `JdbcPagingItemReader` should not be conflated with a hand-rolled `OFFSET` loop. Its query provider uses the sort key and database-specific paging queries to determine the next read position. Even so, **the sort key must produce a unique, immutable order throughout the read**; that is the prerequisite for stable paging and restart behavior.
 
-Đối với `JdbcCursorItemReader`, việc tạo **một cursor riêng cho mỗi partition** cũng cho phép đọc song song. Tuy nhiên, tăng số cursor đồng thời có thể kéo theo nhiều connection, snapshot/transaction lâu và memory trên server; hãy thử tải thực tế.
+For `JdbcCursorItemReader`, creating **a dedicated cursor per partition** also enables parallel reading. However, increasing concurrent cursors increases open connections, long-running snapshots/transactions, and server memory usage; always load test it.
 
-## 5. Ví dụ triển khai Spring Batch: partitioned reader theo dải ID
+## 5. Spring Batch Implementation Example: ID-Range Partitioned Reader
 
-Ví dụ sau dựa trên API builder quen thuộc của **Spring Batch 5.x** (cần đối chiếu chữ ký khi chuyển sang phiên bản khác). Giả sử bảng `transactions(id BIGINT PRIMARY KEY, amount DECIMAL)`, yêu cầu xử lý các ID từ 1 đến 1.000.000, có `JobRepository`, `PlatformTransactionManager` và `DataSource`. Các đoạn minh họa phần partition/read; `ItemWriter` và cấu hình Job chính được lược bớt để tập trung vào mục tiêu bài học.
+The following example uses the familiar builder API of **Spring Batch 5.x** (verify signatures when targeting another version). Assume a table `transactions(id BIGINT PRIMARY KEY, amount DECIMAL)`, a requirement to process IDs 1 through 1,000,000, and existing `JobRepository`, `PlatformTransactionManager`, and `DataSource` beans. The snippets focus on partitioning and reading; `ItemWriter` and the main `Job` configuration are omitted to keep focus on the lesson's objective.
 
-### 5.1. Partitioner tạo các khoảng rời nhau
+### 5.1. Partitioner Creating Disjoint Ranges
 
 ```java
 import java.util.HashMap;
@@ -184,18 +184,18 @@ public final class IdRangePartitioner implements Partitioner {
 }
 ```
 
-Với `new IdRangePartitioner(1L, 1_000_001L)` và `gridSize = 4`, ta có:
+With `new IdRangePartitioner(1L, 1_000_001L)` and `gridSize = 4`, we get:
 
-| Partition | minId | maxId (exclusive) | ID có thể đọc |
+| Partition | minId | maxId (exclusive) | Readable IDs |
 | --- | ---: | ---: | --- |
 | partition-0 | 1 | 250001 | 1…250000 |
 | partition-1 | 250001 | 500001 | 250001…500000 |
 | partition-2 | 500001 | 750001 | 500001…750000 |
 | partition-3 | 750001 | 1000001 | 750001…1000000 |
 
-Thuật toán chia **không lặp và không bỏ khoảng ID**, nhưng nó không bảo đảm số lượng bản ghi ở các khoảng bằng nhau. Nếu khoảng ID phải lấy từ `MIN(id)`/`MAX(id)` trong database, cần xác định và **cố định biên trên tại đầu lần chạy**; không liên tục tính lại `MAX(id)` mỗi khi khởi động lại job. Trong thực tế có thể đưa `runId`/`cutoff`/biên ID vào `JobParameters` hoặc lưu tại metadata/bảng manifest để tái sử dụng.
+The partitioning algorithm **neither duplicates nor skips any ID range**, though it does not guarantee equal record counts across ranges. If the ID range must be derived from `MIN(id)`/`MAX(id)` in the database, you must determine and **fix the upper bound at the start of the run**; do not recompute `MAX(id)` on every job restart. In practice, pass `runId`/`cutoff`/ID bounds via `JobParameters` or persist them in metadata/a manifest table for reuse.
 
-### 5.2. Reader riêng cho từng StepExecution
+### 5.2. Dedicated Reader per StepExecution
 
 ```java
 import java.math.BigDecimal;
@@ -239,16 +239,16 @@ class TransactionReaderConfig {
 }
 ```
 
-Đây là cấu hình trọng tâm:
+Key configuration details:
 
-- `@StepScope` tạo reader gắn với `StepExecution`; các expression lấy `minId`/`maxId` từ `ExecutionContext` của partition hiện tại.
-- `whereClause` lọc **chỉ** phạm vi được giao; `sortKeys` dùng `id` là khóa duy nhất, ổn định.
-- `pageSize(500)` là kích thước trang SQL cho reader, độc lập với `chunk(100)` trong worker step. Chẳng hạn một trang 500 item có thể được xử lý theo năm transaction chunk 100 item.
-- `saveState(true)` lưu checkpoint của reader trong `ExecutionContext` khi Spring Batch commit chunk. Reader cần `name` và không được dùng chung như một instance có trạng thái giữa các StepExecution.
+- `@StepScope` creates a reader bound to each `StepExecution`; the expressions extract `minId`/`maxId` from the current partition's `ExecutionContext`.
+- `whereClause` filters **only** the assigned range; `sortKeys` uses `id`, which is a unique, stable key.
+- `pageSize(500)` is the SQL page size for the reader, independent of `chunk(100)` in the worker step. For instance, one 500-item page may be processed across five 100-item chunk transactions.
+- `saveState(true)` persists the reader's checkpoint in `ExecutionContext` when Spring Batch commits a chunk. The reader requires a `name` and must not be shared as a stateful singleton across `StepExecution` instances.
 
-Với các phương án lọc dữ liệu phức tạp hơn, đưa thêm `runId`/`cutoff` vào tham số SQL, giữ điều kiện và sort key ổn định trong suốt vòng đời job.
+For more complex filtering, pass `runId`/`cutoff` as SQL parameters and keep both filter predicates and sort keys unchanged throughout the job lifecycle.
 
-### 5.3. Worker step và partition manager
+### 5.3. Worker Step and Partition Manager
 
 ```java
 import org.springframework.batch.core.Step;
@@ -303,78 +303,78 @@ Step transactionPartitionManager(
 }
 ```
 
-Đoạn cấu hình được đặt trong một lớp `@Configuration` hợp lệ và cần bổ sung import/bean writer cùng Job để thành ứng dụng hoàn chỉnh. Với Spring Batch 5.x, API `StepBuilder`/`PartitionStepBuilder` như trên mô tả **local partitioning**: nhiều worker step chạy trong cùng ứng dụng nhưng mỗi worker có `StepExecution` riêng. Nếu muốn đọc song song trên nhiều JVM, chuyển sang **remote partitioning** với cơ chế phân phối partition qua messaging; khi đó bản thân worker đọc dữ liệu từ database được giao.
+These beans belong in a valid `@Configuration` class and require the writer bean, `Job` definition, and imports to form a complete application. In Spring Batch 5.x, the `StepBuilder`/`PartitionStepBuilder` setup above implements **local partitioning**: multiple worker steps run within the same application, each with its own `StepExecution`. To parallelize reads across multiple JVMs, switch to **remote partitioning**, distributing partitions over messaging so each worker reads its assigned database slice directly.
 
-**Cần phân biệt ba giới hạn:** `gridSize = 4` yêu cầu tối đa bốn phân vùng được tạo trong ví dụ; thread pool cho phép tối đa bốn task đang chạy; database/HikariCP phải có đủ connection và năng lực xử lý truy vấn. Tăng `gridSize` lên 16 khi pool chỉ có bốn worker thread không tự biến 16 truy vấn thành đồng thời. Trong ví dụ thực, ID range không nên hard-code; khởi tạo từ tham số/cutoff được chốt theo mỗi job.
+**Distinguish three separate limits:** `gridSize = 4` requests at most four partitions to be created in the example; the thread pool allows at most four concurrently executing tasks; and the database/HikariCP must have enough connections and query capacity. Increasing `gridSize` to 16 when the pool only has four worker threads does not make 16 queries run simultaneously. In production, ID ranges should not be hard-coded; initialize them from job parameters or a cutoff fixed per job run.
 
-## 6. Tính nhất quán dữ liệu khi nhiều reader cùng chạy
+## 6. Data Consistency When Multiple Readers Run Concurrently
 
-### 6.1. Tập dữ liệu có thể đổi trong lúc job đang quét
+### 6.1. The Dataset May Mutate While the Job Scans
 
-Giả sử manager chốt `id < 1_000_001`. Các partition là rời nhau, nhưng không có nghĩa chúng nhìn thấy **cùng một ảnh chụp database**:
+Suppose the manager fixes `id < 1_000_001`. The partitions are disjoint, yet that does not mean they observe **the same database snapshot**:
 
-- Transaction mới insert với ID lớn hơn biên trên sẽ không nằm trong job này; điều đó phù hợp khi biên được chốt.
-- Bản ghi bị cập nhật/xóa trước lúc một partition đọc có thể thay đổi kết quả. Một ID bị xóa vẫn không tạo trùng, nhưng có thể tạo thiếu so với yêu cầu "tất cả dòng tồn tại ở thời điểm bắt đầu".
-- Nếu điều kiện `WHERE status = 'NEW'` trong khi worker chuyển `status` thành `PROCESSED`, tập bản ghi đủ điều kiện thay đổi giữa các trang. Khi đó một reader sử dụng phân trang theo vị trí có thể bỏ sót hoặc lặp; dù dùng sort key, việc sửa điều kiện lọc vẫn cần được phân tích và kiểm thử.
-- Mức cô lập `READ COMMITTED` phổ biến cho phép mỗi truy vấn thấy dữ liệu đã commit ở thời điểm khác nhau. Ngay cả `REPEATABLE READ` trên từng transaction chunk cũng không tự tạo snapshot chung cho **toàn bộ job phân tán qua nhiều connection/transaction**.
+- Newly inserted transactions with IDs above the upper bound will be excluded from this run, which is expected when the boundary is fixed.
+- Records updated or deleted before a partition reads them can alter the output. A deleted ID still will not cause duplicates, though it may cause missing output relative to a requirement for "all rows existing at job start time."
+- If the filter is `WHERE status = 'NEW'` while workers update `status` to `PROCESSED`, the eligible set shrinks between pages. A position-based reader may skip or duplicate items; even with a sort key, mutating filter predicates requires careful analysis and testing.
+- The common `READ COMMITTED` isolation level allows each query to see data committed at different times. Even `REPEATABLE READ` per chunk transaction does not create a shared snapshot across **an entire job spanning multiple connections and transactions**.
 
-Các chiến lược, từ đơn giản đến nghiêm ngặt:
+Strategies, from simplest to strictest:
 
-1. **Input bất biến trong lúc chạy:** đọc theo ID/cutoff và không sửa các cột dùng lọc/sắp xếp. Phù hợp với bảng append-only.
-2. **Chốt high-water mark:** ghi nhận `maxId` hoặc `cutoff` ở đầu job, chỉ lấy dữ liệu nằm trong giới hạn đã chốt. Cách này **không** tự đóng băng giá trị bản ghi hay ngăn insert được backfill với ID thấp hơn.
-3. **Snapshot danh sách ID hoặc staging:** materialize tập khóa/cột đầu vào cho `runId` trước khi chạy partition. Chi phí thêm dung lượng/ghi staging đổi lại khả năng giải thích và khôi phục tốt hơn.
-4. **Tính năng snapshot của database:** dùng temporal table, exported snapshot, point-in-time read hoặc cơ chế tương đương nếu hệ quản trị hỗ trợ, chấp nhận chi phí và giới hạn riêng của nó.
+1. **Immutable input during execution:** read by ID/cutoff and never modify columns used for filtering or sorting. Works well for append-only tables.
+2. **Fixed high-water mark:** capture `maxId` or `cutoff` at job start and only read data within those fixed bounds. This does **not** freeze row values or prevent backfilled inserts with lower IDs.
+3. **ID list snapshot or staging:** materialize input keys/columns for `runId` before launching partitions. Extra storage and staging write overhead buys better auditability and recovery.
+4. **Database snapshot features:** use temporal tables, exported snapshots, point-in-time reads, or equivalent mechanisms if supported by your DBMS, accepting their specific costs and constraints.
 
-Hãy chọn chiến lược theo hợp đồng dữ liệu nghiệp vụ: "mọi dòng có tại T0", "mọi dòng phát sinh trước cutoff", hay "dòng nào thỏa điều kiện tại lúc được quét" là các yêu cầu khác nhau.
+Choose a strategy based on the business data contract: "every row existing at T0," "every row created before cutoff," and "whichever rows match the condition at scan time" are distinct requirements.
 
-### 6.2. Hai lớp chống trùng khác nhau
+### 6.2. Two Separate Layers of Deduplication
 
-**Không trùng ở mức đọc**: `WHERE` của các partition tạo một phép chia không giao nhau theo khóa, ví dụ `[minId,maxId)`.
+**Read-level non-overlap**: partition `WHERE` clauses form a disjoint split by key, such as `[minId, maxId)`.
 
-**Không trùng ở mức tác động nghiệp vụ**: writer phải an toàn khi chunk được retry, partition được restart, hoặc một job mới xử lý lại dữ liệu cũ. Ví dụ:
+**Business-effect idempotency**: the writer must be safe when a chunk is retried, a partition is restarted, or a new job reprocesses older data. For example:
 
 ```sql
--- Cần chọn cú pháp UPSERT theo hệ quản trị cụ thể.
+-- Choose the UPSERT syntax appropriate for your specific DBMS.
 CREATE TABLE transaction_summary (
     transaction_id BIGINT PRIMARY KEY,
     normalized_amount DECIMAL(18,2) NOT NULL
 );
 
--- Ý tưởng: INSERT ... ON CONFLICT / MERGE / UPDATE-THEN-INSERT
--- theo transaction_id, thay vì ghi bản ghi kết quả không có khóa.
+-- Idea: INSERT ... ON CONFLICT / MERGE / UPDATE-THEN-INSERT
+-- by transaction_id, instead of writing keyless result rows.
 ```
 
-Đừng trông chờ partitioning bảo đảm exactly-once qua toàn bộ DB nguồn, JobRepository và DB đích. Transaction ghi kết quả có thể commit rồi worker chết trước khi manager hoặc JobRepository ghi nhận checkpoint. Khi restart, dữ liệu đó có thể được xử lý lại. Sử dụng khóa nghiệp vụ, idempotent UPSERT, deduplication hoặc outbox nếu tác động ra dịch vụ ngoài.
+Do not rely on partitioning to guarantee end-to-end exactly-once semantics across the source DB, `JobRepository`, and target DB. A write transaction may commit right before a worker crashes and before the manager or `JobRepository` persists the checkpoint. On restart, that data may be reprocessed. Use business keys, idempotent UPSERTs, deduplication, or an outbox when affecting external services.
 
-## 7. Retry, restart và checkpoint của parallel reader
+## 7. Retry, Restart, and Checkpointing for Parallel Readers
 
-Mỗi partition có trạng thái riêng trong `JobRepository`. Khi một worker step thất bại, cơ chế restart của Spring Batch có thể chạy lại các partition chưa hoàn tất, dựa vào tên partition/`ExecutionContext` và quy tắc restart hiện hành. Vì vậy:
+Each partition has its own status in `JobRepository`. When a worker step fails, Spring Batch's restart mechanism can re-run only incomplete partitions based on partition names, `ExecutionContext`, and active restart rules. Therefore:
 
-- **Giữ tên và ranh giới partition ổn định** cho cùng JobInstance. Không đổi thuật toán chia hoặc `gridSize` giữa chừng khi restart nếu làm thay đổi ánh xạ tên partition ↔ dải ID đã chạy.
-- Reader cần `saveState(true)`, tên xác định và state riêng từng StepExecution. Với paging, checkpoint phụ thuộc thứ tự sort và tính ổn định của tập kết quả.
-- Chunk transaction commit output và cập nhật checkpoint không nên bị giả định nguyên tử nếu chúng đi qua những transaction manager/tài nguyên khác nhau.
-- Lỗi tạm thời (deadlock, connection timeout) có thể retry với backoff, giới hạn số lần và chính sách phù hợp. Lỗi dữ liệu không thể khắc phục cần được ghi rõ, skip/quarantine theo quy tắc nghiệp vụ; không thử vô hạn.
-- Phải kiểm thử cả restart sau khi một số partition đã COMPLETED, một partition FAILED và một partition đang xử lý dở. Đảm bảo chỉ chạy lại phần cần thiết và không làm sai output.
+- **Keep partition names and boundaries stable** for a given `JobInstance`. Never change the partitioning algorithm or `gridSize` mid-way across restarts if doing so alters the mapping between partition names and previously processed ID ranges.
+- Readers need `saveState(true)`, a deterministic name, and per-`StepExecution` state. With paging, checkpoints depend on sort order and result-set stability.
+- Do not assume chunk output commits and checkpoint updates are atomic if they span different transaction managers or resources.
+- Transient errors (deadlocks, connection timeouts) can be retried with backoff, capped retry limits, and an appropriate retry policy. Non-recoverable data errors must be logged clearly and skipped/quarantined per business rules; never retry indefinitely.
+- You must test restarting after some partitions are `COMPLETED`, one partition is `FAILED`, and another was interrupted mid-run. Verify only the necessary work re-runs and output remains accurate.
 
-Ví dụ: bốn partition đã đọc lần lượt 250.000 ID. P0/P1/P2 thành công, P3 lỗi sau khi xử lý 30.000 bản ghi. Khi chạy lại cùng JobInstance, Spring Batch dùng metadata để quyết định partition nào phải restart và lấy state đọc tương ứng. Nếu bạn **tính lại** dải ID P3 theo `MAX(id)` hiện tại, checkpoint cũ không còn tương ứng với cùng tập dữ liệu; đây là nguyên nhân thực tế của việc thiếu/trùng dữ liệu khó tìm.
+Example: four partitions each cover 250,000 IDs. P0/P1/P2 succeed, while P3 fails after processing 30,000 records. When restarting the same `JobInstance`, Spring Batch inspects metadata to decide which partitions must restart and restores their read state. If you **recompute** P3's ID range using the current `MAX(id)`, the old checkpoint no longer aligns with the same dataset—a common root cause of elusive missing or duplicate data bugs.
 
-### Checklist cho reader có thể restart
+### Checklist for Restartable Readers
 
-| Kiểm tra | Lý do |
+| Check | Reason |
 | --- | --- |
-| Partition có tên cố định (`partition-0`, …) gắn với biên đã lưu | Metadata step có thể ánh xạ trở lại đúng công việc. |
-| Sort key độc nhất, ổn định, có index | Paging có thứ tự xác định và tránh quét/sắp xếp quá nặng. |
-| Reader được tạo theo `@StepScope` | Mỗi StepExecution có vị trí đọc và checkpoint riêng. |
-| Tập input có cutoff/snapshot rõ | Tránh đọc thêm/bỏ sót do dữ liệu nguồn đổi. |
-| Writer idempotent | Retry và restart không gây kết quả nghiệp vụ trùng. |
-| Test kill/restart ở giữa chunk, giữa partition | Kiểm tra hành vi dưới lỗi thực thay vì chỉ happy path. |
+| Partitions have fixed names (`partition-0`, …) bound to saved boundaries | Step metadata can map back to the exact same slice of work. |
+| Unique, stable, indexed sort key | Paging produces deterministic order without heavy scans or sorts. |
+| Reader is defined with `@StepScope` | Each `StepExecution` keeps an isolated read position and checkpoint. |
+| Input set has an explicit cutoff/snapshot | Prevents reading extra rows or missing rows due to source mutations. |
+| Idempotent writer | Retries and restarts do not produce duplicate business effects. |
+| Tested kill/restart mid-chunk and mid-partition | Validates behavior under real failure instead of only the happy path. |
 
-## 8. Tối ưu truy vấn và số kết nối
+## 8. Optimizing Queries and Connection Counts
 
-Parallel read thường thất bại về hiệu năng khi mỗi worker chạy một truy vấn rất tốn tài nguyên hoặc DB đã bão hòa. Trước khi mở rộng, cần xem **execution plan**:
+Parallel reads often underperform when each worker runs an expensive query or when the database is already saturated. Before scaling out, inspect the **execution plan**:
 
 ```sql
--- Cú pháp cụ thể của EXPLAIN/ANALYZE tùy database.
+-- Exact EXPLAIN/ANALYZE syntax depends on the database.
 EXPLAIN
 SELECT id, amount
 FROM transactions
@@ -382,83 +382,83 @@ WHERE id >= 250001 AND id < 500001
 ORDER BY id ASC;
 ```
 
-Ưu tiên index hỗ trợ đồng thời `WHERE` và `ORDER BY`. Chỉ lấy cột cần thiết, tránh `SELECT *` khi có cột LOB lớn, và kiểm tra có range scan hợp lý thay vì full table scan/hàng loạt external sort. Nếu câu truy vấn có `tenant_id = :tenantId`, `status = :status` và `ORDER BY id`, nên xem xét index ghép dựa trên phân bố dữ liệu và execution plan cụ thể; không áp dụng một thứ tự cột index cho mọi DB.
+Prefer indexes that support both `WHERE` and `ORDER BY`. Select only the required columns, avoid `SELECT *` when large LOB columns exist, and verify a clean range scan instead of full table scans or massive external sorts. If the query filters by `tenant_id = :tenantId`, `status = :status`, and `ORDER BY id`, evaluate a composite index based on data distribution and the actual execution plan; do not assume a single column ordering fits every database.
 
-**Các tham số cần chỉnh cùng nhau:**
+**Parameters to tune together:**
 
-| Tham số | Điều nó kiểm soát | Cái giá của việc tăng quá mức |
+| Parameter | What it controls | Cost of increasing excessively |
 | --- | --- | --- |
-| Số partition | Số phần việc logic và độ mịn khi cân bằng tải. | Nhiều step metadata, overhead khởi tạo, chờ điều phối. |
-| Kích thước thread pool | Số worker step cục bộ có thể chạy đồng thời. | Nhiều kết nối, CPU, memory, lock, áp lực DB. |
-| DB connection pool | Số connection có thể cấp trong một JVM. | Chạm giới hạn DB, tăng transaction cạnh tranh, thiếu pool cho luồng khác. |
-| `pageSize` | Số bản ghi mỗi truy vấn paging. | Page quá lớn tốn bộ nhớ; quá nhỏ tăng round trip. |
-| `fetchSize` | Gợi ý số dòng JDBC fetch cho driver/cursor. | Phụ thuộc driver, không bảo đảm streaming; quá lớn tốn bộ nhớ. |
-| `chunkSize` | Số item trong một chunk transaction của Spring Batch. | Commit thưa hơn, lock/rollback lớn hơn, khó retry phần nhỏ. |
-| Batch write size | Số câu lệnh được gom khi ghi output. | Lock/transaction lớn hoặc giới hạn tham số DB. |
+| Partition count | Number of logical work slices and load-balancing granularity. | Excess step metadata, startup overhead, coordination wait. |
+| Thread pool size | Number of local worker steps running concurrently. | More connections, CPU, memory, lock contention, DB pressure. |
+| DB connection pool | Number of connections available within a single JVM. | Hitting DB limits, higher transaction contention, starving other threads. |
+| `pageSize` | Number of records per paging query. | Oversized pages consume memory; undersized pages increase round trips. |
+| `fetchSize` | JDBC fetch-size hint for the driver/cursor. | Driver-dependent, does not guarantee streaming; too large consumes memory. |
+| `chunkSize` | Number of items in a Spring Batch chunk transaction. | Less frequent commits, larger locks/rollbacks, coarser retries. |
+| Batch write size | Number of statements batched during output writes. | Larger locks/transactions or hitting DB parameter limits. |
 
-Ví dụ: pool 10 connection trong một JVM không có nghĩa nên cấu hình 10 worker đọc cùng lúc nếu job còn manager, writer, thống kê và tác vụ khác dùng DB. Với bốn worker, mỗi worker có thể giữ connection đọc đồng thời xin thêm connection ghi; nhu cầu kết nối phụ thuộc implementation reader, writer và transaction manager. Đo số connection thực ở đỉnh tải, timeout chờ connection và giới hạn trên toàn cụm.
+Example: having a 10-connection pool in one JVM does not mean you should configure 10 concurrent reader workers if the job also shares the DB with the manager, writers, metrics, and other tasks. With four workers, each worker might hold a read connection while simultaneously requesting a write connection; exact connection demand depends on the reader, writer, and transaction manager implementations. Measure peak active connections, connection wait timeouts, and cluster-wide limits.
 
-Ở mô hình remote partitioning, **mỗi JVM worker có pool riêng**, nên tổng số connection có thể tăng xấp xỉ theo số replica. Cần quy hoạch ở mức toàn database, không chỉ nhìn cấu hình HikariCP của từng service.
+In remote partitioning, **each worker JVM has its own connection pool**, so total connections scale roughly with the number of replicas. Capacity planning must happen at the database level, not just inside an individual service's HikariCP config.
 
-### Ví dụ hiệu năng và cách đọc số liệu
+### Throughput Example and Reading the Numbers
 
-Giả sử đọc 2,4 triệu bản ghi:
+Suppose we read 2.4 million records:
 
-| Số worker đọc đồng thời | Thời gian hoàn thành | Throughput xấp xỉ | Nhận xét |
+| Concurrent read workers | Completion time | Approx. throughput | Observations |
 | ---: | ---: | ---: | --- |
-| 1 | 60 phút | 667 dòng/giây | Baseline. |
-| 2 | 34 phút | 1.176 dòng/giây | Tăng tốc khá tốt. |
-| 4 | 22 phút | 1.818 dòng/giây | Lợi ích bắt đầu giảm. |
-| 8 | 21 phút | 1.905 dòng/giây | Gần bão hòa; cần đo xem nghẽn I/O, pool hay CPU DB. |
+| 1 | 60 minutes | 667 rows/sec | Baseline. |
+| 2 | 34 minutes | 1,176 rows/sec | Solid speedup. |
+| 4 | 22 minutes | 1,818 rows/sec | Diminishing returns begin. |
+| 8 | 21 minutes | 1,905 rows/sec | Near saturation; profile whether I/O, pool, or DB CPU is the bottleneck. |
 
-Đây là **dữ liệu giả định để minh họa phép đo**, không phải benchmark Spring Batch. Với bốn worker, `speedup = 60/22 ≈ 2,73` và hiệu suất song song `≈ 2,73/4 = 68%`. Nếu tăng từ bốn lên tám worker chỉ giảm một phút mà DB chạm ngưỡng I/O, tối ưu truy vấn, cách chia hoặc vị trí đặt worker thường có ích hơn tăng replica.
+These are **illustrative hypothetical numbers for measurement methodology**, not a Spring Batch benchmark. With four workers, `speedup = 60/22 ≈ 2.73` and parallel efficiency `≈ 2.73/4 = 68%`. If scaling from four to eight workers saves only one minute while the DB hits its I/O ceiling, optimizing queries, partitioning boundaries, or worker placement helps far more than adding replicas.
 
-Theo dõi tối thiểu: throughput mỗi partition, độ lệch thời gian hoàn thành giữa các partition, p95/p99 latency query, số lần fetch/round trip, connection wait, CPU/IOPS của DB, lock/deadlock, replication lag (nếu đọc replica), GC và thời gian commit. Kết hợp metric Spring Batch `readCount`, `writeCount`, `skipCount`, `commitCount` với metric database để phân biệt lỗi xử lý và nghẽn đọc.
+Monitor at a minimum: throughput per partition, completion time skew across partitions, p95/p99 query latency, fetch/round-trip counts, connection wait times, DB CPU/IOPS, locks/deadlocks, replication lag (if reading from a replica), GC pauses, and commit times. Correlate Spring Batch metrics (`readCount`, `writeCount`, `skipCount`, `commitCount`) with database metrics to separate processing errors from read bottlenecks.
 
-## 9. Local và remote parallel read: chọn kiến trúc
+## 9. Local vs. Remote Parallel Read: Choosing an Architecture
 
-| Kiến trúc | Nơi đọc database | Điểm phù hợp | Ràng buộc |
+| Architecture | Where the database is read | Best fit | Constraints |
 | --- | --- | --- | --- |
-| Multi-threaded step | Có thể dùng reader chia sẻ hoặc reader được thiết kế riêng cho concurrency. | Ít thay đổi cấu trúc ứng dụng. | Thread safety và checkpoint phức tạp; không tự chia input theo WHERE. |
-| Parallel independent steps | Mỗi step đọc nguồn riêng. | Các nguồn/bảng hoặc workflow vốn độc lập. | Số step cố định, dễ trùng dữ liệu nếu không quy hoạch. |
-| **Local partitioning** | Nhiều StepExecution trong một JVM, reader và WHERE riêng. | Dễ bắt đầu, có JobRepository và checkpoint mỗi partition. | CPU/memory/pool của một máy; cùng nguồn DB. |
-| **Remote partitioning** | Mỗi worker JVM đọc dải dữ liệu riêng từ DB. | Cần mở rộng thêm máy/JVM, dữ liệu có thể chia phân vùng. | Cần broker/điều phối, hạn chế tổng connection, giám sát worker và retry. |
-| Remote chunking | **Manager** đọc DB rồi gửi chunk item cho worker xử lý/ghi. | Đọc nhanh, xử lý/ghi nặng. | Reader manager vẫn là điểm tập trung, không giải quyết bottleneck đọc. |
+| Multi-threaded step | Uses a shared reader or one specifically built for concurrency. | Minimal structural change to the application. | Thread safety and checkpointing are complex; does not automatically split input via `WHERE`. |
+| Parallel independent steps | Each step reads its own source. | Naturally independent sources, tables, or workflows. | Fixed step count, easy to duplicate data without careful planning. |
+| **Local partitioning** | Multiple `StepExecution` instances in one JVM, each with its own reader and `WHERE` clause. | Easy starting point with `JobRepository` and per-partition checkpoints. | Bound by single-machine CPU/memory/pool; shares the same DB source. |
+| **Remote partitioning** | Each worker JVM reads its assigned slice directly from the DB. | Needs horizontal scaling across machines/JVMs and data is partitionable. | Requires a broker/coordination, total connection caps, worker monitoring, and retry handling. |
+| Remote chunking | The **manager** reads the DB and sends item chunks to workers for processing/writing. | Fast reads, heavy processing/writing. | The manager reader remains a single point, so it does not solve read bottlenecks. |
 
-Nếu bottleneck chính nằm ở **đọc nguồn**, local hoặc remote partitioning là ứng viên tự nhiên. Nếu chỉ xử lý từng bản ghi nặng còn reader không nghẽn, remote chunking hoặc multi-threaded processing có thể đủ. Nếu database không chịu thêm I/O, thay kiến trúc xử lý chưa chắc giúp; có thể cần read replica được kiểm chứng, thay đổi indexing/query, CDC, snapshot staging hoặc phân vùng dữ liệu ở tầng database.
+If the primary bottleneck is **reading from the source**, local or remote partitioning is the natural candidate. If only per-record processing is heavy while the reader keeps up easily, remote chunking or multi-threaded processing may suffice. If the database cannot handle additional I/O, changing the processing topology alone may not help; you may need a verified read replica, indexing/query tuning, CDC, snapshot staging, or database-level table partitioning.
 
-## 10. Lộ trình triển khai và kiểm thử
+## 10. Implementation and Testing Roadmap
 
-Một lộ trình thực tế để chạy trên production:
+A practical roadmap for production readiness:
 
-1. **Đo baseline một reader:** ghi nhận thời gian đọc, throughput, query plan, CPU/IO, connection và tài nguyên của writer.
-2. **Định nghĩa tập input:** xác định watermark/cutoff, biên dải ID và yêu cầu nhất quán khi hàng bị insert/update/delete.
-3. **Chọn partition key:** kiểm tra unique, index, độ lệch dữ liệu và nguy cơ hot partition; tránh điều kiện chỉ tối ưu trên giấy.
-4. **Cấu hình reader theo StepScope:** bảo đảm mỗi partition có WHERE, sort key và checkpoint riêng; cấu hình page size/chunk size được đo.
-5. **Bắt đầu concurrency thấp:** thử 2 rồi 4 worker; tăng theo số liệu thay vì đặt theo số core đơn thuần.
-6. **Kiểm tra tổng DB load:** nguồn, đích, replica, transaction lock và pool của toàn hệ thống; thắt số worker nếu vượt ngưỡng.
-7. **Kiểm thử restart có lỗi:** kill một worker/manager, ngắt connection, retry deadlock, thử dữ liệu nguồn đổi trong lúc chạy.
-8. **Quan sát và đối soát:** so sánh số ID trong tập input với số ID kết quả duy nhất; truy dấu partition ID và JobExecution khi thiếu/trùng.
+1. **Measure single-reader baseline:** record read duration, throughput, query plans, CPU/I/O, connections, and writer resource usage.
+2. **Define the input set:** establish watermarks/cutoffs, ID range bounds, and consistency expectations for concurrent inserts/updates/deletes.
+3. **Select a partition key:** verify uniqueness, indexing, data skew, and hot-partition risks; avoid predicates that only look good on paper.
+4. **Configure `@StepScope` readers:** ensure each partition has isolated `WHERE` clauses, sort keys, and checkpoints; tune measured page size and chunk size.
+5. **Start with low concurrency:** test 2 then 4 workers; scale based on metrics rather than blindly matching CPU core count.
+6. **Verify total DB load:** check source, target, replicas, transaction locks, and system-wide connection pools; throttle workers if thresholds are exceeded.
+7. **Test failure and restart:** kill a worker/manager mid-run, drop connections, trigger deadlock retries, and mutate source rows during execution.
+8. **Observe and reconcile:** compare source input ID counts with unique output ID counts; trace partition IDs and `JobExecution` IDs when discrepancies occur.
 
-Những bài kiểm thử tối thiểu:
+Minimum test scenarios:
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| ID 1…20, 4 partitions, chunk nhỏ | Mỗi ID xuất hiện **một lần** ở mức input logic, không có khoảng giao nhau. |
-| Có lỗ hổng ID (1, 2, 1000) | Không mất dữ liệu dù một vài partition rỗng. |
-| Dữ liệu lệch: 80% hàng ở một khoảng | Phát hiện straggler và điều chỉnh ranh giới theo dữ liệu thực. |
-| Insert/update/delete trong lúc job chạy | Kết quả đúng theo chính sách cutoff/snapshot đã định nghĩa. |
-| Một partition thất bại rồi restart | Giữ ranh giới ổn định, checkpoint đúng, output không trùng. |
-| Connection pool gần giới hạn | Có backpressure/giới hạn worker, không đẩy DB vào timeout dây chuyền. |
-| Tăng 2 → 4 → 8 worker | Tìm được điểm throughput không còn cải thiện tương xứng với chi phí DB. |
+| IDs 1…20, 4 partitions, small chunks | Every ID appears **once** at the logical input level with no overlapping ranges. |
+| ID gaps (1, 2, 1000) | Zero data loss even when some partitions are empty. |
+| Skewed data: 80% of rows in one range | Stragglers are detected and boundaries are adjusted to reflect actual data distribution. |
+| Inserts/updates/deletes during job execution | Results match the defined cutoff/snapshot policy. |
+| One partition fails, then restarts | Boundaries remain stable, checkpoints restore properly, and output has no duplicates. |
+| Connection pool near saturation | Backpressure/worker limits hold without cascading DB timeouts. |
+| Scaling 2 → 4 → 8 workers | Identify the inflection point where throughput gains no longer justify DB cost. |
 
-## 11. Những điểm cần nhớ
+## 11. Key Takeaways
 
-Đọc song song hiệu quả bắt đầu bằng **phân chia tập dữ liệu chính xác và ổn định**, sau đó mới tăng concurrency. Spring Batch partitioning cho phép mỗi partition dùng reader riêng, điều kiện WHERE riêng và lưu trạng thái trong JobRepository; đây thường là nền tảng dễ kiểm soát hơn việc chia sẻ một reader giữa nhiều luồng. Paging/cursor cần sort key/index và cấu hình fetch phù hợp; restart cần partition identity cùng checkpoint bất biến; output cần idempotent vì lỗi có thể làm dữ liệu được xử lý lại.
+Effective parallel reading starts with **accurate, stable dataset partitioning**, and only then increases concurrency. Spring Batch partitioning gives each partition its own reader, `WHERE` clause, and `JobRepository` state—an approach that is generally far easier to reason about and control than sharing a single reader across threads. Paging and cursors require proper sort keys, indexes, and fetch tuning; restarts require immutable partition identities and checkpoints; and outputs must be idempotent because failures can trigger reprocessing.
 
-Với workload dữ liệu lớn, câu hỏi không chỉ là "bao nhiêu worker" mà là: **database có đang là bottleneck, các truy vấn có tránh được quét trùng, pool/IO có đủ và dữ liệu có thể được đối soát sau restart hay không?** Chỉ khi đo và trả lời được những câu hỏi đó, việc tăng số reader mới đem lại hiệu năng có thể dự đoán và vận hành bền vững.
+For large data workloads, the question is not merely "how many workers," but rather: **is the database the bottleneck, do queries avoid overlapping scans, are connection pools and I/O sufficient, and can the data be reconciled after a restart?** Only once you measure and answer those questions will adding more readers yield predictable performance and sustainable operations.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html)
 - [Spring Batch Reference — Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/index.html)

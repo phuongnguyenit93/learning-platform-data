@@ -1,40 +1,40 @@
-# suspend, Flow và chuyển đổi từ Mono hoặc Flux
+# suspend, Flow, and Converting from Mono or Flux
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong Spring Data, một chức năng truy cập dữ liệu có thể được biểu diễn bằng Reactor hoặc bằng Kotlin coroutines khi module store có hạ tầng phù hợp:
+In Spring Data, a data access feature can be expressed using Reactor or Kotlin coroutines when the store module has suitable infrastructure:
 
-- Reactor sử dụng `Mono<T>` và `Flux<T>`.
-- Coroutine sử dụng hàm `suspend` cho một kết quả hoặc completion.
-- `Flow<T>` biểu diễn một chuỗi kết quả được thu thập theo cơ chế coroutine.
+- Reactor uses `Mono<T>` and `Flux<T>`.
+- Coroutines use `suspend` functions for a single result or completion.
+- `Flow<T>` represents a sequence of results collected through coroutine mechanisms.
 
-Chuyển đổi giữa các hình thức này cần giữ nguyên ý nghĩa của số lượng kết quả, sự vắng mặt, lỗi và vòng đời thực thi. Việc thay `Mono<T>` bằng `T` mà không xét kết quả rỗng có thể làm thay đổi hợp đồng nghiệp vụ.
+Converting between these forms must preserve the semantics of result count, absence, errors, and execution lifecycle. Replacing `Mono<T>` with `T` without considering empty results can alter the business contract.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-1. Chọn `suspend fun ...: T`, `T?`, `Unit` hoặc `Flow<T>` theo kết quả thực tế.
-2. Dùng adapter thay cho `block()` và subscription thủ công.
-3. Phân biệt chuyển đổi tín hiệu với thay đổi đặc tính I/O.
-4. Giữ rõ cancellation, context và transaction khi nối Reactor với coroutine.
-5. Áp dụng các cách kết hợp đó cho repository của một store được hỗ trợ.
+1. Choose `suspend fun ...: T`, `T?`, `Unit`, or `Flow<T>` based on actual outcomes.
+2. Use adapters instead of `block()` and manual subscriptions.
+3. Distinguish signal adaptation from changing I/O characteristics.
+4. Keep cancellation, context, and transactions clear when bridging Reactor and coroutines.
+5. Apply those patterns to a repository of a supported store.
 
-Ví dụ cụ thể dùng R2DBC. Commons cung cấp các abstraction chung, còn driver, mapping và transaction phải được cấu hình theo module store. Không suy rằng một repository JPA đồng bộ trở thành non-blocking chỉ vì được gọi từ hàm suspend.
+The concrete example uses R2DBC. Commons provides the shared abstractions, while drivers, mapping, and transactions must be configured per store module. Do not infer that a synchronous JPA repository becomes non-blocking merely by being called from a suspend function.
 
-## 1. Chọn kiểu kết quả trước khi chọn adapter
+## 1. Choose the Result Type Before Choosing an Adapter
 
-Bắt đầu từ câu hỏi nghiệp vụ: một thao tác cần trả bao nhiêu giá trị và có chấp nhận không tìm thấy hay không?
+Start with the business question: how many values must an operation return, and is "not found" acceptable?
 
-| Hợp đồng kết quả | Dạng Reactor | Dạng coroutine phù hợp |
+| Result Contract | Reactor Form | Suitable Coroutine Form |
 |---|---|---|
-| Bắt buộc một giá trị | `Mono<T>` cùng chính sách lỗi nếu rỗng | `suspend fun ...: T` |
-| Không hoặc một giá trị | `Mono<T>` | `suspend fun ...: T?` |
-| Hoàn tất, không có dữ liệu trả về | `Mono<Void>` | `suspend fun ...: Unit` |
-| Không đến nhiều giá trị | `Flux<T>` | `fun ...: Flow<T>` |
-| Một collection đã gom xong | `Mono<List<T>>` | `suspend fun ...: List<T>` |
+| Exactly one required value | `Mono<T>` with an error policy if empty | `suspend fun ...: T` |
+| Zero or one value | `Mono<T>` | `suspend fun ...: T?` |
+| Completion, no returned data | `Mono<Void>` | `suspend fun ...: Unit` |
+| Zero to many values | `Flux<T>` | `fun ...: Flow<T>` |
+| A fully gathered collection | `Mono<List<T>>` | `suspend fun ...: List<T>` |
 
-Các hàng này biểu diễn hợp đồng, không phải phép đổi tên kiểu tự động.
+These rows express contracts, not mechanical type renaming.
 
-Ví dụ:
+For example:
 
 ```kotlin
 suspend fun findProduct(id: Long): Product?
@@ -43,19 +43,19 @@ suspend fun deleteProduct(id: Long)
 fun findActiveProducts(): Flow<Product>
 ```
 
-`findProduct` cho phép không có kết quả. `requireProduct` cần một chính sách báo lỗi khi thiếu dữ liệu. `deleteProduct` hoàn tất hoặc ném lỗi, không cung cấp số hàng bị xóa. Flow có thể hoàn tất mà không phát phần tử.
+`findProduct` permits no result. `requireProduct` requires an error-reporting policy when data is missing. `deleteProduct` completes or throws an error without providing a deleted row count. A `Flow` can complete without emitting any elements.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- `false` là một giá trị của `Boolean`.
-- Một list rỗng là một giá trị của `List<T>`.
-- `null` là một giá trị được kiểu `T?` cho phép.
-- Một flow rỗng không phát phần tử nào.
-- Exception biểu diễn lỗi, không nên bị đổi tùy tiện thành không tìm thấy.
+- `false` is a `Boolean` value.
+- An empty list is a `List<T>` value.
+- `null` is a value permitted by type `T?`.
+- An empty flow emits no elements.
+- Exceptions represent errors and should not be arbitrarily turned into not-found.
 
-## 2. suspend tạm ngừng coroutine tại điểm chờ phù hợp
+## 2. suspend Suspends the Coroutine at Suitable Suspension Points
 
-Một hàm suspend có thể được viết theo thứ tự thông thường:
+A suspend function can be written in sequential order:
 
 ```kotlin
 suspend fun loadView(id: Long): ProductView {
@@ -67,28 +67,28 @@ suspend fun loadView(id: Long): ProductView {
 }
 ```
 
-Bên gọi nhìn thấy một luồng logic tuần tự. Khi thao tác bên trong hỗ trợ suspension, coroutine có thể tạm ngừng chờ kết quả mà không giữ thread chỉ để chờ I/O.
+Callers see a sequential logical flow. When internal operations support suspension, the coroutine can suspend while waiting for results without holding a thread just for I/O waiting.
 
-Cần hiểu đúng các giới hạn:
+Understand the limits accurately:
 
-- Hàm suspend chạy trong ngữ cảnh coroutine của bên gọi.
-- Gọi một hàm suspend không tự tạo công việc chạy nền.
-- Hai lời gọi suspend viết liên tiếp vẫn có thứ tự tuần tự nếu không chủ động tạo concurrency.
-- Không có cam kết rằng coroutine luôn tiếp tục trên đúng một thread vật lý.
-- Mã blocking bên trong vẫn chặn thread đang thực hiện nó.
+- A suspend function runs in the caller's coroutine context.
+- Calling a suspend function does not automatically spawn background work.
+- Two consecutive suspend calls still execute sequentially unless concurrency is explicitly introduced.
+- There is no guarantee a coroutine always resumes on the exact same physical thread.
+- Blocking code inside still blocks whichever thread executes it.
 
-Ví dụ sau vẫn gọi API JPA đồng bộ:
+The following example still calls a synchronous JPA API:
 
 ```kotlin
 suspend fun findWithJpa(id: Long): Customer? =
     jpaRepository.findByIdOrNull(id)
 ```
 
-Từ khóa `suspend` không thay đổi cách JDBC hoặc JPA chờ database. Nếu phải tích hợp mã blocking, cần một ranh giới thực thi và chính sách tài nguyên riêng, phù hợp cả transaction đang dùng.
+The `suspend` keyword does not change how JDBC or JPA waits on the database. If blocking code must be integrated, a separate execution boundary and resource policy are required, compatible with the transaction in use.
 
-## 3. Flow biểu diễn một chuỗi được collect
+## 3. Flow Represents a Sequence to Be Collected
 
-Một flow được sử dụng bằng terminal operation như `collect` hoặc `toList`:
+A flow is consumed with a terminal operation such as `collect` or `toList`:
 
 ```kotlin
 import kotlinx.coroutines.flow.collect
@@ -100,23 +100,23 @@ suspend fun inspectProducts(products: Flow<Product>) {
 }
 ```
 
-Ví dụ chỉ minh họa việc tiêu thụ chuỗi. Một service web thường trả flow cho lớp biên phù hợp thay vì tự in hoặc thu thập toàn bộ dữ liệu.
+The example only illustrates sequence consumption. A web service typically returns the flow to an appropriate boundary layer rather than printing or gathering all data itself.
 
-Đối với nguồn cold thông thường:
+For a typical cold source:
 
 ```text
-Tạo Flow
-    -> mô tả cách xử lý
+Create Flow
+    -> describes processing steps
 
 Collect Flow
-    -> thực hiện nguồn
-    -> nhận từng phần tử
-    -> hoàn tất, lỗi hoặc bị hủy
+    -> executes source
+    -> receives each element
+    -> completes, errors, or gets cancelled
 ```
 
-Flow cũng có các dạng nguồn chia sẻ hoặc hot. Không mặc định mọi flow đều khởi động lại cùng dữ liệu từ đầu cho mỗi collector.
+Flows also have shared or hot source variants. Do not assume every flow restarts from the beginning with the same data for each collector.
 
-Một điểm thuận tiện là transform của các operator như `map` có thể gọi hàm suspend:
+A convenience is that transforms in operators like `map` can call suspend functions:
 
 ```kotlin
 val views: Flow<ProductView> = products.map { product ->
@@ -124,11 +124,11 @@ val views: Flow<ProductView> = products.map { product ->
 }
 ```
 
-Ví dụ giả định `buildView` có thể là hàm suspend. Trong một flow đơn giản, các phần tử được xử lý tuần tự; không tự có xử lý song song chỉ vì transform có thể suspend.
+The example assumes `buildView` can be a suspend function. In a simple flow, elements are processed sequentially; parallel execution does not happen automatically just because the transform can suspend.
 
-## 4. Thư viện và import của các adapter
+## 4. Adapter Libraries and Imports
 
-Những import thường dùng:
+Commonly used imports:
 
 ```kotlin
 import kotlinx.coroutines.reactive.asFlow
@@ -138,27 +138,27 @@ import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.reactor.mono
 ```
 
-Vai trò:
+Roles:
 
-| API | Chuyển đổi |
+| API | Conversion |
 |---|---|
-| `Mono<T>.awaitSingle()` | Chờ đúng kết quả bắt buộc của Mono trong coroutine |
-| `Mono<T>.awaitSingleOrNull()` | Chờ kết quả hoặc nhận null khi Mono rỗng |
-| `Publisher<T>.asFlow()` | Chuyển nguồn Reactive Streams thành Flow |
-| `Flow<T>.asFlux()` | Chuyển flow thành Flux |
-| `mono { ... }` | Đóng gói công việc suspend thành Mono |
+| `Mono<T>.awaitSingle()` | Awaits a Mono's required single result inside a coroutine |
+| `Mono<T>.awaitSingleOrNull()` | Awaits a result or receives null when the Mono is empty |
+| `Publisher<T>.asFlow()` | Converts a Reactive Streams source into a Flow |
+| `Flow<T>.asFlux()` | Converts a Flow into a Flux |
+| `mono { ... }` | Wraps suspending work into a Mono |
 
-`asFlow` ở đây thuộc adapter Reactive Streams, còn `asFlux`, `mono` và các extension chờ Mono thuộc phần tích hợp Reactor.
+`asFlow` here belongs to the Reactive Streams adapter, whereas `asFlux`, `mono`, and the Mono awaiting extensions belong to Reactor integration.
 
-Ứng dụng cần các thư viện coroutine và adapter tương ứng, thường liên quan `kotlinx-coroutines-core`, `kotlinx-coroutines-reactive` và `kotlinx-coroutines-reactor`. Phiên bản phải tương thích với bộ Spring, Reactor và Kotlin đang sử dụng.
+The application needs the corresponding coroutine and adapter libraries, typically involving `kotlinx-coroutines-core`, `kotlinx-coroutines-reactive`, and `kotlinx-coroutines-reactor`. Versions must be compatible with the Spring, Reactor, and Kotlin versions in use.
 
-Import cùng tên ở thư viện khác có thể có receiver hoặc hợp đồng khác. Hãy đọc kiểu đối tượng đang chuyển đổi thay vì chỉ dựa vào tên hàm được IDE đề xuất.
+Same-named imports from other libraries may have different receivers or contracts. Read the type of the object being converted rather than relying solely on IDE-suggested function names.
 
-Adapter nối hai mô hình thực thi. Nó không tự thêm connection factory, không đổi mapping và không bổ sung tính năng store chưa hỗ trợ.
+Adapters bridge two execution models. They do not add a connection factory, alter mapping, or supply store features that are not supported.
 
-## 5. Chuyển Mono sang một kết quả suspend
+## 5. Converting Mono to a Single Suspend Result
 
-### 5.1. Dùng awaitSingle khi bắt buộc có giá trị
+### 5.1. Use awaitSingle When a Value Is Required
 
 ```kotlin
 import kotlinx.coroutines.reactor.awaitSingle
@@ -167,9 +167,9 @@ suspend fun requireProduct(id: Long): Product =
     reactiveProducts.findById(id).awaitSingle()
 ```
 
-Hàm nhận một sản phẩm nếu Mono phát giá trị. Nếu Mono hoàn tất rỗng, `awaitSingle` báo lỗi thiếu phần tử, thay vì tạo một `Product` hoặc trả null.
+The function receives a product if the Mono emits a value. If the Mono completes empty, `awaitSingle` reports a missing-element error rather than fabricating a `Product` or returning null.
 
-Nếu nghiệp vụ cần một exception có ngữ nghĩa rõ hơn, có thể xử lý rỗng chủ động:
+If business logic needs a more descriptive exception, handle emptiness explicitly:
 
 ```kotlin
 import java.util.NoSuchElementException
@@ -183,50 +183,50 @@ suspend fun requireProduct(id: Long): Product =
         )
 ```
 
-Hai ví dụ là hai cách triển khai thay thế cho cùng một nhu cầu. Chọn cách phù hợp với hợp đồng lỗi của ứng dụng.
+These two examples are alternative implementations for the same need. Choose the one fitting the application's error contract.
 
-### 5.2. Dùng awaitSingleOrNull khi chấp nhận không có kết quả
+### 5.2. Use awaitSingleOrNull When Absence Is Acceptable
 
 ```kotlin
 suspend fun findProduct(id: Long): Product? =
     reactiveProducts.findById(id).awaitSingleOrNull()
 ```
 
-Quy tắc:
+Rules:
 
-| Tín hiệu Mono | Kết quả ở hàm suspend |
+| Mono Signal | Result in Suspend Function |
 |---|---|
-| Phát product rồi hoàn tất | Trả product |
-| Hoàn tất rỗng | Trả null |
-| Phát lỗi | Ném exception tương ứng |
-| Chưa kết thúc | Coroutine tiếp tục chờ, trừ khi có hủy hoặc chính sách khác |
+| Emits product then completes | Returns product |
+| Completes empty | Returns null |
+| Emits error | Throws corresponding exception |
+| Not yet finished | Coroutine keeps awaiting unless cancelled or governed by another policy |
 
-`awaitSingleOrNull` không biến lỗi kết nối thành null. Đây là khác biệt quan trọng giữa không tìm thấy dữ liệu và truy cập dữ liệu thất bại.
+`awaitSingleOrNull` does not turn connection errors into null. This is an important distinction between data not found and failed data access.
 
-Không bắt mọi exception rồi trả null chỉ để giữ kiểu nullable. Cách đó làm sai hợp đồng lỗi.
+Do not catch all exceptions and return null just to keep a nullable return type. That breaks the error contract.
 
-### 5.3. Không dùng block trong service coroutine
+### 5.3. Do Not Use block in Coroutine Services
 
-Cách dễ sai:
+An error-prone approach:
 
 ```kotlin
 suspend fun findProduct(id: Long): Product? =
     reactiveProducts.findById(id).block()
 ```
 
-`block()` chặn thread gọi nó để chờ. Nó không phải cách tận dụng suspension và có thể không được phép trên thread event loop.
+`block()` blocks the calling thread while waiting. It fails to leverage suspension and may be disallowed on event-loop threads.
 
-Adapter `await...` liên kết việc chờ với coroutine và hỗ trợ cancellation theo cơ chế của thư viện.
+The `await...` adapters integrate waiting with coroutines and support cancellation according to the library's mechanisms.
 
-## 6. Mono<Void> chuyển thành Unit
+## 6. Converting Mono<Void> to Unit
 
-Một thao tác xóa reactive thường không phát dữ liệu:
+A reactive delete operation typically emits no data:
 
 ```kotlin
 fun deleteById(id: Long): Mono<Void>
 ```
 
-Cách viết một hàm suspend tương ứng:
+How to write the corresponding suspend function:
 
 ```kotlin
 import kotlinx.coroutines.reactor.awaitSingleOrNull
@@ -236,13 +236,13 @@ suspend fun deleteProduct(id: Long) {
 }
 ```
 
-Hàm có block body ở trên trả `Unit). Nếu thao tác phát lỗi, lỗi được ném; nếu hoàn tất bình thường, hàm kết thúc.
+The function with a block body above returns `Unit`. If the operation emits an error, it is thrown; if it completes normally, the function finishes.
 
-Không dùng `awaitSingle()` cho một `Mono<Void>` chỉ hoàn tất mà không có phần tử. Không có phần tử là hình dạng thành công của thao tác này.
+Do not use `awaitSingle()` on a `Mono<Void>` that completes without an element. Having no element is the success shape of this operation.
 
-Cũng không suy rằng completion chứng minh một entity trước đó có tồn tại. `Mono<Void>` không cung cấp entity đã xóa hoặc số hàng bị ảnh hưởng.
+Nor should you assume completion proves an entity previously existed. `Mono<Void>` provides neither the deleted entity nor an affected row count.
 
-Nếu cần báo lỗi khi không tìm thấy:
+If you need to report an error when not found:
 
 ```kotlin
 suspend fun deleteRequiredProduct(id: Long) {
@@ -256,11 +256,11 @@ suspend fun deleteRequiredProduct(id: Long) {
 }
 ```
 
-Ví dụ kiểm tra sự tồn tại tại thời điểm đọc. Tính nhất quán giữa đọc và xóa, đặc biệt khi có cạnh tranh, cần cơ chế của store hoặc transaction phù hợp.
+The example checks existence at read time. Consistency between read and delete, especially under concurrency, requires appropriate store mechanisms or transactions.
 
-## 7. Chuyển Flux sang Flow
+## 7. Converting Flux to Flow
 
-Chuyển trực tiếp khi muốn tiếp tục xử lý một chuỗi:
+Convert directly when continuing to process a sequence:
 
 ```kotlin
 import kotlinx.coroutines.reactive.asFlow
@@ -269,9 +269,9 @@ fun activeProducts(): Flow<Product> =
     reactiveProducts.findByActiveTrue().asFlow()
 ```
 
-Adapter đăng ký với nguồn Reactive Streams khi flow được collect. Các giá trị, lỗi và tín hiệu kết thúc được nối sang vòng đời collection.
+The adapter subscribes to the Reactive Streams source when the flow is collected. Values, errors, and completion signals are bridged into the collection lifecycle.
 
-Có thể kết hợp operator coroutine:
+You can chain coroutine operators:
 
 ```kotlin
 import kotlinx.coroutines.flow.map
@@ -288,11 +288,11 @@ fun activeViews(): Flow<ProductView> =
         }
 ```
 
-Không cần gom toàn bộ sản phẩm thành list để đổi API từ Reactor sang coroutine.
+There is no need to gather all products into a list just to adapt an API from Reactor to coroutines.
 
-### 7.1. Khi thật sự cần một List
+### 7.1. When a List Is Truly Needed
 
-Hai cách sau đều materialize toàn bộ kết quả:
+Both approaches below materialize the entire result set:
 
 ```kotlin
 val products: List<Product> =
@@ -310,13 +310,13 @@ val products: List<Product> =
         .toList()
 ```
 
-Chúng phù hợp với tập hữu hạn có kích thước kiểm soát. Chúng dùng bộ nhớ theo kết quả và chờ nguồn hoàn tất.
+They suit finite sets of controlled size. They consume memory proportional to the result and wait for the source to complete.
 
-Một nguồn không hoàn tất không cung cấp list cuối cùng. Đổi `Flux` thành `Flow` rồi gọi `toList` vẫn không giải quyết vấn đề đó.
+A non-completing source will never yield a final list. Converting `Flux` to `Flow` and calling `toList` does not solve that issue.
 
-### 7.2. Lấy phần tử đầu tiên khác với yêu cầu đúng một phần tử
+### 7.2. Taking the First Element Differs from Requiring Exactly One
 
-Nếu nghiệp vụ chỉ cần phần tử đầu tiên:
+If business logic only wants the first element:
 
 ```kotlin
 val first: Product? = reactiveProducts.findAll()
@@ -324,15 +324,15 @@ val first: Product? = reactiveProducts.findAll()
     .awaitSingleOrNull()
 ```
 
-`next()` chọn phần tử đầu tiên, không xác minh toàn bộ nguồn chỉ có một phần tử.
+`next()` picks the first element without verifying the entire source contains only one element.
 
-Nếu hợp đồng yêu cầu nguồn phải có đúng một phần tử, cần operator kiểm tra cardinality tương ứng. Đừng dùng “lấy đầu tiên” để che một query đáng lẽ phải trả duy nhất.
+If the contract requires the source to contain exactly one element, use an operator that checks cardinality accordingly. Do not use "take first" to mask a query that ought to return a unique result.
 
-## 8. Chuyển Flow hoặc công việc suspend về Reactor
+## 8. Converting Flow or Suspend Work Back to Reactor
 
-Một lớp biên có thể cần trả Reactor cho bên gọi Java hoặc API reactive đã có.
+A boundary layer may need to return Reactor types to Java callers or existing reactive APIs.
 
-### 8.1. Flow sang Flux
+### 8.1. Flow to Flux
 
 ```kotlin
 import kotlinx.coroutines.reactor.asFlux
@@ -341,9 +341,9 @@ fun activeAsFlux(): Flux<ProductView> =
     productService.activeViews().asFlux()
 ```
 
-Subscriber của Flux điều khiển vòng đời tiêu thụ. Với flow cold, subscription mới có thể tạo một lượt collect mới. Adapter không tự cache kết quả.
+The Flux subscriber controls the consumption lifecycle. With a cold flow, a new subscription may trigger a new collection. The adapter does not automatically cache results.
 
-### 8.2. Công việc suspend sang Mono
+### 8.2. Suspend Work to Mono
 
 ```kotlin
 import kotlinx.coroutines.reactor.mono
@@ -354,13 +354,13 @@ fun findAsMono(id: Long): Mono<ProductView> =
     }
 ```
 
-Ví dụ giả định `productService.find` là hàm suspend trả `ProductView?`.
+The example assumes `productService.find` is a suspend function returning `ProductView?`.
 
-Builder `mono` tạo nguồn để công việc coroutine chạy khi được subscribe. Kết quả null trong hợp đồng của builder được biểu diễn bằng Mono hoàn tất rỗng; nó không được phát thành một phần tử null.
+The `mono` builder creates a source so the coroutine work runs when subscribed. A null result in the builder's contract is represented by an empty completing Mono; it is not emitted as a null element.
 
-Lỗi trong công việc suspend được biểu diễn thành tín hiệu lỗi của Mono. Khi subscription bị hủy, công việc coroutine liên quan được hủy theo hỗ trợ của adapter.
+Errors in the suspend work are represented as Mono error signals. When the subscription is cancelled, the associated coroutine work is cancelled as supported by the adapter.
 
-Không dùng:
+Do not use:
 
 ```kotlin
 fun findAsMono(id: Long): Mono<ProductView> =
@@ -371,21 +371,21 @@ fun findAsMono(id: Long): Mono<ProductView> =
     )
 ```
 
-Java đánh giá đối số trước khi gọi `Mono.just`; `runBlocking` ở đây đã chặn bên gọi trong lúc tạo publisher.
+Java evaluates arguments before calling `Mono.just`; `runBlocking` here blocks the caller while constructing the publisher.
 
-Builder phù hợp giúp giữ việc thực thi trong vòng đời của subscription thay vì thực hiện trước ở bước xây dựng API.
+A proper builder keeps execution inside the subscription's lifecycle rather than running it eagerly during API construction.
 
-## 9. Flow có thể chứa null, Reactor không phát null
+## 9. Flow Can Contain Null, Reactor Cannot Emit Null
 
-Kotlin cho phép khai báo:
+Kotlin allows declaring:
 
 ```kotlin
 val names: Flow<String?>
 ```
 
-Reactor không chấp nhận `null` như một phần tử `onNext`. Vì vậy, trước khi chuyển một flow nullable sang Flux, cần quyết định cách biểu diễn sự vắng mặt.
+Reactor does not accept `null` as an `onNext` element. Therefore, before converting a nullable flow to a Flux, decide how to represent absence.
 
-Nếu null không cần giữ lại:
+If nulls do not need to be retained:
 
 ```kotlin
 import kotlinx.coroutines.flow.filterNotNull
@@ -395,9 +395,9 @@ val nonNullNames: Flux<String> =
     names.filterNotNull().asFlux()
 ```
 
-Lựa chọn này loại bỏ các phần tử null. Nó làm thay đổi số phần tử và chỉ phù hợp khi đó là chính sách mong muốn.
+This option drops null elements. It changes the element count and is only suitable when that is the intended policy.
 
-Nếu cần một kết quả cho từng yêu cầu, dùng wrapper không-null:
+If one result per request is needed, use a non-null wrapper:
 
 ```kotlin
 data class ProductLookup(
@@ -406,15 +406,15 @@ data class ProductLookup(
 )
 ```
 
-Một `ProductLookup` luôn là object hợp lệ để phát. Trạng thái không tìm thấy nằm trong property nullable của nó.
+A `ProductLookup` is always a valid object to emit. The not-found state lives inside its nullable property.
 
-Đừng ép kiểu hoặc dùng `!!` chỉ để vượt qua khác biệt kiểu giữa hai mô hình. Cần giữ rõ semantics của sự vắng mặt.
+Do not cast or use `!!` solely to bypass type differences between the two models. Preserve clear absence semantics.
 
-## 10. Ví dụ đầy đủ ở lớp truy cập và service
+## 10. Complete Example Across Access and Service Layers
 
-Ví dụ dưới đây dùng R2DBC với model bất biến. Mỗi kiểu được hiểu là một đơn vị mã nguồn phù hợp trong ứng dụng.
+The example below uses R2DBC with an immutable model. Each type is understood as an appropriate source unit in the application.
 
-### 10.1. Model và repository reactive
+### 10.1. Model and Reactive Repository
 
 ```kotlin
 import java.math.BigDecimal
@@ -444,9 +444,9 @@ interface ReactiveProductRepository :
 }
 ```
 
-Schema phải phù hợp với mapping, trong đó chiến lược cấp ID cần khớp với cách tạo đối tượng mới có `id = null`. Cấu hình connection factory và repository thuộc module R2DBC.
+The schema must match the mapping, where the ID assignment strategy aligns with creating new objects with `id = null`. Connection factory and repository configuration belong to the R2DBC module.
 
-### 10.2. Service coroutine sử dụng repository reactive đã có
+### 10.2. Coroutine Service Using an Existing Reactive Repository
 
 ```kotlin
 import java.math.BigDecimal
@@ -521,18 +521,18 @@ class ProductService(
 }
 ```
 
-Những hợp đồng quan trọng:
+Important contracts:
 
-- `find` cho phép null khi không tìm thấy.
-- `requireView` chuyển null thành lỗi nghiệp vụ có chủ đích.
-- `create` yêu cầu một entity từ thao tác lưu và dùng instance đã được phát ra.
-- `activeViews` giữ kết quả dạng chuỗi; service chưa collect toàn bộ.
-- `delete` dùng completion, không đòi một phần tử từ `Mono<Void>`.
-- Không có `block`, `runBlocking` hay subscription thủ công bên trong service.
+- `find` allows null when not found.
+- `requireView` converts null into an intentional business error.
+- `create` requires an entity from the save operation and uses the emitted instance.
+- `activeViews` keeps results as a stream; the service does not eagerly collect everything.
+- `delete` uses completion and does not demand an element from `Mono<Void>`.
+- There is no `block`, `runBlocking`, or manual subscription inside the service.
 
-Ví dụ minh họa cách chuyển đổi kết quả. Nó chưa thiết lập transaction cho một use case nhiều thao tác; yêu cầu đó cần hạ tầng tương ứng.
+The example illustrates result conversion. It does not yet establish a transaction for a multi-operation use case; that requirement needs corresponding infrastructure.
 
-### 10.3. Lớp biên WebFlux có thể dùng suspend và Flow
+### 10.3. WebFlux Boundary Layer Can Use suspend and Flow
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -566,13 +566,13 @@ class ProductController(
 }
 ```
 
-Ví dụ giả định WebFlux và coroutine integration đã được cấu hình. Framework quản lý vòng đời xử lý response; controller không cần mở một coroutine nền để chạy repository.
+The example assumes WebFlux and coroutine integration are configured. The framework manages the response-handling lifecycle; the controller does not need to launch a background coroutine to run the repository.
 
-Định dạng HTTP và serialization của chuỗi còn phụ thuộc cấu hình web. Việc trả flow không tự định nghĩa một giao thức streaming cụ thể cho mọi client.
+HTTP formatting and stream serialization also depend on web configuration. Returning a flow does not itself define a specific streaming protocol for every client.
 
-## 11. Dùng CoroutineCrudRepository khi muốn API coroutine trực tiếp
+## 11. Use CoroutineCrudRepository When Wanting a Direct Coroutine API
 
-Nếu module store hỗ trợ, có thể khai báo repository coroutine thay vì tự chuyển từng thao tác từ Reactor:
+If the store module supports it, you can declare a coroutine repository instead of adapting each Reactor operation manually:
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -586,7 +586,7 @@ interface CoroutineProductRepository :
 }
 ```
 
-Khi đó service sử dụng trực tiếp:
+The service then uses it directly:
 
 ```kotlin
 suspend fun findProduct(id: Long): Product? =
@@ -600,17 +600,17 @@ suspend fun deleteProduct(id: Long) {
 }
 ```
 
-Các đoạn này giả định `coroutineProducts` đã được inject đúng kiểu. Đây là lựa chọn thay thế cho ví dụ service dựa trên reactive repository, không phải yêu cầu tạo hai repository trong cùng một use case.
+These snippets assume `coroutineProducts` is injected with the right type. This is an alternative to the reactive-repository-based service example, not a requirement to create two repositories for the same use case.
 
-Không gọi `awaitSingle` trên một giá trị mà coroutine repository đã trả trực tiếp. Adapter chỉ cần ở nơi đổi mô hình.
+Do not call `awaitSingle` on a value already returned directly by a coroutine repository. Adapters are only needed where changing models.
 
-`CoroutineCrudRepository` thuộc Commons, nhưng khả năng tạo implementation cần hạ tầng reactive/coroutine của module store. Việc interface tồn tại trên classpath không chứng minh mọi store đều tạo được repository đó.
+`CoroutineCrudRepository` belongs to Commons, but generating its implementation requires the store module's reactive/coroutine infrastructure. The interface existing on the classpath does not prove every store can create that repository.
 
-## 12. Kết hợp nhiều thao tác mà không tạo publisher lồng
+## 12. Combining Multiple Operations Without Creating Nested Publishers
 
-Với Flow, transform có thể suspend nên có thể chờ một query khác trong mỗi bước.
+With Flow, transforms can suspend, allowing awaiting another query at each step.
 
-Cách dễ sai:
+An error-prone approach:
 
 ```kotlin
 val nested: Flow<Mono<Product>> = ids.map { id ->
@@ -618,9 +618,9 @@ val nested: Flow<Mono<Product>> = ids.map { id ->
 }
 ```
 
-Kết quả là một flow phát các object Mono. Nó chưa tự kết hợp việc thực thi các query để phát sản phẩm.
+The result is a flow emitting `Mono` objects. It does not compose query execution to emit products.
 
-Nếu chính sách là bỏ qua ID không tồn tại:
+If the policy is to skip nonexistent IDs:
 
 ```kotlin
 import kotlinx.coroutines.flow.mapNotNull
@@ -631,89 +631,89 @@ val foundProducts: Flow<Product> = ids.mapNotNull { id ->
 }
 ```
 
-Nếu thiếu bất kỳ sản phẩm nào phải là lỗi, dùng chính sách bắt buộc thay vì `mapNotNull`.
+If missing any product must be an error, use a required-value policy instead of `mapNotNull`.
 
-Cần xét chi phí: mẫu này có thể tạo một query cho từng ID. Nếu module có API tìm theo tập ID phù hợp, nó có thể hiệu quả hơn; việc đổi sang coroutine không loại bỏ vấn đề N query.
+Evaluate cost: this pattern can issue one query per ID. If the module has an API to fetch by a collection of IDs, that can be more efficient; switching to coroutines does not eliminate the N-query issue.
 
-### Thứ tự tuần tự và concurrency
+### Sequential Order and Concurrency
 
-Trong flow đơn giản ở trên, mỗi bước chờ query của nó trước khi xử lý bước tiếp theo. Để có concurrency phải chọn operator hoặc cấu trúc coroutine thể hiện điều đó.
+In the simple flow above, each step awaits its query before moving to the next. Achieving concurrency requires operators or coroutine structures that express it.
 
-Khi thêm concurrency, cần xác định:
+When adding concurrency, determine:
 
-- Giới hạn số tác vụ đang chờ.
-- Thứ tự kết quả có cần được giữ hay không.
-- Khả năng của pool kết nối.
-- Có đang dùng chung một transaction hoặc tài nguyên không hỗ trợ thao tác đồng thời hay không.
+- Maximum number of in-flight tasks.
+- Whether result order must be preserved.
+- Connection pool capacity.
+- Whether operations share a transaction or resource that does not support concurrent operations.
 
-Không mặc định `async` hoặc operator merge có thể làm mọi thao tác database chạy song song an toàn.
+Do not assume `async` or merge operators can run every database operation safely in parallel.
 
-## 13. Backpressure, buffering và giới hạn truy vấn
+## 13. Backpressure, Buffering, and Query Limits
 
-Reactive Streams điều phối nhu cầu bằng `request(n)`. Flow thông thường điều phối việc phát và xử lý thông qua suspension. Adapter nối các cơ chế đó và có thể sử dụng buffering.
+Reactive Streams coordinates demand via `request(n)`. Standard Flow coordinates emission and processing through suspension. Adapters bridge those mechanisms and may use buffering.
 
-Nếu bên collect xử lý chậm, upstream không vì thế mà có quyền phát dữ liệu vô hạn vào bộ nhớ ứng dụng. Tuy nhiên, mức prefetch, buffer và chiến lược đọc thực tế còn phụ thuộc adapter và driver.
+If the collector processes slowly, upstream is not thereby permitted to push unbounded data into application memory. However, actual prefetch, buffer size, and read strategies also depend on the adapter and driver.
 
-Một số thay đổi có ý nghĩa khác nhau:
+Different operations carry different meanings:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `buffer(...)` trên Flow | Điều chỉnh việc đệm và cách phối hợp producer/consumer |
-| `take(n)` | Giới hạn số phần tử tiếp tục được tiêu thụ |
-| `toList()` | Gom toàn bộ kết quả trước khi trả list |
-| Query có giới hạn | Giảm phạm vi kết quả do store xử lý theo query |
-| Phân trang hoặc cursor | Chọn một phần của tập kết quả theo hợp đồng API |
+| `buffer(...)` on Flow | Adjusts buffering and producer/consumer coordination |
+| `take(n)` | Limits the number of elements further consumed |
+| `toList()` | Gathers all results before returning a list |
+| Bounded query | Reduces the result scope handled by the store per query |
+| Pagination or cursor | Selects a portion of the result set per API contract |
 
-`take(10)` sau `asFlow()` không tự sửa câu SQL thành `LIMIT 10`. Driver hoặc database có thể đã làm một phần công việc trước khi cancellation được truyền đến.
+`take(10)` after `asFlow()` does not automatically rewrite a SQL query into `LIMIT 10`. The driver or database may have already done some work before cancellation propagates.
 
-Tương tự, `Flow<Product>` không tự mang tổng số hàng hoặc số trang. Những metadata đó phải được xây dựng theo khả năng của repository và store.
+Similarly, `Flow<Product>` does not automatically carry total row or page counts. Such metadata must be constructed according to repository and store capabilities.
 
-Không thêm buffer lớn chỉ để che một consumer chậm. Nó có thể chuyển áp lực xử lý thành áp lực bộ nhớ.
+Do not add large buffers just to hide a slow consumer. Doing so can turn processing pressure into memory pressure.
 
-## 14. Lỗi, cancellation và context khi chuyển đổi
+## 14. Errors, Cancellation, and Context During Conversion
 
-### 14.1. Thời điểm lỗi phụ thuộc thời điểm thực thi
+### 14.1. Error Timing Depends on Execution Timing
 
-Với `await...`, lỗi từ Mono được ném tại điểm chờ.
+With `await...`, errors from Mono are thrown at the suspension point.
 
-Với `Flux.asFlow()`, lỗi nguồn được quan sát khi collect. Chỉ tạo biến Flow không phải một lần đã đọc hết dữ liệu và kiểm tra mọi lỗi.
+With `Flux.asFlow()`, source errors are observed during collection. Merely constructing a Flow variable does not read all data and check every error.
 
-Nếu ứng dụng bắt lỗi để trả kết quả thay thế, phải phân biệt lỗi hạ tầng với không tìm thấy. Không đổi mọi lỗi thành flow rỗng hoặc null.
+If the application catches errors to return fallback results, distinguish infrastructure errors from not-found. Do not convert all errors into an empty flow or null.
 
-### 14.2. Cancellation được nối qua adapter
+### 14.2. Cancellation Is Bridged Through Adapters
 
-Các adapter chờ Mono hỗ trợ hủy subscription khi coroutine đang chờ bị hủy. Khi collection của flow từ publisher dừng, adapter cũng liên kết việc dừng với nguồn theo giao thức tương ứng.
+Mono-awaiting adapters support cancelling the subscription when the awaiting coroutine is cancelled. When collection of a publisher-backed flow stops, the adapter likewise propagates termination to the source per its protocol.
 
-Điều đó giúp giữ công việc trong vòng đời của bên gọi. Nó không phải cam kết rằng các tác dụng phụ đã xảy ra ở database hoặc hệ thống ngoài được hoàn tác.
+This keeps work within the caller's lifecycle. It is not a guarantee that side effects already executed in the database or external systems are undone.
 
-Tránh khối `try/catch` hoặc `runCatching` quá rộng làm `CancellationException` bị đổi thành dữ liệu thành công. Các operator của Flow có quy tắc xử lý lỗi riêng; cần giữ tính minh bạch của cancellation thay vì chặn mọi exception.
+Avoid overly broad `try/catch` or `runCatching` blocks that turn `CancellationException` into success data. Flow operators have their own error-handling rules; preserve cancellation transparency instead of swallowing every exception.
 
-### 14.3. Context cần hạ tầng phù hợp
+### 14.3. Context Requires Appropriate Infrastructure
 
-Reactor Context và coroutine context có cơ chế tích hợp trong thư viện tương ứng. Một luồng sử dụng adapter đúng có thể giữ được ngữ cảnh cần thiết theo khả năng của tích hợp.
+Reactor Context and coroutine context have integration mechanisms in their respective libraries. A flow using proper adapters can carry required context within the integration's capabilities.
 
-Tuy nhiên, không mặc định mọi giá trị ThreadLocal, MDC hoặc transaction đồng bộ tự đi theo coroutine qua mọi lần đổi dispatcher.
+However, do not assume every ThreadLocal value, MDC entry, or synchronous transaction automatically follows a coroutine across every dispatcher switch.
 
-Cần xác định rõ:
+Clearly determine:
 
-- Nguồn danh tính hoặc metadata được lấy từ context nào.
-- Phần nào đi qua adapter hỗ trợ context.
-- Transaction manager nào đang quản lý thao tác.
-- Có đoạn công việc nào bị tách khỏi coroutine/subscription của bên gọi hay không.
+- Which context supplies identity or metadata.
+- Which parts pass through context-aware adapters.
+- Which transaction manager governs the operations.
+- Whether any work is detached from the caller's coroutine/subscription.
 
-Không dùng `GlobalScope.launch` để chạy thao tác repository rồi trả kết quả như công việc đã hoàn tất. Việc tách vòng đời như vậy có thể làm mất sự phối hợp lỗi, hủy và transaction.
+Do not use `GlobalScope.launch` to run repository work and return as completed. Such lifecycle detachment can lose coordination of errors, cancellation, and transactions.
 
-## 15. Transaction và tính thực thi lại
+## 15. Transactions and Re-Execution
 
-Chuyển đổi `Mono` sang hàm suspend không tự mở một transaction mới. Chuyển `Flux` sang `Flow` cũng không tự làm nhiều thao tác thành nguyên tử.
+Converting `Mono` to a suspend function does not automatically open a new transaction. Converting `Flux` to `Flow` likewise does not automatically make multiple operations atomic.
 
-Với R2DBC, cần transaction manager và cách tích hợp reactive/coroutine phù hợp. Nếu sử dụng cơ chế transaction của Spring, toàn bộ công việc cần quản lý phải nằm trong phạm vi thực thi được cơ chế đó hỗ trợ.
+With R2DBC, an appropriate transaction manager and reactive/coroutine integration are required. When using Spring transaction mechanisms, all managed work must stay within an execution scope supported by that mechanism.
 
-Đừng suy rằng một `@Transactional` dùng cho JPA đồng bộ có thể được giữ nguyên về semantics sau khi thay implementation bằng reactive store hoặc chuyển công việc qua dispatcher.
+Do not assume a `@Transactional` used for synchronous JPA retains identical semantics after swapping the implementation to a reactive store or moving work across dispatchers.
 
-### Collect hoặc subscribe nhiều lần có thể thực thi nhiều lần
+### Multiple Collections or Subscriptions Can Re-Execute Work
 
-Xét một flow cold chứa thao tác lưu:
+Consider a cold flow containing a save operation:
 
 ```kotlin
 fun createLater(
@@ -728,15 +728,15 @@ fun createLater(
 }
 ```
 
-Mỗi lần collect có thể thực hiện thêm một lần lưu. Mẫu trên chỉ dùng để minh họa tính thực thi lại, không phải lựa chọn mặc định cho API tạo sản phẩm.
+Each collection can execute another save. The pattern above only illustrates re-execution, not a default choice for a product creation API.
 
-Với một thao tác tạo trả một kết quả, hàm suspend trực tiếp thường diễn tả vòng đời dễ hiểu hơn. Nếu cố ý tạo một nguồn deferred có tác dụng phụ, phải tài liệu hóa chính sách collection và retry.
+For a creation operation returning one result, a direct suspend function usually expresses the lifecycle more clearly. If a deferred source with side effects is intentionally created, document the collection and retry policy.
 
-Tương tự, `mono { create(...) }` có thể thực hiện lại công việc khi có subscription mới. Các adapter không tự cung cấp cache, idempotency hoặc bảo đảm xử lý đúng một lần.
+Likewise, `mono { create(...) }` may re-execute work on each new subscription. Adapters do not provide caching, idempotency, or exactly-once guarantees.
 
-## 16. Kiểm tra các hợp đồng chuyển đổi
+## 16. Testing Conversion Contracts
 
-Một số kiểm tra nhỏ có thể xác minh cardinality và dữ liệu mà không cần database:
+Small tests can verify cardinality and data without a database:
 
 ```kotlin
 import kotlin.test.assertEquals
@@ -766,48 +766,48 @@ fun verifyAdapters() = runTest {
 }
 ```
 
-Đây là ví dụ kiểm tra adapter với nguồn đơn giản. `runTest` không tự điều khiển mọi scheduler Reactor hoặc I/O database như cùng một đồng hồ kiểm thử.
+This is an example of testing adapters with simple sources. `runTest` does not automatically control every Reactor scheduler or database I/O with a single test clock.
 
-Với repository thật, cần kiểm tra thêm:
+With real repositories, also test:
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| ID tồn tại | `awaitSingleOrNull` trả entity |
-| ID không tồn tại | Hàm nullable trả null, hàm bắt buộc theo đúng chính sách lỗi |
-| Store phát lỗi | Exception được giữ hoặc ánh xạ có chủ đích |
-| Xóa hoàn tất không có giá trị | Hàm suspend trả Unit, không đòi một phần tử |
-| Flux không có bản ghi | Flow hoàn tất không phát phần tử |
-| Flux phát nhiều bản ghi | Flow chuyển đủ giá trị theo hợp đồng nguồn |
-| Collect lại nguồn cold | Số lần truy vấn phản ánh số lần thực thi |
-| Hủy coroutine đang chờ | Subscription/công việc liên quan được hủy theo tích hợp |
-| Transaction nhiều bước | Commit/rollback đúng hạ tầng được cấu hình |
+| ID exists | `awaitSingleOrNull` returns entity |
+| ID does not exist | Nullable function returns null; required function follows error policy |
+| Store emits error | Exception is preserved or intentionally mapped |
+| Delete completes with no value | Suspend function returns Unit without demanding an element |
+| Flux has no records | Flow completes without emitting elements |
+| Flux emits multiple records | Flow delivers all values per source contract |
+| Re-collect a cold source | Query count reflects execution count |
+| Cancel awaiting coroutine | Related subscription/work is cancelled per integration |
+| Multi-step transaction | Commit/rollback follows configured infrastructure |
 
-Mock một repository trả Mono không đủ để chứng minh driver non-blocking, mapping hoặc transaction integration. Những phần đó cần được xác minh ở mức tích hợp của store.
+Mocking a repository returning Mono is insufficient to prove a non-blocking driver, mapping, or transaction integration. Those parts must be verified at the store integration level.
 
-## 17. Chẩn đoán nhanh và bài thực hành
+## 17. Quick Diagnosis and Practice Exercise
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Xóa thành công nhưng hàm báo thiếu phần tử | Có dùng `awaitSingle` cho `Mono<Void>` không? |
-| Không tìm thấy lại thành exception ngoài ý muốn | Hợp đồng cần `T?` nhưng đang dùng `awaitSingle`? |
-| Không có query khi tạo Flow | Flow đã được collect chưa? |
-| Query hoặc ghi chạy hai lần | Có nhiều subscription/collection hoặc retry không? |
-| Kết quả là `Flow<Mono<T>>` | Có tạo publisher lồng thay vì chờ/kết hợp thao tác không? |
-| Server bị chặn dù dùng suspend | Có gọi `block`, `runBlocking` hoặc API blocking bên trong không? |
-| Chuyển Flow nullable không phù hợp Flux | Đã chọn cách biểu diễn null bằng lọc hoặc wrapper chưa? |
-| Bộ nhớ tăng khi đổi Flux sang coroutine | Có `toList`, buffer hoặc concurrency quá lớn không? |
-| Lỗi database bị nhìn như không tìm thấy | Có khối bắt lỗi quá rộng đang trả null hoặc nguồn rỗng không? |
-| Context khác sau khi chuyển mô hình | Đã kiểm tra adapter, transaction manager và việc đổi dispatcher chưa? |
+| Delete succeeds yet function reports missing element | Was `awaitSingle` used on `Mono<Void>`? |
+| Not found turns into unexpected exception | Should the contract be `T?` instead of using `awaitSingle`? |
+| No query runs when creating Flow | Has the Flow been collected yet? |
+| Query or write executes twice | Are there multiple subscriptions/collections or retries? |
+| Result is `Flow<Mono<T>>` | Were nested publishers created instead of awaiting/combining operations? |
+| Server blocks despite using suspend | Are `block`, `runBlocking`, or blocking APIs called inside? |
+| Nullable Flow incompatible with Flux | Was null representation chosen via filtering or a wrapper? |
+| Memory spikes when converting Flux to coroutines | Are `toList`, large buffers, or excessive concurrency used? |
+| Database error treated as not found | Is an overly broad catch returning null or an empty source? |
+| Context differs after switching models | Were adapters, transaction manager, and dispatcher switches checked? |
 
-Bài thực hành với một store có hỗ trợ reactive repository:
+Practice exercise with a store supporting reactive repositories:
 
-1. Viết hàm suspend tìm tùy chọn bằng `awaitSingleOrNull`.
-2. Viết hàm bắt buộc có kết quả với chính sách lỗi rõ ràng.
-3. Viết thao tác xóa trả Unit từ một `Mono<Void>`.
-4. Trả Flow từ một query Flux và chuyển đổi từng phần tử thành DTO.
-5. Tạo lớp biên trả Mono/Flux từ service coroutine bằng `mono` và `asFlux`.
-6. So sánh việc trả Flow với việc gom toàn bộ thành List.
-7. Kiểm tra kết quả rỗng, lỗi và collection nhiều lần.
-8. Giải thích cách cancellation và transaction đi qua ranh giới đã chọn.
+1. Write a suspend function for optional lookup using `awaitSingleOrNull`.
+2. Write a required-result function with an explicit error policy.
+3. Write a delete operation returning Unit from a `Mono<Void>`.
+4. Return a Flow from a Flux query and map each element to a DTO.
+5. Create a boundary layer returning Mono/Flux from a coroutine service using `mono` and `asFlux`.
+6. Compare returning a Flow with gathering everything into a List.
+7. Test empty results, errors, and multiple collections.
+8. Explain how cancellation and transactions cross the chosen boundary.
 
-Điểm cần giải thích được là: **suspend biểu diễn việc chờ kết quả trong coroutine; Flow biểu diễn chuỗi cần được collect; adapter nối tín hiệu Reactor với các mô hình đó; cardinality, nullability và vòng đời công việc vẫn phải được giữ đúng theo hợp đồng repository và khả năng của store**.
+The takeaway you should be able to explain is: **suspend represents awaiting a result in a coroutine; Flow represents a sequence to be collected; adapters bridge Reactor signals with those models; cardinality, nullability, and work lifecycles must still conform to repository contracts and store capabilities**.

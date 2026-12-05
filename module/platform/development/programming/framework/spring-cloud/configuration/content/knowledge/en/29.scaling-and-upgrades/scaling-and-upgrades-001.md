@@ -1,14 +1,14 @@
-# Khi nào cần EnvironmentRepository tùy chỉnh
+# When a Custom EnvironmentRepository Is Needed
 
-Spring Cloud Config Server lấy cấu hình thông qua abstraction `EnvironmentRepository`. Backend Git, Native hoặc các backend được Spring Cloud Config hỗ trợ đã đáp ứng phần lớn nhu cầu lưu trữ cấu hình tập trung. Khi cần kết hợp các nguồn chuẩn, composite repository cũng có thể giải quyết mà không cần viết backend mới.
+Spring Cloud Config Server retrieves configuration through the `EnvironmentRepository` abstraction. The Git, Native, or other backends supported by Spring Cloud Config already meet most centralized configuration storage needs. When combining standard sources is needed, a composite repository can also solve the problem without writing a new backend.
 
-Chỉ nên triển khai **`EnvironmentRepository` tùy chỉnh** khi cách truy cập, phân giải hoặc hợp nhất cấu hình có yêu cầu mà backend hiện có không đáp ứng được: ví dụ đọc từ một hệ thống nội bộ, gọi configuration API riêng, ánh xạ tenant theo identity đã xác thực, áp dụng quy tắc truy cập đặc thù hoặc lấy một snapshot cấu hình theo phiên bản nghiệp vụ. Custom repository trở thành một phần của đường phục vụ cấu hình cho mọi client, nên phải thiết kế cẩn thận về bảo mật, precedence, versioning, độ trễ và khả năng phục hồi.
+You should only implement a **custom `EnvironmentRepository`** when how configuration is accessed, resolved, or merged has requirements that existing backends cannot satisfy: for example, reading from an internal system, calling a proprietary configuration API, mapping tenants by authenticated identity, applying specialized access rules, or retrieving a configuration snapshot by business version. A custom repository becomes part of the configuration serving path for every client, so it must be carefully designed for security, precedence, versioning, latency, and resilience.
 
-## 1. EnvironmentRepository nằm ở đâu trong Config Server?
+## 1. Where Does EnvironmentRepository Sit in Config Server?
 
-Config Client gửi yêu cầu chứa application, profile và label đến Config Server. Server dùng các selector này để yêu cầu repository tìm cấu hình tương ứng, rồi trả một `Environment` gồm metadata và danh sách `PropertySource`.
+Config Client sends a request containing application, profile, and label to Config Server. The server uses these selectors to ask the repository for the corresponding configuration, then returns an `Environment` containing metadata and a list of `PropertySource` entries.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 sequenceDiagram
@@ -24,75 +24,75 @@ sequenceDiagram
     API-->>Client: Environment response
 ```
 
-`EnvironmentRepository` là ranh giới giữa API của Config Server và cách cấu hình được lấy từ backend. Repository không phải HTTP controller của client và cũng không phải bean cấu hình trong ứng dụng tiêu thụ. Nó nhận selector từ Config Server, truy xuất dữ liệu và trả cấu trúc mà Config Server hiểu.
+`EnvironmentRepository` is the boundary between Config Server's API and how configuration is retrieved from the backend. The repository is neither a client-facing HTTP controller nor a configuration bean inside the consuming application. It receives selectors from Config Server, fetches data, and returns a structure that Config Server understands.
 
-## 2. Khi backend có sẵn đã đủ
+## 2. When Built-In Backends Are Enough
 
-Trước khi viết code, hãy kiểm tra khả năng của backend chuẩn:
+Before writing code, check the capabilities of the standard backends:
 
-| Nhu cầu | Hướng giải quyết thường đủ |
+| Need | Usually Sufficient Solution |
 |---|---|
-| Lưu cấu hình có version, branch, tag và review bằng PR | Git backend. |
-| Đọc file từ filesystem hoặc classpath trong môi trường đơn giản | Native backend. |
-| Kết hợp cấu hình từ nhiều backend chuẩn | Composite repository. |
-| Tổ chức file theo application/profile và search path | Cấu hình repository/search locations phù hợp. |
-| Lưu secret trong hệ thống quản lý bí mật | Vault backend hoặc tích hợp secret manager phù hợp. |
-| Thay đổi branch, label hoặc default label | Cấu hình Git backend và selector của client. |
-| Thay đổi cách refresh hoặc broadcast event | Spring Cloud Bus, webhook/monitor hoặc cơ chế refresh hiện có. |
+| Store configuration with versions, branches, tags, and PR reviews | Git backend. |
+| Read files from the filesystem or classpath in simple environments | Native backend. |
+| Combine configuration from multiple standard backends | Composite repository. |
+| Organize files by application/profile and search paths | Configure appropriate repository/search locations. |
+| Store secrets in a secret management system | Vault backend or an appropriate secret manager integration. |
+| Change branch, label, or default label | Git backend configuration and client selectors. |
+| Change how refreshes work or broadcast events | Spring Cloud Bus, webhook/monitor, or existing refresh mechanisms. |
 
-Tên backend và tính năng có thể khác theo phiên bản Spring Cloud Config và dependency được đưa vào. Kiểm tra backend chính thức của release train dự án trước khi kết luận phải tự viết.
+Backend names and features may vary depending on the Spring Cloud Config version and included dependencies. Check the official backends of your project's release train before concluding that you need to write your own.
 
-Composite repository đặc biệt hữu ích khi yêu cầu chỉ là ghép các nguồn chuẩn. Có thể cấu hình thứ tự backend và hành vi khi một nguồn lỗi theo khả năng phiên bản hỗ trợ. Viết `EnvironmentRepository` riêng để làm lại việc đọc Git hoặc ghép Vault với Git sẽ tăng chi phí bảo trì mà không tạo thêm giá trị.
+Composite repositories are especially useful when the requirement is simply combining standard sources. You can configure backend ordering and behavior when a source fails according to what your version supports. Writing a custom `EnvironmentRepository` to reimplement Git reading or combine Vault with Git increases maintenance cost without adding value.
 
-## 3. Dấu hiệu cho thấy cần repository tùy chỉnh
+## 3. Signs That You Need a Custom Repository
 
-Custom repository có thể phù hợp khi xuất hiện một hoặc nhiều yêu cầu sau:
+A custom repository may be appropriate when one or more of the following requirements appear:
 
-1. **Backend nội bộ không có integration chuẩn:** cấu hình nằm trong hệ thống chuyên dụng chỉ có API hoặc SDK riêng.
-2. **Ánh xạ selector đặc thù:** application/profile/label cần được ánh xạ sang namespace, tenant, release hoặc vùng dữ liệu theo quy tắc nghiệp vụ.
-3. **Policy truy cập theo tenant hoặc identity:** cùng một application name có thể trả tập cấu hình khác nhau theo caller đã xác thực.
-4. **Hợp nhất có quy tắc riêng:** cần kiểm tra, chuẩn hóa hoặc kết hợp nhiều nguồn theo thuật toán không thể biểu diễn bằng composite repository.
-5. **Snapshot/version nghiệp vụ:** cần trả cấu hình theo revision đã được phê duyệt từ hệ thống release/configuration catalog.
-6. **Chuyển đổi dữ liệu bắt buộc:** backend lưu schema riêng và cần chuyển thành property map theo contract của Config Server.
-7. **Tích hợp legacy:** hệ thống cũ có API hoặc format riêng nhưng vẫn cần cung cấp cấu hình cho Spring Cloud Config Client.
+1. **Internal backend without standard integration:** configuration resides in a specialized system that only has a proprietary API or SDK.
+2. **Specialized selector mapping:** application/profile/label needs to be mapped to a namespace, tenant, release, or data region according to business rules.
+3. **Tenant- or identity-based access policy:** the same application name may return different configuration sets depending on the authenticated caller.
+4. **Custom rule-based merging:** multiple sources need to be validated, normalized, or combined using an algorithm that cannot be expressed with a composite repository.
+5. **Business snapshot/version:** configuration must be returned according to an approved revision from a release/configuration catalog system.
+6. **Mandatory data transformation:** the backend stores a custom schema and needs to be converted into a property map conforming to Config Server's contract.
+7. **Legacy integration:** a legacy system has a proprietary API or format but still needs to supply configuration to Spring Cloud Config Client.
 
-Ví dụ, một tổ chức có configuration catalog lưu theo `tenantId`, `service`, `environment` và `releaseId`. Config Server cần chuyển request application/profile/label thành truy vấn catalog, kiểm tra quyền truy cập rồi chuyển kết quả thành `Environment`. Nếu không có cách ánh xạ và policy này trong backend chuẩn, custom repository có thể là lựa chọn hợp lý.
+For example, an organization has a configuration catalog stored by `tenantId`, `service`, `environment`, and `releaseId`. Config Server needs to translate the application/profile/label request into a catalog query, check access permissions, and convert the result into an `Environment`. If there is no way to handle this mapping and policy in a standard backend, a custom repository may be a reasonable choice.
 
-## 4. Khi không nên viết EnvironmentRepository
+## 4. When Not to Write an EnvironmentRepository
 
-Không nên tạo repository tùy chỉnh chỉ vì muốn:
+You should not create a custom repository just because you want to:
 
-- Đổi tên file hoặc thư mục trong Git; hãy dùng layout/search path và naming convention.
-- Kết hợp hai backend phổ biến; kiểm tra composite repository.
-- Đọc một vài giá trị bí mật; dùng Vault hoặc secret manager.
-- Refresh client khi Git thay đổi; dùng webhook, monitor, Actuator hoặc Bus theo kiến trúc.
-- Đổi precedence giữa các nguồn; cấu hình thứ tự repository/property source đúng cơ chế có sẵn.
-- Thêm cache đơn giản; cân nhắc cache ở backend/client hoặc caching phù hợp trước khi viết adapter riêng.
-- Thực hiện validation YAML; thêm validation trong pipeline hoặc lớp kiểm tra cấu hình trước khi phát hành.
+- Rename files or directories in Git; use layout/search paths and naming conventions.
+- Combine two common backends; check the composite repository.
+- Read a few secret values; use Vault or a secret manager.
+- Refresh clients when Git changes; use webhooks, monitor, Actuator, or Bus depending on your architecture.
+- Change precedence between sources; configure repository/property source ordering using the built-in mechanism.
+- Add simple caching; consider backend/client caching or appropriate caching mechanisms before writing a custom adapter.
+- Perform YAML validation; add validation in the pipeline or a configuration check layer before release.
 
-Nếu yêu cầu có thể giải quyết bằng cấu hình backend chuẩn, custom code tạo thêm một abstraction phải kiểm thử, bảo mật, quan sát và nâng cấp theo Spring Cloud Config. Chỉ triển khai khi lợi ích của logic riêng lớn hơn chi phí đó.
+If a requirement can be solved by configuring a standard backend, custom code creates an extra abstraction that must be tested, secured, observed, and upgraded alongside Spring Cloud Config. Implement it only when the benefits of the custom logic outweigh those costs.
 
-## 5. Contract cơ bản của EnvironmentRepository
+## 5. Basic Contract of EnvironmentRepository
 
-Interface `org.springframework.cloud.config.server.environment.EnvironmentRepository` định nghĩa thao tác tìm cấu hình theo ba selector:
+The `org.springframework.cloud.config.server.environment.EnvironmentRepository` interface defines the operation to look up configuration by three selectors:
 
 ```java
 Environment findOne(String application, String profile, String label);
 ```
 
-Trong đó:
+Where:
 
-- `application`: tên ứng dụng mà client yêu cầu, thường tương ứng `spring.application.name`.
-- `profile`: một hoặc nhiều profile được biểu diễn theo quy ước của Config Server.
-- `label`: revision/label của backend, ví dụ Git branch, tag hoặc commit; ý nghĩa cụ thể phụ thuộc backend.
+- `application`: the application name requested by the client, typically corresponding to `spring.application.name`.
+- `profile`: one or more profiles represented according to Config Server conventions.
+- `label`: backend revision/label, such as a Git branch, tag, or commit; its exact meaning depends on the backend.
 
-Kết quả là `org.springframework.cloud.config.environment.Environment`. Đối tượng này mô tả tên application, profile, label, metadata version/state nếu có và danh sách `PropertySource` theo thứ tự được Config Server sử dụng.
+The result is `org.springframework.cloud.config.environment.Environment`. This object describes the application name, profiles, label, version/state metadata if present, and the ordered list of `PropertySource` entries used by Config Server.
 
-Một repository tùy chỉnh cần tuân thủ contract này: selector phải được xử lý nhất quán, dữ liệu phải được trả về theo đúng cấu trúc, và lỗi truy xuất phải được chuyển thành lỗi có thể chẩn đoán. Không trả một `Map` tùy ý hoặc một object riêng mà Config Server không hiểu.
+A custom repository must adhere to this contract: selectors must be handled consistently, data must be returned in the expected structure, and retrieval failures must be translated into diagnosable errors. Do not return an arbitrary `Map` or a custom object that Config Server does not understand.
 
-## 6. Ví dụ adapter cho configuration store nội bộ
+## 6. Example Adapter for an Internal Configuration Store
 
-Giả sử hệ thống nội bộ có client `ConfigurationCatalog` trả về một snapshot theo application, profile và label. Ví dụ dưới đây minh họa adapter ở mức cơ bản:
+Suppose an internal system has a `ConfigurationCatalog` client that returns a snapshot by application, profile, and label. The example below illustrates a basic-level adapter:
 
 ```java
 @Component
@@ -129,36 +129,36 @@ public class CatalogEnvironmentRepository implements EnvironmentRepository {
 }
 ```
 
-Các kiểu `ConfigurationCatalog` và `ConfigSnapshot` là API nội bộ giả định trong ví dụ. Trong triển khai thật, adapter cần xử lý trường hợp không tìm thấy application/profile/label, dữ liệu rỗng, lỗi kết nối, timeout và lỗi phân quyền. Nếu repository cần nhiều property source, thêm từng `PropertySource` theo đúng thứ tự ưu tiên mà Config Server/client mong đợi.
+`ConfigurationCatalog` and `ConfigSnapshot` are hypothetical internal APIs in this example. In a real implementation, the adapter needs to handle cases where application/profile/label is not found, empty data, connection errors, timeouts, and authorization failures. If the repository needs multiple property sources, add each `PropertySource` in the exact priority order expected by Config Server/client.
 
-Không dùng `label` như một chuỗi tùy ý để nối trực tiếp vào URL/path backend mà không validate. Chuẩn hóa selector và dùng API/parameter binding an toàn để tránh path traversal hoặc truy vấn ngoài namespace được phép.
+Do not use `label` as an arbitrary string concatenated directly into a backend URL/path without validation. Normalize selectors and use safe APIs/parameter binding to avoid path traversal or querying outside permitted namespaces.
 
-## 7. Chọn và công bố version/state
+## 7. Choosing and Publishing Version/State
 
-Với Git backend, Config Server có thể trả revision tương ứng với commit. Với backend tùy chỉnh, cần xác định version có ý nghĩa gì:
+With a Git backend, Config Server can return the revision corresponding to the commit. With a custom backend, you need to define what version means:
 
-- Revision bất biến của snapshot.
-- Release ID được phê duyệt.
-- Version/ETag từ configuration API.
-- Sequence number hoặc timestamp từ hệ thống nguồn, nếu có bảo đảm nhất quán.
+- Immutable revision of the snapshot.
+- Approved release ID.
+- Version/ETag from the configuration API.
+- Sequence number or timestamp from the source system, if consistency is guaranteed.
 
-Không nên gán `version` bằng thời điểm server nhận request nếu dữ liệu thực tế không được snapshot theo thời điểm đó. Hai client gọi cùng label nhưng nhận hai tập giá trị khác nhau mà cùng metadata sẽ gây khó truy vết.
+Do not set `version` to the timestamp when the server received the request if the actual data was not snapshotted at that moment. Two clients calling the same label and receiving two different sets of values with identical metadata will make tracing difficult.
 
-Nếu backend có revision bất biến, hãy trả revision đó trong `Environment.version`. Nếu có state như branch/release state và contract hỗ trợ, ghi nhận rõ ràng. Khi không có version đáng tin cậy, đừng tạo metadata giả khiến vận hành hiểu nhầm response có thể tái lập.
+If the backend has an immutable revision, return that revision in `Environment.version`. If there is a state such as branch/release state and the contract supports it, record it clearly. When there is no reliable version, do not fabricate metadata that misleads operations into thinking the response is reproducible.
 
-Một snapshot nên được đọc nhất quán: tất cả property trong response cần thuộc cùng revision logic. Tránh đọc từng key từ nhiều thời điểm rồi ghép thành một `Environment` nửa cũ nửa mới.
+A snapshot should be read consistently: all properties in the response must belong to the same logical revision. Avoid reading individual keys from multiple points in time and assembling a half-old, half-new `Environment`.
 
-## 8. Thứ tự PropertySource và precedence
+## 8. PropertySource Ordering and Precedence
 
-Repository có thể trả nhiều `PropertySource`, ví dụ:
+A repository can return multiple `PropertySource` entries, for example:
 
-1. Cấu hình riêng application/profile.
-2. Cấu hình dùng chung.
-3. Cấu hình mặc định của nền tảng.
+1. Application/profile-specific configuration.
+2. Shared configuration.
+3. Platform default configuration.
 
-Thứ tự phải phản ánh precedence đã thiết kế. Nếu hai nguồn cùng chứa `app.payment.timeout`, nguồn nào đứng trước sẽ ảnh hưởng giá trị client chọn theo cơ chế phân giải của Spring.
+The order must reflect the designed precedence. If two sources both contain `app.payment.timeout`, whichever source appears first affects the value the client selects under Spring's resolution mechanism.
 
-Ví dụ cấu trúc response:
+Example response structure:
 
 ```json
 {
@@ -183,181 +183,181 @@ Ví dụ cấu trúc response:
 }
 ```
 
-Đây là response minh họa để giải thích cấu trúc và thứ tự, không phải fixture cố định cho mọi phiên bản. Hãy kiểm tra contract response của release train đang dùng và xác nhận kết quả trong Config Client Environment.
+This is an illustrative response to explain structure and ordering, not a fixed fixture for every version. Check the response contract of the release train in use and verify the result in the Config Client `Environment`.
 
-Không chỉ test map cuối cùng. Test nên xác nhận cả thứ tự property source, giá trị hiệu lực và nguồn thắng khi có key trùng nhau.
+Do not test only the final merged map. Tests should also verify the property source ordering, effective values, and winning source when keys overlap.
 
-## 9. Bảo mật application, profile và tenant
+## 9. Securing Application, Profile, and Tenant
 
-Custom repository có thể truy cập nguồn dữ liệu chứa cấu hình của nhiều ứng dụng hoặc tenant. Do đó, không được xem các selector trong URL là bằng chứng caller có quyền đọc dữ liệu đó.
+A custom repository may access a data source containing configuration for multiple applications or tenants. Therefore, do not treat selectors in the URL as proof that the caller has permission to read that data.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực client ở Config Server bằng cơ chế phù hợp như OAuth2, mTLS hoặc credential riêng.
-- Phân quyền application/profile/label ở lớp API/security trước khi repository trả dữ liệu.
-- Nếu cần tenant context, lấy tenant từ identity/claim đã xác thực hoặc mapping đáng tin cậy, không tin một query parameter tự khai báo.
-- Giới hạn repository credential chỉ đọc namespace cần thiết trong backend.
-- Không đưa token, password hoặc plaintext secret vào log, exception hay metadata `Environment`.
-- Không dùng cache key chỉ gồm application nếu kết quả còn phụ thuộc tenant hoặc identity.
-- Kiểm thử truy cập chéo application/tenant và truy cập profile production.
+- Authenticate clients at Config Server using an appropriate mechanism such as OAuth2, mTLS, or dedicated credentials.
+- Authorize application/profile/label at the API/security layer before the repository returns data.
+- If tenant context is needed, obtain the tenant from the authenticated identity/claims or a trusted mapping, not from a self-declared query parameter.
+- Restrict repository credentials to read only the required namespaces in the backend.
+- Do not include tokens, passwords, or plaintext secrets in logs, exceptions, or `Environment` metadata.
+- Do not use a cache key consisting only of application if the result also depends on tenant or identity.
+- Test cross-application/cross-tenant access and production profile access.
 
-Interface `EnvironmentRepository.findOne` không nhận trực tiếp principal trong chữ ký cơ bản. Nếu kết quả phụ thuộc caller, hãy thiết kế ranh giới authorization/context propagation rõ ràng ở tầng request và repository; tránh dựa vào thread-local không được kiểm soát hoặc tạo cache có thể trả dữ liệu của caller trước cho caller sau.
+The `EnvironmentRepository.findOne` interface does not accept a principal directly in its basic signature. If the result depends on the caller, design a clear authorization/context propagation boundary at the request and repository layers; avoid relying on uncontrolled thread-locals or creating a cache that could return a previous caller's data to a subsequent caller.
 
-## 10. Timeout, retry và lỗi backend
+## 10. Timeouts, Retries, and Backend Errors
 
-Custom repository nằm trên đường request của Config Client. Nếu nó gọi API hoặc database khác, cần đặt timeout cho từng lần truy cập và giới hạn retry.
+A custom repository sits on Config Client's request path. If it calls another API or database, you need to set per-call timeouts and bound retries.
 
-| Tình huống | Cách xử lý đề xuất |
+| Scenario | Recommended Handling |
 |---|---|
-| Backend tạm thời mất kết nối | Retry có giới hạn với backoff; trả lỗi rõ nếu vượt ngân sách. |
-| Backend phản hồi chậm | Đặt connect/read timeout và theo dõi latency. |
-| Application/profile không tồn tại | Trả kết quả theo contract đã chọn, thường là environment rỗng/không tìm thấy phù hợp; không retry vô hạn. |
-| Caller không có quyền | Từ chối request; không thử lại bằng credential rộng hơn. |
-| Dữ liệu sai schema | Báo lỗi có context an toàn; không trả một phần cấu hình không hợp lệ. |
-| Version không tồn tại | Trả lỗi/empty theo chính sách version rõ ràng; không tự chuyển sang latest nếu client yêu cầu revision cố định. |
+| Backend temporarily disconnected | Bounded retries with backoff; return a clear error if budget is exceeded. |
+| Backend responds slowly | Set connect/read timeouts and monitor latency. |
+| Application/profile does not exist | Return result per chosen contract, usually an empty/appropriate not-found environment; do not retry indefinitely. |
+| Caller lacks permission | Reject the request; do not retry using broader credentials. |
+| Data violates schema | Report an error with safe context; do not return partially invalid configuration. |
+| Version does not exist | Return error/empty per clear version policy; do not silently fall back to latest if the client requested a fixed revision. |
 
-Không để một request Config Client chờ vô hạn vì backend catalog bị treo. Timeout của repository cần phù hợp với timeout HTTP của Config Server, reverse proxy và Config Client. Nếu repository tự retry quá lâu, Config Client có thể timeout trước khi nhận được lỗi có ích.
+Do not let a Config Client request wait indefinitely because the backend catalog hangs. Repository timeouts must align with HTTP timeouts of Config Server, reverse proxies, and Config Client. If the repository retries for too long, Config Client may time out before receiving a useful error.
 
-## 11. Cache và hiệu lực cấu hình
+## 11. Caching and Configuration Validity
 
-Cache có thể giảm tải backend khi nhiều client cùng yêu cầu một application/profile/label. Tuy nhiên, cache cấu hình có rủi ro trả dữ liệu cũ hoặc nhầm tenant nếu key/invalidation không chính xác.
+Caching can reduce backend load when multiple clients request the same application/profile/label. However, caching configuration carries the risk of serving stale data or mixing tenants if keys/invalidation are incorrect.
 
-Cache key thường cần bao gồm mọi selector ảnh hưởng kết quả, chẳng hạn:
+Cache keys typically need to include every selector that affects the output, such as:
 
 ```text
 tenant + application + normalized profiles + label/revision
 ```
 
-Nếu kết quả phụ thuộc authorization policy, cần bảo đảm caller có cùng phạm vi quyền trước khi chia sẻ cache entry. Không cache plaintext secret lâu hơn chính sách cho phép; cân nhắc cache ciphertext hoặc để secret backend xử lý lease/rotation nếu phù hợp.
+If the output depends on authorization policy, ensure callers share the same permission scope before sharing cache entries. Do not cache plaintext secrets longer than policy allows; consider caching ciphertext or letting the secret backend handle leases/rotation if appropriate.
 
-Các quyết định cache cần được ghi rõ:
+Caching decisions should be explicitly documented:
 
-- TTL và thời điểm hết hạn.
-- Cách invalidate khi nguồn thay đổi.
-- Có cho phép stale-if-error không và trong bao lâu.
-- Cách xử lý khi label trỏ tới branch di động.
-- Cách đồng bộ cache giữa nhiều Config Server replica.
-- Cách quan sát cache hit/miss và tuổi của snapshot.
+- TTL and expiration time.
+- How invalidation occurs when the source changes.
+- Whether stale-if-error is allowed and for how long.
+- How to handle labels pointing to moving branches.
+- How to synchronize caches across multiple Config Server replicas.
+- How to observe cache hits/misses and snapshot age.
 
-Không dùng stale-if-error mặc định cho cấu hình bảo mật, credential, endpoint hoặc feature flag có thể gây rủi ro. Nếu cho phép stale config, phải có giới hạn thời gian và metric/cảnh báo cho biết client đang dùng revision cũ.
+Do not use stale-if-error by default for security configuration, credentials, endpoints, or high-risk feature flags. If stale config is allowed, there must be a time limit and metrics/alerts indicating that clients are using an old revision.
 
-## 12. Đồng thời và mở rộng ngang Config Server
+## 12. Concurrency and Horizontal Scaling of Config Server
 
-Trong production, nhiều Config Server replica có thể gọi cùng một `EnvironmentRepository`. Vì vậy, repository nên stateless hoặc giữ state cục bộ có thể tái tạo, thread-safe và không giả định một request luôn đến cùng instance.
+In production, multiple Config Server replicas may invoke the same `EnvironmentRepository`. Therefore, the repository should be stateless or hold only reconstructible local state, be thread-safe, and never assume a request always hits the same instance.
 
-Các điểm cần kiểm tra:
+Checklist items:
 
-- Dùng connection pool/HTTP client tái sử dụng thay vì tạo client mới cho mỗi request.
-- Không giữ mutable `Map` dùng chung rồi sửa tại chỗ cho từng request.
-- Trả snapshot bất biến hoặc bản sao an toàn để request khác không làm thay đổi response.
-- Giới hạn concurrency và connection pool đến backend.
-- Có bulkhead/circuit breaker nếu backend chậm có thể làm cạn thread của Config Server.
-- Không giữ lock toàn cục trong lúc gọi mạng.
-- Đo throughput, p95/p99 latency, lỗi backend và saturation khi tải tăng.
+- Use a reusable connection pool/HTTP client instead of creating a new client per request.
+- Do not maintain a shared mutable `Map` and mutate it in place per request.
+- Return immutable snapshots or safe copies so other requests cannot alter the response.
+- Limit concurrency and connection pools to the backend.
+- Add bulkheads/circuit breakers if a slow backend could exhaust Config Server threads.
+- Do not hold a global lock while making network calls.
+- Measure throughput, p95/p99 latency, backend errors, and saturation under increasing load.
 
-Nếu repository giữ cache trong bộ nhớ, mỗi replica có thể có dữ liệu khác nhau. Cần chấp nhận điều đó theo TTL/version policy hoặc dùng cache chia sẻ có invalidation rõ ràng. Đừng giả định một lần invalidate ở node A tự xóa cache node B.
+If the repository holds an in-memory cache, each replica may have different data. You must either accept that under your TTL/version policy or use a shared cache with explicit invalidation. Do not assume invalidating on node A automatically clears the cache on node B.
 
-## 13. Kết hợp custom repository với composite repository
+## 13. Combining a Custom Repository with Composite Repository
 
-Nếu custom backend chỉ cung cấp một phần cấu hình, có thể cần kết hợp nó với Git hoặc Vault. Trước khi tự viết lớp hợp nhất, kiểm tra composite repository của Spring Cloud Config có thể khai báo backend chuẩn và thứ tự mong muốn hay không.
+If a custom backend supplies only part of the configuration, you may need to combine it with Git or Vault. Before writing a custom merging layer, check whether Spring Cloud Config's composite repository can declare standard backends and the desired ordering.
 
-Custom repository có thể được dùng như một nguồn trong kiến trúc composite nếu phiên bản và cách cấu hình cho phép. Khi đó phải xác định:
+A custom repository can serve as one source in a composite architecture if the version and configuration mechanism allow it. When doing so, define:
 
-- Nguồn nào được ưu tiên khi trùng key.
-- Hành vi khi một backend lỗi hoặc trả rỗng.
-- Cách hợp nhất `PropertySource` và metadata version.
-- Cách phân biệt lỗi backend bắt buộc với backend optional.
-- Quy tắc bảo mật nếu một nguồn chứa secret và nguồn khác chứa giá trị mặc định.
+- Which source takes precedence when keys collide.
+- Behavior when one backend fails or returns empty.
+- How `PropertySource` entries and version metadata are merged.
+- How to distinguish required backend errors from optional backends.
+- Security rules if one source contains secrets and another contains default values.
 
-Không giả định mọi composite mode đều merge map theo cùng một cách hoặc mọi lỗi backend đều được bỏ qua. Viết test cho đúng chế độ fail/merge được cấu hình trong release train đang dùng.
+Do not assume every composite mode merges maps in the same way or ignores all backend errors. Write tests for the exact fail/merge mode configured in the release train in use.
 
-## 14. Kiểm thử custom EnvironmentRepository
+## 14. Testing a Custom EnvironmentRepository
 
-Một repository mới cần test contract và các thuộc tính vận hành trước khi gắn vào Config Server.
+A new repository requires contract tests and operational property tests before being wired into Config Server.
 
-### Unit test
+### Unit Tests
 
-- Application/profile/label được ánh xạ đúng sang backend selector.
-- Profile list được chuẩn hóa đúng và không đảo thứ tự ngoài ý muốn.
-- `Environment` trả đúng tên, profiles, label, version/state.
-- Property sources được sắp xếp theo precedence đã công bố.
-- Missing application, profile hoặc label có hành vi nhất quán.
-- Lỗi backend được chuyển thành lỗi có thể chẩn đoán mà không lộ secret.
-- Dữ liệu response không bị mutate giữa các request.
+- Application/profile/label are mapped accurately to backend selectors.
+- Profile lists are normalized properly without unintended reordering.
+- `Environment` returns accurate name, profiles, label, version/state.
+- Property sources are ordered according to declared precedence.
+- Missing application, profile, or label behaves consistently.
+- Backend errors are converted into diagnosable errors without leaking secrets.
+- Response data is not mutated across requests.
 
-### Security test
+### Security Tests
 
-- Caller chỉ đọc được application/profile được cấp.
-- Tenant A không nhận cấu hình của tenant B.
-- Caller không thể thay label/path để vượt namespace.
-- Cache không trả dữ liệu của principal/tenant khác.
-- Secret không xuất hiện trong log hoặc error message.
+- Callers can only read granted applications/profiles.
+- Tenant A does not receive Tenant B's configuration.
+- Callers cannot manipulate label/path to escape namespaces.
+- Cache does not serve data belonging to another principal/tenant.
+- Secrets do not appear in logs or error messages.
 
-### Integration/load test
+### Integration/Load Tests
 
-- Config Server gọi repository và trả Environment response hợp lệ.
-- Client bind đúng giá trị từ response.
-- Hai request đồng thời không trộn dữ liệu.
-- Backend timeout/restart không làm Config Server treo vô hạn.
-- Cache invalidation làm client nhận đúng revision mới.
-- Nhiều Config Server replica trả kết quả nhất quán theo version policy.
+- Config Server invokes the repository and returns a valid `Environment` response.
+- Client binds values correctly from the response.
+- Two concurrent requests do not mix data.
+- Backend timeout/restart does not hang Config Server indefinitely.
+- Cache invalidation causes clients to receive the new revision properly.
+- Multiple Config Server replicas return consistent results per the version policy.
 
-## 15. Triển khai và nâng cấp custom repository
+## 15. Deploying and Upgrading a Custom Repository
 
-Custom repository phụ thuộc API của Spring Cloud Config Server. Khi nâng Spring Boot hoặc Spring Cloud release train, cần kiểm tra compile compatibility, method contract, auto-configuration và cách đăng ký repository bean.
+A custom repository depends on Spring Cloud Config Server APIs. When upgrading Spring Boot or the Spring Cloud release train, verify compile compatibility, method contracts, auto-configuration, and repository bean registration.
 
-Quy trình nâng cấp nên gồm:
+An upgrade process should include:
 
-1. Xác định phiên bản Spring Boot/Spring Cloud đang chạy và phiên bản mục tiêu.
-2. Đọc breaking changes của Config Server và API EnvironmentRepository trong release train mục tiêu.
-3. Biên dịch custom module với BOM mục tiêu.
-4. Chạy contract tests cho `findOne`, property source order và metadata.
-5. Chạy security, concurrency và integration tests.
-6. Triển khai một Config Server replica/canary với repository mới.
-7. So sánh response version, property source và latency với phiên bản cũ.
-8. Mở rộng rollout và giữ khả năng rollback artifact/server config.
+1. Identify the currently running Spring Boot/Spring Cloud versions and target versions.
+2. Read breaking changes for Config Server and the `EnvironmentRepository` API in the target release train.
+3. Compile the custom module against the target BOM.
+4. Run contract tests for `findOne`, property source ordering, and metadata.
+5. Run security, concurrency, and integration tests.
+6. Deploy a single Config Server replica/canary with the new repository.
+7. Compare response versions, property sources, and latency against the old version.
+8. Expand the rollout and keep the ability to roll back the artifact/server config.
 
-Không nâng Config Server và thay đổi schema backend tùy chỉnh trong cùng một bước nếu chưa có kiểm thử tương thích. Tách thay đổi giúp xác định nguyên nhân khi response hoặc precedence thay đổi.
+Do not upgrade Config Server and change the custom backend schema in the same step without compatibility tests. Separating changes helps pinpoint the root cause when responses or precedence change.
 
-## 16. Quan sát và vận hành
+## 16. Observability and Operations
 
-Custom repository cần được quan sát như một dependency quan trọng của Config Server. Metric/log hữu ích gồm:
+A custom repository must be observed as a critical dependency of Config Server. Useful metrics/logs include:
 
-- Số request `findOne` theo application/profile (tránh label metric chứa dữ liệu nhạy cảm hoặc cardinality quá cao).
-- Backend latency và tỷ lệ lỗi theo loại.
-- Cache hit/miss, entry age và invalidation count.
-- Số response theo version/revision.
-- Số lần fallback/stale response nếu chính sách cho phép.
-- Connection pool usage, active request và queue/saturation.
-- Số lỗi authorization và selector không hợp lệ.
+- `findOne` request count by application/profile (avoid metric labels containing sensitive data or excessively high cardinality).
+- Backend latency and error rate by category.
+- Cache hit/miss, entry age, and invalidation count.
+- Response count by version/revision.
+- Fallback/stale response count if policy permits.
+- Connection pool usage, active requests, and queuing/saturation.
+- Authorization failures and invalid selector counts.
 
-Log nên chứa correlation ID, application, profile, label đã chuẩn hóa, backend và version, nhưng không ghi toàn bộ property map hoặc secret. Khi lỗi xảy ra, cần biết repository nào thất bại và selector nào được yêu cầu mà không làm lộ nội dung cấu hình.
+Logs should include correlation ID, application, profile, normalized label, backend, and version, without logging the full property map or secrets. When an error occurs, you need to know which repository failed and which selectors were requested without exposing configuration contents.
 
-## 17. Checklist quyết định
+## 17. Decision Checklist
 
-Trước khi bắt đầu triển khai custom repository, trả lời:
+Before starting to implement a custom repository, answer:
 
-- [ ] Đã kiểm tra Git, Native, Vault và các backend chuẩn phù hợp chưa?
-- [ ] Composite repository có giải quyết được yêu cầu không?
-- [ ] Yêu cầu riêng có được mô tả bằng selector và contract rõ ràng không?
-- [ ] Có nguồn backend ổn định, version/snapshot đáng tin cậy không?
-- [ ] Đã xác định precedence giữa các PropertySource chưa?
-- [ ] Authorization theo application/profile/tenant được thực hiện ở đâu?
-- [ ] Timeout, retry, cache và invalidation có giới hạn rõ không?
-- [ ] Repository có thread-safe và phù hợp với nhiều Config Server replica không?
-- [ ] Đã có unit, security, integration và load test chưa?
-- [ ] Có metric/log không lộ secret để vận hành không?
-- [ ] Có kế hoạch nâng cấp API và rollback không?
+- [ ] Have you checked Git, Native, Vault, and other applicable standard backends?
+- [ ] Can a composite repository solve the requirement?
+- [ ] Is the custom requirement clearly described in terms of selectors and contracts?
+- [ ] Is there a stable backend source with reliable versions/snapshots?
+- [ ] Is precedence across `PropertySource` entries defined?
+- [ ] Where is authorization by application/profile/tenant enforced?
+- [ ] Do timeouts, retries, caching, and invalidation have clear bounds?
+- [ ] Is the repository thread-safe and suitable for multiple Config Server replicas?
+- [ ] Are unit, security, integration, and load tests in place?
+- [ ] Are there metrics/logs for operations that do not leak secrets?
+- [ ] Is there an API upgrade and rollback plan?
 
-Nếu chưa trả lời được các câu hỏi về version, quyền truy cập, precedence hoặc lỗi backend, chưa nên đưa repository tùy chỉnh vào production.
+If questions about versioning, access control, precedence, or backend errors remain unanswered, the custom repository should not be shipped to production yet.
 
-## 18. Tổng kết
+## 18. Summary
 
-- `EnvironmentRepository` là abstraction Config Server dùng để lấy `Environment` theo application, profile và label.
-- Dùng backend chuẩn hoặc composite repository khi chúng đã đáp ứng nhu cầu; tránh custom code chỉ để thay layout hoặc ghép nguồn thông thường.
-- Viết repository riêng khi cần backend nội bộ, selector mapping, tenant policy, transform hoặc snapshot/version nghiệp vụ đặc thù.
-- Repository phải trả `Environment` và `PropertySource` đúng contract, có metadata version đáng tin cậy và thứ tự precedence được kiểm thử.
-- Bảo vệ application/profile/tenant bằng identity đã xác thực; không tin selector tự khai báo và không để cache trộn dữ liệu giữa caller.
-- Thiết kế timeout, retry, cache, snapshot consistency và thread safety để Config Server có thể mở rộng ngang.
-- Kiểm thử contract, security, concurrency, cache invalidation và tích hợp Config Client trước production.
-- Theo dõi latency, lỗi backend, version và cache; nâng cấp custom repository cùng release train có kiểm thử và rollback.
+- `EnvironmentRepository` is the abstraction Config Server uses to fetch `Environment` by application, profile, and label.
+- Use standard backends or composite repositories when they already meet your needs; avoid custom code solely to change layouts or combine common sources.
+- Write a custom repository when you need an internal backend, selector mapping, tenant policies, transformations, or specialized business snapshots/versions.
+- The repository must return `Environment` and `PropertySource` according to the contract, with reliable version metadata and tested precedence order.
+- Protect application/profile/tenant using authenticated identity; do not trust self-declared selectors and do not let caches mix data between callers.
+- Design timeouts, retries, caching, snapshot consistency, and thread safety so Config Server can scale horizontally.
+- Test contracts, security, concurrency, cache invalidation, and Config Client integration before production.
+- Monitor latency, backend errors, versions, and cache; upgrade custom repositories with the release train using testing and rollback readiness.

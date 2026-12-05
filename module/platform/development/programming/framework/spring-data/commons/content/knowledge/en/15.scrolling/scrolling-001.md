@@ -1,65 +1,65 @@
-# Window và ScrollPosition để duyệt dữ liệu theo từng phần
+# Window and ScrollPosition for Traversing Data in Chunks
 
-Trong chương **Scrolling** của Spring Data Commons (`SPRING_DATA_COMMONS`), `Window<T>` và `ScrollPosition` cung cấp một hợp đồng để đọc lần lượt các phần của tập kết quả.
+In the **Scrolling** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), `Window<T>` and `ScrollPosition` provide a contract for sequentially reading chunks of a result set.
 
-Ứng dụng nhận một Window, xử lý nội dung, lấy vị trí tiếp tục rồi yêu cầu Window kế tiếp. Cách làm này phù hợp với công việc duyệt tuần tự, khi không nhất thiết cần tổng số bản ghi hoặc nhảy trực tiếp tới một số trang bất kỳ.
+The application receives a Window, processes its content, obtains the continuation position, and then requests the next Window. This approach fits sequential traversal workloads where neither the total record count nor random jumps to arbitrary page numbers are required.
 
-Commons định nghĩa các abstraction chung. Khả năng thực hiện scroll query, loại query và chiến lược offset/keyset còn phụ thuộc module store và phiên bản. Các ví dụ dưới đây giả định module đang dùng hỗ trợ query method tương ứng.
+Commons defines the shared abstractions. Whether scroll queries can be executed, along with supported query types and offset/keyset strategies, still depends on the store module and version. The examples below assume the module in use supports the corresponding query method.
 
-## 1. Ba thành phần của một lượt scrolling
+## 1. Three components of a scrolling pass
 
-Một lượt duyệt cần xác định:
+A traversal pass needs to specify:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Điều kiện và thứ tự ổn định | Xác định tập dữ liệu và cách sắp xếp các phần tử. |
-| Giới hạn mỗi lần lấy | Kiểm soát kích thước một phần kết quả. |
-| Vị trí bắt đầu hoặc tiếp tục | Xác định nơi lấy Window tiếp theo. |
+| Filtering criteria and stable ordering | Defines the dataset and how elements are ordered. |
+| Per-fetch limit | Controls the size of a single result chunk. |
+| Starting or continuation position | Determines where to fetch the next Window. |
 
-Hai abstraction chính:
+The two main abstractions:
 
-- **Window** chứa phần dữ liệu vừa lấy và thông tin để biết còn phần tiếp theo.
-- **ScrollPosition** biểu đạt vị trí trong tập kết quả để bắt đầu hoặc tiếp tục.
+- **Window** holds the fetched chunk of data and information on whether more chunks follow.
+- **ScrollPosition** expresses the position within the result set to start or continue from.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-Điểm bắt đầu
-  -> query -> Window thứ nhất
-  -> xử lý -> vị trí phần tử cuối
-  -> query -> Window thứ hai
+Starting point
+  -> query -> First Window
+  -> process -> position of last element
+  -> query -> Second Window
   -> ...
-  -> Window cuối -> dừng
+  -> Last Window -> stop
 ```
 
-Mỗi lần lấy Window vẫn phải giữ đúng bộ lọc và thứ tự của lượt duyệt. Một vị trí chỉ có ý nghĩa trong ngữ cảnh truy vấn tương ứng.
+Each Window fetch must still preserve the exact filters and ordering of the traversal pass. A position is only meaningful within the context of its corresponding query.
 
-## 2. Window cung cấp dữ liệu và khả năng tiếp tục
+## 2. Window provides data and continuation capability
 
-`Window<T>` nằm trong package `org.springframework.data.domain` và có từ Commons 3.1.
+`Window<T>` lives in the `org.springframework.data.domain` package and has been available since Commons 3.1.
 
-Các API thường dùng:
+Commonly used APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getContent()` | Nội dung Window dưới dạng List. |
-| `size()` | Số phần tử trong Window hiện tại. |
-| `isEmpty()` | Window có rỗng không. |
-| `hasNext()` | Còn Window tiếp theo hay không. |
-| `isLast()` | Đây có phải Window cuối không. |
-| `positionAt(index)` | Lấy vị trí tương ứng với phần tử ở index trong Window. |
-| `hasPosition(index)` | Kiểm tra cơ chế bên dưới có cung cấp vị trí tại index đó không. |
-| `map(converter)` | Tạo Window có nội dung được chuyển đổi. |
+| `getContent()` | Window content as a List. |
+| `size()` | Number of elements in the current Window. |
+| `isEmpty()` | Whether the Window is empty. |
+| `hasNext()` | Whether there is a next Window. |
+| `isLast()` | Whether this is the last Window. |
+| `positionAt(index)` | Gets the position corresponding to the element at index in the Window. |
+| `hasPosition(index)` | Checks whether the underlying mechanism provides a position at that index. |
+| `map(converter)` | Creates a Window with converted content. |
 
-Window mở rộng `Streamable`, nên có thể duyệt bằng vòng for hoặc những thao tác phù hợp trên nội dung. Nó không có hợp đồng tổng số phần tử hay tổng số trang như Page. Xem [API Window](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Window.html).
+Window extends `Streamable`, so it can be iterated with a for loop or appropriate operations over its content. It does not have a total element count or total page count contract like Page. See [Window API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Window.html).
 
-Điểm quan trọng là `size()` chỉ mô tả phần hiện tại. Một Window đủ kích thước tối đa vẫn có thể là Window cuối; không thay `hasNext()` bằng phép đoán từ kích thước.
+The key point is that `size()` only describes the current chunk. A Window that reaches the maximum size can still be the last Window; do not replace `hasNext()` with a size-based guess.
 
-## 3. ScrollPosition có điểm bắt đầu riêng
+## 3. ScrollPosition has its own starting points
 
-`ScrollPosition` cũng thuộc `org.springframework.data.domain` và có từ Commons 3.1.
+`ScrollPosition` also belongs to `org.springframework.data.domain` and has been available since Commons 3.1.
 
-Hai điểm bắt đầu thường gặp:
+Two common starting points:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -68,59 +68,59 @@ ScrollPosition offsetStart = ScrollPosition.offset();
 ScrollPosition keysetStart = ScrollPosition.keyset();
 ```
 
-Có thể kiểm tra:
+You can check:
 
 ```java
 System.out.println(offsetStart.isInitial()); // true
 System.out.println(keysetStart.isInitial()); // true
 ```
 
-Các factory tạo vị trí ban đầu và vị trí tiếp tục được mô tả trong [API ScrollPosition](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ScrollPosition.html).
+The factories for creating initial positions and continuation positions are described in [ScrollPosition API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ScrollPosition.html).
 
-### Vị trí tiếp tục có ngữ nghĩa exclusive
+### Continuation positions have exclusive semantics
 
-Với chiều duyệt tiến trong các ví dụ của bài, kết quả tiếp tục bắt đầu **sau** phần tử được vị trí chỉ tới.
+For forward traversal in this chapter's examples, subsequent results start **after** the element pointed to by the position.
 
-Giả sử Window đầu gồm:
+Suppose the first Window contains:
 
 ```text
 Ticket 101, Ticket 102, Ticket 103
 ```
 
-Nếu lấy vị trí của Ticket 103 rồi truyền lại cho query, Window sau bắt đầu sau Ticket 103. Ứng dụng không cần tự cộng một phần tử nữa vào vị trí vừa nhận.
+If you obtain the position of Ticket 103 and pass it back to the query, the next Window starts after Ticket 103. The application does not need to manually add one element to the received position.
 
-### offset() khác offset(0)
+### offset() differs from offset(0)
 
 ```java
 ScrollPosition.offset();
 ```
 
-biểu đạt điểm bắt đầu trước khi chọn một phần tử cụ thể.
+expresses the starting point before selecting any specific element.
 
-Còn:
+Meanwhile:
 
 ```java
 ScrollPosition.offset(0);
 ```
 
-biểu đạt vị trí của phần tử đầu tiên, tại offset 0. Do ngữ nghĩa exclusive, query tiếp tục sau vị trí đó sẽ bỏ qua phần tử đầu tiên.
+expresses the position of the first element, at offset 0. Due to exclusive semantics, a query continuing after that position will skip the first element.
 
-Vì vậy, để bắt đầu từ đầu, dùng factory không đối số thay vì tự thay bằng con số 0.
+Therefore, to start from the beginning, use the no-argument factory instead of substituting the number 0.
 
-Với `OffsetScrollPosition` ban đầu, `getOffset()` cũng chưa có một offset phần tử cụ thể để đọc và ném lỗi theo hợp đồng API. Xem [API OffsetScrollPosition](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/OffsetScrollPosition.html).
+For an initial `OffsetScrollPosition`, `getOffset()` also does not yet have a specific element offset to read and throws an exception according to the API contract. See [OffsetScrollPosition API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/OffsetScrollPosition.html).
 
-## 4. Repository minh họa với thứ tự rõ ràng
+## 4. Illustrative repository with explicit ordering
 
-Giả sử `Ticket` đã được mapping theo module, có:
+Assume `Ticket` is mapped according to the module and has:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất. |
-| `tenantId` | `String` | Tenant sở hữu ticket. |
-| `status` | `TicketStatus` | Ví dụ OPEN hoặc CLOSED. |
-| `createdAt` | `Instant` | Thời điểm tạo. |
+| `id` | `Long` | Unique identifier. |
+| `tenantId` | `String` | Tenant that owns the ticket. |
+| `status` | `TicketStatus` | For example, OPEN or CLOSED. |
+| `createdAt` | `Instant` | Creation timestamp. |
 
-Trong ví dụ, ID và thời điểm tạo không null.
+In the example, ID and creation timestamp are non-null.
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -137,22 +137,22 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Chữ ký diễn đạt:
+The signature expresses:
 
-- Lọc theo tenant và trạng thái.
-- Sắp xếp thời điểm tăng dần, sau đó ID tăng dần.
-- Lấy tối đa ba phần tử cho mỗi Window.
-- Nhận vị trí để xác định nơi bắt đầu lần lấy này.
+- Filter by tenant and status.
+- Sort by creation timestamp ascending, then ID ascending.
+- Fetch at most three elements per Window.
+- Accept a position to determine where this fetch starts.
 
-Trong scroll query này, `First3` giới hạn kích thước mỗi lần gọi. Duyệt nhiều Window có thể xử lý nhiều hơn ba ticket trong cả công việc.
+In this scroll query, `First3` limits the size of each call. Traversing multiple Windows can process more than three tickets across the overall job.
 
-ID là tiêu chí phân định khi nhiều ticket có cùng thời điểm. Việc có thứ tự đầy đủ giúp giữ rõ ranh giới các phần dữ liệu trong một tập kết quả cố định.
+ID acts as a tie-breaker when multiple tickets share the same timestamp. Having a total ordering helps keep chunk boundaries clear within a fixed result set.
 
-Tên method và domain mapping chỉ là một phần của thiết lập. Cần dùng module, phiên bản và loại query có hỗ trợ scrolling; Commons không tự cung cấp một engine lưu trữ cho interface này.
+Method names and domain mapping are only part of the setup. You need a module, version, and query type that support scrolling; Commons does not provide a storage engine for this interface on its own.
 
-## 5. Lấy một Window rồi tiếp tục từ phần tử cuối
+## 5. Fetch a Window and continue from the last element
 
-Lần gọi đầu:
+First call:
 
 ```java
 ScrollPosition position = ScrollPosition.offset();
@@ -165,7 +165,7 @@ Window<Ticket> window =
     );
 ```
 
-Nếu có dữ liệu và còn phần tiếp theo:
+If there is data and a next chunk exists:
 
 ```java
 if (!window.isEmpty() && window.hasNext()) {
@@ -182,17 +182,17 @@ if (!window.isEmpty() && window.hasNext()) {
 }
 ```
 
-`lastIndex` là index trong Window hiện tại, không phải offset toàn cục tự tính.
+`lastIndex` is the index within the current Window, not a manually calculated global offset.
 
-Ví dụ Window có ba phần tử thì index cuối là 2. Không gọi `positionAt(window.size())`, vì đó là vị trí vượt ngoài danh sách.
+For example, if a Window has three elements, the last index is 2. Do not call `positionAt(window.size())`, as that position is out of bounds.
 
-Cũng không gọi `positionAt(window.size() - 1)` khi Window rỗng: giá trị tính được là -1.
+Also do not call `positionAt(window.size() - 1)` when the Window is empty: the calculated value is -1.
 
-Cơ chế dùng vị trí phần tử cuối để yêu cầu phần tiếp theo được giới thiệu trong [Spring Data Commons — Scrolling](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
+The mechanism of using the last element's position to request the next chunk is introduced in [Spring Data Commons — Scrolling](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
 
-## 6. Một vòng duyệt hoàn chỉnh
+## 6. A complete traversal loop
 
-Ví dụ service dưới đây xử lý Window lần lượt và không tích lũy toàn bộ kết quả vào một List:
+The service example below processes Windows sequentially without accumulating all results into a single List:
 
 ```java
 import java.util.Objects;
@@ -256,22 +256,22 @@ public final class TicketTraversalService {
 }
 ```
 
-Các điểm cần giữ:
+Points to preserve:
 
-1. Vị trí ban đầu được tạo bằng factory initial.
-2. Điều kiện nghiệp vụ không thay đổi giữa các lần gọi.
-3. Window rỗng được xử lý trước khi lấy vị trí.
-4. Nội dung hiện tại được xử lý trước khi chuyển sang phần tiếp theo.
-5. Dùng `hasNext()` để tránh một lần query tiếp không cần thiết khi đã biết kết thúc.
-6. Vị trí mới được lấy từ Window, giữ đúng loại cơ chế scroll mà query cung cấp.
+1. The initial position is created using the initial factory.
+2. Business conditions do not change between calls.
+3. An empty Window is handled before obtaining a position.
+4. The current content is processed before moving to the next chunk.
+5. Use `hasNext()` to avoid an unnecessary follow-up query when the end is already known.
+6. The new position is obtained from the Window, preserving the exact scroll mechanism provided by the query.
 
-Ví dụ dùng kiểu ScrollPosition chung để truyền tiếp vị trí của query hỗ trợ. Khi một module hoặc hợp đồng repository chỉ nhận kiểu vị trí cụ thể, cần khai báo và sử dụng loại tương ứng.
+The example uses the general ScrollPosition type to pass along the position of a supported query. When a module or repository contract only accepts a concrete position type, you must declare and use the corresponding type.
 
-Phần validation nghiệp vụ, transaction và xử lý lỗi của ứng dụng cần được thiết kế thêm theo module và use case; vòng duyệt không tự cung cấp những chính sách đó.
+Application-level business validation, transactions, and error handling need to be designed according to the module and use case; the traversal loop does not provide those policies on its own.
 
-## 7. Minh họa bằng một tập dữ liệu cố định
+## 7. Illustration with a fixed dataset
 
-Giả sử các thời điểm cùng ngày, cùng múi giờ:
+Assume all timestamps are on the same day, in the same time zone:
 
 | id | tenantId | status | createdAt |
 | --- | --- | --- | --- |
@@ -284,52 +284,52 @@ Giả sử các thời điểm cùng ngày, cùng múi giờ:
 | 107 | OTHER | OPEN | 10:06 |
 | 108 | ACME | CLOSED | 10:07 |
 
-Với tenant ACME, trạng thái OPEN và giới hạn ba phần tử:
+For tenant ACME, status OPEN, and a limit of three elements:
 
-| Lần gọi | Vị trí yêu cầu | Nội dung | Còn phần tiếp theo? |
+| Call | Requested position | Content | Has next chunk? |
 | --- | --- | --- | --- |
-| 1 | Initial offset. | 101, 102, 103. | Có. |
-| 2 | Vị trí của 103 từ Window đầu. | 104, 105, 106. | Không. |
+| 1 | Initial offset. | 101, 102, 103. | Yes. |
+| 2 | Position of 103 from the first Window. | 104, 105, 106. | No. |
 
-Window thứ hai có đủ ba phần tử nhưng đã là cuối. Kiểm tra `size() == 3` sẽ không đủ để kết luận có phần tiếp theo.
+The second Window has all three elements, yet it is already the last. Checking `size() == 3` is not sufficient to conclude there is a next chunk.
 
-Ticket 107 và 108 không tham gia vì không thỏa bộ lọc. Việc chuyển vị trí không bỏ bộ lọc tenant hoặc trạng thái.
+Tickets 107 and 108 do not participate because they do not match the filter. Advancing the position does not bypass the tenant or status filter.
 
-Với offset scrolling, vị trí của Ticket 103 trong tập khớp ở ví dụ là offset 2. Đây là vị trí phần tử đã nhận; lần tiếp bắt đầu sau nó, tại phần tử có offset 3.
+With offset scrolling, the position of Ticket 103 in the matching set in this example is offset 2. This is the position of the received element; the next pass starts after it, at the element with offset 3.
 
-Nếu dùng `ScrollPosition.offset(0)` ngay từ lần đầu, Ticket 101 bị bỏ qua và phần đầu sẽ là 102, 103, 104 trong bộ dữ liệu cố định này.
+If `ScrollPosition.offset(0)` is used right from the first call, Ticket 101 is skipped and the first chunk will be 102, 103, 104 in this fixed dataset.
 
-## 8. Offset và keyset khác nhau ở cách xác định điểm tiếp tục
+## 8. Offset and keyset differ in how they determine the continuation point
 
-| Khía cạnh | Offset | Keyset |
+| Aspect | Offset | Keyset |
 | --- | --- | --- |
-| Thông tin định vị | Vị trí theo số phần tử trong tập kết quả. | Các giá trị khóa dùng để xác định ranh giới. |
-| Factory bắt đầu | `ScrollPosition.offset()`. | `ScrollPosition.keyset()`. |
-| Điểm cần chú ý | Offset sâu có thể khiến store đi qua nhiều dữ liệu. | Cần khóa sort phù hợp để tái tạo điều kiện tiếp tục. |
-| Điều kiện thực thi | Module phải hỗ trợ kiểu scroll tương ứng. | Module phải hỗ trợ kiểu scroll và trích được keyset. |
+| Positioning info | Position by element count in the result set. | Key values used to define the boundary. |
+| Starting factory | `ScrollPosition.offset()`. | `ScrollPosition.keyset()`. |
+| Thing to watch out for | Deep offsets may cause the store to scan through many items. | Requires suitable sort keys to reconstruct the continuation condition. |
+| Execution requirement | Module must support the corresponding scroll type. | Module must support the scroll type and be able to extract the keyset. |
 
-Với thứ tự `createdAt ASC, id ASC`, keyset có thể dùng cặp giá trị thời điểm và ID tại ranh giới để yêu cầu các phần tử phía sau.
+With ordering `createdAt ASC, id ASC`, keyset can use the pair of timestamp and ID values at the boundary to request subsequent elements.
 
-Nếu module và query hỗ trợ keyset, cùng mô hình vòng duyệt có thể khởi đầu bằng:
+If the module and query support keyset, the same traversal loop pattern can start with:
 
 ```java
 ScrollPosition position = ScrollPosition.keyset();
 ```
 
-Sau đó vẫn lấy vị trí tiếp tục từ `window.positionAt(...)`. Không chuyển một vị trí keyset nhận được thành offset tự tính rồi dùng tiếp trong cùng lượt.
+Afterwards, still obtain the continuation position from `window.positionAt(...)`. Do not convert a received keyset position into a self-calculated offset and reuse it within the same pass.
 
-Những điều kiện quan trọng của keyset theo hướng dẫn Commons:
+Important requirements for keyset according to the Commons guide:
 
-- Thuộc tính dùng làm khóa sort cần không nullable.
-- Kết quả query phải có các thuộc tính cần thiết để trích keyset.
-- Projection cần chứa các trường sort liên quan.
-- Index phù hợp với điều kiện và thứ tự giúp store có cơ hội thực thi hiệu quả.
+- Properties used as sort keys need to be non-nullable.
+- The query result must contain the necessary properties to extract the keyset.
+- Projections need to include the relevant sort fields.
+- Indexes aligned with the filter conditions and ordering give the store a chance to execute efficiently.
 
-Không suy rằng chỉ đổi factory là mọi query sẽ tự tối ưu. Cần kiểm chứng khả năng của module và kế hoạch thực thi phù hợp với store.
+Do not assume that simply changing the factory makes every query optimize itself. You must verify module capabilities and execution plans appropriate for the store.
 
-## 9. WindowIterator giúp giảm mã điều khiển vòng duyệt
+## 9. WindowIterator reduces loop-control boilerplate
 
-Khi ứng dụng chỉ muốn xử lý từng phần tử, `WindowIterator` giữ vị trí hiện tại và yêu cầu Window tiếp theo giúp caller.
+When the application only wants to process elements one by one, `WindowIterator` tracks the current position and requests the next Window on behalf of the caller.
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -350,126 +350,126 @@ while (iterator.hasNext()) {
 }
 ```
 
-`process(...)` đại diện cho xử lý của ứng dụng. Callback là nơi thực hiện query cho từng vị trí.
+`process(...)` represents application processing. The callback is where the query is executed for each position.
 
-WindowIterator triển khai Iterator và theo dõi ScrollPosition qua nhiều Window. Nó có từ Commons 3.1. Xem [API WindowIterator](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.html).
+WindowIterator implements Iterator and tracks ScrollPosition across multiple Windows. It has been available since Commons 3.1. See [WindowIterator API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.html).
 
-Tiện ích này giảm việc lặp lại mã kiểm tra ranh giới. Nó không tự tạo snapshot dữ liệu, retry nghiệp vụ hoặc một transaction bao trùm cả công việc.
+This utility reduces repetitive boundary-checking code. It does not automatically create a data snapshot, business retry, or a transaction spanning the entire job.
 
-Việc khởi tạo iterator cũng không có nghĩa toàn bộ dữ liệu đã được tải xong. Khi iterator cần phần tiếp theo, callback có thể tiếp tục truy cập repository và phát sinh lỗi tại thời điểm đó.
+Creating the iterator also does not mean all data has been loaded. When the iterator needs the next chunk, the callback may continue accessing the repository and raise an error at that point.
 
-## 10. Window khác Page, Slice và Stream ở hợp đồng nào?
+## 10. How do Window, Page, Slice, and Stream differ in contract?
 
-| Kiểu | Thông tin hoặc cách dùng nổi bật |
+| Type | Notable information or usage |
 | --- | --- |
-| `Page<T>` | Nội dung cùng metadata tổng số theo hợp đồng phân trang. |
-| `Slice<T>` | Một phần kết quả và tín hiệu còn phần tiếp theo, thường gắn với Pageable. |
-| `Window<T>` | Một phần kết quả có thể cung cấp vị trí phần tử để tiếp tục scrolling. |
-| `Stream<T>` | Pipeline tiêu thụ nguồn dữ liệu, có thể gắn với tài nguyên phải đóng khi module hỗ trợ. |
+| `Page<T>` | Content together with total count metadata under the pagination contract. |
+| `Slice<T>` | A chunk of results and a signal indicating whether a next chunk exists, usually tied to Pageable. |
+| `Window<T>` | A chunk of results that can provide element positions to continue scrolling. |
+| `Stream<T>` | A pipeline for consuming a data source, which may be tied to resources that must be closed when supported by the module. |
 
-Window là một phần dữ liệu đã được trả về theo hợp đồng của query. Không mặc định nó là một database cursor đang mở xuyên suốt mọi lần lấy.
+Window is a chunk of data already returned according to the query contract. Do not assume by default that it is an open database cursor held across all fetches.
 
-Tương tự, `window.stream()` tạo cách xử lý nội dung Window bằng Java Stream; nó không tự tải các Window còn lại.
+Similarly, `window.stream()` provides a way to process Window content using a Java Stream; it does not automatically load the remaining Windows.
 
-Có thể map nội dung đã nhận:
+You can map the received content:
 
 ```java
 Window<Long> idWindow = window.map(Ticket::getId);
 ```
 
-Đây là biến đổi nội dung ở phía ứng dụng. Nó khác với việc yêu cầu store truy vấn một projection chỉ chứa ID. Nếu dùng projection cho keyset, vẫn phải đáp ứng yêu cầu trích các khóa cần thiết.
+This is an application-side content transformation. It differs from asking the store to query a projection containing only IDs. If using a projection for keyset, it must still satisfy the requirement to extract the necessary keys.
 
-Khi chọn cursor tiếp tục, hãy dựa trên thứ tự và index của Window gốc tương ứng. Không tự lọc hoặc sắp xếp một bản sao rồi dùng index mới để suy ngược vị trí của Window cũ.
+When choosing a continuation cursor, base it on the ordering and index of the corresponding original Window. Do not filter or sort a copy yourself and use the new index to infer the position of the old Window.
 
-## 11. Vị trí tiếp tục không phải snapshot hoặc bảo đảm xử lý đúng một lần
+## 11. Continuation position is not a snapshot or an exactly-once guarantee
 
-Thứ tự ổn định và ScrollPosition không đóng băng dữ liệu giữa các query.
+Stable ordering and ScrollPosition do not freeze data between queries.
 
-Ví dụ trong lúc duyệt có thể xảy ra:
+For example, during traversal, the following may happen:
 
-- Ticket được thêm hoặc xóa.
-- Trạng thái thay đổi khiến ticket vào hoặc ra khỏi bộ lọc.
-- Giá trị sort được cập nhật và di chuyển qua ranh giới đã đọc.
+- Tickets are added or deleted.
+- Status changes cause a ticket to enter or leave the filter.
+- Sort values are updated and move across the already-read boundary.
 
-Offset và keyset chịu tác động khác nhau, nhưng không nên mặc định cả hai đều cho một ảnh chụp nhất quán của tập dữ liệu tại thời điểm bắt đầu.
+Offset and keyset are affected differently, so you should not assume either provides a consistent snapshot of the dataset as of the starting time.
 
-Nếu use case cần duyệt một tập được chốt, cần thiết kế thêm điều kiện mốc, snapshot hoặc chính sách transaction phù hợp với store.
+If the use case needs to traverse a fixed set, you need to design additional cutoff criteria, snapshots, or transaction policies appropriate for the store.
 
-### Giữ nguyên ngữ cảnh của một vị trí
+### Preserving the context of a position
 
-Không dùng vị trí đã lấy cho tenant ACME với bộ lọc của tenant khác, hoặc đổi thứ tự sort giữa lượt rồi kỳ vọng nó giữ nguyên ý nghĩa.
+Do not use a position obtained for tenant ACME with another tenant's filter, or change the sort order mid-pass and expect it to retain the same meaning.
 
-Nếu lưu checkpoint, cần biết vị trí đó thuộc:
+If persisting a checkpoint, you need to know which of the following that position belongs to:
 
 ```text
-Bộ lọc nào.
-Thứ tự nào.
-Chiến lược scroll nào.
-Phiên bản hợp đồng hoặc biểu diễn vị trí nào.
+Which filter.
+Which ordering.
+Which scroll strategy.
+Which contract version or position representation.
 ```
 
-ScrollPosition là abstraction Java; không mặc định `toString()` của nó là một định dạng token công khai, ổn định để lưu hoặc gửi qua API.
+ScrollPosition is a Java abstraction; do not assume its `toString()` is a public, stable token format for storing or sending over an API.
 
-### Lỗi sau khi xử lý một phần Window
+### Failure after processing part of a Window
 
-Trong ví dụ service, nếu consumer ném lỗi sau một số ticket, cả Window chưa được xử lý hoàn tất. Vị trí tiếp tục không nên được cập nhật như thể mọi phần tử trong Window đã thành công.
+In the service example, if the consumer throws an error after several tickets, the entire Window has not been fully processed. The continuation position should not be updated as if every element in the Window succeeded.
 
-Khi chạy lại từ checkpoint trước đó, những phần tử đã xử lý có thể được gặp lại. Tùy use case, cần chính sách xử lý lặp, transaction hoặc checkpoint sau từng đơn vị công việc.
+When re-running from a previous checkpoint, already-processed elements may be encountered again. Depending on the use case, you need duplicate-handling policies, transactions, or per-unit-of-work checkpoints.
 
-Window và ScrollPosition không tự cung cấp ngữ nghĩa exactly-once cho tác vụ ứng dụng.
+Window and ScrollPosition do not inherently provide exactly-once semantics for application tasks.
 
-## 12. Giữ chi phí theo từng phần trong cả hệ thống
+## 12. Keeping per-chunk cost low across the whole system
 
-Giới hạn mỗi Window giúp kiểm soát số phần tử nhận trong một lần gọi, nhưng không bảo đảm tổng bộ nhớ hay chi phí store luôn nhỏ.
+Limiting each Window helps control the number of elements received in a single call, but does not guarantee total memory or store cost stays small.
 
-Ví dụ làm mất lợi ích ở phía ứng dụng:
+Example that negates the benefit on the application side:
 
 ```java
 List<Ticket> all = new ArrayList<>();
 
-// Nếu cứ thêm nội dung mọi Window vào all,
-// ứng dụng cuối cùng vẫn giữ toàn bộ tập đã duyệt.
+// If you keep adding every Window's content to all,
+// the application still ends up holding the entire traversed set.
 ```
 
-Ở phía store, offset sâu có thể đòi hỏi đi qua nhiều kết quả. Với keyset, index và điều kiện ranh giới cần phù hợp để có lợi ích thực tế.
+On the store side, deep offsets may require scanning through many results. With keyset, indexes and boundary conditions need to match to yield practical benefits.
 
-Trong JPA, cũng cần xét lượng entity được persistence context giữ nếu chọn một transaction dài. Không suy từ kích thước Window rằng mọi tầng đều tự giải phóng dữ liệu đã xử lý.
+In JPA, you also need to consider the number of entities held by the persistence context if choosing a long transaction. Do not infer from the Window size that all layers automatically release processed data.
 
-Kích thước Window là một lựa chọn cân bằng giữa số lần gọi, lượng dữ liệu mỗi lần và chi phí xử lý. Giá trị ba trong bài giúp nhìn rõ ranh giới; kích thước thực tế cần được chọn theo workload.
+Window size is a trade-off between call count, data volume per call, and processing cost. The value three in this chapter makes boundaries easy to see; the actual size should be chosen based on the workload.
 
-## 13. Những lỗi dễ gặp khi triển khai vòng duyệt
+## 13. Common mistakes when implementing a traversal loop
 
-| Lỗi hoặc giả định | Cách xử lý |
+| Mistake or assumption | How to handle |
 | --- | --- |
-| Dùng offset(0) để bắt đầu từ phần tử đầu. | Dùng offset() initial. |
-| Gọi positionAt(size()). | Dùng index hợp lệ; phần tử cuối là size() - 1. |
-| Lấy vị trí khi Window rỗng. | Kiểm tra empty trước. |
-| Mỗi lần đều truyền lại initial position. | Giữ và cập nhật vị trí lấy từ Window đã xử lý. |
-| Tự cộng thêm một bước sau positionAt. | Giữ đúng ngữ nghĩa exclusive của vị trí đã nhận. |
-| Đoán hasNext từ kích thước Window. | Dùng metadata hasNext/isLast. |
-| Đổi bộ lọc hoặc sort giữa lượt. | Giữ ngữ cảnh nhất quán hoặc bắt đầu một lượt mới. |
-| Chỉ bắt lỗi quanh lúc tạo WindowIterator. | Lỗi còn có thể phát sinh khi iterator gọi tiếp repository. |
-| Kết quả keyset thiếu trường sort. | Kiểm tra projection và khả năng trích khóa của module. |
+| Using offset(0) to start from the first element. | Use the initial offset(). |
+| Calling positionAt(size()). | Use a valid index; the last element is size() - 1. |
+| Getting a position when the Window is empty. | Check for empty first. |
+| Passing the initial position again on every call. | Keep and update the position obtained from the processed Window. |
+| Manually adding one step after positionAt. | Preserve the exclusive semantics of the received position. |
+| Guessing hasNext from Window size. | Use hasNext/isLast metadata. |
+| Changing filter or sort mid-pass. | Keep a consistent context or start a new pass. |
+| Only catching errors around WindowIterator creation. | Errors can also occur when the iterator calls the repository further. |
+| Keyset result missing sort fields. | Check the projection and the module's key extraction capability. |
 
-## 14. Thực hành theo dấu một lượt duyệt
+## 14. Practice tracing a traversal pass
 
-Với bộ dữ liệu của bài:
+With this chapter's dataset:
 
-1. Bắt đầu bằng `ScrollPosition.offset()`.
-2. Nhận Window chứa 101, 102, 103.
-3. Xác định index cuối là 2.
-4. Lấy vị trí bằng `positionAt(2)`.
-5. Gọi lại cùng query, cùng tenant và trạng thái với vị trí vừa nhận.
-6. Nhận 104, 105, 106.
-7. Dừng khi Window báo không còn phần tiếp theo.
+1. Start with `ScrollPosition.offset()`.
+2. Receive a Window containing 101, 102, 103.
+3. Determine the last index is 2.
+4. Obtain the position with `positionAt(2)`.
+5. Call the same query, same tenant and status, with the received position.
+6. Receive 104, 105, 106.
+7. Stop when the Window reports no next chunk.
 
-Sau đó thử các tình huống để kiểm chứng hợp đồng:
+Then try these scenarios to verify the contract:
 
-- Không có ticket nào khớp: không lấy vị trí từ Window rỗng.
-- Có đúng ba ticket: Window đầy nhưng có thể đã là cuối.
-- Nhiều ticket trùng createdAt: tiêu chí ID phải giữ thứ tự rõ ràng.
-- Consumer lỗi giữa Window: checkpoint không được đánh dấu vượt phần chưa xử lý.
-- Dùng keyset với projection: các khóa cần thiết phải có trong kết quả.
-- Đổi store hoặc phiên bản module: xác nhận lại hỗ trợ query và hành vi vị trí.
+- No matching tickets: do not obtain a position from an empty Window.
+- Exactly three tickets: the Window is full yet may already be the last.
+- Multiple tickets with duplicate createdAt: the ID criterion must keep ordering clear.
+- Consumer fails mid-Window: the checkpoint must not be marked past unprocessed items.
+- Using keyset with a projection: the required keys must be present in the result.
+- Changing store or module version: re-verify query support and position behavior.
 
-Mỗi lần chuyển Window cần trả lời được ba câu: phần nào đã xử lý xong, vị trí nào xác định ranh giới tiếp tục và ngữ cảnh truy vấn nào phải được giữ nguyên.
+Each Window transition must be able to answer three questions: which chunk has finished processing, which position defines the continuation boundary, and which query context must be preserved.

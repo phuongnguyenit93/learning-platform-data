@@ -1,20 +1,20 @@
-# Kiểm tra cấu hình được phân giải qua yêu cầu HTTP đầu tiên
+# Verifying Resolved Configuration via the First HTTP Request
 
-Sau khi khởi động Spring Cloud Config Server và kết nối nó với kho cấu hình Git, bước kiểm tra đầu tiên là gửi một yêu cầu HTTP trực tiếp đến server. Yêu cầu này cho biết Config Server có đọc được repository hay không, đã chọn đúng ứng dụng, profile và label hay chưa, đồng thời trả về những property source nào để tạo nên cấu hình cuối cùng.
+After starting Spring Cloud Config Server and connecting it to the Git configuration repository, the first verification step is to send an HTTP request directly to the server. This request confirms whether Config Server can read the repository, whether it selected the right application, profile, and label, and which property sources are returned to form the final configuration.
 
-Kiểm tra ở tầng HTTP giúp tách lỗi của kho cấu hình và Config Server khỏi lỗi của Config Client. Nếu response đã thiếu key hoặc chứa giá trị không mong đợi, cần xem lại repository, profile, label và thứ tự nguồn cấu hình trước khi điều tra bean trong ứng dụng.
+Checking at the HTTP layer separates configuration repository and Config Server issues from Config Client issues. If the response already lacks a key or contains an unexpected value, review the repository, profile, label, and property source ordering before investigating beans inside the application.
 
-## 1. Điều kiện trước khi gửi yêu cầu
+## 1. Prerequisites Before Sending the Request
 
-Giả sử môi trường có các thành phần sau:
+Suppose the environment has the following components:
 
-- Config Server chạy tại `http://localhost:8888`.
-- Git repository chứa cấu hình đã được Config Server đọc.
-- Ứng dụng cần kiểm tra có tên `order-service`.
-- Profile đang kiểm tra là `dev`.
-- Label Git cần đọc là `main`.
+- Config Server running at `http://localhost:8888`.
+- A Git repository containing configuration already read by Config Server.
+- The application under test named `order-service`.
+- The profile under test is `dev`.
+- The Git label to read is `main`.
 
-Một repository minh họa có thể chứa các tệp:
+An illustrative repository might contain these files:
 
 ```text
 config-repo/
@@ -24,7 +24,7 @@ config-repo/
 └── order-service-dev.yml
 ```
 
-Ví dụ nội dung:
+Example contents:
 
 ```yaml
 # application.yml
@@ -52,9 +52,9 @@ app:
   request-timeout: 5s
 ```
 
-Trong ví dụ này, cấu hình chung cung cấp email hỗ trợ và timeout mặc định; profile `dev` xác định tên môi trường; `order-service` bổ sung tên dịch vụ và giới hạn đơn hàng; tệp riêng theo profile ghi đè timeout cho ứng dụng này.
+In this example, the shared configuration supplies the support email and default timeout; the `dev` profile defines the environment name; `order-service` adds the service display name and order limit; and the profile-specific file overrides the timeout for this application.
 
-Config Server cần được bật bằng `@EnableConfigServer` và có backend Git hợp lệ. Ví dụ cấu hình tối thiểu:
+Config Server must be enabled with `@EnableConfigServer` and have a valid Git backend. Example minimal configuration:
 
 ```yaml
 server:
@@ -72,31 +72,31 @@ spring:
           clone-on-start: true
 ```
 
-Thay URI bằng vị trí repository thực tế. Với repository remote, dùng URL HTTPS/SSH và cấp credential an toàn cho Config Server. Tất cả thay đổi cần được commit vào đúng Git ref mà server đang đọc. `clone-on-start` giúp phát hiện sớm một số lỗi truy cập repository khi server khởi động.
+Replace the URI with the actual repository location. For remote repositories, use an HTTPS/SSH URL and supply credentials securely to Config Server. All changes must be committed to the exact Git ref the server reads. `clone-on-start` helps catch some repository access errors early when the server starts.
 
-## 2. Cấu trúc yêu cầu HTTP đầu tiên
+## 2. Structure of the First HTTP Request
 
-Config Server cung cấp endpoint Environment có dạng:
+Config Server exposes the Environment endpoint in the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ba thành phần trong đường dẫn quyết định bộ cấu hình cần phân giải:
+The three path segments determine which configuration set gets resolved:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Segment | Example Value | Role |
 |---|---|---|
-| `application` | `order-service` | Chọn cấu hình dùng chung và cấu hình riêng của ứng dụng |
-| `profile` | `dev` | Chọn các giá trị gắn với môi trường hoặc profile Spring đang hoạt động |
-| `label` | `main` | Chọn branch, tag hoặc Git ref cần đọc |
+| `application` | `order-service` | Selects shared configuration and application-specific configuration |
+| `profile` | `dev` | Selects values tied to the environment or active Spring profile |
+| `label` | `main` | Selects the branch, tag, or Git ref to read |
 
-Gửi yêu cầu:
+Send the request:
 
 ```text
 GET http://localhost:8888/order-service/dev/main
 ```
 
-Trên PowerShell, dùng `Invoke-RestMethod` để nhận JSON đã được chuyển thành object:
+In PowerShell, use `Invoke-RestMethod` to receive the JSON parsed into an object:
 
 ```powershell
 $url = "http://localhost:8888/order-service/dev/main"
@@ -104,19 +104,19 @@ $result = Invoke-RestMethod -Method Get -Uri $url
 $result | ConvertTo-Json -Depth 20
 ```
 
-Trên Linux, macOS hoặc terminal có curl:
+On Linux, macOS, or a terminal with curl:
 
 ```bash
 curl -i "http://localhost:8888/order-service/dev/main"
 ```
 
-`-i` hiển thị cả HTTP status và response headers. Nếu dùng PowerShell, `curl` có thể là alias của `Invoke-WebRequest`; gọi `curl.exe` nếu muốn dùng đúng chương trình curl.
+`-i` displays both the HTTP status and response headers. In PowerShell, `curl` may be an alias for `Invoke-WebRequest`; invoke `curl.exe` if you want the actual curl executable.
 
-Label có thể được bỏ khỏi URL nếu muốn Config Server dùng `default-label` đã cấu hình. Trong giai đoạn kiểm tra, nên truyền label rõ ràng để biết chính xác phiên bản repository đang được yêu cầu.
+The label can be omitted from the URL if you want Config Server to use the configured `default-label`. During verification, pass the label explicitly so you know the exact repository revision being requested.
 
-## 3. Đọc response Environment
+## 3. Reading the Environment Response
 
-Khi yêu cầu thành công, Config Server trả về một đối tượng Environment ở dạng JSON. Cấu trúc rút gọn thường có dạng:
+When the request succeeds, Config Server returns an Environment object as JSON. An abbreviated structure typically looks like:
 
 ```json
 {
@@ -156,30 +156,30 @@ Khi yêu cầu thành công, Config Server trả về một đối tượng Envi
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc; tên nguồn và cách biểu diễn giá trị cụ thể phụ thuộc backend và phiên bản. Các trường quan trọng:
+This is an illustrative structural example; exact source names and value representations depend on the backend and version. Important fields:
 
-- `name`: application mà server đã xử lý.
-- `profiles`: danh sách profile được dùng để phân giải cấu hình.
-- `label`: Git ref được yêu cầu hoặc được chọn.
-- `version`: phiên bản commit nếu backend cung cấp thông tin đó.
-- `propertySources`: danh sách các nguồn cấu hình tham gia kết quả.
-- `propertySources[].name`: tên hoặc vị trí của nguồn, hữu ích để xác định key đến từ tệp nào.
-- `propertySources[].source`: các key và giá trị trong nguồn tương ứng.
+- `name`: the application processed by the server.
+- `profiles`: the list of profiles used to resolve configuration.
+- `label`: the requested or selected Git ref.
+- `version`: the commit revision if provided by the backend.
+- `propertySources`: the list of configuration sources included in the result.
+- `propertySources[].name`: the name or location of the source, useful for identifying which file a key came from.
+- `propertySources[].source`: the keys and values in the corresponding source.
 
-Danh sách `propertySources` được sắp theo độ ưu tiên; nguồn đứng trước có ưu tiên cao hơn nguồn đứng sau khi cùng khai báo một key. Vì thế, trong ví dụ trên, `app.request-timeout` có giá trị hiệu lực là `5s` từ `order-service-dev.yml`, còn giá trị `3s` ở `application.yml` là baseline bị ghi đè. Các key không bị ghi đè vẫn được kế thừa từ nguồn thấp hơn.
+The `propertySources` list is ordered by precedence; an earlier source has higher precedence than a later source when both declare the same key. Thus, in the example above, `app.request-timeout` has an effective value of `5s` from `order-service-dev.yml`, while the `3s` value in `application.yml` is an overridden baseline. Keys that are not overridden are still inherited from lower-precedence sources.
 
-Không phải response nào cũng có đủ mọi trường hoặc có cùng số lượng property source. Nếu một key không xuất hiện, có thể tệp không được tìm thấy, key không được khai báo, profile/label không đúng hoặc backend không trả về nguồn như dự kiến.
+Not every response contains all fields or the same number of property sources. If a key is missing, the file may not have been found, the key may not be declared, the profile/label may be wrong, or the backend may not return the source as expected.
 
-## 4. Xác minh ba thông tin định tuyến
+## 4. Verifying the Three Routing Fields
 
-Đừng chỉ kiểm tra xem response có HTTP 200 hay không. Hãy xác nhận các trường định tuyến khớp với ý định triển khai:
+Do not check only whether the response returns HTTP 200. Confirm that the routing fields match your deployment intent:
 
-1. `name` phải là `order-service`.
-2. `profiles` phải bao gồm `dev`.
-3. `label` phải là `main` hoặc label cụ thể đã yêu cầu.
-4. `version` nên được ghi nhận khi cần truy vết chính xác commit được phục vụ.
+1. `name` must be `order-service`.
+2. `profiles` must include `dev`.
+3. `label` must be `main` or the specific label requested.
+4. `version` should be recorded when you need to trace the exact commit being served.
 
-Ví dụ kiểm tra nhanh trong PowerShell:
+Example quick check in PowerShell:
 
 ```powershell
 if ($result.name -ne "order-service") {
@@ -195,11 +195,11 @@ if ($result.label -ne "main") {
 }
 ```
 
-Nếu một trong các thông tin không đúng, dừng việc đánh giá giá trị property cho đến khi xác định đúng đích cấu hình. Một response hợp lệ về mặt HTTP vẫn có thể là response cho sai ứng dụng hoặc sai profile.
+If any of these fields is incorrect, stop evaluating property values until the correct configuration target is identified. A valid HTTP response can still be a response for the wrong application or wrong profile.
 
-## 5. Kiểm tra giá trị và nguồn ghi đè
+## 5. Inspecting Values and Override Sources
 
-Với ví dụ ở trên, có thể kiểm tra các key quan trọng bằng PowerShell:
+With the example above, you can inspect the key properties using PowerShell:
 
 ```powershell
 $allSources = $result.propertySources
@@ -223,11 +223,11 @@ foreach ($propertySource in $allSources) {
 }
 ```
 
-Đoạn lệnh hiển thị key, giá trị và nguồn xuất hiện của key trong từng property source. Một key có thể xuất hiện nhiều lần; hãy đọc danh sách theo thứ tự ưu tiên để xác định giá trị thắng. Không in các key chứa mật khẩu, token hoặc dữ liệu bí mật vào terminal được chia sẻ, log CI hay ảnh chụp màn hình.
+This snippet displays the key, value, and source where the key appears in each property source. A key may appear multiple times; read the list in precedence order to determine the winning value. Do not print keys containing passwords, tokens, or secrets into shared terminals, CI logs, or screenshots.
 
-Để xác nhận kết quả kỳ vọng của ví dụ:
+To verify the expected result for the example:
 
-| Key | Giá trị hiệu lực dự kiến | Nguồn dự kiến |
+| Key | Expected Effective Value | Expected Source |
 |---|---|---|
 | `app.request-timeout` | `5s` | `order-service-dev.yml` |
 | `app.support-email` | `support@example.com` | `application.yml` |
@@ -235,41 +235,41 @@ foreach ($propertySource in $allSources) {
 | `service.display-name` | `Order Service` | `order-service.yml` |
 | `service.max-items-per-order` | `20` | `order-service.yml` |
 
-Config Server response cho biết các property source được server phân giải. Giá trị cuối cùng trong ứng dụng còn chịu ảnh hưởng bởi các nguồn cấu hình phía client như biến môi trường, JVM system property, command-line argument, cấu hình local và chính sách override của Spring Cloud Config. Vì vậy, khi HTTP response đúng nhưng ứng dụng dùng giá trị khác, cần kiểm tra `Environment` của client và thứ tự ưu tiên tại đó.
+The Config Server response shows the property sources resolved by the server. The final value inside the application is also affected by client-side configuration sources such as environment variables, JVM system properties, command-line arguments, local configuration, and Spring Cloud Config's override policy. Therefore, when the HTTP response is correct but the application uses a different value, inspect the client's `Environment` and its precedence order.
 
-## 6. Kiểm tra bằng định dạng YAML hoặc properties
+## 6. Checking with YAML or Properties Formats
 
-Ngoài JSON Environment, Config Server hỗ trợ lấy cấu hình theo định dạng tệp. Ví dụ YAML:
+Besides the JSON Environment, Config Server supports retrieving configuration in file formats. YAML example:
 
 ```text
 GET http://localhost:8888/order-service-dev.yml
 ```
 
-Với curl:
+With curl:
 
 ```bash
 curl -i "http://localhost:8888/order-service-dev.yml"
 ```
 
-Có thể yêu cầu định dạng properties bằng endpoint tương ứng:
+You can request properties format via the corresponding endpoint:
 
 ```text
 GET http://localhost:8888/order-service-dev.properties
 ```
 
-Định dạng tệp tiện để đọc nhanh các giá trị đã kết hợp. Endpoint Environment JSON phù hợp hơn khi cần xem metadata `name`, `profiles`, `label`, `version` và từng `propertySources`. Khi điều tra nguồn ghi đè, ưu tiên xem Environment thay vì chỉ đọc tệp đã kết hợp.
+File formats are convenient for quickly reading merged values. The Environment JSON endpoint is better suited when you need to inspect `name`, `profiles`, `label`, `version` metadata, and individual `propertySources`. When investigating override sources, prefer inspecting the Environment rather than only reading the merged file.
 
-## 7. Thử thay đổi application, profile và label
+## 7. Experimenting with Changing Application, Profile, and Label
 
-Để hiểu mỗi thành phần đường dẫn tác động thế nào, thay từng giá trị một và gửi lại request.
+To understand how each path segment affects resolution, change one value at a time and resend the request.
 
-**Đổi application:** gọi `/catalog-service/dev/main`. Server sẽ tìm cấu hình chung và cấu hình dành cho `catalog-service`. Nếu chưa có tệp riêng, có thể chỉ thấy các nguồn dùng chung.
+**Change application:** call `/catalog-service/dev/main`. The server looks up shared configuration and configuration dedicated to `catalog-service`. If there is no dedicated file yet, you may only see shared sources.
 
-**Đổi profile:** gọi `/order-service/prod/main`. Server sẽ tìm `application-prod.yml` và `order-service-prod.yml` cùng các nguồn phù hợp khác. So sánh `profiles` và property sources với request dùng `dev`.
+**Change profile:** call `/order-service/prod/main`. The server looks up `application-prod.yml` and `order-service-prod.yml` along with other matching sources. Compare `profiles` and property sources against the `dev` request.
 
-**Đổi label:** gọi `/order-service/dev/release-2026.11`. Label phải tồn tại trong repository và server phải đọc được Git ref đó. Có thể dùng branch hoặc tag theo quy trình phát hành. Production nên ghim vào một label được kiểm soát thay vì phụ thuộc một nhánh phát triển luôn thay đổi.
+**Change label:** call `/order-service/dev/release-2026.11`. The label must exist in the repository and the server must be able to read that Git ref. You can use a branch or tag per your release process. Production should pin to a controlled label rather than depending on a continuously changing development branch.
 
-Ví dụ gọi một label cụ thể bằng PowerShell:
+Example calling a specific label in PowerShell:
 
 ```powershell
 $label = "release-2026.11"
@@ -278,44 +278,44 @@ $releaseConfig = Invoke-RestMethod -Method Get -Uri $url
 $releaseConfig | Select-Object name, profiles, label, version
 ```
 
-Nếu server trả về lỗi không tìm thấy label, kiểm tra tên branch/tag, quyền đọc Git và cấu hình `default-label`. Đừng kết luận label đã được triển khai chỉ vì nó tồn tại trong giao diện Git; Config Server phải truy cập được ref đó.
+If the server returns an error stating the label was not found, check the branch/tag name, Git read permissions, and `default-label` configuration. Do not conclude a label is deployed just because it exists in the Git UI; Config Server must be able to access that ref.
 
-## 8. Phân biệt lỗi HTTP và lỗi phân giải cấu hình
+## 8. Distinguishing HTTP Errors from Configuration Resolution Errors
 
-Khi gọi endpoint đầu tiên, hãy quan sát cả HTTP status và nội dung response:
+When calling the first endpoint, observe both the HTTP status and response body:
 
-| Kết quả | Ý nghĩa có thể có | Việc cần kiểm tra |
+| Result | Possible Meaning | What to Check |
 |---|---|---|
-| `200 OK` và đủ property | Server đã trả Environment | Xác minh application, profile, label, version và thứ tự property source |
-| `200 OK` nhưng thiếu key | Server xử lý request nhưng không tìm thấy key trong các nguồn phù hợp | Kiểm tra tên tệp, key, profile và label |
-| `404 Not Found` | Endpoint hoặc tài nguyên được yêu cầu không được tìm thấy | Kiểm tra URL, application/profile/label và log server |
-| `5xx` | Server gặp lỗi khi đọc hoặc xử lý backend | Kiểm tra Git URI, credential, quyền truy cập, kết nối mạng và log Config Server |
-| Timeout hoặc không kết nối được | Server chưa chạy, sai host/port hoặc kết nối mạng bị chặn | Kiểm tra tiến trình, port, DNS, firewall và đường mạng từ client |
+| `200 OK` with expected properties | Server returned the Environment | Verify application, profile, label, version, and property source ordering |
+| `200 OK` but missing key | Server processed the request but did not find the key in matching sources | Check file names, key, profile, and label |
+| `404 Not Found` | Requested endpoint or resource was not found | Check URL, application/profile/label, and server logs |
+| `5xx` | Server encountered an error reading or processing the backend | Check Git URI, credentials, access permissions, network connectivity, and Config Server logs |
+| Timeout or connection failure | Server not running, wrong host/port, or network connection blocked | Check process, port, DNS, firewall, and network path from the client |
 
-Mã lỗi cụ thể có thể thay đổi theo phiên bản và backend. Hãy dùng response body và log Config Server để xác định nguyên nhân thực tế; không suy ra chắc chắn lỗi Git chỉ từ một status code.
+Exact status codes may vary by version and backend. Use the response body and Config Server logs to determine the actual cause; do not infer a Git error with certainty from a status code alone.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- **Sai application:** `spring.application.name` ở client không khớp tên tệp cấu hình.
-- **Sai profile:** client yêu cầu `dev` nhưng dữ liệu chỉ có trong `prod`, hoặc ngược lại.
-- **Sai label:** client yêu cầu nhánh/tag chưa tồn tại hoặc server không có quyền đọc.
-- **Chưa commit thay đổi:** repository làm việc có file mới nhưng Git ref mà server đọc chưa chứa commit đó.
-- **Server giữ bản clone cũ:** backend chưa fetch phiên bản mới theo cấu hình; kiểm tra cache, refresh interval hoặc restart trong môi trường local.
-- **Sai thứ tự nguồn:** giá trị bị một property source có ưu tiên cao hơn ghi đè.
-- **Lỗi YAML:** cấu trúc thụt lề hoặc kiểu dữ liệu không hợp lệ khiến server không thể phân tích tệp.
+- **Wrong application:** `spring.application.name` on the client does not match configuration file names.
+- **Wrong profile:** the client requests `dev` while the data exists only in `prod`, or vice versa.
+- **Wrong label:** the client requests a branch/tag that does not exist yet or the server lacks permission to read it.
+- **Uncommitted changes:** the working tree has a new file, but the Git ref read by the server does not yet contain that commit.
+- **Server holds a stale clone:** the backend has not fetched the new version according to its configuration; check cache, refresh interval, or restart in local environments.
+- **Wrong source order:** a value is overridden by a higher-precedence property source.
+- **YAML syntax error:** invalid indentation or data types prevent the server from parsing the file.
 
-## 9. Quy trình kiểm tra có thể lặp lại
+## 9. Repeatable Verification Workflow
 
-Mỗi lần thay đổi cấu hình, có thể thực hiện quy trình ngắn sau:
+Each time configuration changes, you can follow this short workflow:
 
-1. Kiểm tra commit và Git ref có chứa thay đổi.
-2. Xác nhận Config Server truy cập được repository và phục vụ đúng label.
-3. Gửi `GET /{application}/{profile}/{label}` với ba tham số rõ ràng.
-4. Kiểm tra HTTP status, `name`, `profiles`, `label` và `version`.
-5. Đọc `propertySources`, tìm key quan trọng và xác định nguồn thắng theo thứ tự ưu tiên.
-6. Kiểm tra cấu hình hiệu lực ở client nếu kết quả trong ứng dụng khác với response server.
-7. Lưu lại label/commit và kết quả xác minh phục vụ truy vết hoặc rollback.
+1. Verify the commit and Git ref contain the change.
+2. Confirm Config Server can access the repository and serves the right label.
+3. Send `GET /{application}/{profile}/{label}` with all three parameters explicit.
+4. Check HTTP status, `name`, `profiles`, `label`, and `version`.
+5. Inspect `propertySources`, locate key properties, and determine the winning source by precedence order.
+6. Check the effective configuration on the client if the in-app result differs from the server response.
+7. Record the label/commit and verification result for traceability or rollback.
 
-Đối với production, cần xác thực người gọi và bảo vệ đường truyền HTTPS/TLS. Endpoint Config Server có thể trả về thông tin nội bộ hoặc secret nếu repository được tổ chức sai; giới hạn quyền đọc, không commit bí mật dạng rõ và không đưa response đầy đủ vào log công khai. Khi kiểm tra, chỉ hiển thị những key không nhạy cảm cần thiết.
+For production, authenticate callers and protect transport with HTTPS/TLS. Config Server endpoints can return internal details or secrets if the repository is misorganized; restrict read access, do not commit plaintext secrets, and do not log full responses to public logs. When verifying, display only necessary non-sensitive keys.
 
-Yêu cầu HTTP đầu tiên là phép kiểm tra quan trọng để xác nhận Config Server đã phân giải cấu hình theo đúng application, profile và label. Khi đọc được metadata cùng danh sách property source, người vận hành có thể xác định cấu hình đến từ tệp nào, giá trị nào đang ghi đè và nên điều tra tiếp ở Git, Config Server hay Config Client.
+The first HTTP request is a key check to confirm Config Server resolves configuration for the right application, profile, and label. By reading the metadata alongside the property source list, operators can pinpoint which file a configuration comes from, which value is overriding it, and whether to investigate further in Git, Config Server, or Config Client.

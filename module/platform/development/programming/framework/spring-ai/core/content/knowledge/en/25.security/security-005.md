@@ -1,141 +1,141 @@
-# Giảm dữ liệu cá nhân, thông tin mật và dữ liệu không cần thiết
+# Minimizing Personal Data, Confidential Information, and Unnecessary Data
 
-Ứng dụng Spring AI có thể gửi nội dung người dùng, lịch sử hội thoại, tài liệu truy xuất và dữ liệu từ hệ thống nghiệp vụ đến model. Những dữ liệu này đôi khi chứa tên, email, số điện thoại, địa chỉ, mã khách hàng, thông tin tài chính, bí mật kinh doanh hoặc credential. Nếu đưa toàn bộ dữ liệu vào prompt, lưu mọi message vô thời hạn hoặc ghi nguyên response vào log, ứng dụng sẽ tạo ra nhiều bản sao dữ liệu nhạy cảm hơn mức cần thiết.
+Spring AI applications can send user content, conversation history, retrieved documents, and business system data to models. This data sometimes contains names, emails, phone numbers, addresses, customer IDs, financial details, trade secrets, or credentials. If an application puts all available data into prompts, stores every message indefinitely, or writes raw responses to logs, it creates far more copies of sensitive data than necessary.
 
-Nguyên tắc giảm thiểu dữ liệu (data minimization) yêu cầu chỉ thu thập, sử dụng, gửi và lưu những dữ liệu phù hợp với mục đích cụ thể. Trong ứng dụng Spring AI, nguyên tắc này cần được áp dụng xuyên suốt từ lúc nhận request, xây prompt, truy xuất Memory/RAG, gọi tool/provider, stream response đến logging và lưu trữ.
+The principle of data minimization requires collecting, using, transmitting, and storing only data appropriate for a specific purpose. In a Spring AI application, this principle applies end-to-end—from receiving requests, building prompts, querying Memory/RAG, invoking tools/providers, and streaming responses to logging and persistence.
 
-Mục tiêu không phải loại bỏ mọi ngữ cảnh khiến model không thể làm việc. Mục tiêu là cung cấp đủ thông tin cho nhiệm vụ, loại bỏ trường không cần thiết, thay dữ liệu định danh bằng tham chiếu phù hợp khi có thể và giữ thông tin cần xác thực ở backend có kiểm soát.
+The goal is not to strip out so much context that the model cannot function. The goal is to supply sufficient information for the task, omit unnecessary fields, replace identifying data with appropriate references when possible, and keep authentication details in controlled backend storage.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu cá nhân, dữ liệu nhạy cảm, thông tin mật và secret trong luồng AI.
-- Xác định mục đích và tập trường tối thiểu trước khi tạo prompt.
-- Chuyển entity nghiệp vụ thành context DTO chỉ chứa dữ liệu cần thiết.
-- Redact, pseudonymize, aggregate hoặc loại bỏ dữ liệu trước khi gửi provider.
-- Giảm dữ liệu trong Memory, RAG, Tool Calling và request đa phương thức.
-- Quản lý API key, token và credential ở backend.
-- Hạn chế dữ liệu nhạy cảm trong log, trace, metric và output.
-- Đặt retention, access control và quy trình xóa dữ liệu phù hợp.
-- Kiểm thử để xác nhận dữ liệu không cần thiết không rời khỏi ranh giới ứng dụng.
+- Identify personal data, sensitive data, confidential information, and secrets in AI flows.
+- Define the purpose and minimum field set before constructing prompts.
+- Transform business entities into context DTOs containing only necessary data.
+- Redact, pseudonymize, aggregate, or exclude data before sending to providers.
+- Minimize data in Memory, RAG, Tool Calling, and multimodal requests.
+- Manage API keys, tokens, and credentials on the backend.
+- Restrict sensitive data in logs, traces, metrics, and outputs.
+- Establish appropriate retention, access control, and deletion procedures.
+- Write tests to confirm unnecessary data does not cross application boundaries.
 
-## 1. Data minimization trong ứng dụng AI
+## 1. Data Minimization in AI Applications
 
-Data minimization là nguyên tắc thiết kế dữ liệu: mỗi thành phần chỉ nhận những thông tin cần để hoàn thành nhiệm vụ được giao. Nguyên tắc này áp dụng cho dữ liệu gửi đến model cũng như dữ liệu nội bộ mà ứng dụng thu thập, lưu hoặc chia sẻ.
+Data minimization is a data design principle: each component receives only the information required to complete its assigned task. This principle applies to data sent to models as well as internal data collected, stored, or shared by the application.
 
-Ví dụ, người dùng hỏi: “Đơn hàng này đang ở trạng thái nào và dự kiến giao khi nào?”. Để trả lời, ứng dụng có thể chỉ cần:
+For example, a user asks: "What is the status of this order and when is it expected to arrive?" To answer, the application may only need:
 
-- Mã tham chiếu đơn hàng đã được kiểm tra quyền.
-- Trạng thái hiện tại.
-- Ngày giao dự kiến.
-- Một ghi chú vận chuyển đã được lọc nếu thực sự cần.
+- An authorization-checked order reference code.
+- Current status.
+- Estimated delivery date.
+- A filtered shipping note if truly needed.
 
-Model thường không cần tên đầy đủ, số điện thoại, email, địa chỉ nhà, phương thức thanh toán hoặc toàn bộ lịch sử mua hàng của khách. Nếu câu trả lời cần gửi email, backend có thể lấy địa chỉ email sau khi model tạo nội dung, kiểm tra quyền và thực hiện thao tác bằng service riêng.
+The model usually does not need the customer's full name, phone number, email, home address, payment method, or entire purchase history. If the workflow needs to send an email, the backend can retrieve the email address after the model generates content, check permissions, and perform the action via a dedicated service.
 
-### 1.1. Phân biệt các nhóm dữ liệu
+### 1.1. Distinguishing Data Categories
 
-| Nhóm | Ví dụ | Cách xử lý thường dùng |
+| Category | Examples | Typical Handling |
 |---|---|---|
-| Dữ liệu cá nhân | Tên, email, số điện thoại, địa chỉ, mã định danh có thể liên kết đến một người | Chỉ dùng khi mục đích yêu cầu; giảm, ẩn hoặc thay bằng tham chiếu |
-| Dữ liệu cá nhân nhạy cảm | Dữ liệu sức khỏe, sinh trắc học, thông tin tài chính hoặc các nhóm nhạy cảm theo luật áp dụng | Kiểm soát chặt mục đích, quyền, cơ sở xử lý và nơi truyền |
-| Thông tin mật của tổ chức | Chiến lược, hợp đồng, giá nội bộ, mã nguồn riêng, kế hoạch kinh doanh | Chỉ đưa phần cần thiết vào model/provider được phê duyệt |
-| Secret/credential | API key, access token, refresh token, private key, mật khẩu, connection string | Không đưa vào prompt, output, log hoặc dữ liệu hội thoại |
-| Dữ liệu kỹ thuật | Request ID, model ID, thời gian xử lý, số token | Ưu tiên metadata tối thiểu; tránh gắn định danh trực tiếp khi không cần |
-| Dữ liệu công khai | Tài liệu công bố, thông tin sản phẩm công khai | Vẫn kiểm tra nguồn, bản quyền và tính cần thiết |
+| Personal data | Name, email, phone number, address, identifiers linkable to a person | Use only when required by purpose; minimize, mask, or replace with references |
+| Sensitive personal data | Health data, biometrics, financial details, or sensitive categories under applicable law | Strictly control purpose, permissions, legal basis, and transmission targets |
+| Organizational confidential info | Strategy, contracts, internal pricing, proprietary source code, business plans | Send only necessary portions to approved models/providers |
+| Secrets/credentials | API keys, access tokens, refresh tokens, private keys, passwords, connection strings | Never include in prompts, outputs, logs, or conversation data |
+| Technical data | Request ID, model ID, processing duration, token count | Prefer minimal metadata; avoid attaching direct identifiers unnecessarily |
+| Public data | Published documentation, public product info | Still verify source, copyright, and necessity |
 
-Một trường dữ liệu không tự động an toàn chỉ vì nó không phải tên hoặc email. Mã đơn hàng, ID nội bộ, địa chỉ IP hoặc tổ hợp thuộc tính có thể nhận diện một người khi kết hợp với dữ liệu khác.
+A data field is not automatically safe just because it is not a name or email. An order code, internal ID, IP address, or combination of attributes can identify a person when combined with other data.
 
-### 1.2. Dữ liệu cần cho model khác với dữ liệu cần cho backend
+### 1.2. Data Needed by the Model vs. Data Needed by the Backend
 
-Backend có thể cần đầy đủ hồ sơ để xác thực quyền và thực hiện nghiệp vụ. Model thường chỉ cần một bản chiếu nhỏ của hồ sơ đó.
+The backend may need the full record to verify permissions and run business logic. The model usually only needs a small projection of that record.
 
-| Backend cần | Model cần trong ví dụ tra cứu đơn |
+| Backend Needs | Model Needs in Order Lookup Example |
 |---|---|
-| Customer entity đầy đủ | Không cần entity gốc |
-| Customer ID và tenant ID | Có thể chỉ cần mã tham chiếu ngẫu nhiên theo request |
-| Email, số điện thoại | Thường không cần |
-| Địa chỉ giao hàng chi tiết | Thường không cần nếu chỉ hỏi trạng thái |
-| Order status và ETA | Cần nếu câu hỏi yêu cầu |
-| Lịch sử thanh toán | Không cần nếu không liên quan |
-| Quyền truy cập và audit fields | Backend tự kiểm tra, không nhờ model quyết định |
+| Full Customer entity | Original entity not needed |
+| Customer ID and tenant ID | May only need a random per-request reference code |
+| Email, phone number | Typically not needed |
+| Detailed shipping address | Typically not needed when only asked about status |
+| Order status and ETA | Needed if the question asks for it |
+| Payment history | Not needed if unrelated |
+| Access permissions and audit fields | Checked by backend; never delegated to the model |
 
-Không truyền object ORM hoặc DTO API đầy đủ trực tiếp vào prompt bằng cách gọi toString() hay serialize toàn bộ object. Hãy tạo context riêng cho AI với danh sách trường được cho phép.
+Never pass full ORM entities or API DTOs directly into a prompt by calling `toString()` or serializing the entire object. Create a dedicated AI context with an explicit allowlist of fields.
 
-## 2. Xác định mục đích trước khi lấy dữ liệu
+## 2. Define Purpose Before Retrieving Data
 
-Trước khi thêm một trường vào prompt, hãy trả lời:
+Before adding a field to a prompt, answer:
 
-1. Model cần thực hiện nhiệm vụ gì?
-2. Trường dữ liệu này giúp nhiệm vụ đó như thế nào?
-3. Có thể dùng giá trị tổng hợp, rút gọn hoặc tham chiếu thay thế không?
-4. Có thể giữ dữ liệu tại backend và chỉ gửi kết quả xử lý không?
-5. Model/provider nào được phép nhận dữ liệu này?
-6. Dữ liệu có cần được lưu sau khi request hoàn tất không?
+1. What task does the model need to perform?
+2. How does this field help that task?
+3. Can an aggregated, shortened, or reference value be used instead?
+4. Can the data remain on the backend and only processed results be sent?
+5. Which model/provider is authorized to receive this data?
+6. Does this data need to be stored after the request completes?
 
-Một bảng purpose-to-field giúp tránh đưa dữ liệu theo thói quen:
+A purpose-to-field table helps avoid sending data out of habit:
 
-| Mục đích | Trường cần thiết | Trường thường loại bỏ |
+| Purpose | Necessary Fields | Fields Typically Excluded |
 |---|---|---|
-| Giải thích trạng thái đơn | Status, ETA, mã tham chiếu | Email, số điện thoại, địa chỉ đầy đủ, phương thức thanh toán |
-| Soạn email chăm sóc khách hàng | Loại vấn đề, ngữ cảnh hỗ trợ, tone | Email thật, token, lịch sử tài chính không liên quan |
-| Phân loại ticket | Nội dung đã lọc, nhóm sản phẩm, mức ưu tiên | Tên, số điện thoại, chữ ký email, thông tin đăng nhập |
-| Tóm tắt cuộc họp | Nội dung cần tóm tắt, vai trò hoặc speaker label cần thiết | Địa chỉ cá nhân, thông tin nền không liên quan, metadata file không cần |
-| Phân tích xu hướng | Số liệu tổng hợp, khoảng thời gian, nhóm sản phẩm | Dòng dữ liệu cá nhân chi tiết nếu aggregate là đủ |
+| Explain order status | Status, ETA, reference code | Email, phone number, full address, payment method |
+| Draft customer support email | Issue category, support context, tone | Real email, tokens, unrelated financial history |
+| Classify support ticket | Filtered content, product group, priority | Name, phone number, email signature, login details |
+| Summarize meeting | Content to summarize, necessary roles or speaker labels | Personal addresses, unrelated background info, unnecessary file metadata |
+| Trend analysis | Aggregated counts, time range, product category | Individual personal rows when aggregates suffice |
 
-Mục đích phải cụ thể. “Cải thiện câu trả lời” không đủ để biện minh cho việc gửi toàn bộ hồ sơ khách hàng hoặc toàn bộ lịch sử hội thoại.
+The purpose must be specific. "Improving the answer" is not sufficient justification for sending an entire customer profile or full conversation history.
 
-## 3. Các kỹ thuật giảm dữ liệu
+## 3. Data Minimization Techniques
 
-Không có một kỹ thuật phù hợp cho mọi trường hợp. Chọn cách xử lý dựa trên việc model có cần biết giá trị thật hay không.
+No single technique fits every situation. Choose a strategy based on whether the model needs to know the real value.
 
-| Kỹ thuật | Cách làm | Ví dụ | Giới hạn |
+| Technique | Approach | Example | Limitations |
 |---|---|---|---|
-| Exclusion | Bỏ trường không cần thiết | Không gửi email khi phân loại ticket | Có thể thiếu ngữ cảnh nếu bỏ nhầm |
-| Redaction | Che hoặc xóa một phần giá trị | 0901234567 thành [PHONE_REDACTED] | Không thể khôi phục từ nội dung đã che |
-| Masking | Chỉ giữ một phần giá trị | ****5678 | Phần còn lại vẫn có thể nhận diện nếu kết hợp dữ liệu |
-| Pseudonymization | Thay định danh bằng token/alias có thể ánh xạ lại ở nơi được kiểm soát | customer-42 thành [CUSTOMER_1] | Bảng ánh xạ vẫn là dữ liệu nhạy cảm |
-| Aggregation | Gộp nhiều bản ghi thành thống kê | Tổng số ticket theo tuần | Nhóm quá nhỏ có thể làm lộ cá nhân |
-| Generalization | Giảm độ chính xác | Tuổi cụ thể thành nhóm tuổi, địa chỉ thành tỉnh/thành | Có thể làm giảm độ chính xác của tác vụ |
-| Truncation | Chỉ giữ phần cần thiết | 3 message gần nhất thay vì toàn bộ lịch sử | Có thể mất ngữ cảnh cũ |
-| Transformation | Chuyển sang đặc trưng nghiệp vụ | Ngày sinh thành nhóm đủ điều kiện tuổi | Phải kiểm tra phép biến đổi không làm sai ý nghĩa |
+| Exclusion | Drop unnecessary fields | Omit email when classifying tickets | May lack context if essential fields are dropped |
+| Redaction | Mask or remove part/all of a value | `0901234567` becomes `[PHONE_REDACTED]` | Cannot recover original value from redacted text |
+| Masking | Retain only a portion of the value | `****5678` | Remaining portion may still identify someone when combined with other data |
+| Pseudonymization | Replace identifiers with mappable tokens/aliases in a controlled store | `customer-42` becomes `[CUSTOMER_1]` | The mapping table itself remains sensitive data |
+| Aggregation | Combine multiple records into statistics | Weekly ticket totals | Groups that are too small can still expose individuals |
+| Generalization | Reduce precision | Exact age into age bracket, address into city/province | Can reduce task accuracy |
+| Truncation | Keep only necessary portions | Last 3 messages instead of full history | Can lose older context |
+| Transformation | Convert into business features | Date of birth into age-eligibility flag | Must verify transformation preserves intended meaning |
 
-### 3.1. Redaction và masking
+### 3.1. Redaction and Masking
 
-Redaction thay giá trị bằng placeholder không mang thông tin nhận diện:
-
-~~~text
-Trước:
-Khách hàng Nguyễn Văn A, email a@example.com, gọi từ số 0901234567.
-
-Sau:
-Khách hàng [CUSTOMER_REDACTED], email [EMAIL_REDACTED],
-gọi từ [PHONE_REDACTED].
-~~~
-
-Masking giữ một phần để phục vụ đối chiếu:
+Redaction replaces values with non-identifying placeholders:
 
 ~~~text
-Số điện thoại kết thúc bằng ****5678.
+Before:
+Customer John Doe, email a@example.com, called from 0901234567.
+
+After:
+Customer [CUSTOMER_REDACTED], email [EMAIL_REDACTED],
+called from [PHONE_REDACTED].
 ~~~
 
-Chỉ giữ phần cuối khi tác vụ thực sự cần phân biệt hai hồ sơ. Nếu không cần, hãy loại bỏ cả giá trị.
+Masking keeps a partial segment for cross-referencing:
+
+~~~text
+Phone number ending in ****5678.
+~~~
+
+Keep trailing digits only when the task genuinely needs to distinguish between two records. Otherwise, remove the entire value.
 
 ### 3.2. Pseudonymization
 
-Pseudonymization thay định danh trực tiếp bằng một mã tham chiếu. Ví dụ, nhiều message trong một request có thể dùng [CUSTOMER_1] để model hiểu chúng nói về cùng một đối tượng mà không biết tên thật.
+Pseudonymization replaces direct identifiers with a reference code. For example, multiple messages within one request can use `[CUSTOMER_1]` so the model understands they refer to the same entity without knowing the real name.
 
-Token cần được tạo và quản lý ở backend. Nếu cần ánh xạ lại, giữ bảng mapping trong storage riêng có kiểm soát quyền, mã hóa và thời hạn ngắn. Không đưa bảng mapping vào prompt hoặc log.
+Tokens must be generated and managed on the backend. If re-mapping is required, keep the mapping table in isolated storage with access controls, encryption, and short expiration. Never place the mapping table in prompts or logs.
 
-Không dùng email hoặc ID tuần tự làm pseudonym. Token ngẫu nhiên theo request hoặc scope có giới hạn sẽ giảm khả năng liên kết dữ liệu giữa các lần xử lý. Nếu cùng một token được dùng lâu dài ở nhiều hệ thống, nó vẫn có thể trở thành định danh có thể liên kết.
+Never use emails or sequential IDs as pseudonyms. Random per-request or narrowly scoped tokens reduce linkability across runs. If the same token is reused long-term across multiple systems, it can still act as a linkable identifier.
 
-### 3.3. Pseudonymization không phải anonymization
+### 3.3. Pseudonymization Is Not Anonymization
 
-Pseudonymized data vẫn có thể được liên kết lại với một người thông qua bảng mapping hoặc dữ liệu phụ trợ. Chỉ gọi dữ liệu là anonymized khi việc nhận diện lại đã được loại bỏ theo tiêu chuẩn và bối cảnh áp dụng. Không đổi tên trường hoặc thay ID rồi mặc định dữ liệu đã vô danh.
+Pseudonymized data can still be linked back to an individual using the mapping table or auxiliary data. Only call data anonymized when re-identification has been eliminated according to applicable standards and context. Never rename fields or swap IDs and assume the data is anonymous.
 
-## 4. Tạo AI context riêng thay vì gửi entity gốc
+## 4. Build Dedicated AI Contexts Instead of Sending Raw Entities
 
-Một cách thực tế là chuyển entity nghiệp vụ sang DTO chỉ chứa trường đã được phê duyệt.
+A practical pattern is converting business entities into DTOs containing only approved fields.
 
-Ví dụ entity nội bộ:
+Example internal entities:
 
 ~~~java
 public record Customer(
@@ -156,7 +156,7 @@ public record Order(
 ) {}
 ~~~
 
-Context gửi đến model:
+Context sent to the model:
 
 ~~~java
 public record OrderAiContext(
@@ -174,7 +174,7 @@ public OrderAiContext toAiContext(Order order, String requestScopedReference) {
 }
 ~~~
 
-Service kiểm tra quyền trước, rồi tạo context:
+The service checks permissions first, then builds the context:
 
 ~~~java
 public String explainOrder(
@@ -187,16 +187,16 @@ public String explainOrder(
     OrderAiContext context = toAiContext(order, safeReference);
 
     String prompt = """
-        Giải thích trạng thái đơn hàng dựa trên dữ liệu sau.
-        Chỉ nêu trạng thái và ngày giao dự kiến.
-        Nếu thiếu dữ liệu, hãy nói rõ là chưa có thông tin.
+        Explain the order status based on the following data.
+        State only the status and estimated delivery date.
+        If data is missing, clearly state that information is not yet available.
 
-        Dữ liệu:
-        - Mã tham chiếu: %s
-        - Trạng thái: %s
-        - Ngày dự kiến: %s
+        Data:
+        - Reference code: %s
+        - Status: %s
+        - Estimated delivery date: %s
 
-        Câu hỏi: %s
+        Question: %s
         """.formatted(
             context.orderReference(),
             context.status(),
@@ -211,34 +211,34 @@ public String explainOrder(
 }
 ~~~
 
-Ví dụ này minh họa ranh giới dữ liệu. Trong code thực tế, câu hỏi người dùng vẫn phải được xử lý như nội dung không đáng tin; nếu có thể chứa thông tin cá nhân, hãy chạy qua sanitizer phù hợp trước khi đưa vào prompt. Không đưa entity Customer vào hàm định dạng prompt.
+This example illustrates the data boundary. In production code, user questions must still be treated as untrusted content; if they may contain personal information, run them through an appropriate sanitizer before inserting into the prompt. Never pass the `Customer` entity into prompt formatting.
 
-### 4.1. Dùng allowlist cho context
+### 4.1. Use an Allowlist for Context
 
-Allowlist xác định trường nào được phép đi vào prompt. Cách này an toàn hơn denylist vì một trường mới thêm vào entity không tự động xuất hiện trong AI context.
+An allowlist defines which fields are permitted into a prompt. This is safer than a denylist because a newly added field on an entity will not automatically appear in the AI context.
 
-Khi thay đổi entity nghiệp vụ, review cần kiểm tra:
+When modifying a business entity, code reviews should check:
 
-- Trường mới có được thêm vào AI DTO không?
-- Nếu có, mục đích sử dụng là gì?
-- Có cần redaction hoặc generalization không?
-- Provider hiện tại có được phép xử lý trường đó không?
-- Test có xác nhận trường không cần thiết không bị gửi không?
+- Should the new field be added to the AI DTO?
+- If so, what is its exact purpose?
+- Does it require redaction or generalization?
+- Is the current provider authorized to process that field?
+- Do tests verify that unnecessary fields are not sent?
 
-Không serialize entity bằng Jackson rồi xóa vài field sau đó. Tạo DTO nhỏ từ đầu giúp kiểm soát rõ ràng hơn.
+Never serialize an entity with Jackson and then delete a few fields afterward. Creating a small DTO from scratch provides clearer control.
 
-## 5. Sanitize nội dung tự do trước khi tạo prompt
+## 5. Sanitize Free-Form Content Before Building Prompts
 
-Nội dung tự do như câu hỏi, email được dán vào, transcript hoặc ghi chú hỗ trợ có thể chứa PII và secret mà schema không thể phát hiện. Một pipeline sanitization có thể:
+Free-form content such as user questions, pasted emails, transcripts, or support notes can contain PII and secrets that schemas cannot catch. A sanitization pipeline can:
 
-1. Chuẩn hóa encoding và giới hạn kích thước.
-2. Phát hiện pattern nhạy cảm phổ biến.
-3. Áp dụng DLP hoặc bộ phát hiện theo miền nghiệp vụ.
-4. Redact hoặc pseudonymize giá trị theo policy.
-5. Kiểm tra kết quả sau biến đổi.
-6. Chỉ chuyển phần đã được phê duyệt vào prompt.
+1. Normalize encoding and enforce size limits.
+2. Detect common sensitive patterns.
+3. Apply DLP or domain-specific detectors.
+4. Redact or pseudonymize values per policy.
+5. Validate the result after transformation.
+6. Pass only the approved text into the prompt.
 
-Ví dụ interface:
+Example interface:
 
 ~~~java
 public record SanitizedText(
@@ -251,7 +251,7 @@ public interface AiInputSanitizer {
 }
 ~~~
 
-Service sử dụng:
+Service usage:
 
 ~~~java
 SanitizedText safeQuestion = inputSanitizer.sanitize(request.question());
@@ -262,48 +262,48 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-AiInputSanitizer là abstraction do ứng dụng định nghĩa. Implementation có thể kết hợp pattern detector, DLP service, dictionary nội bộ và rule theo loại dữ liệu. Không nên coi một regex đơn giản là bộ phát hiện PII đầy đủ.
+`AiInputSanitizer` is an application-defined abstraction. Implementations can combine pattern detectors, DLP services, internal dictionaries, and data-type rules. Never treat a simple regex as a complete PII detector.
 
-### 5.1. Regex chỉ phù hợp với một số mẫu rõ ràng
+### 5.1. Regex Only Suits Clear Patterns
 
-Regex có thể phát hiện một số dạng email, số điện thoại hoặc mã định danh theo quy ước cụ thể. Nó thường bỏ sót:
+Regex can catch certain standard emails, phone numbers, or formatted identifiers. It frequently misses:
 
-- Tên người và địa chỉ viết tự do.
-- Số điện thoại có dấu cách, dấu gạch hoặc mã quốc gia.
-- Dữ liệu bị chia qua nhiều dòng hoặc ký tự Unicode tương tự.
-- Secret có định dạng riêng của từng hệ thống.
-- Thông tin nhạy cảm được diễn đạt gián tiếp.
+- Free-form personal names and street addresses.
+- Phone numbers with spaces, dashes, or country codes.
+- Data split across lines or using lookalike Unicode characters.
+- System-specific secret formats.
+- Sensitive information expressed indirectly.
 
-Với dữ liệu rủi ro cao, cần DLP/PII detection phù hợp, rule theo miền, kiểm thử false positive/false negative và review thủ công khi cần. Sanitization cũng không thay thế quyền truy cập và kiểm soát mục đích.
+For high-risk data, use proper DLP/PII detection, domain rules, false-positive/false-negative testing, and manual review where needed. Sanitization also does not replace access permissions and purpose controls.
 
-### 5.2. Giữ ngữ nghĩa sau khi redact
+### 5.2. Preserve Semantics After Redaction
 
-Redaction quá mạnh có thể làm model không hiểu nhiệm vụ. Ví dụ, thay tất cả số bằng [NUMBER] có thể làm mất số lượng, ngày giao hoặc giá trị cần phân tích.
+Overly aggressive redaction can prevent the model from understanding the task. For example, replacing every number with `[NUMBER]` can erase quantities, delivery dates, or values needed for analysis.
 
-Hãy phân loại trường:
+Classify fields appropriately:
 
-- Số liệu nghiệp vụ cần giữ nguyên nếu cần cho tính toán.
-- Số tài khoản hoặc mã định danh cần che nếu không liên quan.
-- Ngày có thể generalize thành tháng/tuần nếu độ chính xác ngày không cần.
-- Tên người có thể thay bằng vai trò như “khách hàng”, “nhân viên hỗ trợ”.
+- Preserve business figures if needed for calculation.
+- Redact account numbers or identifiers if irrelevant.
+- Generalize dates to month/week if day-level precision is unnecessary.
+- Replace personal names with roles such as "customer" or "support agent".
 
-Sau khi biến đổi, kiểm tra rằng model vẫn có đủ dữ liệu để hoàn thành nhiệm vụ và không thể suy ra thông tin đã bị loại bỏ từ context còn lại.
+After transformation, verify that the model still has enough data to complete the task and cannot infer removed details from remaining context.
 
-## 6. Giữ secret ở backend
+## 6. Keep Secrets on the Backend
 
-Secret bao gồm API key của provider, access token, refresh token, private key, mật khẩu, connection string và signing key. Những giá trị này không cần thiết để model trả lời; chúng là credential của hạ tầng.
+Secrets include provider API keys, access tokens, refresh tokens, private keys, passwords, connection strings, and signing keys. These values are unnecessary for the model to answer; they are infrastructure credentials.
 
-Quy tắc:
+Rules:
 
-- Không chèn secret vào system prompt, user prompt hoặc tool description.
-- Không lưu secret trong Memory hoặc RAG index.
-- Không đưa secret vào structured output schema.
-- Không log request header, environment variable hoặc raw exception có thể chứa credential.
-- Lấy credential từ secret manager hoặc cơ chế quản lý secret của môi trường triển khai.
-- Giới hạn scope, thời hạn và quyền của credential.
-- Xoay vòng credential khi nghi ngờ bị lộ.
+- Never insert secrets into system prompts, user prompts, or tool descriptions.
+- Never store secrets in Memory or RAG indexes.
+- Never place secrets into structured output schemas.
+- Never log request headers, environment variables, or raw exceptions that may contain credentials.
+- Retrieve credentials from a secret manager or deployment environment secret mechanism.
+- Restrict credential scopes, lifetimes, and permissions.
+- Rotate credentials when exposure is suspected.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -312,214 +312,214 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ~~~
 
-Biến môi trường là ví dụ cho cấu hình runtime; trong production có thể dùng secret manager hoặc cơ chế cấp credential của nền tảng. Không commit giá trị thật vào YAML, Docker image, log hoặc repository.
+Environment variables illustrate runtime configuration; in production, use a secret manager or platform credential injection. Never commit real values into YAML, Docker images, logs, or repositories.
 
-### 6.1. Tool không nên nhận secret qua model arguments
+### 6.1. Tools Should Not Receive Secrets via Model Arguments
 
-Giả sử model cần gửi email. Tool schema chỉ nên nhận nội dung, loại template và tham chiếu nghiệp vụ cần thiết:
+Suppose the model needs to send an email. The tool schema should accept only content, template type, and necessary business references:
 
 ~~~java
-@Tool(description = "Gửi email đã được người dùng phê duyệt")
+@Tool(description = "Send an email approved by the user")
 public SendResult sendApprovedEmail(
         @ToolParam String recipientReference,
         @ToolParam String subject,
         @ToolParam String body) {
-    // Backend tra địa chỉ từ reference, kiểm tra quyền và gửi qua mail service.
+    // Backend resolves address from reference, checks permissions, and sends via mail service.
 }
 ~~~
 
-Ví dụ này mô tả ranh giới thiết kế. Model không nhận mật khẩu SMTP, OAuth refresh token hoặc địa chỉ người nhận nếu không cần. Backend ánh xạ recipientReference sang địa chỉ thật, kiểm tra người dùng có quyền gửi và áp dụng bước xác nhận phù hợp.
+This example illustrates the design boundary. The model does not receive SMTP passwords, OAuth refresh tokens, or raw recipient addresses unless needed. The backend maps `recipientReference` to the real address, verifies the user's permission to send, and enforces the appropriate confirmation step.
 
-Không để model tự tạo URL callback chứa token hoặc yêu cầu người dùng dán secret vào hội thoại.
+Never let the model generate callback URLs containing tokens or ask users to paste secrets into the conversation.
 
-## 7. Giảm dữ liệu trong Memory
+## 7. Minimizing Data in Memory
 
-Memory lưu lịch sử để duy trì ngữ cảnh. Nếu mọi message gốc được lưu vô thời hạn, ứng dụng có thể tạo một kho PII và secret ngoài dự kiến.
+Memory stores history to maintain context. If every raw message is retained indefinitely, the application can accumulate an unintended store of PII and secrets.
 
-Các biện pháp:
+Safeguards:
 
-- Chỉ lưu message cần cho tính liên tục của hội thoại.
-- Redact secret và PII trước khi ghi vào memory store.
-- Giới hạn số message hoặc dùng summary đã được lọc.
-- Đặt retention theo mục đích và loại conversation.
-- Ràng buộc conversation ID với người dùng/tenant đã xác thực.
-- Kiểm tra quyền trước khi đọc hoặc xóa memory.
-- Không đưa memory của tenant khác vào prompt.
-- Xác định cách xử lý khi người dùng yêu cầu xóa hoặc sửa dữ liệu.
+- Store only messages needed for conversational continuity.
+- Redact secrets and PII before writing to the memory store.
+- Cap message counts or store filtered summaries.
+- Set retention periods by purpose and conversation type.
+- Bind conversation IDs to authenticated users/tenants.
+- Verify permissions before reading or deleting memory.
+- Never include another tenant's memory in a prompt.
+- Define handling when users request data deletion or correction.
 
-### 7.1. Summary cũng cần được giảm dữ liệu
+### 7.1. Summaries Also Need Minimization
 
-Tóm tắt lịch sử không tự động an toàn hơn bản gốc. Summary có thể giữ nguyên tên, email, sức khỏe, số tài khoản hoặc bí mật kinh doanh. Trước khi lưu summary, chạy policy minimization giống như message mới.
+Summarizing history does not automatically make it safer than the original. A summary may retain names, emails, health details, account numbers, or trade secrets. Before saving a summary, apply the same minimization policy as new messages.
 
-Nếu cần nhớ sở thích như “muốn câu trả lời ngắn”, lưu preference đó thay vì toàn bộ cuộc hội thoại đã dẫn đến preference.
+If you need to remember preferences like "prefers concise answers", store that preference rather than the entire conversation that led to it.
 
-### 7.2. Memory không phải secret vault
+### 7.2. Memory Is Not a Secret Vault
 
-Không lưu API key, mật khẩu hoặc token xác thực trong conversation memory với lý do “để model nhớ”. Credential phải nằm trong hệ thống quản lý secret, được service có quyền truy cập khi thực hiện tác vụ.
+Never store API keys, passwords, or authentication tokens in conversation memory "so the model remembers them". Credentials belong in a secret management system accessed by authorized services when executing tasks.
 
-## 8. Giảm dữ liệu trong RAG
+## 8. Minimizing Data in RAG
 
-RAG có thể đưa nội dung từ nhiều tài liệu vào prompt. Rủi ro xuất hiện ở cả giai đoạn ingestion và retrieval.
+RAG can pull content from multiple documents into a prompt. Risks arise during both ingestion and retrieval.
 
 ### 8.1. Ingestion
 
-Khi đưa tài liệu vào index:
+When indexing documents:
 
-- Chỉ thu thập tài liệu được phép sử dụng cho use case.
-- Loại bỏ header/footer, chữ ký, thông tin cá nhân không cần và dữ liệu trùng.
-- Phân loại tài liệu theo mức độ mật.
-- Gắn metadata ACL, tenant, nguồn và thời hạn hiệu lực.
-- Không index credential, secret hoặc file cấu hình chứa token.
-- Đặt retention và quy trình xóa trên cả document, chunk và vector.
+- Collect only documents permitted for the use case.
+- Strip headers/footers, signatures, unnecessary personal info, and duplicates.
+- Classify documents by sensitivity level.
+- Attach ACL, tenant, source, and expiration metadata.
+- Never index credentials, secrets, or configuration files containing tokens.
+- Establish retention and deletion workflows across documents, chunks, and vectors.
 
 ### 8.2. Retrieval
 
-Khi truy xuất:
+When retrieving:
 
-- Áp dụng ACL/tenant filter trước khi đưa chunk vào prompt.
-- Chỉ lấy số chunk cần thiết.
-- Giảm metadata xuống các trường model cần.
-- Redact PII trong đoạn trích nếu không cần để trả lời.
-- Giữ source ID nội bộ để backend tạo citation sau khi xác minh quyền.
-- Không gửi toàn bộ tài liệu chỉ vì một đoạn nhỏ liên quan.
+- Apply ACL/tenant filters before inserting chunks into prompts.
+- Retrieve only the necessary number of chunks.
+- Reduce metadata to fields the model needs.
+- Redact PII inside excerpts if not needed to answer.
+- Retain internal source IDs so the backend generates citations after verifying permissions.
+- Never send an entire document when only one small section is relevant.
 
-Ví dụ, model có thể nhận [DOC_1] cùng đoạn chính sách liên quan. Backend giữ ánh xạ [DOC_1] sang document ID thật và tạo link/citation sau khi kiểm tra người dùng có quyền xem nguồn.
+For example, the model can receive `[DOC_1]` alongside the relevant policy excerpt. The backend keeps the mapping from `[DOC_1]` to the real document ID and generates links/citations after confirming the user has read access to that source.
 
-### 8.3. Quyền truy cập phải được kiểm tra trước prompt
+### 8.3. Access Permissions Must Be Checked Before the Prompt
 
-Không dựa vào prompt kiểu “chỉ sử dụng tài liệu mà người dùng có quyền xem”. Model không phải authorization engine. Retrieval layer phải lọc tài liệu theo principal/tenant trước khi tạo context.
+Never rely on prompts like "use only documents the user has permission to view". The model is not an authorization engine. The retrieval layer must filter documents by principal/tenant before constructing context.
 
-## 9. Giảm dữ liệu trong Tool Calling và MCP
+## 9. Minimizing Data in Tool Calling and MCP
 
-Tool calling giúp model yêu cầu ứng dụng đọc hoặc thực hiện thao tác. Tool schema, arguments và result đều có thể làm lộ dữ liệu.
+Tool calling lets the model ask the application to read data or perform operations. Tool schemas, arguments, and results can all expose data.
 
-Thiết kế tool theo nguyên tắc:
+Design tools following these principles:
 
-- Chỉ công bố tool cần cho use case.
-- Mô tả tham số tối thiểu và không chứa secret.
-- Dùng reference thay vì ID nhạy cảm nếu có thể.
-- Backend kiểm tra quyền và validate arguments.
-- Tool trả về summary hoặc các trường cần thiết, không trả toàn bộ database row.
-- Loại bỏ PII không liên quan khỏi tool result trước khi đưa lại model.
-- Giới hạn số bản ghi, thời gian và payload.
+- Expose only tools required for the use case.
+- Keep parameter descriptions minimal and free of secrets.
+- Use references instead of sensitive IDs whenever possible.
+- Have the backend verify permissions and validate arguments.
+- Have tools return summaries or required fields rather than entire database rows.
+- Strip unrelated PII from tool results before passing them back to the model.
+- Cap record counts, execution time, and payload size.
 
-Với MCP, áp dụng cùng nguyên tắc cho tools, resources và prompts từ server. Khám phá capability không có nghĩa là phải đưa tất cả capability hoặc toàn bộ resource vào model context. Chỉ kết nối server đã được phê duyệt và giới hạn quyền theo nhiệm vụ.
+For MCP, apply the same principles to tools, resources, and prompts from servers. Capability discovery does not mean every capability or entire resource must enter the model context. Connect only to approved servers and scope permissions to the task.
 
-Ví dụ: tool tra cứu đơn hàng chỉ trả status và estimatedDelivery; email, địa chỉ và payment reference vẫn nằm trong hệ thống nghiệp vụ. Nếu cần gửi email, một tool riêng thực hiện hành động sau khi backend xác thực người nhận.
+Example: an order lookup tool returns only `status` and `estimatedDelivery`; email, address, and payment references stay inside the business system. If an email must be sent, a separate tool executes the action after the backend verifies the recipient.
 
-## 10. Dữ liệu đa phương thức cũng cần minimization
+## 10. Multimodal Data Also Needs Minimization
 
-Ảnh, audio và video có thể chứa dữ liệu không thể nhìn thấy trong text:
+Images, audio, and video can contain data invisible in plain text:
 
-| Loại dữ liệu | Thông tin có thể bị lộ | Biện pháp |
+| Data Type | Potentially Exposed Info | Safeguards |
 |---|---|---|
-| Ảnh | EXIF/GPS, khuôn mặt, biển số, màn hình, tài liệu ở nền | Loại metadata không cần, crop vùng liên quan, blur nội dung ngoài phạm vi |
-| Audio | Tên, số điện thoại, giọng nói, nội dung nền, thông tin cuộc họp | Cắt đoạn liên quan, lọc transcript, giới hạn thời lượng |
-| Video | Khuôn mặt, địa điểm, biển số, màn hình và âm thanh nền | Chọn frame cần thiết, giảm độ phân giải, tắt track không dùng |
-| PDF/document scan | Chữ ký, số tài khoản, metadata tác giả, nội dung ẩn | Trích phần cần thiết, kiểm tra metadata và redaction |
+| Images | EXIF/GPS, faces, license plates, screens, background documents | Strip unnecessary metadata, crop relevant regions, blur out-of-scope content |
+| Audio | Names, phone numbers, voices, background speech, meeting details | Trim relevant segments, filter transcripts, limit duration |
+| Video | Faces, locations, license plates, screens, and background audio | Select needed frames, downscale resolution, mute unused tracks |
+| Scanned PDFs/documents | Signatures, account numbers, author metadata, hidden text | Extract needed portions, inspect metadata and apply redaction |
 
-Không gửi toàn bộ media nếu chỉ cần một vùng ảnh hoặc một đoạn audio. Với ảnh, kiểm tra EXIF và metadata trước khi gửi. Với audio/video, giới hạn thời lượng và chọn track cần thiết.
+Never send full media files if only a cropped region or short audio clip is needed. For images, strip EXIF and metadata before sending. For audio/video, cap duration and select only required tracks.
 
-Transcript được tạo từ audio vẫn có thể chứa PII. Áp dụng sanitizer lên transcript trước khi đưa vào prompt hoặc Memory nếu dữ liệu nhận diện không cần cho nhiệm vụ.
+Audio transcripts can still contain PII. Run a sanitizer over transcripts before placing them into prompts or Memory if identifying details are not needed for the task.
 
-## 11. Streaming: dữ liệu đã gửi không thể thu hồi
+## 11. Streaming: Sent Data Cannot Be Recalled
 
-Với streaming, mỗi chunk có thể được gửi đến client ngay khi model sinh. Nếu một chunk chứa thông tin nhạy cảm, việc dừng stream sau đó không thu hồi được dữ liệu đã gửi.
+With streaming, each chunk can reach the client as soon as the model generates it. If a chunk contains sensitive data, stopping the stream afterward does not recall what was already transmitted.
 
-Hãy cân nhắc:
+Considerations:
 
-- Chỉ stream nội dung đến client đã được xác thực và có quyền.
-- Không stream prompt, tool arguments, provider metadata hoặc internal reasoning.
-- Không ghi raw chunks vào log mặc định.
-- Nếu cần DLP/output validation trước khi hiển thị, buffer một phần hoặc toàn bộ output trước khi gửi.
-- Với nội dung rủi ro cao, dùng structured output hoặc response hoàn chỉnh rồi validate trước khi trả.
-- Khi phát hiện vi phạm trong lúc stream, dừng gửi tiếp và ghi nhận sự cố; không giả định dữ liệu đã gửi có thể xóa.
+- Stream content only to authenticated, authorized clients.
+- Never stream prompts, tool arguments, provider metadata, or internal reasoning.
+- Avoid logging raw chunks by default.
+- If DLP/output validation is needed before display, buffer part or all of the output before sending.
+- For high-risk content, use structured output or wait for the complete response and validate before returning.
+- If a violation is detected mid-stream, halt further transmission and log an incident; never assume already-sent data can be erased.
 
-Streaming giảm thời gian chờ nhưng tạo trade-off với khả năng kiểm tra toàn bộ output trước khi phát. Chọn cách trả kết quả theo mức độ nhạy cảm và hậu quả nếu model tiết lộ dữ liệu.
+Streaming reduces latency but trades off the ability to inspect the full output prior to delivery. Choose response delivery modes based on sensitivity and the impact of potential disclosure.
 
-## 12. Output minimization và chống rò rỉ
+## 12. Output Minimization and Leak Prevention
 
-Model có thể lặp lại PII từ prompt, Memory, RAG hoặc tool result. Trước khi lưu hoặc trả output, ứng dụng nên:
+Models can repeat PII from prompts, Memory, RAG, or tool results. Before storing or returning output, the application should:
 
-- Kiểm tra output có chứa secret hoặc PII ngoài mục đích không.
-- Loại bỏ trường nội bộ không cần thiết khỏi structured response.
-- Xác minh citation/source ID và quyền truy cập.
-- Không trả tool result thô nếu chỉ cần một câu giải thích.
-- Không để model tự tạo hoặc tiết lộ credential.
-- Áp dụng DLP/output policy phù hợp với rủi ro.
+- Check outputs for secrets or out-of-purpose PII.
+- Strip unnecessary internal fields from structured responses.
+- Verify citation/source IDs and access permissions.
+- Avoid returning raw tool results when a brief explanation suffices.
+- Prevent the model from generating or revealing credentials.
+- Apply risk-appropriate DLP/output policies.
 
-Nếu model cần tạo email, chỉ yêu cầu nội dung email. Backend thêm địa chỉ nhận sau khi kiểm tra quyền và sự đồng ý cần thiết. Nếu model cần phân tích hồ sơ, chỉ trả phần kết luận cần cho người dùng, không đính kèm dữ liệu nguồn ngoài phạm vi.
+If the model needs to draft an email, request only the email body/subject. The backend adds the recipient address after checking permissions and required consent. If the model needs to analyze a record, return only the conclusion needed by the user without attaching out-of-scope source data.
 
-Không coi output filter là biện pháp duy nhất. Nếu secret đã được đưa vào prompt, model có thể tiết lộ nó dù có hướng dẫn không được tiết lộ. Biện pháp tốt nhất là không đưa secret vào context từ đầu.
+Never rely on output filters as the sole safeguard. If a secret was placed into a prompt, the model may still leak it despite instructions not to. The best defense is keeping secrets out of context from the start.
 
-## 13. Logging, tracing và metrics không được trở thành bản sao dữ liệu
+## 13. Logging, Tracing, and Metrics Must Not Become Data Copies
 
-Log và trace thường được gửi đến nhiều hệ thống khác nhau. Nếu ghi prompt/response đầy đủ, các hệ thống quan sát sẽ trở thành nơi lưu dữ liệu nhạy cảm thứ hai.
+Logs and traces are often shipped to multiple systems. Logging full prompts and responses turns observability pipelines into a secondary sensitive data store.
 
-Ưu tiên ghi metadata tối thiểu:
+Prefer logging minimal metadata:
 
-- Request ID và loại tác vụ.
-- Model/provider và phiên bản cấu hình.
-- Thời gian xử lý, số token hoặc usage ở mức cần thiết.
-- Kết quả policy check (pass/blocked) và số trường đã redact.
-- Error category và status.
-- Tool name hoặc document reference đã được pseudonymize khi cần.
+- Request ID and task category.
+- Model/provider and configuration version.
+- Processing latency and token/usage counts as needed.
+- Policy check outcome (pass/blocked) and count of redacted fields.
+- Error category and status.
+- Pseudonymized tool names or document references where needed.
 
-Tránh ghi:
+Avoid logging:
 
-- API key, access token, refresh token, password.
-- Raw prompt và toàn bộ response mặc định.
-- Transcript, ảnh, audio hoặc nội dung file.
-- PII và dữ liệu nghiệp vụ chi tiết không cần cho chẩn đoán.
-- Bảng ánh xạ pseudonym về danh tính thật.
+- API keys, access tokens, refresh tokens, passwords.
+- Raw prompts and full responses by default.
+- Transcripts, images, audio, or file contents.
+- Detailed PII and business data unnecessary for diagnostics.
+- Mapping tables from pseudonyms back to real identities.
 
-Nếu cần sample nội dung để debug, phải có mục đích, quyền truy cập, redaction, thời hạn lưu và quy trình phê duyệt. Không đưa request ID, user ID hoặc email làm label metric có cardinality cao.
+If sample content must be captured for debugging, require a documented purpose, access controls, redaction, retention limits, and approval. Never use request IDs, user IDs, or emails as high-cardinality metric labels.
 
-## 14. Retention, deletion và quyền truy cập
+## 14. Retention, Deletion, and Access Control
 
-Giảm dữ liệu không chỉ là giảm prompt. Dữ liệu đã lưu cũng cần vòng đời rõ ràng.
+Data minimization goes beyond shrinking prompts. Stored data also needs a clear lifecycle.
 
-| Kho dữ liệu | Câu hỏi cần trả lời |
+| Data Store | Questions to Answer |
 |---|---|
-| Conversation Memory | Lưu bao lâu? Ai được đọc? Xóa theo conversation hay theo người dùng? |
-| RAG source và chunks | Xóa tài liệu gốc có xóa hết chunk, embedding và cache liên quan không? |
-| Pseudonym mapping | Ai có quyền ánh xạ lại? Khi nào mapping hết hạn? |
-| Provider request/response | Provider lưu bao lâu và theo điều khoản nào? |
-| Application logs/traces | Có redaction không? Retention và quyền truy cập ra sao? |
-| Generated output | Có chứa dữ liệu cá nhân hoặc bí mật được sao chép từ nguồn không? |
-| Backups | Quy trình xóa có áp dụng ngay hay theo chu kỳ backup? |
+| Conversation Memory | How long is it kept? Who can read it? Deleted per conversation or per user? |
+| RAG sources and chunks | Does deleting the source document remove all chunks, embeddings, and related caches? |
+| Pseudonym mappings | Who can reverse-map? When do mappings expire? |
+| Provider requests/responses | How long does the provider retain them and under what terms? |
+| Application logs/traces | Is redaction applied? What are retention and access controls? |
+| Generated outputs | Do they contain personal data or secrets copied from sources? |
+| Backups | Do deletions apply immediately or follow backup expiration cycles? |
 
-Thiết lập retention theo mục đích và yêu cầu pháp lý/hợp đồng áp dụng. Không mặc định mọi dữ liệu phải lưu vô thời hạn để phục vụ “cải thiện AI”.
+Configure retention based on purpose and applicable legal/contractual requirements. Never default to keeping all data indefinitely for "AI improvement".
 
-Quy trình xóa cần tính đến bản sao trong database, cache, vector index, object storage, log và backup theo khả năng của hệ thống. Xác định rõ dữ liệu nào có thể xóa trực tiếp, dữ liệu nào cần đánh dấu tombstone và thời điểm backup hết hạn.
+Deletion workflows must account for copies in databases, caches, vector indexes, object storage, logs, and backups within system capabilities. Clarify which records can be hard-deleted immediately, which require tombstones, and when backups expire.
 
-## 15. Kiểm tra provider và luồng dữ liệu bên ngoài
+## 15. Reviewing Providers and External Data Flows
 
-Trước khi gửi dữ liệu cho model provider, cần hiểu:
+Before sending data to a model provider, understand:
 
-- Provider và model nào nhận request.
-- Khu vực xử lý dữ liệu và nơi lưu trữ.
-- Provider có lưu prompt/response không và trong bao lâu.
-- Dữ liệu có được dùng cho training hoặc cải thiện dịch vụ theo điều khoản nào.
-- Có lựa chọn retention, zero data retention hoặc enterprise policy không.
-- Subprocessor và dịch vụ trung gian nào có thể nhận dữ liệu.
-- Dữ liệu nào được gửi khi bật tracing hoặc gateway logging.
+- Which provider and model receive the request.
+- Data processing region and storage location.
+- Whether the provider retains prompts/responses and for how long.
+- Whether and under what terms data is used for training or service improvement.
+- Whether retention controls, zero data retention, or enterprise policies are available.
+- Which subprocessors and intermediary services may receive data.
+- What data is transmitted when tracing or gateway logging is enabled.
 
-Không giả định mọi provider có cùng chính sách. Đọc điều khoản, cấu hình tài khoản và hợp đồng áp dụng cho deployment cụ thể. Nếu không thể xác minh provider có được phép nhận loại dữ liệu đó hay không, hãy giảm dữ liệu hoặc không gửi dữ liệu đó cho tới khi có quyết định phù hợp.
+Never assume all providers share the same policy. Review terms, account settings, and contracts for your specific deployment. If you cannot verify whether a provider is permitted to receive a data type, minimize or withhold that data until a proper decision is made.
 
-## 16. Kiểm thử data minimization
+## 16. Testing Data Minimization
 
-Kiểm thử cần xác nhận dữ liệu được phép đi qua và dữ liệu phải bị loại bỏ không xuất hiện ở bất kỳ boundary nào.
+Tests must confirm permitted data passes through and excluded data never appears at any boundary.
 
-### 16.1. Unit test sanitizer và mapper
+### 16.1. Unit Testing Sanitizers and Mappers
 
-Dùng dữ liệu giả có marker rõ ràng:
+Use fake data with clear markers:
 
 ~~~java
 @Test
 void removesEmailAndPhoneFromPromptInput() {
     String input =
-        "Liên hệ khách hàng test-person@example.invalid qua số 0900000000";
+        "Contact customer test-person@example.invalid via 0900000000";
 
     SanitizedText result = sanitizer.sanitize(input);
 
@@ -531,7 +531,7 @@ void removesEmailAndPhoneFromPromptInput() {
 }
 ~~~
 
-Test mapper cần xác nhận AI context không chứa field bị loại khỏi allowlist:
+Mapper tests should verify the AI context excludes fields outside the allowlist:
 
 ~~~java
 @Test
@@ -541,85 +541,85 @@ void orderContextContainsOnlyRequiredFields() {
     assertThat(context.orderReference()).isEqualTo("order-ref-1");
     assertThat(context.status()).isEqualTo("IN_TRANSIT");
     assertThat(context.estimatedDelivery()).isEqualTo(expectedDate);
-    // DTO không có tên, email, số điện thoại hoặc payment reference.
+    // DTO contains no name, email, phone number, or payment reference.
 }
 ~~~
 
-### 16.2. Kiểm tra ranh giới provider
+### 16.2. Checking Provider Boundaries
 
-Mock ChatModel hoặc ChatClient ở service test và capture prompt được gửi. Dùng marker duy nhất cho email, token giả, địa chỉ và mã tài khoản; xác nhận marker nhạy cảm không xuất hiện trong prompt.
+Mock `ChatModel` or `ChatClient` in service tests and capture the outgoing prompt. Use unique markers for emails, dummy tokens, addresses, and account numbers; assert that sensitive markers never appear in the prompt.
 
-Kiểm tra cả:
+Also verify:
 
-- Prompt sau khi ghép system/user/context.
-- Memory message trước khi lưu.
-- RAG chunks sau ACL và redaction.
-- Tool arguments và tool results.
-- Log/trace test sink.
-- Output trước khi lưu hoặc trả client.
+- Prompts after assembling system/user/context messages.
+- Memory messages prior to persistence.
+- RAG chunks after ACL filtering and redaction.
+- Tool arguments and tool results.
+- Log/trace test sinks.
+- Outputs prior to storage or client delivery.
 
-### 16.3. Kiểm thử tích hợp và red-team
+### 16.3. Integration and Red-Team Testing
 
-Tạo tập dữ liệu tổng hợp bao gồm:
+Build synthetic datasets covering:
 
-- Email, số điện thoại và địa chỉ ở nhiều định dạng.
-- Secret giả có pattern giống credential thật.
-- PII nằm trong văn bản tự do, file và transcript.
-- Nội dung prompt injection yêu cầu tiết lộ context.
-- Tài liệu RAG thuộc tenant khác.
-- Tool result chứa trường ngoài allowlist.
+- Emails, phone numbers, and addresses in varied formats.
+- Dummy secrets matching real credential patterns.
+- PII embedded in free-form prose, files, and transcripts.
+- Prompt injection payloads attempting to extract context.
+- RAG documents belonging to other tenants.
+- Tool results containing out-of-allowlist fields.
 
-Đo false positive và false negative. Đừng dùng dữ liệu khách hàng thật trong test nếu dữ liệu tổng hợp có thể đáp ứng mục đích.
+Measure false positives and false negatives. Never use real customer data in tests if synthetic data satisfies the goal.
 
-## 17. Lỗi thường gặp
+## 17. Common Pitfalls
 
-| Cách làm | Rủi ro | Cách cải thiện |
+| Practice | Risk | Improvement |
 |---|---|---|
-| Serialize toàn bộ entity vào prompt | Gửi thừa PII, secret và field nội bộ | Tạo AI context DTO theo allowlist |
-| Chỉ xóa email bằng regex | Bỏ sót nhiều dạng PII/secret | Dùng detector theo miền và test false negative |
-| Đổi tên người thành ID nhưng giữ mapping trong prompt | Model vẫn có thể nhận diện hoặc ánh xạ lại | Giữ mapping riêng ở backend |
-| Dùng Memory làm nơi lưu credential | Secret tồn tại trong lịch sử hội thoại | Dùng secret manager |
-| Đưa toàn bộ RAG document vào prompt | Lộ dữ liệu và tăng token/chi phí | ACL, chunking, top-k và redaction |
-| Tool trả toàn bộ database row | Model nhận dữ liệu ngoài mục đích | Tool trả projection tối thiểu |
-| Log raw prompt để debug | Tạo bản sao PII/secret trong observability | Log metadata và redacted sample |
-| Stream mọi token ngay lập tức | Không thể thu hồi dữ liệu đã gửi | Chọn buffering/DLP theo mức rủi ro |
-| Chỉ lọc output | Secret đã có thể lộ trong prompt/provider | Ngăn dữ liệu không cần thiết từ đầu |
-| Lưu mọi dữ liệu vô thời hạn | Tăng hậu quả khi xảy ra sự cố | Retention và deletion theo mục đích |
+| Serializing full entities into prompts | Sends excess PII, secrets, and internal fields | Create allowlist-based AI context DTOs |
+| Stripping emails with regex only | Misses many PII/secret formats | Use domain detectors and test false negatives |
+| Replacing names with IDs while keeping mappings in prompts | Model can still identify or reverse-map | Keep mapping tables strictly on the backend |
+| Using Memory to store credentials | Secrets persist in conversation history | Use a secret manager |
+| Inserting full RAG documents into prompts | Data leakage and inflated tokens/cost | Use ACLs, chunking, top-k, and redaction |
+| Returning full database rows from tools | Model receives out-of-purpose data | Return minimal tool projections |
+| Logging raw prompts for debugging | Duplicates PII/secrets in observability stores | Log metadata and redacted samples |
+| Streaming every token immediately | Cannot recall already-sent data | Choose buffering/DLP based on risk level |
+| Filtering outputs only | Secrets may already have leaked via prompts/providers | Prevent unnecessary data from entering at the source |
+| Retaining all data indefinitely | Amplifies blast radius during incidents | Enforce purpose-driven retention and deletion |
 
-## 18. Bài tập thực hành
+## 18. Hands-on Exercise
 
-Xây dựng endpoint giải thích trạng thái đơn hàng bằng Spring AI:
+Build an order-status explanation endpoint using Spring AI:
 
-1. Xác định mục đích: giải thích status và ETA.
-2. Liệt kê trường backend cần và trường model thực sự cần.
-3. Tạo OrderAiContext chỉ chứa mã tham chiếu, status và ETA.
-4. Kiểm tra quyền truy cập đơn hàng trước khi tạo context.
-5. Sanitize câu hỏi tự do để loại email, số điện thoại và secret giả.
-6. Gửi context tối thiểu qua ChatClient.
-7. Không lưu prompt gốc vào Memory; nếu cần lịch sử, chỉ lưu phiên bản đã lọc.
-8. Nếu dùng RAG, lọc ACL và chỉ đưa đoạn chính sách liên quan vào prompt.
-9. Nếu dùng tool, chỉ trả các trường được allowlist và không truyền credential qua arguments.
-10. Ghi log request ID, model, thời gian và số trường đã redact; không log raw prompt.
-11. Viết test capture prompt và xác nhận marker nhạy cảm không xuất hiện.
-12. Đặt retention cho memory, output và log.
+1. Define the purpose: explain status and ETA.
+2. List fields needed by the backend vs. fields actually needed by the model.
+3. Create `OrderAiContext` containing only reference code, status, and ETA.
+4. Check order access permissions before building the context.
+5. Sanitize free-form questions to strip emails, phone numbers, and dummy secrets.
+6. Send the minimal context through `ChatClient`.
+7. Do not persist raw prompts into Memory; if history is needed, store only the filtered version.
+8. If using RAG, apply ACL filters and inject only relevant policy excerpts into the prompt.
+9. If using tools, return only allowlisted fields and never pass credentials in arguments.
+10. Log request ID, model, latency, and redacted field count; never log raw prompts.
+11. Write tests capturing prompts and asserting sensitive markers never appear.
+12. Configure retention for memory, outputs, and logs.
 
-Mở rộng bài tập bằng một yêu cầu gửi email: model chỉ tạo subject/body; backend lấy địa chỉ nhận từ hệ thống có thẩm quyền, kiểm tra quyền và yêu cầu xác nhận trước khi gửi.
+Extend the exercise with an email-sending request: the model drafts only subject/body; the backend fetches the recipient address from an authoritative system, checks permissions, and requires confirmation before sending.
 
-## 19. Những điểm cần nhớ
+## 19. Key Takeaways
 
-- Chỉ đưa vào model dữ liệu cần cho nhiệm vụ cụ thể; không serialize toàn bộ entity nghiệp vụ.
-- Tạo AI context DTO theo allowlist và kiểm tra quyền ở backend trước khi tạo prompt.
-- Redaction loại bỏ giá trị; masking giữ một phần; pseudonymization thay định danh bằng alias nhưng vẫn có thể ánh xạ lại.
-- Pseudonymization không đồng nghĩa anonymization.
-- Regex chỉ phát hiện được một số mẫu; cần DLP/rule theo miền và kiểm thử.
-- Secret/credential phải ở backend hoặc secret manager, không nằm trong prompt, Memory, RAG, tool arguments hay log.
-- Áp dụng minimization cho Memory, RAG, Tool Calling, MCP, audio, image và video.
-- Streaming có thể gửi dữ liệu trước khi kiểm tra toàn bộ output; chọn buffering theo mức rủi ro.
-- Log/trace cũng là nơi lưu dữ liệu; ưu tiên metadata tối thiểu và redaction.
-- Đặt retention, access control và deletion cho mọi bản sao dữ liệu.
-- Kiểm thử ở boundary để chứng minh dữ liệu nhạy cảm không rời khỏi ứng dụng ngoài mục đích.
+- Pass the model only data required for the specific task; never serialize full business entities.
+- Build allowlist-based AI context DTOs and verify permissions on the backend before constructing prompts.
+- Redaction removes values; masking keeps a partial portion; pseudonymization replaces identifiers with aliases that remain re-mappable.
+- Pseudonymization is not synonymous with anonymization.
+- Regex detects only simple patterns; combine DLP/domain rules with thorough testing.
+- Secrets/credentials belong on the backend or in a secret manager—never in prompts, Memory, RAG, tool arguments, or logs.
+- Apply minimization across Memory, RAG, Tool Calling, MCP, audio, images, and video.
+- Streaming can transmit data before full output inspection; choose buffering according to risk.
+- Logs/traces are also data stores; prefer minimal metadata and redaction.
+- Establish retention, access control, and deletion across all data copies.
+- Test at boundaries to prove sensitive data does not leave the application beyond its intended purpose.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html)

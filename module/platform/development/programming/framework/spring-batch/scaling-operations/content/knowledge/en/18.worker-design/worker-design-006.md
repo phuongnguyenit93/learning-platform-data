@@ -1,120 +1,120 @@
-# Worker timeout và heartbeat
+# Worker Timeouts and Heartbeats
 
-## 1. Bối cảnh: worker còn sống nhưng công việc có thể đã ngừng tiến triển
+## 1. Context: A Worker May Be Alive While Work Has Stalled
 
-Trong chương **Thiết kế worker** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta xây dựng worker có khả năng xử lý workload dữ liệu lớn qua partitioning, remote chunking và những mô hình phân tán phù hợp. Khi manager giao việc cho nhiều worker, một câu hỏi vận hành rất quan trọng xuất hiện: **khi nào có thể kết luận worker đã chết, kẹt hoặc không còn quyền xử lý phần việc?**
+In the **Worker Design** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we build workers capable of handling large data workloads through partitioning, remote chunking, and suitable distributed models. When a manager dispatches work to multiple workers, a critical operational question arises: **when can you safely conclude that a worker is dead, stuck, or no longer authorized to process a work unit?**
 
-Hãy hình dung job xử lý 16 partition. Mười lăm partition đã hoàn thành, nhưng worker xử lý partition cuối không gửi kết quả trong mười phút. Có ít nhất bốn khả năng:
+Imagine a job processing 16 partitions. Fifteen partitions finish, yet the worker handling the last partition sends no result for ten minutes. There are at least four possibilities:
 
-1. Worker đã chết do JVM crash hoặc container bị dừng.
-2. Worker vẫn sống nhưng đang đợi HTTP/JDBC quá lâu, hoặc mắc deadlock.
-3. Worker đã commit dữ liệu và kết thúc step, nhưng phản hồi về manager bị mất.
-4. Worker chưa thực sự bắt đầu vì request đang nằm trong broker queue hoặc task đang chờ executor.
+1. The worker died from a JVM crash or container termination.
+2. The worker is still alive, waiting indefinitely on HTTP/JDBC or stuck in a deadlock.
+3. The worker committed its data and finished the step, but the reply to the manager was lost.
+4. The worker has not even started because the request is still sitting in a broker queue or waiting in an executor queue.
 
-Nếu chỉ dựa vào một bộ đếm thời gian để tự đánh dấu `FAILED` rồi gửi lại việc, hệ thống có thể **cho hai worker cùng ghi một partition**, tạo duplicate hoặc phá checkpoint. Bởi vậy thiết kế worker cần phân biệt **timeout**, **heartbeat**, **tiến độ nghiệp vụ** và **trạng thái `StepExecution`**.
+If you rely solely on a timer to mark the step `FAILED` and re-dispatch the work, the system can **let two workers write to the same partition concurrently**, causing duplicates or corrupting checkpoints. Therefore, worker design must distinguish **timeouts**, **heartbeats**, **business progress**, and **`StepExecution` status**.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Phân biệt heartbeat về **liveness**, dấu hiệu **progress**, completion và ownership/lease.
-- Thiết kế các lớp timeout cho I/O, transaction, xử lý step, request/reply và giám sát SLA.
-- Hiểu vì sao `JobRepository.LAST_UPDATED` không phải heartbeat đáng tin cậy cho mọi worker.
-- Bố trí heartbeat store/channel riêng, giữ metadata Spring Batch khỏi concurrent update tùy tiện.
-- Thiết kế điều kiện phát lại an toàn, tránh *zombie worker* và các vấn đề *split brain*.
-- Triển khai ví dụ Spring Batch 5.x bằng `StepExecutionListener` và scheduler cho heartbeat.
-- So sánh local partitioning, remote partitioning, remote chunking và remote step.
-- Đo bottleneck, kiểm thử mất kết nối, crash, replay và restart trong môi trường nhiều worker.
+- Distinguish **liveness** heartbeats, **progress** signals, completion, and ownership/leases.
+- Design layered timeouts covering I/O, transactions, step processing, request/reply, and SLA monitoring.
+- Understand why `JobRepository.LAST_UPDATED` is not a reliable heartbeat for every worker.
+- Place heartbeat stores/channels separately, protecting Spring Batch metadata from arbitrary concurrent updates.
+- Design safe replay conditions that avoid *zombie workers* and *split-brain* problems.
+- Implement a Spring Batch 5.x example using `StepExecutionListener` and a scheduler for heartbeats.
+- Compare local partitioning, remote partitioning, remote chunking, and remote steps.
+- Measure bottlenecks and test disconnects, crashes, replays, and restarts in multi-worker environments.
 
-> **Nguyên tắc quan trọng:** **Heartbeat chỉ là tín hiệu quan sát được, không phải bằng chứng tuyệt đối worker còn quyền ghi hoặc đã hoàn tất.** Không nhận được heartbeat có thể do lỗi mạng hay GC pause; nhận được heartbeat vẫn không chứng minh worker đang tạo tiến độ hoặc dữ liệu đã commit.
+> **Key principle:** **A heartbeat is only an observable signal, never absolute proof that a worker still holds write authority or has completed work.** Missing heartbeats can stem from network glitches or GC pauses; receiving heartbeats still does not prove the worker is making progress or committing data.
 
-## 2. Bốn khái niệm cần tách riêng
+## 2. Four Concepts That Must Be Separated
 
-| Khái niệm | Câu hỏi trả lời | Dữ liệu quan sát điển hình | Không thể suy ra |
+| Concept | Question Answered | Typical Observable Data | What Cannot Be Inferred |
 | --- | --- | --- | --- |
-| **Liveness / heartbeat** | Tiến trình hoặc worker có gửi tín hiệu gần đây không? | `lastSeenAt`, `workerId`, timestamp nhận ping | Job đang xử lý có tiến độ |
-| **Progress** | Công việc có đang tiến tới hoàn tất không? | `readCount`, `writeCount`, `commitCount`, số business key đã xử lý | Worker có thể hoàn tất mọi side effect |
-| **Completion** | `StepExecution` đã đạt trạng thái cuối chưa? | `BatchStatus`, `ExitStatus`, `END_TIME` | Dữ liệu đích không thiếu/trùng |
-| **Ownership / lease** | Worker nào **được phép** thực thi phần việc lúc này? | `ownerId`, lease expiry, generation/fencing token | Việc giữ lease tự ngăn được writer không kiểm tra token |
+| **Liveness / heartbeat** | Did the process or worker send a recent signal? | `lastSeenAt`, `workerId`, ping timestamp | That the running job is making forward progress |
+| **Progress** | Is the work advancing toward completion? | `readCount`, `writeCount`, `commitCount`, processed business key count | That the worker can finish all side effects |
+| **Completion** | Has `StepExecution` reached a terminal state? | `BatchStatus`, `ExitStatus`, `END_TIME` | That target data has zero gaps or duplicates |
+| **Ownership / lease** | Which worker is currently **permitted** to execute the slice? | `ownerId`, lease expiry, generation/fencing token | That holding a lease automatically blocks a writer that doesn't check the token |
 
-Ví dụ một worker vẫn gửi ping mỗi 5 giây nhưng đang đợi một API HTTP suốt 10 phút. Nó **có liveness**, nhưng **không có progress**. Ngược lại, worker đã ghi xong và process chết trước khi gửi reply: liveness mất, còn **completion và dữ liệu đã commit có thể đã tồn tại**.
+For example, a worker might keep sending pings every 5 seconds while blocked on an HTTP API call for 10 minutes. It **has liveness**, yet **has zero progress**. Conversely, a worker may finish writing and crash right before sending its reply: liveness vanishes, yet **completion and committed data may already exist**.
 
-### 2.1. Bảng trạng thái quan sát
+### 2.1. Observational State Table
 
-| Heartbeat | Progress | Step metadata | Diễn giải sơ bộ | Hành động ban đầu |
+| Heartbeat | Progress | Step Metadata | Initial Interpretation | Initial Action |
 | --- | --- | --- | --- | --- |
-| Mới | Tăng đều | `STARTED` | Có vẻ khỏe | Theo dõi bình thường |
-| Mới | Đứng yên lâu | `STARTED` | Có thể kẹt I/O, lock hoặc chunk rất lớn | Kiểm tra latency, thread dump, DB locks |
-| Cũ | Tăng gần đây | `STARTED` | Heartbeat pipeline có thể lỗi hoặc trễ | Đối chiếu worker/monitor, không replay ngay |
-| Cũ | Đứng yên | `STARTED` | Nghi crash hoặc mất liên lạc | Kiểm tra process, broker, repository và lease |
-| Cũ | Không còn tăng | `COMPLETED` | Worker đã hoàn tất; không cần ping tiếp | Kiểm tra output/reply, không phát lại mù |
-| Mới | Đứng yên | `FAILED` | Monitor và Batch state đang lệch hoặc worker còn process khác | Kiểm tra attempt/owner token và nguồn thời gian |
-| Không có heartbeat | Không có progress | Chưa có `StepExecution` chạy | Request có thể vẫn đang xếp hàng | Kiểm tra queue, worker availability và dispatch |
+| Fresh | Rising steadily | `STARTED` | Appears healthy | Monitor normally |
+| Fresh | Stalled for long | `STARTED` | Likely stuck on I/O, lock, or huge chunk | Inspect latencies, thread dumps, DB locks |
+| Stale | Recently increased | `STARTED` | Heartbeat pipeline may be failing or delayed | Cross-check worker/monitor; do not replay immediately |
+| Stale | Stalled | `STARTED` | Suspected crash or lost contact | Inspect process, broker, repository, and lease |
+| Stale | No longer rising | `COMPLETED` | Worker finished; no longer pinging | Verify outputs/replies; do not blindly replay |
+| Fresh | Stalled | `FAILED` | Monitor and Batch state out of sync, or worker runs another attempt | Inspect attempt/owner tokens and timestamp sources |
+| No heartbeat | No progress | No running `StepExecution` yet | Request may still be queued | Inspect queue depth, worker availability, and dispatch |
 
-**Đây là bảng chẩn đoán, không phải bảng quyết định tự động restart.** Tình trạng cuối cùng phải dựa trên nhiều nguồn và chính sách đồng thời của hệ thống.
+**This is a diagnostic table, not an automatic restart decision table.** Final actions must combine multiple signals and follow system concurrency policies.
 
-## 3. Heartbeat không được đồng nhất với LAST_UPDATED của JobRepository
+## 3. Do Not Equate Heartbeats with JobRepository.LAST_UPDATED
 
-Spring Batch lưu metadata tại `JobRepository`. Một `StepExecution` có `START_TIME`, `END_TIME`, `LAST_UPDATED`, `STATUS` và các bộ đếm. Những trường này giúp quan sát tiến độ, nhưng **`LAST_UPDATED` không phải heartbeat có chu kỳ cố định**.
+Spring Batch persists metadata in `JobRepository`. A `StepExecution` tracks `START_TIME`, `END_TIME`, `LAST_UPDATED`, `STATUS`, and counters. These fields help monitor progress, yet **`LAST_UPDATED` is not a fixed-interval heartbeat**.
 
-Trong chunk-oriented step, trạng thái được cập nhật ở các điểm mà framework quản lý, thường liên quan tới checkpoint/commit và vòng đời step. Nếu một chunk gọi API trong 90 giây, việc metadata không đổi trong 90 giây **không tự có nghĩa JVM đã chết**. Khi worker block trước khi kết thúc chunk, repository thậm chí có thể vẫn báo `STARTED`.
+In a chunk-oriented step, state updates occur at framework-managed boundaries, typically tied to chunk checkpoints/commits and step lifecycle transitions. If a chunk calls an API for 90 seconds, unchanged metadata for 90 seconds **does not automatically mean the JVM died**. When a worker blocks before finishing a chunk, the repository may still report `STARTED`.
 
-Các nguy cơ nếu tự biến metadata thành heartbeat:
+Risks of turning metadata into a heartbeat:
 
-- Một thread nền tự gọi `JobRepository.update(stepExecution)` trong khi chunk thread cũng cập nhật **cùng `StepExecution`** có thể gây tranh chấp `VERSION` hoặc trạng thái không nhất quán.
-- Cập nhật `ExecutionContext` liên tục để ghi timestamp làm tăng tải DB metadata và phức tạp hóa checkpoint.
-- Nếu heartbeat dùng cùng transaction với một chunk đang xử lý lâu, cập nhật có thể bị trì hoãn hoặc rollback.
-- Nếu quản trị sửa `BATCH_STEP_EXECUTION.STATUS` bằng SQL theo timeout trong khi worker còn sống, worker có thể tiếp tục ghi dữ liệu và cập nhật repository sau đó.
+- A background thread calling `JobRepository.update(stepExecution)` while the chunk thread updates **the same `StepExecution`** can trigger `VERSION` contention or inconsistent state.
+- Repeatedly updating `ExecutionContext` just to write timestamps inflates metadata DB load and complicates checkpoints.
+- If heartbeats share a transaction with a long-running chunk, updates may be delayed or rolled back.
+- If operators overwrite `BATCH_STEP_EXECUTION.STATUS` via SQL on timeout while the worker is alive, the worker may keep writing business data and updating the repository afterward.
 
-**Khuyến nghị:** Dùng `JobRepository` làm nguồn sự thật cho **lifecycle và checkpoint Batch**, còn heartbeat liveness định kỳ nên đặt ở **kênh hoặc bảng riêng** khi hệ thống thực sự cần. Dữ liệu heartbeat chỉ phục vụ giám sát/lease, không thay thế `StepExecution`.
+**Recommendation:** Use `JobRepository` as the source of truth for **Batch lifecycle and checkpoints**, and place periodic liveness heartbeats in a **separate channel or table** whenever the system genuinely needs them. Heartbeat data serves monitoring/leasing only—never as a replacement for `StepExecution`.
 
 ```mermaid
 flowchart TD
-    W["Worker đang xử lý partition"] -->|"chunk/commit/lifecycle"| JR[("JobRepository<br/>StepExecution + ExecutionContext")]
-    W -->|"heartbeat mỗi H giây"| HB[("Heartbeat store riêng")]
-    W -->|"business write"| DB[("DB / file / API nghiệp vụ")]
+    W["Worker processing partition"] -->|"chunk/commit/lifecycle"| JR[("JobRepository<br/>StepExecution + ExecutionContext")]
+    W -->|"heartbeat every H seconds"| HB[("Dedicated heartbeat store")]
+    W -->|"business write"| DB[("Business DB / file / API")]
     JR --> MON["Supervisor / monitor"]
     HB --> MON
     DB --> MON
-    MON --> A{"Quan sát nào đáng tin?"}
-    A -->|"Health, progress và completion rõ"| OK["Tiếp tục / hoàn thành"]
-    A -->|"Thiếu một tín hiệu"| INVEST["Điều tra / stop có kiểm soát"]
+    MON --> A{"Which signals are trustworthy?"}
+    A -->|"Health, progress, and completion clear"| OK["Continue / complete"]
+    A -->|"Missing a signal"| INVEST["Investigate / controlled stop"]
 ```
 
-## 4. Các loại timeout phải được xác định rõ
+## 4. Timeout Types Must Be Explicitly Defined
 
-Một chữ “timeout” có thể mang nhiều ý nghĩa rất khác nhau:
+The single word “timeout” can carry very different meanings:
 
-| Timeout | Áp dụng cho | Khi hết hạn | Có ngắt worker ngay không? |
+| Timeout | Applies To | On Expiration | Stops Worker Immediately? |
 | --- | --- | --- | --- |
-| Connect timeout | Thiết lập kết nối HTTP/TCP | Client có thể báo lỗi kết nối | Không |
-| Read/response timeout | Một thao tác chờ dữ liệu | Client có thể ném lỗi I/O | Không bảo đảm kết thúc cả step |
-| Connection pool acquisition timeout | Lấy connection từ JDBC/HTTP pool | Báo hết thời gian chờ pool | Không |
-| Query/statement timeout | Một truy vấn JDBC | Driver/database có thể hủy câu SQL | Phụ thuộc driver và DB |
-| Transaction timeout | Giao dịch chunk | Manager/resource có thể đánh dấu rollback | Không tự hủy mọi HTTP side effect |
-| Heartbeat freshness timeout | Khoảng thời gian không thấy ping | Supervisor đánh dấu **suspect** | **Không** |
-| Lease expiration | Quyền sở hữu phần việc | Chủ sở hữu cũ bị coi là hết hạn theo giao thức lease | **Không thể giết worker cũ** |
-| Request/reply timeout | Đợi kết quả messaging | Caller/manager hết thời gian chờ | **Không** |
-| Worker SLA deadline | Tổng thời gian xử lý một partition | Cảnh báo/đề nghị dừng/escalate | **Không mặc định** |
-| Executor shutdown timeout | Chờ các task khi JVM shutdown | Quá thời gian chờ khi tắt ứng dụng | Không phải per-partition timeout |
+| Connect timeout | Establishing HTTP/TCP connection | Client may throw connection error | No |
+| Read/response timeout | Single wait for response data | Client may throw I/O error | Not guaranteed to end the step |
+| Connection pool acquisition timeout | Borrowing from JDBC/HTTP pool | Throws pool timeout error | No |
+| Query/statement timeout | Single JDBC query | Driver/DB may cancel SQL statement | Depends on driver and DB |
+| Transaction timeout | Chunk transaction | Manager/resource may mark rollback-only | Does not auto-undo HTTP side effects |
+| Heartbeat freshness timeout | Window without received pings | Supervisor marks **suspect** | **No** |
+| Lease expiration | Work unit ownership | Old owner is expired under lease protocol | **Cannot kill old worker** |
+| Request/reply timeout | Waiting on messaging reply | Caller/manager stops waiting | **No** |
+| Worker SLA deadline | Total duration for one partition | Alerts / recommends stop / escalates | **Not by default** |
+| Executor shutdown timeout | Waiting for tasks on JVM shutdown | Shutdown wait expires | Not a per-partition timeout |
 
-Trong `TaskExecutorPartitionHandler` chạy local, không có một deadline universal mà chỉ cần `gridSize(8)` sẽ tự dừng worker sau tám giây. `setAwaitTerminationSeconds` của `ThreadPoolTaskExecutor` liên quan **shutdown**, không phải một giới hạn thời gian thực thi cho từng partition.
+In local `TaskExecutorPartitionHandler`, there is no universal deadline where `gridSize(8)` stops workers after eight seconds. `ThreadPoolTaskExecutor.setAwaitTerminationSeconds` governs **shutdown**, not per-partition execution deadlines.
 
-Trong remote partitioning hoặc remote chunking, timeout ở phía manager/broker cũng **không chứng minh worker từ xa đã dừng**. Manager phải đối chiếu trạng thái thực thi và tác dụng phụ ở đích.
+In remote partitioning or remote chunking, a manager/broker timeout **also does not prove the remote worker stopped**. The manager must reconcile execution state and target-side effects.
 
-### 4.1. Một tình huống minh họa
+### 4.1. Illustrative Scenario
 
-Job có chunk size 100; mỗi item gọi HTTP, read timeout 4 giây. Nếu toàn bộ 100 item đều chờ gần 4 giây, **một chunk có thể kéo dài rất lâu**; chưa tính retry, database commit và queue. Vì thế không thể suy từ “HTTP timeout 4 giây” ra “partition chắc chắn hoàn tất trong 4 giây”.
+A job uses chunk size 100; each item makes an HTTP call with a 4-second read timeout. If all 100 items wait nearly 4 seconds, **a single chunk can run very long**, even before retries, DB commits, and queueing. Thus you cannot extrapolate “4-second HTTP timeout” into “a partition always finishes in 4 seconds.”
 
-Nếu một partition có 50.000 item, worker SLA cần dựa trên lượng dữ liệu, tốc độ nền, P95/P99 latency, chi phí retry và nhu cầu nghiệp vụ. Không thiết kế một ngưỡng timeout cố định cho mọi partition mà không xét kích thước và độ lệch tải.
+If a partition holds 50,000 items, the worker SLA must reflect data volume, baseline throughput, P95/P99 latency, retry budget, and business needs. Never assign a flat timeout across all partitions without accounting for partition size and skew.
 
-## 5. Kiến trúc heartbeat đề xuất
+## 5. Recommended Heartbeat Architecture
 
-Một thiết kế đơn giản nhưng có thể vận hành gồm:
+A simple yet operable design includes:
 
-1. **Heartbeat sender** chạy trong worker JVM, độc lập với thao tác read/process/write khi phù hợp.
-2. **Heartbeat transport/store** có timeout hữu hạn và ghi nhận thời gian **tại nơi nhận**, ví dụ một bảng riêng hoặc hệ thống telemetry.
-3. **Supervisor** kiểm tra freshness, tiến độ, trạng thái `StepExecution` và metrics của broker/worker.
-4. **Điều phối quyền sở hữu** nếu cần tự động chuyển partition sang worker khác: phải có lease/claim và giải pháp ngăn worker cũ ghi, không chỉ heartbeat.
-5. **JobRepository** vẫn quản lý trạng thái Batch/checkpoint theo API framework.
+1. **Heartbeat sender** running in the worker JVM, decoupled from read/process/write blocking when appropriate.
+2. **Heartbeat transport/store** with bounded timeouts, recording timestamps **at the receiver** (e.g., a dedicated table or telemetry backend).
+3. **Supervisor** evaluating freshness, progress, `StepExecution` status, and broker/worker metrics.
+4. **Ownership coordination** if partitions can be reassigned automatically: requires leases/claims and a mechanism to block old workers from writing—not heartbeats alone.
+5. **JobRepository** continuing to manage Batch state/checkpoints via framework APIs.
 
 ```mermaid
 sequenceDiagram
@@ -123,61 +123,61 @@ sequenceDiagram
     participant W as Worker
     participant H as Heartbeat store
     participant JR as JobRepository
-    M->>B: Giao partition P
-    B->>W: Worker nhận request
+    M->>B: Dispatch partition P
+    B->>W: Worker receives request
     W->>H: Register(stepExecutionId, ownerToken)
     W->>JR: Worker step STARTED
-    loop Mỗi H giây trong lúc xử lý
-        W->>H: Heartbeat có token
+    loop Every H seconds while processing
+        W->>H: Heartbeat with token
         H-->>W: ACK / status
-        W->>JR: Checkpoint khi chunk commit
+        W->>JR: Checkpoint on chunk commit
     end
-    W->>JR: COMPLETED hoặc FAILED
-    W->>H: Mark finished theo token
-    W-->>M: Kết quả theo giao thức Batch
-    M->>H: Đối chiếu latest heartbeat
-    M->>JR: Đối chiếu StepExecution
+    W->>JR: COMPLETED or FAILED
+    W->>H: Mark finished with token
+    W-->>M: Result per Batch protocol
+    M->>H: Reconcile latest heartbeat
+    M->>JR: Reconcile StepExecution
 ```
 
-Sơ đồ nói về **trách nhiệm logic**. Thứ tự chính xác giữa đăng ký heartbeat và `StepExecution.STARTED` phụ thuộc listener, broker và handler của ứng dụng. Trong cấu hình production, các thao tác phải được đặt trong giao thức ownership rõ ràng nếu có thể xảy ra request trùng.
+This diagram shows **logical responsibilities**. Exact ordering between heartbeat registration and `StepExecution.STARTED` depends on listeners, brokers, and handlers. In production, operations must sit inside an explicit ownership protocol whenever duplicate requests can occur.
 
-### 5.1. Thông tin nên có trong heartbeat
+### 5.1. Fields to Include in a Heartbeat
 
-| Trường | Ý nghĩa | Cách sử dụng |
+| Field | Meaning | Usage |
 | --- | --- | --- |
-| `jobExecutionId` | Phân biệt lần thực thi job | Join với metadata Batch |
-| `stepExecutionId` | Phân biệt lần thực thi step/partition | Khóa theo execution cụ thể |
-| `partitionKey` | Phạm vi dữ liệu logic | Đối chiếu khi restart |
-| `workerId` | Tiến trình/container thực thi | Theo dõi node và lỗi cục bộ |
-| `attemptToken` | Nhận diện một lần ownership/attempt | Tránh message cũ ghi đè tình trạng mới |
-| `receivedAt` | Thời điểm heartbeat store nhận | Đo độ mới, giảm vấn đề lệch đồng hồ |
-| `state` | `RUNNING` / `FINISHED` / `SUSPECT`... của monitor | Không thay thế `BatchStatus` |
-| `lastProgress` (tùy chọn) | Commit count, item count hoặc business key | Phát hiện worker sống nhưng không tiến triển |
+| `jobExecutionId` | Identifies job execution | Join with Batch metadata |
+| `stepExecutionId` | Identifies step/partition execution | Keyed per execution attempt |
+| `partitionKey` | Logical data scope | Reconcile across restarts |
+| `workerId` | Executing process/container | Track node and local failures |
+| `attemptToken` | Identifies one ownership/attempt | Prevent stale messages from overwriting newer state |
+| `receivedAt` | Timestamp recorded by heartbeat store | Measure freshness while avoiding clock-skew issues |
+| `state` | Monitor state (`RUNNING` / `FINISHED` / `SUSPECT`...) | Never replaces `BatchStatus` |
+| `lastProgress` (optional) | Commit count, item count, or business key | Detect live but stalled workers |
 
-Không nhất thiết phát full `ExecutionContext` trên mỗi heartbeat: có thể chứa dữ liệu nhạy cảm, lớn, khó serialize và làm tăng tải mạng/DB. **Không đưa credential, access token hoặc PII** vào heartbeat/log.
+Never send the full `ExecutionContext` on every heartbeat: it may hold sensitive data, be large, serialize poorly, and inflate network/DB load. **Never put credentials, access tokens, or PII** into heartbeats or logs.
 
-### 5.2. Chọn chu kỳ và timeout
+### 5.2. Choosing Interval and Timeout
 
-Gọi:
+Let:
 
-- `H` = khoảng cách mục tiêu giữa các heartbeat, ví dụ 5 giây.
-- `D` = khoảng giám sát coi heartbeat đã quá cũ, ví dụ 30 giây.
-- `L_p` = độ trễ P99 của đường heartbeat (gửi, queue, store).
-- `G` = khoảng dung sai cho GC pause, scheduling và mạng.
+- `H` = target interval between heartbeats, e.g. 5 seconds.
+- `D` = staleness threshold after which the monitor flags suspect, e.g. 30 seconds.
+- `L_p` = P99 latency of the heartbeat path (send, queue, store).
+- `G` = tolerance margin for GC pauses, scheduling jitter, and network blips.
 
-Một quy tắc thiết kế là chọn `D` đủ lớn để chứa nhiều lần heartbeat và điều kiện gián đoạn ngắn, thay vì `D = H`. Ví dụ `H=5s` và `D=30s` là **giá trị khởi đầu để benchmark**, không phải chuẩn bắt buộc. Nếu hệ thống thường có GC pause 40 giây, cấu hình này sẽ tạo false positives.
+A design rule of thumb is picking `D` large enough to span multiple missed intervals and brief disruptions rather than setting `D = H`. For instance, `H=5s` and `D=30s` are **benchmark starting values**, not mandatory standards. If the JVM routinely suffers 40-second GC pauses, that setting will trigger false positives.
 
 \[
-\text{suspect nếu } t_{\text{now,store}}-t_{\text{lastSeen,store}} > D
+\text{suspect if } t_{\text{now,store}}-t_{\text{lastSeen,store}} > D
 \]
 
-Hai timestamp nên được tính theo cùng đồng hồ nhận (ví dụ DB `CURRENT_TIMESTAMP`) hoặc cùng hệ thống giám sát; không trừ timestamp do hai máy có lệch đồng hồ không kiểm soát. Với duration đo trong một process, đồng hồ monotonic có thể phù hợp hơn wall-clock.
+Both timestamps should be computed on the same receiver clock (e.g., DB `CURRENT_TIMESTAMP`) or monitoring system; avoid subtracting wall-clock timestamps across two hosts with uncontrolled clock skew. For durations measured inside one process, a monotonic clock is more suitable than wall-clock time.
 
-**Suspect là cảnh báo, không phải lệnh replay.** Quyết định chuyển quyền sở hữu cần một quy trình riêng và phải xét đến worker chưa thật sự dừng.
+**Suspect is an alert, not a replay command.** Reassigning ownership requires a separate protocol that accounts for a worker that has not truly stopped.
 
-## 6. Ví dụ bảng heartbeat riêng, tránh cập nhật StepExecution từ thread nền
+## 6. Example Dedicated Heartbeat Table Avoiding Background StepExecution Updates
 
-Một thiết kế PostgreSQL minh họa:
+An illustrative PostgreSQL design:
 
 ```sql
 CREATE TABLE batch_worker_heartbeat (
@@ -194,9 +194,9 @@ CREATE INDEX idx_worker_heartbeat_received
     ON batch_worker_heartbeat(state, received_at);
 ```
 
-Đây là **bảng ứng dụng đề xuất**, không phải bảng schema chuẩn của Spring Batch. Không sửa bảng `BATCH_STEP_EXECUTION` để thêm heartbeat tùy tiện.
+This is a **recommended application table**, not a standard Spring Batch schema table. Never alter `BATCH_STEP_EXECUTION` to tack on arbitrary heartbeat columns.
 
-### 6.1. Đăng ký ownership cho một StepExecution
+### 6.1. Registering Ownership for a StepExecution
 
 ```sql
 INSERT INTO batch_worker_heartbeat (
@@ -215,9 +215,9 @@ VALUES (
 ON CONFLICT (step_execution_id) DO NOTHING;
 ```
 
-Ứng dụng **phải kiểm tra số hàng được insert**. Nếu bằng 0, đã có record cho `stepExecutionId` đó: không tự nhận quyền rồi chạy tiếp. Cần một giao thức reclaim/khôi phục rõ ràng, nhất là khi message bị redelivery.
+The application **must check the inserted row count**. If 0, a record already exists for that `stepExecutionId`: do not claim ownership and proceed blindly. You need an explicit reclaim/recovery protocol, especially when messages redeliver.
 
-### 6.2. Gia hạn heartbeat có kiểm tra owner
+### 6.2. Renewing Heartbeat with Owner Validation
 
 ```sql
 UPDATE batch_worker_heartbeat
@@ -228,9 +228,9 @@ WHERE step_execution_id = :stepId
   AND state = 'RUNNING';
 ```
 
-Nếu kết quả update là 0, caller không còn khớp owner/state hoặc record không tồn tại. **Không bỏ qua im lặng**: worker cần quan sát và chuyển sang xử lý mất quyền hợp tác theo thiết kế, tránh tiếp tục ghi sau khi quyền bị thu hồi.
+If the updated row count is 0, the caller no longer matches the owner/state or the row is missing. **Never ignore this silently**: the worker must observe the loss and transition cleanly to cooperative ownership-loss handling rather than continuing to write after revocation.
 
-### 6.3. Đánh dấu xong và quan sát worker nghi ngờ
+### 6.3. Marking Finished and Querying Suspect Workers
 
 ```sql
 UPDATE batch_worker_heartbeat
@@ -242,7 +242,7 @@ WHERE step_execution_id = :stepId
 ```
 
 ```sql
--- PostgreSQL: chỉ dùng để quan sát/cảnh báo.
+-- PostgreSQL: for observation/alerting only.
 SELECT
     step_execution_id, job_execution_id, partition_key,
     worker_id, state, received_at
@@ -251,37 +251,37 @@ WHERE state = 'RUNNING'
   AND received_at < CURRENT_TIMESTAMP - INTERVAL '30 seconds';
 ```
 
-Câu truy vấn trả những worker **không có heartbeat mới**, không chứng minh chúng đã chết. Hãy tiếp tục đối chiếu `JobRepository`, process status, broker delivery và DB nghiệp vụ.
+This query returns workers **lacking a fresh heartbeat**—it does not prove they are dead. Cross-check `JobRepository`, process status, broker deliveries, and the business DB.
 
-### 6.4. Bảng heartbeat không tự tạo distributed lock an toàn
+### 6.4. A Heartbeat Table Alone Does Not Create a Safe Distributed Lock
 
-`attemptToken` ngẫu nhiên giúp phân biệt owner và chặn một số stale heartbeat. Tuy nhiên, một worker cũ có thể **vẫn tiếp tục ghi DB nghiệp vụ** sau khi bị thay owner, dù record heartbeat của nó không còn cập nhật được.
+A random `attemptToken` differentiates owners and blocks certain stale heartbeats. However, an old worker can **still write to the business DB** after losing ownership, even if its heartbeat row can no longer be updated.
 
-Để có **fencing** thực sự khi tự động chuyển phần việc:
+For true **fencing** during automatic reassignment:
 
-1. Coordinator cấp một **generation/fencing token tăng đơn điệu** cho mỗi lần ownership.
-2. Worker mới được chấp nhận khi đã giành quyền theo giao thức atomic.
-3. Mọi đường ghi có thể gây xung đột tới tài nguyên quan trọng phải **kiểm tra generation mới nhất** hoặc có cơ chế chặn owner cũ tương đương.
-4. Writer cũ mang generation nhỏ hơn phải bị từ chối ở **đích ghi**, kể cả nếu thread chưa ngừng.
-5. Khi không thể fencing mọi side effect bên ngoài, không được tự tin rằng failover tự động là an toàn: cần idempotency/compensation và quy trình vận hành.
+1. The coordinator issues a **monotonically increasing generation/fencing token** on each ownership grant.
+2. A new worker is admitted only after acquiring ownership via an atomic protocol.
+3. Every conflicting write path to critical resources must **verify the latest generation** or enforce an equivalent old-owner block.
+4. An old writer carrying a smaller generation must be rejected at the **write target**, even if its thread hasn't stopped.
+5. Whenever external side effects cannot be fenced, never rely on automatic failover being safe: use idempotency/compensation and operational runbooks.
 
-**UUID token không phải fencing generation tăng đơn điệu.** Đoạn SQL trong mục này giúp giám sát liveness và phân biệt owner của một step execution; nó chưa tự hoàn chỉnh giao thức lease/fencing production.
+**A UUID token is not a monotonically increasing fencing generation.** The SQL above supports liveness monitoring and execution ownership tracking; by itself it is not a complete production lease/fencing protocol.
 
-## 7. Spring Batch 5.x: phát heartbeat bằng StepExecutionListener
+## 7. Spring Batch 5.x: Emitting Heartbeats via StepExecutionListener
 
-Một cách ghép heartbeat vào worker chunk step là dùng `StepExecutionListener` để bắt đầu và kết thúc một scheduled task. `ThreadPoolTaskScheduler` làm scheduler **dùng chung**, thay vì tạo một thread mới cho từng partition. Phần gửi ping dùng một interface riêng để dễ kiểm thử và chọn transport.
+One way to attach heartbeats to a worker chunk step is using a `StepExecutionListener` to start and cancel a scheduled task. Use a **shared** `ThreadPoolTaskScheduler` rather than spawning a new thread per partition. Abstract ping delivery behind an interface for easier testing and transport swapping.
 
-### 7.1. Hợp đồng gửi heartbeat
+### 7.1. Heartbeat Sink Contract
 
 ```java
 public interface WorkerHeartbeatSink {
-    // Claim/register phải từ chối khi stepExecutionId
-    // đã có owner khác, không "ghi đè" mặc định.
+    // Claim/register must reject when stepExecutionId
+    // already has another owner, never "overwrite" by default.
     void register(long jobExecutionId, long stepExecutionId,
                   String workerId, String attemptToken);
 
-    // Touch heartbeat với owner token.
-    // Có thể throw khi mất kết nối hoặc không còn quyền sở hữu.
+    // Touch heartbeat with owner token.
+    // May throw on disconnect or lost ownership.
     void heartbeat(long stepExecutionId, String workerId,
                    String attemptToken);
 
@@ -290,9 +290,9 @@ public interface WorkerHeartbeatSink {
 }
 ```
 
-Trong thực tế, implement `WorkerHeartbeatSink` bằng một service riêng, transaction ngắn và độc lập với transaction nghiệp vụ. `register/heartbeat/finished` có thể dùng SQL tương tự mục 6, kiểm tra **rows affected**. Nếu dùng `@Transactional(REQUIRES_NEW)`, gọi qua Spring proxy/service riêng để propagation thực sự có hiệu lực.
+In practice, implement `WorkerHeartbeatSink` in a separate service using short transactions independent of the business transaction. `register/heartbeat/finished` can execute SQL like Section 6, checking **rows affected**. If using `@Transactional(REQUIRES_NEW)`, invoke across a Spring proxy/separate service so propagation actually takes effect.
 
-### 7.2. Scheduler chung và listener có trạng thái theo StepExecution
+### 7.2. Shared Scheduler and StepExecution-Keyed Listener State
 
 ```java
 import java.time.Duration;
@@ -322,11 +322,11 @@ StepExecutionListener workerHeartbeatListener(
         ThreadPoolTaskScheduler scheduler,
         WorkerHeartbeatSink sink) {
 
-    // Bean listener có thể được dùng bởi nhiều worker StepExecution.
+    // Listener bean may be shared across multiple worker StepExecutions.
     Map<Long, ScheduledFuture<?>> scheduled =
         new ConcurrentHashMap<>();
     Map<Long, String> ownerTokens = new ConcurrentHashMap<>();
-    String workerId = UUID.randomUUID().toString(); // một JVM instance
+    String workerId = UUID.randomUUID().toString(); // one JVM instance
 
     return new StepExecutionListener() {
         @Override
@@ -335,7 +335,7 @@ StepExecutionListener workerHeartbeatListener(
             long stepId = stepExecution.getId();
             String token = UUID.randomUUID().toString();
 
-            // Đây là liveness registration, cần thực thi atomic trong sink.
+            // This is liveness registration and must execute atomically inside sink.
             sink.register(jobId, stepId, workerId, token);
             ownerTokens.put(stepId, token);
 
@@ -344,9 +344,9 @@ StepExecutionListener workerHeartbeatListener(
                     try {
                         sink.heartbeat(stepId, workerId, token);
                     } catch (RuntimeException ex) {
-                        // Production: ghi log/metric, phân loại transient
-                        // vs mất ownership; không sửa StepExecution
-                        // trực tiếp từ scheduler thread.
+                        // Production: log/emit metrics, classify transient
+                        // vs lost ownership; do not mutate StepExecution
+                        // directly from the scheduler thread.
                     }
                 },
                 Duration.ofSeconds(5)
@@ -365,13 +365,13 @@ StepExecutionListener workerHeartbeatListener(
             if (token != null) {
                 sink.finished(stepId, workerId, token);
             }
-            return null; // không thay ExitStatus của worker step
+            return null; // preserve the worker step's ExitStatus
         }
     };
 }
 ```
 
-### 7.3. Gắn listener vào worker step
+### 7.3. Attaching the Listener to the Worker Step
 
 ```java
 @Bean
@@ -393,75 +393,75 @@ Step invoiceWorker(
 }
 ```
 
-Các kiểu `Invoice`, `ProcessedInvoice` và bean reader/processor/writer là **kiểu nghiệp vụ minh họa**; dự án phải định nghĩa và cấu hình riêng. Với partitioning, mỗi `StepExecution` của worker chạy listener; map concurrent giữ các task riêng theo `stepExecutionId`.
+`Invoice`, `ProcessedInvoice`, and the reader/processor/writer beans are **illustrative domain types**; your project must define and configure its own. Under partitioning, each worker `StepExecution` runs the listener, while concurrent maps isolate scheduled tasks by `stepExecutionId`.
 
-### 7.4. Giới hạn quan trọng của ví dụ
+### 7.4. Important Limitations of This Example
 
-Mã này **minh họa liveness monitoring**, chưa phải giải pháp automatic failover hoàn chỉnh:
+This code **illustrates liveness monitoring**, not a complete automatic failover solution:
 
-- Nếu JVM bị kill bằng `SIGKILL`, `afterStep()` không chạy. Supervisor phải phát hiện heartbeat quá cũ; không dựa vào `FINISHED` là trạng thái bắt buộc được gửi.
-- Nếu scheduler thread kẹt hoặc heartbeat store mất kết nối, heartbeat bị trễ dù worker vẫn xử lý.
-- Nếu gửi heartbeat thất bại vì **ownership đã mất**, việc chỉ ghi log **không đủ an toàn**. Production phải có cơ chế báo mất lease cho worker và dừng ghi tại ranh giới có thể kiểm soát; nếu cần, đích ghi phải thực thi fencing.
-- `task.cancel(false)` ngừng lịch lặp trong tương lai theo khả năng scheduler; nó không hủy một heartbeat đang chạy hoặc transaction nghiệp vụ.
-- Một listener được dùng chung cho nhiều worker cần state thread-safe như map ở ví dụ. Không để các partition ghi vào một biến instance `currentStepExecution` singleton.
-- Việc đăng ký heartbeat và lên lịch cần xử lý thất bại trung gian: nếu `scheduleAtFixedRate` lỗi sau `register`, phải cleanup/reconcile record đã đăng ký và làm worker thất bại có kiểm soát.
-- Phương thức `sink.finished` có thể lỗi do DB/network; nên thiết kế exception policy và cleanup rõ ràng để không che mất `ExitStatus` nghiệp vụ.
+- If the JVM is killed via `SIGKILL`, `afterStep()` never runs. Supervisors must detect stale heartbeats rather than assuming `FINISHED` is always sent.
+- If scheduler threads block or the heartbeat store loses connectivity, heartbeats lag even while the worker is healthy.
+- If a heartbeat fails because **ownership was lost**, merely logging is **unsafe**. Production code must signal lease loss to the worker so it stops writing at controlled boundaries, backed by target-side fencing where needed.
+- `task.cancel(false)` cancels future scheduled executions as the scheduler permits; it does not abort an in-flight heartbeat or business transaction.
+- A listener shared across multiple workers requires thread-safe state like the maps above. Never store `currentStepExecution` in a singleton instance field across partitions.
+- Registration and scheduling must handle partial failure: if `scheduleAtFixedRate` throws after `register`, clean up/reconcile the registered row and fail the worker cleanly.
+- `sink.finished` can fail due to DB/network issues; define clear exception and cleanup policies so it does not mask the business `ExitStatus`.
 
-Khi cần bảo đảm chống xử lý trùng, nên bổ sung guard tại **trước chunk** hoặc **trước external write** để kiểm tra trạng thái ownership, cộng với fencing ở đích. Chỉ có listener heartbeat chạy nền **không** tạo hàng rào bảo mật dữ liệu.
+To guard against duplicate processing, add ownership checks **before chunks** or **before external writes**, paired with target fencing. A background heartbeat listener alone **does not** create a data safety barrier.
 
-## 8. Heartbeat và progress: phải kết hợp để phát hiện worker bị treo
+## 8. Combining Heartbeats and Progress to Detect Hung Workers
 
-Một worker chạy chunk-oriented step có thể tiếp tục ping trong khi `ItemProcessor` bị kẹt HTTP. Nếu monitor chỉ xem `receivedAt`, job có thể treo rất lâu mà không cảnh báo.
+A worker running a chunk-oriented step can keep pinging while its `ItemProcessor` hangs on an HTTP call. If monitors check only `receivedAt`, the job can stall indefinitely without alerting.
 
-Thiết kế hai lớp kiểm tra:
+Design a two-layer check:
 
-1. **Liveness deadline:** đã lâu không thấy heartbeat của đúng `workerId`/`attemptToken`.
-2. **Progress deadline:** đã lâu không có chunk commit, không tăng business count hoặc không có trạng thái tiến triển hợp lệ so với SLA của partition.
+1. **Liveness deadline:** no heartbeat received from the expected `workerId`/`attemptToken` within the freshness window.
+2. **Progress deadline:** no chunk commit, business count growth, or valid forward progress within the partition's SLA.
 
 ```mermaid
 flowchart TD
-    MON["Supervisor kiểm tra"] --> A{"Heartbeat còn mới?"}
-    A -->|"Có"| P{"Progress có tăng đúng SLA?"}
-    P -->|"Có"| GOOD["HEALTHY"]
-    P -->|"Không"| STUCK["STALLED: kiểm tra HTTP/DB/lock"]
-    A -->|"Không"| S{"StepExecution đã kết thúc?"}
-    S -->|"COMPLETED/FAILED"| DONE["Dừng theo dõi liveness<br/>xử lý kết quả nghiệp vụ"]
-    S -->|"STARTED/UNKNOWN"| SUS["SUSPECT: xác minh process,<br/>network, GC, broker và ownership"]
-    STUCK --> INVEST["Quan sát/stop có kiểm soát"]
+    MON["Supervisor check"] --> A{"Heartbeat still fresh?"}
+    A -->|"Yes"| P{"Progress advancing per SLA?"}
+    P -->|"Yes"| GOOD["HEALTHY"]
+    P -->|"No"| STUCK["STALLED: check HTTP/DB/locks"]
+    A -->|"No"| S{"StepExecution finished?"}
+    S -->|"COMPLETED/FAILED"| DONE["Stop liveness tracking<br/>handle business outcome"]
+    S -->|"STARTED/UNKNOWN"| SUS["SUSPECT: verify process,<br/>network, GC, broker, and ownership"]
+    STUCK --> INVEST["Observe / controlled stop"]
     SUS --> INVEST
 ```
 
-### 8.1. Nguồn đo progress
+### 8.1. Progress Signals
 
-- `BATCH_STEP_EXECUTION.READ_COUNT`, `WRITE_COUNT`, `COMMIT_COUNT` và `LAST_UPDATED`.
-- Ứng dụng có thể xuất thêm metric ở `ChunkListener`/`StepExecutionListener`.
-- Số business key đã ghi bền vững vào bảng đích, watermark hoặc checkpoint được kiểm chứng.
-- Thời lượng từng chunk, thời gian chờ HTTP, connection pool pending, DB lock wait.
+- `BATCH_STEP_EXECUTION.READ_COUNT`, `WRITE_COUNT`, `COMMIT_COUNT`, and `LAST_UPDATED`.
+- Custom application metrics emitted in `ChunkListener`/`StepExecutionListener`.
+- Durable business keys persisted to the target table, watermarks, or verified checkpoints.
+- Per-chunk durations, HTTP wait times, pending connection-pool requests, and DB lock waits.
 
-**Progress count không phải heartbeat.** Một chunk xử lý hợp lệ có thể dài 1–2 phút; `COMMIT_COUNT` chưa tăng cho tới ranh giới commit. Ngược lại, `READ_COUNT` tăng không đồng nghĩa writer đã commit đủ dữ liệu.
+**Progress counts are not heartbeats.** A valid chunk can take 1–2 minutes; `COMMIT_COUNT` does not increment until the commit boundary. Conversely, rising `READ_COUNT` does not guarantee the writer committed all items.
 
-### 8.2. Phân biệt worker kẹt và partition đang queue
+### 8.2. Distinguishing a Stuck Worker from a Queued Partition
 
-Trong local partitioning, `gridSize=16` nhưng pool chỉ có bốn thread, 12 partition có thể chờ executor. Trong remote partitioning, request có thể còn ở broker. Không nên đặt liveness timeout cho một partition **chưa có worker claim/start**.
+In local partitioning, `gridSize=16` with a 4-thread pool leaves 12 partitions queued on the executor. In remote partitioning, requests may still sit in the broker. Never start a liveness timer for a partition **before a worker actually claims/starts it**.
 
-Gợi ý trạng thái monitor:
+Suggested monitor state machine:
 
 ```text
 CREATED / QUEUED
     -> DISPATCHED
-    -> CLAIMED (bắt đầu theo dõi heartbeat)
+    -> CLAIMED (start heartbeat tracking)
     -> RUNNING
     -> COMPLETED / FAILED / STOPPED
-    hoặc SUSPECT -> INVESTIGATING
+    or SUSPECT -> INVESTIGATING
 ```
 
-Đây là **state machine giám sát do ứng dụng định nghĩa**, không phải danh sách `BatchStatus` chuẩn của Spring Batch. Cần lưu rõ thời gian dispatch, claim/start và lần nhận heartbeat cuối để không nhầm queue delay với worker timeout.
+This is an **application-defined monitoring state machine**, not the standard Spring Batch `BatchStatus` enum. Record dispatch, claim/start, and last-heartbeat timestamps separately so queue delay is never mistaken for a worker timeout.
 
-## 9. Khi heartbeat mất: không replay ngay, phải giải quyết zombie worker
+## 9. When Heartbeats Stop: Resolve Zombie Workers Before Replaying
 
-Một *zombie worker* là worker **vẫn đang hoạt động hoặc có thể tiếp tục ghi** sau khi manager/coordinator cho rằng nó đã mất quyền xử lý.
+A *zombie worker* is a worker that **is still running or able to write** after the manager/coordinator concluded it lost ownership.
 
-### 9.1. Kịch bản split brain
+### 9.1. Split-Brain Scenario
 
 ```mermaid
 sequenceDiagram
@@ -469,114 +469,114 @@ sequenceDiagram
     participant A as Worker A
     participant S as Heartbeat / lease store
     participant B as Worker B
-    participant DB as Database đích
-    M->>A: Giao partition P
+    participant DB as Target database
+    M->>A: Assign partition P
     A->>S: Heartbeat P
-    Note over A,S: Mạng A ↔ store bị phân vùng
-    A-xS: Không gửi được heartbeat
-    M->>S: Đọc lastSeen đã cũ
-    M->>B: Giao lại partition P
-    A->>DB: Ghi P (worker cũ còn sống)
-    B->>DB: Ghi P (worker mới)
-    Note over DB: Nguy cơ duplicate / xung đột
+    Note over A,S: Network between A and store partitions
+    A-xS: Heartbeat fails to send
+    M->>S: Reads stale lastSeen
+    M->>B: Reassign partition P
+    A->>DB: Writes P (old worker still alive)
+    B->>DB: Writes P (new worker)
+    Note over DB: Risk of duplicates / conflicts
 ```
 
-Chỉ kiểm tra `lastSeen` và gửi lại request có thể dẫn tới hai writer cùng thao tác trên phần dữ liệu. Điều này vẫn có thể xảy ra khi cả hai JVM còn CPU và DB kết nối tốt, nhưng một đường network đến heartbeat store có vấn đề.
+Checking `lastSeen` alone and re-dispatching the request can put two writers on the same slice. This can happen even when both JVMs have plenty of CPU and healthy DB connections, simply because the network path to the heartbeat store failed.
 
-### 9.2. Thiết kế ownership an toàn hơn
+### 9.2. Safer Ownership Design
 
-Một hướng thiết kế:
+A safer approach:
 
-1. Worker nhận request kèm `partitionKey`, `jobExecutionId`, `stepExecutionId`.
-2. Worker giành **claim/lease atomic** qua coordinator/store đáng tin cậy; claim có owner và generation.
-3. Worker định kỳ renew lease và kiểm tra kết quả renew.
-4. Khi lease mất, worker **không tiếp tục side effect mới**. Nếu đã ở giữa một I/O blocking, vẫn phải xét thực tế nó có thể hoàn thành muộn.
-5. Coordinator chỉ giao việc cho owner mới theo protocol, nâng fencing generation.
-6. Tài nguyên đích hoặc lớp ghi kiểm tra generation để từ chối owner cũ; hoặc có cơ chế bảo vệ tương đương.
-7. Kết quả cũ đến muộn phải được kiểm tra attempt/owner trước khi công bố completion.
+1. Worker receives a request carrying `partitionKey`, `jobExecutionId`, and `stepExecutionId`.
+2. Worker acquires an **atomic claim/lease** from a reliable coordinator/store, returning an owner and generation.
+3. Worker periodically renews the lease and checks the renewal result.
+4. Upon losing the lease, the worker **stops initiating new side effects**. If already blocked in I/O, account for the possibility that it may still complete late.
+5. Coordinator reassigns work only under protocol rules that advance the fencing generation.
+6. Target resources or write layers validate the generation to reject stale owners, or enforce equivalent guards.
+7. Late arriving outcomes are checked against attempt/owner before publishing completion.
 
-**Nếu không thể áp đặt fencing vào hệ thống ngoài**, cần dùng idempotency key, unique business constraint, outbox, reconciliation hoặc quy trình chuyển quyền thủ công sau khi đã xác nhận owner cũ dừng. Không quảng cáo khả năng “automatic failover exactly once” chỉ vì có heartbeat.
+**If external systems cannot enforce fencing**, rely on idempotency keys, unique business constraints, outboxes, reconciliation, or manual handoff after confirming the old owner stopped. Never advertise “automatic exactly-once failover” purely because heartbeats exist.
 
-### 9.3. Không tự ghi FAILED vào JobRepository
+### 9.3. Never Manually Force FAILED in JobRepository
 
-`JobRepository` có thể vẫn báo `STARTED` vì worker kẹt hoặc đã chết trước khi cập nhật. Không tùy ý:
+`JobRepository` may still show `STARTED` if a worker hung or died before updating. Never arbitrarily run:
 
 ```sql
--- PHẢN VÍ DỤ: KHÔNG LÀM NHƯ VẬY khi worker có thể còn chạy.
+-- ANTI-PATTERN: DO NOT DO THIS while the worker might still be running.
 UPDATE BATCH_STEP_EXECUTION
 SET STATUS = 'FAILED'
 WHERE STEP_EXECUTION_ID = :stepId;
 ```
 
-Sửa metadata trực tiếp có thể làm mất nhất quán `VERSION`, checkpoint và vòng đời framework. Hãy dùng API/quy trình recovery được hỗ trợ, xác minh worker cũ và trạng thái dữ liệu nghiệp vụ trước khi restart.
+Direct metadata edits break `VERSION` consistency, checkpoints, and framework lifecycle invariants. Use supported recovery APIs/procedures and verify both the old worker and target business data before restarting.
 
-## 10. JobOperator.stop() là yêu cầu, không phải lệnh giết thread
+## 10. JobOperator.stop() Is a Request, Not a Thread-Kill Command
 
-Khi cần dừng job:
+When stopping a job:
 
 ```java
 import org.springframework.batch.core.launch.JobOperator;
 
-// jobExecutionId là ID của JobExecution đang thực thi.
-// Đây là một stop request, chưa phải ACK worker đã dừng.
+// jobExecutionId is the ID of the running JobExecution.
+// This is a stop request, not an ACK that workers have stopped.
 jobOperator.stop(jobExecutionId);
 ```
 
-`JobOperator.stop(...)` yêu cầu dừng theo cơ chế Spring Batch. Worker thường có cơ hội nhận stop tại những ranh giới phù hợp; một HTTP/JDBC call blocking có thể chưa kết thúc ngay. `Thread.interrupt()` và `Future.cancel(true)` cũng chỉ mang tính hợp tác: driver/client không nhất thiết hủy được thao tác đang chạy.
+`JobOperator.stop(...)` requests a cooperative stop via Spring Batch mechanics. Workers check stop flags at framework boundaries; a blocking HTTP/JDBC call may not return immediately. `Thread.interrupt()` and `Future.cancel(true)` are also cooperative: drivers and HTTP clients do not always abort in-flight operations.
 
-Sau stop request, phải:
+After issuing a stop request:
 
-- Theo dõi status thật của `JobExecution` và từng worker `StepExecution`.
-- Kiểm tra thread/process/container còn hoạt động không.
-- Đối chiếu transaction và business keys đã commit ở đích.
-- Xác minh không còn worker cũ đang ghi xung đột trước khi chuyển ownership.
-- Bảo đảm khả năng resume/checkpoint và chính sách xử lý request trùng.
+- Monitor the actual status of `JobExecution` and every worker `StepExecution`.
+- Verify whether worker threads, processes, or containers are still running.
+- Reconcile committed transactions and business keys at the target.
+- Confirm no old worker is still performing conflicting writes before transferring ownership.
+- Preserve resumability/checkpoints and duplicate-request protection.
 
-Nếu chỉ cần alert khi quá SLA, **không nhất thiết phải tự động stop hoặc replay**. Việc tự động hóa quyết định xử lý lỗi cần dựa trên bảo đảm kỹ thuật đã được thử nghiệm thực tế.
+If you only need an alert when an SLA is exceeded, **you do not always need automatic stop or replay**. Automating recovery actions requires technical guarantees proven under real failure testing.
 
-## 11. Heartbeat trong các mô hình mở rộng Spring Batch
+## 11. Heartbeats Across Spring Batch Scaling Models
 
-| Mô hình | Đơn vị thực thi | Nơi quan sát heartbeat có ích | Lưu ý về timeout |
+| Model | Unit of Execution | Useful Heartbeat Placement | Timeout Caveats |
 | --- | --- | --- | --- |
-| Local partitioning (`TaskExecutorPartitionHandler`) | Worker `StepExecution` trong cùng JVM | Có thể dùng thread/executor metrics, heartbeat theo partition khi cần | JVM chung; worker block I/O không nhất thiết bị dừng bằng interrupt |
-| Remote partitioning | Worker `StepExecution` ở nhiều JVM | Heartbeat theo worker/step attempt, kết hợp broker và repository | Reply mất/worker crash/lease hết hạn không đồng nghĩa transaction đã rollback |
-| Remote chunking | Manager đọc và gửi **ChunkRequest**; worker tiêu thụ chunk | Heartbeat worker consumer/JVM, thêm request progress/outstanding chunk | Không có `StepExecution` riêng cho mỗi chunk mặc định; cần correlation và idempotency |
-| Remote step (Spring Batch 6.x) | Một whole-step execution được ủy quyền cho worker | Heartbeat step attempt tại worker và repository shared | Một remote step không tự chia thành N partition; monitor step không phải message per chunk |
-| Multi-threaded chunk step | Nhiều chunk thread của cùng `StepExecution` | Thread/queue metrics, progress theo step | `@StepScope` không tạo heartbeat target riêng cho từng chunk thread |
+| Local partitioning (`TaskExecutorPartitionHandler`) | Worker `StepExecution` in same JVM | Thread/executor metrics; per-partition heartbeat if needed | Shared JVM; I/O-blocked workers may ignore interrupts |
+| Remote partitioning | Worker `StepExecution` across JVMs | Per-worker/step-attempt heartbeat + broker & repository | Lost reply/worker crash/lease expiry does not imply TX rollback |
+| Remote chunking | Manager reads & sends **ChunkRequest**; workers consume chunks | Worker consumer/JVM heartbeat + request progress/in-flight counts | No per-chunk `StepExecution` by default; needs correlation & idempotency |
+| Remote step (Spring Batch 6.x) | Whole-step execution delegated to a worker | Worker step-attempt heartbeat + shared repository | One remote step doesn't auto-split into N partitions; monitors step, not chunks |
+| Multi-threaded chunk step | Multiple chunk threads in one `StepExecution` | Thread/queue metrics, step-level progress | `@StepScope` does not give each chunk thread an independent heartbeat target |
 
-### 11.1. Local partitioning: tận dụng những tín hiệu sẵn có
+### 11.1. Local Partitioning: Leverage Built-In Signals
 
-Với worker trong cùng JVM, việc đầu tiên là quan sát `ThreadPoolTaskExecutor`: active threads, queue, thread dump và thời gian `StepExecution`. Heartbeat chuyên dụng có ích cho SLA theo partition, nhưng **không thay thế timeout của JDBC/HTTP** và không giúp giết một thread đang giữ lock.
+For in-JVM workers, start by observing `ThreadPoolTaskExecutor`: active threads, queue depth, thread dumps, and `StepExecution` durations. Dedicated heartbeats help enforce per-partition SLAs, yet **do not replace JDBC/HTTP timeouts** and cannot kill a thread holding a lock.
 
-Nếu chỉ có bốn worker và muốn giảm overhead, có thể không cần ghi một heartbeat row mỗi 5 giây cho từng partition. Tùy mức độ rủi ro, metric ở JVM và JobRepository đã đủ cho giám sát thủ công.
+With just four workers, writing a heartbeat row every 5 seconds per partition may be unnecessary overhead; depending on risk tolerance, JVM and `JobRepository` metrics often suffice for manual monitoring.
 
-### 11.2. Remote partitioning: heartbeat theo execution/attempt
+### 11.2. Remote Partitioning: Heartbeat per Execution/Attempt
 
-Worker nhận request mang định danh execution/partition, thực thi step, cập nhật repository và trả kết quả theo `PartitionHandler`. Một queue ACK **không chứng minh** worker đã hoàn tất step.
+Workers receive requests carrying execution/partition IDs, run the step, update the repository, and return results via `PartitionHandler`. A queue ACK **does not prove** the worker finished the step.
 
-Heartbeat nên gắn `stepExecutionId` cùng `attemptToken` để phân biệt tín hiệu muộn của owner cũ. Manager cần kiểm tra `StepExecution`, độ trễ reply, broker redelivery và trạng thái đích trước khi replay.
+Heartbeats should carry `stepExecutionId` plus `attemptToken` to filter out delayed signals from old owners. The manager must verify `StepExecution`, reply latency, broker redelivery, and target state before replaying.
 
-### 11.3. Remote chunking: không tạo StepExecution cho từng chunk
+### 11.3. Remote Chunking: No StepExecution per Chunk
 
-Manager giữ reader và dùng message writer gửi các `ChunkRequest`. Nhiều worker có thể cùng xử lý chunk của cùng manager step. Heartbeat worker consumer cho biết node có khả năng nhận message; **không cho biết riêng chunk 42 đã commit hay chưa**.
+The manager holds the reader and dispatches `ChunkRequest`s via a message writer. Multiple workers process chunks concurrently for the same manager step. A worker consumer heartbeat shows the node is healthy enough to receive messages; **it does not tell you whether chunk 42 committed**.
 
-Cần theo dõi:
+Track:
 
-- Số chunk đã gửi, đang outstanding và đã nhận `ChunkResponse`.
-- Correlation ID/chunk ID, response trễ hoặc trùng.
-- Broker redelivery, DLQ, queue age.
-- Worker liveness và worker handler duration.
-- Idempotency business writer khi chunk đã ghi thành công nhưng reply bị mất.
+- Chunks sent, currently in flight, and acknowledged via `ChunkResponse`.
+- Correlation IDs/chunk IDs, delayed replies, and duplicate replies.
+- Broker redeliveries, DLQs, and queue message age.
+- Worker liveness and worker handler durations.
+- Idempotent business writers for chunks that committed yet lost their reply.
 
-### 11.4. RemoteStep và tính tương thích phiên bản
+### 11.4. RemoteStep and Version Compatibility
 
-`RemoteStep` là API được giới thiệu từ **Spring Batch 6.0** để ủy quyền toàn bộ step execution; nó không có trong các phiên bản 5.x. Nếu ứng dụng dùng Spring Batch 5.2, nên phân biệt **remote partitioning/remote chunking** với class `RemoteStep` 6.x. Heartbeat có thể được thêm theo kiến trúc worker chung nhưng phải kiểm tra API cụ thể của phiên bản.
+`RemoteStep` is an API introduced in **Spring Batch 6.0** to delegate an entire step execution; it does not exist in 5.x releases. On Spring Batch 5.2, distinguish **remote partitioning/remote chunking** from the 6.x `RemoteStep` class. Heartbeats fit any general worker architecture, provided you verify the exact APIs of your target version.
 
-## 12. Timeout ở tầng I/O vẫn phải có dù đã bật heartbeat
+## 12. I/O-Layer Timeouts Remain Mandatory Even with Heartbeats
 
-Một worker có thể ping đều đặn nhưng đang mắc một HTTP request không có timeout. Chỉ giám sát heartbeat sẽ bỏ sót tình huống này.
+A worker can ping steadily while wedged on an HTTP request lacking a timeout. Heartbeat monitoring alone misses this completely.
 
-### 12.1. Cấu hình HTTP timeout trong Spring Framework 6.1+
+### 12.1. Configuring HTTP Timeouts in Spring Framework 6.1+
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -587,8 +587,8 @@ import org.springframework.web.client.RestClient;
 RestClient riskClient() {
     SimpleClientHttpRequestFactory requestFactory =
         new SimpleClientHttpRequestFactory();
-    requestFactory.setConnectTimeout(2_000); // 2 giây
-    requestFactory.setReadTimeout(5_000);    // 5 giây
+    requestFactory.setConnectTimeout(2_000); // 2 seconds
+    requestFactory.setReadTimeout(5_000);    // 5 seconds
 
     return RestClient.builder()
         .baseUrl("https://risk.example.internal")
@@ -597,23 +597,23 @@ RestClient riskClient() {
 }
 ```
 
-Endpoint trên chỉ là minh họa. Trong hệ thống thật còn cần authentication, connection pool, quota/rate limit, tracing và timeout tổng cho request nếu client hỗ trợ. Read timeout không nhất thiết tương đương deadline cho **toàn bộ chuỗi retry hoặc chunk**.
+The endpoint above is illustrative. Production clients also need authentication, connection pooling, quotas/rate limits, tracing, and overall request deadlines where supported. Read timeout does not equal a deadline for **an entire retry chain or chunk**.
 
-### 12.2. JDBC và transaction
+### 12.2. JDBC and Transactions
 
-Với database, cần phân biệt:
+For databases, distinguish:
 
-- **Pool acquisition timeout:** chờ connection.
-- **Connect/socket timeout:** lỗi network/driver.
-- **Statement/query timeout:** thời gian một SQL chạy.
-- **Lock timeout:** chờ khóa row/table.
-- **Transaction timeout:** ngân sách thời gian của transaction.
+- **Pool acquisition timeout:** waiting to borrow a connection.
+- **Connect/socket timeout:** network/driver stall.
+- **Statement/query timeout:** single SQL execution time.
+- **Lock timeout:** waiting on row/table locks.
+- **Transaction timeout:** total transaction time budget.
 
-Một worker bị DB lock trong khi vẫn gửi heartbeat không phải worker khỏe về mặt progress. Đo connection pending, lock wait, transaction duration, statement timeout và số rollback trước khi tăng concurrency.
+A worker blocked on a DB lock while still sending heartbeats is not making progress. Measure pending connections, lock waits, transaction durations, statement timeouts, and rollbacks before increasing concurrency.
 
-### 12.3. Retry có giới hạn
+### 12.3. Bounded Retries
 
-Ví dụ ở chunk step Spring Batch 5.x:
+Spring Batch 5.x chunk step example:
 
 ```java
 new StepBuilder("scoreWorker", jobRepository)
@@ -627,47 +627,47 @@ new StepBuilder("scoreWorker", jobRepository)
     .build();
 ```
 
-Đây là snippet cấu hình, chưa có các bean reader/processor/writer. Không retry mọi exception vô hạn; cần phân loại lỗi tạm thời với validation, authorization và các side effect đã xảy ra. Nếu mỗi lần retry tạo thêm một HTTP `POST` không idempotent, heartbeat hoàn toàn không giải quyết được lỗi ghi lặp đó.
+This is a configuration snippet omitting reader/processor/writer beans. Never retry all exceptions endlessly; separate transient failures from validation, authorization, and already-applied side effects. If each retry fires another non-idempotent HTTP `POST`, heartbeats will do nothing to prevent duplicate mutations.
 
-## 13. JobRepository, heartbeat store và database đích có ranh giới transaction riêng
+## 13. JobRepository, Heartbeat Store, and Target DB Have Separate Transaction Boundaries
 
-Giả sử worker:
+Suppose a worker executes:
 
-1. Ghi dữ liệu đích.
+1. Write target data.
 2. Commit transaction.
-3. Gửi heartbeat.
-4. Trả reply cho manager.
+3. Send heartbeat.
+4. Reply to manager.
 
-Nếu worker chết sau bước 2 nhưng trước bước 3, **dữ liệu đã tồn tại nhưng monitor không nhận ping cuối**. Nếu coordinator lập tức giao việc lại, dữ liệu có thể bị ghi lần nữa.
+If the worker dies after step 2 and before step 3, **the data already exists yet the monitor misses the final ping**. If the coordinator immediately re-dispatches the work, data may be written a second time.
 
-Ngược lại, heartbeat có thể thành công ngay trước khi writer lỗi. Monitor nhìn thấy ping mới nhưng step thực tế `FAILED`.
+Conversely, a heartbeat can succeed right before the writer throws. The monitor sees a fresh ping while the step is actually `FAILED`.
 
-**Không xây một phép so sánh đơn giản “heartbeat mới hơn commit timestamp thì thành công”.** Giữa JobRepository, heartbeat store, broker và business database thường không có một transaction ACID chung.
+**Never build a naive rule like “heartbeat timestamp newer than commit timestamp means success.”** `JobRepository`, the heartbeat store, the broker, and the business DB rarely share a single ACID transaction.
 
-| Tình huống | Metadata | Heartbeat | Business data | Hệ quả |
+| Scenario | Metadata | Heartbeat | Business Data | Consequence |
 | --- | --- | --- | --- | --- |
-| Worker đang xử lý chunk | `STARTED`, checkpoint chưa cập nhật | Mới | Có thể chưa commit chunk | Bình thường |
-| Worker kẹt HTTP | `STARTED`, không tăng commit | Vẫn mới nếu scheduler hoạt động | Không có tiến độ | Alert progress stalled |
-| Worker chết ngay sau commit | Có thể đã cập nhật checkpoint hoặc chưa, tùy transaction | Trở nên cũ | Dữ liệu có thể đã commit | Cần đối soát trước replay |
-| Network đến heartbeat store hỏng | Worker có thể vẫn cập nhật JobRepository | Cũ | Worker vẫn ghi | Không tự kết luận worker chết |
-| Worker bị mất lease nhưng còn chạy | Có thể vẫn `STARTED` | Stale/rejected | Có thể tiếp tục ghi nếu không fencing | Nguy cơ zombie writer |
-| Job đã `COMPLETED` | Đã có kết quả cuối | Ngừng ping | Cần kiểm tra nghiệp vụ | Không phải liveness failure |
+| Worker processing chunk | `STARTED`, checkpoint not yet updated | Fresh | Chunk not yet committed | Normal |
+| Worker stuck on HTTP | `STARTED`, commits stalled | Fresh if scheduler runs | No progress | Alert: progress stalled |
+| Worker dies right after commit | Checkpoint may or may not have updated, depending on TX | Becomes stale | Data may be committed | Reconcile before replay |
+| Network to heartbeat store fails | Worker may still update `JobRepository` | Stale | Worker still writing | Do not assume worker died |
+| Worker loses lease yet keeps running | May still show `STARTED` | Stale/rejected | May keep writing without fencing | Zombie writer risk |
+| Job is `COMPLETED` | Terminal outcome recorded | Stops pinging | Verify business outcome | Not a liveness failure |
 
-### 13.1. Checkpoint đúng nhưng side effect ngoài transaction có thể trùng
+### 13.1. Accurate Checkpoints Do Not Prevent Out-of-Transaction Side-Effect Duplicates
 
-`ItemStream.update(ExecutionContext)` và `JobRepository` lưu tiến độ của reader/writer. Việc cập nhật metadata thường gắn với commit chunk theo cấu hình transaction phù hợp. Tuy nhiên HTTP POST, message publish hay file write không nhất thiết tham gia transaction JDBC. Một retry/restart có thể gọi lại tác vụ bên ngoài.
+`ItemStream.update(ExecutionContext)` and `JobRepository` track reader/writer progress. Metadata updates usually align with chunk commits under the configured transaction setup. However, HTTP `POST`s, message publishes, and file writes do not necessarily join the JDBC transaction. A retry or restart can re-invoke external calls.
 
-Giải pháp:
+Solutions:
 
-- Dùng unique business key hoặc idempotency key ổn định.
-- Thiết kế transactional outbox khi phát sự kiện từ DB.
-- Giữ partition key/boundary ổn định cho cùng `JobInstance`.
-- Đối chiếu business key/source watermark sau restart.
-- Không dùng heartbeat như checkpoint thay thế `ItemStream`.
+- Use stable unique business keys or idempotency keys.
+- Use a transactional outbox when publishing events alongside DB writes.
+- Keep partition keys and boundaries stable for the same `JobInstance`.
+- Reconcile business keys and source watermarks after restarts.
+- Never treat heartbeats as a checkpoint substitute for `ItemStream`.
 
-## 14. Truy vấn và dashboard để chẩn đoán
+## 14. Queries and Dashboards for Diagnostics
 
-### 14.1. Quan sát StepExecution
+### 14.1. Inspecting StepExecution
 
 ```sql
 SELECT
@@ -688,11 +688,11 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY START_TIME, STEP_EXECUTION_ID;
 ```
 
-Trong partitioning, mỗi worker thường có tên dạng `invoiceWorker:partition0`. Manager có `StepExecution` riêng và có thể đã tổng hợp counters từ worker. **Không cộng manager count với mọi worker count** để suy tổng business item duy nhất.
+Under partitioning, worker steps typically appear as `invoiceWorker:partition0`. The manager has its own `StepExecution` and may aggregate worker counters. **Never sum the manager's counts with all workers' counts** to compute unique business items.
 
-### 14.2. Kết hợp metadata và heartbeat
+### 14.2. Joining Metadata and Heartbeats
 
-Với PostgreSQL, một truy vấn vận hành minh họa:
+Illustrative PostgreSQL operational query:
 
 ```sql
 SELECT
@@ -713,123 +713,123 @@ WHERE se.JOB_EXECUTION_ID = ?
 ORDER BY se.STEP_EXECUTION_ID;
 ```
 
-Truy vấn này phục vụ quan sát; không dựa vào một lần đọc ở `READ COMMITTED` để đưa ra quyết định failover có tính cạnh tranh. Nếu nhiều coordinator có quyền giao lại việc, cần cơ chế claim/fencing atomic.
+This query is for observation; never rely on a single `READ COMMITTED` read to make competing failover decisions. If multiple coordinators can reassign work, use an atomic claim/fencing mechanism.
 
-### 14.3. Những metric cần theo dõi
+### 14.3. Metrics to Monitor
 
-| Nhóm | Metric | Mục đích |
+| Group | Metric | Purpose |
 | --- | --- | --- |
-| Heartbeat | Age p50/p95/p99, missed beats, sink errors | Phát hiện gián đoạn monitor/network |
-| Worker health | CPU, heap, GC pause, thread count, container restarts | Tách JVM lỗi khỏi request chậm |
-| Step progress | Commit/read/write count, chunk duration, step age | Phát hiện stalled step |
-| Broker | Request backlog, oldest message age, DLQ, redelivery | Phân biệt queued với worker dead |
-| DB pool | Active/pending connections, timeout | Worker có kẹt đợi connection không |
-| Database | Lock wait, slow queries, transaction commit time | Nút thắt xử lý thực tế |
-| Ownership | Failed renew, duplicate claim, old-token write rejects | Phát hiện split brain/fencing |
-| Data integrity | Missing/duplicate business keys, checksum | Kiểm chứng retry/restart |
+| Heartbeat | Age p50/p95/p99, missed beats, sink errors | Detect monitor/network disruptions |
+| Worker health | CPU, heap, GC pauses, thread counts, container restarts | Separate failing JVMs from slow requests |
+| Step progress | Commit/read/write counts, chunk duration, step age | Detect stalled steps |
+| Broker | Request backlog, oldest message age, DLQ, redeliveries | Separate queued work from dead workers |
+| DB pool | Active/pending connections, timeouts | Detect workers starved for connections |
+| Database | Lock waits, slow queries, transaction commit times | Pinpoint real processing bottlenecks |
+| Ownership | Failed renewals, duplicate claims, stale-token write rejections | Detect split-brain/fencing triggers |
+| Data integrity | Missing/duplicate business keys, checksums | Verify retry/restart correctness |
 
-Khi heartbeat store là một điểm chung, nó cũng có thể trở thành bottleneck. Ví dụ 10.000 worker gửi ping mỗi 5 giây tạo mức trung bình **2.000 heartbeat/s**, chưa kể retry. Cần thiết kế batch/partition-level monitoring hợp lý, giới hạn telemetry và năng lực DB/store phù hợp.
+When the heartbeat store is a shared component, it can itself become a bottleneck. For instance, 10,000 workers pinging every 5 seconds generate **2,000 heartbeats/sec** on average before retries. Size batch/partition-level monitoring, telemetry budgets, and store capacity accordingly.
 
-## 15. Chọn heartbeat interval theo quy mô thực tế
+## 15. Choosing a Heartbeat Interval at Realistic Scale
 
-Giả sử có `N` worker active, mỗi worker gửi heartbeat mỗi `H` giây. Số lần ghi trung bình cần phục vụ xấp xỉ:
+Suppose `N` active workers each emit a heartbeat every `H` seconds. Average write rate is approximately:
 
 \[
 R_{\text{heartbeat}} \approx \frac{N}{H}.
 \]
 
-Đối với 1.200 worker với `H=10s`, hệ thống heartbeat phải xử lý khoảng **120 lần ghi mỗi giây** (chưa tính burst, retry, cleanup). Nếu mọi worker đồng loạt ping ở đúng mốc giây, store có thể chịu **burst** lớn hơn nhiều so với trung bình. Một mức jitter nhỏ trong thời điểm gửi có thể giúp phân tán tải, miễn không làm sai deadline phát hiện.
+For 1,200 workers with `H=10s`, the heartbeat store handles around **120 writes per second** (excluding bursts, retries, and cleanup). If all workers ping in lockstep on the exact same second, the store can experience **bursts** far above the mean. Adding slight jitter spreads write load without hurting detection deadlines.
 
-| Số worker | Chu kỳ heartbeat | Tải trung bình minh họa | Thỏa hiệp |
+| Active Workers | Heartbeat Interval | Illustrative Average Load | Tradeoff |
 | ---: | ---: | ---: | --- |
-| 50 | 5 giây | 10 ping/s | Phát hiện nhanh, ít tải |
-| 500 | 5 giây | 100 ping/s | Cần theo dõi sink latency |
-| 2.000 | 10 giây | 200 ping/s | Ít ghi hơn nhưng detection chậm |
-| 10.000 | 5 giây | 2.000 ping/s | Cần thiết kế monitor/store ở quy mô lớn |
+| 50 | 5 sec | 10 pings/s | Fast detection, low load |
+| 500 | 5 sec | 100 pings/s | Monitor sink latency |
+| 2,000 | 10 sec | 200 pings/s | Fewer writes, slower detection |
+| 10,000 | 5 sec | 2,000 pings/s | Requires scalable monitor/store design |
 
-Đây là phép ước lượng đơn giản, không tính retries, batch write, replication hay những worker chưa claim. Chọn chu kỳ theo yêu cầu phát hiện lỗi và chi phí hạ tầng, không theo một hằng số “chuẩn” cho mọi hệ thống.
+This is a rough estimate excluding retries, batched writes, replication, or unclaimed workers. Choose intervals based on detection needs and infrastructure cost—not a “one-size-fits-all” constant.
 
-### 15.1. SLA cho partition dài/ngắn khác nhau
+### 15.1. SLAs for Varying Partition Sizes
 
-Một partition có 10.000 item có thể hợp lệ khi chạy lâu hơn partition 100 item. Thay vì chỉ đặt `maxStepDuration=60s`, cân nhắc:
+A 10,000-item partition legitimately runs longer than a 100-item partition. Instead of a single `maxStepDuration=60s`, consider:
 
-- `maxQueueAge` tính từ thời điểm dispatch tới claim.
-- `maxNoProgressDuration` từ lần commit/progress cuối (có dung sai cho chunk dài).
-- `maxTotalDuration` theo lượng dữ liệu và loại workload.
-- `heartbeatStaleAfter` tính theo hạ tầng liveness riêng.
-- `maxReplyWait` nếu giao thức dùng request/reply.
+- `maxQueueAge`: from dispatch time to claim time.
+- `maxNoProgressDuration`: since the last commit/progress event (tolerating long chunks).
+- `maxTotalDuration`: scaled by data volume and workload class.
+- `heartbeatStaleAfter`: tied to dedicated liveness infrastructure.
+- `maxReplyWait`: when using request/reply protocols.
 
-Các deadline trên có **chức năng khác nhau**. Nếu cùng báo “worker timeout” mà không lưu nguyên nhân, đội vận hành rất khó quyết định nên tăng consumer, sửa HTTP client hay kiểm tra database.
+Each deadline serves a **different diagnostic role**. If all of them fire a generic “worker timeout” without capturing cause, operators cannot tell whether to scale consumers, fix HTTP clients, or inspect the database.
 
-## 16. Runbook khi một worker bị nghi timeout
+## 16. Runbook When a Worker Is Suspected of Timing Out
 
-1. **Xác định đơn vị công việc:** `JobInstance`, `JobExecutionId`, `StepExecutionId`, tên partition, attempt/owner token và node thực thi.
-2. **Phân biệt queued hay started:** xem dispatch/claim timestamp, executor queue hoặc broker queue.
-3. **Đối chiếu liveness:** heartbeat age, lỗi sink, network, JVM/container health và GC pause.
-4. **Đối chiếu progress:** `READ_COUNT`/`WRITE_COUNT`/`COMMIT_COUNT`, chunk duration, HTTP/JDBC metrics và business output.
-5. **Xác định transaction hiện tại:** worker đang đọc, xử lý, ghi, commit hay bị deadlock? Dùng thread dump, DB lock wait, trace và log thích hợp.
-6. **Giảm nguy cơ trùng:** không gửi lại ngay cùng partition chỉ vì stale heartbeat; kiểm tra request in-flight và owner cũ.
-7. **Dừng có kiểm soát nếu cần:** dùng cơ chế stop được hỗ trợ, theo dõi cho tới khi step/process thực sự dừng; nhớ rằng interrupt không bảo đảm chấm dứt blocking I/O.
-8. **Quyết định chuyển ownership:** chỉ sau khi có giao thức claim/lease/fencing hoặc quy trình xác minh old worker đã không còn gây side effect.
-9. **Khôi phục theo Spring Batch:** dùng metadata/checkpoint và identifying job parameters ổn định; không tự sửa `VERSION`/`STATUS`.
-10. **Đối soát dữ liệu:** bảo đảm không thiếu/trùng business key và chỉ publish sau khi mọi partition hợp lệ.
-11. **Phân tích hậu sự cố:** điều chỉnh timeout I/O, pool, retries, heartbeat deadline, queue age và cảnh báo dựa trên quan sát thật.
+1. **Identify the work unit:** `JobInstance`, `JobExecutionId`, `StepExecutionId`, partition name, attempt/owner token, and executing node.
+2. **Distinguish queued vs. started:** inspect dispatch/claim timestamps, executor queues, or broker queues.
+3. **Check liveness:** heartbeat age, sink errors, network health, JVM/container status, and GC pauses.
+4. **Check progress:** `READ_COUNT`/`WRITE_COUNT`/`COMMIT_COUNT`, chunk durations, HTTP/JDBC metrics, and business outputs.
+5. **Determine current transaction state:** is the worker reading, processing, writing, committing, or deadlocked? Use thread dumps, DB lock waits, traces, and logs.
+6. **Minimize duplicate risk:** never re-dispatch the partition immediately on stale heartbeat alone; check in-flight requests and old owners.
+7. **Controlled stop if needed:** use supported stop mechanisms and monitor until the step/process truly halts; remember interrupts do not guarantee aborting blocking I/O.
+8. **Transfer ownership carefully:** only after claim/lease/fencing protocols or verification confirms the old worker can no longer cause side effects.
+9. **Recover via Spring Batch:** use stable metadata/checkpoints and identifying job parameters; never manually edit `VERSION`/`STATUS`.
+10. **Reconcile data:** ensure zero missing or duplicate business keys and publish only after all partitions validate.
+11. **Post-incident review:** tune I/O timeouts, pools, retries, heartbeat deadlines, queue-age limits, and alerts using observed telemetry.
 
-Một runbook tốt phải ghi rõ ai có quyền stop/restart, điều kiện nào cho phép auto-retry, điều kiện nào phải dừng để điều tra và cách xác định *exactly-once business effect* theo dữ liệu nghiệp vụ.
+A solid runbook defines who is authorized to stop/restart jobs, when auto-retry is permitted, when to halt for investigation, and how to prove *business-level exactly-once* against target data.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Ngộ nhận | Rủi ro | Cách đúng |
+| Misconception | Risk | Correct Approach |
 | --- | --- | --- |
-| “`LAST_UPDATED` là heartbeat 5 giây/lần của Spring Batch.” | Kết luận worker chết khi chunk còn đang xử lý | Dùng heartbeat riêng nếu cần liveness định kỳ |
-| “Nhận heartbeat nghĩa là dữ liệu đang tiến triển.” | Worker bị kẹt HTTP vẫn ping | Kết hợp progress/commit metrics |
-| “Không có ping 30 giây thì worker đã chết.” | False positive do GC/network/store chậm | Đánh dấu suspect và xác minh |
-| “Timeout của manager sẽ hủy worker remote.” | Worker có thể vẫn ghi DB | Stop/cooperative cancellation và fencing |
-| “UUID owner token đủ chặn zombie writer.” | Writer cũ không bị chặn ở đích | Generation/fencing kiểm tra tại resource |
-| “Tự cập nhật `StepExecution` mỗi 5 giây là đơn giản nhất.” | Tranh chấp `VERSION` với chunk thread, hỏng checkpoint | Heartbeat store riêng |
-| “`@StepScope` tạo writer riêng cho mỗi thread.” | Nhiều chunk thread cùng `StepExecution` vẫn chia sẻ bean | Thiết kế thread-safe/partitioning |
-| “Có `JobRepository` thì không cần idempotency.” | Side effect ngoài transaction có thể lặp | Unique key, outbox, reconciliation |
-| “ACK broker nghĩa là worker đã commit.” | ACK theo transport khác commit nghiệp vụ | Dựa vào `StepExecution`/reply và dữ liệu thật |
-| “Chỉ cần tăng worker để tránh timeout.” | DB/API có thể bão hòa hơn | Đo bottleneck, giới hạn concurrency |
-| “`afterStep()` luôn chạy kể cả kill -9.” | Không có cleanup khi process chết bất thường | Lease expiry và supervisor |
-| “Heartbeat store không bao giờ lỗi.” | Monitor có thể gây false alarm hoặc mất tín hiệu | Theo dõi monitor health, fail-safe policy |
-| “Worker đã `COMPLETED` mà không ping là lỗi.” | Worker hoàn tất thì ngừng heartbeat | Đọc Batch status cùng lifecycle |
+| “`LAST_UPDATED` is Spring Batch's 5-second heartbeat.” | Declares worker dead while a chunk is still running | Use a dedicated heartbeat if periodic liveness is needed |
+| “Receiving heartbeats means data is progressing.” | Worker stuck on HTTP still pings | Pair liveness with progress/commit metrics |
+| “No ping for 30 seconds proves the worker is dead.” | False positives from GC/network/slow store | Mark suspect and verify before acting |
+| “Manager timeout cancels the remote worker.” | Worker may keep writing to the DB | Cooperative cancellation and target fencing |
+| “A UUID owner token alone stops zombie writers.” | Old writer isn't blocked at the target | Enforce monotonic generation/fencing at the target resource |
+| “Updating `StepExecution` every 5 seconds is simplest.” | `VERSION` contention with chunk thread, corrupted checkpoints | Use a separate heartbeat store |
+| “`@StepScope` gives every thread its own writer.” | Multiple chunk threads in one `StepExecution` still share beans | Design for thread safety or partition cleanly |
+| “Having `JobRepository` removes the need for idempotency.” | Out-of-transaction side effects can repeat | Unique keys, outbox, and reconciliation |
+| “Broker ACK means the worker committed.” | Transport ACK differs from business commit | Verify via `StepExecution`/replies and actual target data |
+| “Just add more workers to stop timeouts.” | Overwhelms DB/APIs even further | Profile bottlenecks and bound concurrency |
+| “`afterStep()` always runs, even on `kill -9`.” | No cleanup on sudden process termination | Use lease expiry and supervisor monitoring |
+| “The heartbeat store never fails.” | Monitor raises false alarms or goes blind | Monitor store health and define fail-safe policies |
+| “A `COMPLETED` worker stopping pings is a failure.” | Workers stop pinging when finished | Read Batch status alongside lifecycle |
 
-## 18. Bài thực hành: phát hiện worker sống nhưng không tiến triển
+## 18. Practice Lab: Detecting a Live Yet Stalled Worker
 
-**Bài toán:** Job xử lý 1,6 triệu giao dịch với tám partition remote. Bốn worker chạy ở hai JVM, đọc database và gọi HTTP API. Broker có thể redeliver request; một số API call thỉnh thoảng mất 90 giây. Hệ thống yêu cầu cảnh báo khi worker chết, nhận biết stuck progress, restart không ghi trùng và không giao đồng thời cùng partition.
+**Problem statement:** A job processes 1.6 million transactions across eight remote partitions. Four workers run across two JVMs, reading a database and calling an HTTP API. The broker can redeliver requests, and occasional API calls take 90 seconds. The system must alert on dead workers, detect stalled progress, restart without duplicate writes, and prevent concurrent execution of the same partition.
 
-Thực hiện:
+Steps:
 
-1. **Phân rã dữ liệu:** thiết kế `Partitioner` tạo tám vùng ID không chồng lấn, đặt tên ổn định và giữ identifying job parameters nhất quán khi restart.
-2. **Tách health:** tạo bảng `batch_worker_heartbeat` như mục 6, không chỉnh sửa bảng `BATCH_STEP_EXECUTION`.
-3. **Gắn listener:** dùng `StepExecutionListener` + `ThreadPoolTaskScheduler`. Đặt chu kỳ heartbeat 5 giây, cảnh báo nghi stale sau 30 giây; thay đổi theo latency thực tế.
-4. **Quan sát progress:** ghi metric commit count và chunk duration cho từng partition. Phân biệt worker ping đều nhưng chưa commit với worker mất cả ping lẫn tiến độ.
-5. **Giả lập HTTP chậm:** cho một item gọi API mất 90 giây. Kiểm tra monitor **không kết luận chết** chỉ vì `LAST_UPDATED` chưa đổi.
-6. **Giả lập lỗi heartbeat store:** chặn kết nối worker đến bảng heartbeat trong 40 giây nhưng giữ đường JDBC nghiệp vụ. Quan sát false positives và cách ứng dụng phân biệt store outage với worker crash.
-7. **Giả lập process crash:** kill riêng JVM worker sau khi một chunk đã commit. Kiểm tra `afterStep()` không phải cơ chế cleanup đáng tin duy nhất; supervisor thấy stale ping và đối chiếu metadata.
-8. **Thử redelivery:** cố ý gửi lại cùng `StepExecutionRequest` vào worker khác. Thiết kế claim atomic để không cho cả hai owner nhận cùng attempt; kiểm tra yêu cầu fencing khi owner cũ còn sống.
-9. **Thử mất reply:** để worker commit xong nhưng response không tới manager. Đối chiếu `JobRepository` và business keys trước khi quyết định replay.
-10. **Restart:** chỉ khi old worker đã dừng hoặc bị fencing, restart cùng `JobInstance`; các partition thành công được xử lý đúng theo chính sách restart và không tạo duplicate.
-11. **Tối ưu:** thử các mức worker concurrency 2, 4, 8; đo throughput, HTTP P99, DB pool pending, queue age, missed heartbeat và lỗi ghi trùng.
-12. **Viết runbook:** phân biệt `QUEUED`, `HEALTHY`, `STALLED`, `SUSPECT`, `COMPLETED` và hành động an toàn của từng trạng thái.
+1. **Split data:** build a `Partitioner` creating eight non-overlapping ID ranges with stable names and consistent identifying job parameters on restart.
+2. **Isolate health:** create the `batch_worker_heartbeat` table as in Section 6 without modifying `BATCH_STEP_EXECUTION`.
+3. **Attach listener:** use `StepExecutionListener` + `ThreadPoolTaskScheduler`. Configure a 5-second heartbeat interval and 30-second stale warning, tuning to real latencies.
+4. **Monitor progress:** emit per-partition commit count and chunk duration metrics. Distinguish a worker pinging steadily without commits from one losing both pings and progress.
+5. **Simulate slow HTTP:** delay one item's API call to 90 seconds. Verify the monitor **does not declare death** simply because `LAST_UPDATED` stayed unchanged.
+6. **Simulate heartbeat store outage:** block worker connectivity to the heartbeat table for 40 seconds while keeping the business JDBC path open. Observe false positives and how the app distinguishes store outage from worker crash.
+7. **Simulate process crash:** kill one worker JVM after a chunk commits. Verify `afterStep()` is not relied upon as the sole cleanup path; the supervisor spots the stale ping and reconciles metadata.
+8. **Test redelivery:** intentionally redeliver the same `StepExecutionRequest` to another worker. Enforce atomic claims so two owners cannot accept the same attempt, and verify fencing requirements when the old owner is still alive.
+9. **Test lost reply:** let the worker commit yet drop its response to the manager. Reconcile `JobRepository` and business keys before deciding to replay.
+10. **Restart:** only after confirming the old worker stopped or is fenced, restart the same `JobInstance`; completed partitions follow restart policy without producing duplicates.
+11. **Tune:** test worker concurrency at 2, 4, and 8; measure throughput, HTTP P99, pending DB connections, queue age, missed heartbeats, and duplicate write errors.
+12. **Write runbook:** differentiate `QUEUED`, `HEALTHY`, `STALLED`, `SUSPECT`, and `COMPLETED`, along with safe actions for each state.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Heartbeat, progress và `BatchStatus` khác nhau như thế nào?
-2. Vì sao `BATCH_STEP_EXECUTION.LAST_UPDATED` không phải heartbeat theo chu kỳ cố định?
-3. Tại sao một `StepExecutionListener` được dùng chung giữa nhiều partition phải quản lý state an toàn luồng?
-4. Nếu worker gửi ping đều nhưng không commit chunk suốt mười phút, cần kiểm tra gì?
-5. Khi heartbeat stale, vì sao không thể kết luận worker đã chết và giao ngay partition cho worker khác?
-6. `attemptToken` ngẫu nhiên khác fencing generation tăng đơn điệu ở điểm nào?
-7. Vì sao một background thread không nên tự cập nhật cùng `StepExecution` với chunk thread?
-8. Trong remote chunking, một heartbeat của consumer có chứng minh `ChunkRequest #42` đã được commit không?
-9. Nếu heartbeat store và DB nghiệp vụ dùng transaction độc lập, rủi ro nào tồn tại sau crash?
-10. Khi nào có thể dùng `JobOperator.stop`, và vì sao phải đợi xác nhận worker thực sự kết thúc?
-11. Tại sao ngưỡng heartbeat cần xét P99 network/GC delay và không nên bằng đúng chu kỳ gửi?
-12. Những phép thử nào cần có trước khi bật automatic failover trong production?
+1. How do heartbeats, progress, and `BatchStatus` differ?
+2. Why is `BATCH_STEP_EXECUTION.LAST_UPDATED` not a fixed-interval heartbeat?
+3. Why must a `StepExecutionListener` shared across partitions manage state in a thread-safe manner?
+4. If a worker keeps pinging steadily yet commits zero chunks for ten minutes, what should you inspect?
+5. When heartbeats go stale, why shouldn't you immediately declare the worker dead and reassign the partition?
+6. How does a random `attemptToken` differ from a monotonically increasing fencing generation?
+7. Why shouldn't a background thread update the same `StepExecution` concurrently with the chunk thread?
+8. In remote chunking, does a consumer heartbeat prove `ChunkRequest #42` committed?
+9. If the heartbeat store and business DB use independent transactions, what risk remains after a crash?
+10. When should you use `JobOperator.stop`, and why must you wait to verify the worker actually terminated?
+11. Why must heartbeat thresholds account for P99 network/GC delays instead of equaling the send interval?
+12. What tests are mandatory before enabling automatic failover in production?
 
-## 19. Tài liệu chính thức để đối chiếu
+## 19. Official References
 
 - [Spring Batch Reference — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html).
@@ -839,4 +839,4 @@ Thực hiện:
 - [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
 - [Spring Integration Reference — Messaging Endpoints](https://docs.spring.io/spring-integration/reference/endpoint.html).
 
-**Ghi nhớ:** Worker timeout và heartbeat là bài toán **quan sát, điều phối và an toàn dữ liệu**, không chỉ là đếm giây. Heartbeat giúp phát hiện dấu hiệu mất liveness, progress cho biết công việc có tiến triển, còn `JobRepository` quản lý lifecycle/checkpoint của Spring Batch. Không có heartbeat không đồng nghĩa worker đã dừng; có heartbeat không đồng nghĩa dữ liệu đã commit. Khi mở rộng từ local sang remote workers, hãy kết hợp I/O timeout, lease/fencing hoặc quy trình dừng xác minh, retry/restart có checkpoint và idempotency để tránh *zombie worker* cùng xử lý một partition.
+**Remember:** Worker timeouts and heartbeats are a problem of **observability, coordination, and data safety**, not merely counting seconds. Heartbeats signal liveness, progress shows work advancing, and `JobRepository` manages Spring Batch lifecycles and checkpoints. Missing heartbeats do not prove a worker stopped; active heartbeats do not prove data committed. When scaling from local to remote workers, combine I/O timeouts, leases/fencing or verified stop procedures, checkpointed retry/restart, and idempotency to keep *zombie workers* from double-processing partitions.

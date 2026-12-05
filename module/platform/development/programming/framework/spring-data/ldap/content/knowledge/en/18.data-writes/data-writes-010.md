@@ -1,10 +1,10 @@
-# Dùng các thao tác ODM create, update và delete
+# Using ODM `create`, `update`, and `delete` Operations
 
-## 1. ODM giúp ghi entry LDAP bằng object Java như thế nào?
+## 1. How Does ODM Write LDAP Entries Using Java Objects?
 
-Trong **Spring Data LDAP**, ứng dụng có thể ánh xạ một entry trong directory thành object Java bằng cơ chế **Object-Directory Mapping (ODM)**. Các annotation mô tả `objectClass`, DN và thuộc tính LDAP; `LdapTemplate` sử dụng metadata đó để tạo, đọc, cập nhật hoặc xóa entry.
+In **Spring Data LDAP**, an application can map directory entries to Java objects via **Object-Directory Mapping (ODM)**. Annotations describe the `objectClass`, DN, and LDAP attributes; `LdapTemplate` uses that metadata to create, read, update, or delete entries.
 
-Ví dụ một nhân viên được lưu trong directory:
+For example, an employee stored in the directory:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -19,48 +19,48 @@ mail: alice@example.org
 telephoneNumber: +84 28 1234 5678
 ~~~
 
-Ứng dụng có thể ánh xạ entry này thành `PersonEntry`, thay đổi email rồi gọi `ldapTemplate.update(person)`. Spring LDAP đọc trạng thái hiện tại và tạo các LDAP modification cần thiết cho object đã ánh xạ.
+The application can map this entry to `PersonEntry`, update the email, and call `ldapTemplate.update(person)`. Spring LDAP reads the current state and generates the necessary LDAP modifications for the mapped object.
 
-Ba thao tác ghi chính của ODM là:
+The three main ODM write operations are:
 
-- **Create:** tạo entry mới theo DN và `objectClass` đã khai báo.
-- **Update:** đồng bộ trạng thái của object đã ánh xạ với entry đang tồn tại.
-- **Delete:** xóa entry theo DN của object.
+- **Create:** creates a new entry with the declared DN and `objectClass`.
+- **Update:** synchronizes the state of the mapped object with the existing entry.
+- **Delete:** deletes the entry at the object's DN.
 
-ODM giúp giảm việc tự tạo `Attributes` và `ModificationItem` cho những trường hợp thông thường. Tuy nhiên, LDAP vẫn là directory phân cấp, có schema, DN và quy tắc liên kết riêng. Các thao tác ODM không có nghĩa LDAP trở thành một cơ sở dữ liệu quan hệ có cascade, upsert hoặc transaction nhiều entry.
+ODM reduces manual construction of `Attributes` and `ModificationItem` for common cases. However, LDAP remains a hierarchical directory with its own schemas, DNs, and linking rules. ODM operations do not turn LDAP into a relational database with cascades, upserts, or multi-entry transactions.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Khai báo entity ODM với `@Entry`, `@Id`, `@Attribute`, `@DnAttribute` và `@Transient`.
-2. Tạo entry bằng `LdapTemplate.create`.
-3. Cập nhật attribute bằng `LdapTemplate.update`.
-4. Xóa entry bằng `LdapTemplate.delete`.
-5. Dùng `LdapRepository` cho CRUD theo DN.
-6. Phân biệt cập nhật attribute, di chuyển entry và thao tác ModifyDN.
-7. Xử lý schema, quyền, tham chiếu và lỗi ghi một cách an toàn.
-8. Kiểm thử vòng đời CRUD trên LDAP directory.
+1. Declare an ODM entity with `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient`.
+2. Create entries using `LdapTemplate.create`.
+3. Update attributes using `LdapTemplate.update`.
+4. Delete entries using `LdapTemplate.delete`.
+5. Use `LdapRepository` for DN-based CRUD.
+6. Distinguish attribute updates, entry moves, and `ModifyDN` operations.
+7. Handle schemas, permissions, references, and write errors safely.
+8. Test the CRUD lifecycle against an LDAP directory.
 
-> **Nguyên tắc:** ODM quản lý việc ánh xạ object với entry. DN, schema, ACL và hành vi của LDAP server vẫn quyết định thao tác có hợp lệ hay không.
+> **Principle:** ODM manages object-to-entry mapping. The DN, schema, ACLs, and LDAP server behavior still govern whether an operation is valid.
 
-## 2. Mô hình ánh xạ ODM
+## 2. The ODM Mapping Model
 
-Một class được ODM quản lý cần có metadata để Spring LDAP biết cách tạo và đọc entry.
+An ODM-managed class needs metadata so Spring LDAP knows how to create and read entries.
 
-### 2.1. Các annotation chính
+### 2.1. Core annotations
 
-| Annotation | Vai trò | Ghi chú |
+| Annotation | Role | Notes |
 | --- | --- | --- |
-| `@Entry` | Khai báo các `objectClass` và base DN tùy chọn | Bắt buộc với entity ODM |
-| `@Id` | Ánh xạ DN của entry vào object | Field phải có kiểu `javax.naming.Name` hoặc kiểu dẫn xuất |
-| `@Attribute` | Ánh xạ field Java tới LDAP attribute | Dùng khi tên field khác tên attribute hoặc cần khai báo kiểu |
-| `@DnAttribute` | Ánh xạ field với một thành phần RDN trong DN | Chỉ hỗ trợ field kiểu `String` |
-| `@Transient` | Đánh dấu field không được lưu thành LDAP attribute | Hữu ích với field tính toán hoặc dữ liệu chỉ dùng trong ứng dụng |
+| `@Entry` | Declares `objectClass` values and optional base DN | Required on ODM entities |
+| `@Id` | Maps the entry's DN onto the object | Field must be `javax.naming.Name` or a subtype |
+| `@Attribute` | Maps a Java field to an LDAP attribute | Used when field name differs from attribute name or type config is needed |
+| `@DnAttribute` | Maps a field to an RDN component in the DN | Supports only `String` fields |
+| `@Transient` | Marks a field not persisted as an LDAP attribute | Useful for computed fields or application-only data |
 
-`@Entry` và `@Id` là hai annotation bắt buộc. Các field không có annotation đặc biệt thường được ánh xạ theo tên field Java sang LDAP attribute cùng tên. Vì vậy, không nên thêm field phụ vào entity mà không quyết định rõ nó có được lưu vào directory hay không.
+`@Entry` and `@Id` are the two required annotations. Unannotated fields are generally mapped by Java field name to an LDAP attribute of the same name. Therefore, never add extra fields to an entity without deciding explicitly whether they are persisted to the directory.
 
-### 2.2. `@Entry` và objectClass
+### 2.2. `@Entry` and `objectClass`
 
-Ví dụ:
+Example:
 
 ~~~java
 import javax.naming.Name;
@@ -127,25 +127,25 @@ public class PersonEntry {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `@Entry` khai báo nhóm object class mà entity quản lý và base `ou=people`.
-- `@Id` giữ DN của entry.
-- `uid` vừa là LDAP attribute vừa là thành phần RDN, nên có cả `@Attribute` và `@DnAttribute`.
-- `displayLabel` chỉ dùng trong Java, không được ghi vào LDAP vì có `@Transient`.
+- `@Entry` declares the object classes managed by the entity and the base `ou=people`.
+- `@Id` holds the entry's DN.
+- `uid` is both an LDAP attribute and an RDN component, so it carries both `@Attribute` and `@DnAttribute`.
+- `displayLabel` is used only in Java and is not written to LDAP because of `@Transient`.
 
-Khi tạo entry, ODM chỉ sử dụng các `objectClass` đã khai báo. Những object class và attribute phải phù hợp schema của directory. Khi đọc/mapping entry đã tồn tại, tất cả `objectClass` của entry phải nằm trong danh sách `@Entry` để entry được xem là phù hợp với entity ODM. Vì vậy, hãy khai báo đủ các object class mà entity cần quản lý; không giả định ODM tự giữ mọi object class không có trong metadata khi tạo entry mới.
+When creating an entry, ODM uses only the declared `objectClass` values. Those object classes and attributes must satisfy the directory schema. When reading/mapping an existing entry, all `objectClass` values on the entry must be covered by `@Entry` for the entry to match the ODM entity. Therefore, declare all object classes the entity needs to manage; do not assume ODM automatically preserves undeclared object classes when creating a new entry.
 
-### 2.3. `@Id` và DN
+### 2.3. `@Id` and DN
 
-DN là định danh của entry trong cây LDAP. Field `@Id` phải có kiểu `Name`:
+The DN identifies the entry in the LDAP tree. The `@Id` field must have type `Name`:
 
 ~~~java
 @Id
 private Name dn;
 ~~~
 
-Một DN có thể được cung cấp trực tiếp:
+A DN can be supplied directly:
 
 ~~~java
 import org.springframework.ldap.support.LdapNameBuilder;
@@ -157,54 +157,54 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
 person.setDn(dn);
 ~~~
 
-Đoạn ví dụ giả định `ContextSource.base=dc=example,dc=org`; DN truyền cho Spring LDAP là DN tương đối với base đó. Khi cấu hình base khác, hãy xác định rõ DN đang dùng là relative hay full DN để tránh lặp suffix.
+This snippet assumes `ContextSource.base=dc=example,dc=org`; DNs passed to Spring LDAP are relative to that base. When configuring a different base, verify whether DNs are relative or full to avoid duplicating the suffix.
 
-Không ghép DN bằng phép cộng chuỗi hoặc tách bằng dấu phẩy. Dùng `LdapNameBuilder` hoặc `LdapName` để xử lý escape và cấu trúc RDN đúng quy tắc.
+Never construct DNs by string concatenation or split them by commas. Use `LdapNameBuilder` or `LdapName` to handle escaping and RDN structure properly.
 
-### 2.4. `@DnAttribute` và giá trị RDN
+### 2.4. `@DnAttribute` and RDN values
 
-`@DnAttribute` cho phép ODM đọc một giá trị từ DN thay vì chỉ đọc LDAP attribute cùng tên:
+`@DnAttribute` lets ODM read a value from the DN instead of solely from an LDAP attribute of the same name:
 
 ~~~java
 @DnAttribute("uid")
 private String uid;
 ~~~
 
-Với DN:
+For the DN:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-ODM có thể lấy `alice` từ thành phần `uid=alice` của DN. Nếu không có DN tường minh trong `@Id`, ODM có thể tính DN từ các field được đánh dấu `@DnAttribute`; khi tính được, DN được gán lại vào object.
+ODM can extract `alice` from the `uid=alice` component of the DN. If no explicit DN is set in `@Id`, ODM can compute the DN from `@DnAttribute`-annotated fields; once computed, the DN is assigned back onto the object.
 
-`@DnAttribute` chỉ hỗ trợ field kiểu `String`. Có thể dùng `index` khi DN có nhiều thành phần RDN cùng cần ánh xạ; nếu chỉ định `index`, giá trị `name` bị bỏ qua. Chỉ số phải tuân theo cách Spring LDAP xử lý thứ tự RDN; hãy kiểm tra bằng test cho DN thực tế thay vì tự suy ra từ cách chuỗi DN được viết.
+`@DnAttribute` supports only `String` fields. `index` can be specified when a DN has multiple RDN components to map; if `index` is specified, `name` is ignored. Indices must match how Spring LDAP orders RDNs; verify with tests against real DNs rather than guessing from how the DN string is written.
 
-Một lưu ý dễ bỏ qua: `@DnAttribute` không tự làm field trở thành transient. Field này vẫn được ánh xạ thành LDAP attribute theo mặc định. Nếu field chỉ biểu diễn một thành phần DN và không phải attribute cần lưu, hãy kết hợp `@Transient`.
+An easily overlooked detail: `@DnAttribute` does not automatically make a field transient. The field is still mapped as an LDAP attribute by default. If a field represents only a DN component and is not an attribute to persist, combine it with `@Transient`.
 
-### 2.5. Kiểu dữ liệu và converter
+### 2.5. Data types and converters
 
-ODM cần chuyển đổi giữa Java type và LDAP attribute value. Những trường chuỗi đơn giản thường được ánh xạ trực tiếp. Với thuộc tính đa trị, binary hoặc kiểu miền riêng, cần kiểm tra converter và syntax của attribute.
+ODM must convert between Java types and LDAP attribute values. Simple string fields map directly. For multi-valued, binary, or domain-specific attributes, check converters and attribute syntax.
 
-Ví dụ:
+Examples:
 
-| LDAP attribute | Java representation thường gặp | Lưu ý |
+| LDAP Attribute | Common Java Representation | Notes |
 | --- | --- | --- |
-| `cn`, `sn`, `mail` | `String` | Attribute chuỗi đơn trị hoặc đa trị tùy schema |
-| `uniqueMember` | `Set<Name>` | Giá trị là DN; phải bảo toàn cấu trúc Name |
-| `jpegPhoto` | `byte[]` | Dữ liệu binary |
-| `objectGUID` | `byte[]` | Binary identifier trong Active Directory |
-| Ngày giờ tùy schema | Kiểu Java phù hợp hoặc `String` | Cần converter và định dạng thống nhất |
+| `cn`, `sn`, `mail` | `String` | Single-valued or multi-valued string attribute per schema |
+| `uniqueMember` | `Set<Name>` | Values are DNs; must preserve `Name` structure |
+| `jpegPhoto` | `byte[]` | Binary data |
+| `objectGUID` | `byte[]` | Binary identifier in Active Directory |
+| Custom schema timestamps | Appropriate Java type or `String` | Requires consistent converter and format |
 
-Không chuyển binary attribute bằng `String.valueOf(byte[])`. Nếu ứng dụng cần kiểu Java riêng, có thể đăng ký `Converter` phù hợp với `ObjectDirectoryMapper`/`ConversionService` theo cấu hình phiên bản đang dùng.
+Never convert binary attributes via `String.valueOf(byte[])`. If the application needs custom Java types, register an appropriate `Converter` with `ObjectDirectoryMapper`/`ConversionService` per your version's configuration.
 
-## 3. Cấu hình LdapTemplate và repository
+## 3. Configuring `LdapTemplate` and Repositories
 
-### 3.1. LdapTemplate
+### 3.1. `LdapTemplate`
 
-`LdapTemplate` sử dụng `ContextSource` để kết nối directory. Nó có thể tạo `ObjectDirectoryMapper` mặc định để xử lý các annotation ODM.
+`LdapTemplate` uses `ContextSource` to connect to the directory. It can create a default `ObjectDirectoryMapper` to process ODM annotations.
 
-Ví dụ cấu hình Java tối giản:
+Minimal Java configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -232,11 +232,11 @@ public class DirectoryConfiguration {
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong production, credential nên được cấp từ secret manager hoặc cấu hình bảo mật của môi trường; xác minh TLS certificate và hostname. Tài khoản ghi chỉ nên có quyền trên các nhánh và attribute cần thiết.
+This is an illustrative example. In production, credentials should come from a secret manager or secure environment configuration; verify TLS certificates and hostnames. The writer account should only hold permissions on the required branches and attributes.
 
-### 3.2. Repository ODM
+### 3.2. ODM Repository
 
-Spring Data LDAP hỗ trợ repository trên entity đã khai báo ODM:
+Spring Data LDAP supports repositories over ODM-annotated entities:
 
 ~~~java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -246,7 +246,7 @@ public interface PersonRepository
 }
 ~~~
 
-`LdapRepository<T>` dùng `Name` làm kiểu ID mặc định vì ID của entity LDAP là DN. Có thể dùng các thao tác CRUD như:
+`LdapRepository<T>` uses `Name` as its default ID type because an LDAP entity's ID is its DN. Standard CRUD methods are available:
 
 ~~~java
 personRepository.save(person);
@@ -256,13 +256,13 @@ personRepository.delete(person);
 personRepository.deleteById(dn);
 ~~~
 
-Nếu muốn truyền `LdapQuery` vào repository, hãy mở rộng `LdapRepository` thay vì chỉ `CrudRepository`.
+To pass `LdapQuery` to a repository, extend `LdapRepository` rather than only `CrudRepository`.
 
-Spring Data LDAP sử dụng annotation ODM của Spring LDAP, đặc biệt là `org.springframework.ldap.odm.annotations.Id`. Không thay bằng annotation `org.springframework.data.annotation.Id` hoặc annotation `@Id` của JPA trong entity LDAP.
+Spring Data LDAP uses Spring LDAP's ODM annotations, specifically `org.springframework.ldap.odm.annotations.Id`. Never substitute `org.springframework.data.annotation.Id` or JPA's `@Id` in an LDAP entity.
 
-### 3.3. Bật repository scanning
+### 3.3. Enabling repository scanning
 
-Có thể kích hoạt repository bằng `@EnableLdapRepositories`:
+Repositories can be enabled with `@EnableLdapRepositories`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -274,13 +274,13 @@ public class LdapRepositoryConfiguration {
 }
 ~~~
 
-Hãy bảo đảm repository được nối với `LdapTemplate`/`ContextSource` đúng directory. Nếu ứng dụng có nhiều directory hoặc nhiều `LdapTemplate`, cần cấu hình repository tương ứng để không ghi nhầm nguồn.
+Ensure the repository is wired to the `LdapTemplate`/`ContextSource` for the right directory. If an application connects to multiple directories or has multiple `LdapTemplate` beans, configure repositories explicitly so writes never hit the wrong directory.
 
-## 4. Create: tạo entry mới bằng ODM
+## 4. Create: Creating a New Entry with ODM
 
-### 4.1. Tạo DN từ `@DnAttribute`
+### 4.1. Computing the DN from `@DnAttribute`
 
-Với `PersonEntry` ở trên, base của entity là `ou=people` và field `uid` là DN attribute. Ta có thể để ODM tính DN:
+In `PersonEntry` above, the entity base is `ou=people` and `uid` is a DN attribute. We can let ODM compute the DN:
 
 ~~~java
 import org.springframework.ldap.core.LdapTemplate;
@@ -300,22 +300,22 @@ public PersonEntry createPerson(
 
     ldapTemplate.create(person);
 
-    // Sau create, ODM có thể gán DN đã tính vào field @Id.
+    // After create, ODM may assign the computed DN to the @Id field.
     return person;
 }
 ~~~
 
-Với base `ou=people` và `ContextSource.base=dc=example,dc=org`, DN dự kiến là:
+With base `ou=people` and `ContextSource.base=dc=example,dc=org`, the expected DN is:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Để tránh xung đột, `uid` phải phù hợp naming rule và chưa được dùng trong phạm vi cần duy nhất. DN mới cũng cần parent `ou=people` đã tồn tại.
+To avoid collisions, `uid` must comply with naming rules and be unused within the uniqueness scope. The new DN also requires the parent `ou=people` to already exist.
 
-### 4.2. Create với DN tường minh
+### 4.2. Creating with an explicit DN
 
-Nếu không muốn tính DN từ `@DnAttribute`, có thể set `@Id` trước khi gọi create:
+If you do not want the DN computed from `@DnAttribute`, set `@Id` before calling create:
 
 ~~~java
 Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -332,41 +332,41 @@ person.setEmail("alice@example.org");
 ldapTemplate.create(person);
 ~~~
 
-Khi `@Id` đã có giá trị, ODM sử dụng DN đó cho entry mới. Cách này hữu ích khi DN được xác định bởi một quy tắc nghiệp vụ rõ ràng hoặc khi entity không có đủ `@DnAttribute` để tự tính.
+When `@Id` already has a value, ODM uses that DN for the new entry. This is useful when the DN is determined by an explicit business rule or when the entity lacks enough `@DnAttribute` fields to compute it automatically.
 
-Không cung cấp đồng thời một DN tường minh và các field RDN mâu thuẫn. Ví dụ `@Id` trỏ tới `uid=alice` nhưng field `uid` lại là `bob` sẽ tạo ra một object không nhất quán; cần validate trước khi ghi.
+Never supply both an explicit DN and conflicting RDN fields. For example, `@Id` pointing to `uid=alice` while field `uid` is `bob` creates an inconsistent object; validate before writing.
 
-### 4.3. Điều kiện để create thành công
+### 4.3. Conditions for `create` to succeed
 
-Create phải thỏa những điều kiện chính:
+Create must satisfy these key conditions:
 
-1. DN có thể được xác định từ `@Id` hoặc `@DnAttribute`.
-2. Parent entry tồn tại.
-3. DN chưa được entry khác sử dụng.
-4. Các `objectClass` được khai báo tồn tại trong schema.
-5. Các MUST attributes của object class có đủ giá trị.
-6. Attribute syntax, cardinality và naming rule hợp lệ.
-7. Bind identity có quyền Add tại parent đích.
+1. The DN can be resolved from `@Id` or `@DnAttribute`.
+2. The parent entry exists.
+3. The DN is not already used by another entry.
+4. Declared `objectClass` values exist in the schema.
+5. All `MUST` attributes of those object classes have values.
+6. Attribute syntax, cardinality, and naming rules are valid.
+7. The bind identity has Add permission at the target parent.
 
-Ví dụ `inetOrgPerson` yêu cầu các thuộc tính theo schema của nó, trong đó `cn` và `sn` là các thuộc tính bắt buộc. Nếu thiếu, server có thể trả lỗi schema violation.
+For example, `inetOrgPerson` requires attributes per its schema, where `cn` and `sn` are mandatory. If omitted, the server returns a schema violation error.
 
-### 4.4. Create không phải upsert
+### 4.4. `create` is not an upsert
 
-`ldapTemplate.create(person)` tạo entry mới. Nếu DN đã tồn tại, thao tác sẽ thất bại với lỗi entry đã tồn tại; nó không tự chuyển thành update.
+`ldapTemplate.create(person)` creates a new entry. If the DN already exists, the operation fails with an entry-already-exists error; it does not fall back to an update.
 
-Đừng viết logic kiểu “gọi create, nếu có lỗi thì bỏ qua”. Cần xác định nghiệp vụ:
+Do not write logic like "call create, ignore error if it fails". Decide the business rule explicitly:
 
-- Nếu phải tạo mới, kiểm tra collision và trả lỗi rõ.
-- Nếu muốn cập nhật khi đã tồn tại, đọc entry theo DN rồi thực hiện update có kiểm soát.
-- Nếu muốn hành vi create-or-update, xây service riêng để phân giải trạng thái và xử lý race condition.
+- If a new record is required, detect collisions and return a clear error.
+- If updating when already present is desired, read the entry by DN and perform a controlled update.
+- If create-or-update behavior is required, build a dedicated service to resolve state and handle race conditions.
 
-Kiểm tra `existsById` trước create chỉ là preflight; client khác vẫn có thể tạo cùng DN giữa lần kiểm tra và thao tác Add. LDAP server là nơi quyết định xung đột cuối cùng.
+Checking `existsById` before `create` is only a preflight check; another client can still create the same DN between the check and the Add operation. The LDAP server makes the final uniqueness decision.
 
-## 5. Read: đọc object đã ánh xạ
+## 5. Read: Reading Mapped Objects
 
-ODM cũng cung cấp các thao tác đọc để lấy object trước khi update/delete.
+ODM also provides read operations to fetch objects before update/delete.
 
-### 5.1. Tìm theo DN
+### 5.1. Finding by DN
 
 ~~~java
 import javax.naming.Name;
@@ -374,9 +374,9 @@ import javax.naming.Name;
 PersonEntry person = ldapTemplate.findByDn(dn, PersonEntry.class);
 ~~~
 
-`findByDn` đọc entry tại DN và ánh xạ sang class ODM. DN phải trỏ tới entry phù hợp với `@Entry` metadata.
+`findByDn` reads the entry at `dn` and maps it to the ODM class. The DN must point to an entry matching the `@Entry` metadata.
 
-### 5.2. Tìm theo filter
+### 5.2. Finding by filter
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -389,29 +389,29 @@ PersonEntry person = ldapTemplate.findOne(
 );
 ~~~
 
-Với giá trị input động, dùng query builder để tạo filter an toàn; không nối chuỗi filter từ input. Nếu không tìm thấy, xử lý kết quả theo API và phiên bản đang dùng, không giả định lúc nào cũng có object.
+For dynamic input values, use the query builder for safe filter construction; never concatenate input into filter strings. When not found, handle the result per your API and library version rather than assuming an object is always returned.
 
-### 5.3. Repository findById
+### 5.3. Repository `findById`
 
 ~~~java
 Optional<PersonEntry> result =
     personRepository.findById(dn);
 ~~~
 
-`findById` dùng DN làm ID. DN có thể thay đổi nếu entry được rename/move, do đó không nên coi DN là stable business identifier nếu nghiệp vụ cần nhận diện cùng một đối tượng qua các lần di chuyển.
+`findById` uses the DN as ID. DNs can change if an entry is renamed or moved, so do not treat the DN as a stable business identifier if business logic must track the same object across moves.
 
-## 6. Update: cập nhật attribute của entry
+## 6. Update: Updating Entry Attributes
 
-### 6.1. Đọc rồi thay đổi object
+### 6.1. Read and then mutate the object
 
-Một workflow cập nhật thường gồm:
+A typical update workflow consists of:
 
-1. Đọc entry hiện tại.
-2. Thay đổi những field nghiệp vụ cần thiết.
-3. Gọi `ldapTemplate.update(entry)`.
-4. Đọc lại entry để xác minh.
+1. Read the current entry.
+2. Modify the needed business fields.
+3. Call `ldapTemplate.update(entry)`.
+4. Re-read the entry to verify.
 
-Ví dụ:
+Example:
 
 ~~~java
 public PersonEntry updateEmail(
@@ -430,13 +430,13 @@ public PersonEntry updateEmail(
 }
 ~~~
 
-`update` dùng metadata ODM để xác định attribute cần ghi. Khi DN không đổi, Spring LDAP đọc trạng thái hiện tại trong directory, tính các khác biệt và thực hiện LDAP Modify với những `ModificationItem` tương ứng.
+`update` uses ODM metadata to determine which attributes to write. When the DN has not changed, Spring LDAP reads the current state in the directory, computes the diffs, and executes an LDAP Modify with the corresponding `ModificationItem`s.
 
-Điều này giúp ứng dụng không phải tự tạo `BasicAttribute` và `ModificationItem` cho từng field thông thường.
+This relieves the application from manually creating `BasicAttribute` and `ModificationItem` for routine field edits.
 
-### 6.2. Update là đồng bộ trạng thái object, không phải PATCH tùy ý
+### 6.2. Update synchronizes object state, not an arbitrary PATCH
 
-Hãy đọc object đầy đủ trước khi thay đổi:
+Read the full object before modifying:
 
 ~~~java
 PersonEntry person = ldapTemplate.findByDn(dn, PersonEntry.class);
@@ -444,16 +444,16 @@ person.setEmail("alice.new@example.org");
 ldapTemplate.update(person);
 ~~~
 
-Không tạo một object mới chỉ có `dn` và `email`, rồi dùng nó như một PATCH object nếu chưa thiết kế rõ cách các field còn lại được xử lý. ODM làm việc với các field được ánh xạ; field null hoặc tập giá trị rỗng có thể dẫn tới thay đổi/xóa attribute tùy mapping và trạng thái hiện tại.
+Never construct a fresh object with only `dn` and `email` populated and pass it as a PATCH object unless you have explicitly designed how the remaining fields behave. ODM operates on mapped fields; null fields or empty collections can cause attributes to be modified or removed depending on mapping and current state.
 
-Nếu chỉ muốn thay một attribute mà không đọc/mapping toàn entity, `LdapTemplate.modifyAttributes(...)` có thể phù hợp hơn vì thay đổi được chỉ định rõ ràng. Hãy phân biệt hai nhu cầu:
+If you only want to change one attribute without reading/mapping the whole entity, `LdapTemplate.modifyAttributes(...)` may fit better because the change is explicit. Distinguish the two needs:
 
-- **ODM update:** cập nhật object đã ánh xạ và so sánh với entry hiện tại.
-- **Explicit attribute modification:** chỉ thay đổi attribute cụ thể theo yêu cầu.
+- **ODM update:** updates a mapped object and diffs it against the existing entry.
+- **Explicit attribute modification:** changes only the specifically requested attribute.
 
-### 6.3. Attribute đa trị
+### 6.3. Multi-valued attributes
 
-Với attribute đa trị, ODM có thể ánh xạ vào collection phù hợp. Ví dụ nhóm dùng `uniqueMember` chứa các DN:
+For multi-valued attributes, ODM can map to an appropriate collection. For example, a group using `uniqueMember` holding DNs:
 
 ~~~java
 @Entry(
@@ -476,7 +476,7 @@ public class GroupEntry {
 }
 ~~~
 
-Sau khi đọc group, có thể thêm hoặc xóa một thành viên:
+After reading the group, you can add or remove a member:
 
 ~~~java
 group.getMembers().add(memberDn);
@@ -486,83 +486,83 @@ group.getMembers().remove(memberDn);
 ldapTemplate.update(group);
 ~~~
 
-ODM hỗ trợ giá trị attribute kiểu `Name`; khi tính khác biệt, DN được so sánh theo ngữ nghĩa của `Name`, không chỉ theo cách viết chuỗi. Điều này hữu ích khi định dạng textual DN khác nhau nhưng DN tương đương.
+ODM supports `Name`-typed attribute values; when computing diffs, DNs are compared by `Name` semantics rather than raw string formatting. This helps when textual DN formatting differs while representing the same DN.
 
-Tuy nhiên, `groupOfUniqueNames` yêu cầu `uniqueMember` theo schema. Không xóa thành viên cuối cùng nếu việc đó khiến entry vi phạm schema. Cũng cần giữ đúng cú pháp `NameAndOptionalUID` nếu ứng dụng dùng optional UID component.
+However, `groupOfUniqueNames` requires `uniqueMember` per schema. Do not remove the last member if doing so leaves the entry schema-invalid. Also preserve `NameAndOptionalUID` syntax if the application uses the optional UID component.
 
-### 6.4. Field tính toán và `@Transient`
+### 6.4. Computed fields and `@Transient`
 
-Một field chỉ phục vụ hiển thị không nên vô tình trở thành LDAP attribute:
+A display-only field must never accidentally become an LDAP attribute:
 
 ~~~java
 @Transient
 private String displayLabel;
 ~~~
 
-Nếu bỏ `@Transient`, ODM có thể ánh xạ field theo tên Java. Khi object được update, field đó có thể tham gia quá trình ghi và dẫn tới lỗi attribute không có trong schema hoặc lưu dữ liệu ngoài dự kiến.
+If `@Transient` is omitted, ODM may map the field by Java name. When the object is updated, that field participates in the write and can cause an undefined-attribute schema error or persist unintended data.
 
-Với `@DnAttribute`, hãy nhớ field vẫn được ánh xạ như LDAP attribute theo mặc định. Chỉ thêm `@Transient` khi thành phần DN đó không cần được lưu thành attribute riêng.
+With `@DnAttribute`, remember the field is still mapped as an LDAP attribute by default. Add `@Transient` only when that DN component should not be stored as a separate attribute.
 
-## 7. Khi update làm thay đổi DN
+## 7. When `update` Changes the DN
 
-Đây là khác biệt quan trọng trong ODM.
+This is an important distinction in ODM.
 
-### 7.1. Thay đổi RDN field có thể dẫn tới move
+### 7.1. Changing an RDN field can trigger a move
 
-Nếu class dùng `@DnAttribute` để tính DN và field cấu thành DN thay đổi, DN tính được có thể khác DN cũ. API ODM `update` hỗ trợ trường hợp này: nếu DN được tính lại khác DN hiện tại, implementation có thể thực hiện **unbind entry cũ rồi bind entry mới**.
+If a class uses `@DnAttribute` to compute the DN and the field contributing to the DN changes, the computed DN will differ from the old DN. The ODM `update` API handles this case: if the recomputed DN differs from the current DN, the implementation may perform an **unbind of the old entry followed by a bind of the new entry**.
 
-Ví dụ:
+Example:
 
 ~~~text
-DN cũ:
+Old DN:
 uid=alice,ou=people,dc=example,dc=org
 
-DN tính mới:
+New computed DN:
 uid=alice.nguyen,ou=people,dc=example,dc=org
 ~~~
 
-Khi field `uid` đổi, DN được tính từ `@DnAttribute` có thể thay đổi theo.
+When the `uid` field changes, the DN computed from `@DnAttribute` changes accordingly.
 
-### 7.2. ODM move không giống LDAP ModifyDN
+### 7.2. ODM move is not identical to LDAP `ModifyDN`
 
-Theo API Spring LDAP, đường update khi DN tính được khác có thể là:
+Per the Spring LDAP API, the update path when the computed DN differs can be:
 
 ~~~text
 unbind(old DN)
 bind(new DN)
 ~~~
 
-Đây là một thao tác xóa entry cũ rồi bind entry mới theo mapping. Nó **khác với LDAP ModifyDN** được server thực hiện bằng `modrdn`.
+This deletes the old entry and binds a new entry from the mapping. It **differs from LDAP `ModifyDN`** executed server-side via `modrdn`.
 
-Sự khác biệt có ý nghĩa thực tế:
+Practical differences matter:
 
-- Server-side referential integrity có thể hoạt động khác khi nhận ModifyDN so với chuỗi unbind/bind.
-- DN references trong `member`, `uniqueMember`, `manager` hoặc custom attributes có thể cần được cập nhật riêng.
-- Operational metadata, audit và replication có thể khác.
-- Nếu bind mới thất bại sau khi unbind cũ thành công, entry có thể tạm thời không tồn tại ở cả hai DN.
+- Server-side referential integrity may behave differently on `ModifyDN` compared to an `unbind`/`bind` sequence.
+- DN references in `member`, `uniqueMember`, `manager`, or custom attributes may need to be updated separately.
+- Operational metadata, audit logs, and replication can differ.
+- If the new bind fails after the old unbind succeeded, the entry may temporarily exist at neither DN.
 
-Nếu nghiệp vụ thực sự yêu cầu rename/move theo semantics của LDAP ModifyDN, hãy dùng `LdapTemplate.rename(oldDn, newDn)` và xử lý tham chiếu theo chính sách của directory. Không đổi field `@DnAttribute` rồi giả định `update` luôn gọi ModifyDN.
+If business logic genuinely requires rename/move under LDAP `ModifyDN` semantics, use `LdapTemplate.rename(oldDn, newDn)` and handle references per directory policy. Never mutate an `@DnAttribute` field and assume `update` always invokes `ModifyDN`.
 
-### 7.3. Khi nào nên dùng `LdapTemplate.rename`?
+### 7.3. When should `LdapTemplate.rename` be used?
 
-Dùng explicit rename khi:
+Use explicit `rename` when:
 
-- Cần đổi RDN hoặc parent theo thao tác ModifyDN của server.
-- Muốn tận dụng cơ chế referential integrity/linked attributes đã cấu hình.
-- Cần kiểm soát rõ old DN và new DN.
-- Muốn tách việc đổi vị trí entry khỏi việc cập nhật các attribute nghiệp vụ khác.
+- You need to change an RDN or parent using the server's `ModifyDN` operation.
+- You want to leverage configured referential integrity / linked attributes.
+- You need explicit control over `oldDn` and `newDn`.
+- You want to separate moving the entry from updating other business attributes.
 
-Ví dụ:
+Example:
 
 ~~~java
 ldapTemplate.rename(oldDn, newDn);
 ~~~
 
-Sau rename, object Java đã nạp trước đó có thể vẫn giữ DN cũ. Hãy đọc lại entry theo DN mới, xác minh stable ID nếu có và cập nhật field `@Id`/mapping nội bộ theo trạng thái mới.
+After a rename, previously loaded Java objects still hold the old DN. Re-read the entry at the new DN, verify any stable ID, and update `@Id`/internal mappings to reflect the new state.
 
-## 8. Delete: xóa entry theo ODM
+## 8. Delete: Deleting Entries via ODM
 
-### 8.1. Xóa object đã đọc
+### 8.1. Deleting a loaded object
 
 ~~~java
 PersonEntry person = ldapTemplate.findByDn(dn, PersonEntry.class);
@@ -570,131 +570,131 @@ PersonEntry person = ldapTemplate.findByDn(dn, PersonEntry.class);
 ldapTemplate.delete(person);
 ~~~
 
-`LdapTemplate.delete(Object)` lấy DN từ field `@Id`; nếu không có DN tường minh, ODM có thể tính DN từ các field `@DnAttribute`.
+`LdapTemplate.delete(Object)` reads the DN from `@Id`; if no explicit DN is present, ODM can compute the DN from `@DnAttribute` fields.
 
-Delete yêu cầu entry tồn tại và bind identity có quyền xóa. Nếu entry đã bị xóa hoặc DN không hợp lệ, server/provider có thể trả lỗi.
+Delete requires the entry to exist and the bind identity to have delete permissions. If the entry was already deleted or the DN is invalid, the server/provider returns an error.
 
-### 8.2. Delete theo repository
+### 8.2. Deleting via repository
 
 ~~~java
 personRepository.delete(person);
 personRepository.deleteById(dn);
 ~~~
 
-Repository cung cấp các method CRUD chuẩn. `deleteById` sử dụng DN làm ID. Nếu ứng dụng cần xác minh trước khi xóa, nên thực hiện kiểm tra nghiệp vụ và quyền tại service layer thay vì để controller gọi thẳng repository.
+The repository provides standard CRUD methods. `deleteById` uses the DN as ID. When pre-deletion checks are needed, perform business and authorization checks in the service layer rather than having controllers call the repository directly.
 
-### 8.3. LDAP không tự cascade delete như ORM
+### 8.3. LDAP does not auto-cascade deletes like an ORM
 
-Nếu entry có child entries, server LDAP thông thường không cho phép xóa parent trước khi xử lý các entry con. Ví dụ:
+If an entry has child entries, standard LDAP servers refuse to delete the parent before child entries are handled. Example:
 
 ~~~text
 ou=people,dc=example,dc=org
 └── uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Không thể giả định xóa `ou=people` sẽ tự xóa Alice. Với subtree, cần quy trình rõ ràng:
+You cannot assume deleting `ou=people` automatically deletes Alice. For subtrees, establish an explicit workflow:
 
-1. Xác định phạm vi subtree được phép xóa.
-2. Liệt kê descendants và các DN references liên quan.
-3. Xử lý child entries theo thứ tự phù hợp, thường từ leaf lên parent.
-4. Cập nhật/xóa references ở các entry khác theo chính sách.
-5. Xóa parent sau khi không còn child.
-6. Xác minh kết quả và ghi audit.
+1. Define the subtree scope authorized for deletion.
+2. List descendants and related DN references.
+3. Process child entries in proper order, typically leaf-to-parent.
+4. Update/remove references on other entries per policy.
+5. Delete the parent once no children remain.
+6. Verify the outcome and write audit logs.
 
-Không dùng `deleteAll()` trên repository trong một service nghiệp vụ thông thường; đây là thao tác có phạm vi rộng và có thể xóa toàn bộ entity thuộc repository base.
+Never call `deleteAll()` on a repository in an ordinary business service; it is broad in scope and can delete every entity under the repository base.
 
-### 8.4. Delete và tham chiếu từ entry khác
+### 8.4. Delete and references from other entries
 
-LDAP không tự đảm bảo mọi attribute chứa DN sẽ được cập nhật hoặc xóa khi entry đích bị xóa. Tùy server, overlay hoặc linked attributes có thể hỗ trợ một số quan hệ; các custom attributes có thể không được quản lý.
+LDAP does not automatically guarantee that every attribute holding a DN is updated or removed when the target entry is deleted. Depending on the server, overlays or linked attributes may maintain some relationships; custom attributes may remain unmanaged.
 
-Trước khi xóa user, kiểm tra:
+Before deleting a user, inspect:
 
-- `member` và `uniqueMember` của các nhóm.
+- `member` and `uniqueMember` on groups.
 - `manager`, `owner`, `seeAlso`.
 - Custom DN-valued attributes.
-- Database và cache bên ngoài.
-- Các hệ thống tích hợp sử dụng DN.
+- External databases and caches.
+- Integrated systems referencing DNs.
 
-Nếu quan hệ cần được duy trì, hãy xóa/thay reference theo workflow có kiểm tra. Không giả định `ldapTemplate.delete(person)` sẽ cascade sang mọi group.
+If relationships must stay consistent, remove/replace references through a verified workflow. Never assume `ldapTemplate.delete(person)` cascades across every group.
 
-### 8.5. Xóa cứng hay vô hiệu hóa?
+### 8.5. Hard delete or disable?
 
-Một số hệ thống IAM không xóa entry ngay khi nhân viên nghỉ việc. Thay vào đó, chúng có thể khóa tài khoản, chuyển OU, xóa quyền hoặc giữ tombstone theo chính sách lưu trữ.
+Some IAM systems do not delete entries immediately when an employee leaves. Instead, they lock the account, move its OU, revoke entitlements, or keep a tombstone per retention policy.
 
-Các attribute vô hiệu hóa tài khoản khác nhau giữa directory vendor. Ví dụ một số thuộc tính account-control của Active Directory không có semantics tương đương trong OpenLDAP. Hãy dùng policy/attribute đúng server và nghiệp vụ; không tự đặt một attribute chung rồi cho rằng mọi directory hiểu như nhau.
+Account-disabling attributes vary across directory vendors. For instance, certain Active Directory account-control attributes have no direct equivalent in OpenLDAP. Use the policy and attributes suited to your server and business logic; never invent a generic attribute assuming every directory interprets it the same way.
 
-## 9. Repository `save`: create hay update?
+## 9. Repository `save`: Create or Update?
 
-### 9.1. Save phụ thuộc vào trạng thái mới của entity
+### 9.1. `save` depends on the entity's new-state detection
 
-`LdapRepository` kế thừa CRUD contract của Spring Data. Với implementation mặc định, repository cần quyết định entity là mới hay đã tồn tại để chọn create hoặc update.
+`LdapRepository` inherits Spring Data's CRUD contract. Under the default implementation, the repository must decide whether an entity is new or existing to choose create vs. update.
 
-Trong cách xác định mặc định, DN là ID của entity:
+Under default detection, the DN is the entity's ID:
 
-- ID chưa có (`null`): entity được xem là mới và luồng save gọi create.
-- ID đã có: entity được xem là đã tồn tại và luồng save gọi update.
-- Nếu entity triển khai `Persistable`, trạng thái `isNew()` có thể được dùng để điều khiển quyết định này.
+- ID absent (`null`): entity is treated as new and `save` invokes create.
+- ID present: entity is treated as existing and `save` invokes update.
+- If the entity implements `Persistable`, `isNew()` controls this decision.
 
-Điểm cần chú ý: ODM có thể tính DN từ `@DnAttribute` trong lúc create. Nếu dùng repository `save`, hãy kiểm tra cách entity được nhận diện là mới trong phiên bản Spring Data LDAP đang dùng. Khi cần chắc chắn thao tác là create hoặc update, gọi trực tiếp `ldapTemplate.create(...)` hoặc `ldapTemplate.update(...)` ở service phù hợp.
+Watch out: ODM can compute the DN from `@DnAttribute` during create. When using `repository.save`, check how new entities are detected in your Spring Data LDAP version. When you need certainty about whether an operation is create or update, call `ldapTemplate.create(...)` or `ldapTemplate.update(...)` directly in the appropriate service method.
 
-### 9.2. `save` không phải upsert nguyên tử
+### 9.2. `save` is not an atomic upsert
 
-Không coi `save` là SQL `INSERT ... ON CONFLICT DO UPDATE`. Việc xác định entity mới và thao tác LDAP là các bước có thể gặp race:
+Never treat `save` as SQL `INSERT ... ON CONFLICT DO UPDATE`. Detecting whether an entity is new and executing the LDAP operation are separate steps subject to race conditions:
 
 ~~~text
-Worker A: kiểm tra entity chưa tồn tại
-Worker B: tạo entry tại DN đó
-Worker A: gọi create
+Worker A: checks entity does not exist yet
+Worker B: creates entry at that DN
+Worker A: calls create
 LDAP server: entryAlreadyExists
 ~~~
 
-Nếu có nhiều writer, phải xử lý conflict theo nghiệp vụ. Không bắt mọi lỗi create rồi gọi update một cách mù quáng vì có thể cập nhật nhầm entry hoặc ghi đè dữ liệu của một đối tượng khác.
+When multiple writers exist, handle conflicts per business rules. Never catch every create failure and blindly call update, as doing so can update the wrong entry or overwrite another object's data.
 
-### 9.3. `saveAll` không tạo transaction cho toàn bộ batch
+### 9.3. `saveAll` does not create a transaction for the entire batch
 
-`saveAll` thuận tiện khi lưu nhiều object, nhưng không có nghĩa tất cả LDAP operations trở thành một transaction nguyên tử. Nếu entry thứ 5 thất bại, các entry trước đó có thể đã được ghi thành công.
+`saveAll` is convenient for persisting multiple objects, yet it does not wrap all LDAP operations in an atomic transaction. If the 5th entry fails, the preceding entries may already be committed.
 
-Với batch lớn:
+For large batches:
 
-- Xác định trạng thái thành công/thất bại theo từng entry.
-- Dùng stable identifier và idempotent handling.
-- Lưu progress nếu cần resume.
-- Không đánh dấu cả batch thành công chỉ vì một số entry đã ghi được.
+- Track success/failure status per entry.
+- Use stable identifiers and idempotent handling.
+- Persist progress if resumption is needed.
+- Never mark an entire batch successful simply because some entries wrote cleanly.
 
-## 10. Lỗi thường gặp khi thực hiện ODM CRUD
+## 10. Common Errors During ODM CRUD
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Resolution |
 | --- | --- | --- |
-| Entry đã tồn tại khi create | DN bị trùng hoặc create được gọi hai lần | Đọc lại theo DN/stable ID và phân giải conflict |
-| Không tính được DN | Thiếu `@Id` và `@DnAttribute` không đủ dữ liệu | Bổ sung DN hoặc field RDN hợp lệ |
-| Parent không tồn tại | Base/OU đích chưa được tạo | Tạo parent theo thứ tự và kiểm tra naming context |
-| ObjectClass violation | Thiếu MUST attribute hoặc object class không hợp schema | Kiểm tra schema và fixture |
-| Insufficient access rights | Bind identity thiếu quyền Add/Modify/Delete | Cấp quyền tối thiểu trên đúng subtree/attribute |
-| Attribute syntax error | Java type hoặc giá trị không đúng LDAP syntax | Kiểm tra converter, binary và multivalue mapping |
-| Entry không tìm thấy khi update | DN sai, entry bị move/xóa hoặc ID stale | Resolve lại theo stable ID và trạng thái nguồn |
-| Delete bị từ chối | Entry có child hoặc ACL không cho phép | Xử lý subtree/permission theo policy |
-| Update xóa field ngoài ý muốn | Entity không đầy đủ hoặc null/empty mapping chưa được hiểu | Đọc đầy đủ entity và test null/empty semantics |
-| Move làm mất group reference | ODM update thực hiện unbind/bind | Dùng ModifyDN khi cần semantics server và reconcile references |
-| Lỗi giao tiếp sau write | Không biết server đã commit hay chưa | Đọc lại DN và attributes trước khi retry |
+| Entry already exists on create | Duplicate DN or create invoked twice | Re-read by DN/stable ID and resolve conflict |
+| Cannot compute DN | Missing `@Id` and insufficient `@DnAttribute` data | Supply DN or valid RDN fields |
+| Parent does not exist | Target base/OU not yet created | Create parents in order and check naming context |
+| ObjectClass violation | Missing `MUST` attribute or schema-incompatible object class | Check schema and fixtures |
+| Insufficient access rights | Bind identity lacks Add/Modify/Delete permission | Grant least-privilege rights on exact subtree/attributes |
+| Attribute syntax error | Java type or value violates LDAP syntax | Check converters, binary, and multi-value mappings |
+| Entry not found on update | Wrong DN, entry moved/deleted, or stale ID | Re-resolve via stable ID and source state |
+| Delete rejected | Entry has children or ACL denies | Handle subtree/permissions per policy |
+| Update unexpectedly deletes fields | Incomplete entity or misunderstood null/empty mapping | Read full entity and test null/empty semantics |
+| Move breaks group references | ODM update performed unbind/bind | Use `ModifyDN` when server semantics are needed and reconcile references |
+| Communication error after write | Unknown whether server committed | Re-read DN and attributes before retrying |
 
-### 10.1. CommunicationException sau create/update/delete
+### 10.1. `CommunicationException` after create/update/delete
 
-Nếu client mất kết nối trong lúc ghi, response có thể bị mất sau khi server đã xử lý operation. Không retry mù quáng.
+If the client loses the connection during a write, the response may be lost after the server already executed the operation. Never retry blindly.
 
-- **Create:** lookup DN đích và xác minh stable ID/attributes. Nếu entry đã được tạo đúng, coi bước create đã hoàn thành.
-- **Update:** đọc lại entry và so sánh các attribute cần thay đổi.
-- **Delete:** lookup DN; xác minh entry đã vắng mặt và không phải một endpoint/replica khác đang trả dữ liệu cũ.
-- Nếu không thể xác định trạng thái, giữ operation ở trạng thái chưa rõ và đối soát trước khi tiếp tục.
+- **Create:** look up the target DN and verify its stable ID/attributes. If the entry was already created accurately, treat create as complete.
+- **Update:** re-read the entry and compare target attributes.
+- **Delete:** look up the DN; confirm the entry is absent and not merely stale data from a different endpoint/replica.
+- If state cannot be determined, keep the operation in an unknown state and reconcile before proceeding.
 
-Với thao tác có tác động nhiều entry, cần lưu operation ID và trạng thái từng bước. LDAP không mặc định cung cấp transaction ACID xuyên nhiều entry; `@Transactional` của database ứng dụng không tự bao trùm LDAP.
+For operations affecting multiple entries, record an operation ID and per-step status. LDAP does not provide multi-entry ACID transactions by default; an application database's `@Transactional` does not encompass LDAP.
 
-## 11. Kiểm thử ODM create, update và delete
+## 11. Testing ODM `create`, `update`, and `delete`
 
-Unit test có thể kiểm tra service gọi đúng method, nhưng integration test với LDAP directory mới xác minh được schema, DN, objectClass và ACL thực tế.
+Unit tests can verify the service invokes the right methods, while integration tests against an LDAP directory are needed to verify actual schema, DNs, `objectClass`, and ACLs.
 
-### 11.1. Fixture LDIF
+### 11.1. LDIF Fixture
 
-Một fixture tối thiểu:
+A minimal fixture:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -703,11 +703,11 @@ objectClass: organizationalUnit
 ou: people
 ~~~
 
-Root `dc=example,dc=org` phải được tạo bởi directory bootstrap hoặc fixture trước đó. Không nạp lại entry root nếu test server đã có sẵn.
+The root `dc=example,dc=org` must already be created by directory bootstrap or an earlier fixture. Do not reload the root entry if the test server already has it.
 
-### 11.2. Integration test vòng đời CRUD
+### 11.2. Integration test for CRUD lifecycle
 
-Ví dụ với `LdapTemplate`:
+Example with `LdapTemplate`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -760,139 +760,139 @@ class PersonOdmIntegrationTest {
 }
 ~~~
 
-Test giả định `PersonEntry` sử dụng `@Entry(base="ou=people")`, `@DnAttribute("uid")` và fixture OU đã tồn tại. Dùng UID riêng cho từng test để tránh xung đột. Trong suite thực tế, nên xác minh entry không còn bằng lookup DN cụ thể và xử lý exception “not found” theo đúng phiên bản Spring LDAP.
+This test assumes `PersonEntry` uses `@Entry(base="ou=people")`, `@DnAttribute("uid")`, and the OU fixture already exists. Use unique UIDs per test to avoid collisions. In a real suite, verify absence via specific DN lookup and handle the "not found" exception matching your Spring LDAP version.
 
-### 11.3. Test schema và collision
+### 11.3. Schema and collision tests
 
-Tạo các test riêng cho:
+Write dedicated tests for:
 
-- Thiếu `sn` hoặc `cn` bắt buộc.
-- DN đã tồn tại.
-- Parent OU không tồn tại.
-- `objectClass` không được schema hỗ trợ.
-- Giá trị attribute sai syntax.
-- Bind identity chỉ đọc.
-- DN được tính từ `@DnAttribute` khi field thiếu.
-- Field `@Transient` không được ghi.
-- Field `@DnAttribute` đồng thời map attribute theo đúng annotation.
+- Missing required `sn` or `cn`.
+- Already-existing DN.
+- Non-existent parent OU.
+- Unsupported `objectClass` in schema.
+- Attribute value violating syntax.
+- Read-only bind identity.
+- DN computation from `@DnAttribute` when field is missing.
+- `@Transient` field not written to directory.
+- `@DnAttribute` field also mapping the attribute per annotations.
 
-Các test này giúp phát hiện lỗi mapping trước khi triển khai lên directory dùng chung.
+These tests catch mapping errors before deploying to shared directories.
 
-### 11.4. Test hành vi update khi DN thay đổi
+### 11.4. Testing update behavior when the DN changes
 
-Nếu class sử dụng `@DnAttribute`, hãy kiểm thử riêng hai tình huống:
+If a class uses `@DnAttribute`, test two scenarios separately:
 
-1. Chỉ đổi email: ODM update chỉ sửa attribute và giữ DN.
-2. Đổi field cấu thành DN: xác minh implementation đang dùng thực hiện move theo semantics ODM, và kiểm tra references liên quan.
+1. Changing only email: ODM update modifies only the attribute and preserves the DN.
+2. Changing a DN-forming field: verify the implementation performs the move per ODM semantics and inspect related references.
 
-Nếu nghiệp vụ cần server-side ModifyDN, test phải gọi `LdapTemplate.rename` và xác minh hành vi của đúng LDAP vendor. Không dùng kết quả test ODM unbind/bind để kết luận server referential integrity đã hoạt động.
+If business logic requires server-side `ModifyDN`, tests must call `LdapTemplate.rename` and verify behavior on the actual LDAP vendor. Never use an ODM unbind/bind test result to conclude server referential integrity works.
 
-### 11.5. Test delete với entry có child
+### 11.5. Testing delete on entries with children
 
-Tạo một OU có entry con, thử delete parent và xác minh server từ chối theo semantics của directory. Sau đó xóa child rồi xóa parent theo thứ tự phù hợp. Test này ngăn ứng dụng giả định có cascade delete.
+Create an OU containing a child entry, try deleting the parent, and verify the server rejects it per directory semantics. Then delete the child and parent in order. This prevents the application from assuming cascade deletes exist.
 
-## 12. Bảo mật khi ghi dữ liệu directory
+## 12. Security When Writing Directory Data
 
-- Chỉ cấp quyền Add, Modify, Delete trên đúng OU và attribute mà service cần.
-- Tách bind identity đọc khỏi identity ghi nếu nghiệp vụ và kiến trúc yêu cầu.
-- Dùng LDAPS/StartTLS và xác minh certificate/hostname.
-- Không ghi password, token hoặc secret attribute vào entity ODM dùng chung.
-- Validate DN và naming attribute trước khi create/move.
-- Dùng filter builder cho các truy vấn kiểm tra trước khi ghi.
-- Không log toàn bộ entity hoặc `Attributes` nếu có dữ liệu nhạy cảm.
-- Ghi audit operation ID, stable ID, DN và loại thay đổi theo chính sách bảo vệ dữ liệu.
-- Kiểm soát quyền xóa và subtree delete chặt hơn quyền update attribute thông thường.
+- Grant Add, Modify, and Delete permissions only on the specific OUs and attributes the service needs.
+- Separate read bind identities from write bind identities if business and architecture require.
+- Use LDAPS/StartTLS and verify certificates/hostnames.
+- Never include passwords, tokens, or secret attributes in shared ODM entities.
+- Validate DNs and naming attributes before create/move.
+- Use filter builders for pre-write queries.
+- Never log full entities or `Attributes` when sensitive data is present.
+- Audit operation ID, stable ID, DN, and change type per data-protection policies.
+- Gate delete and subtree-delete permissions more strictly than routine attribute updates.
 
-ODM chỉ giúp mapping. Nó không thay thế authorization ở application service hoặc ACL ở LDAP server.
+ODM only handles mapping. It does not replace authorization in application services or ACLs on the LDAP server.
 
-## 13. Checklist trước khi đưa CRUD ODM lên production
+## 13. Pre-Production Checklist for ODM CRUD
 
 **Mapping**
 
-- [ ] Entity có `@Entry` và `@Id Name`.
-- [ ] `objectClasses` phù hợp schema và các attribute được quản lý.
-- [ ] Field được ánh xạ rõ bằng `@Attribute`, `@DnAttribute` hoặc `@Transient`.
-- [ ] Binary/multivalue attributes có kiểu Java và converter phù hợp.
-- [ ] DN được tính hoặc gán rõ ràng.
+- [ ] Entity has `@Entry` and `@Id Name`.
+- [ ] `objectClasses` match the schema and managed attributes.
+- [ ] Fields are explicitly mapped via `@Attribute`, `@DnAttribute`, or `@Transient`.
+- [ ] Binary/multi-valued attributes use appropriate Java types and converters.
+- [ ] DN is computed or assigned explicitly.
 
 **Create/update**
 
-- [ ] Parent tồn tại và DN không collision.
-- [ ] MUST attributes có giá trị.
-- [ ] Create không bị hiểu nhầm thành upsert.
-- [ ] Update dùng object đầy đủ, không dùng sparse patch ngoài ý muốn.
-- [ ] Null/empty attribute semantics đã được kiểm thử.
-- [ ] Nếu DN thay đổi, đã chọn rõ ODM move hay LDAP ModifyDN.
-- [ ] References và stable ID được xử lý sau rename/move.
+- [ ] Parent exists and DN does not collide.
+- [ ] `MUST` attributes have values.
+- [ ] Create is not mistaken for upsert.
+- [ ] Update uses the full object, avoiding unintended sparse patches.
+- [ ] Null/empty attribute semantics have been tested.
+- [ ] If the DN changes, explicitly chose ODM move vs. LDAP `ModifyDN`.
+- [ ] References and stable IDs are handled after rename/move.
 
 **Delete**
 
-- [ ] Xác minh đúng entry và quyền xóa.
-- [ ] Kiểm tra child entries và subtree.
-- [ ] Kiểm tra DN references từ group và entry khác.
-- [ ] Không dựa vào cascade delete.
-- [ ] Có audit và chính sách phục hồi phù hợp.
+- [ ] Verified exact entry and delete permissions.
+- [ ] Checked child entries and subtrees.
+- [ ] Checked DN references from groups and other entries.
+- [ ] Did not rely on cascade delete.
+- [ ] Appropriate auditing and recovery policies exist.
 
-**Vận hành**
+**Operations**
 
-- [ ] Có integration test với directory đúng vendor/schema.
-- [ ] Xử lý lỗi giao tiếp sau write bằng read-back/reconciliation.
-- [ ] Không giả định transaction bao trùm nhiều entry.
-- [ ] Credential lấy từ secret store và không xuất hiện trong log.
+- [ ] Integration tests exist against the matching directory vendor/schema.
+- [ ] Post-write communication errors handled with read-back/reconciliation.
+- [ ] No assumption of multi-entry transactions.
+- [ ] Credentials sourced from secret store and absent from logs.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Dùng annotation `@Id` của JPA/Spring Data | ODM không nhận đúng DN | Dùng `org.springframework.ldap.odm.annotations.Id` |
-| Thiếu `@Entry` hoặc `@Id` | Entity không đủ metadata | Khai báo hai annotation bắt buộc |
-| Khai báo thiếu objectClass | ODM không quản lý đúng các field/schema | Khai báo các object class cần thiết |
-| Cho rằng mọi field Java đều chỉ tồn tại trong RAM | Field không annotation có thể được map thành attribute | Dùng `@Transient` cho field không persistent |
-| Chỉ dùng `@DnAttribute` nhưng quên `@Transient` | Field DN-only có thể được map thành LDAP attribute | Kết hợp annotation đúng mục đích |
-| Gọi create như upsert | Entry collision hoặc ghi sai trạng thái | Phân biệt create và update |
-| Dùng entity rỗng để update | Có thể xóa hoặc thay đổi attribute ngoài ý muốn | Đọc entity đầy đủ rồi mutate |
-| Coi update đổi DN là ModifyDN | References/operational behavior khác dự kiến | Dùng `LdapTemplate.rename` khi cần ModifyDN |
-| Xóa parent có child | Directory từ chối xóa | Xử lý descendants trước |
-| Nghĩ delete tự xóa group references | Dangling DN references | Reconcile references riêng |
-| Retry write ngay sau timeout | Ghi lặp hoặc xử lý sai trạng thái | Đọc lại directory trước khi retry |
-| Dùng một bind identity admin cho mọi CRUD | Tăng phạm vi thiệt hại khi credential lộ | Least privilege và tách quyền |
+| Using JPA/Spring Data `@Id` annotation | ODM fails to recognize the DN properly | Use `org.springframework.ldap.odm.annotations.Id` |
+| Missing `@Entry` or `@Id` | Entity lacks required metadata | Declare both required annotations |
+| Incomplete `objectClass` declaration | ODM fails to manage fields/schema properly | Declare all required object classes |
+| Assuming Java fields stay in RAM by default | Unannotated fields may be mapped as attributes | Use `@Transient` for non-persistent fields |
+| Using `@DnAttribute` without `@Transient` | DN-only field may be written as an LDAP attribute | Combine annotations per intent |
+| Calling create as an upsert | Entry collisions or wrong state writes | Distinguish create and update |
+| Using an empty entity for update | May unintentionally delete or overwrite attributes | Read full entity then mutate |
+| Treating DN-changing update as `ModifyDN` | Reference/operational behavior differs from expectations | Use `LdapTemplate.rename` when `ModifyDN` is needed |
+| Deleting a parent with children | Directory rejects deletion | Process descendants first |
+| Assuming delete clears group references | Dangling DN references | Reconcile references separately |
+| Retrying write immediately after timeout | Duplicate writes or wrong state handling | Re-read directory before retrying |
+| Using one admin bind identity for all CRUD | Increases blast radius if credentials leak | Least privilege and role separation |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. ODM trong Spring LDAP giải quyết vấn đề gì?
-2. Vì sao `@Entry` và `@Id` là bắt buộc?
-3. Field `@Id` phải có kiểu dữ liệu nào?
-4. `@Attribute` và `@DnAttribute` khác nhau như thế nào?
-5. Vì sao field `@DnAttribute` vẫn có thể được map thành LDAP attribute?
-6. Khi nào cần dùng `@Transient`?
-7. Spring LDAP lấy `objectClass` nào khi tạo entry ODM?
-8. Vì sao schema MUST attributes ảnh hưởng trực tiếp tới create?
-9. `LdapTemplate.create` có tự update khi DN đã tồn tại không?
-10. `LdapTemplate.update` tạo LDAP Modify như thế nào khi DN không đổi?
-11. Khi nào ODM update có thể di chuyển entry?
-12. Vì sao move theo ODM unbind/bind khác với LDAP ModifyDN?
-13. Khi nào nên gọi `LdapTemplate.rename` trực tiếp?
-14. Vì sao update nên bắt đầu từ entity đã đọc đầy đủ?
-15. `LdapRepository.save` quyết định create/update theo trạng thái nào?
-16. Vì sao `save` không phải một upsert nguyên tử?
-17. `LdapTemplate.delete` lấy DN từ đâu?
-18. Vì sao LDAP không tự cascade delete entry con?
-19. Các group references có được tự cập nhật khi xóa entry không?
-20. Làm thế nào kiểm thử partial failure khi update nhiều entry?
-21. Khi `CommunicationException` xảy ra sau create, cần xác minh điều gì trước khi retry?
-22. Vì sao `@Transactional` của database không bao trùm LDAP CRUD?
-23. Những quyền LDAP nào cần tách giữa reader và writer?
-24. Hãy thiết kế integration test cho vòng đời create-read-update-delete.
+1. What problem does ODM solve in Spring LDAP?
+2. Why are `@Entry` and `@Id` required?
+3. What data type must the `@Id` field have?
+4. How do `@Attribute` and `@DnAttribute` differ?
+5. Why can an `@DnAttribute` field still be mapped as an LDAP attribute?
+6. When is `@Transient` required?
+7. Which `objectClass` values does Spring LDAP use when creating an ODM entry?
+8. Why do schema `MUST` attributes directly affect `create`?
+9. Does `LdapTemplate.create` automatically update when the DN already exists?
+10. How does `LdapTemplate.update` generate LDAP Modify operations when the DN is unchanged?
+11. When can an ODM update move an entry?
+12. Why does an ODM unbind/bind move differ from LDAP `ModifyDN`?
+13. When should `LdapTemplate.rename` be called directly?
+14. Why should an update start from a fully loaded entity?
+15. Based on what state does `LdapRepository.save` choose create vs. update?
+16. Why is `save` not an atomic upsert?
+17. Where does `LdapTemplate.delete` get the DN?
+18. Why doesn't LDAP auto-cascade delete child entries?
+19. Are group references automatically updated when an entry is deleted?
+20. How do you test partial failures when updating multiple entries?
+21. When `CommunicationException` occurs after create, what must be verified before retrying?
+22. Why doesn't database `@Transactional` cover LDAP CRUD?
+23. Which LDAP permissions should be separated between readers and writers?
+24. Design an integration test for the create-read-update-delete lifecycle.
 
-## 16. Tổng kết
+## 16. Summary
 
-Spring LDAP ODM ánh xạ entry LDAP thành object Java thông qua `@Entry`, `@Id`, `@Attribute`, `@DnAttribute` và `@Transient`. `LdapTemplate.create`, `update`, `delete` cung cấp các thao tác ghi dựa trên metadata đó; Spring Data LDAP repository bổ sung giao diện CRUD dùng DN (`Name`) làm ID.
+Spring LDAP ODM maps LDAP entries to Java objects via `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient`. `LdapTemplate.create`, `update`, and `delete` provide write operations driven by that metadata; Spring Data LDAP repositories add a CRUD interface using the DN (`Name`) as ID.
 
-Create tạo entry mới theo DN và object class; update đọc trạng thái hiện tại rồi tạo các modification cần thiết; delete xóa entry được xác định bằng DN. Schema, parent DN, quyền và attribute syntax vẫn phải hợp lệ. LDAP không tự cung cấp cascade delete hoặc transaction ACID cho nhiều entry như ORM quan hệ.
+Create builds a new entry per DN and object classes; update reads current state and generates the necessary modifications; delete removes the entry identified by DN. Schema, parent DN, permissions, and attribute syntax must still be valid. LDAP does not automatically provide cascade deletes or multi-entry ACID transactions like relational ORMs.
 
-Đặc biệt, khi DN tính từ `@DnAttribute` thay đổi, ODM update có thể di chuyển entry bằng unbind/bind. Nếu cần thao tác LDAP ModifyDN do server xử lý và muốn dựa vào referential integrity của directory, hãy dùng `LdapTemplate.rename` rõ ràng rồi xác minh các references. Với CRUD production, luôn đọc lại trạng thái sau ghi, xử lý lỗi giao tiếp theo hướng đối soát, kiểm thử đúng vendor/schema và cấp quyền tối thiểu.
+In particular, when a DN computed from `@DnAttribute` changes, ODM update may move the entry via unbind/bind. When server-side LDAP `ModifyDN` semantics and directory referential integrity are required, call `LdapTemplate.rename` explicitly and verify references afterward. For production CRUD, always re-read state after writes, reconcile communication errors, test against the right vendor/schema, and enforce least privilege.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html).
 - [Spring LDAP API — LdapOperations (`create`, `update`, `delete`)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html).

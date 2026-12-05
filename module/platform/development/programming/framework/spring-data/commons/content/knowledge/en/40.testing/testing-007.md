@@ -1,67 +1,67 @@
-# Kiểm thử offset/keyset scrolling với giá trị trùng hoặc null
+# Testing Offset/Keyset Scrolling with Duplicate or Null Values
 
-## 1. Mục tiêu kiểm thử là tính đầy đủ của cả chuỗi window
+## 1. The Test Goal Is Completeness Across the Entire Window Chain
 
-Trong chương **Kiểm thử** của **SPRING_DATA_COMMONS**, scrolling cần được kiểm tra như một chuỗi truy vấn tiếp nối, không chỉ như một lần lấy vài bản ghi. Các abstraction như Window và ScrollPosition giúp diễn đạt quá trình duyệt, nhưng khả năng hỗ trợ, cách tạo truy vấn và xử lý null vẫn phụ thuộc module cùng store cụ thể.
+In the **Testing** chapter of **SPRING_DATA_COMMONS**, scrolling must be tested as a chain of consecutive queries, not merely as a single fetch of a few records. Abstractions such as `Window` and `ScrollPosition` express the traversal process, while support, query generation, and null handling still depend on the concrete module and store.
 
-Một lần gọi trả về đúng ba phần tử chưa chứng minh rằng toàn bộ quá trình:
+A single call returning three right items does not prove that the overall process:
 
-- Không bỏ sót bản ghi tại ranh giới giữa hai window.
-- Không trả lặp lại cùng bản ghi.
-- Phân biệt đúng các bản ghi có cùng giá trị sort.
-- Xử lý null đúng chính sách đã chọn.
-- Dừng đúng khi hết dữ liệu.
+- Does not drop records at the boundary between two windows.
+- Does not return the same record twice.
+- Properly distinguishes records sharing the same sort value.
+- Handles nulls according to the chosen policy.
+- Stops accurately when data is exhausted.
 
-Hai rủi ro phổ biến là sort chưa tạo thứ tự toàn phần và cursor không đủ thông tin để xác định điểm tiếp nối.
+Two common risks are sorting that does not establish a total order and cursors lacking enough information to determine the continuation point.
 
 ~~~text
-Fixture có chủ đích
-  → Window đầu
-    → position của phần tử cuối
-      → Window tiếp theo
+Purposeful fixture
+  → First window
+    → position of the last element
+      → Next window
         → ...
-          → Đối chiếu toàn bộ ID với kết quả mong đợi độc lập
+          → Compare all IDs against an independent expected result
 ~~~
 
-Bài này dùng tập dữ liệu tĩnh làm cơ sở trước, sau đó mở rộng sang null và dữ liệu thay đổi giữa các lần gọi.
+This lesson uses a static dataset as the baseline first, then extends to nulls and data changing between calls.
 
-## 2. Phân biệt offset với keyset
+## 2. Distinguish Offset from Keyset
 
-### Offset xác định vị trí theo số phần tử đã đi qua
+### Offset Identifies Position by the Number of Elements Passed
 
-Offset scrolling tiếp nối bằng vị trí trong tập kết quả đã sắp xếp. Store có thể cần duyệt hoặc bỏ qua phần dữ liệu trước offset; chi phí thực tế phụ thuộc engine, index và kế hoạch thực thi.
+Offset scrolling continues by position within the sorted result set. The store may need to scan or skip data before the offset; actual cost depends on the engine, indexes, and execution plan.
 
-Với tập kết quả tĩnh có thứ tự ổn định:
+With a static result set under a stable order:
 
 ~~~text
 [101, 102, 103] [104, 105, 106] [107, 108]
        window 1       window 2    window 3
 ~~~
 
-Sau window đầu, ứng dụng lấy position của phần tử cuối để bắt đầu window tiếp theo.
+After the first window, the application takes the position of the last item to start the next window.
 
-### Keyset xác định vị trí theo giá trị khóa sắp xếp
+### Keyset Identifies Position by Sort Key Values
 
-Keyset scrolling dùng các giá trị sort tại vị trí đã đi qua để tạo điều kiện tiếp nối. Với thứ tự score ASC, id ASC, điểm tiếp nối có thể được hiểu bằng cặp:
+Keyset scrolling uses the sort values at the visited position to form a continuation condition. With ordering `score ASC, id ASC`, the continuation point can be understood as the pair:
 
 ~~~text
 (score = 10, id = 103)
 ~~~
 
-Nếu các giá trị đều khác null và thứ tự là tăng dần, điều kiện tiếp nối về mặt logic là:
+If all values are non-null and ordering is ascending, the logical continuation condition is:
 
 ~~~sql
 score > 10
 or (score = 10 and id > 103)
 ~~~
 
-Đây là minh họa logic so sánh, không phải SQL mà mọi module bắt buộc phải sinh ra.
+This is an illustration of comparison logic, not SQL that every module is required to emit.
 
-Nếu cursor chỉ có score bằng 10, điều kiện score > 10 sẽ làm mất các bản ghi còn lại có score bằng 10. Đổi thành score >= 10 có thể trả lại dữ liệu đã duyệt.
+If the cursor only carried `score = 10`, the condition `score > 10` would drop the remaining records with `score = 10`. Changing it to `score >= 10` could re-return already visited data.
 
-## 3. Giá trị trùng cần khóa phân định duy nhất
+## 3. Duplicate Values Need a Unique Tie-Breaker Key
 
-Giả sử chỉ sort theo score:
+Suppose we sort only by `score`:
 
 | ID | Score |
 | --- | --- |
@@ -71,63 +71,63 @@ Giả sử chỉ sort theo score:
 | 104 | 10 |
 | 105 | 20 |
 
-Bốn bản ghi đầu cùng score. Nếu kích thước window là 3, nhóm trùng cắt ngang ranh giới window, rất phù hợp để làm lộ lỗi tiếp nối.
+The first four records share the same score. With window size 3, the duplicate group straddles the window boundary, making it well suited to expose continuation bugs.
 
-Dùng thứ tự:
+Use the ordering:
 
 ~~~text
 score ASC, id ASC
 ~~~
 
-ID duy nhất phân định các phần tử cùng score. Với tập dữ liệu không đổi, mỗi phần tử có một vị trí xác định trong thứ tự này.
+A unique ID differentiates items sharing the same score. With an unchanging dataset, every item has a deterministic position in this ordering.
 
-Một số module có cơ chế bổ sung khóa định danh cho keyset theo hợp đồng riêng. Khi viết test, nên biết rõ effective sort và có thể khai báo ID tường minh để kỳ vọng dễ đọc. Không lấy hành vi ngầm của một module làm cam kết cho mọi store.
+Some modules have mechanisms that automatically append an identifier key for keyset scrolling under their own contract. When writing tests, know the effective sort and consider declaring ID explicitly so expectations stay readable. Do not treat one module's implicit behavior as a guarantee across all stores.
 
-### Offset cũng cần thứ tự ổn định
+### Offset Also Needs Stable Ordering
 
-Offset không tránh được vấn đề trùng sort. Khi database được phép đổi thứ tự các hàng cùng score giữa các truy vấn, offset có thể cắt các nhóm theo cách khác nhau.
+Offset does not escape duplicate-sort issues. When a database is free to reorder rows sharing the same score between queries, offset can slice groups inconsistently.
 
-Do đó, với cả hai chiến lược, hãy kiểm tra:
+Therefore, for both strategies, verify:
 
-1. Có sort tường minh.
-2. Sort đủ để phân định duy nhất các kết quả cần duyệt.
-3. Các lần tiếp nối giữ nguyên filter, sort và cách diễn giải dữ liệu.
-4. Projection trả về đủ dữ liệu để trích xuất position nếu dùng keyset.
+1. There is an explicit sort.
+2. The sort uniquely orders the results being traversed.
+3. Subsequent calls keep the same filter, sort, and data interpretation.
+4. Projections return enough data to extract the position when using keyset.
 
-## 4. Ngữ nghĩa độc quyền của ScrollPosition
+## 4. Exclusive Semantics of `ScrollPosition`
 
-ScrollPosition thể hiện điểm đã đi qua; việc tiếp nối là **exclusive**, nghĩa là không lấy lại phần tử tại điểm đó.
+`ScrollPosition` represents a point already passed; continuation is **exclusive**, meaning the item at that point is not fetched again.
 
-Hai cách khởi đầu offset sau không tương đương:
+The following two offset starting positions are not equivalent:
 
 ~~~java
 ScrollPosition initial = ScrollPosition.offset();
 ScrollPosition afterFirst = ScrollPosition.offset(0L);
 ~~~
 
-- offset() biểu diễn vị trí khởi đầu, chưa bỏ qua phần tử nào.
-- offset(0L) biểu diễn vị trí sau phần tử ở chỉ số 0, nên phần tử đầu tiên không được trả lại.
+- `offset()` represents the initial position, skipping no elements yet.
+- `offset(0L)` represents the position after the element at index 0, so the first element is not returned.
 
-Với tập ID đã sắp xếp từ 101 đến 108 và window size bằng 3:
+With sorted IDs from 101 to 108 and window size 3:
 
-| Position đầu vào | Window mong đợi |
+| Input position | Expected window |
 | --- | --- |
-| offset() | 101, 102, 103 |
-| offset(0L) | 102, 103, 104 |
+| `offset()` | 101, 102, 103 |
+| `offset(0L)` | 102, 103, 104 |
 
-Khi tiếp nối, cách ít phụ thuộc vào tính toán thủ công là:
+When continuing, the approach least prone to manual calculation errors is:
 
 ~~~java
 ScrollPosition nextPosition = window.positionAt(window.size() - 1);
 ~~~
 
-Chỉ gọi positionAt khi window có phần tử. Không lấy position ở chỉ số 0 để tiếp nối cả window, trừ khi chủ đích chỉ muốn bỏ qua phần tử đầu của window đó.
+Only call `positionAt` when the window contains elements. Do not take the position at index 0 to advance past an entire window unless you specifically intend to skip only the first element of that window.
 
-Không tạo lại keyset cursor chỉ từ một property trùng, và không thay position do window cung cấp bằng số trang tự tính.
+Do not reconstruct a keyset cursor from only a single duplicate property, and do not replace the position provided by the window with a manually computed page number.
 
-## 5. Fixture cơ sở: nhóm trùng lớn hơn window
+## 5. Baseline Fixture: Duplicate Group Larger Than the Window
 
-Chọn window size bằng 3 và dữ liệu sau:
+Choose window size 3 and the following data:
 
 | ID | Dataset | Score |
 | --- | --- | --- |
@@ -140,39 +140,39 @@ Chọn window size bằng 3 và dữ liệu sau:
 | 107 | duplicate-case | 20 |
 | 108 | duplicate-case | 30 |
 
-Kỳ vọng độc lập với repository đang kiểm thử:
+Expectation independent of the repository under test:
 
 ~~~text
 Window 1: [101, 102, 103]
 Window 2: [104, 105, 106]
 Window 3: [107, 108]
 
-Toàn bộ: [101, 102, 103, 104, 105, 106, 107, 108]
+All: [101, 102, 103, 104, 105, 106, 107, 108]
 ~~~
 
-Fixture này làm lộ:
+This fixture exposes:
 
-- Bỏ sót ID 104 nếu keyset chỉ tiếp nối bằng score > 10.
-- Lặp ID 101–103 nếu dùng điều kiện chưa loại điểm đã đi qua.
-- Lỗi offset lệch một phần tử.
-- Lỗi dừng khi kích thước window không bằng kích thước yêu cầu.
-- Giả định rằng mọi bản ghi cùng score đều nằm trong một window.
+- Dropping ID 104 if keyset continues only with `score > 10`.
+- Repeating IDs 101–103 if using a condition that fails to exclude the visited point.
+- Off-by-one offset errors.
+- Stopping prematurely when a window is smaller than the requested size.
+- Assuming all records with the same score fit inside a single window.
 
-Nên ghi fixture theo thứ tự khác thứ tự truy vấn để test không vô tình dựa vào thứ tự chèn. Oracle vẫn là danh sách ID được xác định từ yêu cầu, không phải kết quả của chính query đang được kiểm tra.
+Write fixtures in an order different from the query order so tests do not accidentally rely on insertion order. The oracle remains the ID list derived from requirements, not the output of the query under test itself.
 
-## 6. Repository minh họa và phạm vi store
+## 6. Sample Repository and Store Scope
 
-Các đoạn mã dùng Java 17, JUnit Jupiter, AssertJ và một module hỗ trợ Window cùng ScrollPosition. Ví dụ có thể triển khai bằng repository JPA phù hợp, nhưng không có nghĩa mọi module hoặc mọi dạng query đều hỗ trợ scrolling giống nhau.
+The snippets use Java 17, JUnit Jupiter, AssertJ, and a module supporting `Window` and `ScrollPosition`. The example can be implemented using a suitable JPA repository, though not every module or every query form supports scrolling identically.
 
-Giả sử domain ScrollItem có:
+Assume domain `ScrollItem` has:
 
 ~~~text
-id: Long, duy nhất và không null
-dataset: String, không null
-score: Integer, có thể null
+id: Long, unique and non-null
+dataset: String, non-null
+score: Integer, nullable
 ~~~
 
-Với biến thể JPA, domain cần được mapping thành entity, có constructor phù hợp và schema hỗ trợ các trường trên. ID trong fixture được ứng dụng cấp để kỳ vọng kiểm thử dễ xác định; đây không phải yêu cầu chung của scrolling.
+In a JPA variant, the domain class must be mapped as an entity with a suitable constructor and a schema supporting those fields. IDs in the fixture are application-assigned so test expectations are deterministic; this is not a general requirement of scrolling.
 
 ~~~java
 import org.springframework.data.domain.ScrollPosition;
@@ -196,19 +196,19 @@ public interface ScrollItemRepository
 }
 ~~~
 
-Ba phương thức phục vụ ba mục đích:
+The three methods serve three purposes:
 
-1. Duyệt tập chung, phù hợp để kiểm tra offset và các dữ liệu không null.
-2. Duyệt phần có score khác null bằng thứ tự score, id.
-3. Duyệt riêng phần score null nhưng **chỉ sort theo id không null**.
+1. Traverse the combined set, suitable for checking offset and non-null data.
+2. Traverse the subset with non-null scores ordered by `score`, `id`.
+3. Traverse only the null-score subset while **sorting solely by non-null `id`**.
 
-Phương thức thứ ba không yêu cầu cursor mang score null. Score là điều kiện lọc, không phải thành phần sort của truy vấn đó.
+The third method does not require the cursor to carry a null `score`. `score` is a filter condition, not a sort component of that query.
 
-Trước khi áp dụng, cần xác nhận module hỗ trợ kiểu phương thức, từ khóa và chiến lược scrolling đã chọn. Việc interface biên dịch không chứng minh implementation thật hỗ trợ toàn bộ khai báo.
+Before applying this, verify that the module supports the chosen method form, keywords, and scrolling strategy. An interface compiling does not prove the real implementation supports every declaration.
 
-## 7. Bộ thu thập window phải có cơ chế dừng
+## 7. Window Collector Must Have a Termination Guard
 
-Helper dưới đây dành cho integration test, sử dụng repository thật và domain có getId(). Nó ghi nhận cả ranh giới window lẫn danh sách ID.
+The helper below is meant for integration tests using a real repository and a domain with `getId()`. It records both window boundaries and the flattened ID list.
 
 ~~~java
 import java.util.ArrayList;
@@ -230,14 +230,14 @@ static ScrollTrace collectWindows(
     List<Long> ids = new ArrayList<>();
     ScrollPosition position = initialPosition;
 
-    // Giới hạn phù hợp với fixture nhỏ trong bài.
+    // Limit suited to the small fixture in this lesson.
     for (int step = 0; step < 20; step++) {
         Window<ScrollItem> window = fetch.apply(position);
 
         if (window.isEmpty()) {
             if (window.hasNext()) {
                 throw new AssertionError(
-                        "Window rỗng nhưng vẫn báo có phần tiếp theo");
+                        "Empty window still reports hasNext");
             }
             return new ScrollTrace(windows, ids);
         }
@@ -257,21 +257,21 @@ static ScrollTrace collectWindows(
     }
 
     throw new AssertionError(
-            "Vượt giới hạn window: có thể cursor không tiến triển");
+            "Window limit exceeded: cursor may not be advancing");
 }
 ~~~
 
-Helper dùng hasNext và positionAt của window, không đoán position từ độ dài danh sách đã thu được.
+The helper uses `hasNext` and `positionAt` from the window instead of guessing positions from the collected list length.
 
-Giới hạn vòng lặp giúp lỗi cursor không làm bộ test treo vô hạn. Trong fixture lớn hơn, cần chọn giới hạn theo dữ liệu thử nghiệm. Không dùng việc chạm giới hạn như một cách kết thúc thành công.
+The loop limit prevents a broken cursor from hanging the test suite indefinitely. On a larger fixture, choose a limit matching the test dataset. Never treat hitting the loop limit as a successful termination.
 
-Khi cần chẩn đoán, nên ghi thêm số lần gọi, position đầu vào và ID đầu/cuối mỗi window. Không chỉ log tổng số phần tử cuối cùng.
+When diagnosing failures, log the call count, input position, and first/last IDs of each window. Do not log only the final total element count.
 
-## 8. Kiểm thử cùng fixture với cả hai chiến lược
+## 8. Test the Same Fixture with Both Strategies
 
-Các đoạn test sau giả định repository được inject là bean thật, fixture đã được ghi và khả kiến đối với truy vấn. Nếu dùng JPA, cần quản lý flush, persistence context và transaction của test phù hợp; không thay repository bằng mock.
+The test snippets below assume the injected repository is a real bean and fixtures have been written and are visible to queries. With JPA, manage test flushing, persistence context, and transactions appropriately; do not replace the repository with a mock.
 
-### Offset với giá trị trùng
+### Offset with Duplicate Values
 
 ~~~java
 @Test
@@ -293,7 +293,7 @@ void offsetVisitsEveryDuplicateScoreRowOnce() {
 }
 ~~~
 
-### Keyset với cùng giá trị trùng
+### Keyset with the Same Duplicate Values
 
 ~~~java
 @Test
@@ -315,11 +315,11 @@ void keysetVisitsEveryDuplicateScoreRowOnce() {
 }
 ~~~
 
-Assertion trên toàn bộ danh sách đồng thời kiểm tra thứ tự, số lượng, thiếu và lặp. Chỉ kiểm tra tổng size bằng 8 là chưa đủ: một ID thiếu và một ID lặp vẫn có thể tạo đủ 8 phần tử.
+Asserting the full list simultaneously checks order, count, omissions, and duplicates. Asserting only total size 8 is insufficient: one missing ID plus one duplicated ID still produces 8 items.
 
-Cả hai test phải được đối chiếu với oracle độc lập. Chỉ so sánh kết quả offset bằng kết quả keyset có thể bỏ qua trường hợp hai implementation cùng sai.
+Both tests must be checked against an independent oracle. Comparing offset results only against keyset results can miss cases where both implementations are wrong.
 
-### Kiểm thử vị trí ban đầu
+### Testing the Initial Position
 
 ~~~java
 @Test
@@ -342,43 +342,43 @@ void explicitOffsetZeroSkipsTheFirstRow() {
 }
 ~~~
 
-Test này tách riêng một lỗi off-by-one thường bị che bởi vòng lặp nhiều window.
+This test isolates an off-by-one bug often masked by multi-window loops.
 
-## 9. Null tạo ra hai vấn đề khác nhau
+## 9. Nulls Create Two Distinct Problems
 
-### Thứ tự đặt null
+### Where Nulls Are Ordered
 
-Với score ASC, vị trí null phụ thuộc query, store và cấu hình. Không giả định mọi database hoặc document store đều đưa null về cùng đầu hoặc cuối.
+With `score ASC`, the placement of nulls depends on the query, store, and configuration. Do not assume every database or document store places nulls at the same end.
 
-Các yêu cầu như nullsFirst hoặc nullsLast trong API sắp xếp có thể là gợi ý mà module/store không hỗ trợ hoặc không áp dụng như mong muốn. Nếu thứ tự null là hợp đồng của sản phẩm, phải thực thi và kiểm tra nó trên môi trường thực tế.
+Hints such as `nullsFirst` or `nullsLast` in sorting APIs may be suggestions that a module/store does not support or apply as desired. If null ordering is part of the product contract, implement and test it against the real environment.
 
-### Điều kiện tiếp nối bằng keyset
+### Keyset Continuation Condition
 
-Keyset filtering cần các khóa sort có giá trị phù hợp để so sánh và trích xuất cursor. Không nên mặc định một sort property nullable có thể được tiếp nối an toàn như một giá trị thông thường.
+Keyset filtering needs sort keys with values suitable for comparison and cursor extraction. Do not assume a nullable sort property can be continued safely like a normal value.
 
-Trong SQL, chẳng hạn:
+In SQL, for example:
 
 ~~~sql
 score > null
 score = null
 ~~~
 
-không tương đương với so sánh một giá trị cụ thể. Vì vậy, viết thêm ID vào sort chưa tự giải quyết phần so sánh score null.
+is not equivalent to comparing a concrete value. Consequently, adding ID to the sort does not by itself resolve comparing a null score.
 
-Module có thể từ chối, không trích xuất được keyset hoặc cho kết quả không như kỳ vọng tùy cơ chế đang dùng. Không đặt một assertion chung rằng mọi store phải ném cùng loại exception ở cùng thời điểm.
+Depending on the mechanism in use, a module might reject it, fail to extract a keyset, or return unexpected results. Do not write a blanket assertion that every store must throw the same exception type at the same moment.
 
-**Với keyset, chính sách an toàn cần bảo đảm các giá trị dùng làm khóa sort trong tập đang duyệt không null, hoặc sử dụng một cơ chế xử lý null được module hỗ trợ rõ ràng.**
+**With keyset, a safe policy ensures sort-key values in the traversed set are non-null, or uses a null-handling mechanism explicitly supported by the module.**
 
-## 10. Kiểm thử offset trên fixture có null
+## 10. Testing Offset on a Fixture Containing Nulls
 
-Bổ sung hai hàng:
+Add two rows:
 
 | ID | Dataset | Score |
 | --- | --- | --- |
 | 109 | duplicate-case | null |
 | 110 | duplicate-case | null |
 
-Với offset, có thể kiểm tra tính đầy đủ mà chưa áp đặt thứ tự null giữa các store:
+With offset, you can verify completeness without yet imposing a cross-store null ordering:
 
 ~~~java
 @Test
@@ -395,25 +395,25 @@ void offsetDoesNotLoseRowsWhenScoresContainNull() {
 }
 ~~~
 
-Assertion này chứng minh đúng tập ID và đúng số lần xuất hiện trong fixture tĩnh. Nó **chưa chứng minh chính sách null-first hoặc null-last**.
+This assertion proves the right set of IDs and right occurrence counts in the static fixture. It **does not yet prove a null-first or null-last policy**.
 
-Nếu ứng dụng quy định null-last, cần có query hoặc kế hoạch duyệt thực sự thực hiện chính sách đó rồi bổ sung assertion thứ tự chính xác. Không sửa oracle theo thứ tự database tình cờ trả về và coi đó là hợp đồng sản phẩm.
+If the application specifies null-last, use a query or traversal plan that actually enforces that policy and add an exact-order assertion. Do not adjust the oracle to match whatever order the database happens to return and call it the product contract.
 
-ID vẫn phải phân định thứ tự trong nhóm cùng score, bao gồm nhóm null nếu store áp dụng thứ tự đó. Nên có nhiều hơn một hàng null để tránh bỏ qua việc xử lý một nhóm đồng hạng.
+ID must still break ties within rows sharing the same score, including the null group if the store applies that ordering. Include more than one null row so tie-breaking inside the tied group is not skipped.
 
-## 11. Chính sách keyset với null: chia hai pha
+## 11. Keyset Policy with Nulls: Split into Two Phases
 
-Một lựa chọn ở tầng ứng dụng là:
+One option at the application layer is:
 
 ~~~text
-Pha 1: score IS NOT NULL, sort score ASC, id ASC.
-Pha 2: score IS NULL, sort id ASC.
-Kết quả toàn bộ: pha 1 rồi pha 2.
+Phase 1: score IS NOT NULL, sort score ASC, id ASC.
+Phase 2: score IS NULL, sort id ASC.
+Combined result: phase 1 then phase 2.
 ~~~
 
-Chính sách này diễn đạt null-last bằng thứ tự các pha. Trong pha 2, cursor chỉ cần khóa id không null; không dùng score null làm thành phần keyset.
+This policy expresses null-last through phase order. In phase 2, the cursor only needs the non-null `id` key; null `score` is never used as a keyset component.
 
-Đây là một thiết kế điều phối của ứng dụng, không phải khả năng mà Window tự động bổ sung.
+This is an application orchestration design, not a capability that `Window` adds automatically.
 
 ~~~java
 @Test
@@ -440,138 +440,138 @@ void keysetCanVisitNullRowsThroughAnIdSortedSecondPhase() {
 }
 ~~~
 
-Cần bổ sung các ca:
+Additional cases to include:
 
-- Không có hàng null: pha 2 rỗng.
-- Toàn bộ score đều null: pha 1 rỗng, pha 2 vẫn duyệt đủ.
-- Số hàng null lớn hơn window size.
-- Nhóm null có đúng số phần tử bằng kích thước window.
-- Tiếp nối ngay tại điểm chuyển pha.
+- No null rows: phase 2 is empty.
+- All scores null: phase 1 is empty, phase 2 still traverses everything.
+- More null rows than the window size.
+- Null group has the exact count of the window size.
+- Continuation right at the phase-transition point.
 
-Nếu API trả cursor cho client, cursor cấp ứng dụng cần ghi nhận **đang ở pha nào**, cùng position và ngữ cảnh truy vấn tương ứng. Cursor của pha 1 không được đưa trực tiếp vào query của pha 2.
+If the API returns a cursor to clients, the application-level cursor must record **which phase it is in**, along with the corresponding position and query context. A phase 1 cursor must not be fed directly into the phase 2 query.
 
-Khi muốn so sánh offset với keyset trên cùng chính sách null-last, có thể áp dụng cùng hai pha cho cả hai chiến lược. Không so sánh thứ tự hai pha với một query offset đang dùng quy tắc null mặc định khác rồi kết luận keyset sai.
+When comparing offset against keyset under the same null-last policy, you can apply the same two phases to both strategies. Do not compare a two-phase ordering against an offset query using a different default null rule and conclude keyset is broken.
 
-### Một lựa chọn khác: khóa sort chuẩn hóa không null
+### Another Option: Normalized Non-Null Sort Keys
 
-Có thể thiết kế các trường sort ổn định như:
+You can design stable sort fields such as:
 
 ~~~text
-scoreGroup: 0 cho score có giá trị, 1 cho score null.
-sortScore: giá trị score thật, hoặc giá trị quy ước khi score null.
-id: khóa phân định duy nhất.
+scoreGroup: 0 for non-null score, 1 for null score.
+sortScore: actual score value, or a conventional value when score is null.
+id: unique tie-breaker key.
 
 Sort: scoreGroup ASC, sortScore ASC, id ASC.
 ~~~
 
-Mọi thành phần keyset phải có giá trị không null và mapping phù hợp. Cần bảo đảm trường chuẩn hóa nhất quán khi ghi/cập nhật dữ liệu.
+Every keyset component must have a non-null value and appropriate mapping. Ensure normalized fields stay consistent when writing/updating data.
 
-Không chỉ thay null bằng một sentinel rồi bỏ qua khả năng sentinel trùng giá trị nghiệp vụ. Thành phần phân nhóm giúp giữ được khác biệt giữa “không có score” và một score thật bằng giá trị quy ước.
+Do not simply replace null with a sentinel value and ignore the possibility of that sentinel colliding with a real business value. The grouping component preserves the distinction between “no score” and an actual score equal to the sentinel value.
 
-Nếu chuẩn hóa bằng biểu thức truy vấn hoặc projection, còn phải kiểm tra module hỗ trợ scrolling và trích xuất keyset cho dạng kết quả đó. Không mặc định mọi query tùy biến đều hỗ trợ.
+If normalizing via a query expression or projection, also verify the module supports scrolling and keyset extraction for that result shape. Do not assume every custom query supports it.
 
-## 12. Projection phải đủ dữ liệu để tạo position
+## 12. Projections Must Include Enough Data to Build the Position
 
-Với keyset sort theo score và id, kết quả cần cung cấp các giá trị mà hạ tầng yêu cầu để trích xuất position.
+With keyset sorting by `score` and `id`, results must supply the values the infrastructure needs to extract the position.
 
-Một projection chỉ có label có thể đọc được dữ liệu nhưng không đủ cho quá trình tiếp nối theo sort key. Cách lỗi xuất hiện phụ thuộc module và kiểu projection.
+A projection containing only a label may be able to read data yet lack what is needed to continue by sort keys. How failures manifest depends on the module and projection type.
 
-Test nên thực hiện cả:
+Tests should execute the full flow:
 
 ~~~text
-Gọi query → Đọc nội dung window → Lấy positionAt → Gọi window tiếp theo.
+Invoke query → Read window content → Get positionAt → Invoke next window.
 ~~~
 
-Nếu test chỉ xác nhận window đầu có dữ liệu, nó có thể bỏ qua lỗi xuất hiện khi trích xuất hoặc sử dụng position.
+If a test only asserts that the first window contains data, it can miss errors that arise when extracting or using the position.
 
-Cần giữ thống nhất kiểu dữ liệu của sort key. Việc tự mã hóa cursor thành chuỗi rồi làm mất độ chính xác timestamp, số thập phân hoặc kiểu ID có thể tạo lỗi ranh giới ngay cả khi query ban đầu đúng.
+Keep sort-key data types consistent. Manually encoding cursors into strings in a way that loses timestamp precision, decimal precision, or ID types can introduce boundary errors even when the initial query is right.
 
-## 13. Ma trận ca kiểm thử tối thiểu
+## 13. Minimum Test Case Matrix
 
-Với kích thước window là 3:
+With window size 3:
 
-| Dữ liệu | Điều cần xác nhận |
+| Data | What to verify |
 | --- | --- |
-| 0 phần tử | Window rỗng, không cố lấy position của phần tử cuối |
-| 1 hoặc 2 phần tử | Window cuối chưa đầy vẫn được thu thập |
-| Đúng 3 phần tử | Không bỏ window hoặc dựa vào một lần gọi rỗng không cần thiết |
-| 4 phần tử | Tiếp nối đúng sau window đầu |
-| 6 phần tử | Trường hợp số lượng chia hết cho kích thước window |
-| 7 hoặc 8 phần tử | Dừng đúng sau phần dư |
-| Mọi score giống nhau | ID phân định toàn bộ chuỗi |
-| Nhóm trùng vượt ranh giới | Không bỏ hoặc lặp phần còn lại của nhóm |
-| Một hoặc nhiều score null | Tuân thủ chính sách null đã công bố |
-| Toàn bộ score null | Chính sách loại bỏ hoặc pha riêng hoạt động đúng |
-| Sort giảm dần | Điều kiện tiếp nối đúng chiều, không tái dùng giả định ASC |
-| Projection có sort key | Trích xuất và sử dụng position thành công |
+| 0 elements | Empty window; do not attempt to read the position of the last element |
+| 1 or 2 elements | Partially filled final window is still collected |
+| Exactly 3 elements | Does not skip a window or rely on an unnecessary empty call |
+| 4 elements | Continues accurately after the first window |
+| 6 elements | Case where count is divisible by window size |
+| 7 or 8 elements | Stops accurately after the remainder |
+| All scores identical | ID orders the entire chain |
+| Duplicate group crossing boundary | Remainder of the group is neither dropped nor repeated |
+| One or more null scores | Follows the declared null policy |
+| All scores null | Exclusion policy or separate phase works properly |
+| Descending sort | Continuation condition goes the right direction; does not reuse ASC assumptions |
+| Projection with sort keys | Position extraction and continuation succeed |
 
-Không dùng mọi assertion của sort tăng dần cho sort giảm dần. Ví dụ, điều kiện tiếp nối có thể đổi chiều so sánh; với sort hỗn hợp, từng thành phần cần được diễn giải theo hướng tương ứng.
+Do not reuse every ascending-sort assertion for descending sorts. For example, continuation comparison signs reverse; with mixed sorts, each component must be interpreted in its respective direction.
 
-Nếu module hỗ trợ duyệt ngược, hãy kiểm thử riêng hợp đồng duyệt ngược. Không suy ra việc đảo danh sách trên client tương đương với keyset backward.
+If the module supports backward scrolling, test the backward contract separately. Do not infer that reversing a list on the client is equivalent to backward keyset scrolling.
 
-## 14. Tách bài toán dữ liệu tĩnh và dữ liệu thay đổi
+## 14. Separate Static Data from Mutating Data
 
-Các test cơ sở ở trên giả định tập kết quả không đổi giữa các lần gọi. Khi dữ liệu thay đổi, offset và keyset có hành vi khác nhau và không tự cung cấp snapshot chung cho toàn bộ phiên duyệt.
+The baseline tests above assume the result set does not change between calls. When data changes, offset and keyset behave differently and do not automatically provide a shared snapshot across the traversal session.
 
-### Chèn trước vị trí đã đi qua
+### Insert Before the Visited Position
 
-Đã đọc 101, 102, 103; sau đó có một hàng mới đứng trước chúng trong thứ tự.
+Items 101, 102, 103 have already been read; then a new row arrives ordered before them.
 
-- Offset có thể bị dịch vị trí và trả lại một hàng đã đọc.
-- Keyset tiếp nối sau cặp khóa của 103 nên tránh được kiểu dịch offset đó khi khóa sort của các hàng liên quan không đổi.
-- Hàng mới nằm trước cursor có thể không xuất hiện trong phần còn lại của phiên keyset.
+- Offset can shift positions and re-return an already-read row.
+- Keyset continues past 103's key pair, avoiding that offset shift when the relevant rows' sort keys have not changed.
+- The new row positioned ahead of the cursor may not appear in the remainder of the keyset session.
 
-### Xóa trước vị trí đã đi qua
+### Delete Before the Visited Position
 
-Đã đọc 101, 102, 103; sau đó 101 bị xóa và thay đổi được nhìn thấy ở truy vấn tiếp theo.
+Items 101, 102, 103 have already been read; then 101 is deleted and the change becomes visible to the next query.
 
-- Offset có thể bỏ qua một hàng chưa đọc do các vị trí dồn lên.
-- Keyset dựa trên giá trị khóa tiếp nối không bị dịch theo số lượng hàng đã xóa theo cùng cách.
+- Offset can skip an unread row as positions shift up.
+- Keyset based on continuation key values does not shift by the deleted row count in the same way.
 
-### Cập nhật khóa sort hoặc trạng thái null
+### Update Sort Key or Null Status
 
-Nếu score của một hàng thay đổi, hàng có thể chuyển từ trước cursor sang sau cursor hoặc ngược lại. Với thiết kế hai pha, chuyển score giữa null và khác null còn có thể làm hàng chuyển pha.
+If a row's score changes, the row can move from before the cursor to after it, or vice versa. With a two-phase design, toggling score between null and non-null can also move the row between phases.
 
-Keyset không tự bảo đảm không thiếu hoặc không lặp trong mọi tình huống này. Nếu sản phẩm cần một ảnh chụp nhất quán, phải thiết kế snapshot, phiên dữ liệu, khóa sort bất biến hoặc cơ chế khác phù hợp với store.
+Keyset does not automatically guarantee zero omissions or zero duplicates in all such scenarios. If the product needs a consistent snapshot, design snapshots, data versions, immutable sort keys, or another mechanism suited to the store.
 
-Test thay đổi đồng thời cần xác định rõ:
+Concurrent mutation tests must specify clearly:
 
-- Thao tác thay đổi đã commit khi nào.
-- Truy vấn tiếp theo có nhìn thấy commit đó không.
-- Isolation và transaction của test có che thay đổi hay không.
-- Hợp đồng sản phẩm là duyệt snapshot hay duyệt dữ liệu đang thay đổi.
+- When the mutating operation committed.
+- Whether the subsequent query can see that commit.
+- Whether test isolation and transactions hide the change.
+- Whether the product contract is traversing a snapshot or traversing live-changing data.
 
-Không đặt kỳ vọng trái với hợp đồng đã chọn rồi xem mọi khác biệt là lỗi của scrolling.
+Do not set expectations contradicting the chosen contract and then treat every difference as a scrolling bug.
 
-## 15. Môi trường và chẩn đoán lỗi
+## 15. Environment and Failure Diagnosis
 
-Mock repository chỉ trả Window được dựng sẵn; nó không xác minh query tiếp nối, cách xử lý null hoặc trích xuất keyset thật. Nên chạy những ca trọng tâm trên repository thật cùng store có cấu hình phù hợp.
+A mock repository only returns a pre-built `Window`; it does not verify continuation queries, null handling, or real keyset extraction. Run core cases against a real repository and properly configured store.
 
-Nếu production phụ thuộc collation, kiểu dữ liệu hoặc null ordering cụ thể, môi trường test cần đủ tương đồng để phát hiện khác biệt đó.
+If production depends on specific collation, data types, or null ordering, the test environment must be representative enough to catch those differences.
 
-| Biểu hiện | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 | --- | --- |
-| Thiếu phần còn lại của nhóm score trùng | Cursor thiếu khóa phân định hoặc điều kiện tiếp nối sai |
-| Phần tử đầu tiên luôn bị bỏ | Dùng offset(0L) thay vị trí initial |
-| Lặp đầu window tiếp theo | Tái sử dụng sai position hoặc so sánh không exclusive |
-| Chỉ lỗi khi lấy positionAt | Thiếu sort key trong projection hoặc không trích xuất được giá trị |
-| Chỉ lỗi khi xuất hiện null | Khóa keyset nullable hoặc chính sách null chưa được thực thi |
-| Tổng số đúng nhưng có ID sai | Assertion chỉ đếm mà không đối chiếu danh tính |
-| Test lúc xanh lúc đỏ | Thiếu thứ tự toàn phần, dữ liệu dùng chung hoặc thay đổi đồng thời |
-| Vòng lặp không kết thúc | Cursor không tiến triển hoặc helper bỏ qua tín hiệu kết thúc |
+| Rest of duplicate-score group missing | Cursor missing tie-breaker key or wrong continuation condition |
+| First element always skipped | Using `offset(0L)` instead of initial position |
+| Repeat at start of next window | Wrong position reuse or non-exclusive comparison |
+| Fails only when calling `positionAt` | Missing sort key in projection or unable to extract values |
+| Fails only when nulls appear | Nullable keyset key or unimplemented null policy |
+| Total count matches but wrong IDs | Assertions only check counts without checking identity |
+| Flaky pass/fail tests | Missing total order, shared data, or concurrent mutations |
+| Loop never terminates | Cursor not advancing or helper ignoring termination signal |
 
-Fixture cần được cô lập, có phạm vi dataset rõ ràng và được dọn theo cơ chế phù hợp của store. Với ID cố định như ví dụ, không chạy các test ghi cùng ID vào chung database theo cách gây xung đột.
+Fixtures must be isolated, scoped clearly by dataset, and cleaned up via a store-appropriate mechanism. With fixed IDs like in the example, do not run tests writing the same IDs into a shared database in conflicting ways.
 
-Không khái quát rollback của một test JPA thành cơ chế dọn dữ liệu cho mọi document, graph hoặc reactive store.
+Do not generalize a JPA test's rollback into a cleanup mechanism for every document, graph, or reactive store.
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-1. Dựng fixture nhóm score bằng 10 có ít nhất bốn hàng và window size bằng 3.
-2. Chạy offset và keyset, đối chiếu từng window cùng toàn bộ ID với oracle độc lập.
-3. Phân biệt offset() với offset(0L) bằng một test riêng.
-4. Bổ sung nhiều hàng null và chọn chính sách: loại khỏi tập duyệt, chia pha hoặc chuẩn hóa khóa.
-5. Kiểm tra chính sách đó với trường hợp mọi score đều null.
-6. Nếu dùng projection, tiếp nối qua ít nhất hai window thay vì chỉ đọc window đầu.
-7. Mô phỏng một lần chèn, xóa hoặc đổi score giữa hai lần đọc và mô tả hành vi theo hợp đồng nhất quán đã chọn.
+1. Build a fixture with a score-10 group of at least four rows and window size 3.
+2. Run offset and keyset, comparing each window and the full ID list against an independent oracle.
+3. Distinguish `offset()` from `offset(0L)` with a dedicated test.
+4. Add multiple null rows and choose a policy: exclude from traversal, split into phases, or normalize keys.
+5. Test that policy when all scores are null.
+6. If using a projection, continue across at least two windows instead of reading only the first window.
+7. Simulate an insert, delete, or score change between two reads and describe the behavior under your chosen consistency contract.
 
-Một bộ test scrolling có giá trị phải chứng minh cả đường đi qua ranh giới window. Giá trị trùng đòi hỏi khóa phân định; null đòi hỏi chính sách rõ ràng; dữ liệu thay đổi đòi hỏi hợp đồng nhất quán phù hợp với store.
+A valuable scrolling test suite must prove traversal across window boundaries. Duplicates require a tie-breaker key; nulls require an explicit policy; changing data requires a consistency contract suited to the store.

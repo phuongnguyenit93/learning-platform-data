@@ -1,62 +1,62 @@
-# Liệt kê resources và resource templates với phân trang
+# Listing Resources and Resource Templates with Pagination
 
-## 1. Mục tiêu và bối cảnh sử dụng
+## 1. Goals and Usage Context
 
-Trong module **SPRING_AI_MCP**, Spring AI và Model Context Protocol (MCP) giúp ứng dụng AI truy cập **tools**, **resources** và **prompts** thông qua hợp đồng thống nhất. Một MCP Server có thể công bố tài liệu chính sách, dữ liệu cấu hình, hướng dẫn nghiệp vụ hoặc tệp báo cáo dưới dạng **resources**. MCP Client khám phá những tài nguyên đó rồi Host quyết định tài nguyên nào được đọc, đưa vào ngữ cảnh của `ChatClient` hoặc trình bày cho người dùng.
+In the **SPRING_AI_MCP** module, Spring AI and the Model Context Protocol (MCP) enable AI applications to access **tools**, **resources**, and **prompts** through a unified contract. An MCP Server can expose policy documents, configuration data, operational guides, or report files as **resources**. The MCP Client discovers those resources, and the Host decides which resources are read, injected into `ChatClient` context, or presented to the user.
 
-Ví dụ, một trợ lý chăm sóc khách hàng cần tìm tài liệu “Chính sách đổi trả”. MCP Server có thể liệt kê một URI cố định:
+For example, a customer support assistant needs to locate the “Return Policy” document. The MCP Server can list a fixed URI:
 
 ```text
 docs://policies/returns
 ```
 
-Nhưng với hàng triệu trang trợ giúp, Server không thể liệt kê toàn bộ URI ngay trong một response. Nó có thể công bố một **resource template**:
+However, with millions of help pages, the Server cannot list every URI in a single response. It can expose a **resource template**:
 
 ```text
 docs://articles/{category}/{articleId}
 ```
 
-và cho phép Client khám phá từng trang tài nguyên qua **cursor-based pagination** khi danh mục quá lớn.
+and let the Client explore pages of resources via **cursor-based pagination** when the catalog is too large.
 
-Bài thuộc phần **Cung cấp và quản lý MCP Resources** giải quyết sáu câu hỏi:
+This lesson in **Providing and Managing MCP Resources** addresses six questions:
 
-1. Phân biệt resource cụ thể với resource template và với tool trả resource link.
-2. Server khai báo khả năng `resources` như thế nào trong bước `initialize`?
-3. Client gửi `resources/list` và `resources/templates/list` ra sao?
-4. Phân trang bằng `cursor` và `nextCursor` thế nào để không mất hoặc lặp dữ liệu?
-5. Từ một URI đã khám phá, Client đọc nội dung bằng `resources/read` và xử lý text/blob ra sao?
-6. Tổ chức triển khai và kiểm thử trên Spring AI MCP Server/Client mà vẫn giữ bảo mật và tương thích phiên bản như thế nào?
+1. How do concrete resources differ from resource templates and from tools returning resource links?
+2. How does the Server advertise the `resources` capability during `initialize`?
+3. How does the Client send `resources/list` and `resources/templates/list`?
+4. How does pagination with `cursor` and `nextCursor` work without losing or duplicating items?
+5. From a discovered URI, how does the Client read content via `resources/read` and handle text/blob payloads?
+6. How do you structure implementation and testing on Spring AI MCP Server/Client while preserving security and version compatibility?
 
-**Nguyên tắc chính:** *liệt kê metadata* khác với *đọc nội dung*, còn *biết một URI* không tự chứng minh người gọi có quyền đọc URI đó.
+**Core principle:** *listing metadata* is different from *reading content*, and *knowing a URI* does not prove the caller has permission to read that URI.
 
-## 2. Resource, template, tool và resource link khác nhau ra sao?
+## 2. How Do Resources, Templates, Tools, and Resource Links Differ?
 
-MCP dùng các khái niệm gần nhau nhưng phục vụ các mục tiêu khác nhau:
+MCP uses related concepts serving distinct purposes:
 
-| Khái niệm | Mục đích | Phương thức/định dạng thường gặp |
+| Concept | Purpose | Typical Methods / Format |
 | --- | --- | --- |
-| **Resource** | Một tài nguyên có URI cụ thể và metadata mô tả. | `resources/list` trả danh mục, `resources/read` lấy nội dung. |
-| **Resource template** | Quy tắc URI có biến, cho phép tạo URI cụ thể theo tham số. | `resources/templates/list` trả `uriTemplate`. |
-| **Tool** | Một hành động hoặc phép truy vấn được gọi với arguments. | `tools/list`, `tools/call`. |
-| **Resource link trong tool result** | Một tham chiếu tài nguyên xuất hiện như khối nội dung của kết quả tool. | `content[].type = "resource_link"`. |
-| **Prompt** | Một mẫu thông điệp/hướng dẫn phục vụ tương tác. | `prompts/list`, `prompts/get`. |
+| **Resource** | A resource with a concrete URI and descriptive metadata. | `resources/list` returns catalog; `resources/read` retrieves content. |
+| **Resource template** | A parameterized URI rule enabling concrete URI construction from arguments. | `resources/templates/list` returns `uriTemplate`. |
+| **Tool** | An action or query invoked with arguments. | `tools/list`, `tools/call`. |
+| **Resource link in tool result** | A resource reference appearing as a content block inside a tool result. | `content[].type = "resource_link"`. |
+| **Prompt** | A message/instruction template supporting interaction. | `prompts/list`, `prompts/get`. |
 
-Ví dụ: `orders.lookup` là **tool** thực hiện tra cứu. Tool có thể trả một **resource link** tới hóa đơn; hóa đơn là một resource nếu Server hỗ trợ cách đọc URI đó. Còn `docs://invoices/{orderId}` là **template**, không phải hóa đơn cụ thể.
+For example: `orders.lookup` is a **tool** performing lookup. The tool might return a **resource link** to an invoice; the invoice is a resource if the Server supports reading that URI. Meanwhile, `docs://invoices/{orderId}` is a **template**, not a concrete invoice.
 
-Một resource template **không tự động tạo hoặc đọc được mọi URI tùy ý**. Server phải thực sự có handler và kiểm soát URI nào hợp lệ. Tương tự, resource link từ kết quả tool **không nhất thiết phải xuất hiện trong `resources/list`**. Client cần kiểm tra khả năng đọc tương ứng thay vì giả định rằng danh mục liệt kê là tập hợp tất cả những tài nguyên có thể đọc.
+A resource template **does not automatically create or read arbitrary URIs**. The Server must actually provide a handler and control which URIs are valid. Similarly, a resource link from a tool result **does not necessarily appear in `resources/list`**. Clients must verify readability rather than assuming the listed catalog is the complete set of all readable resources.
 
-### 2.1. Khi nào chọn resource thay vì tool?
+### 2.1. When to Choose a Resource Instead of a Tool?
 
-- Dùng **resource** khi mục tiêu là **cung cấp dữ liệu hoặc tài liệu để đọc**: chính sách, quy trình, tài liệu tham khảo, tệp có địa chỉ ổn định.
-- Dùng **tool** khi mục tiêu là **thực hiện hành động hoặc truy vấn có tham số nghiệp vụ**: tạo ticket, đặt hàng, tra cứu trạng thái dựa vào logic kiểm tra quyền.
-- Dùng **resource template** khi số lượng tài nguyên lớn hoặc URI có tham số, khiến việc liệt kê từng URI riêng lẻ không hiệu quả.
-- Có thể phối hợp: tool tìm kiếm trả danh sách kết quả hoặc resource links; Client đọc những resource đã được chọn, không đưa toàn bộ corpus vào context.
+- Use a **resource** when the goal is to **provide data or documents for reading**: policies, procedures, reference docs, files with stable addresses.
+- Use a **tool** when the goal is to **perform an action or query with business parameters**: creating tickets, placing orders, checking status under authorization logic.
+- Use a **resource template** when the number of resources is large or URIs are parameterized, making individual URI listing impractical.
+- They can work together: a search tool returns result lists or resource links; the Client reads only selected resources rather than loading the entire corpus into context.
 
-## 3. Trước khi liệt kê: khởi tạo và capabilities
+## 3. Before Listing: Initialization and Capabilities
 
-MCP Client và Server thiết lập kết nối qua `stdio` hoặc transport HTTP được SDK hỗ trợ, trao đổi `initialize` và thống nhất phiên bản giao thức.
+The MCP Client and Server establish a connection over `stdio` or an SDK-supported HTTP transport, exchange `initialize`, and agree on the protocol version.
 
-Một `InitializeResult` minh họa:
+An illustrative `InitializeResult`:
 
 ```json
 {
@@ -79,25 +79,25 @@ Một `InitializeResult` minh họa:
 }
 ```
 
-Ở đây:
+Here:
 
-- `capabilities.resources` có nghĩa Server công bố **khả năng cung cấp resources**.
-- `resources.subscribe: true` cho biết Server hỗ trợ đăng ký nhận cập nhật tài nguyên theo phương thức được phiên bản giao thức quy định.
-- `resources.listChanged: true` cho biết Server có khả năng thông báo **danh sách tài nguyên thay đổi**.
-- `tools: {}` công bố tools nhưng không có nghĩa danh sách tools chắc chắn có phần tử.
-- `protocolVersion` là phiên bản **MCP**, khác với `serverInfo.version` là phiên bản **phần mềm Server**.
+- `capabilities.resources` means the Server advertises the **capability to serve resources**.
+- `resources.subscribe: true` indicates the Server supports subscribing to resource updates via the method specified by the protocol version.
+- `resources.listChanged: true` indicates the Server can emit notifications when the **resource list changes**.
+- `tools: {}` advertises tools, though it does not guarantee the tool list is non-empty.
+- `protocolVersion` is the **MCP** version, distinct from `serverInfo.version`, which is the **Server software** version.
 
-Ví dụ sử dụng phiên bản `2025-06-18` để minh họa JSON-RPC; **không khẳng định đây là phiên bản MCP mới nhất**. Luôn đối chiếu tài liệu **đúng phiên bản giao thức đã thương lượng** và Spring AI/MCP SDK đang sử dụng.
+This example uses version `2025-06-18` to illustrate JSON-RPC; **this does not assert it is the latest MCP version**. Always consult documentation for the **exact negotiated protocol version** and the Spring AI / MCP SDK in use.
 
-Sau khi nhận response hợp lệ, Client phải hoàn tất trình tự khởi tạo bằng `notifications/initialized` trước khi gửi các yêu cầu thông thường. Nếu Server không công bố `resources`, Client không nên mặc định rằng `resources/list` hay `resources/read` sẵn sàng.
+After receiving a valid response, the Client must complete initialization with `notifications/initialized` before sending normal requests. If the Server does not advertise `resources`, the Client should not assume `resources/list` or `resources/read` is available.
 
-**Lưu ý:** quyền xem một tài nguyên **không nằm trong việc công bố capability**. Quyền thực tế phụ thuộc định danh người dùng, chính sách Server và đối tượng được đọc.
+**Note:** permission to view a specific resource **is not encoded in capability advertisement**. Actual authorization depends on user identity, Server policy, and the target resource.
 
-## 4. `resources/list`: khám phá những URI cụ thể
+## 4. `resources/list`: Discovering Concrete URIs
 
-### 4.1. Yêu cầu không có cursor
+### 4.1. Request Without a Cursor
 
-Khi Server công bố `resources`, Client có thể gửi:
+Once the Server advertises `resources`, the Client can send:
 
 ```json
 {
@@ -108,7 +108,7 @@ Khi Server công bố `resources`, Client có thể gửi:
 }
 ```
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ```json
 {
@@ -118,14 +118,14 @@ Một phản hồi minh họa:
     "resources": [
       {
         "uri": "docs://policies/returns",
-        "name": "Chính sách đổi trả",
-        "description": "Điều kiện đổi và hoàn hàng",
+        "name": "Return Policy",
+        "description": "Conditions for exchanges and returns",
         "mimeType": "text/markdown"
       },
       {
         "uri": "docs://policies/privacy",
-        "name": "Chính sách quyền riêng tư",
-        "description": "Quy định xử lý dữ liệu cá nhân",
+        "name": "Privacy Policy",
+        "description": "Personal data processing rules",
         "mimeType": "text/markdown"
       }
     ]
@@ -133,32 +133,32 @@ Một phản hồi minh họa:
 }
 ```
 
-Đây là **metadata danh mục**, không chứa toàn bộ nội dung chính sách. Client chỉ nhận danh sách URI và thông tin mô tả; để lấy nội dung cần dùng `resources/read` khi được phép.
+This is **catalog metadata**, not the full policy body. The Client receives only the list of URIs and descriptive metadata; to fetch content, it calls `resources/read` when permitted.
 
-Các trường phổ biến của resource:
+Common resource fields:
 
-| Trường | Vai trò | Khuyến nghị thiết kế |
+| Field | Role | Design Recommendation |
 | --- | --- | --- |
-| `uri` | Định danh tài nguyên; dùng cho `resources/read`. | Ổn định, không chứa access token; định nghĩa rõ namespace/scheme. |
-| `name` | Tên tài nguyên để hiển thị. | Ngắn, phân biệt được các tài nguyên trong danh mục. |
-| `description` | Mô tả mục đích/nội dung. | Tăng khả năng lựa chọn nhưng không chứa dữ liệu bí mật. |
-| `mimeType` | Gợi ý định dạng nội dung. | Ví dụ `text/markdown`, `application/json`, `application/pdf`. |
-| `size` | Kích thước ước tính tính theo byte khi có. | Giúp Client quyết định có nên tải ngay. |
-| `annotations` hoặc metadata mở rộng | Gợi ý trình bày và lựa chọn khi phiên bản hỗ trợ. | Không coi metadata là bằng chứng xác thực hay cấp quyền. |
+| `uri` | Resource identifier; used for `resources/read`. | Stable, no access tokens; clear namespace/scheme. |
+| `name` | Display name of the resource. | Short, distinguishing resources in the catalog. |
+| `description` | Describes purpose/content. | Improves selection without leaking secrets. |
+| `mimeType` | Content format hint. | E.g., `text/markdown`, `application/json`, `application/pdf`. |
+| `size` | Estimated byte size when known. | Helps Client decide whether to load immediately. |
+| `annotations` or extended metadata | Presentation and selection hints when supported by version. | Never treat metadata as proof of authentication or authorization. |
 
-Không phải mọi trường tùy chọn đều cần hiện diện. Client phải xử lý cả trường hợp Server chỉ cung cấp `uri` và `name`.
+Not every optional field needs to be present. Clients must handle cases where the Server supplies only `uri` and `name`.
 
-### 4.2. Resource không nhất thiết là tệp hệ thống
+### 4.2. A Resource Is Not Necessarily a Filesystem File
 
-Một resource URI có thể ánh xạ tới tài liệu trong database, cấu hình trong object storage, dữ liệu do service tạo ra hoặc tập tin. Không nên hiểu `docs://policies/returns` là một đường dẫn file có thể mở trực tiếp bằng HTTP hoặc filesystem.
+A resource URI can map to a database document, object-storage configuration, service-generated data, or a file. Never assume `docs://policies/returns` is a file path openable directly via HTTP or the local filesystem.
 
-MCP Server chịu trách nhiệm **giải nghĩa URI và lấy nội dung** theo hợp đồng. Host không nên tùy tiện chuyển một URI không được kiểm soát thành đường dẫn local hoặc một HTTP request nội bộ.
+The MCP Server is responsible for **interpreting the URI and retrieving content** per contract. The Host should never blindly turn an untrusted URI into a local path or an internal HTTP request.
 
-## 5. Phân trang `resources/list` bằng cursor
+## 5. Paginating `resources/list` with Cursors
 
-### 5.1. Response có `nextCursor`
+### 5.1. Response with `nextCursor`
 
-Nếu danh mục có nhiều mục, Server có thể trả một trang và một cursor để Client lấy tiếp:
+If the catalog has many items, the Server can return one page plus a cursor for the Client to fetch more:
 
 ```json
 {
@@ -168,12 +168,12 @@ Nếu danh mục có nhiều mục, Server có thể trả một trang và một
     "resources": [
       {
         "uri": "docs://kb/001",
-        "name": "Hướng dẫn 001",
+        "name": "Guide 001",
         "mimeType": "text/markdown"
       },
       {
         "uri": "docs://kb/002",
-        "name": "Hướng dẫn 002",
+        "name": "Guide 002",
         "mimeType": "text/markdown"
       }
     ],
@@ -182,11 +182,11 @@ Nếu danh mục có nhiều mục, Server có thể trả một trang và một
 }
 ```
 
-`nextCursor` chỉ là một chuỗi **ví dụ**. Client phải coi cursor như **token opaque**: giữ nguyên và gửi lại, không tự phân tích, đoán cấu trúc hoặc tự tăng số thứ tự.
+`nextCursor` is merely an **example** string. Clients must treat cursors as **opaque tokens**: preserve and send them back verbatim, without parsing, guessing structure, or incrementing sequence numbers.
 
-### 5.2. Lấy trang tiếp theo
+### 5.2. Fetching the Next Page
 
-Client gửi:
+The Client sends:
 
 ```json
 {
@@ -199,7 +199,7 @@ Client gửi:
 }
 ```
 
-Server trả phần tài nguyên tiếp theo:
+The Server returns the next slice of resources:
 
 ```json
 {
@@ -209,7 +209,7 @@ Server trả phần tài nguyên tiếp theo:
     "resources": [
       {
         "uri": "docs://kb/003",
-        "name": "Hướng dẫn 003",
+        "name": "Guide 003",
         "mimeType": "text/markdown"
       }
     ]
@@ -217,11 +217,11 @@ Server trả phần tài nguyên tiếp theo:
 }
 ```
 
-Khi response **không có `nextCursor`**, danh sách đã kết thúc theo hợp đồng phân trang cho lượt duyệt đó. Không cần gửi một cursor rỗng để “tìm thêm” khi Server không công bố trang kế.
+When a response **lacks `nextCursor`**, the list has ended per the pagination contract for that traversal. Never send an empty cursor to “probe for more” once the Server omits the next page token.
 
-**Không nhầm `cursor` với offset**: `cursor` là token do Server cấp; `offset=20` chỉ hợp lệ nếu ứng dụng có hợp đồng riêng, không phải cách dùng `resources/list` chuẩn.
+**Do not confuse `cursor` with offset**: `cursor` is a Server-issued token; `offset=20` is only valid under custom app contracts, not standard `resources/list` usage.
 
-### 5.3. Thuật toán phân trang phía Client
+### 5.3. Client-Side Pagination Algorithm
 
 ```text
 cursor = null
@@ -251,38 +251,38 @@ for pageIndex in 1..maxPages:
 fail("Pagination exceeds configured page limit")
 ```
 
-Đây là **giả mã**, không phải API Java hoặc Spring AI chạy trực tiếp. Tùy yêu cầu, Client có thể chỉ tải trang đầu và tiếp tục khi người dùng cuộn danh sách, thay vì quét toàn bộ catalog.
+This is **pseudocode**, not directly runnable Java or Spring AI APIs. Depending on requirements, a Client may load only the first page and fetch more when the user scrolls, rather than scanning the entire catalog.
 
-Các biện pháp quan trọng:
+Key safeguards:
 
-1. **Giới hạn số trang, số mục và thời gian:** tránh vòng lặp vô hạn hoặc danh sách quá lớn.
-2. **Không sửa cursor:** coi là giá trị opaque; không suy diễn thành ID hoặc offset.
-3. **Phát hiện cursor lặp:** nếu Server vô tình trả cùng cursor nhiều lần, phải dừng có kiểm soát.
-4. **Khử trùng lặp theo URI khi phù hợp:** giúp UI ổn định nếu dữ liệu danh mục thay đổi giữa hai trang.
-5. **Xử lý lỗi rõ ràng:** khi một trang lỗi, không lặng lẽ coi danh sách đã hoàn tất.
-6. **Giới hạn dữ liệu đưa vào model:** quét catalog phục vụ UI hoặc selector không có nghĩa phải đẩy mọi tên/mô tả tài nguyên vào context.
+1. **Bound pages, items, and time:** prevent infinite loops or oversized lists.
+2. **Never modify cursors:** treat as opaque; do not infer IDs or offsets.
+3. **Detect repeated cursors:** if a Server accidentally returns the same cursor repeatedly, stop cleanly.
+4. **Deduplicate by URI when appropriate:** keeps UI stable if catalog items shift between pages.
+5. **Handle errors explicitly:** when one page fails, never silently treat the list as complete.
+6. **Bound data passed to the model:** scanning the catalog for a UI or selector does not mean pushing every resource name/description into model context.
 
-### 5.4. Danh sách thay đổi trong lúc đang phân trang
+### 5.4. Catalog Changes During Pagination
 
-Giả sử Server trả trang đầu `001`, `002`, sau đó một tài liệu mới được thêm vào vị trí đầu danh sách. Nếu Server dùng offset thiếu ổn định, Client có thể gặp trùng lặp hoặc bỏ sót mục.
+Suppose the Server returns page one (`001`, `002`), and then a new document is inserted at the top of the list. If the Server uses unstable offsets, the Client may encounter duplicates or skipped entries.
 
-**MCP không tự bảo đảm snapshot consistency cho mọi triển khai pagination.** Server cần chọn cách duyệt thích hợp:
+**MCP does not guarantee snapshot consistency across every pagination implementation.** The Server should pick an appropriate traversal strategy:
 
-- Sắp xếp ổn định, có khóa tie-breaker duy nhất.
-- Dùng **keyset cursor** nếu có thể, hoặc cursor chứa tham chiếu đến một snapshot/trạng thái duyệt hợp lệ.
-- Quy định thời hạn cursor, xử lý cursor hết hạn hoặc thay đổi quyền.
-- Giữ danh sách metadata phù hợp với quyền của Client trên từng trang.
-- Không lộ dữ liệu nội bộ qua cursor hoặc thông báo lỗi.
+- Stable ordering with a unique tie-breaker key.
+- Use a **keyset cursor** if possible, or a cursor referencing a valid traversal snapshot/state.
+- Set cursor expiration, handling expired cursors or permission changes.
+- Keep metadata filtered to the Client's permissions on every page.
+- Never leak internal data via cursors or error messages.
 
-Client nên chấp nhận rằng catalog có thể thay đổi trong quá trình duyệt và có cơ chế **refresh** khi nhận thông báo danh sách đã đổi.
+Clients should tolerate catalog changes during traversal and implement a **refresh** mechanism when notified that the list changed.
 
-## 6. `resources/templates/list`: khám phá URI template
+## 6. `resources/templates/list`: Discovering URI Templates
 
-### 6.1. Vì sao cần template?
+### 6.1. Why Are Templates Needed?
 
-Danh sách hàng triệu trang tin, log hoặc bản ghi theo ID không phù hợp với việc xuất toàn bộ URI bằng `resources/list`. Thay vào đó, Server công bố một **mẫu URI** mà Client có thể dùng để tạo URI cụ thể.
+Lists of millions of articles, logs, or keyed records are unsuitable for exporting every URI via `resources/list`. Instead, the Server publishes a **URI pattern** that the Client uses to construct concrete URIs.
 
-Yêu cầu:
+Request:
 
 ```json
 {
@@ -293,7 +293,7 @@ Yêu cầu:
 }
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -303,14 +303,14 @@ Phản hồi minh họa:
     "resourceTemplates": [
       {
         "uriTemplate": "docs://kb/{category}/{articleId}",
-        "name": "Bài viết trong kho tri thức",
-        "description": "Đọc bài viết theo danh mục và mã bài",
+        "name": "Knowledge Base Article",
+        "description": "Read article by category and article ID",
         "mimeType": "text/markdown"
       },
       {
         "uriTemplate": "docs://policies/{policyId}",
-        "name": "Chính sách theo mã",
-        "description": "Nội dung một chính sách được cấp quyền",
+        "name": "Policy by ID",
+        "description": "Content of an authorized policy",
         "mimeType": "text/markdown"
       }
     ]
@@ -318,11 +318,11 @@ Phản hồi minh họa:
 }
 ```
 
-Trường bắt buộc đặc trưng của template là `uriTemplate`, khác với `uri` của resource cụ thể. Tên/mô tả/MIME type hỗ trợ Client hiểu mục đích nhưng không bảo đảm mọi tổ hợp biến đều hợp lệ.
+The defining required field of a template is `uriTemplate`, distinct from `uri` on a concrete resource. Name/description/MIME type help the Client understand intent, but do not guarantee every variable combination is valid.
 
-**URI template** theo cú pháp template được giao thức quy định (thường dựa trên RFC 6570). Trong ví dụ, `{category}`, `{articleId}` và `{policyId}` là các biến; Client phải có giá trị hợp lệ mới tạo URI cụ thể.
+**URI templates** follow the protocol-specified template syntax (typically RFC 6570-based). In the example, `{category}`, `{articleId}`, and `{policyId}` are variables; the Client must supply valid values to construct a concrete URI.
 
-Ví dụ:
+Example:
 
 ```text
 Template : docs://kb/{category}/{articleId}
@@ -330,33 +330,33 @@ Variables: category = "shipping"; articleId = "guide-42"
 Expanded : docs://kb/shipping/guide-42
 ```
 
-Việc expand là thao tác tạo URI, **không phải** tự động đọc được nội dung. Client còn cần gọi `resources/read` qua kết nối MCP, và Server phải kiểm tra quyền trên URI đã tạo.
+Expanding is merely URI construction, **not** automatic content reading. The Client still calls `resources/read` over the MCP connection, and the Server must check permissions on the resulting URI.
 
-### 6.2. Tại sao không dùng nối chuỗi tùy tiện?
+### 6.2. Why Avoid Arbitrary String Concatenation?
 
-Nếu người dùng truyền `articleId = "../private/report"` hoặc giá trị chứa `/`, `?`, `#`, dấu cách, ký tự Unicode, việc tự nối chuỗi có thể tạo URI sai hoặc mở rộng phạm vi truy cập.
+If a user passes `articleId = "../private/report"` or values containing `/`, `?`, `#`, spaces, or Unicode characters, naive string concatenation can produce malformed URIs or widen access scope.
 
-Cách thiết kế an toàn:
+Safe design practices:
 
-- Sử dụng thư viện expand URI template theo cú pháp tương thích; không tự thay thế chuỗi đơn giản cho mọi trường hợp.
-- Validate biến theo kiểu và miền giá trị nghiệp vụ, ví dụ mã bài chỉ chấp nhận chữ, số và dấu gạch ngang.
-- Xử lý encoding/escaping và canonicalization nhất quán giữa Client và Server.
-- Server kiểm tra URI giải quyết đúng **namespace**, tenant và phạm vi dữ liệu được phép.
-- Không tự biến URI sang `file:` hoặc HTTP URL không qua chính sách ứng dụng.
+- Use a compatible URI template expansion library rather than ad-hoc string replacement for all cases.
+- Validate variables by type and business domain, e.g., allowing only letters, digits, and hyphens in article IDs.
+- Apply consistent encoding/escaping and canonicalization between Client and Server.
+- Server verifies the URI resolves to the right **namespace**, tenant, and permitted data scope.
+- Never turn URIs into `file:` or HTTP URLs bypassing application policy.
 
-Một URI hợp lệ về cú pháp vẫn có thể không tồn tại hoặc người gọi không có quyền đọc.
+A syntactically valid URI may still not exist or may be unauthorized for the caller.
 
-### 6.3. Template có đồng nghĩa mọi tài nguyên trong template được liệt kê?
+### 6.3. Does a Template Mean Every Matching Resource Is Listed?
 
-**Không.** Resource template mô tả một **tập URI có thể hình thành**, không phải lời cam kết Server đã liệt kê hoặc kiểm chứng mọi biến đầu vào. Những URI phát sinh từ template có thể không xuất hiện trong `resources/list`.
+**No.** A resource template describes a **set of constructible URIs**, not a promise that the Server has enumerated or validated every input variable. URIs generated from a template might never appear in `resources/list`.
 
-Client có thể khám phá template để xây dựng UI nhập ID, kết hợp công cụ tìm kiếm đã được cấp quyền hoặc dùng định danh từ hệ thống nghiệp vụ; không cần tải hàng triệu URI.
+Clients can discover templates to build ID-entry UIs, pair them with authorized search tools, or use IDs from business systems — without loading millions of URIs.
 
-## 7. Phân trang `resources/templates/list`
+## 7. Paginating `resources/templates/list`
 
-Phương thức `resources/templates/list` cũng hỗ trợ cách phân trang bằng `cursor` / `nextCursor` theo hợp đồng MCP tương ứng. Mô hình tương tự `resources/list`, nhưng dữ liệu nằm trong **`resourceTemplates`**, không phải **`resources`**.
+The `resources/templates/list` method also supports `cursor` / `nextCursor` pagination per the corresponding MCP contract. The pattern mirrors `resources/list`, except items live under **`resourceTemplates`**, not **`resources`**.
 
-Ví dụ Server trả trang đầu:
+Example Server first-page response:
 
 ```json
 {
@@ -366,7 +366,7 @@ Ví dụ Server trả trang đầu:
     "resourceTemplates": [
       {
         "uriTemplate": "docs://kb/{category}/{articleId}",
-        "name": "Kho tri thức theo danh mục"
+        "name": "Knowledge Base by Category"
       }
     ],
     "nextCursor": "templates-page-B"
@@ -374,7 +374,7 @@ Ví dụ Server trả trang đầu:
 }
 ```
 
-Client gửi:
+Client sends:
 
 ```json
 {
@@ -387,7 +387,7 @@ Client gửi:
 }
 ```
 
-Trang tiếp:
+Next page:
 
 ```json
 {
@@ -397,20 +397,20 @@ Trang tiếp:
     "resourceTemplates": [
       {
         "uriTemplate": "docs://policies/{policyId}",
-        "name": "Chính sách theo mã"
+        "name": "Policy by ID"
       }
     ]
   }
 }
 ```
 
-**Hai loại cursor không được trộn lẫn.** Cursor do `resources/list` trả về không được dùng như cursor của `resources/templates/list`, trừ phi Server có quy ước đặc biệt và tài liệu hóa rõ ràng. Client nên giữ riêng trạng thái phân trang cho từng phương thức, từng Server và từng người dùng/phiên khi cần.
+**The two cursor types must not be mixed.** A cursor returned by `resources/list` must never be passed as a cursor to `resources/templates/list`, unless the Server defines and clearly documents a special convention. Clients should track pagination state separately per method, per Server, and per user/session when required.
 
-Các kỹ thuật giới hạn trang, kiểm tra cursor lặp, xử lý hết hạn và refresh áp dụng tương tự cho danh sách templates. Khóa khử trùng lặp ở phía Client nên dựa trên `uriTemplate` cùng ngữ cảnh Server, không dựa vào `name` vì hai template có thể trùng tên hiển thị.
+Page limits, repeated-cursor detection, expiration handling, and refresh strategies apply identically to template lists. Client-side deduplication keys should use `uriTemplate` plus Server context rather than `name`, since two templates could share a display name.
 
-## 8. Sau khi khám phá: đọc nội dung với `resources/read`
+## 8. After Discovery: Reading Content with `resources/read`
 
-Liệt kê resources hoặc template **không trả nội dung đầy đủ**. Để lấy dữ liệu cụ thể, Client gửi `resources/read` với URI:
+Listing resources or templates **does not return full content**. To fetch specific data, the Client sends `resources/read` with the URI:
 
 ```json
 {
@@ -423,7 +423,7 @@ Liệt kê resources hoặc template **không trả nội dung đầy đủ**. �
 }
 ```
 
-Response với nội dung văn bản:
+Response with text content:
 
 ```json
 {
@@ -434,14 +434,14 @@ Response với nội dung văn bản:
       {
         "uri": "docs://policies/returns",
         "mimeType": "text/markdown",
-        "text": "# Chính sách đổi trả\nKhách hàng có thể yêu cầu đổi trả khi đáp ứng các điều kiện..."
+        "text": "# Return Policy\nCustomers may request a return when conditions are met..."
       }
     ]
   }
 }
 ```
 
-Response khác có thể chứa dữ liệu nhị phân qua **`blob` dạng base64** cùng `mimeType` thích hợp:
+Another response may contain binary data via a **base64 `blob`** with an appropriate `mimeType`:
 
 ```json
 {
@@ -459,11 +459,11 @@ Response khác có thể chứa dữ liệu nhị phân qua **`blob` dạng base
 }
 ```
 
-Chuỗi blob chỉ là phần **minh họa**, không phải PDF đầy đủ. Một kết quả có thể có nhiều phần nội dung theo hợp đồng mà SDK hỗ trợ. Client phải xử lý đúng MIME type, giới hạn dung lượng và không mặc định mọi tài nguyên đều là text đưa trực tiếp vào prompt.
+The blob string is only an **illustrative** snippet, not a complete PDF. A result can contain multiple content items according to the contract supported by the SDK. Clients must handle MIME types properly, enforce size limits, and avoid assuming all resources are text suitable for direct prompt injection.
 
-**Chú ý quyền truy cập:** Server cần xác thực/ủy quyền ở thời điểm **`resources/read`**, ngay cả khi metadata đã được liệt kê từ trước. Quyền có thể đã thay đổi sau khi Client lấy danh mục.
+**Access control note:** the Server must authenticate/authorize at **`resources/read` time**, even if metadata was previously listed. Permissions may have changed since the Client fetched the catalog.
 
-### 8.1. Luồng hoàn chỉnh với template
+### 8.1. Complete Flow with Templates
 
 ```mermaid
 sequenceDiagram
@@ -472,33 +472,33 @@ sequenceDiagram
     participant C as MCP Client
     participant S as MCP Server
     participant R as Resource Repository
-    H->>C: Kết nối kho tri thức
+    H->>C: Connect to knowledge base
     C->>S: initialize + initialized
     S-->>C: capabilities.resources
     C->>S: resources/templates/list
     S-->>C: docs://kb/{category}/{articleId}
-    H->>C: Chọn category=shipping, articleId=guide-42
-    C->>C: Expand template thành URI hợp lệ
-    C->>S: resources/read URI cụ thể
-    S->>R: Kiểm tra quyền và lấy nội dung
-    R-->>S: Bài viết
+    H->>C: Select category=shipping, articleId=guide-42
+    C->>C: Expand template into valid URI
+    C->>S: resources/read concrete URI
+    S->>R: Verify permissions and fetch content
+    R-->>S: Article
     S-->>C: result.contents
-    C-->>H: Văn bản tài nguyên
-    H->>H: Lọc dữ liệu đưa vào ngữ cảnh AI
+    C-->>H: Resource text
+    H->>H: Filter data for AI context
 ```
 
-Một template **không phải URL download**; Host vẫn sử dụng MCP Client và chính sách phù hợp để đọc nội dung.
+A template **is not a download URL**; the Host still uses the MCP Client and appropriate policies to read content.
 
-## 9. Thông báo danh sách thay đổi và cập nhật resource
+## 9. List-Changed and Resource-Updated Notifications
 
-Hai sự kiện thường dễ bị nhầm:
+Two easily confused events:
 
-| Cơ chế | Khi nào xảy ra? | Client cần làm gì? |
+| Mechanism | When Does It Fire? | What Should the Client Do? |
 | --- | --- | --- |
-| **`notifications/resources/list_changed`** | Danh mục resources có thay đổi và Server hỗ trợ `listChanged`. | Làm mới danh sách resources; nếu phù hợp, làm mới templates theo chính sách Client. |
-| **`notifications/resources/updated`** | Nội dung một resource mà Client đã subscribe có thay đổi, khi Server hỗ trợ `subscribe`. | Đọc lại URI bị ảnh hưởng nếu còn được phép và thực sự cần. |
+| **`notifications/resources/list_changed`** | The resource catalog changes and the Server supports `listChanged`. | Refresh the resource list; if appropriate, refresh templates per Client policy. |
+| **`notifications/resources/updated`** | Content of a Client-subscribed resource changes, when the Server supports `subscribe`. | Re-read the affected URI if still authorized and actually needed. |
 
-Ví dụ thông báo danh sách đã đổi:
+Example list-changed notification:
 
 ```json
 {
@@ -507,9 +507,9 @@ Ví dụ thông báo danh sách đã đổi:
 }
 ```
 
-Thông báo này **không chứa toàn bộ danh sách mới**. Client thường phải gọi lại `resources/list`; khi cần refresh danh sách templates, gọi `resources/templates/list` riêng. Nếu phiên bản/SDK không quy định đồng bộ cụ thể cho templates, ứng dụng cần xác định thời điểm refresh phù hợp thay vì tự cho rằng thông báo luôn bao trùm mọi loại metadata.
+This notification **does not carry the full new list**. The Client typically calls `resources/list` again; when needing to refresh templates, call `resources/templates/list` separately. Unless the version/SDK defines explicit synchronization for templates, applications should choose an appropriate refresh schedule rather than assuming notifications automatically cover every metadata kind.
 
-Nếu Server hỗ trợ theo dõi một URI, Client có thể gửi `resources/subscribe`:
+If the Server supports tracking a URI, the Client can send `resources/subscribe`:
 
 ```json
 {
@@ -522,7 +522,7 @@ Nếu Server hỗ trợ theo dõi một URI, Client có thể gửi `resources/s
 }
 ```
 
-Khi có thay đổi, một thông báo minh họa:
+When an update occurs, an illustrative notification:
 
 ```json
 {
@@ -534,15 +534,15 @@ Khi có thay đổi, một thông báo minh họa:
 }
 ```
 
-Không phải mọi transport/chế độ stateless đều hỗ trợ các tương tác cần trạng thái và thông báo dài hạn. Client chỉ subscribe khi capability và SDK phiên bản đang dùng **thực sự hỗ trợ**; Server phải quản lý subscription và cleanup khi hết phiên hoặc mất kết nối.
+Not every transport or stateless mode supports stateful interactions and long-lived notifications. Clients should only subscribe when the capability and running SDK version **actually support it**; Servers must manage subscriptions and clean them up on session end or disconnect.
 
-**Phân biệt:** thay đổi **nội dung resource** không đồng nghĩa thay đổi **danh sách resources**. Ví dụ cập nhật văn bản trong `docs://policies/returns` thường không bắt buộc làm xuất hiện thêm URI mới trong catalog.
+**Distinction:** changing **resource content** does not equate to changing the **resource list**. For example, updating the text of `docs://policies/returns` does not usually introduce a new URI in the catalog.
 
-## 10. Cách triển khai trên Spring AI MCP Server
+## 10. Implementation Approach in Spring AI MCP Server
 
-### 10.1. Chọn starter theo transport
+### 10.1. Choosing Starter by Transport
 
-Trong những release Spring AI có nhóm starter MCP Server tương ứng, có thể chọn:
+In Spring AI releases with the corresponding MCP Server starters, you can choose:
 
 ```xml
 <!-- STDIO Server -->
@@ -552,10 +552,10 @@ Trong những release Spring AI có nhóm starter MCP Server tương ứng, có 
 </dependency>
 ```
 
-Hoặc chọn một starter HTTP phù hợp với web stack:
+Or choose an HTTP starter matching your web stack:
 
 ```xml
-<!-- HTTP Server trên Spring MVC -->
+<!-- HTTP Server on Spring MVC -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
@@ -563,33 +563,33 @@ Hoặc chọn một starter HTTP phù hợp với web stack:
 ```
 
 ```xml
-<!-- HTTP Server trên Spring WebFlux -->
+<!-- HTTP Server on Spring WebFlux -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-mcp-server-webflux</artifactId>
 </dependency>
 ```
 
-Thông thường bạn chọn **một starter Server** phù hợp môi trường, đồng bộ phiên bản bằng Spring AI BOM tương thích Spring Boot. WebMVC/WebFlux là lựa chọn **HTTP runtime**, không quyết định bản chất URI hay thuật toán pagination.
+Normally you select **one Server starter** matching your environment, aligning versions via a Spring Boot-compatible Spring AI BOM. WebMVC/WebFlux is an **HTTP runtime** choice; it does not determine URI semantics or pagination algorithms.
 
-### 10.2. Phân biệt đăng ký tool với đăng ký resource
+### 10.2. Distinguishing Tool Registration from Resource Registration
 
-Spring AI thường hỗ trợ đăng ký `@Tool` qua `MethodToolCallbackProvider`; tuy nhiên, **resource không phải một tool có `@Tool`**. Để công bố resources, ứng dụng cần cơ chế **resource specification / resource handler** của **MCP Server SDK** hoặc API tích hợp tương ứng mà release Spring AI đang dùng hỗ trợ.
+Spring AI commonly supports registering `@Tool` via `MethodToolCallbackProvider`; however, **a resource is not a `@Tool` method**. To expose resources, the application needs the **resource specification / resource handler** mechanism of the **MCP Server SDK** or equivalent integration API supported by your Spring AI release.
 
-Cần xác minh trên release thực tế:
+Verify on your actual release:
 
-- API đăng ký **resource cố định**: metadata `uri`, `name`, `mimeType` và handler đọc URI.
-- API đăng ký **resource template**: `uriTemplate`, metadata và handler giải quyết URI cụ thể.
-- Cách Server thực hiện `resources/list`, `resources/templates/list`, `resources/read`.
-- Hỗ trợ **pagination**, nơi xử lý `cursor` và cách đặt `nextCursor`.
-- Tùy chọn **listChanged/subscribe**, và giới hạn theo transport, session hay chế độ stateful/stateless.
-- Cách chuyển danh tính người gọi vào handler để kiểm tra quyền đọc tài nguyên.
+- API to register **fixed resources**: `uri`, `name`, `mimeType` metadata and URI read handler.
+- API to register **resource templates**: `uriTemplate`, metadata, and handler resolving concrete URIs.
+- How the Server handles `resources/list`, `resources/templates/list`, and `resources/read`.
+- Support for **pagination**, where `cursor` is processed, and how `nextCursor` is set.
+- Options for **`listChanged`/`subscribe`**, and limits by transport, session, or stateful/stateless mode.
+- How caller identity is passed into handlers to verify resource read permissions.
 
-Không nên tự gắn một method `@Tool` tên `resources/list` rồi cho rằng đã hiện thực đúng giao thức: `resources/list` là **MCP method** do Server/SDK xử lý, không phải tên tool nghiệp vụ.
+Never create a `@Tool` method named `resources/list` and assume you have implemented the protocol: `resources/list` is an **MCP method** handled by the Server/SDK, not a business tool name.
 
-### 10.3. Phân lớp ứng dụng cho resource catalog
+### 10.3. Application Layering for a Resource Catalog
 
-Một thiết kế thực tế có thể chia thành:
+A practical design can be layered as:
 
 ```text
 MCP Client
@@ -604,9 +604,9 @@ MCP Resource Protocol Handler (SDK)
                              Database / Storage / API
 ```
 
-Tại Catalog Service, metadata được sắp xếp và lọc theo quyền; Resource Resolver kiểm tra lại quyền khi đọc. Template Registry định nghĩa mẫu URI và các biến hợp lệ; pagination được xử lý ở **lớp thích hợp mà SDK hỗ trợ**.
+In the Catalog Service, metadata is sorted and permission-filtered; the Resource Resolver re-checks permissions on read. The Template Registry defines URI patterns and valid variables; pagination is handled at the **appropriate layer supported by the SDK**.
 
-Ví dụ Java để biểu diễn **lớp nghiệp vụ độc lập với API MCP**:
+Java example illustrating a **domain layer independent of MCP APIs**:
 
 ```java
 import java.util.List;
@@ -624,20 +624,20 @@ record ResourcePage(
 }
 
 interface KnowledgeResourceCatalog {
-    // Cursor là token opaque từ phía Server, không phải offset do Client tự tạo.
+    // Cursor is a Server-issued opaque token, not a Client-invented offset.
     ResourcePage listVisibleResources(String callerId, String cursor);
 
-    // Kiểm tra URI template có được phép công bố cho caller không.
+    // Check whether URI templates may be advertised to the caller.
     List<String> listVisibleUriTemplates(String callerId);
 
-    // Đọc resource và kiểm tra quyền, kể cả khi metadata đã từng được liệt kê.
+    // Read resource and check permissions, even if metadata was previously listed.
     String readVisibleText(String callerId, String uri);
 }
 ```
 
-Các `record` và `interface` trên mô tả **domain contract**; chúng không tự đăng ký MCP resources. Khi tích hợp với MCP Java SDK, adapter cần chuyển `ResourcePage.items` thành metadata `Resource`, `nextCursor` thành trường phân trang của response và `readVisibleText` thành `ReadResourceResult`, theo **API và phiên bản SDK thực tế**. Nếu cơ chế đăng ký tài nguyên cấp cao không cho phép phân trang động, hãy chọn lớp API thấp hơn hoặc phương thức được SDK hỗ trợ, thay vì tự giả lập `nextCursor` bằng cách nhét JSON vào text của một resource.
+These `record` and `interface` definitions describe the **domain contract**; they do not register MCP resources by themselves. When integrating with the MCP Java SDK, an adapter converts `ResourcePage.items` to `Resource` metadata, `nextCursor` to the response's pagination field, and `readVisibleText` to `ReadResourceResult`, according to the **actual SDK API and version**. If a high-level resource registration API does not support dynamic pagination, drop down to the lower-level API or SDK-supported method rather than faking `nextCursor` by stuffing JSON into a resource's text.
 
-### 10.4. Giả mã phía Server khi tạo cursor
+### 10.4. Server-Side Pseudocode for Issuing Cursors
 
 ```text
 function listResources(caller, request.cursor):
@@ -666,148 +666,148 @@ function listResources(caller, request.cursor):
     }
 ```
 
-Đây là **giả mã**, không phải cú pháp Java hay SDK. Nó minh họa ba ý quan trọng: phân trang **có sắp xếp ổn định**, kiểm soát quyền, và cursor được quản lý bởi Server. Trên môi trường có dữ liệu cập nhật liên tục, cần quyết định có dùng snapshot/version hay chấp nhận eventual consistency.
+This is **pseudocode**, not Java or SDK syntax. It highlights three key points: **stably ordered** pagination, permission enforcement, and Server-managed cursors. In environments with continuously updated data, decide whether to use snapshots/versions or accept eventual consistency.
 
-Nếu trang không có phần tử nhưng Server vẫn trả cursor, Client có thể phải tiếp tục; ứng dụng cần giới hạn vòng lặp để tránh lỗi do Server cấu hình sai. Không suy ra “mảng rỗng = hết mọi trang” nếu response còn `nextCursor`.
+If a page returns zero items yet the Server still emits a cursor, the Client may need to continue; applications must cap loop iterations to guard against misconfigured Servers. Never infer “empty array = no more pages” while `nextCursor` is still present.
 
-## 11. Cách MCP Client và Spring AI `ChatClient` sử dụng resources
+## 11. How MCP Client and Spring AI `ChatClient` Use Resources
 
-`ChatClient` giao tiếp với model; **MCP Client** giao tiếp với MCP Server. Các resource được khám phá **không nhất thiết tự động được đưa vào model context** chỉ vì Spring AI đã kết nối Server.
+`ChatClient` communicates with the model; **MCP Client** communicates with the MCP Server. Discovered resources **are not automatically injected into model context** merely because Spring AI connected to a Server.
 
-Một luồng Host nên có:
+A sensible Host workflow:
 
-1. Tạo MCP Client tương thích với transport và version của Server.
-2. Hoàn tất `initialize`, đọc `capabilities.resources`.
-3. Gọi `resources/list` hoặc `resources/templates/list`, xử lý cursor.
-4. Lọc, xếp hạng và cho phép chọn tài nguyên theo nhu cầu hiện tại.
-5. Gọi `resources/read` đối với URI được chọn và được phép.
-6. Giới hạn kích thước, kiểm tra MIME type, tách dữ liệu khỏi chỉ thị hệ thống.
-7. Tóm tắt hoặc đưa **phần nội dung liên quan** vào luồng `ChatClient` theo cơ chế ứng dụng đã thiết kế.
+1. Create an MCP Client compatible with the Server's transport and version.
+2. Complete `initialize` and inspect `capabilities.resources`.
+3. Call `resources/list` or `resources/templates/list`, handling cursors.
+4. Filter, rank, and select resources matching current needs.
+5. Call `resources/read` for selected, authorized URIs.
+6. Enforce size limits, verify MIME type, and separate data from system directives.
+7. Summarize or inject **relevant excerpts** into the `ChatClient` flow per application design.
 
 ```mermaid
 flowchart TD
-    A[Host nhận câu hỏi] --> B[MCP Client khám phá resources/templates]
-    B --> C{Có nextCursor và cần thêm kết quả?}
-    C -->|Có| D[Lấy trang tiếp, kiểm tra giới hạn]
+    A[Host receives question] --> B[MCP Client discovers resources/templates]
+    B --> C{nextCursor present and more results needed?}
+    C -->|Yes| D[Fetch next page, check limits]
     D --> C
-    C -->|Không| E[Chọn URI phù hợp và được phép]
+    C -->|No| E[Select relevant, authorized URI]
     E --> F[MCP resources/read]
-    F --> G[Kiểm tra quyền + MIME + kích thước]
-    G --> H[Trích lọc dữ liệu liên quan]
-    H --> I[ChatClient tạo câu trả lời]
+    F --> G[Check permissions + MIME + size]
+    G --> H[Extract relevant data]
+    H --> I[ChatClient generates answer]
 ```
 
-Không nên truyền hàng trăm tài liệu trực tiếp vào prompt với lý do “Server đã liệt kê được”. Cách đó làm tăng chi phí token, độ nhiễu, nguy cơ prompt injection và rò rỉ dữ liệu. Hãy chỉ đọc những tài nguyên cần thiết, đồng thời có chính sách khi Client không thể đọc hoặc không có quyền truy cập.
+Never pass hundreds of documents straight into the prompt simply because “the Server listed them”. Doing so inflates token costs, noise, prompt-injection exposure, and data-leak risk. Read only the resources needed, and define fallback policies when the Client cannot read or lacks access.
 
-## 12. Bảo mật: liệt kê metadata cũng có thể làm lộ dữ liệu
+## 12. Security: Listing Metadata Can Also Leak Data
 
-Một Server chỉ công bố tên và URI cũng có thể làm lộ thông tin nhạy cảm, chẳng hạn tên khách hàng, mã dự án nội bộ hoặc sự tồn tại của tài liệu bị hạn chế.
+A Server exposing only names and URIs can still reveal sensitive details, such as customer names, internal project codes, or the existence of restricted documents.
 
-Các nguyên tắc cần áp dụng:
+Principles to enforce:
 
-1. **Kiểm tra quyền ngay ở `resources/list`**: lọc danh mục dựa trên danh tính của caller, không chỉ khi đọc nội dung.
-2. **Phân quyền lại ở `resources/read`**: quyền hoặc trạng thái tài nguyên có thể thay đổi giữa hai request.
-3. **Kiểm soát template variables**: chỉ chấp nhận ID, category, tenant và URI thuộc namespace được phép; không để biến được mở rộng thành path traversal hoặc SSRF.
-4. **Không để URI chứa secret**: tránh token, session ID hoặc credential trong `uri`, `uriTemplate`, cursor và log.
-5. **Giới hạn dữ liệu lớn**: kiểm tra kích thước trước khi đọc; giới hạn số trang, số resource, độ dài text và số byte blob.
-6. **Coi nội dung đọc được là dữ liệu không đáng tin**: tài liệu có thể chứa prompt injection; Host không được coi nó là system message.
-7. **Quản lý quyền khi có nhiều tenant**: cursor và cache cần được ràng buộc với phạm vi người dùng/tenant khi cần, tránh tái sử dụng danh sách giữa các chủ thể khác nhau.
-8. **Đảm bảo transport an toàn**: với HTTP áp dụng TLS/auth, session/version theo đặc tả, cấu hình Origin và reverse proxy; với STDIO giới hạn quyền của tiến trình Host/Server.
-9. **Thận trọng với MIME type**: metadata do Server công bố không tự bảo đảm nội dung được decode hoặc render an toàn.
-10. **Không tiết lộ thông tin quá mức qua lỗi**: khi URI không tồn tại hoặc người gọi thiếu quyền, trả thông báo phù hợp với chính sách tránh lộ sự tồn tại tài nguyên.
+1. **Enforce permissions right at `resources/list`**: filter the catalog by caller identity, not only on read.
+2. **Re-authorize at `resources/read`**: permissions or resource state may have changed between requests.
+3. **Constrain template variables**: accept only IDs, categories, tenants, and URIs within permitted namespaces; never let expanded variables become path traversal or SSRF.
+4. **Keep secrets out of URIs**: avoid tokens, session IDs, or credentials in `uri`, `uriTemplate`, cursors, and logs.
+5. **Bound large payloads**: check size before reading; cap page counts, resource counts, text lengths, and blob byte sizes.
+6. **Treat read content as untrusted data**: documents may contain prompt injection; the Host must never treat them as system messages.
+7. **Scope multi-tenant permissions**: bind cursors and caches to user/tenant scope as needed to prevent reuse across principals.
+8. **Secure the transport**: for HTTP apply TLS/auth, spec-compliant session/version handling, Origin validation, and reverse-proxy rules; for STDIO restrict privileges of Host/Server processes.
+9. **Be cautious with MIME types**: Server-advertised metadata does not guarantee content is safe to decode or render.
+10. **Avoid overly revealing error messages**: when a URI does not exist or the caller lacks permissions, return responses aligned with policies preventing existence disclosure.
 
-Một schema hoặc URI template hợp lệ chỉ xác nhận **hình dạng**; không chứng minh dữ liệu được cấp quyền. Cùng một resource có thể xuất hiện trong danh sách của admin nhưng không được phép xuất hiện với người dùng thông thường.
+A valid schema or URI template only validates **shape**; it does not prove data is authorized. The same resource may appear in an admin's catalog while remaining hidden from ordinary users.
 
-## 13. Các lỗi thường gặp và cách xử lý
+## 13. Common Pitfalls and How to Handle Them
 
-| Tình huống | Nguyên nhân có thể | Xử lý phù hợp |
+| Scenario | Possible Cause | Appropriate Handling |
 | --- | --- | --- |
-| `resources/list` trả lỗi method not found | Server không công bố/không triển khai resources, hoặc client/server không tương thích. | Kiểm tra `initialize.capabilities.resources`, version và API SDK đã đăng ký. |
-| `resources/templates/list` trả danh sách rỗng | Chưa đăng ký template hoặc người gọi không thấy template nào. | Phân biệt “không có template” với lỗi kết nối; kiểm tra registry và quyền. |
-| Client dừng sau trang đầu | Không đọc `nextCursor`. | Tiếp tục gọi với `params.cursor` khi Server cung cấp. |
-| Client lặp vô hạn | Cursor lặp hoặc Server luôn trả `nextCursor` cũ. | Giới hạn số trang và phát hiện cursor đã xuất hiện. |
-| Có URI trùng giữa các trang | Catalog thay đổi trong khi duyệt hoặc thứ tự không ổn định. | Khử trùng lặp theo URI, áp dụng keyset/snapshot hoặc refresh. |
-| Cursor hết hạn hoặc không hợp lệ | Cursor bị sửa, quá TTL, sai người dùng/phiên, dữ liệu thay đổi. | Báo lỗi có kiểm soát; làm mới từ trang đầu theo chính sách. |
-| Template expand ra URI không đọc được | Biến sai, URI encoding lỗi, item không tồn tại hoặc thiếu quyền. | Validate biến, kiểm tra URI và phân quyền trong `resources/read`. |
-| `resources/read` trả blob thay vì text | Resource là tài liệu nhị phân. | Dựa trên `mimeType`, decode có giới hạn hoặc hiển thị link hợp lệ. |
-| Metadata nhìn thấy nhưng read bị từ chối | Quyền đã đổi hoặc danh mục bị lọc chưa chính xác. | Chấp nhận thay đổi quyền; không hiển thị nội dung trái phép. |
-| Không nhận `notifications/resources/list_changed` | Server không hỗ trợ `listChanged`, client không nghe hoặc phiên bị ngắt. | Kiểm tra capability và cơ chế refresh fallback. |
-| Chuyển sang multi-replica rồi mất subscription | State phiên không được chia sẻ/định tuyến đúng. | Xem lại session handling, stateful/stateless và transport SDK. |
-| Tài nguyên quá lớn làm `ChatClient` chậm | Host nạp mọi tài nguyên hoặc blob vào context. | Chọn lọc nội dung, tóm tắt, giới hạn byte/token và áp dụng paging. |
+| `resources/list` returns method not found | Server does not expose/implement resources, or client/server mismatch. | Check `initialize.capabilities.resources`, version, and registered SDK APIs. |
+| `resources/templates/list` returns empty | No templates registered or caller sees none. | Distinguish “no templates” from connection errors; inspect registry and permissions. |
+| Client stops after first page | Ignored `nextCursor`. | Continue calling with `params.cursor` while Server provides it. |
+| Client loops infinitely | Repeated cursor or Server keeps returning old `nextCursor`. | Cap page iterations and detect previously seen cursors. |
+| Duplicate URIs across pages | Catalog mutated during traversal or unstable ordering. | Deduplicate by URI; apply keyset/snapshots or refresh. |
+| Cursor expired or invalid | Cursor tampered with, past TTL, wrong user/session, or data changed. | Fail cleanly and refresh from page one per policy. |
+| Expanded template URI unreadable | Bad variables, encoding error, missing item, or unauthorized. | Validate variables, check URI, and enforce permissions in `resources/read`. |
+| `resources/read` returns blob instead of text | Resource is a binary document. | Inspect `mimeType`, decode with bounds, or surface valid download/view link. |
+| Metadata visible but read denied | Permissions changed or catalog insufficiently filtered. | Honor updated permissions; never display unauthorized content. |
+| Missing `notifications/resources/list_changed` | Server lacks `listChanged`, client isn't listening, or session dropped. | Verify capabilities and fallback refresh polling. |
+| Multi-replica deployment loses subscriptions | Session state not shared or sticky-routed properly. | Review session handling, stateful/stateless mode, and SDK transport. |
+| Oversized resources slow down `ChatClient` | Host injects all resources or blobs into context. | Selectively filter content, summarize, cap bytes/tokens, and paginate. |
 
-**Phân loại lỗi:** lỗi JSON-RPC/transport khác với lỗi không có tài nguyên, vi phạm quyền hoặc nội dung không thể decode. Không tự coi một trang lỗi là “không còn trang”, vì điều đó có thể khiến UI hiển thị danh mục thiếu dữ liệu mà không thông báo.
+**Error classification:** JSON-RPC/transport errors differ from missing resources, permission denials, or undecodable content. Never treat a failing page as “no more pages”, as that can leave the UI showing an incomplete catalog silently.
 
-## 14. Ma trận kiểm thử cho resources và templates
+## 14. Test Matrix for Resources and Templates
 
-Nên kiểm thử trực tiếp với MCP Client/test harness tương thích, trước khi dùng model. Mục tiêu là xác thực **giao thức**, **catalog metadata**, **pagination**, **URI expansion** và **quyền đọc**.
+Test directly using a compatible MCP Client / test harness before involving a model. The goal is to validate **protocol**, **catalog metadata**, **pagination**, **URI expansion**, and **read permissions**.
 
-| Ca kiểm thử | Dữ liệu / thao tác | Kết quả mong đợi |
+| Test Case | Data / Action | Expected Result |
 | --- | --- | --- |
-| Khởi tạo | `initialize` và `notifications/initialized`. | Version và capabilities hợp lệ. |
-| Server công bố resources | `capabilities.resources` có mặt. | Client chỉ gọi các phương thức được hỗ trợ. |
-| Danh sách rỗng | `resources/list` trả `resources: []`. | Không lỗi; có thể không có tài nguyên khả dụng. |
-| Trang cuối không có cursor | Trang cuối không trả `nextCursor`. | Client dừng đúng lúc. |
-| Nhiều trang | Page 1 và page 2 dùng `nextCursor`/ `cursor`. | Tổng hợp đủ metadata, không bỏ sót trong tập ổn định. |
-| Cursor lặp | Server trả lại token cũ. | Client dừng có kiểm soát, không lặp vô hạn. |
-| Cursor bị sửa/hết hạn | Gửi cursor giả mạo hoặc quá TTL. | Server từ chối an toàn; Client có chính sách refresh. |
-| Templates nhiều trang | Gọi `resources/templates/list` với cursor. | Tập hợp các `resourceTemplates` đúng hợp đồng. |
-| URI template hợp lệ | `docs://kb/{category}/{articleId}` với biến hợp lệ. | Tạo URI đúng và đọc được khi có quyền. |
-| Biến không hợp lệ | `articleId = "../admin"`. | Server từ chối/không truy cập ngoài namespace. |
-| Resource text | `resources/read` một tài liệu Markdown. | `contents[].text` và `mimeType` phù hợp. |
-| Resource binary | `resources/read` hóa đơn PDF. | `contents[].blob` base64 hợp lệ; giới hạn kích thước. |
-| Không được phép | Gọi read bằng user không có quyền. | Từ chối, không lộ nội dung hay metadata nhạy cảm. |
-| List changed | Server hỗ trợ và phát thông báo. | Client làm mới danh mục theo chính sách. |
-| Content changed | Subscribe URI được phép, Server phát updated. | Client đọc lại URI khi cần, cleanup subscription. |
-| Host/`ChatClient` | Chọn một resource và đưa phần liên quan vào context. | Model nhận đúng nội dung, không bị nhồi toàn bộ catalog. |
+| Initialization | `initialize` and `notifications/initialized`. | Valid version and capabilities. |
+| Server advertises resources | `capabilities.resources` present. | Client calls only supported methods. |
+| Empty list | `resources/list` returns `resources: []`. | No error; simply no available resources. |
+| Final page omits cursor | Last page returns no `nextCursor`. | Client stops cleanly. |
+| Multi-page traversal | Page 1 and page 2 use `nextCursor` / `cursor`. | Aggregates complete metadata without gaps on stable data. |
+| Repeated cursor | Server returns previously seen token. | Client aborts cleanly without infinite loop. |
+| Tampered/expired cursor | Send forged or expired cursor. | Server safely rejects; Client follows refresh policy. |
+| Multi-page templates | Call `resources/templates/list` with cursor. | Collects `resourceTemplates` per contract. |
+| Valid URI template | `docs://kb/{category}/{articleId}` with valid variables. | Builds valid URI and reads when authorized. |
+| Invalid variable | `articleId = "../admin"`. | Server rejects without accessing outside namespace. |
+| Text resource | `resources/read` a Markdown document. | Valid `contents[].text` and matching `mimeType`. |
+| Binary resource | `resources/read` a PDF invoice. | Valid Base64 `contents[].blob`; size limits enforced. |
+| Unauthorized | Call read as an unprivileged user. | Denied without leaking content or sensitive metadata. |
+| List changed | Server supports and emits notification. | Client refreshes catalog per policy. |
+| Content changed | Subscribe to permitted URI; Server emits updated. | Client re-reads URI when needed and cleans up subscriptions. |
+| Host/`ChatClient` | Select one resource and inject relevant excerpt into context. | Model receives accurate content without stuffing the whole catalog. |
 
-### 14.1. Quan sát tối thiểu
+### 14.1. Minimum Observability
 
-Theo dõi Server name, protocolVersion, method, số lượng mục/trang, số trang đã tải, lỗi cursor, latency, tài nguyên bị từ chối, số byte khi `resources/read`, loại MIME và số lần refresh. Dùng correlation ID để nối log giữa Host, MCP Client, Server và kho dữ liệu.
+Track Server name, `protocolVersion`, method, items/page count, pages loaded, cursor errors, latency, denied resources, byte counts on `resources/read`, MIME types, and refresh counts. Use correlation IDs to link logs across Host, MCP Client, Server, and data store.
 
-**Không ghi thẳng** session ID, credential, URI nhạy cảm, cursor có thể chứa thông tin truy xuất hoặc toàn bộ nội dung tài liệu vào log công khai.
+**Never log raw** session IDs, credentials, sensitive URIs, cursors containing lookup details, or full document bodies in public logs.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-### Tình huống 1. Danh mục 50.000 tài liệu
+### Scenario 1. Catalog of 50,000 Documents
 
-MCP Server chứa 50.000 tài liệu nội bộ, mỗi trang `resources/list` chỉ trả 100 mục và `nextCursor`. Chatbot cần chọn tài liệu đúng chủ đề, không cần nạp tất cả 50.000 nội dung vào model.
+An MCP Server holds 50,000 internal documents; each `resources/list` page returns 100 items and `nextCursor`. A chatbot needs to pick on-topic documents without loading all 50,000 contents into the model.
 
-Hãy thiết kế luồng chọn trang, giới hạn số trang, cách cache metadata và lúc nào gọi `resources/read`. Nếu catalog thay đổi giữa hai trang, bạn muốn Client xử lý trùng lặp và refresh ra sao?
+Design the paging flow, page limits, metadata caching, and when to call `resources/read`. If the catalog shifts between pages, how should the Client handle duplicates and refreshes?
 
-**Gợi ý:** pagination theo cursor, giới hạn trang, ổn định theo URI, chỉ đọc những tài nguyên đã được chọn và được cấp quyền; không đưa toàn bộ corpus vào prompt.
+**Hint:** cursor-based pagination, page caps, URI-keyed stabilization, reading only selected authorized resources, and never dumping the full corpus into the prompt.
 
-### Tình huống 2. URI template và mã bài lạ
+### Scenario 2. URI Template and Suspicious Article ID
 
-Server công bố `docs://kb/{category}/{articleId}`. Host nhận `category="shipping"`, `articleId="../finance/payroll"` từ một nguồn không đáng tin.
+The Server exposes `docs://kb/{category}/{articleId}`. The Host receives `category="shipping"`, `articleId="../finance/payroll"` from an untrusted source.
 
-Client có nên nối chuỗi và gọi read không? Server cần kiểm tra những điều gì dù URI đã expand được?
+Should the Client concatenate and call read? What must the Server check even if the URI expands cleanly?
 
-**Gợi ý:** validate biến và encoding theo template, giới hạn namespace, xác thực quyền tenant, ngăn path traversal hoặc URI không được phép.
+**Hint:** validate variables and encoding against the template, constrain namespaces, verify tenant permissions, and block path traversal or disallowed URIs.
 
-### Tình huống 3. Phân trang hai loại danh mục
+### Scenario 3. Paginating Two Catalog Types
 
-`resources/list` trả `nextCursor="A2"`, còn `resources/templates/list` trả `nextCursor="T2"`. Một lập trình viên dùng chung biến `cursor` và gửi `"A2"` vào `resources/templates/list`.
+`resources/list` returns `nextCursor="A2"`, while `resources/templates/list` returns `nextCursor="T2"`. A developer reuses one `cursor` variable and passes `"A2"` into `resources/templates/list`.
 
-Hãy giải thích lỗi và cách tổ chức state phân trang theo method, Server, người gọi. Nên làm gì nếu một Server trả lại cursor đã dùng?
+Explain the bug and how to organize pagination state per method, Server, and caller. What should happen if a Server returns an already-used cursor?
 
-**Gợi ý:** hai phương thức có vùng cursor độc lập; kiểm tra vòng lặp và giới hạn phân trang.
+**Hint:** the two methods have independent cursor spaces; implement loop detection and pagination caps.
 
-### Tình huống 4. Quyền thay đổi giữa list và read
+### Scenario 4. Permissions Revoked Between List and Read
 
-Client vừa liệt kê `docs://policies/internal` thì quyền truy cập của người dùng bị thu hồi. Khi Client gọi `resources/read`, Server nên làm gì? Có được tin rằng URI đã từng xuất hiện trong danh sách nên có thể đọc?
+A Client just listed `docs://policies/internal` when the user's access permissions are revoked. When the Client calls `resources/read`, what should the Server do? Can the Client assume a URI that appeared in the list is guaranteed readable?
 
-**Gợi ý:** phân quyền lại tại thời điểm read; trả lỗi an toàn và xóa/ẩn metadata đã cache khi cần.
+**Hint:** re-authorize at read time; return a safe error and purge/hide cached metadata as needed.
 
-### Tình huống 5. Thông báo và phiên HTTP
+### Scenario 5. Notifications and HTTP Sessions
 
-Một Server công bố `resources.subscribe: true`, `resources.listChanged: true`, nhưng khi triển khai nhiều replica thì Client không nhận được thông báo sau khi kết nối lại.
+A Server advertises `resources.subscribe: true`, `resources.listChanged: true`, yet when deployed across multiple replicas, Clients stop receiving notifications after reconnecting.
 
-Đây là lỗi `resources/list` hay còn liên quan đến transport/session/subscription? Cần kiểm tra những yếu tố nào trước khi bật lại tính năng?
+Is this a `resources/list` bug, or does it involve transport/session/subscription state? What factors must be checked before re-enabling the feature?
 
-**Gợi ý:** xác minh vòng đời phiên, state subscription, định tuyến giữa replica, timeout/proxy và khả năng SDK đúng mode; sau đó kiểm tra cơ chế refresh danh sách.
+**Hint:** verify session lifecycle, subscription state, cross-replica routing, timeouts/proxies, and SDK capabilities in the active mode; then verify list-refresh fallback.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-MCP Resource discovery có hai hướng song song: **`resources/list` liệt kê các URI cụ thể**, còn **`resources/templates/list` liệt kê mẫu `uriTemplate` có thể tạo URI theo biến**. Cả hai sử dụng `cursor` và `nextCursor` để phân trang khi danh sách lớn, nhưng Client phải giữ **trạng thái phân trang riêng**, coi cursor là opaque và xử lý trường hợp catalog thay đổi.
+MCP Resource discovery has two parallel tracks: **`resources/list` enumerates concrete URIs**, while **`resources/templates/list` enumerates `uriTemplate` patterns for constructing parameterized URIs**. Both use `cursor` and `nextCursor` to paginate large lists, but the Client must maintain **separate pagination state**, treat cursors as opaque, and handle catalog changes.
 
-**`resources/read` mới đọc nội dung**, trả `contents` dạng text hoặc blob phù hợp; URI đã liệt kê không tự cấp quyền. Với Spring AI, MCP Server/SDK triển khai giao thức và resource handlers, MCP Client khám phá/đọc tài nguyên, còn Host quyết định dữ liệu nào được dùng trong `ChatClient`. Thiết kế hiệu quả cần metadata rõ ràng, URI template an toàn, phân quyền ở cả bước list và read, giới hạn trang/kích thước, kiểm thử với Client thật và xử lý thông báo thay đổi theo đúng **phiên bản MCP/SDK** được hỗ trợ.
+**`resources/read` is what actually reads content**, returning `contents` as text or blob; listed URIs do not grant access by themselves. With Spring AI, the MCP Server/SDK implements the protocol and resource handlers, the MCP Client discovers/reads resources, and the Host decides which data enters `ChatClient`. Effective designs rely on clear metadata, safe URI templates, authorization at both list and read steps, page/size limits, real Client testing, and change-notification handling aligned with your supported **MCP/SDK version**.

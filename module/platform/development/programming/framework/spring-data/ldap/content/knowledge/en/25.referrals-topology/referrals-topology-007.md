@@ -1,34 +1,34 @@
-# Replication, nhiều naming context và giới hạn tìm kiếm xuyên miền
+# Replication, Multiple Naming Contexts, and Cross-Domain Search Limits
 
-Trong ứng dụng **Spring Data LDAP**, truy vấn người dùng bằng `LdapRepository` hoặc `LdapTemplate` thường bắt đầu từ một **base DN** và một LDAP server cụ thể. Khi hệ thống chỉ có một nhánh `ou=people,dc=example,dc=org`, mô hình này khá dễ hình dung. Nhưng trong doanh nghiệp, danh tính có thể được chia giữa nhiều **naming context**, nhiều LDAP server, các bản sao (replica) và nhiều domain của **Active Directory (AD)**. Khi đó, gọi một lệnh `SUBTREE` không mặc nhiên có nghĩa đã tìm thấy mọi người dùng trong toàn bộ tổ chức.
+In a **Spring Data LDAP** application, querying users with `LdapRepository` or `LdapTemplate` usually starts from a **base DN** and a specific LDAP server. When a system has only one `ou=people,dc=example,dc=org` branch, this model is straightforward. In enterprise environments, however, identities may be split across multiple **naming contexts**, multiple LDAP servers, replicas, and multiple **Active Directory (AD)** domains. Calling a `SUBTREE` search then does not automatically mean every user across the entire organization has been searched.
 
-Bài thuộc chương **Referrals và topology** này làm rõ ba khái niệm thường bị nhầm lẫn: **replication**, **naming context/partition** và **LDAP referral**. Người học sẽ biết một server thực sự giữ dữ liệu nào, vì sao truy vấn có thể trả referral hoặc kết quả từng phần, cách lựa chọn **Global Catalog** trong AD, thiết kế các `ContextSource` độc lập trong Spring LDAP, cách hợp nhất kết quả an toàn, xử lý độ trễ đồng bộ và kiểm thử với directory. Các ví dụ kết hợp kiến thức về DN, `objectClass`, schema, ODM, repository, LDAP filter, ACL và TLS của module **SPRING_DATA_LDAP**.
+This lesson in the **Referrals and Topology** chapter clarifies three often-confused concepts: **replication**, **naming contexts/partitions**, and **LDAP referrals**. You will learn what data a server actually holds, why queries may return referrals or partial results, when to choose **Global Catalog** in AD, how to design independent `ContextSource` beans in Spring LDAP, how to merge results safely, how to handle synchronization lag, and how to test against directories. The examples integrate knowledge of DNs, `objectClass`, schemas, ODM, repositories, LDAP filters, ACLs, and TLS from the **SPRING_DATA_LDAP** module.
 
-> **Nguyên tắc:** **replica** là bản sao dữ liệu; **naming context** xác định một phần không gian tên directory; **referral** là chỉ dẫn sang nơi khác để tiếp tục thao tác. Ba khái niệm có thể xuất hiện đồng thời nhưng **không thay thế nhau**.
+> **Principle:** a **replica** is a copy of data; a **naming context** defines a slice of the directory namespace; a **referral** is a pointer elsewhere to continue an operation. All three can appear together, yet **none replaces the others**.
 
-## 1. Tình huống: một ứng dụng, nhiều miền danh tính
+## 1. Scenario: One Application, Multiple Identity Domains
 
-Giả sử doanh nghiệp có hai domain thuộc một AD forest:
+Suppose an enterprise has two domains within an AD forest:
 
 ```text
 Forest: corp.example.org
 │
-├── Domain gốc: corp.example.org
+├── Root domain: corp.example.org
 │   Naming context: dc=corp,dc=example,dc=org
 │   DC: dc-root-01.corp.example.org
 │   └── ou=people
 │       └── cn=An Nguyen
 │
-└── Domain con: apac.corp.example.org
+└── Child domain: apac.corp.example.org
     Naming context: dc=apac,dc=corp,dc=example,dc=org
     DC: dc-apac-01.apac.corp.example.org
     └── ou=people
         └── cn=Binh Tran
 ```
 
-Ứng dụng cần hiển thị hai người dùng trong một danh sách. Về mặt cú pháp DN, tên của domain con kết thúc bằng hậu tố tên domain gốc; tuy nhiên **đây là hai domain naming context riêng**, không có bảo đảm rằng một search SUBTREE vào domain controller của domain gốc sẽ trả mọi entry từ domain con.
+The application needs to display both users in one list. Syntactically, the child domain's DN ends with the root domain's suffix; however, **these are two separate domain naming contexts**, with no guarantee that a `SUBTREE` search on a root domain controller returns every entry from the child domain.
 
-Giả sử một lệnh truy vấn:
+Suppose we execute a query:
 
 ```ldap
 Base DN: dc=corp,dc=example,dc=org
@@ -36,50 +36,50 @@ Scope:   SUBTREE
 Filter:  (objectClass=user)
 ```
 
-Trên một **domain controller LDAP thường** của domain gốc, client có thể chỉ nhận kết quả thuộc partition mà DC có khả năng phục vụ, cùng referral/continuation reference cho partition khác. Kết quả cuối phụ thuộc topology, server, phạm vi, quyền và xử lý referral. **SUBTREE quy định độ sâu của search trong dữ liệu được server phục vụ; nó không phải một lệnh JOIN các domain.**
+On a **standard LDAP domain controller** in the root domain, the client may receive only results from the partition that DC can serve, plus referrals/continuation references for other partitions. The final outcome depends on topology, server, scope, permissions, and referral handling. **`SUBTREE` defines search depth within the data served by that server; it is not a cross-domain JOIN.**
 
-Ví dụ này dùng **`CN=...` và `objectClass=user` theo AD**. Với OpenLDAP và `inetOrgPerson`, cây và attribute truy vấn có thể khác. Không áp dụng máy móc một filter hoặc công thức DN cho mọi sản phẩm.
+This example uses **`CN=...` and `objectClass=user` per AD conventions**. With OpenLDAP and `inetOrgPerson`, the tree and query attributes may differ. Never mechanically apply one filter or DN pattern across every product.
 
-## 2. Thuật ngữ nền tảng: DIT, DN, naming context và partition
+## 2. Foundational Terms: DIT, DN, Naming Context, and Partition
 
-LDAP lưu entry trong **Directory Information Tree (DIT)**. Mỗi entry có một **Distinguished Name (DN)** được tạo từ các Relative Distinguished Name (RDN) theo đường từ entry lên gốc tên.
+LDAP stores entries in a **Directory Information Tree (DIT)**. Each entry has a **Distinguished Name (DN)** formed from Relative Distinguished Names (RDNs) along the path up to the naming root.
 
 ```text
 dn: cn=An Nguyen,ou=people,dc=corp,dc=example,dc=org
     └── RDN     └─ OU ─┘└──── domain suffix ────┘
 ```
 
-Cần phân biệt:
+Distinguish these terms:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **DN** | `cn=An Nguyen,ou=people,dc=corp,dc=example,dc=org` | Tên định vị một entry trong cây |
-| **RDN** | `cn=An Nguyen` | Thành phần tên dưới parent |
-| **Naming context (NC)** | `dc=corp,dc=example,dc=org` | Phần không gian tên mà một directory server phục vụ dưới dạng một vùng dữ liệu |
-| **Domain naming context** trong AD | `dc=apac,dc=corp,dc=example,dc=org` | Partition tương ứng domain AD |
-| **Context base** của Spring LDAP | `dc=corp,dc=example,dc=org` | Tiền tố DN được client đặt để các API dùng DN tương đối |
-| **Search base** | `ou=people` | Vị trí bắt đầu truy vấn tương đối với context base |
-| **Search scope** | `OBJECT`, `ONELEVEL`, `SUBTREE` | Chỉ entry gốc, con trực tiếp hoặc toàn cây con được truy vấn |
-| **LDAP endpoint** | `ldaps://dc-root-01.corp.example.org:636` | Server/port mà client kết nối |
-| **Replica** | `dc-root-02` giữ bản sao của NC domain gốc | Bản sao dữ liệu được replication |
-| **Referral** | URL LDAP trỏ tới server/NC khác | Gợi ý nơi có thể tiếp tục thao tác |
+| **DN** | `cn=An Nguyen,ou=people,dc=corp,dc=example,dc=org` | Unique name locating an entry in the tree |
+| **RDN** | `cn=An Nguyen` | Name component beneath the parent |
+| **Naming context (NC)** | `dc=corp,dc=example,dc=org` | Portion of the namespace served by a directory server as a data partition |
+| **Domain naming context** in AD | `dc=apac,dc=corp,dc=example,dc=org` | Partition corresponding to an AD domain |
+| **Spring LDAP Context base** | `dc=corp,dc=example,dc=org` | DN prefix configured on the client so APIs can use relative DNs |
+| **Search base** | `ou=people` | Starting location for a query relative to context base |
+| **Search scope** | `OBJECT`, `ONELEVEL`, `SUBTREE` | Query only base entry, immediate children, or the full subtree |
+| **LDAP endpoint** | `ldaps://dc-root-01.corp.example.org:636` | Server/port the client connects to |
+| **Replica** | `dc-root-02` holding a copy of the root domain NC | Replicated copy of data |
+| **Referral** | LDAP URL pointing to another server/NC | Pointer to where an operation can continue |
 
-Trong tài liệu vận hành, **partition**, **suffix**, **naming context** thường xuất hiện gần nghĩa nhau, nhưng mức độ tương đương tùy sản phẩm. Đừng tự đồng nhất **DNS zone**, **AD domain**, **LDAP naming context** và **server vật lý**: một server có thể phục vụ nhiều naming context, còn một naming context có thể được nhân bản tới nhiều server.
+In operational docs, **partition**, **suffix**, and **naming context** often appear nearly synonymous, though exact equivalence varies by product. Do not equate **DNS zone**, **AD domain**, **LDAP naming context**, and **physical server**: one server can host multiple naming contexts, and one naming context can be replicated across multiple servers.
 
-### Ví dụ nhiều naming context trên cùng một server
+### Example of Multiple Naming Contexts on a Single Server
 
-Một AD domain controller thường giữ ít nhất:
+An AD domain controller typically holds at least:
 
-- **Domain NC** của domain nó tham gia.
-- **Configuration NC** của forest.
-- **Schema NC** của forest.
-- Có thể thêm **application directory partition** hoặc phần dữ liệu tùy cấu hình.
+- The **Domain NC** of the domain it belongs to.
+- The forest's **Configuration NC**.
+- The forest's **Schema NC**.
+- Potentially **application directory partitions** or additional configured data slices.
 
-Do đó một server có thể báo nhiều giá trị trong RootDSE `namingContexts`. Điều này **không đồng nghĩa** server chứa bản sao đầy đủ, có quyền ghi, hoặc có thể tìm tất cả user của toàn forest.
+Thus, a single server can list multiple values in RootDSE `namingContexts`. This **does not mean** the server holds complete copies, is writable for all of them, or can find every user across the forest.
 
-## 3. Replication là sao chép dữ liệu, không phải mở rộng base DN
+## 3. Replication Copies Data; It Does Not Expand Base DNs
 
-**LDAP replication** là quá trình giữ những bản sao dữ liệu directory gần nhau về trạng thái. Ví dụ domain gốc có hai domain controller:
+**LDAP replication** is the process of keeping copies of directory data close in state. For instance, the root domain has two domain controllers:
 
 ```text
                   Logical NC
@@ -90,93 +90,93 @@ Do đó một server có thể báo nhiều giá trị trong RootDSE `namingCont
           ┌───────────┴───────────┐
           ▼                       ▼
      dc-root-01               dc-root-02
-     Bản sao NC               Bản sao NC
+     NC Replica               NC Replica
           ▲                       ▲
-          └──── thay đổi được đồng bộ ────┘
+          └──── changes synchronized ────┘
 ```
 
-Ở **AD DS**, replication giữa nhiều writable domain controller thường là **multi-master** đối với các đối tượng và thuộc tính được phép ghi, có cơ chế xử lý xung đột/metadata riêng. Ở **OpenLDAP**, topology có thể dùng `syncrepl` và các mô hình provider/consumer, multi-provider hay bản sao chỉ đọc tùy cấu hình. **Không kết luận mọi LDAP server đều cho ghi trên mọi replica.**
+In **AD DS**, replication among writable domain controllers is typically **multi-master** for writable objects and attributes, using its own conflict-resolution/metadata mechanisms. In **OpenLDAP**, topologies may use `syncrepl` with provider/consumer, multi-provider, or read-only replica models depending on configuration. **Never conclude every LDAP server accepts writes on every replica.**
 
-Replication có thể tạo ra các tình huống:
+Replication can produce scenarios like:
 
-1. `dc-root-01` nhận một thay đổi `mail`.
-2. Ứng dụng đọc `dc-root-02` ngay sau đó.
-3. Bản sao thứ hai **chưa nhận thay đổi**, nên search trả giá trị cũ.
-4. Sau khi replication hội tụ, hai server trả cùng trạng thái.
+1. `dc-root-01` receives a `mail` update.
+2. The application reads `dc-root-02` immediately afterward.
+3. The second replica **has not received the change yet**, so the search returns the old value.
+4. Once replication converges, both servers return the same state.
 
-Đây là vấn đề **replication lag/read-after-write consistency**, khác với LDAP referral. Client có thể nhận kết quả **thành công nhưng cũ** mà không có referral hay exception nào.
+This is a **replication lag / read-after-write consistency** issue, distinct from LDAP referrals. Clients can receive **successful yet stale** results with no referral or exception.
 
-| Tình huống | Replication giải quyết được gì? | Replication không tự giải quyết |
+| Situation | What replication solves | What replication does NOT solve by itself |
 |---|---|---|
-| DC/LDAP node A ngừng hoạt động | Có thể truy cập bản sao khác khi topology cho phép | Client vẫn cần failover, DNS, TLS và chính sách kết nối |
-| Tải đọc lớn | Có thể phân tán request sang replica phù hợp | Không sửa filter rộng, search thiếu index hoặc N+1 |
-| Viết rồi đọc ngay | Dữ liệu có thể hội tụ sau replication | Không bảo đảm tức thời ở replica khác |
-| Tìm kiếm domain khác | Một số topology có bản sao một phần/cơ chế riêng | Không mặc định nối mọi naming context |
-| Truy vấn attribute nhạy cảm | Replica chỉ trả theo ACL/schema của nó | Không bỏ qua ACL hoặc quyền của người gọi |
+| DC/LDAP node A goes down | Another replica can be accessed when topology permits | Client still needs failover, DNS, TLS, and connection policies |
+| Heavy read load | Read requests can be spread across suitable replicas | Does not fix broad filters, unindexed searches, or N+1 queries |
+| Immediate read after write | Data eventually converges via replication | Does not guarantee instant visibility on another replica |
+| Searching another domain | Some topologies have partial copies/dedicated services | Does not automatically join all naming contexts |
+| Querying sensitive attributes | Replicas enforce their own ACLs/schemas | Does not bypass ACLs or caller permissions |
 
-### Failover không phải federation
+### Failover Is Not Federation
 
-Trong một `ContextSource`, danh sách URL có thể được dùng để lựa chọn/failover giữa **những endpoint tương đương về mặt dữ liệu và chính sách**. Nó không có nghĩa “hãy hỏi cả server domain gốc lẫn domain con rồi ghép kết quả”.
+In a `ContextSource`, a list of URLs selects/fails over among **endpoints equivalent in data and policy**. It does not mean "ask both the root domain server and child domain server and combine the results".
 
-Nếu hai URL phục vụ **hai naming context khác nhau**, dùng chúng như những endpoint failover thay thế cho cùng một context base có thể tạo kết quả sai hoặc `noSuchObject`. Muốn truy vấn cả hai phải thiết kế **fan-out** rõ ràng, như phần sau.
+If two URLs serve **two different naming contexts**, putting them in one failover list under the same context base causes wrong results or `noSuchObject`. To query both, design explicit **fan-out**, as shown later.
 
-## 4. Referral là chỉ dẫn chuyển hướng, không phải bản sao dữ liệu
+## 4. Referrals Are Redirection Pointers, Not Data Replicas
 
-Theo LDAP protocol, server có thể thông báo rằng nó **không thể hoặc không muốn thực hiện** operation và chỉ dẫn sang server/dịch vụ khác bằng **referral**. Một referral có thể chứa một hoặc nhiều LDAP URI.
+Under the LDAP protocol, a server can report that it **cannot or will not execute** an operation and point to another server/service via a **referral**. A referral can carry one or more LDAP URIs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Client ── Search dưới dc=corp,... ──> DC domain gốc
+Client ── Search under dc=corp,... ──> Root domain DC
                                          │
-                                         ├─ Entry thuộc NC local
+                                         ├─ Entries in local NC
                                          │
                                          └─ Reference:
                                             ldap://dc-apac-01.apac.corp.example.org/
                                             dc=apac,dc=corp,dc=example,dc=org
 ```
 
-Trong giao thức LDAP, cần phân biệt hai dạng phản hồi liên quan:
+In the LDAP protocol, distinguish two related response forms:
 
-| Loại phản hồi | Khi nào có thể xuất hiện | Ý nghĩa |
+| Response type | When it may appear | Meaning |
 |---|---|---|
-| **Referral result code** | Server không thể phục vụ operation theo request, ví dụ target base không được giữ tại đây | Client có thể thử LDAP URI được giới thiệu |
-| **SearchResultReference (continuation reference)** | Server tìm được search base nhưng muốn client tiếp tục truy vấn một vùng không local | Đang duyệt search mà gặp phạm vi khác |
-| **Kết quả search hoàn tất** | Server đã trả các entry và hoàn tất trong phạm vi của request được phục vụ | Không tự chứng minh đã khảo sát mọi naming context của tổ chức |
+| **Referral result code** | Server cannot serve the operation as requested, e.g., target base is not held here | Client may try the referred LDAP URI |
+| **SearchResultReference (continuation reference)** | Server found the search base but wants the client to continue querying a non-local region | Encountered another partition mid-search |
+| **Completed search result** | Server returned entries and finished within the served scope | Does not prove every naming context in the organization was searched |
 
-RFC 4511 mô tả cả referral và `SearchResultReference`. **Không coi reference là entry thông thường**, cũng không cho rằng mọi LDAP client có thể tự theo những URL được giới thiệu một cách chính xác trong mọi topology.
+RFC 4511 describes both referrals and `SearchResultReference`. **Do not treat references as ordinary entries**, and do not assume every LDAP client can automatically follow referred URLs correctly in every topology.
 
-### Referral URL có thể chứa nhiều thông tin hơn hostname
+### Referral URLs Can Carry More Than a Hostname
 
-Theo RFC 4516, một LDAP URL có thể biểu diễn **server, DN, attribute list, scope và filter**. Ví dụ:
+Per RFC 4516, an LDAP URL can specify **server, DN, attribute list, scope, and filter**. Example:
 
 ```text
 ldap://ldap-b.example.org/dc=other,dc=example,dc=org??sub?(uid=u1001)
 ```
 
-Từng phần của URL ảnh hưởng request tiếp theo. Không được chỉ trích xuất hostname rồi giữ nguyên mọi tham số một cách thiếu kiểm soát. Ngược lại, cũng không cho server bên ngoài tự quyết định filter hoặc base vượt phạm vi nghiệp vụ của ứng dụng.
+Every component of the URL affects the subsequent request. Never extract just the hostname and keep parameters blindly, nor allow an external server to widen the filter or base beyond the application's authorized business scope.
 
-**Referral không phải bảo đảm server đích sẽ chấp nhận cùng credentials**, hoặc sẽ cho thấy cùng các thuộc tính. Endpoint có thể thuộc tổ chức/chính sách khác, không hỗ trợ TLS tương thích, hoặc bị mạng/firewall từ chối.
+**A referral does not guarantee the target server accepts the same credentials** or exposes the same attributes. The endpoint may belong to a different organization/policy, lack compatible TLS, or be blocked by network/firewalls.
 
-## 5. Khám phá những naming context thực có qua RootDSE
+## 5. Discovering Actual Naming Contexts via RootDSE
 
-**RootDSE** là một entry đặc biệt của LDAP server có DN rỗng (`""`), được dùng để công bố các khả năng và một số metadata của server hiện kết nối. Ở AD có nhiều thuộc tính giúp mô tả topology.
+**RootDSE** is a special LDAP server entry with an empty DN (`""`), used to publish capabilities and metadata of the connected server. In AD, several attributes help describe the topology.
 
-Các attribute thường cần hỏi:
+Commonly queried attributes:
 
-| RootDSE attribute | Ý nghĩa thường gặp |
+| RootDSE attribute | Common meaning |
 |---|---|
-| `namingContexts` | Danh sách các naming context mà **server này** công bố/giữ |
-| `supportedControl` | LDAP controls server hỗ trợ |
-| `supportedExtension` | Các extended operations được công bố |
-| `defaultNamingContext` (AD) | Domain NC mặc định của DC đang hỏi |
-| `rootDomainNamingContext` (AD) | NC của forest root domain |
-| `configurationNamingContext` (AD) | NC Configuration của forest |
-| `schemaNamingContext` (AD) | NC Schema của forest |
-| `dnsHostName` (AD) | Hostname DC hiện kết nối |
-| `isGlobalCatalogReady` (AD) | Trạng thái GC của server khi thuộc tính có mặt |
+| `namingContexts` | List of naming contexts advertised/held by **this server** |
+| `supportedControl` | LDAP controls supported by the server |
+| `supportedExtension` | Advertised extended operations |
+| `defaultNamingContext` (AD) | Default domain NC of the queried DC |
+| `rootDomainNamingContext` (AD) | NC of the forest root domain |
+| `configurationNamingContext` (AD) | Forest Configuration NC |
+| `schemaNamingContext` (AD) | Forest Schema NC |
+| `dnsHostName` (AD) | Hostname of the currently connected DC |
+| `isGlobalCatalogReady` (AD) | Server GC readiness status when attribute is present |
 
-Thử đọc RootDSE trong môi trường test được cấp quyền, qua **LDAPS với xác minh chứng chỉ**:
+Test reading RootDSE in an authorized test environment over **LDAPS with certificate verification**:
 
 ```bash
 ldapsearch -LLL -x \
@@ -188,25 +188,25 @@ ldapsearch -LLL -x \
   configurationNamingContext schemaNamingContext dnsHostName
 ```
 
-**Khi đọc kết quả:**
+**When reading results:**
 
-- RootDSE phải được hỏi tại **base DN rỗng**, không phải `dc=corp,...`.
-- `namingContexts` là thông tin của **endpoint đang hỏi**, không phải danh sách đầy đủ mọi domain trong doanh nghiệp.
-- Một vài attribute là đặc thù AD, nên có thể **không có** trên OpenLDAP.
-- Sự xuất hiện của NC trong RootDSE chưa cho biết bạn có quyền đọc/ghi toàn bộ NC.
-- Một domain controller và một global catalog endpoint của cùng máy có thể có **phạm vi và mức độ đầy đủ dữ liệu khác nhau**.
+- RootDSE must be queried at the **empty base DN**, not `dc=corp,...`.
+- `namingContexts` describes **only the queried endpoint**, not a complete list of every domain in the enterprise.
+- Some attributes are AD-specific and may be **absent** on OpenLDAP.
+- Seeing an NC in RootDSE does not mean you have read/write access to the entire NC.
+- A domain controller and a global catalog endpoint on the same machine can differ in **scope and attribute completeness**.
 
-**Trong Spring LDAP:** nếu `LdapContextSource` đã được cấu hình `base=dc=corp,dc=example,dc=org`, gọi `ldapTemplate.lookup("")` thường truy cập **entry ở context base**, không phải RootDSE. Để khám phá RootDSE, hãy dùng một context thích hợp với base rỗng hoặc công cụ LDAP độc lập.
+**In Spring LDAP:** if `LdapContextSource` is configured with `base=dc=corp,dc=example,dc=org`, calling `ldapTemplate.lookup("")` normally reads **the entry at the context base**, not RootDSE. To inspect RootDSE, use a dedicated context with an empty base or a standalone LDAP tool.
 
-## 6. Base DN và scope: chúng giới hạn một truy vấn như thế nào?
+## 6. Base DN and Scope: How Do They Bound a Query?
 
-Giả sử `LdapContextSource` có context base:
+Suppose `LdapContextSource` has context base:
 
 ```text
 dc=corp,dc=example,dc=org
 ```
 
-Còn query Spring LDAP sử dụng:
+And a Spring LDAP query uses:
 
 ```java
 LdapQuery q = query()
@@ -215,32 +215,32 @@ LdapQuery q = query()
         .where("objectClass").is("inetOrgPerson");
 ```
 
-Lúc này search base thực tế là `ou=people,dc=corp,dc=example,dc=org`. Những DN truyền vào API Spring LDAP thường được diễn giải **tương đối với base path đã cấu hình**.
+The effective search base is `ou=people,dc=corp,dc=example,dc=org`. DNs passed into Spring LDAP APIs are usually interpreted **relative to the configured base path**.
 
-| Scope | Đọc những entry nào? | Rủi ro khi hiểu sai |
+| Scope | Which entries are read? | Risk if misunderstood |
 |---|---|---|
-| `OBJECT` | Chính entry tại search base | Không tìm con |
-| `ONELEVEL` | Con trực tiếp của search base | Bỏ qua user nằm sâu trong OU con |
-| `SUBTREE` | Entry tại base và các descendant mà server có thể search | Không bảo đảm vượt qua naming context/referral/ACL |
-| Search domain root | Có thể thấy OU/user thuộc domain NC local | Không mặc nhiên có toàn bộ domain khác |
+| `OBJECT` | Only the entry at the search base | Does not search children |
+| `ONELEVEL` | Immediate children of the search base | Misses users nested in child OUs |
+| `SUBTREE` | Base entry and descendants searchable by the server | Does not guarantee crossing naming contexts/referrals/ACLs |
+| Searching domain root | Sees OUs/users in the local domain NC | Does not automatically include other domains |
 
-**Truy vấn SUBTREE không thay đổi địa giới dữ liệu server giữ.** Trong AD forest có nhiều domain NC, NC của domain con **không trở thành các entry local của domain gốc** chỉ vì DN có hậu tố tương tự.
+**A `SUBTREE` query does not alter the data boundaries held by a server.** In an AD forest with multiple domain NCs, a child domain's NC **does not become local entries of the root domain** merely because its DN shares a suffix.
 
-Cũng không nên tăng scope từ `ONELEVEL` lên `SUBTREE` hoặc đổi search base sang forest root chỉ để “chắc chắn tìm được”. Mọi thay đổi phạm vi cần có **authorization**, ngân sách query, quy tắc xử lý referral và test riêng.
+Do not widen scope from `ONELEVEL` to `SUBTREE` or switch the search base to the forest root just to "make sure we find it". Every scope change needs **authorization**, query budgets, referral-handling rules, and dedicated tests.
 
-## 7. Xử lý referral trong JNDI và Spring LDAP
+## 7. Referral Handling in JNDI and Spring LDAP
 
-Spring LDAP sử dụng **JNDI** ở tầng kết nối. Java JNDI cho phép cấu hình `Context.REFERRAL` với các giá trị `ignore`, `follow`, `throw`; Spring LDAP cung cấp setter `LdapContextSource.setReferral(...)` tương ứng.
+Spring LDAP uses **JNDI** at the connection layer. Java JNDI allows configuring `Context.REFERRAL` to `ignore`, `follow`, or `throw`; Spring LDAP exposes `LdapContextSource.setReferral(...)` accordingly.
 
-| Chế độ | Hành vi tổng quát | Lưu ý |
+| Mode | General behavior | Notes |
 |---|---|---|
-| `ignore` | Không tự theo referral | Có thể nhận `PartialResultException` hoặc kết quả không đầy đủ tùy provider/server |
-| `follow` | JNDI cố tự theo referral | Cần DNS, routing, TLS, credential và giới hạn an toàn; không nên bật tùy tiện |
-| `throw` | Để referral thể hiện thành exception ở tầng JNDI | Phù hợp khi muốn phát hiện rõ nơi query không local, nhưng cần quản lý error handling |
+| `ignore` | Does not automatically follow referrals | May throw `PartialResultException` or return incomplete results depending on provider/server |
+| `follow` | JNDI attempts to follow referrals automatically | Requires safe DNS, routing, TLS, credentials, and bounds; never enable carelessly |
+| `throw` | Surfaces referrals as JNDI exceptions | Useful to detect non-local queries explicitly, but requires managing error handling |
 
-Trong Spring LDAP, mặc định `AbstractContextSource` là `ignore` theo Javadoc. Đừng suy rằng mặc định này đồng nghĩa “mặc định trả kết quả đầy đủ và không lỗi”.
+In Spring LDAP, `AbstractContextSource` defaults to `ignore` per Javadoc. Do not infer that this default means "returns complete results with no errors by default".
 
-### Ví dụ cấu hình rõ chế độ
+### Explicit Mode Configuration Example
 
 ```java
 import org.springframework.ldap.core.support.LdapContextSource;
@@ -250,15 +250,15 @@ source.setUrl("ldaps://ldap.example.org:636");
 source.setBase("dc=example,dc=org");
 source.setUserDn("cn=svc-reader,dc=example,dc=org");
 source.setPassword(secret);
-source.setReferral("throw");  // Không bật auto-follow.
+source.setReferral("throw");  // Do not enable auto-follow.
 source.setPooled(false);
 ```
 
-Đoạn trên **minh họa setter**, không phải một bean hoàn chỉnh: nếu tự khởi tạo source ngoài Spring container, cần hoàn tất lifecycle (`afterPropertiesSet()`) trước khi gọi LDAP. Trong Spring, có thể khai báo source thành `@Bean` để container quản lý.
+This snippet **illustrates setters**, not a complete Spring bean: if instantiating a source outside a Spring container, complete its lifecycle (`afterPropertiesSet()`) before calling LDAP. In Spring, declare the source as a `@Bean` for container lifecycle management.
 
-### Vì sao `ignorePartialResultException(true)` nguy hiểm nếu hiểu sai?
+### Why Is `ignorePartialResultException(true)` Dangerous When Misunderstood?
 
-Spring LDAP có tùy chọn:
+Spring LDAP provides these options:
 
 ```java
 LdapTemplate template = new LdapTemplate(source);
@@ -266,39 +266,39 @@ template.setIgnorePartialResultException(false);
 template.setIgnoreSizeLimitExceededException(false);
 ```
 
-`setIgnorePartialResultException(true)` là workaround cho một số môi trường AD gặp `PartialResultException` khi referral không được xử lý. Nhưng nó **không tự tìm kiếm nốt các domain bị tham chiếu**. Bỏ qua exception có thể dẫn tới một danh sách **chỉ chứa kết quả đã lấy được**, đặc biệt nguy hiểm khi xác thực user, đồng bộ danh tính hoặc quyết định quyền.
+`setIgnorePartialResultException(true)` is a workaround for some AD environments that encounter `PartialResultException` when referrals are unhandled. However, it **does not search the referred domains**. Ignoring the exception can produce a list **containing only already-retrieved results**, which is especially dangerous for user authentication, identity sync, or authorization decisions.
 
-Tương tự, `setIgnoreSizeLimitExceededException(true)` có thể khiến ứng dụng chỉ thấy phần dữ liệu đã đọc trước khi chạm giới hạn; nếu nghiệp vụ cần tập kết quả đầy đủ, hãy cấu hình phát hiện lỗi hoặc giải quyết bằng paging/giới hạn hợp lệ.
+Similarly, `setIgnoreSizeLimitExceededException(true)` can leave the application seeing only entries read before hitting the cap; if completeness is required, surface errors or resolve via valid paging/limits.
 
-**Chính sách gợi ý:** đối với nghiệp vụ đòi tính đầy đủ, để lỗi referral/partial/size-limit **hiển thị rõ** và chọn cơ chế truy vấn khác được kiểm soát. Chỉ chấp nhận partial result khi API **công bố rõ** phạm vi không đầy đủ và không dùng nó cho quyết định bảo mật.
+**Recommended policy:** for workflows requiring completeness, let referral/partial/size-limit errors **surface clearly** and pick another controlled query mechanism. Accept partial results only when the API **explicitly discloses** incomplete scope and never uses them for security decisions.
 
-## 8. Theo referral tự động có rủi ro bảo mật gì?
+## 8. Security Risks of Automatic Referral Following
 
-Một referral không đáng tin có thể trỏ tới:
+An untrusted referral can point to:
 
 ```text
 ldap://unexpected.example.net/dc=other,dc=net
 ```
 
-Nếu cấu hình `follow` tùy tiện:
+If `follow` is enabled carelessly:
 
-- Client có thể kết nối tới **endpoint ngoài allowlist** do server khác chỉ ra.
-- Có rủi ro gửi **bind credentials** hoặc dữ liệu truy vấn tới server không được tin cậy, tùy JNDI/provider và cơ chế xác thực.
-- `ldap://` có thể tạo **kết nối không TLS** nếu không có chính sách bắt buộc StartTLS, làm lộ dữ liệu trong một số cấu hình.
-- DNS hoặc certificate của referral target có thể khác endpoint ban đầu.
-- Referral có thể tạo **vòng lặp hoặc chuỗi chuyển hướng sâu**, tăng latency và quá tải.
-- Base/filter hoặc dữ liệu tìm kiếm có thể bị mở rộng ngoài **phạm vi đã duyệt**.
-- Các domain có thể không cùng ACL, tài khoản hoặc trust boundary.
+- The client may connect to **an endpoint outside the allowlist** specified by another server.
+- **Bind credentials** or query data risk being sent to an untrusted server, depending on JNDI/provider and auth mechanism.
+- `ldap://` can open **unencrypted connections** without a mandatory StartTLS policy, exposing data in some setups.
+- The referral target's DNS or certificate may differ from the initial endpoint.
+- Referrals can create **loops or deep redirect chains**, increasing latency and load.
+- Base/filter or search scope may expand beyond **approved boundaries**.
+- Domains may have different ACLs, accounts, or trust boundaries.
 
-RFC 4511 yêu cầu client theo referral phải tránh lặp vô hạn. Trong ứng dụng danh tính, nguyên tắc phòng vệ thực tế là **không auto-follow referral tùy tiện**.
+RFC 4511 requires referral-following clients to avoid infinite loops. In identity applications, the practical defensive rule is **never auto-follow arbitrary referrals**.
 
-Nếu nghiệp vụ buộc phải theo referral, hãy xác nhận cơ chế client có hỗ trợ đầy đủ: allowlist endpoint, cơ chế cấp credential **riêng từng nguồn**, TLS xác minh server đích, tối đa số hop, deadline tổng, giới hạn scope/filter, log đường đi và phát hiện loop. Với `LdapTemplate`, đừng coi nó là một công cụ orchestration referral có khả năng kiểm soát tinh vi; khi topology phức tạp, **kết nối tường minh tới các endpoint đã duyệt** thường dễ kiểm chứng hơn.
+If business logic must follow referrals, confirm the client stack supports full controls: endpoint allowlist, **per-source credential** selection, target server TLS verification, max hop limit, overall deadline, scope/filter bounds, path logging, and loop detection. Do not treat `LdapTemplate` as a fine-grained referral-orchestration engine; for complex topologies, **explicit connections to approved endpoints** are far easier to verify.
 
-**Referral không phải cơ chế xác thực xuyên domain.** AD forest trust và các giao thức xác thực có chính sách riêng; không được tự động chuyển mật khẩu/ngữ cảnh người dùng sang một hostname do LDAP referral chỉ tới.
+**Referrals are not cross-domain authentication mechanisms.** AD forest trusts and auth protocols have their own policies; never automatically forward a user's password/context to a hostname suggested by an LDAP referral.
 
-## 9. Thiết kế tường minh: hai ContextSource cho hai domain NC
+## 9. Explicit Design: Two ContextSources for Two Domain NCs
 
-Một cách triển khai dễ hiểu trong Spring Boot là cấu hình **hai `LdapContextSource` và hai `LdapTemplate`**, mỗi cặp có endpoint, context base và principal bind được quản lý riêng.
+A clear approach in Spring Boot is configuring **two `LdapContextSource` and two `LdapTemplate` beans**, each pair with separately managed endpoint, context base, and bind principal.
 
 ```text
                  DirectorySearchService
@@ -309,12 +309,12 @@ Một cách triển khai dễ hiểu trong Spring Boot là cấu hình **hai `Ld
              │                            │
        rootContextSource            apacContextSource
              │                            │
-      DC phục vụ root NC            DC phục vụ apac NC
+      DC serving root NC           DC serving apac NC
              │                            │
     dc=corp,dc=example,dc=org      dc=apac,dc=corp,...
 ```
 
-### Cấu hình `application.yml` minh họa
+### Illustrative `application.yml` Configuration
 
 ```yaml
 app:
@@ -331,9 +331,9 @@ app:
       password: ${LDAP_APAC_READER_PASSWORD}
 ```
 
-Các URL và DN ở trên là **ví dụ logic**. Directory thật có thể dùng dịch vụ tìm kiếm ở OU khác, cách bind principal khác hoặc yêu cầu SASL/Kerberos. Không tạo hai service account mà không kiểm tra quyền và bảo mật của từng domain.
+These URLs and DNs are **logical examples**. Real directories may store service accounts in different OUs, use different bind formats, or require SASL/Kerberos. Never create two service accounts without reviewing per-domain permissions and security.
 
-### Hai ContextSource và hai LdapTemplate độc lập
+### Two Independent ContextSources and LdapTemplates
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -398,21 +398,21 @@ public class MultiDomainLdapConfiguration {
 }
 ```
 
-**Những gì ví dụ bảo đảm về mặt thiết kế:**
+**What this design guarantees:**
 
-1. Hai template **không chia sẻ cùng endpoint/base/principal**.
-2. `setReferral("throw")` tránh mặc định auto-follow; referral cần được xử lý như một vấn đề topology có chủ đích.
-3. `setIgnorePartialResultException(false)` giữ tín hiệu thiếu dữ liệu; không âm thầm bỏ phần chưa tìm được.
-4. `setIgnoreSizeLimitExceededException(false)` giúp nghiệp vụ thấy lỗi khi kết quả có thể bị cắt.
-5. `setPooled(false)` giúp bắt đầu kiểm thử ranh giới rõ ràng, chưa thêm một lớp pooling dễ che lỗi; khi bật pooling phải tách pool theo nguồn và TLS/credential.
+1. The two templates **do not share the same endpoint/base/principal**.
+2. `setReferral("throw")` prevents accidental auto-following; referrals must be treated as deliberate topology events.
+3. `setIgnorePartialResultException(false)` preserves missing-data signals instead of silently dropping unsearched slices.
+4. `setIgnoreSizeLimitExceededException(false)` lets business logic detect truncated result sets.
+5. `setPooled(false)` keeps boundaries clear for initial testing without masking errors in pooling layers; when enabling pooling, isolate pools per source, TLS, and credentials.
 
-Spring container quản lý lifecycle của các bean `LdapContextSource`. Nếu tự tạo source ngoài container, cần cấu hình hoàn chỉnh rồi gọi `afterPropertiesSet()` theo contract. Khi có nhiều bean cùng kiểu, **luôn dùng `@Qualifier`** để tránh wiring nhầm hoặc để auto-configuration chọn một nguồn không như ý. Kiểm tra version Spring Boot/Spring LDAP đang dùng trước khi copy cấu hình nguyên xi.
+The Spring container manages `LdapContextSource` bean lifecycles. If creating a source outside a container, finish configuring it and call `afterPropertiesSet()` per contract. With multiple beans of the same type, **always use `@Qualifier`** to avoid mis-wiring or letting auto-configuration pick an unintended source. Verify your Spring Boot/Spring LDAP versions before copying configuration verbatim.
 
-## 10. Fan-out search: hỏi từng domain rồi hợp nhất
+## 10. Fan-Out Search: Query Each Domain Then Merge
 
-Nếu ứng dụng thực sự cần search **cả hai domain**, hãy định nghĩa thao tác phân tán ở tầng service. Nó **khác** việc đưa nhiều URL vào một context source.
+If an application genuinely needs to search **both domains**, define the distributed operation in the service layer. This is **different** from putting multiple URLs into a single context source.
 
-Ví dụ: tìm user có `uid` đúng bằng một giá trị, trả về tên nguồn và DN đầy đủ. Mỗi query giữ base/scope riêng và không tự theo referral.
+Example: find users whose `uid` equals a value, returning the source name and full DN. Each query keeps its own base/scope and does not follow referrals automatically.
 
 ```java
 import java.util.ArrayList;
@@ -455,8 +455,8 @@ public class MultiDomainPersonSearch {
         }
 
         List<PersonHit> hits = new ArrayList<>();
-        // Nếu một nguồn lỗi, để exception lan lên.
-        // KHÔNG trả về như thể đã tìm đủ cả hai domain.
+        // If one source fails, let the exception propagate.
+        // DO NOT return as if both domains were completely searched.
         hits.addAll(inDomain(rootTemplate, "root", uid));
         hits.addAll(inDomain(apacTemplate, "apac", uid));
         return List.copyOf(hits);
@@ -494,58 +494,58 @@ public class MultiDomainPersonSearch {
 }
 ```
 
-Đoạn code là **ví dụ thiết kế đa nguồn**, chưa phải implementation production đầy đủ. Nó giả định hai domain có cùng schema `inetOrgPerson`, sử dụng `uid` và OU `people`; trong AD thực tế cần điều chỉnh filter/attribute như `objectClass=user`, `sAMAccountName` hoặc `userPrincipalName` theo chính sách từng domain. `timeLimit` chỉ đặt cho từng search; service sản xuất còn cần **deadline tổng**, quota, rate limit và chính sách retry.
+This code is a **multi-source design example**, not a complete production implementation. It assumes both domains share the `inetOrgPerson` schema, `uid`, and `people` OU; in real AD, adjust filters/attributes such as `objectClass=user`, `sAMAccountName`, or `userPrincipalName` per domain policy. `timeLimit` caps only individual searches; production services also need an **overall deadline**, quotas, rate limits, and retry policies.
 
-### Những điều quan trọng khi hợp nhất kết quả
+### Key Rules When Merging Results
 
-- **Không coi UID là khóa duy nhất trên mọi domain.** `uid=u1001` có thể tồn tại ở hai nguồn. Dùng `(sourceId, stableObjectId)` hoặc một identity key đã được định nghĩa; DN có thể đổi khi rename/move.
-- `getNameInNamespace()` ở mapper trả tên theo namespace của context; cần kiểm chứng dạng DN trên server/adapter đang dùng. `getDn()` thường là DN tương đối với context base.
-- Không dùng `cn` làm khóa vì tên hiển thị có thể trùng hoặc thay đổi.
-- Nếu source root trả một người và source apac trả một người cùng `uid`, đây là **hai candidates**, không được tự chọn một người khi dùng cho đăng nhập.
-- Nếu một source timeout, bị referral/ACL/size-limit hoặc không đủ kết quả, **không trả danh sách thành công giả**. Cần báo lỗi hoặc trả trạng thái *partial* tường minh cho những API cho phép.
-- Với fan-out song song, phải có **giới hạn concurrency, deadline, cancellation và ngân sách kết nối**. Ví dụ tuần tự ở trên ưu tiên giải thích rõ flow.
+- **Never treat UID as globally unique across domains.** `uid=u1001` can exist in two sources. Use `(sourceId, stableObjectId)` or a defined identity key; DNs can change on rename/move.
+- `getNameInNamespace()` in the mapper returns the name in the context's namespace; verify the exact DN form on your server/adapter. `getDn()` is usually the DN relative to context base.
+- Never use `cn` as a key because display names can collide or change.
+- If the root source returns a person and the apac source returns a person with the same `uid`, these are **two candidates**—never arbitrarily pick one for login.
+- If one source times out or hits referrals/ACLs/size limits, **do not return a fake complete list**. Throw an error or return an explicit *partial* status for APIs that allow it.
+- With parallel fan-out, enforce **concurrency caps, deadlines, cancellation, and connection budgets**. The sequential example above prioritizes clarity of flow.
 
-**Lưu ý:** nếu hai endpoint chỉ là **hai replicas của cùng một naming context**, không nên truy vấn cả hai rồi cộng entry như hai miền khác nhau. Khi đó phải xem chúng là cùng một **logical data source**, lựa chọn một replica thích hợp hoặc đối soát kết quả theo chính sách consistency.
+**Note:** if two endpoints are merely **two replicas of the same naming context**, do not query both and sum entries as if they were distinct domains. Treat them as one **logical data source**, picking an appropriate replica or reconciling under consistency policies.
 
-## 11. Search một user để đăng nhập: không được chọn ngẫu nhiên domain
+## 11. Searching a User for Login: Never Pick a Domain Arbitrarily
 
-Với xác thực LDAP, nhầm naming context có thể dẫn đến **xác thực sai danh tính**. Ví dụ trong hai domain đều có tài khoản `sam`.
+In LDAP authentication, mixing up naming contexts can lead to **authenticating the wrong identity**. For example, both domains might contain an account `sam`.
 
-Một triển khai an toàn cần:
+A safe implementation must:
 
-1. Xác định tenant/domain từ **nguồn tin cậy** như email/UPN được chuẩn hóa, đăng ký danh tính hoặc mapping đã quản lý; không mặc định tên ngắn luôn duy nhất.
-2. Search trong **phạm vi domain đã cho phép** với attribute và filter an toàn.
-3. Yêu cầu **một DN duy nhất**, không lấy kết quả đầu tiên trong danh sách fan-out.
-4. Bind bằng DN và credential của **đúng user** trên kênh TLS phù hợp, hoặc dùng giải pháp xác thực liên miền được tổ chức phê duyệt.
-5. Tách LDAP bind authentication khỏi việc đọc group/role và quyền ứng dụng.
+1. Determine the tenant/domain from a **trusted source** such as normalized email/UPN, identity registration, or managed mapping; never assume short usernames are globally unique.
+2. Search within the **authorized domain scope** using safe attributes and filters.
+3. Require **exactly one DN**, never taking the first match from a fan-out list.
+4. Bind with the **exact user's** DN and credentials over an appropriate TLS channel, or use an organization-approved cross-domain authentication scheme.
+5. Separate LDAP bind authentication from reading groups/roles and application permissions.
 
-**Không thử password lần lượt trên mọi domain và chấp nhận domain đầu tiên bind thành công** nếu điều này không nằm trong chính sách đăng nhập đã xác định. Cách làm đó có thể gây khóa tài khoản, lộ tín hiệu enumeration, nhầm principal và phức tạp hóa audit.
+**Never try a password sequentially across every domain and accept whichever domain binds first** unless explicitly mandated by a defined login policy. Doing so causes account lockouts, enumeration leaks, principal confusion, and auditing complexity.
 
-Khi đọc group membership xuyên domain, một group DN có thể trỏ tới đối tượng thuộc NC khác. ODM `@Attribute(name="member")` chỉ ánh xạ **giá trị DN**, không tự resolve cross-domain reference như một SQL foreign key/JPA JOIN.
+When reading cross-domain group memberships, a group DN may reference objects in another NC. ODM `@Attribute(name="member")` only maps **DN string values**; it does not resolve cross-domain references like a SQL foreign key or JPA JOIN.
 
-## 12. Active Directory Global Catalog có giúp tìm toàn forest không?
+## 12. Does Active Directory Global Catalog Solve Forest-Wide Search?
 
-**Global Catalog (GC)** là dịch vụ tìm kiếm trong AD forest. Nó có thể cung cấp **bản sao một phần** các đối tượng thuộc các domain trong forest, cùng dữ liệu đầy đủ hơn của domain mà DC đang giữ theo vai trò của nó.
+**Global Catalog (GC)** is a search service within an AD forest. It can provide a **partial copy** of objects from domains across the forest, alongside fuller data for the domain its DC hosts per its role.
 
-Các cổng thường gặp:
+Common ports:
 
-| Dịch vụ AD | Cổng | Chú thích |
+| AD Service | Port | Notes |
 |---|---|---|
-| LDAP trên domain controller | TCP 389 | Có thể dùng StartTLS khi được cấu hình |
-| LDAP over TLS trên domain controller | TCP 636 | LDAPS |
-| Global Catalog | TCP 3268 | LDAP search GC; phải cân nhắc bảo vệ kết nối |
-| Global Catalog over TLS | TCP 3269 | GC qua TLS |
+| LDAP on domain controller | TCP 389 | Can use StartTLS when configured |
+| LDAP over TLS on domain controller | TCP 636 | LDAPS |
+| Global Catalog | TCP 3268 | GC LDAP search; connection protection must be considered |
+| Global Catalog over TLS | TCP 3269 | GC over TLS |
 
-Với việc **tìm người dùng xuyên nhiều domain trong cùng forest**, GC có thể là lựa chọn phù hợp hơn việc tự theo các referrals. Tuy nhiên:
+For **finding users across multiple domains in the same forest**, GC can be a better fit than chasing referrals manually. However:
 
-- GC chỉ sao chép **tập thuộc tính một phần** (*Partial Attribute Set*) cho object của những domain khác; thuộc tính không thuộc tập này có thể thiếu.
-- Một kết quả GC **không đồng nghĩa** đọc được mọi ACL, group membership, attribute nhạy cảm hoặc thuộc tính phục vụ provisioning.
-- GC chủ yếu phục vụ search/discovery. **Không coi endpoint GC là nơi thực hiện mọi LDAP write**.
-- Tính mới của dữ liệu GC phụ thuộc replication; kết quả có thể có độ trễ.
-- GC không tự mở rộng phạm vi sang **forest khác** chỉ vì có trust.
-- Cần kiểm tra domain, `objectGUID`/`objectSid` và các quy tắc identity để không gộp hai người khác nhau.
+- GC replicates only a **Partial Attribute Set** (*PAS*) for objects from other domains; attributes outside that set may be absent.
+- A GC hit **does not mean** you can read all ACLs, group memberships, sensitive attributes, or provisioning attributes.
+- GC is primarily for search/discovery. **Never treat a GC endpoint as the place to perform general LDAP writes.**
+- GC data freshness depends on replication; results can lag.
+- GC does not automatically span into **other forests** merely because a trust exists.
+- Always check domain, `objectGUID`/`objectSid`, and identity rules so two distinct people are not merged.
 
-Ví dụ search minh họa trên GC qua TLS:
+Illustrative search over GC via TLS:
 
 ```bash
 ldapsearch -LLL -x \
@@ -556,191 +556,191 @@ ldapsearch -LLL -x \
   distinguishedName sAMAccountName cn
 ```
 
-Các DN, bind account và quyền trong ví dụ phải được **cấu hình theo AD thực tế**. Không mặc định AD cho phép SIMPLE bind hoặc trả mọi thuộc tính theo cùng policy. Đối với thuộc tính không hiện diện trong GC, xác định **domain NC đích** rồi truy vấn domain controller phù hợp thay vì tự kết luận thuộc tính không tồn tại.
+DNs, bind accounts, and permissions in examples must be **configured for your real AD**. Never assume AD permits SIMPLE binds or exposes every attribute under the same policy. For attributes absent from GC, identify the **target domain NC** and query an appropriate domain controller instead of concluding the attribute does not exist.
 
-### Chiến lược GC + truy vấn trực tiếp
+### GC + Direct Query Strategy
 
 ```text
-Tìm người trên toàn forest
+Search people across the forest
           │
           ▼
-  GC (thông tin định vị)
+  GC (location info)
           │
           ▼
-  Xác định domain/object identity
+  Identify domain/object identity
           │
-          ├── Cần thuộc tính trong Partial Attribute Set
-          │       └── Dùng kết quả GC nếu đủ và được phép
+          ├── Needs attributes in Partial Attribute Set
+          │       └── Use GC result if sufficient and authorized
           │
-          └── Cần thuộc tính/ghi riêng domain
-                  └── Truy cập DC phù hợp qua
-                      ContextSource đúng domain, TLS và ACL
+          └── Needs domain-specific attributes/writes
+                  └── Access the appropriate DC via
+                      domain-specific ContextSource, TLS, and ACLs
 ```
 
-GC là **công cụ hỗ trợ discovery**, không phải giấy phép để bỏ qua xác thực, phân quyền và policy khác nhau giữa các domain.
+GC is a **discovery aid**, not a license to bypass differing authentication, authorization, and policies across domains.
 
-## 13. Tính nhất quán khi replication và fan-out
+## 13. Consistency Under Replication and Fan-Out
 
-Một nghiệp vụ có thể sửa entry ở writable DC, sau đó truy vấn từ replica hoặc GC khác và thấy dữ liệu cũ.
+A workflow may update an entry on a writable DC and then query another replica or GC only to see stale data.
 
 ```text
 writeTemplate → writable DC A
                   │
-                  ├─ Modify thành công
+                  ├─ Modify succeeds
                   │
-                  └─ Replication (có thể chậm)
+                  └─ Replication (may lag)
                           │
                           ▼
                     Read replica B / GC
                           │
-                          └─ Có thể trả giá trị cũ
+                          └─ May return stale value
 ```
 
-Đây là **read-after-write inconsistency**. Các giải pháp tùy nghiệp vụ:
+This is **read-after-write inconsistency**. Mitigations depend on business needs:
 
-| Nhu cầu | Chiến lược |
+| Need | Strategy |
 |---|---|
-| Hiển thị danh sách người dùng ít thay đổi | Có thể chấp nhận eventual consistency với chỉ báo/caching hợp lý |
-| Xác nhận email vừa cập nhật | Đọc hậu kiểm từ endpoint ghi hoặc cơ chế được bảo đảm thấy thay đổi |
-| Vừa thu hồi quyền quản trị | Tránh dựa vào group cache/GC replica có thể trễ; thiết kế policy bảo mật mạnh hơn |
-| Đồng bộ user giữa các hệ thống | Dùng change feed/cookie phù hợp, idempotency và reconciliation |
-| Failover sang replica khác | Kiểm tra trạng thái bản sao, topology, read/write policy và độ trễ |
+| Displaying a rarely changing user list | Eventual consistency with reasonable indicators/caching may be acceptable |
+| Verifying a freshly updated email | Read-after-write from the writable endpoint or a mechanism guaranteed to see the change |
+| Just revoked admin privileges | Avoid relying on potentially lagging group caches/GC replicas; enforce tighter security policies |
+| Syncing users across systems | Use proper change feeds/cookies, idempotency, and reconciliation |
+| Failing over to another replica | Check replica state, topology, read/write policy, and lag |
 
-**Không giải quyết bằng cách “search tất cả replicas rồi chọn giá trị có vẻ mới nhất”** khi chưa hiểu version metadata và conflict resolution. Timestamp từ nhiều server cũng không nhất thiết cho một thứ tự toàn cục đáng tin cậy.
+**Do not solve this by "querying all replicas and picking the value that looks newest"** without understanding version metadata and conflict resolution. Timestamps across servers do not necessarily establish a reliable global ordering.
 
-Ở Active Directory, `uSNChanged` là metadata liên quan DC; không tự dùng USN từ một DC như đồng hồ chung cho toàn forest. Với server khác, cần hiểu replication generation, cookie và retention của cơ chế tương ứng.
+In Active Directory, `uSNChanged` is DC-specific metadata; never use one DC's USN as a forest-wide clock. On other servers, understand the corresponding replication generation, cookies, and retention behavior.
 
-## 14. Multi-domain search không phải một transaction hay một snapshot
+## 14. Multi-Domain Search Is Neither a Transaction Nor a Snapshot
 
-Khi service gọi hai domain tuần tự:
+When a service queries two domains sequentially:
 
 ```text
 T0: Search root domain → 100 entries
-T1: Một user move/rename hoặc được tạo/xóa
+T1: A user is moved/renamed or created/deleted
 T2: Search APAC domain → 80 entries
-T3: Service hợp nhất → 180 entries
+T3: Service merges → 180 entries
 ```
 
-Hai kết quả có thể không phản ánh cùng **một thời điểm nguyên tử**. Nếu một user được chuyển giữa các NC trong khoảng T0–T2, có thể tạm **trùng hoặc thiếu** trong tổng hợp tùy trạng thái replication và cơ chế provisioning.
+The two results may not reflect the same **atomic point in time**. If a user moves between NCs during T0–T2, they could temporarily **appear twice or go missing** in the aggregation depending on replication and provisioning timing.
 
-Vì vậy, cần định nghĩa:
+Therefore, define:
 
-- **Logical source** và ownership của từng entry/thuộc tính.
-- Định danh ổn định nếu server cung cấp, ví dụ `objectGUID` của AD hoặc `entryUUID` trên một số LDAP server.
-- Cách xử lý move/rename và object out of scope.
-- Mức độ trễ/độ đầy đủ được phép của API.
-- Khi nào phải full reconciliation hay dùng cơ chế đồng bộ theo server.
+- **Logical source** and ownership of each entry/attribute.
+- A stable identifier if provided by the server, such as AD's `objectGUID` or `entryUUID` on some LDAP servers.
+- How to handle moves/renames and out-of-scope objects.
+- Acceptable API latency/completeness bounds.
+- When full reconciliation or server-supported sync mechanisms are required.
 
-**Search của LDAP không phải JOIN xuyên domain, và fan-out không tự tạo ACID transaction xuyên NC.** Nếu sản phẩm đòi trạng thái danh tính nhất quán tuyệt đối cho quyết định bảo mật, cần một kiến trúc dữ liệu/authorization phù hợp hơn việc ghép các response search bất kỳ.
+**LDAP Search is not a cross-domain JOIN, and fan-out does not create an ACID transaction across NCs.** If a product demands strictly consistent identity state for security decisions, design an appropriate data/authorization architecture rather than stitching together arbitrary search responses.
 
-## 15. Phạm vi ACL, TLS và secret khi truy cập nhiều domain
+## 15. ACL, TLS, and Secret Scoping Across Multiple Domains
 
-Một endpoint hợp lệ về mặt DNS chưa có nghĩa ứng dụng **được phép** truy cập những entry/attribute bên trong.
+A DNS-valid endpoint does not mean the application is **permitted** to access entries/attributes inside it.
 
-**Nguyên tắc phân quyền:**
+**Authorization principles:**
 
-1. Mỗi context source có **tài khoản bind riêng** hoặc cơ chế xác thực được duyệt, chỉ có quyền tối thiểu trên đúng NC.
-2. Truy vấn chỉ dùng **attribute allowlist** như `uid`, `cn`, `mail` cần thiết; không tự đồng bộ password, ACL, token hoặc group nhạy cảm.
-3. Authorization ở API vẫn phải áp dụng cho người gọi; service account đọc được entry **không đồng nghĩa mọi người dùng web được xem entry đó**.
-4. Không chuyển bind credentials từ domain A sang referral URL hoặc domain B trừ khi đã có hợp đồng bảo mật rõ ràng.
-5. Bảo vệ secret, không hard-code password trong source code hoặc log.
-6. Dùng LDAPS/StartTLS có **chứng chỉ và hostname verification trên từng endpoint**; chuyển host là một trust boundary mới.
-7. Khi access control thay đổi và search không thấy entry, không tự kết luận entry bị xóa.
+1. Each context source uses its **own bind account** or approved auth mechanism with least privilege on the right NC.
+2. Queries use an **attribute allowlist** such as `uid`, `cn`, and `mail` as needed; never automatically sync passwords, ACLs, tokens, or sensitive groups.
+3. API-level authorization still applies to the caller; a service account being able to read an entry **does not mean every web user may view that entry**.
+4. Never forward bind credentials from domain A to referral URLs or domain B without an explicit security contract.
+5. Protect secrets; never hardcode passwords in source code or logs.
+6. Use LDAPS/StartTLS with **certificate and hostname verification on every endpoint**; switching hosts crosses a new trust boundary.
+7. When ACLs change and a search no longer sees an entry, do not assume the entry was deleted.
 
-Đặc biệt, **không sử dụng `ignorePartialResultException(true)` rồi dùng kết quả để quyết định thu hồi hoặc cấp quyền**. Kết quả không đủ có thể dẫn đến xác thực sai, xóa nhầm dữ liệu đồng bộ hoặc cho phép truy cập ngoài dự kiến.
+In particular, **never enable `ignorePartialResultException(true)` and use the results to decide privilege revocations or grants**. Incomplete results can cause wrong authentication, erroneous sync deletions, or unintended access.
 
-### Query an toàn vẫn cần base/scope an toàn
+### Safe Queries Still Require Safe Base/Scope
 
-`LdapQueryBuilder.where("uid").is(userInput)` và `EqualsFilter` giúp escape **giá trị** theo cú pháp LDAP filter. Chúng **không giới hạn naming context tự động**. Ngược lại, một base hẹp không sửa được một filter nối chuỗi nguy hiểm.
+`LdapQueryBuilder.where("uid").is(userInput)` and `EqualsFilter` escape **values** per LDAP filter syntax. They **do not automatically bound naming contexts**. Conversely, a narrow base cannot fix an unsafe string-concatenated filter.
 
-Dùng đồng thời:
+Combine all of these:
 
-- Base/endpoint cố định hoặc ánh xạ từ tenant/domain đã xác thực.
-- Scope phù hợp.
-- Filter builder cho giá trị từ input.
-- Attribute allowlist và size/time limit.
-- ACL/TLS và kiểm tra completeness.
+- Fixed base/endpoint or mapping derived from an authenticated tenant/domain.
+- Appropriate scope.
+- Filter builders for user-supplied values.
+- Attribute allowlists and size/time limits.
+- ACL/TLS enforcement and completeness checks.
 
-**Escaping DN** phải dùng `LdapNameBuilder`/`LdapName`; không lấy LDAP filter escaping thay cho DN escaping.
+**DN escaping** must use `LdapNameBuilder`/`LdapName`; never substitute LDAP filter escaping for DN escaping.
 
-## 16. Hiệu năng, paging và ngân sách cho truy vấn đa nguồn
+## 16. Performance, Paging, and Budgets for Multi-Source Queries
 
-Một search đơn miền có chi phí gần với một LDAP operation logic; fan-out qua N nguồn có thể có **N search hoặc nhiều hơn**, chưa tính paging/referral/retry.
+A single-domain search costs roughly one logical LDAP operation; fanning out across N sources incurs **N or more searches**, before counting paging, referrals, or retries.
 
-| Chỉ số | Tác dụng |
+| Metric | Purpose |
 |---|---|
-| Số LDAP search theo source | Biết fan-out tăng tải bao nhiêu |
-| Độ trễ p50/p95/p99 theo source | Xác định domain chậm hoặc replica trễ |
-| Deadline toàn request | Ngăn một domain treo làm request kéo dài vô hạn |
-| Pool active/idle/wait | Ngăn nhiều fan-out chiếm hết connection |
-| Số trang và continuation cookie | Kiểm tra đã đọc đủ entry chưa |
-| Size/time limit errors | Phát hiện response có thể bị cắt |
-| Referral/PartialResultException | Phát hiện phạm vi truy vấn chưa được hoàn tất |
-| DNS/TLS/certificate errors | Nhận biết lỗi trust/endpoint |
-| Số bản ghi duplicate hoặc collision | Phát hiện nhầm identity hoặc query trùng replicas |
-| Replication lag theo nguồn | Giải thích dữ liệu cũ |
+| LDAP searches per source | Measure how much load fan-out adds |
+| p50/p95/p99 latency per source | Spot slow domains or lagging replicas |
+| Overall request deadline | Prevent one hung domain from stalling requests indefinitely |
+| Pool active/idle/wait counts | Prevent concurrent fan-outs from exhausting connections |
+| Page counts and continuation cookies | Verify all entries were read |
+| Size/time limit errors | Detect potentially truncated responses |
+| Referral/`PartialResultException` | Detect incomplete query scope |
+| DNS/TLS/certificate errors | Spot trust/endpoint failures |
+| Duplicate or collision counts | Spot identity mix-ups or redundant replica queries |
+| Replication lag per source | Explain stale data |
 
-**Paging mỗi nguồn khác paging toàn cục.** Nếu ứng dụng gửi `pageSize=50` tới hai source rồi ghép, đó không tự là “trang đầu tiên 50 kết quả” của tập hợp đã sắp xếp toàn cục. Mỗi source có cookie, sort và tính nhất quán riêng; muốn phân trang tổng hợp ổn định cần thiết kế cursor/composite cursor hoặc tầng index tập trung.
+**Per-source paging is not global paging.** If an app sends `pageSize=50` to two sources and merges results, that is not "the first page of 50 globally sorted results". Each source has its own cookie, sorting, and consistency; stable aggregated pagination requires a composite cursor design or a centralized index layer.
 
-**Không đồng nhất một referral hop với một trang LDAP.** Referral là chuyển sang nơi dữ liệu khác; paging là chia một tập search result theo cơ chế control. Cả hai đều có thể phát sinh thêm network round trips.
+**Do not equate a referral hop with an LDAP page.** A referral redirects to another data location; paging splits one search result set via a control. Both add network round trips.
 
-Khi fan-out song song, nên có concurrency cap và tổng timeout. Không dùng auto-follow referral không giới hạn như một phương án “tăng độ phủ” mà không đo chi phí.
+With parallel fan-out, set concurrency caps and overall timeouts. Never use unbounded auto-follow referrals as a "coverage booster" without measuring cost.
 
-## 17. Các lỗi thường gặp và cách chẩn đoán
+## 17. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Query SUBTREE không thấy user domain con | DC hiện tại chỉ phục vụ NC domain gốc | Xác minh RootDSE; dùng đúng DC domain con hoặc GC |
-| `PartialResultException` khi search AD | JNDI/referral không được xử lý tương thích | Xác định topology, thiết kế explicit multi-source; không chỉ bỏ lỗi |
-| Bật `ignorePartialResultException(true)` và thấy ít người | Các referral bị bỏ qua, dữ liệu thiếu | Báo incomplete; truy vấn các NC cần thiết |
-| `follow` báo lỗi DNS | Referral host không giải được/tới được | Kiểm tra DNS/routing/endpoint whitelist |
-| `follow` bị lỗi TLS hoặc credential | Endpoint đích khác trust domain, cấu hình không tương thích | Dừng auto-follow; cấu hình kết nối riêng |
-| RootDSE không trả `defaultNamingContext` | Server không phải AD hoặc không công bố attribute | Dựa vào `namingContexts` và tài liệu server |
-| `lookup("")` trả base entry | ContextSource có base khác rỗng | Dùng RootDSE context chuyên biệt |
-| GC không trả attribute cần | Attribute không thuộc Partial Attribute Set/ACL | Đọc từ domain DC sau khi định vị object |
-| Đọc replica thấy mail cũ | Replication lag | Hậu kiểm trên writable DC hoặc policy consistency |
-| Duplicate user sau fan-out | Hai sources cùng NC/replica hoặc login trùng domain | Key theo source + stable identity, kiểm tra ownership |
-| Ghi qua GC thất bại | GC không phải endpoint writable phù hợp | Xác định writable DC/NC và ACL |
-| Search chỉ trả 1000 entries | Size limit/server policy/paging | Xử lý paging và lỗi completeness; không coi đủ |
-| Parent DN giống suffix nhưng search không qua domain con | NC boundary chứ không chỉ cấu trúc RDN | Kiểm tra partition/referral/GC |
-| Khi đổi domain, referral loop | Routing/config sai hoặc referral chaining | Giới hạn hop/visited set; dùng explicit targets |
-| Group membership chéo domain bị thiếu | Attribute/GC/ACL/primary/nested group khác nhau | Chọn cơ chế group lookup theo từng domain và policy |
-| Đổi nhiều URL failover làm mất user | URL phục vụ các NC khác nhau | Tách `ContextSource`, không dùng failover để fan-out |
+| `SUBTREE` query misses child-domain users | Current DC only serves root domain NC | Inspect RootDSE; query the right child DC or GC |
+| `PartialResultException` during AD search | JNDI/referrals not handled compatibly | Map topology and design explicit multi-source queries; do not merely suppress errors |
+| Enabled `ignorePartialResultException(true)` and fewer users appear | Referrals skipped; data missing | Report incomplete status; query required NCs |
+| `follow` fails with DNS error | Referral host unresolvable/unreachable | Check DNS/routing/endpoint allowlist |
+| `follow` fails TLS or credentials | Target endpoint sits in another trust domain with incompatible config | Stop auto-following; configure separate connections |
+| RootDSE omits `defaultNamingContext` | Server is not AD or does not publish that attribute | Rely on `namingContexts` and server documentation |
+| `lookup("")` returns base entry | `ContextSource` has a non-empty base | Use a dedicated RootDSE context |
+| GC omits a needed attribute | Attribute is outside Partial Attribute Set or ACLs | Read from domain DC after locating object |
+| Reading replica shows old `mail` | Replication lag | Verify against writable DC or adjust consistency policy |
+| Duplicate user after fan-out | Two sources share an NC/replica or short logins collide | Key by source + stable identity; verify ownership |
+| Writing via GC fails | GC is not a suitable writable endpoint | Target writable DC/NC with proper ACLs |
+| Search returns only 1,000 entries | Size limit/server policy/paging | Implement paging and completeness checks; never assume complete |
+| Parent DN shares suffix yet search misses child domain | NC boundary, not just RDN structure | Check partitions/referrals/GC |
+| Referral loop when crossing domains | Misconfigured routing/config or referral chaining | Enforce hop limit/visited set; use explicit targets |
+| Cross-domain group memberships missing | Differing attributes/GC/ACL/primary/nested groups | Choose group lookup mechanism per domain and policy |
+| Multi-URL failover drops users | URLs serve different NCs | Split `ContextSource` beans; never use failover for fan-out |
 
-Một lỗi quan trọng là **coi danh sách rỗng như “không tồn tại người dùng”** khi query thực tế bị ACL, referral hoặc size/time limit. Phân biệt **no match đã hoàn tất** với **cannot determine vì search chưa hoàn tất**.
+A critical mistake is **treating an empty list as "user does not exist"** when the query actually hit ACLs, referrals, or size/time limits. Distinguish **completed no-match** from **indeterminate due to incomplete search**.
 
-## 18. Kiểm thử tích hợp topology với directory
+## 18. Integration Testing Topology Against a Directory
 
-Unit test service có thể xác nhận hai `LdapTemplate` được gọi, nhưng **không chứng minh một LDAP server giữ NC nào hoặc referral hoạt động ra sao**. Cần môi trường thử nghiệm có nhiều naming context/endpoint phù hợp, hoặc lab AD/OpenLDAP được cấu hình thật theo kịch bản.
+Service unit tests can confirm two `LdapTemplate` beans were called, yet **cannot prove which NC an LDAP server holds or how referrals behave**. You need a test environment with multiple naming contexts/endpoints, or a real AD/OpenLDAP lab configured for the scenarios.
 
-| Ca thử | Thiết lập | Kỳ vọng |
+| Test case | Setup | Expected outcome |
 |---|---|---|
-| RootDSE của root DC | Hỏi `namingContexts` | Xác nhận NC server công bố |
-| RootDSE của child DC | Hỏi `namingContexts` | Xác nhận domain NC riêng |
-| Search chỉ root NC | Dùng root context source | Không tự cam kết tìm hết child domain |
-| Search chỉ child NC | Dùng child context source | Trả user child đúng scope/ACL |
-| Fan-out hai domain | Hai endpoint hợp lệ | Hợp nhất đúng candidates và source ID |
-| Hai domain có cùng UID | Tạo hai user cùng login ngắn | Không tự chọn một người làm identity duy nhất |
-| Hai replicas của cùng NC | Search cả hai để thử | Nhận biết đây là duplicate logical data source |
-| Referral được trả | Search vượt phạm vi server giữ | Phát hiện referral/partial, không bỏ âm thầm |
-| Referral tới host lạ | Referral URL nằm ngoài allowlist | Không tự kết nối/gửi credential |
-| Referral lặp | Topology cấu hình thử loop | Giới hạn và thất bại có kiểm soát |
-| Một domain down | Tắt một endpoint | API cần complete trả lỗi, không thành công giả |
-| Bản sao trễ replication | Sửa mail trên writer rồi đọc replica | Hậu kiểm tuân theo consistency policy |
-| GC cross-domain search | GC đã sẵn sàng | Tìm được object theo khả năng GC |
-| Attribute ngoài GC PAS | Truy vấn thuộc tính không được nhân bản đầy đủ | Không hiểu thiếu attribute là bị xóa |
-| Size limit/paging | Nhiều entry hơn một trang | Không công bố kết quả bị cắt là đầy đủ |
-| ACL thiếu quyền | Tài khoản bind bị hạn chế trên một NC | Không tự nâng quyền hoặc bỏ qua domain |
-| TLS certificate sai | Một host không xác minh được CA/hostname | Fail closed, không fallback cleartext |
-| DN có ký tự đặc biệt | RDN chứa dấu phẩy/ngoặc | DN/filter escaping hoạt động đúng |
-| Move/rename user | User đổi OU hoặc NC theo workflow test | Identity mapping/cache được cập nhật theo hợp đồng |
-| Sort/page tổng hợp | Hai source trả kết quả khác thứ tự | Không giả định page theo từng nguồn là page toàn cục |
+| Root DC RootDSE | Query `namingContexts` | Confirms NCs advertised by server |
+| Child DC RootDSE | Query `namingContexts` | Confirms separate domain NC |
+| Search root NC only | Use root context source | Does not claim full child-domain coverage |
+| Search child NC only | Use child context source | Returns child users per scope/ACLs |
+| Two-domain fan-out | Two valid endpoints | Merges candidates accurately with source IDs |
+| Same UID in two domains | Create two users sharing short login | Does not arbitrarily pick one as sole identity |
+| Two replicas of same NC | Query both in test | Recognizes them as duplicate logical data source |
+| Referral returned | Search crosses server boundary | Detects referral/partial; never drops silently |
+| Referral to unknown host | Referral URL outside allowlist | Does not connect or send credentials |
+| Referral loop | Lab topology configured with cycle | Bounds hops and fails cleanly |
+| One domain down | Stop one endpoint | Completeness-required API returns error, not fake success |
+| Lagging replica | Update `mail` on writer then read replica | Post-write verification obeys consistency policy |
+| GC cross-domain search | GC ready | Locates objects within GC capabilities |
+| Attribute outside GC PAS | Query non-replicated attribute | Does not interpret missing attribute as deleted |
+| Size limit / paging | More entries than one page | Never marks truncated results as complete |
+| Insufficient ACL | Bind account restricted on one NC | Does not escalate or skip domain silently |
+| Bad TLS certificate | One host fails CA/hostname check | Fails closed; never falls back to cleartext |
+| Special characters in DN | RDN contains commas/parentheses | DN/filter escaping works properly |
+| Move/rename user | User changes OU or NC in test workflow | Identity mapping/cache updates per contract |
+| Aggregated sort/page | Two sources return different orders | Does not assume per-source page equals global page |
 
-### Cách đối chiếu bằng công cụ LDAP
+### Cross-Checking with LDAP CLI Tools
 
-**1. Đọc RootDSE từng endpoint.** Dùng `ldapsearch -b '' -s base` từ phần 5, so `namingContexts` và các attribute AD nếu có.
+**1. Read RootDSE on each endpoint.** Use `ldapsearch -b '' -s base` from section 5 to compare `namingContexts` and AD attributes if present.
 
-**2. Search root NC độc lập:**
+**2. Search root NC independently:**
 
 ```bash
 ldapsearch -LLL -x \
@@ -750,7 +750,7 @@ ldapsearch -LLL -x \
   '(uid=u1001)' uid cn
 ```
 
-**3. Search child NC độc lập:**
+**3. Search child NC independently:**
 
 ```bash
 ldapsearch -LLL -x \
@@ -760,13 +760,13 @@ ldapsearch -LLL -x \
   '(uid=u1001)' uid cn
 ```
 
-Hai lệnh là **mẫu dùng trong test directory có `uid`/`inetOrgPerson`**; AD thường cần đổi filter. Không dùng tài khoản sản xuất đặc quyền và không thử referral sang host không được phép.
+Both commands are **templates for test directories using `uid`/`inetOrgPerson`**; AD typically requires adjusting filters. Never use privileged production accounts or test referrals against unauthorized hosts.
 
-**4. So sánh.** Xác nhận một tìm kiếm root và một tìm kiếm child tạo ra hai tập riêng theo cấu hình; API fan-out phải báo đúng nguồn. Nếu một endpoint không trả đầy đủ, kiểm tra lỗi thay vì kết luận không có user.
+**4. Compare.** Confirm a root search and a child search yield distinct sets per configuration; the fan-out API must report exact sources. If an endpoint fails to return complete data, inspect errors rather than concluding no users exist.
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercise
 
-Một ứng dụng Spring Boot đang có duy nhất một `LdapContextSource`:
+A Spring Boot application currently has a single `LdapContextSource`:
 
 ```text
 url  = ldaps://dc-root-01.corp.example.org:636
@@ -774,49 +774,49 @@ base = dc=corp,dc=example,dc=org
 referral = ignore
 ```
 
-Công ty bổ sung domain `apac.corp.example.org`. Đội phát triển tăng search scope lên `SUBTREE` để “tìm mọi nhân viên”, nhưng API vẫn không thấy một số user APAC; đôi khi Spring LDAP ghi nhận `PartialResultException`. Một developer đề nghị bật `setIgnorePartialResultException(true)` và thêm URL APAC vào `setUrls(...)` như một endpoint failover.
+The company adds the domain `apac.corp.example.org`. Developers widen the search scope to `SUBTREE` to "find all employees", yet the API still misses some APAC users; occasionally Spring LDAP logs `PartialResultException`. One developer suggests enabling `setIgnorePartialResultException(true)` and adding the APAC URL to `setUrls(...)` as a failover endpoint.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao một SUBTREE search ở root DC không bảo đảm đọc toàn domain con?
-2. RootDSE nào nên được kiểm tra và `namingContexts` cho biết những gì?
-3. Replication giữa hai root DC có giải quyết việc tìm kiếm child domain không? Vì sao?
-4. Phân biệt `Referral result code` với `SearchResultReference`.
-5. Vì sao bỏ qua `PartialResultException` không phải giải pháp tìm kiếm toàn miền?
-6. Vì sao đưa URL của hai NC khác nhau vào danh sách failover có thể gây sai dữ liệu?
-7. Thiết kế hai `ContextSource`/`LdapTemplate` tách biệt hoặc GC nên lựa chọn khi nào?
-8. Nếu root và APAC đều có `uid=u1001`, service có được chọn kết quả đầu tiên để xác thực không?
-9. Vì sao GC có thể tìm user nhưng không trả đủ một số thuộc tính cần cho nghiệp vụ?
-10. Nếu vừa sửa email tại DC root rồi đọc replica khác, vì sao có thể vẫn thấy dữ liệu cũ?
-11. Cần bảo vệ những gì khi một referral trỏ tới hostname ngoài allowlist?
-12. Một API trả 50 user/page từ hai domain cần thiết kế paging/ordering như thế nào?
-13. Hãy đề xuất ít nhất sáu integration tests cho referral, ACL, TLS, GC, duplicate UID và replication lag.
+1. Why doesn't a `SUBTREE` search on the root DC guarantee reading the entire child domain?
+2. Which RootDSEs should be inspected, and what does `namingContexts` reveal?
+3. Would replication between two root DCs solve searching the child domain? Why or why not?
+4. Distinguish `Referral result code` from `SearchResultReference`.
+5. Why is ignoring `PartialResultException` not a solution for domain-wide search?
+6. Why can putting URLs of two different NCs into a failover list produce wrong data?
+7. When should you choose two separate `ContextSource`/`LdapTemplate` beans vs. GC?
+8. If both root and APAC have `uid=u1001`, may the service pick the first hit to authenticate?
+9. Why might GC find a user yet omit several attributes needed by business logic?
+10. After updating an email on the root DC and reading another replica, why might stale data still appear?
+11. What protections are needed when a referral points to a hostname outside the allowlist?
+12. How should an API returning 50 users/page across two domains design pagination and ordering?
+13. Propose at least six integration tests covering referrals, ACLs, TLS, GC, duplicate UIDs, and replication lag.
 
-**Gợi ý đối chiếu:** cần hiểu root NC và APAC NC là hai miền dữ liệu riêng. Replication trong một NC không tự hợp nhất các NC khác nhau. Referral là chỉ dẫn, có thể cần chuyển endpoint có kiểm soát; bỏ qua partial exception chỉ có nguy cơ giấu mất dữ liệu. GC hỗ trợ discovery xuyên forest nhưng có partial attribute set. Với nghiệp vụ cần đầy đủ, hãy định nghĩa source/endpoint/scope rõ, fail closed khi một phần truy vấn lỗi, và dùng khóa nhận dạng có phân biệt source/domain.
+**Reference hints:** recognize that the root NC and APAC NC are distinct data partitions. Replication within one NC does not merge distinct NCs. Referrals are pointers that may require controlled endpoint switching; ignoring partial exceptions risks hiding missing data. GC helps cross-forest/cross-domain discovery but has a Partial Attribute Set. For completeness-critical workflows, define explicit sources/endpoints/scopes, fail closed if any portion fails, and use identity keys distinguishing source/domain.
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Deployment Checklist
 
-Kiểm tra lần cuối:
+Final review:
 
-- [ ] Phân biệt **replication**, **naming context/partition** và **referral**.
-- [ ] Đã hỏi RootDSE từng endpoint; biết `namingContexts` và các attribute topology đặc thù AD.
-- [ ] Biết mỗi `ContextSource` dùng **endpoint/base/principal** nào và phục vụ logical NC nào.
-- [ ] Không suy rằng **SUBTREE** tự tìm được mọi domain hoặc forest.
-- [ ] Không dùng danh sách URL failover để thay thế **fan-out trên nhiều NC**.
-- [ ] Đã quyết định referral mode `ignore/follow/throw` dựa trên rủi ro; không auto-follow đến host lạ.
-- [ ] Không đánh đồng `setIgnorePartialResultException(true)` với tìm kiếm đầy đủ.
-- [ ] LDAP filter có escaping, base/scope và attribute allowlist; tránh LDAP injection.
-- [ ] LDAPS/StartTLS xác minh CA/hostname cho mọi endpoint; credentials không bị chuyển bừa bãi.
-- [ ] Có chính sách xử lý lỗi một source, size/time limit, paging và deadline toàn request.
-- [ ] Kết quả được gắn source ID và stable identity; không chỉ dùng UID, CN hoặc DN cũ như khóa toàn cục.
-- [ ] Biết thời điểm nên dùng AD Global Catalog và hạn chế Partial Attribute Set.
-- [ ] Có chính sách replication lag/read-after-write cho dữ liệu danh tính nhạy cảm.
-- [ ] Phân biệt authentication và authorization; group membership xuyên domain cần xác minh riêng.
-- [ ] Đã kiểm thử referral, cross-domain search, ACL, TLS, GC, duplicate identity, failover và replica lag.
+- [ ] Distinguished **replication**, **naming context/partition**, and **referral**.
+- [ ] Queried each endpoint's RootDSE; verified `namingContexts` and AD topology attributes.
+- [ ] Mapped which **endpoint/base/principal** each `ContextSource` uses and which logical NC it serves.
+- [ ] Never assumed **SUBTREE** searches across all domains or forests automatically.
+- [ ] Never used failover URL lists to replace **multi-NC fan-out**.
+- [ ] Chose referral mode `ignore/follow/throw` based on risk; never auto-following unknown hosts.
+- [ ] Never equated `setIgnorePartialResultException(true)` with complete search results.
+- [ ] Applied escaping, base/scope bounds, and attribute allowlists to LDAP filters; prevented LDAP injection.
+- [ ] Verified LDAPS/StartTLS CAs and hostnames on every endpoint; prevented arbitrary credential forwarding.
+- [ ] Defined policies for single-source errors, size/time limits, paging, and overall request deadlines.
+- [ ] Tagged results with source IDs and stable identities; avoided relying solely on UID, CN, or mutable DNs as global keys.
+- [ ] Understood when to use AD Global Catalog and the limits of its Partial Attribute Set.
+- [ ] Established replication-lag/read-after-write policies for sensitive identity data.
+- [ ] Separated authentication from authorization; verified cross-domain group memberships explicitly.
+- [ ] Tested referrals, cross-domain searches, ACLs, TLS, GC, duplicate identities, failover, and replica lag.
 
-### Tài liệu tiêu chuẩn và chính thức
+### Standards and Official Documentation
 
-- [RFC 4511 — LDAP: The Protocol (referrals và SearchResultReference)](https://www.rfc-editor.org/rfc/rfc4511).
+- [RFC 4511 — LDAP: The Protocol (referrals and SearchResultReference)](https://www.rfc-editor.org/rfc/rfc4511).
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512).
 - [RFC 4516 — LDAP Uniform Resource Locator](https://www.rfc-editor.org/rfc/rfc4516).
 - [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html).
@@ -825,4 +825,4 @@ Kiểm tra lần cuối:
 - [Microsoft Learn — RootDSE](https://learn.microsoft.com/en-us/windows/win32/adschema/rootdse).
 - [Microsoft Learn — Attributes Included in Global Catalog](https://learn.microsoft.com/en-us/windows/win32/ad/attributes-included-in-the-global-catalog).
 
-**Kết luận:** khi ứng dụng Spring Data LDAP chạy trên hạ tầng nhiều server/domain, một truy vấn thành công không nhất thiết đã bao phủ mọi dữ liệu cần tìm. Cần hiểu server giữ **naming context nào**, dữ liệu được **replicate ra sao**, referral dẫn đến **endpoint nào**, và **Global Catalog** có thể cung cấp những thuộc tính nào. Bằng cách chọn `ContextSource` theo nguồn dữ liệu thật, xử lý partial/referral có chủ đích, giới hạn DN/scope/ACL, xác minh TLS và kiểm thử replication lag, ứng dụng Java có thể truy vấn danh tính xuyên miền **đúng phạm vi, có thể giải thích và không làm mất an toàn bảo mật**.
+**Conclusion:** when a Spring Data LDAP application runs across multi-server/multi-domain infrastructure, a successful query does not necessarily cover all required data. You must understand **which naming contexts** a server holds, how data is **replicated**, **which endpoints** referrals point to, and which attributes **Global Catalog** provides. By aligning `ContextSource` beans with real data sources, handling partial/referral states deliberately, bounding DNs/scopes/ACLs, verifying TLS, and testing replication lag, a Java application can query identities across domains **within exact scope, explainably, and without compromising security**.

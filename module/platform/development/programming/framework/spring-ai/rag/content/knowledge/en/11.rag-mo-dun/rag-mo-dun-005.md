@@ -1,164 +1,164 @@
-# Kết hợp nhiều QueryTransformer theo thứ tự
+# Combining Multiple QueryTransformers in Sequence
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), câu hỏi người dùng không phải lúc nào cũng phù hợp để đưa thẳng vào vector search. Câu hỏi có thể phụ thuộc vào lượt hội thoại trước, chứa nhiều từ thừa, chưa nêu rõ đối tượng đang nói đến hoặc được viết bằng ngôn ngữ khác với kho tài liệu. Nếu truy xuất bằng nguyên văn câu hỏi, hệ thống có thể tìm thiếu bằng chứng dù tài liệu cần thiết đã có trong chỉ mục.
+In a Retrieval-Augmented Generation (RAG) application, a user's question is not always suitable to send straight into vector search. The question may depend on previous conversation turns, contain filler words, fail to name the subject being discussed, or be written in a different language from the document repository. If you retrieve using the verbatim question, the system may fail to find evidence even when the needed document is already in the index.
 
-Spring AI cung cấp abstraction `QueryTransformer` để biến đổi câu hỏi trước bước retrieval. Mỗi transformer thực hiện một nhiệm vụ như làm rõ câu hỏi theo lịch sử hội thoại, viết lại câu truy vấn hoặc dịch sang ngôn ngữ của kho tri thức. Khi kết hợp nhiều transformer, thứ tự thực thi quyết định dữ liệu mà từng bước nhận được và chất lượng câu truy vấn cuối cùng.
+Spring AI provides the `QueryTransformer` abstraction to transform a question before the retrieval step. Each transformer performs a specific task such as clarifying the question from conversation history, rewriting the query, or translating it into the language of the knowledge base. When combining multiple transformers, execution order determines the data each step receives and the quality of the final query.
 
-Bài học thuộc chương **RAG mô đun** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Modular RAG** chapter of the **SPRING_AI_RAG** module. The module teaches how to build Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. It emphasizes evaluating answer quality, citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `QueryTransformer` trong pipeline retrieval của Spring AI.
-- Phân biệt các bước compression, rewrite và translation query.
-- Thiết kế thứ tự thực thi nhiều transformer theo mục tiêu tìm kiếm.
-- Tạo một transformer điều phối tuần tự và tích hợp vào luồng RAG.
-- Giữ lại câu hỏi gốc, lịch sử hội thoại và metadata cần thiết.
-- Đánh giá chất lượng truy xuất, độ trễ, chi phí và khả năng xử lý lỗi của chuỗi transformer.
+- Explain the role of `QueryTransformer` in Spring AI's retrieval pipeline.
+- Distinguish between compression, rewrite, and translation query steps.
+- Design the execution order of multiple transformers based on search goals.
+- Create a sequential orchestrating transformer and integrate it into the RAG flow.
+- Preserve the original question, conversation history, and required metadata.
+- Evaluate retrieval quality, latency, cost, and error handling of a transformer chain.
 
-## 1. Vì sao cần nhiều QueryTransformer?
+## 1. Why Multiple QueryTransformers?
 
-Một câu hỏi tự nhiên có thể chưa phải là một truy vấn tốt cho vector store. Ví dụ, người dùng đang hỏi về hợp đồng A và tiếp tục bằng câu “Còn điều kiện miễn trừ thì sao?”. Câu thứ hai thiếu chủ thể và phụ thuộc vào ngữ cảnh trước đó. Nếu gửi nguyên câu này đến vector store, kết quả có thể không nhắc đến hợp đồng A.
+A natural question may not yet be a good query for a vector store. For example, a user asking about Contract A continues with "What about the exclusion conditions?". The second question lacks a subject and depends on prior context. If sent verbatim to the vector store, the results may not mention Contract A at all.
 
-Một số vấn đề thường gặp:
+Common issues include:
 
-- **Thiếu ngữ cảnh:** đại từ như “nó”, “điều đó”, “trường hợp này” cần được làm rõ bằng lịch sử hội thoại.
-- **Câu hỏi dài hoặc có nhiều phần không cần thiết:** phần xã giao, thông tin ngoài chủ đề hoặc nhiều lượt trao đổi có thể làm loãng nội dung truy xuất.
-- **Cách diễn đạt chưa phù hợp:** câu hỏi hội thoại có thể cần viết lại thành truy vấn rõ ràng, tập trung vào khái niệm và thực thể quan trọng.
-- **Khác ngôn ngữ:** người dùng hỏi bằng tiếng Việt nhưng kho tài liệu được lập chỉ mục bằng tiếng Anh, hoặc ngược lại.
-- **Thuật ngữ không nhất quán:** người dùng dùng tên gọi thông thường trong khi tài liệu dùng thuật ngữ chuyên ngành.
+- **Missing context:** pronouns like "it", "that", or "this case" need resolution from conversation history.
+- **Long questions or unnecessary parts:** pleasantries, off-topic remarks, or multi-turn chatter can dilute retrieval content.
+- **Suboptimal phrasing:** conversational questions may need rewriting into clear queries focused on key concepts and entities.
+- **Language mismatch:** users ask in Vietnamese while the document repository is indexed in English, or vice versa.
+- **Inconsistent terminology:** users use informal names while documents use domain-specific terms.
 
-Mỗi vấn đề có thể cần một phép biến đổi khác nhau. Một pipeline nhiều transformer giúp tách nhiệm vụ thành các bước nhỏ, có thể kiểm thử và thay đổi độc lập.
+Each issue may require a different transformation. A multi-transformer pipeline breaks the work into small steps that can be tested and changed independently.
 
-## 2. QueryTransformer trong Spring AI
+## 2. QueryTransformer in Spring AI
 
-`QueryTransformer` là abstraction nhận một `Query` và trả về một `Query` đã được biến đổi. `Query` có thể mang nội dung truy vấn cùng thông tin ngữ cảnh cần thiết cho bước xử lý tiếp theo, tùy phiên bản Spring AI.
+`QueryTransformer` is an abstraction that takes a `Query` and returns a transformed `Query`. `Query` can carry the query text along with contextual information needed by subsequent steps, depending on the Spring AI version.
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
-Query ban đầu
-    -> QueryTransformer thứ nhất
-    -> QueryTransformer thứ hai
-    -> QueryTransformer thứ ba
-    -> Query đã biến đổi
+Initial Query
+    -> First QueryTransformer
+    -> Second QueryTransformer
+    -> Third QueryTransformer
+    -> Transformed Query
     -> DocumentRetriever / VectorStore
 ```
 
-Mỗi transformer đọc kết quả từ bước trước và tạo ra đầu vào cho bước sau. Vì vậy, chuỗi transformer là một pipeline có thứ tự, không phải tập các phép biến đổi độc lập cùng chạy trên câu hỏi ban đầu.
+Each transformer reads the output of the previous step and produces the input for the next step. Therefore, a transformer chain is an ordered pipeline, not a set of independent transformations running simultaneously on the initial question.
 
-Spring AI có các transformer dựng sẵn thường dùng trong RAG:
+Spring AI provides built-in transformers commonly used in RAG:
 
-| Transformer | Mục tiêu | Ví dụ biến đổi |
+| Transformer | Goal | Transformation example |
 |---|---|---|
-| `CompressionQueryTransformer` | Kết hợp câu hỏi hiện tại với lịch sử liên quan để tạo truy vấn gọn, có thể hiểu độc lập | “Còn điều kiện miễn trừ thì sao?” → “Điều kiện miễn trừ trách nhiệm trong hợp đồng A là gì?” |
-| `RewriteQueryTransformer` | Viết lại câu hỏi để cải thiện khả năng truy xuất | “Nó áp dụng lúc nào?” → “Các trường hợp áp dụng điều khoản miễn trừ trách nhiệm của hợp đồng A” |
-| `TranslationQueryTransformer` | Chuyển câu truy vấn sang ngôn ngữ đích | Câu hỏi tiếng Việt → truy vấn tiếng Anh để tìm trong kho tài liệu tiếng Anh |
+| `CompressionQueryTransformer` | Combines the current question with relevant history to create a concise, standalone query | "What about the exclusion conditions?" → "What are the liability exclusion conditions in Contract A?" |
+| `RewriteQueryTransformer` | Rewrites the question to improve retrieval effectiveness | "When does it apply?" → "Applicable cases for liability exclusion clauses of Contract A" |
+| `TranslationQueryTransformer` | Converts the query to a target language | Vietnamese question → English query to search an English document repository |
 
-Tên lớp, builder và tùy chọn cấu hình có thể thay đổi theo release Spring AI. Hãy sử dụng đúng phiên bản được quản lý trong BOM của dự án và đối chiếu API tương ứng.
+Class names, builders, and configuration options may change across Spring AI releases. Use the exact version managed by your project's BOM and verify against its corresponding API.
 
-## 3. Hiểu rõ từng bước trước khi ghép chuỗi
+## 3. Understanding Each Step Before Chaining
 
 ### 3.1. CompressionQueryTransformer
 
-Transformer nén truy vấn tập trung vào việc tạo một câu hỏi độc lập từ câu hỏi hiện tại và phần lịch sử hội thoại liên quan. Mục tiêu là giữ lại ý định và thực thể cần thiết, đồng thời bỏ những phần hội thoại không cần cho retrieval.
+The query compression transformer focuses on creating a standalone question from the current question and relevant conversation history. The goal is to retain the necessary intent and entities while dropping conversational parts not needed for retrieval.
 
-Ví dụ:
+Example:
 
 ```text
-Lượt trước:
-Người dùng: Hợp đồng A quy định thế nào về trách nhiệm của nhà cung cấp?
-Trợ lý: Điều khoản 8 mô tả trách nhiệm và các ngoại lệ.
+Previous turn:
+User: What does Contract A specify regarding supplier liability?
+Assistant: Clause 8 describes liability and exceptions.
 
-Lượt hiện tại:
-Người dùng: Còn trường hợp miễn trừ thì sao?
+Current turn:
+User: What about exclusion cases?
 
-Truy vấn sau compression:
-Các trường hợp miễn trừ trách nhiệm của nhà cung cấp trong hợp đồng A là gì?
+Query after compression:
+What are the supplier liability exclusion cases in Contract A?
 ```
 
-Compression hữu ích khi câu hỏi phụ thuộc vào lịch sử. Nếu câu hỏi đã rõ và độc lập, transformer có thể không đem lại lợi ích đáng kể nhưng vẫn tạo thêm một lần gọi chat model.
+Compression is helpful when the question depends on history. If the question is already clear and standalone, the transformer may add little benefit while still incurring an extra chat model call.
 
 ### 3.2. RewriteQueryTransformer
 
-Rewrite transformer viết lại truy vấn để phù hợp hơn với mục tiêu tìm kiếm. Nó có thể làm rõ thuật ngữ, loại bỏ từ ngữ không cần thiết và diễn đạt câu hỏi theo cách tập trung vào nội dung cần tìm.
+The rewrite transformer rewrites the query to better match search goals. It can clarify terminology, remove unnecessary words, and rephrase the question to focus on the target content.
 
-Ví dụ:
+Example:
 
 ```text
-Trước rewrite:
-Tôi muốn biết nhà cung cấp có phải chịu trách nhiệm trong mọi trường hợp không.
+Before rewrite:
+I want to know if the supplier has to bear liability in every case.
 
-Sau rewrite:
-Các giới hạn trách nhiệm và trường hợp miễn trừ trách nhiệm của nhà cung cấp.
+After rewrite:
+Limitations of liability and liability exclusion cases for the supplier.
 ```
 
-Rewrite nên giữ nguyên ý định, thực thể, phạm vi và điều kiện quan trọng. Một truy vấn ngắn hơn chưa chắc tốt hơn nếu nó làm mất mốc thời gian, tên sản phẩm, loại hợp đồng hoặc điều kiện ngoại lệ.
+Rewriting must preserve intent, entities, scope, and critical constraints. A shorter query is not necessarily better if it drops timeframes, product names, contract types, or exception conditions.
 
 ### 3.3. TranslationQueryTransformer
 
-Translation transformer dịch truy vấn sang ngôn ngữ đích để phù hợp với ngôn ngữ của corpus hoặc embedding model. Ví dụ, người dùng đặt câu hỏi bằng tiếng Việt trong khi tài liệu kỹ thuật được lập chỉ mục bằng tiếng Anh.
+The translation transformer translates the query into a target language to match the language of the corpus or embedding model. For example, a user asks in Vietnamese while technical documentation is indexed in English.
 
 ```text
-Trước translation:
+Before translation:
 Các trường hợp miễn trừ trách nhiệm của nhà cung cấp trong hợp đồng A là gì?
 
-Ngôn ngữ đích: English
+Target language: English
 
-Sau translation:
+After translation:
 What are the supplier's liability exclusions under Contract A?
 ```
 
-Chỉ nên dịch khi có lý do rõ ràng. Nếu embedding model hỗ trợ đa ngôn ngữ tốt và kho tài liệu có nhiều ngôn ngữ, giữ nguyên câu hỏi có thể cho kết quả tốt hơn. Dịch thuật ngữ pháp lý, y tế hoặc kỹ thuật cũng có thể làm thay đổi nghĩa nếu không có glossary hoặc quy tắc chuyên ngành.
+Only translate when there is a clear reason. If the embedding model has strong multilingual support and the repository contains multiple languages, keeping the original question may yield better results. Translating legal, medical, or technical terms can also alter meaning without a glossary or domain rules.
 
-## 4. Chọn thứ tự transformer
+## 4. Choosing Transformer Order
 
-Thứ tự cần phản ánh phụ thuộc dữ liệu giữa các bước. Với một trợ lý hội thoại hỏi trên kho tài liệu đơn ngữ, chuỗi thường hợp lý là:
+The order must reflect data dependencies between steps. For a conversational assistant querying a monolingual document repository, a reasonable sequence is usually:
 
-1. **Compression:** làm rõ đại từ, thực thể và ngữ cảnh từ lịch sử hội thoại.
-2. **Rewrite:** tối ưu cách diễn đạt của câu hỏi độc lập cho mục tiêu retrieval.
-3. **Translation:** chuyển truy vấn đã rõ sang ngôn ngữ của kho tài liệu nếu cần.
+1. **Compression:** resolve pronouns, entities, and context from conversation history.
+2. **Rewrite:** optimize the phrasing of the standalone question for retrieval.
+3. **Translation:** convert the clarified query into the repository's language if needed.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi hiện tại và lịch sử] --> B[CompressionQueryTransformer]
+    A[Current question and history] --> B[CompressionQueryTransformer]
     B --> C[RewriteQueryTransformer]
-    C --> D{Kho tài liệu khác ngôn ngữ?}
-    D -->|Có| E[TranslationQueryTransformer]
-    D -->|Không| F[Giữ ngôn ngữ hiện tại]
-    E --> G[Query cuối cùng]
+    C --> D{Repository in another language?}
+    D -->|Yes| E[TranslationQueryTransformer]
+    D -->|No| F[Keep current language]
+    E --> G[Final Query]
     F --> G
     G --> H[DocumentRetriever / VectorStore]
 ```
 
-Ví dụ này đặt translation cuối để transformer trước làm việc với câu hỏi đã được làm rõ bằng ngôn ngữ người dùng, sau đó mới chuyển sang ngôn ngữ index. Tuy nhiên, đây không phải thứ tự bắt buộc cho mọi hệ thống.
+This example places translation last so earlier transformers work with the clarified question in the user's language before converting to the index language. However, this is not a mandatory order for every system.
 
-| Tình huống | Thứ tự có thể phù hợp | Lý do |
+| Scenario | Suitable order | Reason |
 |---|---|---|
-| Câu hỏi nối tiếp hội thoại, corpus tiếng Anh | Compression → Rewrite → Translation | Làm rõ ý trước, tối ưu truy vấn rồi dịch |
-| Câu hỏi độc lập, corpus cùng ngôn ngữ | Rewrite | Không cần chi phí compression hoặc translation |
-| Rewrite model hoạt động tốt hơn bằng ngôn ngữ corpus | Compression → Translation → Rewrite | Dịch trước để rewrite bằng ngôn ngữ đích |
-| Corpus đa ngôn ngữ và embedding đa ngôn ngữ tốt | Compression → Rewrite | Có thể không cần dịch |
-| Câu hỏi ngắn, rõ ràng và có thuật ngữ chuẩn | Có thể bỏ qua transformer | Tránh biến đổi không cần thiết |
+| Conversational follow-up, English corpus | Compression → Rewrite → Translation | Clarify intent first, optimize query, then translate |
+| Standalone question, same-language corpus | Rewrite | Avoid cost of compression or translation |
+| Rewrite model performs better in corpus language | Compression → Translation → Rewrite | Translate first so rewriting happens in target language |
+| Multilingual corpus and strong multilingual embeddings | Compression → Rewrite | Translation may not be needed |
+| Short, clear question with standard terminology | Skip transformers | Avoid unnecessary transformation |
 
-Không nên áp dụng tất cả transformer theo mặc định. Chọn đúng bước cần thiết thường giúp giảm độ trễ, chi phí và nguy cơ làm lệch nghĩa.
+Do not apply all transformers by default. Picking only the needed steps typically reduces latency, cost, and the risk of semantic drift.
 
-## 5. Vì sao thứ tự không thể hoán đổi tùy ý?
+## 5. Why Order Cannot Be Swapped Arbitrarily
 
-Các transformer không có tính giao hoán. Nghĩa là:
+Transformers are non-commutative. That is:
 
 \[
 T_2(T_1(q)) \neq T_1(T_2(q))
 \]
 
-Trong đó `q` là truy vấn ban đầu, `T1` và `T2` là hai transformer. Kết quả có thể khác nhau vì mỗi transformer nhận nội dung khác nhau.
+Where `q` is the initial query, and `T1` and `T2` are two transformers. Results can differ because each transformer receives different input.
 
-Ví dụ, nếu dịch câu “Còn điều kiện miễn trừ thì sao?” trước khi compression, transformer dịch vẫn không biết “điều kiện miễn trừ” đang nói về hợp đồng A hay một chủ đề khác. Compression trước sẽ bổ sung thực thể còn thiếu; translation sau đó mới có đủ thông tin để dịch chính xác.
+For example, if you translate "What about the exclusion conditions?" before compression, the translation transformer still does not know whether "exclusion conditions" refers to Contract A or another topic. Compressing first supplies the missing entity; translating afterward has enough information to translate accurately.
 
-Ngược lại, nếu rewrite model chỉ hiểu tốt thuật ngữ trong ngôn ngữ corpus, dịch trước rewrite có thể tạo kết quả tốt hơn. Vì vậy, cần dựa vào đặc điểm của model, ngôn ngữ dữ liệu và bộ câu hỏi đánh giá để quyết định.
+Conversely, if the rewrite model only handles terminology well in the corpus language, translating before rewriting may produce better results. Therefore, decide based on model characteristics, data language, and an evaluation question set.
 
-## 6. Tạo transformer điều phối tuần tự
+## 6. Creating a Sequential Orchestrating Transformer
 
-Để đảm bảo các transformer được gọi theo đúng thứ tự, có thể viết một lớp điều phối triển khai `QueryTransformer`. Lớp này nhận danh sách các bước và truyền kết quả của bước trước cho bước tiếp theo.
+To guarantee transformers are invoked in the exact intended order, you can write an orchestrating class implementing `QueryTransformer`. This class accepts a list of steps and passes the output of each step to the next.
 
 ```java
 import java.util.List;
@@ -174,7 +174,7 @@ public final class SequentialQueryTransformer implements QueryTransformer {
     public SequentialQueryTransformer(List<QueryTransformer> steps) {
         if (steps == null || steps.isEmpty()) {
             throw new IllegalArgumentException(
-                "Cần ít nhất một QueryTransformer");
+                "At least one QueryTransformer is required");
         }
 
         this.steps = List.copyOf(steps);
@@ -188,7 +188,7 @@ public final class SequentialQueryTransformer implements QueryTransformer {
         for (QueryTransformer step : steps) {
             current = Objects.requireNonNull(
                 step.transform(current),
-                "QueryTransformer không được trả về null");
+                "QueryTransformer must not return null");
         }
 
         return current;
@@ -196,18 +196,18 @@ public final class SequentialQueryTransformer implements QueryTransformer {
 }
 ```
 
-Lớp điều phối có một số đặc điểm:
+Characteristics of the orchestrator class:
 
-- Giữ thứ tự transformer theo danh sách truyền vào.
-- Truyền toàn bộ `Query` sang bước kế tiếp, không chỉ truyền một chuỗi text riêng lẻ.
-- Từ chối danh sách rỗng hoặc transformer trả về `null` để lỗi cấu hình xuất hiện sớm.
-- Không tự quyết định thứ tự; cấu hình của ứng dụng chịu trách nhiệm chọn thứ tự phù hợp.
+- Preserves transformer order according to the provided list.
+- Passes the entire `Query` to the next step, rather than just a standalone text string.
+- Rejects an empty list or a transformer returning `null` so configuration errors surface early.
+- Does not decide the order itself; application configuration is responsible for choosing the right order.
 
-Ví dụ giả định API `QueryTransformer` của release đang dùng có phương thức `transform(Query)` và trả về `Query`. Hãy kiểm tra package và chữ ký phương thức theo phiên bản Spring AI trong dự án.
+The example assumes the `QueryTransformer` API of the release in use has a `transform(Query)` method returning `Query`. Check the package and method signature for the Spring AI version in your project.
 
-## 7. Khởi tạo các transformer dựng sẵn
+## 7. Initializing Built-in Transformers
 
-Các transformer dùng chat model thường cần một `ChatClient.Builder` để tạo lời gọi mô hình. Có thể tạo chúng trong cấu hình Spring:
+Transformers backed by a chat model typically require a `ChatClient.Builder` to make model calls. They can be created in Spring configuration:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -244,15 +244,15 @@ class QueryTransformerConfiguration {
 }
 ```
 
-Ví dụ minh họa cách ghép ba transformer theo thứ tự Compression → Rewrite → Translation. Chỉ giữ `translation` khi corpus hoặc cấu hình embedding yêu cầu ngôn ngữ đích là English. Các builder option có thể khác theo release; một số phiên bản có thể yêu cầu cấu hình prompt template hoặc tham số bổ sung.
+This example illustrates chaining three transformers in the order Compression → Rewrite → Translation. Keep `translation` only when the corpus or embedding setup requires English as the target language. Builder options may vary by release; some versions may require configuring a prompt template or additional parameters.
 
-Không nên dùng cùng một `ChatClient.Builder` theo cách làm rò rỉ advisor mặc định giữa các luồng. Nếu builder đã có advisor, memory hoặc default option, hãy kiểm tra ảnh hưởng đến các lời gọi nội bộ của transformer. Có thể tạo builder chuyên dụng hoặc cấu hình rõ các thành phần mà transformer được phép sử dụng.
+Avoid sharing the same `ChatClient.Builder` in a way that leaks default advisors across flows. If the builder already has advisors, memory, or default options, check how they affect internal transformer calls. You can create a dedicated builder or explicitly configure which components transformers are permitted to use.
 
-## 8. Gắn chuỗi vào RetrievalAugmentationAdvisor
+## 8. Attaching the Chain to RetrievalAugmentationAdvisor
 
-Trong kiến trúc RAG mô đun của Spring AI, `RetrievalAugmentationAdvisor` có thể điều phối bước biến đổi query và bước truy xuất tài liệu. Có thể cung cấp chuỗi tuần tự như một `QueryTransformer` duy nhất cho advisor, để thứ tự nội bộ được quản lý trong lớp `SequentialQueryTransformer`.
+In Spring AI's modular RAG architecture, `RetrievalAugmentationAdvisor` can orchestrate query transformation and document retrieval. You can supply the sequential chain as a single `QueryTransformer` to the advisor so internal ordering is managed inside `SequentialQueryTransformer`.
 
-Ví dụ cấu hình khái quát:
+Conceptual configuration example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -288,122 +288,122 @@ ChatClient ragChatClient(
 }
 ```
 
-Đây là cấu hình minh họa theo API của Spring AI RAG module; tên package, builder và overload `queryTransformers(...)` cần được đối chiếu với release thực tế. Điểm chính là advisor nhận một `QueryTransformer` đã có thứ tự rõ ràng và dùng kết quả của nó cho `DocumentRetriever`.
+This is an illustrative configuration following the Spring AI RAG module API; package names, builders, and `queryTransformers(...)` overloads must be checked against the actual release. The key point is that the advisor receives a `QueryTransformer` with an explicit order and passes its result to `DocumentRetriever`.
 
-Nếu release đang dùng nhận danh sách transformer thay vì một transformer đơn, có thể truyền danh sách theo đúng thứ tự đã chọn. Khi đó cần xác minh semantics của advisor: các phần tử được gọi tuần tự hay được xử lý theo cách khác. Không dựa vào thứ tự khai báo nếu API không cam kết thứ tự thực thi.
+If the release in use accepts a list of transformers instead of a single transformer, you can pass the list in the chosen order. When doing so, verify the advisor's semantics: whether elements are invoked sequentially or processed differently. Never rely on declaration order if the API does not guarantee execution order.
 
-## 9. Giữ câu hỏi gốc tách biệt với truy vấn retrieval
+## 9. Keeping the Original Question Separate from the Retrieval Query
 
-Truy vấn sau biến đổi được tạo ra để tìm bằng chứng. Nó không nhất thiết là câu hỏi nên hiển thị cho người dùng hoặc câu hỏi nên dùng làm nội dung hội thoại cuối cùng.
+The transformed query is created to find evidence. It is not necessarily the question to display to the user or the question to use as the final conversation content.
 
-Ví dụ:
+Example:
 
-| Dữ liệu | Nội dung |
+| Data | Content |
 |---|---|
-| Câu hỏi gốc | “Còn điều kiện miễn trừ thì sao?” |
-| Query sau compression | “Điều kiện miễn trừ trách nhiệm của nhà cung cấp trong hợp đồng A là gì?” |
-| Query sau rewrite | “Các trường hợp và điều kiện miễn trừ trách nhiệm của nhà cung cấp theo hợp đồng A” |
-| Query sau translation | “Supplier liability exclusions and applicable conditions under Contract A” |
+| Original question | "What about exclusion conditions?" |
+| Query after compression | "What are the supplier liability exclusion conditions in Contract A?" |
+| Query after rewrite | "Supplier liability exclusion cases and conditions under Contract A" |
+| Query after translation | "Supplier liability exclusions and applicable conditions under Contract A" |
 
-Ứng dụng nên giữ riêng:
+The application should keep separate:
 
-- `originalQuestion`: câu hỏi người dùng đã gửi.
-- `retrievalQuery`: query cuối cùng sau chuỗi transformer.
-- `conversationHistory`: lịch sử được phép dùng cho bước compression hoặc prompt hội thoại.
-- `retrievedDocuments`: các tài liệu thực sự được truy xuất.
+- `originalQuestion`: the exact question the user sent.
+- `retrievalQuery`: the final query after the transformer chain.
+- `conversationHistory`: history permitted for the compression step or conversation prompt.
+- `retrievedDocuments`: the documents actually retrieved.
 
-Khi tạo câu trả lời, mô hình cần nhận câu hỏi gốc cùng bằng chứng phù hợp. Nếu thay câu hỏi gốc bằng truy vấn đã dịch hoặc đã viết lại, câu trả lời có thể mất sắc thái hoặc không còn trực tiếp đáp ứng cách người dùng đặt câu hỏi. Trong luồng RAG mô đun, cần kiểm tra advisor đang giữ và sử dụng query gốc như thế nào khi dựng prompt cuối.
+When generating the answer, the model needs the original question along with the relevant evidence. Replacing the original question with the translated or rewritten query can make the answer lose nuance or fail to address how the user asked the question. In the modular RAG flow, inspect how the advisor preserves and uses the original query when constructing the final prompt.
 
-## 10. Bảo toàn lịch sử và metadata trong Query
+## 10. Preserving History and Metadata in Query
 
-Một transformer tuần tự không nên chỉ lấy `query.text()` rồi tạo một `Query` mới nếu việc đó làm mất history hoặc context. Một số transformer cần lịch sử để làm rõ câu hỏi; các bước sau có thể cần metadata như tenant, locale hoặc request ID.
+A sequential transformer should not merely extract `query.text()` and construct a fresh `Query` if doing so drops history or context. Some transformers need history to disambiguate the question; later steps may need metadata such as tenant, locale, or request ID.
 
-Khi viết custom transformer:
+When writing a custom transformer:
 
-- Chỉ thay đổi phần text cần biến đổi.
-- Giữ history hoặc context nếu API `Query` cho phép và chúng còn cần cho bước sau.
-- Không tự thêm tenant, role hoặc quyền truy cập từ nội dung câu hỏi.
-- Không đưa credential, dữ liệu nhạy cảm hoặc thông tin không liên quan vào prompt rewrite.
-- Nếu tạo một `Query` mới, sao chép các trường cần giữ theo API của release đang dùng.
+- Only modify the text portion that needs transformation.
+- Keep history or context if the `Query` API supports it and later steps still need them.
+- Never infer tenant, role, or access permissions from question text.
+- Never include credentials, sensitive data, or unrelated information in the rewrite prompt.
+- When creating a new `Query`, copy the fields that must be retained per the API of your release.
 
-Đặc biệt, metadata quyền truy cập không phải nội dung để transformer suy luận. Backend phải tạo filter dựa trên danh tính đã xác thực; QueryTransformer chỉ biến đổi câu truy vấn tìm kiếm.
+In particular, access permission metadata is not content for a transformer to infer. The backend must construct filters from authenticated identity; QueryTransformer only transforms the search query.
 
-## 11. Chọn transformer theo điều kiện thay vì chạy tất cả
+## 11. Selecting Transformers Conditionally Instead of Running All
 
-Một pipeline có thể chọn transformer dựa trên đặc điểm request. Ví dụ:
+A pipeline can select transformers based on request characteristics. For example:
 
-| Điều kiện | Bước nên cân nhắc |
+| Condition | Step to consider |
 |---|---|
-| Câu hỏi có đại từ hoặc phụ thuộc lượt trước | Compression |
-| Câu hỏi dài, lặp ý hoặc chưa rõ mục tiêu tìm kiếm | Rewrite |
-| Ngôn ngữ câu hỏi khác ngôn ngữ corpus đơn ngữ | Translation |
-| Câu hỏi rõ, corpus đa ngôn ngữ và embedding hỗ trợ tốt | Có thể bỏ qua cả ba |
-| Câu hỏi yêu cầu tìm nhiều khía cạnh độc lập | Cân nhắc query expansion hoặc nhiều truy vấn, không chỉ rewrite một câu |
+| Question contains pronouns or depends on previous turns | Compression |
+| Question is long, repetitive, or has unclear search intent | Rewrite |
+| Question language differs from monolingual corpus language | Translation |
+| Question is clear, corpus is multilingual, and embeddings handle it well | Skip all three |
+| Question requires searching multiple independent aspects | Consider query expansion or multiple queries, not just rewriting a single sentence |
 
-Điều kiện lựa chọn nên dựa trên metadata request, locale, đặc điểm corpus hoặc một bộ phân loại có thể kiểm thử. Nếu dùng LLM để quyết định, cần giới hạn lựa chọn và có fallback rõ ràng. Không để một bước phân loại bỏ qua xác thực, ACL hoặc các kiểm soát bảo mật.
+Selection conditions should rely on request metadata, locale, corpus traits, or a testable classifier. If using an LLM to decide, constrain the choices and have a clear fallback. Never let a classification step bypass authentication, ACLs, or security controls.
 
-## 12. QueryTransformer khác QueryExpander và DocumentPostProcessor
+## 12. QueryTransformer vs. QueryExpander and DocumentPostProcessor
 
-Các thành phần trong pipeline retrieval có mục đích khác nhau:
+Components in the retrieval pipeline serve distinct purposes:
 
-| Thành phần | Đầu vào | Kết quả | Vai trò |
+| Component | Input | Output | Role |
 |---|---|---|---|
-| `QueryTransformer` | Một query | Một query đã biến đổi | Làm rõ hoặc tối ưu câu truy vấn |
-| Query expander / multi-query | Một query | Nhiều query tương đương hoặc bổ sung | Tăng độ bao phủ bằng cách tìm theo nhiều cách diễn đạt |
-| `DocumentRetriever` | Query | Danh sách `Document` | Tìm tài liệu từ vector store hoặc nguồn khác |
-| `DocumentPostProcessor` | Danh sách `Document` | Danh sách document đã lọc hoặc xếp hạng | Xử lý kết quả sau retrieval, ví dụ reranking |
+| `QueryTransformer` | One query | One transformed query | Clarifies or optimizes the query |
+| Query expander / multi-query | One query | Multiple equivalent or complementary queries | Increases coverage by searching with multiple phrasings |
+| `DocumentRetriever` | Query | List of `Document` | Searches documents from a vector store or other source |
+| `DocumentPostProcessor` | List of `Document` | Filtered or ranked list of documents | Processes results after retrieval, such as reranking |
 
-Không nên nhầm việc chạy tuần tự nhiều `QueryTransformer` với việc mở rộng một câu hỏi thành nhiều truy vấn. Chuỗi transformer vẫn thường tạo ra một query cuối cùng. Nếu cần recall cao bằng nhiều cách diễn đạt, dùng query expansion hoặc multi-query retrieval theo thiết kế riêng, sau đó hợp nhất và loại trùng kết quả.
+Do not confuse running multiple `QueryTransformer` instances sequentially with expanding one question into multiple queries. A transformer chain still typically produces a single final query. If you need higher recall via multiple phrasings, use query expansion or multi-query retrieval by design, then merge and deduplicate results.
 
-## 13. Kiểm soát lỗi và fallback
+## 13. Error Handling and Fallbacks
 
-Các transformer dùng LLM có thể gặp timeout, rate limit, lỗi provider hoặc trả về nội dung không hợp lệ. Một pipeline cần xác định cách xử lý cho từng bước.
+LLM-backed transformers can encounter timeouts, rate limits, provider errors, or return invalid output. A pipeline must define how to handle each step.
 
-| Tình huống | Cách xử lý gợi ý |
+| Scenario | Suggested handling |
 |---|---|
-| Compression thất bại | Có thể dùng câu hỏi gốc nếu câu hỏi độc lập; nếu phụ thuộc lịch sử, đánh dấu không đủ ngữ cảnh hoặc yêu cầu làm rõ |
-| Rewrite thất bại | Dùng query sau compression hoặc query ban đầu theo chính sách |
-| Translation thất bại | Dùng query trước translation nếu embedding model hỗ trợ đa ngôn ngữ; nếu không, báo lỗi hoặc chuyển sang luồng dịch dự phòng |
-| Transformer trả chuỗi rỗng | Không gửi query rỗng đến vector store; fallback hoặc trả lỗi có kiểm soát |
-| Transformer làm mất thực thể quan trọng | Phát hiện bằng kiểm tra rule hoặc đánh giá; bỏ kết quả biến đổi và dùng query an toàn hơn |
-| Provider trả 429 hoặc 5xx | Retry có giới hạn, backoff và jitter; tránh retry vô hạn cho từng bước |
+| Compression fails | Use the original question if standalone; if history-dependent, flag insufficient context or ask for clarification |
+| Rewrite fails | Fall back to the post-compression query or initial query per policy |
+| Translation fails | Use the pre-translation query if the embedding model is multilingual; otherwise return an error or route to a backup translation flow |
+| Transformer returns empty string | Never send an empty query to the vector store; fall back or return a controlled error |
+| Transformer drops critical entities | Detect via rule checks or evaluation; discard transformed output and use a safer query |
+| Provider returns 429 or 5xx | Bounded retries with backoff and jitter; avoid infinite retries per step |
 
-Fallback không nên âm thầm làm thay đổi ý nghĩa. Nếu query cuối không còn chứa thực thể, mốc thời gian, mã định danh hoặc điều kiện quan trọng của câu hỏi gốc, cần dừng hoặc quay về query trước đó.
+Fallbacks should not silently alter meaning. If the final query no longer contains critical entities, timeframes, identifiers, or constraints from the original question, stop or revert to the prior query.
 
-Không dùng transformer để thực thi quyền. Dù mọi bước rewrite hoặc translation đều thành công, retrieval vẫn phải áp dụng tenant filter và ACL từ backend.
+Never use transformers to enforce permissions. Even if every rewrite or translation step succeeds, retrieval must still apply backend tenant filters and ACLs.
 
-## 14. Đánh giá chất lượng của từng bước và toàn chuỗi
+## 14. Evaluating Quality per Step and for the Whole Chain
 
-Để biết chuỗi transformer có cải thiện RAG hay không, cần so sánh với baseline không biến đổi query. Không chỉ đánh giá câu trả lời cuối vì một kết quả tốt có thể che giấu việc retrieval không ổn định hoặc chi phí tăng quá cao.
+To know whether a transformer chain improves RAG, compare against a baseline without query transformation. Do not evaluate only the final answer, because a good answer can mask unstable retrieval or excessive cost.
 
-### 14.1. Kiểm tra tính đúng nghĩa của query
+### 14.1. Verifying Semantic Fidelity of the Query
 
-- Query cuối có giữ đúng ý định câu hỏi gốc không?
-- Các thực thể, tên riêng, mã hợp đồng, ngày tháng và điều kiện có còn nguyên không?
-- Đại từ đã được làm rõ bằng đúng lịch sử chưa?
-- Bản dịch có giữ đúng thuật ngữ chuyên ngành không?
-- Query có thêm giả định mà người dùng chưa nêu không?
+- Does the final query preserve the intent of the original question?
+- Are entities, proper names, contract IDs, dates, and constraints intact?
+- Were pronouns resolved using the right history?
+- Does the translation preserve domain terminology?
+- Did the query introduce assumptions the user never stated?
 
-### 14.2. Đánh giá retrieval
+### 14.2. Evaluating Retrieval
 
-- `Recall@k`: bằng chứng cần thiết có nằm trong top-k không?
-- `Precision@k`: kết quả trả về có liên quan không?
-- `MRR` hoặc `nDCG`: tài liệu phù hợp có nằm ở thứ hạng tốt không?
-- Tỷ lệ truy vấn không có kết quả và tỷ lệ truy vấn trả về tài liệu sai phiên bản.
+- `Recall@k`: is the required evidence within the top-k?
+- `Precision@k`: are returned results relevant?
+- `MRR` or `nDCG`: are relevant documents ranked highly?
+- Empty-result query rate and rate of queries returning wrong-version documents.
 
-### 14.3. Đánh giá hệ thống
+### 14.3. Evaluating System Metrics
 
-- Độ trễ riêng của từng transformer và tổng thời gian retrieval.
-- Số lần gọi chat model phát sinh do compression, rewrite và translation.
-- Token đầu vào/đầu ra và chi phí theo request.
-- Tỷ lệ lỗi, retry và fallback của từng bước.
-- Chất lượng câu trả lời, faithfulness và độ chính xác citation.
+- Individual latency of each transformer and total retrieval time.
+- Number of chat model calls incurred by compression, rewrite, and translation.
+- Input/output tokens and cost per request.
+- Error, retry, and fallback rates per step.
+- Answer quality, faithfulness, and citation accuracy.
 
-Một transformer chỉ nên được giữ trong pipeline nếu mức cải thiện retrieval hoặc câu trả lời đủ bù độ trễ, chi phí và rủi ro làm sai lệch query.
+A transformer should only remain in the pipeline if retrieval or answer improvements justify the latency, cost, and risk of query distortion.
 
-## 15. Quan sát pipeline mà không lộ dữ liệu nhạy cảm
+## 15. Observing the Pipeline Without Exposing Sensitive Data
 
-Để điều tra kết quả truy xuất, nên gắn trace ID và ghi nhận trạng thái qua từng bước:
+To investigate retrieval outcomes, attach a trace ID and record status across each step:
 
 ```text
 requestId
@@ -415,58 +415,58 @@ requestId
   generation: duration, inputTokens, outputTokens
 ```
 
-Trong môi trường phát triển, có thể lưu nội dung query trước và sau từng bước trên bộ dữ liệu thử nghiệm không nhạy cảm. Trong production, ưu tiên log ID, hash, độ dài, ngôn ngữ, thời gian và mã lỗi. Nếu cần lưu nội dung để debug, phải có căn cứ, quyền truy cập, thời hạn lưu và cơ chế che dữ liệu phù hợp.
+In development environments, you can store query text before and after each step on non-sensitive test datasets. In production, prefer logging IDs, hashes, lengths, languages, durations, and error codes. If storing content is needed for debugging, ensure justification, access controls, retention limits, and proper masking mechanisms.
 
-Không ghi toàn bộ lịch sử hội thoại hoặc prompt có thông tin cá nhân vào log mặc định. Query sau compression có thể chứa thông tin từ nhiều lượt trước; cần áp dụng chính sách bảo vệ tương tự dữ liệu hội thoại gốc.
+Do not log full conversation history or prompts with personal info by default. A compressed query may contain information from several earlier turns; apply the same data protection policies as for raw conversation data.
 
-## 16. Ví dụ xuyên suốt: trợ lý tra cứu hợp đồng
+## 16. End-to-End Example: Contract Lookup Assistant
 
-Giả sử người dùng đang hỏi về hợp đồng A, trong khi kho tri thức chứa tài liệu hợp đồng bằng tiếng Anh.
+Suppose a user is asking about Contract A while the knowledge base contains contract documents in English.
 
-**Hội thoại:**
+**Conversation:**
 
 ```text
-Người dùng: Hợp đồng A quy định thế nào về trách nhiệm của nhà cung cấp?
-Trợ lý: Hợp đồng có điều khoản về giới hạn trách nhiệm và các trường hợp ngoại lệ.
-Người dùng: Còn điều kiện miễn trừ thì sao?
+User: What does Contract A say about supplier liability?
+Assistant: The contract includes clauses on liability limits and exception cases.
+User: What about exclusion conditions?
 ```
 
-Pipeline có thể thực hiện:
+The pipeline can execute:
 
-1. `CompressionQueryTransformer` dùng câu hỏi hiện tại và lịch sử liên quan để tạo câu hỏi độc lập: “Điều kiện miễn trừ trách nhiệm của nhà cung cấp trong hợp đồng A là gì?”.
-2. `RewriteQueryTransformer` tập trung truy vấn vào các khái niệm có khả năng xuất hiện trong tài liệu: “Supplier liability exclusions and conditions under Contract A” nếu rewrite được cấu hình theo ngôn ngữ đích, hoặc tạo truy vấn tiếng Việt rõ hơn trước bước dịch.
-3. `TranslationQueryTransformer` dịch truy vấn cuối sang tiếng Anh nếu bước rewrite chưa thực hiện việc đó và corpus cần tiếng Anh.
-4. `DocumentRetriever` tìm các đoạn hợp đồng A phù hợp trong vector store.
-5. Chat model nhận câu hỏi gốc cùng các đoạn bằng chứng được truy xuất để trả lời.
+1. `CompressionQueryTransformer` uses the current question and relevant history to form a standalone question: "What are the supplier liability exclusion conditions in Contract A?".
+2. `RewriteQueryTransformer` focuses the query on concepts likely to appear in the documents: "Supplier liability exclusions and conditions under Contract A" if rewrite is configured for the target language, or produces a clearer Vietnamese query prior to translation.
+3. `TranslationQueryTransformer` translates the final query into English if the rewrite step has not already done so and the corpus requires English.
+4. `DocumentRetriever` searches for matching passages of Contract A in the vector store.
+5. The chat model receives the original question alongside the retrieved evidence passages to answer.
 
-Khi vận hành, cần kiểm tra query cuối vẫn giữ mã hợp đồng A và phạm vi “điều kiện miễn trừ”. Nếu transformer bỏ mất mã hợp đồng hoặc thay đổi chủ thể từ nhà cung cấp sang khách hàng, kết quả retrieval có thể sai dù câu query nghe tự nhiên.
+In production, verify that the final query still retains Contract A's identifier and the "exclusion conditions" scope. If a transformer drops the contract ID or switches the subject from supplier to customer, retrieval results may be wrong even though the query sounds natural.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| Transformer nào cũng chạy trên câu hỏi gốc | Transformer sau nhận kết quả của transformer trước trong chuỗi tuần tự |
-| Đổi thứ tự không ảnh hưởng kết quả | Các phép biến đổi thường không giao hoán; đầu vào khác nhau tạo kết quả khác nhau |
-| Càng nhiều transformer càng tốt | Mỗi bước có thể tăng độ trễ, chi phí và nguy cơ lệch nghĩa |
-| Compression và rewrite là một | Compression chủ yếu làm rõ ngữ cảnh hội thoại; rewrite tối ưu cách diễn đạt cho retrieval |
-| Dịch query luôn cải thiện tìm kiếm | Embedding đa ngôn ngữ hoặc corpus đa ngôn ngữ có thể không cần dịch |
-| Query đã biến đổi thay thế câu hỏi người dùng | Query biến đổi phục vụ retrieval; nên giữ câu hỏi gốc cho hội thoại và trả lời |
-| QueryTransformer thực hiện phân quyền | ACL và tenant filter phải được backend thực thi trước khi đưa tài liệu vào context |
-| Chuỗi transformer tương đương multi-query | Chuỗi thường tạo một query cuối; multi-query tạo nhiều truy vấn để tăng độ bao phủ |
+| Every transformer runs on the original question | Later transformers receive the output of earlier transformers in a sequential chain |
+| Changing order does not affect results | Transformations are generally non-commutative; different inputs produce different outputs |
+| More transformers is always better | Each step can add latency, cost, and risk of semantic drift |
+| Compression and rewrite are the same | Compression mainly resolves conversational context; rewrite optimizes phrasing for retrieval |
+| Translating the query always improves search | Multilingual embeddings or multilingual corpora may not need translation |
+| The transformed query replaces the user's question | The transformed query serves retrieval; keep the original question for conversation and answering |
+| QueryTransformer handles authorization | ACLs and tenant filters must be enforced by the backend before documents enter context |
+| A transformer chain equals multi-query | A chain typically yields one final query; multi-query generates multiple queries to boost coverage |
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Đã xác định vấn đề cần giải quyết: ngữ cảnh hội thoại, cách diễn đạt hay khác ngôn ngữ.
-- [ ] Đã chọn transformer phù hợp thay vì bật tất cả theo mặc định.
-- [ ] Đã thiết kế thứ tự dựa trên dữ liệu đầu vào của từng bước.
-- [ ] Đã kiểm tra mỗi transformer nhận kết quả từ bước trước.
-- [ ] Đã giữ câu hỏi gốc và lịch sử cần thiết.
-- [ ] Đã bảo toàn thực thể, mã định danh, ngày tháng và điều kiện quan trọng.
-- [ ] Đã cấu hình ngôn ngữ đích phù hợp với corpus và embedding model.
-- [ ] Đã tích hợp chuỗi vào retrieval advisor hoặc luồng điều phối phù hợp với phiên bản Spring AI.
-- [ ] Đã có timeout, retry giới hạn và fallback cho từng bước.
-- [ ] ACL và tenant filter vẫn được thực thi từ backend, độc lập với query transformation.
-- [ ] Đã đo Recall@k, Precision@k, MRR/nDCG, độ trễ, token và chi phí.
-- [ ] Log và trace không làm lộ lịch sử hội thoại hoặc nội dung nhạy cảm.
+- [ ] Identified the exact issue to solve: conversational context, phrasing, or language mismatch.
+- [ ] Selected appropriate transformers rather than enabling all by default.
+- [ ] Designed order based on each step's input data dependencies.
+- [ ] Verified each transformer receives the output from the previous step.
+- [ ] Preserved the original question and necessary history.
+- [ ] Retained critical entities, identifiers, dates, and constraints.
+- [ ] Configured target language matching the corpus and embedding model.
+- [ ] Integrated the chain into the retrieval advisor or orchestration flow matching your Spring AI version.
+- [ ] Configured timeouts, bounded retries, and fallbacks for each step.
+- [ ] Enforced ACLs and tenant filters from the backend, independent of query transformation.
+- [ ] Measured Recall@k, Precision@k, MRR/nDCG, latency, tokens, and cost.
+- [ ] Ensured logs and traces do not leak conversation history or sensitive content.
 
-Kết hợp nhiều `QueryTransformer` giúp chuẩn bị câu truy vấn phù hợp hơn trước khi tìm kiếm, nhưng hiệu quả phụ thuộc vào thứ tự và chất lượng của từng phép biến đổi. Một chuỗi thường bắt đầu bằng compression để làm rõ ngữ cảnh, tiếp theo là rewrite để tối ưu truy vấn và cuối cùng là translation nếu corpus yêu cầu ngôn ngữ đích. Hãy giữ câu hỏi gốc, kiểm tra query sau từng bước, tích hợp chuỗi vào retrieval của Spring AI và đánh giá bằng chất lượng truy xuất cùng chi phí thực tế.
+Combining multiple `QueryTransformer` instances helps prepare a better search query before retrieval, but effectiveness depends on the order and quality of each transformation. A chain typically starts with compression to resolve context, followed by rewrite to optimize the query, and finally translation if the corpus requires a target language. Keep the original question, inspect the query after each step, integrate the chain into Spring AI retrieval, and evaluate using actual retrieval quality and cost.

@@ -1,55 +1,55 @@
-# Định tuyến gửi/nhận và tài nguyên tương ứng trên từng broker
+# Routing Sends/Receives and Corresponding Resources on Each Broker
 
-Khi một ứng dụng Spring AMQP làm việc với một RabbitMQ broker, người lập trình thường chỉ quan tâm **exchange**, **routing key**, **queue** và **binding**. Tuy nhiên, nếu ứng dụng kết nối **nhiều broker độc lập**, một quyết định còn quan trọng hơn phải được thực hiện trước: *message này được gửi tới broker và virtual host nào?*
+When a Spring AMQP application works with a single RabbitMQ broker, developers usually care only about **exchanges**, **routing keys**, **queues**, and **bindings**. However, if the application connects to **multiple independent brokers**, an even more fundamental decision must happen first: *which broker and virtual host should this message be sent to?*
 
-Ví dụ, Order Service gửi sự kiện `OrderChanged` tới broker A, còn Billing Service gửi lệnh `GenerateInvoice` tới broker B. Nếu dùng nhầm `RabbitTemplate` trỏ vào broker A để publish `GenerateInvoice`, việc ghi đúng tên exchange `billing.commands` và routing key `invoice.generate` **không khiến RabbitMQ tự chuyển message sang broker B**. Cùng tên exchange trên các broker khác nhau là các tài nguyên độc lập.
+For example, the Order Service sends `OrderChanged` events to broker A, while the Billing Service sends `GenerateInvoice` commands to broker B. If you mistakenly use the `RabbitTemplate` pointing to broker A to publish `GenerateInvoice`, specifying the right exchange name `billing.commands` and routing key `invoice.generate` **will not make RabbitMQ forward the message to broker B**. Exchanges with the same name on different brokers are independent resources.
 
-Bài học thuộc chương **Nhiều broker và khách hàng** của module **SPRING_AMQP**. Ta sẽ cấu hình nhiều `ConnectionFactory`, `RabbitTemplate`, `@RabbitListener`, `RabbitAdmin`, exchange–queue–binding, rồi phân tích xác nhận publish, ACK, retry, dead-letter, giao dịch chuyển tiếp và giám sát để xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Multiple Brokers and Clients** chapter of the **SPRING_AMQP** module. We will configure multiple `ConnectionFactory`, `RabbitTemplate`, `@RabbitListener`, `RabbitAdmin`, and exchange–queue–binding beans, then analyze publish confirmations, ACKs, retries, dead-lettering, forwarding transactions, and monitoring for reliable asynchronous processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **hai broker độc lập**, **nhiều node cùng RabbitMQ cluster** và **nhiều virtual host**.
-2. Giải thích hai bước định tuyến: **chọn broker bằng connection factory** rồi **chọn queue bằng exchange, routing key và binding** trên broker đó.
-3. Khai báo hai `CachingConnectionFactory` và hai `RabbitTemplate`, tiêm đúng bean bằng `@Qualifier`.
-4. Khai báo hai listener container factory và chỉ định rõ `containerFactory` trong `@RabbitListener`.
-5. Phân quyền khai báo `Queue`, `Exchange`, `Binding` cho đúng `RabbitAdmin` để không tạo nhầm tài nguyên trên broker khác.
-6. Phân tách publisher confirms/returns, consumer ACK, retry, DLX/DLQ và phục hồi kết nối theo từng broker.
-7. Nhận diện cửa sổ mất message/trùng khi ứng dụng chuyển tiếp dữ liệu từ broker A sang broker B.
-8. Xây kịch bản kiểm thử gửi/nhận, định tuyến sai, broker down, recovery và replay an toàn.
+1. Distinguish between **two independent brokers**, **multiple nodes in the same RabbitMQ cluster**, and **multiple virtual hosts**.
+2. Explain two-stage routing: **selecting a broker via connection factory**, then **selecting a queue via exchange, routing key, and binding** on that broker.
+3. Declare two `CachingConnectionFactory` beans and two `RabbitTemplate` beans, injecting the right bean with `@Qualifier`.
+4. Declare two listener container factories and explicitly specify `containerFactory` in `@RabbitListener`.
+5. Scope `Queue`, `Exchange`, and `Binding` declarations to the right `RabbitAdmin` so resources are never created on the wrong broker.
+6. Separate publisher confirms/returns, consumer ACKs, retries, DLX/DLQs, and connection recovery per broker.
+7. Identify message-loss/duplicate windows when the application forwards data from broker A to broker B.
+8. Design test scenarios for send/receive, misrouting, broker outages, recovery, and safe replay.
 
-## 2. “Nhiều broker” có thể có nghĩa khác nhau
+## 2. "Multiple Brokers" Can Mean Different Things
 
-| Mô hình | Phạm vi tài nguyên | Kết nối phù hợp |
+| Model | Resource scope | Suitable connection setup |
 | --- | --- | --- |
-| **Một cluster nhiều node** | Exchange, queue, binding và virtual host thuộc một cluster logic; cách lưu và leader queue tùy loại queue | Thường **một connection factory** với nhiều địa chỉ node hoặc endpoint cluster |
-| **Hai cluster/broker độc lập** | Hai hệ thống có exchange, queue, binding, vhost và vòng đời dữ liệu riêng | **Hai connection factory**, template và listener tương ứng |
-| **Hai virtual host trên cùng broker/cluster** | Mỗi virtual host có namespace exchange/queue/binding độc lập | Thường cần connection factory riêng cho từng virtual host |
-| **Hai broker có Shovel/Federation** | Vẫn tách biệt; có luồng chuyển message được cấu hình có chủ đích | Cần thiết kế rõ nơi publish, nơi tiêu thụ và cơ chế chuyển tiếp |
+| **One multi-node cluster** | Exchanges, queues, bindings, and virtual hosts belong to one logical cluster; storage and queue leader depend on queue type | Usually **one connection factory** with multiple node addresses or a cluster endpoint |
+| **Two independent clusters/brokers** | Two systems with separate exchanges, queues, bindings, vhosts, and data lifecycles | **Two connection factories**, with corresponding templates and listeners |
+| **Two virtual hosts on one broker/cluster** | Each virtual host has an independent exchange/queue/binding namespace | Usually requires a dedicated connection factory per virtual host |
+| **Two brokers with Shovel/Federation** | Still separate; intentionally configured message-transfer flows exist | Requires explicit design of publish target, consume source, and forwarding mechanics |
 
-**Danh sách nhiều host trong cùng connection factory không đồng nghĩa gửi tới nhiều broker nghiệp vụ.** Danh sách host thường được dùng để kết nối/failover trong cùng một cluster. Nếu muốn Order và Billing có các miền tài nguyên độc lập, định tuyến bằng **bean connection factory riêng**, không dựa vào cơ chế đổi node của một connection.
+**Multiple hosts in the same connection factory do not mean publishing to multiple business brokers.** A host list is typically used for connecting/failing over within a single cluster. If Order and Billing require independent resource domains, route using **separate connection factory beans**, not a single connection's node-switching mechanism.
 
-Giả sử môi trường ví dụ:
+Suppose our example environment is:
 
-| Luồng | RabbitMQ endpoint | Virtual host |
+| Flow | RabbitMQ endpoint | Virtual host |
 | --- | --- | --- |
 | Order | `rabbit-orders.internal:5672` | `/orders` |
 | Billing | `rabbit-billing.internal:5672` | `/billing` |
 
-Tên host và vhost chỉ là minh họa. Một queue tên `orders.queue` trên broker A là **một queue khác** với queue cùng tên trên broker B.
+Host and vhost names are illustrative only. A queue named `orders.queue` on broker A is **a different queue** from a queue of the same name on broker B.
 
-## 3. Hai tầng định tuyến của message
+## 3. Two Layers of Message Routing
 
 ~~~mermaid
 flowchart TD
-    APP["Spring Boot ứng dụng"]
+    APP["Spring Boot application"]
     APP --> OT["ordersRabbitTemplate"]
     APP --> BT["billingRabbitTemplate"]
-    subgraph O["Broker Order — /orders"]
+    subgraph O["Order Broker — /orders"]
       OE["orders.events exchange"] -->|"order.changed"| OQ["orders.events.queue"]
     end
-    subgraph B["Broker Billing — /billing"]
+    subgraph B["Billing Broker — /billing"]
       BE["billing.commands exchange"] -->|"invoice.generate"| BQ["billing.invoice.queue"]
     end
     OT -->|"ordersConnectionFactory"| OE
@@ -58,48 +58,48 @@ flowchart TD
     BQ -->|"billingListenerFactory"| BL["@RabbitListener Billing"]
 ~~~
 
-Luồng publish có **hai tầng**:
+The publish flow has **two layers**:
 
-1. **Ứng dụng chọn broker**: `RabbitTemplate` sử dụng `ConnectionFactory` nào thì publish đi qua broker/vhost mà connection đó mở.
-2. **Broker chọn queue**: trên broker đã chọn, exchange xử lý routing key và binding để quyết định queue đích.
+1. **Application selects the broker**: whichever `ConnectionFactory` the `RabbitTemplate` uses determines the broker/vhost over which the publish travels.
+2. **Broker selects the queue**: on the chosen broker, the exchange evaluates the routing key and bindings to pick the target queue.
 
-Nếu gọi:
+When you call:
 
 ~~~java
 ordersTemplate.convertAndSend(
         "orders.events", "order.changed", event);
 ~~~
 
-thì RabbitMQ sử dụng **exchange `orders.events` trên broker Order**.
+RabbitMQ uses **exchange `orders.events` on the Order broker**.
 
-Nếu gọi:
+When you call:
 
 ~~~java
 billingTemplate.convertAndSend(
         "billing.commands", "invoice.generate", command);
 ~~~
 
-thì RabbitMQ sử dụng **exchange `billing.commands` trên broker Billing**.
+RabbitMQ uses **exchange `billing.commands` on the Billing broker**.
 
-**Không có routing key toàn cục.** `"billing.commands"` không chứa địa chỉ broker, và `@RabbitListener(queues="billing.invoice.queue")` cũng không tự tìm broker đúng bằng tên queue.
+**There is no global routing key.** `"billing.commands"` contains no broker address, and `@RabbitListener(queues="billing.invoice.queue")` does not automatically locate the right broker by queue name either.
 
-## 4. Thiết kế bean theo broker
+## 4. Designing Beans per Broker
 
-Đặt tên bean tường minh để ngăn cấu hình bị lẫn:
+Name beans explicitly to prevent configuration mix-ups:
 
-| Vai trò | Order | Billing |
+| Role | Order | Billing |
 | --- | --- | --- |
 | Connection | `ordersConnectionFactory` | `billingConnectionFactory` |
 | Publish | `ordersRabbitTemplate` | `billingRabbitTemplate` |
 | Listener factory | `ordersListenerFactory` | `billingListenerFactory` |
-| Khai báo topology | `ordersRabbitAdmin` | `billingRabbitAdmin` |
-| Exchange chính | `orders.events` | `billing.commands` |
+| Topology declaration | `ordersRabbitAdmin` | `billingRabbitAdmin` |
+| Main exchange | `orders.events` | `billing.commands` |
 | Work queue | `orders.events.queue` | `billing.invoice.queue` |
 | Binding key | `order.changed` | `invoice.generate` |
 
-Ví dụ dưới đây dành cho Spring Boot 3.x và Spring AMQP 3.x, có dependency `spring-boot-starter-amqp`. Tùy phiên bản, cần kiểm tra API JSON converter và các option hỗ trợ. Các đoạn mã được đặt trong package giả định `com.example.multibroker`. Với nhiều connection factory do ứng dụng tự tạo, không được mặc định rằng toàn bộ property `spring.rabbitmq.*` sẽ được tự áp dụng cho cả hai.
+The examples below target Spring Boot 3.x and Spring AMQP 3.x with `spring-boot-starter-amqp`. Depending on your version, check the JSON converter API and supported options. Code snippets use the illustrative package `com.example.multibroker`. With multiple application-defined connection factories, do not assume every `spring.rabbitmq.*` property will apply automatically to both.
 
-### 4.1. Khai báo cấu hình ngoài mã nguồn
+### 4.1. Externalizing Configuration
 
 ~~~yaml
 app:
@@ -118,9 +118,9 @@ app:
       password: ${BILLING_RABBIT_PASSWORD}
 ~~~
 
-`app.rabbit.*` là namespace **tự định nghĩa**. Spring Boot không tự tạo hai connection factory chỉ vì YAML có hai nhánh. Mã ở dưới sẽ nhận các giá trị này qua `@Value`. Trong production, credential nên nằm trong secret manager hoặc biến môi trường; từng broker cần phân quyền và TLS riêng nếu hệ thống yêu cầu.
+`app.rabbit.*` is a **custom-defined** namespace. Spring Boot does not auto-create two connection factories merely because YAML has two branches. The code below injects these values via `@Value`. In production, credentials belong in a secret manager or environment variables; each broker should have dedicated permissions and TLS if required.
 
-### 4.2. Tạo hai `CachingConnectionFactory`
+### 4.2. Creating Two `CachingConnectionFactory` Beans
 
 ~~~java
 package com.example.multibroker;
@@ -143,12 +143,12 @@ public class MultipleRabbitConnections {
         factory.setUsername(user);
         factory.setPassword(password);
 
-        // Kết quả publish được theo dõi riêng trên từng broker.
+        // Publish outcomes are tracked independently per broker.
         factory.setPublisherConfirmType(
                 CachingConnectionFactory.ConfirmType.CORRELATED);
         factory.setPublisherReturns(true);
 
-        // Các tham số bên dưới thuộc RabbitMQ Java client.
+        // Parameters below belong to the RabbitMQ Java client.
         factory.getRabbitConnectionFactory().setRequestedHeartbeat(30);
         factory.getRabbitConnectionFactory().setConnectionTimeout(5_000);
         return factory;
@@ -177,13 +177,13 @@ public class MultipleRabbitConnections {
 }
 ~~~
 
-`@Primary` chỉ là quy tắc chọn bean mặc định khi một điểm tiêm cần một `ConnectionFactory` duy nhất. **Nó không thay thế định tuyến nghiệp vụ.** Các nơi publish, consume và khai báo tài nguyên phải chọn connection đúng bằng tên.
+`@Primary` is only a default bean-selection rule when an injection point asks for a single `ConnectionFactory`. **It does not replace business routing.** Publishers, consumers, and resource declarers must pick the right connection by name.
 
-Nếu hai broker có heartbeat, TLS, cache, authentication hoặc network khác nhau, cần cấu hình mỗi factory theo profile riêng. Heartbeat chỉ hỗ trợ phát hiện kết nối chết; nó không bảo đảm mọi publish đang chờ được phát lại tự động và an toàn.
+If the two brokers differ in heartbeats, TLS, caching, authentication, or network conditions, configure each factory with its own profile. Heartbeats only help detect dead connections; they do not guarantee in-flight publishes are automatically and safely replayed.
 
-## 5. `RabbitTemplate` gửi đúng broker
+## 5. `RabbitTemplate` Sending to the Right Broker
 
-Một `RabbitTemplate` làm việc với một connection factory cụ thể. Mỗi luồng nên có template được đặt tên và cấu hình converter độc lập hoặc dùng chung converter nếu định dạng message tương thích.
+One `RabbitTemplate` operates on one specific connection factory. Each flow should have a named template with its own converter configuration, or share a converter if message formats are compatible.
 
 ~~~java
 package com.example.multibroker;
@@ -225,9 +225,9 @@ public class MultipleRabbitTemplates {
 }
 ~~~
 
-`setMandatory(true)` cho phép broker trả về publish không route được trong các điều kiện áp dụng; nó cần đi cùng publisher returns nếu ứng dụng muốn nhận và xử lý sự kiện return. Publisher confirms/returns đã được bật trên hai connection factory ở mục 4.
+`setMandatory(true)` instructs the broker to return unroutable publishes under applicable conditions; it must be paired with publisher returns if the application wants to receive and handle return events. Publisher confirms/returns were enabled on both connection factories in Section 4.
 
-### 5.1. Producer tiêm đúng template bằng `@Qualifier`
+### 5.1. Producer Injecting the Right Template with `@Qualifier`
 
 ~~~java
 package com.example.multibroker;
@@ -268,35 +268,35 @@ public class MultiBrokerPublisher {
 }
 ~~~
 
-Hai message là hai DTO có **định danh ổn định**. Mỗi lần tạo một sự kiện mới có thể sinh UUID mới, nhưng nếu retry **cùng sự kiện** sau timeout thì phải phát lại với `eventId`/`commandId` ban đầu. Khi cần bảo đảm không mất event sau DB commit, nên lưu message trong transactional outbox rồi relay publish.
+Both messages are DTOs carrying **stable identifiers**. Creating a new event can generate a fresh UUID, but retrying **the same event** after a timeout must reuse the original `eventId`/`commandId`. When you must guarantee no event is lost after a DB commit, store the message in a transactional outbox and have a relay publish it.
 
-### 5.2. Điều gì xảy ra khi dùng nhầm template?
+### 5.2. What Happens When You Use the Wrong Template?
 
 ~~~java
-// SAI: dùng connection broker Order để publish lệnh Billing.
+// WRONG: using the Order broker connection to publish a Billing command.
 ordersTemplate.convertAndSend(
         "billing.commands", "invoice.generate", command);
 ~~~
 
-Trên **broker Order**, có thể xảy ra:
+On the **Order broker**, one of the following can happen:
 
-- Không có exchange `billing.commands`: broker trả lỗi publish vào exchange không tồn tại và có thể đóng channel.
-- Có exchange nhưng không có binding `invoice.generate`: message không tới queue nào; với mandatory/returns được cấu hình, ứng dụng có thể thấy returned message.
-- Có exchange và binding **trùng tên**: message đi vào **queue trên broker Order**, khiến hệ thống khó phát hiện hơn.
+- Exchange `billing.commands` does not exist: the broker returns a publish-to-nonexistent-exchange error and may close the channel.
+- The exchange exists, but no `invoice.generate` binding matches: the message reaches no queue; with mandatory/returns configured, the application can observe a returned message.
+- An exchange and binding with **matching names** happen to exist: the message lands in a **queue on the Order broker**, making the bug harder to detect.
 
-Trong cả ba trường hợp, tên exchange `billing.commands` không làm message tự nhảy sang broker Billing. Do đó nên đo kết quả **trên broker/vhost đích**, không chỉ dựa vào việc `convertAndSend()` trả về không có exception.
+In all three cases, the exchange name `billing.commands` never causes the message to jump to the Billing broker. Therefore, verify outcomes **on the target broker/vhost**, not merely whether `convertAndSend()` returned without throwing.
 
-## 6. `@RabbitListener` nhận đúng broker
+## 6. `@RabbitListener` Receiving from the Right Broker
 
-Annotation:
+The annotation:
 
 ~~~java
 @RabbitListener(queues = "orders.events.queue")
 ~~~
 
-chỉ định queue **theo tên**, không chứa host hay virtual host. Nếu ứng dụng dùng hai connection factory, listener cần một container factory xác định rõ broker. Không nên dựa vào factory mặc định tên `rabbitListenerContainerFactory` để tự suy ra từ tên queue.
+specifies the queue **by name**, containing neither host nor virtual host. When an application uses two connection factories, the listener needs a container factory that explicitly identifies the broker. Do not rely on a default `rabbitListenerContainerFactory` bean to infer the broker from the queue name.
 
-### 6.1. Khai báo hai container factory
+### 6.1. Declaring Two Container Factories
 
 ~~~java
 package com.example.multibroker;
@@ -342,9 +342,9 @@ public class MultipleRabbitListeners {
 }
 ~~~
 
-Bộ cấu hình trên có `AcknowledgeMode.AUTO`, nghĩa là **Spring listener container** ACK sau khi xử lý thành công theo cơ chế của container. Đây không phải broker auto-ack vô điều kiện. Trong production, hai factory có thể cần prefetch, concurrency, retry advice, error handler và giới hạn khác nhau.
+This configuration uses `AcknowledgeMode.AUTO`, meaning **Spring's listener container** ACKs after successful processing per container mechanics. This is not unconditional broker auto-ack. In production, the two factories may need different prefetch, concurrency, retry advice, error handlers, and limits.
 
-### 6.2. Listener gắn rõ `containerFactory`
+### 6.2. Listeners Explicitly Specifying `containerFactory`
 
 ~~~java
 package com.example.multibroker;
@@ -382,17 +382,17 @@ public class MultiBrokerConsumers {
 }
 ~~~
 
-`OrdersService` và `BillingService` ở đây là các service nghiệp vụ cần triển khai. Với cơ chế AUTO ACK, listener nên **chờ** nghiệp vụ commit rồi mới return. Nếu nó chỉ gửi công việc vào thread pool và return ngay, container có thể ACK trước khi side effect hoàn tất.
+`OrdersService` and `BillingService` represent business services to be implemented. Under AUTO ACK, the listener should **wait** for the business transaction to commit before returning. If it merely hands off work to a thread pool and returns immediately, the container may ACK before side effects complete.
 
-**ACK và commit không nguyên tử xuyên RabbitMQ và database**. Nếu DB đã commit nhưng ACK chưa tới broker, message có thể được giao lại sau reconnect; cần idempotency theo `eventId`/`commandId`.
+**ACKs and commits are not atomic across RabbitMQ and a database**. If the DB commits but the ACK never reaches the broker, the message may be redelivered after reconnect; idempotency by `eventId`/`commandId` is required.
 
-## 7. `RabbitAdmin`: quản lý topology tương ứng từng broker
+## 7. `RabbitAdmin`: Managing Topology per Broker
 
-Tạo đúng hai template/listener vẫn chưa đủ. Trong Spring AMQP, các bean `Queue`, `Exchange`, `Binding` mô tả topology nhưng **không tự chứa broker address**. `RabbitAdmin` mới sử dụng một connection factory để khai báo tài nguyên thực tế.
+Creating the right two templates/listeners is still not enough. In Spring AMQP, `Queue`, `Exchange`, and `Binding` beans describe topology, yet **do not carry a broker address**. `RabbitAdmin` is what uses a connection factory to declare the actual resources.
 
-Khi Spring context có **hai `RabbitAdmin`**, nếu cả hai cùng tự khai báo tất cả `Declarable` mà không lọc, topology Order có thể bị khai báo nhầm trên Billing và ngược lại. Ngay cả khi tên tài nguyên khác nhau, điều này gây lãng phí, rủi ro quyền hoặc lỗi khai báo.
+When a Spring context has **two `RabbitAdmin` beans**, if both auto-declare every `Declarable` without filtering, Order topology may be declared on Billing and vice versa. Even if resource names differ, this causes clutter, permission risks, or declaration failures.
 
-### 7.1. Dùng hai admin với explicit declarations
+### 7.1. Using Two Admins with Explicit Declarations
 
 ~~~java
 package com.example.multibroker;
@@ -424,9 +424,9 @@ public class MultipleRabbitAdmins {
 }
 ~~~
 
-`setExplicitDeclarationsOnly(true)` yêu cầu admin chỉ tự khai báo `Declarable` **được gắn rõ admin đó**. Điều này hữu ích khi một Spring context có nhiều connection factory và nhiều bộ tài nguyên.
+`setExplicitDeclarationsOnly(true)` instructs the admin to auto-declare only `Declarable` beans **explicitly assigned to that admin**. This is essential when a single Spring context contains multiple connection factories and multiple topology sets.
 
-### 7.2. Gắn từng `Exchange`, `Queue`, `Binding` vào admin chính xác
+### 7.2. Binding Each `Exchange`, `Queue`, and `Binding` to the Exact Admin
 
 ~~~java
 package com.example.multibroker;
@@ -493,36 +493,36 @@ public class MultipleBrokerTopology {
 }
 ~~~
 
-Sau khi ứng dụng tạo kết nối và RabbitAdmin thực hiện khai báo:
+After the application connects and `RabbitAdmin` runs declarations:
 
 | Broker | Exchange | Queue | Binding |
 | --- | --- | --- | --- |
 | Order | `orders.events` | `orders.events.queue` | `order.changed` |
 | Billing | `billing.commands` | `billing.invoice.queue` | `invoice.generate` |
 
-Không chỉ gắn admin cho queue mà quên binding. Một queue tồn tại nhưng không được bind đúng thì message vẫn không thể đi vào từ exchange nghiệp vụ.
+Do not assign the admin to the queue while forgetting the binding. A queue that exists without the proper binding still receives no messages from the business exchange.
 
-### 7.3. Khi nào RabbitAdmin không thể “tự sửa” topology?
+### 7.3. When Can `RabbitAdmin` Not "Auto-Fix" Topology?
 
-- Queue có cùng tên nhưng **arguments khác nhau** (ví dụ queue type, DLX, TTL) có thể làm broker báo `PRECONDITION_FAILED` khi redeclare.
-- Exchange có cùng tên nhưng type khác sẽ xung đột.
-- Permission của user có thể cho phép consume nhưng không cho declare.
-- Tài nguyên tồn tại ở **vhost khác** vẫn không xuất hiện trong vhost của connection hiện tại.
-- Khi broker mất dữ liệu/tài nguyên, việc declare lại queue **không phục hồi message cũ** đã mất.
+- A queue with the same name but **different arguments** (such as queue type, DLX, or TTL) can cause the broker to return `PRECONDITION_FAILED` on redeclare.
+- An exchange with the same name but a different type will conflict.
+- User permissions might allow consuming without allowing declaring.
+- Resources existing in **another vhost** still will not appear in the current connection's vhost.
+- When a broker loses data/resources, redeclaring a queue **does not recover lost messages**.
 
-Nếu topology được quản lý bởi Terraform/operator hoặc đội platform, có thể tắt auto-declare ở ứng dụng; dù vậy phải kiểm tra sự tồn tại của exchange, queue, binding trước khi publish/consume.
+If topology is managed by Terraform/operators or a platform team, disable auto-declare in the application; even then, verify exchange, queue, and binding existence before publishing/consuming.
 
-### 7.4. Khôi phục listener khi có nhiều admin
+### 7.4. Listener Recovery with Multiple Admins
 
-Listener container có thể sử dụng RabbitAdmin trong quá trình khôi phục/redeclare queue khi cần. Với **nhiều admin trong cùng Spring context**, nên cấu hình rõ admin tương ứng cho container khi sử dụng tính năng auto-declare, hoặc quản lý topology ngoài ứng dụng và vô hiệu hành vi khai báo của container theo thiết kế. Không mặc định container sẽ biết đúng admin chỉ từ tên queue.
+A listener container can use `RabbitAdmin` during recovery/queue redeclaration when needed. With **multiple admins in the same Spring context**, explicitly configure the matching admin on the container when using auto-declare, or manage topology externally and disable container declaration by design. Never assume a container can guess the right admin from the queue name alone.
 
-Đây là lý do việc gắn declarable cho đúng admin và kiểm tra recovery sau broker restart đều quan trọng: *tài nguyên được khai báo ban đầu đúng* chưa chắc đã đủ nếu một đường redeclare khi phục hồi chọn sai broker.
+This is why assigning declarables to the right admin and testing recovery after a broker restart both matter: *resources declared correctly initially* are not enough if a recovery redeclaration picks the wrong broker.
 
-## 8. DLX, retry và các tài nguyên lỗi trên từng broker
+## 8. DLX, Retries, and Error Resources per Broker
 
-DLX hoạt động **bên trong RabbitMQ broker/vhost đang giữ message**. Khi một consumer Order reject với `requeue=false`, message có thể được dead-letter tới DLX trên **broker Order**; nó không tự tới queue DLQ của Billing.
+A DLX operates **within the RabbitMQ broker/vhost holding the message**. When an Order consumer rejects with `requeue=false`, the message can be dead-lettered to the DLX on **the Order broker**; it does not automatically travel to Billing's DLQ.
 
-Ví dụ bổ sung DLX cho Order:
+Example adding a DLX for Order:
 
 ~~~java
 @Bean("ordersDlx")
@@ -550,7 +550,7 @@ Binding ordersDlqBinding(
 }
 ~~~
 
-Để queue nguồn thật sự dùng DLX, **thay phần thân** `ordersQueue()` ở mục 7 bằng:
+To make the source queue actually use the DLX, **replace the body** of `ordersQueue()` in Section 7 with:
 
 ~~~java
 var queue = QueueBuilder.durable("orders.events.queue")
@@ -561,23 +561,23 @@ queue.setAdminsThatShouldDeclare("ordersRabbitAdmin");
 return queue;
 ~~~
 
-**Không tạo thêm một queue bean cùng tên với arguments khác**. Đối với queue đã tồn tại, thay đổi DLX argument có thể yêu cầu migration hoặc RabbitMQ policy phù hợp. Broker Billing cần DLX và DLQ **riêng** nếu luồng Billing có yêu cầu xử lý lỗi tương tự.
+**Do not create a second queue bean with the same name and different arguments**. For an existing queue, changing DLX arguments may require a migration or an appropriate RabbitMQ policy. The Billing broker needs its **own** DLX and DLQ if the Billing flow has similar error-handling requirements.
 
-| Chính sách | Order | Billing |
+| Policy | Order | Billing |
 | --- | --- | --- |
-| Lỗi tạm thời | Retry với backoff theo DB Order | Retry theo Billing API hoặc DB Billing |
+| Transient error | Retry with backoff per Order DB | Retry per Billing API or Billing DB |
 | Poison message | `orders.events.dlq` | `billing.invoice.dlq` |
-| ID replay | `eventId` | `commandId` |
-| Monitor | DLQ Order, tuổi message | DLQ Billing, tuổi message |
-| Điều tra | Tác động trạng thái đơn hàng | Nguy cơ xuất hóa đơn trùng |
+| Replay ID | `eventId` | `commandId` |
+| Monitoring | Order DLQ, message age | Billing DLQ, message age |
+| Investigation | Impact on order state | Risk of duplicate invoicing |
 
-Không để một poison message quay vòng mãi giữa queue retry và queue chính. Mỗi hệ thống cần **retry budget** và **terminal DLQ**. Việc replay từ DLQ phải giữ ID nghiệp vụ và kiểm tra idempotency.
+Never let a poison message loop forever between a retry queue and a main queue. Each system needs a **retry budget** and a **terminal DLQ**. Replaying from a DLQ must preserve business IDs and enforce idempotency.
 
-## 9. Publisher confirms/returns theo broker
+## 9. Publisher Confirms/Returns per Broker
 
-Publisher confirms và returns thuộc **connection/channel nơi publish**. Confirm ACK từ broker Order không nói gì về tình trạng broker Billing.
+Publisher confirms and returns belong to **the connection/channel where publishing occurs**. A confirm ACK from the Order broker says nothing about the state of the Billing broker.
 
-Ví dụ xác nhận publish command Billing:
+Example confirming a Billing command publish:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -617,91 +617,91 @@ public class ConfirmedBillingPublisher {
 
         if (!confirm.isAck()) {
             throw new IllegalStateException(
-                    "Broker Billing NACK: " + confirm.getReason());
+                    "Billing Broker NACK: " + confirm.getReason());
         }
         if (correlation.getReturned() != null) {
             throw new IllegalStateException(
-                    "Billing command không route được");
+                    "Billing command could not be routed");
         }
     }
 }
 ~~~
 
-Ví dụ này cần `ConfirmType.CORRELATED` trên `billingConnectionFactory`, publisher returns và `billingTemplate.setMandatory(true)` như các mục trước. Đây là cách minh họa trạng thái publish; trong hệ thống throughput cao có thể xử lý confirm bất đồng bộ.
+This example requires `ConfirmType.CORRELATED` on `billingConnectionFactory`, publisher returns, and `billingTemplate.setMandatory(true)` as configured earlier. It illustrates checking publish status synchronously; high-throughput systems can handle confirms asynchronously.
 
-**Không đánh đồng:**
+**Do not conflate:**
 
-- **Confirm ACK**: broker xác nhận xử lý publish theo khả năng và chính sách lưu trữ của broker.
-- **Return**: message không route được trong các điều kiện mandatory áp dụng.
-- **Consumer ACK**: consumer đã xác nhận delivery với broker.
-- **Business commit**: side effect đã được lưu bền vững trong hệ thống nghiệp vụ.
+- **Confirm ACK**: the broker acknowledged processing the publish according to its capabilities and persistence policy.
+- **Return**: the message could not be routed under applicable mandatory rules.
+- **Consumer ACK**: the consumer acknowledged the delivery to the broker.
+- **Business commit**: side effects were durably persisted in the business system.
 
-Khi connection đứt sau publish nhưng trước khi caller nhận confirm, **kết quả không xác định**. Retry cùng message với ID ổn định là chiến lược an toàn hơn; consumer phải chặn duplicate effect.
+When the connection drops after publishing but before the caller receives a confirm, **the outcome is uncertain**. Retrying the same message with a stable ID is the safer strategy; consumers must block duplicate effects.
 
-### 9.1. Ma trận sự cố publish
+### 9.1. Publish Incident Matrix
 
-| Triệu chứng | Khả năng | Cần kiểm tra |
+| Symptom | Likely cause | What to check |
 | --- | --- | --- |
-| Không kết nối được broker Billing | Host, port, TLS, vhost, credentials hoặc outage | `billingConnectionFactory`, logs kết nối |
-| Publish lỗi exchange không tồn tại | Sai exchange hoặc RabbitAdmin chưa declare đúng broker | Topology Billing, channel exception |
-| Confirm ACK nhưng có return | Exchange tồn tại nhưng binding không route được | Routing key, queue, mandatory |
-| Confirm timeout | Broker/mạng gặp sự cố hoặc confirm thất lạc | Correlation, outbox, trạng thái unknown |
-| Queue có message nhưng listener không nhận | Container factory dùng sai connection, consumer chưa active | `containerFactory`, broker/vhost |
-| Message được nhận nhưng nghiệp vụ lỗi | JSON/schema/DB/service | Retry, consumer logs và DLQ |
+| Cannot connect to Billing broker | Host, port, TLS, vhost, credentials, or outage | `billingConnectionFactory`, connection logs |
+| Publish fails with exchange not found | Wrong exchange or `RabbitAdmin` did not declare on the right broker | Billing topology, channel exception |
+| Confirm ACK received but return present | Exchange exists, yet binding did not route | Routing key, queue, mandatory flag |
+| Confirm timeout | Broker/network issue or lost confirm | Correlation, outbox, unknown state |
+| Queue has messages but listener receives none | Container factory uses wrong connection, or consumer inactive | `containerFactory`, broker/vhost |
+| Message received, business logic fails | JSON/schema/DB/service issue | Retries, consumer logs, and DLQ |
 
-## 10. Phục hồi kết nối: tách hai miền lỗi
+## 10. Connection Recovery: Isolating Two Failure Domains
 
-Giả sử broker Billing bị ngắt kết nối, còn broker Order vẫn hoạt động. Hai connection factory cho phép duy trì hai tập connection/channel độc lập:
+Suppose the Billing broker disconnects while the Order broker remains up. Two connection factories keep two independent connection/channel sets:
 
 ~~~mermaid
 sequenceDiagram
     participant O as Orders RabbitTemplate
     participant B as Billing RabbitTemplate
-    participant R1 as Broker Order
-    participant R2 as Broker Billing
+    participant R1 as Order Broker
+    participant R2 as Billing Broker
 
     O->>R1: Publish OrderChanged
-    B--xR2: Publish GenerateInvoice (mất kết nối)
-    O->>R1: Tiếp tục xử lý Order
+    B--xR2: Publish GenerateInvoice (connection lost)
+    O->>R1: Continue processing Order
     Note over B,R2: Billing retry/reconnect
-    B->>R2: Kết nối lại
-    B->>R2: Publish lại cùng commandId
+    B->>R2: Reconnect
+    B->>R2: Republish with same commandId
 ~~~
 
-Tách connection giúp lỗi transport của broker Billing **không trực tiếp đóng connection Order**. Tuy nhiên ứng dụng vẫn chung JVM, CPU, heap, executor và có thể chung database: reconnect storm ở Billing vẫn gây ảnh hưởng gián tiếp tới Order.
+Separating connections prevents a Billing broker transport error from **directly closing the Order connection**. Still, the application shares a JVM, CPU, heap, executors, and possibly a database: a reconnect storm on Billing can still indirectly affect Order.
 
-Vì thế cần đo riêng theo broker:
+Therefore, measure separately per broker:
 
-- Connection/channel count, heartbeat timeout, reconnect attempts, time to first delivery.
-- Publisher confirm timeout/nack/return.
-- Listener registered/active, số message ready/unacked, redelivery.
-- DLQ size và tuổi message tồn đọng.
-- Outbox pending age cho destination Billing hoặc Order.
-- Processing latency và tỷ lệ lỗi nghiệp vụ.
+- Connection/channel counts, heartbeat timeouts, reconnect attempts, time to first delivery.
+- Publisher confirm timeouts/nacks/returns.
+- Registered/active listeners, ready/unacked message counts, redeliveries.
+- DLQ size and age of backed-up messages.
+- Outbox pending age for Billing vs. Order destinations.
+- Processing latency and business error rates.
 
-Tránh một cờ `rabbitConnected=true` chung khi thực tế chỉ có một trong hai broker đang sẵn sàng. Với ứng dụng có HTTP endpoint, readiness cần phản ánh dependency của **luồng traffic cụ thể**; không nhất thiết restart toàn ứng dụng mỗi khi một broker có sự cố ngắn hạn.
+Avoid a single shared `rabbitConnected=true` flag when only one of the two brokers is actually healthy. For apps with HTTP endpoints, readiness should reflect the dependencies of **the specific traffic path**; you do not necessarily want to restart the entire application whenever one broker has a brief outage.
 
-## 11. Chuyển tiếp giữa broker A và broker B
+## 11. Forwarding Between Broker A and Broker B
 
-Ứng dụng đôi khi đóng vai trò **bridge**:
+Sometimes an application acts as a **bridge**:
 
-1. Consume `OrderChanged` từ broker Order.
-2. Chuyển thành `GenerateInvoice`.
-3. Publish command tới broker Billing.
-4. ACK delivery trên broker Order.
+1. Consume `OrderChanged` from the Order broker.
+2. Transform it into `GenerateInvoice`.
+3. Publish the command to the Billing broker.
+4. ACK the delivery on the Order broker.
 
-Thứ tự các bước trên chứa rủi ro vì ACK ở A và publish ở B **không thuộc một AMQP transaction nguyên tử xuyên hai broker**.
+This sequence carries risk because ACKing on A and publishing to B **do not belong to one atomic AMQP transaction across two brokers**.
 
 ~~~mermaid
 flowchart LR
-  OA["Broker Order: orders.events.queue"] --> L["Bridge consumer"]
-  L --> DB["Inbox + Billing outbox trong database"]
+  OA["Order Broker: orders.events.queue"] --> L["Bridge consumer"]
+  L --> DB["Inbox + Billing outbox in database"]
   DB --> R["Billing relay + publisher confirms"]
-  R --> BB["Broker Billing: billing.invoice.queue"]
-  BB --> BC["Billing consumer có dedup"]
+  R --> BB["Billing Broker: billing.invoice.queue"]
+  BB --> BC["Billing consumer with dedup"]
 ~~~
 
-Nếu bridge chỉ làm:
+If the bridge only does:
 
 ~~~java
 @RabbitListener(
@@ -714,26 +714,26 @@ public void bridge(MultiBrokerPublisher.OrderChanged event) {
 }
 ~~~
 
-thì cần phân tích:
+then we must analyze:
 
-| Cửa sổ | Rủi ro |
+| Window | Risk |
 | --- | --- |
-| ACK Order trước publish Billing | Publish thất bại → **mất lệnh Billing** |
-| Publish Billing thành công, chưa ACK Order | Source redeliver → **publish command lần nữa** |
-| Publish Billing timeout không có confirm | Không biết broker Billing đã nhận chưa |
-| Billing consumer DB commit nhưng ACK chưa tới broker | Consumer có thể nhận lại và gây side effect trùng |
-| Billing down lâu, bridge cứ requeue ngay ở Order | Retry liên tục, backlog và áp lực broker tăng |
+| ACK Order before publishing to Billing | Publish fails → **Billing command lost** |
+| Billing publish succeeds, Order not yet ACKed | Source redelivers → **command published again** |
+| Billing publish times out without confirm | Unknown whether Billing broker received it |
+| Billing consumer commits DB, ACK never reaches broker | Consumer may redeliver and apply duplicate side effects |
+| Billing down for long; bridge keeps requeuing on Order | Continuous retries, growing backlog and broker pressure |
 
-### 11.1. Mẫu inbox + transactional outbox
+### 11.1. Inbox + Transactional Outbox Pattern
 
-Nếu bridge có database, có thể bảo đảm một bước trung gian bền vững:
+If the bridge has a database, it can guarantee a durable intermediate step:
 
-1. Listener Order nhận event `E42` với `eventId` từ nguồn.
-2. **Trong cùng DB transaction**, insert `bridge_inbox(E42)` (unique) và insert `billing_outbox(C42, sourceEventId=E42)`.
-3. Sau DB commit, listener return để container ACK Order.
-4. Relay lấy outbox, publish command `C42` sang broker Billing và đợi confirms/returns.
-5. Khi xác nhận phù hợp, cập nhật outbox đã gửi. Timeout/connection lỗi thì giữ outbox để retry.
-6. Consumer Billing xử lý **idempotent theo commandId C42**.
+1. Order listener receives event `E42` with source `eventId`.
+2. **In the same DB transaction**, insert `bridge_inbox(E42)` (unique) and insert `billing_outbox(C42, sourceEventId=E42)`.
+3. After the DB commits, the listener returns so the container ACKs Order.
+4. A relay reads the outbox, publishes command `C42` to the Billing broker, and waits for confirms/returns.
+5. Upon proper confirmation, mark the outbox entry sent. On timeout/connection error, keep the outbox row for retry.
+6. The Billing consumer processes **idempotently by commandId C42**.
 
 ~~~sql
 CREATE TABLE bridge_inbox (
@@ -752,40 +752,40 @@ CREATE TABLE billing_outbox (
 );
 ~~~
 
-Khi Order event `E42` redeliver, unique constraint giúp không tạo thêm một command mới. `commandId` được tạo một lần cùng bản ghi outbox; nếu retry publish, relay dùng **cùng commandId**, không cấp UUID mới. Dữ liệu của inbox và outbox phải commit/rollback **cùng transaction và cùng database transaction manager**.
+When Order event `E42` is redelivered, the unique constraint prevents creating a second command. `commandId` is generated once alongside the outbox row; on publish retries, the relay reuses **the same commandId** rather than minting a new UUID. Inbox and outbox writes must commit/roll back in **the same transaction and same database transaction manager**.
 
-Ngay cả khi relay publish thành công rồi chết trước khi mark `PUBLISHED`, việc gửi lại vẫn có thể xảy ra. Vì thế mẫu này hướng tới **at-least-once publish + idempotent processing**, không phải “exactly once” tự động xuyên hai broker.
+Even if the relay publishes successfully and crashes before marking `PUBLISHED`, resending can still happen. Thus this pattern targets **at-least-once publish + idempotent processing**, not automatic cross-broker "exactly once."
 
-### 11.2. Bridge bằng Shovel hoặc Federation
+### 11.2. Bridging with Shovel or Federation
 
-RabbitMQ hỗ trợ các cơ chế bridge như **Shovel** hoặc **Federation**. Đây là cấu hình chủ động nối các broker, với ngữ nghĩa delivery và recovery cần được xác minh theo version và policy thực tế:
+RabbitMQ supports broker-level bridging mechanisms such as **Shovel** or **Federation**. These are intentional configurations connecting brokers, with delivery and recovery semantics that must be verified against your actual version and policies:
 
-- Hai broker **không tự đồng bộ** exchange/queue chỉ vì cùng tên.
-- Cần định nghĩa rõ source, destination, acknowledgment, retry và quyền truy cập.
-- Cơ chế bridge không mặc định bảo đảm không trùng hay giữ thứ tự toàn cục khi một phía lỗi.
-- Nếu message có side effect nghiệp vụ, consumer đích vẫn cần idempotency.
+- Two brokers **do not auto-sync** exchanges/queues just because names match.
+- Source, destination, acknowledgments, retries, and access permissions must be defined explicitly.
+- Bridging mechanisms do not by default guarantee zero duplicates or global ordering when one side fails.
+- If a message produces business side effects, the target consumer still requires idempotency.
 
-Chọn application bridge khi cần validate/transform/enrich và trạng thái nghiệp vụ bền vững; chọn broker bridge khi bài toán chủ yếu là truyền dữ liệu ở tầng messaging. Đừng gộp trách nhiệm này vào DLX mặc định.
+Choose an application bridge when you need validation/transformation/enrichment and durable business state; choose a broker bridge when the task is primarily messaging-layer transport. Never overload a default DLX with this responsibility.
 
-## 12. Request–reply với nhiều broker
+## 12. Request–Reply Across Multiple Brokers
 
-`RabbitTemplate.convertSendAndReceive()` gửi request và chờ reply **trên connection factory của template đã gọi**. Trong mô hình thông thường, reply-to/correlation được quản lý trong cùng hệ thống RabbitMQ. Gửi request tới broker Order rồi hy vọng reply tự quay về từ broker Billing là giả định sai nếu không có đường reply bridge được thiết kế trước.
+`RabbitTemplate.convertSendAndReceive()` sends a request and waits for a reply **on the connection factory of the template invoked**. Normally, reply-to/correlation is managed within one RabbitMQ system. Sending a request to the Order broker and expecting a reply back automatically from the Billing broker is a false assumption unless a reply bridge is explicitly engineered.
 
-Nếu thực sự cần RPC đi qua nhiều broker, phải xác định:
+If RPC across multiple brokers is truly required, define:
 
-- `requestId`, `correlationId` và message ID ổn định xuyên hai phía;
-- điểm nhận request, điểm gửi reply, reply queue/route trên từng broker;
-- giới hạn `replyTimeout` và trường hợp reply đến muộn;
-- idempotency khi caller retry sau timeout;
-- trách nhiệm xử lý lệnh đã thành công trong khi caller không còn đợi.
+- Stable `requestId`, `correlationId`, and message IDs across both sides;
+- Request intake, reply emission, and reply queues/routes on each broker;
+- `replyTimeout` bounds and late-reply handling;
+- Idempotency when the caller retries after a timeout;
+- Responsibility for handling commands that succeeded after the caller stopped waiting.
 
-Với tác vụ kéo dài hoặc cần đảm bảo cao, mô hình **command + event kết quả** thường dễ vận hành hơn một lời gọi RPC đồng bộ đi qua nhiều broker.
+For long-running or high-assurance workflows, a **command + result event** pattern is usually much easier to operate than synchronous cross-broker RPC.
 
-## 13. Quan sát đúng tài nguyên của từng broker
+## 13. Observing Each Broker's Resources Properly
 
-Vì cùng một queue name có thể tồn tại trên nhiều broker/vhost, mọi metric và log cần tối thiểu nhãn **broker/vhost/queue** hoặc destination đủ rõ ràng.
+Because the same queue name can exist on multiple brokers/vhosts, every metric and log entry needs at least **broker/vhost/queue** labels or an equally unambiguous destination tag.
 
-| Kiểm tra | Broker Order | Broker Billing |
+| Check | Order Broker | Billing Broker |
 | --- | --- | --- |
 | Endpoint/vhost | `rabbit-orders.internal /orders` | `rabbit-billing.internal /billing` |
 | Connection bean | `ordersConnectionFactory` | `billingConnectionFactory` |
@@ -795,14 +795,14 @@ Vì cùng một queue name có thể tồn tại trên nhiều broker/vhost, m�
 | Binding key | `order.changed` | `invoice.generate` |
 | Producer | `ordersRabbitTemplate` | `billingRabbitTemplate` |
 | Consumer factory | `ordersListenerFactory` | `billingListenerFactory` |
-| DLQ nếu bật | `orders.events.dlq` | `billing.invoice.dlq` |
+| DLQ if enabled | `orders.events.dlq` | `billing.invoice.dlq` |
 
-Khi điều tra message không tới nơi, theo vết:
+When investigating a missing message, trace along:
 
 ~~~text
 eventId / commandId
-  → Bean RabbitTemplate
-  → Bean ConnectionFactory
+  → RabbitTemplate bean
+  → ConnectionFactory bean
   → Broker host + virtual host
   → Exchange + routing key
   → Binding + queue
@@ -810,142 +810,142 @@ eventId / commandId
   → Consumer ACK / business commit
 ~~~
 
-Không chỉ xem `convertAndSend()` có ném exception hay không. Quan sát **publisher return**, confirm, queue ingress, delivery, ACK, DLQ và database commit để biết message đã đi đến đâu.
+Do not just check whether `convertAndSend()` threw an exception. Inspect **publisher returns**, confirms, queue ingress, deliveries, ACKs, DLQs, and database commits to see where the message stopped.
 
-## 14. Kịch bản kiểm thử thực hành
+## 14. Hands-on Test Scenarios
 
-Các tình huống dưới đây nên chạy với **hai RabbitMQ độc lập**. Dùng broker/vhost cố định và kiểm tra trực tiếp tài nguyên trên từng bên.
+The scenarios below should run against **two independent RabbitMQ brokers**. Use fixed brokers/vhosts and inspect resources directly on both sides.
 
-### Kịch bản A — gửi và nhận đúng broker
+### Scenario A — Send and Receive on the Right Broker
 
-1. Khởi động hai broker, vhost và tài khoản đã phân quyền.
-2. Cho RabbitAdmin khai báo topology tương ứng.
-3. Publish `OrderChanged` và `GenerateInvoice` bằng hai template.
-4. Kiểm tra event Order chỉ tới queue Order và command Billing chỉ tới queue Billing.
-5. Xác minh listener tương ứng xử lý và ACK thành công.
+1. Start both brokers, vhosts, and authorized accounts.
+2. Let `RabbitAdmin` declare the respective topologies.
+3. Publish `OrderChanged` and `GenerateInvoice` via the two templates.
+4. Verify Order events arrive only in the Order queue and Billing commands only in the Billing queue.
+5. Verify the matching listeners process and ACK successfully.
 
-**Kỳ vọng:** đường đi của message trùng với bảng mapping bean ở mục 4.
+**Expected:** message paths match the bean mapping table in Section 4.
 
-### Kịch bản B — cố tình gửi bằng template sai
+### Scenario B — Intentionally Send with the Wrong Template
 
-1. Trong môi trường thử, publish `invoice.generate` bằng `ordersRabbitTemplate`.
-2. Quan sát lỗi exchange không tồn tại, publisher return hoặc queue không mong muốn.
-3. Kiểm tra queue Billing không tự nhận message từ broker Order.
-4. Khôi phục template đúng.
+1. In a test environment, publish `invoice.generate` using `ordersRabbitTemplate`.
+2. Observe the exchange-not-found error, publisher return, or unexpected queue.
+3. Verify the Billing queue does not magically receive messages from the Order broker.
+4. Restore the proper template.
 
-**Kỳ vọng:** chứng minh exchange/routing key chỉ có ý nghĩa trong broker/vhost đã chọn.
+**Expected:** proves exchange/routing key only have meaning inside the selected broker/vhost.
 
-### Kịch bản C — RabbitAdmin không khai báo chéo
+### Scenario C — `RabbitAdmin` Does Not Cross-Declare
 
-1. Dùng tài nguyên thử nghiệm có thể tạo lại.
-2. Khởi động ứng dụng và để admin tự khai báo.
-3. Kiểm tra trên broker Order chỉ có topology Order do `ordersRabbitAdmin` quản lý.
-4. Kiểm tra trên broker Billing chỉ có topology Billing do `billingRabbitAdmin` quản lý.
-5. Xác minh bindings tương ứng, không chỉ sự tồn tại của queue.
+1. Use recreatable test resources.
+2. Start the application and let the admins auto-declare.
+3. Verify the Order broker only holds Order topology managed by `ordersRabbitAdmin`.
+4. Verify the Billing broker only holds Billing topology managed by `billingRabbitAdmin`.
+5. Verify the bindings themselves, not merely queue existence.
 
-**Kỳ vọng:** `explicitDeclarationsOnly` kết hợp `adminsThatShouldDeclare` hoạt động đúng.
+**Expected:** `explicitDeclarationsOnly` combined with `adminsThatShouldDeclare` works properly.
 
-### Kịch bản D — trùng tên exchange trên hai broker
+### Scenario D — Identical Exchange Names on Both Brokers
 
-1. Cố ý dùng cùng một tên exchange trên cả hai broker trong môi trường test.
-2. Publish bằng template Order.
-3. Kiểm tra message vẫn chỉ đi vào các queue có binding trên broker Order.
-4. Đối chiếu trạng thái broker Billing.
+1. Intentionally use the same exchange name on both brokers in a test environment.
+2. Publish with the Order template.
+3. Verify messages still enter only queues bound on the Order broker.
+4. Cross-check the Billing broker state.
 
-**Kỳ vọng:** tên exchange không phải định danh tài nguyên toàn cục.
+**Expected:** an exchange name is not a global resource identifier.
 
-### Kịch bản E — broker Billing down, Order còn chạy
+### Scenario E — Billing Broker Down, Order Still Running
 
-1. Dừng hoặc chặn kết nối Billing.
-2. Publish sự kiện mới lên Order; kiểm tra luồng này vẫn chạy.
-3. Gửi Billing command, quan sát lỗi/timeout.
-4. Nếu dùng outbox, xác minh command còn lưu và được phát lại sau reconnect.
-5. Đo thời gian Billing hồi phục và backlog.
+1. Stop or block connectivity to Billing.
+2. Publish new events to Order; verify that flow keeps working.
+3. Send a Billing command and observe errors/timeouts.
+4. If using an outbox, verify the command remains saved and is replayed after reconnect.
+5. Measure Billing recovery time and backlog.
 
-**Kỳ vọng:** có cơ chế phục hồi riêng, dữ liệu nguồn không bị mất vì broker Billing ngừng hoạt động.
+**Expected:** independent recovery works, and source data is not lost while Billing is down.
 
-### Kịch bản F — confirm chưa xác định
+### Scenario F — Uncertain Confirm
 
-1. Ghi command Billing với `commandId=C42` vào outbox.
-2. Gây mất kết nối sau publish nhưng trước confirm.
-3. Cho relay retry **cùng C42**.
-4. Kiểm tra consumer Billing không xuất hóa đơn hai lần.
+1. Write a Billing command with `commandId=C42` into the outbox.
+2. Trigger a connection drop after publishing but before confirm.
+3. Let the relay retry **the same C42**.
+4. Verify the Billing consumer does not issue two invoices.
 
-**Kỳ vọng:** trạng thái unknown được xử lý bằng retry an toàn và idempotency.
+**Expected:** unknown state is resolved safely via retries and idempotency.
 
-### Kịch bản G — sai binding trên broker đích
+### Scenario G — Wrong Binding on Target Broker
 
-1. Tạm bỏ binding `invoice.generate` của queue Billing.
-2. Publish với mandatory/returns đã bật.
-3. Xác minh message được return hoặc quan sát được lỗi routing phù hợp.
-4. Khôi phục binding, retry với cùng ID.
+1. Temporarily remove the `invoice.generate` binding on the Billing queue.
+2. Publish with mandatory/returns enabled.
+3. Verify the message is returned or a routing failure is surfaced.
+4. Restore the binding and retry with the same ID.
 
-**Kỳ vọng:** confirm ACK không được hiểu thành “consumer đã xử lý”.
+**Expected:** a confirm ACK is never misinterpreted as "consumer processed."
 
-### Kịch bản H — bridge chết trước ACK nguồn
+### Scenario H — Bridge Crashes Before Source ACK
 
-1. Bridge nhận `E42`, ghi inbox và billing outbox trong một DB transaction.
-2. Commit rồi mô phỏng tiến trình chết trước ACK Order.
-3. Khi Order redeliver E42, unique constraint ngăn tạo command thứ hai.
-4. Relay vẫn publish từ outbox và Billing xử lý idempotent.
+1. Bridge receives `E42`, writing inbox and billing outbox in one DB transaction.
+2. Commit, then simulate process crash before ACKing Order.
+3. When Order redelivers `E42`, the unique constraint prevents creating a second command.
+4. Relay still publishes from the outbox and Billing processes idempotently.
 
-**Kỳ vọng:** không mất command và không có duplicate business effect.
+**Expected:** no lost commands and no duplicate business effects.
 
-### Kịch bản I — wrong vhost/credential
+### Scenario I — Wrong Vhost/Credentials
 
-1. Cấu hình Billing dùng vhost không tồn tại hoặc user thiếu quyền trong môi trường thử.
-2. Quan sát connection/admin/listener Billing thất bại.
-3. Kiểm tra Order vẫn có connection riêng.
-4. Khôi phục cấu hình và kiểm tra tài nguyên sau recovery.
+1. Configure Billing with a nonexistent vhost or an under-privileged user in a test environment.
+2. Observe Billing connection/admin/listener failures.
+3. Verify Order keeps its own healthy connection.
+4. Restore configuration and inspect resources after recovery.
 
-**Kỳ vọng:** phân biệt lỗi kết nối/quyền với lỗi routing key.
+**Expected:** distinguishes connection/permission errors from routing-key bugs.
 
-### Kịch bản J — DLQ riêng trên từng broker
+### Scenario J — Separate DLQs on Each Broker
 
-1. Khai báo DLX/DLQ cho hai broker và binding đúng.
-2. Publish message lỗi vào queue nguồn ở mỗi broker.
-3. Hết retry budget, reject với `requeue=false`.
-4. Kiểm tra poison message Order vào DLQ Order, Billing vào DLQ Billing.
-5. Xác minh không có dead-letter tự chuyển qua broker khác.
+1. Declare DLX/DLQ on both brokers with proper bindings.
+2. Publish failing messages into the source queue on each broker.
+3. Exhaust retry budgets and reject with `requeue=false`.
+4. Verify Order poison messages enter Order's DLQ and Billing poison messages enter Billing's DLQ.
+5. Verify no dead-letters automatically cross brokers.
 
-**Kỳ vọng:** xử lý lỗi có thể quan sát và replay theo từng hệ thống.
+**Expected:** errors are observable and replayable per system.
 
-## 15. Lỗi thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng một `RabbitTemplate` cho tất cả luồng | Publish vào broker không mong muốn | Template riêng + `@Qualifier` |
-| Có hai connection nhưng listener dùng factory mặc định | Consumer đăng ký vào broker sai | Chỉ định `containerFactory` trên từng listener |
-| Hai RabbitAdmin khai báo mọi bean `Declarable` | Topology bị tạo chéo, lỗi quyền hoặc sai route | `setExplicitDeclarationsOnly(true)` và chỉ định declaring admin |
-| Nhầm cluster node với broker độc lập | Dùng failover address thay cho routing nghiệp vụ | Xác định rõ phạm vi cluster/vhost |
-| Cùng tên exchange được hiểu là cùng tài nguyên | Message không tự đến broker khác | Bridge có chủ đích |
-| Chỉ xét confirm ACK | Bỏ sót sai binding hoặc lỗi nghiệp vụ | Returns/mandatory, consumer ACK, business commit |
-| Retry event với UUID mới | Dễ gây duplicate effect | Giữ ID ổn định, outbox, inbox |
-| ACK source trước publish destination bền vững | Có thể mất message khi bridge lỗi | Transactional inbox/outbox và relay confirms |
-| Dùng chung health flag cho hai broker | Không phát hiện một bên down | Metric và readiness theo broker |
-| Coi DLQ là tuyến chuyển message liên broker | Message vẫn bị xử lý trong broker đang giữ | DLX/DLQ riêng, Shovel/Federation/bridge khi cần |
-| Đổi queue argument và chỉ restart ứng dụng | Redeclare thất bại vì resource không tương đương | Migration topology có kế hoạch |
+| Using one `RabbitTemplate` for all flows | Publishes to unintended broker | Dedicated templates + `@Qualifier` |
+| Two connections, yet listeners use default factory | Consumer subscribes to wrong broker | Specify `containerFactory` on every listener |
+| Both `RabbitAdmin` beans declare every `Declarable` | Cross-declared topology, permission errors, or wrong routes | `setExplicitDeclarationsOnly(true)` and assign declaring admin |
+| Confusing cluster nodes with independent brokers | Using failover addresses instead of business routing | Clearly define cluster/vhost boundaries |
+| Treating identical exchange names as the same resource | Messages never reach the other broker | Intentional bridging |
+| Checking only confirm ACK | Misses missing bindings or business failures | Returns/mandatory, consumer ACK, business commit |
+| Retrying events with a new UUID | Easily causes duplicate side effects | Keep IDs stable; use outbox and inbox |
+| ACKing source before durable destination publish | Can lose messages on bridge crash | Transactional inbox/outbox and relay confirms |
+| Sharing one health flag for two brokers | Fails to detect single-broker outage | Per-broker metrics and readiness |
+| Treating DLQ as a cross-broker transfer route | Messages stay on the holding broker | Separate DLX/DLQ; Shovel/Federation/bridge when needed |
+| Changing queue arguments and only restarting app | Redeclare fails due to inequivalent resources | Planned topology migration |
 
-## 16. Checklist trước production
+## 16. Pre-Production Checklist
 
-- [ ] Xác định đang dùng hai broker độc lập, hai vhost hay các node của một cluster.
-- [ ] Tạo connection factory riêng, gồm host/vhost/credentials/TLS/heartbeat phù hợp.
-- [ ] Tiêm `RabbitTemplate` bằng `@Qualifier` thay vì phụ thuộc mặc định.
-- [ ] Mỗi `@RabbitListener` chỉ rõ `containerFactory` kết nối tới broker tương ứng.
-- [ ] Mỗi broker có RabbitAdmin riêng; declarable được gán đúng admin.
-- [ ] Kiểm tra exchange, queue và **binding** trên broker/vhost đích.
-- [ ] Publisher confirms/returns và mandatory được bật, giám sát theo từng broker.
-- [ ] Consumer ACK sau commit; handler idempotent để chịu duplicate delivery.
-- [ ] Retry có giới hạn và DLX/DLQ riêng cho từng luồng; replay dùng cùng ID nghiệp vụ.
-- [ ] Khi chuyển message liên broker, đã thiết kế inbox/outbox hoặc bridge có ngữ nghĩa delivery rõ ràng.
-- [ ] Có metric theo broker/vhost: connection, queue, unacked, redelivery, DLQ, outbox pending, E2E lag.
-- [ ] Đã kiểm thử broker đích down, sai template/factory, admin khai báo chéo, wrong binding/vhost và bridge crash.
-- [ ] Có kế hoạch migration khi thay đổi queue type, DLX hoặc arguments không tương đương.
+- [ ] Clarify whether you are using two independent brokers, two vhosts, or nodes of one cluster.
+- [ ] Create dedicated connection factories with proper host/vhost/credentials/TLS/heartbeat.
+- [ ] Inject `RabbitTemplate` using `@Qualifier` instead of relying on defaults.
+- [ ] Every `@RabbitListener` explicitly sets `containerFactory` pointing to its matching broker.
+- [ ] Each broker has its own `RabbitAdmin`; declarables are bound to the right admin.
+- [ ] Verify exchanges, queues, and **bindings** on the target broker/vhost.
+- [ ] Publisher confirms/returns and mandatory are enabled and monitored per broker.
+- [ ] Consumers ACK after commit; handlers are idempotent against duplicate deliveries.
+- [ ] Bounded retries and separate DLX/DLQ per stream; replays reuse the same business ID.
+- [ ] Cross-broker transfers use an inbox/outbox or bridge with well-defined delivery semantics.
+- [ ] Metrics exist per broker/vhost: connections, queues, unacked, redeliveries, DLQ, outbox pending, E2E lag.
+- [ ] Tested target broker down, wrong template/factory, cross-declaring admin, bad binding/vhost, and bridge crash.
+- [ ] Migration plan exists when changing queue types, DLX, or incompatible arguments.
 
-## 17. Tổng kết
+## 17. Summary
 
-Đối với **nhiều RabbitMQ broker độc lập**, định tuyến luôn có **hai tầng**: ứng dụng chọn **broker/vhost** qua `ConnectionFactory` và `RabbitTemplate` hoặc listener factory, sau đó broker dùng **exchange, routing key, binding** để định tuyến tới queue. **Tên exchange hay tên queue không thể tự thay thế lựa chọn connection factory.**
+For **multiple independent RabbitMQ brokers**, routing always has **two layers**: the application chooses the **broker/vhost** via `ConnectionFactory` and `RabbitTemplate` or listener factory, and then the broker uses **exchanges, routing keys, and bindings** to route to queues. **Neither exchange names nor queue names can replace selecting the right connection factory.**
 
-Trong **SPRING_AMQP**, cấu hình cần minh bạch: mỗi broker có `CachingConnectionFactory`, `RabbitTemplate`, `SimpleRabbitListenerContainerFactory` và `RabbitAdmin` tương ứng, còn các `Queue`, `Exchange`, `Binding` chỉ được khai báo trên broker chủ sở hữu. Nếu ứng dụng chuyển message giữa broker A và B, hãy coi đây là một luồng nghiệp vụ có **cửa sổ mất/trùng độc lập**, cần confirms/returns, inbox/outbox và consumer idempotent.
+In **SPRING_AMQP**, configuration must be explicit: each broker gets its own `CachingConnectionFactory`, `RabbitTemplate`, `SimpleRabbitListenerContainerFactory`, and `RabbitAdmin`, while `Queue`, `Exchange`, and `Binding` beans are declared only on the owning broker. When the application moves messages between broker A and broker B, treat that path as a business workflow with **independent loss/duplicate windows** requiring confirms/returns, inbox/outbox, and idempotent consumers.
 
-Một hệ thống đa broker đáng tin cậy phải trả lời được: **Message được gửi qua connection nào? Topology đích nằm trên broker/vhost nào? Listener nào nhận? Ai khai báo tài nguyên đó? Và message sẽ được phục hồi ra sao khi chỉ một broker gặp sự cố?** Khi các câu trả lời rõ ràng, việc vận hành, retry, dead-letter và quan sát đầu cuối mới có thể kiểm chứng.
+A reliable multi-broker system must answer: **Which connection sends the message? Which broker/vhost holds the target topology? Which listener receives it? Who declares those resources? And how will messages recover when only one broker fails?** Once those answers are clear, operations, retries, dead-lettering, and end-to-end observability can truly be verified.

@@ -1,41 +1,41 @@
-# Nạp dữ liệu ban đầu và tránh nạp lặp ngoài ý muốn
+# Initial Data Seeding and Avoiding Unintended Duplicate Loads
 
-Trong module **SPRING_DATA_KEY_VALUE**, ứng dụng lưu entity qua keyspace và ID bằng `KeyValueTemplate`, repository và adapter. Khi khởi động, một ứng dụng có thể cần tạo dữ liệu mẫu, dữ liệu tham chiếu hoặc cấu hình mặc định để các chức năng khác sử dụng. Việc nạp dữ liệu này nên có thời điểm rõ ràng, có thể bật/tắt theo môi trường và có hành vi lặp lại an toàn.
+In the **SPRING_DATA_KEY_VALUE** module, applications store entities by keyspace and ID using `KeyValueTemplate`, repositories, and adapters. On startup, an application may need to create sample data, reference data, or default configurations for other features to use. This data seeding should happen at a clear point in time, be toggleable by environment, and behave safely when repeated.
 
-Điểm cần phân biệt là `MapKeyValueAdapter` giữ dữ liệu trong bộ nhớ của tiến trình, còn một backend bền vững có thể giữ dữ liệu qua nhiều lần khởi động. Với Map adapter, dữ liệu có thể cần được nạp lại sau mỗi lần JVM khởi động. Với kho bền vững, seeder chạy mỗi lần khởi động nhưng không được vô tình ghi đè các thay đổi nghiệp vụ hoặc tạo thêm bản ghi mới với ID ngẫu nhiên.
+A key distinction is that `MapKeyValueAdapter` holds data in the process's memory, whereas a persistent backend retains data across restarts. With the Map adapter, data may need to be re-seeded on every JVM startup. With a persistent store, a seeder running on every startup must not accidentally overwrite business changes or create additional records with random IDs.
 
-## 1. Các loại dữ liệu nạp ban đầu
+## 1. Types of Initial Seed Data
 
-Không phải dữ liệu nào cũng nên được nạp theo cùng một cách:
+Not all data should be loaded the same way:
 
-| Loại dữ liệu | Ví dụ | Chiến lược phù hợp |
+| Data Type | Example | Appropriate Strategy |
 |---|---|---|
-| Dữ liệu demo/test | Khách hàng mẫu, sản phẩm minh họa | Chỉ bật trong profile phát triển hoặc kiểm thử |
-| Dữ liệu tham chiếu | Danh mục trạng thái, loại giao dịch, mã vùng | Seed có ID ổn định, chỉ tạo mục còn thiếu hoặc quản lý bằng migration |
-| Cấu hình mặc định | Ngưỡng, tùy chọn hệ thống ban đầu | Tạo mặc định khi chưa có, cho phép quản trị viên thay đổi sau đó |
-| Dữ liệu nghiệp vụ thật | Khách hàng, đơn hàng, lịch sử giao dịch | Không tự nạp lại như dữ liệu demo; cần quy trình import/migration có kiểm soát |
-| Dữ liệu cache có thể tái tạo | Kết quả tổng hợp, lookup cache | Nạp lại từ source of truth hoặc để cache được làm nóng theo nhu cầu |
+| Demo/test data | Sample customers, illustrative products | Enable only in development or test profiles |
+| Reference data | Status catalogs, transaction types, region codes | Seed with stable IDs, create only missing entries, or manage with migrations |
+| Default configuration | Thresholds, initial system options | Create defaults when absent; allow administrators to modify them later |
+| Real business data | Customers, orders, transaction history | Do not auto-seed like demo data; use controlled import/migration processes |
+| Rebuildable cache data | Aggregated results, lookup caches | Reload from source of truth or warm the cache on demand |
 
-Trước khi viết seeder, hãy xác định dữ liệu thuộc nhóm nào, ai sở hữu dữ liệu, nó có được phép thay đổi sau khi tạo hay không và hệ thống có cần giữ nó qua restart không.
+Before writing a seeder, determine which category the data belongs to, who owns it, whether it is allowed to change after creation, and whether the system must preserve it across restarts.
 
-## 2. Chọn đúng thời điểm nạp dữ liệu
+## 2. Choosing the Right Time to Seed Data
 
-Với ứng dụng Spring Boot, hai extension point thường dùng là `ApplicationRunner` và `CommandLineRunner`. Cả hai chạy sau khi Spring application context được khởi tạo và trước khi ứng dụng phát tín hiệu sẵn sàng hoàn toàn.
+In Spring Boot applications, two commonly used extension points are `ApplicationRunner` and `CommandLineRunner`. Both run after the Spring application context is initialized and before the application signals that it is fully ready.
 
-| Cơ chế | Thời điểm | Khi phù hợp |
+| Mechanism | Timing | When Appropriate |
 |---|---|---|
-| `ApplicationRunner` | Trong giai đoạn chạy startup runner, nhận `ApplicationArguments` đã phân tích | Nạp dữ liệu cần hoàn tất trong quy trình khởi động |
-| `CommandLineRunner` | Cùng giai đoạn runner, nhận mảng chuỗi command-line arguments | Công việc startup cần đọc trực tiếp tham số dòng lệnh |
-| `ApplicationReadyEvent` | Khi Spring Boot đã phát thông báo ứng dụng sẵn sàng | Công việc tùy chọn cần bắt đầu sau khi ứng dụng chuyển sang trạng thái ready |
-| `@PostConstruct` | Trong quá trình khởi tạo bean | Khởi tạo nội bộ đơn giản, không phụ thuộc vào việc toàn bộ ứng dụng đã sẵn sàng |
+| `ApplicationRunner` | During startup runner execution, receives parsed `ApplicationArguments` | Data seeding that must finish during the startup flow |
+| `CommandLineRunner` | Same runner phase, receives the string array of command-line arguments | Startup tasks that need to read raw command-line arguments directly |
+| `ApplicationReadyEvent` | Once Spring Boot has published the application-ready notification | Optional tasks that should start after the application transitions to ready |
+| `@PostConstruct` | During bean initialization | Simple internal initialization that does not depend on the entire application being ready |
 
-Với dữ liệu cần có trước khi request nghiệp vụ được xử lý, `ApplicationRunner` thường là lựa chọn rõ ràng. Nếu seeder thất bại và dữ liệu là điều kiện bắt buộc để ứng dụng hoạt động, để exception truyền lên có thể làm startup thất bại, giúp lỗi được phát hiện ngay.
+For data that must be present before business requests are served, `ApplicationRunner` is usually the clearest choice. If seeding fails and the data is required for the application to function, letting the exception propagate can fail startup so the error is caught immediately.
 
-Không đăng ký cùng một seeder ở cả `ApplicationRunner` và `ApplicationReadyEvent`, nếu không nó có thể chạy hai lần trong một lần khởi động. Chọn một điểm vào và kiểm soát nó bằng cấu hình.
+Do not register the same seeder on both `ApplicationRunner` and `ApplicationReadyEvent`, or it may run twice during a single startup. Pick one entry point and control it via configuration.
 
-## 3. Tạo seeder bằng ApplicationRunner
+## 3. Creating a Seeder with ApplicationRunner
 
-Ví dụ entity và repository:
+Example entity and repository:
 
 ```java
 @KeySpace("customers")
@@ -74,7 +74,7 @@ public interface CustomerRepository
 }
 ```
 
-Seeder triển khai `ApplicationRunner`:
+Seeder implementing `ApplicationRunner`:
 
 ```java
 @Component
@@ -107,16 +107,16 @@ public class CustomerDataInitializer implements ApplicationRunner {
 }
 ```
 
-Ví dụ sử dụng hai lớp bảo vệ:
+This example uses two layers of protection:
 
-- `@Profile("local")` chỉ đăng ký seeder khi profile `local` đang hoạt động.
-- `@ConditionalOnProperty` chỉ tạo bean khi thuộc tính bật rõ ràng.
+- `@Profile("local")` registers the seeder only when the `local` profile is active.
+- `@ConditionalOnProperty` creates the bean only when the property is explicitly enabled.
 
-Nếu ứng dụng không dùng Spring Boot, có thể tạo bean khởi tạo theo lifecycle phù hợp của Spring Framework hoặc gọi service nạp dữ liệu từ thành phần điều phối startup. Không nên đưa logic import lớn vào constructor của bean.
+If the application does not use Spring Boot, you can create an initialization bean using an appropriate Spring Framework lifecycle callback or call the seeding service from a startup coordinator component. Avoid putting heavy import logic inside a bean constructor.
 
-## 4. Bật/tắt seeder theo môi trường
+## 4. Toggling Seeders by Environment
 
-Có thể đặt thuộc tính trong `application-local.yml`:
+You can set the property in `application-local.yml`:
 
 ```yaml
 app:
@@ -125,7 +125,7 @@ app:
       enabled: true
 ```
 
-Trong cấu hình mặc định hoặc production, để thuộc tính không tồn tại hoặc đặt `false`:
+In default or production configuration, omit the property or set it to `false`:
 
 ```yaml
 app:
@@ -134,15 +134,15 @@ app:
       enabled: false
 ```
 
-Khi chạy ứng dụng với profile `local`, seeder chỉ được tạo nếu thuộc tính `enabled` bằng `true`. Ở production, profile và thuộc tính cần được cấu hình riêng theo quy trình triển khai.
+When running the application with the `local` profile, the seeder is created only if the `enabled` property equals `true`. In production, profiles and properties should be configured explicitly according to the deployment process.
 
-Không bật dữ liệu demo trong production chỉ để tránh màn hình trống. Dữ liệu demo có thể gây nhầm lẫn trong báo cáo, làm sai dữ liệu khách hàng thật hoặc tạo ra các tài khoản không được phép tồn tại.
+Never enable demo data in production just to avoid an empty screen. Demo data can pollute reports, corrupt real customer records, or create unauthorized accounts.
 
-## 5. Vì sao seeder cần idempotent?
+## 5. Why Seeders Must Be Idempotent
 
-Một thao tác idempotent có thể được thực hiện nhiều lần mà không làm thay đổi kết quả cuối theo cách ngoài dự kiến. Seeder thường chạy mỗi lần ứng dụng khởi động; do đó, nếu mỗi lần chạy đều tạo ID mới, dữ liệu sẽ tăng thêm sau mỗi lần restart.
+An idempotent operation can be executed multiple times without altering the final outcome in unintended ways. Seeders typically run every time the application starts; therefore, if each run generates new IDs, data will accumulate across restarts.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 void seed() {
@@ -154,9 +154,9 @@ void seed() {
 }
 ```
 
-Mỗi lần chạy sinh một ID mới. Với backend bền vững, mỗi lần restart có thể tạo thêm một khách hàng mẫu mới.
+Every execution generates a new ID. With a persistent backend, each restart creates another duplicate sample customer.
 
-Nên dùng ID ổn định cho dữ liệu seed:
+Use stable IDs for seed data instead:
 
 ```java
 private void seedIfMissing(String id, String name, String status) {
@@ -166,25 +166,25 @@ private void seedIfMissing(String id, String name, String status) {
 }
 ```
 
-Khi dùng cùng keyspace và ID, thao tác lưu KeyValue thường ghi vào cùng một vị trí logic. ID ổn định giúp seeder nhận diện cùng một mục dữ liệu qua các lần chạy. Kiểm tra tồn tại trước khi lưu giúp tránh ghi đè giá trị đã được người dùng thay đổi trong trường hợp một tiến trình khởi động đơn lẻ.
+When using the same keyspace and ID, KeyValue writes generally target the same logical slot. Stable IDs let the seeder recognize the same data item across runs. Checking for existence before saving avoids overwriting values edited by users in single-process startup scenarios.
 
-## 6. Phân biệt create-if-missing và upsert
+## 6. Distinguishing Create-if-Missing from Upsert
 
-Hai chiến lược này có ý nghĩa khác nhau:
+These two strategies have different meanings:
 
-| Chiến lược | Hành vi | Khi phù hợp |
+| Strategy | Behavior | When Appropriate |
 |---|---|---|
-| Create-if-missing | Chỉ tạo nếu ID chưa tồn tại; giữ nguyên mục đã có | Dữ liệu tham chiếu hoặc cấu hình mặc định có thể được chỉnh sửa |
-| Upsert/refresh | Ghi lại dữ liệu seed mỗi lần chạy, có thể ghi đè giá trị hiện tại | Dữ liệu mẫu bất biến hoặc dữ liệu được quản lý hoàn toàn bằng mã nguồn |
-| Versioned migration | Áp dụng thay đổi theo phiên bản, ghi nhận migration đã chạy | Dữ liệu tham chiếu có lịch sử thay đổi và cần cập nhật có kiểm soát |
+| Create-if-missing | Create only if the ID does not yet exist; preserve existing entries | Reference data or default configurations that may be edited |
+| Upsert/refresh | Rewrite seed data on every run, potentially overwriting current values | Immutable sample data or data managed entirely by source code |
+| Versioned migration | Apply changes by version, recording executed migrations | Reference data with change history requiring controlled updates |
 
-Ví dụ `save` với ID đã tồn tại có thể thay thế giá trị hiện tại tùy semantics của adapter. Vì vậy, không dùng `saveAll(seedData)` mỗi lần khởi động nếu mục tiêu là chỉ bổ sung dữ liệu thiếu. Hãy xác định rõ seeder có quyền ghi đè dữ liệu hay không.
+For example, `save` with an existing ID may replace the current value depending on adapter semantics. Therefore, do not call `saveAll(seedData)` on every startup if your goal is only to add missing entries. Clearly specify whether the seeder has permission to overwrite existing data.
 
-Nếu dữ liệu tham chiếu cần được cập nhật khi phiên bản ứng dụng thay đổi, dùng migration có phiên bản hoặc một quy trình cập nhật tường minh. Không âm thầm biến mọi lần khởi động thành một lần đồng bộ ghi đè.
+If reference data needs updates as application versions change, use versioned migrations or an explicit update procedure. Do not silently turn every startup into an overwriting sync.
 
-## 7. Hạn chế của existsById rồi save
+## 7. Limitations of existsById Followed by save
 
-Đoạn mã sau dễ đọc và thường đủ cho một seeder chạy đơn luồng trong một JVM:
+The following snippet is easy to read and often sufficient for a single-threaded seeder in a single JVM:
 
 ```java
 if (!customerRepository.existsById(id)) {
@@ -192,47 +192,47 @@ if (!customerRepository.existsById(id)) {
 }
 ```
 
-Nhưng hai lời gọi là hai thao tác riêng. Nếu hai instance cùng dùng một backend và cùng chạy seeder, cả hai có thể đồng thời thấy ID chưa tồn tại rồi cùng ghi. Nếu backend dùng ngữ nghĩa upsert, một lần ghi có thể thay thế lần còn lại; với dữ liệu phức tạp, có thể xuất hiện race hoặc trạng thái một phần.
+However, the two calls are two separate operations. If two instances share a backend and run the seeder concurrently, both can simultaneously observe that the ID does not exist and both write. If the backend uses upsert semantics, one write may overwrite the other; with complex data, races or partial state can occur.
 
-Để bảo đảm duy nhất khi nhiều instance khởi động đồng thời, cần cơ chế mà backend thực hiện nguyên tử, ví dụ:
+To guarantee uniqueness when multiple instances start concurrently, you need an operation the backend executes atomically, such as:
 
-- Unique constraint hoặc insert-if-absent.
-- Conditional write/compare-and-set.
-- Transaction và khóa phù hợp.
-- Một migration runner hoặc distributed lock có bảo đảm rõ ràng.
+- A unique constraint or insert-if-absent.
+- Conditional write / compare-and-set.
+- Appropriate transactions and locking.
+- A migration runner or distributed lock with clear guarantees.
 
-Map adapter cục bộ không cung cấp một thao tác tạo duy nhất dùng chung giữa các JVM. Nếu mỗi instance có Map riêng, dữ liệu seed của chúng cũng riêng biệt.
+The local Map adapter does not provide a shared create-if-unique operation across JVMs. If each instance has its own Map, its seeded data is also separate.
 
-## 8. Khác biệt quan trọng giữa Map adapter và kho bền vững
+## 8. Key Differences Between the Map Adapter and Persistent Stores
 
-### Với MapKeyValueAdapter
+### With MapKeyValueAdapter
 
-Map adapter giữ dữ liệu trong bộ nhớ của tiến trình. Khi một JVM mới khởi động và tạo adapter mới, Map thường bắt đầu rỗng. Vì vậy, seeder có thể cần chạy lại ở mỗi lần khởi động để tạo lại dữ liệu tham chiếu hoặc demo.
+The Map adapter keeps data in process memory. When a new JVM starts and creates a fresh adapter, the Map typically starts empty. Thus, the seeder may need to run on every startup to recreate reference or demo data.
 
-Đây không phải là nạp lặp vào cùng một kho bền vững: dữ liệu cũ đã mất cùng tiến trình trước. Tuy nhiên, nếu adapter được giữ sống trong cùng tiến trình hoặc context được khởi tạo lại mà vẫn dùng chung adapter, ID ổn định và create-if-missing vẫn hữu ích.
+This is not a duplicate load into the same persistent store: the old data vanished with the previous process. Still, if the adapter stays alive within the same process or the context restarts while sharing the same adapter, stable IDs and create-if-missing remain useful.
 
-### Với backend bền vững
+### With a Persistent Backend
 
-Dữ liệu tồn tại qua restart, nên seeder sẽ nhìn thấy các mục đã tạo ở lần trước. Nếu không có kiểm tra tồn tại hoặc migration tracking, seeder có thể ghi đè dữ liệu hoặc tạo mục mới nếu ID không ổn định.
+Data survives restarts, so the seeder will see entries created in previous runs. Without existence checks or migration tracking, the seeder can overwrite data or create duplicate entries if IDs are not stable.
 
-### Với nhiều instance
+### With Multiple Instances
 
-Nếu nhiều instance dùng một backend chung, mỗi instance có thể chạy runner. Cần bảo vệ việc seed bằng một cơ chế dùng chung, hoặc thiết kế seeder sao cho các thao tác insert idempotent và atomic ở backend. Một marker trong Map cục bộ không điều phối được các instance.
+If multiple instances share a backend, each instance may run its runners. Protect seeding with a shared coordination mechanism, or design the seeder so inserts are idempotent and atomic in the backend. A marker in a local Map cannot coordinate across instances.
 
-## 9. Tách dữ liệu seed khỏi dữ liệu nghiệp vụ do người dùng tạo
+## 9. Separating Seed Data from User-Created Business Data
 
-Đặt quy ước ID dễ nhận biết cho dữ liệu seed, ví dụ `seed-customer-001`, hoặc đặt chúng trong keyspace riêng nếu mô hình domain cho phép. Điều này giúp:
+Adopt a recognizable ID convention for seed data, such as `seed-customer-001`, or place it in a separate keyspace if the domain model permits. This helps you:
 
-- Nhận diện bản ghi mẫu khi kiểm tra dữ liệu.
-- Tránh trùng ID với dữ liệu do người dùng tạo.
-- Dễ dọn dữ liệu demo trong môi trường phát triển.
-- Có thể áp dụng chính sách quyền hoặc retention riêng.
+- Identify sample records when inspecting data.
+- Avoid ID collisions with user-created data.
+- Clean up demo data easily in development environments.
+- Apply separate permission or retention policies if needed.
 
-Không dùng `deleteAll()` để làm sạch dữ liệu trước khi seed nếu repository đang trỏ tới keyspace chứa dữ liệu thật. `deleteAll()` có thể xóa cả dữ liệu người dùng. Nếu cần reset môi trường demo, hãy giới hạn thao tác vào namespace hoặc ID thuộc quyền sở hữu của seeder và chỉ bật ở profile phù hợp.
+Never call `deleteAll()` to wipe data before seeding if the repository points to a keyspace containing real data. `deleteAll()` can erase user data as well. If you need to reset a demo environment, restrict the cleanup to namespaces or IDs owned by the seeder and enable it only in appropriate profiles.
 
-## 10. Nạp dữ liệu từ file resource
+## 10. Loading Data from Resource Files
 
-Khi tập dữ liệu seed lớn hoặc cần chỉnh sửa mà không biên dịch lại mã Java, có thể đặt file trong `src/main/resources` và đọc qua Spring `Resource` abstraction. Ví dụ với JSON và Jackson:
+When seed datasets are large or need editing without recompiling Java code, you can place files in `src/main/resources` and read them via Spring's `Resource` abstraction. Example with JSON and Jackson:
 
 ```java
 @Component
@@ -280,13 +280,13 @@ record CustomerSeed(String id, String name, String status) {
 }
 ```
 
-Đoạn mã cần các import Jackson, Spring Resource và Java I/O tương ứng. Nếu dùng CSV, nên dùng thư viện parser CSV thay vì `String.split(",")`, vì dữ liệu có thể chứa dấu phẩy được quote, dấu xuống dòng hoặc escape.
+The snippet requires the corresponding Jackson, Spring Resource, and Java I/O imports. If using CSV, prefer a CSV parser library over `String.split(",")`, as data can contain quoted commas, newlines, or escape sequences.
 
-File seed cần được kiểm tra schema, encoding, ID trùng và giá trị bắt buộc trước khi ghi. Với tập dữ liệu lớn, hãy đọc theo batch và kiểm soát kích thước batch thay vì nạp toàn bộ file vào heap.
+Seed files should be checked for schema, encoding, duplicate IDs, and required fields before writing. For large datasets, read in batches and control batch size instead of loading the entire file onto the heap.
 
-## 11. Kiểm tra dữ liệu trước khi ghi
+## 11. Validating Data Before Writing
 
-Seeder cũng là một luồng nhập dữ liệu. Không nên tin rằng file seed luôn hợp lệ. Có thể kiểm tra các điều kiện cơ bản trước khi gọi repository:
+A seeder is also a data ingestion flow. Never assume a seed file is always valid. Check basic preconditions before calling the repository:
 
 ```java
 private void validate(CustomerSeed row) {
@@ -299,13 +299,13 @@ private void validate(CustomerSeed row) {
 }
 ```
 
-Nên phát hiện ID trùng ngay trong chính file seed trước khi ghi. Nếu cùng một ID xuất hiện hai lần với payload khác nhau, cần quy định rõ dòng nào hợp lệ hoặc dừng startup để tránh kết quả phụ thuộc thứ tự đọc.
+Detect duplicate IDs inside the seed file itself before writing. If the same ID appears twice with different payloads, define clearly which row is valid or abort startup to prevent results from depending on read order.
 
-Với dữ liệu tham chiếu có quan hệ, cần xác minh bản ghi được tham chiếu đã tồn tại hoặc được nạp trước. Ví dụ, phải nạp danh mục quốc gia trước khi nạp khách hàng phụ thuộc vào mã quốc gia đó.
+For relational reference data, verify that referenced records already exist or are loaded beforehand. For instance, load the country catalog before loading customers that depend on those country codes.
 
-## 12. Kiểm soát thứ tự giữa các seeder
+## 12. Controlling Execution Order Across Seeders
 
-Nếu nhiều seeder độc lập, có thể dùng `@Order` trên các bean `ApplicationRunner` để quy định thứ tự gọi runner:
+If multiple independent seeders exist, you can use `@Order` on `ApplicationRunner` beans to specify the order in which runners are invoked:
 
 ```java
 @Component
@@ -313,7 +313,7 @@ Nếu nhiều seeder độc lập, có thể dùng `@Order` trên các bean `App
 class ReferenceDataInitializer implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
-        // Nạp danh mục tham chiếu
+        // Load reference catalog
     }
 }
 
@@ -322,61 +322,61 @@ class ReferenceDataInitializer implements ApplicationRunner {
 class CustomerDataInitializer implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
-        // Nạp khách hàng phụ thuộc danh mục tham chiếu
+        // Load customers that depend on the reference catalog
     }
 }
 ```
 
-`@Order` áp dụng cho thứ tự các runner trong giai đoạn startup; nó không phải cơ chế transaction hoặc dependency graph tổng quát. Nếu các bước có phụ thuộc phức tạp, một `ApplicationRunner` điều phối gọi các seeder theo trình tự rõ ràng sẽ dễ kiểm soát hơn.
+`@Order` governs runner ordering during startup; it is not a transaction mechanism or a general dependency graph. When steps have complex dependencies, a coordinating `ApplicationRunner` that invokes seeders in an explicit sequence is easier to control.
 
-Không để nhiều runner cùng ghi một keyspace mà không có quy ước sở hữu dữ liệu. Thứ tự chạy đúng không thể sửa được xung đột nếu hai seeder cùng ghi cùng ID với giá trị khác nhau.
+Do not let multiple runners write to the same keyspace without data ownership conventions. Even the right execution order cannot resolve conflicts if two seeders write different values for the same ID.
 
-## 13. Xử lý lỗi khi nạp dữ liệu
+## 13. Handling Errors During Data Seeding
 
-Trước khi triển khai, quyết định seeder là bắt buộc hay tùy chọn:
+Before implementing, decide whether a seeder is mandatory or optional:
 
-| Loại seeder | Khi lỗi | Cách xử lý |
+| Seeder Type | On Failure | Handling Approach |
 |---|---|---|
-| Dữ liệu bắt buộc để ứng dụng hoạt động | Không thể phục vụ request đúng | Cho startup thất bại và ghi log nguyên nhân |
-| Dữ liệu demo tùy chọn | Chức năng chính vẫn hoạt động | Có thể tắt seeder hoặc báo lỗi rõ ràng theo chính sách môi trường |
-| Import dữ liệu lớn | Có thể đã ghi một phần trước khi lỗi | Ghi nhận tiến độ, hỗ trợ retry và đối chiếu dữ liệu |
-| Migration phiên bản | Có nguy cơ schema/data ở trạng thái trung gian | Dùng công cụ migration và cơ chế khóa/transaction phù hợp |
+| Mandatory data for application operation | Cannot serve requests properly | Let startup fail and log the cause |
+| Optional demo data | Core features still work | Disable the seeder or report errors clearly per environment policy |
+| Large data import | May have partially written before failing | Record progress, support retries, and reconcile data |
+| Versioned migration | Risk of schema/data left in an intermediate state | Use migration tools and appropriate locking/transaction mechanisms |
 
-Không bắt exception rồi bỏ qua:
+Do not catch and swallow exceptions:
 
 ```java
 try {
     customerRepository.save(customer);
 } catch (Exception ignored) {
-    // Không nên: ứng dụng tưởng rằng dữ liệu đã được nạp đầy đủ
+    // Bad: the application assumes all data was loaded completely
 }
 ```
 
-Nếu seeder bắt buộc, hãy để lỗi truyền lên hoặc chuyển thành exception có ngữ cảnh và giữ nguyên cause. Nếu seeder tùy chọn, ghi log có mã dữ liệu, keyspace và nguyên nhân phù hợp; không ghi payload nhạy cảm.
+If a seeder is mandatory, let the error propagate or wrap it in a contextual exception while preserving the cause. If a seeder is optional, log the data identifier, keyspace, and root cause appropriately; do not log sensitive payloads.
 
-## 14. Nạp một phần và khả năng chạy lại
+## 14. Partial Loads and Re-run Safety
 
-Nếu seeder ghi 100 bản ghi nhưng thất bại ở bản ghi thứ 60, lần khởi động sau cần xử lý được trạng thái một phần. Cách create-if-missing với ID ổn định có thể bỏ qua 59 bản ghi đã tồn tại và tiếp tục tạo phần còn thiếu.
+If a seeder writes 100 records and fails on the 60th, the next startup must handle partial state cleanly. Create-if-missing with stable IDs can skip the 59 existing records and proceed to create the missing ones.
 
-Tuy nhiên, điều này chỉ an toàn nếu:
+However, this is safe only if:
 
-- Mỗi ID luôn đại diện cho cùng một bản ghi seed.
-- Seeder không ghi đè các bản ghi đã được chỉnh sửa ngoài ý muốn.
-- Các bước phụ thuộc đã được xác định.
-- Backend không cần transaction nguyên tử cho toàn bộ tập dữ liệu.
-- Bản ghi đã ghi không ở trạng thái dở dang mà seeder hiểu nhầm là hoàn tất.
+- Each ID always represents the exact same seed record.
+- The seeder does not unintentionally overwrite records that were modified.
+- Dependent steps are well ordered.
+- The backend does not require an atomic transaction across the entire dataset.
+- Written records are not left in a half-baked state that the seeder mistakes for complete.
 
-Với một migration nhiều bước, nên có bảng/namespace theo dõi phiên bản và trạng thái, hoặc dùng công cụ migration chuyên dụng. Chỉ ghi marker “đã chạy” sau khi toàn bộ bước hoàn tất theo bảo đảm của backend. Nếu không có transaction, marker có thể được ghi trong khi một phần dữ liệu chưa hoàn thành hoặc ngược lại.
+For multi-step migrations, maintain a table or namespace tracking version and status, or use a dedicated migration tool. Record a "completed" marker only after all steps finish under the backend's guarantees. Without transactions, a marker might be written while part of the data remains incomplete or vice versa.
 
-## 15. Seed version và migration dữ liệu tham chiếu
+## 15. Seed Versioning and Reference Data Migration
 
-Khi dữ liệu mặc định thay đổi theo phiên bản ứng dụng, cần phân biệt:
+When default data changes across application versions, distinguish among:
 
-- **Seed lần đầu:** tạo các mục chưa tồn tại.
-- **Migration:** biến đổi dữ liệu đã tồn tại theo một phiên bản cụ thể.
-- **Reconciliation:** đối chiếu dữ liệu hiện tại với quy tắc mong muốn và báo sai lệch.
+- **Initial seed:** creating entries that do not yet exist.
+- **Migration:** transforming existing data according to a specific version.
+- **Reconciliation:** comparing current data against desired rules and reporting discrepancies.
 
-Ví dụ metadata migration:
+Example migration metadata:
 
 ```text
 keyspace: application-seed-metadata
@@ -386,28 +386,28 @@ fields:
   appliedAt: 2026-11-28T10:00:00Z
 ```
 
-Metadata trên chỉ là ví dụ về cách biểu diễn; không nên chỉ dựa vào marker nếu cập nhật dữ liệu và marker không nằm trong cùng transaction. Một migration cần có quy tắc chạy lại, kiểm tra trạng thái và cách phục hồi khi lỗi giữa chừng.
+The metadata above is just an illustration of representation; do not rely solely on a marker if updating data and updating the marker are not within the same transaction. A migration needs re-run rules, state checks, and a recovery strategy when mid-flight errors occur.
 
-Nếu dữ liệu tham chiếu chỉ được bổ sung, create-if-missing có thể đủ. Nếu cần sửa hoặc xóa dữ liệu cũ, migration nên nêu rõ ID nào được thay đổi, giá trị trước/sau và cách bảo toàn thay đổi do quản trị viên tạo.
+If reference data is append-only, create-if-missing may suffice. If old data must be modified or removed, the migration should explicitly state which IDs change, before/after values, and how administrator customizations are preserved.
 
-## 16. Giới hạn transaction với Map adapter
+## 16. Transaction Limitations with the Map Adapter
 
-Map adapter trong bộ nhớ không tự cung cấp transaction nhiều entity với rollback như một relational database. Nếu seeder ghi nhiều mục rồi gặp lỗi, những mục đã ghi trước đó có thể vẫn tồn tại trong Map.
+The in-memory Map adapter does not automatically provide multi-entity transactions with rollback like a relational database. If a seeder writes several items and then hits an error, previously written items may still remain in the Map.
 
-Vì vậy:
+Therefore:
 
-- Không giả định `@Transactional` tự làm các lệnh Map rollback.
-- Thiết kế seeder có thể chạy lại an toàn sau khi ghi một phần.
-- Với dữ liệu bắt buộc cần atomic migration, chọn backend có transaction và transaction manager phù hợp.
-- Nếu phải xóa dữ liệu khi seed thất bại, chỉ xóa các ID do chính lượt chạy đó tạo và cân nhắc race với writer khác.
+- Do not assume `@Transactional` automatically rolls back Map operations.
+- Design seeders to be safely re-runnable after partial writes.
+- For mandatory data requiring atomic migrations, choose a backend with transactions and a suitable transaction manager.
+- If you must delete data on seed failure, delete only IDs created during that specific run and account for races with other writers.
 
-Đối với dữ liệu demo trong Map, một chiến lược đơn giản là tạo lại toàn bộ adapter cùng dữ liệu seed khi khởi động môi trường test. Đối với dữ liệu bền vững, nên dùng migration/versioning thay vì xóa toàn keyspace để seed lại.
+For demo data in a Map, a simple strategy is recreating the entire adapter along with the seed data when initializing the test environment. For persistent data, use migration/versioning rather than wiping the whole keyspace to re-seed.
 
-## 17. Kiểm thử seeder
+## 17. Testing Seeders
 
-Seeder cần được kiểm thử độc lập với lifecycle ứng dụng và qua integration test với adapter thực tế.
+Seeders should be tested both independently of the application lifecycle and via integration tests against the actual adapter.
 
-### Kiểm thử chạy hai lần
+### Testing Double Execution
 
 ```java
 @Test
@@ -425,9 +425,9 @@ void seedingTwiceDoesNotCreateAdditionalCustomers() {
 }
 ```
 
-Ví dụ này giả định `ApplicationArguments` không được dùng trong `run` và repository được cấu hình với dữ liệu fixture riêng. Có thể kiểm tra thêm ID và field để xác nhận lần chạy thứ hai không ghi đè thay đổi đã có.
+This example assumes `ApplicationArguments` is unused inside `run` and the repository is configured with isolated fixture data. You can also assert IDs and fields to confirm the second run did not overwrite existing edits.
 
-### Kiểm thử giữ nguyên dữ liệu đã tồn tại
+### Testing Preservation of Existing Data
 
 ```java
 @Test
@@ -443,71 +443,71 @@ void doesNotOverwriteExistingCustomer() {
 }
 ```
 
-Test này xác minh create-if-missing. Nếu yêu cầu của seeder là upsert, kỳ vọng phải khác và cần ghi rõ quyền ghi đè.
+This test verifies create-if-missing. If the seeder requirement is upsert, expectations differ and overwrite permissions must be explicitly documented.
 
-### Kiểm thử profile và property
+### Testing Profiles and Properties
 
-Kiểm tra seeder không được tạo khi profile không phải `local` hoặc `app.seed.customers.enabled=false`. Điều này quan trọng để tránh dữ liệu mẫu được nạp vào môi trường ngoài ý muốn.
+Verify that the seeder bean is not created when the profile is not `local` or when `app.seed.customers.enabled=false`. This is essential to prevent sample data from being loaded into unintended environments.
 
-### Kiểm thử integration
+### Integration Testing
 
-Khởi tạo Spring context với Map adapter, bật profile/property, xác nhận runner nạp dữ liệu và kiểm tra repository đọc được các ID mong đợi. Với backend bền vững, cần test restart/context mới để xác nhận seeder bỏ qua mục đã tồn tại.
+Start a Spring context with the Map adapter, enable the profile/property, verify that the runner populates data, and check that the repository reads back the expected IDs. With a persistent backend, test restarts or a fresh context to confirm the seeder skips already existing entries.
 
-## 18. Lưu ý khi chạy nhiều instance
+## 18. Notes for Multi-Instance Deployments
 
-Trong môi trường có nhiều replica, mỗi instance có thể thực thi `ApplicationRunner`. Nếu backend dùng chung, tất cả có thể chạy seed cùng lúc. `@Profile` và `@ConditionalOnProperty` chỉ bật/tắt theo cấu hình; chúng không tạo khóa phân tán.
+In a multi-replica environment, every instance may execute `ApplicationRunner`. When sharing a backend, all of them might run the seeder simultaneously. `@Profile` and `@ConditionalOnProperty` only toggle beans via configuration; they do not establish a distributed lock.
 
-Các lựa chọn an toàn hơn gồm:
+Safer alternatives include:
 
-1. Chạy migration/seed job như một deployment job duy nhất trước khi scale ứng dụng.
-2. Dùng backend có insert-if-absent/unique constraint để thao tác tạo là nguyên tử.
-3. Dùng distributed lock có lease, timeout và fencing phù hợp khi backend không có primitive khác.
-4. Thiết kế mỗi bản ghi seed có ID ổn định và xử lý conflict có chủ đích.
+1. Running a migration/seed job as a single deployment job before scaling the application.
+2. Using a backend with insert-if-absent or unique constraints so creation is atomic.
+3. Using a distributed lock with appropriate leases, timeouts, and fencing when the backend lacks another primitive.
+4. Assigning each seed record a stable ID and handling conflicts deliberately.
 
-Nếu dùng Map adapter, mỗi replica giữ Map riêng nên seed ở replica A không tạo dữ liệu trong replica B. Để nhiều instance dùng chung dữ liệu, cần một backend dùng chung; seeder phải được thiết kế theo semantics của backend đó.
+With the Map adapter, each replica keeps its own Map, so seeding on replica A does not populate replica B. For multiple instances to share data, a shared backend is required, and the seeder must be designed around that backend's semantics.
 
-## 19. Khi nào dùng seeder, khi nào dùng công cụ migration?
+## 19. When to Use a Seeder vs. a Migration Tool?
 
-| Nhu cầu | Công cụ/chiến lược |
+| Need | Tool / Strategy |
 |---|---|
-| Dữ liệu demo trong môi trường local | `ApplicationRunner` với profile và property |
-| Tạo một số giá trị mặc định nếu chưa có | Seeder idempotent với ID ổn định |
-| Bổ sung dữ liệu tham chiếu theo phiên bản | Versioned data migration |
-| Thay đổi cấu trúc schema relational | Công cụ migration schema phù hợp như Flyway hoặc Liquibase |
-| Import file lớn, có thể chạy lại | Batch import với checkpoint và reconciliation |
-| Nạp dữ liệu cho nhiều replica | Job chạy một lần hoặc thao tác atomic/lock ở backend |
-| Tạo cache có thể tái tạo | Cache warming hoặc lazy loading |
+| Demo data in local environment | `ApplicationRunner` with profile and property |
+| Creating a few default values if missing | Idempotent seeder with stable IDs |
+| Adding reference data by version | Versioned data migration |
+| Changing relational schema structure | Appropriate schema migration tool like Flyway or Liquibase |
+| Importing large files with resume capability | Batch import with checkpoints and reconciliation |
+| Seeding data across multiple replicas | One-off job or backend atomic operations/locks |
+| Building rebuildable caches | Cache warming or lazy loading |
 
-Không dùng `ApplicationRunner` như một hệ thống migration tổng quát cho mọi thay đổi dữ liệu. Runner phù hợp với công việc startup đơn giản; migration cần lịch sử phiên bản, kiểm soát thứ tự, rollback/recovery và khả năng chạy đúng một lần theo backend.
+Do not use `ApplicationRunner` as a general-purpose migration system for all data changes. Runners fit simple startup tasks; migrations require version history, ordering control, rollback/recovery, and backend-enforced run-once guarantees.
 
-## 20. Checklist thiết kế nạp dữ liệu ban đầu
+## 20. Initial Data Seeding Design Checklist
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to Decide |
 |---|---|
-| Dữ liệu thuộc loại nào? | Demo, tham chiếu, cấu hình, nghiệp vụ hay cache |
-| Nạp ở thời điểm nào? | `ApplicationRunner`, `CommandLineRunner` hay `ApplicationReadyEvent` |
-| Có bật ở production không? | Profile và property rõ ràng, mặc định tắt dữ liệu demo |
-| ID có ổn định không? | Tránh UUID mới cho cùng một seed mỗi lần chạy |
-| Hành vi là create-if-missing hay upsert? | Quy định rõ có được ghi đè dữ liệu hiện có không |
-| Chạy lại có an toàn không? | Test chạy hai lần và test dữ liệu đã được chỉnh sửa |
-| Có nhiều instance không? | Job một lần, unique constraint, atomic insert hoặc distributed lock |
-| Nạp file lớn không? | Streaming/batch, validation và checkpoint |
-| Có phụ thuộc thứ tự? | Orchestrator hoặc `@Order` rõ ràng |
-| Có thể lỗi giữa chừng không? | Retry, partial-load recovery và marker phiên bản |
-| Backend có transaction không? | Không giả định Map adapter rollback nhiều thao tác |
-| Dữ liệu có tồn tại qua restart không? | Phân biệt Map volatile và backend bền vững |
+| What category is the data? | Demo, reference, configuration, business, or cache |
+| When should it load? | `ApplicationRunner`, `CommandLineRunner`, or `ApplicationReadyEvent` |
+| Is it enabled in production? | Explicit profile and property; demo data disabled by default |
+| Are IDs stable? | Avoid generating a new UUID for the same seed on every run |
+| Is behavior create-if-missing or upsert? | Specify clearly whether existing data may be overwritten |
+| Is re-running safe? | Double-run test and pre-modified data test |
+| Are there multiple instances? | One-off job, unique constraint, atomic insert, or distributed lock |
+| Loading large files? | Streaming/batching, validation, and checkpoints |
+| Order dependencies? | Explicit orchestrator or `@Order` |
+| Can it fail mid-way? | Retries, partial-load recovery, and version markers |
+| Does the backend have transactions? | Do not assume Map adapter rolls back multiple operations |
+| Should data survive restarts? | Distinguish volatile Map from persistent backends |
 
-## 21. Quy trình triển khai khuyến nghị
+## 21. Recommended Implementation Workflow
 
-1. Phân loại dữ liệu cần nạp và xác định source of truth.
-2. Chọn lifecycle hook phù hợp, thường là `ApplicationRunner` cho dữ liệu bắt buộc trước khi ứng dụng ready.
-3. Bật seeder bằng profile/property có chủ đích.
-4. Dùng ID ổn định và quy định create-if-missing, upsert hoặc migration.
-5. Validate toàn bộ dữ liệu nguồn trước khi ghi nếu có thể.
-6. Với dữ liệu có quan hệ, xác định thứ tự nạp và kiểm tra tham chiếu.
-7. Thiết kế xử lý partial failure và chạy lại an toàn.
-8. Nếu có nhiều instance, dùng cơ chế atomic/lock hoặc job seed riêng.
-9. Kiểm thử profile, chạy lặp, dữ liệu đã tồn tại, lỗi giữa chừng và restart.
-10. Theo dõi số bản ghi tạo mới, bỏ qua, cập nhật và thất bại; không log payload nhạy cảm.
+1. Classify the data to be seeded and identify the source of truth.
+2. Pick the right lifecycle hook, usually `ApplicationRunner` for data required before the application is ready.
+3. Gate the seeder intentionally with profiles and properties.
+4. Use stable IDs and specify create-if-missing, upsert, or migration semantics.
+5. Validate all source data before writing whenever possible.
+6. For relational data, define loading order and verify references.
+7. Design for partial failure handling and safe re-execution.
+8. With multiple instances, use atomic/lock mechanisms or a dedicated seed job.
+9. Test profiles, repeated runs, existing data, mid-run failures, and restarts.
+10. Track counts of created, skipped, updated, and failed records; do not log sensitive payloads.
 
-Nạp dữ liệu ban đầu là một phần của vòng đời ứng dụng và cần được thiết kế như một thao tác nhập dữ liệu có kiểm soát. Với Map adapter, seed thường được tạo lại sau khi tiến trình mới khởi động vì dữ liệu trong heap không bền vững. Với backend bền vững, ID ổn định và create-if-missing giúp tránh ghi đè ngoài ý muốn; với nhiều instance, cần atomic insert, migration job hoặc cơ chế phối hợp ở backend. Hãy tách dữ liệu demo khỏi dữ liệu nghiệp vụ, bật seeder theo môi trường và kiểm thử khả năng chạy lại trước khi đưa vào vận hành.
+Initial data seeding is part of the application lifecycle and must be designed as a controlled data ingestion process. With the Map adapter, seed data is typically recreated after a new process starts because heap data is not persistent. With persistent backends, stable IDs and create-if-missing prevent unintended overwrites; with multiple instances, atomic inserts, migration jobs, or backend coordination mechanisms are needed. Keep demo data separate from business data, gate seeders by environment, and test re-run safety before going to production.

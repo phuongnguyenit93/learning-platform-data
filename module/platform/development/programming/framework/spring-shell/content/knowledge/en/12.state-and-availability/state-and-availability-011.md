@@ -1,35 +1,35 @@
-# Kiểm tra trạng thái lại ngay trước thao tác quan trọng
+# Re-checking State Right Before Critical Operations
 
-## 1. Trạng thái ứng dụng có thể thay đổi sau khi command được hiển thị
+## 1. Application state can change after a command is displayed
 
-Một command có thể đã được đăng ký nhưng chỉ có ý nghĩa khi ứng dụng ở một trạng thái nhất định. Ví dụ:
+A command may be registered yet only make sense when the application is in a specific state. For example:
 
-- `remote download` chỉ dùng được sau khi kết nối đến máy chủ từ xa.
-- `release publish` chỉ được phép khi cửa sổ phát hành đang mở và bản phát hành đã được duyệt.
-- `order ship` chỉ thực hiện được khi đơn hàng đã thanh toán và hàng đã được đóng gói.
-- `account unlock` chỉ thực hiện được khi tài khoản đang bị khóa và người vận hành có quyền phù hợp.
+- `remote download` is only usable after connecting to the remote server.
+- `release publish` is only allowed when the publishing window is open and the release is approved.
+- `order ship` can only execute when the order is paid and the items are packed.
+- `account unlock` can only execute when the account is locked and the operator has appropriate permissions.
 
-Nếu command luôn xuất hiện như thể có thể chạy, người dùng sẽ phải thử lệnh rồi mới biết điều kiện chưa thỏa mãn. Spring Shell cung cấp cơ chế **command availability** để biểu thị command hiện có thể thực thi hay không và giải thích lý do khi command chưa khả dụng.
+If commands always appear as if they can run, users will have to try invoking them only to discover preconditions are unmet. Spring Shell provides **command availability** to indicate whether a command can currently execute and explain why when it is unavailable.
 
-Tuy nhiên, trạng thái được kiểm tra khi hiển thị trợ giúp hoặc trước lúc gọi command có thể thay đổi ngay sau đó. Một cửa sổ phát hành có thể đóng, phiên đăng nhập có thể hết hạn, quyền có thể bị thu hồi hoặc một tiến trình khác có thể chuyển đơn hàng sang trạng thái mới. Vì vậy, availability giúp người dùng hiểu tình trạng hiện tại; service vẫn phải kiểm tra lại điều kiện ngay trước thao tác quan trọng.
+However, state checked when rendering help or before invoking a command can change immediately afterward. A publishing window can close, a login session can expire, permissions can be revoked, or another process can move an order into a new state. Therefore, availability helps users understand the current situation; the service must still re-verify conditions right before critical operations.
 
-## 2. Availability và AvailabilityProvider trong Spring Shell 4.x
+## 2. Availability and AvailabilityProvider in Spring Shell 4.x
 
-Spring Shell 4.x đặt API availability trong package:
+Spring Shell 4.x places the availability API in package:
 
 ~~~java
 import org.springframework.shell.core.command.availability.Availability;
 import org.springframework.shell.core.command.availability.AvailabilityProvider;
 ~~~
 
-`Availability` biểu diễn một trong hai trạng thái:
+`Availability` represents one of two states:
 
-- `Availability.available()` cho biết command hiện khả dụng.
-- `Availability.unavailable(reason)` cho biết command chưa khả dụng và cung cấp lý do.
+- `Availability.available()` indicates the command is currently available.
+- `Availability.unavailable(reason)` indicates the command is not yet available and supplies a reason.
 
-`AvailabilityProvider` là functional interface mở rộng `Supplier<Availability>`. Vì vậy, có thể triển khai bằng lambda hoặc method reference. Provider được hỏi để xác định trạng thái hiện tại của command; nó không nhận tham số command và không nên thực hiện thay đổi dữ liệu.
+`AvailabilityProvider` is a functional interface extending `Supplier<Availability>`. Thus, it can be implemented with a lambda or method reference. The provider is queried to determine the command's current state; it accepts no command arguments and should not mutate data.
 
-Một provider đơn giản:
+A simple provider:
 
 ~~~java
 AvailabilityProvider downloadAvailability = () ->
@@ -38,18 +38,18 @@ AvailabilityProvider downloadAvailability = () ->
                 : Availability.unavailable("the remote server is not connected");
 ~~~
 
-Khi command không khả dụng, Spring Shell thông báo command vẫn tồn tại nhưng hiện không thể gọi, kèm lý do provider trả về. Lý do nên là một cụm từ ngắn, viết thường và không có dấu chấm cuối vì framework nối nó sau từ “because”. Ví dụ:
+When a command is unavailable, Spring Shell reports that the command still exists yet cannot currently be invoked, along with the reason returned by the provider. The reason should be a short phrase, lowercase, and without a trailing period because the framework appends it after “because”. Example:
 
 ~~~text
 shell:>remote download
 Command 'remote download' exists but is not currently available because the remote server is not connected.
 ~~~
 
-Không đưa mật khẩu, token, thông tin kết nối hoặc dữ liệu nhạy cảm vào lý do availability. Đây là thông báo cho người vận hành, không phải nơi ghi log chi tiết.
+Do not include passwords, tokens, connection details, or sensitive data in availability reasons. This is a message for the operator, not a place to log technical details.
 
-## 3. Gắn AvailabilityProvider với command khai báo bằng annotation
+## 3. Attaching AvailabilityProvider to annotation-declared commands
 
-Trong Spring Shell 4.x, thuộc tính `availabilityProvider` của `@Command` nhận **tên bean** cung cấp availability. Ví dụ, một command phát hành chỉ khả dụng trong thời gian cửa sổ phát hành đang mở:
+In Spring Shell 4.x, the `availabilityProvider` attribute of `@Command` takes the **bean name** supplying availability. For instance, a release command that is only available while the publishing window is open:
 
 ~~~java
 package com.example.release;
@@ -69,22 +69,22 @@ public class ReleaseCommands {
 
     @Command(
             name = "release publish",
-            description = "Đưa một bản phát hành vào quy trình triển khai",
+            description = "Submit a release into the deployment pipeline",
             group = "Release",
             availabilityProvider = "publishAvailability",
-            help = "Chỉ khả dụng trong cửa sổ phát hành và với bản phát hành đã được duyệt.")
+            help = "Only available during the publishing window and for approved releases.")
     public String publish(
             @Option(longName = "id", required = true,
-                    description = "Mã bản phát hành") long releaseId) {
+                    description = "Release ID") long releaseId) {
 
         PublishReceipt receipt = releaseService.publish(releaseId);
-        return "Đã tiếp nhận bản phát hành " + receipt.releaseId()
-                + " với mã yêu cầu " + receipt.requestId();
+        return "Accepted release " + receipt.releaseId()
+                + " with request ID " + receipt.requestId();
     }
 }
 ~~~
 
-Khai báo bean provider:
+Declare the provider bean:
 
 ~~~java
 package com.example.release;
@@ -107,15 +107,15 @@ public class ReleaseAvailabilityConfiguration {
 }
 ~~~
 
-Tên phương thức `publishAvailability` cũng là tên bean mặc định, nên khớp với `availabilityProvider = "publishAvailability"`. Provider chỉ đọc trạng thái cửa sổ phát hành. Nó không đặt lịch, không mở cửa sổ và không thay đổi trạng thái bản phát hành.
+The method name `publishAvailability` is also the default bean name, matching `availabilityProvider = "publishAvailability"`. The provider only reads the publishing window state. It does not schedule anything, open the window, or mutate release state.
 
-Với Spring Shell 4.x, `@Command` được đặt trên phương thức của một Spring-managed bean như `@Component` hoặc `@Service`. Khi dùng Spring Boot, command scanning được bật tự động. Thuộc tính `availabilityProvider` là cách cấu hình availability trong mô hình annotation 4.x.
+With Spring Shell 4.x, `@Command` is placed on methods of a Spring-managed bean such as `@Component` or `@Service`. When using Spring Boot, command scanning is enabled automatically. The `availabilityProvider` attribute is how availability is configured in the 4.x annotation model.
 
-Khi đọc ví dụ Spring Shell 3.x, bạn có thể gặp annotation availability riêng như `@CommandAvailability` hoặc `@ShellMethodAvailability`. Mô hình 4.x đưa cấu hình này vào thuộc tính `availabilityProvider` của `@Command`; hãy dùng API đúng phiên bản của dự án.
+When reading Spring Shell 3.x examples, you may encounter separate availability annotations like `@CommandAvailability` or `@ShellMethodAvailability`. The 4.x model moves this configuration into `@Command`'s `availabilityProvider` attribute; use the API matching your project's version.
 
-## 4. Gắn availability khi tạo command bằng builder
+## 4. Attaching availability when building commands with the builder
 
-Nếu command được tạo theo API programmatic, gọi `availabilityProvider(...)` trên `Command.Builder`:
+If a command is built via the programmatic API, call `availabilityProvider(...)` on `Command.Builder`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -130,10 +130,10 @@ Command releasePublishCommand(
 
     return Command.builder()
             .name("release publish")
-            .description("Đưa một bản phát hành vào quy trình triển khai")
+            .description("Submit a release into the deployment pipeline")
             .options(CommandOption.with()
                     .longName("id")
-                    .description("Mã bản phát hành")
+                    .description("Release ID")
                     .required(true)
                     .type(Long.class)
                     .build())
@@ -144,16 +144,16 @@ Command releasePublishCommand(
                 String id = context.getOptionByName("id").value();
                 PublishReceipt receipt = releaseService.publish(Long.parseLong(id));
                 context.outputWriter().println(
-                        "Đã tiếp nhận bản phát hành " + receipt.releaseId());
+                        "Accepted release " + receipt.releaseId());
             });
 }
 ~~~
 
-Builder và annotation cùng dùng `AvailabilityProvider` và `Availability`. Chọn cách khai báo phù hợp với cách ứng dụng đang tổ chức command; không cần xây hai command riêng chỉ để hỗ trợ hai kiểu đăng ký.
+Both the builder and annotations use `AvailabilityProvider` and `Availability`. Choose the declaration style matching how your application organizes commands; do not build two separate commands just to support both registration styles.
 
-## 5. Cập nhật trạng thái dùng chung qua service
+## 5. Updating shared state through a service
 
-Nhiều command thường phụ thuộc vào cùng một trạng thái. Ví dụ, `remote download`, `remote upload` và `remote list` đều cần một phiên kết nối hợp lệ. Nên đặt trạng thái và các thao tác chuyển trạng thái trong một service chuyên trách để command và provider cùng đọc một nguồn dữ liệu.
+Multiple commands often depend on the same state. For instance, `remote download`, `remote upload`, and `remote list` all require a valid connection session. Place state and state-transition operations in a dedicated service so commands and providers read from a single data source.
 
 ~~~java
 package com.example.remote;
@@ -174,7 +174,7 @@ public class RemoteSessionService {
     }
 
     public void connect(String host, String user) {
-        // RemoteSession lấy thông tin xác thực từ secure credential provider.
+        // RemoteSession obtains credentials from a secure credential provider.
         RemoteSession next = RemoteSession.open(host, user);
         RemoteSession previous = currentSession.getAndSet(next);
         if (previous != null) {
@@ -200,9 +200,9 @@ public class RemoteSessionService {
 }
 ~~~
 
-Các lớp `RemoteSession` và `RemoteSessionUnavailableException` là thành phần của ứng dụng ví dụ. `AtomicReference` bảo đảm việc thay thế và đọc tham chiếu an toàn giữa các luồng, nhưng không giữ session sống trong suốt thao tác sau khi `requireUsableSession()` trả về. Nếu `disconnect()` có thể chạy đồng thời với `download()`, hãy dùng cơ chế lease hoặc khóa vòng đời để không đóng session khi request đang sử dụng nó. `isLocallyOpen()` chỉ kiểm tra trạng thái mà client đang biết; nó không thể bảo đảm máy chủ từ xa vẫn chấp nhận phiên ở thời điểm gửi request.
+`RemoteSession` and `RemoteSessionUnavailableException` are classes of the example application. `AtomicReference` ensures thread-safe swapping and reading of the reference, but it does not keep the session alive throughout the operation after `requireUsableSession()` returns. If `disconnect()` can run concurrently with `download()`, use a lease mechanism or lifecycle lock so the session is not closed while a request is using it. `isLocallyOpen()` only checks client-known state; it cannot guarantee the remote server still accepts the session when the request arrives.
 
-Các command liên quan có thể chia sẻ service này:
+Related commands can share this service:
 
 ~~~java
 package com.example.remote;
@@ -226,26 +226,26 @@ public class RemoteCommands {
         this.fileService = fileService;
     }
 
-    @Command(name = "remote connect", description = "Kết nối đến máy chủ từ xa")
+    @Command(name = "remote connect", description = "Connect to the remote server")
     public String connect(
             @Option(longName = "host", required = true) String host,
             @Option(longName = "user", required = true) String user) {
         sessionService.connect(host, user);
-        return "Đã kết nối đến " + host;
+        return "Connected to " + host;
     }
 
     @Command(name = "remote download",
-            description = "Tải tệp từ máy chủ từ xa",
+            description = "Download a file from the remote server",
             availabilityProvider = "remoteDownloadAvailability")
     public String download(
             @Option(longName = "path", required = true) String path) {
         return fileService.download(path);
     }
 
-    @Command(name = "remote disconnect", description = "Ngắt kết nối máy chủ từ xa")
+    @Command(name = "remote disconnect", description = "Disconnect from the remote server")
     public String disconnect() {
         sessionService.disconnect();
-        return "Đã ngắt kết nối";
+        return "Disconnected";
     }
 
     @Bean
@@ -257,24 +257,24 @@ public class RemoteCommands {
 }
 ~~~
 
-Ví dụ minh họa cách chia sẻ trạng thái trong một ứng dụng shell đơn giản. Trong hệ thống nhiều người dùng, nhiều shell session hoặc nhiều instance ứng dụng, không nên lưu trạng thái đăng nhập của mọi người trong một field singleton như `currentSession`. Hãy lưu phiên theo người dùng/session hoặc dùng kho trạng thái có định danh và cơ chế đồng bộ phù hợp. Nếu dùng mutable state trong bean singleton, cần bảo đảm an toàn luồng.
+The example illustrates sharing state in a simple shell application. In multi-user, multi-shell-session, or multi-instance systems, do not store everyone's login state in a singleton field such as `currentSession`. Store sessions per user/session or use a keyed state store with proper synchronization. If using mutable state in a singleton bean, ensure thread safety.
 
-## 6. Availability không thay thế kiểm tra tại service
+## 6. Availability does not replace service-level checks
 
-Hãy xem một trình tự có thể xảy ra:
+Consider a sequence that can happen:
 
-1. Người vận hành mở `help`; `publishAvailability` xác nhận cửa sổ phát hành đang mở.
-2. Một quản trị viên khác đóng cửa sổ phát hành.
-3. Người vận hành gọi `release publish --id=42` dựa trên thông tin vừa thấy.
-4. Nếu command chỉ tin kết quả ở bước 1, nó có thể thực hiện thao tác trong lúc cửa sổ đã đóng.
+1. An operator opens `help`; `publishAvailability` confirms the publishing window is open.
+2. Another administrator closes the publishing window.
+3. The operator runs `release publish --id=42` based on what they just saw.
+4. If the command only trusts the result from step 1, it could execute the operation while the window is closed.
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**: điều kiện đúng ở thời điểm kiểm tra nhưng có thể sai khi sử dụng. Availability không giữ khóa, không mở transaction và không khóa trạng thái cho đến lúc command chạy.
+This is a **time-of-check to time-of-use (TOCTOU)** bug: the condition was true at check time but may be false at use time. Availability does not acquire a lock, open a transaction, or freeze state until the command runs.
 
-Do đó, command chỉ nên dùng availability để phản hồi sớm và hướng dẫn người dùng. Service phải đọc lại trạng thái có thẩm quyền ngay trước mutation, đồng thời dùng transaction, lock hoặc cập nhật có điều kiện nếu trạng thái có thể bị thay đổi đồng thời.
+Therefore, commands should only use availability for early feedback and user guidance. Services must re-read authoritative state right before mutating, while using transactions, locks, or conditional updates if state can change concurrently.
 
-## 7. Kiểm tra lại và khóa trạng thái trong service
+## 7. Re-checking and locking state inside the service
 
-Với thao tác phát hành, service có thể kiểm tra cửa sổ và trạng thái bản phát hành trong cùng transaction. Nếu các điều kiện này được quản lý trong database, repository có thể lấy bản ghi chính sách và bản phát hành bằng pessimistic lock:
+For publishing operations, the service can check both the window and release status within the same transaction. If these preconditions are managed in a database, repositories can fetch the policy record and release record with pessimistic locks:
 
 ~~~java
 package com.example.release;
@@ -303,7 +303,7 @@ public class ReleaseService {
     public PublishReceipt publish(long releaseId) {
         Instant now = clock.instant();
 
-        // Đọc khóa chính sách để cửa sổ không thể bị đổi giữa lúc kiểm tra và cập nhật.
+        // Acquire a lock on the policy so the window cannot change between check and update.
         PublishingWindow window = windowRepository.findCurrentForUpdate()
                 .orElseThrow(() -> new PublishingWindowClosedException(
                         "the publishing window is not configured"));
@@ -329,15 +329,15 @@ public class ReleaseService {
 }
 ~~~
 
-`findCurrentForUpdate()` và `findByIdForUpdate(...)` là tên phương thức repository minh họa. Với JPA, có thể triển khai bằng `@Lock(LockModeType.PESSIMISTIC_WRITE)` và truy vấn lấy đúng bản ghi cần khóa. Cần bảo đảm mọi luồng cập nhật cửa sổ phát hành cũng tuân theo cùng quy ước khóa; nếu không, việc khóa ở service không bảo vệ được trước một luồng ghi không phối hợp.
+`findCurrentForUpdate()` and `findByIdForUpdate(...)` are illustrative repository method names. With JPA, these can be implemented using `@Lock(LockModeType.PESSIMISTIC_WRITE)` and a query selecting the target record to lock. Ensure every flow updating the publishing window follows the same locking convention; otherwise, locking in this service does not protect against an uncoordinated writer.
 
-Ví dụ này thực hiện một bước chuyển trạng thái bền vững từ `APPROVED` sang `PUBLISHING`. Worker triển khai thực tế có thể xử lý phần công việc bên ngoài sau commit. Không nên giữ database transaction mở trong thời gian dài để chờ một máy chủ triển khai hoặc mạng bên ngoài.
+This example performs a durable state transition from `APPROVED` to `PUBLISHING`. Actual deployment workers can handle external work after commit. Do not hold a database transaction open for a long time waiting on a deployment server or external network.
 
-Các kiểu `PublishingWindow`, `PublishingWindowRepository`, `Release`, `ReleaseRepository`, `ReleaseStatus`, `PublishReceipt` và các exception miền là kiểu của ứng dụng ví dụ, cần được định nghĩa trong project. Các exception dùng để rollback mặc định nên kế thừa `RuntimeException`, hoặc transaction phải khai báo `rollbackFor` tương ứng.
+Types such as `PublishingWindow`, `PublishingWindowRepository`, `Release`, `ReleaseRepository`, `ReleaseStatus`, `PublishReceipt`, and domain exceptions belong to the example application and must be defined in the project. Exceptions expected to trigger default rollback should extend `RuntimeException`, or the transaction must declare `rollbackFor` accordingly.
 
-## 8. Dùng optimistic locking hoặc cập nhật có điều kiện
+## 8. Using optimistic locking or conditional updates
 
-Pessimistic lock phù hợp khi cần khóa bản ghi trong lúc đọc và cập nhật. Với hệ thống tải cao hoặc thời gian giữ khóa ngắn, có thể dùng optimistic locking bằng `@Version`:
+Pessimistic locking fits when records must be locked during read and update. For high-load systems or short lock durations, optimistic locking with `@Version` can be used:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -385,9 +385,9 @@ public class Release {
 }
 ~~~
 
-Nếu hai tiến trình cùng đọc một phiên bản rồi cùng cập nhật, một transaction sẽ commit trước; transaction còn lại gặp optimistic locking conflict khi ghi. Ứng dụng cần bắt lỗi xung đột ở ranh giới phù hợp, đọc lại trạng thái và trả thông báo “bản phát hành đã được xử lý bởi một tiến trình khác”.
+If two processes read the same version and both try to update, one transaction commits first; the other hits an optimistic locking conflict on write. The application should catch the conflict at an appropriate boundary, re-read the state, and return a message like “the release has already been processed by another process”.
 
-Một cách khác là dùng câu lệnh cập nhật có điều kiện để kiểm tra và chuyển trạng thái trong một thao tác nguyên tử:
+Another option is a conditional update statement that checks and transitions state in a single atomic operation:
 
 ~~~sql
 UPDATE release
@@ -397,23 +397,23 @@ WHERE id = :releaseId
   AND version = :expectedVersion;
 ~~~
 
-Nếu số dòng được cập nhật là `1`, tiến trình đã giành quyền chuyển trạng thái. Nếu là `0`, bản phát hành không còn ở trạng thái mong đợi hoặc phiên bản đã thay đổi; không được tiếp tục triển khai. Đây là cách kiểm tra điều kiện và cập nhật gắn với nhau, giảm khoảng trống giữa hai bước.
+If the updated row count is `1`, this process won the transition. If it is `0`, the release is no longer in the expected state or its version has changed; deployment must not proceed. This couples condition checking and updating together, narrowing the gap between the two steps.
 
-Pessimistic lock, optimistic locking và conditional update là các lựa chọn tùy mô hình dữ liệu. Hãy chọn một cơ chế nhất quán với cách mọi tiến trình đọc và cập nhật cùng trạng thái.
+Pessimistic locking, optimistic locking, and conditional updates are choices depending on your data model. Pick one mechanism consistent with how every process reads and updates the same state.
 
-## 9. Khi thao tác quan trọng gọi hệ thống bên ngoài
+## 9. When critical operations call external systems
 
-Không phải mọi trạng thái đều nằm trong database của ứng dụng. Ví dụ, một phiên remote có thể bị máy chủ thu hồi, token có thể hết hạn hoặc quyền có thể thay đổi ở hệ thống định danh.
+Not all state lives in the application's database. For example, a remote session may be revoked by the server, a token may expire, or permissions may change in the identity system.
 
-Trong trường hợp đó:
+In such cases:
 
-- Availability có thể dùng trạng thái client đã biết để hướng dẫn người dùng.
-- Service phải kiểm tra lại session/token ngay trước khi gửi request.
-- Máy chủ đích vẫn là nơi có thẩm quyền cuối cùng để xác thực phiên, quyền và điều kiện thực thi.
-- Nếu server từ chối vì trạng thái vừa thay đổi, ứng dụng phải chuyển lỗi thành thông báo phù hợp và không giả định thao tác đã thành công.
-- Với request có thể được gửi lại, dùng idempotency key hoặc request ID để tránh thực hiện trùng khi kết quả lần gọi trước không rõ ràng.
+- Availability can use client-known state to guide the user.
+- The service must re-verify the session/token right before sending the request.
+- The destination server remains the final authority for validating the session, permissions, and execution preconditions.
+- If the server rejects because state just changed, the application must translate the error into an appropriate message and never assume the operation succeeded.
+- For retryable requests, use an idempotency key or request ID to avoid duplicate execution when a prior call's outcome was unclear.
 
-Ví dụ service tải tệp:
+Example file download service:
 
 ~~~java
 @Service
@@ -427,49 +427,49 @@ public class RemoteFileService {
 
     public String download(String path) {
         RemoteSession session = sessionService.requireUsableSession();
-        // Dùng chính session đã được kiểm tra để gửi request.
-        // Máy chủ từ xa vẫn phải xác nhận token/phiên khi nhận request.
+        // Use the exact verified session to send the request.
+        // The remote server must still validate the token/session upon receiving the request.
         return session.download(path);
     }
 }
 ~~~
 
-Nếu session có thể bị đóng đồng thời, `requireUsableSession()` nên trả về một handle/lease có vòng đời rõ ràng hoặc đồng bộ hóa việc đóng và sử dụng. Chỉ đọc một boolean `connected` rồi sử dụng một object có thể đã bị đóng vẫn tạo ra race condition.
+If the session can be closed concurrently, `requireUsableSession()` should return a handle/lease with an explicit lifecycle or synchronize closing and usage. Simply reading a `connected` boolean and then using an object that may already be closed still leaves a race condition.
 
-## 10. Availability không phải là phân quyền
+## 10. Availability is not authorization
 
-Ẩn hoặc đánh dấu command unavailable không phải cơ chế bảo mật. Người dùng có thể gọi service qua một entry point khác, một command khác hoặc một API khác. Quyền truy cập phải được kiểm tra ở service hoặc tầng bảo mật có thẩm quyền.
+Hiding or marking a command unavailable is not a security mechanism. Users may invoke the service through another entry point, another command, or another API. Access permissions must be verified in the service or authoritative security layer.
 
-Ví dụ, provider có thể kiểm tra người dùng hiện tại có vai trò vận hành hay không để hiển thị trạng thái command dễ hiểu. Nhưng `ReleaseService.publish(...)` vẫn phải thực hiện authorization cho người gọi trước khi thay đổi trạng thái. Không dựa vào việc command không xuất hiện trong help để bảo vệ dữ liệu.
+For instance, a provider might check whether the current user has an operator role to display understandable command statuses. Yet `ReleaseService.publish(...)` must still perform authorization for the caller before changing state. Never rely on a command not appearing in help to protect data.
 
-Tương tự, availability không thay thế validation tham số. Provider thường kiểm tra trạng thái chung của command; các điều kiện phụ thuộc `releaseId`, `accountId` hoặc option cụ thể phải được kiểm tra lại sau khi tham số được phân tích và trước thao tác nghiệp vụ.
+Similarly, availability does not replace parameter validation. Providers typically check command-wide state; conditions depending on `releaseId`, `accountId`, or specific options must be checked again after parameters are parsed and before business operations execute.
 
-## 11. Viết provider hiệu quả và dễ kiểm thử
+## 11. Writing efficient and testable providers
 
-Một `AvailabilityProvider` có thể được gọi nhiều lần khi shell cần xác định command có khả dụng hay không. Vì vậy, provider nên:
+An `AvailabilityProvider` may be invoked many times whenever the shell needs to determine whether a command is available. Therefore, a provider should:
 
-- Chỉ đọc trạng thái, không cập nhật database, không gửi request làm thay đổi hệ thống và không mở phiên kết nối.
-- Trả kết quả nhanh; tránh truy vấn nhiều hệ thống hoặc thao tác mạng dài trên mỗi lần kiểm tra.
-- Trả lý do cụ thể, ngắn gọn và có hướng khắc phục.
-- Không tiết lộ thông tin bí mật hoặc chi tiết nội bộ.
-- Đọc cùng nguồn trạng thái mà service dùng để thực thi, tránh hai bản trạng thái độc lập dễ lệch nhau.
-- Xử lý trạng thái chưa xác định một cách thận trọng. Nếu không thể xác nhận điều kiện an toàn, nên trả unavailable với lý do phù hợp thay vì mặc định available.
+- Only read state—never update databases, send state-changing requests, or open connection sessions.
+- Return fast; avoid querying multiple systems or making lengthy network calls on every check.
+- Return specific, concise reasons with remediation guidance.
+- Never expose secrets or internal details.
+- Read the same state source used by the service for execution, avoiding two independent copies of state that easily diverge.
+- Handle unknown states conservatively. If a safe condition cannot be confirmed, return unavailable with an appropriate reason rather than defaulting to available.
 
-Không nên cache availability lâu nếu trạng thái có thể đổi nhanh. Nếu bắt buộc cache để giảm tải, hãy xác định TTL, cách invalidation và vẫn kiểm tra lại trạng thái có thẩm quyền trong service trước mutation.
+Do not cache availability for long periods if state can change rapidly. If caching is required to reduce load, define a TTL and invalidation strategy, and still re-verify authoritative state inside the service before mutating.
 
-## 12. Kiểm thử availability và kiểm tra lại khi thực thi
+## 12. Testing availability and execution-time re-checks
 
-Kiểm thử cần xác nhận cả trải nghiệm command lẫn tính an toàn của thao tác.
+Tests should verify both the command experience and the safety of the operation.
 
-### Kiểm thử provider
+### Testing the provider
 
-Với cửa sổ phát hành:
+For the publishing window:
 
-- Khi cửa sổ mở, provider trả `Availability.available()`.
-- Khi cửa sổ đóng, provider trả `Availability.unavailable(...)` với lý do có thể hiển thị trực tiếp.
-- Provider không gọi phương thức ghi dữ liệu hoặc kích hoạt tác dụng phụ.
+- When the window is open, the provider returns `Availability.available()`.
+- When the window is closed, the provider returns `Availability.unavailable(...)` with a user-displayable reason.
+- The provider invokes no data-writing methods or side effects.
 
-Ví dụ kiểm thử đơn vị:
+Unit test example:
 
 ~~~java
 @Test
@@ -485,41 +485,41 @@ void shouldBeUnavailableWhenPublishingWindowIsClosed() {
 }
 ~~~
 
-### Kiểm thử trạng thái thay đổi giữa availability và invocation
+### Testing state changing between availability and invocation
 
-Đây là ca kiểm thử quan trọng nhất:
+This is the most important test case:
 
-1. Ban đầu cửa sổ phát hành đang mở; provider trả available.
-2. Đóng cửa sổ phát hành trước khi gọi service.
-3. Gọi `releaseService.publish(...)`.
-4. Xác nhận service đọc trạng thái mới, ném lỗi phù hợp và không chuyển bản phát hành sang `PUBLISHING`.
+1. Initially the publishing window is open; the provider returns available.
+2. Close the publishing window before calling the service.
+3. Call `releaseService.publish(...)`.
+4. Verify the service reads the new state, throws an appropriate error, and does not transition the release to `PUBLISHING`.
 
-### Kiểm thử hai tiến trình cùng thực hiện
+### Testing two concurrent executions
 
-Gửi hai yêu cầu publish đồng thời cho cùng một bản phát hành. Chỉ một yêu cầu được chuyển trạng thái thành công; yêu cầu còn lại nhận xung đột hoặc lỗi trạng thái. Kiểm tra database chỉ có một lần chuyển trạng thái hợp lệ và chỉ phát sinh một yêu cầu triển khai.
+Send two concurrent publish requests for the same release. Only one request succeeds in transitioning state; the other receives a conflict or state error. Verify the database contains only one valid state transition and only one deployment request is emitted.
 
-### Kiểm thử remote session hết hạn
+### Testing expired remote sessions
 
-Provider có thể trả available khi session còn mở ở phía client. Hãy mô phỏng session hết hạn trước lúc service gửi request và xác nhận service từ chối hoặc máy chủ trả lỗi xác thực; không ghi nhận kết quả tải tệp thành công.
+The provider may return available while the session is still open client-side. Simulate session expiration before the service sends the request and verify the service rejects it or the server returns an authentication error; never record a successful file download.
 
-## 13. Quy trình thiết kế command phụ thuộc trạng thái
+## 13. Workflow for designing state-dependent commands
 
-Khi command chỉ chạy được trong một số trạng thái, hãy triển khai theo trình tự:
+When a command can only run in certain states, follow this sequence:
 
-1. Xác định các trạng thái cho phép và trạng thái chặn thao tác.
-2. Xác định nguồn trạng thái có thẩm quyền: database, session service hay hệ thống bên ngoài.
-3. Viết `AvailabilityProvider` chỉ đọc trạng thái và tạo lý do dễ hiểu.
-4. Gắn provider với command qua `@Command(availabilityProvider = "...")` hoặc `Command.Builder.availabilityProvider(...)`.
-5. Trong service, đọc lại trạng thái ngay trước mutation hoặc request bên ngoài.
-6. Dùng transaction, pessimistic lock, optimistic version hoặc conditional update để xử lý thay đổi đồng thời.
-7. Kiểm tra quyền ở tầng nghiệp vụ; không dùng availability như cơ chế bảo mật.
-8. Kiểm thử cả trạng thái available/unavailable, TOCTOU và hai yêu cầu đồng thời.
+1. Identify states that allow and states that block the operation.
+2. Identify the authoritative state source: database, session service, or external system.
+3. Write an `AvailabilityProvider` that only reads state and produces clear reasons.
+4. Attach the provider to the command via `@Command(availabilityProvider = "...")` or `Command.Builder.availabilityProvider(...)`.
+5. Inside the service, re-read state right before mutating or sending an external request.
+6. Use transactions, pessimistic locks, optimistic versions, or conditional updates to handle concurrent changes.
+7. Check permissions at the business layer; do not use availability as a security mechanism.
+8. Test available/unavailable states, TOCTOU scenarios, and concurrent requests.
 
-## Kết luận
+## Conclusion
 
-Spring Shell 4.x dùng `Availability` và `AvailabilityProvider` để biểu thị command có thể thực thi hay không, đồng thời giải thích lý do khi command chưa khả dụng. Cơ chế này cải thiện trợ giúp và phản hồi cho người dùng. Trạng thái vẫn có thể thay đổi giữa lúc provider kiểm tra và lúc command thực hiện, nên service phải xác nhận lại điều kiện có thẩm quyền ngay trước thao tác quan trọng. Kết hợp kiểm tra lại với transaction, lock hoặc cập nhật có điều kiện sẽ ngăn thao tác dựa trên trạng thái cũ và giảm nguy cơ thực thi trùng hoặc cập nhật sai.
+Spring Shell 4.x uses `Availability` and `AvailabilityProvider` to indicate whether a command can execute and explain why when it is unavailable. This mechanism improves help and user feedback. State can still change between when the provider checks and when the command executes, so the service must re-verify authoritative preconditions immediately before critical operations. Combining re-checks with transactions, locks, or conditional updates prevents acting on stale state and reduces the risk of duplicate execution or invalid updates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.x – Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html)
 - [Spring Shell 4.0.4 API – Availability](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/Availability.html)

@@ -1,44 +1,44 @@
-# Projection từ event
+# Projections from Events
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Một ứng dụng có thể dùng những sự kiện đó để xây dựng **projection**: dữ liệu được tổ chức riêng cho nhu cầu đọc, tìm kiếm, báo cáo hoặc hiển thị của một use case.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events enable Spring Modulith modules to communicate via business events, reducing direct dependencies and protecting domain boundaries. An application can use those events to build **projections**: data organized specifically for the reading, searching, reporting, or display needs of a use case.
 
-Projection thường là một phần của **read model** trong kiến trúc CQRS. Khi nghiệp vụ thay đổi, module sở hữu dữ liệu phát event mô tả sự thay đổi. Listener nhận event và cập nhật cấu trúc đọc phù hợp. Nhờ đó, màn hình hoặc API truy vấn không cần ghép nhiều bảng nghiệp vụ mỗi lần đọc, và module tạo read model không cần truy cập trực tiếp repository nội bộ của module phát event.
+Projections are typically part of a **read model** in a CQRS architecture. When business state changes, the module that owns the data publishes an event describing the change. A listener receives the event and updates the appropriate read structure. As a result, a screen or query API does not need to join multiple domain tables on every read, and the module building the read model does not need to access the publishing module's internal repositories directly.
 
-## 1. Projection và read model là gì?
+## 1. What are projections and read models?
 
-Projection là kết quả của việc biến một hoặc nhiều event thành dữ liệu có cấu trúc phục vụ truy vấn. Read model là mô hình dữ liệu được tối ưu cho các câu hỏi mà ứng dụng cần trả lời. Một projection có thể là một hàng trong bảng, một document, một bản ghi tìm kiếm hoặc một cấu trúc tổng hợp.
+A projection is the result of transforming one or more events into structured data for querying. A read model is a data model optimized for the questions the application needs to answer. A projection can be a table row, a document, a search record, or an aggregated structure.
 
-Ví dụ, module Order sở hữu đơn hàng và công bố các event như OrderPlaced, OrderConfirmed và OrderCancelled. Một read model cho trang danh sách đơn hàng có thể giữ orderId, customerId, trạng thái, tổng tiền và thời điểm cập nhật. Khi nhận event, listener cập nhật projection để API danh sách đọc trực tiếp từ cấu trúc đó.
+For example, an Order module owns orders and publishes events such as OrderPlaced, OrderConfirmed, and OrderCancelled. A read model for an order list page might hold orderId, customerId, status, total amount, and last updated timestamp. Upon receiving an event, a listener updates the projection so the list API reads directly from that structure.
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 | --- | --- |
-| Write model | Mô hình và quy tắc dùng để thực hiện thay đổi nghiệp vụ. |
-| Domain/application event | Mô tả sự kiện nghiệp vụ đã xảy ra và dữ liệu cần cho bên nhận. |
-| Projection | Biến event thành một biểu diễn dữ liệu phù hợp cho truy vấn. |
-| Read model | Cấu trúc dữ liệu và API phục vụ một hoặc nhiều nhu cầu đọc. |
-| Projector | Listener hoặc thành phần xử lý event để cập nhật projection. |
+| Write model | The model and rules used to perform business state changes. |
+| Domain/application event | Describes a business event that occurred and the data needed by consumers. |
+| Projection | Transforms events into a data representation suitable for querying. |
+| Read model | The data structure and API serving one or more read needs. |
+| Projector | The listener or component that processes events to update a projection. |
 
-Một event có thể cập nhật nhiều projection khác nhau. OrderPlaced có thể cập nhật danh sách đơn hàng của khách, số liệu doanh thu theo ngày và một read model phục vụ màn hình vận hành. Mỗi projection có mục đích, cấu trúc và nhịp cập nhật riêng.
+A single event can update multiple different projections. OrderPlaced can update a customer's order list, daily revenue metrics, and a read model serving an operations screen. Each projection has its own purpose, structure, and update cadence.
 
-## 2. Vì sao xây dựng read model từ event?
+## 2. Why build read models from events?
 
-Trong một hệ thống chia module, mỗi module sở hữu dữ liệu và quy tắc nghiệp vụ của mình. Một màn hình tổng hợp có thể cần dữ liệu từ Order, Customer và Payment. Nếu API truy vấn gọi trực tiếp repository nội bộ của cả ba module, nó tạo phụ thuộc vào cấu trúc lưu trữ và làm ranh giới module khó thay đổi.
+In a modular system, each module owns its own data and business rules. A composite screen may require data from Order, Customer, and Payment. If the query API calls the internal repositories of all three modules directly, it creates coupling to their storage schemas and makes module boundaries harder to change.
 
-Thay vào đó, mỗi module công bố event có ý nghĩa ổn định. Một module hoặc thành phần query nhận event và duy trì read model của riêng nó. API đọc chỉ truy vấn read model.
+Instead, each module publishes events with stable semantics. A query module or component receives those events and maintains its own read model. The read API only queries the read model.
 
-Lợi ích thường gặp:
+Common benefits:
 
-- Truy vấn được tối ưu cho màn hình hoặc use case cụ thể.
-- Giảm số lần join hoặc gọi đồng bộ nhiều module trong đường đọc.
-- Module query có thể chọn cấu trúc dữ liệu riêng mà không thay đổi write model.
-- Một event có thể nuôi nhiều projection độc lập.
-- Read model có thể được xây dựng lại từ nguồn event bền vững hoặc dữ liệu snapshot phù hợp.
+- Queries are optimized for a specific screen or use case.
+- Fewer joins or synchronous cross-module calls on the read path.
+- The query module can choose its own data structure without changing the write model.
+- A single event can feed multiple independent projections.
+- Read models can be rebuilt from a durable event source or appropriate snapshot data.
 
-Đổi lại, read model được cập nhật bất đồng bộ nên có thể trễ hơn write model. Đây là tính nhất quán cuối cùng (eventual consistency). API và giao diện cần chấp nhận hoặc thể hiện độ trễ đó thay vì giả định dữ liệu đọc thay đổi tức thì cùng transaction ghi.
+In return, because read models are updated asynchronously, they can lag behind the write model. This is eventual consistency. APIs and UIs must accept or surface that delay rather than assuming read data changes instantaneously in the same write transaction.
 
-## 3. Luồng từ event đến projection
+## 3. Flow from event to projection
 
-Giả sử Order công bố OrderConfirmed sau khi transaction xác nhận đơn hàng commit. Module OrderSummary lắng nghe event và cập nhật projection danh sách đơn hàng.
+Suppose Order publishes OrderConfirmed after the order confirmation transaction commits. The OrderSummary module listens for the event and updates the order list projection.
 
 ~~~mermaid
 sequenceDiagram
@@ -48,26 +48,26 @@ sequenceDiagram
     participant P as Projection database
     participant Q as Query API
 
-    O->>O: Cập nhật đơn hàng
-    O->>R: Publish OrderConfirmed trong transaction
+    O->>O: Update order
+    O->>R: Publish OrderConfirmed in transaction
     O->>O: Commit transaction
-    R-->>L: Giao event sau commit
-    L->>P: Upsert read model trong transaction riêng
+    R-->>L: Deliver event after commit
+    L->>P: Upsert read model in separate transaction
     P-->>L: Commit projection
-    L->>R: Xác nhận listener hoàn tất
-    Q->>P: Đọc danh sách đơn hàng
-    P-->>Q: Trả projection
+    L->>R: Mark listener complete
+    Q->>P: Read order list
+    P-->>Q: Return projection
 ~~~
 
-Luồng minh họa cho thấy việc cập nhật write model và read model thuộc hai transaction khác nhau. Event Publication Registry có thể theo dõi publication đến transactional listener nội bộ; nó không biến hai transaction đó thành một transaction database duy nhất.
+The diagram illustrates that updating the write model and updating the read model belong to two separate transactions. The Event Publication Registry can track publications to internal transactional listeners; it does not combine those two transactions into a single database transaction.
 
-Nếu listener thất bại trước khi projection commit, lần xử lý có thể được recovery theo cơ chế publication đã cấu hình. Nếu projection commit thành công nhưng tiến trình dừng trước khi publication được đánh dấu hoàn tất, event có thể được giao lại. Vì vậy, projector phải xử lý duplicate an toàn.
+If the listener fails before the projection commits, processing can be recovered according to the configured publication mechanism. If the projection commits successfully but the process stops before the publication is marked complete, the event may be redelivered. Therefore, a projector must handle duplicates safely.
 
-## 4. Thiết kế event đủ dữ liệu cho projection
+## 4. Designing events with sufficient data for projections
 
-Projector chỉ có thể cập nhật read model khi event mang đủ thông tin hoặc có thể truy xuất bổ sung qua API công khai. Hãy xác định projection cần hiển thị những field nào rồi thiết kế event contract tương ứng.
+A projector can only update a read model when the event carries enough information or can retrieve additional data via a public API. Identify which fields the projection needs to display and design the event contract accordingly.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderConfirmed(
@@ -81,24 +81,24 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Các field có ý nghĩa:
+Meaningful fields:
 
-| Field | Vì sao cần |
+| Field | Why it is needed |
 | --- | --- |
-| eventId | Nhận diện event để chống xử lý trùng. |
-| orderId | Khóa của đối tượng trong projection. |
-| customerId | Hỗ trợ truy vấn đơn hàng theo khách hàng. |
-| total và currency | Cung cấp dữ liệu hiển thị mà không cần đọc bảng nội bộ Order. |
-| aggregateVersion | Phát hiện event cũ hoặc event đến sai thứ tự nếu phiên bản được tăng đơn điệu. |
-| occurredAt | Thời điểm nghiệp vụ xảy ra, phục vụ hiển thị và điều tra. |
+| eventId | Identifies the event to prevent duplicate processing. |
+| orderId | Key of the entity in the projection. |
+| customerId | Supports querying orders by customer. |
+| total and currency | Provides display data without reading internal Order tables. |
+| aggregateVersion | Detects stale or out-of-order events if the version increases monotonically. |
+| occurredAt | Timestamp when the business event occurred, for display and investigation. |
 
-Không nên đưa toàn bộ entity hoặc object graph của write model vào event. Payload quá lớn, chứa quan hệ lazy hoặc field nội bộ sẽ làm consumer phụ thuộc vào implementation của module phát. Hãy công bố một DTO ổn định, chỉ chứa dữ liệu mà consumer được phép sử dụng.
+Avoid putting the entire write-model entity or object graph into an event. Overly large payloads containing lazy relationships or internal fields couple consumers to the publisher's implementation. Publish a stable DTO containing only the data consumers are permitted to use.
 
-Nếu event chỉ mang orderId và projector phải gọi API Order để tải toàn bộ trạng thái hiện tại, read model có thể vẫn hoạt động nhưng phát sinh coupling và tải truy vấn bổ sung. Cách này phù hợp khi payload lớn hoặc dữ liệu thay đổi nhạy cảm; cần cân nhắc snapshot event, API truy vấn công khai và cách xử lý khi trạng thái đã tiến xa hơn event đang được xử lý.
+If an event carries only orderId and the projector must call an Order API to load the full current state, the read model can still work, but it introduces coupling and extra query load. This approach fits when payloads are large or data changes are sensitive; consider snapshot events, public query APIs, and how to handle cases where state has advanced past the event being processed.
 
-## 5. Cập nhật projection trong Spring Modulith
+## 5. Updating projections in Spring Modulith
 
-Module OrderSummary có thể đăng ký listener cho OrderConfirmed. Listener chuyển event vào service sở hữu transaction cập nhật read model:
+The OrderSummary module can register a listener for OrderConfirmed. The listener forwards the event to a service that owns the transaction for updating the read model:
 
 ~~~java
 @Component
@@ -114,7 +114,7 @@ class OrderSummaryProjector {
 }
 ~~~
 
-Service cập nhật projection:
+The service updating the projection:
 
 ~~~java
 @Service
@@ -137,20 +137,20 @@ class OrderSummaryProjectionService {
 }
 ~~~
 
-Đoạn code thể hiện ranh giới trách nhiệm; phương thức upsert là API repository minh họa và cần được triển khai phù hợp với database được chọn. Khi dùng @ApplicationModuleListener, Spring Modulith cung cấp listener bất đồng bộ và transaction xử lý theo cơ chế của annotation. Nếu dùng @TransactionalEventListener trực tiếp, hãy chọn phase phù hợp, thường là AFTER_COMMIT, và cấu hình transaction cho phần cập nhật read model.
+The code illustrates responsibility boundaries; the upsert method is an illustrative repository API and must be implemented appropriately for the chosen database. When using @ApplicationModuleListener, Spring Modulith provides an asynchronous listener and a transaction handled according to the annotation's mechanism. If using @TransactionalEventListener directly, choose the appropriate phase, typically AFTER_COMMIT, and configure a transaction for the read-model update.
 
-Repository nên cập nhật hàng projection theo khóa ổn định, thường là orderId. Nếu hàng chưa tồn tại thì tạo mới; nếu đã tồn tại thì cập nhật theo quy tắc phiên bản. Không để hai projector cùng ghi một read model nếu chưa xác định rõ quyền sở hữu và cơ chế phối hợp.
+The repository should update the projection row by a stable key, typically orderId. If the row does not exist yet, insert it; if it already exists, update it according to version rules. Do not let two projectors write to the same read model without clearly defining ownership and coordination mechanisms.
 
-## 6. Idempotency và event đến lặp
+## 6. Idempotency and duplicate events
 
-Event Publication Registry có thể resubmit publication chưa hoàn tất. Ngoài ra, event có thể được phát lại từ broker hoặc nguồn lưu trữ. Một projector phải an toàn khi nhận cùng event nhiều lần.
+The Event Publication Registry can resubmit incomplete publications. In addition, events may be replayed from a broker or storage source. A projector must be safe when receiving the same event multiple times.
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-1. **Idempotent upsert:** áp dụng cùng một event nhiều lần vẫn cho ra cùng một projection state.
-2. **Inbox/deduplication:** lưu eventId đã xử lý và thay đổi projection trong cùng transaction; unique constraint ngăn event được áp dụng lần nữa.
+1. **Idempotent upsert:** applying the same event multiple times yields the exact same projection state.
+2. **Inbox/deduplication:** store processed eventId values and update the projection in the same transaction; a unique constraint prevents the event from being applied again.
 
-Ví dụ, nếu OrderConfirmed chỉ đặt trạng thái projection thành CONFIRMED và ghi total, việc chạy lại cùng event có thể không gây thay đổi thêm. Nhưng nếu projector cộng dồn doanh thu bằng câu lệnh tăng tổng tiền, chạy lại sẽ làm số liệu sai. Với phép cộng dồn, cần lưu eventId đã áp dụng hoặc dùng một chiến lược tổng hợp có thể tính lại.
+For example, if OrderConfirmed simply sets the projection status to CONFIRMED and writes total, re-running the same event may cause no further change. However, if the projector accumulates revenue using an increment statement, re-running it will corrupt the numbers. For cumulative aggregations, you need to store applied eventId values or use an aggregation strategy that can be recomputed.
 
 ~~~sql
 CREATE TABLE processed_projection_events (
@@ -159,126 +159,126 @@ CREATE TABLE processed_projection_events (
 );
 ~~~
 
-Trong cùng transaction, projector ghi eventId vào bảng inbox và cập nhật projection. Nếu insert vi phạm unique constraint, event đã được áp dụng trước đó; projector có thể kết thúc như một lần xử lý thành công. Không ghi inbox ở transaction riêng trước khi cập nhật projection, vì crash giữa hai thao tác có thể làm mất thay đổi read model nhưng khiến event bị coi là đã xử lý.
+Within the same transaction, the projector inserts eventId into the inbox table and updates the projection. If the insert violates the unique constraint, the event was already applied earlier; the projector can finish as a successful processing attempt. Do not write to the inbox in a separate transaction before updating the projection, because a crash between the two operations can lose the read model update while marking the event as processed.
 
-## 7. Thứ tự event và cập nhật cũ
+## 7. Event ordering and stale updates
 
-Một aggregate có thể phát nhiều event liên tiếp: OrderPlaced, OrderConfirmed rồi OrderShipped. Listener bất đồng bộ hoặc cơ chế retry có thể khiến event đến không theo thứ tự mong muốn. Nếu projector chỉ ghi đè theo thứ tự nhận, event cũ có thể làm read model quay về trạng thái trước.
+An aggregate may emit multiple consecutive events: OrderPlaced, OrderConfirmed, then OrderShipped. Asynchronous listeners or retry mechanisms can cause events to arrive out of the expected order. If the projector simply overwrites in arrival order, an older event can revert the read model to a previous state.
 
-Hãy đưa aggregateVersion hoặc sequence tăng đơn điệu vào event. Projection lưu phiên bản mới nhất đã áp dụng. Khi nhận event:
+Include a monotonically increasing aggregateVersion or sequence in the event. The projection stores the latest applied version. When receiving an event:
 
-- Nếu version mới lớn hơn version đang lưu và không vi phạm quy tắc nghiệp vụ, áp dụng thay đổi.
-- Nếu version bằng version đã xử lý, kiểm tra duplicate theo eventId hoặc chính sách idempotency.
-- Nếu version nhỏ hơn version đang lưu, bỏ qua như event cũ hoặc ghi nhận để điều tra.
-- Nếu phát hiện thiếu version ở một luồng yêu cầu đầy đủ thứ tự, đánh dấu projection cần đồng bộ lại thay vì âm thầm bỏ qua khoảng trống.
+- If the new version is greater than the stored version and does not violate business rules, apply the change.
+- If the version equals the already processed version, check for duplicates by eventId or the idempotency policy.
+- If the version is less than the stored version, ignore it as a stale event or record it for investigation.
+- If a missing version is detected in a stream requiring strict ordering, mark the projection as needing resynchronization rather than silently skipping the gap.
 
-Không phải mọi projection đều cần thứ tự tuyệt đối. Một read model chỉ lưu thời điểm event mới nhất có thể dùng điều kiện cập nhật theo version. Một projection tính tổng hoặc chuyển trạng thái theo chuỗi có thể cần phát hiện gap và xử lý tuần tự theo aggregate key.
+Not every projection requires strict ordering. A read model that only stores the timestamp of the latest event can use a conditional update based on version. A projection computing totals or sequential state transitions may need gap detection and sequential processing per aggregate key.
 
-## 8. Eventual consistency và trải nghiệm truy vấn
+## 8. Eventual consistency and query experience
 
-Sau khi write model commit, listener có thể cần thêm thời gian để cập nhật projection. Trong khoảng đó, lệnh ghi trả về thành công nhưng truy vấn read model vẫn hiển thị trạng thái cũ. API nên định nghĩa rõ hành vi này.
+After the write model commits, a listener may need additional time to update the projection. During that window, the write command returns success while querying the read model still shows the old state. The API should clearly define this behavior.
 
-Một số lựa chọn:
+Several options:
 
-- Trả về resource ID và trạng thái xử lý, để client truy vấn lại sau.
-- Trả về trạng thái pending hoặc projectionVersion nếu use case cần theo dõi tiến độ.
-- Dùng read-your-writes fallback: ngay sau khi ghi, trả dữ liệu từ write model hoặc dữ liệu trong response command thay vì chờ projection.
-- Hiển thị thời điểm cập nhật cuối của read model để người dùng hiểu dữ liệu có thể trễ.
+- Return the resource ID and processing status so the client can query again later.
+- Return a pending status or projectionVersion if the use case needs progress tracking.
+- Use a read-your-writes fallback: immediately after writing, return data from the write model or data in the command response instead of waiting for the projection.
+- Display the read model's last updated timestamp so users understand the data may lag.
 
-Không nên thêm delay cố định rồi giả định projection chắc chắn đã cập nhật. Độ trễ phụ thuộc tải, listener, database và retry. Nếu cần chờ projection, dùng tín hiệu hoặc điều kiện có timeout rõ ràng, không polling vô hạn.
+Do not add a fixed delay and assume the projection has definitely updated. Latency depends on load, listeners, the database, and retries. If you must wait for a projection, use a signal or condition with a clear timeout, never infinite polling.
 
-## 9. Nhiều projection từ cùng một event
+## 9. Multiple projections from the same event
 
-Một event có thể phục vụ nhiều read model với mục đích khác nhau. Ví dụ OrderConfirmed có thể cập nhật:
+A single event can serve multiple read models with different purposes. For example, OrderConfirmed can update:
 
-| Projection | Tối ưu cho câu hỏi |
+| Projection | Optimized for the question |
 | --- | --- |
-| CustomerOrderList | Khách hàng có những đơn hàng nào và trạng thái hiện tại? |
-| DailySalesSummary | Doanh thu theo ngày và tiền tệ là bao nhiêu? |
-| OperationsOrderBoard | Đơn hàng nào cần nhân viên vận hành theo dõi? |
-| OrderSearchDocument | Đơn hàng phù hợp với bộ lọc tìm kiếm nào? |
+| CustomerOrderList | Which orders does the customer have and what is their current status? |
+| DailySalesSummary | What is the revenue by day and currency? |
+| OperationsOrderBoard | Which orders need follow-up by operations staff? |
+| OrderSearchDocument | Which orders match a given search filter? |
 
-Mỗi projection nên có projector và storage contract riêng. Nếu một projector lỗi, projection khác vẫn có thể cập nhật độc lập. Không nên gộp mọi read model vào một listener khổng lồ vì mỗi use case có thể có quy tắc cập nhật, tốc độ và chính sách phục hồi khác nhau.
+Each projection should have its own projector and storage contract. If one projector fails, the other projections can still update independently. Do not lump all read models into a single giant listener because each use case may have different update rules, speeds, and recovery policies.
 
-Khi một projection phụ thuộc nhiều event type, hãy xác định cách kết hợp dữ liệu. Ví dụ CustomerOrderList có thể cần OrderConfirmed và PaymentCaptured. Nếu hai event đến khác thứ tự, projector phải xử lý trạng thái tạm thời, giữ thông tin cần thiết hoặc chỉ công bố trạng thái tổng hợp khi đủ điều kiện.
+When a projection depends on multiple event types, define how data is combined. For example, CustomerOrderList may need OrderConfirmed and PaymentCaptured. If the two events arrive out of order, the projector must handle intermediate states, retain required information, or only expose the combined state once all conditions are met.
 
-## 10. Xóa, hủy và dữ liệu không còn tồn tại
+## 10. Deletions, cancellations, and data that no longer exists
 
-Projection phải phản ánh các thay đổi vòng đời, không chỉ event tạo mới. Khi đơn hàng bị hủy, OrderCancelled có thể chuyển trạng thái projection thành CANCELLED. Khi dữ liệu cần bị xóa, hãy xác định projection dùng tombstone, xóa vật lý hay giữ bản ghi đã ẩn theo chính sách nghiệp vụ và pháp lý.
+Projections must reflect lifecycle changes, not just creation events. When an order is cancelled, OrderCancelled can transition the projection status to CANCELLED. When data needs to be deleted, decide whether the projection uses a tombstone, physical deletion, or keeps a hidden record according to business and legal policies.
 
-Nếu event chỉ thông báo một entity đã bị xóa mà không mang khóa định danh, projector có thể không biết cần xóa hàng nào. Event xóa nên chứa identifier ổn định và thông tin cần thiết để cập nhật projection. Nếu projection được lưu ở search index hoặc cache, cần có cơ chế xóa tương ứng và retry khi hệ thống đích không sẵn sàng.
+If an event only notifies that an entity was deleted without carrying an identifying key, the projector may not know which row to delete. Deletion events should include a stable identifier and the information needed to update the projection. If the projection is stored in a search index or cache, provide a corresponding deletion mechanism and retry logic when the target system is unavailable.
 
-Không nên xóa projection chỉ vì một event đến trễ. Dùng aggregateVersion hoặc timestamp có quy tắc rõ ràng để tránh một event cũ tái tạo dữ liệu đã bị xóa hợp lệ.
+Do not delete a projection solely because a late event arrived. Use aggregateVersion or timestamps with clear rules to prevent an old event from recreating validly deleted data.
 
-## 11. Rebuild và backfill projection
+## 11. Rebuilding and backfilling projections
 
-Read model có thể cần xây dựng lại khi thay đổi cấu trúc truy vấn, sửa lỗi projector hoặc bổ sung field mới. Có thể rebuild từ event history nếu ứng dụng có nguồn lưu event bền vững, đầy đủ và có khả năng đọc lại. Cũng có thể backfill từ write model qua API/export được module sở hữu công khai.
+A read model may need to be rebuilt when query structures change, projector bugs are fixed, or new fields are added. It can be rebuilt from event history if the application has a durable, complete, and replayable event source. It can also be backfilled from the write model via an API/export exposed publicly by the owning module.
 
-Spring Modulith Event Publication Registry là registry theo dõi trạng thái giao event đến listener; không nên coi nó là event store lưu toàn bộ lịch sử nghiệp vụ để replay projection từ đầu. Publication completed có thể được dọn theo retention policy, và registry không được thiết kế để thay thế một event log đầy đủ.
+The Spring Modulith Event Publication Registry is a registry that tracks event delivery status to listeners; it should not be treated as an event store holding complete business history for replaying projections from scratch. Completed publications may be purged by retention policies, and the registry is not designed to replace a full event log.
 
-Một quy trình rebuild có kiểm soát thường gồm:
+A controlled rebuild process typically consists of:
 
-1. Tạo bảng/index projection mới hoặc namespace version mới.
-2. Chọn nguồn dữ liệu đầy đủ: event store, snapshot kết hợp event log hoặc API backfill.
-3. Chạy projector theo thứ tự và lưu checkpoint/sequence đã xử lý.
-4. Trong khi backfill, xử lý các event mới phát sinh bằng cơ chế catch-up để tránh khoảng trống.
-5. So sánh số lượng, tổng hợp và một số bản ghi mẫu với nguồn nghiệp vụ.
-6. Chuyển query sang projection mới sau khi đạt điều kiện kiểm tra.
-7. Giữ phương án quay lại hoặc xóa projection cũ sau thời gian ổn định.
+1. Create a new projection table/index or a new versioned namespace.
+2. Choose a complete data source: event store, snapshot combined with event log, or backfill API.
+3. Run the projector in order and save the processed checkpoint/sequence.
+4. During backfill, handle newly arriving events with a catch-up mechanism to avoid gaps.
+5. Compare counts, aggregates, and sample records against the business source.
+6. Switch queries to the new projection after passing verification checks.
+7. Keep a rollback option or delete the old projection after a stabilization period.
 
-Nếu nguồn replay không bảo đảm thứ tự hoặc có thể phát lại duplicate, projector vẫn cần idempotency và version checks. Không dùng publication registry làm nguồn backfill duy nhất.
+If the replay source does not guarantee ordering or can redeliver duplicates, the projector still needs idempotency and version checks. Do not use the publication registry as the sole backfill source.
 
-## 12. Kiểm thử projection
+## 12. Testing projections
 
-Unit test cho projector nên xác minh event tạo mới, cập nhật, hủy và xử lý duplicate. Integration test cần kiểm tra transaction, event dispatch và persistence để phát hiện lỗi chỉ xuất hiện khi listener bất đồng bộ hoặc khi transaction rollback.
+Unit tests for a projector should verify creation, update, cancellation events, and duplicate handling. Integration tests should check transactions, event dispatch, and persistence to catch bugs that only appear with asynchronous listeners or when a transaction rolls back.
 
-Các tình huống nên bao phủ:
+Scenarios to cover:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Event tạo mới | Projection được tạo với đúng dữ liệu. |
-| Event cập nhật | Projection thay đổi theo quy tắc của use case. |
-| Event trùng | Không cộng dồn hoặc tạo side effect lần hai. |
-| Event cũ đến muộn | Version guard ngăn projection lùi trạng thái. |
-| Event thiếu dữ liệu | Projector xử lý lỗi có kiểm soát và ghi nhận chẩn đoán. |
-| Transaction listener rollback | Projection không bị ghi một phần; publication còn khả năng recovery. |
-| Nhiều projector | Mỗi read model được cập nhật độc lập theo hợp đồng của nó. |
-| Xóa hoặc hủy | Projection được ẩn, xóa hoặc chuyển trạng thái đúng chính sách. |
-| Rebuild/backfill | Kết quả rebuild khớp nguồn dữ liệu theo các invariant đã chọn. |
-| Restart/retry | Checkpoint và idempotency ngăn mất hoặc áp dụng trùng dữ liệu. |
+| Creation event | Projection is created with the correct data. |
+| Update event | Projection changes according to the use case rules. |
+| Duplicate event | No double accumulation or second side effect occurs. |
+| Late stale event | Version guard prevents the projection from rolling back state. |
+| Event with missing data | Projector handles the error gracefully and records diagnostics. |
+| Listener transaction rollback | Projection is not partially written; publication remains recoverable. |
+| Multiple projectors | Each read model is updated independently according to its contract. |
+| Deletion or cancellation | Projection is hidden, deleted, or transitioned according to policy. |
+| Rebuild/backfill | Rebuild output matches the data source under the chosen invariants. |
+| Restart/retry | Checkpoints and idempotency prevent lost or doubly applied data. |
 
-Đối với read model tổng hợp, hãy kiểm tra cả tổng số và các invariant nghiệp vụ. Ví dụ tổng doanh thu theo ngày phải bằng tổng các giao dịch hợp lệ trong tập dữ liệu kiểm thử, không chỉ xác minh rằng một event đã gọi repository.
+For aggregated read models, check both totals and business invariants. For example, daily revenue must equal the sum of valid transactions in the test dataset, not merely verifying that an event invoked the repository.
 
-## 13. Quan sát và vận hành read model
+## 13. Observing and operating read models
 
-Một projection có thể chậm dù Kafka hoặc publisher vẫn hoạt động bình thường. Theo dõi riêng từng projector giúp tìm đúng điểm nghẽn.
+A projection can lag even while Kafka or the publisher is operating normally. Monitoring each projector individually helps pinpoint the exact bottleneck.
 
-Các tín hiệu hữu ích gồm:
+Useful signals include:
 
-- Độ trễ từ occurredAt hoặc publication time đến lúc projection cập nhật.
-- Số publication incomplete theo listener và tuổi của publication lâu nhất.
-- Tỷ lệ exception, retry và duplicate bị phát hiện.
-- Số event được áp dụng, bỏ qua do version cũ hoặc đưa vào trạng thái cần đồng bộ lại.
-- Thời điểm và version/checkpoint cuối cùng của projection.
-- Số hàng hoặc document trong read model và kết quả kiểm tra invariant.
+- Lag from occurredAt or publication time until the projection is updated.
+- Count of incomplete publications per listener and age of the oldest publication.
+- Exception rate, retries, and detected duplicates.
+- Counts of events applied, skipped due to stale version, or flagged as needing resynchronization.
+- Timestamp and latest version/checkpoint of the projection.
+- Row or document count in the read model and invariant check results.
 
-Log nên có eventId, aggregateId, aggregateVersion, projectionName và correlationId. Những trường này giúp nối lỗi listener với bản ghi projection. Tránh ghi toàn bộ payload hoặc dữ liệu nhạy cảm vào log.
+Logs should include eventId, aggregateId, aggregateVersion, projectionName, and correlationId. These fields help correlate listener errors with projection records. Avoid logging full payloads or sensitive data.
 
-Khi điều tra projection không cập nhật, kiểm tra event đã được phát chưa, publication đến listener có trạng thái gì, listener có được gọi không, projector có ném exception không, transaction có commit không, version guard có bỏ qua event không và query API có đọc đúng projection/index không.
+When investigating a projection that is not updating, check whether the event was published, the status of the publication to the listener, whether the listener was invoked, whether the projector threw an exception, whether the transaction committed, whether the version guard skipped the event, and whether the query API is reading the right projection/index.
 
-## 14. Checklist thiết kế projection từ event
+## 14. Checklist for designing projections from events
 
-- Read model phục vụ một hoặc nhiều use case đọc được xác định rõ.
-- Event contract có identifier và dữ liệu đủ để cập nhật projection.
-- Projection được sở hữu bởi module/query component có trách nhiệm rõ ràng.
-- Projector cập nhật read model trong transaction cục bộ.
-- Upsert hoặc inbox giúp xử lý event lặp an toàn.
-- Aggregate version hoặc sequence bảo vệ projection khỏi event cũ và sai thứ tự.
-- API và giao diện chấp nhận eventual consistency hoặc có read-your-writes strategy rõ ràng.
-- Các projection khác nhau có projector và chính sách phục hồi phù hợp.
-- Event hủy/xóa có identifier và quy tắc cập nhật read model.
-- Rebuild dùng nguồn lịch sử hoặc backfill đầy đủ; không coi Publication Registry là event store.
-- Integration test bao phủ commit, rollback, duplicate, ordering, retry và rebuild.
-- Dashboard theo dõi độ trễ, lỗi và checkpoint của từng projection.
+- The read model serves one or more clearly defined read use cases.
+- The event contract contains identifiers and sufficient data to update the projection.
+- The projection is owned by a module/query component with clear responsibility.
+- The projector updates the read model within a local transaction.
+- Upsert or an inbox ensures duplicate events are handled safely.
+- Aggregate version or sequence protects the projection from stale and out-of-order events.
+- APIs and UIs accept eventual consistency or have a clear read-your-writes strategy.
+- Different projections have their own projectors and appropriate recovery policies.
+- Cancellation/deletion events include identifiers and read-model update rules.
+- Rebuilds use a full history source or backfill; do not treat the Publication Registry as an event store.
+- Integration tests cover commit, rollback, duplicates, ordering, retries, and rebuilds.
+- Dashboards track lag, errors, and checkpoints for each projection.
 
-Projection từ event giúp tách mô hình ghi nghiệp vụ khỏi cấu trúc dữ liệu phục vụ truy vấn. Khi event có hợp đồng ổn định, projector idempotent, thứ tự được kiểm soát và read model có chiến lược rebuild rõ ràng, các module có thể cung cấp trải nghiệm đọc nhanh mà vẫn giữ ranh giới sở hữu dữ liệu và khả năng phục hồi của giao tiếp bằng application events.
+Projections from events decouple the business write model from the data structures serving queries. When events have stable contracts, projectors are idempotent, ordering is controlled, and read models have a clear rebuild strategy, modules can deliver fast read experiences while preserving data ownership boundaries and the resilience of application-event communication.

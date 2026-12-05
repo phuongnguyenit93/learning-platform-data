@@ -1,36 +1,36 @@
-# Kiểm tra thuộc tính, đổi định danh, invalidate và cookie không hợp lệ
+# Checking Attributes, Changing Identifiers, Invalidating, and Invalid Cookies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Session thay cách lưu trữ HttpSession để phiên có thể tồn tại ngoài bộ nhớ của một instance Spring, chẳng hạn trong Redis hoặc JDBC. Khi kiểm thử Servlet session, cần xác minh dữ liệu thuộc tính được lưu và khôi phục đúng, định danh phiên được đổi đúng thời điểm, thao tác invalidate làm phiên mất hiệu lực và cookie không hợp lệ không thể khôi phục trạng thái xác thực.
+Spring Session changes how `HttpSession` is stored so sessions can exist outside the memory of a single Spring instance, such as in Redis or JDBC. When testing Servlet sessions, you need to verify that attribute data is saved and restored properly, that the session identifier is rotated at the right time, that invalidation renders the session unusable, and that invalid cookies cannot restore authenticated state.
 
-Một test chỉ kiểm tra response thành công chưa đủ. Cần theo dõi Session ID qua các request, gửi lại cookie từ client, kiểm tra trạng thái sau khi đổi ID hoặc invalidate và xác minh hành vi khi client gửi một ID không tồn tại hoặc đã hết hạn.
+A test that only checks for a successful response is not enough. You must track the Session ID across requests, resend the cookie from the client, verify state after an ID change or invalidation, and confirm the behavior when a client sends a non-existent or expired ID.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm thử tạo session, đọc, cập nhật, liệt kê và xóa thuộc tính.
-- Xác minh thuộc tính còn nguyên sau request kế tiếp và sau khi đổi Session ID.
-- Phân biệt đổi ID bằng Servlet API với invalidate rồi tạo session mới.
-- Kiểm thử Spring Security session fixation protection ở luồng đăng nhập.
-- Xác minh ID cũ không còn tải được session sau khi đổi định danh.
-- Kiểm thử invalidate, cookie hết hạn và repository không còn phiên hoạt động.
-- Kiểm tra cookie thiếu, ID không tồn tại, ID hết hạn và giá trị cookie sai định dạng.
-- Phân biệt hành vi của Servlet container, Spring Session và Spring Security.
-- Viết integration test bằng MockMvc với filter chain thật và repository Redis/JDBC.
-- Tránh log Session ID, cookie hoặc thuộc tính nhạy cảm trong test và CI.
+- Test session creation and reading, updating, listing, and removing attributes.
+- Verify attributes remain intact on the next request and after changing the Session ID.
+- Distinguish changing the ID via the Servlet API from invalidating and creating a new session.
+- Test Spring Security session fixation protection in the login flow.
+- Verify the old ID can no longer load the session after identifier rotation.
+- Test invalidation, expired cookies, and ensuring no active session remains in the repository.
+- Test missing cookies, non-existent IDs, expired IDs, and malformed cookie values.
+- Distinguish the behaviors of the Servlet container, Spring Session, and Spring Security.
+- Write integration tests using MockMvc with a real filter chain and a Redis/JDBC repository.
+- Avoid logging Session IDs, cookies, or sensitive attributes in tests and CI.
 
-## 1. Các lớp cần kiểm thử
+## 1. Layers to test
 
-Một request Servlet đi qua nhiều thành phần trước khi controller nhận được HttpSession:
+A Servlet request passes through multiple components before a controller receives `HttpSession`:
 
-1. Client gửi cookie hoặc header chứa Session ID.
-2. Spring Session filter phân giải định danh và tải session từ repository.
-3. Request wrapper cung cấp giao diện HttpSession cho ứng dụng.
-4. Spring Security có thể tải SecurityContext từ session.
-5. Controller hoặc service đọc và thay đổi thuộc tính.
-6. Khi request kết thúc, Spring Session lưu thay đổi và cập nhật cookie nếu cần.
+1. The client sends a cookie or header containing the Session ID.
+2. The Spring Session filter resolves the identifier and loads the session from the repository.
+3. The request wrapper provides the `HttpSession` interface to the application.
+4. Spring Security may load the `SecurityContext` from the session.
+5. The controller or service reads and modifies attributes.
+6. When the request finishes, Spring Session saves changes and updates the cookie if needed.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -41,32 +41,32 @@ sequenceDiagram
     participant A as Servlet Controller
 
     C->>F: Request + SESSION cookie
-    F->>R: Tìm session theo ID
-    R-->>F: Session hoặc không tìm thấy
-    F->>S: Request đã bọc HttpSession
-    S->>A: Chuyển request
-    A->>A: Đọc/đặt/xóa thuộc tính
+    F->>R: Find session by ID
+    R-->>F: Session or not found
+    F->>S: Wrapped request with HttpSession
+    S->>A: Forward request
+    A->>A: Read/set/remove attributes
     A-->>S: Response
-    S-->>F: Hoàn tất filter chain
-    F->>R: Lưu hoặc xóa session
-    F-->>C: Response + Set-Cookie nếu cần
+    S-->>F: Complete filter chain
+    F->>R: Save or delete session
+    F-->>C: Response + Set-Cookie if needed
 ~~~
 
-Mỗi lớp có thể tạo ra lỗi khác nhau:
+Each layer can produce different failures:
 
-| Lớp | Điều cần xác minh |
+| Layer | What to verify |
 |---|---|
-| Servlet API | Hành vi getSession, getAttribute, setAttribute, removeAttribute, changeSessionId, invalidate |
-| Spring Session | Đọc/ghi repository, cập nhật ID, xóa phiên, expiration |
-| Spring Security | Khôi phục SecurityContext, session fixation protection, logout |
-| Cookie resolver | Tên cookie, giá trị, Path, Domain, Secure, HttpOnly, SameSite |
-| Client/test harness | Giữ cookie giữa request và gửi lại đúng cookie mới nhất |
+| Servlet API | Behavior of `getSession`, `getAttribute`, `setAttribute`, `removeAttribute`, `changeSessionId`, `invalidate` |
+| Spring Session | Repository reads/writes, ID updates, session deletion, expiration |
+| Spring Security | Restoring `SecurityContext`, session fixation protection, logout |
+| Cookie resolver | Cookie name, value, `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite` |
+| Client/test harness | Retaining cookies across requests and resending the latest cookie |
 
-Test tốt cần biết đang xác minh lớp nào. Ví dụ, cookie bị trình duyệt từ chối vì Secure khác với server từ chối một Session ID không tồn tại.
+Good tests know which layer they are verifying. For example, a cookie rejected by a browser because of `Secure` is different from the server rejecting a non-existent Session ID.
 
-## 2. Chuẩn bị môi trường kiểm thử Servlet
+## 2. Preparing the Servlet testing environment
 
-Để kiểm tra tích hợp Spring Session, hãy dùng application context có cấu hình Servlet filter thật. Với Spring Boot, một cấu hình phổ biến là:
+To test Spring Session integration, use an application context with the real Servlet filter configuration. With Spring Boot, a common setup is:
 
 ~~~java
 @SpringBootTest
@@ -77,21 +77,21 @@ class SessionServletIntegrationTests {
 }
 ~~~
 
-**@SpringBootTest** nạp application context đầy đủ. **@AutoConfigureMockMvc** tạo MockMvc với các filter đã được đăng ký trong ứng dụng, bao gồm Spring Session và Spring Security nếu cấu hình hiện diện.
+**@SpringBootTest** loads the full application context. **@AutoConfigureMockMvc** creates MockMvc with the filters registered in the application, including Spring Session and Spring Security if configured.
 
-Nếu dùng **@WebMvcTest**, auto-configuration của repository hoặc filter có thể không đầy đủ. Khi đó test có thể vô tình chạy với mock session thay vì Spring Session repository. Hãy kiểm tra filter chain và dependency thực tế.
+If you use **@WebMvcTest**, repository or filter auto-configuration may be incomplete. In that case, the test may accidentally run with a mock session instead of the Spring Session repository. Check the actual filter chain and dependencies.
 
-Không nên dùng **MockMvcBuilders.standaloneSetup** cho bài test cần xác minh Spring Session nếu chưa đăng ký đúng filter. Standalone setup không tự bảo đảm toàn bộ filter của ứng dụng được nạp.
+You should not use **MockMvcBuilders.standaloneSetup** for tests intended to verify Spring Session unless you register the proper filters. Standalone setup does not automatically guarantee all application filters are loaded.
 
-### Dùng repository thật khi kiểm tra persistence
+### Use a real repository when testing persistence
 
-Có thể dùng Redis test instance hoặc Testcontainers cho Redis; với JDBC, dùng database cùng hệ quản trị production hoặc Testcontainers. Cả hai cách giúp test kiểm tra serialization, expiration và thao tác repository thật.
+You can use a Redis test instance or Testcontainers for Redis; for JDBC, use a database with the same DBMS as production or Testcontainers. Both approaches let tests verify real serialization, expiration, and repository operations.
 
-Một test với mock repository chỉ chứng minh logic mock. Nó không chứng minh Spring Session Redis/JDBC thực sự lưu thuộc tính, đổi ID hoặc xóa session đúng cách.
+A test with a mocked repository only proves mock logic. It does not prove Spring Session Redis/JDBC actually saves attributes, changes IDs, or deletes sessions properly.
 
-## 3. Tạo một session và kiểm tra thuộc tính
+## 3. Creating a session and checking attributes
 
-Servlet API cho phép tạo session khi cần bằng **request.getSession(true)** hoặc **request.getSession()**. Sau đó, ứng dụng có thể đặt thuộc tính:
+The Servlet API lets you create a session on demand via **request.getSession(true)** or **request.getSession()**. Then, the application can set attributes:
 
 ~~~java
 HttpSession session = request.getSession(true);
@@ -101,20 +101,20 @@ session.setAttribute("locale", "vi");
 session.setAttribute("cartCount", 3);
 ~~~
 
-Một test nên xác minh:
+A test should verify:
 
-- Session được tạo khi request yêu cầu tạo.
-- Response phát cookie Session ID theo resolver đang cấu hình.
-- Các thuộc tính có đúng tên và giá trị.
-- Các thuộc tính có thể đọc được trong request tiếp theo.
-- Session ID không bị thay đổi ngoài ý muốn.
-- Thuộc tính không xuất hiện trong session khác.
+- A session is created when the request asks to create one.
+- The response emits a Session ID cookie according to the configured resolver.
+- Attributes have the expected names and values.
+- Attributes can be read on the next request.
+- The Session ID is not changed unintentionally.
+- Attributes do not leak into another session.
 
-Ví dụ, nếu dùng cookie resolver mặc định của Spring Session Servlet, cookie thường có tên **SESSION**. Tuy nhiên, ứng dụng có thể cấu hình tên khác. Test nên dùng tên cookie đã được cấu hình trong ứng dụng thay vì hard-code mặc định ở nhiều nơi.
+For example, when using Spring Session Servlet's default cookie resolver, the cookie is typically named **SESSION**. However, an application can configure another name. Tests should use the cookie name configured in the application rather than hardcoding the default in multiple places.
 
-### Kiểm tra đọc thuộc tính
+### Testing attribute reads
 
-Trong request tiếp theo, gửi lại cookie nhận được từ response tạo session:
+On the next request, resend the cookie received from the session-creating response:
 
 ~~~http
 GET /test/session/attributes HTTP/1.1
@@ -122,19 +122,19 @@ Host: localhost
 Cookie: SESSION=<session-id>
 ~~~
 
-Controller đọc thuộc tính từ session hiện tại. Test xác minh **theme=dark**, **locale=vi** và **cartCount=3**. Nếu request không gửi cookie, server sẽ không khôi phục session đó.
+The controller reads attributes from the current session. The test verifies **theme=dark**, **locale=vi**, and **cartCount=3**. If the request does not send the cookie, the server will not restore that session.
 
-### Phân biệt getSession và getSession(false)
+### Distinguishing getSession and getSession(false)
 
-- **getSession()** tương đương yêu cầu lấy session hiện tại hoặc tạo mới nếu chưa có.
-- **getSession(true)** cho phép tạo mới nếu chưa có.
-- **getSession(false)** chỉ trả session hiện tại nếu đã tồn tại; không tạo session mới.
+- **getSession()** is equivalent to asking for the current session or creating a new one if none exists.
+- **getSession(true)** allows creating a new session if none exists.
+- **getSession(false)** only returns the current session if it already exists; it does not create a new one.
 
-Khi kiểm thử cookie không hợp lệ hoặc session đã invalidate, dùng **getSession(false)** để quan sát xem server có tải được session hay không. Nếu controller gọi **getSession()**, nó có thể tạo một session mới và làm test hiểu nhầm rằng cookie cũ vẫn hợp lệ.
+When testing invalid cookies or invalidated sessions, use **getSession(false)** to observe whether the server loads a session. If the controller calls **getSession()**, it may create a new session and mislead the test into thinking the old cookie is still valid.
 
-## 4. Kiểm tra setAttribute, removeAttribute và tên thuộc tính
+## 4. Testing setAttribute, removeAttribute, and attribute names
 
-Các thao tác thuộc tính cần được kiểm thử độc lập:
+Attribute operations should be tested independently:
 
 ~~~java
 session.setAttribute("theme", "dark");
@@ -145,35 +145,35 @@ Object theme = session.getAttribute("theme");
 session.removeAttribute("theme");
 ~~~
 
-Sau khi request hoàn tất, request tiếp theo phải thấy **cartCount** còn tồn tại và **theme** đã bị xóa.
+After the request completes, the next request must see that **cartCount** still exists and **theme** has been removed.
 
-Một số quy tắc cần lưu ý:
+Several rules to keep in mind:
 
-- Tên thuộc tính phân biệt chính xác theo chuỗi tên mà ứng dụng sử dụng.
-- **getAttribute(name)** trả về null nếu không có thuộc tính.
-- **removeAttribute(name)** xóa thuộc tính khỏi session.
-- Theo Servlet API, đặt thuộc tính với giá trị null có hiệu ứng loại bỏ thuộc tính.
-- **getAttributeNames()** liệt kê các tên thuộc tính đang có.
+- Attribute names match the exact string keys used by the application.
+- **getAttribute(name)** returns null if the attribute is absent.
+- **removeAttribute(name)** removes the attribute from the session.
+- Under the Servlet API, setting an attribute with a null value has the effect of removing the attribute.
+- **getAttributeNames()** lists the attribute names currently present.
 
-Không nên chỉ kiểm tra object trong cùng request, vì dữ liệu vẫn có thể nằm trong object đang ở bộ nhớ của request mà chưa được repository lưu đúng.
+You should not check the object only within the same request, because the data could still reside in the in-memory request object without being persisted properly by the repository.
 
-### Kiểm tra qua request độc lập
+### Testing across independent requests
 
-Một test theo hướng end-to-end:
+An end-to-end style test:
 
-1. Gửi request tạo session và đặt nhiều thuộc tính.
-2. Lấy cookie từ response.
-3. Gửi request thứ hai với cookie đó để đọc thuộc tính.
-4. Gửi request thứ ba để xóa một thuộc tính.
-5. Gửi request thứ tư để xác minh thuộc tính đã mất và thuộc tính khác vẫn còn.
+1. Send a request to create a session and set several attributes.
+2. Extract the cookie from the response.
+3. Send a second request with that cookie to read the attributes.
+4. Send a third request to remove one attribute.
+5. Send a fourth request to verify the removed attribute is gone and the others remain.
 
-Mỗi request phải hoàn tất trước khi gửi request kế tiếp trong test tuần tự. Khi kiểm tra cạnh tranh, cần một test riêng dùng request song song và điều khiển thứ tự thực thi.
+Each request must complete before sending the next request in a sequential test. When testing concurrency, use a separate test with parallel requests and controlled execution ordering.
 
-## 5. Kiểm tra thuộc tính có thể serialize
+## 5. Testing that attributes are serializable
 
-Spring Session Redis/JDBC thường cần chuyển thuộc tính session sang dạng lưu trữ. Object không tương thích serializer có thể khiến request lỗi khi lưu hoặc khi tải lại từ repository.
+Spring Session Redis/JDBC typically needs to convert session attributes into a storable form. Objects incompatible with the serializer can cause requests to fail when saving or when loading back from the repository.
 
-Với JDK serialization, object thường cần triển khai **Serializable** và các object lồng bên trong cũng cần tương thích:
+With JDK serialization, objects generally need to implement **Serializable** and nested objects must also be compatible:
 
 ~~~java
 public class CartSnapshot implements Serializable {
@@ -192,31 +192,31 @@ public class CartSnapshot implements Serializable {
 }
 ~~~
 
-Ví dụ lưu thuộc tính:
+Example storing the attribute:
 
 ~~~java
 session.setAttribute("cart", new CartSnapshot(3));
 ~~~
 
-Không phải mọi ứng dụng đều dùng JDK serialization. Redis có thể được cấu hình serializer khác; JDBC repository cũng có cơ chế chuyển đổi dữ liệu tùy phiên bản. Test phải dùng đúng serializer production.
+Not every application uses JDK serialization. Redis may be configured with a different serializer; the JDBC repository also has data conversion mechanisms depending on the version. Tests must use the same serializer as production.
 
-Nên có các trường hợp:
+Include cases such as:
 
-- Giá trị đơn giản như String, Integer, Boolean.
-- DTO ứng dụng được hỗ trợ bởi serializer.
-- Object lồng nhau.
-- Giá trị không thể serialize.
-- Dữ liệu session cũ được tạo từ version ứng dụng trước.
+- Simple values like String, Integer, Boolean.
+- Application DTOs supported by the serializer.
+- Nested objects.
+- Unserializable values.
+- Legacy session data created by a previous application version.
 
-Nếu serialization thất bại, test phải phát hiện rõ lỗi và xác minh ứng dụng không âm thầm coi dữ liệu chưa lưu là đã lưu.
+If serialization fails, the test must catch the error clearly and verify the application does not silently treat unsaved data as saved.
 
-Không lưu password, access token thô, dữ liệu thanh toán hoặc object lớn không cần thiết trong session.
+Do not store passwords, raw access tokens, payment details, or unnecessarily large objects in the session.
 
-## 6. Kiểm tra đổi định danh bằng Servlet API
+## 6. Testing identifier rotation with the Servlet API
 
-Servlet API cung cấp **HttpServletRequest.changeSessionId()** để thay Session ID của session hiện tại mà không cần tạo một session object mới.
+The Servlet API provides **HttpServletRequest.changeSessionId()** to change the current session's Session ID without creating a new session object.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -229,74 +229,74 @@ String oldId = session.getId();
 String newId = request.changeSessionId();
 ~~~
 
-Với Spring Session Servlet, request wrapper chuyển thao tác đổi ID đến repository. Response resolver sẽ phát định danh mới theo cấu hình cookie/header.
+With Spring Session Servlet, the request wrapper forwards the ID change to the repository. The response resolver issues the new identifier according to cookie/header configuration.
 
-Một test cần xác minh:
+A test should verify:
 
-1. Tạo session và lưu thuộc tính.
-2. Ghi nhận Session ID cũ.
-3. Gọi **changeSessionId()**.
-4. Xác minh ID mới khác ID cũ.
-5. Lấy cookie mới từ response.
-6. Gửi request tiếp theo bằng cookie mới.
-7. Xác minh thuộc tính cũ vẫn được giữ.
-8. Gửi request mới bằng ID cũ.
-9. Xác minh ID cũ không còn tải được phiên đã đổi định danh.
+1. Create a session and store attributes.
+2. Record the old Session ID.
+3. Call **changeSessionId()**.
+4. Verify the new ID differs from the old ID.
+5. Extract the new cookie from the response.
+6. Send the next request using the new cookie.
+7. Verify the old attributes are preserved.
+8. Send a new request using the old ID.
+9. Verify the old ID can no longer load the rotated session.
 
-### Đổi ID giữ lại session attributes
+### Changing the ID preserves session attributes
 
-**changeSessionId()** thay định danh của session hiện tại. Nó không có ý nghĩa tương đương với invalidate rồi tạo một session hoàn toàn mới.
+**changeSessionId()** changes the identifier of the current session. It does not mean invalidating and creating an entirely new session.
 
-Các thuộc tính của session hiện tại thường được giữ lại. Vì vậy, sau khi đổi ID, request mới với cookie mới vẫn có thể đọc **theme**, **locale** hoặc dữ liệu session hợp lệ đã lưu trước đó.
+Existing session attributes are generally retained. Therefore, after rotating the ID, a new request with the new cookie can still read **theme**, **locale**, or previously stored valid session data.
 
-Test cần xác minh cả hai điều: ID đã thay đổi và thuộc tính cần giữ vẫn còn.
+Tests must verify both facts: the ID changed and the attributes that should remain are still there.
 
-### Cookie cũ sau khi đổi ID
+### Old cookie after changing the ID
 
-Sau khi đổi ID, client phải dùng cookie mới. Nếu client tiếp tục gửi ID cũ trong request mới, repository không nên khôi phục session đã xác thực bằng ID đó.
+After the ID changes, the client must use the new cookie. If the client keeps sending the old ID in a new request, the repository should not restore the authenticated session under that ID.
 
-Một request đã bắt đầu và tải session trước thời điểm đổi ID là tình huống khác: request đang chạy có thể vẫn giữ snapshot đã tải. Test ID cũ cần gửi request mới sau khi thao tác đổi ID đã hoàn tất, không dùng request đang chạy dở làm bằng chứng.
+A request that already started and loaded the session before the ID change is a different situation: an in-flight request may still hold the snapshot it loaded. Tests for the old ID must send a new request after the ID change operation has finished, rather than using an in-flight request as proof.
 
-## 7. Kiểm tra session fixation protection khi đăng nhập
+## 7. Testing session fixation protection during login
 
-Trong ứng dụng dùng Spring Security, session fixation protection thường được áp dụng sau khi authentication thành công. Chiến lược **changeSessionId** thay định danh session hiện tại theo Servlet API.
+In an application using Spring Security, session fixation protection is usually applied after successful authentication. The **changeSessionId** strategy rotates the current session's identifier using the Servlet API.
 
-Luồng test nên mô phỏng:
+The test flow should simulate:
 
-1. Client truy cập trang login hoặc endpoint tạo session ẩn danh.
-2. Ghi nhận cookie trước xác thực nếu session đã được tạo.
-3. Gửi credential hợp lệ.
-4. Lấy cookie từ response login.
-5. Xác minh Session ID mới khác ID trước login khi chiến lược đổi ID được áp dụng.
-6. Dùng cookie mới truy cập endpoint yêu cầu authentication.
-7. Dùng cookie cũ gửi request mới và xác minh không truy cập được phiên đã xác thực.
+1. The client visits the login page or an endpoint that creates an anonymous session.
+2. Record the pre-authentication cookie if a session was created.
+3. Submit valid credentials.
+4. Extract the cookie from the login response.
+5. Verify the new Session ID differs from the pre-login ID when an ID rotation strategy is active.
+6. Use the new cookie to access an endpoint requiring authentication.
+7. Use the old cookie to send a new request and verify it cannot access the authenticated session.
 
-Nếu ứng dụng dùng **migrateSession** hoặc **newSession**, hành vi về session object và thuộc tính có thể khác. Test phải khớp với chiến lược đang cấu hình.
+If the application uses **migrateSession** or **newSession**, session object and attribute behavior may differ. Tests must match the configured strategy.
 
-Không giả định mọi login flow đều tạo session trước đăng nhập. Một số cấu hình chỉ tạo session khi cần. Nếu không có cookie trước login, test không thể so sánh ID cũ/mới; khi đó hãy kiểm tra session sau login được tạo và lưu đúng.
+Do not assume every login flow creates a session before login. Some configurations only create a session when needed. If there is no pre-login cookie, the test cannot compare old/new IDs; in that case, verify that the post-login session is created and saved properly.
 
-### Phân biệt đổi ID và tạo session mới
+### Distinguishing ID rotation from creating a new session
 
-| Hành vi | Định danh | Thuộc tính |
+| Behavior | Identifier | Attributes |
 |---|---|---|
-| changeSessionId | Thay ID của session hiện tại | Giữ thuộc tính hiện tại |
-| migrateSession | Tạo session mới và migrate thuộc tính theo chiến lược | Chuyển các thuộc tính cũ |
-| newSession | Tạo session mới | Không chuyển thuộc tính ứng dụng cũ theo hành vi chiến lược |
-| invalidate rồi getSession(true) | Hủy session cũ, sau đó tạo session mới nếu cần | Session mới bắt đầu với tập thuộc tính mới |
+| `changeSessionId` | Changes the ID of the current session | Keeps existing attributes |
+| `migrateSession` | Creates a new session and migrates attributes per strategy | Transfers old attributes |
+| `newSession` | Creates a new session | Does not transfer old application attributes per strategy behavior |
+| `invalidate` then `getSession(true)` | Destroys the old session, then creates a new session if needed | New session starts with a fresh attribute set |
 
-Test cần ghi rõ chiến lược nào đang được kiểm tra để không nhầm một hành vi hợp lệ với lỗi.
+Tests must explicitly note which strategy is being tested so valid behavior is not mistaken for a bug.
 
-## 8. Kiểm tra invalidate
+## 8. Testing invalidation
 
-Servlet API **HttpSession.invalidate()** kết thúc session hiện tại. Sau khi invalidate:
+The Servlet API **HttpSession.invalidate()** terminates the current session. After invalidation:
 
-- Session không còn được dùng cho request mới.
-- Các thuộc tính session bị loại bỏ.
-- Những thao tác tiếp tục sử dụng session object đã invalidate có thể ném **IllegalStateException**.
-- Spring Session repository phải xóa hoặc đánh dấu session không còn hợp lệ theo implementation.
-- Cookie resolver có thể phát Set-Cookie để xóa cookie phía client.
+- The session can no longer be used for new requests.
+- Session attributes are discarded.
+- Subsequent operations on the invalidated session object may throw **IllegalStateException**.
+- The Spring Session repository must delete or mark the session invalid depending on the implementation.
+- The cookie resolver may emit a Set-Cookie to clear the cookie on the client side.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -306,51 +306,51 @@ if (session != null) {
 }
 ~~~
 
-Không gọi **invalidate()** rồi tiếp tục đọc thuộc tính từ session object đó như thể session còn hoạt động.
+Do not call **invalidate()** and then continue reading attributes from that session object as if the session were still active.
 
-### Kiểm tra repository sau invalidate
+### Checking the repository after invalidation
 
-Một test nên:
+A test should:
 
-1. Tạo session và lưu thuộc tính.
-2. Ghi nhận cookie Session ID.
-3. Gửi request invalidate bằng cookie đó.
-4. Xác minh response yêu cầu xóa cookie.
-5. Gửi request mới với ID cũ.
-6. Xác minh session không còn được tải.
-7. Xác minh endpoint được bảo vệ không khôi phục Authentication.
+1. Create a session and store attributes.
+2. Record the Session ID cookie.
+3. Send an invalidate request with that cookie.
+4. Verify the response instructs clearing the cookie.
+5. Send a new request with the old ID.
+6. Verify the session can no longer be loaded.
+7. Verify a protected endpoint does not restore Authentication.
 
-Nếu test chỉ kiểm tra cookie đã bị xóa ở client, nó chưa chứng minh dữ liệu server đã bị vô hiệu hóa. Giữ một bản sao ID cũ trong biến test để gửi lại sau logout/invalidate.
+If a test only checks that the cookie was cleared on the client, it has not proven that server-side data was invalidated. Keep a copy of the old ID in a test variable to resend after logout/invalidation.
 
-Bản sao ID chỉ tồn tại trong bộ nhớ test, không ghi vào log hoặc báo cáo.
+The copy of the ID lives only in test memory; do not write it to logs or reports.
 
-### Kiểm tra session object sau invalidate
+### Checking the session object after invalidation
 
-Trong một test unit hoặc controller test có kiểm soát, có thể xác minh thao tác trên session object đã invalidate gây **IllegalStateException** theo Servlet API. Không nên dùng điều này làm assertion duy nhất cho Spring Session repository vì nó không chứng minh request tiếp theo không thể tải lại session.
+In a controlled unit or controller test, you can verify that operations on an invalidated session object throw **IllegalStateException** per the Servlet API. Do not use this as the sole assertion for the Spring Session repository, because it does not prove a subsequent request cannot reload the session.
 
-## 9. Kiểm tra cookie không hợp lệ
+## 9. Testing invalid cookies
 
-Cookie session chứa một định danh do server cấp. Server không được tin rằng mọi giá trị client gửi đều đại diện cho một session hợp lệ.
+A session cookie carries a server-issued identifier. The server must never trust that every value sent by a client represents a valid session.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-| Trường hợp | Ý nghĩa |
+| Case | Meaning |
 |---|---|
-| Không có cookie | Request không cung cấp Session ID |
-| Cookie có ID ngẫu nhiên không tồn tại | ID hợp lệ về cú pháp nhưng repository không tìm thấy |
-| Cookie chứa ID đã hết hạn | Session không còn hợp lệ theo expiration policy |
-| Cookie cũ sau changeSessionId | Định danh cũ không còn trỏ đến phiên hiện hành |
-| Cookie cũ sau invalidate | Phiên đã bị hủy |
-| Cookie sai định dạng | Container, proxy hoặc resolver có thể từ chối trước khi repository tra cứu |
-| Cookie giả mạo chữ ký | Chỉ áp dụng nếu ứng dụng dùng resolver/cơ chế ký cookie riêng |
+| Missing cookie | The request supplies no Session ID |
+| Cookie with a random non-existent ID | Syntactically valid ID, but not found by the repository |
+| Cookie containing an expired ID | The session is no longer valid under the expiration policy |
+| Old cookie after `changeSessionId` | The old identifier no longer points to the active session |
+| Old cookie after `invalidate` | The session has been destroyed |
+| Malformed cookie | The container, proxy, or resolver may reject it before repository lookup |
+| Tampered cookie signature | Applies only if the application uses a custom signed-cookie resolver/mechanism |
 
-Cách kiểm thử ổn định nhất là gửi một ID ngẫu nhiên nhưng có cú pháp cookie hợp lệ và chắc chắn không tồn tại trong repository. Không phụ thuộc vào việc mọi Servlet container xử lý cùng một chuỗi ký tự sai định dạng giống nhau.
+The most reliable way to test is to send a random ID that has valid cookie syntax and definitely does not exist in the repository. Do not rely on all Servlet containers handling the same malformed string identically.
 
-### Unknown ID không được tạo thành session đã xác thực
+### An unknown ID must not produce an authenticated session
 
-Nếu request gửi cookie có ID không tồn tại, **getSession(false)** phải trả null. Nếu controller gọi **getSession(true)**, Servlet API có thể tạo một session mới; đó không có nghĩa ID cũ đã được chấp nhận.
+If a request sends a cookie with a non-existent ID, **getSession(false)** must return null. If the controller calls **getSession(true)**, the Servlet API may create a new session; that does not mean the old ID was accepted.
 
-Vì vậy, endpoint kiểm tra trong test nên quan sát session mà không tự tạo mới:
+Therefore, a probe endpoint in tests should observe the session without creating a new one:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -365,36 +365,36 @@ return Map.of(
 );
 ~~~
 
-Với endpoint bảo vệ bởi Spring Security, request dùng ID không tồn tại phải được xử lý như request chưa xác thực: thường trả 401 cho API hoặc redirect đến login cho web form, tùy cấu hình entry point.
+For endpoints protected by Spring Security, a request using a non-existent ID must be treated as unauthenticated: typically returning 401 for APIs or redirecting to login for web forms, depending on entry point configuration.
 
-Không chấp nhận 200 với dữ liệu của người dùng trước đó.
+Never accept a 200 containing data from a previous user.
 
-## 10. Cookie sai định dạng và khác biệt Servlet container
+## 10. Malformed cookies and Servlet container differences
 
-Có hai loại lỗi khác nhau:
+There are two different failure modes:
 
-1. Giá trị cookie được parse thành công nhưng không tương ứng với session nào.
-2. Header Cookie sai cú pháp hoặc chứa ký tự không hợp lệ khiến proxy/container từ chối request.
+1. The cookie value parses successfully but corresponds to no session.
+2. The Cookie header has invalid syntax or illegal characters, causing the proxy/container to reject the request.
 
-Loại thứ nhất phù hợp để kiểm thử logic Spring Session. Loại thứ hai có thể cho kết quả khác nhau giữa Tomcat, Jetty, Undertow, reverse proxy và phiên bản HTTP stack.
+The first type is suitable for testing Spring Session logic. The second type can produce different outcomes across Tomcat, Jetty, Undertow, reverse proxies, and HTTP stack versions.
 
-Không viết một assertion chung rằng mọi cookie chứa ký tự đặc biệt đều phải tạo 401. Một số container có thể từ chối request với 400 trước khi Spring Session filter chạy.
+Do not write a blanket assertion that every cookie containing special characters must return 401. Some containers reject the request with 400 before the Spring Session filter even runs.
 
-Nếu cần kiểm tra parser behavior:
+If you need to test parser behavior:
 
-- Chạy test trên đúng Servlet container production.
-- Gửi raw Cookie header qua HTTP client phù hợp.
-- Xác minh request có đến ứng dụng hay bị proxy/container chặn.
-- Kiểm tra log và response status ở tầng tiếp nhận.
-- Không dùng chuỗi control character hoặc payload gây lỗi parser ngoài phạm vi test an toàn.
+- Run the test on the exact production Servlet container.
+- Send a raw Cookie header via an appropriate HTTP client.
+- Verify whether the request reaches the application or is blocked by the proxy/container.
+- Inspect logs and response status at the ingress layer.
+- Avoid control characters or parser-breaking payloads outside a safe testing scope.
 
-Với kiểm thử repository, ưu tiên unknown ID có cú pháp hợp lệ.
+For repository testing, prefer a syntactically valid unknown ID.
 
-## 11. Cookie attributes và Set-Cookie
+## 11. Cookie attributes and Set-Cookie
 
-Spring Session có thể cấu hình cookie thông qua **CookieSerializer**, ví dụ dùng **DefaultCookieSerializer**.
+Spring Session can configure cookies via **CookieSerializer**, such as **DefaultCookieSerializer**.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 @Bean
@@ -409,42 +409,42 @@ CookieSerializer cookieSerializer() {
 }
 ~~~
 
-Tên cookie và các thuộc tính cần khớp policy ứng dụng. Cấu hình **Secure=true** phù hợp với production HTTPS; test local HTTP có thể không gửi cookie Secure theo cách trình duyệt thật hoạt động. Có thể kiểm tra header Set-Cookie riêng và chạy một test HTTPS để xác minh client behavior.
+The cookie name and attributes must match application policy. Setting **Secure=true** fits HTTPS production; local HTTP tests may not transmit Secure cookies the way real browsers do. You can assert the Set-Cookie header separately and run an HTTPS test to verify client behavior.
 
-Các thuộc tính thường cần xác minh:
+Attributes typically worth verifying:
 
-- **Name**: đúng tên resolver mong đợi.
-- **Path**: cookie chỉ được gửi trong phạm vi path cần thiết.
-- **Domain**: chỉ đặt khi cần chia sẻ cookie giữa host phù hợp.
-- **Secure**: chỉ gửi qua HTTPS.
-- **HttpOnly**: ngăn JavaScript đọc cookie qua API cookie thông thường.
-- **SameSite**: kiểm soát một số ngữ cảnh gửi cookie cross-site.
-- **Max-Age/Expires**: chính sách vòng đời cookie nếu được cấu hình.
+- **Name**: matches the name expected by the resolver.
+- **Path**: cookie is sent only within the required path scope.
+- **Domain**: set only when sharing cookies across appropriate hosts.
+- **Secure**: sent only over HTTPS.
+- **HttpOnly**: prevents JavaScript from reading the cookie via standard cookie APIs.
+- **SameSite**: controls certain cross-site cookie-sending contexts.
+- **Max-Age/Expires**: cookie lifetime policy if configured.
 
-Không nên kiểm tra header bằng một chuỗi cố định quá chặt nếu thứ tự attribute hoặc cách format thay đổi giữa Servlet container. Parse Set-Cookie hoặc kiểm tra từng thuộc tính cần thiết.
+Avoid asserting the header with an overly brittle exact string if attribute ordering or formatting differs across Servlet containers. Parse Set-Cookie or assert each required attribute individually.
 
-### Cookie khi đổi ID
+### Cookie on ID rotation
 
-Sau **changeSessionId()**, response cần cung cấp định danh mới. Test kiểm tra:
+After **changeSessionId()**, the response must supply the new identifier. Tests verify:
 
-- Cookie mới có tên đúng.
-- Giá trị khác ID cũ.
-- Path/Domain/Secure/HttpOnly/SameSite vẫn theo cấu hình.
-- Client gửi cookie mới trong request tiếp theo.
+- The new cookie has the right name.
+- Its value differs from the old ID.
+- Path/Domain/Secure/HttpOnly/SameSite still match configuration.
+- The client sends the new cookie on the next request.
 
-Nếu header Set-Cookie không xuất hiện như kỳ vọng, kiểm tra resolver và cách response được commit. Đừng giả định cookie mới luôn xuất hiện ngay tại dòng code gọi changeSessionId; Spring Session có thể ghi cookie trong quá trình commit response.
+If the Set-Cookie header does not appear as expected, check the resolver and when the response is committed. Do not assume the new cookie always appears immediately on the line calling `changeSessionId`; Spring Session may write the cookie during response commit.
 
-### Cookie khi invalidate
+### Cookie on invalidation
 
-Khi session bị invalidate, resolver thường gửi cookie hết hạn với cùng tên và phạm vi cookie. Test có thể kiểm tra **Max-Age=0** hoặc Expires trong quá khứ theo format resolver.
+When a session is invalidated, the resolver normally sends an expired cookie with the same name and cookie scope. Tests can check **Max-Age=0** or an Expires date in the past depending on the resolver format.
 
-Phạm vi cookie khi xóa phải khớp cookie đã tạo. Nếu cookie ban đầu có Path hoặc Domain khác, một Set-Cookie xóa với phạm vi không khớp có thể không xóa cookie trong browser.
+The deletion cookie's scope must match the cookie that was created. If the original cookie had a different Path or Domain, a deletion Set-Cookie with a mismatched scope may fail to clear the cookie in the browser.
 
-Dù cookie phía client còn tồn tại do response bị mất, server vẫn phải từ chối ID đã invalidate khi repository không còn session hợp lệ.
+Even if a client-side cookie persists due to a dropped response, the server must still reject the invalidated ID once the repository no longer holds a valid session.
 
-## 12. Ví dụ test fixture chỉ dùng trong môi trường test
+## 12. Example test-only fixture
 
-Một controller test-only có thể tạo, đọc, đổi ID và invalidate session. Không expose endpoint chẩn đoán này trong production.
+A test-only controller can create, read, change ID, and invalidate sessions. Do not expose this diagnostic endpoint in production.
 
 ~~~java
 @RestController
@@ -509,18 +509,18 @@ class SessionProbeController {
 }
 ~~~
 
-Fixture trên nhằm minh họa các thao tác Servlet API. Trong ứng dụng thực tế:
+The fixture above illustrates Servlet API operations. In a real application:
 
-- Chỉ bật controller bằng profile test.
-- Không trả Session ID trong endpoint production.
-- Có thể cho phép route test trong security configuration test profile.
-- Nếu CSRF đang bật, các POST test cần gửi CSRF token hợp lệ.
-- Cookie name phải lấy theo cấu hình ứng dụng.
-- Không dùng fixture này thay cho test đăng nhập thật với Spring Security.
+- Enable the controller only under the test profile.
+- Never return the Session ID in production endpoints.
+- Permit the test route in the test profile's security configuration if needed.
+- If CSRF is enabled, test POSTs must send a valid CSRF token.
+- The cookie name must come from the application configuration.
+- Do not use this fixture as a substitute for real Spring Security login tests.
 
-## 13. Ví dụ MockMvc kiểm tra thuộc tính và đổi ID
+## 13. MockMvc example testing attributes and ID rotation
 
-Với MockMvc đã nạp Spring Session filter:
+With MockMvc configured with the Spring Session filter:
 
 ~~~java
 @Test
@@ -557,13 +557,13 @@ void attributesSurviveSessionIdChange() throws Exception {
 }
 ~~~
 
-Ví dụ giả định cookie tên SESSION và response phát cookie mới khi tạo/đổi session. Nếu ứng dụng dùng tên khác hoặc header resolver, điều chỉnh helper theo cấu hình đó.
+The example assumes the cookie is named `SESSION` and the response issues a new cookie on creation/rotation. If the application uses another name or a header resolver, adjust the helper to match that configuration.
 
-Không phải mọi cấu hình test đều tự gửi cookie như trình duyệt. Test phải chủ động lấy cookie từ response và gắn vào request tiếp theo.
+Not every test setup automatically forwards cookies like a browser. Tests must explicitly extract cookies from responses and attach them to subsequent requests.
 
-### Xác minh ID cũ không còn hoạt động
+### Verifying the old ID stops working
 
-Sau khi đổi ID, gửi request mới bằng cookie cũ:
+After changing the ID, send a new request with the old cookie:
 
 ~~~java
 mockMvc.perform(
@@ -573,18 +573,18 @@ mockMvc.perform(
     .andExpect(jsonPath("$.exists").value(false));
 ~~~
 
-Endpoint probe dùng **getSession(false)** nên không tạo session mới khi ID cũ không còn hợp lệ. Nếu test dùng endpoint có gọi **getSession()**, nó có thể tạo session mới và assertion cần phân biệt session mới với session cũ.
+The probe endpoint uses **getSession(false)** so it does not create a new session when the old ID is no longer valid. If a test uses an endpoint that calls **getSession()**, it may create a new session and the assertion must distinguish a new session from the old one.
 
-## 14. Ví dụ MockMvc kiểm tra invalidate
+## 14. MockMvc example testing invalidation
 
-Luồng test:
+Test flow:
 
-1. Tạo session.
-2. Giữ cookie session hợp lệ.
-3. Gửi POST invalidate với CSRF token nếu được yêu cầu.
-4. Kiểm tra response cookie hết hạn.
-5. Gửi request tiếp theo với bản sao cookie cũ.
-6. Xác minh server không tải lại session.
+1. Create a session.
+2. Keep the valid session cookie.
+3. Send a POST invalidate request with a CSRF token if required.
+4. Check the expired response cookie.
+5. Send a subsequent request with the saved copy of the old cookie.
+6. Verify the server does not reload the session.
 
 ~~~java
 @Test
@@ -619,13 +619,13 @@ void invalidatedSessionCannotBeLoadedAgain() throws Exception {
 }
 ~~~
 
-Đây là khung minh họa. Cookie serializer hoặc container có thể format expiration theo cách khác; trong test hoàn chỉnh nên parse header và xác minh cookie cùng name/path được hết hạn thay vì phụ thuộc nguyên văn một chuỗi nếu implementation khác.
+This is an illustrative skeleton. Cookie serializers or containers may format expiration differently; in a complete test, parse the header and verify the cookie with matching name/path is expired instead of relying verbatim on one string if implementations differ.
 
-Điều quan trọng là request mới dùng ID cũ không tải được session. Cookie expiration chỉ là tín hiệu để client xóa cookie; repository invalidation mới là điều server phải bảo đảm.
+What matters is that a new request using the old ID cannot load the session. Cookie expiration is only a signal for the client to delete the cookie; repository invalidation is what the server must guarantee.
 
-## 15. Kiểm tra cookie không tồn tại và ID không tồn tại
+## 15. Testing missing cookies and non-existent IDs
 
-Test không cookie:
+Missing cookie test:
 
 ~~~java
 mockMvc.perform(get("/__test/session/attributes"))
@@ -633,7 +633,7 @@ mockMvc.perform(get("/__test/session/attributes"))
     .andExpect(jsonPath("$.exists").value(false));
 ~~~
 
-Test unknown ID:
+Unknown ID test:
 
 ~~~java
 Cookie unknown = new Cookie("SESSION", "unknown-session-id-123");
@@ -645,13 +645,13 @@ mockMvc.perform(
     .andExpect(jsonPath("$.exists").value(false));
 ~~~
 
-Giá trị **unknown-session-id-123** chỉ là ví dụ có cú pháp cookie thông thường và không được tạo trong repository test. Trong test thực tế, tạo một chuỗi ngẫu nhiên chắc chắn chưa tồn tại.
+The value **unknown-session-id-123** is only an example with normal cookie syntax that was never created in the test repository. In real tests, generate a random string guaranteed not to exist.
 
-Không dùng ID của một session khác làm unknown ID vì nó có thể là session hợp lệ và gây nhiễm chéo test.
+Never use another session's ID as an unknown ID, because it could be a valid session and cause cross-test contamination.
 
-### Kiểm tra endpoint bảo vệ
+### Testing a protected endpoint
 
-Nếu có API yêu cầu authentication, gửi unknown ID đến API đó:
+If you have an API requiring authentication, send the unknown ID to that API:
 
 ~~~java
 mockMvc.perform(
@@ -660,158 +660,157 @@ mockMvc.perform(
     .andExpect(status().isUnauthorized());
 ~~~
 
-Assertion 401 phù hợp với API dùng authentication entry point trả unauthorized. Ứng dụng form login có thể redirect 302 đến trang login. Hãy xác minh đúng policy của security chain.
+The 401 assertion fits an API using an unauthorized authentication entry point. A form-login application may redirect with 302 to the login page. Verify the exact policy of your security chain.
 
-Không tắt authorization chỉ để test endpoint trả 200. Một cookie không hợp lệ phải được xử lý như request chưa xác thực.
+Do not disable authorization just to make a test endpoint return 200. An invalid cookie must be treated as an unauthenticated request.
 
-## 16. Kiểm tra session hết hạn
+## 16. Testing expired sessions
 
-Session có thể hết hạn theo idle timeout hoặc TTL repository. Khi hết hạn, request mới dùng cookie cũ không được khôi phục trạng thái session đã hết hiệu lực.
+A session can expire due to idle timeout or repository TTL. Once expired, new requests using the old cookie must not restore the expired session state.
 
-Để test ổn định:
+For reliable testing:
 
-- Cấu hình timeout ngắn trong profile test.
-- Tạo session và lưu một thuộc tính đánh dấu.
-- Chờ expiration theo cơ chế test có kiểm soát hoặc dùng clock/test support nếu implementation hỗ trợ.
-- Gửi request mới bằng cookie cũ.
-- Xác minh **getSession(false)** không trả session hoạt động.
-- Với endpoint bảo vệ, xác minh request cần xác thực lại.
+- Configure a short timeout in the test profile.
+- Create a session and store a marker attribute.
+- Wait for expiration using a controlled test mechanism or use clock/test support if the implementation supports it.
+- Send a new request with the old cookie.
+- Verify **getSession(false)** does not return an active session.
+- For protected endpoints, verify the request requires re-authentication.
 
-Không dùng sleep dài tùy tiện trong CI nếu có thể tránh. TTL thực tế và cleanup scheduler có thể chạy bất đồng bộ. Repository có thể kiểm tra expiration ngay khi tải dù key vật lý chưa được cleanup.
+Avoid arbitrary long sleeps in CI whenever possible. Actual TTLs and cleanup schedulers may run asynchronously. A repository may check expiration on load even if the physical key has not yet been cleaned up.
 
-Không nhầm cookie còn tồn tại trong client với session còn hợp lệ ở server. Cookie chỉ mang định danh; server/repository quyết định định danh đó còn ánh xạ tới session hợp lệ hay không.
+Do not confuse a cookie still existing on the client with a session still valid on the server. The cookie only carries an identifier; the server/repository decides whether that identifier still maps to a valid session.
 
-## 17. Kiểm tra thuộc tính sau nhiều request và nhiều instance
+## 17. Testing attributes across multiple requests and multiple instances
 
-Nếu dùng Redis/JDBC, test nên xác minh thuộc tính sau request đi đến instance khác:
+When using Redis/JDBC, tests should verify attributes after requests hit a different instance:
 
-1. Tạo session và đặt thuộc tính tại instance A.
-2. Lấy cookie từ response A.
-3. Gửi request đến instance B bằng cookie đó.
-4. Đọc và xác minh thuộc tính.
-5. Cập nhật thuộc tính tại B.
-6. Gửi request mới đến A và xác minh giá trị theo chính sách save/flush mode.
-7. Đổi ID hoặc invalidate tại một node.
-8. Gửi ID cũ đến node còn lại và xác minh trạng thái.
+1. Create a session and set attributes on instance A.
+2. Extract the cookie from A's response.
+3. Send a request to instance B with that cookie.
+4. Read and verify the attributes.
+5. Update attributes on B.
+6. Send a new request to A and verify the values according to save/flush mode semantics.
+7. Rotate the ID or invalidate on one node.
+8. Send the old ID to the remaining node and verify state.
 
-Trong test nhiều node, không để sticky session tự động giữ mọi request ở A. Gọi trực tiếp từng cổng hoặc ghi node identifier trong test fixture để chứng minh request thực sự đi đến đúng instance.
+In multi-node tests, do not let sticky sessions automatically pin all requests to A. Target each port directly or record a node identifier in the test fixture to prove requests actually hit the intended instance.
 
-Cùng Session ID không đồng nghĩa hai request dùng chung object Java. Mỗi request có thể tải một snapshot riêng; các bài test cập nhật đồng thời cần xử lý race condition riêng.
+Sharing the same Session ID does not mean two requests share the same Java object. Each request may load a separate snapshot; concurrent update tests must address race conditions separately.
 
-## 18. Những lỗi thường gặp trong test
+## 18. Common testing pitfalls
 
-**Dùng MockHttpSession rồi kết luận Redis/JDBC đã lưu dữ liệu.**  
-MockHttpSession không tự chứng minh Spring Session repository được gọi. Dùng application context và filter thật với repository test.
+**Using MockHttpSession and concluding Redis/JDBC persisted the data.**  
+`MockHttpSession` does not by itself prove the Spring Session repository was called. Use a real application context and filter with a test repository.
 
-**Không gửi cookie giữa các request.**  
-Mỗi request không có cookie có thể tạo session mới hoặc trở thành request ẩn danh. Lưu cookie từ response và gửi lại rõ ràng.
+**Not sending cookies between requests.**  
+Every request without a cookie may create a new session or become an anonymous request. Save the cookie from the response and resend it explicitly.
 
-**Dùng getSession() trong endpoint kiểm tra invalid ID.**  
-Lệnh này có thể tạo session mới, làm test tưởng ID cũ còn hợp lệ. Dùng getSession(false).
+**Using getSession() in an invalid-ID probe endpoint.**  
+This call can create a new session, misleading the test into thinking the old ID is still valid. Use `getSession(false)`.
 
-**Chỉ kiểm tra cookie bị xóa sau invalidate.**  
-Cookie bị xóa phía client không chứng minh repository đã xóa session. Gửi lại bản sao ID cũ để xác minh server từ chối.
+**Checking only that the cookie was cleared after invalidation.**  
+A client-side cleared cookie does not prove the repository deleted the session. Resend a copy of the old ID to verify the server rejects it.
 
-**Kiểm tra ID mới nhưng quên thuộc tính.**  
-Đổi ID phải được xác minh cả định danh lẫn dữ liệu cần giữ. Đọc thuộc tính qua request tiếp theo bằng cookie mới.
+**Checking the new ID but forgetting the attributes.**  
+ID rotation must be verified for both the identifier and the data that should be preserved. Read attributes on the next request using the new cookie.
 
-**Kiểm tra ID cũ ngay trong request đang chạy.**  
-Request đã tải session trước khi ID đổi có thể còn snapshot. Hãy gửi request mới sau khi thao tác đổi ID hoàn tất.
+**Checking the old ID within the still-running request.**  
+A request that loaded the session before the ID changed may still hold a snapshot. Send a new request after the ID rotation completes.
 
-**Giả định mọi cookie sai định dạng đều trả 401.**  
-Container hoặc proxy có thể trả 400 trước khi Spring Session xử lý. Dùng unknown ID hợp lệ về cú pháp cho test repository.
+**Assuming every malformed cookie returns 401.**  
+The container or proxy may return 400 before Spring Session runs. Use a syntactically valid unknown ID for repository tests.
 
-**Dùng cookie name mặc định trong mọi test.**  
-Ứng dụng có thể đổi tên cookie. Đọc từ cấu hình hoặc dùng helper tập trung.
+**Using the default cookie name in every test.**  
+The application may rename the cookie. Read it from configuration or use a centralized helper.
 
-**Test chỉ chạy với mock repository.**  
-Mock không xác minh serialization, TTL, key namespace hoặc invalidation thật. Bổ sung integration test với Redis/JDBC.
+**Running tests only with a mocked repository.**  
+Mocks do not verify serialization, TTL, key namespaces, or real invalidation. Add integration tests with Redis/JDBC.
 
-**Log cookie hoặc Session ID để debug.**  
-Đây là dữ liệu có thể dùng để truy cập session. Chỉ log trạng thái và correlation ID đã được che.
+**Logging cookies or Session IDs for debugging.**  
+These are data that can be used to access a session. Log only status and masked correlation IDs.
 
-## 19. Checklist kiểm thử trước khi phát hành
+## 19. Pre-release testing checklist
 
-### Thuộc tính
+### Attributes
 
-- Tạo session bằng request phù hợp.
-- Đọc lại thuộc tính trong request mới.
-- Kiểm tra set, remove và danh sách attribute names.
-- Kiểm tra object serialize được.
-- Kiểm tra object không tương thích serializer bị phát hiện.
-- Kiểm tra thuộc tính sau khi đổi ID.
-- Kiểm tra thuộc tính không bị rò sang session khác.
+- Create a session with an appropriate request.
+- Read attributes back in a new request.
+- Test `set`, `remove`, and listing attribute names.
+- Test serializable objects.
+- Test that serializer-incompatible objects are detected.
+- Test attributes after ID rotation.
+- Test that attributes do not leak to another session.
 
-### Định danh và invalidate
+### Identifiers and invalidation
 
-- Đổi ID bằng Servlet API.
-- Xác minh ID mới khác ID cũ.
-- Xác minh cookie/header mới được gửi.
-- Xác minh thuộc tính cần giữ vẫn tồn tại.
-- Xác minh ID cũ không tải được session trong request mới.
-- Invalidate session.
-- Xác minh cookie hết hạn theo resolver.
-- Xác minh repository không còn trả session hợp lệ.
-- Xác minh logout và security context không còn hiệu lực.
+- Rotate the ID via the Servlet API.
+- Verify the new ID differs from the old ID.
+- Verify the new cookie/header is emitted.
+- Verify preserved attributes still exist.
+- Verify the old ID cannot load the session in a new request.
+- Invalidate the session.
+- Verify the cookie expires per the resolver.
+- Verify the repository no longer returns a valid session.
+- Verify logout and security context are no longer active.
 
-### Cookie
+### Cookies
 
-- Không có cookie.
+- Missing cookie.
 - Unknown Session ID.
-- ID đã hết hạn.
-- ID cũ sau đổi ID.
-- ID cũ sau invalidate.
-- Cookie name, Path, Domain và SameSite.
-- Secure và HttpOnly.
-- Cookie sai cú pháp theo đúng Servlet container production.
-- Custom signed/encrypted cookie nếu ứng dụng có dùng.
+- Expired ID.
+- Old ID after ID rotation.
+- Old ID after invalidation.
+- Cookie name, `Path`, `Domain`, and `SameSite`.
+- `Secure` and `HttpOnly`.
+- Malformed cookies on the exact production Servlet container.
+- Custom signed/encrypted cookies if used by the application.
 
-### Môi trường
+### Environment
 
-- Spring Session filter được nạp trong test.
-- Spring Security filter chain được nạp.
-- Repository Redis/JDBC thật được dùng cho integration test.
-- Test chạy qua nhiều instance khi triển khai nhiều nút.
-- Không phụ thuộc sticky session ngoài ý muốn.
-- Không ghi Session ID hoặc cookie vào log/CI artifact.
+- Spring Session filter is loaded in tests.
+- Spring Security filter chain is loaded.
+- Real Redis/JDBC repository is used for integration tests.
+- Tests run across multiple instances in multi-node deployments.
+- No unintended reliance on sticky sessions.
+- No Session IDs or cookies written to logs/CI artifacts.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Vì sao test thuộc tính cần gửi cookie qua nhiều request?
-2. Khác biệt giữa getSession() và getSession(false) là gì?
-3. Vì sao test invalid cookie nên dùng unknown ID có cú pháp hợp lệ?
-4. changeSessionId() giữ lại điều gì và thay đổi điều gì?
-5. Vì sao cần kiểm tra thuộc tính sau khi đổi ID?
-6. Vì sao request mới dùng ID cũ cần bị từ chối sau khi đổi ID?
-7. invalidate() có ý nghĩa gì đối với session repository?
-8. Vì sao xóa cookie phía client chưa chứng minh session bị vô hiệu hóa phía server?
-9. Session fixation protection được kiểm tra như thế nào trong login flow?
-10. Vì sao MockHttpSession không đủ để chứng minh Redis/JDBC persistence?
-11. Cookie Secure có thể gây khác biệt gì giữa test HTTP và production HTTPS?
-12. Vì sao cookie sai cú pháp có thể tạo 400 thay vì 401?
-13. Làm thế nào kiểm tra session hết hạn mà không phụ thuộc sleep dài?
-14. Vì sao không được log Session ID hoặc cookie trong CI?
+1. Why do attribute tests need to send cookies across multiple requests?
+2. What is the difference between `getSession()` and `getSession(false)`?
+3. Why should invalid cookie tests use a syntactically valid unknown ID?
+4. What does `changeSessionId()` preserve and what does it change?
+5. Why should attributes be checked after rotating the ID?
+6. Why must a new request using the old ID be rejected after ID rotation?
+7. What does `invalidate()` mean for the session repository?
+8. Why does clearing a cookie on the client not prove the session was invalidated on the server?
+9. How is session fixation protection tested in a login flow?
+10. Why is `MockHttpSession` insufficient to prove Redis/JDBC persistence?
+11. What difference can a `Secure` cookie cause between HTTP tests and HTTPS production?
+12. Why can a syntactically invalid cookie produce a 400 instead of a 401?
+13. How do you test session expiration without relying on long sleeps?
+14. Why must Session IDs or cookies never be logged in CI?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. Vì mỗi request là một lần tải session riêng; cookie là cách client chỉ định session cần khôi phục.
-2. getSession() tạo session nếu chưa có; getSession(false) chỉ trả session hiện tại và không tạo mới.
-3. Vì parser behavior với cookie malformed khác nhau giữa container/proxy; unknown ID hợp lệ kiểm tra được repository ổn định hơn.
-4. Nó thay Session ID của session hiện tại và giữ các thuộc tính hiện có theo semantics của Servlet/Spring Session.
-5. Để chứng minh dữ liệu cần giữ vẫn được tải qua repository bằng định danh mới.
-6. Vì định danh cũ không còn đại diện cho session đã đổi ID; request mới không được khôi phục trạng thái cũ.
-7. Session bị kết thúc, thuộc tính không còn được dùng và repository phải làm cho ID đó không còn tải được như phiên hợp lệ.
-8. Client có thể xóa cookie nhưng server vẫn còn session; cần gửi lại bản sao ID cũ và xác minh repository không khôi phục session.
-9. Tạo session trước login nếu có, đăng nhập, xác minh ID mới, truy cập bằng ID mới và từ chối ID cũ.
-10. MockHttpSession có thể bỏ qua SessionRepositoryFilter và repository thật.
-11. Client/browser thường không gửi Secure cookie qua HTTP; cần kiểm tra thuộc tính Set-Cookie và chạy HTTPS test phù hợp.
-12. Servlet container hoặc reverse proxy có thể từ chối header trước khi Spring Session xử lý.
-13. Dùng timeout ngắn, clock/test support nếu có và xác minh repository khi tải; tránh dựa vào cleanup vật lý hoàn tất tức thì.
-14. Vì Session ID có thể là credential bearer cho phiên đang hoạt động.
+1. Because each request loads the session separately; the cookie is how the client identifies which session to restore.
+2. `getSession()` creates a session if none exists; `getSession(false)` returns only the existing session without creating a new one.
+3. Because parser behavior for malformed cookies varies across containers/proxies; a valid unknown ID tests the repository more reliably.
+4. It changes the Session ID of the current session while keeping existing attributes per Servlet/Spring Session semantics.
+5. To prove that preserved data is still loaded through the repository under the new identifier.
+6. Because the old identifier no longer represents the rotated session; new requests must not restore the old state.
+7. The session is terminated, attributes are no longer used, and the repository must make that ID no longer loadable as a valid session.
+8. A client may clear the cookie while the server still holds the session; you must resend a copy of the old ID and verify the repository does not restore it.
+9. Create a pre-login session if applicable, log in, verify the new ID, access with the new ID, and reject the old ID.
+10. `MockHttpSession` can bypass `SessionRepositoryFilter` and the real repository.
+11. Clients/browsers typically do not send `Secure` cookies over HTTP; check `Set-Cookie` attributes and run appropriate HTTPS tests.
+12. The Servlet container or reverse proxy may reject the header before Spring Session processes it.
+13. Use short timeouts, clock/test support if available, and verify the repository on load; avoid relying on physical cleanup completing instantaneously.
+14. Because a Session ID can act as a bearer credential for an active session.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử Spring Session Servlet cần xác minh cả dữ liệu, định danh và vòng đời cookie. Thuộc tính phải được lưu và đọc lại qua request mới; changeSessionId phải tạo định danh mới nhưng giữ dữ liệu cần thiết; invalidate phải làm session không còn tải được và cookie được hết hạn theo resolver. Cookie không có, unknown ID, ID hết hạn hoặc ID cũ sau đổi/invalidate phải được xử lý như session không hợp lệ.
+Testing Spring Session Servlet requires verifying data, identifiers, and the cookie lifecycle. Attributes must be saved and read back on a new request; `changeSessionId` must produce a new identifier while preserving required data; `invalidate` must make the session unloadable and expire the cookie per the resolver. Missing cookies, unknown IDs, expired IDs, or old IDs after rotation/invalidation must be handled as invalid sessions.
 
-Dùng MockMvc với application context và filter chain thật cho kiểm thử Servlet, sau đó bổ sung integration test với Redis/JDBC repository thực tế. Luôn dùng getSession(false) khi quan sát session không tồn tại, giữ bản sao ID cũ trong bộ nhớ test để kiểm tra server-side invalidation và phân biệt lỗi parser của container với ID không có trong repository. Không log Session ID hoặc cookie. Những assertion này giúp phát hiện lỗi mà test chỉ kiểm tra status code hoặc response cookie sẽ bỏ sót.
-
+Use MockMvc with a real application context and filter chain for Servlet tests, then add integration tests with a real Redis/JDBC repository. Always use `getSession(false)` when observing non-existent sessions, keep a copy of the old ID in test memory to verify server-side invalidation, and distinguish container parser errors from IDs absent in the repository. Never log Session IDs or cookies. These assertions catch bugs that tests checking only status codes or response cookies will miss.

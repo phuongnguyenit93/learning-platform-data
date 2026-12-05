@@ -1,71 +1,71 @@
-# Đối chiếu CLI với REST API, tác vụ batch và giao diện web
+# Comparing CLI with REST APIs, Batch Jobs, and Web Interfaces
 
-Khi xây dựng một ứng dụng, ta cần chọn cách người dùng hoặc hệ thống khác gửi yêu cầu đến ứng dụng. Một công cụ quản trị có thể nhận lệnh từ terminal; một dịch vụ có thể cung cấp endpoint HTTP; một quy trình xử lý dữ liệu có thể chạy theo lô; còn nhân viên nghiệp vụ thường thao tác qua trình duyệt. Những cách này có thể cùng sử dụng một phần nghiệp vụ, nhưng khác nhau về người sử dụng, cách tương tác và cách vận hành.
+When building an application, you need to choose how users or other systems send requests to it. An administration tool might accept commands from a terminal; a service might expose HTTP endpoints; a data-processing workflow might run in batches; and business staff typically interact through a browser. These approaches can share part of the underlying business logic, yet they differ in who uses them, how interaction happens, and how they are operated.
 
-Spring Shell hỗ trợ xây dựng ứng dụng dòng lệnh (Command Line Interface, viết tắt là CLI) trong hệ sinh thái Spring. Framework cung cấp cơ chế khai báo command, nhận và chuyển đổi đối số, validation, trợ giúp, tự hoàn thành lệnh, chạy tương tác hoặc chạy script, quản lý mã thoát, định dạng output, kiểm thử và đóng gói ứng dụng. Để chọn đúng phạm vi cho một ứng dụng Spring Shell, trước hết cần phân biệt CLI với REST API, xử lý batch và giao diện web.
+Spring Shell supports building command-line applications (Command Line Interface, abbreviated as CLI) in the Spring ecosystem. The framework provides mechanisms for declaring commands, receiving and converting arguments, validation, help, command auto-completion, interactive or script execution, exit code management, output formatting, testing, and application packaging. To choose the right scope for a Spring Shell application, it is helpful to first distinguish a CLI from REST APIs, batch processing, and web interfaces.
 
-## 1. Phân biệt bốn cách tương tác và xử lý
+## 1. Distinguishing the four interaction and processing styles
 
-### CLI: người dùng đưa lệnh qua terminal
+### CLI: users issue commands through a terminal
 
-CLI cho phép người dùng nhập một lệnh cùng các đối số và tùy chọn. Ứng dụng phân tích đầu vào, thực hiện thao tác rồi trả kết quả bằng văn bản hoặc dữ liệu có cấu trúc. Người dùng có thể nhập từng lệnh trong phiên tương tác, hoặc gọi chương trình từ script để tự động hóa một chuỗi thao tác.
+A CLI allows users to enter a command along with arguments and options. The application parses the input, performs the operation, and returns results as plain text or structured data. Users can enter commands one by one in an interactive session, or invoke the program from scripts to automate a sequence of operations.
 
-CLI phù hợp với các công việc có thao tác rõ ràng, thường do kỹ thuật viên, quản trị viên hoặc nhà phát triển thực hiện: kiểm tra trạng thái, tra cứu dữ liệu, cấu hình môi trường, chạy tác vụ bảo trì hay hỗ trợ xử lý sự cố. Trợ giúp và tự hoàn thành lệnh giúp người dùng khám phá cách sử dụng ngay trong terminal.
+A CLI is well suited for tasks with explicit operations typically performed by technicians, administrators, or developers: checking status, looking up data, configuring environments, running maintenance jobs, or troubleshooting issues. Help and auto-completion let users discover usage directly in the terminal.
 
-CLI có thể chạy trên máy cá nhân, máy chủ hoặc trong container. Việc có CLI không có nghĩa là ứng dụng chỉ xử lý dữ liệu cục bộ; command vẫn có thể gọi dịch vụ từ xa hoặc truy cập cơ sở dữ liệu theo cấu hình.
+A CLI can run on a personal computer, a server, or inside a container. Having a CLI does not mean the application only processes local data; commands can still call remote services or access databases according to configuration.
 
-### REST API: hệ thống gửi yêu cầu qua HTTP
+### REST API: systems send requests over HTTP
 
-REST API cung cấp các endpoint để chương trình khác giao tiếp với ứng dụng qua HTTP. Client có thể là một ứng dụng web, ứng dụng di động, dịch vụ nội bộ hoặc hệ thống của đối tác. Request thường mang dữ liệu ở dạng JSON; response trả về dữ liệu cùng mã trạng thái HTTP.
+A REST API provides endpoints for other programs to communicate with the application over HTTP. Clients may be web applications, mobile apps, internal services, or partner systems. Requests typically carry data as JSON; responses return data along with HTTP status codes.
 
-REST API phù hợp khi cần tích hợp giữa các hệ thống, cung cấp chức năng cho nhiều loại client hoặc cho phép một ứng dụng khác gọi nghiệp vụ từ xa. API cần được thiết kế rõ về tài nguyên, phương thức HTTP, cấu trúc dữ liệu, xác thực, phân quyền, phiên bản và cách biểu diễn lỗi.
+A REST API is appropriate when system-to-system integration is needed, when exposing functionality to multiple client types, or when allowing another application to invoke business logic remotely. APIs must be clearly designed around resources, HTTP methods, data structures, authentication, authorization, versioning, and error representation.
 
-Một request REST có thể xử lý ngay và trả kết quả, hoặc chỉ tiếp nhận yêu cầu rồi khởi chạy công việc dài hạn. Vì vậy, REST API không đồng nghĩa với xử lý thời gian thực; endpoint cũng có thể là điểm khởi đầu cho một quy trình batch.
+A REST request may process immediately and return results, or simply accept a request and trigger a long-running job. Therefore, a REST API is not synonymous with real-time processing; an endpoint can also serve as the entry point for a batch workflow.
 
-### Tác vụ batch: xử lý một tập dữ liệu theo đợt
+### Batch jobs: processing a dataset in chunks
 
-Batch mô tả cách tổ chức công việc xử lý: ứng dụng đọc một tập đầu vào, thực hiện trên nhiều bản ghi rồi tổng hợp kết quả. Công việc có thể chạy theo lịch, được kích hoạt bởi hệ thống khác hoặc được người vận hành khởi chạy thủ công. Đầu vào thường đến từ file, cơ sở dữ liệu hoặc một vùng lưu trữ; đầu ra có thể là báo cáo, file kết quả hoặc trạng thái xử lý.
+Batch describes how processing work is organized: the application reads an input dataset, processes multiple records, and aggregates the outcome. Jobs can run on a schedule, be triggered by another system, or be started manually by an operator. Input usually comes from files, databases, or a storage system; output can be a report, result file, or processing status.
 
-Batch phù hợp với việc nhập dữ liệu, đối soát, tính toán định kỳ, đồng bộ số lượng lớn bản ghi và các công việc không cần người dùng theo dõi từng thao tác. Khi thiết kế batch, cần quan tâm đến khả năng chạy lại an toàn, xử lý bản ghi lỗi, ghi nhận tiến độ, tổng hợp kết quả và phục hồi sau gián đoạn.
+Batch is suitable for data ingestion, reconciliation, periodic calculations, syncing large volumes of records, and work that does not require a user to monitor every step. When designing batch jobs, consider safe re-runnability, handling failed records, tracking progress, summarizing results, and recovering from interruptions.
 
-Batch không phải một loại giao diện tương đương CLI hay REST API. Một tác vụ batch có thể được khởi chạy từ command CLI, từ endpoint REST, từ giao diện web hoặc từ bộ lập lịch. CLI có thể là cách người vận hành yêu cầu chạy batch, trong khi phần xử lý theo lô nằm ở tầng nghiệp vụ hoặc tầng điều phối riêng.
+Batch is not an interface type comparable to a CLI or a REST API. A batch job can be launched from a CLI command, a REST endpoint, a web UI, or a scheduler. A CLI can be how an operator requests a batch run, while the batch processing itself lives in a dedicated business or orchestration layer.
 
-### Giao diện web: người dùng thao tác qua trình duyệt
+### Web interface: users interact through a browser
 
-Giao diện web cung cấp trang, biểu mẫu, bảng dữ liệu, bộ lọc, nút thao tác và phản hồi trực quan. Người dùng không cần nhớ cú pháp lệnh; họ có thể khám phá chức năng qua điều hướng và các thành phần giao diện.
+A web interface provides pages, forms, data tables, filters, action buttons, and visual feedback. Users do not need to memorize command syntax; they can explore features through navigation and UI elements.
 
-Web UI phù hợp với quy trình nghiệp vụ có nhiều người dùng, cần xem và chỉnh sửa dữ liệu trực quan, cần hướng dẫn thao tác hoặc cần trải nghiệm nhất quán trên nhiều thiết bị. Đổi lại, ứng dụng phải đầu tư vào thiết kế giao diện, khả năng truy cập, trạng thái phiên, bảo mật trình duyệt và trải nghiệm người dùng.
+A web UI fits business workflows with many users, where people need to view and edit data visually, follow guided steps, or have a consistent experience across devices. In return, the application must invest in UI design, accessibility, session state, browser security, and user experience.
 
-Giao diện web thường gọi backend qua REST API hoặc một giao thức phù hợp khác. Vì thế, web UI và REST API thường bổ trợ nhau: một bên phục vụ tương tác của con người, bên còn lại cung cấp hợp đồng giao tiếp cho client.
+A web UI typically calls a backend via a REST API or another appropriate protocol. Thus, web UIs and REST APIs often complement each other: one serves human interaction, while the other provides the communication contract for clients.
 
-## 2. So sánh theo nhu cầu sử dụng
+## 2. Comparison by usage needs
 
-| Tiêu chí | CLI | REST API | Batch | Giao diện web |
+| Criterion | CLI | REST API | Batch | Web interface |
 |---|---|---|---|---|
-| Người sử dụng chính | Kỹ thuật viên, quản trị viên, nhà phát triển | Ứng dụng và dịch vụ khác | Bộ lập lịch, hệ thống điều phối hoặc người vận hành | Người dùng nghiệp vụ và khách hàng |
-| Cách gửi yêu cầu | Nhập command và đối số | Gửi HTTP request đến endpoint | Cung cấp tập đầu vào và khởi chạy một lượt xử lý | Thao tác trên trang, biểu mẫu và bảng |
-| Đơn vị tương tác | Một command hoặc một chuỗi command | Một request/response hoặc yêu cầu xử lý bất đồng bộ | Một đợt xử lý gồm nhiều bản ghi | Một tác vụ hoặc luồng thao tác của người dùng |
-| Phản hồi thường gặp | Văn bản, bảng, mã thoát | JSON hoặc nội dung HTTP khác, kèm status code | Báo cáo tổng hợp, file kết quả, trạng thái job | Thông báo, biểu đồ, bảng và trạng thái trực quan |
-| Tự động hóa | Tốt qua script và pipeline | Tốt qua tích hợp chương trình | Tốt qua lịch chạy và hệ thống điều phối | Có thể tự động hóa nhưng thường cần công cụ trình duyệt |
-| Khả năng khám phá | Trợ giúp, ví dụ và tự hoàn thành lệnh | Tài liệu API, schema và công cụ kiểm thử | Tài liệu job, cấu hình và báo cáo vận hành | Điều hướng, nhãn, hướng dẫn và thông báo |
-| Điểm cần chú ý | Cú pháp, thông báo lỗi, mã thoát, lịch sử lệnh | Hợp đồng API, xác thực, phân quyền, giới hạn truy cập | Tính lặp an toàn, tiến độ, retry và lỗi từng bản ghi | Khả năng sử dụng, truy cập, phiên và bảo mật trình duyệt |
+| Primary users | Technicians, administrators, developers | Other applications and services | Schedulers, orchestration systems, or operators | Business users and customers |
+| How requests are sent | Enter commands and arguments | Send HTTP requests to endpoints | Supply input dataset and start a processing run | Interact with pages, forms, and tables |
+| Unit of interaction | A command or sequence of commands | A request/response or asynchronous job request | A processing run across many records | A user task or UI workflow |
+| Typical feedback | Text, tables, exit codes | JSON or other HTTP content with status codes | Summary reports, output files, job status | Messages, charts, tables, and visual state |
+| Automation | Strong via scripts and pipelines | Strong via programmatic integration | Strong via schedules and orchestrators | Automatable, though usually requires browser tools |
+| Discoverability | Help, examples, and command auto-completion | API docs, schemas, and testing tools | Job docs, configuration, and operational reports | Navigation, labels, guidance, and notifications |
+| Key considerations | Syntax, error messages, exit codes, command history | API contracts, auth, permissions, rate limits | Idempotency, progress, retries, per-record errors | Usability, accessibility, sessions, browser security |
 
-Không có lựa chọn nào luôn tốt hơn các lựa chọn còn lại. Một CLI có thể xử lý một yêu cầu nhanh hoặc kích hoạt công việc dài hạn; REST API có thể trả kết quả ngay hoặc trả mã định danh job; batch có thể xử lý hàng nghìn bản ghi hoặc chỉ một file nhỏ. Quyết định nên dựa trên người gọi, quy mô công việc, cách vận hành và yêu cầu tích hợp.
+No single option is always superior to the others. A CLI can handle a quick request or trigger a long-running job; a REST API can return results immediately or return a job ID; batch can process thousands of records or a single small file. The decision should depend on who calls it, job scale, operational model, and integration requirements.
 
-## 3. Chọn cách tiếp cận theo tình huống
+## 3. Choosing an approach by scenario
 
-Hãy bắt đầu bằng câu hỏi ai hoặc thành phần nào sẽ khởi tạo công việc:
+Start by asking who or what component initiates the work:
 
-- Nếu một người vận hành cần ra lệnh trực tiếp, kiểm tra nhanh và lặp lại thao tác qua terminal, CLI thường là lựa chọn gọn. Spring Shell phù hợp khi ứng dụng cần command có tên rõ ràng, đối số, validation, trợ giúp và tự hoàn thành.
-- Nếu một hệ thống khác cần gọi chức năng qua mạng, cần hợp đồng giao tiếp ổn định hoặc cần phục vụ nhiều loại client, hãy cân nhắc REST API.
-- Nếu công việc cần xử lý một tập dữ liệu, chạy định kỳ, tiếp tục sau lỗi hoặc tổng hợp kết quả của nhiều bản ghi, hãy thiết kế tác vụ batch. Chọn CLI, REST API, bộ lập lịch hay web UI làm điểm kích hoạt tùy người hoặc hệ thống khởi chạy.
-- Nếu người dùng cần thao tác trực quan, xem nhiều thông tin cùng lúc, đi qua các bước nghiệp vụ có hướng dẫn hoặc sử dụng trên nhiều thiết bị, giao diện web thường phù hợp hơn.
+- If an operator needs to issue commands directly, inspect quickly, and repeat operations from a terminal, a CLI is usually a lean choice. Spring Shell fits when the application needs clearly named commands, arguments, validation, help, and auto-completion.
+- If another system needs to invoke functionality over the network, requires a stable communication contract, or must serve multiple client types, consider a REST API.
+- If the work needs to process a dataset, run periodically, resume after errors, or aggregate outcomes across many records, design a batch job. Choose a CLI, REST API, scheduler, or web UI as the trigger depending on who or what initiates it.
+- If users need visual interaction, need to view rich information at once, step through guided business workflows, or work across devices, a web interface is generally more appropriate.
 
-Các nhu cầu này thường xuất hiện đồng thời. Ví dụ, đội vận hành có thể dùng CLI để kiểm tra và chạy lại một job; hệ thống bán hàng gọi REST API để gửi yêu cầu đồng bộ; bộ lập lịch chạy batch vào ban đêm; nhân viên theo dõi kết quả qua web UI. Mỗi kênh giải quyết một kiểu tương tác, còn quy tắc nghiệp vụ nên được dùng chung.
+These needs often coexist. For instance, an operations team may use a CLI to inspect and re-run a job; a sales system calls a REST API to trigger synchronization; a scheduler runs batch jobs at night; and staff monitor outcomes via a web UI. Each channel handles one style of interaction, while business rules should be shared.
 
-## 4. Vị trí của Spring Shell trong kiến trúc ứng dụng
+## 4. Spring Shell's place in application architecture
 
-Spring Shell tập trung vào lớp tương tác dòng lệnh. Command nhận dữ liệu người dùng nhập, chuyển dữ liệu đó thành lời gọi phù hợp, sau đó trình bày kết quả. Command nên đóng vai trò lớp điều hợp (adapter), giữ phần xử lý nghiệp vụ ở các service hoặc use case của ứng dụng.
+Spring Shell focuses on the command-line interaction layer. Commands accept user input, translate it into appropriate calls, and present results. Commands should act as an adapter layer, keeping business processing inside application services or use cases.
 
 ```mermaid
 flowchart TD
@@ -81,34 +81,34 @@ flowchart TD
     APP --> DATA[Repository / external systems]
 ```
 
-Trong kiến trúc này, các kênh đầu vào có thể khác nhau nhưng cùng gọi một use case. Ví dụ, command `stock adjust` và endpoint cập nhật tồn kho đều chuyển yêu cầu về cùng một service. Service kiểm tra quy tắc tồn kho và lưu thay đổi; command định dạng kết quả cho terminal, còn REST controller chuyển kết quả thành response HTTP.
+In this architecture, input channels can differ while calling the same use case. For example, a `stock adjust` command and a stock update endpoint both forward requests to the same service. The service enforces inventory rules and persists changes; the command formats output for the terminal, while the REST controller turns the result into an HTTP response.
 
-Thiết kế như vậy đem lại một số lợi ích:
+This design provides several benefits:
 
-- Quy tắc nghiệp vụ được thực thi nhất quán dù yêu cầu đến từ CLI, REST, web hay batch.
-- Có thể kiểm thử use case độc lập với cách người dùng nhập lệnh hoặc gửi HTTP request.
-- Có thể bổ sung kênh tương tác mới mà không phải sao chép logic nghiệp vụ.
-- Lớp Spring Shell tập trung vào cú pháp command, chuyển đổi đối số, validation đầu vào và thông báo dành cho người vận hành.
+- Business rules are enforced consistently whether requests come from CLI, REST, web, or batch.
+- Use cases can be tested independently of how users enter commands or send HTTP requests.
+- New interaction channels can be added without duplicating business logic.
+- The Spring Shell layer stays focused on command syntax, argument conversion, input validation, and operator-oriented messages.
 
-Không nên đặt toàn bộ quy tắc nghiệp vụ trong phương thức command. Nếu command vừa phân tích đầu vào, vừa tự truy vấn nhiều kho dữ liệu, vừa áp dụng quy tắc và cập nhật trạng thái, chức năng đó sẽ khó tái sử dụng từ REST API hoặc batch và khó kiểm thử riêng.
+Avoid placing all business rules inside command methods. If a command parses input, queries multiple data stores directly, applies domain rules, and updates state all on its own, that functionality becomes hard to reuse from a REST API or batch job and hard to test in isolation.
 
-## 5. Ví dụ: quản lý tồn kho
+## 5. Example: inventory management
 
-Giả sử hệ thống có nghiệp vụ tra cứu và điều chỉnh tồn kho cho một mã sản phẩm. Cùng một nghiệp vụ có thể được tiếp cận qua các kênh khác nhau.
+Suppose a system has business logic to look up and adjust stock for a product SKU. The same business capability can be accessed through different channels.
 
-**Vận hành qua CLI**
+**Operating via CLI**
 
 ```text
 shell> stock show SKU-123
-SKU-123 | Tồn kho hiện tại: 42
+SKU-123 | Current stock: 42
 
-shell> stock adjust SKU-123 --quantity 10 --reason "Nhập hàng"
-Đã ghi nhận điều chỉnh. Tồn kho mới: 52
+shell> stock adjust SKU-123 --quantity 10 --reason "Restock"
+Adjustment recorded. New stock: 52
 ```
 
-Đây là ví dụ minh họa cú pháp command. Trong ứng dụng Spring Shell, command tương ứng có thể được khai báo bằng annotation hoặc cơ chế khai báo command mà phiên bản framework đang sử dụng hỗ trợ. Command nhận mã sản phẩm, số lượng và lý do; sau khi validation, nó gọi use case điều chỉnh tồn kho rồi in kết quả dễ đọc.
+This illustrates command syntax. In a Spring Shell application, the corresponding commands can be declared using annotations or the command registration mechanism supported by the framework version in use. The command accepts the product SKU, quantity, and reason; after validation, it calls the stock adjustment use case and prints a readable result.
 
-**Tích hợp qua REST API**
+**Integrating via REST API**
 
 ```http
 GET /api/products/SKU-123/stock
@@ -120,40 +120,40 @@ Content-Type: application/json
 
 {
   "quantity": 10,
-  "reason": "Nhập hàng"
+  "reason": "Restock"
 }
 ```
 
-REST API cho phép một hệ thống quản lý kho khác gửi yêu cầu mà không cần mở terminal hay biết cú pháp của Spring Shell. Backend vẫn có thể gọi cùng use case điều chỉnh tồn kho.
+A REST API allows another warehouse management system to send requests without opening a terminal or knowing Spring Shell syntax. The backend can still invoke the exact same stock adjustment use case.
 
-**Xử lý theo batch**
+**Processing via batch**
 
-Một file `stock-adjustments.csv` có thể chứa hàng nghìn dòng điều chỉnh. Batch đọc từng dòng, kiểm tra mã sản phẩm và số lượng, áp dụng các dòng hợp lệ, ghi nhận dòng lỗi và tạo báo cáo tổng kết. Thiết kế cần xác định rõ cách xử lý khi chỉ một phần dữ liệu hợp lệ, cách nhận diện dòng đã xử lý và cách chạy lại mà không tạo điều chỉnh trùng lặp.
+A `stock-adjustments.csv` file might contain thousands of adjustment rows. The batch job reads each row, validates product codes and quantities, applies valid rows, records failed rows, and produces a summary report. The design must clearly define how to handle partially valid data, how to identify already-processed rows, and how to re-run without creating duplicate adjustments.
 
-Người vận hành có thể dùng một command Spring Shell như `stock import --file ./stock-adjustments.csv` để yêu cầu chạy job. Command chỉ nên kiểm tra tùy chọn và khởi chạy use case nhập dữ liệu; quy trình đọc file và xử lý hàng loạt thuộc thành phần batch chuyên trách.
+An operator might use a Spring Shell command such as `stock import --file ./stock-adjustments.csv` to request a job run. The command should only validate options and launch the import use case; file reading and bulk processing belong to the dedicated batch component.
 
-**Thao tác qua web UI**
+**Operating via web UI**
 
-Nhân viên kho có thể mở trang tồn kho, tìm `SKU-123`, xem số lượng hiện tại, nhập số lượng điều chỉnh và lý do, rồi xác nhận. Giao diện hiển thị kết quả và lịch sử thay đổi. Web UI thường gọi endpoint backend để đọc và cập nhật dữ liệu.
+Warehouse staff can open the inventory page, search for `SKU-123`, view the current quantity, enter the adjustment amount and reason, and confirm. The interface displays the result and change history. The web UI typically calls backend endpoints to read and update data.
 
-Bốn cách tiếp cận có thể cùng tồn tại. Chúng khác nhau ở cách khởi tạo và trình bày kết quả, còn quy tắc như không cho phép tồn kho âm, yêu cầu lý do điều chỉnh và ghi lịch sử cần được bảo vệ ở tầng nghiệp vụ.
+All four approaches can coexist. They differ in how work is initiated and how results are presented, while rules such as disallowing negative stock, requiring an adjustment reason, and recording history must be protected at the business layer.
 
-## 6. Những điểm cần thiết kế khi chọn CLI
+## 6. Design considerations when choosing a CLI
 
-Khi chọn Spring Shell làm kênh tương tác, cần thiết kế command như một giao diện công khai mà người dùng có thể học, ghi nhớ và tự động hóa:
+When choosing Spring Shell as an interaction channel, design commands as a public interface that users can learn, remember, and automate:
 
-1. **Đặt tên command theo hành động và đối tượng.** Tên như `stock show` hoặc `stock adjust` giúp người dùng hiểu mục đích. Tránh tên quá ngắn hoặc phụ thuộc vào ngữ cảnh chỉ người viết mới biết.
-2. **Phân biệt đối số và tùy chọn.** Đối số thường là dữ liệu chính để xác định đối tượng; tùy chọn bổ sung cách thực hiện như định dạng, giới hạn hoặc chế độ kiểm tra. Cung cấp giá trị mặc định hợp lý khi có thể.
-3. **Validation trước khi thay đổi dữ liệu.** Kiểm tra định dạng, miền giá trị và các điều kiện nghiệp vụ. Thông báo lỗi nên nêu trường nào không hợp lệ và cách sửa.
-4. **Cung cấp trợ giúp và tự hoàn thành.** Mô tả command, đối số và tùy chọn để người dùng có thể khám phá chức năng mà không phải tra mã nguồn.
-5. **Hỗ trợ cả tương tác và script.** Không yêu cầu nhập câu trả lời thủ công khi command được chạy tự động. Với thao tác quan trọng, cân nhắc tùy chọn xác nhận rõ ràng hoặc chế độ kiểm tra trước khi thực thi.
-6. **Quy định output và mã thoát.** Người dùng cần đọc được kết quả; script cần phân biệt thành công và thất bại qua mã thoát. Tránh chỉ in lỗi ra màn hình nhưng vẫn trả mã thành công.
-7. **Bảo vệ thông tin nhạy cảm.** Không khuyến khích truyền mật khẩu, token hoặc bí mật trực tiếp trong đối số command vì chúng có thể xuất hiện trong lịch sử shell hoặc danh sách tiến trình. Dùng cơ chế cấu hình và lưu trữ bí mật phù hợp.
+1. **Name commands by action and target.** Names like `stock show` or `stock adjust` help users understand intent. Avoid overly terse names or context-dependent names only the author understands.
+2. **Distinguish arguments and options.** Arguments typically identify the primary target; options modify behavior such as format, limits, or dry-run mode. Provide sensible defaults where possible.
+3. **Validate before mutating data.** Check format, value ranges, and business constraints. Error messages should specify which field is invalid and how to fix it.
+4. **Provide help and auto-completion.** Document commands, arguments, and options so users can discover functionality without reading source code.
+5. **Support both interactive and script usage.** Do not require manual prompt answers when a command runs automatically. For high-impact operations, consider an explicit confirmation flag or a dry-run mode before execution.
+6. **Define output and exit codes.** Users need readable results; scripts need to distinguish success and failure via exit codes. Avoid printing an error to the screen while still returning a success code.
+7. **Protect sensitive information.** Discourage passing passwords, tokens, or secrets directly in command arguments because they can appear in shell history or process lists. Use appropriate configuration and secrets-storage mechanisms.
 
-CLI đặc biệt hữu ích khi người vận hành cần quyền kiểm soát trực tiếp và kết quả rõ ràng. Nếu command trở thành giao diện cho nhiều nhóm người dùng phổ thông, có nhiều bước nhập liệu hoặc cần trình bày dữ liệu phức tạp, cần đánh giá xem web UI có mang lại trải nghiệm phù hợp hơn không.
+A CLI is especially valuable when operators need direct control and clear results. If commands become the interface for broad non-technical user groups, involve complex multi-step data entry, or require rich data visualization, evaluate whether a web UI provides a more suitable experience.
 
-## 7. Kết luận
+## 7. Conclusion
 
-CLI, REST API, batch và web UI giải quyết các nhu cầu khác nhau. CLI phục vụ thao tác trực tiếp và tự động hóa qua terminal; REST API phục vụ tích hợp qua HTTP; batch tổ chức xử lý dữ liệu theo đợt; web UI phục vụ tương tác trực quan của con người. Một ứng dụng có thể kết hợp cả bốn nếu mỗi kênh có vai trò rõ ràng và cùng sử dụng các use case nghiệp vụ phù hợp.
+CLIs, REST APIs, batch jobs, and web UIs address different needs. CLIs serve direct operation and automation through terminals; REST APIs serve HTTP integration; batch organizes data processing in chunks; web UIs serve visual human interaction. An application can combine all four if each channel has a clear role and shares the appropriate business use cases.
 
-Spring Shell là lựa chọn thích hợp khi cần xây dựng lớp CLI trong ứng dụng Spring với command, đối số, validation, trợ giúp, tự hoàn thành và khả năng chạy tương tác hoặc bằng script. Giá trị của nó nằm ở việc tạo một giao diện dòng lệnh dễ sử dụng và vận hành, trong khi nghiệp vụ cốt lõi vẫn được tổ chức để có thể phục vụ những kênh khác khi cần.
+Spring Shell is a fitting choice when you need to build a CLI layer in a Spring application with commands, arguments, validation, help, auto-completion, and support for interactive or script execution. Its value lies in creating an easy-to-use and operable command-line interface while keeping core business logic structured to serve other channels when needed.

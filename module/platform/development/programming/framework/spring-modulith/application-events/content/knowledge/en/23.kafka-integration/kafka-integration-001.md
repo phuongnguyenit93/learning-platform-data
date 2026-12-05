@@ -1,21 +1,21 @@
-# Event và Kafka topic
+# Events and Kafka Topics
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua hợp đồng sự kiện. Khi một sự kiện cần được chuyển tới một ứng dụng khác, Apache Kafka có thể đóng vai trò nền tảng truyền tải. Để tích hợp đúng, cần hiểu quan hệ giữa event nghiệp vụ, Kafka record, topic, partition và consumer group. Những khái niệm này liên quan với nhau nhưng không đồng nghĩa.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help modules communicate through event contracts. When an event needs to be delivered to another application, Apache Kafka can serve as the transport platform. To integrate properly, you need to understand the relationship between business events, Kafka records, topics, partitions, and consumer groups. These concepts are related, though not synonymous.
 
-Spring Modulith giúp tổ chức event ở ranh giới module và đánh dấu những event cần externalize. Kafka cung cấp nơi lưu trữ phân tán và cơ chế phân phối record tới các consumer. Ứng dụng cần nối hai phần bằng integration phù hợp, đồng thời quyết định cách đặt topic, chọn key, serialize payload, xác nhận gửi và phục hồi khi có lỗi.
+Spring Modulith helps organize events at module boundaries and mark those that need to be externalized. Kafka provides distributed storage and a mechanism for distributing records to consumers. The application needs to connect the two parts with appropriate integration, while deciding on topic naming, key selection, payload serialization, delivery acknowledgment, and failure recovery.
 
-## 1. Phân biệt application event, Kafka record và topic
+## 1. Distinguishing Application Events, Kafka Records, and Topics
 
-**Application event** mô tả một điều đã xảy ra trong nghiệp vụ của ứng dụng, ví dụ một đơn hàng được xác nhận hoặc một mặt hàng được giữ chỗ. Event thường được biểu diễn bằng một class hoặc record Java.
+An **application event** describes something that occurred in the application's business domain, such as a confirmed order or a reserved inventory item. Events are typically represented by a Java class or record.
 
-**Kafka record** là đơn vị dữ liệu được producer gửi vào Kafka. Một record gồm topic, partition, offset, key, value, timestamp và các header. Value thường chứa payload đã serialize từ application event.
+A **Kafka record** is the unit of data sent by a producer to Kafka. A record consists of a topic, partition, offset, key, value, timestamp, and headers. The value typically holds the serialized payload of the application event.
 
-**Topic** là luồng record có tên trong Kafka. Topic được chia thành một hoặc nhiều partition để lưu trữ và xử lý song song. Consumer đọc record từ partition theo offset.
+A **topic** is a named stream of records in Kafka. A topic is divided into one or more partitions for storage and parallel processing. Consumers read records from partitions by offset.
 
-Có thể hình dung đường đi:
+You can visualize the flow as follows:
 
 ~~~text
-Nghiệp vụ trong module
+Business logic in module
         |
         v
 Application event
@@ -40,16 +40,16 @@ Kafka topic
           Consumer group
                  |
                  v
-          Ứng dụng nhận event
+     Event-consuming application
 ~~~
 
-Ví dụ, khi kho giữ chỗ thành công, module Inventory phát event **StockReserved**. Event đó có thể được listener nội bộ dùng để cập nhật projection, đồng thời được externalize để hệ thống vận chuyển đọc và cập nhật trạng thái đơn hàng.
+For example, when inventory successfully reserves stock, the Inventory module publishes a **StockReserved** event. That event can be consumed by an internal listener to update a projection, while also being externalized so the shipping system can read it and update the order status.
 
-Một event có thể tạo ra nhiều publication tới các listener khác nhau. Một Kafka topic cũng có thể chứa nhiều record cùng loại hoặc nhiều loại event nếu contract và consumer được thiết kế để phân biệt chúng. Vì vậy, không nên coi tên class Java, tên event và tên topic là cùng một khái niệm.
+One event can produce multiple publications to different listeners. A Kafka topic can also hold multiple records of the same type or multiple event types if the contract and consumers are designed to distinguish them. Therefore, you should not treat the Java class name, event name, and topic name as the same concept.
 
-## 2. Đánh dấu event cần externalize trong Spring Modulith
+## 2. Marking Events for Externalization in Spring Modulith
 
-Một event có thể được đánh dấu bằng **@Externalized** để chỉ ra rằng nó cần được chuyển ra ngoài ứng dụng:
+An event can be annotated with **@Externalized** to indicate that it needs to be forwarded outside the application:
 
 ~~~java
 import java.time.Instant;
@@ -67,11 +67,11 @@ public record StockReserved(
 ) {}
 ~~~
 
-Chuỗi trong **@Externalized** là target logic của externalization. Integration có thể ánh xạ target đó tới Kafka topic, hoặc dùng nó làm tên topic trực tiếp nếu cách cấu hình đang dùng quy định như vậy. Không nên mặc định mọi phiên bản hoặc mọi integration đều tự động ánh xạ target thành topic vật lý theo cùng một quy tắc.
+The string in **@Externalized** is the logical target of the externalization. The integration can map that target to a Kafka topic, or use it directly as the topic name if the active configuration specifies doing so. You should not assume every version or every integration automatically maps targets to physical topics using the same rule.
 
-Giữ target logic trong event contract giúp domain không phụ thuộc vào tên cluster, broker hoặc môi trường triển khai. Ví dụ, target **inventory.stock-reserved.v1** có thể được ánh xạ tới topic khác nhau ở local, staging và production thông qua cấu hình của integration.
+Keeping the logical target in the event contract decouples the domain from cluster names, brokers, or deployment environments. For example, the target **inventory.stock-reserved.v1** can be mapped to different topics across local, staging, and production environments via integration configuration.
 
-Cùng event vẫn có thể được listener nội bộ xử lý:
+The same event can still be handled by internal listeners:
 
 ~~~java
 @Component
@@ -79,18 +79,18 @@ class StockReservationProjection {
 
     @ApplicationModuleListener
     void on(StockReserved event) {
-        // Cập nhật projection trong ứng dụng.
+        // Update projection within the application.
     }
 }
 ~~~
 
-Listener nội bộ và externalization phục vụ hai ranh giới khác nhau. Khi tạm dừng Kafka outbound, không nên vô tình tắt producer hoặc các listener nội bộ không liên quan.
+Internal listeners and externalization serve two different boundaries. When pausing outbound Kafka publishing, you should not accidentally disable the producer or unrelated internal listeners.
 
-Để dùng Kafka, ứng dụng có thể chọn integration Kafka được Spring Modulith hỗ trợ hoặc xây dựng adapter riêng bằng Spring Kafka. Dependency, auto-configuration và cách khai báo bean cần khớp với phiên bản Spring Modulith và Spring Kafka đang dùng. Hãy kiểm tra tài liệu đúng phiên bản trước khi chọn tên class cấu hình hoặc API cụ thể; annotation **@Externalized** tự nó không cấu hình broker, serializer, topic hay credential.
+To use Kafka, the application can choose a Kafka integration supported by Spring Modulith or build a custom adapter using Spring Kafka. Dependencies, auto-configuration, and bean declarations must match the versions of Spring Modulith and Spring Kafka in use. Check the documentation for your exact version before choosing specific configuration class names or APIs; the **@Externalized** annotation itself does not configure brokers, serializers, topics, or credentials.
 
-## 3. Chọn ranh giới và tên topic
+## 3. Choosing Topic Boundaries and Names
 
-Topic nên thể hiện luồng dữ liệu mà consumer cần đăng ký. Tên topic thường chứa domain, loại sự kiện và version của contract:
+Topics should represent the data streams that consumers need to subscribe to. Topic names typically include the domain, event type, and contract version:
 
 ~~~text
 inventory.stock-reserved.v1
@@ -98,32 +98,32 @@ billing.payment-captured.v1
 shipping.shipment-dispatched.v1
 ~~~
 
-Một quy ước đặt tên tốt cần:
+A good naming convention should:
 
-- Có domain sở hữu event để biết ai chịu trách nhiệm về contract.
-- Dùng tên sự kiện hoặc luồng nghiệp vụ có ý nghĩa ổn định.
-- Có version khi thay đổi contract không tương thích.
-- Tránh đưa tên môi trường, hostname hoặc tên cluster vào event type.
-- Tránh dùng tên quá chung như **events** hoặc **messages** khiến consumer phải đoán payload.
+- Include the owning domain so it is clear who is responsible for the contract.
+- Use a meaningful, stable event name or business stream name.
+- Include a version when making incompatible contract changes.
+- Avoid embedding environment names, hostnames, or cluster names in the event type.
+- Avoid overly generic names like **events** or **messages** that force consumers to guess the payload.
 
-Có hai cách tổ chức phổ biến:
+There are two common organizational approaches:
 
-| Cách tổ chức | Đặc điểm | Khi phù hợp |
+| Organizational Approach | Characteristics | When Appropriate |
 |---|---|---|
-| Một topic cho một event type hoặc luồng nghiệp vụ | Contract và quyền truy cập rõ, dễ cấu hình consumer | Các event có schema, retention hoặc ownership khác nhau |
-| Một topic cho nhiều event type cùng domain | Giảm số topic, gom luồng liên quan | Có envelope chứa event type/version và consumer có thể định tuyến an toàn |
+| One topic per event type or business stream | Clear contract and access permissions, easy consumer configuration | Events have different schemas, retention, or ownership |
+| One topic for multiple event types in the same domain | Fewer topics, groups related streams | An envelope contains event type/version and consumers can route safely |
 
-Nếu nhiều event type dùng chung topic, payload cần có trường nhận dạng loại event và version. Consumer phải xử lý event không biết theo chính sách rõ ràng, ví dụ bỏ qua có log, chuyển sang quarantine hoặc dừng consumer tùy mức độ quan trọng. Không nên deserialize mọi record vào một class chỉ dựa vào giả định rằng tất cả payload có cùng cấu trúc.
+If multiple event types share a topic, the payload needs fields identifying the event type and version. Consumers must handle unknown events according to a clear policy, such as logging and skipping, routing to quarantine, or stopping the consumer depending on severity. Do not deserialize every record into a single class based on the assumption that all payloads share the same structure.
 
-Không tạo một topic mới cho từng instance hoặc từng tenant nếu không có yêu cầu vận hành rõ ràng. Số lượng topic lớn làm tăng chi phí quản lý partition, ACL, retention, monitoring và nâng cấp schema.
+Do not create a new topic per instance or per tenant without a clear operational requirement. A large number of topics increases the overhead of managing partitions, ACLs, retention, monitoring, and schema upgrades.
 
-## 4. Partition, key và thứ tự record
+## 4. Partitions, Keys, and Record Ordering
 
-Topic được chia thành các partition. Mỗi partition là một log có thứ tự record riêng. Kafka bảo đảm thứ tự đọc trong một partition; Kafka không bảo đảm thứ tự toàn cục giữa các partition của cùng topic.
+A topic is divided into partitions. Each partition is an ordered log of its own records. Kafka guarantees read ordering within a single partition; Kafka does not guarantee global ordering across partitions of the same topic.
 
-Producer thường gửi record cùng một key cho cùng partition theo partitioner đang sử dụng. Vì vậy, key là quyết định quan trọng khi event cần giữ thứ tự theo một thực thể nghiệp vụ.
+Producers typically send records with the same key to the same partition according to the active partitioner. Therefore, the key is a critical decision when events need to preserve ordering for a business entity.
 
-Ví dụ, nếu cần giữ thứ tự các event của cùng một reservation, có thể dùng **reservationId** làm key:
+For example, if you need to preserve ordering for events of the same reservation, you can use **reservationId** as the key:
 
 ~~~java
 String key = event.reservationId().toString();
@@ -135,22 +135,22 @@ kafkaTemplate.send(
 );
 ~~~
 
-Đây là ví dụ dùng Spring Kafka để gửi record; tên topic ở đây là topic vật lý đã được cấu hình cho ứng dụng. Nếu cần thứ tự theo đơn hàng thay vì reservation, hãy dùng **orderId**. Chọn key theo aggregate hoặc thực thể mà consumer cần xử lý theo thứ tự.
+This is an example using Spring Kafka to send a record; the topic name here is the physical topic configured for the application. If ordering is needed per order rather than per reservation, use **orderId**. Choose the key based on the aggregate or entity that consumers must process in order.
 
-| Key | Hệ quả |
+| Key | Consequence |
 |---|---|
-| **orderId** | Event của cùng đơn hàng thường đi cùng partition |
-| **reservationId** | Event của cùng lần giữ chỗ thường đi cùng partition |
-| **eventId** | Mỗi event thường phân tán hơn; không tạo thứ tự theo aggregate |
-| Không có key | Record có thể được phân phối theo chiến lược producer; không có bảo đảm thứ tự theo nghiệp vụ |
+| **orderId** | Events for the same order typically go to the same partition |
+| **reservationId** | Events for the same reservation typically go to the same partition |
+| **eventId** | Each event is typically more dispersed; does not preserve per-aggregate ordering |
+| No key | Records can be distributed according to producer strategy; no business-level ordering guarantee |
 
-Key có cardinality cao thường giúp phân tán tải. Nếu tất cả record đều dùng một key cố định, chúng sẽ dồn vào một partition và tạo hot partition. Ngược lại, nếu chọn key ngẫu nhiên trong khi cần thứ tự theo aggregate, các event liên quan có thể nằm ở partition khác nhau.
+High-cardinality keys generally help distribute load. If all records use a single fixed key, they will pile onto one partition and create a hot partition. Conversely, choosing a random key when per-aggregate ordering is required can scatter related events across different partitions.
 
-Khi tăng số partition, phép ánh xạ key sang partition có thể thay đổi. Nếu hệ thống phụ thuộc vào thứ tự theo key trong thời gian dài, việc tăng partition cần được xem như thay đổi vận hành có ảnh hưởng đến ordering và được lập kế hoạch.
+When increasing the partition count, the mapping from keys to partitions can change. If the system relies on key-based ordering over the long term, increasing partitions must be treated as an operational change affecting ordering and planned accordingly.
 
-## 5. Gửi event từ producer
+## 5. Sending Events from the Producer
 
-Producer chuyển event thành Kafka record và gửi tới topic. Với Spring Kafka, **KafkaTemplate** là API phổ biến để gửi message. Ví dụ adapter minh họa:
+The producer converts an event into a Kafka record and sends it to a topic. With Spring Kafka, **KafkaTemplate** is a common API for sending messages. Illustrative adapter example:
 
 ~~~java
 @Component
@@ -174,28 +174,28 @@ class StockReservedKafkaPublisher {
 }
 ~~~
 
-Ví dụ này dùng API Spring Kafka 3.x, trong đó thao tác send trả về **CompletableFuture**. Serializer cho value và key cần được cấu hình để Kafka producer có thể chuyển object và key thành byte. Nếu dùng phiên bản Spring Kafka khác, kiểu trả về và cấu hình có thể khác.
+This example uses the Spring Kafka 3.x API, where the send operation returns a **CompletableFuture**. Serializers for the value and key must be configured so the Kafka producer can convert the object and key into bytes. If you use a different Spring Kafka version, the return type and configuration may differ.
 
-Lời gọi send có thể trả về trước khi broker xác nhận record đã được ghi. Nếu ứng dụng cần coi publication hoàn tất sau khi Kafka xác nhận, adapter phải theo dõi kết quả bất đồng bộ và truyền lỗi gửi ra đúng luồng xử lý. Không được coi việc đưa record vào hàng đợi nội bộ của producer là bằng chứng broker đã nhận thành công.
+The send call may return before the broker acknowledges that the record has been written. If the application needs to treat a publication as complete only after Kafka acknowledges it, the adapter must track the asynchronous result and propagate send errors along the appropriate handling path. Do not treat enqueuing a record into the producer's internal buffer as proof that the broker successfully received it.
 
-Trong ứng dụng dùng externalization do Spring Modulith quản lý, phần integration chịu trách nhiệm nối target logic với producer và xác định thời điểm publication được xem là hoàn tất. Nếu tự viết adapter, hãy đảm bảo kết quả gửi Kafka được phản ánh vào kết quả xử lý listener hoặc cơ chế publication tương ứng. Không đánh dấu listener thành công ngay khi mới khởi tạo lời gọi send nếu lỗi gửi vẫn có thể xảy ra sau đó.
+In applications using externalization managed by Spring Modulith, the integration layer is responsible for connecting the logical target to the producer and determining when a publication is considered complete. If you write a custom adapter, ensure the Kafka send outcome is reflected in the listener's execution result or the corresponding publication mechanism. Do not mark a listener as successful as soon as the send call is initiated if a send failure can still occur afterward.
 
-## 6. Cấu hình producer và độ bền khi gửi
+## 6. Producer Configuration and Send Durability
 
-Producer có một số cấu hình ảnh hưởng trực tiếp đến độ tin cậy:
+The producer has several settings that directly affect reliability:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 |---|---|
-| **bootstrap.servers** | Danh sách broker để producer khởi tạo kết nối |
-| **key.serializer** | Chuyển key thành byte |
-| **value.serializer** | Chuyển payload thành byte |
-| **acks** | Mức xác nhận producer yêu cầu từ broker |
-| **enable.idempotence** | Hạn chế duplicate do producer retry trong phạm vi semantics Kafka hỗ trợ |
-| **retries** | Số lần producer thử lại khi gặp lỗi có thể phục hồi |
-| **delivery.timeout.ms** | Giới hạn tổng thời gian chờ gửi và retry |
-| **linger.ms** và **batch.size** | Điều chỉnh gom batch và throughput |
+| **bootstrap.servers** | List of brokers for the producer to establish initial connections |
+| **key.serializer** | Converts the key into bytes |
+| **value.serializer** | Converts the payload into bytes |
+| **acks** | Acknowledgment level the producer requires from brokers |
+| **enable.idempotence** | Reduces duplicates caused by producer retries within the semantics Kafka supports |
+| **retries** | Number of times the producer retries on retriable errors |
+| **delivery.timeout.ms** | Upper bound on total time spent waiting for send and retries |
+| **linger.ms** and **batch.size** | Controls batching and throughput |
 
-Một cấu hình minh họa cho producer ưu tiên độ bền:
+An illustrative configuration for a producer prioritizing durability:
 
 ~~~yaml
 spring:
@@ -207,13 +207,13 @@ spring:
         delivery.timeout.ms: 120000
 ~~~
 
-Đây chỉ là ví dụ property cho Spring Boot/Spring Kafka; cần kiểm tra binding và giá trị phù hợp với phiên bản đang sử dụng. **acks=all** yêu cầu xác nhận từ các replica đang nằm trong ISR theo cấu hình broker. Để tăng độ bền, cần phối hợp với replication factor và **min.insync.replicas** ở topic/broker. Nếu cấu hình replica không phù hợp, acks=all một mình không bảo đảm mức độ bền mong muốn.
+This is only a property example for Spring Boot/Spring Kafka; verify the bindings and appropriate values for your version. **acks=all** requires acknowledgment from all replicas currently in the ISR according to broker configuration. To achieve durability, pair it with an appropriate replication factor and **min.insync.replicas** on the topic/broker. Without proper replica configuration, acks=all alone does not guarantee the desired durability level.
 
-Producer idempotence giúp kiểm soát duplicate phát sinh từ retry của producer theo cơ chế Kafka. Nó không thay thế idempotency ở consumer, không bảo đảm một side effect trong database chỉ xảy ra một lần và không làm toàn bộ quy trình nghiệp vụ trở thành exactly-once.
+Producer idempotence helps control duplicates arising from producer retries under Kafka's mechanism. It does not replace consumer-side idempotency, does not guarantee that a database side effect occurs only once, and does not make the entire business workflow exactly-once.
 
-## 7. Consumer group và cách nhiều ứng dụng đọc topic
+## 7. Consumer Groups and How Multiple Applications Read a Topic
 
-Consumer đọc record từ topic theo partition và lưu offset để biết vị trí đã xử lý. Các consumer có cùng **group.id** thuộc một consumer group. Kafka phân chia partition của topic giữa các consumer trong cùng group.
+Consumers read records from a topic by partition and track offsets to know which position has been processed. Consumers sharing the same **group.id** belong to one consumer group. Kafka distributes a topic's partitions among the consumers within the same group.
 
 ~~~text
 Topic: inventory.stock-reserved.v1
@@ -224,9 +224,9 @@ Topic: inventory.stock-reserved.v1
 Consumer group: inventory-projection
 ~~~
 
-Một partition trong cùng consumer group tại một thời điểm chỉ được gán cho một consumer. Nếu có nhiều consumer hơn số partition, một số consumer sẽ không có partition để đọc. Nếu có ít consumer hơn partition, một consumer có thể nhận nhiều partition.
+Within the same consumer group, a partition is assigned to only one consumer at a time. If there are more consumers than partitions, some consumers will remain idle without partitions to read. If there are fewer consumers than partitions, a single consumer may receive multiple partitions.
 
-Hai consumer group khác nhau đọc cùng topic độc lập:
+Two different consumer groups read the same topic independently:
 
 ~~~text
 Kafka topic: inventory.stock-reserved.v1
@@ -238,9 +238,9 @@ Kafka topic: inventory.stock-reserved.v1
         +---- group: audit-service
 ~~~
 
-Mỗi group có offset riêng. Do đó, một record có thể được nhiều ứng dụng xử lý độc lập. Không dùng chung group ID nếu mục tiêu là mỗi ứng dụng phải nhận toàn bộ event. Dùng chung group ID khi các instance là thành viên của cùng một ứng dụng logic và cần chia tải.
+Each group maintains its own offsets. Consequently, a single record can be processed independently by multiple applications. Do not share a group ID if the goal is for each application to receive all events. Share a group ID when instances belong to the same logical application and need to share load.
 
-Consumer Spring Kafka có thể được khai báo như sau:
+A Spring Kafka consumer can be declared as follows:
 
 ~~~java
 @Component
@@ -251,29 +251,29 @@ class StockReservedConsumer {
         groupId = "order-service"
     )
     void on(StockReserved event) {
-        // Xử lý event cho order-service.
+        // Handle event for order-service.
     }
 }
 ~~~
 
-Ví dụ giả định consumer đã được cấu hình JSON deserializer và kiểu payload tương ứng. Với nhiều event type trong cùng topic, consumer cần cơ chế type mapping hoặc envelope rõ ràng thay vì ép mọi payload thành một class.
+This example assumes the consumer is configured with a JSON deserializer and the corresponding payload type. With multiple event types in the same topic, the consumer needs an explicit type mapping or envelope mechanism rather than forcing every payload into one class.
 
-## 8. Offset, acknowledgment và delivery semantics
+## 8. Offsets, Acknowledgments, and Delivery Semantics
 
-Kafka consumer theo dõi offset để biết record tiếp theo cần đọc. Thời điểm commit offset quyết định record có thể được đọc lại sau lỗi hay không.
+A Kafka consumer tracks offsets to know the next record to read. The timing of offset commits determines whether a record can be re-read after a failure.
 
-Nếu commit offset trước khi lưu kết quả nghiệp vụ, process có thể dừng sau commit nhưng trước khi ghi database. Record sẽ không được đọc lại trong lần chạy tiếp theo, khiến side effect bị mất. Nếu ghi database xong nhưng chưa commit offset, record có thể được đọc lại và side effect có thể lặp.
+If you commit the offset before persisting business results, the process might crash after the commit but before writing to the database. The record will not be re-read on the next run, causing the side effect to be lost. If you write to the database before committing the offset, the record may be re-read and the side effect may repeat.
 
-Vì vậy, một consumer cần thiết kế rõ ranh giới giữa xử lý nghiệp vụ và commit offset:
+Therefore, a consumer must clearly design the boundary between business processing and offset commit:
 
-1. Nhận record và xác định event ID.
-2. Kiểm tra event đã được xử lý chưa.
-3. Ghi nhận event cùng thay đổi nghiệp vụ trong transaction phù hợp.
-4. Chỉ xác nhận/commit offset sau khi công việc đã hoàn tất theo chính sách đã chọn.
+1. Receive the record and identify the event ID.
+2. Check whether the event has already been processed.
+3. Record the event together with business state changes within an appropriate transaction.
+4. Acknowledge/commit the offset only after the work is completed according to the chosen policy.
 
-Trong nhiều hệ thống, consumer chấp nhận **at-least-once delivery** và dùng idempotency để xử lý duplicate an toàn. Kafka có transaction và các chế độ exactly-once cho những luồng Kafka-to-Kafka phù hợp, nhưng không tự động tạo transaction nguyên tử giữa Kafka và một database hoặc API bên ngoài.
+In many systems, consumers accept **at-least-once delivery** and use idempotency to handle duplicates safely. Kafka supports transactions and exactly-once modes for suitable Kafka-to-Kafka pipelines, but it does not automatically create an atomic transaction across Kafka and an external database or API.
 
-Một bảng inbox có thể dùng event ID để chống xử lý trùng:
+An inbox table can use the event ID to prevent duplicate processing:
 
 ~~~sql
 CREATE TABLE consumed_events (
@@ -284,28 +284,28 @@ CREATE TABLE consumed_events (
 );
 ~~~
 
-Ghi inbox và thay đổi dữ liệu nghiệp vụ trong cùng database transaction. Nếu insert gặp khóa đã tồn tại, consumer có thể kết luận event đã được xử lý trước đó và kết thúc an toàn. Mỗi consumer logic cần namespace riêng để không chặn các consumer độc lập.
+Write to the inbox table and update business data in the same database transaction. If the insert encounters an existing key, the consumer can conclude the event was already processed and exit safely. Each logical consumer needs its own namespace so it does not block independent consumers.
 
-## 9. Event Publication Registry và Kafka delivery
+## 9. Event Publication Registry and Kafka Delivery
 
-Spring Modulith Event Publication Registry theo dõi việc giao application event tới các listener. Khi registry được cấu hình với persistence phù hợp, ứng dụng có thể truy vấn và phục hồi các publication chưa hoàn tất sau lỗi hoặc restart.
+The Spring Modulith Event Publication Registry tracks the delivery of application events to listeners. When the registry is configured with suitable persistence, the application can query and recover incomplete publications after failures or restarts.
 
-Khi externalization listener gửi event tới Kafka, cần thống nhất điều kiện đánh dấu publication hoàn tất. Đối với một adapter chờ broker acknowledgment, publication chỉ nên được xem là hoàn tất sau khi gửi được xác nhận theo semantics đã chọn. Nếu gửi thất bại, lỗi cần được truyền ra listener để publication còn incomplete và có thể được retry.
+When an externalization listener sends an event to Kafka, you must agree on the condition for marking a publication complete. For an adapter awaiting broker acknowledgment, the publication should only be considered complete after the send is confirmed under the chosen semantics. If sending fails, the error must propagate out to the listener so the publication remains incomplete and can be retried.
 
-Có một cửa sổ lỗi quan trọng: broker có thể đã ghi record nhưng ứng dụng dừng trước khi registry ghi nhận listener hoàn tất. Khi phục hồi, cùng publication có thể được gửi lại. Consumer vì vậy vẫn phải hỗ trợ duplicate bằng event ID hoặc idempotency key. Registry giúp producer phục hồi publication; inbox/idempotency bảo vệ hiệu ứng nghiệp vụ ở consumer. Hai cơ chế bổ sung cho nhau.
+There is an important failure window: the broker may have already written the record, but the application stops before the registry records listener completion. Upon recovery, the same publication may be resent. Consumers must therefore still handle duplicates using an event ID or idempotency key. The registry helps the producer recover publications; inbox/idempotency protects business side effects on the consumer. The two mechanisms complement each other.
 
-Không nhầm Event Publication Registry với Kafka consumer offset. Registry theo dõi publication ở phía ứng dụng producer/listener; offset theo dõi vị trí đọc của consumer group trong Kafka. Chúng thuộc hai ranh giới và có thể tiến triển độc lập.
+Do not confuse the Event Publication Registry with Kafka consumer offsets. The registry tracks publications on the producer/listener application side; offsets track a consumer group's read position in Kafka. They belong to two different boundaries and can progress independently.
 
-## 10. Retry, dead-letter topic và replay
+## 10. Retries, Dead-Letter Topics, and Replay
 
-Có hai nơi có thể xảy ra retry:
+There are two places where retries can occur:
 
-- **Producer/externalization retry:** ứng dụng chưa gửi được record hoặc chưa nhận được xác nhận từ Kafka.
-- **Consumer retry:** ứng dụng nhận record nhưng không xử lý được payload hoặc nghiệp vụ.
+- **Producer/externalization retry:** the application has not yet succeeded in sending the record or has not received acknowledgment from Kafka.
+- **Consumer retry:** the application received the record but failed to process the payload or business logic.
 
-Producer retry thường xử lý lỗi kết nối, broker tạm thời không sẵn sàng hoặc timeout. Với lỗi kéo dài, cần backoff, giới hạn retry và theo dõi publication incomplete. Không retry quá dày khi cluster đang quá tải.
+Producer retries typically handle connection failures, temporary broker unavailability, or timeouts. For prolonged failures, use backoff, retry limits, and monitoring of incomplete publications. Do not retry too aggressively when the cluster is overloaded.
 
-Consumer retry xử lý lỗi deserialize, dependency hoặc nghiệp vụ. Một chiến lược thường gặp là chuyển record không thể xử lý sau số lần thử nhất định sang **dead-letter topic (DLT)**. DLT nên giữ payload gốc cùng key, headers quan trọng, topic/partition/offset nguồn, thời điểm lỗi và thông tin lỗi đã rút gọn.
+Consumer retries handle deserialization errors, dependency failures, or business exceptions. A common strategy is to route records that remain unprocessable after a set number of attempts to a **dead-letter topic (DLT)**. The DLT should preserve the original payload along with the key, important headers, source topic/partition/offset, failure timestamp, and concise error details.
 
 ~~~text
 Main topic
@@ -313,99 +313,98 @@ Main topic
     v
 Consumer
     |
-    +---- xử lý thành công ----> commit offset
+    +---- processed successfully ----> commit offset
     |
-    +---- lỗi tạm thời --------> retry theo policy
+    +---- transient error -----------> retry according to policy
     |
-    +---- hết retry -----------> dead-letter topic
-                                      |
-                                      v
-                                Điều tra / replay
+    +---- retries exhausted ---------> dead-letter topic
+                                          |
+                                          v
+                                    Investigate / replay
 ~~~
 
-Không đưa mọi lỗi vào DLT ngay lập tức. Lỗi tạm thời có thể được retry; lỗi dữ liệu không hợp lệ có thể cần quarantine và can thiệp. Nếu thứ tự theo key là yêu cầu nghiệp vụ, việc retry một record lâu trong khi tiếp tục xử lý record sau có thể làm thay đổi thứ tự quan sát. Chọn blocking retry, retry topic hay DLT dựa trên yêu cầu ordering và khả năng xử lý của consumer.
+Do not send every error straight to the DLT immediately. Transient errors can be retried; invalid data errors may require quarantine and intervention. If key-based ordering is a business requirement, retrying one record for a long time while continuing to process subsequent records can alter observed ordering. Choose blocking retries, retry topics, or a DLT based on ordering requirements and consumer processing capabilities.
 
-Replay từ DLT cần quy trình có kiểm soát. Giữ event ID ban đầu, ghi nhận lý do replay và dùng idempotency ở consumer. Không sửa payload trực tiếp trong DLT mà không lưu dấu vết; nếu cần hiệu chỉnh dữ liệu, hãy tạo một event nghiệp vụ mới hoặc bản ghi replay có audit rõ ràng.
+Replaying from a DLT requires a controlled process. Keep the original event ID, record the reason for replay, and rely on consumer idempotency. Do not edit payloads directly in the DLT without an audit trail; if data correction is needed, create a new business event or a replay record with clear auditing.
 
-## 11. Schema, serialization và versioning
+## 11. Schemas, Serialization, and Versioning
 
-Kafka lưu byte trong record value. Producer và consumer phải thống nhất cách diễn giải byte đó. Một số lựa chọn thường gặp:
+Kafka stores bytes in record values. Producers and consumers must agree on how to interpret those bytes. Common choices include:
 
-| Định dạng | Đặc điểm |
+| Format | Characteristics |
 |---|---|
-| JSON | Dễ đọc và thuận tiện tích hợp; cần quy ước type, version, date/time và decimal |
-| Avro | Schema rõ và có hệ sinh thái schema registry phổ biến |
-| Protobuf | Định nghĩa message bằng schema, hỗ trợ tiến hóa trường theo quy tắc riêng |
-| JSON Schema | Mô tả cấu trúc JSON và có thể dùng để validate payload |
+| JSON | Human-readable and convenient to integrate; requires conventions for types, versions, date/time, and decimals |
+| Avro | Explicit schema with a widely adopted schema registry ecosystem |
+| Protobuf | Schema-defined messages supporting field evolution under its own rules |
+| JSON Schema | Describes JSON structure and can be used to validate payloads |
 
-Nếu dùng JSON, cần xác định cách biểu diễn **Instant**, **BigDecimal**, enum, null và trường tùy chọn. Không để producer gửi timestamp theo locale hoặc tiền tệ dưới dạng double mà không có contract. Nếu dùng schema registry, quản lý compatibility mode và quy trình đăng ký schema trước khi producer phát payload mới.
+If using JSON, define how **Instant**, **BigDecimal**, enums, nulls, and optional fields are represented. Do not let producers emit locale-dependent timestamps or represent currency as doubles without a contract. If using a schema registry, manage compatibility modes and schema registration workflows before producers emit new payloads.
 
-Một thay đổi tương thích ngược thường có thể thêm trường tùy chọn với default phù hợp. Thay đổi kiểu trường, ý nghĩa trường, đơn vị thời gian hoặc scale tiền tệ có thể phá consumer cũ. Khi thay đổi không tương thích, version hóa event contract hoặc topic, triển khai consumer mới trước và chuyển producer theo kế hoạch.
+A backward-compatible change can usually add optional fields with appropriate defaults. Changing field types, field meanings, time units, or currency scale can break existing consumers. For incompatible changes, version the event contract or topic, deploy new consumers first, and transition producers according to plan.
 
-## 12. Topic lifecycle, retention và compaction
+## 12. Topic Lifecycle, Retention, and Compaction
 
-Topic không chỉ là tên để gửi message. Cấu hình topic quyết định dữ liệu được lưu bao lâu và cách broker quản lý log:
+A topic is more than a name for sending messages. Topic configuration determines how long data is retained and how brokers manage the log:
 
-- **Partitions:** mức song song tối đa của consumer group và phân bố tải.
-- **Replication factor:** số bản sao của partition.
-- **min.insync.replicas:** số replica tối thiểu cần sẵn sàng cho một số mức acknowledgment.
-- **Retention:** thời gian hoặc dung lượng dữ liệu được giữ trước khi Kafka xóa theo policy.
-- **Cleanup policy:** xóa theo retention hoặc compact theo key.
+- **Partitions:** maximum parallelism for a consumer group and load distribution.
+- **Replication factor:** number of copies of each partition.
+- **min.insync.replicas:** minimum number of replicas that must be available for certain acknowledgment levels.
+- **Retention:** time or size limit for keeping data before Kafka deletes it under policy.
+- **Cleanup policy:** delete based on retention or compact by key.
 
-Với cleanup policy **delete**, record cũ được xóa theo retention time/size. Với **compact**, Kafka giữ lại giá trị mới nhất theo key theo cơ chế compaction; compact không tương đương lưu toàn bộ lịch sử event. Chọn policy dựa trên mục đích dữ liệu. Event history cần replay có thể cần retention đủ dài; topic dùng làm changelog trạng thái có thể phù hợp với compaction.
+With the **delete** cleanup policy, old records are removed according to retention time/size. With **compact**, Kafka retains the latest value per key via compaction; compaction is not equivalent to storing full event history. Choose the policy based on data purpose. Event histories needing replay may require sufficiently long retention; topics used as state changelogs may suit compaction.
 
-Không nên tăng retention mà không xem xét dung lượng broker, tốc độ phát event và khả năng consumer replay. Khi consumer ngừng hoạt động lâu hơn retention, nó có thể không còn đọc được toàn bộ dữ liệu cũ. SLA phục hồi cần tính đến retention thực tế của topic.
+Do not increase retention without considering broker disk capacity, event production rate, and consumer replay capability. When a consumer is down longer than the retention period, it may no longer be able to read all old data. Recovery SLAs must account for actual topic retention.
 
-## 13. Bảo mật và quan sát
+## 13. Security and Observability
 
-Producer và consumer cần được cấp quyền tối thiểu theo topic và consumer group. Trong môi trường production, cấu hình TLS, xác thực và ACL theo cơ chế của Kafka cluster. Không ghi credential hoặc secret vào source code, event payload hay log.
+Producers and consumers should be granted least-privilege permissions per topic and consumer group. In production environments, configure TLS, authentication, and ACLs according to your Kafka cluster's mechanisms. Never log or embed credentials or secrets in source code, event payloads, or logs.
 
-Nên theo dõi các chỉ số:
+You should monitor the following metrics:
 
-| Chỉ số | Điều cần phát hiện |
+| Metric | What to Detect |
 |---|---|
-| Producer send failures | Lỗi gửi tới broker |
-| Producer request latency | Broker phản hồi chậm |
-| Record send rate | Lưu lượng event theo topic |
-| Consumer lag | Consumer đang chậm so với record mới |
-| Rebalance count | Consumer group thường xuyên thay đổi phân công |
-| Incomplete publications | Event phía ứng dụng chưa externalize hoàn tất |
-| DLT rate | Số record cần can thiệp |
-| Oldest unprocessed record | Tuổi công việc chưa xử lý |
+| Producer send failures | Failures sending to brokers |
+| Producer request latency | Slow broker responses |
+| Record send rate | Event throughput per topic |
+| Consumer lag | Consumer falling behind new records |
+| Rebalance count | Consumer group frequently changing partition assignments |
+| Incomplete publications | Application-side events not yet completely externalized |
+| DLT rate | Number of records requiring intervention |
+| Oldest unprocessed record | Age of pending work |
 
-Log nên có event ID, logical target, topic, key, partition, offset, consumer group và correlation ID khi có. Không ghi toàn bộ payload nhạy cảm. Với một đợt replay hoặc migration, thêm change ID để truy vấn toàn bộ log liên quan.
+Logs should include the event ID, logical target, topic, key, partition, offset, consumer group, and correlation ID when available. Do not log full sensitive payloads. For a replay or migration batch, include a change ID to query all related logs.
 
-## 14. Kiểm thử đường đi event tới Kafka
+## 14. Testing the Event Path to Kafka
 
-Một bộ kiểm thử tích hợp nên xác minh đường đi từ event đến consumer, không chỉ kiểm tra một method gửi message:
+An integration test suite should verify the path from the event to the consumer, not just test a single message-sending method:
 
-1. Publish application event và xác nhận event được externalize theo target đã chọn.
-2. Xác nhận target được ánh xạ tới đúng topic vật lý.
-3. Kiểm tra key, payload, timestamp và headers của Kafka record.
-4. Xác nhận consumer group nhận được record và deserialize đúng kiểu.
-5. Gửi hai event cùng aggregate key và xác minh ordering trong cùng partition theo thiết kế.
-6. Mô phỏng lỗi producer để xác nhận publication chưa hoàn tất có thể được phục hồi.
-7. Mô phỏng consumer xử lý xong nhưng chưa commit offset để xác nhận duplicate được idempotent xử lý.
-8. Kiểm tra retry và DLT với payload lỗi hoặc dependency tạm thời không sẵn sàng.
-9. Kiểm tra consumer group độc lập có thể đọc cùng topic mà không chia mất record của nhau.
-10. Kiểm tra retention, replay và quyền truy cập trong môi trường gần production.
+1. Publish an application event and verify it is externalized to the selected target.
+2. Verify the target maps to the correct physical topic.
+3. Inspect the key, payload, timestamp, and headers of the Kafka record.
+4. Verify the consumer group receives the record and deserializes it to the expected type.
+5. Send two events with the same aggregate key and verify ordering within the same partition as designed.
+6. Simulate a producer failure to verify incomplete publications can be recovered.
+7. Simulate a consumer finishing processing without committing the offset to verify duplicates are handled idempotently.
+8. Test retries and the DLT with malformed payloads or temporarily unavailable dependencies.
+9. Verify independent consumer groups can read the same topic without splitting records between each other.
+10. Verify retention, replay, and access permissions in a production-like environment.
 
-Có thể dùng broker test hoặc Testcontainers cho kiểm thử tích hợp. Với kiểm thử đơn vị, mock transport chỉ xác nhận logic mapping; nó không chứng minh serializer, ACL, partition assignment hoặc broker acknowledgment hoạt động như mong muốn.
+You can use an embedded test broker or Testcontainers for integration testing. In unit tests, mocking the transport only verifies mapping logic; it does not prove serializers, ACLs, partition assignment, or broker acknowledgments behave as intended.
 
-## 15. Các quyết định cần chốt trước khi production
+## 15. Decisions to Finalize Before Production
 
-Trước khi đưa event lên Kafka, hãy trả lời:
+Before sending events to Kafka, answer the following:
 
-- Event nào được externalize và module nào sở hữu contract?
-- Logical target được ánh xạ tới topic vật lý ở đâu?
-- Một topic chứa một event type hay nhiều loại event?
-- Key nào giữ ordering theo aggregate?
-- Số partition, replication factor và retention dựa trên lưu lượng/SLA nào?
-- Producer chờ acknowledgment tới mức nào và xử lý timeout ra sao?
-- Consumer group nào cần nhận toàn bộ record độc lập?
-- Consumer commit offset sau khi nào và idempotency được lưu ở đâu?
-- Retry, DLT và replay có owner cùng runbook chưa?
-- Serializer, schema compatibility, ACL, TLS và dashboard đã sẵn sàng chưa?
+- Which events are externalized, and which module owns each contract?
+- Where are logical targets mapped to physical topics?
+- Does a topic hold a single event type or multiple event types?
+- Which key preserves ordering per aggregate?
+- What traffic volume and SLA determine partition count, replication factor, and retention?
+- What acknowledgment level does the producer wait for, and how are timeouts handled?
+- Which consumer groups need to receive every record independently?
+- When do consumers commit offsets, and where is idempotency stored?
+- Do retries, DLTs, and replays have an owner and a runbook?
+- Are serializers, schema compatibility, ACLs, TLS, and dashboards ready?
 
-Khi phân biệt rõ application event, logical target, Kafka topic và consumer group, ứng dụng có thể đưa sự kiện ra ngoài mà vẫn giữ ranh giới module. Kết hợp key theo aggregate, contract có version, xác nhận gửi, publication tracking, consumer idempotency và giám sát giúp luồng event qua Kafka có thể mở rộng và phục hồi khi gặp sự cố.
-
+When you clearly distinguish application events, logical targets, Kafka topics, and consumer groups, the application can externalize events while preserving module boundaries. Combining aggregate-based keys, versioned contracts, send acknowledgments, publication tracking, consumer idempotency, and monitoring makes the Kafka event pipeline scalable and resilient to failures.

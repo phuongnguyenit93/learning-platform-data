@@ -1,31 +1,31 @@
-# CachingKeyValuePartTreeQuery và phạm vi lưu kết quả phân tích truy vấn
+# CachingKeyValuePartTreeQuery and the Scope of Query Analysis Caching
 
-Trong module `SPRING_DATA_KEY_VALUE`, ta khám phá entity, keyspace, `KeyValueTemplate` và repository cho dữ liệu dạng khóa–giá trị; đồng thời thực hành lưu Map, truy vấn, mở rộng adapter và quản lý vòng đời dữ liệu trong bộ nhớ. Một phương thức repository như `findByLastname(String lastname)` được chuyển thành một truy vấn mà tầng lưu trữ có thể thực thi. Quá trình này có nhiều lớp: metadata của phương thức, cấu trúc `PartTree`, bộ tạo truy vấn, `KeyValueQuery`, `KeyValueOperations`, query engine và adapter. `CachingKeyValuePartTreeQuery` là một implementation trong lớp kiến trúc tạo truy vấn đó.
+In the `SPRING_DATA_KEY_VALUE` module, we explore entities, keyspaces, `KeyValueTemplate`, and repositories for key–value data, as well as practicing Map storage, querying, adapter extension, and in-memory data lifecycle management. A repository method such as `findByLastname(String lastname)` is translated into a query that the storage layer can execute. This process spans multiple layers: method metadata, the `PartTree` structure, the query creator, `KeyValueQuery`, `KeyValueOperations`, the query engine, and the adapter. `CachingKeyValuePartTreeQuery` is an implementation within that query-creation architecture layer.
 
-Điểm cần phân biệt là **cache phục vụ việc tạo query** với **cache dữ liệu trả về**. Tên lớp có chữ `Caching` không có nghĩa Spring Data KeyValue lưu lại danh sách entity của lần gọi trước rồi trả lại cho lần gọi sau. Javadoc mô tả lớp này là một `KeyValuePartTreeQuery` dùng `AbstractQueryCreator` được định trước, có khả năng cache query được tạo một lần. Đây là tối ưu ở đường tạo truy vấn; dữ liệu vẫn được truy vấn qua tầng operations và adapter khi phương thức repository được thực thi.
+The key distinction is between **caching for query creation** and **caching returned data**. Having `Caching` in the class name does not mean Spring Data KeyValue saves the entity list from a previous call and returns it on subsequent calls. The Javadoc describes this class as a `KeyValuePartTreeQuery` using a predetermined `AbstractQueryCreator`, capable of caching a query created once. This is an optimization on the query-creation path; data is still queried through the operations and adapter layers when the repository method is executed.
 
-## 1. Vị trí của CachingKeyValuePartTreeQuery
+## 1. Where CachingKeyValuePartTreeQuery Fits
 
-`CachingKeyValuePartTreeQuery` nằm trong package:
+`CachingKeyValuePartTreeQuery` is located in the package:
 
 ```java
 org.springframework.data.keyvalue.repository.query
 ```
 
-Lớp này:
+This class:
 
-- Kế thừa `KeyValuePartTreeQuery`.
-- Triển khai hợp đồng `RepositoryQuery` thông qua lớp cha.
-- Nhận `QueryMethod`, `ValueExpressionDelegate`, `KeyValueOperations` và kiểu `AbstractQueryCreator` khi khởi tạo ở API hiện hành.
-- Ghi đè `prepareQuery(Object[] parameters)` để áp dụng cách chuẩn bị query của implementation caching.
+- Extends `KeyValuePartTreeQuery`.
+- Implements the `RepositoryQuery` contract through its superclass.
+- Accepts a `QueryMethod`, `ValueExpressionDelegate`, `KeyValueOperations`, and an `AbstractQueryCreator` type at construction in the current API.
+- Overrides `prepareQuery(Object[] parameters)` to apply the caching implementation's query preparation behavior.
 
-Lớp cha `KeyValuePartTreeQuery` chịu trách nhiệm tạo và thực thi truy vấn dẫn xuất từ `PartTree`. API của lớp cha công khai các điểm chính như `createQuery(ParameterAccessor)`, `prepareQuery(...)`, `execute(Object[])`, `doExecute(...)` và `getQueryMethod()`.
+The superclass `KeyValuePartTreeQuery` is responsible for creating and executing queries derived from `PartTree`. The superclass API exposes key entry points such as `createQuery(ParameterAccessor)`, `prepareQuery(...)`, `execute(Object[])`, `doExecute(...)`, and `getQueryMethod()`.
 
-Không nên coi `CachingKeyValuePartTreeQuery` là repository mà service gọi trực tiếp. Service gọi interface repository; Spring Data tạo proxy và dùng một `RepositoryQuery` phù hợp để xử lý từng phương thức truy vấn.
+Do not treat `CachingKeyValuePartTreeQuery` as a repository that services call directly. Services call the repository interface; Spring Data creates a proxy and uses an appropriate `RepositoryQuery` to handle each query method.
 
-## 2. Luồng từ phương thức repository đến adapter
+## 2. Flow from Repository Method to Adapter
 
-Giả sử có entity và repository:
+Suppose we have an entity and repository:
 
 ```java
 @KeySpace("people")
@@ -37,7 +37,7 @@ public class Person {
     private String firstname;
     private String lastname;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
@@ -49,13 +49,13 @@ public interface PersonRepository
 }
 ```
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ```java
 List<Person> people = repository.findByLastname("Gierke");
 ```
 
-Luồng xử lý ở mức kiến trúc có thể hình dung như sau:
+The architectural processing flow can be visualized as follows:
 
 ```text
 PersonRepository.findByLastname("Gierke")
@@ -65,7 +65,7 @@ Repository proxy / query lookup strategy
                  |
                  v
 RepositoryQuery
-(KeyValuePartTreeQuery hoặc implementation tương ứng)
+(KeyValuePartTreeQuery or corresponding implementation)
                  |
                  v
 PartTree + AbstractQueryCreator
@@ -83,96 +83,96 @@ QueryEngine
 KeyValueAdapter
                  |
                  v
-Keyspace store -> kết quả entity
+Keyspace store -> entity results
 ```
 
-Các bước có ý nghĩa như sau:
+The steps have the following meaning:
 
-1. **Repository proxy** nhận lời gọi interface và chuyển đến query method đã được phân giải khi cấu hình repository.
-2. **Query lookup strategy** quyết định phương thức dùng query khai báo sẵn hay query được tạo từ tên phương thức. Với chiến lược `CREATE_IF_NOT_FOUND`, Spring Data ưu tiên query khai báo nếu có, sau đó mới tạo query từ tên phương thức.
-3. **`PartTree`** biểu diễn cấu trúc điều kiện được phân tích từ tên phương thức, chẳng hạn property `lastname` và toán tử so sánh tương ứng.
-4. **`AbstractQueryCreator`** chuyển cấu trúc đó thành query theo mô hình mà store hỗ trợ. Với KeyValue, query creator tạo một `KeyValueQuery`.
-5. **`KeyValueOperations`** là hợp đồng thao tác; `KeyValueTemplate` là implementation cơ bản thường được repository sử dụng.
-6. **`QueryEngine`** đọc criteria và sort từ `KeyValueQuery`, sau đó điều phối cách thực thi phù hợp với adapter.
-7. **`KeyValueAdapter`** cung cấp thao tác trên keyspace và dữ liệu nền. Adapter cụ thể quyết định cách đọc dữ liệu và thực hiện truy vấn.
+1. **Repository proxy** receives the interface call and routes it to the query method resolved during repository configuration.
+2. **Query lookup strategy** decides whether the method uses a pre-declared query or one generated from the method name. With the `CREATE_IF_NOT_FOUND` strategy, Spring Data prefers a declared query if available, and otherwise creates a query from the method name.
+3. **`PartTree`** represents the condition structure parsed from the method name, such as the `lastname` property and corresponding comparison operator.
+4. **`AbstractQueryCreator`** translates that structure into a query in a model supported by the store. For KeyValue, the query creator builds a `KeyValueQuery`.
+5. **`KeyValueOperations`** is the operations contract; `KeyValueTemplate` is the base implementation typically used by repositories.
+6. **`QueryEngine`** reads criteria and sort from `KeyValueQuery`, then coordinates execution appropriately with the adapter.
+7. **`KeyValueAdapter`** provides operations over the keyspace and underlying data. The concrete adapter decides how data is read and how the query is executed.
 
-Sơ đồ mô tả các vai trò và quan hệ chính, không phải cam kết rằng mọi store module đều dùng cùng một query creator, query engine hoặc adapter.
+The diagram illustrates core roles and relationships, not a guarantee that every store module uses the exact same query creator, query engine, or adapter.
 
-## 3. Vai trò của PartTree và AbstractQueryCreator
+## 3. Roles of PartTree and AbstractQueryCreator
 
-`PartTree` là mô hình cú pháp của derived query. Ví dụ:
+`PartTree` is the syntactic model of a derived query. For example:
 
 ```java
 List<Person> findByLastnameAndFirstname(String lastname, String firstname);
 ```
 
-Predicate có hai phần điều kiện được kết hợp bằng `And`. `PartTree` giữ cấu trúc đó để query creator không cần phân tích chuỗi tên phương thức lại theo cách riêng của adapter.
+The predicate has two condition parts joined by `And`. `PartTree` preserves that structure so the query creator does not have to re-parse the method name string in an adapter-specific way.
 
-`AbstractQueryCreator` là abstraction của Spring Data Commons dành cho việc chuyển các phần trong `PartTree` thành query cụ thể. Spring Data KeyValue cung cấp query creator tương ứng, ví dụ:
+`AbstractQueryCreator` is Spring Data Commons' abstraction for translating parts inside `PartTree` into a concrete query. Spring Data KeyValue provides corresponding query creators, for example:
 
-- `PredicateQueryCreator`: tạo `KeyValueQuery` dựa trên `java.util.function.Predicate`.
-- `SpelQueryCreator`: tạo query dựa trên biểu thức SpEL.
+- `PredicateQueryCreator`: creates a `KeyValueQuery` based on `java.util.function.Predicate`.
+- `SpelQueryCreator`: creates a query based on SpEL expressions.
 
-Query creator phải tạo ra kiểu criteria mà query engine có thể hiểu. Một query creator tạo `Predicate` cần query engine hỗ trợ predicate; query creator tạo SpEL criteria cần engine tương ứng xử lý được SpEL.
+The query creator must produce a criteria type that the query engine understands. A query creator producing `Predicate` requires a query engine that supports predicates; a query creator producing SpEL criteria requires a corresponding engine capable of handling SpEL.
 
-## 4. CachingKeyValuePartTreeQuery cache điều gì?
+## 4. What Does CachingKeyValuePartTreeQuery Cache?
 
-Javadoc chính thức mô tả `CachingKeyValuePartTreeQuery` là implementation của `KeyValuePartTreeQuery` sử dụng một `AbstractQueryCreator` được định trước, có khả năng cache query được tạo một lần. Vì vậy, cách hiểu an toàn là cache thuộc **đường tạo query** của repository query, nhằm tránh lặp lại công việc tạo query đã có thể tái sử dụng.
+The official Javadoc describes `CachingKeyValuePartTreeQuery` as an implementation of `KeyValuePartTreeQuery` using a predetermined `AbstractQueryCreator`, capable of caching a query created once. Therefore, the safe understanding is that caching belongs to the **query-creation path** of the repository query, avoiding repeated work to construct a reusable query.
 
-| Đối tượng | Vai trò hoặc phạm vi | Có phải cache kết quả entity không? |
+| Subject | Role or Scope | Is It an Entity Result Cache? |
 |---|---|---|
-| `QueryMethod` | Metadata mô tả phương thức repository, được truyền vào query object | Không |
-| Query được tạo bởi query creator | Đây là phần Javadoc mô tả có cơ chế cache query đã tạo | Không |
-| Kết quả `List<Person>` trả về | Được tạo khi query thực thi qua operations/adapter | Không |
-| Entity trong keyspace | Dữ liệu do adapter và store quản lý | Không |
-| Kết quả của mọi repository method | Không có cam kết về cache toàn cục | Không |
+| `QueryMethod` | Metadata describing the repository method, passed into the query object | No |
+| Query created by query creator | This is the part the Javadoc describes as having a created-query cache | No |
+| Returned `List<Person>` result | Produced when the query executes via operations/adapter | No |
+| Entities in the keyspace | Data managed by the adapter and store | No |
+| Results of all repository methods | No guarantee of a global cache | No |
 
-Phân biệt hai tình huống:
+Distinguish between two scenarios:
 
 ```java
 List<Person> first = repository.findByLastname("Gierke");
 List<Person> second = repository.findByLastname("Strobl");
 ```
 
-Hai lời gọi có tham số khác nhau và vẫn là hai lần thực thi nghiệp vụ. Không được thiết kế ứng dụng với giả định lần gọi thứ hai nhận lại danh sách của lần đầu chỉ vì query implementation có chữ `Caching`.
+The two calls have different parameters and remain two separate business executions. Do not design an application assuming the second call receives the list from the first call simply because the query implementation name contains `Caching`.
 
-Tương tự, nếu một Person được cập nhật trong store, lời gọi query sau đó vẫn đi qua đường thực thi dữ liệu. Việc lần đọc nhìn thấy thay đổi hay không còn phụ thuộc adapter, transaction, mức nhất quán và cách ứng dụng cập nhật store; `CachingKeyValuePartTreeQuery` không phải cơ chế giữ snapshot kết quả.
+Similarly, if a Person is updated in the store, subsequent query calls still pass through the data execution path. Whether the read observes the change depends on the adapter, transactions, consistency level, and how the application updates the store; `CachingKeyValuePartTreeQuery` is not a mechanism for retaining result snapshots.
 
-## 5. Phạm vi cache và những điều API không cam kết
+## 5. Cache Scope and What the API Does Not Guarantee
 
-Javadoc công khai xác nhận vai trò cache query đã tạo, nhưng không mô tả một hợp đồng cache dữ liệu với các thuộc tính như:
+Public Javadoc confirms the role of caching the created query, but does not specify a data-cache contract with properties such as:
 
-- Một cache tĩnh dùng chung cho mọi repository trong JVM.
-- Một cache toàn cục dùng chung giữa các application context.
-- Một cache key do ứng dụng có thể cấu hình.
-- TTL, eviction policy hoặc giới hạn dung lượng.
-- API công khai để xóa cache hoặc làm mới query.
-- Cache kết quả theo giá trị tham số của từng lần gọi.
+- A static cache shared across all repositories in the JVM.
+- A global cache shared across application contexts.
+- An application-configurable cache key.
+- TTL, eviction policy, or capacity limits.
+- A public API to clear the cache or refresh queries.
+- Caching results keyed by each invocation's parameter values.
 
-Vì vậy, không nên phụ thuộc vào các đặc tính trên trong thiết kế ứng dụng nếu tài liệu của đúng phiên bản đang sử dụng không công bố chúng. Hãy xem cache này là chi tiết tối ưu nội bộ gắn với quá trình tạo `RepositoryQuery`, không phải cache phân tán hay cache nghiệp vụ.
+Therefore, do not rely on those properties in application design unless the documentation for the exact version in use publishes them. Treat this cache as an internal optimization tied to `RepositoryQuery` creation, not a distributed cache or business data cache.
 
-Query object được tạo với metadata của một `QueryMethod`, `KeyValueOperations` và query creator. Đó là ngữ cảnh để hiểu query được cấu hình cho phương thức repository nào. Tuy nhiên, không nên suy rộng thành một cam kết rằng mọi repository instance hoặc mọi context đều chia sẻ cùng một object cache. Phạm vi lưu giữ nội bộ và cách quản lý vòng đời có thể thay đổi theo implementation hoặc phiên bản.
+The query object is constructed with metadata from a `QueryMethod`, `KeyValueOperations`, and a query creator. That is the context for knowing which repository method the query is configured for. However, do not extrapolate this into a guarantee that every repository instance or every context shares the same cache object. Internal retention scope and lifecycle management may vary by implementation or version.
 
-## 6. Caching query không thay thế query execution
+## 6. Query Caching Does Not Replace Query Execution
 
-Sau khi query được chuẩn bị, `KeyValuePartTreeQuery` thực thi query thông qua `KeyValueOperations`. Với Map repositories, cấu hình mặc định sử dụng `PredicateQueryCreator` và hạ tầng query engine tương ứng. Map repositories nằm trên `KeyValueTemplate`, còn `MapKeyValueAdapter` cung cấp truy cập vào Map/keyspace.
+After the query is prepared, `KeyValuePartTreeQuery` executes it via `KeyValueOperations`. For Map repositories, the default configuration uses `PredicateQueryCreator` and the corresponding query engine infrastructure. Map repositories sit atop `KeyValueTemplate`, while `MapKeyValueAdapter` provides access to the Map/keyspace.
 
-Điều đó có nghĩa cache query không tự loại bỏ những công việc như:
+That means query caching does not automatically eliminate work such as:
 
-1. Đọc dữ liệu từ keyspace.
-2. Đánh giá predicate trên các entity nếu adapter phải lọc trong bộ nhớ.
-3. Áp dụng sort hoặc giới hạn kết quả nếu query yêu cầu.
-4. Chuyển đổi kết quả sang kiểu trả về của repository.
+1. Reading data from the keyspace.
+2. Evaluating the predicate over entities if the adapter must filter in memory.
+3. Applying sorting or result limits if requested by the query.
+4. Converting results to the repository's return type.
 
-Ví dụ, `findByLastname("Gierke")` trên Map adapter vẫn có thể phải duyệt các phần tử trong keyspace để đánh giá điều kiện, tùy cách query engine và adapter thực thi. Tối ưu việc tạo query không tự tạo index cho `lastname` và cũng không biến phép lọc thành tra cứu theo ID.
+For instance, `findByLastname("Gierke")` on the Map adapter may still have to scan entries in the keyspace to evaluate the condition, depending on how the query engine and adapter execute. Optimizing query creation does not automatically build an index on `lastname` and does not turn filtering into an ID lookup.
 
-Do đó, nếu query vẫn chậm khi gọi lặp lại, cần kiểm tra chi phí truy vấn, kích thước keyspace, comparator, predicate, adapter và index phụ. Không nên mặc định rằng tăng cường cache ở `CachingKeyValuePartTreeQuery` sẽ giải quyết thời gian đọc dữ liệu.
+Consequently, if a query remains slow on repeated calls, inspect query cost, keyspace size, comparators, predicates, the adapter, and secondary indexes. Do not assume that leveraging caching in `CachingKeyValuePartTreeQuery` will solve data-read latency.
 
-## 7. Cấu hình query creator và query engine phải tương thích
+## 7. Query Creator and Query Engine Configuration Must Be Compatible
 
-Với Map repositories, `@EnableMapRepositories` cho phép cấu hình `queryCreator` và `queryEngineFactory`. API hiện hành công bố `PredicateQueryCreator` là query creator mặc định. Query engine được cấu hình phải hiểu kiểu query do creator tạo ra.
+For Map repositories, `@EnableMapRepositories` allows configuring `queryCreator` and `queryEngineFactory`. The current API declares `PredicateQueryCreator` as the default query creator. The configured query engine must understand the query type produced by the creator.
 
-Ví dụ kích hoạt Map repositories với cấu hình mặc định:
+Example enabling Map repositories with default configuration:
 
 ```java
 @Configuration
@@ -181,58 +181,58 @@ class KeyValueConfiguration {
 }
 ```
 
-Khi cần thay query creator hoặc query engine, cấu hình hai thành phần như một cặp tương thích. Một query creator tạo `Predicate` không thể được ghép tùy ý với query engine chỉ biết xử lý SpEL criteria.
+When you need to swap the query creator or query engine, configure both components as a compatible pair. A query creator producing `Predicate` cannot be arbitrarily paired with a query engine that only knows how to process SpEL criteria.
 
-`QueryCreatorType` là annotation metadata cho phép store chỉ định query creator và loại `RepositoryQuery` được tạo. Trong API hiện hành, `repositoryQueryType` có mặc định là `KeyValuePartTreeQuery`; `@EnableMapRepositories` khai báo `PredicateQueryCreator` làm query creator mặc định. `KeyValueRepositoryFactoryBean` cũng cung cấp cấu hình cho query creator và query type. Vì vậy, việc một repository method cụ thể dùng `KeyValuePartTreeQuery` hay một implementation chuyên biệt như `CachingKeyValuePartTreeQuery` phụ thuộc vào cách repository factory/query lookup được cấu hình trong phiên bản và store module đang dùng.
+`QueryCreatorType` is a metadata annotation allowing a store to specify the query creator and `RepositoryQuery` type to construct. In the current API, `repositoryQueryType` defaults to `KeyValuePartTreeQuery`; `@EnableMapRepositories` declares `PredicateQueryCreator` as the default query creator. `KeyValueRepositoryFactoryBean` also exposes configuration for the query creator and query type. Thus, whether a specific repository method uses `KeyValuePartTreeQuery` or a specialized implementation such as `CachingKeyValuePartTreeQuery` depends on how the repository factory/query lookup is configured in the version and store module in use.
 
-Không nên kết luận rằng mọi ứng dụng có `@EnableMapRepositories` đều tự động dùng `CachingKeyValuePartTreeQuery`. Hãy kiểm tra query type được chọn bởi cấu hình thực tế. Đây cũng là lý do cần phân biệt tên class trong API với implementation đang chạy trong repository proxy.
+Do not conclude that every application with `@EnableMapRepositories` automatically uses `CachingKeyValuePartTreeQuery`. Check the query type chosen by the actual configuration. This is also why you should distinguish class names in the API from the implementation actually running inside the repository proxy.
 
-## 8. Khi nào cache query có ích?
+## 8. When Is Query Caching Useful?
 
-Cache query hữu ích khi cùng một định nghĩa truy vấn được sử dụng lặp lại và chi phí tạo query là phần đáng kể trong tổng chi phí. Nó giảm công việc tái tạo query theo cơ chế implementation hỗ trợ.
+Query caching helps when the same query definition is invoked repeatedly and query-creation cost is a noticeable share of total cost. It reduces query reconstruction work according to what the implementation supports.
 
-Lợi ích thực tế phụ thuộc vào tỷ lệ giữa:
+Practical benefit depends on the balance between:
 
-- Thời gian phân tích/tạo query.
-- Thời gian thực thi query trên adapter.
-- Số lượng entity phải duyệt và lọc.
-- Chi phí sắp xếp, phân trang và chuyển đổi kết quả.
+- Time spent parsing/creating the query.
+- Time spent executing the query on the adapter.
+- Number of entities that must be scanned and filtered.
+- Cost of sorting, pagination, and result conversion.
 
-Nếu phần lớn thời gian nằm ở việc quét Map hoặc chuyển đổi entity, tối ưu tạo query có thể chỉ tạo khác biệt nhỏ. Nếu query đơn giản, dữ liệu nhỏ và chi phí tạo query vốn thấp, cache cũng có thể không tạo ra cải thiện dễ đo thấy.
+If most of the time goes into scanning the Map or converting entities, optimizing query creation may make only a minor difference. If queries are simple, data is small, and query-creation cost is already low, caching may also yield no easily measurable improvement.
 
-Không dùng cache query như giải pháp thay thế cho index, thiết kế keyspace, tối ưu predicate hoặc chọn adapter phù hợp với quy mô dữ liệu.
+Do not use query caching as a substitute for indexes, keyspace design, predicate optimization, or choosing an adapter suited to your data scale.
 
-## 9. Các nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-**Nhầm cache query với cache kết quả.** `CachingKeyValuePartTreeQuery` không được tài liệu mô tả như một cache lưu `List<Entity>` trả về. Kết quả vẫn được tạo từ việc thực thi query.
+**Confusing query caching with result caching.** `CachingKeyValuePartTreeQuery` is not documented as a cache storing returned `List<Entity>` results. Results are still produced by executing the query.
 
-**Cho rằng mọi lời gọi cùng method trả về dữ liệu cũ.** Tham số truyền vào và trạng thái store vẫn ảnh hưởng đến lần thực thi. Không suy luận kết quả chỉ từ tên lớp.
+**Assuming every call to the same method returns stale data.** Passed arguments and store state still affect each execution. Do not infer result behavior solely from the class name.
 
-**Cho rằng cache có phạm vi toàn JVM.** API công khai không hứa cache tĩnh, chia sẻ giữa context hoặc cơ chế eviction. Tránh phụ thuộc vào phạm vi chưa được tài liệu xác nhận.
+**Assuming the cache has JVM-wide scope.** Public APIs do not promise a static cache, cross-context sharing, or eviction policies. Avoid depending on scope not confirmed by documentation.
 
-**Cho rằng cache tự tạo index.** Cache query không tạo index cho property và không thay đổi cấu trúc keyspace.
+**Assuming the cache automatically builds indexes.** Query caching does not create property indexes and does not change the keyspace structure.
 
-**Cho rằng mọi Map repository dùng caching implementation.** Query type được chọn bởi repository factory và metadata/configuration. Cần xác định implementation thực tế.
+**Assuming every Map repository uses the caching implementation.** The query type is chosen by the repository factory and metadata/configuration. Verify the actual implementation.
 
-**Ghép query creator và query engine không tương thích.** Query engine phải xử lý được criteria mà query creator sinh ra. Kiểm tra cặp cấu hình khi tùy biến.
+**Pairing incompatible query creator and query engine.** The query engine must be able to process the criteria generated by the query creator. Verify the pair configuration when customizing.
 
-**Đo hiệu năng chỉ bằng thời gian tạo repository.** Cần đo cả lần gọi query, chi phí lọc, sắp xếp và xử lý kết quả trên adapter thật.
+**Measuring performance solely by repository creation time.** Measure query invocation, filtering cost, sorting, and result processing against the real adapter as well.
 
-## 10. Cách kiểm chứng hành vi trong ứng dụng
+## 10. How to Verify Behavior in an Application
 
-Khi cần xác minh query caching trong phiên bản Spring Data KeyValue đang dùng, có thể kiểm tra theo các bước:
+When verifying query caching in the Spring Data KeyValue version in use, you can check step by step:
 
-1. Xác định repository factory và query lookup strategy được cấu hình.
-2. Xác định query creator và `RepositoryQuery` type thực tế được chọn cho derived query.
-3. Kiểm tra query method có được phân tích thành `PartTree` đúng như mong đợi không.
-4. Gọi cùng một phương thức với hai bộ tham số khác nhau và xác minh mỗi lần trả về tập entity phù hợp.
-5. Thêm hoặc cập nhật entity qua repository/template rồi gọi lại query để kiểm tra dữ liệu mới được quan sát theo semantics của adapter.
-6. Đo riêng chi phí tạo query và chi phí thực thi trên store nếu cần đánh giá hiệu năng.
-7. Khi thay `queryCreator` hoặc `queryEngineFactory`, kiểm tra query creator sinh ra đúng dạng criteria mà engine có thể xử lý.
+1. Identify the configured repository factory and query lookup strategy.
+2. Identify the actual query creator and `RepositoryQuery` type selected for derived queries.
+3. Check whether the query method is parsed into `PartTree` as expected.
+4. Call the same method with two different sets of parameters and verify each returns the matching set of entities.
+5. Add or update an entity via repository/template and re-run the query to verify the new data is observed according to adapter semantics.
+6. Measure query-creation cost and store execution cost separately if performance evaluation is needed.
+7. When replacing `queryCreator` or `queryEngineFactory`, verify the query creator emits the exact criteria format the engine can handle.
 
-Nếu kết quả bị cũ, trước hết xác định dữ liệu có thật sự được ghi vào cùng adapter/keyspace và query có được gọi lại hay không. Đừng quy lỗi cho query-definition cache nếu chưa chứng minh rằng chính kết quả thực thi bị giữ lại ở một lớp cache khác.
+If results appear stale, first verify whether data was actually written to the same adapter/keyspace and whether the query was invoked again. Do not blame the query-definition cache unless you have proved that execution results themselves are being retained by another caching layer.
 
-## 11. Tài liệu tham chiếu
+## 11. References
 
 - [Javadoc: CachingKeyValuePartTreeQuery](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/repository/query/CachingKeyValuePartTreeQuery.html)
 - [Javadoc: KeyValuePartTreeQuery](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/repository/query/KeyValuePartTreeQuery.html)

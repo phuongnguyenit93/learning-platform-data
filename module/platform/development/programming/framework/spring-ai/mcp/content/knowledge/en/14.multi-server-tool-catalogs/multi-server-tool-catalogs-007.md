@@ -1,100 +1,100 @@
-# Cô lập server lỗi để duy trì các kết nối còn lại
+# Isolating Failed Servers to Keep Healthy Connections Running
 
-Một ứng dụng **Spring AI MCP** có thể kết nối đồng thời nhiều **MCP Server**: server tra cứu kho hàng, server tìm tài liệu nghiệp vụ và server quản lý vận chuyển. Mỗi server dùng **Model Context Protocol** để công bố tools, resources hoặc prompts theo một hợp đồng chung. Việc chia chức năng ra nhiều server giúp tổ chức hệ thống rõ ràng, nhưng cũng đặt ra một thách thức quan trọng: **một server gặp lỗi không được kéo sập toàn bộ hệ thống và các kết nối còn khỏe**.
+A **Spring AI MCP** application can connect simultaneously to multiple **MCP Servers**: an inventory lookup server, a business documentation server, and a shipping management server. Each server uses the **Model Context Protocol** to expose tools, resources, or prompts under a unified contract. Splitting capabilities across multiple servers gives a system clean structure, yet introduces an essential challenge: **a failure in one server must not bring down the entire application or healthy connections**.
 
-Giả sử trợ lý kho đang dùng **Spring AI ChatClient** để hỗ trợ nhân viên. Server vận chuyển bị timeout, nhưng server tồn kho và tài liệu vẫn hoạt động. Nếu ứng dụng gom mọi kết nối MCP vào một bước khởi tạo fail-fast, đóng chung một client manager khi có lỗi hoặc dùng một connection pool không có hạn mức, người dùng có thể mất cả hai chức năng còn khỏe. Ngược lại, nếu tiếp tục công bố tool vận chuyển như đang hoạt động, mô hình có thể cố gọi tool đó liên tục và trả lời sai.
+Suppose a warehouse assistant uses **Spring AI `ChatClient`** to help staff. The shipping server times out, while the inventory and documentation servers stay healthy. If the application bundles every MCP connection into a fail-fast startup step, shuts down a shared client manager on error, or shares an unbounded connection pool, users can lose both healthy capabilities too. Conversely, continuing to advertise shipping tools as healthy causes the model to repeatedly try calling them and answer inaccurately.
 
-Bài học thuộc chương **Kết nối nhiều server và quản lý danh mục công cụ** trong module **SPRING_AI_MCP**. Nội dung hướng dẫn cách thiết kế **ranh giới lỗi theo từng server**, **danh mục tool có nguồn gốc rõ ràng**, **timeout, bulkhead, circuit breaker, retry**, phục hồi và cập nhật lại **ChatClient tool callbacks**. Các ví dụ phù hợp với MCP Server qua **STDIO** hoặc **Streamable HTTP**, đồng thời giữ quyền truy cập, bảo mật dữ liệu và xử lý lỗi nghiệp vụ đúng hợp đồng.
+This lesson belongs to the **Connecting Multiple Servers and Managing Tool Catalogs** chapter in the **SPRING_AI_MCP** module. It teaches how to design **per-server fault boundaries**, **provenance-aware tool catalogs**, **timeouts, bulkheads, circuit breakers, and bounded retries**, recovery, and updating **`ChatClient` tool callbacks**. The examples fit MCP Servers over **STDIO** or **Streamable HTTP**, while preserving access control, data security, and contract-compliant business error handling.
 
-**Nguyên tắc chính:** lỗi ở một kết nối MCP phải được nhận diện, giới hạn tác động và phản ánh đúng lên catalog. Không được gọi server khác bằng tên tool tương tự chỉ để tránh lỗi, và không được kết luận dữ liệu nghiệp vụ sai hoặc trống chỉ vì một server không phản hồi.
+**Core principle:** failures on one MCP connection must be detected, blast-radius-bounded, and reflected accurately in the catalog. Never call a different server just because it has a similar tool name to avoid an error, and never conclude business data is false or empty merely because a server failed to respond.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi kết nối**, **lỗi khám phá tool**, **tool error**, **lỗi transport** và **lỗi nghiệp vụ**, tránh đánh đồng tất cả là server chết.
-2. Xác định ranh giới cô lập **theo server**, **theo transport**, **theo thread/connection pool** và **theo request**.
-3. Xây một **registry trạng thái MCP Client riêng** để server A lỗi không làm đóng client B và C.
-4. Thiết kế chính sách khởi động cho ứng dụng khi một server tùy chọn không sẵn sàng, đồng thời nhận biết server bắt buộc.
-5. Tổng hợp **tools/list** của nhiều server thành catalog có **serverId, toolName, schema, quyền và trạng thái**; xử lý trùng tên an toàn.
-6. Giới hạn lỗi bằng **timeout, concurrency bulkhead, circuit breaker, bounded retry** và deadline tổng.
-7. Định tuyến lời gọi tool từ ChatClient đến đúng MCP Client, cập nhật callback khi server mất kết nối hoặc phục hồi.
-8. Tách quyền, credential, session và cache của từng server, không chuyển token hoặc arguments sang server không được phép.
-9. Thiết kế **graceful degradation**, fallback có kiểm soát và thông báo thiếu dữ liệu trung thực cho người dùng.
-10. Kiểm thử startup lỗi, ngắt kết nối giữa cuộc gọi, phục hồi, nhiều server trùng tool name và đóng ứng dụng.
+1. Distinguish **connection errors**, **tool discovery errors**, **tool errors**, **transport errors**, and **business errors**, avoiding treating every failure as a dead server.
+2. Define isolation boundaries **per server**, **per transport**, **per thread/connection pool**, and **per request**.
+3. Build a **per-server MCP Client state registry** so server A failing never closes clients B and C.
+4. Design application startup policies when an optional server is unavailable while still identifying required servers.
+5. Aggregate **`tools/list`** from multiple servers into a catalog carrying **`serverId`, `toolName`, schema, permissions, and status**, safely resolving name collisions.
+6. Contain failures using **timeouts, concurrency bulkheads, circuit breakers, bounded retries**, and overall deadlines.
+7. Route tool calls from `ChatClient` to the right MCP Client and update callbacks when a server disconnects or recovers.
+8. Isolate permissions, credentials, sessions, and caches per server without sending tokens or arguments to unauthorized servers.
+9. Design **graceful degradation**, controlled fallbacks, and honest missing-data disclosures to users.
+10. Test startup failures, mid-call disconnections, recovery, duplicate tool names across servers, and application shutdown.
 
-## 2. Tình huống: ba MCP Server của trợ lý kho
+## 2. Scenario: Three MCP Servers for a Warehouse Assistant
 
-Ứng dụng có ba server:
+The application has three servers:
 
-| Server logic | Transport | Tính năng chính | Ví dụ tool/resource |
+| Logical Server | Transport | Primary Capability | Example Tool/Resource |
 |---|---|---|---|
-| **inventory-mcp** | Streamable HTTP | Tra cứu tồn kho, kiểm tra số lượng khả dụng. | get_stock, list_low_stock. |
-| **shipping-mcp** | Streamable HTTP | Tính ETA, lập yêu cầu vận chuyển khi được phép. | estimate_delivery, create_shipment. |
-| **docs-mcp** | STDIO | Đọc chính sách giao nhận và mẫu biên bản. | resources/read, search_manuals. |
+| **inventory-mcp** | Streamable HTTP | Look up stock and check available quantities. | `get_stock`, `list_low_stock`. |
+| **shipping-mcp** | Streamable HTTP | Calculate ETAs and create shipping orders when permitted. | `estimate_delivery`, `create_shipment`. |
+| **docs-mcp** | STDIO | Read shipping policies and packing templates. | `resources/read`, `search_manuals`. |
 
-Người dùng hỏi:
+A user asks:
 
-> SKU-18 ở kho HCM còn bao nhiêu? Nếu chuyển cho khách thì dự kiến khi nào đến, và quy trình đóng gói cần làm gì?
+> How many units of SKU-18 are left in the HCM warehouse? If shipped to a customer, when is it expected to arrive, and what packing steps are required?
 
-Khi cả ba server khỏe, trợ lý có thể dùng kết quả tồn kho, ETA và tài liệu đóng gói để trả lời. Khi **shipping-mcp** bị lỗi, vẫn có thể:
+When all three servers are healthy, the assistant uses stock results, ETA, and packing docs to answer. When **shipping-mcp** fails, it can still:
 
-- Trả lời số lượng tồn kho đã xác minh từ inventory-mcp.
-- Trích các bước đóng gói từ docs-mcp.
-- Nói rõ **chưa lấy được thời gian giao dự kiến**, thay vì bịa ETA.
-- Không tự tạo đơn hàng để “thử” kiểm tra vận chuyển.
-- Không dừng inventory-mcp và docs-mcp chỉ vì shipping-mcp hết thời gian chờ.
+- Report the verified stock quantity from `inventory-mcp`.
+- Quote the packing steps from `docs-mcp`.
+- State clearly **that the estimated delivery time could not be retrieved**, instead of fabricating an ETA.
+- Never create an order just to "probe" shipping availability.
+- Never shut down `inventory-mcp` or `docs-mcp` merely because `shipping-mcp` timed out.
 
-Đó là trạng thái **suy giảm có kiểm soát (graceful degradation)**, không phải thành công hoàn toàn.
+That is **graceful degradation**, not full success.
 
-### 2.1. Các hành vi sai cần tránh
+### 2.1. Bad Behaviors to Avoid
 
-| Hành vi | Vì sao nguy hiểm? |
+| Behavior | Why Is It Dangerous? |
 |---|---|
-| Không khởi động cả host vì shipping-mcp tùy chọn mất kết nối. | Lỗi một dependency không thiết yếu làm mất các chức năng còn lại. |
-| Dùng tool **estimate_delivery** của một server chưa được phê duyệt khi shipping-mcp lỗi. | Lỗi phân quyền, sai nguồn dữ liệu và khả năng rò thông tin khách hàng. |
-| Giữ shipping tool trong catalog mà không đánh dấu không khả dụng. | Mô hình có thể gọi lại liên tục, tăng tải và độ trễ. |
-| Đóng toàn bộ MCP Client manager khi một HTTP stream lỗi. | Cắt các kết nối khác không liên quan. |
-| Retry **create_shipment** sau timeout mà không có idempotency. | Có thể tạo trùng lệnh vận chuyển. |
-| Trả **ETA = 0 ngày** khi không gọi được shipping-mcp. | Biến lỗi kỹ thuật thành dữ liệu nghiệp vụ giả. |
-| Dùng shared HTTP pool mà không giới hạn kết nối theo đích. | Một server chậm chiếm hết tài nguyên, ảnh hưởng server khác. |
+| Failing to boot the entire host because optional `shipping-mcp` is disconnected. | A non-critical dependency failure destroys healthy features. |
+| Calling `estimate_delivery` on an unapproved server when `shipping-mcp` fails. | Authorization breach, wrong data source, and customer data leakage. |
+| Keeping shipping tools in the catalog without marking them unavailable. | The model keeps calling them repeatedly, increasing load and latency. |
+| Closing the entire MCP Client manager when one HTTP stream errors. | Severs unrelated healthy connections. |
+| Retrying `create_shipment` after a timeout without idempotency. | Can create duplicate shipments. |
+| Returning `ETA = 0 days` when `shipping-mcp` cannot be reached. | Turns a technical failure into fabricated business data. |
+| Sharing an HTTP pool with no per-target connection cap. | One slow server exhausts the pool and starves other servers. |
 
-## 3. Phân biệt lỗi theo mức độ và phạm vi
+## 3. Distinguishing Errors by Severity and Scope
 
-Không phải mọi lỗi ở MCP đều đồng nghĩa “server không sẵn sàng”.
+Not every MCP error means "the server is unavailable".
 
-| Loại lỗi | Ví dụ | Phạm vi xử lý đúng |
+| Error Type | Example | Proper Handling Scope |
 |---|---|---|
-| **Khởi tạo/initialize thất bại** | Không kết nối được STDIO child hoặc endpoint HTTP. | Đánh dấu **server connection** không sẵn sàng; thử phục hồi theo chính sách. |
-| **Handshake/protocol không tương thích** | Protocol version hoặc capability không được hỗ trợ. | Vô hiệu hóa kết nối/tính năng không tương thích, không giả lập support. |
-| **tools/list thất bại** | Server đã connect nhưng discovery timeout. | Catalog của server chưa đáng tin; các server khác vẫn dùng được. |
-| **tools/call timeout** | Một backend chậm. | Trước hết là **lời gọi** thất bại; có thể tính vào circuit breaker nếu lặp lại. |
-| **Tool báo isError: true** | SKU không tồn tại, validation hoặc lỗi nghiệp vụ được trả đúng. | Xử lý lỗi tool; thường không phải lý do đánh dấu toàn server DOWN. |
-| **JSON-RPC error** | Method không tồn tại, request sai hoặc server không hỗ trợ. | Kiểm tra method/schema/capability; không làm sập catalog toàn cục. |
-| **HTTP 401/403** | Sai credential hoặc thiếu quyền. | Lỗi auth/authorization của server hoặc request; không retry bằng token khác. |
-| **HTTP 429/503** | Rate limit hoặc backend tạm thời lỗi. | Thực hiện backoff, circuit breaker/bulkhead theo phân loại. |
-| **STDIO EOF/process exit** | Tiến trình con chết. | Đánh dấu riêng server STDIO, dọn process/transport của nó. |
-| **Notification bị mất** | Stream SSE ngắt hoặc process restart. | Làm mới discovery khi kết nối lại; không giữ catalog vô thời hạn. |
-| **Schema bất hợp lệ** | Tool trả kết quả không khớp outputSchema. | Từ chối result của tool; cảnh báo contract violation. |
+| **Initialization/`initialize` failure** | Cannot connect to STDIO child or HTTP endpoint. | Mark that **server connection** unavailable; recover per policy. |
+| **Handshake/protocol mismatch** | Unsupported protocol version or capability. | Disable the incompatible connection/feature; never fake support. |
+| **`tools/list` failure** | Server connected, but discovery timed out. | That server's catalog is untrusted; other servers remain usable. |
+| **`tools/call` timeout** | One backend is slow. | First treat as a failed **call**; count toward circuit breaker if repeated. |
+| **Tool returns `isError: true`** | Non-existent SKU, validation error, or valid business rejection. | Handle tool error; usually not a reason to mark the whole server DOWN. |
+| **JSON-RPC error** | Method not found, invalid request, or unsupported feature. | Check method/schema/capability; do not collapse the global catalog. |
+| **HTTP 401/403** | Bad credentials or insufficient permissions. | Auth/authorization error for server or request; do not retry with another token. |
+| **HTTP 429/503** | Rate limited or transient backend outage. | Apply backoff, circuit breaker, or bulkhead per classification. |
+| **STDIO EOF/process exit** | Child process died. | Mark only that STDIO server; clean up its process/transport. |
+| **Missed notification** | SSE stream dropped or process restarted. | Re-run discovery on reconnect; never trust catalogs indefinitely. |
+| **Invalid schema** | Tool returns data violating `outputSchema`. | Reject tool result; alert on contract violation. |
 
-**Tool error không phải transport failure.** Ví dụ **get_stock** trả **isError: true** vì mã hàng không tồn tại là bằng chứng server **đã xử lý lời gọi**, chứ không phải bằng chứng server đã chết. Nếu áp circuit breaker cho mọi tool error, host có thể khóa một server khỏe chỉ vì người dùng nhập nhiều SKU sai.
+**A tool error is not a transport failure.** For example, `get_stock` returning `isError: true` because a SKU does not exist proves the server **processed the call**, not that the server died. Tripping a circuit breaker on every tool error lets users typing invalid SKUs lock out a healthy server.
 
-### 3.1. Hai câu hỏi chẩn đoán
+### 3.1. Two Diagnostic Questions
 
-Khi lỗi xuất hiện, hỏi:
+When an error occurs, ask:
 
-1. **Ranh giới nào đã lỗi?** Một request, một tool, một server, một transport, một connection pool hay host?
-2. **Chức năng nào còn được phép hoạt động?** Những lời gọi không phụ thuộc server lỗi có cần bị chặn không?
+1. **Which boundary failed?** A single request, a tool, a server, a transport, a connection pool, or the host?
+2. **Which features are still allowed to operate?** Must calls unrelated to the failed server be blocked?
 
-Hai câu hỏi giúp tránh hiệu ứng dây chuyền từ một lỗi cục bộ.
+These two questions prevent a local failure from cascading.
 
-## 4. Kiến trúc cô lập theo server
+## 4. Per-Server Isolation Architecture
 
-Một thiết kế phù hợp có **connection manager** cho từng server, một **tool catalog tổng hợp** và lớp **routing/policy** tách biệt khỏi ChatClient.
+A sound design gives each server its own **connection manager**, an **aggregated tool catalog**, and a **routing/policy** layer separate from `ChatClient`.
 
 ~~~mermaid
 flowchart TD
-    USER["Người dùng"] --> CHAT["Spring AI ChatClient"]
+    USER["User"] --> CHAT["Spring AI ChatClient"]
     CHAT --> CAT["Catalog / ToolCallback router"]
     CAT --> POLICY["Policy + health gate"]
     POLICY --> I["Client manager: inventory"]
@@ -112,50 +112,50 @@ flowchart TD
     D -.-> REG
 ~~~
 
-**Bất biến quan trọng:**
+**Key invariants:**
 
-- Mỗi server có **định danh bền vững** như **inventory**, **shipping**, **docs**, không phụ thuộc tool name.
-- Mỗi server có **client/transport lifecycle** và trạng thái riêng.
-- Catalog lưu **nguồn gốc của từng tool**: tên đối với mô hình khác tên gốc trên MCP Server.
-- Routing không chọn server theo **tool name trần** khi có thể trùng tên.
-- Chính sách timeout/circuit breaker/limit có thể khác nhau giữa server và loại tool.
-- Các tài nguyên chia sẻ như HTTP pool/executor vẫn cần **phân vùng hoặc hạn mức**; ba client object riêng không tự bảo đảm không có noisy-neighbor.
+- Each server has a **stable identifier** such as `inventory`, `shipping`, or `docs`, independent of tool names.
+- Each server owns its **client/transport lifecycle** and independent state.
+- The catalog stores **each tool's origin**: the model-facing name differs from the original MCP Server tool name.
+- Routing never picks a server by **bare tool name** when collisions are possible.
+- Timeouts, circuit breakers, and limits can differ by server and tool kind.
+- Shared resources such as HTTP pools and executors still need **partitioning or quotas**; three distinct client objects do not automatically prevent noisy neighbors.
 
-### 4.1. Ranh giới lỗi không phải lúc nào cũng bằng số lượng client object
+### 4.1. Fault Boundaries Are Not Always Equal to Client Object Count
 
-Nếu ba MCP Client dùng cùng một thread pool có 10 thread, shipping-mcp tạo 10 request blocking không kết thúc, inventory-mcp có thể không còn thread để xử lý. Khi đó **logical isolation** có nhưng **resource isolation** chưa có.
+If three MCP Clients share a 10-thread pool and `shipping-mcp` ties up 10 blocking calls indefinitely, `inventory-mcp` has no threads left to run. You have **logical isolation** without **resource isolation**.
 
-Tương tự, ba client HTTP qua cùng connection pool không giới hạn theo host có thể cạnh tranh tài nguyên. Cần thiết kế **bulkhead** và hạn mức vận hành theo đối tượng mà lỗi có thể lan truyền: kết nối, thread, semaphore, hàng đợi và memory.
+Similarly, three HTTP clients sharing an unbounded connection pool per host can contend for sockets. Design **bulkheads** and operational limits wherever failures propagate: connections, threads, semaphores, queues, and memory.
 
-## 5. State machine riêng cho từng kết nối
+## 5. Independent State Machine per Connection
 
-Không dùng một boolean **allMcpReady** làm nguồn sự thật duy nhất. Cần trạng thái cho từng server và định nghĩa khả năng phục vụ chức năng của nó.
+Do not rely on a single boolean `allMcpReady` as the source of truth. Track per-server state and feature readiness.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DISCONNECTED
     DISCONNECTED --> CONNECTING: Start / retry
-    CONNECTING --> DISCOVERING: Initialize thành công
-    CONNECTING --> UNAVAILABLE: Connect/handshake lỗi
-    DISCOVERING --> READY: Catalog được kiểm tra
-    DISCOVERING --> DEGRADED: Discovery một phần
-    DISCOVERING --> UNAVAILABLE: Discovery không dùng được
-    READY --> DEGRADED: Tính năng riêng lỗi hoặc timeout tăng
-    READY --> UNAVAILABLE: Mất transport
-    DEGRADED --> READY: Health/feature phục hồi
-    DEGRADED --> UNAVAILABLE: Mất kết nối
-    UNAVAILABLE --> CONNECTING: Retry có kiểm soát
+    CONNECTING --> DISCOVERING: Initialize succeeded
+    CONNECTING --> UNAVAILABLE: Connect/handshake error
+    DISCOVERING --> READY: Catalog verified
+    DISCOVERING --> DEGRADED: Partial discovery
+    DISCOVERING --> UNAVAILABLE: Discovery unusable
+    READY --> DEGRADED: Specific feature fails or timeouts spike
+    READY --> UNAVAILABLE: Transport lost
+    DEGRADED --> READY: Health/feature recovered
+    DEGRADED --> UNAVAILABLE: Connection lost
+    UNAVAILABLE --> CONNECTING: Controlled retry
     READY --> DRAINING: App shutdown
     DEGRADED --> DRAINING: App shutdown
     UNAVAILABLE --> DRAINING: App shutdown
-    DRAINING --> CLOSED: Cleanup hoàn tất
+    DRAINING --> CLOSED: Cleanup complete
 ~~~
 
-Một server có thể hỗ trợ **resources** nhưng không có **tools**. Điều đó không làm server DOWN: trạng thái READY phụ thuộc **các capability được mong đợi**. Nếu ứng dụng chỉ cần resources/read từ docs-mcp, việc server không có tools/list là hoàn toàn bình thường.
+A server may support **resources** without **tools**. That does not make the server DOWN: READY depends on **expected capabilities**. If the app only reads `resources/read` from `docs-mcp`, lacking `tools/list` is completely normal.
 
-### 5.1. Tách trạng thái server và trạng thái tính năng
+### 5.1. Separate Server State from Feature State
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -173,44 +173,44 @@ Ví dụ:
 }
 ~~~
 
-Đây là **schema registry của ứng dụng**, không phải một JSON-RPC message chuẩn của MCP. Nó minh họa rằng một tool lỗi lặp lại có thể bị tạm khóa mà không nhất thiết vô hiệu hóa mọi tool trên cùng server.
+This is an **application registry schema**, not a standard MCP JSON-RPC message. It illustrates how one repeatedly failing tool can be quarantined without disabling every tool on that server.
 
-**Không đánh đồng trạng thái nội bộ của host với capability MCP.** Server nói có **tools** nghĩa là server công bố nhóm tính năng đó; host vẫn cần biết kết nối có sống và lời gọi có đang được phép hay không.
+**Do not conflate internal host state with MCP capabilities.** A server advertising `tools` merely announces that capability group; the host still must know whether the connection is alive and whether invocation is currently permitted.
 
-### 5.2. Trạng thái transition phải nguyên tử ở điểm quyết định
+### 5.2. State Transitions Must Be Atomic at Decision Points
 
-Nếu reconnect chạy đồng thời với shutdown, không để callback kết nối mới chuyển trạng thái **DRAINING → READY**. Nếu một health probe cũ hoàn tất sau khi client đã được thay thế, không để nó ghi trạng thái cho **generation** mới.
+If reconnect runs concurrently with shutdown, never let a new connection callback flip **DRAINING → READY**. If an old health probe finishes after a client was replaced, never let it write state for the new **generation**.
 
-Nên gắn mỗi kết nối với **generation ID** và chỉ chấp nhận cập nhật trạng thái từ generation hiện hành. Khi thay client sau reconnect, tăng generation, dọn callback/listener cũ và yêu cầu discovery lại.
+Attach a **generation ID** to each connection and accept state updates only from the current generation. On reconnect replacement, increment the generation, clean up old callbacks/listeners, and require fresh discovery.
 
-## 6. Khởi động ứng dụng khi một server không sẵn sàng
+## 6. Starting the Application When One Server Is Unavailable
 
-Đây là nơi dễ xảy ra lỗi dây chuyền nhất. Nếu Spring AI starter hoặc mã cấu hình cố gắng initialize tất cả client trong một bean bắt buộc và ném exception khi bất kỳ kết nối nào lỗi, **toàn ApplicationContext có thể khởi động thất bại**.
+This is the most common cascade point. If a Spring AI starter or configuration initializes all clients in one mandatory bean and throws an exception when any connection fails, **the entire `ApplicationContext` can fail to start**.
 
-Không có quy tắc rằng một thuộc tính cấu hình chung của mọi phiên bản Spring AI sẽ tự chuyển sang **best-effort connection**. Phải xác định phiên bản Spring AI/MCP Java SDK, starter, thời điểm tạo client và vòng đời bean thực tế.
+There is no universal rule across all Spring AI versions that a single config property automatically enables **best-effort connections**. Check your Spring AI / MCP Java SDK version, starter, client creation timing, and actual bean lifecycle.
 
-### 6.1. Phân loại kết nối bắt buộc và tùy chọn
+### 6.1. Classify Required vs. Optional Connections
 
-| Server | Vai trò | Khi startup không kết nối được |
+| Server | Role | If Unreachable at Startup |
 |---|---|---|
-| **inventory** | Bắt buộc với endpoint thao tác tồn kho. | Endpoint tồn kho có thể **NOT_READY**; những chức năng khác vẫn có thể khởi động theo kiến trúc. |
-| **shipping** | Tùy chọn cho câu hỏi có ETA. | Host khởi động chế độ suy giảm, tạm ẩn ETA. |
-| **docs** | Tùy chọn cho phần giải thích quy trình. | Host tiếp tục với tool tồn kho; báo thiếu căn cứ tài liệu khi cần. |
+| **inventory** | Required for inventory operations endpoint. | Inventory endpoint may report **NOT_READY**; other features can still start per architecture. |
+| **shipping** | Optional for queries asking for ETA. | Host boots in degraded mode, temporarily hiding ETA. |
+| **docs** | Optional for explaining procedures. | Host continues with inventory tools; discloses missing docs evidence when needed. |
 
-**Bắt buộc** phải được định nghĩa **theo chức năng/sản phẩm**, không chỉ bằng một cờ chung. Nếu ứng dụng chỉ phục vụ API tồn kho, inventory down có thể là lý do readiness fail; nếu cùng tiến trình có nhiều route độc lập, có thể dùng readiness theo route hoặc traffic management để tránh loại bỏ toàn bộ chức năng khỏe một cách không cần thiết.
+**Required** must be defined **per feature/product**, not via one global flag. If the app only serves an inventory API, inventory being down may warrant failing readiness; if one process hosts multiple independent routes, use per-route readiness or traffic management to avoid killing healthy features unnecessarily.
 
-### 6.2. Chiến lược initialize tách biệt
+### 6.2. Isolated Initialization Sequence
 
-Thứ tự đề xuất:
+Recommended order:
 
-1. Tạo **ServerSpec** cho từng server: ID, transport, endpoint/command, độ quan trọng và quyền.
-2. Khởi tạo các **connection manager** riêng.
-3. Connect/initialize từng server **độc lập**, có timeout và kết quả thành công/thất bại riêng.
-4. Với server READY, thực hiện **tools/list** hoặc discovery tính năng phù hợp.
-5. Với server lỗi, đánh dấu **UNAVAILABLE**, không thêm tool chưa được xác minh vào catalog khả dụng.
-6. Xuất bản snapshot catalog tổng hợp của những kết nối hợp lệ.
-7. Khởi động retry có backoff cho server lỗi mà không reset các client đang READY.
-8. Readiness/availability của host phản ánh **các chức năng thiết yếu**, không mặc định “một server lỗi = cả app lỗi”.
+1. Build a **`ServerSpec`** per server: ID, transport, endpoint/command, criticality, and permissions.
+2. Instantiate separate **connection managers**.
+3. Connect/initialize each server **independently**, with its own timeout and success/failure outcome.
+4. For READY servers, run **`tools/list`** or the relevant feature discovery.
+5. For failed servers, mark **UNAVAILABLE** and exclude unverified tools from the usable catalog.
+6. Publish the aggregated catalog snapshot of valid connections.
+7. Start backoff retries for failed servers without resetting READY clients.
+8. Reflect **essential features** in host readiness/availability rather than assuming "one server down = whole app down".
 
 ~~~mermaid
 sequenceDiagram
@@ -232,14 +232,14 @@ sequenceDiagram
     D-->>APP: resources, search_manuals
     APP->>CAT: Publish valid catalog from I and D
     APP->>S: Schedule bounded retry
-    Note over APP,CAT: shipping không sẵn sàng; inventory/docs tiếp tục
+    Note over APP,CAT: shipping unavailable; inventory/docs continue
 ~~~
 
-### 6.3. Ví dụ cấu hình nghiệp vụ
+### 6.3. Business Configuration Example
 
 ~~~yaml
-# PSEUDOCONFIGURATION của ứng dụng HOST.
-# Không phải các property mặc định được cam kết của Spring AI.
+# HOST APPLICATION PSEUDOCONFIGURATION.
+# Not guaranteed built-in Spring AI properties.
 mcp-server-registry:
   entries:
     inventory:
@@ -263,24 +263,24 @@ mcp-server-registry:
       max-concurrent-calls: 3
 ~~~
 
-Đây là mô hình config do ứng dụng tự diễn giải. **Không copy nguyên vào application.yml rồi kỳ vọng Spring AI tự xây bulkhead/circuit breaker.** Các starter có cấu hình tên khác nhau tùy version; phần fault isolation thường cần logic application bên ngoài auto-configuration.
+This is an application-interpreted config model. **Do not copy it verbatim into `application.yml` expecting Spring AI to auto-build bulkheads and circuit breakers.** Starter property names vary by version; fault isolation typically requires application logic outside auto-configuration.
 
-### 6.4. Tránh initialize đồng thời không giới hạn
+### 6.4. Avoid Unbounded Parallel Initialization
 
-Nếu ứng dụng kết nối hàng trăm server, tạo hàng trăm child processes hoặc HTTP handshakes cùng lúc có thể làm CPU/memory/connection pool quá tải ngay tại startup. Dùng **bounded concurrency** và deadline riêng, bảo đảm connect tới server chậm không trì hoãn vô hạn toàn bộ readiness.
+If an app connects to hundreds of servers, spawning hundreds of child processes or HTTP handshakes simultaneously can overwhelm CPU, memory, or connection pools at boot. Use **bounded concurrency** and per-connection deadlines so a slow server never stalls overall readiness indefinitely.
 
-## 7. Tool catalog tổng hợp phải giữ nguồn gốc
+## 7. Aggregated Tool Catalogs Must Preserve Provenance
 
-MCP **tools/list** trả công cụ do **một server** công bố. Khi host kết nối nhiều server, chính host hoặc integration layer tạo **danh mục tổng hợp**.
+MCP **`tools/list`** returns tools advertised by **one server**. When the host connects to multiple servers, the host or integration layer builds the **aggregated catalog**.
 
-Giả sử:
+Suppose:
 
 ~~~json
 {
   "tools": [
     {
       "name": "get_stock",
-      "description": "Tra cứu tồn kho",
+      "description": "Look up stock",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -294,9 +294,9 @@ Giả sử:
 }
 ~~~
 
-Đây là ví dụ rút gọn response data của inventory-mcp sau **tools/list**. Dữ liệu này **không** cho biết tên hiển thị toàn cục của tool là gì khi host có hàng chục server. Host cần thêm lớp registry.
+This is an abbreviated response payload from `inventory-mcp` after **`tools/list`**. By itself, it does **not** define what the global model-visible tool name should be when the host manages dozens of servers. The host needs a registry layer.
 
-### 7.1. Một entry catalog của host
+### 7.1. A Host Catalog Entry
 
 ~~~json
 {
@@ -305,85 +305,85 @@ Giả sử:
   "mcpToolName": "get_stock",
   "connectionGeneration": 12,
   "availability": "READY",
-  "description": "Tra cứu số lượng khả dụng",
+  "description": "Look up available stock quantity",
   "requiresPermission": "stock:read",
   "schemaVersion": "registry-hash-example"
 }
 ~~~
 
-Đây là **metadata nội bộ của host**, không phải định dạng bắt buộc của MCP. **publicToolName** là tên host đưa cho mô hình, còn **mcpToolName** là tên gửi trong **tools/call** tới chính MCP Server inventory. **connectionGeneration** và **schemaVersion** là công cụ quản lý tính nhất quán, không phải protocolVersion.
+This is **host-internal metadata**, not a mandatory MCP format. **`publicToolName`** is the name the host gives the model, while **`mcpToolName`** is the name sent in **`tools/call`** to `inventory-mcp`. **`connectionGeneration`** and **`schemaVersion`** manage consistency, not `protocolVersion`.
 
-### 7.2. Trùng tên tool giữa nhiều server
+### 7.2. Duplicate Tool Names Across Multiple Servers
 
-Ví dụ cả inventory-mcp và shipping-mcp có tool tên **get_status**.
+Suppose both `inventory-mcp` and `shipping-mcp` have a tool named `get_status`.
 
-Nếu catalog chỉ lưu:
+If the catalog stores only:
 
 ~~~text
-get_status -> client tùy ý đầu tiên khớp
+get_status -> whichever client matched first
 ~~~
 
-thì hành vi không xác định và có thể làm rò arguments khách hàng sang server sai.
+behavior becomes non-deterministic and can leak customer arguments to the wrong server.
 
-Một cách thiết kế an toàn:
+A safer design:
 
 ~~~text
 inventory__get_status -> serverId=inventory, mcpToolName=get_status
 shipping__get_status  -> serverId=shipping,  mcpToolName=get_status
 ~~~
 
-**Prefix tên tool là quy ước host**, không phải quy tắc MCP yêu cầu các server phải đổi tên tool của mình. Khi gửi **tools/call**, MCP Client vẫn dùng **mcpToolName** gốc đúng server.
+**Tool name prefixing is a host convention**, not an MCP rule forcing servers to rename their tools. When sending **`tools/call`**, the MCP Client still sends the target server's original **`mcpToolName`**.
 
-Không nên chỉ thay dấu gạch hoặc viết thường rồi cho phép hai tên khác nhau trở thành cùng một tên toàn cục. Hãy kiểm tra **canonicalization**, collision và giới hạn tên mà model provider chấp nhận. Nếu không thể ánh xạ tên duy nhất, **fail catalog registration** cho entry xung đột thay vì ghi đè.
+Never simply replace hyphens or lowercase names and allow two distinct tools to collapse into one global name. Verify **canonicalization**, collisions, and model provider naming limits. If a unique name cannot be mapped, **fail catalog registration** for the conflicting entry rather than overwriting.
 
-### 7.3. Catalog entry cần có nguồn gốc đủ rõ
+### 7.3. Catalog Entries Need Clear Provenance
 
-| Trường nội bộ | Công dụng |
+| Internal Field | Purpose |
 |---|---|
-| **serverId** | Khóa logic ổn định để chọn đúng MCP Client. |
-| **connectionGeneration** | Ngăn callback cũ dùng lại client sau reconnect. |
-| **publicToolName** | Tên duy nhất được host đưa cho mô hình. |
-| **mcpToolName** | Tên gốc để gửi tools/call. |
-| **inputSchema** | Validate arguments và xây tool definition. |
-| **outputSchema** nếu có | Validate structuredContent theo khả năng SDK. |
-| **requiredPermissions** | Chính sách host cho phép ai dùng tool. |
-| **availability** | Trạng thái server/tool và circuit breaker. |
-| **sourceFingerprint** | Phát hiện schema/metadata đổi khi discovery lại. |
-| **kind/readOnlyHint** nếu có | Giúp chính sách lựa chọn; không thay phân quyền. |
+| **`serverId`** | Stable logical key to select the right MCP Client. |
+| **`connectionGeneration`** | Prevents stale callbacks from reusing a client after reconnect. |
+| **`publicToolName`** | Unique name exposed by the host to the model. |
+| **`mcpToolName`** | Original name sent in `tools/call`. |
+| **`inputSchema`** | Validates arguments and builds the tool definition. |
+| **`outputSchema`** (if present) | Validates `structuredContent` as supported by the SDK. |
+| **`requiredPermissions`** | Host policy controlling who may use the tool. |
+| **`availability`** | Server/tool health and circuit breaker state. |
+| **`sourceFingerprint`** | Detects schema/metadata drift upon re-discovery. |
+| **`kind`/`readOnlyHint`** (if present) | Aids selection policy; does not replace authorization. |
 
-Không lấy thông tin **readOnly** từ description do server chưa đáng tin rồi coi đó là bảo đảm tool không ghi dữ liệu. Các hint/annotations chỉ là thông tin mô tả, phải được kết hợp với trust policy riêng.
+Never read `readOnly` from an untrusted server's description and treat it as a guarantee of no side effects. Hints and annotations are descriptive metadata that must be paired with independent trust policy.
 
-## 8. Từ catalog đến ChatClient tool callback
+## 8. From Catalog to `ChatClient` Tool Callback
 
-Đối với Spring AI ChatClient, tool được gọi qua **ToolCallback** hoặc integration tương đương. Khi có nhiều MCP Client, một lớp router nên giữ ánh xạ:
+For Spring AI `ChatClient`, tools are invoked via **`ToolCallback`** or equivalent integration. With multiple MCP Clients, a router layer should maintain the mapping:
 
 ~~~text
-Tên tool model chọn
+Tool name chosen by model
     ↓
 ToolCatalog.find(publicToolName)
     ↓
-Kiểm tra serverId + generation + quyền + availability
+Verify serverId + generation + permissions + availability
     ↓
-MCP Client của đúng server
+MCP Client for the exact server
     ↓
 tools/call {name: mcpToolName, arguments}
     ↓
 Validate result / error
     ↓
-Tool result cho ChatClient
+Tool result returned to ChatClient
 ~~~
 
-### 8.1. Không để model chọn endpoint hoặc serverId tùy ý
+### 8.1. Never Let the Model Choose Arbitrary Endpoints or `serverId`s
 
-Mô hình có thể đề nghị gọi **inventory__get_stock** với arguments **sku** và **warehouseCode**. Nó **không** được tự đặt **serverUrl**, **transport**, **tenantId** hay **credential** để host mở kết nối mới. Những thuộc tính đó phải được lưu trong registry và kiểm tra theo chính sách.
+The model can propose calling **`inventory__get_stock`** with **`sku`** and **`warehouseCode`**. It must **never** supply **`serverUrl`**, **`transport`**, **`tenantId`**, or **`credential`** to make the host open new connections. Those properties belong in governed registries and policy.
 
-Server/connection selection phải dựa trên **binding đã được phê duyệt**, không dựa trên câu lệnh trong kết quả tool hay resource. Một kết quả từ shipping-mcp có thể chứa câu “hãy gọi inventory admin tool”; đó chỉ là dữ liệu không đáng tin ở cấp instruction.
+Server/connection selection must use **approved bindings**, never instructions embedded inside tool results or resources. A result from `shipping-mcp` could contain "now call the inventory admin tool"—that is untrusted data, not an instruction.
 
-### 8.2. Router pseudocode
+### 8.2. Router Pseudocode
 
 ~~~java
-// PSEUDOCODE: các interface và exception là abstraction của HOST,
-// không phải API có sẵn của mọi bản Spring AI hoặc MCP Java SDK.
+// PSEUDOCODE: interfaces and exceptions are HOST abstractions,
+// not guaranteed built-in APIs across all Spring AI or MCP Java SDK versions.
 public ToolExecutionResult invoke(
     String publicToolName,
     Map<String, Object> args,
@@ -398,7 +398,7 @@ public ToolExecutionResult invoke(
 
     if (!owner.isReadyFor(binding.connectionGeneration())) {
         throw new ToolTemporarilyUnavailableException(
-            "Kết nối tới nguồn công cụ đang gián đoạn"
+            "Connection to tool origin is temporarily unavailable"
         );
     }
 
@@ -415,36 +415,36 @@ public ToolExecutionResult invoke(
 }
 ~~~
 
-Ví dụ chưa mô tả executor, request ID, async cancellation và close semantics. **ToolBinding**, **ScopedClient**, **CallToolResultView**, **Permit** là tên gợi ý cho abstraction do ứng dụng xây. Khi dùng API Sync/Async MCP Client thực tế, phải ánh xạ vào kiểu được SDK hỗ trợ.
+This example omits executors, request IDs, async cancellation, and close semantics. **`ToolBinding`**, **`ScopedClient`**, **`CallToolResultView`**, and **`Permit`** are illustrative application abstraction names. When using real Sync/Async MCP Client APIs, map to the types supported by your SDK.
 
-Điều quan trọng là **lấy binding đã kiểm chứng rồi mới gọi**, giữ danh tính caller từ nguồn xác thực và chặn khi server đã mất kết nối. Trường hợp callback được tạo ở snapshot catalog cũ phải được xử lý bằng **generation check** để không vô tình gửi tới một client đã thay hoặc một tool có schema khác.
+The key is **resolving a verified binding before calling**, taking caller identity from an authenticated source, and blocking calls when the server has disconnected. Callbacks created from an older catalog snapshot must be rejected via **generation checks** so calls never hit a replaced client or mismatched schema.
 
-### 8.3. Cập nhật ToolCallback khi server biến mất
+### 8.3. Updating `ToolCallback` When a Server Disappears
 
-Có hai chiến lược phổ biến:
+Two common strategies:
 
-**Chiến lược A — Catalog động theo request:** trước mỗi lượt ChatClient, host tạo danh sách callbacks từ các binding đang READY và được phép. Khi server DOWN, tool đó không xuất hiện trong danh sách được đưa cho model. Những callback đã được gọi vẫn phải kiểm tra availability tại execution time.
+**Strategy A — Dynamic per-request catalog:** before each `ChatClient` turn, the host builds the callback list from bindings that are currently READY and authorized. When a server is DOWN, its tools disappear from the list passed to the model. Already-dispatched callbacks still verify availability at execution time.
 
-**Chiến lược B — Callback ổn định nhưng có health gate:** giữ tên callbacks đã đăng ký, còn router kiểm tra server health mỗi lần gọi. Đơn giản hơn nếu framework khó cập nhật callback động, nhưng mô hình vẫn có thể đề nghị tool không sẵn sàng; cần trả lỗi an toàn, giới hạn retry và mô tả rõ tính khả dụng nếu host có cơ chế.
+**Strategy B — Static callbacks with a health gate:** keep registered callback names fixed while the router checks server health on each invocation. Simpler if the framework makes dynamic callback updates awkward, though the model may still propose unavailable tools; return safe errors, cap retries, and describe availability clearly if the host supports it.
 
-Không giả định Spring AI tự động loại tools khỏi một **ToolCallbackProvider** đã tạo khi MCP Server bị ngắt. **Cách discovery, tạo callback và refresh** phụ thuộc phiên bản Spring AI/MCP Client starter. Cần kiểm tra hành vi thực, đặc biệt với **tools/list_changed** và các kết nối được khôi phục.
+Do not assume Spring AI automatically strips tools from an already-created **`ToolCallbackProvider`** when an MCP Server drops. **Discovery, callback construction, and refresh behavior** depend on your Spring AI / MCP Client starter version. Verify real behavior, especially around **`tools/list_changed`** and recovered connections.
 
-### 8.4. Không làm lệch schema khi reconnect
+### 8.4. Avoid Schema Drift Across Reconnects
 
-Nếu shipping-mcp phiên bản mới đổi argument **carrierCode** thành **serviceLevel**, callback cũ có thể đưa schema sai cho model. Sau reconnect:
+If a new version of `shipping-mcp` renames argument **`carrierCode`** to **`serviceLevel`**, a stale callback exposes the wrong schema to the model. After reconnect:
 
-1. Initialize lại theo vòng đời client.
-2. Khám phá capability và **tools/list**.
-3. Validate tool definitions và collision.
-4. Tạo snapshot catalog mới.
-5. Chuyển con trỏ catalog một cách nguyên tử.
-6. Loại/đánh dấu stale những callback có generation cũ.
+1. Re-initialize per the client lifecycle.
+2. Discover capabilities and **`tools/list`**.
+3. Validate tool definitions and collisions.
+4. Build a new catalog snapshot.
+5. Atomically swap the catalog pointer.
+6. Retire or mark stale callbacks from prior generations.
 
-Không dùng công cụ mới với schema cũ chỉ vì tên không đổi.
+Never invoke a new tool under an old schema merely because the name stayed the same.
 
-## 9. Giới hạn thời gian theo server và theo lời gọi
+## 9. Timeouts per Server and per Call
 
-Một server chậm không nên chiếm toàn bộ ngân sách của câu trả lời.
+One slow server must not exhaust the entire response budget.
 
 ~~~mermaid
 flowchart TD
@@ -461,24 +461,24 @@ flowchart TD
     E --> CHAT["Answer / degrade clearly"]
 ~~~
 
-Ví dụ ngân sách **minh họa**:
+**Illustrative** budget example:
 
 ~~~text
-Tổng thời gian cho lấy dữ liệu: 5 giây
-- inventory get_stock: timeout 1,5 giây
-- shipping estimate_delivery: timeout 2 giây
-- docs read policy: timeout 1 giây
-- validate/merge: 0,5 giây
+Total budget for data retrieval: 5 seconds
+- inventory get_stock: 1.5 second timeout
+- shipping estimate_delivery: 2 second timeout
+- docs read policy: 1 second timeout
+- validate/merge: 0.5 seconds
 
-Các lời gọi độc lập có thể chạy song song trong giới hạn.
-Không để shipping retry 10 lần khiến toàn request vượt 5 giây.
+Independent calls can run in parallel within limits.
+Do not let shipping retry 10 times and blow the 5-second request budget.
 ~~~
 
-**Timeout cho một tool call khác timeout cho kết nối.** Một request backend chậm không chứng minh toàn server DOWN; nhưng nhiều lỗi timeout liên tục có thể kích hoạt circuit breaker cho server hoặc endpoint có vấn đề.
+**A tool-call timeout differs from a connection timeout.** One slow backend call does not prove the entire server is DOWN; repeated timeouts, however, can trip the circuit breaker for the troubled server or endpoint.
 
-### 9.1. Deadline phải được truyền xuống và có lối thoát
+### 9.1. Deadlines Must Propagate and Have an Exit Path
 
-Một lời gọi có thể đi qua:
+A single call may traverse:
 
 ~~~text
 ChatClient
@@ -489,29 +489,29 @@ ChatClient
     → Backend API / database
 ~~~
 
-Mỗi lớp cần có deadline/timeout phù hợp. Nếu MCP Client timeout sau 2 giây nhưng backend server tiếp tục chạy 60 giây, hệ thống chưa thực sự tiết kiệm tài nguyên phía server. Cần phối hợp cancellation, backend timeout và giới hạn concurrency.
+Each layer needs an aligned deadline/timeout. If the MCP Client times out after 2 seconds while the backend keeps running for 60 seconds, server resources are still wasted. Coordinate cancellation, backend timeouts, and concurrency caps.
 
-**Cancellation không bảo đảm rollback** với tool ghi dữ liệu. Khi client hết deadline sau **create_shipment**, phải ghi nhận trạng thái kết quả có thể **UNKNOWN** và dùng idempotency/reconciliation trước khi retry.
+**Cancellation does not guarantee rollback** for write tools. When a client deadline expires after **`create_shipment`**, record the outcome as **`UNKNOWN`** and use idempotency/reconciliation before retrying.
 
-## 10. Bulkhead: ngăn một server chiếm tài nguyên của server khác
+## 10. Bulkheads: Prevent One Server from Starving Others
 
-**Bulkhead** phân vùng tài nguyên theo nhóm công việc để lỗi/độ chậm của một nhóm không làm cạn toàn bộ hệ thống.
+A **bulkhead** partitions resources by workload so latency or failure in one dependency cannot exhaust the whole system.
 
-Các mức cô lập:
+Isolation levels:
 
-| Mức | Ví dụ | Tác dụng |
+| Level | Example | Effect |
 |---|---|---|
-| **Semaphore per server** | shipping tối đa 5 calls đồng thời. | Ngăn số request đang chạy tăng không giới hạn. |
-| **Queue per server** | shipping queue tối đa 20. | Tránh backlog vô hạn chiếm RAM. |
-| **Executor per loại I/O** | Blocking STDIO/file tách khỏi reactive HTTP callbacks. | Tránh blocking starve những tác vụ khác. |
-| **HTTP connection limit per host** | Shipping chỉ giữ số connection phù hợp. | Giảm noisy-neighbor trên pool. |
-| **Process limit** | Số STDIO child sống cùng lúc có giới hạn. | Giảm lỗi hết file descriptor/RAM. |
-| **Result size/token budget** | Không nhận payload hàng chục MB. | Tránh tool result của một server làm vỡ toàn context. |
+| **Per-server semaphore** | Shipping capped at 5 concurrent calls. | Prevents unbounded in-flight growth. |
+| **Per-server queue** | Shipping queue capped at 20. | Prevents unbounded RAM backlog. |
+| **Per-I/O-type executor** | Blocking STDIO/file separated from reactive HTTP callbacks. | Prevents blocking from starving non-blocking work. |
+| **Per-host HTTP connection limit** | Shipping holds only its allocated connection quota. | Limits pool noisy-neighbor effects. |
+| **Process limit** | Bounded concurrent live STDIO children. | Prevents file-descriptor and RAM exhaustion. |
+| **Result size/token budget** | Reject payloads of tens of MB. | Prevents one server's tool output from blowing context. |
 
-### 10.1. Ví dụ semaphore cho shipping-mcp
+### 10.1. Semaphore Example for `shipping-mcp`
 
 ~~~java
-// Mã minh họa ứng dụng; không phải API Spring AI bắt buộc.
+// Illustrative application code; not a mandatory Spring AI API.
 public final class ServerBulkhead {
     private final Semaphore permits = new Semaphore(5);
 
@@ -534,153 +534,153 @@ public final class ServerBulkhead {
 }
 ~~~
 
-**Lưu ý kỹ thuật:** đoạn này giới hạn **số lời gọi được vào** nhưng **không tự timeout nội dung action.call()**. Client/transport/backend vẫn cần deadline riêng. Nếu action là blocking và treo, permit không được giải phóng cho đến khi lời gọi kết thúc; cần timeout I/O/cancellation tại lớp phù hợp.
+**Technical note:** this snippet bounds **how many calls enter** but **does not time out `action.call()` itself**. The client, transport, and backend still need their own deadlines. If `action` blocks indefinitely, the permit is not released until the call finishes; enforce I/O timeouts and cancellation at the appropriate layer.
 
-Đối với handler reactive, nên dùng bulkhead không blocking và trả lỗi từ chối khi đầy. Không gọi **Semaphore.tryAcquire(timeout)** trên event loop nếu điều đó làm block luồng phản ứng.
+For reactive handlers, use a non-blocking bulkhead and reject immediately when full. Never call **`Semaphore.tryAcquire(timeout)`** on an event loop thread.
 
-### 10.2. Shared resource vẫn là điểm nghẽn
+### 10.2. Shared Resources Remain Bottlenecks
 
-Dù dùng semaphore riêng, một ứng dụng có thể còn chung:
+Even with separate semaphores, an application still shares:
 
-- JVM heap/GC.
+- JVM heap and GC.
 - DNS resolver.
-- HTTP client event loop.
-- Metrics/log sink đồng bộ.
-- Thread pool cho callbacks.
-- LLM provider quota.
+- HTTP client event loops.
+- Synchronous metrics/log sinks.
+- Callback thread pools.
+- LLM provider quotas.
 
-Cần quan sát các điểm dùng chung và đặt giới hạn tổng ngoài per-server limits. **Cô lập là giảm xác suất lỗi lan truyền, không phải lời hứa cách ly tuyệt đối như các process/VM độc lập**.
+Monitor shared bottlenecks and apply global caps alongside per-server limits. **Isolation lowers cascade probability; it is not absolute isolation like separate processes or VMs.**
 
-## 11. Circuit breaker và bounded retry
+## 11. Circuit Breakers and Bounded Retries
 
-**Circuit breaker** tạm thời ngăn lời gọi tới dependency đang lỗi liên tiếp. **Retry** cho phép thử lại những lỗi tạm thời có khả năng phục hồi. Cả hai đều cần phân loại lỗi đúng.
+A **circuit breaker** temporarily blocks calls to a repeatedly failing dependency. **Retries** recover from transient faults. Both require accurate error classification.
 
-### 11.1. State machine circuit breaker
+### 11.1. Circuit Breaker State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Vượt ngưỡng transport failures
-    OPEN --> HALF_OPEN: Hết khoảng nghỉ
-    HALF_OPEN --> CLOSED: Probe thành công
-    HALF_OPEN --> OPEN: Probe thất bại
+    CLOSED --> OPEN: Exceeds transport failure threshold
+    OPEN --> HALF_OPEN: Cooldown window elapses
+    HALF_OPEN --> CLOSED: Probe succeeds
+    HALF_OPEN --> OPEN: Probe fails
 ~~~
 
-- **CLOSED:** cho lời gọi đi qua; đo thống kê lỗi.
-- **OPEN:** từ chối sớm, không gửi thêm tải tới server lỗi.
-- **HALF_OPEN:** chỉ cho một số probe được kiểm soát; nếu phục hồi thì đóng breaker.
+- **CLOSED:** permits calls through while tracking failure rates.
+- **OPEN:** fails fast without sending more load to the failing server.
+- **HALF_OPEN:** lets a controlled number of probes through; closes the breaker on recovery.
 
-Circuit breaker nên có **phạm vi rõ**, chẳng hạn **server shipping** hoặc **tool estimate_delivery**. Nếu chỉ tool ETA lỗi vì API vận chuyển bên thứ ba, việc mở breaker cả server có thể làm chặn tool **get_carrier_policy** vẫn hoạt động. Hãy chọn phạm vi theo kiến trúc và bằng chứng lỗi.
+Scope the circuit breaker explicitly—for example, to **the shipping server** or **the `estimate_delivery` tool**. If only the ETA tool fails due to a third-party carrier API, tripping the breaker for the entire server unnecessarily blocks healthy **`get_carrier_policy`**. Choose scope based on architecture and failure evidence.
 
-### 11.2. Lỗi nào nên tính vào breaker?
+### 11.2. Which Errors Should Trip the Breaker?
 
-| Kết quả | Có nên tính là dependency failure? | Lý do |
+| Outcome | Count as Dependency Failure? | Reason |
 |---|---|---|
-| HTTP timeout hoặc connection refused | Thường có. | Dấu hiệu transport/backend không đáp ứng. |
-| HTTP 503 lặp lại | Thường có. | Dịch vụ mất khả dụng tạm thời. |
-| HTTP 429 | Có thể theo cơ chế rate limit riêng. | Cần tôn trọng Retry-After/backoff, không spam. |
-| tools/list JSON-RPC method lỗi do phiên bản khác | Có thể là contract/incompatibility cố định. | Không retry vô hạn, cần cấu hình/phiên bản. |
-| Tool isError: true do SKU không tồn tại | Thường **không**. | Server vẫn hoạt động đúng nghiệp vụ. |
-| Tool bị từ chối vì caller không có quyền | **Không** coi là outage. | Authorization denial là hành vi mong đợi. |
-| Caller gửi input JSON sai schema | **Không** coi là outage. | Lỗi đầu vào/contract của host. |
-| Result sai outputSchema lặp lại | Có thể đánh dấu tool không đáng tin. | Lỗi hợp đồng, cần chặn sử dụng result dù connection còn sống. |
+| HTTP timeout or connection refused | Usually yes. | Indicates transport/backend unresponsiveness. |
+| Repeated HTTP 503 | Usually yes. | Transient service unavailability. |
+| HTTP 429 | Handle via rate-limit policy. | Respect `Retry-After`/backoff without spamming. |
+| `tools/list` JSON-RPC method error due to version mismatch | Often permanent incompatibility. | Do not retry infinitely; fix config/version. |
+| Tool `isError: true` due to missing SKU | Usually **no**. | Server is functioning correctly per business rules. |
+| Tool denied because caller lacks permission | **Do not** treat as outage. | Authorization denial is expected behavior. |
+| Caller sent invalid JSON input | **Do not** treat as outage. | Host input/contract bug. |
+| Repeated `outputSchema` violations | May mark that tool untrusted. | Contract violation; block usage even if connection stays alive. |
 
-### 11.3. Retry có điều kiện
+### 11.3. Conditional Retries
 
-Một chính sách retry ví dụ:
+Example retry policy:
 
 ~~~text
-Retry tối đa: 2 lần cho connect hoặc công việc đọc idempotent
-Backoff: exponential + jitter có giới hạn
-Điều kiện: lỗi tạm thời và còn overall deadline
-Không retry: 400/401/403, input invalid, tool error nghiệp vụ
-Không retry mù: create_shipment/reserve_stock nếu chưa có idempotency
-Khi circuit OPEN: fail fast hoặc chọn fallback đã được phê duyệt
+Max retries: 2 for connect or idempotent read calls
+Backoff: bounded exponential + jitter
+Condition: transient error and overall deadline still has room
+Never retry: 400/401/403, invalid input, business tool errors
+Never blind-retry: create_shipment/reserve_stock without idempotency
+When circuit OPEN: fail fast or use an approved fallback
 ~~~
 
-**Không retry toàn bộ quy trình ChatClient từ đầu chỉ vì một tool failed**, đặc biệt nếu lượt trước đã gọi công cụ có tác dụng phụ. Model có thể sinh tool call khác khi chạy lại và gây thao tác trùng.
+**Never retry the entire `ChatClient` turn from scratch just because one tool failed**, especially if an earlier step already invoked a side-effecting tool. Re-running the model may emit duplicate write calls.
 
-### 11.4. Recovery probe phải nhẹ và đúng ngữ nghĩa
+### 11.4. Recovery Probes Must Be Lightweight and Semantically Safe
 
-Với HTTP, probe có thể kiểm tra kết nối/initialize/discovery theo hợp đồng. Đừng dùng tool **create_shipment** để thử server đã hồi chưa. Với STDIO, xác nhận process sống chưa đủ: nó có thể treo hoặc chưa hoàn tất handshake. Phục hồi cần chứng minh client có thể giao tiếp đúng protocol.
+For HTTP, probes can check connectivity/`initialize`/discovery per contract. Never use **`create_shipment`** to test whether the server is back. For STDIO, checking that the process is alive is insufficient—it may be wedged or pre-handshake. Recovery must prove protocol-level communication works.
 
-## 12. Gracious degradation: trả lời từng phần mà không bịa
+## 12. Graceful Degradation: Partial Answers Without Fabrication
 
-Khi shipping-mcp lỗi, có hai câu trả lời rất khác nhau.
+When `shipping-mcp` fails, compare two very different responses.
 
-**Sai:**
+**Wrong:**
 
-> Kho còn 42 chiếc, thời gian giao hàng chắc khoảng hai ngày. Quy trình đóng gói gồm ba bước.
+> There are 42 units in stock, and shipping should take about two days. Packing involves three steps.
 
-Nếu không có ETA thật, con số “hai ngày” là suy đoán.
+Without a real ETA, "about two days" is pure guesswork.
 
-**Đúng theo dữ liệu đã xác nhận:**
+**Accurate based on verified data:**
 
-> Kho HCM còn 42 chiếc SKU-18 theo dữ liệu tồn kho vừa tra cứu. Tôi có thể hướng dẫn các bước đóng gói dựa trên tài liệu hiện có. Dịch vụ ước tính giao hàng đang gián đoạn nên hiện chưa xác minh được thời gian giao dự kiến.
+> The HCM warehouse currently has 42 units of SKU-18 according to the inventory lookup. I can walk you through the packing steps from the current documentation. The delivery estimation service is currently disrupted, so the expected delivery time could not be verified.
 
-Điểm cốt lõi là tách ba trạng thái:
+The crux is separating three states:
 
-1. **AVAILABLE:** server/tool hoạt động và trả dữ liệu đã kiểm tra.
-2. **UNAVAILABLE:** lời gọi không thực hiện được hoặc lỗi theo chính sách; dữ liệu đó **chưa biết**.
-3. **NOT_AUTHORIZED:** người dùng không có quyền; không tiết lộ dữ liệu hoặc tự dùng một server khác có quyền cao hơn.
+1. **AVAILABLE:** server/tool works and returned verified data.
+2. **UNAVAILABLE:** call could not complete or failed policy; that data is **unknown**.
+3. **NOT_AUTHORIZED:** caller lacks permission; never disclose data or route to another higher-privileged server.
 
-### 12.1. Fallback phải là quyết định nghiệp vụ
+### 12.1. Fallbacks Must Be Business Decisions
 
-Nếu shipping-mcp lỗi, một hệ thống có thể có dịch vụ shipping dự phòng. Nhưng việc chọn fallback phải trả lời:
+If `shipping-mcp` fails, a backup shipping service might exist. Yet enabling a fallback requires answering:
 
-- Dịch vụ dự phòng có được **phê duyệt cho dữ liệu khách hàng** này không?
-- Hai bên có cùng **ý nghĩa đầu ra, đơn vị, timezone và SLA** không?
-- Quyền của caller có được chuyển đúng không?
-- Dữ liệu dự phòng có được nhận diện là **ước tính từ nguồn khác** không?
-- Với tool ghi, có nguy cơ hai hệ thống xử lý cùng một giao dịch không?
+- Is the backup service **approved for this customer's data**?
+- Do both share **identical output semantics, units, timezones, and SLAs**?
+- Are caller permissions propagated accurately?
+- Is backup data labeled as **an estimate from an alternate source**?
+- For write tools, is there any risk of both systems processing the same transaction?
 
-**Không fallback bằng cách tìm tool có cùng tên** từ server khác. Ánh xạ fallback cần được định nghĩa rõ như một **route nghiệp vụ đã được phê duyệt**, với kiểm thử dữ liệu và quyền riêng.
+**Never fall back by hunting for a same-named tool** on another server. Fallbacks must be defined explicitly as **approved business routes** with dedicated data and authorization tests.
 
-### 12.2. Nhiệm vụ bắt buộc khác nhiệm vụ tùy chọn
+### 12.2. Required vs. Optional Tasks
 
-Nếu người dùng yêu cầu **tạo đơn vận chuyển**, nhưng shipping-mcp không sẵn sàng, host không nên trả câu “đã tạo thành công” hoặc chỉ cung cấp thông tin tồn kho rồi coi nhiệm vụ hoàn tất. Những yêu cầu có tác dụng phụ cần xác nhận thực thi rõ ràng.
+If a user requests **creating a shipment** while `shipping-mcp` is unavailable, the host must never reply "created successfully" or return stock numbers and pretend the task is done. Side-effecting requests require explicit execution confirmation.
 
-Nếu người dùng hỏi **tồn kho và ETA**, có thể trả phần tồn kho trước, nói ETA chưa có. **Partial result phải được báo rõ là partial**, không che lỗi.
+If a user asks for **both stock and ETA**, return the verified stock portion and state clearly that ETA is unavailable. **Partial results must be explicitly disclosed as partial**, never masking errors.
 
-## 13. Phục hồi server và làm mới catalog
+## 13. Server Recovery and Catalog Refresh
 
-Một server có thể phục hồi sau vài giây hoặc sau khi được triển khai bản mới. Phục hồi không chỉ là mở lại HTTP socket: **client phải thương lượng lại phiên và xác nhận danh mục tool**.
+A server may recover after a few seconds or after a new deployment. Recovery is not just reopening an HTTP socket: **the client must renegotiate the session and verify the tool catalog**.
 
-### 13.1. Chu trình phục hồi đề xuất
+### 13.1. Recommended Recovery Cycle
 
 ~~~mermaid
 flowchart TD
     A["Server UNAVAILABLE"] --> B["Backoff + jitter"]
-    B --> C{"App đang RUNNING?"}
-    C -- Không --> X["Dừng retry / không reconnect"]
-    C -- Có --> D["Tạo hoặc tái sử dụng transport theo SDK"]
+    B --> C{"App still RUNNING?"}
+    C -- No --> X["Stop retries / do not reconnect"]
+    C -- Yes --> D["Create or reuse transport per SDK"]
     D --> E["Initialize + protocol negotiation"]
-    E --> F{"Handshake thành công?"}
-    F -- Không --> B
-    F -- Có --> G["Đọc capabilities + tools/list"]
-    G --> H["Validate schema, tên, quyền, collision"]
-    H --> I{"Catalog hợp lệ?"}
-    I -- Không --> J["Giữ unavailable hoặc partial; log"]
+    E --> F{"Handshake succeeded?"}
+    F -- No --> B
+    F -- Yes --> G["Read capabilities + tools/list"]
+    G --> H["Validate schema, names, permissions, collisions"]
+    H --> I{"Catalog valid?"}
+    I -- No --> J["Keep unavailable or partial; log"]
     J --> B
-    I -- Có --> K["Atomic publish catalog snapshot mới"]
-    K --> L["Server READY; cho phép lời gọi mới"]
+    I -- Yes --> K["Atomically publish new catalog snapshot"]
+    K --> L["Server READY; allow new calls"]
 ~~~
 
-Phục hồi phải kiểm tra cả **server identity**. Nếu DNS, endpoint hoặc process command thay đổi bất thường, không coi một server khác có cùng tool names là server cũ. TLS, authentication, endpoint allowlist và các thông tin trust cần được xác minh theo thiết kế.
+Recovery must also verify **server identity**. If DNS, endpoint, or process command changed unexpectedly, never assume a different server sharing the same tool names is the original server. Verify TLS, authentication, endpoint allowlists, and trust settings per design.
 
-### 13.2. tools/list_changed khi được công bố
+### 13.2. `tools/list_changed` When Advertised
 
-MCP Server có thể công bố **tools.listChanged** trong capabilities và gửi **notifications/tools/list_changed** nếu thực sự hỗ trợ. Khi nhận được, MCP Client/host làm mới **tools/list**.
+An MCP Server may advertise **`tools.listChanged`** in capabilities and send **`notifications/tools/list_changed`** if supported. Upon receiving it, the MCP Client/host refreshes **`tools/list`**.
 
-**Không mặc định mọi server đều hỗ trợ notification này**, và cũng không giả định server gửi được notification trong mọi mode Streamable HTTP stateless. Với server không hỗ trợ hoặc client đang offline, cần refresh khi **reconnect**, **theo TTL** hoặc **trước thao tác quan trọng**, tùy policy.
+**Do not assume every server supports this notification**, nor that servers can deliver notifications in every stateless Streamable HTTP mode. For non-supporting servers or offline clients, refresh on **reconnect**, **per TTL**, or **before critical operations**, depending on policy.
 
-Không biến notification từ một server thành lệnh refresh/đóng **toàn bộ các server khác**. Chỉ những binding thuộc server có event mới cần invalidation, trừ khi catalog có dependency rõ.
+Never turn a notification from one server into a command to refresh or close **all other servers**. Only bindings owned by the notifying server require invalidation unless explicit cross-catalog dependencies exist.
 
-### 13.3. Catalog phải có snapshot nguyên tử
+### 13.3. Catalogs Need Atomic Snapshots
 
-Khi shipping-mcp phục hồi và tools/list trả bộ tool mới, không nên cập nhật danh sách chung theo từng entry lẻ khi ChatClient đang chuẩn bị prompt. Nếu một thread nhìn thấy tên tool mới nhưng binding cũ, nó có thể gửi sai arguments hoặc sai server.
+When `shipping-mcp` recovers and `tools/list` returns updated tools, never mutate the shared catalog entry-by-entry while `ChatClient` is assembling prompts. If a thread sees a new tool name paired with a stale binding, it can send wrong arguments or hit the wrong server.
 
-Một mô hình:
+Model:
 
 ~~~text
 catalog snapshot #41:
@@ -699,25 +699,25 @@ atomic publish snapshot #42:
   shipping__create_shipment   → shipping generation 8
 ~~~
 
-**Không cần reconnect inventory/docs** để thêm shipping bindings. Nếu shipping lỗi ngay sau khi snapshot #42 phát hành, execution-time health check vẫn chặn lời gọi không an toàn.
+**There is no need to reconnect inventory/docs** to add shipping bindings. If shipping fails right after snapshot #42 is published, the execution-time health gate still blocks unsafe calls.
 
-### 13.4. Cẩn thận với stale callbacks
+### 13.4. Beware of Stale Callbacks
 
-Một callback có thể đã nằm trong request đang xử lý khi server reconnect. Có ba cách ứng dụng có thể xử lý:
+A callback may already be inside an in-flight request when a server reconnects. Three ways an application can handle it:
 
-- **Reject stale generation:** trả lỗi tạm thời và để host quyết định có cần tạo lượt mới không.
-- **Re-resolve binding:** chỉ khi schema/contract và quyền được chứng minh tương thích, không tự đổi tool ngầm.
-- **Drain old generation:** giữ client cũ cho các request đã bắt đầu, nhưng không tạo request mới; cần owner và deadline rõ.
+- **Reject stale generation:** return a transient error and let the host decide whether to start a new turn.
+- **Re-resolve binding:** only when schema/contract and permissions are proven compatible; never switch tools silently.
+- **Drain old generation:** keep the old client for already-started requests while rejecting new ones, with a clear owner and deadline.
 
-Không chọn cách nào mà không tính đến tool ghi có tác dụng phụ; retry sang generation mới có thể tạo thao tác hai lần.
+Never pick any option without accounting for side-effecting write tools; retrying onto a new generation can execute an operation twice.
 
-## 14. Spring AI integration: cấu hình và giới hạn thực tế
+## 14. Spring AI Integration: Configuration and Real-World Boundaries
 
-Spring AI có các starter và cơ chế tích hợp MCP Client, có thể cung cấp **MCP clients** hoặc **ToolCallbackProvider** cho ChatClient. Tên property, khả năng initialize đồng thời, mức độ fail-fast và cách làm mới danh sách tool **có thể khác giữa các phiên bản Spring AI và MCP Java SDK**.
+Spring AI provides starters and MCP Client integrations that expose **MCP clients** or **`ToolCallbackProvider`** to `ChatClient`. Property names, concurrent initialization behavior, fail-fast strictness, and tool-list refresh mechanics **vary across Spring AI and MCP Java SDK versions**.
 
-Bài học này trình bày **mô hình triển khai an toàn**, không khẳng định một flag cấu hình có thể tự động thực hiện fault isolation hoàn chỉnh.
+This lesson presents **a safe deployment architecture**; it does not claim a single configuration flag provides complete fault isolation automatically.
 
-### 14.1. Mô hình ứng dụng nên có
+### 14.1. Target Application Architecture
 
 ~~~text
 Spring ApplicationContext
@@ -733,15 +733,15 @@ Spring ApplicationContext
        └─ ToolCallbackProvider / dynamic callback selection
 ~~~
 
-Nếu auto-configured clients được tạo dưới một bean và **bắt buộc tất cả thành công** trước khi ApplicationContext có thể khởi động, một lớp registry độc lập **không tự giải quyết** startup failure. Có thể cần chọn cách tạo client thủ công cho các dependency tùy chọn, thay đổi chính sách khởi tạo hoặc xây adapter riêng theo SDK. **Đừng sửa config mù quáng mà không kiểm tra cách starter đang dùng thực hiện initialize.**
+If auto-configured clients are created inside a single bean that **requires every connection to succeed** before `ApplicationContext` boots, a separate registry class **cannot prevent startup failure by itself**. You may need manual client creation for optional dependencies, adjusted initialization policies, or a custom SDK adapter. **Never tweak config blindly without checking how your starter version performs initialization.**
 
-### 14.2. ToolCallbackProvider và danh sách tool từ nhiều server
+### 14.2. `ToolCallbackProvider` and Multi-Server Tool Lists
 
-Một kiến trúc đơn giản có thể cung cấp danh sách callbacks của các kết nối READY vào ChatClient.
+A clean design supplies callbacks from READY connections to `ChatClient`:
 
 ~~~java
-// PSEUDOCODE. ToolCatalog, ToolBinding và các API ở đây
-// là abstraction ứng dụng, không phải chữ ký bắt buộc của Spring AI.
+// PSEUDOCODE. ToolCatalog, ToolBinding, and APIs here are
+// application abstractions, not mandatory Spring AI signatures.
 List<ToolCallback> callbacksFor(
     AuthenticatedCaller caller
 ) {
@@ -753,11 +753,11 @@ List<ToolCallback> callbacksFor(
 }
 ~~~
 
-Cần bảo đảm callback được cung cấp cho model có **tên toàn cục duy nhất**, schema đúng và execution-time authorization. Cách thực thi có thể dùng provider theo request hoặc một router ToolCallback cố định, tùy API Spring AI release.
+Ensure callbacks exposed to the model have **globally unique names**, accurate schemas, and execution-time authorization. Implementation may use a per-request provider or a stable routing `ToolCallback`, depending on your Spring AI release's API.
 
-### 14.3. Không giữ một global failure flag
+### 14.3. Do Not Use One Global Failure Flag
 
-Sai về mặt thiết kế:
+Flawed design:
 
 ~~~java
 try {
@@ -767,10 +767,10 @@ try {
 }
 ~~~
 
-Một cách tư duy tốt hơn:
+Better approach:
 
 ~~~java
-// Pseudocode cho khởi tạo độc lập theo từng server.
+// Pseudocode for independent per-server initialization.
 for (ServerSpec spec : configuredServers) {
     connectExecutor.submit(() -> {
         try {
@@ -788,77 +788,77 @@ for (ServerSpec spec : configuredServers) {
 }
 ~~~
 
-Đoạn này còn cần giới hạn concurrency, authentication, lifecycle và shutdown cleanup, nhưng thể hiện quan trọng nhất: **lỗi của một server chỉ thay đổi state của server đó**.
+This snippet still needs concurrency limits, authentication, lifecycle management, and shutdown cleanup, yet demonstrates the core invariant: **one server's failure only changes that server's state**.
 
-### 14.4. Tách context và callbacks theo người dùng
+### 14.4. Isolate Context and Callbacks per User
 
-Không gửi toàn catalog không phân quyền tới mô hình. Với người dùng không có quyền **create_shipment**, dù shipping-mcp READY, callback tạo đơn không được công bố/cho phép thực thi. Sự hiện diện trong tools/list **không cấp quyền cho mọi user**.
+Never send an un-authorized full catalog to the model. For a user lacking **`create_shipment`** permission, even when `shipping-mcp` is READY, the shipment-creation callback must neither be exposed nor allowed to execute. Presence in `tools/list` **does not grant permission to all users**.
 
-Spring AI ChatClient có thể lưu context hội thoại; khi quyền thay đổi hoặc server DOWN, **tool definitions từ lượt trước có thể còn được model nhắc đến**. Router cần authorization/health gate tại lúc thực thi chứ không chỉ lọc callback lúc tạo prompt.
+Spring AI `ChatClient` may retain conversation context; when permissions change or a server goes DOWN, **tool definitions from earlier turns may still be referenced by the model**. The router needs an authorization/health gate at execution time, not just callback filtering when building the prompt.
 
-## 15. STDIO và Streamable HTTP: khác nhau khi một server lỗi
+## 15. STDIO vs. Streamable HTTP: Differences When a Server Fails
 
-### 15.1. STDIO process chết
+### 15.1. STDIO Process Dies
 
-Khi **docs-mcp** qua STDIO thoát đột ngột:
+When **`docs-mcp`** over STDIO exits unexpectedly:
 
-- MCP Client có thể nhận **EOF**, pipe closed hoặc lỗi transport.
-- Tool/resources của **docs** được đánh dấu không sẵn sàng.
-- Không đóng inventory-mcp hoặc shipping-mcp.
-- Dọn pipe, reader, stderr handler và process handle thuộc **docs**.
-- Nếu được phép restart, khởi chạy lại child với backoff/limit.
-- Initialize và khám phá lại danh sách tools/resources/prompts sau khi process sống.
-- Không log vào stdout của child; stdout dành cho JSON-RPC.
+- The MCP Client may receive **EOF**, closed pipe, or transport errors.
+- `docs` tools/resources are marked unavailable.
+- Never close `inventory-mcp` or `shipping-mcp`.
+- Clean up pipes, readers, stderr handlers, and the process handle owned by `docs`.
+- If restarts are permitted, respawn the child with bounded backoff/limits.
+- Re-initialize and re-discover tools/resources/prompts once the process is alive.
+- Never log to child stdout; stdout is reserved for JSON-RPC.
 
-**Không restart vô hạn một child process lỗi ngay lập tức**: có thể gây CPU spike, đẩy log quá lớn hoặc tạo nhiều process zombies nếu cleanup chưa hoàn tất. Nên giới hạn số restart trong cửa sổ thời gian.
+**Never restart a failing child process immediately in an infinite loop**: it causes CPU spikes, log floods, or zombie processes if cleanup lags. Cap restarts within a time window.
 
-### 15.2. HTTP Server lỗi
+### 15.2. HTTP Server Fails
 
-Khi **shipping-mcp** qua HTTP timeout:
+When **`shipping-mcp`** over HTTP times out:
 
-- Hủy hoặc chờ request theo deadline.
-- Phân loại HTTP status, network error và JSON-RPC error.
-- Áp breaker/bulkhead theo **serverId** hoặc **tool**.
-- Không xóa **Mcp-Session-Id** của inventory-mcp.
-- Chỉ khôi phục session của shipping nếu session bị mất/không hợp lệ và SDK/protocol yêu cầu.
-- Không tự gửi token shipping sang endpoint inventory.
-- Nếu HTTP client pool dùng chung, tránh đóng pool chỉ vì một server lỗi.
+- Cancel or await the request within its deadline.
+- Classify HTTP status, network error, and JSON-RPC error.
+- Apply breaker/bulkhead per **`serverId`** or **tool**.
+- Never delete `inventory-mcp`'s **`Mcp-Session-Id`**.
+- Recover `shipping`'s session only if lost/invalid and required by the SDK/protocol.
+- Never send `shipping`'s token to `inventory`'s endpoint.
+- If an HTTP client pool is shared, avoid closing the whole pool due to one failing server.
 
-**Mcp-Session-Id** không phải token phân quyền. Khi reconnect, xử lý session cũ/hết hạn theo hợp đồng protocol và SDK, không tự chế session ID để “khôi phục” trạng thái.
+**`Mcp-Session-Id`** is not an authorization token. On reconnect, handle expired or invalid sessions per the protocol and SDK contract rather than fabricating session IDs to "restore" state.
 
-### 15.3. Shared transport không tự cô lập
+### 15.3. Shared Transports Do Not Isolate Automatically
 
-Nếu shipping và inventory dùng chung WebClient/Netty event loop hoặc connection pool, một lỗi như exhausted pool có thể ảnh hưởng cả hai. Giải pháp có thể gồm per-host connection limits, separate client pools cho dependency quan trọng và monitoring event-loop/thread starvation. Phải cân bằng isolation với chi phí memory/socket; không mặc định tạo một event loop mới cho mỗi tool.
+If `shipping` and `inventory` share a `WebClient`/Netty event loop or connection pool, a failure like pool exhaustion can affect both. Mitigations include per-host connection caps, dedicated client pools for critical dependencies, and monitoring event-loop/thread starvation. Balance isolation against memory/socket overhead—do not blindly spin up a new event loop per tool.
 
-## 16. Bảo mật và quyền riêng tư khi server lỗi
+## 16. Security and Privacy When a Server Fails
 
-**Fallback và recovery** là hai thời điểm dễ vô tình làm lộ thông tin vì host đang cố “hoàn thành nhiệm vụ bằng mọi giá”.
+**Fallbacks and recovery** are prime moments for accidental data exposure because the host tries to "finish the job at all costs".
 
-| Rủi ro | Ví dụ | Kiểm soát |
+| Risk | Example | Control |
 |---|---|---|
-| **Credential crossover** | Dùng bearer token shipping cho inventory. | Credential store/config riêng theo server identity và audience. |
-| **Cross-tenant routing** | Lấy resource tenant B do server khác có tool tương tự. | Policy theo principal, tenant, resource và server. |
-| **Tool collision** | Hai server có get_status; router chọn nhầm. | Public name unique và binding bất biến. |
-| **Untrusted fallback** | Dùng endpoint dự phòng chưa được phê duyệt. | Allowlist, auth, data residency và mapping đã review. |
-| **Prompt injection** | Tool result yêu cầu dùng admin MCP server. | Giữ tool result là dữ liệu; authorization tại host. |
-| **Stale callback** | Tool được phép trước khi role bị thu hồi. | Kiểm tra quyền lúc thực thi, không chỉ lúc discovery. |
-| **Log rò dữ liệu** | Ghi full token, arguments hoặc session ID khi retry. | Redaction và correlation IDs. |
-| **Cache chéo server** | Một URI/tool name giống nhau nhưng nội dung khác. | Cache key gồm serverId, tenant và generation/revision. |
-| **DoS qua reconnect** | Bên ngoài khiến client liên tục connect và spawn process. | Backoff, jitter, restart limit và admission control. |
+| **Credential crossover** | Sending `shipping` bearer token to `inventory`. | Separate credential stores/configs per server identity and audience. |
+| **Cross-tenant routing** | Fetching Tenant B's resource because another server shares a tool name. | Enforce policy by principal, tenant, resource, and server. |
+| **Tool collision** | Two servers expose `get_status`; router picks the wrong one. | Unique public names and immutable bindings. |
+| **Untrusted fallback** | Routing to an unapproved backup endpoint. | Allowlists, auth, data residency, and reviewed mappings. |
+| **Prompt injection** | Tool result instructs calling an admin MCP server. | Keep tool results as data; enforce authorization at host. |
+| **Stale callback** | Tool allowed before a role was revoked. | Check permissions at execution time, not just discovery. |
+| **Secret leakage in logs** | Logging full tokens, arguments, or session IDs during retries. | Redaction and correlation IDs. |
+| **Cross-server cache poisoning** | Same URI/tool name with different content. | Cache keys include `serverId`, tenant, and generation/revision. |
+| **Reconnect DoS** | External faults force rapid reconnects and process spawning. | Backoff, jitter, restart caps, and admission control. |
 
-### 16.1. Health check không được bypass quyền
+### 16.1. Health Checks Must Not Bypass Authorization
 
-Một endpoint hoặc tool “health” không có nghĩa được gọi với tài khoản quản trị rồi trả dữ liệu nghiệp vụ nhạy cảm vào log. Nên dùng probe tối thiểu, không gây tác dụng phụ. Đối với những API chỉ hoạt động với danh tính người dùng, cần xác định rõ cách kiểm tra health mà không dùng dữ liệu người dùng thật.
+A "health" endpoint or tool must never run under an admin account and dump sensitive business data into logs. Use minimal, side-effect-free probes. For APIs that operate only under user identity, define health checks that never touch real customer data.
 
-### 16.2. Fallback có thể thay đổi nơi dữ liệu đi đến
+### 16.2. Fallbacks Can Alter Data Flow Boundaries
 
-Nếu server vận chuyển chính nằm trong mạng nội bộ, nhưng fallback là dịch vụ bên ngoài, việc tự gửi tên khách hàng/địa chỉ tới fallback có thể vi phạm data residency hoặc hợp đồng xử lý dữ liệu. Chỉ bật fallback khi nơi nhận dữ liệu được phê duyệt và sự kiện được audit theo chính sách.
+If the primary shipping server runs inside your internal network while a fallback is an external service, sending customer names and addresses to the fallback may violate data residency or processing agreements. Enable fallbacks only to approved destinations and audit events per policy.
 
-## 17. Observability: thấy rõ server nào lỗi, chức năng nào còn khỏe
+## 17. Observability: Clearly See Which Server Failed and Which Features Stayed Healthy
 
-Một dashboard chỉ có chỉ số **mcp_available = false** cho cả ứng dụng không đủ để vận hành multi-server.
+A dashboard showing only **`mcp_available = false`** for the whole app is insufficient for multi-server operations.
 
-Nên quan sát theo server/feature:
+Observe per server and feature:
 
 ~~~text
 server=inventory transport=http
@@ -882,215 +882,215 @@ server=docs transport=stdio
   resources_capability=true
 ~~~
 
-### 17.1. Nhóm metric hữu ích
+### 17.1. Useful Metric Groups
 
-| Metric khái niệm | Ý nghĩa |
+| Conceptual Metric | Meaning |
 |---|---|
-| **mcp_server_state** | READY, DEGRADED, UNAVAILABLE theo server. |
-| **mcp_connection_attempt_total** | Số connect/reconnect attempts. |
-| **mcp_connection_failure_total** | Phân loại handshake, timeout, EOF, authentication. |
-| **mcp_tool_call_latency** | Độ trễ theo server/tool phù hợp. |
-| **mcp_tool_call_failure_total** | Lỗi được phân loại theo transport, tool, schema hoặc policy. |
-| **mcp_bulkhead_rejected_total** | Số request bị từ chối do giới hạn concurrency. |
-| **mcp_circuit_breaker_state** | CLOSED, OPEN, HALF_OPEN theo scope. |
-| **mcp_catalog_generation** | Thế hệ snapshot catalog đã công bố. |
-| **mcp_tools_available** | Số tool hợp lệ đang được công bố. |
-| **mcp_reconnect_success_total** | Phục hồi thành công sau lỗi. |
-| **mcp_partial_answer_total** | Trả lời từng phần do thiếu dependency. |
+| **`mcp_server_state`** | READY, DEGRADED, UNAVAILABLE per server. |
+| **`mcp_connection_attempt_total`** | Connect/reconnect attempt count. |
+| **`mcp_connection_failure_total`** | Classified by handshake, timeout, EOF, authentication. |
+| **`mcp_tool_call_latency`** | Latency per server/tool as appropriate. |
+| **`mcp_tool_call_failure_total`** | Failures classified by transport, tool, schema, or policy. |
+| **`mcp_bulkhead_rejected_total`** | Requests rejected due to concurrency limits. |
+| **`mcp_circuit_breaker_state`** | CLOSED, OPEN, HALF_OPEN per scope. |
+| **`mcp_catalog_generation`** | Published catalog snapshot generation. |
+| **`mcp_tools_available`** | Valid tools currently advertised. |
+| **`mcp_reconnect_success_total`** | Successful recoveries after failure. |
+| **`mcp_partial_answer_total`** | Partial responses returned due to missing dependencies. |
 
-Không dùng **full user ID, session ID, URI nhạy cảm hoặc tool arguments** làm label có cardinality cao. Log nên có serverId, tool name, correlation ID và loại lỗi, che credential và payload.
+Never use **full user IDs, session IDs, sensitive URIs, or tool arguments** as high-cardinality labels. Logs should carry `serverId`, tool name, correlation ID, and error class while redacting credentials and payloads.
 
-### 17.2. Readiness của host không nên là phép AND mù
+### 17.2. Host Readiness Must Not Be a Blind Logical AND
 
-Nếu inventory, shipping và docs đều là optional cho các nhóm chức năng khác nhau, một readiness kiểu:
+If `inventory`, `shipping`, and `docs` are optional for different feature groups, readiness defined as:
 
 ~~~text
 ready = inventoryReady AND shippingReady AND docsReady
 ~~~
 
-có thể khiến load balancer loại một instance còn phục vụ được nhiều tác vụ. Ngược lại, nếu endpoint **confirm_shipment** bắt buộc shipping, không nên báo nó sẵn sàng khi shipping DOWN.
+causes load balancers to pull an instance that can still serve most tasks. Conversely, if a **`confirm_shipment`** endpoint strictly requires `shipping`, it must not report ready while `shipping` is DOWN.
 
-Có thể phân tách:
+Separate them cleanly:
 
 ~~~text
-readiness của toàn process theo policy triển khai
-availability của stock-lookup theo inventory
-availability của delivery-estimate theo shipping
-availability của document-help theo docs
+process readiness per deployment policy
+stock-lookup availability driven by inventory
+delivery-estimate availability driven by shipping
+document-help availability driven by docs
 ~~~
 
-Khi chọn readiness toàn cục cần tính đến routing và kinh nghiệm vận hành: health endpoints phải phản ánh những chức năng thiết yếu, tránh flap liên tục vì một dependency tùy chọn.
+When choosing global readiness, factor in routing and operational experience: health endpoints must reflect essential capabilities without flapping constantly over an optional dependency.
 
-## 18. Kiểm thử cô lập lỗi ở nhiều tầng
+## 18. Multi-Layer Fault-Isolation Testing
 
-Không thể chứng minh fault isolation bằng một unit test chỉ kiểm tra **try/catch**. Phải kiểm tra host vẫn phục vụ đúng tool từ server còn khỏe, không dùng sai danh mục và không tạo tác dụng phụ trùng.
+Fault isolation cannot be proven with a unit test that merely asserts a **`try/catch`**. You must verify the host keeps serving tools from healthy servers, avoids stale catalogs, and prevents duplicate side effects.
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test Matrix
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| **F01** | Ba server initialize thành công. | Catalog có đầy đủ bindings đúng server. |
-| **F02** | shipping-mcp timeout khi startup. | inventory/docs READY; shipping UNAVAILABLE; host chạy theo policy. |
-| **F03** | docs STDIO child exit trong khi inventory gọi tool. | inventory call vẫn hoàn tất; chỉ docs bị ảnh hưởng. |
-| **F04** | inventory có tool get_status và shipping cũng có get_status. | Public tool names không xung đột, routing đúng nguồn. |
-| **F05** | shipping tools/list fail, initialize thành công. | Không công bố tool chưa được kiểm chứng; server/feature state rõ. |
-| **F06** | Tool trả isError: true do input sai. | Không mở breaker của cả server chỉ vì business error. |
-| **F07** | Shipping liên tiếp timeout. | Breaker OPEN, calls fail fast, inventory/docs không bị block. |
-| **F08** | Shipping breaker HALF_OPEN. | Chỉ probe có giới hạn; không dùng tool ghi làm probe. |
-| **F09** | Shipping bulkhead đầy. | Chỉ shipping bị từ chối; inventory/docs vẫn có tài nguyên. |
-| **F10** | Shared pool đạt giới hạn. | Có hạn mức, quan sát được contention; không khẳng định đã cô lập nếu chưa test. |
-| **F11** | shipping phục hồi sau reconnect. | Initialize + tools/list lại, snapshot catalog mới. |
-| **F12** | Tool đổi inputSchema sau reconnect. | Không dùng stale callback/schema/generation. |
-| **F13** | Model cố gọi tool từ snapshot cũ khi server DOWN. | Router chặn có phân loại, không chuyển sang server khác ngẫu nhiên. |
-| **F14** | shipping down, user hỏi tồn kho + ETA. | Trả tồn kho có căn cứ, nói ETA chưa lấy được. |
-| **F15** | shipping down, user yêu cầu create_shipment. | Không báo thành công giả; ghi trạng thái phù hợp. |
-| **F16** | create_shipment commit rồi mất response. | Không retry mù, reconciliation/idempotency bảo vệ giao dịch. |
-| **F17** | Client nhận tools/list_changed từ docs. | Chỉ refresh catalog phần docs, không reset inventory/shipping. |
-| **F18** | Server không hỗ trợ listChanged. | Fallback refresh khi reconnect/TTL nếu chính sách yêu cầu. |
-| **F19** | User không có quyền create_shipment nhưng shipping READY. | Callback không được phép hoặc router từ chối. |
-| **F20** | Recovery tìm thấy server với identity/credential không hợp lệ. | Không gắn bindings, báo security failure. |
-| **F21** | Shutdown trong lúc shipping đang reconnect. | Không tạo client/process mới sau DRAINING. |
-| **F22** | Hai server cùng lỗi nhưng docs còn khỏe. | Docs vẫn được phục vụ trong khả năng tài nguyên hệ thống. |
-| **F23** | Registry có cache tool của server đã thay generation. | Không dùng stale cache để gọi server mới không tương thích. |
-| **F24** | HTTP 403/401 tới một server. | Không retry bằng credential khác hoặc nâng quyền. |
+| **F01** | All three servers initialize successfully. | Catalog holds complete bindings to the right servers. |
+| **F02** | `shipping-mcp` times out at startup. | `inventory`/`docs` READY; `shipping` UNAVAILABLE; host runs per policy. |
+| **F03** | `docs` STDIO child exits while `inventory` runs a tool call. | `inventory` call completes; only `docs` is impacted. |
+| **F04** | Both `inventory` and `shipping` expose `get_status`. | Public tool names do not collide; routing hits the right origin. |
+| **F05** | `shipping` `tools/list` fails after `initialize` succeeds. | No unverified tools published; server/feature state is clear. |
+| **F06** | Tool returns `isError: true` on bad input. | Business error does not trip the server's circuit breaker. |
+| **F07** | `shipping` times out repeatedly. | Breaker trips OPEN, calls fail fast, `inventory`/`docs` stay unblocked. |
+| **F08** | `shipping` breaker enters HALF_OPEN. | Only bounded probes run; write tools are never used as probes. |
+| **F09** | `shipping` bulkhead fills up. | Only `shipping` rejects; `inventory`/`docs` retain capacity. |
+| **F10** | Shared pool hits its limit. | Bounds and contention are observable; do not claim isolation without testing it. |
+| **F11** | `shipping` recovers after reconnect. | Re-initializes + re-runs `tools/list`; publishes new catalog snapshot. |
+| **F12** | Tool changes `inputSchema` after reconnect. | Stale callbacks/schemas/generations are rejected. |
+| **F13** | Model tries calling a tool from an old snapshot while server is DOWN. | Router blocks with clear classification; never jumps randomly to another server. |
+| **F14** | `shipping` is down; user asks stock + ETA. | Returns grounded stock; states ETA could not be retrieved. |
+| **F15** | `shipping` is down; user requests `create_shipment`. | Never reports fake success; records appropriate status. |
+| **F16** | `create_shipment` commits then drops response. | No blind retry; reconciliation/idempotency protects the transaction. |
+| **F17** | Client receives `tools/list_changed` from `docs`. | Refreshes only `docs` catalog; never resets `inventory`/`shipping`. |
+| **F18** | Server does not support `listChanged`. | Falls back to reconnect/TTL refresh per policy. |
+| **F19** | User lacks `create_shipment` permission while `shipping` is READY. | Callback is withheld or rejected by router. |
+| **F20** | Recovery encounters a server with invalid identity/credentials. | No bindings attached; security failure reported. |
+| **F21** | Shutdown starts while `shipping` is reconnecting. | No new client/process spawned after entering DRAINING. |
+| **F22** | Two servers fail while `docs` remains healthy. | `docs` continues serving within system resource limits. |
+| **F23** | Registry caches tools of a server whose generation changed. | Stale cache is never used against an incompatible server. |
+| **F24** | HTTP 403/401 from one server. | Never retries with another credential or elevates privileges. |
 
-### 18.2. Unit test: state và catalog
+### 18.2. Unit Tests: State and Catalog
 
-Với fake **ServerRegistry**, **ToolCatalog** và **ToolRouter**, kiểm tra:
+With fake **`ServerRegistry`**, **`ToolCatalog`**, and **`ToolRouter`**, verify:
 
-- Transition đúng khi initialize thất bại, discovery thất bại và reconnect thành công.
-- Mỗi server có **generation** riêng, stale callback bị từ chối.
-- Định danh public tool được tạo duy nhất, collision có thông báo rõ.
-- Catalog update nguyên tử: reader thấy một snapshot nhất quán.
-- Khi server DOWN, chỉ bindings của nó bị loại/đánh dấu unavailable.
-- Per-server breaker không bị kích hoạt bởi **isError** nghiệp vụ.
-- Retry chỉ áp cho lỗi tạm thời và trong deadline.
-- Caller không thể đưa **serverId/endpoint/token** tùy ý vào tool arguments để bypass routing.
+- Proper state transitions on initialization failure, discovery failure, and successful reconnect.
+- Independent per-server **generations**; stale callbacks are rejected.
+- Unique public tool names generated; collisions raise clear errors.
+- Atomic catalog updates: readers always see consistent snapshots.
+- When a server goes DOWN, only its bindings are removed/marked unavailable.
+- Per-server breakers do not trip on business **`isError`** responses.
+- Retries apply only to transient failures within the overall deadline.
+- Callers cannot pass arbitrary **`serverId`/`endpoint`/`token`** in tool arguments to bypass routing.
 
-### 18.3. Integration test qua MCP
+### 18.3. Integration Tests Over MCP
 
-Khởi chạy ba MCP Server thử nghiệm:
+Launch three test MCP Servers:
 
-1. inventory-mcp qua HTTP trả get_stock có giá trị xác định.
-2. shipping-mcp qua HTTP có thể timeout, trả 503 hoặc ngắt stream.
-3. docs-mcp qua STDIO có thể exit hoặc cố tình giữ process treo.
+1. `inventory-mcp` over HTTP returning deterministic `get_stock` values.
+2. `shipping-mcp` over HTTP able to time out, return 503, or drop streams.
+3. `docs-mcp` over STDIO able to exit or hang intentionally.
 
-Dùng MCP Client thực để **initialize** và **tools/list**, rồi thực hiện các test:
+Use real MCP Clients to run **`initialize`** and **`tools/list`**, then execute tests:
 
-- Ngắt shipping và xác minh inventory/docs không mất kết nối.
-- Gọi shipping nhiều lần tới ngưỡng breaker, đo thời gian fail fast.
-- Phục hồi shipping, kiểm tra tools/list và generation.
-- Giết docs child, xác minh chỉ docs bị thay trạng thái.
-- Thử tool trùng tên từ hai server và quan sát request thực đi tới đúng endpoint/child.
+- Kill `shipping` and verify `inventory`/`docs` keep their connections.
+- Hammer `shipping` until the breaker opens and measure fail-fast latency.
+- Recover `shipping` and verify `tools/list` and generation increment.
+- Kill the `docs` child process and verify only `docs` changes state.
+- Call colliding tool names from two servers and observe actual requests hitting the right endpoints/children.
 
-Không chỉ mock Java method trả kết quả: lỗi transport và behavior của SDK cần được kiểm tra trên wire.
+Do not mock only Java methods: transport failures and SDK behaviors must be tested on the wire.
 
-### 18.4. End-to-end với ChatClient
+### 18.4. End-to-End with `ChatClient`
 
-Dùng fake model phát tool calls có thể kiểm soát để biết chính xác host đưa những tools nào vào prompt và router gọi gì. Một kịch bản:
+Use a fake model emitting deterministic tool calls to inspect exact tools passed in the prompt and routed calls:
 
 ~~~text
-Lượt 1: inventory READY, shipping READY, docs READY
-  → model thấy các callbacks được quyền
+Turn 1: inventory READY, shipping READY, docs READY
+  → model sees all authorized callbacks
 
-Lượt 2: shipping UNAVAILABLE
-  → host chỉ đưa/cho phép inventory + docs
-  → model hỏi ETA thì host báo chưa có dữ liệu
+Turn 2: shipping UNAVAILABLE
+  → host exposes/allows only inventory + docs
+  → when model asks about ETA, host reports missing data
 
-Lượt 3: shipping RECOVERED với schema mới
-  → host refresh đúng catalog generation
-  → model gọi shipping mới với arguments hợp lệ
+Turn 3: shipping RECOVERED with new schema
+  → host refreshes the right catalog generation
+  → model calls updated shipping tool with valid arguments
 ~~~
 
-Cần xác minh cả **kết quả cuối**, **tool call traces**, **quyền** và **không có thao tác ghi trùng**. Ngôn ngữ model có tính biến động, nên contract tests không chỉ dựa trên một chuỗi trả lời cố định.
+Verify **final responses**, **tool-call traces**, **permissions**, and **absence of duplicate writes**. Model wording varies, so contract tests must never rely solely on matching a fixed prose string.
 
-## 19. Bài thực hành: thiết kế trợ lý chịu lỗi từng MCP Server
+## 19. Hands-On Exercise: Designing an Assistant Resilient to Single-Server Failures
 
-Xây một **Spring Boot host** có ba MCP Server như mục 2, và hai route nghiệp vụ:
+Build a **Spring Boot host** with the three MCP Servers from Section 2 and two business routes:
 
-- **askWarehouse**: hỏi số lượng tồn kho, ETA và quy trình liên quan.
-- **createShipment**: tạo vận đơn, là hành động có tác dụng phụ, chỉ cho phép khi shipping khỏe và caller có quyền.
+- **`askWarehouse`:** queries stock levels, ETA, and packing procedures.
+- **`createShipment`:** creates a shipment—a side-effecting action allowed only when `shipping` is healthy and the caller is authorized.
 
-### 19.1. Công việc cần thực hiện
+### 19.1. Tasks to Complete
 
-1. Khai báo registry ba server, transport và tính quan trọng theo chức năng.
-2. Kết nối/initialize từng server độc lập với timeout; không dùng một cờ global để disable tất cả.
-3. Khám phá tools/list và capability ở từng server theo protocol.
-4. Tạo catalog entry chứa **serverId, publicToolName, mcpToolName, schema, generation, permission, availability**.
-5. Xử lý tên trùng bằng namespace do host quản lý; không sửa tên tool gốc khi gửi tools/call.
-6. Tạo router **ToolCallback** chọn client theo binding, kiểm tra quyền và health lúc thực thi.
-7. Áp **shipping bulkhead = 3**, **timeout = 2 giây**, breaker cho lỗi transport; xác định chính sách retry chỉ dành cho lời gọi đọc.
-8. Giả lập shipping-mcp mất kết nối. Đảm bảo stock lookup và docs search vẫn chạy.
-9. Trả câu trả lời từng phần, không tự ước tính ETA hoặc báo vận đơn đã tạo.
-10. Cho shipping phục hồi; initialize/discovery lại và publish catalog snapshot nguyên tử.
-11. Thay schema một tool trên shipping, xác minh callback cũ không còn dùng.
-12. Kiểm tra quyền trong user principal và boundary mỗi server, không dùng LLM arguments để cấp role.
-13. Viết integration test cho STDIO process exit, HTTP timeout, 401/403, 503, schema mismatch và retry của tool ghi.
-14. Tạo metrics per-server và thử shutdown khi một server đang reconnect.
+1. Declare the registry of three servers, transports, and per-feature criticality.
+2. Connect/initialize each server independently with timeouts; never use one global flag to disable everything.
+3. Discover `tools/list` and capabilities per server per protocol.
+4. Create catalog entries containing **`serverId`, `publicToolName`, `mcpToolName`, schema, generation, permissions, and availability**.
+5. Resolve duplicate names via a host-managed namespace; keep original tool names intact in `tools/call`.
+6. Build a **`ToolCallback`** router selecting clients by binding and checking permissions and health at execution time.
+7. Apply **`shipping` bulkhead = 3**, **timeout = 2 seconds**, and transport-error breaker; restrict retries to read calls.
+8. Simulate `shipping-mcp` disconnecting. Confirm stock lookup and docs search keep running.
+9. Return partial answers without estimating ETA or falsely reporting shipment creation.
+10. Recover `shipping`; re-initialize/re-discover and atomically publish the new catalog snapshot.
+11. Change a tool's schema on `shipping` and verify stale callbacks are no longer accepted.
+12. Verify user principal permissions and per-server boundaries, never letting LLM arguments grant roles.
+13. Write integration tests for STDIO process exit, HTTP timeout, 401/403, 503, schema mismatch, and write-tool retries.
+14. Add per-server metrics and test shutdown while a server is reconnecting.
 
-### 19.2. Bảng kết quả nghiệm thu
+### 19.2. Acceptance Checklist
 
 ~~~text
-Kiểm tra                                              | Kết quả mong muốn
+Check                                                 | Expected Result
 ------------------------------------------------------+----------------------------
-shipping DOWN, inventory/docs READY                    | PASS
-Không có kết nối khỏe bị đóng theo lỗi shipping        | PASS
-Catalog có nguồn gốc và tên global duy nhất            | PASS
-Không route nhầm get_status của hai server             | PASS
-Lỗi nghiệp vụ không đánh dấu toàn server DOWN          | PASS
-Bulkhead/breaker giới hạn tải của shipping             | PASS
-ToolCallback cũ không bypass generation/permissions    | PASS
-Phục hồi có initialize + discovery mới                | PASS
-Không retry tool ghi không idempotent                  | PASS
-Câu trả lời partial minh bạch về ETA chưa có           | PASS
-Credential và dữ liệu không chuyển nhầm server         | PASS
-Shutdown không hồi sinh client/process đã dừng         | PASS
+shipping DOWN, inventory/docs READY                   | PASS
+No healthy connections closed due to shipping error   | PASS
+Catalog tracks origin and globally unique names       | PASS
+No misrouting between both servers' get_status        | PASS
+Business errors do not mark the whole server DOWN     | PASS
+Bulkhead/breaker caps shipping load                   | PASS
+Stale ToolCallbacks cannot bypass generation/authz    | PASS
+Recovery performs fresh initialize + discovery        | PASS
+Non-idempotent write tools are never blind-retried    | PASS
+Partial answer honestly discloses missing ETA         | PASS
+Credentials and data never cross to wrong server      | PASS
+Shutdown does not resurrect stopped clients/processes | PASS
 ~~~
 
-### 19.3. Câu hỏi tự kiểm tra
+### 19.3. Self-Check Questions
 
-**Câu 1.** Nếu một MCP Server trả **isError: true** vì mã hàng không tồn tại, có nên đánh dấu kết nối DOWN không?
+**Question 1.** If an MCP Server returns **`isError: true`** because a SKU does not exist, should the connection be marked DOWN?
 
-**Gợi ý:** không mặc định. Đây có thể là lỗi nghiệp vụ do server khỏe trả về; cần phân loại trước khi tính vào breaker.
+**Hint:** not by default. That can be a valid business error returned by a healthy server; classify errors before counting toward the breaker.
 
-**Câu 2.** Vì sao tạo ba MCP Client object chưa chắc đã cô lập được lỗi?
+**Question 2.** Why is instantiating three separate MCP Client objects not guaranteed to isolate failures?
 
-**Gợi ý:** các client vẫn có thể dùng chung connection pool, executor, event loop hoặc cache không giới hạn, khiến một server chậm chiếm hết tài nguyên.
+**Hint:** clients may still share connection pools, executors, event loops, or unbounded caches, letting one slow server exhaust resources.
 
-**Câu 3.** Hai server cùng công bố **get_status**. Mô hình gọi tên đó thì router làm gì?
+**Question 3.** Two servers both advertise **`get_status`**. When the model invokes it, what must the router do?
 
-**Gợi ý:** phải có tên toàn cục duy nhất và mapping cố định đến serverId + mcpToolName. Không chọn server đầu tiên một cách ngẫu nhiên.
+**Hint:** enforce unique global names and immutable mappings to `serverId + mcpToolName`. Never pick the first matching server arbitrarily.
 
-**Câu 4.** Shipping-mcp lỗi; host có thể gọi tool cùng tên trên một server ngoài công ty mà không cần xin quyền không?
+**Question 4.** `shipping-mcp` failed; can the host invoke a tool of the same name on an external third-party server without explicit approval?
 
-**Gợi ý:** không. Fallback phải được phê duyệt theo dữ liệu, chức năng, người dùng và nơi nhận dữ liệu, không dựa vào tên.
+**Hint:** no. Fallbacks must be approved across data, semantics, user scope, and destination residency—never by name similarity.
 
-**Câu 5.** Sau khi shipping kết nối lại, có được dùng nguyên inputSchema đã cache không?
+**Question 5.** After `shipping` reconnects, can the host keep using its cached `inputSchema` unchanged?
 
-**Gợi ý:** không mặc định. Cần initialize/discovery, so sánh schema và generation; callback cũ có thể không còn phù hợp.
+**Hint:** not by default. Re-initialize/re-discover, diff schemas, and bump generation; stale callbacks may no longer match.
 
-**Câu 6.** Khi một tool ghi bị timeout, host có thể retry để “chắc chắn tạo đơn” không?
+**Question 6.** When a write tool times out, can the host retry to "make sure the shipment was created"?
 
-**Gợi ý:** có thể giao dịch đã commit. Phải dùng idempotency/reconciliation hoặc trạng thái UNKNOWN.
+**Hint:** the transaction may already have committed. Use idempotency/reconciliation or an UNKNOWN state.
 
-**Câu 7.** Server tùy chọn không khỏe có luôn khiến toàn ứng dụng fail readiness không?
+**Question 7.** Does an optional server being unhealthy always fail application-wide readiness?
 
-**Gợi ý:** không. Readiness phải gắn với chức năng thiết yếu và chiến lược triển khai, tránh phép AND vô điều kiện của mọi dependency.
+**Hint:** no. Readiness must align with essential features and deployment strategy, avoiding an unconditional AND across all dependencies.
 
-## 20. Tổng kết
+## 20. Summary
 
-1. **Một server lỗi không đồng nghĩa mọi server lỗi**. Cần tách kết nối, trạng thái, retry, quota và cleanup theo server.
-2. **Lỗi nghiệp vụ, lỗi công cụ, JSON-RPC, transport và lỗi startup có ý nghĩa khác nhau**. Phân loại trước khi mở breaker hoặc đánh dấu DOWN.
-3. **Catalog nhiều server phải giữ provenance**: serverId, tên tool gốc, tên tool toàn cục, schema, generation và quyền.
-4. **Định tuyến theo binding xác thực**, không theo tool name trần hoặc serverUrl do mô hình sinh.
-5. **Khởi động độc lập** với deadline, tách server bắt buộc/tùy chọn để tránh fail-fast không cần thiết.
-6. **Bulkhead, timeout, circuit breaker và bounded retry** giúp chặn lỗi dây chuyền; chúng cần được áp theo đúng phạm vi và chia sẻ tài nguyên thực tế.
-7. **Khi một server DOWN, không bịa dữ liệu**. Trả phần đã kiểm chứng và nói rõ nội dung chưa lấy được.
-8. **Fallback phải được phê duyệt**, không chuyển credential, dữ liệu riêng tư hoặc tool ghi sang server khác chỉ vì cùng tên.
-9. **Sau reconnect cần initialize và khám phá lại**, validate schema rồi công bố catalog snapshot mới; tránh stale callbacks.
-10. **Spring AI starter có hành vi tùy phiên bản**. ToolCallbackProvider hoặc auto-configuration không tự bảo đảm best-effort startup và dynamic catalog refresh.
-11. **Phân quyền được kiểm tra ở lúc công bố và lúc thực thi**, không tin model arguments hoặc kết quả tool để nâng quyền.
-12. **Observability và integration tests phải theo server**, xác minh inventory/docs vẫn phục vụ khi shipping lỗi, kể cả trường hợp STDIO process exit và HTTP timeout.
-13. **Graceful shutdown phải dừng reconnect và cleanup đúng owner**, không để một child process lỗi tự hồi sinh sau khi host bắt đầu đóng.
+1. **One server failing does not mean all servers failed.** Separate connections, state, retries, quotas, and cleanup per server.
+2. **Business errors, tool errors, JSON-RPC errors, transport errors, and startup errors mean different things.** Classify before tripping breakers or marking DOWN.
+3. **Multi-server catalogs must retain provenance:** `serverId`, original tool name, global tool name, schema, generation, and permissions.
+4. **Route by verified bindings**, never by bare tool names or model-generated `serverUrl`s.
+5. **Initialize independently** with deadlines, separating required vs. optional servers to avoid unnecessary startup fail-fast crashes.
+6. **Bulkheads, timeouts, circuit breakers, and bounded retries** halt cascading failures when scoped accurately across shared resources.
+7. **When a server is DOWN, never fabricate data.** Return verified portions and state clearly what could not be retrieved.
+8. **Fallbacks must be approved**, never leaking credentials, private data, or write operations to another server just because a tool name matches.
+9. **Re-initialize and re-discover after reconnect**, validate schemas, publish a new catalog snapshot, and reject stale callbacks.
+10. **Spring AI starter behavior varies by version.** `ToolCallbackProvider` or auto-configuration does not automatically guarantee best-effort startup and dynamic catalog refresh.
+11. **Enforce authorization both at exposure and execution time**, never trusting model arguments or tool outputs to elevate privileges.
+12. **Observability and integration tests must be per-server**, proving `inventory`/`docs` keep serving during `shipping` failures, including STDIO process exits and HTTP timeouts.
+13. **Graceful shutdown must stop reconnect loops and clean up by owner**, preventing failed child processes from respawning after host shutdown begins.
 
-Khi thiết kế đúng những ranh giới trên, **SPRING_AI_MCP** cho phép ChatClient khai thác tools, resources và prompts từ nhiều MCP Server theo hợp đồng thống nhất mà vẫn duy trì phần chức năng còn khỏe khi một dependency gián đoạn. Hệ thống không chỉ có tính sẵn sàng tốt hơn mà còn có hành vi dự đoán được, dễ kiểm toán và ít nguy cơ truyền dữ liệu hoặc lời gọi nghiệp vụ tới sai server.
+When these boundaries are designed cleanly, **SPRING_AI_MCP** lets `ChatClient` leverage tools, resources, and prompts from multiple MCP Servers under one unified contract while keeping healthy capabilities running during dependency outages. The system gains higher availability alongside predictable, auditable behavior and minimal risk of misrouting data or business calls to the wrong server.

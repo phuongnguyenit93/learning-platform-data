@@ -1,27 +1,27 @@
-# Không chia sẻ Authentication hoặc principal khả biến giữa các test
+# Never Share Mutable Authentication or Principal Instances Across Tests
 
-Trong một bộ kiểm thử Spring Security, việc tất cả các ca đều dùng tên `alice` không có gì sai. Điều nguy hiểm là các ca lại **dùng chung chính một đối tượng `Authentication`, `SecurityContext` hoặc principal có thể thay đổi**. Một test thêm quyền cho Alice, test khác đọc lại cùng object và vô tình thấy quyền mới; nếu test chạy song song, sự thay đổi còn có thể xảy ra ngay giữa lúc kiểm tra phân quyền. Kết quả là test xanh sai nguyên nhân, test đỏ tùy thứ tự chạy, hoặc một lỗ hổng leo thang quyền bị che khuất.
+In a Spring Security test suite, having every test use the name `alice` is harmless on its own. What is dangerous is letting tests **share the exact same mutable `Authentication`, `SecurityContext`, or principal instance**. One test grants Alice a permission, another reads the same object and accidentally sees the new permission; if tests run in parallel, mutation can even occur mid-authorization check. The result is tests passing for the wrong reason, failing depending on execution order, or masking a privilege escalation flaw.
 
-Trong chương **Dữ liệu và cô lập** của **SPRING_SECURITY_TESTING**, bài học giải thích cách tạo dữ liệu danh tính độc lập cho kiểm thử xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test`. Chúng ta sẽ làm việc với `SecurityContextHolder`, `@WithMockUser`, `MockMvc`, `WebTestClient`, `mockJwt()` và các trường hợp có OAuth2/OIDC principal; đồng thời kiểm tra những ca được phép và bị từ chối trên cả Servlet và Reactive.
+In the **Data and Isolation** chapter of **SPRING_SECURITY_TESTING**, this lesson explains how to construct independent identity data for testing authentication, authorization, and HTTP protection using `spring-security-test`. We will work with `SecurityContextHolder`, `@WithMockUser`, `MockMvc`, `WebTestClient`, `mockJwt()`, and OAuth2/OIDC principals, testing both allowed and denied paths across Servlet and Reactive stacks.
 
-Mục tiêu không phải thay mọi principal thành kiểu bất biến trong ứng dụng sản xuất. Mục tiêu kiểm thử là **mỗi ca có trạng thái bảo mật do chính nó tạo ra, không phụ thuộc việc một ca khác đã sửa gì hoặc đã chạy trước hay chưa**.
+The goal is not to force every principal in production apps to be immutable. The testing goal is that **each test owns the security state it creates, independent of what another test modified or whether another test ran first**.
 
-## 1. Nhận diện các đối tượng có thể bị chia sẻ
+## 1. Identifying Objects That Can Be Shared
 
-Spring Security phân biệt vài khái niệm:
+Spring Security distinguishes several concepts:
 
-| Thành phần | Ý nghĩa | Vì sao có nguy cơ rò trạng thái? |
+| Component | Meaning | Why Is There a State-Leak Risk? |
 | --- | --- | --- |
-| `Authentication` | Principal, credentials, authorities và trạng thái xác thực của một lần xử lý | Một implementation có thể khả biến; nó còn tham chiếu tới principal hoặc details có thể thay đổi |
-| `Authentication.getPrincipal()` | Đối tượng đại diện danh tính: `UserDetails`, JWT, OIDC user hoặc principal tùy biến | Một custom principal có thể có `List`, `Set`, `Map` khả biến hoặc setter sửa thông tin |
-| `SecurityContext` | Chứa `Authentication` hiện tại | `setAuthentication(...)` có thể thay object đang giữ; nhiều context có thể trỏ tới cùng Authentication |
-| `SecurityContextHolder` | Giữ context theo strategy, thường là ThreadLocal trong Servlet | Test để lại context trên thread sẽ ảnh hưởng thao tác chạy tiếp trên chính thread ấy |
-| Fixture `static`, singleton bean hoặc cache | Dữ liệu được tái sử dụng giữa nhiều phương thức test | Tạo “kênh chia sẻ” dù mỗi test có test method riêng |
-| Reactor Context | Cách Reactive chuyển security context theo subscription | Một publisher/context giữ tham chiếu tới authentication khả biến vẫn có nguy cơ bị sửa bên ngoài |
+| `Authentication` | Principal, credentials, authorities, and authentication status for an execution | An implementation may be mutable; it also references a potentially mutable principal or details |
+| `Authentication.getPrincipal()` | Object representing identity: `UserDetails`, JWT, OIDC user, or custom principal | A custom principal may hold mutable `List`, `Set`, `Map` fields or setters mutating attributes |
+| `SecurityContext` | Holds the current `Authentication` | `setAuthentication(...)` can swap the held object; multiple contexts may point to the same `Authentication` |
+| `SecurityContextHolder` | Stores context by strategy, typically `ThreadLocal` in Servlet | A test leaving a context on the thread affects subsequent work running on that same thread |
+| `static` fixtures, singleton beans, or caches | Data reused across multiple test methods | Creates a "shared channel" even when each test has its own method |
+| Reactor Context | How Reactive passes security context per subscription | A publisher/context referencing a mutable authentication still risks external mutation |
 
-**Không phải mọi đối tượng đều khả biến giống nhau.** Ví dụ một số implementation của Spring Security không cho thay authorities sau khi khởi tạo. Nhưng điều đó **không bảo đảm** principal tùy biến, details, thuộc tính lồng nhau hoặc object được chia sẻ là bất biến. Đặc biệt, tạo hai token authentication cùng tham chiếu một principal không tạo ra hai bản sao principal.
+**Not all objects have the same mutability.** For example, some Spring Security implementations disallow mutating authorities after construction. That does **not guarantee** custom principals, details, nested attributes, or shared objects are immutable. In particular, creating two authentication tokens referencing one principal does not create two copies of the principal.
 
-Ví dụ:
+Example:
 
 ~~~java
 MutableAccountPrincipal shared = new MutableAccountPrincipal(
@@ -39,11 +39,11 @@ assertThat(first).isNotSameAs(second);
 assertThat(first.getPrincipal()).isSameAs(second.getPrincipal());
 ~~~
 
-Hai `Authentication` là hai object khác nhau, nhưng **principal giống hệt theo tham chiếu**. Nếu test A thêm `team-b` vào tập nhóm của principal, test B nhìn thấy sự thay đổi đó. Trong ví dụ này, danh sách `GrantedAuthority` đã tạo **không tự thay đổi** chỉ vì tập `teams` đổi; nguy cơ xuất hiện khi policy của ứng dụng đọc trực tiếp các nhóm/thuộc tính khả biến trên principal.
+The two `Authentication` instances are distinct objects, yet their **principals are identical by reference**. If test A adds `team-b` to the principal's team set, test B observes that change. In this example, the created `GrantedAuthority` list **does not automatically change** just because `teams` changed; the risk arises when application policies directly read mutable groups/attributes on the principal.
 
-## 2. Ví dụ anti-pattern: một principal static cho cả suite
+## 2. Anti-Pattern Example: One Static Principal for the Whole Suite
 
-Một custom principal cho thấy rõ nguồn gốc lỗi:
+A custom principal makes the root cause obvious:
 
 ~~~java
 import java.security.Principal;
@@ -65,12 +65,12 @@ final class MutableAccountPrincipal implements Principal {
     }
 
     Set<String> teams() {
-        return teams; // Trả thẳng collection khả biến.
+        return teams; // Exposes mutable collection directly.
     }
 }
 ~~~
 
-Và một bộ test **sai thiết kế**, cố tình dùng chung object:
+And a **poorly designed** test class intentionally sharing the object:
 
 ~~~java
 class SharedPrincipalAntiPatternTest {
@@ -80,35 +80,35 @@ class SharedPrincipalAntiPatternTest {
 
     @Test
     void temporarilyGrantTeamB() {
-        // Tưởng rằng chỉ thay dữ liệu cho test này.
+        // Mistakenly assumes this only changes data for this test.
         ALICE.teams().add("team-b");
         assertThat(ALICE.teams()).contains("team-b");
     }
 
     @Test
     void aliceMustNotSeeTeamBByDefault() {
-        // Có thể đỏ nếu test kia chạy trước.
+        // Can fail if the other test runs first.
         assertThat(ALICE.teams()).doesNotContain("team-b");
     }
 }
 ~~~
 
-Lỗi này không phụ thuộc Spring Security; chỉ cần shared mutable state đã đủ gây ô nhiễm. Nhưng khi object đó là principal được truyền vào `Authentication`, hậu quả liên quan trực tiếp đến bảo mật. Ví dụ một policy tự viết kiểu `principal.teams().contains(document.teamId())` có thể cấp quyền sai cho user trong test tiếp theo.
+This bug is not specific to Spring Security; any shared mutable state suffices to cause contamination. When that object is the principal inside `Authentication`, however, the consequences are directly security-relevant. For example, a custom policy like `principal.teams().contains(document.teamId())` can mistakenly grant access in the next test.
 
-Các biến thể thường gặp:
+Common variations:
 
-- `static final Authentication TEST_AUTHENTICATION = ...` được tái sử dụng; `final` chỉ ngăn thay *tham chiếu*, không làm principal bên trong bất biến.
-- `@TestInstance(PER_CLASS)` giữ một field principal khả biến cho mọi test method.
-- `@BeforeAll` tạo một `SecurityContext` cho cả class, sau đó từng test thay `setAuthentication(...)`.
-- Một singleton `@TestConfiguration` bean giữ `currentAuthentication`, `currentUser` hoặc một tập role có thể cập nhật.
-- Một factory trả lại object đã cache thay vì tạo principal mới mỗi lần gọi.
-- Một test dùng Mockito `when(authentication.getPrincipal())` với principal dùng chung rồi thay các thuộc tính ở test khác.
+- Reusing `static final Authentication TEST_AUTHENTICATION = ...`; `final` only prevents reassigning the *reference*, it does not make the inner principal immutable.
+- `@TestInstance(PER_CLASS)` holding a mutable principal field across all test methods.
+- `@BeforeAll` building one `SecurityContext` for the whole class, with each test calling `setAuthentication(...)`.
+- A singleton `@TestConfiguration` bean holding `currentAuthentication`, `currentUser`, or an updatable role set.
+- A factory returning a cached object instead of creating a new principal per call.
+- A test using Mockito `when(authentication.getPrincipal())` with a shared principal whose properties are mutated by another test.
 
-Không nên “chữa” các lỗi trên bằng `@TestMethodOrder`. Đổi thứ tự chỉ che hoặc tái hiện lỗi; một bộ test cô lập phải chạy đúng dù thứ tự và mức song song thay đổi.
+Do not "fix" these bugs with `@TestMethodOrder`. Reordering merely hides or reproduces the bug; an isolated test suite must pass regardless of order or parallelism.
 
-## 3. Thiết kế fixture mới và principal bất biến cho mỗi ca
+## 3. Designing Fresh Fixtures and Immutable Principals per Case
 
-Cách đơn giản nhất là một **factory tạo object mới**. Với dữ liệu chỉ đọc, Java `record` và defensive copy giúp tránh thay đổi sau khi thiết lập:
+The simplest approach is a **factory creating fresh objects**. For read-only data, Java `record`s and defensive copies prevent post-setup mutation:
 
 ~~~java
 import java.security.Principal;
@@ -116,7 +116,7 @@ import java.util.Set;
 
 record TestAccount(String id, Set<String> teams) implements Principal {
     TestAccount {
-        // Copy ngay tại biên tạo object.
+        // Copy right at the object construction boundary.
         teams = Set.copyOf(teams);
     }
 
@@ -127,9 +127,9 @@ record TestAccount(String id, Set<String> teams) implements Principal {
 }
 ~~~
 
-`Set.copyOf` giúp cả caller lẫn test không thêm/sửa/xóa nhóm qua `teams()`. Nếu principal chứa cấu trúc lồng nhau, chẳng hạn `Map<String, List<Permission>>` với `Permission` khả biến, phải copy các cấp tương ứng hoặc thiết kế các phần tử bất biến; **copy mỗi lớp Map ngoài cùng chưa phải deep copy**.
+`Set.copyOf` ensures neither caller nor test can add/edit/remove teams via `teams()`. If a principal contains nested structures, such as `Map<String, List<Permission>>` with mutable `Permission`, copy each nested level or make elements immutable; **copying only the outer `Map` is not a deep copy**.
 
-Factory tạo trọn bộ `Authentication` và `SecurityContext` mới:
+A factory creating a completely fresh `Authentication` and `SecurityContext`:
 
 ~~~java
 import java.util.Arrays;
@@ -163,7 +163,7 @@ final class SecurityFixtures {
 }
 ~~~
 
-Test xác minh tính độc lập thật sự, không chỉ so sánh tên:
+Test verifying true independence, not just matching names:
 
 ~~~java
 @Test
@@ -187,25 +187,25 @@ void twoFixturesWithSameUsernameHaveDifferentObjects() {
 }
 ~~~
 
-Đây là kiểm thử khả năng cô lập fixture, **chưa phải** kiểm thử login hoặc JWT signature. Tên principal giống nhau vẫn hoàn toàn hợp lệ; trọng tâm là không cùng tham chiếu và không cùng state khả biến. Nếu dữ liệu thử nghiệm không cần custom principal, `@WithMockUser`/`mockUser()` thường gọn hơn việc tự dựng cả object.
+This tests fixture isolation capability, **not** login or JWT signatures. Reusing the same principal name is completely valid; the key is no shared references and no shared mutable state. If the test scenario does not need a custom principal, `@WithMockUser`/`mockUser()` is usually more concise than building objects manually.
 
-## 4. Không chia sẻ SecurityContext chỉ vì đã tạo Authentication mới
+## 4. Do Not Share a `SecurityContext` Just Because You Created a New `Authentication`
 
-Ngay cả khi hai authentication độc lập, một `SecurityContext` dùng chung vẫn có thể bị thay đổi bởi test khác:
+Even when two authentications are independent, a shared `SecurityContext` can still be mutated by another test:
 
 ~~~java
 SecurityContext shared = SecurityContextHolder.createEmptyContext();
 shared.setAuthentication(SecurityFixtures.authentication(
     "alice", Set.of("team-a"), "ROLE_USER"));
 
-// Test khác thay authentication của cùng context object:
+// Another test swaps the authentication on the same context object:
 shared.setAuthentication(SecurityFixtures.authentication(
     "bob", Set.of("team-b"), "ROLE_ADMIN"));
 ~~~
 
-`SecurityContextHolder.createEmptyContext()` là cách tạo context mới, không lấy lại context cũ rồi sửa. Nên tránh cấu trúc như `static final SecurityContext SHARED_CONTEXT` hoặc giữ một `SecurityContextImpl` trong singleton mutable test fixture.
+`SecurityContextHolder.createEmptyContext()` creates a brand-new context rather than reusing and mutating an old one. Avoid patterns like `static final SecurityContext SHARED_CONTEXT` or keeping a `SecurityContextImpl` inside a mutable singleton test fixture.
 
-Một helper quản lý phạm vi test imperative có thể thiết lập context tạm và **khôi phục context có trước**:
+An imperative test-scope helper can temporarily install a context and **restore the previous context**:
 
 ~~~java
 static <T> T withContext(SecurityContext selected, Supplier<T> work) {
@@ -237,11 +237,11 @@ void aliceContextDoesNotReplaceOuterContextForever() {
 }
 ~~~
 
-Helper trên minh họa scope tại **một thread**. `setContext(previous)` giữ nguyên context của caller nếu cần lồng các scope; ở ranh giới test độc lập, `clearContext()` trong `finally` bảo đảm thread test không còn authentication. Nó không thay thế giải pháp propagation khi chuyển sang executor khác.
+This helper demonstrates scoping on **a single thread**. `setContext(previous)` preserves the caller's context when scopes need nesting; at independent test boundaries, `clearContext()` in `finally` ensures no authentication remains on the test thread. It does not replace propagation solutions when handing work to another executor.
 
-### @BeforeEach và @AfterEach cần phối hợp với Spring Security Test
+### `@BeforeEach` and `@AfterEach` Must Coordinate with Spring Security Test
 
-Khi tự đặt context bằng `SecurityContextHolder.setContext(...)`, dùng `try/finally` hoặc `@AfterEach` để tránh rò dữ liệu:
+When manually setting context via `SecurityContextHolder.setContext(...)`, use `try/finally` or `@AfterEach` to prevent leakage:
 
 ~~~java
 @AfterEach
@@ -250,11 +250,11 @@ void clearManuallySetContext() {
 }
 ~~~
 
-Với `@WithMockUser`, `WithSecurityContextTestExecutionListener` của Spring Security Test tạo và dọn test security context theo vòng đời do framework quản lý. Đừng vô tình gọi `clearContext()` ở `@BeforeEach` rồi tự xóa danh tính mà test listener vừa tạo; lịch thiết lập context có thể tùy `setupBefore`. Khi có callback custom hoặc tạo thread riêng, phải xem rõ ai chịu trách nhiệm setup/cleanup và không giả định test listener sẽ tự xóa context ở mọi thread pool do ứng dụng tạo.
+With `@WithMockUser`, Spring Security Test's `WithSecurityContextTestExecutionListener` creates and clears the test security context according to its framework-managed lifecycle. Do not accidentally call `clearContext()` in `@BeforeEach` and wipe out the identity just installed by the test listener; setup timing depends on `setupBefore`. When using custom callbacks or spawning separate threads, check clearly who owns setup/cleanup and never assume the test listener clears contexts on arbitrary app-created thread pools.
 
-## 5. Cô lập danh tính trong bài test Servlet bằng MockMvc
+## 5. Isolating Identity in Servlet Tests with MockMvc
 
-Trong các test HTTP của Spring MVC, `@WithMockUser` hoặc `user(...)` của Spring Security Test cung cấp principal phù hợp với từng request. Không cần tạo một `static Authentication` rồi chuyển qua các test:
+In Spring MVC HTTP tests, Spring Security Test's `@WithMockUser` or `user(...)` supplies an isolated principal per request. There is no need to create a `static Authentication` and pass it across tests:
 
 ~~~java
 @RestController
@@ -274,7 +274,7 @@ class IdentityController {
 }
 ~~~
 
-Controller mẫu cần `@EnableMethodSecurity` và Spring Security filter chain có yêu cầu xác thực cho `/api/**`. Một cấu hình Servlet tối thiểu có thể viết:
+The sample controller requires `@EnableMethodSecurity` and a Spring Security filter chain requiring authentication for `/api/**`. A minimal Servlet configuration can be written as:
 
 ~~~java
 @Configuration
@@ -295,7 +295,7 @@ class IdentitySecurityConfiguration {
 }
 ~~~
 
-Các import gồm `@Configuration`, `@EnableWebSecurity`, `@EnableMethodSecurity`, `@Bean`, `HttpSecurity`, `SecurityFilterChain` và `Customizer`. Trong ứng dụng Spring Boot đã nạp controller và cấu hình trên, test minh họa:
+Imports include `@Configuration`, `@EnableWebSecurity`, `@EnableMethodSecurity`, `@Bean`, `HttpSecurity`, `SecurityFilterChain`, and `Customizer`. In a Spring Boot app loading the controller and configuration above, an illustrative test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -348,15 +348,15 @@ class IdentityMvcTest {
 }
 ~~~
 
-Các import của controller gồm `@RestController`, `@RequestMapping`, `@GetMapping`, `@PreAuthorize`, `Authentication` và `Map`. Các phép thử trên **xác nhận phân quyền với danh tính được giả lập**, không xác nhận mật khẩu thật, session login hoặc việc UserDetailsService đã được gọi.
+Controller imports include `@RestController`, `@RequestMapping`, `@GetMapping`, `@PreAuthorize`, `Authentication`, and `Map`. These tests **verify authorization with mocked identities**, not real passwords, session login, or `UserDetailsService` invocation.
 
-Hai request `with(user(...))` trong cùng test tạo những danh tính tách biệt; test không sửa một principal dùng chung để đổi Alice thành Bob. Nếu ứng dụng có session hoặc singleton auth cache, cần bổ sung kiểm tra readback và session độc lập tương ứng, vì một request post processor không tự reset mọi state khác của ứng dụng.
+The two `with(user(...))` requests in the same test create separate identities; the test does not mutate a shared principal to turn Alice into Bob. If the app uses sessions or a singleton auth cache, add corresponding readback and session-isolation checks, because a request post-processor does not automatically reset all other app state.
 
-## 6. WebFlux: mỗi WebTestClient request có authentication riêng
+## 6. WebFlux: Every WebTestClient Request Has Its Own Authentication
 
-WebFlux không dựa vào ThreadLocal Servlet thông thường để truyền `SecurityContext` xuyên reactive chain; Spring Security dùng **Reactor Context**. Tuy nhiên, việc thay ThreadLocal bằng Reactor Context **không biến một principal khả biến được chia sẻ thành dữ liệu bất biến**. Nếu hai subscription tham chiếu cùng object rồi một nơi sửa thuộc tính, chúng vẫn có thể nhìn thấy cùng thay đổi.
+WebFlux does not rely on traditional Servlet `ThreadLocal` to pass `SecurityContext` down reactive chains; Spring Security uses **Reactor Context**. However, replacing `ThreadLocal` with Reactor Context **does not make a shared mutable principal immutable**. If two subscriptions reference the same object and one mutates a property, both can still see the change.
 
-Ví dụ controller Reactive đọc thông tin từ authenticated principal:
+Example Reactive controller reading from the authenticated principal:
 
 ~~~java
 @RestController
@@ -369,7 +369,7 @@ class ReactiveIdentityController {
 }
 ~~~
 
-Trong test context WebFlux đã có `SecurityWebFilterChain` yêu cầu xác thực cho `/api/reactive/me`, chẳng hạn:
+In a WebFlux test context with a `SecurityWebFilterChain` requiring authentication on `/api/reactive/me`, such as:
 
 ~~~java
 @Configuration
@@ -388,7 +388,7 @@ class ReactiveIdentitySecurityConfiguration {
 }
 ~~~
 
-Cấu hình Reactive dùng các import `@Configuration`, `@Bean`, `@EnableWebFluxSecurity`, `ServerHttpSecurity`, `SecurityWebFilterChain` và `Customizer`. Trong ứng dụng đã nạp các bean này, hãy dùng mỗi lần một request identity:
+The Reactive configuration uses `@Configuration`, `@Bean`, `@EnableWebFluxSecurity`, `ServerHttpSecurity`, `SecurityWebFilterChain`, and `Customizer`. In an app loading these beans, supply a fresh request identity each time:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -427,9 +427,9 @@ class ReactiveIdentityIsolationTest {
 }
 ~~~
 
-Controller cần import `java.security.Principal`, `java.util.Map`, `reactor.core.publisher.Mono` và các annotation WebFlux. Mỗi `mockUser(...)` được tạo cho request cụ thể. Test này kiểm tra hai danh tính riêng biệt trong luồng HTTP giả lập, **không kiểm tra password của người dùng**.
+The controller needs imports for `java.security.Principal`, `java.util.Map`, `reactor.core.publisher.Mono`, and WebFlux annotations. Each `mockUser(...)` is created for its specific request. This test verifies two separate identities in a mock HTTP flow, **not user passwords**.
 
-Khi viết code không phụ thuộc HTTP, có thể đặt authentication theo từng Reactor subscription:
+When writing code independent of HTTP, you can attach authentication per Reactor subscription:
 
 ~~~java
 Mono<String> currentName = ReactiveSecurityContextHolder.getContext()
@@ -452,11 +452,11 @@ StepVerifier.create(currentName.contextWrite(
     .verifyComplete();
 ~~~
 
-Ở đây test tự cung cấp **hai Authentication khác nhau**. `contextWrite(...)` thiết lập Reactor Context cho subscription tương ứng; nó không được phép ngầm đọc/ghi một `static currentAuthentication` mà các test khác chia sẻ. Khi triển khai phương thức Reactive có `@PreAuthorize`, nên dùng `StepVerifier` subscribe trên **Spring-managed bean**, thay vì tạo instance trực tiếp và vô tình bỏ qua method-security interceptor.
+Here the test explicitly provides **two distinct `Authentication` objects**. `contextWrite(...)` sets the Reactor Context for its subscription; it must never implicitly read/write a `static currentAuthentication` shared across other tests. When securing a Reactive method with `@PreAuthorize`, use `StepVerifier` to subscribe to the **Spring-managed bean**, rather than instantiating it directly and bypassing the method-security interceptor.
 
-### Test chạy đồng thời hai subscription
+### Testing Two Concurrent Subscriptions
 
-Với Reactive, bài kiểm tra tăng cường có thể đưa Alice và Bob qua hai subscription độc lập:
+In Reactive code, a stronger test can run Alice and Bob across two independent subscriptions:
 
 ~~~java
 Mono<String> aliceName = currentName.contextWrite(
@@ -477,23 +477,23 @@ StepVerifier.create(Mono.zip(aliceName, bobName))
     .verifyComplete();
 ~~~
 
-`Mono.zip(...)` chứng minh hai context không bị ghi đè bởi một trường lưu identity toàn cục, nhưng **chưa đủ để phát hiện mọi race condition**: cần thêm điều kiện đồng bộ hoặc chạy parallel thực sự nếu muốn gây ra một cửa sổ cạnh tranh cụ thể. Với dữ liệu principal khả biến, nên loại bỏ trạng thái chia sẻ trước khi tìm cách tăng độ ngẫu nhiên của lịch thực thi.
+`Mono.zip(...)` proves the two contexts are not overwritten by a global identity field, though it is **not sufficient to expose every race condition**: you need synchronization latches or real parallel execution if trying to hit a specific contention window. For mutable principal data, eliminate shared state before trying to randomize execution schedules.
 
-## 7. JWT, OAuth2 và OIDC: dữ liệu claims/attributes cũng phải độc lập
+## 7. JWT, OAuth2, and OIDC: Claims/Attributes Must Also Be Independent
 
-`spring-security-test` cho phép giả lập nhiều loại authentication:
+`spring-security-test` supports mocking multiple authentication types:
 
-| Cơ chế | Servlet test | Reactive test | Phạm vi kiểm chứng |
+| Mechanism | Servlet Test | Reactive Test | Verification Scope |
 | --- | --- | --- | --- |
-| User đơn giản | `@WithMockUser`, `user(...)` | `@WithMockUser` ở method test, `mockUser()` với WebTestClient | Identity và authorities giả lập |
-| JWT Resource Server | `jwt()` | `mockJwt()` | Principal/claims/authorities giả lập, không xác minh chữ ký |
-| OAuth2 Login | `oauth2Login()` | `mockOAuth2Login()` | Đăng nhập đã giả lập, không chạy OAuth2 redirect/code exchange |
-| OIDC Login | `oidcLogin()` | `mockOidcLogin()` | OIDC principal giả lập, không xác minh ID token thật |
-| Opaque token | `opaqueToken()` | `mockOpaqueToken()` | Principal introspection giả lập, không gọi authorization server |
+| Simple user | `@WithMockUser`, `user(...)` | `@WithMockUser` on test method, `mockUser()` with WebTestClient | Mocked identity and authorities |
+| JWT Resource Server | `jwt()` | `mockJwt()` | Mocked principal/claims/authorities, no signature verification |
+| OAuth2 Login | `oauth2Login()` | `mockOAuth2Login()` | Mocked login, no OAuth2 redirect/code exchange |
+| OIDC Login | `oidcLogin()` | `mockOidcLogin()` | Mocked OIDC principal, no real ID token verification |
+| Opaque token | `opaqueToken()` | `mockOpaqueToken()` | Mocked introspection principal, no authorization server call |
 
-Vấn đề chia sẻ không chỉ xuất hiện ở `UserDetails`. Một test có thể dùng `Map<String, Object>` claims hoặc `Map<String, Object>` user attributes làm fixture dùng chung, rồi thay `sub`, `groups` hoặc `tenant` cho test sau. Các object giả lập có thể tự copy một số trường trong quá trình xây dựng, nhưng **đừng dựa vào hành vi copy ngầm của builder để thay cho thiết kế fixture độc lập**.
+Sharing problems do not happen only with `UserDetails`. A test might use a shared `Map<String, Object>` of claims or user attributes as a fixture, then change `sub`, `groups`, or `tenant` for the next test. Mock builders may copy certain fields internally, but **never rely on implicit builder copying as a substitute for independent fixture design**.
 
-Ví dụ với Servlet:
+Servlet example:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -524,9 +524,9 @@ void jwtForBobDoesNotReuseAliceClaims() throws Exception {
 }
 ~~~
 
-Đây là các ca test áp dụng cho context đã hỗ trợ Spring Security Test JWT và controller nhận `Authentication` như mục 5. Các request này **không truyền JWT đã ký tới `JwtDecoder`**; chúng kiểm tra logic downstream khi identity và claims được thiết lập cho từng request. Để kiểm tra JWT sai chữ ký, issuer không khớp hoặc hết hạn, cần một suite riêng gửi Bearer token thực qua decoder.
+These tests apply to contexts configured with Spring Security Test JWT support and a controller accepting `Authentication` as in section 5. These requests **do not pass a signed JWT to `JwtDecoder`**; they test downstream logic when identity and claims are set per request. To test bad JWT signatures, mismatched issuers, or expired tokens, build a separate suite sending real Bearer tokens through the decoder.
 
-Tương tự ở Reactive:
+Similarly in Reactive:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -543,11 +543,11 @@ client.mutateWith(mockJwt()
     .jsonPath("$.user").isEqualTo("alice");
 ~~~
 
-Mỗi lần gọi `mockJwt()` tạo fixture theo request, thay vì sử dụng chung một `JwtAuthenticationToken` có claim details do test khác có thể thay đổi. Dù JWT ở nhiều API được mô hình hóa bằng object ít hoặc không có setter, các **tham chiếu tới data structure khả biến trong fixture** vẫn phải được xem xét, đặc biệt khi kết hợp custom authentication converter hoặc authorities theo attribute.
+Each `mockJwt()` call constructs a per-request fixture instead of sharing a single `JwtAuthenticationToken` whose claim details another test could mutate. Although JWTs in many APIs are modeled with few or no setters, **references to mutable data structures inside fixtures** still need scrutiny, especially when combined with custom authentication converters or attribute-derived authorities.
 
-### Custom OIDC principal và nested attributes
+### Custom OIDC Principals and Nested Attributes
 
-Giả sử test OIDC tự xây user profile có dữ liệu:
+Suppose an OIDC test builds a user profile containing:
 
 ~~~java
 Map<String, Object> sharedClaims = new HashMap<>();
@@ -555,17 +555,17 @@ sharedClaims.put("sub", "alice");
 sharedClaims.put("teams", new ArrayList<>(List.of("team-a")));
 ~~~
 
-Nếu test B đổi danh sách `teams` thành thêm `team-b` rồi sử dụng lại `sharedClaims`, test A và B có thể không còn độc lập. `Map.copyOf(sharedClaims)` chỉ copy cấu trúc ngoài: nếu value vẫn là `ArrayList`, list đó vẫn khả biến. Hãy tạo các map/list mới theo từng test, ưu tiên `List.of(...)` và value bất biến, hoặc deep-copy đầy đủ theo cấu trúc được phép.
+If test B modifies `teams` to add `team-b` and reuses `sharedClaims`, tests A and B are no longer independent. `Map.copyOf(sharedClaims)` only copies the outer structure: if a value is still an `ArrayList`, that list remains mutable. Build fresh maps/lists per test, prefer `List.of(...)` and immutable values, or perform a full deep copy where appropriate.
 
-Với các bài test `oidcLogin()`, `mockOidcLogin()` hoặc principal implement `OidcUser` tùy biến, cần kiểm tra cả danh sách claim/attribute, tên principal, authorities và token giả lập. Một test đổi authority của user OIDC từ viewer sang admin phải tạo fixture mới, không sửa object đã được test khác sử dụng.
+For tests using `oidcLogin()`, `mockOidcLogin()`, or a custom `OidcUser` principal, check the claims/attributes map, principal name, authorities, and mock tokens. A test upgrading an OIDC user's authority from viewer to admin must build a fresh fixture rather than mutating an object used by another test.
 
-**Không cần** ghi access token/refresh token thật vào fixture hoặc log để kiểm thử này. Các giá trị minh họa chỉ dùng trong test, được tạo mới và có vòng đời rõ ràng.
+**Never** embed real access/refresh tokens in fixtures or logs for these tests. Illustrative values are test-only, freshly constructed, and clearly scoped.
 
-## 8. Với @WithSecurityContext tùy biến: factory phải tạo context mới
+## 8. With Custom `@WithSecurityContext`: Factories Must Create Fresh Contexts
 
-Khi mặc định `@WithMockUser` không chứa đủ domain identity, dự án thường tạo một annotation riêng bằng `@WithSecurityContext`. Đây là chỗ dễ tạo shared mutable state nếu factory giữ một `SecurityContext` static và chỉ đổi principal.
+When default `@WithMockUser` lacks domain identity fields, projects often build a custom annotation using `@WithSecurityContext`. This is an easy place to introduce shared mutable state if the factory caches a static `SecurityContext` and only swaps the principal.
 
-Ví dụ một annotation đơn giản:
+Example simple annotation:
 
 ~~~java
 import java.lang.annotation.Retention;
@@ -583,7 +583,7 @@ public @interface WithTeamUser {
 }
 ~~~
 
-Factory đúng là **không cache SecurityContext**:
+A proper factory **never caches `SecurityContext`**:
 
 ~~~java
 import org.springframework.security.core.context.SecurityContext;
@@ -603,7 +603,7 @@ public final class WithTeamUserFactory
 }
 ~~~
 
-Spring Security Test gọi factory để tạo security context cho lần chạy có annotation; factory này tạo **principal, Authentication và SecurityContext mới**. Một method test có thể viết:
+Spring Security Test calls the factory to create a security context for each annotated execution; this factory builds a **fresh principal, `Authentication`, and `SecurityContext`**. A test method can look like:
 
 ~~~java
 @Test
@@ -618,41 +618,41 @@ void aliceFromCustomAnnotationHasIndependentIdentity() {
 }
 ~~~
 
-Không tạo kiểu:
+Never write this:
 
 ~~~java
-// SAI: cùng một SecurityContext dùng lại cho mọi lần factory được gọi.
+// WRONG: the same SecurityContext reused across every factory call.
 static final SecurityContext SHARED = SecurityContextHolder.createEmptyContext();
 // createSecurityContext(...) { SHARED.setAuthentication(...); return SHARED; }
 ~~~
 
-Với test chạy song song, mỗi lần ghi `SHARED.setAuthentication(...)` có thể thay Authentication mà một test khác đang dùng **ngay giữa request**. Sự cố này nghiêm trọng hơn việc test phụ thuộc thứ tự: nó gây race condition trên danh tính.
+Under parallel tests, every `SHARED.setAuthentication(...)` call can overwrite the `Authentication` another test is currently using **mid-request**. That failure is worse than order dependency: it is a race condition on identity.
 
-## 9. Test container và test context không đồng nghĩa dữ liệu độc lập
+## 9. Test Containers and Test Contexts Do Not Imply Independent Data
 
-Spring Test thường cache `ApplicationContext` để giảm thời gian khởi động. Vì thế, ngay cả khi JUnit tạo một test class instance mới cho mỗi test method, **các singleton Spring bean trong context có thể vẫn là cùng object**.
+Spring Test normally caches `ApplicationContext` to cut startup time. Thus, even when JUnit instantiates a new test class per test method, **singleton Spring beans inside the context can still be the exact same object**.
 
-| Nguồn state | Có được tạo mới tự động mỗi test không? | Điều cần làm |
+| State Source | Automatically Recreated per Test? | What to Do |
 | --- | --- | --- |
-| Local variable trong test method | Có | Tạo fixture bên trong method hoặc factory |
-| Field instance với lifecycle JUnit mặc định `PER_METHOD` | Mỗi method có instance mới | Tránh chia sẻ qua static hoặc singleton được tham chiếu |
-| Field instance với `@TestInstance(PER_CLASS)` | Không | Reset dữ liệu hoặc không dùng mutable principal tại field |
-| Field `static` | Không | Không đặt Authentication/principal mutable ở đây |
-| Singleton `@Bean` trong Spring context cache | Không nhất thiết | Tránh lưu `currentUser` mutable trong bean; reset state test đúng cách |
-| HTTP session/WebSession | Phụ thuộc session/cookie | Tách session/cookie theo test |
-| Database hoặc Redis | Không | Dùng transaction/reset/schema/container/namespace phù hợp |
-| Thread pool | Có thể tái sử dụng worker | Dùng wrapper propagation, cleanup và test chống rò `SecurityContext` |
-| Reactor Context | Theo subscription khi được gắn đúng | Không truyền object Authentication mutable dùng chung |
+| Local variable inside test method | Yes | Build fixtures inside the method or factory |
+| Instance field with JUnit default `PER_METHOD` lifecycle | Fresh instance per method | Avoid sharing via `static` or referenced singletons |
+| Instance field with `@TestInstance(PER_CLASS)` | No | Reset data or avoid mutable principal fields |
+| `static` field | No | Never store mutable `Authentication`/principals here |
+| Singleton `@Bean` in cached Spring context | Not necessarily | Avoid storing mutable `currentUser` in beans; reset test state cleanly |
+| HTTP session / `WebSession` | Depends on session/cookie | Separate sessions/cookies per test |
+| Database or Redis | No | Use matching transactions/resets/schemas/containers/namespaces |
+| Thread pool | May reuse worker threads | Use propagation wrappers, cleanup, and leak-detection tests |
+| Reactor Context | Per subscription when attached cleanly | Never pass shared mutable `Authentication` objects |
 
-`@DirtiesContext` có thể buộc Spring tạo context mới khi cần, nhưng không tự động làm sạch mọi `static` field, biến global của process, cache bên ngoài, dữ liệu database/Redis hay worker do ứng dụng tự tạo và không được đóng đúng. `@Transactional` trên test cũng không bảo đảm rollback mọi thay đổi đã commit từ request HTTP chạy ở transaction khác.
+`@DirtiesContext` can force Spring to create a fresh context when needed, but does not automatically clear `static` fields, process-wide globals, external caches, database/Redis data, or improperly shut-down app worker threads. `@Transactional` on a test also does not guarantee rolling back changes committed by HTTP requests running in another transaction.
 
-Vì thế, **cách khắc phục ưu tiên là thiết kế fixture độc lập**; chỉ dùng `@DirtiesContext` hoặc reset môi trường khi thực sự cần kiểm tra một bean/stateful integration. Dùng reset global hoặc xóa toàn bộ storage trong test chạy song song có thể phá hỏng dữ liệu của test khác.
+Therefore, **the primary fix is independent fixture design**; use `@DirtiesContext` or environment resets only when genuinely testing a stateful bean/integration. Running a global reset or wiping entire storage during parallel tests can destroy another test's data.
 
-## 10. Phát hiện lỗi chia sẻ bằng những phép kiểm tra có chủ đích
+## 10. Detecting Sharing Bugs with Intentional Verification Tests
 
-Một bộ test có thể chứa nhiều ca `200 OK`, nhưng vẫn chưa phát hiện được dữ liệu Alice rò sang Bob. Khi thử nghiệm tính cô lập, nên đo **trạng thái trước và sau** thay vì chỉ xem endpoint trả mã gì.
+A test suite can contain many `200 OK` cases without catching Alice's data leaking to Bob. When testing isolation, check **before and after state** rather than only checking endpoint status codes.
 
-### Test A: đầu vào thay đổi không làm fixture thay đổi
+### Test A: Mutating the Input Does Not Mutate the Fixture
 
 ~~~java
 @Test
@@ -668,9 +668,9 @@ void changingCallerOwnedSetDoesNotChangePrincipal() {
 }
 ~~~
 
-Phép thử này chứng minh factory đã làm defensive copy ngay cả khi caller tiếp tục sửa `source`. Nếu constructor chỉ gán `this.teams = source`, test thất bại và sẽ cảnh báo nguy cơ dùng chung state trong test cũng như ở production.
+This test proves the factory made a defensive copy even when the caller keeps mutating `source`. If the constructor merely assigned `this.teams = source`, the test fails and warns of shared-state risks in both tests and production.
 
-### Test B: cùng tên nhưng khác phiên dữ liệu không chia sẻ quyền
+### Test B: Same Name Across Different Data Sessions Does Not Share Permissions
 
 ~~~java
 @Test
@@ -691,11 +691,11 @@ void sameUsernameDoesNotImplySameFixtureInstance() {
 }
 ~~~
 
-Không được dựa hoàn toàn vào `equals(...)` vì hai security object có thể được so sánh theo cùng tên hoặc giá trị nghiệp vụ. Đối với mục tiêu xác định **không dùng chung object**, `isNotSameAs(...)` trực tiếp diễn đạt điều kiện tham chiếu.
+Do not rely solely on `equals(...)` because two security objects may compare equal by name or business attributes. To assert **no object sharing**, `isNotSameAs(...)` directly expresses reference inequality.
 
-### Test C: chạy trên nhiều thread không dùng cùng context
+### Test C: Running Across Threads Does Not Share Contexts
 
-Trong Servlet, `SecurityContextHolder` mặc định dùng ThreadLocal. Khi một tác vụ được chuyển sang executor, cần wrapper như `DelegatingSecurityContextRunnable`, `DelegatingSecurityContextCallable` hoặc `DelegatingSecurityContextExecutor`. Những wrapper này truyền **SecurityContext được lựa chọn**, không nhất thiết deep-copy principal.
+In Servlet apps, `SecurityContextHolder` defaults to `ThreadLocal`. When handing a task to an executor, wrap it with `DelegatingSecurityContextRunnable`, `DelegatingSecurityContextCallable`, or `DelegatingSecurityContextExecutor`. These wrappers propagate the **chosen `SecurityContext`**, without necessarily deep-copying the principal.
 
 ~~~java
 @Test
@@ -735,31 +735,31 @@ void twoTasksUseIndependentlyCreatedContexts()
 }
 ~~~
 
-Test dùng **một worker thread** để kiểm tra cả việc Alice/Bob được gắn đúng context và việc worker không giữ lại authentication sau hai task. Các import bổ sung gồm `java.util.concurrent.*`, `org.springframework.security.concurrent.DelegatingSecurityContextCallable` và JUnit/AssertJ. Nếu code dùng cùng một `SecurityContext` để chứa hai identity, sự cố sẽ dễ xảy ra hơn, nhất là khi task có thể chạy đồng thời.
+This test uses **a single worker thread** to verify both that Alice/Bob receive their exact contexts and that the worker retains no authentication after both tasks. Additional imports include `java.util.concurrent.*`, `org.springframework.security.concurrent.DelegatingSecurityContextCallable`, and JUnit/AssertJ. If code uses a single `SecurityContext` to hold two identities, failures become much more likely, especially when tasks can run concurrently.
 
-Lưu ý: wrapper có thể khôi phục context trước đó của worker, nên trong môi trường executor đã bị ô nhiễm bởi code khác, `after` không nhất thiết `null`. Bài test sử dụng **executor mới không có Authentication ban đầu**, vì vậy kỳ vọng `null` là hợp lý. Ở môi trường thật, cần dọn nguyên nhân làm bẩn worker thay vì buộc wrapper che giấu nó.
+Note: wrappers may restore the worker's previous context, so in an executor already polluted by other code, `after` may not be `null`. This test uses a **fresh executor with no initial `Authentication`**, making `null` a valid expectation. In real environments, eliminate the source polluting the worker instead of relying on wrappers to mask it.
 
-### Test D: không dùng lại principal sau khi xóa credentials
+### Test D: Do Not Reuse a Principal After Erasing Credentials
 
-Một số loại `Authentication` hỗ trợ `eraseCredentials()`, và một số đối tượng principal/credentials implement `CredentialsContainer` có thể bị xóa thông tin nhạy cảm. Nếu một test dùng cùng object với test khác, việc dọn credentials ở test A có thể làm fixture test B thay đổi ngoài ý muốn.
+Some `Authentication` types support `eraseCredentials()`, and some principal/credential objects implementing `CredentialsContainer` can have sensitive fields cleared. If one test shares the same object with another, erasing credentials in test A can unexpectedly alter test B's fixture.
 
-Ngay cả khi mục đích là bảo mật, một thao tác thay đổi state vẫn cần **ownership rõ ràng**. Với kiểm thử, hãy tạo authentication mới khi cần xác nhận `eraseCredentials()`, không đặt nó trên một singleton fixture để các test khác tiếp tục dùng.
+Even when done for security, any state-mutating operation needs **clear ownership**. In tests, create a fresh authentication when verifying `eraseCredentials()`, never calling it on a singleton fixture used by other tests.
 
-## 11. Các ca authorization phải chứng minh không có quyền dư
+## 11. Authorization Cases Must Prove No Excess Permissions Exist
 
-Khi principal có dữ liệu doanh nghiệp, test nên đặt các câu hỏi trực tiếp về quyền:
+When principals carry business data, tests should ask direct permission questions:
 
-| Tình huống | Fixture đúng | Kỳ vọng |
+| Scenario | Correct Fixture | Expected |
 | --- | --- | --- |
-| Alice chỉ có quyền đọc | Authentication mới có `SCOPE_documents.read` | `GET` thành công, `PUT` bị `403` |
-| Bob có quyền sửa nhưng không sở hữu tài liệu Alice | Principal Bob mới, role/scope phù hợp | Từ chối truy cập tài liệu Alice theo owner policy |
-| Alice có thêm quyền tạm trong một test | Chỉ fixture của test đó có `ROLE_ADMIN` | Test Alice bình thường khác không tự có ADMIN |
-| JWT Alice và JWT Bob trong hai request | Tạo `jwt()`/`mockJwt()` mới theo request | Principal, tenant và scope không bị lẫn |
-| OIDC user hai tenant | Claims/attributes mới cho mỗi principal | Không mang claim tenant của người này sang người kia |
-| Test thành công chạy trước test âm tính | Không chia sẻ Authentication/principal | Test âm tính vẫn `403` theo policy |
-| Hai test chạy cùng lúc | Không giữ principal trong field static/singleton mutable | Không xuất hiện danh tính hoặc authority của nhau |
+| Alice has read-only access | Fresh `Authentication` with `SCOPE_documents.read` | `GET` succeeds, `PUT` gets `403` |
+| Bob has edit role but does not own Alice's document | Fresh Bob principal, matching role/scope | Denied access to Alice's document by owner policy |
+| Alice temporarily gets admin role in one test | Only that test's fixture has `ROLE_ADMIN` | Other normal Alice tests do not automatically get `ADMIN` |
+| Alice JWT and Bob JWT in two requests | Fresh `jwt()`/`mockJwt()` per request | Principal, tenant, and scope never mix |
+| OIDC users in two tenants | Fresh claims/attributes per principal | Never carry one user's tenant claim to another |
+| Positive test runs before negative test | No shared `Authentication`/principal | Negative test still gets `403` per policy |
+| Two tests run concurrently | No principals in `static`/mutable singleton fields | Neither observes the other's identity or authorities |
 
-Ví dụ một bài test quyền có ý nghĩa cần **cặp đối chứng**:
+Example meaningful permission test needing a **control pair**:
 
 ~~~java
 @Test
@@ -774,70 +774,70 @@ void guestCannotInheritAdminAuthority() throws Exception {
 }
 ~~~
 
-Trong test trên, hai request dùng **hai `Authentication` do request post processor tạo**, không thay principal của cùng một object để “giả làm” guest. Nếu hệ thống có cache authorization dựa vào principal ID hoặc resource ID, vẫn phải kiểm tra tính đúng đắn của cache bằng những test khác; chỉ thay request principal chưa chắc reset cache.
+In the test above, the two requests use **two `Authentication` instances built by the request post-processor**, rather than mutating the principal on one object to "impersonate" guest. If the system caches authorization decisions by principal ID or resource ID, still verify cache correctness with dedicated tests; changing the request principal alone may not reset caches.
 
-Một ca âm tính đơn lẻ trả `403` không đủ chứng minh hệ thống không bị rò quyền. Nó có thể bị từ chối bởi CSRF, không có filter chain phù hợp hoặc thiếu dữ liệu test. Luôn có đối chứng `200` cho đúng owner/quyền trên cùng endpoint, đồng thời kiểm tra nguyên nhân của các ca `403`.
+A single negative case returning `403` is not enough to prove permissions do not leak. It could be rejected by CSRF, missing a matching filter chain, or missing test data. Always pair with a `200` positive control for the right owner/role on the same endpoint, and verify the exact cause of `403` responses.
 
-## 12. Các nguyên tắc khi chạy test song song
+## 12. Principles When Running Tests in Parallel
 
-Chạy song song giúp phát hiện race condition nhưng cũng làm lộ các anti-pattern về fixture:
+Parallel execution helps uncover race conditions but also exposes fixture anti-patterns:
 
-1. **Không dùng `static Authentication` hay `static MutablePrincipal`** nếu có test sửa bất kỳ phần nào của object graph.
-2. **Không đặt một `SecurityContext` dùng chung vào tất cả Reactor subscription hoặc request** rồi sửa authentication theo user hiện tại.
-3. **Tránh `@TestInstance(PER_CLASS)` với field principal có setter hoặc collection mutable**, trừ khi mỗi test tự khởi tạo lại và có cơ chế ngăn thao tác song song phù hợp.
-4. **Không dùng global `SecurityContextHolder.setStrategyName(...)` như một reset tiện lợi giữa test**: thay đổi strategy ảnh hưởng toàn JVM và các test chạy đồng thời.
-5. **Dọn context trong `finally` hoặc callback đúng vòng đời** khi test tự đặt nó; đừng chỉ dọn khi assertion đi qua.
-6. **Cô lập storage ngoài memory** nếu policy đọc dữ liệu user, role, tenant, session hoặc consent từ database/Redis.
-7. **Không dùng test order để kiểm soát state**; một suite đáng tin cậy chạy được độc lập, lặp lại và với thứ tự thay đổi.
+1. **Never use `static Authentication` or `static MutablePrincipal`** if any test mutates any part of the object graph.
+2. **Never attach one shared `SecurityContext` to all Reactor subscriptions or requests** and mutate authentication for the current user.
+3. **Avoid `@TestInstance(PER_CLASS)` with principal fields having setters or mutable collections**, unless each test re-initializes cleanly with proper concurrency guards.
+4. **Never use global `SecurityContextHolder.setStrategyName(...)` as a convenient reset between tests**: changing the strategy affects the entire JVM and concurrent tests.
+5. **Clean up context in `finally` or the right lifecycle callback** whenever a test sets it manually; never clean up only on assertion success.
+6. **Isolate external storage** if policies read user, role, tenant, session, or consent data from a database/Redis.
+7. **Never use test ordering to manage state**; a trustworthy suite runs independently, repeatedly, and under shuffled orders.
 
-Ví dụ cấu hình JUnit 5 có thể bật chạy song song:
+Example JUnit 5 configuration enabling parallel execution:
 
 ~~~properties
 junit.jupiter.execution.parallel.enabled = true
 junit.jupiter.execution.parallel.mode.default = concurrent
 ~~~
 
-Đây chỉ là ví dụ cấu hình, **không phải yêu cầu áp dụng ngay cho mọi dự án**. Những integration test dùng chung database, cổng server hoặc singleton không thread-safe phải được thiết kế cô lập trước hoặc quản lý tài nguyên chạy song song một cách có chủ đích. Bật parallel trước khi sửa shared state có thể khiến CI không ổn định mà không tăng chất lượng test.
+This is only a configuration example, **not an immediate requirement for every project**. Integration tests sharing a database, server port, or non-thread-safe singletons must first be designed for isolation or intentionally manage parallel resource access. Turning on parallelism before fixing shared state makes CI unstable without improving test quality.
 
-Với trường hợp cần tái hiện chính xác một race condition, dùng `CountDownLatch`/barrier để điều phối hai task tới điểm cạnh tranh, không dựa vào `Thread.sleep(...)` để “hy vọng” đúng lịch chạy. Sau khi tái hiện lỗi, sửa thiết kế bằng fixture riêng hoặc cấu trúc bất biến, rồi test lại.
+When you need to deterministically reproduce a race condition, use `CountDownLatch`/barriers to coordinate two tasks at the contention point rather than `Thread.sleep(...)` "hoping" for the right schedule. Once reproduced, fix the design with isolated fixtures or immutable structures and re-test.
 
-## 13. Checklist chẩn đoán khi test thay đổi kết quả theo thứ tự
+## 13. Diagnostic Checklist When Tests Change Outcomes by Order
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Hướng xử lý |
+| Symptom | Cause to Investigate | Remedy |
 | --- | --- | --- |
-| Test Bob nhìn thấy role của Alice | Dùng chung Authentication/principal hoặc mutable authorities source | Tạo fixture mới, giữ authorities/attributes bất biến |
-| Test pass riêng nhưng fail khi chạy cả suite | Static field, singleton bean, session hoặc database dùng chung | Tìm state vượt vòng đời test; reset hoặc tách phạm vi |
-| Test pass khi chạy tuần tự, fail khi parallel | Race condition trên principal, context hoặc cache | Không chia sẻ mutable object, đồng bộ/kiểm soát external state |
-| Context của test trước vẫn tồn tại | Tự `setContext(...)` không dọn đúng callback/finally | Dùng `clearContext()` ở biên phù hợp |
-| Một test `@WithMockUser` không thấy user mong đợi | Custom `@BeforeEach` đã xóa context hoặc khác thời điểm listener setup | Kiểm tra `WithSecurityContextTestExecutionListener` và `setupBefore` |
-| WebFlux subscription thấy sai principal | Dùng chung principal mutable, contextWrite sai vị trí hoặc subscription không gắn context | Đặt context cho từng subscription và tránh shared object |
-| JWT/OIDC test nhận claim không mong đợi | Mutable claims map/list hoặc builder fixture dùng chung | Tạo map/list mới, copy nested values |
-| Async worker nhận principal của request trước | Tự setContext không dọn hoặc executor wrapper dùng context cố định | Propagate theo lần submit và xác minh cleanup |
-| `@DirtiesContext` vẫn không khắc phục | State nằm ở `static`, database, Redis, thread pool tự quản lý | Dọn đúng nguồn state, không chỉ tạo lại Spring context |
-| Test âm tính `403` nhưng không kiểm tra được role | CSRF hoặc authentication thất bại trước khi tới policy | Thêm đối chứng dương và quan sát từng lớp security |
+| Bob's test sees Alice's roles | Shared `Authentication`/principal or mutable authorities source | Create fresh fixtures, keep authorities/attributes immutable |
+| Test passes alone, fails in full suite | Shared `static` field, singleton bean, session, or database | Find state outliving the test; reset or isolate scope |
+| Test passes sequentially, fails in parallel | Race condition on principal, context, or cache | Stop sharing mutable objects, synchronize/control external state |
+| Previous test's context remains | Manual `setContext(...)` not cleared in callback/`finally` | Call `clearContext()` at the right boundary |
+| `@WithMockUser` test misses expected user | Custom `@BeforeEach` cleared context or listener setup timing differed | Check `WithSecurityContextTestExecutionListener` and `setupBefore` |
+| WebFlux subscription sees wrong principal | Shared mutable principal, misplaced `contextWrite`, or unattached subscription | Attach context per subscription and avoid shared objects |
+| JWT/OIDC test sees unexpected claims | Mutable claims map/list or shared builder fixture | Build fresh maps/lists, copy nested values |
+| Async worker inherits previous request's principal | Manual `setContext` not cleared or executor wrapper bound to fixed context | Propagate per submission and verify cleanup |
+| `@DirtiesContext` still does not fix it | State lives in `static`, database, Redis, or unmanaged thread pool | Clean the real state source, not just recreate the Spring context |
+| Negative test returns `403` yet misses role check | CSRF or authentication failed before reaching policy | Add positive controls and inspect each security layer |
 
-Một cách debug hiệu quả là ghi **tên test, identity giả được tạo, authority mong đợi và phép kiểm tra đang chạy** mà không log credentials hoặc access token nhạy cảm. Chỉ dùng các định danh giả như `alice-test`, `bob-test` và `tenant-test-a`; không in JWT thực hoặc refresh token vào log CI.
+An effective debugging habit is logging the **test name, generated mock identity, expected authorities, and check being executed** without logging sensitive credentials or access tokens. Use only mock identifiers like `alice-test`, `bob-test`, and `tenant-test-a`; never print real JWTs or refresh tokens to CI logs.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Tạo `MutableAccountPrincipal` với `Set<String> teams` rồi dùng chung instance giữa hai test. Quan sát test phụ thuộc thứ tự; thay bằng `TestAccount` bất biến và factory tạo mới để sửa lỗi.
-2. Tạo hai `UsernamePasswordAuthenticationToken` khác nhau nhưng truyền cùng principal. Viết assertion `isSameAs(...)` phát hiện tham chiếu chia sẻ; sửa fixture để principal cũng độc lập.
-3. Tạo hai `SecurityContext` mới cho Alice/Bob với `SecurityContextHolder.createEmptyContext()`. Viết test xác minh chúng chứa hai Authentication và principal khác nhau.
-4. Dùng `@WithMockUser` trên hai test MockMvc: Alice USER và Bob ADMIN. Thêm test negative để chắc chắn Alice không thừa hưởng quyền ADMIN của Bob; không dùng static authentication.
-5. Dùng `jwt()` hoặc `mockJwt()` để tạo hai request có `sub`, `tenant_id` và authorities khác nhau. Test response/policy thể hiện chính xác principal của từng request.
-6. Tạo `@WithSecurityContext` factory dùng lại một `SecurityContext` static và quan sát vấn đề khi nhiều test cùng chạy; sau đó sửa factory để mỗi invocation trả context mới.
-7. Trong WebFlux, sử dụng `Mono.zip(...)` với hai subscriber Alice/Bob và hai authentication riêng. Xác minh không bị lấy user từ một biến global.
-8. Tạo executor một worker và hai `DelegatingSecurityContextCallable` độc lập. Kiểm tra Alice → Bob → task không context, bao gồm nhánh delegate ném exception.
-9. Dùng `@TestInstance(PER_CLASS)` với một principal mutable field, xác định điểm gây phụ thuộc test order. Chuyển sang fixture tạo trong method hoặc factory rồi chạy lại theo thứ tự bất kỳ.
-10. Thêm một singleton test bean có `Map<String, UserRecord>` lưu trạng thái quyền. Kiểm tra test A không thay dữ liệu test B; nếu bean được tái sử dụng qua cached `ApplicationContext`, thiết kế lại nguồn dữ liệu theo namespace/test hoặc reset an toàn.
-11. Thực hiện test với user bị khóa hoặc có quyền được thu hồi. Đảm bảo test cấp quyền mới không dùng lại object của user ở trạng thái cũ; phân biệt dữ liệu fixture và sự kiện authentication thật.
-12. Lập bảng liệt kê mọi fixture bảo mật trong dự án: nguồn tạo, vòng đời, khả năng mutable, có dùng static/singleton/cache hay không, và cơ chế dọn giữa các test.
+1. Create a `MutableAccountPrincipal` with `Set<String> teams` and share one instance across two tests. Observe order dependency; replace it with an immutable `TestAccount` and a fresh-creating factory to fix the bug.
+2. Create two distinct `UsernamePasswordAuthenticationToken` instances passing the same principal. Write an `isSameAs(...)` assertion exposing the shared reference; update the fixture so principals are independent too.
+3. Create two new `SecurityContext` instances for Alice and Bob using `SecurityContextHolder.createEmptyContext()`. Write a test verifying they hold two distinct `Authentication` and principal instances.
+4. Use `@WithMockUser` in two MockMvc tests: Alice `USER` and Bob `ADMIN`. Add a negative test ensuring Alice never inherits Bob's `ADMIN` role; do not use static authentication.
+5. Use `jwt()` or `mockJwt()` to construct two requests with different `sub`, `tenant_id`, and authorities. Test that responses/policies reflect each request's exact principal.
+6. Build a `@WithSecurityContext` factory reusing a static `SecurityContext` and observe the problem under concurrent runs; then fix the factory to return a fresh context per invocation.
+7. In WebFlux, use `Mono.zip(...)` with two Alice/Bob subscribers and two separate authentications. Verify neither reads from a global variable.
+8. Create a single-worker executor and two independent `DelegatingSecurityContextCallable` tasks. Verify Alice → Bob → contextless task, including a branch where the delegate throws an exception.
+9. Use `@TestInstance(PER_CLASS)` with a mutable principal field and pinpoint what causes test-order dependency. Refactor to method-scoped or factory-created fixtures and re-run in arbitrary order.
+10. Add a singleton test bean holding a `Map<String, UserRecord>` of permission state. Verify test A does not alter test B's data; if the bean is reused across a cached `ApplicationContext`, redesign the data source by test namespace or reset safely.
+11. Test a locked user or a user with revoked permissions. Ensure tests granting new permissions never reuse the old-state user object; distinguish fixture data from real authentication events.
+12. Inventory every security fixture in the project: creation source, lifecycle, mutability, whether `static`/singleton/cache is involved, and cleanup mechanism between tests.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Người học hoàn thành bài khi phân biệt được **cùng giá trị danh tính** với **cùng tham chiếu đối tượng**, hiểu tại sao `final`, `@WithMockUser`, Spring context cache hay Reactor Context không tự giải quyết mọi shared mutable state, và biết tạo **Authentication, principal và SecurityContext mới cho từng ca cần độc lập**. Một suite tốt phải kiểm tra cả hành vi được phép lẫn bị từ chối, chạy ổn định khi đổi thứ tự, và không làm rò quyền giữa user, request, test method hay worker thread.
+Learners complete this lesson when they distinguish **equal identity values** from **shared object references**, understand why `final`, `@WithMockUser`, Spring context caching, or Reactor Context do not automatically eliminate all shared mutable state, and know how to create **fresh `Authentication`, principal, and `SecurityContext` objects for every independent test**. A strong suite verifies both allowed and denied behavior, runs reliably under reordered execution, and never leaks permissions across users, requests, test methods, or worker threads.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html)
 - [Spring Security — Test Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)

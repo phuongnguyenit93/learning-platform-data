@@ -1,53 +1,53 @@
-# Hoàn thiện vòng đời cấp phát, truy xuất, cập nhật và thu hồi instance
+# Completing the Lifecycle of Instance Provisioning, Retrieval, Updating, and Deprovisioning
 
-## Mục tiêu capstone
+## Capstone Objectives
 
-Trong bài thực hành tổng hợp này, bạn xây dựng một Spring Cloud Service Broker cung cấp dịch vụ PostgreSQL managed cho ứng dụng Orders. Platform có thể xem catalog, yêu cầu cấp phát một service instance, theo dõi operation bất đồng bộ, truy xuất metadata của instance, thay đổi plan hoặc cấu hình, tạo binding cho ứng dụng và cuối cùng thu hồi instance.
+In this comprehensive hands-on exercise, you build a Spring Cloud Service Broker that provides a managed PostgreSQL service for the Orders application. The platform can view the catalog, request provisioning of a service instance, track asynchronous operations, retrieve instance metadata, change the plan or configuration, create bindings for the application, and finally deprovision the instance.
 
-Capstone kết hợp các năng lực cốt lõi của một broker theo Open Service Broker API (OSB API):
+The capstone combines the core capabilities of a broker according to the Open Service Broker API (OSB API):
 
-- Công bố service offering và service plan có ID ổn định.
-- Provision một instance theo plan và parameters.
-- Lưu trạng thái instance và operation bền vững.
-- Xử lý request lặp an toàn bằng idempotency.
-- Hỗ trợ asynchronous operation và endpoint last_operation.
-- Tra cứu instance theo platform/tenant scope.
-- Update plan hoặc cấu hình theo chính sách tương thích.
-- Bind/unbind credentials cho consumer.
-- Deprovision và xác minh tài nguyên provider đã được thu hồi.
-- Bảo vệ credentials, phân quyền nhiều khách hàng và quan sát thời gian xử lý.
+- Publish a service offering and service plans with stable IDs.
+- Provision an instance according to plan and parameters.
+- Persist instance and operation state durably.
+- Handle repeated requests safely using idempotency.
+- Support asynchronous operations and the last_operation endpoint.
+- Retrieve instances within platform/tenant scope.
+- Update the plan or configuration according to compatibility policies.
+- Bind/unbind credentials for consumers.
+- Deprovision and verify that provider resources have been reclaimed.
+- Protect credentials, isolate multiple tenants, and observe processing durations.
 
-Kết quả mong đợi là một luồng lifecycle có thể kiểm thử từ đầu đến cuối, có khả năng phục hồi khi broker hoặc provider timeout, và không tạo database trùng khi platform retry request.
+The expected result is an end-to-end testable lifecycle flow that can recover when the broker or provider times out and does not create duplicate databases when the platform retries requests.
 
-## 1. Bài toán và kịch bản thực tế
+## 1. Problem Statement and Real-World Scenario
 
-Một platform nội bộ cho phép team tạo database cho ứng dụng mà không cần tự gọi API của cloud provider. Platform chỉ biết broker và catalog của broker. Broker chịu trách nhiệm tạo database PostgreSQL, cấp quyền truy cập, quản lý thay đổi và thu hồi tài nguyên.
+An internal platform allows teams to create databases for their applications without calling cloud provider APIs directly. The platform only knows about the broker and the broker's catalog. The broker is responsible for creating the PostgreSQL database, granting access, managing changes, and reclaiming resources.
 
-Kịch bản mẫu:
+Sample scenario:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
 | Service offering | Managed PostgreSQL |
 | Service ID | postgres-managed |
-| Plan nhỏ | development |
-| Plan tiêu chuẩn | standard |
-| Plan lớn | production |
+| Small plan | development |
+| Standard plan | standard |
+| Large plan | production |
 | Consumer | orders-api |
 | Instance ID | orders-db-01 |
 | Binding ID | orders-api-binding |
-| Provider | PostgreSQL service hoặc PostgreSQL Operator |
+| Provider | PostgreSQL service or PostgreSQL Operator |
 
-Plan development có thể cấp database dung lượng nhỏ cho môi trường thử nghiệm. Plan standard có backup và giới hạn kết nối cao hơn. Plan production có dung lượng lớn, chính sách backup/HA và yêu cầu vận hành nghiêm ngặt hơn. Các giá trị tài nguyên trong ví dụ chỉ để minh họa; broker phải công bố chính xác giới hạn và khả năng mà provider thực sự hỗ trợ.
+The development plan can provision a small database for testing environments. The standard plan includes backups and higher connection limits. The production plan offers large capacity, backup/HA policies, and stricter operational requirements. Resource values in this example are illustrative only; the broker must advertise the exact limits and capabilities the provider actually supports.
 
-### Vai trò của từng thành phần
+### Role of Each Component
 
-- **Platform:** gọi OSB API, quản lý service instance trong trải nghiệm marketplace và liên kết instance với ứng dụng.
-- **Spring Cloud Service Broker:** xác thực request, kiểm tra plan/parameters, quản lý lifecycle, idempotency và operation.
-- **Operation worker:** thực hiện công việc dài, retry và reconcile kết quả.
-- **Provider adapter:** chuyển yêu cầu domain thành API call tới PostgreSQL provider hoặc Operator.
-- **Persistence:** lưu instance, binding, operation, idempotency fingerprint và outbox.
-- **Secret manager:** lưu credentials và hỗ trợ rotation/revocation.
-- **Monitoring:** theo dõi provision duration, backlog, operation age, provider latency và lỗi.
+- **Platform:** calls the OSB API, manages service instances in the marketplace experience, and binds instances to applications.
+- **Spring Cloud Service Broker:** authenticates requests, validates plans/parameters, manages lifecycle, idempotency, and operations.
+- **Operation worker:** executes long-running work, retries, and reconciles outcomes.
+- **Provider adapter:** translates domain requests into API calls to the PostgreSQL provider or Operator.
+- **Persistence:** stores instances, bindings, operations, idempotency fingerprints, and the outbox.
+- **Secret manager:** stores credentials and supports rotation/revocation.
+- **Monitoring:** tracks provision duration, backlog, operation age, provider latency, and errors.
 
 ~~~mermaid
 flowchart TB
@@ -65,83 +65,83 @@ flowchart TB
     P -->|Application binding| SM
 ~~~
 
-## 2. Phạm vi OSB API và khái niệm truy xuất
+## 2. OSB API Scope and Retrieval Concepts
 
-OSB API cung cấp contract chuẩn cho catalog, provision, update, deprovision, binding và polling operation. Các endpoint thường dùng trong capstone:
+The OSB API provides a standard contract for catalog, provision, update, deprovision, binding, and operation polling. Common endpoints used in the capstone:
 
-| HTTP | Endpoint | Mục đích |
+| HTTP | Endpoint | Purpose |
 |---|---|---|
-| GET | /v2/catalog | Đọc offering và plan |
-| PUT | /v2/service_instances/{instance_id} | Provision service instance |
-| PATCH | /v2/service_instances/{instance_id} | Update service instance |
-| DELETE | /v2/service_instances/{instance_id} | Deprovision service instance |
-| GET | /v2/service_instances/{instance_id}/last_operation | Poll trạng thái operation |
-| PUT | /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Tạo binding |
-| DELETE | /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Xóa binding |
+| GET | /v2/catalog | Read offerings and plans |
+| PUT | /v2/service_instances/{instance_id} | Provision a service instance |
+| PATCH | /v2/service_instances/{instance_id} | Update a service instance |
+| DELETE | /v2/service_instances/{instance_id} | Deprovision a service instance |
+| GET | /v2/service_instances/{instance_id}/last_operation | Poll operation status |
+| PUT | /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Create a binding |
+| DELETE | /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Delete a binding |
 
-### Phân biệt truy xuất instance và polling operation
+### Distinguishing Instance Retrieval and Operation Polling
 
-OSB API không định nghĩa một GET endpoint tổng quát để platform đọc toàn bộ chi tiết của service instance theo instance ID. Endpoint last_operation chỉ trả trạng thái của một thao tác lifecycle, ví dụ provision hoặc update, chứ không phải API inventory đầy đủ của instance.
+The OSB API does not define a generic GET endpoint for the platform to read full service instance details by instance ID. The last_operation endpoint only returns the status of a lifecycle operation, such as provision or update, rather than serving as a full instance inventory API.
 
-Vì vậy, trong capstone cần tách hai nhu cầu:
+Therefore, in the capstone, these two needs must be separated:
 
-1. **Polling OSB operation:** platform gọi GET last_operation theo contract để biết thao tác còn in progress, succeeded hay failed.
-2. **Tra cứu instance metadata:** broker đọc instance từ repository trong application service; nếu cần giao diện quản trị hoặc API inventory, xây dựng endpoint nội bộ riêng, có authentication/authorization, tenant scope và response đã redacted.
+1. **OSB operation polling:** the platform calls GET last_operation per contract to know whether an operation is still in progress, succeeded, or failed.
+2. **Instance metadata lookup:** the broker reads the instance from the repository in the application service; if an admin interface or inventory API is needed, build a separate internal endpoint with authentication/authorization, tenant scope, and redacted responses.
 
-Không tự thêm GET service instance vào OSB public contract rồi gọi đó là endpoint chuẩn. Nếu platform có API riêng để hiển thị instance, platform có thể dùng dữ liệu do chính nó lưu hoặc tích hợp API quản trị được công bố riêng.
+Do not add a custom GET service instance endpoint to the public OSB contract and treat it as a standard endpoint. If the platform has its own API to display instances, the platform can use data it persists itself or integrate a separately published management API.
 
-### Các loại ID không được đánh đồng
+### ID Types That Must Not Be Conflated
 
-| ID | Vòng đời | Ý nghĩa |
+| ID | Lifecycle | Meaning |
 |---|---|---|
-| service_id | Ổn định theo offering | Chọn loại dịch vụ |
-| plan_id | Ổn định theo plan | Chọn kích thước/tính năng |
-| instance_id | Do platform cung cấp | Định danh service instance trong platform scope |
-| binding_id | Do platform cung cấp | Định danh một consumer binding |
-| operation ID | Do broker tạo/trả | Theo dõi một lifecycle operation |
-| provider_resource_id | Do provider tạo | Định danh database thực tế |
+| service_id | Stable per offering | Selects the service type |
+| plan_id | Stable per plan | Selects size/features |
+| instance_id | Provided by platform | Identifies the service instance within platform scope |
+| binding_id | Provided by platform | Identifies a consumer binding |
+| operation ID | Generated/returned by broker | Tracks a lifecycle operation |
+| provider_resource_id | Generated by provider | Identifies the actual database |
 
-Broker phải lưu mapping giữa các ID. Không dùng provider resource ID làm instance ID và không dùng resourceVersion/UID của Kubernetes thay operation ID.
+The broker must store the mapping between these IDs. Do not use the provider resource ID as the instance ID, and do not use a Kubernetes resourceVersion/UID in place of an operation ID.
 
-## 3. Yêu cầu chức năng và tiêu chí chấp nhận
+## 3. Functional Requirements and Acceptance Criteria
 
-### Yêu cầu chức năng
+### Functional Requirements
 
-1. Catalog trả về offering postgres-managed và ba plan có ID ổn định.
-2. Provision validate service ID, plan ID, parameters và context.
-3. Broker tạo instance record và operation record bền vững.
-4. Request retry với cùng instance và cùng ý định không tạo database thứ hai.
-5. Request cùng instance ID nhưng payload không tương thích phải bị từ chối theo policy.
-6. Operation dài được trả về dưới dạng asynchronous response khi caller cho phép.
-7. Platform poll last_operation cho đến terminal state.
-8. Operator có thể truy xuất instance metadata theo tenant scope.
-9. Update kiểm tra plan transition và parameters có được hỗ trợ hay không.
-10. Deprovision thu hồi provider resource và credentials theo policy.
-11. Binding tạo credential riêng cho consumer; unbind thu hồi credential.
-12. Mọi endpoint và worker đều kiểm tra ownership.
+1. The catalog returns the postgres-managed offering and three plans with stable IDs.
+2. Provisioning validates the service ID, plan ID, parameters, and context.
+3. The broker durably creates an instance record and an operation record.
+4. Retry requests with the same instance and same intent do not create a second database.
+5. Requests with the same instance ID but an incompatible payload must be rejected according to policy.
+6. Long-running operations are returned as asynchronous responses when the caller allows it.
+7. The platform polls last_operation until reaching a terminal state.
+8. Operators can retrieve instance metadata within tenant scope.
+9. Update checks whether the plan transition and parameters are supported.
+10. Deprovision reclaims provider resources and credentials according to policy.
+11. Binding creates dedicated credentials per consumer; unbinding revokes credentials.
+12. All endpoints and workers enforce ownership checks.
 
-### Tiêu chí hoàn thành
+### Acceptance Criteria
 
-| Hạng mục | Tiêu chí kiểm chứng |
+| Item | Verification Criterion |
 |---|---|
-| Catalog | JSON đúng contract; service_id/plan_id ổn định |
-| Provision | Tạo đúng một instance và trả response phù hợp sync/async |
-| Operation | last_operation phản ánh state bền vững, không phụ thuộc process memory |
-| Retrieval | Tra cứu đúng instance trong platform/tenant scope, không lộ secret |
-| Update | Chỉ thay đổi thuộc tính được plan/provider hỗ trợ |
-| Binding | Mỗi binding có credentials riêng và được lưu an toàn |
-| Unbind | Provider credential bị revoke và secret được xử lý theo retention |
-| Deprovision | Provider resource được thu hồi hoặc được reconcile rõ ràng |
-| Idempotency | Retry không nhân đôi provider side effect |
-| Recovery | Restart không làm mất operation hoặc tạo resource trùng |
-| Security | Tenant A không đọc/sửa/xóa resource của tenant B |
-| Monitoring | Có duration, backlog và oldest incomplete age |
+| Catalog | JSON matches contract; service_id/plan_id are stable |
+| Provision | Creates exactly one instance and returns appropriate sync/async response |
+| Operation | last_operation reflects durable state, independent of process memory |
+| Retrieval | Looks up the right instance within platform/tenant scope without exposing secrets |
+| Update | Only changes attributes supported by the plan/provider |
+| Binding | Each binding has dedicated credentials and is stored securely |
+| Unbind | Provider credentials are revoked and secrets are handled per retention policy |
+| Deprovision | Provider resources are reclaimed or clearly reconciled |
+| Idempotency | Retries do not duplicate provider side effects |
+| Recovery | Restarts do not lose operations or create duplicate resources |
+| Security | Tenant A cannot read/modify/delete Tenant B's resources |
+| Monitoring | Tracks duration, backlog, and oldest incomplete age |
 
-## 4. Thiết kế catalog và plan
+## 4. Catalog and Plan Design
 
-Catalog là hợp đồng mà platform dùng để khám phá dịch vụ. Service ID và plan ID cần ổn định qua các lần deploy. Không dùng display name làm khóa nghiệp vụ vì tên hiển thị có thể thay đổi hoặc được dịch.
+The catalog is the contract the platform uses to discover services. Service IDs and plan IDs must remain stable across deployments. Do not use display names as business keys because display names can change or be translated.
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -176,9 +176,9 @@ Ví dụ response rút gọn:
 }
 ~~~
 
-Response thực tế cần tuân theo schema và các capability của phiên bản OSB API mà broker công bố. Những trường metadata, plan_updateable, maintenance_info hoặc dashboard_url chỉ nên khai báo khi implementation thực sự hỗ trợ.
+The actual response must follow the schema and capabilities of the OSB API version advertised by the broker. Fields such as metadata, plan_updateable, maintenance_info, or dashboard_url should only be declared when the implementation actually supports them.
 
-### Plan definition trong domain
+### Plan Definition in the Domain
 
 ~~~java
 public record PlanDefinition(
@@ -192,7 +192,7 @@ public record PlanDefinition(
 }
 ~~~
 
-Ví dụ plan mapping:
+Example plan mapping:
 
 ~~~java
 Map<String, PlanDefinition> plans = Map.of(
@@ -208,13 +208,13 @@ Map<String, PlanDefinition> plans = Map.of(
 );
 ~~~
 
-Catalog service và application service phải dùng cùng một nguồn plan definition. Nếu catalog công bố plan nhưng provider adapter không thể thực thi, platform sẽ cho phép người dùng yêu cầu một cấu hình không tồn tại.
+The catalog service and application service must use the exact same source of plan definitions. If the catalog advertises a plan that the provider adapter cannot execute, the platform will let users request a nonexistent configuration.
 
-## 5. Mô hình dữ liệu lifecycle
+## 5. Lifecycle Data Model
 
-Một thiết kế cơ bản có ba aggregate chính: ServiceInstance, ServiceBinding và ServiceOperation. Có thể bổ sung OutboxEvent và ProviderAttempt để quản lý event delivery và lịch sử provider call.
+A baseline design has three main aggregates: ServiceInstance, ServiceBinding, and ServiceOperation. OutboxEvent and ProviderAttempt can be added to manage event delivery and provider call history.
 
-### Service instance
+### Service Instance
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -233,9 +233,9 @@ CREATE TABLE service_instance (
 );
 ~~~
 
-Schema là ví dụ và cần điều chỉnh theo database đang dùng. Parameters có thể chứa dữ liệu nhạy cảm hoặc thông tin cá nhân; không lưu plaintext tùy tiện. Chỉ lưu các thuộc tính cần thiết, mã hóa hoặc chuyển secret sang secret manager.
+This schema is an example and should be adjusted to the database in use. Parameters may contain sensitive data or personal information; do not store plaintext arbitrarily. Only store required attributes, encrypt them, or offload secrets to a secret manager.
 
-### Service operation
+### Service Operation
 
 ~~~sql
 CREATE TABLE service_operation (
@@ -255,9 +255,9 @@ CREATE TABLE service_operation (
 );
 ~~~
 
-Operation record là nguồn sự thật để trả last_operation và phục hồi worker sau restart. Không chỉ lưu trạng thái operation trong biến Java, future hoặc queue message.
+The operation record is the source of truth for serving last_operation and recovering workers after a restart. Never store operation state solely in Java variables, futures, or queue messages.
 
-### Service binding
+### Service Binding
 
 ~~~sql
 CREATE TABLE service_binding (
@@ -274,39 +274,39 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Database chỉ nên lưu credential reference nếu secret manager chịu trách nhiệm lưu password/token. Không lưu password trong log, operation error hoặc metric label.
+The database should only store a credential reference if the secret manager is responsible for storing passwords/tokens. Never store passwords in logs, operation errors, or metric labels.
 
-### Outbox và provider attempt
+### Outbox and Provider Attempt
 
-Outbox ghi ý định phát message trong cùng transaction với operation. Worker đọc outbox rồi publish message; sau khi publish thành công, đánh dấu event đã gửi. ProviderAttempt lưu attempt number, provider request reference, thời gian bắt đầu/kết thúc và error category đã làm sạch.
+The outbox records the intent to publish a message in the same transaction as the operation. A worker reads the outbox and publishes the message; once published successfully, it marks the event as sent. ProviderAttempt records the attempt number, provider request reference, start/end timestamps, and a sanitized error category.
 
-## 6. State machine cho instance và operation
+## 6. State Machines for Instances and Operations
 
-Instance state và operation state mô tả hai thứ khác nhau. Instance cho biết tài nguyên đang ở trạng thái nào; operation cho biết một yêu cầu cụ thể đang tiến triển ra sao.
+Instance state and operation state describe two different things. The instance indicates what state the resource is in; the operation indicates how a specific request is progressing.
 
-### Instance state
+### Instance States
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| PROVISIONING | Đang tạo provider resource |
-| AVAILABLE | Instance sẵn sàng sử dụng |
-| UPDATING | Đang thay đổi cấu hình/plan |
-| DEPROVISIONING | Đang thu hồi |
-| FAILED | Lifecycle thất bại và cần xử lý theo policy |
-| DELETED | Đã thu hồi hoặc tombstone để lưu lịch sử |
+| PROVISIONING | Creating provider resource |
+| AVAILABLE | Instance ready for use |
+| UPDATING | Changing configuration/plan |
+| DEPROVISIONING | Reclaiming resource |
+| FAILED | Lifecycle failed and requires policy-based handling |
+| DELETED | Reclaimed or tombstoned for history |
 
-### Operation state
+### Operation States
 
-| State | Terminal? | Ý nghĩa |
+| State | Terminal? | Meaning |
 |---|---|---|
-| ACCEPTED | Không | Broker đã chấp nhận và lưu operation |
-| QUEUED | Không | Đang chờ worker |
-| IN_PROGRESS | Không | Worker đang xử lý |
-| RETRY_WAIT | Không | Chờ lần retry tiếp theo |
-| RECONCILING | Không | Đang xác minh outcome với provider |
-| SUCCEEDED | Có | Thao tác hoàn tất |
-| FAILED | Có | Thao tác kết thúc lỗi |
-| CANCELLED | Có | Thao tác bị hủy theo policy |
+| ACCEPTED | No | Broker has accepted and persisted the operation |
+| QUEUED | No | Waiting for a worker |
+| IN_PROGRESS | No | Worker is processing |
+| RETRY_WAIT | No | Waiting for the next retry |
+| RECONCILING | No | Verifying outcome with the provider |
+| SUCCEEDED | Yes | Operation completed |
+| FAILED | Yes | Operation ended in error |
+| CANCELLED | Yes | Operation cancelled per policy |
 
 ~~~mermaid
 stateDiagram-v2
@@ -323,22 +323,22 @@ stateDiagram-v2
     ACCEPTED --> FAILED
 ~~~
 
-Không phải mọi operation đều đi qua mọi state. Ví dụ thao tác sync có thể hoàn tất ngay; thao tác async có thể chuyển thẳng từ IN_PROGRESS sang terminal nếu provider response đã đủ xác nhận.
+Not every operation passes through every state. For example, a synchronous operation may complete immediately; an asynchronous operation may transition directly from IN_PROGRESS to a terminal state if the provider response already confirms it.
 
-### Quy tắc transition
+### Transition Rules
 
-- Chỉ transition được định nghĩa mới được phép.
-- Terminal state không quay lại IN_PROGRESS.
-- Retry tạo attempt mới nhưng không tạo operation nghiệp vụ mới cho cùng request intent.
-- Worker phải dùng version/lease/fencing để tránh worker cũ ghi đè trạng thái mới.
-- Instance state và operation state được cập nhật trong transaction nhất quán ở broker database.
-- Provider side effect không nằm trong transaction database; cần idempotency và reconciliation.
+- Only defined transitions are permitted.
+- Terminal states never revert to IN_PROGRESS.
+- Retries create new attempts, not new business operations for the same request intent.
+- Workers must use versioning/leases/fencing to prevent stale workers from overwriting newer states.
+- Instance state and operation state are updated in a consistent transaction in the broker database.
+- Provider side effects are outside the database transaction; idempotency and reconciliation are required.
 
-## 7. Kiến trúc ứng dụng Spring
+## 7. Spring Application Architecture
 
-Khi dùng Spring Cloud Open Service Broker, thư viện đảm nhận việc ánh xạ HTTP/OSB protocol tới service interface. Không cần tự viết lại toàn bộ endpoint controller nếu framework đã cung cấp protocol adapter. Business logic nên nằm trong application/domain service, tách khỏi model request/response của framework.
+When using Spring Cloud Open Service Broker, the library handles mapping the HTTP/OSB protocol to service interfaces. You do not need to rewrite all endpoint controllers when the framework already provides the protocol adapter. Business logic should live in application/domain services, decoupled from the framework's request/response models.
 
-Package tham khảo:
+Reference package structure:
 
 ~~~text
 service-broker/
@@ -383,11 +383,11 @@ service-broker/
     OperationMetrics
 ~~~
 
-OSB handler nên mỏng: chuyển request thành command, gọi use case và ánh xạ kết quả về response của framework. Domain không nên phụ thuộc vào class request của thư viện.
+OSB handlers should be thin: convert requests into commands, invoke use cases, and map results back to framework responses. The domain should not depend on library request classes.
 
-## 8. Provision: từ request đến database sẵn sàng
+## 8. Provisioning: From Request to Ready Database
 
-### Request mẫu
+### Sample Request
 
 ~~~http
 PUT /v2/service_instances/orders-db-01?accepts_incomplete=true HTTP/1.1
@@ -410,20 +410,20 @@ Content-Type: application/json
 }
 ~~~
 
-Payload là ví dụ minh họa. Trong triển khai thật, broker cần xác thực platform, xác minh context, validate các trường được phép và áp dụng giới hạn của plan. Không tin organization/space hoặc tenant do caller tự khai nếu chưa được xác minh theo platform registration.
+This payload is illustrative. In a real implementation, the broker needs to authenticate the platform, verify the context, validate allowed fields, and enforce plan limits. Never trust caller-supplied organization/space or tenant values unless verified against platform registration.
 
-### Luồng xử lý
+### Processing Flow
 
-1. Framework nhận và parse OSB request.
-2. Security layer xác thực broker/platform caller.
-3. TenantScopeResolver xác định platform/tenant scope.
-4. Provision use case kiểm tra service ID và plan ID.
-5. Parameter validator kiểm tra region, database name, quota và reserved fields.
-6. Idempotency service tìm instance cùng scope.
-7. Transaction tạo instance state PROVISIONING, operation ACCEPTED và outbox event.
-8. Broker trả response theo sync/async contract.
-9. Worker claim operation, gọi provider adapter và ghi provider resource ID.
-10. Worker/reconciler xác minh database sẵn sàng, cập nhật instance AVAILABLE và operation SUCCEEDED.
+1. The framework receives and parses the OSB request.
+2. The security layer authenticates the broker/platform caller.
+3. TenantScopeResolver determines the platform/tenant scope.
+4. The provision use case validates the service ID and plan ID.
+5. The parameter validator checks region, database name, quota, and reserved fields.
+6. The idempotency service searches for an instance in the same scope.
+7. A transaction creates instance state PROVISIONING, operation ACCEPTED, and an outbox event.
+8. The broker returns a response according to the sync/async contract.
+9. A worker claims the operation, calls the provider adapter, and records the provider resource ID.
+10. The worker/reconciler verifies database readiness, updates the instance to AVAILABLE, and sets the operation to SUCCEEDED.
 
 ~~~mermaid
 sequenceDiagram
@@ -451,13 +451,13 @@ sequenceDiagram
     Broker-->>Platform: succeeded
 ~~~
 
-### Khi nào trả đồng bộ và khi nào trả 202?
+### When to Return Synchronously and When to Return 202?
 
-Nếu provider có thể hoàn tất trong giới hạn request timeout và broker thực sự xác minh được kết quả, có thể trả kết quả đồng bộ theo contract. Nếu thao tác kéo dài, cần queue/worker và hỗ trợ asynchronous operation. Caller phải cho phép incomplete operation qua tham số OSB phù hợp, thường là accepts_incomplete=true. Nếu request không cho phép async nhưng broker không thể hoàn tất đồng bộ, trả lỗi protocol phù hợp thay vì giữ request vô hạn.
+If the provider can complete within the request timeout and the broker can genuinely verify the result, it can return synchronously per contract. If the operation takes longer, a queue/worker and asynchronous operation support are required. The caller must allow incomplete operations via the appropriate OSB parameter, typically accepts_incomplete=true. If the request does not allow async and the broker cannot complete synchronously, return the appropriate protocol error rather than holding the request indefinitely.
 
-Không trả 202 trước khi operation và ý định xử lý được ghi bền vững. Nếu broker trả accepted nhưng process crash trước khi lưu operation, platform sẽ poll một operation không tồn tại.
+Never return 202 before the operation and processing intent are durably persisted. If the broker returns accepted but the process crashes before saving the operation, the platform will poll a nonexistent operation.
 
-### Provision application service
+### Provision Application Service
 
 ~~~java
 public ProvisionResult provision(ProvisionCommand command) {
@@ -489,33 +489,33 @@ public ProvisionResult provision(ProvisionCommand command) {
 }
 ~~~
 
-Đây là pseudocode mô tả ranh giới trách nhiệm, không phải chữ ký method bắt buộc của Spring Cloud Open Service Broker. Cần xử lý unique-key race: hai request đồng thời có thể cùng thấy chưa tồn tại. Unique constraint là lớp bảo vệ cuối; khi insert conflict, đọc lại instance và áp dụng idempotency policy.
+This is pseudocode illustrating boundaries of responsibility, not mandatory Spring Cloud Open Service Broker method signatures. Unique-key races must be handled: two concurrent requests might both observe the instance as absent. A unique constraint is the last line of defense; on an insert conflict, re-read the instance and apply the idempotency policy.
 
-## 9. Idempotency và xử lý request lặp
+## 9. Idempotency and Handling Repeated Requests
 
-Platform có thể retry vì timeout hoặc mất response. Broker phải giả định request có thể được gửi nhiều lần.
+The platform may retry due to timeouts or lost responses. The broker must assume any request can be delivered multiple times.
 
-### Quy tắc cho provision
+### Rules for Provisioning
 
-| Trường hợp | Hành vi |
+| Case | Behavior |
 |---|---|
-| Cùng scope, cùng instance ID, cùng fingerprint | Trả lại kết quả/operation hiện có theo contract |
-| Cùng scope, cùng instance ID, payload khác | Conflict hoặc lỗi tương đương theo policy |
-| Khác tenant, trùng instance ID | Tài nguyên độc lập nếu khóa scope cho phép |
-| Cùng request đến đồng thời | Chỉ một logical instance và một provider side effect |
-| Retry sau khi broker restart | Đọc operation/instance từ database, không tạo lại mù quáng |
+| Same scope, same instance ID, same fingerprint | Return existing result/operation per contract |
+| Same scope, same instance ID, different payload | Conflict or equivalent error per policy |
+| Different tenant, duplicate instance ID | Independent resources if scope key permits |
+| Same request arriving concurrently | Only one logical instance and one provider side effect |
+| Retry after broker restart | Read operation/instance from database, do not blindly recreate |
 
-Fingerprint được tạo từ payload đã canonicalize và các thuộc tính có ảnh hưởng tới tài nguyên. Không phụ thuộc thứ tự key trong JSON. Phải xác định rõ field nào có ý nghĩa, field nào volatile và field nào bị bỏ qua. Không bỏ tenant/platform scope khỏi khóa idempotency.
+The fingerprint is computed from a canonicalized payload and attributes affecting the resource. It must not depend on JSON key order. Clearly define which fields are significant, which are volatile, and which are ignored. Never omit tenant/platform scope from the idempotency key.
 
-### Provider idempotency
+### Provider Idempotency
 
-Broker idempotency không đủ nếu worker đã gọi provider tạo database nhưng crash trước khi lưu provider resource ID. Provider adapter nên gửi stable idempotency token hoặc external request ID nếu provider hỗ trợ. Nếu provider không hỗ trợ, gắn ownership marker/tag và thực hiện lookup/reconciliation trước khi tạo lại.
+Broker idempotency is insufficient if a worker calls the provider to create a database and crashes before persisting the provider resource ID. The provider adapter should send a stable idempotency token or external request ID if supported by the provider. If not supported, attach an ownership marker/tag and perform lookup/reconciliation before recreating.
 
-Không tạo token mới cho mỗi retry. Token phải ổn định theo operation intent.
+Never generate a new token on every retry. The token must be stable per operation intent.
 
-### Transactional outbox
+### Transactional Outbox
 
-Lưu operation và outbox trong cùng transaction:
+Persist the operation and outbox in the same transaction:
 
 ~~~text
 BEGIN
@@ -525,13 +525,13 @@ BEGIN
 COMMIT
 ~~~
 
-Outbox publisher có thể gửi event nhiều lần. Worker phải idempotent theo operation ID và claim/lease. Queue delivery thường là at-least-once; không giả định exactly-once.
+The outbox publisher may emit an event multiple times. Workers must be idempotent by operation ID and claim/lease. Queue delivery is typically at-least-once; never assume exactly-once.
 
-## 10. Tra cứu instance và trạng thái operation
+## 10. Retrieving Instance and Operation Status
 
-### Tra cứu qua repository
+### Repository Lookup
 
-Use case nội bộ cần truy vấn theo toàn bộ scope:
+Internal use cases must query with the full scope:
 
 ~~~java
 public InstanceView retrieve(
@@ -547,11 +547,11 @@ public InstanceView retrieve(
 }
 ~~~
 
-InstanceView chỉ chứa metadata an toàn: service ID, plan ID, instance state, timestamps, region, dung lượng và provider health summary nếu được phép. Không trả password, private endpoint credential, secret manager path hoặc provider access token.
+InstanceView contains only safe metadata: service ID, plan ID, instance state, timestamps, region, capacity, and provider health summary if allowed. Never return passwords, private endpoint credentials, secret manager paths, or provider access tokens.
 
-### API quản trị nội bộ (nếu cần)
+### Internal Management API (If Needed)
 
-Nếu operator cần endpoint inventory, có thể thiết kế API riêng như:
+If operators need an inventory endpoint, a dedicated API can be designed such as:
 
 ~~~http
 GET /internal/v1/service-instances/orders-db-01
@@ -559,7 +559,7 @@ Authorization: Bearer <admin-token>
 X-Tenant-Scope: retail
 ~~~
 
-Đây là API nội bộ minh họa, không thuộc OSB API. Nó cần authentication riêng, role/scope rõ ràng, audit access và response redaction. Không mở endpoint này cho platform caller chỉ vì họ có quyền gọi OSB provision.
+This is an illustrative internal API, not part of the OSB API. It requires separate authentication, explicit roles/scopes, access auditing, and response redaction. Do not expose this endpoint to platform callers just because they have permission to invoke OSB provision.
 
 ### Polling last_operation
 
@@ -569,7 +569,7 @@ Authorization: Basic <broker-credential>
 X-Broker-API-Version: 2.17
 ~~~
 
-Response rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -578,9 +578,9 @@ Response rút gọn:
 }
 ~~~
 
-Khi hoàn tất, state chuyển thành succeeded hoặc failed theo OSB contract. Description cần an toàn, không chứa SQL password, provider token hoặc stack trace.
+Upon completion, the state transitions to succeeded or failed per OSB contract. The description must be safe and must not contain SQL passwords, provider tokens, or stack traces.
 
-### Last operation handler
+### Last Operation Handler
 
 ~~~java
 public LastOperationResult lastOperation(LastOperationQuery query) {
@@ -595,38 +595,38 @@ public LastOperationResult lastOperation(LastOperationQuery query) {
 }
 ~~~
 
-Nếu query không có operation ID trong trường hợp contract cho phép, broker phải xác định operation phù hợp theo instance và operation type. Không trả một operation của tenant khác chỉ vì instance ID trùng.
+If the query omits the operation ID when allowed by contract, the broker must resolve the appropriate operation by instance and operation type. Never return another tenant's operation simply because the instance ID matches.
 
-## 11. Update plan và parameters
+## 11. Updating Plans and Parameters
 
-Update service instance cho phép thay đổi plan hoặc cấu hình theo capability đã công bố. Không phải mọi plan transition đều hợp lệ.
+Updating a service instance allows changing the plan or configuration according to advertised capabilities. Not all plan transitions are valid.
 
-### Chính sách update
+### Update Policy
 
-Ví dụ:
+Example:
 
-| Current plan | Target plan | Chính sách |
+| Current plan | Target plan | Policy |
 |---|---|---|
-| development | standard | Cho phép nâng cấp |
-| standard | production | Cho phép nếu quota và region hỗ trợ |
-| production | standard | Chỉ cho phép nếu provider hỗ trợ downgrade an toàn |
-| standard | development | Từ chối nếu mất dữ liệu/cấu hình không tương thích |
+| development | standard | Upgrade allowed |
+| standard | production | Allowed if quota and region support it |
+| production | standard | Allowed only if provider supports safe downgrade |
+| standard | development | Rejected if data loss or incompatible configuration would occur |
 
-Các quy tắc thực tế phải dựa trên provider. Update có thể là resize storage, tăng connection limit, bật backup, thay đổi maintenance window hoặc nâng cấp plan.
+Real rules must be grounded in the provider. Updates can include resizing storage, increasing connection limits, enabling backups, changing maintenance windows, or upgrading plans.
 
-### Validate update
+### Validating Updates
 
-1. Xác minh instance thuộc caller.
-2. Xác minh instance đang AVAILABLE và không có operation xung đột.
-3. Đọc current plan và target plan.
-4. Kiểm tra plan transition.
-5. Validate parameters và maintenance information.
-6. Tạo update operation và outbox trong transaction.
-7. Worker thực hiện thay đổi theo thứ tự an toàn.
+1. Verify the instance belongs to the caller.
+2. Verify the instance is AVAILABLE and has no conflicting operations.
+3. Read the current plan and target plan.
+4. Validate the plan transition.
+5. Validate parameters and maintenance information.
+6. Create the update operation and outbox entry in a transaction.
+7. Worker applies changes in a safe order.
 8. Reconcile provider state.
-9. Cập nhật plan/parameters và operation terminal trong transaction.
+9. Update plan/parameters and terminal operation state in a transaction.
 
-### Update application service
+### Update Application Service
 
 ~~~java
 public UpdateResult update(UpdateCommand command) {
@@ -646,28 +646,28 @@ public UpdateResult update(UpdateCommand command) {
 }
 ~~~
 
-Update API cần hỗ trợ các trường request theo schema OSB version đang dùng. Chỉ cập nhật field đã được validate; không ghi đè metadata ownership, platform scope hoặc provider resource identity từ request.
+The update API must support request fields according to the schema of the OSB version in use. Only update validated fields; never overwrite ownership metadata, platform scope, or provider resource identity from the request.
 
-### Update có thể cần maintenance
+### Updates That May Require Maintenance
 
-Một số provider chỉ thực hiện resize hoặc engine upgrade trong maintenance window. Khi đó broker cần biểu diễn operation đang chờ lịch, giữ trạng thái non-terminal và trả last_operation là in progress. Không đánh dấu succeeded khi chỉ mới lên lịch.
+Some providers only perform resizing or engine upgrades during a maintenance window. In that case, the broker must represent the operation as awaiting schedule, keep a non-terminal state, and return last_operation as in progress. Never mark succeeded when it is only scheduled.
 
-## 12. Binding và unbinding
+## 12. Binding and Unbinding
 
-Provision tạo database; binding cấp quyền để một consumer kết nối tới database đó. Tách credentials theo binding giúp thu hồi một consumer mà không phải thay password của tất cả consumer khác.
+Provisioning creates the database; binding grants permission for a consumer to connect to that database. Isolating credentials per binding enables revoking one consumer without rotating passwords for all other consumers.
 
-### Create binding
+### Create Binding
 
-1. Xác minh instance tồn tại, thuộc scope và AVAILABLE.
-2. Kiểm tra offering/plan bindable.
-3. Xác minh consumer context theo platform.
-4. Kiểm tra binding ID và idempotency.
-5. Provider tạo database principal hoặc credential riêng.
-6. Secret manager lưu secret và trả credential reference.
-7. Broker lưu binding record.
-8. Response OSB trả credentials theo contract và policy.
+1. Verify the instance exists, belongs to the scope, and is AVAILABLE.
+2. Check that the offering/plan is bindable.
+3. Verify the consumer context according to the platform.
+4. Check the binding ID and idempotency.
+5. Provider creates a dedicated database principal or credential.
+6. Secret manager stores the secret and returns a credential reference.
+7. Broker persists the binding record.
+8. OSB response returns credentials per contract and policy.
 
-Response ví dụ:
+Example response:
 
 ~~~json
 {
@@ -682,66 +682,66 @@ Response ví dụ:
 }
 ~~~
 
-Không dùng credentials minh họa này trong môi trường thật. Không log response binding. Nếu platform yêu cầu binding response có credentials, broker phải trả đúng consumer credentials và không lấy secret từ một binding khác.
+Do not use these illustrative credentials in a real environment. Never log binding responses. If the platform requires credentials in the binding response, the broker must return the exact consumer's credentials and never pull secrets from a different binding.
 
-### Delete binding
+### Delete Binding
 
-1. Xác minh instance và binding thuộc scope.
-2. Provider revoke/drop database principal hoặc token.
-3. Secret manager revoke/expire secret.
-4. Đánh dấu binding REVOKED/DELETED và lưu revoked_at.
-5. Trả response theo OSB contract.
+1. Verify the instance and binding belong to the scope.
+2. Provider revokes/drops the database principal or token.
+3. Secret manager revokes/expires the secret.
+4. Mark the binding REVOKED/DELETED and record revoked_at.
+5. Return response per OSB contract.
 
-Nếu xóa Secret nhưng quên revoke principal tại database, credentials cũ vẫn có thể dùng được. Unbind phải hoàn tất side effect provider và xác minh revoke theo policy.
+If the Secret is deleted while forgetting to revoke the principal in the database, old credentials remain usable. Unbinding must complete provider side effects and verify revocation per policy.
 
-## 13. Deprovision và thu hồi tài nguyên
+## 13. Deprovisioning and Resource Reclamation
 
-Deprovision là thao tác phá hủy tài nguyên; cần kiểm tra ownership, trạng thái, binding và policy bảo vệ dữ liệu.
+Deprovisioning is a destructive operation; it requires checking ownership, state, active bindings, and data protection policies.
 
-### Luồng deprovision
+### Deprovision Flow
 
-1. Platform gửi DELETE với instance ID và service/plan identifiers.
-2. Broker xác thực caller và tra instance trong tenant scope.
-3. Kiểm tra idempotency và operation đang chạy.
-4. Kiểm tra binding còn hoạt động; xử lý theo policy (từ chối, revoke hoặc cascade có kiểm soát).
-5. Tạo deprovision operation và outbox.
-6. Worker thu hồi database, principal, backup/replica theo retention policy.
-7. Provider adapter xác minh tài nguyên đã xóa hoặc đã ở trạng thái absent.
-8. Broker đánh dấu instance DELETED/tombstone và operation SUCCEEDED.
+1. The platform sends DELETE with instance ID and service/plan identifiers.
+2. The broker authenticates the caller and looks up the instance within tenant scope.
+3. Check idempotency and active operations.
+4. Check active bindings; handle per policy (reject, revoke, or controlled cascade).
+5. Create deprovision operation and outbox entry.
+6. Worker reclaims the database, principals, and backups/replicas per retention policy.
+7. Provider adapter verifies the resource is deleted or already absent.
+8. Broker marks the instance DELETED/tombstoned and the operation SUCCEEDED.
 
-### Không coi 404 là luôn thành công
+### Do Not Treat 404 as Always Successful
 
-Provider trả 404 có thể nghĩa resource đã được xóa trước đó, nhưng cũng có thể do sai account/project/region. Chỉ coi là idempotent success khi broker xác minh đúng provider scope và owner marker. Nếu không xác định được resource, chuyển operation sang RECONCILING hoặc FAILED với safe description và tạo cảnh báo.
+A provider returning 404 may mean the resource was already deleted, or it may be caused by the wrong account/project/region. Treat it as idempotent success only when the broker verifies the correct provider scope and owner marker. If the resource cannot be determined, transition the operation to RECONCILING or FAILED with a safe description and raise an alert.
 
-### Retention và backup
+### Retention and Backups
 
-Deprovision cần xác định backup có bị xóa ngay, giữ theo retention hay chuyển sang archival. Chính sách này phải được mô tả trong plan/contract và được áp dụng nhất quán. Không xóa backup bắt buộc theo compliance chỉ vì nhận DELETE nếu policy quy định retention.
+Deprovisioning must determine whether backups are deleted immediately, retained per retention policy, or moved to archival storage. This policy must be documented in the plan/contract and enforced consistently. Never delete compliance-mandated backups merely upon receiving DELETE if policy requires retention.
 
-## 14. Worker, lease và reconciliation
+## 14. Workers, Leases, and Reconciliation
 
-Worker có thể crash ở bất kỳ thời điểm nào. Cần có cơ chế claim bền vững:
+Workers can crash at any moment. A durable claiming mechanism is required:
 
-- Worker claim operation bằng atomic update hoặc row lock.
-- Lease có thời hạn và heartbeat.
-- Mỗi lần claim có fencing token/version.
-- Worker chỉ cập nhật state nếu lease/token còn hợp lệ.
-- Hết lease thì worker khác có thể tiếp quản.
-- Retry dùng backoff và giới hạn attempt.
-- Operation không rõ provider outcome chuyển sang RECONCILING.
+- Workers claim operations using an atomic update or row lock.
+- Leases have an expiration and heartbeat.
+- Each claim has a fencing token/version.
+- A worker only updates state if its lease/token is still valid.
+- When a lease expires, another worker can take over.
+- Retries use backoff and an attempt limit.
+- Operations with unknown provider outcomes transition to RECONCILING.
 
-### Recovery sau timeout
+### Recovery After Timeout
 
-Ví dụ worker gọi provider tạo database, provider đã tạo thành công nhưng response bị mất. Broker không biết resource ID. Nếu gọi create lần nữa có thể tạo database thứ hai.
+For example, a worker calls the provider to create a database, the provider succeeds, but the response is lost. The broker does not know the resource ID. Calling create again could create a second database.
 
 Recovery:
 
-1. Tìm resource theo stable idempotency token hoặc owner marker.
-2. Nếu tìm thấy đúng resource, cập nhật mapping provider_resource_id.
-3. Nếu chưa thấy, kiểm tra provider consistency window và retry lookup.
-4. Chỉ create lại khi đã xác minh chưa có resource tương ứng.
-5. Nếu có nhiều resource cùng marker, đưa vào manual reconciliation và cảnh báo.
+1. Search for the resource using a stable idempotency token or owner marker.
+2. If the matching resource is found, update the provider_resource_id mapping.
+3. If not found yet, account for the provider consistency window and retry lookup.
+4. Only recreate after verifying no corresponding resource exists.
+5. If multiple resources carry the same marker, route to manual reconciliation and alert.
 
-### Worker pseudocode
+### Worker Pseudocode
 
 ~~~java
 public void process(String operationId) {
@@ -771,28 +771,28 @@ public void process(String operationId) {
 }
 ~~~
 
-Đây là pseudocode. Không truyền raw exception message vào API response. Worker phải kiểm tra lease/fencing token trước khi ghi kết quả; lỗi database khi commit terminal phải được phục hồi qua operation ledger.
+This is pseudocode. Never pass raw exception messages into API responses. Workers must check the lease/fencing token before persisting results; database errors when committing terminal states must be recovered through the operation ledger.
 
-## 15. Xác thực, phân quyền và bảo vệ dữ liệu
+## 15. Authentication, Authorization, and Data Protection
 
-Broker cần xác thực platform caller theo cơ chế đã đăng ký. Sau authentication, resolve TenantScope từ danh tính tin cậy và kiểm tra quyền trên từng resource.
+The broker must authenticate platform callers using the registered mechanism. After authentication, resolve TenantScope from the trusted identity and enforce authorization on every resource.
 
-Các yêu cầu:
+Requirements:
 
-- Không tin tenant ID, organization ID, space ID hoặc namespace từ request nếu chưa xác minh.
-- Mọi repository query phải có platform/tenant scope.
-- Unique key phải phản ánh phạm vi định danh thật.
-- Binding ID phải được kiểm tra cùng instance ID và tenant.
-- Operation polling phải xác minh owner của operation.
-- Provider credentials không lưu plaintext trong log/database.
-- Secret manager access dùng least privilege.
-- Endpoint inventory nội bộ có role riêng và audit.
-- Error response không tiết lộ resource thuộc tenant khác.
-- Metrics label không chứa tenant/instance/binding ID có cardinality lớn.
+- Never trust tenant ID, organization ID, space ID, or namespace from the request without verification.
+- Every repository query must include platform/tenant scope.
+- Unique keys must reflect true identity scope.
+- Binding IDs must be validated alongside instance ID and tenant.
+- Operation polling must verify the operation's owner.
+- Provider credentials must never be stored in plaintext in logs/databases.
+- Secret manager access must follow least privilege.
+- Internal inventory endpoints require separate roles and auditing.
+- Error responses must not leak resources belonging to other tenants.
+- Metric labels must not contain high-cardinality tenant/instance/binding IDs.
 
-### Response redaction
+### Response Redaction
 
-Instance retrieval view có thể trả:
+An instance retrieval view can return:
 
 ~~~json
 {
@@ -806,129 +806,129 @@ Instance retrieval view có thể trả:
 }
 ~~~
 
-Không trả password, token, secret value, private key hoặc raw provider configuration. Dữ liệu này chỉ được cung cấp trong binding response cho caller được phép và theo đúng contract.
+Never return passwords, tokens, secret values, private keys, or raw provider configuration. Such data is only provided in binding responses to authorized callers and in strict accordance with the contract.
 
-## 16. Error mapping và hành vi retry
+## 16. Error Mapping and Retry Behavior
 
-Broker cần phân biệt lỗi request, lỗi authorization, lỗi provider có thể retry và lỗi terminal.
+The broker must distinguish request errors, authorization errors, retryable provider errors, and terminal errors.
 
-| Nhóm lỗi | Ví dụ | Hành vi |
+| Error Category | Examples | Behavior |
 |---|---|---|
-| Invalid request | service ID/plan ID sai, parameter không hợp lệ | Từ chối request, không tạo provider resource |
-| Unauthorized | Credential broker sai | Từ chối tại security layer |
-| Forbidden/out of scope | Caller không sở hữu instance | Từ chối, không tiết lộ metadata |
-| Conflict | Instance đã tồn tại với fingerprint khác | Trả lỗi phù hợp, không ghi đè |
-| Provider transient | Rate limit, network unavailable | Retry có backoff nếu operation được accept |
-| Provider permanent | Quota vượt giới hạn, region không hỗ trợ | Terminal failed với safe description |
-| Unknown outcome | Timeout sau side effect | Reconcile trước khi retry create |
-| Internal failure | Database/outbox lỗi | Không trả accepted nếu transaction chưa commit |
+| Invalid request | Wrong service ID/plan ID, invalid parameters | Reject request, create no provider resource |
+| Unauthorized | Wrong broker credentials | Reject at security layer |
+| Forbidden/out of scope | Caller does not own instance | Reject, disclose no metadata |
+| Conflict | Instance already exists with different fingerprint | Return appropriate error, do not overwrite |
+| Provider transient | Rate limit, network unavailable | Retry with backoff if operation was accepted |
+| Provider permanent | Quota exceeded, unsupported region | Terminal failed with safe description |
+| Unknown outcome | Timeout after side effect | Reconcile before retrying create |
+| Internal failure | Database/outbox failure | Do not return accepted if transaction did not commit |
 
-Error description của OSB nên ngắn, có thể hành động và không chứa secret hoặc stack trace. Log nội bộ dùng error category, operation ID và correlation ID để điều tra.
+OSB error descriptions should be concise, actionable, and free of secrets or stack traces. Internal logs use error category, operation ID, and correlation ID for investigation.
 
-## 17. Observability cho lifecycle
+## 17. Lifecycle Observability
 
-Capstone cần ít nhất các metric:
+The capstone requires at least these metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| provision duration histogram | Thời gian từ accepted_at tới terminal |
-| operation count by state | Số operation QUEUED/RUNNING/RETRY_WAIT/RECONCILING |
-| oldest incomplete operation age | Phát hiện operation bị kẹt |
-| queue wait histogram | Phát hiện worker capacity thiếu |
-| provider call duration | Theo dõi dependency |
-| retry attempts counter | Phát hiện provider lỗi lặp |
-| terminal failure counter | Theo dõi lỗi lifecycle |
+| provision duration histogram | Duration from accepted_at to terminal |
+| operation count by state | Number of QUEUED/RUNNING/RETRY_WAIT/RECONCILING operations |
+| oldest incomplete operation age | Detect stuck operations |
+| queue wait histogram | Detect insufficient worker capacity |
+| provider call duration | Monitor dependencies |
+| retry attempts counter | Detect repeated provider failures |
+| terminal failure counter | Track lifecycle errors |
 
-Dùng Micrometer Timer/Counter/Gauge và Prometheus registry. Chỉ dùng tags hữu hạn như operation_type, provider, outcome, plan_tier nếu tập plan được kiểm soát. Không gắn instance ID, tenant ID, binding ID hoặc operation ID làm metric tag.
+Use Micrometer Timer/Counter/Gauge and a Prometheus registry. Only use bounded tags such as operation_type, provider, outcome, and plan_tier if the plan set is controlled. Never attach instance ID, tenant ID, binding ID, or operation ID as metric tags.
 
-Structured log có thể chứa operation ID, instance ID, tenant reference đã được policy cho phép, attempt và error category. Không ghi credentials hoặc raw request/response binding.
+Structured logs may contain operation ID, instance ID, policy-approved tenant reference, attempt, and error category. Never log credentials or raw binding requests/responses.
 
-Alert nên dựa trên SLO theo plan. Ví dụ oldest operation age vượt ngưỡng liên tục, queue backlog tăng trong khi throughput thấp, hoặc tỷ lệ provider timeout tăng. Ngưỡng phải được xác định từ dữ liệu vận hành thực tế.
+Alerts should be based on per-plan SLOs. For example, oldest operation age continuously exceeding a threshold, queue backlog growing while throughput is low, or rising provider timeout rates. Thresholds must be calibrated from real operational data.
 
-## 18. Kiểm thử capstone
+## 18. Testing the Capstone
 
-Chia test theo lớp và luôn xác minh side effect, không chỉ HTTP status.
+Organize tests by layer and always verify side effects, not just HTTP status codes.
 
-### Catalog tests
+### Catalog Tests
 
-- Catalog trả đúng service ID và plan ID.
-- Plan bindable phản ánh khả năng thực tế.
-- Thay đổi display name không làm thay ID.
-- Không công bố plan mà provider adapter chưa hỗ trợ.
+- Catalog returns the right service ID and plan IDs.
+- Bindable plans reflect actual capabilities.
+- Changing display names does not alter IDs.
+- Plans not yet supported by the provider adapter are not advertised.
 
-### Provision tests
+### Provision Tests
 
-- Request hợp lệ tạo instance PROVISIONING và operation.
-- Request thiếu service ID/plan ID bị từ chối.
-- Parameter ngoài giới hạn bị từ chối trước provider call.
-- accepts_incomplete=true cho phép async operation nếu broker hỗ trợ.
-- Không chấp nhận async nếu caller không cho phép và broker không thể hoàn tất sync.
-- Retry cùng fingerprint không tạo instance/provider resource thứ hai.
-- Cùng instance ID nhưng fingerprint khác bị conflict.
-- Hai request đồng thời chỉ tạo một logical instance.
-- Timeout sau provider side effect được reconcile.
+- Valid requests create a PROVISIONING instance and operation.
+- Requests missing service ID/plan ID are rejected.
+- Out-of-bounds parameters are rejected before provider calls.
+- accepts_incomplete=true permits async operations if supported by the broker.
+- Async is rejected if the caller disallows it and the broker cannot finish synchronously.
+- Retries with the same fingerprint do not create a second instance/provider resource.
+- Same instance ID with a different fingerprint causes a conflict.
+- Two concurrent requests create only one logical instance.
+- Timeouts after provider side effects are reconciled.
 
-### Retrieval và polling tests
+### Retrieval and Polling Tests
 
-- Tenant A đọc instance A thành công.
-- Tenant A không đọc instance B.
-- Response inventory không chứa secret.
-- last_operation trả đúng operation của instance và scope.
-- Polling nhiều lần không ghi thêm duration hoặc tạo operation mới.
-- Unknown operation ID không tiết lộ operation của tenant khác.
+- Tenant A reads instance A successfully.
+- Tenant A cannot read instance B.
+- Inventory responses contain no secrets.
+- last_operation returns the right operation for the instance and scope.
+- Repeated polling does not record extra durations or create new operations.
+- Unknown operation IDs do not disclose another tenant's operations.
 
-### Update tests
+### Update Tests
 
-- Update parameters hợp lệ cập nhật provider và repository.
-- Plan transition không được hỗ trợ bị từ chối.
-- Update khi instance đang deprovision bị conflict.
-- Update async giữ operation IN_PROGRESS cho đến khi provider sẵn sàng.
-- Worker cũ không ghi đè update mới hơn.
+- Valid parameter updates update the provider and repository.
+- Unsupported plan transitions are rejected.
+- Updates while an instance is deprovisioning cause a conflict.
+- Async updates keep the operation IN_PROGRESS until the provider is ready.
+- Stale workers cannot overwrite newer updates.
 
-### Binding tests
+### Binding Tests
 
-- Binding tạo principal riêng.
-- Retry cùng binding ID không tạo credential trùng.
-- Binding của tenant khác không thể đọc.
-- Response chỉ chứa credentials của binding được phép.
-- Unbind revoke principal và secret.
-- Credential cũ không còn truy cập được sau revoke.
+- Binding creates a dedicated principal.
+- Retrying with the same binding ID does not create duplicate credentials.
+- Bindings belonging to another tenant cannot be read.
+- Responses contain only credentials for the authorized binding.
+- Unbinding revokes the principal and secret.
+- Old credentials lose access after revocation.
 
-### Deprovision tests
+### Deprovision Tests
 
-- Deprovision xóa provider resource đúng scope.
-- Retry DELETE không tạo side effect nguy hiểm.
-- Provider 404 chỉ được coi là success khi owner/scope đã được xác minh.
-- Binding active được xử lý theo policy.
-- Backup retention tuân thủ plan/policy.
-- Sau khi hoàn tất, instance không còn xuất hiện trong active inventory.
+- Deprovisioning deletes provider resources in the right scope.
+- Retrying DELETE causes no dangerous side effects.
+- Provider 404 is treated as success only when owner/scope has been verified.
+- Active bindings are handled per policy.
+- Backup retention adheres to plan/policy.
+- After completion, the instance no longer appears in active inventory.
 
-### Failure và recovery tests
+### Failure and Recovery Tests
 
-- Broker restart sau khi operation được accept.
-- Worker crash sau khi provider tạo resource.
-- Outbox publish lặp.
+- Broker restart after an operation is accepted.
+- Worker crash after the provider creates the resource.
+- Duplicate outbox publishing.
 - Queue redelivery.
-- Lease hết hạn và worker khác claim.
-- Provider timeout với outcome chưa rõ.
-- Database lỗi khi commit terminal state.
-- Reconciliation tìm thấy resource mồ côi.
+- Lease expiration and takeover by another worker.
+- Provider timeout with unknown outcome.
+- Database failure while committing terminal state.
+- Reconciliation finding orphaned resources.
 
-### Security và observability tests
+### Security and Observability Tests
 
-- Broker authentication bắt buộc.
-- Tenant spoofing không thay scope đã xác thực.
-- Repository query luôn có tenant scope.
-- Secret canary không xuất hiện trong log/trace/error.
-- Metric không có ID động.
-- Oldest age và backlog thay đổi theo state.
-- Global gauge không bị nhân lên theo số replica.
+- Broker authentication is mandatory.
+- Tenant spoofing cannot alter the authenticated scope.
+- Repository queries always include tenant scope.
+- Canary secrets never appear in logs/traces/errors.
+- Metrics contain no dynamic IDs.
+- Oldest age and backlog change with state.
+- Global gauges are not multiplied by replica count.
 
-## 19. Ví dụ kiểm thử HTTP theo luồng
+## 19. End-to-End HTTP Testing Examples
 
-Ví dụ dưới đây mô tả request sequence. Broker credentials và endpoint nội bộ cần thay bằng cấu hình của môi trường test.
+The examples below illustrate a request sequence. Broker credentials and internal endpoints must be replaced with your test environment configuration.
 
-### Đọc catalog
+### Read Catalog
 
 ~~~bash
 curl -u broker-user:broker-password \
@@ -936,9 +936,9 @@ curl -u broker-user:broker-password \
   http://localhost:8080/v2/catalog
 ~~~
 
-Xác nhận service postgres-managed và ba plan được trả về.
+Confirm that the postgres-managed service and three plans are returned.
 
-### Provision instance
+### Provision Instance
 
 ~~~bash
 curl -i -u broker-user:broker-password \
@@ -958,9 +958,9 @@ curl -i -u broker-user:broker-password \
   }'
 ~~~
 
-Kỳ vọng: response async theo OSB contract, có operation reference phù hợp. Kiểm tra instance và operation đã được ghi bền vững trước khi worker thực hiện provider call.
+Expected: async response per OSB contract with an appropriate operation reference. Verify that the instance and operation were durably persisted before the worker executes the provider call.
 
-### Poll operation
+### Poll Operation
 
 ~~~bash
 curl -u broker-user:broker-password \
@@ -968,9 +968,9 @@ curl -u broker-user:broker-password \
   "http://localhost:8080/v2/service_instances/orders-db-01/last_operation?service_id=postgres-managed&plan_id=standard&operation=op-123"
 ~~~
 
-Poll theo khoảng thời gian hợp lý, dùng backoff và dừng khi terminal. Không poll liên tục để tránh tạo tải không cần thiết lên broker.
+Poll at reasonable intervals using backoff and stop at terminal state. Avoid continuous polling to prevent unnecessary load on the broker.
 
-### Update instance
+### Update Instance
 
 ~~~bash
 curl -i -u broker-user:broker-password \
@@ -987,9 +987,9 @@ curl -i -u broker-user:broker-password \
   }'
 ~~~
 
-Kỳ vọng: broker kiểm tra transition standard → production, ghi operation update và chỉ báo succeeded sau khi provider xác nhận cấu hình mới.
+Expected: the broker validates the standard → production transition, records the update operation, and reports succeeded only after the provider confirms the new configuration.
 
-### Deprovision instance
+### Deprovision Instance
 
 ~~~bash
 curl -i -u broker-user:broker-password \
@@ -998,16 +998,16 @@ curl -i -u broker-user:broker-password \
   "http://localhost:8080/v2/service_instances/orders-db-01?service_id=postgres-managed&plan_id=production&accepts_incomplete=true"
 ~~~
 
-Kỳ vọng: broker tạo deprovision operation, thu hồi binding/credentials theo policy, xóa provider resource và cập nhật instance tombstone khi hoàn tất.
+Expected: the broker creates a deprovision operation, revokes bindings/credentials per policy, deletes the provider resource, and marks the instance tombstone upon completion.
 
-Các lệnh dùng dữ liệu và credential giả. Không chạy trực tiếp trên production. Trong bài kiểm thử thật, lưu response operation ID rồi dùng đúng giá trị đó khi poll.
+These commands use mock data and credentials. Never run directly against production. In real testing, capture the returned operation ID and pass that exact value when polling.
 
-## 20. Trình tự triển khai theo milestone
+## 20. Milestone Implementation Sequence
 
-| Milestone | Công việc | Kết quả cần có |
+| Milestone | Work | Required Result |
 |---|---|---|
-| M1 — Contract | Catalog, service ID, plan ID, capability | Catalog contract tests pass |
-| M2 — Persistence | Instance, binding, operation, unique key | Repository tests pass |
+| M1 — Contract | Catalog, service ID, plan ID, capabilities | Catalog contract tests pass |
+| M2 — Persistence | Instance, binding, operation, unique keys | Repository tests pass |
 | M3 — Provision | Validation, idempotency, outbox, provider adapter | Provision/retry tests pass |
 | M4 — Async | Worker, lease, last_operation, recovery | Restart/replay tests pass |
 | M5 — Retrieval | Inventory use case, scope, redaction | Cross-tenant tests pass |
@@ -1015,37 +1015,37 @@ Các lệnh dùng dữ liệu và credential giả. Không chạy trực tiếp 
 | M7 — Binding | Principal, Secret, bind/unbind | Credential lifecycle tests pass |
 | M8 — Deprovision | Cleanup, retention, tombstone | Delete/retry tests pass |
 | M9 — Operations | Metrics, dashboard, alerts, runbook | Monitoring tests pass |
-| M10 — Integration | End-to-end flow và failure injection | Capstone acceptance pass |
+| M10 — Integration | End-to-end flow and failure injection | Capstone acceptance passes |
 
-Không nên bắt đầu bằng cách viết tất cả endpoint cùng lúc. Hoàn thành contract và state model trước, sau đó triển khai từng lifecycle use case. Mỗi milestone cần có test chứng minh side effect và recovery.
+Do not start by writing all endpoints at once. Complete the contract and state model first, then implement each lifecycle use case incrementally. Each milestone needs tests proving side effects and recovery.
 
 ## 21. Definition of Done
 
-Capstone được xem là hoàn thành về mặt kỹ thuật khi:
+The capstone is considered technically complete when:
 
-- [ ] Catalog hợp lệ và plan IDs ổn định.
-- [ ] Provision tạo đúng một logical instance.
-- [ ] Operation được lưu bền vững trước khi trả accepted.
-- [ ] Async polling trả đúng last_operation state.
-- [ ] Inventory retrieval có tenant authorization và redaction.
-- [ ] Update áp dụng đúng plan transition và parameters.
-- [ ] Binding tạo credentials riêng theo consumer.
-- [ ] Unbind revoke credentials tại provider.
-- [ ] Deprovision thu hồi provider resource và xử lý retention.
-- [ ] Retry/replay không nhân đôi provider side effect.
-- [ ] Restart worker/broker có thể phục hồi operation.
-- [ ] Unknown provider outcome được reconcile.
-- [ ] Tenant A không thể truy cập instance/binding/operation của tenant B.
-- [ ] Secret không xuất hiện trong log, trace hoặc error response.
-- [ ] Metrics phản ánh provision duration, backlog và oldest age.
-- [ ] Integration tests bao phủ success, failure, timeout và concurrency.
-- [ ] Runbook mô tả cách điều tra operation stuck và provider cleanup.
+- [ ] The catalog is valid and plan IDs are stable.
+- [ ] Provisioning creates exactly one logical instance.
+- [ ] Operations are durably persisted before returning accepted.
+- [ ] Async polling returns the accurate last_operation state.
+- [ ] Inventory retrieval enforces tenant authorization and redaction.
+- [ ] Updates apply valid plan transitions and parameters.
+- [ ] Binding creates dedicated credentials per consumer.
+- [ ] Unbinding revokes credentials at the provider.
+- [ ] Deprovisioning reclaims provider resources and honors retention.
+- [ ] Retries/replays do not duplicate provider side effects.
+- [ ] Worker/broker restarts can recover in-flight operations.
+- [ ] Unknown provider outcomes are reconciled.
+- [ ] Tenant A cannot access Tenant B's instances/bindings/operations.
+- [ ] Secrets never appear in logs, traces, or error responses.
+- [ ] Metrics reflect provision duration, backlog, and oldest age.
+- [ ] Integration tests cover success, failure, timeout, and concurrency.
+- [ ] Runbooks document how to investigate stuck operations and provider cleanup.
 
-## Kết luận
+## Conclusion
 
-Một service broker hoàn chỉnh cần quản lý lifecycle như một chuỗi nghiệp vụ bền vững, bắt đầu từ catalog và provision, tiếp tục qua operation polling, inventory retrieval, update và kết thúc bằng deprovision. Spring Cloud Open Service Broker cung cấp protocol adapter; application/domain layer quản lý instance, binding, operation và idempotency; provider adapter thực hiện side effect; worker và reconciliation bảo đảm hệ thống phục hồi sau timeout hoặc restart. Khi tách rõ OSB last_operation với API truy xuất inventory nội bộ, giữ tenant scope ở mọi truy vấn, quản lý credentials theo binding và kiểm thử cả retry lẫn failure path, broker có thể cung cấp trải nghiệm marketplace đáng tin cậy cho nhiều platform và khách hàng.
+A complete service broker must manage the lifecycle as a durable business chain, starting from catalog and provisioning, continuing through operation polling, inventory retrieval, and updates, and ending with deprovisioning. Spring Cloud Open Service Broker provides the protocol adapter; the application/domain layer manages instances, bindings, operations, and idempotency; the provider adapter executes side effects; and workers with reconciliation ensure recovery after timeouts or restarts. By clearly separating OSB last_operation from internal inventory retrieval APIs, enforcing tenant scope on every query, managing credentials per binding, and testing both retry and failure paths, a broker can deliver a reliable marketplace experience across multiple platforms and tenants.
 
-## Tài liệu tham khảo
+## References
 
 - [Open Service Broker API Specification](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md)
 - [Spring Cloud Open Service Broker Reference](https://docs.spring.io/spring-cloud-open-service-broker/reference/)

@@ -1,28 +1,28 @@
-# ObjectMapper và các module dành cho dữ liệu Spring Security theo phiên bản
+# ObjectMapper and Version-Specific Modules for Spring Security Data
 
-Khi Spring Session lưu `HttpSession` vào Redis, các session attributes phải được chuyển đổi thành dữ liệu có thể lưu trữ và khôi phục. Nếu ứng dụng dùng Spring Security với cơ chế lưu `SecurityContext` trong session, một trong các attributes quan trọng có thể là `SPRING_SECURITY_CONTEXT`. Giá trị này thường chứa `SecurityContext`, `Authentication`, principal và danh sách quyền. Một serializer JSON thông thường không nhất thiết biết cách tái tạo đúng các kiểu Spring Security đó.
+When Spring Session stores `HttpSession` in Redis, session attributes must be converted into storable and restorable data. If the application uses Spring Security configured to store `SecurityContext` in the session, one key attribute is `SPRING_SECURITY_CONTEXT`. This value typically holds `SecurityContext`, `Authentication`, the principal, and the list of authorities. A standard JSON serializer does not necessarily know how to accurately reconstruct these Spring Security types.
 
-`ObjectMapper` của Jackson chịu trách nhiệm chuyển object Java thành JSON và đọc JSON trở lại. Các module Jackson của Spring Security cung cấp cấu hình bổ sung, thường thông qua mixin và serializer/deserializer, để xử lý các kiểu bảo mật mà Spring Security hỗ trợ. Khi cấu hình Spring Session Data Redis, cần đăng ký đúng module theo phiên bản Spring Security và dùng cùng một serializer tương thích trên tất cả instance.
+Jackson's `ObjectMapper` is responsible for converting Java objects to JSON and reading JSON back. Spring Security's Jackson modules provide additional configuration—typically via mixins and serializers/deserializers—to handle security types supported by Spring Security. When configuring Spring Session Data Redis, you must register the modules matching your Spring Security version and use the same compatible serializer across all instances.
 
-## 1. Vì sao cần module Jackson của Spring Security?
+## 1. Why Are Spring Security Jackson Modules Needed?
 
-Spring Session lưu các attributes của `HttpSession`; nó không tự biến mọi object Java thành JSON theo một schema nghiệp vụ cố định. Nếu Spring Security lưu `SecurityContext` trong session, serializer phải hiểu được các kiểu cụ thể bên trong context.
+Spring Session stores `HttpSession` attributes; it does not automatically transform arbitrary Java objects into a fixed business JSON schema. If Spring Security stores `SecurityContext` in the session, the serializer must understand the concrete types inside the context.
 
-Một context điển hình có thể chứa:
+A typical context may contain:
 
-- `SecurityContextImpl` hoặc một implementation `SecurityContext` khác.
-- `UsernamePasswordAuthenticationToken` hoặc loại `Authentication` khác.
-- Principal như `UserDetails`, `User` hoặc class principal riêng của ứng dụng.
-- Các `GrantedAuthority`, ví dụ `SimpleGrantedAuthority`.
-- Các thuộc tính phụ tùy cơ chế xác thực, ví dụ thông tin OAuth2 hoặc JWT nếu ứng dụng dùng các module tương ứng.
+- `SecurityContextImpl` or another `SecurityContext` implementation.
+- `UsernamePasswordAuthenticationToken` or another `Authentication` type.
+- A principal such as `UserDetails`, `User`, or an application-specific principal class.
+- `GrantedAuthority` instances, such as `SimpleGrantedAuthority`.
+- Additional attributes depending on the authentication mechanism, such as OAuth2 or JWT details if the application uses those modules.
 
-Jackson cần biết cách biểu diễn và tái tạo những kiểu này. Nếu JSON chỉ chứa các trường mà không có thông tin kiểu hoặc không có deserializer phù hợp, quá trình đọc lại có thể thất bại hoặc tạo ra kiểu không đúng với kiểu mà Spring Security mong đợi.
+Jackson needs to know how to represent and reconstruct these types. If JSON contains only fields without type information or appropriate deserializers, reading it back can fail or produce types different from what Spring Security expects.
 
-Các module Spring Security cung cấp cấu hình Jackson dành cho một số kiểu framework. Chúng không tự động làm cho mọi class principal tùy chỉnh, mọi token bên thứ ba hoặc mọi object được đặt vào session trở nên tuần tự hóa được. Ứng dụng vẫn phải thiết kế các session attributes có kiểu rõ ràng và kiểm soát được.
+Spring Security modules supply Jackson configuration for a set of framework types. They do not automatically make every custom principal class, third-party token, or arbitrary object placed in the session serializable. The application must still design session attributes with clear, controlled types.
 
-## 2. Vị trí của ObjectMapper trong đường đi session
+## 2. Where ObjectMapper Sits in the Session Path
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` chuyển API `HttpSession` sang Spring Session repository. Với Redis repository, serializer chuyển các metadata và attributes thành dữ liệu Redis. Khi Spring Security lưu `SecurityContext`, serializer cần xử lý được object đó khi ghi và khi đọc.
+In a Servlet application, `SessionRepositoryFilter` delegates the `HttpSession` API to the Spring Session repository. With the Redis repository, the serializer converts metadata and attributes into Redis data. When Spring Security saves `SecurityContext`, the serializer must handle that object during both writes and reads.
 
 ```mermaid
 sequenceDiagram
@@ -32,44 +32,44 @@ sequenceDiagram
     participant Mapper as Jackson ObjectMapper
     participant Redis as Redis
 
-    Security->>Session: Lưu SPRING_SECURITY_CONTEXT
-    Session->>Repo: Lưu session attributes
+    Security->>Session: Save SPRING_SECURITY_CONTEXT
+    Session->>Repo: Save session attributes
     Repo->>Mapper: Serialize object attributes
-    Mapper->>Mapper: Áp dụng Security Jackson modules
-    Mapper-->>Repo: JSON có thông tin kiểu cần thiết
-    Repo->>Redis: Ghi dữ liệu session
-    Redis-->>Repo: Dữ liệu được lưu
+    Mapper->>Mapper: Apply Security Jackson modules
+    Mapper-->>Repo: JSON with required type information
+    Repo->>Redis: Write session data
+    Redis-->>Repo: Data persisted
 
-    Note over Redis,Mapper: Request sau hoặc instance khác đọc session
-    Repo->>Redis: Đọc dữ liệu session
-    Redis-->>Repo: JSON session attributes
+    Note over Redis,Mapper: Subsequent request or another instance reads session
+    Repo->>Redis: Read session data
+    Redis-->>Repo: Session attributes JSON
     Repo->>Mapper: Deserialize attributes
-    Mapper->>Mapper: Khôi phục kiểu Spring Security
-    Mapper-->>Repo: Object Java
-    Repo-->>Session: Cung cấp attributes cho request
+    Mapper->>Mapper: Restore Spring Security types
+    Mapper-->>Repo: Java objects
+    Repo-->>Session: Provide attributes for request
 ```
 
-Đây là mô hình khái niệm. Cấu trúc Redis và cách serializer được gọi phụ thuộc repository implementation và phiên bản Spring Session Data Redis. Điểm quan trọng là cấu hình mapper phải dùng nhất quán cho cả serialize lẫn deserialize.
+This is a conceptual model. The exact Redis structure and how the serializer is invoked depend on the repository implementation and Spring Session Data Redis version. The key point is that the mapper configuration must be used consistently for both serialization and deserialization.
 
-## 3. Chọn đúng dòng Jackson và Spring Security
+## 3. Choosing the Matching Jackson and Spring Security Line
 
-Trước khi viết cấu hình, xác định các phiên bản thực tế của Spring Boot, Spring Session, Spring Security và Jackson trong dependency graph. Không lấy một ví dụ cấu hình từ một major release rồi ghép tùy ý với các thư viện ở major release khác.
+Before writing configuration, identify the exact versions of Spring Boot, Spring Session, Spring Security, and Jackson in your dependency graph. Never copy a configuration snippet from one major release and mix it arbitrarily with libraries from another major release.
 
-| Thành phần | Điều cần đồng bộ |
+| Component | What Must Align |
 |---|---|
-| Spring Boot | BOM và dependency management quyết định các phiên bản tương thích được quản lý |
-| Spring Session | Repository implementation và serializer integration phải phù hợp với Spring Data Redis đang dùng |
-| Spring Security | Module Jackson phải thuộc dòng phát hành tương thích với các class Security được lưu trong session |
-| Jackson | Module, `ObjectMapper`, serializer và package API phải thuộc cùng dòng Jackson |
-| Custom principal | Class và serializer/mixin phải có mặt trên mọi instance đọc cùng session |
+| Spring Boot | BOM and dependency management govern compatible managed versions |
+| Spring Session | Repository implementation and serializer integration must match the active Spring Data Redis version |
+| Spring Security | Jackson modules must belong to the release line compatible with the Security classes stored in sessions |
+| Jackson | Modules, `ObjectMapper`, serializers, and package APIs must belong to the same Jackson line |
+| Custom principal | Classes and serializers/mixins must be present on every instance reading the same session |
 
-Với dòng Jackson 2, `ObjectMapper` thường nằm trong package `com.fasterxml.jackson.databind`, và module Spring Security quen thuộc được truy cập qua `SecurityJackson2Modules`. Các dòng framework mới có thể chuyển sang API hoặc package Jackson khác. Khi dự án dùng Jackson 3, không sao chép nguyên imports và cấu hình Jackson 2; hãy dùng module và hướng dẫn serialization tương ứng với đúng release Spring Security/Spring Session của dự án.
+In the Jackson 2 line, `ObjectMapper` typically resides in `com.fasterxml.jackson.databind`, and familiar Spring Security modules are accessed via `SecurityJackson2Modules`. Newer framework lines may move to different Jackson APIs or packages. When a project uses Jackson 3, do not copy Jackson 2 imports and configurations verbatim; follow the modules and serialization guidance for your project's exact Spring Security/Spring Session release.
 
-Trong dự án Spring Boot, ưu tiên để BOM của Boot quản lý phiên bản Spring Security, Spring Session, Spring Data Redis và Jackson. Nếu cần override một dependency, kiểm tra toàn bộ dependency graph để tránh có hai phiên bản Jackson hoặc Spring Security cùng xuất hiện trên classpath.
+In a Spring Boot project, prefer letting Boot's BOM manage Spring Security, Spring Session, Spring Data Redis, and Jackson versions. If you must override a dependency, inspect the full dependency graph to prevent two versions of Jackson or Spring Security from appearing on the classpath simultaneously.
 
-## 4. Đăng ký SecurityJackson2Modules với ObjectMapper
+## 4. Registering SecurityJackson2Modules with ObjectMapper
 
-Với ứng dụng đang dùng Jackson 2 và phiên bản Spring Security cung cấp API `SecurityJackson2Modules`, có thể lấy danh sách module phù hợp từ class loader rồi đăng ký vào mapper.
+For applications using Jackson 2 and a Spring Security release that provides `SecurityJackson2Modules`, you can retrieve the appropriate modules via the class loader and register them on the mapper.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -80,15 +80,15 @@ objectMapper.registerModules(
         SecurityJackson2Modules.getModules(getClass().getClassLoader()));
 ```
 
-`SecurityJackson2Modules.getModules(classLoader)` tìm các module Jackson dành cho những thành phần Spring Security hiện diện trên classpath. Vì vậy, danh sách module có thể khác nhau giữa hai ứng dụng nếu dependency Security khác nhau. Nếu ứng dụng dùng thêm OAuth2 Resource Server hoặc OAuth2 Client, hãy kiểm tra module tương ứng có sẵn trong dependency graph và được đăng ký theo hướng dẫn của release đang dùng.
+`SecurityJackson2Modules.getModules(classLoader)` discovers Jackson modules corresponding to the Spring Security components present on the classpath. Consequently, the module list can differ between two applications with different Security dependencies. If an application also uses OAuth2 Resource Server or OAuth2 Client, verify that the corresponding modules are present in the dependency graph and registered per your release's documentation.
 
-Đăng ký module giúp Jackson biết cách xử lý các kiểu Spring Security được hỗ trợ. Nó không phải là lệnh cho phép serialize tùy ý mọi object. Custom principal, custom `Authentication` hoặc thuộc tính session riêng vẫn cần được xử lý rõ ràng.
+Registering modules teaches Jackson how to handle supported Spring Security types. It is not permission to serialize arbitrary objects. Custom principals, custom `Authentication` types, or custom session attributes still need explicit handling.
 
-## 5. Cấu hình serializer JSON cho Spring Session Data Redis
+## 5. Configuring the JSON Serializer for Spring Session Data Redis
 
-Spring Session Data Redis có thể dùng một bean `RedisSerializer<Object>` làm serializer mặc định cho session attributes. Với các cấu hình hỗ trợ cơ chế tìm bean theo tên, tên thường dùng là `springSessionDefaultRedisSerializer`.
+Spring Session Data Redis can use a `RedisSerializer<Object>` bean as the default serializer for session attributes. In configurations supporting name-based bean lookup, the conventional name is `springSessionDefaultRedisSerializer`.
 
-Ví dụ dưới đây minh họa cấu hình Jackson 2. Các class được phép khôi phục qua polymorphic type metadata phải được giới hạn theo các kiểu thực tế mà ứng dụng cần lưu. Danh sách trong ví dụ là điểm bắt đầu cho một ứng dụng mẫu, không phải allowlist đầy đủ cho mọi loại Authentication.
+The example below illustrates a Jackson 2 configuration. Classes allowed to be restored via polymorphic type metadata must be restricted to the exact types your application needs to store. The list in the example is a starting point for a sample app, not an exhaustive allowlist for every `Authentication` kind.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -131,33 +131,33 @@ class SessionRedisSerializationConfiguration {
 }
 ```
 
-Thay `com.example.security.SessionPrincipal` bằng class principal thực tế nếu ứng dụng có lưu class đó. Bổ sung kiểu khác chỉ sau khi xác định rõ chúng có thể xuất hiện trong session và cần được khôi phục. Một số Authentication hoặc principal khác có thể cần module riêng, mixin hoặc serializer tùy chỉnh.
+Replace `com.example.security.SessionPrincipal` with your actual principal class if your application stores one. Add other types only after confirming they can appear in sessions and must be restored. Some other `Authentication` or principal implementations may need separate modules, mixins, or custom serializers.
 
-`GenericJackson2JsonRedisSerializer` cần thông tin kiểu để khôi phục object đa hình. Ví dụ cấu hình dùng `BasicPolymorphicTypeValidator` để giới hạn kiểu được chấp nhận. Không thay validator bằng cấu hình cho phép mọi subtype hoặc bật default typing rộng mà không có kiểm soát. Nếu ứng dụng đã có mapper được quản lý chung, không sửa mapper đó sau khi đã bắt đầu sử dụng; hãy tạo cấu hình serializer chuyên biệt cho Spring Session.
+`GenericJackson2JsonRedisSerializer` requires type information to restore polymorphic objects. The example configuration uses `BasicPolymorphicTypeValidator` to restrict accepted types. Do not replace the validator with a setup allowing every subtype or enabling broad default typing without controls. If the application already has a shared managed mapper, do not mutate it after it is in use; build a dedicated serializer configuration for Spring Session.
 
-API constructor và cách cấu hình default typing có thể thay đổi theo phiên bản Spring Data Redis/Jackson. Hãy đối chiếu đúng Javadoc và tài liệu của release đang dùng trước khi áp dụng đoạn code. Điều quan trọng là serializer phải hỗ trợ cả kiểu dữ liệu cần lưu lẫn chính sách polymorphic deserialization an toàn.
+Constructor APIs and default typing configuration can vary across Spring Data Redis/Jackson versions. Cross-check the exact Javadoc and documentation for your active release before adopting the snippet. What matters is that the serializer supports both the types you store and a safe polymorphic deserialization policy.
 
-## 6. Tại sao polymorphic type metadata cần được kiểm soát?
+## 6. Why Must Polymorphic Type Metadata Be Controlled?
 
-Một thuộc tính session được khai báo ở dạng `Object` có thể chứa nhiều implementation khác nhau. Ví dụ, một thuộc tính Authentication có thể là `UsernamePasswordAuthenticationToken`, `JwtAuthenticationToken` hoặc một loại token tùy chỉnh. Khi deserialize, Jackson cần biết implementation nào cần khởi tạo.
+A session attribute typed as `Object` can hold multiple implementations. For instance, an `Authentication` attribute might be `UsernamePasswordAuthenticationToken`, `JwtAuthenticationToken`, or a custom token class. When deserializing, Jackson needs to know which implementation to instantiate.
 
-Polymorphic type metadata có thể lưu tên kiểu cụ thể cùng dữ liệu object. Điều này giúp tái tạo object đúng kiểu, nhưng cũng tạo rủi ro nếu mapper chấp nhận tùy ý class name từ dữ liệu đầu vào. Nếu dữ liệu Redis bị sửa hoặc bị đầu độc, deserializer quá rộng có thể cố khởi tạo kiểu không mong muốn.
+Polymorphic type metadata stores the concrete type name alongside object data. While this restores the right object type, it creates risk if the mapper accepts arbitrary class names from input payloads. If Redis data is tampered with or poisoned, an overly permissive deserializer could attempt to instantiate unintended classes.
 
-Các nguyên tắc an toàn:
+Safety principles:
 
-- Chỉ cho phép các class cần thiết và đáng tin cậy; ưu tiên allowlist hẹp.
-- Không dùng `LaissezFaireSubTypeValidator` hoặc cơ chế chấp nhận mọi class cho dữ liệu session không hoàn toàn tin cậy.
-- Bảo vệ Redis bằng xác thực, TLS, network isolation và quyền truy cập tối thiểu; serializer an toàn không thay thế bảo vệ kho dữ liệu.
-- Không lưu password, access token hoặc credential thô trong session nếu không có nhu cầu rõ ràng. Spring Security có thể xóa credentials sau xác thực, nhưng ứng dụng cần xác nhận hành vi thực tế của Authentication đang dùng.
-- Không deserialize dữ liệu Redis do nguồn ngoài kiểm soát hoặc dữ liệu được import từ môi trường không tin cậy.
+- Allow only necessary, trusted classes; prefer a narrow allowlist.
+- Never use `LaissezFaireSubTypeValidator` or an allow-all mechanism for session data that is not completely trusted.
+- Protect Redis with authentication, TLS, network isolation, and least-privilege access; a safe serializer does not replace securing the data store.
+- Do not store raw passwords, access tokens, or credentials in sessions unless clearly required. Spring Security may erase credentials after authentication, though applications must verify the actual behavior of the `Authentication` in use.
+- Never deserialize Redis data controlled by external sources or imported from untrusted environments.
 
-`SecurityJackson2Modules` cung cấp cấu hình cho các kiểu Spring Security mà module hỗ trợ; nó không thay thế polymorphic type validator. Hai phần giải quyết hai vấn đề khác nhau: module giúp Jackson hiểu cấu trúc Security, validator giới hạn những subtype được phép khôi phục.
+`SecurityJackson2Modules` supplies configuration for the Spring Security types supported by the modules; it does not replace a polymorphic type validator. The two solve different problems: modules teach Jackson Security structures, while the validator restricts which subtypes may be instantiated.
 
-## 7. Xử lý custom principal và Authentication
+## 7. Handling Custom Principals and Authentication
 
-Nhiều ứng dụng dùng một class principal riêng để mang user ID, tenant, display name hoặc thông tin nghiệp vụ. Nếu class đó được đặt trong `Authentication` và `SecurityContext` được lưu vào session, class principal cũng phải tuần tự hóa được.
+Many applications use a custom principal class to carry user ID, tenant, display name, or domain attributes. If that class is placed in `Authentication` and `SecurityContext` is saved in the session, the principal class must also be serializable.
 
-Ví dụ DTO principal ổn định:
+Example stable principal DTO:
 
 ```java
 import java.io.Serializable;
@@ -169,85 +169,85 @@ public record SessionPrincipal(
 }
 ```
 
-Record trên là ví dụ một principal nhỏ, chỉ chứa dữ liệu cần cho request. Khi dùng Jackson, kiểm tra phiên bản Jackson và cấu hình record support trong dự án. Nếu class cần constructor hoặc property mapping riêng, có thể bổ sung `@JsonCreator`, `@JsonProperty`, mixin hoặc custom serializer/deserializer.
+The record above illustrates a compact principal holding only data required per request. When using Jackson, verify your Jackson version and record-support settings in the project. If a class needs custom constructors or property mapping, add `@JsonCreator`, `@JsonProperty`, mixins, or custom serializers/deserializers.
 
-Tránh đặt trực tiếp JPA entity, service, repository, request object hoặc object chứa credential vào principal. Những object này có thể có vòng tham chiếu, lazy proxy, dữ liệu quá lớn hoặc phụ thuộc class loader. Thay vào đó, lưu một principal DTO có schema ổn định và tải dữ liệu nghiệp vụ qua service khi cần.
+Avoid putting JPA entities, services, repositories, request objects, or credential-bearing objects directly inside a principal. Those objects can carry circular references, lazy proxies, excessive payloads, or classloader dependencies. Instead, store a principal DTO with a stable schema and load business data through a service when needed.
 
-Với custom `Authentication`, cần quyết định rõ:
+For a custom `Authentication`, decide clearly:
 
-1. Class có thực sự cần tồn tại trong session hay có thể lưu một representation nhỏ hơn?
-2. Những trường nào được serialize và trường nào phải loại bỏ?
-3. Constructor/deserializer có thể tái tạo object mà không cần gọi dịch vụ bên ngoài không?
-4. Class có mặt ở mọi instance và tương thích qua rolling deployment không?
-5. Class có nằm trong allowlist của polymorphic validator không?
+1. Does the class actually need to live in the session, or can a smaller representation be stored?
+2. Which fields should be serialized and which must be excluded?
+3. Can the constructor/deserializer reconstruct the object without calling external services?
+4. Is the class available on every instance and compatible across rolling deployments?
+5. Is the class listed in the polymorphic validator's allowlist?
 
-Nếu một class thay đổi thường xuyên, cân nhắc tách DTO session ổn định khỏi model nghiệp vụ thay đổi nhanh.
+If a class changes frequently, consider separating a stable session DTO from the fast-changing domain model.
 
-## 8. Các module khác của Spring Security
+## 8. Other Spring Security Modules
 
-`SecurityJackson2Modules` có thể phát hiện các module Security hiện diện trên classpath. Các module cụ thể phụ thuộc dependency và release. Một ứng dụng chỉ dùng username/password có tập kiểu cần xử lý khác với ứng dụng dùng OAuth2 Login, OAuth2 Resource Server, SAML hoặc các cơ chế xác thực mở rộng.
+`SecurityJackson2Modules` can detect Security modules present on the classpath. Exact modules depend on dependencies and release versions. An app using only username/password login has a different set of types than an app using OAuth2 Login, OAuth2 Resource Server, SAML, or extended authentication mechanisms.
 
-| Nhóm tính năng | Kiểu dữ liệu có thể xuất hiện | Điều cần kiểm tra |
+| Feature Group | Possible Data Types | What to Check |
 |---|---|---|
-| Form login / username-password | `SecurityContext`, `UsernamePasswordAuthenticationToken`, `UserDetails`, authorities | Module core, custom principal và credentials đã được xử lý |
-| OAuth2 Client / Login | OAuth2 authentication, authorized client hoặc principal liên quan | Module phụ thuộc OAuth2 có mặt và tương thích phiên bản |
-| OAuth2 Resource Server | JWT hoặc bearer token authentication | Kiểu token, claims và module liên quan có thể serialize/deserialize |
-| Custom authentication | Class `Authentication` do ứng dụng định nghĩa | Custom serializer/mixin, type validator và class availability |
+| Form login / username-password | `SecurityContext`, `UsernamePasswordAuthenticationToken`, `UserDetails`, authorities | Core module, custom principal, and whether credentials were cleared |
+| OAuth2 Client / Login | OAuth2 authentication, authorized client, or related principals | OAuth2-dependent modules are present and version-compatible |
+| OAuth2 Resource Server | JWT or bearer token authentication | Token types, claims, and related modules can serialize/deserialize |
+| Custom authentication | Application-defined `Authentication` class | Custom serializer/mixin, type validator, and class availability |
 
-Không giả định mọi module đều được đăng ký chỉ vì `spring-security-core` có mặt. Hãy kiểm tra classpath, module discovery và bài kiểm thử round-trip cho đúng Authentication mà ứng dụng thực sự dùng. Tránh thêm dependency tùy tiện chỉ để làm một lỗi deserialize biến mất; trước tiên xác định kiểu cụ thể gây lỗi và module tương ứng theo tài liệu release.
+Never assume every module is registered simply because `spring-security-core` is present. Inspect the classpath, module discovery, and round-trip tests for the exact `Authentication` your app actually uses. Avoid blindly adding dependencies just to silence a deserialization error; first identify the exact failing type and its corresponding module in your release docs.
 
-## 9. Khác biệt giữa Jackson 2 và các dòng Jackson mới
+## 9. Differences Between Jackson 2 and Newer Jackson Lines
 
-Các ví dụ `SecurityJackson2Modules` và `GenericJackson2JsonRedisSerializer` trong bài này dành cho hệ sinh thái Jackson 2. Dòng framework mới có thể thay đổi package, module name, serializer class hoặc cách cấu hình polymorphic typing. Khi nâng cấp Spring Boot/Spring Security, không chỉ thay version dependency mà cần xem lại toàn bộ đường đi serialize.
+The `SecurityJackson2Modules` and `GenericJackson2JsonRedisSerializer` examples here target the Jackson 2 ecosystem. Newer framework lines may change package names, module names, serializer classes, or polymorphic typing configuration. When upgrading Spring Boot/Spring Security, do not just bump dependency versions—review the entire serialization path.
 
-Quy trình nâng cấp an toàn:
+Safe upgrade process:
 
-1. Xác định Jackson major version do Spring Boot BOM quản lý.
-2. Xác định Spring Security release cung cấp module Jackson tương ứng.
-3. Kiểm tra serializer class và API `ObjectMapper` của major version đó.
-4. Chuyển đổi cấu hình type metadata/validator theo API mới; không mang nguyên imports Jackson 2 sang Jackson 3.
-5. Tạo session bằng phiên bản cũ, đọc bằng phiên bản mới trong test tương thích nếu rolling deployment yêu cầu.
-6. Tạo session bằng phiên bản mới, đọc bằng phiên bản cũ nếu quá trình rollback cần hỗ trợ chiều ngược lại.
-7. Chỉ triển khai khi cả hai chiều tương thích cần thiết đã được kiểm chứng hoặc đã có kế hoạch buộc người dùng đăng nhập lại.
+1. Identify the Jackson major version managed by the Spring Boot BOM.
+2. Identify the Spring Security release providing the matching Jackson modules.
+3. Check the serializer classes and `ObjectMapper` APIs for that major version.
+4. Adapt type metadata/validator setup to the new API; never carry Jackson 2 imports straight into Jackson 3.
+5. Create sessions with the old version and read them with the new version in compatibility tests if rolling deployments require it.
+6. Create sessions with the new version and read them with the old version if rollback requires backward compatibility.
+7. Deploy only after required compatibility directions are verified or a plan exists to force re-authentication.
 
-Không nên đoán tên module hoặc artifact chỉ từ tên package. Hãy dùng dependency management và tài liệu chính thức của phiên bản Spring Security đang được ứng dụng sử dụng.
+Do not guess module or artifact names from package names alone. Rely on dependency management and official documentation for your application's exact Spring Security version.
 
-## 10. Tính tương thích dữ liệu qua nhiều instance
+## 10. Data Compatibility Across Multiple Instances
 
-Trong môi trường nhiều instance, mọi node đọc cùng session từ Redis. Nếu node A serialize bằng một ObjectMapper còn node B deserialize bằng mapper khác, session có thể đọc được ở A nhưng lỗi khi request chuyển sang B.
+In a multi-instance environment, every node reads the same sessions from Redis. If node A serializes with one `ObjectMapper` while node B deserializes with another mapper, a session may succeed on A but fail when a request routes to B.
 
-Các yếu tố cần đồng bộ:
+Elements that must be synchronized:
 
-- Spring Security modules và version của chúng.
-- Jackson major version, module versions và serializer implementation.
-- Type metadata property và polymorphic validator.
-- Custom principal classes, mixins và serializer/deserializer.
-- Quy tắc đặt tên property, xử lý null, enum và ngày giờ.
-- Namespace Redis và cấu hình repository.
+- Spring Security modules and their versions.
+- Jackson major version, module versions, and serializer implementation.
+- Type metadata property and polymorphic validator.
+- Custom principal classes, mixins, and serializers/deserializers.
+- Property naming rules, null handling, enums, and date/time formats.
+- Redis namespace and repository configuration.
 
-Khi rolling deployment, phiên được ghi bởi phiên bản mới có thể được đọc bởi phiên bản cũ đang còn phục vụ traffic. Nếu format không tương thích, người dùng có thể bị lỗi request hoặc buộc đăng nhập lại. Có thể xử lý bằng cách duy trì schema tương thích trong giai đoạn chuyển tiếp, dùng DTO có version, tách namespace theo version hoặc chủ động hết hạn session trong một đợt nâng cấp có kế hoạch.
+During rolling deployments, a session written by the new version may be read by an older version still serving traffic. If formats are incompatible, users may suffer request failures or forced re-logins. Handle this by keeping schemas compatible during transition, using versioned DTOs, separating namespaces by version, or proactively invalidating sessions in a planned upgrade.
 
-Đừng đổi serializer trên một node đơn lẻ rồi để các node khác dùng serializer cũ trong khi cùng đọc/ghi một namespace Redis, trừ khi đã chứng minh hai định dạng tương thích.
+Never change the serializer on a single node while leaving other nodes on the old serializer reading/writing the same Redis namespace unless bidirectional compatibility is proven.
 
-## 11. Lỗi thường gặp khi deserialize SecurityContext
+## 11. Common Errors When Deserializing SecurityContext
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `InvalidTypeIdException` | Type metadata thiếu, class không nằm trong validator hoặc mapper không biết subtype | Kiểm tra JSON schema/type metadata, validator và module được đăng ký |
-| `ClassNotFoundException` | Class principal/token không có trên classpath của instance đọc | Đồng bộ dependency và class deployment giữa các node |
-| `InvalidDefinitionException` | Không có constructor/property mapping phù hợp hoặc thiếu serializer | Dùng DTO ổn định, `@JsonCreator`, mixin hoặc serializer phù hợp |
-| `NoSuchMethodError` hoặc `NoClassDefFoundError` | Lệch version Spring Security/Jackson hoặc dependency bị override | Kiểm tra dependency tree và BOM |
-| Đọc được ở node này nhưng lỗi ở node khác | Mapper, module, allowlist hoặc classpath giữa instance khác nhau | So sánh cấu hình runtime và test đọc chéo node |
-| Principal bị thiếu trường sau khi đọc | JSON property naming hoặc schema thay đổi | Kiểm tra version dữ liệu, naming strategy và tương thích DTO |
-| Lỗi khi rolling deployment | Phiên bản mới ghi format mà node cũ không hiểu | Dùng schema tương thích, migration hoặc kế hoạch invalidation session |
+| `InvalidTypeIdException` | Missing type metadata, class absent from validator, or mapper unaware of subtype | Inspect JSON schema/type metadata, validator, and registered modules |
+| `ClassNotFoundException` | Principal/token class missing from reading instance's classpath | Synchronize dependencies and deployed classes across nodes |
+| `InvalidDefinitionException` | No suitable constructor/property mapping or missing serializer | Use a stable DTO, `@JsonCreator`, mixins, or a custom serializer |
+| `NoSuchMethodError` or `NoClassDefFoundError` | Spring Security/Jackson version mismatch or overridden dependency | Inspect dependency tree and BOM |
+| Reads on one node but fails on another | Divergent mappers, modules, allowlists, or classpaths across instances | Compare runtime configs and run cross-node read tests |
+| Principal missing fields after restoration | JSON property naming or schema changed | Check data version, naming strategy, and DTO compatibility |
+| Failures during rolling deployment | New version writes a format old nodes cannot understand | Use compatible schemas, migration, or a session invalidation plan |
 
-Khi log lỗi, chỉ ghi loại exception, tên class cần thiết và mã tương quan đã lọc. Không ghi toàn bộ JSON session, cookie hoặc session ID vào log. Một payload lỗi có thể chứa principal, quyền, thông tin người dùng hoặc credential.
+When logging errors, record only the exception type, relevant class name, and a sanitized correlation ID. Never log full session JSON, cookies, or session IDs. A failing payload can contain principals, authorities, user details, or credentials.
 
-## 12. Kiểm thử serializer độc lập
+## 12. Testing the Serializer Standalone
 
-Trước khi kiểm thử qua HTTP, hãy kiểm tra serializer round-trip cho các kiểu thực tế được lưu. Bài kiểm thử này giúp phân biệt lỗi Jackson với lỗi Redis, cookie hoặc filter.
+Before testing over HTTP, test round-trip serialization for the actual stored types. This separates Jackson issues from Redis, cookie, or filter issues.
 
-Ví dụ khung kiểm thử với Jackson 2:
+Example test harness with Jackson 2:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -288,54 +288,54 @@ class SessionSecuritySerializationTests {
 }
 ```
 
-Đây là khung minh họa; constructor hoặc factory method của `UsernamePasswordAuthenticationToken`, allowlist và serializer API cần phù hợp với phiên bản Spring Security/Jackson thực tế. Nếu validator yêu cầu kiểu collection hoặc principal cụ thể, bổ sung chính xác kiểu đó sau khi kiểm tra dữ liệu test. Không nới validator thành chấp nhận mọi subtype chỉ để test chạy qua.
+This is an illustrative harness; the `UsernamePasswordAuthenticationToken` constructor or factory method, allowlist, and serializer API must match your actual Spring Security/Jackson version. If the validator requires a specific collection or principal type, add that exact type after inspecting the test payload. Never loosen the validator to accept all subtypes just to make tests pass.
 
-Nên bổ sung các ca kiểm thử:
+Recommended additional test cases:
 
-1. Serialize/deserialize `SecurityContext` chứa Authentication chuẩn.
-2. Round-trip custom principal và custom authorities.
-3. Kiểm tra dữ liệu có ngày giờ, enum hoặc kiểu Java bổ sung nếu session sử dụng.
-4. Xác nhận type không nằm trong allowlist bị từ chối.
-5. Xác nhận credentials hoặc trường nhạy cảm không được lưu nếu chính sách yêu cầu loại bỏ.
-6. Đọc dữ liệu fixture được tạo bởi phiên bản ứng dụng trước.
+1. Serialize/deserialize `SecurityContext` containing standard `Authentication`.
+2. Round-trip custom principals and custom authorities.
+3. Verify payloads containing dates/times, enums, or additional Java types if used by sessions.
+4. Confirm types outside the allowlist are rejected.
+5. Confirm credentials or sensitive fields are excluded if policy mandates stripping them.
+6. Read fixtures generated by the previous application version.
 
-## 13. Kiểm thử tích hợp với Spring Session và Redis
+## 13. Integration Testing with Spring Session and Redis
 
-Serializer unit test chưa chứng minh filter, repository và cookie hoạt động cùng nhau. Kiểm thử tích hợp nên khởi động ứng dụng với Redis thử nghiệm, đăng nhập bằng filter chain thật và gửi lại cookie session trong request tiếp theo.
+Standalone serializer unit tests do not prove that filters, repositories, and cookies work together. Integration tests should start the app against a test Redis instance, log in through the real filter chain, and replay the session cookie on subsequent requests.
 
-Kịch bản cơ bản:
+Baseline scenario:
 
-1. Khởi động Redis test instance và ứng dụng dùng Spring Session Data Redis.
-2. Xác thực bằng cơ chế Spring Security thực tế.
-3. Xác nhận response phát hành cookie session và `SecurityContext` được lưu trong session.
-4. Gửi request kế tiếp kèm cookie; xác nhận principal và authorities được khôi phục đúng.
-5. Gửi request sang instance thứ hai dùng cùng Redis và cùng serializer; xác nhận SecurityContext vẫn đọc được.
-6. Kiểm tra logout/invalidate làm session không còn được sử dụng.
-7. Thử đọc session được tạo từ fixture phiên bản trước trong giai đoạn rolling deployment.
-8. Kiểm tra payload lỗi không bị ghi đầy đủ vào log.
+1. Start a test Redis instance and the app configured with Spring Session Data Redis.
+2. Authenticate using the real Spring Security mechanism.
+3. Verify the response issues a session cookie and `SecurityContext` is persisted in the session.
+4. Send a follow-up request with the cookie; verify principal and authorities restore accurately.
+5. Send a request to a second instance sharing the same Redis and serializer; verify `SecurityContext` remains readable.
+6. Test logout/invalidation so the session can no longer be used.
+7. Try reading a session from a prior-version fixture representing a rolling deployment window.
+8. Verify error payloads are not logged in full.
 
-Không chỉ tạo một `SecurityContext` thủ công trong test rồi kết luận tích hợp Spring Security hoàn chỉnh. Luồng đăng nhập thật có thể dùng loại Authentication, principal và module khác với object được tạo thủ công.
+Do not merely construct a `SecurityContext` manually in a test and conclude Spring Security integration is complete. Real login flows may produce different `Authentication` classes, principals, and module requirements than hand-constructed objects.
 
-## 14. Quy trình xử lý khi nâng cấp hoặc đổi serializer
+## 14. Process for Upgrading or Changing the Serializer
 
-Thay serializer có thể làm các session đang tồn tại không đọc được. Trước khi triển khai:
+Changing the serializer can render existing sessions unreadable. Before deploying:
 
-- Lập danh sách kiểu attributes thực tế được lưu trong session, nhất là SecurityContext và principal.
-- Xác nhận mapper cũ và mới đọc được dữ liệu cần thiết.
-- Thử rolling deployment với ít nhất hai phiên bản ứng dụng trong môi trường staging.
-- Kiểm tra phiên bản Jackson và Spring Security thực tế ở từng instance.
-- Nếu không thể duy trì tương thích, chọn thời điểm invalidation session và thông báo/chuẩn bị luồng đăng nhập lại.
-- Không xóa trực tiếp key Redis theo phỏng đoán cấu trúc nội bộ; dùng API Spring Session hoặc kế hoạch namespace migration.
-- Theo dõi deserialize errors và tỷ lệ người dùng phải xác thực lại sau khi triển khai.
+- Inventory the actual attribute types stored in sessions, especially `SecurityContext` and principals.
+- Verify both old and new mappers can read the required data.
+- Rehearse rolling deployment with at least two application versions in staging.
+- Verify the actual Jackson and Spring Security versions on every instance.
+- If compatibility cannot be maintained, schedule session invalidation and prepare the re-authentication flow.
+- Do not delete Redis keys directly by guessing internal key layouts; use Spring Session APIs or a namespace migration plan.
+- Monitor deserialization errors and user re-authentication rates after deployment.
 
-## 15. Nguyên tắc cần nhớ
+## 15. Key Takeaways
 
-- Spring Session lưu session attributes; nếu Spring Security lưu `SecurityContext` trong session, serializer phải xử lý được các kiểu Security bên trong.
-- Với Jackson 2, đăng ký các module phù hợp qua `SecurityJackson2Modules.getModules(classLoader)` khi release Spring Security cung cấp API đó.
-- Dùng serializer bean mà Spring Session Data Redis nhận diện, thường là `springSessionDefaultRedisSerializer`, và xác nhận đúng tên theo phiên bản.
-- Polymorphic type metadata cần thiết cho một số object đa hình nhưng phải đi cùng validator allowlist hẹp.
-- Module Spring Security không tự xử lý mọi custom principal hoặc mọi Authentication của bên thứ ba.
-- Giữ Spring Boot, Spring Session, Spring Security, Spring Data Redis và Jackson trên các phiên bản tương thích.
-- Mọi instance phải dùng mapper, module, validator và custom classes tương thích khi chia sẻ cùng Redis namespace.
-- Kiểm thử round-trip SecurityContext, custom principal, kiểu bị cấm, dữ liệu phiên bản cũ và request qua nhiều instance.
-- Không log raw session ID, cookie hoặc JSON session; tránh lưu credentials không cần thiết trong session.
+- Spring Session persists session attributes; if Spring Security stores `SecurityContext` in the session, the serializer must handle the Security types inside.
+- With Jackson 2, register the appropriate modules via `SecurityJackson2Modules.getModules(classLoader)` when your Spring Security release provides that API.
+- Use the serializer bean recognized by Spring Session Data Redis—typically `springSessionDefaultRedisSerializer`—and confirm the exact name for your version.
+- Polymorphic type metadata is needed for certain polymorphic objects, yet must be paired with a narrow allowlist validator.
+- Spring Security modules do not automatically handle every custom principal or third-party `Authentication`.
+- Keep Spring Boot, Spring Session, Spring Security, Spring Data Redis, and Jackson on compatible versions.
+- Every instance must share compatible mappers, modules, validators, and custom classes when sharing a Redis namespace.
+- Test round-trips for `SecurityContext`, custom principals, disallowed types, prior-version data, and cross-instance requests.
+- Never log raw session IDs, cookies, or session JSON; avoid storing unnecessary credentials in sessions.

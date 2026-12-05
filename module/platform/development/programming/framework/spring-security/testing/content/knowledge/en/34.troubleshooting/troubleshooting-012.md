@@ -1,49 +1,49 @@
-# Reactive test chưa subscribe hoặc thiếu Reactor Context
+# Reactive Test Did Not Subscribe or Lacks Reactor Context
 
-Trong kiểm thử Spring Security Reactive, có hai lỗi nhìn bề ngoài khá giống nhau: test không nhận được dữ liệu mong đợi, không thấy service/repository được gọi, hoặc một request đáng lẽ được phép lại bị từ chối. Nhưng nguyên nhân có thể hoàn toàn khác:
+In Spring Security Reactive testing, two failures can look similar on the surface: the test does not receive expected data, the service/repository never appears to run, or an allowed request is denied. Yet the root causes can be completely different:
 
-1. **Publisher chưa được subscribe:** code bên trong `Mono`/`Flux` chưa thực thi, nên assertion về side effect, bảo mật hay luồng lỗi chưa kiểm tra được điều gì.
-2. **Publisher đã được subscribe nhưng thiếu hoặc sai Reactor Context:** luồng đã chạy, song `ReactiveSecurityContextHolder` không thấy `Authentication` của request/subscription. Kết quả có thể là `Mono.empty()`, một exception phân quyền, hoặc principal không đúng.
+1. **The publisher was never subscribed to:** code inside `Mono`/`Flux` has not executed yet, so assertions on side effects, security, or error flows have not verified anything.
+2. **The publisher was subscribed to, yet Reactor Context is missing or wrong:** the flow ran, yet `ReactiveSecurityContextHolder` sees no `Authentication` for that request/subscription. The result can be `Mono.empty()`, an authorization exception, or the wrong principal.
 
-Đây là bài **“Reactive test chưa subscribe hoặc thiếu Reactor Context”** thuộc chương **Chẩn đoán sự cố** của module **SPRING_SECURITY_TESTING**. Mục tiêu của module là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive, qua `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các helper JWT/OAuth2/OIDC. Bài này tập trung vào WebFlux/Reactor nhưng cũng chỉ ra những thói quen từ Servlet dễ gây nhầm lẫn khi chuyển sang Reactive.
+This is the lesson **"Reactive Test Did Not Subscribe or Lacks Reactor Context"** in the **Troubleshooting** chapter of the **SPRING_SECURITY_TESTING** module. The module aims to verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks, through `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and JWT/OAuth2/OIDC helpers. This lesson focuses on WebFlux/Reactor while also highlighting Servlet habits that cause confusion when moving to Reactive.
 
-Sau khi học, bạn phải biết **publisher nào đã được subscribe**, **ngữ cảnh bảo mật nào được đưa vào subscription đó**, **filter/method security nào thực sự chạy**, và vì sao một test xanh với authentication giả không chứng minh được giao thức xác thực thực tế.
+After studying this lesson, you should know **which publisher was subscribed to**, **which security context was placed on that subscription**, **which filters/method security actually executed**, and why a passing test with mock authentication does not prove the real authentication protocol.
 
-## 1. Chẩn đoán nhanh: chưa chạy hay chạy mà không có identity?
+## 1. Quick Diagnosis: Never Ran or Ran Without Identity?
 
 ```mermaid
 flowchart TD
-    A["Test không nhận kết quả bảo mật như mong đợi"] --> B{"Đã có terminal subscription?"}
-    B -->|"Chưa"| C["Chỉ tạo Mono/Flux hoặc WebTestClient request spec"]
-    C --> D["StepVerifier.verify / WebTestClient.exchange / subscriber thực"]
-    B -->|"Có"| E{"Reactor Context có Authentication?"}
-    E -->|"Không"| F["Kiểm tra mockUser, @WithMockUser listener, contextWrite"]
-    E -->|"Có"| G{"Authority, filter chain, proxy đúng?"}
-    G -->|"Không"| H["Kiểm tra @Import security config, @PreAuthorize, JWT converter"]
-    G -->|"Có"| I["Kiểm tra service, repository, timeout và assertion"]
+    A["Test does not get expected security outcome"] --> B{"Was there a terminal subscription?"}
+    B -->|"No"| C["Only created Mono/Flux or WebTestClient request spec"]
+    C --> D["StepVerifier.verify / WebTestClient.exchange / real subscriber"]
+    B -->|"Yes"| E{"Does Reactor Context hold Authentication?"}
+    E -->|"No"| F["Check mockUser, @WithMockUser listener, contextWrite"]
+    E -->|"Yes"| G{"Are authorities, filter chain, and proxy right?"}
+    G -->|"No"| H["Check @Import security config, @PreAuthorize, JWT converter"]
+    G -->|"Yes"| I["Check service, repository, timeouts, and assertions"]
     D --> E
 ```
 
-| Dấu hiệu | Nguyên nhân có thể | Bước kiểm tra đầu tiên |
+| Symptom | Possible cause | First check |
 | --- | --- | --- |
-| `Mono` được tạo nhưng `doOnNext`/repository không chạy | Không subscribe, không có terminal operation | Dùng `StepVerifier.create(...).verify...` |
-| `StepVerifier.create(...)` đã viết nhưng test kết thúc ngay | Chưa gọi `verifyComplete()`/`verify()`/terminal verification | Hoàn tất StepVerifier |
-| `Mono.empty()` khi đọc username | `ReactiveSecurityContextHolder.getContext()` không có context | Gắn authentication bằng `contextWrite` đúng subscription |
-| `@WithMockUser` có nhưng method security vẫn deny | Thiếu Spring Security Test Reactor listener, proxy hoặc context scope | Xem `@SpringJUnitConfig` và listeners |
-| `WebTestClient` thiếu auth dù đã tạo `mockUser()` | Client chưa bind security, mutator đặt sai client hoặc không gọi `exchange()` | Kiểm tra client setup và request thực |
-| `403` thay vì `200` | User có authentication nhưng thiếu authority; hoặc CSRF | Đọc rules và authority thực tế |
-| `401` thay vì `200` | Authentication chưa có/không hợp lệ theo entry point | Kiểm tra request helper hoặc HTTP credential |
-| `@PreAuthorize` không hề từ chối | Service bị mock, gọi qua `new`, thiếu proxy hoặc chưa subscribe | Test service bean thật qua Spring |
-| `ReactiveSecurityContextHolder` đọc đúng ở bước đầu rồi mất ở một nhánh | Detached `subscribe()`, pipeline không compose hoặc context bị thay | Quan sát subscription và `contextWrite` |
-| `Thread.sleep` khiến test lúc xanh lúc đỏ | Đồng bộ sai cách với async publisher | Dùng StepVerifier/scheduler test |
+| `Mono` created yet `doOnNext`/repository never runs | Never subscribed, no terminal operation | Use `StepVerifier.create(...).verify...` |
+| `StepVerifier.create(...)` written yet test finishes immediately | Forgot `verifyComplete()`/`verify()`/terminal verification | Complete the `StepVerifier` chain |
+| `Mono.empty()` when reading username | `ReactiveSecurityContextHolder.getContext()` has no context | Attach authentication via `contextWrite` on the right subscription |
+| `@WithMockUser` present yet method security still denies | Missing Spring Security Test Reactor listener, proxy, or context scope | Check `@SpringJUnitConfig` and listeners |
+| `WebTestClient` lacks auth despite `mockUser()` | Client not wired with security, mutator placed on wrong client, or `exchange()` omitted | Check client setup and actual request |
+| `403` instead of `200` | User is authenticated yet lacks authority; or CSRF | Read rules and actual authorities |
+| `401` instead of `200` | Authentication absent/invalid per entry point | Check request helpers or HTTP credentials |
+| `@PreAuthorize` never denies | Service mocked, instantiated with `new`, missing proxy, or unsubscribed | Test real Spring service bean |
+| `ReactiveSecurityContextHolder` works initially then vanishes in a branch | Detached `subscribe()`, uncomposed pipeline, or overwritten context | Inspect subscriptions and `contextWrite` |
+| `Thread.sleep` causes flaky pass/fail | Wrong synchronization for async publisher | Use `StepVerifier`/test scheduler |
 
-**Đừng chẩn đoán chỉ bằng status.** Một `403` do thiếu CSRF khác với `403` do thiếu authority; một request không có `Authentication` khác với request có identity nhưng scope sai. Tương tự, một `Mono.empty()` có thể do thiếu context, do repository không tìm thấy dữ liệu hoặc do publisher được lập trình trả empty.
+**Do not diagnose from status codes alone.** A `403` from missing CSRF differs from a `403` from missing authority; a request without `Authentication` differs from an authenticated request with the wrong scope. Likewise, `Mono.empty()` can result from missing context, a repository finding no record, or a publisher programmed to return empty.
 
-## 2. Cold publisher: tạo Mono không đồng nghĩa code đã chạy
+## 2. Cold Publishers: Creating a Mono Does Not Mean Code Ran
 
-Phần lớn publisher Reactor dùng trong Spring WebFlux là **cold**: chúng mô tả công việc sẽ được thực thi khi có subscription. Nếu service trả `Mono<Void>` nhưng test không subscribe, phần việc bên trong `Mono.defer`, `Mono.fromRunnable`, `flatMap` hoặc các operator tương tự có thể chưa xảy ra.
+Most Reactor publishers used in Spring WebFlux are **cold**: they describe work to execute upon subscription. If a service returns `Mono<Void>` and the test never subscribes, work inside `Mono.defer`, `Mono.fromRunnable`, `flatMap`, or similar operators may never happen.
 
-Xét ví dụ:
+Consider this example:
 
 ```java
 final class AuditService {
@@ -63,7 +63,7 @@ final class AuditService {
 }
 ```
 
-Test sai mục tiêu:
+Test missing the mark:
 
 ```java
 @Test
@@ -75,13 +75,13 @@ void publisherWasOnlyCreated() {
     assertThat(result).isNotNull();
     assertThat(service.numberOfRecords()).isZero();
 
-    // Không có subscription, nên audit chưa được ghi.
+    // No subscription, so the audit was never recorded.
 }
 ```
 
-Đây không phải bằng chứng cơ chế audit đã chạy hay đã bị chặn bởi authorization. Nó chỉ chứng minh một publisher được trả về.
+This is not evidence that the audit mechanism ran or was blocked by authorization. It only proves a publisher was returned.
 
-Test có subscription thực:
+Test with a real subscription:
 
 ```java
 @Test
@@ -99,27 +99,27 @@ void publisherRunsWhenSubscribed() {
 }
 ```
 
-`StepVerifier.verifyComplete()` **subscribe, chờ tín hiệu và kiểm tra kết thúc**. Sau đó mới assert tác dụng phụ. Nếu business operation trả giá trị, ưu tiên `expectNext(...)` hoặc `assertNext(...)` để vừa chứng minh publisher chạy vừa kiểm tra dữ liệu đúng.
+`StepVerifier.verifyComplete()` **subscribes, awaits signals, and checks completion**. Only afterward should you assert side effects. When a business operation returns a value, prefer `expectNext(...)` or `assertNext(...)` to prove both that the publisher ran and that it emitted the right data.
 
-### 2.1. Những thao tác nào thật sự subscribe?
+### 2.1. Which Operations Actually Subscribe?
 
-| Cách dùng | Có bắt đầu subscription? | Lưu ý |
+| Usage | Starts a subscription? | Note |
 | --- | :---: | --- |
-| `Mono<String> mono = service.call()` | Không nhất thiết | Method có thể chạy code eager khi tạo publisher; cần xét implementation |
-| `StepVerifier.create(mono)` | Chưa cho đến khi verification bắt đầu | Cần `verify()` hoặc một phương thức `verify...()` |
-| `StepVerifier.create(mono).expectNext("x").verifyComplete()` | Có | Tạo subscription và kiểm tra event |
-| `mono.block()` | Có | Blocking; chỉ dùng ở ranh giới phù hợp, không trong Netty event loop |
-| `mono.subscribe()` | Có | Tạo subscription riêng; khó kiểm soát assertion/lifecycle |
-| `WebTestClient.get().uri(...)` | Chưa gửi request | Cần `exchange()` hoặc terminal request operation |
-| `WebTestClient.get().uri(...).exchange()` | Có | Gửi HTTP request và nhận response spec |
-| Controller WebFlux trả `Mono` cho runtime | Runtime subscribe | Kiểm thử HTTP phải thực sự `exchange()` |
-| `Mono.just(expensiveCall())` | `expensiveCall()` chạy eager | Không được khái quát “mọi thứ chỉ chạy khi subscribe” |
+| `Mono<String> mono = service.call()` | Not necessarily | Method may run eager code while building the publisher; check implementation |
+| `StepVerifier.create(mono)` | Not until verification starts | Needs `verify()` or a `verify...()` method |
+| `StepVerifier.create(mono).expectNext("x").verifyComplete()` | Yes | Creates subscription and asserts events |
+| `mono.block()` | Yes | Blocking; use only at appropriate boundaries, never inside Netty event loops |
+| `mono.subscribe()` | Yes | Creates detached subscription; hard to control assertions/lifecycle |
+| `WebTestClient.get().uri(...)` | Has not sent request yet | Needs `exchange()` or terminal request operation |
+| `WebTestClient.get().uri(...).exchange()` | Yes | Sends HTTP request and returns response spec |
+| WebFlux controller returns `Mono` to runtime | Runtime subscribes | HTTP tests must actually call `exchange()` |
+| `Mono.just(expensiveCall())` | `expensiveCall()` runs eagerly | Do not generalize "everything runs only on subscribe" |
 
-Điểm cuối rất quan trọng: **Reactor là lazy theo contract của nhiều operator, nhưng Java code dựng publisher có thể eager**. `Mono.just(saveToDb())` thực thi `saveToDb()` trước khi tạo `Mono`; `Mono.defer(() -> saveToDbMono())` mới trì hoãn phần tạo nội dung đến subscription. Test phải hiểu đoạn nào eager, đoạn nào lazy.
+The last point is crucial: **Reactor is lazy by contract for many operators, yet Java code constructing a publisher can be eager**. `Mono.just(saveToDb())` executes `saveToDb()` before creating the `Mono`; `Mono.defer(() -> saveToDbMono())` defers creation until subscription. Tests must distinguish eager vs. lazy portions.
 
-## 3. Xác nhận subscription bằng PublisherProbe và tín hiệu Reactor
+## 3. Verifying Subscription with PublisherProbe and Reactor Signals
 
-Khi `StepVerifier` báo thành công nhưng bạn nghi ngờ một nhánh không được gọi, `PublisherProbe` từ `reactor-test` cho phép kiểm tra có subscribe vào publisher được bọc hay không.
+When `StepVerifier` passes yet you suspect a branch wasn't invoked, `PublisherProbe` from `reactor-test` checks whether the wrapped publisher was subscribed to.
 
 ```java
 @Test
@@ -139,9 +139,9 @@ void probeShowsSubscriptionHappened() {
 }
 ```
 
-Bạn cũng có thể dùng `probe.assertWasRequested()` để kiểm tra upstream đã nhận demand. Phân biệt **subscription** với **request demand** và **phát tín hiệu**: có subscriber không có nghĩa publisher nhất định phát một phần tử, vì một `Mono.empty()` vẫn có thể hoàn thành hợp lệ.
+You can also use `probe.assertWasRequested()` to verify upstream received demand. Distinguish **subscription** from **request demand** and **signal emission**: having a subscriber does not guarantee a publisher emits an item, as `Mono.empty()` can complete validly.
 
-Một cách nhẹ hơn là instrument đúng pipeline:
+A lighter technique is instrumenting the pipeline directly:
 
 ```java
 Mono<String> traced = service.currentUsername()
@@ -153,16 +153,16 @@ Mono<String> traced = service.currentUsername()
         log.debug("currentUsername failed: {}", error.getClass().getName()));
 ```
 
-Chỉ log trạng thái và loại lỗi, **không log raw JWT, API key hoặc password**. `doOnSubscribe` giúp xác định subscription có xảy ra; `doOnNext` phân biệt kết quả có dữ liệu; `doOnError` giúp nhận ra error signal không được assert.
+Log only status and error types; **never log raw JWTs, API keys, or passwords**. `doOnSubscribe` confirms subscription occurred; `doOnNext` distinguishes data emission; `doOnError` reveals unasserted error signals.
 
-### 3.1. StepVerifier chỉ verifyComplete có thể chưa đủ
+### 3.1. StepVerifier verifyComplete Alone May Not Be Enough
 
 ```java
 StepVerifier.create(Mono.<String>empty())
     .verifyComplete();
 ```
 
-Test trên xanh nhưng **không có giá trị nào được phát**. Nếu logic cần trả username của Alice, phải kiểm tra giá trị:
+This test passes even though **no value was emitted**. If logic should return Alice's username, assert the value:
 
 ```java
 StepVerifier.create(service.currentUsername())
@@ -170,13 +170,13 @@ StepVerifier.create(service.currentUsername())
     .verifyComplete();
 ```
 
-Nếu service trả `Mono.empty()` do thiếu Reactor Context, test thứ hai sẽ thất bại; test thứ nhất có thể bỏ sót lỗi. Khi kiểm tra `Mono<Void>`, hãy assert hiệu ứng/kết quả phụ tương ứng, chẳng hạn repository được gọi hoặc record không bị tạo khi bị từ chối.
+If the service returns `Mono.empty()` due to missing Reactor Context, the second test fails while the first would miss the bug. When testing `Mono<Void>`, assert corresponding side effects or outcomes, such as verifying the repository was called or no record was created when denied.
 
-## 4. Reactor Context khác SecurityContextHolder của Servlet như thế nào?
+## 4. How Does Reactor Context Differ from Servlet's SecurityContextHolder?
 
-Trong Servlet, Spring Security thường dùng `SecurityContextHolder` dựa trên thread đang xử lý HTTP request. Trong WebFlux, một pipeline có thể chạy trên nhiều thread khi qua `publishOn`/`subscribeOn`. Spring Security Reactive sử dụng **Reactor Context được gắn với subscription** để cung cấp `SecurityContext` cho các operator tiếp theo.
+In Servlet apps, Spring Security typically uses `SecurityContextHolder` tied to the thread handling the HTTP request. In WebFlux, a pipeline can hop across multiple threads via `publishOn`/`subscribeOn`. Spring Security Reactive uses **Reactor Context attached to the subscription** to provide `SecurityContext` to downstream operators.
 
-Không nên dùng `SecurityContextHolder.getContext()` kiểu ThreadLocal để đọc authentication bên trong một reactive service và kỳ vọng nó luôn đúng khi đổi scheduler.
+Do not use ThreadLocal-based `SecurityContextHolder.getContext()` to read authentication inside a reactive service expecting it to survive scheduler switches.
 
 ```mermaid
 sequenceDiagram
@@ -188,15 +188,15 @@ sequenceDiagram
 
     Test->>Sub: StepVerifier subscribe
     Test->>Ctx: contextWrite(withAuthentication(alice))
-    Sub->>Svc: Bắt đầu reactive chain
+    Sub->>Svc: Start reactive chain
     Svc->>Sec: getContext()
-    Sec->>Ctx: Đọc SecurityContext của subscription
+    Sec->>Ctx: Read subscription's SecurityContext
     Ctx-->>Sec: Authentication alice
     Sec-->>Svc: Username alice
     Svc-->>Test: onNext(alice), onComplete
 ```
 
-### 4.1. Service đọc identity đúng cách
+### 4.1. Service Reading Identity Properly
 
 ```java
 final class CurrentUserService {
@@ -209,11 +209,11 @@ final class CurrentUserService {
 }
 ```
 
-`ReactiveSecurityContextHolder.getContext()` trả về `Mono<SecurityContext>`; nó không phải truy cập đồng bộ vào một thread-local toàn cục. Nếu subscription không chứa security context, publisher có thể **hoàn thành rỗng**. Vì thế test chỉ assert `verifyComplete()` mà không có `expectNext` dễ bỏ sót lỗi.
+`ReactiveSecurityContextHolder.getContext()` returns `Mono<SecurityContext>`; it is not a synchronous lookup on a global thread-local. If the subscription lacks a security context, the publisher may **complete empty**. Hence tests asserting only `verifyComplete()` without `expectNext` easily miss bugs.
 
-### 4.2. Đưa authentication vào đúng subscription với contextWrite
+### 4.2. Attaching Authentication to the Right Subscription with contextWrite
 
-Không cần HTTP server để chứng minh Reactor Context hoạt động; có thể tạo authentication giả cho unit test:
+You do not need an HTTP server to prove Reactor Context works; you can supply mock authentication in unit tests:
 
 ```java
 @Test
@@ -254,9 +254,9 @@ void eachSubscriptionCanHaveItsOwnAuthentication() {
 }
 ```
 
-`contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` gắn ngữ cảnh **vào subscription tương ứng**. Nó không làm đổi authentication toàn cục, không có nghĩa Bob sẽ thừa hưởng Alice, và không xác minh mật khẩu thật.
+`contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` binds the context **to that specific subscription**. It does not mutate global authentication, does not cause Bob to inherit Alice, and does not verify real passwords.
 
-Một test **cố ý thiếu context**:
+A test **intentionally missing context**:
 
 ```java
 @Test
@@ -264,32 +264,32 @@ void missingContextProducesNoUsername() {
     CurrentUserService service = new CurrentUserService();
 
     StepVerifier.create(service.currentUsername())
-        .verifyComplete(); // Không có onNext nào.
+        .verifyComplete(); // No onNext emitted.
 }
 ```
 
-Test này minh họa triệu chứng, không phải yêu cầu nghiệp vụ chuẩn. Với endpoint cần authentication, nên có một ca âm tính HTTP `401` hoặc method-security denial; không âm thầm coi việc thiếu authentication là username rỗng.
+This test illustrates the symptom, not a standard business requirement. For endpoints requiring authentication, include a negative HTTP `401` or method-security denial case rather than silently treating missing authentication as an empty username.
 
-### 4.3. Không tự đặt Context key và mong Spring Security hiểu
+### 4.3. Do Not Set an Arbitrary Context Key Expecting Spring Security to Understand It
 
-Một key tùy biến:
+A custom key:
 
 ```java
 Mono<String> result = service.currentUsername()
     .contextWrite(Context.of("username", "alice"));
 ```
 
-không tương đương với `ReactiveSecurityContextHolder.withAuthentication(alice)`. Spring Security không tự coi chuỗi `"username"` là một `Authentication` hợp lệ. Cần dùng API Spring Security hoặc context/cơ chế được cấu hình tương thích.
+is not equivalent to `ReactiveSecurityContextHolder.withAuthentication(alice)`. Spring Security does not automatically treat a `"username"` string as a valid `Authentication`. Use Spring Security's API or compatibly configured mechanisms.
 
-## 5. @WithMockUser: vì sao unit test Reactive có thể thiếu context?
+## 5. @WithMockUser: Why Can a Reactive Unit Test Lack Context?
 
-`@WithMockUser` được thiết kế để Spring Security Test tạo `SecurityContext` giả cho một test. Với test React​ive, cần thêm bước **chuyển ngữ cảnh bảo mật của test sang Reactor Context** khi một reactive publisher được subscribe. Spring Security Test có các thành phần hỗ trợ, trong đó có `WithSecurityContextTestExecutionListener` và `ReactorContextTestExecutionListener`.
+`@WithMockUser` instructs Spring Security Test to create a mock `SecurityContext` for a test. In Reactive tests, an extra step is required to **bridge the test's security context into Reactor Context** when a reactive publisher is subscribed to. Spring Security Test provides supporting components including `WithSecurityContextTestExecutionListener` and `ReactorContextTestExecutionListener`.
 
-Những listener này thường được Spring Security Test tích hợp qua Spring TestContext. Nhưng nếu dự án tự cấu hình `@TestExecutionListeners` và **thay toàn bộ listeners mặc định**, hoặc tự dựng `Mono` ngoài Spring TestContext, authentication có thể không xuất hiện ở đúng nơi.
+These listeners are typically wired automatically via Spring TestContext. However, if a project customizes `@TestExecutionListeners` and **replaces all default listeners**, or builds `Mono` outside Spring TestContext, authentication may fail to appear in the right place.
 
-### 5.1. Test đúng với Spring-managed service và StepVerifier
+### 5.1. Proper Test with a Spring-Managed Service and StepVerifier
 
-Ví dụ method security:
+Method security example:
 
 ```java
 final class SecuredReportService {
@@ -313,7 +313,7 @@ class ReactiveMethodTestConfig {
 }
 ```
 
-Test dùng Spring TestContext thật:
+Test using real Spring TestContext:
 
 ```java
 @SpringJUnitConfig(ReactiveMethodTestConfig.class)
@@ -346,33 +346,33 @@ class ReactiveMethodSecurityTest {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@EnableReactiveMethodSecurity` kích hoạt method-security interceptor cho bean thật.
-- `service` là bean do Spring quản lý, không phải `new SecuredReportService()` trực tiếp trong test.
-- `@WithMockUser` tạo identity giả; Spring Security Test hỗ trợ ngữ cảnh cho subscription reactive.
-- `StepVerifier` thực sự subscribe publisher, vì vậy method-security decision mới được đánh giá.
-- Test thiếu scope kỳ vọng error signal khi method security từ chối.
+- `@EnableReactiveMethodSecurity` enables the method-security interceptor for the real bean.
+- `service` is a Spring-managed bean, not a direct `new SecuredReportService()` inside the test.
+- `@WithMockUser` creates the mock identity; Spring Security Test bridges the context to the reactive subscription.
+- `StepVerifier` actually subscribes to the publisher, triggering evaluation of the method-security decision.
+- The insufficient-scope test expects an error signal when method security denies access.
 
-Nếu test `denyWhenScopeIsMissing` trả value thay vì lỗi, hãy kiểm tra **service có đi qua proxy hay không**, annotation đang nằm ở đúng method, listeners có hoạt động và bạn có vô tình mock mất service hay không.
+If `denyWhenScopeIsMissing` emits a value instead of an error, check **whether the service runs through a proxy**, whether the annotation sits on the right method, whether listeners are active, and whether you accidentally mocked the service.
 
-### 5.2. Test tự thay listeners có thể bỏ mất Reactor listener
+### 5.2. Tests Overriding Listeners Can Drop the Reactor Listener
 
-Khi tự thêm `@TestExecutionListeners`, hãy cân nhắc `mergeMode = MERGE_WITH_DEFAULTS` thay vì thay toàn bộ danh sách. Nếu test infrastructure không nạp `ReactorContextTestExecutionListener`, `@WithMockUser` có thể hiện diện trên test thread nhưng không được gắn đúng vào subscriber context.
+When adding `@TestExecutionListeners`, consider `mergeMode = MERGE_WITH_DEFAULTS` instead of replacing the entire list. If the test infrastructure omits `ReactorContextTestExecutionListener`, `@WithMockUser` may exist on the test thread without propagating into the subscriber context.
 
-Đừng sửa symptom bằng cách gọi:
+Do not patch the symptom by calling:
 
 ```java
 SecurityContextHolder.getContext().setAuthentication(auth);
 ```
 
-rồi hy vọng mọi reactive operator đều nhìn thấy `auth`. Đó là thao tác trên thread-local context và không phải cơ chế truyền identity chuẩn trong Reactor.
+hoping every reactive operator sees `auth`. That touches thread-local context and is not the standard identity propagation mechanism in Reactor.
 
-Một giải pháp rõ ràng trong unit test **không dùng annotation/listener** là `contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))` ngay trên publisher đang được verify, như mục 4.2.
+In unit tests **without annotations/listeners**, a clean approach is calling `contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))` directly on the publisher under verification, as in section 4.2.
 
-## 6. Một lỗi khác: gọi service trực tiếp làm mất method security proxy
+## 6. Another Mistake: Calling the Service Directly Loses the Method Security Proxy
 
-Xét:
+Consider:
 
 ```java
 SecuredReportService service = new SecuredReportService();
@@ -386,29 +386,29 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đoạn trên có thể chạy logic Java bình thường dù `@PreAuthorize` đã khai báo trong class, bởi đối tượng được tạo bằng `new` **không qua Spring AOP proxy**. Điều này không có nghĩa Spring Security bỏ qua policy ở runtime; nó chỉ có nghĩa test **không nạp cơ chế interceptor**.
+This snippet executes plain Java logic even though `@PreAuthorize` is declared on the class, because an object instantiated with `new` **does not pass through a Spring AOP proxy**. This does not mean Spring Security ignores the policy at runtime; it means the test **did not load the interceptor mechanism**.
 
-Để test method security:
+To test method security:
 
-1. Bật `@EnableReactiveMethodSecurity` trong Spring context test.
-2. Inject service bean thật từ context.
-3. Dùng `@WithMockUser` với test listeners phù hợp hoặc `contextWrite(withAuthentication(...))`.
-4. **Subscribe và assert** cả ca đủ quyền lẫn ca thiếu quyền.
-5. Nếu service phụ thuộc repository, mock repository **bên dưới**, không mock service đang mang `@PreAuthorize`.
+1. Enable `@EnableReactiveMethodSecurity` in the test Spring context.
+2. Inject the real service bean from the context.
+3. Use `@WithMockUser` with appropriate test listeners or `contextWrite(withAuthentication(...))`.
+4. **Subscribe and assert** both authorized and under-privileged cases.
+5. If the service depends on a repository, mock the **underlying** repository, not the service carrying `@PreAuthorize`.
 
-Cẩn thận với **self-invocation**: method trong cùng bean gọi trực tiếp một method khác của chính bean có thể không đi qua Spring proxy. Nếu một test chỉ gọi method không được proxy, annotation trên method nội bộ không phải lúc nào cũng được áp dụng.
+Watch out for **self-invocation**: a method inside the same bean calling another method on `this` can bypass the Spring proxy. If a test only invokes an unproxied method, annotations on internal methods are not necessarily enforced.
 
-## 7. WebTestClient: phải gửi request và phải gắn security đúng cách
+## 7. WebTestClient: Must Send the Request and Wire Security Properly
 
-Trong test WebFlux, việc tạo client hoặc request spec chưa đủ:
+In WebFlux tests, building a client or request spec is not enough:
 
 ```java
-// Chưa có HTTP exchange:
+// No HTTP exchange yet:
 WebTestClient.RequestHeadersSpec<?> request =
     client.get().uri("/api/me");
 ```
 
-Không có `.exchange()`, request chưa được gửi. Muốn kiểm thử security filter, phải thực hiện exchange và assert kết quả:
+Without `.exchange()`, the request is never sent. To test security filters, execute the exchange and assert the response:
 
 ```java
 client.get()
@@ -417,7 +417,7 @@ client.get()
     .expectStatus().isUnauthorized();
 ```
 
-### 7.1. Controller và chain mẫu cho 200/401/403
+### 7.1. Sample Controller and Chain for 200/401/403
 
 ```java
 @RestController
@@ -449,9 +449,9 @@ class WhoAmISecurityConfig {
 }
 ```
 
-Chọn `httpBasic()` để entry point cho anonymous xác định rõ `401`. Endpoint yêu cầu `SCOPE_profile.read`, vì vậy user đã xác thực nhưng thiếu authority nhận `403`. Controller đọc principal từ Reactor Context sau khi security filter đã tạo authentication.
+Choosing `httpBasic()` establishes a clear `401` entry point for anonymous callers. The endpoint requires `SCOPE_profile.read`, so authenticated users lacking that authority receive `403`. The controller reads the principal from Reactor Context after the security filter creates the authentication.
 
-### 7.2. @WebFluxTest và WebTestClient auto-configured
+### 7.2. @WebFluxTest and Auto-Configured WebTestClient
 
 ```java
 @WebFluxTest(controllers = WhoAmIController.class)
@@ -499,13 +499,13 @@ class WhoAmIWebFluxTest {
 }
 ```
 
-`mockUser()` thuộc `SecurityMockServerConfigurers` của `spring-security-test`. Với `@WebFluxTest`, `WebTestClient` do Spring Boot auto-configure thường đã gắn với WebFlux application context và các filter tương ứng. `@Import` đảm bảo **security configuration của ví dụ** hiện diện trong slice, thay vì dựa vào policy mặc định.
+`mockUser()` comes from `spring-security-test`'s `SecurityMockServerConfigurers`. With `@WebFluxTest`, Spring Boot's auto-configured `WebTestClient` is typically bound to the WebFlux application context and its filters. `@Import` ensures **our example's security configuration** is present in the slice instead of relying on default policy.
 
-Nếu bỏ `@Import(WhoAmISecurityConfig.class)` rồi chỉ kiểm tra anonymous nhận `401`, test có thể vẫn xanh do default security, nhưng không chứng minh rule `SCOPE_profile.read` thực sự được nạp. Giữ cả ba ca `200/401/403` để phân biệt authentication với authorization.
+If you omit `@Import(WhoAmISecurityConfig.class)` and test only that anonymous receives `401`, the test might stay green under default security while never proving the `SCOPE_profile.read` rule was loaded. Keep all three `200/401/403` cases to separate authentication from authorization.
 
-### 7.3. Tự tạo WebTestClient: cần springSecurity()
+### 7.3. Manually Building WebTestClient: Requires springSecurity()
 
-Khi tự bind client vào context:
+When binding the client to the context manually:
 
 ```java
 WebTestClient client = WebTestClient
@@ -515,24 +515,24 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-`springSecurity()` nằm trong `SecurityMockServerConfigurers`; nó tích hợp WebTestClient với Spring Security WebFlux trong context để các mutator như `mockUser()` hoạt động đúng.
+`springSecurity()` resides in `SecurityMockServerConfigurers`; it integrates `WebTestClient` with Spring Security WebFlux inside the context so mutators like `mockUser()` work properly.
 
-So sánh:
+Comparison:
 
-| Cách bind | Những gì test thực hiện | Rủi ro cần tránh |
+| Binding approach | What the test runs | Risk to avoid |
 | --- | --- | --- |
-| `@Autowired WebTestClient` từ `@WebFluxTest` | Request vào WebFlux test context | Chưa chắc đã import security policy tùy biến |
-| `bindToApplicationContext(ctx).apply(springSecurity())` | In-process, security test được gắn rõ | Phải bảo đảm context có `SecurityWebFilterChain` đúng |
-| `bindToController(controller)` | Controller và web infrastructure tối thiểu | Không mặc nhiên có production security chain |
-| `bindToServer().baseUrl("http://localhost:...")` | Gửi HTTP tới server thật | `mockUser()`/`mockJwt()` không phải credential gửi qua network |
+| `@Autowired WebTestClient` from `@WebFluxTest` | Request into WebFlux test context | Custom security policy might not be imported |
+| `bindToApplicationContext(ctx).apply(springSecurity())` | In-process, security testing wired explicitly | Must ensure context has the right `SecurityWebFilterChain` |
+| `bindToController(controller)` | Controller and minimal web infrastructure | Does not automatically include production security chain |
+| `bindToServer().baseUrl("http://localhost:...")` | Sends HTTP to a real server | `mockUser()`/`mockJwt()` are not network-transmitted credentials |
 
-Không trộn Servlet `MockMvc`/`SecurityContextHolder` với Reactive `WebTestClient`/`ReactiveSecurityContextHolder` khi chẩn đoán một bài test. Mỗi stack có cơ chế truyền authentication tương ứng.
+Do not mix Servlet `MockMvc`/`SecurityContextHolder` with Reactive `WebTestClient`/`ReactiveSecurityContextHolder` when diagnosing a test. Each stack has its own authentication propagation mechanism.
 
-## 8. Authentication giả có thể đúng nhưng credential thật vẫn sai
+## 8. Mock Authentication Can Succeed While Real Credentials Fail
 
-`@WithMockUser`, `mockUser()`, `mockJwt()`, `mockOpaqueToken()`, `mockOAuth2Login()` và `mockOidcLogin()` cho phép kiểm thử behavior **sau khi có authentication**. Các helper này không chứng minh password, chữ ký JWT, opaque introspection, OAuth2/OIDC callback hay HTTP token exchange đã được thực hiện.
+`@WithMockUser`, `mockUser()`, `mockJwt()`, `mockOpaqueToken()`, `mockOAuth2Login()`, and `mockOidcLogin()` let you test behavior **once authentication exists**. These helpers do not verify passwords, JWT signatures, opaque introspection, OAuth2/OIDC callbacks, or HTTP token exchanges.
 
-Ví dụ với JWT Resource Server WebFlux, một test dùng:
+For example, on a WebFlux JWT Resource Server, a test using:
 
 ```java
 client.mutateWith(
@@ -547,34 +547,34 @@ client.mutateWith(
     .expectStatus().isOk();
 ```
 
-được thiết kế để test authorization khi principal đã có. Nó **không gửi compact JWT ký thực** vào decoder. Nếu test cần chứng minh `exp`, `iss`, `aud`, signature hay raw Bearer header, hãy tạo test riêng với `ReactiveJwtDecoder` thật và token phù hợp.
+is designed to test authorization once a principal exists. It **does not pass a real signed compact JWT** into the decoder. If the test needs to prove `exp`, `iss`, `aud`, signatures, or raw Bearer headers, write a separate test with a real `ReactiveJwtDecoder` and matching signed token.
 
-### 8.1. JWT helper và Reactor Context là hai ranh giới khác nhau
+### 8.1. JWT Helpers and Reactor Context Are Two Separate Boundaries
 
-Một test có thể có `mockJwt()` áp dụng đúng client nhưng controller lại đọc identity bằng `SecurityContextHolder.getContext()`. Khi đó code ứng dụng đang dùng **sai cơ chế lấy context** cho WebFlux; đừng quy lỗi cho helper JWT. Sửa production code sang `ReactiveSecurityContextHolder` hoặc nhận `Principal`/`Authentication` qua reactive WebFlux argument resolver.
+A test may apply `mockJwt()` properly on the client while the controller reads identity via `SecurityContextHolder.getContext()`. Here the application code is using the **wrong context mechanism** for WebFlux; do not blame the JWT helper. Update production code to use `ReactiveSecurityContextHolder` or inject `Principal`/`Authentication` via reactive WebFlux argument resolvers.
 
-Ngược lại, một controller đọc Reactor Context đúng vẫn có thể nhận anonymous nếu WebTestClient không được gắn security test hoặc request không có authentication hợp lệ.
+Conversely, a controller reading Reactor Context properly can still see anonymous if `WebTestClient` lacks security test wiring or the request lacks valid authentication.
 
-### 8.2. @WithMockUser ở test thread không đăng nhập cho server thật
+### 8.2. @WithMockUser on the Test Thread Does Not Log Into a Real Server
 
-`@SpringBootTest(webEnvironment = RANDOM_PORT)` chạy server HTTP trên thread/context xử lý request riêng. Annotation:
+`@SpringBootTest(webEnvironment = RANDOM_PORT)` runs the HTTP server on separate request-handling threads/contexts. The annotation:
 
 ```java
 @Test
 @WithMockUser("alice")
 void doesNotSendCredentialsToServer() {
-    // Nếu dùng WebTestClient.bindToServer hoặc HTTP client thật
-    // mà không gửi Authorization/cookie, server không tự nhận alice.
+    // If using WebTestClient.bindToServer or a real HTTP client
+    // without sending Authorization/cookies, the server does not see alice.
 }
 ```
 
-không tự biến thành Basic/Bearer header hay cookie. Muốn kiểm tra giao thức xác thực qua TCP, gửi credential HTTP thực và để server xử lý nó. Reactor Context **không thể được truyền qua mạng** chỉ bằng `contextWrite` ở phía client.
+does not turn into a Basic/Bearer header or cookie. To test authentication protocols over TCP, send real HTTP credentials and let the server process them. Reactor Context **cannot cross the network** just via client-side `contextWrite`.
 
-## 9. Vì sao publishOn thường không phải thủ phạm?
+## 9. Why publishOn Is Usually Not the Culprit
 
-Một quan niệm sai phổ biến: “Reactor Context mất vì `publishOn` chuyển thread.” Trong luồng Reactor được compose đúng, Context thường **theo subscription qua các operator**, kể cả thay scheduler. ThreadLocal thông thường mới là thứ không tự đi cùng subscription khi đổi thread.
+A common misconception: "Reactor Context was lost because `publishOn` switched threads." In a properly composed Reactor stream, Context **travels with the subscription across operators**, even across scheduler switches. Plain `ThreadLocal` is what fails to follow subscriptions across thread hops.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -600,9 +600,9 @@ void contextSurvivesPublishOn() {
 }
 ```
 
-Vì vậy không nên “sửa” lỗi bằng cách ép mọi reactive operation về một thread. Khi context mất, ưu tiên tìm các **ranh giới subscription mới**, nguồn publisher không được compose, hoặc context bị tạo/thay sai chỗ.
+Therefore, do not "fix" issues by forcing all reactive operations onto a single thread. When context disappears, look first for **new subscription boundaries**, uncomposed publisher sources, or context being constructed/overwritten in the wrong place.
 
-### 9.1. Detached subscribe() tạo một vòng đời khác
+### 9.1. Detached subscribe() Creates a Separate Lifecycle
 
 Anti-pattern:
 
@@ -610,7 +610,7 @@ Anti-pattern:
 Mono<Void> handle() {
     return Mono.just("start")
         .doOnNext(value -> {
-            // Tạo subscription riêng, không compose vào pipeline gốc.
+            // Creates a detached subscription outside the root pipeline.
             currentUserService.currentUsername()
                 .subscribe(username -> audit(username));
         })
@@ -618,9 +618,9 @@ Mono<Void> handle() {
 }
 ```
 
-`subscribe()` trong `doOnNext` tạo một subscription tách khỏi request flow. Nó không có bảo đảm sẽ được quản lý cùng transaction, context, error propagation và cancellation của request. Kể cả khi một môi trường có hook tự động context propagation, thiết kế này vẫn khó kiểm soát và kiểm thử.
+Calling `subscribe()` inside `doOnNext` creates a subscription detached from the request flow. There is no guarantee it shares the request's transaction, context, error propagation, or cancellation. Even in environments with automatic context-propagation hooks, this pattern remains fragile and hard to test.
 
-Cách làm rõ hơn:
+Cleaner composition:
 
 ```java
 Mono<Void> handle() {
@@ -630,13 +630,13 @@ Mono<Void> handle() {
 }
 ```
 
-Giả định `saveAudit(username)` trả `Mono<?>` phù hợp. Ở dạng compose, toàn bộ flow chung một subscription chain, Reactor Context và lỗi của audit được truyền theo publisher được trả về.
+Assuming `saveAudit(username)` returns an appropriate `Mono<?>`, composing keeps the entire flow in one subscription chain, propagating Reactor Context and audit errors along the returned publisher.
 
-Nếu cần background queue/worker độc lập, truyền identity đã được xác minh dưới dạng **dữ liệu nghiệp vụ tối thiểu** qua message; đừng trông đợi HTTP Reactor Context của request tự tồn tại mãi ở worker khác.
+If an independent background queue/worker is required, pass the verified identity as **minimal business data** inside the message; do not expect the HTTP request's Reactor Context to live indefinitely inside another worker.
 
-### 9.2. Một publisher được cache có thể phát lại identity của người khác
+### 9.2. A Cached Publisher Can Replay Someone Else's Identity
 
-Một lỗi nguy hiểm hơn thiếu context là **lưu username từ subscription đầu tiên rồi phát lại cho các request tiếp theo**:
+A bug far worse than missing context is **caching the username from the first subscription and replaying it to subsequent requests**:
 
 ```java
 @Service
@@ -653,9 +653,9 @@ class UnsafeIdentityCache {
 }
 ```
 
-Nếu cache này nằm trong singleton, khi request Alice subscribe đầu tiên thì kết quả `alice` có thể bị cache, rồi request Bob được trả lại `alice`. Reactor Context của từng request vẫn có thể đúng; lỗi nằm ở **publisher kết quả bị cache không phân theo identity**.
+If this cache lives on a singleton, when Alice's request subscribes first, `"alice"` can get cached and later returned to Bob's request. Each request's Reactor Context is fine; the bug is a **cached publisher shared across identities**.
 
-Giải pháp là không cache giá trị phụ thuộc người dùng theo singleton:
+The fix is never caching user-dependent values on a singleton:
 
 ```java
 Mono<String> currentUsername() {
@@ -664,13 +664,13 @@ Mono<String> currentUsername() {
 }
 ```
 
-Nếu nghiệp vụ bắt buộc cache, key của cache phải bao gồm subject/tenant/scope phù hợp và có vòng đời thu hồi/expiration, đồng thời được kiểm tra bằng request Alice → Bob → Alice và cross-tenant.
+If business logic genuinely requires caching, cache keys must include the appropriate subject/tenant/scope with proper eviction/expiration, verified by an Alice → Bob → Alice and cross-tenant test sequence.
 
-## 10. contextWrite, deferContextual và vị trí đặt context
+## 10. contextWrite, deferContextual, and Context Placement
 
-Context trong Reactor có ngữ nghĩa **gắn với subscriber/subscription**. `contextWrite` trả về một publisher mới; nó không phải lệnh cập nhật một biến toàn cục.
+Reactor Context is **bound to the subscriber/subscription**. `contextWrite` returns a new publisher; it does not mutate a global variable.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<String> source = currentUserService.currentUsername();
@@ -684,11 +684,11 @@ Mono<String> bob = source.contextWrite(
 );
 ```
 
-Từng publisher dẫn xuất sẽ dùng context của chính subscription khi được verify. Gọi `source` nguyên bản vẫn không có authentication nếu không có nguồn context khác.
+Each derived publisher uses its own subscription's context when verified. Subscribing to the original `source` still has no authentication unless another context source provides one.
 
-### 10.1. Context ghi “sau” một nhánh không tự quay ngược mọi chỗ
+### 10.1. Context Written "After" a Branch Does Not Retroactively Reach Detached Places
 
-Với operator chaining, vị trí `contextWrite` ảnh hưởng phạm vi context mà các upstream operators nhìn thấy. Nên đặt context ở ranh giới bao toàn bộ publisher cần bảo vệ:
+With operator chaining, where you place `contextWrite` determines which upstream operators see that context. Place context at the boundary enclosing the entire protected publisher:
 
 ```java
 Mono<String> secured =
@@ -699,13 +699,13 @@ Mono<String> secured =
         );
 ```
 
-Trong khi đó, một pipeline con bị subscribe riêng bằng `subscribe()` không tự động là một phần của cùng subscriber chain.
+Meanwhile, a sub-pipeline subscribed separately with `subscribe()` is not automatically part of the same subscriber chain.
 
-Nếu cần đọc thông tin từ Context trong một operator tùy biến, dùng `Mono.deferContextual(...)` hoặc `Flux.deferContextual(...)` thay vì cố truy cập global ThreadLocal. Với **security authentication**, hãy ưu tiên `ReactiveSecurityContextHolder` để tôn trọng abstraction của Spring Security.
+When reading information from Context inside a custom operator, use `Mono.deferContextual(...)` or `Flux.deferContextual(...)` rather than reaching for global ThreadLocals. For **security authentication**, prefer `ReactiveSecurityContextHolder` to honor Spring Security's abstraction.
 
-### 10.2. Đọc context tại thời điểm lắp ráp publisher là sai ý nghĩa
+### 10.2. Reading Context at Publisher Assembly Time Is Semantically Wrong
 
-Không làm:
+Do not do:
 
 ```java
 Authentication auth =
@@ -715,13 +715,13 @@ Mono<String> name =
     Mono.just(auth.getName());
 ```
 
-Đoạn này đọc ThreadLocal ngay khi code được gọi, có thể nhận `null` hoặc user không đúng request; `Mono.just(...)` còn yêu cầu giá trị không null. Hãy xây dựng publisher đọc authentication **trong subscription** bằng `ReactiveSecurityContextHolder.getContext()`.
+This reads a ThreadLocal eagerly when the method is called, potentially getting `null` or the wrong request's user; `Mono.just(...)` also requires a non-null value. Build publishers that read authentication **at subscription time** via `ReactiveSecurityContextHolder.getContext()`.
 
-## 11. Đối chiếu hai lỗi bằng một bài test tối giản
+## 11. Contrasting Both Bugs with a Minimal Test
 
-Chúng ta tạo hai test có cùng service, nhưng khác nguyên nhân.
+Let's build tests against the same service highlighting different root causes.
 
-### Test A — Không subscribe
+### Test A — Did Not Subscribe
 
 ```java
 @Test
@@ -734,13 +734,13 @@ void testA_didNotSubscribe() {
     });
 
     assertThat(publisher).isNotNull();
-    assertThat(calls.get()).isZero(); // Chưa thực thi.
+    assertThat(calls.get()).isZero(); // Not executed yet.
 
-    // Dù test xanh, không có request/authentication nào được kiểm chứng.
+    // Even though the test passes, no request/authentication was verified.
 }
 ```
 
-### Test B — Subscribe nhưng thiếu security context
+### Test B — Subscribed, Missing Security Context
 
 ```java
 @Test
@@ -751,11 +751,11 @@ void testB_subscribedButMissingContext() {
         .expectNext("alice")
         .verifyComplete();
 
-    // Test thất bại: không có onNext alice vì thiếu security context.
+    // Test fails: no onNext alice because security context is missing.
 }
 ```
 
-### Test C — Subscribe và có context đúng
+### Test C — Subscribed with Proper Context
 
 ```java
 @Test
@@ -778,38 +778,38 @@ void testC_subscribedWithContext() {
 }
 ```
 
-Khi debug, cả ba ca có thể bị tóm tắt sai thành “Reactive security context lỗi”, nhưng:
+During debugging, all three cases might be mislabeled as "Reactive security context is broken," yet:
 
-- Test A chưa subscribe, nên không có cơ sở đánh giá context.
-- Test B subscribe rồi, nhưng không cấp authentication.
-- Test C subscribe với authentication đúng, chứng minh code đọc context hoạt động.
+- Test A never subscribed, giving zero basis to evaluate context.
+- Test B subscribed, yet supplied no authentication.
+- Test C subscribed with the right authentication, proving context reading works.
 
-Đặt các ca cạnh nhau giúp tách vấn đề **lifecycle** khỏi **identity propagation**.
+Putting them side by side cleanly separates **lifecycle** from **identity propagation**.
 
-## 12. Phân biệt 401/403 với Mono.empty và exception của StepVerifier
+## 12. Distinguishing 401/403 from Mono.empty and StepVerifier Exceptions
 
-`Mono.empty()`, `AccessDeniedException` và HTTP `401/403` thuộc những tầng khác nhau:
+`Mono.empty()`, `AccessDeniedException`, and HTTP `401/403` belong to different layers:
 
-| Kết quả quan sát | Tầng phát sinh | Ý nghĩa có thể |
+| Observed outcome | Originating layer | Possible meaning |
 | --- | --- | --- |
-| `Mono.empty()` từ `ReactiveSecurityContextHolder.getContext()` | Publisher đọc context | Context không có giá trị cho subscription |
-| `AccessDeniedException` khi subscribe method `@PreAuthorize` | Reactive method security | Authority không phù hợp hoặc authentication thiếu |
-| `401 Unauthorized` | HTTP authentication entry point | Không có authentication hợp lệ theo chain |
-| `403 Forbidden` | HTTP authorization hoặc CSRF | Có identity nhưng thiếu quyền, hoặc request vi phạm CSRF |
-| `StepVerifier.expectNext("alice")` thất bại vì complete | Test assertion | Publisher không phát giá trị như đã kỳ vọng |
-| Timeout hoặc chưa có event | Reactive scheduling/IO | Upstream chậm, đang chờ scheduler hoặc publisher không hoàn tất |
+| `Mono.empty()` from `ReactiveSecurityContextHolder.getContext()` | Publisher reading context | Subscription holds no context value |
+| `AccessDeniedException` on `@PreAuthorize` method subscription | Reactive method security | Authority mismatch or missing authentication |
+| `401 Unauthorized` | HTTP authentication entry point | No valid authentication per chain |
+| `403 Forbidden` | HTTP authorization or CSRF | Identity present yet lacks permission, or CSRF failed |
+| `StepVerifier.expectNext("alice")` fails on completion | Test assertion | Publisher emitted no value as expected |
+| Timeout or no events yet | Reactive scheduling/IO | Slow upstream, awaiting scheduler, or publisher never terminates |
 
-Khi chẩn đoán, hãy kiểm tra **nguyên nhân chính xác** thay vì sửa production `permitAll()`, tắt CSRF hoặc ép test luôn trả `Mono.just(...)` để được màu xanh.
+When diagnosing, inspect the **exact root cause** instead of changing production to `permitAll()`, disabling CSRF, or forcing tests to return `Mono.just(...)` just for a green build.
 
-### 12.1. Dùng StepVerifier để xác minh error signal
+### 12.1. Using StepVerifier to Assert Error Signals
 
-Test chỉ viết:
+Writing only:
 
 ```java
 StepVerifier.create(securedService.readReport());
 ```
 
-chưa đủ: không có terminal verification. Với service được method security bảo vệ:
+is incomplete: there is no terminal verification. For a service guarded by method security:
 
 ```java
 StepVerifier.create(securedService.readReport())
@@ -817,7 +817,7 @@ StepVerifier.create(securedService.readReport())
     .verify();
 ```
 
-Nếu muốn kiểm tra chi tiết exception:
+To inspect exception details:
 
 ```java
 StepVerifier.create(securedService.readReport())
@@ -828,13 +828,13 @@ StepVerifier.create(securedService.readReport())
     .verify();
 ```
 
-Tránh assertion mơ hồ `expectError()` khi có thể, vì nó cho phép lỗi `NullPointerException` hoặc lỗi kết nối DB đi qua mà test vẫn xanh, trong khi mục tiêu là kiểm tra policy.
+Avoid vague `expectError()` assertions whenever possible, as they let `NullPointerException` or database connection errors pass green when your goal is testing security policy.
 
-### 12.2. Virtual time không phải thuốc chữa thiếu Context
+### 12.2. Virtual Time Does Not Cure Missing Context
 
-`StepVerifier.withVirtualTime(...)` giúp tăng tốc các operator `delay`, `timeout`, `retryWhen` bằng virtual scheduler. Nó **không tự cấp authentication**, không tạo HTTP session và không làm `@WithMockUser` truyền đúng qua một detached subscription.
+`StepVerifier.withVirtualTime(...)` accelerates `delay`, `timeout`, and `retryWhen` operators using a virtual scheduler. It **does not supply authentication**, create HTTP sessions, or magically propagate `@WithMockUser` across detached subscriptions.
 
-Nếu cần virtual time và security context, phải kết hợp tường minh:
+When both virtual time and security context are needed, combine them explicitly:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -850,50 +850,50 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Publisher thời gian được tạo **bên trong supplier** sau khi virtual scheduler được thiết lập. Reactor scheduler ảo và Reactor Security Context là hai vấn đề độc lập.
+The time-based publisher is created **inside the supplier** after the virtual scheduler is active. Reactor's virtual scheduler and Reactor Security Context are two independent concerns.
 
-## 13. Checklist kiểm tra khi @WebFluxTest hoặc @SpringBootTest thất bại
+## 13. Troubleshooting Checklist When @WebFluxTest or @SpringBootTest Fails
 
-Khi thấy status sai hoặc identity trống, kiểm tra theo thứ tự:
+When seeing wrong statuses or missing identities, check in order:
 
-1. **Test có subscribe không?** `StepVerifier.verify...()`/`WebTestClient.exchange()` đã được gọi?
-2. **Publisher cold hay có side effect eager?** Dùng `doOnSubscribe`, `PublisherProbe`; không suy từ `Mono` non-null.
-3. **Bảo mật chạy ở đâu?** Test Reactor unit, WebFlux in-process, hay HTTP server thật trên random port?
-4. **Reactor Context có auth không?** Dùng `ReactiveSecurityContextHolder`, hoặc `contextWrite(withAuthentication(...))` trong unit test.
-5. **Test listener có hoạt động không?** `@WithMockUser` trong Spring TestContext và `ReactorContextTestExecutionListener` có được giữ lại?
-6. **Method security dùng bean thật?** `@EnableReactiveMethodSecurity`, proxy, không `new` thủ công hoặc mock service mất annotation?
-7. **Client gắn đúng chain?** `@WebFluxTest` đã `@Import` security config thực chưa; custom WebTestClient có `springSecurity()`?
-8. **Authority cấp đúng?** `ROLE_ADMIN` khác `SCOPE_reports.read`; test data phải trùng policy.
-9. **Subscription có bị tách?** Có `subscribe()` lồng trong `doOnNext`, cache dùng chung hoặc thread-local giả không?
-10. **401/403 có đúng nguyên nhân?** Anonymous, wrong scope, CSRF, decoder, session và entry point khác nhau.
-11. **JWT/OIDC mutator có bị dùng nhầm mục tiêu?** `mockJwt()` và `mockOidcLogin()` không chạy xác thực mật mã/protocol thật.
-12. **Test có assertion đủ mạnh?** Assert giá trị, loại lỗi và side effect, không chỉ `verifyComplete()` hoặc status.
-13. **CI có chạy suite này không?** JUnit tags, Gradle task và integration test source set có bị bỏ qua?
+1. **Did the test subscribe?** Were `StepVerifier.verify...()`/`WebTestClient.exchange()` called?
+2. **Is the publisher cold or eager?** Use `doOnSubscribe`, `PublisherProbe`; do not infer execution from a non-null `Mono`.
+3. **Where does security run?** Reactor unit test, in-process WebFlux, or real HTTP server on random port?
+4. **Does Reactor Context hold auth?** Use `ReactiveSecurityContextHolder`, or `contextWrite(withAuthentication(...))` in unit tests.
+5. **Are test listeners active?** Are `@WithMockUser` in Spring TestContext and `ReactorContextTestExecutionListener` retained?
+6. **Does method security use a real bean?** `@EnableReactiveMethodSecurity`, proxy, not manually `new`-ed or mocked away?
+7. **Is the client wired to the right chain?** Did `@WebFluxTest` `@Import` the real security config; does custom `WebTestClient` have `springSecurity()`?
+8. **Are authorities right?** `ROLE_ADMIN` differs from `SCOPE_reports.read`; test data must match policy.
+9. **Was the subscription detached?** Are there nested `subscribe()` calls inside `doOnNext`, shared caches, or fake thread-locals?
+10. **Are 401/403 causes right?** Anonymous, wrong scope, CSRF, decoders, sessions, and entry points differ.
+11. **Are JWT/OIDC mutators misused?** `mockJwt()` and `mockOidcLogin()` do not run cryptographic/protocol validation.
+12. **Are assertions strong enough?** Assert values, exception types, and side effects, not just `verifyComplete()` or statuses.
+13. **Does CI run this suite?** Are JUnit tags, Gradle tasks, or integration test source sets skipped?
 
-Ghi lại kết luận theo **tầng chứng cứ**: “Mono đã được subscribe nhưng không có Reactor Context”, “SecurityWebFilterChain trong slice không đúng”, “method security service bị mock” hoặc “HTTP credential chưa gửi”, thay vì ghi chung “Spring Security trả sai 403”.
+Record conclusions by **evidence layer**: "Mono subscribed without Reactor Context," "wrong `SecurityWebFilterChain` in slice," "method security service mocked," or "HTTP credentials not sent," rather than a generic "Spring Security returned the wrong 403."
 
-## 14. Bài thực hành
+## 14. Lab Exercises
 
-1. Tạo `AuditService` với `Mono.defer` như mục 2. Viết một test chỉ tạo publisher và một test dùng `StepVerifier.verifyComplete()`; giải thích vì sao counter khác nhau.
-2. Bọc publisher bằng `PublisherProbe`. Chứng minh `assertWasNotSubscribed()` trước khi verify và `assertWasSubscribed()` sau verify.
-3. Tạo `CurrentUserService.currentUsername()` đọc `ReactiveSecurityContextHolder.getContext()`. Viết test không có context nhận complete rỗng và test có `contextWrite(withAuthentication(alice))` phát `alice`.
-4. Viết thêm test Alice/Bob dùng chung source publisher nhưng `contextWrite` khác nhau; kiểm tra không rò rỉ danh tính giữa subscription.
-5. Tạo `SecuredReportService` với `@PreAuthorize` và `@EnableReactiveMethodSecurity`. Dùng `@SpringJUnitConfig`, `@WithMockUser` và `StepVerifier` kiểm tra đủ scope được phép, thiếu scope nhận `AccessDeniedException`.
-6. Thử tạo service bằng `new` thay vì inject bean Spring; giải thích vì sao method-security proxy không chạy.
-7. Tạo `@WebFluxTest`, `@Import(WhoAmISecurityConfig.class)` và `WebTestClient` theo mục 7. Chạy ba ca `200/401/403`; thử bỏ `exchange()` để xác nhận request chưa được thực thi.
-8. Thử tạo một detached `subscribe()` bên trong operator và quan sát log từ `doOnSubscribe`; sửa bằng `flatMap`/`then` để compose lại pipeline.
-9. Nếu module có JWT/OIDC, viết test mutator cho authorization và test HTTP credential/decoder/IdP thật ở cấp tích hợp; ghi rõ mỗi test chứng minh phạm vi nào.
+1. Create `AuditService` with `Mono.defer` as in section 2. Write one test that only creates the publisher and one using `StepVerifier.verifyComplete()`; explain why the counter differs.
+2. Wrap the publisher with `PublisherProbe`. Prove `assertWasNotSubscribed()` before verify and `assertWasSubscribed()` afterward.
+3. Create `CurrentUserService.currentUsername()` reading `ReactiveSecurityContextHolder.getContext()`. Write a contextless test completing empty and a test with `contextWrite(withAuthentication(alice))` emitting `alice`.
+4. Add an Alice/Bob test sharing the same source publisher with different `contextWrite` calls; verify no identity leaks across subscriptions.
+5. Create `SecuredReportService` with `@PreAuthorize` and `@EnableReactiveMethodSecurity`. Use `@SpringJUnitConfig`, `@WithMockUser`, and `StepVerifier` to verify sufficient scope succeeds and missing scope throws `AccessDeniedException`.
+6. Instantiate the service with `new` instead of injecting the Spring bean; explain why the method-security proxy did not run.
+7. Build `@WebFluxTest`, `@Import(WhoAmISecurityConfig.class)`, and `WebTestClient` per section 7. Run all three `200/401/403` cases; omit `exchange()` briefly to confirm the request never executes.
+8. Create a detached `subscribe()` inside an operator and observe `doOnSubscribe` logs; fix with `flatMap`/`then` to compose the pipeline properly.
+9. If your module includes JWT/OIDC, write mutator tests for authorization and real HTTP credential/decoder/IdP integration tests; document the exact scope proven by each.
 
-**Tiêu chí hoàn thành:** khi reactive test thất bại, bạn xác định được subscription đã xảy ra hay chưa, authentication nằm trong Reactor Context của subscription nào, security filter/proxy nào đã chạy và kết quả `200/401/403` đến từ cơ chế nào. Test phải chứng minh đúng **danh tính, authority, giá trị/error signal và side effect** — không chỉ tạo một `Mono` hoặc làm annotation xuất hiện trong source.
+**Completion criteria:** when a reactive test fails, you can identify whether subscription occurred, which subscription's Reactor Context holds authentication, which security filters/proxies executed, and which mechanism produced `200/401/403`. Tests must prove exact **identity, authorities, value/error signals, and side effects** — not merely construct a `Mono` or put annotations in source files.
 
-## Tài liệu tham khảo
+## References
 
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, virtual time và kiểm tra publisher.
-- [Project Reactor — Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): Reactor Context, subscription và `contextWrite`.
-- [Reactor Test — PublisherProbe API](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/PublisherProbe.html): xác nhận subscription và request.
-- [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): `@EnableReactiveMethodSecurity` và security context trong Reactor.
-- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): security test context và reactive tests.
-- [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` khi bind WebTestClient.
-- [Spring Security — WebTestClient Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()` và `@WithMockUser`.
-- [Spring Security — WebTestClient OAuth2](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, `mockOidcLogin()` và giới hạn authentication helpers.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@WebFluxTest`, `@SpringBootTest`, server thực so với test in-process.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, virtual time, and publisher testing.
+- [Project Reactor — Context](https://projectreactor.io/docs/core/release/advancedFeatures/context.html): Reactor Context, subscriptions, and `contextWrite`.
+- [Reactor Test — PublisherProbe API](https://projectreactor.io/docs/test/release/api/reactor/test/publisher/PublisherProbe.html): verifying subscription and demand.
+- [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): `@EnableReactiveMethodSecurity` and Reactor security context.
+- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): security test context and reactive tests.
+- [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `springSecurity()` when binding `WebTestClient`.
+- [Spring Security — WebTestClient Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()` and `@WithMockUser`.
+- [Spring Security — WebTestClient OAuth2](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()`, `mockOidcLogin()`, and limits of authentication helpers.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@WebFluxTest`, `@SpringBootTest`, real servers vs. in-process tests.

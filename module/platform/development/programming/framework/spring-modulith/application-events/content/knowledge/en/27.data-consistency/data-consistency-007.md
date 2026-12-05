@@ -1,79 +1,79 @@
-# Invariant liên module
+# Cross-module invariants
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module trao đổi kết quả nghiệp vụ mà không cần gọi trực tiếp implementation của nhau. Khi một quy tắc nghiệp vụ liên quan đến nhiều module, thách thức lớn nhất là giữ cho toàn hệ thống ở trạng thái hợp lệ dù mỗi module có dữ liệu, transaction và vòng đời triển khai riêng.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help modules exchange business outcomes without directly calling each other's implementations. When a business rule spans multiple modules, the main challenge is keeping the whole system in a valid state even though each module has its own data, transactions, and deployment lifecycle.
 
-**Invariant liên module** là điều kiện nghiệp vụ phải đúng khi xét dữ liệu thuộc từ hai module trở lên. Ví dụ: số lượng hàng đã giữ không được vượt quá tồn kho có thể bán; một đơn hàng chỉ được giao sau khi thanh toán được xác nhận; tổng số tiền hoàn không được vượt quá số tiền đã thu. Application events giúp truyền kết quả và kích hoạt bước tiếp theo, nhưng bản thân event không tạo ra một transaction nguyên tử xuyên qua các module.
+A **cross-module invariant** is a business condition that must hold across data belonging to two or more modules. For example: reserved stock must not exceed sellable inventory; an order may be shipped only after payment is confirmed; total refunded amount must not exceed captured amount. Application events propagate outcomes and trigger subsequent steps, but events themselves do not create an atomic transaction across modules.
 
-Muốn bảo vệ invariant, trước hết phải xác định module nào có quyền quyết định điều kiện đó. Sau đó chọn cơ chế phù hợp: transaction cục bộ tại nơi sở hữu dữ liệu, reservation, command có kiểm soát, saga/process manager, outbox/inbox, hoặc một quy trình đối soát. Thiết kế tốt làm rõ trạng thái tạm thời nào được phép tồn tại, trạng thái cuối cùng nào phải đạt và cách phục hồi khi một bước thất bại.
+To protect an invariant, first identify which module has authority to decide that condition. Then select the appropriate mechanism: local transactions at the data owner, reservations, controlled commands, sagas/process managers, outbox/inbox, or a reconciliation workflow. A solid design clarifies which temporary states are allowed to exist, which final states must be reached, and how to recover when a step fails.
 
-## 1. Invariant là gì và vì sao ranh giới module quan trọng?
+## 1. What is an invariant and why do module boundaries matter?
 
-Invariant là điều kiện luôn phải được giữ đúng trong phạm vi mà nghiệp vụ quy định. Trong một aggregate, ví dụ số lượng đặt hàng phải lớn hơn 0 hoặc số dư không được âm, invariant có thể được kiểm tra và bảo vệ trong một transaction của module sở hữu aggregate.
+An invariant is a condition that must always remain true within the scope defined by the business. Inside a single aggregate, such as order quantity greater than 0 or non-negative balance, the invariant can be checked and enforced inside one transaction of the module owning that aggregate.
 
-Khi dữ liệu trải qua nhiều module, một transaction cơ sở dữ liệu thông thường không thể tự động bảo đảm tất cả thay đổi cùng commit. Giả sử module Order tạo đơn, module Inventory giữ hàng và module Payment thu tiền. Mỗi module có thể commit thành công hoặc thất bại độc lập. Nếu Order đã lưu đơn nhưng Inventory chưa giữ được hàng, hệ thống có thể tạm thời có một đơn hàng chưa đủ điều kiện xử lý tiếp.
+When data spans multiple modules, a standard database transaction cannot automatically guarantee all changes commit together. Suppose the Order module creates an order, Inventory reserves stock, and Payment captures funds. Each module can commit or fail independently. If Order saved the order while Inventory failed to reserve stock, the system may temporarily have an order not yet eligible for further processing.
 
-Cần phân biệt hai loại điều kiện:
+Distinguish two categories of conditions:
 
-- **Invariant cục bộ:** phải đúng ngay trong transaction của module sở hữu dữ liệu. Ví dụ, một dòng tồn kho không được giảm xuống số âm.
-- **Invariant liên module:** liên quan tới nhiều module và có thể cần một quy trình phối hợp để đạt trạng thái cuối cùng. Ví dụ, đơn hàng chỉ được hoàn tất khi hàng đã được giữ và thanh toán đã được xác nhận.
+- **Local invariant:** must hold immediately inside the data-owning module's transaction. For example, an inventory line must never drop below zero.
+- **Cross-module invariant:** involves multiple modules and may require a coordinated workflow to reach the final state. For example, an order is completed only after stock is reserved and payment is confirmed.
 
-Không phải mọi trạng thái tạm thời đều là lỗi. Một đơn hàng ở trạng thái PENDING_PAYMENT có thể hợp lệ trong thời gian chờ cổng thanh toán. Điều cần xác định là trạng thái tạm thời nào được nghiệp vụ cho phép, thời gian chờ tối đa bao lâu và điều gì phải xảy ra nếu quy trình không thể tiếp tục.
+Not every temporary state is an error. An order in PENDING_PAYMENT can be valid while waiting on a payment gateway. What must be defined is which temporary states are permitted by the business, the maximum wait duration, and what must happen if the workflow cannot proceed.
 
-## 2. Xác định module sở hữu invariant
+## 2. Identifying the module that owns the invariant
 
-Mỗi dữ liệu nghiệp vụ cần một module sở hữu có quyền thay đổi và áp dụng quy tắc của dữ liệu đó. Module khác có thể yêu cầu một hành động hoặc nhận event kết quả, nhưng không nên tự ghi trực tiếp vào kho dữ liệu nội bộ của module sở hữu.
+Each business dataset needs an owning module authorized to mutate it and enforce its rules. Other modules may request an action or subscribe to outcome events, but must not write directly to the owning module's internal data store.
 
-Ví dụ:
+Examples:
 
-| Invariant | Module sở hữu quyết định | Module khác tương tác bằng |
+| Invariant | Owning decision module | How other modules interact |
 |---|---|---|
-| Tồn kho khả dụng không âm | Inventory | ReserveInventory command, InventoryReserved event |
-| Thanh toán không bị thu trùng | Payment | CapturePayment command, PaymentCaptured event |
-| Đơn chỉ hoàn tất khi đủ điều kiện | Order hoặc Order Process Manager | Các event kết quả từ Inventory, Payment, Shipping |
-| Số tiền hoàn không vượt số tiền đã thu | Payment | RefundPayment command, PaymentRefunded event |
-| Giới hạn tín dụng của khách hàng | Credit | AuthorizeCredit command, CreditAuthorized event |
+| Available inventory is non-negative | Inventory | ReserveInventory command, InventoryReserved event |
+| Payment is not captured twice | Payment | CapturePayment command, PaymentCaptured event |
+| Order completes only when all conditions are met | Order or Order Process Manager | Outcome events from Inventory, Payment, Shipping |
+| Refunded amount does not exceed captured amount | Payment | RefundPayment command, PaymentRefunded event |
+| Customer credit limit | Credit | AuthorizeCredit command, CreditAuthorized event |
 
-Module sở hữu invariant phải kiểm tra điều kiện tại thời điểm ghi dữ liệu, trong transaction của chính nó. Không nên chỉ kiểm tra ở module gọi trước khi gửi command, vì trạng thái có thể thay đổi giữa thời điểm kiểm tra và thời điểm module đích thực hiện hành động.
+The module owning an invariant must check the condition at write time inside its own transaction. Do not check only in the calling module before sending a command, because state can change between the check and when the target module executes the action.
 
-Ví dụ, Order đọc thấy còn 2 sản phẩm trong kho rồi mới gửi yêu cầu giữ 2 sản phẩm. Trong lúc đó một đơn khác có thể giữ hết số lượng. Inventory phải kiểm tra lại và cập nhật tồn kho một cách nguyên tử khi nhận command.
+For example, Order reads that 2 units are in stock and sends a request to reserve 2 units. Meanwhile another order may reserve all remaining stock. Inventory must re-check and update stock atomically upon receiving the command.
 
-Process manager điều phối quy trình tổng thể nhưng không sở hữu mọi invariant cục bộ. Nó quyết định bước nào được phép tiếp tục dựa trên kết quả nhận được; Inventory vẫn chịu trách nhiệm ngăn giữ hàng vượt tồn, Payment vẫn chịu trách nhiệm ngăn thu tiền trùng.
+A process manager orchestrates the overall workflow without owning every local invariant. It decides which step can proceed based on received outcomes; Inventory remains responsible for preventing over-reservation, and Payment remains responsible for preventing duplicate captures.
 
-## 3. Phân biệt strong consistency và eventual consistency
+## 3. Distinguishing strong consistency and eventual consistency
 
-Strong consistency có nghĩa là các lần đọc quan sát được trạng thái đã commit theo mô hình nhất quán mà hệ thống cam kết. Với một transaction trong một cơ sở dữ liệu, có thể dùng constraint, khóa hoặc cập nhật có điều kiện để bảo vệ invariant cục bộ.
+Strong consistency means reads observe committed state according to the consistency model the system promises. Within a single transaction in one database, constraints, locks, or conditional updates can enforce local invariants.
 
-Eventual consistency cho phép các bản sao hoặc module liên quan cập nhật ở những thời điểm khác nhau. Sau khi các message được xử lý thành công và không còn lỗi chưa giải quyết, các phần dữ liệu liên quan sẽ hội tụ về trạng thái nhất quán theo quy tắc nghiệp vụ.
+Eventual consistency allows replicas or related modules to update at different times. Once messages are processed successfully and no unresolved errors remain, related data converges to a consistent state under business rules.
 
-| Tiêu chí | Strong consistency trong boundary sở hữu | Eventual consistency qua module |
+| Criterion | Strong consistency within owning boundary | Eventual consistency across modules |
 |---|---|---|
-| Phạm vi bảo đảm | Một transaction hoặc một cơ chế phối hợp đồng bộ | Nhiều transaction độc lập |
-| Khả năng quan sát trạng thái tạm thời | Hạn chế theo transaction | Có thể thấy trạng thái đang chờ hoặc chưa đồng bộ |
-| Độ trễ | Thường phụ thuộc transaction hiện tại | Có thể có độ trễ event, queue và retry |
-| Xử lý lỗi | Rollback transaction cục bộ | Retry, timeout, compensation và reconciliation |
-| Phù hợp | Invariant không được phép vi phạm tại điểm ghi | Quy trình chấp nhận trạng thái trung gian có kiểm soát |
+| Guarantee scope | One transaction or synchronous coordination mechanism | Multiple independent transactions |
+| Observability of temporary state | Bounded by the transaction | Pending or unsynchronized states may be visible |
+| Latency | Typically tied to the active transaction | May include event, queue, and retry latency |
+| Error handling | Local transaction rollback | Retries, timeouts, compensation, and reconciliation |
+| Best suited for | Invariants that must never be violated at write time | Workflows accepting controlled intermediate states |
 
-Eventual consistency không có nghĩa là bỏ qua invariant. Nó có nghĩa là thiết kế quy trình để invariant liên module được bảo vệ trong toàn bộ vòng đời, bao gồm trạng thái tạm thời và cách xử lý thất bại.
+Eventual consistency does not mean ignoring invariants. It means designing workflows so cross-module invariants are protected across the full lifecycle, including temporary states and failure handling.
 
-Nếu nghiệp vụ không cho phép bất kỳ khoảng thời gian nào mà điều kiện bị vi phạm, hãy đặt quyền quyết định tại một boundary có thể bảo vệ điều kiện nguyên tử. Có thể cần một module sở hữu duy nhất, một transaction coordinator hoặc một thao tác đồng bộ có kiểm soát. Đừng giả định phát event rồi chờ các module tự cập nhật sẽ tạo ra strong consistency.
+If the business cannot allow any window in which a condition is violated, place decision authority inside a boundary capable of enforcing the condition atomically. This may require a single owning module, a transaction coordinator, or a controlled synchronous operation. Never assume emitting events and waiting for modules to self-update yields strong consistency.
 
-## 4. Phân loại invariant theo mức độ nghiêm ngặt
+## 4. Classifying invariants by strictness
 
-Trước khi chọn kiến trúc, hãy hỏi điều gì xảy ra nếu điều kiện tạm thời không đúng.
+Before choosing an architecture, ask what happens if the condition is temporarily false.
 
-**Invariant an toàn tuyệt đối:** vi phạm gây mất tiền, oversell, cấp quyền trái phép hoặc ghi nhận nghiệp vụ không thể đảo ngược. Điều kiện phải được kiểm tra tại module sở hữu trước khi commit tác dụng phụ. Ví dụ, Inventory không được xác nhận giữ hàng nếu số lượng khả dụng không đủ.
+**Strict safety invariant:** violation causes financial loss, overselling, unauthorized access, or irreversible business recording. The condition must be enforced in the owning module before committing side effects. For example, Inventory must never confirm a reservation if available quantity is insufficient.
 
-**Invariant cần hội tụ:** hệ thống có thể hiển thị trạng thái PENDING hoặc PROCESSING trong một khoảng thời gian. Ví dụ, Order chờ PaymentCaptured trước khi chuyển sang PAID. Saga có thể điều phối và bù trừ nếu bước thanh toán bị từ chối.
+**Convergent invariant:** the system can display PENDING or PROCESSING for a bounded period. For example, Order waits for PaymentCaptured before transitioning to PAID. A saga can coordinate and compensate if payment is declined.
 
-**Invariant mang tính chính sách hoặc giới hạn mềm:** hệ thống có thể chấp nhận sai lệch ngắn hạn nhưng cần phát hiện và điều chỉnh. Ví dụ, dashboard tổng hợp số lượng đơn theo module có thể cập nhật trễ vài giây. Đây thường là read model hoặc projection, không phải nguồn quyết định nghiệp vụ.
+**Policy or soft-limit invariant:** the system can tolerate short-lived drift provided it is detected and corrected. For example, a dashboard summarizing order counts across modules may update a few seconds late. These are typically read models or projections, not authoritative business decision sources.
 
-Đừng dùng cùng một chiến lược cho mọi invariant. Một dashboard chậm cập nhật có thể chấp nhận eventual consistency; số dư tài khoản hoặc tồn kho được xác nhận bán thì cần kiểm soát chặt hơn.
+Do not apply the same strategy to every invariant. A lagging analytics dashboard can accept eventual consistency; account balances or committed sellable stock require tighter control.
 
-## 5. Ví dụ: bảo vệ invariant tồn kho không âm
+## 5. Example: enforcing a non-negative inventory invariant
 
-Giả sử Inventory quản lý số lượng có thể bán của từng SKU. Hai đơn hàng đồng thời cùng yêu cầu giữ 4 sản phẩm trong khi chỉ còn 5. Nếu cả hai transaction đều đọc giá trị 5 trước khi ghi, một cách triển khai đọc rồi ghi thiếu kiểm soát có thể giữ tổng cộng 8 sản phẩm.
+Suppose Inventory manages sellable quantity per SKU. Two concurrent orders each request to reserve 4 units when only 5 remain. If both transactions read 5 before writing, an uncontrolled read-then-write implementation could reserve 8 units total.
 
-Hãy bảo vệ điều kiện ngay trong module Inventory bằng cập nhật có điều kiện:
+Enforce the condition directly inside Inventory with a conditional update:
 
 ~~~sql
 UPDATE inventory_item
@@ -83,29 +83,29 @@ WHERE sku = :sku
   AND available_quantity >= :quantity;
 ~~~
 
-Sau câu lệnh, kiểm tra số dòng được cập nhật:
+After the statement, inspect the updated row count:
 
-- Một dòng được cập nhật: thao tác giữ hàng thành công.
-- Không có dòng nào được cập nhật: SKU không tồn tại hoặc lượng khả dụng không đủ; module cần phân biệt hai trường hợp theo nghiệp vụ.
+- One row updated: reservation succeeded.
+- Zero rows updated: either the SKU does not exist or available quantity is insufficient; the module must distinguish both cases per business rules.
 
-Điều kiện số lượng và phép trừ nằm trong cùng câu lệnh SQL nên hai yêu cầu đồng thời không thể cùng sử dụng một lượng hàng vượt quá số có sẵn. Cách khác là optimistic locking với version hoặc khóa hàng phù hợp; lựa chọn phụ thuộc cơ sở dữ liệu và mô hình truy cập.
+The quantity condition and subtraction execute in the same SQL statement, preventing two concurrent requests from consuming more stock than is available. Alternatives include optimistic locking with a version column or appropriate row locking; the choice depends on the database and access pattern.
 
-Không nên để Order tự đọc bảng inventory rồi quyết định trừ số lượng. Làm vậy vừa vi phạm module boundary vừa tạo race condition vì Order không kiểm soát được những transaction khác đang cập nhật tồn kho.
+Do not let Order read the inventory table directly and decide to subtract stock. Doing so both violates module boundaries and introduces race conditions because Order does not control concurrent transactions updating stock.
 
-## 6. Reservation thay vì giữ tài nguyên quá sớm
+## 6. Reservations instead of holding locks prematurely
 
-Với quy trình kéo dài, không nên giữ tài nguyên bằng một transaction database mở trong suốt thời gian chờ Payment hoặc Shipping. Thay vào đó, module sở hữu tài nguyên có thể tạo reservation có thời hạn.
+For long-running workflows, avoid holding resources via an open database transaction while waiting on Payment or Shipping. Instead, the resource-owning module can create a time-bounded reservation.
 
-Một reservation thường có:
+A reservation typically includes:
 
-- reservationId duy nhất;
-- business key như orderId;
-- SKU và số lượng;
-- trạng thái RESERVED, CONFIRMED, RELEASED hoặc EXPIRED;
-- thời điểm tạo và thời hạn hết hiệu lực;
-- commandId hoặc idempotency key dùng để chống thao tác lặp.
+- unique reservationId;
+- business key such as orderId;
+- SKU and quantity;
+- status: RESERVED, CONFIRMED, RELEASED, or EXPIRED;
+- creation timestamp and expiration deadline;
+- commandId or idempotency key to prevent duplicate operations.
 
-Ví dụ luồng:
+Example flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -113,33 +113,33 @@ sequenceDiagram
     participant I as Inventory
     participant P as Payment
     O->>I: ReserveInventory command
-    I->>I: Kiểm tra và giữ số lượng trong transaction
+    I->>I: Check and reserve quantity in transaction
     I-->>O: InventoryReserved event
     O->>P: CapturePayment command
     P-->>O: PaymentCaptured event
     O->>I: ConfirmReservation command
-    I->>I: Chuyển reservation sang CONFIRMED
+    I->>I: Transition reservation to CONFIRMED
     I-->>O: ReservationConfirmed event
 ~~~
 
-Nếu Payment bị từ chối hoặc timeout không thể phục hồi, process manager có thể gửi ReleaseReservation command. Nếu process manager không gửi được lệnh xác nhận hoặc giải phóng, reservation hết hạn theo chính sách của Inventory và được giải phóng bằng một tác vụ định kỳ.
+If Payment is declined or times out unrecoverably, the process manager can send a ReleaseReservation command. If the process manager fails to send confirm or release, the reservation expires per Inventory's policy and is released by a periodic job.
 
-Reservation cần được quản lý tại module sở hữu tài nguyên. Order chỉ biết reservationId và trạng thái được công bố qua event. Không để Order tự cập nhật bảng reservation của Inventory.
+Reservations should be managed inside the resource-owning module. Order only knows the reservationId and status published via events. Never let Order directly update Inventory's reservation table.
 
-## 7. Saga và process manager điều phối invariant liên module
+## 7. Sagas and process managers coordinating cross-module invariants
 
-Saga chia một quy trình lớn thành các transaction cục bộ. Mỗi module thực hiện một bước và phát event kết quả. Process manager đọc event, kiểm tra trạng thái saga và phát command kế tiếp.
+A saga splits a large workflow into local transactions. Each module executes one step and emits an outcome event. A process manager reads events, inspects saga state, and dispatches the next command.
 
-Ví dụ đặt hàng:
+Order placement example:
 
-1. Order nhận yêu cầu và tạo đơn ở trạng thái PENDING.
-2. Process manager phát ReserveInventory command.
-3. Inventory kiểm tra tồn kho và phát InventoryReserved hoặc InventoryRejected.
-4. Khi hàng đã được giữ, process manager phát CapturePayment command.
-5. Payment phát PaymentCaptured hoặc PaymentDeclined.
-6. Khi thanh toán thành công, process manager yêu cầu xác nhận reservation và tạo shipment.
-7. Khi các điều kiện cuối cùng được xác nhận, Order chuyển sang trạng thái hoàn tất.
-8. Nếu một bước thất bại, process manager điều phối các hành động bù trừ phù hợp.
+1. Order receives the request and creates the order in PENDING status.
+2. The process manager sends a ReserveInventory command.
+3. Inventory checks stock and emits InventoryReserved or InventoryRejected.
+4. Once stock is reserved, the process manager sends a CapturePayment command.
+5. Payment emits PaymentCaptured or PaymentDeclined.
+6. Upon payment success, the process manager requests confirming the reservation and creating a shipment.
+7. Once final conditions are confirmed, Order transitions to completed.
+8. If any step fails, the process manager coordinates appropriate compensating actions.
 
 ~~~mermaid
 flowchart TD
@@ -156,15 +156,15 @@ flowchart TD
     J --> G
 ~~~
 
-Saga không rollback các transaction đã commit ở module khác. Compensation là hành động nghiệp vụ mới, ví dụ hoàn tiền hoặc giải phóng reservation. Compensation có thể thất bại và cũng cần retry, idempotency, timeout cùng quy trình xử lý thủ công.
+A saga does not roll back already-committed transactions in other modules. Compensation is a new business action, such as refunding payment or releasing a reservation. Compensation itself can fail and also requires retries, idempotency, timeouts, and manual intervention workflows.
 
-Không nên đánh dấu Order COMPLETED ngay khi gửi command cuối cùng. Hãy chờ event xác nhận từ module chịu trách nhiệm. Trong thời gian chờ, trạng thái saga phải thể hiện rõ đang chờ bước nào.
+Do not mark Order COMPLETED immediately upon dispatching the final command. Wait for confirmation events from the responsible modules. While waiting, the saga state must clearly indicate which step is pending.
 
-## 8. Phát event bền vững bằng transactional outbox
+## 8. Publishing events durably with a transactional outbox
 
-Một rủi ro phổ biến là module cập nhật dữ liệu thành công nhưng event không được gửi. Ví dụ Inventory đã trừ số lượng khả dụng nhưng process dừng trước khi phát InventoryReserved. Process manager không biết hàng đã được giữ và có thể timeout hoặc phát yêu cầu khác.
+A common risk is that a module updates data successfully, yet the event is never sent. For example, Inventory deducts available stock, and then the process crashes before emitting InventoryReserved. The process manager never learns stock was reserved and may time out or issue conflicting requests.
 
-Transactional outbox giúp ghi thay đổi nghiệp vụ và event cần công bố trong cùng transaction của module sở hữu:
+A transactional outbox writes the business change and the outbound event in the same transaction inside the owning module:
 
 ~~~sql
 BEGIN;
@@ -205,17 +205,17 @@ INSERT INTO event_outbox (
 COMMIT;
 ~~~
 
-Đây là ví dụ cấu trúc minh họa; ứng dụng phải kiểm tra số dòng được cập nhật trước khi tạo reservation và outbox. Tất cả thao tác thuộc cùng transaction. Nếu invariant không thỏa mãn, transaction không tạo reservation thành công và không phát InventoryReserved.
+This is an illustrative structural example; the application must check the updated row count before creating the reservation and outbox record. All operations belong to the same transaction. If the invariant fails, the transaction neither creates a successful reservation nor emits InventoryReserved.
 
-Dispatcher đọc outbox và gửi event sau commit. Khi gửi thành công theo cơ chế xác nhận của transport, dispatcher đánh dấu bản ghi đã gửi. Nếu process dừng sau khi broker nhận event nhưng trước khi bản ghi được đánh dấu, event có thể được gửi lại. Vì vậy consumer vẫn cần idempotent.
+A dispatcher reads the outbox and sends events after commit. Upon transport confirmation, the dispatcher marks the record sent. If the process crashes after the broker accepts the event but before the record is marked sent, the event may be resent. Consumers must therefore remain idempotent.
 
-Trong Spring Modulith, Event Publication Registry theo dõi publication tới transactional listeners. Registry hỗ trợ phát hiện publication chưa hoàn tất và phục hồi theo cấu hình persistence. Nó có vai trò riêng với transactional outbox của integration messaging; cần xác định adapter và cơ chế lưu publication đang dùng để tránh nhầm trạng thái registry với việc consumer bên ngoài đã hoàn thành nghiệp vụ.
+In Spring Modulith, the Event Publication Registry tracks publications to transactional listeners. The registry helps detect incomplete publications and recover them per persistence configuration. It has a distinct role from a transactional outbox for integration messaging; understand which adapters and publication stores are in use so registry status is not mistaken for external consumer business completion.
 
-## 9. Inbox và chống xử lý trùng
+## 9. Inbox and duplicate suppression
 
-Event hoặc command có thể được giao lại do retry, broker redelivery, process restart hoặc mất acknowledgement. Nếu consumer xử lý cùng event nhiều lần mà không chống trùng, tác dụng phụ có thể lặp: giữ hàng hai lần, gửi hai lệnh thu tiền hoặc tạo nhiều shipment.
+Events or commands can be redelivered due to retries, broker redelivery, process restarts, or lost acknowledgements. If a consumer handles the same event multiple times without deduplication, side effects can repeat: reserving stock twice, issuing two payment captures, or creating multiple shipments.
 
-Inbox lưu định danh message đã được xử lý. Một bảng đơn giản:
+An inbox records identifiers of already-processed messages. A simple table:
 
 ~~~sql
 CREATE TABLE processed_message (
@@ -226,26 +226,26 @@ CREATE TABLE processed_message (
 );
 ~~~
 
-Trong cùng transaction, consumer ghi messageId vào inbox và cập nhật dữ liệu nghiệp vụ. Unique constraint ngăn hai lần xử lý cùng message cho cùng consumer. Nếu bản ghi đã tồn tại, consumer nhận diện duplicate và không thực hiện lại tác dụng phụ.
+Within the same transaction, the consumer inserts messageId into the inbox and updates business data. The unique constraint prevents processing the same message twice for the same consumer. If the row already exists, the consumer detects a duplicate and skips repeating side effects.
 
-Đối với command, có thể dùng commandId làm khóa idempotency. Đối với event, dùng eventId. Không tạo ID mới cho mỗi lần retry cùng một thông điệp.
+For commands, use commandId as the idempotency key. For events, use eventId. Never generate a fresh ID on each retry of the same message.
 
-Nếu consumer gọi API ngoài database transaction, inbox không đủ để bảo vệ tác dụng phụ bên ngoài. Hãy truyền idempotency key nếu API hỗ trợ, lưu trạng thái thao tác và đối soát kết quả khi timeout. Ví dụ cổng thanh toán đã thu tiền nhưng phản hồi bị mất; trước khi gửi capture mới, Payment phải truy vấn trạng thái giao dịch theo khóa idempotency.
+If a consumer calls an external API outside the database transaction, an inbox alone cannot protect external side effects. Pass an idempotency key if the API supports it, persist operation status, and reconcile outcomes on timeout. For example, if a payment gateway captured funds but the response was lost, Payment must query transaction status by idempotency key before issuing another capture.
 
-## 10. Kiểm soát race condition và cập nhật đồng thời
+## 10. Controlling race conditions and concurrent updates
 
-Invariant liên module thường bị phá vỡ bởi các thao tác đồng thời hơn là bởi luồng xử lý tuần tự. Hai event có thể đến cùng lúc, hai instance process manager có thể đọc cùng trạng thái saga hoặc một command cũ có thể được xử lý sau khi quy trình đã chuyển bước.
+Cross-module invariants are broken more often by concurrent operations than by sequential flows. Two events may arrive simultaneously, two process manager instances may read the same saga state, or a stale command may be handled after the workflow has advanced.
 
-Các cơ chế thường dùng:
+Common mechanisms:
 
-- **Optimistic locking:** dùng version để phát hiện hai transaction cùng sửa một saga hoặc aggregate.
-- **Pessimistic locking:** khóa bản ghi khi cần tuần tự hóa thao tác trong phạm vi nhỏ.
-- **Unique constraint:** bảo vệ business key hoặc idempotency key khỏi bản ghi trùng.
-- **Conditional update:** đưa điều kiện invariant vào câu lệnh cập nhật.
-- **Sequence/version trong event:** giúp consumer bỏ qua hoặc cách ly event cũ.
-- **Single writer:** định tuyến mọi thay đổi của một aggregate tới một owner xử lý tuần tự khi nghiệp vụ yêu cầu.
+- **Optimistic locking:** use a version column to detect two transactions modifying the same saga or aggregate.
+- **Pessimistic locking:** lock records when operations must be serialized within a small scope.
+- **Unique constraint:** protect business keys or idempotency keys against duplicate records.
+- **Conditional update:** embed the invariant condition directly inside the update statement.
+- **Sequence/version in events:** help consumers ignore or quarantine stale events.
+- **Single writer:** route all mutations for an aggregate to a sequential owner when required by business rules.
 
-Ví dụ optimistic locking cho trạng thái saga:
+Example of optimistic locking for saga state:
 
 ~~~sql
 UPDATE order_saga
@@ -256,108 +256,107 @@ WHERE saga_id = :saga_id
   AND version = :expected_version;
 ~~~
 
-Nếu không có dòng nào được cập nhật, một transaction khác đã thay đổi saga hoặc version không còn phù hợp. Process manager phải đọc lại trạng thái và đánh giá event theo state mới, thay vì phát command dựa trên dữ liệu cũ.
+If zero rows are updated, another transaction modified the saga or the version no longer matches. The process manager must reload state and re-evaluate the event against the current state rather than issuing commands from stale data.
 
-Không nên dùng distributed lock như lựa chọn mặc định cho mọi invariant. Khóa phân tán có thêm timeout, lease, failure mode và chi phí vận hành. Nếu có thể bảo vệ invariant bằng transaction hoặc constraint trong module sở hữu, cách đó thường đơn giản và đáng tin cậy hơn.
+Do not use distributed locks as the default choice for every invariant. Distributed locks introduce timeouts, leases, failure modes, and operational overhead. Whenever an invariant can be protected by local transactions or constraints in the owning module, that approach is simpler and more reliable.
 
-## 11. Read model và dữ liệu hiển thị chưa đồng bộ
+## 11. Read models and unsynchronized display data
 
-Một module có thể xây dựng read model từ event của nhiều module để phục vụ truy vấn. Ví dụ Order Summary hiển thị trạng thái đơn, thanh toán và giao hàng. Projection có thể cập nhật chậm hơn nguồn dữ liệu vì event cần thời gian được publish và xử lý.
+A module can build a read model from events across multiple modules for querying. For example, Order Summary displays order, payment, and shipment statuses. Projections can lag behind data sources because events take time to publish and process.
 
-Read model phục vụ quan sát và truy vấn; nó không nên tự trở thành nguồn quyết định cho invariant nếu dữ liệu có thể stale. Nếu người dùng bấm thanh toán dựa trên trạng thái hiển thị cũ, module Payment vẫn phải kiểm tra trạng thái giao dịch thực tế. Nếu UI hiển thị còn hàng, Inventory vẫn phải kiểm tra lại tồn kho tại thời điểm reserve.
+Read models serve observation and querying; they must not become the decision authority for invariants when data can be stale. If a user clicks pay based on stale UI state, Payment must still check actual transaction state. If the UI shows stock available, Inventory must still re-verify stock when reserving.
 
-Nên thể hiện trạng thái chưa đồng bộ một cách rõ ràng, chẳng hạn PENDING, PROCESSING hoặc LAST_UPDATED_AT. Với nghiệp vụ cần xác nhận mới nhất, cung cấp một thao tác truy vấn trạng thái từ module sở hữu hoặc một command kiểm tra có correlation ID.
+Display unsynchronized states explicitly, such as PENDING, PROCESSING, or LAST_UPDATED_AT. For operations needing the latest confirmation, provide a status query against the owning module or a verification command carrying a correlation ID.
 
-Không nên để một projection tổng hợp ghi ngược vào các module nguồn. Projection có thể được xây dựng lại từ event hoặc dữ liệu nguồn; quyền thay đổi nghiệp vụ vẫn thuộc module sở hữu.
+Do not let an aggregated projection write backward into source modules. Projections can be rebuilt from events or source data; business mutation authority stays with the owning module.
 
-## 12. Timeout, retry và compensation
+## 12. Timeouts, retries, and compensation
 
-Mỗi bước liên module cần có timeout nghiệp vụ. Timeout không đồng nghĩa bước đó chắc chắn thất bại; đôi khi handler đã thực hiện thành công nhưng event phản hồi bị chậm hoặc mất. Trước khi phát command mới, process manager cần xác định trạng thái của bước đang chờ.
+Every cross-module step needs a business timeout. A timeout does not automatically mean the step failed; sometimes the handler succeeded while the response event was delayed or lost. Before issuing a new command, the process manager must determine the status of the pending step.
 
-Một chính sách xử lý có thể gồm:
+A handling policy may include:
 
-1. Retry cùng commandId nếu lỗi được xác định là tạm thời và handler idempotent.
-2. Query trạng thái module sở hữu nếu kết quả lần trước không rõ.
-3. Chuyển sang compensation khi nghiệp vụ không thể tiếp tục.
-4. Chuyển sang manual review nếu không thể xác định trạng thái an toàn.
-5. Ghi lại event, command, attempt, deadline và kết quả để điều tra.
+1. Retry with the same commandId if the failure is transient and the handler is idempotent.
+2. Query the owning module's status if the previous attempt's outcome is unknown.
+3. Transition to compensation when the business workflow cannot continue.
+4. Escalate to manual review if state cannot be determined safely.
+5. Record events, commands, attempts, deadlines, and outcomes for investigation.
 
-Compensation cần được thiết kế như một quy trình độc lập. Ví dụ, khi không thể giao hàng sau khi Payment đã capture, process manager yêu cầu refund. Nếu refund thành công, tiếp tục giải phóng reservation; nếu refund thất bại, giữ saga ở trạng thái COMPENSATING và retry hoặc chuyển manual review.
+Compensation should be designed as an independent workflow. For instance, when shipment fails after Payment captured funds, the process manager requests a refund. If the refund succeeds, proceed to release the reservation; if the refund fails, keep the saga in COMPENSATING state and retry or escalate to manual review.
 
-Không nên xóa event hoặc publication chưa hoàn tất chỉ để dọn backlog. Trước khi replay, phải kiểm tra event còn hợp lệ, tác dụng phụ có idempotent và module nhận đã sẵn sàng.
+Do not delete events or incomplete publications just to clear backlog. Before replaying, verify the event is still valid, side effects are idempotent, and receiving modules are ready.
 
-## 13. Reconciliation để phát hiện sai lệch kéo dài
+## 13. Reconciliation to detect prolonged drift
 
-Retry không giải quyết mọi sai lệch. Message có thể bị cấu hình sai, dữ liệu cũ có thể được nhập ngoài luồng hoặc một bug có thể làm quy trình bỏ qua event. Reconciliation là quá trình so sánh trạng thái giữa các module hoặc với hệ thống đối soát để phát hiện và xử lý chênh lệch.
+Retries do not fix every discrepancy. Messages may have been misconfigured, legacy data may have been imported out-of-band, or a bug may have caused a workflow to skip an event. Reconciliation compares state across modules or with external systems to detect and resolve drift.
 
-Ví dụ các phép đối soát:
+Examples of reconciliation checks:
 
-- Order đang chờ Payment quá thời hạn nhưng không có pending command hợp lệ.
-- Payment đã capture nhưng Order vẫn ở trạng thái PENDING_PAYMENT.
-- Reservation đã hết hạn nhưng Order vẫn nghĩ hàng đang được giữ.
-- Số tiền refund tích lũy lớn hơn số tiền đã capture.
-- Outbox có bản ghi cũ chưa gửi hoặc consumer inbox có message bị kẹt.
+- An Order stuck waiting for Payment past its deadline with no valid pending command.
+- Payment captured while Order remains in PENDING_PAYMENT.
+- Reservation expired while Order still believes stock is reserved.
+- Cumulative refunded amount exceeding captured amount.
+- Outbox containing old unsent records or consumer inbox containing stuck messages.
 
-Reconciliation nên đọc dữ liệu qua API, event projection hoặc báo cáo được công bố bởi module sở hữu. Nếu phát hiện sai lệch, ghi lại mã đối soát, thời điểm, hai trạng thái quan sát được và hành động đề xuất. Chỉ phát command sửa trạng thái sau khi xác định rõ quy tắc nghiệp vụ và idempotency của hành động đó.
+Reconciliation should read data through published APIs, event projections, or reports exposed by owning modules. When discrepancies are found, record a reconciliation code, timestamp, both observed states, and recommended action. Issue state-repair commands only after clearly confirming business rules and idempotency of the action.
 
-Không tự động sửa mọi chênh lệch bằng cách ghi trực tiếp vào database của module khác. Reconciliation phát hiện và điều phối xử lý; module sở hữu vẫn thực hiện thay đổi và phát event kết quả.
+Do not auto-repair every discrepancy by writing directly into another module's database. Reconciliation detects and coordinates remediation; the owning module still executes mutations and emits outcome events.
 
-## 14. Quan sát invariant và quy trình liên module
+## 14. Observing cross-module invariants and workflows
 
-Muốn biết invariant có đang được bảo vệ, cần theo dõi cả trạng thái cục bộ và tiến trình liên module.
+To verify invariants remain protected, monitor both local state and cross-module progress.
 
-Các tín hiệu nên có:
+Recommended signals:
 
-- Số saga theo từng state và tuổi saga lâu nhất.
-- Số reservation đang RESERVED, CONFIRMED, RELEASED và EXPIRED.
-- Số command pending, retry và vượt giới hạn.
-- Outbox backlog và tuổi bản ghi chưa gửi lâu nhất.
-- Incomplete publications trong Event Publication Registry.
-- Số duplicate event/command bị loại bỏ.
-- Số late event hoặc event sai thứ tự.
-- Số compensation thất bại và reconciliation mismatch.
-- Thời gian từ command đến result event.
+- Saga counts by state and age of the oldest active saga.
+- Reservation counts in RESERVED, CONFIRMED, RELEASED, and EXPIRED states.
+- Pending, retried, and max-attempt-exceeded commands.
+- Outbox backlog and age of the oldest unsent record.
+- Incomplete publications in the Event Publication Registry.
+- Count of deduplicated events/commands dropped.
+- Late or out-of-order event counts.
+- Failed compensations and reconciliation mismatches.
+- Elapsed time from command to result event.
 
-Log có cấu trúc nên chứa sagaId, eventId, commandId, aggregateId, correlationId, state trước/sau và lý do chuyển trạng thái. Không đưa các định danh có cardinality cao vào metric tag; dùng log và trace để truy vấn chi tiết. Không ghi payload nhạy cảm vào log.
+Structured logs should include sagaId, eventId, commandId, aggregateId, correlationId, prior/next state, and transition reason. Avoid putting high-cardinality identifiers into metric tags; use logs and traces for detailed drill-down. Never log sensitive payloads.
 
-Cảnh báo nên gắn với deadline nghiệp vụ và mức độ rủi ro. Ví dụ, một reservation sắp hết hạn trong khi thanh toán chưa có kết quả cần được theo dõi khác với một read model chậm cập nhật vài giây.
+Tie alerts to business deadlines and risk levels. For example, a reservation nearing expiration while payment lacks an outcome requires different monitoring from a read model lagging by a few seconds.
 
-## 15. Kiểm thử invariant liên module
+## 15. Testing cross-module invariants
 
-Kiểm thử cần chứng minh invariant được giữ trong cả trường hợp bình thường, cạnh tranh và lỗi. Unit test cho từng module không đủ để chứng minh toàn bộ quy trình liên module hoạt động đúng.
+Tests must prove invariants hold across normal, concurrent, and failure paths. Unit tests per module alone are insufficient to prove the full cross-module workflow behaves correctly.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-1. **Inventory concurrent reserve:** hai yêu cầu đồng thời không thể giữ tổng số lượng vượt tồn kho.
-2. **Payment duplicate command:** cùng commandId không thu tiền hai lần.
-3. **Outbox atomicity:** transaction rollback thì không có event công bố cho thay đổi chưa commit.
-4. **Publish retry:** event gửi lại không tạo tác dụng phụ lặp ở consumer.
-5. **Saga happy path:** các result event dẫn đến đúng command và trạng thái cuối.
-6. **Step rejection:** một module từ chối thì process manager phát đúng command bù trừ.
-7. **Timeout ambiguity:** kết quả đến trễ không làm process manager phát hành động mâu thuẫn.
-8. **Compensation failure:** saga giữ trạng thái rõ ràng và có thể tiếp tục sau retry hoặc manual review.
-9. **Out-of-order event:** event sai thứ tự không làm invariant bị phá vỡ.
-10. **Restart recovery:** outbox, inbox, publication và saga state tiếp tục được xử lý sau restart.
-11. **Read model lag:** thao tác ghi vẫn kiểm tra invariant tại module sở hữu dù projection chưa cập nhật.
-12. **Reconciliation:** phát hiện được một trạng thái lệch được tạo có chủ đích trong test.
+1. **Inventory concurrent reserve:** two concurrent requests cannot reserve more than available stock.
+2. **Payment duplicate command:** the same commandId never charges twice.
+3. **Outbox atomicity:** rolling back a transaction emits no event for uncommitted changes.
+4. **Publish retry:** redelivered events produce no duplicate consumer side effects.
+5. **Saga happy path:** outcome events drive the right commands and final state.
+6. **Step rejection:** when one module rejects, the process manager issues the right compensating commands.
+7. **Timeout ambiguity:** late results do not cause the process manager to issue conflicting actions.
+8. **Compensation failure:** the saga retains an explicit state and can resume after retry or manual review.
+9. **Out-of-order event:** out-of-order events never break invariants.
+10. **Restart recovery:** outbox, inbox, publications, and saga state resume cleanly after restart.
+11. **Read model lag:** writes still validate invariants in the owning module even while projections lag.
+12. **Reconciliation:** detects an intentionally induced discrepancy in test.
 
-Với Spring Modulith, có thể kiểm tra module boundary để bảo đảm module không phụ thuộc vào implementation nội bộ của module khác. Kiểm thử tích hợp nên xác nhận transaction, listener, Event Publication Registry và adapter hoạt động theo cấu hình thực tế. Với các invariant cần concurrency, dùng database và transaction thật trong môi trường kiểm thử phù hợp; mock repository không thể chứng minh khóa hoặc conditional update có hiệu lực.
+With Spring Modulith, module boundary checks verify modules do not depend on each other's internal implementations. Integration tests should verify transactions, listeners, the Event Publication Registry, and adapters under realistic configuration. For concurrency-sensitive invariants, use a real database and transactions in the test environment; mocked repositories cannot prove locks or conditional updates take effect.
 
-## 16. Quy trình thiết kế invariant liên module
+## 16. Process for designing cross-module invariants
 
-Khi bắt đầu một quy trình có nhiều module, hãy đi theo trình tự:
+When introducing a multi-module workflow, follow this order:
 
-1. Liệt kê điều kiện nghiệp vụ phải đúng và phân loại invariant cục bộ, liên module, nghiêm ngặt hoặc có thể hội tụ.
-2. Chỉ định module sở hữu từng dữ liệu và quyền quyết định invariant.
-3. Xác định trạng thái trung gian được phép, deadline và trạng thái cuối mong muốn.
-4. Thiết kế event mô tả kết quả và command yêu cầu hành động; mỗi message có ID ổn định.
-5. Bảo vệ invariant cục bộ bằng transaction, constraint, conditional update hoặc locking tại module sở hữu.
-6. Dùng reservation nếu cần giữ tài nguyên trong khi chờ các bước khác.
-7. Dùng saga/process manager để điều phối command kế tiếp và compensation.
-8. Ghi state transition cùng outbox trong transaction; dùng inbox để chống xử lý trùng.
-9. Xác định timeout, retry, late event, reconciliation và quy trình manual review.
-10. Theo dõi backlog, tuổi saga, reservation, compensation và sai lệch.
-11. Kiểm thử concurrency, crash, redelivery, restart và các nhánh thất bại.
+1. List business conditions that must hold and classify invariants as local, cross-module, strict, or convergent.
+2. Assign the module owning each dataset and invariant decision authority.
+3. Define allowed intermediate states, deadlines, and desired final states.
+4. Design outcome events and action commands; give every message a stable ID.
+5. Enforce local invariants via transactions, constraints, conditional updates, or locking in the owning module.
+6. Use reservations when resources must be held while waiting on other steps.
+7. Use a saga/process manager to coordinate subsequent commands and compensations.
+8. Write state transitions together with outbox records in one transaction; use an inbox to prevent duplicate processing.
+9. Define timeouts, retries, late-event handling, reconciliation, and manual review procedures.
+10. Monitor backlog, saga age, reservations, compensations, and discrepancies.
+11. Test concurrency, crashes, redeliveries, restarts, and failure branches.
 
-Invariant liên module được bảo vệ khi mỗi module giữ quyền kiểm soát dữ liệu của mình và process manager điều phối các kết quả qua hợp đồng rõ ràng. Transaction cục bộ bảo vệ điều kiện tại nơi sở hữu; reservation giữ tài nguyên có thời hạn; outbox/inbox giúp giao nhận có thể phục hồi; saga và compensation đưa quy trình tới trạng thái cuối hợp lệ. Khi bổ sung timeout, reconciliation, observability và kiểm thử lỗi, hệ thống có thể chấp nhận độ trễ giữa các module mà vẫn kiểm soát được tính đúng đắn của nghiệp vụ.
-
+Cross-module invariants stay protected when every module retains control over its own data and a process manager coordinates outcomes through explicit contracts. Local transactions protect conditions at the owner; reservations hold resources with bounded lifetimes; outbox/inbox make delivery recoverable; sagas and compensations guide workflows to valid final states. Combined with timeouts, reconciliation, observability, and failure testing, a system can tolerate inter-module lag while keeping business correctness under control.

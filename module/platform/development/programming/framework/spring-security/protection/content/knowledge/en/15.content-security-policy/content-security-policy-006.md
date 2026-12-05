@@ -1,11 +1,11 @@
-# Nonce riêng cho phản hồi cùng cách truyền vào template
+# Per-Response Nonce and Passing It to Templates
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình trên Servlet và Reactive, kiểm thử kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Bài toán: trang cần script inline hợp lệ nhưng CSP phải chặn script bị chèn
+## 1. Problem: A Page Needs Legitimate Inline Scripts While CSP Must Block Injected Scripts
 
-Hãy xét một ứng dụng Spring MVC dùng Thymeleaf. Trang dashboard có đoạn khởi tạo nhỏ ngay trong HTML:
+Consider a Spring MVC application using Thymeleaf. The dashboard page has a small initialization snippet directly inside the HTML:
 
 ~~~html
 <script>
@@ -13,17 +13,17 @@ Hãy xét một ứng dụng Spring MVC dùng Thymeleaf. Trang dashboard có đo
 </script>
 ~~~
 
-Ứng dụng muốn đặt CSP:
+The application wants to set CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-Chính sách `script-src 'self'` cho phép tải tệp JavaScript từ cùng origin, **không tự cho phép** khối `<script>...</script>` nội tuyến. Do đó, trình duyệt sẽ chặn đoạn khởi tạo trong ví dụ. Nới lỏng bằng `'unsafe-inline'` khiến nhiều đoạn script do kẻ tấn công chèn cũng có cơ hội chạy, làm giảm đáng kể hiệu quả CSP đối với XSS.
+The policy `script-src 'self'` allows loading JavaScript files from the same origin, **not** inline `<script>...</script>` blocks. Consequently, the browser blocks the initialization snippet in the example. Relaxing it with `'unsafe-inline'` gives many attacker-injected scripts a chance to run as well, significantly weakening CSP's effectiveness against XSS.
 
-Giải pháp có kiểm soát là **nonce** (*number used once*): server tạo giá trị ngẫu nhiên mới cho **mỗi HTTP response chứa HTML cần script/style nội tuyến**, công bố giá trị đó trong CSP header và gắn đúng giá trị lên các phần tử `<script>` hoặc `<style>` mà ứng dụng tin cậy.
+The controlled solution is a **nonce** (*number used once*): the server generates a fresh random value for **each HTTP response containing HTML that needs inline scripts/styles**, publishes that value in the CSP header, and attaches the exact same value to trusted `<script>` or `<style>` elements.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-DEMO_NONCE'; style-src 'self' 'nonce-DEMO_NONCE'; object-src 'none'; base-uri 'self'
@@ -35,87 +35,87 @@ Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-DEMO_NONCE
 </script>
 ~~~
 
-`DEMO_NONCE` ở đây chỉ để thấy hai vị trí phải **khớp nhau**; dùng chuỗi cố định như vậy trong sản xuất là sai. Giá trị nonce thật cần có độ ngẫu nhiên mạnh, không thể đoán trước và được tạo lại cho từng response.
+`DEMO_NONCE` here only shows that both places must **match**; using such a fixed string in production is wrong. A real nonce must have strong randomness, be unpredictable, and be regenerated for each response.
 
-Đích của bài học:
+Lesson objectives:
 
-1. Phân biệt nonce theo **response HTML** với giá trị cố định theo ứng dụng, phiên đăng nhập hoặc request API.
-2. Giải thích chính sách CSP, vòng đời tạo nonce và việc truyền nonce vào template.
-3. Triển khai một cách tiếp cận thống nhất trên Spring Security Servlet/Thymeleaf và Reactive/WebFlux.
-4. Kiểm tra rằng nonce của CSP header **khớp HTML trong cùng response**, đồng thời khác ở các response độc lập.
-5. Chẩn đoán vấn đề thực tế về filter order, nhiều CSP header, cache, trang lỗi và template không an toàn.
+1. Distinguish a per-**HTML-response** nonce from a value fixed per application, login session, or API request.
+2. Explain the CSP policy, nonce generation lifecycle, and passing the nonce into templates.
+3. Implement a consistent approach on Spring Security Servlet/Thymeleaf and Reactive/WebFlux.
+4. Verify that the CSP header's nonce **matches the HTML within the same response**, while differing across independent responses.
+5. Diagnose real-world issues with filter order, multiple CSP headers, caching, error pages, and unsafe templates.
 
-## 2. Nonce cấp quyền cho những gì?
+## 2. What Does a Nonce Authorize?
 
-Ví dụ một trang có bốn cách đưa mã vào:
+Suppose a page has four ways code is introduced:
 
 ~~~html
-<!-- 1. Thẻ script inline do ứng dụng sở hữu -->
+<!-- 1. Application-owned inline script tag -->
 <script nonce="NONCE_MATCHES_HEADER">
   initializeDashboard();
 </script>
 
-<!-- 2. Script inline không có nonce -->
+<!-- 2. Inline script without a nonce -->
 <script>alert("untrusted");</script>
 
 <!-- 3. Inline event handler -->
-<button onclick="alert('clicked')">Bấm</button>
+<button onclick="alert('clicked')">Click</button>
 
 <!-- 4. Inline style attribute -->
-<div style="color: red">Thông báo</div>
+<div style="color: red">Notice</div>
 ~~~
 
-Nếu CSP quy định `script-src 'self' 'nonce-NONCE_MATCHES_HEADER'` và `style-src 'self' 'nonce-NONCE_MATCHES_HEADER'`, với trình duyệt hỗ trợ nonce:
+If CSP specifies `script-src 'self' 'nonce-NONCE_MATCHES_HEADER'` and `style-src 'self' 'nonce-NONCE_MATCHES_HEADER'`, in nonce-supporting browsers:
 
-| Nội dung | Kết quả kỳ vọng | Giải thích |
+| Content | Expected Outcome | Explanation |
 |---|---|---|
-| Thẻ `<script>` có nonce khớp | Được phép thực thi theo CSP | Phần tử tin cậy có nonce phù hợp |
-| Thẻ `<script>` không có nonce/hash hợp lệ | Bị chặn | Không có cấp phép inline |
-| `onclick="..."` hoặc `onerror="..."` | Bị chặn khi không có quy tắc khác cho phép | Nonce của `<script>` không áp dụng cho event handler |
-| Thẻ `<style nonce="...">` | Được phép theo CSP nếu `style-src` cho nonce đó | Phần tử style có nonce khớp |
-| Thuộc tính `style="..."` | Không được nonce cấp phép | Thuộc tính style khác với thẻ `<style>` |
+| `<script>` tag with matching nonce | Allowed to execute by CSP | Trusted element with valid nonce |
+| `<script>` tag without valid nonce/hash | Blocked | No inline allowance |
+| `onclick="..."` or `onerror="..."` | Blocked when no other rule allows it | `<script>` nonce does not apply to event handlers |
+| `<style nonce="...">` tag | Allowed by CSP if `style-src` allows that nonce | Style element has matching nonce |
+| `style="..."` attribute | Not authorized by nonce | Style attribute differs from `<style>` element |
 
-**Nonce không tự sửa lỗi HTML injection.** Nếu ứng dụng đưa chuỗi không đáng tin vào DOM như HTML, kẻ tấn công vẫn có thể chèn nội dung giả mạo hoặc lợi dụng những đường thực thi còn được cho phép. Cần escape dữ liệu theo ngữ cảnh, dùng template an toàn và sanitize HTML khi sản phẩm thật sự cho phép nhập HTML.
+**A nonce does not fix HTML injection bugs by itself.** If an application puts untrusted strings into the DOM as HTML, an attacker can still inject spoofed content or exploit remaining permitted execution paths. You must still escape data contextually, use safe templates, and sanitize HTML when the product genuinely allows HTML input.
 
-Một điểm dễ bị bỏ qua: nonce trên thẻ `<script>` có thể cấp quyền cho **script element**, kể cả một số thẻ tải script ngoài. Vì vậy, không tự động gắn nonce vào *mọi* thẻ script có trong HTML mà không kiểm soát nguồn hoặc nội dung. Chỉ thêm nonce cho những phần tử mà ứng dụng sở hữu và tin cậy.
+An easily missed detail: a nonce on a `<script>` tag can authorize a **script element**, including some tags loading external scripts. Therefore, never automatically attach a nonce to *every* script tag in HTML without controlling its source or content. Only add nonces to elements that the application owns and trusts.
 
-### Nonce không phải là mật khẩu
+### A Nonce Is Not a Password
 
-Nonce không phải access token, session ID, CSRF token hay secret dài hạn. Nó được gửi tới trình duyệt qua CSP header và HTML của response. Những script đã chạy với quyền hợp lệ trong tài liệu có thể truy cập ngữ cảnh DOM, nên nonce **không bảo vệ được trước mã độc đã được phép thực thi**. Giá trị của nonce nằm ở chỗ kẻ tấn công chỉ chèn markup không đáng tin thì khó đoán được nonce mới của response hiện tại.
+A nonce is not an access token, session ID, CSRF token, or long-lived secret. It is sent to the browser via the response's CSP header and HTML. Scripts already running legitimately in the document can access the DOM context, so a nonce **does not protect against malicious code that was already authorized to execute**. The value of a nonce lies in the fact that an attacker who can only inject untrusted markup cannot easily guess the fresh nonce of the current response.
 
-## 3. Vòng đời của một nonce cho mỗi response
+## 3. Lifecycle of a Per-Response Nonce
 
-Một triển khai đúng cần tạo nonce **trước khi template được render**, đồng thời xuất CSP header **trước khi HTTP response được commit**:
+A proper implementation must generate the nonce **before the template is rendered**, while emitting the CSP header **before the HTTP response is committed**:
 
 ~~~mermaid
 sequenceDiagram
     participant B as Browser
-    participant F as Filter hoặc WebFilter
+    participant F as Filter or WebFilter
     participant C as Controller
     participant T as Template renderer
     B->>F: GET /dashboard
-    F->>F: Tạo nonce ngẫu nhiên mới
-    F->>F: Lưu nonce trong ngữ cảnh request
-    F->>F: Đặt CSP header chứa nonce
-    F->>C: Chuyển request
-    C->>T: Truyền nonce vào model
-    T->>T: Gắn nonce lên script/style tin cậy
-    T-->>B: HTML cùng CSP header đã khớp nonce
-    Note over B: Browser chỉ chạy phần tử phù hợp CSP
+    F->>F: Generate fresh random nonce
+    F->>F: Store nonce in request context
+    F->>F: Set CSP header containing nonce
+    F->>C: Forward request
+    C->>T: Pass nonce into model
+    T->>T: Attach nonce to trusted script/style elements
+    T-->>B: HTML with matching CSP header nonce
+    Note over B: Browser runs only elements complying with CSP
 ~~~
 
-Với hai lượt tải trang độc lập:
+Across two independent page loads:
 
-| Response | CSP header | HTML được render |
+| Response | CSP header | Rendered HTML |
 |---|---|---|
-| Lần A | `script-src 'nonce-A_RANDOM_VALUE'` | `<script nonce="A_RANDOM_VALUE">` |
-| Lần B | `script-src 'nonce-B_RANDOM_VALUE'` | `<script nonce="B_RANDOM_VALUE">` |
+| Request A | `script-src 'nonce-A_RANDOM_VALUE'` | `<script nonce="A_RANDOM_VALUE">` |
+| Request B | `script-src 'nonce-B_RANDOM_VALUE'` | `<script nonce="B_RANDOM_VALUE">` |
 
-Giá trị A và B **phải khác nhau với xác suất cực cao**; chúng không được tạo bằng một hằng cố định, tên người dùng, session ID hay timestamp dễ đoán. Trong mỗi lần tải, CSP header và HTML phải sử dụng **chính xác cùng nonce**.
+Values A and B **must differ with overwhelming probability**; they must never be derived from a fixed constant, username, session ID, or predictable timestamp. On each load, the CSP header and HTML must use **the exact same nonce**.
 
-### “Mỗi response” không đồng nghĩa “mỗi dòng JavaScript”
+### "Per Response" Does Not Mean "Per Line of JavaScript"
 
-Nếu một response có ba khối script hợp lệ, chúng có thể **dùng chung nonce của response ấy**. Không cần tạo nonce riêng cho từng thẻ:
+If a single response has three legitimate script blocks, they can **share that response's nonce**. There is no need to generate a separate nonce per tag:
 
 ~~~html
 <script nonce="SAME_NONCE_IN_THIS_RESPONSE">initA();</script>
@@ -123,11 +123,11 @@ Nếu một response có ba khối script hợp lệ, chúng có thể **dùng c
 <style nonce="SAME_NONCE_IN_THIS_RESPONSE">.banner { color: navy; }</style>
 ~~~
 
-Trong một ứng dụng SPA, điều hướng phía client có thể không tạo tài liệu HTML mới; nonce đã cấp thuộc về **tài liệu hiện tại**. Khi server gửi response HTML mới cho một lần tải tài liệu khác, nonce mới được tạo cho response mới. Không cần thay nonce theo từng `fetch` API chỉ trả JSON.
+In an SPA, client-side navigation might not create a new HTML document; the issued nonce belongs to **the current document**. When the server sends a new HTML response for another document load, a new nonce is generated for the new response. There is no need to rotate the nonce on every `fetch` API call returning only JSON.
 
-## 4. Tạo nonce bằng SecureRandom trong Java
+## 4. Generating Nonces with SecureRandom in Java
 
-Một hàm sinh nonce nên dùng bộ sinh ngẫu nhiên mật mã học. Ví dụ Java:
+A nonce generator should use a cryptographically secure random generator. Java example:
 
 ~~~java
 import java.security.SecureRandom;
@@ -140,7 +140,7 @@ public final class CspNonce {
     private CspNonce() { }
 
     public static String create() {
-        byte[] bytes = new byte[24]; // 192 bit ngẫu nhiên
+        byte[] bytes = new byte[24]; // 192 bits of randomness
         SECURE_RANDOM.nextBytes(bytes);
         return Base64.getEncoder()
                 .withoutPadding()
@@ -164,17 +164,17 @@ public final class CspNonce {
 }
 ~~~
 
-`CspNonce.create()` tạo một chuỗi Base64 khác nhau ở mỗi lần gọi; 24 byte ngẫu nhiên cung cấp 192 bit entropy trước khi mã hóa. Base64 chỉ là **biểu diễn**, không làm tăng độ ngẫu nhiên. Một nonce ít entropy dù được Base64 hóa vẫn có thể bị đoán.
+`CspNonce.create()` produces a different Base64 string on every call; 24 random bytes provide 192 bits of entropy before encoding. Base64 is only a **representation** and does not increase randomness. A low-entropy nonce remains guessable even after Base64 encoding.
 
-`CspNonce.policy(nonce)` đặt nonce vào cả `script-src` và `style-src`. Đây là policy minh họa cho trang dùng tài nguyên cùng origin; với CDN, API domain riêng, WebSocket hoặc iframe hợp lệ, ứng dụng phải bổ sung đúng directive cần thiết. Không ghép host hoặc giá trị nonce do người dùng gửi trực tiếp vào header. Đầu vào nonce của hàm trên chỉ đến từ `SecureRandom`.
+`CspNonce.policy(nonce)` places the nonce in both `script-src` and `style-src`. This is an illustrative policy for a page using same-origin resources; for CDNs, separate API domains, WebSockets, or legitimate iframes, the application must add the necessary directives. Never concatenate user-supplied hosts or nonce values directly into the header. The nonce input to the method above comes solely from `SecureRandom`.
 
-Lớp `CspNonce` không chứa HTTP API, vì thế có thể dùng lại cách làm trên cả Servlet và WebFlux. Trong dự án thật, hãy đặt nó tại package phù hợp và giữ một nơi kiểm soát cấu hình policy.
+The `CspNonce` class contains no HTTP APIs, so the same utility can be reused across both Servlet and WebFlux. In a real project, place it in an appropriate package and keep policy configuration centralized in one place.
 
-## 5. Spring Security Servlet: tạo nonce trong filter rồi truyền cho Thymeleaf
+## 5. Spring Security Servlet: Creating the Nonce in a Filter and Passing It to Thymeleaf
 
-Trong Spring MVC/Servlet, `OncePerRequestFilter` có thể tạo nonce, đặt nó thành thuộc tính của `HttpServletRequest` và ghi CSP header trước khi MVC controller render template.
+In Spring MVC/Servlet, a `OncePerRequestFilter` can generate the nonce, store it as an `HttpServletRequest` attribute, and write the CSP header before the MVC controller renders the template.
 
-### 5.1. Filter tạo nonce và CSP header
+### 5.1. Filter Generating the Nonce and CSP Header
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -195,10 +195,10 @@ public final class CspNonceFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         String nonce = CspNonce.create();
 
-        // Request scope: model/template của đúng response này sẽ đọc giá trị.
+        // Request scope: the model/template for this exact response reads this value.
         request.setAttribute(CspNonce.ATTRIBUTE, nonce);
 
-        // Header phải được đặt trước khi response HTML được commit.
+        // The header must be set before the HTML response is committed.
         response.setHeader("Content-Security-Policy", CspNonce.policy(nonce));
 
         filterChain.doFilter(request, response);
@@ -206,11 +206,11 @@ public final class CspNonceFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Filter ghi một header CSP cho response đi qua nó. Các mặc định security header khác của Spring Security vẫn có thể hoạt động. **Không cấu hình một policy CSP tĩnh khác trên cùng response** nếu chưa có chủ đích: nhiều policy thực thi đồng thời có thể làm script có nonce vẫn bị chặn.
+The filter writes one CSP header on responses passing through it. Spring Security's other default security headers can still operate. **Do not configure another static CSP policy on the same response** unintentionally: multiple coexisting enforcing policies can cause scripts with valid nonces to still be blocked.
 
-Ví dụ trên sử dụng `OncePerRequestFilter` và không tự phân biệt trang HTML với API, file tĩnh hay redirect. Để triển khai chính xác, cần xác định security chain, loại response và hành vi khi redirect/error/async; chỉ đặt chính sách trên phạm vi trang HTML do ứng dụng sở hữu nếu đó là yêu cầu của hệ thống. Tuy nhiên, ngay cả khi filter ghi CSP trên response JSON, điều đó **không thiết lập CSP cho trang HTML của origin khác**.
+The example above uses `OncePerRequestFilter` and does not distinguish HTML pages from APIs, static files, or redirects on its own. For an accurate deployment, determine the security chain, response types, and behavior on redirects/errors/async; apply the policy only to application-owned HTML pages if that is your system requirement. However, even if the filter writes CSP on JSON responses, that **does not set CSP for HTML pages on another origin**.
 
-### 5.2. Đăng ký filter vào đúng SecurityFilterChain
+### 5.2. Registering the Filter in the Right SecurityFilterChain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -224,24 +224,24 @@ public class ServletSecurityConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        // HeaderWriterFilter là vị trí mốc trong filter chain của Spring Security.
-        // CspNonceFilter ở trước nó để đặt nonce/header sớm.
+        // HeaderWriterFilter is an anchor position in Spring Security's filter chain.
+        // CspNonceFilter runs before it to set the nonce/header early.
         http.addFilterBefore(new CspNonceFilter(), HeaderWriterFilter.class);
 
-        // Các quy tắc authorizeHttpRequests, CSRF, session... của ứng dụng
-        // được cấu hình độc lập với phần tạo CSP nonce.
+        // The application's authorizeHttpRequests, CSRF, session rules, etc.
+        // are configured independently of CSP nonce generation.
         return http.build();
     }
 }
 ~~~
 
-`new CspNonceFilter()` trong cấu hình này được đăng ký **trong Spring Security chain**. Tránh đồng thời đánh dấu filter đó là `@Component` hoặc đăng ký thêm một Servlet `FilterRegistrationBean` khiến nó chạy hai lần ở hai vị trí khác nhau. Trong ứng dụng có nhiều `SecurityFilterChain`, phải xác định chain xử lý các trang HTML cần nonce.
+`new CspNonceFilter()` in this configuration is registered **inside the Spring Security chain**. Avoid simultaneously annotating that filter with `@Component` or registering an extra Servlet `FilterRegistrationBean`, which would make it run twice in two different places. In applications with multiple `SecurityFilterChain` beans, identify the chain handling HTML pages that require nonces.
 
-**Vì sao không dùng `contentSecurityPolicy(...).policyDirectives("...nonce...")` với chuỗi hằng?** DSL/header writer viết ra policy đã được cấu hình; nó không tự sinh nonce theo response và cũng không tự truyền nonce tới Thymeleaf. Một hằng `'nonce-fixed-value'` sẽ lặp lại qua nhiều response, làm mất tính khó đoán của nonce. Filter trên là ví dụ một cách tạo cả header và request attribute trong cùng luồng.
+**Why not use `contentSecurityPolicy(...).policyDirectives("...nonce...")` with a constant string?** The DSL/header writer writes the configured policy; it does not generate per-response nonces or pass nonces to Thymeleaf. A constant `'nonce-fixed-value'` repeats across responses, defeating nonce unpredictability. The filter above illustrates one way to create both the header and the request attribute in the same flow.
 
-### 5.3. Truyền nonce vào model của controller
+### 5.3. Passing the Nonce into the Controller Model
 
-Controller Spring MVC lấy nonce từ request và đưa vào model:
+A Spring MVC controller retrieves the nonce from the request and adds it to the model:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -265,35 +265,35 @@ public class DashboardController {
 }
 ~~~
 
-Ví dụ này giả định filter đã chạy cho `/dashboard`. Nếu controller thấy `null`, đó là dấu hiệu cần kiểm tra phạm vi security chain, thứ tự filter hoặc cách phục vụ template thay vì âm thầm render một nonce cố định.
+This example assumes the filter ran for `/dashboard`. If the controller sees `null`, that signals a need to inspect security chain matching, filter order, or template serving rather than silently rendering a fixed nonce.
 
-Với nhiều trang MVC, có thể trích bước đưa nonce vào model thành `@ControllerAdvice` có `@ModelAttribute` hoặc cơ chế model chung của ứng dụng. Dù chọn cách nào, chỉ có **một nonce đã được tạo** trong request được dùng để render từng response.
+Across multiple MVC pages, populating the model can be extracted into a `@ControllerAdvice` with `@ModelAttribute` or a shared model mechanism. Either way, only the **single nonce generated** for the request is used to render each response.
 
-### 5.4. Gắn nonce vào template Thymeleaf
+### 5.4. Attaching the Nonce in a Thymeleaf Template
 
-Trong `templates/dashboard.html`:
+In `templates/dashboard.html`:
 
 ~~~html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <title>Dashboard</title>
     <link rel="stylesheet" th:href="@{/css/dashboard.css}">
 
-    <!-- Chỉ cấp nonce cho style block do ứng dụng tin cậy -->
+    <!-- Only attach nonce to style blocks trusted by the application -->
     <style th:attr="nonce=${cspNonce}">
         .dashboard-title { font-weight: 700; }
     </style>
 </head>
 <body>
     <h1 class="dashboard-title">Dashboard</h1>
-    <button id="reload" type="button">Tải lại</button>
+    <button id="reload" type="button">Reload</button>
 
-    <!-- Script cùng origin không cần nonce nếu phù hợp script-src 'self' -->
+    <!-- Same-origin scripts do not need a nonce when matching script-src 'self' -->
     <script th:src="@{/js/dashboard.js}" defer></script>
 
-    <!-- Script inline tin cậy cần nonce khớp CSP header -->
+    <!-- Trusted inline script needs a nonce matching the CSP header -->
     <script th:attr="nonce=${cspNonce}">
         window.dashboardInitialized = true;
     </script>
@@ -301,23 +301,23 @@ Trong `templates/dashboard.html`:
 </html>
 ~~~
 
-Sau render, trình duyệt nhận các thuộc tính `nonce="..."` chứa giá trị thật của response. `th:attr="nonce=${cspNonce}"` là cú pháp đưa model attribute vào HTML attribute; không đặt nguyên chuỗi `${cspNonce}` vào HTML tĩnh nếu không có Thymeleaf xử lý.
+After rendering, the browser receives `nonce="..."` attributes containing the actual value for that response. `th:attr="nonce=${cspNonce}"` is the syntax for placing a model attribute into an HTML attribute; do not put the literal string `${cspNonce}` into static HTML without Thymeleaf processing it.
 
-Chỉ gắn nonce cho các script/style mà ứng dụng **chủ động kiểm soát**. Không viết template tự động ghép nonce vào mọi đoạn HTML người dùng nhập hoặc mọi thẻ script được trích xuất từ nội dung không đáng tin. Nếu phải hiển thị comment dạng văn bản, dùng biểu thức Thymeleaf escape nội dung:
+Attach nonces only to scripts/styles the application **actively controls**. Never write a template that automatically attaches nonces to arbitrary user-entered HTML or script tags extracted from untrusted content. When rendering plain-text comments, use Thymeleaf's escaping expression:
 
 ~~~html
 <p th:text="${comment}"></p>
 ~~~
 
-Tránh thay bằng `th:utext` đối với nội dung người dùng không được sanitize thích hợp: kể cả khi CSP chặn script, HTML injection vẫn có thể thay đổi nội dung giao diện.
+Avoid replacing this with `th:utext` for user content that has not been properly sanitized: even when CSP blocks scripts, HTML injection can still alter the rendered interface.
 
-## 6. Spring Security Reactive/WebFlux: nonce trong ServerWebExchange
+## 6. Spring Security Reactive/WebFlux: Nonce in ServerWebExchange
 
-WebFlux không có `HttpServletRequest` hoặc `OncePerRequestFilter`; nguyên tắc vẫn giống Servlet nhưng lớp bao quanh HTTP request là `ServerWebExchange`, còn thành phần xử lý xuyên suốt request là `WebFilter`.
+WebFlux has no `HttpServletRequest` or `OncePerRequestFilter`; the principle remains the same as Servlet, except the HTTP request wrapper is `ServerWebExchange`, and the cross-cutting request processor is `WebFilter`.
 
-### 6.1. WebFilter tạo nonce và CSP header
+### 6.1. WebFilter Generating the Nonce and CSP Header
 
-Sử dụng cùng tiện ích `CspNonce` đã định nghĩa ở mục 4:
+Reusing the `CspNonce` utility defined in Section 4:
 
 ~~~java
 import org.springframework.core.Ordered;
@@ -336,7 +336,7 @@ public final class CspNonceWebFilter implements WebFilter {
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String nonce = CspNonce.create();
 
-        // Dữ liệu theo request/response, không phải biến instance dùng chung.
+        // Per-request/response data, not a shared instance field.
         exchange.getAttributes().put(CspNonce.ATTRIBUTE, nonce);
 
         exchange.getResponse().getHeaders().set(
@@ -349,11 +349,11 @@ public final class CspNonceWebFilter implements WebFilter {
 }
 ~~~
 
-`@Order(Ordered.HIGHEST_PRECEDENCE)` đặt WebFilter ở giai đoạn sớm để header được thiết lập trước khi response commit; thứ tự thực tế còn phải được xem xét với các WebFilter khác trong ứng dụng. `@Component` đăng ký WebFilter với Spring một lần. Không đồng thời cấu hình một WebFilter khác sinh nonce hoặc header writer CSP tĩnh cho cùng response nếu chúng không được thiết kế phối hợp.
+`@Order(Ordered.HIGHEST_PRECEDENCE)` places the WebFilter early so the header is set before the response commits; actual ordering must still be reviewed alongside other WebFilters in the application. `@Component` registers the WebFilter with Spring once. Do not simultaneously configure another nonce-generating WebFilter or static CSP header writer for the same response unless they are designed to coordinate.
 
-**Lưu ý khi xử lý Reactive:** mỗi lượt gọi `filter(...)` nhận một `ServerWebExchange` riêng. Nonce được đặt ở `exchange.getAttributes()`, không giữ trong biến field dùng chung hoặc `ThreadLocal`, vì quá trình reactive có thể chuyển execution context giữa các luồng. Một chuỗi Mono/Flux bất đồng bộ cần lấy nonce từ exchange/model phù hợp, không dựa vào “thread hiện tại”.
+**Reactive execution note:** each `filter(...)` invocation receives a distinct `ServerWebExchange`. Store the nonce in `exchange.getAttributes()`, never in a shared field or `ThreadLocal`, because reactive execution can switch threads. Asynchronous Mono/Flux pipelines must obtain the nonce from the appropriate exchange/model rather than relying on the "current thread."
 
-### 6.2. Controller WebFlux truyền nonce vào model
+### 6.2. WebFlux Controller Passing the Nonce to the Model
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -377,11 +377,11 @@ public class ReactiveDashboardController {
 }
 ~~~
 
-Với view renderer Thymeleaf dành cho WebFlux, template ở mục 5.4 sử dụng chính `${cspNonce}` trong model. Không có khác biệt về cú pháp nonce trong HTML: điểm khác nhau chỉ ở cách server lưu và truyền dữ liệu của response đến view.
+With Thymeleaf's view renderer for WebFlux, the template in Section 5.4 uses the exact same `${cspNonce}` from the model. There is no difference in HTML nonce syntax: the only difference is how the server stores and passes per-response data to the view.
 
-### 6.3. Quan hệ với ServerHttpSecurity
+### 6.3. Relationship with ServerHttpSecurity
 
-CSP là một loại security header; Spring Security WebFlux cũng có DSL dạng:
+CSP is a security header; Spring Security WebFlux also has a DSL like:
 
 ~~~java
 http.headers(headers -> headers
@@ -391,40 +391,40 @@ http.headers(headers -> headers
 );
 ~~~
 
-Đoạn trên dùng **policy tĩnh**, nên không tự giải bài toán nonce. Trong cách triển khai WebFilter động ở mục 6.1, tránh đồng thời bật cấu hình CSP tĩnh như trên nếu chưa xác định rõ header cuối cùng và toàn bộ các CSP thực thi sẽ đến trình duyệt. Các cơ chế authentication/authorization, CSRF, CORS, HSTS và bảo vệ session có thể vẫn được cấu hình trong `ServerHttpSecurity` theo chức năng riêng.
+The snippet above uses a **static policy**, so it does not solve dynamic nonces on its own. With the dynamic WebFilter approach in Section 6.1, avoid simultaneously enabling static CSP config like the one above unless you have verified the final headers and all enforcing CSPs reaching the browser. Authentication/authorization, CSRF, CORS, HSTS, and session protection can still be configured in `ServerHttpSecurity` for their respective duties.
 
-## 7. Tại sao nonce không nên được lưu trong session, singleton hoặc database?
+## 7. Why Should Nonces Not Be Stored in a Session, Singleton, or Database?
 
-Một cách triển khai sai thường gặp là tạo nonce khi ứng dụng khởi động:
+A common mistaken implementation is generating the nonce at application startup:
 
 ~~~java
-// SAI: dùng một giá trị cho mọi response trong suốt vòng đời ứng dụng.
+// WRONG: reuses a single value for all responses over the application's lifetime.
 private static final String CSP_NONCE = CspNonce.create();
 ~~~
 
-Hoặc lưu nonce trong HTTP session:
+Or storing the nonce in the HTTP session:
 
 ~~~java
-// SAI: dùng chung nonce cố định cho các trang khác nhau của một phiên.
+// WRONG: shares a fixed nonce across different pages in a session.
 session.setAttribute("cspNonce", CspNonce.create());
 ~~~
 
-Khi một nonce được lặp lại trong nhiều response, kẻ tấn công có thể có cơ hội biết hoặc dự đoán nó từ một trang đã xem trước đó, làm yếu mục tiêu “cấp phép cho response hiện tại”. Ngoài ra, nếu HTML và CSP header do các tầng khác nhau tạo, một nguồn nonce lâu dài có thể vô tình che khuất lỗi đồng bộ giữa header và template.
+When a nonce repeats across multiple responses, an attacker may be able to learn or predict it from a previously viewed page, undermining the goal of "authorizing only the current response." Furthermore, if HTML and CSP headers are generated by separate layers, a long-lived nonce source can mask synchronization bugs between header and template.
 
-| Nơi lưu | Có nên dùng cho nonce CSP? | Lý do |
+| Storage Location | Should It Hold CSP Nonces? | Reason |
 |---|---|---|
-| Biến `static final`/singleton | Không | Tái sử dụng cố định giữa nhiều response |
-| HTTP session | Không | Nonce tồn tại theo phiên thay vì theo response |
-| Database/cache chia sẻ | Không để tái dùng nonce | Tăng rủi ro dùng lại và nhầm lẫn vòng đời |
-| Servlet `request.setAttribute(...)` | Có | Dữ liệu gắn với HTTP request đang render HTML |
-| Reactive `exchange.getAttributes()` | Có | Dữ liệu gắn với ServerWebExchange hiện tại |
-| Template model | Có, với đúng request | Cầu nối từ code server tới phần tử inline được tin cậy |
+| `static final` field / singleton | No | Fixed reuse across multiple responses |
+| HTTP session | No | Nonce persists per session instead of per response |
+| Shared database / cache | Not for reusing nonces | Increases reuse risk and lifecycle confusion |
+| Servlet `request.setAttribute(...)` | Yes | Data scoped to the HTTP request rendering the HTML |
+| Reactive `exchange.getAttributes()` | Yes | Data scoped to the current ServerWebExchange |
+| Template model | Yes, per request | Bridge from server code to trusted inline elements |
 
-Nonce không nhất thiết phải lưu lâu sau khi response đã được render. Việc lưu dữ liệu lâu dài còn tạo thêm bề mặt cần quản lý, trong khi browser chỉ cần nonce của tài liệu đã nhận.
+A nonce does not need long-term persistence after the response has rendered. Retaining it long-term creates extra state to manage, whereas the browser only needs the nonce of the document it received.
 
-## 8. Cache, CDN, ETag và response HTML chứa nonce
+## 8. Caching, CDNs, ETag, and HTML Responses Containing Nonces
 
-Nonce thay đổi theo response tạo ra xung đột tự nhiên với các hệ thống cache HTML có nội dung cố định. Xét một reverse proxy cache response lần đầu:
+Per-response nonces naturally conflict with HTML caching systems that serve fixed content. Consider a reverse proxy caching the first response:
 
 ~~~http
 Content-Security-Policy: script-src 'nonce-AAA'
@@ -434,41 +434,41 @@ Content-Security-Policy: script-src 'nonce-AAA'
 <script nonce="AAA">initializeDashboard();</script>
 ~~~
 
-Nếu cache tiếp tục phát **chính xác cả header và body** này cho các client khác nhau, nonce `AAA` bị tái sử dụng. Nếu CDN thay riêng header thành `'nonce-BBB'` nhưng vẫn phát HTML `nonce="AAA"`, script inline sẽ bị chặn vì không khớp. Cả hai đều là cách triển khai cần tránh.
+If the cache keeps serving **this exact header and body** to different clients, nonce `AAA` gets reused. If a CDN replaces only the header with `'nonce-BBB'` while still serving HTML with `nonce="AAA"`, inline scripts will be blocked due to the mismatch. Both setups must be avoided.
 
-Những lựa chọn kiến trúc:
+Architectural options:
 
-- Với trang HTML động/sensitive, cân nhắc cache policy phù hợp, ví dụ `Cache-Control: private, no-store` nếu ứng dụng thực sự yêu cầu tránh lưu trữ. Không đặt `no-store` cho mọi tài nguyên tĩnh khi không cần.
-- Cache các **tệp JS/CSS tĩnh** bình thường; nonce thường liên quan đến response HTML, không đòi hỏi tái tạo nội dung của file JS/CSS cho mỗi request.
-- Nếu muốn cache HTML chung ở CDN, phải có chiến lược tạo nonce và **biến đổi header lẫn HTML đồng bộ** cho từng response được phục vụ; việc thay riêng một phía không đủ.
-- Khi có `ETag`, `304 Not Modified`, edge-side rendering hoặc template streaming, cần xác định cách browser ghép body/metadata từ cache, để bảo đảm CSP và nonce trong body không bị lệch hoặc lặp lâu dài.
-- Một phương án khác cho script inline **ổn định** là CSP **hash**, vốn không phụ thuộc vào nonce khác nhau theo từng response; nếu có thể chuyển code inline ra file JS/CSS, đó thường là lựa chọn dễ cache nhất.
+- For dynamic/sensitive HTML pages, consider an appropriate cache policy such as `Cache-Control: private, no-store` if the application truly needs to prevent caching. Do not put `no-store` on all static assets unnecessarily.
+- Cache **static JS/CSS files** normally; nonces typically pertain to HTML responses and do not require regenerating JS/CSS file contents per request.
+- If you want shared HTML caching at a CDN, you need a strategy that generates a nonce and **transforms both header and HTML synchronously** for each served response; modifying only one side is insufficient.
+- When `ETag`, `304 Not Modified`, edge-side rendering, or template streaming is involved, verify how the browser combines cached body/metadata so that CSP and in-body nonces never diverge or repeat indefinitely.
+- Another option for **stable** inline scripts is a CSP **hash**, which does not rely on a per-response nonce; moving inline code to JS/CSS files is usually the most cache-friendly option of all.
 
-**Quy tắc kiểm tra thực tế:** đọc *response HTML được trình duyệt nhận*, không chỉ biến `nonce` trong server log. Khi có proxy/CDN, so sánh header cuối cùng và markup cuối cùng ở cùng lượt tải.
+**Practical verification rule:** inspect the *HTML response received by the browser*, not just the `nonce` variable in server logs. Behind a proxy/CDN, compare the final header and final markup from the same page load.
 
-## 9. Những luồng dễ bỏ sót: login, error, redirect và streaming
+## 9. Easily Missed Flows: Login, Error, Redirect, and Streaming
 
-Trong ứng dụng thực tế, không phải mọi HTML đều đi qua một controller đơn giản:
+In real applications, not all HTML passes through a simple controller:
 
-| Tình huống | Điều có thể xảy ra | Hướng kiểm tra |
+| Scenario | What Can Happen | How to Check |
 |---|---|---|
-| Trang login của Spring Security | HTML do filter/framework tạo, không phải controller Thymeleaf của bạn | Kiểm tra CSP và cách tạo nonce riêng cho form đăng nhập thực tế |
-| Trang lỗi 404/500 | Error dispatch có thể đi qua filter chain khác hoặc do container/proxy trả | Xác minh header và nội dung lỗi; không giả định filter MVC luôn chạy |
-| Redirect 302 rồi GET trang đích | Có hai HTTP response khác nhau | Chính sách HTML quan trọng nằm ở response trang đích; đừng tái dùng nonce giữa response |
-| Controller async/streaming | Header có thể bị commit trước khi khối HTML cuối được ghi | Tạo nonce/đặt CSP từ sớm; tránh sửa header sau commit |
-| Nhiều SecurityFilterChain | Route trang bị xử lý bởi chain khác với chain đăng ký filter | Xác định chain khớp route HTML và test tại route đó |
-| Frontend ở CDN, API ở Spring Boot | HTML do CDN trả, API chỉ trả JSON | CSP phải được đặt tại nơi phục vụ HTML; API header không áp policy cho tài liệu frontend |
-| HTML có fragment động hoặc widget bên thứ ba | Fragment có thể không nhận cùng nonce | Thiết kế điểm truyền nonce rõ ràng và chỉ cấp cho fragment/script tin cậy |
+| Spring Security login page | HTML generated by framework/filter, not your Thymeleaf controller | Inspect CSP and nonce generation on the actual login form |
+| 404/500 error pages | Error dispatch may traverse a different filter chain or come from container/proxy | Verify error headers and markup; do not assume MVC filters always run |
+| 302 redirect followed by GET target | Two separate HTTP responses exist | The critical HTML policy belongs on the target page response; never reuse nonces across responses |
+| Async/streaming controllers | Headers may commit before the final HTML chunk is written | Generate nonce/set CSP early; avoid altering headers post-commit |
+| Multiple SecurityFilterChain beans | Page route handled by a different chain than the one with the filter | Identify which chain matches HTML routes and test those routes |
+| Frontend on CDN, API on Spring Boot | CDN serves HTML while API returns only JSON | CSP must be set where HTML is served; API headers do not apply policies to frontend documents |
+| HTML with dynamic fragments or third-party widgets | Fragments may not receive the same nonce | Design clear nonce propagation and grant it only to trusted fragments/scripts |
 
-Trong Servlet, `OncePerRequestFilter` có quy tắc riêng về async/error dispatch; không nên cho rằng một filter mẫu tự chạy ở mọi đường lỗi. Trong WebFlux, thứ tự WebFilter và điểm commit response cũng ảnh hưởng. Kiểm thử theo **loại response người dùng thực sự nhìn thấy** để tránh bảo vệ thiếu trang quan trọng.
+In Servlet, `OncePerRequestFilter` has specific rules for async/error dispatches; do not assume a sample filter automatically runs on every error path. In WebFlux, WebFilter ordering and response commit timing also matter. Test against the **actual response types users see** to avoid leaving critical pages unprotected.
 
-## 10. Kiểm thử: nonce khác nhau giữa response, khớp trong cùng response
+## 10. Testing: Different Nonces Across Responses, Matching Within the Same Response
 
-Chỉ kiểm tra sự hiện diện của header CSP là chưa đủ. Một test đúng cần xác nhận **mối liên hệ giữa header và HTML**.
+Simply checking that the CSP header is present is not enough. A proper test must verify **the link between the header and the HTML**.
 
-### 10.1. Integration test với Spring MVC/MockMvc
+### 10.1. Integration Test with Spring MVC/MockMvc
 
-Giả sử ứng dụng đã có route `/dashboard`, controller ở mục 5 và test cấu hình cho phép gửi request tới route đó:
+Assuming the application has `/dashboard`, the controller from Section 5, and test configuration allowing requests to that route:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -522,13 +522,13 @@ class CspNonceIntegrationTest {
 }
 ~~~
 
-Nếu route yêu cầu đăng nhập, test phải thiết lập mock authentication phù hợp trước khi yêu cầu status 200; nếu không, HTTP 302/401/403 là kết quả về authorization, chưa phản ánh tính đúng sai của nonce.
+If the route requires authentication, the test must set up appropriate mock authentication before expecting status 200; otherwise HTTP 302/401/403 reflects authorization rather than nonce correctness.
 
-**Giới hạn của test:** kiểm tra server tạo và truyền nonce nhất quán. Nó không chứng minh trình duyệt đã chặn mọi kiểu XSS. Cần chạy thử ở browser và đánh giá script được phép/thực sự bị chặn.
+**Test limitation:** this checks that the server generates and passes nonces consistently. It does not prove the browser blocks all XSS vectors. Browser testing is needed to evaluate which scripts are permitted or actually blocked.
 
-### 10.2. Kiểm tra với WebFlux/WebTestClient
+### 10.2. Testing with WebFlux/WebTestClient
 
-Trong một test WebFlux đã có `WebTestClient` kết nối tới route HTML:
+In a WebFlux test with `WebTestClient` connected to an HTML route:
 
 ~~~java
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
@@ -557,85 +557,85 @@ assertTrue(result.getResponseBody()
     .contains("nonce=\"" + matcher.group(1) + "\""));
 ~~~
 
-Cần thêm một lượt GET độc lập và so sánh nonce như bài test Servlet. Nếu ứng dụng dùng HTML streaming, body có thể được đọc theo cách khác; chọn công cụ test phù hợp với kiểu response đó.
+Add a second independent GET request and compare nonces just like the Servlet test. If the application uses HTML streaming, the body may need to be consumed differently; pick test utilities suited to that response mode.
 
-### 10.3. Kiểm tra thủ công trong trình duyệt
+### 10.3. Manual Verification in the Browser
 
-1. Mở DevTools → Network; chọn request tài liệu HTML, xem `Response Headers` và tìm `script-src 'nonce-...'`.
-2. Xem phần HTML của **đúng response** ấy; xác nhận thẻ `<script>`/`<style>` tin cậy có nonce khớp. Một số trình duyệt che giá trị `nonce` khi dùng DOM `getAttribute`, nên hãy kiểm tra nguồn response và cách trình duyệt biểu diễn thuộc tính nonce.
-3. Tải lại trang dưới dạng một request HTML mới; kiểm tra nonce đã đổi.
-4. Trong môi trường demo có quyền kiểm soát, chèn thẻ `<script>alert('demo')</script>` không có nonce hợp lệ; trình duyệt phải chặn theo CSP thực thi phù hợp.
-5. Xác nhận script/style inline tin cậy **có nonce khớp** vẫn hoạt động.
-6. Thử `onclick="..."`, `onerror="..."` và thuộc tính `style="..."`. Nonce trong `script-src`/`style-src` không tự cấp quyền cho các thuộc tính này.
-7. Kiểm tra trên các trình duyệt mục tiêu và xem mọi CSP header thực thi, đặc biệt nếu reverse proxy/CDN cũng gắn chính sách.
+1. Open DevTools → Network; select the HTML document request, inspect `Response Headers`, and locate `script-src 'nonce-...'`.
+2. Inspect the HTML of **that exact response**; verify trusted `<script>`/`<style>` tags carry the matching nonce. Some browsers hide the `nonce` value from DOM `getAttribute`, so inspect the raw response source and how the browser represents the nonce attribute.
+3. Reload the page as a new HTML request; verify the nonce changed.
+4. In a controlled demo environment, inject a `<script>alert('demo')</script>` tag without a valid nonce; the browser must block it under the active enforcing CSP.
+5. Verify trusted inline scripts/styles **with a matching nonce** still work.
+6. Test `onclick="..."`, `onerror="..."`, and `style="..."` attributes. Nonces in `script-src`/`style-src` do not automatically grant permission to these attributes.
+7. Test on target browsers and inspect all enforcing CSP headers, especially if a reverse proxy/CDN also attaches policies.
 
-Đừng chỉ đánh giá bằng việc chạy mã từ **DevTools Console**: mã do người dùng chủ động nhập trong Console có thể chịu quy tắc khác với mã được trình duyệt phân tích từ HTML.
+Do not evaluate solely by running code from the **DevTools Console**: code deliberately typed into the Console can face different rules from code parsed from HTML by the browser.
 
-## 11. Chẩn đoán lỗi nonce và template
+## 11. Diagnosing Nonce and Template Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh và xử lý |
+| Symptom | Common Cause | How to Verify and Fix |
 |---|---|---|
-| Script tin cậy vẫn bị chặn | Nonce trong HTML thiếu, sai, hoặc không khớp header | So sánh CSP header và HTML của cùng response |
-| Tải lại trang nhưng nonce không đổi | Nonce là hằng, lưu session, hoặc HTML/header bị cache | Kiểm tra nơi sinh nonce và các tầng cache |
-| Template hiển thị nguyên `${cspNonce}` | HTML không được Thymeleaf xử lý hoặc biểu thức sai ngữ cảnh | Xác minh template resolver, model và thuộc tính `th:attr` |
-| Controller lấy nonce là `null` | Filter không chạy trên route hoặc chạy sai thứ tự | Kiểm tra chain mapping, đăng ký filter và điểm đặt thuộc tính |
-| Có hai CSP header, script vẫn bị chặn | Proxy hoặc Spring Security thêm policy thực thi khác | Xem tất cả header; thống nhất nguồn chịu trách nhiệm CSP |
-| Script hoạt động ở local, lỗi production | CDN cache HTML, build khác hoặc nonce không được truyền qua template | Đối chiếu response cuối cùng qua proxy/CDN |
-| Nonce đúng trên script nhưng `onclick` không chạy | Nonce không cấp phép inline handler | Chuyển sang `addEventListener` trong JS tin cậy |
-| Nonce đúng trên `<style>` nhưng `style="..."` bị chặn | Nonce không áp dụng cho style attribute | Chuyển style sang CSS class hoặc chính sách riêng có cân nhắc |
-| JavaScript không lỗi CSP nhưng API thất bại | `connect-src` hoặc CORS của API không phù hợp | Phân biệt lỗi CSP kết nối và lỗi CORS |
-| Trang login/error thiếu nonce | Route không đi qua cơ chế nonce của trang thông thường | Kiểm tra cách tạo response của framework và error dispatch |
-| Nhiều lần tạo nonce trong một response | Header và view gọi hàm sinh riêng, hoặc hai filter cùng chạy | Tạo **một nonce**, đặt ở request/exchange và tái sử dụng khi render |
+| Trusted script is still blocked | Nonce in HTML is missing, wrong, or does not match header | Compare CSP header and HTML from the exact same response |
+| Reloading page keeps the same nonce | Nonce is constant, stored in session, or HTML/header is cached | Check nonce generator and all caching layers |
+| Template renders literal `${cspNonce}` | HTML not processed by Thymeleaf or expression in wrong context | Check template resolver, model, and `th:attr` syntax |
+| Controller reads `null` nonce | Filter did not run on route or ran in wrong order | Check chain mapping, filter registration, and attribute assignment |
+| Two CSP headers exist, script stays blocked | Proxy or Spring Security adds another enforcing policy | Inspect all headers; unify the source responsible for CSP |
+| Works locally, fails in production | CDN caches HTML, build differs, or nonce not propagated to template | Compare final response through proxy/CDN |
+| Nonce valid on script yet `onclick` fails | Nonce does not authorize inline handlers | Refactor to `addEventListener` inside trusted JS |
+| Nonce valid on `<style>` yet `style="..."` blocked | Nonce does not apply to style attributes | Move styles to CSS classes or evaluate a dedicated policy carefully |
+| No CSP error on JS, yet API call fails | `connect-src` or API CORS mismatch | Separate connection CSP errors from CORS errors |
+| Login/error pages lack nonce | Route bypasses normal page nonce mechanism | Inspect framework-generated responses and error dispatch |
+| Multiple nonces generated per response | Header and view invoke generator separately, or filter runs twice | Generate **one nonce**, store on request/exchange, and reuse during rendering |
 
-### Những điều không nên làm để “sửa nhanh”
+### What Not to Do as a "Quick Fix"
 
-- **Không thêm `'unsafe-inline'` vào `script-src`** chỉ để khối script thiếu nonce hoạt động; nó có thể cấp quyền cho nhiều payload XSS nội tuyến.
-- **Không dùng nonce cố định** hoặc sinh nonce từ thông tin có thể đoán như timestamp, user ID hoặc session ID.
-- **Không sinh nonce mới trong từng template fragment** nếu CSP header đang chứa nonce khác.
-- **Không tự động gắn nonce cho HTML không đáng tin** hoặc mọi script do bên thứ ba cung cấp; việc gắn nonce chính là cấp quyền.
-- **Không tắt CSRF/CORS/session security** để giải quyết lỗi CSP. Chúng bảo vệ các bề mặt khác trong Spring Security.
-- **Không coi nonce là bằng chứng chống XSS tuyệt đối:** một script hợp lệ có lỗi DOM XSS hoặc một script độc hại đã được cấp nonce vẫn có thể thực thi.
+- **Do not add `'unsafe-inline'` to `script-src`** just to make an un-nonced script block run; it can authorize many inline XSS payloads.
+- **Do not use a static nonce** or derive nonces from guessable data such as timestamps, user IDs, or session IDs.
+- **Do not generate a new nonce inside each template fragment** if the CSP header carries a different nonce.
+- **Do not automatically attach nonces to untrusted HTML** or arbitrary third-party scripts; attaching a nonce is granting execution authority.
+- **Do not disable CSRF/CORS/session security** to troubleshoot CSP errors. They protect different surfaces in Spring Security.
+- **Do not treat nonces as absolute proof against XSS:** a legitimate script with a DOM XSS flaw or a malicious script that somehow received a nonce can still execute.
 
-## 12. Nonce, hash và file tĩnh: chọn phương án theo cách render trang
+## 12. Nonce, Hash, and Static Files: Choosing Based on Page Rendering
 
-| Đặc điểm | Script/style ngoài cùng origin | CSP hash | CSP nonce |
+| Characteristic | Same-Origin External Script/Style | CSP Hash | CSP Nonce |
 |---|---|---|---|
-| Phù hợp nhất | JS/CSS có thể tách thành file | Inline block ổn định, ít đổi | Inline block thay đổi theo response hoặc cần SSR |
-| Điều kiện cho phép | Source list như `'self'` | Nội dung khớp hash trong CSP | Thẻ có nonce khớp header |
-| Cần sinh giá trị mỗi response | Không | Không, nếu nội dung không đổi | **Có** |
-| Tương tác với cache HTML | Thường đơn giản | Tốt nếu HTML/script ổn định | Cần kiểm soát header/body/cache chặt |
-| Rủi ro triển khai | Cho phép nguồn quá rộng hoặc tệp không tin cậy | Hash lệch sau build/format | Tái dùng nonce, gắn sai thẻ, header và HTML không khớp |
+| Best suited for | JS/CSS separable into files | Stable inline blocks that rarely change | Inline blocks varying per response or needing SSR |
+| Allowance condition | Source list such as `'self'` | Content matches hash in CSP | Element carries nonce matching header |
+| Generate fresh value per response | No | No, if content stays constant | **Yes** |
+| Interaction with HTML caching | Usually straightforward | Good when HTML/script is stable | Requires tight control of header/body/cache |
+| Deployment risk | Overly broad sources or untrusted files | Hash mismatch after build/formatting | Nonce reuse, wrong element tagged, header/HTML mismatch |
 
-Đối với trang chỉ dùng JavaScript/CSS ở file, cấu hình `script-src 'self'; style-src 'self'` có thể đơn giản hơn nhiều so với xây hệ thống nonce. Với inline block ổn định trong HTML được cache, CSP hash đôi khi phù hợp hơn. Nonce có giá trị khi trang **thật sự cần inline code đáng tin cậy** và server kiểm soát được việc sinh nonce đồng bộ cho mỗi response.
+For pages using only file-based JavaScript/CSS, configuring `script-src 'self'; style-src 'self'` can be much simpler than building a nonce pipeline. For stable inline blocks in cached HTML, CSP hashes are sometimes a better fit. Nonces shine when a page **genuinely needs trusted inline code** and the server controls synchronized per-response nonce generation.
 
-Có thể cân nhắc `'strict-dynamic'` kết hợp nonce/hash cho hệ thống nạp script động; đây là cơ chế CSP nâng cao, có ảnh hưởng đến cách host allowlist được áp dụng trong trình duyệt hỗ trợ. Không thêm mặc định nếu chưa xác định rõ chuỗi tải script và tương thích trình duyệt.
+`'strict-dynamic'` can be considered alongside nonces/hashes for dynamic script-loading systems; it is an advanced CSP mechanism that affects how host allowlists apply in supporting browsers. Do not enable it by default before clearly mapping the script-loading chain and browser compatibility.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-**Bối cảnh:** Một dashboard Spring Boot render Thymeleaf có một file JS cùng origin và một khối inline khởi tạo trạng thái giao diện. Yêu cầu là giữ khối inline hợp lệ hoạt động nhưng chặn một thẻ script bị chèn không có nonce.
+**Context:** A Thymeleaf-rendered Spring Boot dashboard has a same-origin JS file and an inline block initializing UI state. The requirement is to keep the legitimate inline block working while blocking an injected script tag lacking a nonce.
 
-1. Tạo lớp tiện ích `CspNonce` dùng `SecureRandom`, sinh chuỗi Base64 mới cho mỗi response và xây policy `script-src 'self' 'nonce-...'`.
-2. Với Servlet, đăng ký `CspNonceFilter` trong đúng security chain, đặt nonce vào request attribute và CSP header trước khi controller render.
-3. Đưa nonce từ request sang Thymeleaf model bằng tên `cspNonce`, gắn lên khối `<script>` tin cậy bằng `th:attr="nonce=${cspNonce}"`.
-4. Thực hiện hai request HTML độc lập, kiểm tra nonce trong header khác nhau và khớp với HTML của từng response.
-5. Thử một khối script khác không có nonce trong môi trường demo; xem CSP error trong browser. Thử thêm `onclick` để thấy nonce không cho phép inline handler.
-6. Bật một lớp cache HTML thử nghiệm và phân tích điều gì xảy ra nếu cache trả lại nonce cũ hoặc thay header mà không thay body.
-7. Triển khai phiên bản WebFlux dùng `WebFilter` và `ServerWebExchange`, rồi chứng minh template được truyền nonce mà không phụ thuộc `ThreadLocal`.
-8. Kiểm tra trang login, trang lỗi và response HTML cuối cùng nếu hệ thống có reverse proxy/CDN; xác định đường đi của nonce và CSP header.
+1. Create a `CspNonce` utility class using `SecureRandom`, generating a fresh Base64 string per response and building the policy `script-src 'self' 'nonce-...'`.
+2. For Servlet, register `CspNonceFilter` in the appropriate security chain, placing the nonce in a request attribute and the CSP header before the controller renders.
+3. Pass the nonce from the request to the Thymeleaf model under `cspNonce`, attaching it to the trusted `<script>` block via `th:attr="nonce=${cspNonce}"`.
+4. Issue two independent HTML requests; verify the nonces in headers differ and each matches its own response's HTML.
+5. Test another script block without a nonce in a demo environment; observe the CSP error in the browser. Also try adding `onclick` to see that nonces do not allow inline handlers.
+6. Enable a test HTML cache layer and analyze what happens if the cache returns an old nonce or replaces the header without updating the body.
+7. Implement a WebFlux version using `WebFilter` and `ServerWebExchange`, proving the template receives the nonce without relying on `ThreadLocal`.
+8. Check the login page, error pages, and final HTML responses if the system sits behind a reverse proxy/CDN; trace the path of both the nonce and CSP header.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Vì sao không được giữ CSP nonce trong biến `static final` hoặc HTTP session?
-2. Vì sao header và template phải dùng nonce đã tạo **một lần** cho cùng response?
-3. Nonce có cấp quyền cho `onclick`, `style="..."` hay `eval(...)` không?
-4. Dùng `ContentSecurityPolicyHeaderWriter` với `policyDirectives` cố định có tự tạo và truyền nonce đến template không?
-5. Trong Servlet, request attribute và model liên hệ như thế nào? Trong WebFlux, `ServerWebExchange` thay vai trò nào?
-6. Vì sao cache HTML có thể làm nonce bị tái sử dụng hoặc header không còn khớp body?
-7. Khi frontend HTML do CDN phục vụ còn Spring Boot chỉ cung cấp API, CSP nonce phải được tạo ở đâu?
-8. Khi nào chuyển inline script sang file tĩnh hoặc dùng hash có lợi hơn thiết kế nonce?
+1. Why must a CSP nonce not be held in a `static final` field or HTTP session?
+2. Why must the header and template use a nonce generated **once** for the same response?
+3. Does a nonce authorize `onclick`, `style="..."`, or `eval(...)`?
+4. Does using `ContentSecurityPolicyHeaderWriter` with fixed `policyDirectives` automatically generate and pass nonces to templates?
+5. In Servlet, how are request attributes and the model related? In WebFlux, what role does `ServerWebExchange` take?
+6. Why can HTML caching cause nonce reuse or header/body mismatches?
+7. When frontend HTML is served by a CDN and Spring Boot only provides APIs, where must the CSP nonce be generated?
+8. When is moving inline scripts to static files or using hashes preferable to a nonce design?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**CSP nonce phải mới cho mỗi HTTP response HTML cần nó, khó đoán và được sử dụng nhất quán trong cả CSP header lẫn những thẻ `<script>`/`<style>` tin cậy của cùng response.** Đừng tạo nonce một lần cho ứng dụng hoặc phiên đăng nhập, đừng dùng giá trị cố định trong `policyDirectives(...)` và đừng sinh nonce độc lập tại từng template fragment.
+**A CSP nonce must be fresh for every HTML HTTP response that needs it, unpredictable, and used consistently in both the CSP header and trusted `<script>`/`<style>` tags of that exact response.** Never generate a nonce once per application or login session, never put a fixed value in `policyDirectives(...)`, and never generate independent nonces inside separate template fragments.
 
-Với Spring Security Servlet, có thể tạo nonce trong filter, lưu vào `HttpServletRequest` và truyền cho Thymeleaf model. Với Reactive/WebFlux, dùng `WebFilter` và `ServerWebExchange`. Cả hai cách phải kiểm soát điểm commit response, cache/proxy, security chain và đường phục vụ HTML. Nonce là một lớp giảm thiểu tác động của nội dung bị chèn; việc escape/sanitize, CSRF, CORS, security headers, HSTS, HTTP firewall và bảo vệ session vẫn cần được thiết kế theo chức năng riêng.
+With Spring Security Servlet, you can generate the nonce in a filter, store it in `HttpServletRequest`, and pass it to the Thymeleaf model. With Reactive/WebFlux, use `WebFilter` and `ServerWebExchange`. Both approaches must control response commit timing, cache/proxy behavior, security chains, and HTML serving paths. Nonces are one layer mitigating injected content impact; escaping/sanitization, CSRF, CORS, security headers, HSTS, HTTP firewall, and session protection still require dedicated design for their respective roles.

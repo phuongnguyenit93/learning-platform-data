@@ -1,39 +1,39 @@
-# Phân biệt phản hồi có cấu trúc với yêu cầu gọi công cụ
+# Distinguishing Structured Responses from Tool-Calling Requests
 
-Trong module **SPRING_AI_CORE**, `ChatClient` và `ChatModel` cho phép ứng dụng Spring Boot yêu cầu mô hình tạo câu trả lời theo nhiều cách. Hai khả năng dễ bị nhầm lẫn là **structured output** và **tool calling**. Cả hai đều có thể dùng dữ liệu dạng JSON, nhưng mục đích và luồng thực thi khác nhau: structured output định hình dữ liệu mà mô hình trả về cho ứng dụng; tool calling cho phép mô hình đề xuất gọi một công cụ mà backend đã đăng ký để thực hiện một thao tác hoặc truy vấn.
+In the **SPRING_AI_CORE** module, `ChatClient` and `ChatModel` let a Spring Boot application ask a model to produce responses in several ways. Two capabilities that are easily confused are **structured output** and **tool calling**. Both can involve JSON-formatted data, yet their purposes and execution flows differ: structured output shapes the data the model returns to the application; tool calling lets the model propose invoking a backend-registered tool to execute an operation or query.
 
-Nếu ứng dụng chỉ cần một đối tượng Java như kết quả phân loại, bản tóm tắt hoặc thông tin sản phẩm đã trích xuất, structured output thường phù hợp. Nếu ứng dụng cần tra cứu đơn hàng, lấy dữ liệu từ hệ thống nội bộ hoặc thực hiện một thao tác qua service được cấp quyền, tool calling phù hợp hơn. Trong cả hai trường hợp, kết quả của mô hình vẫn cần được kiểm tra trước khi dùng trong nghiệp vụ.
+If the application only needs a Java object such as a classification result, a summary, or extracted product details, structured output is usually appropriate. If the application needs to look up an order, fetch data from an internal system, or execute an action via an authorized service, tool calling is the better fit. In both cases, model output must still be validated before being used in business logic.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích sự khác nhau giữa structured output và tool calling.
-- Chuyển phản hồi mô hình thành DTO bằng `.entity(...)` trên response spec của `ChatClient`.
-- Đăng ký công cụ bằng `@Tool` và cung cấp công cụ cho `ChatClient`.
-- Mô tả vòng đời tool call từ yêu cầu của mô hình đến kết quả trả về.
-- Chọn đúng cơ chế theo mục tiêu dữ liệu hoặc hành động.
-- Kiểm tra schema, tham số, quyền truy cập và tác động phụ trước khi dùng kết quả.
-- Kiểm thử, quan sát và xử lý lỗi cho cả hai cơ chế.
+- Explain the difference between structured output and tool calling.
+- Convert a model response into a DTO using `.entity(...)` on `ChatClient`'s response spec.
+- Register tools with `@Tool` and provide tools to `ChatClient`.
+- Describe the tool call lifecycle from the model's request to the returned result.
+- Choose the right mechanism based on data vs. action goals.
+- Validate schemas, arguments, permissions, and side effects before using results.
+- Test, observe, and handle errors for both mechanisms.
 
-## 1. Hai khả năng giải quyết hai bài toán khác nhau
+## 1. Two Capabilities Solving Two Different Problems
 
-Structured output trả lời câu hỏi: **“Tôi muốn kết quả có hình dạng dữ liệu nào?”** Ứng dụng mô tả kiểu đầu ra mong muốn, ví dụ `ProductSummary`, `TicketClassification` hoặc `InvoiceFields`. Mô hình tạo nội dung theo định dạng đó; Spring AI hoặc provider chuyển nội dung thành kiểu Java.
+Structured output answers the question: **"What data shape do I want the result to have?"** The application describes the desired output type, such as `ProductSummary`, `TicketClassification`, or `InvoiceFields`. The model generates content in that format; Spring AI or the provider maps it into a Java type.
 
-Tool calling trả lời câu hỏi: **“Mô hình có thể yêu cầu backend thực hiện thao tác nào?”** Ứng dụng đăng ký một tập công cụ có tên, mô tả và tham số. Mô hình có thể phát ra yêu cầu gọi một công cụ; Spring AI chuyển yêu cầu đó đến callback đã đăng ký, backend thực thi code tương ứng, rồi gửi kết quả trở lại cuộc hội thoại để mô hình tiếp tục trả lời.
+Tool calling answers the question: **"Which actions can the model ask the backend to perform?"** The application registers a set of tools with names, descriptions, and parameters. The model can emit a request to invoke a tool; Spring AI routes that request to the registered callback, the backend runs the corresponding code, and the result is fed back into the conversation so the model can continue answering.
 
-| Tiêu chí | Structured output | Tool calling |
+| Criterion | Structured output | Tool calling |
 |---|---|---|
-| Mục tiêu | Tạo dữ liệu theo schema/kiểu mong muốn. | Yêu cầu gọi một thao tác hoặc truy vấn được ứng dụng cung cấp. |
-| Đầu ra trung gian | Nội dung có cấu trúc, thường là JSON hoặc dữ liệu có thể ánh xạ thành DTO. | Tool call gồm tên công cụ và arguments. |
-| Ai thực hiện nghiệp vụ? | Backend đọc và xử lý DTO sau khi xác thực. | Backend thực thi callback/tool sau khi kiểm tra quyền và tham số. |
-| Có tác động phụ không? | Bản thân việc tạo DTO không tự thay đổi hệ thống. | Có thể đọc dữ liệu hoặc tạo tác động phụ tùy công cụ được đăng ký. |
-| Cách đọc qua ChatClient | Ví dụ `.call().entity(MyDto.class)`. | Ví dụ `.tools(new MyTools(...)).call()`. |
-| Cần kiểm tra gì? | Schema, trường bắt buộc, miền giá trị và quy tắc nghiệp vụ. | Tên tool, arguments, quyền, giới hạn, idempotency và kết quả thực thi. |
+| Goal | Produce data matching a target schema/type. | Request execution of an application-provided action or query. |
+| Intermediate output | Structured content, typically JSON or data mappable to a DTO. | Tool call containing tool name and arguments. |
+| Who runs business logic? | Backend reads and processes the DTO after validation. | Backend executes the callback/tool after checking permissions and arguments. |
+| Are there side effects? | Producing a DTO does not modify system state by itself. | May read data or trigger side effects depending on the registered tool. |
+| Usage via ChatClient | E.g., `.call().entity(MyDto.class)`. | E.g., `.tools(new MyTools(...)).call()`. |
+| What must be checked? | Schema, required fields, value ranges, and business rules. | Tool name, arguments, permissions, limits, idempotency, and execution result. |
 
-Một JSON object không tự động là tool call. Ngược lại, arguments của tool call thường có cấu trúc JSON nhưng mục đích là truyền tham số cho callback, không phải trả DTO nghiệp vụ cuối cùng.
+A JSON object is not automatically a tool call. Conversely, tool call arguments are often structured JSON, but their purpose is to pass parameters to a callback rather than returning a final business DTO.
 
-## 2. Structured output: yêu cầu kết quả theo kiểu dữ liệu
+## 2. Structured Output: Requesting Results by Data Type
 
-Giả sử trợ lý cần tóm tắt một sản phẩm theo ba trường. Có thể định nghĩa record:
+Suppose an assistant needs to summarize a product into three fields. You can define a record:
 
 ```java
 public record ProductSummary(
@@ -43,17 +43,17 @@ public record ProductSummary(
 ) {}
 ```
 
-Sau đó yêu cầu `ChatClient` ánh xạ câu trả lời thành kiểu dữ liệu:
+Then ask `ChatClient` to map the response to that data type:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 
 ProductSummary result = chatClient.prompt()
     .user(user -> user.text("""
-        Tóm tắt sản phẩm sau đây.
-        Trả về tên, danh mục và mô tả ngắn theo cấu trúc ProductSummary.
+        Summarize the following product.
+        Return name, category, and a short summary matching the ProductSummary structure.
 
-        Nội dung sản phẩm:
+        Product details:
         {productText}
         """)
         .param("productText", productText))
@@ -61,23 +61,23 @@ ProductSummary result = chatClient.prompt()
     .entity(ProductSummary.class);
 ```
 
-`entity(ProductSummary.class)` yêu cầu Spring AI chuyển nội dung kết quả sang kiểu Java. Tùy phiên bản và provider, việc này có thể dựa trên output converter hướng dẫn mô hình tạo JSON rồi parse, hoặc tận dụng chế độ structured output/JSON schema native của provider nếu được cấu hình và hỗ trợ.
+`entity(ProductSummary.class)` asks Spring AI to convert the response content into the Java type. Depending on the version and provider, this relies on an output converter instructing the model to emit JSON and parsing it, or leverages the provider's native structured output / JSON schema mode if configured and supported.
 
-Structured output hữu ích cho các tác vụ như:
+Structured output is useful for tasks such as:
 
-- Trích xuất tên, ngày tháng, mã tham chiếu từ tài liệu.
-- Phân loại yêu cầu thành một trong các nhãn đã định nghĩa.
-- Tạo bản tóm tắt gồm tiêu đề, ý chính và nguồn tham chiếu.
-- Chuẩn hóa kết quả phân tích thành DTO để backend xử lý.
-- Trả dữ liệu cho giao diện hoặc hệ thống khác qua một hợp đồng ổn định.
+- Extracting names, dates, and reference IDs from documents.
+- Classifying a request into one of several predefined labels.
+- Creating summaries with title, key points, and source references.
+- Normalizing analysis results into a DTO for backend processing.
+- Returning data to a UI or external system through a stable contract.
 
-### 2.1. Output converter và schema native
+### 2.1. Output Converters and Native Schemas
 
-Output converter có thể bổ sung chỉ dẫn định dạng vào prompt, sau đó chuyển nội dung trả về thành kiểu Java. Cách này linh hoạt và có thể dùng với nhiều model, nhưng mô hình vẫn có thể trả JSON sai cú pháp, thiếu trường hoặc giá trị không hợp lệ.
+An output converter appends formatting instructions to the prompt and converts the returned content into a Java type. This approach is flexible and works across many models, though the model can still return malformed JSON, missing fields, or invalid values.
 
-Một số provider hỗ trợ chế độ structured output native, ví dụ constrained JSON hoặc JSON Schema. Khi dùng chế độ này, provider có thể ràng buộc cấu trúc mạnh hơn trong quá trình sinh. Tuy nhiên, mức hỗ trợ các từ khóa schema, enum, trường optional và cấu trúc lồng nhau phụ thuộc API/model. Không suy ra rằng mọi annotation Java đều được chuyển thành ràng buộc native giống nhau.
+Some providers support native structured output modes, such as constrained JSON or JSON Schema. With native modes, the provider constrains structure more strictly during generation. However, support for specific schema keywords, enums, optional fields, and nested structures depends on the API and model. Never assume every Java annotation translates identically into native constraints.
 
-Với các phiên bản Spring AI có `BeanOutputConverter`, ứng dụng cũng có thể tạo hướng dẫn định dạng và tự chuyển đổi:
+In Spring AI versions offering `BeanOutputConverter`, the application can also generate format instructions and convert manually:
 
 ```java
 import org.springframework.ai.converter.BeanOutputConverter;
@@ -88,9 +88,9 @@ BeanOutputConverter<ProductSummary> converter =
 String formatInstructions = converter.getFormat();
 String raw = chatClient.prompt()
     .user(user -> user.text("""
-        Tóm tắt sản phẩm sau đây.
+        Summarize the following product.
         {format}
-        Nội dung: {productText}
+        Content: {productText}
         """)
         .param("format", formatInstructions)
         .param("productText", productText))
@@ -100,18 +100,18 @@ String raw = chatClient.prompt()
 ProductSummary result = converter.convert(raw);
 ```
 
-Đây là ví dụ dùng converter trực tiếp. API converter và cách tích hợp structured output có thể thay đổi theo phiên bản Spring AI; nếu dùng `.entity(...)`, Spring AI có thể quản lý bước chuyển đổi thay cho ứng dụng. Dù dùng cách nào, parse thành công không đồng nghĩa dữ liệu đã đúng về mặt nghiệp vụ.
+This illustrates using the converter directly. Converter APIs and structured output integration can vary across Spring AI releases; when using `.entity(...)`, Spring AI manages the conversion step on the application's behalf. Either way, successful parsing does not guarantee the data is valid from a business standpoint.
 
-## 3. Tool calling: mô hình yêu cầu backend gọi công cụ
+## 3. Tool Calling: Model Requests the Backend to Run a Tool
 
-Tool là một chức năng mà ứng dụng chủ động cung cấp cho mô hình. Một tool thường có:
+A tool is a function that the application explicitly exposes to the model. A tool typically has:
 
-- **Tên:** định danh ổn định, ví dụ `lookupOrder`.
-- **Mô tả:** nói rõ công cụ làm gì và khi nào nên dùng.
-- **Tham số:** schema của arguments mà mô hình cần cung cấp.
-- **Callback thực thi:** code backend thực hiện thao tác thực tế.
+- **Name:** a stable identifier, e.g., `lookupOrder`.
+- **Description:** explains what the tool does and when to use it.
+- **Parameters:** schema of the arguments the model must supply.
+- **Execution callback:** backend code performing the actual operation.
 
-Ví dụ, ứng dụng có service tra cứu đơn hàng. Ta tạo một lớp công cụ chỉ cung cấp thao tác đọc trạng thái:
+For example, suppose the application has an order lookup service. We create a tool class exposing only status reads:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -125,33 +125,33 @@ public class OrderLookupTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Tra cứu trạng thái hiện tại của một đơn hàng")
+    @Tool(description = "Look up the current status of an order")
     public OrderStatus lookupOrder(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId) {
+            @ToolParam(description = "Order ID to look up") String orderId) {
         return orderQueryService.findStatus(orderId);
     }
 }
 ```
 
-`OrderQueryService` và `OrderStatus` là kiểu của ứng dụng. Annotation `@Tool` đánh dấu phương thức có thể được gọi; `@ToolParam` mô tả tham số để mô hình biết cần cung cấp gì. Chỉ đưa vào danh sách những công cụ mà tác vụ thực sự cần.
+`OrderQueryService` and `OrderStatus` are application types. `@Tool` marks a callable method; `@ToolParam` describes the parameter so the model knows what to provide. Expose only the tools actually needed by the task.
 
-Đăng ký tool với `ChatClient`:
+Register the tool with `ChatClient`:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Đơn hàng ORD-2048 hiện đang ở trạng thái nào?")
+    .user("What is the current status of order ORD-2048?")
     .tools(new OrderLookupTools(orderQueryService))
     .call()
     .content();
 ```
 
-Khi provider và model hỗ trợ tool calling, mô hình có thể chọn `lookupOrder` và tạo arguments như `{"orderId":"ORD-2048"}`. Spring AI chuyển tool call đến callback tương ứng; kết quả từ `OrderQueryService` được đưa trở lại luồng hội thoại để mô hình diễn đạt câu trả lời.
+When the provider and model support tool calling, the model can pick `lookupOrder` and generate arguments such as `{"orderId":"ORD-2048"}`. Spring AI routes the tool call to the corresponding callback; the result from `OrderQueryService` is fed back into the conversation so the model can phrase the final answer.
 
-**Mô hình không trực tiếp truy cập database hoặc tự chạy Java method.** Nó chỉ tạo yêu cầu gọi tool theo schema đã đăng ký. Backend mới là thành phần thực thi callback và chịu trách nhiệm về quyền, validation, transaction và side effect.
+**The model never accesses the database directly or executes Java methods on its own.** It merely emits a tool invocation request matching the registered schema. The backend executes the callback and remains responsible for permissions, validation, transactions, and side effects.
 
-## 4. Vòng đời một tool call
+## 4. Lifecycle of a Tool Call
 
-Một lượt tool calling thường diễn ra như sau:
+A tool-calling turn typically proceeds as follows:
 
 ```mermaid
 sequenceDiagram
@@ -160,50 +160,50 @@ sequenceDiagram
     participant M as Chat model
     participant T as Tool callback
     participant S as Internal service
-    U->>A: Câu hỏi hoặc yêu cầu
+    U->>A: Question or request
     A->>M: Prompt + tool definitions
     M-->>A: Tool call request + arguments
-    A->>A: Kiểm tra tool và arguments
-    A->>T: Thực thi callback
-    T->>S: Gọi service nội bộ
-    S-->>T: Kết quả
+    A->>A: Validate tool and arguments
+    A->>T: Execute callback
+    T->>S: Call internal service
+    S-->>T: Result
     T-->>A: Tool result
-    A->>M: Tool result trong hội thoại
-    M-->>A: Câu trả lời cuối hoặc tool call tiếp theo
-    A-->>U: Kết quả đã xử lý
+    A->>M: Tool result in conversation
+    M-->>A: Final answer or next tool call
+    A-->>U: Processed result
 ```
 
-Các bước quan trọng:
+Key steps:
 
-1. Ứng dụng gửi prompt cùng mô tả các tool được phép dùng.
-2. Model quyết định có cần tool hay có thể trả lời trực tiếp.
-3. Nếu cần, model phát ra tool call với tên và arguments.
-4. Framework tìm callback đã đăng ký và chuyển arguments đến đó.
-5. Backend thực thi tool, sau khi các kiểm tra cần thiết thành công.
-6. Tool result được gửi lại model như một phần của hội thoại.
-7. Model có thể tạo câu trả lời cuối hoặc yêu cầu thêm tool call.
+1. The application sends the prompt along with descriptions of allowed tools.
+2. The model decides whether a tool is needed or if it can answer directly.
+3. If needed, the model emits a tool call with name and arguments.
+4. The framework locates the registered callback and passes the arguments to it.
+5. The backend executes the tool after required checks succeed.
+6. The tool result is sent back to the model as part of the conversation.
+7. The model either produces a final answer or requests another tool call.
 
-Một request có thể có nhiều vòng gọi tool. Một số provider/model còn hỗ trợ nhiều tool call trong cùng một lượt. Cách thực thi tuần tự hay song song phụ thuộc cấu hình và integration; không giả định mọi tool luôn chạy theo thứ tự bạn mong muốn nếu chưa kiểm soát rõ.
+One request may span multiple tool-calling rounds. Some providers/models also emit multiple tool calls in a single turn. Whether execution is sequential or parallel depends on configuration and integration; never assume tools run in a specific order without explicit control.
 
-## 5. Tool calling không phải là “cho model quyền tự do chạy code”
+## 5. Tool Calling Does Not Mean "Giving the Model Arbitrary Code Execution"
 
-Mô hình chỉ có thể yêu cầu những tool mà ứng dụng đã đăng ký và gửi trong request. Vì vậy, thiết kế tool là thiết kế bề mặt quyền của AI assistant. Một tool có thể chỉ đọc dữ liệu, nhưng cũng có thể tạo đơn hàng, gửi email, hoàn tiền hoặc thay đổi trạng thái tài khoản.
+The model can only request tools registered by the application and included in the request. Designing tools therefore means designing the permission surface of your AI assistant. A tool may be read-only, or it may create orders, send emails, issue refunds, or alter account state.
 
-Nên phân loại tool theo tác động:
+Classify tools by impact:
 
-| Nhóm tool | Ví dụ | Kiểm soát phù hợp |
+| Tool Category | Examples | Appropriate Controls |
 |---|---|---|
-| Read-only | Tra cứu trạng thái đơn hàng, xem tồn kho. | Xác thực danh tính, kiểm tra quyền đọc và giới hạn dữ liệu trả về. |
-| Reversible write | Tạo bản nháp, thêm ghi chú chưa công bố. | Kiểm tra quyền, xác thực dữ liệu và lưu audit. |
-| Irreversible/high-impact | Hoàn tiền, hủy đơn, gửi thông báo hàng loạt. | Xác nhận người dùng, phê duyệt phù hợp, idempotency và audit chi tiết. |
+| Read-only | Look up order status, check inventory. | Authenticate identity, enforce read permissions, and bound returned data. |
+| Reversible write | Create draft, add unpublished note. | Verify permissions, validate data, and record audit logs. |
+| Irreversible/high-impact | Refund, cancel order, send bulk notifications. | User confirmation, proper approval, idempotency, and detailed audit trails. |
 
-Không đăng ký một tool tổng quát như `executeSql`, `runShellCommand` hoặc `callAnyApi` cho model. Hãy cung cấp các thao tác hẹp, có tên và mô tả cụ thể, tham số giới hạn và quyền tối thiểu.
+Never register broad tools like `executeSql`, `runShellCommand`, or `callAnyApi` for the model. Expose narrow operations with specific names and descriptions, constrained parameters, and least privilege.
 
-## 6. So sánh trực tiếp bằng một tình huống
+## 6. Direct Comparison Using One Scenario
 
-Giả sử khách hàng hỏi: “Cho tôi biết đơn hàng ORD-2048 có đang vận chuyển không, rồi trả lời ngắn gọn.” Có hai cách thiết kế:
+Suppose a customer asks: "Tell me if order ORD-2048 is currently in transit, and keep the answer brief." There are two design approaches:
 
-**Cách A — Structured output:** ứng dụng đã có dữ liệu trạng thái đơn hàng từ một service khác và chỉ cần model chuẩn hóa thành DTO:
+**Approach A — Structured output:** the application already fetched order status from another service and only needs the model to normalize it into a DTO:
 
 ```java
 public record OrderAnswer(
@@ -214,8 +214,8 @@ public record OrderAnswer(
 
 OrderAnswer answer = chatClient.prompt()
     .user(user -> user.text("""
-        Chuẩn hóa thông tin đơn hàng sau thành OrderAnswer.
-        Không thêm trạng thái ngoài dữ liệu được cung cấp.
+        Normalize the following order details into OrderAnswer.
+        Do not add statuses outside the supplied data.
         orderId: {orderId}
         status: {status}
         """)
@@ -225,25 +225,25 @@ OrderAnswer answer = chatClient.prompt()
     .entity(OrderAnswer.class);
 ```
 
-Ở đây model chỉ chuyển dữ liệu đã có thành cấu trúc phù hợp. Nó không cần gọi service để tra cứu.
+Here, the model simply maps already-available data into the target structure. It does not need to invoke a service to look anything up.
 
-**Cách B — Tool calling:** model cần lấy trạng thái từ hệ thống đơn hàng thông qua một thao tác được cung cấp:
+**Approach B — Tool calling:** the model needs to retrieve status from the order system via a supplied operation:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Tra cứu ORD-2048 và cho biết đơn hàng có đang vận chuyển không.")
+    .user("Look up ORD-2048 and tell me whether the order is currently in transit.")
     .tools(new OrderLookupTools(orderQueryService))
     .call()
     .content();
 ```
 
-Ở đây tool callback gọi `OrderQueryService` để lấy dữ liệu hiện tại. Kết quả được đưa lại cho model để diễn đạt. Backend cần kiểm tra người dùng có quyền xem đơn hàng đó trước khi trả dữ liệu.
+Here, the tool callback invokes `OrderQueryService` to fetch live data. The result goes back to the model to phrase the response. The backend must verify that the user is authorized to view that order before returning data.
 
-Nếu ứng dụng vừa cần tra cứu dữ liệu vừa cần kết quả chuẩn hóa, có thể kết hợp hai bước: tool lấy dữ liệu; structured output chuyển kết quả cuối thành DTO. Không bắt buộc chọn một cơ chế duy nhất cho toàn bộ tác vụ.
+If the application needs both a live lookup and a normalized result, combine the two steps: use a tool to fetch data, then use structured output to convert the final result into a DTO. You do not have to pick one mechanism exclusively for the whole workflow.
 
-## 7. Đầu ra JSON có phải là tool call không?
+## 7. Is JSON Output a Tool Call?
 
-Không. Hai dạng payload có thể trông giống nhau nhưng có ngữ nghĩa khác nhau.
+No. The two payloads may look similar, yet they carry different semantics.
 
 Structured output:
 
@@ -251,7 +251,7 @@ Structured output:
 {
   "orderId": "ORD-2048",
   "status": "IN_TRANSIT",
-  "explanation": "Đơn hàng đang được vận chuyển."
+  "explanation": "The order is currently in transit."
 }
 ```
 
@@ -266,19 +266,19 @@ Tool call:
 }
 ```
 
-Đối tượng đầu tiên là dữ liệu kết quả mà ứng dụng có thể đọc. Đối tượng thứ hai là yêu cầu gọi một chức năng. Trong giao thức provider, tool call thường được biểu diễn bằng một message có metadata/type riêng, không chỉ là đoạn JSON thông thường trong nội dung văn bản.
+The first object is result data meant for the application to read. The second object is a request to invoke a function. In provider protocols, tool calls are usually represented as messages with dedicated metadata/types, not plain JSON snippets inside free-form text.
 
-Nếu prompt yêu cầu model trả `{"action":"refund","orderId":"..."}`, đó vẫn chỉ là structured output. Không có tool nào tự chạy chỉ vì JSON chứa tên hành động. Tuy nhiên, nếu backend tự động diễn giải DTO đó thành lệnh hoàn tiền, ứng dụng đã tạo một cơ chế thực thi riêng và phải áp dụng xác thực, quyền và phê duyệt như tool calling.
+If a prompt asks the model to return `{"action":"refund","orderId":"..."}`, that is still just structured output. No tool runs automatically just because JSON contains an action name. However, if the backend automatically interprets that DTO as a refund command, the application has created its own execution mechanism and must enforce validation, authorization, and approval just like tool calling.
 
-## 8. Kết hợp structured output và tool calling
+## 8. Combining Structured Output and Tool Calling
 
-Một quy trình có thể sử dụng cả hai khả năng ở các giai đoạn khác nhau:
+A workflow can use both capabilities at different stages:
 
-1. Structured output phân loại yêu cầu và trích xuất `orderId` từ câu hỏi.
-2. Backend xác thực định dạng mã và kiểm tra người dùng có quyền truy cập đơn hàng.
-3. Tool calling tra cứu trạng thái hiện tại từ hệ thống.
-4. Model tạo câu trả lời cuối theo cấu trúc `OrderAnswer`.
-5. Backend validate DTO và chỉ trả dữ liệu được phép.
+1. Structured output classifies the request and extracts `orderId` from the user's question.
+2. Backend validates the ID format and verifies the user has access to that order.
+3. Tool calling looks up current status from the system.
+4. Model formats the final answer as `OrderAnswer`.
+5. Backend validates the DTO and returns only permitted fields.
 
 ```mermaid
 flowchart TD
@@ -292,20 +292,20 @@ flowchart TD
     H --> I[Return allowed fields]
 ```
 
-Phân tách các bước giúp dễ kiểm thử và kiểm soát. Không dùng `orderId` do model trích xuất làm bằng chứng quyền truy cập; backend phải xác thực quyền độc lập.
+Separating stages makes testing and enforcement easier. Never treat a model-extracted `orderId` as proof of access permission; the backend must verify authorization independently.
 
-## 9. Kiểm tra structured output trước khi sử dụng
+## 9. Validating Structured Output Before Use
 
-DTO nhận từ `.entity(...)` nên được xem là dữ liệu ứng viên. Kiểm tra tối thiểu:
+Treat any DTO returned from `.entity(...)` as candidate data. Perform at least these checks:
 
-- Trường bắt buộc có tồn tại.
-- Enum và giá trị nằm trong miền được phép.
-- Chuỗi và danh sách nằm trong giới hạn kích thước.
-- ID tham chiếu thực sự tồn tại và thuộc phạm vi dữ liệu đã truy xuất.
-- Quan hệ giữa các trường nhất quán.
-- Nội dung không tự thêm cam kết hoặc dữ kiện ngoài nguồn.
+- Required fields are present.
+- Enums and values fall within allowed domains.
+- Strings and lists stay within size limits.
+- Referenced IDs actually exist and belong to the retrieved data scope.
+- Relationships across fields are consistent.
+- Content does not introduce ungrounded commitments or facts outside the source.
 
-Có thể dùng Jakarta Bean Validation:
+You can use Jakarta Bean Validation:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -319,22 +319,22 @@ public record OrderAnswer(
 ) {}
 ```
 
-Sau khi chuyển đổi, gọi `Validator.validate(...)` tường minh nếu luồng không tự kích hoạt validation. Chuyển đổi thành công không đồng nghĩa Bean Validation đã chạy. Với các trường phụ thuộc dữ liệu hệ thống, cần kiểm tra thêm trong service/domain layer.
+After conversion, invoke `Validator.validate(...)` explicitly if the flow does not trigger validation automatically. Successful conversion does not mean Bean Validation ran. For fields dependent on system state, add checks in the service/domain layer.
 
-## 10. Kiểm tra tool arguments và quyền truy cập
+## 10. Validating Tool Arguments and Access Permissions
 
-Tool arguments do model tạo ra là dữ liệu không tin cậy. Ngay cả khi provider dùng schema để ràng buộc JSON, backend vẫn phải xác thực:
+Model-generated tool arguments are untrusted data. Even when the provider enforces JSON via a schema, the backend must still validate:
 
-- Tham số bắt buộc và kiểu dữ liệu.
-- Định dạng ID, độ dài chuỗi, số lượng phần tử và giới hạn truy vấn.
-- Người dùng hiện tại có quyền đọc/ghi tài nguyên được yêu cầu không.
-- Tenant hoặc chủ sở hữu tài nguyên có khớp với phiên đăng nhập không.
-- Hành động có được phép trong trạng thái hiện tại không.
-- Tool có nằm trong allowlist cho tác vụ hiện tại không.
+- Required parameters and data types.
+- ID formats, string lengths, element counts, and query limits.
+- Whether the current user has permission to read/write the requested resource.
+- Whether the tenant or resource owner matches the authenticated session.
+- Whether the action is permitted in the current state.
+- Whether the tool belongs to the allowlist for the current task.
 
-Không để model tự quyết định `userId`, `tenantId`, vai trò hoặc quyền. Lấy danh tính từ security context phía server và truyền vào service theo cơ chế nội bộ an toàn. Nếu tool cần một ID tài nguyên do model cung cấp, backend vẫn phải kiểm tra ID đó thuộc người dùng hiện tại.
+Never let the model decide `userId`, `tenantId`, roles, or permissions. Obtain identity from the server-side security context and pass it into services through a safe internal mechanism. If a tool accepts a resource ID provided by the model, the backend must still verify that the ID belongs to the current user.
 
-Ví dụ, không nên viết:
+For example, do not write:
 
 ```java
 @Tool
@@ -343,82 +343,82 @@ public OrderStatus lookupOrder(String orderId, String userId) {
 }
 ```
 
-trong đó `userId` do model tự sinh hoặc tự chọn. Thay vào đó, tool lấy user identity từ service/security context đã xác thực, hoặc nhận context do backend truyền vào theo API được phiên bản Spring AI hỗ trợ. Model chỉ cung cấp thông tin nghiệp vụ cần thiết như `orderId`.
+where `userId` is generated or chosen by the model. Instead, the tool should obtain user identity from an authenticated service/security context, or receive backend-supplied context via the API supported by your Spring AI version. The model supplies only required business parameters such as `orderId`.
 
-## 11. Tool có tác động phụ cần kiểm soát bổ sung
+## 11. Side-Effecting Tools Require Additional Controls
 
-Với công cụ ghi dữ liệu hoặc thực hiện giao dịch, cần thêm các biện pháp:
+For tools that write data or perform transactions, add these controls:
 
-- **Confirmation:** yêu cầu người dùng xác nhận rõ hành động và đối tượng trước khi thực thi.
-- **Idempotency:** dùng idempotency key hoặc kiểm tra trạng thái để retry không tạo thao tác lặp.
-- **Authorization:** kiểm tra quyền tại thời điểm thực thi, không dựa vào prompt.
-- **Validation:** xác thực mọi tham số, giới hạn số tiền/số lượng và trạng thái hiện tại.
-- **Audit:** lưu ai yêu cầu, tool nào chạy, tham số đã chuẩn hóa, kết quả và thời điểm.
-- **Approval:** yêu cầu người có thẩm quyền duyệt với hành động có rủi ro cao.
+- **Confirmation:** require explicit user confirmation of the action and target entity before executing.
+- **Idempotency:** use idempotency keys or state checks so retries do not duplicate operations.
+- **Authorization:** verify permissions at execution time, not via the prompt.
+- **Validation:** validate all parameters, amount/quantity limits, and current state.
+- **Audit:** record who requested it, which tool ran, normalized arguments, outcome, and timestamp.
+- **Approval:** require approval from an authorized reviewer for high-risk actions.
 
-Không cấp quyền thực thi cho model chỉ vì nó tạo ra tool call hợp lệ về schema. Tool call là yêu cầu của model; quyết định thực thi thuộc backend và chính sách nghiệp vụ.
+Never grant execution authority to the model simply because it produced a schema-valid tool call. A tool call is only a model request; the execution decision belongs to the backend and business policy.
 
-## 12. Giới hạn vòng lặp tool và xử lý lỗi
+## 12. Bounding Tool Loops and Handling Errors
 
-Tool calling có thể tạo nhiều vòng model → tool → model. Cần giới hạn:
+Tool calling can trigger multiple model → tool → model rounds. Enforce limits on:
 
-- Số tool call tối đa cho một request.
-- Số vòng gọi lại model.
-- Thời gian thực thi từng tool và tổng deadline.
-- Số lượng bản ghi được trả về.
-- Kích thước tool result đưa trở lại context.
-- Rate limit và concurrency theo người dùng/tính năng.
+- Maximum tool calls per request.
+- Number of model re-invocation rounds.
+- Per-tool execution timeout and overall request deadline.
+- Number of records returned.
+- Size of tool results fed back into the context.
+- Rate limits and concurrency per user/feature.
 
-Khi tool lỗi, cần phân biệt lỗi có thể thử lại với lỗi nghiệp vụ:
+When a tool fails, distinguish retryable errors from business errors:
 
-| Lỗi | Cách xử lý |
+| Error | Handling |
 |---|---|
-| Tham số sai hoặc thiếu | Trả lỗi tool có cấu trúc và giới hạn số lần model được yêu cầu bổ sung. |
-| Không có quyền | Từ chối thao tác; không thử đổi user/tenant hoặc đoán quyền khác. |
-| Không tìm thấy tài nguyên | Trả kết quả không tìm thấy theo hợp đồng tool, tránh tiết lộ dữ liệu ngoài quyền. |
-| Timeout/lỗi mạng tạm thời | Retry có giới hạn nếu thao tác an toàn và còn deadline. |
-| Hành động đã thực hiện | Dùng idempotency hoặc trạng thái giao dịch để tránh thực hiện lần nữa. |
-| Provider không hỗ trợ tool calling | Dùng luồng khác đã thiết kế hoặc trả lỗi capability; không giả định JSON text là tool call. |
+| Invalid or missing arguments | Return a structured tool error and limit how many times the model may retry supplying them. |
+| Unauthorized | Reject the operation; never switch user/tenant or probe other permissions. |
+| Resource not found | Return a not-found result per tool contract without leaking out-of-scope data. |
+| Transient timeout/network error | Bounded retry if the operation is safe and deadline permits. |
+| Action already performed | Use idempotency or transaction status to prevent duplicate execution. |
+| Provider does not support tool calling | Use an alternate designed flow or return a capability error; never treat plain JSON text as a tool call. |
 
-Không đưa stack trace, SQL, token hoặc thông tin nội bộ vào tool result gửi lại model. Trả thông tin đủ để model diễn đạt cho người dùng nhưng không vượt quyền truy cập.
+Never include stack traces, SQL, tokens, or internal details in tool results sent back to the model. Return just enough information for the model to explain the situation to the user without breaching access boundaries.
 
-## 13. Streaming và structured output/tool call
+## 13. Streaming and Structured Output / Tool Calls
 
-Structured output thường dễ xử lý nhất khi nhận đầy đủ kết quả, sau đó parse và validate. Nếu stream từng phần, không coi DTO đã hoàn chỉnh trước khi nhận tín hiệu kết thúc bình thường và parse thành công.
+Structured output is easiest to process once the full response arrives, followed by parsing and validation. If streaming chunks, do not treat a DTO as complete until normal stream completion and successful parsing.
 
-Tool call trong streaming có thể được phát thành nhiều phần, ví dụ tên tool hoặc arguments được truyền theo delta. Không thực thi tool khi arguments còn đang được sinh hoặc chưa được ráp thành payload hoàn chỉnh. Hãy dùng cơ chế tool calling do Spring AI/provider integration quản lý hoặc tự xác thực đầy đủ sau khi nhận xong call.
+In streaming, tool calls may arrive incrementally as deltas for tool names or arguments. Do not execute a tool while arguments are still streaming or before the payload is assembled completely. Rely on Spring AI/provider integration tool-calling orchestration or validate the complete call once assembled.
 
-Nếu stream bị hủy hoặc lỗi giữa chừng:
+If a stream cancels or errors mid-way:
 
-- Không coi nội dung partial là structured output hợp lệ.
-- Không thực thi tool call còn thiếu arguments.
-- Không gửi trạng thái `complete` cho giao diện.
-- Ghi nhận attempt bị gián đoạn và áp dụng retry theo chính sách.
+- Do not treat partial content as valid structured output.
+- Do not execute a tool call with incomplete arguments.
+- Do not emit a `complete` status to the UI.
+- Record the interrupted attempt and apply retries per policy.
 
-Hành vi streaming và tool calling khác nhau theo provider/model và phiên bản Spring AI. Kiểm thử chính xác integration đang sử dụng thay vì suy ra từ khả năng của API provider khác.
+Streaming and tool-calling behavior vary by provider/model and Spring AI version. Test the exact integration you use instead of inferring behavior from another provider API.
 
-## 14. Kiểm thử hai cơ chế riêng biệt
+## 14. Testing Both Mechanisms Separately
 
-Structured output nên có unit test cho:
+Structured output should have unit tests for:
 
-- Chuyển đổi JSON hợp lệ sang DTO.
-- JSON sai cú pháp hoặc thiếu trường.
-- Enum ngoài tập cho phép.
-- Trường quá dài hoặc danh sách vượt giới hạn.
-- Dữ liệu tham chiếu không tồn tại hoặc không thuộc phạm vi truy xuất.
-- Kết quả chuyển đổi thành công nhưng vi phạm quy tắc nghiệp vụ.
+- Converting valid JSON into a DTO.
+- Malformed JSON or missing fields.
+- Out-of-domain enum values.
+- Oversized strings or lists exceeding limits.
+- Nonexistent referenced IDs or out-of-scope references.
+- Validly parsed results that violate business rules.
 
-Tool calling nên có unit/integration test cho:
+Tool calling should have unit/integration tests for:
 
-- Tool được đăng ký với tên và mô tả đúng.
-- Arguments hợp lệ và không hợp lệ.
-- Model chọn tool hoặc trả lời trực tiếp khi không cần tool.
-- Backend chặn truy cập trái quyền dù arguments hợp schema.
-- Tool timeout, lỗi hệ thống và tài nguyên không tồn tại.
-- Retry không tạo side effect trùng lặp.
-- Giới hạn số vòng tool call và xử lý tool result quá lớn.
+- Tools registered with accurate names and descriptions.
+- Valid and invalid arguments.
+- Model selecting a tool vs. answering directly when no tool is needed.
+- Backend blocking unauthorized access even when arguments match the schema.
+- Tool timeouts, system errors, and missing resources.
+- Retries not duplicating side effects.
+- Tool-call round limits and handling oversized tool results.
 
-Ví dụ unit test cho logic tool service không cần gọi model thật:
+Example unit test for tool service logic without calling a live model:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -440,69 +440,69 @@ class OrderLookupToolsTest {
 }
 ```
 
-`InMemoryOrderQueryService` là fake do test định nghĩa. Test thực tế nên xác minh cả nhánh không có quyền và không tìm thấy đơn hàng. Integration test với model thật chỉ cần chạy trong môi trường kiểm soát, có credential riêng và giới hạn chi phí; không dùng một câu trả lời văn bản cố định làm tiêu chí duy nhất vì model có tính không tất định.
+`InMemoryOrderQueryService` is a test fake. Real tests should also cover unauthorized and order-not-found branches. Integration tests against live models should run in controlled environments with dedicated credentials and cost budgets; never assert a single fixed text string because model outputs are non-deterministic.
 
-## 15. Quan sát và truy vết
+## 15. Observability and Tracing
 
-Để vận hành tốt, nên ghi nhận dữ liệu riêng cho từng loại hoạt động:
+For reliable operations, capture tailored telemetry for each mode:
 
-| Dữ liệu quan sát | Structured output | Tool calling |
+| Telemetry Data | Structured output | Tool calling |
 |---|---|---|
-| Model/provider và response ID | Có | Có cho từng vòng gọi model nếu provider trả về. |
-| Kết quả parse/schema | Thành công, lỗi parse, lỗi validation. | Kết quả parse arguments và schema tool. |
-| Tool name | Không áp dụng nếu không có tool. | Tên tool được yêu cầu và callback thực tế. |
-| Thời gian | Model generation và validation. | Model generation, thời gian từng tool và tổng vòng lặp. |
-| Token usage/cost | Usage của lần sinh. | Usage của tất cả vòng model, tránh đếm trùng. |
-| Kết quả nghiệp vụ | DTO đã được validate hay bị từ chối. | Tool thành công, bị từ chối, timeout hoặc thực hiện side effect. |
+| Model/provider and response ID | Yes | Yes, for each model round if returned by provider. |
+| Parse/schema outcome | Success, parse failure, validation failure. | Argument parsing outcome and tool schema match. |
+| Tool name | Not applicable when no tools are used. | Requested tool name and actual callback invoked. |
+| Timing | Model generation and validation. | Model generation, individual tool durations, and total loop time. |
+| Token usage/cost | Usage of the generation call. | Usage summed across all model rounds without double counting. |
+| Business outcome | Whether DTO passed validation or was rejected. | Tool succeeded, denied, timed out, or executed side effects. |
 
-Không ghi prompt, tool arguments hoặc tool result nhạy cảm vào log phổ thông. Có thể dùng correlation ID để liên kết một yêu cầu người dùng với các lần gọi model và tool. Metric label nên có cardinality thấp; định danh chi tiết đặt trong log/trace có kiểm soát quyền truy cập.
+Do not log sensitive prompts, tool arguments, or tool results in standard logs. Use a correlation ID to link a user request across model calls and tool executions. Keep metric labels low-cardinality; place detailed identifiers in access-controlled logs/traces.
 
-## 16. Cách chọn cơ chế phù hợp
+## 16. How to Choose the Right Mechanism
 
-Hãy dùng các câu hỏi sau khi thiết kế:
+Use these design questions:
 
-1. **Ứng dụng cần dữ liệu theo schema?** Dùng structured output để chuyển kết quả thành DTO.
-2. **Mô hình cần truy cập một khả năng backend cụ thể?** Đăng ký tool callback với phạm vi hẹp.
-3. **Có side effect không?** Nếu có, bổ sung confirmation, authorization, idempotency và audit.
-4. **Dữ liệu có phải từ nguồn hiện hành?** Dùng tool/service để truy vấn hệ thống có thẩm quyền thay vì để model đoán.
-5. **Cần cả hai?** Dùng tool để lấy dữ liệu hoặc thực hiện thao tác, rồi structured output để chuẩn hóa kết quả cuối.
+1. **Does the application need data in a schema?** Use structured output to convert responses into a DTO.
+2. **Does the model need to invoke a specific backend capability?** Register a narrowly scoped tool callback.
+3. **Are there side effects?** If yes, add confirmation, authorization, idempotency, and audit trails.
+4. **Must the data come from an authoritative live source?** Use a tool/service to query the authoritative system rather than letting the model guess.
+5. **Need both?** Use a tool to retrieve data or run an action, then structured output to shape the final result.
 
-| Nhu cầu | Cơ chế phù hợp |
+| Requirement | Appropriate Mechanism |
 |---|---|
-| Trích xuất trường từ hóa đơn đã cung cấp | Structured output |
-| Phân loại ticket theo enum | Structured output |
-| Tra cứu trạng thái đơn hàng hiện tại | Tool calling |
-| Lấy tồn kho từ hệ thống quản lý | Tool calling |
-| Đề xuất kế hoạch dưới dạng DTO, chờ người dùng xác nhận | Structured output |
-| Gửi email qua dịch vụ đã cấp quyền | Tool calling có xác nhận và audit |
-| Tra cứu dữ liệu rồi trả kết quả theo schema cố định | Kết hợp tool calling và structured output |
+| Extract fields from a supplied invoice | Structured output |
+| Classify a ticket into an enum | Structured output |
+| Look up live order status | Tool calling |
+| Fetch inventory from a management system | Tool calling |
+| Propose a plan as a DTO awaiting user confirmation | Structured output |
+| Send an email via an authorized service | Tool calling with confirmation and audit |
+| Look up data and return results in a fixed schema | Combine tool calling and structured output |
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| JSON được trả về nhưng tool không chạy | Đầu ra chỉ là structured output, không phải tool call. | Đăng ký callback và dùng API tool calling. |
-| `.entity(...)` parse thành công nhưng dữ liệu sai | Chưa chạy validation hoặc kiểm tra nghiệp vụ. | Validate DTO và đối chiếu nguồn dữ liệu. |
-| Model yêu cầu tool không tồn tại | Tool không được đăng ký, tên/mô tả không rõ hoặc model tạo call không hợp lệ. | Kiểm tra tool definitions và xử lý call không được hỗ trợ. |
-| Tool được gọi với ID của người khác | Backend tin arguments do model tạo. | Lấy danh tính từ security context và kiểm tra quyền ở service. |
-| Tool ghi dữ liệu hai lần | Retry không có idempotency hoặc kiểm tra trạng thái. | Dùng idempotency key và transaction phù hợp. |
-| Tool result quá lớn | Callback trả toàn bộ dữ liệu thay vì phần cần thiết. | Giới hạn kết quả, phân trang và lọc trường. |
-| Tool call bị cắt trong stream | Arguments chưa hoàn chỉnh khi thực thi. | Chỉ xử lý call hoàn chỉnh sau khi parser/framework ráp xong. |
-| Đổi provider làm tool/schema lỗi | Hỗ trợ native và API mapping khác nhau. | Kiểm tra capability và chạy integration test cho model mới. |
+| JSON is returned but no tool runs | Output is merely structured output, not a tool call. | Register callbacks and use the tool-calling API. |
+| `.entity(...)` parses cleanly yet data is wrong | Validation or business checks did not run. | Validate the DTO and verify against data sources. |
+| Model requests a nonexistent tool | Tool not registered, unclear name/description, or invalid call generated. | Check tool definitions and handle unsupported calls. |
+| Tool is called with another user's ID | Backend trusted model-generated arguments. | Read identity from security context and enforce permissions in the service. |
+| Tool writes data twice | Retry lacked idempotency or state check. | Use idempotency keys and appropriate transactions. |
+| Tool result is too large | Callback returned full dataset instead of required subset. | Limit results, paginate, and filter fields. |
+| Tool call truncated in stream | Arguments were incomplete at execution time. | Execute only complete calls after parser/framework assembly. |
+| Switching providers breaks tool/schema behavior | Native support and API mapping differ. | Check capabilities and run integration tests for the new model. |
 
-## 18. Checklist thiết kế extension point
+## 18. Extension Point Design Checklist
 
-- [ ] Mục tiêu là tạo dữ liệu hay yêu cầu thực thi một khả năng backend đã xác định?
-- [ ] Structured output có DTO/schema rõ ràng và được validate sau chuyển đổi.
-- [ ] Tool có tên, mô tả, tham số và phạm vi trách nhiệm hẹp.
-- [ ] Chỉ đăng ký những tool cần thiết cho tác vụ hiện tại.
-- [ ] Tool arguments được xem là dữ liệu không tin cậy.
-- [ ] Backend tự xác thực danh tính, tenant và quyền tài nguyên.
-- [ ] Tool có side effect dùng confirmation, idempotency và audit phù hợp.
-- [ ] Có giới hạn số vòng gọi, thời gian, concurrency và kích thước tool result.
-- [ ] Lỗi provider, tool, parse và validation được phân loại riêng.
-- [ ] Streaming không thực thi tool từ arguments chưa hoàn chỉnh.
-- [ ] Unit test bao phủ logic DTO và callback; integration test xác nhận provider thực tế.
-- [ ] Log/trace không làm lộ prompt, arguments hoặc dữ liệu nghiệp vụ nhạy cảm.
+- [ ] Is the goal generating structured data or requesting execution of a defined backend capability?
+- [ ] Does structured output have a clear DTO/schema validated after conversion?
+- [ ] Does each tool have a narrow name, description, parameters, and responsibility?
+- [ ] Are only tools necessary for the current task registered?
+- [ ] Are tool arguments treated as untrusted data?
+- [ ] Does the backend independently authenticate identity, tenant, and resource permissions?
+- [ ] Do side-effecting tools enforce confirmation, idempotency, and auditing?
+- [ ] Are limits set for call rounds, timeouts, concurrency, and tool result size?
+- [ ] Are provider, tool, parse, and validation errors classified separately?
+- [ ] Does streaming avoid executing tools from incomplete arguments?
+- [ ] Do unit tests cover DTO and callback logic, and integration tests verify live provider behavior?
+- [ ] Do logs/traces avoid leaking prompts, arguments, or sensitive business data?
 
-Structured output và tool calling là hai extension point bổ sung cho nhau trong Spring AI. Structured output định hình dữ liệu mô hình trả về; tool calling đưa ra yêu cầu để backend thực hiện một chức năng đã đăng ký. Khi tách rõ hai mục đích, kiểm tra mọi dữ liệu và giữ quyền thực thi ở backend, ứng dụng Spring Boot có thể xây dựng trợ lý vừa trả kết quả nhất quán vừa tương tác an toàn với hệ thống nghiệp vụ.
+Structured output and tool calling are complementary extension points in Spring AI. Structured output shapes the data a model returns; tool calling submits requests for the backend to execute registered functions. By keeping these purposes distinct, validating all data, and retaining execution authority on the backend, Spring Boot applications can build assistants that return consistent results while interacting safely with business systems.

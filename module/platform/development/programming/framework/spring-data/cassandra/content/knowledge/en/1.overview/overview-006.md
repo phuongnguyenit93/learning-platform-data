@@ -1,10 +1,10 @@
-# Repository, CassandraTemplate và CqlTemplate: vai trò và quan hệ
+# Repository, CassandraTemplate, and CqlTemplate: Roles and Relationships
 
-Trong Spring Data Cassandra, một ứng dụng có thể truy cập Apache Cassandra thông qua **Repository**, **CassandraTemplate** hoặc **CqlTemplate**. Cả ba đều dẫn tới cùng hệ thống Cassandra nhưng làm việc ở các mức trừu tượng khác nhau: Repository diễn đạt thao tác trên đối tượng miền nghiệp vụ; CassandraTemplate cho phép chủ động xây dựng truy vấn mà vẫn tận dụng ánh xạ entity; CqlTemplate làm việc gần CQL và dữ liệu trả về từ driver hơn.
+In Spring Data Cassandra, an application can access Apache Cassandra through a **Repository**, **CassandraTemplate**, or **CqlTemplate**. All three lead to the same Cassandra system but operate at different levels of abstraction: Repository expresses operations on domain objects; CassandraTemplate lets you build queries programmatically while still leveraging entity mapping; CqlTemplate works closer to CQL and raw driver results.
 
-Điểm quan trọng là **chọn cách truy cập sau khi đã thiết kế bảng theo truy vấn**. Spring Data giúp giảm mã lặp và ánh xạ dữ liệu, nhưng không biến Cassandra thành cơ sở dữ liệu quan hệ: truy vấn vẫn phải phù hợp với partition key, clustering column và đặc tính phân tán.
+The key principle is **choosing the access approach after designing tables around queries**. Spring Data reduces boilerplate and maps data, but it does not turn Cassandra into a relational database: queries must still respect partition keys, clustering columns, and distributed characteristics.
 
-## 1. Ba tầng truy cập nằm ở đâu?
+## 1. Where Do the Three Access Layers Sit?
 
 ```mermaid
 flowchart TD
@@ -12,31 +12,31 @@ flowchart TD
     A --> T["CassandraTemplate"]
     A --> C["CqlTemplate"]
     R --> O["CassandraOperations"]
-    O -. "triển khai phổ biến" .-> T
+    O -. "common implementation" .-> T
     T --> M["Entity mapping / converter"]
     M --> D["CqlSession (DataStax Java Driver)"]
     C --> D
     D --> DB[("Apache Cassandra cluster")]
 ```
 
-- **Repository** là giao diện cấp cao, thường kế thừa `CassandraRepository<Entity, Id>`. Spring Data tạo phần triển khai và sử dụng các thao tác `CassandraOperations` ở bên dưới. Lập trình viên chủ yếu làm việc với entity và phương thức của repository.
-- **CassandraTemplate** là một triển khai chính của `CassandraOperations`. Nó cung cấp `insert`, `update`, `select`, `delete`, truy vấn `Query`/`Criteria` và ánh xạ dữ liệu theo annotation của entity.
-- **CqlTemplate** triển khai các thao tác CQL ở mức thấp hơn thông qua `CqlOperations`. Nó thực thi statement và trả dữ liệu thô hoặc ánh xạ từng `Row` qua `RowMapper`; bản thân nó không tự dùng entity mapping giống `CassandraTemplate`.
-- **CqlSession** thuộc Java Driver là thành phần thực sự giao tiếp với cluster, quản lý kết nối, thực thi statement, cấu hình retry và các tùy chọn driver. Cả hai template có thể sử dụng cùng session được ứng dụng cấu hình.
+- **Repository** is a high-level interface, typically extending `CassandraRepository<Entity, Id>`. Spring Data generates the implementation and uses `CassandraOperations` under the hood. Developers primarily work with entities and repository methods.
+- **CassandraTemplate** is a primary implementation of `CassandraOperations`. It provides `insert`, `update`, `select`, `delete`, `Query`/`Criteria` queries, and data mapping based on entity annotations.
+- **CqlTemplate** implements lower-level CQL operations via `CqlOperations`. It executes statements and returns raw results or maps each `Row` via a `RowMapper`; by itself, it does not use entity mapping like `CassandraTemplate`.
+- **CqlSession** from the Java Driver is the component that actually communicates with the cluster, manages connections, executes statements, and applies retry configuration and driver options. Both templates can share the same session configured by the application.
 
-Mối quan hệ này là **phân tầng khả năng**, không phải quy tắc rằng mọi lời gọi đều đi tuần tự qua cả ba API. Đặc biệt, Repository thường được xây trên `CassandraOperations`, còn CqlTemplate là một lối vào riêng khi cần làm việc trực tiếp với CQL.
+This relationship is a **stack of capabilities**, not a rule that every call passes sequentially through all three APIs. Specifically, Repositories are typically built on `CassandraOperations`, whereas `CqlTemplate` is a separate entry point when working directly with CQL.
 
-| Tiêu chí | Repository | CassandraTemplate | CqlTemplate |
+| Criterion | Repository | CassandraTemplate | CqlTemplate |
 | --- | --- | --- | --- |
-| Đối tượng thao tác chính | Entity và ID | Entity cùng `Query`/`Criteria` | Statement CQL và `Row` |
-| Ánh xạ | Spring Data tự ánh xạ | Spring Data tự ánh xạ | Tự ánh xạ bằng `RowMapper` hoặc thao tác kết quả |
-| Mức mã cần viết | Ít | Vừa | Nhiều hơn |
-| Tình huống hợp lý | CRUD, truy vấn ổn định, API nghiệp vụ đơn giản | Truy vấn động, thao tác trên entity tùy biến | CQL đặc thù, thao tác hạ tầng, kiểm soát câu lệnh |
-| Điều không thay đổi | Vẫn phải tuân thủ key và giới hạn truy vấn Cassandra | Tương tự | Tương tự |
+| Primary object operated on | Entity and ID | Entity plus `Query`/`Criteria` | CQL statement and `Row` |
+| Mapping | Spring Data auto-maps | Spring Data auto-maps | Manual mapping via `RowMapper` or result extraction |
+| Amount of code to write | Minimal | Moderate | More |
+| Reasonable scenarios | CRUD, stable queries, simple business APIs | Dynamic queries, customized entity operations | Specific CQL, infrastructure tasks, statement-level control |
+| What never changes | Must still obey Cassandra keys and query limits | Same | Same |
 
-## 2. Bắt đầu từ bảng và mẫu truy vấn
+## 2. Starting from Tables and Query Patterns
 
-Giả sử ứng dụng ghi sự kiện và cần trả lời câu hỏi: **“Lấy các sự kiện mới nhất của một tenant trong một ngày.”** Một bảng phù hợp có thể là:
+Suppose an application records events and needs to answer: **"Fetch the latest events for a tenant on a given day."** A suitable table could be:
 
 ```sql
 CREATE TABLE events_by_tenant_day (
@@ -49,18 +49,18 @@ CREATE TABLE events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ```
 
-Giải thích cấu trúc:
+Structure explanation:
 
-- `(tenant_id, event_day)` là **partition key ghép**. Các sự kiện của cùng tenant trong cùng ngày nằm trong một phân vùng logic.
-- `event_id` là **clustering column**. Kiểu `timeuuid` cho phép sắp xếp theo thời gian tạo UUID; `DESC` phục vụ yêu cầu đọc mới nhất trước.
-- Truy vấn `WHERE tenant_id = ? AND event_day = ? LIMIT ?` chỉ đụng đến một partition xác định, thuận lợi cho truy vấn có giới hạn.
-- Phân vùng phải có kích thước hợp lý. Nếu một tenant phát sinh lượng sự kiện quá lớn mỗi ngày, có thể cần bucket nhỏ hơn (theo giờ hoặc shard được thiết kế trước) và điều chỉnh mẫu truy vấn.
+- `(tenant_id, event_day)` is a **composite partition key**. Events for the same tenant on the same day reside in one logical partition.
+- `event_id` is the **clustering column**. The `timeuuid` type allows ordering by UUID creation time; `DESC` serves the requirement to read newest first.
+- The query `WHERE tenant_id = ? AND event_day = ? LIMIT ?` touches only a single deterministic partition, favoring bounded queries.
+- Partitions must stay reasonably sized. If a tenant generates too many events per day, consider smaller buckets (hourly or pre-designed shards) and adjust the query pattern accordingly.
 
-Đây là thiết kế **theo truy vấn (query-first)**: có thể cần một bảng khác để tra cứu sự kiện theo `event_type` hoặc theo ID trên toàn hệ thống. Không nên mặc định dùng `ALLOW FILTERING` hay kỳ vọng Cassandra tự JOIN và quét như hệ quản trị quan hệ.
+This is **query-first design**: you may need another table to look up events by `event_type` or by ID system-wide. Do not default to `ALLOW FILTERING` or expect Cassandra to join and scan like a relational database.
 
-### Entity và composite primary key
+### Entity and Composite Primary Key
 
-Spring Data Cassandra mô tả bảng trên bằng `@Table`, `@PrimaryKeyClass` và `@PrimaryKeyColumn`:
+Spring Data Cassandra describes the table above using `@Table`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn`:
 
 ```java
 import java.io.Serializable;
@@ -85,7 +85,7 @@ public class EventKey implements Serializable {
 
     public EventKey() {}
 
-    // Bổ sung constructor, getter/setter, equals() và hashCode().
+    // Add constructors, getters/setters, equals(), and hashCode().
 }
 
 @Table("events_by_tenant_day")
@@ -101,15 +101,15 @@ public class Event {
 
     public Event() {}
 
-    // Bổ sung constructor và getter/setter.
+    // Add constructors and getters/setters.
 }
 ```
 
-Đoạn mã tập trung vào annotation ánh xạ; khi đưa vào dự án cần hoàn thiện các phương thức được ghi chú. Đặc biệt, một key dùng làm ID cần `equals()` và `hashCode()` có ngữ nghĩa giá trị ổn định. Thứ tự ordinal phân biệt thành phần partition key và clustering column đúng như CQL.
+The snippet focuses on mapping annotations; when integrating into a project, complete the noted methods. In particular, a key used as an ID needs `equals()` and `hashCode()` with consistent value semantics. Ordinal ordering distinguishes partition key components and clustering columns accurately as in CQL.
 
-## 3. Repository: giao diện cho các thao tác quen thuộc
+## 3. Repository: Interface for Familiar Operations
 
-Repository phù hợp khi cách đọc/ghi đã rõ và tương đối ổn định. Chỉ cần khai báo một interface:
+A repository fits when read/write patterns are clear and relatively stable. Simply declare an interface:
 
 ```java
 import java.time.LocalDate;
@@ -126,7 +126,7 @@ public interface EventRepository
 }
 ```
 
-Service có thể sử dụng:
+Services can use it directly:
 
 ```java
 @Service
@@ -147,15 +147,15 @@ public class EventService {
 }
 ```
 
-Các thao tác như `save`, `findById`, `existsById`, `deleteById` có sẵn từ repository; Spring Data chịu trách nhiệm ánh xạ giữa `Event` và hàng Cassandra. `@Query` cho phép khai báo CQL cụ thể, với tham số `?0`, `?1` được bind thay cho việc nối chuỗi dữ liệu đầu vào.
+Operations like `save`, `findById`, `existsById`, and `deleteById` come out of the box from the repository; Spring Data handles mapping between `Event` and Cassandra rows. `@Query` lets you declare explicit CQL, with `?0` and `?1` bound safely instead of concatenating input strings.
 
-Spring Data còn hỗ trợ cơ chế truy vấn theo tên phương thức ở những trường hợp tương thích với mô hình dữ liệu. Tuy nhiên, **tên phương thức không vượt qua hạn chế của CQL**. Chẳng hạn, yêu cầu lọc tất cả sự kiện theo `event_type` mà không có partition key không tự trở nên hiệu quả vì được đặt tên `findByEventType`.
+Spring Data also supports derived queries from method names in cases compatible with the data model. However, **method names do not bypass CQL restrictions**. For instance, filtering all events by `event_type` without a partition key does not become efficient just because a method is named `findByEventType`.
 
-**Chọn Repository khi:** cần lưu/đọc entity theo khóa, tập truy vấn có thể mô tả rõ ràng, muốn service tập trung vào nghiệp vụ và tránh lặp mã ánh xạ.
+**Choose Repository when:** you need to store/read entities by key, the query set is clearly defined, and you want services focused on business logic without repeating mapping code.
 
-## 4. CassandraTemplate: điều khiển truy vấn trên entity
+## 4. CassandraTemplate: Query Control on Entities
 
-Khi giới hạn kết quả hoặc điều kiện cần được xây dựng lúc chạy, `CassandraTemplate` cho phép viết trực tiếp với `Query` và `Criteria` trong khi vẫn nhận `Event` đã ánh xạ:
+When result limits or conditions must be constructed at runtime, `CassandraTemplate` lets you write directly with `Query` and `Criteria` while still receiving mapped `Event` objects:
 
 ```java
 import java.time.LocalDate;
@@ -175,7 +175,7 @@ public class EventReader {
 
     public List<Event> recent(String tenantId, LocalDate day, int limit) {
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải trong [1, 100]");
+            throw new IllegalArgumentException("limit must be in [1, 100]");
         }
 
         Query query = Query.query(Criteria.where("tenant_id").is(tenantId))
@@ -187,15 +187,15 @@ public class EventReader {
 }
 ```
 
-Ở đây, `Criteria` xác định đúng **toàn bộ partition key**; `limit` giới hạn số hàng trả về. `CassandraTemplate` sử dụng metadata của `Event` để ánh xạ cột và chuyển dữ liệu Cassandra sang Java. So với Repository, template cho phép tự lắp ghép `Query`, chọn thao tác `insert/update/delete`, và viết repository tùy biến khi thật sự cần.
+Here, `Criteria` specifies **the entire partition key** accurately; `limit` caps the rows returned. `CassandraTemplate` uses `Event` metadata to map columns and convert Cassandra types to Java. Compared to Repositories, the template allows composing `Query` instances dynamically, picking `insert/update/delete` operations explicitly, and implementing custom repository methods when genuinely needed.
 
-Không nên xem `Query`/`Criteria` như bộ xây dựng SQL tự do. Một `Criteria.where("event_type").is(...)` không hợp lệ hoặc gây quét dữ liệu vẫn có thể bị Cassandra từ chối, dù đoạn Java biên dịch thành công.
+Do not treat `Query`/`Criteria` as an arbitrary SQL builder. An invalid or full-scan `Criteria.where("event_type").is(...)` can still be rejected by Cassandra, even though the Java code compiles cleanly.
 
-**Chọn CassandraTemplate khi:** logic truy vấn thay đổi theo tham số trong phạm vi các access pattern được bảng hỗ trợ; cần API thao tác entity linh hoạt hơn phương thức repository; hoặc muốn triển khai một custom repository.
+**Choose CassandraTemplate when:** query logic varies by parameters within the access patterns supported by the table; you need a more flexible entity-manipulation API than repository methods; or you want to implement a custom repository.
 
-## 5. CqlTemplate: làm việc trực tiếp với CQL và Row
+## 5. CqlTemplate: Working Directly with CQL and Row
 
-`CqlTemplate` phù hợp khi cần kiểm soát cú pháp CQL hoặc đọc dữ liệu không gắn với entity. Ví dụ, đọc thông tin cluster từ bảng hệ thống:
+`CqlTemplate` fits when you need control over CQL syntax or need to read data not tied to an entity. For example, reading cluster info from a system table:
 
 ```java
 import java.util.List;
@@ -217,11 +217,11 @@ public class ClusterDiagnostics {
 }
 ```
 
-Lệnh truy vấn trả về `Row` của driver; lambda đóng vai trò `RowMapper<String>`, chủ động đọc cột `cluster_name`. Không có `@Table` hoặc `@PrimaryKey` tham gia quá trình ánh xạ này.
+The query returns driver `Row` instances; the lambda acts as a `RowMapper<String>`, explicitly extracting the `cluster_name` column. Neither `@Table` nor `@PrimaryKey` participates in this mapping.
 
-Trong dự án Spring, có thể khai báo một bean `CqlTemplate` dùng `CqlSession` chung nếu cấu hình hiện tại chưa cung cấp bean phù hợp. Tránh tạo session độc lập cho mỗi truy vấn. Ngoài `query`, CqlTemplate còn phục vụ các thao tác thực thi statement/CQL ở mức thấp.
+In a Spring project, you can declare a `CqlTemplate` bean backed by the shared `CqlSession` if your current configuration does not already provide one. Avoid creating an independent session per query. Beyond `query`, `CqlTemplate` also serves low-level statement/CQL execution operations.
 
-Với tham số từ người dùng, **không nối chuỗi để tạo CQL**. Hãy sử dụng bind values của driver hoặc prepared/bound statement. Ví dụ về ý tưởng khi cần tùy chọn thực thi đặc thù:
+For user-supplied parameters, **never concatenate strings to build CQL**. Use driver bound values or prepared/bound statements. Example showing the idea when specific execution options are needed:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -239,65 +239,65 @@ List<String> types = cqlTemplate.query(
     (row, rowNum) -> row.getString("event_type"));
 ```
 
-Đoạn này minh họa cách **bind tham số**, đặt consistency ở mức statement và ánh xạ một cột. `cqlTemplate`, `tenantId`, `day`, `limit` được giả định đã có trong scope. Với truy vấn được gọi nhiều lần, cân nhắc `CqlSession.prepare(...)` và bind statement đã prepare để tái sử dụng.
+This snippet illustrates **binding parameters**, setting statement-level consistency, and mapping a single column. `cqlTemplate`, `tenantId`, `day`, and `limit` are assumed to be in scope. For queries invoked repeatedly, consider `CqlSession.prepare(...)` and binding the prepared statement for reuse.
 
-**Chọn CqlTemplate khi:** cần CQL đặc thù, muốn đọc các cột chọn lọc hoặc bảng hệ thống mà không định nghĩa entity, hoặc cần xử lý trực tiếp kết quả ở dạng `Row`. Nếu cần các tính năng rất riêng của driver (chẳng hạn điều khiển paging state ở mức chi tiết), có thể làm việc với `CqlSession` trực tiếp; ba API này không che giấu hoàn toàn khả năng của driver.
+**Choose CqlTemplate when:** you need specialized CQL, want to read selected columns or system tables without defining entities, or need to process results directly as `Row`. If you need very driver-specific features (such as fine-grained paging state control), you can work with `CqlSession` directly; none of these three APIs completely hides the driver's capabilities.
 
-## 6. Ba API giải quyết cùng một yêu cầu như thế nào?
+## 6. How Do the Three APIs Solve the Same Requirement?
 
-Với yêu cầu đọc sự kiện theo tenant và ngày, luồng xử lý về bản chất giống nhau:
+For the requirement to read events by tenant and day, the underlying execution flow is essentially the same:
 
-| Cách làm | Câu lệnh/đầu vào | Kết quả ứng dụng nhận | Phần ứng dụng phải tự lo |
+| Approach | Statement / Input | What the Application Receives | What the Application Must Handle Itself |
 | --- | --- | --- | --- |
-| Repository | `findRecentInDay(tenantId, day)` | `List<Event>` | Định nghĩa interface và CQL hợp lệ |
-| CassandraTemplate | `Query` gồm hai khóa và `limit` | `List<Event>` | Xây dựng `Query` đúng mẫu truy vấn |
-| CqlTemplate | Statement có bind values | `List<String>` trong ví dụ | CQL, `RowMapper`, dữ liệu cần lấy |
+| Repository | `findRecentInDay(tenantId, day)` | `List<Event>` | Define interface and valid CQL |
+| CassandraTemplate | `Query` with both keys and `limit` | `List<Event>` | Build `Query` matching the query pattern |
+| CqlTemplate | Statement with bound values | `List<String>` in the example | CQL, `RowMapper`, fields to fetch |
 
-Trong cùng một ứng dụng có thể dùng Repository cho ghi/đọc đơn giản, CassandraTemplate cho truy vấn entity tùy biến và CqlTemplate cho tác vụ CQL chuyên biệt. Một custom repository cũng có thể nhận `CassandraOperations` qua dependency injection để hiện thực phần truy vấn vượt khả năng interface mặc định.
+Within a single application, you can use Repository for straightforward reads/writes, CassandraTemplate for dynamic entity queries, and CqlTemplate for specialized CQL tasks. A custom repository can also inject `CassandraOperations` to implement queries beyond default interface capabilities.
 
-Không cần đi từ Repository sang CassandraTemplate rồi sang CqlTemplate bằng tay: hãy inject đúng abstraction mà use case cần. Việc chọn tầng API **không làm thay đổi partition key, consistency level mặc định, hoặc tính chất không có JOIN tùy ý** của Cassandra.
+You do not need to manually chain from Repository to CassandraTemplate to CqlTemplate: inject the exact abstraction each use case needs. Choosing an API layer **does not change partition keys, default consistency levels, or Cassandra's lack of arbitrary JOINs**.
 
-## 7. Những giới hạn Cassandra cả ba tầng đều phải tôn trọng
+## 7. Cassandra Constraints All Three Layers Must Respect
 
-### 7.1. Partition key và clustering column quyết định truy vấn
+### 7.1. Partition Key and Clustering Column Govern Queries
 
-Truy vấn hiệu quả thường cung cấp đầy đủ partition key và dùng clustering column theo thứ tự được cho phép. Nếu màn hình cần “xem tất cả sự kiện loại X trong 30 ngày”, hãy cân nhắc bảng bổ sung theo `event_type` và bucket thời gian, cùng quy trình ghi dữ liệu phục vụ hai hướng đọc. Tránh dựa vào `ALLOW FILTERING` như một giải pháp chung: việc quét dữ liệu phân tán có thể rất đắt và tăng độ trễ khi dữ liệu lớn.
+Efficient queries normally provide the full partition key and use clustering columns in permitted orders. If a screen needs "all events of type X in the last 30 days", consider a supplementary table keyed by `event_type` and a time bucket, along with a write process serving both read paths. Avoid relying on `ALLOW FILTERING` as a general solution: distributed data scans can be very expensive and degrade latency as data grows.
 
-### 7.2. Paging là paging state, không phải OFFSET
+### 7.2. Paging Is Paging State, Not OFFSET
 
-Cassandra đọc theo **trang kết quả có trạng thái tiếp tục (paging state)**; nó không hỗ trợ kiểu phân trang nhảy đến `OFFSET 100000` như trong SQL truyền thống. Khi dùng các API repository có `Pageable`/`Slice` (tùy kiểu truy vấn và phiên bản Spring Data), cần hiểu trạng thái tiếp tục và không mặc định rằng luôn có tổng số bản ghi hay truy cập ngẫu nhiên mọi trang với chi phí thấp.
+Cassandra reads by **result pages with continuation state (paging state)**; it does not support jumping to `OFFSET 100000` like traditional SQL. When using repository APIs with `Pageable`/`Slice` (depending on query type and Spring Data version), understand continuation state and do not assume total row counts or cheap random access to any page are always available.
 
-Với luồng xem sự kiện mới nhất, thường ưu tiên `LIMIT`, trang vừa phải và nút “Xem tiếp”. Nếu API trả token paging cho client, token phải gắn với **cùng truy vấn, cùng tham số và cấu hình page size**; kiểm soát tính hợp lệ và không xem đó là dữ liệu đầu vào tùy ý.
+For viewing the latest events, typically prefer `LIMIT`, moderate page sizes, and a "Load more" button. If an API returns a paging token to clients, bind that token to **the exact same query, parameters, and page size configuration**; validate it and never treat it as untrusted arbitrary input.
 
-### 7.3. Consistency và ghi dữ liệu
+### 7.3. Consistency and Writes
 
-Cassandra cho phép cấu hình **consistency level** theo hoạt động đọc/ghi, ví dụ `LOCAL_ONE` hoặc `LOCAL_QUORUM`, tùy topology và mục tiêu độ trễ/tính nhất quán. `LOCAL_QUORUM` trong ví dụ CqlTemplate là một lựa chọn minh họa, không phải giá trị tối ưu cho mọi cluster. Cần cân nhắc replication factor, số data center, SLA và tính sẵn sàng.
+Cassandra allows configuring **consistency levels** per read/write operation, such as `LOCAL_ONE` or `LOCAL_QUORUM`, depending on topology and latency/consistency goals. `LOCAL_QUORUM` in the `CqlTemplate` example is an illustration, not the optimal value for every cluster. Consider replication factor, datacenter count, SLAs, and availability.
 
-`repository.save(event)` hay `template.insert(event)` cũng không có toàn bộ ngữ nghĩa của ORM quan hệ. Cassandra có cơ chế **upsert** cho nhiều thao tác ghi, cơ chế đối chiếu timestamp và chính sách TTL; giao dịch nhiều hàng/bảng không hoạt động như transaction ACID quan hệ. Nếu nghiệp vụ cần điều kiện ghi kiểu `IF NOT EXISTS` hoặc compare-and-set, hãy nghiên cứu **lightweight transaction (LWT)** và chi phí thực thi riêng của nó.
+Neither `repository.save(event)` nor `template.insert(event)` carries full relational ORM semantics. Cassandra uses **upsert** semantics for many writes, timestamp conflict resolution, and TTL policies; multi-row/multi-table operations do not behave like relational ACID transactions. If business logic needs conditional writes like `IF NOT EXISTS` or compare-and-set, evaluate **lightweight transactions (LWT)** and their distinct execution cost.
 
-### 7.4. Hiệu năng và an toàn câu lệnh
+### 7.4. Performance and Statement Safety
 
-- **Thiết kế bảng theo truy vấn:** kiểm tra partition key, clustering order và giới hạn kết quả trước khi quyết định dùng API nào.
-- **Không để partition quá lớn hoặc quá nóng:** dùng time bucket/shard có chủ đích nếu lưu lượng đòi hỏi.
-- **Bind giá trị đầu vào:** tránh nối chuỗi CQL, đặc biệt ở tầng CqlTemplate.
-- **Không dùng `COUNT(*)` trên tập dữ liệu lớn để làm số trang mặc định:** chi phí có thể rất cao; cân nhắc bộ đếm hoặc thống kê riêng theo yêu cầu.
-- **Quan sát vận hành:** theo dõi p95/p99 latency, timeout, retry, truy vấn chậm, kích thước partition, số lượng round trip và tỷ lệ lỗi; không chỉ đo tốc độ của một phương thức Java.
-- **Kiểm thử trên Cassandra thực:** các phép ánh xạ có thể chạy đúng nhưng CQL vẫn lỗi do thiếu khóa, thứ tự clustering hoặc schema. Integration test với Cassandra/Testcontainers giúp bắt những lỗi này.
+- **Design tables around queries:** verify partition keys, clustering order, and result bounds before deciding which API to use.
+- **Avoid oversized or hot partitions:** use intentional time buckets or shards if traffic demands it.
+- **Bind input values:** avoid string concatenation in CQL, especially at the `CqlTemplate` layer.
+- **Avoid `COUNT(*)` on large datasets as a default page counter:** it can be very costly; consider dedicated counters or statistics if required.
+- **Monitor operations:** track p95/p99 latency, timeouts, retries, slow queries, partition sizes, round-trip counts, and error rates; do not benchmark just the speed of a Java method.
+- **Test against real Cassandra:** mappings may look fine while CQL fails due to missing keys, clustering order, or schema mismatches. Integration tests with Cassandra/Testcontainers help catch these issues.
 
-## 8. Chọn công cụ trong tình huống thực tế
+## 8. Choosing the Right Tool in Real Scenarios
 
-| Nhu cầu | Lựa chọn ưu tiên | Lý do |
+| Need | Preferred Choice | Reason |
 | --- | --- | --- |
-| Lưu sự kiện mới và đọc theo ID | Repository | CRUD và mapping ngắn gọn, dễ kiểm thử |
-| Đọc 20–100 sự kiện mới nhất theo tenant/ngày với limit động | CassandraTemplate | Tạo `Query` có kiểm soát, vẫn ánh xạ entity |
-| Đọc thông tin `system.local` để chẩn đoán | CqlTemplate | Kết quả nhỏ, không cần entity |
-| Dùng statement với consistency/tùy chọn driver riêng | CqlTemplate hoặc `CqlSession` | Kiểm soát sát CQL/driver |
-| Đọc theo trường không thuộc access pattern đã thiết kế | Thiết kế lại/bổ sung bảng trước | Đổi API không làm truy vấn thiếu khóa trở nên hiệu quả |
+| Save new events and read by ID | Repository | Concise CRUD and mapping, easy to test |
+| Read 20–100 newest events by tenant/day with dynamic limit | CassandraTemplate | Controlled `Query` building while keeping entity mapping |
+| Read `system.local` info for diagnostics | CqlTemplate | Small result set, no entity needed |
+| Execute statements with custom consistency or driver options | CqlTemplate or `CqlSession` | Close control over CQL/driver |
+| Read by a field outside designed access patterns | Redesign/add a table first | Changing APIs does not make key-less queries efficient |
 
-**Tự kiểm tra:** Nếu một ứng dụng đã có `EventRepository`, có nên thay toàn bộ repository bằng `CqlTemplate` để “tăng tốc” không? Không có cơ sở để kết luận như vậy. Thời gian truy vấn chủ yếu phụ thuộc vào partition, câu CQL, lượng dữ liệu, paging, consistency, network và cluster. API cao hơn có thêm chi phí ánh xạ nhưng thường không phải nút thắt đầu tiên. Chỉ hạ mức trừu tượng khi có yêu cầu cụ thể và số đo chứng minh.
+**Self-check:** If an application already has `EventRepository`, should you replace every repository with `CqlTemplate` to "speed things up"? There is no basis for concluding that. Query time depends primarily on partitions, CQL statements, data volume, paging, consistency, network, and cluster health. Higher-level APIs add mapping overhead, yet that is rarely the first bottleneck. Lower the abstraction level only when a specific requirement and measurements justify it.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-**Repository** giúp trình bày truy cập dữ liệu như thao tác nghiệp vụ trên entity. **CassandraTemplate** đem lại quyền điều khiển truy vấn mà vẫn giữ entity mapping. **CqlTemplate** phục vụ thao tác CQL và ánh xạ `Row` trực tiếp. Cả ba cuối cùng đều dựa vào driver để truy cập Apache Cassandra; không tầng nào thay thế việc thiết kế bảng đúng với partition key, clustering column, consistency và paging.
+**Repository** presents data access as domain operations on entities. **CassandraTemplate** gives you query control while preserving entity mapping. **CqlTemplate** handles direct CQL execution and `Row` mapping. All three ultimately rely on the driver to access Apache Cassandra; no layer replaces proper table design with partition keys, clustering columns, consistency, and paging.
 
-Khi chọn công cụ, hãy đi theo thứ tự: **xác định truy vấn cần phục vụ → thiết kế bảng và khóa → kiểm tra CQL hợp lệ/hiệu quả → chọn Repository, CassandraTemplate hoặc CqlTemplate ở mức trừu tượng vừa đủ**.
+When selecting a tool, follow this order: **define the queries to serve → design tables and keys → verify valid/efficient CQL → pick Repository, CassandraTemplate, or CqlTemplate at just the right abstraction level**.

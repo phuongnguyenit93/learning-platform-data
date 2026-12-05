@@ -1,49 +1,49 @@
-# Giới hạn của CORS hoặc response header với client ngoài trình duyệt
+# Limits of CORS and Response Headers for Non-Browser Clients
 
-Trong module **SPRING_SECURITY_HTTP_PROTECTION**, chúng ta cấu hình CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session protection để bảo vệ ứng dụng Spring Security. Một sai lầm có thể dẫn đến lỗ hổng nghiêm trọng là **nhầm cơ chế được browser thực thi với chính sách bảo mật được server cưỡng chế cho mọi HTTP client**.
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, we configure CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection to defend Spring Security applications. One mistake that leads to severe vulnerabilities is **confusing a browser-enforced mechanism with a server-enforced security policy binding every HTTP client**.
 
-Ví dụ một API chỉ cho phép JavaScript chạy từ `https://dashboard.example.test` đọc response bằng CORS. Điều đó **không** có nghĩa `curl`, Postman, một mobile app, một Java `HttpClient` hoặc một bot sẽ bị cấm gọi API từ nơi khác. Nếu API trả dữ liệu bí mật chỉ vì `Origin` trông đúng, hoặc nếu nó thiếu authentication/authorization, CORS không thể cứu hệ thống.
+For example, suppose an API allows only JavaScript running on `https://dashboard.example.test` to read responses via CORS. That **does not** stop `curl`, Postman, mobile apps, Java `HttpClient`, or bots from calling the API from elsewhere. If the API returns secret data merely because `Origin` looks right, or lacks authentication/authorization, CORS cannot save the system.
 
-Ngược lại, cũng không nên kết luận “mọi response header đều vô nghĩa ngoài browser”. `Cache-Control` là chỉ dẫn có thể được HTTP caches và intermediaries tuân thủ; `WWW-Authenticate` dùng cho authentication challenge; `Retry-After` có ý nghĩa với HTTP clients; `Content-Type` và `Content-Disposition` ảnh hưởng cách nhiều client xử lý nội dung. Cần phân biệt **chuẩn giao thức**, **hành vi của client cụ thể** và **điểm thực thi chính sách bảo mật**.
+Conversely, never jump to "every response header is meaningless outside browsers." `Cache-Control` instructs HTTP caches and intermediaries; `WWW-Authenticate` drives authentication challenges; `Retry-After` guides cooperative HTTP clients; and `Content-Type` and `Content-Disposition` influence how many clients handle payloads. Distinguish **protocol standards**, **specific client behavior**, and **where security policies are actually enforced**.
 
-Bài thuộc chương **Ranh giới bảo vệ**, tập trung vào các câu hỏi:
+This lesson belongs to the **Protection Boundaries** chapter and focuses on these questions:
 
-- CORS thực sự bảo vệ điều gì, và tại sao một request không có `Origin` vẫn có thể hợp lệ?
-- Những security response headers nào chủ yếu hướng dẫn browser, và những header nào có tác động qua HTTP caches/proxies hoặc SDKs?
-- Với client ngoài browser, đâu mới là lớp bảo vệ bắt buộc ở server, API gateway, mạng và service?
-- Trong Spring Security Servlet và WebFlux, cấu hình và kiểm thử thế nào để **không biến CORS hoặc header policy thành authorization**?
+- What does CORS actually protect, and why can a request without `Origin` still be valid?
+- Which security response headers primarily guide browsers, and which affect HTTP caches, proxies, or SDKs?
+- For non-browser clients, which controls are mandatory on the server, API gateway, network, and service?
+- In Spring Security Servlet and WebFlux, how do you configure and test so you **never mistake CORS or header policies for authorization**?
 
-Các ví dụ dùng Java 17+, Spring Boot 3.x, Spring Security 6.x; code Servlet và Reactive là các **phương án độc lập**. Origin, route, user và host có hậu tố `example.test` chỉ là dữ liệu minh họa, không phải endpoint được triển khai.
+Examples use Java 17+, Spring Boot 3.x, and Spring Security 6.x; Servlet and Reactive snippets are **independent implementations**. Origins, routes, users, and hosts ending in `example.test` are illustrative placeholders, not live deployed endpoints.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Same-Origin Policy (SOP)**, CORS preflight, CORS response validation và ý nghĩa của `Origin`/`Access-Control-*`.
-2. Phân biệt **khả năng gửi HTTP request** với **quyền JavaScript đọc response** trong browser.
-3. Nêu đúng giới hạn của CORS với `curl`, Postman, Java/Go/Python SDKs, máy chủ gọi máy chủ, mobile apps và bot.
-4. Hiểu rằng `Origin`, `Referer`, `Sec-Fetch-*` có ý nghĩa khi được browser hợp lệ phát sinh nhưng **không phải chứng thực danh tính của một arbitrary HTTP client**.
-5. Phân biệt CORS với authentication, authorization, CSRF, SameSite cookies, CSP, HSTS, X-Frame-Options và HTTP firewall.
-6. Mô tả mức thực thi của `Content-Security-Policy`, `X-Frame-Options`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` và các cross-origin isolation headers.
-7. Tránh kết luận quá mức: một số clients có HSTS/cookie/cache behavior, còn HTTP caches không nhất thiết là browser.
-8. Thiết kế API bảo vệ bằng **credentials đã xác minh, scope/role, owner/tenant authorization, input validation, quotas** và network policy.
-9. Cấu hình CORS có allowlist chính xác, credential policy, preflight integration trong Spring Security Servlet và WebFlux.
-10. Kiểm thử bằng MockMvc/WebTestClient, browser thật và non-browser clients để chứng minh khác biệt giữa CORS và server-side permission.
-11. Chẩn đoán 401/403 từ authorization/CSRF, CORS error trong console, 429 từ rate limit, 413 từ body limit và 503 từ quá tải.
-12. Giải thích vì sao WebSocket, SSE, webhook, server-side HTTP fetch và reverse proxy phải được threat-model riêng.
+1. Explain the **Same-Origin Policy (SOP)**, CORS preflights, CORS response validation, and the meaning of `Origin` / `Access-Control-*`.
+2. Distinguish **the ability to send an HTTP request** from **a browser script's permission to read the response**.
+3. State accurately how CORS behaves with `curl`, Postman, Java/Go/Python SDKs, server-to-server callers, mobile apps, and bots.
+4. Explain why `Origin`, `Referer`, and `Sec-Fetch-*` are meaningful when emitted by genuine browsers yet **never authenticate an arbitrary HTTP client**.
+5. Distinguish CORS from authentication, authorization, CSRF, `SameSite` cookies, CSP, HSTS, `X-Frame-Options`, and HTTP firewalls.
+6. Describe the enforcement scope of `Content-Security-Policy`, `X-Frame-Options`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and cross-origin isolation headers.
+7. Avoid overgeneralizations: some non-browser clients honor HSTS/cookies/caching, and HTTP caches are not necessarily browsers.
+8. Design APIs defended by **verified credentials, scopes/roles, owner/tenant authorization, input validation, quotas**, and network policies.
+9. Configure CORS with exact allowlists, credential policies, and preflight handling in Spring Security Servlet and WebFlux.
+10. Test with MockMvc/WebTestClient, real browsers, and non-browser clients to demonstrate the difference between CORS and server-side permissions.
+11. Diagnose 401/403 from authorization/CSRF, console CORS errors, 429 from rate limits, 413 from body limits, and 503 from overload.
+12. Explain why WebSocket, SSE, webhooks, server-side HTTP fetches, and reverse proxies each require separate threat modeling.
 
-## 2. Bắt đầu từ ranh giới tin cậy, không bắt đầu từ tên header
+## 2. Start from Trust Boundaries, Not Header Names
 
-Giả sử DocumentHub có các luồng:
+Suppose DocumentHub handles these flows:
 
 ```mermaid
 flowchart LR
-    W["Browser ở dashboard.example.test"] --> E["HTTPS ingress / API gateway"]
+    W["Browser at dashboard.example.test"] --> E["HTTPS ingress / API gateway"]
     N["curl, SDK, mobile, bot"] --> E
     H["Webhook partner"] --> E
     E --> S["Spring Security: authn, CSRF, authorization"]
     S --> D["Service: owner/tenant, validation, quotas"]
-    D --> DB["Database và private storage"]
+    D --> DB["Database and private storage"]
     D --> OUT["Outbound HTTP client"]
     OUT --> F["Egress gateway / approved destinations"]
     S --> RESP["HTTP response + headers"]
@@ -51,61 +51,61 @@ flowchart LR
     RESP --> N
 ```
 
-Có **ít nhất bốn ranh giới khác nhau**:
+There are **at least four distinct boundaries**:
 
-1. **Internet → ingress:** ai được mở kết nối, gửi bao nhiêu bytes, tần suất nào, qua TLS/HTTP parser nào?
-2. **Request → Spring Security:** credential có hợp lệ không, caller có role/scope cần thiết không, unsafe browser request có CSRF token không?
-3. **Security context → tài nguyên nghiệp vụ:** user có quyền với *document ID cụ thể* và tenant nào, hay chỉ có quyền sử dụng một loại endpoint?
-4. **Response → client:** client/browser sẽ diễn giải nội dung như script, tài liệu, file download hay data? Những response headers nào có hiệu lực ở client đó?
+1. **Internet → ingress:** who may open connections, how many bytes, at what rate, and through which TLS/HTTP parser?
+2. **Request → Spring Security:** are credentials valid, does the caller hold required roles/scopes, and do unsafe browser requests carry CSRF tokens?
+3. **Security context → business resource:** does the user have permission on *this specific document ID* and tenant, rather than merely the endpoint type?
+4. **Response → client:** will the client/browser interpret the payload as script, document, download, or data? Which response headers take effect in that client?
 
-CORS và phần lớn browser security headers chủ yếu nằm **ở ranh giới 4**, dù server cần cấu hình để phát chúng. Authentication, authorization, quotas và request parsing thường nằm **ở ranh giới 1–3**. Không thể lấy một cơ chế ở ranh giới 4 làm thay thế toàn bộ ranh giới 1–3.
+CORS and most browser security headers sit primarily at **boundary 4**, even though the server emits them. Authentication, authorization, quotas, and request parsing sit at **boundaries 1–3**. Never swap a mechanism at boundary 4 in place of boundaries 1–3.
 
-### 2.1. Phân biệt ba hành động
+### 2.1. Distinguishing Three Actions
 
-| Hành động | Ai có thể làm? | Cơ chế chính quyết định |
+| Action | Who Can Do It? | Primary Deciding Mechanism |
 | --- | --- | --- |
-| **Gửi request** tới URL public trên mạng | Browser, HTTP clients, bots trong khả năng networking của chúng | Network controls, TLS, ingress, server route; browser có thêm restrictions riêng |
-| **Được server thực hiện nghiệp vụ hoặc trả dữ liệu** | Caller được server chấp nhận | Authentication, authorization, validation, request-size/quota policy |
-| **Browser JavaScript được đọc response cross-origin** | Script ở origin được cho phép theo SOP/CORS | Browser enforcement dựa vào CORS policy của server |
+| **Send a request** to a public network URL | Browsers, HTTP clients, and bots within their networking capabilities | Network controls, TLS, ingress, server routing; browsers add extra restrictions |
+| **Have the server execute logic or return data** | Callers admitted by the server | Authentication, authorization, validation, request-size/quota policies |
+| **Allow browser JS to read a cross-origin response** | Scripts on origins permitted by SOP/CORS | Browser enforcement based on the server's CORS policy |
 
-Một response `403` là quyết định từ server/filter về quyền/CSRF hoặc chính sách khác. Một **CORS error trong DevTools** có thể có nghĩa browser không cho JavaScript đọc response — **không chứng minh server không nhận request hoặc không gây side effect**.
+A `403` response is a server/filter decision about permissions, CSRF, or another rule. A **CORS error in DevTools** means the browser blocked JavaScript from reading the response—**it does not prove the server rejected the request or avoided side effects**.
 
-### 2.2. Ví dụ threat scenario
+### 2.2. Example Threat Scenario
 
-User Alice đăng nhập ở `https://api.example.test` bằng session cookie. Một trang khác `https://promo.example.test` cố phát POST đổi địa chỉ thanh toán.
+User Alice is signed in to `https://api.example.test` with a session cookie. Another site `https://promo.example.test` tries to send a POST changing her billing address.
 
-- CORS có thể ngăn script ở `promo` đọc response.
-- Browser có thể **vẫn gửi một số cross-origin requests**, đặc biệt các “simple requests”, tùy browser rules và cookie policy.
-- Nếu API dùng ambient session cookies và thiếu CSRF protection, request có thể tạo side effect dù JavaScript không đọc được response.
-- CSRF token/SameSite/Origin or Fetch Metadata checks theo threat model bảo vệ hành động giả mạo.
-- Authorization vẫn phải kiểm tra Alice có quyền đổi địa chỉ thanh toán của record nào.
+- CORS may stop scripts on `promo` from reading the response.
+- The browser may **still send certain cross-origin requests**, especially "simple requests," depending on browser rules and cookie settings.
+- If the API relies on ambient session cookies without CSRF protection, the request can mutate state even though JavaScript cannot read the response.
+- CSRF tokens and Origin/Fetch Metadata checks per threat model defend against forged state changes.
+- Authorization must still verify which records Alice is allowed to edit.
 
-Ở chiều ngược lại, một service nội bộ dùng `HttpClient` gọi `https://api.example.test` thường không bị browser SOP/CORS áp dụng; API phải dùng authn/authz độc lập.
+Conversely, an internal service calling `https://api.example.test` with `HttpClient` is not governed by browser SOP/CORS; the API must enforce authn/authz independently.
 
-## 3. Same-Origin Policy và CORS thực sự hoạt động thế nào?
+## 3. How Same-Origin Policy and CORS Actually Work
 
-**Origin** gồm **scheme, hostname và port**. Ví dụ:
+An **origin** is the tuple **scheme, hostname, and port**. For example:
 
-| URL | So với `https://dashboard.example.test` |
+| URL | Compared to `https://dashboard.example.test` |
 | --- | --- |
-| `https://dashboard.example.test/home` | Cùng origin |
-| `https://dashboard.example.test:443/home` | Cùng origin theo default HTTPS port |
-| `http://dashboard.example.test/home` | Khác origin vì scheme |
-| `https://api.example.test/data` | Khác origin vì host |
-| `https://dashboard.example.test:8443/data` | Khác origin vì port |
-| `https://other.example.test/data` | Khác origin dù có thể cùng site |
+| `https://dashboard.example.test/home` | Same origin |
+| `https://dashboard.example.test:443/home` | Same origin via default HTTPS port |
+| `http://dashboard.example.test/home` | Different origin (scheme) |
+| `https://api.example.test/data` | Different origin (host) |
+| `https://dashboard.example.test:8443/data` | Different origin (port) |
+| `https://other.example.test/data` | Different origin even if same site |
 
-**Site** trong SameSite cookies không hoàn toàn giống **origin** trong CORS. Hai subdomains cùng site vẫn là hai origins khác nhau.
+**Site** in `SameSite` cookies is not identical to **origin** in CORS. Two subdomains of the same site are still two distinct origins.
 
-### 3.1. SOP không cấm toàn bộ cross-origin network traffic
+### 3.1. SOP Does Not Block All Cross-Origin Network Traffic
 
-Browser đã có các tương tác cross-origin từ lâu, như điều hướng trang, liên kết, image tags, forms và một số resource loads. SOP chủ yếu giới hạn việc một origin **đọc dữ liệu/DOM nhạy cảm của origin khác**. CORS là cơ chế cho phép server mở rộng quyền đọc cross-origin cho browser scripts theo chính sách.
+Browsers have long supported cross-origin interactions such as page navigation, links, image tags, forms, and subresource loads. SOP primarily restricts one origin from **reading sensitive data/DOM belonging to another origin**. CORS lets servers selectively relax cross-origin read restrictions for browser scripts under policy.
 
-Vì vậy, câu “không có CORS thì trang web khác không thể gửi request đến API” là **sai**.
+Hence, "without CORS, another website cannot send requests to my API" is **false**.
 
-### 3.2. CORS request và response thường gặp
+### 3.2. Typical CORS Requests and Responses
 
-Giả sử frontend hợp lệ ở `https://dashboard.example.test` gọi:
+Suppose a legitimate frontend at `https://dashboard.example.test` sends:
 
 ```http
 GET /api/me HTTP/1.1
@@ -114,7 +114,7 @@ Origin: https://dashboard.example.test
 Cookie: JSESSIONID=...
 ```
 
-Server có thể trả:
+The server may reply:
 
 ```http
 HTTP/1.1 200 OK
@@ -127,11 +127,11 @@ Cache-Control: no-store
 {"displayName":"Alice"}
 ```
 
-Nếu request dùng `fetch(..., { credentials: "include" })`, browser chỉ cho script đọc credentialed CORS response khi điều kiện CORS tương ứng được đáp ứng. **Server vẫn phải xác minh session và quyền truy cập**, dù origin được allowlist.
+When using `fetch(..., { credentials: "include" })`, the browser allows scripts to read the credentialed CORS response only when CORS rules match. **The server must still verify the session and access permissions**, even for an allowlisted origin.
 
-### 3.3. Preflight chỉ xảy ra khi browser policy yêu cầu
+### 3.3. Preflight Occurs Only When Required by Browser Policy
 
-Với một POST có `Content-Type: application/json` và custom CSRF header, browser thường gửi preflight:
+For a POST carrying `Content-Type: application/json` and a custom CSRF header, browsers typically send a preflight first:
 
 ```http
 OPTIONS /api/documents HTTP/1.1
@@ -141,7 +141,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Phản hồi cho phép có thể là:
+An allowing response looks like:
 
 ```http
 HTTP/1.1 200 OK
@@ -153,36 +153,36 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Browser xét preflight trước khi gửi **request thực tế** cho kiểu request cần preflight. Preflight thường không mang credentials của request nghiệp vụ; Spring Security cần xử lý CORS preflight theo thứ tự phù hợp. Nhưng **mọi POST thực tế vẫn phải qua session/authentication, CSRF và object authorization**.
+Browsers evaluate the preflight before sending the **actual request** for preflighted requests. Preflights usually omit business credentials; Spring Security must process CORS preflights in the right order. Even so, **the actual POST must still pass session/authentication, CSRF, and object authorization**.
 
-Không phải mọi request cross-origin đều preflight: phương thức/header/content type phù hợp nhóm “simple request” có thể được gửi thẳng, rồi browser mới kiểm tra quyền đọc response.
+Not all cross-origin requests trigger preflights: "simple requests" matching allowed methods, headers, and content types are sent directly, and the browser checks response-reading permission afterward.
 
-### 3.4. CORS không làm request server-to-server “hợp lệ” hoặc “không hợp lệ”
+### 3.4. CORS Does Not Make Server-to-Server Requests "Valid" or "Invalid"
 
-Một Java HTTP client không có khái niệm một script đang chạy trong trang web tại origin A và bị SOP của browser B ràng buộc. Nó có thể gửi request trực tiếp mà không cần preflight; có thể bỏ header `Origin` hoặc tự đặt giá trị bất kỳ.
+A Java HTTP client has no concept of running inside Origin A under Browser B's SOP. It sends requests straight through with no preflight, and can omit `Origin` or set any value it chooses.
 
-Điều đó **không có nghĩa server không được phép yêu cầu Origin cho một luồng browser cụ thể**. Origin/Fetch Metadata checks có thể là lớp chống CSRF ở một endpoint được thiết kế cho browser. Nhưng nếu client ngoài browser cố tình gửi header giả, **header không chứng minh nó là browser hoặc một origin đã được kiểm soát**. Không dùng Origin làm phương thức xác thực máy chủ hay giấy phép truy cập dữ liệu.
+That **does not mean servers cannot check `Origin` on browser-specific flows**. Origin/Fetch Metadata checks can reinforce CSRF defense on browser endpoints. Yet if a non-browser client deliberately forges headers, **headers never prove it is a browser or a controlled origin**. Never use `Origin` to authenticate servers or grant data access.
 
-## 4. Thí nghiệm tư duy: cùng một API từ browser và từ curl
+## 4. Thought Experiment: Same API Called from a Browser vs. `curl`
 
-Giả sử DocumentHub trả tài liệu chỉ khi caller có Bearer token hợp lệ, nhưng CORS chỉ cho một dashboard origin. Các thử nghiệm sau **chỉ là minh họa dùng máy chủ test do mình sở hữu/được phép**.
+Suppose DocumentHub returns documents only for valid Bearer tokens while restricting CORS to one dashboard origin. The examples below **illustrate tests against an authorized server you own**.
 
-### 4.1. Native HTTP client không cần CORS preflight
+### 4.1. Native HTTP Clients Need No CORS Preflight
 
 ```bash
-# Chưa xác thực: có thể nhận 401 từ API thật.
+# Unauthenticated: expects 401 from a real API.
 curl -i "https://api.example.test/api/private/documents/42"
 
-# Có Bearer token hợp lệ (được cấp trong môi trường test).
-# Không cần gửi Origin hay thực hiện OPTIONS preflight.
+# With a valid Bearer token (issued in a test environment).
+# No Origin header or OPTIONS preflight is required.
 curl -i \
   -H "Authorization: Bearer $TOKEN" \
   "https://api.example.test/api/private/documents/42"
 ```
 
-Giả sử `TOKEN` là credential hợp lệ **và có quyền với document 42**, API có thể trả 200; nếu thiếu quyền với document, vẫn phải trả 403/404 theo policy. Không gửi `Origin` **không phải lý do mặc định để từ chối mọi non-browser API**.
+If `TOKEN` is valid **and authorized for document 42**, the API returns 200; if unauthorized for that document, it must still return 403/404 per policy. Missing `Origin` **is not a reason to reject non-browser APIs by default**.
 
-### 4.2. Native client có thể gửi Origin giả
+### 4.2. Native Clients Can Send Forged `Origin` Headers
 
 ```bash
 curl -i \
@@ -191,7 +191,7 @@ curl -i \
   "https://api.example.test/api/private/documents/42"
 ```
 
-Spring CORS có thể không thêm `Access-Control-Allow-Origin` hoặc từ chối request theo cách resolver cấu hình. Nhưng **ngay cả khi server có xử lý Origin để từ chối một request cụ thể**, đây vẫn không phải cơ chế xác thực identity. Client có thể **không gửi Origin** hoặc gửi một Origin allowlisted:
+Spring CORS may omit `Access-Control-Allow-Origin` or reject the request depending on configuration. Yet **even if the server checks `Origin` to deny one request**, it is still not identity authentication. Any client can **omit `Origin`** or supply an allowlisted one:
 
 ```bash
 curl -i \
@@ -200,13 +200,13 @@ curl -i \
   "https://api.example.test/api/private/documents/42"
 ```
 
-Client tự chọn header text không chứng minh request thực sự được script của `dashboard.example.test` phát ra. Nếu server chỉ dựa vào header này để mở dữ liệu nhạy cảm, thiết kế đang đặt primary control sai ranh giới.
+Client-chosen header text does not prove the request came from scripts on `dashboard.example.test`. If a server exposes sensitive data based on this header alone, the primary control sits at the wrong boundary.
 
-### 4.3. Không có ACAO không đồng nghĩa response vô hình với curl
+### 4.3. Missing ACAO Does Not Hide Responses from `curl`
 
-Một response không có `Access-Control-Allow-Origin` có thể khiến JavaScript của trang khác **không đọc được** response, nhưng `curl` vẫn nhận status, headers và body thông thường nếu HTTP server đã gửi chúng. CORS chỉ được thực thi khi client là một user agent áp dụng browser CORS semantics.
+A response lacking `Access-Control-Allow-Origin` stops another page's JavaScript from **reading** it in a browser, yet `curl` receives the HTTP status, headers, and body normally once the server sends them. CORS operates only when the client is a user agent enforcing browser CORS rules.
 
-### 4.4. Thêm OPTIONS thủ công không mô phỏng đúng browser
+### 4.4. Manual OPTIONS Does Not Emulate Browser Enforcement
 
 ```bash
 curl -i -X OPTIONS \
@@ -216,58 +216,58 @@ curl -i -X OPTIONS \
   "https://api.example.test/api/documents"
 ```
 
-Lệnh này hữu ích để **kiểm tra CORS headers của server**, nhưng `curl` không tự áp preflight decision để chặn POST tiếp theo như browser. Nếu test muốn chứng minh JavaScript bị SOP/CORS chặn, phải dùng **browser integration test** phù hợp, không chỉ `curl -X OPTIONS`.
+This command helps **inspect the server's CORS headers**, yet `curl` will not enforce a failed preflight by blocking a subsequent POST the way a browser does. To prove JavaScript is blocked by SOP/CORS, use real **browser integration tests**, not `curl -X OPTIONS` alone.
 
-## 5. Một số hiểu nhầm hay gặp về CORS
+## 5. Common Misconceptions About CORS
 
-| Nhận định | Đúng hay sai? | Giải thích ngắn |
+| Claim | True or False? | Brief Explanation |
 | --- | --- | --- |
-| “CORS là authentication.” | **Sai** | Origin không phải user/service identity; có thể bị giả bởi non-browser client. |
-| “CORS không cho origin X nên mọi HTTP client ở X không thể gọi API.” | **Sai** | CORS chủ yếu được browser thực thi, không phải network ACL. |
-| “CORS preflight từ chối nghĩa là POST không thể có side effect trong mọi trường hợp.” | **Sai** | Nhiều cross-origin requests không cần preflight; CSRF là ranh giới riêng. |
-| “Non-browser client không cần preflight.” | **Thường đúng** | Native HTTP libraries không bị browser CORS protocol ràng buộc. |
-| “Cho phép CORS là cấp quyền xem tài liệu.” | **Sai** | Authn/authz/object permission vẫn phải có. |
-| “`Access-Control-Allow-Credentials: true` tạo cookie session.” | **Sai** | Nó cho browser đọc credentialed CORS responses khi các điều kiện khác thỏa; không tự tạo authentication. |
-| “`Access-Control-Allow-Origin: *` cùng `Allow-Credentials: true` phù hợp browser.” | **Sai** | Browser không chấp nhận wildcard origin với credentialed CORS response. |
-| “Một API không dùng browser có thể không cần cấu hình CORS.” | **Đúng tùy kiến trúc** | Nếu API chỉ phục vụ server-to-server/mobile native, CORS không phải lớp bảo mật bắt buộc; vẫn cần authn/authz/TLS. |
-| “CORS failed trong DevTools chứng minh response từ server là 403.” | **Sai** | Browser có thể chặn JS đọc response dù network status khác; cần xem server/ingress logs. |
-| “CORS chặn SSRF của Java `WebClient`.” | **Sai** | SSRF liên quan kết nối outbound của server; browser CORS không quản lý socket đó. |
-| “Một trang khác cùng site luôn cùng origin.” | **Sai** | SameSite cookie và SOP/CORS dùng khái niệm khác nhau. |
-| “Response header chỉ là gợi ý không quan trọng.” | **Sai** | Browser/cache có thể thực thi rất mạnh; cần hiểu đúng client và semantics. |
+| "CORS is authentication." | **False** | Origins are not user/service identities and can be forged by non-browser clients. |
+| "Disallowing origin X in CORS blocks all HTTP clients at X." | **False** | CORS is primarily browser-enforced, not a network ACL. |
+| "A rejected CORS preflight guarantees POST causes no side effects." | **False** | Many cross-origin requests skip preflight; CSRF is a separate boundary. |
+| "Non-browser clients do not need preflights." | **Usually true** | Native HTTP libraries are not bound by browser CORS protocols. |
+| "Permitting CORS grants permission to read documents." | **False** | Authn, authz, and object-level permissions are still required. |
+| "`Access-Control-Allow-Credentials: true` creates a session cookie." | **False** | It lets browsers read credentialed CORS responses when other rules match; it creates no authentication. |
+| "`Access-Control-Allow-Origin: *` with `Allow-Credentials: true` works in browsers." | **False** | Browsers reject wildcard origins on credentialed CORS responses. |
+| "An API with no browser clients may need no CORS config." | **True depending on architecture** | Pure server-to-server/native mobile APIs do not need CORS as a security layer, though authn/authz/TLS remain mandatory. |
+| "CORS failed in DevTools proves the server returned 403." | **False** | Browsers may block JS reads regardless of network status; check server/ingress logs. |
+| "CORS blocks SSRF in Java `WebClient`." | **False** | SSRF involves outbound server sockets; browser CORS does not govern them. |
+| "Another page on the same site always shares the same origin." | **False** | `SameSite` cookies and SOP/CORS define "site" and "origin" differently. |
+| "Response headers are trivial hints." | **False** | Browsers and caches enforce many strictly; understand each client and header's semantics. |
 
-## 6. Response header không có cùng phạm vi thực thi
+## 6. Response Headers Do Not Share the Same Enforcement Scope
 
-Một response header là dữ liệu do server gửi cho client/intermediaries. **Nó không phải lệnh hệ điều hành có hiệu lực tuyệt đối đối với mọi phần mềm nhận response**. Một browser hiện đại có thể áp dụng chính sách mạnh, một CLI chỉ hiển thị header, một HTTP cache dùng header để quyết định lưu, còn một SDK có thể dùng hoặc bỏ qua tùy implementation.
+A response header is metadata sent by the server to clients and intermediaries. **It is not an OS-level command enforced identically by every piece of software receiving it.** A modern browser enforces policies strictly, a CLI simply prints headers, an HTTP cache obeys caching rules, and an SDK may honor or ignore headers depending on its implementation.
 
-Bảng sau phân biệt **nơi thực thi chủ yếu** và **giới hạn phải nhớ**:
+The table below distinguishes **where enforcement primarily happens** and **key limitations**:
 
-| Header / nhóm header | Bên thường thực thi hoặc sử dụng | Mục đích chính | Không thể suy ra |
+| Header / Group | Typically Enforced or Used By | Primary Purpose | Cannot Be Inferred |
 | --- | --- | --- | --- |
-| `Access-Control-Allow-Origin`, `Allow-Methods`, `Allow-Headers`, `Allow-Credentials` | Browser CORS implementation | Quyền cross-origin JavaScript theo policy | Authn/authz, IP firewall hoặc ngăn `curl` gọi |
-| `Content-Security-Policy` | Browser/CSP-aware user agents | Hạn chế tải/thực thi scripts, resources, framing và các hành vi browser được hỗ trợ | Server Java `HttpClient` bị giới hạn network; backend không có XSS/SSRF |
-| `Content-Security-Policy-Report-Only` | Browser hỗ trợ CSP reports | Thu thập vi phạm trước khi enforce | Script thật sự bị chặn |
-| `X-Frame-Options` | Browser/frame-aware clients | Chặn hoặc giới hạn framing ở những browser hỗ trợ | Backend authorization hoặc mọi UI redress |
-| `Strict-Transport-Security` | Browser và HSTS-aware HTTP clients | Ghi nhớ policy ưu tiên HTTPS đối với hostname | Mọi client, proxy và backend hop tự động dùng TLS |
-| `X-Content-Type-Options: nosniff` | Chủ yếu browser | Hạn chế một số hành vi MIME sniffing khi tải tài nguyên | File upload đã được kiểm tra content/malware |
-| `Referrer-Policy` | Browser/user agents hỗ trợ | Kiểm soát thông tin Referer trong navigation/fetch | URL chứa secret sẽ không nằm trong logs/history |
-| `Permissions-Policy` | Browser hỗ trợ | Giới hạn quyền dùng một số web platform features | Native app không thể dùng camera/microphone theo OS permissions |
-| `Cross-Origin-Resource-Policy` (CORP) | Browser trong cross-origin/no-CORS loading contexts | Hạn chế một số cách nạp resource cross-origin | API server cấm mọi non-browser HTTP client đọc data |
-| `Cross-Origin-Opener-Policy` (COOP) | Browser | Cô lập browsing context group, hạn chế một số cross-window interactions | Server process được sandbox |
-| `Cross-Origin-Embedder-Policy` (COEP) | Browser | Quy tắc cross-origin resource embedding và isolation | Server-side HTTP clients bị ràng buộc |
-| `Set-Cookie; Secure; HttpOnly; SameSite` | Browser/cookie-aware HTTP clients theo mức hỗ trợ | Phạm vi/vòng đời cookie và ambient credentials | Cookie là phương thức authentication an toàn tự thân; mọi SDK áp SameSite |
-| `Cache-Control`, `Expires`, `ETag`, `Vary` | Browsers, HTTP caches, proxies, CDNs, SDK caches tuân HTTP semantics | Tính freshness, lưu cache, phân loại response variants | Dữ liệu đã tải được thu hồi; API đã authorize |
-| `Content-Type` | Browsers và nhiều HTTP clients/parsers | Mô tả media type của representation | Server/client đã xác minh file an toàn |
-| `Content-Disposition` | Browsers/download tools và một số clients | Gợi ý presentation, attachment hoặc filename | OS path/filename an toàn trên mọi client |
-| `WWW-Authenticate` | Authentication-capable HTTP clients | Challenge scheme/realm khi cần xác thực | Credential được cấp tự động hoặc resource-level permission |
-| `Retry-After` | Clients/proxies tự nguyện tuân thủ | Gợi ý thời gian thử lại sau một status phù hợp | Server tự enforce rate/concurrency quota |
-| `RateLimit-*` theo profile được dùng | API consumers/SDKs nếu hiểu semantics | Thông báo quota/rate | Client gian lận không thể tiếp tục gửi requests |
-| `Server` hoặc `X-Powered-By` | Client/diagnostics | Metadata phần mềm hoặc proxy | Có security enforcement; ẩn header đồng nghĩa hết lỗ hổng |
+| `Access-Control-Allow-Origin`, `Allow-Methods`, `Allow-Headers`, `Allow-Credentials` | Browser CORS engines | Controls cross-origin JS access per policy | Authn/authz, IP firewall, or blocking `curl` |
+| `Content-Security-Policy` | Browsers / CSP-aware agents | Restricts script/resource loading, execution, and framing in browsers | Network restrictions on Java `HttpClient`, or zero backend XSS/SSRF |
+| `Content-Security-Policy-Report-Only` | Browsers supporting CSP reports | Collects violation telemetry before enforcing | Scripts were actually blocked |
+| `X-Frame-Options` | Browsers / frame-aware clients | Blocks or limits framing in supporting browsers | Backend authorization or all UI-redress vectors |
+| `Strict-Transport-Security` | Browsers and HSTS-aware HTTP clients | Remembers HTTPS-only preference for the hostname | Every client, proxy, and backend hop uses TLS automatically |
+| `X-Content-Type-Options: nosniff` | Primarily browsers | Limits MIME sniffing on resource loads | Uploaded files were scanned for malware/content |
+| `Referrer-Policy` | Supporting browsers / user agents | Controls `Referer` data sent on navigation/fetch | URLs with secrets stayed out of logs/history |
+| `Permissions-Policy` | Supporting browsers | Restricts web-platform device/feature APIs | Native mobile apps are blocked from OS camera/mic permissions |
+| `Cross-Origin-Resource-Policy` (CORP) | Browsers in cross-origin / no-CORS loads | Restricts cross-origin resource loading | API servers block non-browser HTTP clients from reading data |
+| `Cross-Origin-Opener-Policy` (COOP) | Browsers | Isolates browsing context groups and cross-window refs | Server processes are sandboxed |
+| `Cross-Origin-Embedder-Policy` (COEP) | Browsers | Governs cross-origin embedding and isolation | Server-side HTTP clients are constrained |
+| `Set-Cookie; Secure; HttpOnly; SameSite` | Browsers / cookie-aware clients per support | Cookie scope, lifetime, and ambient sending | Cookies are inherently secure auth, or every SDK enforces `SameSite` |
+| `Cache-Control`, `Expires`, `ETag`, `Vary` | Browsers, HTTP caches, proxies, CDNs, caching SDKs | Freshness, caching, and variant separation | Downloaded data was revoked, or API authorized the user |
+| `Content-Type` | Browsers and many HTTP clients/parsers | Declares media type of the representation | Server/client verified the file is harmless |
+| `Content-Disposition` | Browsers / download tools and some clients | Suggests inline vs. attachment and filename | OS path/filename safety on every client |
+| `WWW-Authenticate` | Auth-capable HTTP clients | Announces auth scheme/realm on challenge | Credentials are granted or object permissions checked |
+| `Retry-After` | Cooperative clients / proxies | Suggests wait duration after status codes like 429/503 | Server actually enforces rate/concurrency quotas |
+| `RateLimit-*` (per active profile) | API consumers / SDKs understanding semantics | Communicates rate/quota state | Malicious clients stop sending requests |
+| `Server` or `X-Powered-By` | Clients / diagnostics | Software or proxy metadata | Security enforcement exists, or hiding headers fixes bugs |
 
-**Cần phân biệt “HTTP-compliant cache có thể hoặc phải tuân theo directive” với “mọi non-browser client sẽ làm đúng”.** Client độc lập có thể không dùng cache hoặc bỏ qua phần lớn headers; người phát triển không thể dựa vào tính tự nguyện đó để bảo vệ bí mật khỏi caller đã có quyền nhận body.
+**Distinguish "HTTP-compliant caches can or must obey directives" from "every non-browser client behaves safely."** Independent clients may ignore caching or response hints; never rely on voluntary client compliance to withhold secrets from callers already sent the body.
 
-### 6.1. Headers là một phần của giao thức, nhưng bảo vệ thường là ở nơi nhận
+### 6.1. Headers Are Protocol Metadata, Often Enforced by the Receiver
 
-Ví dụ response:
+Sample response:
 
 ```http
 HTTP/1.1 200 OK
@@ -279,128 +279,128 @@ Content-Type: application/json
 {"status":"ok"}
 ```
 
-- Browser không dùng `Content-Security-Policy` này như một “firewall outbound của backend”. CSP thích hợp nhất khi **response là document/context mà browser thực thi policy**. Đặt CSP trên JSON API response **không thay CSP của trang HTML** ở frontend origin.
-- Một cache tuân `Cache-Control: no-store` cần xử lý lưu trữ theo directive; một malicious client có thể tự lưu bytes đã nhận, bất kể header.
-- `nosniff` có ý nghĩa đối với các loại load browser áp dụng; nó không khiến trình parse JSON trong Java từ chối payload độc hại theo business rules.
-- `Content-Type: application/json` mô tả format, không thay schema validation, auth và data classification.
+- Browsers do not apply this `Content-Security-Policy` as a "backend outbound firewall." CSP works best on **HTML documents/contexts where browsers execute policies**. Putting CSP on a JSON API response **does not add CSP to the HTML page** on the frontend origin.
+- A compliant cache obeys `Cache-Control: no-store`, while a malicious client can still save any bytes it receives regardless of headers.
+- `nosniff` affects browser resource sniffing, not whether a Java JSON parser rejects business-invalid payloads.
+- `Content-Type: application/json` declares format, never replacing schema validation, authentication, or data classification.
 
-### 6.2. Bảo vệ bằng response header không tự chặn kết nối inbound
+### 6.2. Response Headers Never Stop Inbound Connections Retroactively
 
-Khi server đã gửi response chứa dữ liệu private cho caller chưa đủ quyền, **thêm một header browser-only sau đó không thể lấy dữ liệu trở lại**. Lỗi đã xảy ra ở authentication/authorization/data boundary.
+Once a server sends private data to an unauthorized caller, **attaching a browser-only header cannot take those bytes back**. The breach already happened at the authentication, authorization, or data boundary.
 
-Một phép thử đáng giá hơn “header có tồn tại không?” là: **request từ caller không đủ quyền có khiến service đọc/trả private bytes không?** Cần quan sát server behavior, không chỉ DevTools console.
+A far better check than "is the header present?" is: **does a request from an unauthorized caller cause the service to read or return private bytes?** Inspect server behavior, not just DevTools.
 
-## 7. CSP: tác động chủ yếu tới browser execution context
+## 7. CSP: Affects Primarily Browser Execution Contexts
 
-Giả sử DocumentHub hiển thị tên tài liệu do user nhập. Nếu template/DOM xử lý dữ liệu như HTML/script, có thể phát sinh XSS. **Primary mitigation** là output encoding/sanitization đúng ngữ cảnh, safe DOM APIs và loại bỏ unsafe sinks. CSP bổ sung hạn chế nguồn/thực thi nội dung theo khả năng của browser.
+Suppose DocumentHub displays user-entered document titles. If templates or DOM code interpret input as HTML/script, XSS occurs. **Primary mitigation** is contextual output encoding/sanitization, safe DOM APIs, and eliminating unsafe sinks. CSP adds browser-enforced restrictions on script/resource execution.
 
-### 7.1. CSP ví dụ cho trang HTML
+### 7.1. Sample CSP for an HTML Page
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `default-src 'self'` đặt fallback cho nhiều resource types.
-- `script-src 'self'` giới hạn nguồn scripts theo policy nhưng không loại trừ same-origin scripts/gadgets bị khai thác.
-- `object-src 'none'` hạn chế object/plugin content.
-- `base-uri 'self'` giới hạn nơi `<base>` được phép trỏ.
-- `frame-ancestors 'none'` cấm trang bị nhúng làm frame trong các browser áp dụng policy.
+- `default-src 'self'` sets the fallback for multiple resource types.
+- `script-src 'self'` limits script sources per policy, though it does not eliminate exploitable same-origin scripts or gadgets.
+- `object-src 'none'` disables plugins/objects.
+- `base-uri 'self'` restricts `<base>` targets.
+- `frame-ancestors 'none'` stops supporting browsers from framing the page.
 
-Một frontend hiện đại có thể cần `connect-src`, `img-src`, `font-src`, `style-src`, hashes/nonces hoặc trusted partner frames. Policy production phải được thiết kế từ data flows thật và thử qua `Content-Security-Policy-Report-Only` trước khi enforce nếu ảnh hưởng lớn.
+Modern frontends may also need `connect-src`, `img-src`, `font-src`, `style-src`, nonces/hashes, or trusted partner frames. Build production policies from real data flows and test with `Content-Security-Policy-Report-Only` before wide enforcement.
 
-### 7.2. CSP không bảo vệ Java WebClient
+### 7.2. CSP Does Not Protect Java `WebClient`
 
-Giả sử backend có:
+Suppose the backend runs:
 
 ```java
-// Thiếu destination policy; KHÔNG dùng trực tiếp input Internet.
+// Missing destination policy; NEVER pass raw internet input directly.
 webClient.get()
          .uri(userProvidedUrl)
          .retrieve()
          .bodyToMono(String.class);
 ```
 
-Kể cả frontend HTML có `connect-src 'self'`, đoạn backend code trên vẫn có thể kết nối địa chỉ mà Java network stack cho phép. **Browser CSP không được áp dụng cho socket của Spring WebClient**. Đây là threat **SSRF** và cần destination validation/egress network policy riêng.
+Even if frontend HTML emits `connect-src 'self'`, this backend code dials any address the Java network stack can reach. **Browser CSP never applies to Spring `WebClient` sockets.** That is an **SSRF** risk requiring separate destination validation and egress network policy.
 
-### 7.3. CSP không phải mã hóa hoặc authorization
+### 7.3. CSP Is Neither Encryption Nor Authorization
 
-CSP không giấu JSON bytes đã trả cho một client có thể đọc HTTP, không ngăn database query trả document của tenant khác và không làm request trở thành trusted. Một native HTTP client có thể bỏ qua CSP và vẫn parse body theo cách của nó.
+CSP does not hide JSON bytes already sent to an HTTP reader, does not stop a DB query from returning another tenant's record, and does not make a caller trustworthy. Native HTTP clients ignore CSP and parse responses however they like.
 
-**Ngoại lệ cần nhớ:** Một headless browser như Chromium automation hoặc WebView dùng engine thực thi web có thể vẫn áp CSP/CORS theo engine và chế độ cấu hình. Không chia client thành “GUI browser” và “command line” quá cứng nhắc; tiêu chí chính là **user agent có thực thi browser security model đó hay không**.
+**Exception to keep in mind:** headless browsers (Chromium automation) and mobile WebViews run web engines that can enforce CSP/CORS depending on mode and setup. Do not split clients rigidly into "GUI browsers" vs. "CLI tools"; ask **whether the user agent actually enforces that browser security model**.
 
-## 8. Frame protection, CORP, COOP, COEP và Permissions-Policy
+## 8. Frame Protection, CORP, COOP, COEP, and Permissions-Policy
 
-Các headers này điều chỉnh những hành vi cụ thể của **web platform**, không phải API authorization ở server.
+These headers tune specific **web-platform** behaviors, not server API authorization.
 
-### 8.1. X-Frame-Options và CSP frame-ancestors
+### 8.1. `X-Frame-Options` and CSP `frame-ancestors`
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Chúng nhằm chống clickjacking/UI redress bằng việc hạn chế trang bị embed trong frame. Nhưng một `curl` tải HTML vẫn nhận HTML; Java HTTP client không có “khung iframe” để chặn. Nếu sản phẩm phải được nhúng trong portal đối tác, policy cần quyết định ancestor origins hợp lệ, không tắt bảo vệ tùy tiện.
+These prevent clickjacking / UI redressing by blocking iframe embedding. Yet `curl` still downloads the HTML freely, and a Java HTTP client has no "iframe" to block. If a partner portal must embed your UI, allowlist specific ancestor origins instead of disabling framing defense globally.
 
-**Phân biệt:** `frame-src` là trang của bạn được **nhúng gì**; `frame-ancestors` là **ai được nhúng trang của bạn**. Hai directive khác nhau.
+**Distinction:** `frame-src` governs **what your page may embed**; `frame-ancestors` governs **who may embed your page**. They are separate directives.
 
-### 8.2. CORP, COOP, COEP có phạm vi hẹp hơn một server ACL
+### 8.2. CORP, COOP, and COEP Have Narrower Scope Than a Server ACL
 
-- **CORP (`Cross-Origin-Resource-Policy`):** browser có thể chặn một số tải resource cross-origin trong các ngữ cảnh phù hợp, không ngăn Java HTTP client gửi request.
-- **COOP (`Cross-Origin-Opener-Policy`):** điều chỉnh mối quan hệ browsing context (chẳng hạn popup/window references).
-- **COEP (`Cross-Origin-Embedder-Policy`):** yêu cầu điều kiện nhất định khi embed cross-origin resources và liên quan cross-origin isolation.
+- **CORP (`Cross-Origin-Resource-Policy`):** lets browsers block cross-origin subresource loads in applicable contexts; does not block Java HTTP clients.
+- **COOP (`Cross-Origin-Opener-Policy`):** isolates browsing context groups (such as `window.opener` references).
+- **COEP (`Cross-Origin-Embedder-Policy`):** enforces embedding conditions required for cross-origin isolation.
 
-Chúng hữu ích cho web-app isolation với nguy cơ cụ thể. Nhưng **không cấp quyền theo document ID, không thay API Bearer verification, không bảo vệ file trên OS hoặc kiểm soát Java outbound**.
+They strengthen web-app isolation against specific browser threats, yet **never authorize document IDs, replace Bearer token verification, guard OS files, or restrict Java outbound traffic**.
 
-### 8.3. Permissions-Policy và tính năng phần cứng của browser
+### 8.3. `Permissions-Policy` and Browser Hardware Features
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-Một browser hỗ trợ có thể hạn chế các tính năng web platform tương ứng khi nhận policy. Một mobile native app dùng APIs của iOS/Android hoặc Java process không bị quản lý bởi header này; nó chịu OS permissions, app sandbox và chính sách riêng.
+Supporting browsers restrict those web-platform APIs on receipt. Native mobile apps on iOS/Android and Java services are unaffected by this header; they are governed by OS permissions, app sandboxes, and native policies.
 
-### 8.4. Nguy cơ “bật cho đẹp điểm đánh giá”
+### 8.4. Beware "Turning Headers On Just for Scanner Scores"
 
-Không thêm COEP/COOP/CORP hoặc Permissions-Policy theo một bản mẫu mà không kiểm tra hợp đồng: chúng có thể làm mất khả năng embed/download/login qua partner hoặc phá resources cần thiết. Security review phải trả lời **nguy cơ gì**, **response nào**, **browser support nào** và **test nào chứng minh không phá nghiệp vụ**.
+Never copy COEP, COOP, CORP, or `Permissions-Policy` from a checklist without testing contracts: they can break partner embeds, downloads, SSO popups, or needed assets. Security reviews must state **which threat**, **which responses**, **which browser support**, and **which tests prove core workflows stay intact**.
 
-## 9. HSTS, TLS và những client không dựa vào browser HSTS state
+## 9. HSTS, TLS, and Clients Not Relying on Browser HSTS State
 
-`Strict-Transport-Security` giúp user agents hỗ trợ HSTS ghi nhớ rằng những lần truy cập hostname đó phải dùng HTTPS trong thời hạn chỉ định, sau khi nhận HSTS hợp lệ qua kết nối HTTPS.
+`Strict-Transport-Security` instructs HSTS-aware user agents to enforce HTTPS for that hostname for the specified duration once received over valid HTTPS.
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-### 9.1. Không suy từ HSTS rằng mọi HTTP client bị ép dùng TLS
+### 9.1. Do Not Assume HSTS Forces Every HTTP Client onto TLS
 
-- Browser có HSTS cache/policy có thể tự chuyển HTTP URL thành HTTPS cho host tương ứng.
-- Một số non-browser clients **cũng có thể hỗ trợ HSTS nếu được cấu hình**; ví dụ thư viện/tool có tùy chọn HSTS state.
-- Nhiều SDK/CLI không duy trì HSTS cache hoặc không áp dụng browser-like HSTS policy.
-- Một raw TCP/HTTP client có thể cố gửi plain HTTP nếu server/network vẫn cho phép.
-- Một server-to-server connection hoặc JDBC connection không được mã hóa chỉ vì trang HTML gửi HSTS.
+- Browsers with HSTS cache/preload entries automatically upgrade HTTP URLs for that host to HTTPS.
+- Some non-browser clients **can opt into HSTS** when explicitly configured with HSTS state.
+- Many SDKs and CLIs maintain no HSTS cache and ignore browser-style HSTS rules.
+- Raw TCP/HTTP clients can still send plain HTTP if the server or network leaves plaintext open.
+- Server-to-server calls and JDBC connections do not gain encryption merely because HTML pages send HSTS.
 
-Vì vậy, bắt buộc HTTPS ở **TLS terminator/ingress và client transport configuration**, không chỉ phát HSTS.
+Enforce HTTPS at **TLS terminators/ingress and client transport configurations**, never via HSTS alone.
 
-### 9.2. Chính sách TLS thực sự cần thực thi ở connection boundary
+### 9.2. Enforce TLS at the Connection Boundary
 
-- Chỉ mở HTTPS cho dữ liệu nhạy cảm tại public edge; HTTP (nếu tồn tại) chỉ dùng redirect có kiểm soát và không phục vụ secrets.
-- Cấp và kiểm tra certificates, hostname verification, TLS versions/cipher policy.
-- API clients bắt buộc verify server cert; không tắt certificate validation để “chạy được”.
-- Với service-to-service traffic, đánh giá mTLS hoặc gateway/service mesh identity nếu threat model cần.
-- Kiểm tra TLS giữa proxy và backend khi mạng không hoàn toàn đáng tin; HTTPS chỉ ở browser-to-proxy không tự mã hóa hop tiếp theo.
-- Khi sử dụng HSTS `includeSubDomains` hoặc `preload`, kiểm tra readiness của tất cả subdomains và chính sách rollback.
+- Serve sensitive endpoints exclusively over HTTPS at public edges; if HTTP exists at all, use strict redirects without serving secrets.
+- Provision and verify certificates, hostname verification, TLS versions, and cipher suites.
+- API clients must verify server certificates; never disable validation just to "make it connect."
+- For service-to-service traffic, evaluate mTLS or gateway/mesh identities per threat model.
+- Check TLS between proxies and backends on untrusted internal networks; browser-to-proxy HTTPS does not automatically encrypt the next hop.
+- Before setting `includeSubDomains` or `preload`, verify readiness across every subdomain and understand rollback limits.
 
-### 9.3. HSTS “lần truy cập đầu” và proxy trust
+### 9.3. First-Visit HSTS and Proxy Trust
 
-HSTS chỉ được browser ghi nhận khi nhận qua HTTPS đúng điều kiện; với host chưa có HSTS state/preload, lần truy cập HTTP đầu có thể cần redirect. Khi TLS kết thúc ở reverse proxy, app có thể thấy scheme nội bộ là HTTP; cấu hình security header generation và forwarded headers phải đúng **với trusted proxy chain**. Đừng cho Internet tự quyết định request là secure bằng header `X-Forwarded-Proto` giả.
+Browsers record HSTS only over valid HTTPS; without preload, the first plain-HTTP visit still relies on redirects. When TLS terminates at a reverse proxy, apps may see internal HTTP; configure header generation and forwarded headers strictly **for trusted proxy chains**. Never let arbitrary internet clients mark requests secure via spoofed `X-Forwarded-Proto`.
 
-HSTS không ngăn CSRF, XSS, BOLA, SQL injection hoặc một HTTP client native truy cập dữ liệu khi đã có credential hợp lệ.
+HSTS does not stop CSRF, XSS, BOLA, SQL injection, or native clients holding valid credentials.
 
-## 10. Nosniff, Referrer-Policy, Content-Disposition và cookie directives
+## 10. Nosniff, Referrer-Policy, Content-Disposition, and Cookie Directives
 
-### 10.1. Nosniff chỉ giới hạn một số cách browser diễn giải MIME
+### 10.1. `nosniff` Restricts Only Certain Browser MIME Sniffing
 
 ```http
 X-Content-Type-Options: nosniff
@@ -408,84 +408,84 @@ Content-Type: application/octet-stream
 Content-Disposition: attachment; filename="report.pdf"
 ```
 
-Khi trả file user upload, những header này có thể giảm một số rủi ro browser active content execution. Chúng không:
+When returning uploaded files, these headers reduce browser active-content sniffing risks. They do **not**:
 
-- Kiểm tra magic bytes hoặc file signature.
-- Quét malware.
-- Ngăn một native PDF/HTML parser có lỗ hổng riêng.
-- Chứng minh người nhận có quyền đối với file.
-- Ngăn attacker đã có bytes tự lưu hoặc mở file bằng công cụ khác.
+- Verify magic bytes or file signatures.
+- Scan for malware.
+- Protect vulnerable native PDF/HTML parsers.
+- Prove the recipient owns the file.
+- Stop attackers who received the bytes from saving or opening them in other tools.
 
-Các primary controls là **file/content validation, malware scanning theo threat model, owner authorization, private storage và safe serving origins**.
+Primary controls remain **file/content validation, malware scanning per threat model, owner authorization, private storage, and isolated serving origins**.
 
-### 10.2. Referrer-Policy điều chỉnh việc gửi Referer, không xóa token khỏi URL
+### 10.2. `Referrer-Policy` Governs Referer Headers, Not Secrets in URLs
 
-`Referrer-Policy` có tác dụng khi client hỗ trợ chính sách ở các hoạt động navigation/fetch. Một native client không nhất thiết có khái niệm navigation history giống browser và có thể đặt `Referer` bất kỳ.
+`Referrer-Policy` applies to clients honoring it during navigation and fetches. Native clients have no browser navigation history and can send any `Referer` they want.
 
-Nếu URL có `?access_token=...` hoặc `?_csrf=...`, secret vẫn có thể nằm trong access logs, history, CDN metrics hoặc analytics. **Không đặt secrets trong URL**, thay vì dựa hoàn toàn vào Referrer-Policy.
+If URLs contain `?access_token=...` or `?_csrf=...`, secrets still leak into access logs, browser history, CDN metrics, and analytics. **Never put secrets in URLs** rather than leaning on `Referrer-Policy`.
 
-### 10.3. SameSite, Secure và HttpOnly là cookie policy của user agent
+### 10.3. `SameSite`, `Secure`, and `HttpOnly` Are User-Agent Cookie Policies
 
-Một cookie:
+A cookie:
 
 ```http
 Set-Cookie: JSESSIONID=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Có các ý nghĩa khác nhau:
+carries distinct directives:
 
-- `Secure`: trong user agents tuân thủ, giới hạn gửi cookie qua secure channels, có các chi tiết về localhost/browser behavior.
-- `HttpOnly`: cấm JavaScript đọc cookie trực tiếp qua những APIs được browser áp dụng; **không cấm script XSS cùng origin gửi request mang cookie**.
-- `SameSite`: ảnh hưởng gửi cookie trong cross-site contexts theo browser cookie semantics; không phải CORS và không tự thay CSRF token.
-- `Path`/`Domain`: cookie scope, không phải business authorization.
+- `Secure`: in compliant agents, restricts cookies to secure channels (with browser-specific `localhost` behavior).
+- `HttpOnly`: blocks JS from reading the cookie via browser APIs; **does not block same-origin XSS scripts from sending cookie-authenticated requests**.
+- `SameSite`: governs cross-site cookie attachment per browser rules; neither CORS nor a full replacement for CSRF tokens.
+- `Path`/`Domain`: cookie scoping, not business authorization.
 
-Một native SDK có thể quản lý cookies, nhưng **không mặc định nó áp chính xác các quy tắc SameSite/HttpOnly của browser**; nhiều SDK cho phép đọc raw `Set-Cookie` và tự chọn cookie header. Server phải xác minh session hợp lệ, hạn dùng, logout/revocation, role và quyền tài nguyên.
+Native SDKs can manage cookies, yet **never assume they mirror browser `SameSite`/`HttpOnly` enforcement**; many let code inspect `Set-Cookie` and set arbitrary `Cookie` headers. Servers must validate sessions, expiry, revocation, roles, and resource access.
 
-### 10.4. Content-Disposition chỉ gợi ý hiển thị/download
+### 10.4. `Content-Disposition` Is Only a Display/Download Hint
 
-`Content-Disposition: attachment` có thể khiến browser hỏi tải file, nhưng một HTTP client có thể xử lý header theo cách khác hoặc bỏ qua. Filename cũng không được lấy raw từ client input rồi nối vào OS path hoặc header chưa encode. Cần dùng server-generated storage key, filename sanitization/encoding phù hợp và path containment.
+`Content-Disposition: attachment` prompts browsers to download rather than render inline, whereas HTTP clients may ignore it. Never build it from unvalidated raw filenames or use uploaded names as OS paths; use server-generated storage keys, sanitized/encoded display names, and path containment.
 
-## 11. Cache-Control và Vary: trường hợp không thể nói “chỉ browser”
+## 11. `Cache-Control` and `Vary`: Where "Browser-Only" Is False
 
-`Cache-Control` là thành phần của HTTP caching semantics và có ý nghĩa với nhiều bên trung gian:
+`Cache-Control` belongs to HTTP caching semantics honored by multiple intermediaries:
 
-- Browser cache.
-- Shared HTTP caches/CDNs.
-- Reverse proxies hoặc caching gateways.
-- Một số SDK/client có cache layer hoặc HTTP cache implementation.
+- Browser caches.
+- Shared HTTP caches and CDNs.
+- Reverse proxies and caching gateways.
+- SDKs and clients implementing HTTP caching layers.
 
-Do đó, **không đúng** nếu nói mọi response headers đều chỉ dành cho browser. Nhưng cũng **không đúng** nếu coi `Cache-Control: no-store` là biện pháp giữ bí mật tuyệt đối: caller đã được phép nhận body có thể tự lưu bytes, và một intermediary/configuration không tuân chuẩn vẫn có thể rò dữ liệu.
+Thus it is **wrong** to claim every response header affects only browsers. Yet it is equally **wrong** to treat `Cache-Control: no-store` as absolute secrecy: authorized callers can still save received bytes locally, and misconfigured intermediaries can still misbehave.
 
-### 11.1. Dữ liệu riêng tư không được cache chéo user
+### 11.1. Private Data Must Never Cache Across Users
 
-Với `GET /api/me` hoặc `GET /api/documents/{id}` trả dữ liệu cá nhân, ví dụ:
+For `GET /api/me` or `GET /api/documents/{id}` returning private data:
 
 ```http
 HTTP/1.1 200 OK
 Cache-Control: no-store
 Content-Type: application/json
 
-{"tenant":"acme","documentId":"42","title":"Nội bộ"}
+{"tenant":"acme","documentId":"42","title":"Internal"}
 ```
 
-`no-store` yêu cầu caches tuân HTTP semantics không lưu request/response trong phạm vi directive, phù hợp với dữ liệu nhạy cảm trong nhiều trường hợp. Với public static assets, có thể dùng cache policy khác, ví dụ file versioned dài hạn để giảm tải. **Không biến toàn bộ responses thành một chính sách cache duy nhất** khi business requirements khác nhau.
+`no-store` instructs HTTP-compliant caches never to store request/response data, appropriate for sensitive payloads. Public versioned static assets can use long-lived caching to reduce load. **Never force every response into one caching policy** when sensitivity differs.
 
-### 11.2. Vary: Origin và cache variants
+### 11.2. `Vary: Origin` and Cache Variants
 
-Nếu server phản hồi CORS theo exact allowlisted origin, có thể cần:
+When CORS replies dynamically per allowlisted origin, emit:
 
 ```http
 Access-Control-Allow-Origin: https://dashboard.example.test
 Vary: Origin
 ```
 
-`Vary: Origin` thông báo cho HTTP caches rằng response có thể khác theo giá trị `Origin`. Với preflight responses, còn có các dimensions như `Access-Control-Request-Method` và `Access-Control-Request-Headers` khi cần.
+`Vary: Origin` tells HTTP caches that responses vary by `Origin`. Preflight responses may also need `Access-Control-Request-Method` and `Access-Control-Request-Headers` in `Vary`.
 
-**Không nhầm `Vary: Origin` với bảo vệ dữ liệu private.** Một cache có key chỉ theo URL và vô tình trả body của Alice cho Bob là lỗi lớn hơn CORS; cần `Cache-Control`, cache key/authorization context và edge policy phù hợp. Nếu body private đã bị cache shared và gửi cho caller không được phép, CORS không ngăn `curl` hoặc một server-side client đọc bytes ấy.
+**Never confuse `Vary: Origin` with private-data isolation.** A shared cache keyed only by URL that serves Alice's body to Bob is far worse than a CORS bug; enforce `Cache-Control`, authorization-aware cache keys, and edge policies. If private data is cached publicly and served to unauthorized callers, CORS will not stop `curl` or server clients from reading it.
 
-### 11.3. Access-Control-Expose-Headers không phải cơ chế bí mật hóa headers
+### 11.3. `Access-Control-Expose-Headers` Does Not Secretize Headers
 
-Một browser script cross-origin không tự nhìn thấy mọi response header thông qua `fetch`; `Access-Control-Expose-Headers` có thể cho browser script đọc thêm những headers được phép khi CORS thành công:
+Cross-origin browser scripts cannot read arbitrary response headers via `fetch`; `Access-Control-Expose-Headers` lets allowed origins inspect specific headers:
 
 ```http
 Access-Control-Allow-Origin: https://dashboard.example.test
@@ -493,18 +493,18 @@ Access-Control-Allow-Credentials: true
 Access-Control-Expose-Headers: Content-Disposition, Retry-After
 ```
 
-- Browser JavaScript ở origin được duyệt có thể cần `Content-Disposition` để hiển thị filename.
-- SDK hoặc `curl -i` thường có thể đọc response headers mà HTTP client nhận được, không cần server “expose” qua CORS.
-- Không gửi secrets trong HTTP headers với lý do “chưa có Expose-Headers nên đã an toàn”. Header vẫn có thể thấy qua network tooling, intermediary, logs hoặc non-browser clients nếu response được gửi.
-- Đừng đưa raw tokens/API keys/credentials vào custom response headers để dựa vào CORS làm lớp che giấu.
+- Browser JS on an allowed origin may need `Content-Disposition` to display filenames.
+- SDKs and `curl -i` read any header received over the wire without needing CORS exposure.
+- Never put secrets in response headers thinking "they aren't exposed in CORS"—headers are visible in network tools, proxies, logs, and non-browser clients.
+- Never place raw tokens, API keys, or credentials in custom headers relying on CORS to hide them.
 
-### 11.4. CORS preflight cache không phải data cache
+### 11.4. CORS Preflight Cache Is Not a Data Cache
 
-`Access-Control-Max-Age` cho browser biết có thể cache **kết quả preflight** trong giới hạn browser, không phải điều khiển cache của chính dữ liệu API theo cách giống `Cache-Control`. Một cached preflight success không làm những request tiếp theo bỏ qua authentication/authorization/CSRF trên server.
+`Access-Control-Max-Age` tells browsers how long to cache **preflight results** within browser limits—not API response payloads like `Cache-Control`. A cached preflight never lets subsequent requests skip authentication, authorization, or CSRF on the server.
 
-## 12. Origin, Referer và Fetch Metadata: tín hiệu browser, không phải danh tính đã chứng thực
+## 12. `Origin`, `Referer`, and Fetch Metadata: Browser Signals, Not Verified Identity
 
-Một số hệ thống dùng request headers như:
+Some systems inspect request headers like:
 
 ```http
 Origin: https://dashboard.example.test
@@ -514,58 +514,58 @@ Sec-Fetch-Mode: cors
 Sec-Fetch-Dest: empty
 ```
 
-Trong browser bình thường, những header này có ý nghĩa về nguồn, context và loại fetch. `Sec-Fetch-*` thuộc nhóm Fetch Metadata request headers; JavaScript trên web page thông thường không được tự ý đặt một số `Sec-` headers bị browser bảo vệ.
+In genuine browsers, these indicate source, context, and fetch mode. `Sec-Fetch-*` are Fetch Metadata headers that normal web page JavaScript cannot forge directly in compliant browsers.
 
-Tuy nhiên, **một non-browser HTTP client có thể tự tạo request bytes và khai các giá trị tương tự**. Đây là lý do chúng hữu ích để phân loại browser requests và bổ sung CSRF/resource-isolation policy, nhưng không phải chứng minh caller là `dashboard.example.test` hoặc là user Alice.
+However, **non-browser HTTP clients craft raw bytes and can send arbitrary values**. They are useful for classifying browser requests and adding defense-in-depth CSRF/resource isolation, yet never prove the caller is `dashboard.example.test` or Alice.
 
-### 12.1. Không dùng Origin thay authentication
+### 12.1. Never Use `Origin` as Authentication
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// KHÔNG DÙNG: Origin không chứng minh quyền truy cập.
+// DO NOT USE: Origin does not prove access rights.
 if ("https://dashboard.example.test".equals(
         request.getHeader("Origin"))) {
     return allPrivateDocuments();
 }
 ```
 
-Một native HTTP client có thể tự gửi header `Origin`. Không nên trả dữ liệu nhạy cảm chỉ vì allowlisted Origin. Thay bằng authentication thật, role/scope, tenant membership và owner check trên từng tài nguyên.
+Any native HTTP client can set `Origin`. Never unlock sensitive data based on an allowlisted `Origin`; require real authentication, roles/scopes, tenant membership, and object-level checks.
 
-### 12.2. Fetch Metadata policy nên là defense in depth
+### 12.2. Fetch Metadata Policies Should Be Defense in Depth
 
-Một chính sách Fetch Metadata có thể từ chối một số cross-site unsafe browser requests tùy route, mode và destination. Nhưng cần lưu ý:
+A Fetch Metadata policy can reject certain unsafe cross-site browser requests by route, mode, and destination. Keep in mind:
 
-- Không phải mọi HTTP client gửi `Sec-Fetch-*`; native SDK, một số browser/versions hoặc intermediaries có behavior khác.
-- Không tự cho phép quyền truy cập khi thấy `Sec-Fetch-Site: same-origin`.
-- Các giá trị thiếu hoặc không xác định phải có chính sách rõ để không khóa nhầm mobile/server clients.
-- Các endpoint public, OAuth redirects, webhooks, CORS API và navigation flows có thể cần exceptions được review.
-- Một browser XSS trong origin hợp lệ có thể phát request mang Fetch Metadata “đúng ngữ cảnh” nhưng vẫn gây hại.
-- Các header không thay CSRF token, authentication hoặc domain permission.
+- Not all HTTP clients send `Sec-Fetch-*`; native SDKs, older browsers, and proxies behave differently.
+- Never grant access merely because `Sec-Fetch-Site: same-origin` is present.
+- Define explicit rules for missing/unknown values so mobile or server clients are not broken accidentally.
+- Public endpoints, OAuth redirects, webhooks, CORS APIs, and navigations often require reviewed exceptions.
+- Same-origin XSS inside a valid browser still sends "valid" Fetch Metadata headers.
+- These headers never replace CSRF tokens, authentication, or domain permissions.
 
-### 12.3. IP headers và trusted proxies là bài toán khác nữa
+### 12.3. IP Headers and Trusted Proxies Are Another Problem
 
-`X-Forwarded-For`, `Forwarded`, `X-Real-IP` do hạ tầng sử dụng có thể chứa địa chỉ client sau proxy. Nếu server tin giá trị raw từ Internet rồi dùng để rate limit hoặc allowlist, attacker có thể khai một giá trị khác mỗi lần.
+`X-Forwarded-For`, `Forwarded`, and `X-Real-IP` carry client addresses through infrastructure proxies. If a server trusts raw internet headers for rate limits or allowlists, attackers spoof a fresh IP per request.
 
-Cách đúng là xác định **chuỗi proxy đáng tin ở mạng**, ingress strip/overwrite các forwarded headers không tin cậy và backend chỉ tiêu thụ metadata sau trusted-proxy processing. Một header dù có tên “Real-IP” vẫn không phải chứng thực nguồn nếu client ngoài có thể tự đặt nó.
+Define **trusted proxy networks**, strip/overwrite untrusted incoming forwarded headers at ingress, and read client IPs only after trusted-proxy processing. A header named `Real-IP` still proves nothing if external clients can set it.
 
-## 13. CORS và CSRF: hai lớp bảo vệ khác nhau
+## 13. CORS and CSRF: Two Separate Protection Layers
 
-CORS chủ yếu điều tiết browser script **đọc response cross-origin** và preflight; CSRF nhằm giảm nguy cơ một browser có ambient credentials phát **unsafe request** ngoài ý định người dùng.
+CORS primarily governs browser scripts **reading cross-origin responses** and preflights; CSRF defends against browsers with ambient credentials issuing unwanted **unsafe requests**.
 
-### 13.1. Tại sao không bật CORS rồi tắt CSRF?
+### 13.1. Why Never Enable CORS and Turn Off CSRF?
 
-Một form HTML có thể gửi POST từ origin khác trong những trường hợp **không cần CORS preflight**. Khi browser tự gắn cookie session theo điều kiện phù hợp, server có thể thấy session hợp lệ. Nếu API thiếu CSRF control, side effect có thể xảy ra dù JavaScript từ origin khác không đọc được response.
+An HTML form can submit a cross-origin POST in cases requiring **no CORS preflight**. When browsers automatically attach session cookies, the server sees a valid session. Without CSRF protection, state mutations happen even though cross-origin JavaScript cannot read the response.
 
-**Thực hành đúng:** với browser session/cookie credentials, giữ Spring Security CSRF protection cho unsafe methods, cung cấp token qua form field hoặc HTTP header đúng cơ chế và áp owner authorization.
+**Right practice:** with browser session/cookie credentials, keep Spring Security CSRF enabled for unsafe methods, supply tokens via form fields or headers properly, and enforce owner authorization.
 
-### 13.2. SameSite cũng không phải CORS
+### 13.2. `SameSite` Is Also Not CORS
 
-Cookie `SameSite=Lax/Strict/None` liên quan bối cảnh site khi browser gửi cookie. `SameSite=None` thường cần `Secure` theo browser hiện đại. Hai subdomains cùng site vẫn khác origins đối với CORS; đừng suy từ việc một request là same-site rằng script được đọc response của origin khác hoặc CSRF đã được giải quyết trong mọi tình huống.
+`SameSite=Lax/Strict/None` governs site context when browsers attach cookies, with `SameSite=None` generally requiring `Secure` in modern browsers. Two subdomains of the same site remain different origins for CORS; never infer from same-site status that scripts may read cross-origin responses or that CSRF is universally solved.
 
-### 13.3. Browser SPA ở origin khác và cookie-session API
+### 13.3. Cross-Origin Browser SPA Calling a Cookie-Session API
 
-Giả sử frontend `https://dashboard.example.test` gọi `https://api.example.test` bằng session cookie:
+Suppose `https://dashboard.example.test` calls `https://api.example.test` with session cookies:
 
 ```javascript
 async function renameDocument(id, title, csrfHeaderName, csrfToken) {
@@ -584,134 +584,135 @@ async function renameDocument(id, title, csrfHeaderName, csrfToken) {
   );
 
   if (!response.ok) {
-    throw new Error("Không đổi tên được");
+    throw new Error("Unable to rename");
   }
 }
 ```
 
-Server phải đồng thời:
+The server must enforce simultaneously:
 
-1. CORS allowlist đúng `https://dashboard.example.test`, credential policy phù hợp.
-2. Cookie session Secure/SameSite được thiết kế theo site deployment.
-3. CSRF token được phát và xác minh qua `CsrfTokenRepository`/handler tương ứng; frontend không tự bịa token.
-4. Role `DOCUMENT_EDITOR` và owner/tenant permission cho document `id`.
-5. Validation của title, request-size và rate/quota cho thao tác.
+1. CORS allowlisting `https://dashboard.example.test` with matching credential policy.
+2. `Secure`/`SameSite` session cookies suited to the site topology.
+3. CSRF tokens issued and verified via `CsrfTokenRepository`/handlers; frontend never invents tokens.
+4. `DOCUMENT_EDITOR` role plus owner/tenant permission on document `id`.
+5. Validation of `title`, request-size caps, and rate/quota controls.
 
-**Không tự đặt CSRF token trong URL query** để vượt CORS hoặc parser lỗi; URL có thể bị log/history/Referer thu thập.
+**Never place CSRF tokens in URL query strings** to dodge CORS or parser issues; URLs leak into logs, history, and `Referer`.
 
-### 13.4. API Bearer-only thật sự khác ở đâu?
+### 13.4. Where Pure Bearer-Token APIs Actually Differ
 
-Nếu một API chỉ chấp nhận `Authorization: Bearer ...` do client chủ động gửi và **không dùng cookie/Basic credentials tự đính kèm bởi browser**, nó không có cùng CSRF threat model của browser session. API đó vẫn phải chống credential theft, token replay theo threat model, scope/owner bypass, request-size/rate và network attacks.
+If an API accepts only explicitly attached `Authorization: Bearer ...` headers and **never uses browser-attached cookies or HTTP Basic credentials**, it does not share the browser ambient-credential CSRF threat model. It still must defend against credential theft, token replay, scope/owner bypasses, oversized/high-rate abuse, and network threats.
 
-Không tắt CSRF chỉ vì có chữ “REST”, “JSON” hay “SPA”. Nếu token được lưu trong cookie tự động gửi, CSRF threat vẫn có thể tồn tại.
+Never disable CSRF just because an endpoint says "REST," "JSON," or "SPA." If tokens live in auto-sent cookies, CSRF risks still apply.
 
-### 13.5. Khi preflight bị 401/403
+### 13.5. When Preflight Receives 401/403
 
-Spring Security cần xử lý CORS preflight đúng thời điểm; preflight thường không mang session cookie. Nếu authorization/CSRF chặn trước CORS processor, browser có thể báo lỗi dù origin hợp lệ.
+Spring Security must handle CORS preflights at the right point; preflights usually lack session cookies. If authorization or CSRF rejects before the CORS processor runs, browsers fail even for valid origins.
 
-Trong Servlet và Reactive, dùng CORS integration tương ứng và **kiểm thử preflight thật**. Nhưng đừng sửa bằng cách cấp `permitAll()` cho toàn bộ API POST hoặc tắt CSRF; preflight success không phải POST business permission.
+Use Spring Security's Servlet/Reactive CORS integration and **test real preflights**. Never "fix" preflights by marking all API POSTs `permitAll()` or disabling CSRF; passing preflight is not POST business authorization.
 
-## 14. HTTP clients ngoài trình duyệt cần những lớp bảo vệ gì?
 
-Với `curl`, Postman, mobile SDKs, background workers và machine-to-machine APIs, server không thể dựa vào việc client tự nguyện áp browser CORS/CSP/HSTS headers.
+## 14. Protections Non-Browser HTTP Clients Require
 
-### 14.1. Authentication và credentials đáng tin
+For `curl`, Postman, mobile SDKs, background workers, and machine-to-machine APIs, servers cannot rely on clients voluntarily honoring browser CORS/CSP/HSTS headers.
 
-Các lựa chọn tùy use case:
+### 14.1. Trusted Authentication and Credentials
 
-- OAuth2 Access Token/JWT Resource Server: xác minh chữ ký hoặc introspection, issuer, audience, expiry, scopes và token lifecycle.
-- Opaque tokens qua introspection hoặc API keys được bảo vệ/rotated, đánh giá replay risk.
-- mTLS để xác thực client/service trên network boundary có kiểm soát.
-- HMAC signature + timestamp/nonce/replay protection cho webhook theo hợp đồng đối tác.
-- Browser session cookie cho ứng dụng có UI/browser, với CSRF/session management theo threat model.
+Options per use case:
 
-Một token chỉ có giá trị khi server **xác minh** nó, không chỉ khi header `Authorization` xuất hiện. Không cho người gọi tự chọn `X-User-ID` hoặc `X-Tenant-ID` rồi coi như đã được xác thực.
+- OAuth2 Access Token / JWT Resource Server: verify signatures or introspection, issuer, audience, expiry, scopes, and token lifecycle.
+- Opaque tokens via introspection or securely stored/rotated API keys with replay assessment.
+- mTLS authenticating clients/services across controlled network boundaries.
+- HMAC signatures + timestamps/nonces/replay defense for partner webhooks.
+- Browser session cookies for browser UIs, paired with CSRF and session management per threat model.
 
-### 14.2. Authorization theo tài nguyên và hành động
+A token carries authority only when the server **verifies** it, never merely because an `Authorization` header exists. Never let callers pass `X-User-ID` or `X-Tenant-ID` and treat them as authenticated identity.
 
-`ROLE_DOCUMENT_READER` bảo vệ loại endpoint, chưa chứng minh người gọi có quyền với document 42. Domain/service/repository phải kiểm tra owner, tenant, record state và quyền operation trước khi trả bytes. Không dùng độ khó đoán UUID làm authorization.
+### 14.2. Resource- and Action-Level Authorization
 
-### 14.3. Integrity, anti-replay và idempotency
+`ROLE_DOCUMENT_READER` guards the endpoint category, not whether the caller may read document 42. Domain services and repositories must verify owner, tenant, record state, and action rights before returning bytes. Never use UUID unpredictability in place of authorization.
 
-Với webhook hoặc API tạo giao dịch:
+### 14.3. Integrity, Anti-Replay, and Idempotency
 
-- Xác minh chữ ký trên đúng message representation và thời gian/nonce theo giao thức.
-- Có idempotency keys hoặc deduplication để retries không tạo tác dụng lặp.
-- Dùng transport TLS và endpoint/partner identity.
-- Không dựa vào `Origin`, `Referer` hoặc CORS như bằng chứng đối tác.
+For webhooks and state-changing APIs:
 
-### 14.4. Giới hạn khả dụng và phòng vệ ở ingress
+- Verify signatures over exact canonical message representations plus timestamps/nonces per protocol.
+- Enforce idempotency keys or deduplication so retries do not duplicate effects.
+- Enforce TLS transport and verified endpoint/partner identities.
+- Never treat `Origin`, `Referer`, or CORS as partner proof.
 
-- Request/body/file/part size, header/connection timeouts.
-- Rate limiting theo API client, tenant, trusted IP; không tin spoofed forwarded headers.
-- Quota bytes, concurrency và background worker queue.
-- Circuit breakers/retry caps khi gọi downstream.
-- File/content validation, path traversal/ZIP slip, malicious input parsing.
-- Authentication/authorization tại gateway **và** domain khi cần; không mở direct-to-origin bypass route.
+### 14.4. Availability Limits and Ingress Defenses
 
-Một non-browser client có thể bỏ qua mọi hướng dẫn `Retry-After` nếu cố tình spam. Server phải **cưỡng chế 429/503/quota**, chứ không chỉ gửi header rồi hy vọng client tự giảm tốc.
+- Request, body, file, and part size caps plus header/connection timeouts.
+- Rate limits by API client, tenant, and trusted IP without trusting spoofed forward headers.
+- Byte quotas, concurrency limits, and background worker queues.
+- Circuit breakers and retry caps toward downstream services.
+- File/content validation, path traversal / Zip Slip defenses, and hardened input parsing.
+- Authn/authz at gateways **and** domain services where needed, with zero direct-to-origin bypasses.
 
-### 14.5. Outbound SSRF cần cơ chế network thực thi
+A non-browser client can ignore `Retry-After` completely and keep hammering. Servers must **enforce 429/503/quotas**, never merely send headers hoping clients back off.
 
-Khi Java `WebClient`/`HttpClient` dùng URL do client gửi, CORS/CSP của response cho browser không chặn được socket outbound. Primary mitigations gồm fixed destination hoặc allowlist origins, safe URL parsing, DNS/connect-time IP/redirect policy và network egress deny-by-default. Đừng dùng allowlisted `Origin` của request như bằng chứng một URL outbound được phép.
+### 14.5. Outbound SSRF Requires Real Network Enforcement
 
-## 15. Những client “lai”: headless browsers, WebViews và HTTP automation
+When Java `WebClient` or `HttpClient` fetches a client-supplied URL, browser CORS/CSP headers never block outbound sockets. Primary defenses include fixed destinations or origin allowlists, safe URL parsing, DNS/connect-time IP/redirect controls, and deny-by-default egress. Never treat an allowlisted request `Origin` as permission to dial an arbitrary outbound URL.
 
-Phân loại theo tên ứng dụng có thể gây sai:
+## 15. "Hybrid" Clients: Headless Browsers, WebViews, and HTTP Automation
 
-| Client | CORS/CSP/HSTS có thể có tác động? | Cách thiết kế server |
+Classifying solely by tool name can mislead:
+
+| Client | Can CORS/CSP/HSTS Apply? | Server Design Guidance |
 | --- | --- | --- |
-| Chrome/Firefox/Safari browser tab | Có, theo browser engine và policy | Vẫn xác thực và authorize |
-| Playwright/Puppeteer dùng browser engine | Có nếu chạy bằng engine/chế độ áp rules; automation có thể điều khiển khác | Không dùng browser rules làm API access control |
-| Mobile WebView | Có thể áp cùng web-platform policies; phụ thuộc engine/version và bridge | Kiểm tra origin, bridge, auth và native app security |
-| Native mobile HTTP SDK | Không mặc định áp browser SOP/CORS; TLS/cookies/cache tùy library | Token/mTLS/authz và TLS validation |
-| curl/Postman | Không có browser SOP/CORS enforcement; một số tùy chọn HSTS/cache có thể tồn tại | Authn/authz/quotas/network |
-| Java `HttpClient`/Spring `WebClient` | Không áp browser SOP/CORS/CSP mặc định | TLS/HTTP client config, SSRF/egress |
-| Inbound webhook client | Không có ý nghĩa browser origin | Verify signature, replay, partner identity |
-| Proxy/CDN cache | Có thể tuân `Cache-Control`/`Vary`; không phải browser CORS engine | Cache keys, private data policy, auth |
-| Browser extension/content script | Có browser model nhưng có thể có privileges/contexts riêng | Không coi extension là trusted API client |
-| Electron desktop app | Có browser-rendered contexts và native/network APIs riêng | Phân biệt renderer vs main process; vẫn authorize tại server |
+| Chrome/Firefox/Safari tab | Yes, per browser engine and policy | Still require full authn and authz |
+| Playwright/Puppeteer via browser engine | Yes when running browser rules; automation can alter modes | Never treat browser rules as API access control |
+| Mobile WebView | Can enforce web-platform policies depending on engine/version/bridge | Audit origin, JS bridge, auth, and native app security |
+| Native mobile HTTP SDK | No default SOP/CORS; TLS/cookies/caching vary by library | Token/mTLS/authz and strict TLS verification |
+| `curl` / Postman | No browser SOP/CORS enforcement; optional HSTS/cache flags may exist | Authn, authz, quotas, network controls |
+| Java `HttpClient` / Spring `WebClient` | No default browser SOP/CORS/CSP | TLS/HTTP client config, SSRF/egress controls |
+| Inbound webhook client | No browser origin semantics | Verify signatures, anti-replay, partner identity |
+| Proxy / CDN cache | May honor `Cache-Control`/`Vary`; not a browser CORS engine | Cache keys, private data rules, auth |
+| Browser extension / content script | Uses browser model with special privileges/contexts | Never treat extensions as trusted API clients |
+| Electron desktop app | Combines browser contexts with native/network APIs | Separate renderer vs. main process; always authorize on server |
 
-**Nguyên tắc:** khi client có thể thực hiện HTTP request trực tiếp hoặc qua network API không chịu SOP, server phải bảo vệ chính nó. Khi client là browser-like, các policy vẫn đáng dùng để giảm XSS/cross-origin exploitation, **nhưng không đủ để thay server authorization**.
+**Principle:** whenever a client can issue direct HTTP requests outside SOP, the server must defend itself. When clients are browser-like, keep browser policies to reduce XSS/cross-origin abuse, **never as substitutes for server authorization**.
 
-## 16. WebSocket, SSE, GraphQL, gRPC và webhooks: đừng áp CORS máy móc
+## 16. WebSocket, SSE, GraphQL, gRPC, and Webhooks: Never Apply CORS Mechanically
 
-### 16.1. WebSocket có Origin nhưng không dùng CORS preflight giống fetch
+### 16.1. WebSockets Have `Origin` Without Fetch-Style CORS Preflights
 
-Browser WebSocket handshake có thể gửi `Origin`. Nhưng WebSocket protocol và browser integration **không dùng CORS preflight/Access-Control-Allow-Origin như một fetch request thông thường**.
+Browser WebSocket handshakes send `Origin`. Yet WebSocket protocols **do not use `fetch`-style CORS preflights or `Access-Control-Allow-Origin`**.
 
-Nếu WebSocket server dựa vào cookie session, một website ngoài có thể cố mở WebSocket tới service; **Cross-Site WebSocket Hijacking** có thể xảy ra nếu server không kiểm tra Origin/credentials/authorization đúng threat model. Cần:
+If a WebSocket server uses session cookies, another website can try opening a WebSocket to it—enabling **Cross-Site WebSocket Hijacking** unless the server checks `Origin`, credentials, and authorization per threat model. Enforce:
 
-- Validate handshake `Origin` với allowlist server-side cho browser clients.
-- Authentication/session/token mechanism phù hợp.
-- Message-level authorization cho subscribe/publish đến resource/channel.
-- Size/rate/concurrency limits cho connections và messages.
-- CSRF-like threat analysis khi browser tự đính kèm cookies.
-- Với non-browser WebSocket clients, Origin có thể tự khai; **không dùng Origin làm identity**.
+- Server-side handshake `Origin` allowlists for browser clients.
+- Appropriate authentication/session/token checks.
+- Message-level authorization on channel subscribe/publish actions.
+- Size, rate, and concurrency limits across connections and frames.
+- CSRF-style threat analysis whenever browsers attach cookies automatically.
+- For non-browser WebSocket clients, `Origin` is self-asserted; **never use `Origin` as identity**.
 
-Một WebSocket được mở thành công không cấp mọi quyền message; kiểm tra tenant/channel/message handlers ở application layer.
+An established WebSocket connection never grants blanket access to all messages; check tenant, channel, and message handlers in application code.
 
 ### 16.2. Server-Sent Events (SSE)
 
-Browser `EventSource` fetch cross-origin có thể bị SOP/CORS ràng buộc theo mode/credentials; một native HTTP client đọc event stream có thể không. SSE endpoints cần authentication/authorization cho stream, giới hạn active subscriptions, keepalive/timeouts và cleanup khi disconnect.
+Browser `EventSource` cross-origin connections follow SOP/CORS rules per credentials mode; native HTTP stream readers do not. SSE endpoints need stream authentication/authorization, active-subscription limits, keepalive/timeouts, and disconnect cleanup.
 
 ### 16.3. GraphQL
 
-GraphQL thường chạy qua POST/GET HTTP: browser fetch vẫn áp CORS theo context, nhưng server-to-server clients không bị CORS chặn. Cần authn/authz theo fields/resources, query depth/complexity budget, batch count, persisted-query policy và rate/concurrency. Không coi “GraphQL chỉ cho CORS dashboard” là bảo vệ query introspection hoặc dữ liệu riêng.
+GraphQL typically runs over HTTP POST/GET: browser fetches obey CORS, while server-to-server clients bypass CORS. Enforce field/resource authn/authz, query depth/complexity budgets, batch caps, persisted-query rules, and rate/concurrency limits. Never assume "GraphQL allows only our CORS dashboard" protects introspection or private data.
 
-### 16.4. gRPC và gRPC-Web
+### 16.4. gRPC and gRPC-Web
 
-Native gRPC clients không dùng browser CORS model. `gRPC-Web` đi qua browser/proxy có thể cần CORS ở layer tương ứng. Cả hai đều cần TLS/mTLS/token identity, message authorization, deadlines, size limits và quotas. Không suy chính sách gRPC-Web CORS là authz cho gRPC native transport.
+Native gRPC clients ignore browser CORS. `gRPC-Web` through browsers/proxies may use CORS at the HTTP bridge. Both require TLS/mTLS/token identity, message authorization, deadlines, size limits, and quotas. Never mistake `gRPC-Web` CORS rules for native gRPC authorization.
 
 ### 16.5. Webhooks
 
-Một đối tác gửi webhook thường không gửi Origin như browser. Dùng signatures/mTLS, timestamp/nonce/replay controls, input validation và idempotency; không thêm logic “thiếu Origin thì 403” cho mọi webhook nếu hợp đồng không yêu cầu. Ngược lại, không cấp quyền chỉ vì webhook có header `Origin: https://partner.example.test`.
+Partner webhook senders usually omit browser `Origin` headers. Use signatures/mTLS, timestamp/nonce/replay protection, input validation, and idempotency; never reject webhooks blindly for missing `Origin` unless explicitly contracted. Conversely, never trust a request merely because it carries `Origin: https://partner.example.test`.
 
-## 17. Servlet/Spring MVC: CORS allowlist và authorization là hai quyết định
+## 17. Servlet/Spring MVC: CORS Allowlist and Authorization Are Two Separate Decisions
 
-Ví dụ dưới là một ứng dụng **Spring MVC chạy bằng cookie-session**. Browser frontend ở `https://dashboard.example.test` được phép dùng CORS để gọi API; server vẫn phải kiểm tra role và quyền document. Các class minh họa dành cho **một ứng dụng Servlet độc lập**, không ghép với các class cấu hình WebFlux ở mục 19.
+The example below is a **cookie-session Spring MVC app**. The browser frontend at `https://dashboard.example.test` uses CORS to call the API, while the server enforces roles and document permissions. These classes form a **standalone Servlet app**—do not mix them with the WebFlux classes in Section 19.
 
-### 17.1. Cấu hình `CorsConfigurationSource` cho browser origin cố định
+### 17.1. Configuring `CorsConfigurationSource` for a Fixed Browser Origin
 
 ```java
 import java.util.List;
@@ -729,26 +730,26 @@ public class ServletCorsPolicy {
 
         CorsConfiguration policy = new CorsConfiguration();
 
-        // Exact origin allowlist; không phản chiếu Origin tùy ý.
+        // Exact origin allowlist; never reflect arbitrary Origins.
         policy.setAllowedOrigins(
                 List.of("https://dashboard.example.test"));
 
-        // Cho phép đúng methods cần dùng từ browser.
+        // Allow only HTTP methods actually needed by browsers.
         policy.setAllowedMethods(
                 List.of("GET", "POST", "OPTIONS"));
 
-        // Headers mà frontend gửi; nếu tên CSRF custom, cập nhật.
+        // Headers sent by frontend; update if CSRF header name differs.
         policy.setAllowedHeaders(
                 List.of("Content-Type", "X-CSRF-TOKEN"));
 
-        // Browser cross-origin cần gửi session cookie.
+        // Cross-origin browsers need to attach session cookies.
         policy.setAllowCredentials(true);
 
-        // Browser JS được đọc một số response headers đã cho phép.
+        // Allow browser JS to read specific safe response headers.
         policy.setExposedHeaders(
                 List.of("Content-Disposition", "Retry-After"));
 
-        // Thời gian browser có thể cache kết quả preflight.
+        // Duration browsers may cache preflight results.
         policy.setMaxAge(600L);
 
         UrlBasedCorsConfigurationSource source =
@@ -760,16 +761,16 @@ public class ServletCorsPolicy {
 }
 ```
 
-**Giải thích ranh giới:**
+**Boundary breakdown:**
 
-- `allowedOrigins` là **origin cho browser script**, không phải danh sách mạng/IP khách được cấp quyền.
-- `allowCredentials(true)` cần được dùng thận trọng khi server thật dùng cookies/credentials; không kết hợp với wildcard `*`.
-- `allowedHeaders` có thể bao gồm `X-CSRF-TOKEN` để browser preflight thành công; **nó không cấp CSRF token hoặc tắt kiểm tra CsrfFilter**.
-- `exposedHeaders` quyết định JS ở allowed origin có thể đọc những headers bổ sung; `curl` không cần cấu hình expose.
-- `registerCorsConfiguration` giới hạn phạm vi áp dụng. Không đưa wildcard origin cho mọi path chỉ để frontend hoạt động.
-- `setMaxAge` là preflight cache duration, **không phải token expiry, session timeout hay response data cache**.
+- `allowedOrigins` restricts **browser script origins**, not client network/IP access permissions.
+- `allowCredentials(true)` must be paired with exact origins when cookies/credentials are used—never wildcard `*`.
+- `allowedHeaders` may list `X-CSRF-TOKEN` so preflights succeed; **it does not issue CSRF tokens or disable `CsrfFilter`**.
+- `exposedHeaders` lets JS on allowed origins read extra headers; `curl` reads them without configuration.
+- `registerCorsConfiguration` narrows path scope rather than opening wildcards everywhere just to make a frontend work.
+- `setMaxAge` is the preflight cache TTL, **not token expiry, session timeout, or response data caching**.
 
-### 17.2. Spring Security Servlet chain
+### 17.2. Spring Security Servlet Chain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -787,9 +788,9 @@ public class ServletCorsSecurity {
             throws Exception {
 
         return http
-                // Tích hợp Spring Security với CORS processor.
-                // Preflight hợp lệ được xử lý trước authn/authz
-                // của request nghiệp vụ.
+                // Integrate Spring Security with the CORS processor.
+                // Valid preflights run before authn/authz
+                // on business requests.
                 .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET,
@@ -803,26 +804,26 @@ public class ServletCorsSecurity {
                             .hasRole("DOCUMENT_EDITOR")
                         .anyRequest().denyAll())
                 .formLogin(login -> login.permitAll())
-                // Với browser session, giữ CSRF trên unsafe methods.
+                // With browser sessions, keep CSRF enabled for unsafe methods.
                 .csrf(Customizer.withDefaults())
                 .build();
     }
 }
 ```
 
-**Những giả định cần kiểm chứng:**
+**Assumptions to verify:**
 
-1. `/api/demo/private/*` bảo vệ loại endpoint download/read; vẫn cần owner/tenant check ở service.
-2. POST rename có CSRF token từ browser. Nếu CSRF bị từ chối, service không được thay dữ liệu.
-3. `.cors(Customizer.withDefaults())` dùng policy bean phù hợp, giúp xử lý preflight trước authentication. Request GET/POST **thực** vẫn chịu authorization/CSRF.
-4. `formLogin(...permitAll())` dành cho demo cookie-session. Trong ứng dụng SPA/API nhiều client cần quyết định authentication entry point, login redirects vs 401, session cookie/CORS policy.
-5. Spring Security có một số default response headers, nhưng **CSP không tự bật mặc định** chỉ vì có filter chain. Nếu cần CSP cho HTML frontend, cấu hình trên **server thực sự trả HTML**.
+1. `/api/demo/private/*` guards the download/read endpoint type; the service must still enforce owner/tenant checks.
+2. POST rename requires a browser CSRF token; if rejected, the service never mutates data.
+3. `.cors(Customizer.withDefaults())` picks up the policy bean so preflights run before authentication, while **real GET/POST requests** still pass authorization and CSRF.
+4. `formLogin(...permitAll())` fits a cookie-session demo; multi-client SPA/APIs need explicit entry points, 401 vs. login redirects, and compatible cookie/CORS rules.
+5. Spring Security emits some default headers, yet **CSP is not enabled automatically**; configure CSP on the **server actually returning HTML**.
 
-**Không sử dụng `.authorizeHttpRequests(... permitAll())` cho toàn `/api/**` chỉ vì “đã có CORS”.**
+**Never apply `.authorizeHttpRequests(... permitAll())` to `/api/**` just because "CORS is enabled."**
 
-### 17.3. Domain service bắt buộc kiểm tra document permission
+### 17.3. Domain Service Must Enforce Document Permissions
 
-Một contract nên rõ ràng:
+An explicit contract:
 
 ```java
 import java.util.UUID;
@@ -838,23 +839,23 @@ public interface DocumentAccessService {
 }
 ```
 
-Cấu trúc implementation sản phẩm:
+Production implementation flow:
 
 ```text
-UUID từ request
+UUID from request
     |
-Authenticated actor từ Spring Security
+Authenticated actor from Spring Security
     |
-Repository query theo documentId + verified tenant membership
+Repository query scoped by documentId + verified tenant membership
     |
 Access decision: owner/role/grant + document state
     |
-Đọc dữ liệu/đổi tên/ghi audit
+Read data / rename / write audit log
 ```
 
-**Không tin `tenantId`, `owner`, `role` hoặc `isAdmin` do client gửi** để làm điều kiện cho phép. Nếu user đoán được UUID của tenant khác, kết quả phải là 403/404 theo API policy và **không gọi storage với key của người khác**. Điều này độc lập với việc client có gửi `Origin` hay không.
+**Never trust `tenantId`, `owner`, `role`, or `isAdmin` sent by clients** as permission proof. If a user guesses another tenant's UUID, return 403/404 per policy and **never touch storage with another tenant's key**, regardless of whether `Origin` was sent.
 
-### 17.4. Controller nhận principal, không nhận origin làm identity
+### 17.4. Controller Takes `Principal`, Never `Origin` as Identity
 
 ```java
 import java.security.Principal;
@@ -907,25 +908,25 @@ public class ServletCorsDemoController {
 }
 ```
 
-Ở đây controller chỉ xác định principal từ Spring Security, còn **DocumentAccessService phải thực hiện authorization theo record**. Nếu service chỉ trả theo UUID mà không xét actor, việc thêm CORS/CSP không sửa được BOLA.
+Here the controller extracts the principal from Spring Security while **`DocumentAccessService` enforces record-level authorization**. If the service queries only by UUID without checking the actor, adding CORS or CSP will not stop BOLA.
 
-### 17.5. Header bảo mật của HTML frontend có thể nằm ở một server khác
+### 17.5. HTML Frontend Security Headers May Live on a Separate Server
 
-Nếu `dashboard.example.test` là một SPA được CDN phục vụ và `api.example.test` trả JSON, CSP của DocumentHub API JSON **không thay thế CSP trên HTML response từ CDN/dashboard origin**. Cần đặt:
+If `dashboard.example.test` is an SPA served from a CDN while `api.example.test` serves JSON, CSP on the JSON API **does not protect HTML pages served by the CDN/dashboard origin**. Place:
 
-- CSP, frame policy, secure cookies (nếu có), HSTS và cache policy ở đúng response/host.
-- CORS configuration ở API origin khi frontend thật sự cross-origin.
-- Authentication/authorization và body quotas ở API service.
-- Private cache settings trên CDN/gateway để không trả chéo user.
-- HTTPS/secure proxy configuration trên đường thực.
+- CSP, framing policies, secure cookies (if used), HSTS, and cache rules on the exact host/response serving HTML.
+- CORS configuration on the API origin when frontends are genuinely cross-origin.
+- Authentication/authorization and body quotas in the API service.
+- Private cache settings on CDNs/gateways so responses never leak across users.
+- HTTPS and secure proxy configs along the real network path.
 
-Đây là **một data-flow có nhiều owners**: frontend, backend và platform cần phối hợp, không chọn một nơi cấu hình rồi coi toàn bộ đã an toàn.
+This is a **multi-owner data flow**: frontend, backend, and platform must align rather than configuring one layer and assuming safety everywhere.
 
-## 18. MockMvc: kiểm tra CORS không thay role/CSRF
+## 18. MockMvc: Proving CORS Does Not Replace Roles or CSRF
 
-Với Spring Boot 3.4+/Spring Framework 6.2+ và `spring-security-test`, có thể dùng `@MockitoBean` để mock service. Test slice dưới đây gồm Controller, Servlet Security và CORS policy. Nó **không thay integration test với database thật** về owner/tenant.
+With Spring Boot 3.4+ / Spring Framework 6.2+ and `spring-security-test`, use `@MockitoBean` to mock the service. This slice exercises Controller, Servlet Security, and CORS policy—**it does not replace real-database integration tests** for owner/tenant logic.
 
-### 18.1. Một bộ test phân biệt bốn kết quả
+### 18.1. A Test Suite Separating Four Outcomes
 
 ```java
 import static org.mockito.Mockito.*;
@@ -1001,14 +1002,14 @@ class ServletCorsBoundaryTests {
             throws Exception {
 
         when(documents.readTitle(ID, "alice"))
-                .thenReturn("Tài liệu của Alice");
+                .thenReturn("Alice's Document");
 
         mvc.perform(get("/api/demo/private/" + ID)
                         .with(user("alice")
                                 .roles("DOCUMENT_READER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title")
-                        .value("Tài liệu của Alice"));
+                        .value("Alice's Document"));
 
         verify(documents).readTitle(ID, "alice");
     }
@@ -1037,7 +1038,7 @@ class ServletCorsBoundaryTests {
                                 .roles("DOCUMENT_EDITOR"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"title":"Bản mới"}
+                                {"title":"New Title"}
                                 """))
                 .andExpect(status().isForbidden());
 
@@ -1056,37 +1057,37 @@ class ServletCorsBoundaryTests {
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"title":"Bản mới"}
+                                {"title":"New Title"}
                                 """))
                 .andExpect(status().isNoContent());
 
         verify(documents).rename(
-                ID, "alice", "Bản mới");
+                ID, "alice", "New Title");
     }
 }
 ```
 
-**Ý nghĩa từng test:**
+**What each test proves:**
 
-- `approvedBrowserPreflightIsAllowed` chứng minh CORS processor chấp nhận browser preflight hợp lệ; nó **không cấp quyền sửa tài liệu**.
-- `deniedPreflightDoesNotCallBusinessService` chứng minh cấu hình hiện tại có thể trả 403 với Origin bị cấm. Một non-browser client có thể **bỏ header Origin hoặc giả origin được phép**, vì thế kết quả này **không phải authentication**.
-- `nativeLikeRequestWithoutOriginCanSucceedWithRights` cho thấy server có thể phục vụ request hợp lệ không mang Origin.
-- `forgedAllowedOriginDoesNotGrantMissingRole` chứng minh role check độc lập với allowlisted Origin.
-- `approvedOriginAndRoleDoNotBypassCsrf` chứng minh CORS allowlist không thay CSRF trên cookie-session POST.
-- `approvedOriginAndCsrfCanCallDomainService` mới cho phép gọi service; service vẫn phải tự xác minh owner/tenant.
+- `approvedBrowserPreflightIsAllowed` shows the CORS processor allows a valid browser preflight; it **does not grant edit permission**.
+- `deniedPreflightDoesNotCallBusinessService` shows the current setup returns 403 for a disallowed `Origin`. A non-browser client can **omit `Origin` or send an allowlisted one**, so this **is not authentication**.
+- `nativeLikeRequestWithoutOriginCanSucceedWithRights` shows valid requests without `Origin` still work.
+- `forgedAllowedOriginDoesNotGrantMissingRole` proves role checks operate independently of allowlisted `Origin`.
+- `approvedOriginAndRoleDoNotBypassCsrf` proves CORS allowlists do not replace CSRF on cookie-session POSTs.
+- `approvedOriginAndCsrfCanCallDomainService` lets the request reach the service, which must still check owner/tenant.
 
-### 18.2. Phạm vi và giới hạn kiểm thử
+### 18.2. Test Scope and Limitations
 
-- `@MockitoBean` tồn tại ở Spring Framework 6.2+; dự án dùng phiên bản cũ cần dùng annotation phù hợp.
-- `MockMvc` không chạy browser SOP hoặc browser CORS engine: nó chỉ kiểm tra **server response/filters**.
-- `with(user(...))` đặt user giả trong test framework, **không chứng minh cookie-session thật hoạt động ngoài mạng**.
-- Service bị mock nên không chứng minh owner/tenant DB; cần integration test document của Alice và Bob.
-- Để chứng minh browser không đọc disallowed cross-origin response, cần **browser integration** (Playwright/Selenium hoặc công cụ tương đương được phép).
-- Nếu thay `CorsConfigurationSource` hoặc có proxy chỉnh headers, test trên stack HTTP thực ở staging.
+- `@MockitoBean` requires Spring Framework 6.2+; adjust annotations on older versions.
+- `MockMvc` does not run browser SOP or browser CORS engines—it verifies only **server filters and responses**.
+- `with(user(...))` injects a mock user and **does not prove real cookie sessions work over the network**.
+- The service is mocked, so owner/tenant DB queries are untested here; add integration tests with Alice and Bob's data.
+- To prove browsers block disallowed cross-origin reads, run **browser integration tests** (Playwright/Selenium or equivalent).
+- If customizing `CorsConfigurationSource` or altering headers at proxies, test on the real staging HTTP stack.
 
-### 18.3. Một lỗi phổ biến khi chỉ test response header
+### 18.3. Common Mistake: Testing Only the CORS Response Header
 
-Nếu một test chỉ kiểm tra:
+Asserting only:
 
 ```java
 .andExpect(header().string(
@@ -1094,15 +1095,16 @@ Nếu một test chỉ kiểm tra:
         "https://dashboard.example.test"));
 ```
 
-mà không kiểm tra thiếu role/owner bị chặn, nó **không kiểm chứng bảo mật dữ liệu**. Header đúng chỉ là một điều kiện của browser integration, không phải bằng chứng authorization.
+without testing missing roles/ownership **does not verify data security**. A matching header is merely one browser-integration precondition, never proof of authorization.
 
-## 19. WebFlux/Reactive: CORS cùng nguyên tắc, API cấu hình khác Servlet
 
-Trong ứng dụng WebFlux, Spring Security dùng `ServerHttpSecurity` và `SecurityWebFilterChain`; CORS có Reactive `CorsConfigurationSource`. Không lấy Servlet `UrlBasedCorsConfigurationSource` từ sai package rồi mặc định nó hoạt động giống hệt.
+## 19. WebFlux/Reactive: Same CORS Principles, Different Config APIs
 
-Mẫu này dành cho **một ứng dụng WebFlux riêng**. Browser frontend vẫn ở `https://dashboard.example.test`, API ở `/api/reactive/**`, dùng cookie-session để minh họa CSRF.
+In WebFlux, Spring Security uses `ServerHttpSecurity` and `SecurityWebFilterChain`, paired with Reactive `CorsConfigurationSource`. Never import Servlet `UrlBasedCorsConfigurationSource` from the wrong package assuming identical behavior.
 
-### 19.1. Reactive CORS source
+This example is a **separate WebFlux application**. Browser frontend stays at `https://dashboard.example.test`, API lives under `/api/reactive/**`, using cookie sessions to demonstrate CSRF.
+
+### 19.1. Reactive CORS Source
 
 ```java
 import java.util.List;
@@ -1141,9 +1143,9 @@ public class ReactiveCorsPolicy {
 }
 ```
 
-`setAllowCredentials(true)` không phải authentication, mà là một phần browser CORS policy khi cookie credentials được dùng. Nếu API chỉ phục vụ bearer machine clients và không có browser UI cross-origin, có thể **không cần CORS cho use case đó**, nhưng vẫn cần JWT/mTLS/role/domain authorization.
+`setAllowCredentials(true)` is not authentication, merely part of browser CORS policy when cookies are used. If an API serves only bearer machine clients with no cross-origin browser UI, **CORS may be unnecessary there**, though JWT/mTLS/role/domain authorization remain mandatory.
 
-### 19.2. Reactive SecurityWebFilterChain
+### 19.2. Reactive `SecurityWebFilterChain`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1180,15 +1182,15 @@ public class ReactiveCorsSecurity {
 }
 ```
 
-Các điểm cần review giống Servlet:
+Review checklist mirrors Servlet:
 
-1. CORS cho phép cross-origin browser integration theo allowlist; **không cấp quyền với document**.
-2. CSRF được giữ cho unsafe cookie-session requests.
-3. `SecurityWebFilterChain` đòi role cho API routes, nhưng owner/tenant vẫn do domain service quyết định.
-4. Nếu login page/redirect/session cookies ở frontend origin khác API, phải điều chỉnh auth flow và test browser cross-origin cookie semantics; mẫu chỉ minh họa chain cơ bản.
-5. Không gọi blocking HTTP/DB/filesystem operations trực tiếp trên Reactor Netty event loop; CORS không ảnh hưởng tính blocking/non-blocking của downstream.
+1. CORS permits cross-origin browser integration per allowlist; **never grants document access**.
+2. CSRF stays enabled for unsafe cookie-session requests.
+3. `SecurityWebFilterChain` enforces route roles, while domain services check owner/tenant.
+4. If login pages, redirects, or cookies cross origins, adapt auth flows and test cross-origin cookie behavior; this sample shows only the core chain.
+5. Never run blocking HTTP/DB/filesystem I/O on the Reactor Netty event loop; CORS does not change downstream blocking behavior.
 
-### 19.3. Reactive service và controller
+### 19.3. Reactive Service and Controller
 
 ```java
 import java.util.UUID;
@@ -1261,13 +1263,13 @@ public class ReactiveCorsDemoController {
 }
 ```
 
-**Điều kiện quan trọng:** Service phải thực hiện permission check **trước data read/update** trong Publisher thật; principal phải đến từ reactive security context do framework cung cấp, không từ `X-User-ID` do client tự khai.
+**Crucial requirement:** The service must run permission checks **before reading or updating data** inside the real Publisher, taking the principal from the framework's reactive security context rather than a client-supplied `X-User-ID`.
 
-`Mono` là một mô hình thực thi Reactive, không phải cơ chế authorization. Một Publisher có thể bị subscribe muộn, retry hoặc cancel; phải quản lý side effects, storage handles và quotas đúng lifecycle.
+`Mono` is a reactive execution model, not an authorization check. Publishers can be subscribed late, retried, or canceled; manage side effects, storage handles, and quotas across that lifecycle.
 
-## 20. WebTestClient: xác minh CORS, role và CSRF trong WebFlux
+## 20. `WebTestClient`: Verifying CORS, Roles, and CSRF in WebFlux
 
-Dùng `WebTestClient` bind vào application context với `spring-security-test`. Mẫu dùng Spring Framework 6.2+/Boot 3.4+ cho `@MockitoBean`; với version khác cần điều chỉnh.
+Bind `WebTestClient` to the application context with `spring-security-test`. Examples use `@MockitoBean` (Spring Framework 6.2+ / Boot 3.4+); adjust for earlier versions.
 
 ```java
 import static org.mockito.Mockito.*;
@@ -1335,7 +1337,7 @@ class ReactiveCorsBoundaryTests {
     @Test
     void authorizedCallerWithoutOriginCanRead() {
         when(documents.readTitle(ID, "alice"))
-                .thenReturn(Mono.just("Nội bộ"));
+                .thenReturn(Mono.just("Internal"));
 
         client.mutateWith(
                         mockUser("alice").roles("DOCUMENT_READER"))
@@ -1344,7 +1346,7 @@ class ReactiveCorsBoundaryTests {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
-                .jsonPath("$.title").isEqualTo("Nội bộ");
+                .jsonPath("$.title").isEqualTo("Internal");
 
         verify(documents).readTitle(ID, "alice");
     }
@@ -1375,7 +1377,7 @@ class ReactiveCorsBoundaryTests {
                         "https://dashboard.example.test")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
-                        {"title":"Bản mới"}
+                        {"title":"New Title"}
                         """)
                 .exchange()
                 .expectStatus().isForbidden();
@@ -1385,7 +1387,7 @@ class ReactiveCorsBoundaryTests {
 
     @Test
     void validCsrfAndRoleCallDomainService() {
-        when(documents.rename(ID, "alice", "Bản mới"))
+        when(documents.rename(ID, "alice", "New Title"))
                 .thenReturn(Mono.empty());
 
         client.mutateWith(
@@ -1397,47 +1399,47 @@ class ReactiveCorsBoundaryTests {
                         "https://dashboard.example.test")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
-                        {"title":"Bản mới"}
+                        {"title":"New Title"}
                         """)
                 .exchange()
                 .expectStatus().isNoContent();
 
-        verify(documents).rename(ID, "alice", "Bản mới");
+        verify(documents).rename(ID, "alice", "New Title");
     }
 }
 ```
 
-### 20.1. Giới hạn của WebTestClient bind-to-context
+### 20.1. Limitations of Context-Bound `WebTestClient`
 
-- Test chỉ kiểm tra **Reactive Spring Security + CORS integration + controller**.
-- Nó không chứng minh browser thật không thể đọc disallowed response theo SOP/CORS.
-- `mockUser` không thực hiện login/token validation thật qua một network server.
-- Mock service không chứng minh tenant/owner logic ở DB; cần domain integration test.
-- Nếu dùng `WebTestClient` qua server `RANDOM_PORT`/proxy thật, phải sử dụng authentication/session thật; test mutators gắn với mock server context không tự chuyển thành principal trên remote server.
-- Phải test cả những trường hợp parser/HTTP server chặn request trước khi WebFilter/Controller chạy, nhất là uploads lớn và proxy normalization.
+- Verifies only **Reactive Spring Security + CORS wiring + controller**.
+- Does not prove real browsers block disallowed cross-origin reads under SOP/CORS.
+- `mockUser` does not exercise real login or network token validation.
+- Mocking the service skips DB owner/tenant checks; add domain integration tests.
+- When hitting `RANDOM_PORT` / live proxies, use real authentication/sessions; context-bound mutators do not create principals on remote servers.
+- Also test cases where HTTP servers/parsers reject before WebFilters/controllers run, such as large uploads and proxy normalization.
 
-### 20.2. Kiểm thử CORS success không đủ để đóng security risk
+### 20.2. Passing CORS Tests Never Closes Data-Access Risk
 
-Dù preflight hợp lệ và response có:
+Even when preflight succeeds and the response includes:
 
 ```http
 Access-Control-Allow-Origin: https://dashboard.example.test
 Access-Control-Allow-Credentials: true
 ```
 
-server vẫn phải từ chối Alice khi cô ấy gửi UUID của Bob/tenant khác. Để chứng minh object authorization, dùng repository/service thực với dữ liệu hai tenants và verify không có protected bytes đi qua controller.
+the server must still reject Alice when she passes Bob's or another tenant's UUID. Prove object authorization with a real repository/service across two tenants, confirming zero protected bytes leave the controller.
 
-### 20.3. Khi client ngoài browser gửi Origin không hợp lệ
+### 20.3. When Non-Browser Clients Send Disallowed Origins
 
-Một `CorsWebFilter` hoặc CORS processor trong WebFlux **có thể chủ động trả 403** cho request mang Origin không được phép. Nhưng attacker/native client **có thể bỏ Origin hoặc khai một Origin allowlisted**, nên việc CORS component từ chối một request cụ thể **không biến Origin thành identity**.
+In WebFlux, `CorsWebFilter` or the CORS processor **may actively return 403** when a request carries a disallowed `Origin`. Still, attackers and native clients **can omit `Origin` or forge an allowlisted `Origin`**, so a CORS rejection never turns `Origin` into real identity.
 
-## 21. API Bearer-only hoặc machine-to-machine: CORS không phải giấy phép truy cập
+## 21. Bearer-Only or Machine-to-Machine APIs: CORS Is Not an Access Pass
 
-Một backend có thể phục vụ cả browser-session frontend và machine clients. Nếu một route **chỉ dành cho machine/mobile client dùng Bearer token chủ động gửi**, không sử dụng cookie hoặc HTTP Basic credentials được browser tự gắn, có thể phân tách security chain theo **credential model**.
+A backend can serve both browser-session frontends and machine clients. When a route serves **only machine/mobile clients sending explicit Bearer tokens** without browser-attached cookies or HTTP Basic credentials, you can isolate its security chain by **credential model**.
 
-### 21.1. Servlet security chain cho Bearer API
+### 21.1. Servlet Security Chain for a Bearer API
 
-Đoạn dưới là **cấu hình minh họa cho ứng dụng có Resource Server JWT đã được cung cấp `JwtDecoder`/issuer config**; nó không được copy bên cạnh một catch-all chain khác mà không kiểm tra matcher order.
+Illustrative configuration for an app with a JWT Resource Server configured with `JwtDecoder`/issuer; never drop this next to another catch-all chain without checking `@Order` and matchers.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1469,23 +1471,23 @@ public class MachineApiSecurity {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS))
-                // Chỉ trong scope Bearer-only không ambient cookie auth.
+                // Strictly within Bearer-only scope with no ambient cookie auth.
                 .csrf(csrf -> csrf.disable())
                 .build();
     }
 }
 ```
 
-**Các điều kiện không được bỏ qua:**
+**Conditions you must not ignore:**
 
-- Token phải được xác minh signature/issuer/audience/expiry và scopes theo Resource Server/threat model; authorization theo resource cụ thể vẫn thuộc domain.
-- Từ “machine” trong route không tự làm token an toàn. Client phải bảo vệ credential và sử dụng TLS/hostname validation.
-- `STATELESS` không có nghĩa server không xử lý mọi cookie ở ứng dụng; cần xác minh không có cơ chế ambient credential khác đang cho phép trên matcher này.
-- CSRF tắt **chỉ cho phạm vi đã review**, không tắt toàn browser-session chain.
-- CORS có thể không cần cho machine-only route; nếu đồng thời muốn browser SPA gọi nó, phải review browser authentication/CSRF policy, không mở wildcard origin vì SDK gặp lỗi.
-- Spring Security còn cần một chain khác bảo vệ các routes ngoài `/api/machine/**`; tránh matcher gaps. Không gộp config `MachineApiSecurity` với demo `ServletCorsSecurity` mà không chủ động thiết kế `@Order`.
+- Verify token signatures, issuer, audience, expiry, and scopes per Resource Server threat model; resource authorization still lives in the domain.
+- Naming a route `/machine/` does not make tokens safe; clients must protect credentials and verify TLS/hostnames.
+- `STATELESS` does not mean cookies are ignored everywhere in the app; confirm no ambient credentials work on this matcher.
+- Disable CSRF **strictly within the reviewed scope**, never on the browser-session chain.
+- Machine-only routes may not need CORS; if a browser SPA later calls them too, review browser auth/CSRF rather than opening wildcard origins because an SDK failed.
+- Spring Security still needs another chain covering routes outside `/api/machine/**`; avoid matcher gaps, and design `@Order` explicitly if combining with `ServletCorsSecurity`.
 
-### 21.2. WebFlux Bearer-only tương ứng
+### 21.2. Equivalent WebFlux Bearer-Only Chain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1523,364 +1525,364 @@ public class ReactiveMachineApiSecurity {
 }
 ```
 
-Reactive code là phương án độc lập với Servlet. Thêm catch-all `SecurityWebFilterChain` cho những routes còn lại, và test matcher order với toàn bộ authentication mechanisms thực tế.
+Reactive configuration stands independently of Servlet. Add a catch-all `SecurityWebFilterChain` for remaining routes and test matcher ordering across all active authentication mechanisms.
 
-### 21.3. Đừng “sửa” lỗi 401 bằng cách thêm Access-Control-Allow-Origin
+### 21.3. Never "Fix" 401 by Adding `Access-Control-Allow-Origin`
 
-Nếu non-browser SDK thiếu Bearer token hoặc token sai, kết quả `401` từ API là hợp lý bất kể `Access-Control-Allow-Origin`. Thêm CORS allowlist không biến token invalid thành valid. Với browser fetch, một CORS error có thể **che khuất** underlying 401/403 khiến frontend chỉ thấy network error; cần xem server logs/DevTools và xử lý cả CORS **và** authentication ở đúng tầng.
+If a non-browser SDK sends a missing or invalid Bearer token, `401` is expected regardless of `Access-Control-Allow-Origin`. Adding a CORS allowlist never turns an invalid token into a valid one. In browser fetches, a CORS error can **mask** an underlying 401/403 so the frontend sees only a network failure; inspect server logs and DevTools and fix both CORS **and** authentication at their respective layers.
 
-## 22. Những lớp bảo vệ mà server phải thực thi dù client bỏ qua mọi header
+## 22. Controls Servers Must Enforce Even If Clients Ignore Every Header
 
-| Nguy cơ từ non-browser client | Primary server-side control | Tầng thực hiện | Test/invariant |
+| Non-Browser Client Threat | Primary Server-Side Control | Enforcing Layer | Test / Invariant |
 | --- | --- | --- | --- |
-| Gọi API không có identity | Authentication: JWT/API key/mTLS/session theo model | Gateway/Spring Security | Thiếu hoặc sai credential không vào service |
-| Có token nhưng thiếu quyền thao tác | Scope/role/method authorization | Security chain/service | 403, mutation không xảy ra |
-| Đọc document tenant khác | Object/tenant authorization | Service/repository | Không đọc/trả private data dù UUID hợp lệ |
-| Client tự khai `X-User-ID`/`Origin` | Không tin header làm identity | Auth/token validation | Header giả không cấp quyền |
-| Injection trong SQL/filter | Parameter binding, allowlist identifiers | Repository/DB | Input không trở thành SQL syntax |
-| Đọc file bằng `?path=...` | Server-generated storage key, path containment | File service/OS | Không mở file ngoài root |
-| Backend fetch URL do caller chọn | Fixed destination/allowlist, connect-time IP/egress rules | HTTP client/network | Không kết nối private/metadata destinations |
-| Một request quá lớn | Request/part/field/body limits | Ingress/server/parser | 413 hoặc đóng kết nối trước commit |
-| Nhiều request hợp lệ quá nhanh | Rate/quota/concurrency | Gateway/service/worker | 429/503 và không tăng công việc vô hạn |
-| DDoS phân tán | Edge/network mitigation, load shedding | CDN/WAF/ingress | Backend được bảo vệ trong tải cho phép |
-| Replay webhook | Signature, timestamp/nonce, idempotency | Webhook/service | Cùng event không nhân đôi side effect |
-| Credential leak | TLS, secret storage, rotation, no secret logging | Platform/client/server | Không truyền plain text/ghi secret trong logs |
-| Dữ liệu nhạy cảm bị cache chéo user | Private response caching policy và cache key | API/CDN/gateway | Caller B không nhận response của A |
-| Bot tải file hàng loạt | Per-actor bandwidth/byte quotas | API/storage/edge | Bytes/time được cap |
-| Parser độc hại dẫn đến CPU exhaustion | Content validation, worker sandbox, CPU/time/expanded-byte limits | Worker | File nhỏ không tạo công việc vô hạn |
+| Calls API with no identity | Authentication: JWT/API key/mTLS/session per model | Gateway / Spring Security | Missing/invalid credential never enters service |
+| Valid token lacking operation rights | Scope/role/method authorization | Security chain / service | 403; no mutation occurs |
+| Reads another tenant's document | Object/tenant authorization | Service / repository | Zero private data returned even with valid UUID |
+| Forges `X-User-ID` / `Origin` | Never trust headers as identity | Auth / token validation | Forged headers grant zero privilege |
+| SQL / filter injection | Parameter binding, identifier allowlists | Repository / DB | Input never turns into SQL syntax |
+| Reads files via `?path=...` | Server-generated storage keys, path containment | File service / OS | Never opens files outside root |
+| Forces backend to fetch arbitrary URL | Fixed destinations / allowlists, connect-time IP/egress rules | HTTP client / network | Never dials private or metadata IPs |
+| Single oversized request | Request/part/field/body caps | Ingress / server / parser | 413 or socket closed before commit |
+| Flood of valid requests | Rate, quota, and concurrency caps | Gateway / service / worker | 429/503; work does not grow unbounded |
+| Distributed DoS | Edge/network mitigation, load shedding | CDN / WAF / ingress | Backend stays within capacity |
+| Webhook replay | Signatures, timestamps/nonces, idempotency | Webhook / service | Duplicate events do not duplicate side effects |
+| Credential leakage | TLS, secret storage, rotation, no secret logging | Platform / client / server | Never sent plaintext or logged |
+| Sensitive responses cached across users | Private caching rules and auth-scoped cache keys | API / CDN / gateway | Caller B never receives Caller A's response |
+| Bot mass-downloads files | Per-actor bandwidth and byte quotas | API / storage / edge | Bytes/time stay capped |
+| Malicious parser CPU exhaustion | Content validation, worker sandboxes, CPU/time/expanded-byte caps | Worker | Small files never cause unbounded work |
 
-**CORS là một lớp bổ sung cho browser clients, không xuất hiện trong cột primary cho việc xác minh quyền truy cập dữ liệu của arbitrary HTTP clients.**
+**CORS is an additional layer for browser clients, never a primary control governing arbitrary HTTP clients' access to data.**
 
-### 22.1. TLS cũng cần server-side enforcement
+### 22.1. TLS Also Needs Server-Side Enforcement
 
-`Strict-Transport-Security` chỉ giúp HSTS-aware clients hành động đúng hơn. Để ngăn HTTP plaintext ở tầng mạng:
+`Strict-Transport-Security` only guides HSTS-aware clients. To stop plaintext HTTP at the network layer:
 
-- Triển khai HTTPS trên public endpoints, không phục vụ credentials qua HTTP.
-- Verify cert/hostname trong Java/mobile clients; không tắt xác thực TLS khi bị lỗi CA.
-- Với internal traffic, đánh giá TLS/mTLS và IP/network controls phù hợp.
-- Không cho backend origin lộ trên một cổng HTTP public khác để bypass gateway.
-- Xác định đúng hops của CDN/proxy: browser-to-edge và edge-to-backend có thể là **hai kết nối riêng**.
+- Enforce HTTPS on public endpoints; never serve credentials over plain HTTP.
+- Verify server certificates and hostnames in Java and mobile clients; never disable TLS verification on CA errors.
+- For internal traffic, enforce TLS/mTLS and network controls where warranted.
+- Never expose backend origins on a secondary public HTTP port bypassing the gateway.
+- Account for CDN/proxy hops: browser-to-edge and edge-to-backend are **two distinct connections**.
 
-### 22.2. Không dùng IP allowlist hoặc request headers làm thay token auth
+### 22.2. Never Replace Token Auth with IP Allowlists or Request Headers
 
-IP filtering có thể hữu ích ở network boundary do platform quản lý, nhưng NAT/shared IP và proxy forwarding gây hạn chế. `Origin`/`X-Forwarded-For`/`User-Agent` do client tùy chọn không phải credential. Kết hợp mTLS/token identity và authorization theo operation/resource khi cần bảo vệ dữ liệu.
+IP filtering helps at platform-managed network edges, yet NAT, shared IPs, and proxies limit it. Client-supplied `Origin`, `X-Forwarded-For`, and `User-Agent` are not credentials. Pair mTLS or token identity with operation/resource authorization to protect data.
 
-### 22.3. Server security vẫn cần bảo vệ khi client cố tình bỏ qua Retry-After
+### 22.3. Servers Must Still Enforce Limits When Clients Ignore `Retry-After`
 
-Một 429 với `Retry-After` hướng client hợp tác thực hiện backoff. Một bot có thể bỏ qua header và gửi tiếp. Cần **server-side limiter/queue caps/connection limits**; không dùng một header để thay việc từ chối request thật sự. Tương tự, client có thể bỏ qua `Content-Disposition` và tự lưu data; hạn chế quyền phải thực hiện trước khi gửi response.
+A `429` with `Retry-After` asks cooperative clients to back off. Bots can ignore it and keep firing. Enforce **server-side limiters, queue caps, and connection caps** instead of expecting a header to throttle traffic. Similarly, clients can ignore `Content-Disposition` and save bytes freely; enforce access checks before sending any response.
 
-## 23. Kiểm thử đối chứng: browser thật, curl và application logs
+## 23. Comparative Testing: Real Browsers, `curl`, and Application Logs
 
-Để chứng minh CORS không phải authorization, cần tạo một bộ test trên **môi trường có quyền và dữ liệu giả**.
+To prove CORS is not authorization, run a test suite in an **isolated environment with test accounts and dummy data**.
 
-### 23.1. Ma trận test theo client và credential
+### 23.1. Test Matrix by Client and Credential
 
-| Trường hợp | Browser JS có thể đọc response? | Server có nên cho đọc private data? |
+| Case | Can Browser JS Read Response? | Should Server Return Private Data? |
 | --- | --- | --- |
-| Allowed Origin + session/token hợp lệ + owner đúng | Có nếu CORS/credentials policy đúng | **Có** |
-| Allowed Origin + thiếu credential | CORS có thể pass nhưng HTTP auth có thể 401/redirect | **Không** |
-| Allowed Origin + credential đúng nhưng owner sai | CORS có thể pass, server phải 403/404 | **Không** |
-| Disallowed Origin + credential đúng | Browser JS không đọc được theo CORS; server CORS processor có thể trả 403 | Domain permission vẫn phải tồn tại độc lập |
-| curl không Origin + Bearer đúng + owner đúng | Không có browser-JS context | **Có**, nếu API contract cho phép |
-| curl không Origin + Bearer đúng + owner sai | Không có browser-JS context | **Không** |
-| curl tự đặt allowlisted Origin + không có credential | Không có browser-JS context | **Không** |
-| curl tự đặt allowlisted Origin + Bearer đúng nhưng scope sai | Không có browser-JS context | **Không** |
-| Cross-site browser POST cookie session thiếu CSRF | Browser có thể gửi loại request phù hợp rules | **Không được mutate** |
-| Mobile SDK gửi POST signed webhook | Không có browser-JS context | Theo signature/authorization/idempotency |
-| Browser ở origin đúng nhưng bị XSS | Browser có thể chạy dưới origin hợp lệ | Phải sửa XSS; CORS/CSRF không đủ |
+| Allowed Origin + valid session/token + valid owner | Yes if CORS/credentials policy matches | **Yes** |
+| Allowed Origin + missing credentials | CORS may pass, yet HTTP auth rejects (401/redirect) | **No** |
+| Allowed Origin + valid credential, wrong owner | CORS may pass; server must return 403/404 | **No** |
+| Disallowed Origin + valid credential | Browser JS blocked by CORS; server CORS processor may 403 | Domain permissions must still apply independently |
+| `curl` with no Origin + valid Bearer + valid owner | No browser-JS context | **Yes**, if API contract permits |
+| `curl` with no Origin + valid Bearer + wrong owner | No browser-JS context | **No** |
+| `curl` forging allowlisted Origin + no credentials | No browser-JS context | **No** |
+| `curl` forging allowlisted Origin + valid Bearer, wrong scope | No browser-JS context | **No** |
+| Cross-site browser POST with cookie session, missing CSRF | Browser may send eligible request types | **Must not mutate** |
+| Mobile SDK sending signed POST webhook | No browser-JS context | Governed by signature, authz, idempotency |
+| Browser on valid origin compromised by XSS | Runs under valid origin | Must fix XSS; CORS/CSRF are insufficient |
 
-**Chú ý:** Dấu “Browser có thể đọc” trong bảng chỉ là về khả năng browser-side CORS, **không cam kết server sẽ trả 2xx** nếu authentication/authorization/CSRF từ chối.
+**Note:** "Browser JS can read" reflects browser-side CORS behavior only, **not a guarantee the server returns 2xx** if authn/authz/CSRF rejects.
 
-### 23.2. Kiểm tra network request với curl
+### 23.2. Testing Network Requests with `curl`
 
-Trong staging, sau khi cấp một account/token test không chứa dữ liệu thật:
+In staging, using a test account/token with no real production data:
 
 ```bash
-# Không có Origin: kiểm tra server-side auth, status và body.
+# No Origin: tests server-side auth, status, and body.
 curl -i \
   -H "Authorization: Bearer $TEST_ACCESS_TOKEN" \
   "https://api.example.test/api/machine/catalog/42"
 
-# Origin giả: server không được coi giá trị này là identity.
+# Forged Origin: server must never treat this value as identity.
 curl -i \
   -H "Origin: https://dashboard.example.test" \
   -H "Authorization: Bearer $TEST_ACCESS_TOKEN" \
   "https://api.example.test/api/machine/catalog/42"
 
-# Credential thiếu/sai: không được cấp quyền nhờ Origin.
+# Missing/bad credentials: Origin alone must never grant access.
 curl -i \
   -H "Origin: https://dashboard.example.test" \
   "https://api.example.test/api/machine/catalog/42"
 ```
 
-Giá trị `$TEST_ACCESS_TOKEN` chỉ có trong môi trường test, tránh đặt token thật vào terminal history, CI artifact hoặc log. Với shell thực, đọc token từ secret store/biến môi trường theo cơ chế được tổ chức phê duyệt.
+Keep `$TEST_ACCESS_TOKEN` strictly in test environments, never in shell history, CI logs, or public artifacts. Load test tokens from approved secret stores or environment variables.
 
-### 23.3. Kiểm thử qua browser thật
+### 23.3. Testing with a Real Browser
 
-Dựng **hai origins do mình kiểm soát**:
+Host **two origins under your control**:
 
-- `https://dashboard.example.test`: được CORS allowlist.
-- `https://untrusted.example.test`: không được CORS allowlist.
+- `https://dashboard.example.test`: CORS-allowlisted.
+- `https://untrusted.example.test`: not CORS-allowlisted.
 
-Thực hiện `fetch` từ từng origin tới API staging và kiểm tra:
+Issue `fetch` calls from each origin to the staging API and observe:
 
-1. Request được gửi hay bị preflight ngăn trước?
-2. Server có nhận/ghi log request nghiệp vụ hay chỉ preflight?
-3. Browser có cho JavaScript đọc response không?
-4. Nếu POST mang cookie session, CSRF có từ chối khi thiếu token không?
-5. Response 401/403/413/429 đến từ Spring, gateway hay CORS processor?
-6. Khi JavaScript không đọc được response, **business state có bị thay đổi hay không**?
-7. Với allowed Origin, một user không đủ quyền vẫn không đọc được record tenant khác?
-8. Cookie `Secure`/`SameSite`/`HttpOnly` được gửi theo contract không?
-9. Có response nào bị CDN/shared cache đưa chéo user không?
-10. CSP của **trang frontend HTML** có chặn unsafe code và không phá app?
+1. Was the request sent, or blocked earlier by preflight?
+2. Did the server receive/log a business request or only the preflight?
+3. Did the browser allow JavaScript to read the response?
+4. On cookie-session POSTs missing CSRF tokens, did CSRF reject them?
+5. Did 401/403/413/429 originate from Spring, the gateway, or the CORS processor?
+6. When JavaScript could not read the response, **did business state change anyway?**
+7. From an allowed Origin, is an under-privileged user still blocked from reading another tenant's records?
+8. Are `Secure`/`SameSite`/`HttpOnly` cookies attached per contract?
+9. Could any CDN or shared cache cross-serve responses between users?
+10. Does CSP on the **frontend HTML page** block unsafe scripts without breaking the UI?
 
-### 23.4. Đừng dùng curl để tuyên bố đã test CSP/iframe
+### 23.4. Never Claim `curl` Tested CSP or Framing
 
-`curl -I` có thể kiểm tra header được **phát ra**, không chứng minh browser **thực thi** CSP hay frame policy. Muốn kiểm tra CSP, dùng browser tests và kiểm tra cả scripts hợp lệ/bị chặn; muốn kiểm tra frame-ancestors, dùng trang test nhúng iframe. Ngược lại, browser test không thay Redis rate multi-node tests hoặc network ACL integration tests.
+`curl -I` shows that headers were **emitted**, not that browsers **enforce** CSP or framing rules. Test CSP in browsers with both allowed and blocked scripts, and test `frame-ancestors` using a test iframe page. Conversely, browser tests do not replace multi-node Redis rate tests or network ACL integration tests.
 
-### 23.5. Test thực hiện sai quyền bằng hậu quả, không chỉ status
+### 23.5. Verify Unauthorized Requests by Side Effects, Not Just Status
 
-Với tài liệu thuộc tenant `beta`, test Alice tenant `acme` phải kiểm tra:
+For a document belonging to tenant `beta`, testing Alice in tenant `acme` must assert:
 
-- Không có private data/body trong response.
-- Không có storage key của `beta` được mở.
-- Không ghi audit/mutation như một lần thành công.
-- Không có dữ liệu được đưa vào CDN/shared cache.
-- Với async job, không enqueue công việc thay đổi file tenant khác.
+- Zero private bytes/body in the response.
+- Tenant `beta`'s storage key was never opened.
+- Zero success audit entries or mutations recorded.
+- Zero private data written into CDN/shared caches.
+- No async jobs enqueued touching another tenant's files.
 
-Một 403 đúng là quan trọng nhưng **chưa đủ** nếu side effect đã xảy ra trước khi bị từ chối.
+A `403` status is important yet **insufficient** if side effects ran beforehand.
 
-## 24. Chẩn đoán lỗi CORS/headers theo ranh giới
+## 24. Diagnosing CORS/Header Issues by Boundary
 
-| Hiện tượng | Diễn giải đúng | Nơi kiểm tra |
+| Symptom | Accurate Interpretation | Where to Check |
 | --- | --- | --- |
-| Browser DevTools báo CORS blocked | Browser không được đọc response hoặc preflight thất bại | Origin/method/headers/credentials, API CORS config |
-| curl không Origin nhận 200 nhưng browser cross-origin bị block | Browser SOP/CORS khác native client | CORS intended, **không** tự kết luận API lộ nếu auth đúng |
-| curl gửi Origin lạ nhận 403 | Server CORS processor có thể từ chối request đó | CORS processor; không coi Origin là identity |
-| curl giả Origin hợp lệ cũng qua CORS | Origin text không chứng minh browser nguồn gốc | Authentication/token/scope |
-| Browser CORS allowed nhưng GET trả 403 | Resource/role không đủ hoặc policy khác | Security chain + domain authorization |
-| Browser POST allowed Origin nhưng 403 | Có thể thiếu CSRF token hoặc role | `CsrfFilter`/`CsrfWebFilter`, session, service |
-| OPTIONS preflight trả 401 | Security kiểm tra auth trước CORS hoặc route mismatch | CORS integration/filter order |
-| OPTIONS preflight pass nhưng POST thất bại | Preflight chỉ là browser transport check | Authn/authz/CSRF/body validation |
-| `Access-Control-Allow-Origin: *` với credentials | Browser credentialed CORS sẽ không chấp nhận | Exact allowlist/credentials policy |
-| Origin `null` được allow quá rộng | Opaque origins có thể tới từ sandbox/file contexts | Review policy, tránh cho `null` như trusted actor |
-| CORS headers có trong JSON nhưng frontend CSP thiếu | CSP phải ở HTML response/đúng origin | CDN/frontend server |
-| curl thấy CSP nhưng vẫn đọc body | CSP không phải native HTTP authorization | API authn/authz đúng chưa? |
-| Java WebClient gọi metadata dù CSP connect-src self | Backend không chịu browser CSP | SSRF/egress |
-| HSTS xuất hiện trong curl nhưng HTTP vẫn truy cập được | HSTS không cưỡng chế transport của mọi client | TLS terminator, public HTTP policy |
-| Private data vẫn lưu trong logs dù Referrer-Policy strict | Referrer policy không xóa URL/logs | URL design, secret redaction |
-| HTTP response có Cache-Control no-store nhưng dữ liệu lộ từ CDN | Shared caching/config sai hoặc caller đã được gửi bytes | CDN cache keys, authorization, origin policies |
-| `X-Content-Type-Options: nosniff` nhưng file vẫn độc hại | MIME sniffing khác malware scanning | Upload validator/scanner, safe serving |
-| WebSocket kết nối từ site khác | CORS fetch settings không tự xử lý WS | Handshake Origin, cookies, auth, message auth |
-| SSE bị 403 từ browser nhưng native client đọc được | CORS/browser credential behavior khác | Stream auth, CORS, active connections |
-| Browser 429 sau quá nhiều requests | Rate limiting của server/gateway | Rate policy, Retry-After, quotas |
-| Browser 413 khi upload | Vượt body/file/part policy, không phải CORS | Ingress/container/multipart parser |
-| Non-browser nhận 401 với token sai | Resource server xác thực đúng | Issuer/audience/expiry/signature, credentials |
-| Một client tự gửi `Sec-Fetch-Site: same-origin` và lấy được dữ liệu | Fetch Metadata không phải auth | Authentication/authorization trước private data |
+| Browser DevTools reports CORS blocked | Browser refused JS read or preflight failed | Origin/method/headers/credentials, API CORS config |
+| `curl` without Origin gets 200 while cross-origin browser blocks | Browser SOP/CORS differs from native clients | Expected CORS behavior; **do not** assume API is exposed if auth is solid |
+| `curl` with unknown Origin gets 403 | Server CORS processor rejected that request | CORS processor; never mistake `Origin` for identity |
+| `curl` forging valid Origin passes CORS | Plaintext `Origin` does not prove browser origin | Authentication, tokens, and scopes |
+| Browser CORS succeeds, yet GET returns 403 | Missing resource/role permission or other policy | Security chain + domain authorization |
+| Browser POST on allowed Origin gets 403 | Missing CSRF token or insufficient role | `CsrfFilter`/`CsrfWebFilter`, session, service |
+| OPTIONS preflight returns 401 | Security ran auth before CORS, or route mismatch | CORS integration and filter order |
+| OPTIONS preflight passes, yet POST fails | Preflight is only a browser transport check | Authn/authz/CSRF/body validation |
+| `Access-Control-Allow-Origin: *` with credentials | Browsers reject credentialed wildcard CORS | Exact allowlist + credentials policy |
+| Origin `null` allowed too broadly | Opaque origins can come from sandbox/file contexts | Review policy; avoid trusting `null` |
+| CORS headers exist on JSON, yet frontend lacks CSP | CSP must sit on HTML responses at the HTML origin | CDN / frontend server |
+| `curl` sees CSP yet still reads body | CSP is not native HTTP authorization | Verify API authn/authz |
+| Java `WebClient` hits metadata despite `connect-src 'self'` | Backend is not bound by browser CSP | SSRF / egress controls |
+| HSTS appears in `curl`, yet plain HTTP still responds | HSTS does not force every client's transport | TLS terminator and public HTTP policy |
+| Private data hits logs despite strict `Referrer-Policy` | Referrer policy does not scrub URLs or logs | URL design and secret redaction |
+| Response has `Cache-Control: no-store`, yet CDN leaks it | Shared cache misconfiguration or caller already got bytes | CDN cache keys, authorization, origin policies |
+| `X-Content-Type-Options: nosniff` present, yet file is malicious | MIME sniffing checks differ from malware scanning | Upload validator/scanner and safe serving |
+| WebSocket connects from another site | Fetch CORS settings do not govern WebSockets | Handshake Origin, cookies, auth, message authz |
+| SSE gets 403 in browser while native client reads it | Browser CORS/credential rules differ | Stream auth, CORS, active connections |
+| Browser receives 429 after burst | Server/gateway rate limit triggered | Rate policies, `Retry-After`, quotas |
+| Browser receives 413 on upload | Exceeded body/file/part limits, not CORS | Ingress/container/multipart parser |
+| Non-browser receives 401 on bad token | Resource server properly validated token | Issuer/audience/expiry/signature and credentials |
+| Client sending `Sec-Fetch-Site: same-origin` reads data | Fetch Metadata is not auth | Enforce authn/authz before private data |
 
-### 24.1. Chuỗi điều tra 10 bước
+### 24.1. 10-Step Investigation Chain
 
-1. **Client là gì?** Browser tab, WebView, native SDK, curl, proxy cache, webhook hay Java WebClient?
-2. **Hành vi thực sự bị chặn là gì?** Network request, server operation hay JavaScript đọc response?
-3. **URL/method và Origin/Site khác nhau ra sao?** Không nhầm same-site với same-origin.
-4. **Có preflight không?** Browser gửi OPTIONS hay request là simple request? Cấu hình method/header/credentials đúng?
-5. **Server đã xác thực caller không?** Cookie session, Bearer, Basic, mTLS hay chữ ký webhook?
-6. **Có quyền đúng tài nguyên không?** Owner/tenant/record state; đừng chỉ kiểm tra role ở URL.
-7. **Có unsafe browser state change không?** CSRF token và cookie policy; CORS pass không thay CSRF.
-8. **Header nào được client nào thực thi?** CSP/frames/browser vs HTTP caches/SDKs.
-9. **Proxy/CDN có thay đổi không?** Cache, TLS/redirects, trusted headers, direct-to-origin route.
-10. **Bằng chứng test ở tầng nào?** Browser engine, MockMvc/WebTestClient, network client, DB/storage integration hay load test?
+1. **What is the client?** Browser tab, WebView, native SDK, `curl`, proxy cache, webhook, or Java `WebClient`?
+2. **What was actually blocked?** Network request, server execution, or JavaScript reading the response?
+3. **How do URL/method and Origin/Site compare?** Never confuse same-site with same-origin.
+4. **Did preflight run?** Did the browser send OPTIONS or a simple request? Are methods/headers/credentials configured?
+5. **Did the server authenticate the caller?** Cookie session, Bearer, Basic, mTLS, or webhook signature?
+6. **Is the caller authorized for that specific resource?** Owner, tenant, and state—not merely URL roles.
+7. **Is it an unsafe browser state change?** Check CSRF tokens and cookie policies; passing CORS does not replace CSRF.
+8. **Which header is enforced by which client?** Browser-only CSP/frames vs. HTTP caches/SDKs.
+9. **Did proxies/CDNs alter behavior?** Caching, TLS/redirects, trusted headers, or direct-to-origin paths.
+10. **At which layer is test evidence?** Browser engine, MockMvc/WebTestClient, native network client, DB/storage integration, or load tests?
 
-### 24.2. Một vài quyết định sửa lỗi sai thường gặp
+### 24.2. Common Broken Fixes to Avoid
 
-- **“CORS blocked → thêm `*`”**: có thể mở response không cần thiết và vẫn không sửa authentication/CSRF.
-- **“Mobile app không gửi Origin → trả 403 mặc định”**: có thể phá API contract; nếu route dành cho mobile, dùng token/mTLS, không đòi browser identity giả.
-- **“API có CSP nên curl không đọc được JSON”**: CSP không cấm native HTTP clients.
-- **“Bật HSTS là đủ cho internal HTTP clients”**: cần TLS/hostname verification giữa các services.
-- **“Thêm Retry-After là đã rate limit”**: cần server-side counter/admission.
-- **“Bật Cache-Control no-store nghĩa là không ai lưu được”**: caller có thể lưu file đã nhận; phải authorize trước response.
-- **“Cho Origin trusted là tự xác thực”**: Origin có thể spoof ngoài browser và không thuộc về một principal cụ thể.
+- **"CORS blocked → add `*`":** exposes responses unnecessarily and still fails to fix auth/CSRF.
+- **"Mobile app sends no Origin → return 403 by default":** breaks valid non-browser APIs; use tokens/mTLS instead of requiring spoofable browser headers.
+- **"API has CSP so `curl` cannot read JSON":** CSP never restricts native HTTP clients.
+- **"Enabling HSTS secures internal HTTP calls":** enforce TLS and hostname verification between services.
+- **"Sending `Retry-After` implements rate limiting":** you need server-side counters and admission checks.
+- **"Setting `Cache-Control: no-store` stops anyone from saving data":** callers can save bytes they receive; authorize before responding.
+- **"Allowlisted Origin means authenticated":** `Origin` can be spoofed outside browsers and identifies no principal.
 
-## 25. Checklist review trước khi phát hành
+## 25. Pre-Release Review Checklist
 
-### 25.1. Ranh giới browser và CORS
+### 25.1. Browser and CORS Boundaries
 
-- [ ] Xác định rõ origin của **frontend HTML** và origin của API; không nhầm same-site với same-origin.
-- [ ] Mọi browser API cross-origin có exact allowed origins, allowed methods, allowed headers và credential policy được review.
-- [ ] Không phản chiếu Origin bất kỳ và không cấp credentialed CORS theo wildcard `*`.
-- [ ] Không đưa `Origin`, `Referer`, `Sec-Fetch-*` hoặc `User-Agent` vào vai trò authentication credential.
-- [ ] CORS preflight được xử lý trước authentication/authorization của request thực khi dùng Spring Security integration phù hợp.
-- [ ] Preflight success không làm route POST/PUT/PATCH/DELETE được `permitAll`.
-- [ ] Browser cookie-session unsafe methods có CSRF token đúng repository/handler; không tắt CSRF vì “API JSON”.
-- [ ] Chính sách SameSite/Secure/HttpOnly được thử nghiệm với site/origin và login/SSO flow thực.
-- [ ] `Vary: Origin` và preflight vary dimensions có hiệu lực khi responses phụ thuộc Origin.
-- [ ] Response private không bị CDN/shared cache trả chéo user; `Cache-Control` và auth-related cache keys được review.
-- [ ] Nếu frontend SPA ở một CDN/host riêng, CSP/frame policy được phát ở **HTML origin**, không chỉ JSON API.
+- [ ] Documented **HTML frontend** origins vs. API origins without confusing same-site and same-origin.
+- [ ] Every cross-origin browser API uses reviewed exact allowed origins, methods, headers, and credential policies.
+- [ ] Never reflect arbitrary `Origin`s or combine wildcard `*` with `allowCredentials(true)`.
+- [ ] `Origin`, `Referer`, `Sec-Fetch-*`, and `User-Agent` are never used as authentication credentials.
+- [ ] CORS preflights run before business authentication/authorization via Spring Security integration.
+- [ ] Preflight success never causes POST/PUT/PATCH/DELETE routes to become `permitAll`.
+- [ ] Cookie-session unsafe browser methods require CSRF tokens per repository/handler; CSRF is never disabled just for "JSON APIs."
+- [ ] `SameSite`/`Secure`/`HttpOnly` policies are tested with real site/origin topologies and login/SSO flows.
+- [ ] `Vary: Origin` and preflight vary headers are emitted whenever responses vary by `Origin`.
+- [ ] Private responses cannot cross-serve via CDN/shared caches; `Cache-Control` and auth-scoped cache keys are reviewed.
+- [ ] If an SPA lives on a separate CDN/host, CSP and frame policies are emitted on the **HTML origin**, not just the JSON API.
 
-### 25.2. Security response headers theo client/response class
+### 25.2. Security Response Headers by Client and Response Class
 
-- [ ] CSP bảo vệ HTML/browser execution context; đã sửa unsafe DOM sinks và contextual output encoding ở nguồn.
-- [ ] CSP có nonce/hash/policy hợp lệ khi cần; Report-Only và browser regression tests đã thực hiện.
-- [ ] `frame-ancestors`/X-Frame-Options khớp nhu cầu nhúng trang; không dùng `frame-src` thay `frame-ancestors`.
-- [ ] HSTS chỉ bật sau khi xác minh HTTPS/redirect và subdomain readiness; `includeSubDomains`/`preload` có kế hoạch vận hành.
-- [ ] TLS được enforce ở public edge và internal hops theo threat model, không dựa vào client tự áp HSTS.
-- [ ] `nosniff` và Content-Disposition được dùng phù hợp, nhưng upload/file vẫn có type/signature/scan policy.
-- [ ] `Referrer-Policy` phù hợp, đồng thời **không đặt token/secret vào URL**.
-- [ ] `Cache-Control` được chọn theo public/private/download responses, hiểu rằng non-browser caches cũng có thể tham gia.
-- [ ] CORP/COOP/COEP/Permissions-Policy chỉ bật khi có use case và đã test browser/resource compatibility.
-- [ ] Không ghi raw tokens, cookies, document paths hoặc private body vào response headers/logs.
-- [ ] Không dùng headers browser-only để tuyên bố non-browser clients bị cấm truy cập API.
+- [ ] CSP protects HTML/browser execution contexts alongside fixing unsafe DOM sinks and contextual output encoding.
+- [ ] CSP uses valid nonces/hashes/policies where needed, tested via Report-Only and browser regression suites.
+- [ ] `frame-ancestors`/`X-Frame-Options` match embedding requirements; `frame-src` is not misused for `frame-ancestors`.
+- [ ] HSTS is enabled only after verifying HTTPS, redirects, and subdomain readiness, with an operational plan for `includeSubDomains`/`preload`.
+- [ ] TLS is enforced at public edges and internal hops per threat model rather than relying on client HSTS caches.
+- [ ] `nosniff` and `Content-Disposition` are set properly while uploads still enforce type/signature/scan policies.
+- [ ] `Referrer-Policy` fits privacy goals, and **tokens/secrets never appear in URLs**.
+- [ ] `Cache-Control` matches public, private, and download responses, accounting for non-browser caches.
+- [ ] CORP/COOP/COEP/`Permissions-Policy` are enabled only when justified and tested for browser/resource compatibility.
+- [ ] Raw tokens, cookies, internal paths, and private bodies never leak into response headers or logs.
+- [ ] Browser-only headers are never cited as blocking non-browser API callers.
 
-### 25.3. Server authorization, gateway và hạ tầng
+### 25.3. Server Authorization, Gateways, and Infrastructure
 
-- [ ] Request thiếu/invalid credential bị từ chối theo endpoint contract ngay cả khi Origin được allowlist.
-- [ ] Token validation có signature/issuer/audience/expiry/scopes phù hợp; mTLS/webhook signatures được kiểm tra khi áp dụng.
-- [ ] Owner/tenant/record state được kiểm tra trước DB query/storage read/update theo contract.
-- [ ] Route authorization không thay service-level object authorization.
-- [ ] Resource Server Bearer-only và cookie-session browser routes được tách theo threat model; tắt CSRF có scope rõ.
-- [ ] Không có private route mặc nhiên `permitAll` chỉ vì frontend bị CORS lỗi.
-- [ ] Server-to-server Java HTTP clients có TLS certificate verification, destination policy/SSRF controls.
-- [ ] WebSocket handshake/Origin, auth và message-level authorization được test riêng, không suy từ HTTP CORS.
-- [ ] SSE streams có authentication, authorization và active connection budgets.
-- [ ] Webhooks dùng signature/timestamp/replay/idempotency, không dùng Origin thay partner identity.
-- [ ] Ingress áp request-body/header/rate/connection/timeouts; app origin không public direct bypass gateway.
-- [ ] Trusted forwarded headers được sanitize/verified từ hạ tầng; không dùng raw `X-Forwarded-For` làm rate-limit identity.
-- [ ] Storage/download APIs không lộ dữ liệu khác tenant dù client biết ID hoặc object key.
-- [ ] Dữ liệu file lớn/ZIP/PDF có byte/CPU/concurrency budgets; header CSP không bảo vệ parser ở backend.
+- [ ] Requests with missing/invalid credentials fail per endpoint contract even when `Origin` is allowlisted.
+- [ ] Token validation checks signature, issuer, audience, expiry, and scopes; mTLS/webhook signatures are verified where used.
+- [ ] Owner, tenant, and record state are checked before DB reads/writes and storage access per contract.
+- [ ] Route authorization does not substitute for service-level object authorization.
+- [ ] Bearer-only Resource Server chains and cookie-session browser chains are cleanly separated; any CSRF opt-out is narrowly scoped.
+- [ ] No private route is marked `permitAll` merely to silence frontend CORS errors.
+- [ ] Server-to-server Java HTTP clients enforce TLS verification, destination policies, and SSRF controls.
+- [ ] WebSocket handshakes/`Origin`, auth, and message authorization are tested independently of HTTP CORS.
+- [ ] SSE streams enforce authentication, authorization, and active connection budgets.
+- [ ] Webhooks verify signatures, timestamps, replay protection, and idempotency rather than trusting `Origin`.
+- [ ] Ingress enforces request-body, header, rate, connection, and timeout limits; app origins are unreachable directly.
+- [ ] Trusted forwarded headers are sanitized/verified at ingress; raw `X-Forwarded-For` never keys rate limiters.
+- [ ] Storage/download APIs never leak cross-tenant files even if clients know IDs or object keys.
+- [ ] Large files/ZIPs/PDFs enforce byte, CPU, and concurrency budgets; CSP headers do not protect backend parsers.
 
-### 25.4. Kiểm thử và vận hành
+### 25.4. Testing and Operations
 
-- [ ] MockMvc chứng minh preflight hợp lệ nhưng missing role/CSRF vẫn bị chặn.
-- [ ] WebTestClient chứng minh behavior tương đương ở WebFlux và không làm mất role/object checks.
-- [ ] Test non-browser HTTP client **không có Origin** vẫn phải qua authn/authz.
-- [ ] Test non-browser client **tự đặt Origin allowlisted** không được cấp quyền nếu thiếu token/role.
-- [ ] Browser cross-origin test thực chứng minh JS không đọc disallowed response theo SOP/CORS.
-- [ ] Test cross-site unsafe request chứng minh không có mutation nếu thiếu/sai CSRF.
-- [ ] DB integration test chứng minh document tenant A không bị user tenant B đọc/update.
-- [ ] Test CDN cache: Alice/Bob không nhận body của nhau bất kể CORS headers.
-- [ ] TLS/HSTS/cookie/redirect tests chạy qua public ingress như production.
-- [ ] SSRF network tests xác minh connect-time deny của private/link-local/metadata destinations.
-- [ ] Test WebSocket/SSE/gRPC-Web nếu các protocol này được dùng.
-- [ ] Logs phân biệt CORS rejection, auth failure, CSRF failure, business deny, 413, 429 và server overload.
-- [ ] Metrics không gắn raw token/user/email đầy đủ làm labels cardinality cao.
-- [ ] Header/security config changes có owner, version, regression/rollback plan.
+- [ ] MockMvc proves valid preflights succeed while missing roles or CSRF are still blocked.
+- [ ] `WebTestClient` proves equivalent WebFlux behavior preserving role and object checks.
+- [ ] Non-browser tests **without `Origin`** still require full authn/authz.
+- [ ] Non-browser tests **forging an allowlisted `Origin`** still fail when missing tokens or roles.
+- [ ] Real browser cross-origin tests prove JS cannot read disallowed responses under SOP/CORS.
+- [ ] Cross-site unsafe request tests prove zero mutations occur when CSRF is missing/invalid.
+- [ ] DB integration tests prove Tenant A documents cannot be read or modified by Tenant B users.
+- [ ] CDN/cache tests confirm Alice and Bob never receive each other's bodies regardless of CORS headers.
+- [ ] TLS, HSTS, cookie, and redirect tests run through production-like public ingress.
+- [ ] SSRF network tests verify connect-time blocking of private, link-local, and metadata destinations.
+- [ ] WebSocket, SSE, and gRPC-Web are tested explicitly whenever used.
+- [ ] Logs distinguish CORS rejections, auth failures, CSRF failures, business denials, 413, 429, and server overload.
+- [ ] Metrics never attach raw tokens, user IDs, or full emails as high-cardinality labels.
+- [ ] Header and security configuration changes have owners, versions, regression tests, and rollback plans.
 
-## 26. Bài thực hành: browser không đọc được nhưng curl vẫn gọi được API?
+## 26. Practice Exercise: Browser Blocked from Reading, Yet `curl` Still Calls the API?
 
-**Bối cảnh:** DocumentHub được triển khai ở staging:
+**Context:** DocumentHub is deployed in staging:
 
 - Frontend: `https://dashboard.example.test`.
 - API: `https://api.example.test`.
-- API `GET /api/demo/public` trả trạng thái công khai.
-- API `GET /api/demo/private/{uuid}` trả tiêu đề document khi user có quyền.
-- API `POST /api/demo/private/{uuid}/rename` yêu cầu role `DOCUMENT_EDITOR` và CSRF token với browser session.
-- Native/mobile API `GET /api/machine/catalog/{id}` dùng Bearer token chủ động gửi.
-- File download có `Cache-Control: no-store` và `Content-Disposition: attachment`.
-- Một partner gửi inbound webhook với HMAC signature.
+- `GET /api/demo/public` returns public status.
+- `GET /api/demo/private/{uuid}` returns document titles to authorized users.
+- `POST /api/demo/private/{uuid}/rename` requires `ROLE_DOCUMENT_EDITOR` and a CSRF token for browser sessions.
+- Native/mobile API `GET /api/machine/catalog/{id}` uses explicitly attached Bearer tokens.
+- File downloads return `Cache-Control: no-store` and `Content-Disposition: attachment`.
+- A partner sends inbound webhooks with HMAC signatures.
 
-### 26.1. Các bước cần làm
+### 26.1. Steps to Complete
 
-1. **Vẽ data-flow**: browser/frontend CDN → ingress → Spring Security → domain service/DB/storage; bổ sung native client và webhook.
-2. **Ghi rõ origins** của frontend/API và giải thích site vs origin; chỉ ra client nào bị browser SOP/CORS ràng buộc.
-3. **Cấu hình CORS** cho `dashboard.example.test` trên các browser routes. Không mở wildcard credentials.
-4. **Tạo SecurityFilterChain** Servlet giữ CSRF cho browser cookie endpoints; route private yêu cầu roles và domain owner check.
-5. **Tạo SecurityWebFilterChain** tương đương trong ứng dụng WebFlux riêng.
-6. **Viết MockMvc tests**: approved preflight → pass; missing role → 403; thiếu CSRF → 403; native-like GET không Origin + role đúng → service được gọi.
-7. **Viết WebTestClient tests** cho các hành vi tương ứng trên Reactive.
-8. **Viết domain integration test** với Alice tenant `acme` và Bob tenant `beta`; Alice không đọc được file của Bob dù có role và đã CORS pass.
-9. **Dùng curl** gửi request không Origin, sau đó gửi Origin giả allowlisted; kiểm tra credential vẫn là yếu tố quyết định quyền.
-10. **Dùng browser thật** thử `fetch` từ origin được và không được duyệt; ghi lại CORS/preflight behavior và status từ server.
-11. **Thử POST cross-site** với session cookie hợp lệ nhưng thiếu CSRF token (trên hệ thống test được phép); khẳng định không mutate document.
-12. **Thêm Bearer Resource Server chain** chỉ áp trên `/api/machine/**`; thử token sai/thiếu scope/cross-tenant ID. Không bật CORS chỉ vì mobile client không có Origin.
-13. **Thử response headers**: CSP trên HTML frontend, frame-ancestors, HSTS qua public TLS ingress, nosniff/attachment với download. Chú thích header nào do browser thực thi.
-14. **Thử cache**: hai user tải hai tài liệu riêng; CDN/shared cache không được tráo response bất kể `Vary: Origin`.
-15. **Thử WebSocket/SSE** nếu app có realtime: kiểm tra handshake/stream authorization, không chỉ CORS.
-16. **Thử webhook** thiếu signature và signature hợp lệ nhưng replay; không dùng Origin để nhận diện partner.
-17. **Dùng network tests có kiểm soát** cho SSRF outbound và trusted proxy header spoofing, không kiểm thử trên hệ thống không được phép.
-18. **Viết báo cáo:** liệt kê mỗi threat, primary control ở ranh giới nào, secondary control, test proof và residual risk.
+1. **Diagram data flows:** browser/frontend CDN → ingress → Spring Security → domain service/DB/storage, plus native clients and webhooks.
+2. **Document origins** for frontend and API, distinguish site vs. origin, and list which clients are bound by browser SOP/CORS.
+3. **Configure CORS** for `dashboard.example.test` on browser routes without enabling wildcard credentials.
+4. **Build the Servlet `SecurityFilterChain`** keeping CSRF on browser cookie endpoints while private routes require roles and domain owner checks.
+5. **Build the equivalent `SecurityWebFilterChain`** in a separate WebFlux app.
+6. **Write MockMvc tests:** approved preflight → pass; missing role → 403; missing CSRF → 403; native-like GET without `Origin` + valid role → service invoked.
+7. **Write `WebTestClient` tests** for the equivalent Reactive behaviors.
+8. **Write domain integration tests** with Alice in tenant `acme` and Bob in tenant `beta`; Alice cannot read Bob's files even with matching roles and valid CORS.
+9. **Use `curl`** without `Origin` and then forging an allowlisted `Origin`; verify credentials still decide access.
+10. **Use a real browser** to run `fetch` from allowed and disallowed origins; record CORS/preflight behavior and server statuses.
+11. **Test cross-site POST** with a valid session cookie and missing CSRF token (in an authorized test environment); confirm zero document mutations.
+12. **Add a Bearer Resource Server chain** scoped to `/api/machine/**`; test bad tokens, missing scopes, and cross-tenant IDs without enabling CORS just because mobile omits `Origin`.
+13. **Inspect response headers:** CSP on frontend HTML, `frame-ancestors`, HSTS at public TLS ingress, `nosniff`/attachment on downloads; annotate which client enforces each.
+14. **Test caching:** two users fetch two private documents; CDN/shared caches must never swap responses regardless of `Vary: Origin`.
+15. **Test WebSocket/SSE** if realtime features exist: verify handshake/stream authorization beyond CORS.
+16. **Test webhooks** with missing signatures and replayed valid signatures without trusting `Origin` to identify partners.
+17. **Run controlled network tests** for outbound SSRF and trusted-proxy header spoofing strictly against authorized targets.
+18. **Write an assessment report:** list each threat, primary control layer, secondary control, test proof, and residual risk.
 
-### 26.2. Ma trận kết quả
+### 26.2. Result Matrix
 
-| Điều kiện test | Kết quả mong đợi |
+| Test Condition | Expected Result |
 | --- | --- |
-| Browser ở allowed origin, user đúng quyền | JS đọc được response hợp lệ theo CORS policy. |
-| Browser ở disallowed origin | JS không đọc response; server có thể từ chối sớm theo CORS processor. |
-| curl không Origin, thiếu token/role | Server không trả private data. |
-| curl tự khai Origin allowlisted, thiếu token/role | Server không trả private data. |
-| curl có Bearer hợp lệ và permission đúng, không Origin | Machine API hoạt động nếu contract cho phép. |
-| Bearer token hợp lệ nhưng document tenant khác | Server không trả bytes/metadata private. |
-| Browser POST thiếu CSRF token | Không mutate tài liệu; CORS pass không thay kiểm tra CSRF. |
-| CORS preflight OPTIONS hợp lệ | Thành công theo allowlist nhưng không gọi domain service. |
-| Response CSP/XFO hiện diện | Browser tests xác minh thực thi, không dùng curl làm bằng chứng duy nhất. |
-| HTML frontend không có CSP nhưng JSON API có | Kết quả được xem là **thiếu** CSP ở đúng HTML boundary. |
-| HSTS header có nhưng HTTP public vẫn phục vụ secrets | Cần sửa TLS/ingress, không coi HSTS đã giải quyết. |
-| `Cache-Control: no-store` trên private document | Cache policy phù hợp, nhưng download authorization vẫn bắt buộc. |
-| WebSocket mở từ site ngoài với cookie session | Chặn nếu Origin/handshake/authorization policy không cho phép. |
-| Webhook có Origin hợp lệ nhưng chữ ký sai | Bị từ chối. |
-| Java WebClient gọi URL nội bộ do attacker chọn | Bị chặn bởi destination/egress policy, không dựa vào CSP. |
+| Browser on allowed origin, authorized user | JS reads valid response per CORS policy. |
+| Browser on disallowed origin | JS cannot read response; server may also reject early via CORS processor. |
+| `curl` without Origin, missing token/role | Server returns zero private data. |
+| `curl` forging allowlisted Origin, missing token/role | Server returns zero private data. |
+| `curl` with valid Bearer and permissions, no Origin | Machine API succeeds per contract. |
+| Valid Bearer token, wrong tenant document | Server returns zero private bytes or metadata. |
+| Browser POST missing CSRF token | Document not mutated; passing CORS does not replace CSRF. |
+| Valid CORS preflight OPTIONS | Succeeds per allowlist without invoking domain service. |
+| Response CSP / XFO present | Browser tests verify enforcement rather than relying on `curl` alone. |
+| Frontend HTML lacks CSP while JSON API has it | Flagged as **missing** CSP at the HTML boundary. |
+| HSTS header sent while public HTTP serves secrets | Fix TLS/ingress; never treat HSTS as sufficient. |
+| `Cache-Control: no-store` on private document | Appropriate cache policy, yet download authorization remains mandatory. |
+| WebSocket opened cross-site with session cookie | Blocked if Origin/handshake/authorization rules disallow it. |
+| Webhook with valid Origin yet bad signature | Rejected. |
+| Java `WebClient` dials attacker-chosen internal URL | Blocked by destination/egress policy, not CSP. |
 
-### 26.3. Câu hỏi đánh giá năng lực
+### 26.3. Competency Check Questions
 
-Người học cần trả lời không chỉ “nên bật CORS hay không”, mà:
+Learners must answer beyond "should we enable CORS?":
 
-- **Nếu client không thực thi browser policy, server còn bảo vệ gì?**
-- **Nếu Origin được phép nhưng người gọi thiếu quyền, dữ liệu có được trả không?**
-- **Nếu browser không đọc được response, server có chắc chưa gây side effect không?**
-- **Nếu CSP/HSTS/nosniff có trên API JSON, chúng có bảo vệ đúng HTML/TLS/file boundary không?**
-- **Header nào có thể được HTTP caches/SDKs xử lý nên không thể coi mọi header là browser-only?**
-- **Bằng chứng nào đến từ browser thật, server integration và network deployment?**
+- **If the client ignores browser policies, what server controls still protect the API?**
+- **If `Origin` is allowed yet the caller lacks permissions, is data returned?**
+- **If the browser blocks JS from reading the response, is the server guaranteed free of side effects?**
+- **If CSP/HSTS/`nosniff` sit on a JSON API, do they protect the HTML, TLS, and file boundaries?**
+- **Which headers are acted on by HTTP caches or SDKs so we must not classify every header as browser-only?**
+- **Which evidence comes from real browsers, server integration, and network deployment?**
 
-**Đạt yêu cầu** khi người học nêu đúng trust boundary, primary mitigation và test invariant cho từng câu, thay vì chỉ kiểm tra một dòng `Access-Control-Allow-Origin`.
+**Passing criteria:** you identify the exact trust boundary, primary mitigation, and test invariant for each question instead of merely checking for one `Access-Control-Allow-Origin` header.
 
-## 27. Tổng kết
+## 27. Summary
 
-Năm kết luận quan trọng nhất:
+Five key takeaways:
 
-1. **CORS không phải authentication hay firewall cho non-browser clients.** Nó hướng đến browser SOP/cross-origin JS access. Một client ngoài browser có thể không gửi preflight, bỏ Origin hoặc tự khai Origin; server vẫn phải xác minh credentials và permission.
-2. **Response headers có nhiều mô hình thực thi khác nhau.** CSP, frame, nosniff, Referrer-Policy, CORP/COOP/COEP và Permissions-Policy chủ yếu dành cho browser contexts; HSTS có thể được HSTS-aware clients dùng; Cache-Control/Vary có ý nghĩa với HTTP caches; Retry-After/WWW-Authenticate có protocol-level semantics. Không gom tất cả thành “chỉ có tác dụng trong browser”.
-3. **Không được dùng CORS để thay CSRF hoặc domain authorization.** Browser có thể gửi một số request cross-origin dù JS không đọc được response. Cookie-session unsafe actions cần CSRF theo threat model; document/tenant access cần service-level checks.
-4. **Server-side controls phải độc lập với sự hợp tác của client.** Token validation, mTLS/signatures, role/scope/owner authorization, size/rate/concurrency quotas, TLS/egress và safe storage phải do server/hạ tầng cưỡng chế.
-5. **Kiểm thử đúng môi trường thực thi.** MockMvc/WebTestClient kiểm tra server filters; browser integration chứng minh SOP/CORS/CSP/frames; curl/native tests chứng minh non-browser contract; CDN/network/DB tests kiểm tra caching, TLS và business boundaries.
+1. **CORS is neither authentication nor a firewall for non-browser clients.** It governs browser SOP and cross-origin JS reads. Non-browser clients can skip preflight, omit `Origin`, or forge `Origin`; servers must still verify credentials and permissions.
+2. **Response headers have distinct enforcement models.** CSP, framing, `nosniff`, `Referrer-Policy`, CORP/COOP/COEP, and `Permissions-Policy` target browser contexts; HSTS may apply to HSTS-aware clients; `Cache-Control`/`Vary` govern HTTP caches; `Retry-After`/`WWW-Authenticate` carry protocol semantics. Never lump all headers together as "browser-only."
+3. **Never replace CSRF or domain authorization with CORS.** Browsers can still send certain cross-origin requests even when JS cannot read responses. Unsafe cookie-session actions need CSRF per threat model; document/tenant access needs service checks.
+4. **Server-side controls must not depend on client cooperation.** Token verification, mTLS/signatures, role/scope/owner authorization, size/rate/concurrency quotas, TLS/egress, and private storage must all be enforced by server and infrastructure.
+5. **Test in the actual enforcement environment.** MockMvc/WebTestClient test server filters; browser integration proves SOP/CORS/CSP/framing; `curl`/native tests verify non-browser contracts; CDN/network/DB tests prove caching, TLS, and business boundaries.
 
-Câu hỏi cuối cùng khi review một API:
+Final review question for any API:
 
-> **“Nếu người gọi viết HTTP request trực tiếp mà không có browser, không gửi preflight và không tuân CSP/HSTS/cookie hints, cơ chế phía server nào vẫn bảo đảm họ không thể làm điều không được phép?”**
+> **"If a caller writes raw HTTP requests without a browser, sends no preflight, and ignores CSP/HSTS/cookie hints, which server-side controls still stop them from doing anything unauthorized?"**
 
-Nếu không có câu trả lời cụ thể bằng authentication, authorization và kiểm soát tài nguyên/network, hệ thống đang đặt niềm tin quá lớn vào response headers.
+Without concrete answers rooted in authentication, authorization, and resource/network controls, the system is placing far too much trust in response headers.
 
-## Tài liệu tham khảo
+## References
 
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): cơ chế browser cross-origin, simple requests, preflight, credentials.
-- [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy): ranh giới origin và quyền JavaScript.
-- [MDN — Origin header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Origin): ý nghĩa của request Origin.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): browser cross-origin rules, simple requests, preflight, and credentials.
+- [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy): origin boundaries and JavaScript read restrictions.
+- [MDN — Origin header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Origin): semantics of the request `Origin` header.
 - [MDN — Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Origin): response CORS origin policy.
 - [MDN — Access-Control-Allow-Credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Credentials): credentialed CORS requirements.
-- [MDN — Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Expose-Headers): đọc response headers từ browser JS.
-- [MDN — Fetch Metadata request headers](https://developer.mozilla.org/en-US/docs/Glossary/Fetch_metadata_request_header): nguồn và ngữ cảnh browser fetch.
-- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): browser CSP scope và các directives.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security): HSTS và client support.
+- [MDN — Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Expose-Headers): reading response headers from browser JS.
+- [MDN — Fetch Metadata request headers](https://developer.mozilla.org/en-US/docs/Glossary/Fetch_metadata_request_header): browser fetch origin and context signals.
+- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): browser CSP scope and directives.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security): HSTS and client support.
 - [MDN — X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Frame-Options): framing protections.
 - [MDN — Cross-Origin Resource Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cross-Origin-Resource-Policy): browser resource loading constraints.
 - [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy): Referer privacy controls.
-- [HTTP Caching — RFC 9111](https://www.rfc-editor.org/rfc/rfc9111): HTTP cache semantics, Cache-Control và Vary.
-- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110): representations, authentication challenges và Retry-After.
-- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CorsConfigurationSource và preflight ordering.
+- [HTTP Caching — RFC 9111](https://www.rfc-editor.org/rfc/rfc9111): HTTP cache semantics, `Cache-Control`, and `Vary`.
+- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110): representations, authentication challenges, and `Retry-After`.
+- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): `CorsConfigurationSource` and preflight ordering.
 - [Spring Security — Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): Reactive CORS integration.
 - [Spring Framework — Web MVC CORS](https://docs.spring.io/spring-framework/reference/web/webmvc-cors.html): MVC CORS configuration.
 - [Spring Framework — WebFlux CORS](https://docs.spring.io/spring-framework/reference/web/webflux-cors.html): WebFlux CORS configuration.
-- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): unsafe browser requests và CSRF token.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): CsrfWebFilter.
-- [Spring Security — Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): CSP/HSTS/frame/nosniff và defaults.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): unsafe browser requests and CSRF tokens.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`.
+- [Spring Security — Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): CSP/HSTS/framing/`nosniff` and defaults.
 - [Spring Security — Reactive Security Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): Reactive security headers.
-- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): role và route authorization.
+- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): role and route authorization.
 - [Spring Security — OAuth2 JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): Bearer token validation.
 - [Spring Security — MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): Servlet security tests.
 - [Spring Security — WebTestClient Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): Reactive security tests.
-- [OWASP — Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): phân biệt CSRF và CORS.
-- [OWASP — HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html): security header roles và pitfalls.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny-by-default, least privilege, object access.
-- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): API authn/authz, tokens và response design.
-- [OWASP — WebSocket Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html): handshake/Origin, message-level auth và resource limits.
-- [OWASP — Server-Side Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): outbound destination/egress policies.
-- [OWASP — API Security: Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): role vs owner/tenant permission.
+- [OWASP — Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Request_Forgery_Prevention_Cheat_Sheet.html): distinguishing CSRF and CORS.
+- [OWASP — HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html): security header roles and pitfalls.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny-by-default, least privilege, and object access.
+- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): API authn/authz, tokens, and response design.
+- [OWASP — WebSocket Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html): handshake/Origin, message-level auth, and resource limits.
+- [OWASP — Server-Side Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): outbound destination and egress policies.
+- [OWASP — API Security: Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): role vs. owner/tenant permissions.

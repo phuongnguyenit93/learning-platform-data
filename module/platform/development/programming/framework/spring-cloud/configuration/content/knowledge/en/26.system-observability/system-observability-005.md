@@ -1,91 +1,58 @@
-# Ghi nhận phiên bản nguồn cùng lần làm mới gần nhất mà không lộ bí mật
+# Recording Source Revision and Latest Refresh Time Without Leaking Secrets
 
-Khi một ứng dụng Spring Boot nhận cấu hình từ Spring Cloud Config, người vận hành cần trả lời được ba câu hỏi: instance đang dùng bộ cấu hình nào, bộ cấu hình đó đến từ phiên bản nguồn nào và lần refresh gần nhất được xử lý lúc nào. Những thông tin này giúp đối chiếu hành vi giữa các replica, điều tra sự cố sau khi thay đổi cấu hình và xác định instance nào chưa cập nhật.
+When a Spring Boot application receives configuration from Spring Cloud Config, operators need to answer three questions: which configuration set is the instance running, which source revision did that configuration come from, and when was the latest refresh processed? This information helps compare behavior across replicas, investigate incidents after configuration changes, and pinpoint instances that have not yet updated.
 
-Việc quan sát phải có giới hạn. Config Server có thể trả về database password, token, endpoint nội bộ hoặc thông tin nhạy cảm khác. Không nên expose toàn bộ `Environment`, dump mọi property source hoặc ghi giá trị cấu hình vào log để tìm revision. Hãy tạo một tập metadata không nhạy cảm được cho phép rõ ràng, ghi nhận thời điểm refresh tại từng client và chỉ công bố các trường đã được kiểm duyệt.
+Observability must have boundaries. Config Server may return database passwords, tokens, internal endpoints, or other sensitive data. Never expose the entire `Environment`, dump every property source, or log configuration values just to find a revision. Define an explicitly allowlisted set of non-sensitive metadata, record refresh timestamps on each client, and publish only vetted fields.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản nguồn cấu hình, label/branch và thời điểm client áp dụng cấu hình.
-- Hiểu trường `version` trong response Environment của Config Server và giới hạn khi client cần sử dụng metadata đó.
-- Thiết kế metadata không nhạy cảm cho Git, Vault, JDBC, Native và các backend khác.
-- Ghi nhận thời điểm tải cấu hình ban đầu và thời điểm refresh gần nhất trên từng instance.
-- Dùng `RefreshScopeRefreshedEvent` để cập nhật trạng thái sau khi refresh scope xử lý xong.
-- Công bố metadata qua Actuator `InfoContributor` theo allowlist.
-- Theo dõi refresh bằng log và Micrometer mà không tạo metric cardinality quá cao.
-- Bảo vệ endpoint quan sát và tránh rò rỉ secret qua log, metric, trace hoặc health detail.
-- Đối chiếu trạng thái giữa các replica và phát hiện instance bị tụt phiên bản cấu hình.
+- Distinguish configuration source revision, label/branch, and the timestamp when a client applied configuration.
+- Understand the `version` field in Config Server's Environment response and its limitations when clients need that metadata.
+- Design non-sensitive metadata for Git, Vault, JDBC, Native, and other backends.
+- Record initial configuration load time and latest refresh time on each instance.
+- Use `RefreshScopeRefreshedEvent` to update state after refresh scope processing finishes.
+- Publish metadata via an allowlisted Actuator `InfoContributor`.
+- Track refreshes with logs and Micrometer without creating high-cardinality metrics.
+- Secure observability endpoints and avoid leaking secrets through logs, metrics, traces, or health details.
+- Compare state across replicas and detect instances lagging on configuration revisions.
 
-## 2. Ba mốc thời gian và phiên bản cần phân biệt
+## 2. Three Timestamps and Versions to Distinguish
 
-Trong hệ thống cấu hình tập trung, các khái niệm sau không đồng nghĩa:
+In a centralized configuration system, the following concepts are not synonymous:
 
-| Thông tin | Ý nghĩa | Nguồn có thể lấy |
-| --- | --- | --- |
-| Source version | Phiên bản cụ thể của bộ cấu hình ở backend | Git commit SHA, immutable release ID, artifact version hoặc version manifest |
-| Label | Tên tham chiếu đến nguồn cấu hình | Git branch, tag hoặc label mà client yêu cầu |
-| Published time | Thời điểm bộ cấu hình được phát hành hoặc merge | CI/CD pipeline hoặc metadata release |
-| Initial load time | Thời điểm instance nạp cấu hình khi khởi động | Đồng hồ của client sau khi ứng dụng khởi động thành công |
-| Last refresh time | Thời điểm instance hoàn tất xử lý một lần refresh | Sự kiện refresh phía client và đồng hồ của instance |
+| Information | Meaning | Possible Source |
+|---|---|---|
+| Source version | Specific version of the configuration set at the backend | Git commit SHA, immutable release ID, artifact version, or version manifest |
+| Label | Reference name pointing to the configuration source | Git branch, tag, or label requested by the client |
+| Published time | Time when the configuration set was released or merged | CI/CD pipeline or release metadata |
+| Initial load time | Time when the instance loaded configuration at startup | Client clock after application startup succeeds |
+| Last refresh time | Time when the instance finished processing a refresh | Client-side refresh event and instance clock |
 
-Ví dụ, label `main` có thể trỏ đến nhiều commit khác nhau theo thời gian. Chỉ ghi `label=main` không đủ để xác định chính xác nội dung đã được nạp. Git commit SHA là định danh bất biến tốt hơn cho một revision cụ thể.
+For example, the `main` label can point to different commits over time. Recording only `label=main` is insufficient to identify the exact content loaded. A Git commit SHA is a better immutable identifier for a specific revision.
 
-Tương tự, thời điểm webhook được nhận tại Config Server không phải thời điểm mọi client đã áp dụng cấu hình. Mỗi client có thể nhận event, tải cấu hình và hoàn tất refresh ở các thời điểm khác nhau. Vì vậy, `lastRefreshAt` nên được ghi tại từng instance.
+Similarly, the time a webhook arrives at Config Server is not the time every client applies the configuration. Each client may receive events, fetch configuration, and complete refreshes at different times. Therefore, `lastRefreshAt` should be recorded on each instance.
 
-## 3. Nguồn revision theo từng backend
+## 3. Revision Sources by Backend
 
-Không phải backend nào cũng có một kiểu version chung.
+Not every backend shares a single versioning model.
 
-| Backend | Metadata nguồn có thể dùng | Lưu ý |
-| --- | --- | --- |
-| Git | Commit SHA, tag bất biến, release ID và label | Branch là tham chiếu có thể di chuyển; commit SHA xác định nội dung cụ thể |
-| Vault KV v2 | Secret version hoặc release ID của bộ cấu hình | Version của từng secret có thể khác nhau; không nhất thiết đại diện một snapshot toàn ứng dụng |
-| JDBC | Release ID, batch ID hoặc version manifest | Cần thiết kế schema/transaction để các hàng cấu hình thuộc cùng một lần phát hành |
-| Native/filesystem | Artifact version, package digest hoặc manifest revision | Không dùng timestamp file đơn lẻ làm bằng chứng snapshot nhất quán |
-| ZooKeeper | Release ID hoặc version manifest của nhóm znode | Stat version/zxid có thể thay đổi riêng từng znode, không nhất thiết là version chung của cả cấu hình |
+| Backend | Usable Source Metadata | Notes |
+|---|---|---|
+| Git | Commit SHA, immutable tag, release ID, and label | Branches are movable references; commit SHAs identify specific content |
+| Vault KV v2 | Secret version or configuration set release ID | Each secret's version can differ; it does not necessarily represent an application-wide snapshot |
+| JDBC | Release ID, batch ID, or version manifest | Schema/transactions must ensure configuration rows belong to the same release |
+| Native/filesystem | Artifact version, package digest, or manifest revision | Do not use individual file timestamps as proof of a consistent snapshot |
+| ZooKeeper | Release ID or version manifest of a znode group | Stat version/zxid can change per znode independently, not necessarily representing a whole-config version |
 
-Với Git backend, Config Server trả metadata `version` trong response `Environment`; backend Git thường điền thông tin revision từ repository. Client có thể dùng response này ở tầng tích hợp hoặc quan sát phía server. Không nên mặc định rằng trường `version` tự trở thành một property bình thường trong Spring `Environment` của mọi Config Client.
+With a Git backend, Config Server returns `version` metadata in the `Environment` response; the Git backend typically populates revision info from the repository. Clients can consume this response at the integration layer or observe it server-side. Do not assume the `version` field automatically becomes a regular property in every Config Client's Spring `Environment`.
 
-Nếu ứng dụng client cần hiển thị revision một cách nhất quán, hãy cung cấp một metadata contract không nhạy cảm như `config.metadata.release-id`. Release pipeline có thể tạo ID bất biến cho lần phát hành cấu hình và đặt nó vào nguồn cấu hình tương ứng. Nếu yêu cầu phải hiển thị chính xác Git commit SHA, hãy triển khai một kênh metadata rõ ràng lấy từ response `Environment` hoặc manifest phát hành có liên kết đến commit SHA; không gắn nhãn một release ID tùy ý thành commit SHA.
+If client applications need to display revisions consistently, provide a non-sensitive metadata contract such as `config.metadata.release-id`. The release pipeline can generate an immutable ID for a configuration release and embed it into the corresponding configuration source. If displaying the exact Git commit SHA is required, implement an explicit metadata channel sourced from the `Environment` response or a release manifest linked to the commit SHA; never label an arbitrary release ID as a commit SHA.
 
-## 4. Thiết kế metadata an toàn
+## 4. Designing Safe Metadata
 
-Chỉ công bố các trường cần cho vận hành. Ví dụ:
-
-```yaml
-config:
-  metadata:
-    source: git
-    release-id: cfg-2026.11.27.3
-    label: production-2026.11
-    published-at: "2026-11-27T10:30:00Z"
-```
-
-Ý nghĩa:
-
-- `source`: loại backend ở mức khái quát, ví dụ `git`, `vault` hoặc `jdbc`.
-- `release-id`: mã phát hành cấu hình không nhạy cảm, bất biến trong phạm vi hệ thống.
-- `label`: nhãn release được phép hiển thị, không phải URL hoặc đường dẫn nội bộ.
-- `published-at`: thời điểm pipeline phát hành snapshot, định dạng ISO-8601 UTC.
-
-Không đưa các thông tin sau vào metadata công khai:
-
-- Password, token, API key, private key hoặc secret value.
-- Vault token, secret path nhạy cảm hoặc namespace có thể tiết lộ cấu trúc tenant.
-- Git credential, URL repository chứa username/password hoặc thông tin xác thực.
-- JDBC URL có username, password hoặc hostname nội bộ nếu không được phép công bố.
-- Toàn bộ `Environment`, property source hoặc nội dung YAML đã render.
-- Header xác thực, cookie, session ID hoặc dữ liệu người dùng.
-
-Metadata cũng là dữ liệu cấu hình và có thể bị override bởi property source khác. Hãy chọn prefix riêng, kiểm tra nguồn hiệu lực và chỉ cho phép pipeline phát hành cập nhật các trường này.
-
-## 5. Đưa revision vào bộ cấu hình
-
-Một cách đơn giản là pipeline phát hành tạo `release-id` duy nhất và ghi vào context chung hoặc context riêng application.
-
-Ví dụ Config repository:
+Publish only fields required for operations. Example:
 
 ```yaml
 config:
@@ -96,31 +63,64 @@ config:
     published-at: "2026-11-27T10:30:00Z"
 ```
 
-Pipeline nên:
+Meaning:
 
-1. Xác định commit hoặc bộ artifact sẽ phát hành.
-2. Tạo release ID duy nhất, không tái sử dụng cho nội dung khác.
-3. Ghi metadata cùng thay đổi cấu hình hoặc vào manifest phát hành có liên kết rõ ràng đến commit.
-4. Kiểm tra metadata không chứa credential hoặc thông tin nội bộ bị cấm.
-5. Phát hành bằng tag/label bất biến nếu quy trình hỗ trợ.
-6. Ghi lại commit SHA thật trong release record của CI/CD.
+- `source`: high-level backend type, such as `git`, `vault`, or `jdbc`.
+- `release-id`: non-sensitive, system-wide immutable configuration release identifier.
+- `label`: release label permitted for display—not an internal URL or path.
+- `published-at`: timestamp when the pipeline published the snapshot, in ISO-8601 UTC format.
 
-Không cố nhúng commit SHA của chính commit đang tạo vào nội dung của commit đó: nội dung file ảnh hưởng đến commit hash, nên việc tự tham chiếu tạo ra vòng phụ thuộc. Có thể dùng release ID được tạo trước commit, rồi để CI/CD lưu liên kết giữa release ID và commit SHA sau khi commit được tạo.
+Never put the following into public metadata:
 
-Nếu Config Server đã trả trường `Environment.version`, giữ trường đó như metadata nguồn có thẩm quyền ở phía server. `release-id` trong property source là marker tiện dụng để client và operator đối chiếu; hai giá trị nên được liên kết trong release record.
+- Passwords, tokens, API keys, private keys, or secret values.
+- Vault tokens, sensitive secret paths, or namespaces that could expose tenant structure.
+- Git credentials, repository URLs containing usernames/passwords, or authentication details.
+- JDBC URLs containing usernames, passwords, or internal hostnames when disclosure is disallowed.
+- Entire `Environment`, property sources, or rendered YAML contents.
+- Authorization headers, cookies, session IDs, or user data.
 
-## 6. Ghi nhận thời điểm nạp ban đầu và refresh
+Metadata is also configuration data and can be overridden by higher-priority property sources. Pick a dedicated prefix, verify the effective source, and allow only the release pipeline to update these fields.
 
-Client nên giữ ít nhất hai mốc:
+## 5. Embedding Revision into Configuration
 
-- `initialLoadedAt`: thời điểm ứng dụng hoàn tất khởi động với cấu hình ban đầu.
-- `lastRefreshAt`: thời điểm client hoàn tất xử lý lần refresh gần nhất.
+A straightforward approach is for the release pipeline to generate a unique `release-id` and write it into the shared context or application-specific context.
 
-Không đặt `lastRefreshAt` thành thời điểm webhook được gửi hoặc thời điểm Config Server nhận request. Các mốc đó thuộc hệ thống khác và không phản ánh lúc client thực sự xử lý refresh.
+Example Config repository:
 
-Spring Cloud Context cung cấp `RefreshScopeRefreshedEvent` để thông báo refresh scope đã được làm mới. Ứng dụng có thể lắng nghe sự kiện này, đọc revision hiện tại từ `Environment` và cập nhật snapshot quan sát. Thời điểm ghi nhận cần được hiểu là lúc refresh scope đã xử lý việc loại bỏ target đã cache; target `@RefreshScope` mới thường được tạo lười ở lần truy cập tiếp theo.
+```yaml
+config:
+  metadata:
+    source: git
+    release-id: cfg-2026.11.27.3
+    label: production-2026.11
+    published-at: "2026-11-27T10:30:00Z"
+```
 
-Ví dụ trạng thái:
+The pipeline should:
+
+1. Identify the commit or artifact bundle to release.
+2. Generate a unique release ID, never reused for different contents.
+3. Write metadata alongside configuration changes or into a release manifest clearly linked to the commit.
+4. Check that metadata contains no credentials or prohibited internal details.
+5. Release using an immutable tag/label if the workflow supports it.
+6. Record the real commit SHA in the CI/CD release record.
+
+Do not try to embed the commit SHA of the commit being created inside that commit's own file contents: file contents affect the commit hash, creating a circular dependency. Generate a release ID before committing, then have CI/CD store the mapping between the release ID and commit SHA after the commit is created.
+
+If Config Server already returns `Environment.version`, retain it as authoritative source metadata on the server side. `release-id` inside property sources serves as a convenient marker for clients and operators to cross-reference; both values should be linked in the release record.
+
+## 6. Recording Initial Load and Refresh Timestamps
+
+Clients should keep at least two timestamps:
+
+- `initialLoadedAt`: time when the application completed startup with initial configuration.
+- `lastRefreshAt`: time when the client finished processing the latest refresh.
+
+Do not set `lastRefreshAt` to the time a webhook was sent or when Config Server received a request. Those timestamps belong to other systems and do not reflect when the client actually processed the refresh.
+
+Spring Cloud Context publishes `RefreshScopeRefreshedEvent` to signal that the refresh scope has been refreshed. Applications can listen for this event, read the current revision from `Environment`, and update the observable snapshot. The recorded timestamp should be understood as the moment refresh scope finished evicting cached targets; new `@RefreshScope` targets are typically created lazily on next access.
+
+Example state:
 
 ```java
 import java.time.Instant;
@@ -134,11 +134,11 @@ public record ConfigSnapshot(
 }
 ```
 
-Lưu snapshot như một đơn vị nguyên tử giúp tránh trường hợp dashboard đọc revision mới nhưng timestamp vẫn thuộc lần refresh trước.
+Storing the snapshot as an atomic unit prevents dashboards from reading a new revision paired with a timestamp from the previous refresh.
 
-## 7. Theo dõi refresh bằng sự kiện Spring Cloud
+## 7. Tracking Refreshes with Spring Cloud Events
 
-Ví dụ dưới đây minh họa một tracker ở phía client. Nó không lưu giá trị cấu hình nghiệp vụ; chỉ đọc allowlist metadata và ghi thời điểm.
+The example below illustrates a client-side tracker. It stores no business configuration values; it reads only allowlisted metadata and records timestamps.
 
 ```java
 import java.time.Instant;
@@ -189,13 +189,13 @@ public class ConfigRefreshState {
 }
 ```
 
-Đây là mẫu triển khai cần được kiểm thử với phiên bản Spring Cloud đang dùng. Sự kiện `RefreshScopeRefreshedEvent` gắn với refresh scope; nếu ứng dụng có cơ chế cập nhật `Environment` tùy chỉnh mà không đi qua luồng refresh scope, cần tích hợp tracker vào lifecycle tương ứng. Khi khởi động, `initialLoadedAt` được ghi nhận riêng; `lastRefreshAt` vẫn rỗng cho đến lần refresh đầu tiên.
+This implementation pattern should be tested against the Spring Cloud version in use. `RefreshScopeRefreshedEvent` is tied to the refresh scope; if the application uses a custom `Environment` update mechanism bypassing refresh scope, integrate the tracker into that lifecycle. At startup, `initialLoadedAt` is recorded separately; `lastRefreshAt` stays empty until the first refresh.
 
-Không nên cập nhật `lastRefreshAt` khi mới nhận một message Bus hoặc khi request refresh bắt đầu. Chỉ cập nhật sau khi luồng refresh phía client đã đi đến sự kiện hoàn tất mà ứng dụng chọn làm mốc.
+Do not update `lastRefreshAt` upon merely receiving a Bus message or when a refresh request starts. Update it only after the client-side refresh flow reaches the completion milestone chosen by the application.
 
-## 8. Công bố metadata qua Actuator InfoContributor
+## 8. Publishing Metadata via Actuator `InfoContributor`
 
-Spring Boot Actuator có endpoint `/actuator/info`. Có thể thêm một `InfoContributor` chỉ công bố các trường được cho phép.
+Spring Boot Actuator exposes `/actuator/info`. You can add an `InfoContributor` that publishes only permitted fields.
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -239,7 +239,7 @@ public class ConfigInfoContributor implements InfoContributor {
 }
 ```
 
-Cấu hình expose endpoint:
+Endpoint exposure configuration:
 
 ```yaml
 management:
@@ -249,7 +249,7 @@ management:
         include: health,info
 ```
 
-Response có thể có dạng:
+The response may look like:
 
 ```json
 {
@@ -263,28 +263,28 @@ Response có thể có dạng:
 }
 ```
 
-Đây là response minh họa. Endpoint Info phải được bảo vệ theo chính sách nội bộ. Nếu metadata revision/label được xem là thông tin nội bộ, chỉ cho phép operator hoặc hệ thống giám sát có xác thực đọc nó. Không expose `/actuator/env` để thay thế InfoContributor vì endpoint đó có thể tiết lộ giá trị cấu hình nhạy cảm.
+This is an illustrative response. The Info endpoint must be protected according to internal policy. If revision/label metadata is considered internal, restrict reading it to authenticated operators or monitoring systems. Never expose `/actuator/env` as a substitute for `InfoContributor`, as it can leak sensitive configuration values.
 
-## 9. Phân biệt refresh event, Environment và bean đã áp dụng
+## 9. Distinguishing Refresh Event, `Environment`, and Applied Beans
 
-Một refresh có nhiều mốc khác nhau:
+A refresh passes through multiple stages:
 
-1. Config Server nhận thay đổi hoặc client nhận refresh event.
-2. Client yêu cầu lại cấu hình và cập nhật `Environment`.
-3. Spring Cloud Context phát các sự kiện liên quan đến thay đổi môi trường và refresh scope.
-4. Refresh scope loại bỏ target bean đã cache.
-5. Lần gọi tiếp theo qua scoped proxy tạo target mới với cấu hình hiện tại.
-6. Hành vi nghiệp vụ thực tế được xác minh.
+1. Config Server receives a change or the client receives a refresh event.
+2. Client re-requests configuration and updates `Environment`.
+3. Spring Cloud Context fires environment change and refresh scope events.
+4. Refresh scope evicts cached target beans.
+5. The next invocation through the scoped proxy creates a new target with current configuration.
+6. Actual business behavior is verified.
 
-Vì vậy, timestamp từ `RefreshScopeRefreshedEvent` không chứng minh mọi bean trong JVM đã được tạo lại. Bean singleton thông thường có thể giữ giá trị đã đọc lúc khởi tạo; tài nguyên như connection pool có thể cần quy trình thay thế riêng. Nếu cần xác nhận ứng dụng thực sự dùng cấu hình mới, hãy thêm kiểm tra chức năng hoặc version marker ở tầng service.
+Therefore, a timestamp from `RefreshScopeRefreshedEvent` does not prove every bean in the JVM was recreated. Plain singleton beans may hold values read at startup; resources such as connection pools may require separate replacement procedures. If you need to verify the application is truly using new configuration, add functional checks or a service-layer version marker.
 
-Tương tự, Bus ACK xác nhận instance nhận event theo cơ chế Bus; nó không tự chứng minh Config Server trả đúng revision hoặc ứng dụng đã áp dụng mọi giá trị.
+Similarly, a Bus ACK confirms the instance received the event per Bus mechanics; it does not prove Config Server returned the right revision or that the application applied every value.
 
-## 10. Ghi log refresh mà không ghi secret
+## 10. Logging Refreshes Without Logging Secrets
 
-Log nên giúp liên kết sự kiện giữa Config Server, Bus và client mà không chứa dữ liệu cấu hình.
+Logs should help correlate events across Config Server, Bus, and clients without containing configuration data.
 
-Ví dụ log an toàn:
+Safe log example:
 
 ```text
 INFO config-refresh completed application=orders instance=orders-7f9c
@@ -292,44 +292,44 @@ INFO config-refresh completed application=orders instance=orders-7f9c
      lastRefreshAt=2026-11-27T10:42:18Z
 ```
 
-Nên ghi:
+What to log:
 
-- Application name và instance ID đã được chuẩn hóa.
-- Source type và release ID đã được cho phép công bố.
-- Label không nhạy cảm.
-- Timestamp UTC.
-- Event ID hoặc correlation ID nếu có.
-- Kết quả xử lý ở mức `success`, `failed` hoặc `unchanged`.
+- Normalized application name and instance ID.
+- Approved source type and release ID.
+- Non-sensitive label.
+- UTC timestamp.
+- Event ID or correlation ID if present.
+- Processing outcome at the level of `success`, `failed`, or `unchanged`.
 
-Không ghi:
+What not to log:
 
-- Toàn bộ `Environment` hoặc map property source.
-- Giá trị của password, token, API key, certificate private key.
-- Request/response body chứa cấu hình.
-- Header Authorization, cookie hoặc credential của Vault/Git.
-- Exception message nguyên văn nếu có khả năng chứa URL có credential hoặc secret.
+- Full `Environment` or property source maps.
+- Values of passwords, tokens, API keys, or certificate private keys.
+- Request/response bodies containing configuration.
+- Authorization headers, cookies, or Vault/Git credentials.
+- Verbatim exception messages if they may contain URLs with credentials or secrets.
 
-Khi lỗi, ghi error category và correlation ID; chi tiết nhạy cảm cần được loại bỏ hoặc giữ trong hệ thống có quyền truy cập hạn chế.
+On errors, log an error category and correlation ID; sensitive details must be stripped or confined to systems with restricted access.
 
-## 11. Metric cho refresh và revision
+## 11. Metrics for Refreshes and Revisions
 
-Metric nên tập trung vào trạng thái vận hành và giữ cardinality thấp.
+Metrics should focus on operational status and keep cardinality low.
 
-Các metric tùy chỉnh có thể gồm:
+Custom metrics can include:
 
-| Metric | Loại | Ý nghĩa |
-| --- | --- | --- |
-| `config.refresh.success` | Counter | Số lần refresh scope hoàn tất |
-| `config.refresh.failure` | Counter | Số lần refresh thất bại được instrumentation ghi nhận |
-| `config.refresh.last.success.epoch` | Gauge | Thời điểm refresh thành công gần nhất dưới dạng epoch seconds/milliseconds |
-| `config.refresh.duration` | Timer | Thời gian xử lý refresh nếu có điểm đo phù hợp |
-| `config.revision.mismatch` | Counter/Gauge | Số lần phát hiện revision giữa instance không đồng nhất |
+| Metric | Type | Meaning |
+|---|---|---|
+| `config.refresh.success` | Counter | Number of completed refresh scopes |
+| `config.refresh.failure` | Counter | Number of refresh failures recorded by instrumentation |
+| `config.refresh.last.success.epoch` | Gauge | Timestamp of latest successful refresh in epoch seconds/milliseconds |
+| `config.refresh.duration` | Timer | Refresh processing duration if suitable measurement points exist |
+| `config.revision.mismatch` | Counter/Gauge | Detections of revision divergence across instances |
 
-Đây là tên metric minh họa, không phải metric mặc định được Spring Cloud Config tự cung cấp. Ứng dụng cần đăng ký Micrometer instrumentation.
+These are illustrative metric names, not defaults automatically supplied by Spring Cloud Config. Applications must register Micrometer instrumentation.
 
-Không đưa Git commit SHA, release ID hoặc label có hàng nghìn giá trị vào metric tag nếu chúng làm tăng cardinality. Hãy để revision trong Info endpoint, log hoặc deployment inventory. Metric tag nên giới hạn ở `application`, `environment`, `result` và các giá trị có tập hữu hạn.
+Do not place Git commit SHAs, release IDs, or labels with thousands of values into metric tags if they inflate cardinality. Keep revisions in the Info endpoint, logs, or deployment inventory. Restrict metric tags to `application`, `environment`, `result`, and bounded value sets.
 
-Ví dụ counter:
+Example counter:
 
 ```java
 Counter.builder("config.refresh.events")
@@ -339,65 +339,65 @@ Counter.builder("config.refresh.events")
         .increment();
 ```
 
-Counter thành công có thể tăng tại listener refresh hoàn tất. Counter thất bại cần được tăng ở điểm phát hiện lỗi thực tế trong luồng refresh hoặc integration layer; không suy luận thất bại chỉ vì không thấy event success.
+The success counter can increment in the refresh-completion listener. The failure counter must increment where failures are actually caught in the refresh flow or integration layer; do not infer failure merely from the absence of a success event.
 
-## 12. Theo dõi nhiều instance và phát hiện cấu hình lệch phiên bản
+## 12. Monitoring Multiple Instances and Detecting Revision Drift
 
-Mỗi replica nên công bố snapshot riêng. Một dashboard hoặc hệ thống giám sát có thể thu thập:
+Each replica should publish its own snapshot. A dashboard or monitoring system can collect:
 
-| Instance | Release ID | Label | Last refresh (UTC) | Trạng thái |
-| --- | --- | --- | --- | --- |
-| `orders-a` | `cfg-2026.11.27.3` | `production-2026.11` | `10:42:18Z` | Đồng nhất |
-| `orders-b` | `cfg-2026.11.27.3` | `production-2026.11` | `10:42:21Z` | Đồng nhất |
-| `orders-c` | `cfg-2026.11.20.1` | `production-2026.11` | `09:15:02Z` | Cần kiểm tra |
+| Instance | Release ID | Label | Last refresh (UTC) | Status |
+|---|---|---|---|---|
+| `orders-a` | `cfg-2026.11.27.3` | `production-2026.11` | `10:42:18Z` | Consistent |
+| `orders-b` | `cfg-2026.11.27.3` | `production-2026.11` | `10:42:21Z` | Consistent |
+| `orders-c` | `cfg-2026.11.20.1` | `production-2026.11` | `09:15:02Z` | Needs inspection |
 
-Trong ví dụ, instance `orders-c` đang dùng release cũ. Có thể do:
+In this example, instance `orders-c` is running an old release. Possible causes:
 
-- Instance không nhận được refresh event.
-- Bus consumer hoặc HTTP notifier bị lỗi.
-- Client không gọi được Config Server.
-- Config Server replica trả cấu hình cũ do Git clone/cache hoặc backend lag.
-- Refresh thất bại trước khi metadata được cập nhật.
-- Instance chưa được restart sau một thay đổi không hỗ trợ refresh.
+- The instance missed the refresh event.
+- The Bus consumer or HTTP notifier failed.
+- The client could not reach Config Server.
+- A Config Server replica returned stale config due to Git clone/cache or backend lag.
+- Refresh failed before metadata updated.
+- The instance has not yet restarted after a non-refreshable change.
 
-Nên có ngưỡng cảnh báo cho độ lệch thời gian refresh và revision. Không so sánh timestamp đơn lẻ để kết luận revision mới hơn; hãy so sánh release ID hoặc source revision theo quy tắc phát hành.
+Set alert thresholds for refresh time skew and revision drift. Do not compare timestamps alone to conclude which revision is newer; compare release IDs or source revisions per release rules.
 
-## 13. Timestamp và đồng bộ đồng hồ
+## 13. Timestamps and Clock Synchronization
 
-`lastRefreshAt` được ghi bằng đồng hồ của client instance. Nếu các máy lệch giờ, dashboard có thể hiển thị thứ tự refresh sai.
+`lastRefreshAt` is recorded using the client instance's clock. If host clocks drift, dashboards may display refresh ordering incorrectly.
 
-Các nguyên tắc:
+Guidelines:
 
-- Dùng UTC và định dạng ISO-8601, ví dụ `2026-11-27T10:42:18Z`.
-- Đồng bộ đồng hồ bằng NTP hoặc cơ chế time synchronization của nền tảng.
-- Không dùng local timezone để so sánh giữa region.
-- Phân biệt `publishedAt` do pipeline ghi với `lastRefreshAt` do client ghi.
-- Không lấy `publishedAt` làm bằng chứng client đã nạp cấu hình.
-- Nếu cần đo duration, dùng monotonic clock cho khoảng thời gian; dùng wall-clock UTC để ghi timestamp.
+- Use UTC and ISO-8601 format, e.g., `2026-11-27T10:42:18Z`.
+- Synchronize clocks using NTP or platform time synchronization.
+- Do not use local timezones for cross-region comparisons.
+- Distinguish pipeline-recorded `publishedAt` from client-recorded `lastRefreshAt`.
+- Never treat `publishedAt` as proof that clients loaded configuration.
+- When measuring durations, use a monotonic clock for elapsed intervals; use wall-clock UTC for timestamps.
 
-Khi container được tạo lại, trạng thái in-memory của tracker bắt đầu lại. Nếu cần lịch sử refresh lâu dài, gửi event/metric/log đến hệ thống observability tập trung thay vì chỉ giữ snapshot trong JVM.
+When containers are recreated, the tracker's in-memory state resets. If long-term refresh history is needed, ship events/metrics/logs to a centralized observability system instead of relying solely on JVM memory.
 
-## 14. Bảo vệ endpoint metadata
+## 14. Protecting Metadata Endpoints
 
-`/actuator/info` thường ít nhạy cảm hơn `/actuator/env`, nhưng vẫn có thể tiết lộ tên service, release, label hoặc topology. Hãy phân loại metadata trước khi expose.
+`/actuator/info` is generally less sensitive than `/actuator/env`, yet it can still expose service names, releases, labels, or topology. Classify metadata before exposing it.
 
-Biện pháp:
+Safeguards:
 
-- Chỉ include endpoint `info` khi có nhu cầu.
-- Dùng Spring Security hoặc gateway để yêu cầu xác thực và phân quyền.
-- Tách management port/network nếu chính sách yêu cầu.
-- Chỉ dùng `InfoContributor` allowlist; không tự động dump toàn bộ properties.
-- Không cho phép client bên ngoài tùy ý chọn application hoặc revision để truy vấn metadata nội bộ.
-- Không để error detail hoặc health detail chứa cấu hình bí mật.
-- Kiểm tra log/trace của reverse proxy và monitoring agent để bảo đảm response không bị lưu trữ rộng hơn dự kiến.
+- Include the `info` endpoint only when needed.
+- Use Spring Security or a gateway to enforce authentication and authorization.
+- Isolate the management port/network if policy requires.
+- Use an allowlisted `InfoContributor`; never dump all properties automatically.
+- Do not let external clients supply arbitrary applications or revisions to query internal metadata.
+- Ensure error details and health details never contain secret configuration.
+- Inspect reverse proxy and monitoring agent logs/traces to confirm responses are not stored more broadly than intended.
 
-Ví dụ bảo vệ endpoint bằng security là phần cấu hình riêng của ứng dụng; việc expose `info` trong Actuator không tự tạo authentication hoặc authorization.
+Securing endpoints is separate application configuration; exposing `info` in Actuator does not automatically add authentication or authorization.
 
-## 15. Refresh thất bại và cách giữ trạng thái chính xác
+## 15. Handling Failed Refreshes While Keeping Accurate State
 
-Tracker nên phân biệt lần refresh gần nhất thành công với lần thử gần nhất.
+The tracker should separate the latest successful refresh from the latest attempt.
 
-Một snapshot mở rộng có thể gồm:
+An extended snapshot can include:
 
 ```java
 public record ConfigRefreshStatus(
@@ -409,67 +409,67 @@ public record ConfigRefreshStatus(
 }
 ```
 
-Quy tắc:
+Rules:
 
-- Chỉ cập nhật `lastSuccessfulRefreshAt` khi luồng refresh hoàn tất theo mốc được chọn.
-- Ghi `lastAttemptAt` ở điểm bắt đầu refresh nếu ứng dụng có hook đáng tin cậy.
-- Khi lỗi, giữ revision đang áp dụng và thời điểm thành công cũ.
-- Ghi `lastResult=failed` cùng error category không nhạy cảm.
-- Không thay revision đang áp dụng chỉ vì Config Server hoặc Git đã có phiên bản mới.
-- Khi client fetch được cấu hình mới nhưng bean/tài nguyên áp dụng thất bại, cần có trạng thái riêng để phân biệt `environment-refreshed` với `application-verified`.
+- Update `lastSuccessfulRefreshAt` only when the refresh flow completes at the chosen milestone.
+- Record `lastAttemptAt` at refresh start if the application has a reliable hook.
+- On error, preserve the active revision and previous success timestamp.
+- Record `lastResult=failed` alongside a non-sensitive error category.
+- Never replace the active revision merely because Config Server or Git has a newer version.
+- When a client fetches new configuration yet bean/resource application fails, maintain a separate state distinguishing `environment-refreshed` from `application-verified`.
 
-Nếu chỉ dùng `RefreshScopeRefreshedEvent`, tracker có thể ghi nhận refresh scope đã được xử lý. Để đo failure chính xác, cần instrument thêm điểm gọi refresh hoặc integration layer có thể quan sát exception; không suy luận mọi trường hợp thiếu event đều là failure vì có thể không có lần refresh nào được yêu cầu.
+Using `RefreshScopeRefreshedEvent` alone lets the tracker record that refresh scope finished processing. To measure failures accurately, also instrument the refresh invocation point or integration layer where exceptions can be observed; do not infer failure whenever no event arrives, as no refresh may have been requested.
 
-## 16. Chẩn đoán khi revision hoặc timestamp không đúng
+## 16. Diagnosing Wrong Revisions or Timestamps
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
-| --- | --- | --- |
-| Revision trên client không đổi sau refresh | Metadata property chưa được cập nhật hoặc client chưa fetch cấu hình mới | Kiểm tra response Config Server, event và property source hiệu lực |
-| Config Server revision mới nhưng client revision cũ | Client không nhận event hoặc refresh lỗi | Kiểm tra Bus ACK, HTTP notifier, client log và network |
-| Revision giống nhau nhưng giá trị nghiệp vụ khác | Override từ biến môi trường/local property source hoặc metadata không đồng bộ | Kiểm tra nguồn ưu tiên và synthetic test |
-| Last refresh timestamp mới nhưng bean vẫn dùng giá trị cũ | Bean singleton giữ state hoặc target refresh-scoped chưa được gọi lại | Kiểm tra bean lifecycle và hành vi qua proxy |
-| Timestamp giữa replica sai thứ tự | Đồng hồ hệ thống lệch | Kiểm tra NTP và timezone |
-| `/actuator/info` lộ thông tin nhạy cảm | Contributor hoặc InfoContributor khác đưa quá nhiều dữ liệu | Giới hạn allowlist và rà soát endpoint security |
-| Metric tăng bất thường | Refresh loop, webhook duplicate hoặc Bus event lặp | Đối chiếu event ID, rate, broker và pipeline |
-| Dashboard có revision cardinality quá lớn | Đưa commit SHA/release ID vào metric tag | Chuyển revision sang log/info và giữ metric tag có tập hữu hạn |
-| Không có `lastRefreshAt` | Instance mới khởi động nhưng chưa refresh, hoặc event listener chưa được kích hoạt | Hiển thị `null`/`never` thay vì tự điền timestamp giả |
+| Symptom | Possible Cause | How to Check |
+|---|---|---|
+| Client revision unchanged after refresh | Metadata property not updated or client did not fetch new config | Inspect Config Server response, events, and effective property sources |
+| Config Server has new revision while client has old revision | Client missed event or refresh failed | Inspect Bus ACK, HTTP notifier, client logs, and network |
+| Same revision yet different runtime values | Override from environment variables/local property source or out-of-sync metadata | Check property source precedence and synthetic tests |
+| Last refresh timestamp is recent yet beans use old values | Singleton bean holds state or refresh-scoped target not re-invoked | Check bean lifecycle and proxy behavior |
+| Timestamps across replicas are out of order | System clock skew | Check NTP and timezone settings |
+| `/actuator/info` leaks sensitive data | Contributor or another `InfoContributor` exposes too much data | Restrict allowlist and audit endpoint security |
+| Metrics rise abnormally | Refresh loop, duplicate webhooks, or repeated Bus events | Cross-check event IDs, rates, broker, and pipeline |
+| Dashboard suffers excessive revision cardinality | Commit SHA or release ID placed in metric tags | Move revision to logs/info and keep metric tags bounded |
+| Missing `lastRefreshAt` | Newly started instance has not refreshed yet, or event listener not triggered | Display `null`/`never` instead of fabricating a fake timestamp |
 
-## 17. Quy trình triển khai quan sát revision và refresh
+## 17. Workflow for Implementing Revision and Refresh Observability
 
-1. **Chọn source identifier:** xác định Git SHA, tag, Vault version, artifact ID hoặc release ID phù hợp backend.
-2. **Thiết kế metadata contract:** chọn `source`, `release-id`, `label` và `published-at`; phân loại trường nào được công bố.
-3. **Tích hợp pipeline:** tạo release ID và liên kết nó với source revision thật trong release record.
-4. **Nạp metadata:** đưa marker không nhạy cảm vào property source hoặc kênh metadata riêng.
-5. **Tạo refresh tracker:** ghi initial load và nghe sự kiện refresh phù hợp phiên bản.
-6. **Lưu snapshot nguyên tử:** cập nhật revision và timestamp trong cùng một object.
-7. **Công bố allowlist:** dùng InfoContributor hoặc endpoint nội bộ đã bảo vệ.
-8. **Thêm telemetry:** log event có correlation ID, metric success/failure và last-success timestamp.
-9. **Kiểm tra security:** thử truy cập bằng danh tính không có quyền và xác nhận không đọc được metadata nội bộ ngoài chính sách.
-10. **Kiểm thử nhiều replica:** phát một thay đổi cấu hình, đối chiếu revision và timestamp trên từng instance.
-11. **Kiểm thử lỗi:** ngắt Config Server/broker có kiểm soát và xác nhận last successful refresh không bị ghi đè sai.
-12. **Thiết lập cảnh báo:** cảnh báo revision lệch, refresh quá lâu hoặc refresh failure tăng.
+1. **Select source identifier:** choose the Git SHA, tag, Vault version, artifact ID, or release ID suited to the backend.
+2. **Design metadata contract:** select `source`, `release-id`, `label`, and `published-at`; classify which fields are publishable.
+3. **Integrate pipeline:** generate release IDs and link them to the actual source revision in the release record.
+4. **Inject metadata:** place non-sensitive markers into property sources or a dedicated metadata channel.
+5. **Create refresh tracker:** record initial load and listen for version-appropriate refresh events.
+6. **Store snapshot atomically:** update revision and timestamps inside a single object.
+7. **Publish allowlist:** use `InfoContributor` or a secured internal endpoint.
+8. **Add telemetry:** log events with correlation IDs, success/failure metrics, and last-success timestamps.
+9. **Test security:** attempt access with unauthorized identities and verify disallowed internal metadata cannot be read.
+10. **Test multiple replicas:** push a configuration change and compare revisions and timestamps across every instance.
+11. **Test failures:** cleanly disrupt Config Server/broker and verify the latest successful refresh is not overwritten erroneously.
+12. **Set alerts:** alert on revision drift, overdue refreshes, or rising refresh failures.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-- [ ] Có định nghĩa rõ source version, label, published time và client refresh time.
-- [ ] Git commit SHA không bị nhầm với branch/label hoặc release ID.
-- [ ] Với backend không có commit SHA, có release ID/version manifest bất biến.
-- [ ] Metadata được allowlist và không chứa secret, credential hoặc đường dẫn nhạy cảm.
-- [ ] Pipeline liên kết release ID với source revision thực tế.
-- [ ] Client ghi initial load và last successful refresh riêng biệt.
-- [ ] Refresh timestamp được ghi sau mốc xử lý refresh đã chọn, không phải lúc nhận webhook/Bus message.
-- [ ] Snapshot revision và timestamp được cập nhật nguyên tử.
-- [ ] Endpoint Info chỉ công bố trường đã duyệt và được bảo vệ.
-- [ ] Không expose `/actuator/env` hoặc dump toàn bộ property source để quan sát revision.
-- [ ] Log không ghi giá trị cấu hình, token, password hoặc response body.
-- [ ] Metric tag có cardinality thấp; revision không được dùng làm tag không giới hạn.
-- [ ] Đồng hồ instance đồng bộ và timestamp dùng UTC.
-- [ ] Có cách so sánh revision giữa tất cả replica.
-- [ ] Có cảnh báo khi instance tụt revision hoặc quá lâu chưa refresh.
-- [ ] Đã kiểm thử trường hợp refresh thất bại và giữ nguyên trạng thái thành công gần nhất.
-- [ ] Đã xác minh hành vi bean sau refresh, không chỉ kiểm tra metadata.
+- [ ] Clearly defined source version, label, published time, and client refresh time.
+- [ ] Git commit SHA is not confused with branch/label or release ID.
+- [ ] Backends without commit SHAs have an immutable release ID/version manifest.
+- [ ] Metadata is allowlisted and free of secrets, credentials, or sensitive paths.
+- [ ] Pipeline links release IDs to actual source revisions.
+- [ ] Client records initial load and latest successful refresh separately.
+- [ ] Refresh timestamp is recorded after the chosen refresh completion milestone, not upon receiving a webhook/Bus message.
+- [ ] Revision and timestamp snapshots update atomically.
+- [ ] Info endpoint publishes only approved fields and is protected.
+- [ ] `/actuator/env` is not exposed and full property sources are not dumped just to observe revisions.
+- [ ] Logs exclude configuration values, tokens, passwords, and response bodies.
+- [ ] Metric tags have low cardinality; revisions are not used as unbounded tags.
+- [ ] Instance clocks are synchronized and timestamps use UTC.
+- [ ] A mechanism exists to compare revisions across all replicas.
+- [ ] Alerts fire when instances lag behind in revisions or go too long without refreshing.
+- [ ] Tested failed refreshes to ensure the latest successful state is preserved.
+- [ ] Verified bean behavior after refresh rather than checking metadata alone.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [Spring Cloud Config — Environment Repository and Environment Response](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)
 - [Spring Cloud Commons — Refresh Scope and Application Context Services](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)

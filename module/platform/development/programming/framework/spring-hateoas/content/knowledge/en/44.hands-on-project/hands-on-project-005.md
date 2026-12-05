@@ -1,48 +1,48 @@
-# Thêm relation link trong Spring HATEOAS
+# Adding Relation Links in Spring HATEOAS
 
-## Mục tiêu dự án
+## Project Goals
 
-Trong bài thực hành này, bạn sẽ mở rộng API quản lý đơn hàng để client có thể khám phá các tài nguyên liên quan thông qua hypermedia. Bạn sẽ thêm hai relation vào representation của đơn hàng: relation dẫn đến khách hàng và relation dẫn đến danh sách sản phẩm trong đơn hàng.
+In this hands-on exercise, you will extend the order management API so clients can discover related resources through hypermedia. You will add two relations to the order representation: a relation leading to the customer and a relation leading to the list of items in the order.
 
-Sau khi hoàn thành, bạn có thể:
+After completion, you will be able to:
 
-- Giải thích vai trò của relation trong một hypermedia link.
-- Phân biệt relation chuẩn với relation mở rộng do API định nghĩa.
-- Khai báo relation mở rộng bằng URI ổn định.
-- Dùng Spring HATEOAS tạo link từ mapping của controller.
-- Kiểm thử relation và URI trong HAL JSON.
-- Đánh giá tác động của việc thêm relation lên hợp đồng API hiện có.
+- Explain the role of a relation in a hypermedia link.
+- Distinguish standard relations from API-defined extension relations.
+- Declare extension relations using stable URIs.
+- Use Spring HATEOAS to build links from controller mappings.
+- Test relations and URIs in HAL JSON.
+- Assess the impact of adding relations on an existing API contract.
 
-## 1. Bối cảnh và yêu cầu
+## 1. Context and Requirements
 
-Giả sử ứng dụng bán hàng đã có endpoint trả về chi tiết đơn hàng. Response hiện có dữ liệu đơn hàng và link self, nhưng client muốn mở khách hàng sở hữu đơn hàng và xem các dòng hàng của đơn hàng đó.
+Suppose the store application already has an endpoint returning order details. The response currently contains order data and a self link, but clients want to open the customer who owns the order and view the order's line items.
 
-Bạn cần mở rộng representation để cung cấp:
+You need to extend the representation to provide:
 
-| Relation | Ý nghĩa | Đích đến |
+| Relation | Meaning | Destination |
 |---|---|---|
-| self | Đơn hàng hiện tại | GET /api/orders/{id} |
-| https://api.example.com/rels/customer | Khách hàng sở hữu đơn hàng | GET /api/customers/{customerId} |
-| https://api.example.com/rels/order-items | Các dòng hàng của đơn hàng | GET /api/orders/{id}/items |
+| self | Current order | GET /api/orders/{id} |
+| https://api.example.com/rels/customer | Customer owning the order | GET /api/customers/{customerId} |
+| https://api.example.com/rels/order-items | Line items of the order | GET /api/orders/{id}/items |
 
-Hai relation có URI là relation mở rộng của API. Trong dự án thực tế, hãy thay api.example.com bằng tên miền do tổ chức kiểm soát và công bố tài liệu giải thích ý nghĩa của từng relation.
+The two URI-based relations are extension relations of the API. In a real project, replace api.example.com with a domain controlled by your organization and publish documentation explaining the meaning of each relation.
 
-Client sẽ khám phá relation trong response rồi theo href tương ứng. Client không cần tự suy ra ID khách hàng từ cấu trúc JSON hoặc tự ghép đường dẫn /api/orders/{id}/items.
+Clients will discover relations in the response and follow the corresponding href. Clients do not need to infer the customer ID from JSON structure or manually assemble the path `/api/orders/{id}/items`.
 
-### Relation và href có vai trò khác nhau
+### Relation and href Play Different Roles
 
-Một link có hai thành phần quan trọng:
+A link has two important components:
 
-- **Relation (rel):** mô tả mối quan hệ giữa tài nguyên hiện tại và đích đến của link.
-- **Href:** URI để client truy cập đích đến.
+- **Relation (rel):** describes the relationship between the current resource and the link target.
+- **Href:** the URI for the client to access the target.
 
-Ví dụ, relation customer cho biết link dẫn đến khách hàng liên quan đến đơn hàng. Href cho biết URI cụ thể của khách hàng đó. Nếu đường dẫn được thay đổi, server có thể cập nhật href trong khi giữ nguyên ý nghĩa relation để client tiếp tục hoạt động.
+For example, the customer relation indicates that the link points to the customer associated with the order. The href provides the concrete URI for that customer. If the path changes, the server can update the href while preserving the relation semantics so clients continue working.
 
-## 2. Chuẩn bị cấu trúc API
+## 2. Preparing the API Structure
 
-Bài thực hành giả định ứng dụng có các kiểu miền và service tương tự:
+This exercise assumes the application has domain types and services like the following:
 
-Các đoạn mã bên dưới lược bỏ một số import thông dụng của Java, Spring MVC và Spring HATEOAS để tập trung vào phần cần triển khai.
+The snippets below omit common Java, Spring MVC, and Spring HATEOAS imports to focus on the implementation parts.
 
 ~~~java
 public record Order(
@@ -63,7 +63,7 @@ public record OrderItem(
 ) {}
 ~~~
 
-Controller khách hàng cung cấp endpoint chi tiết:
+The customer controller provides a detail endpoint:
 
 ~~~java
 @RestController
@@ -89,7 +89,7 @@ class CustomerController {
 }
 ~~~
 
-Controller đơn hàng cần có endpoint chi tiết và endpoint danh sách dòng hàng. Nếu ứng dụng đã có các endpoint tương đương, hãy dùng mapping hiện tại thay vì tạo route trùng lặp.
+The order controller needs a detail endpoint and a line-items list endpoint. If the application already has equivalent endpoints, use the existing mappings instead of creating duplicate routes.
 
 ~~~java
 @RestController
@@ -118,13 +118,13 @@ class OrderController {
 }
 ~~~
 
-Các phương thức findById và findItems đại diện cho thao tác lấy dữ liệu hiện có của service. Bạn có thể điều chỉnh kiểu trả về theo mô hình của dự án, miễn là các URI đích tồn tại và có thể truy cập.
+The findById and findItems methods represent existing data-retrieval operations on the service. You can adjust return types to fit your project's model, as long as the target URIs exist and are accessible.
 
-## 3. Khai báo relation mở rộng
+## 3. Declaring Extension Relations
 
-Spring HATEOAS cung cấp LinkRelation để biểu diễn relation. Relation chuẩn đã đăng ký có thể dùng hằng trong IanaLinkRelations, ví dụ IanaLinkRelations.SELF.
+Spring HATEOAS provides LinkRelation to represent relations. Registered standard relations can use constants in IanaLinkRelations, such as IanaLinkRelations.SELF.
 
-Với quan hệ đặc thù của miền đơn hàng, hãy định nghĩa relation mở rộng bằng URI:
+For relationships specific to the order domain, define extension relations with URIs:
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -142,13 +142,13 @@ final class OrderRelations {
 }
 ~~~
 
-Dùng URI giúp relation có định danh toàn cục và tránh xung đột với relation do chuẩn hoặc hệ thống khác định nghĩa. URI relation nên ổn định theo thời gian. Nếu cần mô tả chi tiết, tổ chức có thể cung cấp tài liệu tại URI đó hoặc tại trang tài liệu được relation trỏ tới.
+Using URIs gives relations global identifiers and avoids collisions with relations defined by standards or other systems. Relation URIs should remain stable over time. If detailed documentation is needed, the organization can host docs at that URI or on a documentation page the relation points to.
 
-Không nên đặt relation theo tên class Java hoặc tên method nội bộ, vì những tên đó có thể thay đổi khi refactor mà không phản ánh ý nghĩa hợp đồng API.
+Do not name relations after Java class names or internal method names, because those names can change during refactoring without reflecting API contract semantics.
 
-## 4. Thêm relation vào OrderModelAssembler
+## 4. Adding Relations in OrderModelAssembler
 
-Assembler chịu trách nhiệm chuyển Order thành EntityModel<Order>. Hãy giữ quy tắc tạo link tại đây để endpoint chi tiết và endpoint danh sách có thể dùng chung một representation.
+The assembler is responsible for converting Order into EntityModel<Order>. Keep link creation rules here so both detail and list endpoints share the same representation.
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -183,19 +183,19 @@ class OrderModelAssembler
 }
 ~~~
 
-Ba link được tạo từ mapping của controller:
+Three links are created from controller mappings:
 
-- self trỏ đến chính đơn hàng.
-- customer trỏ đến khách hàng theo customerId.
-- items trỏ đến endpoint lấy các dòng hàng theo ID đơn hàng.
+- self points to the order itself.
+- customer points to the customer using customerId.
+- items points to the endpoint returning line items by order ID.
 
-methodOn tạo proxy để ghi nhận lời gọi phương thức và các đối số. Spring HATEOAS dùng thông tin mapping của controller để xây URI; phương thức controller không được thực thi như một request thật trong lúc tạo link.
+methodOn creates a proxy to record the method invocation and arguments. Spring HATEOAS uses the controller's mapping metadata to build the URI; the controller method is not executed as a real request during link construction.
 
-Khi dùng methodOn, hãy truyền các giá trị định danh đã có sẵn trong đối tượng. Không nên truy cập một quan hệ ORM lazy chỉ để lấy ID nếu việc truy cập đó có thể kích hoạt truy vấn bổ sung. Nếu cần, hãy tải ID bằng projection hoặc truy vấn phù hợp ở tầng service.
+When using methodOn, pass identifier values already present on the object. Avoid touching a lazy ORM relationship just to extract an ID if doing so could trigger extra queries. When needed, fetch the ID via a projection or appropriate query in the service layer.
 
-## 5. Quan sát HAL JSON sau khi thêm relation
+## 5. Observing HAL JSON After Adding Relations
 
-Khi gọi GET /api/orders/{id}, response có thể có dạng:
+When calling GET /api/orders/{id}, the response may look like:
 
 ~~~json
 {
@@ -216,15 +216,15 @@ Khi gọi GET /api/orders/{id}, response có thể có dạng:
 }
 ~~~
 
-Tên relation được dùng làm key bên trong _links. Client có thể tìm relation theo URI đã biết, lấy href và gửi request đến đích.
+Relation names are used as keys inside _links. Clients can look up a relation by its known URI, extract the href, and send a request to the target.
 
-Ví dụ, khi cần hiển thị thông tin khách hàng, client tìm relation https://api.example.com/rels/customer rồi truy cập href của nó. Nếu server đổi endpoint khách hàng từ /api/customers/{id} sang một đường dẫn khác, client vẫn hoạt động miễn relation được giữ ổn định và href mới được công bố.
+For example, when displaying customer information, the client looks up the relation https://api.example.com/rels/customer and accesses its href. If the server changes the customer endpoint from /api/customers/{id} to another path, the client keeps working as long as the relation stays stable and the new href is advertised.
 
-## 6. Kiểm thử relation và đích đến
+## 6. Testing Relations and Targets
 
-Kiểm thử cần xác nhận cả relation lẫn URI được tạo. Đừng chỉ kiểm tra rằng response có status 200 OK; một response thành công nhưng thiếu relation mới vẫn chưa đáp ứng yêu cầu của dự án.
+Tests should verify both the relations and the generated URIs. Do not only check that the response has status 200 OK; a successful response missing the new relations fails the project requirements.
 
-Ví dụ với MockMvc và Jackson:
+Example with MockMvc and Jackson:
 
 ~~~java
 @Test
@@ -270,71 +270,70 @@ void orderRepresentationContainsCustomerAndItemsRelations()
 }
 ~~~
 
-Ví dụ trên giả định test đã cấu hình MockMvc, ObjectMapper, dữ liệu đơn hàng và các dependency service cần thiết. Các assertion dùng relation URI đầy đủ để xác nhận chính xác hợp đồng đã công bố.
+The example above assumes the test has configured MockMvc, ObjectMapper, order data, and the necessary service dependencies. The assertions use the full relation URIs to verify the exact published contract.
 
-Ngoài kiểm tra JSON, hãy kiểm tra endpoint đích:
+In addition to checking JSON, verify the target endpoints:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}/items", orderId))
     .andExpect(status().isOk());
 ~~~
 
-Tương tự, kiểm tra endpoint khách hàng bằng ID được gắn với đơn hàng. Điều này đảm bảo link không chỉ có cú pháp đúng mà còn dẫn đến một tài nguyên có thể truy cập.
+Similarly, test the customer endpoint using the ID associated with the order. This ensures links are not only syntactically valid but lead to accessible resources.
 
-Nếu ứng dụng cấu hình base path, reverse proxy hoặc host động, hãy tránh hard-code toàn bộ URL tuyệt đối trong test. Kiểm tra relation và phần path cần thiết, hoặc dùng URI được trả về từ response để điều hướng trong kiểm thử tích hợp.
+If the application configures a base path, reverse proxy, or dynamic host, avoid hardcoding entire absolute URLs in tests. Assert the relation and the required path segment, or use the URI returned in the response to navigate during integration tests.
 
-## 7. Đánh giá tính tương thích của hợp đồng API
+## 7. Evaluating API Contract Compatibility
 
-Thêm relation mới thường là thay đổi mở rộng: client cũ có thể bỏ qua relation mà nó chưa biết, còn client mới có thể sử dụng khả năng vừa được công bố. Tuy nhiên, vẫn cần kiểm tra các điểm sau:
+Adding a new relation is usually an additive change: older clients can ignore relations they do not recognize, while newer clients can use the newly advertised capabilities. However, you still need to check the following points:
 
-- Không đổi ý nghĩa của relation self đang tồn tại.
-- Không tái sử dụng một relation cũ cho một loại tài nguyên khác.
-- Không xóa relation mà client hiện tại có thể đang phụ thuộc.
-- Dùng cùng một URI relation cho cùng một ý nghĩa trong mọi representation.
-- Đảm bảo endpoint đích có chính sách xác thực và phân quyền phù hợp.
-- Cập nhật tài liệu relation nếu ý nghĩa hoặc cách sử dụng thay đổi.
+- Do not change the meaning of the existing self relation.
+- Do not repurpose an old relation for a different resource type.
+- Do not remove relations that existing clients might rely on.
+- Use the same relation URI for the same semantics across all representations.
+- Ensure target endpoints have appropriate authentication and authorization policies.
+- Update relation documentation if semantics or usage change.
 
-Relation là một phần của hợp đồng hypermedia. Một client có thể dựa vào relation để quyết định hành động tiếp theo, vì vậy tên và ý nghĩa của relation cần ổn định hơn tên class hoặc tên method trong server.
+Relations are part of the hypermedia contract. A client may rely on a relation to decide its next action, so relation names and semantics must be more stable than class or method names on the server.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Relation không xuất hiện trong _links | Chưa truyền link vào EntityModel.of hoặc relation bị khai báo sai | Kiểm tra assembler và relation được thêm vào model |
-| Href chứa ID sai | Truyền nhầm ID hoặc lấy ID từ quan hệ không đúng | Dùng đúng thuộc tính định danh của tài nguyên liên quan |
-| Link trỏ đến endpoint không tồn tại | Mapping trong methodOn không khớp controller thật | Kiểm tra mapping và method được tham chiếu |
-| Client không nhận diện relation | Relation tùy chỉnh chưa được tài liệu hóa hoặc client tìm sai URI | Dùng URI relation ổn định và công bố ý nghĩa |
-| Response có nhiều link trùng relation | Cùng relation được thêm nhiều lần với ý nghĩa không rõ ràng | Xem lại quy tắc tạo link và quyết định khi nào dùng nhiều link cùng relation |
-| Tạo link làm phát sinh truy vấn ngoài ý muốn | Đọc thuộc tính quan hệ lazy để lấy ID | Tải ID cần thiết ở service hoặc dùng projection |
+| Relation missing in _links | Link not passed to EntityModel.of or relation declared incorrectly | Check the assembler and links added to the model |
+| Href contains wrong ID | Wrong ID passed or ID read from wrong association | Use the correct identifier property of the related resource |
+| Link points to non-existent endpoint | Mapping in methodOn does not match real controller | Check the mapping and referenced method |
+| Client does not recognize relation | Custom relation undocumented or client searches wrong URI | Use stable relation URIs and publish their meaning |
+| Response has duplicate links with same relation | Same relation added multiple times with unclear semantics | Review link-building rules and decide when multiple links share a relation |
+| Link creation triggers unexpected queries | Reading a lazy relationship property to get the ID | Fetch needed IDs in the service or use a projection |
 
-## 9. Thử thách mở rộng
+## 9. Extension Challenge
 
-Sau khi hai relation customer và order-items hoạt động, hãy mở rộng dự án với relation cancel cho phép hủy đơn hàng.
+Once the customer and order-items relations work, extend the project with a cancel relation to allow cancelling an order.
 
-Chỉ công bố link hủy khi trạng thái đơn hàng cho phép hành động đó. Ví dụ, đơn hàng ở trạng thái PENDING có thể được hủy, còn đơn hàng đã giao hoặc đã hủy thì không.
+Only expose the cancel link when the order state permits that action. For example, an order in PENDING state can be cancelled, while a shipped or already cancelled order cannot.
 
-Hãy thực hiện:
+Implement:
 
-1. Khai báo URI relation riêng cho hành động hủy.
-2. Tạo endpoint hủy đơn hàng với mapping rõ ràng.
-3. Thêm link hủy vào representation khi trạng thái cho phép.
-4. Kiểm thử rằng đơn hàng PENDING có link cancel.
-5. Kiểm thử rằng đơn hàng không còn đủ điều kiện không có link đó.
-6. Vẫn xác minh quyền ở endpoint hủy khi client gửi request; sự hiện diện của link không thay thế kiểm tra quyền.
+1. Declare a dedicated relation URI for the cancel action.
+2. Create an order cancellation endpoint with a clear mapping.
+3. Add the cancel link to the representation when the state permits.
+4. Test that a PENDING order has the cancel link.
+5. Test that an ineligible order does not include that link.
+6. Still verify permissions at the cancel endpoint when a client sends a request; the presence of a link does not replace authorization checks.
 
-Thử thách này giúp bạn áp dụng cùng nguyên tắc relation cho cả liên kết tài nguyên và liên kết mô tả hành động khả dụng.
+This challenge helps you apply the same relation principles to both resource relationships and links describing available actions.
 
-## 10. Tiêu chí hoàn thành
+## 10. Completion Criteria
 
-- [ ] Relation self vẫn trỏ đến đơn hàng hiện tại.
-- [ ] Relation khách hàng được khai báo bằng URI ổn định.
-- [ ] Relation danh sách dòng hàng được khai báo bằng URI ổn định.
-- [ ] OrderModelAssembler tạo link từ mapping của controller.
-- [ ] HAL JSON có đủ ba relation và href hợp lệ.
-- [ ] Endpoint khách hàng và dòng hàng có thể truy cập.
-- [ ] Test xác nhận tên relation và URI đích.
-- [ ] Client có thể điều hướng dựa trên relation mà không tự ghép URL.
-- [ ] Chính sách xác thực và phân quyền vẫn được áp dụng ở endpoint đích.
+- [ ] The self relation still points to the current order.
+- [ ] The customer relation is declared with a stable URI.
+- [ ] The line-items relation is declared with a stable URI.
+- [ ] OrderModelAssembler creates links from controller mappings.
+- [ ] HAL JSON includes all three relations with valid hrefs.
+- [ ] Customer and line-items endpoints are accessible.
+- [ ] Tests verify both relation names and target URIs.
+- [ ] Clients can navigate based on relations without assembling URLs manually.
+- [ ] Authentication and authorization policies are still enforced at target endpoints.
 
-Khi hoàn thành, representation đơn hàng sẽ mô tả được các mối quan hệ quan trọng của nó. Client có thể khám phá khách hàng và dòng hàng từ các relation được công bố, còn server giữ quyền kiểm soát cấu trúc URI thông qua Spring HATEOAS.
-
+When finished, the order representation expresses its key relationships. Clients can discover the customer and line items from the published relations, while the server retains control over URI structure via Spring HATEOAS.

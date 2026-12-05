@@ -1,63 +1,63 @@
-# TTL và loại bỏ dữ liệu: trách nhiệm bổ sung ngoài adapter Map mặc định
+# TTL and Data Eviction: Additional Responsibilities Outside the Default Map Adapter
 
-Spring Data KeyValue cung cấp abstraction để lưu, đọc, tìm và xóa entity theo keyspace cùng ID. Adapter Map mặc định giữ dữ liệu trong bộ nhớ, nhưng không tự cung cấp chính sách time-to-live (TTL), bộ lập lịch xóa entry hết hạn hoặc eviction theo giới hạn dung lượng. Nếu ứng dụng cần dữ liệu tự hết hạn, chẳng hạn session tạm, mã xác nhận hoặc cache, nhóm trách nhiệm này phải được bổ sung ở tầng ứng dụng, custom adapter hoặc backend có hỗ trợ TTL.
+Spring Data KeyValue provides an abstraction to store, read, find, and delete entities by keyspace and ID. The default Map adapter keeps data in memory, but it does not natively provide a time-to-live (TTL) policy, an expiration cleanup scheduler, or capacity-based eviction. If an application needs data to expire automatically—such as temporary sessions, verification codes, or caches—this set of responsibilities must be added at the application layer, in a custom adapter, or by choosing a backend that supports TTL.
 
-Khi thiết kế TTL, cần tách ba khái niệm: **hết hạn logic** (entry không còn hợp lệ), **xóa vật lý** (entry được loại khỏi store) và **eviction** (loại bỏ entry theo chính sách quản lý bộ nhớ). Một entry có thể đã hết hạn nhưng vẫn chiếm bộ nhớ nếu chưa được xóa vật lý. Ngược lại, eviction có thể loại một entry trước thời điểm TTL kết thúc.
+When designing TTL, distinguish three concepts: **logical expiration** (the entry is no longer valid), **physical deletion** (the entry is removed from the store), and **eviction** (removing entries under a memory-management policy). An entry can already be expired yet still occupy memory if it has not been physically deleted. Conversely, eviction can remove an entry before its TTL ends.
 
-## 1. Adapter Map mặc định không tự có TTL
+## 1. The Default Map Adapter Does Not Include TTL
 
-`MapKeyValueAdapter` lưu value theo keyspace và ID trong một cấu trúc Map trong bộ nhớ. Các thao tác KeyValue cơ bản như `put`, `get`, `contains` và `delete` không nhận tham số TTL. Vì vậy, chỉ lưu một entity qua repository hoặc `KeyValueTemplate` không khiến entry tự biến mất sau một khoảng thời gian.
+`MapKeyValueAdapter` stores values by keyspace and ID in an in-memory Map structure. Basic KeyValue operations such as `put`, `get`, `contains`, and `delete` do not accept a TTL parameter. Therefore, simply saving an entity through a repository or `KeyValueTemplate` does not make the entry disappear after a period of time.
 
-Ví dụ:
+Example:
 
 ```java
 repository.save(session);
 ```
 
-Lệnh này lưu entity theo mapping hiện tại. Nếu entity có trường `expiresAt`, trường đó chỉ là dữ liệu của entity; adapter Map không tự hiểu đó là thời điểm cần xóa. Nếu ứng dụng gọi `findById` sau thời điểm đó, entry vẫn có thể được trả về trừ khi một lớp khác kiểm tra thời hạn.
+This call stores the entity according to the current mapping. If the entity has an `expiresAt` field, that field is merely entity data; the Map adapter does not interpret it as a deletion timestamp. If the application calls `findById` after that timestamp, the entry may still be returned unless another layer checks expiration.
 
-Đây là điểm quan trọng khi dùng Map cho cache hoặc dữ liệu tạm: TTL phải được thực thi ở một nơi xác định và mọi đường đọc phải tuân thủ cùng chính sách.
+This is an important point when using Map for caching or temporary data: TTL must be enforced in a defined place, and every read path must follow the same policy.
 
-## 2. Phân biệt TTL, expiration và eviction
+## 2. Distinguishing TTL, Expiration, and Eviction
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| TTL | Khoảng thời gian một entry được phép tồn tại kể từ mốc bắt đầu được chọn | Session có TTL 30 phút sau lần đăng nhập. |
-| Expiration | Thời điểm entry không còn hợp lệ | `expiresAt` đã tới hoặc đã qua. |
-| Lazy expiration | Chỉ kiểm tra và xóa entry khi có thao tác truy cập | `get` gặp entry hết hạn thì loại bỏ rồi trả về không tìm thấy. |
-| Scheduled cleanup | Một tác vụ định kỳ quét và xóa entry hết hạn | Mỗi phút chạy một lần để thu hồi bộ nhớ. |
-| Eviction | Loại entry theo chính sách khác, thường nhằm giới hạn bộ nhớ | Xóa entry ít được dùng khi cache vượt dung lượng. |
+| TTL | The duration an entry is allowed to remain valid from a chosen starting point | A session has a 30-minute TTL after login. |
+| Expiration | The point in time when an entry is no longer valid | `expiresAt` has been reached or passed. |
+| Lazy expiration | Checks and removes an entry only when accessed | `get` encounters an expired entry, removes it, and returns not found. |
+| Scheduled cleanup | A periodic task scans and deletes expired entries | Runs once per minute to reclaim memory. |
+| Eviction | Removes entries based on another policy, usually to bound memory | Deletes least recently used entries when the cache exceeds capacity. |
 
-TTL trả lời câu hỏi “dữ liệu còn hợp lệ bao lâu?”. Eviction trả lời câu hỏi “khi cần giải phóng bộ nhớ, entry nào bị loại?”. Một hệ thống có thể cần cả hai.
+TTL answers the question "how long is data still valid?". Eviction answers the question "when memory needs to be freed, which entry is removed?". A system may need both.
 
-## 3. Xác định chính sách TTL trước khi triển khai
+## 3. Defining a TTL Policy Before Implementation
 
-Trước khi viết code, hãy xác định các quy tắc:
+Before writing code, define the rules:
 
-- TTL áp dụng mặc định cho mọi entry hay chỉ một số keyspace?
-- Có cho phép override TTL theo từng entity không?
-- TTL bắt đầu từ lúc tạo, lần cập nhật gần nhất hay lần truy cập gần nhất?
-- Khi cập nhật entity, thời hạn được giữ nguyên hay được làm mới?
-- TTL null có nghĩa là không hết hạn hay dùng TTL mặc định?
-- TTL bằng zero có nghĩa là hết hạn ngay hay không giới hạn?
-- TTL âm bị từ chối hay được diễn giải theo một quy tắc khác?
-- Entry hết hạn được xóa ngay khi đọc hay chờ tác vụ cleanup?
+- Does a default TTL apply to all entries or only certain keyspaces?
+- Are per-entity TTL overrides allowed?
+- Does TTL start from creation, last update, or last access?
+- When updating an entity, is the expiration preserved or refreshed?
+- Does a null TTL mean never expire or use the default TTL?
+- Does a zero TTL mean expire immediately or unlimited?
+- Is a negative TTL rejected or interpreted under another rule?
+- Are expired entries deleted immediately on read or left for a cleanup task?
 
-Một chính sách đơn giản, dễ kiểm thử có thể là:
+A simple, testable policy could be:
 
-| Đầu vào | Quy tắc ví dụ |
+| Input | Example rule |
 |---|---|
-| TTL dương | Hết hạn sau khoảng thời gian đã chọn. |
-| TTL null | Dùng TTL mặc định của keyspace hoặc không hết hạn, tùy cấu hình đã công bố. |
-| TTL bằng zero | Không lưu entry hoặc xem entry hết hạn ngay. |
-| TTL âm | Từ chối bằng `IllegalArgumentException`. |
-| Update entry | Tính lại `expiresAt` từ thời điểm update nếu nghiệp vụ yêu cầu refresh TTL. |
+| Positive TTL | Expires after the specified duration. |
+| Null TTL | Use the keyspace default TTL or never expire, depending on published configuration. |
+| Zero TTL | Do not store the entry or treat the entry as expired immediately. |
+| Negative TTL | Reject with `IllegalArgumentException`. |
+| Update entry | Recompute `expiresAt` from the update timestamp if business rules require refreshing TTL. |
 
-Đây là chính sách do ứng dụng chọn, không phải quy tắc có sẵn của `MapKeyValueAdapter`. Hãy ghi rõ semantics để service, test và các adapter khác hiểu giống nhau.
+This is an application-chosen policy, not a built-in rule of `MapKeyValueAdapter`. Document the semantics clearly so services, tests, and other adapters share the same understanding.
 
-## 4. Lưu thời điểm hết hạn cùng value
+## 4. Storing the Expiration Timestamp Alongside the Value
 
-Một cách triển khai phổ biến là bọc value trong một envelope có thêm thời điểm hết hạn:
+A common implementation is wrapping the value in an envelope that adds the expiration timestamp:
 
 ```java
 import java.time.Instant;
@@ -82,7 +82,7 @@ final class ExpiringValue {
 }
 ```
 
-`expiresAt == null` trong ví dụ có nghĩa là entry không hết hạn. Khi ghi, tính thời điểm hết hạn từ một `Clock` được inject:
+`expiresAt == null` in the example means the entry does not expire. On write, compute the expiration timestamp from an injected `Clock`:
 
 ```java
 Instant expiresAt = ttl == null
@@ -92,33 +92,33 @@ Instant expiresAt = ttl == null
 ExpiringValue stored = new ExpiringValue(entity, expiresAt);
 ```
 
-Trong triển khai thật, cần validate TTL trước khi gọi `plus`. Không dùng giá trị âm nếu chính sách không cho phép; xử lý overflow hoặc duration quá lớn theo quy tắc rõ ràng.
+In a real implementation, validate the TTL before calling `plus`. Reject negative values if the policy forbids them; handle overflow or overly large durations according to clear rules.
 
-Envelope là chi tiết nội bộ của custom store/adapter. Nếu bọc adapter `KeyValueAdapter` hiện có, lớp bọc phải lưu envelope ở backend nhưng trả payload entity ra ngoài khi `get`, `delete` và `getAllOf`. Không để `KeyValueTemplate` nhận nhầm `ExpiringValue` thay cho kiểu entity mà mapping mong đợi.
+The envelope is an internal detail of the custom store/adapter. If wrapping an existing `KeyValueAdapter`, the wrapper must store the envelope in the backend while returning the unwrapped entity payload for `get`, `delete`, and `getAllOf`. Never let `KeyValueTemplate` mistakenly receive `ExpiringValue` instead of the entity type expected by the mapping.
 
-## 5. Định vị entry bằng keyspace và ID
+## 5. Locating Entries by Keyspace and ID
 
-TTL metadata phải gắn với đúng entry. Không dùng ID đơn lẻ làm khóa nếu cùng ID có thể xuất hiện trong nhiều keyspace.
+TTL metadata must be bound to the exact entry. Do not use a bare ID as the key if the same ID can appear across multiple keyspaces.
 
-Ví dụ:
+Example:
 
 ```text
 (sessions, user-42)  -> value + expiresAt
 (tokens, user-42)    -> value + expiresAt
 ```
 
-Hai entry trên có thể có TTL khác nhau. Nếu custom store tự quản lý Map, dùng composite key chứa cả keyspace và ID:
+The two entries above can have different TTLs. If a custom store manages its own Map, use a composite key containing both keyspace and ID:
 
 ```java
 record StoreKey(String keyspace, Object id) {
 }
 ```
 
-Record này chỉ là ví dụ cho Java hỗ trợ record. Với Java version cũ hơn, dùng class bất biến có `equals()` và `hashCode()` tương ứng. Nếu ID là object tùy chỉnh, đảm bảo equality/hash code ổn định trong suốt thời gian nó được dùng làm key.
+This record is just an example for Java versions supporting records. For older Java versions, use an immutable class with corresponding `equals()` and `hashCode()`. If the ID is a custom object, ensure its equality and hash code remain stable for as long as it is used as a key.
 
-## 6. Lazy expiration khi đọc
+## 6. Lazy Expiration on Read
 
-Lazy expiration kiểm tra thời hạn ngay trong đường đọc. Nếu entry đã hết hạn, loại bỏ entry và trả về trạng thái không tìm thấy:
+Lazy expiration checks expiration directly in the read path. If an entry has expired, remove it and return not found:
 
 ```java
 ExpiringValue entry = entries.get(key);
@@ -135,15 +135,15 @@ if (entry.isExpired(clock.instant())) {
 return entry.value();
 ```
 
-Điểm quan trọng là `remove(key, entry)` chỉ xóa nếu value hiện tại vẫn là entry vừa kiểm tra. Nếu một thread khác đã cập nhật key bằng envelope mới, thao tác remove có điều kiện sẽ không xóa nhầm phiên bản mới.
+The key point is that `remove(key, entry)` only deletes if the current value is still the entry just checked. If another thread updated the key with a new envelope, the conditional remove will not accidentally delete the newer version.
 
-`contains` cũng phải tuân theo TTL. Không thể chỉ gọi `Map.containsKey` rồi trả `true`, vì entry hết hạn vẫn có thể đang tồn tại vật lý. Tương tự, `getAllOf`, query, `count` hoặc các thao tác liệt kê phải lọc entry hết hạn nếu hợp đồng ứng dụng coi entry hết hạn là không tồn tại.
+`contains` must also obey TTL. You cannot simply call `Map.containsKey` and return `true`, because an expired entry may still physically exist. Similarly, `getAllOf`, queries, `count`, or listing operations must filter out expired entries if the application contract treats expired entries as nonexistent.
 
-## 7. Scheduled cleanup để thu hồi bộ nhớ
+## 7. Scheduled Cleanup to Reclaim Memory
 
-Lazy expiration chỉ dọn entry khi có truy cập. Entry hết hạn nhưng không bao giờ được đọc lại vẫn có thể nằm trong Map và tiếp tục chiếm bộ nhớ. Một tác vụ cleanup định kỳ có thể quét và loại bỏ các entry đó.
+Lazy expiration only cleans up entries when they are accessed. An expired entry that is never read again can stay in the Map and continue consuming memory. A periodic cleanup task can scan and remove those entries.
 
-Ví dụ với Spring scheduling:
+Example with Spring scheduling:
 
 ```java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -165,9 +165,9 @@ class ExpiredEntryCleanup {
 }
 ```
 
-Ứng dụng cần bật scheduling bằng `@EnableScheduling` trong cấu hình phù hợp. `TtlStore.purgeExpired()` là API do ứng dụng tự triển khai; Spring Data KeyValue không cung cấp phương thức này trên adapter Map mặc định.
+The application must enable scheduling with `@EnableScheduling` in the appropriate configuration. `TtlStore.purgeExpired()` is an application-implemented API; Spring Data KeyValue does not provide this method on the default Map adapter.
 
-Một vòng quét có thể dùng `computeIfPresent` để kiểm tra và xóa value hiện tại theo key:
+A scan pass can use `computeIfPresent` to check and remove the current value by key:
 
 ```java
 entries.forEach((key, current) ->
@@ -177,67 +177,67 @@ entries.forEach((key, current) ->
 );
 ```
 
-Với `ConcurrentHashMap`, `computeIfPresent` cập nhật nguyên tử cho từng key. Nếu entry được thay thế trước khi callback chạy, callback kiểm tra `latest` hiện tại, tránh quyết định xóa dựa trên một object cũ. Với store khác, cần dùng primitive đồng bộ tương ứng.
+With `ConcurrentHashMap`, `computeIfPresent` performs an atomic per-key update. If the entry is replaced before the callback runs, the callback checks the current `latest`, avoiding a deletion decision based on a stale object. For other stores, use the corresponding synchronization primitive.
 
-Scheduled cleanup giúp thu hồi bộ nhớ, nhưng không nên là cơ chế duy nhất bảo vệ tính hợp lệ. Một request có thể đến đúng lúc trước lượt quét tiếp theo; do đó, đường đọc vẫn cần kiểm tra TTL.
+Scheduled cleanup helps reclaim memory, but it should not be the sole mechanism protecting validity. A request can arrive right before the next scan pass; therefore, the read path still needs to check TTL.
 
-## 8. Tích hợp TTL vào custom KeyValueAdapter
+## 8. Integrating TTL into a Custom KeyValueAdapter
 
-Có hai hướng thiết kế thường gặp:
+There are two common design approaches:
 
-**Custom adapter sở hữu store TTL:** tự triển khai `KeyValueAdapter` và lưu envelope thay vì entity trực tiếp. `put` tính thời điểm hết hạn; `get` và `contains` loại entry hết hạn; `delete` trả payload theo hợp đồng; `getAllOf` chỉ trả payload còn hiệu lực; `deleteAllOf`, `clear` và `destroy` quản lý đúng phạm vi store.
+**Custom adapter owning a TTL store:** implement `KeyValueAdapter` directly and store envelopes rather than raw entities. `put` calculates the expiration timestamp; `get` and `contains` exclude expired entries; `delete` returns the payload per contract; `getAllOf` returns only valid payloads; `deleteAllOf`, `clear`, and `destroy` manage the store scope properly.
 
-**Decorator bọc adapter hiện có:** nhận một `KeyValueAdapter` delegate, bọc payload trước khi gọi delegate và unwrap khi đọc. Decorator phải xử lý nhất quán mọi phương thức có thể làm lộ entry, bao gồm các thao tác liệt kê và xóa theo keyspace. Chỉ bọc `get` mà bỏ qua `getAllOf` có thể khiến query vẫn trả về entity đã hết hạn.
+**Decorator wrapping an existing adapter:** accept a delegate `KeyValueAdapter`, wrap the payload before calling the delegate, and unwrap on read. The decorator must consistently handle every method that can expose entries, including keyspace-level listing and deletion operations. Wrapping only `get` while ignoring `getAllOf` can allow queries to still return expired entities.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```mermaid
 flowchart TD
-    A[Repository hoặc KeyValueTemplate] --> B[TTL-aware adapter]
-    B --> C{Thao tác}
-    C -->|put| D[Tính expiresAt và bọc payload]
+    A[Repository or KeyValueTemplate] --> B[TTL-aware adapter]
+    B --> C{Operation}
+    C -->|put| D[Compute expiresAt and wrap payload]
     D --> E[Backing adapter/store]
-    C -->|get hoặc contains| F[Đọc envelope]
-    F --> G{Đã hết hạn?}
-    G -->|Có| H[Xóa có điều kiện và báo không tồn tại]
-    G -->|Không| I[Trả payload hoặc true]
-    C -->|getAllOf| J[Lọc hết hạn và unwrap]
-    C -->|delete| K[Xóa envelope và trả payload]
+    C -->|get or contains| F[Read envelope]
+    F --> G{Expired?}
+    G -->|Yes| H[Conditionally remove and report not found]
+    G -->|No| I[Return payload or true]
+    C -->|getAllOf| J[Filter expired and unwrap]
+    C -->|delete| K[Remove envelope and return payload]
 ```
 
-Các chữ ký và phương thức phụ trợ của `KeyValueAdapter` có thể thay đổi theo phiên bản Spring Data KeyValue. Khi viết adapter thực tế, đối chiếu interface đúng version của dự án và triển khai toàn bộ hợp đồng, không chỉ bốn thao tác minh họa.
+`KeyValueAdapter` method signatures and supporting methods can vary across Spring Data KeyValue versions. When writing a real adapter, check the exact interface for your project's version and implement the full contract, not just the four illustrative operations.
 
-## 9. TTL theo keyspace và theo entity
+## 9. Per-Keyspace and Per-Entity TTL
 
-Không phải mọi loại dữ liệu đều cần cùng TTL:
+Not every data type needs the same TTL:
 
-| Keyspace | Ví dụ chính sách | Lý do |
+| Keyspace | Example policy | Reason |
 |---|---|---|
-| `sessions` | 30 phút không hoạt động | Giới hạn vòng đời phiên. |
-| `verification-codes` | 5 phút | Mã xác minh chỉ có giá trị trong thời gian ngắn. |
-| `cache-products` | 10 phút | Làm mới dữ liệu cache định kỳ. |
-| `reference-data` | Không TTL hoặc TTL dài | Dữ liệu ít thay đổi và có nguồn cập nhật riêng. |
+| `sessions` | 30 minutes of inactivity | Limit session lifetime. |
+| `verification-codes` | 5 minutes | Verification codes are only valid briefly. |
+| `cache-products` | 10 minutes | Refresh cached data periodically. |
+| `reference-data` | No TTL or long TTL | Data changes infrequently and has its own update source. |
 
-Có thể định nghĩa `TtlPolicy` nhận keyspace, entity type hoặc metadata để quyết định TTL. Tránh rải các con số duration trong nhiều service vì chính sách sẽ khó kiểm soát và thay đổi.
+You can define a `TtlPolicy` that takes the keyspace, entity type, or metadata to determine TTL. Avoid scattering duration numbers across many services because the policy becomes hard to govern and change.
 
-Nếu TTL thay đổi theo từng entity, hãy lưu `expiresAt` trong envelope hoặc metadata riêng. Không nên thay đổi TTL mặc định của keyspace rồi vô tình áp dụng chính sách mới lên mọi entry cũ nếu đó không phải yêu cầu.
+If TTL varies per entity, store `expiresAt` in the envelope or separate metadata. Avoid changing a keyspace's default TTL and inadvertently applying the new policy to old entries if that is not desired.
 
-## 10. Fixed TTL và sliding TTL
+## 10. Fixed TTL and Sliding TTL
 
-Hai cách làm mới thời hạn thường gặp:
+Two common expiration renewal patterns:
 
-- **Fixed TTL:** thời điểm hết hạn được tính khi tạo hoặc cập nhật. Việc đọc không làm thay đổi `expiresAt`.
-- **Sliding TTL:** mỗi lần truy cập hợp lệ, thời hạn được kéo dài thêm một khoảng.
+- **Fixed TTL:** expiration is calculated at creation or update. Reads do not change `expiresAt`.
+- **Sliding TTL:** on each valid access, expiration is extended by an interval.
 
-Ví dụ session có sliding TTL 30 phút: mỗi request hợp lệ cập nhật thời điểm hết hạn thành `now + 30 minutes`. Cách này phù hợp khi muốn session tồn tại trong lúc người dùng hoạt động, nhưng có thể khiến session sống rất lâu nếu liên tục được sử dụng.
+For example, a session with a 30-minute sliding TTL: each valid request updates the expiration timestamp to `now + 30 minutes`. This suits keeping sessions alive while a user is active, though it can allow a session to live very long if used continuously.
 
-Với fixed TTL, token xác minh thường hết hạn đúng theo mốc phát hành dù có được đọc nhiều lần hay không. Với dữ liệu cache, fixed hay sliding phụ thuộc mẫu truy cập và chi phí làm mới.
+With fixed TTL, a verification token usually expires strictly from its issuance time regardless of how many times it is read. For cached data, fixed versus sliding depends on access patterns and refresh costs.
 
-Nếu sliding TTL được cập nhật khi đọc, cần bảo vệ thao tác đọc rồi gia hạn khỏi race với cleanup. Dùng thao tác cập nhật nguyên tử theo key hoặc primitive tương đương của backend; tránh đọc envelope cũ rồi ghi đè envelope mới do thread khác vừa gia hạn.
+If sliding TTL is updated on read, protect the read-then-extend operation against races with cleanup. Use an atomic per-key update or equivalent backend primitive; avoid reading an old envelope and overwriting a newer envelope just extended by another thread.
 
-## 11. Clock, độ chính xác và kiểm thử thời gian
+## 11. Clock, Precision, and Time Testing
 
-Inject `java.time.Clock` giúp code không phụ thuộc trực tiếp vào đồng hồ hệ thống và làm test xác định:
+Injecting `java.time.Clock` decouples code from the system clock directly and makes tests deterministic:
 
 ```java
 import java.time.Clock;
@@ -248,59 +248,59 @@ Instant expiresAt = clock.instant().plus(Duration.ofMinutes(5));
 boolean expired = !clock.instant().isBefore(expiresAt);
 ```
 
-So sánh như trên coi entry hết hạn tại đúng thời điểm `now == expiresAt`. Hãy thống nhất quy tắc ranh giới này trong code và test.
+This comparison treats an entry as expired at the exact instant `now == expiresAt`. Keep this boundary rule consistent across code and tests.
 
-Với TTL chỉ tồn tại trong một process, đo thời gian trôi qua bằng `System.nanoTime()` có ưu điểm không bị ảnh hưởng bởi việc đồng hồ hệ thống bị chỉnh lùi hoặc tiến. Tuy nhiên, giá trị nano time chỉ có ý nghĩa trong cùng tiến trình và không thể lưu như timestamp để khôi phục sau restart.
+For TTLs that live strictly within a single process, measuring elapsed time with `System.nanoTime()` has the advantage of being unaffected by backward or forward system clock adjustments. However, nano time values are meaningful only within the same process and cannot be saved as timestamps for recovery after a restart.
 
-Nếu cần lưu thời điểm hết hạn trong backend bền vững hoặc chia sẻ giữa nhiều instance, dùng timestamp theo một time source thống nhất, đồng thời cân nhắc clock skew giữa các node. Không so sánh timestamp từ nhiều máy mà không xác định chính sách đồng bộ thời gian.
+If expiration timestamps must be stored in a durable backend or shared across multiple instances, use timestamps from a unified time source and account for clock skew across nodes. Do not compare timestamps from different machines without defining a time-synchronization policy.
 
-## 12. Đồng thời và race condition khi hết hạn
+## 12. Concurrency and Race Conditions on Expiration
 
-TTL tạo ra các cuộc đua giữa request đọc, request cập nhật và tác vụ cleanup:
+TTL introduces races among read requests, update requests, and cleanup tasks:
 
-1. Thread A đọc entry cũ và thấy sắp hết hạn.
-2. Thread B cập nhật cùng ID, tạo envelope mới với TTL mới.
-3. Thread A tiếp tục xóa entry dựa trên kết quả kiểm tra cũ.
+1. Thread A reads an old entry and sees it is about to expire.
+2. Thread B updates the same ID, creating a new envelope with a new TTL.
+3. Thread A proceeds to delete the entry based on the stale check.
 
-Nếu Thread A gọi `remove(key)` vô điều kiện, nó có thể xóa luôn entry mới của Thread B. Dùng conditional remove (`remove(key, oldEntry)`) hoặc thao tác nguyên tử theo key để chỉ xóa đúng phiên bản đã kiểm tra.
+If Thread A calls unconditional `remove(key)`, it can delete Thread B's newly updated entry. Use a conditional remove (`remove(key, oldEntry)`) or an atomic per-key operation so only the inspected version is removed.
 
-Các yêu cầu khác cần xem xét:
+Other requirements to consider:
 
-- `contains` phải không trả `true` cho entry đã hết hạn.
-- `getAllOf` và query không được làm lộ entry hết hạn.
-- Cleanup không nên giữ lock toàn bộ store quá lâu.
-- Sliding TTL phải gia hạn theo thao tác nguyên tử.
-- Nhiều instance không chia sẻ Map trong heap; mỗi instance có thể có trạng thái TTL riêng.
-- `ConcurrentHashMap` bảo vệ thao tác cấu trúc đơn lẻ, không tạo transaction cho nhiều bước hoặc bảo vệ mutable fields bên trong value.
+- `contains` must not return `true` for expired entries.
+- `getAllOf` and queries must not expose expired entries.
+- Cleanup should not hold a lock on the entire store for too long.
+- Sliding TTL must renew using an atomic operation.
+- Multiple instances do not share an in-heap Map; each instance may have its own TTL state.
+- `ConcurrentHashMap` protects individual structural operations, not multi-step transactions or mutable fields inside values.
 
-## 13. TTL không thay thế eviction theo dung lượng
+## 13. TTL Does Not Replace Capacity-Based Eviction
 
-Một cache có TTL vẫn có thể tăng bộ nhớ đáng kể nếu số lượng entry tạo mới lớn và cleanup không theo kịp. TTL chỉ giới hạn tuổi thọ theo thời gian; nó không đặt giới hạn cứng về số entry hoặc dung lượng byte.
+A cache with TTL can still grow memory substantially if new entry creation is high and cleanup cannot keep up. TTL only bounds lifetime by time; it sets no hard cap on entry count or byte capacity.
 
-Nếu cần giới hạn bộ nhớ, bổ sung eviction policy như:
+If memory limits are required, add an eviction policy such as:
 
-- **Maximum size:** giới hạn số entry.
-- **Maximum weight:** giới hạn tổng trọng số/dung lượng ước tính.
-- **LRU:** ưu tiên loại entry ít được truy cập gần đây.
-- **LFU:** ưu tiên loại entry ít được truy cập thường xuyên.
+- **Maximum size:** limits the number of entries.
+- **Maximum weight:** limits total estimated weight/size.
+- **LRU:** prioritizes removing the least recently accessed entries.
+- **LFU:** prioritizes removing the least frequently accessed entries.
 
-Khi kết hợp TTL và eviction, entry có thể bị loại vì hết hạn hoặc vì áp lực dung lượng. API đọc cần biểu diễn cả hai trường hợp như “không còn trong cache”, còn metric vận hành nên phân biệt nguyên nhân để dễ điều chỉnh chính sách.
+When combining TTL and eviction, an entry can be removed due to expiration or capacity pressure. The read API should represent both as "no longer in cache", while operational metrics should distinguish the cause to make tuning easier.
 
-Không nên tự xây LRU bằng một `HashMap` đơn giản nếu có truy cập đồng thời. Dùng cache library hoặc backend có eviction đã được kiểm thử khi yêu cầu hiệu năng và độ tin cậy cao.
+Avoid hand-rolling an LRU with a plain `HashMap` when concurrent access exists. Use a battle-tested cache library or backend with built-in eviction when high performance and reliability are required.
 
-## 14. Lifecycle của tác vụ cleanup
+## 14. Lifecycle of Cleanup Tasks
 
-Nếu dùng `@Scheduled`, Spring quản lý lịch chạy cùng lifecycle của context. Khi context đóng bình thường, scheduler được quản lý bởi container sẽ được dừng theo cấu hình bean. Nếu tự tạo `ScheduledExecutorService`, adapter hoặc service phải sở hữu rõ executor đó và shutdown trong callback lifecycle thích hợp.
+If using `@Scheduled`, Spring manages the schedule alongside the context lifecycle. When the context closes normally, container-managed schedulers are stopped according to bean configuration. If creating a `ScheduledExecutorService` manually, the adapter or service must explicitly own that executor and shut it down in an appropriate lifecycle callback.
 
-Không tạo một scheduler mới mỗi lần service được gọi. Một scheduler lâu dài cho store thường dễ quản lý hơn, nhưng phải tránh giữ reference tới context đã đóng hoặc tiếp tục cleanup trên store không còn được sử dụng.
+Do not create a new scheduler on every service invocation. A single long-lived scheduler for the store is easier to manage, but it must avoid retaining references to a closed context or continuing cleanup on an unused store.
 
-Nếu nhiều ứng dụng hoặc nhiều instance cùng truy cập một backend ngoài tiến trình, cần xác định cleanup chạy ở một node hay nhiều node. Với backend có TTL native, để backend thực thi expiration thường đơn giản và nhất quán hơn việc mọi instance cùng quét dữ liệu.
+If multiple applications or instances access an out-of-process backend, decide whether cleanup runs on one node or many nodes. For backends with native TTL, letting the backend enforce expiration is usually simpler and more consistent than having every instance scan data.
 
-## 15. Kiểm thử TTL không dùng Thread.sleep
+## 15. Testing TTL Without Thread.sleep
 
-Không nên dùng `Thread.sleep` để đợi TTL hết hạn trong unit test. Cách đó làm test chậm, phụ thuộc scheduler và dễ chập chờn. Hãy inject clock có thể điều khiển, rồi tiến thời gian ngay trong test.
+Avoid `Thread.sleep` to wait for TTL expiration in unit tests. It makes tests slow, scheduler-dependent, and flaky. Inject a controllable clock and advance time immediately in the test.
 
-Ví dụ về ý tưởng test:
+Example test idea:
 
 ```java
 @Test
@@ -321,75 +321,75 @@ void expiredEntryIsNotReturned() {
 }
 ```
 
-`MutableClock` là test fixture do dự án tự viết, kế thừa `Clock` và cho phép tăng `Instant` hiện tại. `TtlStore` cũng là custom component trong ví dụ, không phải class có sẵn của Spring Data KeyValue.
+`MutableClock` is a project-written test fixture extending `Clock` that allows advancing the current `Instant`. `TtlStore` is also a custom component in the example, not a built-in Spring Data KeyValue class.
 
-Các trường hợp nên có:
+Cases that should be covered:
 
-1. Entry trước thời hạn vẫn đọc được.
-2. Entry hết hạn đúng tại mốc `expiresAt` không còn được trả về.
-3. `contains` không nhận entry hết hạn.
-4. `getAllOf` và query không trả entry hết hạn.
-5. Cleanup xóa entry hết hạn nhưng giữ entry còn hiệu lực.
-6. Update tạo TTL mới theo chính sách đã chọn.
-7. Cleanup không xóa nhầm entry vừa được cập nhật.
-8. TTL zero, âm và null tuân theo policy.
-9. Context đóng thì scheduled cleanup dừng.
-10. Adapter mới với store mới không khôi phục entry cũ.
+1. Entries before expiration are still readable.
+2. Entries expired right at `expiresAt` are no longer returned.
+3. `contains` does not report expired entries.
+4. `getAllOf` and queries do not return expired entries.
+5. Cleanup removes expired entries while keeping valid entries.
+6. Updates set a new TTL according to the chosen policy.
+7. Cleanup does not accidentally delete newly updated entries.
+8. Zero, negative, and null TTLs follow the policy.
+9. Closing the context stops scheduled cleanup.
+10. A new adapter with a new store does not recover old entries.
 
-## 16. Quan sát và vận hành
+## 16. Observability and Operations
 
-TTL cần metric để phát hiện cleanup không theo kịp lượng dữ liệu:
+TTL requires metrics to detect when cleanup falls behind data volume:
 
-- Số entry hiện có theo keyspace.
-- Số entry hết hạn được phát hiện khi đọc.
-- Số entry bị xóa bởi scheduled cleanup.
-- Thời gian một vòng cleanup.
-- Số entry bị eviction vì giới hạn dung lượng.
-- Tỷ lệ cache miss do hết hạn so với miss thông thường.
+- Current entry count per keyspace.
+- Number of expired entries detected on read.
+- Number of entries deleted by scheduled cleanup.
+- Duration of a cleanup pass.
+- Number of entries evicted due to capacity limits.
+- Cache miss rate due to expiration versus normal misses.
 
-Log nên ghi keyspace, loại thao tác và nguyên nhân loại bỏ khi cần điều tra; tránh ghi payload nhạy cảm hoặc token nguyên vẹn. Với session hoặc verification code, TTL không thay thế xác thực, phân quyền, one-time-use hoặc thu hồi token.
+Logs should record the keyspace, operation type, and eviction/removal reason when investigation is needed; avoid logging sensitive payloads or raw tokens. For sessions or verification codes, TTL does not replace authentication, authorization, one-time use, or token revocation.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách xử lý |
+| Misconception | Reality | How to handle |
 |---|---|---|
-| Có `expiresAt` thì Map tự xóa entry | Field chỉ là dữ liệu; adapter mặc định không tự đọc nó | Thực thi TTL ở service hoặc custom adapter. |
-| TTL đồng nghĩa xóa vật lý ngay lập tức | Entry có thể chỉ bị coi là hết hạn cho tới lần đọc/cleanup | Kết hợp lazy expiration và scheduled cleanup. |
-| Chỉ kiểm tra TTL trong `get` là đủ | Query, `contains`, `count` hoặc `getAllOf` vẫn có thể lộ entry hết hạn | Áp dụng cùng policy trên mọi đường đọc. |
-| TTL cũng giới hạn dung lượng cache | TTL giới hạn tuổi thọ, không giới hạn số entry | Thêm maximum size/weight và eviction policy. |
-| `destroy()` làm dữ liệu Map bền vững | Destroy là lifecycle cleanup, không phải persistence | Dùng backend lưu trữ bền vững nếu cần qua restart. |
-| `remove(key)` luôn an toàn khi cleanup | Có thể xóa nhầm value mới vừa được cập nhật | Dùng conditional/atomic remove. |
-| `Thread.sleep` là cách test TTL tốt | Test chậm và phụ thuộc thời gian thực | Dùng `Clock` có thể điều khiển. |
+| Having `expiresAt` makes Map auto-delete entries | The field is just data; the default adapter does not read it | Enforce TTL in a service or custom adapter. |
+| TTL means immediate physical deletion | Entries may simply be considered expired until read/cleanup | Combine lazy expiration and scheduled cleanup. |
+| Checking TTL only in `get` is enough | Queries, `contains`, `count`, or `getAllOf` can still expose expired entries | Apply the same policy across every read path. |
+| TTL also limits cache capacity | TTL limits lifetime, not entry count | Add maximum size/weight and an eviction policy. |
+| `destroy()` makes Map data durable | Destroy is lifecycle cleanup, not persistence | Use a durable backend if persistence across restarts is needed. |
+| `remove(key)` is always safe during cleanup | It can accidentally delete a newly updated value | Use conditional/atomic remove. |
+| `Thread.sleep` is a good way to test TTL | Tests become slow and dependent on wall-clock time | Use a controllable `Clock`. |
 
-## 18. Bài tập và checklist
+## 18. Exercises and Checklist
 
-**Bài 1 — TTL cơ bản:** tạo `ExpiringValue` và store hỗ trợ put/get/contains/delete. Xác định rõ semantics của TTL null, zero và âm.
+**Exercise 1 — Basic TTL:** create `ExpiringValue` and a store supporting put/get/contains/delete. Clearly define semantics for null, zero, and negative TTLs.
 
-**Bài 2 — Lazy expiration:** đọc entry sau thời điểm hết hạn; xác nhận store trả không tìm thấy và xóa đúng envelope cũ.
+**Exercise 2 — Lazy expiration:** read an entry after its expiration timestamp; verify the store returns not found and deletes the exact stale envelope.
 
-**Bài 3 — Scheduled cleanup:** thêm `purgeExpired`, chạy trực tiếp trong test và xác nhận entry còn hạn vẫn được giữ.
+**Exercise 3 — Scheduled cleanup:** add `purgeExpired`, invoke it directly in a test, and verify non-expired entries are retained.
 
-**Bài 4 — Keyspace:** lưu hai entry cùng ID ở `sessions` và `tokens` với TTL khác nhau; xác nhận hết hạn ở keyspace này không ảnh hưởng keyspace kia.
+**Exercise 4 — Keyspaces:** store two entries with the same ID in `sessions` and `tokens` with different TTLs; verify expiration in one keyspace does not affect the other.
 
-**Bài 5 — Race condition:** mô phỏng cleanup cạnh tranh với update; xác nhận conditional remove không xóa entry mới.
+**Exercise 5 — Race condition:** simulate cleanup racing with an update; verify conditional remove does not delete the new entry.
 
-**Bài 6 — Eviction:** thêm maximum size và một policy LRU hoặc LFU; phân biệt metric eviction với metric expiration.
+**Exercise 6 — Eviction:** add a maximum size and an LRU or LFU policy; distinguish eviction metrics from expiration metrics.
 
-**Bài 7 — Restart:** tạo adapter mới với backing store mới và xác nhận dữ liệu cũ mất; sau đó so sánh với một backend persistent có TTL native nếu có.
+**Exercise 7 — Restart:** create a new adapter with a new backing store and verify old data is lost; then compare with a persistent backend having native TTL if available.
 
-- [ ] Tôi hiểu adapter Map mặc định không tự cung cấp TTL.
-- [ ] Tôi phân biệt TTL, expiration, physical cleanup và eviction.
-- [ ] Tôi xác định policy cho TTL null, zero, âm và khi update.
-- [ ] Tôi gắn expiration với đúng cặp keyspace và ID.
-- [ ] Tôi áp dụng TTL nhất quán cho get, contains và các thao tác liệt kê/query.
-- [ ] Tôi dùng conditional remove để tránh xóa nhầm entry mới.
-- [ ] Tôi có lazy expiration và chiến lược cleanup phù hợp.
-- [ ] Tôi hiểu TTL không thay thế giới hạn dung lượng hoặc persistence.
-- [ ] Tôi kiểm thử thời gian bằng clock điều khiển thay vì sleep.
+- [ ] I understand the default Map adapter does not provide TTL on its own.
+- [ ] I distinguish TTL, expiration, physical cleanup, and eviction.
+- [ ] I define policies for null, zero, negative TTLs, and updates.
+- [ ] I associate expiration with the exact keyspace and ID pair.
+- [ ] I apply TTL consistently across get, contains, and listing/query operations.
+- [ ] I use conditional remove to avoid accidentally deleting new entries.
+- [ ] I have lazy expiration and an appropriate cleanup strategy.
+- [ ] I understand TTL does not replace capacity limits or persistence.
+- [ ] I test time using a controllable clock instead of sleep.
 
-TTL và eviction là trách nhiệm bổ sung mà ứng dụng phải thiết kế khi dùng adapter Map mặc định. Hãy xác định rõ thời điểm hết hạn, nơi thực thi policy và cách thu hồi entry; áp dụng nhất quán trên mọi đường đọc; đồng thời bảo vệ cleanup trước cập nhật đồng thời. Nếu yêu cầu cần TTL native, giới hạn bộ nhớ hoặc dữ liệu tồn tại qua process restart, hãy chọn backend/cache chuyên dụng có các bảo đảm đó thay vì kỳ vọng Map tự cung cấp.
+TTL and eviction are additional responsibilities that the application must design when using the default Map adapter. Clearly define expiration timing, where policy is enforced, and how entries are reclaimed; apply them consistently across all read paths; and protect cleanup against concurrent updates. If requirements demand native TTL, memory bounds, or data surviving process restarts, choose a dedicated backend/cache with those guarantees instead of expecting Map to provide them out of the box.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — MapKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)
 - [Spring Data KeyValue — KeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)

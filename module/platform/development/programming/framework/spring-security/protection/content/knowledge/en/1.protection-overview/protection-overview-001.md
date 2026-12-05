@@ -1,136 +1,136 @@
-# Spring Security Protection là gì và các nhóm nguy cơ cần xử lý
+# What Is Spring Security Protection and Which Threat Categories Must Be Handled?
 
-> **Chương:** Bản đồ bảo vệ  
-> **Phạm vi:** SPRING_SECURITY_HTTP_PROTECTION — bảo vệ HTTP và trình duyệt với Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session; áp dụng cho cả Servlet và Reactive (WebFlux).
+> **Chapter:** Protection Map  
+> **Scope:** SPRING_SECURITY_HTTP_PROTECTION — HTTP and browser protection with Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session management; applicable to both Servlet and Reactive (WebFlux).
 
-## 1. Vì sao một ứng dụng đã đăng nhập vẫn có thể bị tấn công?
+## 1. Why Can an Authenticated Application Still Be Attacked?
 
-Một hệ thống đã xác thực người dùng và phân quyền API vẫn có thể mất an toàn ở các ranh giới khác: trình duyệt tự gửi cookie cho một yêu cầu giả mạo; JavaScript ở website lạ cố đọc dữ liệu của API; nội dung trang bị nhúng vào `iframe` để lừa người dùng bấm nút; proxy và ứng dụng hiểu URL theo hai cách khác nhau; hoặc kẻ tấn công chiếm một session đã đăng nhập.
+A system that already authenticates users and enforces API authorization can still be vulnerable at other boundaries: the browser automatically attaches cookies to a forged request; JavaScript on an untrusted website attempts to read API data; page content is embedded in an `iframe` to trick users into clicking buttons; a proxy and the application interpret a URL in two different ways; or an attacker hijacks an already authenticated session.
 
-**Spring Security Protection** là tập hợp các cơ chế giúp giảm những rủi ro đó trong quá trình xử lý HTTP. Nó bổ sung cho xác thực (*authentication*) và phân quyền (*authorization*), đồng thời phối hợp với các biện pháp do trình duyệt, web server, reverse proxy, TLS và mã ứng dụng thực thi.
+**Spring Security Protection** is a set of mechanisms that mitigate those risks during HTTP request handling. It complements *authentication* and *authorization*, while working alongside controls enforced by the browser, web server, reverse proxy, TLS, and application code.
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân loại nguy cơ theo **điểm bị khai thác** và lựa chọn lớp phòng vệ phù hợp.
-- Phân biệt chính xác CSRF với CORS, CSP với chống XSS, HSTS với HTTPS, HTTP firewall với phân quyền URL.
-- Xác định cơ chế tương đương trong Servlet và WebFlux; kiểm tra hành vi bảo mật bằng yêu cầu HTTP và công cụ kiểm thử.
-- Chẩn đoán lỗi `400`, `401`, `403`, preflight bị từ chối, CSP violation hoặc session mất hiệu lực mà không vội tắt biện pháp bảo vệ.
+- Classify threats by **point of exploitation** and choose the appropriate layer of defense.
+- Accurately distinguish CSRF from CORS, CSP from XSS prevention, HSTS from HTTPS, and HTTP firewall from URL authorization.
+- Identify equivalent mechanisms in Servlet and WebFlux; verify security behavior using HTTP requests and testing tools.
+- Diagnose `400`, `401`, `403` errors, rejected preflights, CSP violations, or invalidated sessions without hastily disabling protections.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
-Giả sử `https://app.example.com` là giao diện quản lý tài khoản, `https://api.example.com` phục vụ API, và người dùng đăng nhập bằng cookie phiên. Hệ thống có các thao tác xem hồ sơ, đổi email, chuyển tiền và quản trị. Những câu hỏi phải trả lời gồm:
+Suppose `https://app.example.com` is the account management UI, `https://api.example.com` serves the API, and users sign in using a session cookie. The system supports viewing a profile, changing an email address, transferring money, and administration. The questions that must be answered include:
 
-1. Có thể khiến trình duyệt người dùng **gửi** thao tác đổi email từ một trang độc hại không?
-2. JavaScript trên một origin không được tin cậy có thể **đọc** phản hồi API không?
-3. Khi HTML/JavaScript không đáng tin cậy lọt vào trang, trình duyệt được phép thực thi những gì?
-4. URL `/admin` qua proxy có được Spring Security và controller hiểu giống nhau không?
-5. Session và cookie còn an toàn khi đăng nhập, đăng xuất, đổi mạng hoặc chuyển qua HTTPS không?
+1. Can a malicious site make the user's browser **send** an email-change request?
+2. Can JavaScript on an untrusted origin **read** API responses?
+3. When untrusted HTML/JavaScript slips into a page, what is the browser allowed to execute?
+4. Is the `/admin` URL through a proxy interpreted the same way by Spring Security and the controller?
+5. Do the session and cookie remain secure across login, logout, network changes, or transitions over HTTPS?
 
-Không có một cấu hình duy nhất giải quyết cả năm câu hỏi.
+No single configuration solves all five questions.
 
-## 2. Bản đồ lớp phòng vệ theo luồng HTTP
+## 2. Defense Layer Map Along the HTTP Flow
 
 ```mermaid
 flowchart LR
-    A["Trình duyệt / HTTP client"] --> B["TLS và reverse proxy"]
-    B --> C["HTTP firewall và xử lý CORS"]
+    A["Browser / HTTP client"] --> B["TLS and reverse proxy"]
+    B --> C["HTTP firewall and CORS handling"]
     C --> D["Spring Security filter chain"]
-    D --> E["Controller / Handler và nghiệp vụ"]
-    E --> F["HTTP response: headers, cookie, nội dung"]
+    D --> E["Controller / Handler and business logic"]
+    E --> F["HTTP response: headers, cookies, content"]
     F --> A
-    A -. "Áp dụng CORS, CSP, HSTS, SameSite" .-> A
+    A -. "Enforces CORS, CSP, HSTS, SameSite" .-> A
 ```
 
-Sơ đồ thể hiện vị trí trách nhiệm, **không phải thứ tự cố định của mọi filter**. Thứ tự thật phụ thuộc ngăn xếp Servlet/WebFlux, cấu hình và hạ tầng. Đặc biệt, **CORS preflight cần được xử lý trước phần xác thực có thể từ chối yêu cầu không mang cookie**.
+The diagram illustrates responsibility boundaries, **not the fixed order of every filter**. The actual order depends on the Servlet/WebFlux stack, configuration, and infrastructure. In particular, **CORS preflight must be handled before authentication steps that could reject requests without cookies**.
 
-| Ranh giới | Nhiệm vụ chính | Ví dụ |
+| Boundary | Primary Responsibility | Example |
 | --- | --- | --- |
-| Trình duyệt | Áp dụng chính sách same-origin, CORS, CSP, HSTS, cookie attributes | Không cho script ở origin lạ đọc response thiếu `Access-Control-Allow-Origin` |
-| Edge/proxy/TLS | Mã hóa đường truyền, chuẩn hóa chuyển tiếp, lựa chọn host hợp lệ | HTTPS, giới hạn kích thước yêu cầu, cấu hình `Forwarded` |
-| Spring Security | Xác thực, phân quyền, kiểm tra CSRF, firewall, ghi security headers, quản lý session | Từ chối POST thiếu token CSRF |
-| Ứng dụng | Kiểm tra đầu vào, escape output, phân quyền theo đối tượng, bảo đảm method không gây tác dụng phụ | Người dùng A không được đọc đơn hàng của B |
+| Browser | Enforces same-origin policy, CORS, CSP, HSTS, cookie attributes | Blocks scripts on an untrusted origin from reading responses lacking `Access-Control-Allow-Origin` |
+| Edge/proxy/TLS | Encrypts transport, normalizes forwarding, selects valid host | HTTPS, request size limits, `Forwarded` header configuration |
+| Spring Security | Authentication, authorization, CSRF verification, firewall, writing security headers, session management | Rejects a POST missing a CSRF token |
+| Application | Input validation, output escaping, object-level authorization, ensuring methods have no side effects | User A cannot read User B's orders |
 
-**Nguyên tắc:** một header hoặc filter không thay thế được kiểm tra ở lớp nghiệp vụ. Ví dụ, firewall ngăn một số URL bất thường nhưng không chứng minh rằng người dùng được quyền truy cập `/admin/reports`.
+**Principle:** a header or filter cannot replace checks at the business layer. For example, a firewall blocks certain malformed URLs, but it does not prove that a user is authorized to access `/admin/reports`.
 
-### Bản đồ nguy cơ → lớp bảo vệ
+### Threat → Defense Map
 
-| Nhóm nguy cơ | Kịch bản đại diện | Phòng vệ cốt lõi | Cách nhận biết/kiểm thử |
+| Threat Category | Representative Scenario | Core Defense | How to Detect / Test |
 | --- | --- | --- | --- |
-| **CSRF** | Trang ngoài khiến trình duyệt đã đăng nhập gửi POST đổi email | CSRF token, phương thức HTTP đúng, cookie SameSite bổ trợ | POST có cookie nhưng thiếu/sai token bị từ chối |
-| **Lộ dữ liệu qua origin khác** | Script từ origin lạ đọc response cá nhân | CORS allowlist, xác thực và phân quyền API | Preflight/response không cấp quyền đọc cho origin lạ |
-| **XSS và nội dung chủ động** | Dữ liệu không tin cậy chạy thành script | Encode/sanitize tại ứng dụng; CSP giới hạn tác động | Script không hợp lệ bị chặn, có báo cáo CSP |
-| **Clickjacking** | Trang khác nhúng màn hình giao dịch vào iframe | `frame-ancestors` và/hoặc `X-Frame-Options` | Thử nhúng từ origin không được phép |
-| **Downgrade/MITM** | Điều hướng từ HTTP bị can thiệp trên đường truyền | HTTPS/TLS, HSTS sau HTTPS hợp lệ | Response HTTPS có HSTS; đường truyền không hạ về HTTP |
-| **MIME sniffing và cache nhạy cảm** | Trình duyệt đoán sai loại nội dung; cache giữ trang riêng tư | `X-Content-Type-Options`, `Cache-Control` | Kiểm tra headers thực tế trên response |
-| **Path/method ambiguity** | URL mã hóa hoặc phương thức lạ vượt qua matcher | `StrictHttpFirewall` / `StrictServerWebExchangeFirewall`, quy tắc deny-by-default | Yêu cầu bất thường bị từ chối trước handler |
-| **Session fixation/hijacking** | ID phiên bị biết trước hoặc cookie bị lộ | Đổi session ID, cookie `Secure`/`HttpOnly`/`SameSite`, logout/invalidation | Quan sát ID trước/sau login, cookie và logout |
-| **Nhầm cấu hình giữa nhiều lớp** | Proxy, CORS, Spring chain và ứng dụng áp chính sách mâu thuẫn | Một nguồn cấu hình rõ ràng, quan sát request–response, kiểm thử tích hợp | Xác định chính xác lớp nào trả lỗi |
+| **CSRF** | External site causes an authenticated browser to send a POST to change email | CSRF token, proper HTTP methods, supplementary SameSite cookie | POST with cookie but missing/invalid token is rejected |
+| **Cross-origin data exposure** | Script from an untrusted origin reads personal response data | CORS allowlist, API authentication and authorization | Preflight/response does not grant read access to untrusted origins |
+| **XSS and active content** | Untrusted data executes as script | Output encoding/sanitization in the application; CSP limits impact | Disallowed scripts are blocked, CSP reports are generated |
+| **Clickjacking** | Another site embeds a transaction screen inside an iframe | `frame-ancestors` and/or `X-Frame-Options` | Attempt embedding from a disallowed origin |
+| **Downgrade/MITM** | Redirect from HTTP is intercepted in transit | HTTPS/TLS, HSTS after valid HTTPS | HTTPS response includes HSTS; transport does not downgrade to HTTP |
+| **MIME sniffing and sensitive caching** | Browser misguesses content type; cache retains private pages | `X-Content-Type-Options`, `Cache-Control` | Inspect actual headers on the response |
+| **Path/method ambiguity** | Encoded URLs or unusual HTTP methods bypass matchers | `StrictHttpFirewall` / `StrictServerWebExchangeFirewall`, deny-by-default rules | Anomalous requests are rejected before the handler |
+| **Session fixation/hijacking** | Session ID is known in advance or cookie is exposed | Rotate session ID, `Secure`/`HttpOnly`/`SameSite` cookies, logout/invalidation | Observe ID before/after login, cookies, and logout |
+| **Multi-layer misconfiguration** | Proxy, CORS, Spring chain, and application enforce conflicting policies | Single clear source of truth, request–response inspection, integration tests | Pinpoint which exact layer returns the error |
 
-## 3. Ba khái niệm nền: origin, site và thông tin xác thực tự gửi
+## 3. Three Foundational Concepts: Origin, Site, and Ambient Credentials
 
-**Origin** được xác định bởi bộ ba **scheme + host + port**. Vì vậy `https://app.example.com` và `https://api.example.com` là *cross-origin*, dù thường là *same-site*. `https://app.example.com` và `http://app.example.com` cũng khác origin.
+An **Origin** is defined by the tuple **scheme + host + port**. Therefore, `https://app.example.com` and `https://api.example.com` are *cross-origin*, even though they are usually *same-site*. `https://app.example.com` and `http://app.example.com` are also different origins.
 
-**Site** phục vụ các chính sách như cookie `SameSite`; với trình duyệt hiện đại, việc xét same-site còn phụ thuộc scheme và miền đăng ký (registrable domain). Không nên dùng hai từ *same-origin* và *same-site* thay thế cho nhau.
+**Site** governs policies such as `SameSite` cookies; in modern browsers, determining same-site also depends on scheme and registrable domain. The terms *same-origin* and *same-site* should not be used interchangeably.
 
-**Ambient credentials** là thông tin xác thực trình duyệt có thể tự đính kèm theo quy tắc của nó, điển hình là cookie phiên. Đây là điều kiện quan trọng của CSRF. Ngược lại, JavaScript chủ động thêm bearer token vào header `Authorization` là mô hình khác; tuy nhiên nếu ứng dụng vẫn chấp nhận cookie xác thực hoặc cách xác thực tự gửi khác, rủi ro CSRF vẫn cần được đánh giá.
+**Ambient credentials** are credentials that a browser can automatically attach according to its rules, typically a session cookie. This is a key prerequisite for CSRF. In contrast, JavaScript explicitly adding a bearer token to the `Authorization` header is a different model; however, if the application still accepts authentication cookies or another automatically sent credential mechanism, CSRF risk must still be evaluated.
 
-Ba phép thử hữu ích:
+Three useful checks:
 
-- **Request có được gửi không?** CORS không phải cơ chế tổng quát chặn trình duyệt gửi mọi cross-origin request.
-- **Script có được đọc response không?** Đây là điều CORS kiểm soát trong trình duyệt.
-- **Server có được phép thực hiện thao tác không?** Đây là trách nhiệm của xác thực, phân quyền, CSRF và quy tắc nghiệp vụ.
+- **Can the request be sent?** CORS is not a general mechanism that stops the browser from sending all cross-origin requests.
+- **Can the script read the response?** This is what CORS controls in the browser.
+- **Is the server allowed to perform the operation?** This is the responsibility of authentication, authorization, CSRF, and business rules.
 
-## 4. CSRF: bảo vệ thao tác dùng cookie phiên
+## 4. CSRF: Protecting Operations That Rely on Session Cookies
 
-### 4.1. Cơ chế tấn công
+### 4.1. Attack Mechanism
 
-Người dùng đăng nhập `https://api.example.com`. Khi họ mở một trang khác, trang đó có thể khiến trình duyệt phát sinh yêu cầu đến API. Nếu cookie xác thực được trình duyệt đính kèm và endpoint chấp nhận thao tác, server có thể tưởng đó là ý định của người dùng.
+A user is signed in to `https://api.example.com`. When they visit another site, that site can cause the browser to issue a request to the API. If the browser attaches the authentication cookie and the endpoint accepts the action, the server may mistake it for the user's intent.
 
-Ví dụ minh họa (endpoint giả định):
+Illustrative example (hypothetical endpoint):
 
 ```html
-<!-- Một trang không thuộc ứng dụng vẫn có thể tạo form gửi yêu cầu -->
+<!-- A site outside the application can still create a form to submit a request -->
 <form action="https://api.example.com/profile/email" method="post">
   <input name="email" value="attacker@example.net">
-  <button type="submit">Gửi</button>
+  <button type="submit">Submit</button>
 </form>
 ```
 
-Một form HTML đơn giản không cần đọc response để gây thay đổi trạng thái. Vì vậy **CORS không thay thế CSRF**.
+A simple HTML form does not need to read the response to cause a state change. Therefore, **CORS does not replace CSRF protection**.
 
-### 4.2. Phòng vệ bằng token
+### 4.2. Token-Based Defense
 
-Với cơ chế *synchronizer token*, server phát token gắn với ngữ cảnh người dùng; form hoặc script hợp lệ gửi token trong hidden input/header. Kẻ tấn công ở origin khác thông thường không đọc được token hợp lệ để gửi kèm.
+With the *synchronizer token* pattern, the server issues a token bound to the user context; legitimate forms or scripts send the token in a hidden input or header. An attacker on another origin typically cannot read the valid token to include it.
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser hợp lệ
+    participant B as Legitimate Browser
     participant S as Spring Security
-    participant X as Trang ngoài
-    B->>S: GET form / giao diện
-    S-->>B: Token CSRF qua cơ chế ứng dụng
-    B->>S: POST + cookie phiên + CSRF token
-    S-->>B: Cho qua kiểm tra CSRF
-    X->>S: POST + cookie có thể tự gửi, thiếu token
-    S-->>X: 403 (khi request tới bộ lọc CSRF)
+    participant X as External Site
+    B->>S: GET form / UI
+    S-->>B: CSRF token via application mechanism
+    B->>S: POST + session cookie + CSRF token
+    S-->>B: Passes CSRF verification
+    X->>S: POST + auto-sent cookie, missing token
+    S-->>X: 403 (when request reaches the CSRF filter)
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Mặc định Spring Security bảo vệ các phương thức **không an toàn** (thường là POST, PUT, PATCH, DELETE); **GET/HEAD/OPTIONS/TRACE phải không gây thay đổi trạng thái nghiệp vụ**. Một endpoint `GET /transfer?amount=...` tự nó là thiết kế nguy hiểm.
-- Ở Servlet, token thường lưu qua `HttpSessionCsrfTokenRepository`; có thể dùng `CookieCsrfTokenRepository` cho một số ứng dụng JavaScript. Ở WebFlux, mặc định dùng `WebSessionServerCsrfTokenRepository`.
-- Trong các phiên bản Spring Security hiện đại, token Servlet có cơ chế **deferred loading** và **BREACH protection**. SPA đọc token từ cookie cần cơ chế xử lý phù hợp; token có thể cần phát lại sau login/logout. Không nên chỉ đổi repository rồi giả định frontend đã hoạt động đúng.
-- `SameSite=Lax/Strict` giúp giảm một số CSRF qua cookie nhưng không bao phủ mọi môi trường và trường hợp same-site cross-origin; token CSRF vẫn hữu ích với hệ thống cookie-based.
-- Nếu một API **thực sự** không dùng cookie hoặc thông tin xác thực tự gửi, chỉ nhận bearer token qua header và đã xác minh mọi đường xác thực, có thể cân nhắc miễn CSRF theo phạm vi hẹp. Gọi ứng dụng là “REST” hoặc đặt `STATELESS` **không đủ** để kết luận CSRF không cần thiết.
-- Sau khi dùng `csrf().ignoringRequestMatchers(...)` hoặc vô hiệu hóa CSRF, cần tài liệu hóa mô hình xác thực và kiểm thử endpoint tương ứng.
+- By default, Spring Security protects **unsafe** methods (typically POST, PUT, PATCH, DELETE); **GET/HEAD/OPTIONS/TRACE must not cause business state changes**. An endpoint like `GET /transfer?amount=...` is inherently dangerous by design.
+- In Servlet applications, tokens are commonly stored via `HttpSessionCsrfTokenRepository`; `CookieCsrfTokenRepository` may be used for certain JavaScript applications. In WebFlux, `WebSessionServerCsrfTokenRepository` is used by default.
+- In modern Spring Security versions, Servlet tokens use **deferred loading** and **BREACH protection**. SPAs reading the token from a cookie need appropriate handling; tokens may need to be reissued after login/logout. Do not simply swap the repository and assume the frontend works correctly.
+- `SameSite=Lax/Strict` helps mitigate certain cookie-based CSRF attacks, but it does not cover all environments or same-site cross-origin cases; CSRF tokens remain valuable for cookie-based systems.
+- If an API **truly** uses neither cookies nor ambient credentials, accepts only bearer tokens via headers, and every authentication path has been verified, exempting CSRF on a narrow scope can be considered. Calling an app "REST" or setting `STATELESS` is **not sufficient** to conclude CSRF protection is unnecessary.
+- After using `csrf().ignoringRequestMatchers(...)` or disabling CSRF, document the authentication model and test the corresponding endpoints.
 
-**Điểm chẩn đoán:** POST trả `403` dù tài khoản đã đăng nhập có thể là do **CSRF token thiếu/hết hiệu lực**, hoặc do **phân quyền**. Kiểm tra log phù hợp, token, phương thức, cookie và security chain trước khi sửa.
+**Diagnostic note:** a POST returning `403` even when the account is logged in can be caused by a **missing/expired CSRF token** or by **authorization**. Inspect the relevant logs, token, HTTP method, cookies, and security chain before making changes.
 
-## 5. CORS: chính sách cho JavaScript truy cập khác origin
+## 5. CORS: Policy for Cross-Origin JavaScript Access
 
-CORS (*Cross-Origin Resource Sharing*) là cơ chế để server cho trình duyệt biết origin nào được phép đọc response cross-origin theo điều kiện nào. CORS **không phải hệ thống đăng nhập**, **không bảo vệ API khỏi curl hoặc server-to-server client**, và **không phải cơ chế chống CSRF**.
+CORS (*Cross-Origin Resource Sharing*) is the mechanism by which a server tells the browser which origins are allowed to read cross-origin responses and under what conditions. CORS **is not an authentication system**, **does not protect an API from curl or server-to-server clients**, and **is not a CSRF defense**.
 
-Một request JavaScript có thể dẫn đến **preflight**:
+A JavaScript request may trigger a **preflight**:
 
 ```http
 OPTIONS /api/account HTTP/1.1
@@ -140,7 +140,7 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Server có thể trả:
+The server may respond with:
 
 ```http
 HTTP/1.1 204 No Content
@@ -151,146 +151,146 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Preflight thường **không mang cookie phiên**. Nếu xác thực chạy trước khi CORS xử lý yêu cầu này, ứng dụng có thể trả `401/403` cho `OPTIONS` và trình duyệt báo lỗi CORS dù API thực tế vẫn hoạt động với client khác.
+Preflight requests typically **do not carry session cookies**. If authentication runs before CORS handles this request, the application may return `401/403` for `OPTIONS`, and the browser will report a CORS error even though the API works fine with other clients.
 
-### Nguyên tắc cấu hình
+### Configuration Principles
 
-1. Khai báo **origin cụ thể** được tin cậy, ví dụ `https://app.example.com`; không phản chiếu tùy tiện header `Origin`.
-2. Khi bật `allowCredentials(true)`, **không dùng `allowedOrigins("*")`**; chỉ cho các origin cần thiết. Nếu cần pattern, đánh giá thật chặt các miền khớp.
-3. Giới hạn methods, request headers, exposed response headers theo nhu cầu; với nhiều origin, kiểm tra cách cache xử lý `Vary: Origin`.
-4. Chỉ có CORS đúng **chưa đủ**: JavaScript gửi cookie cross-origin còn phụ thuộc `credentials` của fetch/XHR, thiết lập cookie và các quy định của trình duyệt.
-5. Trong Spring Security, bật tích hợp CORS và để CORS xử lý trước phần xác thực có thể bác bỏ preflight.
+1. Declare **specific trusted origins**, such as `https://app.example.com`; do not arbitrarily reflect the `Origin` header.
+2. When enabling `allowCredentials(true)`, **do not use `allowedOrigins("*")`**; allow only the required origins. If patterns are necessary, evaluate the matching domains strictly.
+3. Restrict methods, request headers, and exposed response headers to what is needed; with multiple origins, check how caches handle `Vary: Origin`.
+4. Correct CORS configuration alone **is not enough**: JavaScript sending cookies cross-origin also depends on fetch/XHR `credentials`, cookie attributes, and browser rules.
+5. In Spring Security, enable CORS integration so CORS is processed before authentication rules that might reject preflights.
 
-Nếu trang frontend và API **cùng origin**, trình duyệt không cần CORS cho luồng đó. Chỉ cấu hình CORS khi có yêu cầu cross-origin thực sự.
+If the frontend and API share the **same origin**, the browser does not require CORS for that flow. Only configure CORS when genuine cross-origin requests exist.
 
-## 6. Security headers: hướng dẫn trình duyệt xử lý response an toàn
+## 6. Security Headers: Instructing the Browser to Handle Responses Safely
 
-Security headers được server gửi trong **HTTP response**, nhưng phần lớn hiệu lực được **trình duyệt** áp dụng. Bộ mặc định có thể thay đổi theo phiên bản và cách cấu hình; cần kiểm tra response thực tế.
+Security headers are sent by the server in the **HTTP response**, though most of their enforcement happens in the **browser**. Defaults can vary across versions and configurations; inspect actual responses.
 
-| Header / cơ chế | Công dụng | Lưu ý |
+| Header / Mechanism | Purpose | Notes |
 | --- | --- | --- |
-| `Cache-Control: no-cache, no-store...` | Hạn chế lưu response chứa dữ liệu nhạy cảm | Tùy biến riêng cho tài nguyên tĩnh cần cache |
-| `X-Content-Type-Options: nosniff` | Hạn chế trình duyệt tự đoán MIME type | Vẫn phải trả `Content-Type` đúng |
-| `X-Frame-Options: DENY` hoặc `SAMEORIGIN` | Giảm clickjacking ở trình duyệt có hỗ trợ | `frame-ancestors` trong CSP linh hoạt hơn |
-| `Content-Security-Policy` | Giới hạn nguồn script, style, frame và tài nguyên | **Không tự được thêm mặc định**; phải thiết kế theo ứng dụng |
-| `Strict-Transport-Security` | Ghi nhớ chính sách truy cập HTTPS | Trình duyệt chỉ chấp nhận qua HTTPS đáng tin cậy |
-| `Referrer-Policy` | Kiểm soát lượng thông tin URL truyền trong `Referer` | Chọn chính sách theo yêu cầu riêng tư/chức năng |
-| Cookie `Secure`, `HttpOnly`, `SameSite` | Hạn chế đường gửi cookie, truy cập từ JavaScript, bối cảnh cross-site | Là thuộc tính cookie, **không** phải security response header độc lập |
+| `Cache-Control: no-cache, no-store...` | Restricts caching of responses containing sensitive data | Customize separately for static assets that should be cached |
+| `X-Content-Type-Options: nosniff` | Prevents browsers from guessing MIME types | You must still return the correct `Content-Type` |
+| `X-Frame-Options: DENY` or `SAMEORIGIN` | Mitigates clickjacking in supporting browsers | CSP `frame-ancestors` is more flexible |
+| `Content-Security-Policy` | Restricts allowed sources for scripts, styles, frames, and resources | **Not added automatically by default**; must be tailored to the application |
+| `Strict-Transport-Security` | Remembers the HTTPS-only access policy | Browsers only accept it over trusted HTTPS |
+| `Referrer-Policy` | Controls how much URL information is sent in `Referer` | Choose policy based on privacy/functional needs |
+| Cookie `Secure`, `HttpOnly`, `SameSite` | Restricts cookie transport, JavaScript access, and cross-site sending | These are cookie attributes, **not** standalone security response headers |
 
-Trong cấu hình thường gặp, Spring Security tự thêm một số header như cache control, `nosniff`, frame options và HSTS trên response HTTPS. **CSP cần được khai báo**; đừng coi header `X-XSS-Protection` cũ là lớp chống XSS chính.
+In standard setups, Spring Security automatically adds several headers such as cache control, `nosniff`, frame options, and HSTS on HTTPS responses. **CSP must be explicitly configured**; do not rely on the legacy `X-XSS-Protection` header as your primary XSS defense.
 
-### 6.1. CSP và giới hạn tác động của XSS
+### 6.1. CSP and Limiting XSS Impact
 
-**XSS** xuất hiện khi dữ liệu không tin cậy trở thành HTML/JavaScript có thể thực thi. Biện pháp gốc là **escape theo ngữ cảnh đầu ra**, tránh ghép HTML tùy tiện và sanitize nội dung cho phép HTML. **CSP** là lớp phòng vệ bổ sung khi ứng dụng có lỗi hoặc khi nguồn bên thứ ba bị xâm phạm.
+**XSS** occurs when untrusted data becomes executable HTML/JavaScript. The root defense is **context-aware output escaping**, avoiding arbitrary HTML concatenation, and sanitizing content where HTML is permitted. **CSP** is an additional layer of defense when the application has a bug or a third-party source is compromised.
 
-Ví dụ policy khởi điểm cho một ứng dụng kiểm soát được toàn bộ tài nguyên của mình:
+Example starter policy for an application that controls all of its own assets:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
 ```
 
-Giải thích một số directive:
+Explanation of several directives:
 
-- `default-src 'self'`: quy tắc mặc định cho những loại tài nguyên có dùng fallback.
-- `script-src 'self'`: chỉ nhận script từ cùng origin theo chính sách này; tránh mở rộng bằng `'unsafe-inline'`.
-- `object-src 'none'`: không tải plugin object/embed.
-- `base-uri 'self'`: giới hạn URL làm cơ sở của tài liệu.
-- `frame-ancestors 'none'`: cấm origin khác nhúng trang vào frame; dùng allowlist nếu có nhu cầu nhúng hợp lệ.
-- `form-action 'self'`: giới hạn nơi form có thể gửi dữ liệu.
+- `default-src 'self'`: fallback default rule for resource types that fall back to it.
+- `script-src 'self'`: accepts scripts only from the same origin under this policy; avoid loosening it with `'unsafe-inline'`.
+- `object-src 'none'`: disallows loading object/embed plugins.
+- `base-uri 'self'`: restricts the document's base URL.
+- `frame-ancestors 'none'`: forbids other origins from embedding the page in a frame; use an allowlist if legitimate embedding is required.
+- `form-action 'self'`: restricts where forms can submit data.
 
-Ứng dụng có script inline/dynamic có thể cần **nonce hoặc hash**; không nên thêm `'unsafe-inline'` chỉ để hết lỗi console. CSP cũng phải cân nhắc CDN, font, WebSocket, báo cáo vi phạm và template engine. Có thể triển khai **`Content-Security-Policy-Report-Only`** trước, thu thập các vi phạm hợp lệ, sau đó mới chuyển sang chế độ chặn. Report-only **không tự ngăn** script chạy.
+Applications with inline/dynamic scripts may need **nonces or hashes**; do not add `'unsafe-inline'` just to silence console errors. CSP must also account for CDNs, fonts, WebSockets, violation reporting, and template engines. You can roll out **`Content-Security-Policy-Report-Only`** first, collect legitimate violations, and then switch to enforcement mode. Report-only **does not block** scripts from running.
 
-### 6.2. HSTS và cấu hình HTTPS
+### 6.2. HSTS and HTTPS Configuration
 
-HTTPS/TLS mã hóa và xác thực kết nối hiện tại; HSTS yêu cầu trình duyệt **ưu tiên HTTPS cho những lần truy cập sau** đến host đã ghi nhớ. Một ví dụ:
+HTTPS/TLS encrypts and authenticates the current connection; HSTS instructs the browser to **prefer HTTPS on subsequent visits** to the remembered host. An example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-- HSTS được trình duyệt ghi nhận từ **response HTTPS có chứng chỉ hợp lệ**; thêm header trên HTTP không đạt hiệu quả mong muốn.
-- `includeSubDomains` tác động tới các subdomain, kể cả host chưa sẵn sàng HTTPS. Chỉ bật sau khi rà soát toàn bộ phạm vi.
-- `preload` là cam kết vận hành riêng; không thêm tùy tiện. HSTS không tự thay thế việc cấu hình TLS, redirect, certificate và proxy đúng.
-- Khi kết thúc TLS ở reverse proxy, cần bảo đảm ứng dụng và hạ tầng xử lý scheme/forwarded headers có kiểm soát, tránh trường hợp không phát HSTS hoặc tạo redirect sai.
+- HSTS is recorded by the browser from an **HTTPS response with a valid certificate**; sending the header over HTTP does not achieve the intended effect.
+- `includeSubDomains` affects all subdomains, including hosts not yet ready for HTTPS. Enable it only after auditing the entire scope.
+- `preload` is a separate operational commitment; do not add it casually. HSTS does not replace proper TLS, redirect, certificate, and proxy configuration.
+- When terminating TLS at a reverse proxy, ensure the application and infrastructure handle scheme/forwarded headers in a controlled way to avoid missing HSTS headers or broken redirects.
 
-### 6.3. Clickjacking và MIME sniffing
+### 6.3. Clickjacking and MIME Sniffing
 
-Một màn hình có nút “Xác nhận” nếu bị nhúng vào iframe từ website độc hại có thể bị phủ giao diện để lừa thao tác. `X-Frame-Options` và CSP `frame-ancestors` giới hạn khả năng nhúng. Chọn chính sách theo nhu cầu thực tế (ví dụ có dùng iframe của đối tác hay không).
+A screen with a "Confirm" button embedded inside an iframe on a malicious site can be overlaid to trick users into acting. `X-Frame-Options` and CSP `frame-ancestors` restrict framing capabilities. Choose a policy matching real requirements (e.g., whether partner iframes are used).
 
-`X-Content-Type-Options: nosniff` giảm trường hợp trình duyệt đoán nội dung trái `Content-Type`. Nó không chữa được file upload thiếu kiểm soát; ứng dụng vẫn phải kiểm tra loại file, quyền truy cập và cách trả file.
+`X-Content-Type-Options: nosniff` reduces the chance of browsers sniffing content contrary to `Content-Type`. It does not fix unchecked file uploads; the application must still validate file types, access permissions, and how files are served.
 
-## 7. HTTP firewall: giữ cách hiểu request nhất quán
+## 7. HTTP Firewall: Keeping Request Interpretation Consistent
 
-Bộ quy tắc phân quyền theo URL chỉ có ý nghĩa khi reverse proxy, container, firewall, matcher và handler **hiểu đường dẫn giống nhau**. Các biến thể như dấu chấm bất thường, `//`, dấu chấm phẩy, dấu `\` hoặc slash đã mã hóa `%2F` có thể khiến các thành phần xử lý khác nhau. Một lớp có thể kiểm tra `/public/**` nhưng lớp khác diễn giải lại thành đường dẫn được bảo vệ.
+URL-based authorization rules are only meaningful if the reverse proxy, container, firewall, matcher, and handler **interpret paths the same way**. Variants such as unusual dots, `//`, semicolons, backslashes `\`, or encoded slashes `%2F` can cause components to parse paths differently. One layer might match `/public/**`, while another resolves it to a protected path.
 
-Spring Security cung cấp:
+Spring Security provides:
 
-- **Servlet:** `HttpFirewall`, thường dùng mặc định `StrictHttpFirewall` trong `FilterChainProxy`.
-- **WebFlux:** `ServerWebExchangeFirewall`, mặc định `StrictServerWebExchangeFirewall` trong `WebFilterChainProxy`.
+- **Servlet:** `HttpFirewall`, typically defaulting to `StrictHttpFirewall` in `FilterChainProxy`.
+- **WebFlux:** `ServerWebExchangeFirewall`, defaulting to `StrictServerWebExchangeFirewall` in `WebFilterChainProxy`.
 
-Các firewall nghiêm ngặt từ chối nhiều URL chưa chuẩn hóa, method không được phép và ký tự nguy hiểm ở một số thành phần request. Một yêu cầu bị firewall chặn thường biểu hiện dưới dạng **`400 Bad Request`** (hoặc mã do handler/gateway được cấu hình trả), **khác với `403` do từ chối quyền**.
+Strict firewalls reject many unnormalized URLs, disallowed HTTP methods, and dangerous characters in certain request parts. A request blocked by the firewall typically surfaces as **`400 Bad Request`** (or the status returned by a configured handler/gateway), **distinct from a `403` caused by authorization denial**.
 
-Nếu API hợp lệ cần matrix variables với `;` hoặc định dạng URL đặc biệt:
+If a legitimate API requires matrix variables with `;` or a special URL format:
 
-1. Xác minh nhu cầu bằng endpoint thực tế và kiểm tra toàn tuyến proxy → ứng dụng.
-2. Xác định chính xác quy tắc nào bị chặn.
-3. Chỉ nới đúng quy tắc cần thiết, kèm regression test; tránh thay hàng loạt cơ chế kiểm tra bằng một firewall quá lỏng.
-4. Đặt luật phân quyền theo URL đơn giản, có fallback từ chối; kiểm soát quyền ở service/domain để tránh phụ thuộc vào biểu diễn URL.
+1. Verify the requirement against a real endpoint and check the entire proxy → application path.
+2. Identify the exact rule blocking the request.
+3. Loosen only the specific rule needed, backed by a regression test; avoid replacing all checks with an overly permissive firewall.
+4. Keep URL authorization rules simple with a deny fallback; enforce authorization at the service/domain layer to avoid relying solely on URL representations.
 
-Ví dụ Servlet cho trường hợp **đã có lý do nghiệp vụ và kiểm thử rõ ràng**:
+Servlet example when there is **a clear business justification and test coverage**:
 
 ```java
 @Bean
 StrictHttpFirewall httpFirewall() {
     StrictHttpFirewall firewall = new StrictHttpFirewall();
-    firewall.setAllowSemicolon(true); // Chỉ dùng nếu ứng dụng thực sự cần
+    firewall.setAllowSemicolon(true); // Only use if the application genuinely requires it
     return firewall;
 }
 ```
 
-WebFlux có lớp tương ứng `StrictServerWebExchangeFirewall` và phương thức cấu hình riêng. Không dùng API của Servlet cho WebFlux hoặc ngược lại.
+WebFlux has the corresponding `StrictServerWebExchangeFirewall` class and its own configuration methods. Do not mix Servlet APIs into WebFlux or vice versa.
 
-## 8. Bảo vệ session: từ login đến logout
+## 8. Session Protection: From Login to Logout
 
-Một cookie phiên đại diện cho quyền truy cập của người dùng, nên việc quản lý vòng đời session cũng quan trọng như kiểm tra mật khẩu.
+A session cookie represents the user's access rights, so managing the session lifecycle is just as important as verifying passwords.
 
-### 8.1. Session fixation và chiếm phiên
+### 8.1. Session Fixation and Session Hijacking
 
-**Session fixation** xảy ra khi kẻ tấn công khiến nạn nhân dùng một session ID đã biết trước rồi đăng nhập. Spring Security trên Servlet hỗ trợ thay đổi ID khi xác thực thành công; với Servlet container hiện đại, chiến lược `changeSessionId` là mặc định thường gặp. Nếu tự xây dựng luồng đăng nhập hay tích hợp SSO, cần xác minh bảo vệ này vẫn hoạt động.
+**Session fixation** occurs when an attacker tricks a victim into using a known session ID and then logging in. Spring Security on Servlet supports rotating the ID upon successful authentication; with modern Servlet containers, the `changeSessionId` strategy is the common default. If you build custom login flows or integrate SSO, verify that this protection remains active.
 
-**Session hijacking** là việc kẻ khác sử dụng cookie/token phiên đã bị lộ. Các lớp giảm rủi ro gồm HTTPS, cookie có thuộc tính phù hợp, vòng đời ngắn hợp lý, logout vô hiệu hóa session, hạn chế XSS và giám sát hành vi bất thường. `HttpOnly` hạn chế script đọc cookie nhưng **không chặn mọi XSS**: script chạy trong origin hợp lệ vẫn có thể thực hiện request với cookie.
+**Session hijacking** is when someone else uses an exposed session cookie/token. Risk-reduction layers include HTTPS, properly scoped cookie attributes, reasonable lifetimes, invalidating sessions on logout, mitigating XSS, and monitoring anomalous activity. `HttpOnly` prevents scripts from reading the cookie, but **does not stop all XSS**: a script executing within a legitimate origin can still issue requests carrying the cookie.
 
-### 8.2. Cookie và giới hạn thực tế
+### 8.2. Cookies and Practical Limits
 
 ```http
 Set-Cookie: JSESSIONID=random-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là một **ví dụ cấu trúc**, không cam kết các thuộc tính này đã được ứng dụng tự thiết lập.
+This is a **structural example**, not a guarantee that an application sets these attributes automatically.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `Secure` | Chỉ gửi cookie qua kết nối HTTPS trong các trường hợp phù hợp |
-| `HttpOnly` | Không cho JavaScript đọc trực tiếp cookie |
-| `SameSite=Lax/Strict/None` | Điều chỉnh việc gửi cookie theo bối cảnh site; `None` phải đi cùng `Secure` trong trình duyệt hiện đại |
-| `Path`, `Domain` | Giới hạn phạm vi gửi cookie; không mở rộng domain nếu không cần |
-| `Max-Age`/`Expires` | Xác định thời hạn lưu cookie; phải phối hợp timeout session phía server |
+| `Secure` | Sends the cookie only over HTTPS connections where applicable |
+| `HttpOnly` | Prevents JavaScript from directly reading the cookie |
+| `SameSite=Lax/Strict/None` | Controls cookie sending in cross-site contexts; `None` must be paired with `Secure` in modern browsers |
+| `Path`, `Domain` | Scopes where the cookie is sent; avoid broadening `Domain` unnecessarily |
+| `Max-Age`/`Expires` | Defines cookie lifetime; must align with server-side session timeout |
 
-Trong Spring Boot Servlet, cookie phiên có thể do servlet container hoặc Spring Session quản lý; trong WebFlux, cơ chế `WebSession` và bộ giải quyết cookie có API khác. Cần cấu hình ở **đúng nơi tạo cookie**, kiểm tra thực tế header `Set-Cookie` sau login và phản hồi khi logout.
+In Spring Boot Servlet, session cookies may be managed by the servlet container or Spring Session; in WebFlux, `WebSession` and cookie resolvers have different APIs. Configure attributes at the **exact component creating the cookie**, and inspect the actual `Set-Cookie` header after login and the response on logout.
 
-### 8.3. Stateful và stateless
+### 8.3. Stateful vs. Stateless
 
-- **Stateful:** server lưu trạng thái phiên, browser thường mang `JSESSIONID`. Cần CSRF với thao tác dùng cookie, session timeout, session fixation protection và logout.
-- **Stateless bearer API:** client gửi token trong `Authorization` theo từng request; thường không cần HTTP session. Tuy nhiên phải đánh giá chỗ lưu token, XSS, refresh token, revocation và các đường xác thực dự phòng.
-- `SessionCreationPolicy.STATELESS` là chính sách về phiên trong phần Servlet security; không tự bảo đảm toàn hệ thống không sử dụng cookie ở nơi khác và không biến XSS/CSRF thành vô hại.
+- **Stateful:** the server stores session state, and the browser typically carries `JSESSIONID`. Requires CSRF protection for cookie-based actions, session timeout, session fixation protection, and logout handling.
+- **Stateless bearer API:** the client sends a token in `Authorization` on each request; usually no HTTP session is needed. However, you must evaluate token storage, XSS, refresh tokens, revocation, and fallback authentication paths.
+- `SessionCreationPolicy.STATELESS` is a session policy in Servlet security; it does not guarantee that nothing else in the system uses cookies, nor does it render XSS/CSRF harmless.
 
-Giới hạn số phiên đồng thời có thể hữu ích với tài khoản nhạy cảm, nhưng thay đổi tùy kiến trúc lưu session, cụm server, kiểu xác thực và phiên bản framework. Đừng áp dụng ví dụ Servlet nguyên xi cho WebFlux.
+Limiting concurrent sessions can be useful for sensitive accounts, though behavior varies by session storage architecture, clustering, authentication type, and framework version. Do not apply Servlet examples verbatim to WebFlux.
 
-## 9. Cấu hình khung cho Servlet và WebFlux
+## 9. Skeleton Configurations for Servlet and WebFlux
 
-Hai ví dụ dưới đây minh họa **điểm nối các lớp bảo vệ** và dùng DSL Java lambda của Spring Security. Chúng giả định ứng dụng đăng nhập bằng form/cookie và có trang HTML do chính ứng dụng phục vụ. Khi triển khai thực tế, cần bổ sung import, endpoint, cấu hình CORS cho topology cụ thể và chính sách CSP phù hợp assets đang dùng.
+The two examples below illustrate **where protection layers connect** using Spring Security's Java lambda DSL. They assume an application using form/cookie login and serving its own HTML pages. In real deployments, add imports, endpoints, CORS settings for your specific topology, and a CSP tailored to your assets.
 
-### 9.1. Servlet: `SecurityFilterChain` với `HttpSecurity`
+### 9.1. Servlet: `SecurityFilterChain` with `HttpSecurity`
 
 ```java
 @Configuration
@@ -320,15 +320,15 @@ class ServletSecurityConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `csrf(withDefaults())` giữ CSRF bảo vệ các request không an toàn; form phải gửi token hợp lệ.
-- `cors(withDefaults())` bật tích hợp CORS nhưng **không tự định nghĩa allowlist**. Nếu ứng dụng có frontend cross-origin, phải khai báo nguồn cấu hình CORS.
-- `headers(...contentSecurityPolicy(...))` thêm CSP riêng; các header mặc định khác vẫn cần được kiểm tra trên response.
-- `anyRequest().authenticated()` chỉ bảo đảm đăng nhập; quyền tài nguyên cụ thể vẫn phải có điều kiện `hasRole`, `hasAuthority` hoặc kiểm tra ở service.
-- Chính sách `script-src 'self'` sẽ chặn script inline nếu không có nonce/hash; cần điều chỉnh frontend tương ứng.
+- `csrf(withDefaults())` keeps CSRF protection enabled for unsafe requests; forms must submit a valid token.
+- `cors(withDefaults())` enables CORS integration but **does not define an allowlist by itself**. If the app has a cross-origin frontend, you must declare a CORS configuration source.
+- `headers(...contentSecurityPolicy(...))` adds a custom CSP; other default headers should still be verified on the response.
+- `anyRequest().authenticated()` only enforces authentication; specific resource access still requires `hasRole`, `hasAuthority`, or service-layer checks.
+- The `script-src 'self'` policy will block inline scripts without a nonce/hash; adjust the frontend accordingly.
 
-Ví dụ **CORS source Servlet** cho API dùng cookie và chỉ cho phép giao diện ở một origin:
+Example **Servlet CORS source** for a cookie-based API allowing only a single frontend origin:
 
 ```java
 @Bean
@@ -348,9 +348,9 @@ UrlBasedCorsConfigurationSource corsConfigurationSource() {
 }
 ```
 
-Cần import `org.springframework.web.cors.UrlBasedCorsConfigurationSource` (Servlet). Trong mô hình SPA cross-origin, đây **chưa phải cấu hình CSRF hoàn chỉnh**: phải thiết kế cách cấp/đổi token, cookie SameSite phù hợp và cơ chế frontend gửi token.
+Import `org.springframework.web.cors.UrlBasedCorsConfigurationSource` (Servlet). In a cross-origin SPA setup, this is **not yet a complete CSRF configuration**: you must design token issuance/rotation, compatible SameSite cookies, and how the frontend sends the token.
 
-### 9.2. WebFlux: `SecurityWebFilterChain` với `ServerHttpSecurity`
+### 9.2. WebFlux: `SecurityWebFilterChain` with `ServerHttpSecurity`
 
 ```java
 @Configuration
@@ -380,60 +380,60 @@ class ReactiveSecurityConfig {
 }
 ```
 
-WebFlux sử dụng `ServerWebExchange`/`WebFilter` và `WebSession` thay vì `HttpServletRequest`/`Filter` và `HttpSession`. Nếu triển khai CORS source trong WebFlux, import `org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource` hoặc cấu hình `CorsWebFilter` phù hợp. Hai lớp cùng tên `UrlBasedCorsConfigurationSource` ở Servlet và Reactive **không có cùng package**.
+WebFlux uses `ServerWebExchange`/`WebFilter` and `WebSession` instead of `HttpServletRequest`/`Filter` and `HttpSession`. When implementing a CORS source in WebFlux, import `org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource` or configure an appropriate `CorsWebFilter`. The two classes named `UrlBasedCorsConfigurationSource` in Servlet and Reactive **are not in the same package**.
 
-| Điểm cấu hình | Servlet (Spring MVC) | Reactive (WebFlux) |
+| Configuration Point | Servlet (Spring MVC) | Reactive (WebFlux) |
 | --- | --- | --- |
-| Chuỗi bảo mật | `SecurityFilterChain` / `HttpSecurity` | `SecurityWebFilterChain` / `ServerHttpSecurity` |
-| Matcher quyền truy cập | `authorizeHttpRequests` / `requestMatchers` | `authorizeExchange` / `pathMatchers` |
-| CSRF token mặc định | Session HTTP qua `HttpSessionCsrfTokenRepository` | WebSession qua `WebSessionServerCsrfTokenRepository` |
+| Security chain | `SecurityFilterChain` / `HttpSecurity` | `SecurityWebFilterChain` / `ServerHttpSecurity` |
+| Access matcher | `authorizeHttpRequests` / `requestMatchers` | `authorizeExchange` / `pathMatchers` |
+| Default CSRF token | HTTP session via `HttpSessionCsrfTokenRepository` | WebSession via `WebSessionServerCsrfTokenRepository` |
 | CORS integration | `CorsFilter`, `CorsConfigurationSource` | `CorsWebFilter`, reactive `CorsConfigurationSource` |
-| HTTP firewall mặc định | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
-| Công cụ test HTTP | `MockMvc` + spring-security-test | `WebTestClient` + spring-security-test |
-| Session và cookie | Servlet container, có thể kết hợp Spring Session | `WebSession` và reactive session infrastructure |
+| Default HTTP firewall | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
+| HTTP testing tool | `MockMvc` + spring-security-test | `WebTestClient` + spring-security-test |
+| Session and cookies | Servlet container, optionally with Spring Session | `WebSession` and reactive session infrastructure |
 
-**Cảnh báo về phạm vi ví dụ:** không chép cả hai cấu hình vào cùng một ứng dụng rồi giả định cả hai stack cùng tham gia xử lý một request. Hãy chọn đúng stack ứng dụng chạy, rà soát phiên bản Spring Security, thứ tự filter và các `SecurityFilterChain`/`SecurityWebFilterChain` đang được khai báo.
+**Example scope warning:** do not copy both configurations into the same application and assume both stacks process a single request. Choose the stack your application actually runs on, and review your Spring Security version, filter ordering, and declared `SecurityFilterChain`/`SecurityWebFilterChain` beans.
 
-## 10. Kiểm thử: đo hành vi thực tế, không chỉ xem cấu hình
+## 10. Testing: Measure Actual Behavior, Not Just Configuration
 
-### 10.1. Ma trận kiểm thử tối thiểu
+### 10.1. Minimum Test Matrix
 
-| Kịch bản | Request cần tạo | Kỳ vọng khi cấu hình đúng |
+| Scenario | Request to Construct | Expectation When Configured Correctly |
 | --- | --- | --- |
-| CSRF thiếu | User đã đăng nhập, POST thay đổi dữ liệu, không có token | `403` từ cơ chế CSRF khi đi qua chain liên quan |
-| CSRF sai | POST có token giả/hết hạn | Bị từ chối; không phát sinh thay đổi dữ liệu |
-| CSRF hợp lệ | POST có session và token khớp | Vượt CSRF; kết quả cuối còn phụ thuộc authz/validation |
-| CORS cho origin được phép | OPTIONS với `Origin` và `Access-Control-Request-Method` | Response có các `Access-Control-Allow-*` phù hợp |
-| CORS cho origin không được phép | Cùng preflight nhưng đổi `Origin` | Browser không được cấp quyền đọc; server có thể trả lỗi hoặc thiếu CORS headers |
-| CSP | HTML thử tải script từ nguồn không được phép | Browser chặn, console xuất hiện vi phạm CSP |
-| HSTS | GET HTTPS từ host đúng | Header HSTS đáp ứng chính sách; HTTP không phải nơi cấp HSTS tin cậy |
-| Clickjacking | Origin lạ thử nhúng trang nhạy cảm trong iframe | Browser chặn nhúng theo `frame-ancestors`/`X-Frame-Options` |
-| Firewall | Path lạ như slash mã hóa hoặc `//` | Bị từ chối ở firewall/proxy theo chính sách |
-| Session fixation | Ghi session ID trước và sau login | Session ID đổi theo cơ chế bảo vệ được cấu hình |
-| Logout | Logout xong gửi lại cookie cũ | Không truy cập được nội dung cần xác thực |
-| Phân quyền theo tài nguyên | User A gọi tài nguyên chỉ thuộc user B | Bị từ chối tại API/service dù URL hợp lệ |
+| Missing CSRF | Logged-in user, state-changing POST, no token | `403` from CSRF protection when passing through the relevant chain |
+| Invalid CSRF | POST with forged/expired token | Rejected; no state change occurs |
+| Valid CSRF | POST with matching session and token | Passes CSRF; final outcome still depends on authz/validation |
+| CORS for allowed origin | OPTIONS with `Origin` and `Access-Control-Request-Method` | Response contains appropriate `Access-Control-Allow-*` headers |
+| CORS for disallowed origin | Same preflight but different `Origin` | Browser is denied read access; server may return an error or omit CORS headers |
+| CSP | HTML attempts to load script from a disallowed source | Browser blocks it and logs a CSP violation in the console |
+| HSTS | HTTPS GET from the right host | HSTS header meets policy; HTTP is not a trusted source of HSTS |
+| Clickjacking | Untrusted origin attempts to embed sensitive page in an iframe | Browser blocks embedding via `frame-ancestors`/`X-Frame-Options` |
+| Firewall | Unusual path like encoded slash or `//` | Rejected at firewall/proxy according to policy |
+| Session fixation | Record session ID before and after login | Session ID rotates per the configured protection |
+| Logout | Replay old cookie after logout | Cannot access authenticated content |
+| Resource-level authorization | User A requests a resource belonging only to User B | Denied at API/service even though the URL is valid |
 
-Không gắn cứng mọi kiểm thử với một mã status duy nhất: proxy, firewall, handler lỗi và nghiệp vụ có thể trả khác nhau. Đánh giá quan trọng nhất là **người dùng hoặc tác nhân không được phép không tạo được tác dụng phụ và không đọc được dữ liệu**.
+Do not hardcode every test to a single status code: proxies, firewalls, error handlers, and business logic may return different codes. The primary criterion is that **unauthorized users or actors cannot cause side effects and cannot read protected data**.
 
-### 10.2. Test CSRF với Servlet `MockMvc`
+### 10.2. Testing CSRF with Servlet `MockMvc`
 
-Ví dụ theo `spring-security-test` (giả sử endpoint `/profile/confirm` trả thành công khi payload hợp lệ):
+Example with `spring-security-test` (assuming `/profile/confirm` succeeds when the payload is valid):
 
 ```java
-// Thiếu token: request không vượt qua kiểm tra CSRF.
+// Missing token: request fails CSRF validation.
 mvc.perform(post("/profile/confirm").with(user("alice")))
    .andExpect(status().isForbidden());
 
-// Token hợp lệ: request vượt CSRF;
-// còn có thể bị từ chối bởi authz/validation hoặc logic endpoint.
+// Valid token: request passes CSRF;
+// it may still be rejected by authz/validation or endpoint logic.
 mvc.perform(post("/profile/confirm")
         .with(user("alice"))
         .with(csrf()));
 ```
 
-Dùng `csrf().asHeader()` để test token qua header, hoặc `csrf().useInvalidToken()` để mô phỏng token sai. Khi kiểm thử response thực tế, cần cấu hình `springSecurity()`/security filter integration cho `MockMvc`.
+Use `csrf().asHeader()` to test tokens sent via headers, or `csrf().useInvalidToken()` to simulate an invalid token. When testing real responses, configure `springSecurity()`/security filter integration on `MockMvc`.
 
-### 10.3. Test CSRF với Reactive `WebTestClient`
+### 10.3. Testing CSRF with Reactive `WebTestClient`
 
 ```java
 webTestClient.mutateWith(csrf())
@@ -442,82 +442,81 @@ webTestClient.mutateWith(csrf())
     .exchange();
 ```
 
-Dùng helper của `spring-security-test` cho WebFlux và kết hợp mock authentication/expectation phù hợp. Hãy test **cả yêu cầu có token và yêu cầu không có token** để phát hiện lỗi bỏ qua filter.
+Use the `spring-security-test` helpers for WebFlux combined with appropriate mock authentication and expectations. Test **both requests with a token and requests without a token** to catch accidental filter bypasses.
 
-### 10.4. Tự quan sát CORS và headers
+### 10.4. Inspecting CORS and Headers Directly
 
 ```bash
-# Kiểm tra preflight từ một origin được cho phép
+# Check preflight from an allowed origin
 curl -i -X OPTIONS https://api.example.com/api/account \
   -H 'Origin: https://app.example.com' \
   -H 'Access-Control-Request-Method: PUT' \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 
-# Kiểm tra headers trên HTTPS
+# Check headers over HTTPS
 curl -I https://app.example.com/
 ```
 
-Chạy tương tự với `Origin: https://untrusted.example.net` rồi so sánh. **curl không áp dụng CORS như trình duyệt**: curl dùng để xem header và response, còn bằng chứng cuối cùng về CORS/CSP phải có kiểm thử browser. Không ghi session ID, bearer token hay token CSRF thật vào log chia sẻ.
+Run the same check with `Origin: https://untrusted.example.net` and compare. **curl does not enforce CORS like a browser**: curl shows headers and responses, while definitive evidence of CORS/CSP behavior requires browser testing. Do not record real session IDs, bearer tokens, or CSRF tokens in shared logs.
 
-## 11. Chẩn đoán xung đột bảo mật khi triển khai
+## 11. Diagnosing Security Conflicts in Production
 
-Khi phát sinh lỗi, hãy bắt đầu từ request và response thực tế:
+When errors arise, start from the actual request and response:
 
-1. **Đóng khung tình huống:** request URL, method, origin, scheme, cookies có được gửi không, request headers, response headers/status, thời điểm trước/sau login hoặc logout, stack Servlet hay WebFlux. Ẩn giá trị bí mật khi lưu trace.
-2. **Nhìn dấu hiệu đầu tiên:** `400` thường hướng đến HTTP parser/firewall/proxy; `401` là chưa có xác thực phù hợp; `403` có thể do CSRF hoặc quyền; `302` có thể là redirect login; lỗi CSP được báo trong console; lỗi CORS có thể do browser không được cấp quyền đọc response.
-3. **Xác định security chain nhận request:** nhiều chain có matcher và thứ tự ưu tiên riêng. Một endpoint chạy qua chain khác dự kiến sẽ có chính sách CSRF/CORS/header khác.
-4. **So sánh browser và non-browser client:** nếu curl trả 200 nhưng browser bị chặn, kiểm tra origin, preflight, CSP và cookie policy. Nếu cả hai đều bị từ chối, kiểm tra chính sách server/gateway trước.
-5. **Kiểm tra edge/proxy:** TLS termination, forwarding headers, redirect HTTP→HTTPS, host/path rewrite, header bị xóa/ghi đè và cache.
-6. **Sửa đúng nguyên nhân rồi chạy lại ma trận regression:** tránh tắt CSRF, CORS, CSP hoặc firewall toàn cục chỉ vì một endpoint.
+1. **Frame the situation:** request URL, method, origin, scheme, whether cookies were sent, request headers, response headers/status, timing before/after login or logout, Servlet or WebFlux stack. Mask secret values when saving traces.
+2. **Look at the first signal:** `400` usually points to an HTTP parser/firewall/proxy; `401` means missing/invalid authentication; `403` may be CSRF or authorization; `302` may be a login redirect; CSP errors appear in the browser console; CORS errors mean the browser was not granted permission to read the response.
+3. **Identify which security chain handled the request:** multiple chains have their own matchers and precedence order. An endpoint hitting an unexpected chain will receive different CSRF/CORS/header policies.
+4. **Compare browser vs. non-browser clients:** if curl returns 200 while the browser fails, inspect origin, preflight, CSP, and cookie policies. If both are rejected, check server/gateway policies first.
+5. **Inspect edge/proxy:** TLS termination, forwarded headers, HTTP→HTTPS redirects, host/path rewrites, stripped/overwritten headers, and caching.
+6. **Fix the root cause and re-run the regression matrix:** avoid disabling CSRF, CORS, CSP, or the firewall globally just for one endpoint.
 
-| Triệu chứng | Câu hỏi gợi ý | Hướng xử lý |
+| Symptom | Diagnostic Question | Resolution Path |
 | --- | --- | --- |
-| `OPTIONS` trả `401/403` | Preflight có chạy qua xác thực trước CORS? | Khai báo CORS integration đúng stack và route |
-| Form POST sau login bị `403` | Token có bị xóa sau login/logout, form/SPA có cấp lại token? | Sửa luồng lấy token, không bỏ qua CSRF toàn ứng dụng |
-| API chạy bằng curl nhưng frontend báo CORS | Header allow-origin/credentials có khớp request không? | Giới hạn origin và bảo đảm preflight/actual response nhất quán |
-| Inline JavaScript bị chặn | CSP có cấm inline script? | Chuyển script ra file hoặc dùng nonce/hash có kiểm soát |
-| Trang đối tác không nhúng được iframe | `frame-ancestors` hoặc `X-Frame-Options` có chặn? | Quyết định đối tác nào được phép nhúng và cập nhật policy |
-| `400` với URL chứa `%2F` hoặc `;` | Parser, gateway hay HTTP firewall từ chối? | Giữ URL nhất quán; chỉ nới đúng quy tắc có nhu cầu |
-| Cookie mất sau redirect cross-site | `SameSite`, `Secure`, scheme và credentials có tương thích? | Sửa kiến trúc cookie/redirect theo luồng thực |
-| Không thấy HSTS sau triển khai | TLS có kết thúc ở proxy, response tới browser có thật sự HTTPS? | Cấu hình HTTPS và forwarded headers tin cậy |
+| `OPTIONS` returns `401/403` | Did preflight hit authentication before CORS? | Declare CORS integration for the right stack and routes |
+| Form POST after login gets `403` | Was the token cleared on login/logout, or did the form/SPA refresh it? | Fix the token issuance flow rather than disabling CSRF app-wide |
+| API works via curl but frontend reports CORS | Do allow-origin/credentials headers match the request? | Restrict origins and keep preflight/actual responses consistent |
+| Inline JavaScript is blocked | Does CSP disallow inline scripts? | Move scripts to external files or use controlled nonces/hashes |
+| Partner page cannot embed iframe | Is `frame-ancestors` or `X-Frame-Options` blocking it? | Decide which partners may embed and update the policy |
+| `400` on URLs containing `%2F` or `;` | Did the parser, gateway, or HTTP firewall reject it? | Keep URLs consistent; relax only the specific rule needed |
+| Cookie lost after cross-site redirect | Are `SameSite`, `Secure`, scheme, and credentials compatible? | Adjust cookie/redirect design to match the actual flow |
+| HSTS missing after deployment | Is TLS terminated at a proxy, and is the browser-facing response truly HTTPS? | Configure HTTPS and trusted forwarded headers |
 
-## 12. Cách xây dựng một lớp bảo vệ có thể vận hành
+## 12. Building an Operable Defense Layer
 
-Đối với một ứng dụng mới hoặc đang rà soát bảo mật, triển khai theo trình tự sau:
+For a new application or a security review, proceed in the following sequence:
 
-1. **Vẽ sơ đồ thật:** frontend origins, backend origins, host qua proxy, protocol, cách xác thực, nơi tạo session/cookie.
-2. **Phân loại endpoint:** read-only, thay đổi trạng thái, công khai, cần đăng nhập, cần vai trò/quyền đối tượng. Đặt quy tắc phân quyền đủ chặt và kiểm tra tại service.
-3. **Chọn chiến lược CSRF:** giữ token cho luồng dùng cookie; chứng minh rõ phạm vi miễn nếu là API bearer thuần túy.
-4. **Chỉ mở CORS nếu cần:** allowlist các frontend hợp lệ, kiểm thử preflight không cookie và credentialed requests.
-5. **Kiểm tra headers ở browser:** giữ mặc định hữu ích, thiết kế CSP theo assets, lên kế hoạch HSTS theo toàn bộ miền và proxy.
-6. **Kiểm tra HTTP firewall và session:** URL bất thường, cookie attributes, đổi session ID, logout, timeout; rà soát cấu hình Servlet/WebFlux tương ứng.
-7. **Tự động hóa regression tests:** bổ sung các trường hợp bị từ chối và trường hợp hợp lệ; kiểm tra lại sau thay đổi proxy, CDN, Spring Security và frontend.
+1. **Map the real topology:** frontend origins, backend origins, proxied hosts, protocols, authentication mechanisms, and where sessions/cookies are created.
+2. **Classify endpoints:** read-only, state-changing, public, authenticated, role/object-level restricted. Set tight authorization rules and verify at the service layer.
+3. **Choose a CSRF strategy:** keep tokens for cookie-based flows; clearly prove the exemption scope for pure bearer APIs.
+4. **Enable CORS only if needed:** allowlist valid frontends, test cookie-less preflights and credentialed requests.
+5. **Verify headers in the browser:** keep useful defaults, design CSP around actual assets, plan HSTS across the full domain and proxy setup.
+6. **Verify HTTP firewall and sessions:** unusual URLs, cookie attributes, session ID rotation, logout, timeouts; review the matching Servlet/WebFlux configuration.
+7. **Automate regression tests:** cover both rejected and valid cases; re-verify after changes to proxies, CDNs, Spring Security, and the frontend.
 
-### Những nhầm lẫn cần tránh
+### Misconceptions to Avoid
 
-- **“Bật CORS là hết CSRF.”** Sai: CORS chủ yếu điều khiển khả năng script đọc response; form request vẫn có thể gây tác dụng phụ.
-- **“Bật CSP là tự hết XSS.”** Sai: cần encode/sanitize ở nguồn; CSP là phòng vệ thêm.
-- **“Có HTTPS là HSTS không quan trọng.”** HTTPS bảo vệ phiên kết nối hiện tại, HSTS giảm cơ hội hạ cấp ở lần truy cập sau.
-- **“Có HTTP firewall là đủ phân quyền.”** Firewall xử lý cấu trúc request bất thường, không kiểm tra quyền trên dữ liệu nghiệp vụ.
-- **“STATELESS tự động hết CSRF.”** Cần xét trình duyệt có tự gửi thông tin xác thực cho endpoint hay không.
-- **“Cấu hình của Servlet áp dụng nguyên xi cho WebFlux.”** Hai stack có filter, session, firewall, CORS type và test utilities riêng.
-- **“Status 403 nghĩa là sai vai trò.”** Có thể do CSRF, authz hoặc một chính sách ứng dụng khác; phải xác định lớp từ chối.
+- **"Enabling CORS eliminates CSRF."** False: CORS primarily governs whether scripts can read responses; form requests can still trigger side effects.
+- **"Enabling CSP eliminates XSS."** False: you still need output encoding/sanitization at the source; CSP is an extra defense layer.
+- **"With HTTPS, HSTS doesn't matter."** HTTPS protects the current connection; HSTS reduces downgrade opportunities on future visits.
+- **"An HTTP firewall is enough for authorization."** The firewall handles malformed request structures, not permissions on business data.
+- **"STATELESS automatically eliminates CSRF."** You must check whether the browser still sends ambient credentials to the endpoint.
+- **"Servlet configuration works verbatim in WebFlux."** The two stacks have distinct filters, sessions, firewalls, CORS types, and test utilities.
+- **"Status 403 means wrong role."** It could be CSRF, authorization, or another application policy; identify the rejecting layer.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official Reference Documentation
 
-Các đường dẫn dưới đây dẫn tới tài liệu Spring Security/Spring Framework; hãy đối chiếu phiên bản ứng dụng đang dùng vì API và mặc định có thể thay đổi.
+The links below point to official Spring Security/Spring Framework documentation; check them against the version your application uses, as APIs and defaults may change.
 
-- [Spring Security — CSRF trong Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
-- [Spring Security — CSRF trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
-- [Spring Security — CORS trong Servlet](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html)
-- [Spring Security — CORS trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html)
-- [Spring Security — Security HTTP response headers trong Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
-- [Spring Security — Security HTTP response headers trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
-- [Spring Security — HTTP firewall trong Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
-- [Spring Security — HTTP firewall trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html)
+- [Spring Security — CSRF in Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
+- [Spring Security — CSRF in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
+- [Spring Security — CORS in Servlet](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html)
+- [Spring Security — CORS in WebFlux](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html)
+- [Spring Security — Security HTTP response headers in Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
+- [Spring Security — Security HTTP response headers in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
+- [Spring Security — HTTP firewall in Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
+- [Spring Security — HTTP firewall in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html)
 - [Spring Security — Servlet session management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security Test — MockMvc CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html)
 - [Spring Security Test — WebTestClient CSRF](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html)
 
-**Kết quả mong đợi:** người học nhìn vào một request HTTP và có thể nêu rõ *mối đe dọa*, *ranh giới cần bảo vệ*, *cơ chế Spring Security tương ứng*, *tác dụng mà trình duyệt thực thi* và *bằng chứng kiểm thử* để chứng minh cơ chế đó có hiệu lực.
-
+**Expected outcome:** given an HTTP request, learners can clearly state the *threat*, the *boundary to protect*, the *corresponding Spring Security mechanism*, the *enforcement performed by the browser*, and the *test evidence* proving that the control works.

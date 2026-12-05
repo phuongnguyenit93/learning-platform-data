@@ -1,73 +1,73 @@
-# Theo dõi số token, số lô, số tài liệu, lỗi và chi phí ước tính
+# Tracking Token Counts, Batch Counts, Document Counts, Errors, and Estimated Cost
 
-Trong module **Spring AI Embeddings & Vector Store**, chất lượng truy xuất phụ thuộc vào cách ứng dụng xử lý tài liệu, chia chunk, tạo embedding và ghi dữ liệu vào vector store. Khi chạy thật, chỉ biết một lệnh lập chỉ mục thành công là chưa đủ. Nhóm vận hành cần biết đã xử lý bao nhiêu token, gửi bao nhiêu lô embedding, tạo bao nhiêu vector từ tài liệu, thời gian xử lý ra sao, có bao nhiêu lỗi và chi phí embedding đang tăng như thế nào.
+In the **Spring AI Embeddings & Vector Store** module, retrieval quality depends on how the application processes documents, splits chunks, generates embeddings, and writes data into the vector store. In production, simply knowing that an indexing command succeeded is not enough. The operations team needs to know how many tokens were processed, how many embedding batches were sent, how many vectors were generated from documents, how long processing took, how many errors occurred, and how embedding costs are growing.
 
-Bài học này xây dựng cách quan sát các hoạt động đó bằng Micrometer, Spring Boot Actuator và hệ thống thu thập metric như Prometheus. Các ví dụ dùng `VectorStore` và `EmbeddingModel` của Spring AI, nhưng đặt phần ghi metric trong lớp dịch vụ của ứng dụng để có thể thay đổi vector store mà vẫn giữ cách theo dõi. Khi nhà cung cấp embedding cung cấp usage thực tế, hãy ghi nhận số token đó; nếu không, có thể dùng tokenizer phù hợp để ước tính và đánh dấu rõ nguồn số liệu.
+This lesson demonstrates how to observe those activities using Micrometer, Spring Boot Actuator, and a metrics collection system such as Prometheus. The examples use Spring AI's `VectorStore` and `EmbeddingModel`, while placing metric recording in the application service layer so you can swap vector stores without changing your monitoring approach. When the embedding provider returns actual usage, record that token count; otherwise, use an appropriate tokenizer to estimate it and clearly tag the source of the figure.
 
-## 1. Cần theo dõi những gì?
+## 1. What Should Be Tracked?
 
-Một pipeline embedding thường có nhiều bước: nhận tài liệu, chia thành chunk, gửi các chunk đến embedding model, lưu vector và metadata, rồi phục vụ truy vấn tìm kiếm. Các chỉ số cần phản ánh được cả khối lượng, hiệu năng, lỗi và chi phí.
+An embedding pipeline typically involves multiple steps: receiving documents, splitting them into chunks, sending chunks to the embedding model, storing vectors and metadata, and serving search queries. Metrics must reflect volume, performance, errors, and cost.
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Category | Metric | Meaning |
 |---|---|---|
-| Token | Token đầu vào | Khối lượng văn bản gửi đến embedding model |
-| Lô | Số lô embedding | Số lần gọi xử lý một nhóm văn bản |
-| Lô | Kích thước lô | Số chunk trong mỗi lô, giúp phát hiện lô quá lớn hoặc quá nhỏ |
-| Tài liệu | Tài liệu nhận vào và chunk được lập chỉ mục | Phân biệt số tài liệu nguồn với số đơn vị thực sự được embedding |
-| Hiệu năng | Thời gian xử lý lô | Theo dõi độ trễ khi embedding và ghi vector |
-| Lỗi | Số lô thất bại, tỷ lệ lỗi | Phát hiện sự cố từ nhà cung cấp embedding hoặc vector store |
-| Chi phí | Chi phí embedding ước tính | Quy đổi token theo bảng giá của model và nhà cung cấp |
+| Tokens | Input tokens | Volume of text sent to the embedding model |
+| Batches | Embedding batch count | Number of calls processing a group of texts |
+| Batches | Batch size | Number of chunks per batch, helping detect oversized or undersized batches |
+| Documents | Received documents and indexed chunks | Distinguishes source documents from units actually embedded |
+| Performance | Batch processing duration | Tracks latency across embedding and vector writes |
+| Errors | Failed batches, error rate | Detects incidents from the embedding provider or vector store |
+| Cost | Estimated embedding cost | Converts tokens using the model and provider pricing table |
 
-Cần phân biệt ba đại lượng thường bị gọi chung là “số tài liệu”:
+It is important to distinguish three quantities often lumped together as "document count":
 
-- **Tài liệu nguồn** là bản ghi đầu vào, ví dụ một file hướng dẫn.
-- **Chunk** là phần văn bản sau khi chia nhỏ. Một tài liệu có thể tạo ra nhiều chunk.
-- **Embedding request item** là một đoạn văn bản được gửi trong một request embedding. Trong pipeline đơn giản, mỗi chunk tương ứng một item; trong pipeline phức tạp, có thể có bước lọc, gộp hoặc tạo lại embedding.
+- **Source document** is the input record, such as a user guide file.
+- **Chunk** is a text segment after splitting. One document can yield multiple chunks.
+- **Embedding request item** is a text segment sent in an embedding request. In a simple pipeline, each chunk corresponds to one item; in a complex pipeline, filtering, merging, or re-embedding steps may occur.
 
-Nếu chỉ đếm tài liệu nguồn, hệ thống có thể bỏ sót việc một thay đổi chunking làm số vector tăng gấp nhiều lần. Vì vậy nên ghi nhận cả số tài liệu nhận vào và số chunk gửi đi.
+If you only count source documents, the system might miss that a chunking change multiplied the number of vectors severalfold. Therefore, record both received source documents and submitted chunks.
 
-## 2. Đặt ranh giới đo lường
+## 2. Setting Measurement Boundaries
 
-Để hiểu số liệu, cần xác định rõ một “lô” được tính ở đâu. Ở tầng lập chỉ mục, một lô có thể là danh sách `Document` mà ứng dụng đưa vào `VectorStore.add(...)`. Ở tầng nhà cung cấp, một lô là một request thực tế gửi đến embedding API. Hai con số có thể khác nhau vì vector store hoặc embedding client có thể tự chia nhỏ, gộp request hay retry.
+To interpret metrics accurately, clearly define where a "batch" is counted. At the indexing layer, a batch may be the list of `Document` objects the application passes to `VectorStore.add(...)`. At the provider layer, a batch is an actual HTTP request sent to the embedding API. These two numbers can differ because the vector store or embedding client may split, coalesce, or retry requests internally.
 
-Có hai vị trí đo lường bổ sung cho nhau:
+Two complementary measurement points exist:
 
-1. **Tầng ứng dụng** đo số tài liệu/chunk được gửi vào thao tác lập chỉ mục, thời gian của thao tác, kết quả thành công và số lần thử ở cấp nghiệp vụ.
-2. **Tầng embedding client** đo request thực tế đến nhà cung cấp, token usage do nhà cung cấp trả về, retry, giới hạn tốc độ và lỗi HTTP/API.
+1. **Application layer** measures the number of documents/chunks submitted to an indexing operation, operation duration, success outcome, and business-level attempt counts.
+2. **Embedding client layer** measures actual requests to the provider, provider-reported token usage, retries, rate limits, and HTTP/API errors.
 
-Đo ở tầng ứng dụng dễ gắn với tài liệu và luồng nghiệp vụ. Đo ở tầng client chính xác hơn cho usage và chi phí của nhà cung cấp. Nếu chỉ đo `VectorStore.add`, thời gian ghi nhận có thể bao gồm cả embedding, xử lý metadata và lưu vector; không nên diễn giải toàn bộ thời gian đó là thời gian riêng của model.
+Measuring at the application layer ties naturally to documents and business workflows. Measuring at the client layer is more accurate for provider usage and cost. If you only time `VectorStore.add`, the recorded duration may include embedding, metadata processing, and vector persistence; do not interpret that entire duration as model execution time alone.
 
-Với truy vấn tìm kiếm, câu hỏi cũng cần embedding. Vì vậy hãy phân biệt operation `index` và `search`: một bên xử lý nội dung để lập chỉ mục, bên còn lại tạo vector truy vấn. Nếu chỉ đo lúc ingest, báo cáo chi phí sẽ bỏ sót token phát sinh từ hoạt động tìm kiếm.
+For search queries, questions also require embedding. Distinguish between `index` and `search` operations: one processes content for indexing, while the other creates query vectors. If you only measure during ingestion, cost reports will omit tokens incurred by search traffic.
 
-## 3. Chọn metric và nhãn có kiểm soát
+## 3. Choosing Controlled Metrics and Tags
 
-Micrometer cung cấp các loại meter phù hợp cho từng chỉ số:
+Micrometer offers meter types suited for each measurement:
 
-- `Counter` đếm tổng số lô, token, tài liệu, lỗi và chi phí tích lũy.
-- `Timer` đo thời gian xử lý và cung cấp số lần ghi nhận cùng phân phối thời gian.
-- `DistributionSummary` đo phân phối kích thước lô hoặc số token trên mỗi lô.
-- `Gauge` phù hợp với giá trị tức thời như số tác vụ đang chờ, nếu ứng dụng thực sự có hàng đợi và quản lý được vòng đời đối tượng được đo.
+- `Counter` tracks cumulative totals of batches, tokens, documents, errors, and estimated cost.
+- `Timer` measures processing duration and provides recording counts alongside latency distributions.
+- `DistributionSummary` tracks distributions of batch sizes or token counts per batch.
+- `Gauge` suits instantaneous values such as queued tasks, provided the application genuinely maintains a queue and manages the lifecycle of the observed object.
 
-Một bộ tên metric có thể dùng trong ứng dụng:
+A sample set of metric names for an application:
 
-| Metric | Loại | Đơn vị hoặc cách đọc |
+| Metric | Type | Unit or Interpretation |
 |---|---|---|
-| `spring.ai.embedding.batch.count` | Counter | Số lần thử xử lý lô |
-| `spring.ai.embedding.batch.documents` | DistributionSummary | Số chunk trong mỗi lô |
-| `spring.ai.embedding.documents.submitted` | Counter | Tổng số chunk gửi vào bước lập chỉ mục |
-| `spring.ai.embedding.documents.indexed` | Counter | Tổng số chunk được chấp nhận sau thao tác thành công |
-| `spring.ai.embedding.tokens.input` | Counter | Tổng token đầu vào |
-| `spring.ai.embedding.batch.duration` | Timer | Thời gian xử lý một lô |
-| `spring.ai.embedding.batch.errors` | Counter | Số lô thất bại |
-| `spring.ai.embedding.cost.estimated` | Counter | Chi phí ước tính tích lũy |
+| `spring.ai.embedding.batch.count` | Counter | Number of batch processing attempts |
+| `spring.ai.embedding.batch.documents` | DistributionSummary | Number of chunks per batch |
+| `spring.ai.embedding.documents.submitted` | Counter | Total chunks submitted to indexing |
+| `spring.ai.embedding.documents.indexed` | Counter | Total chunks accepted after successful operations |
+| `spring.ai.embedding.tokens.input` | Counter | Total input tokens |
+| `spring.ai.embedding.batch.duration` | Timer | Duration to process one batch |
+| `spring.ai.embedding.batch.errors` | Counter | Number of failed batches |
+| `spring.ai.embedding.cost.estimated` | Counter | Cumulative estimated cost |
 
-Các nhãn (tags) nên có số lượng giá trị hữu hạn, chẳng hạn `provider`, `model` và `operation`. Dùng tên model lấy từ cấu hình đã kiểm soát, không dùng nội dung tùy ý từ request.
+Tags should have a bounded set of values, such as `provider`, `model`, and `operation`. Use model names from controlled configuration rather than arbitrary request input.
 
-Không đưa document ID, tenant ID, user ID, câu truy vấn, nội dung tài liệu, request ID hoặc thông báo exception vào metric tag. Các giá trị đó tạo cardinality rất cao, làm tăng chi phí lưu trữ metric và có thể để lộ dữ liệu. Khi cần điều tra một request cụ thể, dùng log hoặc trace có kiểm soát quyền truy cập và liên kết bằng trace ID.
+Do not place document IDs, tenant IDs, user IDs, query strings, document content, request IDs, or exception messages into metric tags. Those values create high cardinality, inflate metric storage costs, and risk leaking data. When investigating a specific request, use access-controlled logs or traces linked by trace ID.
 
-## 4. Ghi nhận metric bằng Micrometer
+## 4. Recording Metrics with Micrometer
 
-Ví dụ dưới đây tạo một lớp nhỏ chuyên ghi nhận số liệu cho mỗi lô lập chỉ mục. Giá trị token được truyền vào cùng cờ xác định nguồn: token usage từ nhà cung cấp hoặc ước tính từ tokenizer. Giá tiền được truyền vào theo đơn giá USD cho một triệu token đầu vào; trong ứng dụng thực tế, đơn giá cần đến từ cấu hình bảng giá theo model và thời điểm áp dụng.
+The example below defines a small class dedicated to recording metrics for each indexing batch. The token value is passed along with a flag identifying its source: provider-reported usage or a tokenizer estimate. Pricing is passed as USD per million input tokens; in a real application, the unit price should come from configuration by model and effective date.
 
 ```java
 import java.time.Duration;
@@ -172,13 +172,13 @@ public final class EmbeddingMetrics {
 }
 ```
 
-Lớp này đếm mỗi lần gọi là một lần thử xử lý lô. Với operation `index`, `documents.submitted` được tăng trước khi biết kết quả; `documents.indexed` chỉ tăng khi thao tác hoàn tất thành công. Operation `search` vẫn ghi nhận lô, token và thời gian nhưng không làm tăng metric tài liệu được lập chỉ mục. Nếu một vector store có thể ghi một phần rồi mới phát sinh lỗi, không nên coi toàn bộ số chunk trong lô là thất bại chắc chắn. Khi cần số liệu chính xác theo từng tài liệu, hãy dùng kết quả xác nhận của tầng lưu trữ hoặc một quy trình đối soát riêng.
+This class counts each invocation as one batch attempt. For the `index` operation, `documents.submitted` is incremented before the outcome is known; `documents.indexed` is incremented only when the operation finishes successfully. The `search` operation still records batch, token, and duration metrics without incrementing the indexed-documents metric. If a vector store can write part of a batch before throwing an error, do not assume every chunk in the batch failed. When exact per-document accounting is required, rely on storage-layer acknowledgments or a separate reconciliation job.
 
-Các giá trị `provider`, `model` và `operation` trong ví dụ phải được lấy từ cấu hình hoặc enum nội bộ. Chỉ cho phép các giá trị hợp lệ như `index` và `search`; không chuyển nguyên chuỗi do người dùng gửi vào tag. Trong hệ thống thực, có thể tạo helper dùng chung để chuẩn hóa và giới hạn các tag này.
+The `provider`, `model`, and `operation` values in this example must come from configuration or internal enums. Allow only valid values such as `index` and `search`; never pass user-supplied strings directly into tags. In a production codebase, you can introduce a shared helper to normalize and constrain these tags.
 
-## 5. Gắn metric với thao tác lập chỉ mục
+## 5. Attaching Metrics to Indexing Operations
 
-Ở tầng dịch vụ, có thể chia danh sách chunk thành các lô theo giới hạn ứng dụng rồi gọi `VectorStore.add`. Một `TokenEstimator` đại diện cho tokenizer tương ứng với model; nếu provider trả usage thực tế, adapter ở tầng embedding client nên cung cấp số liệu đó thay thế ước tính.
+At the service layer, you can split chunks into batches according to application limits and call `VectorStore.add`. A `TokenEstimator` represents a model-compatible tokenizer; when the provider returns actual usage, the embedding client adapter should supply that figure instead of an estimate.
 
 ```java
 import java.time.Duration;
@@ -234,72 +234,72 @@ final class InstrumentedIndexer {
 }
 ```
 
-Đơn giá `0.10` trong ví dụ chỉ là số minh họa, không phải giá của một nhà cung cấp cụ thể. Thay nó bằng cấu hình theo model đang dùng. Metric chi phí giữ tag `source` để phân biệt chi phí tính từ tokenizer với chi phí tính từ usage provider. Ở tầng indexer, số token ước tính được ghi cho cả lần thử thất bại; điều đó biểu thị chi phí dự kiến của lần thử, chưa khẳng định provider đã tính phí. Khi cần đối soát khoản bị tính thực tế, dùng usage và trạng thái thanh toán từ provider. Nếu ứng dụng có retry ở tầng HTTP, lời gọi `vectorStore.add` có thể phát sinh nhiều request provider. Khi đó metric ở lớp indexer đếm một lô nghiệp vụ, còn adapter client phải đếm từng lần gọi thực tế để đối soát token và chi phí.
+The unit price `0.10` in the example is purely illustrative, not a specific provider's rate. Replace it with configuration for the active model. The cost metric preserves the `source` tag to distinguish tokenizer-derived estimates from provider-reported usage. At the indexer layer, estimated tokens are recorded even for failed attempts; this represents the expected cost of the attempt, not confirmation that the provider billed for it. For actual billing reconciliation, use usage and billing status from the provider. If the application retries at the HTTP layer, a single `vectorStore.add` call can trigger multiple provider requests. In that case, indexer-layer metrics count one business batch, while the client adapter must count each actual request to reconcile tokens and cost.
 
-Đoạn mã cũng giả định `chunks` đã được chia và lọc trước khi gọi. Vì vậy, `chunks.size()` là số đơn vị văn bản gửi vào vector store, không phải số tài liệu nguồn. Nếu cần thống kê cả tài liệu nguồn, ghi thêm metric tại bước tiếp nhận tài liệu với một tên riêng như `spring.ai.embedding.source.documents.received`.
+The snippet also assumes `chunks` have already been split and filtered before invocation. Thus, `chunks.size()` reflects the number of text units sent to the vector store, not the number of source documents. If you also need source document statistics, record a separate metric at document intake such as `spring.ai.embedding.source.documents.received`.
 
-Đối với tìm kiếm, có thể dùng cùng lớp metric với `operation = "search"`, ghi số token của câu truy vấn và thời gian gọi `similaritySearch`. Số kết quả trả về nên được ghi bằng metric riêng nếu dashboard cần theo dõi chất lượng hoặc độ rộng truy xuất.
+For search, you can use the same metrics class with `operation = "search"`, recording query token counts and `similaritySearch` duration. Returned result counts should be tracked in a dedicated metric if dashboards monitor retrieval quality or breadth.
 
-## 6. Đếm token chính xác và token ước tính
+## 6. Exact Token Counts vs. Token Estimates
 
-Token không đồng nghĩa với số từ, số ký tự hay số chunk. Một chuỗi văn bản có thể được tách thành số token khác nhau tùy tokenizer và model. Vì vậy, cách đáng tin cậy nhất là lấy usage do nhà cung cấp trả về sau request, nếu API và phiên bản tích hợp có cung cấp.
+Tokens are not equivalent to word counts, character counts, or chunk counts. A text string can be split into different numbers of tokens depending on the tokenizer and model. Therefore, the most reliable source is the usage returned by the provider after each request, when supported by the API and integration version.
 
-Khi không có usage thực tế, tokenizer tương thích với model có thể ước tính số token trước khi gửi. Số liệu này hữu ích để so sánh xu hướng giữa các lần chạy, nhưng cần được đánh dấu là ước tính. Không cộng lẫn hai nguồn mà không giữ thông tin nguồn, vì dashboard sẽ khiến người xem hiểu nhầm độ chính xác.
+When actual usage is unavailable, a model-compatible tokenizer can estimate token counts before sending requests. This figure is useful for comparing trends across runs, but must be marked as an estimate. Never mix both sources without retaining the source tag, as dashboards would mislead viewers about measurement precision.
 
-Nên phân biệt thêm các trường hợp:
+You should also distinguish these cases:
 
-- **Token dự kiến**: tính trước khi gửi request bằng tokenizer.
-- **Token được provider báo cáo**: usage trả về cho request đã xử lý.
-- **Token của request lỗi hoặc retry**: cần lấy từ từng lần gọi nếu provider có ghi nhận usage tính phí; không suy ra từ số lô nghiệp vụ.
-- **Token truy vấn**: phát sinh trong lúc người dùng tìm kiếm, cần tính vào tổng chi phí vận hành.
+- **Projected tokens**: computed before sending the request via a tokenizer.
+- **Provider-reported tokens**: usage returned for a processed request.
+- **Tokens on failed or retried requests**: must be captured per attempt if the provider reports billable usage; do not infer them from business batch counts.
+- **Query tokens**: incurred when users search, which must be included in total operational cost.
 
-Với pipeline có chunk overlap, cùng một phần nội dung có thể xuất hiện trong nhiều chunk. Tổng token embedding vì thế có thể cao hơn số token của văn bản nguồn. Đây là hành vi có thể dự đoán từ cấu hình chunking và nên được theo dõi để đánh giá tác động của `chunkSize` và `chunkOverlap`.
+In pipelines with chunk overlap, the same text span can appear across multiple chunks. Total embedded tokens can therefore exceed the token count of the source document. This behavior is predictable from chunking settings and should be tracked to evaluate the cost impact of `chunkSize` and `chunkOverlap`.
 
-## 7. Ước tính chi phí embedding
+## 7. Estimating Embedding Costs
 
-Nếu nhà cung cấp tính phí theo số token đầu vào, công thức ước tính cho một model là:
+If a provider bills by input token count, the estimation formula for a single model is:
 
 \[
-\text{Chi phí} =
-\frac{\text{Số token đầu vào}}{1\,000\,000}
+\text{Cost} =
+\frac{\text{Input tokens}}{1\,000\,000}
 \times
-\text{Đơn giá cho một triệu token}
+\text{Price per million tokens}
 \]
 
-Ví dụ, một đợt lập chỉ mục có 2.400.000 token và đơn giá cấu hình là 0,10 USD cho một triệu token:
+For example, an indexing run with 2,400,000 tokens and a configured rate of 0.10 USD per million tokens:
 
 \[
-\frac{2\,400\,000}{1\,000\,000} \times 0{,}10
-= 0{,}24\ \text{USD}
+\frac{2\,400\,000}{1\,000\,000} \times 0.10
+= 0.24\ \text{USD}
 \]
 
-Nếu có nhiều model hoặc nhà cung cấp, tính riêng theo từng model rồi cộng các khoản có cùng đơn vị tiền tệ. Không cộng trực tiếp USD với VND. Nếu bảng giá thay đổi, lưu phiên bản hoặc thời điểm hiệu lực của đơn giá để có thể giải thích vì sao chi phí của cùng một lượng token khác nhau giữa hai giai đoạn.
+When multiple models or providers are in use, calculate per model and sum only amounts in the same currency. Never add USD directly to VND. When pricing changes, store the pricing version or effective timestamp so you can explain why the cost of the same token volume differs between two periods.
 
-Công thức trên chỉ phù hợp khi giá được tính theo token đầu vào. Một số dịch vụ có thể tính theo số request, kích thước vector, loại model, mức sử dụng tối thiểu hoặc chính sách riêng. Hãy đưa các thành phần đó vào mô hình chi phí nếu nhà cung cấp áp dụng. Chi phí lưu trữ vector, truy vấn database, network và logging cũng là các khoản riêng; không gộp chúng vào metric chi phí embedding nếu chưa có cách đo tương ứng.
+The formula above applies only when pricing is based on input tokens. Some services charge by request count, vector dimensions, model tier, minimum usage commitments, or custom policies. Incorporate those components into your cost model when applicable. Vector storage, database queries, networking, and logging are also separate expenses; do not merge them into the embedding cost metric without corresponding measurements.
 
-Với model có giá theo triệu token, metric `spring.ai.embedding.cost.estimated` là Counter tích lũy. Dashboard có thể hiển thị tổng chi phí theo model trong một khoảng thời gian bằng cách lấy chênh lệch counter trong khoảng đó. Để lập hóa đơn hoặc đối soát, so sánh ước tính với báo cáo usage của nhà cung cấp và giữ lại nguồn dữ liệu gốc.
+For models priced per million tokens, `spring.ai.embedding.cost.estimated` is a cumulative Counter. Dashboards can display total cost by model over a time window by computing the counter increase over that interval. For invoicing or reconciliation, compare estimates against provider usage reports and retain raw source records.
 
-## 8. Theo dõi lỗi và thời gian xử lý
+## 8. Tracking Errors and Processing Duration
 
-Một lô thất bại có thể đến từ nhiều nguyên nhân: timeout, giới hạn tốc độ, lỗi xác thực, model không khả dụng, dữ liệu đầu vào quá dài, lỗi serialize hoặc lỗi khi vector store ghi dữ liệu. Metric tổng số lỗi cho biết xu hướng, còn log và trace giúp xác định nguyên nhân.
+A batch failure can stem from many causes: timeouts, rate limits, authentication failures, model unavailability, oversized inputs, serialization failures, or vector store write errors. Total error counts show trends, while logs and traces help pinpoint root causes.
 
-Nên ghi nhận các thông tin trong log có cấu trúc:
+Structured logs should capture:
 
-- operation: `index` hoặc `search`;
-- provider và model;
-- kích thước lô;
-- thời gian thực hiện;
-- loại lỗi đã chuẩn hóa;
-- số lần retry;
-- trace ID để nối các bước trong cùng một luồng xử lý.
+- operation: `index` or `search`;
+- provider and model;
+- batch size;
+- execution duration;
+- normalized error category;
+- retry count;
+- trace ID to link steps within the same processing flow.
 
-Không dùng exception message làm metric tag vì mỗi thông báo có thể khác nhau. Hãy dùng nhóm lỗi hữu hạn như `timeout`, `rate_limit`, `authentication`, `invalid_input`, `provider_error` và `vector_store_error`. Nội dung exception đầy đủ có thể ghi trong log có phân quyền, sau khi loại bỏ token xác thực, dữ liệu cá nhân và nội dung tài liệu.
+Do not use exception messages as metric tags because each message can vary. Use a bounded set of error categories such as `timeout`, `rate_limit`, `authentication`, `invalid_input`, `provider_error`, and `vector_store_error`. Full exception details can be recorded in access-controlled logs after stripping auth tokens, personal data, and document content.
 
-Đối với Timer, theo dõi p50, p95 và p99 thay vì chỉ xem thời gian trung bình. Trung bình có thể che khuất một số ít request rất chậm. Nên quan sát riêng thời gian ở tầng embedding client và thời gian toàn bộ thao tác lập chỉ mục để biết độ trễ đến từ nhà cung cấp hay từ quá trình lưu vector.
+For Timers, monitor p50, p95, and p99 instead of relying solely on average duration. Averages can hide a small number of severely slow requests. Measure embedding client duration separately from overall indexing duration to determine whether latency originates from the provider or from vector persistence.
 
-## 9. Xuất metric bằng Spring Boot Actuator
+## 9. Exporting Metrics with Spring Boot Actuator
 
-Trong ứng dụng Spring Boot, có thể dùng Actuator cùng registry Micrometer phù hợp với hệ thống giám sát. Ví dụ cấu hình Prometheus:
+In a Spring Boot application, you can pair Actuator with a Micrometer registry matching your monitoring system. Prometheus configuration example:
 
 ```xml
 <dependency>
@@ -312,9 +312,9 @@ Trong ứng dụng Spring Boot, có thể dùng Actuator cùng registry Micromet
 </dependency>
 ```
 
-Tùy phiên bản Spring Boot và cách quản lý dependency, hãy để Spring Boot dependency management chọn phiên bản tương thích cho Actuator và Micrometer.
+Depending on your Spring Boot version and dependency management setup, let Spring Boot dependency management select compatible versions for Actuator and Micrometer.
 
-Có thể bật các endpoint cần thiết trong cấu hình:
+You can enable the required endpoints in configuration:
 
 ```yaml
 management:
@@ -324,25 +324,25 @@ management:
         include: health,info,metrics,prometheus
 ```
 
-Endpoint `/actuator/prometheus` cung cấp metric theo định dạng Prometheus khi registry được cấu hình. Endpoint `metrics` hữu ích khi kiểm tra một meter trong môi trường phát triển. Trong môi trường production, chỉ mở endpoint giám sát trong mạng hoặc qua cơ chế xác thực phù hợp; không công khai dữ liệu vận hành cho người dùng không có quyền.
+The `/actuator/prometheus` endpoint serves metrics in Prometheus format once the registry is configured. The `metrics` endpoint is helpful for inspecting individual meters during development. In production, expose monitoring endpoints only within a private network or behind proper authentication; never expose operational telemetry to unauthorized users.
 
-Tên metric Micrometer thường được chuyển đổi theo quy tắc của registry khi xuất ra Prometheus. Ví dụ, tên dạng dấu chấm có thể xuất hiện với dấu gạch dưới và Counter có hậu tố `_total`. Hãy kiểm tra tên thực tế tại endpoint trước khi viết dashboard hoặc alert rule.
+Micrometer metric names are typically converted according to registry conventions when exported to Prometheus. For example, dot-separated names appear with underscores and Counters receive a `_total` suffix. Inspect the actual names exposed at the endpoint before authoring dashboards or alert rules.
 
-## 10. Dashboard và cảnh báo
+## 10. Dashboards and Alerting
 
-Một dashboard vận hành nên trả lời được các câu hỏi: lượng token có tăng bất thường không, model nào tiêu tốn nhiều nhất, kích thước lô có ổn định không, thời gian xử lý có tăng không, tỷ lệ lỗi có vượt ngưỡng không và chi phí ước tính có gần giới hạn ngân sách không.
+An operational dashboard should answer: is token volume spiking abnormally, which model costs the most, is batch size stable, is processing latency rising, is the error rate crossing thresholds, and is estimated cost approaching budget limits.
 
-Các biểu đồ nên có:
+Recommended charts:
 
-1. Token đầu vào theo thời gian, phân nhóm theo provider, model và operation.
-2. Số lô và số chunk được lập chỉ mục theo thời gian.
-3. Phân phối kích thước lô để phát hiện lô quá nhỏ hoặc vượt mức mong muốn.
-4. p50, p95 và p99 của thời gian embedding và thời gian lập chỉ mục.
-5. Tỷ lệ lô lỗi trên tổng số lô, kèm phân nhóm lỗi.
-6. Chi phí ước tính theo model và tổng chi phí theo ngày hoặc tháng.
-7. Tỷ lệ giữa tài liệu nguồn và chunk để nhận biết thay đổi từ cấu hình chunking.
+1. Input tokens over time, grouped by provider, model, and operation.
+2. Batch counts and indexed chunk counts over time.
+3. Batch size distribution to detect undersized or oversized batches.
+4. p50, p95, and p99 of embedding duration and indexing duration.
+5. Batch error rate over total batches, broken down by error category.
+6. Estimated cost by model and total daily or monthly cost.
+7. Ratio of source documents to chunks to detect the impact of chunking configuration changes.
 
-Ví dụ biểu thức PromQL sau minh họa cách xem tốc độ token theo model; tên metric thực tế cần đối chiếu với endpoint Prometheus của ứng dụng:
+The following PromQL expression illustrates viewing token rate by model; verify the actual metric name against your application's Prometheus endpoint:
 
 ```promql
 sum by (model) (
@@ -350,13 +350,13 @@ sum by (model) (
 )
 ```
 
-Tỷ lệ lỗi có thể được tính từ tốc độ tăng của counter lỗi chia cho tốc độ tăng của counter lô. Cần xử lý trường hợp không có request trong khoảng thời gian đó để tránh phép chia không xác định. Khi tạo cảnh báo, nên kết hợp tỷ lệ lỗi với số lượng request tối thiểu để tránh cảnh báo chỉ vì một lỗi đơn lẻ ở lưu lượng rất thấp.
+Error rates can be computed as the rate of the error counter divided by the rate of the batch counter. Handle intervals with zero requests to avoid undefined division. When configuring alerts, pair error rate thresholds with a minimum request volume so a single failure during very low traffic does not trigger false alarms.
 
-Các cảnh báo hữu ích gồm: tỷ lệ lỗi tăng kéo dài, p95 vượt mục tiêu dịch vụ, token tăng nhanh bất thường, chi phí ước tính vượt ngân sách ngày, hoặc lượng tài liệu chờ lập chỉ mục tăng liên tục. Ngưỡng cụ thể cần dựa trên lưu lượng nền, SLA và ngân sách của ứng dụng.
+Useful alerts include: sustained error rate spikes, p95 exceeding service targets, abnormal token surges, estimated cost breaching daily budgets, or continuously growing backlogs of documents awaiting indexing. Exact thresholds should reflect baseline traffic, SLAs, and application budgets.
 
-## 11. Kiểm thử việc ghi metric
+## 11. Testing Metric Recording
 
-Có thể dùng `SimpleMeterRegistry` trong unit test để xác nhận thao tác nghiệp vụ tạo đúng metric mà không cần chạy Prometheus. Ví dụ dưới đây kiểm tra bộ ghi nhận một lô thành công:
+You can use `SimpleMeterRegistry` in unit tests to verify that business operations emit the expected metrics without running Prometheus. The example below verifies recording a successful batch:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -409,28 +409,27 @@ class EmbeddingMetricsTest {
 }
 ```
 
-Ngoài trường hợp thành công, cần kiểm tra lô lỗi làm tăng `batch.errors` nhưng không tăng `documents.indexed`; số token ước tính và số token provider báo cáo có tag nguồn khác nhau; metric phân biệt `index` với `search`; và giá trị đơn giá bằng không không tạo chi phí dương. Với integration test, xác nhận endpoint Prometheus xuất hiện các meter cần thiết và tên metric khớp với cấu hình dashboard.
+Beyond the happy path, verify that failed batches increment `batch.errors` without incrementing `documents.indexed`; that estimated tokens and provider-reported tokens carry distinct source tags; that metrics separate `index` from `search`; and that a zero unit price produces zero cost. In integration tests, confirm that the Prometheus endpoint exposes the expected meters and that metric names match your dashboard queries.
 
-Một kiểm thử quan trọng khác là cardinality: chạy nhiều request với document ID, tenant ID và query khác nhau nhưng xác nhận số meter không tăng theo các giá trị đó. Đây là cách phát hiện sớm việc vô tình đưa dữ liệu biến thiên vào tag.
+Another critical check is cardinality testing: run multiple requests with distinct document IDs, tenant IDs, and queries, and assert that the number of registered meters does not grow with those values. This catches accidental leaks of unbounded data into tags early.
 
-## 12. Diễn giải số liệu và hành động tối ưu
+## 12. Interpreting Metrics and Taking Optimization Actions
 
-Khi số token tăng nhưng số tài liệu nguồn không đổi, kiểm tra chunk size, overlap, nội dung trùng lặp và việc lập chỉ mục lại. Nếu số lô tăng nhưng số chunk không đổi, kích thước lô có thể đang nhỏ đi hoặc ứng dụng chia request quá mức. Nếu p95 tăng đồng thời tỷ lệ lỗi tăng, kiểm tra giới hạn tốc độ, retry và tình trạng nhà cung cấp trước khi tăng concurrency.
+When token counts rise while source document counts remain constant, inspect chunk size, overlap, duplicate content, and re-indexing triggers. If batch counts rise while chunk counts remain flat, batch sizes may have shrunk or the application is over-splitting requests. If p95 rises alongside error rates, check rate limits, retries, and provider health before increasing concurrency.
 
-Nếu chi phí tăng nhanh, phân rã theo model và operation để biết chi phí đến từ ingest hay truy vấn. Các hướng tối ưu thường gồm loại bỏ nội dung trùng lặp, chỉ lập chỉ mục phần tài liệu thay đổi, điều chỉnh chunk size và overlap bằng dữ liệu đánh giá, chọn model phù hợp với yêu cầu chất lượng, và giới hạn số lần retry. Mỗi thay đổi cần được đánh giá đồng thời với chất lượng truy xuất; giảm token nhưng làm mất nội dung quan trọng không phải là tối ưu tốt.
+If cost climbs rapidly, break it down by model and operation to see whether ingestion or search is driving the spend. Common optimizations include deduplicating content, indexing only modified document sections, tuning chunk size and overlap with evaluation data, choosing a model aligned with quality requirements, and capping retry counts. Evaluate every change alongside retrieval quality; reducing tokens at the cost of losing critical context is a poor optimization.
 
-Khi thay embedding model, cần lập chỉ mục lại vector theo không gian embedding mới và theo dõi giai đoạn chuyển đổi riêng. Không cộng số liệu giữa các model như thể chất lượng hoặc chi phí của chúng tương đương. Giữ nhãn model và phiên bản bảng giá giúp giải thích thay đổi sau mỗi lần nâng cấp.
+When switching embedding models, re-index vectors in the new embedding space and monitor the migration phase separately. Do not sum metrics across models as if their quality or cost were identical. Preserving model labels and pricing versions helps explain shifts after every upgrade.
 
-## 13. Quy trình thực hành
+## 13. Recommended Workflow
 
-1. Thêm Actuator và Micrometer registry vào ứng dụng Spring AI.
-2. Xác định ranh giới đo ở tầng indexer và tầng embedding client.
-3. Tạo metric cho token, số lô, kích thước lô, số chunk, thời gian, lỗi và chi phí ước tính.
-4. Đánh dấu token là số liệu provider báo cáo hay số liệu tokenizer ước tính.
-5. Gắn metric với thao tác `VectorStore.add` và `similaritySearch`, phân biệt `index` và `search`.
-6. Viết unit test bằng `SimpleMeterRegistry` để kiểm tra cả trường hợp thành công và thất bại.
-7. Xuất metric qua Prometheus, tạo dashboard và đặt cảnh báo theo SLA cùng ngân sách.
-8. So sánh chi phí ước tính với usage thực tế từ nhà cung cấp và điều chỉnh mô hình giá khi cần.
+1. Add Actuator and a Micrometer registry to your Spring AI application.
+2. Define measurement boundaries at the indexer layer and embedding client layer.
+3. Create metrics for tokens, batch counts, batch sizes, chunk counts, duration, errors, and estimated cost.
+4. Tag token counts as either provider-reported usage or tokenizer estimates.
+5. Attach metrics to `VectorStore.add` and `similaritySearch`, distinguishing `index` from `search`.
+6. Write unit tests using `SimpleMeterRegistry` covering both success and failure cases.
+7. Export metrics via Prometheus, build dashboards, and configure alerts based on SLAs and budgets.
+8. Compare estimated costs against actual provider usage reports and refine the pricing model as needed.
 
-Sau bài học, người học có thể giải thích sự khác nhau giữa tài liệu nguồn, chunk và embedding request item; chọn đúng loại meter cho từng đại lượng; phân biệt token thực tế với token ước tính; tính chi phí theo model; và dùng dashboard để phát hiện bất thường về hiệu năng, lỗi hoặc ngân sách. Đây là nền tảng để vận hành pipeline embedding và vector search có thể quan sát, kiểm soát và tối ưu theo dữ liệu thực tế.
-
+After completing this lesson, you can explain the difference between source documents, chunks, and embedding request items; choose the right meter type for each measurement; distinguish actual tokens from estimated tokens; compute costs by model; and use dashboards to spot anomalies in performance, errors, or budget. This forms the foundation for operating an observable, controllable, and data-driven embedding and vector search pipeline.

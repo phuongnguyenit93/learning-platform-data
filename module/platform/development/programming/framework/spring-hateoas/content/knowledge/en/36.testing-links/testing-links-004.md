@@ -1,36 +1,36 @@
-# Kiểm thử link collection
+# Testing collection links
 
-Trong REST API có hypermedia, collection response không chỉ chứa danh sách phần tử. Nó còn công bố link nhận diện collection, các link điều hướng và đôi khi cả link tìm kiếm hoặc tạo tài nguyên. Client dựa vào những relation đó để tiếp tục khám phá API. Vì vậy, kiểm thử collection cần xác nhận cả dữ liệu được nhúng lẫn hợp đồng link mà server trả về.
+In a REST API with hypermedia, a collection response does not contain only a list of elements. It also publishes a link identifying the collection, navigation links, and sometimes search or resource-creation links. Clients rely on those relations to continue exploring the API. Therefore, testing a collection must verify both the embedded data and the link contract returned by the server.
 
-Với Spring HATEOAS, collection thường được biểu diễn bằng **CollectionModel<T>** hoặc **PagedModel<T>**. Khi serialize thành HAL JSON, link cấp collection xuất hiện trong **_links**, còn các phần tử có thể xuất hiện trong **_embedded** theo collection relation. Mỗi item có thể có self link riêng. Nếu collection được phân trang, response còn có thể công bố **first**, **prev**, **next** và **last**.
+With Spring HATEOAS, collections are usually represented by **CollectionModel<T>** or **PagedModel<T>**. When serialized to HAL JSON, collection-level links appear in **_links**, while elements may appear in **_embedded** under the collection relation. Each item can have its own self link. If the collection is paginated, the response may also publish **first**, **prev**, **next**, and **last**.
 
-Bài học này trình bày cách kiểm thử collection link bằng MockMvc và JsonPath, xác nhận relation và href, kiểm tra tên collection trong _embedded, kiểm thử collection rỗng, phân trang, search URI template, custom relation và các trường hợp lỗi. Mục tiêu là bảo vệ hợp đồng hypermedia để client có thể điều hướng bằng link server công bố.
+This lesson explains how to test collection links with MockMvc and JsonPath, assert relations and hrefs, check collection names in _embedded, test empty collections, pagination, search URI templates, custom relations, and error cases. The goal is to protect the hypermedia contract so clients can navigate using links published by the server.
 
-## 1. Vì sao phải kiểm thử link collection?
+## 1. Why test collection links?
 
-Một response collection có thể trả dữ liệu đúng nhưng link sai. Ví dụ, danh sách đơn hàng có đủ phần tử nhưng self link lại trỏ đến collection khác; hoặc link next làm mất bộ lọc hiện tại. Nếu test chỉ kiểm tra status 200 và số lượng phần tử, lỗi hợp đồng đó vẫn có thể lọt qua.
+A collection response can return the right data yet still have wrong links. For example, an order list may contain all expected items while its self link points to another collection; or the next link may drop the current filter. If tests only verify status 200 and the item count, that contract bug can still slip through.
 
-Các lỗi thường gặp:
+Common issues:
 
-- Thiếu link self ở cấp collection.
-- Relation collection trong _embedded đổi tên ngoài ý muốn.
-- Item được nhúng nhưng không có self link.
-- Href của item trỏ nhầm ID hoặc nhầm controller.
-- Link next/prev không giữ filter và sort.
-- Link search thiếu biến URI template.
-- Media type trả về là JSON thường thay vì HAL JSON.
-- Collection rỗng tạo cấu trúc khác với điều client mong đợi.
-- Host hoặc context path của link sai khi ứng dụng chạy sau proxy.
+- Missing self link at the collection level.
+- Collection relation in _embedded renamed unintentionally.
+- Embedded item missing its self link.
+- Item href pointing to the wrong ID or wrong controller.
+- Next/prev links dropping filters and sorting.
+- Search link missing URI template variables.
+- Response media type returned as plain JSON instead of HAL JSON.
+- Empty collection producing a different structure than clients expect.
+- Wrong link host or context path when the application runs behind a proxy.
 
-Kiểm thử collection link cần xác nhận ba lớp:
+Testing collection links requires verifying three layers:
 
-1. **Representation**: dữ liệu và cấu trúc embedded đúng.
-2. **Navigation**: relation và href đúng với ngữ cảnh collection.
-3. **HTTP contract**: status, media type và semantics của endpoint phù hợp.
+1. **Representation**: data and embedded structure are right.
+2. **Navigation**: relations and hrefs match the collection context.
+3. **HTTP contract**: status, media type, and endpoint semantics are appropriate.
 
-## 2. Cấu trúc HAL collection cần kiểm tra
+## 2. HAL collection structure to verify
 
-Một collection HAL có thể có dạng:
+A HAL collection can look like this:
 
 ~~~json
 {
@@ -64,37 +64,37 @@ Một collection HAL có thể có dạng:
 }
 ~~~
 
-Có hai cấp link khác nhau:
+There are two distinct link levels:
 
-| Vị trí | Relation | Ý nghĩa |
+| Location | Relation | Meaning |
 |---|---|---|
-| $._links.self | self | URI của collection hiện tại |
-| $._embedded.orders[0]._links.self | self | URI của item đầu tiên |
-| $._embedded.orders[1]._links.self | self | URI của item thứ hai |
+| $._links.self | self | URI of the current collection |
+| $._embedded.orders[0]._links.self | self | URI of the first item |
+| $._embedded.orders[1]._links.self | self | URI of the second item |
 
-Không nhầm self của collection với self của từng item. Collection self dẫn đến danh sách; item self dẫn đến một tài nguyên cụ thể.
+Do not confuse the collection's self with each item's self. The collection self leads to the list; an item self leads to a specific resource.
 
-Tên orders trong _embedded là collection relation. Tên này có thể được suy ra từ kiểu tài nguyên hoặc khai báo tường minh bằng annotation Relation(collectionRelation = "orders"). Vì đây là một phần hợp đồng JSON, test nên xác nhận tên relation mà client đang sử dụng.
+The name orders in _embedded is the collection relation. This name can be derived from the resource type or declared explicitly using the Relation(collectionRelation = "orders") annotation. Because this is part of the JSON contract, tests should assert the exact relation name consumed by clients.
 
-## 3. Chọn đúng công cụ kiểm thử
+## 3. Choosing the right testing tool
 
-Spring MVC cung cấp nhiều cách kiểm thử endpoint hypermedia:
+Spring MVC offers several ways to test hypermedia endpoints:
 
-| Công cụ | Phạm vi | Khi nên dùng |
+| Tool | Scope | When to use |
 |---|---|---|
-| MockMvc | Gửi request HTTP giả lập qua Spring MVC | Kiểm tra controller, serializer, media type và link |
-| @WebMvcTest | Tạo web slice, chỉ nạp thành phần MVC được chọn | Test nhanh controller và cấu trúc response |
-| @SpringBootTest + @AutoConfigureMockMvc | Nạp gần như toàn bộ application context | Kiểm tra cấu hình hypermedia, repository và security tích hợp |
-| Unit test assembler | Gọi trực tiếp assembler | Kiểm tra mapping domain object sang model và link |
-| Client traversal test | Theo link từ response | Xác nhận href công bố có thể được client sử dụng |
+| MockMvc | Sends simulated HTTP requests through Spring MVC | Verifying controllers, serializers, media types, and links |
+| @WebMvcTest | Creates a web slice loading only selected MVC components | Fast controller and response structure tests |
+| @SpringBootTest + @AutoConfigureMockMvc | Loads nearly the entire application context | Verifying hypermedia configuration, repositories, and integrated security |
+| Assembler unit test | Calls the assembler directly | Verifying domain-object-to-model mapping and links |
+| Client traversal test | Follows links from responses | Confirming published hrefs are usable by clients |
 
-Đối với collection link, MockMvc thường là lớp kiểm thử chính vì nó kiểm tra response sau khi Spring HATEOAS và Jackson đã serialize model. Unit test assembler bổ sung độ chính xác cho logic tạo link. Integration test toàn ứng dụng phù hợp khi relation phụ thuộc cấu hình hoặc repository thực tế.
+For collection links, MockMvc is usually the primary test layer because it inspects the response after Spring HATEOAS and Jackson serialize the model. Assembler unit tests add precision for link-building logic. Full-application integration tests are appropriate when relations depend on real configuration or repositories.
 
-Không nên chỉ test object Java trước serialization. Một model có link đúng trong bộ nhớ vẫn có thể được serialize với relation hoặc media type không đúng như client nhận được.
+Avoid testing only Java objects before serialization. A model with valid links in memory can still be serialized with the wrong relation or media type compared to what clients actually receive.
 
-## 4. Xây dựng model dùng trong ví dụ
+## 4. Building the model used in examples
 
-Giả sử API quản lý đơn hàng. Domain object tối giản:
+Suppose we have an order management API. Minimal domain object:
 
 ~~~java
 import java.math.BigDecimal;
@@ -107,7 +107,7 @@ public record Order(
 ) {}
 ~~~
 
-Representation dành cho API:
+Representation for the API:
 
 ~~~java
 import java.math.BigDecimal;
@@ -126,9 +126,9 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Annotation Relation đặt rõ relation của item và collection. Nhờ đó, khi tạo collection model, relation embedded được giữ ổn định ngay cả khi tên class Java thay đổi.
+The Relation annotation explicitly sets the item and collection relations. As a result, when building a collection model, the embedded relation remains stable even if the Java class name changes.
 
-Service được controller sử dụng:
+Service used by the controller:
 
 ~~~java
 import java.util.List;
@@ -147,11 +147,11 @@ public interface OrderQueryService {
 }
 ~~~
 
-Trong bài học, service được mock ở controller test. Nhờ vậy, test tập trung vào HTTP response và hypermedia link thay vì phụ thuộc database.
+In this lesson, the service is mocked in controller tests. That keeps tests focused on HTTP responses and hypermedia links instead of depending on a database.
 
-## 5. Tạo self link cho từng item bằng assembler
+## 5. Creating a self link for each item with an assembler
 
-Assembler chuyển domain object thành EntityModel và gắn self link:
+The assembler converts the domain object to an EntityModel and attaches a self link:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -183,13 +183,13 @@ public class OrderModelAssembler implements
 }
 ~~~
 
-Self link được tạo từ mapping của OrderController.one(...). Nếu path controller thay đổi, assembler vẫn dựa trên mapping thay vì tự nối chuỗi URL từ ID.
+The self link is generated from the mapping of OrderController.one(...). If the controller path changes, the assembler continues relying on the mapping rather than manually concatenating URL strings with IDs.
 
-Assembler chỉ tạo self cho item. Link self cấp collection được controller hoặc collection assembler bổ sung ở cấp collection. Hai cấp link cần được kiểm tra riêng.
+The assembler only creates self for items. The collection-level self link is added by the controller or a collection assembler at the collection level. Both link levels need to be tested separately.
 
-## 6. Controller trả về CollectionModel
+## 6. Controller returning CollectionModel
 
-Controller có thể chuyển danh sách domain object thành các EntityModel rồi bọc trong CollectionModel:
+A controller can transform a list of domain objects into EntityModel instances and wrap them in a CollectionModel:
 
 ~~~java
 import java.util.List;
@@ -245,11 +245,11 @@ public class OrderController {
 }
 ~~~
 
-CollectionModel giữ các item và link cấp collection. Khi serialize thành HAL JSON, self link cấp collection xuất hiện ở _links.self; các item được nhóm dưới relation orders trong _embedded.
+CollectionModel holds the items and collection-level links. When serialized to HAL JSON, the collection-level self link appears at _links.self; items are grouped under the orders relation inside _embedded.
 
-Nếu collection cần relation search hoặc link khác, hãy bổ sung ở cấp CollectionModel. Không thêm search link vào từng item nếu thao tác tìm kiếm thuộc collection.
+If the collection needs a search relation or other links, add them at the CollectionModel level. Do not add a search link to every item when the search operation belongs to the collection.
 
-Với endpoint phân trang, có thể dùng biến thể sau để tạo PagedModel thay cho CollectionModel:
+For paginated endpoints, you can use the following variant to produce a PagedModel instead of a CollectionModel:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -267,11 +267,11 @@ public PagedModel<EntityModel<OrderSummary>> page(
 }
 ~~~
 
-Đây là biến thể cho endpoint collection phân trang; service cần cung cấp Page<Order> và không dùng đồng thời hai handler GET không phân biệt được trên cùng mapping.
+This is a variant for paginated collection endpoints; the service must provide Page<Order> and you must not have two indistinguishable GET handlers on the same mapping simultaneously.
 
-## 7. Thiết lập WebMvcTest
+## 7. Setting up WebMvcTest
 
-@WebMvcTest nạp controller và hạ tầng MVC liên quan. Service có thể được thay bằng mock; assembler thật được import để kiểm tra link được tạo từ mapping:
+@WebMvcTest loads the controller and related MVC infrastructure. The service can be mocked; the real assembler is imported to verify links generated from mappings:
 
 ~~~java
 import java.math.BigDecimal;
@@ -302,17 +302,17 @@ class OrderControllerTest {
     @MockBean
     OrderQueryService service;
 
-    // Các test ở những mục sau
+    // Tests in the following sections
 }
 ~~~
 
-Nếu ứng dụng có Spring Security, request có thể cần user hoặc CSRF token tùy endpoint. Dùng cấu hình security test phù hợp với chính sách ứng dụng; không tắt filter một cách mặc định nếu mục tiêu là kiểm tra cả quyền truy cập.
+If the application uses Spring Security, requests may require a user or CSRF token depending on the endpoint. Use security test configuration matching the application's policy; do not disable filters by default if the goal is to also verify access permissions.
 
-@WebMvcTest không tự nạp mọi bean của ứng dụng. Nếu controller cần mapper, validator hoặc component khác, hãy import bean cần thiết hoặc mock dependency tương ứng.
+@WebMvcTest does not automatically load all application beans. If the controller requires mappers, validators, or other components, import the necessary beans or mock those dependencies accordingly.
 
-## 8. Kiểm tra media type và self link cấp collection
+## 8. Testing media type and collection-level self link
 
-Test đầu tiên xác nhận endpoint trả HAL JSON và có self link:
+The first test confirms that the endpoint returns HAL JSON and includes a self link:
 
 ~~~java
 @Test
@@ -331,21 +331,21 @@ void exposesCollectionSelfLink() throws Exception {
 }
 ~~~
 
-Test này xác nhận:
+This test verifies:
 
-- Endpoint nhận request GET.
-- Client yêu cầu HAL JSON.
-- Server trả status 200.
-- Content-Type tương thích với application/hal+json.
-- Collection response có link self.
+- The endpoint accepts GET requests.
+- The client requests HAL JSON.
+- The server returns status 200.
+- Content-Type is compatible with application/hal+json.
+- The collection response has a self link.
 
-Không chỉ kiểm tra chuỗi header bằng cách so sánh cứng nếu server có thể thêm charset hoặc parameter hợp lệ. contentTypeCompatibleWith phù hợp để xác nhận media type chính.
+Avoid strictly comparing the raw header string when the server may include a valid charset or parameter. contentTypeCompatibleWith is suitable for verifying the primary media type.
 
-Nếu endpoint không hỗ trợ HAL JSON, test nên thể hiện rõ media type thực tế và kỳ vọng hợp đồng. Đừng để test mặc định không gửi Accept rồi vô tình kiểm tra một representation khác với định dạng client đang sử dụng.
+If an endpoint does not support HAL JSON, tests should explicitly reflect the actual media type and expected contract. Do not omit Accept by default and accidentally test a different representation than what clients use.
 
-## 9. Kiểm tra embedded collection relation
+## 9. Testing embedded collection relation
 
-Với collection có phần tử, test cần xác nhận dữ liệu nằm dưới đúng collection relation:
+For non-empty collections, tests must confirm that items appear under the expected collection relation:
 
 ~~~java
 @Test
@@ -374,19 +374,19 @@ void embedsOrdersUnderConfiguredCollectionRelation() throws Exception {
 }
 ~~~
 
-Assertion $._embedded.orders kiểm tra collection relation. Assertion trên item đầu tiên xác nhận dữ liệu đúng với fixture.
+The $._embedded.orders assertion checks the collection relation. Assertions on the first item verify that the data matches the fixture.
 
-Nếu relation được cấu hình thành acme:orders qua CURIE, JSONPath cần dùng cú pháp bracket:
+If the relation is configured as acme:orders via a CURIE, JSONPath must use bracket notation:
 
 ~~~java
 jsonPath("$._embedded['acme:orders']").isArray()
 ~~~
 
-Không nên kiểm tra key mặc định orders khi ứng dụng đã chủ động thay relation. Test phải phản ánh hợp đồng thực tế mà client tiêu thụ.
+Do not assert the default orders key when the application intentionally changed the relation. Tests must reflect the real contract consumed by clients.
 
-## 10. Kiểm tra self link của từng item
+## 10. Testing each item's self link
 
-Sau khi xác nhận collection embedded, kiểm tra mỗi item có self link riêng:
+After verifying the embedded collection, check that every item has its own self link:
 
 ~~~java
 @Test
@@ -419,15 +419,15 @@ void exposesSelfLinkForEveryEmbeddedOrder() throws Exception {
 }
 ~~~
 
-Dùng matcher endsWith khi host, scheme hoặc context path có thể thay đổi giữa môi trường. Nếu hợp đồng yêu cầu URI tuyệt đối với host cụ thể, có thể kiểm tra cả host trong một test cấu hình riêng.
+Use the endsWith matcher when host, scheme, or context path can vary across environments. If the contract requires absolute URIs with a specific host, you can assert the host in a separate configuration test.
 
-Điều quan trọng là href của item thứ nhất phải nhận diện item thứ nhất, và href của item thứ hai phải nhận diện item thứ hai. Không chỉ kiểm tra rằng một trường href tồn tại.
+What matters is that the first item's href identifies the first item, and the second item's href identifies the second item. Do not merely check that an href field exists.
 
-## 11. Kiểm tra quan hệ collection và item không bị đảo
+## 11. Verifying collection and item relations are not swapped
 
-Một lỗi serialization phổ biến là nhầm collection relation với item relation. Ví dụ, item relation là order còn collection relation là orders.
+A common serialization mistake is mixing up the collection relation and item relation. For example, the item relation is order while the collection relation is orders.
 
-Có thể kiểm tra cấu trúc như sau:
+You can check the structure as follows:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -437,15 +437,15 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.order").doesNotExist());
 ~~~
 
-Trong test thực tế, chỉ kiểm tra key item không xuất hiện nếu hợp đồng xác định rõ collection relation phải là orders. Nếu API có một relation khác tên order ở vị trí khác, hãy giới hạn assertion vào đường dẫn JSON cụ thể thay vì cấm tên relation ở toàn response.
+In real tests, only assert that the item key is absent if the contract clearly requires the collection relation to be orders. If the API uses another relation named order elsewhere, scope the assertion to a specific JSON path instead of forbidding that relation name across the entire response.
 
-Annotation Relation giúp tên relation độc lập với tên class Java. Khi đổi class representation, test này bảo vệ collection key không đổi ngoài ý muốn.
+The Relation annotation keeps relation names independent of Java class names. When renaming representation classes, this test guards against accidental changes to the collection key.
 
-## 12. Kiểm thử collection rỗng
+## 12. Testing empty collections
 
-Collection không có phần tử vẫn phải trả representation hợp lệ và self link cấp collection. Tuy nhiên, HAL serializer có thể lược bỏ thuộc tính _embedded khi collection rỗng.
+A collection with zero elements must still return a valid representation and a collection-level self link. However, the HAL serializer may omit the _embedded property when the collection is empty.
 
-Ví dụ response rỗng có thể là:
+For example, an empty response might be:
 
 ~~~json
 {
@@ -457,7 +457,7 @@ Ví dụ response rỗng có thể là:
 }
 ~~~
 
-Vì vậy, test collection rỗng nên xác nhận self link và status, thay vì luôn yêu cầu _embedded.orders phải là mảng rỗng:
+Therefore, empty collection tests should verify the self link and status rather than always requiring _embedded.orders to be an empty array:
 
 ~~~java
 @Test
@@ -474,11 +474,11 @@ void exposesSelfLinkForEmptyCollection() throws Exception {
 }
 ~~~
 
-Nếu API của ứng dụng cam kết cụ thể rằng collection rỗng luôn có _embedded.orders: [], hãy thêm assertion đó và cấu hình serializer tương ứng. Nếu không có cam kết như vậy, client nên hiểu collection rỗng từ response hợp lệ và metadata liên quan, không dựa vào giả định về một key embedded luôn tồn tại.
+If your application's API explicitly guarantees that an empty collection always includes _embedded.orders: [], add that assertion and configure the serializer accordingly. Without such a guarantee, clients should recognize an empty collection from a valid response and related metadata rather than assuming an embedded key is always present.
 
-## 13. Kiểm tra relation bổ sung ở cấp collection
+## 13. Testing additional collection-level relations
 
-Collection có thể công bố các relation khác ngoài self, ví dụ link tạo mới hoặc tìm kiếm:
+A collection can publish relations beyond self, such as a create or search link:
 
 ~~~json
 {
@@ -500,7 +500,7 @@ Collection có thể công bố các relation khác ngoài self, ví dụ link t
 }
 ~~~
 
-Test relation tùy chỉnh:
+Testing custom relations:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -510,9 +510,9 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.search.href").exists());
 ~~~
 
-Không nên kiểm tra mọi relation luôn tồn tại nếu chúng phụ thuộc quyền hoặc trạng thái. Ví dụ, link create có thể chỉ được công bố cho người dùng có quyền tạo đơn hàng. Test cần thiết lập security context đúng với trường hợp đang kiểm tra.
+Do not assert that every relation is always present if they depend on permissions or state. For example, the create link might only be published to users with order creation privileges. Tests must configure the security context appropriate for the scenario under test.
 
-Nếu search link là URI template, kiểm tra cả thuộc tính templated và tên biến được công bố:
+If the search link is a URI template, verify both the templated attribute and the advertised variable names:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -523,11 +523,11 @@ mockMvc.perform(get("/orders")
         .value(org.hamcrest.Matchers.containsString("{?status,page,size}")));
 ~~~
 
-Cấu trúc biến cụ thể có thể khác theo cách link builder tạo URI template. Nếu thứ tự biến không phải một phần hợp đồng, nên kiểm tra sự hiện diện của từng tên thay vì khóa cứng toàn bộ chuỗi href.
+The exact variable structure may vary depending on how the link builder constructs the URI template. If variable ordering is not part of the contract, assert the presence of each name rather than locking down the entire href string.
 
-## 14. Kiểm tra link phân trang
+## 14. Testing pagination links
 
-Với PagedModel, collection response có thể công bố các relation điều hướng:
+With PagedModel, a collection response can advertise navigation relations:
 
 ~~~json
 {
@@ -557,7 +557,7 @@ Với PagedModel, collection response có thể công bố các relation điều
 }
 ~~~
 
-Test nên kiểm tra relation phù hợp với trang hiện tại:
+Tests should assert the relations appropriate for the current page:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -573,9 +573,9 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$.page.number").value(1));
 ~~~
 
-Các link điều hướng không xuất hiện giống nhau trên mọi trang. Trang đầu thường không có prev; trang cuối thường không có next. Test cần chọn fixture và số trang phù hợp với relation đang xác minh.
+Navigation links do not appear identically on every page. The first page usually omits prev; the last page usually omits next. Tests must choose fixtures and page numbers matching the relations being verified.
 
-Ví dụ trang đầu:
+First page example:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -587,7 +587,7 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.next.href").exists());
 ~~~
 
-Ví dụ trang cuối:
+Last page example:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -598,17 +598,17 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.next.href").doesNotExist());
 ~~~
 
-Nếu response dùng một trang duy nhất, cả next và prev có thể vắng mặt. Đây là hành vi hợp lệ, không phải lỗi serialization.
+If the response fits on a single page, both next and prev may be absent. This is valid behavior, not a serialization bug.
 
-## 15. Kiểm tra filter được giữ trong pagination links
+## 15. Verifying filters are preserved in pagination links
 
-Một lỗi quan trọng là link next làm mất filter hiện tại. Giả sử request:
+A critical bug occurs when the next link drops current filters. Suppose the request is:
 
 ~~~http
 GET /orders?status=PROCESSING&customerId=CUS-7&page=0&size=2
 ~~~
 
-Link next cần tiếp tục giữ status và customerId:
+The next link must preserve status and customerId:
 
 ~~~json
 {
@@ -644,15 +644,15 @@ mockMvc.perform(get("/orders")
         .value(org.hamcrest.Matchers.containsString("page=1")));
 ~~~
 
-Test chỉ hợp lệ khi fixture có đủ bản ghi để tồn tại trang tiếp theo. Hãy tạo ít nhất ba kết quả phù hợp nếu page size bằng hai.
+The test is only valid when the fixture contains enough records for a next page to exist. Create at least three matching records when page size is two.
 
-Không nên kiểm tra bằng cách tự ghép URL next trong test. Test cần đọc href server công bố và xác nhận các query parameter cần thiết được giữ lại. Nếu cần kiểm tra sâu hơn, lấy href từ JSON rồi gửi request tiếp theo đến URI đó và xác nhận dữ liệu vẫn thỏa filter.
+Do not test by manually assembling the next URL in the test. The test should read the href published by the server and assert that required query parameters are preserved. If deeper verification is needed, extract the href from JSON, send the next request to that URI, and confirm the data still satisfies the filters.
 
-## 16. Kiểm tra link bằng cách theo href thực tế
+## 16. Testing links by following the actual href
 
-Một test hypermedia tốt có thể dùng link vừa nhận để gửi request tiếp theo. Điều này chứng minh href không chỉ đúng hình thức mà còn điều hướng đến endpoint có thể sử dụng.
+A strong hypermedia test can use a received link to send the next request. This proves the href is not only syntactically valid but also navigates to a working endpoint.
 
-Ví dụ với self link:
+Example with the self link:
 
 ~~~java
 MvcResult result = mockMvc.perform(get("/orders")
@@ -671,7 +671,7 @@ mockMvc.perform(get(selfUri.getRawPath())
     .andExpect(status().isOk());
 ~~~
 
-Cần import:
+Required imports:
 
 ~~~java
 import java.net.URI;
@@ -681,9 +681,9 @@ import org.springframework.test.web.servlet.MvcResult;
 import com.jayway.jsonpath.JsonPath;
 ~~~
 
-Ví dụ giả định href được tạo trong cùng ứng dụng và path có thể gửi lại qua MockMvc. Nếu href là URI tuyệt đối trên host khác hoặc qua gateway, hãy tách phần path phù hợp hoặc dùng HTTP client integration test để gọi đúng URI đầy đủ.
+The example assumes the href is generated within the same application and the path can be re-dispatched via MockMvc. If the href is an absolute URI on another host or behind a gateway, extract the appropriate path segment or use an HTTP client integration test to call the full URI.
 
-Không loại bỏ query string nếu nó là một phần của self link collection view. Với URI có query, dùng raw query khi xây request MockMvc:
+Do not strip the query string if it is part of the collection view's self link. For URIs with queries, use the raw query when building the MockMvc request:
 
 ~~~java
 URI selfUri = URI.create(selfHref);
@@ -697,11 +697,11 @@ mockMvc.perform(get(pathAndQuery)
     .andExpect(status().isOk());
 ~~~
 
-Trong code thực tế, chỉ thêm dấu hỏi khi raw query khác null. Mục tiêu là theo đúng URI server đã công bố, không tạo một đường dẫn tương đương bằng phỏng đoán.
+In real code, only append the question mark when raw query is non-null. The objective is to follow the exact URI published by the server, not to construct an equivalent path by guessing.
 
-## 17. Unit test assembler độc lập
+## 17. Standalone assembler unit tests
 
-MockMvc xác nhận response sau serialization. Unit test assembler giúp phát hiện lỗi sớm hơn nếu self link item bị tạo sai.
+MockMvc verifies the response after serialization. Assembler unit tests help catch mistakes earlier if an item self link is constructed incorrectly.
 
 ~~~java
 import java.math.BigDecimal;
@@ -757,15 +757,15 @@ class OrderModelAssemblerTest {
 }
 ~~~
 
-Đoạn test giả định request context cần thiết cho WebMvcLinkBuilder đã được thiết lập. Nếu assembler được gọi ngoài request, có thể dùng MockHttpServletRequest và RequestContextHolder hoặc kiểm tra qua MockMvc để Spring thiết lập context tự động.
+This test assumes the request context required by WebMvcLinkBuilder has been initialized. If the assembler is invoked outside a request, you can use MockHttpServletRequest and RequestContextHolder or test through MockMvc so Spring sets up the context automatically.
 
-Unit test không thay thế MockMvc test vì nó không xác nhận JSON HAL, collection relation hay Content-Type.
+Unit tests do not replace MockMvc tests because they do not verify HAL JSON, collection relations, or Content-Type.
 
-## 18. Kiểm tra custom relation và CURIE
+## 18. Testing custom relations and CURIEs
 
-Nếu ứng dụng dùng custom relation URI và CURIE, collection key có thể là acme:orders thay vì orders.
+If the application uses custom relation URIs and CURIEs, the collection key may be acme:orders instead of orders.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -802,13 +802,13 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded['acme:orders']").exists());
 ~~~
 
-Tên CURIE và relation phải khớp cấu hình ứng dụng. Nếu dùng nhiều CURIE prefix, hãy kiểm tra từng prefix và relation cụ thể; không giả định luôn có một phần tử đầu tiên trong danh sách nếu serializer hoặc cấu hình biểu diễn theo dạng khác.
+CURIE names and relations must match the application configuration. If multiple CURIE prefixes are used, verify each specific prefix and relation; do not assume there is always a first list item if the serializer or configuration renders it differently.
 
-## 19. Kiểm tra content negotiation và lỗi media type
+## 19. Testing content negotiation and media type errors
 
-Collection endpoint có thể chỉ công bố HAL JSON hoặc hỗ trợ thêm media type khác. Test cần xác nhận rõ behavior đã chọn.
+A collection endpoint may publish only HAL JSON or support additional media types. Tests must clearly verify the chosen behavior.
 
-Request yêu cầu HAL JSON:
+Request asking for HAL JSON:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -817,7 +817,7 @@ mockMvc.perform(get("/orders")
     .andExpect(content().contentTypeCompatibleWith(MediaTypes.HAL_JSON));
 ~~~
 
-Request yêu cầu media type không được hỗ trợ có thể trả 406 Not Acceptable nếu endpoint không có representation phù hợp:
+A request asking for an unsupported media type can return 406 Not Acceptable if the endpoint has no matching representation:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -825,15 +825,15 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isNotAcceptable());
 ~~~
 
-Kết quả cụ thể phụ thuộc các converter và media type endpoint đã cấu hình. Nếu ứng dụng có XML converter hoặc fallback khác, hãy kiểm thử theo hợp đồng thực tế thay vì mặc định luôn mong 406.
+The exact outcome depends on the converters and media types configured for the endpoint. If the application has an XML converter or another fallback, test according to the real contract instead of assuming 406 is always expected.
 
-Không dùng test chỉ gửi Accept wildcard để xác nhận HAL. Hãy yêu cầu đúng media type mà client hypermedia sử dụng.
+Do not use tests that only send a wildcard Accept header to verify HAL. Explicitly request the media type used by hypermedia clients.
 
-## 20. Kiểm tra link sau reverse proxy hoặc context path
+## 20. Testing links behind a reverse proxy or context path
 
-Href có thể được tạo từ request hiện tại. Nếu ứng dụng chạy sau reverse proxy, link có thể sai host, scheme hoặc prefix khi forwarded headers chưa được cấu hình đúng.
+Hrefs can be generated from the current request. If the application runs behind a reverse proxy, links may have the wrong host, scheme, or prefix when forwarded headers are misconfigured.
 
-Một test có thể gửi forwarded headers:
+A test can send forwarded headers:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -848,47 +848,47 @@ mockMvc.perform(get("/orders")
         )));
 ~~~
 
-Test này chỉ có ý nghĩa nếu ứng dụng đã cấu hình forwarded header strategy phù hợp. Không phải mọi môi trường MockMvc đều tự xử lý forwarded headers như production proxy. Hãy cấu hình filter hoặc strategy tương ứng rồi xác nhận href thực tế.
+This test is only meaningful if the application has configured an appropriate forwarded header strategy. Not every MockMvc environment processes forwarded headers automatically like a production proxy. Configure the corresponding filter or strategy and then assert the actual href.
 
-Nếu ứng dụng cố ý công bố URI tương đối, hãy kiểm tra dạng tương đối đó thay vì bắt buộc host tuyệt đối.
+If the application intentionally publishes relative URIs, assert that relative format rather than forcing an absolute host.
 
-## 21. Những lỗi thường gặp khi kiểm thử collection link
+## 21. Common pitfalls when testing collection links
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra status 200 | Không phát hiện link sai hoặc thiếu | Kiểm tra _links và _embedded |
-| Chỉ kiểm tra self cấp collection | Self link của item có thể sai | Kiểm tra self của từng embedded item |
-| Hard-code thứ tự phần tử | Test dễ gãy khi thứ tự dữ liệu thay đổi | Sắp xếp fixture hoặc tìm item theo ID |
-| Khóa cứng host và port | Test phụ thuộc môi trường | Dùng matcher theo path hoặc cấu hình host riêng |
-| Giả định _embedded luôn tồn tại khi collection rỗng | Test thất bại dù response HAL hợp lệ | Kiểm tra self link; chỉ kiểm tra empty array nếu hợp đồng cam kết |
-| Nhầm item relation với collection relation | Client không tìm được collection | Kiểm tra Relation và JSONPath đúng |
-| Bỏ qua Content-Type | Server có thể trả JSON thường | Kiểm tra MediaTypes.HAL_JSON |
-| Kiểm tra next trên trang cuối | Test mong relation không hợp lệ | Chọn fixture và page phù hợp |
-| Không kiểm tra filter trong next href | Client chuyển sang tập kết quả khác | Assert các filter được giữ lại |
-| Chỉ test assembler | Không xác nhận serialization HAL | Bổ sung MockMvc test |
-| Chỉ test MockMvc | Khó xác định lỗi mapping ở assembler | Bổ sung unit test assembler |
-| Tắt security cho mọi test | Không bảo vệ behavior quyền truy cập | Test cả user được phép và bị từ chối |
+| Checking only status 200 | Fails to catch wrong or missing links | Inspect _links and _embedded |
+| Checking only collection-level self | Item self links may be wrong | Assert self on each embedded item |
+| Hardcoding element ordering | Tests become brittle when data order changes | Sort fixtures or look up items by ID |
+| Hardcoding host and port | Tests become environment-dependent | Use path matchers or dedicated host configuration |
+| Assuming _embedded always exists for empty collections | Tests fail even on valid HAL responses | Assert self link; check empty array only if guaranteed by contract |
+| Confusing item relation with collection relation | Clients cannot locate the collection | Verify Relation and exact JSONPath |
+| Ignoring Content-Type | Server might return plain JSON | Verify MediaTypes.HAL_JSON |
+| Checking next on the last page | Test expects an invalid relation | Pick matching fixtures and page numbers |
+| Not checking filters in next href | Clients navigate to a different result set | Assert filters are preserved |
+| Testing only the assembler | Does not verify HAL serialization | Add MockMvc tests |
+| Testing only MockMvc | Harder to isolate assembler mapping bugs | Add assembler unit tests |
+| Disabling security across all tests | Fails to protect access control behavior | Test both authorized and denied users |
 
-## 22. Quy trình kiểm thử link collection
+## 22. Collection link testing workflow
 
-Khi thêm hoặc thay đổi collection endpoint, hãy kiểm thử theo thứ tự:
+When adding or changing a collection endpoint, test in this order:
 
-1. Gửi GET với Accept là application/hal+json.
-2. Xác nhận status và Content-Type.
-3. Xác nhận collection self link tồn tại.
-4. Xác nhận collection relation trong _embedded đúng tên.
-5. Xác nhận dữ liệu embedded khớp fixture.
-6. Xác nhận từng item có self link riêng và href nhận diện đúng ID.
-7. Kiểm thử collection rỗng theo hợp đồng serialization của ứng dụng.
-8. Nếu có search, xác nhận relation và URI template variables.
-9. Nếu có pagination, xác nhận first/prev/next/last xuất hiện đúng theo vị trí trang.
-10. Xác nhận filter và sort được giữ trong pagination href.
-11. Theo href thực tế trong test để chứng minh link có thể sử dụng.
-12. Kiểm thử media type không hỗ trợ, security và forwarded headers khi chúng thuộc hợp đồng endpoint.
+1. Send GET with Accept set to application/hal+json.
+2. Verify status and Content-Type.
+3. Verify the collection self link exists.
+4. Verify the collection relation in _embedded has the right name.
+5. Verify the embedded data matches the fixture.
+6. Verify each item has its own self link and its href identifies the right ID.
+7. Test an empty collection according to the application's serialization contract.
+8. If search exists, verify the relation and URI template variables.
+9. If pagination exists, verify first/prev/next/last appear appropriately for the page position.
+10. Verify filters and sorting are preserved in pagination hrefs.
+11. Follow actual hrefs in tests to prove links are usable.
+12. Test unsupported media types, security, and forwarded headers when they are part of the endpoint contract.
 
-Kiểm thử collection link giúp bảo vệ phần điều hướng của REST API cùng với dữ liệu nghiệp vụ. Với Spring HATEOAS, hãy xác nhận self ở cấp collection, self ở từng item, collection relation trong _embedded, các relation phân trang và search link sau khi serializer tạo HAL JSON. Khi test dựa trên relation và href thực tế thay vì tự dựng route, client có thể tiếp tục điều hướng ngay cả khi cấu trúc URI của server thay đổi.
+Testing collection links protects the navigation layer of a REST API alongside its business data. With Spring HATEOAS, verify collection-level self, per-item self, the collection relation in _embedded, pagination relations, and search links after the serializer produces HAL JSON. When tests rely on actual relations and hrefs rather than reconstructing routes manually, clients can keep navigating even when server URI structures change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Representation models and links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS CollectionModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/CollectionModel.html)
@@ -896,4 +896,3 @@ Kiểm thử collection link giúp bảo vệ phần điều hướng của REST
 - [RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)
 - [Spring Framework MockMvc Testing](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html)
 - [Spring Boot @WebMvcTest](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html)
-

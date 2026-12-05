@@ -1,35 +1,35 @@
-# Phân biệt lỗi ứng dụng với lỗi hạ tầng ngoài phạm vi bộ kiểm thử
+# Distinguishing Application Bugs from Out-of-Scope Infrastructure Failures
 
-## 1. Vấn đề: test thất bại nhưng thành phần nào thực sự sai?
+## 1. The Problem: A Test Failed, Which Component Is Actually Broken?
 
-Trong một hệ thống Spring Security, yêu cầu đến `GET /api/reports/42` có thể đi qua nhiều thành phần: bộ lọc bảo mật, controller, service, cơ sở dữ liệu, một HTTP service khác và đôi khi cả nhà cung cấp danh tính. Khi test trả về `401`, `403`, `500` hay timeout, ta chưa thể kết luận ngay mã nguồn ứng dụng bị lỗi.
+In a Spring Security system, a request to `GET /api/reports/42` may traverse many components: security filters, controllers, services, a database, another HTTP service, and sometimes an identity provider. When a test yields `401`, `403`, `500`, or a timeout, we cannot immediately conclude the application source code has a bug.
 
-Một số tình huống dễ nhầm lẫn:
+Several situations are easily confused:
 
-- Người gọi đã đăng nhập nhưng thiếu `SCOPE_reports:read`, nên ứng dụng trả **403** đúng chính sách.
-- Người gọi có quyền, nhưng code controller truy cập một object `null`, nên xảy ra **lỗi ứng dụng**.
-- API có quyền truy cập nhưng dịch vụ báo cáo bên ngoài không sẵn sàng; đó là **sự cố dependency**, và việc ứng dụng xử lý sự cố có đúng hợp đồng hay không là một câu hỏi khác.
-- Test `MockMvc` với `jwt()` trả 200, nhưng truy cập HTTP thật bị 401 vì cấu hình `JwtDecoder` hoặc JWKS endpoint; đây là **khoảng trống về phạm vi kiểm thử**, không phải bằng chứng MockMvc “sai”.
-- Máy chạy test không khởi động được container database hoặc không phân giải DNS môi trường kiểm thử; không thể vì thế coi tính năng đã FAIL về mặt nghiệp vụ, cũng không thể ghi nhận PASS.
+- The caller is logged in but lacks `SCOPE_reports:read`, so the application returns **403** per policy.
+- The caller has authority, yet controller code dereferences a `null` object, causing an **application bug**.
+- The API has permission to proceed, yet an external reporting service is unavailable; that is a **dependency failure**, and whether the application handles the failure per contract is a separate question.
+- A `MockMvc` test with `jwt()` returns 200, while real HTTP access gets 401 due to `JwtDecoder` or JWKS endpoint configuration; that is a **test-scope gap**, not proof that MockMvc is "wrong."
+- The test runner fails to start a database container or resolve test-environment DNS; you cannot mark the business feature FAIL because of that, nor can you record PASS.
 
-Chủ đề thuộc chương **Tích hợp đầu cuối** của module **SPRING_SECURITY_TESTING**: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet/Reactive, từ `MockMvc` và `WebTestClient` đến `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép/bị từ chối.
+This topic belongs to the **End-to-End Integration** chapter of the **SPRING_SECURITY_TESTING** module: verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet/Reactive stacks, from `MockMvc` and `WebTestClient` to `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and permitted/rejected cases.
 
-Mục tiêu ở đây là **chẩn đoán đúng tầng lỗi**, **xác định ranh giới mà mỗi bộ test thật sự bao phủ** và **không dùng sự cố bên ngoài để che giấu bug của ứng dụng**.
+The goal here is **diagnosing the right failure layer**, **defining the boundary each test suite genuinely covers**, and **never using external incidents to hide application bugs**.
 
-Sau bài, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân loại lỗi nghiệp vụ, phân quyền, lỗi implementation, lỗi tích hợp và lỗi môi trường/hạ tầng.
-2. Giải thích vì sao HTTP status **không đủ** để xác định nguyên nhân gốc.
-3. Xây dựng test `MockMvc`/`WebTestClient` với dependency stub để tiêm lỗi có kiểm soát.
-4. Viết hợp đồng phản hồi khi upstream timeout, không sẵn sàng hoặc trả dữ liệu sai.
-5. Phân biệt test HTTP qua mock exchange với test `RANDOM_PORT` và test thực sự gọi hạ tầng.
-6. Trình bày bằng chứng cần có trước khi gắn nhãn **PASS**, **FAIL**, **BLOCKED/INCONCLUSIVE**.
-7. Giữ nguyên nguyên tắc **fail closed** khi dịch vụ xác minh quyền hoặc token gặp lỗi.
-8. Xây dựng ma trận fault injection, kiểm tra side effect và quy trình phân tích sự cố lặp lại được.
+1. Classify business rejections, authorization rejections, implementation bugs, integration bugs, and environment/infrastructure failures.
+2. Explain why HTTP status alone is **insufficient** to determine root cause.
+3. Build `MockMvc`/`WebTestClient` tests with dependency stubs to inject controlled faults.
+4. Write response contracts for when an upstream times out, is unavailable, or returns malformed data.
+5. Distinguish HTTP tests over mock exchanges from `RANDOM_PORT` tests and tests calling live infrastructure.
+6. Present the evidence required before labeling a run **PASS**, **FAIL**, or **BLOCKED/INCONCLUSIVE**.
+7. Uphold **fail-closed** principles when authorization or token-verification services encounter errors.
+8. Build a fault-injection matrix, verify side effects, and follow a repeatable triage workflow.
 
-## 2. Xác định ranh giới hệ thống trước khi đọc stack trace
+## 2. Identify System Boundaries Before Reading the Stack Trace
 
-Giả sử API báo cáo sử dụng JWT Bearer và gọi một report service nội bộ:
+Suppose the reporting API uses Bearer JWTs and calls an internal report service:
 
 ```mermaid
 flowchart LR
@@ -37,149 +37,149 @@ flowchart LR
     B --> C["Controller"]
     C --> D["Application service"]
     D --> E["ReportGateway HTTP client"]
-    E --> F["Report service bên ngoài"]
-    B -. "có thể cần JWKS / introspection" .-> G["Authorization Server"]
-    D -. "có thể đọc/ghi" .-> H["Database / queue"]
+    E --> F["External report service"]
+    B -. "may need JWKS / introspection" .-> G["Authorization Server"]
+    D -. "may read/write" .-> H["Database / queue"]
     T["MockMvc / WebTestClient test"] --> B
-    S["Stub/Mock gateway"] -. "thay thế tùy test" .-> E
+    S["Stub/Mock gateway"] -. "substituted per test" .-> E
 ```
 
-**System under test (SUT)** là phần ta chủ động muốn kiểm chứng. Định nghĩa SUT phải xuất hiện trong mục tiêu test:
+The **System under test (SUT)** is the portion we actively intend to verify. The SUT definition must appear in the test objective:
 
-- Nếu SUT là **controller + security chain**, report service có thể được thay bằng stub.
-- Nếu SUT là **gateway HTTP client**, cần kiểm tra request thật ra fake HTTP server và response/error mapping.
-- Nếu SUT là **toàn ứng dụng HTTP**, phải chạy server, gửi credential theo giao thức và kiểm tra các dependency được cấu hình cho môi trường test.
-- Nếu mục tiêu là **E2E liên hệ nhiều dịch vụ thật**, phải khai báo nhà cung cấp danh tính, database, report service, DNS/TLS và những yếu tố không kiểm soát được.
+- If the SUT is **controller + security chain**, the report service can be replaced with a stub.
+- If the SUT is the **HTTP client gateway**, test real requests against a fake HTTP server and inspect response/error mapping.
+- If the SUT is the **entire HTTP application**, start the server, send protocol-compliant credentials, and verify dependencies configured for the test environment.
+- If the goal is **cross-service E2E with real services**, declare the identity provider, database, report service, DNS/TLS, and any uncontrolled factors.
 
-Không dùng cùng từ “integration test” để che mờ những khác biệt trên. `MockMvc` chạy filter chain Servlet trong test context là một test tích hợp hữu ích, nhưng nó **không chứng minh** port HTTP, reverse proxy, DNS, TLS hoặc Authorization Server production hoạt động.
+Do not use the single phrase "integration test" to blur these distinctions. `MockMvc` running the Servlet filter chain inside a test context is a useful integration test, yet it **does not prove** HTTP ports, reverse proxies, DNS, TLS, or the production Authorization Server work.
 
-### 2.1. Phân loại nguồn thất bại
+### 2.1. Classifying failure sources
 
-| Nhóm | Ví dụ | Dấu hiệu và người chịu trách nhiệm |
+| Category | Examples | Signals and accountability |
 |---|---|---|
-| Từ chối đúng nghiệp vụ | 404 vì bản ghi không thuộc tenant; 409 vì dữ liệu xung đột | Có contract rõ, dữ liệu đầu vào vi phạm điều kiện |
-| Từ chối đúng bảo mật | 401 anonymous; 403 authenticated thiếu quyền | Security chain/policy hoạt động như kỳ vọng |
-| Lỗi logic ứng dụng | NullPointerException, query bỏ tenant, sai mapping, trả 200 khi chưa đủ quyền | Lỗi trong phần SUT, cần sửa code/test |
-| Lỗi adapter/tích hợp | Parse sai response upstream; dùng endpoint sai; thiếu timeout | Thường vẫn thuộc trách nhiệm ứng dụng tích hợp |
-| Sự cố dependency | Connection refused, timeout, upstream 503, database unavailable | Hạ tầng bên ngoài SUT đang lỗi; ứng dụng vẫn phải xử lý an toàn |
-| Lỗi môi trường test | Container engine không chạy, DNS nội bộ lỗi, port đã bị chiếm, thiếu secret test | Có thể chặn kiểm thử; không mặc định là bug nghiệp vụ |
-| Lỗi bộ test/fixture | Mock không được inject, JWT mock thiếu claim, seed DB bị test khác xóa | Phải sửa thiết lập hoặc test, không quy lỗi cho tính năng |
-| Lỗi contract giữa hệ thống | Upstream thay JSON schema, JWKS rotate trái chính sách, response sai chuẩn | Cần xác định bên nào vi phạm hợp đồng, không chỉ nhìn host phát lỗi |
+| Valid business rejection | 404 because record does not belong to tenant; 409 on data conflict | Clear contract, input data violates preconditions |
+| Valid security rejection | 401 anonymous; 403 authenticated lacking authority | Security chain/policies behave as expected |
+| Application logic bug | NullPointerException, query missing tenant filter, wrong mapping, returning 200 without authority | Bug inside SUT; fix code or test |
+| Adapter/integration bug | Mis-parsing upstream response; wrong endpoint path; missing timeout | Typically still the integrating application's responsibility |
+| Dependency incident | Connection refused, timeout, upstream 503, database unavailable | Infrastructure outside SUT failed; app must still handle safely |
+| Test environment failure | Container engine down, internal DNS broken, port collision, missing test secret | Blocks testing; never assume it is a business bug |
+| Test suite/fixture bug | Mock not injected, mock JWT missing claim, DB seed wiped by another test | Fix setup or test; do not blame the feature |
+| Cross-system contract bug | Upstream changed JSON schema, JWKS rotated outside policy, non-standard response | Determine which side broke the contract, not just which host threw |
 
-Một sự cố có thể thuộc **nhiều nhóm đồng thời**. Ví dụ report service downtime là lỗi dependency, nhưng ứng dụng không đặt timeout và treo request vô hạn là **lỗi trong cách ứng dụng xử lý sự cố**. Không có quy tắc “lỗi hạ tầng thì ứng dụng đương nhiên đúng”.
+An incident can belong to **multiple categories at once**. For example, report-service downtime is a dependency incident, yet the application omitting timeouts and hanging requests indefinitely is **a bug in how the application handles incidents**. There is no rule saying "infrastructure failed, so the application is automatically blameless."
 
-### 2.2. Ba kết luận cần tách bạch
+### 2.2. Three conclusions to keep distinct
 
-- **PASS:** đúng mục tiêu, đúng tiền điều kiện, có assertion chứng minh hành vi, test đã thực thi.
-- **FAIL:** tiền điều kiện hợp lệ và test chứng minh hệ thống dưới test vi phạm hợp đồng.
-- **BLOCKED / INCONCLUSIVE:** không có đủ điều kiện hoặc bằng chứng để kiểm chứng hợp đồng; ví dụ fake service không khởi động, network ngoài phạm vi không truy cập được.
+- **PASS:** aligned with target, valid preconditions, assertions prove behavior, and the test actually executed.
+- **FAIL:** valid preconditions and the test proves the system under test violated its contract.
+- **BLOCKED / INCONCLUSIVE:** insufficient preconditions or evidence to verify the contract; e.g., fake service failed to start, or out-of-scope network unreachable.
 
-Không đổi một test `FAIL` thành `PASS` chỉ bằng `catch(Exception ignored)`, `@Disabled` hoặc xóa assertion. Tương tự, nếu test bị chặn bởi hạ tầng, không kết luận rằng một lỗi phân quyền đã được sửa.
+Never turn a `FAIL` test into `PASS` via `catch(Exception ignored)`, `@Disabled`, or deleting assertions. Likewise, if a test is blocked by infrastructure, never conclude an authorization bug was fixed.
 
-## 3. HTTP status là biểu hiện, không phải chẩn đoán nguyên nhân
+## 3. HTTP Status Is a Symptom, Not a Root-Cause Diagnosis
 
-| Status/hiện tượng | Trong một API Security có thể chỉ ra | Điều **không thể** suy ra chỉ từ status |
+| Status/symptom | In a security API, may indicate | What **cannot** be inferred from status alone |
 |---|---|---|
-| `200` | Request được xử lý thành công | Dữ liệu đúng owner/tenant; không có leak; token được verify mật mã |
-| `302` | Form/OAuth2 login redirect hoặc redirect ứng dụng | Người dùng đã đăng nhập thành công |
-| `400` | Request/validation sai | Chắc chắn không có lỗi ở phía server |
-| `401` | Chưa xác thực, bearer token không được chấp nhận | User không tồn tại; JWKS/IdP hoàn toàn khỏe |
-| `403` | Có authentication nhưng thiếu quyền; có thể lỗi CSRF | Mọi 403 đều do role/scope |
-| `404` | Không tìm thấy hoặc không được tiết lộ đối tượng | Record không tồn tại vật lý |
-| `409` | Xung đột dữ liệu/trạng thái | Database down |
-| `500` | Lỗi xử lý chưa được ánh xạ | Chắc chắn là bug Java; không liên quan dependency |
-| `502` | Gateway nhận phản hồi upstream không hợp lệ theo contract | Đúng status mặc định của mọi WebClient exception |
-| `503` | Service tạm thời không sẵn sàng theo policy | Bằng chứng duy nhất là mạng đang hỏng |
-| `504` | Gateway hết thời gian chờ upstream | Mọi timeout trong ứng dụng tự trả 504 |
-| Timeout phía client | Không nhận response kịp thời | Request có/không có side effect hay bị deadlock |
+| `200` | Request processed successfully | Data matches owner/tenant; zero leaks; token cryptographically verified |
+| `302` | Form/OAuth2 login redirect or app redirect | User logged in successfully |
+| `400` | Invalid request/validation | Definitely no server-side bug |
+| `401` | Unauthenticated, bearer token rejected | User does not exist; JWKS/IdP is completely healthy |
+| `403` | Authenticated but missing authority; possible CSRF error | Every 403 is caused by roles/scopes |
+| `404` | Not found or concealed object | Record does not physically exist |
+| `409` | Data/state conflict | Database is down |
+| `500` | Unmapped processing error | Definitely a Java bug unrelated to dependencies |
+| `502` | Gateway received invalid upstream response per contract | Default status for every WebClient exception |
+| `503` | Service temporarily unavailable per policy | Sole proof that the network is down |
+| `504` | Gateway timed out waiting for upstream | Every timeout in the app automatically returns 504 |
+| Client-side timeout | Did not receive response in time | Whether request had side effects or deadlocked |
 
-`502`, `503`, `504` là các status hữu ích **khi ứng dụng hoặc gateway định nghĩa rõ việc ánh xạ lỗi**. Spring Security và Spring MVC/WebFlux không bảo đảm mọi exception hạ tầng tự động trở thành đúng một mã như vậy. Nếu chưa có error handler, `MockMvc` thậm chí có thể ném exception cho test thay vì tạo một response 500.
+`502`, `503`, and `504` are helpful statuses **when the application or gateway explicitly defines error mappings**. Spring Security and Spring MVC/WebFlux do not guarantee that every infrastructure exception automatically becomes a specific status code. Without an error handler, `MockMvc` may even rethrow exceptions directly to the test instead of producing a `500` response.
 
-### 3.1. Không đánh đồng authentication failure với sự cố Identity Provider
+### 3.1. Do not equate authentication failure with Identity Provider outage
 
-Ví dụ trong OAuth2 Resource Server:
+Example in an OAuth2 Resource Server:
 
-- JWT sai chữ ký, hết hạn hoặc sai issuer → token phải bị từ chối; thường **401**.
-- JWT đã được xác minh nhưng không có `SCOPE_reports:read` → thường **403**.
-- JWKS endpoint tạm thời lỗi và decoder chưa có khóa cần thiết → không thể tự xem token là hợp lệ. Kết quả HTTP cụ thể tùy decoder, cache, handler và cấu hình.
-- Với opaque token, introspection trả `active: false` khác với introspection service timeout.
-- Với browser OAuth2 Login, callback/token exchange thất bại có thể đi qua `AuthenticationFailureHandler` và chuyển hướng đến trang lỗi, **không nhất thiết trả 401**.
+- JWT with invalid signature, expired timestamp, or wrong issuer → token must be rejected; typically **401**.
+- Verified JWT lacking `SCOPE_reports:read` → typically **403**.
+- JWKS endpoint temporarily failing and decoder lacks the needed key → cannot treat the token as valid. Exact HTTP result depends on decoder, cache, handler, and configuration.
+- With opaque tokens, introspection returning `active: false` differs from an introspection service timeout.
+- With browser OAuth2 Login, callback/token-exchange failures may route through `AuthenticationFailureHandler` and redirect to an error page, **not necessarily returning 401**.
 
-Sự cố của Authorization Server không được dẫn đến fallback kiểu “bỏ qua chữ ký” hoặc “cấp quyền từ token chưa kiểm tra”. Nhưng việc IdP không sẵn sàng cũng không có nghĩa mọi request JWT đã được xác minh với khóa cache sẵn đều phải thất bại.
+An Authorization Server outage must never trigger fallbacks like "skip signature verification" or "grant access from unverified tokens." Nor does IdP unavailability mean every JWT request verifiable with cached keys must fail.
 
-## 4. Tổ chức các tầng kiểm thử để không tuyên bố quá phạm vi
+## 4. Organizing Test Layers to Avoid Over-Claiming Scope
 
-| Tầng | Công cụ | Có thể chứng minh | Chưa chứng minh |
+| Layer | Tooling | What it can prove | What it does not prove |
 |---|---|---|---|
-| Unit service | JUnit, Mockito | Quy tắc nghiệp vụ, mapping lỗi, không gọi dependency sai | Servlet/Reactive security filter, HTTP thật |
-| MockMvc + security chain | `@SpringBootTest`/`@WebMvcTest`, `MockMvc` | Security Servlet và kết quả controller trong mock request | TCP/TLS/proxy, token decoder khi dùng `jwt()` mock, upstream nếu đã stub |
-| WebTestClient mock-context | `bindToApplicationContext(...).apply(springSecurity())` | Reactive filters, controller, Mono errors, method security | HTTP server live, DNS/TLS, JWT decoder nếu dùng `mockJwt()` |
-| Live HTTP với fake dependencies | `RANDOM_PORT` + HTTP fake/DB test | Server binding, serialization, HTTP exchange, gateway/client mapping | Chất lượng thật của dependency production |
-| Contract test với stub thật | WireMock/MockWebServer/test DB | HTTP request/response contract, status, timeout, parser | Tương thích với version production nếu contract đã đổi |
-| Cross-service E2E | Deployment test environment và dependency được xác định | Hành vi nhiều thành phần khi môi trường đủ điều kiện | Tính ổn định ngoài thời điểm test; mọi tình huống lỗi |
+| Service unit | JUnit, Mockito | Business rules, error mapping, avoiding bad dependency calls | Servlet/Reactive security filters, real HTTP |
+| MockMvc + security chain | `@SpringBootTest`/`@WebMvcTest`, `MockMvc` | Servlet security and controller outcomes in mock requests | TCP/TLS/proxy, token decoder when using `jwt()` mock, upstream when stubbed |
+| WebTestClient mock-context | `bindToApplicationContext(...).apply(springSecurity())` | Reactive filters, controllers, `Mono` errors, method security | Live HTTP server, DNS/TLS, JWT decoder when using `mockJwt()` |
+| Live HTTP with fake dependencies | `RANDOM_PORT` + HTTP fakes/test DB | Server binding, serialization, HTTP exchanges, gateway/client mapping | Real quality of production dependencies |
+| Contract test with real stubs | WireMock/MockWebServer/test DB | HTTP request/response contract, statuses, timeouts, parsers | Compatibility with production versions if contract drifted |
+| Cross-service E2E | Deployment test environment and defined dependencies | Multi-component behavior when environment conditions hold | Stability outside test run; all possible failure modes |
 
-### 4.1. “Spring Security test” thường có chủ đích bỏ qua bước nào?
+### 4.1. Which steps does "Spring Security test" intentionally skip?
 
-`with(jwt())` (Servlet) và `mutateWith(mockJwt())` (Reactive) có thể tạo sẵn `JwtAuthenticationToken`. Chúng **không gọi decoder và không chứng minh** chữ ký, `iss`, `aud`, `exp`, JWKS discovery hay HTTP bearer parsing.
+`with(jwt())` (Servlet) and `mutateWith(mockJwt())` (Reactive) pre-construct a `JwtAuthenticationToken`. They **do not invoke a decoder and do not prove** signatures, `iss`, `aud`, `exp`, JWKS discovery, or HTTP bearer parsing.
 
-`with(oauth2Login())`, `with(oidcLogin())`, `mockOAuth2Login()` và `mockOidcLogin()` cũng tạo authentication đã đăng nhập; chúng không đi qua authorization redirect, `state`, token endpoint và kiểm chứng ID Token thật.
+`with(oauth2Login())`, `with(oidcLogin())`, `mockOAuth2Login()`, and `mockOidcLogin()` likewise create a logged-in authentication; they bypass authorization redirects, `state`, token endpoints, and real ID Token validation.
 
-`@WithMockUser` kiểm tra behavior với user/authorities giả lập; nó không chứng minh rằng ứng dụng đã xác thực đúng mật khẩu hoặc principal thực tế mang claims JWT cần thiết.
+`@WithMockUser` tests behavior with a mocked user/authorities; it does not prove the application verified passwords or that real principals carry required JWT claims.
 
-Chính vì vậy, một test 200 ở tầng mock **có giá trị trong phạm vi của nó**, nhưng không phải giấy bảo đảm rằng E2E với hạ tầng thật sẽ luôn 200.
+Hence, a `200` test at the mock layer **is valuable within its scope**, yet is no guarantee that E2E against live infrastructure will always return `200`.
 
-## 5. Thiết kế hợp đồng lỗi cho một API mẫu
+## 5. Designing an Error Contract for a Sample API
 
-Xét `GET /api/reports/{id}`. Chính sách ứng dụng:
+Consider `GET /api/reports/{id}`. Application policy:
 
-1. Phải có authentication dạng bearer JWT và authority `SCOPE_reports:read`.
-2. Principal phải mang `tenant_id` hợp lệ; không dùng tenant tùy ý từ query/header.
-3. Application gọi `ReportGateway` bằng tenant và report ID, để dependency không được truy vấn dữ liệu ngoài phạm vi.
-4. Nếu report có và cho phép đọc → **200**.
-5. Nếu report không tồn tại trong phạm vi → **404**.
-6. Nếu report service tạm thời unavailable → trả **503** theo *hợp đồng riêng của ứng dụng*, không lộ host/token/stack trace.
-7. Nếu một lỗi lập trình chưa được xử lý → coi là **FAIL** khi test hợp đồng kỳ vọng khác; không gắn nhãn “hạ tầng” nếu chưa có bằng chứng.
+1. Must have Bearer JWT authentication and `SCOPE_reports:read` authority.
+2. Principal must carry a valid `tenant_id`; never accept an arbitrary tenant from query/headers.
+3. Application calls `ReportGateway` with tenant and report ID so the dependency cannot query out-of-scope data.
+4. If the report exists and is readable → **200**.
+5. If the report does not exist in scope → **404**.
+6. If the report service is temporarily unavailable → return **503** per *the application's own contract*, without leaking hostnames, tokens, or stack traces.
+7. If an unhandled programming bug occurs → treat as **FAIL** when the contract test expects otherwise; never label it "infrastructure" without evidence.
 
 ```mermaid
 flowchart TD
     A["GET /api/reports/{id}"] --> B{"Authenticated?"}
-    B -->|Không| C["401"]
-    B -->|Có| D{"SCOPE_reports:read?"}
-    D -->|Không| E["403"]
-    D -->|Có| F{"tenant_id đáng tin/hợp lệ?"}
-    F -->|Không| E
-    F -->|Có| G["ReportGateway.fetch(tenant,id)"]
-    G -->|Có report| H["200 + response"]
-    G -->|Không có report| I["404"]
-    G -->|Dependency unavailable| J["503 đã được policy định nghĩa"]
-    G -->|Unexpected bug| K["Lỗi ứng dụng: không được che giấu"]
+    B -->|No| C["401"]
+    B -->|Yes| D{"SCOPE_reports:read?"}
+    D -->|No| E["403"]
+    D -->|Yes| F{"Trusted/valid tenant_id?"}
+    F -->|No| E
+    F -->|Yes| G["ReportGateway.fetch(tenant,id)"]
+    G -->|Report found| H["200 + response"]
+    G -->|Report missing| I["404"]
+    G -->|Dependency unavailable| J["Policy-defined 503"]
+    G -->|Unexpected bug| K["Application bug: never mask"]
 ```
 
-Ở ví dụ này, `503` là **quyết định thiết kế có thể test được**, không phải tuyên bố rằng mọi Spring HTTP client mặc định đều trả 503.
+In this example, `503` is a **testable design decision**, not a claim that every Spring HTTP client returns 503 by default.
 
-## 6. Servlet: triển khai tối thiểu để tiêm lỗi có kiểm soát
+## 6. Servlet: Minimal Implementation for Controlled Fault Injection
 
-Ví dụ dùng Java 17+, Spring Boot 3 (với các API security của Spring Security 6) và JUnit 5. Để dùng `@MockitoBean` trong ví dụ test, cần phiên bản Spring Framework có annotation này (như Spring Framework 6.2 / Spring Boot tương ứng). Nếu dự án dùng bản cũ hơn, áp dụng cơ chế override bean tương thích; không đổi API một cách máy móc.
+The examples use Java 17+, Spring Boot 3 (with Spring Security 6 security APIs), and JUnit 5. To use `@MockitoBean` in test examples, a Spring Framework version supporting this annotation (such as Spring Framework 6.2 / matching Spring Boot) is required. On older versions, use a compatible bean-override mechanism rather than swapping APIs mechanically.
 
-### 6.1. Các dependency chính
+### 6.1. Core dependencies
 
 ```kotlin
-// build.gradle.kts (minh họa)
+// build.gradle.kts (illustrative)
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
-    // Chỉ cần nếu adapter Servlet bên dưới chọn WebClient.
+    // Only needed if the Servlet adapter below chooses WebClient.
     implementation("org.springframework:spring-webflux")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.security:spring-security-test")
-    // Dùng khi chạy StepVerifier trong ví dụ Reactive.
+    // Used when running StepVerifier in the Reactive example.
     testImplementation("io.projectreactor:reactor-test")
 }
 ```
 
-### 6.2. Gateway interface và dữ liệu
+### 6.2. Gateway interface and data types
 
 ```java
 record ReportView(long id, String title) {}
@@ -199,11 +199,11 @@ final class UpstreamUnavailableException extends RuntimeException {
 }
 ```
 
-`ReportGateway` là ranh giới với dependency. Trong test controller ta có thể thay gateway bằng bean mock; trong test HTTP client ta sẽ dùng **implementation thật của gateway** và fake upstream HTTP server.
+`ReportGateway` is the boundary to the external dependency. In controller tests we can replace the gateway with a mock bean; in HTTP client tests we run the **real gateway implementation** against a fake upstream HTTP server.
 
-Không trả exception trực tiếp ra JSON client. Thông báo nội bộ có thể chứa endpoint hoặc stack trace để chẩn đoán, nhưng response public nên dùng thông điệp an toàn.
+Never serialize raw exceptions directly into client JSON. Internal messages may include endpoints or stack traces for diagnostics, while public responses must use safe messaging.
 
-### 6.3. Controller và mapping lỗi của application
+### 6.3. Controller and application error mapping
 
 ```java
 @RestController
@@ -255,16 +255,16 @@ class ReportErrorHandler {
 }
 ```
 
-Cách xử lý trên giữ **khác biệt có chủ đích**:
+This handling preserves **deliberate distinctions**:
 
-- `Optional.empty()` được định nghĩa là report không có trong phạm vi → 404.
-- `UpstreamUnavailableException` là lỗi external report service → 503.
-- `AccessDeniedException` cho claim tenant không hợp lệ → 403 theo security exception handling.
-- Các exception lập trình khác **không bị catch-all biến thành 503**.
+- `Optional.empty()` means no report exists in scope → 404.
+- `UpstreamUnavailableException` means external report service failure → 503.
+- `AccessDeniedException` for invalid tenant claims → 403 via security exception handling.
+- Other programming exceptions **are not turned into 503 by a catch-all**.
 
-Trong một sản phẩm thực, cần có logging/observability ở tầng phù hợp; log có correlation ID và nguyên nhân kỹ thuật đủ dùng, nhưng không trả token, client secret hoặc endpoint nội bộ ra response public.
+In production, add logging/observability at the appropriate layer; logs carry correlation IDs and technical root causes, while never returning tokens, client secrets, or internal endpoints in public responses.
 
-### 6.4. SecurityFilterChain cho Bearer API
+### 6.4. SecurityFilterChain for the Bearer API
 
 ```java
 @Configuration
@@ -291,11 +291,11 @@ class ReportSecurity {
 }
 ```
 
-API này chỉ sử dụng bearer header nên ví dụ chọn stateless và tắt CSRF; không áp dụng nguyên cấu hình cho browser app có session/cookie. Nếu test context cần một `JwtDecoder` bean để khởi tạo Resource Server, cung cấp bean test-only; các phép thử `with(jwt())` vẫn bỏ qua decoder.
+Because this API only accepts bearer headers, the example sets stateless sessions and disables CSRF; never apply this configuration verbatim to browser apps using sessions/cookies. If the test context requires a `JwtDecoder` bean to initialize the Resource Server, supply a test-only bean; `with(jwt())` requests still bypass the decoder.
 
-## 7. MockMvc: cô lập đúng nguyên nhân và bảo đảm quyền trước khi gọi gateway
+## 7. MockMvc: Isolating Root Causes and Enforcing Authority Before Calling the Gateway
 
-### 7.1. Test bean JWT decoder chỉ dành cho môi trường mock
+### 7.1. Mock-environment-only JWT decoder test bean
 
 ```java
 @TestConfiguration
@@ -311,9 +311,9 @@ class TestJwtDecoderConfig {
 }
 ```
 
-Bean này **không** được đưa vào production. Mục tiêu là cấu hình Resource Server cho test context, không cho phép một signed token bất kỳ đi qua nhầm đường thật. Với `jwt()` request post-processor, test tạo trực tiếp authentication đã xác thực.
+This bean is **never** shipped to production. Its purpose is wiring the Resource Server in the test context without letting arbitrary signed tokens accidentally pass a real path. With the `jwt()` request post-processor, tests supply pre-authenticated contexts directly.
 
-### 7.2. Test security và lỗi gateway một cách độc lập
+### 7.2. Testing security and gateway failures independently
 
 ```java
 @SpringBootTest
@@ -421,25 +421,25 @@ class ReportMvcContractTest {
 }
 ```
 
-Các import chính: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@MockitoBean`, `@Autowired`, `@Test`, `MockMvc`, `RequestPostProcessor`, `SimpleGrantedAuthority`, `Optional` và static imports `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`, `BDDMockito.given/then`. `@MockitoBean` nằm trong `org.springframework.test.context.bean.override.mockito.MockitoBean` ở các bản Spring Framework hỗ trợ.
+Key imports: `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Import`, `@MockitoBean`, `@Autowired`, `@Test`, `MockMvc`, `RequestPostProcessor`, `SimpleGrantedAuthority`, `Optional`, plus static imports `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`, and `BDDMockito.given/then`. `@MockitoBean` resides in `org.springframework.test.context.bean.override.mockito.MockitoBean` in supported Spring Framework releases.
 
-**Các assertion chứng minh được gì?**
+**What do these assertions prove?**
 
-- `401`/`403` và `shouldHaveNoInteractions()` chứng minh request không đủ quyền **không được gọi dependency**.
-- `200` với data và đúng `tenantId` chứng minh controller chuyển đúng bối cảnh danh tính đã mock.
-- `404` chứng minh application phân biệt “không có report trong phạm vi” với “upstream lỗi”.
-- `503` chứng minh **hành vi ứng dụng khi gateway ném exception đã biết**, **không chứng minh** mạng đã thật sự gián đoạn.
+- `401`/`403` and `shouldHaveNoInteractions()` prove unauthorized requests **never invoke the dependency**.
+- `200` with data and exact `tenantId` proves the controller forwards the mocked identity context properly.
+- `404` proves the application distinguishes "no report in scope" from "upstream failure."
+- `503` proves **how the application reacts when the gateway throws a known exception**, **not** that the network actually went down.
 
-Nếu một ca `@MockitoBean` luôn trả `Optional.empty()` mặc định, test 404 có thể PASS dù bạn quên stub. Dùng `given(...)` tường minh và verify gateway call để giảm false positive.
+Because `@MockitoBean` methods returning `Optional` may return `Optional.empty()` by default, a 404 test might PASS even if you forgot to stub. Always use explicit `given(...)` and verify gateway invocations to avoid false positives.
 
-### 7.3. Không gán lỗi ứng dụng thành unavailable một cách tùy tiện
+### 7.3. Never arbitrarily label application bugs as unavailable
 
-Một test đối chứng hữu ích là ép gateway ném `IllegalStateException`, rồi xác minh rằng nó **không bị handler chuyên biệt biến thành `503`**. Với `MockMvc`, exception không được Spring MVC xử lý có thể được ném về phía test (không nhất thiết tạo response `500` để assert). Nếu yêu cầu contract là mọi lỗi chưa xử lý phải trả JSON 500, hãy triển khai global handler phù hợp và test qua HTTP thực; tránh thêm catch-all trả 503 cho mọi exception.
+A valuable control test forces the gateway to throw `IllegalStateException` and verifies it **is not converted into `503` by the dedicated handler**. With `MockMvc`, exceptions unhandled by Spring MVC are rethrown to the test rather than necessarily producing a `500` response to assert. If the contract requires all unhandled errors to return JSON 500, implement an appropriate global handler and test over real HTTP; never add a catch-all returning 503 for every exception.
 
-Một rule sai:
+A bad rule:
 
 ```java
-// Không dùng: che cả bug ứng dụng thành "lỗi hạ tầng".
+// Do not use: masks application bugs as "infrastructure failures".
 try {
     return gateway.fetch(tenant, id);
 } catch (Exception anyException) {
@@ -447,13 +447,13 @@ try {
 }
 ```
 
-Trong code này, `IllegalArgumentException`, lỗi mapping và các bug khác đều bị dán nhãn network. Nếu cần ánh xạ, hãy bắt **exception cụ thể của client/dependency** hoặc dùng kiểu lỗi/domain exception được adapter định nghĩa rõ.
+Here, `IllegalArgumentException`, mapping bugs, and other defects all get labeled as network failures. When mapping exceptions, catch **specific client/dependency exceptions** or use error/domain types clearly defined by the adapter.
 
-## 8. Test adapter HTTP thật bằng upstream giả lập
+## 8. Testing the Real HTTP Adapter Against a Simulated Upstream
 
-Test `ReportMvcContractTest` mock toàn bộ `ReportGateway`. Để chứng minh kết nối/mapping của adapter, cần một lớp test riêng chạy **implementation HTTP client thật** nhưng thay Authorization Server/report service bằng endpoint fake kiểm soát được.
+`ReportMvcContractTest` mocks the entire `ReportGateway`. To prove adapter wiring and mapping, add a separate test class running the **real HTTP client implementation** while substituting the Authorization Server/report service with a controlled fake endpoint.
 
-### 8.1. Một adapter WebClient minh họa
+### 8.1. Illustrative WebClient adapter
 
 ```java
 final class HttpReportGateway implements ReportGateway {
@@ -492,22 +492,22 @@ final class HttpReportGateway implements ReportGateway {
                 WebClientRequestException.class,
                 error -> new UpstreamUnavailableException(
                     "Upstream transport unavailable", error))
-            // Adapter đồng bộ này chỉ là ví dụ cô lập.
+            // This synchronous adapter is an isolated example only.
             .blockOptional()
             .orElse(Optional.empty());
     }
 }
 ```
 
-Đoạn minh họa trên **cố ý dùng WebClient theo kiểu blocking trong adapter Servlet đồng bộ**, không dùng `blockOptional()` trong WebFlux event-loop. Với triển khai thực, nên chọn HTTP client đồng bộ cho adapter Servlet hoặc cô lập blocking trên executor chuyên dụng với timeout rõ ràng; nếu dùng WebClient, cấu hình timeouts và retry theo chính sách của dự án.
+This snippet **intentionally uses WebClient in blocking mode inside a synchronous Servlet adapter**; never call `blockOptional()` on the WebFlux event loop. In production, choose a synchronous HTTP client for Servlet adapters or isolate blocking onto a dedicated executor with explicit timeouts; if using WebClient, configure timeouts and retries per project policy.
 
-`ReportMissingFromUpstreamException` là exception nội bộ ví dụ, cần định nghĩa đơn giản là `RuntimeException`; adapter ánh xạ 404 upstream thành `Optional.empty()` **chỉ nếu contract của dependency bảo đảm 404 có nghĩa report không tồn tại trong phạm vi**. Không tự biến 403 upstream thành 404 hay ngược lại nếu chưa có hợp đồng.
+`ReportMissingFromUpstreamException` is an illustrative internal exception defined simply as a `RuntimeException`; the adapter maps upstream 404 to `Optional.empty()` **only if the dependency's contract guarantees 404 means the report does not exist in scope**. Never turn upstream 403 into 404 or vice versa without an agreed contract.
 
-**Điểm cần sửa khi đưa vào production:** `blockOptional()` không tự giới hạn thời gian chờ. Adapter phải đặt connection/response timeout cụ thể hoặc dùng `blockOptional(Duration)` có giới hạn hợp lý ở tầng blocking phù hợp. Nếu không, một dependency treo sẽ giữ thread vô hạn dù bộ test controller với stub luôn PASS.
+**What to fix for production:** `blockOptional()` has no built-in timeout. The adapter must configure explicit connection/response timeouts or use `blockOptional(Duration)` with a sensible limit at the blocking boundary. Otherwise, a hanging dependency ties up threads indefinitely even while stubbed controller tests always PASS.
 
-### 8.2. Dùng fake HTTP endpoint, không phụ thuộc report service thật
+### 8.2. Using a fake HTTP endpoint without depending on the real report service
 
-Có thể dùng **MockWebServer**, **WireMock** hoặc một fake HTTP server tương đương. Ví dụ với MockWebServer:
+You can use **MockWebServer**, **WireMock**, or an equivalent fake HTTP server. Example with MockWebServer:
 
 ```java
 MockWebServer fake = new MockWebServer();
@@ -521,7 +521,7 @@ try {
 
     String fakeBaseUrl = fake.url("/").toString();
 
-    // Kiểm tra implementation HTTP thật của gateway:
+    // Testing the gateway's real HTTP implementation:
     ReportGateway gateway = new HttpReportGateway(
         WebClient.builder().baseUrl(fakeBaseUrl).build());
 
@@ -540,30 +540,30 @@ try {
 }
 ```
 
-Ví dụ cần dependency `mockwebserver` ở test scope với phiên bản tương thích với project, cùng `MockWebServer`, `MockResponse`, `RecordedRequest`, `WebClient`, `TimeUnit` và AssertJ `assertThatThrownBy`. Đặt đoạn mã trong một JUnit test phù hợp. Nó kiểm chứng **HTTP client adapter** phát request và ánh xạ response 503 thành exception; muốn khẳng định API của ứng dụng cũng trả 503, cần chạy thêm HTTP test với chính adapter này được inject vào controller. Không gọi `takeRequest()` trước khi có request phát sinh, vì như vậy sẽ timeout và không có bằng chứng về adapter.
+This example requires the `mockwebserver` test-scope dependency compatible with your project, along with `MockWebServer`, `MockResponse`, `RecordedRequest`, `WebClient`, `TimeUnit`, and AssertJ `assertThatThrownBy`. Place it in an appropriate JUnit test. It tests that the **HTTP client adapter** sends the request and maps a 503 response to the exception; to verify the application's API also returns 503, run an HTTP test with this exact adapter injected into the controller. Never call `takeRequest()` before a request is dispatched, as it will time out with zero evidence about the adapter.
 
-Khi dùng test full application context, có thể cấp base URL thông qua property của test (ví dụ `reports.upstream.base-url`) và `@DynamicPropertySource` trước khi Spring dựng client; không hardcode cổng fake server. Test cần khởi động fake server đúng vòng đời và cleanup sau khi hoàn thành.
+In a full-application-context test, inject the base URL via a test property (e.g., `reports.upstream.base-url`) and `@DynamicPropertySource` before Spring constructs the client; never hard-code fake server ports. Ensure tests manage fake server startup and cleanup lifecycles cleanly.
 
-### 8.3. Tiêm lỗi ở từng ranh giới
+### 8.3. Injecting faults at every boundary
 
-| Fault injection | Trong fake HTTP server | Assertion thích hợp |
+| Fault injection | In the fake HTTP server | Appropriate assertion |
 |---|---|---|
-| Healthy upstream | 200 + JSON hợp lệ | API 200, body đúng |
-| Resource không có | 404 theo upstream contract | API 404 theo policy |
-| Upstream bị quá tải | 503 + body/headers hợp lệ | Adapter ném `UpstreamUnavailableException`; API 503 theo handler |
-| Connection refused | Cổng fake chưa mở hoặc fake đóng đúng lúc | Adapter nhận transport exception, không trả 200 |
-| Response treo | Delay response lớn hơn timeout | Kết thúc có giới hạn; không giữ request vô thời hạn |
-| JSON sai schema | 200 với payload thiếu/sai kiểu | Báo lỗi contract/serialization; không trả data giả hợp lệ |
-| TLS/certificate lỗi | Fake HTTPS với trust store test | Không bỏ verify certificate trong production để làm test pass |
-| Authentication upstream lỗi | Fake 401/403 | Phân biệt credential của ứng dụng gọi upstream và token người dùng |
+| Healthy upstream | 200 + valid JSON | API 200, right body |
+| Missing resource | 404 per upstream contract | API 404 per policy |
+| Upstream overloaded | 503 + valid body/headers | Adapter throws `UpstreamUnavailableException`; API 503 per handler |
+| Connection refused | Fake port closed or shut down at the right moment | Adapter catches transport exception, never returns 200 |
+| Hanging response | Response delay exceeding timeout | Bounded completion; never hangs request indefinitely |
+| Malformed JSON schema | 200 with missing/mistyped payload | Raises contract/serialization error; never returns fake valid data |
+| TLS/certificate error | Fake HTTPS with test trust store | Never disable certificate validation in production to make tests pass |
+| Upstream auth failure | Fake 401/403 | Distinguish the app's outbound credentials from the end-user's token |
 
-Một test có fake upstream **là integration test của adapter**, không chứng minh dịch vụ upstream thật sẽ tuân thủ mọi contract. Nếu production upstream thay API version hoặc authentication protocol, cần cập nhật contract test và quy trình release của cả hai bên.
+A test with a fake upstream **is an integration test of the adapter**, not proof that the real upstream service honors every contract. If production upstream changes API versions or authentication protocols, update contract tests and release processes on both sides.
 
-## 9. Reactive: WebTestClient với Mono.just, Mono.empty và Mono.error
+## 9. Reactive: WebTestClient with Mono.just, Mono.empty, and Mono.error
 
-Với WebFlux, gateway nên trả `Mono<ReportView>` thay vì chặn event-loop bằng `block()`.
+In WebFlux, the gateway should return `Mono<ReportView>` rather than blocking the event loop with `block()`.
 
-### 9.1. Reactive gateway, controller và lỗi
+### 9.1. Reactive gateway, controller, and errors
 
 ```java
 interface ReactiveReportGateway {
@@ -600,9 +600,9 @@ class ReactiveReportController {
 }
 ```
 
-`@RestControllerAdvice` có thể xử lý cùng `UpstreamUnavailableException` cho WebFlux controller, nếu được nạp trong context. Một `Mono.error(new UpstreamUnavailableException(...))` được nối đúng reactive chain sẽ được chuyển thành response `503` theo handler ở mục 6.3.
+`@RestControllerAdvice` can handle the same `UpstreamUnavailableException` for WebFlux controllers when loaded into the context. A `Mono.error(new UpstreamUnavailableException(...))` properly wired into the reactive chain translates to a `503` response via the handler in section 6.3.
 
-Security chain Reactive tương ứng:
+Corresponding Reactive security chain:
 
 ```java
 @Configuration
@@ -630,9 +630,9 @@ class ReactiveReportSecurity {
 }
 ```
 
-Với test `mockJwt()`, ứng dụng cũng cần một bean `ReactiveJwtDecoder` hoặc cấu hình decoder/JWK thích hợp để dựng resource-server chain; đặt decoder fake ở test context nếu các JWT authentication luôn được mock. Không đưa decoder fake vào production.
+With `mockJwt()` tests, the app still needs a `ReactiveJwtDecoder` bean or decoder/JWK configuration to build the resource-server chain; place a fake decoder in the test context when JWT authentications are always mocked. Never ship a fake decoder to production.
 
-### 9.2. Tiêm signal khác nhau trong test
+### 9.2. Injecting distinct signals in tests
 
 ```java
 @SpringBootTest(
@@ -716,29 +716,29 @@ class ReactiveReportContractTest {
 }
 ```
 
-Để chạy ví dụ Reactive như **một ứng dụng riêng**, dùng `spring-boot-starter-webflux` thay cho `spring-boot-starter-web`, nạp `ReactiveReportSecurity`, `ReactiveReportController`, `ReportErrorHandler` và một test-only `ReactiveJwtDecoder`; bảo đảm application type là WebFlux nếu classpath có cả MVC. Test trên dùng `@MockitoBean` theo phiên bản hỗ trợ và `SecurityMockServerConfigurers.mockJwt` (static import).
+To run the Reactive example as a **standalone application**, replace `spring-boot-starter-web` with `spring-boot-starter-webflux`, load `ReactiveReportSecurity`, `ReactiveReportController`, `ReportErrorHandler`, and a test-only `ReactiveJwtDecoder`; ensure the application type is WebFlux if MVC is also on the classpath. The test uses `@MockitoBean` per supported version and `SecurityMockServerConfigurers.mockJwt` (static import).
 
-`Mono.just`, `Mono.empty` và `Mono.error` cho phép mô phỏng **ba nhánh rõ ràng** mà không gọi network. Tuy vậy, chúng **không kiểm tra timeout/circuit breaker thực** vì gateway đã được mock.
+`Mono.just`, `Mono.empty`, and `Mono.error` simulate **three distinct branches** without network calls. However, they **do not test real timeouts or circuit breakers** because the gateway is mocked.
 
-### 9.3. Không “nuốt” lỗi reactive
+### 9.3. Do not "swallow" reactive errors
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Không dùng: upstream lỗi nhưng lại trả dữ liệu mặc định
-// khiến caller nghĩ report tồn tại và đã được xác minh.
+// Do not use: upstream failed yet returns default data,
+// misleading the caller into thinking the report exists and was verified.
 return gateway.fetch(tenant, id)
     .onErrorResume(error ->
         Mono.just(new ReportView(id, "unverified-report")));
 ```
 
-Nếu gateway thất bại, không được âm thầm tạo một report được xem là đã xác minh. Fallback phải có thiết kế riêng, dữ liệu an toàn theo policy và test minh chứng; đặc biệt không fallback cho các quyết định xác thực/phân quyền.
+When a gateway fails, never silently synthesize a report treated as verified. Any fallback must be explicitly designed with policy-safe data and tests proving it; especially never fall back on authentication/authorization decisions.
 
-Với `Mono.error(...)`, exception phải đi qua reactive chain. Không tự gọi `subscribe()` bên trong controller để chạy gateway ngoài pipeline rồi trả 200 ngay lập tức.
+With `Mono.error(...)`, exceptions must propagate through the reactive chain. Never manually call `subscribe()` inside a controller to execute the gateway off-pipeline and immediately return `200`.
 
-## 10. Timeout: kiểm tra nguyên nhân riêng với mã HTTP
+## 10. Timeouts: Testing Causes Separately from HTTP Status Codes
 
-Trong một pipeline Reactive, có thể đặt giới hạn rõ ràng:
+In a Reactive pipeline, you can enforce explicit bounds:
 
 ```java
 Mono<ReportView> withTimeout =
@@ -746,9 +746,9 @@ Mono<ReportView> withTimeout =
         .timeout(Duration.ofSeconds(2));
 ```
 
-Nếu upstream không phát tín hiệu kịp, Reactor phát lỗi `TimeoutException`. **Lỗi này không mặc định trở thành HTTP 504**. Để trả 504 hoặc 503, ứng dụng phải ánh xạ exception theo contract đã định nghĩa.
+If upstream fails to signal in time, Reactor emits `TimeoutException`. **This error does not turn into HTTP 504 by default.** To return 504 or 503, the application must map the exception according to the defined contract.
 
-Ví dụ unit test kiểm tra timeout như một **reactive signal**:
+Example unit test verifying timeout as a **reactive signal**:
 
 ```java
 @Test
@@ -764,80 +764,80 @@ void timeoutIsObservableWithoutRealWaiting() {
 }
 ```
 
-`StepVerifier` cần dependency `reactor-test` ở test scope. Nếu muốn kiểm tra **HTTP 503/504**, hãy dùng test WebTestClient riêng với mapping lỗi thực của ứng dụng.
+`StepVerifier` requires the `reactor-test` test-scope dependency. To verify **HTTP 503/504**, write a separate WebTestClient test exercising the application's real error mapping.
 
-### 10.1. Retry phải có giới hạn và đúng loại lỗi
+### 10.1. Retries must be bounded and restricted to the right error types
 
-Không retry tùy tiện cho mọi exception:
+Do not retry arbitrarily on every exception:
 
-- Kết quả `404` của report không phải lỗi hạ tầng; retry có thể không cần thiết.
-- Authentication/authorization failure **không được** retry để bỏ qua policy.
-- Request ghi POST/PATCH/DELETE có thể có side effect trước khi response timeout; retry thiếu idempotency có nguy cơ tạo bản ghi hoặc thanh toán lặp.
-- Retry network có thể phù hợp cho một số thao tác đọc idempotent nhưng cần giới hạn số lần, backoff, tổng timeout và khả năng chịu tải của upstream.
-- Circuit breaker và cache có thể cải thiện resilience, nhưng không thay đổi nghĩa vụ không cấp quyền từ một token chưa được xác minh.
+- A `404` report-not-found outcome is not an infrastructure failure; retries are typically unnecessary.
+- Authentication/authorization failures **must never** be retried to bypass policy.
+- Write requests (`POST`/`PATCH`/`DELETE`) may have already caused side effects before a response timed out; retrying without idempotency risks duplicate records or payments.
+- Network retries may suit certain idempotent reads, provided attempt counts, backoff, total timeout, and upstream capacity are bounded.
+- Circuit breakers and caches improve resilience, yet never alter the duty not to grant permissions from unverified tokens.
 
-Với lỗi hạ tầng xuất hiện ngoài dự kiến khi chạy E2E, đừng chỉ tăng timeout vô hạn để “ổn định test”; cần chứng minh hệ thống đáp ứng contract của điều kiện lỗi và có thời hạn chờ hữu hạn.
+When unexpected infrastructure errors appear in E2E runs, do not simply raise timeouts endlessly to "stabilize tests"; prove the system honors its failure contract with finite wait bounds.
 
-## 11. JWT, OAuth2, OIDC: khi nào lỗi đến từ hạ tầng định danh?
+## 11. JWT, OAuth2, OIDC: When Do Failures Stem from Identity Infrastructure?
 
-Luồng đăng nhập và xác minh token có thể phụ thuộc các endpoint bên ngoài:
+Login flows and token verification may depend on external endpoints:
 
-| Tình huống | Tầng cần kiểm tra | Kết luận chỉ từ test mock? |
+| Scenario | Layer to inspect | Can mock tests alone conclude? |
 |---|---|---|
-| `@WithMockUser` truy cập được endpoint | Authorization policy với principal giả | Không chứng minh username/password login |
-| `with(jwt())` hoặc `mockJwt()` được phép | Rule authority và principal trong app | Không chứng minh issuer, signature, JWKS |
-| Bearer JWT thật thiếu quyền → 403 | Decoder + converter + rule, nếu token hợp lệ | Cần test bearer HTTP thật |
-| JWKS chưa tải được | Decoder/network/cache, cấu hình key | Không thể suy từ mockJwt |
-| Opaque introspection trả `active: false` | Token bị từ chối | Phân biệt với service không sẵn sàng |
-| Introspection timeout | Network/AS availability, timeout/retry | Không được tự cấp authentication |
-| OAuth2 login redirect sai `redirect_uri` | Cấu hình OAuth2 Client | Kiểm tra Location của authorization request thật |
-| OAuth2 code exchange thất bại | Token endpoint, client credentials, handler | Mock login bỏ qua bước này |
-| OIDC ID Token `iss`/`aud`/`nonce` sai | Validation của OIDC login | MockOidcLogin không kiểm chứng giao thức |
+| `@WithMockUser` reaches endpoint | Authorization policy with mock principal | Does not prove username/password login |
+| `with(jwt())` or `mockJwt()` succeeds | Authority and principal rules inside app | Does not prove issuer, signature, JWKS |
+| Real Bearer JWT lacking authority → 403 | Decoder + converter + rule, assuming valid token | Needs real HTTP bearer test |
+| JWKS fails to load | Decoder/network/cache, key config | Cannot be inferred from `mockJwt` |
+| Opaque introspection returns `active: false` | Token rejected | Distinguish from service unavailability |
+| Introspection timeout | Network/AS availability, timeout/retry | Must never grant authentication |
+| OAuth2 login redirects with wrong `redirect_uri` | OAuth2 Client configuration | Inspect `Location` of real authorization request |
+| OAuth2 code exchange fails | Token endpoint, client credentials, handler | Mock login skips this step |
+| OIDC ID Token has invalid `iss`/`aud`/`nonce` | OIDC login validation | `MockOidcLogin` does not test the protocol |
 
-Ví dụ: production báo 401 nhưng test `mockJwt()` trả 200. Cách chẩn đoán hợp lý là hỏi **request thật có Bearer token hợp lệ không**, decoder có tải được JWKS không, issuer/audience và authority converter có đúng không. Đừng vội sửa rule `hasAuthority(...)` vì mock đã chứng minh rule hoạt động với authentication được dựng sẵn.
+Example: production reports 401 while `mockJwt()` tests return 200. The sensible diagnosis asks **whether the real request carried a valid Bearer token**, whether the decoder could fetch JWKS, and whether issuer/audience/authority converters match. Do not immediately alter `hasAuthority(...)` rules when mocks already proved the rule works with pre-built authentication.
 
-### 11.1. Bằng chứng nên giữ khi IdP gặp lỗi
+### 11.1. Evidence to preserve when an IdP fails
 
-- Timestamp và correlation/request ID.
-- Registration id / issuer được cấu hình **không chứa secret**.
-- Loại lỗi: token invalid, lỗi JWT decoder, lỗi HTTP client/timeout, TLS trust, metadata/JWKS unavailable.
-- Có hay không cache khóa ký còn sử dụng được.
-- Test dùng `jwt()` mock hay bearer token thật qua header.
-- Mã lỗi bên ngoài được chuẩn hóa, không ghi raw access token, authorization code, client secret hoặc cookie.
+- Timestamp and correlation/request ID.
+- Configured registration ID / issuer **without secrets**.
+- Error category: invalid token, JWT decoder error, HTTP client/timeout error, TLS trust, metadata/JWKS unavailable.
+- Whether a usable cached signing key existed.
+- Whether tests used `jwt()` mocks or real header-borne Bearer tokens.
+- Normalized external error codes, never logging raw access tokens, authorization codes, client secrets, or cookies.
 
-Một lỗi từ IdP là sự cố external dependency; nhưng nếu ứng dụng **chấp nhận token chưa xác minh** hoặc để người dùng tenant A đọc được dữ liệu tenant B trong lúc IdP lỗi, đó vẫn là lỗi ứng dụng nghiêm trọng.
+An IdP outage is an external dependency incident; however, if the application **accepts unverified tokens** or lets tenant A read tenant B's data while the IdP is down, that remains a critical application bug.
 
-## 12. Cơ sở dữ liệu, queue, DNS, TLS và container: các lớp ngoài phạm vi test
+## 12. Databases, Queues, DNS, TLS, and Containers: Out-of-Scope Layers
 
-Không chỉ OAuth2 mới phụ thuộc hạ tầng. Một test tích hợp có thể fail vì:
+OAuth2 is not the only dependency on infrastructure. An integration test can fail because:
 
-- Database chưa sẵn sàng, migration thiếu hoặc connection pool đã cạn.
-- Broker Kafka/RabbitMQ không khởi động, topic/queue chưa tạo hoặc ACL sai.
-- Cache Redis không kết nối được.
-- DNS phân giải sai host của report service.
-- Proxy/network policy chặn request, certificate HTTPS hết hạn hoặc trust store test thiếu chứng chỉ.
-- Container runtime không chạy, image chưa pull được, test port bị chiếm.
-- Clock skew làm token hết hạn sớm; time service hoặc fixed test clock không đồng nhất.
+- Database unavailable, missing migrations, or exhausted connection pool.
+- Kafka/RabbitMQ broker failed to start, missing topic/queue, or wrong ACLs.
+- Redis cache unreachable.
+- DNS misresolving the report service hostname.
+- Proxies/network policies blocking requests, expired HTTPS certificates, or test trust store missing CAs.
+- Container runtime down, image not pulled, or test port occupied.
+- Clock skew expiring tokens prematurely; time services or fixed test clocks out of sync.
 
-Các lỗi này có thể nằm ngoài **logic nghiệp vụ đang được unit test**, nhưng vẫn ảnh hưởng hệ thống tích hợp. Phân loại phải dựa trên **evidence và phạm vi SUT**, không dựa trên mong muốn “đây không phải code của tôi”.
+These failures may sit outside the **unit-tested business logic**, yet still impact the integrated system. Classification must rely on **evidence and SUT scope**, not wishful thinking that "that isn't my code."
 
-### 12.1. Database không sẵn sàng: test gì, không test gì?
+### 12.1. Database unavailable: what is tested, what is not?
 
-Nếu test service mock repository, ta có thể tiêm `DataAccessResourceFailureException` và kiểm tra application có rollback/fail closed/đưa ra response an toàn. Nhưng test đó không chứng minh DB production hoạt động.
+If service tests mock the repository, we can inject `DataAccessResourceFailureException` and verify the application rolls back, fails closed, and returns a safe response. That test does not prove the production DB works.
 
-Nếu test thật dùng Testcontainers PostgreSQL, container không start là vấn đề **test infrastructure readiness**. Cần báo `BLOCKED` hoặc infra failure với lý do, không ghi “authorization PASS”. Ngược lại, khi container chạy khỏe nhưng một query thiếu `tenant_id` làm trả dữ liệu người khác, đó là **FAIL chức năng bảo mật**, bất kể DB khỏe.
+If real tests use Testcontainers PostgreSQL, the container failing to start is a **test infrastructure readiness** issue. Report `BLOCKED` or infra failure with reasons—never record "authorization PASS." Conversely, when the container runs fine yet a query missing `tenant_id` leaks another user's data, that is a **security functional FAIL**, regardless of DB health.
 
-### 12.2. @Transactional trong test live HTTP không bảo đảm cleanup
+### 12.2. @Transactional in live HTTP tests does not guarantee cleanup
 
-Với `MockMvc` chạy trong test context, một số test giao dịch có thể cùng tham gia transaction theo cấu hình. Nhưng với `@SpringBootTest(webEnvironment = RANDOM_PORT)`, request được server thực thi trên thread/transaction khác test. `@Transactional` trên test method **không tự động rollback** mọi thay đổi đã commit trong server.
+With `MockMvc` inside a test context, certain transactional tests may share a transaction depending on configuration. With `@SpringBootTest(webEnvironment = RANDOM_PORT)`, however, requests execute on server threads/transactions separate from the test. `@Transactional` on a test method **does not automatically roll back** changes committed on the server.
 
-Do đó test E2E ghi dữ liệu cần database/schema/tenant riêng hoặc cleanup xác thực; không để side effect của test trước làm sai kết quả test sau.
+Therefore, data-writing E2E tests need isolated databases/schemas/tenants or explicit cleanup so side effects from one test never corrupt the next.
 
-## 13. Live HTTP: vì sao RANDOM_PORT không nhận mock authentication?
+## 13. Live HTTP: Why Doesn't RANDOM_PORT Honor Mock Authentication?
 
-`WebTestClient` có thể gửi request qua **mock WebFlux exchange** hoặc qua server HTTP thật. `MockMvc` thì thực thi Servlet request trong môi trường mock, không mở TCP listener tương ứng.
+`WebTestClient` can send requests through a **mock WebFlux exchange** or a real HTTP server. `MockMvc` executes Servlet requests in a mock environment without opening a TCP listener.
 
-Đối với live HTTP:
+For live HTTP:
 
 ```java
 @SpringBootTest(
@@ -862,9 +862,9 @@ class LiveBearerHttpTest {
 }
 ```
 
-Nếu server là ứng dụng Servlet Spring MVC, `WebTestClient.bindToServer()` vẫn là một HTTP client hợp lệ; cần có thư viện WebTestClient trong test classpath. `RANDOM_PORT` xác nhận **server HTTP được mở**, nhưng vẫn chưa kiểm tra reverse proxy/TLS production.
+Even when the server is a Spring MVC Servlet app, `WebTestClient.bindToServer()` remains a valid HTTP client; ensure the WebTestClient library is on the test classpath. `RANDOM_PORT` confirms **an HTTP server opened**, though it still does not test production reverse proxies or TLS.
 
-Muốn kiểm tra một user được xác thực qua live HTTP, **gửi credential theo giao thức thật**:
+To test an authenticated user over live HTTP, **send protocol-compliant credentials**:
 
 ```java
 live.get()
@@ -874,165 +874,165 @@ live.get()
     .expectStatus().isOk();
 ```
 
-`signedTestJwt` ở đây phải là token thử nghiệm thực sự được decoder trong server test context tin cậy và có authorities/tenant tương ứng. Không tự tạo một chuỗi bất kỳ rồi mong server chấp nhận. `mutateWith(mockJwt())` chỉ gắn authentication vào **mock exchange**; nó không truyền `SecurityContext` qua TCP đến server.
+`signedTestJwt` here must be a real test token trusted by the decoder in the server's test context and carrying matching authorities/tenant claims. Do not invent an arbitrary string expecting the server to accept it. `mutateWith(mockJwt())` only attaches authentication to a **mock exchange**; it does not transmit `SecurityContext` over TCP to the server.
 
-### 13.1. Kỳ vọng khác nhau ở từng tầng là hợp lý
+### 13.1. Different expectations across layers make sense
 
-Một bài test thường có thể cho kết quả:
+A test suite can legitimately observe:
 
-- `MockMvc.with(jwt())` → 200: authorization logic pass cho principal đã mock.
-- Live HTTP với Bearer JWT sai chữ ký → 401: decoder từ chối đúng.
-- Live HTTP với JWT hợp lệ thiếu quyền → 403: rule từ chối đúng.
-- Live HTTP với JWT hợp lệ đủ quyền nhưng upstream 503 → API 503 theo error handler: auth pass, dependency unavailable.
-- Live HTTP với JWT hợp lệ đủ quyền và upstream healthy nhưng API trả dữ liệu tenant khác → **lỗi bảo mật ứng dụng**, không thể quy cho hạ tầng.
+- `MockMvc.with(jwt())` → 200: authorization logic passes for the mocked principal.
+- Live HTTP with invalid-signature Bearer JWT → 401: decoder rejects properly.
+- Live HTTP with valid JWT lacking authority → 403: rule rejects properly.
+- Live HTTP with valid JWT and authority, upstream returning 503 → API returns 503 per error handler: auth passed, dependency unavailable.
+- Live HTTP with valid JWT, authority, and healthy upstream, yet API returns another tenant's data → **application security bug**, never blame infrastructure.
 
-Những kết quả trên không mâu thuẫn: mỗi test đang đi qua một chuỗi trách nhiệm khác nhau.
+These results do not contradict each other: each test exercises a distinct chain of responsibility.
 
-## 14. Ma trận kiểm thử E2E có kiểm soát
+## 14. Controlled E2E Test Matrix
 
-Định nghĩa trước **fault**, **assertion** và **ranh giới**:
+Predefine **faults**, **assertions**, and **boundaries**:
 
-| Case | Authentication / dependency | Expected behavior | Loại kiểm thử |
+| Case | Authentication / dependency | Expected behavior | Test type |
 |---|---|---|---|
-| 1 | Anonymous, gateway healthy | 401; gateway không được gọi | Security chain |
-| 2 | JWT có scope sai | 403; gateway không được gọi | Authorization |
-| 3 | JWT đủ scope nhưng thiếu tenant | 403; gateway không được gọi | Identity validation |
-| 4 | JWT đủ scope/tenant, gateway 200 | API 200, dữ liệu đúng tenant | Controller/service contract |
-| 5 | JWT đủ scope, gateway trả 404 hợp lệ | API 404 theo policy | Missing resource |
-| 6 | JWT đủ scope, gateway ném unavailable | API 503, message an toàn | Controlled failure mapping |
-| 7 | Gateway trả 200 JSON sai schema | Không coi payload chưa xác minh là report hợp lệ | Adapter contract |
-| 8 | Gateway timeout | Kết thúc hữu hạn; đúng policy 503/504 | Resilience |
-| 9 | Network connection refused | Không trả 200 giả; có telemetry an toàn | Transport failure |
-| 10 | JWKS offline và không có key trong cache | Token chưa thể verify phải bị từ chối/không cấp quyền | Authentication integration |
-| 11 | JWT chữ ký sai | 401 qua decoder thật | Token validation |
-| 12 | JWT hợp lệ nhưng tenant khác | 404/403 theo object policy; không lộ dữ liệu | Tenant isolation |
-| 13 | Database down khi truy vấn | Không phát sinh mutation không kiểm soát; error policy rõ | Data dependency failure |
-| 14 | Testcontainers không khởi động | BLOCKED/infra failure; không kết luận tính năng | Test environment readiness |
-| 15 | Controller ném unexpected bug | Không bị biến thành `503 upstream` | Error classification |
-| 16 | Task ghi rồi response timeout | Verify DB/event sau lỗi và idempotency nếu retry | Side-effect correctness |
+| 1 | Anonymous, healthy gateway | 401; gateway not called | Security chain |
+| 2 | JWT with wrong scope | 403; gateway not called | Authorization |
+| 3 | JWT with right scope, missing tenant | 403; gateway not called | Identity validation |
+| 4 | JWT with right scope/tenant, gateway 200 | API 200, right tenant's data | Controller/service contract |
+| 5 | JWT with right scope, gateway returns valid 404 | API 404 per policy | Missing resource |
+| 6 | JWT with right scope, gateway throws unavailable | API 503, safe message | Controlled failure mapping |
+| 7 | Gateway returns 200 with malformed JSON schema | Never treat unverified payload as valid report | Adapter contract |
+| 8 | Gateway timeout | Bounded termination; right 503/504 policy | Resilience |
+| 9 | Network connection refused | Never returns fake 200; safe telemetry | Transport failure |
+| 10 | JWKS offline and key not cached | Unverifiable tokens rejected/unauthorized | Authentication integration |
+| 11 | JWT invalid signature | 401 through real decoder | Token validation |
+| 12 | Valid JWT for another tenant | 404/403 per object policy; zero data leak | Tenant isolation |
+| 13 | Database down during query | No uncontrolled mutations; clear error policy | Data dependency failure |
+| 14 | Testcontainers fails to start | BLOCKED/infra failure; no feature verdict | Test environment readiness |
+| 15 | Controller throws unexpected bug | Never disguised as `503 upstream` | Error classification |
+| 16 | Write task runs, then response times out | Verify DB/events post-error and idempotency on retry | Side-effect correctness |
 
-Không nhất thiết mọi bộ test phải chạy cả 16 case. Quan trọng là biết **case nào chưa được bao phủ**, ghi nhận bằng chứng và không tuyên bố E2E pass khi mới test một lớp mock.
+Not every suite must run all 16 cases. What matters is knowing **which cases are uncovered**, recording evidence, and never claiming E2E passed when only one mocked layer was tested.
 
-## 15. Triaging: kiểm tra từ biên ngoài vào lõi ứng dụng
+## 15. Triaging: Inspect from Outer Boundaries Toward Application Core
 
-Khi một test thất bại, có thể theo trình tự:
+When a test fails, follow this sequence:
 
-1. **Xác định scope của test:** `MockMvc`, mock `WebTestClient`, live `RANDOM_PORT`, fake upstream hay production-like E2E?
-2. **Đọc assertion đã fail:** status, header, body, timeout, exception từ test runner; test đã thực sự được gửi request chưa?
-3. **Kiểm tra tiền điều kiện:** service/container đang chạy không, DB đã seed chưa, fake port/property trỏ đúng không, secret/clock ổn không?
-4. **Kiểm tra identity:** anonymous, `@WithMockUser`, `jwt()`/`mockJwt()` hay bearer thực? Principal có đúng subject/tenant/scope không?
-5. **Xác nhận request đi qua tầng nào:** filter chain, controller, method security, gateway, fake server, DB.
-6. **Tìm nguyên nhân kỹ thuật:** authentication exception, access denied, `ConnectException`, timeout, DNS, TLS, lỗi decode payload, bug application.
-7. **Đối chiếu contract:** 401/403/404/503/500 nào được định nghĩa; có side effect trước khi fail không?
-8. **Lặp lại có kiểm soát:** stub/fake dependency để cô lập nhánh lỗi; nếu cần test live hạ tầng, báo rõ yếu tố môi trường.
-9. **Ghi kết luận có chứng cứ:** PASS, FAIL hoặc BLOCKED/INCONCLUSIVE; nêu cái đã chứng minh và cái chưa chứng minh.
+1. **Identify test scope:** `MockMvc`, mock `WebTestClient`, live `RANDOM_PORT`, fake upstream, or production-like E2E?
+2. **Read the failed assertion:** status, headers, body, timeout, or runner exception; was a request actually sent?
+3. **Check preconditions:** are services/containers running, DB seeded, fake ports/properties wired, secrets/clocks stable?
+4. **Check identity:** anonymous, `@WithMockUser`, `jwt()`/`mockJwt()`, or real bearer? Does the principal carry the expected subject/tenant/scopes?
+5. **Confirm traversed layers:** filter chain, controller, method security, gateway, fake server, DB.
+6. **Find technical cause:** authentication exception, access denied, `ConnectException`, timeout, DNS, TLS, payload decoding error, application bug.
+7. **Check against contract:** which 401/403/404/503/500 is defined; did side effects occur before failure?
+8. **Reproduce under control:** stub/fake dependencies to isolate failure branches; when live infrastructure testing is required, explicitly note environmental factors.
+9. **Record evidence-backed verdict:** PASS, FAIL, or BLOCKED/INCONCLUSIVE; state what was proven and what remains unproven.
 
-### 15.1. Sơ đồ quyết định ngắn
+### 15.1. Short decision diagram
 
 ```mermaid
 flowchart TD
-    A["Test thất bại"] --> B{"Có gửi request và nhận kết quả từ SUT?"}
-    B -->|Không| C["Kiểm tra test harness / env / network setup"]
-    B -->|Có| D{"Input và fixture hợp lệ?"}
-    D -->|Không| E["Sửa fixture hoặc expected contract"]
-    D -->|Có| F{"Lỗi xuất hiện trong phần SUT?"}
-    F -->|Có| G["Đối chiếu logic và error policy -> FAIL nếu vi phạm"]
-    F -->|Chưa rõ| H["Thu thập logs / trace / fake dependency evidence"]
-    H --> I{"Dependency ngoài SUT bất khả dụng?"}
-    I -->|Có| J["BLOCKED nếu không có test kiểm soát; kiểm tra fail-closed"]
-    I -->|Không| G
+    A["Test fails"] --> B{"Sent request and received result from SUT?"}
+    B -->|No| C["Check test harness / env / network setup"]
+    B -->|Yes| D{"Inputs and fixtures valid?"}
+    D -->|No| E["Fix fixtures or expected contract"]
+    D -->|Yes| F{"Error occurred inside SUT?"}
+    F -->|Yes| G["Check logic and error policy -> FAIL if violated"]
+    F -->|Unclear| H["Collect logs / traces / fake dependency evidence"]
+    H --> I{"Dependency outside SUT unavailable?"}
+    I -->|Yes| J["BLOCKED if no controlled test exists; verify fail-closed"]
+    I -->|No| G
 ```
 
-### 15.2. Một ví dụ kết luận tốt và một kết luận sai
+### 15.2. One valid conclusion and one inadequate conclusion
 
-Kết luận **có giá trị**:
+**Valid conclusion:**
 
-> Trong test `MockMvc`, user Alice có `SCOPE_reports:read` và tenant alpha, gateway stub ném `UpstreamUnavailableException`. API trả 503 và body không lộ host. **PASS** cho contract mapping lỗi gateway. Chưa kiểm chứng DNS, TLS hoặc report service production.
+> In the `MockMvc` test, user Alice has `SCOPE_reports:read` and tenant alpha, and the gateway stub throws `UpstreamUnavailableException`. The API returns 503 with a body that leaks no hostnames. **PASS** for the gateway error-mapping contract. DNS, TLS, and the production report service were not tested.
 
-Kết luận **không đủ**:
+**Inadequate conclusion:**
 
-> Test 503 nên tất cả lỗi đều do report service, chức năng đã đúng.
+> Test returned 503 so all errors are caused by the report service; the feature works.
 
-Để khẳng định dependency thật sự lỗi, cần log/trace hoặc fake server evidence. Một status 503 cũng có thể do ứng dụng tự phát sai.
+To claim a dependency actually failed, you need logs/traces or fake-server evidence. A 503 status can also be emitted mistakenly by the application itself.
 
-## 16. Observability: chứng cứ không chứa secret
+## 16. Observability: Evidence Without Leaking Secrets
 
-Trong test và môi trường vận hành, nên gắn một correlation ID theo request và giữ các trường an toàn:
+In both tests and runtime environments, attach a correlation ID per request and keep only safe fields:
 
-| Nên ghi | Không nên ghi |
+| Safe to log | Never log |
 |---|---|
 | Request/correlation ID | Raw `Authorization` header |
-| Endpoint template, không phải dữ liệu nhạy cảm trong path | Access token, refresh token, ID Token |
-| Phần xử lý: security, controller, gateway, DB | Client secret, password, session cookie |
-| Loại exception và mã lỗi chuẩn hóa | Toàn bộ claims PII hoặc OAuth2 authorization code |
-| Upstream service identifier, latency band, attempt count | Nội dung credentials của upstream |
-| HTTP status của app và upstream khi có | Full URL có query chứa token/secret |
-| Test scope, fixture ID an toàn, môi trường test | Bản ghi user/tenant bí mật đưa vào log công khai |
+| Endpoint template, not sensitive path values | Access tokens, refresh tokens, ID Tokens |
+| Processing stage: security, controller, gateway, DB | Client secrets, passwords, session cookies |
+| Exception type and normalized error code | Full PII claims or OAuth2 authorization codes |
+| Upstream service identifier, latency band, attempt count | Outbound upstream credential contents |
+| App and upstream HTTP statuses when present | Full URLs containing query tokens/secrets |
+| Test scope, safe fixture IDs, test environment | Confidential user/tenant records in public logs |
 
-Có thể dùng tracing spans cho request, gateway và DB để xác định lỗi xuất hiện tại hop nào; nhưng tracing không thay thế assertion về 401/403 hoặc dữ liệu tenant đúng. Log có exception từ downstream **không tự chứng minh** code ứng dụng đã xử lý lỗi đúng.
+Tracing spans across requests, gateways, and DB calls help pinpoint which hop failed; however, tracing does not replace assertions on `401`/`403` or tenant isolation. Logs showing a downstream exception **do not automatically prove** application code handled the error properly.
 
-### 16.1. Bằng chứng cho lỗi timeout
+### 16.1. Evidence for timeout failures
 
-Nếu log chỉ ghi “request timeout”, cần phân biệt:
+If logs merely say "request timeout," distinguish:
 
-- Client HTTP gửi request có bị timeout ở bước kết nối hay lúc chờ response?
-- Server đã nhận request và có thể thực hiện side effect chưa?
-- Timeout được cấu hình ở report gateway, reverse proxy hay test runner?
-- Có retry không, và request có idempotent không?
-- Có correlation ID giữa caller và upstream không?
+- Did the outbound HTTP client time out during connect or while awaiting the response?
+- Did the server already receive the request and possibly execute side effects?
+- Was the timeout configured on the report gateway, reverse proxy, or test runner?
+- Were retries attempted, and is the request idempotent?
+- Does a correlation ID link caller and upstream?
 
-Đặc biệt với **POST/PATCH/DELETE**, không retry khi chưa biết giao dịch đầu tiên đã commit chưa, trừ khi API hỗ trợ idempotency key hoặc cơ chế xử lý lặp được thiết kế đúng.
+Especially for **POST/PATCH/DELETE**, never retry without knowing whether the first transaction committed, unless the API supports idempotency keys or properly designed deduplication.
 
-## 17. Các lỗi thường gặp khi đánh giá kết quả kiểm thử
+## 17. Common Mistakes When Evaluating Test Results
 
-| Dấu hiệu | Cách hiểu sai | Cách kiểm tra đúng |
+| Symptom | Misinterpretation | Right way to check |
 |---|---|---|
-| Test `jwt()` pass, live Bearer fail | “Security Test không đáng tin” | Mock không chạy decoder; test chữ ký/issuer/audience riêng |
-| MockMvc ném exception chưa xử lý | “Chắc chắn HTTP 500 đã được trả” | Kiểm tra MVC exception resolver; thử live HTTP nếu cần |
-| Upstream fake trả 503, app trả 503 | “Đã test network production” | Mới xác minh adapter/error policy với fake |
-| `@MockitoBean` không được inject | “Gateway thực lỗi” | Xác định bean thật sự được filter/controller gọi |
-| Endpoint 200 khi upstream lỗi | “Resilience hoạt động” | Kiểm tra có fail-open hoặc dữ liệu giả không được phép |
-| Timeout không ổn định trên CI | “Tăng sleep là đủ” | Phân biệt startup/readiness, fixed clock và timeout contract |
-| 401 từ introspection endpoint | “Access token user sai” | Có thể là client credential gọi introspection sai |
-| 404 với tenant khác | “Đã an toàn” | Positive control bản ghi tồn tại, test side effects và các endpoint khác |
-| Testcontainers không chạy | “Nghiệp vụ FAIL” | Ghi infra BLOCKED, kiểm tra môi trường và rerun có kiểm soát |
-| JWT verifier không tải được JWKS | “Tắt signature validation cho đỡ lỗi” | Giữ fail closed; sửa key endpoint/trust/cache/test setup |
-| Exception bất kỳ map thành 503 | “Thông báo lỗi thân thiện” | Catch đúng loại, đừng che bug programming |
-| Test report bị xóa nhưng API trả 503 | “DB chắc chắn rollback” | Kiểm tra DB sau request, transaction boundary và event side effects |
+| `jwt()` test passes, live Bearer fails | "Security Test is unreliable" | Mocks skip the decoder; test signature/issuer/audience separately |
+| MockMvc throws unhandled exception | "HTTP 500 was definitely returned" | Check MVC exception resolvers; test live HTTP if needed |
+| Fake upstream returns 503, app returns 503 | "Production network was tested" | Only verified adapter/error policy with a fake |
+| `@MockitoBean` not injected | "Real gateway is broken" | Check which real bean the filter/controller actually invokes |
+| Endpoint returns 200 on upstream failure | "Resilience works" | Check for fail-open behavior or unauthorized fake data |
+| Flaky timeouts on CI | "Just increase sleep" | Separate startup/readiness, fixed clocks, and timeout contracts |
+| 401 from introspection endpoint | "User's access token is invalid" | Might be wrong client credentials calling introspection |
+| 404 for another tenant | "Definitely secure" | Positive control for existing record, test side effects and other endpoints |
+| Testcontainers fails to start | "Business feature FAIL" | Mark infra BLOCKED, check environment, and re-run cleanly |
+| JWT verifier fails to fetch JWKS | "Disable signature validation to avoid errors" | Keep fail-closed; fix key endpoint/trust/cache/test setup |
+| Any exception mapped to 503 | "User-friendly error messages" | Catch exact types; never mask programming bugs |
+| Test report deleted yet API returns 503 | "DB definitely rolled back" | Inspect DB post-request, transaction boundaries, and event side effects |
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Hands-on Practice
 
-Dùng API báo cáo với policy `SCOPE_reports:read` và `tenant_id` ở các mục trước. Mỗi ca phải ghi rõ **lớp test**, **điều kiện tiên quyết**, **fault injection**, **expected HTTP/error signal** và **điều chưa được chứng minh**.
+Use the reporting API with `SCOPE_reports:read` and `tenant_id` policies from the previous sections. Each test case must explicitly note **test layer**, **preconditions**, **fault injection**, **expected HTTP/error signal**, and **what remains unproven**.
 
-1. **Authentication:** anonymous GET `/api/reports/42` → 401, verify gateway không được gọi.
-2. **Authorization:** mock JWT có `SCOPE_profile` → 403, verify gateway không được gọi.
-3. **Identity:** mock JWT đủ scope nhưng không có tenant → 403, không query dependency.
-4. **Healthy:** mock gateway trả report thuộc tenant alpha → 200 với title đúng, verify tham số tenant.
-5. **Not found:** mock gateway trả `Optional.empty()`/`Mono.empty()` → 404.
-6. **Dependency unavailable:** fake gateway phát `UpstreamUnavailableException` → response 503 có message an toàn, không lộ host, token hoặc stack trace.
-7. **Unexpected app bug:** phát `IllegalStateException`; xác nhận không bị ánh xạ giả thành `UpstreamUnavailableException`; ghi hành vi handler thực tế.
-8. **HTTP adapter:** thay Mockito bằng gateway HTTP thật kết nối MockWebServer/WireMock; fake trả 200, 404, 503, body JSON sai và delayed response; kiểm tra mapping theo contract.
-9. **Timeout:** đặt thời gian chờ hữu hạn và test bằng StepVerifier virtual time hoặc fake HTTP server; chứng minh request không treo mãi.
-10. **Live HTTP:** chạy `RANDOM_PORT`, gửi bearer JWT thử nghiệm được ký bởi key mà decoder tin cậy; kiểm tra 401 với token sai, 403 khi thiếu scope, 200 khi đủ scope/dependency healthy.
-11. **JWKS/IdP:** mô phỏng key endpoint chưa sẵn sàng; giữ nguyên chính sách không chấp nhận token chưa verify; phân biệt với token hợp lệ có key cache.
-12. **DB và side effect:** ép repository lỗi sau một request ghi; xác nhận bản ghi/event không bị thay đổi trái phép hoặc contract compensating transaction đã được thiết kế.
-13. **Infra BLOCKED:** thử tình huống container DB không khởi động; lập báo cáo không kết luận feature PASS hay FAIL, kèm ranh giới ảnh hưởng và evidence.
-14. **Servlet vs Reactive:** viết cùng ma trận `200/401/403/404/503` bằng `MockMvc` và `WebTestClient` trong hai ứng dụng mẫu riêng, nêu sự khác nhau ở filter/context và API của test helper.
-15. **Bảo mật kết quả:** xác nhận error body không tiết lộ access token, client secret, URL nội bộ hoặc dữ liệu tenant khác.
+1. **Authentication:** anonymous GET `/api/reports/42` → 401, verify gateway is never called.
+2. **Authorization:** mock JWT with `SCOPE_profile` → 403, verify gateway is never called.
+3. **Identity:** mock JWT with valid scope but missing tenant → 403, zero dependency queries.
+4. **Healthy:** mock gateway returns report for tenant alpha → 200 with right title, verify tenant parameter.
+5. **Not found:** mock gateway returns `Optional.empty()`/`Mono.empty()` → 404.
+6. **Dependency unavailable:** fake gateway throws `UpstreamUnavailableException` → 503 response with safe message leaking no hostnames, tokens, or stack traces.
+7. **Unexpected app bug:** throw `IllegalStateException`; confirm it is not falsely mapped to `UpstreamUnavailableException`; record actual handler behavior.
+8. **HTTP adapter:** replace Mockito with the real HTTP gateway connecting to MockWebServer/WireMock; fake returns 200, 404, 503, malformed JSON, and delayed responses; verify contract mapping.
+9. **Timeout:** enforce finite timeouts and test with `StepVerifier` virtual time or a fake HTTP server; prove requests never hang indefinitely.
+10. **Live HTTP:** run `RANDOM_PORT`, send test Bearer JWTs signed with a key trusted by the decoder; verify 401 on bad tokens, 403 on missing scope, and 200 when scope and dependency are healthy.
+11. **JWKS/IdP:** simulate an unavailable key endpoint; preserve the rule rejecting unverified tokens; distinguish from valid tokens using cached keys.
+12. **DB and side effects:** force a repository failure after a write request; confirm records/events were not mutated illegally or that compensating transaction contracts were designed.
+13. **Infra BLOCKED:** simulate a DB container failing to start; write a report refraining from marking the feature PASS or FAIL, including blast radius and evidence.
+14. **Servlet vs. Reactive:** implement the same `200/401/403/404/503` matrix using `MockMvc` and `WebTestClient` in two separate sample apps, noting differences in filters/contexts and test helper APIs.
+15. **Result security:** confirm error bodies leak zero access tokens, client secrets, internal URLs, or cross-tenant data.
 
-### Checklist trước khi công bố “E2E PASS”
+### Checklist before declaring "E2E PASS"
 
-- [ ] Đã nêu rõ System Under Test và những dependency bị mock/fake.
-- [ ] Request đã thực sự đi qua HTTP server nếu test tự nhận là live HTTP.
-- [ ] Không dùng `jwt()`/`mockJwt()` rồi tuyên bố đã verify chữ ký JWT.
-- [ ] Quy tắc 401/403 được kiểm tra độc lập với sự cố gateway.
-- [ ] Các ca upstream 404, unavailable và timeout có mapping khác nhau theo contract.
-- [ ] Lỗi application bất ngờ không bị catch-all gắn nhầm nhãn hạ tầng.
-- [ ] Có bằng chứng request đi đúng gateway/tenant và không có dữ liệu ngoài phạm vi.
-- [ ] Đã xác nhận trạng thái database/side effects với thao tác ghi.
-- [ ] Kết quả bị chặn bởi hạ tầng được ghi BLOCKED/INCONCLUSIVE, không tự đổi thành PASS.
-- [ ] Không làm suy yếu authentication, TLS hoặc authorization để vượt qua test lỗi.
-- [ ] Logs/trace có correlation ID và không chứa credential nhạy cảm.
-- [ ] Những giới hạn chưa bao phủ được báo rõ, tránh khẳng định quá phạm vi bộ test.
+- [ ] Clearly stated the System Under Test and which dependencies were mocked/faked.
+- [ ] Requests genuinely traversed the HTTP server if the test claims to be live HTTP.
+- [ ] Never used `jwt()`/`mockJwt()` to claim JWT signatures were verified.
+- [ ] `401`/`403` rules are tested independently of gateway outages.
+- [ ] Upstream 404, unavailable, and timeout cases map distinctly per contract.
+- [ ] Unexpected application bugs are never mislabeled as infrastructure by a catch-all.
+- [ ] Evidence proves requests targeted the right gateway/tenant with zero out-of-scope data.
+- [ ] Verified database state/side effects for write operations.
+- [ ] Infrastructure-blocked runs are marked BLOCKED/INCONCLUSIVE, never converted to PASS.
+- [ ] Never weakened authentication, TLS, or authorization to get failing tests to pass.
+- [ ] Logs/traces carry correlation IDs and contain zero sensitive credentials.
+- [ ] Uncovered limitations are reported clearly, avoiding claims beyond test scope.
 
-**Tiêu chí hoàn thành:** Một bộ kiểm thử tích hợp được đánh giá đúng khi nó **chứng minh rõ hành vi của phần ứng dụng nằm trong phạm vi test**, phân biệt **401/403 do xác thực/phân quyền**, **lỗi nghiệp vụ/logic**, **lỗi adapter** và **sự cố dependency**, đồng thời không cấp quyền khi hạ tầng xác minh token/quyền không sẵn sàng. Test `MockMvc` hoặc `WebTestClient` với mock authentication và fake gateway có thể PASS dù production DNS, JWKS hay database đang lỗi; kết luận phải nêu đúng giới hạn đó. Ngược lại, hạ tầng ngoài phạm vi gặp sự cố không phải lý do để bỏ qua contract xử lý lỗi, che giấu bug ứng dụng hoặc báo PASS khi chưa kiểm chứng được.
+**Completion criteria:** An integration test suite is evaluated accurately when it **clearly proves the behavior of the application slice in test scope**, distinguishes **401/403 from authentication/authorization**, **business/logic bugs**, **adapter bugs**, and **dependency failures**, and never grants permissions when token/authority-verification infrastructure is unavailable. `MockMvc` or `WebTestClient` tests using mock authentication and fake gateways can PASS even when production DNS, JWKS, or databases are broken; conclusions must state that exact boundary. Conversely, out-of-scope infrastructure failures are never an excuse to bypass error-handling contracts, hide application bugs, or report PASS without verification.
